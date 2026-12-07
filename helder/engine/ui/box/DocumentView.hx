@@ -58,7 +58,9 @@ typedef DocumentViewOptions = {
 	// prefers-color-scheme's where media isn't given: light (the default) or dark
 	?scheme:String,
 	// the window's device and the system's settings where media isn't given (null: a printed page's)
-	?prefs:helder.engine.css.CssMedia.CssMediaPrefs
+	?prefs:helder.engine.css.CssMedia.CssMediaPrefs,
+	// optional per-document layout arena for Box and style pooling
+	?arena:LayoutArena
 }
 
 // How a view's document is styled at a viewport: DocumentView.html (HTML's
@@ -98,6 +100,7 @@ class DocumentView {
 
 	public final document:Document;
 	public final fragments = new Fragments();
+	public final arena:LayoutArena;
 	public final fonts:FontMatch;
 	public var styles(default, null):Null<DocumentStyles> = null;
 	public var tree(default, null):Null<BoxTree> = null;
@@ -166,6 +169,8 @@ class DocumentView {
 		this.cascade = cascade;
 		this.options = options ?? {};
 		if (this.options.contexts == null) throw "DocumentView: no formatting contexts (DocumentView.html's: every one; an app's: DocumentApp)";
+		arena = this.options.arena ?? new LayoutArena();
+		this.options.arena = arena;
 		fonts = this.options.fonts ?? new FontMatch();
 	}
 
@@ -202,7 +207,7 @@ class DocumentView {
 			userAgent: options.userAgent,
 			author: options.author,
 			hints: true
-		}));
+		}), options.arena);
 	}
 
 	public static function render(doc:Document, width:Int, painter:Painter, ?options:DocumentViewOptions):DocumentView {
@@ -391,6 +396,8 @@ class DocumentView {
 		movers.clear();
 		moversOf = null;
 		damage = [];
+		arena.releaseBoxes();
+		if (motion == null) arena.releaseStyles() else arena.detachStyles();
 	}
 
 	// Styled from now on by another cascade (a closed world opened: the
@@ -412,7 +419,9 @@ class DocumentView {
 	// only for the next layout to take where the new one shows them.
 	public function navigated() {
 		if (mediaDispose != null) mediaDispose(document);
+		motion = null;
 		recascade(cascade);
+		arena.trim(LayoutArena.NAV_MAX_BOXES, LayoutArena.NAV_MAX_STYLES, LayoutArena.NAV_MAX_CSS_STYLES);
 		spare = [for (k => b in loaded) if (b != null && !ImageDecodes.pending(b)) k => b];
 		spareSvgs = [for (k => v in svgs) if (v != null) k => v];
 		loaded.clear();
@@ -421,7 +430,6 @@ class DocumentView {
 		window = [Math.NEGATIVE_INFINITY, Math.POSITIVE_INFINITY];
 		scrolls.clear();
 		moverKeys.clear();
-		motion = null;
 	}
 
 	// (the box tree made from the styles, nothing of the last one's layout kept)
@@ -441,6 +449,9 @@ class DocumentView {
 		movers.clear();
 		moversOf = null;
 		sticks.clear();
+		fragments.clear();
+		placedRuns.clear();
+		arena.releaseBoxes();
 		tree = BoxTree.of(document, styles, {
 			contexts: options.contexts,
 			counters: options.counters,
@@ -452,11 +463,10 @@ class DocumentView {
 			styled: motions == null ? null : (el, s) -> moving().styled(el, s),
 			pick: picker == null ? null : el -> picker(el, viewWidth, viewHeight, options.resolution ?? 1),
 			// (a long document laid out to a bottom: its boxes made, and styled, as its layout comes to them)
-			budget: bottom < Math.POSITIVE_INFINITY && !styles.crossReferences() ? BoxTree.FIRST : -1
+			budget: bottom < Math.POSITIVE_INFINITY && !styles.crossReferences() ? BoxTree.FIRST : -1,
+			arena: arena
 		});
 		fonts.inlines.forget();
-		fragments.clear();
-		placedRuns.clear();
 		owners = null;
 		tailOf = null;
 		// (whether any box sticks: Sticky.apply walks every fragment)

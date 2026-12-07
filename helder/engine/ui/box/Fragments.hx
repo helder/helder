@@ -1,41 +1,41 @@
 package helder.engine.ui.box;
 
+import haxe.ds.Vector;
 import helder.engine.canvas.ShapedRun;
 
-// Layout's output, flat (LayoutNG's fragments as struct-of-arrays): a
-// fragment is an id into these columns, no object each. Box fragments
-// (a block's, an atomic inline's), line boxes, inline boxes' parts on a
-// line (spans) and text fragments, each with its parent, its children and
-// its place in its parent's border box (x, y: the parent's top left).
-// Text fragments draw a glyph run (`runs`, helder.engine.canvas's: what paint and
-// PdfWriter share).
+// Layout's output, flat (LayoutNG's fragments as contiguous struct-of-arrays):
+// a fragment is an integer id into flat typed Vector<Float> / Vector<Int> buffers,
+// zero per-fragment heap objects and single-indirection access.
+//
+// Packed hot buffers (stride 4 per fragment):
+//   geom  (Vector<Float>): [x, y, w, h]
+//   inks  (Vector<Float>): [inkLeft, inkTop, inkRight, inkBottom]
+//   links (Vector<Int>):   [parent, first, last, next]
+//   meta  (Vector<Int>):   [kindFlags, start, end, data]
+// Plus flat per-fragment `baselines` (Vector<Float>) and `boxes` (Vector<Box>).
 class Fragments {
 	public static inline var BOX = 0;
 	public static inline var LINE = 1;
 	public static inline var SPAN = 2;
 	public static inline var TEXT = 3;
 
+	static inline var KIND_MASK = 15;
+	public static inline var FLAG_CLIP_TO_BOX = 1 << 4;
+	public static inline var FLAG_SPOILED = 1 << 5;
+	public static inline var FLAG_DROPPED = 1 << 6;
+	public static inline var FLAG_INK_VALID = 1 << 7;
+
 	public var count(default, null) = 0;
 	// (how many times cleared: a fragment's id another's after it)
 	public var epoch(default, null) = 0;
 
-	var kinds = new Column<Int>();
-	var boxes = new Column<Box>();
-	var parents = new Column<Int>();
-	var firsts = new Column<Int>();
-	var lasts = new Column<Int>();
-	var nexts = new Column<Int>();
-	var xs = new Column<Float>();
-	var ys = new Column<Float>();
-	var ws = new Column<Float>();
-	var hs = new Column<Float>();
-	var baselines = new Column<Float>();
-	var starts = new Column<Int>();
-	var ends = new Column<Int>();
-	var datas = new Column<Int>();
-	// (how far each one's subtree paints above its top and down from it: ink, worked out once)
-	var inkTops = new Column<Float>();
-	var inkBottoms = new Column<Float>();
+	var geom = new Vector<Float>(0);
+	var inks = new Vector<Float>(0);
+	var baselines = new Vector<Float>(0);
+	var links = new Vector<Int>(0);
+	var meta = new Vector<Int>(0);
+	var boxes = new Vector<Box>(0);
+
 	public final runs:Array<Null<ShapedRun>> = [];
 	// (by run: a line's plain text whose run is made when first asked for, glyphs(): its content, item, units
 	// and fonts, the layout's palettes)
@@ -45,7 +45,6 @@ class Fragments {
 	final lazyEnd:Array<Int> = [];
 	final lazyFonts:Array<Null<helder.engine.text.FontSet>> = [];
 	var palettes:Null<FontMatch> = null;
-	var boxClips:Null<haxe.ds.IntMap<Bool>> = null;
 	var positionedClips:Null<haxe.ds.IntMap<Array<Int>>> = null;
 
 	public function new() {}
@@ -56,52 +55,40 @@ class Fragments {
 		for (i in 0...count) boxes[i] = null;
 		count = 0;
 		epoch++;
-		spoiled = null;
 		saved = null;
-		dropped = null;
 		runs.resize(0);
 		made.resize(0);
 		madeFrom = 0;
 		asked.resize(0);
 		lazyContent.resize(0);
 		lazyFonts.resize(0);
-		boxClips = null;
 		positionedClips = null;
 	}
 
-	// Cleared, its columns let go too: a long document's room not kept for the next, a navigation's
+	// Cleared, its backing vectors let go too: a long document's room not kept for the next, a navigation's
 	public function release() {
 		clear();
 		capacity = 0;
-		kinds = new Column();
-		boxes = new Column();
-		parents = new Column();
-		firsts = new Column();
-		lasts = new Column();
-		nexts = new Column();
-		xs = new Column();
-		ys = new Column();
-		ws = new Column();
-		hs = new Column();
-		baselines = new Column();
-		starts = new Column();
-		ends = new Column();
-		datas = new Column();
-		inkTops = new Column();
-		inkBottoms = new Column();
+		geom = new Vector(0);
+		inks = new Vector(0);
+		baselines = new Vector(0);
+		links = new Vector(0);
+		meta = new Vector(0);
+		boxes = new Vector(0);
 		lazyItem.resize(0);
 		lazyStart.resize(0);
 		lazyEnd.resize(0);
 		palettes = null;
 	}
 
-	public function clipToBox(id:Int) {
-		if (boxClips == null) boxClips = new haxe.ds.IntMap();
-		boxClips.set(id, true);
-	}
+	public inline function clipToBox(id:Int)
+		meta[id << 2] |= FLAG_CLIP_TO_BOX;
 
 	public inline function clipsToBox(id:Int):Bool
-		return boxClips != null && boxClips.exists(id);
+		return (meta[id << 2] & FLAG_CLIP_TO_BOX) != 0;
+
+	public inline function flags(id:Int):Int
+		return meta[id << 2] & ~KIND_MASK;
 
 	// A positioned fragment bypasses overflow clips on the way to its containing
 	// block, but its ancestors' explicit clip rectangles still apply.
@@ -125,141 +112,184 @@ class Fragments {
 	public function add(kind:Int, box:Box, width:Float, height:Float):Int {
 		var id = count++;
 		if (id >= capacity) grow();
-		kinds[id] = kind;
+		var o = id << 2;
 		boxes[id] = box;
-		parents[id] = -1;
-		firsts[id] = -1;
-		lasts[id] = -1;
-		nexts[id] = -1;
-		xs[id] = 0;
-		ys[id] = 0;
-		ws[id] = width;
-		hs[id] = height;
+		geom[o] = 0;
+		geom[o + 1] = 0;
+		geom[o + 2] = width;
+		geom[o + 3] = height;
 		baselines[id] = Math.NaN;
-		starts[id] = 0;
-		ends[id] = 0;
-		datas[id] = -1;
-		inkTops[id] = Math.NaN;
+		links[o] = -1;
+		links[o + 1] = -1;
+		links[o + 2] = -1;
+		links[o + 3] = -1;
+		meta[o] = kind & KIND_MASK;
+		meta[o + 1] = 0;
+		meta[o + 2] = 0;
+		meta[o + 3] = -1;
 		return id;
 	}
 
 	function grow() {
-		// (doubling while small, then a page more: no column copied once past a page)
-		capacity = capacity < 64 ? 64 : capacity < Column.PAGE ? capacity * 2 : capacity + Column.PAGE;
-		kinds = kinds.grow(capacity);
-		boxes = boxes.grow(capacity);
-		parents = parents.grow(capacity);
-		firsts = firsts.grow(capacity);
-		lasts = lasts.grow(capacity);
-		nexts = nexts.grow(capacity);
-		xs = xs.grow(capacity);
-		ys = ys.grow(capacity);
-		ws = ws.grow(capacity);
-		hs = hs.grow(capacity);
-		baselines = baselines.grow(capacity);
-		starts = starts.grow(capacity);
-		ends = ends.grow(capacity);
-		datas = datas.grow(capacity);
-		inkTops = inkTops.grow(capacity);
-		inkBottoms = inkBottoms.grow(capacity);
+		var next = capacity < 64 ? 64 : capacity * 2;
+		var old = capacity;
+		capacity = next;
+		var next4 = next << 2, old4 = old << 2;
+		var ng = new Vector<Float>(next4);
+		if (old4 > 0) Vector.blit(geom, 0, ng, 0, old4);
+		geom = ng;
+		var ni = new Vector<Float>(next4);
+		if (old4 > 0) Vector.blit(inks, 0, ni, 0, old4);
+		inks = ni;
+		var nb = new Vector<Float>(next);
+		if (old > 0) Vector.blit(baselines, 0, nb, 0, old);
+		baselines = nb;
+		var nl = new Vector<Int>(next4);
+		if (old4 > 0) Vector.blit(links, 0, nl, 0, old4);
+		links = nl;
+		var nm = new Vector<Int>(next4);
+		if (old4 > 0) Vector.blit(meta, 0, nm, 0, old4);
+		meta = nm;
+		var nbox = new Vector<Box>(next);
+		if (old > 0) Vector.blit(boxes, 0, nbox, 0, old);
+		boxes = nbox;
 	}
 
-	// child appended to parent's children, at (x, y) in it
-	// How far a fragment's subtree paints above its top (its own top 0)
-	// and down from it: its border box, what its style paints past it (a
-	// shadow, an outline), its children's but past a clip; under a
-	// transform, that across its width transformed (everywhere,
-	// infinities, where it has no matrix). Worked out once a fragment:
-	// one reused keeps its subtree, and so its ink.
+	// How far a fragment's subtree paints around its border box: its own border
+	// box, what its style paints past it (a shadow, an outline), its children's
+	// unless clipped; under a transform, its transformed corners (infinities where
+	// it has no matrix). Worked out once per fragment: one reused keeps its subtree,
+	// and so its ink.
 	public function inkTop(id:Int):Float {
 		ink(id);
-		return inkTops[id];
+		return inks[(id << 2) + 1];
 	}
 
 	public function inkBottom(id:Int):Float {
 		ink(id);
-		return inkBottoms[id];
+		return inks[(id << 2) + 3];
+	}
+
+	public function inkX(id:Int):Float {
+		ink(id);
+		return inks[id << 2];
+	}
+
+	public function inkY(id:Int):Float {
+		ink(id);
+		return inks[(id << 2) + 1];
+	}
+
+	public function inkW(id:Int):Float {
+		ink(id);
+		var o = id << 2;
+		var l = inks[o], r = inks[o + 2];
+		return (r == Math.POSITIVE_INFINITY || l == Math.NEGATIVE_INFINITY) ? Math.POSITIVE_INFINITY : r - l;
+	}
+
+	public function inkH(id:Int):Float {
+		ink(id);
+		var o = id << 2;
+		var t = inks[o + 1], b = inks[o + 3];
+		return (b == Math.POSITIVE_INFINITY || t == Math.NEGATIVE_INFINITY) ? Math.POSITIVE_INFINITY : b - t;
 	}
 
 	function ink(id:Int) {
-		if (inkTops[id] == inkTops[id]) return;
-		var top = 0.0, bottom = hs[id], b = boxes[id], k = kinds[id];
+		var o = id << 2;
+		if ((meta[o] & FLAG_INK_VALID) != 0) return;
+		var left = 0.0, top = 0.0, right = geom[o + 2], bottom = geom[o + 3];
+		var b = boxes[id], k = meta[o] & KIND_MASK;
 		var clips = false, turned = false;
 		if (b != null && (k == BOX || k == SPAN)) {
 			var s = b.style;
 			turned = s.transformed;
 			var r = s.reach;
 			if (r != r) r = s.reach = BoxPainter.reach(s);
+			left -= r;
+			right += r;
 			top -= r;
 			bottom += r;
 			clips = k == BOX && s.clips;
 		}
 		if (!clips) {
-			var c = firsts[id];
+			var c = links[o + 1];
 			while (c >= 0) {
 				ink(c);
-				var t = ys[c] + inkTops[c], e = ys[c] + inkBottoms[c];
+				var co = c << 2;
+				var cx = geom[co], cy = geom[co + 1];
+				var l = cx + inks[co], ri = cx + inks[co + 2];
+				var t = cy + inks[co + 1], e = cy + inks[co + 3];
+				if (l < left) left = l;
+				if (ri > right) right = ri;
 				if (t < top) top = t;
 				if (e > bottom) bottom = e;
-				c = nexts[c];
+				c = links[co + 3];
 			}
 		}
 		if (turned) {
 			// (a skew's or a rotation's corners: the page's height takes in what it moves, Overflow 3 §2.2)
-			var m = Transforms.matrix(b.style, 0, 0, ws[id], hs[id]);
+			var w = geom[o + 2], h = geom[o + 3];
+			var m = Transforms.matrix(b.style, 0, 0, w, h);
 			if (m == null) {
+				left = Math.NEGATIVE_INFINITY;
 				top = Math.NEGATIVE_INFINITY;
+				right = Math.POSITIVE_INFINITY;
 				bottom = Math.POSITIVE_INFINITY;
 			} else {
-				var w = ws[id], y0 = m.b * 0 + m.d * top + m.f, y1 = m.b * w + m.d * top + m.f;
+				var x0 = m.a * left + m.c * top + m.e, x1 = m.a * right + m.c * top + m.e;
+				var x2 = m.a * left + m.c * bottom + m.e, x3 = m.a * right + m.c * bottom + m.e;
+				var y0 = m.b * 0 + m.d * top + m.f, y1 = m.b * w + m.d * top + m.f;
 				var y2 = m.d * bottom + m.f, y3 = m.b * w + m.d * bottom + m.f;
+				left = Math.min(Math.min(x0, x1), Math.min(x2, x3));
+				right = Math.max(Math.max(x0, x1), Math.max(x2, x3));
 				top = Math.min(Math.min(y0, y1), Math.min(y2, y3));
 				bottom = Math.max(Math.max(y0, y1), Math.max(y2, y3));
 			}
 		}
-		inkTops[id] = top;
-		inkBottoms[id] = bottom;
+		inks[o] = left;
+		inks[o + 1] = top;
+		inks[o + 2] = right;
+		inks[o + 3] = bottom;
+		meta[o] |= FLAG_INK_VALID;
 	}
 
 	public function adopt(parent:Int, child:Int, x:Float, y:Float) {
-		var was = parents[child];
-		if (was >= 0 && was != parent && (dropped == null || !dropped.exists(was))) {
+		var co = child << 2, po = parent << 2;
+		var was = links[co];
+		if (was >= 0 && was != parent && (meta[was << 2] & FLAG_DROPPED) == 0) {
 			save(was);
 			spoil(was);
 		}
 		// (in its list already, a cached fragment placed in it again, an absolutely positioned box's in a span's, or its
 		// last still where another took it since: taken out first, never linked after itself)
-		if (was == parent || lasts[parent] == child) unlink(parent, child);
-		parents[child] = parent;
-		nexts[child] = -1;
-		xs[child] = x;
-		ys[child] = y;
-		if (lasts[parent] < 0) firsts[parent] = child else nexts[lasts[parent]] = child;
-		lasts[parent] = child;
+		if (was == parent || links[po + 2] == child) unlink(parent, child);
+		links[co] = parent;
+		links[co + 3] = -1;
+		geom[co] = x;
+		geom[co + 1] = y;
+		var last = links[po + 2];
+		if (last < 0) links[po + 1] = child else links[(last << 2) + 3] = child;
+		links[po + 2] = child;
 	}
 
-	// (the fragments a later layout took a child of, and theirs above them: an earlier layout's, kept in a box's
-	// cache at another width, the child's place and siblings now the later one's until restored; few)
-	var spoiled:Null<haxe.ds.IntMap<Bool>> = null;
 	// (a fragment's children as it had them before the first was taken: each one's id and place, in order)
 	var saved:Null<haxe.ds.IntMap<Array<Float>>> = null;
-	// (the fragments no cache keeps, a long document's blocks around its cut: their children taken unsaved)
-	var dropped:Null<haxe.ds.IntMap<Bool>> = null;
 
 	// One no layout will give back: the next takes its children without
 	// keeping it as it was.
-	public function drop(id:Int)
-		(dropped ??= new haxe.ds.IntMap()).set(id, true);
+	public inline function drop(id:Int)
+		meta[id << 2] |= FLAG_DROPPED;
 
 	function save(id:Int) {
 		var s = saved ??= new haxe.ds.IntMap();
 		if (s.exists(id)) return;
-		var list:Array<Float> = [], k = firsts[id];
+		var list:Array<Float> = [], k = links[(id << 2) + 1];
 		while (k >= 0) {
+			var ko = k << 2;
 			list.push(k);
-			list.push(xs[k]);
-			list.push(ys[k]);
-			k = nexts[k];
+			list.push(geom[ko]);
+			list.push(geom[ko + 1]);
+			k = links[ko + 3];
 		}
 		s.set(id, list);
 	}
@@ -268,7 +298,7 @@ class Fragments {
 	// had them, those under it in turn; the layout that took them stale now. Nothing laid out again.
 	public function restore(id:Int) {
 		if (!stale(id)) return;
-		spoiled.remove(id);
+		meta[id << 2] &= ~FLAG_SPOILED;
 		var list = saved == null ? null : saved.get(id);
 		if (list != null) {
 			saved.remove(id);
@@ -276,95 +306,100 @@ class Fragments {
 			var i = 0;
 			while (i < list.length) {
 				var c = Std.int(list[i]);
-				if (parents[c] == id) parents[c] = -1;
+				if (links[c << 2] == id) links[c << 2] = -1;
 				i += 3;
 			}
-			firsts[id] = lasts[id] = -1;
+			var o = id << 2;
+			links[o + 1] = links[o + 2] = -1;
 			i = 0;
 			while (i < list.length) {
 				adopt(id, Std.int(list[i]), list[i + 1], list[i + 2]);
 				i += 3;
 			}
 		}
-		var k = firsts[id];
+		var k = links[(id << 2) + 1];
 		while (k >= 0) {
 			restore(k);
-			k = nexts[k];
+			k = links[(k << 2) + 3];
 		}
 	}
 
 	function spoil(id:Int) {
-		var s = spoiled ??= new haxe.ds.IntMap();
-		while (id >= 0 && !s.exists(id)) {
-			s.set(id, true);
-			id = parents[id];
+		while (id >= 0 && (meta[id << 2] & FLAG_SPOILED) == 0) {
+			meta[id << 2] |= FLAG_SPOILED;
+			id = links[id << 2];
 		}
 	}
 
 	// whether a later layout took a child of it or of a fragment under it
 	public inline function stale(id:Int):Bool
-		return spoiled != null && spoiled.exists(id);
+		return (meta[id << 2] & FLAG_SPOILED) != 0;
 
 	// a child taken out of its parent's children again
 	public function remove(child:Int) {
-		var p = parents[child];
+		var p = links[child << 2];
 		if (p >= 0) unlink(p, child);
 	}
 
 	function unlink(p:Int, child:Int) {
-		var prev = -1, k = firsts[p];
+		var po = p << 2, co = child << 2;
+		var prev = -1, k = links[po + 1];
 		while (k >= 0 && k != child) {
 			prev = k;
-			k = nexts[k];
+			k = links[(k << 2) + 3];
 		}
 		if (k < 0) return;
-		if (prev < 0) firsts[p] = nexts[child] else nexts[prev] = nexts[child];
-		if (lasts[p] == child) lasts[p] = prev;
-		parents[child] = -1;
-		nexts[child] = -1;
+		var nextChild = links[co + 3];
+		if (prev < 0) links[po + 1] = nextChild else links[(prev << 2) + 3] = nextChild;
+		if (links[po + 2] == child) links[po + 2] = prev;
+		links[co] = -1;
+		links[co + 3] = -1;
 	}
 
 	// (a fragment made again: its children dropped)
-	public function empty(id:Int) {
-		firsts[id] = -1;
-		lasts[id] = -1;
+	public inline function empty(id:Int) {
+		var o = id << 2;
+		links[o + 1] = -1;
+		links[o + 2] = -1;
 	}
 
 	public inline function kind(id:Int):Int
-		return kinds[id];
+		return meta[id << 2] & KIND_MASK;
 
 	public inline function box(id:Int):Box
 		return boxes[id];
 
 	public inline function parent(id:Int):Int
-		return parents[id];
+		return links[id << 2];
 
 	public inline function first(id:Int):Int
-		return firsts[id];
+		return links[(id << 2) + 1];
 
 	public inline function next(id:Int):Int
-		return nexts[id];
+		return links[(id << 2) + 3];
 
 	public inline function x(id:Int):Float
-		return xs[id];
+		return geom[id << 2];
 
 	public inline function y(id:Int):Float
-		return ys[id];
+		return geom[(id << 2) + 1];
 
 	public inline function width(id:Int):Float
-		return ws[id];
+		return geom[(id << 2) + 2];
 
 	public inline function height(id:Int):Float
-		return hs[id];
+		return geom[(id << 2) + 3];
 
 	public inline function moveTo(id:Int, x:Float, y:Float) {
-		xs[id] = x;
-		ys[id] = y;
+		var o = id << 2;
+		geom[o] = x;
+		geom[o + 1] = y;
 	}
 
 	public inline function resize(id:Int, w:Float, h:Float) {
-		ws[id] = w;
-		hs[id] = h;
+		var o = id << 2;
+		geom[o + 2] = w;
+		geom[o + 3] = h;
 	}
 
 	// a line's or text's baseline, a box's last line's (from its top); NaN: none
@@ -376,23 +411,24 @@ class Fragments {
 
 	// a text fragment's range of its box's text; a span's edges (Box.NO_START, NO_END)
 	public inline function start(id:Int):Int
-		return starts[id];
+		return meta[(id << 2) + 1];
 
 	public inline function end(id:Int):Int
-		return ends[id];
+		return meta[(id << 2) + 2];
 
 	public inline function setRange(id:Int, start:Int, end:Int) {
-		starts[id] = start;
-		ends[id] = end;
+		var o = id << 2;
+		meta[o + 1] = start;
+		meta[o + 2] = end;
 	}
 
 	// a text fragment's glyph run (runs), else -1
 	public inline function run(id:Int):Int
-		return datas[id];
+		return meta[(id << 2) + 3];
 
 	// a text fragment's glyphs (null: none), made from its line's text the first time where they were left for later
 	public function glyphs(id:Int):Null<ShapedRun> {
-		var r = datas[id];
+		var r = meta[(id << 2) + 3];
 		if (r < 0 || r >= runs.length) return null;
 		var g = runs[r];
 		asked[r] = frame;
@@ -441,7 +477,7 @@ class Fragments {
 	public function later(id:Int, content:helder.engine.ui.flow.InlineContent, item:Int, start:Int, end:Int, fonts:helder.engine.text.FontSet,
 			palettes:FontMatch) {
 		var r = runs.length;
-		datas[id] = r;
+		meta[(id << 2) + 3] = r;
 		runs.push(null);
 		lazyContent[r] = content;
 		lazyItem[r] = item;
@@ -452,19 +488,20 @@ class Fragments {
 	}
 
 	public inline function setRun(id:Int, run:Int)
-		datas[id] = run;
+		meta[(id << 2) + 3] = run;
 
 	// the fragment's top left in the root's coordinates (relative offsets included)
 	public function absolute(id:Int):{x:Float, y:Float} {
 		var x = 0.0, y = 0.0;
 		while (id >= 0) {
-			x += xs[id];
-			y += ys[id];
-			id = parents[id];
+			var o = id << 2;
+			x += geom[o];
+			y += geom[o + 1];
+			id = links[o];
 		}
 		return {x: x, y: y};
 	}
 
-	// (bytes a fragment takes in these columns: 7 floats' and ints' and a box's reference)
-	public static inline var BYTES = 5 * 8 + 8 * 4 + 8;
+	// (bytes a fragment takes in these flat SoA vectors: 9 floats, 8 ints, and a box reference)
+	public static inline var BYTES = 9 * 8 + 8 * 4 + 8;
 }

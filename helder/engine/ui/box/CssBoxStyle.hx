@@ -15,13 +15,26 @@ import helder.engine.css.CssTerm;
 // through them. Its readers by a property's CSS name are the DOM side's
 // (BoxTree, DocumentView, PagedView); each name is the property's id once.
 class CssBoxStyle extends ComputedBoxStyle {
-	final computed:CssStyle;
+	var computed:Null<CssStyle>;
 
 	public function new(css:CssStyle, anonymous = false) {
 		super(anonymous);
 		// (the cascade's colours: any space, system ones)
 		BoxStyle.colours = BoxStyle.anyColour;
 		computed = css;
+	}
+
+	@:allow(helder.engine.ui.box)
+	function reset(css:CssStyle, anonymous = false) {
+		resetBoxStyle(anonymous);
+		BoxStyle.colours = BoxStyle.anyColour;
+		computed = css;
+	}
+
+	@:allow(helder.engine.ui.box)
+	function clear() {
+		resetBoxStyle(false);
+		computed = null;
 	}
 
 	override function get_css():Null<CssStyle>

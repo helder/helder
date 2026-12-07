@@ -36,7 +36,9 @@ typedef BoxTreeOptions = {
 	?styled:(Element, BoxStyle) -> BoxStyle,
 	// a long document's boxes made a part at a time: about this many first, then more as its layout comes to
 	// them (resume); none: all at once
-	?budget:Int
+	?budget:Int,
+	// optional per-document arena for Box allocation and recycling
+	?arena:LayoutArena
 }
 
 // The box tree of a document (CSS 2.1 §9.2, Display 3 §2): each element's
@@ -59,6 +61,7 @@ class BoxTree {
 	final styled:Null<(Element, BoxStyle) -> BoxStyle>;
 	final styles:DocumentStyles.BoxStyles;
 	final contexts:Contexts;
+	final arena:Null<LayoutArena>;
 	final image:Null<String->Null<Bitmap>>;
 	final svg:Null<String->Null<helder.engine.ui.svg.Svg>>;
 	final pick:Null<Element->Null<String>>;
@@ -114,6 +117,7 @@ class BoxTree {
 		made++;
 		this.styles = styles;
 		contexts = options.contexts ?? throw "BoxTree: no formatting contexts (Contexts.all(), or an app's: DocumentApp)";
+		arena = options.arena;
 		image = options.image;
 		svg = options.svg;
 		pick = options.pick;
@@ -366,7 +370,7 @@ class BoxTree {
 	function make(kind:BoxKind, s:BoxStyle, ?node:Node, ?pseudo:String):Box {
 		count++;
 		if (kind != Text && !sticks && s.position == "sticky") sticks = true;
-		var b = new Box(kind, s, node, pseudo);
+		var b = arena != null ? arena.allocBox(kind, s, node, pseudo) : new Box(kind, s, node, pseudo);
 		if (node != null && pseudo == null && node.nodeType == Node.ELEMENT_NODE) facts(b, cast node, s);
 		if (b.container || kind == TableWrapper) b.context = contexts.of(kind == TableWrapper ? BoxStyle.TABLE : s.inner, note);
 		return b;

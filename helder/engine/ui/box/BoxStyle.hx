@@ -21,12 +21,83 @@ using StringTools;
 // initial ones (CSS 2.1 §9.2.1.1).
 @:allow(helder.engine.ui, helder.platform)
 class BoxStyle {
-	public final anonymous:Bool;
+	public var anonymous(default, null):Bool;
 	// (its InlineStyles by split edges, BoxInline.of's)
 	@:allow(helder.engine.ui.box.BoxInline) final inlines:Array<Null<BoxInline>> = [null, null, null, null];
 
 	public function new(anonymous = false) {
 		this.anonymous = anonymous;
+	}
+
+	// Reset all cached style parts to their initial defaults so a pooled BoxStyle
+	// can be reused without leaking any references or cached values.
+	@:allow(helder.engine.ui.box)
+	function resetBoxStyle(anonymous:Bool) {
+		this.anonymous = anonymous;
+		inlines[0] = null;
+		inlines[1] = null;
+		inlines[2] = null;
+		inlines[3] = null;
+		reach = Math.NaN;
+		displayRead = false;
+		displayNone = false;
+		displayContents = false;
+		displayList = false;
+		displayOuter = 0;
+		displayInner = 0;
+		displayPart = 0;
+		originalOuter = 0;
+		textPart = null;
+		indentLen = Len.Auto;
+		paintRead = false;
+		bgColor = 0;
+		bgParts = null;
+		bgClip = "border-box";
+		radiusTerms = null;
+		sideStyles.resize(0);
+		sideColors.resize(0);
+		shadowList = null;
+		outlineStyleValue = "";
+		outlineWidthValue = 0.0;
+		outlineOffsetValue = 0.0;
+		outlineColorValue = 0;
+		layoutRead = false;
+		orderValue = 0;
+		growValue = 0.0;
+		shrinkValue = 1.0;
+		basisValue = Len.Auto;
+		basisWord = "auto";
+		directionValue = "row";
+		wrapValue = "nowrap";
+		aligns.resize(0);
+		rowGapValue = Len.Auto;
+		columnGapValue = Len.Auto;
+		insets.resize(0);
+		floatValue = "";
+		clearValue = "";
+		modelRead = false;
+		margin.resize(0);
+		padding.resize(0);
+		border.resize(0);
+		bordersKept = null;
+		paddingsKept = null;
+		width = Len.Auto;
+		height = Len.Auto;
+		minWidth = Len.Auto;
+		minHeight = Len.Auto;
+		maxWidth = Len.Auto;
+		maxHeight = Len.Auto;
+		borderBox = false;
+		ratio = Math.NaN;
+		ratioAuto = true;
+		traits = -1;
+		positionWord = "static";
+		overflowXWord = "visible";
+		overflowYWord = "visible";
+		opacityValue = Math.NaN;
+		contained = -1;
+		aligned = null;
+		rareRead = null;
 	}
 
 	// the cascade's computed style it was read from (null: made from code)

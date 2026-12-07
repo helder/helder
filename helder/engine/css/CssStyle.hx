@@ -27,8 +27,8 @@ import helder.engine.css.CssTerm;
 //   s.text("margin");                   // "8px 0px"
 class CssStyle extends CssStyleGroups {
 	// the custom properties: name to value, null for the guaranteed-invalid one
-	public final customs:Map<String, Null<Array<CssValue>>>;
-	@:allow(helder.engine.css) @:allow(helder.core.css) final styles:CssComputing;
+	public var customs(default, null):Map<String, Null<Array<CssValue>>>;
+	@:allow(helder.engine.css) @:allow(helder.core.css) var styles:CssComputing;
 	@:allow(helder.engine.css) @:allow(helder.core.css) var id = -1;
 	// the theme's tokens it read (CssStyles.theme: custom properties no element declared; null: none)
 	public var reads(default, null):Null<Array<String>> = null;
@@ -38,11 +38,33 @@ class CssStyle extends CssStyleGroups {
 		for (n in names) if (r.indexOf(n) < 0) r.push(n);
 	}
 
-	@:allow(helder.engine.css) @:allow(helder.core.css)
+	@:allow(helder.engine.css) @:allow(helder.core.css) @:allow(helder.engine.ui.box)
 	function new(styles:CssComputing, groups:Array<CssGroup>, customs:Map<String, Null<Array<CssValue>>>) {
 		this.styles = styles;
 		this.customs = customs;
 		for (k in 0...groups.length) setGroup(k, groups[k]);
+	}
+
+	// Reinitialize a pooled CssStyle with zero stale fields or group pointers.
+	@:allow(helder.engine.css) @:allow(helder.core.css) @:allow(helder.engine.ui.box)
+	function reset(styles:CssComputing, groups:Array<CssGroup>, customs:Map<String, Null<Array<CssValue>>>) {
+		this.styles = styles;
+		this.customs = customs;
+		this.id = -1;
+		this.reads = null;
+		this.metrics = null;
+		for (k in 0...CssGroups.COUNT) setGroup(k, k < groups.length ? groups[k] : null);
+	}
+
+	// Clear all outbound references before returning this CssStyle to a free-list.
+	@:allow(helder.engine.css) @:allow(helder.core.css) @:allow(helder.engine.ui.box)
+	function clear() {
+		this.styles = null;
+		this.customs = null;
+		this.id = -1;
+		this.reads = null;
+		this.metrics = null;
+		for (k in 0...CssGroups.COUNT) setGroup(k, null);
 	}
 
 	// This style with some longhands' computed values replaced (a transition's

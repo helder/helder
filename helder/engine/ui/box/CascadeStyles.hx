@@ -19,15 +19,18 @@ import helder.engine.ui.box.DocumentStyles.DocumentRestyle;
 // selectors' invalidation sets (CssRestyle).
 class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	public final css:CssStyles;
+	final arena:Null<LayoutArena>;
 	// (one BoxStyle a computed style: helder.engine.css shares styles between like elements)
 	@:allow(helder.engine.ui.box) final boxes = new haxe.ds.ObjectMap<CssStyle, CssBoxStyle>();
 
-	public function new(css:CssStyles)
+	public function new(css:CssStyles, ?arena:LayoutArena) {
 		this.css = css;
+		this.arena = arena;
+	}
 
 	@:allow(helder.engine.ui.box) function box(c:CssStyle):CssBoxStyle {
 		var s = boxes.get(c);
-		if (s == null) boxes.set(c, s = new CssBoxStyle(c));
+		if (s == null) boxes.set(c, s = arena != null ? arena.allocBoxStyle(c) : new CssBoxStyle(c));
 		return s;
 	}
 

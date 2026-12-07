@@ -10,12 +10,12 @@ import helder.engine.ui.flow.FormattingContext;
 // the element it is for is on the box (lang, a table cell's spans, the
 // body's, an inline SVG's), so neither reads a document.
 class Box {
-	public final kind:BoxKind;
+	public var kind(default, null):BoxKind;
 	// (another as a live document is restyled, DocumentView.update)
 	public var style(default, null):BoxStyle;
 	// what it is for: a document's element or text node (DocumentView maps
 	// them), a node made from code; null for an anonymous box
-	public final source:Null<{}>;
+	public var source(default, null):Null<{}>;
 	public var parent(default, null):Null<Box> = null;
 	public var first(default, null):Null<Box> = null;
 	public var last(default, null):Null<Box> = null;
@@ -176,6 +176,54 @@ class Box {
 		this.style = style;
 		this.source = source;
 		if (pseudo != null) own().pseudo = pseudo;
+	}
+
+	// Reinitialize a recycled box from LayoutArena with zero stale state.
+	@:allow(helder.engine.ui.box)
+	function reset(kind:BoxKind, style:BoxStyle, ?source:{}, ?pseudo:String) {
+		this.kind = kind;
+		this.style = style;
+		this.source = source;
+		parent = null;
+		first = null;
+		last = null;
+		next = null;
+		text = "";
+		offset = 0;
+		flags = 0;
+		rank = -1;
+		if (extra != null) {
+			extra.reset();
+			extra = null;
+		}
+		if (state != null) {
+			state.reset();
+			state = null;
+		}
+		if (pseudo != null) own().pseudo = pseudo;
+	}
+
+	// Release all outbound references before returning this box to a free-list.
+	@:allow(helder.engine.ui.box)
+	function clear() {
+		style = null;
+		source = null;
+		parent = null;
+		first = null;
+		last = null;
+		next = null;
+		text = "";
+		offset = 0;
+		flags = 0;
+		rank = -1;
+		if (extra != null) {
+			extra.reset();
+			extra = null;
+		}
+		if (state != null) {
+			state.reset();
+			state = null;
+		}
 	}
 
 	inline function own():BoxExtra
@@ -550,6 +598,28 @@ private class BoxExtra {
 	public var splitInlines:Null<Array<Box>> = null;
 
 	public function new() {}
+
+	public function reset() {
+		pseudo = null;
+		lang = null;
+		colSpan = -1;
+		rowSpan = -1;
+		span = -1;
+		fill = "";
+		context = null;
+		image = null;
+		svg = null;
+		if (content != null) {
+			content.shown = null;
+			content.sized = null;
+			content = null;
+		}
+		table = null;
+		cellBorders = null;
+		firstLineColor = 0;
+		firstLine = null;
+		splitInlines = null;
+	}
 }
 
 private class BoxState {
@@ -579,4 +649,31 @@ private class BoxState {
 	public var through = false;
 
 	public function new() {}
+
+	public function reset() {
+		cacheWidth = Math.NaN;
+		cacheHeight = Math.NaN;
+		cacheFixedHeight = Math.NaN;
+		cacheIgnore = false;
+		cacheMore = null;
+		epoch = 0;
+		cacheFragment = -1;
+		cacheContentW = Math.NaN;
+		cachePctH = Math.NaN;
+		escapes = null;
+		spilled = null;
+		minContent = Math.NaN;
+		maxContent = Math.NaN;
+		contentMin = Math.NaN;
+		contentMax = Math.NaN;
+		inlineCache = null;
+		lines = null;
+		marginLeft = 0.0;
+		marginRight = 0.0;
+		topPositive = 0.0;
+		topNegative = 0.0;
+		bottomPositive = 0.0;
+		bottomNegative = 0.0;
+		through = false;
+	}
 }
