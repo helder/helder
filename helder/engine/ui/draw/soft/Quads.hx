@@ -212,8 +212,9 @@ class Quads {
 	}
 
 	// what was recorded painted, the records let go
-	public function paint()
-		bands.paint();
+	// (keep: their memory too, a group open in it)
+	public function paint(keep = false)
+		bands.paint(keep);
 
 	// memory for the frame's records' while they are recorded (a group's
 	// buffer, an image's texels as they are when drawn), let go with them
@@ -290,11 +291,11 @@ class Bands {
 	public function scratch(n:Int):Ptr
 		return memory.alloc(n);
 
-	public function paint() {
+	public function paint(keep:Bool) {
 		if (pending) helder.core.jobs.Spread.run(BandCall.address(), bins, count, threads);
 		pending = false;
 		LibC.memset(bins, 0, size * BIN);
-		memory.reset();
+		if (!keep) memory.reset();
 	}
 
 	public function dispose() {

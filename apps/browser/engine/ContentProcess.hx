@@ -1838,7 +1838,7 @@ class ContentProcess {
 	// A module graph fetched wave by wave, so that Modules.load() finds each
 	// module there and doesn't wait on the network for one at a time
 	@:coroutine function prefetchModulesAsync(ps:PageSlot, graph:ModuleGraph, gen:Int):Void {
-		var hops = 5;
+		var hops = 64;
 		while (gen == ps.loadGen) {
 			var wave = graph.next();
 			if (wave.length == 0) return;

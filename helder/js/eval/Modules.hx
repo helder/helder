@@ -149,8 +149,13 @@ class Modules {
 		return m;
 	}
 
+	// (the rest of them where some are there: one failed, or the loop turned while one was waited for, and another import
+	// came by this module, which fills it, the first going on from where that got)
 	public static function requests(m:Module) {
-		if (m.requested.length == 0 && m.def.requests != null) for (spec in m.def.requests) m.requested.push(load(resolve(spec, m.url)));
+		while (m.def.requests != null && m.requested.length < m.def.requests.length) {
+			var i = m.requested.length, r = load(resolve(m.def.requests[i], m.url));
+			if (m.requested.length == i) m.requested.push(r);
+		}
 	}
 
 	// ---- linking
@@ -158,6 +163,7 @@ class Modules {
 	static function cells(m:Module, seen:Array<Module>) {
 		if (seen.indexOf(m) >= 0) return;
 		seen.push(m);
+		requests(m);
 		if (m.refs == null) {
 			// the imports' cells come from their modules; its declarations' are its own
 			var cvs = m.code.closureVars, n = m.def.imports.length;

@@ -103,10 +103,19 @@ class Resources {
 
 	@:coroutine function within(url:String, kind:String, fresh:Bool, seconds:Float):Null<Bytes>
 		return try Async.timeout(seconds, _ -> fetch(url, kind, fresh)) catch (e:CancellationException) {
-			if (e is helder.core.async.Async.TimeoutException) null else throw e;
-		} catch (_:Dynamic) {
+			if (e is helder.core.async.Async.TimeoutException) {
+				log(url, 'none in $seconds s');
+				null;
+			} else throw e;
+		} catch (e:Dynamic) {
+			log(url, Std.string(e));
 			null;
 		}
+
+	// (HELDER_NET_LOG: why what a page asked for did not come, on stderr)
+	static function log(url:String, why:String)
+		if (Sys.getEnv("HELDER_NET_LOG") != null) Sys.stderr().writeString('helder: $url: $why
+');
 
 	function finish(url:String, b:Null<Bytes>) {
 		var all = waiting.get(url);

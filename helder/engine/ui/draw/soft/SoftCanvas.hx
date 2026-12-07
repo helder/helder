@@ -212,7 +212,7 @@ class SoftCanvas implements TextureCanvas implements GpuPlaceholder.Gpuless {
 	@:hxmc.unsafe(gc) function paint() {
 		if (atlas.dirtyY1 > atlas.dirtyY0 && atlas.width == atlasW && atlas.height == atlasH) copyAtlas(atlas.dirtyY0, atlas.dirtyY1);
 		atlas.clean();
-		quads.paint();
+		quads.paint(open.length > 0);
 	}
 
 	@:hxmc.unsafe(gc) function copyAtlas(y0:Int, y1:Int)

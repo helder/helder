@@ -52,6 +52,60 @@ class Http {
 	@:coroutine public static function stream(url:String, options:Null<RequestOptions>,
 			onHead:Null<(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void>,
 			onChunk:Null<(chunk:Bytes) -> Void>):StreamReply {
+		// (a connection the server closed as it was used again: asked for anew, as browsers do, where asking twice does
+		// nothing and nothing came)
+		var method = options?.method ?? "GET", left = method == "GET" || method == "HEAD" ? 2 : 0, begun = false;
+		var host = Client.Url.parse(url).host;
+		enter(host);
+		while (true) {
+			try {
+				var r = once(url, options, (status, headers, list, at) -> {
+					begun = true;
+					if (onHead != null) onHead(status, headers, list, at);
+				}, onChunk);
+				leave(host);
+				return r;
+			} catch (e:Exception) {
+				if (e is haxe.exceptions.CancellationException || begun || left-- == 0 || e.message.indexOf("(12030)") < 0) {
+					leave(host);
+					throw Errors.kept(e);
+				}
+			}
+			try Async.delay(left == 1 ? 0.05 : 0.25) catch (e:Exception) {
+				leave(host);
+				throw Errors.kept(e);
+			}
+		}
+	}
+
+	// (a host's requests at once: a server's refusal of an HTTP/2 stream past its limit, WinHTTP reports as a connection
+	// lost; the rest wait their turn)
+	static inline var AT_ONCE = 32;
+	static final hosts = new Map<String, {running:Int, waiting:Array<haxe.coro.IContinuation<Any>>}>();
+
+	@:coroutine static function enter(host:String) {
+		var h = hosts.get(host);
+		if (h == null) hosts.set(host, h = {running: 0, waiting: []});
+		if (h.running < AT_ONCE) {
+			h.running++;
+			return;
+		}
+		// (its place the one that left's)
+		Async.suspendCancellable(cont -> {
+			h.waiting.push(cont);
+			return _ -> if (!h.waiting.remove(cont)) leave(host);
+		});
+	}
+
+	static function leave(host:String) {
+		var h = hosts.get(host);
+		if (h == null) return;
+		if (h.waiting.length > 0) Async.resumeLater(h.waiting.shift(), null, null) else if (--h.running == 0) hosts.remove(host);
+	}
+
+	@:coroutine static function once(url:String, options:Null<RequestOptions>,
+			onHead:Null<(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void>,
+			onChunk:Null<(chunk:Bytes) -> Void>):StreamReply {
 		var u = Client.Url.parse(url);
 		var method = options?.method ?? "GET";
 		var follow = options?.followRedirects != false;
@@ -192,6 +246,11 @@ class Http {
 		var h2 = LibC.malloc(4);
 		Mem.setI32(h2, 0, 1);
 		WinHttpApi.WinHttpSetOption(session, 133, h2, 4);
+		// (WINHTTP_OPTION_MAX_CONNS_PER_SERVER = 73, and HTTP/1.0's 74: six, as browsers; without a limit a page's first
+		// hundred requests to a host are a hundred connections, which servers reset: ERROR_WINHTTP_CONNECTION_ERROR)
+		Mem.setI32(h2, 0, 6);
+		WinHttpApi.WinHttpSetOption(session, 73, h2, 4);
+		WinHttpApi.WinHttpSetOption(session, 74, h2, 4);
 		LibC.free(h2);
 		return session;
 	}
