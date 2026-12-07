@@ -5,6 +5,10 @@
 
 ---
 
+> **Who is on what (several sessions push to `dom`; change your line when you move on):**
+> - *Windows session (PC-004), night of 2026-12-07 to 05:00*: live sites against Chrome (`node tests/bench/sites.mjs --helder --chrome [site ...]`): scrolling, hover and typing speed; a hosted page's geometry, scrolling and observers (`helder/engine/ui/PageHost.hx`, `helder/js/dom/Frames.hx`'s `host != null` paths), `helder/engine/ui/Page.hx`, `helder/engine/ui/draw/`, `helder/gfx/d3d11/`, `apps/browser/engine/ContentProcess.hx`, `helder/platform/windows/`.
+> - *WPT session (Mac)*: WPT suites, `helder/js/` (eval, built-ins, wasm, editing), `tests/wpt-web`, `tests/dom-api`. The Windows session leaves these but for a live site's blocker, in small commits.
+
 ## 1. Architecture & Non-Negotiable Invariants
 
 Helder is **one layered core engine** with thin shells and standalone packages built on top:
