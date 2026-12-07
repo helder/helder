@@ -45,6 +45,14 @@ class Element extends Node {
 	var customValidity:String = "";
 	var outputDefault:Null<String> = null;
 	var selectQueued = false;
+	// AOT compiled class slot cache (CompiledStyles): dense slot IDs + 64-bit bitmask, invalidated on class mutation
+	@:noCompletion public var slotVersion:Int = -1;
+	@:noCompletion public var slotMaskLo:Int = 0;
+	@:noCompletion public var slotMaskHi:Int = 0;
+	@:noCompletion public var slotIds:Null<Array<Int>> = null;
+
+	@:noCompletion public inline function htmlTagId():Int
+		return ns == HTML ? tag : 0;
 
 	@:noCompletion public static var queueSelect:Null<Element->Void> = null;
 
@@ -815,6 +823,7 @@ class Element extends Node {
 
 	// handle attribute changes (mutation records will hook in here)
 	function attributeChanged(attr:Attr, old:Null<String>, value:Null<String>) {
+		if (attr.localName == "class" && attr.namespaceURI == null) slotVersion = -1;
 		var d = doc;
 		d.version++;
 		if (Node.record != null) Node.record("attributes", this, attr.localName, attr.namespaceURI, old, [], [], null, null);

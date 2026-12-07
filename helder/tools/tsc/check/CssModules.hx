@@ -25,6 +25,48 @@ class CssModules {
 	public function sources():Array<String>
 		return [for (c in candidates) if (c.module != null) for (f in c.module.files) f];
 
+	// Compile-time dense integer slot IDs (0..N-1) for all scoped classes across active CSS modules,
+	// plus pre-bound class string -> slot ID arrays (including multi-class `composes` expansions).
+	public function slots():{tokens:Array<String>, bindings:Array<{value:String, slots:Array<Int>}>} {
+		var mods = [for (m in active) m];
+		mods.sort((a, b) -> Reflect.compare(a.files[0], b.files[0]));
+		var tokens:Array<String> = [];
+		var tokenToSlot = new Map<String, Int>();
+		var bindings:Array<{value:String, slots:Array<Int>}> = [];
+		var seenBindings = new Map<String, Bool>();
+		for (m in mods) {
+			if (m.signature == "") continue;
+			for (line in m.signature.split("\n")) {
+				var eq = line.indexOf("=");
+				if (eq < 0) continue;
+				var value = line.substr(eq + 1);
+				if (value == "") continue;
+				var ids:Array<Int> = [];
+				var i = 0, n = value.length;
+				while (i < n) {
+					while (i < n && value.fastCodeAt(i) <= 32) i++;
+					var start = i;
+					while (i < n && value.fastCodeAt(i) > 32) i++;
+					if (i > start) {
+						var tok = value.substring(start, i);
+						var id = tokenToSlot.get(tok);
+						if (id == null) {
+							id = tokens.length;
+							tokens.push(tok);
+							tokenToSlot.set(tok, id);
+						}
+						if (!ids.contains(id)) ids.push(id);
+					}
+				}
+				if (ids.length > 0 && !seenBindings.exists(value)) {
+					seenBindings.set(value, true);
+					bindings.push({value: value, slots: ids});
+				}
+			}
+		}
+		return {tokens: tokens, bindings: bindings};
+	}
+
 	// Seed the virtual declarations where tsgo will look for them. Its
 	// resolver still decides which substitution or fallback wins.
 	public function discover(importer:String, name:String, options:Dynamic) {

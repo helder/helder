@@ -68,7 +68,7 @@ Do these first so the architecture stays simple and sets the speed ceiling befor
   - [x] **Hidden-class (Shape) transition trees + inline object slots** — *(landed `a5061df27`: `JsObject` 4 inline slots `s0..s3` with overflow array, 3-tier `Shape.with()` transition tree, `Site` inline/overflow IC fast paths in interpreter & ARM64 JIT).*
   - [x] **OSR (On-Stack Replacement)** — *(landed `c869acb29`: Tier 1A + Tier 1B ARM64 OSR at hot loop back-edges with clean deopt, GC safety, and exception/`CatchMark` preservation; 11× speedup on single-call 2M loop).*
   - [x] **SIMD / SWAR lexing & UTF-8 decoding** — *(landed `4486dd520`: `U8x16`/`U16x8` SIMD + SWAR + 128-byte LUT fast paths across UTF-8/single-byte `TextDecoder`, HTML `Scan`/`Tokenizer`/`Attrs`, CSS `CssScan`/`Tokenizer`, and JS `Lexer`).*
-- [ ] **Closed-world / AOT specialization** — extend compile-time tree-shaking to AOT-compiled CSS selectors / integer slot IDs (zero string hashing or selector matching in closed-world apps & CSS modules).
+- [x] **Closed-world / AOT specialization** — *(compile-time dense integer slot IDs `0..N-1` emitted by `helder/tools/tsc/` for `--css-modules` + O(1) `Vector`-indexed `SlotTable`, 64-bit compound/pseudo-state bitmask matching, cached media-query evaluation, and integer-trie style caching in `CompiledStyles.hx` with zero runtime string hashing or `CssMatcher` walking on fast-path rules, preserving full `className`/`classList` DOM interop and closed-world tree-shaking).*
 
 **Exit gate:** ~~Repeatable benchmark suite in `tests/bench/`~~ *(landed `03a5cf6c6` + `68128c834` in `tests/bench/browser.mjs` / `npm run bench:browser -- --vs-chrome`)* tracking cold load, warm load, scroll/hover p95, animation FPS, DOM bridge throughput, and peak RSS vs Chrome.
 

@@ -3,24 +3,27 @@ package helder.engine.ui;
 import helder.core.Color;
 
 #if macro
+import haxe.macro.Context;
 import haxe.macro.Expr;
 #else
 import haxe.ds.IntMap;
 import haxe.ds.ObjectMap;
+import haxe.ds.Vector;
+import helder.core.css.Css;
 import helder.engine.css.CssComputed.CssComputeContext;
 import helder.engine.css.CssResolver.CssCandidate;
 import helder.engine.css.CssSheet.CssDeclared;
 import helder.engine.css.CssTerm.CssSpecified;
 import helder.engine.css.CssSelector.CssPseudoElement;
-import helder.engine.css.CssRuleIndex.CssIndexed;
 import helder.engine.css.CssCounting;
 import helder.engine.css.CssDisplay;
+import helder.engine.css.CssMatcher;
+import helder.engine.css.CssMatcher.CssHasCache;
 import helder.engine.css.CssMedia;
 import helder.engine.css.CssMedia.CssMediaContext;
 import helder.engine.css.CssProperties;
 import helder.engine.css.CssProperty;
 import helder.engine.css.CssResolver;
-import helder.engine.css.CssRuleIndex;
 import helder.engine.css.CssSelector;
 import helder.engine.css.CssSharing;
 import helder.engine.css.CssSheet;
@@ -29,6 +32,8 @@ import helder.engine.css.CssStyles;
 import helder.engine.css.CssTerm;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
+import helder.engine.dom.Node;
+import helder.engine.dom.Tags;
 import helder.engine.ui.box.BoxStyle;
 import helder.engine.ui.box.CompiledBoxStyle;
 import helder.engine.ui.box.ComputedBoxStyle;
@@ -41,13 +46,12 @@ import helder.engine.ui.box.FontMatch;
 // program was built (CompiledSheet: HTML's user agent sheet in parts by
 // tag, each installed with what makes its tag, the CSS modules, literal
 // style attributes), their values computed then where they read nothing
-// of the element. When it runs, an element's rules are matched (helder.engine.css's
-// CssRuleIndex and CssMatcher, no parser), cascaded per property (CssResolver's
-// ranking), what reads the element computed by the kinds its sheets have
-// (CompiledValues), and read as a box's style (CompiledBoxStyle,
-// ComputedBoxStyle's mapping): once for each distinct set of rules under
-// each parent's style, a thousand like rows one style. Restyled by
-// helder.engine.css's invalidation sets (CssRestyle).
+// of the element. Each class gets a dense integer slot ID (0..N-1) and
+// rules are indexed into fixed Vector arrays by slot ID and HTML tag ID
+// for O(1) lookup with zero runtime string hashing; single-compound rules
+// (classes, compound classes, tags, :hover/:focus/:active/:not) match via
+// integer bitmasks without walking CssMatcher. Results are cached in an
+// integer trie per parent style.
 class CompiledStyles #if !macro implements DocumentStyles #end {
 	#if macro
 	// a tag's part of HTML's user agent sheet, compiled: installed with what makes the tag
@@ -64,22 +68,65 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 			helder.engine.ui.CompiledStyles.sheet($v{"ua:" + tag}, $v{c.data}, $v{p.order});
 		}
 	}
+
+	// Register compile-time dense integer slot IDs (0..N-1) and pre-bound class strings
+	// from TypeScript --css-modules builds. Only emits a class when CompiledStyles is
+	// actually linked, preserving closed-world tree-shaking.
+	public static function defineSlots(spec:{tokens:Array<String>, bindings:Array<{value:String, slots:Array<Int>}>}) {
+		if (spec == null || spec.tokens.length == 0) return;
+		Context.onAfterTyping(types -> {
+			var hasCompiled = Lambda.exists(types, t -> switch t {
+				case TClassDecl(c): c.toString() == "helder.engine.ui.CompiledStyles";
+				case _: false;
+			});
+			if (!hasCompiled) return;
+			var hash = haxe.crypto.Md5.encode(spec.tokens.join("\n")).substr(0, 8);
+			var name = "CssModuleSlots_" + hash;
+			var full = "helder.engine.ui." + name;
+			if ((try Context.getType(full) catch (_:Dynamic) null) != null) return;
+			var exprs:Array<Expr> = [
+				macro helder.engine.ui.CompiledStyles.registerSlots($v{spec.tokens})
+			];
+			for (b in spec.bindings)
+				exprs.push(macro helder.engine.ui.CompiledStyles.bindClass($v{b.value}, $v{b.slots}));
+			var cls = macro class $name {
+				static function __init__()
+					$b{exprs};
+			};
+			cls.pack = ["helder", "engine", "ui"];
+			cls.meta = [{name: ":keep", pos: Context.currentPos()}];
+			Context.defineType(cls);
+		});
+	}
 	#end
 
 	public static macro function part(tag:String):Expr
 		return partOf(tag);
 
 	#if !macro
-	// (every compiled sheet's rules, the program's)
-	static var index = new CssRuleIndex<Entry>();
-	// (the pseudo-elements' rules apart, by name: an element asked for one no rule styles matches nothing)
-	static final pseudos = new Map<String, CssRuleIndex<Entry>>();
+	// Dense integer slot tables: 0 = main element, 1 = ::before, 2 = ::after, 3 = ::marker
+	static var tableMain = new SlotTable();
+	static var tableBefore = new SlotTable();
+	static var tableAfter = new SlotTable();
+	static var tableMarker = new SlotTable();
 	static final selectors:Array<CssSelector> = [];
 	static final installed = new Map<String, Bool>();
 	static final layers = new Map<String, Int>();
 	static final literals = new Map<String, Literal>();
+	static final mediaGroups:Array<Array<CssMedia>> = [];
 	static var count = 0;
 	static var entries = 0;
+
+	// Dense class slot registry (0..N-1)
+	static final classToSlot = new Map<String, Int>();
+	static final lowerToSlots = new Map<String, Array<Int>>();
+	static final slotToClass:Array<String> = [];
+	static final classBindings = new Map<String, ResolvedSlots>();
+	static final prebound:Array<{value:String, slots:Array<Int>}> = [];
+	static var slotTableVersion = 1;
+	static final EMPTY_SLOTS:Array<Int> = [];
+	static final EMPTY_RESOLVED = new ResolvedSlots(EMPTY_SLOTS, 0, 0);
+
 	// (rules added since an instance last watched their selectors: CssSharing's)
 	static var version = 0;
 	var watched = 0;
@@ -90,17 +137,214 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 	@:allow(helder.engine.ui, helder.platform) static var mediaMatches:Null<(m:CssMedia, ctx:CssMediaContext) -> Bool> = null;
 
 	// (sheets and literals given before the statics are made, a module's __init__'s: taken in when first needed)
+	static var slotQueue:Null<Array<() -> Void>>;
 	static var queue:Null<Array<() -> Void>>;
+
+	// Pre-register compile-time dense integer slot IDs (0..N-1) so they take slots first in deterministic order.
+	public static function registerSlots(tokens:Array<String>)
+		(slotQueue ??= []).push(() -> {
+			for (tok in tokens) internSlot(tok);
+		});
+
+	// Pre-bind a compiled class attribute string (including multi-class `composes` expansions) to its dense slot IDs.
+	public static function bindClass(value:String, slots:Array<Int>)
+		(slotQueue ??= []).push(() -> {
+			prebound.push({value: value, slots: slots});
+			var r = makeResolved(slots);
+			classBindings.set(value, r);
+		});
+
+	// Dense integer slot ID (0..N-1) for a compiled class name, or -1 if no compiled rule references it.
+	public static function slotOf(className:String):Int {
+		take();
+		var id = classToSlot.get(className);
+		return id == null ? -1 : id;
+	}
+
+	// Number of allocated dense integer class slots.
+	public static function slotCount():Int {
+		take();
+		return slotToClass.length;
+	}
+
+	// Directly bind dense integer slot IDs to an element while keeping className/classList in sync.
+	// Subsequent style lookups read el.slotIds / el.slotMaskLo / el.slotMaskHi in O(1) with zero string work.
+	public static function setElementSlots(el:Element, slots:Array<Int>) {
+		take();
+		var ids:Array<Int> = [], names:Array<String> = [];
+		var lo = 0, hi = 0;
+		for (sid in slots) {
+			if (sid < 0 || sid >= slotToClass.length) continue;
+			if (sid < 32) {
+				var bit = 1 << sid;
+				if ((lo & bit) != 0) continue;
+				lo |= bit;
+			} else if (sid < 64) {
+				var bit = 1 << (sid - 32);
+				if ((hi & bit) != 0) continue;
+				hi |= bit;
+			} else {
+				if (ids.contains(sid)) continue;
+			}
+			ids.push(sid);
+			names.push(slotToClass[sid]);
+		}
+		if (names.length == 0) el.removeAttribute("class") else el.setAttribute("class", names.join(" "));
+		el.slotIds = ids.length == 0 ? EMPTY_SLOTS : ids;
+		el.slotMaskLo = lo;
+		el.slotMaskHi = hi;
+		el.slotVersion = slotTableVersion;
+	}
+
+	static function internSlot(name:String):Int {
+		var id = classToSlot.get(name);
+		if (id != null) return id;
+		id = slotToClass.length;
+		slotToClass.push(name);
+		classToSlot.set(name, id);
+		var lo = Css.lower(name);
+		var list = lowerToSlots.get(lo);
+		if (list == null) lowerToSlots.set(lo, [id]) else list.push(id);
+		classBindings.clear();
+		for (b in prebound) classBindings.set(b.value, makeResolved(b.slots));
+		slotTableVersion++;
+		return id;
+	}
+
+	static function makeResolved(slots:Array<Int>):ResolvedSlots {
+		if (slots.length == 0) return EMPTY_RESOLVED;
+		var ids:Array<Int> = [], lo = 0, hi = 0;
+		for (sid in slots) {
+			if (sid < 0) continue;
+			if (sid < 32) {
+				var bit = 1 << sid;
+				if ((lo & bit) != 0) continue;
+				lo |= bit;
+			} else if (sid < 64) {
+				var bit = 1 << (sid - 32);
+				if ((hi & bit) != 0) continue;
+				hi |= bit;
+			} else {
+				if (ids.contains(sid)) continue;
+			}
+			ids.push(sid);
+		}
+		return ids.length == 0 ? EMPTY_RESOLVED : new ResolvedSlots(ids, lo, hi);
+	}
+
+	static function parseClassSlots(raw:String):ResolvedSlots {
+		var ids:Null<Array<Int>> = null;
+		var lo = 0, hi = 0;
+		var i = 0, n = raw.length;
+		while (i < n) {
+			while (i < n && isWs(StringTools.fastCodeAt(raw, i))) i++;
+			var start = i;
+			while (i < n && !isWs(StringTools.fastCodeAt(raw, i))) i++;
+			if (i > start) {
+				var tok = raw.substring(start, i);
+				var sid = classToSlot.get(tok);
+				if (sid != null) {
+					if (sid < 32) {
+						var bit = 1 << sid;
+						if ((lo & bit) != 0) continue;
+						lo |= bit;
+					} else if (sid < 64) {
+						var bit = 1 << (sid - 32);
+						if ((hi & bit) != 0) continue;
+						hi |= bit;
+					} else {
+						if (ids != null && ids.contains(sid)) continue;
+					}
+					if (ids == null) ids = [];
+					ids.push(sid);
+				}
+			}
+		}
+		return ids == null ? EMPTY_RESOLVED : new ResolvedSlots(ids, lo, hi);
+	}
+
+	static function parseClassSlotsQuirks(raw:String):ResolvedSlots {
+		var ids:Null<Array<Int>> = null;
+		var lo = 0, hi = 0;
+		var i = 0, n = raw.length;
+		while (i < n) {
+			while (i < n && isWs(StringTools.fastCodeAt(raw, i))) i++;
+			var start = i;
+			while (i < n && !isWs(StringTools.fastCodeAt(raw, i))) i++;
+			if (i > start) {
+				var tok = Css.lower(raw.substring(start, i));
+				var list = lowerToSlots.get(tok);
+				if (list != null) for (sid in list) {
+					if (sid < 32) {
+						var bit = 1 << sid;
+						if ((lo & bit) != 0) continue;
+						lo |= bit;
+					} else if (sid < 64) {
+						var bit = 1 << (sid - 32);
+						if ((hi & bit) != 0) continue;
+						hi |= bit;
+					} else {
+						if (ids != null && ids.contains(sid)) continue;
+					}
+					if (ids == null) ids = [];
+					ids.push(sid);
+				}
+			}
+		}
+		return ids == null ? EMPTY_RESOLVED : new ResolvedSlots(ids, lo, hi);
+	}
+
+	static inline function isWs(c:Int):Bool
+		return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D;
+
+	static function resolveElementSlots(el:Element) {
+		if (el.slotVersion == slotTableVersion) return;
+		var raw = el.getAttribute("class");
+		if (raw == null || raw == "") {
+			el.slotIds = EMPTY_SLOTS;
+			el.slotMaskLo = 0;
+			el.slotMaskHi = 0;
+			el.slotVersion = slotTableVersion;
+			return;
+		}
+		var doc = el.ownerDocument;
+		if (doc != null && doc.mode == Quirks) {
+			var q = parseClassSlotsQuirks(raw);
+			el.slotIds = q.ids;
+			el.slotMaskLo = q.maskLo;
+			el.slotMaskHi = q.maskHi;
+			el.slotVersion = slotTableVersion;
+			return;
+		}
+		var cached = classBindings.get(raw);
+		if (cached == null) {
+			cached = parseClassSlots(raw);
+			classBindings.set(raw, cached);
+		}
+		el.slotIds = cached.ids;
+		el.slotMaskLo = cached.maskLo;
+		el.slotMaskHi = cached.maskHi;
+		el.slotVersion = slotTableVersion;
+	}
 
 	// a compiled sheet's rules (CompiledSheet's data), once by its key; order: each rule's place (a user agent part's in html.css)
 	public static function sheet(key:String, data:String, ?order:Array<Int>)
 		(queue ??= []).push(() -> add(key, data, order));
 
 	static function take() {
+		var sq = slotQueue;
+		if (sq != null) {
+			slotQueue = null;
+			for (f in sq) f();
+		}
 		var q = queue;
 		if (q == null) return;
 		queue = null;
 		for (f in q) f();
+		tableMain.finalize();
+		tableBefore.finalize();
+		tableAfter.finalize();
+		tableMarker.finalize();
 	}
 
 	static function add(key:String, data:String, order:Null<Array<Int>>) {
@@ -125,12 +369,22 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		var c = CompiledSheet.compile(sheet);
 		if (c.why != null) return '${c.why}: the cascade needs a build';
 		for (s in sheets) if (s.key == key) s.data = c.data;
-		index = new CssRuleIndex();
-		pseudos.clear();
+		tableMain = new SlotTable();
+		tableBefore = new SlotTable();
+		tableAfter = new SlotTable();
+		tableMarker = new SlotTable();
 		selectors.resize(0);
 		layers.clear();
+		mediaGroups.resize(0);
+		Entry.every.resize(0);
 		count = 0;
+		entries = 0;
+		slotTableVersion++;
 		for (s in sheets) install(s.data, s.order);
+		tableMain.finalize();
+		tableBefore.finalize();
+		tableAfter.finalize();
+		tableMarker.finalize();
 		version++;
 		helder.engine.ui.Page.restyleAll();
 		return null;
@@ -145,18 +399,21 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 					var at = order == null ? 1000000 + count : order[k];
 					k++;
 					count++;
-					var rule = new Rule(s.origin, declarations, layerOf(s.origin, layer), at, media.length == 0 ? null : media);
+					var mediaId = -1;
+					if (media.length > 0) {
+						mediaId = mediaGroups.length;
+						mediaGroups.push(media);
+					}
+					var rule = new Rule(s.origin, declarations, layerOf(s.origin, layer), at, media.length == 0 ? null : media, mediaId);
 					for (sel in sels) {
-						var name = switch sel.pseudo {
-							case null: null;
-							case Before: "before";
-							case After: "after";
-							case Marker: "marker";
+						var tbl = switch sel.pseudo {
+							case null: tableMain;
+							case Before: tableBefore;
+							case After: tableAfter;
+							case Marker: tableMarker;
 							case _: continue;
 						}
-						var idx = name == null ? index : pseudos.get(name);
-						if (idx == null) pseudos.set(name, idx = new CssRuleIndex());
-						idx.add(sel, new Entry(rule, cast sel.specificity, entries++));
+						tbl.add(sel, new Entry(rule, cast sel.specificity, entries++), internSlot);
 						selectors.push(sel);
 					}
 					version++;
@@ -198,11 +455,14 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		(queue ??= []).push(() -> if (!literals.exists(text)) literals.set(text, new Literal(Lambda.count(literals), declarations)));
 
 	final made = new ObjectMap<Element, CompiledBoxStyle>();
-	// (each parent's children's styles by their rules: a parent's NONE at the root)
-	final kept = new ObjectMap<CompiledBoxStyle, Map<String, CompiledBoxStyle>>();
+	// (each parent's children's styles indexed by matched entry IDs in an integer trie: zero string allocation)
+	final kept = new ObjectMap<CompiledBoxStyle, RuleCacheNode>();
 	var media:Null<CssMediaContext>;
+	final mediaCache:Array<Int> = [];
 	var rootSize = 16.0;
-	final matched:Array<CssIndexed<Entry>> = [];
+	final matched:Array<SlotEntry> = [];
+	final revalBuf:Array<CssSelector> = [];
+	final resultsBuf:Array<Bool> = [];
 	final sharer = new CssSharing<CompiledBoxStyle>();
 	final bloom = new helder.engine.css.CssBloom();
 
@@ -228,6 +488,8 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		take();
 		if (watched != version) {
 			watched = version;
+			kept.clear();
+			mediaCache.resize(0);
 			sharer.unwatch();
 			sharer.clear();
 			for (sel in selectors) sharer.watch(sel);
@@ -241,25 +503,44 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		return s;
 	}
 
-	static function pseudoOf(which:Null<String>):Null<CssPseudoElement>
+	static inline function pseudoIndex(which:Null<String>):Int
 		return switch which {
-			case null: null;
-			case "before": Before;
-			case "after": After;
-			case "marker": Marker;
-			case _: Backdrop;
+			case null: 0;
+			case "before": 1;
+			case "after": 2;
+			case "marker": 3;
+			case _: 4;
 		}
 
-	function under(list:Array<CssMedia>):Bool {
+	static inline function tableFor(which:Null<String>):Null<SlotTable>
+		return switch which {
+			case null: tableMain;
+			case "before": tableBefore;
+			case "after": tableAfter;
+			case "marker": tableMarker;
+			case _: null;
+		}
+
+	inline function under(mediaId:Int):Bool
+		return mediaId < 0 ? true : (mediaId < mediaCache.length && mediaCache[mediaId] != 0 ? mediaCache[mediaId] == 2 : evalMedia(mediaId));
+
+	function evalMedia(mediaId:Int):Bool {
 		var m = mediaMatches;
-		if (m == null || media == null) return true;
-		for (q in list) if (!m(q, media)) return false;
-		return true;
+		var ok = true;
+		if (m != null && media != null) {
+			for (q in mediaGroups[mediaId]) if (!m(q, media)) {
+				ok = false;
+				break;
+			}
+		}
+		while (mediaCache.length <= mediaId) mediaCache.push(0);
+		mediaCache[mediaId] = ok ? 2 : 1;
+		return ok;
 	}
 
 	// (el's style, or a pseudo-element's: a sibling's or cousin's taken
-	// before matching (CssSharing), else its rules matched, its style the one
-	// made before for them under this parent)
+	// before matching (CssSharing), else its rules matched via O(1) slot
+	// tables, its style the one made before for them under this parent)
 	function compute(el:Element, pseudo:Null<String>, parent:Null<CompiledBoxStyle>):CompiledBoxStyle {
 		var root = el.parentElement == null && pseudo == null;
 		var attribute = pseudo == null ? el.getAttribute("style") : null;
@@ -269,42 +550,48 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 			if (c != null) return c.style;
 		}
 		matched.resize(0);
-		var idx = pseudo == null ? index : pseudos.get(pseudo);
-		if (pseudo == null) bloom.moveTo(el);
-		if (idx != null) idx.matching(el, matched, pseudo == null ? bloom : null, null, sharer.hasCache);
-		var reval = idx == null ? [] : idx.revalidate.copy(), results = idx == null ? [] : idx.revalidated.copy();
-		var want = pseudoOf(pseudo);
-		var key = new StringBuf();
-		if (root) key.add("r");
-		if (pseudo != null) key.add(pseudo);
-		var mine:Array<CssIndexed<Entry>> = [];
-		for (e in matched) {
-			if (e.selector.pseudo != want) continue;
-			var m = e.value.rule.media;
-			if (m != null && !under(m)) continue;
-			mine.push(e);
-			key.addChar(",".code);
-			key.add(e.value.id);
+		revalBuf.resize(0);
+		resultsBuf.resize(0);
+		var tbl = tableFor(pseudo);
+		if (tbl != null && tbl.count > 0) {
+			resolveElementSlots(el);
+			if (pseudo == null && tbl.hasComplex) bloom.moveTo(el);
+			tbl.match(el, matched, pseudo == null && tbl.hasComplex ? bloom : null, sharer.hasCache, revalBuf, resultsBuf);
+		}
+		var parentKey = parent ?? NONE;
+		var node = kept.get(parentKey);
+		if (node == null) kept.set(parentKey, node = new RuleCacheNode());
+		node = node.next((root ? 1 : 0) | (pseudoIndex(pseudo) << 1));
+		var mineCount = 0;
+		for (i in 0...matched.length) {
+			var e = matched[i];
+			if (!under(e.entry.rule.mediaId)) continue;
+			if (mineCount != i) matched[mineCount] = e;
+			mineCount++;
+			node = node.next(e.entry.id);
 		}
 		var lit = attribute == null ? null : literals.get(attribute);
-		if (lit != null) {
-			key.addChar("|".code);
-			key.add(lit.id);
+		if (lit != null) node = node.next(-2 - lit.id);
+		var s = node.style;
+		if (s == null) node.style = s = make(matched, mineCount, lit, parent, root, pseudo);
+		if (sig != null && revalBuf.length <= CssSharing.REVALIDATE) {
+			var reval = revalBuf.length == 0 ? EMPTY_REVAL : revalBuf.copy();
+			var results = resultsBuf.length == 0 ? EMPTY_RESULTS : resultsBuf.copy();
+			sharer.remember(el, parent, attribute, "", sig, s, reval, results, false);
 		}
-		var byRules = kept.get(parent ?? NONE);
-		if (byRules == null) kept.set(parent ?? NONE, byRules = new Map());
-		var k = key.toString(), s = byRules.get(k);
-		if (s == null) byRules.set(k, s = make(mine, lit, parent, root, pseudo));
-		if (sig != null && reval.length <= CssSharing.REVALIDATE) sharer.remember(el, parent, attribute, "", sig, s, reval, results, false);
 		return s;
 	}
 
+	static final EMPTY_REVAL:Array<CssSelector> = [];
+	static final EMPTY_RESULTS:Array<Bool> = [];
+
 	// (a style of these rules: cascaded per property, computed, display blockified, overflow paired)
-	function make(mine:Array<CssIndexed<Entry>>, lit:Null<Literal>, parent:Null<CompiledBoxStyle>, root:Bool, pseudo:Null<String>):CompiledBoxStyle {
+	function make(mine:Array<SlotEntry>, mineCount:Int, lit:Null<Literal>, parent:Null<CompiledBoxStyle>, root:Bool, pseudo:Null<String>):CompiledBoxStyle {
 		var out:Array<CssCandidate> = [], n = 0;
-		for (e in mine) {
-			var r = e.value.rule;
-			for (d in r.declarations) out.push(CssResolver.candidate(d, r.origin, false, r.layer, e.value.specificity, r.order * 4096 + n++));
+		for (i in 0...mineCount) {
+			var e = mine[i].entry;
+			var r = e.rule;
+			for (d in r.declarations) out.push(CssResolver.candidate(d, r.origin, false, r.layer, e.specificity, r.order * 4096 + n++));
 		}
 		if (lit != null) for (d in lit.declarations) out.push(CssResolver.candidate(d, Author, true, CssResolver.UNLAYERED, 0, n++));
 		CssResolver.rank(out);
@@ -376,8 +663,10 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 
 	public function pseudo(el:Element, which:String):Null<BoxStyle> {
 		if (which != "marker" && which != "before" && which != "after") return null;
+		take();
 		// (no rule for it: no ::before or ::after)
-		if (which != "marker" && !pseudos.exists(which)) return null;
+		if (which == "before" && tableBefore.count == 0) return null;
+		if (which == "after" && tableAfter.count == 0) return null;
 		var own = of(el);
 		// (a list item's marker: none where its type and image are none, as the cascade's counters make none)
 		if (which == "marker" && (!own.listItem || own.keyword("list-style-type") == "none" && own.keyword("list-style-image") == "none")) return null;
@@ -444,6 +733,7 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 	public function resize(next:CssMediaContext, ?later:Element->Bool):Null<Array<Element>> {
 		var same = holds(next);
 		media = next;
+		mediaCache.resize(0);
 		if (same) return [];
 		kept.clear();
 		sharer.clear();
@@ -576,6 +866,329 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 }
 
 #if !macro
+// Pre-resolved dense class slots + 64-bit bitmask for an element's class attribute.
+private class ResolvedSlots {
+	public final ids:Array<Int>;
+	public final maskLo:Int;
+	public final maskHi:Int;
+
+	public function new(ids:Array<Int>, maskLo:Int, maskHi:Int) {
+		this.ids = ids;
+		this.maskLo = maskLo;
+		this.maskHi = maskHi;
+	}
+}
+
+// Integer-keyed trie caching CompiledBoxStyle per matched entry sequence under a parent style.
+private class RuleCacheNode {
+	public var style:Null<CompiledBoxStyle> = null;
+	var firstKey:Int = -1;
+	var firstChild:Null<RuleCacheNode> = null;
+	var rest:Null<IntMap<RuleCacheNode>> = null;
+
+	public function new() {}
+
+	public inline function next(key:Int):RuleCacheNode {
+		if (firstChild == null) {
+			firstKey = key;
+			return firstChild = new RuleCacheNode();
+		}
+		if (firstKey == key) return firstChild;
+		if (rest == null) rest = new IntMap();
+		var c = rest.get(key);
+		if (c == null) rest.set(key, c = new RuleCacheNode());
+		return c;
+	}
+}
+
+// AOT-classified rule entry stored in a dense SlotTable bucket.
+private class SlotEntry {
+	public final selector:CssSelector;
+	public final entry:Entry;
+	public final order:Int;
+	public final fast:Bool;
+	public final reqTag:Int;
+	public final reqTagName:Null<String>;
+	public final reqLo:Int;
+	public final reqHi:Int;
+	public final reqExtra:Null<Array<Int>>;
+	public final negLo:Int;
+	public final negHi:Int;
+	public final negExtra:Null<Array<Int>>;
+	public final stateMask:Int;
+	public final negStateMask:Int;
+
+	public function new(selector:CssSelector, entry:Entry, order:Int, fast:Bool, reqTag:Int, reqTagName:Null<String>, reqLo:Int, reqHi:Int,
+			reqExtra:Null<Array<Int>>, negLo:Int, negHi:Int, negExtra:Null<Array<Int>>, stateMask:Int, negStateMask:Int) {
+		this.selector = selector;
+		this.entry = entry;
+		this.order = order;
+		this.fast = fast;
+		this.reqTag = reqTag;
+		this.reqTagName = reqTagName;
+		this.reqLo = reqLo;
+		this.reqHi = reqHi;
+		this.reqExtra = reqExtra;
+		this.negLo = negLo;
+		this.negHi = negHi;
+		this.negExtra = negExtra;
+		this.stateMask = stateMask;
+		this.negStateMask = negStateMask;
+	}
+}
+
+// Dense O(1) Vector-indexed rule table for closed-world styles (class slot IDs & HTML tag IDs).
+private class SlotTable {
+	final classBuckets:Array<Null<Array<SlotEntry>>> = [];
+	final tagBuckets:Array<Null<Array<SlotEntry>>> = [];
+	var classVec:Null<Vector<Null<Array<SlotEntry>>>> = null;
+	var tagVec:Null<Vector<Null<Array<SlotEntry>>>> = null;
+	var otherTagBuckets:Null<Map<String, Array<SlotEntry>>> = null;
+	var idBuckets:Null<Map<String, Array<SlotEntry>>> = null;
+	var attrBuckets:Null<Array<{written:String, lower:String, entries:Array<SlotEntry>}>> = null;
+	final rootBucket:Array<SlotEntry> = [];
+	final universalBucket:Array<SlotEntry> = [];
+	public var count(default, null) = 0;
+	public var hasComplex(default, null) = false;
+	var dirty = false;
+
+	public function new() {}
+
+	public function add(sel:CssSelector, entry:Entry, internSlot:String->Int) {
+		var order = count++;
+		dirty = true;
+		var fast = sel.compounds.length == 1 && sel.relative == null;
+		var reqTag = 0;
+		var reqTagName:Null<String> = null;
+		var reqLo = 0, reqHi = 0;
+		var reqExtra:Null<Array<Int>> = null;
+		var negLo = 0, negHi = 0;
+		var negExtra:Null<Array<Int>> = null;
+		var stateMask = 0, negStateMask = 0;
+		var primarySlot = -1;
+
+		if (fast) {
+			var comp = sel.compounds[0];
+			for (s in comp) switch s {
+				case Class(name):
+					var sid = internSlot(name);
+					if (primarySlot < 0) primarySlot = sid;
+					if (sid < 32) reqLo |= 1 << sid
+					else if (sid < 64) reqHi |= 1 << (sid - 32)
+					else {
+						if (reqExtra == null) reqExtra = [];
+						if (!reqExtra.contains(sid)) reqExtra.push(sid);
+					}
+				case Type(name, AnyNamespace):
+					var low = Css.lower(name);
+					var tid = Tags.id(low);
+					if (tid > 0 && (reqTag == 0 || reqTag == tid)) {
+						reqTag = tid;
+						reqTagName = name;
+					} else fast = false;
+				case Universal(AnyNamespace):
+				case Pseudo(State(bits, _)):
+					stateMask |= bits;
+				case Pseudo(Not(list)):
+					for (ns in list) {
+						if (ns.compounds.length == 1 && ns.relative == null && ns.compounds[0].length == 1) {
+							switch ns.compounds[0][0] {
+								case Class(name):
+									var sid = internSlot(name);
+									if (sid < 32) negLo |= 1 << sid
+									else if (sid < 64) negHi |= 1 << (sid - 32)
+									else {
+										if (negExtra == null) negExtra = [];
+										if (!negExtra.contains(sid)) negExtra.push(sid);
+									}
+								case Pseudo(State(bits, _)):
+									negStateMask |= bits;
+								case _:
+									fast = false;
+							}
+						} else {
+							fast = false;
+						}
+					}
+				case _:
+					fast = false;
+			}
+		}
+
+		// File into single bucket matching CssSelector.bucket
+		var slotForBucket = -1;
+		switch sel.bucket {
+			case ByClass(_):
+				var last = sel.compounds[sel.compounds.length - 1];
+				for (s in last) switch s {
+					case Class(name):
+						slotForBucket = internSlot(name);
+						break;
+					case _:
+				}
+				// Primary slot is guaranteed present when iterating classBuckets[slotForBucket]
+				if (fast && slotForBucket >= 0) {
+					if (slotForBucket < 32) reqLo &= ~(1 << slotForBucket)
+					else if (slotForBucket < 64) reqHi &= ~(1 << (slotForBucket - 32))
+					else if (reqExtra != null) {
+						reqExtra.remove(slotForBucket);
+						if (reqExtra.length == 0) reqExtra = null;
+					}
+				}
+			case _:
+		}
+
+		if (!fast) hasComplex = true;
+		var se = new SlotEntry(sel, entry, order, fast, reqTag, reqTagName, reqLo, reqHi, reqExtra, negLo, negHi, negExtra, stateMask, negStateMask);
+
+		switch sel.bucket {
+			case ById(k):
+				if (idBuckets == null) idBuckets = new Map();
+				var a = idBuckets.get(k);
+				if (a == null) idBuckets.set(k, a = []);
+				a.push(se);
+			case ByClass(_):
+				while (classBuckets.length <= slotForBucket) classBuckets.push(null);
+				var a = classBuckets[slotForBucket];
+				if (a == null) classBuckets[slotForBucket] = a = [];
+				a.push(se);
+			case ByTag(keys):
+				for (k in keys) {
+					var tid = Tags.id(k);
+					if (tid > 0) {
+						while (tagBuckets.length <= tid) tagBuckets.push(null);
+						var a = tagBuckets[tid];
+						if (a == null) tagBuckets[tid] = a = [];
+						a.push(se);
+					} else {
+						if (otherTagBuckets == null) otherTagBuckets = new Map();
+						var a = otherTagBuckets.get(k);
+						if (a == null) otherTagBuckets.set(k, a = []);
+						a.push(se);
+					}
+				}
+			case ByRoot:
+				rootBucket.push(se);
+			case ByAttribute(name):
+				var lower = Css.lower(name);
+				if (attrBuckets == null) attrBuckets = [];
+				var found:Null<Array<SlotEntry>> = null;
+				for (ab in attrBuckets) if (ab.lower == lower) {
+					found = ab.entries;
+					break;
+				}
+				if (found == null) attrBuckets.push({written: name, lower: lower, entries: [se]}) else found.push(se);
+			case Anywhere:
+				universalBucket.push(se);
+		}
+	}
+
+	public function finalize() {
+		if (!dirty) return;
+		dirty = false;
+		classVec = classBuckets.length == 0 ? null : Vector.fromArrayCopy(classBuckets);
+		tagVec = tagBuckets.length == 0 ? null : Vector.fromArrayCopy(tagBuckets);
+	}
+
+	static function hasAllSlots(slots:Null<Array<Int>>, req:Array<Int>):Bool {
+		if (slots == null) return false;
+		for (r in req) if (!slots.contains(r)) return false;
+		return true;
+	}
+
+	static function hasAnySlot(slots:Null<Array<Int>>, neg:Array<Int>):Bool {
+		if (slots == null) return false;
+		for (r in neg) if (slots.contains(r)) return true;
+		return false;
+	}
+
+	public function match(el:Element, out:Array<SlotEntry>, bloom:Null<helder.engine.css.CssBloom>, hasCache:Null<CssHasCache>,
+			reval:Array<CssSelector>, results:Array<Bool>) {
+		var slots = el.slotIds;
+		var mLo = el.slotMaskLo, mHi = el.slotMaskHi;
+		var st = el.state;
+		var tid = el.htmlTagId();
+		var doc = el.ownerDocument;
+		var isHtmlDoc = doc == null || doc.contentType == "text/html";
+
+		inline function check(list:Null<Array<SlotEntry>>) {
+			if (list != null) for (i in 0...list.length) {
+				var e = list[i];
+				if (e.fast) {
+					if (e.stateMask != 0 && (st & e.stateMask) != e.stateMask) continue;
+					if (e.negStateMask != 0 && (st & e.negStateMask) != 0) continue;
+					if (e.reqTag != 0 && (tid == e.reqTag ? !isHtmlDoc : el.localName != e.reqTagName)) continue;
+					if ((mLo & e.reqLo) != e.reqLo || (mHi & e.reqHi) != e.reqHi) continue;
+					if (e.reqExtra != null && !hasAllSlots(slots, e.reqExtra)) continue;
+					if ((mLo & e.negLo) != 0 || (mHi & e.negHi) != 0) continue;
+					if (e.negExtra != null && hasAnySlot(slots, e.negExtra)) continue;
+					out.push(e);
+				} else {
+					if (bloom != null && !bloom.mightMatch(e.selector)) continue;
+					var yes = CssMatcher.matches(e.selector, el, null, hasCache, null);
+					if (!e.selector.local) {
+						reval.push(e.selector);
+						results.push(yes);
+					}
+					if (yes) out.push(e);
+				}
+			}
+		}
+
+		// 1. O(1) dense class slot lookup via Vector
+		var cv = classVec;
+		if (cv != null && slots != null) {
+			var cvLen = cv.length;
+			for (k in 0...slots.length) {
+				var sid = slots[k];
+				if (sid >= 0 && sid < cvLen) check(cv[sid]);
+			}
+		}
+
+		// 2. O(1) dense HTML tag lookup via Vector
+		var tv = tagVec;
+		if (tv != null) {
+			if (tid > 0) {
+				if (tid < tv.length) check(tv[tid]);
+			} else {
+				var low = Css.lower(el.localName);
+				var lowTid = Tags.id(low);
+				if (lowTid > 0 && lowTid < tv.length) check(tv[lowTid]);
+				if (otherTagBuckets != null) check(otherTagBuckets.get(low));
+			}
+		} else if (otherTagBuckets != null) {
+			check(otherTagBuckets.get(Css.lower(el.localName)));
+		}
+
+		// 3. ID bucket (only if any rule uses #id)
+		if (idBuckets != null) {
+			var id = el.getAttribute("id");
+			if (id != null && id != "") check(idBuckets.get(Css.lower(id)));
+		}
+
+		// 4. Attribute buckets (only if any rule is bucketed by attribute)
+		if (attrBuckets != null) {
+			for (ab in attrBuckets)
+				if (el.hasAttributeNS(null, ab.written) || (ab.lower != ab.written && el.hasAttributeNS(null, ab.lower)))
+					check(ab.entries);
+		}
+
+		// 5. :root and universal buckets
+		if (rootBucket.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE) check(rootBucket);
+		if (universalBucket.length > 0) check(universalBucket);
+
+		// Insertion sort matched entries by registration order (few items, mostly already ordered)
+		for (i in 1...out.length) {
+			var e = out[i], j = i;
+			while (j > 0 && out[j - 1].order > e.order) {
+				out[j] = out[j - 1];
+				j--;
+			}
+			out[j] = e;
+		}
+	}
+}
+
 // (a compiled style rule: its origin, declarations, layer, order, media queries)
 private class Rule {
 	public final origin:CssOrigin;
@@ -583,13 +1196,15 @@ private class Rule {
 	public final layer:Int;
 	public final order:Int;
 	public final media:Null<Array<CssMedia>>;
+	public final mediaId:Int;
 
-	public function new(origin, declarations, layer, order, media) {
+	public function new(origin, declarations, layer, order, media, mediaId) {
 		this.origin = origin;
 		this.declarations = declarations;
 		this.layer = layer;
 		this.order = order;
 		this.media = media;
+		this.mediaId = mediaId;
 	}
 }
 

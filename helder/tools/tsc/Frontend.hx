@@ -71,6 +71,9 @@ class Frontend implements helder.tools.compiler.Plugin {
 			if (css.length > 0) {
 				actx.configMacros.push('helder.engine.css.CssModule.defineTypeScript(${haxe.Json.stringify(css)})');
 				actx.classes.push(new core.Globals.GlobalTypePath(["helder", "js"], "CssModuleKeep"));
+				var cssSlots = project.css.slots();
+				if (cssSlots.tokens.length > 0)
+					actx.configMacros.push('helder.engine.ui.CompiledStyles.defineSlots(${haxe.Json.stringify(cssSlots)})');
 			}
 			// (its literal style attributes: each renderer's, made when typed, helder.tools.tsc.api.Styles)
 			var styles = helder.tools.tsc.lower.Tsx.styles(project);
