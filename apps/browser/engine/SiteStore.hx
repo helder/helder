@@ -7,18 +7,23 @@ import helder.web.storage.Paths;
 
 #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 import hxmc.Platform;
+import hxmc.unsafe.*;
 #end
 
 using StringTools;
 
-#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && hxmc.target != "windows-x86_64" && hxmc.target != "windows-arm64")
+#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 @:hxmc.c @:hxmc.fast extern class SiteStorePosix {
 	static function getpid():Int;
 	static function kill(pid:Int, sig:Int):Int;
 }
-#elseif (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+
 @:hxmc.c @:hxmc.fast @:hxmc.lib("kernel32") extern class SiteStoreWin {
 	static function GetCurrentProcessId():Int;
+	static function OpenProcess(access:Int, inheritHandle:Int, pid:Int):Ptr;
+	static function GetExitCodeProcess(handle:Ptr, exitCode:Ptr):Int;
+	static function CloseHandle(handle:Ptr):Int;
+	static function GetLastError():Int;
 }
 #end
 
@@ -464,6 +469,7 @@ class SiteStore {
 	static function trimTrailingSlashes(p:String):String {
 		var s = p;
 		while (s.length > 1 && (s.endsWith("/") || s.endsWith("\\"))) {
+			if (s.length == 3 && s.charCodeAt(1) == ':'.code) break;
 			s = s.substr(0, s.length - 1);
 		}
 		return s;
@@ -514,20 +520,39 @@ class SiteStore {
 	}
 
 	@:typescript public static function currentPid():Int {
-		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && hxmc.target != "windows-x86_64" && hxmc.target != "windows-arm64")
-		return SiteStorePosix.getpid();
-		#elseif (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
-		return SiteStoreWin.GetCurrentProcessId();
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		return Platform.os() == Platform.WINDOWS ? SiteStoreWin.GetCurrentProcessId() : SiteStorePosix.getpid();
 		#else
 		return 1;
 		#end
 	}
 
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	@:hxmc.unsafe(gc)
+	static function winPidAlive(pid:Int):Bool {
+		// PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+		var h = SiteStoreWin.OpenProcess(0x1000, 0, pid);
+		if (h.isNull()) {
+			// ERROR_ACCESS_DENIED (5) means the process exists with higher privilege
+			return SiteStoreWin.GetLastError() == 5;
+		}
+		var alive = Arena.scopedValue(a -> {
+			var code = a.alloc(4, 4);
+			Mem.setI32(code, 0, 0);
+			var ok = SiteStoreWin.GetExitCodeProcess(h, code) != 0;
+			// STILL_ACTIVE = 259
+			ok && Mem.getI32(code, 0) == 259;
+		});
+		SiteStoreWin.CloseHandle(h);
+		return alive;
+	}
+	#end
+
 	static function isPidAlive(pid:Int):Bool {
 		if (pid <= 0) return false;
 		if (pid == currentPid()) return true;
-		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && hxmc.target != "windows-x86_64" && hxmc.target != "windows-arm64")
-		return SiteStorePosix.kill(pid, 0) == 0;
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		return Platform.os() == Platform.WINDOWS ? winPidAlive(pid) : SiteStorePosix.kill(pid, 0) == 0;
 		#else
 		return true;
 		#end

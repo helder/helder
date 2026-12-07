@@ -33,7 +33,8 @@ private typedef CookieEntry = {
 	secure:Bool,
 	httpOnly:Bool,
 	expiresAt:Float,
-	?origin:String
+	?origin:String,
+	?createdAt:Float
 }
 
 private class CacheEntry {
@@ -108,6 +109,7 @@ class NetworkService {
 	public final siteStore:SiteStore;
 	final cookiesBySite = new Map<String, Map<String, Array<CookieEntry>>>();
 	final loadedSites = new Map<String, Bool>();
+	var lastCookieCreated:Float = 0.0;
 
 	// In-flight deduplication: normalized URL -> awaiting continuations
 	final inflight = new Map<String, Array<IContinuation<NetResponse>>>();
@@ -932,8 +934,14 @@ class NetworkService {
 		}
 
 		if (matched.length == 0) return "";
-		// RFC 6265 §5.4: cookies with longer paths are listed before shorter paths
-		matched.sort((a, b) -> b.path.length - a.path.length);
+		// RFC 6265 §5.4: cookies with longer paths first, then earlier creation-times
+		matched.sort((a, b) -> {
+			var dp = b.path.length - a.path.length;
+			if (dp != 0) return dp;
+			var ca = a.createdAt ?? 0.0;
+			var cb = b.createdAt ?? 0.0;
+			return ca < cb ? -1 : (ca > cb ? 1 : 0);
+		});
 
 		var pairs:Array<String> = [];
 		for (c in matched) {
@@ -1053,6 +1061,9 @@ class NetworkService {
 			return;
 		}
 
+		var existingCreated = (list != null && existingIdx >= 0 && list[existingIdx].createdAt != null) ? list[existingIdx].createdAt : 0.0;
+		var createdAt = existingCreated > 0.0 ? existingCreated : nextCookieCreated(now);
+
 		var entry:CookieEntry = {
 			name: name,
 			value: value,
@@ -1062,7 +1073,8 @@ class NetworkService {
 			secure: secure,
 			httpOnly: httpOnly,
 			expiresAt: expiresAt,
-			origin: reqOrigin
+			origin: reqOrigin,
+			createdAt: createdAt
 		};
 
 		if (siteJar == null) {
@@ -1080,6 +1092,13 @@ class NetworkService {
 		}
 		if (oldOrigin != "" && oldOrigin != reqOrigin) persistOriginCookies(ts, oldOrigin);
 		persistOriginCookies(ts, reqOrigin);
+	}
+
+	function nextCookieCreated(nowSec:Float):Float {
+		var t = nowSec * 1000.0;
+		if (t <= lastCookieCreated) t = lastCookieCreated + 0.001;
+		lastCookieCreated = t;
+		return t;
 	}
 
 	static inline function resolveTopSite(url:String, ?topSite:String):String {
@@ -1117,6 +1136,8 @@ class NetworkService {
 					var exp:Float = item.expiresAt != null ? (item.expiresAt : Float) : 0.0;
 					if (exp > 0 && now >= exp) continue;
 					var dom:String = (item.domain : String).toLowerCase();
+					var created:Float = item.createdAt != null ? (item.createdAt : Float) : 0.0;
+					if (created > lastCookieCreated) lastCookieCreated = created;
 					var entry:CookieEntry = {
 						name: item.name,
 						value: item.value != null ? Std.string(item.value) : "",
@@ -1126,7 +1147,8 @@ class NetworkService {
 						secure: item.secure == true,
 						httpOnly: item.httpOnly == true,
 						expiresAt: exp,
-						origin: (item.origin != null && Std.isOfType(item.origin, String)) ? item.origin : (originLabel != "" ? originLabel : 'https://$dom')
+						origin: (item.origin != null && Std.isOfType(item.origin, String)) ? item.origin : (originLabel != "" ? originLabel : 'https://$dom'),
+						createdAt: created
 					};
 					if (siteJar == null) {
 						siteJar = new Map<String, Array<CookieEntry>>();

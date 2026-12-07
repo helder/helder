@@ -13,6 +13,13 @@ import haxe.macro.Expr;
 // GetProcAddress: helder.platform.windows.Library), a DLL the system may lack
 // (Media Foundation: Windows' N editions, Server without the feature).
 class Dl {
+	public static function buildPlatform():Array<Field> {
+		var t = Context.definedValue("hxmc.target");
+		var os = Context.definedValue("helder.os");
+		var win = t != null ? StringTools.startsWith(t, "windows-") : (os != null ? os == "windows" : Sys.systemName() == "Windows");
+		return build(win);
+	}
+
 	public static function build(win = false):Array<Field> {
 		var out:Array<Field> = [];
 		var loads:Array<Expr> = [];

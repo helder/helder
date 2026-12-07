@@ -191,8 +191,15 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 		// the run's time later; what has been waited on a moment, a server's
 		// accept, an idle read, holds no frame up)
 		var start = haxe.Timer.stamp();
-		while (count == 0 && io.pending() > 0 && start - submitted < 0.5 && haxe.Timer.stamp() - start < 0.5)
-			io.poll(0.002, -1);
+		while (count == 0 && (io.pending() > 0 || checks.length > 0) && start - submitted < 0.5 && haxe.Timer.stamp() - start < 0.5) {
+			posts();
+			var i = 0;
+			while (i < checks.length) {
+				if (checks[i]()) checks.splice(i, 1) else i++;
+			}
+			if (count > 0) break;
+			if (io.pending() > 0) io.poll(0.002, -1) else Sys.sleep(0.002);
+		}
 		#if target.threaded
 		var spins = 0, until = haxe.Timer.stamp() + 60;
 		while (true) {

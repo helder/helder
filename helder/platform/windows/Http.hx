@@ -165,16 +165,16 @@ class Http {
 		return session;
 	}
 
-	// (WINHTTP_OPTION_URL = 23: final URL after redirects)
+	// (WINHTTP_OPTION_URL = 34: final URL after redirects)
 	static function urlOf(req:Ptr, fallback:String):String {
 		var len = LibC.malloc(4);
 		Mem.setI32(len, 0, 0);
-		WinHttpApi.WinHttpQueryOption(req, 23, Ptr.nil(), len);
+		WinHttpApi.WinHttpQueryOption(req, 34, Ptr.nil(), len);
 		var n = Mem.getI32(len, 0);
 		var out = fallback;
 		if (n > 0) {
 			var buf:Ptr<UInt16> = LibC.malloc(n + 2);
-			if (WinHttpApi.WinHttpQueryOption(req, 23, buf, len)) {
+			if (WinHttpApi.WinHttpQueryOption(req, 34, buf, len)) {
 				var chars = Std.int(Mem.getI32(len, 0) / 2);
 				while (chars > 0 && buf[chars - 1] == 0) chars--;
 				if (chars > 0) {
@@ -193,6 +193,7 @@ class Http {
 	@:coroutine static function await(ctx:Ptr, event:Int, url:String) {
 		var loop = Loop.current();
 		loop.hold();
+		loop.submitted = haxe.Timer.stamp();
 		var e = Async.suspendCancellable(cont -> {
 			var done = false;
 			loop.check(() -> {

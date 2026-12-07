@@ -19,7 +19,7 @@ import { createFixtureRoutes, decodePngRgba, rgbClose, sampleCssPixel } from "./
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const CLI = path.join(ROOT, "helder/tools/cli/run.mjs");
 const SKIP_BUILD = process.argv.includes("--skip-build");
-const PROBE_BIN = path.join(ROOT, "bin/browser-probe");
+const PROBE_BIN = path.join(ROOT, process.platform === "win32" ? "bin/browser-probe.exe" : "bin/browser-probe");
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "helder-browser-gate-"));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -51,6 +51,16 @@ process.on("SIGINT", () => { cleanup(); process.exit(130); });
 process.on("SIGTERM", () => { cleanup(); process.exit(143); });
 
 function readRssMb(pid) {
+	if (process.platform === "win32") {
+		const tl = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8" });
+		const line = (tl.stdout || "").trim().split(/\r?\n/)[0] || "";
+		const cols = line.split('","');
+		if (cols.length >= 5) {
+			const kb = parseInt(cols[4].replace(/[^0-9]/g, ""), 10) || 0;
+			return Math.round(kb / 1024);
+		}
+		return 0;
+	}
 	const ps = spawnSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" });
 	return Math.round((parseInt((ps.stdout || "0").trim(), 10) || 0) / 1024);
 }
@@ -318,8 +328,9 @@ async function runChromeSmoke(baseUrl) {
 	const scriptPath = path.join(TMP, "chrome-script.json");
 	const treePath = path.join(TMP, "chrome-tree.json");
 	const snapPath = path.join(TMP, "chrome-snap.png");
+	const newTabX = process.platform === "darwin" ? 220 : 144;
 	fs.writeFileSync(scriptPath, JSON.stringify([
-		{ t: 0.6, type: "tap", x: 220, y: 18 }, // New tab (+)
+		{ t: 0.6, type: "tap", x: newTabX, y: 18 }, // New tab (+)
 		{ t: 0.8, type: "tap", x: 300, y: 57 }, // Focus #url-input
 		{ t: 0.9, type: "type", text: `${baseUrl}/second` },
 		{ t: 1.1, type: "key", name: "Enter" },

@@ -258,11 +258,7 @@ class SqliteStmt {
 	}
 }
 
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
-@:build(helder.app.os.Dl.build(true))
-#else
-@:build(helder.app.os.Dl.build(false))
-#end
+@:build(helder.app.os.Dl.buildPlatform())
 @:hxmc.unsafe(gc)
 private class SqliteLib {
 	static function sqlite3_open_v2(filename:Ptr, ppDb:Ptr, flags:Int, zVfs:Ptr):Int;

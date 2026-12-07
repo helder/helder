@@ -95,24 +95,63 @@ class Declarations {
 			// written on their own, an edit above a declaration moves them, not the text)
 			if (hx && !check) {
 				var json = haxe.Json.stringify(spansOf), map = file + ".mappings.json";
-				if (!sys.FileSystem.exists(map) || sys.io.File.getContent(map) != json) {
-					var tmp = map + "." + Std.random(0x7fffffff) + ".tmp";
-					sys.io.File.saveContent(tmp, json);
-					sys.FileSystem.rename(tmp, map);
-				}
+				if (readSafe(map) != json) writeAtomic(map, json);
 			}
-			var old = sys.FileSystem.exists(file) ? sys.io.File.getContent(file) : null;
+			var old = readSafe(file);
 			if (old == text) continue;
-			if (check) stale.push(file) else {
-				// (whole or not at all: builds write them at once, helder.tools.tsc.Generator)
-				var tmp = file + "." + Std.random(0x7fffffff) + ".tmp";
-				sys.io.File.saveContent(tmp, text);
-				sys.FileSystem.rename(tmp, file);
-			}
+			if (check) stale.push(file) else writeAtomic(file, text);
 		}
 		if (stale.length > 0)
 			Context.fatalError("helder.js: " + stale.join(", ") + " differ from helder's Haxe types: write them again (node helder/tools/tsc/api/declarations.mjs)",
 				Context.currentPos());
+	}
+
+	static function readSafe(path:String):Null<String> {
+		for (attempt in 0...6) {
+			if (!sys.FileSystem.exists(path)) return null;
+			try {
+				return sys.io.File.getContent(path);
+			} catch (_:Dynamic) {
+				if (attempt == 5) return null;
+				Sys.sleep(0.015);
+			}
+		}
+		return null;
+	}
+
+	static function writeAtomic(path:String, content:String):Void {
+		// (whole or not at all: builds write them at once, helder.tools.tsc.Generator;
+		// on Windows FileSystem.rename fails if the target already exists or another
+		// worker is replacing it concurrently, so verify and retry cleanly)
+		var tmp = path + "." + Std.random(0x7fffffff) + ".tmp";
+		sys.io.File.saveContent(tmp, content);
+		for (attempt in 0...8) {
+			try {
+				sys.FileSystem.rename(tmp, path);
+				return;
+			} catch (e:Dynamic) {
+				if (readSafe(path) == content) {
+					try if (sys.FileSystem.exists(tmp)) sys.FileSystem.deleteFile(tmp) catch (_:Dynamic) {}
+					return;
+				}
+				try if (sys.FileSystem.exists(path)) sys.FileSystem.deleteFile(path) catch (_:Dynamic) {}
+				try {
+					sys.FileSystem.rename(tmp, path);
+					return;
+				} catch (_:Dynamic) {
+					if (readSafe(path) == content) {
+						try if (sys.FileSystem.exists(tmp)) sys.FileSystem.deleteFile(tmp) catch (_:Dynamic) {}
+						return;
+					}
+					if (attempt == 7) {
+						try if (sys.FileSystem.exists(tmp)) sys.FileSystem.deleteFile(tmp) catch (_:Dynamic) {}
+						sys.io.File.saveContent(path, content);
+						return;
+					}
+					Sys.sleep(0.015 * (attempt + 1));
+				}
+			}
+		}
 	}
 
 	// (the last module's mappings, spans: made when it is written)

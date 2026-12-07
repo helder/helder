@@ -62,6 +62,7 @@ class JitMem {
 	}
 
 	static function allocChunk():Bool {
+		if (hxmc.Platform.target() != 3) return false;
 		if (disabled || chunks.length >= MAX_CHUNKS) return false;
 		var prot = PROT_READ | PROT_WRITE | PROT_EXEC;
 		var flags = MAP_PRIVATE | MAP_ANON | MAP_JIT;
