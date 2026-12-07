@@ -106,8 +106,6 @@ final UiShader = shader({
 		};
 	},
 	fragment: function(i:UiVaryings, p:{atlas:Texture2D, image:Texture2D}):Vec4 {
-		// (the textures read only by the modes that draw them, filtered: a
-		// glyph at its texels' centres where not, an image clamped to its texels)
 		// (from the pixel's centre, not its interpolated position, which the
 		// rasterizer places a little apart in a target of another size: an
 		// unturned quad's fragment the same in a layer's tile as in the frame;
@@ -115,6 +113,11 @@ final UiShader = shader({
 		var pixel = floor(i.pixel) + vec2(0.5, 0.5);
 		var local = i.origin.x > -1e8 ? pixel - i.origin.xy - i.origin.zw : turned(pixel, i.frame.xy, i.frame.zw, i.local, i.ext);
 		var uv = i.uvs.xy + (i.uvs.zw - i.uvs.xy) * ((local + i.ext) / (i.ext * 2));
+		// (the image's texel read before the modes branch: a read that needs its
+		// neighbours' coordinates, for its mip level, inside a branch makes HLSL
+		// run every mode for every pixel, a shadow's blur under each image: 9 ms
+		// a 1280 by 900 layer on a GT 710)
+		var texel = sample(p.image, clamp(uv, i.widths.xy, i.widths.zw));
 		var ch = (i.clip.zw - i.clip.xy) * 0.5;
 		var r = i.region;
 		var clipped = clamp(0.5 - box(pixel - i.clip.xy - ch, ch, i.clipRadii), 0, 1) * (pixel.x > r.x && pixel.y > r.y && pixel.x < r.z && pixel.y < r.w ? 1.0 : 0.0);
@@ -137,13 +140,12 @@ final UiShader = shader({
 			return i.color * a * (1 - under) * clipped;
 		}
 		if (mode > 1.5) {
-			var st = clamp(uv, i.widths.xy, i.widths.zw);
-			return sample(p.image, st) * i.color.w * clamp(0.5 - box(local, i.half, i.radii), 0, 1) * clipped;
+			return texel * i.color.w * clamp(0.5 - box(local, i.half, i.radii), 0, 1) * clipped;
 		}
 		if (mode > 0.5) {
 			var size = i.widths.xy;
 			var st = i.params.z > 0.5 ? uv : (floor(uv * size) + vec2(0.5, 0.5)) / size;
-			var a = sample(p.atlas, st).x;
+			var a = sampleLevel(p.atlas, st, 0).x;
 			if (i.params.w > 0.5) {
 				// (the platform's blend, Shaping.GlyphBlend: its contrast, less for light text, then its gamma's correction for the colour)
 				var fg = i.color.xyz / max(i.color.w, 0.0001);

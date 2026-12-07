@@ -977,12 +977,50 @@ class D3D11Backend {
 		return samplers.length;
 	}
 
+	#if helder.eval
+	// (a compiled shader's file in the user's cache, by its source; null: nowhere to keep it)
+	static function shaderFile(hlsl:String, target:String):Null<String> {
+		var home = Sys.getEnv("LOCALAPPDATA");
+		if (home == null || home == "") return null;
+		return home.split("\\").join("/") + "/helder/cache/shaders/" + haxe.crypto.Sha1.encode(target + "
+" + hlsl) + ".cso";
+	}
+
+	// (read into a blob, as D3DCompile's: in scratch)
+	function readBlob(file:String):Bool {
+		var b = try sys.FileSystem.exists(file) ? sys.io.File.getBytes(file) : null catch (_:Dynamic) null;
+		// ("DXBC", its checksum, 1, its size: whole)
+		if (b == null || b.length < 32 || b.getInt32(0) != 0x43425844 || b.getInt32(24) != b.length) return false;
+		if (D3DCompiler.D3DCreateBlob((b.length : Int64), scratch) < 0) return false;
+		LibC.memcpy(ID3DBlob.GetBufferPointer(scratch.value), BytesPtr.of(b, 0, b.length), (b.length : Int64));
+		return true;
+	}
+
+	static function writeBlob(file:String, code:Ptr, size:Int) {
+		var b = haxe.io.Bytes.alloc(size);
+		BytesPtr.copyIn(b, 0, code, size);
+		try {
+			sys.FileSystem.createDirectory(haxe.io.Path.directory(file));
+			var tmp = file + "." + Std.random(0x3FFFFFFF);
+			sys.io.File.saveBytes(tmp, b);
+			try sys.FileSystem.rename(tmp, file) catch (_:Dynamic) sys.FileSystem.deleteFile(tmp);
+		} catch (_:Dynamic) {}
+	}
+	#end
+
 	public function createShader(d:ShaderDesc):Int {
 		if (d.code.hlsl == null) throw "helder.gfx: createShader: no HLSL source for the D3D11 back end";
 		if (d.stage == Compute) return createComputeShader(d);
 		var vertex = d.stage == Vertex;
 		scratch.offset(1).value = Ptr.nil();
+		#if helder.eval
+		// (the browser's: compiled once a machine, D3DCompile's 10 to 100 ms a pipeline else in a scroll's frame)
+		var kept = shaderFile(d.code.hlsl, (vertex ? "vs" : "ps") + shaderModel);
+		var loaded = kept != null && readBlob(kept);
+		var hr = loaded ? 0 : Arena.scopedValue(a -> {
+		#else
 		var hr = Arena.scopedValue(a -> {
+		#end
 			var src = a.cstring(d.code.hlsl), target = a.cstring((vertex ? "vs" : "ps") + shaderModel);
 			D3DCompiler.D3DCompile(src, LibC.strlen(src), Ptr.nil(), Ptr.nil(), Ptr.nil(), Mem.cstr("main"), target, 0, 0, scratch, scratch.offset(1));
 		});
@@ -993,6 +1031,9 @@ class D3D11Backend {
 		if (hr < 0) throw "helder.gfx: the shader does not compile (HRESULT 0x" + StringTools.hex(hr, 8) + "):\n" + log;
 		var blob = scratch.value;
 		var code = ID3DBlob.GetBufferPointer(blob), size = ID3DBlob.GetBufferSize(blob);
+		#if helder.eval
+		if (kept != null && !loaded) writeBlob(kept, code, size.toInt());
+		#end
 		hr = vertex ? ID3D11Device.CreateVertexShader(device, code, size, Ptr.nil(), scratch) : ID3D11Device.CreatePixelShader(device, code, size,
 			Ptr.nil(), scratch);
 		if (hr < 0) Com.release(blob);

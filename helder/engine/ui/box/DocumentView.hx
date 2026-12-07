@@ -106,6 +106,8 @@ class DocumentView {
 	public var tree(default, null):Null<BoxTree> = null;
 	public var root(default, null) = -1;
 	public var layoutEpoch(default, null) = 0;
+	// (counts the boxes given or rid of a transform without a layout)
+	public var transformEpoch(default, null) = 0;
 	var svgEpoch = 0;
 	final svgEpochs = new ObjectMap<Element, Int>();
 	// (made when first asked for after a layout, by paint or a hit test: a layout alone, a test's or a
@@ -1538,6 +1540,7 @@ class DocumentView {
 			// container query's, read at another container's size)
 			var s = swaps.get(b.style);
 			if (s == null || s.css != now.css) swaps.set(b.style, s = styles.restyled(b.style, now));
+			if (s.transformed != b.style.transformed) transformEpoch++;
 			b.restyle(s);
 			// (the lines it is in keep its old inline style: built again)
 			var p:Null<Box> = b;

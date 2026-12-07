@@ -161,7 +161,9 @@ class VideoTexture {
 		t = device.openShared(handle, w, h);
 		if (t == null) return null;
 		planes.set(handle, t);
-		while (used.length > KEEP) {
+		// (a software decoder's frames each copied into a texture of its own, its handle never again: this one's planes and the last's)
+		var keep = StringTools.startsWith(handle, "mem:") ? 4 : KEEP;
+		while (used.length > keep) {
 			var old = used.shift(), o = planes.get(old);
 			planes.remove(old);
 			if (o != null) retired.push(o);

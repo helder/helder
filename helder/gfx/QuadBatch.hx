@@ -209,6 +209,14 @@ class QuadBatch {
 		} else enc.drawIndexed(runs[run * 3 + 2] * 6, 1, runs[run * 3 + 1] * 6, 0);
 	}
 
+	// (instanced) n quads from first drawn, of one run
+	public function part(enc:Encoder, first:Int, n:Int) {
+		var b = buffer;
+		if (b == null) return;
+		enc.setVertexBuffer(1, b, first * stride);
+		enc.drawIndexed(6, n);
+	}
+
 	public function dispose(device:Device) {
 		if (buffer != null) device.destroyBuffer(buffer);
 		if (indices != null) device.destroyBuffer(indices);

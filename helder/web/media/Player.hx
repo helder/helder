@@ -7,6 +7,7 @@ import helder.web.media.audio.AudioDecoder;
 import helder.web.media.audio.AudioRing;
 import helder.core.async.Async;
 import helder.app.os.audio.Audio;
+import hxmc.Platform;
 import hxmc.unsafe.*;
 import helder.core.graph.Graph;
 import helder.core.graph.Read;
@@ -471,6 +472,10 @@ class Player {
 		if (video != null) {
 			vdec = Decoders.video(video);
 			if (vdec == null) video = null;
+			// (Media Foundation's decode in the call: on a thread of its own; a headless run's in step with its clock)
+			#if (!helder.headless && (!helder.os || helder.os == "windows") && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+			if (vdec != null && Platform.os() == 2) vdec = new helder.web.media.video.ThreadedDecoder(vdec);
+			#end
 		}
 		if (audio != null) {
 			adec = try Decoders.audio(audio) catch (e:MediaError) null;

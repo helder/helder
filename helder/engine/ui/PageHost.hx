@@ -19,7 +19,7 @@ class PageHost implements DocumentHost {
 	final page:Page;
 	public var laidOut:Null<() -> Void> = null;
 	public var mediaChanged:Null<() -> Void> = null;
-	var made:Null<ObjectMap<Node, Array<Array<Float>>>> = null;
+	var made:Null<ObjectMap<Node, Array<Float>>> = null;
 	var madeEpoch = -1;
 	var madeRoot = -2;
 
@@ -51,39 +51,226 @@ class PageHost implements DocumentHost {
 	public function selectionChanged(anchor:Null<Node>, anchorOffset:Int, focus:Null<Node>, focusOffset:Int)
 		page.showSelection(anchor, anchorOffset, focus, focusOffset);
 
-	public function rects(node:Node):Array<Array<Float>> {
-		var view = page.view;
-		// (made again only after a new layout; viewport scroll applied on read)
-		if (made == null || madeEpoch != view.layoutEpoch || madeRoot != view.root) {
-			made = new ObjectMap();
-			madeEpoch = view.layoutEpoch;
-			madeRoot = view.root;
-			if (view.root >= 0) visit(view.fragments, view.root, 0, 0);
+	// (a layout within a layout, or a paint's: what reads then reads the last)
+	var flushing = false;
+
+	public function flush() {
+		if (flushing || @:privateAccess page.busy) return;
+		flushing = true;
+		try page.syncView() catch (e:Dynamic) {
+			flushing = false;
+			throw e;
 		}
-		var list = made.get(node);
-		if (list == null) return [];
-		var sx = page.scrollX, sy = page.scrollY;
-		return [for (r in list) [r[0] - sx, r[1] - sy, r[2], r[3]]];
+		flushing = false;
 	}
 
-	function visit(f:Fragments, id:Int, x:Float, y:Float) {
+	// (each node's fragments, made again only after a new layout)
+	function known() {
+		var view = page.view;
+		if (made != null && madeEpoch == view.layoutEpoch && madeRoot == view.root && madeTransforms == view.transformEpoch) return;
+		made = new ObjectMap();
+		madeEpoch = view.layoutEpoch;
+		madeRoot = view.root;
+		madeTransforms = view.transformEpoch;
+		extents.clear();
+		if (view.root >= 0) visit(view.fragments, view.root, 0, 0, false);
+	}
+
+	var madeTransforms = -1;
+
+	// (five numbers a fragment: its place in the document, its size, and its id where something around it moves what it
+	// shows: a transform, a scroller, a fixed or sticky box; else -1)
+	function boxes(node:Node):Null<Array<Float>> {
+		known();
+		var list = made.get(node);
+		// (past where a long document is laid out to: laid out whole)
+		if (list == null && page.view.partial && node.isConnected) {
+			page.view.finish();
+			known();
+			list = made.get(node);
+		}
+		return list;
+	}
+
+	public function rects(node:Node):Array<Array<Float>> {
+		var list = boxes(node);
+		if (list == null) return [];
+		var sx = page.scrollX, sy = page.scrollY, i = 0, out = [];
+		while (i < list.length) {
+			if (list[i + 4] >= 0) out.push(shown(Std.int(list[i + 4]))) else
+			out.push([list[i] - sx, list[i + 1] - sy, list[i + 2], list[i + 3]]);
+			i += 5;
+		}
+		return out;
+	}
+
+	function visit(f:Fragments, id:Int, x:Float, y:Float, moved:Bool) {
 		x += f.x(id);
 		y += f.y(id);
-		var kind = f.kind(id);
+		var kind = f.kind(id), b = f.box(id);
+		var own = b != null && kind != Fragments.LINE && (b.style.transformed || b.flags & helder.engine.ui.box.Box.COMPOSITED != 0 || b.style.position == "fixed" || b.style.position == "sticky");
+		if (own) moved = true;
 		if (kind != Fragments.LINE) {
-			var b = f.box(id);
 			var n = BoxTree.nodeOf(b);
 			if (n != null && b.pseudo == null) {
 				var list = made.get(n);
 				if (list == null) made.set(n, list = []);
-				list.push([x, y, f.width(id), f.height(id)]);
+				list.push(x);
+				list.push(y);
+				list.push(f.width(id));
+				list.push(f.height(id));
+				list.push(moved ? id : -1);
 			}
 		}
+		if (!moved && b != null && b.style.scrolls) moved = true;
 		var c = f.first(id);
 		while (c >= 0) {
-			visit(f, c, x, y);
+			visit(f, c, x, y, moved);
 			c = f.next(c);
 		}
+	}
+
+	// (a fragment's bounds as shown, in the viewport: its transform and those around it, its scrollers' offsets, what a
+	// fixed or sticky box is moved by)
+	@:access(helder.engine.ui.box.DocumentView)
+	function shown(id:Int):Array<Float> {
+		var view = page.view, f = view.fragments;
+		var x0 = 0.0, y0 = 0.0, x1 = f.width(id), y1 = f.height(id), at = id, fixed = false;
+		while (at >= 0) {
+			var b = f.kind(at) == Fragments.LINE ? null : f.box(at);
+			if (b != null) {
+				if (at != id && b.style.scrolls && b.parent != null && b.parent.parent != null) {
+					var o = view.scrolls.get(helder.engine.ui.box.Box.scrollKey(b));
+					if (o != null) {
+						x0 -= o[0];
+						x1 -= o[0];
+						y0 -= o[1];
+						y1 -= o[1];
+					}
+				}
+				if (b.style.transformed) {
+					var m = helder.engine.ui.box.Transforms.matrix(b.style, 0, 0, f.width(at), f.height(at));
+					if (m != null) {
+						inline function px(x:Float, y:Float) return m.a * x + m.c * y + m.e;
+						inline function py(x:Float, y:Float) return m.b * x + m.d * y + m.f;
+						var ax = px(x0, y0), bx = px(x1, y0), cx = px(x0, y1), dx = px(x1, y1);
+						var ay = py(x0, y0), by = py(x1, y0), cy = py(x0, y1), dy = py(x1, y1);
+						x0 = Math.min(Math.min(ax, bx), Math.min(cx, dx));
+						x1 = Math.max(Math.max(ax, bx), Math.max(cx, dx));
+						y0 = Math.min(Math.min(ay, by), Math.min(cy, dy));
+						y1 = Math.max(Math.max(ay, by), Math.max(cy, dy));
+					}
+					fixed = false;
+				}
+				if (b.style.position == "fixed") fixed = true;
+				else if (b.style.position == "sticky") {
+					var k = view.sticks.get(b);
+					if (k != null) {
+						var m = helder.engine.ui.box.Mover.sticky(k.data, k.port), o = m.scroller == null ? view.viewport : view.scrolls.get(m.scroller) ?? [0.0, 0.0];
+						var by = [0.0, 0.0];
+						m.offset(o[0], o[1], by);
+						x0 += by[0];
+						x1 += by[0];
+						y0 += by[1];
+						y1 += by[1];
+					}
+				}
+			}
+			var x = f.x(at), y = f.y(at);
+			x0 += x;
+			x1 += x;
+			y0 += y;
+			y1 += y;
+			at = f.parent(at);
+		}
+		if (!fixed) {
+			x0 -= page.scrollX;
+			x1 -= page.scrollX;
+			y0 -= page.scrollY;
+			y1 -= page.scrollY;
+		}
+		return [x0, y0, x1 - x0, y1 - y0];
+	}
+
+	final extents = new Map<Int, Array<Float>>();
+
+	// (how far what a fragment holds reaches from its place, what it or a child clips or scrolls aside)
+	function extent(id:Int):Array<Float> {
+		var e = extents.get(id);
+		if (e != null) return e;
+		var f = page.view.fragments, c = f.first(id);
+		e = [0.0, 0.0];
+		while (c >= 0) {
+			var b = f.box(c), w = f.width(c), h = f.height(c), line = f.kind(c) == Fragments.LINE;
+			if (line || b == null || b.style.position != "fixed") {
+				if (line) w = 0;
+				if (line || b == null || b.style.overflowX == "visible" && b.style.overflowY == "visible") {
+					var i = extent(c);
+					w = Math.max(w, i[0]);
+					h = Math.max(h, i[1]);
+				}
+				e[0] = Math.max(e[0], f.x(c) + w);
+				e[1] = Math.max(e[1], f.y(c) + h);
+			}
+			c = f.next(c);
+		}
+		extents.set(id, e);
+		return e;
+	}
+
+	function firstBox(el:helder.engine.dom.Element):Null<helder.engine.ui.box.Box> {
+		for (b in page.view.boxesOf(el)) if (b.pseudo == null && page.view.fragmentOf(b) >= 0) return b;
+		return null;
+	}
+
+	public function layout(el:helder.engine.dom.Element):Null<Array<Float>> {
+		var list = boxes(el);
+		if (list == null) return null;
+		var x0 = list[0], y0 = list[1], x1 = x0 + list[2], y1 = y0 + list[3], i = 5;
+		while (i < list.length) {
+			x0 = Math.min(x0, list[i]);
+			y0 = Math.min(y0, list[i + 1]);
+			x1 = Math.max(x1, list[i] + list[i + 2]);
+			y1 = Math.max(y1, list[i + 1] + list[i + 3]);
+			i += 5;
+		}
+		var b = firstBox(el), w = x1 - x0, h = y1 - y0;
+		if (b == null) return [x0, y0, w, h, 0, 0, 0, 0, w, h];
+		var m = b.style.model();
+		inline function pad(k:Int) return helder.engine.ui.box.Len.Lens.resolve(m.padding[k], w, 0);
+		return [x0, y0, w, h, m.border[0], m.border[1], m.border[2], m.border[3],
+			Math.max(0, w - m.border[1] - m.border[3] - pad(1) - pad(3)), Math.max(0, h - m.border[0] - m.border[2] - pad(0) - pad(2))];
+	}
+
+	public function scrollArea(el:Null<helder.engine.dom.Element>):Null<Array<Float>> {
+		if (el == null) {
+			if (page.view.partial) page.view.finish();
+			@:privateAccess page.measure();
+			return [page.width, page.height, Math.max(page.width, @:privateAccess page.docWidth), Math.max(page.height, @:privateAccess page.docHeight), page.scrollX, page.scrollY, 1];
+		}
+		if (boxes(el) == null) return null;
+		var b = firstBox(el);
+		if (b == null) return null;
+		var id = page.view.fragmentOf(b), f = page.view.fragments, m = b.style.model(), e = extent(id);
+		var w = f.width(id) - m.border[1] - m.border[3], h = f.height(id) - m.border[0] - m.border[2];
+		var o = b.style.scrolls ? page.view.scrolls.get(helder.engine.ui.box.Box.scrollKey(b)) : null;
+		// (a scroll container's padding after its content too)
+		var end = b.style.overflowY != "visible" ? helder.engine.ui.box.Len.Lens.resolve(m.padding[2], w, 0) : 0.0;
+		return [w, h, Math.max(w, e[0] - m.border[3]), Math.max(h, e[1] - m.border[0] + (e[1] > 0 ? end : 0)), o == null ? 0.0 : o[0], o == null ? 0.0 : o[1], b.style.scrolls ? 1 : 0];
+	}
+
+	public function scrollTo(el:Null<helder.engine.dom.Element>, x:Float, y:Float, smooth:Bool) {
+		var a = scrollArea(el);
+		if (a == null || a[6] == 0) return;
+		x = Math.max(0, Math.min(x, a[2] - a[0]));
+		y = Math.max(0, Math.min(y, a[3] - a[1]));
+		var b = el == null ? null : firstBox(el);
+		if (b != null) {
+			// (an axis that does not scroll by the wheel is still a script's: but visible's)
+			if (b.style.overflowX == "visible") x = a[4];
+			if (b.style.overflowY == "visible") y = a[5];
+		}
+		@:privateAccess page.scriptScroll(b, a[4], a[5], x, y, a[2] - a[0], a[3] - a[1], smooth);
 	}
 
 	public function computed(el:helder.engine.dom.Element, property:String):Null<String> {

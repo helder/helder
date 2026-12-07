@@ -29,6 +29,8 @@ class MediaTrack {
 	public final width:Int;
 	public final height:Int;
 	public final rotation:Int;
+	// (its frames may be given at half their size: shown no larger; what decodes into memory does, Windows' software decoders)
+	public var reduced = false;
 	// audio: frames a second, channels, bits a sample (PCM's; 0 elsewhere)
 	public final sampleRate:Int;
 	public final channels:Int;

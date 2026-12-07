@@ -267,6 +267,33 @@ class ContentProcess {
 		wakeCont = null;
 	}
 
+	// (a frame's deadline, to a fraction of a millisecond: FineTimer, else the loop's own timer)
+	var turnAt = 0.0;
+
+	#if helder.eval
+	// (HELDER_JS_WATCH=seconds: where the script is while the loop has not turned for as long, on stderr each time)
+	function watchScripts():Void {
+		var limit = Std.parseFloat(Sys.getEnv("HELDER_JS_WATCH") ?? "");
+		if (!(limit > 0)) return;
+		turnAt = haxe.Timer.stamp();
+		sys.thread.Thread.create(() -> while (running) {
+			Sys.sleep(limit);
+			if (haxe.Timer.stamp() - turnAt < limit) continue;
+			var at = try helder.js.eval.Run.traceText(helder.js.eval.Run.trace(12)).join("
+  ") catch (e:Dynamic) "?";
+			Sys.stderr().writeString("helder: busy in
+  " + at + "
+");
+		});
+	}
+	#end
+
+	var pacer:Null<FineTimer> = null;
+	var paceAt = 0.0;
+
+	function paced(t:Float):Void
+		if (t == paceAt && wakeCont != null) wake();
+
 	var fineTimer = false;
 
 	function setFineTimer(on:Bool):Void {
@@ -372,13 +399,18 @@ class ContentProcess {
 		devtoolsPort = try helder.web.devtools.DevtoolsServer.listen(0) catch (_:Dynamic) 0;
 		#end
 
+		#if helder.eval
+		watchScripts();
+		#end
+		pacer = FineTimer.open(paced);
 		// Demand-driven, 60Hz VSync-paced render loop
 		var renderTask = Async.launch(_ -> {
 			while (running) {
 				drainCommands();
-				var now = haxe.Timer.stamp();
+				var now = turnAt = haxe.Timer.stamp();
 				var onGrid = now >= nextFrameAt - SLACK;
-				var due = onGrid || inputPending && now - lastFrameAt >= interval / 8;
+				// (input drawn early from rest; amid frames, on the grid: a frame between two would shift what glides)
+				var due = onGrid || inputPending && now - lastFrameAt >= interval * 1.5;
 				if (due) inputPending = false;
 				var active = renderTick(due, now);
 				if (due && active) {
@@ -392,7 +424,12 @@ class ContentProcess {
 				if (pendingCmds.length > 0) {
 					Async.yield();
 				} else if (active) {
-					waitWake(Math.max(0, nextFrameAt - haxe.Timer.stamp()));
+					var wait = nextFrameAt - haxe.Timer.stamp();
+					if (pacer != null && wait > 0.0003) {
+						pacer.at(paceAt = nextFrameAt);
+						wait += 0.02;
+					}
+					waitWake(Math.max(0, wait));
 				} else {
 					waitWake(0.05);
 				}

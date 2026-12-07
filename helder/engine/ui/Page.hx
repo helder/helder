@@ -286,6 +286,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// document's changes restyled and laid out, the viewport's scroll kept in it
 	public function update() {
 		helder.core.graph.Graph.flush();
+		busy = false;
+		tellScrolls();
+		busy = true;
 		// (a scroll come to rest: the tree's places moved, told once; while it moves, nothing)
 		if (scrolledAt >= 0) {
 			if (Page.now() - scrolledAt >= SCROLL_REST) {
@@ -339,6 +342,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		} else if (!scrolling()) slice();
 		uncover();
 		measure();
+		busy = false;
 		// (what reads the layout: a script's ResizeObserver)
 		if (stale && document.host != null && document.host.laidOut != null) document.host.laidOut();
 		// (within the document, but while the viewport is stretched past an edge)
@@ -1536,12 +1540,54 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		moved.set(this, Page.now());
 		recomposite = true;
 		scrolledAt = Page.now();
-		document.dispatchEvent(new helder.engine.dom.Event("scroll", {bubbles: true}));
+		if (!quietScroll)
+			document.dispatchEvent(new helder.engine.dom.Event("scroll", {bubbles: true}));
 		requestFrame();
 	}
 
+	// (a script's scroll of a container, the viewport where b is null, within what it scrolls: DocumentHost.scrollTo)
+	function scriptScroll(b:Null<helder.engine.ui.box.Box>, fromX:Float, fromY:Float, x:Float, y:Float, maxX:Float, maxY:Float, smooth:Bool) {
+		var key:{} = b == null ? this : helder.engine.ui.box.Box.scrollKey(b), g = glideOf(key);
+		if (!smooth) g.stop();
+		if (x == fromX && y == fromY) return;
+		if (smooth) g.by(fromX, fromY, x - fromX, y - fromY, maxX, maxY);
+		else if (b != null) scrolled(key, x, y);
+		else {
+			quietScroll = true;
+			place(x, y);
+			quietScroll = false;
+			told(document);
+		}
+	}
+
+	// (a script's own scroll of the viewport: its event later)
+	var quietScroll = false;
+	final toTell:Array<helder.engine.dom.EventTarget> = [];
+
+	function told(t:helder.engine.dom.EventTarget) {
+		if (toTell.indexOf(t) < 0) toTell.push(t);
+		requestFrame();
+	}
+
+	// (the scroll events of scroll containers and of scripts' scrolls, before the frame's layout)
+	function tellScrolls() {
+		if (toTell.length == 0) return;
+		var all = toTell.splice(0, toTell.length), moved = false;
+		for (t in all) {
+			if (t != document) moved = true;
+			t.dispatchEvent(new helder.engine.dom.Event("scroll", {bubbles: t == document}));
+		}
+		// (what watches what is seen: an IntersectionObserver's, in the container)
+		if (moved && document.host != null && document.host.laidOut != null) document.host.laidOut();
+	}
+
+	// (laying out, drawing: a script's read of the layout then, a callback's, the last's)
+	var busy = false;
+
 	// (a scroll container's offset set)
 	function scrolled(key:{}, x:Float, y:Float) {
+		var el = Std.downcast(key, Element);
+		if (el != null) told(el);
 		view.scrolls.set(key, [x, y]);
 		owned.set(key, true);
 		moved.set(key, Page.now());

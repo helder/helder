@@ -78,6 +78,10 @@ class MediaController {
 	public var onDisposeVisual:Null<Void->Void> = null;
 	public var painted:Null<VideoFrame> = null;
 
+	// (whether it can be seen: a muted video out of view stands still until it is again, as browsers have it; null: always)
+	public var inView:Null<Void->Bool> = null;
+	var resting = false;
+
 	var gen = 0;
 	var candidates:Array<String> = [];
 	var candidateIdx = 0;
@@ -614,6 +618,17 @@ class MediaController {
 		if (disposed || p == null) {
 			ticking = false;
 			return false;
+		}
+		if (!paused && p.video != null && (muted || p.audio == null) && p.shown != null && inView != null && !inView()) {
+			if (!resting) {
+				resting = true;
+				p.pause();
+			}
+			return true;
+		}
+		if (resting) {
+			resting = false;
+			if (!paused) p.play();
 		}
 		var f = p.update();
 		var t = p.time();

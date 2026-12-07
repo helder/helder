@@ -8,6 +8,17 @@ package helder.engine.dom;
 interface DocumentHost {
 	// a node's boxes' border boxes as [x, y, width, height] each (none: not rendered)
 	function rects(node:Node):Array<Array<Float>>;
+	// what changed since the last layout laid out now: what a script's geometry reads first (CSSOM View's, sizes it
+	// set or inserted a moment ago)
+	function flush():Void;
+	// an element's layout, transforms and scrolling aside: its border box x, y, width, height in the document (its
+	// boxes' union), its borders' top, right, bottom, left, its content box's width and height (null: not rendered)
+	function layout(el:Element):Null<Array<Float>>;
+	// a scroll container's, or any box's (el null: the viewport's): its padding box's width and height, its content's
+	// extent, its offsets now, whether it scrolls (1; null: not rendered)
+	function scrollArea(el:Null<Element>):Null<Array<Float>>;
+	// it scrolled to x, y, within its extent (smooth: glided); its scroll event at the next frame
+	function scrollTo(el:Null<Element>, x:Float, y:Float, smooth:Bool):Void;
 	// an element's computed value of a property, as CSS writes it (null: not styled)
 	function computed(el:Element, property:String):Null<String>;
 	// (prefs: the device's input and the system's settings, null a printed page's)

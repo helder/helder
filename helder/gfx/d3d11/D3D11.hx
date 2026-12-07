@@ -15,6 +15,7 @@ import helder.platform.windows.Com.IUnknown;
 
 // d3dcompiler_47.dll: part of Windows since 8.1
 @:hxmc.c @:hxmc.lib("d3dcompiler_47") extern class D3DCompiler {
+	static function D3DCreateBlob(size:Int64, blob:Ptr<Ptr>):Int;
 	static function D3DCompile(src:Ptr, size:Int64, name:Ptr, defines:Ptr, include:Ptr, entry:Ptr, target:Ptr, flags1:Int, flags2:Int, code:Ptr<Ptr>,
 		errors:Ptr<Ptr>):Int;
 }

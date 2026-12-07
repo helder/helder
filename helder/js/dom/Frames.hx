@@ -129,6 +129,9 @@ class Watcher {
 	public final targets:Array<Observed> = [];
 	public var thresholds:Array<Float> = [0];
 	public var root:Null<Element> = null;
+	public var margin:Null<Array<Float>> = null;
+	public var percent:Array<Bool> = [];
+	public var marginText = "0px 0px 0px 0px";
 	public var self:Dynamic = null;
 	public var lastLayout = -1;
 	public var lastScrollX = Math.NaN;
@@ -634,6 +637,26 @@ class Frames {
 			var d = dict(arg(a, 1));
 			var root = member(d, "root");
 			if (!absent(root) && root != null) w.root = of(root, Element, "Element");
+			var rm = member(d, "rootMargin");
+			if (!absent(rm) && str(rm) != "") {
+				var parts = ~/\s+/g.split(StringTools.trim(str(rm))), n:Array<Float> = [], pc = [];
+				for (p in parts) {
+					var v = Std.parseFloat(p), unit = ~/^[-+0-9.eE]+/.replace(p, "").toLowerCase();
+					if (parts.length > 4 || Math.isNaN(v) || unit != "px" && unit != "%" && !(unit == "" && v == 0))
+						return error("SyntaxError", "Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.");
+					n.push(v);
+					pc.push(unit == "%");
+				}
+				var at = switch n.length {
+					case 1: [0, 0, 0, 0];
+					case 2: [0, 1, 0, 1];
+					case 3: [0, 1, 2, 1];
+					case _: [0, 1, 2, 3];
+				}
+				w.margin = [for (k in at) n[k]];
+				w.percent = [for (k in at) pc[k]];
+				w.marginText = [for (k in at) n[k] + (pc[k] ? "%" : "px")].join(" ");
+			}
 			var t = member(d, "threshold");
 			if (!absent(t)) {
 				var list = isObject(t) ? [for (x in sequence(t)) num(x)] : [num(t)];
@@ -644,7 +667,7 @@ class Frames {
 			return o;
 		});
 		attr(is, "root", t -> wrap(self(t, Watcher).root));
-		attr(is, "rootMargin", t -> "0px 0px 0px 0px");
+		attr(is, "rootMargin", t -> self(t, Watcher).marginText);
 		attr(is, "thresholds", t -> array(cast self(t, Watcher).thresholds));
 		op(is, "takeRecords", 0, (t, _) -> array([]));
 		for (p in [rs, is]) {
@@ -821,6 +844,11 @@ class Frames {
 		if (parsed == null) return resolvedScroll(false);
 		var doc = Dom.document;
 		if (doc == null) return resolvedScroll(false);
+		if (doc.host != null) {
+			var root = scrollingElementOf(doc) ?? doc.documentElement;
+			if (root != null) hostScroll(root, parsed.hasX, parsed.x, parsed.hasY, parsed.y, relative, parsed.behavior);
+			return resolvedScroll(false);
+		}
 		var s = getWinScroll(doc);
 		var nx = parsed.hasX ? (relative ? s.x + parsed.x : parsed.x) : s.x;
 		var ny = parsed.hasY ? (relative ? s.y + parsed.y : parsed.y) : s.y;
@@ -870,10 +898,23 @@ class Frames {
 		return {dx: dx, dy: dy};
 	}
 
+	// (a hosted document's element or viewport scrolled: each axis given)
+	static function hostScroll(e:Element, hasX:Bool, x:Float, hasY:Bool, y:Float, relative:Bool, behavior:String) {
+		var doc = e.ownerDocument, a = hostedArea(e);
+		if (a == null) return;
+		var smooth = behavior == "smooth" || behavior == "auto" && doc.host.computed(e, "scroll-behavior") == "smooth";
+		doc.host.scrollTo(isViewportScroller(e, doc) ? null : e, hasX ? normalizeScrollNum(x) + (relative ? a[4] : 0) : a[4],
+			hasY ? normalizeScrollNum(y) + (relative ? a[5] : 0) : a[5], smooth);
+	}
+
 	static function elementScrollTo(e:Element, a:Array<Dynamic>, relative:Bool):helder.js.Promises.JsPromise {
 		var parsed = parseScrollArgs(a, relative);
 		if (parsed == null) return resolvedScroll(false);
 		var doc = e.ownerDocument;
+		if (doc != null && doc.host != null) {
+			if (e.isConnected) hostScroll(e, parsed.hasX, parsed.x, parsed.hasY, parsed.y, relative, parsed.behavior);
+			return resolvedScroll(false);
+		}
 		if (doc != null && isViewportScroller(e, doc)) {
 			var s = getWinScroll(doc);
 			var nx = parsed.hasX ? (relative ? s.x + parsed.x : parsed.x) : s.x;
@@ -1020,6 +1061,15 @@ class Frames {
 	static function getElScroll(e:Element, across:Bool):Float {
 		var doc = e.ownerDocument;
 		if (doc == null) return 0.0;
+		if (doc.host != null) {
+			if (!e.isConnected || doc.mode == Quirks && e == doc.documentElement) return 0.0;
+			if (isViewportScroller(e, doc)) {
+				var s = getWinScroll(doc);
+				return across ? s.x : s.y;
+			}
+			var a = doc.host.scrollArea(e);
+			return a == null ? 0.0 : across ? a[4] : a[5];
+		}
 		if (isViewportScroller(e, doc)) {
 			var s = getWinScroll(doc);
 			return across ? s.x : s.y;
@@ -1045,6 +1095,11 @@ class Frames {
 	static function setElScroll(e:Element, across:Bool, val:Float) {
 		var doc = e.ownerDocument;
 		if (doc == null) return;
+		if (doc.host != null) {
+			if (!e.isConnected || doc.mode == Quirks && e == doc.documentElement) return;
+			hostScroll(e, across, val, !across, val, false, "auto");
+			return;
+		}
 		if (isViewportScroller(e, doc)) {
 			var s = getWinScroll(doc);
 			if (across) applyWinScroll(doc, val, s.y, "auto") else applyWinScroll(doc, s.x, val, "auto");
@@ -1276,11 +1331,9 @@ class Frames {
 		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
 		if (isViewportScroller(e, doc)) return viewportSize(across);
 		if (doc.host != null) {
-			if (rects(e).length == 0) return 0.0;
-			var b = bounds(e);
-			return across
-				? Math.round(Math.max(0.0, b[2] - border(e, "left") - border(e, "right")))
-				: Math.round(Math.max(0.0, b[3] - border(e, "top") - border(e, "bottom")));
+			var l = hosted(e);
+			if (l == null || inlineBox(e)) return 0.0;
+			return Math.round(across ? l[2] - l[5] - l[7] : l[3] - l[4] - l[6]);
 		}
 		var m = metricsOf(e);
 		if (m == null || m.rects.length == 0 || m.isInline) return 0.0;
@@ -1291,29 +1344,41 @@ class Frames {
 		var doc = e.ownerDocument;
 		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
 		if (e.localName == "table" && (e.namespaceURI == null || e.namespaceURI == "http://www.w3.org/1999/xhtml")) return 0.0;
-		if (doc.host != null) return Math.round(border(e, left ? "left" : "top"));
+		if (doc.host != null) {
+			var l = hosted(e);
+			return l == null ? 0.0 : Math.round(left ? l[7] : l[4]);
+		}
 		var m = metricsOf(e);
 		if (m == null || m.rects.length == 0 || m.isInline) return 0.0;
 		return Math.round(left ? m.border[3] : m.border[0]);
 	}
+
+	// (an inline box, not a replaced one: no client or scroll size)
+	static function inlineBox(e:Element):Bool
+		return e.ownerDocument.host.computed(e, "display") == "inline" && switch e.localName {
+			case "img" | "video" | "canvas" | "svg" | "iframe" | "input" | "textarea" | "select" | "button" | "object" | "embed": false;
+			case _: true;
+		}
 
 	static function scrollSize(e:Element, across:Bool):Float {
 		var doc = e.ownerDocument;
 		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
 		if (isViewportScroller(e, doc)) {
 			var vw = viewportSize(across);
-			if (headless != null && doc.host == null) {
+			if (doc.host != null) {
+				var a = hostedArea(e);
+				return a == null ? vw : Math.round(across ? a[2] : a[3]);
+			}
+			if (headless != null) {
 				var rs = headless.rootScrollSize(doc);
 				return Math.round(Math.max(vw, across ? rs.w : rs.h));
 			}
 			return vw;
 		}
 		if (doc.host != null) {
-			if (rects(e).length == 0) return 0.0;
-			var b = bounds(e);
-			return across
-				? Math.round(Math.max(0.0, b[2] - border(e, "left") - border(e, "right")))
-				: Math.round(Math.max(0.0, b[3] - border(e, "top") - border(e, "bottom")));
+			if (inlineBox(e)) return 0.0;
+			var a = hostedArea(e);
+			return a == null ? 0.0 : Math.round(across ? a[2] : a[3]);
 		}
 		var m = metricsOf(e);
 		if (m == null || m.rects.length == 0) return 0.0;
@@ -1367,8 +1432,8 @@ class Frames {
 		var doc = e.ownerDocument;
 		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
 		if (doc.host != null) {
-			var b = bounds(e);
-			return Math.round(across ? b[2] : b[3]);
+			var l = hosted(e);
+			return l == null ? 0.0 : Math.round(across ? l[2] : l[3]);
 		}
 		var m = metricsOf(e);
 		if (m == null || m.rects.length == 0) return 0.0;
@@ -1381,8 +1446,10 @@ class Frames {
 		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
 		if (isHtmlBody(e)) return 0.0;
 		if (doc.host != null) {
-			var b = bounds(e);
-			return Math.round(across ? b[0] : b[1]);
+			var l = hosted(e);
+			if (l == null) return 0.0;
+			var p = offsetParentOf(e), o = p == null || p == doc.body && (doc.host.computed(p, "position") ?? "static") == "static" ? null : doc.host.layout(p);
+			return Math.round(across ? l[0] - (o == null ? 0 : o[0] + o[7]) : l[1] - (o == null ? 0 : o[1] + o[4]));
 		}
 		var m = metricsOf(e);
 		if (m == null || m.rects.length == 0) return 0.0;
@@ -1797,7 +1864,10 @@ class Frames {
 		var doc = n.ownerDocument;
 		if (doc == null) return [];
 		var l = doc.host;
-		if (l != null) return l.rects(n);
+		if (l != null) {
+			if (!observing) l.flush();
+			return l.rects(n);
+		}
 		if (doc != Dom.document) return [];
 		if (headless == null) return [];
 		var isEl = Std.isOfType(n, Element);
@@ -1859,6 +1929,7 @@ class Frames {
 		if (doc == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
 		var l = doc.host;
 		if (l != null) {
+			l.flush();
 			var raw = l.rects(e);
 			var len = raw.length;
 			if (len == 0) return makeDomRect(0.0, 0.0, 0.0, 0.0);
@@ -1959,6 +2030,23 @@ class Frames {
 		return b;
 	}
 
+	// (an element's layout, its document's host's, what changed laid out first: DocumentHost.layout)
+	static function hosted(e:Element):Null<Array<Float>> {
+		var h = e.ownerDocument.host;
+		h.flush();
+		return h.layout(e);
+	}
+
+	// (its scroll container's, or the viewport's)
+	static function hostedArea(e:Element):Null<Array<Float>> {
+		var h = e.ownerDocument.host;
+		h.flush();
+		return h.scrollArea(isViewportScroller(e, e.ownerDocument) ? null : e);
+	}
+
+	// (the observers' turn, after a layout: nothing laid out again for them)
+	static var observing = false;
+
 	static function bounds(n:Node):Array<Float>
 		return unionRects(rects(n));
 
@@ -2053,6 +2141,16 @@ class Frames {
 
 	static function observe(w:Watcher, ms:Float) {
 		if (w.targets.length == 0) return;
+		observing = true;
+		var entries = try observed(w, ms) catch (e:Dynamic) {
+			observing = false;
+			throw e;
+		}
+		observing = false;
+		if (entries != null && entries.length > 0) try call2(w.callback, w.self, array(entries), w.self) catch (e:Dynamic) Dom.report(e);
+	}
+
+	static function observed(w:Watcher, ms:Float):Null<Array<Dynamic>> {
 		var host = Dom.document.host;
 		var sx = 0.0, sy = 0.0;
 		var view:CssMediaContext;
@@ -2060,7 +2158,7 @@ class Frames {
 			var v = host.viewport();
 			sx = v.scrollX ?? 0.0;
 			sy = v.scrollY ?? 0.0;
-			if (!w.dirty && w.lastLayout == layoutVersion && (w.resize || (w.lastScrollX == sx && w.lastScrollY == sy))) return;
+			if (!w.dirty && w.lastLayout == layoutVersion && (w.resize || (w.lastScrollX == sx && w.lastScrollY == sy))) return null;
 			w.lastLayout = layoutVersion;
 			w.lastScrollX = sx;
 			w.lastScrollY = sy;
@@ -2069,12 +2167,27 @@ class Frames {
 		} else {
 			view = context();
 		}
-		var entries = [];
+		var entries:Array<Dynamic> = [];
 		var root:Null<Array<Float>> = w.resize ? null : (w.root == null ? [0.0, 0, view.width, view.height] : bounds(w.root));
+		// (rootMargin: top, right, bottom, left; a percentage of the root's size)
+		if (root != null && w.margin != null) {
+			var m = w.margin, g = [for (k in 0...4) m[k] < -1e8 ? 0.0 : w.percent[k] ? m[k] / 100 * (k & 1 == 0 ? root[3] : root[2]) : m[k]];
+			root = [root[0] - g[3], root[1] - g[0], root[2] + g[1] + g[3], root[3] + g[0] + g[2]];
+		}
 		for (o in w.targets) {
 			var rs = rects(o.target);
 			var b = unionRects(rs);
-			if (w.resize) {
+			if (w.resize && host != null) {
+				// (its content box, transforms aside)
+				var l = host.layout(o.target);
+				b = l == null ? [0.0, 0, 0, 0] : [l[0], l[1], l[8], l[9]];
+				if (o.last != null && o.last[2] == b[2] && o.last[3] == b[3]) continue;
+				o.last = b;
+				var size = object(["inlineSize", "blockSize"], [b[2], b[3]]), outer = l == null ? size : object(["inlineSize", "blockSize"], [l[2], l[3]]);
+				var device = object(["inlineSize", "blockSize"], [Math.round(b[2] * (view.resolution ?? 1)), Math.round(b[3] * (view.resolution ?? 1))]);
+				entries.push(object(["target", "contentRect", "borderBoxSize", "contentBoxSize", "devicePixelContentBoxSize"],
+					[wrap(o.target), made(new Rect(0, 0, b[2], b[3], false)), array([outer]), array([size]), array([device])]));
+			} else if (w.resize) {
 				if (o.last != null && o.last[2] == b[2] && o.last[3] == b[3]) continue;
 				o.last = b;
 				var size = object(["inlineSize", "blockSize"], [b[2], b[3]]);
@@ -2098,7 +2211,7 @@ class Frames {
 				]));
 			}
 		}
-		if (entries.length > 0) try call2(w.callback, w.self, array(entries), w.self) catch (e:Dynamic) Dom.report(e);
+		return entries;
 	}
 }
 

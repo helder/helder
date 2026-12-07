@@ -35,9 +35,11 @@ class MfVideo implements VideoDecoder {
 	static inline var BASE = 1000.0;
 	// (a frame's record: its sample, buffer (locked: software's), the
 	// address, pitch, rows, texture (DXVA's: ours, copied out), serial, a
-	// 2D buffer locked, a staging copy mapped)
+	// 2D buffer locked, a staging copy mapped, memory of ours)
 	static inline var RECORD = 80;
 	static var serials = 0;
+	// (decoders on threads of their own count together: ThreadedDecoder)
+	static final counting = new sys.thread.Mutex();
 
 	public var pending(get, never):Int;
 	// the decoder: on the GPU (DXVA), else in software; why not the GPU (tests)
@@ -104,6 +106,9 @@ class MfVideo implements VideoDecoder {
 		var sub = Mf.subtype(Mf.fourcc(subtype(track.codec)));
 		// (a build drawn on the CPU (helder.soft) links no Direct3D: decoded in memory)
 		var device = #if helder.soft Ptr.nil() #else software ? Ptr.nil() : helder.gfx.d3d11.D3D11Backend.decoding #end;
+		// (a decoder the GPU has no hardware of takes the device all the same and decodes
+		// in software into its textures: each 4K frame some 30 ms of a slow GPU's time)
+		if (!device.isNull() && !decodes(device)) device = Ptr.nil();
 		mft = MfTransform.open(MfId.VIDEO_DECODER, MfId.VIDEO, sub, t -> {
 			// (on the GPU where it is D3D11-aware and takes the device and the types; else in software)
 			why = device.isNull() ? software ? "asked for software" : "no hardware device" : !aware(t) ? "the decoder is not D3D11-aware" : "";
@@ -126,6 +131,25 @@ class MfVideo implements VideoDecoder {
 			output(t);
 		};
 		formats();
+	}
+
+	// (whether the device's hardware decodes the track: H.264, every GPU's)
+	function decodes(device:Ptr):Bool {
+		var deep = depth > 8;
+		var profile = switch track.codec {
+			case Hevc: deep ? MfId.HEVC_MAIN10 : MfId.HEVC_MAIN;
+			case Vp9: deep ? MfId.VP9_2 : MfId.VP9_0;
+			case Av1: MfId.AV1_0;
+			case _: return true;
+		}
+		return Arena.scopedValue(a -> {
+			var v:Ptr<Ptr> = a.alloc(8), ok:Ptr<Int32> = a.alloc(4);
+			if (IUnknown.QueryInterface(device, MfId.ID3D11VideoDevice, v) < 0) return false;
+			// (DXGI_FORMAT_P010, NV12)
+			var hr = ID3D11VideoDevice.CheckVideoDecoderFormat(v.value, profile, deep ? 104 : 103, ok);
+			Com.release(v.value);
+			hr >= 0 && ok.value != 0;
+		});
 	}
 
 	static function aware(t:Ptr):Bool
@@ -317,8 +341,60 @@ class MfVideo implements VideoDecoder {
 			free(r);
 			return null;
 		}
+		counting.acquire();
 		Mem.setI32(r, 48, ++serials);
+		counting.release();
+		if (track.reduced && !Mem.getPtr(r, 16).isNull()) {
+			halve(r);
+			return new VideoFrame(this, t, (width + 1) >> 1, (height + 1) >> 1, matrix, full, bits, r);
+		}
 		return new VideoFrame(this, t, width, height, matrix, full, bits, r);
+	}
+
+	// (a frame in memory at half its size, into memory of ours (72), each sample of four:
+	// what is copied into textures and drawn a quarter; its own sample let go)
+	function halve(r:Ptr) {
+		var pitch = Mem.getI32(r, 24), rows = Mem.getI32(r, 28), deep = bits > 8;
+		var w = ((width + 1) >> 1) + 1 & ~1, h = ((height + 1) >> 1) + 1 & ~1, out = w * (deep ? 2 : 1) + 15 & ~15;
+		var src:Ptr<UInt8> = Mem.getPtr(r, 16), dst:Ptr<UInt8> = LibC.malloc((out * (h + (h >> 1)) : Int64));
+		// (its last rows and columns again past its edge)
+		var lastRow = height - 1, lastByte = (codedWidth > 0 ? codedWidth : width) * (deep ? 2 : 1) - 4;
+		for (plane in 0...2) {
+			var from = plane == 0 ? src : src.add(pitch * rows), to = plane == 0 ? dst : dst.add(out * h);
+			var last = plane == 0 ? lastRow : lastRow >> 1, n = plane == 0 ? h : h >> 1;
+			for (y in 0...n) {
+				var y0 = y * 2 < last ? y * 2 : last, y1 = y0 + 1 < last ? y0 + 1 : last;
+				var a:Ptr = from.add(y0 * pitch), b:Ptr = from.add(y1 * pitch), d:Ptr = to.add(y * out);
+				var x = 0;
+				if (!deep) while (x < w) {
+					// (two samples, or a pair of each)
+					var o = x * 2 < lastByte ? x * 2 : lastByte, p = Mem.getI32(a, o), q = Mem.getI32(b, o);
+					var v = plane == 0
+						? ((p & 255) + (p >> 8 & 255) + (q & 255) + (q >> 8 & 255) + 2 >> 2) | ((p >> 16 & 255) + (p >>> 24) + (q >> 16 & 255) + (q >>> 24) + 2 >> 2) << 8
+						: ((p & 255) + (p >> 16 & 255) + (q & 255) + (q >> 16 & 255) + 2 >> 2) | ((p >> 8 & 255) + (p >>> 24) + (q >> 8 & 255) + (q >>> 24) + 2 >> 2) << 8;
+					Mem.setI16(d, x, v);
+					x += 2;
+				} else if (plane == 0) while (x < w) {
+					var o = x * 4 < lastByte ? x * 4 : lastByte, p = Mem.getI32(a, o), q = Mem.getI32(b, o);
+					Mem.setI16(d, x * 2, (p & 65535) + (p >>> 16) + (q & 65535) + (q >>> 16) >> 2);
+					x++;
+				} else while (x < w) {
+					var o = x * 4 < lastByte - 4 ? x * 4 : lastByte - 4;
+					var p = Mem.getI32(a, o), q = Mem.getI32(b, o), p1 = Mem.getI32(a, o + 4), q1 = Mem.getI32(b, o + 4);
+					Mem.setI32(d, x * 2, ((p & 65535) + (p1 & 65535) + (q & 65535) + (q1 & 65535) >> 2) | ((p >>> 16) + (p1 >>> 16) + (q >>> 16) + (q1 >>> 16) >> 2) << 16);
+					x += 2;
+				}
+			}
+		}
+		unlock(r);
+		Com.release(Mem.getPtr(r, 8));
+		Com.release(Mem.getPtr(r, 0));
+		Mem.setPtr(r, 8, Ptr.nil());
+		Mem.setPtr(r, 0, Ptr.nil());
+		Mem.setPtr(r, 72, dst);
+		Mem.setPtr(r, 16, dst);
+		Mem.setI32(r, 24, out);
+		Mem.setI32(r, 28, h);
 	}
 
 	// (r's buffer locked: its address and pitch; a 2D buffer's own pitch)
@@ -456,6 +532,12 @@ class MfVideo implements VideoDecoder {
 	}
 
 	function free(r:Ptr) {
+		var own = Mem.getPtr(r, 72);
+		if (!own.isNull()) {
+			LibC.free(own);
+			LibC.free(r);
+			return;
+		}
 		unlock(r);
 		Com.release(Mem.getPtr(r, 32));
 		Com.release(Mem.getPtr(r, 8));

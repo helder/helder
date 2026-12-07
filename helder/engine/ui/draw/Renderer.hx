@@ -15,6 +15,9 @@ import helder.web.image.Image;
 import helder.web.image.png.PngDecoder;
 import helder.web.image.Resize;
 import helder.engine.ui.draw.UiShader;
+#if helder.eval
+import helder.engine.ui.draw.PlainShader;
+#end
 
 // helder.engine.ui's Canvas on helder.gfx (Ui.paint walks its layers' display
 // lists onto it: Layer, DisplayList): a frame's rectangles, borders, shadows, glyphs and
@@ -232,9 +235,16 @@ class Renderer implements TextureCanvas {
 		];
 	}
 
+	#if helder.eval
+	final format:Null<TextureFormat>;
+	#end
+
 	// (format: a render target's, drawn into in a pass of its own; by default the frame's)
 	public function new(device:Device, ?atlas:GlyphAtlas, ?format:TextureFormat) {
 		this.device = device;
+		#if helder.eval
+		this.format = format;
+		#end
 		this.atlas = atlas == null ? new GlyphAtlas(1024, 1024) : atlas;
 		// (grown to what the GPU takes, at most 4096 a side: 64 MB as RGBA)
 		this.atlas.max = Std.int(Math.min(device.maxTextureSize, 4096));
@@ -335,7 +345,7 @@ class Renderer implements TextureCanvas {
 		FrameCounts.uploadMs += (encoding - ending) * 1000;
 		if (uploaded) {
 			enc.setPipeline(pipeline);
-			draw(enc, quads, frameTextures);
+			draw(enc, quads, frameTextures, pipeline);
 			FrameCounts.uploaded += quads.uploaded;
 		}
 		var now = haxe.Timer.stamp();
@@ -356,7 +366,21 @@ class Renderer implements TextureCanvas {
 	}
 
 	// (a batch's runs drawn, each with its image texture)
-	function draw(enc:Encoder, b:QuadBatch, textures:Array<Null<Texture>>) {
+	function draw(enc:Encoder, b:QuadBatch, textures:Array<Null<Texture>>, ?pipe:Pipeline) {
+		#if helder.eval
+		// (the pipeline bound, and the plain quads' that goes with it: the frame's or a group's)
+		var simple:Null<Pipeline> = null;
+		if (pipe != null) {
+			simple = pipe == pipeline ? plain : plainGroup;
+			if (simple == null) {
+				var d = PlainShader.pipeline({blend: Premultiplied});
+				d.layout = layout();
+				if (pipe != pipeline) d.colorFormat = TextureFormat.RGBA8 else if (format != null) d.colorFormat = format;
+				simple = device.createPipeline(d);
+				if (pipe == pipeline) plain = simple else plainGroup = simple;
+			}
+		}
+		#end
 		b.bind(enc);
 		enc.setTexture(atlasSlot, atlasTexture, linear);
 		for (r in 0...b.draws()) {
@@ -365,9 +389,47 @@ class Renderer implements TextureCanvas {
 				var samp = t != null && mipTextures.exists(t.id()) ? trilinear : linear;
 				enc.setTexture(imageSlot, t == null ? blank : t, samp);
 			}
+			#if helder.eval
+			if (simple != null) {
+				var at = b.runs[r * 3 + 1], end = at + b.runs[r * 3 + 2], from = at;
+				while (at < end) {
+					if (!isPlain(b.bytes, at * STRIDE)) {
+						at++;
+						continue;
+					}
+					if (at > from) b.part(enc, from, at - from);
+					from = at;
+					while (at < end && isPlain(b.bytes, at * STRIDE)) at++;
+					enc.setPipeline(simple);
+					b.part(enc, from, at - from);
+					enc.setPipeline(pipe);
+					from = at;
+				}
+				if (end > from) b.part(enc, from, end - from);
+				continue;
+			}
+			#end
 			b.draw(enc, r);
 		}
 	}
+
+	#if helder.eval
+	var plain:Null<Pipeline> = null;
+	var plainGroup:Null<Pipeline> = null;
+
+	// (whether the quad at o is PlainShader's: an image or a fill, 64 pixels or more each way, unturned, no border, no rounding of it or its clip)
+	static function isPlain(b:Bytes, o:Int):Bool {
+		if (b.getFloat(o + 64) < 32 || b.getFloat(o + 68) < 32) return false;
+		var mode = b.getFloat(o + 144);
+		if (mode != 2 && mode != 0 || b.getFloat(o + 192) < -1e8) return false;
+		var k = o + 112;
+		if (b.getFloat(k) != 0 || b.getFloat(k + 4) != 0 || b.getFloat(k + 8) != 0 || b.getFloat(k + 12) != 0) return false;
+		k = o + 176;
+		if (b.getFloat(k) != 0 || b.getFloat(k + 4) != 0 || b.getFloat(k + 8) != 0 || b.getFloat(k + 12) != 0) return false;
+		k = o + 128;
+		return mode == 2 || b.getFloat(k) == 0 && b.getFloat(k + 4) == 0 && b.getFloat(k + 8) == 0 && b.getFloat(k + 12) == 0;
+	}
+	#end
 
 	// (the glyph atlas's texels changed since the last upload: uploaded in one batched pass)
 	function uploadAtlas() {
@@ -968,7 +1030,7 @@ class Renderer implements TextureCanvas {
 		enc.beginPass(pass);
 		if (g.batch.upload(device)) {
 			enc.setPipeline(groupPipeline);
-			draw(enc, g.batch, g.textures);
+			draw(enc, g.batch, g.textures, groupPipeline);
 			FrameCounts.uploaded += g.batch.uploaded;
 		}
 		if (g.masked && g.maskBatch != null && g.maskBatch.upload(device)) {
@@ -1810,12 +1872,12 @@ class Renderer implements TextureCanvas {
 			pushOpacity(a);
 			return;
 		}
-		var bd:Null<Backdrop> = null;
+		var bd:Null<Backdrop> = null, g = spareGroups.pop() ?? new Group();
 		if (mode >= 0) {
-			bd = new Backdrop();
+			// (the group's own, its texture again at its next)
+			bd = g.behind ??= new Backdrop();
 			capturePixels(bd, gx0, gy0, Std.int(gw), Std.int(gh));
 		}
-		var g = spareGroups.pop() ?? new Group();
 		g.clear(Std.int(gw), Std.int(gh));
 		g.x = gx0;
 		g.y = gy0;
@@ -2006,8 +2068,11 @@ class Renderer implements TextureCanvas {
 		alpha = a;
 		g.frame = frames;
 		g.ready = false;
-		spareGroups.push(g);
+		// (its passes run as the frame is drawn: another's only from the next)
+		blended.push(g);
 	}
+
+	final blended:Array<Group> = [];
 
 	function popGroup() {
 		var g = openGroups.pop();
@@ -2223,6 +2288,8 @@ class Renderer implements TextureCanvas {
 
 	// (the textures the last frame did not show, or never drew: free to draw into)
 	function recycle() {
+		for (g in blended) spareGroups.push(g);
+		blended.resize(0);
 		var n = 0;
 		for (g in retained)
 			if (g.ready && g.frame >= frames - 1) retained[n++] = g else spareGroups.push(g);
@@ -2236,6 +2303,12 @@ class Renderer implements TextureCanvas {
 			if (frames - g.frame <= age) spareGroups[n++] = g else {
 				if (g.texture != null) changed.remove(g.texture.id());
 				g.free(device);
+				if (g.blendOut != null) device.destroyTexture(g.blendOut);
+				var b:Null<Group> = g.behind == null ? null : @:privateAccess g.behind.held;
+				if (b != null) {
+					b.free(device);
+					b.batch.dispose(device);
+				}
 				g.batch.dispose(device);
 				if (g.maskBatch != null) g.maskBatch.dispose(device);
 			}
@@ -2881,6 +2954,7 @@ private class Group {
 	public var masked = false;
 	public var blendMode = -1;
 	public var blendBackdrop:Null<Backdrop> = null;
+	public var behind:Null<Backdrop> = null;
 	public var blendOut:Null<Texture> = null;
 	public var blendOutW = 0;
 	public var blendOutH = 0;

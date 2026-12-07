@@ -42,6 +42,7 @@ class Video extends ReplacedContent {
 		};
 		controller.onVisualFrame = () -> repaint();
 		controller.onDisposeVisual = () -> releaseTexture();
+		controller.inView = inView;
 		if (controller.videoWidth > 0 && controller.videoHeight > 0) {
 			resize(controller.videoWidth, controller.videoHeight);
 		} else {
@@ -97,6 +98,22 @@ class Video extends ReplacedContent {
 		controller.tick();
 	}
 
+	// (its box in the viewport or within half of it: one muted is not played past there)
+	function inView():Bool {
+		var page = helder.engine.ui.Page.of(element.ownerDocument), b = box;
+		if (page == null || b == null) return true;
+		var id = page.view.fragmentOf(b);
+		if (id < 0) return true;
+		var at = page.view.fragments.absolute(id), h = page.view.fragments.height(id), m = page.height / 2;
+		// (fixed, or in a scroll container: where it is now not asked)
+		var p:Null<Box> = b;
+		while (p != null) {
+			if (p.style.position == "fixed" || p.style.position == "sticky" || p.parent != null && p.parent.parent != null && p.style.scrolls) return true;
+			p = p.parent;
+		}
+		return at.y < page.scrollY + page.height + m && at.y + h > page.scrollY - m;
+	}
+
 	function resolveFit():String {
 		if (box != null && box.style != null) {
 			var f = box.style.objectFit;
@@ -119,6 +136,8 @@ class Video extends ReplacedContent {
 				if (g != null && r != null) {
 					controller.painted = f;
 					if (texture == null) texture = new VideoTexture(r.device);
+					// (shown at half its size or less: the next frames halved as they are decoded, where in memory)
+					if (p.video != null && !p.video.reduced) p.video.reduced = p.video.width >= 2 * width * r.scale && p.video.height >= 2 * height * r.scale && resolveFit() != "none";
 					var t = texture, rotation = p.video == null ? 0 : p.video.rotation;
 					if (f != uploaded || t.target == null) {
 						if (queued != r.passKey) {
