@@ -47,6 +47,16 @@ class FrameView extends ReplacedContent {
 		// unless the iframe document's own root/body specifies a background.
 		opts.background = 0;
 		var p = Page.html(at[2] > 0 ? at[2] : 300, at[3] > 0 ? at[3] : 150, d, opts);
+		// (a link in it: its own document's, or its target's)
+		p.onLink = (url, a) -> {
+			var target = a?.getAttribute("target")?.toLowerCase() ?? "";
+			#if helder.eval
+			if (target == "" || target == "_self") return helder.js.dom.Iframes.follow(element, url);
+			#end
+			var parent = Page.of(element.ownerDocument);
+			if (parent != null && parent.onLink != null) parent.onLink(url, a);
+		};
+		p.sizing = size;
 		var origChange = p.view.onChange;
 		p.view.onChange = paint -> {
 			if (origChange != null) origChange(paint);
@@ -233,6 +243,20 @@ class FrameView extends ReplacedContent {
 			@:privateAccess child.needsFrame = false;
 		} catch (_:Dynamic) {}
 		paintDepth--;
+	}
+
+	// (its element's content box, as the document around it is now: what is painted to within a pixel)
+	function size() {
+		var parent = Page.of(element.ownerDocument);
+		if (parent == null || paintDepth > 0) return;
+		var rs = parent.document.host.rects(element), boxes = parent.view.boxesOf(element);
+		if (rs.length == 0 || boxes.length == 0) return;
+		var m = boxes[0].style.model();
+		inline function pad(side:Int):Float
+			return helder.engine.ui.box.Len.Lens.resolve(m.padding[side], rs[0][2], 0);
+		var w = Math.max(0, rs[0][2] - m.border[3] - m.border[1] - pad(3) - pad(1));
+		var h = Math.max(0, rs[0][3] - m.border[0] - m.border[2] - pad(0) - pad(2));
+		if (Math.abs(w - child.width) >= 1 || Math.abs(h - child.height) >= 1) child.resize(w, h);
 	}
 
 	function toLocal(x:Float, y:Float):{x:Float, y:Float} {

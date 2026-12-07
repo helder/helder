@@ -453,6 +453,25 @@ class Element extends Node {
 	inline function shadow():Null<ShadowRoot>
 		return rare == null ? null : rare.shadow;
 
+	// (a script element's "already started")
+	@:noCompletion public var started(get, set):Bool;
+
+	inline function get_started():Bool
+		return rare != null && rare.started;
+
+	inline function set_started(v:Bool):Bool
+		return (rare ??= new EventTarget.TargetRare()).started = v;
+
+	var replaced(get, set):Dynamic;
+
+	inline function get_replaced():Dynamic
+		return rare == null ? null : rare.content;
+
+	inline function set_replaced(c:Dynamic):Dynamic {
+		if (c != null || rare != null) (rare ??= new EventTarget.TargetRare()).content = c;
+		return c;
+	}
+
 	function get_shadowRoot():Null<ShadowRoot> {
 		var s = shadow();
 		return s != null && s.mode == "open" && !s.isUserAgent ? s : null;
@@ -474,13 +493,13 @@ class Element extends Node {
 				throw new DOMException("This element already hosts a shadow root", "NotSupportedError");
 			Node.replaceAll(null, was);
 			was.declarative = false;
-			doc.bumpShadow();
+			doc.shadowChanged(this);
 			return was;
 		}
 		Slots.use();
 		var s = new ShadowRoot(this, init);
 		(rare ??= new EventTarget.TargetRare()).shadow = s;
-		doc.bumpShadow();
+		doc.shadowChanged(this);
 		return s;
 	}
 
@@ -497,8 +516,8 @@ class Element extends Node {
 			serializable: false
 		});
 		s.isUserAgent = true;
+		// (given as its host is inserted, before anything is styled: no change told)
 		(rare ??= new EventTarget.TargetRare()).shadow = s;
-		doc.bumpShadow();
 		return s;
 	}
 

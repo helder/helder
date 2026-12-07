@@ -49,6 +49,7 @@ class FrameScripts {
 		};
 		Iframes.made = timers;
 		Iframes.run = run;
+		Dom.unloads.push(Shared.end);
 		ServiceWorkers.realmHost = {
 			createRealm: g -> new Realm(g),
 			withRealm: (r, fn) -> Run.withRealm(cast r, fn),
@@ -116,6 +117,12 @@ class FrameScripts {
 
 	// the scripts not run yet, in a browser's order; loaded: the document's and the window's events after
 	static function run(w:FrameWindow, loaded:Bool) {
+		if (!w.scripted || w.document.getElementsByTagName("script").length == 0) return scripts(w, loaded);
+		var scope = scopeOf(w);
+		Shared.during(w, scope.realm, () -> scripts(w, loaded), () -> !w.closed && w.scope == scope);
+	}
+
+	static function scripts(w:FrameWindow, loaded:Bool) {
 		var doc = w.document, elements = [], url = doc.baseUrl();
 		Scripts.walk(doc, elements);
 		var scope = scopeOf(w);

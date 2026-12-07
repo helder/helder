@@ -42,9 +42,19 @@ class ShadowRoot extends DocumentFragment {
 
 	function set_adoptedStyleSheets(v:Array<Dynamic>):Array<Dynamic> {
 		adoptedStyleSheets = v ?? [];
-		doc.bumpSheets();
+		sheetsChanged();
 		return adoptedStyleSheets;
 	}
+
+	// (a user-agent root's control: helder.engine.ui's ControlShadow)
+	@:noCompletion public var control:Dynamic = null;
+
+	// (its rules were read to style something: CssStyles)
+	public var scoped = false;
+
+	// its <style>s or adopted sheets changed
+	public function sheetsChanged()
+		if (scoped) doc.shadowChanged(host);
 
 	// DocumentOrShadowRoot's activeElement: the focused element retargeted against this shadow root, or null if outside
 	function get_activeElement():Null<Element> {
@@ -100,6 +110,12 @@ class StyleSheetData {
 	public function replace(text:String) {
 		cssText = text;
 		version++;
+		changed();
+	}
+
+	// (one no cascade has read styles nothing yet)
+	function changed() {
+		if (parsed == null) return;
 		globalVersion++;
 		if (ownerDocument != null) ownerDocument.bumpSheets();
 	}
@@ -108,7 +124,6 @@ class StyleSheetData {
 		if (disabled == v) return;
 		disabled = v;
 		version++;
-		globalVersion++;
-		if (ownerDocument != null) ownerDocument.bumpSheets();
+		changed();
 	}
 }

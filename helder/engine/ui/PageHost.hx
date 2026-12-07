@@ -27,6 +27,7 @@ class PageHost implements DocumentHost {
 		this.page = page;
 
 	public function elementsAt(x:Float, y:Float):Array<helder.engine.dom.Element> {
+		page.settle();
 		var e = @:privateAccess Page.elementOf(@:privateAccess page.at(x, y)?.node), out = [];
 		while (e != null) {
 			out.push(e);
@@ -66,6 +67,7 @@ class PageHost implements DocumentHost {
 
 	// (each node's fragments, made again only after a new layout)
 	function known() {
+		if (!flushing && !@:privateAccess page.busy) page.settle();
 		var view = page.view;
 		if (made != null && madeEpoch == view.layoutEpoch && madeRoot == view.root && madeTransforms == view.transformEpoch) return;
 		made = new ObjectMap();

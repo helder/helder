@@ -215,6 +215,23 @@ class CssStyles extends CssComputing {
 	var docPartGenerators:Null<Map<String, Array<Rule>>> = null;
 	var uaScope:Null<UaScope> = null;
 	var shadowScopes:Null<ObjectMap<ShadowRoot, ScopeRules>> = null;
+	// (one shadow tree's rules for each list of sheets and depth: what others of the same take)
+	final scopes:Array<ScopeRules> = [];
+
+	static inline var SCOPES = 64;
+
+	function scopeLike(depth:Int, sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>):Null<ScopeRules> {
+		for (sc in scopes) {
+			if (sc.depth != depth || sc.sheets.length != sheets.length) continue;
+			var same = true;
+			for (i => s in sheets) if (s.sheet != sc.sheets[i].sheet || s.media != null || sc.sheets[i].media != null) {
+				same = false;
+				break;
+			}
+			if (same) return sc;
+		}
+		return null;
+	}
 
 	function clearCaches() {
 		cache.clear();
@@ -251,11 +268,38 @@ class CssStyles extends CssComputing {
 			lastShadowVersion = shv;
 			reindex();
 			clearCaches();
-		} else if (shv != lastShadowVersion) {
-			lastShadowVersion = shv;
+		} else if (shv != lastShadowVersion) shadowed();
+	}
+
+	// The shadow trees changed since: each host's rules read again, it and what it holds styled again
+	public function shadowed() {
+		var hosts = document.shadowsSince(lastShadowVersion);
+		lastShadowVersion = document.shadowVersion;
+		if (hosts == null) {
 			clearCaches();
 			shadowScopes = null;
+			return;
 		}
+		var stale:Array<Element> = [], seen = new ObjectMap<Element, Bool>();
+		for (h in hosts) {
+			if (seen.exists(h)) continue;
+			seen.set(h, true);
+			var sr = Slots.shadowOf(h);
+			if (sr != null && shadowScopes != null) shadowScopes.remove(sr);
+			if (styled(h)) CssRestyle.collect(h, stale);
+		}
+		if (stale.length > 0) forget(stale);
+	}
+
+	// (nothing in an element is styled before it is, but for a node in no slot)
+	function styled(h:Element):Bool {
+		if (cache.exists(h)) return true;
+		var c = h.firstElementChild;
+		while (c != null) {
+			if (cache.exists(c)) return true;
+			c = c.nextElementSibling;
+		}
+		return false;
 	}
 
 	final sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>;
@@ -498,6 +542,7 @@ class CssStyles extends CssComputing {
 	// was then), what it is styled again with.
 	public function drop(el:Element) {
 		cache.remove(el);
+		viewported.remove(el);
 		if (prematched != null) prematched.remove(el);
 		for (m in pseudoCache) m.remove(el);
 	}
@@ -618,6 +663,7 @@ class CssStyles extends CssComputing {
 	// rebuilding the entire rule index or BoxTree. Returns null if full recascade is needed.
 	public function updateSheets(?skip:Element->Bool):Null<Array<Element>> {
 		if (docSheetLoader == null || docSheetStart < 0 || document.adoptedStyleSheets.length > 0) return null;
+		if (lastShadowVersion != document.shadowVersion) shadowed();
 		// (only the document's sheets are appended here: a shadow root's changed leaves its scope's rules stale)
 		if (shadowScopes != null && shadowLoader != null) for (sc in shadowScopes) {
 			var now = shadowLoader(sc.root);
@@ -705,6 +751,7 @@ class CssStyles extends CssComputing {
 		docPartGenerators = null;
 		uaScope = null;
 		shadowScopes = null;
+		scopes.resize(0);
 		order = 0;
 		ruleCount = 0;
 		layers.clear();
@@ -1323,11 +1370,37 @@ class CssStyles extends CssComputing {
 		if (shadowScopes == null) shadowScopes = new ObjectMap();
 		var existing = shadowScopes.get(sr);
 		if (existing != null) return existing;
+		sr.scoped = true;
 		var ua = getUaScope();
-		var srSheets = shadowLoader == null ? [] : shadowLoader(sr);
+		var srSheets = shadowLoader == null ? [] : shadowLoader(sr), depth = Slots.treeDepth(sr);
+		var like = scopeLike(depth, srSheets);
+		if (like != null) {
+			var scope:ScopeRules = {
+				root: sr,
+				depth: depth,
+				index: like.index,
+				pseudos: like.pseudos,
+				generators: like.generators,
+				hostRules: like.hostRules,
+				hostPseudos: like.hostPseudos,
+				hostGenerators: like.hostGenerators,
+				slottedRules: like.slottedRules,
+				slottedPseudos: like.slottedPseudos,
+				slottedGenerators: like.slottedGenerators,
+				partRules: like.partRules,
+				partPseudos: like.partPseudos,
+				partGenerators: like.partGenerators,
+				layers: like.layers,
+				sharer: new CssSharing<CssStyle>(like.sharer),
+				bloom: like.bloom,
+				sheets: srSheets
+			};
+			shadowScopes.set(sr, scope);
+			return scope;
+		}
 		var scope:ScopeRules = {
 			root: sr,
-			depth: Slots.treeDepth(sr),
+			depth: depth,
 			index: new CssRuleIndex<Rule>(),
 			pseudos: new Map(),
 			generators: new Map(),
@@ -1347,6 +1420,7 @@ class CssStyles extends CssComputing {
 		};
 		for (s in ua.watched) scope.sharer.watch(s);
 		shadowScopes.set(sr, scope);
+		if (scopes.length < SCOPES) scopes.push(scope);
 		if (srSheets.length == 0) return scope;
 		var addedSelectors = false;
 		function declLayers(rules:Array<CssSheetRule>, origin:CssOrigin)

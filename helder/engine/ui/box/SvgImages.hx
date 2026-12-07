@@ -16,6 +16,15 @@ class SvgImages {
 	static inline var MAX = 4096 * 4096;
 	static final kept:Array<{svg:Svg, w:Int, h:Int, colour:Int, bitmap:Bitmap}> = [];
 	static var bytes = 0;
+
+	// a document closed: its inline ones
+	public static function forget(doc:helder.engine.dom.Document) {
+		for (e in kept.copy()) if (@:privateAccess e.svg.source?.el.ownerDocument == doc) {
+			kept.remove(e);
+			bytes -= e.w * e.h * 4;
+		}
+	}
+
 	// (how many it drew on the CPU: tests)
 	@:noCompletion public static var made(default, null) = 0;
 	static final PLAIN = new Paint();

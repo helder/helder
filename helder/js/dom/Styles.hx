@@ -1050,7 +1050,6 @@ class Styles {
 			}
 			if (isShadow) (cast owner : helder.engine.dom.ShadowRoot).adoptedStyleSheets = sheets
 			else (cast owner : Document).adoptedStyleSheets = sheets;
-			StyleSheetData.globalVersion++;
 		}
 
 		var handler = new JsObject(Builtins.ObjectProto);
@@ -1525,11 +1524,29 @@ class Styles {
 			if (syncHostHook != null) syncHostHook(doc);
 			if (Frames.headless == null) return l.computed(d.el, name) ?? "";
 			if (c.pseudo == null && !StringTools.startsWith(name, "--")) {
-				var v = l.computed(d.el, name);
-				if (v != null) return v;
+				var v = name == "width" || name == "height" ? used(l, d.el, name == "width") : l.computed(d.el, name);
+				// (auto and percentages: where they went)
+				if (v != null && (!LAID.exists(name) || StringTools.endsWith(v, "px"))) return v;
 			}
 		}
 		return Frames.headless == null ? "" : Frames.headless.computed(d.el, name, c.pseudo);
+	}
+
+	static final LAID = [for (n in ["top", "right", "bottom", "left"]) for (p in ["", "margin-", "padding-"]) p + n => true];
+	static final REPLACED = [for (n in ["img", "canvas", "svg", "iframe", "video", "input", "textarea", "select", "button", "object", "embed"]) n => true];
+
+	// (an element's width or height as laid out: CSSOM 9's resolved value; null: no box, an inline one, or a
+	// percentage in its padding)
+	static function used(l:helder.engine.dom.DocumentHost, el:Element, across:Bool):Null<String> {
+		var rs = l.rects(el);
+		if (rs.length == 0 || l.computed(el, "display") == "inline" && !REPLACED.exists(el.localName)) return null;
+		var size = across ? rs[0][2] : rs[0][3];
+		if (l.computed(el, "box-sizing") != "border-box") for (side in (across ? ["left", "right"] : ["top", "bottom"])) {
+			var padding = l.computed(el, 'padding-$side');
+			if (padding == null || !StringTools.endsWith(padding, "px")) return null;
+			size -= Std.parseFloat(padding) + Frames.border(el, side);
+		}
+		return Std.string(Math.round(Math.max(0, size) * 1000) / 1000) + "px";
 	}
 
 	static function length(d:Declaration):Int {
@@ -1988,6 +2005,10 @@ private class HeadlessLayout {
 	}
 
 	static function syncHost(doc:Document) {
+		if (doc != Dom.document) {
+			livePage(doc)?.settle();
+			return;
+		}
 		var ctx = Frames.context();
 		var gv = StyleSheetData.globalVersion;
 		if (syncedDoc == doc && syncedHost == doc.host && syncedVer == doc.version

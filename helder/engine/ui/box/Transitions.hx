@@ -129,6 +129,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		if (ticking) return;
 		ticking = true;
 		Clock.add(_ -> {
+			if (view.closed) return false;
 			for (el in [for (el in running.keys()) el]) if (!moved(el)) view.restyleLater(el);
 			ticking = running.keys().hasNext();
 			return ticking;

@@ -29,8 +29,17 @@ class Now {
 	public static function system(t:Float):Float {
 		if (!Math.isFinite(t)) return 0;
 		var clamped = Math.max(-8.64e15, Math.min(t, 8.64e15));
-		return -Date.fromTime(clamped).getTimezoneOffset() * 60000.0;
+		// (zones change at a quarter of an hour: asked of the system once for each, again now and then, as its
+		// own zone may change)
+		var quarter = Math.ffloor(clamped / 900000), k = Std.int(quarter % OFFSETS) & OFFSETS - 1, o = offsets[k];
+		if (o != null && o.quarter == quarter && o.left-- > 0) return o.ms;
+		var ms = -Date.fromTime(clamped).getTimezoneOffset() * 60000.0;
+		offsets[k] = {quarter: quarter, ms: ms, left: 1000};
+		return ms;
 	}
+
+	static inline var OFFSETS = 256;
+	static final offsets:Array<Null<{final quarter:Float; final ms:Float; var left:Int;}>> = [];
 
 	// a zone as written: "UTC", "Z" or a fixed offset ("+05:30", "-08:00");
 	// null when it is none of these (a named zone has rules of its own,

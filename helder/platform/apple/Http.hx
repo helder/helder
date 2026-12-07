@@ -88,7 +88,9 @@ class Http {
 		var session = follow ? NSURLSession.sharedSession() : noRedirectSession();
 		var loop = Loop.current();
 		var out:{reply:Null<Reply>, error:Null<String>} = Async.suspendCancellable(cont -> {
-			var done = false;
+			// (let go once answered: the task keeps its block, the block what it captured, the continuation the task; no
+			// collector sees that cycle)
+			var waiting:Null<haxe.coro.IContinuation<{reply:Null<Reply>, error:Null<String>}>> = cont;
 			loop.hold();
 			var task = session.dataTaskWithRequest(req, (data, response, error) -> {
 				// (the session's thread: what is read of the reply, read here; the rest on the loop)
@@ -96,14 +98,14 @@ class Http {
 				var message = error == null ? null : str(error.localizedDescription()) ?? "request failed";
 				loop.post(() -> {
 					loop.release();
-					if (done) return;
-					done = true;
-					cont.resume({reply: reply, error: message}, null);
+					var c = waiting;
+					waiting = null;
+					if (c != null) c.resume({reply: reply, error: message}, null);
 				});
 			});
 			task.resume();
-			return _ -> if (!done) {
-				done = true;
+			return _ -> if (waiting != null) {
+				waiting = null;
 				task.cancel();
 			};
 		});
@@ -796,16 +798,17 @@ class AppleWebSocket {
 	@:coroutine function await<T>(start:(T->Void)->Void):T {
 		var loop = Loop.current();
 		return Async.suspendCancellable(cont -> {
-			var done = false;
+			// (let go once answered, as request's)
+			var waiting:Null<haxe.coro.IContinuation<T>> = cont;
 			loop.hold();
 			start(r -> loop.post(() -> {
 				loop.release();
-				if (done) return;
-				done = true;
-				cont.resume(r, null);
+				var c = waiting;
+				waiting = null;
+				if (c != null) c.resume(r, null);
 			}));
-			return _ -> if (!done) {
-				done = true;
+			return _ -> if (waiting != null) {
+				waiting = null;
 				task.cancel();
 			};
 		});

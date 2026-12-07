@@ -67,9 +67,17 @@ class HtmlOpen {
 			return;
 		}
 		var attached = helder.engine.ui.controls.PlatformControls.attach(n);
-		if (attached && page != null && Std.isOfType(page.view.styles, helder.engine.ui.box.CascadeStyles)) {
-			var cs:helder.engine.ui.box.CascadeStyles = cast page.view.styles;
-			helder.engine.ui.controls.PlatformControls.syncSubtree(n, cs.css);
+		if (attached && page != null && Std.isOfType(page.view.styles, helder.engine.ui.box.CascadeStyles)) page.view.controlled(n);
+	}
+
+	// (what a control's computed style says of it: its appearance, its accent colour)
+	static function settle(nodes:Array<helder.engine.dom.Node>) {
+		for (n in nodes) {
+			if (!n.isConnected) continue;
+			var doc:helder.engine.dom.Document = n.nodeType == helder.engine.dom.Node.DOCUMENT_NODE ? cast n : n.ownerDocument;
+			var page = Page.of(doc);
+			if (page == null || !Std.isOfType(page.view.styles, helder.engine.ui.box.CascadeStyles)) continue;
+			helder.engine.ui.controls.PlatformControls.syncSubtree(n, (cast page.view.styles : helder.engine.ui.box.CascadeStyles).css);
 		}
 	}
 
@@ -104,6 +112,7 @@ class HtmlOpen {
 		Page.useMovers();
 		// (an input, a textarea, a select its control however it was made: parsed, the DOM's own calls)
 		helder.engine.ui.box.DocumentView.controls = controls;
+		helder.engine.ui.box.DocumentView.settle = settle;
 		// (a background's image, colour glyphs on a CPU canvas: what a sheet may show)
 		helder.engine.ui.box.DocumentView.useImages();
 		helder.engine.ui.box.BoxPainter.useColours();

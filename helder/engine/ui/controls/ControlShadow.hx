@@ -1,6 +1,5 @@
 package helder.engine.ui.controls;
 
-import haxe.ds.ObjectMap;
 import helder.engine.css.CssStyles;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
@@ -32,8 +31,6 @@ using StringTools;
 // remains null to author JS, light DOM is untouched, and BoxTree renders them
 // natively via the flat tree.
 class ControlShadow {
-	static final registry = new ObjectMap<Element, ControlShadow>();
-
 	public final host:Element;
 	public final shadow:ShadowRoot;
 	public var platform(default, null):ControlPlatform;
@@ -62,7 +59,7 @@ class ControlShadow {
 	var listenersBound = false;
 
 	public static function of(el:Null<Element>):Null<ControlShadow>
-		return el == null ? null : registry.get(el);
+		return el?.userAgentShadow()?.control;
 
 	public static function isControlElement(el:Element):Bool {
 		if (el.namespaceURI != "http://www.w3.org/1999/xhtml") return false;
@@ -74,7 +71,7 @@ class ControlShadow {
 
 	public static function attach(el:Element, ?platform:ControlPlatform, ?darkMode:Bool):Null<ControlShadow> {
 		if (!isControlElement(el)) return null;
-		var existing = registry.get(el);
+		var existing = of(el);
 		var p = platform ?? ControlPlatform.forDocument(el.ownerDocument);
 		if (existing != null) {
 			if (existing.platform != p || existing.darkMode != darkMode) existing.setTheme(p, darkMode);
@@ -85,7 +82,7 @@ class ControlShadow {
 		var ua = el.userAgentShadow();
 		if (ua == null && el.shadowRoot != null) return null;
 		var ctrl = new ControlShadow(el, p, darkMode, ua);
-		registry.set(el, ctrl);
+		ctrl.shadow.control = ctrl;
 		return ctrl;
 	}
 

@@ -392,6 +392,9 @@ class Code {
 	public var jitState = 0;
 	public var jitHits = 0;
 	public var jitEntry:Dynamic = null;
+	// (its id in compiled code; its calls' callees, by pc: Tier 2's monomorphic feedback)
+	public var jitId = 0;
+	public var jitCalls:Dynamic = null;
 	// OSR (On-Stack Replacement) state: 0 = active, -1 = ineligible
 	public var osrState = 0;
 	public var osrHits = 0;

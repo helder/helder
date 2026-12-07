@@ -3,6 +3,7 @@ package helder.js.dom;
 import helder.core.url.Url;
 import helder.engine.dom.Document;
 import helder.js.Lib.*;
+import helder.js.Proxies.JsProxy;
 import helder.js.Values;
 import helder.js.dom.Bind.*;
 import helder.js.dom.Bind.JsDom;
@@ -15,6 +16,10 @@ class Place {
 	public var origins:Null<Dynamic> = null;
 	// (a frame's: where its document navigates to)
 	public var go:Null<String->Void> = null;
+	public var history(get, null):Null<SessionHistory> = null;
+
+	function get_history():SessionHistory
+		return history ??= new SessionHistory(this);
 
 	public function new(?doc:Document, ?iframe:helder.engine.dom.Element) {
 		this.doc = doc;
@@ -39,13 +44,72 @@ class Place {
 	}
 }
 
-// (the window's History: session history state and URL updates via pushState / replaceState)
+// (a window's History: its document's entries, by pushState, replaceState and its fragments; another document
+// starts afresh, what it came from its host's)
 class SessionHistory {
-	public var length:Int = 1;
 	public var scrollRestoration:String = "auto";
-	public var state:Dynamic = null;
+	public var length(get, never):Int;
+	public var state(get, never):Dynamic;
 
-	public function new() {}
+	public final place:Place;
+
+	var doc:Null<Document> = null;
+	var entries:Array<{url:String, state:Dynamic}> = [];
+	var at = 0;
+
+	public function new(place:Place)
+		this.place = place;
+
+	function current() {
+		var d = place.activeDoc();
+		if (d == doc) return;
+		doc = d;
+		entries = [{url: d.url, state: null}];
+		at = 0;
+	}
+
+	function get_length():Int {
+		current();
+		return entries.length;
+	}
+
+	function get_state():Dynamic {
+		current();
+		return entries[at].state;
+	}
+
+	// (the document's URL changed to url)
+	public function set(url:String, state:Dynamic, push:Bool) {
+		current();
+		if (push) entries.resize(++at);
+		entries[at] = {url: url, state: state};
+		doc.url = url;
+	}
+
+	// the entry by away shown: where its document was
+	public function traverse(by:Int) {
+		current();
+		var e = entries[at + by];
+		if (e == null || by == 0) return;
+		at += by;
+		var old = doc.url;
+		doc.url = e.url;
+		moved(old);
+	}
+
+	// (popstate, then hashchange where the fragment alone changed)
+	public function moved(old:String) {
+		var w = doc.defaultView, now = doc.url;
+		if (w == null) return;
+		fire(w, new Events.PopStateEvent("popstate", {}, state));
+		var a = Url.parse(old), b = Url.parse(now);
+		if (a != null && b != null && a.fragment != b.fragment && a.href(true) == b.href(true)) fire(w, new Events.HashChangeEvent("hashchange", {}, old, now));
+	}
+
+	static function fire(w:helder.engine.dom.Window, e:helder.engine.dom.Event) {
+		@:privateAccess e.isTrusted = true;
+		Dom.within(w, () -> @:privateAccess w.dispatch(e));
+	}
 }
 
 class StringList {
@@ -66,7 +130,6 @@ class StringList {
 class Locations {
 	static var place:Null<Dynamic> = null;
 	static var placeTarget:Null<Place> = null;
-	static var placeTargets = new haxe.ds.ObjectMap<JsObject, Place>();
 	static var locMembers:Array<{k:String, v:Dynamic, flags:Int}> = [];
 	static var origins:Null<Dynamic> = null;
 	static var hist:Null<Dynamic> = null;
@@ -80,7 +143,7 @@ class Locations {
 			if (doc == null || doc != Dom.document) return;
 			var cur = Url.parse(doc.url) ?? Url.parse("about:blank");
 			var target = Url.parse(href, Url.parse(Locations.base(doc)) ?? cur, doc.characterSet);
-			if (target != null) navigate(target, cur);
+			if (target != null && placeTarget != null) navigatePlace(placeTarget, target, cur);
 		};
 		var dsl = iface("DOMStringList", null);
 		attr(dsl, "length", t -> int(self(t, StringList).items.length));
@@ -97,11 +160,7 @@ class Locations {
 		var l = iface("Location", null);
 		function placeOf(t:Dynamic):Place {
 			if (t == place && placeTarget != null) return placeTarget;
-			if (Std.isOfType(t, JsObject)) {
-				var mapped = placeTargets.get(cast t);
-				if (mapped != null) return mapped;
-			}
-			return self(t, Place);
+			return self(Std.isOfType(t, JsProxy) ? (t : JsProxy).parts.target : t, Place);
 		}
 		function url(t:Dynamic):Url
 			return placeOf(t).url();
@@ -180,18 +239,11 @@ class Locations {
 		op(l, "replace", 1, (t, a) -> {
 			var pl = placeOf(t);
 			var s = str(a[0]);
-			if (pl.hasContext()) goPlace(pl, s);
+			if (pl.hasContext()) goPlace(pl, s, true);
 			return undef();
 		});
 		op(l, "reload", 0, (t, _) -> {
-			var pl = placeOf(t);
-			if (!pl.hasContext()) return undef();
-			if (pl.go != null) {
-				pl.go(pl.url().href());
-				return undef();
-			}
-			var host = pl.activeDoc().host;
-			if (host != null) host.navigate(pl.url().href());
+			reload(placeOf(t));
 			return undef();
 		});
 		op(l, "toString", 0, (t, _) -> url(t).href());
@@ -207,13 +259,13 @@ class Locations {
 		// (a bare location: the globals' (a script names it so), and the window's accessor)
 		Builtins.globals.set("location", location());
 		Dom.global.setOwn("location", new Accessor(Builtins.native("get location", 0, (_, _, _) -> location()), Builtins.native("set location", 1, (_, a, _) -> {
-			go(str(arg(a, 0)), new Place().url());
+			goPlace(placeOf(location()), str(arg(a, 0)));
 			return undef();
 		})), Attr.LOCKED);
 		// ([LegacyUnforgeable] own location accessor on every Document instance, deduplicated getter/setter)
 		Dom.docLocation = new Accessor(Builtins.native("get location", 0, (t, _, _) -> guard(() -> self(t, Document) == Dom.document ? location() : null)),
 			Builtins.native("set location", 1, (t, a, _) -> guard(() -> {
-				if (self(t, Document) == Dom.document) go(str(arg(a, 0)), new Place().url());
+				if (self(t, Document) == Dom.document) goPlace(placeOf(location()), str(arg(a, 0)));
 				return undef();
 			})));
 		var docObj:JsObject = wrap(Dom.document);
@@ -229,32 +281,35 @@ class Locations {
 			if (s == "auto" || s == "manual") sh(t).scrollRestoration = s;
 		});
 		attr(h, "state", t -> sh(t).state);
-		op(h, "go", 0, (t, _) -> {
-			sh(t);
+		function traverse(t:Dynamic, by:Int):Dynamic {
+			var s = sh(t);
+			return call(Builtins.globals.get("setTimeout"), undef(), [Builtins.native("", 0, (_, _, _) -> {
+				s.traverse(by);
+				return undef();
+			})]);
+		}
+		op(h, "go", 0, (t, a) -> {
+			var s = sh(t), by = absent(arg(a, 0)) ? 0 : Std.int(toInt32(arg(a, 0)));
+			if (by == 0) reload(s.place) else traverse(t, by);
 			return undef();
 		});
 		op(h, "back", 0, (t, _) -> {
-			sh(t);
+			traverse(t, -1);
 			return undef();
 		});
 		op(h, "forward", 0, (t, _) -> {
-			sh(t);
+			traverse(t, 1);
 			return undef();
 		});
 		op(h, "pushState", 2, (t, a) -> {
-			var s = sh(t);
-			updateHistoryUrl(arg(a, 2));
-			s.state = a[0];
-			s.length++;
+			updateHistory(sh(t), a, true);
 			return undef();
 		});
 		op(h, "replaceState", 2, (t, a) -> {
-			var s = sh(t);
-			updateHistoryUrl(arg(a, 2));
-			s.state = a[0];
+			updateHistory(sh(t), a, false);
 			return undef();
 		});
-		hist = new JsDom(h, new SessionHistory());
+		hist = new JsDom(h, placeOf(location()).history);
 		Builtins.globals.set("history", hist);
 		Dom.global.setOwn("history", new Accessor(Builtins.native("get history", 0, (_, _, _) -> hist), null), 0);
 
@@ -263,6 +318,12 @@ class Locations {
 			var n = self(t, helder.engine.dom.Node), d = n.nodeType == helder.engine.dom.Node.DOCUMENT_NODE ? (cast n : Document) : n.ownerDocument;
 			return d == null ? "about:blank" : base(d);
 		});
+	}
+
+	static function reload(pl:Place) {
+		if (!pl.hasContext()) return;
+		var href = pl.url().href(), host = pl.activeDoc().host;
+		if (pl.go != null) pl.go(href) else if (host != null) host.navigate(href);
 	}
 
 	// a frame's Location, for its window and its documents
@@ -274,15 +335,20 @@ class Locations {
 		})));
 	}
 
-	static function updateHistoryUrl(u:Dynamic) {
-		if (absent(u) || u == null) return;
+	// a frame's History
+	public static function historyOf(pl:Place):Dynamic
+		return new JsDom(proto("History"), pl.history);
+
+	static function updateHistory(s:SessionHistory, a:Array<Dynamic>, push:Bool) {
+		var u:Dynamic = arg(a, 2), doc = s.place.activeDoc();
+		if (absent(u) || u == null) return s.set(doc.url, a[0], push);
 		var text = str(u);
-		var cur = Url.parse(Dom.document.url) ?? Url.parse("about:blank");
-		var next = Url.parse(text, cur);
+		var cur = Url.parse(doc.url) ?? Url.parse("about:blank");
+		var next = Url.parse(text, Url.parse(base(doc)) ?? cur);
 		if (next == null) throw new helder.engine.dom.DOMException("Failed to execute 'replaceState' on 'History': A history state object with URL '" + text + "' cannot be created.", "SecurityError");
 		if (next.origin() != cur.origin() && !(next.scheme == "about" && cur.scheme == "about"))
 			throw new helder.engine.dom.DOMException("Failed to execute 'replaceState' on 'History': A history state object with URL '" + text + "' cannot be created in a document with origin '" + cur.origin() + "'.", "SecurityError");
-		Dom.document.url = next.href();
+		s.set(next.href(), a[0], push);
 	}
 
 	// (the window's one Location: its members its own, [LegacyUnforgeable], not configurable; its valueOf
@@ -313,9 +379,7 @@ class Locations {
 		var handler = new JsObject(Builtins.ObjectProto);
 		handler.setOwn("preventExtensions", Builtins.native("preventExtensions", 1, (_, _, _) -> false));
 		handler.setOwn("setPrototypeOf", Builtins.native("setPrototypeOf", 2, (_, a, _) -> same(arg(a, 1), p)));
-		var proxy = construct(proxyCtor, [o, handler], proxyCtor);
-		if (Std.isOfType(proxy, JsObject)) placeTargets.set(cast proxy, pl);
-		return proxy;
+		return construct(proxyCtor, [o, handler], proxyCtor);
 	}
 
 	static function location():Dynamic {
@@ -333,48 +397,31 @@ class Locations {
 		navigatePlace(pl, x, from);
 	}
 
-	static function goPlace(pl:Place, text:String) {
+	static function goPlace(pl:Place, text:String, replace = false) {
 		if (!pl.hasContext()) return;
 		var doc = pl.activeDoc();
 		var baseUrl = Url.parse(Locations.base(doc)) ?? pl.url();
 		var x = Url.parse(text, baseUrl);
 		if (x == null) throw new helder.engine.dom.DOMException("Failed to set the 'href' property on 'Location': '" + text + "' is not a valid URL.", "SyntaxError");
-		navigatePlace(pl, x, pl.url());
+		navigatePlace(pl, x, pl.url(), replace);
 	}
 
-	// (href set, assign, replace: url parsed against the document's base URL; a SyntaxError where it does not parse)
-	static function go(text:String, base:Url) {
-		var x = Url.parse(text, Url.parse(Locations.base(Dom.document)) ?? base);
-		if (x == null) throw new helder.engine.dom.DOMException("Failed to set the 'href' property on 'Location': '" + text + "' is not a valid URL.", "SyntaxError");
-		navigate(x, base);
+	// a link followed in a frame
+	public static function follow(pl:Place, href:String) {
+		var x = Url.parse(href, Url.parse(base(pl.activeDoc())) ?? pl.url());
+		if (x != null && pl.hasContext()) navigatePlace(pl, x, pl.url());
 	}
 
-	static function navigatePlace(pl:Place, x:Url, from:Url) {
-		if (pl.iframe == null) {
-			navigate(x, from);
-			return;
-		}
+	// (a URL differing in its fragment alone: the document's URL, popstate, hashchange; else what shows it navigates)
+	static function navigatePlace(pl:Place, x:Url, from:Url, replace = false) {
 		var doc = pl.activeDoc();
 		if (x.fragment != null && x.href(true) == from.href(true)) {
-			doc.url = x.href();
+			var old = from.href(), now = x.href();
+			if (old == now) return;
+			pl.history.set(now, null, !replace);
+			pl.history.moved(old);
 			return;
 		}
-		if (pl.go != null) pl.go(x.href());
-	}
-
-	// (a URL differing in its fragment alone: the document's URL, hashchange; else what shows it navigates)
-	static function navigate(x:Url, from:Url) {
-		var doc = Dom.document;
-		if (x.fragment != null && x.href(true) == from.href(true)) {
-			var old = from.href();
-			doc.url = x.href();
-			if (old != doc.url) {
-				var e = new Events.HashChangeEvent("hashchange", {}, old, doc.url);
-				@:privateAccess e.isTrusted = true;
-				@:privateAccess Dom.window.dispatch(e);
-			}
-			return;
-		}
-		if (doc.host != null) doc.host.navigate(x.href());
+		if (pl.go != null) pl.go(x.href()) else if (pl.iframe == null && doc.host != null) doc.host.navigate(x.href());
 	}
 }

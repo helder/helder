@@ -99,11 +99,9 @@ abstract class ReplacedContent {
 		if (sized != null) sized();
 	}
 
-	static final attached = new haxe.ds.ObjectMap<Element, ReplacedContent>();
-
 	// el's content (null: none, el as its tag has it); the document lays it out again
 	public static function set(el:Element, c:Null<ReplacedContent>) {
-		if (c == null) attached.remove(el) else attached.set(el, c);
+		@:privateAccess el.replaced = c;
 		// (its box made again: the attribute's change does it; quiet, where its box is yet to be made)
 		if (!quiet) el.toggleAttribute("helder-replaced", c != null);
 	}
@@ -113,5 +111,5 @@ abstract class ReplacedContent {
 	@:noCompletion public static var quiet = false;
 
 	public static inline function of(el:Element):Null<ReplacedContent>
-		return attached.get(el);
+		return @:privateAccess el.replaced;
 }

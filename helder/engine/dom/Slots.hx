@@ -200,7 +200,10 @@ class Slots implements ShadowHooks {
 		d.assigned = list;
 		for (n in was) if (peek(n)?.slot == slot && !list.contains(n)) peek(n).slot = null;
 		for (n in list) data(n).slot = slot;
-		slot.doc.bumpShadow();
+		// (a slot taken out of its tree: the host of the nodes it had)
+		var host = hostOf(slot.root());
+		if (host == null) for (n in was) if (n.parentElement != null) host = n.parentElement;
+		if (host != null) slot.doc.shadowChanged(host);
 	}
 
 	// every slot of root's tree assigned again
@@ -266,12 +269,12 @@ class Slots implements ShadowHooks {
 		if (shadow != null && isSlottable(node)) assignSlot(node);
 		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) {
 			MutationObserver.signal(cast parent);
-			parent.doc.bumpShadow();
+			parent.doc.shadowChanged(hostOf(rootShadow(parent)));
 		}
 		var root = rootShadow(parent);
 		if (root != null) {
 			if (hasSlot(node)) assignTree(root);
-			if (touchesStyle(node, parent)) parent.doc.bumpSheets();
+			if (touchesStyle(node, parent)) root.sheetsChanged();
 		}
 	}
 
@@ -282,13 +285,14 @@ class Slots implements ShadowHooks {
 		if (slot != null) assign(slot);
 		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) {
 			MutationObserver.signal(cast parent);
-			parent.doc.bumpShadow();
+			parent.doc.shadowChanged(hostOf(rootShadow(parent)));
 		}
 		if (hasSlot(node)) {
 			assignTree(parent.root());
 			assignTree(node);
 		}
-		if (rootShadow(parent) != null && touchesStyle(node, parent)) parent.doc.bumpSheets();
+		var root = rootShadow(parent);
+		if (root != null && touchesStyle(node, parent)) root.sheetsChanged();
 	}
 
 	public function attributeChanged(el:Element, name:String, namespace:Null<String>, old:Null<String>, value:Null<String>) {

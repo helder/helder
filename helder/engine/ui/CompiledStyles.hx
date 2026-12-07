@@ -727,6 +727,8 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		return out;
 	}
 
+	public function shadowed() {}
+
 	public function updateSheets(?later:Element->Bool):Null<Array<Element>>
 		return null;
 

@@ -72,6 +72,7 @@ class MediaList extends EventTarget {
 	public final media:String;
 	public final query:CssMedia;
 	public var last:Bool;
+	public final view = Dom.view();
 
 	public function new(media:String) {
 		super();
@@ -81,7 +82,7 @@ class MediaList extends EventTarget {
 	}
 
 	public function matches():Bool
-		return query.matches(Frames.context());
+		return query.matches(Frames.context(view == Dom.window ? null : Dom.documentOf(view)));
 }
 
 // (Screen & ScreenOrientation targets)
@@ -137,6 +138,8 @@ class Watcher {
 	public var lastScrollX = Math.NaN;
 	public var lastScrollY = Math.NaN;
 	public var dirty = true;
+	// (the window whose script made it)
+	public final view = Dom.view();
 
 	public function new(callback, resize) {
 		this.callback = callback;
@@ -677,8 +680,7 @@ class Frames {
 				w.targets.push({target: el, last: null, state: -1});
 				w.dirty = true;
 				if (watchers.indexOf(w) < 0) watchers.push(w);
-				var host = Dom.document.host;
-				if (host != null && host.laidOut == null) host.laidOut = () -> {
+				for (host in [Dom.document.host, el.ownerDocument.host]) if (host != null && host.laidOut == null) host.laidOut = () -> {
 					layoutVersion++;
 					var ms = frameTimestamp(Clock.now);
 					for (x in watchers.copy()) observe(x, ms);
@@ -702,6 +704,11 @@ class Frames {
 				return undef();
 			});
 		}
+		// (a window's program over: its observers and lists)
+		Dom.unloads.push(scope -> {
+			for (w in watchers.copy()) if (w.view == scope) watchers.remove(w);
+			for (l in lists.copy()) if (l.view == scope) lists.remove(l);
+		});
 		for (name in ["ResizeObserverEntry", "IntersectionObserverEntry", "ResizeObserverSize"]) iface(name, null);
 	}
 
@@ -1167,7 +1174,7 @@ class Frames {
 
 	static function headlessScrollIntoView(e:Element, block:String, inl:String, behavior = "auto"):helder.js.Promises.JsPromise {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return resolvedScroll(false);
+		if (!shown(doc) || !e.isConnected) return resolvedScroll(false);
 		var m = metricsOf(e);
 		if (m == null || m.rects.length == 0) return resolvedScroll(false);
 		var eb = unionRects(m.rects); // document coordinates
@@ -1310,7 +1317,7 @@ class Frames {
 	}
 
 	static function metricsOf(e:Element):Null<BoxMetrics> {
-		if (e.ownerDocument == null || e.ownerDocument != Dom.document || !e.isConnected) return null;
+		if (e.ownerDocument != Dom.document || !e.isConnected) return null;
 		if (e.ownerDocument.host != null) return null;
 		return headless == null ? null : headless.metrics(e);
 	}
@@ -1328,8 +1335,8 @@ class Frames {
 
 	static function clientSize(e:Element, across:Bool):Float {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
-		if (isViewportScroller(e, doc)) return viewportSize(across);
+		if (!shown(doc) || !e.isConnected) return 0.0;
+		if (isViewportScroller(e, doc)) return viewportSize(across, doc);
 		if (doc.host != null) {
 			var l = hosted(e);
 			if (l == null || inlineBox(e)) return 0.0;
@@ -1342,7 +1349,7 @@ class Frames {
 
 	static function clientEdge(e:Element, left:Bool):Float {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
+		if (!shown(doc) || !e.isConnected) return 0.0;
 		if (e.localName == "table" && (e.namespaceURI == null || e.namespaceURI == "http://www.w3.org/1999/xhtml")) return 0.0;
 		if (doc.host != null) {
 			var l = hosted(e);
@@ -1362,9 +1369,9 @@ class Frames {
 
 	static function scrollSize(e:Element, across:Bool):Float {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
+		if (!shown(doc) || !e.isConnected) return 0.0;
 		if (isViewportScroller(e, doc)) {
-			var vw = viewportSize(across);
+			var vw = viewportSize(across, doc);
 			if (doc.host != null) {
 				var a = hostedArea(e);
 				return a == null ? vw : Math.round(across ? a[2] : a[3]);
@@ -1390,7 +1397,7 @@ class Frames {
 
 	static function offsetParentOf(e:Element):Null<Element> {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return null;
+		if (!shown(doc) || !e.isConnected) return null;
 		if (e == doc.documentElement || isHtmlBody(e)) return null;
 		if (doc.host != null) {
 			if (rects(e).length == 0) return null;
@@ -1430,7 +1437,7 @@ class Frames {
 
 	static function offsetSize(e:Element, across:Bool):Float {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
+		if (!shown(doc) || !e.isConnected) return 0.0;
 		if (doc.host != null) {
 			var l = hosted(e);
 			return l == null ? 0.0 : Math.round(across ? l[2] : l[3]);
@@ -1443,7 +1450,7 @@ class Frames {
 
 	static function offsetPos(e:Element, across:Bool):Float {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
+		if (!shown(doc) || !e.isConnected) return 0.0;
 		if (isHtmlBody(e)) return 0.0;
 		if (doc.host != null) {
 			var l = hosted(e);
@@ -1471,7 +1478,7 @@ class Frames {
 
 	static function currentZoomOf(e:Element):Float {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return 1.0;
+		if (!shown(doc) || !e.isConnected) return 1.0;
 		var em = metricsOf(e);
 		if (em == null || em.displayNone || em.rects.length == 0) return 1.0;
 		var z = 1.0;
@@ -1486,7 +1493,7 @@ class Frames {
 
 	static function imgCoord(e:Element, across:Bool):Float {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
+		if (!shown(doc) || !e.isConnected) return 0.0;
 		var rs = rects(e);
 		if (rs.length == 0) return 0.0;
 		var b = unionRects(rs);
@@ -1495,7 +1502,7 @@ class Frames {
 
 	static function scrollParentOf(e:Element):Null<Element> {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return null;
+		if (!shown(doc) || !e.isConnected) return null;
 		var se = scrollingElementOf(doc);
 		if (e == doc.documentElement || e == se) return null;
 		var m = metricsOf(e);
@@ -1544,7 +1551,7 @@ class Frames {
 
 	static function checkVisibilityOf(e:Element, optArg:Dynamic):Bool {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return false;
+		if (!shown(doc) || !e.isConnected) return false;
 		if (isHiddenByClosedDetails(e)) return false;
 		var d = absent(optArg) || optArg == null ? null : dict(optArg);
 		inline function asked(k:String) return d != null && bool(member(d, k));
@@ -1656,9 +1663,9 @@ class Frames {
 	}
 
 	static function elementsFromPointOf(doc:Document, x:Float, y:Float):Array<Element> {
-		if (doc != Dom.document) return [];
+		if (!shown(doc)) return [];
 		if (!Math.isFinite(x) || !Math.isFinite(y)) return [];
-		var v = context();
+		var v = context(doc);
 		if (x < 0 || y < 0 || x >= v.width || y >= v.height) return [];
 		if (doc.host != null) return doc.host.elementsAt(x, y);
 		if (headless == null) return [];
@@ -1838,23 +1845,28 @@ class Frames {
 		return w.self = new JsDom(protoFor(nt, name), w);
 	}
 
+	// (laid out: the program's document, or a frame's with a page of its own)
+	static inline function shown(doc:Null<Document>):Bool
+		return doc != null && (doc == Dom.document || doc.host != null);
+
 	// the media queries' context: the window's viewport, else 800 by 600, light
-	public static function context():CssMediaContext {
-		var l = Dom.document.host;
+	public static function context(?doc:Document):CssMediaContext {
+		var l = (doc ?? Dom.document).host;
 		if (l == null) return {type: "screen", width: 800, height: 600, resolution: 1, color: 8, scheme: "light"};
 		var v = l.viewport();
 		return {type: "screen", width: v.width, height: v.height, resolution: v.scale, color: 8, scheme: v.dark ? "dark" : "light", prefs: v.prefs};
 	}
 
-	// (a border's width in CSS pixels, its computed value's)
-	static function border(e:Element, side:String):Float {
-		var v = Dom.document.host?.computed(e, 'border-$side-width');
+	// (a border's width in CSS pixels as laid out: none without a style, whatever its computed value)
+	public static function border(e:Element, side:String):Float {
+		var host = e.ownerDocument.host, style = host?.computed(e, 'border-$side-style');
+		var v = style == "none" || style == "hidden" ? null : host?.computed(e, 'border-$side-width');
 		var n = v == null ? Math.NaN : Std.parseFloat(v);
 		return Math.isNaN(n) ? 0 : n;
 	}
 
-	static function viewportSize(across:Bool):Float {
-		var h = Dom.document.host;
+	static function viewportSize(across:Bool, doc:Document):Float {
+		var h = doc.host;
 		if (h != null) return Math.round(across ? h.viewport().width : h.viewport().height);
 		var ctx = context();
 		return Math.round(across ? ctx.width : ctx.height);
@@ -2161,7 +2173,7 @@ class Frames {
 	}
 
 	static function observed(w:Watcher, ms:Float):Null<Array<Dynamic>> {
-		var host = Dom.document.host;
+		var host = Dom.documentOf(w.view).host;
 		var sx = 0.0, sy = 0.0;
 		var view:CssMediaContext;
 		if (host != null) {

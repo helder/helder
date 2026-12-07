@@ -80,6 +80,8 @@ class Uninit {
 class Realm {
 	public final global:JsObject;
 	public final lexicals:Map<String, LexRef> = new Map();
+	// (called as it is entered and left: dom.Shared, a frame's changes of the built-ins)
+	public final swaps:Array<() -> Void> = [];
 
 	public function new(global:JsObject)
 		this.global = global;
@@ -635,6 +637,8 @@ class Run {
 		if (realm == currentRealm) return f();
 		var prevRealm = currentRealm, prevGlobal = globalObject, prevLex = lexicals;
 		currentRealm = realm;
+		swap(prevRealm);
+		swap(realm);
 		if (realm != null) {
 			globalObject = realm.global;
 			lexicals = realm.lexicals;
@@ -646,18 +650,25 @@ class Run {
 		try {
 			var r = f();
 			currentRealm = prevRealm;
+			swap(realm);
+			swap(prevRealm);
 			globalObject = prevGlobal;
 			lexicals = prevLex;
 			lexEpoch++;
 			return r;
 		} catch (e:Dynamic) {
 			currentRealm = prevRealm;
+			swap(realm);
+			swap(prevRealm);
 			globalObject = prevGlobal;
 			lexicals = prevLex;
 			lexEpoch++;
 			throw e;
 		}
 	}
+	static inline function swap(r:Null<Realm>)
+		if (r != null && r.swaps.length > 0) for (f in r.swaps) f();
+
 
 	public static inline function currentGlobal():JsObject return global();
 

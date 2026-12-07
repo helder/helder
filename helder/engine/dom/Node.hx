@@ -49,6 +49,9 @@ class Node extends EventTarget {
 	public var start = -1;
 	public var end = -1;
 
+	// (what a script's custom elements know of it: helder.js.dom.CustomElements)
+	@:noCompletion public var customized:Dynamic = null;
+
 	// the node document
 	var doc:Document;
 

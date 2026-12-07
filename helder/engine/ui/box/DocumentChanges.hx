@@ -54,13 +54,14 @@ class DocumentChanges implements DomObserver {
 	}
 
 	final document:Document;
+	// the hosts whose shadow trees changed: styled and their boxes made again
+	public final hosts:Array<Element> = [];
 	var lastSheetVersion = 0;
-	var lastShadowVersion = 0;
 
-	public function new(document:Document, styles:DocumentStyles) {
+	public function new(document:Document, styles:DocumentStyles, count = 0) {
+		this.count = count;
 		this.document = document;
 		lastSheetVersion = document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion;
-		lastShadowVersion = document.shadowVersion;
 		restyle = styles.tracker(document);
 		document.observer = this;
 	}
@@ -73,13 +74,8 @@ class DocumentChanges implements DomObserver {
 	inline function get_sheetsChanged():Bool
 		return sheets || document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion != lastSheetVersion;
 
-	public var shadowChanged(get, never):Bool;
-
-	inline function get_shadowChanged():Bool
-		return document.shadowVersion != lastShadowVersion;
-
 	public function dirty():Bool
-		return sheetsChanged || shadowChanged || structure || texts.length > 0 || restyle.dirty();
+		return sheetsChanged || hosts.length > 0 || structure || texts.length > 0 || restyle.dirty();
 
 	public function clear() {
 		restyle.clear();
@@ -87,7 +83,7 @@ class DocumentChanges implements DomObserver {
 		sheets = false;
 		svgDirty.resize(0);
 		lastSheetVersion = document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion;
-		lastShadowVersion = document.shadowVersion;
+		hosts.resize(0);
 		added = [];
 		taken = [];
 		texts.resize(0);
@@ -97,7 +93,7 @@ class DocumentChanges implements DomObserver {
 		if (!parent.isConnected) return;
 		count++;
 		if (DocumentView.controls != null) @:privateAccess DocumentView.quietly(node);
-		if (!sheets && (sheet(parent) || holds(node))) sheets = true;
+		if (!sheets && (sheet(parent) || holds(node)) && Slots.rootShadow(parent) == null) sheets = true;
 		markSvg(parent);
 		restyle.inserted(parent, node);
 		if (node.nodeType == Node.COMMENT_NODE) return;
@@ -108,7 +104,7 @@ class DocumentChanges implements DomObserver {
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {
 		if (!parent.isConnected) return;
 		count++;
-		if (!sheets && (sheet(parent) || holds(node))) sheets = true;
+		if (!sheets && (sheet(parent) || holds(node)) && Slots.rootShadow(parent) == null) sheets = true;
 		markSvg(parent);
 		restyle.removed(parent, node, previous, next);
 		if (node.nodeType == Node.COMMENT_NODE) return;
@@ -120,7 +116,7 @@ class DocumentChanges implements DomObserver {
 		if (!el.isConnected) return;
 		count++;
 		restyle.attributeChanged(el, namespace, localName, old, value);
-		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheets = true;
+		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheetChanged(el);
 		if (el.namespaceURI == SVG) markSvg(el);
 		// (what the cascade alone reads: styled again; the rest (src, colspan, start...) the boxes' too)
 		if (namespace != null || !STYLED.exists(localName) && !StringTools.startsWith(localName, "data-")
@@ -133,6 +129,11 @@ class DocumentChanges implements DomObserver {
 
 	static final SHEET_ATTRIBUTES = ["media" => true, "href" => true, "rel" => true, "type" => true, "disabled" => true];
 
+	function sheetChanged(n:Node) {
+		var root = Slots.rootShadow(n);
+		if (root == null) sheets = true else root.sheetsChanged();
+	}
+
 	// (a <style>, or a <link> that may be a stylesheet's)
 	static function sheet(n:Node):Bool {
 		if (n.nodeType != Node.ELEMENT_NODE) return false;
@@ -140,13 +141,9 @@ class DocumentChanges implements DomObserver {
 		return name == "style" || name == "link";
 	}
 
-	// (a node that is one or holds one, including inside attached shadow roots)
+	// (a node that is one or holds one; a shadow tree's are its root's: shadowChanged)
 	static function holds(n:Node):Bool {
 		if (sheet(n)) return true;
-		if (Node.shadows != null) {
-			var sr = Slots.shadowOf(n);
-			if (sr != null && holds(sr)) return true;
-		}
 		var c = n.firstChild;
 		while (c != null) {
 			if (c.nodeType == Node.ELEMENT_NODE && holds(c)) return true;
@@ -161,7 +158,7 @@ class DocumentChanges implements DomObserver {
 	public function dataChanged(node:CharacterData) {
 		if (!node.isConnected) return;
 		count++;
-		if (node.parentNode != null && sheet(node.parentNode)) sheets = true;
+		if (node.parentNode != null && sheet(node.parentNode)) sheetChanged(node);
 		markSvg(node.parentNode);
 		restyle.dataChanged(node);
 		if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) {
@@ -175,5 +172,10 @@ class DocumentChanges implements DomObserver {
 		if ((old ^ value) & ~(helder.engine.dom.ElementState.HOVER | helder.engine.dom.ElementState.ACTIVE) != 0) count++;
 		if (el.namespaceURI == SVG) markSvg(el);
 		restyle.stateChanged(el, old, value);
+	}
+
+	public function shadowChanged(host:Element) {
+		count++;
+		if (hosts.length == 0 || hosts[hosts.length - 1] != host) hosts.push(host);
 	}
 }

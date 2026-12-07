@@ -37,6 +37,8 @@ class Shape {
 	// deleted, its slots compacted, an attribute changed; adding one keeps
 	// the others: a cache of a slot by this shape checks it)
 	public var version = 0;
+	// (its id in compiled code: eval.jit.Jit)
+	public var jitId = 0;
 	// (an index among its keys, so its keys' order is not OwnPropertyKeys': 0 not known yet, 1 no, 2 yes)
 	var indexes = 0;
 	// (its children: the first inline, up to TRANS_ARRAY in flat arrays before a Map)

@@ -97,6 +97,10 @@ class CssRestyle implements DomObserver {
 		return out;
 	}
 
+	// el and the elements in it, its shadow trees' too
+	public static function collect(el:Element, out:Array<Element>)
+		collectSubtree(el, new haxe.ds.ObjectMap(), out);
+
 	static function collectSubtree(root:Node, seen:haxe.ds.ObjectMap<Element, Bool>, out:Array<Element>) {
 		var n:Null<Node> = root;
 		while (n != null) {
@@ -164,6 +168,10 @@ class CssRestyle implements DomObserver {
 
 	public function stateChanged(el:Element, old:Int, value:Int)
 		apply(el, sets.forState(old ^ value, el));
+
+	// (what it holds too: slotted nodes inherit through their slots)
+	public function shadowChanged(host:Element)
+		subtrees.set(host, true);
 
 	// (a child list changed: the parent's :empty, its children's sibling counts, what asks :has() of it; not a
 	// detached tree's, a fragment's children taken out as it is inserted)

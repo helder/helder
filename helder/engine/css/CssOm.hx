@@ -1782,6 +1782,7 @@ class CssOmSheet extends StyleSheetData {
 				this.media = mediaList.getMediaText();
 				this.mediaModified = true;
 				this.version++;
+				if (unused()) return;
 				StyleSheetData.globalVersion++;
 				if (this.ownerDocument != null) this.ownerDocument.bumpSheets();
 				else if (this.ownerNode != null && this.ownerNode.ownerDocument != null) this.ownerNode.ownerDocument.bumpSheets();
@@ -1987,10 +1988,15 @@ class CssOmSheet extends StyleSheetData {
 			this.cssText = [for (r in cssRules) r.cssText()].join("\n");
 		}
 		this.version++;
+		if (unused()) return;
 		StyleSheetData.globalVersion++;
 		if (ownerDocument != null) ownerDocument.bumpSheets();
 		else if (ownerNode != null && ownerNode.ownerDocument != null) ownerNode.ownerDocument.bumpSheets();
 	}
+
+	// (a script's own sheet no cascade has read: nothing is styled by it)
+	inline function unused():Bool
+		return constructed && parsed == null;
 
 	// ---- Live <style> element sheet management
 

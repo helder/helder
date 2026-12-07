@@ -14,6 +14,7 @@ import helder.core.async.Process;
 import helder.core.async.Reader;
 import helder.core.async.Task;
 import helder.core.math.Vec4;
+import helder.core.url.Url;
 import helder.engine.css.CssMedia.CssMediaPrefs;
 import helder.engine.css.CssUrl;
 import helder.engine.dom.Document;
@@ -117,6 +118,8 @@ private class PageSlot {
 	public var loadGen = 0;
 	public var loadTask:Null<Task<Void>> = null;
 	public final pendingImages:Array<Task<Void>> = [];
+	// (its iframes' pages on their way)
+	public final frames:Array<Task<Void>> = [];
 	public var pendingModules = 0;
 	public var syncedCookies:String = "";
 	public var storageDir:String = "";
@@ -345,6 +348,7 @@ class ContentProcess {
 		#if helder.eval
 		Iframes.onDocument = (el, doc) -> FrameView.notifyDocument(el, doc, optionsForIframe, () -> wake());
 		Iframes.onDisconnected = el -> FrameView.detach(el);
+		Iframes.fetch = frameLater;
 		#end
 		MediaController.onWake = () -> wake();
 		MediaController.fetchUrl = (doc, url, done) -> fetchMediaAsync(doc, url, done);
@@ -1209,6 +1213,10 @@ class ContentProcess {
 			var t = ps.pendingImages.pop();
 			try t.cancel() catch (_:Dynamic) {}
 		}
+		while (ps.frames.length > 0) {
+			var t = ps.frames.pop();
+			try t.cancel() catch (_:Dynamic) {}
+		}
 		ps.pendingModules = 0;
 		ps.resources.cancel();
 	}
@@ -1670,6 +1678,51 @@ class ContentProcess {
 		return true;
 	}
 
+	// An iframe's page, then its sheets and scripts, all there when its document is made (blank where it
+	// isn't there, or led to another origin)
+	function frameLater(url:String, done:String->Void):Void {
+		var ps = activeJsPage;
+		if (ps == null) return;
+		var gen = ps.loadGen;
+		ps.pendingModules++;
+		var task:Task<Void> = null;
+		task = Async.launch(_ -> {
+			var html = "";
+			try {
+				var at = url.split("#")[0], page = frameSource(ps, at);
+				if (gen == ps.loadGen && page != null && Url.parse(page.url)?.origin() == Url.parse(at)?.origin()) {
+					html = page.html;
+					var preload = new Preload(ps.fontFallbackOf);
+					var scripts = prefetchCriticalAsync(ps, html, Preload.base(html, at), gen, false, preload);
+					if (scripts != null) {
+						scripts.await();
+						ps.pendingImages.remove(scripts);
+					}
+					if (preload.modules.length > 0) prefetchModulesAsync(ps, new ModuleGraph(preload.modules), gen);
+				}
+			} catch (e:CancellationException) {
+				if (!(e is helder.core.async.Async.TimeoutException)) throw e;
+			} catch (_:Dynamic) {}
+			ps.frames.remove(task);
+			if (gen != ps.loadGen) return;
+			try done(html) catch (e:Dynamic) helder.js.dom.Dom.report(e);
+			if (ps.pendingModules > 0) ps.pendingModules--;
+			if (ps.pendingModules == 0 && ps.stage == "idle") pruneCache(ps);
+			ps.dirty = true;
+			wake();
+		});
+		ps.frames.push(task);
+	}
+
+	@:coroutine function frameSource(ps:PageSlot, url:String):Null<{html:String, url:String}> {
+		if (useNetProxy && !url.startsWith("file://")) {
+			var r = Async.timeout(20.0, _ -> fetchProxy(ps.id, url, "Document", false));
+			return r.ok && r.bytes != null && !isDownloadResponse(r.cd, r.ct) ? {html: Resources.decodeText(r.bytes, "Document"), url: r.url == "" ? url : r.url} : null;
+		}
+		var r = Async.timeout(20.0, _ -> Remote.load(url, "Document", true));
+		return r == null ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url};
+	}
+
 	@:coroutine function scriptsAsync(ps:PageSlot, base:String, gen:Int):Void {
 		ps.scriptsRun = 0;
 		ps.scriptErrors = 0;
@@ -1757,6 +1810,8 @@ class ContentProcess {
 		helder.app.ui.PageAgent.pageContentLoaded(ps.page);
 		#end
 		yieldToUi();
+		// (its frames load first)
+		for (t in ps.frames.copy()) try t.await() catch (e:CancellationException) throw e catch (_:Dynamic) {}
 		if (gen != ps.loadGen) return;
 		ps.activeScript = base + "#load";
 		helder.js.dom.Dom.window.dispatchEvent(new helder.engine.dom.Event("load"));

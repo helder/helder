@@ -290,6 +290,14 @@ function tests() {
 						var r = document.createRange();
 						r.selectNode(div);
 						if (r.getBoundingClientRect().width !== 240) return 'range-width:' + r.getBoundingClientRect().width;
+
+						// Laid out as asked, used values in pixels, no border without a style
+						div.style.width = '50%';
+						if (div.getBoundingClientRect().width !== 392) return 'flush:' + div.getBoundingClientRect().width;
+						if (getComputedStyle(div).width !== '392px') return 'used:' + getComputedStyle(div).width;
+						if (div.clientWidth !== 392) return 'client:' + div.clientWidth;
+						div.style.border = '2px solid';
+						if (div.clientWidth !== 392 || div.offsetWidth !== 396) return 'border:' + div.clientWidth + ',' + div.offsetWidth;
 						return 'ok';
 					})()
 				");

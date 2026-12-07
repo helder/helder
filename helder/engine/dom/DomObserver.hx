@@ -17,4 +17,7 @@ interface DomObserver {
 	function dataChanged(node:CharacterData):Void;
 
 	function stateChanged(el:Element, old:Int, value:Int):Void;
+
+	// host's shadow root attached, its slots' nodes or its sheets changed
+	function shadowChanged(host:Element):Void;
 }

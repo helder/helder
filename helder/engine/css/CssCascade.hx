@@ -107,6 +107,8 @@ class CssCascade {
 		return out;
 	}
 
+	static var based:Null<{doc:Document, version:Int, url:Null<String>, base:Null<String>}> = null;
+
 	// A shadow root's own sheets (<style>, <link rel=stylesheet>, and adoptedStyleSheets), in tree order.
 	public static function shadowSheets(root:ShadowRoot, ?options:CssCascadeOptions,
 			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
@@ -114,7 +116,11 @@ class CssCascade {
 		var out = [];
 		var doc = root.ownerDocument;
 		if (doc == null) return out;
-		var base = baseUrl(doc, o.url);
+		// (worked out once while the document stays as it is: a walk of it where it has no <base>, for each root)
+		var version = @:privateAccess doc.version;
+		if (based == null || based.doc != doc || based.version != version || based.url != o.url)
+			based = {doc: doc, version: version, url: o.url, base: baseUrl(doc, o.url)};
+		var base = based.base;
 		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
 		collectTreeSheets(root.firstChild, root, doc, base, o, sheetOptions, out, cache);
 		for (s in adoptedSheets(root.adoptedStyleSheets, sheetOptions)) out.push(s);

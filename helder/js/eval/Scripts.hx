@@ -19,7 +19,6 @@ import helder.js.Values;
 class Scripts {
 	// Optional async host prefetcher for dynamically inserted <script src> elements (set by Realm.imports)
 	public static var prefetch:Null<(url:String, run:Void->Void, fail:Dynamic->Void) -> Bool> = null;
-	static var started = new haxe.ds.ObjectMap<Element, Bool>();
 	static var dynamicInstalled = false;
 	static var nextDynId = 0;
 
@@ -30,12 +29,11 @@ class Scripts {
 	}
 
 	public static function resetDynamic():Void {
-		started = new haxe.ds.ObjectMap<Element, Bool>();
 		nextDynId = 0;
 	}
 
 	public static function markStarted(el:Element):Void {
-		started.set(el, true);
+		el.started = true;
 	}
 
 	// the document parsed from `html` at `url`, its scripts run; `fetch` gives a
@@ -55,7 +53,7 @@ class Scripts {
 		var elements = [];
 		walk(doc, elements);
 		for (el in elements) {
-			if (el.localName == "script" && el.namespaceURI == Namespaces.HTML) started.set(el, true);
+			if (el.localName == "script" && el.namespaceURI == Namespaces.HTML) el.started = true;
 			handlers(doc, el);
 		}
 		var deferred = [], modules = [];
@@ -196,15 +194,15 @@ class Scripts {
 	public static function onScriptConnected(el:Element):Void {
 		if (el.localName != "script" || el.namespaceURI != Namespaces.HTML) return;
 		if (helder.js.dom.Nodes.suppressScripts > 0) {
-			started.set(el, true);
+			el.started = true;
 			return;
 		}
 		if (el.ownerDocument != helder.js.dom.Dom.document) return;
-		if (started.exists(el)) return;
+		if (el.started) return;
 		var type = StringTools.trim((el.getAttribute("type") ?? "").toLowerCase());
 		var base = docBase();
 		if (type == "importmap") {
-			started.set(el, true);
+			el.started = true;
 			guard(() -> Modules.importMap(el.textContent ?? "", base));
 			return;
 		}
@@ -212,7 +210,7 @@ class Scripts {
 			if (el.hasAttribute("src")) {
 				var src = el.getAttribute("src");
 				if (src == null || src == "") return;
-				started.set(el, true);
+				el.started = true;
 				var url = try resolve(src, base) catch (_:Dynamic) null;
 				if (url == null) {
 					el.dispatchEvent(new Event("error"));
@@ -225,7 +223,7 @@ class Scripts {
 			} else {
 				var code = el.textContent ?? "";
 				if (code == "") return;
-				started.set(el, true);
+				el.started = true;
 				var mUrl = base + "#dyn-module" + (nextDynId++);
 				guard(() -> {
 					var m = Modules.compile(mUrl, code);
@@ -243,7 +241,7 @@ class Scripts {
 		if (el.hasAttribute("src")) {
 			var src = el.getAttribute("src");
 			if (src == null || src == "") return;
-			started.set(el, true);
+			el.started = true;
 			if (StringTools.startsWith(src.toLowerCase(), "data:")) {
 				var decoded = decodeDataScript(src);
 				if (decoded == null) el.dispatchEvent(new Event("error"))
@@ -262,7 +260,7 @@ class Scripts {
 		} else {
 			var code = el.textContent ?? "";
 			if (code == "") return;
-			started.set(el, true);
+			el.started = true;
 			var was = helder.js.dom.Dom.currentScript;
 			helder.js.dom.Dom.currentScript = el;
 			guard(() -> Eval.script(code, base + "#inline"));

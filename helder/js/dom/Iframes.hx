@@ -7,6 +7,7 @@ import helder.engine.dom.DOMException;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Event;
+import helder.engine.dom.MutationObserver;
 import helder.engine.dom.Node;
 import helder.engine.dom.Tags;
 import helder.engine.dom.Window;
@@ -32,11 +33,13 @@ import helder.web.file.ObjectUrl;
 @:access(helder.engine.dom.Element)
 @:access(helder.engine.dom.Node)
 class Iframes {
-	// a same-origin page's source by its URL (null: it stays unloaded, as a page still on its way)
-	public static var fetch:Null<String->Null<String>> = null;
+	// a same-origin page's source by its URL, given when it is there (never: it stays unloaded)
+	public static var fetch:Null<(String, String->Void) -> Void> = null;
 	// (a frame's document shown or written: its scripts, then its load; its global made: FrameScripts)
 	public static var run:Null<(FrameWindow, Bool) -> Void> = null;
 	public static var made:Null<(FrameWindow, JsDom) -> Void> = null;
+	// (a frame's customElements: CustomElements)
+	public static var elements:Null<FrameWindow->Dynamic> = null;
 	// (same-origin iframe view notifications: FrameView)
 	public static var onDocument:Null<(Element, Document) -> Void> = null;
 	public static var onDisconnected:Null<Element -> Void> = null;
@@ -49,6 +52,12 @@ class Iframes {
 	public static function loadHtml(el:Element, url:String, html:String):Void {
 		var w = windows.get(el);
 		if (w != null && !w.closed) show(w, url, html);
+	}
+
+	// a link followed in el's document
+	public static function follow(el:Element, href:String) {
+		var w = windows.get(el);
+		if (w != null && !w.foreign) Locations.follow(w.place, href);
 	}
 
 	static inline var DEPTH = 16;
@@ -132,13 +141,14 @@ class Iframes {
 		members.remove(w);
 		if (onDisconnected != null) onDisconnected(w.element);
 		Dom.unload(w);
+		MutationObserver.forget(w.document);
 		for (c in [for (c in windows) if (c.parent == w) c]) discard(c);
 	}
 
 	// what the element's attributes say it shows
 	static function process(w:FrameWindow) {
 		var srcdoc = w.element.getAttribute("srcdoc");
-		if (srcdoc != null) return load(w, "about:srcdoc", false, () -> srcdoc);
+		if (srcdoc != null) return load(w, "about:srcdoc", false, done -> done(srcdoc));
 		var src = StringTools.trim(w.element.getAttribute("src") ?? "");
 		var url = src == "" ? null : Url.parse(src, Url.parse(w.element.ownerDocument.baseUrl()));
 		navigate(w, url == null ? "about:blank" : url.href());
@@ -148,16 +158,16 @@ class Iframes {
 		if (w.closed) return;
 		var url = Url.parse(href), own = Messages.originOf(w.parent);
 		switch url == null ? "about" : url.scheme {
-			case "about": load(w, href, false, () -> "");
+			case "about": load(w, href, false, done -> done(""));
 			case "javascript": load(w, w.document.url, false, null);
-			case "data": load(w, href, true, () -> "");
+			case "data": load(w, href, true, done -> done(""));
 			case "blob":
 				// (read now: a page revokes its URL right after)
 				var blob = ObjectUrl.resolve(href);
-				load(w, href, Messages.originOfUrl(href) != own, () -> blob == null ? "" : new TextDecoder().decode(blob.data));
+				load(w, href, Messages.originOfUrl(href) != own, done -> done(blob == null ? "" : new TextDecoder().decode(blob.data)));
 			case _:
 				var foreign = url.origin() != own || own == "null";
-				load(w, href, foreign, () -> foreign || fetch == null || nested(w, href) ? null : fetch(href));
+				load(w, href, foreign, done -> if (!foreign && fetch != null && !nested(w, href)) fetch(href, done));
 		}
 	}
 
@@ -172,14 +182,14 @@ class Iframes {
 		return Dom.document.url == href;
 	}
 
-	// (content null: the document stays; what it gives null: still on its way)
-	static function load(w:FrameWindow, url:String, foreign:Bool, content:Null<() -> Null<String>>) {
+	// (content null: the document stays; else it gives the document's source, at once or later)
+	static function load(w:FrameWindow, url:String, foreign:Bool, content:Null<(String->Void) -> Void>) {
 		var tokens = w.element.getAttribute("sandbox")?.toLowerCase().split(" ");
 		var opaque = tokens != null && !tokens.contains("allow-same-origin");
 		w.scripted = tokens == null || tokens.contains("allow-scripts");
 		w.foreign = foreign || opaque;
 		if (w.foreign && !w.initial) {
-			end(w);
+			end(w, w.document);
 			for (c in [for (c in windows) if (c.parent == w) c]) discard(c);
 			w.initial = true;
 			w.show(blank(w.element.ownerDocument));
@@ -189,11 +199,8 @@ class Iframes {
 		w.origin = opaque ? "null" : Messages.originOfUrl(url);
 		w.pending = true;
 		var epoch = ++w.epoch;
-		w.loading = () -> {
-			w.pending = false;
+		function loaded(html:String) {
 			if (w.closed || w.epoch != epoch) return;
-			var html = content == null ? "" : content();
-			if (html == null) return;
 			if (!w.foreign && content != null && !(w.initial && html == "")) show(w, url, html) else if (!w.foreign && run != null) run(w, true);
 			if (w.closed || w.epoch != epoch) return;
 			var e = new Event("load");
@@ -201,6 +208,11 @@ class Iframes {
 			w.firing = true;
 			Dom.within(w.parent, () -> w.element.dispatch(e));
 			w.firing = false;
+		}
+		w.loading = () -> {
+			w.pending = false;
+			if (w.closed || w.epoch != epoch) return;
+			if (content == null) loaded("") else content(loaded);
 		};
 		later(() -> if (w.pending && w.epoch == epoch) w.loading());
 	}
@@ -221,13 +233,14 @@ class Iframes {
 	static function show(w:FrameWindow, url:String, html:String) {
 		for (c in [for (c in windows) if (c.parent == w) c]) discard(c);
 		var doc = html == "" ? blank(w.element.ownerDocument) : helder.engine.dom.Dom.parse(html);
+		var was = w.document;
 		doc.url = url;
 		if (StringTools.startsWith(url, "about:")) doc.fallbackBaseUrl = w.element.ownerDocument.baseUrl();
 		w.show(doc);
 		locate(w);
 		if (onDocument != null && !w.foreign) onDocument(w.element, doc);
 		// (the first document's window is the next one's too; later ones get a clean one, the same object to others)
-		if (!w.initial) end(w);
+		if (!w.initial) end(w, was);
 		if (w.script != null) fill(w, w.script);
 		w.initial = false;
 		Node.eachShadowIncluding(doc, e -> if (e.isHTML(Tags.IFRAME)) connected(e));
@@ -235,10 +248,12 @@ class Iframes {
 	}
 
 	// (a document's program over: its listeners, globals and timers gone)
-	static function end(w:FrameWindow) {
+	static function end(w:FrameWindow, doc:Document) {
 		Dom.unload(w);
+		MutationObserver.forget(doc);
 		w.listeners = null;
 		w.scope = null;
+		w.registry = null;
 		var g:JsDom = w.script;
 		if (g == null) return;
 		for (k in Objects.ownPropertyKeys(g)) g.removeOwn(k);
@@ -298,8 +313,10 @@ class Iframes {
 		g.setOwn("document", wrap(w.document), Attr.READONLY | Attr.LOCKED);
 		g.setOwn("location", w.location, Attr.LOCKED);
 		g.setOwn("name", w.element.getAttribute("name") ?? "");
-		// (the program's history and selection are not a frame's)
-		for (k in ["history", "getSelection"]) g.removeOwn(k);
+		g.setOwn("history", new Accessor(Builtins.native("get history", 0, (_, _, _) -> w.history ??= Locations.historyOf(w.place)), null));
+		if (elements != null) g.setOwn("customElements", new Accessor(Builtins.native("get customElements", 0, (_, _, _) -> elements(w)), null));
+		// (the program's selection is not a frame's)
+		g.removeOwn("getSelection");
 		g.setOwn("event", Dom.global.getOwn("event"));
 		for (k in ["devicePixelRatio", "screen"]) if (Dom.global.hasOwn(k)) g.setOwn(k, Dom.global.getOwn(k));
 		replaceable(g, "innerWidth", () -> getNamed(wrap(w.element), "clientWidth"));

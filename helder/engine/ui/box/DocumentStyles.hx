@@ -56,6 +56,9 @@ interface DocumentStyles extends BoxStyles extends helder.engine.ui.access.HtmlL
 
 	function updateSheets(?later:Element->Bool):Null<Array<Element>>;
 
+	// the shadow trees changed since, their hosts and what is in them to be styled again
+	function shadowed():Void;
+
 	// the theme's tokens set: the elements styled otherwise
 	function retheme(tokens:Null<Map<String, Array<helder.core.css.CssValue>>>):Array<Element>;
 

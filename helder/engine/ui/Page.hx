@@ -257,9 +257,20 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return view;
 	}
 
+	// (a frame's page: given its element's size first)
+	@:noCompletion public var sizing:Null<() -> Void> = null;
+
+	// What a script measures: laid out as the document is now, where it changed since the last layout
+	@:noCompletion public function settle() {
+		if (sizing != null) sizing();
+		if (view.styles == null || view.mutations() != seen || width != laidWidth || height != laidHeight) syncView();
+	}
+
 	// let go: no longer opened by the world's cascade
-	public function dispose()
+	public function dispose() {
 		pages.remove(this);
+		view.close();
+	}
 
 	// the document changed since the last update (a patch, a script between frames): a frame to show it
 	public function mutated():Bool

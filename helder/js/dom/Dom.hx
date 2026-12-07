@@ -83,10 +83,11 @@ class Dom {
 	}
 
 	// its document
-	public static function here():Document {
-		var s = scope();
+	public static function here():Document
+		return documentOf(scope());
+
+	public static function documentOf(s:Null<EventTarget>):Document
 		return Std.isOfType(s, FrameWindow) ? (cast s : FrameWindow).document : document;
-	}
 
 	// f as code of scope's: what it throws reported there
 	public static function within(scope:Null<EventTarget>, f:() -> Void):Void
@@ -196,6 +197,8 @@ class Dom {
 	// a document of the program's as the window's (a page whose scripts run, helder.js.eval.Scripts)
 	public static function adopt(doc:Document) {
 		unload(window);
+		// (window.onload and the rest: the last window's listeners)
+		globalHandlers.clear();
 		document = doc;
 		Document.pending = doc;
 		window = new Window(doc);

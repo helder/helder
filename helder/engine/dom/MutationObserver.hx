@@ -66,8 +66,11 @@ class MutationObserver {
 	public static var schedule:Null<(() -> Void)->Void> = null;
 	static var pending:Array<MutationObserver> = [];
 	static var queued = false;
-	// (the observers made and observing: the delivery's order)
+	// (those observing, in the order they were made: the delivery's)
 	static var live:Array<MutationObserver> = [];
+	static var count = 0;
+
+	final made = count++;
 
 	public function new(callback:(Array<MutationRecord>, MutationObserver) -> Void) {
 		this.callback = callback;
@@ -96,14 +99,22 @@ class MutationObserver {
 			}
 		list.push(new Registered(this, o, null));
 		nodes.push(target);
-		if (live.indexOf(this) < 0) live.push(this);
+		if (live.indexOf(this) >= 0) return;
+		var i = live.length;
+		while (i > 0 && live[i - 1].made > made) i--;
+		live.insert(i, this);
 	}
 
 	public function disconnect() {
 		for (n in nodes) if (n.registered != null) n.registered = (cast n.registered : Array<Registered>).filter(r -> r.observer != this);
 		nodes = [];
 		records = [];
+		live.remove(this);
 	}
+
+	// a document let go (a frame's): what observes it alone disconnected
+	public static function forget(doc:Document)
+		for (mo in live.copy()) if (Lambda.foreach(mo.nodes, n -> n == doc || n.ownerDocument == doc)) mo.disconnect();
 
 	public function takeRecords():Array<MutationRecord> {
 		var r = records;

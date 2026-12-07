@@ -204,30 +204,9 @@ class Jit {
 	static var t2ObjTags:Ptr = Ptr.nil();  // OBJ_SLOTS * uint8 per slot
 	static var t2Active:Array<Bool> = [];
 	static var t2FrameSlots:Array<Int> = [];
-	// Shape -> stable non-zero integer ID (4-entry MRU + ObjectMap fallback)
+	// (a shape's and a code's ids, given once: 0 is none)
 	static var nextShapeId = 1;
-	static var shapeIdMap = new haxe.ds.ObjectMap<Shape, Int>();
-	static var shMru0:Shape = null;
-	static var shMru1:Shape = null;
-	static var shMru2:Shape = null;
-	static var shMru3:Shape = null;
-	static var shId0 = 0;
-	static var shId1 = 0;
-	static var shId2 = 0;
-	static var shId3 = 0;
-	// Code -> stable non-zero integer ID (4-entry MRU + ObjectMap fallback)
 	static var nextCodeId = 1;
-	static var codeIdMap = new haxe.ds.ObjectMap<Code, Int>();
-	static var cdMru0:Code = null;
-	static var cdMru1:Code = null;
-	static var cdMru2:Code = null;
-	static var cdMru3:Code = null;
-	static var cdId0 = 0;
-	static var cdId1 = 0;
-	static var cdId2 = 0;
-	static var cdId3 = 0;
-	// Monomorphic call-site feedback per caller Code -> (callPc -> CallSiteFeedback)
-	static var callFeedback = new haxe.ds.ObjectMap<Code, Map<Int, CallSiteFeedback>>();
 	public static var thrownError:Dynamic = null;
 	public static var outVal:Dynamic = null;
 	public static var outIsNum:Bool = false;
@@ -1746,47 +1725,16 @@ class Jit {
 	static inline function isTier2Active():Bool
 		return t1bDepth > 0 && t2Active[t1bDepth - 1];
 
-	static function shapeIdOf(s:Shape):Int {
-		if (s == shMru0) return shId0;
-		if (s == shMru1) return shId1;
-		if (s == shMru2) return shId2;
-		if (s == shMru3) return shId3;
-		var id = shapeIdMap.get(s);
-		if (id == null) {
-			id = nextShapeId++;
-			shapeIdMap.set(s, id);
-		}
-		shMru3 = shMru2; shId3 = shId2;
-		shMru2 = shMru1; shId2 = shId1;
-		shMru1 = shMru0; shId1 = shId0;
-		shMru0 = s; shId0 = id;
-		return id;
-	}
+	static inline function shapeIdOf(s:Shape):Int
+		return s.jitId != 0 ? s.jitId : s.jitId = nextShapeId++;
 
-	static function codeIdOf(c:Code):Int {
-		if (c == cdMru0) return cdId0;
-		if (c == cdMru1) return cdId1;
-		if (c == cdMru2) return cdId2;
-		if (c == cdMru3) return cdId3;
-		var id = codeIdMap.get(c);
-		if (id == null) {
-			id = nextCodeId++;
-			codeIdMap.set(c, id);
-		}
-		cdMru3 = cdMru2; cdId3 = cdId2;
-		cdMru2 = cdMru1; cdId2 = cdId1;
-		cdMru1 = cdMru0; cdId1 = cdId0;
-		cdMru0 = c; cdId0 = id;
-		return id;
-	}
+	static inline function codeIdOf(c:Code):Int
+		return c.jitId != 0 ? c.jitId : c.jitId = nextCodeId++;
 
 	public static function recordCallFeedback(caller:Code, callPc:Int, callee:Code):Void {
 		if (!enableTier2 || caller == null || callee == null) return;
-		var m = callFeedback.get(caller);
-		if (m == null) {
-			m = new Map<Int, CallSiteFeedback>();
-			callFeedback.set(caller, m);
-		}
+		var m:Map<Int, CallSiteFeedback> = caller.jitCalls;
+		if (m == null) caller.jitCalls = m = new Map<Int, CallSiteFeedback>();
 		var fb = m.get(callPc);
 		if (fb == null) {
 			fb = new CallSiteFeedback();
@@ -3188,7 +3136,7 @@ class Jit {
 		var polyCount = 0;
 		var inlinedCount = 0;
 		var maxInlLocals = 0;
-		var callerFeedback = isTier2 ? callFeedback.get(b) : null;
+		var callerFeedback:Null<Map<Int, CallSiteFeedback>> = isTier2 ? b.jitCalls : null;
 
 		// Pass 1: collect all branch targets
 		var pcLabels = new Map<Int, Int>();

@@ -316,6 +316,10 @@ class EventTarget {
 	// (an element's shadow root; a slot's or slottable's assignment: Slots)
 	public var shadow:Null<ShadowRoot> = null;
 	public var slotting:Null<ShadowHooks.Slotting> = null;
+	// (an element's content in place of its children: helder.engine.ui's ReplacedContent)
+	public var content:Dynamic = null;
+	// (a script element's: its script run, or never to be)
+	public var started = false;
 
 	public function new() {}
 }

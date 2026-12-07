@@ -1835,6 +1835,7 @@ private class Block {
 
 	// (what it held let go: a closed document's not kept)
 	public function give() {
+		flow = null;
 		space = null;
 		frags = null;
 		ex = null;

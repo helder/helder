@@ -138,7 +138,6 @@ class Tab {
 			};
 			p = page = new Page(s.width ?? 1280, s.height ?? 720, doc, o);
 			doc.url = url;
-			doc.host = new Host(p);
 			p.scale = s.scale ?? 1.0;
 			p.dark = dark = s.dark == true;
 			// (no scrollbars drawn)

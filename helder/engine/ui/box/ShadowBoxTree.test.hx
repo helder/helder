@@ -95,11 +95,11 @@ function tests() {
 			equals(v.update(), DocumentView.TREE);
 			equals(allText(v.tree.root), "PA");
 
-			// adoptedStyleSheets update triggers full refresh
+			// adoptedStyleSheets: the host and what it holds styled again
 			var sheet = new StyleSheetData();
 			sheet.replace('p { color: #0000ff; }');
 			sr.adoptedStyleSheets = [sheet];
-			equals(v.update(), DocumentView.TREE);
+			equals(v.update(), DocumentView.LAYOUT);
 			v.layout(200, 100);
 			equals(v.boxesOf(p)[0].style.text.colour, 0xFF0000FF);
 		});

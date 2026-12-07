@@ -123,10 +123,10 @@ function tests() {
 		});
 
 		test("a navigation: the same window, a clean one; same-origin pages by fetch", () -> {
-			Iframes.fetch = u -> switch u {
-				case "https://site.test/dir/a": "<p>a</p><script>var page = 'a'; let l = 1; setInterval(() => parent.log.push('old'), 1)</script>";
-				case "https://site.test/b": "<p>b</p><iframe src='/b'></iframe><script>let l = 2; parent.log.push(typeof page, location.pathname, length)</script>";
-				case _: null;
+			Iframes.fetch = (u, done) -> switch u {
+				case "https://site.test/dir/a": done("<p>a</p><script>var page = 'a'; let l = 1; setInterval(() => parent.log.push('old'), 1)</script>");
+				case "https://site.test/b": done("<p>b</p><iframe src='/b'></iframe><script>let l = 2; parent.log.push(typeof page, location.pathname, length)</script>");
+				case _:
 			};
 			equals(page("<iframe src=a></iframe><script>
 				var f = document.querySelector('iframe'), w = f.contentWindow;
@@ -137,6 +137,49 @@ function tests() {
 					setTimeout(() => f.src = 'about:blank', 5);
 				};
 			</script>"), "https://site.test/dir/a|true|undefined|/b|1|https://site.test/b|true|about:blank|true");
+		});
+
+		test("history and fragments are the frame's: its entries, popstate, hashchange", () -> {
+			Iframes.fetch = (u, done) -> done("<p>a</p>");
+			equals(page("<iframe src=a></iframe><script>
+				document.querySelector('iframe').onload = () => {
+					const w = frames[0], h = w.history;
+					log.push(h === w.history, h !== history, h.length, h.state);
+					w.onpopstate = e => log.push('pop ' + (e.state && e.state.n));
+					w.onhashchange = e => log.push(e.newURL);
+					h.pushState({n: 1}, '', 'b?x');
+					h.replaceState({n: 2}, '', 'c');
+					w.location.hash = 'd';
+					log.push(h.length, w.location.pathname, location.pathname, history.length);
+					h.back();
+					setTimeout(() => log.push(h.state.n, w.location.href), 5);
+				};
+			</script>"), "true|true|1||pop null|https://site.test/dir/c#d|3|/dir/c|/dir/page|1|pop 2|https://site.test/dir/c|2|https://site.test/dir/c");
+		});
+
+		test("custom elements of its own, a template's contents' too", () -> {
+			equals(page("<script>customElements.define('x-a', class extends HTMLElement {})</script>
+				<iframe srcdoc=\"<x-a></x-a><template><x-b></x-b></template><script>
+					customElements.define('x-b', class extends HTMLElement { connectedCallback() { parent.log.push('b', this.ownerDocument === document) } });
+					customElements.define('x-a', class extends HTMLElement { constructor() { super(); parent.log.push('a') } });
+					document.body.append(document.importNode(document.querySelector('template').content, true));
+					parent.log.push(customElements !== parent.customElements);
+				</script>\"></iframe>"), "a|b|true|true");
+		});
+
+		test("the built-ins it changes are its own while it runs, the page's after", () -> {
+			equals(page("<script>var append = Element.prototype.append</script><iframe srcdoc=\"<script>
+					var own = Element.prototype.append = function() {};
+					Element.prototype.added = 1;
+					function same() { return Element.prototype.append === own }
+				</script>\"></iframe><script>
+				onload = () => {
+					const f = document.querySelector('iframe'), same = frames[0].same;
+					log.push(Element.prototype.append === append, same(), Element.prototype.append === append);
+					f.remove();
+					log.push(Element.prototype.append === append, 'added' in f);
+				};
+			</script>"), "true|true|true|true|false");
 		});
 	});
 }

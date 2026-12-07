@@ -17,18 +17,24 @@ class CssSharing<T> {
 	final candidates:Array<CssShared<T>> = [];
 	final twins = new ObjectMap<Element, Element>();
 	// (true: a selector reads its value; false: its presence alone)
-	final watched = new Map<String, Bool>();
+	final watched:Map<String, Bool>;
 	// (watched as lists, signature's: its names and whether each is read by value)
-	final watchNames:Array<String> = [];
-	final watchValues:Array<Bool> = [];
+	final watchNames:Array<String>;
+	final watchValues:Array<Bool>;
 	// (the ids some selector names: an element with another id may share)
-	final ids = new Map<String, Bool>();
+	final ids:Map<String, Bool>;
 
 	public static inline var CANDIDATES = 32;
 	// (a candidate with more selectors to match again is not kept: cheaper to match)
 	public static inline var REVALIDATE = 16;
 
-	public function new() {}
+	// (like: another whose selectors are the same, what they read kept once)
+	public function new(?like:CssSharing<T>) {
+		watched = like == null ? new Map() : like.watched;
+		watchNames = like == null ? [] : like.watchNames;
+		watchValues = like == null ? [] : like.watchValues;
+		ids = like == null ? new Map() : like.ids;
+	}
 
 	// the candidates and twins let go (the elements restyled, the rules changed)
 	public function clear() {

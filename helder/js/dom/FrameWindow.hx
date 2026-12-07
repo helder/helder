@@ -32,6 +32,9 @@ class FrameWindow extends Window {
 	public var scope:Dynamic = null;
 	// (what a window of another origin sees of it)
 	public var remote:Dynamic = null;
+	public var history:Dynamic = null;
+	// (its customElements: CustomElements.Registry)
+	public var registry:Dynamic = null;
 	public final place:Locations.Place;
 	public final location:Accessor;
 

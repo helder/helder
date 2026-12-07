@@ -412,8 +412,20 @@ class DocumentView {
 		releaseLayout();
 		if (changes != null) {
 			changes.detach();
+			mutated = mutations();
 			changes = null;
 		}
+	}
+
+	// (no longer shown: what moves on the clock stops)
+	public var closed(default, null) = false;
+
+	public function close() {
+		closed = true;
+		if (changes != null) changes.detach();
+		mutated = mutations();
+		changes = null;
+		SvgImages.forget(document);
 	}
 
 	// A new document in place of the last (a navigation): what the last one's styles, layout, scroll offsets,
@@ -952,7 +964,7 @@ class DocumentView {
 	var tracked = -1;
 
 	function track() {
-		changes = new DocumentChanges(document, styles);
+		changes = new DocumentChanges(document, styles, mutations());
 		tracked = styles.rules();
 	}
 
@@ -965,6 +977,12 @@ class DocumentView {
 	// a browser does, however it was made: the parser, the DOM's own calls (the open world's: HtmlOpen); null, only
 	// HtmlTags' factories give them
 	public static var controls:Null<Node->Void> = null;
+	// (the inserted nodes with controls in them, given what their styles say of them at the next update: settle)
+	final fresh:Array<Node> = [];
+	@:allow(helder.engine.ui.HtmlOpen) static var settle:Array<Node>->Void = _ -> {};
+
+	@:allow(helder.engine.ui.HtmlOpen) function controlled(n:Node)
+		if (n != document && changes != null) fresh.push(n) else settle([n]);
 
 	// Opt-in media element hooks (wired by browser / open-world media host; null in closed-world apps).
 	public static var mediaAttach:Null<(Element, Box) -> Null<ReplacedContent>> = null;
@@ -990,7 +1008,10 @@ class DocumentView {
 	// generated content changed). What it redid, the most of it.
 	// the document's changes seen so far, of any kind (a count: what changed since is told by another)
 	public function mutations():Int
-		return changes == null ? 0 : changes.count;
+		return changes == null ? mutated : changes.count;
+
+	// (the last tracker's count, the next one's start: a count seen before is never met again)
+	var mutated = 0;
 
 	public function update():Int {
 		near();
@@ -1003,7 +1024,12 @@ class DocumentView {
 			}
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
-		if (c.sheetsChanged || c.shadowChanged) svgEpoch++;
+		if (fresh.length > 0) {
+			styles.forget([]);
+			settle(fresh);
+			fresh.resize(0);
+		}
+		if (c.sheetsChanged || c.hosts.length > 0) svgEpoch++;
 		for (el in c.svgDirty) touched(el);
 		// (the document's sheets changed: try incremental sheet append first; fall back to full recascade)
 		var sheetMarked:Null<Array<Element>> = null;
@@ -1019,18 +1045,11 @@ class DocumentView {
 				return TREE;
 			}
 		}
-		if (c.shadowChanged) {
-			c.clear();
-			redone(TREE);
-			if (changes != null && styles != null && styles.rules() != tracked) {
-				changes.detach();
-				track();
-			}
-			return TREE;
-		}
+		if (c.hosts.length > 0) styles.shadowed();
 		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
 		// again)
 		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : remake(c);
+		if (c.hosts.length > 0) structure = rebuild(hosts(c), structure);
 		// (what is past the cut styled again when it is laid out)
 		var marked = later(c.restyle.changed());
 		if (sheetMarked != null && sheetMarked.length > 0) {
@@ -1050,13 +1069,45 @@ class DocumentView {
 			stale(boxes[0]);
 			redo = LAYOUT;
 		}
+		if (c.taken != null) for (r in c.taken) if (!r.node.isConnected) gone(r.node);
 		c.clear();
+		document.shadowsSeen();
 		redone(redo);
 		if (changes != null && styles != null && styles.rules() != tracked) {
 			changes.detach();
 			track();
 		}
 		return redo;
+	}
+
+	// (the hosts whose shadow trees changed, but for those in what was inserted: made with it)
+	function hosts(c:DocumentChanges):Array<Element> {
+		var added = new ObjectMap<Node, Bool>();
+		if (c.added != null) for (n in c.added) added.set(n, true);
+		function made(el:Element):Bool {
+			var n:Null<Node> = el;
+			while (n != null) {
+				if (added.exists(n)) return true;
+				n = @:privateAccess n.shadowIncludingParent();
+			}
+			return false;
+		}
+		return [for (el in c.hosts) if (el.isConnected && !made(el)) el];
+	}
+
+	// (a removed node's styles let go, and those of what is in it)
+	function gone(n:Node) {
+		if (n.nodeType == Node.ELEMENT_NODE) {
+			var el:Element = cast n;
+			styles.drop(el);
+			var sr = Node.shadows == null ? null : Slots.shadowOf(el);
+			if (sr != null) gone(sr);
+		}
+		var c = n.firstChild;
+		while (c != null) {
+			gone(c);
+			c = c.nextSibling;
+		}
 	}
 
 	// (the nodes removed and inserted, their boxes taken out and put in among their parents' blocks, those laid
@@ -1293,7 +1344,7 @@ class DocumentView {
 			queued.set(el, true);
 		}
 		styles.forget(marked);
-		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
+		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), quiet = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
 		var levels = new ObjectMap<BoxStyle, ObjectMap<BoxStyle, Int>>();
 		var patched:Array<Box> = [];
 		var k = 0;
@@ -1348,7 +1399,11 @@ class DocumentView {
 			if (pairs == null) levels.set(old, pairs = new ObjectMap());
 			var level = pairs.get(now);
 			if (level == null) pairs.set(now, level = styles.level(old, now));
-			if (level == NOTHING) continue;
+			if (level == NOTHING) {
+				// (nothing of it shows, a custom property: its boxes given it, or the next change finds them in another)
+				for (b in boxesOf(el)) if (b.pseudo == null) swap(b, el, old, now, quiet, false, true);
+				continue;
+			}
 			if (el.namespaceURI == DocumentChanges.SVG) {
 				var r = DocumentChanges.svgRoot(el);
 				if (r != null) touched(r);
@@ -1466,7 +1521,17 @@ class DocumentView {
 	// (boxes of another kind, or of changed children: the nearest block around them that can be made again from its
 	// styles, or the tree; one past where a tree made in part stopped made as it is then)
 	function rebuild(els:Array<Element>, redo:Int):Int {
-		for (el in els) {
+		var again = new ObjectMap<Element, Bool>();
+		function within(el:Element):Bool {
+			var e:Null<Element> = el;
+			while (e != null) {
+				if (again.exists(e)) return true;
+				e = Node.shadows == null ? e.parentElement : Slots.flatParentElement(e);
+			}
+			return false;
+		}
+		for (k => el in els) {
+			if (k > 0 && within(el)) continue;
 			if (redo == TREE) break;
 			if (tree != null && tree.ahead(el)) continue;
 			// (it, else the nearest block around it that can be: a list item's marker counts on its list, say; one
@@ -1482,6 +1547,7 @@ class DocumentView {
 						owned(e, made);
 						tailOf = null;
 						for (b in made) if (b.style.position == "sticky") sticky = true;
+						again.set(e, true);
 						done = true;
 					}
 				}
@@ -1534,7 +1600,7 @@ class DocumentView {
 	// (an element's boxes and what they hold of it, its text runs and anonymous
 	// boxes, given its new style; laid out again: their caches and their
 	// ancestors' let go)
-	function swap(b:Box, el:Element, old:BoxStyle, now:BoxStyle, swaps:ObjectMap<BoxStyle, BoxStyle>, relayout:Bool) {
+	function swap(b:Box, el:Element, old:BoxStyle, now:BoxStyle, swaps:ObjectMap<BoxStyle, BoxStyle>, relayout:Bool, quiet = false) {
 		if (styles.same(b.style, old)) {
 			// (one swap a style shared by many boxes, but where it went to another for another element: a
 			// container query's, read at another container's size)
@@ -1543,7 +1609,7 @@ class DocumentView {
 			if (s.transformed != b.style.transformed) transformEpoch++;
 			b.restyle(s);
 			// (the lines it is in keep its old inline style: built again)
-			var p:Null<Box> = b;
+			var p:Null<Box> = quiet ? null : b;
 			while (p != null) {
 				p.inlineCache = null;
 				p = p.parent;
@@ -1552,7 +1618,7 @@ class DocumentView {
 		}
 		var c = b.first;
 		while (c != null) {
-			if (c.pseudo == null && (BoxTree.nodeOf(c) == null || BoxTree.nodeOf(c) == el || BoxTree.nodeOf(c).nodeType != Node.ELEMENT_NODE)) swap(c, el, old, now, swaps, relayout);
+			if (c.pseudo == null && (BoxTree.nodeOf(c) == null || BoxTree.nodeOf(c) == el || BoxTree.nodeOf(c).nodeType != Node.ELEMENT_NODE)) swap(c, el, old, now, swaps, relayout, quiet);
 			c = c.next;
 		}
 	}

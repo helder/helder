@@ -92,8 +92,28 @@ class Document extends Node {
 	public inline function bumpSheets()
 		sheetVersion++;
 
-	public inline function bumpShadow()
+	// (the hosts of the last shadowVersion's changes, shadowHosts.length of them)
+	final shadowHosts:Array<Element> = [];
+
+	static inline var SHADOW_HOSTS = 4096;
+
+	// host's shadow tree, its slots' nodes or its sheets changed: it and what it holds styled again, its boxes made
+	// again
+	public function shadowChanged(host:Null<Element>) {
 		shadowVersion++;
+		if (host == null || shadowHosts.length == SHADOW_HOSTS) shadowHosts.resize(0) else shadowHosts.push(host);
+		if (observer != null && host != null && host.isConnected) observer.shadowChanged(host);
+	}
+
+	// the hosts changed since a shadowVersion, some more than once; null: no longer known, any of them
+	public function shadowsSince(version:Int):Null<Array<Element>> {
+		var n = shadowVersion - version;
+		return n > shadowHosts.length ? null : shadowHosts.slice(shadowHosts.length - n);
+	}
+
+	// (the changes seen by what shows the document: no host kept for them)
+	public function shadowsSeen()
+		shadowHosts.resize(0);
 
 	function set_adoptedStyleSheets(v:Array<Dynamic>):Array<Dynamic> {
 		adoptedStyleSheets = v ?? [];

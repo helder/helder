@@ -151,6 +151,7 @@ class Animations implements DocumentView.DocumentMotion {
 		if (ticking) return;
 		ticking = true;
 		Clock.add(_ -> {
+			if (view.closed) return false;
 			dispatch();
 			var any = false;
 			for (el in [for (el in running.keys()) el]) {

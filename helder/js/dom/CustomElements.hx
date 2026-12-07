@@ -51,18 +51,47 @@ class Definition {
 	}
 }
 
+// (what custom elements know of a node, kept by it: Node.customized)
+class Custom {
+	// (its definition once custom; while it is upgraded; a failed upgrade)
+	public var definition:Null<Definition> = null;
+	public var upgrading:Null<Definition> = null;
+	public var failed = false;
+	// (a customized built-in's: "", explicitly not one; null, as its `is` attribute says)
+	public var builtin:Null<String> = null;
+	public var formOwner:Null<Element> = null;
+	public var disabled = false;
+	// (its registry: a scoped one, none, or its document's whatever tree it is in)
+	public var registry:Null<Registry> = null;
+	public var unregistered = false;
+	public var tracked = false;
+	public var internals:Null<Internals> = null;
+	public var reactions:Null<Array<() -> Void>> = null;
+
+	public function new(tracked = false, ?builtin:String) {
+		this.tracked = tracked;
+		this.builtin = builtin;
+	}
+}
+
 // (customElements: a global or scoped CustomElementRegistry)
 class Registry {
 	public final isScoped:Bool;
+	// (a frame's global one: its window)
+	public final frame:Null<FrameWindow>;
 	public var jsObj:Dynamic = null;
 	public final byName = new Map<String, Definition>();
 	public final byCtor = new haxe.ds.ObjectMap<Dynamic, Definition>();
 	public final waiting = new Map<String, Array<Dynamic>>();
 	public final roots:Array<Node> = [];
 
-	public function new(isScoped = false) {
+	public function new(isScoped = false, ?frame:FrameWindow) {
 		this.isScoped = isScoped;
+		this.frame = frame;
 	}
+
+	public function document():Document
+		return frame == null ? Dom.document : frame.document;
 }
 
 // (CustomStateSet backing storage for ElementInternals.states)
@@ -114,23 +143,8 @@ class Internals {
 @:access(helder.engine.dom.Element)
 @:access(helder.engine.dom.Node)
 class CustomElements implements CustomHooks {
-	// (an element's custom element state: its definition once custom; upgradingDefs during upgrade; failed on failed upgrade)
-	static final states = new haxe.ds.ObjectMap<Element, Definition>();
-	static final upgradingDefs = new haxe.ds.ObjectMap<Element, Definition>();
-	static final failed = new haxe.ds.ObjectMap<Element, Bool>();
-	// (customized built-in `is` values: "" sentinel means explicitly not customized; absent falls back to `is` content attr)
-	static final isValues = new haxe.ds.ObjectMap<Element, String>();
-	// (form-associated custom element state tracking)
-	static final formOwners = new haxe.ds.ObjectMap<Element, Element>();
-	static final formDisabled = new haxe.ds.ObjectMap<Element, Bool>();
-	// (per-node explicit registry overrides: nodeRegistry for scoped, nullRegistry for pinned null, globalTracked for global/document-tracking)
-	static final nodeRegistry = new haxe.ds.ObjectMap<Node, Registry>();
-	static final nullRegistry = new haxe.ds.ObjectMap<Node, Bool>();
-	static final globalTracked = new haxe.ds.ObjectMap<Node, Bool>();
-	static final attachedInternals = new haxe.ds.ObjectMap<Element, Internals>();
-	// (CEReactions stack of element queues + per-element reaction queues)
+	// (CEReactions stack of element queues)
 	static final elementStack:Array<Array<Element>> = [[]];
-	static final perElement = new haxe.ds.ObjectMap<Element, Array<() -> Void>>();
 	static final constructingDefs:Array<Definition> = [];
 	static var currentDoc:Null<Document> = null;
 	static var globalRegistry:Registry;
@@ -190,9 +204,9 @@ class CustomElements implements CustomHooks {
 			initialize(reg, root);
 			return undef();
 		});
-		globalRegistry = new Registry(false);
-		registry = new JsDom(r, globalRegistry);
-		globalRegistry.jsObj = registry;
+		globalRegistry = global();
+		registry = globalRegistry.jsObj;
+		Iframes.elements = w -> registryOfFrame(w).jsObj;
 		Builtins.globals.set("customElements", registry);
 		Dom.global.setOwn("customElements", registry, Attr.HIDDEN);
 
@@ -237,7 +251,7 @@ class CustomElements implements CustomHooks {
 								if (!absent(rOpt)) {
 									explicitReg = true;
 									reg = rOpt == null ? null : of(rOpt, Registry, "CustomElementRegistry");
-									if (reg != null && !reg.isScoped && host.ownerDocument != Dom.document)
+									if (reg != null && !reg.isScoped && reg != registryOf(host.ownerDocument))
 										throw new DOMException("Failed to execute 'attachShadow' on 'Element': Cannot use global CustomElementRegistry with an element from another document.", "NotSupportedError");
 								}
 							}
@@ -376,7 +390,8 @@ class CustomElements implements CustomHooks {
 			var d = definitionOf(el);
 			if (d == null || !d.formAssociated) return 0;
 			if (!hostWillValidate(el)) return 0;
-			var inst = attachedInternals.get(el);
+			var st = peek(el);
+			var inst = st == null ? null : st.internals;
 			if (inst == null) return 1;
 			return inst.isValid() ? 1 : -1;
 		};
@@ -497,7 +512,7 @@ class CustomElements implements CustomHooks {
 			var el = self(t, Element);
 			if (el.namespaceURI != Namespaces.HTML || isValueOf(el) != null || !valid(el.localName))
 				throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': Unable to attach ElementInternals to non-custom elements.", "NotSupportedError");
-			if (attachedInternals.exists(el))
+			if (peek(el).internals != null)
 				throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.", "NotSupportedError");
 			var d = definitionOf(el);
 			if (d == null) {
@@ -507,16 +522,56 @@ class CustomElements implements CustomHooks {
 			if (d != null && d.disableInternals)
 				throw new DOMException("Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals is disabled for this custom element.", "NotSupportedError");
 			var inst = new Internals(el);
-			attachedInternals.set(el, inst);
+			own(el).internals = inst;
 			return new JsDom(ei, inst);
 		});
 	}
 
+	// (shared by the nodes there is no more to know of: a script's createElement's, most of them)
+	static final NONE = new Custom();
+	static final TRACKED = new Custom(true);
+	static final PLAIN = new Custom(true, "");
+
+	static inline function peek(n:Node):Custom
+		return n.customized ?? NONE;
+
+	static function own(n:Node):Custom {
+		var c:Null<Custom> = n.customized;
+		if (c != null && c != TRACKED && c != PLAIN) return c;
+		return n.customized = c == null ? new Custom() : new Custom(true, c.builtin);
+	}
+
+	static function clear(n:Node, f:Custom->Void)
+		if (n.customized != null) f(own(n));
+
+	static function track(n:Node) {
+		var c = peek(n);
+		if (c == NONE) n.customized = TRACKED else if (!c.tracked || c.unregistered || c.registry != null) {
+			c = own(n);
+			c.unregistered = false;
+			c.registry = null;
+			c.tracked = true;
+		}
+	}
+
+	static function named(el:Element, name:String)
+		if (name == "" && peek(el) == TRACKED) el.customized = PLAIN else if (peek(el).builtin != name) own(el).builtin = name;
+
+	// (a window's customElements)
+	static function global(?frame:FrameWindow):Registry {
+		var r = new Registry(false, frame);
+		r.jsObj = new JsDom(proto("CustomElementRegistry"), r);
+		return r;
+	}
+
+	static function registryOfFrame(w:FrameWindow):Registry
+		return w.registry ??= global(w);
+
 	static inline function definitionOf(el:Element):Null<Definition>
-		return states.get(el) ?? upgradingDefs.get(el);
+		return peek(el).definition ?? peek(el).upgrading;
 
 	static inline function isValueOf(el:Element):Null<String> {
-		var v = isValues.get(el);
+		var v = peek(el).builtin;
 		if (v != null) return v == "" ? null : v;
 		return el.getAttribute("is");
 	}
@@ -535,12 +590,15 @@ class CustomElements implements CustomHooks {
 
 	static function registryOf(n:Node):Null<Registry> {
 		if (n == null) return null;
-		if (nullRegistry.exists(n)) return null;
-		var r = nodeRegistry.get(n);
+		if (peek(n).unregistered) return null;
+		var r = peek(n).registry;
 		if (r != null) return r;
-		if (n.nodeType == Node.DOCUMENT_NODE)
-			return n == Dom.document ? globalRegistry : null;
-		if (globalTracked.exists(n)) {
+		if (n.nodeType == Node.DOCUMENT_NODE) {
+			if (n == Dom.document) return globalRegistry;
+			var w = (cast n : Document).defaultView;
+			return Std.isOfType(w, FrameWindow) ? registryOfFrame(cast w) : null;
+		}
+		if (peek(n).tracked) {
 			var dr = registryOf(n.ownerDocument);
 			return dr != null && !dr.isScoped ? dr : null;
 		}
@@ -552,13 +610,13 @@ class CustomElements implements CustomHooks {
 		if (n.nodeType == Node.ELEMENT_NODE) {
 			var root = n.getRootNode();
 			if (root != n && root.nodeType == Node.DOCUMENT_FRAGMENT_NODE && @:privateAccess (cast root : helder.engine.dom.DocumentFragment).isShadow) {
-				if (nullRegistry.exists(root)) {
-					nullRegistry.set(n, true);
+				if (peek(root).unregistered) {
+					own(n).unregistered = true;
 					return null;
 				}
-				var srReg = nodeRegistry.get(root);
+				var srReg = peek(root).registry;
 				if (srReg != null) {
-					nodeRegistry.set(n, srReg);
+					own(n).registry = srReg;
 					if (!srReg.roots.contains(n)) srReg.roots.push(n);
 					return srReg;
 				}
@@ -569,10 +627,10 @@ class CustomElements implements CustomHooks {
 	}
 
 	static function enqueue(el:Element, f:() -> Void) {
-		var list = perElement.get(el);
-		if (list == null) perElement.set(el, list = []);
+		var list = peek(el).reactions;
+		if (list == null) own(el).reactions = list = [];
 		list.push(f);
-		if (!upgradingDefs.exists(el)) elementStack[elementStack.length - 1].push(el);
+		if (peek(el).upgrading == null) elementStack[elementStack.length - 1].push(el);
 	}
 
 	// (per-element CEReactions queue drainage with nested frame support)
@@ -583,12 +641,12 @@ class CustomElements implements CustomHooks {
 		elementStack.push([]);
 		try {
 			for (el in top) {
-				var list = perElement.get(el);
+				var list = peek(el).reactions;
 				if (list == null) continue;
 				while (list.length > 0) {
 					var f = list.shift();
 					try f() catch (e:Dynamic) Dom.report(Std.isOfType(e, DOMException) ? wrap(e) : e);
-					list = perElement.get(el);
+					list = peek(el).reactions;
 					if (list == null) break;
 				}
 			}
@@ -630,20 +688,20 @@ class CustomElements implements CustomHooks {
 	static function syncFormState(el:Element, d:Definition, onUpgrade = false) {
 		if (!d.formAssociated) return;
 		var newForm = formOwnerOf(el);
-		var oldForm = formOwners.get(el);
+		var oldForm = peek(el).formOwner;
 		if (newForm != oldForm) {
-			if (newForm == null) formOwners.remove(el) else formOwners.set(el, newForm);
+			if (newForm == null) clear(el, r -> r.formOwner = null) else own(el).formOwner = newForm;
 			if (d.formAssociatedCb != null) enqueue(el, () -> call(d.formAssociatedCb, wrap(el), [wrap(newForm)]));
 		}
 		var dis = el.disabledControl();
-		var wasDis = formDisabled.get(el) == true;
+		var wasDis = peek(el).disabled;
 		if (onUpgrade) {
 			if (dis) {
-				formDisabled.set(el, true);
+				own(el).disabled = true;
 				if (d.formDisabledCb != null) enqueue(el, () -> call(d.formDisabledCb, wrap(el), [true]));
 			}
 		} else if (dis != wasDis) {
-			formDisabled.set(el, dis);
+			own(el).disabled = dis;
 			if (d.formDisabledCb != null) enqueue(el, () -> call(d.formDisabledCb, wrap(el), [dis]));
 		}
 	}
@@ -667,7 +725,7 @@ class CustomElements implements CustomHooks {
 	}
 
 	static function initialize(reg:Registry, root:Node) {
-		if (!reg.isScoped && (root.nodeType == Node.DOCUMENT_NODE || root.ownerDocument != Dom.document))
+		if (!reg.isScoped && (root.nodeType == Node.DOCUMENT_NODE || root.ownerDocument != reg.document()))
 			throw new DOMException("Failed to execute 'initialize' on 'CustomElementRegistry': Cannot initialize a Document or foreign node with a global CustomElementRegistry.", "NotSupportedError");
 		if (reg.isScoped && !reg.roots.contains(root)) reg.roots.push(root);
 		var n:Null<Node> = root;
@@ -676,13 +734,13 @@ class CustomElements implements CustomHooks {
 			if (nt == Node.DOCUMENT_NODE || nt == Node.ELEMENT_NODE
 				|| (nt == Node.DOCUMENT_FRAGMENT_NODE && @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow)) {
 				if (registryOf(n) == null) {
-					nullRegistry.remove(n);
+					clear(n, r -> r.unregistered = false);
 					if (reg.isScoped) {
-						globalTracked.remove(n);
-						nodeRegistry.set(n, reg);
+						clear(n, r -> r.tracked = false);
+						own(n).registry = reg;
 					} else {
-						nodeRegistry.remove(n);
-						globalTracked.set(n, true);
+						clear(n, r -> r.registry = null);
+						own(n).tracked = true;
 					}
 					if (nt == Node.ELEMENT_NODE) tryUpgradeIn(cast n, reg);
 				}
@@ -766,7 +824,7 @@ class CustomElements implements CustomHooks {
 				enqueue(el, () -> upgrade(el, d));
 			}
 		}
-		@:privateAccess Node.eachShadowIncluding(Dom.document, maybeUpgrade);
+		@:privateAccess Node.eachShadowIncluding(reg.isScoped ? Dom.here() : reg.document(), maybeUpgrade);
 		if (reg.isScoped) {
 			for (root in reg.roots) {
 				if (root.nodeType == Node.ELEMENT_NODE) maybeUpgrade(cast root);
@@ -806,23 +864,23 @@ class CustomElements implements CustomHooks {
 			var top = constructingDefs[constructingDefs.length - 1];
 			if (top.ctor == nt) d = top;
 		}
-		if (d == null) d = globalRegistry.byCtor.get(nt);
+		if (d == null) d = registryOf(Dom.here())?.byCtor.get(nt) ?? globalRegistry.byCtor.get(nt);
 		if (d == null) return error("TypeError", "Illegal constructor");
 		var dIface = d.localName == d.name ? "HTMLElement" : Dom.tagInterface(d.localName);
 		if (dIface != expectedIface) return error("TypeError", "Illegal constructor");
 		var p = getNamed(nt, "prototype");
 		var elemProto:JsObject = isObject(p) ? cast p : proto(expectedIface);
 		if (d.stack.length == 0) {
-			var targetDoc = currentDoc != null ? currentDoc : Dom.document;
+			var targetDoc = currentDoc != null ? currentDoc : d.registry.isScoped ? Dom.here() : d.registry.document();
 			var el = targetDoc.createElementNS(Namespaces.HTML, d.localName);
 			if (d.registry.isScoped) {
-				nodeRegistry.set(el, d.registry);
+				own(el).registry = d.registry;
 				if (!d.registry.roots.contains(el)) d.registry.roots.push(el);
 			} else {
-				globalTracked.set(el, true);
+				own(el).tracked = true;
 			}
-			isValues.set(el, d.localName != d.name ? d.name : "");
-			states.set(el, d);
+			own(el).builtin = d.localName != d.name ? d.name : "";
+			own(el).definition = d;
 			var o = new JsDom(elemProto, el);
 			el.script = o;
 			return o;
@@ -837,18 +895,16 @@ class CustomElements implements CustomHooks {
 
 	static inline function stampReg(el:Node, reg:Null<Registry>) {
 		if (reg == null) {
-			nullRegistry.set(el, true);
-			nodeRegistry.remove(el);
-			globalTracked.remove(el);
+			own(el).unregistered = true;
+			clear(el, r -> r.registry = null);
+			clear(el, r -> r.tracked = false);
 		} else if (reg.isScoped) {
-			nullRegistry.remove(el);
-			globalTracked.remove(el);
-			nodeRegistry.set(el, reg);
+			clear(el, r -> r.unregistered = false);
+			clear(el, r -> r.tracked = false);
+			own(el).registry = reg;
 			if (!reg.roots.contains(el)) reg.roots.push(el);
 		} else {
-			nullRegistry.remove(el);
-			nodeRegistry.remove(el);
-			globalTracked.set(el, true);
+			track(el);
 		}
 	}
 
@@ -865,7 +921,7 @@ class CustomElements implements CustomHooks {
 			if (!absent(rOpt)) {
 				explicitReg = true;
 				reg = rOpt == null ? null : of(rOpt, Registry, "CustomElementRegistry");
-				if (reg != null && !reg.isScoped && doc != Dom.document)
+				if (reg != null && !reg.isScoped && reg != registryOf(doc))
 					throw new DOMException("Failed to execute 'createElement' on 'Document': Cannot use global CustomElementRegistry with another document.", "NotSupportedError");
 			}
 			var isOpt = getNamed(opts, "is");
@@ -875,15 +931,13 @@ class CustomElements implements CustomHooks {
 			if (explicitReg) stampReg(el, reg)
 			else if (reg != null && reg.isScoped) stampReg(el, reg)
 			else {
-				nullRegistry.remove(el);
-				nodeRegistry.remove(el);
-				globalTracked.set(el, true);
+				track(el);
 			}
 		}
 		if (namespace != Namespaces.HTML) {
 			var el = Element.create(doc, local, namespace, prefix);
 			stampCreated(el);
-			isValues.set(el, isVal ?? "");
+			named(el, isVal ?? "");
 			if (isVal != null) el.setAttribute("is", isVal);
 			return wrap(el);
 		}
@@ -900,7 +954,7 @@ class CustomElements implements CustomHooks {
 		if (d == null) {
 			var el = isNS ? Element.create(doc, local, Namespaces.HTML, prefix) : doc.createElement(name);
 			stampCreated(el);
-			isValues.set(el, isVal ?? "");
+			named(el, isVal ?? "");
 			if (isVal != null) el.setAttribute("is", isVal);
 			return wrap(el);
 		}
@@ -908,7 +962,7 @@ class CustomElements implements CustomHooks {
 			// Customized built-in element: create built-in, upgrade synchronously, set `is` attribute
 			var el = isNS ? Element.create(doc, local, Namespaces.HTML, prefix) : doc.createElement(name);
 			stampCreated(el);
-			isValues.set(el, isVal);
+			own(el).builtin = isVal;
 			try {
 				upgrade(el, d);
 			} catch (e:Dynamic) {
@@ -938,9 +992,9 @@ class CustomElements implements CustomHooks {
 			// (a constructor that failed: reported, and an HTMLUnknownElement made in its place)
 			Dom.report(Std.isOfType(e, DOMException) ? wrap(e) : e);
 			var el = isNS ? Element.create(doc, local, Namespaces.HTML, prefix) : doc.createElement(local);
-			failed.set(el, true);
+			own(el).failed = true;
 			stampCreated(el);
-			isValues.set(el, isVal ?? "");
+			named(el, isVal ?? "");
 			if (isVal != null) el.setAttribute("is", isVal);
 			var o:JsDom = wrap(el);
 			o.reproto(proto("HTMLUnknownElement"));
@@ -951,7 +1005,7 @@ class CustomElements implements CustomHooks {
 	static function cloneNode(src:Node, deep:Bool):Dynamic {
 		var cloned = src.cloneNode(deep);
 		var doc:Null<Document> = src.nodeType == Node.DOCUMENT_NODE ? cast src : src.ownerDocument;
-		copyRegistries(src, cloned, doc == null ? null : registryOf(doc), false);
+		copyRegistries(src, cloned, doc == null ? null : registryOf(doc), false, false);
 		return wrap(cloned);
 	}
 
@@ -966,7 +1020,7 @@ class CustomElements implements CustomHooks {
 			if (!absent(rOpt)) {
 				hasOverride = true;
 				overrideReg = rOpt == null ? null : of(rOpt, Registry, "CustomElementRegistry");
-				if (overrideReg != null && !overrideReg.isScoped && doc != Dom.document)
+				if (overrideReg != null && !overrideReg.isScoped && overrideReg != registryOf(doc))
 					throw new DOMException("Failed to execute 'importNode' on 'Document': Cannot use global CustomElementRegistry with another document.", "NotSupportedError");
 			}
 		} else {
@@ -974,23 +1028,24 @@ class CustomElements implements CustomHooks {
 		}
 		var fallbackReg = hasOverride ? overrideReg : registryOf(doc);
 		var cloned = doc.importNode(src, deep);
-		copyRegistries(src, cloned, fallbackReg, hasOverride);
+		copyRegistries(src, cloned, fallbackReg, hasOverride, true);
 		return wrap(cloned);
 	}
 
-	static function copyRegistries(orig:Node, copy:Node, fallbackReg:Null<Registry>, hasOverride:Bool) {
+	static function copyRegistries(orig:Node, copy:Node, fallbackReg:Null<Registry>, hasOverride:Bool, importing:Bool) {
 		inline function assignReg(o:Node, c:Node):Null<Registry> {
 			if (hasOverride) {
 				stampReg(c, fallbackReg);
 				return fallbackReg;
 			}
-			var origScoped = nodeRegistry.get(o);
+			var origScoped = peek(o).registry;
 			if (origScoped != null) {
 				stampReg(c, origScoped);
 				return origScoped;
 			}
-			var origNull = nullRegistry.exists(o) || (!globalTracked.exists(o) && registryOf(o) == null);
-			if (origNull) {
+			var origNull = peek(o).unregistered || (!peek(o).tracked && registryOf(o) == null);
+			// (none: the importing document's, a template's contents; a clone's none too)
+			if (origNull && (!importing || fallbackReg == null)) {
 				stampReg(c, null);
 				return null;
 			}
@@ -1000,33 +1055,31 @@ class CustomElements implements CustomHooks {
 				return fallbackReg;
 			}
 			// Track target document's global registry (even if currently null)
-			nullRegistry.remove(c);
-			nodeRegistry.remove(c);
-			globalTracked.set(c, true);
+			track(c);
 			return fallbackReg;
 		}
 		if (orig.nodeType == Node.ELEMENT_NODE && copy.nodeType == Node.ELEMENT_NODE) {
 			var origEl:Element = cast orig;
 			var copyEl:Element = cast copy;
 			var isVal = isValueOf(origEl);
-			isValues.set(copyEl, isVal ?? "");
+			named(copyEl, isVal ?? "");
 			var assigned = assignReg(origEl, copyEl);
 			if (assigned != null) tryUpgradeIn(copyEl, assigned);
 			var origShadow = origEl.shadow();
 			var copyShadow = copyEl.shadow();
 			if (origShadow != null && copyShadow != null) {
 				var srReg = assignReg(origShadow, copyShadow);
-				copyChildrenRegistries(origShadow, copyShadow, srReg, hasOverride);
+				copyChildrenRegistries(origShadow, copyShadow, srReg, hasOverride, importing);
 			}
 		}
-		copyChildrenRegistries(orig, copy, fallbackReg, hasOverride);
+		copyChildrenRegistries(orig, copy, fallbackReg, hasOverride, importing);
 	}
 
-	static function copyChildrenRegistries(orig:Node, copy:Node, fallbackReg:Null<Registry>, hasOverride:Bool) {
+	static function copyChildrenRegistries(orig:Node, copy:Node, fallbackReg:Null<Registry>, hasOverride:Bool, importing:Bool) {
 		var oc = orig.firstChild;
 		var cc = copy.firstChild;
 		while (oc != null && cc != null) {
-			copyRegistries(oc, cc, fallbackReg, hasOverride);
+			copyRegistries(oc, cc, fallbackReg, hasOverride, importing);
 			oc = oc.nextSibling;
 			cc = cc.nextSibling;
 		}
@@ -1034,13 +1087,13 @@ class CustomElements implements CustomHooks {
 
 	// (an element upgraded: its attributes', connection's, and form callbacks queued, then its constructor run on it)
 	static function upgrade(el:Element, d:Definition) {
-		if (states.exists(el) || failed.exists(el)) return;
-		failed.set(el, true);
+		if (peek(el).definition != null || peek(el).failed) return;
+		own(el).failed = true;
 		if (d.disableShadow && el.shadow() != null) {
-			perElement.remove(el);
+			clear(el, r -> r.reactions = null);
 			throw new DOMException("Failed to upgrade custom element: shadow root is disabled for this custom element.", "NotSupportedError");
 		}
-		upgradingDefs.set(el, d);
+		own(el).upgrading = d;
 		if (d.attributeChanged != null) {
 			var attrs = el.attributes;
 			for (i in 0...attrs.length) {
@@ -1062,31 +1115,31 @@ class CustomElements implements CustomHooks {
 			// (a failed upgrade: its element's reactions dropped, the error reported)
 			if (constructingDefs.length > 0 && constructingDefs[constructingDefs.length - 1] == d) constructingDefs.pop();
 			d.stack.pop();
-			upgradingDefs.remove(el);
-			perElement.remove(el);
+			clear(el, r -> r.upgrading = null);
+			clear(el, r -> r.reactions = null);
 			throw e;
 		}
 		if (constructingDefs.length > 0 && constructingDefs[constructingDefs.length - 1] == d) constructingDefs.pop();
 		d.stack.pop();
-		upgradingDefs.remove(el);
+		clear(el, r -> r.upgrading = null);
 		if (o != wrap(el)) {
-			perElement.remove(el);
+			clear(el, r -> r.reactions = null);
 			error("TypeError", "Custom element constructors must call super() first and must not return a different object");
 		}
-		failed.remove(el);
-		states.set(el, d);
-		var pending = perElement.get(el);
+		clear(el, r -> r.failed = false);
+		own(el).definition = d;
+		var pending = peek(el).reactions;
 		if (pending != null && pending.length > 0) elementStack[elementStack.length - 1].push(el);
 	}
 
 	static function tryUpgradeIn(el:Element, reg:Registry) {
-		if (el.namespaceURI != Namespaces.HTML || states.exists(el) || failed.exists(el)) return;
+		if (el.namespaceURI != Namespaces.HTML || peek(el).definition != null || peek(el).failed) return;
 		var d = lookupDef(reg, el);
 		if (d != null) enqueue(el, () -> upgrade(el, d));
 	}
 
 	static function tryUpgrade(el:Element) {
-		if (el.namespaceURI != Namespaces.HTML || states.exists(el) || failed.exists(el)) return;
+		if (el.namespaceURI != Namespaces.HTML || peek(el).definition != null || peek(el).failed) return;
 		var reg = registryOf(el);
 		if (reg == null) return;
 		var d = lookupDef(reg, el);
@@ -1094,8 +1147,8 @@ class CustomElements implements CustomHooks {
 	}
 
 	public function connected(el:Element) {
-		if (!nodeRegistry.exists(el) && !nullRegistry.exists(el) && !globalTracked.exists(el)) registryOf(el);
-		var d = states.get(el);
+		if (peek(el).registry == null && !peek(el).unregistered && !peek(el).tracked) registryOf(el);
+		var d = peek(el).definition;
 		if (d == null) {
 			if (el.localName.indexOf("-") > 0 || isValueOf(el) != null) tryUpgrade(el);
 			return;
@@ -1105,14 +1158,14 @@ class CustomElements implements CustomHooks {
 	}
 
 	public function disconnected(el:Element) {
-		var d = states.get(el);
+		var d = peek(el).definition;
 		if (d == null) return;
 		if (d.disconnected != null) enqueue(el, () -> call(d.disconnected, wrap(el), []));
 		if (d.formAssociated) syncFormState(el, d);
 	}
 
 	static function moved(el:Element) {
-		var d = states.get(el);
+		var d = peek(el).definition;
 		if (d == null) return;
 		if (d.connectedMove != null) {
 			enqueue(el, () -> call(d.connectedMove, wrap(el), []));
@@ -1124,7 +1177,7 @@ class CustomElements implements CustomHooks {
 	}
 
 	public function adopted(el:Element, old:Document, now:Document) {
-		var d = states.get(el);
+		var d = peek(el).definition;
 		if (d != null && d.adopted != null) enqueue(el, () -> call(d.adopted, wrap(el), [wrap(old), wrap(now)]));
 	}
 
@@ -1134,13 +1187,13 @@ class CustomElements implements CustomHooks {
 			while (n != null) {
 				if (n.nodeType == Node.ELEMENT_NODE) {
 					var sub:Element = cast n;
-					var sd = states.get(sub);
+					var sd = peek(sub).definition;
 					if (sd != null && sd.formAssociated) syncFormState(sub, sd);
 				}
 				n = @:privateAccess Node.following(n, el);
 			}
 		}
-		var d = states.get(el);
+		var d = peek(el).definition;
 		if (d == null) return;
 		if (d.attributeChanged != null && d.observed.contains(name))
 			enqueue(el, () -> call(d.attributeChanged, wrap(el), [name, old, value, namespace]));
