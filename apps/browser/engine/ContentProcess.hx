@@ -35,6 +35,9 @@ import helder.web.host.Remote;
 import helder.web.host.Resources;
 import helder.web.host.StreamPreload;
 import helder.web.storage.Storage;
+#if helder.eval
+import helder.js.dom.IndexedDb;
+#end
 import hxmc.Platform;
 import engine.Protocol;
 
@@ -679,6 +682,9 @@ class ContentProcess {
 			case "forget_site":
 				handleSiteTrustCmd(cmd, true);
 			case "quit":
+				#if helder.eval
+				IndexedDb.closeAll();
+				#end
 				running = false;
 			case _:
 		}
@@ -1709,6 +1715,12 @@ class ContentProcess {
 			ps.storageDirBound = "";
 		}
 		Storage.scope = ps.storageScope;
+		#if helder.eval
+		var idbDir:Null<String> = ps.storageDir != "" ? ps.storageDir + "/idb" : null;
+		if (forceReload || clearMemory) IndexedDb.closeAll();
+		if (idbDir != null) SiteStore.ensureDirRecursive(idbDir);
+		IndexedDb.setStorageDir(idbDir);
+		#end
 	}
 
 	function handleCookieSync(cmd:Dynamic):Void {
