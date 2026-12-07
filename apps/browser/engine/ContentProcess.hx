@@ -97,6 +97,7 @@ private class PageSlot {
 
 	public var currentUrl = "about:blank";
 	public var currentTitle = "New Tab";
+	public var currentIcon = "";
 	public var stage = "idle";
 	public var activeScript = "";
 	public var loading = false;
@@ -1057,6 +1058,54 @@ class ContentProcess {
 
 	// ---- Navigation & Fast Initial Load (FCP) ----
 
+	static function extractIconUrl(doc:helder.engine.dom.Document, baseUrl:String):String {
+		if (doc == null || baseUrl == "" || baseUrl == "about:blank") return "";
+		var best = "";
+		var bestScore = -1;
+		try {
+			var links = doc.getElementsByTagName("link");
+			for (el in links) {
+				var rel = el.getAttribute("rel");
+				var href = el.getAttribute("href");
+				if (rel == null || href == null) continue;
+				href = href.trim();
+				if (href == "") continue;
+				var tokens = rel.toLowerCase().split(" ");
+				var isIcon = false;
+				var isApple = false;
+				for (t in tokens) {
+					var tt = t.trim();
+					if (tt == "icon") isIcon = true;
+					else if (tt == "apple-touch-icon" || tt == "apple-touch-icon-precomposed") isApple = true;
+				}
+				if (!isIcon && !isApple) continue;
+				var score = isIcon ? 50 : 20;
+				var type = el.getAttribute("type");
+				var lowType = type != null ? type.toLowerCase() : "";
+				var lowHref = href.toLowerCase();
+				if (lowType.indexOf("svg") >= 0 || lowHref.endsWith(".svg")) score += 40;
+				else if (lowType.indexOf("png") >= 0 || lowHref.endsWith(".png")) score += 30;
+				else if (lowHref.endsWith(".ico")) score += 10;
+				var sizes = el.getAttribute("sizes");
+				if (sizes != null) {
+					var s = sizes.toLowerCase().trim();
+					if (s == "any") score += 35;
+					else {
+						var x = s.indexOf("x");
+						var px = Std.parseInt(x > 0 ? s.substr(0, x) : s);
+						if (px != null && px >= 24 && px <= 64) score += 20;
+						else if (px != null && px >= 16) score += 10;
+					}
+				}
+				if (score > bestScore) {
+					bestScore = score;
+					best = href.startsWith("data:") ? href : helder.engine.css.CssUrl.resolve(baseUrl, href);
+				}
+			}
+		} catch (_:Dynamic) {}
+		return best;
+	}
+
 	function emitState(ps:PageSlot):Void {
 		var doc = ps.page.document;
 		var ver = @:privateAccess doc.version;
@@ -1081,7 +1130,8 @@ class ContentProcess {
 			els,
 			heapMb,
 			ps.activeScript,
-			ps.loadMs
+			ps.loadMs,
+			ps.currentIcon
 		));
 	}
 
@@ -1307,8 +1357,10 @@ class ContentProcess {
 		Mount.swap(ps.page, parsed, url);
 		seedCookies(ps);
 		var title = parsed.title;
+		var iconUrl = extractIconUrl(parsed, url);
 		parsed = null;
 		ps.currentTitle = title != null && title != "" ? title : (pageUrl == "about:blank" ? "New Tab" : pageUrl);
+		ps.currentIcon = iconUrl;
 		ps.hasDocument = true;
 		ps.dirty = true;
 

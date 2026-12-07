@@ -1,6 +1,7 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
-import { favColor, favLetter, hostOf, isBlankUrl, type BrowserView, type Tab } from "../types";
+import { hostOf, isBlankUrl, type BrowserView, type Tab } from "../types";
+import { Favicon } from "./Favicon";
 import {
 	AlertIcon,
 	BookmarkIcon,
@@ -20,6 +21,7 @@ export interface TabBarProps {
 	tabWidth: () => number;
 	maximized: () => boolean;
 	spinFrame: () => number;
+	faviconRev: () => number;
 	onSelect: (tab: Tab) => void;
 	onClose: (id: number) => void;
 	onNewTab: () => void;
@@ -83,9 +85,7 @@ export function TabBar(props: TabBarProps) {
 												when={isCrashed()}
 												fallback={
 													<Show when={!blank()}>
-														<span class={styles.fav} style={`background:${favColor(host())}`}>
-															{favLetter(host(), title())}
-														</span>
+														<Favicon host={host} title={title} iconUrl={() => tab().state().iconUrl} rev={props.faviconRev} />
 													</Show>
 												}
 											>

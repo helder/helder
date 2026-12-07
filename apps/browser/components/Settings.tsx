@@ -1,14 +1,13 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
 import {
-	favColor,
-	favLetter,
 	formatBytes,
 	SEARCH_ENGINES,
 	type SettingsSection,
 	type StartupPref,
 	type ThemePref
 } from "../types";
+import { Favicon } from "./Favicon";
 import { MinusIcon, PlusIcon, UpDownIcon } from "./Icons";
 
 export interface SettingsProps {
@@ -23,6 +22,7 @@ export interface SettingsProps {
 	canOpenDevtools: () => boolean;
 	clearOnClose: () => boolean;
 	trustedSites: () => Array<{ host: string; bytes: number }>;
+	faviconRev: () => number;
 	onSection: (s: SettingsSection) => void;
 	onStartup: (s: StartupPref) => void;
 	onCycleEngine: () => void;
@@ -211,9 +211,7 @@ export function Settings(props: SettingsProps) {
 								<For each={props.trustedSites}>
 									{entry => (
 										<div class={styles.srow}>
-											<span class={styles.fav} style={`background:${favColor(entry().host)}`}>
-												{favLetter(entry().host)}
-											</span>
+											<Favicon host={() => entry().host} rev={props.faviconRev} />
 											<span class={styles.srowName}>{entry().host}</span>
 											<span class={styles.srowSize}>{formatBytes(entry().bytes)}</span>
 											<button

@@ -1,6 +1,6 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
-import { favColor, favLetter } from "../types";
+import { Favicon } from "./Favicon";
 import {
 	BookmarkIcon,
 	BoxIcon,
@@ -43,21 +43,18 @@ export interface CommandBarProps {
 	query: () => string;
 	items: () => CommandItem[];
 	selectedIndex: () => number;
+	faviconRev: () => number;
 	onQuery: (q: string) => void;
 	onSelectIndex: (idx: number) => void;
 	onRun: (item: CommandItem) => void;
 	onClose: () => void;
 }
 
-function CommandItemIcon(props: { item: CommandItem }) {
+function CommandItemIcon(props: { item: CommandItem; faviconRev: () => number }) {
 	const kind = props.item.icon;
 	if (kind === "fav") {
 		const h = props.item.host ?? "";
-		return (
-			<span class={styles.fav} style={`background:${favColor(h)}`}>
-				{favLetter(h, props.item.name)}
-			</span>
-		);
+		return <Favicon host={() => h} title={() => props.item.name} rev={props.faviconRev} />;
 	}
 	if (kind === "plus") return <PlusIcon size={15} />;
 	if (kind === "box") return <BoxIcon size={14} />;
@@ -123,7 +120,7 @@ export function CommandBar(props: CommandBarProps) {
 											onClick={() => props.onRun(item())}
 										>
 											<span class={styles.ciIcon}>
-												<CommandItemIcon item={item()} />
+												<CommandItemIcon item={item()} faviconRev={props.faviconRev} />
 											</span>
 											<span class={styles.ciName}>{item().name}</span>
 											<Show when={(item().meta ?? "") !== ""}>

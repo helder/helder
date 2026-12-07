@@ -96,7 +96,8 @@ typedef EvtState = {
 	els:Int,
 	heapMb:Float,
 	script:String,
-	?loadMs:Int
+	?loadMs:Int,
+	?icon:String
 }
 typedef EvtLink = {t:String, pid:Int, url:String, ?newTab:Bool}
 typedef EvtErr = {t:String, pid:Int, msg:String}
@@ -276,7 +277,7 @@ class Protocol {
 	}
 
 	public static inline function evtState(pid:Int, url:String, title:String, stage:String, progress:Float, loading:Bool, js:Bool, res:Int, miss:Int,
-			scripts:Int, errs:Int, els:Int, heapMb:Float, script:String, loadMs:Int = 0):EvtState {
+			scripts:Int, errs:Int, els:Int, heapMb:Float, script:String, loadMs:Int = 0, icon:String = ""):EvtState {
 		return {
 			t: "state",
 			pid: pid,
@@ -293,7 +294,8 @@ class Protocol {
 			els: els,
 			heapMb: heapMb,
 			script: script,
-			loadMs: loadMs
+			loadMs: loadMs,
+			icon: icon
 		};
 	}
 

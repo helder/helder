@@ -1,11 +1,13 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
-import { favColor, favLetter, type Bookmark } from "../types";
+import { type Bookmark } from "../types";
+import { Favicon } from "./Favicon";
 
 export interface DeskProps {
 	bookmarks: () => Bookmark[];
 	filter: () => string;
 	trustedCount: () => number;
+	faviconRev: () => number;
 	hasMacControls: boolean;
 	onOpenBookmark: (bm: Bookmark) => void;
 	onOpenCommandBar: () => void;
@@ -54,9 +56,7 @@ export function Desk(props: DeskProps) {
 								<For each={() => filtered().filter(m => m.group === group())}>
 									{bm => (
 										<div class={styles.bm} onClick={() => props.onOpenBookmark(bm())}>
-											<span class={styles.fav} style={`background:${favColor(bm().host)}`}>
-												{favLetter(bm().host, bm().title)}
-											</span>
+											<Favicon host={() => bm().host} title={() => bm().title} rev={props.faviconRev} />
 											<span class={styles.bmName}>{bm().title}</span>
 											<span class={styles.bmHost}>{bm().host}</span>
 										</div>

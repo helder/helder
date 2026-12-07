@@ -39,6 +39,7 @@ typedef TabState = {
 	var topSite:String;
 	var siteTrusted:Bool;
 	var title:String;
+	var iconUrl:String;
 	var loading:Bool;
 	var progress:Float;
 	var stage:String;
@@ -102,6 +103,7 @@ class TabSession {
 	var historyAt:Int = -1;
 	var curUrl:String = "about:blank";
 	var curTitle:String = "New Tab";
+	var curIcon:String = "";
 	var loading:Bool = false;
 	var progress:Float = 0.0;
 	var stage:String = "idle";
@@ -211,6 +213,7 @@ class TabSession {
 			topSite: ts,
 			siteTrusted: ts != "" && SitePool.shared.isTrusted(ts),
 			title: curTitle,
+			iconUrl: curIcon,
 			loading: loading,
 			progress: progress,
 			stage: stage,
@@ -814,12 +817,41 @@ class TabSession {
 		maybeFlushResize();
 	}
 
+	static function hostWithPortOf(url:String):String {
+		if (url == null || url == "" || url == "about:blank" || url.startsWith("file://")) return "";
+		var scheme = url.indexOf("://");
+		if (scheme < 0) return "";
+		var rest = url.substr(scheme + 3);
+		var cut = rest.length;
+		for (ch in ["/", "?", "#"]) {
+			var idx = rest.indexOf(ch);
+			if (idx >= 0 && idx < cut) cut = idx;
+		}
+		var h = rest.substr(0, cut).toLowerCase();
+		if (h.startsWith("www.")) h = h.substr(4);
+		return h;
+	}
+
 	function applyState(msg:Dynamic) {
+		var hostChanged = false;
 		if (msg.url != null && msg.url != "") {
+			if (msg.url != curUrl) hostChanged = true;
 			curUrl = msg.url;
 			updateRetainedTopSite(SiteStore.topSiteOf(curUrl));
 		}
 		if (msg.title != null && msg.title != "") curTitle = msg.title;
+		var iconChanged = false;
+		if (msg.icon != null) {
+			var nextIcon:String = Std.string(msg.icon);
+			if (nextIcon != curIcon) {
+				curIcon = nextIcon;
+				iconChanged = true;
+			}
+		}
+		if (hostChanged || iconChanged) {
+			var h = hostWithPortOf(curUrl);
+			if (h != "") FaviconStore.request(h, curIcon);
+		}
 		if (msg.stage != null) stage = msg.stage;
 		if (msg.progress != null) progress = msg.progress;
 		if (msg.loading != null) loading = msg.loading == true;

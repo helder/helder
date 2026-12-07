@@ -9,6 +9,7 @@ import { SitePopover } from "./components/SitePopover";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
 import { BrowserStore } from "./engine/BrowserStore.hx";
+import { FaviconStore } from "./engine/FaviconStore.hx";
 import { TabSession, type TabState } from "./engine/TabSession.hx";
 import {
 	DEFAULT_BOOKMARKS,
@@ -132,6 +133,7 @@ function startBrowser() {
 	const spinFrame = signal(0);
 	const tabWidth = signal(168);
 	const trustedRev = signal(0);
+	const faviconRev = signal(0);
 
 	let holdTabWidth = false;
 	let lastStripWidth = 0;
@@ -200,6 +202,10 @@ function startBrowser() {
 
 	TabSession.onTrustChange(() => {
 		trustedRev(trustedRev() + 1);
+	});
+
+	FaviconStore.onChange(() => {
+		faviconRev(faviconRev() + 1);
 	});
 
 	function anyTabLoading(): boolean {
@@ -770,6 +776,7 @@ function startBrowser() {
 						tabWidth={tabWidth}
 						maximized={maximized}
 						spinFrame={spinFrame}
+						faviconRev={faviconRev}
 						onSelect={activateTab}
 						onClose={closeTab}
 						onNewTab={() => {
@@ -847,6 +854,7 @@ function startBrowser() {
 							bookmarks={bookmarks}
 							filter={() => (shownView() === "bookmarks" ? urlDraft() : "")}
 							trustedCount={() => trustedSites().length}
+							faviconRev={faviconRev}
 							hasMacControls={hasMacControls}
 							onOpenBookmark={openBookmark}
 							onOpenCommandBar={openCommandBar}
@@ -870,6 +878,7 @@ function startBrowser() {
 							canOpenDevtools={() => (activeState()?.devtoolsPort ?? 0) > 0}
 							clearOnClose={clearOnClose}
 							trustedSites={trustedSites}
+							faviconRev={faviconRev}
 							onSection={s => {
 								if (s === "privacy") trustedRev(trustedRev() + 1);
 								settingsSection(s);
@@ -944,6 +953,7 @@ function startBrowser() {
 					query={commandQuery}
 					items={commandItems}
 					selectedIndex={commandSel}
+					faviconRev={faviconRev}
 					onQuery={q => {
 						commandQuery(q);
 						commandSel(0);
