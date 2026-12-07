@@ -1632,6 +1632,36 @@ function tests() {
 			Jit.tier2Threshold = prevTier2Threshold;
 		});
 
+		test("tier 2 keeps non-numeric fields, stale caches and deep inlined stacks", () -> {
+			Eval.install();
+			var was = [Jit.threshold, Jit.tier2Threshold];
+			Jit.threshold = 2;
+			Jit.tier2Threshold = 4;
+			function hot(object:String, body:String):String
+				return Std.string(Eval.script('(function() {
+					function h(x) { return $body }
+					function add(a, b) { return a * 1 + (b * 2 + (a * 3 + (b * 4 + a * b))) }
+					var r
+					for (var i = 0; i < 20; i++) r = h($object)
+					return typeof r + " " + r
+				})()'));
+			try {
+				equals(hot("{s: 'a'}", "x.s"), "string a");
+				equals(hot("{s: true}", "x.s"), "boolean true");
+				equals(hot("{n: 1, s: 'q'}", "x.n && x.s ? 1 : 2"), "number 1");
+				equals(hot("{n: 1, s: 'q'}", "x.n + x.s.toUpperCase()"), "string 1Q");
+				equals(hot("{n: 1}", "x.n + (x['n'] = 5, x.n)"), "number 6");
+				equals(hot("{n: 1, get g() { this.n = 9; return 2 }}", "x.n + x.g + x.n"), "number 12");
+				equals(hot("{a: 2, b: 3}", "add(x.a, x.b)"), "number 32");
+			} catch (e:Dynamic) {
+				Jit.threshold = was[0];
+				Jit.tier2Threshold = was[1];
+				throw e;
+			}
+			Jit.threshold = was[0];
+			Jit.tier2Threshold = was[1];
+		});
+
 		test("Tier 2 microbenchmark: polymorphic IC loop + inlined helper vs interpreter", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;

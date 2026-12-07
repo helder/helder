@@ -203,7 +203,7 @@ class Objects {
 		if (numeric.length > dense) numeric.sort((x, y) -> {
 			var a = index(x), b = index(y);
 			return a < b ? -1 : a > b ? 1 : 0;});
-		var extra:Array<String> = [];
+		var extra:Array<String> = o.form == Form.INDEXED ? Indexed.names(o) : [];
 		if (Std.isOfType(o, JsArray)) extra.push("length");
 		if (Std.isOfType(o, JsFunction)) {
 			for (k in ["length", "name"]) if (!o.hasOwn(k) && hasOwnKey(o, k)) extra.push(k);
@@ -228,7 +228,8 @@ class Objects {
 			d.setOwn("writable", virtual ? (o.form == Form.TYPED || Std.isOfType(o, JsArray) && (k != "length" || (cast o : JsArray).lengthWritable) || k == "prototype") : attribute & (Attr.READONLY | Attr.FROZEN) == 0);
 		}
 		var indexed = virtual && (o.form == Form.INDEXED || o.form == Form.TYPED);
-		d.setOwn("enumerable", virtual ? (Std.isOfType(o, JsArray) && k != "length" || indexed) : attribute & Attr.HIDDEN == 0);
+		var named = virtual && o.form == Form.INDEXED && index(k) < 0;
+		d.setOwn("enumerable", virtual ? (Std.isOfType(o, JsArray) && k != "length" || indexed && !named) : attribute & Attr.HIDDEN == 0);
 		d.setOwn("configurable", virtual ? (Std.isOfType(o, JsFunction) && k != "prototype" || Std.isOfType(o, JsArray) && k != "length" || indexed) : attribute & Attr.LOCKED == 0);
 		return d;
 	}

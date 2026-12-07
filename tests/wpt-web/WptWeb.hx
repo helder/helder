@@ -801,6 +801,7 @@ class WptWeb {
 
 			Run.resetLexicals();
 			Modules.reset();
+			helder.js.dom.CustomElements.reset();
 			cancelHostTimers();
 			Promises.clearQueues();
 			Dom.globalHandlers.clear();

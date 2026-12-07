@@ -249,4 +249,66 @@ function tests() {
 			equals(res, "ok");
 		});
 	});
+
+	describe("pages' DOM", () -> {
+		// (a script's value, in a div `d` in the body)
+		function run(script:String):String {
+			initDom();
+			Builtins.installDomForms();
+			Eval.install();
+			return Std.string(Eval.script('(function () { var d = document.createElement("div"); document.body.append(d); try { $script } finally { d.remove() } })()'));
+		}
+
+		test("collections, forms and selects by name and index", () -> {
+			equals(run("d.innerHTML = '<form name=f><input name=user value=a><input type=radio name=r value=1><input type=radio name=r value=2 checked></form>';
+				var f = document.forms.f;
+				return [f.user.value, f.r.value, f[0].name, f.elements.user.name, f.length, [...f].length, f.missing, 'user' in f, Object.keys(f)].join()"), "a,2,user,user,3,3,,true,0,1,2");
+			equals(run("d.innerHTML = '<select><option>a<option>b</select>';
+				var s = d.firstChild;
+				s.options[1] = new Option('c');
+				s[3] = new Option('d');
+				s.options[0] = null;
+				return [...s].map(o => o.text).join('|')"), "c||d");
+			equals(run("d.innerHTML = '<b id=length></b><b id=x></b>'; return [d.children.length, d.children.x.id, Object.getOwnPropertyNames(d.children)].join()"), "2,x,0,1,length,x");
+		});
+
+		test("handlers of markup a script parsed or cloned", () -> {
+			equals(run("globalThis.hits = [];
+				d.innerHTML = '<form><input name=user value=u><button type=button onclick=\"hits.push(user.value, this.type)\"></button></form>';
+				var b = d.querySelector('button');
+				b.addEventListener('click', () => hits.push('listener'));
+				b.click();
+				b.onclick = null;
+				b.click();
+				var c = b.cloneNode();
+				c.setAttribute('onclick', 'hits.push(2)');
+				c.click();
+				return hits.join()"), "u,button,listener,listener,2");
+		});
+
+		test("elements attributes name", () -> {
+			equals(run("d.innerHTML = '<i id=a></i><i id=b></i><button aria-controls=\"b a no\" popovertarget=a></button>';
+				var b = d.lastChild, list = b.ariaControlsElements;
+				var out = [list.map(e => e.id), list === b.ariaControlsElements, b.popoverTargetElement.id, b.ariaOwnsElements];
+				b.ariaControlsElements = [d.firstChild];
+				out.push(b.getAttribute('aria-controls') === '', b.ariaControlsElements.length);
+				b.ariaControlsElements = null;
+				return out.concat(b.hasAttribute('aria-controls')).join()"), "b,a,true,a,,true,1,false");
+		});
+
+		test("innerText, as rendered", () -> {
+			equals(run("d.innerHTML = '<p>a  <b> b</b><p>c<br>d<span hidden>x</span><table><tr><td>e<td>f</table>';
+				return d.innerText"), "a b\n\nc\nd\n\ne\tf");
+			equals(run("d.innerText = 'a' + String.fromCharCode(10) + 'b<'; return d.innerHTML"), "a<br>b&lt;");
+		});
+
+		test("a rule's selector changed again and again; insets as given", () -> {
+			equals(run("d.innerHTML = '<style>.no { color: rgb(1, 2, 3) }</style><p></p>';
+				var rule = d.firstChild.sheet.cssRules[0], p = getComputedStyle(d.lastChild);
+				return ['p', '.no', 'p', 'i'].map(s => { rule.selectorText = s; return p.color === 'rgb(1, 2, 3)' }).join()"), "true,false,true,false");
+			equals(run("d.style.cssText = 'position: relative; width: 200px; top: 1px; bottom: 3px; left: calc(10% - 1px)';
+				var s = getComputedStyle(d);
+				return [s.top, s.bottom, s.right === '-' + s.left].join()"), "1px,3px,true");
+		});
+	});
 }

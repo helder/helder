@@ -121,6 +121,8 @@ class Sites {
 	static function fill(o:Dynamic, s:Shape, site:Site):Dynamic {
 		var key = site.key;
 		if (s.dict || exotic(o, key) || Lib.index(key) >= 0) return Lib.getKey(o, key, o);
+		var platform = Std.isOfType(o, JsObject) && (o : JsObject).form == Form.INDEXED;
+		if (platform && Indexed.overrides(o)) return Lib.getKey(o, key, o);
 		if (Std.isOfType(o, JsObject)) {
 			var obj:JsObject = o;
 			var i = s.slotOf(key);
@@ -164,6 +166,8 @@ class Sites {
 			}
 			h = h.proto;
 		}
+		// (a platform object's named properties come and go)
+		if (platform) return Lib.getKey(o, key, o);
 		Shapes.watch(proto, null);
 		record(site, new Found(Found.ABSENT, s, 0, proto, null, null));
 		return Lib.undef();
@@ -196,7 +200,7 @@ class Sites {
 
 	static function fillPut(obj:JsObject, s:Shape, site:Site, v:Dynamic, sloppy:Bool):Dynamic {
 		var key = site.key;
-		if (s.dict || exotic(obj, key) || Lib.index(key) >= 0) return write(obj, key, v, sloppy);
+		if (s.dict || obj.form == Form.INDEXED || exotic(obj, key) || Lib.index(key) >= 0) return write(obj, key, v, sloppy);
 		var i = s.slotOf(key);
 		if (i >= 0) {
 			if (s.attrs[i] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) != 0) return write(obj, key, v, sloppy);

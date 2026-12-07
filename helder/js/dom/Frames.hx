@@ -589,6 +589,10 @@ class Frames {
 		attr(he, "offsetTop", t -> offsetPos(self(t, Element), false));
 		attr(he, "offsetParent", t -> wrap(offsetParentOf(self(t, Element))));
 
+		// (HTML 3.2.7: text as rendered, so with the computed styles)
+		attr(he, "innerText", t -> RenderedText.of(self(t, Element)), (t, v) -> RenderedText.set(self(t, Element), v == null ? "" : str(v)));
+		attr(he, "outerText", t -> RenderedText.of(self(t, Element)), (t, v) -> RenderedText.setOuter(self(t, Element), v == null ? "" : str(v)));
+
 		// HTMLImageElement.x / .y (CSSOM View §9)
 		var imgProto = Bind.protos.get("HTMLImageElement");
 		if (imgProto != null) {

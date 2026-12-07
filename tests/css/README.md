@@ -149,7 +149,7 @@ pass):
 
 
 <!-- values -->
-25463 of 25826 required (98.6%): checkpoint 1's progress; 363 pending, our gaps; 5314 skipped, not checkpoint 1's.
+25623 of 25986 required (98.6%): checkpoint 1's progress; 363 pending, our gaps; 5468 skipped, not checkpoint 1's.
 
 | Pending, by the stage that clears them | Cases |
 | --- | --- |
@@ -178,16 +178,17 @@ pass):
 | Skipped because | Cases |
 | --- | --- |
 | outdated fixture: css-parsing-tests leaves lab() and lch() unclamped (WPT and Color 4: L in its range, C at least 0) | 2760 |
-| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 641 |
+| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 645 |
 | outdated fixture: css-parsing-tests resolves none in hsl() and hwb() (WPT: kept) | 488 |
 | outdated fixture: css-parsing-tests keeps rgb()'s fractions (WPT: rounded) | 468 |
 | out of scope: Color 5 and 6 (light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4, Color 5's relative colours and color-mix() | 447 |
 | out of scope: clip-path path(), shape(), url() and polygon(round) | 205 |
+| out of scope: Gaps 1's lists of rules (repeat(), one per gap) | 114 |
 | out of scope: url()'s request modifiers and param() (Values 5) | 78 |
+| out of scope: a draft's value past checkpoint 1's modules | 64 |
 | out of scope: Text 4's white-space-trim | 51 |
 | out of scope: Flexbox 2's balance | 38 |
 | out of scope: Transforms 2 (3D functions, percentages in scale()) | 28 |
-| out of scope: a draft's value past checkpoint 1's modules | 28 |
 | out of scope: Fonts 5's oblique-only | 20 |
 | out of scope: Backgrounds 4's border-area | 13 |
 | out of scope: Grid 3's grid-lanes (masonry) | 12 |
@@ -202,6 +203,7 @@ pass):
 | colors | 4326 | 0 | 3735 |
 | compositing-2 | 43 | 0 | 0 |
 | css-align-3 | 738 | 5 | 18 |
+| css-anchor-position-1 | 27 | 0 | 4 |
 | css-animations-1 | 290 | 5 | 22 |
 | css-backgrounds-3 | 1506 | 31 | 241 |
 | css-box-3 | 202 | 6 | 6 |
@@ -221,6 +223,7 @@ pass):
 | css-lists-3 | 227 | 6 | 0 |
 | css-logical-1 | 582 | 21 | 6 |
 | css-masking-1 | 512 | 0 | 213 |
+| css-multicol-2 | 133 | 0 | 150 |
 | css-overflow-3 | 55 | 0 | 0 |
 | css-overflow-4 | 89 | 0 | 0 |
 | css-page-3 | 21 | 0 | 0 |
@@ -618,15 +621,15 @@ doesn't pass):
   interpolation-manifest.json's `pending` says why.
 
 <!-- interpolation -->
-3987 of 4949 cases pass.
+4429 of 5219 cases pass.
 
 | Pending because | Cases |
 | --- | --- |
 | sizes: calc-size() and interpolate-size not yet (Values 5) | 380 |
 | transforms: 3D functions, axes and perspective not yet (2D only) | 262 |
-| grid: track lists not interpolated yet (Grid 1 §7.2.5) | 192 |
 | images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does | 48 |
 | resolved values: getComputedStyle's px are layout's, and this check has none | 37 |
+| columns: Gaps 1's lists of rules and Multicol 2's column-height not yet | 20 |
 | math functions: sign(), progress() and random() not resolved in computed values yet | 18 |
 | clip-path: path(), shape() and polygon(round) not yet | 17 |
 | display: expects an animation's flip (none until p > 0); without allow-discrete no transition starts | 6 |
@@ -641,11 +644,11 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 
 ### Values
 
-41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 23079 rows for 327 in-scope properties from 974 files (379 duplicates dropped), 8548 calls on 310 properties out of scope (most: position-area 2541, shape-outside 271, offset-path 208, will-change 171, animation-range 111, text-box 100, position-try-fallbacks 82, text-autospace 78), and 316 not read statically:
+41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 23393 rows for 337 in-scope properties from 1015 files (401 duplicates dropped), 8207 calls on 300 properties out of scope (most: position-area 2541, shape-outside 271, offset-path 208, will-change 171, animation-range 111, text-box 100, position-try-fallbacks 82, text-autospace 78), and 321 not read statically:
 
 | Why not read | Calls |
 | --- | --- |
-| a name not bound to a literal | 282 |
+| a name not bound to a literal | 287 |
 | in a helper | 19 |
 | a loop over what it can't read | 14 |
 | undefined in a template | 1 |
@@ -654,6 +657,7 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | --- | --- | --- | --- | --- | --- | --- |
 | compositing-2 | 2 | 18 | 5 | 18 | 0 | 2 |
 | css-align-3 | 15 | 245 | 242 | 240 | 22 | 12 |
+| css-anchor-position-1 | 2 | 8 | 9 | 12 | 0 | 2 |
 | css-animations-1 | 9 | 118 | 92 | 95 | 4 | 8 |
 | css-backgrounds-3 | 48 | 489 | 729 | 485 | 43 | 32 |
 | css-box-3 | 10 | 97 | 75 | 26 | 8 | 8 |
@@ -673,6 +677,7 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | css-lists-3 | 7 | 93 | 59 | 75 | 1 | 5 |
 | css-logical-1 | 52 | 216 | 192 | 160 | 12 | 29 |
 | css-masking-1 | 11 | 293 | 217 | 197 | 8 | 10 |
+| css-multicol-2 | 8 | 119 | 65 | 91 | 3 | 5 |
 | css-overflow-3 | 3 | 15 | 9 | 29 | 0 | 2 |
 | css-overflow-4 | 5 | 42 | 38 | 5 | 0 | 4 |
 | css-page-3 | 1 | 5 | 9 | 6 | 0 | 1 |

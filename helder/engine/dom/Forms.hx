@@ -134,7 +134,11 @@ class Forms {
 			throw err;
 		}
 		submitting.remove(form);
-		if (ok && onSubmit != null) onSubmit(form, submitter);
+		if (ok) navigate(form, submitter);
 		return ok;
 	}
+
+	// the submission itself, after its events: what a script's form.submit() does, unvalidated
+	public static function navigate(form:Element, submitter:Null<Element>)
+		if (form.isConnected && onSubmit != null) onSubmit(form, submitter);
 }

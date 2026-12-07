@@ -87,6 +87,14 @@ function tests() {
 			equals(at("border-top-left-radius", "20px", "10px 30px", 0.5), "15px 25px");
 			equals(at("border-top-left-radius", "20px", "10px 30px", 0), "20px");
 		});
+		test("grid tracks one by one, those of other types halfway", () -> {
+			equals(at("grid-template-rows", "0fr", "1fr", 0.25), "0.25fr");
+			equals(at("grid-template-columns", "1fr [a] 1fr", "2fr [c] auto", 0.4), "1.4fr [a] 1fr");
+			equals(at("grid-template-columns", "1fr [a] 1fr", "2fr [c] auto", 0.6), "1.6fr [c] auto");
+			equals(at("grid-template-columns", "10px repeat(2, 1fr)", "1fr repeat(2, 3fr)", 0.25), "10px repeat(2, 1.5fr)");
+			equals(at("grid-template-columns", "1fr", "1fr 1fr", 0.5), null);
+			equals(at("grid-template-columns", "repeat(auto-fill, 10px)", "repeat(auto-fill, 20px)", 0.5), null);
+		});
 		test("discrete values don't interpolate, display keeps what isn't none", () -> {
 			equals(at("display", "block", "flex", 0.5), null);
 			equals(at("counter-reset", "a 1", "a 3", 0.5), null);

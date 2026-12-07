@@ -147,6 +147,14 @@ class Dom {
 			return wrap(d);
 		});
 
+		// (nothing to stop: a document here is loaded before its scripts run)
+		Builtins.globals.set("stop", Builtins.native("stop", 0, (_, _, _) -> undef()));
+		var serializer = iface("XMLSerializer", null, 0, (_, nt) -> new JsDom(protoFor(nt, "XMLSerializer"), new Serializer()));
+		op(serializer, "serializeToString", 1, (t, a) -> {
+			self(t, Serializer);
+			return helder.engine.dom.XmlSerializer.serialize(of(a[0], Node, "Node"));
+		});
+
 		Promises.report = report;
 		Builtins.named = named;
 		Interop.host = x -> {
@@ -180,6 +188,9 @@ class Dom {
 		}
 		Indexed.length = count;
 		Indexed.item = item;
+		Indexed.named = byName;
+		Indexed.names = names;
+		Indexed.overrides = o -> Std.isOfType((cast o : JsDom).target, Node);
 	}
 
 	// a document of the program's as the window's (a page whose scripts run, helder.js.eval.Scripts)
@@ -237,6 +248,48 @@ class Dom {
 		return undef();
 	}
 
+	// (other interfaces' named properties: a form's controls by name; null where none is)
+	public static final namedBy:Array<(x:Dynamic, name:String) -> Dynamic> = [];
+	public static final namesOf:Array<Dynamic->Null<Array<String>>> = [];
+
+	static function byName(o:JsObject, name:String):Dynamic {
+		if (name == "" || StringTools.fastCodeAt(name, 0) == 0) return null;
+		var x = (cast o : JsDom).target, v:Dynamic = null;
+		if (Std.isOfType(x, NodeList) || Std.isOfType(x, DOMTokenList)) return null;
+		if (Std.isOfType(x, HTMLCollection)) v = wrap((cast x : HTMLCollection).namedItem(name));
+		else if (Std.isOfType(x, NamedNodeMap)) v = names(o).indexOf(name) < 0 ? null : wrap((cast x : NamedNodeMap).getNamedItem(name));
+		else for (f in namedBy) if ((v = f(x, name)) != null) break;
+		return v == null || !Indexed.overrides(o) && has(o.proto, name) ? null : v;
+	}
+
+	// (their names, in order, each once: getOwnPropertyNames')
+	static function names(o:JsObject):Array<String> {
+		var x = (cast o : JsDom).target, out:Array<String> = [];
+		function add(n:Null<String>)
+			if (n != null && n != "" && out.indexOf(n) < 0) out.push(n);
+		if (Std.isOfType(x, HTMLCollection)) return collectionNames(x);
+		if (Std.isOfType(x, NamedNodeMap)) {
+			// (an HTML element's attributes are asked for in lowercase)
+			for (a in (cast x : NamedNodeMap)) {
+				var el = a.ownerElement;
+				if (el.namespaceURI != Namespaces.HTML || !el.ownerDocument.isHTML || helder.engine.dom.Names.lower(a.name) == a.name) add(a.name);
+			}
+			return out;
+		}
+		for (f in namesOf) {
+			var list = f(x);
+			if (list != null) return list;
+		}
+		return out;
+	}
+
+	public static function collectionNames(c:HTMLCollection):Array<String> {
+		var out:Array<String> = [];
+		for (e in c) for (n in [e.id, e.namespaceURI == Namespaces.HTML ? e.getAttributeNS(null, "name") : null])
+			if (n != null && n != "" && out.indexOf(n) < 0) out.push(n);
+		return out;
+	}
+
 	// the object a script sees for a helder.engine.dom value
 	static function object(x:Dynamic):Dynamic {
 		if (onShadowProto != null) {
@@ -247,7 +300,7 @@ class Dom {
 		if (Std.isOfType(x, Node)) {
 			var n:Node = x;
 			if (n.script != null) return n.script;
-			var o = new JsDom(nodeProto(n), n);
+			var o = new JsDom(nodeProto(n), n, n.nodeType == Node.ELEMENT_NODE && ((cast n : Element).isHTML(helder.engine.dom.Tags.FORM) || Std.isOfType(n, helder.engine.dom.HTMLSelectElement)));
 			if (n.nodeType == Node.DOCUMENT_NODE && docLocation != null) o.setOwn("location", docLocation, Attr.LOCKED);
 			return n.script = o;
 		}
@@ -478,5 +531,10 @@ class Dom {
 
 // (DOMParser's object: no state)
 class Parser {
+	public function new() {}
+}
+
+// (XMLSerializer's)
+class Serializer {
 	public function new() {}
 }

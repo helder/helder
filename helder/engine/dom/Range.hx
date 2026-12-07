@@ -375,6 +375,14 @@ class Range extends AbstractRange {
 		}
 	}
 
+	// (DOM Parsing 2.6: markup parsed as its start's element would, the html element as its body)
+	public function createContextualFragment(html:String):DocumentFragment {
+		var n = startContainer, doc = n.ownerDocument ?? cast n;
+		var el:Null<Element> = n.nodeType == Node.ELEMENT_NODE ? cast n : n.parentElement;
+		if (el == null || el.isHTML(Tags.HTML) && doc.isHTML) el = doc.createElement("body");
+		return Dom.parseFragment(html, el);
+	}
+
 	public function surroundContents(newParent:Node) {
 		var n:Null<Node> = commonAncestorContainer.firstChild;
 		var top = commonAncestorContainer;

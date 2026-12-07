@@ -288,6 +288,7 @@ class CssValuesCheck {
 		if (v.indexOf("border-area") >= 0) return "out of scope: Backgrounds 4's border-area";
 		if (prop == "object-fit" && v.trim().indexOf(" ") > 0) return "out of scope: Images 5's object-fit pairs";
 		if (prop == "clip-path" && ~/\b(shape|path|url)\(|polygon\([^)]*\bround\b/.match(v)) return "out of scope: clip-path path(), shape(), url() and polygon(round)";
+		if (prop.startsWith("column-rule") && ~/repeat\(|,(?![^(]*\))/.match(v)) return "out of scope: Gaps 1's lists of rules (repeat(), one per gap)";
 		if (prop == "container-type" && ~/\banchored\b/.match(v)) return "out of scope: anchor positioning (container-type: anchored)";
 		if (DRAFT.exists(prop) && DRAFT[prop].match(v)) return 'out of scope: a draft\'s value past checkpoint 1\'s modules';
 		return null;
@@ -295,7 +296,7 @@ class CssValuesCheck {
 
 	// (values of drafts past checkpoint 1's levels, by property)
 	static final DRAFT:Map<String, EReg> = [
-		"opacity" => ~/^auto$/, "quotes" => ~/match-parent/, "text-emphasis-position" => ~/^auto$/, "align-items" => ~/(un)?safe normal/,
+		"opacity" => ~/^auto$/, "columns" => ~/\//, "column-span" => ~/^auto$/, "quotes" => ~/match-parent/, "text-emphasis-position" => ~/^auto$/, "align-items" => ~/(un)?safe normal/,
 		"justify-items" => ~/(un)?safe normal/, "place-items" => ~/(un)?safe normal/
 	];
 

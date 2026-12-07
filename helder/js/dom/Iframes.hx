@@ -87,7 +87,7 @@ class Iframes {
 		Node.eachShadowIncluding(doc, e -> if (e.isHTML(Tags.IFRAME)) connected(e));
 	}
 
-	public static function connected(el:Element) {
+	public static function connected(el:Element, atOnce = false) {
 		var parent = el.ownerDocument.defaultView;
 		if (parent == null || windows.exists(el) || !el.isConnected) return;
 		var w = new FrameWindow(el, parent, blank(el.ownerDocument));
@@ -97,6 +97,13 @@ class Iframes {
 		process(w);
 		sync(parent);
 		if (onDocument != null && !w.foreign) onDocument(w.element, w.document);
+		// (a script's insertion of a blank frame loads it at once, HTML's initial insertion: a listener added after hears the next load)
+		if (atOnce && w.pending && isBlank(el)) w.loading();
+	}
+
+	static function isBlank(el:Element):Bool {
+		var src = StringTools.trim(el.getAttribute("src") ?? "");
+		return !el.hasAttribute("srcdoc") && (src == "" || src == "about:blank");
 	}
 
 	public static function disconnected(el:Element) {
@@ -412,7 +419,7 @@ class FrameHooks implements CustomHooks {
 		this.next = next;
 
 	public function connected(el:Element) {
-		if (el.isHTML(Tags.IFRAME)) Iframes.connected(el);
+		if (el.isHTML(Tags.IFRAME)) Iframes.connected(el, true);
 		if (next != null) next.connected(el);
 	}
 
