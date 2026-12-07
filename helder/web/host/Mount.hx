@@ -15,7 +15,18 @@ class Mount {
 		d.mode = doc.mode;
 		d.url = url;
 		page.view.navigated();
+		#if helder.eval
+		helder.js.dom.Nodes.suppressScripts++;
+		try {
+			d.documentElement.replaceWith(d.adoptNode(doc.documentElement));
+		} catch (e:Dynamic) {
+			helder.js.dom.Nodes.suppressScripts--;
+			throw e;
+		}
+		helder.js.dom.Nodes.suppressScripts--;
+		#else
 		d.documentElement.replaceWith(d.adoptNode(doc.documentElement));
+		#end
 		relayout(page);
 		page.scrollTo(0, 0);
 	}
