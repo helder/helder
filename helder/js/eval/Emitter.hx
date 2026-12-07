@@ -403,9 +403,59 @@ class Emitter extends Lexer {
 		if (exportAs != null) m.exports.push({local: name, name: exportAs == "" ? name : exportAs});
 	}
 
+	// a sloppy block's function as the variable Annex B.3.3 gives the function
+	// (or the script) around it, unless a var of its name there would be an
+	// error: assigned where the block evaluates the declaration
+	function hoist(name:String) {
+		if (findArg(fd, name) >= 0 || name == "arguments" && fd.hasArgumentsBinding) return;
+		var at = fd.scopeFirst;
+		while (at >= 0 && fd.vars[at].scopeLevel == fd.scopeLevel) at = fd.vars[at].scopeNext;
+		if (findLexicalDecl(name, at, false) >= 0) return;
+		if (fd.isGlobalVar) {
+			if (hiddenByCaller(name)) return;
+			var g = findGlobalVar(name);
+			if (g != null && g.isLexical) return;
+			if (g == null) {
+				g = new GlobalVar(name);
+				g.hoisted = true;
+				addGlobalVar(g);
+			}
+		} else if (findFuncVar(fd, name) < 0) fd.vars[addFuncVar(fd, name)].scopeNext = 0;
+		if (fd.hoisted == null) fd.hoisted = new Map();
+		var places = fd.hoisted.get(name);
+		if (places == null) fd.hoisted.set(name, places = []);
+		places.push(fd.code.length);
+		emitScope(Op.scope_get_var, name, fd.scopeLevel);
+		emitScope(Op.scope_put_var, name, 0);
+	}
+
+	// (a let of that name after it: the block's function is the block's alone)
+	function unhoist(name:String) {
+		var places = fd.hoisted == null ? null : fd.hoisted.get(name);
+		if (places == null) return;
+		for (at in places) for (i in 0...6) fd.code[at + i] = Op.nop;
+		fd.hoisted.remove(name);
+		var g = findGlobalVar(name);
+		if (g == null || !g.hoisted) return;
+		fd.globalVarMap.remove(name);
+		fd.globalVars.remove(g);
+	}
+
+	// (EvalDeclarationInstantiation: a sloppy direct eval's var may not hide a lexical name of its caller's, up to the caller's variables)
+	function hiddenByCaller(name:String):Bool {
+		var e = fd.evalScope;
+		if (e == null) return false;
+		for (i in 0...e.names.length) {
+			if (e.names[i] == VAR_OBJECT) break;
+			if (e.names[i] == name && e.isLexical[i] && e.kinds[i] != VarKind.CATCH) return true;
+		}
+		return false;
+	}
+
 	function defineVar(name:String, type:Int):Int {
 		switch type {
 			case DEF_LET | DEF_CONST | DEF_FUNCTION_DECL | DEF_NEW_FUNCTION_DECL:
+				if (fd.scopeLevel == fd.bodyScope) unhoist(name);
 				var idx = findLexicalDecl(name, fd.scopeFirst, true);
 				if (idx >= 0) {
 					var vd = fd.vars[idx];
@@ -446,14 +496,11 @@ class Emitter extends Lexer {
 				if (fd.isGlobalVar) {
 					var e = fd.evalScope;
 					if (e != null) {
-						// (EvalDeclarationInstantiation: a sloppy direct eval's var may not hide a lexical name of its caller's, up to the caller's variables)
 						if (e.inParameters && name == "arguments") fail("invalid redefinition of 'arguments' in a parameter expression");
-						for (i in 0...e.names.length) {
-							if (e.names[i] == VAR_OBJECT) break;
-							if (e.names[i] == name && e.isLexical[i] && e.kinds[i] != VarKind.CATCH) fail("invalid redefinition of lexical identifier");
-						}
+						if (hiddenByCaller(name)) fail("invalid redefinition of lexical identifier");
 					}
 					var g = findGlobalVar(name);
+					if (g != null) g.hoisted = false;
 					if (g == null) {
 						moduleName(name);
 						g = new GlobalVar(name);

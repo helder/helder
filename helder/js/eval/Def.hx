@@ -71,6 +71,8 @@ class GlobalVar {
 	public var isConst = false;
 	public var funcPoolIdx = -1;
 	public var scopeLevel = 0;
+	// (declared by a block's function alone: FunctionDef.hoisted)
+	public var hoisted = false;
 	public function new(name:String) this.name = name;
 }
 
@@ -303,6 +305,8 @@ class FunctionDef {
 	public var url:String = null;
 	// (lazy pre-parse: >= 0 when body was skipped; lazyIdents holds free identifier names seen in body)
 	public var lazyBodyPos = -1;
+	// (blocks' functions that are the function's vars too, Annex B.3.3: each name's assignments, by where they are)
+	public var hoisted:Null<Map<String, Array<Int>>> = null;
 	public var lazyIdents:Array<String> = null;
 
 	public function new(parent:FunctionDef, isEval:Bool, isFuncExpr:Bool) {

@@ -2139,7 +2139,7 @@ class Parser extends Emitter {
 	// to its end, as a constant of the function around it, and what that
 	// one does with it: a value on the stack, or a variable's.
 	function functionDecl(funcType:Int, funcKind:Int, funcName:String, start:Int) {
-		var outer = fd, createFuncVar = false, lexicalFuncIdx = -1;
+		var outer = fd, lexicalFuncIdx = -1;
 		if (funcType == FuncType.STATEMENT || funcType == FuncType.VAR || funcType == FuncType.EXPR) {
 			if (funcKind == FuncKind.NORMAL && isPseudo("async") && peekToken(true) != TOK_LF) {
 				nextToken();
@@ -2357,6 +2357,7 @@ class Parser extends Emitter {
 			}
 		} else if (funcType == FuncType.VAR && lexicalFuncIdx != Emitter.GLOBAL) {
 			fd.vars[lexicalFuncIdx].funcPoolIdx = idx;
+			if (!fd.strict && funcKind == FuncKind.NORMAL) hoist(funcName);
 		} else if (funcType == FuncType.VAR) {
 			findGlobalVar(funcName).funcPoolIdx = idx;
 		} else {
