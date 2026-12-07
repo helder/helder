@@ -220,7 +220,6 @@ class CssInterpolationCheck {
 			re: ~/3d|perspective|rotate[xyz]\(|translatez|scalez|^interpolation rotate .*(\[|\s)(-?[\d.]+ ){3}|^interpolation rotate .*\[[xyz] /i,
 			why: "transforms: 3D functions, axes and perspective not yet (2D only)"
 		},
-		{re: ~/^\S+ grid-template-/, why: "grid: track lists not interpolated yet (Grid 1 §7.2.5)"},
 		{re: ~/^interpolation (width|left|transform-origin) /, why: "resolved values: getComputedStyle's px are layout's, and this check has none"},
 		{re: ~/^interpolation list-style-image /, why: "images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does"},
 		{re: ~/^interpolation clip /, why: "clip: rect() without commas, CSS 2's form the expected values use, not parsed"},

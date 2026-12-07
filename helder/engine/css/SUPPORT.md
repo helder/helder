@@ -6,7 +6,7 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 366 supported, 362 planned, 42 out, 63 compat;
+Properties: 376 supported, 352 planned, 42 out, 63 compat;
 every supported one held by the closed world (helder.engine.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
@@ -69,9 +69,9 @@ every supported one held by the closed world (helder.engine.ui's CompiledStyles)
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `anchor-name` | planned |  |  | anchor positioning: not yet |
+| `anchor-name` | supported |  |  |  |
 | `anchor-scope` | planned |  |  | anchor positioning: not yet |
-| `position-anchor` | planned |  |  | anchor positioning: not yet |
+| `position-anchor` | supported |  |  |  |
 | `position-area` | planned |  |  | anchor positioning: not yet |
 | `position-try` | planned |  |  | anchor positioning: not yet |
 | `position-try-fallbacks` | planned |  |  | anchor positioning: not yet |
@@ -412,9 +412,7 @@ Reftests in css/css-fonts: 300/346 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `column-rule` | planned |  |  | multi-column layout: not yet |
 | `column-rule-break` | planned |  |  | gap decorations: not yet |
-| `column-rule-color` | planned |  |  | multi-column layout: not yet |
 | `column-rule-inset` | planned |  |  | gap decorations: not yet |
 | `column-rule-inset-cap` | planned |  |  | gap decorations: not yet |
 | `column-rule-inset-cap-end` | planned |  |  | gap decorations: not yet |
@@ -424,9 +422,7 @@ Reftests in css/css-fonts: 300/346 pass.
 | `column-rule-inset-junction-end` | planned |  |  | gap decorations: not yet |
 | `column-rule-inset-junction-start` | planned |  |  | gap decorations: not yet |
 | `column-rule-inset-start` | planned |  |  | gap decorations: not yet |
-| `column-rule-style` | planned |  |  | multi-column layout: not yet |
 | `column-rule-visibility-items` | planned |  |  | gap decorations: not yet |
-| `column-rule-width` | planned |  |  | multi-column layout: not yet |
 | `row-rule` | planned |  |  | gap decorations: not yet |
 | `row-rule-break` | planned |  |  | gap decorations: not yet |
 | `row-rule-color` | planned |  |  | gap decorations: not yet |
@@ -671,12 +667,17 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `column-count` | planned |  |  | multi-column layout: not yet |
+| `column-count` | supported |  |  |  |
 | `column-fill` | planned |  |  | multi-column layout: not yet |
 | `column-height` | planned |  |  | multi-column layout: not yet |
-| `column-span` | planned |  |  | multi-column layout: not yet |
+| `column-rule` | supported |  |  |  |
+| `column-rule-color` | supported |  |  |  |
+| `column-rule-style` | supported |  |  |  |
+| `column-rule-width` | supported |  |  |  |
+| `column-span` | supported |  |  |  |
+| `column-width` | supported |  |  |  |
 | `column-wrap` | planned |  |  | multi-column layout: not yet |
-| `columns` | planned |  |  | multi-column layout: not yet |
+| `columns` | supported |  |  |  |
 
 ### css-overflow-3
 
@@ -868,7 +869,6 @@ Reftests in css/css-page: 178/203 pass.
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
 | `box-sizing` | supported | 13/13 |  |  |
-| `column-width` | planned |  |  | multi-column layout: not yet |
 | `height` | supported | 67/79 | 86/86 |  |
 | `max-height` | supported | 54/59 | 82/82 |  |
 | `max-width` | supported | 54/64 | 82/82 |  |
@@ -1505,8 +1505,8 @@ Reftests in css/css-page: 178/203 pass.
 | `abs()` | supported |  |  |
 | `acos()` | supported |  |  |
 | `alpha()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
-| `anchor()` | planned |  | anchor positioning: not yet |
-| `anchor-size()` | planned |  | anchor positioning: not yet |
+| `anchor()` | supported |  |  |
+| `anchor-size()` | supported |  |  |
 | `asin()` | supported |  |  |
 | `atan()` | supported |  |  |
 | `atan2()` | supported |  |  |

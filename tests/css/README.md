@@ -618,13 +618,12 @@ doesn't pass):
   interpolation-manifest.json's `pending` says why.
 
 <!-- interpolation -->
-3987 of 4949 cases pass.
+4179 of 4949 cases pass.
 
 | Pending because | Cases |
 | --- | --- |
 | sizes: calc-size() and interpolate-size not yet (Values 5) | 380 |
 | transforms: 3D functions, axes and perspective not yet (2D only) | 262 |
-| grid: track lists not interpolated yet (Grid 1 §7.2.5) | 192 |
 | images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does | 48 |
 | resolved values: getComputedStyle's px are layout's, and this check has none | 37 |
 | math functions: sign(), progress() and random() not resolved in computed values yet | 18 |

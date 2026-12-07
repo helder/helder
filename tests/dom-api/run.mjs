@@ -50,9 +50,12 @@ const compiler = built.stdout.trim()
 let server = await Server.start(compiler, process.cwd())
 // (a build's limit: a compile past it stopped, its server started again)
 const BUILD_LIMIT = (files) => (240 + 20 * files) * 1000
+// (a resident compiler keeps what it types: a new one before its old space is full)
+const SERVER_BATCHES = 20
 const t0 = Date.now()
 try {
   for (let i = 0; i < runnable.length; i += BATCH) {
+    if (i && i / BATCH % SERVER_BATCHES === 0) await restart()
     await batch(runnable.slice(i, i + BATCH), `b${i / BATCH}`)
     console.log(`${Math.min(i + BATCH, runnable.length)}/${runnable.length} files, ${count().pass} subtests pass (${Math.round((Date.now() - t0) / 1000)} s)`)
   }
@@ -129,18 +132,28 @@ async function batch(list, name) {
   }
 }
 
-async function runHelder(list, name) {
+async function restart() {
+  server.stop()
+  server = await Server.start(compiler, process.cwd())
+}
+
+async function runHelder(list, name, again = false) {
   const file = path.join(work, `${name}.mjs`), exe = path.join(work, name)
   const text = program(list)
   fs.writeFileSync(file, text)
   const t0 = Date.now()
   let timer
-  const b = await Promise.race([server.build(file, exe), new Promise(resolve => timer = setTimeout(() => resolve(null), BUILD_LIMIT(list.length)))])
+  const b = await Promise.race([server.build(file, exe).catch(error => ({error})), new Promise(resolve => timer = setTimeout(() => resolve(null), BUILD_LIMIT(list.length)))])
   clearTimeout(timer)
+  // (the compiler itself gone, out of memory: a new one tries once more)
+  if (b?.error) {
+    await restart()
+    if (!again) return runHelder(list, name, true)
+    return {refused: `the compiler stopped: ${firstLine(b.error.message)}`, errors: [], ranges: []}
+  }
   console.log(`  ${name}: ${list.length} files built in ${Math.round((Date.now() - t0) / 1000)} s${b ? '' : ' (stopped at its limit)'}`)
   if (!b) {
-    server.stop()
-    server = await Server.start(compiler, process.cwd())
+    await restart()
     return {refused: `the compile ran past ${BUILD_LIMIT(list.length) / 1000} s`, errors: [], ranges: []}
   }
   if (!b.ok) {

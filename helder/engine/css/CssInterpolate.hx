@@ -59,6 +59,7 @@ class CssInterpolate {
 				var r = a.length == b.length ? terms(a, b, t) : terms(a.length == 1 ? [a[0], a[0]] : a, b.length == 1 ? [b[0], b[0]] : b, t);
 				r != null && r.length == 2 && CssText.term(r[0]) == CssText.term(r[1]) ? [r[0]] : r;
 			case "letter-spacing" | "word-spacing": spacing(a, b, t);
+			case "grid-template-columns" | "grid-template-rows": tracks(a, b, t);
 			case _: list(a, b, t, false);
 		}
 
@@ -356,6 +357,37 @@ class CssInterpolate {
 			case Func(n = "grayscale" | "invert" | "sepia", _): Func(n, [Number(0, false)]);
 			case Func("drop-shadow", _): Func("drop-shadow", [Color(CssColors.keyword("transparent")), Dimension(0, "px"), Dimension(0, "px"), Dimension(0, "px")]);
 			case _: null;
+		}
+
+	// (Grid 1 §7.2.5: as many tracks on both sides, each by its own type, one
+	// that doesn't interpolate swapped halfway, as the line names are; a
+	// repeat() of the same count and tracks, never an automatic one)
+	static function tracks(a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Null<Array<CssTerm>> {
+		var x = [for (v in a) if (!v.match(Brackets(_, _))) v], y = [for (v in b) if (!v.match(Brackets(_, _))) v];
+		if (x.length != y.length || Lambda.exists(x.concat(y), listWord)) return null;
+		var mixed = [];
+		for (k in 0...x.length) {
+			var m = track(x[k], y[k], t);
+			if (m == null) return null;
+			mixed.push(m);
+		}
+		var next = 0;
+		return [for (v in (t < 0.5 ? a : b)) v.match(Brackets(_, _)) ? v : mixed[next++]];
+	}
+
+	static function listWord(v:CssTerm):Bool
+		return v.match(Keyword("none" | "subgrid" | "masonry"));
+
+	static function track(x:CssTerm, y:CssTerm, t:Float):Null<CssTerm>
+		return switch [x, y] {
+			case [Func("repeat", a), Func("repeat", b)]:
+				if (!a[0].match(Number(_, _)) || CssText.term(a[0]) != CssText.term(b[0])) return null;
+				var inner = tracks(a.slice(2), b.slice(2), t);
+				inner == null ? null : Func("repeat", a.slice(0, 2).concat(inner));
+			case [Func("repeat", _), _] | [_, Func("repeat", _)]: null;
+			case [Func("minmax", [a, comma, b]), Func("minmax", [c, _, d])]: Func("minmax", [track(a, c, t), comma, track(b, d, t)]);
+			// (no calc() of a fraction and a length)
+			case _: (x.match(Dimension(_, "fr")) == y.match(Dimension(_, "fr")) ? term(x, y, t) : null) ?? (t < 0.5 ? x : y);
 		}
 
 	// (Values 4 §7.5: a ratio by its log; auto stays only where both have it)

@@ -46,7 +46,7 @@ function tests() {
 					log.push(f.contentWindow, w.closed, w.parent, w.top, length, 0 in window, typeof kid);
 				});
 			</script>"),
-				"||0|true|true|body|about:blank|https://site.test/dir/page|https://site.test|true|true|true|true|true|1|true|true|true|true|0|kid|true|true||false|load|true||true|||0|false|undefined");
+				"||0|load|true|true|true|body|about:blank|https://site.test/dir/page|https://site.test|true|true|true|true|true|1|true|true|true|true|0|kid|true|true||false||true|||0|false|undefined");
 		});
 
 		test("srcdoc: scripts in globals of their own, loaded before the page", () -> {
