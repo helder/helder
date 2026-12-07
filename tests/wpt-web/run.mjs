@@ -27,12 +27,12 @@ const SPARSE = [
   '/resources/', '/common/', '/LICENSE.md',
   '/encoding/', '/url/', '/urlpattern/', '/fetch/',
   '/WebCryptoAPI/', '/workers/', '/xhr/', '/import-maps/',
-  '/streams/', '/compression/', '/FileAPI/', '/console/', '/mimesniff/',
+  '/streams/', '/compression/', '/FileAPI/', '/console/', '/mimesniff/', '/wasm/',
 ]
 let SUITES = [
   'encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI',
   'workers', 'xhr', 'import-maps',
-  'streams', 'compression', 'FileAPI', 'console', 'mimesniff',
+  'streams', 'compression', 'FileAPI', 'console', 'mimesniff', 'wasm',
 ]
 const KITESURF_BASELINE = {
   encoding: '1,140,000 (100%)',
@@ -48,6 +48,7 @@ const KITESURF_BASELINE = {
   FileAPI: '—',
   console: '—',
   mimesniff: '—',
+  wasm: '189,641 (99.2%)',
 }
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

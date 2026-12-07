@@ -17,17 +17,19 @@ class WasmTypes {
 	public static inline var V128 = 0x7B;
 	public static inline var FUNCREF = 0x70;
 	public static inline var EXTERNREF = 0x6F;
+	public static inline var ANYREF = 0x6E;
+	public static inline var EQREF = 0x6D;
 	public static inline var VOID = 0x40;
 
 	public static inline var PAGE_SIZE = 65536;
 	public static inline var MAX_MEM_PAGES = 65536; // 4 GiB
 
 	public static inline function isValType(b:Int):Bool {
-		return b == I32 || b == I64 || b == F32 || b == F64 || b == FUNCREF || b == EXTERNREF;
+		return b == I32 || b == I64 || b == F32 || b == F64 || b == V128 || b == FUNCREF || b == EXTERNREF || b == ANYREF || b == EQREF;
 	}
 
 	public static inline function isRefType(b:Int):Bool {
-		return b == FUNCREF || b == EXTERNREF;
+		return b == FUNCREF || b == EXTERNREF || b == ANYREF || b == EQREF;
 	}
 
 	public static inline function isNumType(b:Int):Bool {
@@ -40,8 +42,11 @@ class WasmTypes {
 			case I64: "i64";
 			case F32: "f32";
 			case F64: "f64";
+			case V128: "v128";
 			case FUNCREF: "funcref";
 			case EXTERNREF: "externref";
+			case ANYREF: "anyref";
+			case EQREF: "eqref";
 			case _: "unknown";
 		};
 	}
@@ -79,7 +84,8 @@ typedef FuncType = {
 
 typedef Limits = {
 	min:Int,
-	max:Null<Int>
+	max:Null<Int>,
+	?is64:Bool
 }
 
 typedef TableType = {
@@ -109,11 +115,12 @@ typedef ExportDesc = {
 }
 
 typedef ConstExpr = {
-	op:Int, // 0=i32, 1=i64, 2=f32, 3=f64, 4=global.get, 5=ref.null, 6=ref.func
+	op:Int, // 0=i32, 1=i64, 2=f32, 3=f64, 4=global.get, 5=ref.null, 6=ref.func, 7=v128.const
 	i64Val:I64,
 	f64Val:Float,
 	index:Int,
-	refType:Int
+	refType:Int,
+	?v128Hi:I64
 }
 
 typedef GlobalDef = {
@@ -273,17 +280,19 @@ class WasmModule {
 class WasmMemory {
 	public final minPages:Int;
 	public final maxPages:Null<Int>;
+	public final is64:Bool;
 	public var pages:Int;
 	public var data:Bytes;
 	public var jsBuffer:Null<JsBuffer> = null;
 
-	public function new(minPages:Int, maxPages:Null<Int>) {
+	public function new(minPages:Int, maxPages:Null<Int>, is64:Bool = false) {
 		if (minPages < 0 || minPages > WasmTypes.MAX_MEM_PAGES) throw new WasmError("runtime", "memory size exceeds limit");
 		if (maxPages != null && (maxPages < minPages || maxPages > WasmTypes.MAX_MEM_PAGES)) {
 			throw new WasmError("runtime", "invalid memory max");
 		}
 		this.minPages = minPages;
 		this.maxPages = maxPages;
+		this.is64 = is64;
 		this.pages = minPages;
 		this.data = Bytes.alloc(minPages * WasmTypes.PAGE_SIZE);
 	}
@@ -315,12 +324,14 @@ class WasmTable {
 	public final elemType:Int;
 	public final min:Int;
 	public final max:Null<Int>;
+	public final is64:Bool;
 	public var elems:Array<Dynamic>;
 
-	public function new(elemType:Int, min:Int, max:Null<Int>, initVal:Dynamic = null) {
+	public function new(elemType:Int, min:Int, max:Null<Int>, initVal:Dynamic = null, is64:Bool = false) {
 		this.elemType = elemType;
 		this.min = min;
 		this.max = max;
+		this.is64 = is64;
 		this.elems = [for (_ in 0...min) initVal];
 	}
 
@@ -342,6 +353,7 @@ class WasmGlobal {
 	public final valType:Int;
 	public final mutable:Bool;
 	public var i64Val:I64 = (0 : I64);
+	public var v128Hi:I64 = (0 : I64);
 	public var f64Val:Float = 0.0;
 	public var refVal:Dynamic = null;
 

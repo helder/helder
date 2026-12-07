@@ -230,6 +230,14 @@ class WasmIr {
 	public static inline var OP_I64_TRUNC_SAT_F64_S = 201;
 	public static inline var OP_I64_TRUNC_SAT_F64_U = 202;
 
+	// Wasm 2.0 128-bit SIMD (0xFD prefix)
+	public static inline var OP_V128_CONST = 203; // dst = slot, a = v128ConstIdx (lo = v128Consts[a*2], hi = v128Consts[a*2+1])
+	public static inline var OP_SIMD_UN = 204; // dst = dstSlot, a = srcSlot, b = subOp
+	public static inline var OP_SIMD_BIN = 205; // dst = dstSlot, a = (srcA << 16) | srcB, b = subOp
+	public static inline var OP_SIMD_TERN = 206; // dst = dstSlot, a = (srcA << 16) | srcB, b = (subOp << 16) | srcC
+	public static inline var OP_SIMD_MEM = 207; // dst = valSlot, a = (addrSlot << 16) | memArgIdx, b = (subOp << 8) | laneIdx
+	public static inline var OP_SIMD_LANE = 208; // dst = dstSlot, a = (srcA << 16) | srcB, b = (subOp << 8) | laneIdx
+
 	public final code:Vector<Int>; // 4 ints per instruction: [op, dst, a, b]
 	public final opCount:Int;
 	public final maxSlots:Int;
@@ -238,14 +246,18 @@ class WasmIr {
 	public final i64Consts:Vector<I64>;
 	public final f64Consts:Vector<Float>;
 	public final memOffsets:Vector<I64>;
+	public final memIdxs:Vector<Int>;
+	public final v128Consts:Vector<I64>;
 	public final brTables:Array<BrTableInfo>;
 	public final hasRefs:Bool;
 	public final hasCalls:Bool;
 	public final hasGlobals:Bool;
 	public final hasMemGrow:Bool;
+	public final hasSimd:Bool;
 
 	public function new(code:Vector<Int>, opCount:Int, maxSlots:Int, localCount:Int, resultCount:Int, i64Consts:Vector<I64>, f64Consts:Vector<Float>,
-			memOffsets:Vector<I64>, brTables:Array<BrTableInfo>, hasRefs:Bool, hasCalls:Bool, hasGlobals:Bool, hasMemGrow:Bool) {
+			memOffsets:Vector<I64>, memIdxs:Vector<Int>, v128Consts:Vector<I64>, brTables:Array<BrTableInfo>, hasRefs:Bool, hasCalls:Bool, hasGlobals:Bool,
+			hasMemGrow:Bool, hasSimd:Bool) {
 		this.code = code;
 		this.opCount = opCount;
 		this.maxSlots = maxSlots;
@@ -254,11 +266,14 @@ class WasmIr {
 		this.i64Consts = i64Consts;
 		this.f64Consts = f64Consts;
 		this.memOffsets = memOffsets;
+		this.memIdxs = memIdxs;
+		this.v128Consts = v128Consts;
 		this.brTables = brTables;
 		this.hasRefs = hasRefs;
 		this.hasCalls = hasCalls;
 		this.hasGlobals = hasGlobals;
 		this.hasMemGrow = hasMemGrow;
+		this.hasSimd = hasSimd;
 	}
 }
 

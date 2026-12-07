@@ -3,6 +3,7 @@ package helder.js.wasm;
 import haxe.ds.ObjectMap;
 import haxe.io.Bytes;
 import helder.js.Async;
+import helder.js.BigInts;
 import helder.js.Buffers;
 import helder.js.Builtins;
 import helder.js.Frames;
@@ -155,13 +156,37 @@ class WebAssembly {
 		return error("TypeError", "Argument must be a BufferSource (ArrayBuffer or ArrayBufferView)");
 	}
 
-	static function toNonNegInt(v:Dynamic, label:String, maxVal:Float = 2147483647.0):Int {
+	static function toNonNegInt(v:Dynamic, label:String, maxVal:Float = 2147483647.0, is64:Bool = false):Int {
+		if (is64) {
+			Builtins.installBigInt();
+			var bi = BigInts.toBigInt(v);
+			if (bi.neg) error("TypeError", '$label must be a non-negative 64-bit integer');
+			var f = BigInts.toFloat(bi);
+			if (f >= 18446744073709551616.0) error("TypeError", '$label must be a non-negative 64-bit integer');
+			if (f > maxVal) error("RangeError", '$label exceeds maximum allowed limit');
+			return Std.int(f);
+		}
 		var n = Seed.numeric(v);
 		if (Math.isNaN(n) || !Math.isFinite(n)) error("TypeError", '$label must be a finite non-negative integer');
 		var t = n < 0 ? Math.fceil(n) : Math.ffloor(n);
 		if (t < 0 || t > 4294967295.0) error("TypeError", '$label must be a non-negative 32-bit integer');
 		if (t > maxVal) error("RangeError", '$label exceeds maximum allowed limit');
 		return Std.int(t);
+	}
+
+	static function parseAddressType(desc:Dynamic):Bool {
+		var addrVal:Dynamic = get(desc, "address");
+		if (same(addrVal, undef())) return false;
+		var s = Seed.text(addrVal);
+		if (s == "i32") return false;
+		if (s == "i64") return true;
+		return error("TypeError", 'Invalid address type "$s"');
+	}
+
+	static function indexToJs(n:Int, is64:Bool):Dynamic {
+		if (!is64) return (n : Float);
+		Builtins.installBigInt();
+		return BigInts.ofNumber((n : Float));
 	}
 
 	static function kindName(k:Int):String {
@@ -213,7 +238,7 @@ class WebAssembly {
 		var exportsObj = new JsObject(null);
 		for (exp in inst.module.exports) {
 			var val:Dynamic = switch exp.kind {
-				case 0: wrapFunc(inst.funcs[exp.index], exp.name);
+				case 0: wrapFunc(inst.funcs[exp.index], Std.string(exp.index));
 				case 1: wrapTable(inst.tables[exp.index]);
 				case 2: wrapMemory(inst.memories[exp.index]);
 				case 3: wrapGlobal(inst.globals[exp.index]);
@@ -260,11 +285,40 @@ class WebAssembly {
 		return p;
 	}
 
+	static function enumMethod(o:JsObject, name:String, len:Int, fn:(Dynamic, Array<Dynamic>, Dynamic) -> Dynamic):Void {
+		o.setOwn(name, Builtins.nativeFunction(name, len, fn), 0);
+	}
+
+	static function enumGetter(o:JsObject, name:String, fn:Dynamic->Dynamic):Void {
+		o.setOwn(name, new Accessor(Builtins.nativeFunction("get " + name, 0, (t, _, _) -> fn(t)), null), 0);
+	}
+
 	static function streamArrayBuffer(source:Dynamic):JsPromise {
 		var p = Promises.resolved(source);
 		var onResp = Builtins.nativeFunction("", 1, (_, a, _) -> {
 			var resp:Dynamic = arg(a, 0);
-			if (!isObject(resp)) return error("TypeError", "WebAssembly streaming source must resolve to a Response");
+			if (!isObject(resp) || !has(resp, "headers") || !has(resp, "ok") || !has(resp, "arrayBuffer")) {
+				return error("TypeError", "WebAssembly streaming source must resolve to a Response");
+			}
+			var rtype:Dynamic = get(resp, "type");
+			if (Std.isOfType(rtype, String)) {
+				var ts:String = cast rtype;
+				if (ts != "basic" && ts != "cors" && ts != "default") {
+					return error("TypeError", 'WebAssembly streaming response has invalid type "$ts"');
+				}
+			}
+			if (!Seed.truth(get(resp, "ok"))) {
+				return error("TypeError", "WebAssembly streaming response has non-ok status");
+			}
+			var headers:Dynamic = get(resp, "headers");
+			var ct:Dynamic = isObject(headers) ? callMethod(headers, "get", ["Content-Type"]) : null;
+			if (!Std.isOfType(ct, String)) {
+				return error("TypeError", "WebAssembly streaming response missing Content-Type header");
+			}
+			var ctNorm = StringTools.trim((cast ct : String)).toLowerCase();
+			if (ctNorm != "application/wasm") {
+				return error("TypeError", 'WebAssembly streaming response has invalid Content-Type "$ctNorm"');
+			}
 			return callMethod(resp, "arrayBuffer", []);
 		});
 		return cast callMethod(p, "then", [onResp]);
@@ -313,7 +367,7 @@ class WebAssembly {
 		GlobalProto.setOwn(Symbols.toStringTag, "WebAssembly.Global", Attr.HIDDEN | Attr.READONLY);
 
 		// ---- WebAssembly.validate(bytes)
-		Builtins.method(wasmObj, "validate", 1, (_, a, _) -> {
+		enumMethod(wasmObj, "validate", 1, (_, a, _) -> {
 			var bytes = extractBytes(arg(a, 0));
 			try {
 				WasmDecoder.decode(bytes);
@@ -331,7 +385,7 @@ class WebAssembly {
 		moduleCtor.setOwn("prototype", ModuleProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		ModuleProto.setOwn("constructor", moduleCtor, Attr.HIDDEN);
 
-		Builtins.method(moduleCtor, "exports", 1, (_, a, _) -> {
+		enumMethod(moduleCtor, "exports", 1, (_, a, _) -> {
 			var m:Dynamic = arg(a, 0);
 			if (!Std.isOfType(m, JsWasmModule)) return error("TypeError", "Argument must be a WebAssembly.Module");
 			var mod = (cast m : JsWasmModule).module;
@@ -342,7 +396,7 @@ class WebAssembly {
 			return array(out);
 		});
 
-		Builtins.method(moduleCtor, "imports", 1, (_, a, _) -> {
+		enumMethod(moduleCtor, "imports", 1, (_, a, _) -> {
 			var m:Dynamic = arg(a, 0);
 			if (!Std.isOfType(m, JsWasmModule)) return error("TypeError", "Argument must be a WebAssembly.Module");
 			var mod = (cast m : JsWasmModule).module;
@@ -353,7 +407,8 @@ class WebAssembly {
 			return array(out);
 		});
 
-		Builtins.method(moduleCtor, "customSections", 2, (_, a, _) -> {
+		enumMethod(moduleCtor, "customSections", 2, (_, a, _) -> {
+			if (a.length < 2) return error("TypeError", "WebAssembly.Module.customSections requires 2 arguments");
 			var m:Dynamic = arg(a, 0);
 			if (!Std.isOfType(m, JsWasmModule)) return error("TypeError", "Argument must be a WebAssembly.Module");
 			var sectionName = Seed.text(arg(a, 1));
@@ -377,7 +432,7 @@ class WebAssembly {
 		}, true);
 		instanceCtor.setOwn("prototype", InstanceProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		InstanceProto.setOwn("constructor", instanceCtor, Attr.HIDDEN);
-		Builtins.getter(InstanceProto, "exports", t -> {
+		enumGetter(InstanceProto, "exports", t -> {
 			if (!Std.isOfType(t, JsWasmInstance)) return error("TypeError", "Incompatible WebAssembly.Instance receiver");
 			return (cast t : JsWasmInstance).exportsObj;
 		});
@@ -388,18 +443,26 @@ class WebAssembly {
 			if (same(nt, undef())) return error("TypeError", "WebAssembly.Memory must be invoked with 'new'");
 			var desc:Dynamic = arg(a, 0);
 			if (!isObject(desc)) return error("TypeError", "Memory descriptor must be an object");
+			var is64 = parseAddressType(desc);
 			var initVal:Dynamic = get(desc, "initial");
-			if (same(initVal, undef())) return error("TypeError", "Memory descriptor requires 'initial'");
-			var initial = toNonNegInt(initVal, "initial", WasmTypes.MAX_MEM_PAGES);
+			var minVal:Dynamic = get(desc, "minimum");
+			var hasInit = !same(initVal, undef());
+			var hasMin = !same(minVal, undef());
+			if (hasInit && hasMin) return error("TypeError", "Memory descriptor cannot specify both 'initial' and 'minimum'");
+			if (!hasInit && !hasMin) return error("TypeError", "Memory descriptor requires 'initial'");
+			var initial = toNonNegInt(hasInit ? initVal : minVal, "initial", WasmTypes.MAX_MEM_PAGES, is64);
 			var maxVal:Dynamic = get(desc, "maximum");
 			var maximum:Null<Int> = null;
 			if (!same(maxVal, undef())) {
-				maximum = toNonNegInt(maxVal, "maximum", WasmTypes.MAX_MEM_PAGES);
+				maximum = toNonNegInt(maxVal, "maximum", WasmTypes.MAX_MEM_PAGES, is64);
 				if (maximum < initial) return error("RangeError", "Memory maximum must be >= initial");
 			}
+			var sharedVal:Dynamic = get(desc, "shared");
+			var shared = !same(sharedVal, undef()) && Seed.truth(sharedVal);
+			if (shared && maximum == null) return error("TypeError", "Shared memory requires 'maximum'");
 			var mem:WasmMemory;
 			try {
-				mem = new WasmMemory(initial, maximum);
+				mem = new WasmMemory(initial, maximum, is64);
 			} catch (e:WasmError) {
 				return error("RangeError", e.message);
 			}
@@ -409,17 +472,28 @@ class WebAssembly {
 		}, true);
 		memoryCtor.setOwn("prototype", MemoryProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		MemoryProto.setOwn("constructor", memoryCtor, Attr.HIDDEN);
-		Builtins.getter(MemoryProto, "buffer", t -> {
+		enumGetter(MemoryProto, "buffer", t -> {
 			if (!Std.isOfType(t, JsWasmMemory)) return error("TypeError", "Incompatible WebAssembly.Memory receiver");
 			return (cast t : JsWasmMemory).memory.getBuffer();
 		});
-		Builtins.method(MemoryProto, "grow", 1, (t, a, _) -> {
+		enumMethod(MemoryProto, "grow", 1, (t, a, _) -> {
 			if (!Std.isOfType(t, JsWasmMemory)) return error("TypeError", "Incompatible WebAssembly.Memory receiver");
 			var mem = (cast t : JsWasmMemory).memory;
-			var delta = toNonNegInt(arg(a, 0), "delta", WasmTypes.MAX_MEM_PAGES);
+			var delta = toNonNegInt(arg(a, 0), "delta", WasmTypes.MAX_MEM_PAGES, mem.is64);
 			var old = mem.grow(delta);
 			if (old < 0) return error("RangeError", "WebAssembly.Memory.grow(): Unable to grow instance memory");
-			return (old : Float);
+			return indexToJs(old, mem.is64);
+		});
+		enumMethod(MemoryProto, "type", 0, (t, _, _) -> {
+			if (!Std.isOfType(t, JsWasmMemory)) return error("TypeError", "Incompatible WebAssembly.Memory receiver");
+			var mem = (cast t : JsWasmMemory).memory;
+			var keys = ["minimum", "shared"];
+			var vals:Array<Dynamic> = [indexToJs(mem.pages, mem.is64), false];
+			if (mem.maxPages != null) {
+				keys.push("maximum");
+				vals.push(indexToJs(mem.maxPages, mem.is64));
+			}
+			return object(keys, vals);
 		});
 		wasmObj.setOwn("Memory", memoryCtor, Attr.HIDDEN);
 
@@ -428,6 +502,7 @@ class WebAssembly {
 			if (same(nt, undef())) return error("TypeError", "WebAssembly.Table must be invoked with 'new'");
 			var desc:Dynamic = arg(a, 0);
 			if (!isObject(desc)) return error("TypeError", "Table descriptor must be an object");
+			var is64 = parseAddressType(desc);
 			var elemStr = Seed.text(get(desc, "element"));
 			var elemType = switch elemStr {
 				case "anyfunc" | "funcref": WasmTypes.FUNCREF;
@@ -435,12 +510,16 @@ class WebAssembly {
 				case _: return error("TypeError", 'Invalid table element type "$elemStr"');
 			};
 			var initVal:Dynamic = get(desc, "initial");
-			if (same(initVal, undef())) return error("TypeError", "Table descriptor requires 'initial'");
-			var initial = toNonNegInt(initVal, "initial", 10000000);
+			var minVal:Dynamic = get(desc, "minimum");
+			var hasInit = !same(initVal, undef());
+			var hasMin = !same(minVal, undef());
+			if (hasInit && hasMin) return error("TypeError", "Table descriptor cannot specify both 'initial' and 'minimum'");
+			if (!hasInit && !hasMin) return error("TypeError", "Table descriptor requires 'initial'");
+			var initial = toNonNegInt(hasInit ? initVal : minVal, "initial", 10000000, is64);
 			var maxVal:Dynamic = get(desc, "maximum");
 			var maximum:Null<Int> = null;
 			if (!same(maxVal, undef())) {
-				maximum = toNonNegInt(maxVal, "maximum", 10000000);
+				maximum = toNonNegInt(maxVal, "maximum", 10000000, is64);
 				if (maximum < initial) return error("RangeError", "Table maximum must be >= initial");
 			}
 			var fillVal:Dynamic = null;
@@ -449,21 +528,22 @@ class WebAssembly {
 			} else if (elemType == WasmTypes.EXTERNREF) {
 				fillVal = undef();
 			}
-			var tbl = new WasmTable(elemType, initial, maximum, fillVal);
+			var tbl = new WasmTable(elemType, initial, maximum, fillVal, is64);
 			var wrapper = new JsWasmTable(protoFrom(nt, TableProto), tbl);
 			tblWrappers.set(tbl, wrapper);
 			return wrapper;
 		}, true);
 		tableCtor.setOwn("prototype", TableProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		TableProto.setOwn("constructor", tableCtor, Attr.HIDDEN);
-		Builtins.getter(TableProto, "length", t -> {
-			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
-			return ((cast t : JsWasmTable).table.size() : Float);
-		});
-		Builtins.method(TableProto, "get", 1, (t, a, _) -> {
+		enumGetter(TableProto, "length", t -> {
 			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
 			var tbl = (cast t : JsWasmTable).table;
-			var idx = toNonNegInt(arg(a, 0), "index", 2147483647.0);
+			return indexToJs(tbl.size(), tbl.is64);
+		});
+		enumMethod(TableProto, "get", 1, (t, a, _) -> {
+			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
+			var tbl = (cast t : JsWasmTable).table;
+			var idx = toNonNegInt(arg(a, 0), "index", 2147483647.0, tbl.is64);
 			if (idx >= tbl.size()) return error("RangeError", "WebAssembly.Table.get(): invalid index");
 			var v:Dynamic = tbl.elems[idx];
 			if (tbl.elemType == WasmTypes.FUNCREF) {
@@ -471,24 +551,36 @@ class WebAssembly {
 			}
 			return v;
 		});
-		Builtins.method(TableProto, "set", 1, (t, a, _) -> {
+		enumMethod(TableProto, "set", 1, (t, a, _) -> {
 			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
 			var tbl = (cast t : JsWasmTable).table;
-			var idx = toNonNegInt(arg(a, 0), "index", 2147483647.0);
+			var idx = toNonNegInt(arg(a, 0), "index", 2147483647.0, tbl.is64);
 			if (idx >= tbl.size()) return error("RangeError", "WebAssembly.Table.set(): invalid index");
 			var rawVal:Dynamic = a.length > 1 ? arg(a, 1) : (tbl.elemType == WasmTypes.FUNCREF ? null : undef());
 			tbl.elems[idx] = validateTableVal(tbl.elemType, rawVal);
 			return undef();
 		});
-		Builtins.method(TableProto, "grow", 1, (t, a, _) -> {
+		enumMethod(TableProto, "grow", 1, (t, a, _) -> {
 			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
 			var tbl = (cast t : JsWasmTable).table;
-			var delta = toNonNegInt(arg(a, 0), "delta", 10000000);
+			var delta = toNonNegInt(arg(a, 0), "delta", 10000000, tbl.is64);
 			var rawVal:Dynamic = a.length > 1 ? arg(a, 1) : (tbl.elemType == WasmTypes.FUNCREF ? null : undef());
 			var fillVal:Dynamic = validateTableVal(tbl.elemType, rawVal);
 			var old = tbl.grow(delta, fillVal);
 			if (old < 0) return error("RangeError", "WebAssembly.Table.grow(): failed to grow table");
-			return (old : Float);
+			return indexToJs(old, tbl.is64);
+		});
+		enumMethod(TableProto, "type", 0, (t, _, _) -> {
+			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
+			var tbl = (cast t : JsWasmTable).table;
+			var elemName = tbl.elemType == WasmTypes.FUNCREF ? "anyfunc" : WasmTypes.valTypeName(tbl.elemType);
+			var keys = ["element", "minimum"];
+			var vals:Array<Dynamic> = [elemName, indexToJs(tbl.size(), tbl.is64)];
+			if (tbl.max != null) {
+				keys.push("maximum");
+				vals.push(indexToJs(tbl.max, tbl.is64));
+			}
+			return object(keys, vals);
 		});
 		wasmObj.setOwn("Table", tableCtor, Attr.HIDDEN);
 
@@ -497,10 +589,10 @@ class WebAssembly {
 			if (same(nt, undef())) return error("TypeError", "WebAssembly.Global must be invoked with 'new'");
 			var desc:Dynamic = arg(a, 0);
 			if (!isObject(desc)) return error("TypeError", "Global descriptor must be an object");
+			var mutable = Seed.truth(get(desc, "mutable"));
 			var valStr = Seed.text(get(desc, "value"));
 			var valType = WasmTypes.parseValType(valStr);
 			if (valType < 0) return error("TypeError", 'Invalid global value type "$valStr"');
-			var mutable = Seed.truth(get(desc, "mutable"));
 			var glob = new WasmGlobal(valType, mutable);
 			var hasInit = a.length > 1 && !same(arg(a, 1), undef());
 			if (hasInit) {
@@ -526,15 +618,21 @@ class WebAssembly {
 				WasmExec.jsToGlobal(glob, arg(a, 0));
 				return undef();
 			})
-		), Attr.HIDDEN);
-		Builtins.method(GlobalProto, "valueOf", 0, (t, _, _) -> {
+		), 0);
+		enumMethod(GlobalProto, "valueOf", 0, (t, _, _) -> {
 			if (!Std.isOfType(t, JsWasmGlobal)) return error("TypeError", "Incompatible WebAssembly.Global receiver");
 			return WasmExec.globalToJs((cast t : JsWasmGlobal).global);
+		});
+		enumMethod(GlobalProto, "type", 0, (t, _, _) -> {
+			if (!Std.isOfType(t, JsWasmGlobal)) return error("TypeError", "Incompatible WebAssembly.Global receiver");
+			var glob = (cast t : JsWasmGlobal).global;
+			var vName = glob.valType == WasmTypes.FUNCREF ? "anyfunc" : WasmTypes.valTypeName(glob.valType);
+			return object(["value", "mutable"], [vName, glob.mutable]);
 		});
 		wasmObj.setOwn("Global", globalCtor, Attr.HIDDEN);
 
 		// ---- Async APIs: compile, instantiate, compileStreaming, instantiateStreaming
-		Builtins.method(wasmObj, "compile", 1, (_, a, _) -> {
+		enumMethod(wasmObj, "compile", 1, (_, a, _) -> {
 			try {
 				return Promises.resolved(compileSync(arg(a, 0)));
 			} catch (e:Dynamic) {
@@ -542,7 +640,7 @@ class WebAssembly {
 			}
 		});
 
-		Builtins.method(wasmObj, "instantiate", 1, (_, a, _) -> {
+		enumMethod(wasmObj, "instantiate", 1, (_, a, _) -> {
 			var src:Dynamic = arg(a, 0);
 			var imports:Dynamic = arg(a, 1);
 			try {
@@ -557,13 +655,13 @@ class WebAssembly {
 			}
 		});
 
-		Builtins.method(wasmObj, "compileStreaming", 1, (_, a, _) -> {
+		enumMethod(wasmObj, "compileStreaming", 1, (_, a, _) -> {
 			var bufPromise = streamArrayBuffer(arg(a, 0));
 			var onBuf = Builtins.nativeFunction("", 1, (_, ba, _) -> compileSync(arg(ba, 0)));
 			return callMethod(bufPromise, "then", [onBuf]);
 		});
 
-		Builtins.method(wasmObj, "instantiateStreaming", 1, (_, a, _) -> {
+		enumMethod(wasmObj, "instantiateStreaming", 1, (_, a, _) -> {
 			var imports:Dynamic = arg(a, 1);
 			var bufPromise = streamArrayBuffer(arg(a, 0));
 			var onBuf = Builtins.nativeFunction("", 1, (_, ba, _) -> {

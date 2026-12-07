@@ -172,13 +172,15 @@ class WasmExec {
 		return x == 0.0 && (1.0 / x) < 0.0;
 
 	static function truncF64(x:Float):Float {
-		if (Math.isNaN(x) || !Math.isFinite(x) || x == 0.0) return x;
+		if (Math.isNaN(x)) return Math.NaN;
+		if (!Math.isFinite(x) || x == 0.0) return x;
 		var r = x < 0.0 ? Math.fceil(x) : Math.ffloor(x);
 		return (r == 0.0 && x < 0.0) ? -0.0 : r;
 	}
 
 	static function nearestF64(x:Float):Float {
-		if (Math.isNaN(x) || !Math.isFinite(x) || x == 0.0) return x;
+		if (Math.isNaN(x)) return Math.NaN;
+		if (!Math.isFinite(x) || x == 0.0) return x;
 		var f = Math.ffloor(x);
 		var diff = x - f;
 		var r:Float;
@@ -334,8 +336,10 @@ class WasmExec {
 					if (ref == null) Lib.error("TypeError", "funcref value must be null or an exported WebAssembly function");
 					g.refVal = ref;
 				}
-			case WasmTypes.EXTERNREF:
+			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF:
 				g.refVal = v;
+			case WasmTypes.V128:
+				Lib.error("TypeError", "v128 value cannot be converted from JS");
 			case _:
 				throw new WasmError("runtime", "unsupported global value type");
 		}
@@ -352,7 +356,9 @@ class WasmExec {
 			case WasmTypes.FUNCREF:
 				if (g.refVal == null) null;
 				else if (wrapFunc != null) wrapFunc(cast g.refVal) else g.refVal;
-			case WasmTypes.EXTERNREF: g.refVal;
+			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF: g.refVal;
+			case WasmTypes.V128:
+				Lib.error("TypeError", "v128 value cannot be converted to JS");
 			case _: Lib.undef();
 		};
 	}
@@ -379,9 +385,11 @@ class WasmExec {
 					if (refs != null) refs[idx] = ref;
 					slots[idx] = I64_ONE;
 				}
-			case WasmTypes.EXTERNREF:
+			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF:
 				if (refs != null) refs[idx] = v;
 				slots[idx] = v == null ? I64_ZERO : I64_ONE;
+			case WasmTypes.V128:
+				Lib.error("TypeError", "v128 parameter cannot be called from JS");
 			case _:
 				throw new WasmError("runtime", "unsupported value type");
 		}
@@ -398,21 +406,30 @@ class WasmExec {
 			case WasmTypes.FUNCREF:
 				var r:Dynamic = refs != null ? refs[idx] : null;
 				if (r == null) null else if (wrapFunc != null) wrapFunc(cast r) else r;
-			case WasmTypes.EXTERNREF:
+			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF:
 				refs != null ? refs[idx] : null;
+			case WasmTypes.V128:
+				Lib.error("TypeError", "v128 result cannot be returned to JS");
 			case _: Lib.undef();
 		};
 	}
 
 	// ---- Constant expression evaluation
 
-	static function evalConstI32(inst:WasmInstance, expr:ConstExpr):Int {
+	static function evalConstAddr(inst:WasmInstance, expr:ConstExpr, is64:Bool):I64 {
 		return switch expr.op {
-			case 0: expr.i64Val.toInt();
-			case 4: inst.globals[expr.index].i64Val.toInt();
-			case _: throw new WasmError("runtime", "invalid i32 constant expression");
+			case 0: u32ToI64(expr.i64Val.toInt());
+			case 1: expr.i64Val;
+			case 4: is64 ? inst.globals[expr.index].i64Val : u32ToI64(inst.globals[expr.index].i64Val.toInt());
+			case _: throw new WasmError("runtime", "invalid address constant expression");
 		};
 	}
+
+	static inline function addrOf(slot:I64, is64:Bool):I64
+		return is64 ? slot : u32ToI64(slot.toInt());
+
+	static inline function inRange(start:I64, len:I64, limit:I64):Bool
+		return u64Le(start, limit) && u64Le(len, limit - start);
 
 	static function evalConstRef(inst:WasmInstance, expr:ConstExpr):Dynamic {
 		return switch expr.op {
@@ -441,12 +458,16 @@ class WasmExec {
 			case 4: // global.get
 				var src = inst.globals[e.index];
 				g.i64Val = src.i64Val;
+				g.v128Hi = src.v128Hi;
 				g.f64Val = src.f64Val;
 				g.refVal = src.refVal;
 			case 5: // ref.null
 				g.refVal = null;
 			case 6: // ref.func
 				g.refVal = inst.funcs[e.index];
+			case 7: // v128.const
+				g.i64Val = e.i64Val;
+				g.v128Hi = e.v128Hi != null ? e.v128Hi : I64_ZERO;
 			case _:
 				throw new WasmError("runtime", "invalid global constant expression");
 		}
@@ -461,14 +482,14 @@ class WasmExec {
 		// 1. Resolve imports
 		if (module.imports.length > 0) {
 			if (importObj == null || Lib.same(importObj, Lib.undef()) || !Lib.isObject(importObj)) {
-				throw new WasmError("link", "Imports argument must be present and must be an object");
+				Lib.error("TypeError", "Imports argument must be present and must be an object");
 			}
 		}
 
 		for (imp in module.imports) {
 			var modVal:Dynamic = Lib.get(importObj, imp.module);
 			if (modVal == null || Lib.same(modVal, Lib.undef()) || !Lib.isObject(modVal)) {
-				throw new WasmError("link", 'Import module "${imp.module}" not found or not an object');
+				Lib.error("TypeError", 'Import module "${imp.module}" not found or not an object');
 			}
 			var val:Dynamic = Lib.get(modVal, imp.name);
 			switch imp.kind {
@@ -492,6 +513,9 @@ class WasmExec {
 					if (tbl.elemType != tt.elemType) {
 						throw new WasmError("link", 'Imported table "${imp.module}.${imp.name}" element type mismatch');
 					}
+					if (tbl.is64 != (tt.limits.is64 == true)) {
+						throw new WasmError("link", 'Imported table "${imp.module}.${imp.name}" address type mismatch');
+					}
 					if (tbl.size() < tt.limits.min) {
 						throw new WasmError("link", 'Imported table "${imp.module}.${imp.name}" is smaller than declared minimum');
 					}
@@ -503,6 +527,9 @@ class WasmExec {
 					var mem = resolveMemory(val);
 					if (mem == null) throw new WasmError("link", 'Import "${imp.module}.${imp.name}" is not a WebAssembly.Memory');
 					var lim = imp.memLimits;
+					if (mem.is64 != (lim.is64 == true)) {
+						throw new WasmError("link", 'Imported memory "${imp.module}.${imp.name}" address type mismatch');
+					}
 					if (mem.pages < lim.min) {
 						throw new WasmError("link", 'Imported memory "${imp.module}.${imp.name}" is smaller than declared minimum');
 					}
@@ -557,12 +584,12 @@ class WasmExec {
 
 		// 3. Define tables
 		for (tt in module.tables) {
-			inst.tables.push(new WasmTable(tt.elemType, tt.limits.min, tt.limits.max, null));
+			inst.tables.push(new WasmTable(tt.elemType, tt.limits.min, tt.limits.max, null, tt.limits.is64 == true));
 		}
 
 		// 4. Define memories
 		for (lim in module.memories) {
-			inst.memories.push(new WasmMemory(lim.min, lim.max));
+			inst.memories.push(new WasmMemory(lim.min, lim.max, lim.is64 == true));
 		}
 
 		// 5. Define globals
@@ -575,9 +602,9 @@ class WasmExec {
 		for (i in 0...module.elems.length) {
 			var seg = module.elems[i];
 			if (seg.mode == 0) {
-				var off = u32ToI64(evalConstI32(inst, seg.offset));
 				var tbl = inst.tables[seg.tableIdx];
-				if (off + (seg.init.length : I64) > (tbl.elems.length : I64)) {
+				var off = evalConstAddr(inst, seg.offset, tbl.is64);
+				if (!inRange(off, (seg.init.length : I64), (tbl.elems.length : I64))) {
 					throw new WasmError("runtime", "elements segment does not fit");
 				}
 				elemOffsets.push(off.toInt());
@@ -590,9 +617,9 @@ class WasmExec {
 		for (i in 0...module.datas.length) {
 			var seg = module.datas[i];
 			if (seg.mode == 0) {
-				var off = u32ToI64(evalConstI32(inst, seg.offset));
 				var mem = inst.memories[seg.memIdx];
-				if (off + (seg.bytes.length : I64) > (mem.data.length : I64)) {
+				var off = evalConstAddr(inst, seg.offset, mem.is64);
+				if (!inRange(off, (seg.bytes.length : I64), (mem.data.length : I64))) {
 					throw new WasmError("runtime", "data segment does not fit");
 				}
 				dataOffsets.push(off.toInt());
@@ -664,13 +691,18 @@ class WasmExec {
 			}
 		}
 		var refs:Null<Vector<Dynamic>> = needRefs ? new Vector<Dynamic>(slotCount > 0 ? slotCount : 1) : null;
+		var v128Hi:Null<Vector<I64>> = null;
+		if (ir.hasSimd) {
+			v128Hi = new Vector<I64>(slotCount > 0 ? slotCount : 1);
+			for (i in 0...v128Hi.length) v128Hi[i] = I64_ZERO;
+		}
 
 		for (i in 0...type.params.length) {
 			var a:Dynamic = i < args.length ? args[i] : Lib.undef();
 			jsToSlot(type.params[i], a, slots, refs, i);
 		}
 
-		execIr(ref.instance, fn, ir, slots, refs);
+		execIr(ref.instance, fn, ir, slots, refs, v128Hi);
 
 		var nRes = type.results.length;
 		if (nRes == 0) return Lib.undef();
@@ -681,7 +713,8 @@ class WasmExec {
 	}
 
 	// Internal Wasm->Wasm or Wasm->Host call
-	static function invokeDirect(ref:WasmFuncRef, callerSlots:Vector<I64>, callerRefs:Null<Vector<Dynamic>>, argBase:Int, resBase:Int):Void {
+	static function invokeDirect(ref:WasmFuncRef, callerSlots:Vector<I64>, callerRefs:Null<Vector<Dynamic>>, callerV128Hi:Null<Vector<I64>>, argBase:Int,
+			resBase:Int):Void {
 		var type = ref.type;
 		var nParams = type.params.length;
 		var nRes = type.results.length;
@@ -713,17 +746,24 @@ class WasmExec {
 		var calleeSlots = new Vector<I64>(slotCount > 0 ? slotCount : 1);
 		for (i in 0...calleeSlots.length) calleeSlots[i] = I64_ZERO;
 		var calleeRefs:Null<Vector<Dynamic>> = ir.hasRefs ? new Vector<Dynamic>(slotCount > 0 ? slotCount : 1) : null;
+		var calleeV128Hi:Null<Vector<I64>> = null;
+		if (ir.hasSimd) {
+			calleeV128Hi = new Vector<I64>(slotCount > 0 ? slotCount : 1);
+			for (i in 0...calleeV128Hi.length) calleeV128Hi[i] = I64_ZERO;
+		}
 
 		for (i in 0...nParams) {
 			calleeSlots[i] = callerSlots[argBase + i];
 			if (calleeRefs != null && callerRefs != null) calleeRefs[i] = callerRefs[argBase + i];
+			if (calleeV128Hi != null && callerV128Hi != null) calleeV128Hi[i] = callerV128Hi[argBase + i];
 		}
 
-		execIr(ref.instance, fn, ir, calleeSlots, calleeRefs);
+		execIr(ref.instance, fn, ir, calleeSlots, calleeRefs, calleeV128Hi);
 
 		for (i in 0...nRes) {
 			callerSlots[resBase + i] = calleeSlots[i];
 			if (callerRefs != null && calleeRefs != null) callerRefs[resBase + i] = calleeRefs[i];
+			if (callerV128Hi != null && calleeV128Hi != null) callerV128Hi[resBase + i] = calleeV128Hi[i];
 		}
 	}
 
@@ -745,8 +785,9 @@ class WasmExec {
 
 	// ---- Flat-slot IR Interpreter + JIT dispatch
 
-	public static function execIr(inst:WasmInstance, fn:WasmFunc, ir:WasmIr, slots:Vector<I64>, refs:Vector<Dynamic>):Void {
-		if (callDepth >= MAX_CALL_DEPTH) throw new WasmError("runtime", "call stack exhausted");
+	public static function execIr(inst:WasmInstance, fn:WasmFunc, ir:WasmIr, slots:Vector<I64>, refs:Vector<Dynamic>,
+			v128Hi:Null<Vector<I64>> = null):Void {
+		if (callDepth >= MAX_CALL_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 		callDepth++;
 		try {
 			fn.callCount++;
@@ -760,7 +801,7 @@ class WasmExec {
 				callDepth--;
 				return;
 			}
-			runLoop(inst, ir, slots, refs);
+			runLoop(inst, ir, slots, refs, v128Hi);
 			callDepth--;
 		} catch (e:Dynamic) {
 			callDepth--;
@@ -768,14 +809,16 @@ class WasmExec {
 		}
 	}
 
-	static function runLoop(inst:WasmInstance, ir:WasmIr, slots:Vector<I64>, refs:Null<Vector<Dynamic>>):Void {
+	static function runLoop(inst:WasmInstance, ir:WasmIr, slots:Vector<I64>, refs:Null<Vector<Dynamic>>, v128Hi:Null<Vector<I64>>):Void {
 		var code = ir.code;
 		var opCount = ir.opCount;
 		var i64Consts = ir.i64Consts;
 		var f64Consts = ir.f64Consts;
 		var memOffsets = ir.memOffsets;
+		var memIdxs = ir.memIdxs;
+		var v128Consts = ir.v128Consts;
 		var brTables = ir.brTables;
-		var mem0:Null<WasmMemory> = inst.memories.length > 0 ? inst.memories[0] : null;
+		var memories = inst.memories;
 		var pc = 0;
 
 		while (pc < opCount) {
@@ -821,12 +864,14 @@ class WasmExec {
 							while (k >= 0) {
 								slots[cDst + k] = slots[cSrc + k];
 								if (refs != null) refs[cDst + k] = refs[cSrc + k];
+								if (v128Hi != null) v128Hi[cDst + k] = v128Hi[cSrc + k];
 								k--;
 							}
 						} else {
 							for (k in 0...cCnt) {
 								slots[cDst + k] = slots[cSrc + k];
 								if (refs != null) refs[cDst + k] = refs[cSrc + k];
+								if (v128Hi != null) v128Hi[cDst + k] = v128Hi[cSrc + k];
 							}
 						}
 					}
@@ -836,27 +881,29 @@ class WasmExec {
 						for (k in 0...a) {
 							slots[k] = slots[dst + k];
 							if (refs != null) refs[k] = refs[dst + k];
+							if (v128Hi != null) v128Hi[k] = v128Hi[dst + k];
 						}
 					}
 					return;
 				case WasmIr.OP_CALL:
-					invokeDirect(inst.funcs[a], slots, refs, dst, b);
+					invokeDirect(inst.funcs[a], slots, refs, v128Hi, dst, b);
 				case WasmIr.OP_CALL_INDIRECT:
 					var tableIdx = b >>> 16;
 					var idxSlot = b & 0xFFFF;
-					var elemIdx = u32ToI64(slots[idxSlot].toInt());
 					var tbl = inst.tables[tableIdx];
-					if (elemIdx >= (tbl.elems.length : I64)) throw new WasmError("runtime", "undefined element");
+					var elemIdx = addrOf(slots[idxSlot], tbl.is64);
+					if (!u64Lt(elemIdx, (tbl.elems.length : I64))) throw new WasmError("runtime", "undefined element");
 					var entry:Dynamic = tbl.elems[elemIdx.toInt()];
 					if (entry == null || !Std.isOfType(entry, WasmFuncRef)) throw new WasmError("runtime", "uninitialized element");
 					var target:WasmFuncRef = cast entry;
 					if (!funcTypesEqual(target.type, inst.module.types[a])) {
 						throw new WasmError("runtime", "indirect call type mismatch");
 					}
-					invokeDirect(target, slots, refs, dst, dst);
+					invokeDirect(target, slots, refs, v128Hi, dst, dst);
 				case WasmIr.OP_MOV:
 					slots[dst] = slots[a];
 					if (refs != null) refs[dst] = refs[a];
+					if (v128Hi != null) v128Hi[dst] = v128Hi[a];
 				case WasmIr.OP_MOV_RANGE:
 					if (b > 0 && dst != a) {
 						if (dst > a) {
@@ -864,12 +911,14 @@ class WasmExec {
 							while (k >= 0) {
 								slots[dst + k] = slots[a + k];
 								if (refs != null) refs[dst + k] = refs[a + k];
+								if (v128Hi != null) v128Hi[dst + k] = v128Hi[a + k];
 								k--;
 							}
 						} else {
 							for (k in 0...b) {
 								slots[dst + k] = slots[a + k];
 								if (refs != null) refs[dst + k] = refs[a + k];
+								if (v128Hi != null) v128Hi[dst + k] = v128Hi[a + k];
 							}
 						}
 					}
@@ -879,6 +928,7 @@ class WasmExec {
 					var src = slots[b].toInt() != 0 ? s1 : s2;
 					slots[dst] = slots[src];
 					if (refs != null) refs[dst] = refs[src];
+					if (v128Hi != null) v128Hi[dst] = v128Hi[src];
 
 				// ---- Constants & Refs
 				case WasmIr.OP_I32_CONST:
@@ -889,6 +939,20 @@ class WasmExec {
 					slots[dst] = u32ToI64(a);
 				case WasmIr.OP_F64_CONST:
 					slots[dst] = f64ToSlot(f64Consts[a]);
+				case WasmIr.OP_V128_CONST:
+					slots[dst] = v128Consts[a << 1];
+					v128Hi[dst] = v128Consts[(a << 1) + 1];
+				case WasmIr.OP_SIMD_UN:
+					WasmSimd.execUn(b, slots, v128Hi, dst, a);
+				case WasmIr.OP_SIMD_BIN:
+					WasmSimd.execBin(b, slots, v128Hi, dst, a >>> 16, a & 0xFFFF);
+				case WasmIr.OP_SIMD_TERN:
+					WasmSimd.execTern(b >>> 16, slots, v128Hi, v128Consts, dst, a >>> 16, a & 0xFFFF, b & 0xFFFF);
+				case WasmIr.OP_SIMD_MEM:
+					var memArgIdx = a & 0xFFFF;
+					WasmSimd.execMem(memories[memIdxs[memArgIdx]], memOffsets[memArgIdx], b >>> 8, b & 0xFF, slots, v128Hi, dst, a >>> 16);
+				case WasmIr.OP_SIMD_LANE:
+					WasmSimd.execLane(b >>> 8, b & 0xFF, slots, v128Hi, dst, a >>> 16, a & 0xFFFF);
 				case WasmIr.OP_REF_NULL:
 					if (refs != null) refs[dst] = null;
 					slots[dst] = I64_ZERO;
@@ -906,6 +970,7 @@ class WasmExec {
 						slots[dst] = g.refVal == null ? I64_ZERO : I64_ONE;
 					} else {
 						slots[dst] = g.i64Val;
+						if (g.valType == WasmTypes.V128 && v128Hi != null) v128Hi[dst] = g.v128Hi;
 					}
 				case WasmIr.OP_GLOBAL_SET:
 					var g = inst.globals[a];
@@ -914,121 +979,155 @@ class WasmExec {
 					} else {
 						var v = slots[dst];
 						g.i64Val = v;
-						if (g.valType == WasmTypes.F32) g.f64Val = slotToF32(v);
+						if (g.valType == WasmTypes.V128 && v128Hi != null) g.v128Hi = v128Hi[dst];
+						else if (g.valType == WasmTypes.F32) g.f64Val = slotToF32(v);
 						else if (g.valType == WasmTypes.F64) g.f64Val = slotToF64(v);
 					}
 
 				// ---- Memory Loads
 				case WasmIr.OP_I32_LOAD:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 4);
-					slots[dst] = (mem0.data.getInt32(p) : I64);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 4);
+					slots[dst] = (m.data.getInt32(p) : I64);
 				case WasmIr.OP_I64_LOAD:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 8);
-					slots[dst] = makeI64(mem0.data.getInt32(p + 4), mem0.data.getInt32(p));
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 8);
+					slots[dst] = makeI64(m.data.getInt32(p + 4), m.data.getInt32(p));
 				case WasmIr.OP_F32_LOAD:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 4);
-					slots[dst] = u32ToI64(mem0.data.getInt32(p));
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 4);
+					slots[dst] = u32ToI64(m.data.getInt32(p));
 				case WasmIr.OP_F64_LOAD:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 8);
-					slots[dst] = makeI64(mem0.data.getInt32(p + 4), mem0.data.getInt32(p));
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 8);
+					slots[dst] = makeI64(m.data.getInt32(p + 4), m.data.getInt32(p));
 				case WasmIr.OP_I32_LOAD8_S:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 1);
-					var v = mem0.data.get(p);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 1);
+					var v = m.data.get(p);
 					slots[dst] = ((v >= 128 ? v - 256 : v) : I64);
 				case WasmIr.OP_I32_LOAD8_U:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 1);
-					slots[dst] = (mem0.data.get(p) : I64);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 1);
+					slots[dst] = (m.data.get(p) : I64);
 				case WasmIr.OP_I32_LOAD16_S:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 2);
-					var v = mem0.data.getUInt16(p);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 2);
+					var v = m.data.getUInt16(p);
 					slots[dst] = ((v >= 32768 ? v - 65536 : v) : I64);
 				case WasmIr.OP_I32_LOAD16_U:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 2);
-					slots[dst] = (mem0.data.getUInt16(p) : I64);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 2);
+					slots[dst] = (m.data.getUInt16(p) : I64);
 				case WasmIr.OP_I64_LOAD8_S:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 1);
-					var v = mem0.data.get(p);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 1);
+					var v = m.data.get(p);
 					slots[dst] = ((v >= 128 ? v - 256 : v) : I64);
 				case WasmIr.OP_I64_LOAD8_U:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 1);
-					slots[dst] = (mem0.data.get(p) : I64);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 1);
+					slots[dst] = (m.data.get(p) : I64);
 				case WasmIr.OP_I64_LOAD16_S:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 2);
-					var v = mem0.data.getUInt16(p);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 2);
+					var v = m.data.getUInt16(p);
 					slots[dst] = ((v >= 32768 ? v - 65536 : v) : I64);
 				case WasmIr.OP_I64_LOAD16_U:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 2);
-					slots[dst] = (mem0.data.getUInt16(p) : I64);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 2);
+					slots[dst] = (m.data.getUInt16(p) : I64);
 				case WasmIr.OP_I64_LOAD32_S:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 4);
-					slots[dst] = (mem0.data.getInt32(p) : I64);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 4);
+					slots[dst] = (m.data.getInt32(p) : I64);
 				case WasmIr.OP_I64_LOAD32_U:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 4);
-					slots[dst] = u32ToI64(mem0.data.getInt32(p));
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 4);
+					slots[dst] = u32ToI64(m.data.getInt32(p));
 
 				// ---- Memory Stores
 				case WasmIr.OP_I32_STORE | WasmIr.OP_F32_STORE:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 4);
-					mem0.data.setInt32(p, slots[dst].toInt());
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 4);
+					m.data.setInt32(p, slots[dst].toInt());
 				case WasmIr.OP_I64_STORE | WasmIr.OP_F64_STORE:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 8);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 8);
 					var v = slots[dst];
-					mem0.data.setInt32(p, i64Lo(v));
-					mem0.data.setInt32(p + 4, i64Hi(v));
+					m.data.setInt32(p, i64Lo(v));
+					m.data.setInt32(p + 4, i64Hi(v));
 				case WasmIr.OP_I32_STORE8 | WasmIr.OP_I64_STORE8:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 1);
-					mem0.data.set(p, slots[dst].toInt() & 0xFF);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 1);
+					m.data.set(p, slots[dst].toInt() & 0xFF);
 				case WasmIr.OP_I32_STORE16 | WasmIr.OP_I64_STORE16:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 2);
-					mem0.data.setUInt16(p, slots[dst].toInt() & 0xFFFF);
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 2);
+					m.data.setUInt16(p, slots[dst].toInt() & 0xFFFF);
 				case WasmIr.OP_I64_STORE32:
-					var p = checkMem(mem0, slots[a].toInt(), memOffsets[b], 4);
-					mem0.data.setInt32(p, slots[dst].toInt());
+					var m = memories[memIdxs[b]];
+					var p = checkMem(m, slots[a], memOffsets[b], 4);
+					m.data.setInt32(p, slots[dst].toInt());
 
 				// ---- Memory Size / Grow / Bulk
 				case WasmIr.OP_MEM_SIZE:
-					slots[dst] = (inst.memories[a].pages : I64);
+					slots[dst] = (memories[a].pages : I64);
 				case WasmIr.OP_MEM_GROW:
-					var mem = inst.memories[b];
-					var delta = slots[a].toInt();
-					slots[dst] = (mem.grow(delta) : I64);
+					var mem = memories[b];
+					var delta64 = addrOf(slots[a], mem.is64);
+					if (u64Gt(delta64, (WasmTypes.MAX_MEM_PAGES : I64))) {
+						slots[dst] = I64_NEG1;
+					} else {
+						slots[dst] = (mem.grow(delta64.toInt()) : I64);
+					}
 				case WasmIr.OP_MEM_COPY:
-					var d = u32ToI64(slots[dst].toInt());
-					var s = u32ToI64(slots[a].toInt());
-					var n = u32ToI64(slots[b].toInt());
-					var len:I64 = (mem0.data.length : I64);
-					if (d + n > len || s + n > len) throw new WasmError("runtime", "out of bounds memory access");
-					if (n > I64_ZERO) mem0.data.blit(d.toInt(), mem0.data, s.toInt(), n.toInt());
-				case WasmIr.OP_MEM_FILL:
-					var d = u32ToI64(slots[dst].toInt());
-					var v = slots[a].toInt() & 0xFF;
-					var n = u32ToI64(slots[b].toInt());
-					if (d + n > (mem0.data.length : I64)) throw new WasmError("runtime", "out of bounds memory access");
-					if (n > I64_ZERO) mem0.data.fill(d.toInt(), n.toInt(), v);
-				case WasmIr.OP_MEM_INIT:
+					var dstMem = memories[dst >>> 16];
+					var srcMem = memories[dst & 0xFFFF];
 					var dSlot = a >>> 16;
 					var sSlot = a & 0xFFFF;
-					var d = u32ToI64(slots[dSlot].toInt());
+					var d = addrOf(slots[dSlot], dstMem.is64);
+					var s = addrOf(slots[sSlot], srcMem.is64);
+					var n = addrOf(slots[b], dstMem.is64 && srcMem.is64);
+					if (!inRange(d, n, (dstMem.data.length : I64)) || !inRange(s, n, (srcMem.data.length : I64))) {
+						throw new WasmError("runtime", "out of bounds memory access");
+					}
+					if (n > I64_ZERO) dstMem.data.blit(d.toInt(), srcMem.data, s.toInt(), n.toInt());
+				case WasmIr.OP_MEM_FILL:
+					var m = memories[dst];
+					var dSlot = a >>> 16;
+					var vSlot = a & 0xFFFF;
+					var d = addrOf(slots[dSlot], m.is64);
+					var v = slots[vSlot].toInt() & 0xFF;
+					var n = addrOf(slots[b], m.is64);
+					if (!inRange(d, n, (m.data.length : I64))) throw new WasmError("runtime", "out of bounds memory access");
+					if (n > I64_ZERO) m.data.fill(d.toInt(), n.toInt(), v);
+				case WasmIr.OP_MEM_INIT:
+					var m = memories[dst >>> 16];
+					var dataIdx = dst & 0xFFFF;
+					var dSlot = a >>> 16;
+					var sSlot = a & 0xFFFF;
+					var d = addrOf(slots[dSlot], m.is64);
 					var s = u32ToI64(slots[sSlot].toInt());
 					var n = u32ToI64(slots[b].toInt());
-					var segLen:I64 = inst.droppedDatas[dst] ? I64_ZERO : (inst.module.datas[dst].bytes.length : I64);
-					if (d + n > (mem0.data.length : I64) || s + n > segLen) throw new WasmError("runtime", "out of bounds memory access");
-					if (n > I64_ZERO) mem0.data.blit(d.toInt(), inst.module.datas[dst].bytes, s.toInt(), n.toInt());
+					var segLen:I64 = inst.droppedDatas[dataIdx] ? I64_ZERO : (inst.module.datas[dataIdx].bytes.length : I64);
+					if (!inRange(d, n, (m.data.length : I64)) || !inRange(s, n, segLen)) throw new WasmError("runtime", "out of bounds memory access");
+					if (n > I64_ZERO) m.data.blit(d.toInt(), inst.module.datas[dataIdx].bytes, s.toInt(), n.toInt());
 				case WasmIr.OP_DATA_DROP:
 					inst.droppedDatas[a] = true;
 
 				// ---- Table Ops
 				case WasmIr.OP_TABLE_GET:
-					var idx = u32ToI64(slots[a].toInt());
 					var tbl = inst.tables[b];
-					if (idx >= (tbl.elems.length : I64)) throw new WasmError("runtime", "out of bounds table access");
+					var idx = addrOf(slots[a], tbl.is64);
+					if (!u64Lt(idx, (tbl.elems.length : I64))) throw new WasmError("runtime", "out of bounds table access");
 					var v:Dynamic = tbl.elems[idx.toInt()];
 					if (refs != null) refs[dst] = v;
 					slots[dst] = v == null ? I64_ZERO : I64_ONE;
 				case WasmIr.OP_TABLE_SET:
-					var idx = u32ToI64(slots[dst].toInt());
 					var tbl = inst.tables[b];
-					if (idx >= (tbl.elems.length : I64)) throw new WasmError("runtime", "out of bounds table access");
+					var idx = addrOf(slots[dst], tbl.is64);
+					if (!u64Lt(idx, (tbl.elems.length : I64))) throw new WasmError("runtime", "out of bounds table access");
 					tbl.elems[idx.toInt()] = refs != null ? refs[a] : null;
 				case WasmIr.OP_TABLE_SIZE:
 					slots[dst] = (inst.tables[a].elems.length : I64);
@@ -1037,14 +1136,19 @@ class WasmExec {
 					var deltaSlot = a & 0xFFFF;
 					var tbl = inst.tables[b];
 					var initV:Dynamic = refs != null ? refs[valSlot] : null;
-					slots[dst] = (tbl.grow(slots[deltaSlot].toInt(), initV) : I64);
+					var delta64 = addrOf(slots[deltaSlot], tbl.is64);
+					if (u64Gt(delta64, (10000000 : I64))) {
+						slots[dst] = I64_NEG1;
+					} else {
+						slots[dst] = (tbl.grow(delta64.toInt(), initV) : I64);
+					}
 				case WasmIr.OP_TABLE_FILL:
 					var iSlot = a >>> 16;
 					var valSlot = a & 0xFFFF;
-					var idx = u32ToI64(slots[iSlot].toInt());
-					var n = u32ToI64(slots[b].toInt());
 					var tbl = inst.tables[dst];
-					if (idx + n > (tbl.elems.length : I64)) throw new WasmError("runtime", "out of bounds table access");
+					var idx = addrOf(slots[iSlot], tbl.is64);
+					var n = addrOf(slots[b], tbl.is64);
+					if (!inRange(idx, n, (tbl.elems.length : I64))) throw new WasmError("runtime", "out of bounds table access");
 					var val:Dynamic = refs != null ? refs[valSlot] : null;
 					var base = idx.toInt();
 					var cnt = n.toInt();
@@ -1054,12 +1158,12 @@ class WasmExec {
 					var srcTblIdx = dst & 0xFFFF;
 					var dSlot = a >>> 16;
 					var sSlot = a & 0xFFFF;
-					var d = u32ToI64(slots[dSlot].toInt());
-					var s = u32ToI64(slots[sSlot].toInt());
-					var n = u32ToI64(slots[b].toInt());
 					var dstTbl = inst.tables[dstTblIdx];
 					var srcTbl = inst.tables[srcTblIdx];
-					if (d + n > (dstTbl.elems.length : I64) || s + n > (srcTbl.elems.length : I64)) {
+					var d = addrOf(slots[dSlot], dstTbl.is64);
+					var s = addrOf(slots[sSlot], srcTbl.is64);
+					var n = addrOf(slots[b], dstTbl.is64 && srcTbl.is64);
+					if (!inRange(d, n, (dstTbl.elems.length : I64)) || !inRange(s, n, (srcTbl.elems.length : I64))) {
 						throw new WasmError("runtime", "out of bounds table access");
 					}
 					var di = d.toInt();
@@ -1079,12 +1183,12 @@ class WasmExec {
 					var elemIdx = dst & 0xFFFF;
 					var dSlot = a >>> 16;
 					var sSlot = a & 0xFFFF;
-					var d = u32ToI64(slots[dSlot].toInt());
+					var tbl = inst.tables[tblIdx];
+					var d = addrOf(slots[dSlot], tbl.is64);
 					var s = u32ToI64(slots[sSlot].toInt());
 					var n = u32ToI64(slots[b].toInt());
-					var tbl = inst.tables[tblIdx];
 					var segLen:I64 = inst.droppedElems[elemIdx] ? I64_ZERO : (inst.module.elems[elemIdx].init.length : I64);
-					if (d + n > (tbl.elems.length : I64) || s + n > segLen) {
+					if (!inRange(d, n, (tbl.elems.length : I64)) || !inRange(s, n, segLen)) {
 						throw new WasmError("runtime", "out of bounds table access");
 					}
 					var di = d.toInt();
@@ -1266,12 +1370,12 @@ class WasmExec {
 					slots[dst] = u32ToI64(slots[a].toInt() ^ 0x80000000);
 				case WasmIr.OP_F32_CEIL:
 					var x = slotToF32(slots[a]);
-					var r = Math.isNaN(x) || !Math.isFinite(x) || x == 0.0 ? x : Math.fceil(x);
+					var r = Math.isNaN(x) ? Math.NaN : (!Math.isFinite(x) || x == 0.0 ? x : Math.fceil(x));
 					if (r == 0.0 && x < 0.0) r = -0.0;
 					slots[dst] = f32ToSlot(r);
 				case WasmIr.OP_F32_FLOOR:
 					var x = slotToF32(slots[a]);
-					var r = Math.isNaN(x) || !Math.isFinite(x) || x == 0.0 ? x : Math.ffloor(x);
+					var r = Math.isNaN(x) ? Math.NaN : (!Math.isFinite(x) || x == 0.0 ? x : Math.ffloor(x));
 					slots[dst] = f32ToSlot(r);
 				case WasmIr.OP_F32_TRUNC:
 					slots[dst] = f32ToSlot(truncF64(slotToF32(slots[a])));
@@ -1314,12 +1418,12 @@ class WasmExec {
 					slots[dst] = slots[a] ^ I64_MIN;
 				case WasmIr.OP_F64_CEIL:
 					var x = slotToF64(slots[a]);
-					var r = Math.isNaN(x) || !Math.isFinite(x) || x == 0.0 ? x : Math.fceil(x);
+					var r = Math.isNaN(x) ? Math.NaN : (!Math.isFinite(x) || x == 0.0 ? x : Math.fceil(x));
 					if (r == 0.0 && x < 0.0) r = -0.0;
 					slots[dst] = f64ToSlot(r);
 				case WasmIr.OP_F64_FLOOR:
 					var x = slotToF64(slots[a]);
-					var r = Math.isNaN(x) || !Math.isFinite(x) || x == 0.0 ? x : Math.ffloor(x);
+					var r = Math.isNaN(x) ? Math.NaN : (!Math.isFinite(x) || x == 0.0 ? x : Math.ffloor(x));
 					slots[dst] = f64ToSlot(r);
 				case WasmIr.OP_F64_TRUNC:
 					slots[dst] = f64ToSlot(truncF64(slotToF64(slots[a])));
@@ -1490,12 +1594,13 @@ class WasmExec {
 		}
 	}
 
-	static inline function checkMem(mem:Null<WasmMemory>, addr:Int, offset:I64, width:Int):Int {
+	static inline function checkMem(mem:Null<WasmMemory>, addrSlot:I64, offset:I64, width:Int):Int {
 		if (mem == null) throw new WasmError("runtime", "out of bounds memory access");
-		var ea:I64 = u32ToI64(addr) + offset;
-		if (ea < I64_ZERO || ea + (width : I64) > (mem.data.length : I64)) {
-			throw new WasmError("runtime", "out of bounds memory access");
-		}
+		var base:I64 = mem.is64 ? addrSlot : u32ToI64(addrSlot.toInt());
+		var len:I64 = (mem.data.length : I64);
+		if (!inRange(base, offset, len)) throw new WasmError("runtime", "out of bounds memory access");
+		var ea:I64 = base + offset;
+		if (!inRange(ea, (width : I64), len)) throw new WasmError("runtime", "out of bounds memory access");
 		return ea.toInt();
 	}
 }

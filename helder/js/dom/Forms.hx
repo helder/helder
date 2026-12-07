@@ -772,26 +772,7 @@ class Forms {
 					else el.setAttribute("hidden", "");
 				}
 			});
-			// HTML 6.7: contentEditable enumerated with SyntaxError on invalid values
-			attr(h, "contentEditable", t -> {
-				var v = element(t).getAttribute("contenteditable");
-				if (v == null) return "inherit";
-				return switch Names.lower(v) {
-					case "" | "true": "true";
-					case "false": "false";
-					case "plaintext-only": "plaintext-only";
-					case _: "inherit";
-				}
-			}, (t, v) -> {
-				var s = str(v);
-				switch Names.lower(s) {
-					case "inherit": element(t).removeAttribute("contenteditable");
-					case "true": element(t).setAttribute("contenteditable", "true");
-					case "false": element(t).setAttribute("contenteditable", "false");
-					case "plaintext-only": element(t).setAttribute("contenteditable", "plaintext-only");
-					case _: throw new DOMException("The value provided ('" + s + "') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.", "SyntaxError");
-				}
-			});
+			// (contentEditable is defined on HTMLElement.prototype by Editing.setup())
 			attr(h, "draggable", t -> {
 				var el = element(t);
 				var v = Names.lower(el.getAttribute("draggable") ?? "");

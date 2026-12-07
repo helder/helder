@@ -552,15 +552,7 @@ class Nodes {
 			return undef();
 		});
 
-		attr(h, "isContentEditable", t -> {
-			var e:Null<Element> = element(t);
-			while (e != null) {
-				var v = e.getAttribute("contenteditable");
-				if (v != null) return v == "" || v.toLowerCase() == "true" || v.toLowerCase() == "plaintext-only";
-				e = e.parentElement;
-			}
-			return false;
-		});
+		Editing.setup();
 		attr(h, "popover", t -> {
 			var v = helder.engine.dom.TopLayer.popoverState(element(t));
 			return v;

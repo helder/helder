@@ -79,7 +79,7 @@ class WasmJit {
 
 	public static function tryCompile(mod:WasmModule, fn:WasmFunc, ir:WasmIr):Null<WasmJitCode> {
 		if (!enabled || !JitMem.isAvailable()) return null;
-		if (ir == null || ir.hasRefs || ir.hasCalls || ir.hasGlobals || ir.hasMemGrow) {
+		if (ir == null || ir.hasRefs || ir.hasCalls || ir.hasGlobals || ir.hasMemGrow || ir.hasSimd) {
 			fn.jitFailed = true;
 			return null;
 		}
@@ -264,7 +264,7 @@ class WasmJit {
 		a.emit(0xB8606800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
 
 	static inline function aLdrswIdx(a:Arm64, rt:Int, rn:Int, rm:Int):Void
-		a.emit(0xB8806800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
+		a.emit(0xB8A06800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
 
 	static inline function aLdrXByteIdx(a:Arm64, rt:Int, rn:Int, rm:Int):Void
 		a.emit(0xF8606800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
