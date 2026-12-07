@@ -29,10 +29,12 @@ const SPARSE = [
   '/WebCryptoAPI/', '/workers/', '/xhr/', '/import-maps/',
   '/streams/', '/compression/', '/FileAPI/', '/console/', '/mimesniff/', '/wasm/',
 ]
-let SUITES = [
-  'encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI',
-  'workers', 'xhr', 'import-maps',
-  'streams', 'compression', 'FileAPI', 'console', 'mimesniff', 'wasm',
+const DOM_SUITES = [
+  'dom', 'custom-elements', 'shadow-dom', 'html/semantics/forms', 'html/dom',
+  'html/browsers/history/the-location-interface', 'selection',
+  'css/cssom', 'css/cssom-view', 'css/selectors',
+  'domxpath', 'uievents', 'pointerevents', 'user-timing', 'webmessaging',
+  'editing/run', 'editing/plaintext-only',
 ]
 const KITESURF_BASELINE = {
   encoding: '1,140,000 (100%)',
@@ -89,11 +91,18 @@ let LIMIT = 4000
 let JOBS = Math.min(4, Math.max(1, os.cpus().length))
 let MAX_RSS_MB = 512
 const filters = []
+let SUITES = [
+  'encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI',
+  'workers', 'xhr', 'import-maps',
+  'streams', 'compression', 'FileAPI', 'console', 'mimesniff', 'wasm',
+]
+let useDomSuites = false
 for (const a of args) {
   if (a === '--checkout') wantCheckout = true
   else if (a === '--compiled') compiled = true
   else if (a === '--rebuild') rebuild = true
   else if (a === '--verbose') verbose = true
+  else if (a === '--dom') useDomSuites = true
   else if (a.startsWith('--root=')) root = a.slice(7)
   else if (a.startsWith('--batch=')) BATCH = Math.max(1, Number(a.slice(8)) || 20)
   else if (a.startsWith('--limit=')) LIMIT = Math.max(200, Number(a.slice(8)) || 4000)
@@ -103,8 +112,15 @@ for (const a of args) {
 }
 if (BATCH === null) BATCH = compiled ? 20 : 32
 
-// (another checkout's suites through the interpreter, as the browser runs them: --root=bin/wpt dom shadow-dom)
-if (root) SUITES = filters.filter(f => fs.existsSync(path.join(root, f)) && fs.statSync(path.join(root, f)).isDirectory())
+// (another checkout's suites through the interpreter, as the browser runs them: --root=bin/wpt dom shadow-dom, or --dom)
+if (useDomSuites) {
+  if (!root) root = 'bin/wpt'
+  SUITES = filters.length
+    ? filters.filter(f => fs.existsSync(path.join(root, f)) && fs.statSync(path.join(root, f)).isDirectory())
+    : DOM_SUITES.filter(s => fs.existsSync(path.join(root, s)))
+} else if (root) {
+  SUITES = filters.filter(f => fs.existsSync(path.join(root, f)) && fs.statSync(path.join(root, f)).isDirectory())
+}
 const wpt = path.resolve(root ?? 'bin/wpt-web')
 const work = path.resolve(`bin/wpt-web-work/work-${process.pid}`)
 const reportDir = path.resolve('bin/wpt-web-report')
@@ -2319,6 +2335,15 @@ async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port, p
       'latin1',
     )
     res.rawEnd(Buffer.concat([head, content]))
+    return true
+  }
+
+  // dom/nodes/encoding.py
+  if (base === 'encoding.py') {
+    const label = q.get('label') ?? ''
+    const escaped = label.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    const outBody = Buffer.from(`<!doctype html><meta charset="${escaped}">`, 'utf8')
+    res.send(200, 'OK', [['Content-Type', 'text/html']], outBody, isHead)
     return true
   }
 

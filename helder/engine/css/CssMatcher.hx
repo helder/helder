@@ -7,9 +7,12 @@ import helder.engine.dom.Document;
 import helder.engine.dom.DocumentFragment;
 import helder.engine.dom.Element;
 import helder.engine.dom.ElementState;
+import helder.engine.dom.HTMLInputElement;
 import helder.engine.dom.HTMLOptionElement;
+import helder.engine.dom.HTMLTextAreaElement;
 import helder.engine.dom.Node;
 import helder.engine.dom.Slots;
+import helder.engine.dom.Text;
 
 using StringTools;
 
@@ -22,6 +25,9 @@ using StringTools;
 class CssMatcher {
 	static inline var HTML = "http://www.w3.org/1999/xhtml";
 	static inline var XML = "http://www.w3.org/XML/1998/namespace";
+
+	// Opt-in validity hook for form-associated custom elements (0 = not candidate, 1 = valid, -1 = invalid)
+	public static var customValidity:Null<Element->Int> = null;
 
 	// scope: what :scope is (null: the root element)
 	// cache: :has()'s results kept while the tree does not change (a style pass's)
@@ -312,8 +318,12 @@ class CssMatcher {
 			case ReadOnly: !readWrite(el);
 			case PlaceholderShown: placeholderShown(el);
 			case Defined: el.namespaceURI != HTML || el.localName.indexOf("-") < 0;
-			case Valid: requirable(el) && !invalid(el);
-			case Invalid: requirable(el) && invalid(el);
+			case Valid:
+				var cv = customValidity != null ? customValidity(el) : 0;
+				cv != 0 ? cv > 0 : (requirable(el) && !invalid(el));
+			case Invalid:
+				var cv = customValidity != null ? customValidity(el) : 0;
+				cv != 0 ? cv < 0 : (requirable(el) && invalid(el));
 			case State(bits, _): (el.state & bits) != 0;
 			case Never(_) | Host(_) | HostContext(_): false;
 		}
@@ -414,17 +424,166 @@ class CssMatcher {
 		return true;
 	}
 
-	// (true: right to left, by the nearest dir attribute of ltr or rtl along the flat tree; auto and none: left to right)
+	// Classify first strong Unicode Bidi character: 1 = L (LTR), -1 = R/AL (RTL), 0 = none.
+	static function strongDir(s:String):Int {
+		var i = 0;
+		var n = s.length;
+		while (i < n) {
+			var c = s.fastCodeAt(i);
+			i++;
+			if (c >= 0xD800 && c <= 0xDBFF && i < n) {
+				var lo = s.fastCodeAt(i);
+				if (lo >= 0xDC00 && lo <= 0xDFFF) {
+					c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+					i++;
+				}
+			}
+			// Fast ASCII path
+			if (c < 0x80) {
+				if ((c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)) return 1;
+				continue;
+			}
+			// Strong RTL (Hebrew, Arabic, Syriac, Thaana, NKo, Samaritan, Mandaic, Presentation Forms, RLM, SMP RTL)
+			if ((c >= 0x0590 && c <= 0x05FF)
+				|| (c >= 0x0600 && c <= 0x06FF && !(c >= 0x0610 && c <= 0x061A) && !(c >= 0x064B && c <= 0x065F)
+					&& !(c >= 0x0660 && c <= 0x0669) && c != 0x0670 && !(c >= 0x06D6 && c <= 0x06ED) && !(c >= 0x06F0 && c <= 0x06F9))
+				|| (c >= 0x0700 && c <= 0x08FF)
+				|| c == 0x200F
+				|| (c >= 0xFB1D && c <= 0xFDFF && c != 0xFD3E && c != 0xFD3F)
+				|| (c >= 0xFE70 && c <= 0xFEFC)
+				|| (c >= 0x10800 && c <= 0x10FFF)
+				|| (c >= 0x1E800 && c <= 0x1EFFF)) {
+				return -1;
+			}
+			// Strong LTR (Latin Extended, Greek, Cyrillic, Armenian, Indic..CJK, Hangul, LRM, Fullwidth letters)
+			if ((c >= 0x00C0 && c <= 0x02B8 && c != 0x00D7 && c != 0x00F7)
+				|| (c >= 0x0370 && c <= 0x058F)
+				|| (c >= 0x0900 && c <= 0x1FFF)
+				|| c == 0x200E
+				|| (c >= 0x2C00 && c <= 0x2FEF)
+				|| (c >= 0x3041 && c <= 0x9FFF)
+				|| (c >= 0xA000 && c <= 0xD7AF)
+				|| (c >= 0xF900 && c <= 0xFAFF)
+				|| (c >= 0xFF21 && c <= 0xFF3A)
+				|| (c >= 0xFF41 && c <= 0xFF5A)
+				|| (c >= 0xFF66 && c <= 0xFFDC)) {
+				return 1;
+			}
+		}
+		return 0;
+	}
+
+	static function shadowIncludingParentElement(e:Element):Null<Element> {
+		var p = e.parentNode;
+		if (p == null) return null;
+		if (p.nodeType == Node.ELEMENT_NODE) return cast p;
+		return Slots.hostOf(p);
+	}
+
+	static function hasValidDirAttr(e:Element):Bool {
+		if (e.namespaceURI != HTML) return false;
+		var d = e.getAttributeNS(null, "dir");
+		if (d == null) return false;
+		var v = Css.lower(d);
+		return v == "ltr" || v == "rtl" || v == "auto";
+	}
+
+	static function scanAutoChildren(parent:Node, depth:Int):Int {
+		if (depth > 64) return 0;
+		var c = parent.firstChild;
+		while (c != null) {
+			if (c.nodeType == Node.TEXT_NODE) {
+				var d = strongDir((cast c : Text).data);
+				if (d != 0) return d;
+			} else if (c.nodeType == Node.ELEMENT_NODE) {
+				var ce:Element = cast c;
+				if (ce.namespaceURI == HTML) {
+					var tag = ce.localName;
+					if (tag == "bdi" || tag == "script" || tag == "style" || tag == "textarea" || hasValidDirAttr(ce)) {
+						c = c.nextSibling;
+						continue;
+					}
+					if (tag == "slot" && Node.shadows != null) {
+						var sr = Slots.rootShadow(ce);
+						var host = sr != null ? Slots.hostOf(sr) : null;
+						if (host != null) {
+							return direction(host) ? -1 : 1;
+						}
+					}
+				}
+				var sub = scanAutoChildren(ce, depth + 1);
+				if (sub != 0) return sub;
+			}
+			c = c.nextSibling;
+		}
+		return 0;
+	}
+
+	static function autoDirection(el:Element):Int {
+		if (el.namespaceURI == HTML) {
+			if (el.localName == "input") {
+				var t = helder.engine.dom.Forms.type(el);
+				return switch t {
+					case "hidden" | "text" | "search" | "tel" | "url" | "email" | "password" | "submit" | "reset" | "button":
+						var val = Std.isOfType(el, HTMLInputElement) ? (cast el : HTMLInputElement).value : (el.getAttributeNS(null, "value") ?? "");
+						strongDir(val);
+					case _: 0;
+				}
+			}
+			if (el.localName == "textarea") {
+				var val = Std.isOfType(el, HTMLTextAreaElement) ? (cast el : HTMLTextAreaElement).value : el.textContent;
+				return strongDir(val);
+			}
+			if (el.localName == "slot" && Node.shadows != null) {
+				var assigned = Slots.flatSlotNodes(el);
+				if (assigned != null && assigned.length > 0) {
+					for (n in assigned) {
+						if (n.nodeType == Node.TEXT_NODE) {
+							var d = strongDir((cast n : Text).data);
+							if (d != 0) return d;
+						} else if (n.nodeType == Node.ELEMENT_NODE) {
+							var ne:Element = cast n;
+							if (ne.namespaceURI == HTML) {
+								var tag = ne.localName;
+								if (tag == "bdi" || tag == "script" || tag == "style" || tag == "textarea" || hasValidDirAttr(ne)) continue;
+							}
+							var sub = scanAutoChildren(ne, 1);
+							if (sub != 0) return sub;
+						}
+					}
+					return 0;
+				}
+			}
+		}
+		return scanAutoChildren(el, 0);
+	}
+
+	// HTML §3.2.6.4 directionality (true = rtl, false = ltr), walking shadow-including ancestors (not through <slot>).
 	static function direction(el:Element):Bool {
 		var e:Null<Element> = el;
 		while (e != null) {
-			var d = e.namespaceURI == HTML ? e.getAttributeNS(null, "dir") : null;
-			if (d != null) {
-				var v = Css.lower(d);
-				if (v == "rtl") return true;
-				if (v == "ltr") return false;
+			if (e.namespaceURI == HTML) {
+				var d = e.getAttributeNS(null, "dir");
+				if (d != null) {
+					var v = Css.lower(d);
+					if (v == "rtl") return true;
+					if (v == "ltr") return false;
+					if (v == "auto") {
+						var r = autoDirection(e);
+						if (r < 0) return true;
+						if (r > 0) return false;
+						if (e.localName == "slot") {
+							e = shadowIncludingParentElement(e);
+							continue;
+						}
+						return false;
+					}
+				}
+				if (e.localName == "bdi") {
+					return autoDirection(e) < 0;
+				}
 			}
-			e = Node.shadows == null ? e.parentElement : Slots.flatParentElement(e);
+			e = shadowIncludingParentElement(e);
 		}
 		return false;
 	}

@@ -282,8 +282,8 @@ class BlockFlow implements FormattingContext {
 		var ownEx = root || space.exclusions == null;
 		var ex = ownEx ? Exclusions.take() : space.exclusions;
 		// (absolutely positioned descendants wait for their containing block: the nearest positioned box, else the root)
-		// (layout and paint containment: the containing block of absolutely positioned and fixed descendants)
-		var cbox = box.style.containment.containingBlock;
+		// (layout/paint containment, transforms, backdrop-filter: the containing block of absolutely positioned and fixed descendants)
+		var cbox = box.style.fixedContainingBlock;
 		var owner = box.parent == null || s.positioned || cbox;
 		var ownPos = owner || space.positioned == null;
 		var positioned = ownPos ? Positioned.take() : space.positioned;

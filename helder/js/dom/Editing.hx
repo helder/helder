@@ -422,7 +422,7 @@ class Editing {
 				if (host == null) return false;
 				if (isPlaintextOnly(host)) {
 					return switch cmd {
-						case "inserttext" | "insertlinebreak" | "insertparagraph" | "delete" | "forwarddelete": true;
+						case "inserttext" | "inserthtml" | "insertlinebreak" | "insertparagraph" | "delete" | "forwarddelete": true;
 						case _: false;
 					}
 				}
@@ -457,7 +457,7 @@ class Editing {
 			case "insertunorderedlist":
 				return isInList(r, host, "ul");
 			case "justifyleft" | "justifycenter" | "justifyright" | "justifyfull":
-				var want = cmd.substr(7);
+				var want = cmd == "justifyfull" ? "justify" : cmd.substr(7);
 				var blocks = blocksInRange(r, host);
 				if (blocks.length == 0) return effectiveAlign(r.startContainer, host) == want;
 				for (b in blocks) {
@@ -527,6 +527,9 @@ class Editing {
 			case "formatblock":
 				var blk = nearestFormattableBlock(r.startContainer, host);
 				return blk != null ? blk.localName : "";
+			case "justifyleft" | "justifycenter" | "justifyright" | "justifyfull":
+				var blocks = blocksInRange(r, host);
+				return blocks.length == 0 ? effectiveAlign(r.startContainer, host) : effectiveAlign(blocks[0], host);
 			case _:
 				return "";
 		}
@@ -1032,6 +1035,7 @@ class Editing {
 	// Split an ancestor element around a descendant node so that `target` becomes
 	// the sole child chain of a newly isolated clone of `ancestor`.
 	static function isolateAncestor(doc:Document, ancestor:Element, target:Node):Element {
+		if (target == ancestor) return ancestor;
 		var cur = target;
 		// Walk from target up to ancestor, splitting each parent along the way
 		var chain:Array<Element> = [];
@@ -1040,6 +1044,7 @@ class Editing {
 			if (p.nodeType == Node.ELEMENT_NODE) chain.push(cast p);
 			p = p.parentNode;
 		}
+		if (p != ancestor) return ancestor;
 		chain.push(ancestor);
 
 		// Split from outermost (ancestor) down to innermost
@@ -1445,8 +1450,17 @@ class Editing {
 	}
 
 	static function execDelete(doc:Document, st:DocState, host:Element, r:Range):Bool {
-		st.clearOverrides();
-		if (!r.collapsed) return deleteNonCollapsed(doc, host, r);
+		var keepOv = preserveOverrides(st, r);
+		if (!r.collapsed) {
+			st.clearOverrides();
+			return deleteNonCollapsed(doc, host, r);
+		}
+		var ok = execDeleteCollapsed(doc, st, host, r);
+		syncOverridesToCaret(st, doc, keepOv);
+		return ok;
+	}
+
+	static function execDeleteCollapsed(doc:Document, st:DocState, host:Element, r:Range):Bool {
 
 		var node = r.startContainer;
 		var offset = r.startOffset;
@@ -1511,7 +1525,7 @@ class Editing {
 		}
 
 		var prevBlock = nearestBlock(prevNode, host);
-		if (curBlock != null && curBlock != prevBlock && prevBlock != null && host.contains(prevBlock) && !prevBlock.contains(curBlock)) {
+		if (curBlock != null && curBlock != prevBlock && prevBlock != null && host.contains(prevBlock) && !prevBlock.contains(curBlock) && !curBlock.contains(prevBlock)) {
 			// Merge curBlock into end of prevBlock
 			var mergeNode:Node = prevBlock;
 			var mergeOffset = Node.childCount(prevBlock);
@@ -1548,8 +1562,17 @@ class Editing {
 	}
 
 	static function execForwardDelete(doc:Document, st:DocState, host:Element, r:Range):Bool {
-		st.clearOverrides();
-		if (!r.collapsed) return deleteNonCollapsed(doc, host, r);
+		var keepOv = preserveOverrides(st, r);
+		if (!r.collapsed) {
+			st.clearOverrides();
+			return deleteNonCollapsed(doc, host, r);
+		}
+		var ok = execForwardDeleteCollapsed(doc, st, host, r);
+		syncOverridesToCaret(st, doc, keepOv);
+		return ok;
+	}
+
+	static function execForwardDeleteCollapsed(doc:Document, st:DocState, host:Element, r:Range):Bool {
 
 		var node = r.startContainer;
 		var offset = r.startOffset;
@@ -1614,7 +1637,7 @@ class Editing {
 		if (nextNode == null) return true;
 
 		var nextBlock = nearestBlock(nextNode, host);
-		if (curBlock != null && nextBlock != null && curBlock != nextBlock && host.contains(nextBlock) && !curBlock.contains(nextBlock)) {
+		if (curBlock != null && nextBlock != null && curBlock != nextBlock && host.contains(nextBlock) && !curBlock.contains(nextBlock) && !nextBlock.contains(curBlock)) {
 			var mergeNode:Node = curBlock;
 			var mergeOffset = Node.childCount(curBlock);
 			if (curBlock.lastChild != null && curBlock.lastChild.nodeType == Node.TEXT_NODE) {
@@ -1742,6 +1765,202 @@ class Editing {
 		return false;
 	}
 
+	static function preserveOverrides(st:DocState, r:Range):Bool {
+		return r.collapsed && hasActiveOverrides(st, r);
+	}
+
+	static function syncOverridesToCaret(st:DocState, doc:Document, keep:Bool) {
+		if (!keep) {
+			st.clearOverrides();
+			return;
+		}
+		var nr = activeRange(doc);
+		if (nr != null && nr.collapsed) {
+			st.overrideNode = nr.startContainer;
+			st.overrideOffset = nr.startOffset;
+		} else {
+			st.clearOverrides();
+		}
+	}
+
+	static function effectiveWhiteSpace(node:Node, host:Element):String {
+		var cur:Null<Node> = node;
+		while (cur != null) {
+			if (isHtmlEl(cur)) {
+				var e:Element = cast cur;
+				var ws = getInlineProp(e, "white-space");
+				if (ws != null && ws != "") return Names.lower(ws);
+				if (e.localName == "pre" || e.localName == "xmp" || e.localName == "plaintext") return "pre";
+			}
+			if (cur == host) break;
+			cur = cur.parentNode;
+		}
+		return isPlaintextOnly(host) ? "plaintext-only" : "normal";
+	}
+
+	static function prefersLineFeed(node:Node, host:Element):Bool {
+		if (!isPlaintextOnly(host)) return false;
+		var ws = effectiveWhiteSpace(node, host);
+		return ws == "pre" || ws == "pre-line" || ws == "pre-wrap" || ws == "break-spaces" || ws == "plaintext-only";
+	}
+
+	static function collapsesSpaces(node:Node, host:Element):Bool {
+		var ws = effectiveWhiteSpace(node, host);
+		return ws == "normal" || ws == "nowrap" || ws == "pre-line";
+	}
+
+	static function hasVisibleContentAfterInBlock(node:Node, host:Element):Bool {
+		var block = nearestBlock(node, host);
+		var stop:Node = block != null ? block : host;
+		var cur:Null<Node> = node;
+		while (cur != null && cur != stop) {
+			var sib = cur.nextSibling;
+			while (sib != null) {
+				if (sib.nodeType == Node.TEXT_NODE) {
+					if ((cast sib : Text).length > 0) return true;
+				} else if (isHtmlEl(sib, "br")) {
+					return true;
+				} else if (isBlockElement(sib)) {
+					return false;
+				} else if (isVoidElement(sib)) {
+					return true;
+				} else if (firstDescendantText(sib) != null) {
+					return true;
+				}
+				sib = sib.nextSibling;
+			}
+			cur = cur.parentNode;
+		}
+		return false;
+	}
+
+	static function pruneEmptyTextChildren(el:Node) {
+		var c = el.firstChild;
+		while (c != null) {
+			var next = c.nextSibling;
+			if (c.nodeType == Node.TEXT_NODE && (cast c : Text).length == 0) {
+				el.removeChild(c);
+			}
+			c = next;
+		}
+	}
+
+	static function inlineRunSiblings(anchor:Node, host:Element):Array<Node> {
+		// Find direct child of host containing `anchor`
+		var direct:Null<Node> = anchor;
+		while (direct != null && direct.parentNode != host) {
+			direct = direct.parentNode;
+		}
+		if (direct == null) return [];
+		if (isBlockElement(direct) || !isEditableNode(direct)) return [];
+		var first = direct;
+		while (first.previousSibling != null && !isBlockElement(first.previousSibling) && isEditableNode(first.previousSibling)) {
+			first = first.previousSibling;
+		}
+		var last = direct;
+		while (last.nextSibling != null && !isBlockElement(last.nextSibling) && isEditableNode(last.nextSibling)) {
+			last = last.nextSibling;
+		}
+		var out:Array<Node> = [];
+		var cur:Null<Node> = first;
+		while (cur != null) {
+			out.push(cur);
+			if (cur == last) break;
+			cur = cur.nextSibling;
+		}
+		return out;
+	}
+
+	static function htmlFragmentToPlainText(frag:DocumentFragment):String {
+		var buf = new StringBuf();
+		var needsLineBreak = false;
+		var hasOutput = false;
+		function walk(node:Node, inPre:Bool) {
+			var c = node.firstChild;
+			while (c != null) {
+				if (c.nodeType == Node.TEXT_NODE) {
+					var raw = (cast c : Text).data;
+					var s = raw;
+					if (!inPre) {
+						// Collapse ASCII whitespace runs to single space
+						var sb = new StringBuf();
+						var prevWs = false;
+						for (i in 0...raw.length) {
+							var ch = raw.charCodeAt(i);
+							if (ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D || ch == 0x0C) {
+								if (!prevWs) {
+									sb.addChar(0x20);
+									prevWs = true;
+								}
+							} else {
+								sb.addChar(ch);
+								prevWs = false;
+							}
+						}
+						s = sb.toString();
+					}
+					if (s.length > 0) {
+						if (needsLineBreak && hasOutput) {
+							buf.addChar(0x0A);
+							needsLineBreak = false;
+						}
+						buf.add(s);
+						hasOutput = true;
+					}
+				} else if (isHtmlEl(c)) {
+					var el:Element = cast c;
+					var tag = el.localName;
+					if (tag == "script" || tag == "style" || tag == "noscript" || tag == "noframes" || tag == "head" || tag == "title" || tag == "template") {
+						c = c.nextSibling;
+						continue;
+					}
+					if (tag == "br") {
+						buf.addChar(0x0A);
+						needsLineBreak = false;
+						hasOutput = true;
+					} else {
+						var childBlock = isBlockElement(el);
+						var childPre = inPre || tag == "pre" || tag == "xmp" || tag == "plaintext";
+						if (childBlock && hasOutput) needsLineBreak = true;
+						walk(el, childPre);
+						if (childBlock && hasOutput) needsLineBreak = true;
+					}
+				}
+				c = c.nextSibling;
+			}
+		}
+		walk(frag, false);
+		return buf.toString();
+	}
+
+	static function canonicalizeInsertedSpaces(text:String, prevChar:Int, nextChar:Int):String {
+		if (text.indexOf(" ") < 0) return text;
+		var out = new StringBuf();
+		var n = text.length;
+		for (i in 0...n) {
+			var ch = text.charCodeAt(i);
+			if (ch == 0x20) {
+				var left = i == 0 ? prevChar : text.charCodeAt(i - 1);
+				var right = i + 1 < n ? text.charCodeAt(i + 1) : nextChar;
+				var leftIsSpace = left == 0x20 || left == 0x09 || left == 0x0A || left == 0x0D;
+				var rightIsSpace = right == 0x20 || right == 0x09 || right == 0x0A || right == 0x0D;
+				if (leftIsSpace || rightIsSpace || left == -1 || right == -1) {
+					// Avoid converting if we already put nbsp on the left and right isn't a space
+					if (i > 0 && text.charCodeAt(i - 1) == 0x20 && !rightIsSpace && right != -1) {
+						out.addChar(0x20);
+					} else {
+						out.addChar(0x00A0);
+					}
+				} else {
+					out.addChar(0x20);
+				}
+			} else {
+				out.addChar(ch);
+			}
+		}
+		return out.toString();
+	}
+
 	static function insertNodeAtCaret(doc:Document, r:Range, newNode:Node) {
 		var container = r.startContainer;
 		var offset = r.startOffset;
@@ -1771,17 +1990,41 @@ class Editing {
 		if (!r.collapsed) deleteNonCollapsed(doc, host, r);
 		if (value == "") return true;
 
+		var plain = isPlaintextOnly(host);
 		var normalized = StringTools.replace(StringTools.replace(value, "\r\n", "\n"), "\r", "\n");
 		var lines = normalized.split("\n");
 		for (li in 0...lines.length) {
 			if (li > 0) {
 				var nr = activeRange(doc);
-				if (nr != null) execInsertLineBreak(doc, st, host, nr);
+				if (nr != null) {
+					if (plain) execInsertLineBreak(doc, st, host, nr, lines[li] != "");
+					else execInsertParagraph(doc, st, host, nr);
+				}
 			}
 			var chunk = lines[li];
 			if (chunk == "") continue;
 			var nr = activeRange(doc);
 			if (nr == null) break;
+
+			// Remove a sole placeholder <br> at the caret in an otherwise empty block/host
+			if (nr.startContainer.nodeType == Node.ELEMENT_NODE && nr.startOffset == 0) {
+				var sole = childAt(nr.startContainer, 0);
+				if (sole != null && sole.nextSibling == null && isHtmlEl(sole, "br")) {
+					nr.startContainer.removeChild(sole);
+				}
+			}
+
+			var doCollapse = collapsesSpaces(nr.startContainer, host);
+			if (doCollapse && chunk.indexOf(" ") >= 0) {
+				var prevCh = -1;
+				var nextCh = -1;
+				if (nr.startContainer.nodeType == Node.TEXT_NODE) {
+					var t:Text = cast nr.startContainer;
+					if (nr.startOffset > 0) prevCh = t.data.charCodeAt(nr.startOffset - 1);
+					if (nr.startOffset < t.length) nextCh = t.data.charCodeAt(nr.startOffset);
+				}
+				chunk = canonicalizeInsertedSpaces(chunk, prevCh, nextCh);
+			}
 
 			if (savedOverrides != null) {
 				var textNode = doc.createTextNode(chunk);
@@ -1811,13 +2054,29 @@ class Editing {
 	}
 
 	static function execInsertHTML(doc:Document, st:DocState, host:Element, r:Range, value:String):Bool {
-		st.clearOverrides();
-		if (!r.collapsed) deleteNonCollapsed(doc, host, r);
+		var keepOv = preserveOverrides(st, r);
+		if (!r.collapsed) {
+			keepOv = false;
+			st.clearOverrides();
+			deleteNonCollapsed(doc, host, r);
+		}
 		var nr = activeRange(doc);
 		if (nr == null) return false;
 
 		var frag:DocumentFragment = nr.createContextualFragment(value);
-		if (frag.firstChild == null) return true;
+		if (isPlaintextOnly(host)) {
+			var plainText = htmlFragmentToPlainText(frag);
+			if (plainText == "") {
+				syncOverridesToCaret(st, doc, keepOv);
+				return true;
+			}
+			var ok = execInsertText(doc, st, host, nr, plainText);
+			return ok;
+		}
+		if (frag.firstChild == null) {
+			syncOverridesToCaret(st, doc, keepOv);
+			return true;
+		}
 
 		var container = nr.startContainer;
 		var offset = nr.startOffset;
@@ -1852,17 +2111,45 @@ class Editing {
 				collapseSelection(doc, lastInserted.parentNode, Node.index(lastInserted) + 1);
 			}
 		}
+		syncOverridesToCaret(st, doc, keepOv);
 		return true;
 	}
 
-	static function execInsertLineBreak(doc:Document, st:DocState, host:Element, r:Range):Bool {
+	static function execInsertLineBreak(doc:Document, st:DocState, host:Element, r:Range, willFollowWithText:Bool = false):Bool {
 		st.clearOverrides();
 		if (!r.collapsed) deleteNonCollapsed(doc, host, r);
 		var nr = activeRange(doc);
 		if (nr == null) return false;
 
+		if (prefersLineFeed(nr.startContainer, host)) {
+			if (nr.startContainer.nodeType == Node.TEXT_NODE) {
+				var t:Text = cast nr.startContainer;
+				var pos = nr.startOffset;
+				t.insertData(pos, "\n");
+				collapseSelection(doc, t, pos + 1);
+				var atEndOfText = pos + 1 >= t.length;
+				if (!willFollowWithText && atEndOfText && !hasVisibleContentAfterInBlock(t, host) && t.parentNode != null) {
+					var pad = doc.createElement("br");
+					t.parentNode.insertBefore(pad, t.nextSibling);
+				}
+			} else {
+				var t = doc.createTextNode("\n");
+				insertNodeAtCaret(doc, nr, t);
+				collapseSelection(doc, t, 1);
+				if (!willFollowWithText && !hasVisibleContentAfterInBlock(t, host) && t.parentNode != null) {
+					var pad = doc.createElement("br");
+					t.parentNode.insertBefore(pad, t.nextSibling);
+				}
+			}
+			return true;
+		}
+
 		var br = doc.createElement("br");
 		insertNodeAtCaret(doc, nr, br);
+		if (isPlaintextOnly(host) && !willFollowWithText && !hasVisibleContentAfterInBlock(br, host) && br.parentNode != null) {
+			var pad = doc.createElement("br");
+			br.parentNode.insertBefore(pad, br.nextSibling);
+		}
 		if (br.parentNode != null) {
 			collapseSelection(doc, br.parentNode, Node.index(br) + 1);
 		}
@@ -1889,10 +2176,18 @@ class Editing {
 			var tailFrag = tailRange.extractContents();
 
 			var newTag = (HEADING_TAGS.exists(block.localName) && tailFrag.firstChild == null) ? sep : block.localName;
-			var newBlock = doc.createElement(newTag);
+			var newBlock:Element = if (newTag == block.localName) {
+				var cloned:Element = cast block.cloneNode(false);
+				cloned.removeAttribute("id");
+				cloned;
+			} else {
+				doc.createElement(newTag);
+			};
 			while (tailFrag.firstChild != null) {
 				newBlock.appendChild(tailFrag.firstChild);
 			}
+			pruneEmptyTextChildren(block);
+			pruneEmptyTextChildren(newBlock);
 			if (block.firstChild == null) block.appendChild(doc.createElement("br"));
 			if (newBlock.firstChild == null) newBlock.appendChild(doc.createElement("br"));
 
@@ -1906,27 +2201,50 @@ class Editing {
 			return true;
 		}
 
-		// Directly inside host: split host's inline run at caret into two <sep> blocks
+		// Directly inside host: split ONLY the contiguous inline run around the caret into two <sep> blocks
+		var runStartNode:Node = host;
+		var runStartOffset = 0;
+		var runEndNode:Node = host;
+		var runEndOffset = Node.childCount(host);
+		var sibs = nr.startContainer == host
+			? (nr.startOffset < Node.childCount(host) ? inlineRunSiblings(childAt(host, nr.startOffset), host)
+				: (nr.startOffset > 0 ? inlineRunSiblings(childAt(host, nr.startOffset - 1), host) : []))
+			: inlineRunSiblings(nr.startContainer, host);
+		var insertBeforeNode:Null<Node> = null;
+		if (sibs.length > 0) {
+			runStartOffset = Node.index(sibs[0]);
+			runEndOffset = Node.index(sibs[sibs.length - 1]) + 1;
+			insertBeforeNode = sibs[sibs.length - 1].nextSibling;
+		} else if (nr.startContainer == host) {
+			runStartOffset = nr.startOffset;
+			runEndOffset = nr.startOffset;
+			insertBeforeNode = childAt(host, nr.startOffset);
+		}
+
 		var beforeRange = new Range(doc);
-		beforeRange.setStart(host, 0);
+		beforeRange.setStart(runStartNode, runStartOffset);
 		beforeRange.setEnd(nr.startContainer, nr.startOffset);
 		var beforeFrag = beforeRange.extractContents();
 
+		// Recompute end offset of remaining inline run up to insertBeforeNode
+		var afterEndOffset = insertBeforeNode != null ? Node.index(insertBeforeNode) : Node.childCount(host);
 		var afterRange = new Range(doc);
-		afterRange.setStart(host, 0);
-		afterRange.setEnd(host, Node.childCount(host));
+		afterRange.setStart(host, runStartOffset);
+		afterRange.setEnd(host, afterEndOffset);
 		var afterFrag = afterRange.extractContents();
 
 		var b1 = doc.createElement(sep);
 		while (beforeFrag.firstChild != null) b1.appendChild(beforeFrag.firstChild);
+		pruneEmptyTextChildren(b1);
 		if (b1.firstChild == null) b1.appendChild(doc.createElement("br"));
 
 		var b2 = doc.createElement(sep);
 		while (afterFrag.firstChild != null) b2.appendChild(afterFrag.firstChild);
+		pruneEmptyTextChildren(b2);
 		if (b2.firstChild == null) b2.appendChild(doc.createElement("br"));
 
-		host.appendChild(b1);
-		host.appendChild(b2);
+		host.insertBefore(b1, insertBeforeNode);
+		host.insertBefore(b2, insertBeforeNode);
 		var firstText = firstDescendantText(b2);
 		if (firstText != null) {
 			collapseSelection(doc, firstText, 0);
@@ -2029,17 +2347,37 @@ class Editing {
 			tag = tag.substr(1, tag.length - 2);
 		}
 		if (!FORMATTABLE_BLOCKS.exists(tag)) return false;
-		st.clearOverrides();
+		var keepOv = preserveOverrides(st, r);
 
 		var sn = r.startContainer, so = r.startOffset, en = r.endContainer, eo = r.endOffset;
 		var blocks = blocksInRange(r, host);
 		if (blocks.length == 0) {
+			var sibs = sn == host
+				? (so < Node.childCount(host) ? inlineRunSiblings(childAt(host, so), host)
+					: (so > 0 ? inlineRunSiblings(childAt(host, so - 1), host) : []))
+				: inlineRunSiblings(sn, host);
 			var wrapper = doc.createElement(tag);
-			while (host.firstChild != null) wrapper.appendChild(host.firstChild);
-			host.appendChild(wrapper);
-			if (sn == host) sn = wrapper;
-			if (en == host) en = wrapper;
+			if (sibs.length > 0) {
+				var firstIdx = Node.index(sibs[0]);
+				host.insertBefore(wrapper, sibs[0]);
+				for (s in sibs) wrapper.appendChild(s);
+				if (sn == host) {
+					sn = wrapper;
+					so = so - firstIdx;
+					if (so < 0) so = 0;
+				}
+				if (en == host) {
+					en = wrapper;
+					eo = eo - firstIdx;
+					if (eo < 0) eo = 0;
+				}
+			} else {
+				host.appendChild(wrapper);
+				if (sn == host) sn = wrapper;
+				if (en == host) en = wrapper;
+			}
 			setSelectionRange(doc, sn, so, en, eo);
+			syncOverridesToCaret(st, doc, keepOv);
 			return true;
 		}
 
@@ -2054,6 +2392,7 @@ class Editing {
 			if (en == b) en = replacement;
 		}
 		setSelectionRange(doc, sn, so, en, eo);
+		syncOverridesToCaret(st, doc, keepOv);
 		return true;
 	}
 
@@ -2089,14 +2428,33 @@ class Editing {
 		var blocks = blocksInRange(r, host);
 
 		if (blocks.length == 0) {
+			var sibs = sn == host
+				? (so < Node.childCount(host) ? inlineRunSiblings(childAt(host, so), host)
+					: (so > 0 ? inlineRunSiblings(childAt(host, so - 1), host) : []))
+				: inlineRunSiblings(sn, host);
 			var list = doc.createElement(listTag);
 			var li = doc.createElement("li");
-			while (host.firstChild != null) li.appendChild(host.firstChild);
+			if (sibs.length > 0) {
+				var firstIdx = Node.index(sibs[0]);
+				host.insertBefore(list, sibs[0]);
+				for (s in sibs) li.appendChild(s);
+				if (sn == host) {
+					sn = li;
+					so = so - firstIdx;
+					if (so < 0) so = 0;
+				}
+				if (en == host) {
+					en = li;
+					eo = eo - firstIdx;
+					if (eo < 0) eo = 0;
+				}
+			} else {
+				host.appendChild(list);
+				if (sn == host) sn = li;
+				if (en == host) en = li;
+			}
 			if (li.firstChild == null) li.appendChild(doc.createElement("br"));
 			list.appendChild(li);
-			host.appendChild(list);
-			if (sn == host) sn = li;
-			if (en == host) en = li;
 			setSelectionRange(doc, sn, so, en, eo);
 			return true;
 		}
@@ -2167,11 +2525,30 @@ class Editing {
 		var sn = r.startContainer, so = r.startOffset, en = r.endContainer, eo = r.endOffset;
 		var blocks = blocksInRange(r, host);
 		if (blocks.length == 0) {
+			var sibs = sn == host
+				? (so < Node.childCount(host) ? inlineRunSiblings(childAt(host, so), host)
+					: (so > 0 ? inlineRunSiblings(childAt(host, so - 1), host) : []))
+				: inlineRunSiblings(sn, host);
 			var bq = doc.createElement("blockquote");
-			while (host.firstChild != null) bq.appendChild(host.firstChild);
-			host.appendChild(bq);
-			if (sn == host) sn = bq;
-			if (en == host) en = bq;
+			if (sibs.length > 0) {
+				var firstIdx = Node.index(sibs[0]);
+				host.insertBefore(bq, sibs[0]);
+				for (s in sibs) bq.appendChild(s);
+				if (sn == host) {
+					sn = bq;
+					so = so - firstIdx;
+					if (so < 0) so = 0;
+				}
+				if (en == host) {
+					en = bq;
+					eo = eo - firstIdx;
+					if (eo < 0) eo = 0;
+				}
+			} else {
+				host.appendChild(bq);
+				if (sn == host) sn = bq;
+				if (en == host) en = bq;
+			}
 			setSelectionRange(doc, sn, so, en, eo);
 			return true;
 		}
@@ -2240,6 +2617,29 @@ class Editing {
 		return true;
 	}
 
+	static function isRtlDirection(node:Node):Bool {
+		var cur:Null<Node> = node;
+		while (cur != null) {
+			if (isHtmlEl(cur)) {
+				var e:Element = cast cur;
+				var dirProp = getInlineProp(e, "direction");
+				if (dirProp != null) {
+					var lo = Names.lower(dirProp);
+					if (lo == "rtl") return true;
+					if (lo == "ltr") return false;
+				}
+				var dirAttr = e.getAttribute("dir");
+				if (dirAttr != null) {
+					var lo = Names.lower(dirAttr);
+					if (lo == "rtl") return true;
+					if (lo == "ltr") return false;
+				}
+			}
+			cur = cur.parentNode;
+		}
+		return false;
+	}
+
 	static function effectiveAlign(node:Node, host:Element):String {
 		var cur:Null<Node> = node;
 		while (cur != null) {
@@ -2248,40 +2648,127 @@ class Editing {
 				var ta = getInlineProp(e, "text-align");
 				if (ta != null) {
 					var lo = Names.lower(ta);
-					if (lo == "start") return "left";
-					if (lo == "end") return "right";
+					if (lo == "start") return isRtlDirection(node) ? "right" : "left";
+					if (lo == "end") return isRtlDirection(node) ? "left" : "right";
+					if (lo == "-webkit-center" || lo == "-moz-center") return "center";
+					if (lo == "-webkit-left" || lo == "-moz-left") return "left";
+					if (lo == "-webkit-right" || lo == "-moz-right") return "right";
 					if (lo == "left" || lo == "center" || lo == "right" || lo == "justify") return lo;
 				}
 				var align = e.getAttribute("align");
 				if (align != null) {
 					var lo = Names.lower(align);
+					if (lo == "middle") return "center";
 					if (lo == "left" || lo == "center" || lo == "right" || lo == "justify") return lo;
 				}
+				if (e.localName == "center") return "center";
 			}
 			if (cur == host) break;
 			cur = cur.parentNode;
 		}
-		return "left";
+		return isRtlDirection(node) ? "right" : "left";
 	}
 
 	static function execJustify(doc:Document, st:DocState, host:Element, r:Range, align:String):Bool {
-		st.clearOverrides();
+		var keepOv = preserveOverrides(st, r);
 		var sn = r.startContainer, so = r.startOffset, en = r.endContainer, eo = r.endOffset;
 		var blocks = blocksInRange(r, host);
 		if (blocks.length == 0) {
-			var wrapper = doc.createElement(st.defaultParagraphSeparator);
+			if (effectiveAlign(r.startContainer, host) == align) {
+				syncOverridesToCaret(st, doc, keepOv);
+				return true;
+			}
+			var sibs = sn == host
+				? (so < Node.childCount(host) ? inlineRunSiblings(childAt(host, so), host)
+					: (so > 0 ? inlineRunSiblings(childAt(host, so - 1), host) : []))
+				: inlineRunSiblings(sn, host);
+			var wrapper = doc.createElement("div");
 			setInlineProp(wrapper, "text-align", align);
-			while (host.firstChild != null) wrapper.appendChild(host.firstChild);
-			host.appendChild(wrapper);
-			if (sn == host) sn = wrapper;
-			if (en == host) en = wrapper;
+			if (sibs.length > 0) {
+				var firstIdx = Node.index(sibs[0]);
+				host.insertBefore(wrapper, sibs[0]);
+				for (s in sibs) wrapper.appendChild(s);
+				if (sn == host) {
+					sn = wrapper;
+					so = so - firstIdx;
+					if (so < 0) so = 0;
+				}
+				if (en == host) {
+					en = wrapper;
+					eo = eo - firstIdx;
+					if (eo < 0) eo = 0;
+				}
+			} else {
+				host.appendChild(wrapper);
+				if (sn == host) sn = wrapper;
+				if (en == host) en = wrapper;
+			}
 			setSelectionRange(doc, sn, so, en, eo);
+			syncOverridesToCaret(st, doc, keepOv);
 			return true;
 		}
+		// Clear align / text-align on selected blocks (and unwrap attribute-less <center>/<div>)
+		var toWrap:Array<Element> = [];
 		for (b in blocks) {
-			setInlineProp(b, "text-align", align);
+			if (b == host || !isEditableNode(b) || b.parentNode == null) continue;
+			if (b.hasAttribute("align")) b.removeAttribute("align");
+			if (getInlineProp(b, "text-align") != null) setInlineProp(b, "text-align", null);
+			// If wrapped directly in an editable <center> with no other children outside blocks, unwrap/convert it
+			if (isHtmlEl(b.parentNode, "center") && b.parentNode != host && isEditableNode(b.parentNode)) {
+				var ctr:Element = cast b.parentNode;
+				var allSelected = true;
+				var ch = ctr.firstChild;
+				while (ch != null) {
+					if (isHtmlEl(ch) && blocks.indexOf(cast ch) < 0) {
+						allSelected = false;
+						break;
+					}
+					ch = ch.nextSibling;
+				}
+				if (allSelected && !hasAnyAttributes(ctr)) {
+					unwrapElement(ctr);
+				}
+			}
+			if (effectiveAlign(b, host) != align) {
+				toWrap.push(b);
+			}
+		}
+
+		// Wrap consecutive sibling blocks whose alignment != target in <div style="text-align: align">
+		var i = 0;
+		while (i < toWrap.length) {
+			var first = toWrap[i];
+			var parent = first.parentNode;
+			if (parent == null) {
+				i++;
+				continue;
+			}
+			// For table cells/rows/li, set inline style directly since <div> cannot wrap them as siblings
+			var tag = first.localName;
+			if (tag == "td" || tag == "th" || tag == "tr" || tag == "li" || tag == "dt" || tag == "dd") {
+				setInlineProp(first, "text-align", align);
+				i++;
+				continue;
+			}
+			var j = i + 1;
+			while (j < toWrap.length && toWrap[j].parentNode == parent && toWrap[j].previousSibling == toWrap[j - 1]) {
+				var nt = toWrap[j].localName;
+				if (nt == "td" || nt == "th" || nt == "tr" || nt == "li" || nt == "dt" || nt == "dd") break;
+				j++;
+			}
+			// If single <div> with no conflicting attributes, set text-align directly on it
+			if (j - i == 1 && tag == "div" && !hasAnyAttributes(first)) {
+				setInlineProp(first, "text-align", align);
+			} else {
+				var div = doc.createElement("div");
+				setInlineProp(div, "text-align", align);
+				parent.insertBefore(div, first);
+				for (k in i...j) div.appendChild(toWrap[k]);
+			}
+			i = j;
 		}
 		setSelectionRange(doc, sn, so, en, eo);
+		syncOverridesToCaret(st, doc, keepOv);
 		return true;
 	}
 

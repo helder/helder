@@ -73,6 +73,15 @@ class Locations {
 
 	public static function setup() {
 		Builtins.installProxy();
+		helder.engine.dom.HtmlActivation.followLink = el -> {
+			var href = el.getAttribute("href");
+			if (href == null) return;
+			var doc = el.ownerDocument;
+			if (doc == null || doc != Dom.document) return;
+			var cur = Url.parse(doc.url) ?? Url.parse("about:blank");
+			var target = Url.parse(href, Url.parse(Locations.base(doc)) ?? cur, doc.characterSet);
+			if (target != null) navigate(target, cur);
+		};
 		var dsl = iface("DOMStringList", null);
 		attr(dsl, "length", t -> int(self(t, StringList).items.length));
 		op(dsl, "item", 1, (t, a) -> {

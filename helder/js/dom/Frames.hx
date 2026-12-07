@@ -2053,6 +2053,16 @@ class Frames {
 	// a frame on the motion clock: the window's next, else 1/60 s of the clock's own time on
 	static var running = false;
 
+	public static function reset() {
+		callbacks = [];
+		scheduled = false;
+		running = false;
+		smoothAnims.resize(0);
+		pendingScrollEnds.resize(0);
+		lists.resize(0);
+		Clock.clear();
+	}
+
 	static function schedule() {
 		if (running) return;
 		if (scheduled) return;

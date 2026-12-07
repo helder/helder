@@ -288,11 +288,12 @@ class GridFlow implements FormattingContext {
 		box.through = false;
 		// (absolutely positioned children: at the content box's start, for their containing block; when it is
 		// this grid, the area their lines give (an auto one, or one the grid hasn't, its padding edge), §9.1)
-		var owner = box.parent == null || st.positioned || box.style.containment.containingBlock;
+		var cbox = box.style.fixedContainingBlock;
+		var owner = box.parent == null || st.positioned || cbox;
 		var ownPos = owner || space.positioned == null;
 		var positioned = ownPos ? Positioned.take() : space.positioned;
-		var ownFixed = box.parent == null && !box.style.containment.containingBlock;
-		var fixed = box.parent == null ? Positioned.take() : box.style.containment.containingBlock ? positioned : space.fixed ?? positioned;
+		var ownFixed = box.parent == null && !cbox;
+		var fixed = box.parent == null ? Positioned.take() : cbox ? positioned : space.fixed ?? positioned;
 		if (resume == null && g.absolute.length > 0) {
 			var fullW = w + pl + pr, fullH = h + pt + pb;
 			// (each line where an area starts at it, its next track's start, and where one ends at it, its track's end: gaps between)

@@ -29,6 +29,11 @@ class Clock {
 	public static function add(step:Float->Bool)
 		ScreenContext.current.steps.push(step);
 
+	@:noCompletion public static function clear() {
+		ScreenContext.current.steps.resize(0);
+		ScreenContext.current.timers.resize(0);
+	}
+
 	// a step on a screen's clock, whichever is current
 	@:noCompletion public static function addTo(context:ScreenContext, step:Float->Bool)
 		context.steps.push(step);

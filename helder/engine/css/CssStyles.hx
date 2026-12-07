@@ -1715,6 +1715,10 @@ class CssStyles extends CssComputing {
 			case AfterMarker: "after::marker";
 			case FirstLine: "first-line";
 			case FirstLetter: "first-letter";
+			case Placeholder: "placeholder";
+			case Selection: "selection";
+			case Backdrop: "backdrop";
+			case FileSelectorButton: "file-selector-button";
 			case FootnoteCall: "footnote-call";
 			case FootnoteMarker: "footnote-marker";
 			case _: null;

@@ -135,11 +135,12 @@ class FlexFlow implements FormattingContext {
 		// (its height as its items' percentages see it: none where its own isn't definite)
 		var pctH = space.looseHeight ? Math.NaN : heightSpec;
 		// (absolutely positioned children: for the nearest positioned box; the others are items, in order)
-		var owner = box.parent == null || box.style.positioned || box.style.containment.containingBlock;
+		var cbox = box.style.fixedContainingBlock;
+		var owner = box.parent == null || box.style.positioned || cbox;
 		var ownPos = owner || space.positioned == null;
 		var positioned = ownPos ? Positioned.take() : space.positioned;
-		var ownFixed = box.parent == null && !box.style.containment.containingBlock;
-		var fixed = box.parent == null ? Positioned.take() : box.style.containment.containingBlock ? positioned : space.fixed ?? positioned;
+		var ownFixed = box.parent == null && !cbox;
+		var fixed = box.parent == null ? Positioned.take() : cbox ? positioned : space.fixed ?? positioned;
 		var items:Array<Item> = [];
 		var c = box.first, index = 0;
 		var abs:Array<Box> = [];

@@ -82,9 +82,26 @@ class Internals {
 	public var statesObj:Dynamic = null;
 	public var formValue:Dynamic = null;
 	public var validationMessage = "";
+	public var validityAnchor:Null<Element> = null;
+	public var valueMissing = false;
+	public var typeMismatch = false;
+	public var patternMismatch = false;
+	public var tooLong = false;
+	public var tooShort = false;
+	public var rangeUnderflow = false;
+	public var rangeOverflow = false;
+	public var stepMismatch = false;
+	public var badInput = false;
+	public var customError = false;
+	public var validityObj:Dynamic = null;
 
 	public function new(host:Element) {
 		this.host = host;
+	}
+
+	public function isValid():Bool {
+		return !(valueMissing || typeMismatch || patternMismatch || tooLong || tooShort
+			|| rangeUnderflow || rangeOverflow || stepMismatch || badInput || customError);
 	}
 }
 
@@ -95,6 +112,7 @@ class Internals {
 // and per-element CEReactions lifecycle callback queues.
 @:access(helder.js.Builtins)
 @:access(helder.engine.dom.Element)
+@:access(helder.engine.dom.Node)
 class CustomElements implements CustomHooks {
 	// (an element's custom element state: its definition once custom; upgradingDefs during upgrade; failed on failed upgrade)
 	static final states = new haxe.ds.ObjectMap<Element, Definition>();
@@ -328,22 +346,81 @@ class CustomElements implements CustomHooks {
 			if (d == null || !d.formAssociated)
 				throw new DOMException("Failed to execute '" + opName + "' on 'ElementInternals': The target element is not a form-associated custom element.", "NotSupportedError");
 		}
+		function hostWillValidate(el:Element):Bool {
+			if (el.disabledControl() || el.hasAttribute("readonly")) return false;
+			var p = el.parentElement;
+			while (p != null) {
+				if (p.namespaceURI == Namespaces.HTML && p.localName == "datalist") return false;
+				p = p.parentElement;
+			}
+			return true;
+		}
+		function makeInternalsValidity(i:Internals):Dynamic {
+			if (i.validityObj != null) return i.validityObj;
+			var vsProto = protos.exists("ValidityState") ? proto("ValidityState") : Builtins.ObjectProto;
+			var o = new JsObject(vsProto);
+			o.setOwn("valueMissing", new Accessor(Builtins.native("get valueMissing", 0, (_, _, _) -> i.valueMissing), null), 0);
+			o.setOwn("typeMismatch", new Accessor(Builtins.native("get typeMismatch", 0, (_, _, _) -> i.typeMismatch), null), 0);
+			o.setOwn("patternMismatch", new Accessor(Builtins.native("get patternMismatch", 0, (_, _, _) -> i.patternMismatch), null), 0);
+			o.setOwn("tooLong", new Accessor(Builtins.native("get tooLong", 0, (_, _, _) -> i.tooLong), null), 0);
+			o.setOwn("tooShort", new Accessor(Builtins.native("get tooShort", 0, (_, _, _) -> i.tooShort), null), 0);
+			o.setOwn("rangeUnderflow", new Accessor(Builtins.native("get rangeUnderflow", 0, (_, _, _) -> i.rangeUnderflow), null), 0);
+			o.setOwn("rangeOverflow", new Accessor(Builtins.native("get rangeOverflow", 0, (_, _, _) -> i.rangeOverflow), null), 0);
+			o.setOwn("stepMismatch", new Accessor(Builtins.native("get stepMismatch", 0, (_, _, _) -> i.stepMismatch), null), 0);
+			o.setOwn("badInput", new Accessor(Builtins.native("get badInput", 0, (_, _, _) -> i.badInput), null), 0);
+			o.setOwn("customError", new Accessor(Builtins.native("get customError", 0, (_, _, _) -> i.customError), null), 0);
+			o.setOwn("valid", new Accessor(Builtins.native("get valid", 0, (_, _, _) -> i.isValid()), null), 0);
+			return i.validityObj = o;
+		}
+		helder.engine.css.CssMatcher.customValidity = el -> {
+			var d = definitionOf(el);
+			if (d == null || !d.formAssociated) return 0;
+			if (!hostWillValidate(el)) return 0;
+			var inst = attachedInternals.get(el);
+			if (inst == null) return 1;
+			return inst.isValid() ? 1 : -1;
+		};
 		attr(ei, "form", t -> {
 			var i = intern(t);
 			requireFormAssociated(i, "form");
 			return wrap(formOwnerOf(i.host));
 		});
 		attr(ei, "willValidate", t -> {
-			requireFormAssociated(intern(t), "willValidate");
-			return false;
+			var i = intern(t);
+			requireFormAssociated(i, "willValidate");
+			return hostWillValidate(i.host);
+		});
+		attr(ei, "validity", t -> {
+			var i = intern(t);
+			requireFormAssociated(i, "validity");
+			return makeInternalsValidity(i);
 		});
 		attr(ei, "validationMessage", t -> {
 			requireFormAssociated(intern(t), "validationMessage");
 			return intern(t).validationMessage;
 		});
 		attr(ei, "labels", t -> {
-			requireFormAssociated(intern(t), "labels");
-			return Dom.staticList([]);
+			var i = intern(t);
+			requireFormAssociated(i, "labels");
+			var out:Array<Node> = [];
+			var root = i.host.getRootNode();
+			var id = i.host.getAttribute("id");
+			var n = root.firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE) {
+					var le:Element = cast n;
+					if (le.namespaceURI == Namespaces.HTML && le.localName == "label") {
+						var forAttr = le.getAttribute("for");
+						if (forAttr != null) {
+							if (id != null && forAttr == id) out.push(le);
+						} else if (le.contains(i.host)) {
+							out.push(le);
+						}
+					}
+				}
+				n = Node.following(n, root);
+			}
+			return Dom.staticList(out);
 		});
 		op(ei, "setFormValue", 1, (t, a) -> {
 			var i = intern(t);
@@ -354,16 +431,66 @@ class CustomElements implements CustomHooks {
 		op(ei, "setValidity", 0, (t, a) -> {
 			var i = intern(t);
 			requireFormAssociated(i, "setValidity");
-			i.validationMessage = absent(arg(a, 1)) ? "" : str(a[1]);
+			var flagsArg:Dynamic = arg(a, 0);
+			var vm = false, tm = false, pm = false, tl = false, ts = false, ru = false, ro = false, sm = false, bi = false, ce = false;
+			if (!absent(flagsArg) && flagsArg != null) {
+				if (!isObject(flagsArg)) return error("TypeError", "Failed to execute 'setValidity' on 'ElementInternals': parameter 1 is not an object.");
+				vm = bool(getNamed(flagsArg, "valueMissing"));
+				tm = bool(getNamed(flagsArg, "typeMismatch"));
+				pm = bool(getNamed(flagsArg, "patternMismatch"));
+				tl = bool(getNamed(flagsArg, "tooLong"));
+				ts = bool(getNamed(flagsArg, "tooShort"));
+				ru = bool(getNamed(flagsArg, "rangeUnderflow"));
+				ro = bool(getNamed(flagsArg, "rangeOverflow"));
+				sm = bool(getNamed(flagsArg, "stepMismatch"));
+				bi = bool(getNamed(flagsArg, "badInput"));
+				ce = bool(getNamed(flagsArg, "customError"));
+			}
+			var anyInvalid = vm || tm || pm || tl || ts || ru || ro || sm || bi || ce;
+			var msgArg:Dynamic = arg(a, 1);
+			var msg = absent(msgArg) ? "" : str(msgArg);
+			if (anyInvalid && msg == "") {
+				return error("TypeError", "Failed to execute 'setValidity' on 'ElementInternals': The second argument should not be empty if one or more flags in the first argument are true.");
+			}
+			var anchorArg:Dynamic = arg(a, 2);
+			var anchorEl:Null<Element> = null;
+			if (!absent(anchorArg) && anchorArg != null) {
+				anchorEl = of(anchorArg, Element, "HTMLElement");
+				if (!Node.shadowIncludingAncestor(i.host, anchorEl)) {
+					throw new DOMException("Failed to execute 'setValidity' on 'ElementInternals': The anchor element must be a shadow-including descendant of the target element.", "NotFoundError");
+				}
+			}
+			i.valueMissing = vm;
+			i.typeMismatch = tm;
+			i.patternMismatch = pm;
+			i.tooLong = tl;
+			i.tooShort = ts;
+			i.rangeUnderflow = ru;
+			i.rangeOverflow = ro;
+			i.stepMismatch = sm;
+			i.badInput = bi;
+			i.customError = ce;
+			i.validationMessage = anyInvalid ? msg : "";
+			i.validityAnchor = anyInvalid ? anchorEl : null;
 			return undef();
 		});
 		op(ei, "checkValidity", 0, (t, _) -> {
-			requireFormAssociated(intern(t), "checkValidity");
-			return true;
+			var i = intern(t);
+			requireFormAssociated(i, "checkValidity");
+			if (!hostWillValidate(i.host) || i.isValid()) return true;
+			var ev = new helder.engine.dom.Event("invalid", {bubbles: false, cancelable: true});
+			@:privateAccess ev.isTrusted = true;
+			@:privateAccess i.host.dispatch(ev);
+			return false;
 		});
 		op(ei, "reportValidity", 0, (t, _) -> {
-			requireFormAssociated(intern(t), "reportValidity");
-			return true;
+			var i = intern(t);
+			requireFormAssociated(i, "reportValidity");
+			if (!hostWillValidate(i.host) || i.isValid()) return true;
+			var ev = new helder.engine.dom.Event("invalid", {bubbles: false, cancelable: true});
+			@:privateAccess ev.isTrusted = true;
+			@:privateAccess i.host.dispatch(ev);
+			return false;
 		});
 
 		op(proto("HTMLElement"), "attachInternals", 0, (t, _) -> {

@@ -17,7 +17,11 @@ import helder.js.dom.Bind;
 import helder.js.dom.Dom;
 import helder.js.dom.Events;
 import helder.js.dom.Files;
+import helder.js.dom.Frames;
 import helder.js.dom.Locations;
+import helder.js.dom.Navigators;
+import helder.js.dom.Xhrs;
+import helder.web.xhr.FormData;
 import helder.js.eval.Eval;
 import helder.js.eval.Modules;
 import helder.js.eval.Run;
@@ -552,13 +556,33 @@ class WptWeb {
 				var res = fetchHttpHeadersLocal(u.href());
 				if (res == null) return Lib.undef();
 				var encName = "UTF-8";
+				var gotHttpCharset = false;
 				if (res.contentType != null && res.contentType != "") {
 					var mt = MimeType.parse(res.contentType);
 					if (mt != null) {
 						var cs = mt.getParameter("charset");
 						if (cs != null) {
 							var enc = Encodings.fromLabel(cs);
-							if (enc != null) encName = Encodings.canonicalName(enc);
+							if (enc != null) {
+								encName = Encodings.canonicalName(enc);
+								gotHttpCharset = true;
+							}
+						}
+					}
+				}
+				if (!gotHttpCharset && res.body != null && res.body.length > 0) {
+					var bodyStr = res.body.toString();
+					var metaRe = ~/<meta\s+[^>]*charset\s*=\s*["']?([^"'\s\/>;]+)/i;
+					if (metaRe.match(bodyStr)) {
+						var rawLabel = StringTools.trim(metaRe.matched(1));
+						// HTML 13.2.3.2: <meta charset> decodes entities in attribute value if any
+						rawLabel = StringTools.replace(rawLabel, "&amp;", "&");
+						rawLabel = StringTools.replace(rawLabel, "&quot;", "\"");
+						var enc = Encodings.fromLabel(rawLabel);
+						if (enc != null) {
+							// Per HTML spec §13.2.3.2, UTF-16LE/BE in <meta> maps to UTF-8 and x-user-defined maps to windows-1252
+							var canon = Encodings.canonicalName(enc);
+							encName = (canon == "UTF-16LE" || canon == "UTF-16BE") ? "UTF-8" : (canon == "x-user-defined" ? "windows-1252" : canon);
 						}
 					}
 				}
@@ -591,10 +615,11 @@ class WptWeb {
 			var method = form.getAttribute("method");
 			var isGet = method == null || method == "" || method.toLowerCase() == "get";
 			var isPost = method != null && method.toLowerCase() == "post";
-			var enctype = form.getAttribute("enctype");
-			var isMultipart = enctype != null && enctype.toLowerCase() == "multipart/form-data";
+			var enctype = (form.getAttribute("enctype") ?? "").toLowerCase();
+			var isMultipart = enctype == "multipart/form-data";
+			var isTextPlain = enctype == "text/plain";
 			var doc = form.ownerDocument;
-			if ((isGet || (isPost && isMultipart)) && targetName != null && targetName != "" && doc != null) {
+			if ((isGet || isPost) && targetName != null && targetName != "" && doc != null) {
 				var targetFrame:Null<Element> = null;
 				var iframes = doc.getElementsByTagName("iframe");
 				for (i in 0...iframes.length) {
@@ -657,57 +682,66 @@ class WptWeb {
 						})]);
 						return Lib.undef();
 					} else {
-						// POST multipart/form-data
+						// POST (multipart/form-data, text/plain, or application/x-www-form-urlencoded)
 						var parsedEnc = Encodings.fromLabel(encLabel);
 						var outputEnc = Encodings.outputEncoding(parsedEnc != null ? parsedEnc : UTF_8);
 						var outputEncName = Encodings.canonicalName(outputEnc);
 						var outputEncLabel = Encodings.name(outputEnc);
-						var boundary = "----HelderFormBoundary7MA4YWxkTrZu0gW";
+						var fd = new FormData();
+						Xhrs.populateFormData(fd, form, null);
+						var entries = @:privateAccess fd.list;
 						var bodyBuf = new BytesBuffer();
-						var inputs = form.getElementsByTagName("input");
-						for (i in 0...inputs.length) {
-							var inp = inputs.item(i);
-							if (inp == null || inp.hasAttribute("disabled")) continue;
-							var nm = inp.getAttribute("name");
-							if (nm == null || nm == "") continue;
-							var typ = (inp.getAttribute("type") ?? "text").toLowerCase();
-							var nameBytes = escapeMultipartAttrBytes(LegacyEncoder.encode(normalizeCrlf(nm), outputEncLabel, true));
-							if (typ == "file") {
-								var files = Files.getInputFiles(inp);
-								if (files != null && files.length > 0) {
-									for (f in files) {
-										var fnBytes = escapeMultipartAttrBytes(LegacyEncoder.encode(f.name, outputEncLabel, true));
-										var ft = (f.type != null && f.type != "") ? f.type : "application/octet-stream";
-										bodyBuf.addString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"");
-										bodyBuf.add(nameBytes);
-										bodyBuf.addString("\"; filename=\"");
-										bodyBuf.add(fnBytes);
-										bodyBuf.addString("\"\r\nContent-Type: " + ft + "\r\n\r\n");
-										if (f.data.length > 0) bodyBuf.add(f.data);
-										bodyBuf.addString("\r\n");
-									}
-								} else {
+						var ct:String;
+						if (isMultipart) {
+							var boundary = "----HelderFormBoundary7MA4YWxkTrZu0gW";
+							ct = "multipart/form-data; boundary=" + boundary;
+							for (entry in entries) {
+								var nameBytes = escapeMultipartAttrBytes(LegacyEncoder.encode(normalizeCrlf(entry.name), outputEncLabel, true));
+								if (entry.isFile || entry.bytes != null) {
+									var fn = entry.filename ?? "";
+									var fnBytes = escapeMultipartAttrBytes(LegacyEncoder.encode(fn, outputEncLabel, true));
+									var ft = (entry.contentType != null && entry.contentType != "") ? entry.contentType : "application/octet-stream";
 									bodyBuf.addString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"");
 									bodyBuf.add(nameBytes);
-									bodyBuf.addString("\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n");
+									bodyBuf.addString("\"; filename=\"");
+									bodyBuf.add(fnBytes);
+									bodyBuf.addString("\"\r\nContent-Type: " + ft + "\r\n\r\n");
+									if (entry.bytes != null && entry.bytes.length > 0) bodyBuf.add(entry.bytes);
+									bodyBuf.addString("\r\n");
+								} else {
+									var valStr = entry.value ?? "";
+									if (entry.name == "_charset_" && valStr == "") valStr = outputEncName;
+									var valBytes = LegacyEncoder.encode(normalizeCrlf(valStr), outputEncLabel, true);
+									bodyBuf.addString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"");
+									bodyBuf.add(nameBytes);
+									bodyBuf.addString("\"\r\n\r\n");
+									if (valBytes.length > 0) bodyBuf.add(valBytes);
+									bodyBuf.addString("\r\n");
 								}
-							} else {
-								var jsInp = Bind.wrap(inp);
-								var rawVal = Lib.get(jsInp, "value");
-								var valStr = (rawVal == null || Lib.same(rawVal, Lib.undef())) ? "" : Seed.text(rawVal);
-								if (typ == "hidden" && nm == "_charset_" && valStr == "") valStr = outputEncName;
-								var valBytes = LegacyEncoder.encode(normalizeCrlf(valStr), outputEncLabel, true);
-								bodyBuf.addString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"");
-								bodyBuf.add(nameBytes);
-								bodyBuf.addString("\"\r\n\r\n");
-								if (valBytes.length > 0) bodyBuf.add(valBytes);
-								bodyBuf.addString("\r\n");
 							}
+							bodyBuf.addString("--" + boundary + "--\r\n");
+						} else if (isTextPlain) {
+							ct = "text/plain";
+							for (entry in entries) {
+								var nm = normalizeCrlf(entry.name);
+								var valStr = normalizeCrlf((entry.isFile || entry.bytes != null) ? (entry.filename ?? "") : (entry.value ?? ""));
+								var lineBytes = LegacyEncoder.encode(nm + "=" + valStr + "\r\n", outputEncLabel, true);
+								if (lineBytes.length > 0) bodyBuf.add(lineBytes);
+							}
+						} else {
+							ct = "application/x-www-form-urlencoded";
+							var pairs:Array<String> = [];
+							for (entry in entries) {
+								var nm = normalizeCrlf(entry.name);
+								var valStr = normalizeCrlf((entry.isFile || entry.bytes != null) ? (entry.filename ?? "") : (entry.value ?? ""));
+								if (entry.name == "_charset_" && valStr == "") valStr = outputEncName;
+								pairs.push(LegacyEncoder.encodeForm(nm, outputEncLabel) + "=" + LegacyEncoder.encodeForm(valStr, outputEncLabel));
+							}
+							var joined = pairs.join("&");
+							if (joined.length > 0) bodyBuf.addString(joined);
 						}
-						bodyBuf.addString("--" + boundary + "--\r\n");
 						var bodyBytes = bodyBuf.getBytes();
 						var destHref = destUrl != null ? destUrl.href() : "";
-						var ct = "multipart/form-data; boundary=" + boundary;
 
 						var setImm = Builtins.globals.get("setImmediate");
 						Lib.call(setImm, Lib.undef(), [Builtins.native("", 0, (_, _, _) -> {
@@ -780,6 +814,10 @@ class WptWeb {
 		Eval.script(batch.harness, "harness.js");
 
 		var g:JsObject = Builtins.globals.get("globalThis");
+		g.setOwn("__wptBless", Builtins.native("__wptBless", 0, (_, _, _) -> {
+			Navigators.notifyUserActivation();
+			return Lib.undef();
+		}), 0);
 		var wptBegin = Lib.get(g, "__wptBegin");
 		var wptScriptError = Lib.get(g, "__wptScriptError");
 		var wptAfterScripts = Lib.get(g, "__wptAfterScripts");
@@ -802,6 +840,8 @@ class WptWeb {
 			Run.resetLexicals();
 			Modules.reset();
 			helder.js.dom.CustomElements.reset();
+			Frames.reset();
+			Navigators.resetUserActivation();
 			cancelHostTimers();
 			Promises.clearQueues();
 			Dom.globalHandlers.clear();
@@ -876,6 +916,8 @@ class WptWeb {
 			for (w in Workers.active()) try w.terminate() catch (_:Dynamic) {}
 			#end
 			cancelHostTimers();
+			Frames.reset();
+			Navigators.resetUserActivation();
 			Promises.clearQueues();
 			Modules.reset();
 			Run.resetLexicals();

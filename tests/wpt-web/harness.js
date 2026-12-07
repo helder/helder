@@ -668,7 +668,10 @@ var test_driver = {
   click: () => Promise.reject(new Error('test_driver: no input yet')),
   send_keys: () => Promise.reject(new Error('test_driver: no input yet')),
   action_sequence: () => Promise.reject(new Error('test_driver: no input yet')),
-  bless: (_, fn) => Promise.resolve(fn ? fn() : undefined),
+  bless: (_, fn) => {
+    if (typeof globalThis.__wptBless === 'function') globalThis.__wptBless()
+    return Promise.resolve(fn ? fn() : undefined)
+  },
   set_test_context: () => {},
   Actions: function () {
     var self = this

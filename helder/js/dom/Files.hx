@@ -288,6 +288,11 @@ class Files {
 	static var attachedInputElement = false;
 
 	public static function attachDomControls():Void {
+		Xhrs.inputFilesHook = el -> {
+			var fs = getInputFiles(el);
+			if (fs == null) return null;
+			return [for (f in fs) {name: f.name, type: f.type, data: f.data}];
+		};
 		// Enhance DataTransfer with items (DataTransferItemList) and files (FileList) if installed.
 		if (!attachedDataTransfer && protos.exists("DataTransfer")) {
 			attachedDataTransfer = true;

@@ -16,6 +16,9 @@ class HtmlActivation implements Behaviours {
 
 	function new() {}
 
+	// Opt-in link navigation hook (wired by helder.js.dom.Locations so closed-world builds stay lean).
+	public static var followLink:Null<Element->Void> = null;
+
 	public static function use()
 		if (Element.behaviours == null) Element.behaviours = new HtmlActivation();
 
@@ -31,6 +34,7 @@ class HtmlActivation implements Behaviours {
 			case "button": Forms.type(el) != "button" && Forms.owner(el) != null;
 			case "label": true;
 			case "summary": summarises(el) != null;
+			case "a" | "area": el.hasAttribute("href");
 			case _: false;
 		}
 	}
@@ -108,6 +112,10 @@ class HtmlActivation implements Behaviours {
 				if (d == null) return false;
 				d.toggleAttribute("open");
 				d.dispatchEvent(new Event("toggle", {}));
+				return true;
+			case "a" | "area":
+				if (!el.hasAttribute("href")) return false;
+				if (followLink != null && el.isConnected) followLink(el);
 				return true;
 			case _:
 				return false;

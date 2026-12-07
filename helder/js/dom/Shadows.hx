@@ -119,12 +119,12 @@ class Shadows {
 			attr(css, "disabled", t -> self(t, StyleSheetData).disabled, (t, v) -> self(t, StyleSheetData).setDisabled(bool(v)));
 			attr(css, "media", t -> self(t, StyleSheetData).media);
 		}
-		attr(sr, "adoptedStyleSheets", t -> array([for (s in root(t).adoptedStyleSheets) wrapSheet(cast s)]), (t, v) -> {
+		if (!sr.hasOwn("adoptedStyleSheets")) attr(sr, "adoptedStyleSheets", t -> array([for (s in root(t).adoptedStyleSheets) wrapSheet(cast s)]), (t, v) -> {
 			var items = [for (x in sequence(v)) (of(x, StyleSheetData, "CSSStyleSheet") : Dynamic)];
 			root(t).adoptedStyleSheets = items;
 		});
 		var docProto = proto("Document");
-		if (docProto != null) attr(docProto, "adoptedStyleSheets", t -> array([for (s in self(t, Document).adoptedStyleSheets) wrapSheet(cast s)]),
+		if (docProto != null && !docProto.hasOwn("adoptedStyleSheets")) attr(docProto, "adoptedStyleSheets", t -> array([for (s in self(t, Document).adoptedStyleSheets) wrapSheet(cast s)]),
 			(t, v) -> {
 				var items = [for (x in sequence(v)) (of(x, StyleSheetData, "CSSStyleSheet") : Dynamic)];
 				self(t, Document).adoptedStyleSheets = items;

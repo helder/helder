@@ -35,7 +35,10 @@ node tests/wpt-web/run.mjs --jobs=4 --max-rss=1536 --rebuild
 # Fall back to legacy AOT batch compilation mode
 node tests/wpt-web/run.mjs xhr --compiled --batch=20 --limit=3000
 
-# Run another checkout's suites (the DOM's, which dom-api compiles) through the interpreter, inline handlers and eval included
+# Run the full DOM/CSSOM/Editing/HTML suites from bin/wpt through the interpreter
+node tests/wpt-web/run.mjs --dom
+
+# Run specific suites from another checkout (e.g. bin/wpt) through the interpreter
 node tests/wpt-web/run.mjs --root=bin/wpt dom shadow-dom
 
 # Sync/refresh sparse WPT checkout only (bin/wpt-web)
@@ -49,6 +52,7 @@ node tests/wpt-web/run.mjs --checkout
 - `--max-rss=MB`: per-worker RSS ceiling in MB before recycling the worker cleanly (default `1536`, `0` disables).
 - `--rebuild`: force rebuilding the cached `bin/wpt-web-runner` binary.
 - `--compiled`: run using the legacy AOT batch compiler (`tests/typescript/fuzz/Server.mjs`) instead of `WptWeb.hx`.
+- `--dom`: run the 17 DOM/CSSOM/Editing/HTML suites from `bin/wpt` (`dom`, `custom-elements`, `shadow-dom`, `html/semantics/forms`, `html/dom`, `html/browsers/history/the-location-interface`, `selection`, `css/cssom`, `css/cssom-view`, `css/selectors`, `domxpath`, `uievents`, `pointerevents`, `user-timing`, `webmessaging`, `editing/run`, `editing/plaintext-only`).
 - `--verbose`: print extra per-batch diagnostics.
 - `--checkout`: sync/refresh the sparse WPT checkout at `bin/wpt-web` and exit.
 
@@ -90,4 +94,5 @@ Notes:
 - **`WebCryptoAPI`**: **34,326 / 35,089 (97.8%)** across all 134 files (up from 23,656 / 35,105 = 67.4%, +10,670 subtests; 0 refused; 73.7 s standalone). Covers classic WebCrypto, Curve25519 (Ed25519/X25519), Curve448 (Ed448/X448), AES-OCB, ChaCha20-Poly1305, SHA-3/cSHAKE/KMAC, `SubtleCrypto.supports()`/`getPublicKey()`, ML-KEM (512/768/1024), and Hybrid-KEM (MLKEM768-P256, MLKEM768-X25519, MLKEM1024-P384).
 - **`encoding`**: what doesn't pass needs `SharedArrayBuffer` or an iframe decoded by its response's charset.
 - **Peak worker RSS**: ~250 MB across `encoding/` (779K subtests); peaks briefly at 1,770 MB on `WebCryptoAPI/modern-algos/digest/kangarootwelve.https.any.js` (which allocates a 24.1M-byte JS pattern in test setup) and is cleanly recycled by `--max-rss`.
+- **`--dom` (17 suites from `bin/wpt`, 3,012 files, 97.0 s, 0 refused)**: **`213,246 / 222,441` (`95.9%`)** — `dom` `52,730/53,425` (`98.7%`), `custom-elements` `4,006/4,488` (`89.3%`), `shadow-dom` `14,706/15,153` (`97.1%`), `html/semantics/forms` `4,474/5,314` (`84.2%`), `html/dom` `240/248` (`96.8%`), `html/browsers/history/the-location-interface` `93/97` (`95.9%`), `selection` `33,794/34,018` (`99.3%`), `css/cssom` `3,734/3,902` (`95.7%`), `css/cssom-view` `1,492/1,693` (`88.1%`), `css/selectors` `3,859/4,580` (`84.3%`), `domxpath` `1,158/1,158` (`100.0%`), `uievents` `110/230` (`47.8%`), `pointerevents` `433/619` (`70.0%`), `user-timing` `180/180` (`100.0%`), `webmessaging` `163/173` (`94.2%`), `editing/run` `91,722/96,704` (`94.8%`), `editing/plaintext-only` `352/459` (`76.7%`).
 

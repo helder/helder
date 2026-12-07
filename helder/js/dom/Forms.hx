@@ -208,6 +208,19 @@ class Forms {
 		autocompleteAttr(input);
 		for (n in ["disabled", "readOnly", "required", "multiple", "autofocus", "formNoValidate", "alpha"]) boolean(input, n, n.toLowerCase());
 		enumerated(input, "colorSpace", "colorspace", ["limited-srgb", "display-p3"], "limited-srgb");
+		op(input, "showPicker", 0, (t, _) -> {
+			var el = inp(t);
+			if (el.disabledControl()) throw new DOMException("Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on disabled input.", "InvalidStateError");
+			var ty = el.type;
+			var supportsReadOnly = switch ty {
+				case "button" | "checkbox" | "color" | "file" | "hidden" | "image" | "radio" | "range" | "reset" | "submit": false;
+				case _: true;
+			};
+			if (supportsReadOnly && el.readOnly) throw new DOMException("Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on readonly input.", "InvalidStateError");
+			if (!Navigators.isUserActivationActive()) throw new DOMException("Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires a user gesture.", "NotAllowedError");
+			Navigators.consumeUserActivation();
+			return undef();
+		});
 		unsigned(input, "size", "size", 20, true);
 		unsigned(input, "width", "width", 0, false);
 		unsigned(input, "height", "height", 0, false);
@@ -297,6 +310,13 @@ class Forms {
 		attr(select, "type", t -> sel(t).multiple() ? "select-multiple" : "select-one");
 		attr(select, "options", t -> options(sel(t)));
 		attr(select, "length", t -> int(sel(t).listOptions().length), (t, v) -> setLength(sel(t), u32(v)));
+		op(select, "showPicker", 0, (t, _) -> {
+			var el = sel(t);
+			if (el.disabledControl()) throw new DOMException("Failed to execute 'showPicker' on 'HTMLSelectElement': HTMLSelectElement::showPicker() cannot be used on disabled select.", "InvalidStateError");
+			if (!Navigators.isUserActivationActive()) throw new DOMException("Failed to execute 'showPicker' on 'HTMLSelectElement': HTMLSelectElement::showPicker() requires a user gesture.", "NotAllowedError");
+			Navigators.consumeUserActivation();
+			return undef();
+		});
 		attr(select, "selectedOptions", t -> {
 			var s = sel(t);
 			var o:JsObject = wrap(s);

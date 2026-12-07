@@ -871,6 +871,14 @@ class BoxStyle {
 	function readContainment():Int
 		return 0;
 
+	// Establishes a containing block for all descendants (including fixed & absolute):
+	// CSS Containment 2 (layout/paint), CSS Transforms 1 (transform/translate/rotate/scale),
+	// Filter Effects 2 (backdrop-filter).
+	public var fixedContainingBlock(get, never):Bool;
+
+	inline function get_fixedContainingBlock():Bool
+		return containment.containingBlock || transformed || hasBackdrop;
+
 	// contain-intrinsic-width or -height's length, size containment's size (Sizing 4 §5.4; none: 0; auto: its
 	// length, the last remembered size not kept)
 	public function intrinsicSize(width:Bool):Float

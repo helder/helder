@@ -211,15 +211,16 @@ class Xhrs {
 			return undef();
 		});
 
-		// FormData
+		// FormData & FormDataEvent
 		var fp = iface("FormData", null, 0, (a, nt) -> {
 			var fd = new FormData();
-			var formArg = arg(a, 0);
+			var jsObj = fd.script = new JsDom(protoFor(nt, "FormData"), fd);
+			var formArg:Dynamic = arg(a, 0);
 			if (!absent(formArg)) {
 				var formEl = extractFormElement(formArg);
 				if (formEl == null)
 					return error("TypeError", "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
-				var submitterArg = arg(a, 1);
+				var submitterArg:Dynamic = arg(a, 1);
 				var submitterEl:Null<Element> = null;
 				if (!absent(submitterArg) && submitterArg != null) {
 					if (!Std.isOfType(submitterArg, JsDom) || !Std.isOfType((submitterArg : JsDom).target, Element))
@@ -233,12 +234,35 @@ class Xhrs {
 				}
 				populateFormData(fd, formEl, submitterEl);
 			}
-			return fd.script = new JsDom(protoFor(nt, "FormData"), fd);
+			return jsObj;
 		});
 		Bind.register(x -> if (Std.isOfType(x, FormData)) {
 			var fd:FormData = cast x;
 			fd.script ?? (fd.script = new JsDom(fp, fd));
 		} else null);
+
+		var fde = iface("FormDataEvent", "Event", 2, (a, nt) -> {
+			if (a.length < 2) return error("TypeError", "Failed to construct 'FormDataEvent': 2 arguments required.");
+			var type = str(a[0]);
+			var init:Dynamic = a[1];
+			if (!isObject(init)) return error("TypeError", "Failed to construct 'FormDataEvent': parameter 2 is not of type 'FormDataEventInit'.");
+			var fdVal:Dynamic = getNamed(init, "formData");
+			of(fdVal, FormData, "FormData");
+			var ev = new helder.engine.dom.Event(type, {
+				bubbles: bool(getNamed(init, "bubbles")),
+				cancelable: bool(getNamed(init, "cancelable")),
+				composed: bool(getNamed(init, "composed"))
+			});
+			var obj = new JsDom(protoFor(nt, "FormDataEvent"), ev);
+			ev.script = obj;
+			obj.setOwn("\x00formData", fdVal, Attr.HIDDEN);
+			return obj;
+		});
+		attr(fde, "formData", t -> {
+			self(t, helder.engine.dom.Event);
+			var v:Dynamic = (cast t : JsObject).getOwn("\x00formData");
+			return v != null ? v : null;
+		});
 
 		op(fp, "append", 2, (t, a) -> {
 			var fd = self(t, FormData);
@@ -342,7 +366,32 @@ class Xhrs {
 		return (el.ns == Element.HTML && el.localName == "form") ? el : null;
 	}
 
-	static function populateFormData(fd:FormData, form:Element, submitter:Null<Element>):Void {
+	public static var inputFilesHook:Null<Element->Null<Array<{name:String, type:String, data:Bytes}>>> = null;
+	static final constructingEntryList:Array<Element> = [];
+
+	@:access(helder.engine.dom.Event)
+	@:access(helder.engine.dom.EventTarget)
+	public static function populateFormData(fd:FormData, form:Element, submitter:Null<Element>):Void {
+		if (constructingEntryList.indexOf(form) >= 0) return;
+		constructingEntryList.push(form);
+		try {
+			populateFormDataBody(fd, form, submitter);
+			if (protos.exists("FormDataEvent")) {
+				var ev = new helder.engine.dom.Event("formdata", {bubbles: true, cancelable: false});
+				ev.isTrusted = true;
+				var obj = new JsDom(proto("FormDataEvent"), ev);
+				ev.script = obj;
+				obj.setOwn("\x00formData", wrap(fd), Attr.HIDDEN);
+				form.dispatch(ev);
+			}
+		} catch (e:Dynamic) {
+			constructingEntryList.remove(form);
+			throw e;
+		}
+		constructingEntryList.remove(form);
+	}
+
+	static function populateFormDataBody(fd:FormData, form:Element, submitter:Null<Element>):Void {
 		// Walk listed elements owned by the form in tree order (plus image submitter if any).
 		var root = form.getRootNode();
 		var stack:Array<helder.engine.dom.Node> = [root];
@@ -393,7 +442,15 @@ class Xhrs {
 					var val = el.getAttribute("value");
 					fd.append(uName, usv(val != null ? val : "on"));
 				} else if (t == "file") {
-					fd.appendBytes(uName, Bytes.alloc(0), "", "application/octet-stream");
+					var files = inputFilesHook != null ? inputFilesHook(el) : null;
+					if (files != null && files.length > 0) {
+						for (f in files) {
+							var ft = (f.type != null && f.type != "") ? f.type : "application/octet-stream";
+							fd.appendBytes(uName, f.data, f.name, ft);
+						}
+					} else {
+						fd.appendBytes(uName, Bytes.alloc(0), "", "application/octet-stream");
+					}
 				} else {
 					fd.append(uName, usv(inp.value));
 				}

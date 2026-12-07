@@ -958,6 +958,7 @@ class Styles {
 			Shadows.onShadowRootProto = p -> {
 				if (prevHook != null) prevHook(p);
 				attachStyleSheets(p);
+				attachObservableAdopted(p, true);
 			};
 		}
 
@@ -2634,10 +2635,15 @@ private class HeadlessLayout {
 			while (cur != null) {
 				var cs = styles.computed(cur);
 				var tf = cs.text("transform");
+				var tr = cs.text("translate");
+				var rt = cs.text("rotate");
+				var sc = cs.text("scale");
 				var fl = cs.text("filter");
+				var bf = cs.text("backdrop-filter");
 				var ps = cs.text("perspective");
 				var ct = cs.text("contain");
-				if ((tf != "" && tf != "none") || (fl != "" && fl != "none") || (ps != "" && ps != "none")
+				if ((tf != "" && tf != "none") || (tr != "" && tr != "none") || (rt != "" && rt != "none") || (sc != "" && sc != "none")
+					|| (fl != "" && fl != "none") || (bf != "" && bf != "none") || (ps != "" && ps != "none")
 					|| ct.indexOf("paint") >= 0 || ct.indexOf("layout") >= 0 || ct == "strict" || ct == "content") {
 					var pm = metrics(cur);
 					if (pm != null && pm.rects.length > 0) {
@@ -2656,7 +2662,14 @@ private class HeadlessLayout {
 			while (cur != null) {
 				var cs = styles.computed(cur);
 				var p = cs.text("position");
-				if (p != "" && p != "static") {
+				var tf = cs.text("transform");
+				var bf = cs.text("backdrop-filter");
+				var fl = cs.text("filter");
+				var ps = cs.text("perspective");
+				var ct = cs.text("contain");
+				if ((p != "" && p != "static") || (tf != "" && tf != "none") || (bf != "" && bf != "none")
+					|| (fl != "" && fl != "none") || (ps != "" && ps != "none")
+					|| ct.indexOf("paint") >= 0 || ct.indexOf("layout") >= 0 || ct == "strict" || ct == "content") {
 					var pm = metrics(cur);
 					if (pm != null && pm.rects.length > 0) {
 						var b = pm.rects[0];
@@ -2675,9 +2688,12 @@ private class HeadlessLayout {
 				var pm = metrics(cur);
 				if (pm != null && pm.isScrollContainer && pm.rects.length > 0) {
 					var b = pm.rects[0];
-					return [b[0] + pm.border[3], b[1] + pm.border[0],
-						Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
-						Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+					return [
+						b[0] + pm.border[3] + pm.padding[3],
+						b[1] + pm.border[0] + pm.padding[0],
+						Math.max(0.0, b[2] - pm.border[3] - pm.border[1] - pm.padding[3] - pm.padding[1]),
+						Math.max(0.0, b[3] - pm.border[0] - pm.border[2] - pm.padding[0] - pm.padding[2])
+					];
 				}
 				cur = cur.parentElement;
 			}
