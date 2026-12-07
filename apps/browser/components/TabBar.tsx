@@ -1,7 +1,7 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
 import type { Tab } from "../types";
-import { AlertIcon, CloseIcon, GlobeIcon, MaximizeIcon, MinimizeIcon, PlusIcon, SpinnerIcon } from "./Icons";
+import { AlertIcon, CloseIcon, GlobeIcon, MaximizeIcon, MinimizeIcon, PlusIcon, SpinnerIcon, WinCloseIcon } from "./Icons";
 
 export interface TabBarProps {
 	hasMacControls: boolean;
@@ -101,7 +101,7 @@ export function TabBar(props: TabBarProps) {
 						<MaximizeIcon maximized={props.maximized()} />
 					</button>
 					<button class={`${styles.winBtn} ${styles.winBtnClose}`} title="Close" onClick={props.onCloseWindow}>
-						<CloseIcon size={10} />
+						<WinCloseIcon />
 					</button>
 				</div>
 			</Show>

@@ -278,6 +278,7 @@ class D3D {
 	public static inline var SWAP_EFFECT_FLIP_SEQUENTIAL = 3;
 	public static inline var SWAP_EFFECT_FLIP_DISCARD = 4;
 	public static inline var SCALING_STRETCH = 0;
+	public static inline var SCALING_NONE = 1;
 	public static inline var MWA_NO_ALT_ENTER = 2;
 	// DXGI_SWAP_CHAIN_FLAG
 	public static inline var SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT = 0x40;

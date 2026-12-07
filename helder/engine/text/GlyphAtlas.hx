@@ -847,7 +847,7 @@ private class GlyphWorker {
 			}
 			blurInto(src, bw, bh, pad, r.blur, out, w);
 		}
-		var blend = drawn == 2 && pad == 0 ? Shaping.backendFor(r.font)?.blend() : null;
+		var blend = drawn == 2 && pad == 0 && be != null ? Shaping.blendWith(be) : null;
 		return new StagedGlyph(r.font, r.glyph, r.size, r.sub, r.oblique, r.blur, d, w, h, bleft - pad, btop - pad, out, blend);
 	}
 

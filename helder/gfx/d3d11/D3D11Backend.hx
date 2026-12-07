@@ -372,15 +372,21 @@ class D3D11Backend {
 		check(ID3D11Device.CreateShaderResourceView(device, tex, Ptr.nil(), scratch), "CreateShaderResourceView");
 		t.view = scratch.value;
 		textures.push(t);
-		return {id: textures.length, handle: "dxgi:" + Std.string(handle.toI64().toInt())};
+		var v = handle.toI64();
+		var hi = haxe.Int64.getHigh(v), lo = haxe.Int64.getLow(v);
+		return {id: textures.length, handle: "dxgi:" + StringTools.hex(hi, 8) + StringTools.hex(lo, 8)};
 	}
 
 	public function openShared(handle:String, w:Int, h:Int):Int {
 		if (StringTools.startsWith(handle, "mem:") || StringTools.startsWith(handle, "d3d11:")) return openPlane(handle, w, h);
 		if (!StringTools.startsWith(handle, "dxgi:")) return 0;
-		var n = Std.parseInt(handle.substr(5));
-		if (n == null) return 0;
-		if (ID3D11Device.OpenSharedResource(device, Ptr.ofI64(n), IID.ID3D11Texture2D, scratch) < 0) return 0;
+		var raw = handle.substr(5);
+		var ptr = if (raw.length == 16) address(raw) else {
+			var n = Std.parseInt(raw);
+			if (n == null) return 0;
+			Ptr.ofI64((cast haxe.Int64.make(0, n) : Int64));
+		};
+		if (ID3D11Device.OpenSharedResource(device, ptr, IID.ID3D11Texture2D, scratch) < 0) return 0;
 		var tex = scratch.value;
 		var t = new D3DTexture(tex, TextureInfo.of({width: w, height: h}));
 		if (ID3D11Device.CreateShaderResourceView(device, tex, Ptr.nil(), scratch) < 0) {
@@ -564,12 +570,14 @@ class D3D11Backend {
 			d.value.SampleCount = 1;
 			d.value.BufferUsage = D3D.USAGE_RENDER_TARGET_OUTPUT;
 			d.value.BufferCount = 2;
-			d.value.Scaling = D3D.SCALING_STRETCH;
+			var root = composed ? DcRoot.make(dxgi, surface.handle) : null;
+			// (CreateSwapChainForComposition requires SCALING_STRETCH; CreateSwapChainForHwnd uses SCALING_NONE
+			// so DWM anchors pixels 1:1 top-left without stretching content during live window resize)
+			d.value.Scaling = root != null ? D3D.SCALING_STRETCH : D3D.SCALING_NONE;
 			// (sequential: Present1's dirty rectangles are a flip-sequential
 			// chain's; on a flip-discard one DWM kept an earlier frame's glyph, #98)
 			d.value.SwapEffect = D3D.SWAP_EFFECT_FLIP_SEQUENTIAL;
 			d.value.Flags = D3D.SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-			var root = composed ? DcRoot.make(dxgi, surface.handle) : null;
 			if (root != null) {
 				d.value.AlphaMode = surface.transparent ? D3D.ALPHA_MODE_PREMULTIPLIED : D3D.ALPHA_MODE_IGNORE;
 				var hr = IDXGIFactory2.CreateSwapChainForComposition(factory, device, d, Ptr.nil(), scratch);
@@ -581,6 +589,7 @@ class D3D11Backend {
 				if (hr >= 0) Com.release(scratch.value);
 				root.dispose();
 				d.value.AlphaMode = 0;
+				d.value.Scaling = D3D.SCALING_NONE;
 				if (surface.transparent) Sys.println("helder.gfx: the window opaque: no DirectComposition for its alpha");
 				surface.see(false);
 			}

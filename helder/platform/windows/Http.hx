@@ -26,12 +26,14 @@ import helder.core.async.Errors;
 class Http {
 	static var session = Ptr.nil();
 
-	// (the context: the last step's end, its number, its error, handle-closing flag)
+	// (the context: the last step's end, its number, its error, handle-closing flag, wake fd)
 	static inline var EVENT = 0;
 	static inline var INFO = 4;
 	static inline var ERROR = 8;
 	static inline var CLOSING = 12;
-	static inline var SIZE = 16;
+	static inline var WAKE = 16;
+	static inline var SIZE = 24;
+	static inline var READ_BUF_SIZE = 65536;
 
 	// (WINHTTP_CALLBACK_STATUS_*)
 	static inline var CLOSED = 0x00000800;
@@ -64,6 +66,7 @@ class Http {
 		}
 		var ctx = LibC.malloc(SIZE);
 		LibC.memset(ctx, 0, SIZE);
+		Mem.setI32(ctx, WAKE, Loop.current().wakeFd());
 		// (include CLOSED so ctx/buffers are only freed once WinHTTP finishes all callbacks)
 		WinHttpApi.WinHttpSetStatusCallback(req, Callback.addr(callback), SENT | HEADERS | DATA | READ | FAILED | CLOSED, 0);
 		if (!follow) {
@@ -141,21 +144,24 @@ class Http {
 			list = parsed.list;
 			if (follow) finalUrl = urlOf(req, url);
 			if (onHead != null) onHead(status, map, list, finalUrl);
+			var readBufCap = 0;
 			while (true) {
 				if (!WinHttpApi.WinHttpQueryDataAvailable(req, Ptr.nil())) throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
 				await(ctx, DATA, url);
 				var n = Mem.getI32(ctx, INFO);
 				if (n <= 0) break;
-				readBuf = LibC.malloc(n);
+				if (n > readBufCap) {
+					if (!readBuf.isNull()) LibC.free(readBuf);
+					readBufCap = n < READ_BUF_SIZE ? READ_BUF_SIZE : n;
+					readBuf = LibC.malloc(readBufCap);
+				}
 				if (!WinHttpApi.WinHttpReadData(req, readBuf, n, Ptr.nil())) throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
 				await(ctx, READ, url);
 				var got = Mem.getI32(ctx, INFO);
-				var b = got > 0 ? Bytes.alloc(got) : null;
-				if (got > 0) BytesPtr.copyIn(b, 0, readBuf, got);
-				LibC.free(readBuf);
-				readBuf = Ptr.nil();
 				if (got <= 0) break;
-				if (onChunk != null && b != null) onChunk(b);
+				var b = Bytes.alloc(got);
+				BytesPtr.copyIn(b, 0, readBuf, got);
+				if (onChunk != null) onChunk(b);
 			}
 		} catch (e:Exception) {
 			close();
@@ -291,8 +297,10 @@ class Http {
 	// (the system's threads, no GC: the step's end noted, the event last)
 	@:hxmc.callback @:hxmc.noGc static function callback(handle:Ptr, ctx:Ptr, status:Int, info:Ptr, infoLength:Int):Void {
 		if (ctx.isNull()) return;
+		var wakeFd = Mem.getI32(ctx, WAKE);
 		if (status == CLOSED) {
 			Atomic.store32(ctx.add(CLOSING), 1);
+			if (wakeFd >= 0) Loop.signalWakeFd(wakeFd);
 			return;
 		}
 		if (status == DATA) Mem.setI32(ctx, INFO, Mem.getI32(info, 0));
@@ -300,6 +308,7 @@ class Http {
 		// (WINHTTP_ASYNC_RESULT: its dwError after the DWORD_PTR)
 		else if (status == FAILED) Mem.setI32(ctx, ERROR, Mem.getI32(info, 8));
 		Atomic.store32(ctx.add(EVENT), status);
+		if (wakeFd >= 0) Loop.signalWakeFd(wakeFd);
 	}
 }
 
@@ -313,12 +322,12 @@ class Http {
 @:hxmc.unsafe(gc)
 @:access(helder.platform.windows.Http)
 class WinWebSocket {
-	// (the context: the upgrade request's steps, then a slot for each operation)
-	static inline var RECEIVE = 16;
-	static inline var SEND = 32;
-	static inline var SHUTDOWN = 48;
-	static inline var CLOSING = 64;
-	static inline var SIZE = 80;
+	// (the context: the upgrade request's steps (24 bytes), then a slot for each operation)
+	static inline var RECEIVE = 24;
+	static inline var SEND = 40;
+	static inline var SHUTDOWN = 56;
+	static inline var CLOSING = 72;
+	static inline var SIZE = 88;
 	// (within a slot, beside Http's EVENT, INFO and ERROR)
 	static inline var TYPE = 12;
 	static inline var BUFFER = 65536;
@@ -359,6 +368,7 @@ class WinWebSocket {
 		}
 		var ctx = LibC.malloc(SIZE);
 		LibC.memset(ctx, 0, SIZE);
+		Mem.setI32(ctx, Http.WAKE, Loop.current().wakeFd());
 		WinHttpApi.WinHttpSetStatusCallback(req, Callback.addr(Http.callback), Http.SENT | Http.HEADERS | FAILED, 0);
 		var ws = Ptr.nil();
 		try {
@@ -498,6 +508,8 @@ class WinWebSocket {
 			Mem.setI32(ctx, at + TYPE, Mem.getI32(info, 4));
 		}
 		Atomic.store32(ctx.add(at), status);
+		var wakeFd = Mem.getI32(ctx, Http.WAKE);
+		if (wakeFd >= 0) Loop.signalWakeFd(wakeFd);
 	}
 }
 

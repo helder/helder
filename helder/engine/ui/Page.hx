@@ -892,11 +892,15 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		if (nativeBars) return;
 		var key = l == top ? this : keys.get(l), now = Page.now();
 		if (barKey == key || grabbed != null && grabbed.key == key) moved.set(key, now);
-		var at = moved.get(key);
-		if (at == null) return;
-		var age = now - at, a = age < SHOWN ? 1.0 : 1 - (age - SHOWN) / FADE;
-		if (a <= 0) return;
-		if (a < 1 || age < SHOWN) fading = true;
+		var a = 1.0;
+		if (!alwaysShowScrollbars) {
+			var at = moved.get(key);
+			if (at == null) return;
+			var age = now - at;
+			a = age < SHOWN ? 1.0 : 1 - (age - SHOWN) / FADE;
+			if (a <= 0) return;
+			if (a < 1 || age < SHOWN) fading = true;
+		}
 		var art = scrollbarArt, b = Scrollbars.size(art), g = composing;
 		var surfaceDark = l == top ? viewportIsDark() : (darkBars.get(l) ?? viewportIsDark());
 		for (horizontal in [false, true]) {
@@ -905,9 +909,11 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			var len = Scrollbars.length(t[1], view, content), along = Scrollbars.start(t, len, horizontal ? sx : sy, content - view);
 			var active = grabbed != null && grabbed.key == key && grabbed.down != horizontal || barKey == key && barX == horizontal;
 			if (art != null) {
-				// (over it: its track across the gutter, its thumb as thick as the always-shown scroller's)
+				// (over it, or always-shown Windows scrollbars: track across the gutter; thumb expands when active)
 				var gw = Scrollbars.gutter(art), edge = t[2] + b + Scrollbars.inset(art);
-				var strip:Null<Array<Float>> = !active ? null : horizontal ? [t[0], edge - gw, t[1], gw] : [edge - gw, t[0], gw, t[1]];
+				var strip:Null<Array<Float>> = if (!active && !alwaysShowScrollbars) null
+					else if (alwaysShowScrollbars) (horizontal ? [x, edge - gw, w, gw] : [edge - gw, y, gw, h])
+					else (horizontal ? [t[0], edge - gw, t[1], gw] : [edge - gw, t[0], gw, t[1]]);
 				var thick = active ? art.metrics(false)[1] : b, across = edge - Scrollbars.inset(art) - thick;
 				var thumb = horizontal ? [along, across, len, thick] : [across, along, thick, len];
 				var tagged = strip == null && g != null && g.enter(l, horizontal ? 1 : 2);
@@ -963,8 +969,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return viewportIsDark();
 	}
 
-	// the platform's own scrollbars, drawn where the page places them (UiWindow: macOS's); null: helder's
+	// the platform's own scrollbars, drawn where the page places them (UiWindow: macOS's / Windows'); null: helder's
 	public var scrollbarArt:Null<helder.engine.ui.scroll.ScrollbarArt> = null;
+	// keep scrollbars persistently visible on overflowing scrollers (Windows native feel; false: overlay fade)
+	public var alwaysShowScrollbars = false;
 	static inline var BAR:helder.core.Color = 0x59000000;
 	static inline var BAR_ACTIVE:helder.core.Color = 0x8C000000;
 	static inline var BAR_DARK:helder.core.Color = 0x73FFFFFF;

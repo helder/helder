@@ -27,7 +27,7 @@
 	display: flex;
 	align-items: center;
 	height: 38px;
-	padding: 0 8px 0 0;
+	padding: 0;
 	background: #e8e8eb;
 	border-bottom: 1px solid #d1d1d6;
 	flex-shrink: 0;
@@ -171,8 +171,9 @@
 
 .winControls {
 	display: flex;
-	align-items: center;
-	gap: 2px;
+	align-items: stretch;
+	gap: 0;
+	height: 100%;
 	flex-shrink: 0;
 }
 
@@ -180,22 +181,34 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 30px;
-	height: 24px;
+	width: 46px;
+	height: 100%;
+	padding: 0;
+	margin: 0;
 	border: none;
-	border-radius: 5px;
+	border-radius: 0;
 	background: transparent;
-	color: #48484a;
-	transition: background-color 100ms ease, color 100ms ease;
+	color: #1d1d1f;
+	transition: background-color 80ms ease, color 80ms ease;
 }
 
 .winBtn:hover {
-	background: rgba(0, 0, 0, 0.07);
-	color: #1d1d1f;
+	background: rgba(0, 0, 0, 0.055);
+	color: #000000;
+}
+
+.winBtn:active {
+	background: rgba(0, 0, 0, 0.09);
+	color: #000000;
 }
 
 .winBtnClose:hover {
-	background: #e5484d;
+	background: #c42b1c;
+	color: #ffffff;
+}
+
+.winBtnClose:active {
+	background: rgba(196, 43, 28, 0.9);
 	color: #ffffff;
 }
 

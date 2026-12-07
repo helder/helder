@@ -75,19 +75,23 @@ class DirectWrite implements TextBackend {
 	public function blend():Null<GlyphBlend> {
 		if (blended != null) return blended;
 		var gamma = 1.8, contrast = 1.0;
-		var o = out(0);
-		if (IDWriteFactory.CreateRenderingParams(factory, o) >= 0 && !o.value.isNull()) {
-			var params = o.value;
-			var g:Float = IDWriteRenderingParams.GetGamma(params);
-			if (g > 0) gamma = g;
-			var o1 = out(1);
-			if (IUnknown.QueryInterface(params, IID_IDWriteRenderingParams1, o1) >= 0 && !o1.value.isNull()) {
-				var c:Float = IDWriteRenderingParams.GetGrayscaleEnhancedContrast(o1.value);
-				if (c >= 0) contrast = c;
-				Com.release(o1.value);
+		Arena.scoped(a -> {
+			var o:Ptr<Ptr> = cast a.alloc(16);
+			o.value = Ptr.nil();
+			if (IDWriteFactory.CreateRenderingParams(factory, o) >= 0 && !o.value.isNull()) {
+				var params = o.value;
+				var g:Float = IDWriteRenderingParams.GetGamma(params);
+				if (g > 0) gamma = g;
+				var o1:Ptr<Ptr> = cast o.add(8);
+				o1.value = Ptr.nil();
+				if (IUnknown.QueryInterface(params, IID_IDWriteRenderingParams1, o1) >= 0 && !o1.value.isNull()) {
+					var c:Float = IDWriteRenderingParams.GetGrayscaleEnhancedContrast(o1.value);
+					if (c >= 0) contrast = c;
+					Com.release(o1.value);
+				}
+				Com.release(params);
 			}
-			Com.release(params);
-		}
+		});
 		return blended = new GlyphBlend(gamma, contrast);
 	}
 

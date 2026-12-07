@@ -146,21 +146,29 @@ export function SavedIcon() {
 
 export function MinimizeIcon() {
 	return (
-		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-			<path d="M2.5 6h7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+			<path d="M0 5.5h10" stroke="currentColor" stroke-width="1" />
 		</svg>
 	);
 }
 
 export function MaximizeIcon(props: { maximized: boolean }) {
 	return props.maximized ? (
-		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-			<rect x="2.25" y="3.75" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2" />
-			<path d="M4.25 3.75V2.75a.75.75 0 0 1 .75-.75h4.25a.75.75 0 0 1 .75.75V7a.75.75 0 0 1-.75.75H8.25" stroke="currentColor" stroke-width="1.2" />
+		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+			<rect x="0.5" y="2.5" width="7" height="7" rx="0.8" stroke="currentColor" stroke-width="1" />
+			<path d="M2.5 2.5V1.3a.8.8 0 0 1 .8-.8H8.7a.8.8 0 0 1 .8.8V6.7a.8.8 0 0 1-.8.8H7.5" stroke="currentColor" stroke-width="1" />
 		</svg>
 	) : (
-		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-			<rect x="2.25" y="2.25" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.25" />
+		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+			<rect x="0.5" y="0.5" width="9" height="9" rx="1" stroke="currentColor" stroke-width="1" />
+		</svg>
+	);
+}
+
+export function WinCloseIcon() {
+	return (
+		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+			<path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" stroke-width="1" />
 		</svg>
 	);
 }

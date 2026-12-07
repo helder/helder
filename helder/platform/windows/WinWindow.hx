@@ -76,7 +76,21 @@ class WinWindow {
 	static var onFrame:Null<Void->Void>;
 	static inline var SIZING_TIMER = 1;
 	var buttonsDown = 0;
+	var inSizeMove = false;
 	var lastSizingFrame = 0.0;
+	static var cachedWheelLines = 0;
+
+	static function wheelScrollLines():Int {
+		if (cachedWheelLines > 0) return cachedWheelLines;
+		var lines = Arena.scopedValue(a -> {
+			var v:Ptr<Int32> = a.alloc(4);
+			v.value = 3;
+			User32.SystemParametersInfoW(0x0068, 0, cast v, 0) != 0 ? v.value : 3;
+		});
+		// (WHEEL_PAGESCROLL = -1 / 0xFFFFFFFF -> 6 lines; clamp normal range 1..12)
+		cachedWheelLines = lines < 0 ? 6 : lines < 1 ? 3 : lines > 12 ? 12 : lines;
+		return cachedWheelLines;
+	}
 	#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 	static inline var FILE_DRAG_TIMER = 2;
 	static inline var START_FILE_DRAG = 0x8001; // WM_APP + 1
@@ -701,7 +715,10 @@ class WinWindow {
 
 	// waits for a message in the main thread's queue (or one it read), or seconds
 	static function wait(seconds:Float)
-		OsThread.run(() -> if (pumped.length == 0) User32.MsgWaitForMultipleObjects(0, Ptr.nil(), 0, Std.int(seconds * 1000), WM.QS_ALLINPUT));
+		OsThread.run(() -> if (pumped.length == 0) {
+			if (wakeHandle.isNull()) User32.MsgWaitForMultipleObjects(0, Ptr.nil(), 0, Std.int(seconds * 1000), WM.QS_ALLINPUT)
+			else User32.MsgWaitForMultipleObjects(1, wakeHandle, 0, Std.int(seconds * 1000), WM.QS_ALLINPUT);
+		});
 
 	// --- the input read while the program runs on (OsThread.waitMain: Layers' compositor)
 
@@ -806,8 +823,9 @@ class WinWindow {
 				e.x = lParam.toInt() << 16 >> 16;
 				e.y = lParam.toInt() >> 16;
 			case WM.MOUSEWHEEL | WM.MOUSEHWHEEL:
-				// (WHEEL_DELTA, 120, a notch: 40 pixels, a precision touchpad's
-				// part of one in proportion; the position in screen coordinates)
+				// (WHEEL_DELTA, 120, a notch: SPI_GETWHEELSCROLLLINES * ~33.33 CSS px
+				// = 100 CSS px at Windows' default 3 lines, matching Edge/Chrome;
+				// discrete detents smooth-glide, precision touchpad fractional deltas stay 1:1)
 				var delta = wParam.toInt() >> 16;
 				if (delta == 0) return false;
 				Arena.scoped(a -> {
@@ -820,7 +838,8 @@ class WinWindow {
 				});
 				e.kind = Scroll;
 				e.mods = mods();
-				var px = delta / 120 * 40 * scale;
+				e.eased = (delta % 120) == 0;
+				var px = delta / 120.0 * (wheelScrollLines() * 33.3333) * scale;
 				// (the vertical wheel up is positive, the horizontal one right)
 				e.deltaX = message == WM.MOUSEHWHEEL ? px : 0;
 				e.deltaY = message == WM.MOUSEWHEEL ? -px : 0;
@@ -879,7 +898,7 @@ class WinWindow {
 				var d = User32.DefWindowProcW(hwnd, message, wParam, lParam);
 				if (d.toInt() != WM.HTCLIENT) return d;
 				return TitleBars.win32(w.titleHit(lParam));
-			case 0x00A0 if (w.owner.titlebar == Inset && wParam.toInt() == 9): // WM_NCMOUSEMOVE over HTMAXBUTTON: the app's button hovered
+			case 0x00A0 if (w.owner.titlebar == Inset && (wParam.toInt() == 9 || wParam.toInt() == 2)): // WM_NCMOUSEMOVE over HTMAXBUTTON / HTCAPTION
 				Arena.scoped(a -> {
 					var p = a.make(POINT);
 					p.value.x = lParam.toInt() << 16 >> 16;
@@ -890,7 +909,7 @@ class WinWindow {
 					e.y = p.value.y;
 				});
 				dispatch(e);
-				return 0;
+				if (wParam.toInt() == 9) return 0;
 			case 0x00A1 if (w.owner.titlebar == Inset && wParam.toInt() == 9): // WM_NCLBUTTONDOWN: not Windows' own button
 				return 0;
 			case 0x00A2 if (w.owner.titlebar == Inset && wParam.toInt() == 9): // WM_NCLBUTTONUP: maximised or back
@@ -909,6 +928,8 @@ class WinWindow {
 				e.kind = Close;
 				dispatch(e);
 				return 0;
+			case 0x0014: // WM_ERASEBKGND: the swap chain / blit frame covers it (no white flash during resize)
+				return 1;
 			#if helder.soft
 			// (a frame drawn on the CPU: GDI keeps none, so the window's last
 			// frame painted again where Windows asks, PrintWindow's too)
@@ -923,8 +944,6 @@ class WinWindow {
 			case 0x0318: // WM_PRINTCLIENT
 				Blit.repaint(w.surface, Ptr.ofI64(wParam));
 				return 0;
-			case 0x0014: // WM_ERASEBKGND: the frame covers it
-				return 1;
 			#else
 			case WM.PAINT:
 				// (DefWindowProc validates the window)
@@ -937,6 +956,12 @@ class WinWindow {
 						e.kind = Resize;
 						e.x = w.surface.width;
 						e.y = w.surface.height;
+						dispatch(e);
+						e.kind = None;
+						if (w.inSizeMove && onFrame != null && App.windows.length > 0) {
+							w.lastSizingFrame = haxe.Timer.stamp();
+							OsThread.back(onFrame);
+						}
 					}
 				}
 			case WM.KEYDOWN | WM.KEYUP | WM.SYSKEYDOWN | WM.SYSKEYUP | WM.MOUSEMOVE | WM.LBUTTONDOWN | WM.LBUTTONUP | WM.RBUTTONDOWN | WM.RBUTTONUP | WM.MBUTTONDOWN | WM.MBUTTONUP:
@@ -1051,23 +1076,20 @@ class WinWindow {
 				}
 				return 0;
 			case WM.ENTERSIZEMOVE:
+				w.inSizeMove = true;
 				w.lastSizingFrame = 0.0;
-				User32.SetTimer(hwnd, SIZING_TIMER, 10, Ptr.nil());
+				User32.SetTimer(hwnd, SIZING_TIMER, 16, Ptr.nil());
 			case WM.EXITSIZEMOVE:
+				w.inSizeMove = false;
 				User32.KillTimer(hwnd, SIZING_TIMER);
-			case WM.SIZING:
+			case WM.TIMER if (wParam == SIZING_TIMER):
+				// (a frame inside Windows' loop of a drag so async content/animations keep painting)
 				if (onFrame != null && App.windows.length > 0) {
 					var now = haxe.Timer.stamp();
-					if (now - w.lastSizingFrame >= 0.012) {
+					if (now - w.lastSizingFrame >= 0.014) {
 						w.lastSizingFrame = now;
 						OsThread.back(onFrame);
 					}
-				}
-			case WM.TIMER if (wParam == SIZING_TIMER):
-				// (a frame inside Windows' loop of a drag)
-				if (onFrame != null && App.windows.length > 0) {
-					w.lastSizingFrame = haxe.Timer.stamp();
-					OsThread.back(onFrame);
 				}
 				return 0;
 			case _:

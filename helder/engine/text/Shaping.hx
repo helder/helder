@@ -74,7 +74,14 @@ class Shaping {
 	// this platform's back end (null: none here, or its libraries absent)
 	public static function backend():Null<TextBackend> {
 		if (tried) return platform;
-		tried = true;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		backendLock.acquire();
+		if (tried) {
+			var p = platform;
+			backendLock.release();
+			return p;
+		}
+		#end
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		// (constant conditions, Platform.os() and Platform.target() known when compiling: no other system's links)
 		#if (!helder.os || helder.os == "linux") if (hxmc.Platform.os() == 0 && hxmc.Platform.target() < 9) platform = helder.platform.linux.LinuxText.create(); #end
@@ -82,7 +89,14 @@ class Shaping {
 		// (macOS and iOS: Core Text is both's)
 		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (hxmc.Platform.os() == 1) platform = helder.platform.apple.CoreText.create(); #end
 		#end
+		tried = true;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		var p = platform;
+		backendLock.release();
+		return p;
+		#else
 		return platform;
+		#end
 	}
 
 	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
@@ -112,6 +126,18 @@ class Shaping {
 		}
 		#end
 		return be.rasterize(font, glyph, size, dx, out);
+	}
+
+	public static function blendWith(be:TextBackend):Null<GlyphBlend> {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (FontFile.isParallel()) {
+			backendLock.acquire();
+			var b = be.blend();
+			backendLock.release();
+			return b;
+		}
+		#end
+		return be.blend();
 	}
 
 	public static function fallbackWith(be:TextBackend, cp:Int, ?lang:String):Null<{path:String, index:Int}> {

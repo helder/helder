@@ -739,6 +739,12 @@ class ContentProcess {
 		#if (!helder.os || helder.os == "macos")
 		if (Platform.os() == 1 && Platform.apple() < 1) page.scrollbarArt = new helder.platform.apple.MacScrollbarArt();
 		#end
+		#if (!helder.os || helder.os == "windows")
+		if (Platform.os() == 2) {
+			page.scrollbarArt = new helder.platform.windows.WinScrollbarArt();
+			page.alwaysShowScrollbars = true;
+		}
+		#end
 		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
 		page.prefs = platformPrefs();
 

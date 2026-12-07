@@ -148,6 +148,7 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 		lock.release();
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		if (w >= 0) Wake.write(w);
+		if (Io.Handle.WINDOWS && OsThread.wakeMain != null) OsThread.wakeMain();
 		#end
 		#else
 		dispatch(new Call(f));
@@ -216,16 +217,37 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 	// (a source of posts started, ended: this thread only)
 	public function hold() {
 		held++;
+		ensureWake();
+	}
+
+	function ensureWake() {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		if (wakeRead < 0 && !Io.Handle.WINDOWS) {
-			var fds = Wake.pipe();
-			if (fds >= 0) {
-				wakeRead = fds & 0xFFFF;
-				wakeWrite = fds >>> 16;
+		if (wakeRead < 0) {
+			if (Io.Handle.WINDOWS) {
+				var s = Wake.winPipe();
+				if (s >= 0) wakeRead = wakeWrite = s;
+			} else {
+				var fds = Wake.pipe();
+				if (fds >= 0) {
+					wakeRead = fds & 0xFFFF;
+					wakeWrite = fds >>> 16;
+				}
 			}
 		}
 		#end
 	}
+
+	// (raw wake descriptor for no-GC OS callbacks like WinHTTP; -1 if unavailable)
+	public function wakeFd():Int {
+		ensureWake();
+		return #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi") wakeWrite #else -1 #end;
+	}
+
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	@:hxmc.noGc public static function signalWakeFd(fd:Int):Void {
+		if (fd >= 0) Wake.signalNoGc(fd);
+	}
+	#end
 
 	public function release()
 		held--;
@@ -296,6 +318,9 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 		if (io.pending() > 0 || (held > 0 && wakes())) io.poll(wait, -1);
 		else if (wait > 0) Sys.sleep(wait);
 		posts();
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		if (Io.Handle.WINDOWS && wakeRead >= 0 && checks.length > 0) Wake.drain(wakeRead);
+		#end
 		var i = 0;
 		while (i < checks.length) {
 			if (checks[i]()) checks.splice(i, 1) else i++;
@@ -493,13 +518,70 @@ private class Call implements IDispatchObject {
 }
 
 #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-// (the wake pipe: non-blocking, not inherited by children; none on Windows,
-// whose loop polls: Platform.os() is known when compiling, and a constant
-// condition's other branch is not linked, POSIX's calls with it)
+// (the wake pipe on POSIX, or a self-connected non-blocking loopback UDP socket
+// on Windows so WSAPoll wakes immediately from Loop.post() and WinHTTP callbacks)
+@:hxmc.unsafe(gc)
 private class Wake {
-	// both ends, read | write << 16; -1 on a failure
+	// both ends, read | write << 16; -1 on a failure (POSIX)
 	public static function pipe():Int
 		return if (hxmc.Platform.os() == 2) -1 else posixPipe();
+
+	public static function winPipe():Int
+		return if (hxmc.Platform.os() == 2) winUdpSelf() else -1;
+
+	static var winByte:hxmc.unsafe.Ptr = hxmc.unsafe.Ptr.nil();
+	static var winDrainBuf:hxmc.unsafe.Ptr = hxmc.unsafe.Ptr.nil();
+	static var winSockInit = false;
+
+	static function winUdpSelf():Int {
+		if (!winSockInit) {
+			winSockInit = true;
+			var wsa = hxmc.unsafe.LibC.malloc(512);
+			WinSock.WSAStartup(0x0202, wsa);
+			hxmc.unsafe.LibC.free(wsa);
+		}
+		if (winByte.isNull()) {
+			winByte = hxmc.unsafe.LibC.malloc(1);
+			hxmc.unsafe.Mem.setI8(winByte, 0, 1);
+		}
+		if (winDrainBuf.isNull()) winDrainBuf = hxmc.unsafe.LibC.malloc(64);
+		// (AF_INET=2, SOCK_DGRAM=2, IPPROTO_UDP=17)
+		var s = WinSock.socket(2, 2, 17);
+		if (s < 0) return -1;
+		var fd = haxe.Int64.toInt(s);
+		if (fd < 0) {
+			WinSock.closesocket(s);
+			return -1;
+		}
+		var ok = hxmc.unsafe.Arena.scopedValue(a -> {
+			// (FIONBIO = 0x8004667E)
+			var nb:hxmc.unsafe.Ptr<hxmc.unsafe.Int32> = a.alloc(4);
+			nb.value = 1;
+			if (WinSock.ioctlsocket(s, -2147195266, nb) != 0) return false;
+			// (sockaddr_in: AF_INET, port 0, 127.0.0.1)
+			var addr = a.alloc(16);
+			hxmc.unsafe.LibC.memset(addr, 0, 16);
+			hxmc.unsafe.Mem.setI8(addr, 0, 2);
+			hxmc.unsafe.Mem.setI8(addr, 4, 127);
+			hxmc.unsafe.Mem.setI8(addr, 7, 1);
+			if (WinSock.bind(s, addr, 16) != 0) return false;
+			var len:hxmc.unsafe.Ptr<hxmc.unsafe.Int32> = a.alloc(4);
+			len.value = 16;
+			if (WinSock.getsockname(s, addr, len) != 0) return false;
+			WinSock.connect(s, addr, 16) == 0;
+		});
+		if (!ok) {
+			WinSock.closesocket(s);
+			return -1;
+		}
+		return fd;
+	}
+
+	@:hxmc.noGc public static function signalNoGc(fd:Int):Void {
+		if (hxmc.Platform.os() == 2) {
+			if (!winByte.isNull()) WinSock.send(fd, winByte, 1, 0);
+		}
+	}
 
 	static function posixPipe():Int {
 		var ends = pipeEnds();
@@ -521,10 +603,14 @@ private class Wake {
 	}
 
 	public static function write(fd:Int)
-		if (hxmc.Platform.os() == 2) {} else posixWrite(fd);
+		if (hxmc.Platform.os() == 2) {
+			if (!winByte.isNull()) WinSock.send(fd, winByte, 1, 0);
+		} else posixWrite(fd);
 
 	public static function drain(fd:Int)
-		if (hxmc.Platform.os() == 2) {} else posixDrain(fd);
+		if (hxmc.Platform.os() == 2) {
+			if (!winDrainBuf.isNull()) while (WinSock.recv(fd, winDrainBuf, 64, 0) > 0) {}
+		} else posixDrain(fd);
 
 	@:hxmc.kernel static function posixWrite(fd:Int) {
 		var b:hxmc.Span<hxmc.unsafe.UInt8> = hxmc.Span.stack(1);
@@ -536,6 +622,18 @@ private class Wake {
 		var b:hxmc.Span<hxmc.unsafe.UInt8> = hxmc.Span.stack(64);
 		while (Fds.read(fd, b).toInt() > 0) {}
 	}
+}
+
+@:hxmc.c @:hxmc.fast @:hxmc.lib("ws2_32") private extern class WinSock {
+	static function WSAStartup(version:Int, data:hxmc.unsafe.Ptr):Int;
+	static function socket(af:Int, type:Int, proto:Int):hxmc.I64;
+	static function ioctlsocket(s:hxmc.I64, cmd:Int, argp:hxmc.unsafe.Ptr<hxmc.unsafe.Int32>):Int;
+	static function bind(s:hxmc.I64, addr:hxmc.unsafe.Ptr, namelen:Int):Int;
+	static function getsockname(s:hxmc.I64, addr:hxmc.unsafe.Ptr, namelen:hxmc.unsafe.Ptr<hxmc.unsafe.Int32>):Int;
+	static function connect(s:hxmc.I64, addr:hxmc.unsafe.Ptr, namelen:Int):Int;
+	static function send(s:hxmc.I64, buf:hxmc.unsafe.Ptr, len:Int, flags:Int):Int;
+	static function recv(s:hxmc.I64, buf:hxmc.unsafe.Ptr, len:Int, flags:Int):Int;
+	static function closesocket(s:hxmc.I64):Int;
 }
 #end
 
