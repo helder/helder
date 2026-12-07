@@ -35,7 +35,7 @@ class BytecodeCache {
 	static inline var MAGIC_1 = 0x4C; // 'L'
 	static inline var MAGIC_2 = 0x42; // 'B'
 	static inline var MAGIC_3 = 0x43; // 'C'
-	static inline var FORMAT_VERSION = 2;
+	static inline var FORMAT_VERSION = 4;
 	static inline var HEADER_BYTES = 16;
 
 	// Constant pool entry tags

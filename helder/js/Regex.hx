@@ -446,7 +446,7 @@ class Regex {
 			if (!sameValue(previous, 0)) put(t, "lastIndex", 0);
 			var m = regExpExec(t, s);
 			if (!sameValue(get(t, "lastIndex"), previous)) put(t, "lastIndex", previous);
-			return m == null ? -1 : get(m, "index");
+			return m == null ? (-1 : Dynamic) : get(m, "index");
 		});
 		method(Symbols.split, 2, (t, a) -> {
 			thisObject(t, "@@split");

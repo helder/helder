@@ -1370,6 +1370,18 @@ function tests() {
 			Jit.osrThreshold = prevOsrThreshold;
 		});
 
+		test("Tier 2: a property that is no number, BigInts, and objects changed by a getter or valueOf", () -> {
+			Eval.install();
+			Seed.libInstallBigInt();
+			function hot(fn:String, warm:String, last:String):String
+				return Seed.text(Eval.run('(() => { const f = $fn; for (let i = 0; i < 300; i++) f($warm); return String(f($last)) })()'));
+			equals(hot("a => a.v", "{v: 1}", "{v: 's'}"), "s");
+			equals(hot("a => a.v", "{v: 's'}", "{v: undefined}"), "undefined");
+			equals(hot("(a, b) => a.v === b.v", "{v: 1}, {v: 1}", "{v: eval}, {v: parseInt}"), "false");
+			equals(hot("(a, b, o) => { o.v; return a * b }", "6, 2, {v: 1}", "6n, 2n ** 70n, {v: 1}"), "7083549724304467820544");
+			equals(hot("(a, b) => { const x = a.v; b * 1; return x + a.v }", "{v: 1}, 2", "globalThis.jitO = {v: 1}, {valueOf() { jitO.v = 5 }}"), "6");
+		});
+
 		test("Tier 2 Polymorphic IC: 2, 3, and 4 shapes (inline + overflow slots), miss fallback, aliasing, and GC safety", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;

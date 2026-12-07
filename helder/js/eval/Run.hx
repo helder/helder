@@ -751,7 +751,8 @@ class Run {
 		function target(name:String):Dynamic {
 			var cvs = f.c.code.closureVars;
 			for (i in 0...cvs.length) {
-				if (cvs[i].name == name) return refs[i];
+				// (a catch's parameter hides it, and is not it)
+				if (cvs[i].name == name && cvs[i].kind != VarKind.CATCH) return refs[i];
 				if (cvs[i].name == Emitter.VAR_OBJECT) return refs[i].v;
 			}
 			return g;

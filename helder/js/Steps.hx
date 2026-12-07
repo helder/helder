@@ -14,7 +14,12 @@ class Steps {
 
 	public function new(target:Dynamic, next:Dynamic) {
 		this.target = target;
-		this.next = Std.isOfType(target, JsIterator) && Builtins.stepping.indexOf(next) >= 0 ? null : next;
+		this.next = Std.isOfType(target, JsIterator) && builtin(next) ? null : next;
+	}
+
+	static function builtin(next:Dynamic):Bool {
+		for (f in Builtins.stepping) if (same(f, next)) return true;
+		return false;
 	}
 
 	// (GetIteratorDirect: an iterator as it is)

@@ -85,6 +85,8 @@ class Parser extends Emitter {
 	var skipSeen:Map<String, Int> = null;
 	var skipGen = 0;
 
+	override function htmlComments():Bool return fd == null || !inModule();
+
 	override function inModule():Bool return lazyInModule || super.inModule();
 
 	// global code (a script, an indirect eval) or a direct eval's (`scope`:
@@ -2017,9 +2019,9 @@ class Parser extends Emitter {
 		}
 		if (tok == Tok.CATCH) {
 			nextToken();
-			// (the catch's variable)
-			pushScope();
+			// (the catch's variable: its scope entered from the throw, its cell made there)
 			emitLabel(labelCatch);
+			pushScope();
 			if (tok == 123) emitOp(Op.drop);
 			else {
 				expect(40);

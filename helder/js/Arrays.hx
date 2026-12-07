@@ -123,6 +123,13 @@ class Arrays {
 		return index ? (-1 : Dynamic) : undef();
 	}
 
+	// IsConcatSpreadable
+	static function spreads(v:Dynamic):Bool {
+		if (!isObject(v)) return false;
+		var said:Dynamic = getKey(v, Symbols.isConcatSpreadable, v);
+		return same(said, undef()) ? Exotics.isArray(v) : Seed.truth(said);
+	}
+
 	static function setupArray():Void {
 		var p = ArrayProto;
 		var c = constructor("Array", 1, p, (_, a, nt) -> {
@@ -409,10 +416,8 @@ class Arrays {
 			var custom = species(o, 0), plain = custom == null, out = plain ? resultArray(0) : custom;
 			var to:Float = 0;
 			for (item in ([o] : Array<Dynamic>).concat(a)) {
-				var spreadable = getKey(item, Symbols.isConcatSpreadable, item);
-				if (same(spreadable, undef()) ? Exotics.isArray(item) : Seed.truth(spreadable)) {
+				if (spreads(item)) {
 					var n = lengthOf(item);
-					item = toObject(item);
 					if (to + n > 9007199254740991.0) error("TypeError", "Array result is too large");
 					var i:Float = 0;
 					while (i < n) {

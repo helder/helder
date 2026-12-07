@@ -68,6 +68,7 @@ class Interp {
 	static function main() {
 		// (as a page has them: the built-ins writable)
 		Builtins.freezeBuiltins = false;
+		// (JIT=0: the interpreter alone; JIT=1: without its tier 2)
 		if (Sys.getEnv("JIT") == "0") helder.js.eval.jit.Jit.enabled = false;
 		if (Sys.getEnv("JIT") == "1") helder.js.eval.jit.Jit.enableTier2 = false;
 		Seed.libInit();

@@ -1075,6 +1075,9 @@ class Lexer {
 		tok = Tok.NUMBER;
 	}
 
+	// (a module has none)
+	function htmlComments():Bool return true;
+
 	function nextToken() {
 		lastPos = pos;
 		gotLf = false;
@@ -1162,6 +1165,11 @@ class Lexer {
 					if (keywords.exists(str) && reserved(keywords.get(str))) reservedIdent = true;
 					return;
 				case 35:
+					// (a hashbang: the source's first line)
+					if (p == 0 && at(1) == 33) {
+						p = LexScan.stopLineComment(src, 2, end);
+						continue;
+					}
 					// (a private name)
 					pos = p + 1;
 					var d = codePoint(pos);
@@ -1187,8 +1195,17 @@ class Lexer {
 				case 43:
 					return at(p + 1) == 61 ? punct(Tok.PLUS_ASSIGN, p + 2) : at(p + 1) == 43 ? punct(Tok.INC, p + 2) : punct(43, p + 1);
 				case 45:
+					// (Annex B's -->: a comment where a line, or the source, starts)
+					if (at(p + 1) == 45 && at(p + 2) == 62 && (gotLf || lastPos == 0) && htmlComments()) {
+						p = LexScan.stopLineComment(src, p + 3, end);
+						continue;
+					}
 					return at(p + 1) == 61 ? punct(Tok.MINUS_ASSIGN, p + 2) : at(p + 1) == 45 ? punct(Tok.DEC, p + 2) : punct(45, p + 1);
 				case 60:
+					if (at(p + 1) == 33 && at(p + 2) == 45 && at(p + 3) == 45 && htmlComments()) {
+						p = LexScan.stopLineComment(src, p + 4, end);
+						continue;
+					}
 					if (at(p + 1) == 61) return punct(Tok.LTE, p + 2);
 					if (at(p + 1) == 60) return at(p + 2) == 61 ? punct(Tok.SHL_ASSIGN, p + 3) : punct(Tok.SHL, p + 2);
 					return punct(Tok.LT, p + 1);

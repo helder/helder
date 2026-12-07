@@ -1898,6 +1898,10 @@ class Jit {
 	static inline function ranCode(off:Int):Void
 		if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 
+	// (a slot's value an object, whose conversion may run code)
+	static inline function converts(f:Frame, off:Int, slot:Int):Bool
+		return isTier2Active() && (t1bTags.raw() : Ptr<UInt8>)[off + slot] == 0 && Std.isOfType(f.S[f.base + slot], JsObject);
+
 	static function invalidateObjCache(off:Int, count:Int):Void {
 		var metaP:Ptr<I64> = t2Meta.raw();
 		for (i in 0...count) {
@@ -2646,6 +2650,7 @@ class Jit {
 		try {
 			var tagP:Ptr<UInt8> = t1bTags.raw();
 			var numP:Ptr<Float> = t1bNums.raw();
+			var ran = converts(f, off, sa) || converts(f, off, sb);
 			switch op {
 				case Op.add:
 					if (tagP[off + sa] == 0 && tagP[off + sb] == 0 && Std.isOfType(f.S[f.base + sa], String) && Std.isOfType(f.S[f.base + sb], String)) {
@@ -2681,6 +2686,7 @@ class Jit {
 					writeBoxedSlot(f, off, sa, r);
 				case _:
 			}
+			if (ran) ranCode(off);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2697,6 +2703,7 @@ class Jit {
 		try {
 			var tagP:Ptr<UInt8> = t1bTags.raw();
 			var numP:Ptr<Float> = t1bNums.raw();
+			var ran = converts(f, off, s);
 			switch op {
 				case Op.neg | Op.plus | Op.inc | Op.dec | Op.not:
 					writeSlot(f, off, s, Operators.unary(op, readSlot(f, off, s)));
@@ -2724,6 +2731,7 @@ class Jit {
 					writeBoxedSlot(f, off, s, r);
 				case _:
 			}
+			if (ran) ranCode(off);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2808,6 +2816,7 @@ class Jit {
 					var dst = f.c.code.localCount + spOrPc;
 					writeSlot(f, off, dst, Operators.binary(Op.sub, readSlot(f, off, a), f.c.code.numConsts[b]));
 			}
+			ranCode(off);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;

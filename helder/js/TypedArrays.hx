@@ -35,8 +35,10 @@ class JsTypedArray extends JsObject {
 
 	// its elements now (0 where it is outside its buffer)
 	public function length():Int {
-		if (outside()) return 0;
-		return count < 0 ? Std.int((buffer.data.length - offset) / TypedArrays.WIDTHS[kind]) : count;
+		var data = buffer.data;
+		if (data == null || data.length < offset) return 0;
+		var w = TypedArrays.WIDTHS[kind];
+		return count < 0 ? Std.int((data.length - offset) / w) : offset + count * w > data.length ? 0 : count;
 	}
 
 	public inline function bytes():Bytes return buffer.data;
@@ -174,6 +176,11 @@ class TypedArrays {
 	// Lib's put of an integer index: the element set when in bounds (the
 	// value converted first, as the specification's order has it)
 	public static function setIndex(t:JsTypedArray, i:Float, v:Dynamic):Void {
+		if (t.kind < BIGINT64) {
+			var n = Seed.numeric(v);
+			if (i >= 0 && i < t.length() && i == Math.ffloor(i)) write(t, Std.int(i), n);
+			return;
+		}
 		v = convert(t, v);
 		if (i >= 0 && i < t.length() && i == Math.ffloor(i)) store(t, Std.int(i), v);
 	}
@@ -453,8 +460,9 @@ class TypedArrays {
 		each("copyWithin", 2, (t, a) -> {
 			var n = t.length(), to = relative(arg(a, 0), n, 0), from = relative(arg(a, 1), n, 0), end = relative(arg(a, 2), n, n);
 			if (end <= from || to >= n) return t;
-			n = valid(t).length();
-			copy(t, from, t, to, Std.int(Math.min(end - from, Math.min(n - from, n - to))));
+			// (as many as the length it had gave, of those still there)
+			var count = Math.min(end - from, n - to), now = valid(t).length();
+			copy(t, from, t, to, Std.int(Math.min(count, Math.min(now - from, now - to))));
 			return t;
 		});
 		each("reverse", 0, (t, a) -> {
