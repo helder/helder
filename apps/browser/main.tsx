@@ -25,24 +25,6 @@ import {
 	type ThemePref
 } from "./types";
 
-// Isolated site-process renderer mode: when spawned as a site worker, never open a window.
-if (TabSession.runContentProcessIfAsked()) {
-	// Child process runs its own GPU loop and exits cleanly when parent closes stdin.
-} else {
-	startBrowser();
-}
-
-const PROGRESS_CLASSES = [
-	styles.p1,
-	styles.p2,
-	styles.p3,
-	styles.p4,
-	styles.p5,
-	styles.p6,
-	styles.p7,
-	styles.p8
-];
-
 function loadBookmarks(): Bookmark[] {
 	const raw = BrowserStore.getItem("bookmarks");
 	if (raw) {
@@ -771,13 +753,6 @@ function startBrowser() {
 		}
 	});
 
-	function progressClass(): string {
-		const st = activeState();
-		if (!st || !st.loading) return styles.progressFill;
-		const idx = Math.max(0, Math.min(7, Math.floor((st.progress || 0.1) * 8)));
-		return `${styles.progressFill} ${PROGRESS_CLASSES[idx]}`;
-	}
-
 	function BrowserChrome() {
 		return (
 			<div class={isDark() ? `${styles.shell} ${styles.shellDark}` : styles.shell}>
@@ -853,9 +828,6 @@ function startBrowser() {
 
 				<div class={styles.stage}>
 					<div class={shownView() === "page" ? styles.viewport : `${styles.viewport} ${styles.hidden}`}>
-						<div class={styles.progressTrack}>
-							<div class={progressClass()} />
-						</div>
 						<canvas id="viewport-canvas" class={styles.viewportCanvas} tabindex="0" />
 						<CrashOverlay
 							crash={activeCrash}
@@ -994,4 +966,11 @@ function startBrowser() {
 	TabSession.warmSpare();
 
 	UiWindow.loop();
+}
+
+// Isolated site-process renderer mode: when spawned as a site worker, never open a window.
+if (TabSession.runContentProcessIfAsked()) {
+	// Child process runs its own GPU loop and exits cleanly when parent closes stdin.
+} else {
+	startBrowser();
 }

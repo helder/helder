@@ -146,18 +146,19 @@
 	position: relative;
 	flex: none;
 	width: 168px;
-	height: 30px;
+	height: 26px;
 	margin-left: 6px;
+	margin-bottom: 4px;
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	padding: 0 5px 2px 10px;
+	padding: 0 5px 0 10px;
 	border: 0;
-	border-radius: 8px;
+	border-radius: 7px;
 	background: transparent;
 	font-size: 12px;
 	color: var(--ink-2);
-	transition: background-color 180ms ease, color 160ms ease, border-radius 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
+	transition: background-color 180ms ease, color 160ms ease, height 220ms cubic-bezier(0.22, 1.12, 0.36, 1), margin-bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1), padding-bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1), border-radius 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
 }
 
 .tab:first-child {
@@ -201,6 +202,9 @@
 }
 
 .tabOn {
+	height: 30px;
+	margin-bottom: 0;
+	padding: 0 5px 4px 10px;
 	background: var(--raised);
 	border-radius: 8px 8px 0 0;
 	color: var(--ink);
@@ -221,7 +225,7 @@
 
 .tabParked {
 	background: var(--hover);
-	border-radius: 8px;
+	border-radius: 7px;
 	color: var(--ink);
 }
 
@@ -576,34 +580,6 @@
 	pointer-events: auto;
 }
 
-.progressTrack {
-	position: absolute;
-	left: 0;
-	right: 0;
-	top: 0;
-	height: 2px;
-	overflow: hidden;
-	pointer-events: none;
-	z-index: 5;
-}
-
-.progressFill {
-	height: 100%;
-	width: 0%;
-	opacity: 0;
-	background: var(--focus);
-	transition: width 160ms ease, opacity 180ms ease;
-}
-
-.p1 { width: 12%; opacity: 1; }
-.p2 { width: 24%; opacity: 1; }
-.p3 { width: 36%; opacity: 1; }
-.p4 { width: 48%; opacity: 1; }
-.p5 { width: 60%; opacity: 1; }
-.p6 { width: 72%; opacity: 1; }
-.p7 { width: 84%; opacity: 1; }
-.p8 { width: 94%; opacity: 1; }
-
 /* ---------- The Desk (Bookmarks / Start Page — same surface as chrome, zero divider) ---------- */
 
 .desk {
@@ -753,6 +729,7 @@
 	color: var(--ink-2);
 	display: flex;
 	align-items: center;
+	justify-content: flex-start;
 }
 
 .snavBtn:hover {

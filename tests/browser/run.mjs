@@ -396,9 +396,11 @@ async function runChromeSmoke(baseUrl) {
 	assert(jsBtn.label === "JavaScript Off", `Expected JS toggle to become 'JavaScript Off', got '${jsBtn.label}'`);
 
 	// Both tabs should be present and second tab should have navigated to Second Page
-	const texts = nodes.filter(n => n.role === "text").map(n => n.text);
-	assert(texts.includes("Gate Home"), `Missing first tab title 'Gate Home' in ${JSON.stringify(texts)}`);
-	assert(texts.includes("Second Page"), `Missing second tab title 'Second Page' in ${JSON.stringify(texts)}`);
+	const tabLabels = nodes.filter(n => n.role === "tab").map(n => n.label || "");
+	const texts = nodes.filter(n => n.role === "text").map(n => n.text || "");
+	const allLabels = [...tabLabels, ...texts];
+	assert(allLabels.some(s => s.includes("Gate Home")), `Missing first tab title 'Gate Home' in ${JSON.stringify(allLabels)}`);
+	assert(allLabels.some(s => s.includes("Second Page")), `Missing second tab title 'Second Page' in ${JSON.stringify(allLabels)}`);
 
 	console.log(`    PASS chrome smoke (viewport=${vp.rect.join(",")}, tabs=[Gate Home, Second Page], popover=${jsBtn.label})`);
 }

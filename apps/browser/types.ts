@@ -41,7 +41,7 @@ export const DEFAULT_BOOKMARKS: Bookmark[] = [
 	{ group: "Reference", url: "https://news.ycombinator.com", host: "news.ycombinator.com", title: "Hacker News" }
 ];
 
-const SITE_COLORS: Record<string, string> = {
+const SITE_COLORS: Record<string, string | undefined> = {
 	"linear.app": "#5e6ad2",
 	"github.com": "#24292f",
 	"figma.com": "#e4572e",
