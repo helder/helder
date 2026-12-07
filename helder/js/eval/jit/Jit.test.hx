@@ -6,14 +6,14 @@ import helder.js.eval.Def;
 import helder.js.eval.Eval;
 import helder.js.eval.Op;
 import helder.tools.test.Test;
-#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 import helder.js.eval.jit.JitMem.JitCallSafe;
 import hxmc.I64;
 import hxmc.unsafe.Callback;
 import hxmc.unsafe.Ptr;
 #end
 
-#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 @:hxmc.unsafe(gc)
 private class JitGcCallbackFixture {
 	public static var calls = 0;
@@ -30,44 +30,97 @@ private class JitGcCallbackFixture {
 	}
 
 	public static function runSafeCallbackLoop():{ok:Bool, result:Float} {
-		// Assemble ARM64 JIT function:
+		// Assemble JIT function:
 		//   int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, void** helpers)
 		// Loops 50 times, calling helpers[0](acc) where helpers[0] is a GC-allocating @:hxmc.callback
 		// that calls hxmc.NativeGc.collect(true) on every single call!
-		var a = new Arm64();
-		a.stpPre(Arm64.X29, Arm64.X30, -80);
-		a.stpOff(Arm64.X19, Arm64.X20, 16);
-		a.stpOff(Arm64.X21, Arm64.X22, 32);
-		a.stpOff(Arm64.X23, Arm64.X24, 48);
-		a.stpDOff(Arm64.D8, Arm64.D9, 64);
+		var entry:Ptr = Ptr.nil();
+		if (JitMem.isX64()) {
+			var a = new X64();
+			var win = hxmc.Platform.os() == 2;
+			var stackSub = win ? 56 : 24;
+			var accOff = win ? 32 : 0;
+			a.push(X64.RBX);
+			a.push(X64.RBP);
+			a.push(X64.R12);
+			a.push(X64.R13);
+			a.push(X64.R14);
+			a.push(X64.R15);
+			a.subImm(X64.RSP, stackSub);
 
-		a.movX(Arm64.X20, Arm64.X1); // stack
-		a.movX(Arm64.X24, Arm64.X4); // helpers
-		a.movzX(Arm64.X23, 50);      // loop counter = 50
-		a.fmovZero(Arm64.D8);        // acc = 0.0
+			if (win) {
+				a.movRR(X64.R12, X64.RDX); // stack
+				a.movLoad64(X64.RBP, X64.RSP, stackSub + 88); // helpers
+			} else {
+				a.movRR(X64.R12, X64.RSI); // stack
+				a.movRR(X64.RBP, X64.R8);  // helpers
+			}
+			a.movImm32(X64.R15, 50); // loop counter = 50
+			a.xorpd(X64.XMM0, X64.XMM0);
+			a.movsdStore(X64.RSP, accOff, X64.XMM0); // acc = 0.0
 
-		var loopLbl = a.newLabel();
-		a.bind(loopLbl);
-		a.fmovD(Arm64.D0, Arm64.D8);
-		a.ldrX(Arm64.X9, Arm64.X24, 0);
-		a.blr(Arm64.X9);
-		a.fmovD(Arm64.D8, Arm64.D0);
-		a.subXImm(Arm64.X23, Arm64.X23, 1);
-		a.cbnzW(Arm64.X23, loopLbl);
+			var loopLbl = a.newLabel();
+			a.bind(loopLbl);
+			a.movsdLoad(X64.XMM0, X64.RSP, accOff);
+			a.movLoad64(X64.RAX, X64.RBP, 0);
+			a.callReg(X64.RAX);
+			a.movsdStore(X64.RSP, accOff, X64.XMM0);
+			a.subImm(X64.R15, 1);
+			a.test32RR(X64.R15, X64.R15);
+			a.jcc(X64.CC_NE, loopLbl);
 
-		a.strD(Arm64.D8, Arm64.X20, 0);
-		a.movzX(Arm64.X0, 0);
+			a.movsdLoad(X64.XMM0, X64.RSP, accOff);
+			a.movsdStore(X64.R12, 0, X64.XMM0);
+			a.movImm32(X64.RAX, 0);
 
-		a.ldpDOff(Arm64.D8, Arm64.D9, 64);
-		a.ldpOff(Arm64.X23, Arm64.X24, 48);
-		a.ldpOff(Arm64.X21, Arm64.X22, 32);
-		a.ldpOff(Arm64.X19, Arm64.X20, 16);
-		a.ldpPost(Arm64.X29, Arm64.X30, 80);
-		a.ret();
+			a.addImm(X64.RSP, stackSub);
+			a.pop(X64.R15);
+			a.pop(X64.R14);
+			a.pop(X64.R13);
+			a.pop(X64.R12);
+			a.pop(X64.RBP);
+			a.pop(X64.RBX);
+			a.ret();
 
-		var words = a.finish();
-		if (words == null) return {ok: false, result: 0.0};
-		var entry = JitMem.emitWords(words);
+			var bytes = a.finish();
+			if (bytes == null) return {ok: false, result: 0.0};
+			entry = JitMem.emitBytes(bytes);
+		} else {
+			var a = new Arm64();
+			a.stpPre(Arm64.X29, Arm64.X30, -80);
+			a.stpOff(Arm64.X19, Arm64.X20, 16);
+			a.stpOff(Arm64.X21, Arm64.X22, 32);
+			a.stpOff(Arm64.X23, Arm64.X24, 48);
+			a.stpDOff(Arm64.D8, Arm64.D9, 64);
+
+			a.movX(Arm64.X20, Arm64.X1); // stack
+			a.movX(Arm64.X24, Arm64.X4); // helpers
+			a.movzX(Arm64.X23, 50);      // loop counter = 50
+			a.fmovZero(Arm64.D8);        // acc = 0.0
+
+			var loopLbl = a.newLabel();
+			a.bind(loopLbl);
+			a.fmovD(Arm64.D0, Arm64.D8);
+			a.ldrX(Arm64.X9, Arm64.X24, 0);
+			a.blr(Arm64.X9);
+			a.fmovD(Arm64.D8, Arm64.D0);
+			a.subXImm(Arm64.X23, Arm64.X23, 1);
+			a.cbnzW(Arm64.X23, loopLbl);
+
+			a.strD(Arm64.D8, Arm64.X20, 0);
+			a.movzX(Arm64.X0, 0);
+
+			a.ldpDOff(Arm64.D8, Arm64.D9, 64);
+			a.ldpOff(Arm64.X23, Arm64.X24, 48);
+			a.ldpOff(Arm64.X21, Arm64.X22, 32);
+			a.ldpOff(Arm64.X19, Arm64.X20, 16);
+			a.ldpPost(Arm64.X29, Arm64.X30, 80);
+			a.ret();
+
+			var words = a.finish();
+			if (words == null) return {ok: false, result: 0.0};
+			entry = JitMem.emitWords(words);
+		}
 		if (entry.isNull()) return {ok: false, result: 0.0};
 
 		var stackBuf = JitMem.allocOffHeap(8);
@@ -393,7 +446,7 @@ function tests() {
 				var beforeCompiled = Jit.compiledCount;
 				var jitRes = runSuite(true);
 				equals(jitRes, interpRes);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
 					equals(Jit.compiledCount > beforeCompiled, true);
 					equals(Jit.bailoutCount > 0, true); // overflow/NaN bitwise must have triggered clean deopt
@@ -410,7 +463,7 @@ function tests() {
 		});
 
 		test("stack permutations (nip, nip1, dup1, dup2, rot3l, rot3r) & tryRunArgs", () -> {
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 			if (!JitMem.isAvailable()) return;
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
@@ -473,7 +526,7 @@ function tests() {
 		});
 
 		test("GC-safe @:hxmc.callback via JitCallSafe survives forced NativeGc.collect", () -> {
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 			if (!JitMem.isAvailable()) return;
 			JitGcCallbackFixture.calls = 0;
 			JitGcCallbackFixture.retained = [];
@@ -751,7 +804,7 @@ function tests() {
 				var beforeGen = Jit.generalCompiledCount;
 				var jitRes = runGeneralSuite(true);
 				equals(jitRes, interpRes);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
 					equals(Jit.generalCompiledCount > beforeGen, true);
 				}
@@ -768,7 +821,7 @@ function tests() {
 		});
 
 		test("Tier 1B GC safety: forced NativeGc.collect inside JIT-invoked callback preserves live JS objects", () -> {
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 			if (!JitMem.isAvailable()) return;
 			Eval.install();
 			var prevEnabled = Jit.enabled;
@@ -1096,7 +1149,7 @@ function tests() {
 				var beforeEntries = Jit.osrEntryCount;
 				var jitRes = runOsr1A(true);
 				equals(jitRes, interpRes);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
 					equals(Jit.osrCompiledCount > beforeComp, true);
 					equals(Jit.osrEntryCount > beforeEntries, true);
@@ -1206,7 +1259,7 @@ function tests() {
 				var beforeEntries = Jit.osrEntryCount;
 				var jitRes = runOsr1B(true);
 				equals(jitRes, interpRes);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
 					equals(Jit.osrEntryCount > beforeEntries, true);
 
@@ -1298,7 +1351,7 @@ function tests() {
 				var pI = rInterp.split("|"), pO = rOsr.split("|");
 				equals(pO[0], pI[0]);
 				equals(pO[2], pI[2]);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
 					equals(Jit.osrEntryCount >= beforeEntries + 2, true);
 				}

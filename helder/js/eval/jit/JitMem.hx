@@ -1,16 +1,28 @@
 package helder.js.eval.jit;
 
-#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 import hxmc.I64;
 import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Posix;
 import hxmc.unsafe.Ptr;
 import hxmc.unsafe.UInt32;
+import hxmc.unsafe.UInt8;
 
 @:hxmc.c @:hxmc.fast extern class MacJitNative {
 	static function pthread_jit_write_protect_np(enabled:Int):Void;
 	static function sys_icache_invalidate(start:Ptr, len:I64):Void;
+}
+
+@:hxmc.c @:hxmc.fast @:hxmc.lib("kernel32") extern class WinJitNative {
+	static function VirtualAlloc(addr:Ptr, size:I64, allocType:Int, protect:Int):Ptr;
+	static function VirtualProtect(addr:Ptr, size:I64, newProtect:Int, oldProtect:Ptr):Int;
+	static function FlushInstructionCache(process:Ptr, baseAddr:Ptr, size:I64):Int;
+	static function GetCurrentProcess():Ptr;
+}
+
+@:hxmc.c @:hxmc.fast extern class PosixJitNative {
+	static function mprotect(addr:Ptr, len:I64, prot:Int):Int;
 }
 
 @:hxmc.c @:hxmc.fast extern class JitCall {
@@ -24,16 +36,17 @@ import hxmc.unsafe.UInt32;
 
 @:hxmc.c extern class JitCallSafe {
 	// Non-@:hxmc.fast: hxmc exits and re-enters the GC safe region around the JIT call,
-	// so JIT code can safely invoke GC-allocating @:hxmc.callback helpers via BLR.
+	// so JIT code can safely invoke GC-allocating @:hxmc.callback helpers.
 	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, void** helpers)
 	@:hxmc.indirect static function call5(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, helpers:Ptr):I64;
 	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, void** helpers, int64_t initSp)
 	@:hxmc.indirect static function call6(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, helpers:Ptr, initSp:I64):I64;
 }
 
-// Safe W^X executable code allocator for macOS ARM64 (Apple Silicon).
-// Uses MAP_JIT with per-thread APRR write-protect toggling (pthread_jit_write_protect_np)
-// inside try/finally so the thread is NEVER left writable, followed by sys_icache_invalidate.
+// Safe W^X executable code allocator for macOS ARM64 (Apple Silicon) and x86_64 (Windows / Linux / macOS).
+// - macOS ARM64: MAP_JIT with per-thread APRR write-protect toggling (pthread_jit_write_protect_np) + sys_icache_invalidate.
+// - Windows x86_64: VirtualAlloc (PAGE_READWRITE) + page-scoped VirtualProtect W^X (RW -> RX) + FlushInstructionCache.
+// - POSIX x86_64: mmap (PROT_READ|PROT_WRITE) + page-scoped mprotect W^X (RW -> RX).
 // Enforces a hard 16 MiB total code cap and degrades cleanly to null on any failure.
 @:hxmc.unsafe(gc)
 class JitMem {
@@ -41,8 +54,13 @@ class JitMem {
 	static inline var PROT_WRITE = 2;
 	static inline var PROT_EXEC = 4;
 	static inline var MAP_PRIVATE = 0x0002;
-	static inline var MAP_ANON = 0x1000;
+	static inline var MAP_ANON_APPLE = 0x1000;
+	static inline var MAP_ANON_LINUX = 0x0020;
 	static inline var MAP_JIT = 0x0800;
+
+	static inline var MEM_COMMIT_RESERVE = 0x3000;
+	static inline var PAGE_READWRITE = 0x04;
+	static inline var PAGE_EXECUTE_READ = 0x20;
 
 	static inline var CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB per chunk
 	static inline var MAX_CHUNKS = 4; // 16 MiB hard cap
@@ -50,26 +68,60 @@ class JitMem {
 	static var chunks:Array<Ptr> = [];
 	static var curBase:Ptr = Ptr.nil();
 	static var curOff = 0;
+	static var oldProtBuf:Ptr = Ptr.nil();
 	static var disabled = false;
 
 	public static var bytesUsed(default, null) = 0;
 	public static var allocCount(default, null) = 0;
 
+	public static inline function isArm64():Bool {
+		return hxmc.Platform.target() == 3;
+	}
+
+	public static inline function isX64():Bool {
+		var t = hxmc.Platform.target();
+		return t == 4 || t == 0 || t == 2 || t == 7;
+	}
+
 	public static function isAvailable():Bool {
-		if (hxmc.Platform.target() != 3 || disabled) return false;
+		if (disabled) return false;
+		if (!isArm64() && !isX64()) return false;
 		if (curBase.isNull()) return allocChunk();
 		return true;
 	}
 
 	static function allocChunk():Bool {
-		if (hxmc.Platform.target() != 3) return false;
 		if (disabled || chunks.length >= MAX_CHUNKS) return false;
-		var prot = PROT_READ | PROT_WRITE | PROT_EXEC;
-		var flags = MAP_PRIVATE | MAP_ANON | MAP_JIT;
-		var p = Posix.mmap(Ptr.nil(), (CHUNK_BYTES : I64), prot, flags, -1, (0 : I64));
-		// MAP_FAILED is (void*)-1
-		if (p.isNull() || p.toI64() == (-1 : I64)) {
-			disabled = true;
+		var p:Ptr = Ptr.nil();
+		if (hxmc.Platform.target() == 3) {
+			var prot = PROT_READ | PROT_WRITE | PROT_EXEC;
+			var flags = MAP_PRIVATE | MAP_ANON_APPLE | MAP_JIT;
+			p = Posix.mmap(Ptr.nil(), (CHUNK_BYTES : I64), prot, flags, -1, (0 : I64));
+			if (p.isNull() || p.toI64() == (-1 : I64)) {
+				disabled = true;
+				return false;
+			}
+		} else if (hxmc.Platform.target() == 4) {
+			if (oldProtBuf.isNull()) {
+				oldProtBuf = LibC.malloc((8 : I64));
+				if (oldProtBuf.isNull()) {
+					disabled = true;
+					return false;
+				}
+			}
+			p = WinJitNative.VirtualAlloc(Ptr.nil(), (CHUNK_BYTES : I64), MEM_COMMIT_RESERVE, PAGE_READWRITE);
+			if (p.isNull()) {
+				disabled = true;
+				return false;
+			}
+		} else if (hxmc.Platform.target() == 0 || hxmc.Platform.target() == 2 || hxmc.Platform.target() == 7) {
+			var mapAnon = hxmc.Platform.os() == 1 ? MAP_ANON_APPLE : MAP_ANON_LINUX;
+			p = Posix.mmap(Ptr.nil(), (CHUNK_BYTES : I64), PROT_READ | PROT_WRITE, MAP_PRIVATE | mapAnon, -1, (0 : I64));
+			if (p.isNull() || p.toI64() == (-1 : I64)) {
+				disabled = true;
+				return false;
+			}
+		} else {
 			return false;
 		}
 		chunks.push(p);
@@ -106,6 +158,64 @@ class JitMem {
 		}
 		MacJitNative.pthread_jit_write_protect_np(1);
 		MacJitNative.sys_icache_invalidate(dst, (byteLen : I64));
+
+		curOff = alignedOff + byteLen;
+		bytesUsed += byteLen;
+		allocCount++;
+		return dst;
+	}
+
+	// Emits x86_64 machine code bytes into strict W^X executable memory (RW -> copy -> RX + icache flush).
+	public static function emitBytes(bytes:Array<Int>):Ptr {
+		if (disabled || bytes == null || bytes.length == 0) return Ptr.nil();
+		var byteLen = bytes.length;
+		// 16-byte align each function entry for optimal x86_64 instruction fetch
+		var alignedOff = (curOff + 15) & ~15;
+		if (curBase.isNull() || alignedOff + byteLen > CHUNK_BYTES) {
+			if (byteLen > CHUNK_BYTES || !allocChunk()) return Ptr.nil();
+			alignedOff = 0;
+		}
+		var dst = curBase.add(alignedOff);
+		var pageStart = alignedOff & ~4095;
+		var pageEnd = (alignedOff + byteLen + 4095) & ~4095;
+		var pageLen = pageEnd - pageStart;
+		var pageBase = curBase.add(pageStart);
+		var u8:Ptr<UInt8> = dst.raw();
+
+		if (hxmc.Platform.target() == 4) {
+			if (WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_READWRITE, oldProtBuf) == 0) {
+				return Ptr.nil();
+			}
+			try {
+				for (i in 0...byteLen) {
+					u8[i] = bytes[i];
+				}
+			} catch (e:Dynamic) {
+				WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_EXECUTE_READ, oldProtBuf);
+				return Ptr.nil();
+			}
+			if (WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_EXECUTE_READ, oldProtBuf) == 0) {
+				return Ptr.nil();
+			}
+			WinJitNative.FlushInstructionCache(WinJitNative.GetCurrentProcess(), dst, (byteLen : I64));
+		} else if (hxmc.Platform.target() == 0 || hxmc.Platform.target() == 2 || hxmc.Platform.target() == 7) {
+			if (PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_WRITE) != 0) {
+				return Ptr.nil();
+			}
+			try {
+				for (i in 0...byteLen) {
+					u8[i] = bytes[i];
+				}
+			} catch (e:Dynamic) {
+				PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_EXEC);
+				return Ptr.nil();
+			}
+			if (PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_EXEC) != 0) {
+				return Ptr.nil();
+			}
+		} else {
+			return Ptr.nil();
+		}
 
 		curOff = alignedOff + byteLen;
 		bytesUsed += byteLen;

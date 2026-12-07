@@ -11,7 +11,7 @@ import helder.js.eval.Def;
 import helder.js.eval.Op;
 import helder.js.eval.Run;
 
-#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 import helder.js.eval.jit.JitMem.JitCall;
 import helder.js.eval.jit.JitMem.JitCallSafe;
 import hxmc.I64;
@@ -658,6 +658,21 @@ class Jit {
 					constP[ce.constsConstIdx] = ce.consts;
 				}
 			}
+		}
+
+		if (JitMem.isX64()) {
+			var bytes = JitX64.emitTier1A(b, callInfo, limitConstIdx, powFnConstIdx);
+			if (bytes == null) {
+				JitMem.freeOffHeap(constBuf);
+				return null;
+			}
+			var entry = JitMem.emitBytes(bytes);
+			if (entry.isNull()) {
+				JitMem.freeOffHeap(constBuf);
+				return null;
+			}
+			compiledCount++;
+			return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, nConsts, 1, callInfo != null ? callInfo.callees : null);
 		}
 
 		var a = new Arm64();
@@ -2753,6 +2768,22 @@ class Jit {
 		var constF:Ptr<Float> = constBuf.raw();
 		for (i in 0...nConsts) constF[i] = numConsts[i];
 
+		if (JitMem.isX64()) {
+			var bytes = JitX64.emitTier1B(b, entryPc, visited, deoptPcs);
+			if (bytes == null) {
+				JitMem.freeOffHeap(constBuf);
+				return null;
+			}
+			var entry = JitMem.emitBytes(bytes);
+			if (entry.isNull()) {
+				JitMem.freeOffHeap(constBuf);
+				return null;
+			}
+			compiledCount++;
+			generalCompiledCount++;
+			return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, nConsts, 2);
+		}
+
 		var a = new Arm64();
 		var localCount = b.localCount;
 
@@ -3643,6 +3674,22 @@ class Jit {
 		constF[limitConstIdx] = 2147483648.0;
 		var constP:Ptr<Ptr> = constBuf.raw();
 		constP[powFnConstIdx] = Callback.addr(jsPow);
+
+		if (JitMem.isX64()) {
+			var res = JitX64.emitTier1AOsr(b, entryPc, visited, deoptPcs, limitConstIdx, powFnConstIdx);
+			if (res == null) {
+				JitMem.freeOffHeap(constBuf);
+				return null;
+			}
+			var entry = JitMem.emitBytes(res.bytes);
+			if (entry.isNull()) {
+				JitMem.freeOffHeap(constBuf);
+				return null;
+			}
+			compiledCount++;
+			osrCompiledCount++;
+			return new JitOsrSlot(entryPc, 1, entry, constBuf, b.localCount, res.usedLocals);
+		}
 
 		var a = new Arm64();
 		var localCount = b.localCount;
