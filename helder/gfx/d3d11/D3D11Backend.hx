@@ -1302,7 +1302,6 @@ class D3D11Backend {
 			view = t.rtv;
 			width = t.info.width;
 			height = t.info.height;
-			if (depthWidth != width || depthHeight != height) createDepth();
 			return true;
 		}
 		if (swapChain.isNull()) {
@@ -1310,7 +1309,6 @@ class D3D11Backend {
 			view = targetView;
 			width = targetWidth;
 			height = targetHeight;
-			if (depthWidth != width || depthHeight != height) createDepth();
 			return true;
 		}
 		waitFrame();
@@ -1337,6 +1335,8 @@ class D3D11Backend {
 
 	public function beginPass(p:PassDesc) {
 		passQueries = p.queries == null ? 0 : p.queries.id();
+		// (by the passes that draw on the frame alone, as Metal's)
+		if (onto.isNull() && p.colors[0].texture == null && (depthWidth != width || depthHeight != height)) createDepth();
 		// (a flip-model swap chain unbinds its buffer at each Present)
 		var c = p.colors[0], d = p.depth, rtv = view, dsv = onto.isNull() ? depthView : Ptr.nil(), w = width, h = height;
 		offscreen = c.texture != null;

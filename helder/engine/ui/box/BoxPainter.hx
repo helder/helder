@@ -786,7 +786,7 @@ class BoxPainter {
 	}
 
 	function replaced(p:Painter, id:Int, b:Box, x:Float, y:Float) {
-		var s = b.style.model(), img = b.image;
+		var s = b.style.model();
 		var cw = f.width(id);
 		var pl = Lens.resolve(s.padding[3], cw, 0), pt = Lens.resolve(s.padding[0], cw, 0);
 		var pr = Lens.resolve(s.padding[1], cw, 0), pb = Lens.resolve(s.padding[2], cw, 0);
@@ -805,6 +805,7 @@ class BoxPainter {
 			return;
 		}
 		if (paintCanvas != null && paintCanvas(p, b, x0, y0, x1 - x0, y1 - y0)) return;
+		var img = b.image;
 		// (not decoded yet: its box empty till it is, ImageDecodes)
 		if (img == null || ImageDecodes.pending(img)) return;
 		var bw = x1 - x0, bh = y1 - y0;

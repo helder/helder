@@ -16,6 +16,8 @@ class Canvases {
 			var el = self(t, helder.engine.dom.HTMLCanvasElement);
 			var kind = str(a[0]);
 			if (kind == "webgpu") return WebGpu.getCanvasContext(el);
+			// (a canvas has one kind of context)
+			if (WebGpu.drawsOn(el)) return null;
 			var ctx = el.getContext(kind, a.length > 1 ? a[1] : null);
 			return ctx == null ? null : wrap(ctx);
 		});

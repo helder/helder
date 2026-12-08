@@ -353,7 +353,12 @@ class ContentProcess {
 			v.setBox(box);
 			return v;
 		};
-		DocumentView.mediaDispose = doc -> MediaController.disposeDocument(doc);
+		DocumentView.mediaDispose = doc -> {
+			MediaController.disposeDocument(doc);
+			#if helder.eval
+			helder.js.dom.WebGpu.release();
+			#end
+		};
 		DocumentView.iframeAttach = el -> FrameView.ensure(el, optionsForIframe, () -> wake());
 		Forms.onSubmit = handleFormSubmit;
 		#if helder.eval
@@ -371,6 +376,8 @@ class ContentProcess {
 			renderer.groups = true;
 			renderer.steps = true;
 			renderer.tiles = true;
+			// (a canvas drawn on before the first paint: on this device too)
+			helder.engine.ui.box.UiPainter.lastDevice = device;
 		} else {
 			if (device != null) {
 				try device.dispose() catch (_:Dynamic) {}
@@ -2023,7 +2030,7 @@ class ContentProcess {
 		if (Resources.inlined(url)) return null;
 		if (ps.resources.has(url)) return ps.resources.peek(url);
 		var isSvg = url.split("#")[0].split("?")[0].toLowerCase().endsWith(".svg");
-		// (an image the preloader asked for first is waited for: nothing else shows it once there)
+		// (an SVG image a preload or a script's Image asked for first: waited for here too, its boxes told by no one else)
 		if (ps.inflight.exists(url) || !isSvg && ps.resources.loading(url)) return null;
 		ps.inflight.set(url, true);
 		var t:Task<Void> = null;

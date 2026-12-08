@@ -314,6 +314,18 @@ function tests() {
 			loop.turn(0);
 			equals([first, [b.image.width, b.image.height], [helder.engine.ui.box.ImageDecodes.pending(b.image) ? 1 : 0]], [[3, 2], [3, 2], [0]]);
 		});
+		test("a canvas's width and height are its natural size: its ratio kept where CSS gives one side", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<canvas id=c width=80 height=40 style="max-width: 40px"></canvas>';
+			var el = page.document.getElementById("c");
+			function size() {
+				page.update();
+				return page.document.host.rects(el)[0].slice(2);
+			}
+			var first = size();
+			el.setAttribute("height", "80");
+			equals([first, size()], [[40.0, 20.0], [40.0, 40.0]]);
+		});
 		test("a canvas element's 2D context draws its box's pixels, shown the next frame; a width set clears it", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = '<canvas id=c width=20 height=10></canvas>';

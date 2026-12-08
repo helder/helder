@@ -335,6 +335,7 @@ class Wgsl {
 			funcs:Array<WFunc>, entry:WFunc, stage:Stage, varSlots:Map<String, Int>):String {
 		var sb = new StringBuf();
 		sb.add("#include <metal_stdlib>\nusing namespace metal;\n\n");
+		packed = packedFields(structs);
 
 		// Build map of global names that need to be forwarded as parameters in MSL
 		var boundGlobals:Array<WGlobalVar> = [];
@@ -366,8 +367,8 @@ class Wgsl {
 			var isVertexOut = (stage == Vertex && s.name == outStructName);
 			var isFragOut = (stage == Fragment && s.name == outStructName);
 			sb.add("struct " + s.name + " {\n");
-			for (f in s.fields) {
-				sb.add("  " + mslType(f.type) + " " + f.name);
+			for (i => f in s.fields) {
+				sb.add("  " + (packed.exists(f.name) && packs(s, i) ? "alignas(16) packed_float3" : mslType(f.type)) + " " + f.name);
 				var bi = getAttr(f.attrs, "builtin");
 				var loc = getAttr(f.attrs, "location");
 				if (bi != null) {
@@ -493,6 +494,31 @@ class Wgsl {
 		return sb.toString();
 	}
 
+	// (a vec3f with a scalar in its last 4 bytes: Metal's float3 is 16 bytes, a packed one 12, read as a float3)
+	static var packed = new Map<String, Bool>();
+
+	static function packs(s:WStruct, i:Int):Bool {
+		var f = s.fields[i], next = s.fields[i + 1];
+		return next != null && f.attrs.length == 0 && mslType(f.type) == "float3" && ["f32", "i32", "u32"].contains(next.type.name);
+	}
+
+	// (by name, as an expression has no type here: one that is not a vec3f everywhere is left)
+	static function packedFields(structs:Array<WStruct>):Map<String, Bool> {
+		var out = new Map<String, Bool>();
+		for (s in structs) for (i => f in s.fields) if (packs(s, i)) out.set(f.name, true);
+		for (s in structs) for (f in s.fields) if (mslType(f.type) != "float3") out.remove(f.name);
+		return out;
+	}
+
+	// (what is assigned to: a packed field itself)
+	static function mslTarget(e:WExpr, structMap:Map<String, WStruct>):String {
+		return switch e {
+			case EMember(obj, field): mslTarget(obj, structMap) + "." + field;
+			case EIndex(obj, idx): mslTarget(obj, structMap) + "[" + mslExpr(idx, structMap) + "]";
+			case _: mslExpr(e, structMap);
+		};
+	}
+
 	static function emitMslStmt(sb:StringBuf, st:WStmt, indent:String, wrapRet:Null<String>, structMap:Map<String, WStruct>) {
 		switch st {
 			case SBlock(stmts):
@@ -507,7 +533,7 @@ class Wgsl {
 					sb.add(indent + (isLet ? "const " : "") + t + " " + name + (init != null ? " = " + mslExpr(init, structMap) : "") + ";\n");
 				}
 			case SAssign(lhs, op, rhs):
-				sb.add(indent + mslExpr(lhs, structMap) + " " + op + " " + mslExpr(rhs, structMap) + ";\n");
+				sb.add(indent + mslTarget(lhs, structMap) + " " + op + " " + mslExpr(rhs, structMap) + ";\n");
 			case SExpr(e):
 				sb.add(indent + mslExpr(e, structMap) + ";\n");
 			case SReturn(e):
@@ -551,7 +577,7 @@ class Wgsl {
 				var t = type != null ? mslType(type) : "auto";
 				sb.add((isLet ? "const " : "") + t + " " + name + (init != null ? " = " + mslExpr(init, structMap) : ""));
 			case SAssign(lhs, op, rhs):
-				sb.add(mslExpr(lhs, structMap) + " " + op + " " + mslExpr(rhs, structMap));
+				sb.add(mslTarget(lhs, structMap) + " " + op + " " + mslExpr(rhs, structMap));
 			case SExpr(e):
 				sb.add(mslExpr(e, structMap));
 			case _:
@@ -579,6 +605,7 @@ class Wgsl {
 			case EParen(inner): "(" + mslExpr(inner, structMap) + ")";
 			case EUnary(op, inner): op + mslExpr(inner, structMap);
 			case EBinary(op, a, b): mslExpr(a, structMap) + " " + op + " " + mslExpr(b, structMap);
+			case EMember(obj, field) if (packed.exists(field)): "float3(" + mslExpr(obj, structMap) + "." + field + ")";
 			case EMember(obj, field): mslExpr(obj, structMap) + "." + field;
 			case EIndex(obj, idx): mslExpr(obj, structMap) + "[" + mslExpr(idx, structMap) + "]";
 			case ECall(callee, typeArgs, arrSize, args):
@@ -843,11 +870,11 @@ class Wgsl {
 						for (f in outStruct.fields) {
 							var fbi = getAttr(f.attrs, "builtin");
 							var floc = getAttr(f.attrs, "location");
-							if (fbi != null && fbi.args[0] == "position") sb.add(indent + "gl_Position = _ret." + f.name + ";\n");
+							if (fbi != null && fbi.args[0] == "position") sb.add(indent + glPosition("_ret." + f.name));
 							else if (floc != null) sb.add(indent + "_loc_" + parseIntOr(floc.args[0], 0) + " = _ret." + f.name + ";\n");
 						}
 					} else {
-						sb.add(indent + "gl_Position = " + glslExpr(e) + ";\n");
+						sb.add(indent + "vec4 _ret = " + glslExpr(e) + ";\n" + indent + glPosition("_ret"));
 					}
 					sb.add(indent + "return;\n");
 				} else if (stage == Fragment) {
@@ -888,6 +915,11 @@ class Wgsl {
 			case SDiscard: sb.add(indent + "discard;\n");
 		}
 	}
+
+	// (as helder.gfx's own shaders into a texture, which every pass here draws into: upside down, its rows then top to
+	// bottom; z from 0..w to GL's -w..w)
+	static function glPosition(p:String):String
+		return 'gl_Position = vec4($p.x, -$p.y, 2.0 * $p.z - $p.w, $p.w);\n';
 
 	static function emitGlslBody(sb:StringBuf, st:WStmt, indent:String, stage:Null<Stage>, outStruct:Null<WStruct>) {
 		switch st {

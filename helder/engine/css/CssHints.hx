@@ -206,7 +206,8 @@ class CssHints {
 				if (name == "tr") add("height", length(el.getAttribute("height")));
 			case "col" | "colgroup":
 				add("width", length(el.getAttribute("width")));
-			case "img" | "object" | "embed" | "iframe" | "video" | "canvas":
+			// (a canvas's width and height are its natural size alone, BoxTree's)
+			case "img" | "object" | "embed" | "iframe" | "video":
 				var w = length(el.getAttribute("width")), height = length(el.getAttribute("height"));
 				add("width", w);
 				add("height", height);

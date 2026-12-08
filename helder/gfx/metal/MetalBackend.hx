@@ -697,13 +697,14 @@ class MetalBackend {
 			width = Msg.i(texture, S.width).toInt();
 			height = Msg.i(texture, S.height).toInt();
 		}
-		sizeDepth();
 		cmd = Msg.id(queue, S.commandBuffer);
 		return true;
 	}
 
 	public function beginPass(p:PassDesc) {
 		var c = p.colors[0], d = p.depth, w = width, h = height;
+		// (by the passes that draw on the frame alone: one of render targets, a page's WebGPU, has no size of its own)
+		if (c.texture == null && !planing && !texture.isNull()) sizeDepth();
 		var depthTexture = planing ? Ptr.nil() : depth;
 		if (c.texture != null) {
 			// (a render target, its depth texture or none)

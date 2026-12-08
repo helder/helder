@@ -3,6 +3,13 @@ package helder.js.dom;
 import helder.engine.dom.DOMImplementation;
 import helder.engine.dom.HTMLCanvasElement;
 import helder.gfx.Stage;
+#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && !helder.soft)
+import helder.engine.ui.Page;
+import helder.engine.ui.box.UiPainter;
+import helder.engine.ui.draw.Renderer;
+import helder.gfx.Device;
+import helder.gfx.Surface;
+#end
 import helder.js.Builtins;
 import helder.js.Groups;
 import helder.js.Promises;
@@ -109,6 +116,25 @@ function tests() {
 			equals(fs.code.msl.indexOf("myTex.sample(mySampler, uv)") >= 0, true);
 			equals(fs.code.glsl.indexOf("texture(myTex, uv)") >= 0, true);
 			equals(fs.code.hlsl.indexOf("myTex.Sample(mySampler, uv)") >= 0, true);
+		});
+
+		test("a uniform's scalar after a vec3f is in its last 4 bytes", () -> {
+			var src = "
+				struct Scene { sun: vec3f, night: f32, }
+				@group(0) @binding(0) var<uniform> u: Scene;
+				@fragment fn fs() -> @location(0) vec4f {
+					return vec4f(u.sun.xy, u.sun.z, u.night);
+				}
+			";
+			var msl = Wgsl.translate(src, Fragment, "fs").code.msl;
+			equals(msl.indexOf("alignas(16) packed_float3 sun;") >= 0, true);
+			equals(msl.indexOf("float4(float3(u.sun).xy, float3(u.sun).z, u.night)") >= 0, true);
+		});
+
+		test("GLSL draws into a texture upside down, its rows top to bottom", () -> {
+			var src = "@vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return vec4f(p, 0.0, 1.0); }";
+			var glsl = Wgsl.translate(src, Vertex, "vs").code.glsl;
+			equals(glsl.indexOf("gl_Position = vec4(_ret.x, -_ret.y, 2.0 * _ret.z - _ret.w, _ret.w);") >= 0, true);
 		});
 	});
 
@@ -416,6 +442,79 @@ function tests() {
 			");
 			equals(res, "0,255,0,255");
 		});
+
+		#if !helder.soft
+		test("a canvas on the page's own device is composited from its texture, resized and let go with the page", () -> {
+			var gfx = Device.create(Surface.headless(40, 20)), r = new Renderer(gfx);
+			UiPainter.lastDevice = gfx;
+			var page = new Page(40, 20, null, null, @:privateAccess helder.engine.ui.HtmlOpen.cascade);
+			Seed.libInit();
+			Groups.installEvery();
+			Eval.install();
+			Dom.adopt(page.document);
+			page.document.body.innerHTML = '<canvas id=c width=40 height=20 style="position:fixed;top:0;left:0"></canvas>';
+			// (the top half the scene's colour, its alpha 0: an opaque canvas ignores it)
+			runAsync("
+				const canvas = document.getElementById('c');
+				const ctx = canvas.getContext('webgpu');
+				const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+				ctx.configure({device, format: 'rgba8unorm'});
+				const module = device.createShaderModule({code: `
+					struct Scene { color: vec3f, mid: f32, }
+					@group(0) @binding(0) var<uniform> u: Scene;
+					@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+						return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.);
+					}
+					@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+						return vec4f(select(vec3f(0., 0., 1.), u.color, at.y < u.mid), 0.);
+					}`});
+				const pipeline = device.createRenderPipeline({layout: 'auto', vertex: {module}, fragment: {module, targets: [{format: 'rgba8unorm'}]}});
+				const buffer = device.createBuffer({size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+				const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [{binding: 0, resource: {buffer}}]});
+				window.draw = (...color) => {
+					device.queue.writeBuffer(buffer, 0, new Float32Array([...color, canvas.height / 2]));
+					const encoder = device.createCommandEncoder();
+					const pass = encoder.beginRenderPass({colorAttachments: [{view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store'}]});
+					pass.setPipeline(pipeline);
+					pass.setBindGroup(0, group);
+					pass.draw(3);
+					pass.end();
+					device.queue.submit([encoder.finish()]);
+				};
+				__out = String(canvas.getContext('2d'));
+			");
+			function shown():Array<String> {
+				page.update();
+				var enc = gfx.beginFrame(), px = haxe.io.Bytes.alloc(40 * 20 * 4);
+				r.begin(40, 20);
+				page.paint(r);
+				r.prepare(enc);
+				enc.beginPass({colors: [{load: Clear, clear: new helder.core.math.Vec4(1, 1, 1, 1)}]});
+				r.end(enc);
+				enc.endPass();
+				gfx.readPixels(px);
+				gfx.endFrame();
+				return [for (y in [4, 15]) StringTools.hex(px.getInt32((y * 40 + 20) * 4), 8)];
+			}
+			Eval.run("draw(1, 0, 0)");
+			var first = shown();
+			Eval.run("draw(0, 1, 0)");
+			var second = shown();
+			Eval.run("document.getElementById('c').width = 80; document.getElementById('c').height = 40; document.getElementById('c').style.width = '40px'; draw(1, 0, 0)");
+			var resized = shown();
+			var el:HTMLCanvasElement = cast page.document.getElementById("c");
+			var readBack = el.bitmap() != null, before = gfx.textureBytes;
+			WebGpu.release();
+			Eval.run("draw(0, 1, 0)");
+			var freed = before - gfx.textureBytes;
+			UiPainter.lastDevice = null;
+			gfx.dispose();
+			equals(Seed.text(Eval.run("__out")), "null");
+			equals([first, second, resized], [["FF0000FF", "FFFF0000"], ["FF00FF00", "FFFF0000"], ["FF0000FF", "FFFF0000"]]);
+			equals(readBack, false);
+			equals(freed, 80 * 40 * 4.0);
+		});
+		#end
 	});
 	#end
 }

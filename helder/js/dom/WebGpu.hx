@@ -4,6 +4,7 @@ import haxe.io.Bytes;
 import helder.core.Bitmap;
 import helder.core.math.Vec4;
 import helder.engine.dom.HTMLCanvasElement;
+import helder.engine.ui.box.TextureSurface;
 import helder.gfx.Backend;
 import helder.gfx.Blend;
 import helder.gfx.Buffer;
@@ -86,7 +87,7 @@ class WebGpu {
 
 	static var installed = false;
 	static var gpuObj:Null<JsDom> = null;
-	static final canvasContexts = new Map<HTMLCanvasElement, JsDom>();
+	static final devices:Array<GpuDevice> = [];
 
 	public static function setup() {
 		if (installed) return;
@@ -164,6 +165,7 @@ class WebGpu {
 		promiseOp(adapterProto, "requestDevice", 0, (t, a) -> {
 			self(t, GpuAdapter);
 			var dev = new GpuDevice();
+			devices.push(dev);
 			return new JsDom(proto("GPUDevice"), dev);
 		});
 
@@ -279,7 +281,9 @@ class WebGpu {
 			return new JsDom(proto("GPUCommandEncoder"), new GpuCommandEncoder(d, strOrNull(member(desc, "label")) ?? ""));
 		});
 		op(devProto, "destroy", 0, (t, _) -> {
-			self(t, GpuDevice).destroy();
+			var d = self(t, GpuDevice);
+			d.destroy();
+			devices.remove(d);
 			return undef();
 		});
 
@@ -565,13 +569,29 @@ class WebGpu {
 	}
 
 	// Called from Canvases.hx when canvas.getContext("webgpu") is invoked
-	public static function getCanvasContext(el:HTMLCanvasElement):JsDom {
+	public static function getCanvasContext(el:HTMLCanvasElement):Null<JsDom> {
 		setup();
-		var existing = canvasContexts.get(el);
-		if (existing != null) return existing;
-		var obj = new JsDom(proto("GPUCanvasContext"), new GpuCanvasContext(el));
-		canvasContexts.set(el, obj);
-		return obj;
+		if (el.pixelCanvas() != null) return null;
+		var context = contextOf(el);
+		if (context == null) {
+			helder.engine.ui.box.CanvasGpu.enable();
+			context = new GpuCanvasContext(el);
+			context.object = new JsDom(proto("GPUCanvasContext"), context);
+			@:privateAccess el.surface = context;
+		}
+		return context.object;
+	}
+
+	static function contextOf(el:HTMLCanvasElement):Null<GpuCanvasContext>
+		return Std.downcast(@:privateAccess el.surface, GpuCanvasContext);
+
+	public static function drawsOn(el:HTMLCanvasElement):Bool
+		return contextOf(el) != null;
+
+	// a page left: what its scripts made on the GPU let go
+	public static function release() {
+		for (d in devices) d.destroy();
+		devices.resize(0);
 	}
 
 	static function defineFlags(name:String, entries:Map<String, Int>) {
@@ -835,15 +855,31 @@ private class GpuAdapter {
 @:access(helder.js.Buffers)
 class GpuDevice {
 	public final gfx:Device;
+	// the page's own (the content process's): a canvas is composited without its pixels read back
+	public final shared:Bool;
 	public final queue:GpuQueue;
 	public var queueObj:Null<JsDom> = null;
 	public var lostPromise:Null<JsPromise> = null;
 	public var label = "";
-	var destroyed = false;
+	public var destroyed(default, null) = false;
+	final buffers = new Map<Int, Buffer>();
+	final textures = new Map<Int, Texture>();
 
 	public function new() {
-		gfx = Device.create(Surface.headless(1, 1));
+		var page = pageDevice();
+		shared = page != null;
+		gfx = page ?? Device.create(Surface.headless(1, 1));
 		queue = new GpuQueue(this);
+	}
+
+	// (a window's has frames and a render thread of its own)
+	static function pageDevice():Null<Device> {
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		var d = helder.engine.ui.box.UiPainter.lastDevice;
+		return d == null || d.surface.kind != Headless || @:privateAccess d.disposed ? null : d;
+		#else
+		return null;
+		#end
 	}
 
 	public function createBuffer(size:Int, usage:Int, mappedAtCreation:Bool, label:String):GpuBuffer {
@@ -855,6 +891,7 @@ class GpuDevice {
 			else Storage;
 		var allocSize = size > 0 ? size : 4;
 		var handle = gfx.createBuffer({size: allocSize, usage: gfxUsage});
+		buffers.set(handle.id(), handle);
 		return new GpuBuffer(this, handle, size, usage, mappedAtCreation, label);
 	}
 
@@ -870,8 +907,18 @@ class GpuDevice {
 			samples: samples,
 			layers: d > 1 ? d : null
 		});
+		textures.set(handle.id(), handle);
 		return new GpuTexture(this, handle, w, h, d, fmt, fmtStr, usage, mips, samples, dim, label);
 	}
+
+	public function destroyBuffer(b:Buffer)
+		if (buffers.remove(b.id())) gfx.destroyBuffer(b);
+
+	public function destroyTexture(t:Texture)
+		if (textures.remove(t.id())) gfx.destroyTexture(t);
+
+	public function has(t:Texture):Bool
+		return textures.exists(t.id());
 
 	public function createSampler(filter:Filter, mipFilter:Filter, wrap:Wrap, label:String):GpuSampler {
 		var handle = gfx.createSampler({filter: filter, mipFilter: mipFilter, wrap: wrap});
@@ -891,7 +938,12 @@ class GpuDevice {
 	public function destroy() {
 		if (destroyed) return;
 		destroyed = true;
-		gfx.dispose();
+		if (!shared) gfx.dispose() else {
+			for (b in buffers) gfx.destroyBuffer(b);
+			for (t in textures) gfx.destroyTexture(t);
+		}
+		buffers.clear();
+		textures.clear();
 	}
 }
 
@@ -966,7 +1018,7 @@ class GpuBuffer {
 	public function destroy() {
 		if (destroyed) return;
 		destroyed = true;
-		device.gfx.destroyBuffer(handle);
+		device.destroyBuffer(handle);
 	}
 }
 
@@ -1004,7 +1056,7 @@ class GpuTexture {
 	public function destroy() {
 		if (destroyed) return;
 		destroyed = true;
-		device.gfx.destroyTexture(handle);
+		device.destroyTexture(handle);
 	}
 }
 
@@ -1210,13 +1262,14 @@ class GpuQueue {
 	}
 
 	public function writeBuffer(buf:GpuBuffer, bufOffset:Int, data:Bytes, dataOffset:Int, size:Int) {
-		if (size <= 0) return;
+		if (size <= 0 || device.destroyed) return;
 		buf.cpuBytes.blit(bufOffset, data, dataOffset, size);
 		buf.cpuFresh = true;
 		device.gfx.writeBuffer(buf.handle, bufOffset, data, dataOffset, size);
 	}
 
 	public function writeTexture(tex:GpuTexture, data:Bytes, dataOffset:Int, ox:Int, oy:Int, w:Int, h:Int, bytesPerRow:Int) {
+		if (device.destroyed) return;
 		var rowBytes = w * tex.format.texelSize;
 		if (bytesPerRow == rowBytes) {
 			device.gfx.writeTexture(tex.handle, data, ox, oy, w, h, dataOffset);
@@ -1228,8 +1281,9 @@ class GpuQueue {
 	}
 
 	public function submit(buffers:Array<GpuCommandBuffer>) {
+		if (device.destroyed) return;
 		var gfx = device.gfx;
-		var presentedContexts:Array<GpuCanvasContext> = [];
+		var presented:Array<GpuTexture> = [];
 
 		for (cb in buffers) {
 			for (cmd in cb.commands) {
@@ -1266,9 +1320,7 @@ class GpuQueue {
 							enc.endPass();
 							gfx.endFrame();
 						}
-						if (colorTex.canvasContext != null && !presentedContexts.contains(colorTex.canvasContext)) {
-							presentedContexts.push(colorTex.canvasContext);
-						}
+						if (colorTex.canvasContext != null && !presented.contains(colorTex)) presented.push(colorTex);
 
 					case CComputePass(ops):
 						var enc = gfx.computeEncoder();
@@ -1332,7 +1384,7 @@ class GpuQueue {
 		}
 
 		// Present any canvas textures rendered in this submission
-		for (ctx in presentedContexts) ctx.present();
+		for (t in presented) t.canvasContext.present(t);
 	}
 
 	function applyBindings(enc:helder.gfx.Encoder, bindings:Array<WgslBinding>, groups:Map<Int, GpuBindGroup>, isCompute:Bool) {
@@ -1378,55 +1430,63 @@ class GpuQueue {
 	}
 }
 
-class GpuCanvasContext {
+class GpuCanvasContext extends TextureSurface {
 	public final canvas:HTMLCanvasElement;
-	var device:Null<GpuDevice> = null;
+	public var object:JsDom;
+	var gpu:Null<GpuDevice> = null;
 	var formatStr = "rgba8unorm";
-	var alphaMode = "opaque";
 	var currentTex:Null<GpuTexture> = null;
+	// (the pixels read back, where the device isn't the page's)
+	var pixels:Null<Bitmap> = null;
 
 	public function new(canvas:HTMLCanvasElement) {
 		this.canvas = canvas;
 	}
 
 	public function configure(device:GpuDevice, formatStr:String, alphaMode:String) {
-		this.device = device;
+		drop();
+		gpu = device;
 		this.formatStr = formatStr;
-		this.alphaMode = alphaMode;
-		if (currentTex != null) {
-			currentTex.destroy();
-			currentTex = null;
-		}
+		opaque = alphaMode == "opaque";
 	}
 
 	public function unconfigure() {
-		if (currentTex != null) {
-			currentTex.destroy();
-			currentTex = null;
-		}
-		device = null;
+		drop();
+		gpu = null;
+		@:privateAccess canvas.draw();
 	}
 
+	function drop() {
+		hide();
+		pixels = null;
+		if (currentTex != null) currentTex.destroy();
+		currentTex = null;
+	}
+
+	override function sized(w:Int, h:Int)
+		drop();
+
+	override function bitmap():Null<Bitmap>
+		return pixels;
+
 	public function getCurrentTexture():GpuTexture {
-		if (device == null) error("InvalidStateError", "GPUCanvasContext is not configured");
-		var w = canvas.width > 0 ? canvas.width : 1;
-		var h = canvas.height > 0 ? canvas.height : 1;
-		if (currentTex == null || currentTex.width != w || currentTex.height != h) {
-			if (currentTex != null) currentTex.destroy();
-			currentTex = device.createTexture(w, h, 1, formatStr, WebGpu.TEX_RENDER_ATTACHMENT | WebGpu.TEX_COPY_SRC, 1, 1, "2d", "canvas");
+		if (gpu == null) error("InvalidStateError", "GPUCanvasContext is not configured");
+		if (currentTex == null) {
+			currentTex = gpu.createTexture(canvas.width > 0 ? canvas.width : 1, canvas.height > 0 ? canvas.height : 1, 1, formatStr,
+				WebGpu.TEX_RENDER_ATTACHMENT | WebGpu.TEX_COPY_SRC, 1, 1, "2d", "canvas");
 			currentTex.canvasContext = this;
 		}
 		return currentTex;
 	}
 
-	public function present() {
-		if (device == null || currentTex == null) return;
-		var px = device.readTexturePixels(currentTex);
-		if (alphaMode == "opaque") {
-			for (i in 0...(currentTex.width * currentTex.height)) px.set(i * 4 + 3, 255);
+	public function present(tex:GpuTexture) {
+		if (tex != currentTex || !gpu.has(tex.handle)) return;
+		show(gpu.gfx, tex.handle, tex.width, tex.height);
+		if (!gpu.shared) {
+			pixels = read();
+			canvas.drawn = false;
 		}
-		var bmp = new Bitmap(currentTex.width, currentTex.height, px);
-		canvas.presentBitmap(bmp);
+		@:privateAccess canvas.draw();
 	}
 }
 
