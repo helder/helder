@@ -105,23 +105,10 @@
   color: var(--soft);
 }
 
-.page strong {
-  color: #17121d;
-  font-weight: 600;
-}
-
-.page pre {
-  overflow-x: auto;
-  margin: 0 0 20px;
-  padding: 16px 20px;
-  border-radius: 12px;
-  background: #fff;
-  font: 400 14px/24px 'JetBrains Mono', monospace;
-}
-
 .page code {
   color: #17121d;
   font: 400 0.84em 'JetBrains Mono', monospace;
+  white-space: nowrap;
 }
 
 .page .note {
@@ -145,10 +132,5 @@
 
   .page ul ul {
     display: none;
-  }
-
-  .page pre {
-    font-size: 13px;
-    line-height: 21px;
   }
 }

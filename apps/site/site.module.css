@@ -78,8 +78,15 @@ body {
 .browser {
   align-items: center;
   padding: 45vh var(--edge) 22vh;
-  background: url('horizon.webp') center 10vh / 130% auto no-repeat,
-    linear-gradient(#17121d calc(10vh + 45vw), #ff701c 0, #ff4f14);
+  background: radial-gradient(
+        circle at 50% 100%,
+        rgba(23, 18, 29, 0) 58vw,
+        rgba(23, 18, 29, 0.5) 65vw,
+        rgba(23, 18, 29, 0.9) 70vw,
+        #17121d 74vw
+      )
+      0 0 / 100% calc(20vh + 70vw) no-repeat,
+    linear-gradient(#ff2f6b 25vh, #ff4f14 calc(20vh + 35vw), #ff8a22 85%, #ff4f14);
 }
 
 .build {
@@ -290,7 +297,7 @@ body {
   }
 
   .hero .logo {
-    width: 96px;
+    width: 88px;
   }
 
   .parts {

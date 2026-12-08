@@ -1,6 +1,6 @@
 // One circle behind the whole page, drawn as it scrolls: a sun that comes up
-// under the intro, at night the horizon, then all there is, until the hole of the d lets the sky back in.
-// Without WebGL the sections keep their own images and colours.
+// under the intro, at night the horizon, then all there is, until a hole lets
+// the sky back in. Without WebGL the sections keep their own colours.
 const vertex = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }'
 
 const fragment = `
@@ -39,11 +39,10 @@ float meet(float a, float b, float k) {
 
 // the logo's e, its radius 1
 float e(vec2 p, float blur) {
-  float k = blur * 2.5 + .02;
-  float inner = oval(p, vec2(.466, .522));
-  float eye = meet(inner, p.y + .162, k);
-  float mouth = meet(.202 - p.y, min(inner, (p.y - .202 - .857 * (p.x - .294)) / 1.317), .02);
-  return meet(meet(length(p) - 1., -eye, .02), -mouth, .09);
+  float inner = oval(p, vec2(.478, .522));
+  float eye = meet(inner, p.y + .174, blur * 2.5 + .002);
+  float mouth = max(.174 - p.y, min(inner, (p.y - .348 - .976 * (p.x - .357)) / 1.397));
+  return max(max(length(p) - 1., -eye), -mouth);
 }
 
 void main() {

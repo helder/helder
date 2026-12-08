@@ -1,3 +1,4 @@
+import {Code, Shell} from './Code'
 import {file} from './file'
 import styles from './docs.module.css'
 
@@ -53,7 +54,7 @@ export const docs: Array<Doc> = [
   {
     name: 'build',
     title: 'Helder Build',
-    about: 'Native apps in TypeScript, HTML and CSS.',
+    about: 'Write native apps in TypeScript, JSX and CSS.',
     sections: [
       {id: 'install', title: 'Install'},
       {id: 'start', title: 'Get started'},
@@ -62,12 +63,12 @@ export const docs: Array<Doc> = [
     body: () => (
       <>
         <p>
-          Helder Build compiles TypeScript, HTML and CSS to native programs for
+          Helder Build compiles TypeScript, JSX and CSS to native programs for
           macOS, Windows, Linux, iOS and Android, and to WebAssembly. Helder's
-          engine draws the app, so no browser is shipped with it.
+          engine draws the app, so no browser ships with it.
         </p>
         <h2 id="install">Install</h2>
-        <pre>{'npx helder@next new hello\ncd hello\nnpm install'}</pre>
+        <Shell text={'npx helder@next new hello\ncd hello\nnpm install'} />
         <p class={styles.note}>
           This is a preview and its API still changes. The package on npm is
           older than this page: <code>helder new</code> there makes a project
@@ -77,27 +78,27 @@ export const docs: Array<Doc> = [
         <p>
           A new project has one file, <code>src/main.tsx</code>:
         </p>
-        <pre>{counter}</pre>
+        <Code text={counter} />
         <p>Run it. The window reloads when you save, and keeps its state.</p>
-        <pre>npx helder dev</pre>
+        <Shell text="npx helder dev" />
         <p>Make a release, for this computer or another platform:</p>
-        <pre>{'npx helder build\nnpx helder build --target web\nnpx helder build --target android'}</pre>
+        <Shell text={'npx helder build\nnpx helder build --target web\nnpx helder build --target android'} />
         <h2 id="features">What it can do</h2>
         <p>
-          <strong>Interfaces.</strong> HTML elements, CSS modules and signals,
-          checked by TypeScript.
+          You build the interface from HTML elements, CSS modules and signals.
+          TypeScript checks them, the class names of a CSS module included.
         </p>
         <p>
-          <strong>Small programs.</strong> A build has only the parts of the
-          engine the app uses. The counter is one file of 6 MB.
+          A build links only the parts of the engine that the app uses. The
+          counter above is one file of 6 MB.
         </p>
         <p>
-          <strong>Every platform from one computer.</strong> Android and iOS
-          apps are built without the Android SDK or Xcode.
+          One computer builds for every platform. Android and iOS apps need
+          neither the Android SDK nor Xcode.
         </p>
         <p>
-          <strong>Publishing.</strong> <code>helder publish</code> signs a
-          release and uploads it to TestFlight or Google Play.
+          <code>helder publish</code> signs a release and uploads it to TestFlight
+          or Google Play.
         </p>
         <p>
           There are examples and an online editor at{' '}
@@ -109,7 +110,7 @@ export const docs: Array<Doc> = [
   {
     name: 'headless',
     title: 'Helder Headless',
-    about: 'Images and PDFs of web pages, from Node and Bun.',
+    about: 'Render HTML to PNG and PDF from Node and Bun, without Chromium.',
     sections: [
       {id: 'install', title: 'Install'},
       {id: 'start', title: 'Get started'},
@@ -119,43 +120,47 @@ export const docs: Array<Doc> = [
     body: () => (
       <>
         <p>
-          Helder Headless makes images and PDFs of HTML or a URL. It is a native
-          program of about 20 MB, used from Node or Bun, and needs no Chrome.
+          Helder Headless renders HTML or a URL to PNG and PDF, from Node or Bun.
+          It runs the page's scripts as a browser does. The package holds one
+          native program of about 20 MB and does not need Chromium.
         </p>
         <h2 id="install">Install</h2>
-        <pre>npm install @helder.build/headless</pre>
+        <Shell text="npm install @helder.build/headless" />
         <p>
-          For macOS, Windows and Linux with glibc, such as{' '}
-          <code>node:24-slim</code>. Alpine does not work.
+          It runs on macOS, Windows and Linux. On Linux it needs glibc, as in{' '}
+          <code>node:24-slim</code>. It does not run on Alpine.
         </p>
         <p class={styles.note}>This is an alpha and its API can change.</p>
         <h2 id="start">Get started</h2>
-        <pre>{images}</pre>
+        <Code text={images} />
         <h2 id="puppeteer">Puppeteer and Playwright</h2>
         <p>
-          It speaks the Chrome DevTools Protocol, so both can connect to it:
+          <code>launchCdp()</code> starts a Chrome DevTools Protocol server.
+          Puppeteer and Playwright connect to it as they do to Chrome:
         </p>
-        <pre>{puppet}</pre>
+        <Code text={puppet} />
         <h2 id="features">What it can do</h2>
         <p>
-          <strong>Images.</strong> <code>png()</code> of a page or of markup.{' '}
-          <code>ImageResponse</code> takes what <code>@vercel/og</code> does.
+          <code>png()</code> returns a PNG of a URL or of an HTML string.{' '}
+          <code>ImageResponse</code> takes the same arguments as the one in{' '}
+          <code>@vercel/og</code>.
         </p>
         <p>
-          <strong>PDF.</strong> <code>pdf()</code> with page sizes, margins and
-          CSS for print. Text stays text.
+          <code>pdf()</code> returns a PDF with the page size and margins you set,
+          and applies CSS for print. Text stays text in the PDF.
         </p>
         <p>
-          <strong>Animations.</strong> <code>frames()</code> gives each frame of
-          a CSS animation as a PNG, the same on every run.
+          <code>frames()</code> returns each frame of a CSS animation as a PNG. The
+          frames are the same on every run.
         </p>
         <p>
-          <strong>Reading pages.</strong> <code>tree()</code> gives a page's
-          roles, names and positions, after its scripts have run.
+          <code>tree()</code> returns the accessibility tree of a page, with the
+          role, name and position of each element. It reads the tree after the
+          page's scripts run.
         </p>
         <p>
-          <strong>Servers.</strong> A <code>Renderer</code> keeps several
-          workers running and divides the work.
+          A <code>Renderer</code> keeps several workers running and divides the work
+          between them. Use it on a server that renders many pages.
         </p>
       </>
     )
@@ -180,7 +185,7 @@ export function Docs(props: {doc: Doc; repo: string}) {
     <div class={styles.page}>
       <nav>
         <a href="../../">
-          <img src={'../../' + file('logo.svg')} alt="Helder" width="104" />
+          <img src={'../../' + file('logo.svg')} alt="Helder" width="132" />
         </a>
         <ul>
           {docs.map(other => (

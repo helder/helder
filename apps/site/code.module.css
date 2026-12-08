@@ -1,0 +1,38 @@
+.code {
+  overflow-x: auto;
+  margin: 0 0 20px;
+  padding: 20px 24px;
+  border-radius: 12px;
+  background: #17121d;
+  color: #f1eaff;
+  font: 400 14px/24px 'JetBrains Mono', monospace;
+}
+
+.word {
+  color: #b99cff;
+}
+
+.string,
+.number {
+  color: #ffb02e;
+}
+
+.tag {
+  color: #ff7398;
+}
+
+.call {
+  color: #ff8559;
+}
+
+.mark {
+  color: #9b91a8;
+}
+
+@media (max-width: 800px) {
+  .code {
+    padding: 16px;
+    font-size: 13px;
+    line-height: 21px;
+  }
+}

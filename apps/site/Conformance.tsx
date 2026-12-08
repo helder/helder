@@ -107,7 +107,7 @@ export function Conformance(props: {report: Report; repo: string}) {
           />
         </div>
         <p>
-          The suites below, not all of WPT, at{' '}
+          These totals count the suites below, not all of WPT, at revision{' '}
           <a href={'https://github.com/web-platform-tests/wpt/tree/' + wpt.revision}>
             {wpt.revision.slice(0, 9)}
           </a>
@@ -127,7 +127,7 @@ export function Conformance(props: {report: Report; repo: string}) {
           />
         </div>
         <p>
-          At{' '}
+          Run at revision{' '}
           <a href={'https://github.com/tc39/test262/tree/' + test262.revision}>
             {test262.revision.slice(0, 9)}
           </a>

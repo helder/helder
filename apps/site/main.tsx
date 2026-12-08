@@ -19,13 +19,14 @@ Static.write(
   Static.css(site + '/site.module.css', site) +
     Static.css(site + '/window.module.css', site) +
     Static.css(site + '/docs.module.css', site) +
+    Static.css(site + '/code.module.css', site) +
     Static.css(site + '/conformance.module.css', site)
 )
 
 function Download(props: {os: string; name: string; file: string}) {
   return (
     <a class={styles.pill} data-os={props.os} href={files + props.file}>
-      <span>Download alpha for </span>
+      <span>Download for </span>
       {props.name}
     </a>
   )
@@ -72,10 +73,11 @@ const body = (
         <a href={repo}>GitHub</a>
       </nav>
       <h1>
-        Helder is a modular browser engine.{' '}
+        Helder is a modular browser engine with its own layout, graphics and
+        JavaScript.{' '}
         <span>
-          It has its own layout, graphics and JavaScript. Use all of it as a
-          browser, or the parts you need in an app or on a server.
+          A browser, native apps and a headless renderer are built from its
+          parts.
         </span>
       </h1>
       <div class={styles.parts}>
@@ -84,8 +86,8 @@ const body = (
             Browser <mark>Alpha</mark>
           </h3>
           <p>
-            For macOS, Windows and Linux. Some sites don't work yet and it can
-            crash, so keep another browser at hand.
+            An alpha for macOS, Windows and Linux. Some sites do not work yet and
+            it can crash, so it is not ready for daily use.
           </p>
           <div class={styles.download}>
             <Download os="mac" name="macOS" file="macos-universal.zip" />
@@ -95,8 +97,8 @@ const body = (
                 <Download os="windows" name="Windows" file="win32-x64.exe" />
                 <Download os="linux" name="Linux" file="linux-x64.tar.gz" />
                 <p>
-                  Windows warns that it is not signed: choose More info, then
-                  Run anyway.
+                  If Windows warns that the program is not signed, choose More info,
+            then Run anyway.
                 </p>
               </div>
             </details>
@@ -105,12 +107,14 @@ const body = (
         </section>
         <section>
           <h3>Build</h3>
-          <p>Desktop and mobile apps in TypeScript, HTML and CSS.</p>
+          <p>Write a desktop or mobile app in TypeScript, JSX and CSS. It compiles
+            to a native program that holds only the parts of the engine it uses.</p>
           <a href="docs/build/">Get started</a>
         </section>
         <section>
           <h3>Headless</h3>
-          <p>Images and PDFs of web pages, from Node and Bun.</p>
+          <p>An npm package that renders HTML to PNG and PDF without Chromium. It
+            works with Puppeteer and Playwright.</p>
           <a href="docs/headless/">Get started</a>
         </section>
       </div>
@@ -125,8 +129,9 @@ const body = (
         <span>Native apps in TypeScript</span>
       </h2>
       <p>
-        HTML and CSS, compiled to native code for desktop and mobile, or to
-        WebAssembly. <a href="docs/build/">Read the docs</a>
+        You write the interface with HTML elements in JSX and style it with CSS.
+          Helder compiles it for macOS, Windows, Linux, iOS and Android, or to
+          WebAssembly. <a href="docs/build/">Read the docs</a>
       </p>
       <code>npx helder@next new hello</code>
     </section>
@@ -136,7 +141,8 @@ const body = (
         <span>Web pages to images and PDF</span>
       </h2>
       <p>
-        A native binary for Node and Bun. Works with Puppeteer and Playwright.{' '}
+        It renders HTML or a URL from Node and Bun, runs the page's scripts, and
+          can return each frame of an animation or the accessibility tree.{' '}
         <a href="docs/headless/">Read the docs</a>
       </p>
       <code>npm install @helder.build/headless</code>
@@ -156,7 +162,7 @@ const body = (
 Static.write(
   out + '/index.html',
   Static.html(
-    <Head title="Helder" about="Helder is a modular browser engine." root="" />,
+    <Head title="Helder" about="Helder is a modular browser engine. It comes as a browser (alpha), a toolkit for native apps written in TypeScript, and an npm package that renders HTML to images and PDF." root="" />,
     body
   )
 )
@@ -176,7 +182,7 @@ if (counts)
     Static.html(
       <Head
         title="Conformance - Helder"
-        about="Web Platform Tests and test262 results of Helder."
+        about="Helder's results on Web Platform Tests and test262."
         root="../"
       />,
       <Sheet>
