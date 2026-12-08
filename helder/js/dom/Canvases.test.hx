@@ -51,19 +51,13 @@ function tests() {
 			"), "TypeError|0|0|InvalidStateError|IndexSizeError");
 		});
 
-		test("HTMLCanvasElement toBlob and transferControlToOffscreen", () -> {
+		test("HTMLCanvasElement toBlob", () -> {
 			equals(run("
 				const c = document.createElement('canvas');
 				c.width = 8; c.height = 4;
 				c.getContext('2d').fillRect(0, 0, 8, 4);
 				c.toBlob(b => log.push('blob', b instanceof Blob, b.type, b.size > 0), 'image/png');
-				const c2 = document.createElement('canvas');
-				c2.width = 12; c2.height = 6;
-				const oc = c2.transferControlToOffscreen();
-				let dup = '';
-				try { c2.transferControlToOffscreen(); } catch (e) { dup = e.name; }
-				log.push(oc instanceof OffscreenCanvas, oc.width, oc.height, dup);
-			"), "true|12|6|InvalidStateError|blob|true|image/png|true");
+			"), "blob|true|image/png|true");
 		});
 	});
 }

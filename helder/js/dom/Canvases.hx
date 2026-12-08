@@ -151,23 +151,7 @@ class Canvases {
 			Promises.enqueue(() -> call(cb, undef(), [result]));
 			return undef();
 		});
-		op(canvasProto, "transferControlToOffscreen", 0, (t, _) -> guard(() -> {
-			var el = self(t, HTMLCanvasElement);
-			if (el.pixelCanvas() != null || WebGpu.drawsOn(el) #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi") || WebGl.drawsOn(el) #end) {
-				throw new DomErr("Cannot transfer control from a canvas that already has a context.", "InvalidStateError");
-			}
-			var d:JsDom = cast t;
-			if (d.animated != null && d.animated.exists("transferred")) {
-				throw new DomErr("Cannot transfer control from a canvas more than once.", "InvalidStateError");
-			}
-			if (d.animated == null) d.animated = new Map();
-			d.animated.set("transferred", new JsObject(null));
-			var w = parseNonNegInt(el.getAttribute("width"), 300), h = parseNonNegInt(el.getAttribute("height"), 150);
-			var oc = new OffscreenCanvasTarget(w, h);
-			var obj = new JsDom(proto("OffscreenCanvas"), oc);
-			oc.canvas.owner = obj;
-			return obj;
-		}));
+		// (no transferControlToOffscreen: what is drawn on one is not shown on its element yet, and a page that finds it uses it)
 		WebGpu.setup();
 		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		WebGl.setup();
