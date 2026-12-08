@@ -586,20 +586,21 @@ class ComputedBoxStyle extends BoxStyle {
 		var iso = !anonymous && keyword("isolation") == "isolate";
 		var bdf = anonymous ? null : terms("backdrop-filter");
 		var bd = bdf != null && bdf.length > 0 && !(bdf.length == 1 && bdf[0].match(Keyword("none")));
+		var fl = !anonymous && keyword("filter") != "none";
 		var mc = !anonymous && (keyword("column-count") != "auto" || keyword("column-width") != "auto");
 		var an = anonymous ? null : terms("anchor-name");
 		var anc = an != null && an.length > 0 && !(an.length == 1 && an[0].match(Keyword("none")));
 		var spanAll = !anonymous && keyword("column-span") == "all";
 		var usesAnc = !anonymous && hasAnchorFunc();
 		var stacks = positioned && zIndex() != null || opacity < 1 || moved
-			|| positionWord == "fixed" || containment.stacking || iso || blend || bd;
+			|| positionWord == "fixed" || containment.stacking || iso || blend || bd || fl;
 		// (Masking 1 §5, §7.1: a stacking context)
 		var shaped = !anonymous && (keyword("clip-path") != "none" || !imageless(terms("mask-image")));
 		return t | (stacks || shaped ? BoxStyle.STACKS : 0) | (shaped ? BoxStyle.SHAPED : 0)
 			| (blend ? BoxStyle.BLENDS : 0) | (bd ? BoxStyle.BACKDROP : 0)
 			| (mc ? BoxStyle.MULTICOL : 0) | (iso ? BoxStyle.ISOLATED : 0)
 			| (anc ? BoxStyle.ANCHORED : 0) | (spanAll ? BoxStyle.SPAN_ALL : 0)
-			| (usesAnc ? BoxStyle.USES_ANCHOR : 0);
+			| (usesAnc ? BoxStyle.USES_ANCHOR : 0) | (fl ? BoxStyle.FILTERED : 0);
 	}
 
 	function hasAnchorFunc():Bool {
@@ -821,6 +822,10 @@ class ComputedBoxStyle extends BoxStyle {
 		r.isolation = iso == "" ? "auto" : iso;
 		var bdf = terms("backdrop-filter");
 		if (bdf.length > 0 && !bdf[0].match(Keyword("none"))) r.backdropFilter = bdf;
+		switch terms("filter") {
+			case [Func("blur", [Dimension(v, _)])]: r.blur = v;
+			case _:
+		}
 		return r;
 	}
 

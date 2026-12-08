@@ -90,6 +90,8 @@ class BoxRare {
 	public var mixBlendMode(default, null) = "normal";
 	public var isolation(default, null) = "auto";
 	public var backdropFilter(default, null):Null<Array<CssTerm>> = null;
+	// (filter: a blur alone)
+	public var blur(default, null) = 0.0;
 
 	public function new() {}
 
@@ -153,6 +155,7 @@ class BoxRare {
 		r.mixBlendMode = mixBlendMode;
 		r.isolation = isolation;
 		r.backdropFilter = backdropFilter;
+		r.blur = blur;
 		return r;
 	}
 

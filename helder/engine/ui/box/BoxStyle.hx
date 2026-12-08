@@ -673,6 +673,7 @@ class BoxStyle {
 	static inline var ANCHORED = 262144;
 	static inline var SPAN_ALL = 524288;
 	static inline var USES_ANCHOR = 1048576;
+	static inline var FILTERED = 2097152;
 
 	inline function trait(bit:Int):Bool {
 		if (traits < 0) traits = readTraits();
@@ -800,6 +801,12 @@ class BoxStyle {
 	inline function get_hasBackdrop():Bool
 		return trait(BACKDROP);
 
+	// (filter)
+	public var filtered(get, never):Bool;
+
+	inline function get_filtered():Bool
+		return trait(FILTERED);
+
 	public var multicol(get, never):Bool;
 
 	inline function get_multicol():Bool
@@ -896,7 +903,7 @@ class BoxStyle {
 
 	// Establishes a containing block for all descendants (including fixed & absolute):
 	// CSS Containment 2 (layout/paint), CSS Transforms 1 (transform/translate/rotate/scale),
-	// Filter Effects 2 (backdrop-filter).
+	// Filter Effects 2 (backdrop-filter); Box.containsFixed has filter's.
 	public var fixedContainingBlock(get, never):Bool;
 
 	inline function get_fixedContainingBlock():Bool

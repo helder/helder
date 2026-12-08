@@ -721,6 +721,12 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		return true;
 	}
 
+	// (a shape blurred, all of it)
+	public function blurred(x:Float, y:Float, w:Float, h:Float, radii:Null<Array<Float>>, color:Int, blur:Float) {
+		var c = corners(radii);
+		canvas.shadow(x, y, w, h, c == null ? 0 : c.topLeft, color, blur, c);
+	}
+
 	public function innerShadow(x:Float, y:Float, w:Float, h:Float, radii:Null<Array<Float>>, color:Int, blur:Float, dx:Float, dy:Float, spread:Float):Bool {
 		var c = corners(radii);
 		canvas.insetShadow(x, y, w, h, c == null ? 0 : c.topLeft, color, blur, dx, dy, spread, c);

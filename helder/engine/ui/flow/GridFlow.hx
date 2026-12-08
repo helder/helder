@@ -102,7 +102,7 @@ class GridFlow implements FormattingContext {
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
 		// (its items' absolutely positioned boxes for it too, where it is their containing block)
-		var cbox = box.style.fixedContainingBlock;
+		var cbox = box.containsFixed();
 		var owner = box.parent == null || st.positioned || cbox;
 		var ownPos = owner || space.positioned == null;
 		var positioned = ownPos ? Positioned.take() : space.positioned;

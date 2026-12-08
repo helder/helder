@@ -1485,7 +1485,7 @@ class TableFlow implements FormattingContext {
 	function placePositioned(wrapper:Box, wf:Int, space:Space, pending:Positioned, resumed:Bool, broken:Bool) {
 		var frags = space.fragments;
 		var root = wrapper.parent == null;
-		var contained = wrapper.style.fixedContainingBlock;
+		var contained = wrapper.containsFixed();
 		var owner = wrapper.style.positioned || contained;
 		var abs = new Positioned(), fixed = new Positioned();
 		var absTarget = owner || root ? abs : space.positioned;

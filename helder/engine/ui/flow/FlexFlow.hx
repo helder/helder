@@ -138,7 +138,7 @@ class FlexFlow implements FormattingContext {
 			&& !Math.isNaN(ownHeight) ? BlockFlow.clampHeight(s, space.height, bpy, ownHeight) : !Math.isNaN(ratioH) ? ratioH : !Math.isNaN(ownMax) ? ownMax : Math.POSITIVE_INFINITY;
 		var crossSize = row ? heightSpec : w;
 		// (absolutely positioned children: for the nearest positioned box; the others are items, in order)
-		var cbox = box.style.fixedContainingBlock;
+		var cbox = box.containsFixed();
 		var owner = box.parent == null || box.style.positioned || cbox;
 		var ownPos = owner || space.positioned == null;
 		var positioned = ownPos ? Positioned.take() : space.positioned;

@@ -575,6 +575,10 @@ class Box {
 	function get_container():Bool
 		return kind == Block || kind == InlineBlock || kind == Container;
 
+	// (the root's filter is all of the canvas's: no containing block, Filter Effects 1 §5)
+	public inline function containsFixed():Bool
+		return style.fixedContainingBlock || style.filtered && parent != null;
+
 	public function children():Array<Box> {
 		var out = [];
 		var c = first;

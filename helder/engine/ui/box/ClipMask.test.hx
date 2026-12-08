@@ -70,6 +70,15 @@ function tests() {
 			both("mask: url(#m)", [[20, 20]], "b");
 			both("mask: conic-gradient(black, transparent)", [[20, 20]], "b");
 		});
+		test("a rounded border without one of its sides keeps its curve", () -> {
+			both("box-sizing: border-box; background: none; border: 4px solid blue; border-right: none; border-radius: 20px 0 0 20px",
+				[[2, 2], [2, 20], [20, 2], [20, 20], [38, 20], [38, 2]], ".bb..b");
+		});
+		test("a colour blurred", () -> {
+			both("width: 20px; height: 20px; margin: 10px; filter: blur(2px)", [[20, 20], [12, 20], [7, 20], [10, 10]], "bb..");
+			for (at in [(x, y) -> cpu("width: 20px; height: 20px; margin: 10px; filter: blur(2px)").bitmap.pixels.get((y * 50 + x) * 4),
+				soft(view("width: 20px; height: 20px; margin: 10px; filter: blur(2px)", ""))]) equals(at(8, 20) > 150 && at(8, 20) < 250, true);
+		});
 		test("a point outside a clip-path misses, a mask changes nothing", () -> {
 			equals(hits("clip-path: circle(10px)", 20, 20), "a");
 			equals(hits("clip-path: circle(10px)", 2, 2), "body");

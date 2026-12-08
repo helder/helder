@@ -489,6 +489,7 @@ class BoxPainter {
 			for (v in one.lengths) sum += Math.abs(v);
 			r = Math.max(r, sum * 2);
 		}
+		if (s.filtered) r = Math.max(r, s.rare.blur * 3);
 		return r;
 	}
 
@@ -605,6 +606,8 @@ class BoxPainter {
 		// (an empty cell's, under empty-cells: hide in the separated borders model: nothing, §17.6.1.1)
 		if (b.flags & (Box.EMPTY | Box.COLLAPSED) == Box.EMPTY && s.rare.emptyCells == "hide") return;
 		var part = s.part;
+		// (a colour blurred, what pages make glows of; filters of anything else are not drawn yet)
+		if (s.filtered && s.rare.blur > 0 && b.first == null && s.background == null && s.shadows == null && Borders.blur(p, s, x, y, w, h)) return;
 		Borders.shadows(p, s, x, y, w, h, false);
 		var track = part == BoxStyle.ROW || part == BoxStyle.ROW_GROUP || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP;
 		var cells = track ? gridCells(id, b, x, y, w, h, Borders.grid(p)) : null;

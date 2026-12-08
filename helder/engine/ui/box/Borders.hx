@@ -174,13 +174,14 @@ class Borders {
 			r:Null<Array<Float>>, ends = true) {
 		var t = widths[0], rt = widths[1], b = widths[2], l = widths[3];
 		var visible = [for (k in 0...4) widths[k] > 0 && styles[k] != "none" && styles[k] != "hidden" && colors[k] >>> 24 != 0];
-		var same = true;
-		for (k in 1...4) if (styles[k] != styles[0] || colors[k] != colors[0] || !visible[k]) same = false;
+		// (one solid colour: a side without a width leaves nothing between the two curves)
+		var first = visible.indexOf(true), same = first >= 0;
+		if (same) for (k in 0...4) if (visible[k] ? styles[k] != "solid" || colors[k] != colors[first] : widths[k] > 0) same = false;
 		var ring = new Path();
 		rect(ring, x, y, w, h, r);
 		rect(ring, x + l, y + t, w - l - rt, h - t - b, inset(r, t, rt, b, l));
-		if (same && visible[0] && styles[0] == "solid") {
-			p.fill(ring, Paint.solid(colors[0]), true);
+		if (same) {
+			p.fill(ring, Paint.solid(colors[first]), true);
 			return;
 		}
 		// (each side's wedge: from its outer corners to the inner ones)
@@ -373,6 +374,16 @@ class Borders {
 		off.fill(shape, Paint.solid(color));
 		off.restore();
 		p.drawImage(off.snapshot(), 0, 0, iw, ih, Math.floor(x) - pad, Math.floor(y) - pad, iw, ih, PLAIN, false);
+	}
+
+	// A box's colour blurred (filter: blur() of a box with nothing else in it); false: it has borders
+	public static function blur(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float):Bool {
+		for (v in s.model().border) if (v > 0) return false;
+		var color = s.backgroundColor;
+		if (color >>> 24 == 0) return true;
+		var r = radii(s, w, h), ui = Std.downcast(p, UiPainter);
+		if (ui != null) ui.blurred(x, y, w, h, r, color, s.rare.blur * 2) else blurred(p, x, y, w, h, r, s.rare.blur * 2, color);
+		return true;
 	}
 
 	static final PLAIN = new Paint();
