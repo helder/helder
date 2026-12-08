@@ -109,6 +109,28 @@ class Dom {
 	public static var onShadowProto:Null<JsObject->Void> = null;
 	static var shadowMade = -1;
 	static var shadowProto:Null<JsObject> = null;
+	static var protoCacheMade = -1;
+	static var textProto:Null<JsObject> = null;
+	static var commentProto:Null<JsObject> = null;
+	static var fragProto:Null<JsObject> = null;
+	static var attrProto:Null<JsObject> = null;
+	static var nodeListProto:Null<JsObject> = null;
+	static var htmlCollProto:Null<JsObject> = null;
+	static var svgProtos:Null<Map<String, JsObject>> = null;
+	static var svgProtosTags:Null<Map<String, String>> = null;
+
+	static inline function syncProtoCache() {
+		if (protoCacheMade != Bind.made) {
+			protoCacheMade = Bind.made;
+			textProto = proto("Text");
+			commentProto = proto("Comment");
+			fragProto = proto("DocumentFragment");
+			attrProto = proto("Attr");
+			nodeListProto = proto("NodeList");
+			htmlCollProto = proto("HTMLCollection");
+			svgProtos = null;
+		}
+	}
 
 	public static function setup() {
 		global = Builtins.globals.get("globalThis");
@@ -305,18 +327,20 @@ class Dom {
 
 	// the object a script sees for a helder.engine.dom value
 	static function object(x:Dynamic):Dynamic {
-		if (onShadowProto != null) {
-			if (shadowMade != Bind.made) {
-				shadowMade = Bind.made;
-				shadowProto = proto("ShadowRoot");
-			}
+		if (onShadowProto != null && shadowMade != Bind.made) {
+			shadowMade = Bind.made;
+			shadowProto = proto("ShadowRoot");
 			if (shadowProto != null) onShadowProto(shadowProto);
 		}
 		if (x == null) return null;
 		if (Std.isOfType(x, Node)) {
 			var n:Node = x;
 			if (n.script != null) return n.script;
-			var o = new JsDom(nodeProto(n), n, n.nodeType == Node.ELEMENT_NODE && ((cast n : Element).isHTML(helder.engine.dom.Tags.FORM) || Std.isOfType(n, helder.engine.dom.HTMLSelectElement)));
+			var isIndexed = n.nodeType == Node.ELEMENT_NODE && {
+				var el:Element = cast n;
+				el.ns == Element.HTML && (el.tag == helder.engine.dom.Tags.FORM || el.tag == helder.engine.dom.Tags.SELECT);
+			};
+			var o = new JsDom(nodeProto(n), n, isIndexed);
 			if (n.nodeType == Node.DOCUMENT_NODE && docLocation != null) o.setOwn("location", docLocation, Attr.LOCKED);
 			return n.script = o;
 		}
@@ -335,11 +359,15 @@ class Dom {
 		}
 		if (Std.isOfType(x, NodeList)) {
 			var l:NodeList = x;
-			return l.script ?? (l.script = new JsDom(proto("NodeList"), l, true));
+			if (l.script != null) return l.script;
+			syncProtoCache();
+			return l.script = new JsDom(nodeListProto, l, true);
 		}
 		if (Std.isOfType(x, HTMLCollection)) {
 			var l:HTMLCollection = x;
-			return l.script ?? (l.script = new JsDom(proto("HTMLCollection"), l, true));
+			if (l.script != null) return l.script;
+			syncProtoCache();
+			return l.script = new JsDom(htmlCollProto, l, true);
 		}
 		if (Std.isOfType(x, NamedNodeMap)) {
 			var l:NamedNodeMap = x;
@@ -364,26 +392,47 @@ class Dom {
 	public static function register(object:Dynamic->Null<Dynamic>)
 		Bind.register(object);
 
-	public static function staticList(items:Array<Node>):Dynamic
-		return wrap(@:privateAccess new NodeList(null, items));
+	public static function staticList(items:Array<Node>):Dynamic {
+		syncProtoCache();
+		var l = @:privateAccess new NodeList(null, items);
+		var o = new JsDom(nodeListProto, l, true);
+		l.script = o;
+		return o;
+	}
 
 	static function nodeProto(n:Node):JsObject {
-		if (n.nodeType == Node.ELEMENT_NODE) {
+		var nt = n.nodeType;
+		if (nt == Node.ELEMENT_NODE) {
 			var e:Element = cast n;
-			if (e.ns != Element.HTML || e.tag == helder.engine.dom.Tags.OTHER) return proto(elementInterface(e));
-			return Bind.tagged[e.tag] ?? (Bind.tagged[e.tag] = proto(elementInterface(e)));
+			if (e.ns == Element.HTML && e.tag != helder.engine.dom.Tags.OTHER)
+				return Bind.tagged[e.tag] ?? (Bind.tagged[e.tag] = proto(elementInterface(e)));
+			if (e.ns == Element.SVG) {
+				syncProtoCache();
+				if (svgProtos == null || svgProtosTags != svgTags) {
+					svgProtos = new Map();
+					svgProtosTags = svgTags;
+				}
+				var sp = svgProtos.get(e.localName);
+				if (sp != null) return sp;
+				var ifaceName = svgTags != null ? (svgTags.get(e.localName) ?? "SVGElement")
+					: (e.localName == "svg" ? "SVGSVGElement" : e.localName == "a" ? "SVGAElement" : "SVGElement");
+				sp = proto(ifaceName);
+				svgProtos.set(e.localName, sp);
+				return sp;
+			}
+			return proto(elementInterface(e));
 		}
-		if (n.nodeType == Node.DOCUMENT_FRAGMENT_NODE && @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow)
-			return proto("ShadowRoot");
-		return proto(switch n.nodeType {
-			case Node.ATTRIBUTE_NODE: "Attr";
-			case Node.TEXT_NODE: "Text";
+		syncProtoCache();
+		if (nt == Node.TEXT_NODE) return textProto;
+		if (nt == Node.COMMENT_NODE) return commentProto;
+		if (nt == Node.DOCUMENT_FRAGMENT_NODE)
+			return @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow ? proto("ShadowRoot") : fragProto;
+		if (nt == Node.ATTRIBUTE_NODE) return attrProto;
+		return proto(switch nt {
 			case Node.CDATA_SECTION_NODE: "CDATASection";
 			case Node.PROCESSING_INSTRUCTION_NODE: "ProcessingInstruction";
-			case Node.COMMENT_NODE: "Comment";
 			case Node.DOCUMENT_NODE: (cast n : Document).isHTML ? "HTMLDocument" : "XMLDocument";
 			case Node.DOCUMENT_TYPE_NODE: "DocumentType";
-			case Node.DOCUMENT_FRAGMENT_NODE: "DocumentFragment";
 			case _: "Node";
 		});
 	}

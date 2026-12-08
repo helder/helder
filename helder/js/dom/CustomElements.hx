@@ -85,6 +85,8 @@ class Registry {
 	public final byCtor = new haxe.ds.ObjectMap<Dynamic, Definition>();
 	public final waiting = new Map<String, Array<Dynamic>>();
 	public final roots:Array<Node> = [];
+	public var count = 0;
+	public var builtinCount = 0;
 
 	public function new(isScoped = false, ?frame:FrameWindow) {
 		this.isScoped = isScoped;
@@ -162,6 +164,8 @@ class CustomElements implements CustomHooks {
 		globalRegistry.byName.clear();
 		globalRegistry.byCtor.clear();
 		globalRegistry.waiting.clear();
+		globalRegistry.count = 0;
+		globalRegistry.builtinCount = 0;
 	}
 
 	public static function setup() {
@@ -602,13 +606,18 @@ class CustomElements implements CustomHooks {
 	}
 
 	static function lookupDef(reg:Registry, el:Element):Null<Definition> {
-		if (el.namespaceURI != Namespaces.HTML) return null;
-		var auto = reg.byName.get(el.localName);
-		if (auto != null && auto.localName == auto.name) return auto;
-		var isVal = isValueOf(el);
-		if (isVal != null) {
-			var d = reg.byName.get(isVal);
-			if (d != null && d.localName == el.localName && d.localName != d.name) return d;
+		if (reg.count == 0 || el.ns != Element.HTML) return null;
+		var ln = el.localName;
+		if (ln.indexOf("-") >= 0) {
+			var auto = reg.byName.get(ln);
+			if (auto != null && auto.localName == auto.name) return auto;
+		}
+		if (reg.builtinCount > 0) {
+			var isVal = isValueOf(el);
+			if (isVal != null) {
+				var d = reg.byName.get(isVal);
+				if (d != null && d.localName == ln && d.localName != d.name) return d;
+			}
 		}
 		return null;
 	}
@@ -847,6 +856,8 @@ class CustomElements implements CustomHooks {
 		d.formStateRestoreCb = formStateCb;
 		reg.byName.set(name, d);
 		reg.byCtor.set(ctor, d);
+		reg.count++;
+		if (d.localName != d.name) reg.builtinCount++;
 		// (upgrade matching elements in shadow-including tree order)
 		var seen = new haxe.ds.ObjectMap<Element, Bool>();
 		function maybeUpgrade(e:Element) {
@@ -957,6 +968,15 @@ class CustomElements implements CustomHooks {
 
 	// createElement / createElementNS with custom elements, {is}, and {customElementRegistry}
 	static function create(doc:Document, name:String, prefix:Null<String>, opts:Dynamic, isNS:Bool, namespace:Null<String>):Null<Dynamic> {
+		// Fast path: known lowercase HTML tag with no options and no scoped custom registries
+		if (!isNS && @:privateAccess doc.isHTML && (absent(opts) || !isObject(opts)) && !Node.scopedCustomRegistries) {
+			var tid = helder.engine.dom.Tags.id(name);
+			if (tid != 0 && tid <= helder.engine.dom.Tags.XMP) {
+				var el = Element.create(doc, name, Namespaces.HTML, prefix, tid);
+				el.customized = PLAIN;
+				return wrap(el);
+			}
+		}
 		if (!isNS && !helder.engine.dom.Names.validElementLocalName(name))
 			throw new DOMException("invalid name", "InvalidCharacterError");
 		var local = !isNS && @:privateAccess doc.isHTML ? helder.engine.dom.Names.lower(name) : name;
@@ -1117,10 +1137,14 @@ class CustomElements implements CustomHooks {
 		if (orig.nodeType == Node.ELEMENT_NODE && copy.nodeType == Node.ELEMENT_NODE) {
 			var origEl:Element = cast orig;
 			var copyEl:Element = cast copy;
-			var isVal = isValueOf(origEl);
-			named(copyEl, isVal ?? "");
-			var assigned = assignReg(origEl, copyEl);
-			if (assigned != null) tryUpgradeIn(copyEl, assigned);
+			if (!Node.scopedCustomRegistries && !hasOverride && fallbackReg != null && fallbackReg.count == 0 && origEl.customized == PLAIN) {
+				copyEl.customized = PLAIN;
+			} else {
+				var isVal = isValueOf(origEl);
+				named(copyEl, isVal ?? "");
+				var assigned = assignReg(origEl, copyEl);
+				if (assigned != null) tryUpgradeIn(copyEl, assigned);
+			}
 			var origShadow = origEl.shadow();
 			var copyShadow = copyEl.shadow();
 			if (origShadow != null && copyShadow != null) {

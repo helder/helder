@@ -1,5 +1,11 @@
 package helder.web.host;
 
+#if (target.name == "hxmc")
+import hxmc.rt.StrView;
+import hxmc.simd.U16x8;
+import hxmc.simd.U8x16;
+#end
+
 using StringTools;
 
 // Text looked through for what it names, before (or without) a parser
@@ -95,16 +101,105 @@ class Scan {
 		return null;
 	}
 
-	static function scanModuleKeyword(code:String, kw:String, out:Array<String>):Void {
+	#if (target.name == "hxmc")
+	@:hxmc.kernel static function nextModuleKw(s:String, from:Int, limit:Int):Int {
+		var i = from;
+		if (StrView.isOne(s)) {
+			var u = StrView.units1(s);
+			var vf = U8x16.splat("f".code), vr = U8x16.splat("r".code);
+			var vi = U8x16.splat("i".code), vm = U8x16.splat("m".code);
+			while (i + 16 <= limit) {
+				var v0 = U8x16.loadSpan(u, i);
+				var v1 = U8x16.loadSpan(u, i + 1);
+				var m = ((v0.eq(vf) & v1.eq(vr)) | (v0.eq(vi) & v1.eq(vm))).bitmask();
+				if (m != 0) return i + ctz16(m);
+				i += 16;
+			}
+			while (i < limit) {
+				var c:Int = u[i];
+				if ((c == "f".code && u[i + 1] == "r".code) || (c == "i".code && u[i + 1] == "m".code)) return i;
+				i++;
+			}
+			return -1;
+		}
+		var w = StrView.units2(s);
+		var bytes = w.reinterpret();
+		var vf = U16x8.splat("f".code), vr = U16x8.splat("r".code);
+		var vi = U16x8.splat("i".code), vm = U16x8.splat("m".code);
+		while (i + 8 <= limit) {
+			var v0 = U16x8.loadSpan(bytes, 2 * i);
+			var v1 = U16x8.loadSpan(bytes, 2 * (i + 1));
+			var m = ((v0.eq(vf) & v1.eq(vr)) | (v0.eq(vi) & v1.eq(vm))).asI8x16().bitmask();
+			if (m != 0) return i + (ctz16(m) >> 1);
+			i += 8;
+		}
+		while (i < limit) {
+			var c:Int = w[i];
+			if ((c == "f".code && w[i + 1] == "r".code) || (c == "i".code && w[i + 1] == "m".code)) return i;
+			i++;
+		}
+		return -1;
+	}
+
+	static inline function ctz16(m:Int):Int {
+		var k = 0;
+		if ((m & 0xFF) == 0) {
+			m >>>= 8;
+			k += 8;
+		}
+		if ((m & 0x0F) == 0) {
+			m >>>= 4;
+			k += 4;
+		}
+		if ((m & 0x03) == 0) {
+			m >>>= 2;
+			k += 2;
+		}
+		if ((m & 0x01) == 0) k += 1;
+		return k;
+	}
+	#else
+	static function nextModuleKw(s:String, from:Int, limit:Int):Int {
+		var i = from;
+		while (i < limit) {
+			var c = s.fastCodeAt(i);
+			if ((c == "f".code && s.fastCodeAt(i + 1) == "r".code) || (c == "i".code && s.fastCodeAt(i + 1) == "m".code)) return i;
+			i++;
+		}
+		return -1;
+	}
+	#end
+
+	// what an ES module's static `import ... from "..."`, `export ... from "..."` and `import "..."` name
+	public static function specifiers(code:String):Array<String> {
+		var out:Array<String> = [];
 		var n = code.length;
-		var kwLen = kw.length;
+		// minimum match is `from"a"` (7 chars)
+		if (n < 7) return out;
+		var limit = n - 6;
 		var pos = 0;
-		while (pos < n) {
-			var idx = code.indexOf(kw, pos);
+		while (pos < limit) {
+			var idx = nextModuleKw(code, pos, limit);
 			if (idx < 0) break;
-			pos = idx + kwLen;
+			var c0 = code.fastCodeAt(idx);
+			var kwEnd:Int;
+			if (c0 == "f".code) {
+				if (code.fastCodeAt(idx + 2) != "o".code || code.fastCodeAt(idx + 3) != "m".code) {
+					pos = idx + 2;
+					continue;
+				}
+				kwEnd = idx + 4;
+			} else {
+				if (idx + 6 >= n || code.fastCodeAt(idx + 2) != "p".code || code.fastCodeAt(idx + 3) != "o".code
+					|| code.fastCodeAt(idx + 4) != "r".code || code.fastCodeAt(idx + 5) != "t".code) {
+					pos = idx + 2;
+					continue;
+				}
+				kwEnd = idx + 6;
+			}
+			pos = kwEnd;
 			if (idx > 0 && isIdentChar(code.fastCodeAt(idx - 1))) continue;
-			var i = pos;
+			var i = kwEnd;
 			while (i < n && isAsciiSpace(code.fastCodeAt(i))) i++;
 			if (i >= n) break;
 			var q = code.fastCodeAt(i);
@@ -123,13 +218,6 @@ class Scan {
 				pos = i + 1;
 			}
 		}
-	}
-
-	// what an ES module's static `import ... from "..."`, `export ... from "..."` and `import "..."` name
-	public static function specifiers(code:String):Array<String> {
-		var out = [];
-		scanModuleKeyword(code, "from", out);
-		scanModuleKeyword(code, "import", out);
 		return out;
 	}
 

@@ -506,16 +506,16 @@ class Styles {
 					var decl = (cast cached : JsDom).target;
 					if (Std.isOfType(decl, Inline)) {
 						inlineBlock.setText(cast decl, s);
-						if (Bind.reactions != null) Bind.reactions();
+						if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 						return undef();
 					}
 				}
 				block.setText(el, s);
 			} catch (e:DOMException) {
-				if (Bind.reactions != null) Bind.reactions();
+				if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 				return throw Bind.toError(e);
 			}
-			if (Bind.reactions != null) Bind.reactions();
+			if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 			return undef();
 		});
 		var styleAcc = new Accessor(styleGet, styleSet);
@@ -1287,7 +1287,7 @@ class Styles {
 						var v0:Dynamic = a.length > 0 ? a[0] : null;
 						var sv:String = Std.isOfType(v0, String) ? (cast v0 : String) : (v0 == null ? "" : str(v0));
 						ib.setHot(cast target, name, sv);
-						if (Bind.reactions != null) Bind.reactions();
+						if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 						return undef();
 					}
 				}
@@ -1302,10 +1302,10 @@ class Styles {
 					ruleBlock.set((cast d : RuleDecl).block, name, sv, "");
 				}
 			} catch (e:DOMException) {
-				if (Bind.reactions != null) Bind.reactions();
+				if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 				return throw Bind.toError(e);
 			}
-			if (Bind.reactions != null) Bind.reactions();
+			if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 			return undef();
 		});
 		p.setOwn(attribute, new Accessor(g, s), 0);
@@ -2759,9 +2759,23 @@ private class HeadlessLayout {
 		return false;
 	}
 
+	// Fast O(1) containing-block box from live DocumentHost (avoids walking the entire fragment tree)
+	static function hostBox(cur:Element, contentBox:Bool):Null<Array<Float>> {
+		var doc = cur.ownerDocument;
+		var host = doc?.host;
+		if (host == null) return null;
+		var l = host.layout(cur);
+		if (l == null) return null;
+		var pl = l[0] + l[7];
+		var pt = l[1] + l[4];
+		if (!contentBox) return [pl, pt, Math.max(0.0, l[2] - l[7] - l[5]), Math.max(0.0, l[3] - l[4] - l[6])];
+		return [pl, pt, l[8], l[9]];
+	}
+
 	// Containing block dimensions [left, top, width, height] for inset resolution
 	static function containingBlockRect(el:Element, pos:String, styles:helder.engine.css.CssStyles):Array<Float> {
 		var ctx = Frames.context();
+		var hasHost = el.ownerDocument?.host != null;
 		if (pos == "fixed") {
 			var cur = el.parentElement;
 			while (cur != null) {
@@ -2777,12 +2791,17 @@ private class HeadlessLayout {
 				if ((tf != "" && tf != "none") || (tr != "" && tr != "none") || (rt != "" && rt != "none") || (sc != "" && sc != "none")
 					|| (fl != "" && fl != "none") || (bf != "" && bf != "none") || (ps != "" && ps != "none")
 					|| ct.indexOf("paint") >= 0 || ct.indexOf("layout") >= 0 || ct == "strict" || ct == "content") {
-					var pm = metrics(cur);
-					if (pm != null && pm.rects.length > 0) {
-						var b = pm.rects[0];
-						return [b[0] + pm.border[3], b[1] + pm.border[0],
-							Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
-							Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+					if (hasHost) {
+						var hb = hostBox(cur, false);
+						if (hb != null) return hb;
+					} else {
+						var pm = metrics(cur);
+						if (pm != null && pm.rects.length > 0) {
+							var b = pm.rects[0];
+							return [b[0] + pm.border[3], b[1] + pm.border[0],
+								Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
+								Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+						}
 					}
 				}
 				cur = cur.parentElement;
@@ -2802,12 +2821,17 @@ private class HeadlessLayout {
 				if ((p != "" && p != "static") || (tf != "" && tf != "none") || (bf != "" && bf != "none")
 					|| (fl != "" && fl != "none") || (ps != "" && ps != "none")
 					|| ct.indexOf("paint") >= 0 || ct.indexOf("layout") >= 0 || ct == "strict" || ct == "content") {
-					var pm = metrics(cur);
-					if (pm != null && pm.rects.length > 0) {
-						var b = pm.rects[0];
-						return [b[0] + pm.border[3], b[1] + pm.border[0],
-							Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
-							Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+					if (hasHost) {
+						var hb = hostBox(cur, false);
+						if (hb != null) return hb;
+					} else {
+						var pm = metrics(cur);
+						if (pm != null && pm.rects.length > 0) {
+							var b = pm.rects[0];
+							return [b[0] + pm.border[3], b[1] + pm.border[0],
+								Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
+								Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+						}
 					}
 				}
 				cur = cur.parentElement;
@@ -2834,15 +2858,24 @@ private class HeadlessLayout {
 		// relative: nearest block-container ancestor's content box
 		var cur = el.parentElement;
 		while (cur != null) {
-			var pm = metrics(cur);
-			if (pm != null && !pm.isInline && !pm.displayContents && pm.rects.length > 0) {
-				var b = pm.rects[0];
-				return [
-					b[0] + pm.border[3] + pm.padding[3],
-					b[1] + pm.border[0] + pm.padding[0],
-					Math.max(0.0, b[2] - pm.border[3] - pm.border[1] - pm.padding[3] - pm.padding[1]),
-					Math.max(0.0, b[3] - pm.border[0] - pm.border[2] - pm.padding[0] - pm.padding[2])
-				];
+			if (hasHost) {
+				var cs = styles.computed(cur);
+				var disp = cs.text("display");
+				if (disp != "inline" && disp != "contents" && disp != "none") {
+					var hb = hostBox(cur, true);
+					if (hb != null) return hb;
+				}
+			} else {
+				var pm = metrics(cur);
+				if (pm != null && !pm.isInline && !pm.displayContents && pm.rects.length > 0) {
+					var b = pm.rects[0];
+					return [
+						b[0] + pm.border[3] + pm.padding[3],
+						b[1] + pm.border[0] + pm.padding[0],
+						Math.max(0.0, b[2] - pm.border[3] - pm.border[1] - pm.padding[3] - pm.padding[1]),
+						Math.max(0.0, b[3] - pm.border[0] - pm.border[2] - pm.padding[0] - pm.padding[2])
+					];
+				}
 			}
 			cur = cur.parentElement;
 		}
@@ -3008,9 +3041,18 @@ private class HeadlessLayout {
 						var pos = style.text("position");
 						var across = prop == "left" || prop == "right";
 						if (pos == "relative" || pos == "sticky" || pos == "absolute" || pos == "fixed") {
+							var rawVal = style.text(prop);
+							var directPx = parsePxVal(rawVal);
+							if (!Math.isNaN(directPx)) return fmtPx(directPx);
+							if (pos == "relative" && rawVal == "auto") {
+								var oppRaw = style.text(OPPOSITE[prop]);
+								if (oppRaw == "auto") return "0px";
+								var oppPx = parsePxVal(oppRaw);
+								if (!Math.isNaN(oppPx)) return fmtPx(-oppPx);
+							}
 							// (as given, percentages of the containing block, where it is over-constrained too: CSSOM 9)
 							var cb = containingBlockRect(el, pos, styles), basis = across ? cb[2] : cb[3];
-							var given = resolveInsetPx(style.text(prop), basis);
+							var given = resolveInsetPx(rawVal, basis);
 							if (!Math.isNaN(given)) return fmtPx(given);
 							if (pos == "relative") {
 								var other = resolveInsetPx(style.text(OPPOSITE[prop]), basis);

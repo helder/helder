@@ -1,5 +1,13 @@
 package helder.engine.dom;
 
+#if (target.name == "hxmc")
+import hxmc.Span;
+import hxmc.rt.StrView;
+import hxmc.simd.U16x8;
+import hxmc.simd.U8x16;
+import hxmc.unsafe.UInt8;
+#end
+
 using StringTools;
 
 // A start or end tag token, the source offsets of its "<" and after its
@@ -384,11 +392,15 @@ using StringTools;
 		return same;
 	}
 
+	// (grow tag.raw cold path)
+	static function growRaw(raw:Array<Int>, need:Int) {
+		while (raw.length < need) raw.push(0);
+	}
+
 	// (the attribute being read, at the tag's next slot: compare or keep)
 	function push(valueFrom:Int, valueTo:Int) {
 		var raw = tag.raw, k = tag.count * Attrs.SIZE;
-		while (raw.length < k + Attrs.SIZE)
-			raw.push(0);
+		if (raw.length < k + Attrs.SIZE) growRaw(raw, k + Attrs.SIZE);
 		raw[k] = nameRef | (nameDirty ? Attrs.NAME_DIRTY : 0) | (valueDirty ? Attrs.VALUE_DIRTY : 0);
 		raw[k + 1] = attrStart;
 		raw[k + 2] = nameEnd;
@@ -480,7 +492,26 @@ using StringTools;
 		while (true) {
 			switch state {
 				case DATA:
-					if (!reconsume && textRun("<".code, "&".code)) continue;
+					if (!reconsume) {
+						if (lazy) {
+							while (pos < len) {
+								var c0 = s.fastCodeAt(pos);
+								if (c0 == "<".code) {
+									tokenStart = pos;
+									pos++;
+									state = TAG_OPEN;
+									if (!fastTag() || state != DATA) break;
+									continue;
+								}
+								if (c0 == "&".code || c0 == 0 || c0 == "\r".code) break;
+								var start = pos;
+								var i = #if (target.name == "hxmc") scanTextStop(s, pos + 1) #else Scan.stop(s, pos + 1, len, "<".code, "&".code) #end;
+								pos = i;
+								sink.slice(start, i);
+							}
+							if (state != DATA) continue;
+						} else if (textRun("<".code, "&".code)) continue;
+					}
 					var c = next();
 					if (c == "&".code) {
 						returnState = DATA;
@@ -1517,41 +1548,340 @@ using StringTools;
 	static inline function isTagWs(c:Int):Bool
 		return c == 0x20 || c == 0x0A || c == 0x09 || c == 0x0C || c == 0x0D;
 
+	#if (target.name == "hxmc")
+	static inline var FAST_MAX_ATTRS = 32;
+	static var fastScratch:Null<haxe.io.Bytes> = null;
+
+	static inline function ctz16(m:Int):Int {
+		var k = 0;
+		if ((m & 0xFF) == 0) {
+			m >>>= 8;
+			k += 8;
+		}
+		if ((m & 0x0F) == 0) {
+			m >>>= 4;
+			k += 4;
+		}
+		if ((m & 0x03) == 0) {
+			m >>>= 2;
+			k += 2;
+		}
+		if ((m & 0x01) == 0) k += 1;
+		return k;
+	}
+
+	@:hxmc.kernel static function scanTextStop(s:String, from:Int):Int {
+		var i = from;
+		if (StrView.isOne(s)) {
+			var u = StrView.units1(s);
+			var n = u.length;
+			if (i + 16 <= n) {
+				var vlt = U8x16.splat("<".code), vamp = U8x16.splat("&".code), vz = U8x16.zero(), vr = U8x16.splat(13);
+				while (i + 16 <= n) {
+					var v = U8x16.loadSpan(u, i);
+					var m = (v.eq(vlt) | v.eq(vamp) | v.eq(vz) | v.eq(vr)).bitmask();
+					if (m != 0) return i + ctz16(m);
+					i += 16;
+				}
+			}
+			while (i < n) {
+				var c:Int = u[i];
+				if (c <= 60 && (c == "<".code || c == "&".code || c == 0 || c == 13)) return i;
+				i++;
+			}
+			return n;
+		}
+		var w = StrView.units2(s);
+		var n = w.length;
+		if (i + 8 <= n) {
+			var bytes = w.reinterpret();
+			var vlt = U16x8.splat("<".code), vamp = U16x8.splat("&".code), vz = U16x8.zero(), vr = U16x8.splat(13);
+			while (i + 8 <= n) {
+				var v = U16x8.loadSpan(bytes, 2 * i);
+				var m = (v.eq(vlt) | v.eq(vamp) | v.eq(vz) | v.eq(vr)).asI8x16().bitmask();
+				if (m != 0) return i + (ctz16(m) >> 1);
+				i += 8;
+			}
+		}
+		while (i < n) {
+			var c:Int = w[i];
+			if (c <= 60 && (c == "<".code || c == "&".code || c == 0 || c == 13)) return i;
+			i++;
+		}
+		return n;
+	}
+
+	@:hxmc.kernel static function scanFastTag1(s:String, p:Int, outBytes:Span<UInt8>):Int {
+		if (!StrView.isOne(s)) return -1;
+		var u = StrView.units1(s);
+		var n = u.length;
+		if (p >= n) return 0;
+		var out:Span<Int> = outBytes.reinterpret();
+		var c:Int = u[p];
+		var end = 0;
+		if (c == "/".code) {
+			end = 0x100;
+			p++;
+			if (p >= n) return 0;
+			c = u[p];
+		}
+		if (c < "a".code || c > "z".code) return 0;
+		var nameStart = p;
+		p++;
+		while (p < n) {
+			c = u[p];
+			if ((c >= "a".code && c <= "z".code) || (c >= "0".code && c <= "9".code) || c == "-".code) p++ else break;
+		}
+		if (p >= n) return 0;
+		var tagEnd = p;
+		if (c == ">".code) {
+			out[0] = p + 1;
+			out[1] = nameStart;
+			out[2] = tagEnd;
+			out[3] = end;
+			return 1;
+		}
+		if (!(c <= 32 && (c == 32 || c == 10 || c == 9 || c == 12 || c == 13)) && c != "/".code) return 0;
+		var cnt = 0;
+		var selfClose = 0;
+		while (true) {
+			while (c <= 32 && (c == 32 || c == 10 || c == 9 || c == 12 || c == 13)) {
+				p++;
+				if (p >= n) return 0;
+				c = u[p];
+			}
+			if (c == ">".code) {
+				p++;
+				break;
+			}
+			if (c == "/".code) {
+				if (p + 1 < n && u[p + 1] == ">".code) {
+					p += 2;
+					selfClose = 0x200;
+					break;
+				}
+				return 0;
+			}
+			var an = p;
+			while (true) {
+				if ((c >= "a".code && c <= "z".code) || c == "-".code || (c >= "0".code && c <= "9".code) || c == "_".code || c == ":".code) {
+					p++;
+					if (p >= n) return 0;
+					c = u[p];
+					continue;
+				}
+				if (c == "=".code || (c <= 32 && (c == 32 || c == 10 || c == 9 || c == 12 || c == 13)) || c == "/".code || c == ">".code) break;
+				if ((c <= 90 && c >= 65) || c == 0 || c == "\"".code || c == "'".code || c == "<".code) return 0;
+				p++;
+				if (p >= n) return 0;
+				c = u[p];
+			}
+			if (p == an) return 0;
+			var ae = p, vs = 0, ve = 0, dirty = 0;
+			while (c <= 32 && (c == 32 || c == 10 || c == 9 || c == 12 || c == 13)) {
+				p++;
+				if (p >= n) return 0;
+				c = u[p];
+			}
+			if (c == "=".code) {
+				p++;
+				if (p >= n) return 0;
+				c = u[p];
+				while (c <= 32 && (c == 32 || c == 10 || c == 9 || c == 12 || c == 13)) {
+					p++;
+					if (p >= n) return 0;
+					c = u[p];
+				}
+				if (c == "\"".code || c == "'".code) {
+					var q = c;
+					vs = p + 1;
+					var i = vs;
+					if (i + 16 <= n) {
+						var vq = U8x16.splat(q), vamp = U8x16.splat("&".code), vr = U8x16.splat(13), vz = U8x16.zero();
+						while (i + 16 <= n) {
+							var v = U8x16.loadSpan(u, i);
+							var m = (v.eq(vq) | v.eq(vamp) | v.eq(vr) | v.eq(vz)).bitmask();
+							if (m != 0) {
+								i += ctz16(m);
+								var hit:Int = u[i];
+								if (hit == q) break;
+								dirty = Attrs.VALUE_DIRTY;
+								i++;
+								continue;
+							}
+							i += 16;
+						}
+					}
+					while (i < n) {
+						var ch:Int = u[i];
+						if (ch <= 39) {
+							if (ch == q) break;
+							if (ch == "&".code || ch == 13 || ch == 0) dirty = Attrs.VALUE_DIRTY;
+						}
+						i++;
+					}
+					if (i >= n) return 0;
+					ve = i;
+					p = i + 1;
+					if (p >= n) return 0;
+					c = u[p];
+					if (!(c <= 32 && (c == 32 || c == 10 || c == 9 || c == 12 || c == 13)) && c != "/".code && c != ">".code) return 0;
+				} else if (c == ">".code) {
+					return 0;
+				} else {
+					vs = p;
+					while (true) {
+						if ((c <= 32 && (c == 32 || c == 10 || c == 9 || c == 12 || c == 13)) || c == ">".code) break;
+						if (c == "\"".code || c == "'".code || c == "<".code || c == "=".code || c == "`".code) return 0;
+						if (c == "&".code || c == 0) dirty = Attrs.VALUE_DIRTY;
+						p++;
+						if (p >= n) return 0;
+						c = u[p];
+					}
+					ve = p;
+				}
+			}
+			var dup = false;
+			if (cnt > 0) {
+				var nlen = ae - an;
+				var cFirst:Int = u[an];
+				var rk = 4;
+				var rEnd = 4 + cnt * 5;
+				while (rk < rEnd) {
+					var from = out[rk + 1];
+					if (out[rk + 2] - from == nlen && u[from] == cFirst) {
+						var eq = true;
+						var j = 1;
+						while (j < nlen) {
+							if (u[from + j] != u[an + j]) { eq = false; break; }
+							j++;
+						}
+						if (eq) { dup = true; break; }
+					}
+					rk += 5;
+				}
+			}
+			if (!dup) {
+				if (cnt >= FAST_MAX_ATTRS) return -1;
+				var k = 4 + cnt * 5;
+				out[k] = dirty;
+				out[k + 1] = an;
+				out[k + 2] = ae;
+				out[k + 3] = vs;
+				out[k + 4] = ve;
+				cnt++;
+			}
+		}
+		out[0] = p;
+		out[1] = nameStart;
+		out[2] = tagEnd;
+		out[3] = cnt | end | selfClose;
+		return 1;
+	}
+	#end
+
 	// an ordinary tag read in one pass, as the states would read it (no
 	// errors asked for: none to report): a lower-case name, attributes with
 	// names in lower case, their values quoted or plain, white space, "/>".
 	// Anything else, and nothing is consumed: false, the states read it.
 	function fastTag():Bool {
+		#if (target.name == "hxmc")
+		var scratch = fastScratch;
+		if (scratch == null) scratch = fastScratch = haxe.io.Bytes.alloc(4 * (4 + FAST_MAX_ATTRS * Attrs.SIZE));
+		var r = scanFastTag1(s, pos, Span.ofBytes(scratch));
+		if (r >= 0) {
+			if (r == 0) return false;
+			var p = scratch.getInt32(0);
+			var nameStart = scratch.getInt32(4);
+			var tagEnd = scratch.getInt32(8);
+			var flags = scratch.getInt32(12);
+			var end = (flags & 0x100) != 0;
+			var cnt = flags & 0xFF;
+			var t = end ? endTag : startTag;
+			tag = t;
+			t.count = cnt;
+			t.src = s;
+			if (t.names != null) t.names = t.values = null;
+			t.selfClosing = (flags & 0x200) != 0;
+			if (cnt > 0) {
+				var need = cnt * Attrs.SIZE;
+				var raw = t.raw;
+				if (raw.length < need) growRaw(raw, need);
+				var bi = 16;
+				for (i in 0...need) {
+					raw[i] = scratch.getInt32(bi);
+					bi += 4;
+				}
+			}
+			t.start = tokenStart;
+			t.acknowledged = false;
+			t.end = end;
+			var k = Tags.find(s, nameStart, tagEnd);
+			t.name = k != 0 ? Tags.name(k) : s.substring(nameStart, tagEnd);
+			t.id = k != 0 && k <= Tags.DESC ? k : Tags.OTHER;
+			pos = p;
+			at = p - 1;
+			state = DATA;
+			emitTag();
+			return true;
+		}
+		#end
 		var p = pos;
-		var c = p < len ? s.fastCodeAt(p) : -1;
+		if (p >= len) return false;
+		var c = s.fastCodeAt(p);
 		var end = c == "/".code;
 		if (end) {
 			p++;
-			c = p < len ? s.fastCodeAt(p) : -1;
+			if (p >= len) return false;
+			c = s.fastCodeAt(p);
 		}
-		if (!isLower(c)) return false;
-		var cc = CHAR_CLASS;
+		if (c < "a".code || c > "z".code) return false;
 		var nameStart = p;
+		p++;
 		while (p < len) {
 			c = s.fastCodeAt(p);
-			if (c < 128 && (cc[c] & CC_FAST_TAG_NAME) != 0) p++ else break;
+			if ((c >= "a".code && c <= "z".code) || (c >= "0".code && c <= "9".code) || c == "-".code) p++ else break;
 		}
 		if (p >= len) return false;
 		var tagEnd = p;
-		c = s.fastCodeAt(p);
-		if (!(c < 128 && ((cc[c] & CC_TAG_WS) != 0 || c == "/".code || c == ">".code))) return false;
 		var t = end ? endTag : startTag;
+		if (c == ">".code) {
+			tag = t;
+			t.count = 0;
+			t.src = s;
+			if (t.names != null) t.names = t.values = null;
+			t.selfClosing = false;
+			t.start = tokenStart;
+			t.acknowledged = false;
+			t.end = end;
+			var k = Tags.find(s, nameStart, tagEnd);
+			t.name = k != 0 ? Tags.name(k) : s.substring(nameStart, tagEnd);
+			t.id = k != 0 && k <= Tags.DESC ? k : Tags.OTHER;
+			p++;
+			pos = p;
+			at = p - 1;
+			state = DATA;
+			emitTag();
+			return true;
+		}
+		var cc = CHAR_CLASS;
+		if (!(c < 128 && ((cc[c] & CC_TAG_WS) != 0 || c == "/".code))) return false;
 		tag = t;
 		t.count = 0;
 		t.src = s;
-		t.names = t.values = null;
+		if (t.names != null) t.names = t.values = null;
+		var raw = t.raw;
 		while (true) {
-			while (p < len) {
-				var d = s.fastCodeAt(p);
-				if (d < 128 && (cc[d] & CC_TAG_WS) != 0) p++ else break;
+			if (c == 32) {
+				p++;
+				if (p >= len) return false;
+				c = s.fastCodeAt(p);
 			}
-			if (p >= len) return false;
-			c = s.fastCodeAt(p);
+			while (c < 128 && (cc[c] & CC_TAG_WS) != 0) {
+				p++;
+				if (p >= len) return false;
+				c = s.fastCodeAt(p);
+			}
 			if (c == ">".code) {
 				p++;
 				t.selfClosing = false;
@@ -1567,59 +1897,71 @@ using StringTools;
 			}
 			// an attribute's name
 			var an = p;
-			while (p < len) {
-				c = s.fastCodeAt(p);
+			while (true) {
+				if (c >= "a".code && c <= "z".code || c == "-".code) {
+					p++;
+					if (p >= len) return false;
+					c = s.fastCodeAt(p);
+					continue;
+				}
 				if (c < 128) {
 					var f = cc[c];
 					if ((f & CC_ATTR_NAME_FAST) != 0) {
 						p++;
+						if (p >= len) return false;
+						c = s.fastCodeAt(p);
 						continue;
 					}
 					if ((f & CC_TAG_WS) != 0 || c == "/".code || c == ">".code || c == "=".code) break;
-					if (isUpper(c) || c == 0 || c == "\"".code || c == "'".code || c == "<".code) return false;
+					if ((c <= 90 && c >= 65) || c == 0 || c == "\"".code || c == "'".code || c == "<".code) return false;
 				}
 				p++;
-			}
-			if (p >= len || p == an) return false;
-			var ae = p, vs = 0, ve = 0, dirty = false;
-			while (p < len) {
-				var d = s.fastCodeAt(p);
-				if (d < 128 && (cc[d] & CC_TAG_WS) != 0) p++ else break;
-			}
-			if (p < len && s.fastCodeAt(p) == "=".code) {
-				p++;
-				while (p < len) {
-					var d = s.fastCodeAt(p);
-					if (d < 128 && (cc[d] & CC_TAG_WS) != 0) p++ else break;
-				}
 				if (p >= len) return false;
 				c = s.fastCodeAt(p);
+			}
+			if (p == an) return false;
+			var ae = p, vs = 0, ve = 0, dirty = false;
+			while (c < 128 && (cc[c] & CC_TAG_WS) != 0) {
+				p++;
+				if (p >= len) return false;
+				c = s.fastCodeAt(p);
+			}
+			if (c == "=".code) {
+				p++;
+				if (p >= len) return false;
+				c = s.fastCodeAt(p);
+				while (c < 128 && (cc[c] & CC_TAG_WS) != 0) {
+					p++;
+					if (p >= len) return false;
+					c = s.fastCodeAt(p);
+				}
 				if (c == "\"".code || c == "'".code) {
+					var q = c;
 					vs = p + 1;
 					var i = vs;
 					while (true) {
-						i = Scan.stop(s, i, len, c, "&".code);
+						i = Scan.stop(s, i, len, q, "&".code);
 						if (i >= len) return false;
-						if (s.fastCodeAt(i) == c) break;
+						if (s.fastCodeAt(i) == q) break;
 						dirty = true;
 						i++;
 					}
 					ve = i;
 					p = i + 1;
+					if (p >= len) return false;
+					c = s.fastCodeAt(p);
 					// (a quote straight after: the states' error, theirs to read)
-					if (p < len) {
-						var d = s.fastCodeAt(p);
-						if (!(d < 128 && ((cc[d] & CC_TAG_WS) != 0 || d == "/".code || d == ">".code))) return false;
-					}
+					if (!(c < 128 && ((cc[c] & CC_TAG_WS) != 0 || c == "/".code || c == ">".code))) return false;
 				} else if (c == ">".code) return false;
 				else {
 					vs = p;
-					while (p < len) {
-						c = s.fastCodeAt(p);
+					while (true) {
 						if (c < 128) {
 							var f = cc[c];
 							if ((f & CC_ATTR_UQ_FAST) != 0) {
 								p++;
+								if (p >= len) return false;
+								c = s.fastCodeAt(p);
 								continue;
 							}
 							if ((f & CC_TAG_WS) != 0 || c == ">".code) break;
@@ -1627,26 +1969,43 @@ using StringTools;
 							if (c == "&".code || c == 0) dirty = true;
 						}
 						p++;
+						if (p >= len) return false;
+						c = s.fastCodeAt(p);
 					}
-					if (p >= len) return false;
 					ve = p;
 				}
 			}
 			// (kept as the states keep it: a duplicate dropped)
-			attrStart = an;
-			nameEnd = ae;
-			nameDirty = false;
-			valueDirty = dirty;
-			nameRef = 0;
+			var cnt = t.count;
 			var duplicate = false;
-			for (j in 0...t.count)
-				if (sameName(j)) {
-					duplicate = true;
-					break;
+			if (cnt > 0) {
+				var nlen = ae - an;
+				var cFirst = s.fastCodeAt(an);
+				var rk = 0;
+				var rEnd = cnt * Attrs.SIZE;
+				while (rk < rEnd) {
+					var from = raw[rk + 1];
+					if (raw[rk + 2] - from == nlen && s.fastCodeAt(from) == cFirst) {
+						var eq = true;
+						var j = 1;
+						while (j < nlen) {
+							if (s.fastCodeAt(from + j) != s.fastCodeAt(an + j)) { eq = false; break; }
+							j++;
+						}
+						if (eq) { duplicate = true; break; }
+					}
+					rk += Attrs.SIZE;
 				}
+			}
 			if (!duplicate) {
-				push(vs, ve);
-				t.count++;
+				var k = cnt * Attrs.SIZE;
+				if (raw.length < k + Attrs.SIZE) growRaw(raw, k + Attrs.SIZE);
+				raw[k] = dirty ? Attrs.VALUE_DIRTY : 0;
+				raw[k + 1] = an;
+				raw[k + 2] = ae;
+				raw[k + 3] = vs;
+				raw[k + 4] = ve;
+				t.count = cnt + 1;
 			}
 		}
 		t.start = tokenStart;

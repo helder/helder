@@ -136,6 +136,8 @@ class GamepadEvent extends Event {
 // DOMException as a script sees them (DOM 2–3, UI Events, Pointer Events)
 @:access(helder.engine.dom.Event)
 @:access(helder.engine.dom.EventTarget)
+@:access(helder.engine.dom.Element)
+@:access(helder.engine.dom.Document)
 @:access(helder.engine.dom.AbortSignal)
 @:access(helder.engine.dom.CompositionEvent)
 @:access(helder.js.Builtins)
@@ -170,27 +172,38 @@ class Events {
 		return self(t, Event);
 
 	// (a listener: a function called with the current target as this, or an object's handleEvent)
-	public static function callback(cb:Dynamic):Event->Void
+	public static function callback(cb:Dynamic):Event->Void {
+		if (isCallable(cb)) {
+			return e -> {
+				var v:Dynamic = e.script ?? wrap(e);
+				var was = Dom.current;
+				Dom.current = e.inShadowTree ? null : v;
+				try {
+					var ct = e.currentTarget;
+					var ctJs:Dynamic = ct == null ? null : (ct.script ?? wrap(ct));
+					call1(cb, ctJs, v);
+				} catch (x:Dynamic) {
+					Dom.current = was;
+					throw x;
+				}
+				Dom.current = was;
+			};
+		}
 		return e -> {
 			var v:Dynamic = e.script ?? wrap(e);
 			var was = Dom.current;
 			Dom.current = e.inShadowTree ? null : v;
 			try {
-				if (isCallable(cb)) {
-					var ct = e.currentTarget;
-					var ctJs:Dynamic = ct == null ? null : (ct.script ?? wrap(ct));
-					call1(cb, ctJs, v);
-				} else {
-					var h:Dynamic = getNamed(cb, "handleEvent");
-					if (!isCallable(h)) error("TypeError", "The listener's handleEvent is not a function");
-					call1(h, cb, v);
-				}
+				var h:Dynamic = getNamed(cb, "handleEvent");
+				if (!isCallable(h)) error("TypeError", "The listener's handleEvent is not a function");
+				call1(h, cb, v);
 			} catch (x:Dynamic) {
 				Dom.current = was;
 				throw x;
 			}
 			Dom.current = was;
 		};
+	}
 
 	static function options(v:Dynamic):ListenerOptions {
 		if (!isObject(v)) return bool(v) ? OPT_TRUE : OPT_FALSE;
@@ -244,7 +257,7 @@ class Events {
 			var type = str(a[0]);
 			var cb:Dynamic = a[1];
 			if (cb != null && !absent(cb) && !isObject(cb)) return error("TypeError", "The callback provided as parameter 2 is not an object.");
-			var opts = options(arg(a, 2));
+			var opts = a.length < 3 ? OPT_FALSE : options(a[2]);
 			if (cb != null && !absent(cb)) et.listen(type, callback(cb), cb, opts);
 			return undef();
 		});
@@ -253,7 +266,7 @@ class Events {
 			var type = str(a[0]);
 			var cb:Dynamic = a[1];
 			if (cb != null && !absent(cb) && !isObject(cb)) return error("TypeError", "The callback provided as parameter 2 is not an object.");
-			var opts = removeOptions(arg(a, 2));
+			var opts = a.length < 3 ? OPT_FALSE : removeOptions(a[2]);
 			if (cb != null && !absent(cb)) et.unlisten(type, cb, opts);
 			return undef();
 		});
@@ -261,7 +274,7 @@ class Events {
 
 		var ev = iface("Event", null, 1, (a, nt) -> {
 			var d = dict(arg(a, 1));
-			return made(new Event(str(a[0]), {bubbles: memberBool(d, "bubbles"), cancelable: memberBool(d, "cancelable"), composed: memberBool(d, "composed")}), nt, "Event");
+			return made(d == null ? new Event(str(a[0])) : new Event(str(a[0]), {bubbles: memberBool(d, "bubbles"), cancelable: memberBool(d, "cancelable"), composed: memberBool(d, "composed")}), nt, "Event");
 		});
 		constant(ev, "NONE", 0);
 		constant(ev, "CAPTURING_PHASE", 1);
@@ -320,7 +333,7 @@ class Events {
 				detail: absent(detail) ? null : detail
 			}), nt, "CustomEvent");
 		});
-		attr(custom, "detail", t -> self(t, CustomEvent).detail);
+		readAttr(custom, "detail", t -> self(t, CustomEvent).detail);
 		op(custom, "initCustomEvent", 1, (t, a) -> {
 			var d = arg(a, 3);
 			self(t, CustomEvent).initCustomEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)), absent(d) ? null : d);
@@ -329,18 +342,18 @@ class Events {
 
 		var ui = iface("UIEvent", "Event", 1, (a, nt) -> {
 			var d = dict(arg(a, 1));
-			return made(new UIEvent(str(a[0]), uiInit(d)), nt, "UIEvent");
+			return made(d == null ? new UIEvent(str(a[0])) : new UIEvent(str(a[0]), uiInit(d)), nt, "UIEvent");
 		});
-		attr(ui, "view", t -> {
+		readAttr(ui, "view", t -> {
 			var v = self(t, UIEvent).view;
 			return wrap(v);
 		});
-		attr(ui, "detail", t -> int(self(t, UIEvent).detail));
-		attr(ui, "pseudoTarget", t -> {
+		readAttr(ui, "detail", t -> int(self(t, UIEvent).detail));
+		readAttr(ui, "pseudoTarget", t -> {
 			self(t, UIEvent);
 			return null;
 		});
-		attr(ui, "which", t -> {
+		readAttr(ui, "which", t -> {
 			var e = event(t);
 			return Std.isOfType(e, KeyboardEvent) ? int((cast e : KeyboardEvent).which) : Std.isOfType(e, MouseEvent) ? (cast e : MouseEvent).button + 1.0 : 0.0;
 		});
@@ -350,11 +363,13 @@ class Events {
 		});
 
 		var focus = iface("FocusEvent", "UIEvent", 1, (a, nt) -> {
-			var d = dict(arg(a, 1)), i:Dynamic = uiInit(d);
+			var d = dict(arg(a, 1));
+			if (d == null) return made(new FocusEvent(str(a[0])), nt, "FocusEvent");
+			var i:Dynamic = uiInit(d);
 			i.relatedTarget = related(member(d, "relatedTarget"));
 			return made(new FocusEvent(str(a[0]), i), nt, "FocusEvent");
 		});
-		attr(focus, "relatedTarget", t -> wrap(self(t, FocusEvent).relatedTarget));
+		readAttr(focus, "relatedTarget", t -> wrap(self(t, FocusEvent).relatedTarget));
 
 		var comp = iface("CompositionEvent", "UIEvent", 1, (a, nt) -> {
 			var d = dict(arg(a, 1)), i:Dynamic = uiInit(d);
@@ -507,7 +522,10 @@ class Events {
 		});
 		attr(submit, "submitter", t -> wrap(self(t, helder.engine.dom.SubmitEvent).submitter));
 
-		var mouse = iface("MouseEvent", "UIEvent", 1, (a, nt) -> made(new MouseEvent(str(a[0]), mouseInit(dict(arg(a, 1)))), nt, "MouseEvent"));
+		var mouse = iface("MouseEvent", "UIEvent", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(d == null ? new MouseEvent(str(a[0])) : new MouseEvent(str(a[0]), mouseInit(d)), nt, "MouseEvent");
+		});
 		mouseMembers(mouse);
 
 		var drag = iface("DragEvent", "MouseEvent", 1, (a, nt) -> {
@@ -582,51 +600,59 @@ class Events {
 			if (!absent(pe)) i.predictedEvents = [for (x in sequence(pe)) of(x, PointerEvent, "PointerEvent")];
 			return made(new PointerEvent(str(a[0]), i), nt, "PointerEvent");
 		});
-		attr(pointer, "pointerId", t -> int(self(t, PointerEvent).pointerId));
-		attr(pointer, "width", t -> self(t, PointerEvent).width);
-		attr(pointer, "height", t -> self(t, PointerEvent).height);
-		attr(pointer, "pressure", t -> self(t, PointerEvent).pressure);
-		attr(pointer, "tangentialPressure", t -> self(t, PointerEvent).tangentialPressure);
-		attr(pointer, "tiltX", t -> int(self(t, PointerEvent).tiltX));
-		attr(pointer, "tiltY", t -> int(self(t, PointerEvent).tiltY));
-		attr(pointer, "twist", t -> int(self(t, PointerEvent).twist));
-		attr(pointer, "altitudeAngle", t -> self(t, PointerEvent).altitudeAngle);
-		attr(pointer, "azimuthAngle", t -> self(t, PointerEvent).azimuthAngle);
-		attr(pointer, "pointerType", t -> self(t, PointerEvent).pointerType);
-		attr(pointer, "isPrimary", t -> self(t, PointerEvent).isPrimary);
-		attr(pointer, "persistentDeviceId", t -> int(self(t, PointerEvent).persistentDeviceId));
-		op(pointer, "getCoalescedEvents", 0, (t, _) -> list(cast self(t, PointerEvent).coalescedEvents));
-		op(pointer, "getPredictedEvents", 0, (t, _) -> list(cast self(t, PointerEvent).predictedEvents));
+		readAttr(pointer, "pointerId", t -> int(self(t, PointerEvent).pointerId));
+		readAttr(pointer, "width", t -> self(t, PointerEvent).width);
+		readAttr(pointer, "height", t -> self(t, PointerEvent).height);
+		readAttr(pointer, "pressure", t -> self(t, PointerEvent).pressure);
+		readAttr(pointer, "tangentialPressure", t -> self(t, PointerEvent).tangentialPressure);
+		readAttr(pointer, "tiltX", t -> int(self(t, PointerEvent).tiltX));
+		readAttr(pointer, "tiltY", t -> int(self(t, PointerEvent).tiltY));
+		readAttr(pointer, "twist", t -> int(self(t, PointerEvent).twist));
+		readAttr(pointer, "altitudeAngle", t -> self(t, PointerEvent).altitudeAngle);
+		readAttr(pointer, "azimuthAngle", t -> self(t, PointerEvent).azimuthAngle);
+		readAttr(pointer, "pointerType", t -> self(t, PointerEvent).pointerType);
+		readAttr(pointer, "isPrimary", t -> self(t, PointerEvent).isPrimary);
+		readAttr(pointer, "persistentDeviceId", t -> int(self(t, PointerEvent).persistentDeviceId));
+		plainOp(pointer, "getCoalescedEvents", 0, (t, _) -> list(cast self(t, PointerEvent).coalescedEvents));
+		plainOp(pointer, "getPredictedEvents", 0, (t, _) -> list(cast self(t, PointerEvent).predictedEvents));
 
 		var key = iface("KeyboardEvent", "UIEvent", 1, (a, nt) -> {
-			var d = dict(arg(a, 1)), i:Dynamic = uiInit(d);
-			i.key = absent(member(d, "key")) ? "" : str(member(d, "key"));
-			i.code = absent(member(d, "code")) ? "" : str(member(d, "code"));
-			i.location = absent(member(d, "location")) ? 0 : ulong(member(d, "location"));
+			var d = dict(arg(a, 1));
+			if (d == null) return made(new KeyboardEvent(str(a[0])), nt, "KeyboardEvent");
+			var i:Dynamic = uiInit(d);
+			var v:Dynamic = member(d, "key");
+			i.key = absent(v) ? "" : str(v);
+			v = member(d, "code");
+			i.code = absent(v) ? "" : str(v);
+			v = member(d, "location");
+			i.location = absent(v) ? 0 : ulong(v);
 			i.repeat = memberBool(d, "repeat");
 			i.isComposing = memberBool(d, "isComposing");
 			modifiersInit(d, i);
-			i.charCode = absent(member(d, "charCode")) ? 0 : ulong(member(d, "charCode"));
-			i.keyCode = absent(member(d, "keyCode")) ? 0 : ulong(member(d, "keyCode"));
-			i.which = absent(member(d, "which")) ? 0 : ulong(member(d, "which"));
+			v = member(d, "charCode");
+			i.charCode = absent(v) ? 0 : ulong(v);
+			v = member(d, "keyCode");
+			i.keyCode = absent(v) ? 0 : ulong(v);
+			v = member(d, "which");
+			i.which = absent(v) ? 0 : ulong(v);
 			return made(new KeyboardEvent(str(a[0]), i), nt, "KeyboardEvent");
 		});
 		constant(key, "DOM_KEY_LOCATION_STANDARD", 0);
 		constant(key, "DOM_KEY_LOCATION_LEFT", 1);
 		constant(key, "DOM_KEY_LOCATION_RIGHT", 2);
 		constant(key, "DOM_KEY_LOCATION_NUMPAD", 3);
-		attr(key, "key", t -> self(t, KeyboardEvent).key);
-		attr(key, "code", t -> self(t, KeyboardEvent).code);
-		attr(key, "location", t -> int(self(t, KeyboardEvent).location));
-		attr(key, "ctrlKey", t -> self(t, KeyboardEvent).ctrlKey);
-		attr(key, "shiftKey", t -> self(t, KeyboardEvent).shiftKey);
-		attr(key, "altKey", t -> self(t, KeyboardEvent).altKey);
-		attr(key, "metaKey", t -> self(t, KeyboardEvent).metaKey);
-		attr(key, "repeat", t -> self(t, KeyboardEvent).repeat);
-		attr(key, "isComposing", t -> self(t, KeyboardEvent).isComposing);
-		attr(key, "charCode", t -> int(self(t, KeyboardEvent).charCode));
-		attr(key, "keyCode", t -> int(self(t, KeyboardEvent).keyCode));
-		op(key, "getModifierState", 1, (t, a) -> self(t, KeyboardEvent).getModifierState(str(a[0])));
+		readAttr(key, "key", t -> self(t, KeyboardEvent).key);
+		readAttr(key, "code", t -> self(t, KeyboardEvent).code);
+		readAttr(key, "location", t -> int(self(t, KeyboardEvent).location));
+		readAttr(key, "ctrlKey", t -> self(t, KeyboardEvent).ctrlKey);
+		readAttr(key, "shiftKey", t -> self(t, KeyboardEvent).shiftKey);
+		readAttr(key, "altKey", t -> self(t, KeyboardEvent).altKey);
+		readAttr(key, "metaKey", t -> self(t, KeyboardEvent).metaKey);
+		readAttr(key, "repeat", t -> self(t, KeyboardEvent).repeat);
+		readAttr(key, "isComposing", t -> self(t, KeyboardEvent).isComposing);
+		readAttr(key, "charCode", t -> int(self(t, KeyboardEvent).charCode));
+		readAttr(key, "keyCode", t -> int(self(t, KeyboardEvent).keyCode));
+		plainOp(key, "getModifierState", 1, (t, a) -> self(t, KeyboardEvent).getModifierState(str(a[0])));
 		op(key, "initKeyboardEvent", 1, (t, a) -> {
 			self(t, KeyboardEvent).initKeyboardEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)), view(arg(a, 3)),
 				absent(arg(a, 4)) ? "" : str(a[4]), absent(arg(a, 5)) ? 0 : ulong(a[5]), bool(arg(a, 6)), bool(arg(a, 7)), bool(arg(a, 8)),
@@ -635,16 +661,19 @@ class Events {
 		});
 
 		var input = iface("InputEvent", "UIEvent", 1, (a, nt) -> {
-			var d = dict(arg(a, 1)), i:Dynamic = uiInit(d);
-			var data = member(d, "data");
+			var d = dict(arg(a, 1));
+			if (d == null) return made(new InputEvent(str(a[0])), nt, "InputEvent");
+			var i:Dynamic = uiInit(d);
+			var data:Dynamic = member(d, "data");
 			i.data = absent(data) ? null : strOrNull(data);
-			i.inputType = absent(member(d, "inputType")) ? "" : str(member(d, "inputType"));
+			var it:Dynamic = member(d, "inputType");
+			i.inputType = absent(it) ? "" : str(it);
 			i.isComposing = memberBool(d, "isComposing");
 			return made(new InputEvent(str(a[0]), i), nt, "InputEvent");
 		});
-		attr(input, "data", t -> self(t, InputEvent).data);
-		attr(input, "inputType", t -> self(t, InputEvent).inputType);
-		attr(input, "isComposing", t -> self(t, InputEvent).isComposing);
+		readAttr(input, "data", t -> self(t, InputEvent).data);
+		readAttr(input, "inputType", t -> self(t, InputEvent).inputType);
+		readAttr(input, "isComposing", t -> self(t, InputEvent).isComposing);
 
 		var tg = iface("ToggleEvent", "Event", 1, (a, nt) -> {
 			var d = dict(arg(a, 1));
@@ -776,16 +805,20 @@ class Events {
 		return n;
 	}
 
-	static function uiInit(d:Dynamic):Dynamic
+	static function uiInit(d:Dynamic):Dynamic {
+		if (d == null) return {bubbles: false, cancelable: false, composed: false, view: null, detail: 0};
+		var det:Dynamic = member(d, "detail");
 		return {
 			bubbles: memberBool(d, "bubbles"),
 			cancelable: memberBool(d, "cancelable"),
 			composed: memberBool(d, "composed"),
 			view: view(member(d, "view")),
-			detail: absent(member(d, "detail")) ? 0 : long(member(d, "detail"))
+			detail: absent(det) ? 0 : long(det)
 		};
+	}
 
 	static function modifiersInit(d:Dynamic, i:Dynamic) {
+		if (d == null) return;
 		i.ctrlKey = memberBool(d, "ctrlKey");
 		i.shiftKey = memberBool(d, "shiftKey");
 		i.altKey = memberBool(d, "altKey");
@@ -804,14 +837,17 @@ class Events {
 
 	static function mouseInit(d:Dynamic):Dynamic {
 		var i:Dynamic = uiInit(d);
+		if (d == null) return i;
 		i.screenX = number(d, "screenX");
 		i.screenY = number(d, "screenY");
 		i.clientX = number(d, "clientX");
 		i.clientY = number(d, "clientY");
 		i.movementX = number(d, "movementX");
 		i.movementY = number(d, "movementY");
-		i.button = absent(member(d, "button")) ? 0 : long(member(d, "button"));
-		i.buttons = absent(member(d, "buttons")) ? 0 : ulong(member(d, "buttons"));
+		var btn:Dynamic = member(d, "button");
+		i.button = absent(btn) ? 0 : long(btn);
+		var btns:Dynamic = member(d, "buttons");
+		i.buttons = absent(btns) ? 0 : ulong(btns);
 		modifiersInit(d, i);
 		i.relatedTarget = related(member(d, "relatedTarget"));
 		return i;
@@ -820,25 +856,25 @@ class Events {
 	static function mouseMembers(p:JsObject) {
 		inline function m(t:Dynamic):MouseEvent
 			return self(t, MouseEvent);
-		attr(p, "screenX", t -> m(t).screenX);
-		attr(p, "screenY", t -> m(t).screenY);
-		attr(p, "clientX", t -> m(t).clientX);
-		attr(p, "clientY", t -> m(t).clientY);
-		attr(p, "x", t -> m(t).clientX);
-		attr(p, "y", t -> m(t).clientY);
-		attr(p, "pageX", t -> {
+		readAttr(p, "screenX", t -> m(t).screenX);
+		readAttr(p, "screenY", t -> m(t).screenY);
+		readAttr(p, "clientX", t -> m(t).clientX);
+		readAttr(p, "clientY", t -> m(t).clientY);
+		readAttr(p, "x", t -> m(t).clientX);
+		readAttr(p, "y", t -> m(t).clientY);
+		readAttr(p, "pageX", t -> {
 			var e = m(t);
 			if (!e.dispatching) return e.clientX;
 			var sx = getNamed(Dom.global, "scrollX");
 			return e.clientX + (isNumber(sx) ? num(sx) : 0.0);
 		});
-		attr(p, "pageY", t -> {
+		readAttr(p, "pageY", t -> {
 			var e = m(t);
 			if (!e.dispatching) return e.clientY;
 			var sy = getNamed(Dom.global, "scrollY");
 			return e.clientY + (isNumber(sy) ? num(sy) : 0.0);
 		});
-		attr(p, "offsetX", t -> {
+		readAttr(p, "offsetX", t -> {
 			var e = m(t);
 			if (e.dispatching && e.target != null && Std.isOfType(e.target, helder.engine.dom.Element)) {
 				var wt = wrap(e.target);
@@ -853,7 +889,7 @@ class Events {
 			var sx = getNamed(Dom.global, "scrollX");
 			return e.clientX + (isNumber(sx) ? num(sx) : 0.0);
 		});
-		attr(p, "offsetY", t -> {
+		readAttr(p, "offsetY", t -> {
 			var e = m(t);
 			if (e.dispatching && e.target != null && Std.isOfType(e.target, helder.engine.dom.Element)) {
 				var wt = wrap(e.target);
@@ -868,14 +904,14 @@ class Events {
 			var sy = getNamed(Dom.global, "scrollY");
 			return e.clientY + (isNumber(sy) ? num(sy) : 0.0);
 		});
-		attr(p, "movementX", t -> m(t).movementX);
-		attr(p, "movementY", t -> m(t).movementY);
-		attr(p, "ctrlKey", t -> m(t).ctrlKey);
-		attr(p, "shiftKey", t -> m(t).shiftKey);
-		attr(p, "altKey", t -> m(t).altKey);
-		attr(p, "metaKey", t -> m(t).metaKey);
-		attr(p, "button", t -> int(m(t).button));
-		attr(p, "buttons", t -> int(m(t).buttons));
+		readAttr(p, "movementX", t -> m(t).movementX);
+		readAttr(p, "movementY", t -> m(t).movementY);
+		readAttr(p, "ctrlKey", t -> m(t).ctrlKey);
+		readAttr(p, "shiftKey", t -> m(t).shiftKey);
+		readAttr(p, "altKey", t -> m(t).altKey);
+		readAttr(p, "metaKey", t -> m(t).metaKey);
+		readAttr(p, "button", t -> int(m(t).button));
+		readAttr(p, "buttons", t -> int(m(t).buttons));
 		attr(p, "relatedTarget", t -> wrap(m(t).relatedTarget));
 		op(p, "getModifierState", 1, (t, a) -> m(t).getModifierState(str(a[0])));
 		op(p, "initMouseEvent", 1, (t, a) -> {
@@ -1022,11 +1058,22 @@ class Events {
 	// (markup a script parsed or cloned, innerHTML's: its handler listens before what scripts added)
 	static function inlineHandler(el:helder.engine.dom.Element, type:String) {
 		if (!el.hasAttributes()) return;
+		var isHtml = el.ns == Element.HTML && el.doc.isHTML;
+		if (isHtml && (el._icState & Element.IC_DIRTY) == 0) {
+			var known = (el._cachedId != null ? 1 : 0) + (el._cachedClass != null ? 1 : 0);
+			var r = el.raw;
+			if (r != null && el.attrs == null) {
+				if (r.length == known * 5) return;
+			} else if (el.attrs != null && el.attrs.length == known) {
+				return;
+			}
+		}
 		if (type != inlineType) {
 			inlineType = type;
-			inlineName = "on" + type.toLowerCase();
+			inlineName = "on" + helder.engine.dom.Names.lower(type);
 		}
-		var name = inlineName, src = el.getAttribute(name);
+		var name = inlineName;
+		var src = isHtml ? el.valueByNamespace(null, name) : el.getAttribute(name);
 		if (src == null) return;
 		var o:JsDom = wrap(el);
 		if (o.handlers != null && o.handlers.exists(name) || !has(o.proto, name)) return;

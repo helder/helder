@@ -1,5 +1,9 @@
 package helder.engine.dom;
 
+#if (target.name == "hxmc")
+import hxmc.rt.StrView;
+#end
+
 using StringTools;
 
 // The DOM's name validation (1.4) and ASCII case folding.
@@ -122,35 +126,99 @@ using StringTools;
 		return [namespace, prefix, localName];
 	}
 
-	public static function lower(s:String):String {
-		for (i in 0...s.length) {
-			var c = s.fastCodeAt(i);
-			if (c >= "A".code && c <= "Z".code) {
-				var b = new StringBuf();
-				b.addSub(s, 0, i);
-				for (j in i...s.length) {
-					var d = s.fastCodeAt(j);
-					b.addChar(d >= "A".code && d <= "Z".code ? d + 32 : d);
-				}
-				return b.toString();
+	#if (target.name == "hxmc")
+	@:hxmc.kernel static function firstUpper(s:String):Int {
+		var i = 0;
+		if (StrView.isOne(s)) {
+			var u = StrView.units1(s);
+			var n = u.length;
+			while (i < n) {
+				var c:Int = u[i];
+				if (c <= 90 && c >= 65) return i;
+				i++;
 			}
+			return -1;
+		}
+		var w = StrView.units2(s);
+		var n = w.length;
+		while (i < n) {
+			var c:Int = w[i];
+			if (c <= 90 && c >= 65) return i;
+			i++;
+		}
+		return -1;
+	}
+
+	@:hxmc.kernel static function firstLower(s:String):Int {
+		var i = 0;
+		if (StrView.isOne(s)) {
+			var u = StrView.units1(s);
+			var n = u.length;
+			while (i < n) {
+				var c:Int = u[i];
+				if (c >= 97 && c <= 122) return i;
+				i++;
+			}
+			return -1;
+		}
+		var w = StrView.units2(s);
+		var n = w.length;
+		while (i < n) {
+			var c:Int = w[i];
+			if (c >= 97 && c <= 122) return i;
+			i++;
+		}
+		return -1;
+	}
+	#end
+
+	static function lowerSlow(s:String, i:Int):String {
+		var n = s.length;
+		var b = new StringBuf();
+		if (i > 0) b.addSub(s, 0, i);
+		for (j in i...n) {
+			var d = s.fastCodeAt(j);
+			b.addChar(d <= 90 && d >= 65 ? d + 32 : d);
+		}
+		return b.toString();
+	}
+
+	static function upperSlow(s:String, i:Int):String {
+		var n = s.length;
+		var b = new StringBuf();
+		if (i > 0) b.addSub(s, 0, i);
+		for (j in i...n) {
+			var d = s.fastCodeAt(j);
+			b.addChar(d >= 97 && d <= 122 ? d - 32 : d);
+		}
+		return b.toString();
+	}
+
+	public static function lower(s:String):String {
+		#if (target.name == "hxmc")
+		var i = firstUpper(s);
+		return i < 0 ? s : lowerSlow(s, i);
+		#else
+		var n = s.length;
+		for (i in 0...n) {
+			var c = s.fastCodeAt(i);
+			if (c <= 90 && c >= 65) return lowerSlow(s, i);
 		}
 		return s;
+		#end
 	}
 
 	public static function upper(s:String):String {
-		for (i in 0...s.length) {
+		#if (target.name == "hxmc")
+		var i = firstLower(s);
+		return i < 0 ? s : upperSlow(s, i);
+		#else
+		var n = s.length;
+		for (i in 0...n) {
 			var c = s.fastCodeAt(i);
-			if (c >= "a".code && c <= "z".code) {
-				var b = new StringBuf();
-				b.addSub(s, 0, i);
-				for (j in i...s.length) {
-					var d = s.fastCodeAt(j);
-					b.addChar(d >= "a".code && d <= "z".code ? d - 32 : d);
-				}
-				return b.toString();
-			}
+			if (c >= 97 && c <= 122) return upperSlow(s, i);
 		}
 		return s;
+		#end
 	}
 }

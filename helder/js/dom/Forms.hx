@@ -196,13 +196,13 @@ class Forms {
 		var input = proto("HTMLInputElement");
 		inline function inp(t:Dynamic):HTMLInputElement
 			return self(t, HTMLInputElement);
-		attr(input, "value", t -> inp(t).value, (t, v) -> inp(t).value = text(v));
-		attr(input, "defaultValue", t -> inp(t).defaultValue, (t, v) -> inp(t).defaultValue = str(v));
-		attr(input, "checked", t -> inp(t).checked, (t, v) -> inp(t).checked = bool(v));
-		attr(input, "defaultChecked", t -> inp(t).defaultChecked, (t, v) -> inp(t).defaultChecked = bool(v));
-		attr(input, "indeterminate", t -> inp(t).indeterminate, (t, v) -> inp(t).indeterminate = bool(v));
-		attr(input, "defaultIndeterminate", t -> inp(t).defaultIndeterminate, (t, v) -> inp(t).defaultIndeterminate = bool(v));
-		attr(input, "type", t -> inp(t).type, (t, v) -> inp(t).type = str(v));
+		fastAttr(input, "value", t -> inp(t).value, (t, v) -> inp(t).value = text(v));
+		fastAttr(input, "defaultValue", t -> inp(t).defaultValue, (t, v) -> inp(t).defaultValue = str(v));
+		fastAttr(input, "checked", t -> inp(t).checked, (t, v) -> inp(t).checked = bool(v));
+		fastAttr(input, "defaultChecked", t -> inp(t).defaultChecked, (t, v) -> inp(t).defaultChecked = bool(v));
+		fastAttr(input, "indeterminate", t -> inp(t).indeterminate, (t, v) -> inp(t).indeterminate = bool(v));
+		fastAttr(input, "defaultIndeterminate", t -> inp(t).defaultIndeterminate, (t, v) -> inp(t).defaultIndeterminate = bool(v));
+		fastAttr(input, "type", t -> inp(t).type, (t, v) -> inp(t).type = str(v));
 		for (n in "name placeholder min max step pattern alt accept dirName formTarget align useMap".split(" "))
 			string(input, n, n == "dirName" ? "dirname" : n.toLowerCase());
 		autocompleteAttr(input);
@@ -288,10 +288,10 @@ class Forms {
 		var area = proto("HTMLTextAreaElement");
 		inline function ta(t:Dynamic):HTMLTextAreaElement
 			return self(t, HTMLTextAreaElement);
-		attr(area, "value", t -> ta(t).value, (t, v) -> ta(t).value = text(v));
-		attr(area, "defaultValue", t -> ta(t).defaultValue, (t, v) -> ta(t).defaultValue = text(v));
-		attr(area, "textLength", t -> int(ValidityState.utf16Length(ta(t).value)));
-		attr(area, "type", t -> "textarea");
+		fastAttr(area, "value", t -> ta(t).value, (t, v) -> ta(t).value = text(v));
+		fastAttr(area, "defaultValue", t -> ta(t).defaultValue, (t, v) -> ta(t).defaultValue = text(v));
+		readAttr(area, "textLength", t -> int(ValidityState.utf16Length(ta(t).value)));
+		readAttr(area, "type", t -> "textarea");
 		for (n in "name placeholder wrap dirName".split(" ")) string(area, n, n == "dirName" ? "dirname" : n);
 		autocompleteAttr(area);
 		for (n in "disabled readOnly required autofocus".split(" ")) boolean(area, n, n.toLowerCase());
@@ -305,11 +305,11 @@ class Forms {
 		var select = proto("HTMLSelectElement");
 		inline function sel(t:Dynamic):HTMLSelectElement
 			return self(t, HTMLSelectElement);
-		attr(select, "value", t -> sel(t).value, (t, v) -> sel(t).value = text(v));
-		attr(select, "selectedIndex", t -> int(sel(t).selectedIndex), (t, v) -> sel(t).selectedIndex = long(v));
-		attr(select, "type", t -> sel(t).multiple() ? "select-multiple" : "select-one");
-		attr(select, "options", t -> options(sel(t)));
-		attr(select, "length", t -> int(sel(t).listOptions().length), (t, v) -> setLength(sel(t), u32(v)));
+		fastAttr(select, "value", t -> sel(t).value, (t, v) -> sel(t).value = text(v));
+		fastAttr(select, "selectedIndex", t -> int(sel(t).selectedIndex), (t, v) -> sel(t).selectedIndex = long(v));
+		readAttr(select, "type", t -> sel(t).multiple() ? "select-multiple" : "select-one");
+		readAttr(select, "options", t -> options(sel(t)));
+		fastAttr(select, "length", t -> int(sel(t).listOptions().length), (t, v) -> setLength(sel(t), u32(v)));
 		op(select, "showPicker", 0, (t, _) -> {
 			var el = sel(t);
 			if (el.disabledControl()) throw new DOMException("Failed to execute 'showPicker' on 'HTMLSelectElement': HTMLSelectElement::showPicker() cannot be used on disabled select.", "InvalidStateError");
@@ -369,11 +369,11 @@ class Forms {
 		var option = proto("HTMLOptionElement");
 		inline function opt(t:Dynamic):HTMLOptionElement
 			return self(t, HTMLOptionElement);
-		attr(option, "value", t -> opt(t).value, (t, v) -> opt(t).setAttribute("value", str(v)));
-		attr(option, "text", t -> opt(t).text, (t, v) -> opt(t).textContent = text(v));
-		attr(option, "label", t -> opt(t).label, (t, v) -> opt(t).setAttribute("label", str(v)));
-		attr(option, "selected", t -> opt(t).selected, (t, v) -> opt(t).selected = bool(v));
-		attr(option, "defaultSelected", t -> opt(t).defaultSelected, (t, v) -> opt(t).defaultSelected = bool(v));
+		fastAttr(option, "value", t -> opt(t).value, (t, v) -> opt(t).setAttribute("value", str(v)));
+		fastAttr(option, "text", t -> opt(t).text, (t, v) -> opt(t).textContent = text(v));
+		fastAttr(option, "label", t -> opt(t).label, (t, v) -> opt(t).setAttribute("label", str(v)));
+		fastAttr(option, "selected", t -> opt(t).selected, (t, v) -> opt(t).selected = bool(v));
+		fastAttr(option, "defaultSelected", t -> opt(t).defaultSelected, (t, v) -> opt(t).defaultSelected = bool(v));
 		attr(option, "index", t -> {
 			var o = opt(t), s = o.nearestSelect();
 			return int(s == null ? 0 : s.listOptions().indexOf(o));
@@ -1176,14 +1176,14 @@ class Forms {
 		return v == null ? "" : str(v);
 
 	static function string(p:JsObject, name:String, attribute:String)
-		attr(p, name, t -> element(t).getAttribute(attribute) ?? "", (t, v) -> element(t).setAttribute(attribute, str(v)));
+		fastAttr(p, name, t -> element(t).getAttribute(attribute) ?? "", (t, v) -> element(t).setAttribute(attribute, str(v)));
 
 	static function boolean(p:JsObject, name:String, attribute:String)
-		attr(p, name, t -> element(t).hasAttribute(attribute), (t, v) -> element(t).toggleAttribute(attribute, bool(v)));
+		fastAttr(p, name, t -> element(t).hasAttribute(attribute), (t, v) -> element(t).toggleAttribute(attribute, bool(v)));
 
 	// (a long reflected: its integer when valid, else the default; a negative set where it must not be: IndexSizeError)
 	static function integer(p:JsObject, name:String, attribute:String, fallback:Int)
-		attr(p, name, t -> {
+		fastAttr(p, name, t -> {
 			var v = @:privateAccess Element.parseInteger(element(t).getAttribute(attribute));
 			return int(v == null || v < 0 ? fallback : v);
 		}, (t, v) -> {
@@ -1194,7 +1194,7 @@ class Forms {
 
 	// (an unsigned long reflected, limited to only positive numbers where positive)
 	static function unsigned(p:JsObject, name:String, attribute:String, fallback:Int, positive:Bool)
-		attr(p, name, t -> {
+		fastAttr(p, name, t -> {
 			var v = @:privateAccess Element.parseInteger(element(t).getAttribute(attribute));
 			return int(v == null || v < (positive ? 1 : 0) ? fallback : v);
 		}, (t, v) -> {
@@ -1205,7 +1205,7 @@ class Forms {
 
 	// (an enumerated attribute: its keyword lowercased when it is one, else the default)
 	static function enumerated(p:JsObject, name:String, attribute:String, keywords:Array<String>, fallback:String)
-		attr(p, name, t -> {
+		fastAttr(p, name, t -> {
 			var v = Names.lower(element(t).getAttribute(attribute) ?? "");
 			return keywords.contains(v) ? v : fallback;
 		}, (t, v) -> element(t).setAttribute(attribute, str(v)));

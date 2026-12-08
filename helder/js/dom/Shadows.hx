@@ -93,6 +93,7 @@ class Shadows {
 		});
 		Events.handler(sr, "onslotchange", "slotchange");
 		if (onShadowRootProto != null) onShadowRootProto(sr);
+		if (Dom.onShadowProto != null) Dom.onShadowProto(sr);
 
 		if (!protos.exists("CSSStyleSheet")) {
 			var css = iface("CSSStyleSheet", null, 0, (a, nt) -> {

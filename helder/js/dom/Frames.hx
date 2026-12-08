@@ -151,6 +151,7 @@ class CaretPos {
 @:access(helder.engine.dom.EventTarget)
 @:access(helder.engine.dom.Event)
 @:access(helder.engine.dom.Document)
+@:access(helder.engine.dom.Element)
 class Frames {
 	static var callbacks:Array<{id:Int, fn:Dynamic}> = [];
 	static var next = 1;
@@ -468,24 +469,24 @@ class Frames {
 		op(el, "scroll", 0, (t, a) -> scrollPromiseOp(() -> elementScrollTo(self(t, Element), a, false)));
 		op(el, "scrollTo", 0, (t, a) -> scrollPromiseOp(() -> elementScrollTo(self(t, Element), a, false)));
 		op(el, "scrollBy", 0, (t, a) -> scrollPromiseOp(() -> elementScrollTo(self(t, Element), a, true)));
-		attr(el, "clientWidth", t -> clientSize(self(t, Element), true));
-		attr(el, "clientHeight", t -> clientSize(self(t, Element), false));
-		attr(el, "clientLeft", t -> clientEdge(self(t, Element), true));
-		attr(el, "clientTop", t -> clientEdge(self(t, Element), false));
-		attr(el, "scrollWidth", t -> scrollSize(self(t, Element), true));
-		attr(el, "scrollHeight", t -> scrollSize(self(t, Element), false));
-		attr(el, "scrollTop", t -> getElScroll(self(t, Element), false), (t, v) -> setElScroll(self(t, Element), false, num(v)));
-		attr(el, "scrollLeft", t -> getElScroll(self(t, Element), true), (t, v) -> setElScroll(self(t, Element), true, num(v)));
+		readAttr(el, "clientWidth", t -> clientSize(self(t, Element), true));
+		readAttr(el, "clientHeight", t -> clientSize(self(t, Element), false));
+		readAttr(el, "clientLeft", t -> clientEdge(self(t, Element), true));
+		readAttr(el, "clientTop", t -> clientEdge(self(t, Element), false));
+		readAttr(el, "scrollWidth", t -> scrollSize(self(t, Element), true));
+		readAttr(el, "scrollHeight", t -> scrollSize(self(t, Element), false));
+		fastAttr(el, "scrollTop", t -> getElScroll(self(t, Element), false), (t, v) -> setElScroll(self(t, Element), false, num(v)));
+		fastAttr(el, "scrollLeft", t -> getElScroll(self(t, Element), true), (t, v) -> setElScroll(self(t, Element), true, num(v)));
 		op(el, "scrollParent", 0, (t, _) -> wrap(scrollParentOf(self(t, Element))));
-		attr(el, "currentCSSZoom", t -> currentZoomOf(self(t, Element)));
+		readAttr(el, "currentCSSZoom", t -> currentZoomOf(self(t, Element)));
 
 		// HTMLElement CSSOM-View extensions (CSSOM View §9)
 		var he = proto("HTMLElement");
-		attr(he, "offsetWidth", t -> offsetSize(self(t, Element), true));
-		attr(he, "offsetHeight", t -> offsetSize(self(t, Element), false));
-		attr(he, "offsetLeft", t -> offsetPos(self(t, Element), true));
-		attr(he, "offsetTop", t -> offsetPos(self(t, Element), false));
-		attr(he, "offsetParent", t -> wrap(offsetParentOf(self(t, Element))));
+		readAttr(he, "offsetWidth", t -> offsetSize(self(t, Element), true));
+		readAttr(he, "offsetHeight", t -> offsetSize(self(t, Element), false));
+		readAttr(he, "offsetLeft", t -> offsetPos(self(t, Element), true));
+		readAttr(he, "offsetTop", t -> offsetPos(self(t, Element), false));
+		readAttr(he, "offsetParent", t -> wrap(offsetParentOf(self(t, Element))));
 
 		// (HTML 3.2.7: text as rendered, so with the computed styles)
 		attr(he, "innerText", t -> RenderedText.of(self(t, Element)), (t, v) -> RenderedText.set(self(t, Element), v == null ? "" : str(v)));
@@ -518,11 +519,12 @@ class Frames {
 		}
 
 		Styles.setup();
+		var cssDeclProto = proto("CSSStyleDeclaration");
 		Builtins.globals.set("getComputedStyle", Builtins.native("getComputedStyle", 1, (_, a, _) -> {
 			var el = of(arg(a, 0), Element, "Element");
 			var pe = arg(a, 1);
 			var pseudo = absent(pe) || pe == null ? null : str(pe);
-			return new JsDom(proto("CSSStyleDeclaration"), new Styles.Computed(el, pseudo), true);
+			return new JsDom(cssDeclProto, new Styles.Computed(el, pseudo), true);
 		}));
 
 		Watchers.setup();
@@ -1696,7 +1698,7 @@ class Frames {
 		var doc = n.ownerDocument;
 		if (doc == null) return [];
 		var l = doc.host;
-		if (svgRect != null && n.nodeType == Node.ELEMENT_NODE) {
+		if (svgRect != null && n.nodeType == Node.ELEMENT_NODE && (cast n : Element).ns == Element.SVG) {
 			if (l != null && !observing) l.flush();
 			var r = svgRect(cast n);
 			if (r != null) return [r];
@@ -1767,14 +1769,14 @@ class Frames {
 
 	static function elementBoundingRect(e:Element):Dynamic {
 		var doc = e.ownerDocument;
-		if (doc == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+		if (doc == null || !e.isConnected) return makeDomRect(0.0, 0.0, 0.0, 0.0);
 		var l = doc.host;
 		if (l != null) {
 			l.flush();
 			var raw = l.rects(e);
 			var len = raw.length;
 			if (len == 0) {
-				var r = svgRect == null ? null : svgRect(e);
+				var r = svgRect == null || e.ns != Element.SVG ? null : svgRect(e);
 				return r == null ? makeDomRect(0.0, 0.0, 0.0, 0.0) : makeDomRect(r[0], r[1], r[2], r[3]);
 			}
 			var r0 = raw[0];

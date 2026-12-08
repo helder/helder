@@ -24,14 +24,15 @@ import helder.js.dom.SvgValues;
 @:access(helder.engine.ui.svg.SvgTree)
 @:access(helder.js.dom.Frames)
 @:access(helder.js.Builtins)
+@:access(helder.engine.dom.Element)
 class Svgs {
 	public static function setup() {
 		Dom.svgTags = SvgValues.tags;
 		Frames.svgRect = rect;
 		Frames.svgUnder = under;
 		var el = proto("SVGElement");
-		attr(el, "ownerSVGElement", t -> wrap(owner(self(t, Element))));
-		attr(el, "viewportElement", t -> wrap(owner(self(t, Element))));
+		readAttr(el, "ownerSVGElement", t -> wrap(owner(self(t, Element))));
+		readAttr(el, "viewportElement", t -> wrap(owner(self(t, Element))));
 		SvgValues.setup();
 		var g = proto("SVGGraphicsElement");
 		op(g, "getBBox", 0, (t, _) -> {
@@ -109,7 +110,7 @@ class Svgs {
 	// ---- geometry
 
 	public static function is(el:Null<Element>):Bool
-		return el != null && el.namespaceURI == Namespaces.SVG;
+		return el != null && el.ns == Element.SVG;
 
 	static function owner(el:Element):Null<Element> {
 		var p = el.parentElement;

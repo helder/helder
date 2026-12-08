@@ -10,6 +10,8 @@ import helder.js.dom.Bind.JsDom;
 
 // (a browsing context's Location backing store: main document or iframe document)
 class Place {
+	static final BLANK_URL:Url = Url.parse("about:blank");
+
 	public var doc:Null<Document>;
 	public var iframe:Null<helder.engine.dom.Element>;
 	public var discarded:Bool = false;
@@ -17,6 +19,12 @@ class Place {
 	// (a frame's: where its document navigates to)
 	public var go:Null<String->Void> = null;
 	public var history(get, null):Null<SessionHistory> = null;
+
+	var cachedUrlStr:Null<String> = null;
+	var cachedUrl:Null<Url> = null;
+	var cachedHref:Null<String> = null;
+	var cachedPathname:Null<String> = null;
+	var cachedOrigin:Null<String> = null;
 
 	function get_history():SessionHistory
 		return history ??= new SessionHistory(this);
@@ -39,8 +47,32 @@ class Place {
 		return doc != null ? doc : Dom.document;
 
 	public function url():Url {
-		if (!hasContext()) return Url.parse("about:blank");
-		return Url.parse(activeDoc().url) ?? Url.parse("about:blank");
+		if (!hasContext()) return BLANK_URL;
+		var raw = activeDoc().url;
+		if (cachedUrl != null && raw == cachedUrlStr) return cachedUrl;
+		cachedUrlStr = raw;
+		cachedHref = null;
+		cachedPathname = null;
+		cachedOrigin = null;
+		return cachedUrl = Url.parse(raw) ?? BLANK_URL;
+	}
+
+	public function href():String {
+		if (!hasContext()) return "about:blank";
+		var u = url();
+		return cachedHref ??= u.href();
+	}
+
+	public function pathname():String {
+		if (!hasContext()) return "blank";
+		var u = url();
+		return cachedPathname ??= u.pathname();
+	}
+
+	public function origin():String {
+		if (!hasContext()) return "null";
+		var u = url();
+		return cachedOrigin ??= u.origin();
 	}
 }
 
@@ -164,17 +196,14 @@ class Locations {
 		}
 		function url(t:Dynamic):Url
 			return placeOf(t).url();
-		attr(l, "href", t -> url(t).href(), (t, v) -> {
+		fastAttr(l, "href", t -> placeOf(t).href(), (t, v) -> {
 			var pl = placeOf(t);
 			var s = str(v);
 			if (!pl.hasContext()) return;
 			goPlace(pl, s);
 		});
-		attr(l, "origin", t -> {
-			var pl = placeOf(t);
-			return pl.hasContext() ? pl.url().origin() : "null";
-		});
-		attr(l, "protocol", t -> url(t).scheme + ":", (t, v) -> {
+		readAttr(l, "origin", t -> placeOf(t).origin());
+		fastAttr(l, "protocol", t -> url(t).scheme + ":", (t, v) -> {
 			var pl = placeOf(t);
 			var s = str(v);
 			if (!pl.hasContext()) return;
@@ -185,23 +214,23 @@ class Locations {
 			if (x.scheme != "http" && x.scheme != "https") return;
 			navigatePlace(pl, x, from);
 		});
-		attr(l, "host", t -> {
+		fastAttr(l, "host", t -> {
 			var x = url(t);
 			return x.host == null ? "" : x.host + (x.port != null ? ":" + x.port : "");
 		}, (t, v) -> part(placeOf(t), x -> if (x.opaque == null) x.set(str(v), Host)));
-		attr(l, "hostname", t -> url(t).host ?? "", (t, v) -> part(placeOf(t), x -> if (x.opaque == null) x.set(str(v), Hostname)));
-		attr(l, "port", t -> {
+		fastAttr(l, "hostname", t -> url(t).host ?? "", (t, v) -> part(placeOf(t), x -> if (x.opaque == null) x.set(str(v), Hostname)));
+		fastAttr(l, "port", t -> {
 			var p = url(t).port;
 			return p == null ? "" : Std.string(p);
 		}, (t, v) -> part(placeOf(t), x -> if (!x.cannotHaveCredentials()) {
 			var s = str(v);
 			if (s == "") x.port = null else x.set(s, Port);
 		}));
-		attr(l, "pathname", t -> url(t).pathname(), (t, v) -> part(placeOf(t), x -> if (x.opaque == null) {
+		fastAttr(l, "pathname", t -> placeOf(t).pathname(), (t, v) -> part(placeOf(t), x -> if (x.opaque == null) {
 			x.path = [];
 			x.set(str(v), PathStart);
 		}));
-		attr(l, "search", t -> {
+		fastAttr(l, "search", t -> {
 			var q = url(t).query;
 			return q == null || q == "" ? "" : "?" + q;
 		}, (t, v) -> part(placeOf(t), x -> {
@@ -212,7 +241,7 @@ class Locations {
 				x.set(s, Query);
 			}
 		}));
-		attr(l, "hash", t -> {
+		fastAttr(l, "hash", t -> {
 			var f = url(t).fragment;
 			return f == null || f == "" ? "" : "#" + f;
 		}, (t, v) -> part(placeOf(t), x -> {
@@ -222,7 +251,7 @@ class Locations {
 			x.fragment = s == "" && x.fragment == null ? null : "";
 			if (s != "") x.set(s, Fragment);
 		}));
-		attr(l, "ancestorOrigins", t -> {
+		readAttr(l, "ancestorOrigins", t -> {
 			var pl = placeOf(t);
 			if (!pl.hasContext()) {
 				if (pl.origins == null) pl.origins = new JsDom(dsl, new StringList());
@@ -246,7 +275,7 @@ class Locations {
 			reload(placeOf(t));
 			return undef();
 		});
-		op(l, "toString", 0, (t, _) -> url(t).href());
+		plainOp(l, "toString", 0, (t, _) -> placeOf(t).href());
 
 		// Move [LegacyUnforgeable] Location members off Location.prototype so every Location instance owns them
 		locMembers = [];
@@ -354,7 +383,9 @@ class Locations {
 	// (the window's one Location: its members its own, [LegacyUnforgeable], not configurable; its valueOf
 	// Object's, its toPrimitive undefined; [[PreventExtensions]] false per HTML 7.2.4.3)
 	public static function base(d:Document):String {
-		var own = d.fallbackBaseUrl ?? d.url, u = Url.parse(own);
+		var own = d.fallbackBaseUrl ?? d.url;
+		if (!@:privateAccess Document.based) return own;
+		var u = Url.parse(own);
 		var n:Null<helder.engine.dom.Node> = d.firstChild;
 		while (n != null && u != null) {
 			if (n.nodeType == helder.engine.dom.Node.ELEMENT_NODE) {

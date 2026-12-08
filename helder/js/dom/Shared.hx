@@ -49,6 +49,9 @@ private class Change {
 	public final attr:Int;
 	// (one that stays there: the frame's value while other code runs, the page's while the frame's does)
 	public var held:Dynamic;
+	public var cachedShape:Null<Shape> = null;
+	public var cachedVersion:Int = -1;
+	public var cachedSlot:Int = -1;
 
 	public function new(object, key, held:Dynamic, attr) {
 		this.object = object;
@@ -74,12 +77,30 @@ private class Patches {
 
 	public function swap() {
 		inside = !inside;
-		for (c in values) {
-			var i = c.object.shape.slotOf(c.key);
+		var list = values;
+		var n = list.length;
+		var k = 0;
+		while (k < n) {
+			var c = list[k++];
+			var o = c.object;
+			var s = o.shape;
+			var i = (s == c.cachedShape && s.version == c.cachedVersion) ? c.cachedSlot : {
+				c.cachedShape = s;
+				c.cachedVersion = s.version;
+				c.cachedSlot = s.slotOf(c.key);
+			};
 			if (i < 0) continue;
-			var now = c.object.getSlot(i);
-			c.object.setSlot(i, c.held);
-			c.held = now;
+			if (i >= 4) {
+				var sl = o.slots;
+				var idx = i - 4;
+				var now:Dynamic = sl[idx];
+				sl[idx] = c.held;
+				c.held = now;
+			} else {
+				var now:Dynamic = o.getSlot(i);
+				o.setSlot(i, c.held);
+				c.held = now;
+			}
 		}
 	}
 
