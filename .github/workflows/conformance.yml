@@ -1,0 +1,86 @@
+# helder.io/conformance: WPT and test262 run on a push to dom, at most once a
+# day (a schedule would run main's), their counts kept on the conformance
+# branch (latest.json, history.json), the site deployed from them.
+name: Conformance
+
+on:
+  push:
+    branches: [dom]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance
+  cancel-in-progress: false
+
+jobs:
+  due:
+    runs-on: ubuntu-24.04
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/branches/conformance" -q .commit.commit.committer.date 2>/dev/null) || last=1970-01-01
+          age=$(( $(date +%s) - $(date -d "$last" +%s) ))
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ $age -gt 79200 ]; then due=true; else due=false; fi
+          echo "due=$due" | tee -a "$GITHUB_OUTPUT"
+
+  run:
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        part: [web, dom, test262]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with: {node-version: 24}
+      - run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1 libgles2
+      - if: matrix.part == 'web'
+        run: node tests/wpt-web/run.mjs
+      - if: matrix.part == 'dom'
+        run: |
+          node tests/css/import-wpt.mjs --checkout
+          git -C bin/wpt sparse-checkout add /editing/ /web-animations/ /resize-observer/ /intersection-observer/ /svg/ /html/dom/ /html/rendering/ /html/semantics/ /quirks/ /page-visibility/
+          node tests/wpt-web/run.mjs --dom
+      # (its exit code is the manifest's gate: the counts are what is kept here)
+      - if: matrix.part == 'test262'
+        run: node tests/test262/run.mjs --interp || test -f bin/test262/report-interp.md
+      - run: node tests/conformance.mjs part ${{ matrix.part }} ${{ matrix.part }}.json
+      - uses: actions/upload-artifact@v7
+        with: {name: 'conformance-${{ matrix.part }}', path: '${{ matrix.part }}.json'}
+
+  publish:
+    needs: run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {pattern: conformance-*, path: parts, merge-multiple: true}
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git fetch -q --depth 1 origin conformance; then git worktree add -q -b conformance data FETCH_HEAD
+          else git worktree add -q --orphan -b conformance data; fi
+          node tests/conformance.mjs join parts data
+          cd data
+          git add latest.json history.json
+          git commit -qm "conformance at ${GITHUB_SHA:0:9}"
+          git push -q origin conformance
+
+  site:
+    needs: publish
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/site.yml

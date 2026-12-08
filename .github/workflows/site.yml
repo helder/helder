@@ -1,4 +1,5 @@
-# helder.io: apps/site run (it writes bin/site), deployed to GitHub Pages
+# helder.io: apps/site run (it writes bin/site), deployed to GitHub Pages;
+# its conformance page from the conformance branch (conformance.yml)
 name: Site
 
 on:
@@ -6,6 +7,7 @@ on:
     branches: [main, dom]
     paths: ['apps/site/**', '.github/workflows/site.yml']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -26,6 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - run: |
+          mkdir -p bin/conformance
+          if git fetch -q --depth 1 origin conformance; then git archive FETCH_HEAD | tar -x -C bin/conformance; fi
       - run: bun run helder run apps/site
       - uses: actions/upload-pages-artifact@v5
         with:
