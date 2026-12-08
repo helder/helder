@@ -114,7 +114,6 @@ private class PageSlot {
 	public final inflight = new Map<String, Bool>();
 	public final fontFallbackOf = new Map<String, String>();
 	public final queuedFonts = new Map<String, Bool>();
-	public var pendingFontRecascade = false;
 	public var fontsDue = false;
 	public var loadGen = 0;
 	// (the browser's number for what it is navigated with: Protocol.CmdNav)
@@ -1251,7 +1250,6 @@ class ContentProcess {
 		ps.inflight.clear();
 		ps.fontFallbackOf.clear();
 		ps.queuedFonts.clear();
-		ps.pendingFontRecascade = false;
 		if (ps.loadTask != null) {
 			var t = ps.loadTask;
 			ps.loadTask = null;
@@ -1425,7 +1423,6 @@ class ContentProcess {
 		var scriptPrefetchTask:Null<Task<Void>> = null;
 		ps.fontFallbackOf.clear();
 		ps.queuedFonts.clear();
-		ps.pendingFontRecascade = false;
 		var preload = new Preload(ps.fontFallbackOf);
 		if (!isViewSource && pageUrl != "about:blank") {
 			setStage(ps, "prefetch", 0.35);
@@ -1523,15 +1520,7 @@ class ContentProcess {
 		Async.yield();
 		if (gen != ps.loadGen) return;
 
-		// Phase 3: Finish script prefetch first, then kick off fonts in the background (non-blocking)
-		if (scriptPrefetchTask != null) {
-			try scriptPrefetchTask.await() catch (e:CancellationException) {
-				ps.pendingImages.remove(scriptPrefetchTask);
-				throw e;
-			} catch (_:Dynamic) {}
-			ps.pendingImages.remove(scriptPrefetchTask);
-			if (gen != ps.loadGen) return;
-		}
+		// Phase 3: fonts in the background, there as they come (a script that measures text finds its size), then the scripts
 		if (pageUrl != "about:blank" && preload.fonts.length > 0) {
 			var fontGen = gen;
 			var ft:Task<Void> = null;
@@ -1540,13 +1529,9 @@ class ContentProcess {
 					prefetchBatchAsync(ps, preload.fonts, "Font", fontGen, nocache);
 					if (fontGen == ps.loadGen) {
 						ps.queuedFonts.clear();
-						if (ps.stage == "scripts") {
-							ps.pendingFontRecascade = true;
-						} else {
-							Mount.fonts(ps.page);
-							ps.dirty = true;
-							wake();
-						}
+						Mount.fonts(ps.page);
+						ps.dirty = true;
+						wake();
 					}
 				} catch (_:Dynamic) {
 					if (fontGen == ps.loadGen) ps.queuedFonts.clear();
@@ -1556,6 +1541,14 @@ class ContentProcess {
 			ps.pendingImages.push(ft);
 		}
 
+		if (scriptPrefetchTask != null) {
+			try scriptPrefetchTask.await() catch (e:CancellationException) {
+				ps.pendingImages.remove(scriptPrefetchTask);
+				throw e;
+			} catch (_:Dynamic) {}
+			ps.pendingImages.remove(scriptPrefetchTask);
+			if (gen != ps.loadGen) return;
+		}
 		#if helder.eval
 		if (ps.jsEnabled && !isViewSource && pageUrl != "about:blank") {
 			scriptsAsync(ps, base, gen);
@@ -1596,11 +1589,6 @@ class ContentProcess {
 		// (keep .js only while background dynamic import() / module prefetch tasks are active).
 		pruneCache(ps);
 		ps.stage = "idle";
-		if (ps.pendingFontRecascade) {
-			ps.pendingFontRecascade = false;
-			Mount.fonts(ps.page);
-			ps.dirty = true;
-		}
 		MediaController.scanDocument(ps.page.document);
 		if (ps.visible && (ps.dirty || ps.page.needsFrame || ps.page.mutated())) {
 			renderPage(ps, false);
@@ -1701,6 +1689,7 @@ class ContentProcess {
 				if (activeJsPage != null && activeJsPage.page.document == doc) emit(Protocol.evtCookieSet(activeJsPage.id, activeJsPage.currentUrl, cookie));
 			});
 			Realm.imports(importLater);
+			helder.js.eval.Scripts.linked = linkLater;
 			WindowScript.install(url -> if (activeJsPage != null) emit(Protocol.evtLink(activeJsPage.id, url, true)));
 		});
 	}
@@ -1730,6 +1719,28 @@ class ContentProcess {
 		});
 		ps.pendingImages.push(task);
 		return true;
+	}
+
+	function linkLater(el:Element, url:String, kind:String):Void {
+		var ps = activeJsPage;
+		if (ps == null) return;
+		var gen = ps.loadGen;
+		var task:Task<Void> = null;
+		task = Async.launch(_ -> {
+			var there = Resources.inlined(url);
+			if (!there) {
+				var late = !ps.resources.has(url);
+				there = (try ps.resources.get(url, kind) catch (_:Dynamic) null) != null;
+				// (its rules count when its listeners measure)
+				if (late && there && kind == "Stylesheet" && gen == ps.loadGen) ps.page.document.bumpSheets();
+			}
+			if (task != null) ps.pendingImages.remove(task);
+			if (gen != ps.loadGen) return;
+			el.dispatchEvent(new helder.engine.dom.Event(there ? "load" : "error"));
+			ps.dirty = true;
+			wake();
+		});
+		ps.pendingImages.push(task);
 	}
 
 	// An iframe's page, then its sheets and scripts, all there when its document is made (blank where it
@@ -1834,6 +1845,7 @@ class ContentProcess {
 			}
 		}
 		if (gen != ps.loadGen) return;
+		Realm.links(els);
 		doc.ready("interactive");
 		if (modules.length > 0) {
 			var graph = new ModuleGraph();

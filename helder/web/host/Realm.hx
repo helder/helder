@@ -115,6 +115,10 @@ class Realm {
 		return out;
 	}
 
+	// the loads of its <link>s told, once its first scripts had the time to listen
+	public static function links(elements:Array<Element>)
+		for (el in elements) if (el.localName == "link" && el.isConnected) Scripts.onLink(el);
+
 	// when a script element runs (null: it doesn't)
 	public static function kind(el:Element):Null<ScriptKind> {
 		var type = (el.getAttribute("type") ?? "").toLowerCase().trim();

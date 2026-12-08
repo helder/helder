@@ -8,7 +8,10 @@ import helder.js.Async.JsGenerator;
 
 // Only the semantics/runtime is Haxe. No TypeScript source passes through the Haxe typer.
 class Undefined {
-	public function new() {}
+	// (document.all: another value of it, with a collection's properties; SlotsJit's code has it != null)
+	public final like:Null<JsObject>;
+
+	public function new(?like:JsObject) this.like = like;
 }
 
 class Seed {
@@ -95,7 +98,7 @@ class Seed {
 			return s.length > 0;
 		}
 		if (isBigInt(v)) return bigIntTruth(v);
-		return true;
+		return !Std.isOfType(v, Undefined);
 	}
 
 	public static function typeOf(v:Dynamic):String {
@@ -107,7 +110,7 @@ class Seed {
 		if (Std.isOfType(v, Symbols.JsSymbol)) return "symbol";
 		if (Std.isOfType(v, JsFunction)) return "function";
 		if (isBigInt(v)) return "bigint";
-		return "object";
+		return Std.isOfType(v, Undefined) ? "undefined" : "object";
 	}
 
 	public static function strictEq(a:Dynamic, b:Dynamic):Bool {
@@ -121,7 +124,7 @@ class Seed {
 	}
 
 	public static function looseEq(a:Dynamic, b:Dynamic):Bool {
-		var nullishA = a == null || Lib.same(a, undefinedValue), nullishB = b == null || Lib.same(b, undefinedValue);
+		var nullishA = a == null || Std.isOfType(a, Undefined), nullishB = b == null || Std.isOfType(b, Undefined);
 		if (nullishA || nullishB) return nullishA && nullishB;
 		if (Kind.number(a) && Kind.number(b) || Kind.string(a) && Kind.string(b)) return strictEq(a, b);
 		var ta = typeOf(a), tb = typeOf(b);

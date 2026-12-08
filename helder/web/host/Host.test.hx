@@ -272,6 +272,16 @@ function tests() {
 			equals(result.elapsedMs < 280, true);
 		})).timeout(10);
 
+		test("a sheet and a font are kept once loaded, whatever their URLs end in", async(() -> {
+			var resources = new Resources((u, _, _) -> Bytes.ofString(u));
+			for (kind in ["Stylesheet", "Font", "Script", "Image"]) resources.get("https://a.test/" + kind, kind);
+			resources.prune(true);
+			resources.settle();
+			equals([for (kind in ["Stylesheet", "Font", "Script", "Image"]) resources.has("https://a.test/" + kind)].join(","), "true,true,true,false");
+			resources.prune(false);
+			equals(resources.has("https://a.test/Script"), false);
+		}));
+
 		test("gzip chunked stream and redirect resolution via Remote.stream", async(() -> {
 			var result = Async.scope(task -> {
 				var server = Server.listen("127.0.0.1", 0);

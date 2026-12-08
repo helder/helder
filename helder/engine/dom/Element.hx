@@ -202,7 +202,8 @@ class Element extends Node {
 		}
 		tag = ns == OTHER ? Tags.OTHER : id >= 0 ? id : Tags.id(localName);
 		if (tag == Tags.BASE) Document.based = true;
-		if (localName == "style" || localName == "link") nodeFlags = Node.FLAG_SHEET;
+		if (localName == "style") nodeFlags = Node.FLAG_SHEET;
+		else if (localName == "link") nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
 		else if (localName == "slot") nodeFlags = Node.FLAG_SLOT;
 		else if (localName == "iframe" || localName == "script" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;
 		else if (ns == HTML) switch localName {

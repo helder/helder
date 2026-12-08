@@ -18,12 +18,15 @@ class Mount {
 		page.view.navigated();
 		#if helder.eval
 		helder.js.dom.Nodes.suppressScripts++;
+		helder.js.dom.Nodes.mounting = true;
 		try {
 			d.documentElement.replaceWith(d.adoptNode(doc.documentElement));
 		} catch (e:Dynamic) {
 			helder.js.dom.Nodes.suppressScripts--;
+			helder.js.dom.Nodes.mounting = false;
 			throw e;
 		}
+		helder.js.dom.Nodes.mounting = false;
 		helder.js.dom.Nodes.suppressScripts--;
 		#else
 		d.documentElement.replaceWith(d.adoptNode(doc.documentElement));

@@ -73,6 +73,8 @@ class Script {
 	public static function adopt(doc:Document, net:Net) {
 		boot();
 		Modules.fetch = url -> Tab.allowed(url, doc.url) ? net.text(url, "Script") : null;
+		Scripts.linked = (el, url, kind) ->
+			Promises.enqueue(() -> el.dispatchEvent(new Event(url.startsWith("data:") || Tab.allowed(url, doc.url) && net.text(url, kind) != null ? "load" : "error")));
 		Dom.adopt(doc);
 	}
 
@@ -93,6 +95,7 @@ class Script {
 				case Classic: classic(el, base, fetch);
 			}
 		}
+		Realm.links(elements);
 		doc.ready("interactive");
 		for (el in deferred) {
 			if (!live()) return;

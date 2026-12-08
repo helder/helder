@@ -268,6 +268,7 @@ class Bind {
 			var x = (t : JsDom).target;
 			if (Std.isOfType(x, c)) return x;
 		}
+		if (Std.isOfType(t, Seed.Undefined) && (t : Seed.Undefined).like != null) return self((t : Seed.Undefined).like, c);
 		return error("TypeError", "Illegal invocation");
 	}
 

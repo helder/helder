@@ -19,6 +19,8 @@ class Resources {
 	// (the last navigation's: moved back into cache as the next one asks for them, the rest let go once it has
 	// loaded; a renavigation's warm load fetches nothing again, another site's bytes aren't kept)
 	final previous = new Map<String, Null<Bytes>>();
+	// (a URL's end doesn't say what it is: YouTube's sheets have no .css)
+	final kinds = new Map<String, String>();
 	final waiting = new Map<String, Array<IContinuation<Null<Bytes>>>>();
 
 	public function new(fetch:Fetch)
@@ -52,6 +54,7 @@ class Resources {
 
 	@:coroutine public function get(url:String, kind:String, fresh = false):Null<Bytes> {
 		if (inlined(url)) return null;
+		kinds.set(url, kind);
 		var owned = false;
 		if (!fresh) {
 			if (has(url)) return cache.get(url);
@@ -96,6 +99,7 @@ class Resources {
 	// waited for here, shortly: what a script can't go on without
 	public function sync(url:String, kind:String):Null<String> {
 		if (inlined(url)) return null;
+		kinds.set(url, kind);
 		if (!has(url)) cache.set(url, try Async.run(_ -> within(url, kind, false, 2.0)) catch (_:Dynamic) null);
 		var b = cache.get(url);
 		return b == null ? null : decodeText(b, kind);
@@ -135,8 +139,10 @@ class Resources {
 	}
 
 	// it has loaded
-	public function settle()
+	public function settle() {
 		previous.clear();
+		for (url in [for (u in kinds.keys()) u]) if (!cache.exists(url) && !waiting.exists(url)) kinds.remove(url);
+	}
 
 	public function count():{there:Int, missing:Int} {
 		var there = 0, missing = 0;
@@ -150,14 +156,14 @@ class Resources {
 	public function clear() {
 		cache.clear();
 		previous.clear();
+		kinds.clear();
 	}
 
 	// only fonts and sheets kept, which a later cascade asks for again (and scripts, while modules load)
-	public function prune(scripts:Bool) {
-		var kept = scripts ? [".woff", ".ttf", ".otf", ".css", ".js"] : [".woff", ".ttf", ".otf", ".css"];
-		for (url in [for (u in cache.keys()) u]) {
-			var low = url.toLowerCase();
-			if (!Lambda.exists(kept, k -> low.indexOf(k) >= 0)) cache.remove(url);
+	public function prune(scripts:Bool)
+		for (url in [for (u in cache.keys()) u]) switch kinds.get(url) {
+			case "Stylesheet" | "Font":
+			case "Script" if (scripts):
+			case _: cache.remove(url);
 		}
-	}
 }

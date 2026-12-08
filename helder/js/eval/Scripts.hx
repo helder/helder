@@ -1,5 +1,7 @@
 package helder.js.eval;
 
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssUrl;
 import helder.engine.dom.CustomHooks;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
@@ -19,6 +21,9 @@ import helder.js.Values;
 class Scripts {
 	// Optional async host prefetcher for dynamically inserted <script src> elements (set by Realm.imports)
 	public static var prefetch:Null<(url:String, run:Void->Void, fail:Dynamic->Void) -> Bool> = null;
+	// What a <link> loads that a script can wait for (a sheet; a script or a sheet preloaded), the host's to
+	// load, then to fire load or error at it (null: none are)
+	public static var linked:Null<(el:Element, url:String, kind:String) -> Void> = null;
 	static var dynamicInstalled = false;
 	static var nextDynId = 0;
 
@@ -194,6 +199,20 @@ class Scripts {
 		el.dispatchEvent(new Event("load"));
 	}
 
+	public static function onLink(el:Element):Void {
+		if (linked == null || el.namespaceURI != Namespaces.HTML) return;
+		var href = el.getAttribute("href");
+		if (href == null || href == "") return;
+		var rel = (el.getAttribute("rel") ?? "").toLowerCase().split(" ");
+		var kind = if (rel.contains("stylesheet")) "Stylesheet" else if (rel.contains("modulepreload")) "Script" else if (rel.contains("preload"))
+			switch (el.getAttribute("as") ?? "").toLowerCase() {
+				case "style": "Stylesheet";
+				case "script": "Script";
+				case _: null;
+			} else null;
+		if (kind != null) linked(el, CssUrl.resolve(CssCascade.baseUrl(el.ownerDocument, docBase()), href), kind);
+	}
+
 	public static function onScriptConnected(el:Element):Void {
 		if (el.localName != "script" || el.namespaceURI != Namespaces.HTML) return;
 		if (helder.js.dom.Nodes.suppressScripts > 0) {
@@ -281,8 +300,13 @@ private class ScriptHooks implements CustomHooks {
 
 	public function connected(el:Element) {
 		if (next != null) next.connected(el);
-		Scripts.onScriptConnected(el);
+		if (el.localName == "link") link(el);
+		else Scripts.onScriptConnected(el);
 	}
+
+	// (a page's own, mounted with their document: Realm.links)
+	function link(el:Element)
+		if (el.ownerDocument == helder.js.dom.Dom.document && !helder.js.dom.Nodes.mounting) Scripts.onLink(el);
 
 	public function disconnected(el:Element) {
 		if (next != null) next.disconnected(el);
@@ -293,6 +317,7 @@ private class ScriptHooks implements CustomHooks {
 
 	public function attributeChanged(el:Element, name:String, old:Null<String>, value:Null<String>, namespace:Null<String>) {
 		if (next != null) next.attributeChanged(el, name, old, value, namespace);
+		if (namespace == null && (name == "href" || name == "rel") && old != value && el.localName == "link" && el.isConnected) link(el);
 		if (namespace == null && name == "src" && el.isConnected && el.localName == "script" && el.namespaceURI == Namespaces.HTML)
 			Scripts.onScriptConnected(el);
 	}

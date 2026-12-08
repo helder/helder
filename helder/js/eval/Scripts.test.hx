@@ -130,6 +130,35 @@ function tests() {
 			var doc = Scripts.load(html, "https://site.example/", _ -> null);
 			equals(doc.getElementById("res").textContent, "text/html|DIV|ok|InvalidStateError|InvalidStateError|InvalidStateError|InvalidStateError");
 		});
+		test("document.all: undefined to typeof, == and a condition, not to ===", () -> {
+			var doc = Scripts.load('<!doctype html><p id="out"></p><script>
+				const all = document.all
+				const run = v => [typeof v, v == null, v == undefined, !v, v ? 1 : 0, v === undefined, v === null, v === document.all, v ?? 1].slice(0, 8)
+				let truths = 0
+				for (let i = 0; i < 2000; i++) if (i % 2 ? all : {}) truths++
+				document.getElementById("out").textContent = [...run(all), truths, all.length > 3, all.out.id, all[0].tagName, all.item(1).tagName].join()
+			</script>', "https://site.example/", _ -> null);
+			equals(doc.getElementById("out").textContent, "undefined,true,true,true,0,false,false,true,1000,true,out,HTML,HEAD");
+		});
+		test("a <link> inserted, or given another rel or href, is the host's to load", () -> {
+			var asked = [];
+			Scripts.linked = (el, url, kind) -> {
+				asked.push(url + " " + kind);
+				el.dispatchEvent(new helder.engine.dom.Event("load"));
+			};
+			var doc = Scripts.load('<!doctype html><base href="/b/"><p id="out"></p><script>
+				let loads = 0
+				const link = (rel, href, as = "") => Object.assign(document.createElement("link"), {rel, href, as, onload: () => loads++})
+				const sheet = link("preload", "a", "style")
+				document.head.append(sheet, link("icon", "i"), link("preload", "f", "font"))
+				sheet.rel = "stylesheet"
+				sheet.media = "print"
+				document.getElementById("out").textContent = loads
+			</script>', "https://site.example/", _ -> null);
+			Scripts.linked = null;
+			equals(asked.join(","), "https://site.example/b/a Stylesheet,https://site.example/b/a Stylesheet");
+			equals(doc.getElementById("out").textContent, "2");
+		});
 		test("dynamically inserted <script> elements execute (classic, module, data:, onload/onerror, innerHTML suppression)", () -> {
 			var files = [
 				"https://site.example/ext.js" => "window.log.push('ext:' + (document.currentScript && document.currentScript.id));",

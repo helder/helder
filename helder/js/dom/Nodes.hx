@@ -60,6 +60,7 @@ class Nodes {
 	static var tokenListProto:Null<JsObject> = null;
 	// (>0 while innerHTML/outerHTML/insertAdjacentHTML is inserting parsed fragment nodes: HTML spec suppresses <script> execution)
 	public static var suppressScripts = 0;
+	public static var mounting = false;
 
 	static inline function isAsciiWs(c:Int):Bool
 		return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D;
@@ -360,6 +361,14 @@ class Nodes {
 				return x;
 			});
 		}
+		// (compared with === by libraries, which take undefined for it where there is none)
+		attr(d, "all", t -> {
+			var dc = doc(t);
+			var o:JsObject = wrap(dc);
+			var c:Dynamic = o.getOwn("\x00docAll");
+			if (c == null) o.setOwn("\x00docAll", c = new Seed.Undefined(wrap(@:privateAccess new HTMLCollection(dc, false, _ -> true))), Attr.HIDDEN);
+			return c;
+		});
 		docCollection("scripts", "\x00docScripts", e -> e.ns == Element.HTML && e.localName == "script");
 		docCollection("images", "\x00docImages", e -> e.ns == Element.HTML && e.localName == "img");
 		docCollection("links", "\x00docLinks", e -> e.ns == Element.HTML && (e.localName == "a" || e.localName == "area") && e.hasAttribute("href"));

@@ -58,7 +58,7 @@ class Node extends EventTarget {
 	public static inline var FLAG_INDEXED = 1; // id or window-named name attribute
 	public static inline var FLAG_SHEET = 2; // <style> or <link> element
 	public static inline var FLAG_SLOT = 4; // <slot> element
-	public static inline var FLAG_HOOKED = 8; // <iframe>, <script>, custom element (hyphen / is / upgraded), or shadow host
+	public static inline var FLAG_HOOKED = 8; // <iframe>, <script>, <link>, custom element (hyphen / is / upgraded), or shadow host
 	public static inline var FLAG_CONTROL = 16; // HTML form control (<input>, <textarea>, <select>, <button>, <progress>, <meter>, <details>)
 	public static inline var FLAG_BASE = 32; // <base> element
 	public static inline var FLAG_PROPAGATE = 63;

@@ -168,6 +168,7 @@ class Lib {
 			if (i >= 0 && i < s.length) return s.charAt(Std.int(i));
 			obj = Builtins.StringProto;
 		}
+		else if (Std.isOfType(o, Seed.Undefined)) receiver = obj = (o : Seed.Undefined).like;
 		else obj = protoOf(o);
 		while (obj != null) {
 			if (obj.bits & JsObject.PROXY != 0) return Exotics.read(obj, name, receiver);
