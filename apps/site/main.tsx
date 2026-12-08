@@ -73,15 +73,13 @@ const body = (
         <a href={repo}>GitHub</a>
       </nav>
       <h1>
-        Helder is a modular browser engine and a browser built with it.{' '}
-        <span>
-          Use the engine to build native apps or to render pages on a server.
-        </span>
+        A modular DOM and a browser built on it.{' '}
+        <span>Create fast, small native binaries with JSX and CSS.</span>
       </h1>
       <div class={styles.parts}>
         <section>
           <h3>Browser</h3>
-          <p>Test drive an alpha build of the browser. Not ready for daily use.</p>
+          <p>Test drive an alpha build. Not ready for daily use.</p>
           <div class={styles.download}>
             <Download os="mac" name="macOS" file="macos-universal.zip" />
             <details>
@@ -154,7 +152,7 @@ Static.write(
   Static.html(
     <Head
       title="Helder"
-      about="Helder is a modular browser engine and a browser built with it."
+      about="A modular DOM and a browser built on it. Create fast, small native binaries with JSX and CSS."
       root=""
     />,
     body
