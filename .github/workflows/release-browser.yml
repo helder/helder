@@ -187,11 +187,33 @@ jobs:
     env:
       ZIP: Helder-Browser-macos-universal.zip
       HELDER_ASC_API_KEY: ${{ secrets.HELDER_ASC_API_KEY }}
+      HELDER_MACOS_IDENTITY: ${{ secrets.HELDER_MACOS_IDENTITY }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           name: browser-macos
+      # (signed again by Apple's codesign: macOS 15 kills a program with helder's
+      # own Developer ID signature, "does not pass CT evaluation, result: 0x9010d")
+      - if: env.HELDER_ASC_API_KEY != ''
+        run: |
+          set -euo pipefail
+          umask 077
+          keychain="$RUNNER_TEMP/sign.keychain-db"
+          pass="$(uuidgen)"
+          echo "$HELDER_MACOS_IDENTITY" > "$RUNNER_TEMP/identity.pem"
+          /usr/bin/openssl pkcs12 -export -in "$RUNNER_TEMP/identity.pem" -out "$RUNNER_TEMP/identity.p12" -passout "pass:$pass"
+          security create-keychain -p "$pass" "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/identity.p12" -k "$keychain" -P "$pass" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          umask 022
+          ditto -xk "$ZIP" signed
+          codesign --force --sign "Developer ID Application" --options runtime --timestamp --preserve-metadata=identifier,entitlements signed/*.app
+          codesign --verify --strict --verbose=2 signed/*.app
+          codesign -d --entitlements - signed/*.app
+          ditto -ck --keepParent signed/*.app "$ZIP"
       - if: env.HELDER_ASC_API_KEY != ''
         run: |
           set -euo pipefail
