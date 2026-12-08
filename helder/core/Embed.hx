@@ -11,9 +11,8 @@ import sys.io.File;
 // A file's bytes built into the code itself: no bundle, nothing to load
 // (PackedModel.read(Embed.bytes("level.hxm3d"), device)). For small files,
 // read when compiling and not reloaded; the path under a class path, else
-// under the project (-D helder.root). Only haxe.crypto.Base64.decode is
-// generated, so a program that embeds a font links nothing of
-// helder.app.asset (tests/web/links.mjs).
+// under the project (-D helder.root). Only raw is linked, so a program that
+// embeds a font links nothing of helder.app.asset (tests/web/links.mjs).
 @:hxmc.memo
 class Embed {
 	public static macro function bytes(path:ExprOf<String>):Expr {
@@ -22,6 +21,13 @@ class Embed {
 			case _: Context.error("Embed.bytes: a path literal", path.pos);
 		}
 		return of(find(p));
+	}
+
+	// (a file's bytes from its literal, a character each: hxmc keeps one without any past U+00FF a byte a character)
+	@:noCompletion public static function raw(s:String):haxe.io.Bytes {
+		final b = haxe.io.Bytes.alloc(s.length);
+		for (i in 0...s.length) b.set(i, StringTools.fastCodeAt(s, i));
+		return b;
 	}
 
 	// A table of constants as one string: each element of a literal is
@@ -78,8 +84,8 @@ class Embed {
 		Context.registerModuleDependency(Context.getLocalModule(), file);
 		final st = FileSystem.stat(file), k = file + "\x00" + st.mtime.getTime() + "\x00" + st.size;
 		var s = embedded.get(k);
-		if (s == null) embedded.set(k, s = base64(File.getBytes(file)));
-		return macro haxe.crypto.Base64.decode($v{s});
+		if (s == null) embedded.set(k, s = chars(File.getBytes(file)));
+		return macro helder.core.Embed.raw($v{s});
 	}
 
 	static final embedded = new Map<String, String>();
@@ -99,33 +105,10 @@ class Embed {
 		return Context.error('Embed.bytes("$path"): no such file under the class paths or the project', Context.currentPos());
 	}
 
-	// haxe.crypto.Base64.encode's string (padded), three bytes at a time,
-	// each half's two characters from a table: BaseCode's bit by bit takes
-	// ~0.6 ms a KB in the macros' interpreter
-	static function base64(b:haxe.io.Bytes):String {
-		var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-		if (pairs == null) {
-			pairs = new haxe.ds.Vector(4096);
-			for (k in 0...4096)
-				pairs[k] = chars.charCodeAt(k >> 6) | chars.charCodeAt(k & 63) << 8;
-		}
-		var p = pairs, n = b.length, out = haxe.io.Bytes.alloc(Std.int((n + 2) / 3) * 4), i = 0, o = 0;
-		while (i + 2 < n) {
-			var v = (b.get(i) << 16) | (b.get(i + 1) << 8) | b.get(i + 2);
-			out.setInt32(o, p[v >> 12] | p[v & 4095] << 16);
-			i += 3;
-			o += 4;
-		}
-		if (i < n) {
-			var v = b.get(i) << 16 | (i + 1 < n ? b.get(i + 1) << 8 : 0);
-			out.set(o, chars.charCodeAt(v >> 18));
-			out.set(o + 1, chars.charCodeAt((v >> 12) & 63));
-			out.set(o + 2, i + 1 < n ? chars.charCodeAt((v >> 6) & 63) : "=".code);
-			out.set(o + 3, "=".code);
-		}
-		return out.toString();
+	static function chars(b:haxe.io.Bytes):String {
+		final s = new StringBuf();
+		for (i in 0...b.length) s.addChar(b.get(i));
+		return s.toString();
 	}
-
-	static var pairs:Null<haxe.ds.Vector<Int>> = null;
 	#end
 }

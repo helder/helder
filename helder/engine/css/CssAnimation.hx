@@ -10,6 +10,7 @@ import helder.engine.css.CssTerm;
 @:structInit class CssAnimationTiming {
 	public var name:String;
 	public var duration:Float;
+	public var auto:Bool;
 	public var delay:Float;
 	public var iterations:Float;
 	public var direction:String;
@@ -34,6 +35,8 @@ typedef CssAnimationFrames = Map<Int, Array<CssAnimationFrame>>;
 	public var value:Array<CssTerm>;
 	public var easing:Null<CssEasing>;
 	public var composite:Null<String> = null;
+	// (the timeline's range its offset is in: "entry"; null: the animation's own)
+	public var range:Null<String> = null;
 }
 
 // CSS animations' model (Animations 1, Web Animations 1 §4): the
@@ -78,6 +81,7 @@ class CssAnimation {
 			out.push({
 				name: name,
 				duration: auto ? (iterations == 0 ? 0 : 1 / iterations) : Math.max(0, seconds(at(durations, k))),
+				auto: auto,
 				delay: auto ? 0 : seconds(at(delays, k)),
 				iterations: iterations,
 				direction: word(at(directions, k), "normal"),

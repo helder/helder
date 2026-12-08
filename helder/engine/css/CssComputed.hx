@@ -157,7 +157,7 @@ class CssComputed {
 
 	// (Easing 2 §2.1.1: canonicalize linear() stops, expanding double percentages and filling missing ones)
 	static function linearEasing(args:Array<CssTerm>):CssTerm {
-		var stops:Array<{v:Float, p:Null<Float>}> = [];
+		var stops:Array<LinearStop> = [];
 		for (layer in CssText.layers(args)) {
 			var v:Null<Float> = null, ps:Array<Float> = [];
 			for (t in layer) switch t {
@@ -411,4 +411,9 @@ class CssComputed {
 			case Dimension(v, "px") if (v > 1): Dimension(Math.ffloor(v), "px");
 			case _: t;
 		}
+}
+
+@:structInit private class LinearStop {
+	public var v:Float;
+	public var p:Null<Float>;
 }

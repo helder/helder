@@ -33,7 +33,7 @@ enum ColorPaint {
 @:structInit
 class ColorLine {
 	public var extend:Int;
-	public var stops:Array<{offset:Float, entry:Int, alpha:Float}>;
+	public var stops:Array<ColorStop>;
 }
 
 class ColorPaints {
@@ -42,4 +42,10 @@ class ColorPaints {
 	public static inline var PAD = 0;
 	public static inline var REPEAT = 1;
 	public static inline var REFLECT = 2;
+}
+
+@:structInit class ColorStop {
+	public var offset:Float;
+	public var entry:Int;
+	public var alpha:Float;
 }

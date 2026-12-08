@@ -34,7 +34,7 @@ class SvgData {
 	public static function read(b:Bytes):Svg {
 		var r = new FrameInput(b);
 		var w = r.float(0), h = r.float(1);
-		var vb = r.bool() ? {x: r.float(2), y: r.float(3), w: r.float(4), h: r.float(5)} : null;
+		var vb:Null<helder.engine.ui.svg.Svg.SvgBox> = r.bool() ? {x: r.float(2), y: r.float(3), w: r.float(4), h: r.float(5)} : null;
 		var ax:Null<Float> = null, ay:Null<Float> = null;
 		if (r.bool()) {
 			ax = r.float(6);

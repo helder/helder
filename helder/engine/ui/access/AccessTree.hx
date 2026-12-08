@@ -175,7 +175,7 @@ class AccessTree {
 
 	// what changed since prev (null: everything): the nodes new or changed,
 	// the ids gone, the root and the focus
-	public function changes(prev:Null<AccessTree>):{nodes:Array<AccessNode>, removed:Array<Int>, root:Int, focus:Int} {
+	public function changes(prev:Null<AccessTree>):AccessChanges {
 		var changed = [], removed = [];
 		for (id in order) {
 			var a = nodes.get(id), b = prev == null ? null : prev.nodes.get(id);
@@ -216,4 +216,11 @@ class AccessTree {
 			removed: c.removed
 		});
 	}
+}
+
+@:structInit class AccessChanges {
+	public var nodes:Array<AccessNode>;
+	public var removed:Array<Int>;
+	public var root:Int;
+	public var focus:Int;
 }

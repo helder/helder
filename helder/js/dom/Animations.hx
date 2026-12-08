@@ -33,6 +33,7 @@ import helder.engine.dom.ShadowRoot;
 import helder.engine.dom.ShadowRoot.StyleSheetData;
 import helder.engine.dom.TransitionEvent;
 import helder.engine.ui.box.Motions;
+import helder.engine.ui.box.Timelines;
 import helder.js.Builtins;
 import helder.js.Lib.*;
 import helder.js.Objects;
@@ -43,14 +44,15 @@ import helder.js.dom.Bind.JsDom;
 
 using StringTools;
 
+// (its times as a script sees them: milliseconds, or a scroll timeline's CSSUnitValue)
 typedef AnimationPlaybackEventInit = helder.engine.dom.Event.EventInit & {
-	var ?currentTime:Null<Float>;
-	var ?timelineTime:Null<Float>;
+	var ?currentTime:Dynamic;
+	var ?timelineTime:Dynamic;
 }
 
 class AnimationPlaybackEvent extends Event {
-	public final currentTime:Null<Float>;
-	public final timelineTime:Null<Float>;
+	public final currentTime:Dynamic;
+	public final timelineTime:Dynamic;
 
 	public function new(type:String, ?init:AnimationPlaybackEventInit) {
 		super(type, init);
@@ -72,6 +74,8 @@ class AnimationPlaybackEvent extends Event {
 	public var easing:CssEasing;
 	public var composite:String;
 	public var props:Array<KeyframeProp>;
+	// (an offset in a timeline's range, "entry 20%": its terms, what offset it is now resolved as it is shown)
+	public var range:Null<Array<CssTerm>> = null;
 }
 
 @:structInit class ComputedTiming {
@@ -139,7 +143,24 @@ class EffectTiming {
 		return sum < 0.0 ? 0.0 : sum;
 	}
 
-	public function compute(localTime:Null<Float>, backwards:Bool):ComputedTiming {
+	// on a timeline with an end (Web Animations 2 §4.4.6): its times as shares of all, an auto or endless duration what
+	// is left of it an iteration
+	public function over(all:Float):EffectTiming {
+		var t = copy(), end = endTime();
+		if (duration < 0 || !Math.isFinite(end)) {
+			t.delay = t.endDelay = 0;
+			t.duration = Math.isFinite(iterations) && iterations > 0 ? all / iterations : 0;
+		} else {
+			var k = end == 0 ? 0 : all / end;
+			t.delay *= k;
+			t.endDelay *= k;
+			t.duration *= k;
+		}
+		return t;
+	}
+
+	// (edge: at an end of its scroll timeline, still in its active phase)
+	public function compute(localTime:Null<Float>, backwards:Bool, edge = false):ComputedTiming {
 		var ef = effectiveFill();
 		var dur = intrinsicDuration();
 		var ad = activeDuration();
@@ -152,9 +173,9 @@ class EffectTiming {
 		if (localTime != null) {
 			var beforeB = Math.max(Math.min(delay, et), 0.0);
 			var afterB = Math.max(Math.min(delay + ad, et), 0.0);
-			if (localTime < beforeB || (backwards && localTime == beforeB)) {
+			if (localTime < beforeB || (backwards && localTime == beforeB && !edge)) {
 				phase = 1; // before
-			} else if (localTime > afterB || (!backwards && localTime == afterB)) {
+			} else if (localTime > afterB || (!backwards && localTime == afterB && !edge)) {
 				phase = 3; // after
 			} else {
 				phase = 2; // active
@@ -247,6 +268,52 @@ class AnimTimeline {
 		var t = st.currentDocTime();
 		return t - originTime;
 	}
+
+	// whether a scroll drives it: its times shares of its length, 0 to 100
+	public var driven(get, never):Bool;
+
+	function get_driven():Bool
+		return false;
+
+	public function span():Null<Span>
+		return null;
+}
+
+// A script's or a style's scroll timeline (ScrollTimeline; ViewTimeline with a subject), read once a frame.
+class ScrollDriven extends AnimTimeline {
+	public final on:Timeline;
+	var read:Null<Span> = null;
+	var frame = -1;
+
+	public function new(doc:Document, on:Timeline) {
+		super(doc);
+		this.on = on;
+	}
+
+	override function get_driven()
+		return true;
+
+	override function isActive():Bool
+		return super.isActive() && span() != null;
+
+	override function currentTime():Null<Float> {
+		var s = span();
+		return s == null ? null : percent(s, s.offset);
+	}
+
+	override function span():Null<Span> {
+		if (frame != Animations.frame) {
+			frame = Animations.frame;
+			read = Animations.measure(on);
+		}
+		return read;
+	}
+
+	// (an offset in pixels as a share of it)
+	public static function percent(s:Span, px:Float):Float {
+		var all = s.range("cover");
+		return all[1] == all[0] ? 0 : (px - all[0]) / (all[1] - all[0]) * 100;
+	}
 }
 
 @:structInit private class ComputedFrame {
@@ -289,10 +356,19 @@ class AnimEffect {
 		if (animation != null) Animations.registerAnim(animation);
 	}
 
+	// its timing on its animation's timeline
+	public function timed():EffectTiming {
+		if (animation == null || !animation.driven) return timing;
+		var r = animation.range();
+		return timing.over(Math.max(0, r[1] - r[0]));
+	}
+
 	public function computeTiming():ComputedTiming {
 		var localTime:Null<Float> = animation != null ? animation.getCurrentTime() : null;
 		var backwards = animation != null && animation.playbackRate < 0;
-		return timing.compute(localTime, backwards);
+		var t = timed(), end = t.delay + t.activeDuration();
+		if (t != timing && localTime != null) localTime = Math.abs(localTime - end) < 1e-9 ? end : Math.abs(localTime - t.delay) < 1e-9 ? t.delay : localTime;
+		return t.compute(localTime, backwards, animation != null && animation.edge());
 	}
 }
 
@@ -319,6 +395,15 @@ class WebAnimation extends EventTarget {
 	public var pendingTask:Int = 0;
 	public var replaceState:String = "active";
 	public var autoRemove = false;
+	// where it starts and ends on a scroll timeline (animation-range-start's and -end's terms; none: normal), its start
+	// time kept there until a script sets one (Web Animations 2's auto align start time)
+	public var rangeStart:Array<CssTerm> = [];
+	public var rangeEnd:Array<CssTerm> = [];
+	public var aligned = false;
+	public var driven(get, never):Bool;
+
+	inline function get_driven():Bool
+		return timeline != null && timeline.driven;
 
 	public var readyPromise:JsPromise;
 	public var readyResolved:Bool = true;
@@ -337,6 +422,9 @@ class WebAnimation extends EventTarget {
 	public var cssKeyframesOverridden:Bool = false;
 	public var cssCompositeOverridden:Bool = false;
 	public var cssEffectOverridden:Bool = false;
+	public var cssTimelineOverridden:Bool = false;
+	// (1: its start, 2: its end)
+	public var cssRangeOverridden:Int = 0;
 
 	// (the page's transition or animation it stands for: Motions.Motion's key)
 	public var motion:Null<{}> = null;
@@ -379,14 +467,50 @@ class WebAnimation extends EventTarget {
 		return pendingPlaybackRate != null ? pendingPlaybackRate : playbackRate;
 
 	public function associatedEffectEnd():Float
-		return effect == null ? 0.0 : effect.timing.endTime();
+		return effect == null ? 0.0 : effect.timed().endTime();
+
+	// its range on its scroll timeline, in its percents
+	public function range():Array<Float> {
+		var s = timeline.span();
+		return s == null ? [0.0, 100] : [ScrollDriven.percent(s, s.at(rangeStart, 0)), ScrollDriven.percent(s, s.at(rangeEnd, 1))];
+	}
+
+	// whether it is where its scroller starts or ends (Web Animations 2 §4.5.5)
+	public function edge():Bool {
+		var s = driven && playbackRate != 0 && (startTime != null || holdTime != null) ? timeline.span() : null;
+		if (s == null) return false;
+		var t = startTime != null ? timeline.currentTime() : holdTime / playbackRate;
+		// (held at its end, the scroll past it: not there)
+		if (startTime != null && holdTime != null && Math.abs((t - startTime) * playbackRate - holdTime) > 1e-9) return false;
+		return Math.abs(t - ScrollDriven.percent(s, 0)) < 1e-9 || Math.abs(t - ScrollDriven.percent(s, s.max)) < 1e-9;
+	}
+
+	// its start time where its range starts (or ends, backwards)
+	public function align() {
+		// (reading the layout may style anew, and change what it follows)
+		if (!aligned || !driven || timeline.currentTime() == null || !aligned || !driven) return;
+		if (pendingTask == PENDING_NONE && startTime == null) return;
+		if (pendingTask == PENDING_PAUSE && holdTime != null) return;
+		startTime = range()[effectivePlaybackRate() >= 0 ? 0 : 1];
+		holdTime = null;
+	}
+
+	// whether it needs frames (one a scroll drives: that its timeline is there, then a scroll's or a layout's)
+	public function ticks():Bool
+		return (pendingTask != PENDING_NONE || !driven && playState() == "running") && timeline != null && timeline.isActive();
+
+	// (a time of its timeline's as a script sees it)
+	public function seen(t:Null<Float>):Dynamic
+		return t == null ? null : driven ? Units.make(t, "percent") : (t : Dynamic);
 
 	public function getCurrentTime():Null<Float> {
 		if (holdTime != null) return holdTime;
 		if (timeline == null || startTime == null) return null;
 		var tl = timeline.currentTime();
 		if (tl == null) return null;
-		return (tl - startTime) * playbackRate;
+		var at = (tl - startTime) * playbackRate;
+		// (a scroll's, in pixels once: its ends where they are)
+		return driven && Math.abs(at) < 1e-9 ? 0.0 : at;
 	}
 
 	public function playState():String {
@@ -403,6 +527,7 @@ class WebAnimation extends EventTarget {
 
 	public function isRelevant():Bool {
 		if (effect == null) return false;
+		if (driven) return playState() != "idle";
 		var ct = effect.computeTiming();
 		var activeOrBefore = ct.phase == 2 || (ct.phase == 1 && playbackRate >= 0) || (ct.phase == 3 && playbackRate < 0);
 		var inEffect = ct.progress != null;
@@ -442,8 +567,27 @@ class WebAnimation extends EventTarget {
 		if (timeline == newTl) return;
 		var prevCt = getCurrentTime();
 		var prevPhase = effect != null ? effect.computeTiming().phase : 0;
+		var was = playState(), from = driven, end = associatedEffectEnd();
+				var at:Null<Float> = prevCt == null ? null : end == 0 || !Math.isFinite(end) ? 0.0 : prevCt / end;
 		timeline = newTl;
-		if (timeline == null) {
+		if (driven) {
+			applyPendingPlaybackRate();
+			aligned = true;
+			startTime = null;
+			holdTime = null;
+			if (was == "running" || was == "finished") {
+				if (readyResolved) {
+					readyPromise = new JsPromise(Promises.PromiseProto);
+					readyResolved = false;
+				}
+				pendingTask = PENDING_PLAY;
+			} else if (was == "paused" && at != null) holdTime = at * associatedEffectEnd();
+			if (pendingTask != PENDING_NONE) Animations.schedulePending(this);
+		} else if (from) {
+			aligned = false;
+			if (at != null) setCurrentTime(at * associatedEffectEnd());
+			if (pendingTask != PENDING_NONE && timeline != null) Animations.schedulePending(this);
+		} else if (timeline == null) {
 			if (startTime != null) holdTime = null;
 		} else if (timeline.currentTime() != null) {
 			if (pendingTask != PENDING_NONE) Animations.schedulePending(this);
@@ -491,6 +635,7 @@ class WebAnimation extends EventTarget {
 
 	public function setCurrentTime(seekTime:Null<Float>) {
 		silentlySetCurrentTime(seekTime);
+		aligned = false;
 		if (pendingTask == PENDING_PAUSE) {
 			holdTime = seekTime;
 			applyPendingPlaybackRate();
@@ -504,6 +649,7 @@ class WebAnimation extends EventTarget {
 	}
 
 	public function setStartTime(newStartTime:Null<Float>) {
+		aligned = false;
 		var tlTime = timeline != null ? timeline.currentTime() : null;
 		if (tlTime == null && newStartTime != null) {
 			holdTime = null;
@@ -528,9 +674,13 @@ class WebAnimation extends EventTarget {
 
 	public function setPlaybackRate(newRate:Float) {
 		pendingPlaybackRate = null;
-		var prevCt = getCurrentTime();
+		var prevCt = getCurrentTime(), back = playbackRate < 0;
 		playbackRate = newRate;
-		if (prevCt != null) {
+		if (driven) {
+			if (back != (newRate < 0) && startTime != null) startTime = associatedEffectEnd() - startTime;
+			updateFinishedState(false, false);
+			Animations.registerAnim(this);
+		} else if (prevCt != null) {
 			setCurrentTime(prevCt);
 		}
 	}
@@ -564,11 +714,16 @@ class WebAnimation extends EventTarget {
 		var effRate = effectivePlaybackRate();
 		var endT = associatedEffectEnd();
 		var ct = getCurrentTime();
-		var hasFiniteTimeline = true;
-		var aborted = false;
 
 		var seekTime:Null<Float> = null;
-		if (effRate > 0 && (ct == null || (autoRewind && (ct < 0.0 || ct >= endT)))) {
+		if (driven) {
+			// (kept where it is until it is ready, then where the scroll is)
+			if (autoRewind || ct == null) {
+				aligned = true;
+				startTime = null;
+				holdTime = ct;
+			}
+		} else if (effRate > 0 && (ct == null || (autoRewind && (ct < 0.0 || ct >= endT)))) {
 			seekTime = 0.0;
 		} else if (effRate < 0 && (ct == null || (autoRewind && (ct <= 0.0 || ct > endT)))) {
 			if (!Math.isFinite(endT)) {
@@ -585,12 +740,6 @@ class WebAnimation extends EventTarget {
 		}
 
 		var hasPending = pendingTask != PENDING_NONE;
-		if (holdTime == null && startTime == null) {
-			// Nothing to play
-		}
-		if (pendingTask == PENDING_PAUSE && holdTime == null && startTime != null) {
-			// Resuming from pause-pending without seek
-		}
 		if (hasPending || startTime == null || pendingPlaybackRate != null) {
 			if (readyResolved) {
 				readyPromise = new JsPromise(Promises.PromiseProto);
@@ -610,7 +759,8 @@ class WebAnimation extends EventTarget {
 		var effRate = effectivePlaybackRate();
 		var endT = associatedEffectEnd();
 		if (ct == null) {
-			if (effRate >= 0.0) {
+			if (driven) aligned = true;
+			else if (effRate >= 0.0) {
 				holdTime = 0.0;
 			} else if (!Math.isFinite(endT)) {
 				throw new DOMException("Failed to execute 'pause' on 'Animation': Cannot pause reversed Animation with infinite target effect end.", "InvalidStateError");
@@ -638,6 +788,7 @@ class WebAnimation extends EventTarget {
 			throw new DOMException("Failed to execute 'finish' on 'Animation': Cannot finish Animation with an infinite target effect end.", "InvalidStateError");
 		}
 		applyPendingPlaybackRate();
+		aligned = false;
 		var limit = effRate > 0.0 ? endT : 0.0;
 		var tlTime = timeline != null ? timeline.currentTime() : null;
 		holdTime = limit;
@@ -646,8 +797,7 @@ class WebAnimation extends EventTarget {
 		} else {
 			startTime = tlTime - (limit / playbackRate);
 		}
-		if (pendingTask != PENDING_NONE) {
-			applyPendingPlaybackRate();
+		if (pendingTask != PENDING_NONE && startTime != null) {
 			pendingTask = PENDING_NONE;
 			resolveReady();
 		}
@@ -699,7 +849,7 @@ class WebAnimation extends EventTarget {
 			throw new DOMException("Failed to execute 'reverse' on 'Animation': Cannot reverse an animation with no active timeline.", "InvalidStateError");
 		}
 		var origPending = pendingPlaybackRate;
-		var newRate = -effectivePlaybackRate();
+		var newRate = effectivePlaybackRate() == 0 ? 0.0 : -effectivePlaybackRate();
 		pendingPlaybackRate = newRate;
 		try {
 			play(true);
@@ -716,10 +866,11 @@ class WebAnimation extends EventTarget {
 		if (tlTime == null) return;
 		// Use timeline's current time for readyTime (accounts for originTime)
 		var rt = tlTime;
+		align();
 		pendingTask = PENDING_NONE;
 		if (task == PENDING_PLAY) {
 			var prevHold = holdTime;
-			var prevStart = startTime;
+			var prevStart = startTime, at = prevStart == null ? 0.0 : (rt - prevStart) * playbackRate;
 			applyPendingPlaybackRate();
 			if (prevHold != null) {
 				if (playbackRate == 0.0) {
@@ -729,8 +880,9 @@ class WebAnimation extends EventTarget {
 					holdTime = null;
 				}
 			} else if (prevStart != null) {
-				var ct = (rt - prevStart) * playbackRate;
-				if (playbackRate != 0.0) startTime = rt - (ct / playbackRate);
+				// (its current time kept as its rate changes)
+				if (aligned && driven) {} else if (playbackRate == 0.0) holdTime = at;
+				else startTime = rt - at / playbackRate;
 			} else {
 				startTime = rt;
 			}
@@ -775,15 +927,26 @@ class WebAnimation extends EventTarget {
 		previousCurrentTime = getCurrentTime();
 		var state = playState();
 		if (state == "finished" && !finishedResolved) {
-			finishedResolved = true;
-			Promises.resolve(finishedPromise, script);
-			var ct = getCurrentTime();
-			var tlTime = timeline != null ? timeline.currentTime() : null;
-			queuePlaybackEvent("finish", ct, tlTime);
+			if (synchronously) return finished();
+			if (finishing) return;
+			finishing = true;
+			Promises.enqueue(() -> {
+				finishing = false;
+				if (!finishedResolved && playState() == "finished") finished();
+			});
 		} else if (state != "finished" && finishedResolved) {
 			finishedResolved = false;
 			finishedPromise = new JsPromise(Promises.PromiseProto);
 		}
+	}
+
+	// (its finish notification: queued as it ends, so that one seeked back at once has none)
+	var finishing = false;
+
+	function finished() {
+		finishedResolved = true;
+		Promises.resolve(finishedPromise, script);
+		queuePlaybackEvent("finish", getCurrentTime(), timeline != null ? timeline.currentTime() : null);
 	}
 
 	// (a local time on its timeline)
@@ -791,7 +954,7 @@ class WebAnimation extends EventTarget {
 		return startTime == null || playbackRate == 0 ? timeline?.currentTime() ?? 0.0 : startTime + local / playbackRate;
 
 	function queuePlaybackEvent(type:String, ct:Null<Float>, tlTime:Null<Float>) {
-		var ev = new AnimationPlaybackEvent(type, {bubbles: false, cancelable: false, currentTime: ct, timelineTime: tlTime});
+		var ev = new AnimationPlaybackEvent(type, {bubbles: false, cancelable: false, currentTime: seen(ct), timelineTime: seen(tlTime)});
 		ev.isTrusted = true;
 		ev.script = Events.object(ev, proto("AnimationPlaybackEvent"));
 		Animations.queueEvent(this, ev, this, type == "finish" ? due(associatedEffectEnd()) : Math.NEGATIVE_INFINITY);
@@ -929,6 +1092,7 @@ class AnimDocState {
 	public final trackedEls:Array<Element> = [];
 	public final trackedSet = new ObjectMap<Element, Bool>();
 	public final animatedTargets = new ObjectMap<Element, Bool>();
+	public var followed = false;
 
 	public var lastDocVer = -1;
 	public var lastSheetVer = -1;
@@ -989,13 +1153,16 @@ class Animations {
 	static final activeDocs:Array<AnimDocState> = [];
 	static final pendingAnims:Array<WebAnimation> = [];
 	static final pendingCssEventAnims:Array<WebAnimation> = [];
-	static final eventQueue:Array<{target:EventTarget, event:Event, anim:WebAnimation, at:Float, order:Int}> = [];
+	static final eventQueue:Array<Queued> = [];
 	static var eventFlushScheduled = false;
 	static var syncing = false;
+	// (the frame: what scroll timelines are read once in)
+	public static var frame(default, null) = 0;
 
 	// Hook wired by Styles.hx so Animations can obtain CssStyles for any document
 	@:noCompletion public static var ensureStylesHook:Null<Document->CssStyles> = null;
 
+	static final AXES = helder.core.Embed.words(["block", "inline", "x", "y"]);
 	static final FILL_MODES = helder.core.Embed.words(["none", "forwards", "backwards", "both", "auto"]);
 	static final DIRECTIONS = helder.core.Embed.words(["normal", "reverse", "alternate", "alternate-reverse"]);
 	static final COMPOSITES = helder.core.Embed.words(["replace", "add", "accumulate"]);
@@ -1012,6 +1179,52 @@ class Animations {
 		return st;
 	}
 
+	// a timeline in pixels now (its document's page, or the headless layout's)
+	@:access(helder.js.dom.Frames)
+	public static function measure(t:Timeline):Null<Span> {
+		var from = t.subject ?? t.source, doc = from == null ? Dom.document : from.ownerDocument;
+		if (doc == null || !t.given || from != null && !from.isConnected) return null;
+		var source = scroller(t), vertical = false, host = doc.host, inset = t.inset;
+		if (source != null && Frames.isViewportScroller(source, doc)) source = null;
+		var on:Timeline = source == t.source ? t : {source: source, axis: t.axis, subject: t.subject, inset: inset};
+		function layout(el:Null<Element>):Null<Array<Float>> {
+			if (el == null) return null;
+			if (host != null) return host.layout(el);
+			var m = Frames.metricsOf(el);
+			return m == null || m.rects.length == 0 ? null : Frames.unionRects(m.rects).concat(m.border);
+		}
+		var area:Null<Array<Float>> = null;
+		if (host != null) {
+			if (!Frames.observing) host.flush();
+			area = host.scrollArea(source);
+		} else if (Frames.headless != null) {
+			var root = doc.documentElement, el = source ?? root, m = el == null ? null : Frames.metricsOf(el);
+			vertical = m != null && Frames.isVerticalMode(m.writingMode);
+			if (m != null && (source == null || m.isScrollContainer && !m.isInline)) {
+				var size = source == null ? Frames.headless.rootScrollSize(doc) : null, s = source == null ? Frames.getWinScroll(doc) : null;
+				area = source == null ? [Frames.viewportSize(true, doc), Frames.viewportSize(false, doc), size.w, size.h, s.x, s.y, 1]
+					: [Frames.clientSizeFromMetrics(el, m, true), Frames.clientSizeFromMetrics(el, m, false), m.scrollWidth, m.scrollHeight, Frames.getElScroll(el, true), Frames.getElScroll(el, false), 1];
+			}
+		}
+		return Timelines.span(on, t.axis == "x" || t.axis != "y" && (t.axis == "inline") != vertical, area, layout(t.subject), layout(source));
+	}
+
+	// (doc's scrolls and layouts: a frame for the animations they drive)
+	static function follows(doc:Document) {
+		var st = stateFor(doc);
+		if (st.followed) return;
+		st.followed = true;
+		doc.addEventListener("scroll", _ -> moved(doc), {capture: true, passive: true});
+		Motions.laid = moved;
+	}
+
+	static function moved(doc:Document) {
+		var st:Null<AnimDocState> = cast doc.animations;
+		if (st == null || !st.followed || !Lambda.exists(st.all, a -> a.driven)) return;
+		touchActiveDoc(st);
+		Frames.requestFrame();
+	}
+
 	static function touchActiveDoc(st:AnimDocState) {
 		if (!activeDocs.contains(st)) activeDocs.push(st);
 	}
@@ -1024,6 +1237,7 @@ class Animations {
 		if (doc == null) return;
 		var st = stateFor(doc);
 		if (!st.all.contains(anim)) st.all.push(anim);
+		if (anim.driven) follows(doc);
 		if (anim.effect != null && anim.effect.target != null) st.animatedTargets.set(anim.effect.target, true);
 		if (live(doc) || anim.pendingTask != WebAnimation.PENDING_NONE || anim.playState() == "running") {
 			touchActiveDoc(st);
@@ -1078,16 +1292,14 @@ class Animations {
 	}
 
 	static function hasPendingFrames():Bool {
-		if (pendingAnims.length > 0 || pendingCssEventAnims.length > 0 || eventQueue.length > 0) return true;
-		for (st in activeDocs) {
-			for (a in st.all) {
-				if (a.timeline != null && a.timeline.isActive() && (a.pendingTask != WebAnimation.PENDING_NONE || a.playState() == "running")) {
-					return true;
-				}
-			}
-		}
+		if (waiting()) return true;
+		for (st in activeDocs) if (Lambda.exists(st.all, a -> a.ticks())) return true;
 		return false;
 	}
+
+	static function waiting():Bool
+		return pendingCssEventAnims.length > 0 || eventQueue.length > 0 || Lambda.exists(pendingAnims, a -> !a.driven || a.timeline.isActive());
+
 
 	static function syncIfCss(anim:Null<WebAnimation>) {
 		if (anim == null || anim.owningElement == null || ensureStylesHook == null) return;
@@ -1098,17 +1310,14 @@ class Animations {
 
 	public static function needsTick(doc:Null<Document>):Bool {
 		if (doc == null) return false;
-		if (pendingAnims.length > 0 || pendingCssEventAnims.length > 0 || eventQueue.length > 0) return true;
+		if (waiting()) return true;
 		var st:Null<AnimDocState> = cast doc.animations;
 		if (st != null) {
 			var gv = StyleSheetData.globalVersion;
 			var dirty = st.lastDocVer != doc.version || st.lastWalkVer != doc.version || st.lastSheetVer != doc.sheetVersion
 				|| st.lastGlobalSheetVer != gv || st.lastShadowVer != doc.shadowVersion || st.lastStateVer != doc.stateVersion;
 			if (dirty && (st.all.length > 0 || st.trackedEls.length > 0 || docHasAnimMarkup(doc))) return true;
-			for (a in st.all) {
-				if (a.timeline != null && a.timeline.isActive() && (a.pendingTask != WebAnimation.PENDING_NONE || a.playState() == "running")) return true;
-			}
-			return false;
+			return Lambda.exists(st.all, a -> a.ticks());
 		}
 		// Document hasn't initialized animations yet: check if DOM has any style/animation attributes
 		return docHasAnimMarkup(doc);
@@ -1148,6 +1357,7 @@ class Animations {
 	}
 
 	static function onFrame(ms:Float) {
+		frame++;
 		// 1. Update timeline timestamps for all active documents (including Dom.document)
 		if (Dom.document != null && Dom.document.animations != null) {
 			touchActiveDoc(stateFor(Dom.document));
@@ -1163,6 +1373,7 @@ class Animations {
 		var keep:Array<AnimDocState> = [];
 		for (st in activeDocs.copy()) {
 			if (st.doc != Dom.document && st.doc.defaultView == null) continue;
+			for (a in st.all) a.align();
 			if (live(st.doc)) paint(st);
 			else if (ensureStylesHook != null) {
 				var gv = StyleSheetData.globalVersion;
@@ -1172,9 +1383,10 @@ class Animations {
 			}
 			var anyActive = false;
 			for (a in st.all.copy()) {
-				a.updateFinishedState(false, false);
+				// (its finish among this frame's events)
+				a.updateFinishedState(false, true);
 				a.checkCssEvents(false);
-				if (a.pendingTask != WebAnimation.PENDING_NONE || a.playState() == "running") anyActive = true;
+				if (a.driven || a.pendingTask != WebAnimation.PENDING_NONE || a.playState() == "running") anyActive = true;
 			}
 			if (anyActive || st.doc == Dom.document) keep.push(st);
 		}
@@ -1226,7 +1438,7 @@ class Animations {
 				a.shownOn = target;
 				if (ef != null) ef.changed = false;
 			}
-			if (at == null && a.pendingTask == WebAnimation.PENDING_NONE && (a.finishedResolved || a.playState() == "idle")) {
+			if (at == null && a.pendingTask == WebAnimation.PENDING_NONE && (!a.driven && a.finishedResolved || a.playState() == "idle")) {
 				st.all.remove(a);
 				if (target != null && !Lambda.exists(st.all, x -> x.effect != null && x.effect.target == target)) st.animatedTargets.remove(target);
 			}
@@ -1259,11 +1471,22 @@ class Animations {
 			else {
 				var built = buildCssKeyframes(m.styles(), r.el, r.animation.name, r.base);
 				if (built == null) continue;
-				anim = makeCssAnimation(st, r.el, null, r.animation, r.base, built, 0);
+				anim = makeCssAnimation(st, m.styles(), r.el, null, r.animation, r.base, built, 0);
 			}
 			anim.motion = r.key;
 			anim.pendingTask = WebAnimation.PENDING_NONE;
 			anim.resolveReady();
+			if (r.animation?.timeline != null) {
+				// (its scroll timeline's, where that is)
+				anim.startTime = 0;
+				anim.aligned = true;
+				anim.align();
+				if (r.paused >= 0) {
+					anim.holdTime = anim.getCurrentTime();
+					anim.startTime = null;
+				}
+				continue;
+			}
 			anim.holdTime = r.paused >= 0 ? r.paused * 1000 : null;
 			anim.startTime = r.paused >= 0 ? null : Frames.nowTimestamp() - st.originOffset - (helder.engine.ui.Clock.now - r.begin) * 1000;
 		}
@@ -1314,7 +1537,7 @@ class Animations {
 						if (isCovered) {
 							a.replaceState = "removed";
 							var tlTime = a.timeline != null ? a.timeline.currentTime() : null;
-							var ev = new AnimationPlaybackEvent("remove", {bubbles: false, cancelable: false, currentTime: a.getCurrentTime(), timelineTime: tlTime});
+							var ev = new AnimationPlaybackEvent("remove", {bubbles: false, cancelable: false, currentTime: a.seen(a.getCurrentTime()), timelineTime: a.seen(tlTime)});
 							ev.isTrusted = true;
 							ev.script = Events.object(ev, proto("AnimationPlaybackEvent"));
 							queueEvent(a, ev, a);
@@ -1354,8 +1577,9 @@ class Animations {
 			var d = dict(arg(a, 1));
 			var ctVal:Dynamic = member(d, "currentTime");
 			var ttVal:Dynamic = member(d, "timelineTime");
-			var ct:Null<Float> = absent(ctVal) || ctVal == null ? null : finiteNum(ctVal, "currentTime");
-			var tt:Null<Float> = absent(ttVal) || ttVal == null ? null : finiteNum(ttVal, "timelineTime");
+			function time(v:Dynamic):Dynamic
+				return absent(v) || v == null ? null : Units.of(v) != null ? v : (finiteNum(v, "time") : Dynamic);
+			var ct:Dynamic = time(ctVal), tt:Dynamic = time(ttVal);
 			var e = new AnimationPlaybackEvent(str(a[0]), {
 				bubbles: memberBool(d, "bubbles"),
 				cancelable: memberBool(d, "cancelable"),
@@ -1367,21 +1591,16 @@ class Animations {
 			e.script = o;
 			return o;
 		});
-		attr(ape, "currentTime", t -> {
-			var v = self(t, AnimationPlaybackEvent).currentTime;
-			return v == null ? null : (v : Dynamic);
-		});
-		attr(ape, "timelineTime", t -> {
-			var v = self(t, AnimationPlaybackEvent).timelineTime;
-			return v == null ? null : (v : Dynamic);
-		});
+		attr(ape, "currentTime", t -> self(t, AnimationPlaybackEvent).currentTime);
+		attr(ape, "timelineTime", t -> self(t, AnimationPlaybackEvent).timelineTime);
 
 		// 2. AnimationTimeline & DocumentTimeline
 		var at = iface("AnimationTimeline", null);
 		attr(at, "currentTime", t -> {
-			var v = self(t, AnimTimeline).currentTime();
-			return v == null ? null : (v : Dynamic);
+			var tl = self(t, AnimTimeline), v = tl.currentTime();
+			return v == null ? null : tl.driven ? Units.make(v, "percent") : (v : Dynamic);
 		});
+		attr(at, "duration", t -> self(t, AnimTimeline).driven ? Units.make(100, "percent") : null);
 		var dt = iface("DocumentTimeline", "AnimationTimeline", 0, (a, nt) -> {
 			var d = dict(arg(a, 0));
 			var otVal:Dynamic = member(d, "originTime");
@@ -1390,6 +1609,44 @@ class Animations {
 			var obj = new JsDom(protoFor(nt, "DocumentTimeline"), tl);
 			tl.script = obj;
 			return obj;
+		});
+
+		Units.setup();
+		function axis(d:Dynamic):String {
+			var v:Dynamic = member(d, "axis");
+			var a = absent(v) ? "block" : str(v);
+			if (!AXES.contains(a)) throw new DOMException("The provided value '" + a + "' is not a valid enum value of type ScrollAxis.", "TypeError");
+			return a;
+		}
+		function timeline(nt:Dynamic, name:String, doc:Document, on:Timeline):Dynamic {
+			var tl = new ScrollDriven(doc, on);
+			return tl.script = new JsDom(protoFor(nt, name), tl);
+		}
+		var sc = iface("ScrollTimeline", "AnimationTimeline", 0, (a, nt) -> {
+			var d = dict(arg(a, 0)), v:Dynamic = member(d, "source"), doc = Dom.here();
+			var source = absent(v) ? @:privateAccess Frames.scrollingElementOf(doc) : of(v, Element, "Element", true);
+			return timeline(nt, "ScrollTimeline", source?.ownerDocument ?? doc, {source: source, axis: axis(d), given: source != null});
+		});
+		attr(sc, "source", t -> {
+			var tl = self(t, ScrollDriven);
+			return wrap(tl.on.given && !lost(tl.on.subject) ? scroller(tl.on) ?? @:privateAccess Frames.scrollingElementOf(tl.doc) : null);
+		});
+		attr(sc, "axis", t -> self(t, ScrollDriven).on.axis);
+		var vt = iface("ViewTimeline", "ScrollTimeline", 0, (a, nt) -> {
+			var d = dict(arg(a, 0)), subject:Element = of(member(d, "subject"), Element, "Element"), doc = subject.ownerDocument;
+			var v:Dynamic = member(d, "inset"), text = absent(v) ? "auto" : Std.isOfType(v, JsArray) ? [for (i in 0...Std.int((v : JsArray).length)) insetOf(get(v, Std.string(i)))].join(" ") : insetOf(v);
+			var inset = computedTerms(subject, "view-timeline-inset", text);
+			if (inset == null || CssText.layers(inset).length != 1) throw new DOMException("Invalid inset '" + text + "'.", "TypeError");
+			return timeline(nt, "ViewTimeline", doc, {source: null, axis: axis(d), subject: subject, inset: inset});
+		});
+		op(sc, "getCurrentTime", 0, (t, a) -> {
+			var tl = self(t, ScrollDriven), s = tl.span(), r = s == null ? null : s.range(absent(arg(a, 0)) ? "cover" : str(a[0]));
+			return r == null || r[0] == r[1] ? null : Units.make((s.offset - r[0]) / (r[1] - r[0]) * 100, "percent");
+		});
+		attr(vt, "subject", t -> wrap(self(t, ScrollDriven).on.subject));
+		for (k in 0...2) attr(vt, k == 0 ? "startOffset" : "endOffset", t -> {
+			var s = self(t, ScrollDriven).span();
+			return s == null ? null : Units.make(s.range("cover")[k], "px");
 		});
 
 		// 3. AnimationEffect & KeyframeEffect
@@ -1402,14 +1659,14 @@ class Animations {
 		op(ae, "getComputedTiming", 0, (t, _) -> {
 			var ef = self(t, AnimEffect);
 			syncIfCss(ef.animation);
-			return computedTimingToJs(ef.computeTiming());
+			return computedTimingToJs(ef);
 		});
 		op(ae, "updateTiming", 0, (t, a) -> {
 			var ef = self(t, AnimEffect);
 			syncIfCss(ef.animation);
 			var opts:Dynamic = arg(a, 0);
 			if (!absent(opts) && opts != null) {
-				var mask = applyTimingDict(ef.timing, opts, true);
+				var mask = applyTimingDict(ef.timing, opts, true, ef.animation != null && ef.animation.driven);
 				if (ef.animation != null) {
 					ef.animation.cssTimingMask |= mask;
 					ef.animation.updateFinishedState(false, false);
@@ -1430,6 +1687,7 @@ class Animations {
 					easingStr: f.easingStr,
 					easing: f.easing,
 					composite: f.composite,
+					range: f.range,
 					props: f.props.copy()
 				}];
 				var ef = new AnimEffect(src.target, src.pseudoElement, src.timing.copy(), kfCopy);
@@ -1557,29 +1815,46 @@ class Animations {
 			anim.setEffect(ef);
 		});
 		attr(animProto, "timeline", t -> {
-			var tl = self(t, WebAnimation).timeline;
-			return tl == null ? null : tl.script;
+			var a = self(t, WebAnimation), tl = a.timeline;
+			syncIfCss(a);
+			return tl == null || a.kind == WebAnimation.KIND_CSS_ANIM && Std.isOfType(tl, ScrollDriven) && !(cast tl : ScrollDriven).on.given ? null : tl.script;
 		}, (t, v) -> {
 			var anim = self(t, WebAnimation);
 			var tl:Null<AnimTimeline> = (v == null || absent(v)) ? null : of(v, AnimTimeline, "AnimationTimeline");
+			anim.cssTimelineOverridden = true;
 			anim.setTimeline(tl);
 		});
+		for (k in 0...2) attr(animProto, k == 0 ? "rangeStart" : "rangeEnd", t -> {
+			var a = self(t, WebAnimation), terms = k == 0 ? a.rangeStart : a.rangeEnd;
+			return terms.length == 0 ? ("normal" : Dynamic) : rangeToJs(terms, k);
+		}, (t, v) -> {
+			var a = self(t, WebAnimation);
+			setRange(a, k, v);
+			a.cssRangeOverridden |= 1 << k;
+			a.align();
+			a.updateFinishedState(false, false);
+			registerAnim(a);
+		});
+		attr(animProto, "overallProgress", t -> {
+			var a = self(t, WebAnimation), at = a.getCurrentTime(), end = a.associatedEffectEnd();
+			return a.effect == null || at == null ? null : end == 0 ? (at < 0 ? 0.0 : 1.0) : !Math.isFinite(end) ? 0.0 : Math.min(1, Math.max(0, at / end));
+		});
 		attr(animProto, "startTime", t -> {
-			var v = self(t, WebAnimation).startTime;
-			return v == null ? null : (v : Dynamic);
+			var a = self(t, WebAnimation);
+			return a.seen(a.startTime);
 		}, (t, v) -> {
 			var anim = self(t, WebAnimation);
 			if (v == null || absent(v)) anim.setStartTime(null)
-			else anim.setStartTime(finiteNum(v, "startTime"));
+			else anim.setStartTime(timeOf(v, anim.driven, "startTime"));
 			if (anim.kind == WebAnimation.KIND_CSS_ANIM) anim.cssPlayStateOverridden = true;
 		});
 		attr(animProto, "currentTime", t -> {
-			var v = self(t, WebAnimation).getCurrentTime();
-			return v == null ? null : (v : Dynamic);
+			var a = self(t, WebAnimation);
+			return a.seen(a.getCurrentTime());
 		}, (t, v) -> {
 			var anim = self(t, WebAnimation);
 			if (v == null || absent(v)) anim.setCurrentTime(null)
-			else anim.setCurrentTime(finiteNum(v, "currentTime"));
+			else anim.setCurrentTime(timeOf(v, anim.driven, "currentTime"));
 		});
 		attr(animProto, "playbackRate", t -> (self(t, WebAnimation).playbackRate : Float), (t, v) -> {
 			self(t, WebAnimation).setPlaybackRate(finiteNum(v, "playbackRate"));
@@ -1754,6 +2029,10 @@ class Animations {
 				var obj = new JsDom(proto("Animation"), anim);
 				anim.script = obj;
 				anim.initReadyResolved();
+				if (!absent(opts) && isObject(opts)) for (k in 0...2) {
+					var v:Dynamic = get(opts, k == 0 ? "rangeStart" : "rangeEnd");
+					if (!absent(v)) setRange(anim, k, v);
+				}
 				anim.play(true);
 				return obj;
 			});
@@ -1786,6 +2065,75 @@ class Animations {
 		return n;
 	}
 
+	// (a time a script gave: milliseconds, a scroll timeline's percents)
+	static function timeOf(v:Dynamic, driven:Bool, name:String):Float {
+		var u = Units.of(v);
+		if (u == null && !driven) return finiteNum(v, name);
+		return switch u?.unit {
+			case "percent" if (driven): u.value;
+			case "number" | "ms" if (!driven): u.value;
+			case "s" if (!driven): u.value * 1000;
+			case _: throw new DOMException("Invalid " + name + ": " + (driven ? "a percentage is required." : "a time is required."), "TypeError");
+		}
+	}
+
+	static final RELATIVE = ~/[0-9.](r?(em|ex|ch|cap|ic|lh)|[sld]?v(w|h|i|b|min|max)|cq[a-z]+)\b/i;
+
+	// (a declaration's one value as el computes it, no font's or viewport's units in it; null: not valid)
+	static function computedTerms(el:Null<Element>, property:String, text:String):Null<Array<CssTerm>>
+		return RELATIVE.match(text) ? null : computed(el, property, text);
+
+	public static function computed(el:Null<Element>, property:String, text:String):Null<Array<CssTerm>> {
+		var ds = text.indexOf(";") >= 0 ? [] : CssSheet.attribute(property + ":" + text);
+		if (ds.length != 1 || ds[0].important) return null;
+		return switch ds[0].value {
+			case Terms(t) if (el == null || el.ownerDocument == null || ensureStylesHook == null): t;
+			case Terms(_):
+				var styles = ensureStylesHook(el.ownerDocument);
+				styles.cascaded([CssStyles.candidate(ds[0], Author, false, CssStyles.UNLAYERED, 0, 0)], styles.computed(el), null, false, false, el).terms(CssProperties.of(property));
+			case _: null;
+		}
+	}
+
+	// (a timeline's source: a subject's the one around it now)
+	static function scroller(t:Timeline):Null<Element> {
+		var el = t.subject, doc = el?.ownerDocument;
+		if (doc == null || ensureStylesHook == null) return t.source;
+		return Timelines.nearest(el, false, t.axis, ensureStylesHook(doc).computed.bind(_, null));
+	}
+
+	static function lost(subject:Null<Element>):Bool
+		return subject != null && (!subject.isConnected || ensureStylesHook != null && isDisplayNoneOrHiddenPseudo(subject, null, ensureStylesHook(subject.ownerDocument)));
+
+	static function insetOf(v:Dynamic):String
+		return Units.text(v) ?? str(v);
+
+	// (rangeStart's and rangeEnd's values: CSS text, a numeric value, {rangeName, offset})
+	static function rangeText(v:Dynamic):String {
+		var text = Units.text(v);
+		if (text != null || !isObject(v)) return text ?? str(v);
+		var name:Dynamic = get(v, "rangeName"), offset:Dynamic = get(v, "offset");
+		return (absent(name) || name == null ? "" : str(name) + " ") + (absent(offset) ? "" : Units.text(offset) ?? "none");
+	}
+
+	static function setRange(a:WebAnimation, k:Int, v:Dynamic) {
+		var text = rangeText(v), terms = computedTerms(a.effect?.target, k == 0 ? "animation-range-start" : "animation-range-end", text);
+		if (terms == null || CssText.layers(terms).length != 1) throw new DOMException("Invalid animation range '" + text + "'.", "TypeError");
+		if (terms.length == 1 && terms[0].match(Keyword("normal"))) terms = [];
+		if (k == 0) a.rangeStart = terms else a.rangeEnd = terms;
+	}
+
+	static function rangeToJs(terms:Array<CssTerm>, edge:Int):JsObject {
+		var o = new JsObject(Builtins.ObjectProto), name:Dynamic = null, offset:CssTerm = Percentage(edge * 100);
+		for (t in terms) switch t {
+			case Keyword(k): name = k;
+			case _: offset = t;
+		}
+		o.setOwn("rangeName", name, 0);
+		o.setOwn("offset", Units.term(offset), 0);
+		return o;
+	}
+
 	static function parsePseudoElement(raw:String):Null<String> {
 		if (raw == "") {
 			throw new DOMException("Failed to set pseudoElement: '' is not a valid pseudo-element selector.", "SyntaxError");
@@ -1812,7 +2160,7 @@ class Animations {
 		throw new DOMException("Failed to set pseudoElement: '" + raw + "' is not a valid pseudo-element selector.", "SyntaxError");
 	}
 
-	static function parseEasing(raw:String):{str:String, easing:CssEasing} {
+	static function parseEasing(raw:String):Eased {
 		// Reject semicolons / trailing junk that could inject extra declarations
 		if (raw.indexOf(";") >= 0 || raw.indexOf("{") >= 0 || raw.indexOf("}") >= 0)
 			throw new DOMException("Invalid easing '" + raw + "'.", "TypeError");
@@ -1877,7 +2225,7 @@ class Animations {
 	}
 
 	// Returns bitmask of updated fields (for CSS timing override tracking)
-	static function applyTimingDict(t:EffectTiming, obj:Dynamic, isUpdate:Bool):Int {
+	static function applyTimingDict(t:EffectTiming, obj:Dynamic, isUpdate:Bool, driven = false):Int {
 		if (!isObject(obj)) return 0;
 		var mask = 0;
 
@@ -1918,6 +2266,7 @@ class Animations {
 		if (!absent(itV)) {
 			var n = num(itV);
 			if (Math.isNaN(n) || n < 0.0) throw new DOMException("iterations must be non-negative.", "TypeError");
+			if (driven && !Math.isFinite(n)) throw new DOMException("iterations must be finite on a scroll timeline.", "TypeError");
 			newIters = n;
 			mask |= 16;
 		}
@@ -1985,20 +2334,22 @@ class Animations {
 		return o;
 	}
 
-	static function computedTimingToJs(ct:ComputedTiming):JsObject {
-		var o = new JsObject(Builtins.ObjectProto);
-		o.setOwn("startTime", 0.0, 0);
-		o.setOwn("delay", ct.delay, 0);
-		o.setOwn("endDelay", ct.endDelay, 0);
+	static function computedTimingToJs(ef:AnimEffect):JsObject {
+		var ct = ef.computeTiming(), o = new JsObject(Builtins.ObjectProto);
+		function time(v:Null<Float>):Dynamic
+			return ef.animation != null ? ef.animation.seen(v) : v == null ? null : (v : Dynamic);
+		o.setOwn("startTime", time(0), 0);
+		o.setOwn("delay", ef.timing.delay, 0);
+		o.setOwn("endDelay", ef.timing.endDelay, 0);
 		o.setOwn("fill", ct.fill, 0);
 		o.setOwn("iterationStart", ct.iterationStart, 0);
 		o.setOwn("iterations", ct.iterations, 0);
-		o.setOwn("duration", ct.duration, 0);
+		o.setOwn("duration", time(ct.duration), 0);
 		o.setOwn("direction", ct.direction, 0);
 		o.setOwn("easing", ct.easing, 0);
-		o.setOwn("endTime", ct.endTime, 0);
-		o.setOwn("activeDuration", ct.activeDuration, 0);
-		o.setOwn("localTime", ct.localTime == null ? null : (ct.localTime : Dynamic), 0);
+		o.setOwn("endTime", time(ct.endTime), 0);
+		o.setOwn("activeDuration", time(ct.activeDuration), 0);
+		o.setOwn("localTime", time(ct.localTime), 0);
 		o.setOwn("progress", ct.progress == null ? null : (ct.progress : Dynamic), 0);
 		o.setOwn("currentIteration", ct.currentIteration == null ? null : (ct.currentIteration : Dynamic), 0);
 		return o;
@@ -2092,10 +2443,9 @@ class Animations {
 				if (!isObject(item)) throw new DOMException("Keyframes must be objects, or null or undefined.", "TypeError");
 
 				var offV:Dynamic = get(item, "offset");
-				var off:Null<Float> = null;
-				if (!absent(offV) && offV != null) {
-					var n = finiteNum(offV, "offset");
-					if (n < 0.0 || n > 1.0) throw new DOMException("Keyframe offset must be between 0 and 1.", "TypeError");
+				var off:Null<Float> = null, range = absent(offV) ? null : keyRange(offV);
+				if (!absent(offV) && offV != null && range == null) {
+					var n = keyOffset(offV);
 					if (prevOffset != null && n < prevOffset) throw new DOMException("Keyframes with specified offsets are not sorted.", "TypeError");
 					off = n;
 					prevOffset = n;
@@ -2128,34 +2478,19 @@ class Animations {
 					var ser = validateKeyframeDecl(cssName, str(pv));
 					if (ser != null) props.push({jsName: k, cssName: cssName, value: ser});
 				}
-				frames.push({offset: off, computedOffset: 0.0, easingStr: easStr, easing: eas, composite: comp, props: props});
+				frames.push({offset: off, computedOffset: 0.0, easingStr: easStr, easing: eas, composite: comp, props: props, range: range});
 			}
 		} else {
 			// Property-indexed keyframes
-			var offsets:Array<Null<Float>> = [];
+			var offsets:Array<Null<Float>> = [], ranges:Array<Null<Array<CssTerm>>> = [];
 			var offV:Dynamic = get(input, "offset");
-			if (!absent(offV)) {
-				if (Std.isOfType(offV, JsArray)) {
-					var arr:JsArray = cast offV;
-					for (i in 0...Std.int(arr.length)) {
-						var ov:Dynamic = get(arr, Std.string(i));
-						if (ov == null || absent(ov)) offsets.push(null)
-						else {
-							var n = finiteNum(ov, "offset");
-							if (n < 0.0 || n > 1.0) throw new DOMException("Keyframe offset must be between 0 and 1.", "TypeError");
-							offsets.push(n);
-						}
-					}
-				} else if (offV == null) {
-					offsets.push(null);
-				} else {
-					var n = finiteNum(offV, "offset");
-					if (n < 0.0 || n > 1.0) throw new DOMException("Keyframe offset must be between 0 and 1.", "TypeError");
-					offsets.push(n);
-				}
+			if (!absent(offV)) for (ov in (Std.isOfType(offV, JsArray) ? [for (i in 0...Std.int((offV : JsArray).length)) get(offV, Std.string(i))] : [offV])) {
+				var v:Dynamic = ov, range = absent(v) ? null : keyRange(v);
+				ranges.push(range);
+				offsets.push(v == null || absent(v) || range != null ? null : keyOffset(v));
 			}
 
-			var easings:Array<{str:String, easing:CssEasing}> = [];
+			var easings:Array<Eased> = [];
 			var easV:Dynamic = get(input, "easing");
 			if (!absent(easV)) {
 				if (Std.isOfType(easV, JsArray)) {
@@ -2192,7 +2527,7 @@ class Animations {
 			// Collect property value lists
 			var ks = ownEnumerableKeys(input);
 			ks.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
-			var rawEntries:Array<{offset:Float, jsName:String, cssName:String, val:String}> = [];
+			var rawEntries:Array<RawFrame> = [];
 
 			for (k in ks) {
 				var cssName = jsPropToCss(k);
@@ -2233,7 +2568,7 @@ class Animations {
 				var specOff:Null<Float> = frameIdx < offsets.length ? offsets[frameIdx] : null;
 				var easItem = easings[frameIdx % easings.length];
 				var compItem = composites[frameIdx % composites.length];
-				frames.push({offset: specOff, computedOffset: 0.0, easingStr: easItem.str, easing: easItem.easing, composite: compItem, props: props});
+				frames.push({offset: specOff, computedOffset: 0.0, easingStr: easItem.str, easing: easItem.easing, composite: compItem, props: props, range: ranges[frameIdx]});
 				frameIdx++;
 			}
 
@@ -2252,7 +2587,33 @@ class Animations {
 		return frames;
 	}
 
-	static function computeMissingOffsets(frames:Array<ProcessedKeyframe>) {
+	// (an offset in a timeline's range: "entry 20%", {rangeName, offset}; null: a number, or one as text)
+	static function keyRange(v:Dynamic):Null<Array<CssTerm>> {
+		var text = v == null || !isObject(v) && !Std.isOfType(v, String) || Units.of(v) != null ? null : rangeText(v);
+		if (text == null || Math.isNaN(num(text)) == false || !isObject(v) && PERCENT.match(text)) return null;
+		var terms = computedTerms(null, "animation-range-start", text);
+		if (terms != null && terms.length == 1 && terms[0].match(Calc(_))) return null;
+		return switch terms {
+			case [Keyword(name), Percentage(_)] if (name != "normal"): terms;
+			case [Keyword(name)] if (name != "normal"): [terms[0], Percentage(0)];
+			case _: throw new DOMException("Invalid keyframe offset '" + text + "'.", "TypeError");
+		}
+	}
+
+	static final PERCENT = ~/^(calc\(.*\)|[-+.0-9e]+%)$/;
+
+	static function keyOffset(v:Dynamic):Float {
+		var u = Units.of(v), terms = u == null && !Std.isOfType(v, String) ? null : computedTerms(null, "animation-range-start", u == null ? str(v) : u.toString());
+		var n = switch terms {
+			case [Percentage(p)]: p / 100;
+			case _: finiteNum(v, "offset");
+		}
+		if (n < 0.0 || n > 1.0) throw new DOMException("Keyframe offset must be between 0 and 1.", "TypeError");
+		return n;
+	}
+
+	static function computeMissingOffsets(all:Array<ProcessedKeyframe>) {
+		var frames = all.filter(f -> f.range == null);
 		var n = frames.length;
 		if (n == 0) return;
 		if (n == 1) {
@@ -2284,21 +2645,28 @@ class Animations {
 		}
 	}
 
+	// (a keyframe's offset on its animation's timeline now; a range's on another than a view timeline: NaN)
+	static function offsetOf(ef:AnimEffect, f:ProcessedKeyframe):Float {
+		if (f.range == null) return f.computedOffset;
+		var a = ef.animation, s = a == null || !a.driven ? null : a.timeline.span();
+		return s == null ? Math.NaN : s.share(f.range, s.at(a.rangeStart, 0), s.at(a.rangeEnd, 1));
+	}
+
 	static function keyframesToJs(ef:AnimEffect):JsArray {
 		var arr:Array<Dynamic> = [];
 		var frames = ef.keyframes, a = ef.animation;
 		if (a != null && a.kind == WebAnimation.KIND_CSS_ANIM && a.owningElement != null && !a.cssEffectOverridden && ef.cssFrames != null && frames.length > 0) {
 			var easing = frames[0];
-			frames = [for (f in frames) ({offset: f.offset, computedOffset: f.computedOffset, easingStr: f.easingStr, easing: f.easing, composite: f.composite, props: f.props} : ProcessedKeyframe)];
+			frames = [for (f in frames) ({offset: f.offset, computedOffset: f.computedOffset, easingStr: f.easingStr, easing: f.easing, composite: f.composite, props: f.props, range: f.range} : ProcessedKeyframe)];
 			for (offset in [0.0, 1.0]) ends(frames, offset, ef.cssFramesBase, easing);
 		}
 		for (f in frames) {
-			var o = new JsObject(Builtins.ObjectProto);
+			var o = new JsObject(Builtins.ObjectProto), at = offsetOf(ef, f);
 			for (p in f.props) {
 				o.setOwn(p.jsName, p.value, 0);
 			}
-			o.setOwn("offset", f.offset == null ? null : (f.offset : Dynamic), 0);
-			o.setOwn("computedOffset", f.computedOffset, 0);
+			o.setOwn("offset", f.range != null ? rangeToJs(f.range, 0) : f.offset == null ? null : (f.offset : Dynamic), 0);
+			o.setOwn("computedOffset", Math.isNaN(at) ? null : (at : Dynamic), 0);
 			o.setOwn("easing", f.easingStr, 0);
 			o.setOwn("composite", f.composite, 0);
 			arr.push(o);
@@ -2630,16 +2998,16 @@ class Animations {
 		var kfList:Array<ProcessedKeyframe> = [];
 		if (rule != null) {
 			var rtl = base.keyword(Direction) == "rtl";
-			var stops:Array<{offset:Float, order:Int, declarations:Array<CssDeclared>}> = [];
+			var stops:Array<Stop> = [];
 			var n = 0;
-			for (f in rule.frames) for (o in f.offsets) stops.push({offset: o, order: n++, declarations: f.declarations});
-			stops.sort((a, b) -> a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : a.order - b.order);
+			for (f in rule.frames) for (k in 0...f.offsets.length) stops.push({offset: f.offsets[k], range: f.ranges == null ? null : f.ranges[k], order: n++, declarations: f.declarations});
+			stops.sort((a, b) -> (a.range == null) != (b.range == null) ? (a.range == null ? -1 : 1) : a.range != null ? a.order - b.order : a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : a.order - b.order);
 
 			var i = 0;
 			while (i < stops.length) {
-				var curOff = stops[i].offset;
+				var curOff = stops[i].offset, range = stops[i].range;
 				var decls:Array<CssDeclared> = [];
-				while (i < stops.length && stops[i].offset == curOff) {
+				while (i < stops.length && stops[i].offset == curOff && stops[i].range == range) {
 					for (d in stops[i].declarations) decls.push(d);
 					i++;
 				}
@@ -2678,6 +3046,7 @@ class Animations {
 					kfList.push({
 						offset: curOff,
 						computedOffset: curOff,
+						range: range == null ? null : [Keyword(range), Percentage(curOff * 100)],
 						easingStr: hasTiming ? easStr : "",
 						easing: hasTiming ? eas : CssEasing.LINEAR,
 						composite: composite,
@@ -2692,8 +3061,8 @@ class Animations {
 	// (CSS Animations 2 §4.2: the properties a 0% or 100% keyframe leaves out at their own values, in it, or in one of
 	// its own)
 	static function ends(frames:Array<ProcessedKeyframe>, offset:Float, base:CssStyle, easing:ProcessedKeyframe) {
-		var at = Lambda.find(frames, f -> f.offset == offset && (f.composite == "auto" || f.composite == "replace")), missing = new Map<String, KeyframeProp>();
-		for (f in frames) for (p in f.props) if (!missing.exists(p.cssName) && !Lambda.exists(frames, x -> x.offset == offset && Lambda.exists(x.props, q -> q.cssName == p.cssName)))
+		var at = Lambda.find(frames, f -> f.range == null && f.offset == offset && (f.composite == "auto" || f.composite == "replace")), missing = new Map<String, KeyframeProp>();
+		for (f in frames) for (p in f.props) if (!missing.exists(p.cssName) && !Lambda.exists(frames, x -> x.range == null && x.offset == offset && Lambda.exists(x.props, q -> q.cssName == p.cssName)))
 			missing.set(p.cssName, {jsName: p.jsName, cssName: p.cssName, value: base.text(p.cssName)});
 		var props = [for (p in missing) p];
 		if (props.length == 0) return;
@@ -2704,11 +3073,34 @@ class Animations {
 		}
 	}
 
-	static function makeCssAnimation(st:AnimDocState, el:Element, pNorm:Null<String>, tm:helder.engine.css.CssAnimation.CssAnimationTiming, after:CssStyle, built:{frames:Array<ProcessedKeyframe>, raw:CssAnimationFrames}, idx:Int):WebAnimation {
+	// (a style's timeline: one another animation has where it is the same, so that they share its object; none: null)
+	static function timelineOf(st:AnimDocState, styles:CssStyles, el:Element, pseudo:Bool, tm:CssAnimationTiming):Null<AnimTimeline> {
+		if (tm.timeline == null) return st.getTimeline();
+		if (tm.timeline[0].match(Keyword("none"))) return null;
+		// (no such name: one that never scrolls, so that what it follows later takes it up)
+		var on = Timelines.find(el, pseudo, tm.timeline, styles.computed.bind(_, null)) ?? ({source: null, axis: "block", given: false} : Timeline);
+		for (a in st.all) {
+			var tl = Std.downcast(a.timeline, ScrollDriven);
+			if (tl != null && a.kind == WebAnimation.KIND_CSS_ANIM && tl.on.is(on)) return tl;
+		}
+		var tl = new ScrollDriven(st.doc, on);
+		tl.script = new JsDom(proto(on.subject == null ? "ScrollTimeline" : "ViewTimeline"), tl);
+		return tl;
+	}
+
+	// (a style's range where a script set none)
+	static function ranged(a:WebAnimation, tm:CssAnimationTiming) {
+		inline function terms(t:Array<CssTerm>):Array<CssTerm>
+			return t.length == 1 && t[0].match(Keyword("normal")) ? [] : t;
+		if (a.cssRangeOverridden & 1 == 0) a.rangeStart = terms(tm.start);
+		if (a.cssRangeOverridden & 2 == 0) a.rangeEnd = terms(tm.end);
+	}
+
+	static function makeCssAnimation(st:AnimDocState, styles:CssStyles, el:Element, pNorm:Null<String>, tm:CssAnimationTiming, after:CssStyle, built:{frames:Array<ProcessedKeyframe>, raw:CssAnimationFrames}, idx:Int):WebAnimation {
 		var rawEasings = CssText.layers(after.terms(AnimationTimingFunction));
 		var easStr = serializeEasing(rawEasings.length > 0 ? rawEasings[idx % rawEasings.length] : [Keyword("ease")]);
 		var et = new EffectTiming();
-		et.duration = tm.duration * 1000.0;
+		et.duration = tm.auto ? -1 : tm.duration * 1000.0;
 		et.delay = tm.delay * 1000.0;
 		et.iterations = tm.iterations;
 		et.direction = tm.direction;
@@ -2731,7 +3123,8 @@ class Animations {
 		ef.composite = tm.composite;
 		ef.script = new JsDom(proto("KeyframeEffect"), ef);
 
-		var anim = new WebAnimation(WebAnimation.KIND_CSS_ANIM, nextSeq++, ef, st.getTimeline());
+		var anim = new WebAnimation(WebAnimation.KIND_CSS_ANIM, nextSeq++, ef, timelineOf(st, styles, el, pNorm != null, tm));
+		ranged(anim, tm);
 		anim.animationName = tm.name;
 		anim.owningElement = el;
 		anim.owningPseudo = pNorm;
@@ -2776,21 +3169,26 @@ class Animations {
 			var easStr = serializeEasing(easTerms);
 
 			if (found == null) {
-				var anim = makeCssAnimation(st, el, pNorm, tm, after, built, idx);
+				var anim = makeCssAnimation(st, styles, el, pNorm, tm, after, built, idx);
 				if (tm.paused) {
-					anim.holdTime = 0.0;
+					if (!anim.driven) anim.holdTime = 0.0;
 					anim.pause();
 				} else {
 					anim.play(true);
 				}
+				// (where the scroll is at once)
+				if (anim.driven) anim.runPendingTask(0);
 				anim.checkCssEvents(false);
 				nextList.push(anim);
 			} else {
 				found.cssOrder = idx;
+				ranged(found, tm);
+				if (!found.cssTimelineOverridden) found.setTimeline(timelineOf(st, styles, el, pNorm != null, tm));
+				found.align();
 				if (!found.cssEffectOverridden && found.effect != null) {
 					var et = found.effect.timing;
 					var mask = found.cssTimingMask;
-					if ((mask & 32) == 0) et.duration = tm.duration * 1000.0;
+					if ((mask & 32) == 0) et.duration = tm.auto ? -1 : tm.duration * 1000.0;
 					if ((mask & 1) == 0) et.delay = tm.delay * 1000.0;
 					if ((mask & 16) == 0) et.iterations = tm.iterations;
 					if ((mask & 64) == 0) et.direction = tm.direction;
@@ -2814,9 +3212,10 @@ class Animations {
 					if (tm.paused && ps != "paused" && found.pendingTask != WebAnimation.PENDING_PAUSE) {
 						found.pause();
 					} else if (!tm.paused && (ps == "paused" || found.pendingTask == WebAnimation.PENDING_PAUSE)) {
-						found.play(false);
+						found.play(found.driven);
 					}
 				}
+				if (found.driven) found.runPendingTask(0);
 				found.updateFinishedState(false, false);
 				found.checkCssEvents(false);
 				nextList.push(found);
@@ -3094,7 +3493,8 @@ class Animations {
 					: (CssInterpolate.values(prop, a.transStartVal, a.transEndVal, p) ?? CssInterpolate.discrete(prop, a.transStartVal, a.transEndVal, p));
 				values.set(a.transPropId, val);
 			} else if (a.kind == WebAnimation.KIND_CSS_ANIM && !a.cssKeyframesOverridden && a.effect.cssFrames != null) {
-				var raw = a.effect.cssFrames;
+				var raw = a.effect.cssFrames, s = a.driven ? a.timeline.span() : null;
+				if (Lambda.exists(a.effect.keyframes, f -> f.range != null)) raw = Timelines.resolve(raw, s, s == null ? 0 : s.at(a.rangeStart, 0), s == null ? 0 : s.at(a.rangeEnd, 1));
 				// Note: CSS animation timing function was applied per-keyframe in keyframes, or use CssAnimation.apply with LINEAR if effect easing is linear
 				var defaultEas = a.effect.keyframes.length > 0 ? a.effect.keyframes[0].easing : CssEasing.LINEAR;
 				CssAnimation.apply(raw, currentBase, p, defaultEas, values, a.effect.composite);
@@ -3131,7 +3531,8 @@ class Animations {
 		var rtl = base.keyword(Direction) == "rtl";
 		var byProp = new Map<Int, Array<ComputedFrame>>();
 		for (kf in ef.keyframes) {
-			if (kf.props.length == 0) continue;
+			var offset = offsetOf(ef, kf);
+			if (kf.props.length == 0 || Math.isNaN(offset)) continue;
 			var cssBuf = new StringBuf();
 			var rawOpacity:Null<Float> = null;
 			for (pr in kf.props) {
@@ -3158,12 +3559,10 @@ class Animations {
 					byProp.set(p, list);
 				}
 				var resolved = (p == Opacity && rawOpacity != null) ? [Number(rawOpacity, false)] : CssTransition.resolved(computedStyle, p);
-				var entry:ComputedFrame = {offset: kf.computedOffset, value: resolved, easing: kf.easing, composite: effComp};
-				if (list.length > 0 && list[list.length - 1].offset == kf.computedOffset) {
-					list[list.length - 1] = entry;
-				} else {
-					list.push(entry);
-				}
+				var entry:ComputedFrame = {offset: offset, value: resolved, easing: kf.easing, composite: effComp};
+				var k = list.length;
+				while (k > 0 && list[k - 1].offset > offset) k--;
+				if (k > 0 && list[k - 1].offset == offset) list[k - 1] = entry else list.insert(k, entry);
 			}
 		}
 		return byProp;
@@ -3171,6 +3570,7 @@ class Animations {
 
 	static function applyKeyframeEffect(styles:CssStyles, el:Element, base:CssStyle, ef:AnimEffect, progress:Float, values:Map<Int, Array<CssTerm>>) {
 		if (ef.keyframes.length == 0) return;
+		if (Lambda.exists(ef.keyframes, f -> f.range != null)) ef.longhands = null;
 		if (ef.longhands == null || ef.over != base || ef.from != ef.keyframes) {
 			ef.longhands = longhands(styles, el, base, ef);
 			ef.over = base;
@@ -3408,4 +3808,31 @@ class Animations {
 		if ((pos & Node.DOCUMENT_POSITION_PRECEDING) != 0) return 1;
 		return 0;
 	}
+}
+
+@:structInit private class Stop {
+	public var offset:Float;
+	public var range:Null<String>;
+	public var order:Int;
+	public var declarations:Array<CssDeclared>;
+}
+
+@:structInit private class Queued {
+	public var target:EventTarget;
+	public var event:Event;
+	public var anim:WebAnimation;
+	public var at:Float;
+	public var order:Int;
+}
+
+@:structInit private class Eased {
+	public var str:String;
+	public var easing:CssEasing;
+}
+
+@:structInit private class RawFrame {
+	public var offset:Float;
+	public var jsName:String;
+	public var cssName:String;
+	public var val:String;
 }

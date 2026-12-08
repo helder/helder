@@ -209,7 +209,7 @@ private class JsWritableStream extends JsObject {
 	public var inFlightWriteRequest:Null<JsPromise> = null;
 	public var closeRequest:Null<JsPromise> = null;
 	public var inFlightCloseRequest:Null<JsPromise> = null;
-	public var pendingAbortRequest:Null<{promise:JsPromise, reason:Dynamic, wasAlreadyErroring:Bool}> = null;
+	public var pendingAbortRequest:Null<AbortRequest> = null;
 	public var backpressure:Bool = false;
 }
 
@@ -455,7 +455,7 @@ class Streams {
 	static function isBufferSource(v:Dynamic):Bool
 		return Std.isOfType(v, JsBuffer) || isArrayBufferView(v);
 
-	static function extractBufferSource(v:Dynamic):{bytes:Null<Bytes>, offset:Int, length:Int} {
+	static function extractBufferSource(v:Dynamic):BufferPart {
 		if (Std.isOfType(v, JsBuffer)) {
 			var b:JsBuffer = v;
 			return b.data == null ? {bytes: null, offset: 0, length: 0} : {bytes: b.data, offset: 0, length: b.data.length};
@@ -2603,7 +2603,7 @@ class Streams {
 		if (s.state == W_CLOSED || s.state == W_ERRORED) return resolved(undef());
 		if (s.pendingAbortRequest != null) return s.pendingAbortRequest.promise;
 		var wasAlreadyErroring = s.state == W_ERRORING;
-		var req = {promise: newPromise(), reason: wasAlreadyErroring ? undef() : reason, wasAlreadyErroring: wasAlreadyErroring};
+		var req:AbortRequest = {promise: newPromise(), reason: wasAlreadyErroring ? undef() : reason, wasAlreadyErroring: wasAlreadyErroring};
 		s.pendingAbortRequest = req;
 		if (!wasAlreadyErroring) writableStartErroring(s, reason);
 		return req.promise;
@@ -3675,4 +3675,16 @@ class Streams {
 		pump();
 		return out;
 	}
+}
+
+@:structInit private class BufferPart {
+	public var bytes:Null<Bytes>;
+	public var offset:Int;
+	public var length:Int;
+}
+
+@:structInit class AbortRequest {
+	public var promise:JsPromise;
+	public var reason:Dynamic;
+	public var wasAlreadyErroring:Bool;
 }

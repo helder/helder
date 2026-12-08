@@ -487,12 +487,12 @@ class FrameArchive {
 	}
 }
 
-private typedef Screen = {
-	key:String,
-	width:Float,
-	height:Float,
-	bytes:Bytes,
-	loop:Null<FrameLoopData>,
-	fonts:Array<FontRef>,
-	images:Array<ImageRef>
+@:structInit private class Screen {
+	public var key:String;
+	public var width:Float;
+	public var height:Float;
+	public var bytes:Bytes;
+	public var loop:Null<FrameLoopData>;
+	public var fonts:Array<FontRef>;
+	public var images:Array<ImageRef>;
 }

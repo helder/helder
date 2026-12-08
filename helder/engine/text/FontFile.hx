@@ -721,7 +721,7 @@ class FontFile {
 
 	// a ligature substitution lookup's ligature starting at gs[at]: its glyph
 	// and how many glyphs it takes (count 0: none)
-	public function ligature(lookup:Int, gs:Array<Int>, at:Int):{glyph:Int, count:Int} {
+	public function ligature(lookup:Int, gs:Array<Int>, at:Int):FontLigature {
 		var l = gsubSubtables(lookup);
 		if (l.type == 4)
 			for (st in l.subtables) {
@@ -1916,4 +1916,9 @@ private class Lookup {
 	public var type:Int;
 	public var flag:Int;
 	public var subtables:Array<Int>;
+}
+
+@:structInit class FontLigature {
+	public var glyph:Int;
+	public var count:Int;
 }

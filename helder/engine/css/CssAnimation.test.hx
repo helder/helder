@@ -109,6 +109,7 @@ private function timing(t:{duration:Float, delay:Float, iterations:Float, direct
 	return {
 		name: "a",
 		duration: t.duration,
+		auto: false,
 		delay: t.delay,
 		iterations: t.iterations,
 		direction: t.direction,

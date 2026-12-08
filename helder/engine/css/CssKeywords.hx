@@ -152,6 +152,20 @@ enum abstract CssDirection(Int) to Int {
 	var Other = -2;
 }
 
+// dominant-baseline
+enum abstract CssDominantBaseline(Int) to Int {
+	var Auto = 0;
+	var TextBottom = 1;
+	var Alphabetic = 2;
+	var Ideographic = 3;
+	var Middle = 4;
+	var Central = 5;
+	var Mathematical = 6;
+	var Hanging = 7;
+	var TextTop = 8;
+	var Other = -2;
+}
+
 // empty-cells
 enum abstract CssEmptyCells(Int) to Int {
 	var Show = 0;
@@ -443,6 +457,14 @@ enum abstract CssTextAlignLast(Int) to Int {
 	var Center = 5;
 	var Justify = 6;
 	var MatchParent = 7;
+	var Other = -2;
+}
+
+// text-anchor
+enum abstract CssTextAnchor(Int) to Int {
+	var Start = 0;
+	var Middle = 1;
+	var End = 2;
 	var Other = -2;
 }
 

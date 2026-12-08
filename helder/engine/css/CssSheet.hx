@@ -67,7 +67,12 @@ typedef CssFontFeatureValues = {families:Array<String>, values:Map<String, Map<S
 // declarations (an animation-timing-function the easing from it, an animation-composition how it combines; !important ones and the other animation-* left out)
 typedef CssKeyframes = {name:String, frames:Array<CssKeyframe>}
 
-typedef CssKeyframe = {offsets:Array<Float>, declarations:Array<CssDeclared>}
+// (ranges: the timeline range each offset is in, "entry 20%", null the animation's own; none where no one has one)
+@:structInit class CssKeyframe {
+	public var offsets:Array<Float>;
+	public var ranges:Null<Array<Null<String>>> = null;
+	public var declarations:Array<CssDeclared>;
+}
 
 enum CssSheetRule {
 	Style(selectors:Array<CssSelector>, declarations:Array<CssDeclared>);
@@ -659,17 +664,23 @@ private class Builder {
 		return out;
 	}
 
-	// (each keyframe block whose selectors are all from, to or percentages from 0 to 100)
+	static final RANGES = "cover contain entry exit entry-crossing exit-crossing scroll".split(" ");
+
+	// (each keyframe block whose selectors are all from, to, percentages from 0 to 100 or a timeline range's)
 	static function keyframes(body:Array<CssRule>, intern:SheetIntern):Array<CssKeyframe> {
-		var out = [];
+		var out:Array<CssKeyframe> = [];
 		for (r in body) switch r {
 			case Qualified(prelude, ds, _):
-				var offsets = [];
+				var offsets = [], ranges:Null<Array<Null<String>>> = null;
 				for (part in Css.list(Css.serialize(prelude))) {
 					var at = switch [for (v in part) if (!v.match(Token(_.kind => Whitespace))) v] {
 						case [Token(_.kind => Ident(w))] if (Css.lower(w) == "from"): 0.0;
 						case [Token(_.kind => Ident(w))] if (Css.lower(w) == "to"): 1.0;
 						case [Token(_.kind => Percentage(n, _, _))] if (n >= 0 && n <= 100): n / 100;
+						case [Token(_.kind => Ident(w)), Token(_.kind => Percentage(n, _, _))] if (RANGES.contains(Css.lower(w))):
+							ranges ??= [];
+							ranges[offsets.length] = Css.lower(w);
+							n / 100;
 						case _: null;
 					}
 					if (at == null) {
@@ -685,7 +696,7 @@ private class Builder {
 					if (StringTools.startsWith(n, "animation") && n != "animation-timing-function" && n != "animation-composition") continue;
 					@:privateAccess CssSheet.declaredInto(d, declared, intern);
 				}
-				out.push({offsets: offsets, declarations: declared});
+				out.push({offsets: offsets, ranges: ranges, declarations: declared});
 			case _:
 		}
 		return out;

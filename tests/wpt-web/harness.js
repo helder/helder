@@ -540,7 +540,7 @@ function assert_array_approx_equals(a, b, eps, d) {
 }
 function assert_approx_equals(a, b, eps, d) {
   __assert(typeof a === 'number', 'assert_approx_equals', d, 'expected a number but got ' + format_value(a))
-  __assert(a === b || Math.abs(a - b) <= eps, 'assert_approx_equals', d, 'expected ' + format_value(b) + ' +/- ' + eps + ' but got ' + format_value(a))
+  __assert(Object.is(a, b) || Math.abs(a - b) <= eps, 'assert_approx_equals', d, 'expected ' + format_value(b) + ' +/- ' + eps + ' but got ' + format_value(a))
 }
 function assert_less_than(a, b, d) { __assert(typeof a === 'number' && a < b, 'assert_less_than', d, 'expected a number less than ' + b + ' but got ' + format_value(a)) }
 function assert_greater_than(a, b, d) { __assert(typeof a === 'number' && a > b, 'assert_greater_than', d, 'expected a number greater than ' + b + ' but got ' + format_value(a)) }

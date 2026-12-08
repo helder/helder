@@ -222,7 +222,7 @@ private class Lossless {
 
 	// the image's transforms and pixels, the transforms undone (last read first)
 	function stream(w:Int, h:Int):Array<Int> {
-		var transforms:Array<{kind:Int, bits:Int, data:Array<Int>, xsize:Int}> = [];
+		var transforms:Array<WebpTransform> = [];
 		var xsize = w;
 		while (bits(1) == 1) {
 			var kind = bits(2);
@@ -563,4 +563,11 @@ private class Alpha {
 		for (i in 0...w * h)
 			rgba.set(4 * i + 3, a.get(i));
 	}
+}
+
+@:structInit private class WebpTransform {
+	public var kind:Int;
+	public var bits:Int;
+	public var data:Array<Int>;
+	public var xsize:Int;
 }

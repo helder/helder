@@ -18,6 +18,7 @@ class HtmlOpen {
 		helder.engine.dom.HtmlActivation.use();
 		// (the cascade's styles move as their transitions and animations say)
 		helder.engine.ui.box.DocumentView.motions = v -> new helder.engine.ui.box.Motions(v);
+		helder.engine.ui.svg.SvgTree.texts = (tree, el) -> new helder.engine.ui.svg.SvgText(tree, el).shapes();
 		// (opened by a module alone before: its documents' sheets read from now on)
 		if (Page.opener == null || modular) {
 			modular = false;

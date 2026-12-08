@@ -29,7 +29,7 @@ class Svg {
 	public var naturalHeight(default, null) = Math.NaN;
 	public var ratio(default, null) = Math.NaN;
 
-	final viewBox:Null<{x:Float, y:Float, w:Float, h:Float}>;
+	final viewBox:Null<SvgBox>;
 	// preserveAspectRatio: align (0, 0.5 or 1 on each axis; null: none) and slice
 	final alignX:Null<Float>;
 	final alignY:Null<Float>;
@@ -230,4 +230,11 @@ class SvgShape {
 		this.style = style;
 		this.opacity = opacity;
 	}
+}
+
+@:structInit class SvgBox {
+	public var x:Float;
+	public var y:Float;
+	public var w:Float;
+	public var h:Float;
 }

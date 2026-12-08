@@ -19,6 +19,8 @@ import helder.engine.ui.Clock;
 	public var iteration:Int;
 	// (one a timeline drives: its local time there; null: no effect, the timeline not active or not read yet)
 	public var at:Null<Float> = null;
+	// (its keyframes where some are in a timeline's range: frames has them where it is now)
+	public var ranged:Null<CssAnimationFrames> = null;
 }
 
 @:structInit private class Animated {
@@ -71,7 +73,7 @@ class Animations implements DocumentView.DocumentMotion {
 	}
 
 	public function list():Array<Motions.Motion>
-		return [for (el => a in running) for (x in a.items) if (x.frames != null && x.timing.timeline == null && el.isConnected) {key: x, el: el, base: a.base, begin: x.begin, paused: x.paused, animation: x.timing}];
+		return [for (el => a in running) for (x in a.items) if (x.frames != null && el.isConnected) {key: x, el: el, base: a.base, begin: x.begin, paused: x.paused, animation: x.timing}];
 
 	function animate(el:Element, now:BoxStyle):BoxStyle {
 		var css = now.css;
@@ -123,10 +125,11 @@ class Animations implements DocumentView.DocumentMotion {
 				var a = running.get(el), changed = false;
 				if (!el.isConnected) continue;
 				for (x in a.items) if (x.timing.timeline != null && x.paused < 0) {
-					var p = Timelines.progress(view, el, x.timing), all = x.timing.delay + CssAnimation.active(x.timing);
+					var s = Timelines.of(view, el, x.timing), p = s == null ? null : Timelines.progress(s, x.timing), all = x.timing.delay + CssAnimation.active(x.timing);
 					// (at its very end still in it)
 					var at = p == null ? null : p == 1 ? all * (1 - 1e-9) : p * (all <= 0 ? 1 : all);
 					if (at != x.at) changed = true;
+					if (x.ranged != null && s != null) x.frames = Timelines.resolve(x.ranged, s, s.at(x.timing.start, 0), s.at(x.timing.end, 1));
 					x.at = at;
 				}
 				if (changed && !moved(el, a)) view.restyleLater(el);
@@ -155,6 +158,11 @@ class Animations implements DocumentView.DocumentMotion {
 			}
 			x.timing = timing;
 			x.frames = cascade == null ? null : cascade.css.keyframed(el, timing.name, css);
+			x.ranged = x.frames != null && Lambda.exists(x.frames, l -> Lambda.exists(l, f -> f.range != null)) ? x.frames : null;
+			if (x.ranged != null) {
+				var s = timing.timeline == null || epoch < 0 ? null : Timelines.of(view, el, timing);
+				x.frames = Timelines.resolve(x.ranged, s, s == null ? 0 : s.at(timing.start, 0), s == null ? 0 : s.at(timing.end, 1));
+			}
 			items.push(x);
 		}
 		for (x in was) if (x.phase == CssAnimation.ACTIVE || x.phase == CssAnimation.BEFORE) fire(el, "animationcancel", x, t);

@@ -20,7 +20,8 @@ import helder.engine.ui.svg.Svg;
 using StringTools;
 
 // An svg element's drawing as the engine styled it: its geometry from its
-// attributes, its paint from the cascade's computed values (sheets, <style>
+// attributes (x, y, cx, cy, r, rx, ry, a rect's width and height from CSS
+// where set there; one set to 0 is taken as not set), its paint from the cascade's computed values (sheets, <style>
 // elements, style attributes, presentation attributes: CssHints), inherited
 // as SVG inherits (a use's content from the use). An SVG image's text is a
 // document of its own (XmlParser), cascaded alone (no user agent's rules).
@@ -32,13 +33,16 @@ using StringTools;
 // stroke-linejoin, stroke-miterlimit, stroke-dasharray, stroke-dashoffset,
 // display, transform; use (of an element or a symbol, its viewBox fitted,
 // clipped to its viewport, as a nested svg is); clip-path (a clipPath's
-// shapes, in user units); lengths in percentages of the viewport. Not
-// drawn: text, images, patterns (a pattern paint draws nothing), masks,
+// shapes, in user units); lengths in percentages of the viewport; text
+// (SvgText: where a document's cascade is linked). Not drawn: images, patterns (a pattern paint draws nothing), masks,
 // filters, markers; defs, title and the like are skipped.
 class SvgTree {
 	static inline var NS = "http://www.w3.org/2000/svg";
 	static inline var XLINK = "http://www.w3.org/1999/xlink";
 	static var none:Null<CssSheet> = null;
+
+	// a text element's glyphs as paths (SvgText's: the open world's, HtmlOpen; null: no text drawn)
+	public static var texts:Null<(SvgTree, Element) -> Array<{el:Element, path:Array<Float>}>> = null;
 
 	// the elements by id (use, gradients, clips), the viewport's size in user units
 	final ids = new Map<String, Element>();
@@ -92,7 +96,7 @@ class SvgTree {
 	static var sharedCount = 0;
 
 	public static function of(el:Element, styles:CssStyles):Svg {
-		var vb:Null<{x:Float, y:Float, w:Float, h:Float}> = null;
+		var vb:Null<SvgBox> = null;
 		final v = el.getAttribute("viewBox");
 		if (v != null) {
 			final n = numbers(v);
@@ -227,10 +231,23 @@ class SvgTree {
 				element(target, inner, style, true);
 				depth--;
 				into.children.push(g);
+			case "text" if (texts != null):
+				// (its tspans' paint their own, their opacity with the text's)
+				final g = new SvgGroup(m, opacity);
+				for (t in texts(this, c)) if (styles.computed(t.el).keyword(Visibility) == "visible") g.children.push(new SvgShape(t.path, new Matrix(), painted(t.el, c, style), 1));
+				if (g.children.length > 0) into.children.push(g);
 			case _:
 				final path = shape(name, c);
 				if (path != null && path.length > 0) into.children.push(new SvgShape(path, m, style, opacity));
 		}
+	}
+
+	// (a tspan's paint in a text of style's)
+	function painted(el:Element, text:Element, style:SvgStyle):SvgStyle {
+		if (el == text) return style;
+		final s = painted(el.parentElement, text, style).copy();
+		apply(s, styles.computed(el), styles.computed(el.parentElement), depth == 0);
+		return s;
 	}
 
 	// The element's painting properties into s: all of them where it is
@@ -435,13 +452,19 @@ class SvgTree {
 		final p:Array<Float> = [];
 		inline function a(n:String):Null<String>
 			return el.getAttribute(n);
+		final css = styles == null ? null : styles.computed(el);
+		// (a geometry property: CSS's where it is set there, else the attribute's, else none)
+		function geo(p:CssProperty, n:String, axis:Int, none = 0.0):Float {
+			final v = css == null ? 0.0 : css.length(p).resolve(axis == 0 ? viewW : axis == 1 ? viewH : diagonal());
+			return v != 0 && !Math.isNaN(v) ? v : a(n) == null ? none : len(a(n), axis);
+		}
 		switch name {
 			case "path":
 				return a("d") == null ? null : SvgPath.commands(a("d"));
 			case "rect":
-				final x = len(a("x"), 0), y = len(a("y"), 1), w = len(a("width"), 0), h = len(a("height"), 1);
+				final x = geo(X, "x", 0), y = geo(Y, "y", 1), w = geo(Width, "width", 0), h = geo(Height, "height", 1);
 				if (w <= 0 || h <= 0) return null;
-				var rx = a("rx") == null ? Math.NaN : len(a("rx"), 0), ry = a("ry") == null ? Math.NaN : len(a("ry"), 1);
+				var rx = geo(Rx, "rx", 0, Math.NaN), ry = geo(Ry, "ry", 1, Math.NaN);
 				if (Math.isNaN(rx)) rx = Math.isNaN(ry) ? 0 : ry;
 				if (Math.isNaN(ry)) ry = rx;
 				rx = Math.min(Math.max(rx, 0), w / 2);
@@ -461,13 +484,11 @@ class SvgTree {
 					p.push(3);
 				}
 			case "circle" | "ellipse":
-				final cx = len(a("cx"), 0), cy = len(a("cy"), 1);
-				var rx = name == "circle" ? len(a("r"), 2) : len(a("rx"), 0), ry = name == "circle" ? rx : len(a("ry"), 1);
-				if (name == "ellipse") {
-					if (a("rx") == null) rx = ry;
-					if (a("ry") == null) ry = rx;
-				}
-				if (rx <= 0 || ry <= 0) return null;
+				final cx = geo(Cx, "cx", 0), cy = geo(Cy, "cy", 1);
+				var rx = name == "circle" ? geo(R, "r", 2) : geo(Rx, "rx", 0, Math.NaN), ry = name == "circle" ? rx : geo(Ry, "ry", 1, Math.NaN);
+				if (Math.isNaN(rx)) rx = ry;
+				if (Math.isNaN(ry)) ry = rx;
+				if (!(rx > 0 && ry > 0)) return null;
 				SvgPath.ellipse(p, cx, cy, rx, ry);
 			case "line":
 				for (v in [0, len(a("x1"), 0), len(a("y1"), 1), 1, len(a("x2"), 0), len(a("y2"), 1)]) p.push(v);

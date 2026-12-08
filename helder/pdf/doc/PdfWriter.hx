@@ -675,7 +675,7 @@ class PdfWriter {
 			q--;
 		}
 		// (the pieces: glyphs a to b, characters lo to hi)
-		var cuts:Array<{a:Int, b:Int, lo:Int, hi:Int}> = [];
+		var cuts:Array<Cut> = [];
 		var a = 0, lo = 0x7FFFFFFF, hi = -1;
 		for (q in 0...n) {
 			var run = runOf(q), g = idx[q];
@@ -1122,4 +1122,11 @@ private class Resources {
 		b.add(">> >>");
 		return b.toString();
 	}
+}
+
+@:structInit private class Cut {
+	public var a:Int;
+	public var b:Int;
+	public var lo:Int;
+	public var hi:Int;
 }

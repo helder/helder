@@ -1169,7 +1169,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		}
 	}
 
-	static function parseMimeFull(raw:String):Null<{essence:String, params:Array<MimeParam>}> {
+	static function parseMimeFull(raw:String):Null<MimeParts> {
 		var trimmed = trimHttpWhitespace(raw);
 		var slash = trimmed.indexOf("/");
 		if (slash <= 0) return null;
@@ -1337,4 +1337,9 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 private class MimeParam {
 	public var name:String;
 	public var value:String;
+}
+
+@:structInit private class MimeParts {
+	public var essence:String;
+	public var params:Array<MimeParam>;
 }

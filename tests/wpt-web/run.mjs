@@ -2451,7 +2451,7 @@ function report(elapsedSec) {
   const perfLine = `Wall-clock: ${elapsedSec.toFixed(1)} s | Peak worker RSS: ${workerRssMb} MB${peakNote} (all workers combined: ${totalWorkerRssMb} MB, Node orchestrator: ${nodeRssMb} MB)`
 
   fs.mkdirSync(reportDir, {recursive: true})
-  const sampleFailing = failing.slice(0, 500)
+  const sampleFailing = failing.slice(0, verbose ? failing.length : 500)
   fs.writeFileSync(
     path.join(reportDir, 'report.md'),
     `# WPT Web APIs Report\n\nWPT revision: \`${REVISION}\`\n\n${perfLine}\n\n${table}\n\n## Refused (${refused.size})\n\n${[...refused].map(([id, why]) => `- ${id}: ${why.slice(0, 300)}`).join('\n')}\n\n## Failing (${totalNonPass.toLocaleString('en-US')} non-pass subtests, ${failing.length} sampled entries${failing.length > sampleFailing.length ? `, showing first ${sampleFailing.length}` : ''})\n\n${sampleFailing.map(l => `- ${l}`).join('\n')}\n`

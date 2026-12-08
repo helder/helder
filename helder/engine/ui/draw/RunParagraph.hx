@@ -118,4 +118,11 @@ class RunParagraph implements Paragraph {
 }
 
 // a line: its top, baseline (below its top), width and height, its glyphs' range
-typedef RunLine = {top:Float, baseline:Float, width:Float, height:Float, start:Int, end:Int};
+@:structInit class RunLine {
+	public var top:Float;
+	public var baseline:Float;
+	public var width:Float;
+	public var height:Float;
+	public var start:Int;
+	public var end:Int;
+}

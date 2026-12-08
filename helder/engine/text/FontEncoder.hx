@@ -38,7 +38,7 @@ class FontSource {
 	// when it was made, in seconds since 1970 (null: now)
 	public var modified:Null<Float> = null;
 	// pairs of glyph indices and the space put between them
-	public var kerning:Null<Array<{left:Int, right:Int, value:Int}>> = null;
+	public var kerning:Null<Array<KernPair>> = null;
 	// tables written as they are, beside the encoder's own (a font's GSUB,
 	// GPOS and GDEF kept: they name glyphs by index, so the glyphs keep
 	// their order); one the encoder writes itself is left out
@@ -87,7 +87,7 @@ class FontEncoder {
 	static function shape(g:FontGlyph):Shape {
 		var contours = [];
 		for (c in g.contours) {
-			var out:Array<{x:Int, y:Int, on:Bool}> = [];
+			var out:Array<GridPoint> = [];
 			for (p in c) {
 				var x = Math.round(p.x), y = Math.round(p.y), last = out[out.length - 1];
 				if (last != null && last.x == x && last.y == y && last.on == p.on) continue;
@@ -371,7 +371,7 @@ class FontEncoder {
 		return o.getBytes();
 	}
 
-	static function kern(pairs:Array<{left:Int, right:Int, value:Int}>):Bytes {
+	static function kern(pairs:Array<KernPair>):Bytes {
 		var sorted = [for (p in pairs) if (p.value != 0) p];
 		sorted.sort((a, b) -> a.left != b.left ? a.left - b.left : a.right - b.right);
 		if (sorted.length > 10000) sorted.resize(10000);
@@ -475,10 +475,22 @@ class FontEncoder {
 
 @:structInit
 private class Shape {
-	public var contours:Array<Array<{x:Int, y:Int, on:Bool}>>;
+	public var contours:Array<Array<GridPoint>>;
 	public var advance:Int;
 	public var x0:Int;
 	public var y0:Int;
 	public var x1:Int;
 	public var y1:Int;
+}
+
+@:structInit class KernPair {
+	public var left:Int;
+	public var right:Int;
+	public var value:Int;
+}
+
+@:structInit private class GridPoint {
+	public var x:Int;
+	public var y:Int;
+	public var on:Bool;
 }

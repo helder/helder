@@ -36,6 +36,27 @@ function tests() {
 			equals(run("<g id=x transform='translate(5) scale(2)' />", "let l = x.transform.baseVal, n = l.numberOfItems, m = l.consolidate().matrix; [n, m.a, m.e, x.getAttribute('transform')].join('|')"), "2|2|5|matrix(2 0 0 2 5 0)");
 		});
 
+		test("lists: their items kept as the attribute changes, written to it as they do", () -> {
+			equals(run("<polyline id=x points='1,2 3,4' /><text id=t x='1 2'>ab</text>", "
+				let l = x.points, p = l.getItem(0), was = p.x; x.setAttribute('points', '5 6 7 8 9 10'); p.y = 0.5;
+				let t = document.getElementById('t').x.baseVal, n = s.createSVGLength(); n.valueAsString = '3px'; t.appendItem(n);
+				[was, p.x, l.length, l[2].x, x.getAttribute('points'), l.getItem(0) === p, document.getElementById('t').getAttribute('x')].join('|')"),
+				"1|5|3|9|5 0.5 7 8 9 10|true|1 2 3px");
+		});
+
+		test("enumerations, pairs of numbers and preserveAspectRatio", () -> {
+			equals(run("<linearGradient id=x spreadMethod=reflect /><feGaussianBlur id=b stdDeviation='2 3' />", "
+				let b = document.getElementById('b'), was = x.spreadMethod.baseVal; x.spreadMethod.baseVal = 3; b.stdDeviationX.baseVal = 0.5; s.preserveAspectRatio.baseVal.align = 2; s.viewBox.baseVal.width = 80;
+				[was, x.getAttribute('spreadMethod'), SVGGradientElement.SVG_SPREADMETHOD_PAD, b.getAttribute('stdDeviation'), s.getAttribute('preserveAspectRatio'), s.getAttribute('viewBox')].join('|')"),
+				"2|repeat|1|0.5 3|xMinYMin meet|0 0 80 50");
+		});
+
+		test("a text's characters: their places, its anchor, along a path", () -> {
+			equals(run("<text id=x x='10 50' y=20 font-size=10>a b</text><text id=m x=50 text-anchor=middle font-size=10>wide</text><path id=p d='M0 10H100' /><text id=t><textPath href='#p' startOffset='50%'>a</textPath></text>", "
+				let at = id => document.getElementById(id), w = at('m').getComputedTextLength(), m = at('m').getStartPositionOfChar(0).x, p = at('t').getStartPositionOfChar(0);
+				[x.getNumberOfChars(), x.getStartPositionOfChar(0).x, x.getStartPositionOfChar(1).x, w > 10, Math.abs(m + w / 2 - 50) < 0.01, p.x, p.y].join()"), "3,10,50,true,true,50,10");
+		});
+
 		test("the shape under a point, by its paint and pointer-events", () -> {
 			equals(run("<rect id=a width=50 height=50 /><rect id=x width=50 height=50 fill=none stroke=red stroke-width=4 />", "
 				let at = (x, y) => document.elementFromPoint(x, y).id, was = [at(50, 50), at(2, 50), at(150, 50)];

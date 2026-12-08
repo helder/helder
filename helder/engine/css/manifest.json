@@ -4,11 +4,11 @@
   "sha256": "18b474d16c2686f3aa45fa535ab418f4079bf97e82a80c9d3ed1f83de7512c58",
   "license": "MIT",
   "counts": {
-    "properties": 390,
+    "properties": 399,
     "types": 339,
     "primitives": 22,
     "descriptors": 72,
-    "out": 443
+    "out": 434
   },
   "out": {
     "compat: vendor prefixes and WebKit's compat properties, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know": 63,
@@ -31,8 +31,7 @@
     "planned: gap decorations: not yet": 38,
     "planned: GCPM 4: not yet": 1,
     "out: speech: aural, not drawn": 19,
-    "planned: SVG geometry in CSS: inline SVG reads its attributes, not these": 10,
-    "planned: Inline 3's text-box trimming, initial letters and baselines: not yet": 9,
+    "planned: SVG geometry in CSS: inline SVG reads its attributes, not these": 3,
     "planned: HDR colour: not yet": 1,
     "planned: fill and stroke of text and boxes: not yet": 17,
     "planned: masonry (Grid 3): not yet": 1,
@@ -46,6 +45,7 @@
     "planned: image-animation: animated images play as they are": 1,
     "planned: image-rendering: images are always smoothed": 1,
     "planned: image-resolution: not yet": 1,
+    "planned: Inline 3's text-box trimming, initial letters and baselines: not yet": 8,
     "planned: form controls' own properties: not yet": 2,
     "out: link parameters: no browser ships them": 1,
     "planned: margin-break: not yet": 1,
@@ -63,7 +63,6 @@
     "planned: shapes: not yet": 5,
     "out: spatial navigation: no browser ships it": 3,
     "planned: SVG strokes in CSS: inline SVG reads its attributes, not these": 3,
-    "planned: SVG text in CSS: inline SVG reads its attributes, not these": 1,
     "planned: Text Decoration 4: not yet": 7,
     "planned: Text 5: not yet": 1,
     "planned: view transitions: not yet": 4,

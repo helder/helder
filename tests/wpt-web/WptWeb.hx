@@ -532,6 +532,12 @@ class WptWeb {
 			}), searchSetter), 0);
 		}
 
+		var img = Bind.proto("HTMLImageElement"), src:Accessor = img.getOwn("src");
+		Bind.attr(img, "src", t -> Lib.call(src.getter, t, []), (t, v) -> {
+			Lib.call(src.setter, t, [v]);
+			made.push(Bind.self(t, Element));
+		});
+
 		// HTMLIFrameElement name/src reflection + local HTTP navigation (used by mimesniff/mime-types/charset-parameter.window.js).
 		var iframeProto = Bind.proto("HTMLIFrameElement");
 		Bind.attr(iframeProto, "name", t -> Bind.self(t, Element).getAttribute("name") ?? "",
@@ -852,9 +858,15 @@ class WptWeb {
 			return sheets.get(url);
 		};
 
+		// (Ahem, which WPT has installed)
+		var ahem = haxe.io.Path.join([wptRoot, "fonts/Ahem.ttf"]);
+		if (sys.FileSystem.exists(ahem)) helder.engine.text.SystemFonts.get().add(sys.io.File.getBytes(ahem));
+		helder.js.dom.Styles.image = image;
+
 		for (i in 0...batch.tests.length) {
 			var t = batch.tests[i];
 			sheets.clear();
+			shown.clear();
 			Sys.println("# " + i);
 			Sys.stdout().flush();
 
@@ -920,6 +932,7 @@ class WptWeb {
 				}
 			}
 
+			showImages();
 			Lib.call(wptAfterScripts, Lib.undef(), []);
 			Promises.drain();
 
@@ -930,6 +943,7 @@ class WptWeb {
 				if (page == null && helder.js.dom.Animations.needsTick(Dom.document)) {
 					helder.js.dom.Animations.tickDocumentFrame(Dom.document);
 				}
+				showImages();
 				var wait = rem < 0.05 ? rem : 0.05;
 				var alive = loop.turn(page == null ? wait : 0.002);
 				// (the page's frames, not waited for)
@@ -977,11 +991,39 @@ class WptWeb {
 		}
 	}
 
+	static final images = new Map<String, Null<helder.core.Bitmap>>();
+	// (each img's src as its load or error event was last sent for)
+	static final shown = new haxe.ds.ObjectMap<Element, String>();
+	// (those a script made, in a document or not: their src set)
+	static final made:Array<Element> = [];
+
+	// a local image decoded (null: none, or not one)
+	static function image(url:String):Null<helder.core.Bitmap> {
+		if (!images.exists(url)) {
+			var u = Url.parse(url), file = u == null || u.host != "localhost" || u.query != null && u.query.indexOf("pipe") >= 0 ? null : haxe.io.Path.join([wptRoot, StringTools.urlDecode(u.pathname()).substr(1)]);
+			images.set(url, file == null || !sys.FileSystem.exists(file) || sys.FileSystem.isDirectory(file) ? null : try helder.web.image.Image.decode(sys.io.File.getBytes(file)).toBitmap() catch (_:Dynamic) null);
+		}
+		return images.get(url);
+	}
+
+	// load and error events of the images whose src is new
+	static function showImages() {
+		for (el in made.splice(0, made.length).concat([for (el in Dom.document.getElementsByTagName("img")) el])) {
+			var src = el.getAttribute("src");
+			if (src == null || shown.get(el) == src) continue;
+			shown.set(el, src);
+			var ev = new Event(src != "" && Frames.headless.picture(el) != null ? "load" : "error", {bubbles: false, cancelable: false});
+			ev.isTrusted = true;
+			ev.script = Events.object(ev, Bind.proto("Event"));
+			@:privateAccess el.dispatch(ev);
+		}
+	}
+
 	// (the document's page, made by a test's first input)
 	static var page:Null<Page> = null;
 
 	static function input(kind:String, a:Array<Dynamic>) {
-		if (page == null) page = Page.html(800, 600, Dom.document);
+		if (page == null) page = Page.html(800, 600, Dom.document, {image: image});
 		page.update();
 		function n(i:Int):Float
 			return Bind.num(a[i]);

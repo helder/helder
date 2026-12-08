@@ -94,5 +94,14 @@ function tests() {
 			// Solid F stem (x=3,y=15 -> 6,30), hollow d counter (46,20 -> 92,40), hollow E interior (60,15 -> 120,30), hollow x interior (85,20 -> 170,40)
 			equals([alphaAt(6, 30) > 200, alphaAt(92, 40) == 0, alphaAt(120, 30) == 0, alphaAt(170, 40) == 0], [true, true, true, true]);
 		});
+
+		test("an inline one's text is drawn, in its tspans' paint; a circle's r from CSS", () -> {
+			helder.engine.ui.HtmlOpen.use();
+			final doc = helder.engine.dom.Dom.parse("<!doctype html><svg width=100 height=40><text y=30 font-size=30><tspan fill=red>M</tspan></text><circle cx=80 cy=20 fill=blue style='r: 10px' /></svg>");
+			final image = Svg.of(doc.body.firstElementChild, helder.engine.css.CssCascade.styles(doc)).render(100, 40);
+			var red = 0;
+			for (i in 0...50 * 40) if (image.pixels.get((Std.int(i / 50) * 100 + i % 50) * 4) > 200) red++;
+			equals([red > 60, image.pixels.get((20 * 100 + 80) * 4 + 2) == 255], [true, true]);
+		});
 	});
 }

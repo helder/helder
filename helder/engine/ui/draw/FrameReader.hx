@@ -19,7 +19,7 @@ class FrameReader {
 	// replays it to draw; without, a placeholder's box
 	public static function read(bytes:haxe.io.Bytes, fonts:Array<FontFile>, images:Int->Null<Image>, ?passes:Array<PassData>):DisplayList {
 		var list = new DisplayList(), r = new FrameInput(bytes);
-		function box():{x:Float, y:Float, w:Float, h:Float}
+		function box():ReadBox
 			return {x: r.float(0), y: r.float(1), w: r.float(2), h: r.float(3)};
 		function corners():Null<Corners>
 			return r.bool() ? new Corners(r.float(60), r.float(61), r.float(62), r.float(63)) : null;
@@ -142,4 +142,11 @@ class FrameReader {
 		}
 		return p;
 	}
+}
+
+@:structInit private class ReadBox {
+	public var x:Float;
+	public var y:Float;
+	public var w:Float;
+	public var h:Float;
 }

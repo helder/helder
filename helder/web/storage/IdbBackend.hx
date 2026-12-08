@@ -904,7 +904,7 @@ private class MemSnapshot {
 	public var stores:Map<String, IdbStoreMeta>;
 	public var indexes:Map<Int, Array<IdbIndexMeta>>;
 	public var records:Map<Int, Array<IdbRecord>>;
-	public var indexEntries:Map<Int, Array<{indexKey:Bytes, primaryKey:Bytes}>>;
+	public var indexEntries:Map<Int, Array<IndexEntry>>;
 }
 
 class MemoryIdbBackend implements IdbBackend {
@@ -914,7 +914,7 @@ class MemoryIdbBackend implements IdbBackend {
 	var stores:Map<String, IdbStoreMeta> = [];
 	var indexes:Map<Int, Array<IdbIndexMeta>> = [];
 	var records:Map<Int, Array<IdbRecord>> = [];
-	var indexEntries:Map<Int, Array<{indexKey:Bytes, primaryKey:Bytes}>> = [];
+	var indexEntries:Map<Int, Array<IndexEntry>> = [];
 	var snapshot:Null<MemSnapshot> = null;
 
 	public function new() {}
@@ -941,7 +941,7 @@ class MemoryIdbBackend implements IdbBackend {
 		for (k => v in indexes) sIndexes.set(k, v.copy());
 		var sRecords:Map<Int, Array<IdbRecord>> = [];
 		for (k => v in records) sRecords.set(k, v.copy());
-		var sEntries:Map<Int, Array<{indexKey:Bytes, primaryKey:Bytes}>> = [];
+		var sEntries:Map<Int, Array<IndexEntry>> = [];
 		for (k => v in indexEntries) sEntries.set(k, v.copy());
 		snapshot = {
 			version: version,
@@ -1177,7 +1177,7 @@ class MemoryIdbBackend implements IdbBackend {
 		return [for (r in queryRecords(storeId, range, direction, limit, afterKey)) r.key];
 	}
 
-	static function compareEntries(a:{indexKey:Bytes, primaryKey:Bytes}, b:{indexKey:Bytes, primaryKey:Bytes}):Int {
+	static function compareEntries(a:IndexEntry, b:IndexEntry):Int {
 		var c = IdbKey.compareBytes(a.indexKey, b.indexKey);
 		return c != 0 ? c : IdbKey.compareBytes(a.primaryKey, b.primaryKey);
 	}
@@ -1193,7 +1193,7 @@ class MemoryIdbBackend implements IdbBackend {
 				if (IdbKey.compareBytes(e.indexKey, idxKey) == 0 && IdbKey.compareBytes(e.primaryKey, primaryKey) != 0) return false;
 			}
 		}
-		var entry = {indexKey: idxKey, primaryKey: primaryKey};
+		var entry:IndexEntry = {indexKey: idxKey, primaryKey: primaryKey};
 		var lo = 0, hi = list.length - 1;
 		while (lo <= hi) {
 			var mid = (lo + hi) >> 1;
@@ -1271,4 +1271,9 @@ class MemoryIdbBackend implements IdbBackend {
 
 	public function checkpoint():Void {}
 	public function close():Void {}
+}
+
+@:structInit private class IndexEntry {
+	public var indexKey:Bytes;
+	public var primaryKey:Bytes;
 }

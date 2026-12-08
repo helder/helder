@@ -447,21 +447,28 @@ typedef FrameLoopData = {fps:Int, frames:Array<Bytes>};
 // a font by reference: its file's hash, where it was read from (null: bytes
 // given, data them), its face, its engine (Shaping's) and a variable one's
 // instance (its normalized coordinates)
-typedef FontRef = {
-	hash:String,
-	family:String,
-	weight:Int,
-	italic:Bool,
-	path:Null<String>,
-	index:Int,
-	engine:Int,
-	coords:Null<Array<Float>>,
-	data:Null<Bytes>
-};
+@:structInit class FontRef {
+	public var hash:String;
+	public var family:String;
+	public var weight:Int;
+	public var italic:Bool;
+	public var path:Null<String>;
+	public var index:Int;
+	public var engine:Int;
+	public var coords:Null<Array<Float>>;
+	public var data:Null<Bytes>;
+}
 
 // an image by its content's hash: its kind (FrameArchive's FILE, PIXELS,
 // SVG), its size, an SVG's colour, the bytes (null: not readable, or stored)
-typedef ImageRef = {hash:String, kind:Int, width:Int, height:Int, color:Int, data:Null<Bytes>};
+@:structInit class ImageRef {
+	public var hash:String;
+	public var kind:Int;
+	public var width:Int;
+	public var height:Int;
+	public var color:Int;
+	public var data:Null<Bytes>;
+}
 
 // (a frame's ops)
 class FrameOp {

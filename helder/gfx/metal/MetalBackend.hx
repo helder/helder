@@ -827,7 +827,7 @@ class MetalBackend {
 	// memory: 8 bytes a query, MTLVisibilityResultModeBoolean, cleared by the
 	// CPU when begun): each query's state (begun, its frame's command buffer
 	// kept until it completed) and last answer (-1 none)
-	final querySets:Array<Null<{buffer:Ptr, pending:Array<Bool>, results:Array<Int>, buffers:Array<Ptr>, stale:Array<Bool>}>> = [];
+	final querySets:Array<Null<QuerySet>> = [];
 	var passQueries = 0;
 	var activeQuery = -1;
 
@@ -1213,4 +1213,12 @@ private class S {
 	public static final presentDrawable = ObjC.sel("presentDrawable:");
 	public static final presentsWithTransaction = ObjC.sel("presentsWithTransaction");
 	public static final commit = ObjC.sel("commit");
+}
+
+@:hxmc.unsafe @:structInit private class QuerySet {
+	public var buffer:Ptr;
+	public var pending:Array<Bool>;
+	public var results:Array<Int>;
+	public var buffers:Array<Ptr>;
+	public var stale:Array<Bool>;
 }

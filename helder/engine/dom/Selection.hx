@@ -553,7 +553,7 @@ class Selection {
 	}
 
 	// Normalize an element position (el, offset) to a Text position when possible
-	static function normalizeToText(node:Node, offset:Int, forward:Bool, scope:Node):{node:Node, offset:Int, skippedBr:Bool} {
+	static function normalizeToText(node:Node, offset:Int, forward:Bool, scope:Node):TextPlace {
 		if (node.nodeType == Node.TEXT_NODE) return {node: node, offset: offset, skippedBr: false};
 		var child = childAt(node, offset);
 		var skippedBr = false;
@@ -818,4 +818,10 @@ private class VisualRun {
 private class VisualChar {
 	public var idx:Int;
 	public var rtl:Bool;
+}
+
+@:structInit private class TextPlace {
+	public var node:Node;
+	public var offset:Int;
+	public var skippedBr:Bool;
 }

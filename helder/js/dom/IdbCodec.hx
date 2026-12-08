@@ -64,7 +64,7 @@ class IdbCodec {
 		var buf = new BytesBuffer();
 		buf.addByte(VERSION);
 		var seen = new ObjectMap<Dynamic, Int>();
-		var nextId = {v: 0};
+		var nextId:IdCount = {v: 0};
 		writeValue(buf, v, seen, nextId);
 		return buf.getBytes();
 	}
@@ -143,7 +143,7 @@ class IdbCodec {
 		return s;
 	}
 
-	static function writeValue(buf:BytesBuffer, v:Dynamic, seen:ObjectMap<Dynamic, Int>, nextId:{v:Int}):Void {
+	static function writeValue(buf:BytesBuffer, v:Dynamic, seen:ObjectMap<Dynamic, Int>, nextId:IdCount):Void {
 		if (same(v, undef())) {
 			buf.addByte(TAG_UNDEF);
 			return;
@@ -471,4 +471,8 @@ class IdbCodec {
 				throw new DOMException('Unknown structured clone tag: $tag', "DataCloneError");
 		};
 	}
+}
+
+@:structInit private class IdCount {
+	public var v:Int;
 }

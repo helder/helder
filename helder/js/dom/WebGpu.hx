@@ -770,7 +770,7 @@ class WebGpu {
 		};
 	}
 
-	static function parseExtent3D(v:Dynamic):{w:Int, h:Int, d:Int} {
+	static function parseExtent3D(v:Dynamic):Extent3D {
 		if (Std.isOfType(v, JsArray)) {
 			var arr = sequence(v);
 			return {
@@ -1428,4 +1428,10 @@ class GpuCanvasContext {
 		var bmp = new Bitmap(currentTex.width, currentTex.height, px);
 		canvas.presentBitmap(bmp);
 	}
+}
+
+@:structInit private class Extent3D {
+	public var w:Int;
+	public var h:Int;
+	public var d:Int;
 }

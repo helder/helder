@@ -83,7 +83,7 @@ class Anchors {
 		return null;
 	}
 
-	static function splitComma(args:Array<CssTerm>):{main:Array<CssTerm>, fallback:Null<Array<CssTerm>>} {
+	static function splitComma(args:Array<CssTerm>):AnchorArgs {
 		var main:Array<CssTerm> = [];
 		var fallback:Null<Array<CssTerm>> = null;
 		for (t in args) {
@@ -185,4 +185,9 @@ class Anchors {
 			case _: evalFallback(parts.fallback, basis);
 		}
 	}
+}
+
+@:structInit private class AnchorArgs {
+	public var main:Array<CssTerm>;
+	public var fallback:Null<Array<CssTerm>>;
 }

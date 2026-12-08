@@ -1267,7 +1267,7 @@ class CssStyles extends CssComputing {
 		if (k == null) return null;
 		var rtl = base.keyword(Direction) == "rtl";
 		var stops = [], n = 0;
-		for (f in k.frames) for (o in f.offsets) stops.push({offset: o, order: n++, declarations: f.declarations});
+		for (f in k.frames) for (i in 0...f.offsets.length) stops.push({offset: f.offsets[i], range: f.ranges == null ? null : f.ranges[i], order: n++, declarations: f.declarations});
 		stops.sort((a, b) -> a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : a.order - b.order);
 		var out = new CssAnimation.CssAnimationFrames();
 		for (stop in stops) {
@@ -1286,8 +1286,8 @@ class CssStyles extends CssComputing {
 			for (p in ids) {
 				var list = out.get(p);
 				if (list == null) out.set(p, list = []);
-				var frame:CssAnimation.CssAnimationFrame = {offset: stop.offset, value: CssTransition.resolved(s, cast p), easing: easing, composite: composite};
-				if (list.length > 0 && list[list.length - 1].offset == stop.offset) list[list.length - 1] = frame else list.push(frame);
+				var frame:CssAnimation.CssAnimationFrame = {offset: stop.offset, value: CssTransition.resolved(s, cast p), easing: easing, composite: composite, range: stop.range};
+				if (list.length > 0 && list[list.length - 1].offset == stop.offset && list[list.length - 1].range == stop.range) list[list.length - 1] = frame else list.push(frame);
 			}
 		}
 		return out;

@@ -213,7 +213,7 @@ class KeyFormat {
 		return pkcs1;
 	}
 
-	public static function rsaPublicInfo(pkcs1:Bytes):{modulusLength:Int, publicExponent:Bytes, n:Bytes, e:Bytes} {
+	public static function rsaPublicInfo(pkcs1:Bytes):RsaPublicInfo {
 		var root = derRead(pkcs1, 0);
 		if (root.tag != 0x30 || root.end != pkcs1.length) throw CryptoError.dataError("Invalid RSAPublicKey DER");
 		var parts = derChildren(pkcs1, root);
@@ -223,7 +223,7 @@ class KeyFormat {
 		return {modulusLength: bitLength(n), publicExponent: e, n: n, e: e};
 	}
 
-	public static function rsaPrivateInfo(pkcs1:Bytes):{modulusLength:Int, publicExponent:Bytes, n:Bytes, e:Bytes, d:Bytes, p:Bytes, q:Bytes, dp:Bytes, dq:Bytes, qi:Bytes} {
+	public static function rsaPrivateInfo(pkcs1:Bytes):RsaPrivateInfo {
 		var root = derRead(pkcs1, 0);
 		if (root.tag != 0x30 || root.end != pkcs1.length) throw CryptoError.dataError("Invalid RSAPrivateKey DER");
 		var parts = derChildren(pkcs1, root);
@@ -1344,4 +1344,24 @@ private class EcCurve {
 	public var gy:haxe.ds.Vector<Int>;
 	public var sqrtExp:haxe.ds.Vector<Int>;
 	public var coord:Int;
+}
+
+@:structInit class RsaPublicInfo {
+	public var modulusLength:Int;
+	public var publicExponent:Bytes;
+	public var n:Bytes;
+	public var e:Bytes;
+}
+
+@:structInit class RsaPrivateInfo {
+	public var modulusLength:Int;
+	public var publicExponent:Bytes;
+	public var n:Bytes;
+	public var e:Bytes;
+	public var d:Bytes;
+	public var p:Bytes;
+	public var q:Bytes;
+	public var dp:Bytes;
+	public var dq:Bytes;
+	public var qi:Bytes;
 }

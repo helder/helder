@@ -71,6 +71,11 @@ class CssHints {
 			var v = el.getAttribute(name);
 			if (v != null && v.indexOf(";") < 0) css.add('$name: $v${name == "font-size" && NUMBER.match(v) ? "px" : ""};');
 		}
+		// (text's, inherited from what is around it)
+		if (TEXTUAL.contains(el.localName)) for (name in TEXT) {
+			var v = el.getAttribute(name);
+			if (v != null && v.indexOf(";") < 0) css.add('$name: $v${NUMBER.match(v) ? "px" : ""};');
+		}
 		// (an svg element's width and height: its box's, SVG 2 §8.2's geometry properties, a number as px)
 		if (el.localName == "svg") for (name in ["width", "height"]) {
 			var v = el.getAttribute(name);
@@ -105,6 +110,9 @@ class CssHints {
 	static final PRESENTATION = ("fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin"
 		+ " stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity color opacity visibility display"
 		+ " pointer-events cursor font-family font-size font-style font-weight").split(" ");
+
+	static final TEXT = "text-anchor dominant-baseline alignment-baseline baseline-shift letter-spacing word-spacing direction unicode-bidi".split(" ");
+	static final TEXTUAL = "text g tspan svg textPath a".split(" ");
 
 	// (the align attribute where the spec says so in prose, HTML §15.3.3 and §15.3.8: center, a div's and a table
 	// part's centre or side, their block-level descendants aligned too (text-align's legacy keywords, Blink's); an

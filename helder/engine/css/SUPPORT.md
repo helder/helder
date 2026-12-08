@@ -6,7 +6,7 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 390 supported, 338 planned, 42 out, 63 compat;
+Properties: 399 supported, 329 planned, 42 out, 63 compat;
 every supported one held by the closed world (helder.engine.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
@@ -529,7 +529,7 @@ Reftests in css/css-gcpm: 0/20 pass.
 | `alignment-baseline` | supported | 25/25 |  |  |
 | `baseline-shift` | supported | 23/23 |  |  |
 | `baseline-source` | supported | 12/12 |  |  |
-| `dominant-baseline` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `dominant-baseline` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
 | `initial-letter` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
 | `initial-letter-align` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
 | `initial-letter-wrap` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
@@ -1155,13 +1155,13 @@ Reftests in css/css-page: 178/203 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `cx` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `cy` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `r` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `rx` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `ry` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `x` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `y` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `cx` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
+| `cy` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
+| `r` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
+| `rx` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
+| `ry` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
+| `x` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
+| `y` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
 
 ### helder
 
@@ -1273,7 +1273,7 @@ Reftests in css/css-page: 178/203 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `text-anchor` | planned |  |  | SVG text in CSS: inline SVG reads its attributes, not these |
+| `text-anchor` | supported |  |  | SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg |
 
 ## At-rules
 

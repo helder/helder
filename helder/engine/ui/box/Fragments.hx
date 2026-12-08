@@ -491,7 +491,7 @@ class Fragments {
 		meta[(id << 2) + 3] = run;
 
 	// the fragment's top left in the root's coordinates (relative offsets included)
-	public function absolute(id:Int):{x:Float, y:Float} {
+	public function absolute(id:Int):FragmentPoint {
 		var x = 0.0, y = 0.0;
 		while (id >= 0) {
 			var o = id << 2;
@@ -504,4 +504,9 @@ class Fragments {
 
 	// (bytes a fragment takes in these flat SoA vectors: 9 floats, 8 ints, and a box reference)
 	public static inline var BYTES = 9 * 8 + 8 * 4 + 8;
+}
+
+@:structInit class FragmentPoint {
+	public var x:Float;
+	public var y:Float;
 }

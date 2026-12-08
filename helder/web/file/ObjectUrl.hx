@@ -25,7 +25,7 @@ class ObjectUrl {
 
 	// WHATWG Fetch §2.2: parse a single range header value (allowWhitespace = true).
 	// Returns inclusive {start, end} byte offsets, or null if invalid/unsatisfiable.
-	public static function parseSingleRange(headerValue:String, fullLength:Int):Null<{start:Int, end:Int}> {
+	public static function parseSingleRange(headerValue:String, fullLength:Int):Null<ByteRange> {
 		if (headerValue == null || !StringTools.startsWith(headerValue, "bytes")) return null;
 		var len = headerValue.length;
 		var pos = 5;
@@ -102,4 +102,9 @@ class ObjectUrl {
 		}
 		return buf.toString();
 	}
+}
+
+@:structInit class ByteRange {
+	public var start:Int;
+	public var end:Int;
 }

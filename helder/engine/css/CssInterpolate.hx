@@ -392,7 +392,7 @@ class CssInterpolate {
 
 	// (Values 4 §7.5: a ratio by its log; auto stays only where both have it)
 	static function ratio(a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Null<Array<CssTerm>> {
-		function read(v:Array<CssTerm>):Null<{auto:Bool, r:Float}> {
+		function read(v:Array<CssTerm>):Null<AutoRatio> {
 			var auto = false, nums = [];
 			for (x in v) switch x {
 				case Keyword("auto"): auto = true;
@@ -445,4 +445,9 @@ class CssInterpolate {
 			case Func(f, args): '$f(${CssText.join(args, calcs)})';
 			case _: CssText.term(t);
 		}
+}
+
+@:structInit private class AutoRatio {
+	public var auto:Bool;
+	public var r:Float;
 }

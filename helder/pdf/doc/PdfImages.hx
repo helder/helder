@@ -9,9 +9,9 @@ import haxe.io.BytesBuffer;
 // grey or RGB, not interlaced, no tRNS: PDF's /Predictor 15 is PNG's own
 // filtering). Anything else is null: the pixels are written instead.
 class PdfImages {
-	public static function jpeg(b:Bytes):Null<{width:Int, height:Int, components:Int, inverted:Bool, orientation:Int}> {
+	public static function jpeg(b:Bytes):Null<PdfJpeg> {
 		if (b.length < 4 || b.get(0) != 0xFF || b.get(1) != 0xD8) return null;
-		var i = 2, adobe = false, size:Null<{width:Int, height:Int, components:Int}> = null;
+		var i = 2, adobe = false, size:Null<JpegSize> = null;
 		while (i + 4 <= b.length) {
 			if (b.get(i) != 0xFF) return null;
 			var m = b.get(i + 1);
@@ -44,7 +44,7 @@ class PdfImages {
 		};
 	}
 
-	public static function png(b:Bytes):Null<{width:Int, height:Int, colors:Int, data:Bytes}> {
+	public static function png(b:Bytes):Null<PdfPng> {
 		var signature = [137, 80, 78, 71, 13, 10, 26, 10];
 		if (b.length < 33) return null;
 		for (k in 0...8) if (b.get(k) != signature[k]) return null;
@@ -86,4 +86,25 @@ class PdfImages {
 			case 8: [0, -1, 1, -1, 0, 1];
 			case _: [1, 0, 0, 0, -1, 1];
 		};
+}
+
+@:structInit class PdfJpeg {
+	public var width:Int;
+	public var height:Int;
+	public var components:Int;
+	public var inverted:Bool;
+	public var orientation:Int;
+}
+
+@:structInit private class JpegSize {
+	public var width:Int;
+	public var height:Int;
+	public var components:Int;
+}
+
+@:structInit class PdfPng {
+	public var width:Int;
+	public var height:Int;
+	public var colors:Int;
+	public var data:Bytes;
 }

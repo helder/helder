@@ -372,7 +372,7 @@ class MacAccess {
 	}
 
 	// an element's node (null: gone)
-	static function nodeOf(e:Ptr):Null<{a:MacAccess, n:AccessNode}> {
+	static function nodeOf(e:Ptr):Null<Owned> {
 		var o = owner(e);
 		if (o.a == null || o.a.tree == null) return null;
 		var n = o.a.tree.nodes.get(o.id);
@@ -561,4 +561,9 @@ class MacAccess {
 @:hxmc.c @:hxmc.lib("/System/Library/Frameworks/AppKit.framework/AppKit") extern class AppKitAccess {
 	static function NSAccessibilityPostNotification(element:Ptr, notification:Ptr):Void;
 	static function NSAccessibilityPostNotificationWithUserInfo(element:Ptr, notification:Ptr, userInfo:Ptr):Void;
+}
+
+@:structInit private class Owned {
+	public var a:MacAccess;
+	public var n:AccessNode;
 }

@@ -147,7 +147,7 @@ class Bidi {
 	// sequences; N0's bracket pairs). The characters X9 removes (the
 	// embeddings' and overrides' controls, boundary neutrals) take the level
 	// of the character before them.
-	public static function levels(cps:Array<Int>, base:Int):{levels:Array<Int>, base:Int} {
+	public static function levels(cps:Array<Int>, base:Int):BidiLevels {
 		var n = cps.length;
 		var initial = [for (c in cps) classOf(c)];
 		// (BD9: each isolate initiator's matching PDI, -1: none, to the paragraph's end)
@@ -535,4 +535,9 @@ class Bidi {
 			case 0x3011: 0x3010;
 			case _: c;
 		}
+}
+
+@:structInit class BidiLevels {
+	public var levels:Array<Int>;
+	public var base:Int;
 }

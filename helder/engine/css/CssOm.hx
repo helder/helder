@@ -955,7 +955,7 @@ class CssOmDeclarationBlock {
 	public final kind:CssOmBlockKind;
 	public final allowImportant:Bool;
 	public final declarations:Array<Declaration> = [];
-	public final descriptors:Array<{name:String, value:String}> = [];
+	public final descriptors:Array<CssOmDescriptor> = [];
 	public var script:Dynamic = null;
 
 	static final PAGE_SIZE_KEYWORDS = "a5 a4 a3 b5 b4 jis-b5 jis-b4 letter legal ledger".split(" ");
@@ -2138,4 +2138,9 @@ class CssOmStyleSheetList {
 
 	public inline function sheets():Array<CssOmSheet>
 		return CssOmSheet.collectDocumentSheets(root);
+}
+
+@:structInit class CssOmDescriptor {
+	public var name:String;
+	public var value:String;
 }

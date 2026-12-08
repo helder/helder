@@ -78,7 +78,7 @@ class CssNesting {
 	}
 
 	// An @scope rule's prelude: (start)? (to (end))?, as written; null where it isn't one.
-	public static function scope(prelude:Array<CssValue>, ?namespaces:CssNamespaces):Null<{start:Null<Array<CssSelector>>, end:Null<Array<CssSelector>>}> {
+	public static function scope(prelude:Array<CssValue>, ?namespaces:CssNamespaces):Null<CssScopePrelude> {
 		var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 		var start:Null<Array<CssSelector>> = null, end:Null<Array<CssSelector>> = null;
 		if (items.length > 0) switch items[0] {
@@ -150,4 +150,9 @@ class CssNesting {
 		}
 		return CssSelector.of(compounds, s.combinators, s.relative, pseudo);
 	}
+}
+
+@:structInit class CssScopePrelude {
+	public var start:Null<Array<CssSelector>>;
+	public var end:Null<Array<CssSelector>>;
 }

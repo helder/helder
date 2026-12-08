@@ -30,6 +30,8 @@ class Motions implements DocumentView.DocumentMotion {
 	// a script's animations (Element.animate: helder.js.dom's Animations): an element's values now, over its style
 	// (null: none)
 	public static var scripted:Null<(Element, CssStyle) -> Null<Map<Int, Array<CssTerm>>>> = null;
+	// (a document laid out again: where a script's scroll timelines are)
+	public static var laid:Null<helder.engine.dom.Document->Void> = null;
 
 	final view:DocumentView;
 	final transitions:Transitions;
@@ -63,8 +65,10 @@ class Motions implements DocumentView.DocumentMotion {
 		return s != null && s.alone || transitions.promoted(el) || animations.promoted(el);
 	}
 
-	public function laidOut()
+	public function laidOut() {
 		animations.laidOut();
+		if (laid != null) laid(view.document);
+	}
 
 	// every transition and animation that runs
 	public function running():Array<Motion>

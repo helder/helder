@@ -59,22 +59,22 @@ typedef PagedViewOptions = {
 // A page: its output size (bleed around it), its margins and area in
 // layout coordinates, whether it is a left page and a blank one, its
 // @page style, and its content's root fragment (-1: none).
-typedef Page = {
-	index:Int,
+@:structInit class Page {
+	public var index:Int;
 	// its page type's name (the page property; null: none)
-	name:Null<String>,
-	width:Float,
-	height:Float,
-	bleed:Float,
-	margins:Array<Float>,
-	area:Array<Float>,
-	left:Bool,
-	blank:Bool,
-	style:CssPage,
-	root:Int,
+	public var name:Null<String>;
+	public var width:Float;
+	public var height:Float;
+	public var bleed:Float;
+	public var margins:Array<Float>;
+	public var area:Array<Float>;
+	public var left:Bool;
+	public var blank:Bool;
+	public var style:CssPage;
+	public var root:Int;
 	// its page counter (counter(page)'s), its margin boxes' fragments (in the page box)
-	number:Int,
-	boxes:Array<Int>
+	public var number:Int;
+	public var boxes:Array<Int>;
 }
 
 // A helder.engine.dom document laid out on pages (CSS Paged Media 3, CSS
@@ -240,7 +240,7 @@ class PagedView {
 	// (a deferred box's containing block in the flow: its left and top, width and height; the box's static place in it)
 	function containing(d:Deferred, page:Int):Null<{x:Float, top:Float, w:Float, h:Float, sx:Float, sy:Float}> {
 		if (d.owner == tree.root) return {x: 0, top: 0, w: pages[0].area[2], h: pages[0].area[3], sx: d.x, sy: top(page) + d.y};
-		var found:Array<{page:Int, f:Int}> = [];
+		var found:Array<PageFragment> = [];
 		for (q in pages) if (q.root >= 0 && !q.blank) {
 			var f = fragmentOf(q.root, d.owner);
 			if (f >= 0) found.push({page: q.index, f: f});
@@ -738,4 +738,9 @@ class PagedView {
 		svgs.set(abs, v);
 		return v;
 	}
+}
+
+@:structInit class PageFragment {
+	public var page:Int;
+	public var f:Int;
 }

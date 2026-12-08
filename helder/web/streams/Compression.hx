@@ -561,7 +561,7 @@ class Compressor {
 		}
 	}
 
-	function writeBrotliTree(out:BytesBuffer, freq:Vector<Int>, alphabet:Int):{lens:Vector<Int>, codes:Vector<Int>} {
+	function writeBrotliTree(out:BytesBuffer, freq:Vector<Int>, alphabet:Int):BrotliTree {
 		var usedSyms:Array<Int> = [];
 		for (s in 0...alphabet) if (freq[s] > 0) usedSyms.push(s);
 		var width = 0;
@@ -1655,4 +1655,9 @@ class Decompressor {
 			case DeflateRaw | Brotli: S_DONE;
 		};
 	}
+}
+
+@:structInit private class BrotliTree {
+	public var lens:Vector<Int>;
+	public var codes:Vector<Int>;
 }

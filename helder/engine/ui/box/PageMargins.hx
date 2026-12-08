@@ -213,4 +213,8 @@ class PageMargins {
 	}
 }
 
-private typedef Size = {set:Float, min:Float, max:Float};
+@:structInit private class Size {
+	public var set:Float;
+	public var min:Float;
+	public var max:Float;
+}

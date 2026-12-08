@@ -112,6 +112,8 @@ class Styles {
 	public static var inlineBlock:Null<InlineBlock> = null;
 	public static var ruleBlock:Null<RuleBlock> = null;
 	public static var customNamesHook:Null<(Element, Null<String>) -> Array<String>> = null;
+	// (a document's images without a page: what their URLs are, decoded; null: none loaded)
+	public static var image:Null<String->Null<helder.core.Bitmap>> = null;
 	// (a stylesheet's text by its absolute URL, where no page loads them: <link>, @import)
 	@:noCompletion public static var load:Null<String->Null<String>> = null;
 	@:noCompletion public static var syncHostHook:Null<Document->Void> = null;
@@ -1773,6 +1775,7 @@ private class HeadlessLayout {
 			rangeRects: rangeRects,
 			elementsAt: elementsAt,
 			caretAt: caretAt,
+			picture: picture,
 			rootScrollSize: rootScrollSize,
 			serializeMedia: serializeMedia,
 			scrollBehavior: (el:Element) -> el.ownerDocument != null ? extraScrollBehavior(el, el.ownerDocument) : "auto"
@@ -2151,7 +2154,8 @@ private class HeadlessLayout {
 				media: ctx,
 				viewport: {width: ctx.width, height: ctx.height},
 				url: doc.url,
-				load: Styles.load
+				load: Styles.load,
+				image: Styles.image
 			});
 			view.layout(ctx.width, ctx.height);
 			view;
@@ -2167,7 +2171,6 @@ private class HeadlessLayout {
 		if (cachedStyles == null && Std.isOfType(v.styles, helder.engine.ui.box.CascadeStyles)) {
 			cachedStyles = (cast v.styles : helder.engine.ui.box.CascadeStyles).css;
 		}
-		if (cachedStyles != null) Animations.syncDoc(doc, cachedStyles, false);
 		cachedBoxes = new haxe.ds.ObjectMap();
 		cachedNodeRects = new haxe.ds.ObjectMap();
 		var vw = page != null ? page.width : ctx.width;
@@ -2212,12 +2215,14 @@ private class HeadlessLayout {
 				}
 			}
 		}
+		// (with the boxes there: what scroll timelines read)
+		if (cachedStyles != null) Animations.syncDoc(doc, cachedStyles, false);
 		return v;
 	}
 
 	static function walkFragments(f:helder.engine.ui.box.Fragments, id:Int, ox:Float, oy:Float, cbW:Float,
 			pContL:Float, pContT:Float, pContW:Float, pContH:Float, pIsFlex:Bool,
-			v:helder.engine.ui.box.DocumentView, doc:Document, parentWm:String):{minX:Float, minY:Float, maxX:Float, maxY:Float} {
+			v:helder.engine.ui.box.DocumentView, doc:Document, parentWm:String):Extent {
 		var fx = ox + f.x(id);
 		var fy = oy + f.y(id);
 		var fw = f.width(id);
@@ -2299,6 +2304,12 @@ private class HeadlessLayout {
 		var c = f.first(id);
 		while (c >= 0) {
 			var cb = walkFragments(f, c, fx, fy, childCbW, contL, contT, childCbW, childCbH, curIsFlex, v, doc, wm);
+			// (Overflow 3 §2.2: what a scroll container's children leave below them too)
+			if (isScrollCont && f.kind(c) != helder.engine.ui.box.Fragments.LINE) {
+				var st = f.box(c)?.style;
+				if (st != null && st.margin.length > 2 && st.position != "absolute" && st.position != "fixed")
+					childMaxY = Math.max(childMaxY, fy + f.y(c) + f.height(c) + helder.engine.ui.box.Len.Lens.resolve(st.margin[2], childCbW, 0.0));
+			}
 			if (cb.minX < childMinX) childMinX = cb.minX;
 			if (cb.minY < childMinY) childMinY = cb.minY;
 			if (cb.maxX > childMaxX) childMaxX = cb.maxX;
@@ -2441,6 +2452,19 @@ private class HeadlessLayout {
 			return out;
 		}
 		return [];
+	}
+
+	// an img's natural size (null: not loaded)
+	static function picture(el:Element):Null<Array<Float>> {
+		var doc = el.ownerDocument, src = el.getAttribute("src"), page = doc == null ? null : livePage(doc);
+		if (page != null) for (b in page.view.boxesOf(el)) {
+			if (b.image != null) return [b.image.width, b.image.height];
+			if (b.svg != null) return [b.svg.width, b.svg.height];
+		}
+		var url = page != null || src == null || doc == null ? null : helder.core.url.Url.parse(src, helder.core.url.Url.parse(Locations.base(doc)))?.href();
+		if (url == null) return null;
+		var svg = helder.engine.ui.box.BoxImages.svg(url, Styles.load), b = svg != null ? null : helder.engine.ui.box.BoxImages.raster(url) ?? (Styles.image == null ? null : Styles.image(url));
+		return svg != null ? [svg.width, svg.height] : b == null ? null : [b.width, b.height];
 	}
 
 	static function rootScrollSize(doc:Document):{w:Float, h:Float} {
@@ -3023,4 +3047,11 @@ private class StackItem {
 	public var oy:Float;
 	public var z:Int;
 	public var ord:Int;
+}
+
+@:structInit private class Extent {
+	public var minX:Float;
+	public var minY:Float;
+	public var maxX:Float;
+	public var maxY:Float;
 }

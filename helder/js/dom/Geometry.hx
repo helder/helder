@@ -650,7 +650,7 @@ class Geometry {
 		return new DomPoint(dictNum(d, "x", 0), dictNum(d, "y", 0), dictNum(d, "z", 0), dictNum(d, "w", 1), true);
 	}
 
-	static function readRectInit(v:Dynamic):{x:Float, y:Float, width:Float, height:Float} {
+	static function readRectInit(v:Dynamic):RectInit {
 		var d = dict(v);
 		return {
 			x: dictNum(d, "x", 0),
@@ -1240,4 +1240,11 @@ private class Dimension {
 private class NumToken {
 	public var val:Float;
 	public var unit:String;
+}
+
+@:structInit private class RectInit {
+	public var x:Float;
+	public var y:Float;
+	public var width:Float;
+	public var height:Float;
 }

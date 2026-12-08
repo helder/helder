@@ -105,16 +105,16 @@ interface FragmentRows {
 	function place(box:Box, frag:Int, space:Space, flow:BlockFlow, left:Float, top:Float, h:Float):{height:Float, broken:Bool};
 }
 
-typedef Deferred = {
-	box:Box,
-	owner:Box,
-	x:Float,
-	y:Float,
-	cbx:Float,
-	cby:Float,
-	cbw:Float,
-	cbh:Float,
-	align:Null<Array<Float>>
+@:structInit class Deferred {
+	public var box:Box;
+	public var owner:Box;
+	public var x:Float;
+	public var y:Float;
+	public var cbx:Float;
+	public var cby:Float;
+	public var cbw:Float;
+	public var cbh:Float;
+	public var align:Null<Array<Float>>;
 }
 
 // Where a box resumes: at a child (laid out from its start, its top

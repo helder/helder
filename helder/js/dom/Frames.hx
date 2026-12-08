@@ -83,6 +83,7 @@ typedef HeadlessEngine = {
 	rangeRects:(r:Range) -> Array<Array<Float>>,
 	elementsAt:(doc:Document, x:Float, y:Float) -> Array<Element>,
 	caretAt:(doc:Document, x:Float, y:Float) -> Null<{node:Node, offset:Int, rect:Array<Float>}>,
+	picture:(el:Element) -> Null<Array<Float>>,
 	rootScrollSize:(doc:Document) -> {w:Float, h:Float},
 	serializeMedia:(q:String) -> String,
 	scrollBehavior:(el:Element) -> String
@@ -161,8 +162,6 @@ class Frames {
 	// (an SVG element's rectangle, those of an svg at a point: Svgs')
 	public static var svgRect:Null<Element->Null<Array<Float>>> = null;
 	public static var svgUnder:Null<(Element, Float, Float) -> Array<Element>> = null;
-	// (a text's advance in a font, the font's ascent and descent: Canvases')
-	public static var textSize:Null<(String, String) -> Array<Float>> = null;
 	// Registered by Animations.setup() so closed-world dom.frames links no Web Animations
 	public static var onFrame:Null<Float->Void> = null;
 	public static var hasPendingFrames:Null<Void->Bool> = null;

@@ -617,10 +617,12 @@ class Nodes {
 			var u = Url.parse(raw, Url.parse(d != null ? d.url : "about:blank"));
 			return u == null ? raw : u.href();
 		}, (t, v) -> element(t).setAttribute("href", helder.js.Urls.usv(v)));
+		// (an SVG a's may be XLink's: Svgs gives it these members)
 		function linkUrl(el:Element):Null<Url> {
-			if (!el.hasAttribute("href")) return null;
+			var href = el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+			if (href == null) return null;
 			var d = el.ownerDocument;
-			return Url.parse(el.getAttribute("href"), Url.parse(d != null ? Locations.base(d) : "about:blank"), d != null ? d.characterSet : null);
+			return Url.parse(href, Url.parse(d != null ? Locations.base(d) : "about:blank"), d != null ? d.characterSet : null);
 		}
 		function stripOpaqueSpaces(x:Url) {
 			if (x.opaque == null || x.fragment != null || x.query != null) return;
@@ -632,7 +634,7 @@ class Nodes {
 			var u = linkUrl(el);
 			if (u == null) return;
 			fn(u);
-			el.setAttribute("href", u.href());
+			if (el.hasAttribute("href")) el.setAttribute("href", u.href()) else el.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", u.href());
 		}
 		for (name in ["HTMLAnchorElement", "HTMLAreaElement"]) {
 			var lp = proto(name);
@@ -713,12 +715,10 @@ class Nodes {
 		iface("HTMLVideoElement", "HTMLMediaElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLVideoElement"));
 		Reflections.define(Reflections.PLAIN);
 		var img = proto("HTMLImageElement");
-		attr(img, "naturalWidth", t -> {
-			var v = Std.parseInt(element(t).getAttribute("width") ?? "");
-			return int(v != null && v > 0 ? v : 0);
-		});
-		attr(img, "naturalHeight", t -> {
-			var v = Std.parseInt(element(t).getAttribute("height") ?? "");
+		for (k => side in ["width", "height"]) attr(img, k == 0 ? "naturalWidth" : "naturalHeight", t -> {
+			var el = element(t), size = Frames.headless == null ? null : Frames.headless.picture(el);
+			if (size != null) return int(Math.round(size[k]));
+			var v = Std.parseInt(el.getAttribute(side) ?? "");
 			return int(v != null && v > 0 ? v : 0);
 		});
 		attr(img, "complete", t -> {

@@ -340,7 +340,7 @@ class CssInlineStyle {
 		return res.old;
 	}
 
-	public static function removeOn(ds:Array<Declaration>, property:String):{old:String, changed:Bool} {
+	public static function removeOn(ds:Array<Declaration>, property:String):CssRemoved {
 		var name = canonical(property) ?? Css.lower(property);
 		var value = getFrom(ds, property);
 		var names = name == "all" ? allLonghands() : (CssShorthands.isShorthand(name) ? CssShorthands.longhands(name) : [name]);
@@ -553,4 +553,9 @@ class Declaration {
 	public var important:Bool;
 	public var pending:Null<String> = null;
 	public var text:Null<String> = null;
+}
+
+@:structInit class CssRemoved {
+	public var old:String;
+	public var changed:Bool;
 }

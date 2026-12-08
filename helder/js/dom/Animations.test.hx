@@ -94,6 +94,39 @@ function tests() {
 			});
 		});
 
+		test("a script's scroll timelines: an animation moved as the page scrolls, its times in percents, its range", () -> {
+			shown("<style>body { margin: 0; height: 1600px } #x { width: 10px; height: 100px; position: absolute; top: 800px }</style><div id=x></div>",
+				"var a = x.animate({width: ['0px', '100px']}, {timeline: new ScrollTimeline({source: document.documentElement}), fill: 'both'})", page -> {
+				function at(y:Float):String {
+					Eval.run('scrollTo(0, $y)');
+					pass(page, 0.1);
+					return value(page, "width");
+				}
+				equals(at(500), "50px");
+				equals(Eval.run("[a.currentTime.value, a.currentTime.unit, a.timeline.currentTime + '', a.playState].join()"), "50,percent,50%,running");
+				equals(at(750), "75px");
+				Eval.run("a.timeline = new ViewTimeline({subject: x})");
+				equals(at(550), "50px");
+				Eval.run("a.rangeStart = 'entry 0%'; a.rangeEnd = {rangeName: 'entry', offset: CSS.percent(100)}");
+				equals(at(225), "25px");
+			});
+		});
+
+		test("keyframes in a view timeline's ranges, and the animation getAnimations() gives for a style's", () -> {
+			shown("<style>@keyframes w { entry 0% { width: 0px } entry 100% { width: 100px } exit 0% { width: 100px } exit 100% { width: 200px } }
+				body { margin: 0; height: 1600px } #x { height: 100px; position: absolute; top: 800px; animation: w linear both; animation-timeline: view() }</style><div id=x></div>", "", page -> {
+				function at(y:Float):String {
+					Eval.run('scrollTo(0, $y)');
+					pass(page, 0.1);
+					return value(page, "width");
+				}
+				equals(at(250), "50px");
+				equals(at(500), "100px");
+				equals(at(850), "150px");
+				equals(Eval.run("var a = x.getAnimations()[0]; [a.animationName, a.timeline instanceof ViewTimeline, a.timeline.subject === x, Math.round(a.currentTime.value)].join()"), "w,true,true,93");
+			});
+		});
+
 		test("a scroll timeline's: where the viewport is, an element's view, a name's", () -> {
 			shown("<style>@keyframes w { from { width: 0px } to { width: 100px } } body { margin: 0; height: 1600px }
 				#x { animation: w linear both; animation-timeline: scroll() }

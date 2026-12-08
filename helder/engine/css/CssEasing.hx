@@ -111,7 +111,7 @@ class CssEasing {
 	// when left out, one below its predecessor's raised to it, a run of
 	// missing ones spread evenly)
 	static function linear(args:Array<CssTerm>):CssEasing {
-		var points:Array<{y:Float, x:Null<Float>}> = [];
+		var points:Array<LinearPoint> = [];
 		var item:Array<CssTerm> = [];
 		function flush() {
 			var y:Null<Float> = null, xs = [];
@@ -182,4 +182,9 @@ private enum Kind {
 private class CssEasingPoint {
 	public var x:Float;
 	public var y:Float;
+}
+
+@:structInit private class LinearPoint {
+	public var y:Float;
+	public var x:Null<Float>;
 }

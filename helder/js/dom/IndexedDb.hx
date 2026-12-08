@@ -657,7 +657,7 @@ class IndexedDb {
 		};
 	}
 
-	static function evaluateRawPath(value:Dynamic, path:String):{found:Bool, value:Dynamic} {
+	static function evaluateRawPath(value:Dynamic, path:String):PathValue {
 		if (path == "") return {found: true, value: value};
 		var cur:Dynamic = value;
 		var parts = path.split(".");
@@ -1635,4 +1635,9 @@ class IndexedDb {
 
 		Builtins.globals.set("indexedDB", new JsDom(facP, {}));
 	}
+}
+
+@:structInit private class PathValue {
+	public var found:Bool;
+	public var value:Dynamic;
 }
