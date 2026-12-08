@@ -340,3 +340,15 @@ jobs:
               gh release create "$tag" --repo "$REPO" "${target[@]}" --title "$TITLE" --notes "$NOTES" "${pre[@]}" "${ASSETS[@]}"
             fi
           done
+      # (the tags stay; the rolling alpha release, versions without a suffix
+      # and other programs' releases are never pruned)
+      - name: Keep the last five prereleases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          old="$(gh release list --limit 1000 --json tagName,isPrerelease,isDraft,publishedAt --jq '
+            map(select(.isPrerelease and (.isDraft | not) and (.tagName | test("^browser-.*-(alpha|beta|rc)"))))
+            | sort_by(.publishedAt) | reverse | .[5:] | .[].tagName')"
+          for tag in $old; do gh release delete "$tag" --yes; done
