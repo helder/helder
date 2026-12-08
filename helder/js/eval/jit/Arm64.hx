@@ -438,6 +438,12 @@ class Arm64 {
 		emit(0x1AC02000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
 	}
 
+	// LSLV Xd, Xn, Xm
+	public function lslvX(rd:Int, rn:Int, rm:Int):Void emit(0x9AC02000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+
+	// CSEL Xd, Xn, Xm, cond
+	public function cselX(rd:Int, rn:Int, rm:Int, cond:Int):Void emit(0x9A800000 | ((rm & 31) << 16) | (cond << 12) | ((rn & 31) << 5) | (rd & 31));
+
 	// ASRV Wd, Wn, Wm
 	public function asrvW(rd:Int, rn:Int, rm:Int):Void {
 		emit(0x1AC02800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
@@ -693,6 +699,18 @@ class Arm64 {
 	public function frintz(dd:Int, dn:Int):Void {
 		emit(0x1E65C000 | ((dn & 31) << 5) | (dd & 31));
 	}
+
+	// FRINTM (down), FRINTP (up), FRINTA (to nearest, halves away from zero) Dd, Dn
+	public function frintm(dd:Int, dn:Int):Void emit(0x1E654000 | ((dn & 31) << 5) | (dd & 31));
+
+	public function frintp(dd:Int, dn:Int):Void emit(0x1E64C000 | ((dn & 31) << 5) | (dd & 31));
+
+	public function frinta(dd:Int, dn:Int):Void emit(0x1E664000 | ((dn & 31) << 5) | (dd & 31));
+
+	// FMAX, FMIN Dd, Dn, Dm (NaN where one is, 0 more than -0: Math.max's)
+	public function fmax(dd:Int, dn:Int, dm:Int):Void emit(0x1E604800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31));
+
+	public function fmin(dd:Int, dn:Int, dm:Int):Void emit(0x1E605800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31));
 
 	// FMSUB Dd, Dn, Dm, Da (Dd = Da - Dn * Dm, single rounding)
 	public function fmsub(dd:Int, dn:Int, dm:Int, da:Int):Void {

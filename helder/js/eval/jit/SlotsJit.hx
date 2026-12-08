@@ -186,7 +186,14 @@ class SlotsJit {
 	static inline var RT_H_NEW_CELL = 44;
 	static inline var RT_STUB_DEFINE_FIELD = 45;
 	static inline var RT_RUN_CLEAN_ARRAY_EPOCH = 46;
-	static inline var RT_COUNT = 47;
+	static inline var RT_TLS_BASE = 47;
+	static inline var RT_HEAD_REF = 48;
+	static inline var RT_HEAD_OBJECT = 49;
+	static inline var RT_STUB_NEW_CELL = 50;
+	static inline var RT_STUB_OBJECT = 51;
+	static inline var RT_STUB_TRUTH = 52;
+	static inline var RT_STUB_FOR_IN_NEXT = 53;
+	static inline var RT_COUNT = 54;
 
 	static var initialized = false;
 	static var available = false;
@@ -194,6 +201,10 @@ class SlotsJit {
 	static var typeFlags:Ptr = Ptr.nil();
 	static var stubEnter:Ptr = Ptr.nil();
 	static var stubGetFieldMissOff = 0;
+
+	// (where the thread's block, X27, keeps hxmc's young space: rt_young_ptr, and rt_young_limit after it; -1: not found, nothing
+	// allocated by compiled code itself)
+	static var offYoung = -1;
 
 	static var tHole = -1;
 	static var tStrRope = -1;
@@ -225,6 +236,7 @@ class SlotsJit {
 	static final offShapeId:Int = small(Struct.fieldOffset((null : Shape), "id"));
 	static final offShapeVersion:Int = small(Struct.fieldOffset((null : Shape), "version"));
 	static final offShapeLookup:Int = small(Struct.fieldOffset((null : Shape), "lookup"));
+	static final offShapeKeys:Int = Struct.fieldOffset((null : Shape), "keys");
 	static final offShapeAttrs:Int = Struct.fieldOffset((null : Shape), "attrs");
 	static final offShapeLayout:Int = Struct.fieldOffset((null : Shape), "layout");
 	static final offSiteOwnShape:Int = Struct.fieldOffset((null : Sites.Site), "ownShape");
@@ -242,6 +254,10 @@ class SlotsJit {
 	static final offFoundProto:Int = Struct.fieldOffset((null : Sites.Found), "proto");
 	static final offFoundHolder:Int = Struct.fieldOffset((null : Sites.Found), "holder");
 	static final offFoundEpoch:Int = small(Struct.fieldOffset((null : Sites.Found), "epoch"));
+	static final offForInObj:Int = Struct.fieldOffset((null : ForIn), "obj");
+	static final offForInKeys:Int = Struct.fieldOffset((null : ForIn), "keys");
+	static final offForInShape:Int = Struct.fieldOffset((null : ForIn), "shape");
+	static final offForInI:Int = small(Struct.fieldOffset((null : ForIn), "i"));
 	static final offAccGetter:Int = Struct.fieldOffset((null : Accessor), "getter");
 	static final offRefV:Int = Struct.fieldOffset((null : Ref), "v");
 	static final offRefN:Int = Struct.fieldOffset((null : Ref), "n");
@@ -333,7 +349,13 @@ class SlotsJit {
 		if (rtTable.isNull()) return false;
 		Run.jitEnsureFrames(FAST_FRAMES);
 
+		var rt:Ptr<Ptr> = rtTable.raw();
+		rt[RT_TLS_BASE] = Mem.sym("hxmc_tls_base");
+		rt[RT_H_MISC] = Mem.sym("sj_misc");
+		rt[RT_H_NEW_CELL] = Mem.sym("sj_new_cell");
+		findYoung();
 		stubEnter = emitStubEnter();
+		var stubCell = emitStubNewCell(), stubObject = emitStubObject(), stubTruth = emitStubTruth(), stubForIn = emitStubForInNext();
 		var stubWB = emitStubSetRefWB();
 		var stubGet = emitStubGetField();
 		var stubPut = emitStubPutField();
@@ -344,10 +366,13 @@ class SlotsJit {
 		var stubEq = emitStubEq(), stubPrim = emitStubGetFieldPrim();
 		var stubCall = emitStubCall(false);
 		var stubCallMethod = emitStubCall(true);
-		if (stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull())
+		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull())
 			return false;
 
-		var rt:Ptr<Ptr> = rtTable.raw();
+		rt[RT_STUB_NEW_CELL] = stubCell;
+		rt[RT_STUB_OBJECT] = stubObject;
+		rt[RT_STUB_TRUTH] = stubTruth;
+		rt[RT_STUB_FOR_IN_NEXT] = stubForIn;
 		rt[RT_TYPE_FLAGS] = typeFlags;
 		rt[RT_BOOL_FALSE] = Mem.sym("rt_bool_boxes").add(8);
 		rt[RT_BOOL_TRUE] = Mem.sym("rt_bool_boxes").add(24);
@@ -387,13 +412,11 @@ class SlotsJit {
 		rt[RT_H_TRUTH] = Mem.sym("sj_truth");
 		rt[RT_H_LOC_SLOW] = Mem.sym("sj_loc_slow");
 		rt[RT_H_VAR_OP] = Mem.sym("sj_var_op");
-		rt[RT_H_MISC] = Mem.sym("sj_misc");
 		rt[RT_H_EXIT] = Mem.sym("sj_exit");
 		rt[RT_STUB_EQ] = stubEq;
 		rt[RT_STUB_DEFINE_FIELD] = stubDefine;
 		rt[RT_STUB_GET_FIELD_PRIM] = stubPrim;
 		rt[RT_H_DEFINE_FIELD] = Mem.sym("sj_define_field");
-		rt[RT_H_NEW_CELL] = Mem.sym("sj_new_cell");
 		rt[RT_RUN_CLEAN_ARRAY_EPOCH] = Mem.sym("helder_run_clean_array_epoch");
 
 		available = true;
@@ -402,16 +425,203 @@ class SlotsJit {
 
 	// ---- Shared ARM64 Entry, Write-Barrier, Call, and IC Stubs ----
 
+	// What a new Ref's and a new object's headers are, and where the thread's young space is, looked for in its block.
+	static function findYoung():Void {
+		var a = new Arm64();
+		a.stpPre(Arm64.X29, Arm64.X30, -32);
+		a.strX(Arm64.X1, Arm64.SP, 2);
+		a.ldrX(Arm64.X15, Arm64.X1, RT_TLS_BASE);
+		a.blr(Arm64.X15);
+		a.ldrX(Arm64.X1, Arm64.SP, 2);
+		a.strX(Arm64.X0, Arm64.X1, RT_HEAD_REF);
+		a.movzX(Arm64.X0, 0);
+		a.ldpPost(Arm64.X29, Arm64.X30, 32);
+		a.ret();
+		var words = a.finish(), stub = words == null ? Ptr.nil() : JitMem.emitWords(words);
+		if (stub.isNull()) return;
+		Mem.callRef2(stub, null, rtTable);
+		var block = Mem.getPtr(rtTable, RT_HEAD_REF * 8);
+		var ref = new Ref(null), object = new JsObject(null);
+		var refHead = Mem.getI64(Mem.addr(ref), -8), objectHead = Mem.getI64(Mem.addr(object), -8);
+		Mem.setI64(rtTable, RT_HEAD_REF * 8, refHead);
+		Mem.setI64(rtTable, RT_HEAD_OBJECT * 8, objectHead);
+		if (refHead != ((3 << 16 | Mem.typeIndexOf(Ref)) : I64) || objectHead != ((8 << 16 | Mem.typeIndexOf(JsObject)) : I64)) return;
+		var ptr = Mem.tlsGet("rt_young_ptr"), limit = Mem.tlsGet("rt_young_limit");
+		if (ptr.isNull() || limit.isNull()) return;
+		for (i in 0...48) if (Mem.getPtr(block, i * 8) == ptr && Mem.getPtr(block, i * 8 + 8) == limit) {
+			offYoung = i * 8;
+			return;
+		}
+	}
+
+	// Emits: `to` = room for an object of `bytes` with its header, in the young space (zeros), or to slowLbl. Clobbers `tmp`.
+	static function emitAlloc(a:Arm64, to:Int, tmp:Int, bytes:Int, slowLbl:Int):Void {
+		if (offYoung < 0) {
+			a.b(slowLbl);
+			return;
+		}
+		a.ldrXByte(to, Arm64.X27, offYoung);
+		a.ldrXByte(tmp, Arm64.X27, offYoung + 8);
+		a.addXImm(to, to, bytes);
+		a.cmpX(to, tmp);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.strXByte(to, Arm64.X27, offYoung);
+		a.subXImm(to, to, bytes - 8);
+	}
+
+	// Emits: X10 = D0 boxed. Clobbers X12.
+	static function emitBoxFloat(a:Arm64, slowLbl:Int):Void {
+		emitAlloc(a, Arm64.X10, Arm64.X12, 16, slowLbl);
+		a.movImm32(Arm64.X12, 1 << 16 | Types.T_BOXFLOAT);
+		a.subXImm(Arm64.X10, Arm64.X10, 8);
+		a.strX(Arm64.X12, Arm64.X10, 0);
+		a.addXImm(Arm64.X10, Arm64.X10, 8);
+		a.strD(Arm64.D0, Arm64.X10, 0);
+	}
+
+	// stubNewCell(X0 = f, X1 = slot): sj_new_cell's
+	static function emitStubNewCell():Ptr {
+		var a = new Arm64(), slowLbl = a.newLabel(), refLbl = a.newLabel(), doneLbl = a.newLabel();
+		emitAlloc(a, Arm64.X9, Arm64.X10, 32, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_HEAD_REF);
+		a.subXImm(Arm64.X11, Arm64.X9, 8);
+		a.strX(Arm64.X10, Arm64.X11, 0);
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X10, refLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.strDByte(Arm64.D0, Arm64.X9, offRefN);
+		a.strb(Arm64.X10, Arm64.X9, offRefIsNum);
+		a.b(doneLbl);
+		a.bind(refLbl);
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1);
+		a.strXByte(Arm64.X10, Arm64.X9, offRefV);
+		a.bind(doneLbl);
+		a.strXIdx(Arm64.X9, Arm64.X19, Arm64.X1);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_NEW_CELL);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubObject(sj_misc's arguments, X4 = slot): {}
+	static function emitStubObject():Ptr {
+		var a = new Arm64(), slowLbl = a.newLabel();
+		emitAlloc(a, Arm64.X9, Arm64.X10, 72, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_HEAD_OBJECT);
+		a.subXImm(Arm64.X11, Arm64.X9, 8);
+		a.strX(Arm64.X10, Arm64.X11, 0);
+		a.ldrX(Arm64.X10, Arm64.X26, 10); // Builtins.ObjectProto
+		a.strXByte(Arm64.X10, Arm64.X9, offObjProto);
+		a.ldrX(Arm64.X10, Arm64.X26, 11); // Shapes.object
+		a.strXByte(Arm64.X10, Arm64.X9, offObjShape);
+		a.strXIdx(Arm64.X9, Arm64.X19, Arm64.X4);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X4);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubTruth(X0 = f, X1 = slot) -> W0: sj_truth's
+	static function emitStubTruth():Ptr {
+		var a = new Arm64(), refLbl = a.newLabel(), falseLbl = a.newLabel(), slowLbl = a.newLabel(), readLbl = a.newLabel();
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X9, refLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcmpZero(Arm64.D0);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.bCond(Arm64.COND_VS, falseLbl);
+		a.movzX(Arm64.X0, 1);
+		a.ret();
+		a.bind(refLbl);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X9, falseLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+		a.cmpX(Arm64.X9, Arm64.X10);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.movzX(Arm64.X0, 1);
+		a.tbnzX(Arm64.X10, 0, readLbl); // TF_JSOBJ
+		// (a Bool's value, a string's length)
+		a.ldrW(Arm64.X0, Arm64.X9, 0);
+		a.tbnzX(Arm64.X10, 6, readLbl);
+		a.tbzX(Arm64.X10, 3, slowLbl);
+		a.bind(readLbl);
+		a.ret();
+		a.bind(falseLbl);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_TRUTH);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubForInNext(sj_misc's arguments, X4 = slot, the ForIn before it): the next key and false, of an object that still has
+	// the shape it had, or its end
+	static function emitStubForInNext():Ptr {
+		var a = new Arm64(), slowLbl = a.newLabel(), endLbl = a.newLabel(), storeLbl = a.newLabel();
+		a.subXImm(Arm64.X9, Arm64.X4, 1);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X9); // ForIn
+		a.ldrXByte(Arm64.X10, Arm64.X9, offForInKeys);
+		a.ldrWByte(Arm64.X11, Arm64.X9, offForInI);
+		a.ldrW(Arm64.X12, Arm64.X10, 0);
+		a.ldrX(Arm64.X14, Arm64.X24, RT_BOOL_TRUE);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_GE, endLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offForInShape);
+		a.cbzX(Arm64.X12, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X9, offForInObj);
+		a.ldrXByte(Arm64.X13, Arm64.X13, offObjShape);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X10, 1);
+		a.ldrXIdx(Arm64.X10, Arm64.X10, Arm64.X11);
+		a.cbzX(Arm64.X10, slowLbl);
+		a.addWImm(Arm64.X11, Arm64.X11, 1);
+		a.strWByte(Arm64.X11, Arm64.X9, offForInI);
+		a.ldrX(Arm64.X14, Arm64.X24, RT_BOOL_FALSE);
+		a.b(storeLbl);
+		a.bind(endLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+		a.bind(storeLbl);
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X4);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X4);
+		a.addXImm(Arm64.X9, Arm64.X4, 1);
+		a.strXIdx(Arm64.X14, Arm64.X19, Arm64.X9);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X9);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
 	// Shared top-level entry trampoline called via Mem.callRef2(stubEnter, f, argsPtr).
 	// argsPtr[0..56]: [refs, nums, tags, numConsts, meta, rtTable, metaLimit, fastEntry]
 	static function emitStubEnter():Ptr {
 		var a = new Arm64();
-		a.stpPre(Arm64.X29, Arm64.X30, -96);
+		a.stpPre(Arm64.X29, Arm64.X30, -112);
 		a.stpOff(Arm64.X19, Arm64.X20, 16);
 		a.stpOff(Arm64.X21, Arm64.X22, 32);
 		a.stpOff(Arm64.X23, Arm64.X24, 48);
 		a.stpOff(Arm64.X25, Arm64.X26, 64);
+		a.stpOff(Arm64.X27, Arm64.X28, 96);
 		a.strX(Arm64.X1, Arm64.SP, 10); // save argsPtr at [SP, #80]
+		a.ldrX(Arm64.X9, Arm64.X1, 5);
+		a.ldrX(Arm64.X15, Arm64.X9, RT_TLS_BASE);
+		a.blr(Arm64.X15);
+		a.movX(Arm64.X27, Arm64.X0); // the thread's block (hxmc's TLS)
+		a.ldrX(Arm64.X1, Arm64.SP, 10);
 		a.ldrX(Arm64.X19, Arm64.X1, 0); // refs
 		a.ldrX(Arm64.X20, Arm64.X1, 1); // nums
 		a.ldrX(Arm64.X21, Arm64.X1, 2); // tags
@@ -425,11 +635,12 @@ class SlotsJit {
 		a.ldrX(Arm64.X9, Arm64.SP, 10); // saved argsPtr
 		a.strW(Arm64.X0, Arm64.X9, 0);  // write status into argsPtr[0]
 		a.movzX(Arm64.X0, 0);           // return null (valid Dynamic for Mem.callRef2!)
+		a.ldpOff(Arm64.X27, Arm64.X28, 96);
 		a.ldpOff(Arm64.X25, Arm64.X26, 64);
 		a.ldpOff(Arm64.X23, Arm64.X24, 48);
 		a.ldpOff(Arm64.X21, Arm64.X22, 32);
 		a.ldpOff(Arm64.X19, Arm64.X20, 16);
-		a.ldpPost(Arm64.X29, Arm64.X30, 96);
+		a.ldpPost(Arm64.X29, Arm64.X30, 112);
 		a.ret();
 		var words = a.finish();
 		return words == null ? Ptr.nil() : JitMem.emitWords(words);
@@ -536,6 +747,55 @@ class SlotsJit {
 		a.ldrX(Arm64.X12, Arm64.X12, 1); // slots.data at offset 8
 		a.subXImm(Arm64.X10, slotReg, 4);
 		a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X10);
+		a.bind(doneLbl);
+	}
+
+	// Emits: W14 = the shape X15's slot of the string X10, negative where it has none (Shape.slotOf's last lookups), to slowLbl
+	// where they do not tell. Clobbers X11 to X13, X16.
+	static function emitSlotOf(a:Arm64, slowLbl:Int):Void {
+		var manyLbl = a.newLabel(), sameLbl = a.newLabel(), doneLbl = a.newLabel();
+		a.ldrXByte(Arm64.X16, Arm64.X15, offShapeKeys);
+		a.ldrW(Arm64.X12, Arm64.X16, 0);
+		a.cmpWImm(Arm64.X12, 1);
+		a.bCond(Arm64.COND_HI, manyLbl);
+		a.movnX(Arm64.X14, 0);
+		a.bCond(Arm64.COND_NE, doneLbl);
+		a.ldrX(Arm64.X16, Arm64.X16, 1);
+		a.ldrX(Arm64.X16, Arm64.X16, 0);
+		a.cbzX(Arm64.X16, doneLbl);
+		a.cmpX(Arm64.X16, Arm64.X10);
+		a.bCond(Arm64.COND_EQ, sameLbl);
+		a.ldurW(Arm64.X11, Arm64.X10, -4);
+		a.cbzW(Arm64.X11, slowLbl);
+		a.ldurW(Arm64.X12, Arm64.X16, -4);
+		a.cbzW(Arm64.X12, slowLbl);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.b(doneLbl);
+		a.bind(sameLbl);
+		a.movzX(Arm64.X14, 0);
+		a.b(doneLbl);
+		a.bind(manyLbl);
+		a.ldurW(Arm64.X11, Arm64.X10, -4); // hash
+		a.cbzW(Arm64.X11, slowLbl);
+		a.ldrWByte(Arm64.X12, Arm64.X15, offShapeLookup);
+		a.lslXImm(Arm64.X13, Arm64.X12, 5);
+		a.subX(Arm64.X13, Arm64.X13, Arm64.X12);
+		a.eorW(Arm64.X13, Arm64.X11, Arm64.X13);
+		a.lsrWImm(Arm64.X14, Arm64.X11, 13);
+		a.eorW(Arm64.X13, Arm64.X13, Arm64.X14);
+		a.movImm32(Arm64.X14, Shape.LOOKUPS - 1);
+		a.andW(Arm64.X13, Arm64.X13, Arm64.X14);
+		a.ldrX(Arm64.X16, Arm64.X26, 8); // lookupKeys
+		a.ldrXIdx(Arm64.X16, Arm64.X16, Arm64.X13);
+		a.cmpX(Arm64.X16, Arm64.X10);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrX(Arm64.X14, Arm64.X26, 7); // lookupMeta: [lookup, slot]
+		a.addXShift(Arm64.X14, Arm64.X14, Arm64.X13, 3);
+		a.ldrW(Arm64.X13, Arm64.X14, 0);
+		a.cmpW(Arm64.X13, Arm64.X12);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrW(Arm64.X14, Arm64.X14, 1);
 		a.bind(doneLbl);
 	}
 
@@ -741,13 +1001,13 @@ class SlotsJit {
 	static function emitStubEq():Ptr {
 		var a = new Arm64();
 		var slowLbl = a.newLabel(), eqLbl = a.newLabel(), neLbl = a.newLabel(), looseLbl = a.newLabel(), typesLbl = a.newLabel();
-		var bNullishLbl = a.newLabel(), notStrLbl = a.newLabel();
+		var bNullishLbl = a.newLabel(), notStrLbl = a.newLabel(), numLbl = a.newLabel(), bytesLbl = a.newLabel(), wordLbl = a.newLabel(), lastLbl = a.newLabel();
 		a.cmpWImm(Arm64.X1, 4);
 		a.bCond(Arm64.COND_CC, slowLbl);
 		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X2);
 		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X3);
-		a.orrW(Arm64.X9, Arm64.X9, Arm64.X10);
-		a.cbnzW(Arm64.X9, slowLbl);
+		a.orrW(Arm64.X11, Arm64.X9, Arm64.X10);
+		a.cbnzW(Arm64.X11, numLbl);
 		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X2);
 		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X3);
 		a.cmpX(Arm64.X9, Arm64.X10);
@@ -788,12 +1048,53 @@ class SlotsJit {
 		a.ldrW(Arm64.X12, Arm64.X10, 0);
 		a.cmpW(Arm64.X11, Arm64.X12);
 		a.bCond(Arm64.COND_NE, neLbl);
-		a.ldurW(Arm64.X11, Arm64.X9, -4);
+		a.ldurW(Arm64.X14, Arm64.X9, -4);
 		a.ldurW(Arm64.X12, Arm64.X10, -4);
-		a.cbzW(Arm64.X11, slowLbl);
-		a.cbzW(Arm64.X12, slowLbl);
-		a.cmpW(Arm64.X11, Arm64.X12);
+		a.cbzW(Arm64.X14, bytesLbl);
+		a.cbzW(Arm64.X12, bytesLbl);
+		a.cmpW(Arm64.X14, Arm64.X12);
 		a.bCond(Arm64.COND_NE, neLbl);
+		// (as long as each other: their words, the length's and the units' of a byte, what is past the last one shifted out)
+		a.bind(bytesLbl);
+		a.ldurH(Arm64.X12, Arm64.X9, -8);
+		a.cmpWImm(Arm64.X12, Types.T_STRING1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldurH(Arm64.X12, Arm64.X10, -8);
+		a.cmpWImm(Arm64.X12, Types.T_STRING1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.addXImm(Arm64.X11, Arm64.X11, 4); // bytes left
+		a.movzX(Arm64.X12, 0); // the word
+		a.bind(wordLbl);
+		a.ldrXIdx(Arm64.X13, Arm64.X9, Arm64.X12);
+		a.ldrXIdx(Arm64.X14, Arm64.X10, Arm64.X12);
+		a.eorX(Arm64.X13, Arm64.X13, Arm64.X14);
+		a.cmpXImm(Arm64.X11, 8);
+		a.bCond(Arm64.COND_LS, lastLbl);
+		a.cbnzX(Arm64.X13, neLbl);
+		a.subXImm(Arm64.X11, Arm64.X11, 8);
+		a.addXImm(Arm64.X12, Arm64.X12, 1);
+		a.b(wordLbl);
+		a.bind(lastLbl);
+		a.movzX(Arm64.X12, 8);
+		a.subX(Arm64.X12, Arm64.X12, Arm64.X11);
+		a.lslXImm(Arm64.X12, Arm64.X12, 3);
+		a.lslvX(Arm64.X13, Arm64.X13, Arm64.X12);
+		a.cbzX(Arm64.X13, eqLbl);
+		a.b(neLbl);
+
+		// (a number and null or undefined, a number and what is not one for ===)
+		a.bind(numLbl);
+		a.cmpW(Arm64.X9, Arm64.X10);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.tbzX(Arm64.X1, 1, neLbl);
+		a.ldrXIdx(Arm64.X11, Arm64.X19, Arm64.X2);
+		a.ldrXIdx(Arm64.X12, Arm64.X19, Arm64.X3);
+		a.cmpWImm(Arm64.X9, 0);
+		a.cselX(Arm64.X11, Arm64.X11, Arm64.X12, Arm64.COND_EQ);
+		a.cbzX(Arm64.X11, neLbl);
+		a.ldrX(Arm64.X12, Arm64.X26, 0); // undef
+		a.cmpX(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, neLbl);
 		a.b(slowLbl);
 		a.bind(notStrLbl);
 		a.tbnzX(Arm64.X1, 1, slowLbl);
@@ -817,10 +1118,10 @@ class SlotsJit {
 	}
 
 	// Emits: a young object's (X9) new property, the value of slot X1 in its slot W14 (inline < 4 OR in-capacity young overflow >= 4) and its shape X13,
-	// and `RET`; to slowLbl, nothing written, for an old one (its barriers), full overflow, or a number to box. Clobbers X10 to X12, X15, D0, D1.
+	// and `RET`; to slowLbl, nothing written, for an old one (its barriers), or full overflow. Clobbers X10 to X12, X15, D0, D1.
 	static function emitAddYoung(a:Arm64, slowLbl:Int):Void {
 		var storeLbl = a.newLabel(), ovfCheckLbl = a.newLabel(), ovfStoreLbl = a.newLabel();
-		var numLbl = a.newLabel(), notZeroLbl = a.newLabel(), valReadyLbl = a.newLabel();
+		var numLbl = a.newLabel(), notZeroLbl = a.newLabel(), valReadyLbl = a.newLabel(), boxLbl = a.newLabel();
 		a.ldrX(Arm64.X15, Arm64.X24, RT_YOUNG_START);
 		a.ldrX(Arm64.X15, Arm64.X15, 0); // ys
 		a.ldrX(Arm64.X12, Arm64.X24, RT_YOUNG_END);
@@ -865,18 +1166,21 @@ class SlotsJit {
 		a.fcvtzsW(Arm64.X11, Arm64.D0);
 		a.scvtfW(Arm64.D1, Arm64.X11);
 		a.fcmp(Arm64.D0, Arm64.D1);
-		a.bCond(Arm64.COND_NE, slowLbl);
+		a.bCond(Arm64.COND_NE, boxLbl);
 		a.cbnzW(Arm64.X11, notZeroLbl);
 		a.fmovXFromD(Arm64.X12, Arm64.D0);
-		a.cbnzX(Arm64.X12, slowLbl);
+		a.cbnzX(Arm64.X12, boxLbl);
 		a.bind(notZeroLbl);
 		a.addWImm(Arm64.X12, Arm64.X11, 128);
 		a.cmpWImm(Arm64.X12, 1152);
-		a.bCond(Arm64.COND_CS, slowLbl);
+		a.bCond(Arm64.COND_CS, boxLbl);
 		a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
 		a.lslXImm(Arm64.X12, Arm64.X12, 4);
 		a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
 		a.addXImm(Arm64.X10, Arm64.X10, 8);
+		a.b(storeLbl);
+		a.bind(boxLbl);
+		emitBoxFloat(a, slowLbl);
 		a.bind(storeLbl);
 		a.cmpWImm(Arm64.X14, JsObject.INLINE);
 		a.bCond(Arm64.COND_CS, ovfStoreLbl);
@@ -1063,6 +1367,10 @@ class SlotsJit {
 
 		// General float: box via hx_box_float(D0), reload obj from shadow stack (GC-safe!)
 		a.bind(boxFloatLbl);
+		var boxSlowLbl = a.newLabel();
+		emitBoxFloat(a, boxSlowLbl);
+		a.b(storeRefLbl);
+		a.bind(boxSlowLbl);
 		a.stpPre(Arm64.X29, Arm64.X30, -32);
 		a.stpOff(Arm64.X0, Arm64.X14, 16); // save objSlot and slot (integers only!)
 		a.ldrX(Arm64.X15, Arm64.X24, RT_HX_BOX_FLOAT);
@@ -1296,65 +1604,43 @@ class SlotsJit {
 		a.movzX(Arm64.X0, 0);
 		a.ret();
 
-		// String-keyed object property IC: probes Shape.lookupShapes/lookupKeys/lookupSlots directly!
-		var strAbsentLbl = a.newLabel();
+		// A string key's property: the object's own or one it inherits, as sj_get_array_el finds it (X9 = obj or above it, X10 = key)
+		var strLoopLbl = a.newLabel(), strNextLbl = a.newLabel();
 		a.bind(strKeyLbl);
-		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0); // X9 = obj
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0);
 		a.cbzX(Arm64.X9, slowLbl);
 		a.ldurH(Arm64.X10, Arm64.X9, -8);
 		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
 		a.tbzX(Arm64.X10, 0, slowLbl); // TF_JSOBJ
-		a.ldrWByte(Arm64.X10, Arm64.X9, offObjBits);
-		a.tbnzX(Arm64.X10, proxyBit, slowLbl);
-		a.ldrWByte(Arm64.X10, Arm64.X9, offObjForm);
-		a.cmpWImm(Arm64.X10, Form.INDEXED);
-		a.bCond(Arm64.COND_EQ, slowLbl);
-		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1); // X10 = key
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1);
 		a.cbzX(Arm64.X10, slowLbl);
 		a.ldurH(Arm64.X11, Arm64.X10, -8);
 		a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
 		a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
-		a.ldurW(Arm64.X11, Arm64.X10, -4); // W11 = key cached hash
-		a.cbzW(Arm64.X11, slowLbl);
-		a.ldrXByte(Arm64.X15, Arm64.X9, offObjShape); // X15 = shape
-		a.ldrWByte(Arm64.X12, Arm64.X15, offShapeLookup); // W12 = shape.lookup
-		a.lslXImm(Arm64.X13, Arm64.X12, 5);
-		a.subX(Arm64.X13, Arm64.X13, Arm64.X12); // lookup * 31
-		a.eorW(Arm64.X13, Arm64.X11, Arm64.X13);
-		a.lsrWImm(Arm64.X14, Arm64.X11, 13);
-		a.eorW(Arm64.X13, Arm64.X13, Arm64.X14);
-		a.movImm32(Arm64.X14, Shape.LOOKUPS - 1);
-		a.andW(Arm64.X13, Arm64.X13, Arm64.X14); // W13 = idx
-		a.lslXImm(Arm64.X11, Arm64.X13, 1);      // W11 = idx * 2
-		a.ldrX(Arm64.X14, Arm64.X26, 7);         // Shape.lookupMeta
-		a.ldrWIdx(Arm64.X9, Arm64.X14, Arm64.X11); // meta[idx*2] = lookup
-		a.cmpW(Arm64.X9, Arm64.X12);
-		a.bCond(Arm64.COND_NE, slowLbl);
-		a.ldrX(Arm64.X9, Arm64.X26, 8);          // Shape.lookupKeys
-		a.ldrXIdx(Arm64.X9, Arm64.X9, Arm64.X13);
-		a.cmpX(Arm64.X9, Arm64.X10);
-		a.bCond(Arm64.COND_NE, slowLbl);
-		a.addWImm(Arm64.X11, Arm64.X11, 1);      // idx*2 + 1
-		a.ldrWIdx(Arm64.X14, Arm64.X14, Arm64.X11); // W14 = slot
-		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0); // reload X9 = obj
-		a.tbnzX(Arm64.X14, 31, strAbsentLbl); // slot < 0
-		// Verify not accessor or private (Attr.ACCESSOR=8, Attr.PRIVATE=16)
+		a.bind(strLoopLbl);
+		a.ldrWByte(Arm64.X11, Arm64.X9, offObjBits);
+		a.tbnzX(Arm64.X11, proxyBit, slowLbl);
+		a.ldrWByte(Arm64.X7, Arm64.X9, offObjForm);
+		a.cmpWImm(Arm64.X7, Form.INDEXED);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.ldrXByte(Arm64.X15, Arm64.X9, offObjShape);
+		emitSlotOf(a, slowLbl);
+		a.tbnzX(Arm64.X14, 31, strNextLbl);
 		a.ldrXByte(Arm64.X11, Arm64.X15, offShapeAttrs);
-		a.ldrX(Arm64.X11, Arm64.X11, 1); // attrs.data
+		a.ldrX(Arm64.X11, Arm64.X11, 1);
 		a.ldrWIdx(Arm64.X11, Arm64.X11, Arm64.X14);
 		a.tbnzX(Arm64.X11, 3, slowLbl); // Attr.ACCESSOR
 		a.tbnzX(Arm64.X11, 4, slowLbl); // Attr.PRIVATE
 		emitReadObjSlot(a, Arm64.X9, Arm64.X14);
 		emitStoreDynAndRet(a, Arm64.X10, Arm64.X2);
 
-		// Absent own property on null-proto plain object -> return undefined directly!
-		a.bind(strAbsentLbl);
-		a.ldrWByte(Arm64.X11, Arm64.X9, offObjForm);
-		a.cbnzW(Arm64.X11, slowLbl);
+		// (not its own: an ordinary object's is its prototype's)
+		a.bind(strNextLbl);
+		a.cbnzW(Arm64.X7, slowLbl);
 		a.ldrXByte(Arm64.X11, Arm64.X15, offShapeLayout);
 		a.cbnzX(Arm64.X11, slowLbl);
-		a.ldrXByte(Arm64.X11, Arm64.X9, offObjProto);
-		a.cbnzX(Arm64.X11, slowLbl);
+		a.ldrXByte(Arm64.X9, Arm64.X9, offObjProto);
+		a.cbnzX(Arm64.X9, strLoopLbl);
 		a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
 		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X2);
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X2);
@@ -1487,20 +1773,21 @@ class SlotsJit {
 		a.br(Arm64.X15);
 
 		// Small-int number into a.items[idx] (zero barrier!)
+		var elBoxLbl = a.newLabel();
 		a.bind(itemsNumLbl);
 		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
 		a.fcvtzsW(Arm64.X12, Arm64.D0);
 		a.scvtfW(Arm64.D1, Arm64.X12);
 		a.fcmp(Arm64.D0, Arm64.D1);
-		a.bCond(Arm64.COND_NE, slowLbl);
+		a.bCond(Arm64.COND_NE, elBoxLbl);
 		var arrNotZeroLbl = a.newLabel();
 		a.cbnzW(Arm64.X12, arrNotZeroLbl);
 		a.fmovXFromD(Arm64.X14, Arm64.D0);
-		a.cbnzX(Arm64.X14, slowLbl);
+		a.cbnzX(Arm64.X14, elBoxLbl);
 		a.bind(arrNotZeroLbl);
 		a.addWImm(Arm64.X14, Arm64.X12, 128);
 		a.cmpWImm(Arm64.X14, 1152);
-		a.bCond(Arm64.COND_CS, slowLbl);
+		a.bCond(Arm64.COND_CS, elBoxLbl);
 		a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
 		a.lslXImm(Arm64.X14, Arm64.X14, 4);
 		a.addX(Arm64.X10, Arm64.X10, Arm64.X14);
@@ -1508,6 +1795,10 @@ class SlotsJit {
 		a.strXIdx(Arm64.X10, Arm64.X13, Arm64.X11);
 		a.bind(retLbl);
 		a.ret();
+		a.bind(elBoxLbl);
+		emitBoxFloat(a, slowLbl);
+		a.addXShift(Arm64.X15, Arm64.X13, Arm64.X11, 3);
+		a.b(doWbCheckLbl);
 
 		// TypedArray numeric write fast path (UINT32 / INT32 / FLOAT64)
 		a.bind(typedPutLbl);
@@ -1593,29 +1884,8 @@ class SlotsJit {
 		a.ldurH(Arm64.X11, Arm64.X10, -8);
 		a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
 		a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
-		a.ldurW(Arm64.X11, Arm64.X10, -4); // W11 = key hash
-		a.cbzW(Arm64.X11, slowLbl);
 		a.ldrXByte(Arm64.X15, Arm64.X9, offObjShape); // X15 = shape
-		a.ldrWByte(Arm64.X12, Arm64.X15, offShapeLookup);
-		a.lslXImm(Arm64.X13, Arm64.X12, 5);
-		a.subX(Arm64.X13, Arm64.X13, Arm64.X12);
-		a.eorW(Arm64.X13, Arm64.X11, Arm64.X13);
-		a.lsrWImm(Arm64.X14, Arm64.X11, 13);
-		a.eorW(Arm64.X13, Arm64.X13, Arm64.X14);
-		a.movImm32(Arm64.X14, Shape.LOOKUPS - 1);
-		a.andW(Arm64.X13, Arm64.X13, Arm64.X14);
-		a.lslXImm(Arm64.X11, Arm64.X13, 1);
-		a.ldrX(Arm64.X14, Arm64.X26, 7); // lookupMeta
-		a.ldrWIdx(Arm64.X9, Arm64.X14, Arm64.X11);
-		a.cmpW(Arm64.X9, Arm64.X12);
-		a.bCond(Arm64.COND_NE, slowLbl);
-		a.ldrX(Arm64.X9, Arm64.X26, 8); // lookupKeys
-		a.ldrXIdx(Arm64.X9, Arm64.X9, Arm64.X13);
-		a.cmpX(Arm64.X9, Arm64.X10);
-		a.bCond(Arm64.COND_NE, slowLbl);
-		a.addWImm(Arm64.X11, Arm64.X11, 1);
-		a.ldrWIdx(Arm64.X14, Arm64.X14, Arm64.X11); // W14 = slot
-		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0); // reload X9 = obj
+		emitSlotOf(a, slowLbl);
 		a.tbnzX(Arm64.X14, 31, slowLbl); // absent -> add in slowLbl
 		// Verify writable data property (not READONLY | ACCESSOR | FROZEN | PRIVATE)
 		a.ldrXByte(Arm64.X11, Arm64.X15, offShapeAttrs);
@@ -1761,6 +2031,117 @@ class SlotsJit {
 	// Direct native ARM64 JIT-to-JIT call stub!
 	// stubCall / stubCallMethod(X0 = argc, X1 = argStartSlot, X2 = pc).
 	// Executes another SlotsJit-compiled function directly in-place on Slots with ZERO Haxe roundtrip!
+	// Emits: Run.runFast's that only compute (W11 its number, not IS_ARRAY), W0 arguments from X1 on, the value put at X17.
+	static function emitPure(a:Arm64, slowLbl:Int, boolLbl:Int, falseLbl:Int):Void {
+		var oneLbl = a.newLabel(), isLbl = a.newLabel(), refsLbl = a.newLabel(), numLbl = a.newLabel(), trueLbl = a.newLabel();
+		inline function on(id:Int, go:Void->Void):Void {
+			var next = a.newLabel();
+			a.cmpWImm(Arm64.X11, id);
+			a.bCond(Arm64.COND_NE, next);
+			go();
+			a.bind(next);
+		}
+		a.cmpWImm(Arm64.X11, Run.SQRT);
+		a.bCond(Arm64.COND_CS, oneLbl);
+		a.cmpWImm(Arm64.X0, 2);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.addXImm(Arm64.X9, Arm64.X1, 1);
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X1);
+		a.ldrbIdx(Arm64.X13, Arm64.X21, Arm64.X9);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
+		a.cmpWImm(Arm64.X11, Run.IS);
+		a.bCond(Arm64.COND_EQ, isLbl);
+		a.andW(Arm64.X12, Arm64.X12, Arm64.X13);
+		a.cbzW(Arm64.X12, slowLbl);
+		on(Run.MAX, () -> {
+			a.fmax(Arm64.D0, Arm64.D0, Arm64.D1);
+			a.b(numLbl);
+		});
+		on(Run.MIN, () -> {
+			a.fmin(Arm64.D0, Arm64.D0, Arm64.D1);
+			a.b(numLbl);
+		});
+		a.b(slowLbl);
+
+		// Object.is
+		a.bind(isLbl);
+		a.cmpW(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, falseLbl);
+		a.cbzW(Arm64.X12, refsLbl);
+		a.fmovXFromD(Arm64.X12, Arm64.D0);
+		a.fmovXFromD(Arm64.X13, Arm64.D1);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_EQ, trueLbl);
+		a.fcmp(Arm64.D0, Arm64.D0);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.fcmp(Arm64.D1, Arm64.D1);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.bind(trueLbl);
+		a.movzX(Arm64.X13, 1);
+		a.b(boolLbl);
+		a.bind(refsLbl);
+		a.ldrXIdx(Arm64.X12, Arm64.X19, Arm64.X1);
+		a.ldrXIdx(Arm64.X13, Arm64.X19, Arm64.X9);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_EQ, trueLbl);
+		a.cbzX(Arm64.X12, falseLbl);
+		a.cbzX(Arm64.X13, falseLbl);
+		a.ldurH(Arm64.X12, Arm64.X12, -8);
+		a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X12);
+		a.ldurH(Arm64.X13, Arm64.X13, -8);
+		a.ldrbIdx(Arm64.X13, Arm64.X25, Arm64.X13);
+		a.orrW(Arm64.X12, Arm64.X12, Arm64.X13);
+		a.tbnzX(Arm64.X12, 0, falseLbl); // TF_JSOBJ
+		a.tbnzX(Arm64.X12, 6, falseLbl); // TF_BOXBOOL
+		a.b(slowLbl);
+
+		a.bind(oneLbl);
+		a.cmpWImm(Arm64.X0, 1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X12, slowLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		on(Run.IS_NAN, () -> {
+			a.fcmp(Arm64.D0, Arm64.D0);
+			a.csetW(Arm64.X13, Arm64.COND_NE);
+			a.b(boolLbl);
+		});
+		on(Run.IS_FINITE, () -> {
+			a.fsub(Arm64.D1, Arm64.D0, Arm64.D0);
+			a.fcmpZero(Arm64.D1);
+			a.csetW(Arm64.X13, Arm64.COND_EQ);
+			a.b(boolLbl);
+		});
+		on(Run.SQRT, () -> {
+			a.fsqrt(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		on(Run.ABS, () -> {
+			a.fabs(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		on(Run.FLOOR, () -> {
+			a.frintm(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		on(Run.CEIL, () -> {
+			a.frintp(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		a.cmpWImm(Arm64.X11, Run.ROUND);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		// (a negative one's may be -0: Numbers.round)
+		a.fmovXFromD(Arm64.X12, Arm64.D0);
+		a.tbnzX(Arm64.X12, 63, slowLbl);
+		a.frinta(Arm64.D0, Arm64.D0);
+		a.bind(numLbl);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X17);
+		a.movzX(Arm64.X12, 1);
+		a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+		a.ret();
+	}
+
 	static function emitStubCall(isMethod:Bool):Ptr {
 		var a = new Arm64();
 		var slowLbl = a.newLabel();
@@ -2029,11 +2410,13 @@ class SlotsJit {
 		// Native fast paths: Array.isArray(x), s.charCodeAt(i), and direct JIT-to-JIT fn.call(self, ...args)!
 		a.bind(nativeLbl);
 		a.ldrWByte(Arm64.X11, Arm64.X10, offFnFast);
-		var notIsArrayLbl = a.newLabel();
+		var notIsArrayLbl = a.newLabel(), boolLbl = a.newLabel(), pureLbl = a.newLabel();
+		a.cmpWImm(Arm64.X11, Run.IS);
+		a.bCond(Arm64.COND_CC, notIsArrayLbl);
 		a.cmpWImm(Arm64.X11, Run.IS_ARRAY);
-		a.bCond(Arm64.COND_NE, notIsArrayLbl);
+		a.bCond(Arm64.COND_NE, pureLbl);
 		// Array.isArray(arg0): non-proxy JsArray -> true, non-proxy non-array / num / null -> false
-		var isArrFalseLbl = a.newLabel(), isArrStoreLbl = a.newLabel();
+		var isArrFalseLbl = a.newLabel();
 		a.cbzW(Arm64.X0, isArrFalseLbl);
 		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X1);
 		a.cbnzW(Arm64.X12, isArrFalseLbl);
@@ -2045,20 +2428,28 @@ class SlotsJit {
 		a.ldrWByte(Arm64.X14, Arm64.X12, offObjBits);
 		a.tbnzX(Arm64.X14, proxyBit, slowLbl); // Proxy -> slow
 		a.tbzX(Arm64.X13, 1, isArrFalseLbl); // not TF_JSARR -> false
-		a.ldrX(Arm64.X12, Arm64.X24, RT_BOOL_TRUE);
-		a.b(isArrStoreLbl);
+		a.movzX(Arm64.X13, 1);
+		a.b(boolLbl);
 		a.bind(isArrFalseLbl);
+		a.movzX(Arm64.X13, 0);
+		// (W13, 0 or 1: rt_bool_boxes has false's, then true's)
+		a.bind(boolLbl);
 		a.ldrX(Arm64.X12, Arm64.X24, RT_BOOL_FALSE);
-		a.bind(isArrStoreLbl);
+		a.addXShift(Arm64.X12, Arm64.X12, Arm64.X13, 4);
 		a.strXIdx(Arm64.X12, Arm64.X19, Arm64.X17);
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X17);
 		a.ret();
+		a.bind(pureLbl);
+		emitPure(a, slowLbl, boolLbl, isArrFalseLbl);
 
 		a.bind(notIsArrayLbl);
 		if (isMethod) {
 			// Direct JIT-to-JIT fn.call(self, ...args) & fn.apply(self, arr) with ZERO Haxe roundtrip!
 			var notFnCallLbl = a.newLabel(), notFnApplyLbl = a.newLabel();
 			var fcUseGlobalLbl = a.newLabel(), fcReadyLbl = a.newLabel(), fcNoArgsLbl = a.newLabel();
+			var hasOwnLbl = a.newLabel(), hasOwnGoLbl = a.newLabel(), callNativeLbl = a.newLabel();
+			a.cmpWImm(Arm64.X11, Run.HAS_OWN);
+			a.bCond(Arm64.COND_EQ, hasOwnLbl);
 			a.cmpWImm(Arm64.X11, Run.CALL);
 			a.bCond(Arm64.COND_NE, notFnCallLbl);
 			// Target function at X17 (= argStartSlot - 2)
@@ -2072,7 +2463,7 @@ class SlotsJit {
 			a.ldrWByte(Arm64.X12, Arm64.X10, offObjBits);
 			a.tbnzX(Arm64.X12, proxyBit, slowLbl);
 			a.ldrXByte(Arm64.X11, Arm64.X10, offFnCode); // X11 = cc
-			a.cbzX(Arm64.X11, slowLbl);
+			a.cbzX(Arm64.X11, callNativeLbl);
 			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureRealm);
 			a.ldrX(Arm64.X13, Arm64.X26, 4);
 			a.cmpX(Arm64.X12, Arm64.X13);
@@ -2115,6 +2506,47 @@ class SlotsJit {
 			a.subXImm(Arm64.X0, Arm64.X0, 1);
 			a.addXImm(Arm64.X1, Arm64.X1, 1);
 			a.b(haveSelfLbl);
+
+			// hasOwnProperty.call(o, k) and o.hasOwnProperty(k): an ordinary object and a string (X5, X6 their slots)
+			a.bind(callNativeLbl);
+			a.ldrWByte(Arm64.X11, Arm64.X10, offFnFast);
+			a.cmpWImm(Arm64.X11, Run.HAS_OWN);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.cmpWImm(Arm64.X0, 2);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.movX(Arm64.X5, Arm64.X1);
+			a.addXImm(Arm64.X6, Arm64.X1, 1);
+			a.b(hasOwnGoLbl);
+			a.bind(hasOwnLbl);
+			a.cbzW(Arm64.X0, slowLbl);
+			a.movX(Arm64.X5, Arm64.X17);
+			a.movX(Arm64.X6, Arm64.X1);
+			a.bind(hasOwnGoLbl);
+			a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X5);
+			a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X6);
+			a.orrW(Arm64.X9, Arm64.X9, Arm64.X10);
+			a.cbnzW(Arm64.X9, slowLbl);
+			a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X5);
+			a.cbzX(Arm64.X9, slowLbl);
+			a.ldurH(Arm64.X11, Arm64.X9, -8);
+			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+			a.tbzX(Arm64.X11, 0, slowLbl); // TF_JSOBJ
+			a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X6);
+			a.cbzX(Arm64.X10, slowLbl);
+			a.ldurH(Arm64.X11, Arm64.X10, -8);
+			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+			a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
+			a.ldrWByte(Arm64.X11, Arm64.X9, offObjBits);
+			a.tbnzX(Arm64.X11, proxyBit, slowLbl);
+			a.ldrWByte(Arm64.X11, Arm64.X9, offObjForm);
+			a.cbnzW(Arm64.X11, slowLbl);
+			a.ldrXByte(Arm64.X15, Arm64.X9, offObjShape);
+			a.ldrXByte(Arm64.X11, Arm64.X15, offShapeLayout);
+			a.cbnzX(Arm64.X11, slowLbl);
+			emitSlotOf(a, slowLbl);
+			a.mvnW(Arm64.X13, Arm64.X14);
+			a.lsrWImm(Arm64.X13, Arm64.X13, 31);
+			a.b(boolLbl);
 
 			// Direct JIT-to-JIT fn.apply(self, denseJsArray) (len <= 8) with ZERO Haxe roundtrip!
 			a.bind(notFnCallLbl);
@@ -2417,20 +2849,21 @@ class SlotsJit {
 			a.ret();
 
 			// Small-int number into items.push (zero barrier!)
+			var pushBoxLbl = a.newLabel();
 			a.bind(pushNumLbl);
 			a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
 			a.fcvtzsW(Arm64.X14, Arm64.D0);
 			a.scvtfW(Arm64.D1, Arm64.X14);
 			a.fcmp(Arm64.D0, Arm64.D1);
-			a.bCond(Arm64.COND_NE, slowLbl);
+			a.bCond(Arm64.COND_NE, pushBoxLbl);
 			var pushNotZero = a.newLabel();
 			a.cbnzW(Arm64.X14, pushNotZero);
 			a.fmovXFromD(Arm64.X15, Arm64.D0);
-			a.cbnzX(Arm64.X15, slowLbl);
+			a.cbnzX(Arm64.X15, pushBoxLbl);
 			a.bind(pushNotZero);
 			a.addWImm(Arm64.X15, Arm64.X14, 128);
 			a.cmpWImm(Arm64.X15, 1152);
-			a.bCond(Arm64.COND_CS, slowLbl);
+			a.bCond(Arm64.COND_CS, pushBoxLbl);
 			a.ldrX(Arm64.X14, Arm64.X24, RT_SMALL_INTS);
 			a.lslXImm(Arm64.X15, Arm64.X15, 4);
 			a.addX(Arm64.X14, Arm64.X14, Arm64.X15);
@@ -2444,6 +2877,15 @@ class SlotsJit {
 			a.movzX(Arm64.X12, 1);
 			a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
 			a.ret();
+			a.bind(pushBoxLbl);
+			a.movX(Arm64.X16, Arm64.X12);
+			a.movX(Arm64.X14, Arm64.X10);
+			emitBoxFloat(a, slowLbl);
+			a.movX(Arm64.X12, Arm64.X16);
+			a.movX(Arm64.X16, Arm64.X10);
+			a.movX(Arm64.X10, Arm64.X14);
+			a.movX(Arm64.X14, Arm64.X16);
+			a.b(pushRefNotNull);
 
 			// ---- POP (require argc == 0) ----
 			a.bind(doPopLbl);
@@ -3422,6 +3864,12 @@ class SlotsJit {
 		}
 	}
 
+	static function typeofKnown(name:String):Bool
+		return switch name {
+			case "number" | "string" | "undefined" | "boolean" | "function" | "object": true;
+			case _: false;
+		}
+
 	static inline function cmpCond(kind:Int, jumpWhenTrue:Bool):Int {
 		var base = switch kind {
 			case 0: Arm64.COND_MI; // <  (false for NaN)
@@ -3507,7 +3955,7 @@ class SlotsJit {
 		return new SlotsCompiled(info, t.enterFromHaxe, t.osrPcs, t.osrAddrs, t.osrHeights);
 	}
 
-	static function build(b:Code):Null<Template> {
+	static function build(b:Code, far = false):Null<Template> {
 		var code = b.code, lc = b.localCount, t = new Template(b);
 		// Pass 1: verify all ops supported + compute exact static sp at every reachable PC
 		var len = code.length;
@@ -3620,7 +4068,7 @@ class SlotsJit {
 			}
 		}
 		// (TBZ reaches 8191 instructions: a slow path may be further in a long function)
-		a.far = len > 400;
+		a.far = far || len > 600;
 
 		// The property names' constants (Site objects from the start: compiled code reads them without asking),
 		// and those of object literals, whose sites come after the function's constants
@@ -3641,6 +4089,34 @@ class SlotsJit {
 			p += 1 + Op.SIZE[op];
 		}
 
+		inline function isIf(at:Int):Bool return at < len && (code[at] == Op.if_false || code[at] == Op.if_true);
+		// a && b, a || b: where a jump of a value kept (dup, if, drop) ends up, `jt` what the value is, past the tests of it
+		// there; keeps: whether the value is still asked for
+		var keeps = false;
+		function thread(to:Int, jt:Bool):Int {
+			var same = jt ? Op.if_true : Op.if_false;
+			keeps = true;
+			for (_ in 0...16) {
+				var dup = code[to] == Op.dup, at = dup ? to + 1 : to;
+				if (!isIf(at)) break;
+				if (code[at] == same) {
+					to = code[at + 1];
+					if (dup) continue;
+				} else if (at + 3 >= len) break;
+				else if (!dup) to = at + 2;
+				else if (code[at + 2] == Op.drop) to = at + 3;
+				else break;
+				keeps = false;
+				break;
+			}
+			return to;
+		}
+		p = 0;
+		while (p < len) {
+			if (spAt[p] >= 0 && code[p] == Op.dup && isIf(p + 1)) getLabel(thread(code[p + 2], code[p + 1] == Op.if_true));
+			p += 1 + Op.SIZE[code[p]];
+		}
+
 		// Out-of-line slow stubs appended after main bytecode stream
 		var slowFns:Array<() -> Void> = [];
 		inline function addSlow(fn:() -> Void):Int {
@@ -3655,6 +4131,8 @@ class SlotsJit {
 		var epilogue = a.newLabel();
 		var epilogueUndef = a.newLabel();
 		var epilogueThrow = a.newLabel();
+
+		var pc = 0, curSp = 0, litAt = -1, litCi = -1;
 
 		// ---- Fast Entry Prologue ----
 		// Entered from shared stubEnter OR directly from stubCall/stubCallMethod!
@@ -3689,6 +4167,14 @@ class SlotsJit {
 		function stub0(rtIdx:Int, a1:Int, a2:Int, a3:Int, a4 = NONE):Void call(Arm64.X0, rtIdx, a1, a2, a3, a4, NONE, NONE);
 		function stub1(rtIdx:Int, a1:Int, a2:Int, a3:Int, a4:Int):Void call(Arm64.X1, rtIdx, a1, a2, a3, a4, NONE, NONE);
 
+		// to numLbl where `reg` is a boxed number, W12 then 0 for T_BOXINT, 1 for T_BOXFLOAT
+		inline function emitIsNum(reg:Int, numLbl:Int):Void {
+			a.ldurH(Arm64.X12, reg, -8);
+			a.subXImm(Arm64.X12, Arm64.X12, Types.T_BOXINT);
+			a.cmpXImm(Arm64.X12, Types.T_BOXFLOAT - Types.T_BOXINT);
+			a.bCond(Arm64.COND_LS, numLbl);
+		}
+
 		// Copy slot `src` -> `dst` (branchless 6 instructions! Every Slots.refs slot holds null or valid GC ref)
 		function emitCopySlot(dst:Int, src:Int):Void {
 			if (dst == src) return;
@@ -3700,30 +4186,26 @@ class SlotsJit {
 			a.strX(Arm64.X10, Arm64.X19, dst);
 		}
 
-		// Store Dynamic in `valReg` into constant slot `dst` (unboxes T_BOXFLOAT/T_BOXINT, else stores ref).
+		// Store Dynamic in `valReg` into constant slot `dst` (a boxed number unboxed, out of line).
 		function emitStoreDynConst(valReg:Int, dst:Int):Void {
-			var isRefLbl = a.newLabel();
-			var doneLbl = a.newLabel();
-			a.cbzX(valReg, isRefLbl);
-			a.ldurH(Arm64.X12, valReg, -8);
-			a.cmpWImm(Arm64.X12, Types.T_BOXFLOAT);
-			var notF64Lbl = a.newLabel();
-			a.bCond(Arm64.COND_NE, notF64Lbl);
-			a.ldrD(Arm64.D0, valReg, 0);
-			a.strD(Arm64.D0, Arm64.X20, dst);
-			a.movzX(Arm64.X12, 1);
-			a.strb(Arm64.X12, Arm64.X21, dst);
-			a.b(doneLbl);
-			a.bind(notF64Lbl);
-			a.cmpWImm(Arm64.X12, Types.T_BOXINT);
-			a.bCond(Arm64.COND_NE, isRefLbl);
-			a.ldrW(Arm64.X12, valReg, 0);
-			a.scvtfW(Arm64.D0, Arm64.X12);
-			a.strD(Arm64.D0, Arm64.X20, dst);
-			a.movzX(Arm64.X12, 1);
-			a.strb(Arm64.X12, Arm64.X21, dst);
-			a.b(doneLbl);
-			a.bind(isRefLbl);
+			var refLbl = a.newLabel(), doneLbl = a.newLabel();
+			var numLbl = addSlow(() -> {
+				var intLbl = a.newLabel(), storeLbl = a.newLabel();
+				a.cbzW(Arm64.X12, intLbl);
+				a.ldrD(Arm64.D0, valReg, 0);
+				a.b(storeLbl);
+				a.bind(intLbl);
+				a.ldrW(Arm64.X12, valReg, 0);
+				a.scvtfW(Arm64.D0, Arm64.X12);
+				a.bind(storeLbl);
+				a.strD(Arm64.D0, Arm64.X20, dst);
+				a.movzX(Arm64.X12, 1);
+				a.strb(Arm64.X12, Arm64.X21, dst);
+				a.b(doneLbl);
+			});
+			a.cbzX(valReg, refLbl);
+			emitIsNum(valReg, numLbl);
+			a.bind(refLbl);
 			a.strX(valReg, Arm64.X19, dst);
 			a.strb(Arm64.XZR, Arm64.X21, dst);
 			a.bind(doneLbl);
@@ -3763,12 +4245,8 @@ class SlotsJit {
 			a.bind(doneLbl);
 		}
 
-		// `typeof` of the value in `s`, its answer compared to a type's name: the branches (false where the name is not one of these).
-		function emitTypeofIs(s:Int, name:String, yes:Int, no:Int, curPc:Int):Bool {
-			switch name {
-				case "number" | "string" | "undefined" | "boolean" | "function" | "object":
-				case _: return false;
-			}
+		// `typeof` of the value in `s`, its answer compared to a type's name (typeofKnown's): the branches.
+		function emitTypeofIs(s:Int, name:String, yes:Int, no:Int, curPc:Int):Void {
 			a.ldrb(Arm64.X9, Arm64.X21, s);
 			a.cbnzW(Arm64.X9, name == "number" ? yes : no);
 			a.ldrX(Arm64.X9, Arm64.X19, s);
@@ -3778,7 +4256,7 @@ class SlotsJit {
 			a.bCond(Arm64.COND_EQ, name == "undefined" ? yes : no);
 			if (name == "undefined") {
 				a.b(no);
-				return true;
+				return;
 			}
 			a.ldurH(Arm64.X11, Arm64.X9, -8);
 			a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X11);
@@ -3809,13 +4287,69 @@ class SlotsJit {
 					a.bCond(Arm64.COND_EQ, yes);
 			}
 			a.b(no);
+		}
+
+		// The branch that comes next: if, or dup, if and drop (a && b, a || b), the value then kept for where it goes (brKeeps)
+		var brTrue = false, brTo = 0, brKeeps = false;
+		function takeBranch():Bool {
+			if (pc >= len || labelAt[pc] >= 0) return false;
+			if (isIf(pc)) {
+				brTrue = code[pc] == Op.if_true;
+				brTo = labelAt[code[pc + 1]];
+				brKeeps = false;
+				pc += 2;
+			} else if (code[pc] == Op.dup && isIf(pc + 1) && labelAt[pc + 1] < 0 && pc + 3 < len && code[pc + 3] == Op.drop) {
+				brTrue = code[pc + 1] == Op.if_true;
+				brTo = labelAt[thread(code[pc + 2], brTrue)];
+				brKeeps = keeps;
+				pc += 3;
+			} else return false;
+			litAt = -1;
 			return true;
+		}
+		// (a branch on a Bool: where it goes, with the Bool in its slot if that is asked for)
+		function takeBoolBranch(dst:Int):Bool {
+			if (!takeBranch()) return false;
+			if (brKeeps) {
+				var to = brTo, rtIdx = brTrue ? RT_BOOL_TRUE : RT_BOOL_FALSE;
+				brTo = addSlow(() -> {
+					emitBool(dst, rtIdx);
+					a.b(to);
+				});
+			}
+			return true;
+		}
+
+		// The truth of the reference in `reg`: to otherLbl where it is no object, Bool or string, to numLbl (if it may be one)
+		// where it is a boxed number. Clobbers X11 to X13.
+		function emitTruthRef(reg:Int, jt:Bool, tgtLbl:Int, fallLbl:Int, otherLbl:Int, numLbl = -1):Void {
+			var trueLbl = jt ? tgtLbl : fallLbl, falseLbl = jt ? fallLbl : tgtLbl;
+			var strLbl = addSlow(() -> {
+				a.tbzX(Arm64.X11, 3, otherLbl); // TF_STR
+				a.ldrW(Arm64.X11, reg, 0); // String.length
+				a.cbzW(Arm64.X11, falseLbl);
+				a.b(trueLbl);
+			});
+			a.cbzX(reg, falseLbl);
+			if (numLbl >= 0) emitIsNum(reg, numLbl);
+			a.ldrX(Arm64.X13, Arm64.X26, 0); // undef
+			a.cmpX(reg, Arm64.X13);
+			a.bCond(Arm64.COND_EQ, falseLbl);
+			a.ldurH(Arm64.X11, reg, -8);
+			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+			a.tbnzX(Arm64.X11, 0, trueLbl); // TF_JSOBJ
+			a.tbzX(Arm64.X11, 6, strLbl); // TF_BOXBOOL
+			a.ldrW(Arm64.X11, reg, 0);
+			if (jt) a.cbnzW(Arm64.X11, tgtLbl) else a.cbzW(Arm64.X11, tgtLbl);
+			a.bind(fallLbl);
 		}
 
 		// Emit inline monomorphic property read (with inline overflow!) + out-of-line stubGetField fallback.
 		// `objSlot == -1` means `this` ([X23, #24]). `protoFirst == true` (for Op.get_field2 method calls) checks protoShape inline!
+		// Where a branch on the value comes next (takeBranch), the value is tested where it is, and goes to its slot only if
+		// it is asked for after.
 		function emitGetField(objSlot:Int, ci:Int, dstSlot:Int, curPc:Int, protoFirst:Bool = false):Void {
-			var contLbl = a.newLabel();
+			var contLbl = a.newLabel(), from = -1, readyLbl = a.newLabel();
 			var slowNonObjLbl = addSlow(() -> {
 				stub1(RT_STUB_GET_FIELD_PRIM, objSlot, ci, dstSlot, curPc);
 				a.b(contLbl);
@@ -3861,16 +4395,72 @@ class SlotsJit {
 				a.bCond(Arm64.COND_NE, shapeMissLbl);
 				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoHolder);
 				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoSlot);
-				emitReadObjSlot(a, Arm64.X13, Arm64.X14);
+				from = Arm64.X13;
 			} else {
 				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
 				a.cmpX(Arm64.X12, Arm64.X13);
 				a.bCond(Arm64.COND_NE, shapeMissLbl);
 				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
-				emitReadObjSlot(a, Arm64.X9, Arm64.X14);
+				from = Arm64.X9;
 			}
-			emitStoreDynConst(Arm64.X10, dstSlot);
-			a.bind(contLbl);
+			var moreLbl = addSlow(() -> {
+				a.ldrXByte(Arm64.X12, from, offObjSlots);
+				a.ldrX(Arm64.X12, Arm64.X12, 1);
+				a.subXImm(Arm64.X10, Arm64.X14, JsObject.INLINE);
+				a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X10);
+				a.b(readyLbl);
+			});
+			a.cmpWImm(Arm64.X14, JsObject.INLINE);
+			a.bCond(Arm64.COND_CS, moreLbl);
+			a.addXImm(Arm64.X12, from, offObjS0);
+			a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+			a.bind(readyLbl);
+			if (protoFirst || !takeBranch()) {
+				emitStoreDynConst(Arm64.X10, dstSlot);
+				a.bind(contLbl);
+				return;
+			}
+			// (the stubs': the value in its slot)
+			var jt = brTrue, to = brTo, kept = brKeeps, fallLbl = a.newLabel();
+			slowFns.push(() -> {
+				a.bind(contLbl);
+				helper(RT_STUB_TRUTH, dstSlot);
+				if (jt) a.cbnzW(Arm64.X0, to) else a.cbzW(Arm64.X0, to);
+				a.b(fallLbl);
+			});
+			var numLbl = addSlow(() -> {
+				var intLbl = a.newLabel(), testLbl = a.newLabel(), zeroLbl = a.newLabel(), keepLbl = a.newLabel();
+				a.cbzW(Arm64.X12, intLbl);
+				a.ldrD(Arm64.D0, Arm64.X10, 0);
+				a.b(testLbl);
+				a.bind(intLbl);
+				a.ldrW(Arm64.X12, Arm64.X10, 0);
+				a.scvtfW(Arm64.D0, Arm64.X12);
+				a.bind(testLbl);
+				a.fcmpZero(Arm64.D0);
+				a.bCond(Arm64.COND_EQ, zeroLbl);
+				a.bCond(Arm64.COND_VS, zeroLbl);
+				a.b(jt ? keepLbl : fallLbl);
+				a.bind(zeroLbl);
+				a.b(jt ? fallLbl : keepLbl);
+				a.bind(keepLbl);
+				if (kept) {
+					a.strD(Arm64.D0, Arm64.X20, dstSlot);
+					a.movzX(Arm64.X12, 1);
+					a.strb(Arm64.X12, Arm64.X21, dstSlot);
+				}
+				a.b(to);
+			});
+			var outLbl = !kept ? to : addSlow(() -> {
+				a.strX(Arm64.X10, Arm64.X19, dstSlot);
+				a.strb(Arm64.XZR, Arm64.X21, dstSlot);
+				a.b(to);
+			});
+			emitTruthRef(Arm64.X10, jt, outLbl, fallLbl, addSlow(() -> {
+				a.strX(Arm64.X10, Arm64.X19, dstSlot);
+				a.strb(Arm64.XZR, Arm64.X21, dstSlot);
+				a.b(contLbl);
+			}), numLbl);
 		}
 
 		// Inline monomorphic own inline-slot (<4) property write (small-int or young/old-ref without barrier),
@@ -3881,7 +4471,28 @@ class SlotsJit {
 				stub0(RT_STUB_PUT_FIELD, objSlot, valSlot, ci, curPc);
 				a.b(contLbl);
 			});
-			var numLbl = a.newLabel(), notZeroLbl = a.newLabel(), storeLbl = a.newLabel(), notNullLbl = a.newLabel();
+			var storeLbl = a.newLabel();
+			// Small-int number (zero barrier!)
+			var numLbl = addSlow(() -> {
+				var notZeroLbl = a.newLabel();
+				a.ldrD(Arm64.D0, Arm64.X20, valSlot);
+				a.fcvtzsW(Arm64.X11, Arm64.D0);
+				a.scvtfW(Arm64.D1, Arm64.X11);
+				a.fcmp(Arm64.D0, Arm64.D1);
+				a.bCond(Arm64.COND_NE, slowLbl);
+				a.cbnzW(Arm64.X11, notZeroLbl);
+				a.fmovXFromD(Arm64.X12, Arm64.D0);
+				a.cbnzX(Arm64.X12, slowLbl);
+				a.bind(notZeroLbl);
+				a.addWImm(Arm64.X12, Arm64.X11, 128);
+				a.cmpWImm(Arm64.X12, 1152);
+				a.bCond(Arm64.COND_CS, slowLbl);
+				a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
+				a.lslXImm(Arm64.X12, Arm64.X12, 4);
+				a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
+				a.addXImm(Arm64.X10, Arm64.X10, 8);
+				a.b(storeLbl);
+			});
 			a.ldrb(Arm64.X9, Arm64.X21, objSlot);
 			a.cbnzW(Arm64.X9, slowLbl);
 			a.ldrX(Arm64.X9, Arm64.X19, objSlot);
@@ -3910,7 +4521,6 @@ class SlotsJit {
 			a.movImm32(Arm64.X12, tStrRope);
 			a.cmpW(Arm64.X11, Arm64.X12);
 			a.bCond(Arm64.COND_EQ, slowLbl);
-			a.bind(notNullLbl);
 			a.ldrX(Arm64.X11, Arm64.X24, RT_YOUNG_START);
 			a.ldrX(Arm64.X11, Arm64.X11, 0);
 			a.ldrX(Arm64.X12, Arm64.X24, RT_YOUNG_END);
@@ -3922,76 +4532,33 @@ class SlotsJit {
 			a.subX(Arm64.X13, Arm64.X9, Arm64.X11);
 			a.cmpX(Arm64.X13, Arm64.X12);
 			a.bCond(Arm64.COND_CS, slowLbl); // obj not young & val young -> stubPutField handles prev-check + barrier
-			a.b(storeLbl);
-			// Small-int number (zero barrier!)
-			a.bind(numLbl);
-			a.ldrD(Arm64.D0, Arm64.X20, valSlot);
-			a.fcvtzsW(Arm64.X11, Arm64.D0);
-			a.scvtfW(Arm64.D1, Arm64.X11);
-			a.fcmp(Arm64.D0, Arm64.D1);
-			a.bCond(Arm64.COND_NE, slowLbl);
-			a.cbnzW(Arm64.X11, notZeroLbl);
-			a.fmovXFromD(Arm64.X12, Arm64.D0);
-			a.cbnzX(Arm64.X12, slowLbl);
-			a.bind(notZeroLbl);
-			a.addWImm(Arm64.X12, Arm64.X11, 128);
-			a.cmpWImm(Arm64.X12, 1152);
-			a.bCond(Arm64.COND_CS, slowLbl);
-			a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
-			a.lslXImm(Arm64.X12, Arm64.X12, 4);
-			a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
-			a.addXImm(Arm64.X10, Arm64.X10, 8);
 			a.bind(storeLbl);
 			a.addXImm(Arm64.X12, Arm64.X9, offObjS0);
 			a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
 			a.bind(contLbl);
 		}
 
-		// Emit inline truthiness test on `slot` (handles num, null, undef, JsObject, Bool, String inline!)
+		// Emit inline truthiness test on `slot`, a number's out of line
 		function emitTruthBranch(slot:Int, jumpWhenTrue:Bool, tgtLbl:Int):Void {
 			var fallLbl = a.newLabel();
-			var trueLbl = jumpWhenTrue ? tgtLbl : fallLbl;
-			var falseLbl = jumpWhenTrue ? fallLbl : tgtLbl;
-			var refLbl = a.newLabel();
-			var slowLbl = addSlow(() -> {
+			var numLbl = addSlow(() -> {
+				var zeroLbl = jumpWhenTrue ? fallLbl : tgtLbl;
+				a.ldrD(Arm64.D0, Arm64.X20, slot);
+				a.fcmpZero(Arm64.D0);
+				a.bCond(Arm64.COND_EQ, zeroLbl);
+				a.bCond(Arm64.COND_VS, zeroLbl);
+				a.b(jumpWhenTrue ? tgtLbl : fallLbl);
+			});
+			a.ldrb(Arm64.X9, Arm64.X21, slot);
+			a.cbnzW(Arm64.X9, numLbl);
+			a.ldrX(Arm64.X9, Arm64.X19, slot);
+			emitTruthRef(Arm64.X9, jumpWhenTrue, tgtLbl, fallLbl, addSlow(() -> {
 				helper(RT_H_TRUTH, slot);
 				if (jumpWhenTrue) a.cbnzW(Arm64.X0, tgtLbl) else a.cbzW(Arm64.X0, tgtLbl);
 				a.b(fallLbl);
-			});
-
-			a.ldrb(Arm64.X9, Arm64.X21, slot);
-			a.cbzW(Arm64.X9, refLbl);
-			// Number: falsy iff 0 or NaN
-			a.ldrD(Arm64.D0, Arm64.X20, slot);
-			a.fcmpZero(Arm64.D0);
-			a.bCond(Arm64.COND_EQ, falseLbl);
-			a.bCond(Arm64.COND_VS, falseLbl);
-			if (jumpWhenTrue) a.b(tgtLbl) else a.b(fallLbl);
-
-			// Reference: null / undef / JsObject / Bool / String
-			a.bind(refLbl);
-			a.ldrX(Arm64.X9, Arm64.X19, slot);
-			a.cbzX(Arm64.X9, falseLbl); // null
-			a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
-			a.cmpX(Arm64.X9, Arm64.X10);
-			a.bCond(Arm64.COND_EQ, falseLbl);
-			a.ldurH(Arm64.X10, Arm64.X9, -8);
-			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X10);
-			a.tbnzX(Arm64.X11, 0, trueLbl); // JsObject -> always truthy
-			var checkStrLbl = a.newLabel();
-			a.tbzX(Arm64.X11, 6, checkStrLbl); // TF_BOXBOOL
-			a.ldrW(Arm64.X10, Arm64.X9, 0);
-			a.cbzW(Arm64.X10, falseLbl);
-			if (jumpWhenTrue) a.b(tgtLbl) else a.b(fallLbl);
-			a.bind(checkStrLbl);
-			a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
-			a.ldrW(Arm64.X10, Arm64.X9, 0); // String.length
-			a.cbzW(Arm64.X10, falseLbl);
-			if (jumpWhenTrue) a.b(tgtLbl);
-			a.bind(fallLbl);
+			}));
 		}
 
-		var curSp = 0, litAt = -1, litCi = -1;
 
 		// Emit comparison + branch on slots `sa` and `sb` (numeric fast path + strict_eq/neq ref fast path!)
 		function emitCmpBranch(sa:Int, sb:Int, kind:Int, jt:Bool, tgtLbl:Int, curPc:Int):Void {
@@ -4053,8 +4620,24 @@ class SlotsJit {
 			a.bind(fallLbl);
 		}
 
+		// is_null, is_undefined or is_undefined_or_null of slot `s`, and the branch taken (brTrue, brTo)
+		function emitNullBranch(op:Int, s:Int):Void {
+			var fallLbl = a.newLabel(), matchLbl = brTrue ? brTo : fallLbl;
+			a.ldrb(Arm64.X9, Arm64.X21, s);
+			a.cbnzW(Arm64.X9, brTrue ? fallLbl : brTo);
+			a.ldrX(Arm64.X9, Arm64.X19, s);
+			if (op == Op.is_null) {
+				if (brTrue) a.cbzX(Arm64.X9, brTo) else a.cbnzX(Arm64.X9, brTo);
+			} else {
+				if (op != Op.is_undefined) a.cbzX(Arm64.X9, matchLbl);
+				a.ldrX(Arm64.X10, Arm64.X26, 0);
+				a.cmpX(Arm64.X9, Arm64.X10);
+				a.bCond(brTrue ? Arm64.COND_EQ : Arm64.COND_NE, brTo);
+			}
+			a.bind(fallLbl);
+		}
+
 		// ---- Main Bytecode Emission ----
-		var pc = 0;
 		inline function dstOrPutLoc(defDst:Int):Int {
 			if (pc < len && labelAt[pc] < 0 && (code[pc] == Op.put_loc || code[pc] == Op.put_loc_check_init)) {
 				var loc = code[pc + 1];
@@ -4101,51 +4684,29 @@ class SlotsJit {
 				case Op.neq: 7;
 				case _: -1;
 			};
-			if (cmpKind >= 0 && pc < len && labelAt[pc] < 0 && (code[pc] == Op.if_false || code[pc] == Op.if_true)) {
-				litAt = -1;
-				var brOp = code[pc++];
-				var target = code[pc++];
-				emitCmpBranch(lc + sp - 2, lc + sp - 1, cmpKind, brOp == Op.if_true, labelAt[target], pc);
+			if (cmpKind >= 0 && takeBoolBranch(lc + sp - 2)) {
+				emitCmpBranch(lc + sp - 2, lc + sp - 1, cmpKind, brTrue, brTo, pc);
 				continue;
 			}
 
-			// Fused is_undefined / is_null / is_undefined_or_null + if_false / if_true
-			if ((op == Op.is_undefined || op == Op.is_null || op == Op.is_undefined_or_null) && pc < len && labelAt[pc] < 0 && (code[pc] == Op.if_false || code[pc] == Op.if_true)) {
-				litAt = -1;
-				var brOp = code[pc++];
-				var target = code[pc++];
-				var tgtLbl = labelAt[target];
-				var fallLbl = a.newLabel();
-				var jt = brOp == Op.if_true;
-				var matchLbl = jt ? tgtLbl : fallLbl;
-				var noMatchLbl = jt ? fallLbl : tgtLbl;
-				var s = lc + sp - 1;
-				a.ldrb(Arm64.X9, Arm64.X21, s);
-				a.cbnzW(Arm64.X9, noMatchLbl);
-				a.ldrX(Arm64.X9, Arm64.X19, s);
-				if (op == Op.is_null) {
-					a.cbzX(Arm64.X9, matchLbl);
-					if (!jt) a.b(tgtLbl);
-				} else if (op == Op.is_undefined) {
-					a.ldrX(Arm64.X10, Arm64.X26, 0);
-					a.cmpX(Arm64.X9, Arm64.X10);
-					a.bCond(jt ? Arm64.COND_EQ : Arm64.COND_NE, tgtLbl);
-				} else {
-					a.cbzX(Arm64.X9, matchLbl);
-					a.ldrX(Arm64.X10, Arm64.X26, 0);
-					a.cmpX(Arm64.X9, Arm64.X10);
-					a.bCond(jt ? Arm64.COND_EQ : Arm64.COND_NE, tgtLbl);
-				}
-				a.bind(fallLbl);
+			// Fused is_undefined / is_null / is_undefined_or_null + branch
+			if ((op == Op.is_undefined || op == Op.is_null || op == Op.is_undefined_or_null) && takeBoolBranch(lc + sp - 1)) {
+				emitNullBranch(op, lc + sp - 1);
 				continue;
 			}
 
-			// Fused lnot + if_false / if_true
-			if (op == Op.lnot && pc < len && labelAt[pc] < 0 && (code[pc] == Op.if_false || code[pc] == Op.if_true)) {
+			// Fused lnot + branch
+			if (op == Op.lnot && takeBoolBranch(lc + sp - 1)) {
+				emitTruthBranch(lc + sp - 1, !brTrue, brTo);
+				continue;
+			}
+
+			// (dup and if: the value stays where it is)
+			if (op == Op.dup && isIf(pc) && labelAt[pc] < 0) {
 				litAt = -1;
-				var brOp = code[pc++];
-				var target = code[pc++];
-				emitTruthBranch(lc + sp - 1, brOp == Op.if_false, labelAt[target]);
+				var jt = code[pc] == Op.if_true, to = thread(code[pc + 1], jt);
+				pc += 2;
+				emitTruthBranch(lc + sp - 1, jt, labelAt[to]);
 				continue;
 			}
 
@@ -4160,33 +4721,36 @@ class SlotsJit {
 					ci = code[pc + 1];
 					after += 2;
 				}
-				var then = ci >= 0 && after < len && labelAt[after] < 0 && Kind.string(consts[ci]) ? code[after] : -1;
+				var then = ci >= 0 && after < len && labelAt[after] < 0 && Kind.string(consts[ci]) && typeofKnown(consts[ci]) ? code[after] : -1;
 				var jumps = then == Op.cmp_jump && code[after + 1] >= 4;
 				if (jumps || then == Op.strict_eq || then == Op.strict_neq || then == Op.eq || then == Op.neq) {
-					var name:String = consts[ci];
+					var name:String = consts[ci], at = pc;
 					var negated = jumps ? code[after + 1] & 1 != 0 : then == Op.strict_neq || then == Op.neq;
-					var is = a.newLabel(), not = a.newLabel(), done = a.newLabel();
-					var yes = jumps && (code[after + 2] != 0) != negated ? labelAt[code[after + 3]] : is;
-					var no = jumps && (code[after + 2] != 0) == negated ? labelAt[code[after + 3]] : not;
-					if (emitTypeofIs(lc + sp - 1, name, yes, no, pc)) {
-						t.names.push(ci);
-						t.names.push(name);
-						litAt = -1;
-						a.bind(is);
-						if (!jumps) {
-							a.ldrX(Arm64.X9, Arm64.X24, negated ? RT_BOOL_FALSE : RT_BOOL_TRUE);
-							a.b(done);
-						}
-						a.bind(not);
-						if (!jumps) {
-							a.ldrX(Arm64.X9, Arm64.X24, negated ? RT_BOOL_TRUE : RT_BOOL_FALSE);
-							a.bind(done);
-							a.strX(Arm64.X9, Arm64.X19, dst);
-							a.strb(Arm64.XZR, Arm64.X21, dst);
-						}
-						pc = after + 1 + Op.SIZE[then];
+					t.names.push(ci);
+					t.names.push(name);
+					litAt = -1;
+					if (jumps) {
+						brTrue = code[after + 2] != 0;
+						brTo = labelAt[code[after + 3]];
+					}
+					pc = after + 1 + Op.SIZE[then];
+					var fallLbl = a.newLabel();
+					if (jumps || takeBoolBranch(dst)) {
+						emitTypeofIs(lc + sp - 1, name, brTrue != negated ? brTo : fallLbl, brTrue != negated ? fallLbl : brTo, at);
+						a.bind(fallLbl);
 						continue;
 					}
+					var is = a.newLabel(), not = a.newLabel();
+					emitTypeofIs(lc + sp - 1, name, is, not, at);
+					a.bind(is);
+					a.ldrX(Arm64.X9, Arm64.X24, negated ? RT_BOOL_FALSE : RT_BOOL_TRUE);
+					a.b(fallLbl);
+					a.bind(not);
+					a.ldrX(Arm64.X9, Arm64.X24, negated ? RT_BOOL_TRUE : RT_BOOL_FALSE);
+					a.bind(fallLbl);
+					a.strX(Arm64.X9, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+					continue;
 				}
 			}
 			// (the string literal under the value being read for a typeof)
@@ -4308,40 +4872,19 @@ class SlotsJit {
 							litAt = -1;
 							a.movImm32(Arm64.X0, slot << 2);
 							a.b(epilogue);
-						} else if (nxt == Op.if_false || nxt == Op.if_true) {
-							var target = code[pc + 1];
-							pc += 2;
-							litAt = -1;
-							emitTruthBranch(slot, nxt == Op.if_true, labelAt[target]);
-						} else if (nxt == Op.lnot && pc + 1 < len && labelAt[pc + 1] < 0 && (code[pc + 1] == Op.if_false || code[pc + 1] == Op.if_true)) {
-							var brOp = code[pc + 1], target = code[pc + 2];
-							pc += 3;
-							litAt = -1;
-							emitTruthBranch(slot, brOp == Op.if_false, labelAt[target]);
-						} else if ((nxt == Op.is_null || nxt == Op.is_undefined || nxt == Op.is_undefined_or_null) && pc + 1 < len && labelAt[pc + 1] < 0 && (code[pc + 1] == Op.if_false || code[pc + 1] == Op.if_true)) {
-							var brOp = code[pc + 1], target = code[pc + 2];
-							pc += 3;
-							litAt = -1;
-							var tgtLbl = labelAt[target], fallLbl = a.newLabel();
-							var jt = brOp == Op.if_true;
-							var matchLbl = jt ? tgtLbl : fallLbl, noMatchLbl = jt ? fallLbl : tgtLbl;
-							a.ldrb(Arm64.X9, Arm64.X21, slot);
-							a.cbnzW(Arm64.X9, noMatchLbl);
-							a.ldrX(Arm64.X9, Arm64.X19, slot);
-							if (nxt == Op.is_null) {
-								a.cbzX(Arm64.X9, matchLbl);
-								if (!jt) a.b(tgtLbl);
-							} else if (nxt == Op.is_undefined) {
-								a.ldrX(Arm64.X10, Arm64.X26, 0);
-								a.cmpX(Arm64.X9, Arm64.X10);
-								a.bCond(jt ? Arm64.COND_EQ : Arm64.COND_NE, tgtLbl);
-							} else {
-								a.cbzX(Arm64.X9, matchLbl);
-								a.ldrX(Arm64.X10, Arm64.X26, 0);
-								a.cmpX(Arm64.X9, Arm64.X10);
-								a.bCond(jt ? Arm64.COND_EQ : Arm64.COND_NE, tgtLbl);
-							}
-							a.bind(fallLbl);
+						} else if (takeBranch()) {
+							var to = brTo;
+							emitTruthBranch(slot, brTrue, !brKeeps ? to : addSlow(() -> {
+								emitCopySlot(lc + sp, slot);
+								a.b(to);
+							}));
+						} else if (nxt == Op.lnot || nxt == Op.is_null || nxt == Op.is_undefined || nxt == Op.is_undefined_or_null) {
+							pc++;
+							if (!takeBoolBranch(lc + sp)) {
+								pc--;
+								emitCopySlot(lc + sp, slot);
+							} else if (nxt == Op.lnot) emitTruthBranch(slot, !brTrue, brTo);
+							else emitNullBranch(nxt, slot);
 						} else if (nxt == Op.put_field && sp >= 1) {
 							var ci = code[pc + 1];
 							pc += 2;
@@ -4863,8 +5406,20 @@ class SlotsJit {
 					a.bind(doneLbl);
 
 				case Op.typeof_ | Op.to_string | Op.to_object | Op.to_propkey:
-					var s = lc + sp - 1;
+					var s = lc + sp - 1, doneLbl = a.newLabel(), slowLbl = a.newLabel();
+					// (an object is one, a string is a key)
+					if (op == Op.to_object || op == Op.to_propkey) {
+						a.ldrb(Arm64.X9, Arm64.X21, s);
+						a.cbnzW(Arm64.X9, slowLbl);
+						a.ldrX(Arm64.X9, Arm64.X19, s);
+						a.cbzX(Arm64.X9, slowLbl);
+						a.ldurH(Arm64.X10, Arm64.X9, -8);
+						a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+						a.tbnzX(Arm64.X10, op == Op.to_object ? 0 : 3, doneLbl);
+					}
+					a.bind(slowLbl);
 					helper(RT_H_UNOP, op, s, pc);
+					a.bind(doneLbl);
 
 				case Op.cmp_jump:
 					var kind = code[pc++], jt = code[pc++] != 0, target = code[pc++];
@@ -5030,7 +5585,7 @@ class SlotsJit {
 					helper(RT_STUB_DEFINE_FIELD, lc + sp - 2, defineSite++, pc);
 
 				case Op.new_cell:
-					helper(RT_H_NEW_CELL, code[pc++]);
+					helper(RT_STUB_NEW_CELL, code[pc++]);
 
 				case Op.insert2:
 					emitCopySlot(lc + sp, lc + sp - 1);
@@ -5065,7 +5620,7 @@ class SlotsJit {
 					| Op.add_brand | Op.check_brand | Op.define_class | Op.define_class_computed | Op.private_symbol:
 					var slotArg = decode(op, code, pc, lc + sp);
 					pc += Op.SIZE[op];
-					helper(RT_H_MISC, op, arg0, arg1, slotArg, pc);
+					helper(op == Op.object ? RT_STUB_OBJECT : op == Op.for_in_next ? RT_STUB_FOR_IN_NEXT : RT_H_MISC, op, arg0, arg1, slotArg, pc);
 
 				case _:
 					return null;
@@ -5076,7 +5631,8 @@ class SlotsJit {
 		a.b(epilogueUndef);
 
 		// ---- Out-of-line slow stubs ----
-		for (sf in slowFns) sf();
+		var si = 0;
+		while (si < slowFns.length) slowFns[si++]();
 
 		// ---- Epilogues ----
 		a.bind(epilogueUndef);
@@ -5113,7 +5669,7 @@ class SlotsJit {
 		}
 
 		var words = a.finish();
-		if (words == null) return null;
+		if (words == null) return a.far ? null : build(b, true);
 		t.entry = JitMem.emitWords(words);
 		if (t.entry.isNull()) return null;
 		t.osrPcs = osrPcs;
@@ -5145,10 +5701,10 @@ class SlotsJit {
 
 		var base = f.base;
 		var info = comp.info;
-		// Reserve a slab of META_SLAB shadow-stack meta frames (32 bytes each) + 80-byte shared root tail at X26.
+		// Reserve a slab of META_SLAB shadow-stack meta frames (32 bytes each) + 96-byte shared root tail at X26.
 		var meta = Mem.tlsGet("rt_sp");
 		var sharedMeta = meta.add(META_SLAB * 32);
-		var nextMeta = sharedMeta.add(80);
+		var nextMeta = sharedMeta.add(96);
 		Mem.tlsSet("rt_sp", nextMeta);
 		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
 		Mem.setRef(meta, 0, f);
@@ -5165,6 +5721,8 @@ class SlotsJit {
 		Mem.setRef(sharedMeta, 56, Shape.lookupMeta);
 		Mem.setRef(sharedMeta, 64, Shape.lookupKeys);
 		Mem.setRef(sharedMeta, 72, Builtins.ArrayProto);
+		Mem.setRef(sharedMeta, 80, Builtins.ObjectProto);
+		Mem.setRef(sharedMeta, 88, Shapes.object);
 
 		var args = Mem.stack(64);
 		Mem.setPtr(args, 0, f.S.ptr(base));

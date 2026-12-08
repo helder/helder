@@ -150,6 +150,13 @@ class JsObject {
 		}
 	}
 
+	// (room for four: a literal's are added one by one)
+	static function firstSlots(v:Dynamic):Array<Dynamic> {
+		var out:Array<Dynamic> = [v, null, null, null];
+		out.resize(1);
+		return out;
+	}
+
 	public inline function pushSlot(index:Int, v:Dynamic):Void {
 		switch (index) {
 			case 0: s0 = v;
@@ -157,7 +164,7 @@ class JsObject {
 			case 2: s2 = v;
 			case 3: s3 = v;
 			default:
-				if (slots == null) slots = [v];
+				if (slots == null) slots = firstSlots(v);
 				else slots.push(v);
 		}
 	}

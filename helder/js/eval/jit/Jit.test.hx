@@ -2239,6 +2239,100 @@ function tests() {
 				return out.join('#');
 			})()");
 		});
+
+		test("slots jit: built-ins that only compute, own and inherited keys", () -> {
+			slotsParity("(() => {
+				const show = v => Object.is(v, -0) ? '-0' : String(v);
+				const ns = [0, -0, 0.5, -0.5, 1.5, 2.5, -2.5, 0.49999999999999994, 4503599627370497, 1e300, NaN, Infinity, -Infinity, 7];
+				const vs = [...ns, null, undefined, true, false, 'a', 'b', 'a' + '', {}, Symbol.iterator, 1n];
+				function one(n) {
+					return [Math.sqrt(n), Math.abs(n), Math.floor(n), Math.ceil(n), Math.round(n), isNaN(n), isFinite(n)].map(show).join();
+				}
+				function two(a, b) { return [Math.max(a, b), Math.min(a, b)].map(show).join(); }
+				function is(a, b) { return Object.is(a, b) ? 1 : 0; }
+				const has = Object.prototype.hasOwnProperty;
+				class P { get up() { return 'up' + this.one; } say() {} }
+				class Q extends P { constructor() { super(); this.one = 1; } }
+				const os = [{}, {one: 1}, {one: 1, two: 2}, new Q(), Object.create({one: 5, up: 6}), Object.create(null), [1], function one() {}, new Proxy({one: 1}, {has() { return true; }})];
+				const ks = ['one', 'two', 'up', 'say', 'length', 'name', 'toString', 'tw' + 'o', 'o' + String('ne'), '0'];
+				function own(o, k) { return (has.call(o, k) ? 1 : 0) + (o.hasOwnProperty ? o.hasOwnProperty(k) ? 2 : 0 : 4); }
+				function read(o, k) { const v = o[k]; return typeof v === 'function' ? 'f' : show(v); }
+				const out = [];
+				for (let i = 0; i < 12; i++) {
+					for (const n of ns) { out.push(one(n)); for (const m of ns) out.push(two(n, m)); }
+					for (const a of vs) for (const b of vs) out.push(is(a, b));
+					for (const o of os) for (const k of ks) out.push(own(o, k), read(o, k));
+					os[0]['k' + i] = i;
+					if (i == 6) P.prototype.two = 'late';
+					if (i == 9) delete os[2].one;
+				}
+				return out.join('#');
+			})()");
+		});
+
+		test("slots jit: tests of tests, their values kept or not", () -> {
+			slotsParity("(() => {
+				const vs = [0, -0, NaN, 1, 0.5, 2000, '', 'a', 'long text ' + 'and ' + 'a rope', null, undefined, true, false, {}, [], 0n, 1n, Symbol.iterator, () => 1];
+				const show = v => typeof v === 'object' ? v ? 'o' : 'null' : typeof v === 'function' ? 'f' : Object.is(v, -0) ? '-0' : String(v);
+				function locals(a, b, c) {
+					return [a && b, a || b, a && b && c, a || b || c, (a && b) || c, (a || b) && c, !a && b, !a || b, !(a && b), a ?? b, a ? b : c];
+				}
+				function fields(o, p) {
+					const r = [o.a && o.b, o.a || o.b, (o.a && o.b) || o.c, (o.a || o.b) && o.c, !o.a && o.b, o.a == null || o.b, o.five && o.a, o.five || o.b, p.a || o.a];
+					if (o.a) r.push(1);
+					if (!o.five) r.push(2);
+					if (o.a && o.b) r.push(3);
+					if (o.a || o.b) r.push(4); else r.push(5);
+					if ((o.a && o.b) || o.c) r.push(6);
+					if (p.a) r.push(7);
+					return r;
+				}
+				function compared(a, b) {
+					const r = [a === b && b, a !== b || b, typeof a === 'number' && a > 0 && b, typeof a !== 'string' || b, typeof a == 'object' && a === null, a === null || a === undefined || b, a === undefined && b];
+					if (a === b && typeof a === 'object') r.push(1);
+					if (typeof a === 'function' || a === b) r.push(2);
+					let n = 0;
+					while (n < 5 && (a || n < 3)) n++;
+					do n++; while (n < 9 && b);
+					return r.concat(n);
+				}
+				const out = [];
+				for (let i = 0; i < 8; i++) for (const a of vs) for (const b of vs) {
+					const c = vs[(i * 7 + out.length) % vs.length], o = {a, b, c, d: 1, five: b};
+					out.push(locals(a, b, c).map(show), fields(o, i % 2 ? o : {z: 1, a}).map(show), compared(a, b).map(show));
+				}
+				return out.join('#');
+			})()");
+		});
+
+		test("slots jit: strings by their units, a number and null, for-in of a changing object", () -> {
+			slotsParity("(() => {
+				const base = 'abcdefghijklmnopqrstuvwxyz';
+				const ss = ['', 'a', '\u0142', 'a\u0142'];
+				for (let n = 1; n < 22; n++) ss.push(base.slice(0, n), base.slice(0, n - 1) + '!', '!' + base.slice(1, n), [...base.slice(0, n)].join(''));
+				function same(a, b) { return (a === b ? 1 : 0) + (a != b ? 2 : 0) + (a == 'abcdefgh' ? 4 : 0); }
+				function nullish(a, b) { return (a == b ? 1 : 0) + (b != a ? 2 : 0) + (a === b ? 4 : 0) + (a == null ? 8 : 0); }
+				function keys(o, i) {
+					let r = '';
+					for (const k in o) {
+						r += k + o[k] + ',';
+						if (i % 4 == 1 && k == 'b') delete o.c;
+						if (i % 4 == 2 && k == 'b') o.z = 9;
+					}
+					return r;
+				}
+				function pick({a, ...rest}, k) { const {[k]: v} = rest; return a + v; }
+				const ns = [0, 1, NaN, null, undefined, '', '1', true, false, {}];
+				const out = [];
+				for (let i = 0; i < 12; i++) {
+					for (const a of ss) for (const b of ss) out.push(same(a, b));
+					for (const a of ns) for (const b of ns) out.push(nullish(a, b));
+					out.push(keys({a: 1, b: 2, c: 3, d: 4}, i), keys([5, 6], i), keys(Object.create({b: 1, c: 2}), i), keys(null, i), keys('xy', i));
+					out.push(pick({a: 1, b: 2, 3: 4}, i % 2 ? 'b' : 3), Object.entries({a: i, b: 1, c: 2, d: 3, e: 4, f: i / 2, g: 5, h: 6, i: 7, j: 8}).join('-'));
+				}
+				return out.join('#');
+			})()");
+		});
 	});
 }
 

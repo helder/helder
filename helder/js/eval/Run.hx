@@ -348,22 +348,22 @@ class Run {
 	static inline var MAP_SET = 8;
 	static inline var SET_HAS = 9;
 	static inline var SET_ADD = 10;
-	static inline var HAS_OWN = 11;
-	static inline var IS = 12;
+	public static inline var HAS_OWN = 11;
+	public static inline var IS = 12;
 	public static inline var IS_ARRAY = 13;
-	static inline var MAX = 14;
-	static inline var MIN = 15;
+	public static inline var MAX = 14;
+	public static inline var MIN = 15;
 	static inline var POW = 16;
-	static inline var SQRT = 17;
-	static inline var ABS = 18;
-	static inline var FLOOR = 19;
-	static inline var CEIL = 20;
-	static inline var ROUND = 21;
+	public static inline var SQRT = 17;
+	public static inline var ABS = 18;
+	public static inline var FLOOR = 19;
+	public static inline var CEIL = 20;
+	public static inline var ROUND = 21;
 	static inline var SIN = 22;
 	static inline var COS = 23;
 	static inline var LOG = 24;
-	static inline var IS_NAN = 25;
-	static inline var IS_FINITE = 26;
+	public static inline var IS_NAN = 25;
+	public static inline var IS_FINITE = 26;
 
 	// one of them called, its arguments from argStart on and its value put at dst: false where it is not for these
 	static function runFast(f:Frame, id:Int, argc:Int, argStart:Int, pc:Int, dst:Int, isMethod:Bool):Bool {
