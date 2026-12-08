@@ -14,6 +14,7 @@ import { AppMenu } from "./engine/AppMenu.hx";
 import { BrowserStore } from "./engine/BrowserStore.hx";
 import { DownloadManager, type DownloadItem } from "./engine/DownloadManager.hx";
 import { FaviconStore } from "./engine/FaviconStore.hx";
+import { SiteKey } from "./engine/SiteKey.hx";
 import { TabSession, type TabState } from "./engine/TabSession.hx";
 import { UpdateChecker, type UpdateState } from "./engine/UpdateChecker.hx";
 import {
@@ -111,7 +112,7 @@ function startBrowser() {
 			const n = parseInt(a.slice(10), 10);
 			if (n >= 500) hangMs = n;
 		} else if (!a.startsWith("--") && initialUrl === "") {
-			initialUrl = a;
+			initialUrl = SiteKey.argument(a);
 		}
 	}
 

@@ -1579,6 +1579,8 @@ class BlockFlow implements FormattingContext {
 				max = transferred(box, s, max - bpx, Math.NaN, bpx, bpy) + bpx;
 			}
 		}
+		// (a replaced element with a percentage width or max-width can shrink to nothing, Sizing 3 §5.2.2)
+		if ((box.kind == BlockReplaced || box.kind == InlineReplaced) && (Lens.relative(s.width) || Lens.relative(s.maxWidth))) min = bpx;
 		switch s.maxWidth {
 			case Px(v):
 				var v = s.borderBox ? v : v + bpx;

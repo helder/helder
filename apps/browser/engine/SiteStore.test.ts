@@ -1,7 +1,15 @@
 import { assert, describe, equals, test } from "helder/test";
 import { Storage } from "../../../helder/web/storage/Storage.hx";
 import { NetworkService } from "./NetworkService.hx";
+import { SiteKey } from "./SiteKey.hx";
 import { SiteStore } from "./SiteStore.hx";
+
+describe("SiteKey.normalizeAddress", () => {
+	test("a path is a local file, not a search", () => {
+		equals(SiteKey.normalizeAddress("/tmp/my site/index.html"), "file:///tmp/my%20site/index.html");
+		equals(SiteKey.normalizeAddress("example.com/a"), "https://example.com/a");
+	});
+});
 
 describe("SiteStore.topSiteOf & originOf", () => {
 	test("extracts eTLD+1 across subdomains, public suffixes, localhost, IPs, and file://", () => {

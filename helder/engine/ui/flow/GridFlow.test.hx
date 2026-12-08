@@ -34,6 +34,12 @@ function tests() {
 			equals(rect(v, "b"), [110.0, 0, 15, 0]);
 			equals(rect(v, "c"), [0.0, 0, 15, 20]);
 		});
+		test("an image with a percentage width or max-width does not widen its fr track", () -> {
+			for (style in ["width:100%;height:auto", "max-width:100%;height:auto"]) {
+				var v = view('<div style="display:grid;grid-template-columns:1fr 1fr;width:200px"><img id=a width=400 height=200 style="$style"><img id=b width=400 height=200 style="$style"></div>');
+				equals([rect(v, "a")[2], rect(v, "b")[0]], [100.0, 100]);
+			}
+		});
 		test("auto-fit: the empty tracks collapse", () -> {
 			var v = view('<div style="display:grid;position:relative;grid-template-columns:repeat(auto-fit, 30px);column-gap:5px;width:100px;height:10px">'
 				+ '<div id=a style="grid-column:2"></div><div id=b style="position:absolute;grid-column:1 / -1;left:0;right:0;height:5px"></div></div>');

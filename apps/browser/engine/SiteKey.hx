@@ -3,6 +3,7 @@ package engine;
 using StringTools;
 
 // Site isolation key extraction (scheme + "://" + eTLD+1) and address bar URL normalization.
+@:typescript
 class SiteKey {
 	static final MULTI_SUFFIXES = [for (s in helder.core.Embed.words([
 		// UK
@@ -75,7 +76,7 @@ class SiteKey {
 	}
 
 	// Normalizes user input from the address bar into a navigable URL.
-	public static function normalizeAddress(raw:String):String {
+	@:typescript public static function normalizeAddress(raw:String):String {
 		if (raw == null) return "about:blank";
 		var s = raw.trim();
 		if (s == "") return "about:blank";
@@ -85,6 +86,9 @@ class SiteKey {
 		if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("file://") || lower.startsWith("data:")) {
 			return s;
 		}
+
+		// A path is a local file, never a search: it would be sent to the search engine
+		if (~/^(\/|\.\.?[\/\\]|[a-z]:[\/\\])/i.match(s)) return fileUrl(s);
 
 		// Contains whitespace -> treat as search query
 		if (~/\s/.match(s)) {
@@ -102,6 +106,17 @@ class SiteKey {
 		}
 
 		return searchUrl(s);
+	}
+
+	// A program argument: a file that exists is opened, anything else is an address.
+	@:typescript public static function argument(raw:String):String {
+		var isFile = try sys.FileSystem.exists(raw) && !sys.FileSystem.isDirectory(raw) catch (_:Dynamic) false;
+		return isFile ? fileUrl(raw) : raw;
+	}
+
+	static function fileUrl(path:String):String {
+		var full = haxe.io.Path.normalize(sys.FileSystem.absolutePath(path));
+		return (full.startsWith("/") ? "file://" : "file:///") + full.split("/").map(StringTools.urlEncode).join("/").replace("%3A", ":");
 	}
 
 	static function searchUrl(query:String):String {

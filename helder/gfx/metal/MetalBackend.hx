@@ -412,10 +412,11 @@ class MetalBackend {
 			Arena.scoped(a -> Msg.vRegionIntPtrInt(t, ObjC.sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), region.value, level, a.copyBytes(data, dataOffset, bytes), row));
 	}
 
-	// a blit in the frame's command buffer (between its passes), else in one of its own
+	// a blit in the frame's command buffer between its passes; in one of its own, which runs before
+	// the frame's, outside a frame or in a pass (an image uploaded as it is drawn)
 	public function generateMips(id:Int) {
 		infos[id - 1].checkMips();
-		var own = cmd.isNull();
+		var own = cmd.isNull() || !enc.isNull();
 		var pool = own ? Runtime.objc_autoreleasePoolPush() : Ptr.nil();
 		var c = own ? Msg.id(queue, S.commandBuffer) : cmd;
 		var blit = Msg.id(c, ObjC.sel("blitCommandEncoder"));

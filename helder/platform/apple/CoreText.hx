@@ -76,7 +76,21 @@ class CoreText implements TextBackend {
 		var n = CF.CFArrayGetCount(arr).toInt(), k = f.faceIndex < n ? f.faceIndex : 0;
 		var d = n > 0 ? CF.CFRetain(CF.CFArrayGetValueAtIndex(arr, (k : hxmc.I64))) : Ptr.nil();
 		CF.CFRelease(arr);
+		// (a variable font has a descriptor for each of its named instances, its thinnest first: at its
+		// axes' defaults instead; its optical size is Core Text's, by the size)
+		for (a in f.axes) if (a.tag != "opsz" && !d.isNull()) {
+			var tag = Msg.idInt(ObjC.cls("NSNumber"), ObjC.sel("numberWithInt:"), axisTag(a.tag));
+			var at = CT.CTFontDescriptorCreateCopyWithVariation(d, tag, a.def);
+			CF.CFRelease(d);
+			d = at;
+		}
 		return d;
+	}
+
+	static function axisTag(tag:String):Int {
+		var v = 0;
+		for (i in 0...4) v = (v << 8) | StringTools.fastCodeAt(tag, i);
+		return v;
 	}
 
 	function fontOf(f:FontFile, size:Float):Ptr {
@@ -413,6 +427,7 @@ class CoreText implements TextBackend {
 	static function CTFontCopyName(font:Ptr, key:Ptr):Ptr;
 	static function CTFontGetBoundingRectsForGlyphs(font:Ptr, orientation:Int, glyphs:Ptr, rects:Ptr, n:hxmc.I64):CGRect;
 	static function CTFontDrawGlyphs(font:Ptr, glyphs:Ptr, positions:Ptr, n:hxmc.I64, ctx:Ptr):Void;
+	static function CTFontDescriptorCreateCopyWithVariation(desc:Ptr, axis:Ptr, value:Float):Ptr;
 	static function CTFontDescriptorCreateWithAttributes(attrs:Ptr):Ptr;
 	static function CTFontDescriptorCreateMatchingFontDescriptors(desc:Ptr, mandatory:Ptr):Ptr;
 	static function CTLineCreateWithAttributedString(s:Ptr):Ptr;
