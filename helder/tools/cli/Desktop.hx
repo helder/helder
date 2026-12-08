@@ -25,7 +25,7 @@ using StringTools;
 //   resources (helder.tools.pack.windows.Pe), signed (windowsSigning:
 //   Authenticode by a certificate and key, or a command of the signer's,
 //   HELDER_WINDOWS_SIGN_COMMAND: a cloud HSM's signtool, jsign...), in a
-//   zip (<Label>/<name>.exe); "Open with" by `<name>.exe --register`, the
+//   zip (<Label>.exe); "Open with" by `<Label>.exe --register`, the
 //   program's own (helder.app.os.FileTypes: the user's registry);
 // - linux-x86_64, linux-arm64: a .tar.gz (<name>-<version>/: the program,
 //   share/applications/<id>.desktop with the manifest's file types as
@@ -80,7 +80,7 @@ class Desktop {
 				}
 				Term.out(Style.status("made", Ok, Style.path(shipped) + Style.dim(Style.sep() + "a GUI program, its icon and version" + Style.sep() + how)));
 				File.saveBytes(file, Zip.stored([
-					{name: '${o.label}/${e.name}.exe', data: File.getBytes(shipped), align: 1, mode: 0x1ed, deflate: true}
+					{name: '${o.label}.exe', data: File.getBytes(shipped), align: 1, mode: 0x1ed, deflate: true}
 				]));
 			} else if (target.startsWith("linux-")) {
 				e.target = target;
@@ -141,7 +141,7 @@ class Desktop {
 			{key: "FileDescription", value: m?.description ?? o.label},
 			{key: "FileVersion", value: v},
 			{key: "InternalName", value: e.name},
-			{key: "OriginalFilename", value: '${e.name}.exe'},
+			{key: "OriginalFilename", value: '${App.ios(e.name, e.config).label}.exe'},
 			{key: "ProductName", value: o.label},
 			{key: "ProductVersion", value: o.versionName}
 		]));

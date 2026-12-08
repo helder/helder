@@ -103,7 +103,7 @@ jobs:
           - id: windows
             target: windows-x86_64
             rt_packages: win32-x64
-            asset: Helder-Browser-win32-x64.zip
+            asset: Helder-Browser-win32-x64.exe
           - id: linux
             target: linux-x86_64
             rt_packages: ''
@@ -162,7 +162,11 @@ jobs:
             echo "::error::Expected packaged .${ext} in bin/dist-release"
             exit 1
           fi
-          mv "$pkg" "bin/dist-release/${{ matrix.asset }}"
+          # (Windows' is one file: no zip to unpack)
+          case "${{ matrix.asset }}" in
+            *.exe) unzip -p "$pkg" > "bin/dist-release/${{ matrix.asset }}" ;;
+            *) mv "$pkg" "bin/dist-release/${{ matrix.asset }}" ;;
+          esac
           ls -lh "bin/dist-release/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v7
         with:
@@ -196,7 +200,7 @@ jobs:
             cd dist
             sha256sum \
               Helder-Browser-macos-universal.zip \
-              Helder-Browser-win32-x64.zip \
+              Helder-Browser-win32-x64.exe \
               Helder-Browser-linux-x64.tar.gz > SHA256SUMS.txt
           )
           cat dist/SHA256SUMS.txt
@@ -230,7 +234,7 @@ jobs:
               assets: {
                 "darwin-arm64": macos,
                 "darwin-x64": macos,
-                "win32-x64": meta("Helder-Browser-win32-x64.zip"),
+                "win32-x64": meta("Helder-Browser-win32-x64.exe"),
                 "linux-x64": meta("Helder-Browser-linux-x64.tar.gz"),
               },
             };
@@ -255,7 +259,7 @@ jobs:
 
           ### Downloads
           - **macOS (Universal arm64 + x86_64)**: \`Helder-Browser-macos-universal.zip\`
-          - **Windows (x64)**: \`Helder-Browser-win32-x64.zip\`
+          - **Windows (x64)**: \`Helder-Browser-win32-x64.exe\`
           - **Linux (x64)**: \`Helder-Browser-linux-x64.tar.gz\`
 
           These builds have no Apple or Microsoft signature yet. macOS blocks the first start: allow it under System Settings, Privacy & Security, Open Anyway. Windows: More info, Run anyway.
@@ -266,7 +270,7 @@ jobs:
 
           ASSETS=(
             dist/Helder-Browser-macos-universal.zip
-            dist/Helder-Browser-win32-x64.zip
+            dist/Helder-Browser-win32-x64.exe
             dist/Helder-Browser-linux-x64.tar.gz
             dist/SHA256SUMS.txt
             dist/latest.json
