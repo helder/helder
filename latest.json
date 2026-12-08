@@ -1,16 +1,16 @@
 {
- "date": "2026-12-08T14:46:04.735Z",
- "commit": "22ebfd1d4176722674dd2b5d6dfd0305ae4bf74c",
+ "date": "2026-12-08T16:03:24.525Z",
+ "commit": "47161d349700d934edaa149491b5fc90bce2288d",
  "wpt": {
   "revision": "bc5ea7a9006b77c12118534bf7d2953e530d811f",
   "suites": [
    {
     "name": "accname",
-    "pass": 470,
-    "total": 490,
-    "files": 20,
-    "filesPass": 16,
-    "skipped": 161
+    "pass": 492,
+    "total": 512,
+    "files": 21,
+    "filesPass": 17,
+    "skipped": 160
    },
    {
     "name": "compression",
@@ -37,12 +37,57 @@
     "skipped": 168
    },
    {
+    "name": "css/compositing",
+    "pass": 117,
+    "total": 167,
+    "files": 15,
+    "filesPass": 9,
+    "skipped": 3
+   },
+   {
+    "name": "css/compositing",
+    "files": 52,
+    "filesPass": 27,
+    "skipped": 8,
+    "reftest": true
+   },
+   {
+    "name": "css/css-align",
+    "pass": 4358,
+    "total": 5473,
+    "files": 242,
+    "filesPass": 122,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-align",
+    "files": 63,
+    "filesPass": 31,
+    "skipped": 3,
+    "reftest": true
+   },
+   {
+    "name": "css/css-anchor-position",
+    "pass": 5509,
+    "total": 13570,
+    "files": 268,
+    "filesPass": 45,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-anchor-position",
+    "files": 123,
+    "filesPass": 17,
+    "skipped": 119,
+    "reftest": true
+   },
+   {
     "name": "css/css-animations",
-    "pass": 1195,
-    "total": 1338,
-    "files": 128,
+    "pass": 1196,
+    "total": 1346,
+    "files": 131,
     "filesPass": 100,
-    "skipped": 4
+    "skipped": 1
    },
    {
     "name": "css/css-backgrounds",
@@ -53,12 +98,41 @@
     "skipped": 0
    },
    {
+    "name": "css/css-backgrounds",
+    "files": 487,
+    "filesPass": 390,
+    "skipped": 92,
+    "reftest": true
+   },
+   {
+    "name": "css/css-borders",
+    "pass": 3491,
+    "total": 4908,
+    "files": 154,
+    "filesPass": 82,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-borders",
+    "files": 238,
+    "filesPass": 74,
+    "skipped": 30,
+    "reftest": true
+   },
+   {
     "name": "css/css-box",
     "pass": 900,
     "total": 982,
     "files": 53,
     "filesPass": 33,
     "skipped": 0
+   },
+   {
+    "name": "css/css-box",
+    "files": 39,
+    "filesPass": 2,
+    "skipped": 3,
+    "reftest": true
    },
    {
     "name": "css/css-break",
@@ -69,12 +143,26 @@
     "skipped": 0
    },
    {
+    "name": "css/css-break",
+    "files": 1181,
+    "filesPass": 377,
+    "skipped": 34,
+    "reftest": true
+   },
+   {
     "name": "css/css-cascade",
-    "pass": 1030,
-    "total": 1135,
-    "files": 90,
-    "filesPass": 72,
-    "skipped": 5
+    "pass": 1347,
+    "total": 1469,
+    "files": 94,
+    "filesPass": 73,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-cascade",
+    "files": 41,
+    "filesPass": 31,
+    "skipped": 11,
+    "reftest": true
    },
    {
     "name": "css/css-color",
@@ -85,20 +173,41 @@
     "skipped": 0
    },
    {
+    "name": "css/css-color",
+    "files": 309,
+    "filesPass": 277,
+    "skipped": 12,
+    "reftest": true
+   },
+   {
     "name": "css/css-conditional",
-    "pass": 2817,
-    "total": 3149,
-    "files": 226,
+    "pass": 2819,
+    "total": 3210,
+    "files": 235,
     "filesPass": 123,
-    "skipped": 11
+    "skipped": 2
+   },
+   {
+    "name": "css/css-conditional",
+    "files": 145,
+    "filesPass": 126,
+    "skipped": 28,
+    "reftest": true
    },
    {
     "name": "css/css-contain",
-    "pass": 376,
-    "total": 459,
-    "files": 94,
-    "filesPass": 45,
-    "skipped": 7
+    "pass": 379,
+    "total": 490,
+    "files": 97,
+    "filesPass": 46,
+    "skipped": 4
+   },
+   {
+    "name": "css/css-contain",
+    "files": 310,
+    "filesPass": 296,
+    "skipped": 129,
+    "reftest": true
    },
    {
     "name": "css/css-content",
@@ -109,12 +218,41 @@
     "skipped": 0
    },
    {
+    "name": "css/css-content",
+    "files": 55,
+    "filesPass": 30,
+    "skipped": 11,
+    "reftest": true
+   },
+   {
+    "name": "css/css-counter-styles",
+    "pass": 65,
+    "total": 121,
+    "files": 11,
+    "filesPass": 0,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-counter-styles",
+    "files": 234,
+    "filesPass": 196,
+    "skipped": 26,
+    "reftest": true
+   },
+   {
     "name": "css/css-display",
     "pass": 621,
     "total": 669,
     "files": 42,
     "filesPass": 28,
     "skipped": 0
+   },
+   {
+    "name": "css/css-display",
+    "files": 123,
+    "filesPass": 76,
+    "skipped": 102,
+    "reftest": true
    },
    {
     "name": "css/css-easing",
@@ -133,20 +271,79 @@
     "skipped": 0
    },
    {
+    "name": "css/css-flexbox",
+    "pass": 3491,
+    "total": 4932,
+    "files": 391,
+    "filesPass": 234,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-flexbox",
+    "files": 957,
+    "filesPass": 736,
+    "skipped": 72,
+    "reftest": true
+   },
+   {
     "name": "css/css-fonts",
-    "pass": 7971,
-    "total": 8640,
-    "files": 177,
+    "pass": 7973,
+    "total": 8643,
+    "files": 178,
     "filesPass": 116,
-    "skipped": 2
+    "skipped": 1
+   },
+   {
+    "name": "css/css-fonts",
+    "files": 347,
+    "filesPass": 294,
+    "skipped": 40,
+    "reftest": true
+   },
+   {
+    "name": "css/css-grid",
+    "pass": 8958,
+    "total": 16036,
+    "files": 775,
+    "filesPass": 313,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-grid",
+    "files": 1635,
+    "filesPass": 731,
+    "skipped": 151,
+    "reftest": true
    },
    {
     "name": "css/css-images",
     "pass": 3459,
-    "total": 3616,
-    "files": 41,
+    "total": 3621,
+    "files": 44,
     "filesPass": 26,
-    "skipped": 4
+    "skipped": 1
+   },
+   {
+    "name": "css/css-images",
+    "files": 421,
+    "filesPass": 118,
+    "skipped": 69,
+    "reftest": true
+   },
+   {
+    "name": "css/css-inline",
+    "pass": 463,
+    "total": 869,
+    "files": 60,
+    "filesPass": 29,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-inline",
+    "files": 183,
+    "filesPass": 36,
+    "skipped": 31,
+    "reftest": true
    },
    {
     "name": "css/css-lists",
@@ -157,12 +354,71 @@
     "skipped": 0
    },
    {
+    "name": "css/css-lists",
+    "files": 158,
+    "filesPass": 123,
+    "skipped": 43,
+    "reftest": true
+   },
+   {
+    "name": "css/css-masking",
+    "pass": 3387,
+    "total": 6552,
+    "files": 71,
+    "filesPass": 36,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-masking",
+    "files": 397,
+    "filesPass": 208,
+    "skipped": 115,
+    "reftest": true
+   },
+   {
+    "name": "css/css-multicol",
+    "pass": 1163,
+    "total": 1629,
+    "files": 101,
+    "filesPass": 49,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-multicol",
+    "files": 405,
+    "filesPass": 173,
+    "skipped": 64,
+    "reftest": true
+   },
+   {
     "name": "css/css-nesting",
     "pass": 123,
     "total": 126,
     "files": 24,
     "filesPass": 22,
     "skipped": 0
+   },
+   {
+    "name": "css/css-nesting",
+    "files": 12,
+    "filesPass": 9,
+    "skipped": 5,
+    "reftest": true
+   },
+   {
+    "name": "css/css-overflow",
+    "pass": 501,
+    "total": 1225,
+    "files": 248,
+    "filesPass": 66,
+    "skipped": 3
+   },
+   {
+    "name": "css/css-overflow",
+    "files": 565,
+    "filesPass": 214,
+    "skipped": 173,
+    "reftest": true
    },
    {
     "name": "css/css-page",
@@ -173,20 +429,64 @@
     "skipped": 0
    },
    {
+    "name": "css/css-page",
+    "files": 222,
+    "filesPass": 179,
+    "skipped": 7,
+    "reftest": true
+   },
+   {
     "name": "css/css-position",
-    "pass": 1305,
-    "total": 1563,
-    "files": 121,
+    "pass": 1345,
+    "total": 1606,
+    "files": 122,
     "filesPass": 72,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-position",
+    "files": 133,
+    "filesPass": 43,
+    "skipped": 122,
+    "reftest": true
+   },
+   {
+    "name": "css/css-pseudo",
+    "pass": 542,
+    "total": 868,
+    "files": 65,
+    "filesPass": 17,
     "skipped": 1
+   },
+   {
+    "name": "css/css-pseudo",
+    "files": 111,
+    "filesPass": 68,
+    "skipped": 163,
+    "reftest": true
+   },
+   {
+    "name": "css/css-sizing",
+    "pass": 5023,
+    "total": 6742,
+    "files": 261,
+    "filesPass": 120,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-sizing",
+    "files": 567,
+    "filesPass": 364,
+    "skipped": 45,
+    "reftest": true
    },
    {
     "name": "css/css-syntax",
     "pass": 355,
-    "total": 439,
-    "files": 43,
+    "total": 440,
+    "files": 44,
     "filesPass": 21,
-    "skipped": 1
+    "skipped": 0
    },
    {
     "name": "css/css-tables",
@@ -197,6 +497,28 @@
     "skipped": 0
    },
    {
+    "name": "css/css-tables",
+    "files": 147,
+    "filesPass": 107,
+    "skipped": 31,
+    "reftest": true
+   },
+   {
+    "name": "css/css-text",
+    "pass": 2824,
+    "total": 4799,
+    "files": 387,
+    "filesPass": 129,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-text",
+    "files": 1450,
+    "filesPass": 1012,
+    "skipped": 113,
+    "reftest": true
+   },
+   {
     "name": "css/css-text-decor",
     "pass": 1318,
     "total": 1376,
@@ -205,28 +527,79 @@
     "skipped": 0
    },
    {
+    "name": "css/css-text-decor",
+    "files": 311,
+    "filesPass": 94,
+    "skipped": 28,
+    "reftest": true
+   },
+   {
+    "name": "css/css-transforms",
+    "pass": 2874,
+    "total": 5422,
+    "files": 111,
+    "filesPass": 40,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-transforms",
+    "files": 708,
+    "filesPass": 392,
+    "skipped": 86,
+    "reftest": true
+   },
+   {
     "name": "css/css-transitions",
-    "pass": 3138,
-    "total": 3360,
-    "files": 123,
-    "filesPass": 78,
-    "skipped": 5
+    "pass": 3139,
+    "total": 3363,
+    "files": 126,
+    "filesPass": 79,
+    "skipped": 2
    },
    {
     "name": "css/css-ui",
     "pass": 2040,
-    "total": 2472,
-    "files": 120,
+    "total": 2473,
+    "files": 121,
     "filesPass": 68,
-    "skipped": 2
+    "skipped": 1
+   },
+   {
+    "name": "css/css-ui",
+    "files": 116,
+    "filesPass": 77,
+    "skipped": 848,
+    "reftest": true
+   },
+   {
+    "name": "css/css-values",
+    "pass": 5547,
+    "total": 10452,
+    "files": 292,
+    "filesPass": 123,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-values",
+    "files": 163,
+    "filesPass": 121,
+    "skipped": 61,
+    "reftest": true
    },
    {
     "name": "css/css-variables",
-    "pass": 509,
-    "total": 586,
-    "files": 63,
-    "filesPass": 49,
-    "skipped": 2
+    "pass": 517,
+    "total": 594,
+    "files": 65,
+    "filesPass": 51,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-variables",
+    "files": 181,
+    "filesPass": 162,
+    "skipped": 2,
+    "reftest": true
    },
    {
     "name": "css/CSS2",
@@ -237,20 +610,27 @@
     "skipped": 0
    },
    {
+    "name": "css/CSS2",
+    "files": 5880,
+    "filesPass": 5765,
+    "skipped": 354,
+    "reftest": true
+   },
+   {
     "name": "css/cssom",
-    "pass": 3748,
-    "total": 3908,
-    "files": 258,
-    "filesPass": 208,
-    "skipped": 16
+    "pass": 3775,
+    "total": 3960,
+    "files": 271,
+    "filesPass": 212,
+    "skipped": 3
    },
    {
     "name": "css/cssom-view",
-    "pass": 1506,
-    "total": 1695,
-    "files": 213,
-    "filesPass": 136,
-    "skipped": 24
+    "pass": 1592,
+    "total": 1876,
+    "files": 235,
+    "filesPass": 139,
+    "skipped": 4
    },
    {
     "name": "css/filter-effects",
@@ -261,44 +641,65 @@
     "skipped": 1
    },
    {
+    "name": "css/filter-effects",
+    "files": 307,
+    "filesPass": 148,
+    "skipped": 67,
+    "reftest": true
+   },
+   {
     "name": "css/geometry",
     "pass": 831,
-    "total": 831,
-    "files": 27,
+    "total": 843,
+    "files": 29,
     "filesPass": 27,
     "skipped": 1
    },
    {
     "name": "css/selectors",
-    "pass": 4328,
-    "total": 4588,
-    "files": 295,
-    "filesPass": 218,
-    "skipped": 7
+    "pass": 5802,
+    "total": 6082,
+    "files": 302,
+    "filesPass": 221,
+    "skipped": 0
+   },
+   {
+    "name": "css/selectors",
+    "files": 120,
+    "filesPass": 112,
+    "skipped": 109,
+    "reftest": true
+   },
+   {
+    "name": "css/WOFF2",
+    "files": 298,
+    "filesPass": 281,
+    "skipped": 0,
+    "reftest": true
    },
    {
     "name": "custom-elements",
-    "pass": 4212,
-    "total": 4476,
-    "files": 185,
-    "filesPass": 111,
-    "skipped": 30
+    "pass": 4482,
+    "total": 4981,
+    "files": 214,
+    "filesPass": 119,
+    "skipped": 1
    },
    {
     "name": "dom",
-    "pass": 52805,
-    "total": 53454,
-    "files": 628,
-    "filesPass": 439,
-    "skipped": 102
+    "pass": 60037,
+    "total": 62038,
+    "files": 726,
+    "filesPass": 490,
+    "skipped": 6
    },
    {
     "name": "domxpath",
-    "pass": 1158,
-    "total": 1158,
-    "files": 32,
-    "filesPass": 32,
-    "skipped": 3
+    "pass": 1166,
+    "total": 1171,
+    "files": 35,
+    "filesPass": 34,
+    "skipped": 0
    },
    {
     "name": "dpub-aam",
@@ -327,34 +728,34 @@
    {
     "name": "editing/run",
     "pass": 95727,
-    "total": 96716,
-    "files": 47,
+    "total": 96734,
+    "files": 48,
     "filesPass": 3,
-    "skipped": 1
+    "skipped": 0
    },
    {
     "name": "encoding",
-    "pass": 779186,
-    "total": 779429,
-    "files": 115,
+    "pass": 779189,
+    "total": 779498,
+    "files": 153,
     "filesPass": 107,
-    "skipped": 39
+    "skipped": 1
    },
    {
     "name": "fetch",
-    "pass": 2441,
-    "total": 3709,
-    "files": 345,
-    "filesPass": 123,
-    "skipped": 141
+    "pass": 2557,
+    "total": 5510,
+    "files": 417,
+    "filesPass": 126,
+    "skipped": 70
    },
    {
     "name": "FileAPI",
-    "pass": 633,
-    "total": 658,
-    "files": 56,
-    "filesPass": 50,
-    "skipped": 24
+    "pass": 638,
+    "total": 670,
+    "files": 64,
+    "filesPass": 52,
+    "skipped": 20
    },
    {
     "name": "html-aam",
@@ -366,27 +767,49 @@
    },
    {
     "name": "html/browsers/history",
-    "pass": 135,
-    "total": 148,
-    "files": 64,
-    "filesPass": 50,
-    "skipped": 88
+    "pass": 241,
+    "total": 410,
+    "files": 113,
+    "filesPass": 63,
+    "skipped": 39
+   },
+   {
+    "name": "html/canvas",
+    "pass": 3908,
+    "total": 6060,
+    "files": 3491,
+    "filesPass": 2851,
+    "skipped": 17
    },
    {
     "name": "html/dom",
-    "pass": 63903,
-    "total": 65379,
-    "files": 227,
-    "filesPass": 121,
-    "skipped": 30
+    "pass": 63929,
+    "total": 65465,
+    "files": 250,
+    "filesPass": 131,
+    "skipped": 7
    },
    {
     "name": "html/rendering",
-    "pass": 9144,
-    "total": 9669,
-    "files": 153,
-    "filesPass": 75,
-    "skipped": 8
+    "pass": 9472,
+    "total": 10305,
+    "files": 160,
+    "filesPass": 79,
+    "skipped": 1
+   },
+   {
+    "name": "html/rendering",
+    "files": 272,
+    "filesPass": 193,
+    "skipped": 66,
+    "reftest": true
+   },
+   {
+    "name": "html/semantics",
+    "files": 200,
+    "filesPass": 117,
+    "skipped": 238,
+    "reftest": true
    },
    {
     "name": "html/semantics/disabled-elements",
@@ -394,6 +817,14 @@
     "total": 329,
     "files": 7,
     "filesPass": 2,
+    "skipped": 0
+   },
+   {
+    "name": "html/semantics/document-metadata",
+    "pass": 67,
+    "total": 527,
+    "files": 131,
+    "filesPass": 31,
     "skipped": 0
    },
    {
@@ -406,67 +837,99 @@
    },
    {
     "name": "html/semantics/forms",
-    "pass": 4831,
-    "total": 5448,
-    "files": 476,
-    "filesPass": 289,
-    "skipped": 69
+    "pass": 4929,
+    "total": 5634,
+    "files": 522,
+    "filesPass": 297,
+    "skipped": 23
    },
    {
     "name": "html/semantics/grouping-content",
-    "pass": 22,
-    "total": 22,
-    "files": 13,
-    "filesPass": 13,
-    "skipped": 2
+    "pass": 47,
+    "total": 47,
+    "files": 14,
+    "filesPass": 14,
+    "skipped": 1
+   },
+   {
+    "name": "html/semantics/interactive-elements",
+    "pass": 321,
+    "total": 554,
+    "files": 103,
+    "filesPass": 45,
+    "skipped": 12
+   },
+   {
+    "name": "html/semantics/links",
+    "pass": 148,
+    "total": 206,
+    "files": 33,
+    "filesPass": 7,
+    "skipped": 3
    },
    {
     "name": "html/semantics/popovers",
-    "pass": 3582,
-    "total": 3806,
-    "files": 78,
-    "filesPass": 32,
-    "skipped": 16
+    "pass": 3664,
+    "total": 3909,
+    "files": 87,
+    "filesPass": 36,
+    "skipped": 7
+   },
+   {
+    "name": "html/semantics/sections",
+    "pass": 71,
+    "total": 107,
+    "files": 2,
+    "filesPass": 0,
+    "skipped": 0
    },
    {
     "name": "html/semantics/selectors",
-    "pass": 350,
-    "total": 417,
-    "files": 34,
+    "pass": 354,
+    "total": 422,
+    "files": 35,
     "filesPass": 16,
-    "skipped": 1
+    "skipped": 0
    },
    {
     "name": "html/semantics/tabular-data",
-    "pass": 139,
-    "total": 139,
-    "files": 31,
+    "pass": 156,
+    "total": 157,
+    "files": 32,
     "filesPass": 30,
-    "skipped": 1
+    "skipped": 0
    },
    {
     "name": "html/semantics/text-level-semantics",
-    "pass": 25,
-    "total": 34,
-    "files": 6,
-    "filesPass": 4,
-    "skipped": 4
+    "pass": 28,
+    "total": 38,
+    "files": 10,
+    "filesPass": 7,
+    "skipped": 0
    },
    {
     "name": "html/semantics/the-button-element",
-    "pass": 695,
-    "total": 762,
-    "files": 29,
-    "filesPass": 16,
-    "skipped": 2
+    "pass": 745,
+    "total": 812,
+    "files": 31,
+    "filesPass": 18,
+    "skipped": 0
    },
    {
     "name": "html/syntax",
-    "pass": 7702,
-    "total": 7901,
-    "files": 361,
-    "filesPass": 181,
-    "skipped": 43
+    "pass": 8319,
+    "total": 8672,
+    "files": 402,
+    "filesPass": 190,
+    "skipped": 2
+   },
+   {
+    "name": "html/webappapis/animation-frames",
+    "pass": 13,
+    "total": 16,
+    "files": 12,
+    "filesPass": 9,
+    "skipped": 0
    },
    {
     "name": "html/webappapis/atob",
@@ -477,20 +940,36 @@
     "skipped": 0
    },
    {
-    "name": "html/webappapis/microtask-queuing",
-    "pass": 7,
-    "total": 7,
-    "files": 3,
-    "filesPass": 2,
+    "name": "html/webappapis/dynamic-markup-insertion",
+    "pass": 158,
+    "total": 337,
+    "files": 162,
+    "filesPass": 46,
     "skipped": 1
    },
    {
+    "name": "html/webappapis/events",
+    "pass": 1,
+    "total": 2,
+    "files": 2,
+    "filesPass": 1,
+    "skipped": 0
+   },
+   {
+    "name": "html/webappapis/microtask-queuing",
+    "pass": 7,
+    "total": 7,
+    "files": 4,
+    "filesPass": 2,
+    "skipped": 0
+   },
+   {
     "name": "html/webappapis/structured-clone",
-    "pass": 129,
-    "total": 152,
-    "files": 1,
-    "filesPass": 0,
-    "skipped": 1
+    "pass": 133,
+    "total": 156,
+    "files": 2,
+    "filesPass": 1,
+    "skipped": 0
    },
    {
     "name": "html/webappapis/the-windoworworkerglobalscope-mixin",
@@ -501,32 +980,40 @@
     "skipped": 0
    },
    {
+    "name": "html/webappapis/timers",
+    "pass": 18,
+    "total": 26,
+    "files": 17,
+    "filesPass": 12,
+    "skipped": 0
+   },
+   {
     "name": "import-maps",
-    "pass": 45,
-    "total": 104,
+    "pass": 53,
+    "total": 287,
     "files": 59,
     "filesPass": 22,
     "skipped": 0
    },
    {
     "name": "IndexedDB",
-    "pass": 1311,
-    "total": 1345,
-    "files": 214,
-    "filesPass": 198,
-    "skipped": 15
+    "pass": 1333,
+    "total": 1377,
+    "files": 222,
+    "filesPass": 201,
+    "skipped": 7
    },
    {
     "name": "intersection-observer",
-    "pass": 223,
-    "total": 309,
-    "files": 122,
-    "filesPass": 67,
-    "skipped": 38
+    "pass": 249,
+    "total": 397,
+    "files": 158,
+    "filesPass": 72,
+    "skipped": 2
    },
    {
     "name": "mimesniff",
-    "pass": 1934,
+    "pass": 1933,
     "total": 1988,
     "files": 6,
     "filesPass": 1,
@@ -534,67 +1021,82 @@
    },
    {
     "name": "page-visibility",
-    "pass": 13,
-    "total": 15,
-    "files": 3,
-    "filesPass": 2,
-    "skipped": 10
+    "pass": 27,
+    "total": 39,
+    "files": 9,
+    "filesPass": 3,
+    "skipped": 4
    },
    {
     "name": "pointerevents",
-    "pass": 550,
-    "total": 911,
-    "files": 223,
-    "filesPass": 34,
-    "skipped": 26
+    "pass": 576,
+    "total": 1021,
+    "files": 261,
+    "filesPass": 37,
+    "skipped": 8
    },
    {
     "name": "quirks",
-    "pass": 71,
-    "total": 75,
-    "files": 6,
-    "filesPass": 4,
-    "skipped": 14
+    "pass": 6670,
+    "total": 6985,
+    "files": 19,
+    "filesPass": 9,
+    "skipped": 1
    },
    {
     "name": "resize-observer",
-    "pass": 44,
-    "total": 62,
-    "files": 32,
-    "filesPass": 21,
-    "skipped": 4
+    "pass": 45,
+    "total": 66,
+    "files": 35,
+    "filesPass": 22,
+    "skipped": 1
+   },
+   {
+    "name": "scroll-animations",
+    "pass": 1236,
+    "total": 2117,
+    "files": 224,
+    "filesPass": 124,
+    "skipped": 9
    },
    {
     "name": "selection",
-    "pass": 33920,
-    "total": 34293,
-    "files": 166,
+    "pass": 33929,
+    "total": 34389,
+    "files": 171,
     "filesPass": 96,
-    "skipped": 7
+    "skipped": 2
    },
    {
     "name": "shadow-dom",
-    "pass": 14778,
-    "total": 15199,
-    "files": 303,
-    "filesPass": 121,
-    "skipped": 15
+    "pass": 14905,
+    "total": 15347,
+    "files": 317,
+    "filesPass": 128,
+    "skipped": 1
    },
    {
     "name": "streams",
-    "pass": 1229,
-    "total": 1286,
-    "files": 83,
-    "filesPass": 69,
-    "skipped": 4
+    "pass": 1244,
+    "total": 1299,
+    "files": 85,
+    "filesPass": 70,
+    "skipped": 2
    },
    {
     "name": "svg",
-    "pass": 11707,
-    "total": 12597,
-    "files": 588,
-    "filesPass": 214,
-    "skipped": 12
+    "pass": 11709,
+    "total": 12617,
+    "files": 598,
+    "filesPass": 215,
+    "skipped": 2
+   },
+   {
+    "name": "svg",
+    "files": 550,
+    "filesPass": 283,
+    "skipped": 160,
+    "reftest": true
    },
    {
     "name": "timing-entrytypes-registry",
@@ -606,33 +1108,33 @@
    },
    {
     "name": "uievents",
-    "pass": 140,
-    "total": 293,
-    "files": 71,
+    "pass": 143,
+    "total": 297,
+    "files": 73,
     "filesPass": 24,
-    "skipped": 7
-   },
-   {
-    "name": "url",
-    "pass": 7553,
-    "total": 7575,
-    "files": 30,
-    "filesPass": 28,
     "skipped": 5
    },
    {
+    "name": "url",
+    "pass": 7561,
+    "total": 8904,
+    "files": 33,
+    "filesPass": 29,
+    "skipped": 2
+   },
+   {
     "name": "urlpattern",
-    "pass": 765,
-    "total": 767,
-    "files": 8,
-    "filesPass": 6,
-    "skipped": 1
+    "pass": 821,
+    "total": 821,
+    "files": 9,
+    "filesPass": 9,
+    "skipped": 0
    },
    {
     "name": "user-timing",
-    "pass": 578,
-    "total": 585,
-    "files": 35,
+    "pass": 599,
+    "total": 629,
+    "files": 37,
     "filesPass": 32,
     "skipped": 1
    },
@@ -646,19 +1148,19 @@
    },
    {
     "name": "wasm",
-    "pass": 189271,
-    "total": 189956,
-    "files": 394,
-    "filesPass": 308,
-    "skipped": 18
+    "pass": 189368,
+    "total": 190087,
+    "files": 401,
+    "filesPass": 310,
+    "skipped": 12
    },
    {
     "name": "web-animations",
-    "pass": 2948,
-    "total": 3206,
-    "files": 131,
-    "filesPass": 80,
-    "skipped": 13
+    "pass": 3156,
+    "total": 3437,
+    "files": 141,
+    "filesPass": 82,
+    "skipped": 3
    },
    {
     "name": "WebCryptoAPI",
@@ -670,35 +1172,35 @@
    },
    {
     "name": "webmessaging",
-    "pass": 163,
-    "total": 173,
-    "files": 90,
-    "filesPass": 80,
-    "skipped": 48
+    "pass": 184,
+    "total": 207,
+    "files": 119,
+    "filesPass": 99,
+    "skipped": 19
    },
    {
     "name": "webstorage",
-    "pass": 1245,
-    "total": 1272,
-    "files": 43,
+    "pass": 1247,
+    "total": 1285,
+    "files": 49,
     "filesPass": 23,
-    "skipped": 11
+    "skipped": 5
    },
    {
     "name": "workers",
-    "pass": 435,
-    "total": 555,
-    "files": 220,
-    "filesPass": 167,
-    "skipped": 57
+    "pass": 668,
+    "total": 877,
+    "files": 277,
+    "filesPass": 194,
+    "skipped": 21
    },
    {
     "name": "xhr",
-    "pass": 1127,
-    "total": 1276,
-    "files": 333,
-    "filesPass": 252,
-    "skipped": 26
+    "pass": 1143,
+    "total": 1282,
+    "files": 348,
+    "filesPass": 250,
+    "skipped": 11
    }
   ],
   "areas": [
