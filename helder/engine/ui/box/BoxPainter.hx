@@ -497,6 +497,7 @@ class BoxPainter {
 	final layerBox:Array<Float> = [0, 0, 0, 0];
 
 	function enter(p:Painter, st:Int) {
+		if (st == (stack.length == 0 ? 0 : stack[stack.length - 1])) return;
 		var path = path;
 		path.resize(0);
 		var s = st;
