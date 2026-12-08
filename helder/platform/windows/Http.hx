@@ -198,7 +198,7 @@ class Http {
 			list = parsed.list;
 			if (follow) finalUrl = urlOf(req, url);
 			if (onHead != null) onHead(status, map, list, finalUrl);
-			var readBufCap = 0, lgN = 0, lgB = 0, lgT = haxe.Timer.stamp();
+			var readBufCap = 0;
 			while (true) {
 				if (!WinHttpApi.WinHttpQueryDataAvailable(req, Ptr.nil())) throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
 				await(ctx, DATA, url);
@@ -216,9 +216,6 @@ class Http {
 				var b = Bytes.alloc(got);
 				BytesPtr.copyIn(b, 0, readBuf, got);
 				if (onChunk != null) onChunk(b);
-				lgN++;
-				lgB += got;
-				if (lgN % 20 == 0) sys.io.File.saveContent("bin/http.log", lgN + " chunks " + lgB + " bytes " + Math.round((haxe.Timer.stamp() - lgT) * 1000) + " ms");
 			}
 		} catch (e:Exception) {
 			close();
