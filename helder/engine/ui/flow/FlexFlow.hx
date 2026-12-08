@@ -113,8 +113,10 @@ class FlexFlow implements FormattingContext {
 		var minH = measuring ? Math.NaN : BlockFlow.size(s.minHeight, space.height, s.borderBox, bpy);
 		// (a wrapping column's lines still broken at it)
 		var ownMax = BlockFlow.size(s.maxHeight, space.height, s.borderBox, bpy), maxH = measuring ? Math.NaN : ownMax;
+		// (its height as its items' percentages see it: none where its own isn't definite)
+		var pctH = space.looseHeight ? Math.NaN : heightSpec;
 		if (canReuse) {
-			var hitF = BlockFlow.reuseResolved(box, key, space, w, heightSpec, s, Math.isNaN(Ratio.of(box)));
+			var hitF = BlockFlow.reuseResolved(box, key, space, w, pctH, s, Math.isNaN(Ratio.of(box)));
 			if (hitF >= 0) {
 				reused = true;
 				return hitF;
@@ -135,8 +137,6 @@ class FlexFlow implements FormattingContext {
 		var mainLimit = row ? w : !Math.isNaN(heightSpec) ? heightSpec : measuring
 			&& !Math.isNaN(ownHeight) ? BlockFlow.clampHeight(s, space.height, bpy, ownHeight) : !Math.isNaN(ratioH) ? ratioH : !Math.isNaN(ownMax) ? ownMax : Math.POSITIVE_INFINITY;
 		var crossSize = row ? heightSpec : w;
-		// (its height as its items' percentages see it: none where its own isn't definite)
-		var pctH = space.looseHeight ? Math.NaN : heightSpec;
 		// (absolutely positioned children: for the nearest positioned box; the others are items, in order)
 		var cbox = box.style.fixedContainingBlock;
 		var owner = box.parent == null || box.style.positioned || cbox;
@@ -150,10 +150,17 @@ class FlexFlow implements FormattingContext {
 		space.fixed = fixed;
 		var items:Array<Item> = [];
 		var c = box.first, index = 0;
-		var abs:Array<Box> = [];
+		var abs:Null<Array<Box>> = null;
+		var ordered = false, prevOrder = 0;
 		while (c != null) {
-			if (c.absolute) abs.push(c) else
-				items.push(item(c, row, w, pctH, crossSize, !wraps, space, index++));
+			if (c.absolute) {
+				if (abs == null) abs = [c] else abs.push(c);
+			} else {
+				var it = item(c, row, w, pctH, crossSize, !wraps, space, index++);
+				if (index > 1 && it.order < prevOrder) ordered = true;
+				prevOrder = it.order;
+				items.push(it);
+			}
 			c = c.next;
 		}
 		// (a column's items of no definite height, but those whose flex base size is a length: a basis in pixels, or
@@ -170,21 +177,26 @@ class FlexFlow implements FormattingContext {
 			for (it in items)
 				if (it.autoCross == 0 && (it.align == "stretch" || it.align == "flex-start" || it.align == "start" || it.align == "self-start"
 					|| it.align == "normal")) it.top = space.top + bt + pt + it.crossStart;
-		items.sort((a, b) -> a.order != b.order ? a.order - b.order : a.index - b.index);
+		if (ordered) items.sort((a, b) -> a.order != b.order ? a.order - b.order : a.index - b.index);
 		// (lines: one when not wrapping, else as many items as fit, each at least one)
-		var lines:Array<Array<Item>> = [];
-		var line:Array<Item> = [], used = 0.0;
-		for (it in items) {
-			var outer = it.hypo + it.mainStart + it.mainEnd;
-			if (wraps && line.length > 0 && used + mainGap + outer > mainLimit + 1e-6) {
-				lines.push(line);
-				line = [];
-				used = 0;
+		var lines:Array<Array<Item>>;
+		if (!wraps) {
+			lines = [items];
+		} else {
+			lines = [];
+			var line:Array<Item> = [], used = 0.0;
+			for (it in items) {
+				var outer = it.hypo + it.mainStart + it.mainEnd;
+				if (line.length > 0 && used + mainGap + outer > mainLimit + 1e-6) {
+					lines.push(line);
+					line = [];
+					used = 0;
+				}
+				used += (line.length > 0 ? mainGap : 0) + outer;
+				line.push(it);
 			}
-			used += (line.length > 0 ? mainGap : 0) + outer;
-			line.push(it);
+			if (line.length > 0 || lines.length == 0) lines.push(line);
 		}
-		if (line.length > 0 || lines.length == 0) lines.push(line);
 		// (an indefinite main size: the largest line's, within min and max)
 		if (Math.isNaN(mainSize)) {
 			var most = 0.0;
@@ -195,7 +207,20 @@ class FlexFlow implements FormattingContext {
 			}
 			mainSize = clamp(most, row ? 0 : nanTo(minH, 0), row ? Math.POSITIVE_INFINITY : nanTo(maxH, Math.POSITIVE_INFINITY));
 		}
-		for (l in lines) flexible(l, mainSize, mainGap);
+		for (l in lines) {
+			var gaps = mainGap * (l.length - 1), sum = gaps;
+			for (it in l) sum += it.hypo + it.mainStart + it.mainEnd;
+			if (sum > mainSize + 1e-6) {
+				for (it in l) if (it.deferMin && it.shrink > 0) {
+					var cs = contentMain(it, row, space, crossSize, row ? it.definiteCross : Math.NaN, !wraps);
+					var mm = Math.min(cs.min - it.edgesMain, it.mainSet);
+					it.minMain = Math.max(0, Math.min(mm + it.edgesMain, it.maxMain));
+					if (it.maxMain < Math.POSITIVE_INFINITY && it.minMain > it.maxMain) it.minMain = it.maxMain;
+					it.deferMin = false;
+				}
+			}
+			flexible(l, mainSize, mainGap);
+		}
 		// (cross sizes: each item laid out at its main size)
 		var lineCross = [], lineBase = [];
 		for (l in lines) {
@@ -242,7 +267,7 @@ class FlexFlow implements FormattingContext {
 			at += lineCross[k] + between;
 		}
 		// (each item placed: stretched, then main axis alignment, then cross axis)
-		var baseline = Math.NaN, placed:Array<Item> = [];
+		var baseline = Math.NaN, placed:Null<Array<Item>> = fr != null ? [] : null;
 		var justify = logical(keyword(box.style.justifyContent), reverse);
 		var innerW = w, innerH = row ? crossSize : mainSize;
 		for (k in 0...lines.length) {
@@ -309,7 +334,7 @@ class FlexFlow implements FormattingContext {
 				it.x = x + off.x;
 				it.y = y + off.y;
 				it.line = k;
-				placed.push(it);
+				if (placed != null) placed.push(it);
 				if (fr == null) frags.adopt(frag, it.frag, bl + pl + it.x, bt + pt + it.y);
 				if (Math.isNaN(baseline) && k == 0) {
 					var b = frags.baseline(it.frag);
@@ -353,7 +378,7 @@ class FlexFlow implements FormattingContext {
 		}
 		// (absolutely positioned children: static places as if each were the only item, Flexbox §4.1:
 		// justify-content along the main axis, align-self across, in the content box; in its first fragment)
-		if (resume == null) for (a in abs) {
+		if (resume == null && abs != null) for (a in abs) {
 			var j = fraction(justify, reverse), self = logical(selfOf(a, row), wrapReverse);
 			var k = fraction(self == "stretch" || self == "baseline" ? "flex-start" : self, wrapReverse);
 			var fx = row ? (rtl ? 1 - j : j) : (rtl ? 1 - k : k), fy = row ? k : j;
@@ -384,7 +409,7 @@ class FlexFlow implements FormattingContext {
 		if (ownPos) positioned.give();
 		if (ownFixed) fixed.give();
 		lastContentW = w;
-		lastPctH = heightSpec;
+		lastPctH = pctH;
 		return frag;
 	}
 
@@ -504,9 +529,10 @@ class FlexFlow implements FormattingContext {
 			if (!Math.isNaN(base)) base += it.edgesMain;
 		}
 		if (Math.isNaN(base) && !keywordBasis && !Math.isNaN(mainSet)) base = mainSet + it.edgesMain;
+		var hasRatio = !Math.isNaN(Ratio.of(b));
 		// (an aspect-ratio's, its cross size definite: that through the ratio, §9.2.3 B; a stretched one's
 		// definite in a single line of a definite cross size, §9.8)
-		if (Math.isNaN(base) && !keywordBasis && !Math.isNaN(Ratio.of(b))) {
+		if (Math.isNaN(base) && !keywordBasis && hasRatio) {
 			var cross = !it.crossAuto ? it.crossSet : self == "stretch" && it.autoCross == 0 && single && !Math.isNaN(crossSize) ? clamp(crossSize
 				- it.crossStart - it.crossEnd, it.minCross, it.maxCross) : Math.NaN;
 			var through = row ? Ratio.width(b, cross - it.edgesCross, bpx, bpy) : Ratio.height(b, cross - it.edgesCross, bpx, bpy);
@@ -518,40 +544,54 @@ class FlexFlow implements FormattingContext {
 		// (its content measured where its basis or its auto min is its content's: a whole document in an item, its
 		// basis set and clipping, not laid out for it)
 		var content:Null<BlockFlow.ContentSizes> = null;
-		function sizes()
-			return content != null ? content : content = contentMain(it, row, space, crossSize, row ? definiteCross : Math.NaN, single);
 		// (content and max-content its max-content size, min-content its min, fit-content the room within them,
 		// stretch the room)
 		var room = nanTo(mainBase, Math.POSITIVE_INFINITY) - it.mainStart - it.mainEnd;
-		if (Math.isNaN(base)) base = switch basis {
-			case "min-content": sizes().min;
-			case "fit-content": Math.min(Math.max(sizes().min, room), sizes().max);
-			case "stretch" if (room < Math.POSITIVE_INFINITY): room;
-			case _: sizes().max;
+		if (Math.isNaN(base)) {
+			if (basis == "stretch" && room < Math.POSITIVE_INFINITY) {
+				base = room;
+			} else {
+				content = contentMain(it, row, space, crossSize, row ? definiteCross : Math.NaN, single);
+				base = switch basis {
+					case "min-content": content.min;
+					case "fit-content": Math.min(Math.max(content.min, room), content.max);
+					case _: content.max;
+				}
+			}
 		}
 		base = Math.max(base, it.edgesMain);
 		it.basis = base;
 		// (min and max: an auto min its content's, no more than its own size; none when it clips)
 		var minLen = row ? s.minWidth : s.minHeight, maxLen = row ? s.maxWidth : s.maxHeight;
 		var minMain = row && !Math.isNaN(keyMin) ? keyMin - it.edgesMain : BlockFlow.size(minLen, mainBase, s.borderBox, it.edgesMain);
-		if (Math.isNaN(minMain)) {
-			minMain = st.clips || (!Math.isNaN(mainSet) && mainSet <= 0 && Math.isNaN(Ratio.of(b))) ? 0 : sizes().min - it.edgesMain;
-			if (!Math.isNaN(mainSet)) minMain = Math.min(minMain, mainSet);
-			// (an aspect-ratio item's content size suggestion within its min and max cross sizes through the
-			// ratio, §4.5)
-			if (!Math.isNaN(Ratio.of(b))) {
-				function through(cross:Float):Float
-					return row ? Ratio.width(b, cross - it.edgesCross, bpx, bpy) : Ratio.height(b, cross - it.edgesCross, bpx, bpy);
-				var lo = through(it.minCross), hi = it.maxCross == Math.POSITIVE_INFINITY ? Math.NaN : through(it.maxCross);
-				// (its definite cross size's through the ratio, the transferred size, no more than its content's)
-				var dc = row ? definiteCross : Math.NaN;
-				if (!Math.isNaN(dc) && !st.clips && Math.isNaN(mainSet)) minMain = Math.max(minMain, through(dc));
-				if (!Math.isNaN(hi)) minMain = Math.min(minMain, hi);
-				if (!Math.isNaN(lo)) minMain = Math.max(minMain, lo);
-			}
-		}
 		var maxMain = row && !Math.isNaN(keyMax) ? keyMax - it.edgesMain : BlockFlow.size(maxLen, mainBase, s.borderBox, it.edgesMain);
 		it.maxMain = Math.isNaN(maxMain) ? Math.POSITIVE_INFINITY : maxMain + it.edgesMain;
+		if (Math.isNaN(minMain)) {
+			if (st.clips || (!Math.isNaN(mainSet) && mainSet <= 0 && !hasRatio)) {
+				minMain = 0;
+			} else if (content == null && !Math.isNaN(mainSet) && base >= mainSet + it.edgesMain && !hasRatio) {
+				// (minMain <= mainSet <= base - edgesMain: cannot raise hypo; defer contentMain unless flexible() shrinks this item)
+				it.deferMin = true;
+				it.mainSet = mainSet;
+				it.definiteCross = definiteCross;
+				minMain = 0;
+			} else {
+				if (content == null) content = contentMain(it, row, space, crossSize, row ? definiteCross : Math.NaN, single);
+				minMain = content.min - it.edgesMain;
+				if (!Math.isNaN(mainSet)) minMain = Math.min(minMain, mainSet);
+				// (an aspect-ratio item's content size suggestion within its min and max cross sizes through the
+				// ratio, §4.5)
+				if (hasRatio) {
+					var lo = row ? Ratio.width(b, it.minCross - it.edgesCross, bpx, bpy) : Ratio.height(b, it.minCross - it.edgesCross, bpx, bpy);
+					var hi = it.maxCross == Math.POSITIVE_INFINITY ? Math.NaN : (row ? Ratio.width(b, it.maxCross - it.edgesCross, bpx, bpy) : Ratio.height(b, it.maxCross - it.edgesCross, bpx, bpy));
+					// (its definite cross size's through the ratio, the transferred size, no more than its content's)
+					var dc = row ? definiteCross : Math.NaN;
+					if (!Math.isNaN(dc) && !st.clips && Math.isNaN(mainSet)) minMain = Math.max(minMain, Ratio.width(b, dc - it.edgesCross, bpx, bpy));
+					if (!Math.isNaN(hi)) minMain = Math.min(minMain, hi);
+					if (!Math.isNaN(lo)) minMain = Math.max(minMain, lo);
+				}
+			}
+		}
 		it.minMain = Math.max(0, Math.min(minMain + it.edgesMain, it.maxMain));
 		if (!Math.isNaN(maxMain) && it.minMain > it.maxMain) it.minMain = it.maxMain;
 		it.hypo = clamp(base, it.minMain, it.maxMain);
@@ -609,9 +649,10 @@ class FlexFlow implements FormattingContext {
 		}
 		if (Math.isNaN(fw)) fw = fit(it, crossSize, space);
 		// (a column's item at the height it was measured at, as wide: that layout is this one, unless what it
-		// holds takes a percentage of its height, indefinite when measured)
+		// holds takes a percentage of its height, indefinite when measured; when looseMain is true, children's
+		// percentage heights remain indefinite just like during measurement)
 		if (!row && it.measured >= 0 && fw == it.measuredWidth && Math.abs(space.fragments.height(it.measured) - it.main) < 1e-9
-			&& !percentHeights(b)) return it.measured;
+			&& (it.looseMain ? !ownPercentHeights(b) : !percentHeights(b))) return it.measured;
 		var cs = space.child(row ? mainSize : (Math.isNaN(crossSize) ? space.width : crossSize), row ? crossSize : mainSize);
 		cs.fragmentation = null;
 		cs.fixedWidth = fw;
@@ -632,11 +673,14 @@ class FlexFlow implements FormattingContext {
 		return f;
 	}
 
+	static inline function ownPercentHeights(b:Box):Bool
+		return Lens.relative(b.style.rowGap) || b.style.inner == BoxStyle.GRID && percent(b.style.rare.gridTemplateRows);
+
 	// (whether something takes a percentage of the box's height, indefinite
 	// when it was measured: its row gap or grid rows, a child's height, min,
 	// max or flex basis, through anonymous boxes)
 	static function percentHeights(b:Box):Bool {
-		if (Lens.relative(b.style.rowGap) || b.style.inner == BoxStyle.GRID && percent(b.style.rare.gridTemplateRows)) return true;
+		if (ownPercentHeights(b)) return true;
 		var c = b.first;
 		while (c != null) {
 			if (c.kind != Text && c.kind != Break && !c.absolute) {
@@ -988,6 +1032,9 @@ private class Item {
 	public var mainEnd = 0.0;
 	// (a column's item flexed in a column of no definite height: its height not definite)
 	public var looseMain = false;
+	public var deferMin = false;
+	public var mainSet = Math.NaN;
+	public var definiteCross = Math.NaN;
 	public var crossStart = 0.0;
 	public var crossEnd = 0.0;
 	// (its auto margins: 1 at the start, 2 at the end)

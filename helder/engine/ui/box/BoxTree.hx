@@ -254,15 +254,61 @@ class BoxTree {
 	// (the whole tree made again then costs little more), on pages.
 	public static inline var REBUILT = 20000;
 
+	// (opt-in hooks registered by CascadeBoxStyles so BoxTree stays free of CascadeStyles in closed-world builds)
+	@:allow(helder.engine.ui.box.CascadeBoxStyles) static var checkExplicit:Null<DocumentStyles.BoxStyles->Int> = null;
+	@:allow(helder.engine.ui.box.CascadeBoxStyles) static var checkCounterFlags:Null<(DocumentStyles.BoxStyles, BoxStyle)->Int> = null;
+	@:allow(helder.engine.ui.box.CascadeBoxStyles) static var checkListItem:Null<(DocumentStyles.BoxStyles, Element, BoxStyle)->Bool> = null;
+	@:allow(helder.engine.ui.box.CascadeBoxStyles) static var checkExplicitReads:Null<(BoxStyle, Bool, Null<Map<String, Int>>)->Bool> = null;
+	@:allow(helder.engine.ui.box.CascadeBoxStyles) static var checkPseudoReads:Null<(BoxStyle, Bool, Null<Map<String, Int>>)->Bool> = null;
+	@:allow(helder.engine.ui.box.CascadeBoxStyles) static var otherResets:Null<BoxStyle->Array<String>> = null;
+	var inlineCheck = false;
+	var checkExplicitNow = false;
+	var checkLimit = 0;
+	var listResetDepth = 0;
+	var explicitResets:Null<Map<String, Int>> = null;
+	var checkAborted = false;
+
 	public function rebuild(el:Element, old:Box):Null<Array<Box>> {
 		var p = old.parent;
 		// (a split block's replacement also changes the inline pieces around it)
-		if (paged || p == null || old.splitInlines() != null || counted(el)) return null;
+		if (paged || p == null || old.splitInlines() != null) return null;
+		var ex = checkExplicit != null ? checkExplicit(styles) : -1;
+		var fast = ex >= 0;
+		if (!fast && counted(el)) return null;
 		chain = false;
 		var out = [], s = style(el);
-		if (!s.none) boxes(el, s, out);
+		var countBefore = count, lazyBefore = lazy.length, pickedBefore = picked.length;
+		if (fast) {
+			inlineCheck = true;
+			checkExplicitNow = ex == 1;
+			checkLimit = REBUILT;
+			listResetDepth = 0;
+			explicitResets = null;
+			checkAborted = false;
+		}
+		if (!s.none) {
+			counters.enter(el);
+			boxes(el, s, out);
+			counters.exit(el);
+		}
+		var aborted = checkAborted;
+		inlineCheck = false;
+		checkExplicitNow = false;
+		explicitResets = null;
+		checkAborted = false;
+		if (aborted) {
+			count = countBefore;
+			lazy.resize(lazyBefore);
+			picked.resize(pickedBefore);
+			return null;
+		}
 		var same = out.length == 1 && out[0].kind == old.kind;
-		if (!same && !(among(p) && Lambda.foreach(out, b -> inFlowBlock(b) || outOfFlow(b)))) return null;
+		if (!same && !(among(p) && Lambda.foreach(out, b -> inFlowBlock(b) || outOfFlow(b)))) {
+			count = countBefore;
+			lazy.resize(lazyBefore);
+			picked.resize(pickedBefore);
+			return null;
+		}
 		if (out.length == 0) remove(old) else replace(old, out);
 		return out;
 	}
@@ -273,18 +319,54 @@ class BoxTree {
 	// or out of flow, a counter in it, on pages). known: parents' boxes seen
 	// holding blocks alone (a splice's: each looked at once).
 	public function insertElement(el:Element, parent:Box, after:Null<Box>, ?known:haxe.ds.ObjectMap<Box, Bool>):Null<Array<Box>> {
-		if (paged || !(known != null && known.exists(parent)) && !among(parent) || counted(el)) return null;
+		if (paged || !(known != null && known.exists(parent)) && !among(parent)) return null;
+		var ex = checkExplicit != null ? checkExplicit(styles) : -1;
+		var fast = ex >= 0;
+		if (!fast && counted(el)) return null;
 		if (known != null) known.set(parent, true);
 		chain = false;
 		var out = [], s = style(el);
-		if (!s.none) boxes(el, s, out);
-		if (!Lambda.foreach(out, b -> inFlowBlock(b) || outOfFlow(b))) return null;
+		var countBefore = count, lazyBefore = lazy.length, pickedBefore = picked.length;
+		if (fast) {
+			inlineCheck = true;
+			checkExplicitNow = ex == 1;
+			checkLimit = REBUILT;
+			listResetDepth = 0;
+			explicitResets = null;
+			checkAborted = false;
+		}
+		if (!s.none) {
+			counters.enter(el);
+			boxes(el, s, out);
+			counters.exit(el);
+		}
+		var aborted = checkAborted;
+		inlineCheck = false;
+		checkExplicitNow = false;
+		explicitResets = null;
+		checkAborted = false;
+		if (aborted || !Lambda.foreach(out, b -> inFlowBlock(b) || outOfFlow(b))) {
+			count = countBefore;
+			lazy.resize(lazyBefore);
+			picked.resize(pickedBefore);
+			return null;
+		}
 		if (after == null && parent.first != null && parent.first.pseudo == "before") after = parent.first;
 		for (b in out) {
 			if (after == null) parent.insert(b, parent.first) else parent.insertAfter(b, after);
 			after = b;
 		}
 		return out;
+	}
+
+	// (whether b can be removed individually by removeBoxes without rebuilding its parent)
+	@:allow(helder.engine.ui.box.DocumentView)
+	static function canRemoveBox(b:Box, known:haxe.ds.ObjectMap<Box, Bool>):Bool {
+		var p = b.parent;
+		if (p == null || !(inFlowBlock(b) || outOfFlow(b))) return false;
+		var ok = known.get(p);
+		if (ok == null) known.set(p, ok = among(p));
+		return ok;
 	}
 
 	// Removed nodes' boxes taken out of their parents', each parent's
@@ -385,24 +467,28 @@ class BoxTree {
 	// (what layout and paint need of its element, on the box: its lang, an HTML table part's spans, the body,
 	// an svg element)
 	static function facts(b:Box, el:Element, s:BoxStyle) {
-		if (el.namespaceURI == XHTML && (el.localName == "button" || el.localName == "input" && BUTTONS.exists((el.getAttribute("type") ?? "").toLowerCase()))) b.flags |= Box.BUTTON;
-		var lang = el.getAttribute("lang") ?? el.getAttributeNS(XML, "lang");
-		if (lang != null) b.lang = lang;
-		var part = s.part;
-		if ((part == BoxStyle.CELL || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP) && el.namespaceURI == XHTML) {
-			b.colSpan = number(el.getAttribute("colspan"));
-			b.rowSpan = number(el.getAttribute("rowspan"));
-			b.span = number(el.getAttribute("span"));
+		var hasAttrs = el.hasAttributes();
+		var ns = el.namespaceURI, ln = el.localName;
+		if (ns == XHTML && (ln == "button" || (ln == "input" && hasAttrs && BUTTONS.exists((el.getAttribute("type") ?? "").toLowerCase())))) b.flags |= Box.BUTTON;
+		if (hasAttrs) {
+			var lang = el.getAttribute("lang") ?? el.getAttributeNS(XML, "lang");
+			if (lang != null) b.lang = lang;
+			var part = s.part;
+			if ((part == BoxStyle.CELL || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP) && ns == XHTML) {
+				b.colSpan = number(el.getAttribute("colspan"));
+				b.rowSpan = number(el.getAttribute("rowspan"));
+				b.span = number(el.getAttribute("span"));
+			}
 		}
-		if (el.localName == "body") b.flags |= Box.BODY;
-		if (el.namespaceURI == SVG) b.flags |= Box.INLINE_SVG;
-		if (el.namespaceURI == XHTML && el.localName == "iframe") b.flags |= Box.EMBEDDED_DOCUMENT;
+		if (ln == "body") b.flags |= Box.BODY;
+		if (ns == SVG) b.flags |= Box.INLINE_SVG;
+		if (ns == XHTML && ln == "iframe") b.flags |= Box.EMBEDDED_DOCUMENT;
 		// (a canvas: its bitmap, transparent with nothing drawn on it, its width and height attributes' size, 300 by 150
 		// by default, HTML's)
-		if (el.namespaceURI == XHTML && el.localName == "canvas") {
+		if (ns == XHTML && ln == "canvas") {
 			// (its 2D context's pixels where one draws on it)
 			var drawn = Std.downcast(el, helder.engine.dom.HTMLCanvasElement)?.bitmap();
-			var w = number(el.getAttribute("width")), h = number(el.getAttribute("height"));
+			var w = hasAttrs ? number(el.getAttribute("width")) : -1, h = hasAttrs ? number(el.getAttribute("height")) : -1;
 			b.image = drawn ?? new Bitmap(w < 0 ? 300 : w, h < 0 ? 150 : h);
 		}
 	}
@@ -421,6 +507,7 @@ class BoxTree {
 
 	// (its boxes, its counters entered before and left after: helder.engine.css's CssCounters, in tree order)
 	function generate(el:Element, out:Array<Box>) {
+		if (checkAborted) return;
 		var s = style(el);
 		if (s.none) return;
 		counters.enter(el);
@@ -448,6 +535,37 @@ class BoxTree {
 	}
 
 	function boxes(el:Element, s:BoxStyle, out:Array<Box>) {
+		var didReset = false;
+		var ownResets:Null<Array<String>> = null;
+		if (inlineCheck) {
+			if (checkAborted || --checkLimit <= 0) {
+				checkAborted = true;
+				return;
+			}
+			var flags = checkCounterFlags(styles, s);
+			if ((flags & 1) != 0) {
+				didReset = true;
+				listResetDepth++;
+			}
+			if (checkExplicitNow && (flags & 2) != 0) {
+				ownResets = otherResets(s);
+				var rm = explicitResets ??= new Map<String, Int>();
+				for (n in ownResets) rm.set(n, (rm.get(n) ?? 0) + 1);
+			}
+			if ((listResetDepth == 0 && s.listItem && checkListItem(styles, el, s))
+				|| (checkExplicitNow && (flags & 4) != 0 && checkExplicitReads(s, listResetDepth > 0, explicitResets))) {
+				checkAborted = true;
+				if (didReset) listResetDepth--;
+				if (ownResets != null) for (n in ownResets) explicitResets.set(n, explicitResets.get(n) - 1);
+				return;
+			}
+		}
+		boxesInner(el, s, out);
+		if (didReset) listResetDepth--;
+		if (ownResets != null) for (n in ownResets) explicitResets.set(n, explicitResets.get(n) - 1);
+	}
+
+	function boxesInner(el:Element, s:BoxStyle, out:Array<Box>) {
 		if (s.contents) {
 			var from = out.length;
 			contents(el, s, out);
@@ -553,7 +671,10 @@ class BoxTree {
 	// el's children's boxes, ::before and ::after around them; plain: el's a block in a chain of plain ones, which
 	// can stop past the budget (a placeholder for the rest); resuming: from from on, its ::before made
 	function contents(el:Element, s:BoxStyle, out:Array<Box>, plain = false, ?from:Node, resuming = false) {
-		if (!resuming) pseudo(el, "before", out);
+		if (!resuming) {
+			pseudo(el, "before", out);
+			if (checkAborted) return;
+		}
 		var slotted = Node.shadows == null ? null : Slots.flatSlotNodes(el);
 		if (slotted != null) {
 			var i = 0;
@@ -574,6 +695,7 @@ class BoxTree {
 					case Node.ELEMENT_NODE if (early.exists(cast n)):
 					case Node.ELEMENT_NODE:
 						generate(cast n, out);
+						if (checkAborted) return;
 						if (stopped) {
 							stop(el, s, i < slotted.length ? slotted[i] : null, out);
 							return;
@@ -600,6 +722,7 @@ class BoxTree {
 					case Node.ELEMENT_NODE if (early.exists(cast n)):
 					case Node.ELEMENT_NODE:
 						generate(cast n, out);
+						if (checkAborted) return;
 						// (stopped in it: the rest of these children too)
 						if (stopped) {
 							stop(el, s, n.nextSibling, out);
@@ -705,6 +828,7 @@ class BoxTree {
 	// The first letter of a block container's first formatted line, with the punctuation before and
 	// after it, in a box of the element's ::first-letter style (an inline box, or a float when it floats).
 	function firstLetter(el:Element, b:Box) {
+		if (b.first == null) return;
 		// (its ::first-line's colour: what its first line's text is drawn in, BoxPainter's)
 		var line = styles.pseudo(el, "first-line");
 		b.firstLineColor = line != null ? line.text.colour : 0;
@@ -938,6 +1062,16 @@ class BoxTree {
 	function pseudo(el:Element, which:String, out:Array<Box>) {
 		var s = styles.pseudo(el, which);
 		if (s == null || s.none) return;
+		if (inlineCheck) {
+			if (listResetDepth == 0 && s.listItem) {
+				checkAborted = true;
+				return;
+			}
+			if (checkExplicitNow && (checkCounterFlags(styles, s) & 8) != 0 && checkPseudoReads(s, listResetDepth > 0, explicitResets)) {
+				checkAborted = true;
+				return;
+			}
+		}
 		counters.enter(el, which);
 		var mark = s.listItem ? marker(el, s, which + "::marker") : null;
 		var kids = parts(el, s, which, counters.content(el, which));

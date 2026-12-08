@@ -373,10 +373,14 @@ class DocumentView {
 
 	// (elements promoted to their own composited layer by repeated JS-driven transform/opacity mutations)
 	final jsPromoted = new ObjectMap<Element, Bool>();
+	var jsPromotedCount = 0;
+	var liftedCount = 0;
 
 	// (release the current layout's tree, styles, fragments, paint orders and caches so GC can reclaim them before rebuilding)
 	function releaseLayout() {
 		jsPromoted.clear();
+		jsPromotedCount = 0;
+		liftedCount = 0;
 		styles = null;
 		tree = null;
 		fragments.release();
@@ -1068,9 +1072,8 @@ class DocumentView {
 			if (styles.extend(c.restyle)) tracked = styles.rules();
 		}
 		if (c.hosts.length > 0) styles.shadowed();
-		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
-		// again)
-		var structure = !c.structure ? NOTHING : c.added != null && c.taken != null && c.added.length + c.taken.length == 0 ? NOTHING : splice(c) ? LAYOUT : remake(c);
+		// (children inserted and removed: their boxes put in and taken out where they can be, only unspliceable parents rebuilt)
+		var structure = !c.structure ? NOTHING : c.added != null && c.taken != null && c.added.length + c.taken.length == 0 ? NOTHING : spliceOrRemake(c);
 		// (an attribute boxes are made from: the element's made again, but one of no box: a <script>'s src)
 		if (structure < TREE && c.remade.length > 0) {
 			var els = [for (el in c.remade) if (el.isConnected && !(boxesOf(el).length == 0 && displayNone(el))) el];
@@ -1083,25 +1086,42 @@ class DocumentView {
 			for (el in sheetMarked) marked.push(el);
 		}
 		var fastChanges:Null<DocumentChanges> = null;
-		if (!c.structure && !c.sheetsChanged && c.hosts.length == 0 && c.texts.length == 0 && c.svgDirty.length == 0 && c.remade.length == 0
+		if (c.styleOldCount > 0 && !c.structure && !c.sheetsChanged && c.hosts.length == 0 && c.texts.length == 0 && c.svgDirty.length == 0 && c.remade.length == 0
 			&& (sheetMarked == null || sheetMarked.length == 0) && styles.fastReady(c.restyle)) {
 			fastChanges = c;
 		}
 		var redo = restyle(marked, structure, c.svgDirty, fastChanges);
 		// (inline <svg> mutations: refresh b.svg in place without rebuilding the document box tree)
 		if (redo < TREE && c.svgDirty.length > 0) redo = refreshSvgs(c.svgDirty, c.added, redo);
-		// (a text changed in place: its run's text, its blocks laid out again)
-		if (redo < TREE) for (t in c.texts) {
-			// (past where a tree made in part stopped: made from the text as it is then)
-			if (tree != null && tree.ahead(t)) continue;
-			var boxes = boxesOf(t);
-			if (boxes.length != 1 || boxes[0].offset != 0 || t.data.length == 0) {
-				redo = TREE;
-				break;
+		// (a text changed in place: its run's text, its blocks laid out again; empty/new text rebuilds only its parent)
+		if (redo < TREE && c.texts.length > 0) {
+			var textRemade:Null<Array<Element>> = null;
+			for (t in c.texts) {
+				if (!t.isConnected) continue;
+				// (past where a tree made in part stopped: made from the text as it is then)
+				if (tree != null && tree.ahead(t)) continue;
+				var boxes = boxesOf(t);
+				if (boxes.length == 1 && boxes[0].offset == 0 && t.data.length > 0) {
+					boxes[0].text = t.data;
+					stale(boxes[0]);
+					if (redo < LAYOUT) redo = LAYOUT;
+				} else {
+					var p = Node.shadows == null ? t.parentNode : (Slots.flatParent(t) ?? t.parentNode);
+					if (p != null && Node.shadows != null) {
+						var h = Slots.hostOf(p);
+						if (h != null) p = h;
+					}
+					if (boxes.length == 0 && p != null && displayNone(p)) continue;
+					if (p == null || p.nodeType != Node.ELEMENT_NODE) {
+						redo = TREE;
+						break;
+					}
+					if (textRemade == null) textRemade = [];
+					var pe:Element = cast p;
+					if (textRemade.indexOf(pe) < 0) textRemade.push(pe);
+				}
 			}
-			boxes[0].text = t.data;
-			stale(boxes[0]);
-			redo = LAYOUT;
+			if (redo < TREE && textRemade != null) redo = rebuild(textRemade, redo);
 		}
 		if (c.taken != null) for (r in c.taken) if (!r.node.isConnected) gone(r.node);
 		for (n in c.svgGone) if (!n.isConnected) gone(n);
@@ -1109,8 +1129,10 @@ class DocumentView {
 		document.shadowsSeen();
 		redone(redo);
 		if (changes != null && styles != null && styles.rules() != tracked) {
-			changes.detach();
-			track();
+			if (styles.extend(changes.restyle)) tracked = styles.rules() else {
+				changes.detach();
+				track();
+			}
 		}
 		return redo;
 	}
@@ -1147,60 +1169,124 @@ class DocumentView {
 		}
 	}
 
-	// (the nodes removed and inserted, their boxes taken out and put in among their parents' blocks, those laid
-	// out again: false where one can't be, the tree to be made again)
-	function splice(c:DocumentChanges):Bool {
-		if (c.added == null || c.taken == null || long() || unstyled.length > 0 || lazy != null) return false;
-		if (Node.shadows != null) {
-			for (r in c.taken) if (Slots.shadowOf(r.parent) != null || Slots.isSlot(r.parent) || r.parent.nodeType == Node.DOCUMENT_FRAGMENT_NODE) return false;
-			for (n in c.added) {
-				var p = n.parentNode;
-				if (p != null && (Slots.shadowOf(p) != null || Slots.isSlot(p) || p.nodeType == Node.DOCUMENT_FRAGMENT_NODE)) return false;
+	// (hybrid splice: splice every eligible block child removal/insertion directly, and rebuild ONLY the parents
+	// whose children cannot be spliced instead of discarding all splices when one unrelated text/shadow mutation occurs)
+	function spliceOrRemake(c:DocumentChanges):Int {
+		if (c.added == null || c.taken == null || long() || unstyled.length > 0 || lazy != null) return remake(c);
+		var dirtyParents:Array<Element> = [];
+		var dirtySet = new ObjectMap<Node, Bool>();
+		var needTree = false;
+		inline function markDirty(p:Null<Node>) {
+			if (p != null && Node.shadows != null) {
+				var h = Slots.hostOf(p);
+				if (h != null) p = h;
+			}
+			if (p == null || p.nodeType != Node.ELEMENT_NODE) {
+				needTree = true;
+			} else if (p.isConnected && !dirtySet.exists(p)) {
+				dirtySet.set(p, true);
+				dirtyParents.push(cast p);
 			}
 		}
-		var out:Array<Box> = [], parents:Array<Box> = [];
+		inline function spliceableParent(p:Null<Node>):Bool {
+			if (p == null || p.nodeType != Node.ELEMENT_NODE || !p.isConnected) return false;
+			if (Node.shadows != null && (Slots.shadowOf(p) != null || Slots.isSlot(p))) return false;
+			return true;
+		}
+		var known = new ObjectMap<Box, Bool>();
+		var out:Array<Box> = [], outNodes:Array<Node> = [], parents:Array<Box> = [];
+		var outParentNodes:Array<Node> = [];
 		for (r in c.taken) {
+			if (!r.parent.isConnected) {
+				disown(r.node);
+				continue;
+			}
+			if (dirtySet.exists(r.parent)) {
+				disown(r.node);
+				continue;
+			}
+			if (!spliceableParent(r.parent)) {
+				markDirty(r.parent);
+				disown(r.node);
+				continue;
+			}
 			var boxes = [for (b in boxesOf(r.node)) if (b.parent != null && BoxTree.nodeOf(b.parent) != r.node) b];
 			if (boxes.length == 0) {
-				// (none: never styled, inserted since the last update or under display: none; display: contents,
-				// its children's boxes its parent's)
 				var s = r.node.nodeType == Node.ELEMENT_NODE ? styles.cached(cast r.node) : null;
-				if (s != null && !s.none) return false;
+				if (s != null && !s.none) markDirty(r.parent);
+				disown(r.node);
+				continue;
+			}
+			var ok = true;
+			for (b in boxes) if (!BoxTree.canRemoveBox(b, known)) {
+				ok = false;
+				break;
+			}
+			if (!ok) {
+				markDirty(r.parent);
+				disown(r.node);
 				continue;
 			}
 			for (b in boxes) {
 				out.push(b);
+				outParentNodes.push(r.parent);
 				if (parents.indexOf(b.parent) < 0) parents.push(b.parent);
 			}
+			outNodes.push(r.node);
 		}
+		if (needTree) return TREE;
 		if (out.length > 0) {
-			if (!tree.removeBoxes(out)) return false;
-			for (r in c.taken) disown(r.node);
-			for (p in parents) stale(p);
+			var filtered:Array<Box> = [];
+			for (i in 0...out.length) if (!dirtySet.exists(outParentNodes[i])) filtered.push(out[i]);
+			if (filtered.length > 0 && !tree.removeBoxes(filtered)) return remake(c);
+			for (n in outNodes) disown(n);
+			for (p in parents) {
+				var pn = BoxTree.nodeOf(p);
+				if (pn == null || !dirtySet.exists(pn)) stale(p);
+			}
 		}
-		var added = new ObjectMap<Node, Bool>(), known = new ObjectMap<Box, Bool>();
+		var added = new ObjectMap<Node, Bool>();
 		for (n in c.added) added.set(n, true);
 		for (n in c.added) {
 			// (one in another inserted, made with it; one removed since, none)
 			if (!n.isConnected || inside(n, added)) continue;
 			var p = n.parentNode;
-			if (n.nodeType != Node.ELEMENT_NODE) {
-				// (whitespace among blocks: no box; other text, the lines it is in made again)
-				if (n.nodeType == Node.TEXT_NODE && blank((cast n : helder.engine.dom.Text).data) && p != null && blocks(p, known)) continue;
-				return false;
+			if (p != null && dirtySet.exists(p)) continue;
+			if (!spliceableParent(p)) {
+				markDirty(Node.shadows == null ? p : (Slots.flatParent(n) ?? p));
+				if (needTree) return TREE;
+				continue;
 			}
-			if (p == null || p.nodeType != Node.ELEMENT_NODE) return false;
-			var own = [for (b in boxesOf(p)) if (b.pseudo == null) b];
-			if (own.length == 0 && displayNone(p)) continue;
-			if (own.length != 1 || !attached(own[0])) return false;
-			var made = tree.insertElement(cast n, own[0], after(n, own[0]), known);
-			if (made == null) return false;
-			owned(cast n, made);
+			if (n.nodeType != Node.ELEMENT_NODE) {
+				// (whitespace among blocks: no box; other text, its parent made again)
+				if (n.nodeType == Node.TEXT_NODE && blank((cast n : helder.engine.dom.Text).data) && blocks(p, known)) continue;
+				markDirty(p);
+				continue;
+			}
+			var pBoxes = boxesOf(p);
+			var pBox:Null<Box> = null;
+			var pCount = 0;
+			for (b in pBoxes) if (b.pseudo == null) {
+				pBox = b;
+				pCount++;
+			}
+			if (pCount == 0 && displayNone(p)) continue;
+			if (pCount != 1 || !attached(pBox)) {
+				markDirty(p);
+				continue;
+			}
+			var made = tree.insertElement(cast n, pBox, after(n, pBox), known);
+			if (made == null) {
+				markDirty(p);
+				continue;
+			}
+			owned(cast n, made, null, true);
 			for (b in made) if (b.style.position == "sticky") sticky = true;
-			stale(own[0]);
+			stale(pBox);
 		}
 		tailOf = null;
-		return true;
+		if (needTree) return TREE;
+		return dirtyParents.length > 0 ? rebuild(dirtyParents, LAYOUT) : LAYOUT;
 	}
 
 	// (what splice can't put in place: the boxes of each changed node's parent made again, the nearest block around it
@@ -1462,7 +1548,7 @@ class DocumentView {
 					now = motion.restyled(el, old, now);
 					if (now != beforeMotion) fastMask = 0;
 					// (a layer of its own while its opacity or transform moves, none once it rests: the order made again)
-					if (lift(el, motion.promoted(el) || jsPromoted.exists(el))) {
+					if (lift(el, motion.promoted(el) || (jsPromotedCount > 0 && jsPromoted.exists(el)))) {
 						orderFresh = true;
 						spans.fresh = true;
 						damage = null;
@@ -1536,11 +1622,11 @@ class DocumentView {
 				}
 			}
 			if (level == TREE) {
-				jsPromoted.remove(el);
+				if (jsPromotedCount > 0 && jsPromoted.remove(el)) jsPromotedCount--;
 				remade.push(el);
 				continue;
 			}
-			if (level == LAYOUT) jsPromoted.remove(el);
+			if (level == LAYOUT && jsPromotedCount > 0 && jsPromoted.remove(el)) jsPromotedCount--;
 			var boxes = boxesOf(el);
 			// (JS-driven opacity/transform mutation: promote on first change so subsequent scroll/rAF frames
 			// patch the held layer in place with zero PaintOrder rebuild or DisplayList re-record)
@@ -1554,6 +1640,7 @@ class DocumentView {
 					}
 					continue;
 				}
+				if (!jsPromoted.exists(el)) jsPromotedCount++;
 				jsPromoted.set(el, true);
 				lift(el, true);
 			} else if (level == PAINT && hasComp) {
@@ -1572,6 +1659,7 @@ class DocumentView {
 					continue;
 				}
 				if (onComposite != null) {
+					if (!jsPromoted.exists(el)) jsPromotedCount++;
 					jsPromoted.set(el, true);
 					lift(el, true);
 				}
@@ -1632,9 +1720,11 @@ class DocumentView {
 
 	// (el's boxes composited (Box.COMPOSITED) or not: whether any changed)
 	function lift(el:Element, on:Bool):Bool {
+		if (!on && liftedCount == 0) return false;
 		var changed = false;
 		for (b in boxesOf(el)) if (b.pseudo == null && (b.flags & Box.COMPOSITED != 0) != on) {
 			b.flags ^= Box.COMPOSITED;
+			if (on) liftedCount++ else if (liftedCount > 0) liftedCount--;
 			changed = true;
 		}
 		return changed;
@@ -1693,13 +1783,19 @@ class DocumentView {
 			// in what was made again already is)
 			var e:Null<Element> = el, done = false;
 			while (e != null && !done) {
-				var bs = [for (b in boxesOf(e)) if (b.pseudo == null) b];
-				if (bs.length > 0 && !attached(bs[0])) done = true;
-				else if (bs.length == 1 && bs[0].parent != null && (e == el || bs[0].kind == Block || bs[0].kind == Container)) {
-					var p = bs[0].parent, made = tree.rebuild(e, bs[0]);
+				var eBoxes = boxesOf(e);
+				var eBox:Null<Box> = null;
+				var eCount = 0;
+				for (b in eBoxes) if (b.pseudo == null) {
+					eBox = b;
+					eCount++;
+				}
+				if (eCount > 0 && !attached(eBox)) done = true;
+				else if (eCount == 1 && eBox.parent != null && (e == el || eBox.kind == Block || eBox.kind == Container)) {
+					var p = eBox.parent, made = tree.rebuild(e, eBox);
 					if (made != null) {
 						stale(p);
-						owned(e, made);
+						owned(e, made, eBox, false);
 						tailOf = null;
 						for (b in made) if (b.style.position == "sticky") sticky = true;
 						again.set(e, true);
@@ -1714,28 +1810,45 @@ class DocumentView {
 	}
 
 	// (the boxes of el and what is in it, made again: those of its nodes)
-	function owned(el:Element, made:Array<Box>) {
+	function owned(el:Element, made:Array<Box>, ?oldBox:Null<Box>, fresh = false) {
 		if (owners == null) return;
-		var stack:Array<Node> = [el];
-		while (stack.length > 0) {
-			var n = stack.pop();
-			owners.remove(n);
-			if (Node.shadows == null) {
-				var c = n.firstChild;
-				while (c != null) {
-					stack.push(c);
-					c = c.nextSibling;
+		if (!fresh) {
+			if (oldBox != null) {
+				var oldStack = [oldBox];
+				while (oldStack.length > 0) {
+					var b = oldStack.pop();
+					var n = BoxTree.nodeOf(b);
+					if (n != null) owners.remove(n);
+					var c = b.first;
+					while (c != null) {
+						oldStack.push(c);
+						c = c.next;
+					}
 				}
 			} else {
-				Slots.eachFlatChild(n, c -> stack.push(c));
+				var stack:Array<Node> = [el];
+				while (stack.length > 0) {
+					var n = stack.pop();
+					owners.remove(n);
+					if (Node.shadows == null) {
+						var c = n.firstChild;
+						while (c != null) {
+							stack.push(c);
+							c = c.nextSibling;
+						}
+					} else {
+						Slots.eachFlatChild(n, c -> stack.push(c));
+					}
+				}
 			}
 		}
 		var boxes = made.copy();
 		while (boxes.length > 0) {
 			var b = boxes.pop();
-			if (BoxTree.nodeOf(b) != null) {
-				var list = owners.get(BoxTree.nodeOf(b));
-				if (list == null) owners.set(BoxTree.nodeOf(b), list = []);
+			var n = BoxTree.nodeOf(b);
+			if (n != null) {
+				var list = owners.get(n);
+				if (list == null) owners.set(n, list = []);
 				list.push(b);
 			}
 			var c = b.first;
@@ -1823,11 +1936,46 @@ class DocumentView {
 		}
 	}
 
+	// (a box's fragment from its layout cache (cacheFragment or cacheMore) if attached to this layout's root; -1: not found)
+	@:allow(helder.engine.ui.PageHost)
+	function cachedFragment(b:Box):Int {
+		var r = root;
+		if (r < 0) return -1;
+		var f = b.cacheFragment;
+		if (f >= 0 && f < fragments.count && fragments.box(f) == b && fragments.kind(f) == Fragments.BOX) {
+			var cur = f, up = f;
+			while (cur >= 0) {
+				up = cur;
+				cur = fragments.parent(cur);
+			}
+			if (up == r) return f;
+		}
+		var m = b.cacheMore;
+		if (m != null) {
+			var k = 4;
+			while (k < m.length) {
+				var mf = Std.int(m[k]);
+				if (mf >= 0 && mf < fragments.count && fragments.box(mf) == b && fragments.kind(mf) == Fragments.BOX) {
+					var cur = mf, up = mf;
+					while (cur >= 0) {
+						up = cur;
+						cur = fragments.parent(cur);
+					}
+					if (up == r) return mf;
+				}
+				k += 5;
+			}
+		}
+		return -1;
+	}
+
 	// A box's fragment in this layout (its first, in the fragments' tree
 	// order: a box broken across lines has several); -1: none. (Fragments of
 	// layouts before, kept for the cache, are not this one's.)
 	public function fragmentOf(b:Box):Int {
 		if (placed == null) {
+			var cf = cachedFragment(b);
+			if (cf >= 0) return cf;
 			var m = new ObjectMap<Box, Int>();
 			if (root >= 0) {
 				// (in tree order: a fragment, then its children, then its next sibling)

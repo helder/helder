@@ -47,13 +47,15 @@ class Animations implements DocumentView.DocumentMotion {
 	final running = new ObjectMap<Element, Animated>();
 	final showing = new ObjectMap<Element, BoxStyle>();
 	final events:Array<{el:Element, event:AnimationEvent}> = [];
+	var runningCount = 0;
+	var showingCount = 0;
 	var ticking = false;
 
 	public function new(view:DocumentView)
 		this.view = view;
 
 	public function shown(el:Element):Null<BoxStyle>
-		return showing.get(el);
+		return showingCount == 0 ? null : showing.get(el);
 
 	public function styled(el:Element, now:BoxStyle):BoxStyle
 		return animate(el, now);
@@ -62,6 +64,7 @@ class Animations implements DocumentView.DocumentMotion {
 		return animate(el, now);
 
 	public function promoted(el:Element):Bool {
+		if (runningCount == 0) return false;
 		var a = running.get(el);
 		if (a == null) return false;
 		var any = false;
@@ -73,25 +76,30 @@ class Animations implements DocumentView.DocumentMotion {
 	}
 
 	public function list():Array<Motions.Motion>
-		return [for (el => a in running) for (x in a.items) if (x.frames != null && el.isConnected) {key: x, el: el, base: a.base, begin: x.begin, paused: x.paused, animation: x.timing}];
+		return runningCount == 0 ? [] : [for (el => a in running) for (x in a.items) if (x.frames != null && el.isConnected) {key: x, el: el, base: a.base, begin: x.begin, paused: x.paused, animation: x.timing}];
 
 	function animate(el:Element, now:BoxStyle):BoxStyle {
 		var css = now.css;
 		if (css == null || now.anonymous) return now;
-		var a = running.get(el);
+		var a = runningCount == 0 ? null : running.get(el);
 		// (none named, none running: what nearly every element is, nothing more asked)
 		if (a == null) {
+			var cb = Std.downcast(now, CssBoxStyle);
+			if (cb != null && cb.counterFlags >= 0 && (cb.counterFlags & 16) == 0) return now;
 			var names = css.terms(AnimationName);
 			if (names.length == 1 && names[0].match(Keyword("none"))) return now;
 		}
 		var t = Clock.now;
 		if (a == null || a.base != css) a = named(el, a, css, t);
 		if (a == null) {
-			showing.remove(el);
+			if (showingCount > 0 && showing.remove(el)) showingCount--;
 			return now;
 		}
 		var s = sample(el, a, now, t);
-		if (s != now) showing.set(el, s) else showing.remove(el);
+		if (s != now) {
+			if (!showing.exists(el)) showingCount++;
+			showing.set(el, s);
+		} else if (showingCount > 0 && showing.remove(el)) showingCount--;
 		if (Lambda.exists(a.items, moving)) tick();
 		if (Lambda.exists(a.items, x -> x.timing.timeline != null)) drive();
 		return s;
@@ -167,10 +175,11 @@ class Animations implements DocumentView.DocumentMotion {
 		}
 		for (x in was) if (x.phase == CssAnimation.ACTIVE || x.phase == CssAnimation.BEFORE) fire(el, "animationcancel", x, t);
 		if (items.length == 0) {
-			running.remove(el);
+			if (running.remove(el)) runningCount--;
 			return null;
 		}
 		var made:Animated = {base: css, items: items};
+		if (!running.exists(el)) runningCount++;
 		running.set(el, made);
 		return made;
 	}
@@ -221,8 +230,8 @@ class Animations implements DocumentView.DocumentMotion {
 				var a = running.get(el);
 				if (!el.isConnected) {
 					for (x in a.items) if (moving(x)) fire(el, "animationcancel", x, Clock.now);
-					running.remove(el);
-					showing.remove(el);
+					if (running.remove(el)) runningCount--;
+					if (showing.remove(el)) showingCount--;
 					continue;
 				}
 				if (!Lambda.exists(a.items, moving)) continue;
@@ -245,7 +254,10 @@ class Animations implements DocumentView.DocumentMotion {
 		// its values kept for what asks)
 		if (view.boxesOf(el).length == 0) {
 			var base = new CssBoxStyle(a.base), now = sample(el, a, base, t);
-			if (now != base) showing.set(el, now) else showing.remove(el);
+			if (now != base) {
+				if (!showing.exists(el)) showingCount++;
+				showing.set(el, now);
+			} else if (showing.remove(el)) showingCount--;
 			return true;
 		}
 		if (shown == null) return false;

@@ -56,11 +56,24 @@ class SvgText {
 	final fonts:InlineFonts;
 	final runs:Array<TextRun> = [];
 	var space = true;
+	// (simple single-text-node cache hit/miss state)
+	var simpleKey:Null<String> = null;
+	var simpleTx = 0.0;
+	var simpleTy = 0.0;
+	var simpleEl:Null<Element> = null;
+	var cachedEntry:Null<CachedSvgText> = null;
+
+	static var simpleGen = -1;
+	static var simpleCount = 0;
+	static final simpleCache = new Map<String, CachedSvgText>();
+	static final fontKeys = new haxe.ds.ObjectMap<CssStyle, String>();
+	static var fontKeyCount = 0;
 
 	public function new(tree:SvgTree, el:Element) {
 		this.tree = tree;
 		var page = Page.of(el.ownerDocument);
 		fonts = page == null ? InlineFonts.shared : page.view.fonts.inlines;
+		if (trySimple(el)) return;
 		collect(el, 0);
 		// (a space at the end collapsed)
 		if (space && chars.length > 0 && !preserved(chars[chars.length - 1].el)) chars.pop();
@@ -68,6 +81,124 @@ class SvgText {
 		shape(el);
 		stretch();
 		place(el);
+	}
+
+	static function singleLength(s:Null<String>):Null<String> {
+		if (s == null) return null;
+		var t = s.trim();
+		if (t.length == 0) return null;
+		for (i in 0...t.length) {
+			var c = t.fastCodeAt(i);
+			if (c == " ".code || c == ",".code || c == "\t".code || c == "\n".code || c == "\r".code) return "";
+		}
+		return t;
+	}
+
+	static function fontKeyOf(css:CssStyle):String {
+		var k = fontKeys.get(css);
+		if (k != null) return k;
+		if (fontKeyCount >= 256) {
+			fontKeys.clear();
+			fontKeyCount = 0;
+		}
+		k = [for (p in FONT) css.written(p)].join("|");
+		fontKeys.set(css, k);
+		fontKeyCount++;
+		return k;
+	}
+
+	function trySimple(el:Element):Bool {
+		if (el.localName != "text") return false;
+		var child = el.firstChild;
+		if (child == null || child.nextSibling != null || (child.nodeType != Node.TEXT_NODE && child.nodeType != Node.CDATA_SECTION_NODE)) return false;
+		if (el.hasAttribute("textLength") || el.hasAttribute("rotate")) return false;
+		var xs = singleLength(el.getAttribute("x"));
+		if (xs == "") return false;
+		var ys = singleLength(el.getAttribute("y"));
+		if (ys == "") return false;
+		var dxs = singleLength(el.getAttribute("dx"));
+		if (dxs == "") return false;
+		var dys = singleLength(el.getAttribute("dy"));
+		if (dys == "") return false;
+		var css = tree.styles.computed(el);
+		if (css.keyword(Display) == "none") return true;
+		if (css.keyword(Direction) == "rtl" || preserved(el) || css.keyword(WhiteSpaceCollapse) != "collapse") return false;
+		if (spacing(css, LetterSpacing) != 0 || spacing(css, WordSpacing) != 0) return false;
+		var raw = child.nodeValue;
+		var buf = new StringBuf(), sp = true;
+		for (i in 0...raw.length) {
+			var c = raw.fastCodeAt(i), w = c == " ".code || c == "\n".code || c == "\t".code || c == "\r".code;
+			if (w && sp) continue;
+			sp = w;
+			buf.addChar(w ? " ".code : c);
+		}
+		var collapsed = buf.toString();
+		if (sp && collapsed.length > 0) collapsed = collapsed.substr(0, collapsed.length - 1);
+		if (collapsed.length == 0) return true;
+		var tx = (xs == null ? 0.0 : unit(xs, 0)) + (dxs == null ? 0.0 : unit(dxs, 0));
+		var ty = (ys == null ? 0.0 : unit(ys, 1)) + (dys == null ? 0.0 : unit(dys, 1));
+		var gen = helder.engine.text.FontFile.generation;
+		if (simpleGen != gen) {
+			simpleCache.clear();
+			simpleCount = 0;
+			simpleGen = gen;
+		}
+		// (only share across default font-set when page has no custom @font-face)
+		if (fonts != InlineFonts.shared && @:privateAccess (fonts.faces != null && fonts.faces.size > 0)) return false;
+		var anchor = css.keyword(TextAnchor) ?? "start";
+		var domBase = css.keyword(DominantBaseline) ?? "auto";
+		var key = fontKeyOf(css) + "\x01" + anchor + "\x01" + domBase + "\x01" + collapsed;
+		var hit = simpleCache.get(key);
+		simpleKey = key;
+		simpleTx = tx;
+		simpleTy = ty;
+		simpleEl = el;
+		if (hit != null) {
+			cachedEntry = hit;
+			for (c in hit.chars) chars.push({
+				el: el,
+				ascent: c.ascent,
+				descent: c.descent,
+				x: c.x + tx,
+				y: c.y + ty,
+				advance: c.advance,
+				rotate: c.rotate,
+				scale: c.scale,
+				rtl: c.rtl,
+				hidden: c.hidden,
+				drop: c.drop
+			});
+			return true;
+		}
+		return false;
+	}
+
+	static function shiftPath(src:Array<Float>, dx:Float, dy:Float):Array<Float> {
+		var n = src.length;
+		var dst = new Array<Float>();
+		dst.resize(n);
+		var i = 0;
+		while (i < n) {
+			var cmd = src[i];
+			dst[i] = cmd;
+			switch Std.int(cmd) {
+				case 0 | 1:
+					dst[i + 1] = src[i + 1] + dx;
+					dst[i + 2] = src[i + 2] + dy;
+					i += 3;
+				case 2:
+					dst[i + 1] = src[i + 1] + dx;
+					dst[i + 2] = src[i + 2] + dy;
+					dst[i + 3] = src[i + 3] + dx;
+					dst[i + 4] = src[i + 4] + dy;
+					dst[i + 5] = src[i + 5] + dx;
+					dst[i + 6] = src[i + 6] + dy;
+					i += 7;
+				case _:
+					i++;
+			}
+		}
+		return dst;
 	}
 
 	// (dependent on the fonts there are: another number, another layout)
@@ -79,7 +210,7 @@ class SvgText {
 	static final FONT:Array<CssProperty> = [FontFamily, FontSize, FontWeight, FontStyle, FontWidth, FontKerning, FontFeatureSettings, FontVariationSettings];
 
 	static function font(css:CssStyle):BoxInline {
-		var key = [for (p in FONT) css.written(p)].join("|"), f = asked.get(key);
+		var key = fontKeyOf(css), f = asked.get(key);
 		if (f == null) asked.set(key, f = new BoxInline(null, 0, new CssBoxStyle(css)));
 		return f;
 	}
@@ -273,6 +404,11 @@ class SvgText {
 
 	// its glyphs' outlines, an element's characters in one path
 	public function shapes():Array<{el:Element, path:Array<Float>}> {
+		if (cachedEntry != null) {
+			var p = cachedEntry.path;
+			if (p.length == 0) return [];
+			return [{el: simpleEl, path: (simpleTx == 0 && simpleTy == 0) ? p : shiftPath(p, simpleTx, simpleTy)}];
+		}
 		var out:Array<{el:Element, path:Array<Float>}> = [], last:Null<Element> = null, glyphs = new helder.engine.canvas.Glyphs(), s = text.toString();
 		if (layout == null) return out;
 		function flush() {
@@ -295,6 +431,29 @@ class SvgText {
 			face.outline(layout.glyphId(i), glyphs, [sx * cos, sx * sin, skew * cos + size * sin, skew * sin - size * cos, c.x + gx * cos - gy * sin, c.y + gx * sin + gy * cos]);
 		}
 		flush();
+		if (simpleKey != null && out.length <= 1) {
+			if (simpleCount >= 512) {
+				simpleCache.clear();
+				simpleCount = 0;
+			}
+			var normChars:Array<SvgChar> = [for (c in chars) {
+				el: simpleEl,
+				ascent: c.ascent,
+				descent: c.descent,
+				x: c.x - simpleTx,
+				y: c.y - simpleTy,
+				advance: c.advance,
+				rotate: c.rotate,
+				scale: c.scale,
+				rtl: c.rtl,
+				hidden: c.hidden,
+				drop: c.drop
+			}];
+			var rawPath = out.length == 1 ? out[0].path : [];
+			var normPath = rawPath.length == 0 || (simpleTx == 0 && simpleTy == 0) ? rawPath : shiftPath(rawPath, -simpleTx, -simpleTy);
+			simpleCache.set(simpleKey, {chars: normChars, path: normPath});
+			simpleCount++;
+		}
 		return out;
 	}
 
@@ -315,4 +474,9 @@ class SvgText {
 	public var el:Element;
 	public var from:Int;
 	public var to:Int;
+}
+
+@:structInit private class CachedSvgText {
+	public var chars:Array<SvgChar>;
+	public var path:Array<Float>;
 }

@@ -11,8 +11,9 @@ class Ratio {
 	// (NaN: none)
 	public static function of(box:Box):Float {
 		var s = box.style.model();
+		if (!s.ratioAuto) return s.ratio;
 		var n = natural(box);
-		return s.ratioAuto && !Math.isNaN(n) ? n : s.ratio;
+		return !Math.isNaN(n) ? n : s.ratio;
 	}
 
 	// A content height from a content width (NaN: no ratio, or no width).
@@ -52,6 +53,6 @@ class Ratio {
 
 	static function border(box:Box):Bool {
 		var s = box.style.model();
-		return s.borderBox && !(s.ratioAuto && !Math.isNaN(natural(box)));
+		return s.borderBox && (!s.ratioAuto || Math.isNaN(natural(box)));
 	}
 }

@@ -41,8 +41,13 @@ class DocumentChanges implements DomObserver {
 	public var count(default, null) = 0;
 	// original `style` attribute before the first `style` mutation this tick (for inline-style fast path)
 	public final styleOld = new haxe.ds.ObjectMap<Element, String>();
+	public var styleOldCount(default, null) = 0;
 	// elements that also received a non-`style` attribute or state mutation this tick
 	public final otherDirty = new haxe.ds.ObjectMap<Element, Bool>();
+	var otherDirtyCount = 0;
+	var lastSvgNode:Null<Node> = null;
+	var lastSvgParent:Null<Node> = null;
+	var lastSvgRoot:Null<Element> = null;
 
 	public static inline var SVG = "http://www.w3.org/2000/svg";
 
@@ -60,7 +65,15 @@ class DocumentChanges implements DomObserver {
 
 	inline function markSvg(n:Null<Node>) {
 		if (n == null) return;
-		var r = svgRoot(n);
+		var r:Null<Element>;
+		if (n == lastSvgNode || (n.parentNode != null && n.parentNode == lastSvgParent)) {
+			r = lastSvgRoot;
+		} else {
+			r = svgRoot(n);
+			lastSvgNode = n;
+			lastSvgParent = n.parentNode;
+			lastSvgRoot = r;
+		}
 		if (r != null && svgDirty.indexOf(r) < 0) svgDirty.push(r);
 	}
 
@@ -104,8 +117,17 @@ class DocumentChanges implements DomObserver {
 		taken = [];
 		remade.resize(0);
 		texts.resize(0);
-		styleOld.clear();
-		otherDirty.clear();
+		if (styleOldCount > 0) {
+			styleOld.clear();
+			styleOldCount = 0;
+		}
+		if (otherDirtyCount > 0) {
+			otherDirty.clear();
+			otherDirtyCount = 0;
+		}
+		lastSvgNode = null;
+		lastSvgParent = null;
+		lastSvgRoot = null;
 	}
 
 	public function inserted(parent:Node, node:Node) {
@@ -148,21 +170,32 @@ class DocumentChanges implements DomObserver {
 		if (taken != null) if (taken.length < SPLICED) taken.push({parent: parent, node: node}) else taken = null;
 	}
 
+	inline function trackInline():Bool
+		return !structure && !sheets && svgDirty.length == 0 && texts.length == 0 && remade.length == 0 && hosts.length == 0;
+
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
 		if (!el.isConnected) return;
 		if (old != null && value != null && old == value) return;
 		count++;
-		if (namespace == null && localName == "style") {
-			if (!styleOld.exists(el)) styleOld.set(el, old ?? "");
-		} else {
-			otherDirty.set(el, true);
-		}
-		restyle.attributeChanged(el, namespace, localName, old, value);
-		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheetChanged(el);
 		if (el.namespaceURI == SVG) {
+			restyle.attributeChanged(el, namespace, localName, old, value);
+			if (el.localName == "style" && SHEET_ATTRIBUTES.exists(localName)) sheetChanged(el);
 			markSvg(el);
 			return;
 		}
+		if (trackInline()) {
+			if (namespace == null && localName == "style") {
+				if (!styleOld.exists(el)) {
+					styleOld.set(el, old ?? "");
+					styleOldCount++;
+				}
+			} else {
+				if (!otherDirty.exists(el)) otherDirtyCount++;
+				otherDirty.set(el, true);
+			}
+		}
+		restyle.attributeChanged(el, namespace, localName, old, value);
+		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheetChanged(el);
 		// (what the cascade alone reads: styled again; table spans rebuild the tree; other box-reading attributes rebuild el alone)
 		if (namespace != null || !STYLED.exists(localName) && !StringTools.startsWith(localName, "data-")
 			&& !StringTools.startsWith(localName, "aria-")) {
@@ -240,7 +273,10 @@ class DocumentChanges implements DomObserver {
 		// (a hover's or a press's: nothing the accessibility tree reads)
 		if ((old ^ value) & ~(helder.engine.dom.ElementState.HOVER | helder.engine.dom.ElementState.ACTIVE) != 0) count++;
 		if (el.namespaceURI == SVG) markSvg(el);
-		otherDirty.set(el, true);
+		if (trackInline()) {
+			if (!otherDirty.exists(el)) otherDirtyCount++;
+			otherDirty.set(el, true);
+		}
 		restyle.stateChanged(el, old, value);
 	}
 

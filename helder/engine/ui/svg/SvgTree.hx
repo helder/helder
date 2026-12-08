@@ -40,6 +40,7 @@ class SvgTree {
 	static inline var NS = "http://www.w3.org/2000/svg";
 	static inline var XLINK = "http://www.w3.org/1999/xlink";
 	static var none:Null<CssSheet> = null;
+	static final IDENTITY = new Matrix();
 
 	// a text element's glyphs as paths (SvgText's: the open world's, HtmlOpen; null: no text drawn)
 	public static var texts:Null<(SvgTree, Element) -> Array<{el:Element, path:Array<Float>}>> = null;
@@ -51,6 +52,14 @@ class SvgTree {
 	final viewH:Float;
 	// (its texts' fonts by their styles: SvgText's)
 	final fonts = new haxe.ds.ObjectMap<CssStyle, helder.engine.ui.box.BoxInline>();
+	// (immutable SvgStyle cache by CssStyle when depth == 0 and inherited.color == rootColor)
+	final styleCache = new haxe.ds.ObjectMap<CssStyle, SvgStyle>();
+	var clipCache:Null<Map<String, Null<SvgClip>>> = null;
+	var rootColor:Null<Color> = null;
+	var rootR = 0.0;
+	var rootG = 0.0;
+	var rootB = 0.0;
+	var rootA = 1.0;
 	// how deep uses are (a use of its own ancestor would never end)
 	var depth = 0;
 
@@ -164,7 +173,13 @@ class SvgTree {
 	function root(el:Element):SvgGroup {
 		final css = styles.computed(el), style = new SvgStyle();
 		apply(style, css, null, true);
-		final g = new SvgGroup(new Matrix(), unit(css.number(Opacity)));
+		rootColor = style.color;
+		final rc = css.color(Color);
+		rootR = rc.r;
+		rootG = rc.g;
+		rootB = rc.b;
+		rootA = rc.a;
+		final g = new SvgGroup(IDENTITY, unit(css.number(Opacity)));
 		if (css.keyword(Display) != "none") children(el, g, style);
 		return g;
 	}
@@ -191,9 +206,23 @@ class SvgTree {
 		if (skipped(name) && !(used && name == "symbol")) return;
 		final css = styles.computed(c);
 		if (css.keyword(Display) == "none") return;
-		final style = inherited.copy();
-		apply(style, css, c.parentElement == null ? null : styles.computed(c.parentElement), depth == 0);
-		var m = c.getAttribute("transform") == null ? new Matrix() : transform(c.getAttribute("transform"));
+		var style:SvgStyle;
+		if (depth == 0 && inherited.color == rootColor) {
+			style = styleCache.get(css);
+			if (style == null) {
+				style = new SvgStyle();
+				style.color = rootColor;
+				final col = css.color(Color);
+				if (col.r != rootR || col.g != rootG || col.b != rootB || col.a != rootA) style.color = argb(col);
+				applyPaint(style, css, null, true);
+				styleCache.set(css, style);
+			}
+		} else {
+			style = inherited.copy();
+			apply(style, css, c.parentElement == null ? null : styles.computed(c.parentElement), depth == 0);
+		}
+		final tr = c.getAttribute("transform");
+		var m = tr == null ? IDENTITY : transform(tr);
 		final opacity = unit(css.number(Opacity));
 		// (clipped: drawn into a group of its transform with the clip, itself untransformed)
 		final clip = clipPath(c);
@@ -202,18 +231,19 @@ class SvgTree {
 			g.clip = clip;
 			into.children.push(g);
 			into = g;
-			m = new Matrix();
+			m = IDENTITY;
 		}
 		switch name {
 			case "g" | "svg" | "a" | "symbol":
 				var g = new SvgGroup(m, opacity);
 				if (name == "svg") {
 					// (a nested viewport: at x, y, clipped to its size, its viewBox fitted)
-					final w = c.getAttribute("width") == null ? viewW : num(c.getAttribute("width")),
-						h = c.getAttribute("height") == null ? viewH : num(c.getAttribute("height"));
+					final wa = c.getAttribute("width"), ha = c.getAttribute("height");
+					final w = wa == null ? viewW : num(wa), h = ha == null ? viewH : num(ha);
 					g = new SvgGroup(m.clone().translate(num(c.getAttribute("x")), num(c.getAttribute("y"))), opacity);
 					g.clip = SvgGroup.box(0, 0, w, h);
-					final vb = c.getAttribute("viewBox") == null ? [] : numbers(c.getAttribute("viewBox"));
+					final vba = c.getAttribute("viewBox");
+					final vb = vba == null ? [] : numbers(vba);
 					if (vb.length == 4 && vb[2] > 0 && vb[3] > 0) {
 						final inner = new SvgGroup(fit(vb, w, h), 1);
 						g.children.push(inner);
@@ -227,15 +257,20 @@ class SvgTree {
 			case "use":
 				final target = ref(href(c));
 				if (target == null || depth > 16) return;
-				m.translate(num(c.getAttribute("x")), num(c.getAttribute("y")));
+				final tx = num(c.getAttribute("x")), ty = num(c.getAttribute("y"));
+				if (tx != 0 || ty != 0) {
+					if (m == IDENTITY) m = new Matrix();
+					m.translate(tx, ty);
+				}
 				final g = new SvgGroup(m, opacity);
 				var inner = g;
 				if (target.localName == "symbol") {
 					// (a symbol: a viewport of the use's size (the outer one's by default), clipped, its viewBox fitted)
-					final w = c.getAttribute("width") == null ? viewW : num(c.getAttribute("width")),
-						h = c.getAttribute("height") == null ? viewH : num(c.getAttribute("height"));
+					final wa = c.getAttribute("width"), ha = c.getAttribute("height");
+					final w = wa == null ? viewW : num(wa), h = ha == null ? viewH : num(ha);
 					g.clip = SvgGroup.box(0, 0, w, h);
-					final vb = target.getAttribute("viewBox") == null ? [] : numbers(target.getAttribute("viewBox"));
+					final vba = target.getAttribute("viewBox");
+					final vb = vba == null ? [] : numbers(vba);
 					if (vb.length == 4 && vb[2] > 0 && vb[3] > 0) {
 						inner = new SvgGroup(fit(vb, w, h), 1);
 						g.children.push(inner);
@@ -248,10 +283,10 @@ class SvgTree {
 			case "text" if (texts != null):
 				// (its tspans' paint their own, their opacity with the text's)
 				final g = new SvgGroup(m, opacity);
-				for (t in texts(this, c)) if (styles.computed(t.el).keyword(Visibility) == "visible") g.children.push(new SvgShape(t.path, new Matrix(), painted(t.el, c, style), 1));
+				for (t in texts(this, c)) if (styles.computed(t.el).keyword(Visibility) == "visible") g.children.push(new SvgShape(t.path, IDENTITY, painted(t.el, c, style), 1));
 				if (g.children.length > 0) into.children.push(g);
 			case _:
-				final path = shape(name, c);
+				final path = shape(name, c, css);
 				if (path != null && path.length > 0) into.children.push(new SvgShape(path, m, style, opacity));
 		}
 	}
@@ -271,13 +306,17 @@ class SvgTree {
 	// down: the rest the use's). color only where set, currentcolor else
 	// the painter's.
 	function apply(s:SvgStyle, css:CssStyle, parent:Null<CssStyle>, all:Bool) {
-		inline function own(p:CssProperty):Bool
-			return all || differs(css, parent, p);
 		// (color first: currentcolor in this element's fill is its; at the
 		// root the painter's (an inline svg's its element's color, an image's
 		// black, render's), unless the drawing makes it another)
 		final c = css.color(Color);
 		if (parent == null ? c.r + c.g + c.b != 0 || c.a != 1 : differs(css, parent, Color)) s.color = argb(c);
+		applyPaint(s, css, parent, all);
+	}
+
+	function applyPaint(s:SvgStyle, css:CssStyle, parent:Null<CssStyle>, all:Bool) {
+		inline function own(p:CssProperty):Bool
+			return all || differs(css, parent, p);
 		if (own(Fill)) s.fill = paint(css, Fill, s);
 		if (own(Stroke)) s.stroke = paint(css, Stroke, s);
 		if (own(FillOpacity)) s.fillOpacity = unit(css.number(FillOpacity));
@@ -434,47 +473,62 @@ class SvgTree {
 	function clipPath(el:Element):Null<SvgClip> {
 		var v = el.getAttribute("clip-path");
 		final style = el.getAttribute("style");
-		if (style != null) for (d in style.split(";")) {
+		if (style != null && style.indexOf("clip-path") >= 0) for (d in style.split(";")) {
 			final i = d.indexOf(":");
 			if (i > 0 && d.substr(0, i).trim() == "clip-path") v = d.substr(i + 1);
 		}
 		if (v == null) return null;
 		v = v.trim();
 		if (!v.startsWith("url(")) return null;
-		var id = v.substring(4, v.indexOf(")") < 0 ? v.length : v.indexOf(")")).trim();
+		final close = v.indexOf(")");
+		var id = v.substring(4, close < 0 ? v.length : close).trim();
 		if (id.startsWith("'") || id.startsWith('"')) id = id.substr(1, id.length - 2);
+		if (clipCache != null && clipCache.exists(id)) return clipCache.get(id);
 		final clip = ref(id);
-		if (clip == null || clip.localName != "clipPath") return null;
-		final base = clip.getAttribute("transform") == null ? new Matrix() : transform(clip.getAttribute("transform"));
+		if (clip == null || clip.localName != "clipPath") {
+			(clipCache ??= new Map()).set(id, null);
+			return null;
+		}
+		final ct = clip.getAttribute("transform");
+		final base = ct == null ? IDENTITY : transform(ct);
 		final out:SvgClip = [];
 		var c = clip.firstElementChild;
 		while (c != null) {
-			final path = c.namespaceURI == NS && styles.computed(c).keyword(Display) != "none" ? shape(c.localName, c) : null;
+			final cCss = c.namespaceURI == NS ? styles.computed(c) : null;
+			final path = cCss != null && cCss.keyword(Display) != "none" ? shape(c.localName, c, cCss) : null;
 			if (path != null && path.length > 0) {
-				final m = c.getAttribute("transform") == null ? base : base.clone().multiply(transform(c.getAttribute("transform")));
+				final tr = c.getAttribute("transform");
+				final m = tr == null ? base : base.clone().multiply(transform(tr));
 				out.push({path: path, matrix: m, evenOdd: (c.getAttribute("clip-rule") ?? clip.getAttribute("clip-rule")) == "evenodd"});
 			}
 			c = c.nextElementSibling;
 		}
 		// (a clipPath with nothing in it clips everything away)
 		if (out.length == 0) out.push({path: [0, 0, 0, 3], matrix: base, evenOdd: false});
+		(clipCache ??= new Map()).set(id, out);
 		return out;
 	}
 
 	// a shape element's path (null: not one)
-	function shape(name:String, el:Element):Null<Array<Float>> {
-		final p:Array<Float> = [];
+	function shape(name:String, el:Element, ?cssIn:CssStyle):Null<Array<Float>> {
 		inline function a(n:String):Null<String>
 			return el.getAttribute(n);
-		final css = styles == null ? null : styles.computed(el);
+		if (name == "path") {
+			final d = a("d");
+			return d == null ? null : SvgPath.commands(d);
+		}
+		if (name == "line") {
+			return [0.0, len(a("x1"), 0), len(a("y1"), 1), 1.0, len(a("x2"), 0), len(a("y2"), 1)];
+		}
+		final css = cssIn ?? (styles == null ? null : styles.computed(el));
 		// (a geometry property: CSS's where it is set there, else the attribute's, else none)
 		function geo(p:CssProperty, n:String, axis:Int, none = 0.0):Float {
 			final v = css == null ? 0.0 : css.length(p).resolve(axis == 0 ? viewW : axis == 1 ? viewH : diagonal());
-			return v != 0 && !Math.isNaN(v) ? v : a(n) == null ? none : len(a(n), axis);
+			if (v != 0 && !Math.isNaN(v)) return v;
+			final av = a(n);
+			return av == null ? none : len(av, axis);
 		}
 		switch name {
-			case "path":
-				return a("d") == null ? null : SvgPath.commands(a("d"));
 			case "rect":
 				final x = geo(X, "x", 0), y = geo(Y, "y", 1), w = geo(Width, "width", 0), h = geo(Height, "height", 1);
 				if (w <= 0 || h <= 0) return null;
@@ -484,43 +538,46 @@ class SvgTree {
 				rx = Math.min(Math.max(rx, 0), w / 2);
 				ry = Math.min(Math.max(ry, 0), h / 2);
 				if (rx == 0 || ry == 0) {
-					for (v in [0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 3]) p.push(v);
-				} else {
-					final k = 0.5522847498307936, kx = rx * k, ky = ry * k;
-					for (v in [0, x + rx, y, 1, x + w - rx, y]) p.push(v);
-					SvgPath.cubic(p, x + w - rx + kx, y, x + w, y + ry - ky, x + w, y + ry);
-					for (v in [1, x + w, y + h - ry]) p.push(v);
-					SvgPath.cubic(p, x + w, y + h - ry + ky, x + w - rx + kx, y + h, x + w - rx, y + h);
-					for (v in [1, x + rx, y + h]) p.push(v);
-					SvgPath.cubic(p, x + rx - kx, y + h, x, y + h - ry + ky, x, y + h - ry);
-					for (v in [1, x, y + ry]) p.push(v);
-					SvgPath.cubic(p, x, y + ry - ky, x + rx - kx, y, x + rx, y);
-					p.push(3);
+					return [0.0, x, y, 1.0, x + w, y, 1.0, x + w, y + h, 1.0, x, y + h, 3.0];
 				}
+				final p:Array<Float> = [0.0, x + rx, y, 1.0, x + w - rx, y];
+				final k = 0.5522847498307936, kx = rx * k, ky = ry * k;
+				SvgPath.cubic(p, x + w - rx + kx, y, x + w, y + ry - ky, x + w, y + ry);
+				p.push(1.0); p.push(x + w); p.push(y + h - ry);
+				SvgPath.cubic(p, x + w, y + h - ry + ky, x + w - rx + kx, y + h, x + w - rx, y + h);
+				p.push(1.0); p.push(x + rx); p.push(y + h);
+				SvgPath.cubic(p, x + rx - kx, y + h, x, y + h - ry + ky, x, y + h - ry);
+				p.push(1.0); p.push(x); p.push(y + ry);
+				SvgPath.cubic(p, x, y + ry - ky, x + rx - kx, y, x + rx, y);
+				p.push(3.0);
+				return p;
 			case "circle" | "ellipse":
 				final cx = geo(Cx, "cx", 0), cy = geo(Cy, "cy", 1);
 				var rx = name == "circle" ? geo(R, "r", 2) : geo(Rx, "rx", 0, Math.NaN), ry = name == "circle" ? rx : geo(Ry, "ry", 1, Math.NaN);
 				if (Math.isNaN(rx)) rx = ry;
 				if (Math.isNaN(ry)) ry = rx;
 				if (!(rx > 0 && ry > 0)) return null;
+				final p:Array<Float> = [];
 				SvgPath.ellipse(p, cx, cy, rx, ry);
-			case "line":
-				for (v in [0, len(a("x1"), 0), len(a("y1"), 1), 1, len(a("x2"), 0), len(a("y2"), 1)]) p.push(v);
+				return p;
 			case "polyline" | "polygon":
-				final n = numbers(a("points") ?? "");
+				final pts = a("points");
+				if (pts == null) return null;
+				final n = numbers(pts);
 				if (n.length < 2) return null;
+				final p:Array<Float> = [];
 				var i = 0;
 				while (i + 1 < n.length) {
-					p.push(i == 0 ? 0 : 1);
+					p.push(i == 0 ? 0.0 : 1.0);
 					p.push(n[i]);
 					p.push(n[i + 1]);
 					i += 2;
 				}
-				if (name == "polygon") p.push(3);
+				if (name == "polygon") p.push(3.0);
+				return p;
 			case _:
 				return null;
 		}
-		return p;
 	}
 
 	// (a use's or a gradient's href, SVG 2's or XLink's)
@@ -587,7 +644,7 @@ class SvgTree {
 		final out:Array<Float> = [], n = s.length;
 		var i = 0;
 		while (i < n) {
-			final c = s.charCodeAt(i);
+			final c = s.fastCodeAt(i);
 			if (c == " ".code || c == ",".code || c == "\t".code || c == "\n".code || c == "\r".code) {
 				i++;
 				continue;
@@ -596,7 +653,7 @@ class SvgTree {
 			if (c == "+".code || c == "-".code) i++;
 			var dot = false, digits = false;
 			while (i < n) {
-				final d = s.charCodeAt(i);
+				final d = s.fastCodeAt(i);
 				if (d >= "0".code && d <= "9".code) {
 					digits = true;
 					i++;
@@ -606,12 +663,12 @@ class SvgTree {
 				} else
 					break;
 			}
-			if (i < n && digits && (s.charCodeAt(i) == "e".code || s.charCodeAt(i) == "E".code)) {
+			if (i < n && digits && (s.fastCodeAt(i) == "e".code || s.fastCodeAt(i) == "E".code)) {
 				var j = i + 1;
-				if (j < n && (s.charCodeAt(j) == "+".code || s.charCodeAt(j) == "-".code)) j++;
-				if (j < n && s.charCodeAt(j) >= "0".code && s.charCodeAt(j) <= "9".code) {
+				if (j < n && (s.fastCodeAt(j) == "+".code || s.fastCodeAt(j) == "-".code)) j++;
+				if (j < n && s.fastCodeAt(j) >= "0".code && s.fastCodeAt(j) <= "9".code) {
 					i = j;
-					while (i < n && s.charCodeAt(i) >= "0".code && s.charCodeAt(i) <= "9".code) i++;
+					while (i < n && s.fastCodeAt(i) >= "0".code && s.fastCodeAt(i) <= "9".code) i++;
 				}
 			}
 			// (not a number: the list ends)

@@ -38,8 +38,10 @@ class Motions implements DocumentView.DocumentMotion {
 	final animations:Animations;
 	// (what an animating element's transitions were given last: its style before its animations)
 	final under = new ObjectMap<Element, BoxStyle>();
+	var underCount = 0;
 	// (what a script animates: its style under it, the one shown, whether only opacity and transforms move)
 	final scripts = new ObjectMap<Element, {base:BoxStyle, now:BoxStyle, alone:Bool}>();
+	var scriptsCount = 0;
 
 	public function new(view:DocumentView) {
 		this.view = view;
@@ -48,7 +50,7 @@ class Motions implements DocumentView.DocumentMotion {
 	}
 
 	public function shown(el:Element):Null<BoxStyle> {
-		var s = scripts.get(el);
+		var s = scriptsCount == 0 ? null : scripts.get(el);
 		return s != null ? s.now : animations.shown(el) ?? transitions.shown(el);
 	}
 
@@ -56,12 +58,13 @@ class Motions implements DocumentView.DocumentMotion {
 		return animated(el, now, script(el, animations.styled(el, now)));
 
 	public function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle {
-		var eased = transitions.restyled(el, transitions.shown(el) ?? under.get(el) ?? old, now);
+		var prev = transitions.shown(el) ?? (underCount == 0 ? null : under.get(el)) ?? old;
+		var eased = transitions.restyled(el, prev, now);
 		return animated(el, eased, script(el, animations.restyled(el, old, eased)));
 	}
 
 	public function promoted(el:Element):Bool {
-		var s = scripts.get(el);
+		var s = scriptsCount == 0 ? null : scripts.get(el);
 		return s != null && s.alone || transitions.promoted(el) || animations.promoted(el);
 	}
 
@@ -80,14 +83,15 @@ class Motions implements DocumentView.DocumentMotion {
 	// el's scripted values changed (a frame of theirs, or their end): its layer moved alone, else styled again
 	public function move(el:Element) {
 		if (!el.isConnected) {
-			scripts.remove(el);
+			if (scriptsCount > 0 && scripts.remove(el)) scriptsCount--;
 			return;
 		}
-		var s = scripts.get(el);
+		var s = scriptsCount == 0 ? null : scripts.get(el);
 		if (s == null) {
 			// (not styled yet: asked as its boxes are made)
 			var now = shown(el) ?? view.styles?.cached(el);
 			if (now == null) return;
+			scriptsCount++;
 			scripts.set(el, {base: now, now: now, alone: false});
 		} else if (s.alone) {
 			var values = scripted(el, s.base.css);
@@ -103,10 +107,11 @@ class Motions implements DocumentView.DocumentMotion {
 		if (scripted == null || s.css == null || s.anonymous) return s;
 		var values = scripted(el, s.css);
 		if (values == null) {
-			scripts.remove(el);
+			if (scriptsCount > 0 && scripts.remove(el)) scriptsCount--;
 			return s;
 		}
 		var now = new CssBoxStyle(s.css.with(values));
+		if (!scripts.exists(el)) scriptsCount++;
 		scripts.set(el, {base: s, now: now, alone: composited(values)});
 		return now;
 	}
@@ -117,7 +122,10 @@ class Motions implements DocumentView.DocumentMotion {
 	}
 
 	function animated(el:Element, under:BoxStyle, shown:BoxStyle):BoxStyle {
-		if (shown != under) this.under.set(el, under) else this.under.remove(el);
+		if (shown != under) {
+			if (!this.under.exists(el)) underCount++;
+			this.under.set(el, under);
+		} else if (underCount > 0 && this.under.remove(el)) underCount--;
 		return shown;
 	}
 }

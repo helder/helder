@@ -26,6 +26,7 @@ import helder.engine.ui.Clock;
 class Transitions implements DocumentView.DocumentMotion {
 	final view:DocumentView;
 	final running = new ObjectMap<Element, {base:CssStyle, items:Array<Running>}>();
+	var runningCount = 0;
 	// (each running element's eased values now, of the properties its descendants inherit)
 	final passing = new ObjectMap<Element, Map<Int, Array<CssTerm>>>();
 	var passingCount = 0;
@@ -35,6 +36,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		this.view = view;
 
 	final showing = new ObjectMap<Element, BoxStyle>();
+	var showingCount = 0;
 	// (bounded cache of CssTransition.starts(from, target): identical restyles across many elements skip re-matching)
 	final startsCache = new ObjectMap<CssStyle, ObjectMap<CssStyle, Array<CssTransitionStart>>>();
 	var startsCacheCount = 0;
@@ -58,12 +60,13 @@ class Transitions implements DocumentView.DocumentMotion {
 	}
 
 	public function shown(el:Element):Null<BoxStyle>
-		return showing.get(el);
+		return showingCount == 0 ? null : showing.get(el);
 
 	public function styled(el:Element, now:BoxStyle):BoxStyle
 		return now;
 
 	public function promoted(el:Element):Bool {
+		if (runningCount == 0) return false;
 		var r = running.get(el);
 		if (r != null) for (x in r.items) if (composited(x)) return true;
 		return false;
@@ -71,19 +74,22 @@ class Transitions implements DocumentView.DocumentMotion {
 
 	public function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle {
 		var s = inherit(el, ease(el, old, now));
-		if (s != now) showing.set(el, s) else showing.remove(el);
+		if (s != now) {
+			if (!showing.exists(el)) showingCount++;
+			showing.set(el, s);
+		} else if (showingCount > 0 && showing.remove(el)) showingCount--;
 		return s;
 	}
 
 	public function laidOut() {}
 
 	public function list():Array<Motions.Motion>
-		return [for (el => r in running) for (x in r.items) {key: x, el: el, base: r.base, begin: x.begin, paused: -1.0, transition: x.start}];
+		return runningCount == 0 ? [] : [for (el => r in running) for (x in r.items) {key: x, el: el, base: r.base, begin: x.begin, paused: -1.0, transition: x.start}];
 
 	function ease(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle {
 		var target = now.css;
 		if (target == null || now.anonymous) return now;
-		var r = running.get(el);
+		var r = runningCount == 0 ? null : running.get(el);
 		// (the clock's tick: the same style asked again, sampled)
 		if (r != null && r.base == target) return sample(el, r);
 		var from = old.css;
@@ -105,10 +111,11 @@ class Transitions implements DocumentView.DocumentMotion {
 			fire(el, "transitionrun", x, t);
 		}
 		if (items.length == 0) {
-			running.remove(el);
+			if (running.remove(el)) runningCount--;
 			if (passing.remove(el)) passingCount--;
 			return now;
 		}
+		if (r == null) runningCount++;
 		r = {base: target, items: items};
 		running.set(el, r);
 		tick();
@@ -161,7 +168,7 @@ class Transitions implements DocumentView.DocumentMotion {
 			passingCount--;
 		}
 		if (r.items.length == 0) {
-			running.remove(el);
+			if (running.remove(el)) runningCount--;
 			if (passing.remove(el)) passingCount--;
 			return new CssBoxStyle(r.base);
 		}

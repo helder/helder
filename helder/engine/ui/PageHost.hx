@@ -21,6 +21,7 @@ class PageHost implements DocumentHost {
 	public var mediaChanged:Null<() -> Void> = null;
 	final made = new ObjectMap<Node, Array<Float>>();
 	var madeValid = false;
+	var visitedAll = false;
 	var madeEpoch = -1;
 	var madeRoot = -2;
 
@@ -66,17 +67,25 @@ class PageHost implements DocumentHost {
 		flushing = false;
 	}
 
-	// (each node's fragments, made again only after a new layout)
-	function known() {
+	// (invalidate cached node fragments after a new layout or transform change)
+	function syncEpoch() {
 		if (!flushing && !@:privateAccess page.busy) page.settle();
 		var view = page.view;
 		if (madeValid && madeEpoch == view.layoutEpoch && madeRoot == view.root && madeTransforms == view.transformEpoch) return;
 		made.clear();
 		madeValid = true;
+		visitedAll = false;
 		madeEpoch = view.layoutEpoch;
 		madeRoot = view.root;
 		madeTransforms = view.transformEpoch;
 		extents.clear();
+	}
+
+	function visitAll() {
+		if (visitedAll) return;
+		visitedAll = true;
+		made.clear();
+		var view = page.view;
 		if (view.root >= 0) visit(view.fragments, view.root, 0, 0, false);
 	}
 
@@ -85,15 +94,133 @@ class PageHost implements DocumentHost {
 	// (five numbers a fragment: its place in the document, its size, and its id where something around it moves what it
 	// shows: a transform, a scroller, a fixed or sticky box; else -1)
 	function boxes(node:Node):Null<Array<Float>> {
-		known();
+		syncEpoch();
 		var list = made.get(node);
+		if (list != null) return list;
+		if (!visitedAll) {
+			list = lookup(node);
+			if (list != null) return list;
+		}
 		// (past where a long document is laid out to: laid out whole)
-		if (list == null && page.view.partial && node.isConnected) {
+		if (page.view.partial && node.isConnected) {
 			page.view.finish();
-			known();
+			syncEpoch();
 			list = made.get(node);
+			if (list != null) return list;
+			if (!visitedAll) list = lookup(node);
 		}
 		return list;
+	}
+
+	// (compute node's fragment list in O(depth) from Box.cacheFragment without walking the full fragment tree;
+	// falls back to visitAll() only for fragmented/multi-box/table-internal cases)
+	@:access(helder.engine.ui.box.DocumentView)
+	function lookup(node:Node):Null<Array<Float>> {
+		var view = page.view;
+		if (view.root < 0) return null;
+		var bs = view.boxesOf(node);
+		if (bs.length == 0) return null;
+		var target:Null<helder.engine.ui.box.Box> = null;
+		var count = 0;
+		for (b in bs) if (b.pseudo == null) {
+			target = b;
+			count++;
+		}
+		if (count == 0) return null;
+		if (count == 1) {
+			var f = view.fragments;
+			var id = view.cachedFragment(target);
+			if (id >= 0) {
+				var x = 0.0, y = 0.0, moved = false, cur = id;
+				while (cur >= 0) {
+					x += f.x(cur);
+					y += f.y(cur);
+					if (!moved) {
+						var b = f.box(cur);
+						if (b != null) {
+							if (cur != id && b.style.scrolls) {
+								moved = true;
+							} else if (f.kind(cur) != Fragments.LINE) {
+								var s = b.style;
+								if (s.transformed || (b.flags & helder.engine.ui.box.Box.COMPOSITED) != 0 || s.position == "fixed" || s.position == "sticky") moved = true;
+							}
+						}
+					}
+					cur = f.parent(cur);
+				}
+				var list = [x, y, f.width(id), f.height(id), moved ? id : -1.0];
+				made.set(node, list);
+				return list;
+			}
+			// (inline / text box: scan only its nearest enclosing block container's fragment subtree)
+			if (target.kind == Inline || target.kind == Text) {
+				var anc = target.parent;
+				var ancId = -1;
+				while (anc != null) {
+					ancId = view.cachedFragment(anc);
+					if (ancId >= 0) break;
+					anc = anc.parent;
+				}
+				if (ancId >= 0) {
+					var ax = 0.0, ay = 0.0, amoved = false, cur = ancId;
+					while (cur >= 0) {
+						ax += f.x(cur);
+						ay += f.y(cur);
+						if (!amoved) {
+							var b = f.box(cur);
+							if (b != null) {
+								if (b.style.scrolls) amoved = true;
+								else if (f.kind(cur) != Fragments.LINE) {
+									var s = b.style;
+									if (s.transformed || (b.flags & helder.engine.ui.box.Box.COMPOSITED) != 0 || s.position == "fixed" || s.position == "sticky") amoved = true;
+								}
+							}
+						}
+						cur = f.parent(cur);
+					}
+					var out:Array<Float> = [];
+					var c = f.first(ancId);
+					while (c >= 0) {
+						visitBox(f, c, ax, ay, amoved, target, out);
+						c = f.next(c);
+					}
+					if (out.length > 0) {
+						made.set(node, out);
+						return out;
+					}
+					return null;
+				}
+			}
+		}
+		visitAll();
+		return made.get(node);
+	}
+
+	function visitBox(f:Fragments, id:Int, x:Float, y:Float, moved:Bool, target:helder.engine.ui.box.Box, out:Array<Float>) {
+		x += f.x(id);
+		y += f.y(id);
+		var kind = f.kind(id), b = f.box(id);
+		if (b != null) {
+			if (kind != Fragments.LINE) {
+				if (!moved) {
+					var s = b.style;
+					if (s.transformed || (b.flags & helder.engine.ui.box.Box.COMPOSITED) != 0 || s.position == "fixed" || s.position == "sticky") moved = true;
+				}
+				if (b == target) {
+					out.push(x);
+					out.push(y);
+					out.push(f.width(id));
+					out.push(f.height(id));
+					out.push(moved ? id : -1.0);
+				}
+			}
+			if (!moved && b.style.scrolls) moved = true;
+		}
+		var c = f.first(id);
+		while (c >= 0) {
+			visitBox(f, c, x, y, moved, target, out);
+			c = f.next(c);
+		}
 	}
 
 	public function rects(node:Node):Array<Array<Float>> {

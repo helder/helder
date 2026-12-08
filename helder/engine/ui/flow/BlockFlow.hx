@@ -92,7 +92,7 @@ class BlockFlow implements FormattingContext {
 	// padding, vertical margins and height constraints are identical to its last cached layout: reuse
 	// cacheFragment in place after width() updated its horizontal margins)
 	@:allow(helder.engine.ui.flow) static function reuseResolved(box:Box, key:Float, space:Space, w:Float, pctH:Float, s:BoxStyle, noRatio:Bool):Int {
-		if (box.parent == null || box.cacheFragment < 0 || !noRatio || space.fragmentation != null || space.looseHeight) return -1;
+		if (box.parent == null || box.cacheFragment < 0 || !noRatio || space.fragmentation != null) return -1;
 		if (box.cacheIgnore != space.ignoreHeight || !same(box.cacheFixedHeight, space.fixedHeight)) return -1;
 		if (w != box.cacheContentW || !same(pctH, box.cachePctH)) return -1;
 		if (box.cacheWidth != key) {

@@ -239,8 +239,13 @@ class BlockLines {
 		var sp = Math.isNaN(bh) ? space : space.child(space.width, bh);
 		var built = build(block, sp, 0, Math.NaN, true, true);
 		var min = built.content;
-		// (atomics are as wide as their min-content in one, their max-content in the other: else one does)
-		var max = built.atomics.length > 0 ? build(block, sp, 0, Math.NaN, true, false).content : min;
+		// (atomics are as wide as their min-content in one, their max-content in the other: skip second build when all match)
+		var sameAtomics = true;
+		for (k in built.atomics) if (k.minContent != k.maxContent) {
+			sameAtomics = false;
+			break;
+		}
+		var max = !sameAtomics ? build(block, sp, 0, Math.NaN, true, false).content : min;
 		var lo = InlineLayout.minContent(min), hi = InlineLayout.maxContent(max);
 		// (floats: as wide as their own, beside the lines at most)
 		var c = block.first;

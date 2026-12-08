@@ -24,6 +24,7 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	@:allow(helder.engine.ui.box) final boxes = new haxe.ds.ObjectMap<CssStyle, CssBoxStyle>();
 	// (un-interned fast-inline BoxStyles keyed by Element so per-frame inline mutations never grow `boxes`)
 	final inlineBox = new haxe.ds.ObjectMap<Element, CssBoxStyle>();
+	var inlineBoxCount = 0;
 
 	// the documents are web pages, their viewports a Page's that reads the root's and body's overflow (Page.browsing)
 	public static var viewports = false;
@@ -32,10 +33,16 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 
 	// (the body's where the root's is visible; one of a root that changed since stays until the body is styled again)
 	function propagates(el:Element):Bool {
+		var p = el.parentNode;
+		if (p == null) return false;
+		if (p.nodeType == helder.engine.dom.Node.ELEMENT_NODE) {
+			var gp = p.parentNode;
+			if (gp == null || gp.nodeType != helder.engine.dom.Node.DOCUMENT_NODE) return false;
+		} else if (p.nodeType != helder.engine.dom.Node.DOCUMENT_NODE) return false;
 		var d = el.ownerDocument, root = d == null ? null : d.documentElement;
 		if (root == null) return false;
 		if (el == root) return true;
-		if (el.parentNode != root || el != d.body) return false;
+		if (p != root || el != d.body) return false;
 		var c = css.computed(root);
 		return c.keyword(OverflowX) == "visible" && c.keyword(OverflowY) == "visible";
 	}
@@ -53,6 +60,119 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	public function new(css:CssStyles, ?arena:LayoutArena) {
 		this.css = css;
 		this.arena = arena;
+		BoxTree.checkExplicit = explicitCountersOf;
+		BoxTree.checkCounterFlags = counterFlagsOf;
+		BoxTree.checkListItem = listItemNeedsOf;
+		BoxTree.checkExplicitReads = explicitReadsOf;
+		BoxTree.checkPseudoReads = pseudoReadsOf;
+		BoxTree.otherResets = otherResetsOf;
+	}
+
+	static function explicitCountersOf(styles:DocumentStyles.BoxStyles):Int {
+		var cs = Std.downcast(styles, CascadeBoxStyles);
+		return cs == null ? -1 : (cs.css.explicitCounters ? 1 : 0);
+	}
+
+	static function counterFlagsOf(styles:DocumentStyles.BoxStyles, s:BoxStyle):Int {
+		var cb = Std.downcast(s, CssBoxStyle);
+		if (cb == null) return 0;
+		var cached = cb.counterFlags;
+		if (cached >= 0) return cached;
+		var c = cb.css;
+		if (c == null) return cb.counterFlags = 0;
+		var flags = 0;
+		var cr = c.terms(CounterReset);
+		if (cr.length > 0 && !(cr.length == 1 && cr[0].match(Keyword("none")))) {
+			for (t in cr) switch t {
+				case Ident("list-item"): flags |= 1;
+				case Ident(_): flags |= 2;
+				case _:
+			}
+		}
+		var cs = Std.downcast(styles, CascadeBoxStyles);
+		if (cs != null && cs.css.explicitCounters) {
+			var ci = c.terms(CounterIncrement);
+			if (ci.length > 0 && !(ci.length == 1 && ci[0].match(Keyword("none")))) {
+				for (t in ci) switch t {
+					case Ident(_):
+						flags |= 4;
+						break;
+					case _:
+				}
+			}
+			if ((flags & 4) == 0) {
+				var cset = c.terms(CounterSet);
+				if (cset.length > 0 && !(cset.length == 1 && cset[0].match(Keyword("none")))) {
+					for (t in cset) switch t {
+						case Ident(_):
+							flags |= 4;
+							break;
+						case _:
+					}
+				}
+			}
+			for (t in c.terms(Content)) switch t {
+				case Func("counter" | "counters" | "target-counter" | "target-counters", _):
+					flags |= 8;
+					break;
+				case _:
+			}
+		}
+		var anim = c.terms(AnimationName);
+		if (!(anim.length == 1 && anim[0].match(Keyword("none")))) flags |= 16;
+		return cb.counterFlags = flags;
+	}
+
+	static function otherResetsOf(s:BoxStyle):Array<String> {
+		var c = s.css;
+		if (c == null) return [];
+		var out:Array<String> = [];
+		for (t in c.terms(CounterReset)) switch t {
+			case Ident(n) if (n != "list-item"): out.push(n);
+			case _:
+		}
+		return out;
+	}
+
+	static inline function isUnreset(n:String, listReset:Bool, resets:Null<Map<String, Int>>):Bool
+		return n == "list-item" ? !listReset : (resets == null || !resets.exists(n) || resets.get(n) == 0);
+
+	static function explicitReadsOf(s:BoxStyle, listReset:Bool, resets:Null<Map<String, Int>>):Bool {
+		var c = s.css;
+		if (c == null) return false;
+		for (t in c.terms(CounterIncrement)) switch t {
+			case Ident(n): if (isUnreset(n, listReset, resets)) return true;
+			case _:
+		}
+		for (t in c.terms(CounterSet)) switch t {
+			case Ident(n): if (isUnreset(n, listReset, resets)) return true;
+			case _:
+		}
+		return false;
+	}
+
+	static function pseudoReadsOf(s:BoxStyle, listReset:Bool, resets:Null<Map<String, Int>>):Bool {
+		var c = s.css;
+		if (c == null) return false;
+		for (t in c.terms(Content)) switch t {
+			case Func("counter" | "counters", args):
+				for (a in args) switch a {
+					case Ident(n): if (isUnreset(n, listReset, resets)) return true;
+					case _:
+				}
+			case Func("target-counter" | "target-counters", _):
+				return true;
+			case _:
+		}
+		return false;
+	}
+
+	static function listItemNeedsOf(styles:DocumentStyles.BoxStyles, e:Element, s:BoxStyle):Bool {
+		var cs = Std.downcast(styles, CascadeBoxStyles);
+		if (cs == null) return true;
+		var c = s.css;
+		if (c == null) return true;
+		return cs.listItemNeedsCounter(e, c);
 	}
 
 	@:allow(helder.engine.ui.box) function box(c:CssStyle):CssBoxStyle {
@@ -63,8 +183,10 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 
 	public function style(el:Element):BoxStyle {
 		var c = css.computed(el);
-		var ib = inlineBox.get(el);
-		if (ib != null && ib.css == c) return ib;
+		if (inlineBoxCount > 0) {
+			var ib = inlineBox.get(el);
+			if (ib != null && ib.css == c) return ib;
+		}
 		return boxOf(el, c);
 	}
 
@@ -182,7 +304,8 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 				if (termsReadCounter(c.terms(CounterIncrement)) || termsReadCounter(c.terms(CounterSet))) outside = true;
 			}
 			if (!outside && (css.explicitCounters || reads("list-item")) && (checkPseudo(e, "before") || checkPseudo(e, "after"))) outside = true;
-			if (!outside) {
+			// (inline <svg> is a replaced leaf in BoxTree: never traverse SVG descendants)
+			if (!outside && e.namespaceURI != DocumentChanges.SVG) {
 				if (helder.engine.dom.Node.shadows == null) {
 					var ch = e.firstElementChild;
 					while (ch != null && !outside) {
@@ -246,8 +369,12 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 	public function resize(media:CssMediaContext, ?later:Element->Bool):Null<Array<Element>>
 		return css.resize(media, later);
 
-	public function updateSheets(?later:Element->Bool):Null<Array<Element>>
+	var sheetsEpoch = 0;
+
+	public function updateSheets(?later:Element->Bool):Null<Array<Element>> {
+		sheetsEpoch++;
 		return css.updateSheets(later);
+	}
 
 	public function shadowed()
 		css.shadowed();
@@ -273,18 +400,20 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 	public function cached(el:Element):Null<BoxStyle> {
 		var c = css.cached(el);
 		if (c == null) return null;
-		var ib = inlineBox.get(el);
-		if (ib != null && ib.css == c) return ib;
+		if (inlineBoxCount > 0) {
+			var ib = inlineBox.get(el);
+			if (ib != null && ib.css == c) return ib;
+		}
 		return boxOf(el, c);
 	}
 
 	public function forget(els:Array<Element>) {
-		for (el in els) inlineBox.remove(el);
+		if (inlineBoxCount > 0) for (el in els) if (inlineBox.remove(el)) inlineBoxCount--;
 		css.forget(els);
 	}
 
 	public function drop(el:Element) {
-		inlineBox.remove(el);
+		if (inlineBoxCount > 0 && inlineBox.remove(el)) inlineBoxCount--;
 		css.drop(el);
 	}
 
@@ -303,6 +432,7 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		if (nextCss == null) return null;
 		if (nextCss == oc) return old;
 		var nextBox = CssBoxStyle.of(old).fastPatch(nextCss, helder.engine.css.FastInline.lastMask);
+		if (!inlineBox.exists(el)) inlineBoxCount++;
 		inlineBox.set(el, nextBox);
 		return nextBox;
 	}
@@ -358,13 +488,29 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		return s;
 	}
 
-	public function tracker(document:Document):DocumentRestyle
-		return new CascadeRestyle(document, helder.engine.css.CssInvalidation.of(css.selectors()));
+	public function tracker(document:Document):DocumentRestyle {
+		var sels = css.selectors();
+		return new CascadeRestyle(document, helder.engine.css.CssInvalidation.of(sels), sels.length, sheetsEpoch);
+	}
 
 	public function extend(tracker:DocumentRestyle):Bool {
 		var t = Std.downcast(tracker, CascadeRestyle);
 		if (t == null) return false;
-		t.extend(css.changedSelectors);
+		var sels = css.selectors();
+		var n = sels.length;
+		if (t.sheetsEpoch != sheetsEpoch) {
+			t.sheetsEpoch = sheetsEpoch;
+			if (css.changedSelectors.length > 0) t.extend(css.changedSelectors);
+			t.seenCount = n;
+			return true;
+		}
+		if (n < t.seenCount) return false;
+		if (n > t.seenCount) {
+			var added = new Array<helder.engine.css.CssSelector>();
+			for (i in t.seenCount...n) added.push(sels[i]);
+			t.extend(added);
+			t.seenCount = n;
+		}
 		return true;
 	}
 
@@ -372,4 +518,13 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		return css.reindexed;
 }
 
-private class CascadeRestyle extends helder.engine.css.CssRestyle implements DocumentRestyle {}
+private class CascadeRestyle extends helder.engine.css.CssRestyle implements DocumentRestyle {
+	public var seenCount:Int;
+	public var sheetsEpoch:Int;
+
+	public function new(document:Document, invalidation:helder.engine.css.CssInvalidation, seenCount:Int, sheetsEpoch:Int) {
+		super(document, invalidation);
+		this.seenCount = seenCount;
+		this.sheetsEpoch = sheetsEpoch;
+	}
+}

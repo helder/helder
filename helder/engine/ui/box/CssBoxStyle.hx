@@ -16,6 +16,8 @@ import helder.engine.css.CssTerm;
 // (BoxTree, DocumentView, PagedView); each name is the property's id once.
 class CssBoxStyle extends ComputedBoxStyle {
 	var computed:Null<CssStyle>;
+	// (cached bitmask: -1 unknown; 1=resets list-item, 2=resets other counter, 4=counter-inc/set, 8=content counter(), 16=animation-name!=none)
+	@:allow(helder.engine.ui.box) var counterFlags = -1;
 
 	public function new(css:CssStyle, anonymous = false) {
 		super(anonymous);
@@ -30,6 +32,7 @@ class CssBoxStyle extends ComputedBoxStyle {
 		propagated = false;
 		maskRead = false;
 		maskParts = null;
+		counterFlags = -1;
 		BoxStyle.colours = BoxStyle.anyColour;
 		computed = css;
 	}
@@ -40,6 +43,7 @@ class CssBoxStyle extends ComputedBoxStyle {
 		propagated = false;
 		maskRead = false;
 		maskParts = null;
+		counterFlags = -1;
 		computed = null;
 	}
 
