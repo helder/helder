@@ -114,7 +114,7 @@ class Resolve {
 		gcMap.clear();
 	}
 
-	static function globalCache(name:String):GlobalCache {
+	public static function globalCache(name:String):GlobalCache {
 		var gc = globalCaches.get(name);
 		if (gc == null) {
 			gc = new GlobalCache(name);
@@ -156,6 +156,7 @@ class Resolve {
 	// Lazily parse and resolve a deferred Code stub on its first invocation.
 	public static function ensureCompiled(c:Code):Void {
 		if (c.code != null) return;
+		if (c.origin != null) return CodeCache.fill(c);
 		var inMod = c.lazy != null && c.lazy.inModule;
 		var fd = Parser.parseLazy(c);
 		activeDepth = 0;
@@ -335,6 +336,7 @@ class Resolve {
 		if (!fd.strict && fd.hasSimpleParameterList && fd.hasArgumentsBinding && (fd.argumentsVarIdx >= 0 || namesArguments(fd))) {
 			argumentsVar(fd);
 			fd.mappedArguments = true;
+			fd.ownParameters = !hasWith && !fd.hasEvalCall && !Lambda.exists(fd.args, a -> a.isCaptured);
 			for (a in fd.args) a.isCaptured = true;
 		}
 
@@ -1075,6 +1077,21 @@ class Resolve {
 
 	// ---- labels, and what a function starts with
 
+	// (its resolved code in bufA, its parameters in cells)
+	static function writesParameters(s:FunctionDef):Bool {
+		var code = bufA, pos = 0;
+		while (pos < code.length) {
+			var op = code[pos];
+			switch op {
+				case Op.put_cell | Op.set_cell | Op.put_cell_check | Op.put_cell_check_init:
+					if (code[pos + 1] < s.args.length) return true;
+				case _:
+			}
+			pos += 1 + Op.SIZE[op];
+		}
+		return false;
+	}
+
 	static function labels(s:FunctionDef):Bool {
 		var out = bufB;
 		out.resize(0);
@@ -1116,7 +1133,7 @@ class Resolve {
 				putLocal(s, out, s.thisVarIdx);
 			}
 		}
-		special(s.argumentsVarIdx, s.mappedArguments ? Special.MAPPED_ARGUMENTS : Special.ARGUMENTS);
+		special(s.argumentsVarIdx, !s.mappedArguments ? Special.ARGUMENTS : s.ownParameters && !writesParameters(s) ? Special.GIVEN_ARGUMENTS : Special.MAPPED_ARGUMENTS);
 		special(s.funcVarIdx, Special.THIS_FUNC);
 		special(s.varObjectIdx, Special.VAR_OBJECT);
 

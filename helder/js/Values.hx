@@ -41,6 +41,8 @@ class Form {
 	public static inline var FUNCTION = 3;
 	// (a platform object's indexed properties: a NodeList's, Indexed's hooks)
 	public static inline var INDEXED = 4;
+	// (an arguments object's elements: ordinary properties, a write of one its parameter's too, eval.Run's)
+	public static inline var ARGUMENTS = 5;
 }
 
 class JsObject {
@@ -274,7 +276,10 @@ class JsObject {
 	public function add(k:String, v:Dynamic, a:Int, limit:Int, bounded:Bool):Void {
 		if (layout != null && shadowsMethod(k)) Seed.diverge("a field", v, "method " + k + " of a typed class's instance");
 		var idx = shape.size();
-		if (shape.dict) shape.add(k, a);
+		if (shape.dict) {
+			shape = shape.moved(Shape.ABSENT);
+			shape.add(k, a);
+		}
 		else {
 			var next = shape.with(k, a, limit, bounded);
 			if (next == null) {
@@ -300,6 +305,7 @@ class JsObject {
 			}
 			shape = shape.dictionary();
 		}
+		shape = shape.moved(Shape.SLOTS);
 		shape.attrs[i] = a;
 		shape.version++;
 		changed();
@@ -319,7 +325,7 @@ class JsObject {
 			popSlot(i);
 		}
 		else {
-			if (!shape.dict) shape = shape.dictionary();
+			shape = shape.dict ? shape.moved(Shape.SLOTS) : shape.dictionary();
 			shape.delete(i);
 			setSlot(i, null);
 			shape.compact(this);
@@ -493,6 +499,8 @@ class JsFunction extends JsObject {
 	public var haxe:Dynamic = null;
 	public static inline var DERIVED = 3; // class with extends
 	public var kind:Int;
+	// (a built-in the interpreter runs itself: eval.Run's number of it)
+	public var fast = 0;
 	// compiled code: (this, args...) for functions, (this, newTarget, args...) for classes
 	public var impl:Dynamic;
 	// a built-in: (this, args, newTarget) -> result

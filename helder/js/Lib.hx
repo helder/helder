@@ -36,8 +36,16 @@ class Lib {
 
 	public static function arg(args:Array<Dynamic>, i:Int):Dynamic return i < args.length ? args[i] : undef();
 
+	// (the least integers as keys, one string each: it keeps its hash)
+	static inline var INTS = 1024;
+	static final intKeys = new haxe.ds.Vector<Null<String>>(INTS);
+
 	public static function key(v:Dynamic):String {
 		if (Kind.string(v)) return v;
+		if (Kind.number(v)) {
+			var n = Kind.float(v), i = Std.int(n);
+			return i == n && i >= 0 && i < INTS ? intKeys[i] ?? (intKeys[i] = Std.string(i)) : Seed.numberText(n);
+		}
 		if (Std.isOfType(v, JsSymbol)) return (v : JsSymbol).key;
 		if (isObject(v)) {
 			v = toPrimitive(v, "string");
@@ -366,7 +374,7 @@ class Lib {
 			if (!same(receiver, obj)) return setOn(receiver, name, v, strict);
 			if (obj.locked) Seed.diverge("changeable", obj, "a typed class's prototype (" + name + ")");
 			if (obj == Builtins.ArrayProto) Builtins.arrayProtoChanged(name);
-			obj.setSlot(slot, v);
+			if (obj.form == Form.ARGUMENTS) obj.writeOwn(name, v) else obj.setSlot(slot, v);
 			return true;
 		}
 		if (obj.layout != null && obj.layout.index.exists(name)) {

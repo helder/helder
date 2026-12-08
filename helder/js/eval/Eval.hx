@@ -40,23 +40,26 @@ class Eval {
 	static inline function global():JsObject return Run.currentGlobal();
 
 	// source to a function of no arguments that runs it (a SyntaxError where it does not parse)
-	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String, ?etag:String):JsFunction {
+	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String, ?etag:String):JsFunction
+		return Run.make(url != null && Run.currentRealm != null ? CodeCache.get(src, kind, url, etag) : code(src, kind, url, etag), Run.EMPTY_REFS);
+
+	public static function code(src:String, kind:Int, ?url:String, ?etag:String):Code {
 		if (url != null && BytecodeCache.isEnabled()) {
 			var key = etag != null && etag.length > 0 ? etag : BytecodeCache.hashContent(src);
 			var cached = BytecodeCache.lookup(url, key, src, kind);
 			if (cached != null) {
 				if (Resolve.parsed != null && cached.text != null) Resolve.parsed(cached.text);
-				return Run.make(cached, Run.EMPTY_REFS);
+				return cached;
 			}
 			var fd = Parser.program(src, kind);
 			fd.url = url;
 			var code = Resolve.create(fd, src);
 			BytecodeCache.store(url, key, code, kind);
-			return Run.make(code, Run.EMPTY_REFS);
+			return code;
 		}
 		var fd = Parser.program(src, kind);
 		fd.url = url;
-		return Run.make(Resolve.create(fd, src), Run.EMPTY_REFS);
+		return Resolve.create(fd, src);
 	}
 
 	// an indirect eval's value: global code, sloppy unless it says "use strict"

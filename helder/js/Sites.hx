@@ -86,7 +86,7 @@ class Sites {
 		if (s == null) return Lib.get(o, site.key);
 		for (f in site.found) if (f.shape == s) {
 			switch f.kind {
-				case Found.OWN: return (o : JsObject).getSlot(f.slot);
+				case Found.OWN | Found.SET: return (o : JsObject).getSlot(f.slot);
 				case Found.GETTER: return getter((o : JsObject).getSlot(f.slot), o);
 				case Found.FIELD:
 					var obj:JsObject = o;
@@ -106,24 +106,41 @@ class Sites {
 
 	static function getter(acc:Accessor, receiver:Dynamic):Dynamic return acc.getter == null ? Lib.undef() : Lib.call0(acc.getter, receiver);
 
+	// (a site's reads and writes by shape; elements of different tags have one, without keys: theirs by prototype too.
+	// Not any object's: a class made again and again would leave its records before the last one's)
 	static function record(site:Site, f:Found):Void {
-		var i = site.found.length;
-		while (i-- > 0) if (site.found[i].shape == f.shape) site.found.splice(i, 1);
-		if (site.found.length >= FOUND) {
-			site.found.shift();
-			site.polyEvictions++;
+		var found = site.found, i = found.length, all = f.shape.size() > 0 || f.kind == Found.ADD;
+		while (i-- > 0) {
+			var g = found[i];
+			if (g.shape == f.shape && (g.kind < Found.SET) == (f.kind < Found.SET) && (all || g.proto == f.proto)) {
+				found[i] = f;
+				return;
+			}
 		}
-		site.found.push(f);
+		// (one of many shapes keeps those it has, for a while)
+		if (found.length >= FOUND) {
+			if (++site.polyEvictions > 16 && site.polyEvictions & 63 != 0) return;
+			found.shift();
+		}
+		found.push(f);
 	}
+
+	static inline function see(s:Shape, what:Int):Void if (s.dict) s.seen |= what;
 
 	// (own properties of its own kind: an array's length, a function's name,
 	// length and prototype, a string's length; elements are never a site's)
-	static function exotic(o:Dynamic, key:String):Bool
-		return Std.isOfType(o, JsArray) ? key == "length" : Std.isOfType(o, JsFunction) ? key == "name" || key == "length" || key == "prototype" || key == "caller" || key == "arguments" : Std.isOfType(o, String) && key == "length";
+	static function exotic(o:Dynamic, key:String):Bool {
+		if (!Std.isOfType(o, JsObject)) return Std.isOfType(o, String) && key == "length";
+		return switch (o : JsObject).form {
+			case Form.ARRAY: key == "length";
+			case Form.FUNCTION: key == "name" || key == "length" || key == "prototype" || key == "caller" || key == "arguments";
+			case _: false;
+		}
+	}
 
 	static function fill(o:Dynamic, s:Shape, site:Site):Dynamic {
 		var key = site.key;
-		if (s.dict || exotic(o, key) || Lib.index(key) >= 0) return Lib.getKey(o, key, o);
+		if (!s.settled() || Lib.index(key) >= 0) return Lib.getKey(o, key, o);
 		var platform = Std.isOfType(o, JsObject) && (o : JsObject).form == Form.INDEXED;
 		if (platform && Indexed.overrides(o)) return Lib.getKey(o, key, o);
 		if (Std.isOfType(o, JsObject)) {
@@ -132,11 +149,15 @@ class Sites {
 			if (i >= 0) {
 				var accessor = s.attrs[i] & Attr.ACCESSOR != 0;
 				var val:Dynamic = obj.getSlot(i);
+				see(s, Shape.SLOTS);
 				record(site, new Found(accessor ? Found.GETTER : Found.OWN, s, i, null, null, null, !accessor && Std.isOfType(val, Float)));
 				if (!accessor) {
-					site.ownShape = s;
-					site.ownSlot = i;
-					if (i >= JsObject.INLINE) {
+					// (a write of the same name may be this site's too)
+					if (s.attrs[i] & (Attr.READONLY | Attr.FROZEN) == 0 && !obj.locked && obj != Builtins.ArrayProto) {
+						site.ownShape = s;
+						site.ownSlot = i;
+					}
+					if (i >= JsObject.INLINE && !s.dict) {
 						site.shape = s;
 						site.slot = i - JsObject.INLINE;
 					}
@@ -150,6 +171,7 @@ class Sites {
 				return obj.layout.get(obj, j);
 			}
 		}
+		if (exotic(o, key)) return Lib.getKey(o, key, o);
 		var proto = protoOf(o, s);
 		var h = proto;
 		while (h != null) {
@@ -157,6 +179,7 @@ class Sites {
 			var j = h.shape.slotOf(key);
 			if (j >= 0) {
 				Shapes.watch(proto, h);
+				see(s, Shape.ABSENT);
 				var accessor = h.shape.attrs[j] & Attr.ACCESSOR != 0;
 				record(site, new Found(accessor ? Found.INHERITED_GETTER : Found.PROTO, s, j, proto, h, null));
 				if (!accessor && (s == Shapes.string || Std.isOfType(o, JsObject))) {
@@ -173,6 +196,7 @@ class Sites {
 		// (a platform object's named properties come and go)
 		if (platform) return Lib.getKey(o, key, o);
 		Shapes.watch(proto, null);
+		see(s, Shape.ABSENT);
 		record(site, new Found(Found.ABSENT, s, 0, proto, null, null));
 		return Lib.undef();
 	}
@@ -207,14 +231,16 @@ class Sites {
 
 	static function fillPut(obj:JsObject, s:Shape, site:Site, v:Dynamic, sloppy:Bool):Dynamic {
 		var key = site.key;
-		if (s.dict || obj.form == Form.INDEXED || exotic(obj, key) || Lib.index(key) >= 0) return write(obj, key, v, sloppy);
+		if (!s.settled() || obj.locked || obj.form == Form.INDEXED || exotic(obj, key) || Lib.index(key) >= 0) return write(obj, key, v, sloppy);
 		var i = s.slotOf(key);
 		if (i >= 0) {
 			if (s.attrs[i] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) != 0) return write(obj, key, v, sloppy);
+			if (obj == Builtins.ArrayProto) return write(obj, key, v, sloppy);
+			see(s, Shape.SLOTS);
 			record(site, new Found(Found.SET, s, i, null, null, null));
 			site.ownShape = s;
 			site.ownSlot = i;
-			if (i >= JsObject.INLINE) {
+			if (i >= JsObject.INLINE && !s.dict) {
 				site.shape = s;
 				site.slot = i - JsObject.INLINE;
 			}
@@ -242,12 +268,13 @@ class Sites {
 			var setter:Dynamic = (holder.getSlot(j) : Accessor).setter;
 			if (setter == null || Lib.same(setter, Lib.undef())) break;
 			Shapes.watch(obj.proto, holder);
+			see(s, Shape.ABSENT);
 			record(site, new Found(Found.SETTER, s, j, obj.proto, holder, null));
 			Lib.call1(setter, obj, v);
 			return v;
 		}
 		// (a new property: nothing on the chain takes the write, a setter or a read-only one)
-		if (!obj.extensible || Lib.inherited(obj.proto, key) != null || Std.isOfType(v, Accessor)) return write(obj, key, v, sloppy);
+		if (s.dict || !obj.extensible || Lib.inherited(obj.proto, key) != null || Std.isOfType(v, Accessor)) return write(obj, key, v, sloppy);
 		var h = obj.proto;
 		while (h != null) {
 			if (exotic(h, key) || h.layout != null || h.bits & JsObject.PROXY != 0) return write(obj, key, v, sloppy);

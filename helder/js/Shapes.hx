@@ -12,8 +12,10 @@ import helder.js.Values;
 // compares their addresses and lengths first.
 //
 // A dictionary shape is an object's own, changed in place (an object of
-// many keys, or one a key was deleted from, as V8's): sites never cache
-// one. Its deleted keys stay as null slots until they are many.
+// many keys, or one a key was deleted from, as V8's). Its deleted keys stay
+// as null slots until they are many. Sites cache one whose keys have not
+// changed for a while (settled: a class's static members, a prototype): the
+// object gets another, of the same lists, before what they saw ends (moved).
 class Shape {
 	static var nextId = 0;
 	public final id:Int = ++nextId;
@@ -39,6 +41,8 @@ class Shape {
 	// deleted, its slots compacted, an attribute changed; adding one keeps
 	// the others: a cache of a slot by this shape checks it)
 	public var version = 0;
+	// (a dictionary's: what sites have seen of it, SLOTS and what it has not)
+	public var seen = 0;
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	// (its id among the last lookups, another once a dictionary's keys change, and the lookups since they did)
 	var lookup:Int;
@@ -58,6 +62,8 @@ class Shape {
 	var nexts:Null<Map<String, Shape>> = null;
 	var children = 0;
 
+	public static inline var SLOTS = 1;
+	public static inline var ABSENT = 2;
 	static inline var SCAN = 8;
 	static inline var TRANS_ARRAY = 6;
 
@@ -118,10 +124,14 @@ class Shape {
 		quiet = 0;
 		lookup = ++nextId;
 	}
+
+	public inline function settled():Bool return !dict || quiet >= 16;
 	#else
 	public inline function slotOf(k:String):Int return find(k);
 
 	inline function changed():Void {}
+
+	public inline function settled():Bool return !dict;
 	#end
 
 	function find(k:String):Int {
@@ -199,6 +209,18 @@ class Shape {
 		d.base = root;
 		d.deleted = deleted;
 		d.secret = secret;
+		return d;
+	}
+
+	// what a dictionary's object has before a change that ends what sites saw
+	public function moved(ends:Int):Shape {
+		if (seen & ends == 0) return this;
+		var d = new Shape(null, keys, attrs, true, false, layout);
+		d.base = base;
+		d.index = index;
+		d.deleted = deleted;
+		d.secret = secret;
+		d.version = version;
 		return d;
 	}
 

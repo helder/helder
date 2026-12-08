@@ -115,7 +115,59 @@ class Closure {
 }
 
 class JsArguments extends JsObject {
+	// (how many it was made with, its first slots, while it has the shape it was made with)
+	public final count:Int;
+	public final made:Shapes.Shape;
+	// (the parameters its elements are, Special.GIVEN_ARGUMENTS)
+	final refs:Null<Array<Ref>>;
+	static final shapes:Array<Shapes.Shape> = [];
+
+	public function new(args:Array<Dynamic>, refs:Null<Array<Ref>>, callee:Dynamic) {
+		super(Builtins.ObjectProto);
+		form = Form.ARGUMENTS;
+		this.refs = refs;
+		var n = count = args.length, accessor = Std.isOfType(callee, Accessor), id = n * 2 + (accessor ? 1 : 0);
+		var s = n < 16 ? shapes[id] : null;
+		if (s == null) {
+			s = Shapes.object;
+			for (i in 0...n) s = s.with(Lib.key(i), 0, 1 << 30, false);
+			s = s.with("length", Attr.HIDDEN, 1 << 30, false).with(Symbols.iterator, Attr.HIDDEN, 1 << 30, false);
+			s = s.with("callee", accessor ? Attr.HIDDEN | Attr.LOCKED | Attr.ACCESSOR : Attr.HIDDEN, 1 << 30, false);
+			if (n < 16) shapes[id] = s;
+		}
+		made = shape = s;
+		for (i in 0...n) pushSlot(i, args[i]);
+		pushSlot(n, (n : Float));
+		pushSlot(n + 1, Lib.getNamed(Builtins.ArrayProto, "values"));
+		pushSlot(n + 2, callee);
+	}
+
 	override public function tag():String return "Arguments";
+
+	function ref(k:String):Null<Ref> {
+		var i = refs == null ? -1 : Lib.index(k);
+		return i >= 0 && i < refs.length ? refs[Std.int(i)] : null;
+	}
+
+	override public function writeOwn(k:String, v:Dynamic):Void {
+		super.writeOwn(k, v);
+		var r = ref(k);
+		if (r != null) r.setBoxed(v);
+	}
+
+	override public function setOwn(k:String, v:Dynamic, attribute:Int = 0):Void {
+		super.setOwn(k, v, attribute);
+		var r = ref(k);
+		if (r == null) return;
+		var accessor = Std.isOfType(v, Accessor);
+		if (!accessor) r.setBoxed(v);
+		if (accessor || attribute & Attr.READONLY != 0) refs[Std.int(Lib.index(k))] = null;
+	}
+
+	override public function removeOwn(k:String):Void {
+		super.removeOwn(k);
+		if (ref(k) != null) refs[Std.int(Lib.index(k))] = null;
+	}
 }
 
 // (for-in: the keys when it started, each given if it is still there)
@@ -246,95 +298,264 @@ class Run {
 		return Seed.truth(v);
 	}
 
-	static var arrProtoCached:JsObject = null;
-	static var arrPush:JsFunction = null;
-	static var fnCall:JsFunction = null;
-	static var charCodeAt:JsFunction = null;
-	static var arrPop:JsFunction = null;
-	static var mapProtoCached:JsObject = null;
-	static var mapGetFn:JsFunction = null;
-	static var mapHasFn:JsFunction = null;
-	static var mapSetFn:JsFunction = null;
-	static var setHasFn:JsFunction = null;
-	static var setAddFn:JsFunction = null;
-	static var mathObjCached:JsObject = null;
-	static var mathSqrtFn:JsFunction = null;
-	static var mathAbsFn:JsFunction = null;
-	static var mathFloorFn:JsFunction = null;
-	static var mathCeilFn:JsFunction = null;
-	static var mathRoundFn:JsFunction = null;
-	static var mathSinFn:JsFunction = null;
-	static var mathCosFn:JsFunction = null;
+	// the built-ins called most, run without a list of arguments or boxes (runFast): JsFunction.fast their number
+	static var fastFor:JsObject = null;
 
-	static function initArrayFast():Void {
-		var ap = Builtins.ArrayProto;
-		arrProtoCached = ap;
-		arrPush = null;
-		arrPop = null;
-		if (ap == null) return;
-		var p:Dynamic = ap.lookup("push", null);
-		if (Std.isOfType(p, JsFunction)) arrPush = cast p;
-		var q:Dynamic = ap.lookup("pop", null);
-		if (Std.isOfType(q, JsFunction)) arrPop = cast q;
-		var c:Dynamic = Builtins.FunctionProto.lookup("call", null);
-		if (Std.isOfType(c, JsFunction)) fnCall = cast c;
-		var a:Dynamic = Builtins.StringProto.lookup("charCodeAt", null);
-		if (Std.isOfType(a, JsFunction)) charCodeAt = cast a;
-	}
-
-	static function initCollFast():Void {
-		var mp = Builtins.MapProto;
-		var sp = Builtins.SetProto;
-		mapProtoCached = mp;
-		mapGetFn = null;
-		mapHasFn = null;
-		mapSetFn = null;
-		setHasFn = null;
-		setAddFn = null;
-		if (mp != null) {
-			var g:Dynamic = mp.lookup("get", null);
-			if (Std.isOfType(g, JsFunction)) mapGetFn = cast g;
-			var h:Dynamic = mp.lookup("has", null);
-			if (Std.isOfType(h, JsFunction)) mapHasFn = cast h;
-			var s:Dynamic = mp.lookup("set", null);
-			if (Std.isOfType(s, JsFunction)) mapSetFn = cast s;
+	static function initFast():Void {
+		fastFor = Builtins.ArrayProto;
+		var id = 0;
+		function add(o:Dynamic, names:String) for (name in names.split(" ")) {
+			id++;
+			var f:Dynamic = Std.isOfType(o, JsObject) ? (o : JsObject).lookup(name, null) : null;
+			if (Std.isOfType(f, JsFunction)) (f : JsFunction).fast = id;
 		}
-		if (sp != null) {
-			var sh:Dynamic = sp.lookup("has", null);
-			if (Std.isOfType(sh, JsFunction)) setHasFn = cast sh;
-			var sa:Dynamic = sp.lookup("add", null);
-			if (Std.isOfType(sa, JsFunction)) setAddFn = cast sa;
+		var g = Builtins.globals;
+		add(Builtins.FunctionProto, "call apply");
+		add(Builtins.ArrayProto, "push pop");
+		add(Builtins.StringProto, "charCodeAt");
+		add(Builtins.MapProto, "get has set");
+		add(Builtins.SetProto, "has add");
+		add(Builtins.ObjectProto, "hasOwnProperty");
+		add(g.get("Object"), "is");
+		add(g.get("Array"), "isArray");
+		add(g.get("Math"), "max min pow sqrt abs floor ceil round sin cos log");
+		for (name in ["isNaN", "isFinite"]) {
+			id++;
+			var f:Dynamic = g.get(name);
+			if (Std.isOfType(f, JsFunction)) (f : JsFunction).fast = id;
 		}
 	}
 
-	static function initMathFast():Void {
-		var mo:Dynamic = Builtins.globals != null ? Builtins.globals.get("Math") : null;
-		mathObjCached = Std.isOfType(mo, JsObject) ? cast mo : null;
-		mathSqrtFn = null;
-		mathAbsFn = null;
-		mathFloorFn = null;
-		mathCeilFn = null;
-		mathRoundFn = null;
-		mathSinFn = null;
-		mathCosFn = null;
-		if (mathObjCached == null) return;
-		var f:Dynamic;
-		f = mathObjCached.lookup("sqrt", null); if (Std.isOfType(f, JsFunction)) mathSqrtFn = cast f;
-		f = mathObjCached.lookup("abs", null); if (Std.isOfType(f, JsFunction)) mathAbsFn = cast f;
-		f = mathObjCached.lookup("floor", null); if (Std.isOfType(f, JsFunction)) mathFloorFn = cast f;
-		f = mathObjCached.lookup("ceil", null); if (Std.isOfType(f, JsFunction)) mathCeilFn = cast f;
-		f = mathObjCached.lookup("round", null); if (Std.isOfType(f, JsFunction)) mathRoundFn = cast f;
-		f = mathObjCached.lookup("sin", null); if (Std.isOfType(f, JsFunction)) mathSinFn = cast f;
-		f = mathObjCached.lookup("cos", null); if (Std.isOfType(f, JsFunction)) mathCosFn = cast f;
+	static inline var CALL = 1;
+	static inline var APPLY = 2;
+	static inline var PUSH = 3;
+	static inline var POP = 4;
+	public static inline var CHAR_CODE_AT = 5;
+	static inline var MAP_GET = 6;
+	static inline var MAP_HAS = 7;
+	static inline var MAP_SET = 8;
+	static inline var SET_HAS = 9;
+	static inline var SET_ADD = 10;
+	static inline var HAS_OWN = 11;
+	static inline var IS = 12;
+	static inline var IS_ARRAY = 13;
+	static inline var MAX = 14;
+	static inline var MIN = 15;
+	static inline var POW = 16;
+	static inline var SQRT = 17;
+	static inline var ABS = 18;
+	static inline var FLOOR = 19;
+	static inline var CEIL = 20;
+	static inline var ROUND = 21;
+	static inline var SIN = 22;
+	static inline var COS = 23;
+	static inline var LOG = 24;
+	static inline var IS_NAN = 25;
+	static inline var IS_FINITE = 26;
+
+	// one of them called, its arguments from argStart on and its value put at dst: false where it is not for these
+	static function runFast(f:Frame, id:Int, argc:Int, argStart:Int, pc:Int, dst:Int, isMethod:Bool):Bool {
+		var stack = f.S, nums = Slots.nums, tags = Slots.tags;
+		var isNum = argc > 0 && tags[argStart], n = isNum ? nums[argStart] : 0.0;
+		inline function num(v:Float):Bool {
+			tags[dst] = true;
+			nums[dst] = v;
+			return true;
+		}
+		inline function ref(v:Dynamic):Bool {
+			tags[dst] = false;
+			stack[dst] = v;
+			return true;
+		}
+		if (id >= IS) {
+			if (id >= SQRT) {
+				if (argc != 1 || !isNum) return false;
+				return switch id {
+					case SQRT: num(Math.sqrt(n));
+					case ABS: num(Math.abs(n));
+					case FLOOR: num(Math.ffloor(n));
+					case CEIL: num(Math.fceil(n));
+					case ROUND: num(helder.js.Numbers.round(n));
+					case SIN: num(Math.sin(n));
+					case COS: num(Math.cos(n));
+					case LOG: num(Math.log(n));
+					case IS_NAN: ref(n != n);
+					case _: ref(n - n == 0);
+				}
+			}
+			if (id == IS_ARRAY) {
+				var v:Dynamic = argc == 0 || isNum ? null : stack[argStart];
+				if (Std.isOfType(v, JsObject) && (v : JsObject).bits & JsObject.PROXY != 0) return false;
+				return ref(Std.isOfType(v, JsArray));
+			}
+			if (argc != 2) return false;
+			var bothNum = isNum && tags[argStart + 1], m = bothNum ? nums[argStart + 1] : 0.0;
+			if (id == IS) {
+				if (!bothNum) {
+					if (isNum != tags[argStart + 1]) return ref(false);
+					var a:Dynamic = stack[argStart], b:Dynamic = stack[argStart + 1];
+					return ref(Lib.same(a, b) || Seed.strictEq(a, b));
+				}
+				return ref(n == m ? n != 0 || 1 / n == 1 / m : n != n && m != m);
+			}
+			if (!bothNum) return false;
+			// (a zero's sign: 0 is more than -0)
+			return num(id == POW ? Seed.power(n, m) : n == m ? (n != 0 ? n : id == MAX ? n + m : -(-n - m)) : n != n || m != m ? Math.NaN : (n > m) == (id == MAX) ? n : m);
+		}
+		if (!isMethod || tags[argStart - 2]) return false;
+		var self:Dynamic = stack[argStart - 2];
+		switch id {
+			case CALL | APPLY:
+				// fn.call(self, ...args): fn, call, self, args... as self, fn, args...
+				if (!Std.isOfType(self, JsFunction)) return false;
+				if (id == CALL && argc == 2 && (self : JsFunction).fast == HAS_OWN && !isNum && !tags[argStart + 1]) {
+					var has = hasOwn(stack[argStart], stack[argStart + 1]);
+					if (has >= 0) return ref(has == 1);
+				}
+				var count = argc - 1;
+				if (id == APPLY) {
+					count = argc < 2 ? 0 : spread(stack, nums, tags, argStart + 1, argc > 2);
+					if (count < 0) return false;
+				}
+				if (argc == 0) {
+					tags[argStart - 1] = false;
+					stack[argStart - 1] = Lib.undef();
+					count = 0;
+				} else copySlot(stack, nums, tags, argStart - 1, argStart);
+				tags[argStart] = false;
+				stack[argStart] = self;
+				// (a list's elements may be past the frame's end: a call that moves them starts after)
+				var was = top, end = argStart + 1 + count;
+				if (end > top) top = end;
+				jitSlotsCall(f, count, argStart + 1, pc, true);
+				top = was;
+				copySlot(stack, nums, tags, dst, argStart - 1);
+				return true;
+			case HAS_OWN:
+				var has = argc == 0 || isNum ? -1 : hasOwn(self, stack[argStart]);
+				return has >= 0 && ref(has == 1);
+			case CHAR_CODE_AT:
+				if (!isNum || !Kind.string(self)) return false;
+				var i = Std.int(n), s:String = cast self;
+				return i == n && i >= 0 && i < s.length && num(StringTools.fastCodeAt(s, i));
+			case PUSH | POP:
+				if (!Std.isOfType(self, JsArray)) return false;
+				var a:JsArray = cast self, push = id == PUSH;
+				if (argc != (push ? 1 : 0) || a.bits != 0 || a.shape != Shapes.array || !a.lengthWritable || a.proto != Builtins.ArrayProto || !jitCleanArrayProto()) return false;
+				if (a.nums != null) {
+					if (push) {
+						if (isNum) a.nums.push(n);
+						else if (a.nums.length == 0 && a.length == 0) {
+							a.items = [stack[argStart]];
+							a.length = 1;
+							return num(1);
+						} else return false;
+						return num(a.length = a.nums.length);
+					}
+					if (a.nums.length > 0) {
+						var last = a.nums.pop();
+						a.length = a.nums.length;
+						return num(last);
+					}
+				} else {
+					if (a.items.length != a.length) return false;
+					if (push) {
+						a.items.push(boxAt(stack, nums, tags, argStart));
+						return num(a.length = a.items.length);
+					}
+					if (a.items.length > 0) {
+						var last:Dynamic = a.items[a.items.length - 1];
+						if (Lib.same(last, Lib.hole)) return false;
+						a.items.pop();
+						a.length = a.items.length;
+						storeVal(stack, nums, tags, dst, last);
+						return true;
+					}
+				}
+				return ref(Lib.undef());
+			case _:
+				return false;
+		}
 	}
 
+	// (a Map's or a Set's, by a string or an integer)
+	static function runMap(id:Int, stack:Refs, argc:Int, argStart:Int, dst:Int, isMethod:Bool):Bool {
+		var nums = Slots.nums, tags = Slots.tags;
+		if (!isMethod || tags[argStart - 2] || !Std.isOfType(stack[argStart - 2], JsMap)) return false;
+		var m:JsMap = cast stack[argStart - 2], isInt = argc > 0 && tags[argStart], n = isInt ? nums[argStart] : 0.0, i = Std.int(n);
+		if (m.weak || m.isSet != (id >= SET_HAS) || argc != (id == MAP_SET ? 2 : 1) || (isInt ? n < -2147483648.0 || n > 2147483647.0 || i != n : !Kind.string(stack[argStart]))) return false;
+		var s:String = isInt ? null : cast stack[argStart];
+		if (id == MAP_GET) {
+			var v:Dynamic = isInt ? Collections.mapGetInt(m, i) : Collections.mapGetStr(m, s);
+			storeVal(stack, nums, tags, dst, v);
+			return true;
+		}
+		tags[dst] = false;
+		if (id == MAP_HAS || id == SET_HAS) {
+			stack[dst] = isInt ? Collections.mapHasInt(m, i) : Collections.mapHasStr(m, s);
+			return true;
+		}
+		var v:Dynamic = id == SET_ADD ? Lib.undef() : boxAt(stack, nums, tags, argStart + 1);
+		if (isInt) Collections.mapPutInt(m, i, v) else Collections.mapPutStr(m, s, v);
+		stack[dst] = m;
+		return true;
+	}
+
+	// (-1: not an ordinary object and a string)
+	static function hasOwn(self:Dynamic, k:Dynamic):Int {
+		if (!Std.isOfType(self, JsObject) || !Kind.string(k)) return -1;
+		var o:JsObject = cast self;
+		if (o.form != Form.PLAIN || o.bits & JsObject.PROXY != 0 || o.layout != null) return -1;
+		return o.shape.slotOf(cast k) >= 0 ? 1 : 0;
+	}
+
+	// an apply's list at `at`, its elements there instead: how many, -1 where it is not a plain one
+	static function spread(stack:Refs, nums:Nums, tags:Tags, at:Int, more:Bool):Int {
+		if (more || tags[at]) return -1;
+		var list:Dynamic = stack[at];
+		if (list == null || Lib.same(list, Lib.undef())) return 0;
+		if (Std.isOfType(list, JsArguments)) {
+			var a:JsArguments = cast list, n = a.count;
+			if (a.shape != a.made || a.getSlot(n) != n || at + n > Slots.end) return -1;
+			for (i in 0...n) storeVal(stack, nums, tags, at + i, a.getSlot(i));
+			return n;
+		}
+		if (!Std.isOfType(list, JsArray)) return -1;
+		var a:JsArray = cast list;
+		if (a.bits & JsObject.PROXY != 0 || a.length > 1024 || at + a.length > Slots.end) return -1;
+		var n = Std.int(a.length);
+		if (a.nums != null) {
+			if (a.nums.length != n) return -1;
+			for (i in 0...n) {
+				tags[at + i] = true;
+				nums[at + i] = a.nums[i];
+			}
+			return n;
+		}
+		var items = a.items;
+		if (items.length != n) return -1;
+		for (x in items) if (Lib.same(x, Lib.hole)) return -1;
+		for (i in 0...n) storeVal(stack, nums, tags, at + i, items[i]);
+		return n;
+	}
+
+	// (no element above an array's own, as of this epoch; the shapes and sizes it was seen with: most epochs change neither)
 	static var cleanArrayEpoch = -1;
+	static var cleanArray:Shapes.Shape = null;
+	static var cleanObject:Shapes.Shape = null;
+	static var cleanSize = 0;
+
 	static function checkCleanArrayProto():Bool {
-		if (Builtins.arrayMethodsChanged) return false;
 		var ap = Builtins.ArrayProto, op = Builtins.ObjectProto;
 		if (ap == null || op == null || ap.proto != op || op.proto != null) return false;
-		for (k in ap.shape.keys) if (k != null && Lib.index(k) >= 0) return false;
-		for (k in op.shape.keys) if (k != null && Lib.index(k) >= 0) return false;
+		var a = ap.shape, o = op.shape, size = a.size() + o.size();
+		if (a != cleanArray || o != cleanObject || size != cleanSize) {
+			for (k in a.keys) if (k != null && Lib.index(k) >= 0) return false;
+			for (k in o.keys) if (k != null && Lib.index(k) >= 0) return false;
+			cleanArray = a;
+			cleanObject = o;
+			cleanSize = size;
+		}
 		Shapes.watch(ap, null);
 		cleanArrayEpoch = Shapes.epoch;
 		return true;
@@ -612,20 +833,15 @@ class Run {
 
 	// a function's arguments object: a strict one's (callee a thrower), or
 	// a sloppy one's mapping its parameters' cells (callee the function)
-	static function arguments(args:Array<Dynamic>, cells:Null<Array<Dynamic>>, fn:JsFunction):Dynamic {
-		var o = new JsArguments(Builtins.ObjectProto);
-		for (i in 0...args.length) o.setOwn(Std.string(i), args[i]);
-		o.setOwn("length", (args.length : Float), Attr.HIDDEN);
-		o.setOwn(Symbols.iterator, Lib.getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
-		if (cells == null) {
-			o.setOwn("callee", new Accessor(Builtins.thrower, Builtins.thrower), Attr.HIDDEN | Attr.LOCKED);
-			return o;
-		}
-		o.setOwn("callee", fn, Attr.HIDDEN);
+	static function arguments(f:Frame, kind:Int):Dynamic {
+		var args = f.args;
+		if (kind == Special.ARGUMENTS) return new JsArguments(args, null, new Accessor(Builtins.thrower, Builtins.thrower));
 		// (the parameters given: those not passed are not mapped)
-		var refs:Array<Ref> = [for (i in 0...(args.length < cells.length ? args.length : cells.length)) cells[i]];
+		var n = f.c.code.argCount;
+		var refs:Array<Ref> = [for (i in 0...(args.length < n ? args.length : n)) cast f.S[f.base + i]];
+		if (kind == Special.GIVEN_ARGUMENTS) return new JsArguments(args, refs, f.fn);
 		MappedArguments.install();
-		return new MappedArguments(o, refs);
+		return new MappedArguments(new JsArguments(args, null, f.fn), refs);
 	}
 
 	static function uninitialized(b:Code, slot:Int):Dynamic {
@@ -1160,7 +1376,7 @@ class Run {
 			var fd = fs[fi++];
 			if (fd.shape == s) {
 				var fk = fd.kind;
-				if (fk == Sites.Found.OWN) {
+				if (fk == Sites.Found.OWN || fk == Sites.Found.SET) {
 					storeVal(stack, nums, tags, dst, obj.getSlot(fd.slot));
 					hit = true;
 				} else if (fk == Sites.Found.ABSENT && fd.epoch == Shapes.epoch && fd.proto == obj.proto) {
@@ -1171,7 +1387,7 @@ class Run {
 					storeVal(stack, nums, tags, dst, fd.holder.getSlot(fd.slot));
 					hit = true;
 				}
-				break;
+				if (hit) break;
 			}
 		}
 		return hit;
@@ -1365,8 +1581,8 @@ class Run {
 					f.pc = pc;
 					f.sp = sp;
 					stack[sp] = switch code[pc++] {
-						case Special.ARGUMENTS: arguments(f.args, null, f.fn);
-						case Special.MAPPED_ARGUMENTS: arguments(f.args, [for (i in 0...b.argCount) stack[L + i]], f.fn);
+						case Special.ARGUMENTS: arguments(f, Special.ARGUMENTS);
+						case Special.MAPPED_ARGUMENTS | Special.GIVEN_ARGUMENTS: arguments(f, code[pc - 1]);
 						case Special.VAR_OBJECT: new JsObject(null);
 						case Special.THIS_FUNC: f.fn;
 						case Special.NEW_TARGET: f.newTarget;
@@ -2125,13 +2341,14 @@ class Run {
 									if (fk == Sites.Found.SET) {
 										obj.setSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
 										hit = true;
+										break;
 									} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
 										obj.pushSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
 										obj.shape = fd.next;
 										if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
 										hit = true;
+										break;
 									}
-									break;
 								}
 							}
 							if (hit) continue;
@@ -3765,8 +3982,8 @@ class Run {
 	public static inline function jitClosure(b:Code, f:Frame):JsFunction
 		return closure(b, f);
 
-	public static inline function jitArguments(args:Array<Dynamic>, cells:Null<Array<Dynamic>>, fn:JsFunction):Dynamic
-		return arguments(args, cells, fn);
+	public static inline function jitArguments(f:Frame, kind:Int):Dynamic
+		return arguments(f, kind);
 
 	public static inline function jitThrowError(name:String, type:Int):Dynamic
 		return throwError(name, type);
@@ -3861,114 +4078,9 @@ class Run {
 				return;
 			}
 			if (cc == null && (jfn.fixed != null || jfn.native != null)) {
-				// the built-ins called most, without a list of arguments or boxes
-				if (isMethod && !tags[argStart - 2]) do {
-					var self:Dynamic = stack[argStart - 2];
-					inline function num(v:Float):Void {
-						tags[dst] = true;
-						nums[dst] = v;
-					}
-					if (arrProtoCached != Builtins.ArrayProto) initArrayFast();
-					var isNum = argc > 0 && tags[argStart], n = isNum ? nums[argStart] : 0.0;
-					if (Std.isOfType(self, JsMap)) {
-						if (mapProtoCached != Builtins.MapProto) initCollFast();
-						var m:JsMap = cast self;
-						var i = Std.int(n), isInt = isNum && n >= -2147483648.0 && n <= 2147483647.0 && i == n;
-						if (m.weak || argc == 0 || !isInt && (isNum || !Kind.string(stack[argStart]))) break;
-						var s:String = isInt ? null : cast stack[argStart];
-						if (argc == 1 && !m.isSet && jfn == mapGetFn) {
-							var v:Dynamic = isInt ? Collections.mapGetInt(m, i) : Collections.mapGetStr(m, s);
-							storeVal(stack, nums, tags, dst, v);
-							return;
-						}
-						if (argc == 1 && jfn == (m.isSet ? setHasFn : mapHasFn)) {
-							var has = isInt ? Collections.mapHasInt(m, i) : Collections.mapHasStr(m, s);
-							tags[dst] = false;
-							stack[dst] = has;
-							return;
-						}
-						if (m.isSet ? argc != 1 || jfn != setAddFn : argc != 2 || jfn != mapSetFn) break;
-						var v:Dynamic = m.isSet ? u : boxAt(stack, nums, tags, argStart + 1);
-						if (isInt) Collections.mapPutInt(m, i, v) else Collections.mapPutStr(m, s, v);
-						tags[dst] = false;
-						stack[dst] = m;
-						return;
-					}
-					if (Std.isOfType(self, JsArray)) {
-						var a:JsArray = cast self;
-						var push = jfn == arrPush && argc == 1;
-						if (!push && (jfn != arrPop || argc != 0) || a.bits != 0 || a.shape != Shapes.array || !a.lengthWritable || a.proto != Builtins.ArrayProto || !jitCleanArrayProto()) break;
-						if (a.nums != null) {
-							if (push) {
-								if (isNum) a.nums.push(n);
-								else if (a.nums.length == 0 && a.length == 0) {
-									a.items = [stack[argStart]];
-									a.length = 1;
-									num(1);
-									return;
-								} else break;
-								num(a.length = a.nums.length);
-								return;
-							}
-							if (a.nums.length > 0) {
-								var last = a.nums.pop();
-								a.length = a.nums.length;
-								num(last);
-								return;
-							}
-						} else {
-							if (a.items.length != a.length) break;
-							if (push) {
-								a.items.push(boxAt(stack, nums, tags, argStart));
-								num(a.length = a.items.length);
-								return;
-							}
-							if (a.items.length > 0) {
-								var last:Dynamic = a.items[a.items.length - 1];
-								if (Lib.same(last, Lib.hole)) break;
-								a.items.pop();
-								a.length = a.items.length;
-								storeVal(stack, nums, tags, dst, last);
-								return;
-							}
-						}
-						tags[dst] = false;
-						stack[dst] = u;
-						return;
-					}
-					if (Kind.string(self)) {
-						var i = Std.int(n), s:String = cast self;
-						if (!isNum || jfn != charCodeAt || i != n || i < 0 || i >= s.length) break;
-						num(StringTools.fastCodeAt(s, i));
-						return;
-					}
-					// fn.call(self, ...args): fn, call, self, args... as self, fn, args...
-					if (jfn == fnCall && Std.isOfType(self, JsFunction)) {
-						if (argc == 0) {
-							tags[argStart] = false;
-							stack[argStart] = u;
-							argc = 1;
-						}
-						copySlot(stack, nums, tags, argStart - 1, argStart);
-						tags[argStart] = false;
-						stack[argStart] = self;
-						jitSlotsCall(f, argc - 1, argStart + 1, pc, true);
-						copySlot(stack, nums, tags, dst, argStart - 1);
-						return;
-					}
-					if (argc != 1 || !isNum) break;
-					if (mathObjCached == null && Builtins.globals != null) initMathFast();
-					if (!Lib.same(self, mathObjCached)) break;
-					if (jfn == mathSqrtFn) num(Math.sqrt(n));
-					else if (jfn == mathAbsFn) num(Math.abs(n));
-					else if (jfn == mathFloorFn) num(Math.ffloor(n));
-					else if (jfn == mathCeilFn) num(Math.fceil(n));
-					else if (jfn == mathRoundFn) num(helder.js.Numbers.round(n));
-					else if (jfn == mathSinFn) num(Math.sin(n));
-					else if (jfn == mathCosFn) num(Math.cos(n));
-					else break;
-					return;
-				} while (false);
+				if (fastFor != Builtins.ArrayProto) initFast();
+				var fast = jfn.fast;
+				if (fast != 0 && (fast >= MAP_GET && fast <= SET_ADD ? runMap(fast, stack, argc, argStart, dst, isMethod) : runFast(f, fast, argc, argStart, pc, dst, isMethod))) return;
 				var mself:Dynamic = isMethod ? boxAt(stack, nums, tags, argStart - 2) : u;
 				inline function arg(i:Int):Dynamic return i < argc ? boxAt(stack, nums, tags, argStart + i) : u;
 				var r:Dynamic = jfn.fixed != null && argc <= 3 ? jfn.fixed(mself, arg(0), arg(1), arg(2))

@@ -128,6 +128,17 @@ class ModuleDef {
 	public var stars:Array<Int> = [];
 	public function new() {}
 
+	// (linking drops its lists, it changes none)
+	public function copy():ModuleDef {
+		var d = new ModuleDef();
+		d.requests = requests;
+		d.imports = imports;
+		d.exports = exports;
+		d.indirect = indirect;
+		d.stars = stars;
+		return d;
+	}
+
 	public function request(spec:String):Int {
 		var i = requests.indexOf(spec);
 		if (i >= 0) return i;
@@ -214,6 +225,8 @@ class Special {
 	public static inline var MAPPED_ARGUMENTS = 4;
 	// (a sloppy function's object its direct evals' vars are made on)
 	public static inline var VAR_OBJECT = 5;
+	// (one whose code never writes its parameters: only a write of an element is seen by the other)
+	public static inline var GIVEN_ARGUMENTS = 6;
 }
 
 class FunctionDef {
@@ -257,6 +270,8 @@ class FunctionDef {
 	public var varObjectIdx = -1;
 	// (a sloppy function of simple parameters whose arguments object aliases them)
 	public var mappedArguments = false;
+	// (its parameters written only where its own code says so: none in a function inside it, no eval, no with)
+	public var ownParameters = false;
 	// (inside a with statement: a call by a name may have the with's object as its this)
 	public var inWith = 0;
 	// a direct eval's code: how many of its closure variables are its caller's (Run gives them)
@@ -401,6 +416,8 @@ class Code {
 	public var osrEntries:Dynamic = null;
 	// Deferred compilation metadata; non-null iff code == null
 	public var lazy:Null<LazyFunc> = null;
+	// (what it is a copy of, never run itself: CodeCache. Its jitEntry is the copies' machine code, SlotsJit's template)
+	public var origin:Null<Code> = null;
 	public function new() {}
 
 	public function sourceText():Null<String>

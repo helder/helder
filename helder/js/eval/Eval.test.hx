@@ -151,5 +151,96 @@ function tests() {
 			equals(value('JSON.stringify(class {}) === undefined'), "true");
 			equals(value('const o = {}; Object.defineProperty(o, "k", { get: class {} }); typeof Object.getOwnPropertyDescriptor(o, "k").get'), "function");
 		});
+		test("what a site remembers ends with what it saw", () -> {
+			// (each run often enough to be compiled)
+			function often(setup:String, body:String):String
+				return value('(function() { $setup; function f(o, i) { $body } var r; for (var i = 0; i < 300; i++) r = f(o, i); return String(r) })()');
+			// (a dictionary: a key deleted)
+			var dict = "var o = {a: 1, b: 2, c: 3}; delete o.a";
+			equals(often(dict, "return o.b"), "2");
+			equals(often(dict, "if (i == 250) delete o.b; return o.b"), "undefined");
+			equals(often(dict, "if (i == 250) o.d = 4; return o.d"), "4");
+			equals(often(dict, "if (i == 250) Object.defineProperty(o, 'b', {get: () => 9}); return o.b"), "9");
+			equals(often(dict, "if (i == 250) Object.defineProperty(o, 'b', {writable: false}); o.b = i; return o.b"), "249");
+			equals(often("class A { static x() { return 1 } } class B extends A {} delete B.y; var o = B",
+				"if (i == 250) B.x = () => 2; if (i == 280) delete B.x; return i == 279 ? globalThis.was = o.x() : o.x() + ':' + globalThis.was"), "1:2");
+			equals(often("function P() {} var o = P", "if (i == 250) P.prototype = 5; return o.prototype"), "5");
+			// (a read and a write of one name)
+			equals(often("var o = Object.freeze({x: 1})", "var was = o.x; o.x = i; return o.x"), "1");
+			equals(often("var o = {x: 1}", "var was = o.x; o.x = i; if (i == 250) Object.freeze(o); return o.x"), "250");
+			// (objects of one shape and different prototypes)
+			equals(often("var ps = [{v: 1}, {v: 2}, {get v() { return 3 }}, {}], o = ps.map(p => Object.create(p))",
+				"if (i == 290) ps[3].v = 4; return o.map(x => x.v)"), "1,2,3,4");
+			equals(often("var got = [], o = [0, 1].map(n => Object.create({set v(x) { got[n] = x }}))", "o[i % 2].v = i; return got"), "298,299");
+		});
+		test("a sloppy function's arguments and its parameters", () -> {
+			var cases = [
+				// (no parameter written: an element's write is)
+				["(function(a, b) { arguments[0] = 5; return a + ':' + b + ':' + arguments.length })(1, 2, 3)", "5:2:3"],
+				["(function(a) { Object.defineProperty(arguments, 0, {value: 7}); return a })(1)", "7"],
+				["(function(a) { delete arguments[0]; arguments[0] = 9; return a })(1)", "1"],
+				["(function(a) { Object.defineProperty(arguments, 0, {writable: false, value: 2}); arguments[0] = 3; return a + ':' + arguments[0] })(1)", "2:2"],
+				["(function(a) { arguments[0] = 4; return a })()", "undefined"],
+				["(function(a) { (x => { x[0] = 6 })(arguments); return a })(1)", "6"],
+				["(function(a) { var k = '0'; arguments[k] = 8; return a })(1)", "8"],
+				["(function(a) { [].sort.call(arguments); return a })(3, 2, 1)", "1"],
+				// (one written, here or in a function inside it)
+				["(function(a) { a = 5; return arguments[0] })(1)", "5"],
+				["(function(a) { a++; return arguments[0] })(1)", "2"],
+				["(function(a) { (() => { a = 6 })(); return arguments[0] })(1)", "6"],
+				["(function(a) { for (a of [7, 8]); return arguments[0] })(1)", "8"],
+				["(function(a) { [a] = [9]; return arguments[0] })(1)", "9"],
+				["(function(a) { eval('a = 3'); return arguments[0] })(1)", "3"],
+				["(function(a) { function a() {} return typeof arguments[0] })(1)", "function"],
+				["(function(a) { 'use strict'; arguments[0] = 5; return a })(1)", "1"],
+				["(function() { return Object.getOwnPropertyNames(arguments) + ':' + Object.keys(arguments) + ':' + Object.prototype.toString.call(arguments) })(1, 2)", "0,1,length,callee:0,1:[object Arguments]"],
+				["(function() { return [...arguments, arguments[5], arguments.callee.length].join() })(1, 2)", "1,2,,0"]
+			];
+			for (c in cases) equals(value("String(" + c[0] + ")"), c[1]);
+		});
+		test("built-ins the interpreter runs itself", () -> {
+			var cases = [
+				["(function() { return Math.max.apply(null, arguments) })(3, 9, 4)", "9"],
+				["(function(a) { arguments.length = 1; return Math.max.apply(null, arguments) })(3, 9)", "3"],
+				["Math.max.apply(null, [1, , 3])", "NaN"],
+				["((...a) => a.length).apply(null, {length: 2})", "2"],
+				["(function(a, b) { return this + a + b }).apply('x', ['y', 1])", "xy1"],
+				["(function() { return arguments.length }).apply(null, Array.from({length: 1000}, (_, i) => i))", "1000"],
+				["(function(a, b, c) { let s = 0; for (const x of arguments) s += x; return s + c }).apply(null, Array.from({length: 600}, (_, i) => i))", "179702"],
+				["(function() { 'use strict'; return this }).call()", "undefined"],
+				["(function() { 'use strict'; return this }).apply()", "undefined"],
+				["1 / Math.max(-0, 0) + ':' + 1 / Math.min(0, -0) + ':' + 1 / Math.max(-0, -0) + ':' + 1 / Math.min(0, 0)", "Infinity:-Infinity:-Infinity:Infinity"],
+				["[Math.max(1, NaN), Math.min(NaN, 1), Math.max(2, 3), Math.min(2, 3), Math.max(5, '7'), Math.max()]", "NaN,NaN,3,2,7,-Infinity"],
+				["[Object.is(0, -0), Object.is(NaN, NaN), Object.is('a' + 1, 'a1'), Object.is(1, '1'), Object.is(null, undefined), Object.is()]", "false,true,true,false,false,true"],
+				["[isNaN(NaN), isNaN(1), isNaN('x'), isFinite(1), isFinite(1 / 0), isFinite(NaN), isFinite('1')]", "true,false,true,true,false,false,true"],
+				["[Array.isArray([]), Array.isArray(new Proxy([], {})), Array.isArray({}), Array.isArray(1), Array.isArray()]", "true,true,false,false,false"],
+				["var h = {}.hasOwnProperty; [h.call({a: 1}, 'a'), h.call([1], '0'), h.call(h, 'name'), h.call('ab', 1), h.call({1: 1}, 1), h.call(new Proxy({a: 1}, {}), 'a')]", "true,true,true,true,true,true"],
+				["var a = new Array(3); a[0] = 'x'; a[1] = 1; a[2] = {}; a[4] = 2; [a.length, a[3], a[9], a[-1], 3 in a]", "5,,,,false"],
+				["var o = {}; for (var k of ['b', '1', 'a', '__proto__']) o[k] = k == '__proto__' ? null : k; Object.keys(o) + ':' + Object.getPrototypeOf(o)", "1,b,a:null"],
+				["class A { static get [Symbol.species]() { return this.n } } class B extends A { static n = 4 } var s = Symbol.species; B[s]", "4"],
+				["var k = 'toString', p = {get v() { return this.n }}, o = Object.create(p); o.n = 3; var v = 'v', no = 'no'; [o[k] === Object.prototype.toString, o[v], o[no], 'abc'[1], 'abc'[5]]", "true,3,,b,"]
+			];
+			for (c in cases) equals(value("(function() { " + (c[0].lastIndexOf("; ") > 0 && !StringTools.startsWith(c[0], "(") ? c[0].substr(0, c[0].lastIndexOf("; ") + 2) + "return String(" + c[0].substr(c[0].lastIndexOf("; ") + 2) + ")" : "return String(" + c[0] + ")") + " })()"), c[1]);
+		});
+		test("charCodeAt and array writes in compiled code", () -> {
+			var sum = "(function() { function f(s, i) { return s.charCodeAt(i) } var out = []; for (var n = 0; n < 200; n++) f('abc', n % 3); ";
+			equals(value(sum + "return [f('abc', 1), f('\u00e9x', 0), f('\u4e2dx', 0), f('a\u4e2d', 0), f('abc', 3), f('abc', -1), f('abc', 1.5), f('abc', NaN), f('', 0), f(new String('b'), 0), f({charCodeAt: i => i}, 7)].join() })()"),
+				"98,233,20013,97,NaN,NaN,98,97,NaN,98,7");
+			// (the methods changed: a page's are unfrozen so)
+			Builtins.unfreeze();
+			equals(value("(function() { function f(a, i, v) { a[i] = v; a.push(i); return a.pop() } var a = [], b = new Array(200); for (var i = 0; i < 200; i++) { f(a, i, {}); f(b, i, i) } return a.length + ':' + b.length + ':' + b[199] })()"), "200:200:199");
+			equals(value("(function() { function f(a, i) { a[i] = i; return a[i] } for (var i = 0; i < 200; i++) f([0, 1], 2); Object.defineProperty(Array.prototype, '2', {get: () => 'got', set(v) {}, configurable: true}); var r = f([0, 1], 2) + ':' + [0, 1][2]; delete Array.prototype[2]; return r + ':' + f([0, 1], 2) })()"), "got:got:2");
+			equals(value("(function() { function f(a, i) { return a[i] } for (var i = 0; i < 200; i++) f([0, 1], 2); Array.prototype[2] = 'up'; var r = f([0, 1], 2); Array.prototype.length = 0; return r + ':' + f([0, 1], 2) })()"), "up:undefined");
+		});
+		test("new properties in compiled code", () -> {
+			equals(value("(function() { function P(a, b) { this.a = a; this.b = b; this.c = 1.5; this.d = -0; this.e = 'e'; this.f = null } var r; for (var i = 0; i < 5000; i++) { var o = new P(i, {i}); if (i % 1000 == 999) r = [o.a, o.b.i, o.c, 1 / o.d, o.e, o.f, Object.keys(o)] } return String(r) })()"),
+				"4999,4999,1.5,-Infinity,e,,a,b,c,d,e,f");
+			equals(value("(function() { function f(i) { return {i, s: 't' + i, o: {i: [i]}, n: 1e6, u: undefined, z: -0} } var all = []; for (var i = 0; i < 20000; i++) { var o = f(i); if (i % 4000 == 0) all.push(o) } return all.map(o => [o.i, o.s, o.o.i[0], o.n, o.u, 1 / o.z].join()).join('|') })()"),
+				"0,t0,0,1000000,,-Infinity|4000,t4000,4000,1000000,,-Infinity|8000,t8000,8000,1000000,,-Infinity|12000,t12000,12000,1000000,,-Infinity|16000,t16000,16000,1000000,,-Infinity");
+			// (a setter above it, an object that takes none, one others inherit from)
+			equals(value("(function() { function P() { this.x = 1 } function f() { return new P() } for (var i = 0; i < 300; i++) f(); var got; Object.defineProperty(P.prototype, 'x', {set(v) { got = v }}); var o = f(); return got + ':' + Object.keys(o).length })()"), "1:0");
+			equals(value("(function() { function f(o) { o.x = 1; return o } for (var i = 0; i < 300; i++) f({}); return Object.keys(f(Object.preventExtensions({}))).length })()"), "0");
+			equals(value("(function() { function add(o) { o.x = 1 } function get(o) { return o.x } var p, o; for (var i = 0; i < 300; i++) { p = {}; o = Object.create(p); get(o); add(p) } return get(o) })()"), "1");
+		});
 	});
 }

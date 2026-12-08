@@ -64,6 +64,7 @@ class Modules {
 		registry = new Map();
 		mapState.clear();
 		Resolve.resetCaches();
+		CodeCache.clear();
 	}
 
 	// Evaluate module operations with a worker's own registry and loader.
@@ -137,10 +138,13 @@ class Modules {
 		var m = new Module(url);
 		registry.set(url, m);
 		try {
-			var fd = Parser.program(src, Parser.MODULE);
-			fd.url = url;
-			m.def = fd.module;
-			m.code = Resolve.create(fd, src);
+			if (Run.currentRealm != null) m.code = CodeCache.get(src, Parser.MODULE, url, null, def -> m.def = def);
+			else {
+				var fd = Parser.program(src, Parser.MODULE);
+				fd.url = url;
+				m.def = fd.module;
+				m.code = Resolve.create(fd, src);
+			}
 		} catch (e:Dynamic) {
 			registry.remove(url);
 			// (which module: its URL with the error's line)
