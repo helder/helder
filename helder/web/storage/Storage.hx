@@ -48,6 +48,17 @@ class Storage {
 	// (a scope's: in memory, never read or written)
 	var memory = false;
 
+	// (a browser's, which keeps it for the page: each change told, its key null for a clear)
+	var changed:Null<(key:Null<String>, value:Null<String>) -> Void> = null;
+
+	@:noCompletion public static function hosted(values:Map<String, String>, changed:(key:Null<String>, value:Null<String>) -> Void):Storage {
+		var s = new Storage(LOCAL, "", false, true);
+		for (k => v in values)
+			s.values.set(k, v);
+		s.changed = changed;
+		return s;
+	}
+
 	// the stores open() gives while set (null: the platform's): a screen's of
 	// a story host (helder.engine.ui.ScreenContext, which sets it while current),
 	// each name's store in memory, kept for the run
@@ -172,11 +183,13 @@ class Storage {
 	public function setItem(key:String, value:String) {
 		if (values.get(key) == value) return;
 		values.set(key, value);
+		if (changed != null) changed(key, value);
 		write();
 	}
 
 	public function removeItem(key:String) {
 		if (!values.remove(key)) return;
+		if (changed != null) changed(key, null);
 		write();
 	}
 
@@ -189,6 +202,7 @@ class Storage {
 
 	public function clear() {
 		values.clear();
+		if (changed != null) changed(null, null);
 		write();
 	}
 

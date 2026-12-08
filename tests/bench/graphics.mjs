@@ -88,7 +88,7 @@ async function ended(proc) {
 }
 
 async function helder(url, dir, use) {
-	const proc = spawn(bin, ['--helder-web-content', '--no-net-proxy', `--frame-dir=${dir}`, `--site=${url}`], {stdio: ['pipe', 'pipe', 'ignore']})
+	const proc = spawn(bin, ['--helder-web-content', '--no-net-proxy', '--remote-debugging-port=0', `--frame-dir=${dir}`, `--site=${url}`], {stdio: ['pipe', 'pipe', 'ignore']})
 	const send = m => proc.stdin.write(JSON.stringify(m) + '\n')
 	let rest = '', devtools = null
 	proc.stdin.on('error', () => {})

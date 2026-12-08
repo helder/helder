@@ -11,7 +11,6 @@ import helder.core.async.Async;
 import helder.engine.css.CssUrl;
 import helder.web.async.http.Client;
 import helder.web.streams.Compression;
-import engine.Protocol.CmdNetRes;
 
 using StringTools;
 
@@ -117,11 +116,12 @@ class NetworkService {
 	// Per-top-level-site storage & partitioned cookie jar:
 	// topSite -> (lowercase domain -> entries keyed uniquely by (domain, path, name))
 	public final siteStore:SiteStore;
+	public final local:LocalStores;
 	final cookiesBySite = new Map<String, Map<String, Array<CookieEntry>>>();
 	final loadedSites = new Map<String, Bool>();
 	var lastCookieCreated:Float = 0.0;
 
-	// In-flight deduplication: normalized URL -> awaiting continuations
+	// In-flight deduplication: cache key -> awaiting continuations
 	final inflight = new Map<String, Array<IContinuation<NetResponse>>>();
 
 	// Concurrency semaphore (high-priority queue for Document/Stylesheet/Script)
@@ -136,6 +136,7 @@ class NetworkService {
 		this.maxSingleEntryBytes = Std.int(Math.min(16 * 1024 * 1024, maxCacheBytes));
 		this.diskCacheDir = resolveDiskCacheDir();
 		this.siteStore = siteStore != null ? siteStore : SiteStore.shared;
+		this.local = new LocalStores(this.siteStore);
 	}
 
 	public function clearCache():Void {
@@ -190,22 +191,22 @@ class NetworkService {
 	}
 
 	// Converts a NetResponse into a Protocol `net_res` IPC command payload.
-	public static function toNetRes(rid:Int, res:NetResponse):CmdNetRes {
-		var b64:Null<String> = res.bytes != null ? Base64.encode(res.bytes) : null;
-		return Protocol.cmdNetRes(rid, res.ok, res.status, res.ct, res.finalUrl, b64, res.err != "" ? res.err : null, res.cd);
-	}
 
 	// Fetches a URL through the centralized cache, cookie store, deduplicator, and semaphore.
-	@:coroutine public function fetchAsync(url:String, kind:String = "Other", nocache:Bool = false, ?initiatorSite:String, ?nav:Navigation):NetResponse {
+	@:coroutine public function fetchAsync(url:String, kind:String = "Other", nocache:Bool = false, ?initiatorSite:String, ?nav:Navigation, ?top:String):NetResponse {
 		// (a form's POST is its own: never another's answer)
 		if (nav?.body != null) nocache = true;
-		var key = normalizeCacheKey(url);
-		if (key == "") {
+		var at = normalizeCacheKey(url);
+		if (at == "") {
 			return fail(url, "empty url");
 		}
 		if (kind == "Font" && isSkippedFontUrl(url)) {
-			return fail(key, "unsupported font format");
+			return fail(at, "unsupported font format");
 		}
+		// (each top site its own cache, as its cookies: another's answers are not found there)
+		if (top == null) top = kind == "Document" || initiatorSite == null ? "" : SiteStore.topSiteOf(initiatorSite);
+		if (top == "") top = SiteStore.topSiteOf(at);
+		var key = partitioned(top, at);
 
 		// 1. Cache lookup (bypassed on nocache / reload): RAM LRU -> persistent disk cache
 		if (!nocache) {
@@ -215,7 +216,7 @@ class NetworkService {
 			var diskHit = diskCacheGet(key);
 			if (diskHit != null) {
 				cachePut(key, diskHit);
-				maybePreloadFromResponse(kind, diskHit);
+				maybePreloadFromResponse(kind, diskHit, top);
 				return diskHit;
 			}
 
@@ -237,22 +238,22 @@ class NetworkService {
 			acquired = true;
 			// (all of it, its body too: a slow line's, a release's or a file's)
 			var timeoutSecs = kind == "update" || kind == "download" ? 1800.0 : 60.0;
-			outcome = try Async.timeout(timeoutSecs, _ -> doFetch(key, kind, initiatorSite, nav)) catch (e:CancellationException) {
+			outcome = try Async.timeout(timeoutSecs, _ -> doFetch(at, kind, initiatorSite, nav, top)) catch (e:CancellationException) {
 				if (e is helder.core.async.Async.TimeoutException) {
-					failOutcome(key, "request timeout");
+					failOutcome(at, "request timeout");
 				} else {
 					throw e;
 				}
 			} catch (e:Dynamic) {
-				failOutcome(key, Std.string(e));
+				failOutcome(at, Std.string(e));
 			};
 		} catch (e:CancellationException) {
 			if (acquired) releaseSlot();
-			if (!nocache) finishInflight(key, fail(key, "cancelled"));
+			if (!nocache) finishInflight(key, fail(at, "cancelled"));
 			throw e;
 		} catch (e:Dynamic) {
 			if (acquired) releaseSlot();
-			var errRes = fail(key, Std.string(e));
+			var errRes = fail(at, Std.string(e));
 			if (!nocache) finishInflight(key, errRes);
 			return errRes;
 		}
@@ -267,13 +268,16 @@ class NetworkService {
 					diskCachePut(key, res, outcome.etag, outcome.maxAge);
 				}
 			}
-			maybePreloadFromResponse(kind, res);
+			maybePreloadFromResponse(kind, res, top);
 		}
 		if (!nocache) finishInflight(key, res);
 		return res;
 	}
 
-	function maybePreloadFromResponse(kind:String, res:NetResponse):Void {
+	static inline function partitioned(top:String, key:String):String
+		return key == "" ? "" : '$top $key';
+
+	function maybePreloadFromResponse(kind:String, res:NetResponse, top:String):Void {
 		if (!res.ok || res.bytes == null || res.bytes.length == 0) return;
 		if (kind == "Document" && isHtmlDocument(res.ct, res.finalUrl)) {
 			var scanLen = res.bytes.length > PRELOAD_SCAN_BYTES ? PRELOAD_SCAN_BYTES : res.bytes.length;
@@ -290,7 +294,7 @@ class NetworkService {
 			if (cssStr != null && cssStr.length > 0) {
 				var cssUrl = res.finalUrl;
 				Async.launch(_ -> {
-					try preloadScanCss(cssUrl, cssStr) catch (_:Dynamic) {}
+					try preloadScanCss(cssUrl, cssStr, top) catch (_:Dynamic) {}
 				});
 			}
 		}
@@ -311,7 +315,7 @@ class NetworkService {
 			}
 		}
 
-		var docKey = normalizeCacheKey(finalUrl);
+		var docKey = normalizeCacheKey(finalUrl), top = SiteStore.topSiteOf(finalUrl);
 		var docIsFile = finalUrl.toLowerCase().startsWith("file://");
 		var seen = new Map<String, Bool>();
 		seen.set(docKey, true);
@@ -336,7 +340,7 @@ class NetworkService {
 			if (!allowedScheme) return false;
 
 			seen.set(subKey, true);
-			if (cacheMap.exists(subKey) || inflight.exists(subKey)) return true;
+			if (cacheMap.exists(partitioned(top, subKey)) || inflight.exists(partitioned(top, subKey))) return true;
 			queue.push({url: resolved, kind: subKind});
 			return true;
 		}
@@ -405,7 +409,7 @@ class NetworkService {
 
 	// ---- CSS Preload Scanner (@import + @font-face) ----
 
-	function preloadScanCss(cssUrl:String, cssStr:String):Void {
+	function preloadScanCss(cssUrl:String, cssStr:String, top:String):Void {
 		var cleaned = stripCssComments(cssStr);
 		var cssKey = normalizeCacheKey(cssUrl);
 		var cssIsFile = cssUrl.toLowerCase().startsWith("file://");
@@ -432,7 +436,7 @@ class NetworkService {
 			if (!allowedScheme) return false;
 
 			seen.set(subKey, true);
-			if (cacheMap.exists(subKey) || inflight.exists(subKey)) return true;
+			if (cacheMap.exists(partitioned(top, subKey)) || inflight.exists(partitioned(top, subKey))) return true;
 			queue.push({url: resolved, kind: subKind});
 			return true;
 		}
@@ -495,7 +499,7 @@ class NetworkService {
 			var subUrl = item.url;
 			var subKind = item.kind;
 			Async.launch(_ -> {
-				try fetchAsync(subUrl, subKind, false, cssUrl) catch (_:Dynamic) {}
+				try fetchAsync(subUrl, subKind, false, cssUrl, null, top) catch (_:Dynamic) {}
 			});
 		}
 	}
@@ -630,9 +634,9 @@ class NetworkService {
 		}
 	}
 
-	@:coroutine function doFetch(url:String, kind:String, initiatorSite:Null<String>, nav:Null<Navigation>):FetchOutcome {
+	@:coroutine function doFetch(url:String, kind:String, initiatorSite:Null<String>, nav:Null<Navigation>, top:String):FetchOutcome {
 		if (url.startsWith("file://")) {
-			var path = StringTools.urlDecode(url.substr(7));
+			var path = helder.web.host.Remote.path(url);
 			return try {
 				var bytes = sys.io.File.getBytes(path);
 				{
@@ -644,7 +648,7 @@ class NetworkService {
 						bytes: bytes,
 						err: ""
 					},
-					noStore: false,
+					noStore: true,
 					maxAge: 0.0,
 					etag: ""
 				};
@@ -675,12 +679,11 @@ class NetworkService {
 				}
 			}
 
-			var reqTopSite = (kind != "Document" && curInitiator != null && curInitiator != "")
-				? SiteStore.topSiteOf(curInitiator)
-				: SiteStore.topSiteOf(u);
-			if (reqTopSite == "") reqTopSite = SiteStore.topSiteOf(u);
+			// (a page goes where its redirects lead, what is in it stays with it)
+			var reqTopSite = kind == "Document" ? SiteStore.topSiteOf(u) : top;
 
-			var cookieHdr = cookieHeaderFor(u, true, reqTopSite, nav == null || !nav.foreign(u) ? "" : body != null || nav.embedded ? "POST" : "GET");
+			var foreign = nav != null ? (!nav.foreign(u) ? "" : body != null || nav.embedded ? "POST" : "GET") : foreignTo(u, initiatorSite);
+			var cookieHdr = cookieHeaderFor(u, true, reqTopSite, foreign);
 			if (cookieHdr != "") headers.set("Cookie", cookieHdr);
 
 			var r = Client.request(u.split("#")[0], {
@@ -698,6 +701,7 @@ class NetworkService {
 				// (307 and 308 send the form again, the others ask for a page)
 				if (r.status != 307 && r.status != 308) body = null;
 				var next = CssUrl.resolve(u, loc);
+				if (!~/^https?:\/\//i.match(next)) return failOutcome(u, "a redirect out of the web");
 				if (nav != null && originOf(next) != originOf(u) && originOf(u) != originOf(nav.initiator)) tainted = true;
 				u = next;
 				continue;
@@ -928,7 +932,7 @@ class NetworkService {
 
 	// ---- Cookie store & JS document.cookie sync API ----
 
-	// foreign: the method another site's page navigates here with ("": not another's)
+	// foreign: the method another site's page navigates here with ("": not another's; FETCH: asks for what is in it)
 	@:typescript public function cookieHeaderFor(url:String, includeHttpOnly:Bool = true, ?topSite:String, foreign:String = ""):String {
 		var host = SiteKey.hostOf(url);
 		if (host == null || host == "") return "";
@@ -995,12 +999,16 @@ class NetworkService {
 		return pairs.join("; ");
 	}
 
+	// (in another site's page: SameSite=None alone)
+	public static function foreignTo(url:String, initiator:Null<String>):String
+		return initiator == null || initiator == "" || SiteKey.ofUrl(initiator) == SiteKey.ofUrl(url) ? "" : "FETCH";
+
 	static function goesForeign(c:CookieEntry, method:String, now:Float):Bool
 		return switch c.sameSite ?? "" {
 			case "none": true;
 			case "strict": false;
 			case "lax": method == "GET";
-			case _: method == "GET" || now * 1000.0 - (c.createdAt ?? 0.0) < LAX_POST_MS;
+			case _: method == "GET" || method == "POST" && now * 1000.0 - (c.createdAt ?? 0.0) < LAX_POST_MS;
 		}
 
 	// (a program on this machine is as good as https, as browsers have it)
@@ -1407,7 +1415,7 @@ class NetworkService {
 
 	function diskCacheGet(key:String):Null<NetResponse> {
 		#if sys
-		if (diskCacheDir == "" || !isHttpUrl(key)) return null;
+		if (diskCacheDir == "" || !isHttpUrl(key.substr(key.indexOf(" ") + 1))) return null;
 		try {
 			var hash = Sha256.encode(key);
 			var metaPath = '$diskCacheDir/$hash.meta';
@@ -1447,7 +1455,7 @@ class NetworkService {
 	function diskCachePut(key:String, res:NetResponse, etag:String, maxAge:Float):Void {
 		#if sys
 		if (!res.ok || res.status != 200 || res.bytes == null || res.bytes.length > MAX_DISK_ENTRY_BYTES) return;
-		if (maxAge <= 0 || !isHttpUrl(key)) return;
+		if (maxAge <= 0 || !isHttpUrl(key.substr(key.indexOf(" ") + 1))) return;
 		if (!ensureDiskCacheDir()) return;
 		try {
 			var hash = Sha256.encode(key);

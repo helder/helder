@@ -294,6 +294,7 @@ async function runHelder(probePath, url, timeoutMs, quiet) {
 	const proc = spawn(probePath, [
 		"--helder-web-content",
 		"--no-net-proxy",
+		"--remote-debugging-port=0",
 		`--frame-dir=${frameDir}`,
 		`--site=${url}`,
 	], { stdio: ["pipe", "pipe", "pipe"] });

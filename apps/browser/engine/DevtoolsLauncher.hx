@@ -18,11 +18,14 @@ class DevtoolsLauncher {
 
 	public function new() {}
 
-	public function open(port:Int, targetId:String, tabId:Int) {
-		if (port <= 0) return;
-		var host = '127.0.0.1:$port';
-		var devtoolsUrl = targetId != "" ? 'devtools://devtools/bundled/inspector.html?ws=$host/devtools/page/$targetId' : 'devtools://devtools/bundled/inspector.html';
-		var fallbackUrl = targetId != "" ? 'http://$host/devtools/inspector.html?ws=$host/devtools/page/$targetId' : 'http://$host/devtools/inspector.html';
+	// address: a DevtoolsRelay's
+	public function open(address:String, tabId:Int) {
+		#if helder.headless
+		// (no window to open one beside: where it is, for what drives the run)
+		Sys.println('devtools: ws://$address');
+		#else
+		var devtoolsUrl = 'devtools://devtools/bundled/inspector.html?ws=$address';
+		var fallbackUrl = 'http://${address.split("/")[0]}/devtools/inspector.html?ws=$address';
 
 		var chrome = findChromiumBinary();
 		if (chrome != null) {
@@ -30,6 +33,7 @@ class DevtoolsLauncher {
 			return;
 		}
 		helder.app.os.Script.openUrl(fallbackUrl);
+		#end
 	}
 
 	public function close() {
@@ -188,7 +192,7 @@ class DevtoolsLauncher {
 	}
 	#else
 	public function new() {}
-	public function open(port:Int, targetId:String, tabId:Int) {}
+	public function open(address:String, tabId:Int) {}
 	public function close() {}
 	#end
 }

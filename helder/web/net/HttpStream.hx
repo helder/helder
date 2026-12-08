@@ -11,14 +11,14 @@ class HttpStream {
 	public final status:Int;
 	public final headers:Map<String, String>;
 
-	final connection:Connection;
+	final connection:Null<Connection>;
 	final chunked:Bool;
 	// (what is left of the chunk or the body; -1: until the end)
 	var left:Int;
 	var first = true;
 	final buf = Bytes.alloc(16384);
 
-	function new(connection:Connection, status:Int, headers:Map<String, String>) {
+	function new(connection:Null<Connection>, status:Int, headers:Map<String, String>) {
 		this.connection = connection;
 		this.status = status;
 		this.headers = headers;
@@ -28,6 +28,8 @@ class HttpStream {
 	}
 
 	@:coroutine public static function get(url:Url, headers:Array<Array<String>>, ?ca:String):HttpStream {
+		var host = NetHost.NetHosts.current;
+		if (host != null) return host.events(url, headers).await();
 		var c = Connection.open(url, ca);
 		try {
 			c.get(url, headers);

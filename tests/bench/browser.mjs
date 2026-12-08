@@ -771,7 +771,7 @@ function spawnProbe(siteUrl, label) {
 	fs.mkdirSync(frameDir, { recursive: true });
 
 	const proc = spawn(PROBE_BIN, [
-		"--helder-web-content", "--no-net-proxy",
+		"--helder-web-content", "--no-net-proxy", "--remote-debugging-port=0",
 		`--frame-dir=${frameDir}`,
 		`--site=${siteUrl}`
 	], { stdio: ["pipe", "pipe", "pipe"] });

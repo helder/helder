@@ -542,7 +542,7 @@ function startBrowser() {
 					closeFindBar();
 				}
 			}
-			if (openDevtoolsOnStart && next.devtoolsPort > 0) {
+			if (openDevtoolsOnStart && next.pid > 0 && !next.loading) {
 				openDevtoolsOnStart = false;
 				session.openDevtools();
 			}
@@ -840,7 +840,7 @@ function startBrowser() {
 						run: () => cur.view.setJsEnabled(!cur.state().jsEnabled)
 					}
 				: null,
-			cur && (cur.state().devtoolsPort ?? 0) > 0
+			cur && cur.state().pid > 0
 				? {
 						id: "act-devtools",
 						group: "Actions",
@@ -1215,7 +1215,7 @@ function startBrowser() {
 							zoomPercent={zoomPercent}
 							showFullAddress={showFullAddress}
 							jsEnabled={() => activeState()?.jsEnabled ?? initialJs}
-							canOpenDevtools={() => (activeState()?.devtoolsPort ?? 0) > 0}
+							canOpenDevtools={() => (activeState()?.pid ?? 0) > 0}
 							clearOnClose={clearOnClose}
 							trustedSites={trustedSites}
 							faviconRev={faviconRev}

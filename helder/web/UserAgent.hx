@@ -41,7 +41,8 @@ class UserAgent {
 			contentType: options?.contentType,
 			followRedirects: options?.followRedirects,
 			ca: options?.ca,
-			kind: options?.kind
+			kind: options?.kind,
+			credentials: options?.credentials
 		};
 	}
 }

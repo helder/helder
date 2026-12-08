@@ -15,6 +15,8 @@ class Navigation {
 	// (null: a GET)
 	public var body:Null<Bytes> = null;
 	public var contentType = "";
+	// its document, where one process asked for it and a redirect made it another's
+	public var answer:Null<NetworkService.NetResponse> = null;
 
 	// Fetch's "serializing a request origin": null once a redirect left the origin it went to for a third
 	public function origin(tainted:Bool):String {

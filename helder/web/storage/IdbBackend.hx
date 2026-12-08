@@ -100,7 +100,18 @@ interface IdbBackend {
 	function close():Void;
 }
 
+// Who keeps the databases where the program has no disk: a browser's
+// content process asks the browser. dir: what setStorageDir was given
+interface IdbHost {
+	function open(dir:String, db:String):IdbBackend;
+	function version(dir:String, db:String):Int64;
+	function delete(dir:String, db:String):Void;
+	function list(dir:String):Array<{name:String, version:Int64}>;
+}
+
 class IdbBackendTools {
+	public static var host:Null<IdbHost> = null;
+
 	public static function encodeKeyPath(kp:Null<IdbKeyPath>):Null<String> {
 		if (kp == null) return null;
 		return switch kp {
@@ -138,6 +149,7 @@ class IdbBackendTools {
 	}
 
 	public static function open(storageDir:Null<String>, dbName:String, forceMemory = false):IdbBackend {
+		if (!forceMemory && host != null && storageDir != null) return host.open(storageDir, dbName);
 		if (!forceMemory && Sqlite.available()) {
 			return new SqliteIdbBackend(storageDir, dbName);
 		}
@@ -145,6 +157,7 @@ class IdbBackendTools {
 	}
 
 	public static function readDiskVersion(storageDir:Null<String>, dbName:String):Int64 {
+		if (host != null && storageDir != null) return host.version(storageDir, dbName);
 		if (storageDir == null || !Sqlite.available()) return Int64.ofInt(0);
 		#if sys
 		var path = dbFilePath(storageDir, dbName);
@@ -168,6 +181,7 @@ class IdbBackendTools {
 
 	public static function deleteFiles(storageDir:Null<String>, dbName:String):Void {
 		if (storageDir == null) return;
+		if (host != null) return host.delete(storageDir, dbName);
 		#if sys
 		var base = dbFilePath(storageDir, dbName);
 		for (p in [base, base + "-wal", base + "-shm"]) {
@@ -180,6 +194,7 @@ class IdbBackendTools {
 
 	public static function listDiskDatabases(storageDir:Null<String>):Array<{name:String, version:Int64}> {
 		var out:Array<{name:String, version:Int64}> = [];
+		if (host != null && storageDir != null) return host.list(storageDir);
 		if (storageDir == null || !Sqlite.available()) return out;
 		#if sys
 		if (!sys.FileSystem.exists(storageDir) || !sys.FileSystem.isDirectory(storageDir)) return out;

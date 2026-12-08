@@ -55,17 +55,19 @@ class WebSocketClient {
 	public var code(default, null) = 1005;
 	public var reason(default, null) = "";
 
-	final connection:Connection;
+	final connection:Null<Connection>;
 	final lock = new Lock();
 	final decoder = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
 	var closing = false;
 
-	function new(connection:Connection, protocol:String) {
+	function new(connection:Null<Connection>, protocol:String) {
 		this.connection = connection;
 		this.protocol = protocol;
 	}
 
 	@:coroutine public static function open(url:Url, ?options:WebSocketOptions):WebSocketClient {
+		var host = NetHost.NetHosts.current;
+		if (host != null) return host.socket(url, options).await();
 		var protocols = options?.protocols ?? [];
 		var key = Base64.encode(Entropy.bytes(16));
 		var headers = [

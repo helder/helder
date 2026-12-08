@@ -74,7 +74,8 @@ private typedef NetProxyReply = {
 	cd:String,
 	url:String,
 	bytes:Null<Bytes>,
-	err:String
+	err:String,
+	?reply:Dynamic
 }
 
 private class PageSlot {
@@ -124,9 +125,9 @@ private class PageSlot {
 	public final frames:Array<Task<Void>> = [];
 	public var pendingModules = 0;
 	public var syncedCookies:String = "";
-	public var storageDir:String = "";
-	public var storageDirBound:String = "";
-	public var storageScope:Null<Map<String, Storage>> = null;
+	// (whose storage it has, as the browser says: "", in memory)
+	public var origin:String = "";
+	public final storageScope = new Map<String, Storage>();
 	public var lastDownMods:Int = 0;
 	public var auxPressedLink:Null<Element> = null;
 	public var lastCursor:String = "default";
@@ -167,11 +168,31 @@ private class PageSlot {
 // resource fetching via browser-process NetworkService, and Software fallback.
 class ContentProcess {
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-	public static function start(frameDir:String, useNetProxy:Bool = true):Void {
+	// sandbox: shut in before anything is read. check: what that leaves is tried, not served (Sandbox.check:
+	// "port:file")
+	public static function start(frameDir:String, useNetProxy:Bool, sandbox:Bool, check:String):Void {
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
+		if (sandbox && WinSandbox.level() == "") Sys.exit(WinSandbox.run(frameDir));
+		#end
+		var confinement = "";
+		if (sandbox) try confinement = Sandbox.enter(frameDir) catch (e:Dynamic) {
+			Sys.stderr().writeString('helder: no sandbox: ${Std.string(e)}\n');
+			Sys.exit(1);
+		}
+		if (check != "") {
+			#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
+			WinSandbox.ready();
+			#end
+			var colon = check.indexOf(":");
+			Sys.println(haxe.Json.stringify({confinement: confinement, through: Sandbox.check(frameDir, check.substr(colon + 1), Std.parseInt(check) ?? 0)}));
+			return;
+		}
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || (!hxmc.target && helder.os == "macos"))
-		suppressMacDockIcon();
+		// (confined, it reaches no Dock)
+		if (!sandbox) suppressMacDockIcon();
 		#end
 		var runner = new ContentProcess(frameDir, useNetProxy, JsonLineTransport.stdout());
+		runner.confinement = confinement;
 		runner.run();
 	}
 
@@ -194,13 +215,13 @@ class ContentProcess {
 	final useNetProxy:Bool;
 	final transport:Transport;
 
+	var confinement = "";
 	final pages = new Map<Int, PageSlot>();
 	final pendingCmds:Array<Dynamic> = [];
 
 	// Pending IPC network requests: rid -> awaiting continuation
 	var nextRid = 1;
 	final netWaiters = new Map<Int, IContinuation<NetProxyReply>>();
-	final fetchWaiters = new Map<Int, IContinuation<helder.web.async.http.Client.Reply>>();
 
 	#if !helder.soft
 	var device:Null<Device> = null;
@@ -397,18 +418,17 @@ class ContentProcess {
 		Iframes.fetch = frameLater;
 		#end
 		if (useNetProxy) {
-			helder.web.fetch.Fetch.transport = (url, opt) -> Async.launch(_ -> fetchHttpProxy(url, opt));
-			helder.web.fetch.Fetch.cookieHeader = (url, method, sameOrigin) -> Async.launch(_ -> {
-				var pid = activeJsPage != null ? activeJsPage.id : firstPageId();
-				if (pid <= 0) return "";
-				var r = fetchProxy(pid, url, sameOrigin ? "Cookie" : 'Cookie:$method', false);
-				return r.ok && r.bytes != null ? r.bytes.toString() : "";
-			});
-			helder.web.fetch.Fetch.cookieStore = (url, setCookies) -> {
-				var pid = activeJsPage != null ? activeJsPage.id : firstPageId();
-				if (pid <= 0) return;
-				for (raw in setCookies) emit(Protocol.evtCookieResp(pid, url, raw));
-			};
+			net = new NetProxy(scriptPageId, msg -> emit(msg), msg -> Async.launch(_ -> {
+				msg.rid = nextRid++;
+				emit(msg);
+				var r = reply(msg.rid);
+				return {reply: r.reply ?? {ok: false, err: r.err}, body: r.bytes};
+			}));
+			helder.web.net.NetHost.NetHosts.current = net;
+			helder.web.async.http.Client.host = net.request;
+			#if helder.eval
+			helder.web.storage.IdbBackend.IdbBackendTools.host = new RemoteIdb.RemoteIdbHost(askIdb);
+			#end
 		}
 		MediaController.onWake = () -> wake();
 		MediaController.fetchUrl = (doc, url, done) -> fetchMediaAsync(doc, url, done);
@@ -446,7 +466,67 @@ class ContentProcess {
 			return !running;
 		});
 		#end
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
+		// (no GPU with the least rights: the level below may have one)
+		if (WinSandbox.level() == "restricted" && !hasGpu()) Sys.exit(3);
+		WinSandbox.ready();
+		#end
+		if (useNetProxy) emit({t: "sandbox", how: confinement});
+		#if !helder.soft
+		if (confinement != "" && Sys.args().contains("--site=" + SiteProcess.SPARE)) try warm() catch (_:haxe.Exception) {}
+		#end
 		Async.run(_ -> mainLoop());
+	}
+
+	var net:Null<NetProxy> = null;
+
+	function scriptPageId():Int
+		return #if helder.eval activeJsPage != null ? activeJsPage.id : #end firstPageId();
+
+	// ---- the browser's messages, read on a thread of their own: a script that waits for an answer (askIdb)
+	// gets it while the loop stands still ----
+
+	final answers = new sys.thread.Deque<Null<Dynamic>>();
+	var nextAsk = 1;
+
+	function readInput():Void {
+		var loop = Loop.current();
+		loop.hold();
+		sys.thread.Thread.create(() -> {
+			var input = new haxe.io.BufferInput(Sys.stdin(), Bytes.alloc(65536));
+			try while (true) {
+				var cmd = Protocol.decode(input.readLine());
+				if (cmd == null) continue;
+				var n:Int = cmd.binLen ?? 0, body = n > 0 ? Bytes.alloc(n) : null;
+				if (body != null) input.readFullBytes(body, 0, n);
+				if (cmd.t == "sync") answers.add(cmd) else loop.post(() -> receive(cmd, body));
+			} catch (_:Dynamic) {}
+			answers.add(null);
+			loop.post(() -> {
+				loop.release();
+				running = false;
+				wake();
+				var c = inputEnd;
+				inputEnd = null;
+				if (c != null) c.resume(null, null);
+			});
+		});
+	}
+
+	var inputEnd:Null<IContinuation<Any>> = null;
+
+	function askIdb(wait:Bool, origin:String, db:String, op:String, args:Array<Null<String>>):Dynamic {
+		var id = wait ? nextAsk++ : 0;
+		emit({t: "idb", pid: scriptPageId(), id: id, origin: origin, db: db, op: op, args: args});
+		if (!wait) return null;
+		while (true) {
+			var r = answers.pop(true);
+			// (no browser any more)
+			if (r == null) Sys.exit(0);
+			if (r.id != id) continue;
+			if (r.err != null) throw new haxe.Exception(r.err);
+			return r.value;
+		}
 	}
 
 	inline function hasGpu():Bool {
@@ -463,10 +543,14 @@ class ContentProcess {
 
 	@:coroutine function mainLoop():Void {
 		#if helder.devtools
-		#if helder.eval
-		Realm.inspect();
-		#end
-		devtoolsPort = try helder.web.devtools.DevtoolsServer.listen(0) catch (_:Dynamic) 0;
+		// (the browser's tabs: its devtools come over the pipe, DevtoolsRelay)
+		var port = useNetProxy ? null : helder.web.devtools.DevtoolsServer.asked();
+		if (port != null) {
+			#if helder.eval
+			Realm.inspect();
+			#end
+			devtoolsPort = try helder.web.devtools.DevtoolsServer.listen(port) catch (_:Dynamic) 0;
+		}
 		#end
 
 		#if helder.eval
@@ -515,66 +599,16 @@ class ContentProcess {
 			}
 		});
 
-		// Stdin command reader: exits cleanly when parent closes stdin
-		var reader = new Reader(Process.input());
-		var line:Null<String>;
-		while (running && (line = try reader.readLine() catch (_:Dynamic) null) != null) {
-			var cmd = Protocol.decode(line);
-			if (cmd == null) continue;
-			var binLen:Int = cmd.binLen ?? 0;
-			var binBody:Null<Bytes> = binLen > 0 ? (try reader.readBytes(binLen) catch (_:Dynamic) null) : null;
-			var t:String = cmd.t;
-			// Handle latency-critical control messages immediately
-			if (t == "net_res") {
-				handleNetRes(cmd, binBody);
-				continue;
-			}
-			if (t == "fetch_res") {
-				handleFetchRes(cmd);
-				continue;
-			}
-			if (t == "cookie_sync") {
-				handleCookieSync(cmd);
-				continue;
-			}
-			if (t == "site_trust_state") {
-				handleSiteTrustCmd(cmd, cmd.clear == true);
-				continue;
-			}
-			if (t == "trust_site") {
-				handleSiteTrustCmd(cmd, false);
-				continue;
-			}
-			if (t == "forget_site") {
-				handleSiteTrustCmd(cmd, true);
-				continue;
-			}
-			if (t == "ack") {
-				var ps = pages.get(cmd.pid);
-				if (ps != null) {
-					var seq:Int = cmd.seq ?? 0;
-					if (seq > ps.lastAckSeq) ps.lastAckSeq = seq;
-					if (ps.blocked) wake();
-				}
-				continue;
-			}
-			if (t == "quit") {
-				running = false;
-				wake();
-				break;
-			}
-			pendingCmds.push(cmd);
-			wake();
-		}
+		readInput();
+		Async.suspendCancellable(cont -> {
+			inputEnd = cont;
+			return _ -> inputEnd = null;
+		});
 
 		running = false;
 		wake();
 
 		// Cancel pending network waiters
-		for (rid => cont in fetchWaiters) {
-			Async.resumeLater(cont, null, new haxe.Exception("Content process shutting down"));
-		}
-		fetchWaiters.clear();
 		for (rid => cont in netWaiters) {
 			Async.resumeLater(cont, {ok: false, status: 0, ct: "", cd: "", url: "", bytes: null, err: "shutdown"}, null);
 		}
@@ -598,6 +632,30 @@ class ContentProcess {
 		}
 		#end
 		transport.close();
+	}
+
+	function receive(cmd:Dynamic, body:Null<Bytes>):Void {
+		if (!running) return;
+		// Handle latency-critical control messages immediately
+		switch (cmd.t : String) {
+			case "net_res":
+				handleNetRes(cmd, body);
+			case "chan":
+				net?.event(cmd, body);
+			case "cookie_sync":
+				handleCookieSync(cmd);
+			case "storage":
+				handleStorage(cmd);
+			case "ack":
+				var ps = pages.get(cmd.pid);
+				if (ps == null) return;
+				var seq:Int = cmd.seq ?? 0;
+				if (seq > ps.lastAckSeq) ps.lastAckSeq = seq;
+				if (ps.blocked) wake();
+			case _:
+				pendingCmds.push(cmd);
+				wake();
+		}
 	}
 
 	function pageCount():Int {
@@ -680,10 +738,6 @@ class ContentProcess {
 				var ps = pages.get(cmd.pid ?? 0);
 				var u:String = cmd.url ?? "";
 				if (ps != null && u != "") {
-					if (cmd.storageDir != null) {
-						ps.storageDir = cmd.storageDir;
-						bindPageStorage(ps, false, false);
-					}
 					ps.nav = cmd.nav ?? 0;
 					startLoad(ps, u, false);
 				}
@@ -747,7 +801,7 @@ class ContentProcess {
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					bindPageStorage(ps, false, false);
+					bindPageStorage(ps);
 					ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
 					syncCursor(ps);
 				}
@@ -756,7 +810,7 @@ class ContentProcess {
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					bindPageStorage(ps, false, false);
+					bindPageStorage(ps);
 					var px:Float = cmd.x ?? 0.0;
 					var py:Float = cmd.y ?? 0.0;
 					var btn:Int = cmd.b ?? 1;
@@ -770,7 +824,7 @@ class ContentProcess {
 				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					bindPageStorage(ps, false, false);
+					bindPageStorage(ps);
 					var px:Float = cmd.x ?? 0.0;
 					var py:Float = cmd.y ?? 0.0;
 					var btn:Int = cmd.b ?? 1;
@@ -795,7 +849,7 @@ class ContentProcess {
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					bindPageStorage(ps, false, false);
+					bindPageStorage(ps);
 					ps.page.wheel(
 						cmd.x ?? 0.0,
 						cmd.y ?? 0.0,
@@ -812,7 +866,7 @@ class ContentProcess {
 				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					bindPageStorage(ps, false, false);
+					bindPageStorage(ps);
 					var mods:Int = cmd.m ?? 0;
 					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
 					ps.clip.text = cmd.clip;
@@ -851,7 +905,7 @@ class ContentProcess {
 			case "kup":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					bindPageStorage(ps, false, false);
+					bindPageStorage(ps);
 					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
 					if (k != 0) ps.page.keyUp(k, cmd.m ?? 0);
 				}
@@ -860,7 +914,7 @@ class ContentProcess {
 				var ps = pages.get(cmd.pid ?? 0);
 				var txt:String = cmd.text ?? "";
 				if (ps != null && txt != "") {
-					bindPageStorage(ps, false, false);
+					bindPageStorage(ps);
 					ps.page.textInput(txt);
 				}
 			case "find":
@@ -868,19 +922,23 @@ class ContentProcess {
 				if (ps != null) {
 					handleFind(ps, cmd.q ?? "", cmd.dir ?? 1, cmd.clear == true);
 				}
-			case "cookie_sync":
-				handleCookieSync(cmd);
-			case "site_trust_state":
-				handleSiteTrustCmd(cmd, cmd.clear == true);
-			case "trust_site":
-				handleSiteTrustCmd(cmd, false);
-			case "forget_site":
-				handleSiteTrustCmd(cmd, true);
-			case "quit":
-				#if helder.eval
-				IndexedDb.closeAll();
-				#end
-				running = false;
+			#if helder.devtools
+			case "cdp":
+				var client = devtools.get(cmd.cid), target = devtoolsTargets.get(cmd.pid);
+				if (client == null) {
+					if (target == null) return;
+					#if helder.eval
+					Realm.inspect();
+					#end
+					var pid:Int = cmd.pid, cid:Int = cmd.cid;
+					client = helder.core.dev.Agent.connect(text -> emit({t: "cdp", pid: pid, cid: cid, text: text}), helder.core.dev.Agent.find(target));
+					devtools.set(cid, client);
+				}
+				client.text(cmd.text);
+			case "cdp_end":
+				devtools.get(cmd.cid)?.close();
+				devtools.remove(cmd.cid);
+			#end
 			case _:
 		}
 	}
@@ -909,6 +967,11 @@ class ContentProcess {
 	}
 
 	// ---- Page lifecycle ----
+
+	#if helder.devtools
+	final devtoolsTargets = new Map<Int, String>();
+	final devtools = new Map<Int, helder.core.dev.Agent.Connection>();
+	#end
 
 	function createPage(cmd:Dynamic):Void {
 		var pid:Int = cmd.pid ?? 0;
@@ -964,6 +1027,8 @@ class ContentProcess {
 		var targetId = helder.app.ui.PageAgent.addPage(
 			page,
 			url -> {
+				// (the browser's to say where it goes)
+				if (useNetProxy) return emit(Protocol.evtLink(ps.id, url));
 				ps.nav = 0;
 				startLoad(ps, url, false);
 			},
@@ -974,9 +1039,8 @@ class ContentProcess {
 			() -> capturePage(ps),
 			() -> closePage(ps.id)
 		);
-		if (devtoolsPort > 0) {
-			emit(Protocol.evtDevtools(ps.id, devtoolsPort, targetId));
-		}
+		devtoolsTargets.set(pid, targetId);
+		if (devtoolsPort > 0) emit({t: "devtools", pid: pid, port: devtoolsPort, targetId: targetId});
 		#end
 	}
 
@@ -984,6 +1048,9 @@ class ContentProcess {
 		var ps = pages.get(pid);
 		if (ps == null) return;
 		pages.remove(pid);
+		#if helder.devtools
+		devtoolsTargets.remove(pid);
+		#end
 		cancelLoad(ps);
 		#if helder.eval
 		if (activeJsPage == ps) {
@@ -1023,7 +1090,7 @@ class ContentProcess {
 
 	function renderTick(due:Bool, now:Float):Bool {
 		#if helder.eval
-		if (activeJsPage != null) bindPageStorage(activeJsPage, false, false);
+		if (activeJsPage != null) bindPageStorage(activeJsPage);
 		#end
 		if (due) Clock.tick(now);
 
@@ -1091,6 +1158,46 @@ class ContentProcess {
 		return Color.rgb(s != null && s.css != null && s.css.dark() ? helder.engine.css.CssScheme.CANVAS : 0xFFFFFF);
 	}
 
+	#if !helder.soft
+	// (true: there is more to draw)
+	function drawInto(texture:Texture, page:Page, pw:Int, ph:Int, scale:Float, bg:Color):Bool {
+		var a = bg.a / 255.0, again = false;
+		device.frameInto(texture);
+		var enc = device.beginFrame();
+		if (enc != null) {
+			ClearValue.set(pass.colors[0], bg.r / 255.0 * a, bg.g / 255.0 * a, bg.b / 255.0 * a, a);
+			renderer.scale = scale;
+			renderer.tiles = true;
+			renderer.keep = false;
+			renderer.background = bg;
+			renderer.begin(pw, ph);
+			page.paint(renderer);
+			renderer.prepare(enc);
+			enc.beginPass(pass);
+			renderer.end(enc);
+			enc.endPass();
+			again = renderer.again;
+			device.endFrame();
+		}
+		device.frameInto(null);
+		return again;
+	}
+
+	// The spare draws once before it is asked: confined, it has no shader cache on disk (one another site's
+	// process could write to), and would compile its shaders at a page's first paint
+	function warm():Void {
+		if (device == null || renderer == null) return;
+		var page = Page.html(256, 256, helder.engine.dom.Dom.parse('<body style="background:linear-gradient(red,blue)"><p style="border:1px solid;border-radius:4px;box-shadow:0 1px 4px #0008">a</p><p style="filter:blur(2px)">a</p>'));
+		var made = device.createShared(256, 256);
+		if (made != null) {
+			page.update();
+			drawInto(made.texture, page, 256, 256, 1, Color.rgb(0xFFFFFF));
+			device.destroyTexture(made.texture);
+		}
+		page.dispose();
+	}
+	#end
+
 	function renderPage(ps:PageSlot, force:Bool, ?now:Float):Bool {
 		if (!force && !ps.visible) return false;
 		// Don't emit blank placeholder frames while initial navigation is still fetching HTML/CSS
@@ -1143,25 +1250,7 @@ class ContentProcess {
 			}
 			if (slot != null) {
 				ps.ringIdx = (idx + 1) & 1;
-				var a = bg.a / 255.0;
-				device.frameInto(slot.texture);
-				var enc = device.beginFrame();
-				if (enc != null) {
-					ClearValue.set(pass.colors[0], bg.r / 255.0 * a, bg.g / 255.0 * a, bg.b / 255.0 * a, a);
-					renderer.scale = ps.scale;
-					renderer.tiles = true;
-					renderer.keep = false;
-					renderer.background = bg;
-					renderer.begin(pw, ph);
-					ps.page.paint(renderer);
-					renderer.prepare(enc);
-					enc.beginPass(pass);
-					renderer.end(enc);
-					enc.endPass();
-					if (renderer.again) ps.dirty = true;
-					device.endFrame();
-				}
-				device.frameInto(null);
+				if (drawInto(slot.texture, ps.page, pw, ph, ps.scale, bg)) ps.dirty = true;
 
 				var seq = ++ps.frameSeq;
 				ps.lastSentSeq = seq;
@@ -1403,7 +1492,12 @@ class ContentProcess {
 		var docBase = fetchUrl;
 		var speculative = new Map<String, Bool>();
 		if (isViewSource) {
-			var raw = try ps.resources.text(fetchUrl, "Document", nocache) catch (_:Dynamic) null;
+			var raw = try {
+				if (!useNetProxy) ps.resources.text(fetchUrl, "Document", nocache) else {
+					var b = fetchProxy(ps.id, fetchUrl, "Document", nocache, ps.nav).bytes;
+					b == null ? null : Resources.decodeText(b, "Document");
+				}
+			} catch (_:Dynamic) null;
 			if (gen != ps.loadGen) return;
 			html = viewSourceHtml(fetchUrl, raw ?? '(Unable to load source for $fetchUrl)', ps.dark);
 		} else if (pageUrl == "about:blank") {
@@ -1445,7 +1539,7 @@ class ContentProcess {
 			if (ps.jsEnabled) ensureJsBooted();
 			#end
 			html = htmlTask.await() ?? errorHtml(pageUrl, ps.dark);
-		} else if (useNetProxy && !pageUrl.startsWith("file://")) {
+		} else if (useNetProxy && ~/^(https?|file):/i.match(pageUrl)) {
 			var docReply:Null<NetProxyReply> = null;
 			var htmlTask = Async.launch(_ -> {
 				// (the headless build's clock where it is, before a timeout is counted from it: JavaScript's boot sets it back)
@@ -1468,6 +1562,11 @@ class ContentProcess {
 			#end
 			var fetchedHtml = htmlTask.await();
 			if (gen != ps.loadGen) return;
+			if (docReply?.err == "cancelled") {
+				// (another process's page now: this one's stays until it is there)
+				ps.currentUrl = prevUrl;
+				return;
+			}
 			if (docReply != null && docReply.ok && isDownloadResponse(docReply.cd, docReply.ct)) {
 				var dlUrl = (docReply.url != null && docReply.url != "") ? docReply.url : pageUrl;
 				var dlName = parseContentDispositionFilename(docReply.cd);
@@ -1869,7 +1968,7 @@ class ContentProcess {
 	}
 
 	@:coroutine function frameSource(ps:PageSlot, url:String):Null<{html:String, url:String}> {
-		if (useNetProxy && !url.startsWith("file://")) {
+		if (useNetProxy) {
 			var r = Async.timeout(20.0, _ -> fetchProxy(ps.id, url, "Document", false));
 			return r.ok && r.bytes != null && !isDownloadResponse(r.cd, r.ct) ? {html: Resources.decodeText(r.bytes, "Document"), url: r.url == "" ? url : r.url} : null;
 		}
@@ -1883,7 +1982,7 @@ class ContentProcess {
 		ensureJsBooted();
 		helder.js.eval.Modules.fetch = u -> ps.resources.sync(u, "Script");
 		activeJsPage = ps;
-		bindPageStorage(ps, false, false);
+		bindPageStorage(ps);
 		var doc = ps.page.document;
 		helder.js.dom.Dom.adopt(doc);
 
@@ -2085,39 +2184,6 @@ class ContentProcess {
 
 	// ---- Network fetching (IPC NetworkService proxy with direct Client fallback) ----
 
-	function handleFetchRes(cmd:Dynamic):Void {
-		var rid:Int = cmd.rid ?? 0;
-		var cont = fetchWaiters.get(rid);
-		if (cont == null) return;
-		fetchWaiters.remove(rid);
-		if (cmd.ok != true) {
-			Async.resumeLater(cont, null, new haxe.Exception(cmd.err ?? "fetch proxy failed"));
-			return;
-		}
-		var b64:Null<String> = cmd.body;
-		var body = b64 != null && b64 != "" ? (try Base64.decode(b64) catch (_:Dynamic) Bytes.alloc(0)) : Bytes.alloc(0);
-		var list:Array<Array<String>> = cmd.headers != null ? cast cmd.headers : [];
-		var hdrs = new Map<String, String>();
-		for (pair in list) if (pair.length >= 2) hdrs.set(pair[0].toLowerCase(), pair[1]);
-		var reply = new helder.web.async.http.Client.Reply(cmd.status ?? 0, hdrs, body, cmd.statusText ?? "", list, cmd.url ?? "", cmd.redirected == true);
-		Async.resumeLater(cont, reply, null);
-	}
-
-	@:coroutine function fetchHttpProxy(url:String, opt:helder.web.async.http.Client.RequestOptions):helder.web.async.http.Client.Reply {
-		var rid = nextRid++;
-		var method = opt.method ?? "GET";
-		var headerList:Array<Array<String>> = opt.headerList != null ? opt.headerList : [];
-		if (opt.headerList == null && opt.headers != null) {
-			for (k => v in opt.headers) headerList.push([k, v]);
-		}
-		var bodyB64 = opt.body != null && opt.body.length > 0 ? Base64.encode(opt.body) : null;
-		emit(Protocol.evtFetchReq(rid, url, method, headerList, bodyB64, opt.kind ?? "Fetch"));
-		return Async.suspendCancellable(cont -> {
-			fetchWaiters.set(rid, cont);
-			return _ -> fetchWaiters.remove(rid);
-		});
-	}
-
 	function handleNetRes(cmd:Dynamic, ?binBody:Null<Bytes>):Void {
 		var rid:Int = cmd.rid ?? 0;
 		var cont = netWaiters.get(rid);
@@ -2135,7 +2201,8 @@ class ContentProcess {
 			cd: cmd.cd ?? "",
 			url: cmd.url ?? "",
 			bytes: bytes,
-			err: cmd.err ?? ""
+			err: cmd.err ?? "",
+			reply: cmd
 		};
 		Async.resumeLater(cont, reply, null);
 	}
@@ -2195,45 +2262,41 @@ class ContentProcess {
 		return null;
 	}
 
-	function handleSiteTrustCmd(cmd:Dynamic, forceClear:Bool):Void {
+	// what the page changed, until a copy of its storage has it
+	final journal:Array<{n:Int, origin:String, key:Null<String>, value:Null<String>}> = [];
+	var lastChange = 0;
+
+	function handleStorage(cmd:Dynamic):Void {
 		var ps = pages.get(cmd.pid ?? 0);
 		if (ps == null) return;
-		ps.storageDir = cmd.storageDir ?? "";
-		bindPageStorage(ps, true, forceClear);
+		var origin:String = cmd.origin, list:Array<Array<String>> = cmd.list, seen:Int = cmd.n;
+		ps.origin = origin;
+		if (cmd.clear == true) {
+			ps.storageScope.clear();
+			journal.resize(0);
+			#if helder.eval
+			IndexedDb.closeAll();
+			#end
+		}
+		while (journal.length > 0 && journal[0].n <= seen) journal.shift();
+		var values = [for (p in list) p[0] => p[1]];
+		for (c in journal) {
+			if (c.origin != origin) continue;
+			if (c.key == null) values.clear() else if (c.value == null) values.remove(c.key) else values.set(c.key, c.value);
+		}
+		if (origin == "") ps.storageScope.remove("localStorage") else ps.storageScope.set("localStorage", Storage.hosted(values, (key, value) -> {
+			var n = ++lastChange;
+			journal.push({n: n, origin: origin, key: key, value: value});
+			if (journal.length > 64) journal.shift();
+			emit({t: "storage_set", pid: ps.id, origin: origin, n: n, key: key, text: value});
+		}));
+		bindPageStorage(ps);
 	}
 
-	function bindPageStorage(ps:PageSlot, forceReload:Bool, clearMemory:Bool):Void {
-		var prevStore:Null<Storage> = null;
-		if (!clearMemory && ps.storageScope != null) {
-			prevStore = ps.storageScope.get("localStorage");
-		}
-		if (ps.storageScope == null || clearMemory) {
-			ps.storageScope = new Map<String, Storage>();
-			ps.storageDirBound = "";
-		}
-		if (ps.storageDir != "") {
-			if (forceReload || ps.storageDirBound != ps.storageDir || !ps.storageScope.exists("localStorage")) {
-				SiteStore.ensureDirRecursive(ps.storageDir);
-				var nextStore = Storage.open("localStorage", ps.storageDir);
-				if (!clearMemory && prevStore != null && prevStore.path == "") {
-					for (k in prevStore.keys()) {
-						var v = prevStore.getItem(k);
-						if (v != null && nextStore.getItem(k) == null) nextStore.setItem(k, v);
-					}
-				}
-				ps.storageScope.set("localStorage", nextStore);
-				ps.storageDirBound = ps.storageDir;
-			}
-		} else if (ps.storageDirBound != "") {
-			ps.storageScope.remove("localStorage");
-			ps.storageDirBound = "";
-		}
+	function bindPageStorage(ps:PageSlot):Void {
 		Storage.scope = ps.storageScope;
 		#if helder.eval
-		var idbDir:Null<String> = ps.storageDir != "" ? ps.storageDir + "/idb" : null;
-		if (forceReload || clearMemory) IndexedDb.closeAll();
-		if (idbDir != null) SiteStore.ensureDirRecursive(idbDir);
-		IndexedDb.setStorageDir(idbDir);
+		IndexedDb.setStorageDir(ps.origin == "" ? null : ps.origin);
 		#end
 	}
 
@@ -2332,10 +2395,10 @@ class ContentProcess {
 		}
 		if (sent.body == null) {
 			var r = Remote.load(sent.url, "Document", true);
-			return r == null ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url};
+			return r == null || useNetProxy && r.bytes.length == 0 ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url};
 		}
 		var r = helder.web.async.http.Client.request(sent.url, {method: "POST", body: sent.body, contentType: sent.contentType, kind: "Document", followRedirects: true});
-		return {html: Remote.decode(r.body, null), url: sent.url};
+		return useNetProxy && r.body.length == 0 ? null : {html: Remote.decode(r.body, null), url: sent.url};
 	}
 
 	function fetchMediaAsync(doc:Null<Document>, url:String, done:Null<Bytes>->Void):Void {
@@ -2531,11 +2594,11 @@ class ContentProcess {
 	}
 
 	@:coroutine function fetchBytes(pid:Int, url:String, kind:String, nocache:Bool):Null<Bytes> {
-		if (useNetProxy && !url.startsWith("file://")) {
+		if (useNetProxy && !Resources.inlined(url)) {
 			var reply = fetchProxy(pid, url, kind, nocache);
 			return reply.ok ? reply.bytes : null;
 		}
-		// Files, and standalone without a browser NetworkService
+		// Standalone without a browser NetworkService
 		return Remote.load(url, kind)?.bytes;
 	}
 

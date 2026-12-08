@@ -60,7 +60,7 @@ typedef CmdCreate = {
 typedef CmdClose = {t:String, pid:Int}
 typedef CmdVis = {t:String, pid:Int, on:Bool}
 // (nav: the number of the Navigation kept for it, asked for with by its net_req)
-typedef CmdNav = {t:String, pid:Int, url:String, ?storageDir:String, ?nav:Int}
+typedef CmdNav = {t:String, pid:Int, url:String, nav:Int}
 typedef CmdFrameNav = {t:String, pid:Int, key:String, url:String}
 typedef CmdReload = {t:String, pid:Int}
 typedef CmdStop = {t:String, pid:Int}
@@ -82,7 +82,6 @@ typedef CmdQuit = {t:String}
 // ---- Child -> Parent event typedefs ----
 
 typedef EvtHb = {t:String, stage:String, pages:Int}
-typedef EvtDevtools = {t:String, pid:Int, port:Int, targetId:String}
 typedef EvtFrame = {t:String, pid:Int, seq:Int, w:Int, h:Int, s:Float, ?handle:Null<String>, ?file:Null<String>, bg:Int, cursor:String, ?sy:Int, ?dh:Int}
 typedef EvtCursor = {t:String, pid:Int, cursor:String}
 typedef EvtState = {
@@ -116,9 +115,9 @@ typedef IframeInfo = {fid:Int, url:String, x:Float, y:Float, w:Float, h:Float}
 typedef EvtIframes = {t:String, pid:Int, frames:Array<IframeInfo>}
 typedef EvtCookieSet = {t:String, pid:Int, url:String, raw:String}
 typedef CmdCookieSync = {t:String, pid:Int, cookie:String}
-typedef CmdSiteTrustState = {t:String, pid:Int, topSite:String, trusted:Bool, storageDir:String, clear:Bool}
-typedef CmdTrustSite = {t:String, pid:Int, topSite:String, storageDir:String}
-typedef CmdForgetSite = {t:String, pid:Int, topSite:String, storageDir:String}
+// (origin: whose localStorage (list) and databases it has, "" for none; n: the last of the process's own
+// changes in list; clear: the site's data is gone)
+typedef CmdStorage = {t:String, pid:Int, origin:String, list:Array<Array<String>>, n:Int, clear:Bool}
 
 // Typed message builders and JSON-line framing helpers for Browser <-> ContentProcess IPC.
 class Protocol {
@@ -168,10 +167,8 @@ class Protocol {
 		return {t: "vis", pid: pid, on: on};
 	}
 
-	public static function cmdNav(pid:Int, url:String, ?storageDir:String, nav:Int = 0):CmdNav {
-		var msg:CmdNav = {t: "nav", pid: pid, url: url, nav: nav};
-		if (storageDir != null && storageDir != "") msg.storageDir = storageDir;
-		return msg;
+	public static inline function cmdNav(pid:Int, url:String, nav:Int):CmdNav {
+		return {t: "nav", pid: pid, url: url, nav: nav};
 	}
 
 	public static inline function cmdFrameNav(pid:Int, key:String, url:String):CmdFrameNav {
@@ -269,10 +266,6 @@ class Protocol {
 		return {t: "hb", stage: stage, pages: pages};
 	}
 
-	public static inline function evtDevtools(pid:Int, port:Int, targetId:String):EvtDevtools {
-		return {t: "devtools", pid: pid, port: port, targetId: targetId};
-	}
-
 	public static function evtFrame(pid:Int, seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, ?file:String, sy:Int = 0, dh:Int = 0):EvtFrame {
 		var msg:EvtFrame = {
 			t: "frame",
@@ -358,49 +351,11 @@ class Protocol {
 		return {t: "cookie_set", pid: pid, url: url, raw: raw};
 	}
 
-	public static inline function evtCookieResp(pid:Int, url:String, raw:String):EvtCookieSet {
-		return {t: "cookie_resp", pid: pid, url: url, raw: raw};
-	}
-
-	public static inline function evtFetchReq(rid:Int, url:String, method:String, headers:Array<Array<String>>, bodyB64:Null<String>, kind:String):Dynamic {
-		return {t: "fetch_req", rid: rid, url: url, method: method, headers: headers, body: bodyB64, kind: kind};
-	}
-
-	public static inline function cmdFetchRes(rid:Int, ok:Bool, status:Int, statusText:String, url:String, redirected:Bool, headers:Array<Array<String>>,
-			bodyB64:Null<String>, err:Null<String>):Dynamic {
-		return {t: "fetch_res", rid: rid, ok: ok, status: status, statusText: statusText, url: url, redirected: redirected, headers: headers, body: bodyB64, err: err};
-	}
-
 	public static inline function cmdCookieSync(pid:Int, cookie:String):CmdCookieSync {
 		return {t: "cookie_sync", pid: pid, cookie: cookie};
 	}
 
-	public static inline function cmdSiteTrustState(pid:Int, topSite:String, trusted:Bool, storageDir:String, clear:Bool = false):CmdSiteTrustState {
-		return {
-			t: "site_trust_state",
-			pid: pid,
-			topSite: topSite,
-			trusted: trusted,
-			storageDir: storageDir,
-			clear: clear
-		};
-	}
-
-	public static inline function cmdTrustSite(pid:Int, topSite:String, storageDir:String):CmdTrustSite {
-		return {
-			t: "trust_site",
-			pid: pid,
-			topSite: topSite,
-			storageDir: storageDir
-		};
-	}
-
-	public static inline function cmdForgetSite(pid:Int, topSite:String, storageDir:String):CmdForgetSite {
-		return {
-			t: "forget_site",
-			pid: pid,
-			topSite: topSite,
-			storageDir: storageDir
-		};
+	public static inline function cmdStorage(pid:Int, origin:String, list:Array<Array<String>>, n:Int, clear:Bool):CmdStorage {
+		return {t: "storage", pid: pid, origin: origin, list: list, n: n, clear: clear};
 	}
 }
