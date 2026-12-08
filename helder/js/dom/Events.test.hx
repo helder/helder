@@ -1,6 +1,7 @@
 package helder.js.dom;
 
 import helder.engine.dom.AnimationEvent;
+import helder.engine.dom.Event;
 import helder.js.Builtins;
 import helder.js.eval.Eval;
 import helder.tools.test.Test;
@@ -88,6 +89,17 @@ function tests() {
 				})()
 			");
 			equals(check, "ok");
+		});
+
+		test("a body's onload in markup is its window's", () -> {
+			Eval.install();
+			Dom.adopt(helder.engine.dom.Dom.parse("<body onload='seen = event.type + (this === window)'>"));
+			equals(Eval.script("typeof window.onload"), "function");
+			Dom.window.dispatchEvent(new Event("load"));
+			equals(Eval.script("seen"), "loadtrue");
+			Eval.script("seen = ''; window.onload = null");
+			Dom.window.dispatchEvent(new Event("load"));
+			equals(Eval.script("seen + document.body.onload"), "null");
 		});
 	});
 }

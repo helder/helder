@@ -1056,7 +1056,12 @@ class Events {
 	static var inlineName = "";
 
 	// (markup a script parsed or cloned, innerHTML's: its handler listens before what scripts added)
-	static function inlineHandler(el:helder.engine.dom.Element, type:String) {
+	static function inlineHandler(at:EventTarget, type:String) {
+		if (!Std.isOfType(at, helder.engine.dom.Element)) {
+			if (Std.isOfType(at, Window)) bodyHandler(Dom.documentOf(at)?.body, "on" + type, type);
+			return;
+		}
+		var el:helder.engine.dom.Element = cast at;
 		if (!el.hasAttributes()) return;
 		var isHtml = el.ns == Element.HTML && el.doc.isHTML;
 		if (isHtml && (el._icState & Element.IC_DIRTY) == 0) {
@@ -1081,6 +1086,18 @@ class Events {
 		Dom.within(el.ownerDocument?.defaultView, () -> {
 			var fn = compileAttribute(el, name, src, false);
 			if (fn != null) setHandler(o, name, type, fn, true);
+		});
+	}
+
+	// (a window's handler that its body's markup gave it: <body onload>)
+	static function bodyHandler(body:Null<helder.engine.dom.Element>, name:String, type:String) {
+		var src = body == null ? null : body.getAttribute(name);
+		if (src == null || !WINDOW_FORWARDED.contains(name)) return;
+		var w = windowOf(body);
+		if (Dom.handlers(w).exists(name)) return;
+		Dom.within(body.ownerDocument?.defaultView, () -> {
+			var fn = compileAttribute(body, name, src, name == "onerror");
+			if (fn != null) setHandler(w, name, type, fn, true);
 		});
 	}
 
@@ -1137,7 +1154,13 @@ class Events {
 	// an event handler IDL attribute (onabort): the function listening, or null
 	public static function handler(p:JsObject, name:String, type:String) {
 		var eventType = handlerEventType(name, type);
+		// (the window's own, or the body's markup's)
+		function fromBody(t:Dynamic) {
+			var w = target(t);
+			if (Std.isOfType(w, Window)) bodyHandler(Dom.documentOf(w)?.body, name, eventType);
+		}
 		attr(p, name, t -> {
+			fromBody(t);
 			var all = Dom.handlers(t);
 			var h = all.get(name);
 			if (h != null) return h.fn;
@@ -1155,7 +1178,10 @@ class Events {
 				}
 			}
 			return null;
-		}, (t, v) -> setHandler(t, name, eventType, v));
+		}, (t, v) -> {
+			if (!isCallable(v)) fromBody(t);
+			setHandler(t, name, eventType, v);
+		});
 	}
 
 	// (the window a body's handlers are: its frame's, else the program's)
@@ -1167,10 +1193,14 @@ class Events {
 	// (HTMLBodyElement / HTMLFrameSetElement window-forwarding event handler IDL attribute)
 	public static function forwardHandler(p:JsObject, name:String, type:String) {
 		attr(p, name, t -> {
-			var h = Dom.handlers(windowOf(self(t, helder.engine.dom.Element))).get(name);
+			var el = self(t, helder.engine.dom.Element);
+			bodyHandler(el.ownerDocument?.body, name, type);
+			var h = Dom.handlers(windowOf(el)).get(name);
 			return h == null ? null : h.fn;
 		}, (t, v) -> {
-			setHandler(windowOf(self(t, helder.engine.dom.Element)), name, type, v);
+			var el = self(t, helder.engine.dom.Element);
+			if (!isCallable(v)) bodyHandler(el.ownerDocument?.body, name, type);
+			setHandler(windowOf(el), name, type, v);
 		});
 	}
 }

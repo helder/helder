@@ -168,8 +168,9 @@ class EventTarget {
 	function activate(event:Event):Bool
 		return false;
 
-	// (an element's on* attribute markup gave it, made its listener at its first event: helder.js's bindings)
-	@:noCompletion public static var inlineHandler:Null<(Element, String) -> Void> = null;
+	// (an element's on* attribute markup gave it, a body's for its window, made its listener at its first event:
+	// helder.js's bindings)
+	@:noCompletion public static var inlineHandler:Null<(EventTarget, String) -> Void> = null;
 
 	// the DOM's dispatch (2.9): the path up through each parent (a slotted node's slot, a shadow root's host),
 	// the target and related target retargeted at each step, a shadow tree's own left out of what its host's see
@@ -299,7 +300,7 @@ class EventTarget {
 		var at = p.at;
 		event.currentTarget = at;
 		event.inShadowTree = p.inShadow;
-		if (inlineHandler != null && !capture && Std.isOfType(at, Element)) inlineHandler(cast at, event.type);
+		if (inlineHandler != null && !capture) inlineHandler(at, event.type);
 		var listeners = at.listeners;
 		if (listeners == null || listeners.length == 0) return;
 		var origType = event.type;
