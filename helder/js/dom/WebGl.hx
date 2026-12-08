@@ -132,7 +132,7 @@ class WebGl {
 		"EXT_shader_texture_lod", "OES_texture_float", "OES_texture_half_float", "EXT_color_buffer_half_float", "WEBGL_color_buffer_float", "WEBGL_depth_texture",
 		"WEBGL_draw_buffers"];
 	static final FEATURES2 = ["EXT_color_buffer_float", "EXT_color_buffer_half_float"];
-	static final FEATURES = ["EXT_float_blend", "EXT_texture_filter_anisotropic", "KHR_parallel_shader_compile", "OES_texture_float_linear", "OES_texture_half_float_linear", "WEBGL_debug_renderer_info",
+	static final FEATURES = ["EXT_float_blend", "EXT_texture_filter_anisotropic", "OES_texture_float_linear", "OES_texture_half_float_linear", "WEBGL_debug_renderer_info",
 		"WEBGL_lose_context", "WEBGL_multi_draw"];
 
 	public static function setup() {
@@ -155,13 +155,20 @@ class WebGl {
 		for (p in [one, two]) {
 			constants(p, ONE);
 			for (u in 0...32) constant(p, "TEXTURE" + u, 0x84C0 + u);
-			readAttr(p, "canvas", t -> wrap(self(t, WebGlContext).canvas));
+			readAttr(p, "canvas", t -> {
+				var c = self(t, WebGlContext);
+				return c.canvas != null ? wrap(c.canvas) : (c.offscreen.canvas.owner : Dynamic);
+			});
 			readAttr(p, "drawingBufferWidth", t -> int(self(t, WebGlContext).bufferWidth()));
 			readAttr(p, "drawingBufferHeight", t -> int(self(t, WebGlContext).bufferHeight()));
-			for (space in ["drawingBufferColorSpace", "unpackColorSpace"]) attr(p, space, t -> {
+			attr(p, "drawingBufferColorSpace", t -> {
 				self(t, WebGlContext);
 				return "srgb";
 			}, (_, _) -> {});
+			attr(p, "unpackColorSpace", t -> self(t, WebGlContext).wide ? "display-p3" : "srgb", (t, v) -> {
+				var s = str(v);
+				if (s == "srgb" || s == "display-p3") self(t, WebGlContext).wide = s != "srgb";
+			});
 			shared(define.bind(p));
 		}
 		constants(two, TWO);
@@ -220,7 +227,7 @@ class WebGl {
 	static function named(c:WebGlContext, v:Dynamic):Null<String> {
 		var s = str(v);
 		if (s.length > (c.version == 1 ? 256 : 1024)) c.fail(INVALID_VALUE);
-		else if (~/[^\x09-\x0d\x20!#%-?A-_a-~]|\\/.match(s)) c.fail(INVALID_VALUE);
+		else if (~/[^\x09-\x0d\x20!#%&(-?A-_a-~]|\\/.match(s)) c.fail(INVALID_VALUE);
 		else return s;
 		return null;
 	}
@@ -291,7 +298,11 @@ class WebGl {
 		});
 
 		// state
-		run("viewport", 4, (c, a) -> box(c, c.state.viewport, a));
+		run("viewport", 4, (c, a) -> {
+			box(c, c.state.viewport, a);
+			// (MAX_VIEWPORT_DIMS)
+			for (i in 2...4) if (c.state.viewport[i] > c.gfx.maxTextureSize) c.state.viewport[i] = c.gfx.maxTextureSize;
+		});
 		run("scissor", 4, (c, a) -> box(c, c.state.scissor, a));
 		run("clearColor", 4, (c, a) -> c.clearColor = [for (i in 0...4) num(a[i])]);
 		run("clearDepth", 1, (c, a) -> c.clearDepth = clamp(num(a[0])));
@@ -308,7 +319,10 @@ class WebGl {
 		run("blendFuncSeparate", 4, (c, a) -> factors(c, a));
 		run("blendEquation", 1, (c, a) -> equation(c, ulong(a[0]), ulong(a[0])));
 		run("blendEquationSeparate", 2, (c, a) -> equation(c, ulong(a[0]), ulong(a[1])));
-		run("blendColor", 4, (c, a) -> c.state.blendColor = [for (i in 0...4) num(a[i])]);
+		run("blendColor", 4, (c, a) -> {
+			var free = c.version == 2 || c.has("EXT_color_buffer_half_float") || c.has("WEBGL_color_buffer_float");
+			c.state.blendColor = [for (i in 0...4) free ? num(a[i]) : clamp(num(a[i]))];
+		});
 		run("depthFunc", 1, (c, a) -> {
 			var f = ulong(a[0]);
 			if (f < 0x0200 || f > 0x0207) c.fail(INVALID_ENUM) else c.state.depthFunc = f;
@@ -393,7 +407,6 @@ class WebGl {
 			var r:Dynamic = switch ulong(a[1]) {
 				case 0x8B4F: (int(s.type) : Dynamic);
 				case 0x8B80: s.deleted;
-				case 0x91B1: true;
 				case 0x8B81: s.parsed != null && s.parsed.ok;
 				case _: c.fail(INVALID_ENUM); null;
 			}
@@ -444,10 +457,9 @@ class WebGl {
 				case 0x8B85: int((p.vertex != null ? 1 : 0) + (p.fragment != null ? 1 : 0));
 				case 0x8B89: int(l == null ? 0 : l.layout.attribs.length);
 				case 0x8B86: int(l == null ? 0 : l.uniforms.length);
-				case 0x8A36: int(l == null ? 0 : l.layout.blocks.length);
-				case 0x8C83: int(0);
-				case 0x91B1: true;
-				case 0x8C7F: int(0x8C8C);
+				case 0x8A36 if (c.version == 2): int(l == null ? 0 : l.layout.blocks.length);
+				case 0x8C83 if (c.version == 2): int(0);
+				case 0x8C7F if (c.version == 2): int(0x8C8C);
 				case _: c.fail(INVALID_ENUM); null;
 			}
 			return r;
@@ -487,7 +499,9 @@ class WebGl {
 		});
 		def("getAttribLocation", 2, (c, a) -> {
 			var p = program(c, a[0]), name = named(c, a[1]);
-			if (p == null || name == null || reserved(name)) return int(-1);
+			if (p == null || name == null) return int(-1);
+			if (!p.linked) c.fail(INVALID_OPERATION);
+			if (reserved(name)) return int(-1);
 			if (!p.linked) {
 				c.fail(INVALID_OPERATION);
 				return int(-1);
@@ -497,8 +511,9 @@ class WebGl {
 		});
 		def("getUniformLocation", 2, (c, a) -> {
 			var p = program(c, a[0]), name = named(c, a[1]);
-			if (p == null || name == null || reserved(name)) return null;
+			if (p == null || name == null) return null;
 			if (!p.linked) c.fail(INVALID_OPERATION);
+			if (reserved(name)) return null;
 			var l = p.find(name);
 			return l == null ? null : new JsDom(proto("WebGLUniformLocation"), l);
 		});
@@ -571,7 +586,7 @@ class WebGl {
 			var p = pointer(c, a[0]);
 			if (p != null) p.enabled = on;
 		});
-		run("vertexAttribPointer", 6, (c, a) -> point(c, a, bool(a[3]), false, long(a[4]), long(a[5])));
+		run("vertexAttribPointer", 6, (c, a) -> point(c, a, bool(a[3]), false, long(a[4]), offset(a[5])));
 		def("getVertexAttrib", 2, (c, a) -> {
 			var p = pointer(c, a[0]), i = ulong(a[0]);
 			if (p == null) return null;
@@ -658,8 +673,8 @@ class WebGl {
 		run("copyTexImage2D", 8, (c, a) -> c.copyTexImage2D(ulong(a[0]), long(a[1]), ulong(a[2]), long(a[3]), long(a[4]), long(a[5]), long(a[6]), long(a[7])));
 		run("copyTexSubImage2D", 8, (c, a) -> c.copyTexSubImage(ulong(a[0]), long(a[1]), long(a[2]), long(a[3]), 0, long(a[4]), long(a[5]), long(a[6]), long(a[7])));
 		// (no compressed format is offered)
-		run("compressedTexImage2D", 7, (c, _) -> c.fail(INVALID_ENUM));
-		run("compressedTexSubImage2D", 8, (c, _) -> c.fail(INVALID_ENUM));
+		run("compressedTexImage2D", 7, (c, a) -> a[6] == null ? error("TypeError", "The data is not an ArrayBufferView") : c.fail(INVALID_ENUM));
+		run("compressedTexSubImage2D", 8, (c, a) -> a[7] == null ? error("TypeError", "The data is not an ArrayBufferView") : c.fail(INVALID_ENUM));
 
 		// framebuffers
 		inline function framebufferTarget(c:WebGlContext, t:Int):Bool
@@ -738,6 +753,7 @@ class WebGl {
 				case 0x8CD3: int(i != null && i.image.kind == Cube ? 0x8515 + i.layer : 0);
 				case 0x8CD4: int(i == null ? 0 : i.layer);
 				case 0x8210: int(i != null && i.image.format != null && i.image.format.id == 0x8C43 ? 0x8C40 : 0x2601);
+				case 0x8211 if (at == 0x821A): c.fail(INVALID_OPERATION); null;
 				case 0x8211: int(i != null && i.image.format != null && (i.image.format.type == 0x1406 || i.image.format.type == 0x140B) ? 0x1406 : 0x8C17);
 				case 0x8212 | 0x8213 | 0x8214 | 0x8215: int(8);
 				case 0x8216: int(i == null ? 0 : 24);
@@ -784,7 +800,7 @@ class WebGl {
 		});
 
 		run("drawArrays", 3, (c, a) -> c.drawArrays(ulong(a[0]), long(a[1]), long(a[2]), 1));
-		run("drawElements", 4, (c, a) -> c.drawElements(ulong(a[0]), long(a[1]), ulong(a[2]), long(a[3]), 1));
+		run("drawElements", 4, (c, a) -> c.drawElements(ulong(a[0]), long(a[1]), ulong(a[2]), offset(a[3]), 1));
 		run("readPixels", 7, (c, a) -> c.readPixels(a));
 		def("isShader", 1, (c, a) -> is(c, a[0], cast GlShader, "WebGLShader"));
 		def("isProgram", 1, (c, a) -> is(c, a[0], cast GlProgram, "WebGLProgram"));
@@ -803,8 +819,8 @@ class WebGl {
 			});
 		vertexArrays(def, "", "WebGLVertexArrayObject");
 		instances(def, "");
-		run("drawRangeElements", 6, (c, a) -> c.drawElements(ulong(a[0]), long(a[3]), ulong(a[4]), long(a[5]), 1));
-		run("vertexAttribIPointer", 5, (c, a) -> point(c, a, false, true, long(a[3]), long(a[4])));
+		run("drawRangeElements", 6, (c, a) -> c.drawElements(ulong(a[0]), long(a[3]), ulong(a[4]), offset(a[5]), 1));
+		run("vertexAttribIPointer", 5, (c, a) -> point(c, a, false, true, long(a[3]), offset(a[4])));
 		for (u in [false, true]) {
 			run(u ? "vertexAttribI4ui" : "vertexAttribI4i", 5, (c, a) -> integers(c, ulong(a[0]), [for (i in 1...5) long(a[i])], u));
 			run(u ? "vertexAttribI4uiv" : "vertexAttribI4iv", 2, (c, a) -> integers(c, ulong(a[0]), [for (v in @:privateAccess c.numbers(a[1], a, 2)) long(v)], u));
@@ -1063,7 +1079,7 @@ class WebGl {
 			return undef();
 		});
 		def("drawElementsInstanced" + suffix, 5, (c, a) -> {
-			c.drawElements(ulong(a[0]), long(a[1]), ulong(a[2]), long(a[3]), long(a[4]));
+			c.drawElements(ulong(a[0]), long(a[1]), ulong(a[2]), offset(a[3]), long(a[4]));
 			return undef();
 		});
 	}
@@ -1074,6 +1090,14 @@ class WebGl {
 		if (p.id != 0) c.driver.deleteProgram(p.id);
 		p.id = 0;
 		p.linked = false;
+		for (s in [p.vertex, p.fragment]) if (s != null) s.uses--;
+		p.vertex = p.fragment = null;
+	}
+
+	// an offset in bytes (past what an Int holds: an odd number past any buffer)
+	static function offset(v:Dynamic):Int {
+		var n = num(v);
+		return Math.isNaN(n) ? 0 : n < 0 ? (n > -1 ? 0 : -1) : n > 0x7fffffff ? 0x7fffffff : Std.int(n);
 	}
 
 	static function info(name:String, type:Int, size:Int):JsDom
@@ -1364,12 +1388,13 @@ class WebGl {
 			case 0x8C1D if (two): bound(0x8C1A);
 			case 0x8E25 | 0x8C8F: null;
 			case 0x0C02: int(c.readFrom == null ? 0x0405 : c.readFrom.read < 0 ? 0 : 0x8CE0 + c.readFrom.read);
+			case 0x8B9A | 0x8B9B if (c.readFrom != null && c.readFrom.status() != 0x8CD5): c.fail(INVALID_OPERATION); null;
 			case 0x8B9A | 0x8B9B:
 				var t = c.readFrom?.colors[0]?.image.format?.type, float = t == 0x140B || t == 0x1406;
-				int(name == 0x8B9B ? 0x1908 : float ? t : 0x1401);
+				int(name == 0x8B9B ? 0x1908 : !float ? 0x1401 : t == 0x140B && c.version == 1 ? 0x8D61 : t);
 			case _ if (name >= 0x8825 && name < 0x882D):
 				var i = name - 0x8825;
-				c.drawTo == null ? int(i == 0 ? 0x0405 : 0) : int(i < c.drawTo.draws.length && c.drawTo.draws[i] >= 0 ? 0x8CE0 + i : 0);
+				c.drawTo == null ? int(i == 0 && @:privateAccess c.defaultDraw ? 0x0405 : 0) : int(i < c.drawTo.draws.length && c.drawTo.draws[i] >= 0 ? 0x8CE0 + i : 0);
 			case _: c.fail(INVALID_ENUM); null;
 		}
 		return r;
@@ -1414,8 +1439,8 @@ class WebGl {
 			case "WEBGL_debug_renderer_info":
 				constant("UNMASKED_VENDOR_WEBGL", 0x9245);
 				constant("UNMASKED_RENDERER_WEBGL", 0x9246);
-			case "KHR_parallel_shader_compile": constant("COMPLETION_STATUS_KHR", 0x91B1);
 			case "WEBGL_multi_draw":
+				if (c.version == 1) extension(c, "ANGLE_instanced_arrays");
 				// each list with where in it the draws' numbers start
 				function numbers(a:Array<Dynamic>, k:Int, count:Dynamic):Array<Int> {
 					var v = sequence(a[k]), from = ulong(a[k + 1]), n = long(count);
@@ -1438,7 +1463,7 @@ class WebGl {
 					});
 				}
 			case "WEBGL_draw_buffers":
-				for (i in 0...8) {
+				for (i in 0...16) {
 					constant('COLOR_ATTACHMENT${i}_WEBGL', 0x8CE0 + i);
 					constant('DRAW_BUFFER${i}_WEBGL', 0x8825 + i);
 				}
@@ -1468,26 +1493,34 @@ class WebGl {
 	// ---- contexts
 
 	public static function getCanvasContext(el:HTMLCanvasElement, version:Int, attrs:Dynamic):Null<JsDom> {
+		if (el.pixelCanvas() != null || WebGpu.drawsOn(el)) return null;
+		var c = contextOf(el) ?? make(el, null, version, attrs);
+		@:privateAccess el.surface = c ?? el.surface;
+		return c != null && c.version == version ? c.object : null;
+	}
+
+	public static function getOffscreenContext(t:Canvases.OffscreenCanvasTarget, version:Int, attrs:Dynamic):Null<JsDom> {
+		var c = Std.downcast(t.surface, WebGlContext) ?? make(null, t, version, attrs);
+		t.surface = c;
+		return c != null && c.version == version ? c.object : null;
+	}
+
+	static function make(el:Null<HTMLCanvasElement>, offscreen:Null<Canvases.OffscreenCanvasTarget>, version:Int, attrs:Dynamic):Null<WebGlContext> {
 		#if (helder.soft || target.name != "hxmc" || hxmc.target == "wasm32-wasi" || (helder.os == "linux" && hxmc.libc != "glibc"))
 		return null;
 		#else
 		setup();
-		if (el.pixelCanvas() != null || WebGpu.drawsOn(el)) return null;
-		var c = contextOf(el);
-		if (c == null) {
-			var d = helder.engine.ui.box.UiPainter.lastDevice, shared = d != null && d.surface.kind == Headless && !@:privateAccess d.disposed && d.backend != Soft;
-			if (!shared) d = try Device.create(Surface.headless(1, 1)) catch (_:Dynamic) null;
-			var driver = d == null ? null : driverOf(d);
-			if (driver == null) {
-				if (d != null && !shared) d.dispose();
-				return null;
-			}
-			helder.engine.ui.box.CanvasGpu.enable();
-			c = new WebGlContext(el, d, shared, driver, version, attrs);
-			@:privateAccess el.surface = c;
-			contexts.push(c);
+		var d = helder.engine.ui.box.UiPainter.lastDevice, shared = d != null && d.surface.kind == Headless && !@:privateAccess d.disposed && d.backend != Soft;
+		if (!shared) d = try Device.create(Surface.headless(1, 1)) catch (_:Dynamic) null;
+		var driver = d == null ? null : driverOf(d);
+		if (driver == null) {
+			if (d != null && !shared) d.dispose();
+			return null;
 		}
-		return c.version == version ? c.object : null;
+		helder.engine.ui.box.CanvasGpu.enable();
+		var c = new WebGlContext(el, offscreen, d, shared, driver, version, attrs);
+		contexts.push(c);
+		return c;
 		#end
 	}
 

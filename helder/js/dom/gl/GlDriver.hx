@@ -141,6 +141,10 @@ class GlStencil {
 	public var pass = 0x1E00;
 
 	public function new() {}
+
+	// (GL clamps it)
+	public function value():Int
+		return ref < 0 ? 0 : ref > 255 ? 255 : ref;
 }
 
 // the state a draw reads (GL's numbers)

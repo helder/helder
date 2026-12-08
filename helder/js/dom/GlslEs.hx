@@ -60,6 +60,8 @@ class GlslParsed {
 	public final used:Map<String, Bool>;
 	public final text:String; // preprocessed
 	public final extensions:Array<String>;
+	// gl_MaxDrawBuffers
+	public final buffers:Int;
 	public final ok:Bool;
 	public final infoLog:String;
 }
@@ -233,11 +235,11 @@ class GlslEs {
 			parser.parseUnit();
 			return {
 				stage: stage, es3: es3, structs: parser.structs, blocks: parser.blocks, vars: parser.vars, funcs: parser.funcs, used: parser.used, text: pre.text,
-				extensions: [for (e in pre.enabled.keys()) e], ok: true, infoLog: ""
+				extensions: [for (e in pre.enabled.keys()) e], buffers: es3 || extensions.contains("GL_EXT_draw_buffers") ? 8 : 1, ok: true, infoLog: ""
 			};
 		} catch (e:haxe.Exception)
 			return {
-				stage: stage, es3: es3, structs: [], blocks: [], vars: [], funcs: [], used: new Map(), text: "", extensions: [], ok: false,
+				stage: stage, es3: es3, structs: [], blocks: [], vars: [], funcs: [], used: new Map(), text: "", extensions: [], buffers: 1, ok: false,
 				infoLog: "ERROR: " + e.message + "\n"
 			};
 	}

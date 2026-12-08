@@ -659,7 +659,7 @@ class MetalGl implements GlDriver {
 			depthState = ds;
 			Msg.vPtr(enc, ObjC.sel("setDepthStencilState:"), ds);
 		}
-		if (s.stencilTest) Msg.vIntInt(enc, ObjC.sel("setStencilFrontReferenceValue:backReferenceValue:"), s.front.ref & 255, s.back.ref & 255);
+		if (s.stencilTest) Msg.vIntInt(enc, ObjC.sel("setStencilFrontReferenceValue:backReferenceValue:"), s.front.value(), s.back.value());
 		Msg.vInt(enc, ObjC.sel("setCullMode:"), !s.cull ? 0 : s.cullMode == 0x0404 ? MTL.CullModeFront : MTL.CullModeBack);
 		// (drawn upside down)
 		Msg.vInt(enc, ObjC.sel("setFrontFacingWinding:"), s.frontFace == 0x0900 ? 1 : 0);

@@ -158,7 +158,9 @@ class Video extends ReplacedContent {
 				}
 			}
 			// Software / CPU canvas fallback (e.g. Page.captureScreenshot, SoftCanvas, headless PNG)
-			var bmp = toBitmap(f, p.video == null ? 0 : p.video.rotation);
+			if (f != softFrame) softBmp = toBitmap(f, p.video == null ? 0 : p.video.rotation);
+			softFrame = f;
+			var bmp = softBmp;
 			if (bmp != null) {
 				controller.painted = f;
 				paintBitmap(painter, bmp, x, y, width, height);
@@ -169,8 +171,7 @@ class Video extends ReplacedContent {
 		paintPoster(painter, x, y, width, height);
 	}
 
-	function toBitmap(f:VideoFrame, rotation:Int):Null<Bitmap> {
-		if (f == softFrame && softBmp != null) return softBmp;
+	public static function toBitmap(f:VideoFrame, rotation:Int):Null<Bitmap> {
 		var raw = try f.pixels() catch (_:Dynamic) null;
 		var w = f.width, h = f.height;
 		if (raw == null || w <= 0 || h <= 0) return null;
@@ -230,9 +231,7 @@ class Video extends ReplacedContent {
 				out.set(o + 3, 255);
 			}
 		}
-		softFrame = f;
-		softBmp = new Bitmap(dw, dh, out);
-		return softBmp;
+		return new Bitmap(dw, dh, out);
 	}
 
 	function paintGpuTexture(g:TextureCanvas, canvas:helder.engine.ui.Canvas, tex:helder.gfx.Texture, iw:Float, ih:Float, x:Float, y:Float, width:Float, height:Float, fit:String) {

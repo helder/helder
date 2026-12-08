@@ -78,6 +78,8 @@ class GlProgram extends GlObject {
 	public var bindings:Array<Int> = [];
 	public var drawId = -1;
 	public var depthRange = -1;
+	// by a bit: the draw buffers its shader writes
+	public var writes = 0;
 
 	public function new(context:WebGlContext)
 		super(context, "WebGLProgram");
@@ -441,6 +443,11 @@ class GlFramebuffer extends GlObject {
 		if (stencil != null && (!stencil.image.format.stencil || !two && stencil.image.internal != 0x8D48)) return 0x8CD6;
 		if (both != null && (!both.image.format.stencil || both.image.internal == 0x8D48)) return 0x8CD6;
 		if (two ? depth != null && stencil != null && depth.image != stencil.image : [depth, stencil, both].filter(a -> a != null).length > 1) return 0x8CDD;
+		// (an image at two of its points)
+		for (i in 0...8) for (j in 0...i) {
+			var a = colors[i], b = colors[j];
+			if (a != null && b != null && a.image == b.image && a.level == b.level && a.layer == b.layer) return 0x8CDD;
+		}
 		return first == null ? 0x8CD7 : 0x8CD5;
 	}
 
@@ -517,7 +524,9 @@ class GlTransformFeedback extends GlObject {
 @:access(helder.js.dom.Canvases)
 @:access(helder.engine.dom.HTMLCanvasElement)
 class WebGlContext extends TextureSurface {
-	public final canvas:HTMLCanvasElement;
+	// (one of the two)
+	public final canvas:Null<HTMLCanvasElement>;
+	public final offscreen:Null<Canvases.OffscreenCanvasTarget>;
 	public final gfx:Device;
 	public final shared:Bool;
 	public final driver:GlDriver;
@@ -571,6 +580,8 @@ class WebGlContext extends TextureSurface {
 	final depth:GlImage;
 	var defaultTarget:Null<GlTarget> = null;
 	var defaultDraw = true;
+	// (unpackColorSpace: "display-p3")
+	public var wide = false;
 	var shownTexture:Null<Texture> = null;
 	var shownId = 0;
 	var dirty = false;
@@ -592,8 +603,9 @@ class WebGlContext extends TextureSurface {
 	static inline var INVALID_OPERATION = 0x0502;
 	static inline var INVALID_FRAMEBUFFER = 0x0506;
 
-	public function new(canvas:HTMLCanvasElement, gfx:Device, shared:Bool, driver:GlDriver, version:Int, attrs:Dynamic) {
+	public function new(canvas:Null<HTMLCanvasElement>, offscreen:Null<Canvases.OffscreenCanvasTarget>, gfx:Device, shared:Bool, driver:GlDriver, version:Int, attrs:Dynamic) {
 		this.canvas = canvas;
+		this.offscreen = offscreen;
 		this.gfx = gfx;
 		this.shared = shared;
 		this.driver = driver;
@@ -646,7 +658,7 @@ class WebGlContext extends TextureSurface {
 		caps.clear();
 		buffers.clear();
 		queries.clear();
-		extensions.clear();
+		for (k in [for (k in extensions.keys()) k]) if (k != "WEBGL_lose_context") extensions.remove(k);
 		stale = true;
 		defaultDraw = true;
 	}
@@ -660,7 +672,7 @@ class WebGlContext extends TextureSurface {
 		error = 0x9242;
 		later(() -> {
 			var e = new Events.WebGLContextEvent("webglcontextlost", {cancelable: true});
-			canvas.dispatchEvent(e);
+			owner().dispatchEvent(e);
 			restorable = e.defaultPrevented;
 		});
 	}
@@ -672,7 +684,7 @@ class WebGlContext extends TextureSurface {
 			life++;
 			error = 0;
 			reset();
-			canvas.dispatchEvent(new Events.WebGLContextEvent("webglcontextrestored", {}));
+			owner().dispatchEvent(new Events.WebGLContextEvent("webglcontextrestored", {}));
 		});
 	}
 
@@ -689,11 +701,26 @@ class WebGlContext extends TextureSurface {
 		if (error == 0) error = e;
 	}
 
+	function owner():helder.engine.dom.EventTarget
+		return canvas != null ? canvas : offscreen;
+
 	public function bufferWidth():Int
-		return canvas.width > 0 ? Std.int(Math.min(canvas.width, gfx.maxTextureSize)) : 1;
+		return size().width;
 
 	public function bufferHeight():Int
-		return canvas.height > 0 ? Std.int(Math.min(canvas.height, gfx.maxTextureSize)) : 1;
+		return size().height;
+
+	// its canvas's, or smaller where that is more than a GPU should hold
+	function size():{width:Int, height:Int} {
+		var w = canvas != null ? canvas.width : offscreen.canvas.logicalWidth, h = canvas != null ? canvas.height : offscreen.canvas.logicalHeight, most = gfx.maxTextureSize;
+		w = w < 1 ? 1 : w > most ? most : w;
+		h = h < 1 ? 1 : h > most ? most : h;
+		while ((w : Float) * h > 1 << 26) {
+			w = (w + 1) >> 1;
+			h = (h + 1) >> 1;
+		}
+		return {width: w, height: h};
+	}
 
 	// ---- the drawing buffer
 
@@ -701,7 +728,7 @@ class WebGlContext extends TextureSurface {
 		if (destroyed || lost) return false;
 		var w = bufferWidth(), h = bufferHeight();
 		if (defaultTarget == null || color.width != w || color.height != h) {
-			var samples = antialias ? driver.maxSamples : 1;
+			var samples = antialias && w * h <= 1 << 25 ? driver.maxSamples : 1;
 			color.store(0x8058, GlFormat.of(alpha ? 0x8058 : 0x8051), w, h, 1, 1, samples);
 			if (hasDepth || hasStencil) depth.store(0x8CAD, GlFormat.of(hasStencil ? 0x8CAD : 0x8CAC), w, h, 1, 1, samples);
 			defaultTarget = new GlTarget([color.at()], depth.id == 0 ? null : depth.at(), w, h, samples);
@@ -743,6 +770,7 @@ class WebGlContext extends TextureSurface {
 		if (dirty) return;
 		dirty = true;
 		show(gfx, shownTexture, color.width, color.height);
+		if (canvas == null) return;
 		canvas.drawn = false;
 		canvas.draw();
 	}
@@ -768,11 +796,32 @@ class WebGlContext extends TextureSurface {
 		// (the size it has set again: nothing is cleared)
 		if (defaultTarget != null && color.width == bufferWidth() && color.height == bufferHeight()) return;
 		hide();
-		dirty = false;
+		dirty = fresh = false;
+		picture = null;
 		defaultTarget = null;
 	}
 
 	// (a script's toDataURL or drawImage: the frame goes on)
+	override function snapshot():Null<Bitmap> {
+		var px = drawing();
+		if (px == null) return null;
+		return premultiplied ? new Bitmap(color.width, color.height, px) : Bitmap.fromStraight(color.width, color.height, px);
+	}
+
+	override function taken() {
+		prepare();
+		stale = true;
+	}
+
+	// the drawing buffer's pixels, the top row first
+	public function drawing():Null<Bytes> {
+		if (!ready()) return null;
+		var w = color.width, h = color.height, from = driver.readTexture({texture: single(color.at(), color), format: color.format, level: 0, layer: 0}, 0, 0, w, h), out = Bytes.alloc(w * h * 4);
+		for (y in 0...h) out.blit(y * w * 4, from, (h - 1 - y) * w * 4, w * 4);
+		if (!alpha) for (i in 0...w * h) out.set(i * 4 + 3, 255);
+		return out;
+	}
+
 	override function read():Null<Bitmap> {
 		if (destroyed) return null;
 		present();
@@ -877,7 +926,7 @@ class WebGlContext extends TextureSurface {
 
 	public function compile(s:GlShader, ours = false) {
 		var vertex = s.type == 0x8B31, offered = [for (gl => glsl in GLSL) if (extensions.exists(gl) && (version == 1 || gl == "WEBGL_multi_draw")) glsl];
-		s.parsed = GlslEs.parse(ranged(vertex && extensions.exists("WEBGL_multi_draw") ? numbered(s.source) : s.source), vertex ? Vertex : Fragment, offered);
+		s.parsed = GlslEs.parse(ranged(vertex && extensions.exists("WEBGL_multi_draw") && s.source.indexOf("GL_ANGLE_multi_draw") >= 0 ? numbered(s.source) : s.source), vertex ? Vertex : Fragment, offered);
 		if (version == 1 && s.parsed.es3 && !ours) s.parsed = GlslEs.parse("#version 300 is WebGL 2's", Vertex, []);
 	}
 
@@ -942,6 +991,10 @@ class WebGlContext extends TextureSurface {
 			p.kinds.push(GlKind.of(s.type));
 			p.shadows.push(StringTools.endsWith(s.type, "Shadow"));
 		}
+		p.writes = 0;
+		var f = p.fragment.parsed;
+		if (f.used.exists("gl_FragColor") || f.used.exists("gl_FragData")) p.writes = f.extensions.contains("GL_EXT_draw_buffers") ? 255 : 1;
+		for (v in f.vars) if (v.qual == "out") for (i in 0...(v.arraySize > 0 ? v.arraySize : 1)) p.writes |= 1 << (l.outputs.get(v.name) + i);
 		p.bindings = [for (_ in l.layout.blocks) 0];
 		p.drawId = Lambda.find(l.uniforms, u -> u.name == DRAW_ID)?.offset ?? -1;
 		p.depthRange = Lambda.find(l.uniforms, u -> u.name == DEPTH_RANGE + ".near")?.offset ?? -1;
@@ -952,7 +1005,7 @@ class WebGlContext extends TextureSurface {
 	function location(v:Dynamic):Null<GlUniformLocation> {
 		var l = of(v, GlUniformLocation, "WebGLUniformLocation", true);
 		if (l == null) return null;
-		if (l.program != program || l.link != program.link) {
+		if (l.program != program || l.link != program.link || !program.linked) {
 			fail(INVALID_OPERATION);
 			return null;
 		}
@@ -1081,7 +1134,7 @@ class WebGlContext extends TextureSurface {
 	}
 
 	public function bufferData(a:Array<Dynamic>) {
-		var v:Dynamic = a[1], usage = ulong(a[2]), n = isObject(v) || v == null ? 0.0 : num(v);
+		var v:Dynamic = a[1], usage = ulong(a[2]), n = isObject(v) || v == null || absent(v) ? 0.0 : num(v);
 		switch usage {
 			case 0x88E0 | 0x88E4 | 0x88E8:
 			case 0x88E1 | 0x88E2 | 0x88E5 | 0x88E6 | 0x88E9 | 0x88EA if (version == 2):
@@ -1089,7 +1142,7 @@ class WebGlContext extends TextureSurface {
 		}
 		var b = bufferAt(ulong(a[0]));
 		if (b == null) return;
-		if (v == null || n < 0) return fail(INVALID_VALUE);
+		if (v == null || absent(v) || n < 0) return fail(INVALID_VALUE);
 		if (n > 1 << 30) return fail(0x0505);
 		// (an object that is no buffer is a number, as WebIDL has it)
 		if (isObject(v) && !Std.isOfType(v, helder.js.Buffers.JsBuffer) && !isView(v)) n = num(v);
@@ -1116,7 +1169,7 @@ class WebGlContext extends TextureSurface {
 	}
 
 	public function bufferSubData(a:Array<Dynamic>) {
-		if (a[2] == null) return;
+		if (!isObject(a[2])) return error_("The data is not a buffer");
 		var b = bufferAt(ulong(a[0])), at = Std.int(num(a[1]));
 		if (b == null) return;
 		var s = part(a[2], a, 3);
@@ -1226,18 +1279,32 @@ class WebGlContext extends TextureSurface {
 
 	// an image's RGBA8, its colours multiplied by alpha or not
 	function source(v:Dynamic, multiply:Bool):Null<{w:Int, h:Int, data:Bytes, bitmap:Bool}> {
+		if (!wide || Canvases.isImageBitmap(v)) return plain(v, multiply);
+		var s = plain(v, false);
+		if (s == null) return null;
+		var data = GlFormat.toP3(s.data);
+		return {w: s.w, h: s.h, data: multiply ? Bitmap.fromStraight(s.w, s.h, data).pixels : data, bitmap: false};
+	}
+
+	function plain(v:Dynamic, multiply:Bool):Null<{w:Int, h:Int, data:Bytes, bitmap:Bool}> {
 		if (!Std.isOfType(v, JsDom)) return error_("The provided value is not an image");
 		var t:Dynamic = (v : JsDom).target;
 		if (Std.isOfType(t, ImageData)) {
 			var d:ImageData = t;
 			return {w: d.width, h: d.height, data: multiply ? Bitmap.fromStraight(d.width, d.height, d.bytes).pixels : d.bytes, bitmap: false};
 		}
+		var kept = Canvases.isImageBitmap(v);
+		// (an ImageBitmap's colours are as it was made)
+		if (kept || !multiply) {
+			var s = Canvases.straight(v);
+			if (s != null) return {w: s.width, h: s.height, data: s.data, bitmap: kept};
+		}
 		var b = Canvases.decodeBitmap(v);
-		if (b == null) {
+		if (b == null || b.width == 0 || b.height == 0) {
 			fail(INVALID_VALUE);
 			return null;
 		}
-		return {w: b.width, h: b.height, data: multiply ? b.pixels : b.straight(), bitmap: Canvases.isImageBitmap(v)};
+		return {w: b.width, h: b.height, data: multiply || kept ? b.pixels : b.straight(), bitmap: kept};
 	}
 
 	static function error_(s:String):Dynamic
@@ -1281,7 +1348,7 @@ class WebGlContext extends TextureSurface {
 	}
 
 	static inline function odd(n:Int):Bool
-		return n & (n - 1) != 0;
+		return n > 0 && n & (n - 1) != 0;
 
 	function define(t:GlImage, internal:Int, level:Int, layer:Int, w:Int, h:Int, d:Int, format:Int, type:Int, a:Array<Dynamic>, k:Int) {
 		var bad = GlFormat.refused(version == 2, internal, format, type, has);
@@ -1534,7 +1601,7 @@ class WebGlContext extends TextureSurface {
 
 	public function drawBuffers(list:Array<Int>) {
 		if (drawTo == null) {
-			if (list.length != 1 || list[0] != 0 && list[0] != 0x0405) return fail(list.length == 0 ? INVALID_VALUE : INVALID_OPERATION);
+			if (list.length != 1 || list[0] != 0 && list[0] != 0x0405) return fail(version == 2 && list.length == 0 ? INVALID_VALUE : INVALID_OPERATION);
 			defaultDraw = list[0] == 0x0405;
 			return;
 		}
@@ -1653,7 +1720,7 @@ class WebGlContext extends TextureSurface {
 	// whether the stencil test has one value for both sides, as WebGL wants
 	function sided():Bool {
 		var a = state.front, b = state.back;
-		return !state.stencilTest || a.ref == b.ref && a.mask & 255 == b.mask & 255 && a.write & 255 == b.write & 255;
+		return !state.stencilTest || (drawTo == null ? !hasStencil : drawTo.stencilOf() == null) || a.value() == b.value() && a.mask & 255 == b.mask & 255 && a.write & 255 == b.write & 255;
 	}
 
 	// whether a texture read is drawn into
@@ -1667,10 +1734,17 @@ class WebGlContext extends TextureSurface {
 
 	function submit(mode:Int, first:Int, count:Int, instances:Int, top:Int, index:Int, wide:Bool, offset:Int) {
 		var p = program;
-		if (p == null || p.id == 0 || !sided()) return fail(INVALID_OPERATION);
+		if (p == null || p.id == 0) return fail(INVALID_OPERATION);
 		var t = target();
 		if (t == null) return;
+		if (!sided()) return fail(INVALID_OPERATION);
+		if (state.colorMask != 0 && !state.discard) for (i => c in t.colors) if (c != null && p.writes & 1 << i == 0) return fail(INVALID_OPERATION);
 		for (v in array.pointers) if (v.enabled && v.buffer == null) return fail(INVALID_OPERATION);
+		// (ANGLE_instanced_arrays: one is to go by the vertex)
+		if (version == 1) {
+			var read = [for (a in p.link.layout.attribs) array.pointers[a.location]].filter(v -> v.enabled);
+			if (read.length > 0 && Lambda.foreach(read, v -> v.divisor > 0)) return fail(INVALID_OPERATION);
+		}
 		for (i in 0...p.units.length) for (j in 0...i) if (p.units[i] == p.units[j] && p.kinds[i] != p.kinds[j]) return fail(INVALID_OPERATION);
 		if (state.cull && state.cullMode == 0x0408 && mode > 3) return;
 		if (p.depthRange >= 0) for (i => v in [state.near, state.far, state.far - state.near]) p.uniforms.setFloat(p.depthRange + i * 4, v);
@@ -1709,7 +1783,8 @@ class WebGlContext extends TextureSurface {
 		var textures = [for (i in 0...p.units.length) binding(p, i)];
 		if (loops(textures, p)) return fail(INVALID_OPERATION);
 		// (a depth or a stencil there is only for the other's sake)
-		var depthTest = state.depthTest, stencilTest = state.stencilTest;
+		var depthTest = state.depthTest, stencilTest = state.stencilTest, blend = state.blendColor;
+		if (t.colors.length > 0 && t.colors[0] != null && t.colors[0].format.type != 0x1406 && t.colors[0].format.type != 0x140B) state.blendColor = blend.map(v -> v < 0 ? 0 : v > 1 ? 1 : v);
 		if (drawTo == null ? !hasDepth : drawTo.depthOf() == null) state.depthTest = false;
 		if (drawTo == null ? !hasStencil : drawTo.stencilOf() == null) state.stencilTest = false;
 		try
@@ -1721,6 +1796,7 @@ class WebGlContext extends TextureSurface {
 			if (Sys.getEnv("HELDER_GL_DEBUG") != null) trace(e.message);
 			fail(INVALID_OPERATION);
 		}
+		state.blendColor = blend;
 		state.depthTest = depthTest;
 		state.stencilTest = stencilTest;
 		touched();

@@ -957,6 +957,67 @@ function tests() {
 			WebGl.release();
 		});
 
+		test("a shader's mistakes are said", () -> {
+			boot();
+			equals(gl2("
+				for (const body of ['int i = 1.0;', 'color = vec3(0);', 'missing();', 'float f; f.x = 1.0;', 'color = vec4(1);']) {
+					const s = gl.createShader(gl.FRAGMENT_SHADER);
+					gl.shaderSource(s, '#version 300 es\\nprecision highp float; out vec4 color; void main() { ' + body + ' }');
+					gl.compileShader(s);
+					out.push(gl.getShaderParameter(s, gl.COMPILE_STATUS));
+				}
+			"), "false false false false true error 0");
+		});
+
+		test("a context lost, then restored", () -> {
+			boot();
+			equals(gl2("
+				const lose = gl.getExtension('WEBGL_lose_context'), b = gl.createBuffer();
+				gl.bindBuffer(gl.ARRAY_BUFFER, b);
+				lose.loseContext();
+				out.push(gl.isContextLost(), gl.getError() == gl.CONTEXT_LOST_WEBGL, gl.isBuffer(b), gl.checkFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_UNSUPPORTED);
+				lose.restoreContext();
+				out.push(gl.getError() == gl.INVALID_OPERATION);
+			"), "true true false true true error 0");
+		});
+
+		test("a texture without its mipmaps reads black, an unfinished draw is refused", () -> {
+			boot();
+			equals(gl2("
+				const p = program('void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1., 0, 1); }', 'uniform sampler2D t; out vec4 color; void main() { color = texture(t, vec2(0.5)); }');
+				gl.useProgram(p);
+				gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(16).fill(255));
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(px());
+				gl.generateMipmap(gl.TEXTURE_2D);
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(px());
+				gl.enableVertexAttribArray(3);
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(gl.getError() == gl.INVALID_OPERATION);
+			"), "0,0,0,255 255,255,255,255 true error 0");
+		});
+
+		test("an OffscreenCanvas, an image's colours under no alpha", () -> {
+			boot();
+			equals(gl2("
+				const c = new OffscreenCanvas(2, 2), o = c.getContext('webgl');
+				o.clearColor(0, 1, 0, 1);
+				o.clear(o.COLOR_BUFFER_BIT);
+				const read = source => {
+					gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+					gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+					gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+					gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
+					out.push(px(0, 0));
+				};
+				read(c);
+				read(new ImageData(new Uint8ClampedArray([9, 8, 7, 0]), 1, 1));
+				out.push(o.canvas === c, c.getContext('2d'));
+			"), "0,255,0,255 9,8,7,0 true  error 0");
+		});
+
 		test("gl_DepthRange", () -> {
 			boot();
 			equals(gl2("

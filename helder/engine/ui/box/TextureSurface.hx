@@ -40,6 +40,14 @@ class TextureSurface implements CanvasSurface {
 	public function bitmap():Null<Bitmap>
 		return null;
 
+	// (a script took its picture: the next one starts empty)
+	public function taken()
+		prepare();
+
+	// (for a script: what is drawn, shown yet or not)
+	public function snapshot():Null<Bitmap>
+		return bitmap() ?? read();
+
 	public function read():Null<Bitmap> {
 		#if (helder.soft || target.name != "hxmc" || hxmc.target == "wasm32-wasi" || (helder.os == "linux" && hxmc.libc != "glibc"))
 		return null;

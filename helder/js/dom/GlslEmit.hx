@@ -274,7 +274,7 @@ class GlslEmit {
 			case ELength(x): {s: Std.string(expr(x).n), t: "int"};
 			case EArray(t, args): {s: arrayOf(t, [for (a in args) expr(a).s]), t: t, n: args.length};
 			case EMember(o, f): member(expr(o), f);
-			case EIndex(EIdent("gl_FragData"), i): {s: "gl_FragData" + (literal(i) ?? 0), t: "vec4"};
+			case EIndex(EIdent("gl_FragData"), i): {s: 'gl_FragData[${literal(i) != null ? expr(i).s : 'clamp(${expr(i).s}, 0, 7)'}]', t: "vec4"};
 			case EIndex(o, i):
 				var x = expr(o), k = expr(i);
 				var t = x.n > 0 ? x.t : isMatrix(x.t) ? "vec" + rowsOf(x.t) : scalarOf(x.t);
@@ -316,7 +316,7 @@ class GlslEmit {
 			case "gl_MaxVaryingVectors" | "gl_MaxVertexOutputVectors" | "gl_MaxFragmentInputVectors": {s: "15", t: "int"};
 			case "gl_MinProgramTexelOffset": {s: "(-8)", t: "int"};
 			case "gl_MaxProgramTexelOffset": {s: "7", t: "int"};
-			case "gl_MaxDrawBuffers": {s: unit.es3 || unit.extensions.contains("GL_EXT_draw_buffers") ? "8" : "1", t: "int"};
+			case "gl_MaxDrawBuffers": {s: Std.string(unit.buffers), t: "int"};
 			case "gl_MaxVertexUniformVectors" | "gl_MaxFragmentUniformVectors": {s: "1024", t: "int"};
 			case _: throw '"$name" is not declared';
 		}
@@ -906,8 +906,9 @@ class GlslEmit {
 		if (!isVS) {
 			for (v in outs) for (i in 0...(v.arraySize > 0 ? v.arraySize : 1))
 				colors.push({name: "v_" + v.name + (v.arraySize > 0 ? '[$i]' : ""), type: v.type, index: outputs.get(v.name) + i});
-			if (uses("gl_FragColor")) colors.push({name: "gl_FragColor", type: "vec4", index: 0});
-			if (uses("gl_FragData")) for (i in 0...8) colors.push({name: "gl_FragData" + i, type: "vec4", index: i});
+			// (GL_EXT_draw_buffers: one colour for them all)
+			if (uses("gl_FragColor")) for (i in 0...(unit.extensions.contains("GL_EXT_draw_buffers") ? 8 : 1)) colors.push({name: "gl_FragColor", type: "vec4", index: i});
+			if (uses("gl_FragData")) for (i in 0...8) colors.push({name: 'gl_FragData[$i]', type: "vec4", index: i});
 		}
 		var depth = !isVS && (uses("gl_FragDepth") || uses("gl_FragDepthEXT"));
 		var varyings = layout.varyings, pointCoord = uses("gl_PointCoord");
@@ -945,7 +946,7 @@ class GlslEmit {
 			globals.push("float2 gl_PointCoord");
 			globals.push("float gl_FragDepth");
 			if (uses("gl_FragColor")) globals.push("float4 gl_FragColor");
-			if (uses("gl_FragData")) for (i in 0...8) globals.push("float4 gl_FragData" + i);
+			if (uses("gl_FragData")) globals.push("float4 gl_FragData[8]");
 		}
 
 		// the functions (HLSL: declared first, as GLSL's prototypes may be)

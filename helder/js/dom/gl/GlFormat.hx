@@ -162,6 +162,21 @@ class GlFormat {
 			case _: type;
 		}
 
+	// sRGB's colours in Display P3's numbers
+	public static function toP3(px:Bytes):Bytes {
+		var linear = [for (i in 0...256) i <= 10 ? i / 255 / 12.92 : Math.pow((i / 255 + 0.055) / 1.055, 2.4)], out = Bytes.alloc(px.length);
+		inline function byte(v:Float):Int
+			return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055));
+		for (i in 0...px.length >> 2) {
+			var r = linear[px.get(i * 4)], g = linear[px.get(i * 4 + 1)], b = linear[px.get(i * 4 + 2)];
+			out.set(i * 4, byte(0.822462 * r + 0.177538 * g));
+			out.set(i * 4 + 1, byte(0.033194 * r + 0.966806 * g));
+			out.set(i * 4 + 2, byte(0.017083 * r + 0.072397 * g + 0.91052 * b));
+			out.set(i * 4 + 3, px.get(i * 4 + 3));
+		}
+		return out;
+	}
+
 	public static function typeBytes(type:Int):Int
 		return switch type {
 			case U8 | I8: 1;

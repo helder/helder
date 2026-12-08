@@ -31,12 +31,16 @@ import helder.web.file.Blob;
 
 private class ImageBitmapData {
 	public var bitmap:Null<Bitmap>;
+	// (premultiplyAlpha: "none")
+	public final straight:Null<haxe.io.Bytes>;
 
-	public function new(bm:Bitmap)
+	public function new(bm:Bitmap, ?straight:haxe.io.Bytes) {
 		this.bitmap = bm;
+		this.straight = straight;
+	}
 }
 
-private class OffscreenPixelCanvas extends PixelCanvas {
+class OffscreenPixelCanvas extends PixelCanvas {
 	public var owner:Null<JsDom> = null;
 	public var logicalWidth:Int;
 	public var logicalHeight:Int;
@@ -58,12 +62,25 @@ private class OffscreenPixelCanvas extends PixelCanvas {
 	}
 }
 
-private class OffscreenCanvasTarget extends helder.engine.dom.EventTarget {
+class OffscreenCanvasTarget extends helder.engine.dom.EventTarget {
 	public final canvas:OffscreenPixelCanvas;
+	// (WebGL's)
+	public var surface:Null<helder.engine.ui.box.TextureSurface> = null;
 
 	public function new(w:Int, h:Int) {
 		super();
 		canvas = new OffscreenPixelCanvas(w, h);
+	}
+
+	public function sized(w:Int, h:Int) {
+		canvas.setLogicalSize(w, h);
+		if (surface != null) surface.sized(w, h);
+	}
+
+	public function snapshot():Bitmap {
+		var b = surface == null ? canvas.core.snapshot() : surface.snapshot();
+		if (b == null) return new Bitmap(canvas.logicalWidth, canvas.logicalHeight);
+		return surface != null ? b : new Bitmap(b.width, b.height, b.pixels.sub(0, b.pixels.length));
 	}
 }
 
@@ -189,7 +206,14 @@ class Canvases {
 					Promises.reject(p, toError(error("TypeError", "Failed to execute 'createImageBitmap': 1 argument required.")));
 					return p;
 				}
-				var bm = decodeBitmap(a[0]);
+				var options:Dynamic = a.length >= 5 ? arg(a, 5) : arg(a, 1);
+				function option(name:String):Null<String> {
+					var v:Dynamic = isObject(options) ? get(options, name) : null;
+					return v == null || absent(v) ? null : str(v);
+				}
+				var keep = option("premultiplyAlpha") == "none", plain = keep ? straight(a[0]) : null;
+				// (its colours as they are, cut, turned and scaled as a bitmap's are)
+				var bm = plain != null ? new Bitmap(plain.width, plain.height, plain.data) : decodeBitmap(a[0]);
 				if (bm == null || bm.width <= 0 || bm.height <= 0) {
 					Promises.reject(p, toError(new DomErr("The source image could not be decoded.", "InvalidStateError")));
 					return p;
@@ -205,7 +229,27 @@ class Canvases {
 					if (sh < 0) { sy += sh; sh = -sh; }
 					bm = cropBitmap(bm, sx, sy, sw, sh);
 				}
-				Promises.resolve(p, new JsDom(ibProto, new ImageBitmapData(bm)));
+				if (keep && plain == null) {
+					plain = {width: bm.width, height: bm.height, data: bm.straight()};
+					bm = new Bitmap(bm.width, bm.height, plain.data);
+				}
+				var rw = option("resizeWidth"), rh = option("resizeHeight");
+				if (rw != null || rh != null) {
+					var w = rw == null ? 0 : Std.int(num(rw)), h = rh == null ? 0 : Std.int(num(rh));
+					if (rw != null && w <= 0 || rh != null && h <= 0) {
+						Promises.reject(p, toError(new DomErr("The size to resize to is zero.", "InvalidStateError")));
+						return p;
+					}
+					if (rw == null) w = Math.ceil(bm.width * h / bm.height);
+					if (rh == null) h = Math.ceil(bm.height * w / bm.width);
+					bm = resized(bm, w, h, option("resizeQuality") != "pixelated");
+				}
+				if (option("imageOrientation") == "flipY") {
+					var out = haxe.io.Bytes.alloc(bm.width * bm.height * 4), row = bm.width * 4;
+					for (y in 0...bm.height) out.blit(y * row, bm.pixels, (bm.height - 1 - y) * row, row);
+					bm = new Bitmap(bm.width, bm.height, out);
+				}
+				Promises.resolve(p, new JsDom(ibProto, plain == null ? new ImageBitmapData(bm) : new ImageBitmapData(Bitmap.fromStraight(bm.width, bm.height, bm.pixels), bm.pixels)));
 			} catch (e:Dynamic) {
 				Promises.reject(p, toError(e));
 			}
@@ -524,20 +568,24 @@ class Canvases {
 			return obj;
 		});
 		attr(offscreenProto, "width", t -> int(self(t, OffscreenCanvasTarget).canvas.logicalWidth), (t, v) -> {
-			var oc = self(t, OffscreenCanvasTarget).canvas;
-			oc.setLogicalSize(enforceNonNegLong(v), oc.logicalHeight);
+			var target = self(t, OffscreenCanvasTarget), oc = target.canvas;
+			target.sized(enforceNonNegLong(v), oc.logicalHeight);
 			resetCtxStyle(oc.ctxWrapper);
 		});
 		attr(offscreenProto, "height", t -> int(self(t, OffscreenCanvasTarget).canvas.logicalHeight), (t, v) -> {
-			var oc = self(t, OffscreenCanvasTarget).canvas;
-			oc.setLogicalSize(oc.logicalWidth, enforceNonNegLong(v));
+			var target = self(t, OffscreenCanvasTarget), oc = target.canvas;
+			target.sized(oc.logicalWidth, enforceNonNegLong(v));
 			resetCtxStyle(oc.ctxWrapper);
 		});
 		op(offscreenProto, "getContext", 1, (t, a) -> {
 			var oc = self(t, OffscreenCanvasTarget).canvas;
 			if (a.length < 1) return error("TypeError", "Failed to execute 'getContext' on 'OffscreenCanvas': 1 argument required.");
 			var kind = str(a[0]);
-			if (kind != "2d") return null;
+			#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
+			if (kind == "webgl" || kind == "experimental-webgl" || kind == "webgl2")
+				return oc.ctxWrapper != null ? null : WebGl.getOffscreenContext(self(t, OffscreenCanvasTarget), kind == "webgl2" ? 2 : 1, a.length > 1 ? a[1] : null);
+			#end
+			if (kind != "2d" || self(t, OffscreenCanvasTarget).surface != null) return null;
 			if (oc.ctxWrapper == null) {
 				var ctx = oc.getContext("2d", a.length > 1 ? a[1] : null);
 				if (ctx == null) return null;
@@ -546,11 +594,12 @@ class Canvases {
 			return oc.ctxWrapper;
 		});
 		op(offscreenProto, "transferToImageBitmap", 0, (t, _) -> guard(() -> {
-			var oc = self(t, OffscreenCanvasTarget).canvas;
+			var target = self(t, OffscreenCanvasTarget), oc = target.canvas;
 			if (oc.logicalWidth <= 0 || oc.logicalHeight <= 0) throw new DomErr("The canvas has a width or height of 0.", "InvalidStateError");
-			var snap = oc.core.snapshot();
-			var copy = new Bitmap(snap.width, snap.height, snap.pixels.sub(0, snap.pixels.length));
-			oc.sized(oc.logicalWidth, oc.logicalHeight);
+			var copy = target.snapshot();
+			// (its drawing buffer a new one)
+			if (target.surface != null) target.surface.taken();
+			else oc.sized(oc.logicalWidth, oc.logicalHeight);
 			resetCtxStyle(oc.ctxWrapper);
 			return new JsDom(ibProto, new ImageBitmapData(copy));
 		}));
@@ -571,7 +620,7 @@ class Canvases {
 					var qv:Dynamic = get(opts, "quality");
 					if (!absent(qv) && qv != null) quality = num(qv);
 				}
-				var enc = encodeBitmap(oc.core.snapshot(), type, quality);
+				var enc = encodeBitmap(self(t, OffscreenCanvasTarget).snapshot(), type, quality);
 				Promises.resolve(p, wrap(Blob.fromBytes(enc.bytes, enc.mime, false)));
 			} catch (e:Dynamic) {
 				Promises.reject(p, toError(e));
@@ -600,26 +649,80 @@ class Canvases {
 		return Std.int(t);
 	}
 
-	static function encodeBitmap(bmp:Bitmap, type:String, quality:Null<Float>):{mime:String, bytes:haxe.io.Bytes} {
+	static function encodeBitmap(bmp:Bitmap, type:String, quality:Null<Float>, ?straight:haxe.io.Bytes):{mime:String, bytes:haxe.io.Bytes} {
 		var f = type.toLowerCase();
 		if (f == "image/jpeg" || f == "image/jpg") {
 			var q = quality != null && Math.isFinite(quality) && quality >= 0 && quality <= 1 ? quality : 0.92;
 			return {mime: "image/jpeg", bytes: helder.web.image.jpeg.JpegEncoder.encode(bmp.straight(), bmp.width, bmp.height, Std.int(Math.round(q * 100)))};
 		}
-		return {mime: "image/png", bytes: helder.web.image.png.PngEncoder.encode(bmp.straight(), bmp.width, bmp.height)};
+		return {mime: "image/png", bytes: helder.web.image.png.PngEncoder.encode(straight ?? bmp.straight(), bmp.width, bmp.height)};
 	}
 
 	static function encodeElement(el:HTMLCanvasElement, type:String, quality:Null<Float>):{mime:String, bytes:haxe.io.Bytes} {
 		var ts = Std.downcast(@:privateAccess el.surface, helder.engine.ui.box.TextureSurface);
 		if (ts != null) {
-			var bmp = ts.bitmap() ?? ts.read();
-			if (bmp != null) return encodeBitmap(bmp, type, quality);
+			var bmp = ts.snapshot();
+			if (bmp != null) return encodeBitmap(bmp, type, quality, unmultiplied(ts));
 		}
 		var pc = el.pixelCanvas();
 		if (pc != null) return encodeBitmap(pc.core.snapshot(), type, quality);
 		var w = parseNonNegInt(el.getAttribute("width"), 300), h = parseNonNegInt(el.getAttribute("height"), 150);
 		var bw = w < 1 ? 1 : w, bh = h < 1 ? 1 : h;
 		return encodeBitmap(new Bitmap(bw, bh, haxe.io.Bytes.alloc(bw * bh * 4)), type, quality);
+	}
+
+	// what WebGL drew with colours not multiplied by alpha, as it is
+	static function unmultiplied(s:Null<helder.engine.ui.box.TextureSurface>):Null<haxe.io.Bytes> {
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
+		var c = Std.downcast(s, WebGlContext);
+		if (c != null && !c.premultiplied) return c.drawing();
+		#end
+		return null;
+	}
+
+	// an image's colours as they are in its file or canvas, where alpha
+	// hides some (null: not kept, or all of them are in its bitmap)
+	static function straight(v:Dynamic):Null<{width:Int, height:Int, data:haxe.io.Bytes}> {
+		var t:Dynamic = Std.isOfType(v, JsDom) ? (v : JsDom).target : null;
+		if (Std.isOfType(t, ImageData)) return {width: (t : ImageData).width, height: (t : ImageData).height, data: (t : ImageData).bytes};
+		if (Std.isOfType(t, ImageBitmapData)) {
+			var b:ImageBitmapData = t;
+			return b.bitmap == null || b.straight == null ? null : {width: b.bitmap.width, height: b.bitmap.height, data: b.straight};
+		}
+		var file = Std.isOfType(t, Blob) ? (t : Blob).data : null;
+		if (Std.isOfType(t, HTMLCanvasElement)) {
+			var s = Std.downcast(@:privateAccess (t : HTMLCanvasElement).surface, helder.engine.ui.box.TextureSurface), data = unmultiplied(s), b = data == null ? null : s.snapshot();
+			return b == null ? null : {width: b.width, height: b.height, data: data};
+		}
+		if (Std.isOfType(t, Element) && (t : Element).localName == "img") {
+			var l = ImageLoad.of(t);
+			if (l == null || l.bitmap != null && solid(l.bitmap)) return null;
+			file = l.bytes;
+		}
+		if (file == null || file.length == 0 || helder.web.image.Image.size(file) == null) return null;
+		var i = try helder.web.image.Image.decode(file) catch (_:Dynamic) null;
+		return i == null ? null : {width: i.width, height: i.height, data: i.pixels};
+	}
+
+	static function solid(b:Bitmap):Bool {
+		for (i in 0...b.width * b.height) if (b.pixels.get(i * 4 + 3) != 255) return false;
+		return true;
+	}
+
+	public static function resized(b:Bitmap, w:Int, h:Int, smooth:Bool):Bitmap {
+		var out = haxe.io.Bytes.alloc(w * h * 4), px = b.pixels;
+		inline function edge(v:Int, n:Int):Int
+			return v < 0 ? 0 : v >= n ? n - 1 : v;
+		for (y in 0...h) {
+			var v = (y + 0.5) * b.height / h - (smooth ? 0.5 : 0), y0 = Math.floor(v), fy = smooth ? v - y0 : 0.0;
+			for (x in 0...w) {
+				var u = (x + 0.5) * b.width / w - (smooth ? 0.5 : 0), x0 = Math.floor(u), fx = smooth ? u - x0 : 0.0;
+				var l = edge(x0, b.width) * 4, r = edge(x0 + 1, b.width) * 4, t = edge(y0, b.height) * b.width * 4, d = edge(y0 + 1, b.height) * b.width * 4;
+				for (c in 0...4)
+					out.set((y * w + x) * 4 + c, Std.int((px.get(t + l + c) * (1 - fx) + px.get(t + r + c) * fx) * (1 - fy) + (px.get(d + l + c) * (1 - fx) + px.get(d + r + c) * fx) * fy + 0.5));
+			}
+		}
+		return new Bitmap(w, h, out);
 	}
 
 	static function parseNonNegInt(raw:Null<String>, def:Int):Int {
@@ -741,6 +844,9 @@ class Canvases {
 		return {rgba: rgba, modern: modern};
 	}
 
+	// a <video>'s picture (Media's)
+	public static var video:Null<Element->Null<Bitmap>> = null;
+
 	static function resolveSource(v:Dynamic, forPattern:Bool):Null<Dynamic> {
 		if (absent(v) || v == null) error("TypeError", "The provided value is not of type '(CanvasImageSource)'.");
 		if (Std.isOfType(v, JsDom)) {
@@ -753,7 +859,7 @@ class Canvases {
 			if (Std.isOfType(target, OffscreenCanvasTarget)) {
 				var oc = (target : OffscreenCanvasTarget).canvas;
 				if (oc.logicalWidth <= 0 || oc.logicalHeight <= 0) throw new DomErr("The OffscreenCanvas has a width or height of 0.", "InvalidStateError");
-				return oc;
+				return (target : OffscreenCanvasTarget).surface == null ? oc : Image.ofBitmap((target : OffscreenCanvasTarget).snapshot());
 			}
 			if (Std.isOfType(target, HTMLCanvasElement)) {
 				var el:HTMLCanvasElement = cast target;
@@ -763,13 +869,17 @@ class Canvases {
 				if (pc != null) return pc;
 				var ts = Std.downcast(@:privateAccess el.surface, helder.engine.ui.box.TextureSurface);
 				if (ts != null) {
-					var bmp = ts.bitmap() ?? ts.read();
+					var bmp = ts.snapshot();
 					if (bmp != null) return Image.ofBitmap(bmp);
 				}
 				return Image.ofBitmap(new Bitmap(w, h, haxe.io.Bytes.alloc(w * h * 4)));
 			}
 			if (Std.isOfType(target, Element)) {
 				var el:Element = cast target;
+				if (video != null && el.localName == "video" && el.ns == Element.HTML) {
+					var shown = video(el);
+					return shown == null ? null : Image.ofBitmap(shown);
+				}
 				var isHtmlImg = el.localName == "img" && el.ns == Element.HTML;
 				var isSvgImg = el.localName == "image" && el.ns == Element.SVG;
 				if (isHtmlImg || isSvgImg) {

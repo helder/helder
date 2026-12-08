@@ -719,7 +719,7 @@ class D3dGl implements GlDriver {
 	function fixed(s:GlState, t:GlTarget) {
 		var blend = blendOf(s, t), depth = depthOf(s, t), v = s.viewport, c = s.blendColor;
 		ID3D11DeviceContext.RSSetState(context, rasterOf(s, t));
-		ID3D11DeviceContext.OMSetDepthStencilState(context, depth, s.front.ref & 255);
+		ID3D11DeviceContext.OMSetDepthStencilState(context, depth, s.front.value());
 		var one = s.srcRgb == 0x8003 || s.srcRgb == 0x8004 || s.dstRgb == 0x8003 || s.dstRgb == 0x8004;
 		for (i in 0...4) floats[i] = one ? c[3] : c[i];
 		ID3D11DeviceContext.OMSetBlendState(context, blend, floats, -1);

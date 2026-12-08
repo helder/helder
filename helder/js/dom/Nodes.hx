@@ -756,12 +756,14 @@ class Nodes {
 			return l == null || l.done;
 		});
 		promiseOp(img, "decode", 0, (t, _) -> {
-			var l = ImageLoad.of(element(t));
-			if (l == null) return undef();
 			var p = new helder.js.Promises.JsPromise(Promises.PromiseProto);
-			function end()
-				if (l.bytes != null) Promises.resolve(p, undef()) else Promises.reject(p, toError(new DOMException("The source image cannot be decoded.", "EncodingError")));
-			if (l.done) end() else l.waiting.push(end);
+			// (its load starts once the script has run)
+			Promises.enqueue(() -> {
+				var l = ImageLoad.of(element(t));
+				function end()
+					if (l == null || l.bytes != null) Promises.resolve(p, undef()) else Promises.reject(p, toError(new DOMException("The source image cannot be decoded.", "EncodingError")));
+				if (l == null || l.done) end() else l.waiting.push(end);
+			});
 			return p;
 		});
 		var origImgCtor = img.getOwn("constructor");

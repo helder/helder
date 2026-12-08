@@ -1,5 +1,6 @@
 package helder.js.dom;
 
+import helder.core.Bitmap;
 import helder.engine.dom.DOMException;
 import helder.engine.dom.Element;
 import helder.engine.media.MediaController;
@@ -28,6 +29,17 @@ class Media {
 
 	static function controller(t:Dynamic):MediaController
 		return MediaController.getOrCreate(element(t));
+
+	// the picture a <video> shows, of its own size (null: none yet)
+	static function frame(el:Element):Null<Bitmap> {
+		var c = MediaController.getOrCreate(el), p = c.player, f = p?.shown;
+		if (f == null || c.readyState < MediaController.HAVE_CURRENT_DATA) return null;
+		var b = helder.engine.media.ui.Video.toBitmap(f, p.video == null ? 0 : p.video.rotation);
+		if (b == null || b.width >= c.videoWidth) return b;
+		// (decoded smaller, for the size the page shows it at)
+		p.video.reduced = false;
+		return Canvases.resized(b, c.videoWidth, c.videoHeight, false);
+	}
 
 	static function makeTimeRanges(pairs:Array<Float>):JsObject {
 		var p = proto("TimeRanges");
@@ -166,6 +178,7 @@ class Media {
 
 		// ---- HTMLVideoElement ----
 		var videoEl = proto("HTMLVideoElement");
+		Canvases.video = frame;
 		attr(videoEl, "videoWidth", t -> int(controller(t).videoWidth));
 		attr(videoEl, "videoHeight", t -> int(controller(t).videoHeight));
 
