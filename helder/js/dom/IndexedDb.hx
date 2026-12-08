@@ -90,6 +90,13 @@ class IdbRequest extends EventTarget {
 
 	override function parentTarget(event:Event):Null<EventTarget>
 		return transaction;
+
+	public function settle(value:Dynamic, failure:Dynamic) {
+		readyState = "done";
+		done = true;
+		result = value;
+		error = failure;
+	}
 }
 
 class IdbOpenDbRequest extends IdbRequest {
@@ -106,18 +113,25 @@ class IdbDatabase extends EventTarget {
 	public final backend:IdbBackend;
 	public var closed = false;
 	public var versionChangeTx:Null<IdbTransaction> = null;
+	// (its stores' names: its own after it closes)
+	public var names:Array<String> = [];
 
 	public function new(name:String, version:Int64, backend:IdbBackend) {
 		super();
 		this.name = name;
 		this.version = version;
 		this.backend = backend;
+		refresh();
 	}
 
+	public function refresh()
+		names = [for (s in backend.listStores()) s.name];
+
+	// (gone once its transactions end)
 	public function close():Void {
 		if (closed) return;
 		closed = true;
-		IndexedDb.onConnectionClosed(this);
+		IndexedDb.settle();
 	}
 }
 
@@ -126,238 +140,194 @@ private typedef IdbOp = {
 	var run:() -> Dynamic;
 }
 
+// A transaction: started in turn (IndexedDb.settle), each request a task of
+// its own, its event's listeners and their microtasks the ones that may make
+// more; committed when a task finds none left
 @:access(helder.engine.dom.Event)
 @:access(helder.engine.dom.EventTarget)
 class IdbTransaction extends EventTarget {
 	public final db:IdbDatabase;
 	public final mode:String; // "readonly" | "readwrite" | "versionchange"
-	public final scopeNames:Array<String>;
+	public final durability:String;
+	public var scopeNames:Array<String>;
 	public var error:Dynamic = null;
 	public var active = true;
 	public var finished = false;
 	public var aborted = false;
-	public var explicitCommit = false;
+	public var started = false;
+	public var committing = false;
 	public var onFinished:Null<Bool->Void> = null;
 
-	final queue:Array<IdbOp> = [];
-	final storeCache:Map<String, IdbObjectStore> = [];
-	var pumpScheduled = false;
-	var pumping = false;
-	var txStarted = false;
+	// (what its script saw of the schema: set back when it aborts)
+	public final stores:Array<IdbObjectStore> = [];
 
-	public function new(db:IdbDatabase, mode:String, scopeNames:Array<String>) {
+	final queue:Array<IdbOp> = [];
+	final oldNames:Array<String>;
+	var stepping = false;
+
+	public function new(db:IdbDatabase, mode:String, scopeNames:Array<String>, durability = "default") {
 		super();
 		this.db = db;
 		this.mode = mode;
 		this.scopeNames = scopeNames;
+		this.durability = durability;
+		oldNames = scopeNames.copy();
 	}
 
 	override function parentTarget(event:Event):Null<EventTarget>
 		return db;
 
-	public function ensureStarted():Void {
-		if (txStarted) return;
-		txStarted = true;
-		db.backend.beginTransaction(mode != "readonly");
-	}
+	public function checkActive():Void
+		if (finished || committing || !active) throw new DOMException("The transaction is not active.", "TransactionInactiveError");
 
-	public function checkActive():Void {
-		if (finished || aborted || !active) {
-			throw new DOMException("The transaction is not active.", "TransactionInactiveError");
-		}
-	}
-
-	public function checkWrite():Void {
-		if (mode == "readonly") {
-			throw new DOMException("The transaction is read-only.", "ReadOnlyError");
-		}
-	}
+	public function checkWrite():Void
+		if (mode == "readonly") throw new DOMException("The transaction is read-only.", "ReadOnlyError");
 
 	public function enqueue(req:IdbRequest, run:() -> Dynamic):Void {
 		checkActive();
 		queue.push({request: req, run: run});
-		schedulePump();
-	}
-
-	public function schedulePump():Void {
-		if (pumpScheduled || finished) return;
-		pumpScheduled = true;
-		Promises.enqueue(() -> {
-			pumpScheduled = false;
-			pump();
-		});
+		if (started) step();
 	}
 
 	public function getStoreObj(name:String):IdbObjectStore {
 		if (finished) throw new DOMException("The transaction has finished.", "InvalidStateError");
-		if (mode != "versionchange" && !scopeNames.contains(name)) {
-			throw new DOMException('Object store "$name" is not in transaction scope.', "NotFoundError");
-		}
-		var meta = db.backend.getStore(name);
+		var meta = scopeNames.contains(name) ? db.backend.getStore(name) : null;
 		if (meta == null) throw new DOMException('Object store "$name" not found.', "NotFoundError");
-		var cached = storeCache.get(name);
-		if (cached != null) {
-			cached.meta = meta;
-			return cached;
-		}
-		var s = new IdbObjectStore(this, meta);
-		storeCache.set(name, s);
+		for (s in stores) if (!s.deleted && s.meta.id == meta.id) return s;
+		return store(meta, false);
+	}
+
+	public function store(meta:IdbStoreMeta, created:Bool):IdbObjectStore {
+		var s = new IdbObjectStore(this, meta, created);
+		stores.push(s);
 		return s;
 	}
 
-	public function invalidateStore(name:String):Void {
-		storeCache.remove(name);
+	public function start():Void {
+		started = true;
+		if (mode != "readonly") db.backend.beginTransaction(true);
+		if (mode != "versionchange") step();
 	}
 
-	public function pump():Void {
-		if (pumping || finished) return;
-		pumping = true;
-		ensureStarted();
-		while (queue.length > 0 && !finished && !aborted) {
+	public function step():Void {
+		if (stepping || finished) return;
+		stepping = true;
+		IndexedDb.task(() -> {
+			stepping = false;
+			if (finished) return;
 			var op = queue.shift();
-			var req = op.request;
-			var ok = true;
-			var val:Dynamic = undef();
-			var err:Dynamic = null;
-			try {
-				val = op.run();
-			} catch (e:Dynamic) {
-				ok = false;
-				err = Bind.toError(e);
-			}
-			if (aborted || finished) break;
-			req.readyState = "done";
-			req.done = true;
-			if (ok) {
-				req.result = val;
-				req.error = null;
-				active = true;
-				var ev = new Event("success", {bubbles: false, cancelable: false});
-				ev.isTrusted = true;
-				req.dispatch(ev);
-				if (!aborted && !finished) active = false;
-			} else {
-				req.result = undef();
-				req.error = err;
-				active = true;
-				var ev = new Event("error", {bubbles: true, cancelable: true});
-				ev.isTrusted = true;
-				req.dispatch(ev);
-				if (!aborted && !finished) {
-					active = false;
-					if (!ev.canceled) {
-						abortInternal(err);
-						break;
-					}
-				}
-			}
-		}
-		pumping = false;
-		if (!finished && !aborted && queue.length == 0) {
-			// Auto-commit once no more requests remain
-			commitInternal();
-		} else if (!finished && !aborted && queue.length > 0) {
-			schedulePump();
-		}
+			if (op == null) return end();
+			var req = op.request, val:Dynamic = undef(), err:Dynamic = null;
+			try val = op.run() catch (e:Dynamic) err = Bind.toError(e);
+			req.settle(val, err);
+			var ev = new Event(err == null ? "success" : "error", {bubbles: err != null, cancelable: err != null});
+			active = !committing;
+			var threw = IndexedDb.fire(req, ev);
+			active = false;
+			if (threw && !committing) abortInternal(IndexedDb.abortError()) else if (err != null && !ev.canceled) abortInternal(err);
+			step();
+		});
 	}
 
 	public function commit():Void {
-		if (finished || aborted) throw new DOMException("The transaction has finished.", "InvalidStateError");
-		if (!active) throw new DOMException("The transaction is not active.", "TransactionInactiveError");
-		explicitCommit = true;
+		if (finished || committing || !active) throw new DOMException("The transaction is not active.", "InvalidStateError");
+		committing = true;
 		active = false;
-		schedulePump();
 	}
 
-	public function abort(?reason:Dynamic):Void {
-		if (finished || aborted) throw new DOMException("The transaction has finished.", "InvalidStateError");
-		abortInternal(reason);
+	public function abort():Void {
+		if (finished || committing) throw new DOMException("The transaction has finished.", "InvalidStateError");
+		abortInternal(null);
 	}
 
-	public function abortInternal(?reason:Dynamic):Void {
-		if (finished || aborted) return;
-		aborted = true;
+	public function abortInternal(reason:Dynamic):Void {
+		if (finished) return;
+		aborted = finished = true;
 		active = false;
-		finished = true;
-		error = reason ?? Bind.toError(new DOMException("The transaction was aborted.", "AbortError"));
-		if (txStarted) {
-			db.backend.rollbackTransaction();
-			txStarted = false;
+		error = reason;
+		if (started && mode != "readonly") db.backend.rollbackTransaction();
+		if (mode == "versionchange") {
+			db.version = db.backend.getVersion();
+			db.refresh();
+			scopeNames = oldNames;
 		}
-		// Fail any queued requests
-		var remaining = queue.copy();
-		queue.resize(0);
-		var abortErr = Bind.toError(new DOMException("The transaction was aborted.", "AbortError"));
-		for (op in remaining) {
-			op.request.readyState = "done";
-			op.request.done = true;
-			op.request.error = abortErr;
-			op.request.result = undef();
-			var ev = new Event("error", {bubbles: true, cancelable: true});
-			ev.isTrusted = true;
-			op.request.dispatch(ev);
-		}
-		var cb = onFinished;
-		onFinished = null;
-		Promises.enqueue(() -> {
-			var ev = new Event("abort", {bubbles: true, cancelable: false});
-			ev.isTrusted = true;
-			dispatch(ev);
-			if (cb != null) cb(false);
+		for (s in stores) s.revert();
+		// (its requests not run yet fail with it)
+		for (op in queue.splice(0, queue.length)) IndexedDb.task(() -> {
+			op.request.settle(undef(), IndexedDb.abortError());
+			IndexedDb.fire(op.request, new Event("error", {bubbles: true, cancelable: true}));
 		});
+		leave("abort");
 	}
 
-	function commitInternal():Void {
-		if (finished || aborted) return;
-		active = false;
+	function end():Void {
+		if (started && mode != "readonly") try db.backend.commitTransaction() catch (e:Dynamic) return abortInternal(Bind.toError(e));
 		finished = true;
-		if (txStarted) {
-			try {
-				db.backend.commitTransaction();
-				txStarted = false;
-			} catch (e:Dynamic) {
-				txStarted = false;
-				aborted = true;
-				error = Bind.toError(e);
-				var cb = onFinished;
-				onFinished = null;
-				Promises.enqueue(() -> {
-					var ev = new Event("abort", {bubbles: true, cancelable: false});
-					ev.isTrusted = true;
-					dispatch(ev);
-					if (cb != null) cb(false);
-				});
-				return;
-			}
-		}
-		var cb = onFinished;
-		onFinished = null;
-		Promises.enqueue(() -> {
-			var ev = new Event("complete", {bubbles: false, cancelable: false});
-			ev.isTrusted = true;
-			dispatch(ev);
-			if (cb != null) cb(true);
-		});
+		active = false;
+		leave("complete");
 	}
+
+	function leave(type:String)
+		IndexedDb.task(() -> {
+			if (mode == "versionchange") db.versionChangeTx = null;
+			IndexedDb.fire(this, new Event(type, {bubbles: type == "abort"}));
+			IndexedDb.live.remove(this);
+			if (onFinished != null) onFinished(!aborted);
+			IndexedDb.settle();
+		});
 }
 
 class IdbObjectStore {
 	public final transaction:IdbTransaction;
 	public var meta:IdbStoreMeta;
+	public var deleted = false;
+	public var script:Dynamic = null;
+	public final indexes:Array<IdbIndexObj> = [];
 
-	public function new(transaction:IdbTransaction, meta:IdbStoreMeta) {
+	final created:Bool;
+
+	public function new(transaction:IdbTransaction, meta:IdbStoreMeta, created:Bool) {
 		this.transaction = transaction;
 		this.meta = meta;
+		this.created = created;
+	}
+
+	public function check(write = false) {
+		if (deleted) throw new DOMException("The object store was deleted.", "InvalidStateError");
+		transaction.checkActive();
+		if (write) transaction.checkWrite();
+	}
+
+	// (as it was before a transaction that aborted)
+	public function revert() {
+		deleted = created;
+		var backend = transaction.db.backend;
+		for (m in backend.listStores()) if (m.id == meta.id) meta = m;
+		for (i in indexes) i.revert(created ? [] : backend.listIndexes(meta.id));
 	}
 }
 
 class IdbIndexObj {
 	public final objectStore:IdbObjectStore;
 	public var meta:IdbIndexMeta;
+	public var deleted = false;
+	public var script:Dynamic = null;
 
 	public function new(objectStore:IdbObjectStore, meta:IdbIndexMeta) {
 		this.objectStore = objectStore;
 		this.meta = meta;
+		objectStore.indexes.push(this);
+	}
+
+	public function check() {
+		if (deleted || objectStore.deleted) throw new DOMException("The index was deleted.", "InvalidStateError");
+		objectStore.transaction.checkActive();
+	}
+
+	public function revert(list:Array<IdbIndexMeta>) {
+		var was = Lambda.find(list, m -> m.id == meta.id);
+		deleted = was == null;
+		if (was != null) meta = was;
 	}
 }
 
@@ -366,7 +336,6 @@ class IdbCursorObj {
 	public final store:IdbObjectStore;
 	public final index:Null<IdbIndexObj>;
 	public final direction:IdbDirection;
-	public final directionStr:String;
 	public final range:Null<IdbRange>;
 	public final withValue:Bool;
 	public final request:IdbRequest;
@@ -375,17 +344,43 @@ class IdbCursorObj {
 	public var currentPrimaryKeyBytes:Null<Bytes> = null;
 	public var currentValueBytes:Null<Bytes> = null;
 	public var gotValue = false;
+	public var script:Dynamic = null;
+	// (key, primaryKey and value as its script has them, until it moves)
+	public var seen:Map<String, Dynamic> = [];
 
-	public function new(sourceObj:Dynamic, store:IdbObjectStore, index:Null<IdbIndexObj>, direction:IdbDirection, directionStr:String, range:Null<IdbRange>,
-			withValue:Bool, request:IdbRequest) {
+	public function new(sourceObj:Dynamic, store:IdbObjectStore, index:Null<IdbIndexObj>, direction:IdbDirection, range:Null<IdbRange>, withValue:Bool,
+			request:IdbRequest) {
 		this.sourceObj = sourceObj;
 		this.store = store;
 		this.index = index;
 		this.direction = direction;
-		this.directionStr = directionStr;
 		this.range = range;
 		this.withValue = withValue;
 		this.request = request;
+	}
+
+	public function check(write = false) {
+		store.transaction.checkActive();
+		if (write) store.transaction.checkWrite();
+		if (store.deleted || index != null && index.deleted) throw new DOMException("The cursor's source was deleted.", "InvalidStateError");
+	}
+
+	public function checkValue(key = false)
+		if (!gotValue || key && !withValue) throw new DOMException("The cursor is currently iterating or has iterated past its end.", "InvalidStateError");
+
+	public function moved(key:Bytes, primary:Bytes, value:Null<Bytes>):Void {
+		currentKeyBytes = key;
+		currentPrimaryKeyBytes = primary;
+		currentValueBytes = withValue ? value : null;
+		gotValue = true;
+		seen = [];
+	}
+
+	public function iterate(next:() -> Dynamic) {
+		gotValue = false;
+		request.readyState = "pending";
+		request.done = false;
+		store.transaction.enqueue(request, next);
 	}
 }
 
@@ -409,7 +404,95 @@ class IndexedDb {
 		storageDir = dir;
 	}
 
+	// the transactions that have not ended, in the order they were made
+	public static final live:Array<IdbTransaction> = [];
+	// (what waits for a database's connections to close)
+	static final waiting:Array<{name:String, go:() -> Void}> = [];
+	// (the opens and deletes of each name: one at a time)
+	static final requests:Map<String, Array<(done:() -> Void) -> Void>> = [];
+
+	static var tasks:Array<() -> Void> = [];
+	static var queued = false;
+
+	// (its tasks, in order, each with its microtasks: 4 ms of them in one of the event loop's, whose own
+	// take over a millisecond each, then frames and timers their turn)
+	public static function task(f:() -> Void) {
+		tasks.push(f);
+		turn();
+	}
+
+	static function turn() {
+		if (queued || tasks.length == 0) return;
+		queued = true;
+		call(Builtins.globals.get("setImmediate"), undef(), [Builtins.native("", 0, (_, _, _) -> {
+			var until = haxe.Timer.stamp() + 0.004;
+			try while (tasks.length > 0 && haxe.Timer.stamp() < until) {
+				tasks.shift()();
+				Promises.drain();
+			} catch (e:Dynamic) {
+				queued = false;
+				turn();
+				throw e;
+			}
+			queued = false;
+			turn();
+			return undef();
+		})]);
+	}
+
+	// (an event's listeners and their microtasks: whether one threw)
+	public static function fire(target:EventTarget, ev:Event):Bool {
+		var before = Dom.reported;
+		ev.isTrusted = true;
+		if (Std.isOfType(ev, IdbVersionChangeEvent)) wrapVersionChangeEvent(cast ev);
+		target.dispatch(ev);
+		Promises.drain();
+		return Dom.reported != before;
+	}
+
+	public static function abortError():Dynamic
+		return Bind.toError(new DOMException("The transaction was aborted.", "AbortError"));
+
+	// what can go on: a transaction none before it keeps waiting (a database has one that writes, or
+	// several that read), a connection that closed, what waited for it
+	public static function settle():Void {
+		for (tx in live.copy())
+			if (!tx.started && !tx.finished && !tx.active && !Lambda.exists(live.slice(0, live.indexOf(tx)), t -> t.db.name == tx.db.name && (t.mode != "readonly"
+				|| tx.mode != "readonly"))) tx.start();
+		for (list in [for (l in openConnections) l.copy()]) for (db in list) if (db.closed && !Lambda.exists(live, t -> t.db == db)) onConnectionClosed(db);
+		for (w in waiting.copy()) if (!openConnections.exists(w.name)) {
+			waiting.remove(w);
+			w.go();
+		}
+	}
+
+	static function inTurn(name:String, f:(done:() -> Void) -> Void):Void {
+		var list = requests.get(name) ?? [];
+		requests.set(name, list);
+		function next()
+			task(() -> list[0](() -> {
+				list.shift();
+				if (list.length > 0) next() else requests.remove(name);
+			}));
+		list.push(f);
+		if (list.length == 1) next();
+	}
+
+	// (go once no other connection to the database is open: each asked to close, blocked fired while one is)
+	static function alone(name:String, req:IdbRequest, oldVersion:Int64, newVersion:Null<Int64>, go:() -> Void) {
+		for (c in (openConnections.get(name) ?? []).copy()) if (!c.closed) fire(c, new IdbVersionChangeEvent("versionchange", null, c.version, newVersion));
+		settle();
+		if (Lambda.exists(openConnections.get(name) ?? [], c -> !c.closed)) fire(req, new IdbVersionChangeEvent("blocked", null, oldVersion, newVersion));
+		waiting.push({name: name, go: go});
+		settle();
+	}
+
 	public static function closeAll():Void {
+		live.resize(0);
+		tasks.resize(0);
+		queued = false;
+		waiting.resize(0);
+		requests.clear();
 		for (_ => conns in openConnections) {
 			for (c in conns) c.closed = true;
 		}
@@ -495,15 +578,9 @@ class IndexedDb {
 			var len = Std.int(arr.length);
 			var items:Array<IdbKeyVal> = [];
 			for (i in 0...len) {
-				if (!has(arr, i)) {
-					seen.remove(arr);
-					return null;
-				}
+				if (!hasOwnKey(arr, Std.string(i))) return null;
 				var item = jsToKey(get(arr, i), seen);
-				if (item == null) {
-					seen.remove(arr);
-					return null;
-				}
+				if (item == null) return null;
 				items.push(item);
 			}
 			seen.remove(arr);
@@ -560,8 +637,13 @@ class IndexedDb {
 	static function isValidKeyPathString(s:String):Bool {
 		if (s == "") return true;
 		var parts = s.split(".");
+		// (identifiers: any letter past ASCII taken for one)
 		for (p in parts) {
-			if (p.length == 0) return false;
+			if (p == "" || p.charCodeAt(0) >= "0".code && p.charCodeAt(0) <= "9".code) return false;
+			for (i in 0...p.length) {
+				var c = p.charCodeAt(i);
+				if (c < 128 && !(c >= "0".code && c <= "9".code || c >= "A".code && c <= "Z".code || c >= "a".code && c <= "z".code || c == "_".code || c == "$".code)) return false;
+			}
 		}
 		return true;
 	}
@@ -592,10 +674,11 @@ class IndexedDb {
 				cur = (cur : JsArray).length;
 				continue;
 			}
-			if (!has(cur, seg)) return {found: false, value: undef()};
+			var blob = Std.isOfType(cur, JsDom) && (seg == "size" || seg == "type" || seg == "name" || seg == "lastModified");
+			if (blob ? !has(cur, seg) : !hasOwnKey(cur, seg)) return {found: false, value: undef()};
 			cur = get(cur, seg);
 		}
-		return {found: true, value: cur};
+		return same(cur, undef()) ? {found: false, value: cur} : {found: true, value: cur};
 	}
 
 	static function extractKey(value:Dynamic, kp:IdbKeyPath):Null<IdbKeyVal> {
@@ -651,29 +734,35 @@ class IndexedDb {
 		}
 	}
 
-	static function injectKey(value:Dynamic, kp:IdbKeyPath, key:Dynamic):Bool {
-		switch kp {
-			case KPSingle(p):
-				if (p == "") return false;
-				var parts = p.split(".");
-				var cur:Dynamic = value;
-				for (i in 0...parts.length - 1) {
-					if (!isObject(cur)) return false;
-					var seg = parts[i];
-					if (!has(cur, seg) || !isObject(get(cur, seg))) {
-						var next = new JsObject(Builtins.ObjectProto);
-						put(cur, seg, next);
-						cur = next;
-					} else {
-						cur = get(cur, seg);
-					}
-				}
-				if (!isObject(cur)) return false;
-				put(cur, parts[parts.length - 1], key);
-				return true;
-			case KPArray(_):
-				return false;
+	// (the key put at its path, the objects to it made; null: only whether it can be)
+	static function injectKey(value:Dynamic, kp:IdbKeyPath, key:Null<Float>):Bool {
+		var parts = switch kp {
+			case KPSingle(p) if (p != ""): p.split(".");
+			case _: return false;
 		}
+		var cur:Dynamic = value;
+		for (i in 0...parts.length - 1) {
+			if (!isObject(cur)) return false;
+			if (!hasOwnKey(cur, parts[i])) {
+				if (key == null) return true;
+				(cur : JsObject).setOwn(parts[i], new JsObject(Builtins.ObjectProto));
+			}
+			cur = get(cur, parts[i]);
+		}
+		if (!isObject(cur)) return false;
+		if (key != null) (cur : JsObject).setOwn(parts[parts.length - 1], key);
+		return true;
+	}
+
+	// (an Int64 a script sees, up to 2^53)
+	static function float(v:Int64):Float
+		return v.high * 4294967296.0 + (v.low >>> 16) * 65536.0 + (v.low & 0xFFFF);
+
+	// ([EnforceRange] unsigned long)
+	static function enforced(v:Dynamic):Float {
+		var f = num(v);
+		if (!Math.isFinite(f) || (f = f < 0 ? Math.fceil(f) : Math.ffloor(f)) < 0 || f > 4294967295.0) error("TypeError", "The value is outside the range of an unsigned long.");
+		return f;
 	}
 
 	static function toRange(query:Dynamic):Null<IdbRange> {
@@ -686,17 +775,16 @@ class IndexedDb {
 		return {lower: enc, upper: enc, lowerOpen: false, upperOpen: false};
 	}
 
-	static function parseDirection(v:Dynamic):{dir:IdbDirection, str:String} {
-		if (v == null || same(v, undef())) return {dir: Next, str: "next"};
-		var s = str(v);
-		return switch s {
-			case "next": {dir: Next, str: "next"};
-			case "nextunique": {dir: NextUnique, str: "nextunique"};
-			case "prev": {dir: Prev, str: "prev"};
-			case "prevunique": {dir: PrevUnique, str: "prevunique"};
-			case _: throw new DOMException('Invalid cursor direction: "$s".', "TypeError");
-		};
+	static function parseDirection(v:Dynamic):IdbDirection {
+		var s = absent(v) ? "next" : str(v), i = DIRECTIONS.indexOf(s);
+		if (i < 0) error("TypeError", "The provided value '" + s + "' is not a valid enum value of type IDBCursorDirection.");
+		return [Next, NextUnique, Prev, PrevUnique][i];
 	}
+
+	static final DIRECTIONS = ["next", "nextunique", "prev", "prevunique"];
+
+	static function directionName(d:IdbDirection):String
+		return DIRECTIONS[[Next, NextUnique, Prev, PrevUnique].indexOf(d)];
 
 	static function makeStringList(names:Array<String>):JsObject {
 		var sorted = names.copy();
@@ -745,93 +833,100 @@ class IndexedDb {
 	}
 
 	static function wrapStore(s:IdbObjectStore):JsDom
-		return new JsDom(proto("IDBObjectStore"), s);
+		return s.script ??= new JsDom(proto("IDBObjectStore"), s);
 
 	static function wrapIndex(i:IdbIndexObj):JsDom
-		return new JsDom(proto("IDBIndex"), i);
+		return i.script ??= new JsDom(proto("IDBIndex"), i);
 
 	static function wrapCursor(c:IdbCursorObj):JsDom
-		return new JsDom(proto(c.withValue ? "IDBCursorWithValue" : "IDBCursor"), c);
+		return c.script ??= new JsDom(proto(c.withValue ? "IDBCursorWithValue" : "IDBCursor"), c);
 
 	static function wrapRange(r:IdbKeyRangeObj):JsDom
 		return new JsDom(proto("IDBKeyRange"), r);
 
 	// ---- Core Store / Index Operations ----
 
-	static function storeWrite(store:IdbObjectStore, rawValue:Dynamic, rawKey:Dynamic, noOverwrite:Bool):Dynamic {
-		var tx = store.transaction;
-		var backend = tx.db.backend;
-		var meta = backend.getStore(store.meta.name);
+	// (a value as it is now, its getters run with the transaction inactive)
+	static function cloned(tx:IdbTransaction, value:Dynamic):Bytes {
+		tx.active = false;
+		var b = try IdbCodec.encode(value) catch (e:Dynamic) {
+			tx.active = true;
+			throw e;
+		}
+		tx.active = true;
+		return b;
+	}
+
+	// put and add: what is wrong with them thrown at once
+	static function write(t:Dynamic, a:Array<Dynamic>, noOverwrite:Bool):Dynamic {
+		var store = self(t, IdbObjectStore);
+		store.check(true);
+		var meta = store.meta, given = !absent(arg(a, 1));
+		if (meta.keyPath != null ? given : !given && !meta.autoIncrement)
+			throw new DOMException("The object store's key " + (given ? "is in the value, not given" : "is missing") + ".", "DataError");
+		var key = given ? requireKey(a[1]) : null, bytes = cloned(store.transaction, a[0]);
+		if (meta.keyPath != null) {
+			var value = IdbCodec.decode(bytes);
+			key = keyOf(value, meta.keyPath);
+			if (key == null && !(meta.autoIncrement && injectKey(value, meta.keyPath, null)))
+				throw new DOMException("Evaluating the object store's key path did not yield a value.", "DataError");
+		}
+		return request(t, store.transaction, () -> storeWrite(store, bytes, key, noOverwrite));
+	}
+
+	// (a key path's key: null where it finds nothing, an invalid one a DataError)
+	static function keyOf(value:Dynamic, kp:IdbKeyPath):Null<IdbKeyVal> {
+		var k = extractKey(value, kp);
+		if (k == null && switch kp {
+			case KPSingle(p): evaluateRawPath(value, p).found;
+			case KPArray(_): true;
+		}) throw new DOMException("Evaluating the object store's key path yielded a value that is not a valid key.", "DataError");
+		return k;
+	}
+
+	static function request(source:Dynamic, tx:IdbTransaction, run:() -> Dynamic):JsDom {
+		var req = new IdbRequest();
+		req.source = source;
+		req.transaction = tx;
+		tx.enqueue(req, run);
+		return wrapRequest(req);
+	}
+
+	static function storeWrite(store:IdbObjectStore, clonedBytes:Bytes, keyVal:Null<IdbKeyVal>, noOverwrite:Bool):Dynamic {
+		var backend = store.transaction.db.backend, meta = backend.getStore(store.meta.name);
 		if (meta == null) throw new DOMException("Object store was deleted.", "NotFoundError");
 		store.meta = meta;
-
-		var hasExplicitKey = !same(rawKey, undef());
-		if (meta.keyPath != null && hasExplicitKey) {
-			throw new DOMException("The object store uses in-line keys and the key parameter was provided.", "DataError");
+		var clonedVal = IdbCodec.decode(clonedBytes), nextKey = meta.nextKey;
+		// (a record not stored uses no key)
+		function refuse(text:String) {
+			if (meta.nextKey != nextKey) backend.updateStoreNextKey(meta.id, meta.nextKey = nextKey);
+			throw new DOMException(text, "ConstraintError");
 		}
-		if (meta.keyPath == null && !hasExplicitKey && !meta.autoIncrement) {
-			throw new DOMException("The object store uses out-of-line keys and has no key generator and the key parameter was not provided.", "DataError");
-		}
-
-		// Structured-clone the value immediately (validates cloneability + snapshots mutations)
-		var clonedBytes = IdbCodec.encode(rawValue);
-		var clonedVal = IdbCodec.decode(clonedBytes);
-
-		var keyVal:Null<IdbKeyVal> = null;
-		if (meta.keyPath != null) {
-			keyVal = extractKey(clonedVal, meta.keyPath);
-			if (keyVal == null) {
-				if (meta.autoIncrement) {
-					var gen = meta.nextKey;
-					var next = gen + Int64.ofInt(1);
-					meta.nextKey = next;
-					backend.updateStoreNextKey(meta.id, next);
-					var numKey:Float = Int64.toInt(gen);
-					if (!injectKey(clonedVal, meta.keyPath, numKey)) {
-						throw new DOMException("Could not inject generated key into value.", "DataError");
+		if (meta.autoIncrement) {
+			// (its generator: past 2^53 it has no more keys)
+			var used = switch keyVal {
+				case null:
+					var n = float(meta.nextKey);
+					if (meta.nextKey > Int64.make(0x200000, 0)) throw new DOMException("The key generator reached its limit.", "ConstraintError");
+					keyVal = KNumber(n);
+					if (meta.keyPath != null) {
+						injectKey(clonedVal, meta.keyPath, n);
+						clonedBytes = IdbCodec.encode(clonedVal);
 					}
-					keyVal = KNumber(numKey);
-					clonedBytes = IdbCodec.encode(clonedVal);
-				} else {
-					throw new DOMException("Evaluating the object store's key path did not yield a value.", "DataError");
-				}
-			} else if (meta.autoIncrement) {
-				switch keyVal {
-					case KNumber(n) if (n >= 1.0 && Math.isFinite(n)):
-						var fl = Int64.fromFloat(Math.ffloor(n));
-						if (fl >= meta.nextKey) {
-							meta.nextKey = fl + Int64.ofInt(1);
-							backend.updateStoreNextKey(meta.id, meta.nextKey);
-						}
-					case _:
-				}
+					n;
+				case KNumber(n): Math.ffloor(Math.min(n, 9007199254740992.0));
+				case _: 0.0;
 			}
-		} else if (hasExplicitKey) {
-			keyVal = requireKey(rawKey);
-			if (meta.autoIncrement) {
-				switch keyVal {
-					case KNumber(n) if (n >= 1.0 && Math.isFinite(n)):
-						var fl = Int64.fromFloat(Math.ffloor(n));
-						if (fl >= meta.nextKey) {
-							meta.nextKey = fl + Int64.ofInt(1);
-							backend.updateStoreNextKey(meta.id, meta.nextKey);
-						}
-					case _:
-				}
+			if (used >= float(meta.nextKey)) {
+				meta.nextKey = Int64.fromFloat(Math.min(used, 9007199254740991.0)) + Int64.ofInt(used > 9007199254740991.0 ? 2 : 1);
+				backend.updateStoreNextKey(meta.id, meta.nextKey);
 			}
-		} else {
-			// Out-of-line + autoIncrement
-			var gen = meta.nextKey;
-			var next = gen + Int64.ofInt(1);
-			meta.nextKey = next;
-			backend.updateStoreNextKey(meta.id, next);
-			keyVal = KNumber(Int64.toInt(gen));
 		}
 
 		var keyBytes = IdbKey.encode(keyVal);
 		var existed = backend.hasRecord(meta.id, keyBytes);
 		if (noOverwrite && existed) {
-			throw new DOMException("Key already exists in the object store.", "ConstraintError");
+			refuse("Key already exists in the object store.");
 		}
 
 		// Validate & update indexes
@@ -855,8 +950,7 @@ class IndexedDb {
 							}
 						}
 					}
-					throw new DOMException('Unable to add key to index "${idx.name}": at least one key does not satisfy the uniqueness requirements.',
-						"ConstraintError");
+					refuse('Unable to add key to index "${idx.name}": at least one key does not satisfy the uniqueness requirements.');
 				}
 				insertedEntries.push({indexId: idx.id, idxKey: ikBytes});
 			}
@@ -901,10 +995,7 @@ class IndexedDb {
 				return null;
 			}
 			var hit = rows[advanceCount - 1];
-			cursor.currentKeyBytes = hit.key;
-			cursor.currentPrimaryKeyBytes = hit.key;
-			cursor.currentValueBytes = cursor.withValue ? hit.value : null;
-			cursor.gotValue = true;
+			cursor.moved(hit.key, hit.key, hit.value);
 			return wrapCursor(cursor);
 		} else {
 			// Index cursor
@@ -938,10 +1029,7 @@ class IndexedDb {
 				return null;
 			}
 			var hit = entries[advanceCount - 1];
-			cursor.currentKeyBytes = hit.indexKey;
-			cursor.currentPrimaryKeyBytes = hit.primaryKey;
-			cursor.currentValueBytes = cursor.withValue ? hit.value : null;
-			cursor.gotValue = true;
+			cursor.moved(hit.indexKey, hit.primaryKey, hit.value);
 			return wrapCursor(cursor);
 		}
 	}
@@ -979,144 +1067,75 @@ class IndexedDb {
 		}
 
 		var req = new IdbOpenDbRequest();
-		var reqObj = wrapRequest(req);
-
-		Promises.enqueue(() -> {
-			try {
-				var backend = getOrOpenBackend(name);
-				var oldVersion = backend.getVersion();
-				var targetVersion = hasVersion ? requestedVersion : (oldVersion == Int64.ofInt(0) ? Int64.ofInt(1) : oldVersion);
-
-				if (targetVersion < oldVersion) {
-					req.readyState = "done";
-					req.done = true;
-					req.error = Bind.toError(new DOMException('The requested version ($targetVersion) is less than the existing version ($oldVersion).',
-						"VersionError"));
-					var ev = new Event("error", {bubbles: true, cancelable: true});
-					ev.isTrusted = true;
-					req.dispatch(ev);
-					return;
-				}
-
-				var db = new IdbDatabase(name, targetVersion, backend);
-				var dbObj = wrapDb(db);
-				var conns = openConnections.get(name);
-				if (conns == null) {
-					conns = [];
-					openConnections.set(name, conns);
-				}
-				conns.push(db);
-
-				if (targetVersion > oldVersion) {
-					var tx = new IdbTransaction(db, "versionchange", [for (s in backend.listStores()) s.name]);
-					wrapTx(tx);
-					db.versionChangeTx = tx;
-					tx.ensureStarted();
-					backend.setVersion(targetVersion);
-
-					req.result = dbObj;
-					req.transaction = tx;
-					req.readyState = "done";
-					req.done = true;
-
-					tx.onFinished = committed -> {
-						db.versionChangeTx = null;
-						req.transaction = null;
-						if (committed) {
-							req.result = dbObj;
-							req.error = null;
-							var ev = new Event("success", {bubbles: false, cancelable: false});
-							ev.isTrusted = true;
-							req.dispatch(ev);
-						} else {
-							db.close();
-							req.result = undef();
-							req.error = tx.error ?? Bind.toError(new DOMException("The versionchange transaction was aborted.", "AbortError"));
-							var ev = new Event("error", {bubbles: true, cancelable: true});
-							ev.isTrusted = true;
-							req.dispatch(ev);
-						}
-					};
-
-					var upgEv = new IdbVersionChangeEvent("upgradeneeded", {bubbles: false, cancelable: false}, oldVersion, targetVersion);
-					upgEv.isTrusted = true;
-					wrapVersionChangeEvent(upgEv);
-					tx.active = true;
-					req.dispatch(upgEv);
-					if (!tx.aborted && !tx.finished) {
-						tx.active = false;
-						tx.schedulePump();
-					}
-				} else {
-					req.result = dbObj;
-					req.readyState = "done";
-					req.done = true;
-					var ev = new Event("success", {bubbles: false, cancelable: false});
-					ev.isTrusted = true;
-					req.dispatch(ev);
-				}
-			} catch (e:Dynamic) {
-				req.readyState = "done";
-				req.done = true;
-				req.error = Bind.toError(e);
-				var ev = new Event("error", {bubbles: true, cancelable: true});
-				ev.isTrusted = true;
-				req.dispatch(ev);
+		inTurn(name, done -> try {
+			var backend = getOrOpenBackend(name), oldVersion = backend.getVersion();
+			var version = hasVersion ? requestedVersion : oldVersion == Int64.ofInt(0) ? Int64.ofInt(1) : oldVersion;
+			if (version < oldVersion) throw new DOMException('The requested version ($version) is less than the existing version ($oldVersion).', "VersionError");
+			if (version == oldVersion) {
+				req.settle(wrapDb(connect(name, version, backend)), null);
+				fire(req, new Event("success"));
+				return done();
 			}
-		});
+			alone(name, req, oldVersion, version, () -> try {
+				// (its last connection closed a file)
+				var backend = getOrOpenBackend(name), db = connect(name, version, backend);
+				var tx = db.versionChangeTx = new IdbTransaction(db, "versionchange", db.names.copy());
+				live.push(tx);
+				tx.start();
+				backend.setVersion(version);
+				req.settle(wrapDb(db), null);
+				req.transaction = tx;
+				tx.onFinished = committed -> {
+					req.transaction = null;
+					var closed = db.closed;
+					if (committed && !closed) req.settle(wrapDb(db), null) else {
+						req.settle(undef(), abortError());
+						db.close();
+					}
+					settle();
+					fire(req, committed && !closed ? new Event("success") : new Event("error", {bubbles: true, cancelable: true}));
+					done();
+				};
+				var threw = fire(req, new IdbVersionChangeEvent("upgradeneeded", null, oldVersion, version));
+				tx.active = false;
+				if (threw) tx.abortInternal(abortError());
+				tx.step();
+			} catch (e:Dynamic) failed(req, e, done));
+		} catch (e:Dynamic) failed(req, e, done));
+		return wrapRequest(req);
+	}
 
-		return reqObj;
+	static function connect(name:String, version:Int64, backend:IdbBackend):IdbDatabase {
+		var db = new IdbDatabase(name, version, backend), list = openConnections.get(name) ?? [];
+		list.push(db);
+		openConnections.set(name, list);
+		return db;
+	}
+
+	static function failed(req:IdbRequest, e:Dynamic, done:() -> Void) {
+		req.settle(undef(), Bind.toError(e));
+		fire(req, new Event("error", {bubbles: true, cancelable: true}));
+		done();
 	}
 
 	static function deleteDatabase(name:String):JsDom {
 		var req = new IdbOpenDbRequest();
-		var reqObj = wrapRequest(req);
-
-		Promises.enqueue(() -> {
-			try {
-				var oldVersion = Int64.ofInt(0);
-				var conns = openConnections.get(name);
-				if (conns != null) {
-					for (c in conns.copy()) {
-						if (c.version > oldVersion) oldVersion = c.version;
-						var vc = new IdbVersionChangeEvent("versionchange", {bubbles: false, cancelable: false}, c.version, null);
-						vc.isTrusted = true;
-						wrapVersionChangeEvent(vc);
-						c.dispatch(vc);
-						c.close();
-					}
-					openConnections.remove(name);
-				}
+		inTurn(name, done -> try {
+			var oldVersion = openBackends.exists(name) ? openBackends.get(name).getVersion() : storageDir != null ? IdbBackendTools.readDiskVersion(storageDir,
+				name) : Int64.ofInt(0);
+			alone(name, req, oldVersion, null, () -> try {
 				var b = openBackends.get(name);
 				if (b != null) {
-					var bv = b.getVersion();
-					if (bv > oldVersion) oldVersion = bv;
 					openBackends.remove(name);
 					try b.close() catch (_:Dynamic) {}
-				} else if (storageDir != null) {
-					var dv = IdbBackendTools.readDiskVersion(storageDir, name);
-					if (dv > oldVersion) oldVersion = dv;
 				}
 				IdbBackendTools.deleteFiles(storageDir, name);
-
-				req.result = undef();
-				req.readyState = "done";
-				req.done = true;
-				var ev = new IdbVersionChangeEvent("success", {bubbles: false, cancelable: false}, oldVersion, null);
-				ev.isTrusted = true;
-				wrapVersionChangeEvent(ev);
-				req.dispatch(ev);
-			} catch (e:Dynamic) {
-				req.readyState = "done";
-				req.done = true;
-				req.error = Bind.toError(e);
-				var ev = new Event("error", {bubbles: true, cancelable: true});
-				ev.isTrusted = true;
-				req.dispatch(ev);
-			}
-		});
-
-		return reqObj;
+				req.settle(undef(), null);
+				fire(req, new IdbVersionChangeEvent("success", null, oldVersion, null));
+				done();
+			} catch (e:Dynamic) failed(req, e, done));
+		} catch (e:Dynamic) failed(req, e, done));
+		return wrapRequest(req);
 	}
 
 	static function listDatabases():Dynamic {
@@ -1132,7 +1151,7 @@ class IndexedDb {
 		for (name => ver in seen) {
 			var o = new JsObject(Builtins.ObjectProto);
 			o.setOwn("name", name);
-			o.setOwn("version", (Int64.toInt(ver) : Float));
+			o.setOwn("version", float(ver));
 			out.push(o);
 		}
 		return array(out);
@@ -1141,6 +1160,9 @@ class IndexedDb {
 	// ---- Interface Setup ----
 
 	public static function setup():Void {
+		Builtins.installPromise();
+		// (a page left: its connections closed, or the next one's upgrade would wait for them)
+		Dom.unloads.push(scope -> if (scope == Dom.window) closeAll());
 		Bind.register((x:Dynamic) -> {
 			if (Std.isOfType(x, IdbVersionChangeEvent)) return wrapVersionChangeEvent(cast x);
 			if (Std.isOfType(x, IdbRequest)) return wrapRequest(cast x);
@@ -1170,10 +1192,10 @@ class IndexedDb {
 			ev.script = o;
 			return o;
 		});
-		attr(vce, "oldVersion", t -> (Int64.toInt(self(t, IdbVersionChangeEvent).oldVersion) : Float));
+		attr(vce, "oldVersion", t -> float(self(t, IdbVersionChangeEvent).oldVersion));
 		attr(vce, "newVersion", t -> {
 			var nv = self(t, IdbVersionChangeEvent).newVersion;
-			nv == null ? null : (Int64.toInt(nv) : Float);
+			nv == null ? null : float(nv);
 		});
 
 		// ---- IDBKeyRange ----
@@ -1247,21 +1269,18 @@ class IndexedDb {
 		// ---- IDBDatabase ----
 		var dbP = iface("IDBDatabase", "EventTarget");
 		attr(dbP, "name", t -> self(t, IdbDatabase).name);
-		attr(dbP, "version", t -> (Int64.toInt(self(t, IdbDatabase).version) : Float));
-		attr(dbP, "objectStoreNames", t -> {
-			var db = self(t, IdbDatabase);
-			makeStringList([for (s in db.backend.listStores()) s.name]);
-		});
+		attr(dbP, "version", t -> float(self(t, IdbDatabase).version));
+		attr(dbP, "objectStoreNames", t -> makeStringList(self(t, IdbDatabase).names));
 		op(dbP, "createObjectStore", 1, (t, a) -> {
 			var db = self(t, IdbDatabase);
 			var tx = db.versionChangeTx;
 			if (tx == null) throw new DOMException("createObjectStore can only be called during a versionchange transaction.", "InvalidStateError");
 			tx.checkActive();
 			var name = str(a[0]);
-			if (db.backend.getStore(name) != null) throw new DOMException('An object store with the name "$name" already exists.', "ConstraintError");
 			var opt = dict(arg(a, 1));
 			var kpVal = member(opt, "keyPath");
 			var kp = absent(kpVal) || kpVal == null ? null : parseKeyPath(kpVal, true);
+			if (db.backend.getStore(name) != null) throw new DOMException('An object store with the name "$name" already exists.', "ConstraintError");
 			var autoInc = memberBool(opt, "autoIncrement");
 			if (autoInc && kp != null) {
 				switch kp {
@@ -1271,8 +1290,9 @@ class IndexedDb {
 				}
 			}
 			var meta = db.backend.createStore(name, kp, autoInc);
-			if (!tx.scopeNames.contains(name)) tx.scopeNames.push(name);
-			wrapStore(new IdbObjectStore(tx, meta));
+			db.refresh();
+			tx.scopeNames = db.names;
+			wrapStore(tx.store(meta, true));
 		});
 		op(dbP, "deleteObjectStore", 1, (t, a) -> {
 			var db = self(t, IdbDatabase);
@@ -1280,16 +1300,18 @@ class IndexedDb {
 			if (tx == null) throw new DOMException("deleteObjectStore can only be called during a versionchange transaction.", "InvalidStateError");
 			tx.checkActive();
 			var name = str(a[0]);
-			if (db.backend.getStore(name) == null) throw new DOMException('Object store "$name" not found.', "NotFoundError");
+			var meta = db.backend.getStore(name);
+			if (meta == null) throw new DOMException('Object store "$name" not found.', "NotFoundError");
 			db.backend.deleteStore(name);
-			tx.invalidateStore(name);
-			tx.scopeNames.remove(name);
+			for (s in tx.stores) if (s.meta.id == meta.id) s.deleted = true;
+			db.refresh();
+			tx.scopeNames = db.names;
 			undef();
 		});
 		op(dbP, "transaction", 1, (t, a) -> {
 			var db = self(t, IdbDatabase);
-			if (db.closed) throw new DOMException("The database connection is closing.", "InvalidStateError");
 			if (db.versionChangeTx != null) throw new DOMException("A version change transaction is running.", "InvalidStateError");
+			if (db.closed) throw new DOMException("The database connection is closing.", "InvalidStateError");
 			var names:Array<String> = [];
 			var sArg = a[0];
 			if (Std.isOfType(sArg, String)) {
@@ -1302,15 +1324,18 @@ class IndexedDb {
 			} else {
 				names.push(str(sArg));
 			}
+			var mode = absent(arg(a, 1)) ? "readonly" : str(arg(a, 1)), given = member(dict(arg(a, 2)), "durability");
+			var durability = absent(given) ? "default" : str(given);
+			if (!["default", "strict", "relaxed"].contains(durability)) error("TypeError", "The provided value '" + durability + "' is not a valid enum value of type IDBTransactionDurability.");
+			for (n in names) if (!db.names.contains(n)) throw new DOMException('Object store "$n" not found.', "NotFoundError");
 			if (names.length == 0) throw new DOMException("At least one object store name must be provided.", "InvalidAccessError");
-			for (n in names) {
-				if (db.backend.getStore(n) == null) throw new DOMException('Object store "$n" not found.', "NotFoundError");
-			}
-			var mode = absent(arg(a, 1)) ? "readonly" : str(arg(a, 1));
 			if (mode != "readonly" && mode != "readwrite") throw new DOMException('Invalid transaction mode: "$mode".', "TypeError");
-			var tx = new IdbTransaction(db, mode, names);
-			tx.ensureStarted();
-			tx.schedulePump();
+			var tx = new IdbTransaction(db, mode, names, durability);
+			live.push(tx);
+			task(() -> {
+				tx.active = false;
+				settle();
+			});
 			wrapTx(tx);
 		});
 		op(dbP, "close", 0, (t, _) -> {
@@ -1326,6 +1351,7 @@ class IndexedDb {
 		var txP = iface("IDBTransaction", "EventTarget");
 		attr(txP, "db", t -> wrapDb(self(t, IdbTransaction).db));
 		attr(txP, "mode", t -> self(t, IdbTransaction).mode);
+		attr(txP, "durability", t -> self(t, IdbTransaction).durability);
 		attr(txP, "error", t -> self(t, IdbTransaction).error);
 		attr(txP, "objectStoreNames", t -> makeStringList(self(t, IdbTransaction).scopeNames));
 		op(txP, "objectStore", 1, (t, a) -> {
@@ -1346,95 +1372,96 @@ class IndexedDb {
 
 		// ---- IDBObjectStore ----
 		var osP = iface("IDBObjectStore", null);
-		attr(osP, "name", t -> self(t, IdbObjectStore).meta.name);
-		attr(osP, "keyPath", t -> keyPathToJs(self(t, IdbObjectStore).meta.keyPath));
+		// (a name set during a version change: another's a ConstraintError)
+		function rename(tx:IdbTransaction, deleted:Bool, from:String, to:String, taken:Array<String>):Bool {
+			if (deleted || tx.mode != "versionchange") throw new DOMException("It can only be renamed during a versionchange transaction.", "InvalidStateError");
+			tx.checkActive();
+			if (from != to && taken.contains(to)) throw new DOMException('The name "$to" is taken.', "ConstraintError");
+			return from != to;
+		}
+		attr(osP, "name", t -> self(t, IdbObjectStore).meta.name, (t, v) -> {
+			var s = self(t, IdbObjectStore), tx = s.transaction, name = str(v);
+			if (!rename(tx, s.deleted, s.meta.name, name, tx.db.names)) return;
+			tx.db.backend.renameStore(s.meta.name, name);
+			s.meta = tx.db.backend.getStore(name);
+			tx.db.refresh();
+			tx.scopeNames = tx.db.names;
+		});
+		attr(osP, "keyPath", t -> {
+			var o:JsObject = t, kp = self(t, IdbObjectStore).meta.keyPath;
+			if (!o.hasOwn("\x00keyPath")) o.setOwn("\x00keyPath", keyPathToJs(kp), Attr.HIDDEN);
+			o.getOwn("\x00keyPath");
+		});
 		attr(osP, "autoIncrement", t -> self(t, IdbObjectStore).meta.autoIncrement);
 		attr(osP, "transaction", t -> wrapTx(self(t, IdbObjectStore).transaction));
 		attr(osP, "indexNames", t -> {
 			var s = self(t, IdbObjectStore);
-			makeStringList([for (idx in s.transaction.db.backend.listIndexes(s.meta.id)) idx.name]);
+			makeStringList(s.deleted ? [] : try [for (idx in s.transaction.db.backend.listIndexes(s.meta.id)) idx.name] catch (_:Dynamic) []);
 		});
 
-		function makeStoreReq(t:Dynamic, write:Bool, fn:(IdbObjectStore) -> Dynamic):JsDom {
-			var s = self(t, IdbObjectStore);
-			var tx = s.transaction;
-			tx.checkActive();
-			if (write) tx.checkWrite();
-			var req = new IdbRequest();
-			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			tx.enqueue(req, () -> fn(s));
-			return reqObj;
+		// (a key or a range, where one must be given)
+		function query(v:Dynamic):IdbRange
+			return toRange(v) ?? throw new DOMException("The parameter is not a valid key or key range.", "DataError");
+		// (getAll's, getAllKeys' and getAllRecords' arguments: a query and a count, or a dictionary of them with a direction)
+		function all(v:Dynamic, count:Dynamic):{range:Null<IdbRange>, count:Null<Int>, direction:IdbDirection} {
+			var o:Dynamic = null;
+			if (isObject(v) && !(Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, IdbKeyRangeObj)) && !Std.isOfType(v, Dates.JsDate)
+				&& !Std.isOfType(v, JsArray) && !Std.isOfType(v, Buffers.JsBuffer) && !Std.isOfType(v, TypedArrays.JsTypedArray) && !Std.isOfType(v, Buffers.JsDataView)) {
+				o = v;
+				count = member(o, "count");
+			}
+			var n = absent(count) ? 0.0 : enforced(count), direction = o == null ? Next : parseDirection(member(o, "direction"));
+			return {range: toRange(o == null ? v : member(o, "query")), count: n == 0 || n > 2147483647.0 ? null : Std.int(n), direction: direction};
 		}
+		var recP = iface("IDBRecord", null);
+		for (k in ["key", "primaryKey", "value"]) attr(recP, k, t -> self(t, haxe.ds.StringMap).get(k));
+		function record(key:Bytes, primary:Bytes, value:Bytes):Dynamic
+			return new JsDom(recP, ["key" => keyToJs(IdbKey.decode(key)), "primaryKey" => keyToJs(IdbKey.decode(primary)), "value" => IdbCodec.decode(value)]);
 
-		op(osP, "put", 1, (t, a) -> {
-			var val = a[0];
-			var key = arg(a, 1);
-			makeStoreReq(t, true, s -> storeWrite(s, val, key, false));
-		});
-		op(osP, "add", 1, (t, a) -> {
-			var val = a[0];
-			var key = arg(a, 1);
-			makeStoreReq(t, true, s -> storeWrite(s, val, key, true));
-		});
-		op(osP, "get", 1, (t, a) -> {
-			var range = toRange(a[0]);
-			if (range == null) throw new DOMException("The parameter is not a valid key or key range.", "DataError");
-			makeStoreReq(t, false, s -> {
-				var rows = s.transaction.db.backend.queryRecords(s.meta.id, range, Next, 1, null);
-				rows.length == 0 ? undef() : IdbCodec.decode(rows[0].value);
-			});
-		});
-		op(osP, "getKey", 1, (t, a) -> {
-			var range = toRange(a[0]);
-			if (range == null) throw new DOMException("The parameter is not a valid key or key range.", "DataError");
-			makeStoreReq(t, false, s -> {
-				var ks = s.transaction.db.backend.queryRecordKeys(s.meta.id, range, Next, 1, null);
-				ks.length == 0 ? undef() : keyToJs(IdbKey.decode(ks[0]));
-			});
-		});
-		op(osP, "getAll", 0, (t, a) -> {
-			var range = toRange(arg(a, 0));
-			var count:Null<Int> = absent(arg(a, 1)) || arg(a, 1) == null ? null : ulong(arg(a, 1));
-			if (count == 0) count = null;
-			makeStoreReq(t, false, s -> {
-				var rows = s.transaction.db.backend.queryRecords(s.meta.id, range, Next, count, null);
-				array([for (r in rows) IdbCodec.decode(r.value)]);
-			});
-		});
-		op(osP, "getAllKeys", 0, (t, a) -> {
-			var range = toRange(arg(a, 0));
-			var count:Null<Int> = absent(arg(a, 1)) || arg(a, 1) == null ? null : ulong(arg(a, 1));
-			if (count == 0) count = null;
-			makeStoreReq(t, false, s -> {
-				var ks = s.transaction.db.backend.queryRecordKeys(s.meta.id, range, Next, count, null);
-				array([for (k in ks) keyToJs(IdbKey.decode(k))]);
-			});
-		});
-		op(osP, "delete", 1, (t, a) -> {
-			var range = toRange(a[0]);
-			if (range == null) throw new DOMException("The parameter is not a valid key or key range.", "DataError");
-			makeStoreReq(t, true, s -> {
-				s.transaction.db.backend.deleteRange(s.meta.id, range);
-				undef();
-			});
-		});
-		op(osP, "clear", 0, (t, _) -> makeStoreReq(t, true, s -> {
-			s.transaction.db.backend.clearStore(s.meta.id);
-			undef();
+		function read(t:Dynamic, range:() -> Null<IdbRange>, f:(IdbBackend, Int, Null<IdbRange>) -> Dynamic, write = false):JsDom {
+			var s = self(t, IdbObjectStore);
+			s.check(write);
+			var r = range();
+			return request(t, s.transaction, () -> f(s.transaction.db.backend, s.meta.id, r));
+		}
+		op(osP, "put", 1, (t, a) -> write(t, a, false));
+		op(osP, "add", 1, (t, a) -> write(t, a, true));
+		op(osP, "get", 1, (t, a) -> read(t, () -> query(a[0]), (b, id, range) -> {
+			var rows = b.queryRecords(id, range, Next, 1, null);
+			rows.length == 0 ? undef() : IdbCodec.decode(rows[0].value);
 		}));
-		op(osP, "count", 0, (t, a) -> {
-			var range = toRange(arg(a, 0));
-			makeStoreReq(t, false, s -> (s.transaction.db.backend.countRecords(s.meta.id, range) : Float));
+		op(osP, "getKey", 1, (t, a) -> read(t, () -> query(a[0]), (b, id, range) -> {
+			var ks = b.queryRecordKeys(id, range, Next, 1, null);
+			ks.length == 0 ? undef() : keyToJs(IdbKey.decode(ks[0]));
+		}));
+		for (name in ["getAll", "getAllKeys", "getAllRecords"]) op(osP, name, 0, (t, a) -> {
+			var s = self(t, IdbObjectStore);
+			s.check();
+			var q = all(arg(a, 0), name == "getAllRecords" ? undef() : arg(a, 1)), b = s.transaction.db.backend;
+			return request(t, s.transaction, () -> array(name == "getAllKeys" ? [for (k in b.queryRecordKeys(s.meta.id, q.range, q.direction, q.count, null)) keyToJs(IdbKey.decode(k))] : [
+				for (r in b.queryRecords(s.meta.id, q.range, q.direction, q.count, null)) name == "getAll" ? IdbCodec.decode(r.value) : record(r.key, r.key, r.value)
+			]));
 		});
+		op(osP, "delete", 1, (t, a) -> read(t, () -> query(a[0]), (b, id, range) -> {
+			b.deleteRange(id, range);
+			undef();
+		}, true));
+		op(osP, "clear", 0, (t, _) -> read(t, () -> null, (b, id, _) -> {
+			b.clearStore(id);
+			undef();
+		}, true));
+		op(osP, "count", 0, (t, a) -> read(t, () -> toRange(arg(a, 0)), (b, id, range) -> (b.countRecords(id, range) : Float)));
 		op(osP, "createIndex", 2, (t, a) -> {
 			var s = self(t, IdbObjectStore);
 			var tx = s.transaction;
 			if (tx.mode != "versionchange") throw new DOMException("createIndex can only be called during a versionchange transaction.", "InvalidStateError");
-			tx.checkActive();
+			s.check();
 			var name = str(a[0]);
-			var kp = parseKeyPath(a[1], false);
+			for (existing in tx.db.backend.listIndexes(s.meta.id)) {
+				if (existing.name == name) throw new DOMException('An index with the name "$name" already exists.', "ConstraintError");
+			}
+			// (a path given is a string, null's and undefined's too)
+			var kp = parseKeyPath(Std.isOfType(a[1], JsArray) ? a[1] : str(a[1]), false);
 			var opt = dict(arg(a, 2));
 			var unique = memberBool(opt, "unique");
 			var multiEntry = memberBool(opt, "multiEntry");
@@ -1444,271 +1471,155 @@ class IndexedDb {
 					case _:
 				}
 			}
-			for (existing in tx.db.backend.listIndexes(s.meta.id)) {
-				if (existing.name == name) throw new DOMException('An index with the name "$name" already exists.', "ConstraintError");
-			}
 			var meta = tx.db.backend.createIndex(s.meta.id, name, kp, unique, multiEntry);
-			populateIndex(tx.db.backend, s.meta.id, meta);
+			// (what is in the store that can't be in it: the transaction aborts, later)
+			try populateIndex(tx.db.backend, s.meta.id, meta) catch (e:DOMException) task(() -> tx.abortInternal(Bind.toError(e)));
 			wrapIndex(new IdbIndexObj(s, meta));
 		});
 		op(osP, "deleteIndex", 1, (t, a) -> {
 			var s = self(t, IdbObjectStore);
 			var tx = s.transaction;
 			if (tx.mode != "versionchange") throw new DOMException("deleteIndex can only be called during a versionchange transaction.", "InvalidStateError");
-			tx.checkActive();
-			var name = str(a[0]);
-			var found = false;
-			for (existing in tx.db.backend.listIndexes(s.meta.id)) if (existing.name == name) found = true;
-			if (!found) throw new DOMException('Index "$name" not found.', "NotFoundError");
+			s.check();
+			var name = str(a[0]), found = Lambda.find(tx.db.backend.listIndexes(s.meta.id), i -> i.name == name);
+			if (found == null) throw new DOMException('Index "$name" not found.', "NotFoundError");
 			tx.db.backend.deleteIndex(s.meta.id, name);
+			for (i in s.indexes) if (i.meta.id == found.id) i.deleted = true;
 			undef();
 		});
 		op(osP, "index", 1, (t, a) -> {
 			var s = self(t, IdbObjectStore);
-			if (s.transaction.finished) throw new DOMException("The transaction has finished.", "InvalidStateError");
+			if (s.deleted || s.transaction.finished) throw new DOMException("The transaction has finished.", "InvalidStateError");
 			var name = str(a[0]);
-			for (existing in s.transaction.db.backend.listIndexes(s.meta.id)) {
-				if (existing.name == name) return wrapIndex(new IdbIndexObj(s, existing));
-			}
+			for (existing in s.transaction.db.backend.listIndexes(s.meta.id))
+				if (existing.name == name) return wrapIndex(Lambda.find(s.indexes, i -> !i.deleted && i.meta.id == existing.id) ?? new IdbIndexObj(s, existing));
 			throw new DOMException('Index "$name" not found.', "NotFoundError");
 		});
-		op(osP, "openCursor", 0, (t, a) -> {
-			var s = self(t, IdbObjectStore);
-			var tx = s.transaction;
-			tx.checkActive();
-			var range = toRange(arg(a, 0));
-			var dir = parseDirection(arg(a, 1));
-			var req = new IdbRequest();
+		function open(t:Dynamic, a:Array<Dynamic>, s:IdbObjectStore, idx:Null<IdbIndexObj>, withValue:Bool):Dynamic {
+			if (idx == null) s.check() else idx.check();
+			var range = toRange(arg(a, 0)), req = new IdbRequest();
 			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			var cursor = new IdbCursorObj(t, s, null, dir.dir, dir.str, range, true, req);
-			tx.enqueue(req, () -> stepCursor(cursor));
-			reqObj;
-		});
-		op(osP, "openKeyCursor", 0, (t, a) -> {
-			var s = self(t, IdbObjectStore);
-			var tx = s.transaction;
-			tx.checkActive();
-			var range = toRange(arg(a, 0));
-			var dir = parseDirection(arg(a, 1));
-			var req = new IdbRequest();
-			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			var cursor = new IdbCursorObj(t, s, null, dir.dir, dir.str, range, false, req);
-			tx.enqueue(req, () -> stepCursor(cursor));
-			reqObj;
-		});
+			req.transaction = s.transaction;
+			var cursor = new IdbCursorObj(t, s, idx, parseDirection(arg(a, 1)), range, withValue, req);
+			s.transaction.enqueue(req, () -> stepCursor(cursor));
+			return wrapRequest(req);
+		}
+		op(osP, "openCursor", 0, (t, a) -> open(t, a, self(t, IdbObjectStore), null, true));
+		op(osP, "openKeyCursor", 0, (t, a) -> open(t, a, self(t, IdbObjectStore), null, false));
 
 		// ---- IDBIndex ----
 		var idxP = iface("IDBIndex", null);
-		attr(idxP, "name", t -> self(t, IdbIndexObj).meta.name);
+		attr(idxP, "name", t -> self(t, IdbIndexObj).meta.name, (t, v) -> {
+			var i = self(t, IdbIndexObj), s = i.objectStore, b = s.transaction.db.backend, name = str(v);
+			if (!rename(s.transaction, i.deleted || s.deleted, i.meta.name, name, s.deleted ? [] : [for (x in b.listIndexes(s.meta.id)) x.name])) return;
+			b.renameIndex(s.meta.id, i.meta.name, name);
+			i.revert(b.listIndexes(s.meta.id));
+		});
 		attr(idxP, "objectStore", t -> wrapStore(self(t, IdbIndexObj).objectStore));
-		attr(idxP, "keyPath", t -> keyPathToJs(self(t, IdbIndexObj).meta.keyPath));
+		attr(idxP, "keyPath", t -> {
+			var o:JsObject = t, kp = self(t, IdbIndexObj).meta.keyPath;
+			if (!o.hasOwn("\x00keyPath")) o.setOwn("\x00keyPath", keyPathToJs(kp), Attr.HIDDEN);
+			o.getOwn("\x00keyPath");
+		});
 		attr(idxP, "multiEntry", t -> self(t, IdbIndexObj).meta.multiEntry);
 		attr(idxP, "unique", t -> self(t, IdbIndexObj).meta.unique);
 
-		function makeIndexReq(t:Dynamic, fn:(IdbIndexObj) -> Dynamic):JsDom {
-			var idx = self(t, IdbIndexObj);
-			var tx = idx.objectStore.transaction;
-			tx.checkActive();
-			var req = new IdbRequest();
-			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			tx.enqueue(req, () -> fn(idx));
-			return reqObj;
+		function rows(t:Dynamic, range:() -> {range:Null<IdbRange>, count:Null<Int>, direction:IdbDirection}, values:Bool, f:Array<IdbIndexEntry>->Dynamic):JsDom {
+			var i = self(t, IdbIndexObj), s = i.objectStore;
+			i.check();
+			var q = range();
+			return request(t, s.transaction, () -> f(s.transaction.db.backend.queryIndex(i.meta.id, s.meta.id, q.range, q.direction, q.count, values)));
 		}
-
-		op(idxP, "get", 1, (t, a) -> {
-			var range = toRange(a[0]);
-			if (range == null) throw new DOMException("The parameter is not a valid key or key range.", "DataError");
-			makeIndexReq(t, idx -> {
-				var rows = idx.objectStore.transaction.db.backend.queryIndex(idx.meta.id, idx.objectStore.meta.id, range, Next, 1, true);
-				rows.length == 0 || rows[0].value == null ? undef() : IdbCodec.decode(rows[0].value);
-			});
-		});
-		op(idxP, "getKey", 1, (t, a) -> {
-			var range = toRange(a[0]);
-			if (range == null) throw new DOMException("The parameter is not a valid key or key range.", "DataError");
-			makeIndexReq(t, idx -> {
-				var rows = idx.objectStore.transaction.db.backend.queryIndex(idx.meta.id, idx.objectStore.meta.id, range, Next, 1, false);
-				rows.length == 0 ? undef() : keyToJs(IdbKey.decode(rows[0].primaryKey));
-			});
-		});
-		op(idxP, "getAll", 0, (t, a) -> {
-			var range = toRange(arg(a, 0));
-			var count:Null<Int> = absent(arg(a, 1)) || arg(a, 1) == null ? null : ulong(arg(a, 1));
-			if (count == 0) count = null;
-			makeIndexReq(t, idx -> {
-				var rows = idx.objectStore.transaction.db.backend.queryIndex(idx.meta.id, idx.objectStore.meta.id, range, Next, count, true);
-				array([for (r in rows) r.value == null ? undef() : IdbCodec.decode(r.value)]);
-			});
-		});
-		op(idxP, "getAllKeys", 0, (t, a) -> {
-			var range = toRange(arg(a, 0));
-			var count:Null<Int> = absent(arg(a, 1)) || arg(a, 1) == null ? null : ulong(arg(a, 1));
-			if (count == 0) count = null;
-			makeIndexReq(t, idx -> {
-				var rows = idx.objectStore.transaction.db.backend.queryIndex(idx.meta.id, idx.objectStore.meta.id, range, Next, count, false);
-				array([for (r in rows) keyToJs(IdbKey.decode(r.primaryKey))]);
-			});
-		});
+		op(idxP, "get", 1, (t, a) -> rows(t, () -> {range: query(a[0]), count: 1, direction: Next}, true, r -> r.length == 0 ? undef() : IdbCodec.decode(r[0].value)));
+		op(idxP, "getKey", 1, (t, a) -> rows(t, () -> {range: query(a[0]), count: 1, direction: Next}, false, r -> r.length == 0 ? undef() : keyToJs(IdbKey.decode(r[0].primaryKey))));
+		for (name in ["getAll", "getAllKeys", "getAllRecords"]) op(idxP, name, 0, (t, a) -> rows(t, () -> all(arg(a, 0),
+			name == "getAllRecords" ? undef() : arg(a, 1)), name != "getAllKeys", r -> array([
+				for (x in r) name == "getAll" ? IdbCodec.decode(x.value) : name == "getAllKeys" ? keyToJs(IdbKey.decode(x.primaryKey)) : record(x.indexKey, x.primaryKey, x.value)
+			])));
 		op(idxP, "count", 0, (t, a) -> {
+			var i = self(t, IdbIndexObj), tx = i.objectStore.transaction;
+			i.check();
 			var range = toRange(arg(a, 0));
-			makeIndexReq(t, idx -> (idx.objectStore.transaction.db.backend.countIndexEntries(idx.meta.id, range) : Float));
+			request(t, tx, () -> (tx.db.backend.countIndexEntries(i.meta.id, range) : Float));
 		});
-		op(idxP, "openCursor", 0, (t, a) -> {
-			var idx = self(t, IdbIndexObj);
-			var tx = idx.objectStore.transaction;
-			tx.checkActive();
-			var range = toRange(arg(a, 0));
-			var dir = parseDirection(arg(a, 1));
-			var req = new IdbRequest();
-			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			var cursor = new IdbCursorObj(t, idx.objectStore, idx, dir.dir, dir.str, range, true, req);
-			tx.enqueue(req, () -> stepCursor(cursor));
-			reqObj;
-		});
-		op(idxP, "openKeyCursor", 0, (t, a) -> {
-			var idx = self(t, IdbIndexObj);
-			var tx = idx.objectStore.transaction;
-			tx.checkActive();
-			var range = toRange(arg(a, 0));
-			var dir = parseDirection(arg(a, 1));
-			var req = new IdbRequest();
-			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			var cursor = new IdbCursorObj(t, idx.objectStore, idx, dir.dir, dir.str, range, false, req);
-			tx.enqueue(req, () -> stepCursor(cursor));
-			reqObj;
-		});
+		op(idxP, "openCursor", 0, (t, a) -> open(t, a, self(t, IdbIndexObj).objectStore, self(t, IdbIndexObj), true));
+		op(idxP, "openKeyCursor", 0, (t, a) -> open(t, a, self(t, IdbIndexObj).objectStore, self(t, IdbIndexObj), false));
 
 		// ---- IDBCursor & IDBCursorWithValue ----
 		var curP = iface("IDBCursor", null);
 		attr(curP, "source", t -> self(t, IdbCursorObj).sourceObj);
-		attr(curP, "direction", t -> self(t, IdbCursorObj).directionStr);
-		attr(curP, "key", t -> {
-			var c = self(t, IdbCursorObj);
-			c.currentKeyBytes == null ? undef() : keyToJs(IdbKey.decode(c.currentKeyBytes));
-		});
-		attr(curP, "primaryKey", t -> {
-			var c = self(t, IdbCursorObj);
-			c.currentPrimaryKeyBytes == null ? undef() : keyToJs(IdbKey.decode(c.currentPrimaryKeyBytes));
-		});
+		attr(curP, "direction", t -> directionName(self(t, IdbCursorObj).direction));
+		// (the same object until the cursor moves)
+		function kept(p:JsObject, name:String, f:IdbCursorObj->Null<Bytes>, decode:Bytes->Dynamic)
+			attr(p, name, t -> {
+				var c = self(t, IdbCursorObj), b = f(c);
+				if (b == null) return undef();
+				if (!c.seen.exists(name)) c.seen.set(name, decode(b));
+				c.seen.get(name);
+			});
+		kept(curP, "key", c -> c.currentKeyBytes, b -> keyToJs(IdbKey.decode(b)));
+		kept(curP, "primaryKey", c -> c.currentPrimaryKeyBytes, b -> keyToJs(IdbKey.decode(b)));
 		attr(curP, "request", t -> wrapRequest(self(t, IdbCursorObj).request));
 
 		op(curP, "advance", 1, (t, a) -> {
-			var c = self(t, IdbCursorObj);
-			var count = long(a[0]);
-			if (count <= 0) throw new DOMException("The count provided must be greater than 0.", "TypeError");
-			var tx = c.store.transaction;
-			tx.checkActive();
-			if (!c.gotValue) throw new DOMException("The cursor is currently iterating or has iterated past its end.", "InvalidStateError");
-			c.gotValue = false;
-			c.request.readyState = "pending";
-			c.request.done = false;
-			tx.enqueue(c.request, () -> stepCursor(c, null, null, count));
+			var c = self(t, IdbCursorObj), count = enforced(a[0]);
+			if (count == 0) error("TypeError", "The count provided must be greater than 0.");
+			c.check();
+			c.checkValue();
+			c.iterate(() -> stepCursor(c, null, null, count > 2147483647.0 ? 2147483647 : Std.int(count)));
 			undef();
 		});
 		op(curP, "continue", 0, (t, a) -> {
-			var c = self(t, IdbCursorObj);
-			var tx = c.store.transaction;
-			tx.checkActive();
-			if (!c.gotValue) throw new DOMException("The cursor is currently iterating or has iterated past its end.", "InvalidStateError");
-			var targetBytes:Null<Bytes> = null;
+			var c = self(t, IdbCursorObj), target:Null<Bytes> = null;
+			c.check();
+			c.checkValue();
 			if (!absent(arg(a, 0))) {
-				var k = requireKey(arg(a, 0));
-				targetBytes = IdbKey.encode(k);
-				var desc = c.direction == Prev || c.direction == PrevUnique;
-				var cmp = IdbKey.compareBytes(targetBytes, c.currentKeyBytes);
-				if (desc ? cmp >= 0 : cmp <= 0) {
-					throw new DOMException("The parameter is less than or equal to this cursor's position.", "DataError");
-				}
+				target = IdbKey.encode(requireKey(a[0]));
+				var cmp = IdbKey.compareBytes(target, c.currentKeyBytes);
+				if (c.direction == Prev || c.direction == PrevUnique ? cmp >= 0 : cmp <= 0)
+					throw new DOMException("The parameter is not past this cursor's position.", "DataError");
 			}
-			c.gotValue = false;
-			c.request.readyState = "pending";
-			c.request.done = false;
-			tx.enqueue(c.request, () -> stepCursor(c, targetBytes, null, 1));
+			c.iterate(() -> stepCursor(c, target, null, 1));
 			undef();
 		});
 		op(curP, "continuePrimaryKey", 2, (t, a) -> {
 			var c = self(t, IdbCursorObj);
-			var tx = c.store.transaction;
-			tx.checkActive();
-			if (c.index == null) throw new DOMException("continuePrimaryKey can only be called on an index cursor.", "InvalidAccessError");
-			if (c.direction != Next && c.direction != Prev) throw new DOMException("continuePrimaryKey requires direction 'next' or 'prev'.",
-				"InvalidAccessError");
-			if (!c.gotValue) throw new DOMException("The cursor is currently iterating or has iterated past its end.", "InvalidStateError");
-			var targetKeyBytes = IdbKey.encode(requireKey(a[0]));
-			var targetPkBytes = IdbKey.encode(requireKey(a[1]));
-			var desc = c.direction == Prev;
-			var ck = IdbKey.compareBytes(targetKeyBytes, c.currentKeyBytes);
-			if (desc ? ck > 0 : ck < 0) throw new DOMException("Target key is behind cursor position.", "DataError");
-			if (ck == 0) {
-				var cp = IdbKey.compareBytes(targetPkBytes, c.currentPrimaryKeyBytes);
-				if (desc ? cp >= 0 : cp <= 0) throw new DOMException("Target primaryKey is behind or at cursor position.", "DataError");
-			}
-			c.gotValue = false;
-			c.request.readyState = "pending";
-			c.request.done = false;
-			tx.enqueue(c.request, () -> stepCursor(c, targetKeyBytes, targetPkBytes, 1));
+			c.check();
+			if (c.index == null || c.direction != Next && c.direction != Prev)
+				throw new DOMException("continuePrimaryKey needs an index's cursor, its direction next or prev.", "InvalidAccessError");
+			c.checkValue();
+			var key = IdbKey.encode(requireKey(a[0])), primary = IdbKey.encode(requireKey(a[1])), sign = c.direction == Prev ? -1 : 1;
+			var ck = IdbKey.compareBytes(key, c.currentKeyBytes) * sign;
+			if (ck < 0 || ck == 0 && IdbKey.compareBytes(primary, c.currentPrimaryKeyBytes) * sign <= 0)
+				throw new DOMException("The parameter is not past this cursor's position.", "DataError");
+			c.iterate(() -> stepCursor(c, key, primary, 1));
 			undef();
 		});
 		op(curP, "update", 1, (t, a) -> {
-			var c = self(t, IdbCursorObj);
-			var tx = c.store.transaction;
-			tx.checkActive();
-			tx.checkWrite();
-			if (!c.gotValue || !c.withValue) throw new DOMException("Cannot update cursor in current state.", "InvalidStateError");
-			var val = a[0];
-			var pkBytes = c.currentPrimaryKeyBytes;
-			var pkJs = keyToJs(IdbKey.decode(pkBytes));
-			var req = new IdbRequest();
-			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			tx.enqueue(req, () -> {
-				if (c.store.meta.keyPath != null) {
-					var extracted = extractKey(val, c.store.meta.keyPath);
-					if (extracted == null || IdbKey.compareBytes(IdbKey.encode(extracted), pkBytes) != 0) {
-						throw new DOMException("The effective object store of this cursor uses in-line keys and evaluating the key path of the value parameter results in a different value than the cursor's effective key.",
-							"DataError");
-					}
-					return storeWrite(c.store, val, undef(), false);
-				}
-				return storeWrite(c.store, val, pkJs, false);
-			});
-			reqObj;
+			var c = self(t, IdbCursorObj), tx = c.store.transaction;
+			c.check(true);
+			c.checkValue(true);
+			var pk = c.currentPrimaryKeyBytes, bytes = cloned(tx, a[0]);
+			if (c.store.meta.keyPath != null) {
+				var k = extractKey(IdbCodec.decode(bytes), c.store.meta.keyPath);
+				if (k == null || IdbKey.compareBytes(IdbKey.encode(k), pk) != 0) throw new DOMException("The value's key is not the cursor's.", "DataError");
+			}
+			request(t, tx, () -> storeWrite(c.store, bytes, IdbKey.decode(pk), false));
 		});
 		op(curP, "delete", 0, (t, _) -> {
-			var c = self(t, IdbCursorObj);
-			var tx = c.store.transaction;
-			tx.checkActive();
-			tx.checkWrite();
-			if (!c.gotValue || !c.withValue) throw new DOMException("Cannot delete cursor in current state.", "InvalidStateError");
-			var pkBytes = c.currentPrimaryKeyBytes;
-			var req = new IdbRequest();
-			req.source = t;
-			req.transaction = tx;
-			var reqObj = wrapRequest(req);
-			tx.enqueue(req, () -> {
-				tx.db.backend.deleteIndexEntriesForPrimaryKey(c.store.meta.id, pkBytes);
-				tx.db.backend.deleteRecord(c.store.meta.id, pkBytes);
+			var c = self(t, IdbCursorObj), b = c.store.transaction.db.backend;
+			c.check(true);
+			c.checkValue(true);
+			var pk = c.currentPrimaryKeyBytes;
+			request(t, c.store.transaction, () -> {
+				b.deleteIndexEntriesForPrimaryKey(c.store.meta.id, pk);
+				b.deleteRecord(c.store.meta.id, pk);
 				undef();
 			});
-			reqObj;
 		});
 
 		var curValP = iface("IDBCursorWithValue", "IDBCursor");
-		attr(curValP, "value", t -> {
-			var c = self(t, IdbCursorObj);
-			c.currentValueBytes == null ? undef() : IdbCodec.decode(c.currentValueBytes);
-		});
+		kept(curValP, "value", c -> c.currentValueBytes, IdbCodec.decode);
 
 		// ---- IDBFactory & indexedDB global ----
 		var facP = iface("IDBFactory", null);

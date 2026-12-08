@@ -333,5 +333,38 @@ function tests() {
 				out.push(document.getElementById('c1') === null, document.getElementById('c2') === c1);
 				return out.join()"), "true,true,v1,v1,2,3,dup,true,true,v1,v2,b,true,true");
 		});
+
+		test("attributes reflected: URLs resolved, enumerated ones limited, a span clamped", () -> {
+			equals(run("d.innerHTML = '<img src=https://x.y/b/../a.png crossorigin=x><table><td colspan=5000 scope=no>';
+				var i = d.firstChild, c = d.querySelector('td');
+				return [i.src, i.crossOrigin, i.loading, c.colSpan, c.scope === ''].join()"),
+				"https://x.y/a.png,anonymous,eager,1000,true");
+		});
+
+		test("a table's rows: its thead's, its tbody's, its tfoot's", () -> {
+			equals(run("d.innerHTML = '<table><tfoot><tr id=c><tbody><tr id=b><thead><tr id=a></table>';
+				var t = d.firstChild, r = t.insertRow(1);
+				r.insertCell().id = 'x';
+				return [[...t.rows].map(r => r.id || r.cells[0].id), r.rowIndex, r.sectionRowIndex, r.parentNode.localName, t.createCaption() === t.firstChild].join()"),
+				"a,x,b,c,1,0,tbody,true");
+		});
+
+		test("popovers: removed while open, hints beside autos, a button's command", () -> {
+			Builtins.installDomForms();
+			equals(run("d.innerHTML = '<p popover id=a></p><p popover id=b></p><p popover=hint id=h></p><button commandfor=a command=show-popover></button>';
+				var [a, b, h, button] = d.children, open = () => [a, b, h].filter(e => e.matches(':popover-open')).map(e => e.id).join('');
+				var out = [], log = x => out.push(open() || x);
+				button.click(); log();
+				h.showPopover(); log();
+				b.showPopover(); log();
+				b.remove(); log('none');
+				return out.join()"), "a,ah,b,none");
+		});
+
+		test("details of one name: one open", () -> {
+			equals(run("d.innerHTML = '<details name=n open></details><details name=n></details>';
+				d.lastChild.open = true;
+				return [d.firstChild.open, d.lastChild.open].join()"), "false,true");
+		});
 	});
 }

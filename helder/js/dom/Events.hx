@@ -11,6 +11,8 @@ import helder.engine.dom.Event.EventInit;
 import helder.engine.dom.EventTarget;
 import helder.engine.dom.EventTarget.ListenerOptions;
 import helder.engine.dom.FocusEvent;
+import helder.engine.dom.HtmlActivation.CommandEvent;
+import helder.engine.dom.Element;
 import helder.engine.dom.InputEvent;
 import helder.engine.dom.KeyboardEvent;
 import helder.engine.dom.MouseEvent;
@@ -650,11 +652,25 @@ class Events {
 				bubbles: memberBool(d, "bubbles"),
 				cancelable: memberBool(d, "cancelable"),
 				oldState: absent(member(d, "oldState")) ? "" : str(member(d, "oldState")),
-				newState: absent(member(d, "newState")) ? "" : str(member(d, "newState"))
+				newState: absent(member(d, "newState")) ? "" : str(member(d, "newState")),
+				source: of(member(d, "source"), Element, "Element", true)
 			}), nt, "ToggleEvent");
 		});
 		attr(tg, "oldState", t -> self(t, helder.engine.dom.TopLayer.ToggleEvent).oldState);
 		attr(tg, "newState", t -> self(t, helder.engine.dom.TopLayer.ToggleEvent).newState);
+		attr(tg, "source", t -> {
+			var e = self(t, helder.engine.dom.TopLayer.ToggleEvent);
+			sourceOf(e, e.source);
+		});
+		var ce = iface("CommandEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1)), c = member(d, "command");
+			return made(new CommandEvent(str(a[0]), {bubbles: memberBool(d, "bubbles"), cancelable: memberBool(d, "cancelable"), composed: memberBool(d, "composed")}, absent(c) ? "" : str(c), of(member(d, "source"), Element, "Element", true)), nt, "CommandEvent");
+		});
+		attr(ce, "command", t -> self(t, CommandEvent).command);
+		attr(ce, "source", t -> {
+			var e = self(t, CommandEvent);
+			sourceOf(e, e.source);
+		});
 		helder.engine.dom.TopLayer.later = f -> helder.js.Promises.enqueue(f);
 
 		var te = iface("TransitionEvent", "Event", 1, (a, nt) -> {
@@ -872,11 +888,15 @@ class Events {
 		});
 	}
 
+	static function sourceOf(e:Event, source:Null<Element>):Dynamic
+		return wrap(source == null || e.currentTarget == null ? source : @:privateAccess helder.engine.dom.Node.retarget(source, e.currentTarget));
+
 	public static function eventProto(e:Event):JsObject
 		return proto(if (Std.isOfType(e, Dom.ScriptError)) "ErrorEvent"
 			else if (Std.isOfType(e, helder.engine.dom.TransitionEvent)) "TransitionEvent"
 			else if (Std.isOfType(e, helder.engine.dom.ClipboardEvent)) "ClipboardEvent"
 			else if (Std.isOfType(e, helder.engine.dom.TopLayer.ToggleEvent)) "ToggleEvent"
+			else if (Std.isOfType(e, CommandEvent)) "CommandEvent"
 			else if (Std.isOfType(e, helder.engine.dom.SubmitEvent)) "SubmitEvent"
 			else if (Std.isOfType(e, HashChangeEvent)) "HashChangeEvent"
 			else if (Std.isOfType(e, BeforeUnloadEvent)) "BeforeUnloadEvent"
@@ -901,14 +921,14 @@ class Events {
 			else if (Std.isOfType(e, CustomEvent)) "CustomEvent"
 			else "Event");
 
-	public static final WINDOW_FORWARDED = [
+	public static final WINDOW_FORWARDED = helder.core.Embed.words([
 		"onblur", "onerror", "onfocus", "onload", "onresize", "onscroll", "onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange",
 		"onmessage", "onmessageerror", "onoffline", "ononline", "onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage",
 		"onunhandledrejection", "onunload"
-	];
+	]);
 
-	public static final GLOBAL_HANDLERS = [
-		"onabort", "onauxclick", "onbeforeinput", "onbeforematch", "onbeforetoggle", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange",
+	public static final GLOBAL_HANDLERS = helder.core.Embed.words([
+		"onabort", "onauxclick", "onbeforeinput", "onbeforematch", "onbeforetoggle", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange", "oncommand",
 		"onclick", "onclose", "oncontextlost", "oncontextmenu", "oncontextrestored", "oncopy", "oncuechange", "oncut", "ondblclick", "ondrag", "ondragend",
 		"ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange", "onemptied", "onended", "onerror", "onfocus", "onfocusin",
 		"onfocusout", "onformdata", "oninput", "oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onloadstart",
@@ -917,12 +937,12 @@ class Events {
 		"onselectionchange", "onselectstart", "onslotchange", "onstalled", "onsubmit", "onsuspend", "ontimeupdate", "ontoggle", "onvolumechange", "onwaiting",
 		"onwheel", "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart", "ontransitioncancel", "ontransitionend",
 		"ontransitionrun", "ontransitionstart", "onwebkitanimationend", "onwebkitanimationiteration", "onwebkitanimationstart", "onwebkittransitionend"
-	];
+	]);
 
-	public static final POINTER_HANDLERS = [
+	public static final POINTER_HANDLERS = helder.core.Embed.words([
 		"onpointerdown", "onpointerup", "onpointercancel", "onpointermove", "onpointerover", "onpointerout", "onpointerenter", "onpointerleave",
 		"ongotpointercapture", "onlostpointercapture"
-	];
+	]);
 
 	static function handlerEventType(name:String, fallback:String):String
 		return switch name {

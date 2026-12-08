@@ -4,6 +4,7 @@ import helder.engine.dom.CustomHooks;
 import helder.engine.dom.DOMException;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
+import helder.engine.dom.ElementState;
 import helder.engine.dom.Namespaces;
 import helder.engine.dom.Node;
 import helder.engine.dom.ShadowRoot;
@@ -97,8 +98,10 @@ class Registry {
 // (CustomStateSet backing storage for ElementInternals.states)
 class StateSet {
 	public final items:Array<String> = [];
+	public final host:Element;
 
-	public function new() {}
+	public function new(host)
+		this.host = host;
 }
 
 // (ElementInternals backing state for a custom element)
@@ -107,7 +110,7 @@ class Internals {
 	public final ariaStrings = new Map<String, Null<String>>();
 	public var ariaActiveDescendant:Null<Element> = null;
 	public final ariaElementLists = new Map<String, Dynamic>();
-	public final stateSet = new StateSet();
+	public final stateSet:StateSet;
 	public var statesObj:Dynamic = null;
 	public var formValue:Dynamic = null;
 	public var validationMessage = "";
@@ -126,6 +129,7 @@ class Internals {
 
 	public function new(host:Element) {
 		this.host = host;
+		stateSet = new StateSet(host);
 	}
 
 	public function isValid():Bool {
@@ -286,11 +290,17 @@ class CustomElements implements CustomHooks {
 		op(css, "add", 1, (t, a) -> {
 			var s = str(a[0]), list = ss(t).items;
 			if (!list.contains(s)) list.push(s);
+			restate(ss(t));
 			return t;
 		});
-		op(css, "delete", 1, (t, a) -> ss(t).items.remove(str(a[0])));
+		op(css, "delete", 1, (t, a) -> {
+			var had = ss(t).items.remove(str(a[0]));
+			restate(ss(t));
+			had;
+		});
 		op(css, "clear", 0, (t, _) -> {
 			ss(t).items.resize(0);
+			restate(ss(t));
 			return undef();
 		});
 		op(css, "forEach", 1, (t, a) -> {
@@ -509,6 +519,20 @@ class CustomElements implements CustomHooks {
 			return false;
 		});
 
+		Element.stated = (el, name) -> peek(el).internals?.stateSet.items.contains(name) == true;
+		Element.semantics = (el, name) -> {
+			var i = peek(el).internals;
+			i == null ? null : switch name {
+				case "role": i.ariaStrings.get(name);
+				case "aria-label": i.ariaStrings.get("ariaLabel");
+				case _: i.ariaElementLists.get("ariaLabelledByElements") == null ? null : "";
+			}
+		}
+		final labelledBy = Element.labelledBy;
+		Element.labelledBy = el -> {
+			var own:Dynamic = el.hasAttribute("aria-labelledby") ? null : peek(el).internals?.ariaElementLists.get("ariaLabelledByElements");
+			own == null ? labelledBy(el) : [for (x in Bind.sequence(own)) self(x, Element)];
+		}
 		op(proto("HTMLElement"), "attachInternals", 0, (t, _) -> {
 			var el = self(t, Element);
 			if (el.namespaceURI != Namespaces.HTML || isValueOf(el) != null || !valid(el.localName))
@@ -866,6 +890,16 @@ class CustomElements implements CustomHooks {
 	static inline function construct_(c:Dynamic, args:Array<Dynamic>):Dynamic
 		return helder.js.Lib.construct(c, args, c);
 
+	static function defined(el:Element, d:Definition)
+		el.setState(ElementState.DEFINED | (d.formAssociated ? ElementState.ASSOCIATED : 0), true);
+
+	// (its states changed: a count, for the styles of :state(), and their hash, for what may share its styles)
+	static function restate(s:StateSet) {
+		var hash = 0;
+		for (name in s.items) for (i in 0...name.length) hash = hash * 31 + name.charCodeAt(i);
+		s.host.changeState(0x7FFFE000, (s.host.state + 0x2000) & ElementState.STATES | (hash & 0x7FFF) << 16);
+	}
+
 	// HTMLElement / built-in interface constructor for a custom element (new.target its definition's)
 	static function construct(nt:Dynamic, expectedIface:String):Dynamic {
 		var d:Null<Definition> = null;
@@ -891,6 +925,7 @@ class CustomElements implements CustomHooks {
 			own(el).builtin = d.localName != d.name ? d.name : "";
 			own(el).definition = d;
 			el.markFlags(Node.FLAG_HOOKED);
+			defined(el, d);
 			var o = new JsDom(elemProto, el);
 			el.script = o;
 			return o;
@@ -1150,6 +1185,7 @@ class CustomElements implements CustomHooks {
 		clear(el, r -> r.failed = false);
 		own(el).definition = d;
 		el.markFlags(Node.FLAG_HOOKED);
+		defined(el, d);
 		var pending = peek(el).reactions;
 		if (pending != null && pending.length > 0) {
 			elementStack[elementStack.length - 1].push(el);

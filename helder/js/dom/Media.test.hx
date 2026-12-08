@@ -76,7 +76,7 @@ function tests() {
 					events.join(",")
 				].join("|");
 			');
-			equals(res, "thumb.jpg|thumb.jpg|true|true|true|true|true|true|IndexSizeError|vol:0.5:false,vol:0.5:true,rate:1.5");
+			equals(res, "https://example.com/page/thumb.jpg|thumb.jpg|true|true|true|true|true|true|IndexSizeError|vol:0.5:false,vol:0.5:true,rate:1.5");
 		});
 
 		test("canPlayType reports supported video and audio containers/codecs", () -> {

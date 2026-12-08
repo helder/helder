@@ -1017,6 +1017,9 @@ class BlockFlow implements FormattingContext {
 			if (b.context != null) b.context.intrinsic(b, space) else intrinsic(b, space);
 			return Math.min(Math.max(b.minContent, avail), b.maxContent) - bpx;
 		}
+		// (a popover's, a modal dialog's fit-content, the insets' room its)
+		if (Math.isNaN(w) && !replaced) w = sizing(b, space, cbw - (Math.isNaN(left) ? 0 : left) - (Math.isNaN(right) ? 0 : right), ml, mr, bpx,
+			() -> if (b.context != null) b.context.intrinsic(b, space) else intrinsic(b, space));
 		// (its self-alignment in the inset-modified containing block, both insets set: its own size, fit-content)
 		var jx = selfAligned(b, true, rtl), jy = selfAligned(b, false, rtl);
 		function horizontal(w:Float):{x:Float, w:Float} {
@@ -1090,7 +1093,7 @@ class BlockFlow implements FormattingContext {
 		cs.left = 0;
 		cs.top = 0;
 		var selfY = jy != "" && !Math.isNaN(top) && !Math.isNaN(bottom) && !Math.isNaN(mt) && !Math.isNaN(mb);
-		var stretch = !replaced && !ratio && jy == "" && Math.isNaN(anchorH) && Math.isNaN(size(s.height, cbh, s.borderBox, bpy)) && !Math.isNaN(top) && !Math.isNaN(bottom);
+		var stretch = !replaced && !ratio && jy == "" && !StringTools.endsWith(b.style.rare.heightKeyword, "-content") && Math.isNaN(anchorH) && Math.isNaN(size(s.height, cbh, s.borderBox, bpy)) && !Math.isNaN(top) && !Math.isNaN(bottom);
 		if (!Math.isNaN(anchorH)) {
 			cs.fixedHeight = clampHeight(s, cbh, bpy, Math.max(0, anchorH)) + bpy;
 		} else if (stretch) {

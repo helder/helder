@@ -305,6 +305,8 @@ enum CssPseudoClass {
 	Nesting;
 	// an h1 to h6, of these levels (null: any)
 	Heading(levels:Null<Array<Int>>);
+	// a custom element's state (HTML 4.13.5)
+	CustomState(name:String);
 }
 
 enum CssPseudoElement {

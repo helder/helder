@@ -50,6 +50,11 @@ function tests() {
 			equals([rect(v, "a")[3], rect(v, "b")[3], rect(v, "c")[3], rect(v, "d")[3]], [50.0, 48, 10, 50]);
 			equals(rect(v, "e")[2], 60.0);
 		});
+		test("a positioned box between its insets: fit-content's own size, centred by auto margins", () -> {
+			var v = view('<div id=a style="position:fixed;inset:0;width:fit-content;height:fit-content;margin:auto"><div style="width:20px;height:10px"></div></div>');
+			equals([rect(v, "a")[2], rect(v, "a")[3]], [20.0, 10]);
+			equals(rect(v, "a")[0] > 0 && rect(v, "a")[1] > 0, true);
+		});
 		test("containment: size's height and width its contain-intrinsic-size's, layout's a containing block, hidden content-visibility's contents not laid out", () -> {
 			var v = view('<div id=a style="contain:size;contain-intrinsic-height:30px;width:100px"><div style="height:80px"></div></div>'
 				+ '<div id=b style="contain:size;contain-intrinsic-width:40px;float:left"><div style="width:90px;height:5px"></div></div>'

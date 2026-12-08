@@ -573,7 +573,7 @@ class WebAssembly {
 		enumMethod(TableProto, "type", 0, (t, _, _) -> {
 			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
 			var tbl = (cast t : JsWasmTable).table;
-			var elemName = tbl.elemType == WasmTypes.FUNCREF ? "anyfunc" : WasmTypes.valTypeName(tbl.elemType);
+			var elemName = WasmTypes.valTypeName(tbl.elemType);
 			var keys = ["element", "minimum"];
 			var vals:Array<Dynamic> = [elemName, indexToJs(tbl.size(), tbl.is64)];
 			if (tbl.max != null) {
@@ -626,8 +626,7 @@ class WebAssembly {
 		enumMethod(GlobalProto, "type", 0, (t, _, _) -> {
 			if (!Std.isOfType(t, JsWasmGlobal)) return error("TypeError", "Incompatible WebAssembly.Global receiver");
 			var glob = (cast t : JsWasmGlobal).global;
-			var vName = glob.valType == WasmTypes.FUNCREF ? "anyfunc" : WasmTypes.valTypeName(glob.valType);
-			return object(["value", "mutable"], [vName, glob.mutable]);
+			return object(["mutable", "value"], [glob.mutable, WasmTypes.valTypeName(glob.valType)]);
 		});
 		wasmObj.setOwn("Global", globalCtor, Attr.HIDDEN);
 

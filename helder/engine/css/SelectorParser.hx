@@ -377,6 +377,11 @@ class SelectorParser {
 							case _: return null;
 						}
 						Heading(levels);
+					case "state":
+						switch [for (a in args) if (!a.match(Token({kind: Whitespace}))) a] {
+							case [Token({kind: Ident(s)})]: CustomState(s);
+							case _: return null;
+						}
 					case "dir":
 						var c = new Cursor(args);
 						c.whitespace();

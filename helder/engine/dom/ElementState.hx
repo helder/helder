@@ -20,4 +20,9 @@ enum abstract ElementState(Int) to Int {
 	// in the top layer: a modal dialog (:modal), an open popover (:popover-open)
 	var MODAL = 512;
 	var POPOVER_OPEN = 1024;
+	// a custom element upgraded (:defined), one of a form's controls (:enabled...)
+	var DEFINED = 2048;
+	var ASSOCIATED = 4096;
+	// its states set (:state()), counted by these bits; what they are, hashed above them
+	var STATES = 0xE000;
 }

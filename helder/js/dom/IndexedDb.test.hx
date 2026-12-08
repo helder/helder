@@ -20,8 +20,11 @@ private function boot() {
 
 private function runAsync(js:String):String {
 	Eval.run('globalThis.__done = false; globalThis.__out = ""; globalThis.__err = null;');
+	final host = Promises.eventHost;
+	Promises.eventHost = null;
 	Eval.run(js);
-	Promises.drain();
+	Promises.runEventLoop();
+	Promises.eventHost = host;
 	var err:Dynamic = Eval.run('globalThis.__err');
 	if (err != null) throw 'JS error: $err';
 	var done:Bool = Eval.run('globalThis.__done');
@@ -395,6 +398,29 @@ function tests() {
 				};
 			');
 			equals(res, "true,true,true,true,true,true,true,true,true,true,true");
+		});
+
+		test("awaited requests keep their transaction, values are put as they are, writers take turns, an upgrade waits for connections", () -> {
+			boot();
+			equals(runAsync('
+				const done = r => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) });
+				(async () => {
+					const out = [], open = indexedDB.open("turns", 1);
+					open.onupgradeneeded = () => open.result.createObjectStore("s");
+					const db = await done(open), tx = db.transaction("s", "readwrite"), s = tx.objectStore("s"), v = { n: 1 };
+					const put = done(s.put(v, "a"));
+					v.n = 2;
+					const later = db.transaction("s", "readwrite").objectStore("s").get("b");
+					await put;
+					out.push((await done(s.get("a"))).n);
+					await done(s.put(3, "b"));
+					out.push(await done(later));
+					db.onversionchange = () => { out.push("asked"); db.close() };
+					const next = indexedDB.open("turns", 2);
+					out.push((await done(next)).version);
+					return out.join();
+				})().then(x => globalThis.__out = x, e => globalThis.__err = String(e)).then(() => globalThis.__done = true);
+			'), "1,3,asked,2");
 		});
 
 		test("deleteDatabase removes database and resets version", () -> {

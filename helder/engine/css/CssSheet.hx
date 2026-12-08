@@ -798,15 +798,9 @@ private class Builder {
 		return {selectors: selectors, declarations: declared, descriptors: descriptors, margins: margins, origin: origin, order: 0};
 	}
 
-	static final KNOWN = [
-		"media", "supports", "page", "font-face", "font-palette-values", "font-feature-values", "counter-style", "keyframes", "property", "container",
-		"scope", "starting-style", "view-transition", "position-try", "font-display", "-webkit-keyframes"
-	];
+	static final KNOWN = "media supports page font-face font-palette-values font-feature-values counter-style keyframes property container scope starting-style view-transition position-try font-display -webkit-keyframes".split(" ");
 
 	static final RESERVED = ["decimal", "disc", "square", "circle", "disclosure-open", "disclosure-closed"];
 
-	static final MARGINS = [
-		"top-left-corner", "top-left", "top-center", "top-right", "top-right-corner", "bottom-left-corner", "bottom-left", "bottom-center", "bottom-right",
-		"bottom-right-corner", "left-top", "left-middle", "left-bottom", "right-top", "right-middle", "right-bottom"
-	];
+	static final MARGINS = "top-left-corner top-left top-center top-right top-right-corner bottom-left-corner bottom-left bottom-center bottom-right bottom-right-corner left-top left-middle left-bottom right-top right-middle right-bottom".split(" ");
 }

@@ -23,15 +23,10 @@ typedef CssPropertyRule = {name:String, syntax:String, inherits:Bool, initial:Nu
 // tokens to substitute (written as getComputedStyle has them, read back:
 // no tokenizer linked for it).
 class CssSyntax {
-	static final TYPES = [
-		"angle", "color", "custom-ident", "image", "integer", "length", "length-percentage", "number", "percentage", "resolution", "string", "time",
-		"url", "transform-function", "transform-list"
-	];
+	static final TYPES = "angle color custom-ident image integer length length-percentage number percentage resolution string time url transform-function transform-list".split(" ");
 	static final RESERVED = ["default", "initial", "inherit", "unset", "revert", "revert-layer"];
 	// (the units that depend on the element or its container: not computationally independent)
-	static final RELATIVE = [
-		"em", "ex", "cap", "ch", "ic", "lh", "rlh", "rem", "rex", "rcap", "rch", "ric", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"
-	];
+	static final RELATIVE = "em ex cap ch ic lh rlh rem rex rcap rch ric cqw cqh cqi cqb cqmin cqmax".split(" ");
 	static final grammars = new Map<String, CssGrammar>();
 	// (the transform functions as written: their terms' names are lowercase)
 

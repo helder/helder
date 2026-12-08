@@ -9,18 +9,13 @@ import helder.js.dom.Bind.JsDom;
 
 // An element's dataset as a script sees it (HTML 3.2.6.6, DOMStringMap):
 // its data-* attributes as camel-cased properties, read, set, deleted and
-// listed through a Proxy over a DOMStringMap (named properties: what a
-// legacy platform object's are), one object an element's.
+// listed through a NamedProxy over a DOMStringMap, one object an element's.
 @:access(helder.engine.dom.Element)
 @:access(helder.engine.dom.Names)
-@:access(helder.js.Builtins)
 class Datasets {
 	static inline var KEY = "\x00dataset";
-	static var proxy:Dynamic;
 
 	public static function setup() {
-		Builtins.installProxy();
-		proxy = Builtins.globals.get("Proxy");
 		iface("DOMStringMap", null);
 		for (name in ["HTMLElement", "SVGElement", "MathMLElement"]) attr(proto(name), "dataset", t -> of(self(t, Element)));
 	}
@@ -29,46 +24,12 @@ class Datasets {
 		var o:JsObject = wrap(el);
 		var d = o.getOwn(KEY);
 		if (d != null) return d;
-		var target = new JsDom(proto("DOMStringMap"), el);
-		var handler = new JsObject(Builtins.ObjectProto);
-		inline function trap(name:String, arity:Int, f:Array<Dynamic>->Dynamic)
-			handler.setOwn(name, Builtins.native(name, arity, (_, a, _) -> guard(() -> f(a))));
-		trap("get", 3, a -> {
-			var k = a[1];
-			if (Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k)) {
-				var v = el.getAttributeNS(null, attribute(k));
-				if (v != null) return v;
-			}
-			return get(target, k);
-		});
-		trap("set", 4, a -> {
-			var k = a[1];
-			if (!Std.isOfType(k, String) || Symbols.isSymbolKey(k)) return put(target, k, a[2]);
-			set(el, k, str(a[2]));
-			return true;
-		});
-		trap("defineProperty", 3, a -> {
-			var k = a[1];
-			if (!Std.isOfType(k, String) || Symbols.isSymbolKey(k)) return false;
-			set(el, k, str(getNamed(a[2], "value")));
-			return true;
-		});
-		trap("has", 2, a -> {
-			var k = a[1];
-			return Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k) && el.hasAttributeNS(null, attribute(k)) || has(target, k);
-		});
-		trap("deleteProperty", 2, a -> {
-			var k = a[1];
-			if (Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k)) el.removeAttributeNS(null, attribute(k));
-			return true;
-		});
-		trap("ownKeys", 1, _ -> array([for (n in names(el)) (n : Dynamic)]));
-		trap("getOwnPropertyDescriptor", 2, a -> {
-			var k = a[1];
-			var v = Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k) ? el.getAttributeNS(null, attribute(k)) : null;
-			return v == null ? undef() : object(["value", "writable", "enumerable", "configurable"], [v, true, true, true]);
-		});
-		var p = construct(proxy, [target, handler], proxy);
+		var p = NamedProxy.make(new JsDom(proto("DOMStringMap"), el), {
+			get: k -> isValidKey(k) ? el.getAttributeNS(null, attribute(k)) : null,
+			set: (k, v) -> set(el, k, v),
+			remove: k -> if (isValidKey(k)) el.removeAttributeNS(null, attribute(k)),
+			names: () -> names(el)
+		}, true);
 		o.setOwn(KEY, p, Attr.HIDDEN);
 		return p;
 	}

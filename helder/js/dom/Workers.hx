@@ -1241,23 +1241,11 @@ class Workers {
 		#end
 	}
 
+	static final WINDOW_ONLY = "window document globalThis self event location navigator origin isSecureContext postMessage localStorage sessionStorage history screen frames parent top opener Window Navigator Document XMLDocument DocumentFragment DocumentType DOMImplementation DOMParser Node Element Attr CharacterData Text CDATASection Comment ProcessingInstruction NodeList NamedNodeMap DOMTokenList Range StaticRange AbstractRange MutationObserver MutationRecord NodeFilter NodeIterator TreeWalker ResizeObserver IntersectionObserver MediaQueryList CSSStyleDeclaration Selection Location requestAnimationFrame cancelAnimationFrame matchMedia getComputedStyle getSelection innerWidth innerHeight devicePixelRatio setTimeout clearTimeout setInterval clearInterval setImmediate clearImmediate DOMMatrix Path2D ImageData CanvasGradient CanvasPattern TextMetrics CanvasRenderingContext2D clipboard ClipboardItem ClipboardEvent DataTransfer SharedWorker".split(" ");
+
 	static function isWindowOnly(name:String):Bool {
 		if (StringTools.startsWith(name, "HTML") || StringTools.startsWith(name, "SVG") || StringTools.startsWith(name, "MathML")) return true;
-		return switch name {
-			case "window" | "document" | "globalThis" | "self" | "event" | "location" | "navigator" | "origin" | "isSecureContext" | "postMessage" |
-				"localStorage" | "sessionStorage" | "history" | "screen" | "frames" | "parent" | "top" | "opener" | "Window" | "Navigator" | "Document" |
-				"XMLDocument" | "DocumentFragment" | "DocumentType" | "DOMImplementation" | "DOMParser" | "Node" | "Element" | "Attr" | "CharacterData" |
-				"Text" | "CDATASection" | "Comment" | "ProcessingInstruction" | "NodeList" | "NamedNodeMap" | "DOMTokenList" | "Range" | "StaticRange" |
-				"AbstractRange" | "MutationObserver" | "MutationRecord" | "NodeFilter" | "NodeIterator" | "TreeWalker" | "ResizeObserver" |
-				"IntersectionObserver" | "MediaQueryList" | "CSSStyleDeclaration" | "Selection" | "Location" | "requestAnimationFrame" |
-				"cancelAnimationFrame" | "matchMedia" | "getComputedStyle" | "getSelection" | "innerWidth" | "innerHeight" | "devicePixelRatio" |
-				"setTimeout" | "clearTimeout" | "setInterval" | "clearInterval" | "setImmediate" | "clearImmediate" | "DOMMatrix" | "Path2D" |
-				"ImageData" | "CanvasGradient" | "CanvasPattern" | "TextMetrics" | "CanvasRenderingContext2D" | "clipboard" | "ClipboardItem" |
-				"ClipboardEvent" | "DataTransfer" | "SharedWorker":
-				true;
-			case _:
-				false;
-		}
+		return WINDOW_ONLY.contains(name);
 	}
 
 	// Parse a URL for Worker / importScripts against baseUrl; returns null if invalid.

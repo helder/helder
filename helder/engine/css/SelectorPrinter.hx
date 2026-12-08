@@ -120,6 +120,7 @@ class SelectorPrinter {
 			case Host(sel): sel == null ? "host" : 'host(${selector(sel)})';
 			case HostContext(sel): 'host-context(${selector(sel)})';
 			case Nesting: "";
+			case CustomState(name): 'state(${ident(name)})';
 			case Heading(levels): levels == null ? "heading" : 'heading(${levels.join(", ")})';
 		}
 

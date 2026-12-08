@@ -55,12 +55,16 @@ class HtmlAccess {
 
 	// (region and form need a name: without one the next token)
 	static function explicitRole(el:Element, named = true):Null<String> {
-		var r = el.getAttribute("role");
+		var r = semantic(el, "role");
 		if (r == null) return null;
 		for (t in ids(r.toLowerCase()))
 			if (t != "" && roleSet.exists(t) && (named || t != "region" && t != "form")) return t == "directory" ? "list" : t;
 		return null;
 	}
+
+	// (the attribute, else what a custom element says of itself)
+	static function semantic(el:Element, name:String):Null<String>
+		return el.getAttribute(name) ?? (Element.semantics == null ? null : Element.semantics(el, name));
 
 	static function hasGlobal(el:Element):Bool {
 		for (g in GLOBALS) if (el.hasAttribute(g)) return true;
@@ -410,12 +414,12 @@ class HtmlAccess {
 		var prohibited = PROHIBITED.contains(r) && !(actionTargets != null && actionTargets.exists(el));
 		// 2B: aria-labelledby, not while already following it
 		if (!walk.inReference) {
-			var by = el.getAttribute("aria-labelledby");
+			var by = semantic(el, "aria-labelledby");
 			if (by != null && !prohibited) {
 				var parts = [];
 				var doc = el.ownerDocument;
-				for (id in ids(by)) {
-					var t = doc == null ? null : doc.getElementById(id);
+				var targets = Element.labelledBy != null ? Element.labelledBy(el) : [for (id in ids(by)) doc?.getElementById(id)];
+				for (t in targets) {
 					if (t == null) continue;
 					var w = new Walk(walk.root, true);
 					w.seen = walk.seen.copy();
@@ -433,7 +437,7 @@ class HtmlAccess {
 			if (v != null) return v;
 		}
 		// 2D: aria-label
-		var label = el.getAttribute("aria-label");
+		var label = semantic(el, "aria-label");
 		if (label != null && label.trim() != "" && !prohibited) return label;
 		// 2E: the host language's label (not for a presentational element, but an img's alt is its own)
 		if (r != "none" || el.localName == "img") {
@@ -458,7 +462,7 @@ class HtmlAccess {
 		var title = el.getAttribute("title");
 		if (title != null && title.trim() != "") return title;
 		if (el.localName == "input" || el.localName == "textarea") {
-			var ph = el.getAttribute("placeholder");
+			var ph = el.getAttribute("placeholder") ?? el.getAttribute("aria-placeholder");
 			if (ph != null && ph.trim() != "") return ph;
 		}
 		return "";
@@ -536,7 +540,7 @@ class HtmlAccess {
 			case "input":
 				var t = (el.getAttribute("type") ?? "text").toLowerCase();
 				if (t == "button" || t == "submit" || t == "reset") {
-					var v = el.getAttribute("value");
+					var v = labels(el, walk) ?? el.getAttribute("value");
 					if (v != null) return v;
 					return t == "submit" ? "Submit" : t == "reset" ? "Reset" : null;
 				}

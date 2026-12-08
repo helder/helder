@@ -7,6 +7,8 @@ package helder.engine.dom;
 class HTMLDialogElement extends Element {
 	public var open(get, set):Bool;
 	public var returnValue = "";
+	// (what had the focus when it opened)
+	var previous:Null<Element> = null;
 
 	function new(doc:Document, prefix:Null<String>) {
 		super(doc, "dialog", Namespaces.HTML, prefix);

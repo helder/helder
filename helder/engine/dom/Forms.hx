@@ -52,7 +52,9 @@ class Forms {
 	public static function type(el:Element):String {
 		if (Std.isOfType(el, HTMLInputElement)) return (cast el : HTMLInputElement).type;
 		var t = Names.lower(el.getAttribute("type") ?? "");
-		return el.localName == "button" ? (t == "reset" || t == "button" ? t : "submit") : t == "" ? "text" : t;
+		// (a button that says nothing submits, but for one with a command)
+		return el.localName != "button" ? t == "" ? "text" : t : t == "reset" || t == "button" ? t : t != "submit" && (el.hasAttribute("command")
+			|| el.hasAttribute("commandfor")) ? "button" : "submit";
 	}
 
 	public static function isSubmitButton(el:Element):Bool
@@ -140,5 +142,9 @@ class Forms {
 
 	// the submission itself, after its events: what a script's form.submit() does, unvalidated
 	public static function navigate(form:Element, submitter:Null<Element>)
-		if (form.isConnected && onSubmit != null) onSubmit(form, submitter);
+		if (Names.lower(submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "") == "dialog") {
+			var d:Null<Element> = form;
+			while (d != null && !Std.isOfType(d, HTMLDialogElement)) d = d.parentElement;
+			if (d != null) TopLayer.close(d, submitter?.getAttribute("value"), submitter);
+		} else if (form.isConnected && onSubmit != null) onSubmit(form, submitter);
 }

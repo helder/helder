@@ -384,6 +384,8 @@ function __onWindowError(e) {
 
 function __wptBegin(n, url, limit, verbose, maxFails) {
   __file = n
+  __pointers = {}
+  __held = __touches = 0
   __explicitDone = false
   __allDeclared = false
   __harnessError = null
@@ -665,19 +667,82 @@ function EventWatcher(test, target, types, timeoutPromise) {
   test.add_cleanup(() => this.stop_watching())
 }
 
+// test_driver's input, the browser's own: a Page over the document (WptWeb.hx's
+// __wpt_input), its hit testing, focus, typing and events
+var __keys = {'\uE003': 0xFF08, '\uE004': 0xFF09, '\uE005': 0xFF0D, '\uE006': 0xFF0D, '\uE007': 0xFF0D, '\uE008': 0xFFE1, '\uE009': 0xFFE3, '\uE00A': 0xFFE9,
+  '\uE00C': 0xFF1B, '\uE00D': 0x20, '\uE00E': 0xFF55, '\uE00F': 0xFF56, '\uE010': 0xFF57, '\uE011': 0xFF50, '\uE012': 0xFF51, '\uE013': 0xFF52,
+  '\uE014': 0xFF53, '\uE015': 0xFF54, '\uE016': 0xFF63, '\uE017': 0xFFFF, '\uE03D': 0xFFE7, '\uE050': 0xFFE1, '\uE051': 0xFFE3, '\uE052': 0xFFE9,
+  '\n': 0xFF0D, '\t': 0xFF09}
+var __mods = {0xFFE1: 1, 0xFFE3: 2, 0xFFE9: 4, 0xFFE7: 8}, __held = 0
+function __key(c, down) {
+  var k = __keys[c] ?? c.codePointAt(0), mod = __mods[k]
+  if (mod) __held = down ? __held | mod : __held & ~mod
+  __wpt_input(down ? 'keydown' : 'keyup', k, __held, down && !mod && !(__held & 14) && (k >= 0x20 && k < 0xFF00) ? (k === 0x20 ? ' ' : c) : '')
+}
+function __center(e) {
+  var r = e.getClientRects()[0] ?? e.getBoundingClientRect()
+  var left = Math.max(0, r.left), top = Math.max(0, r.top), right = Math.min(innerWidth, r.right), bottom = Math.min(innerHeight, r.bottom)
+  return [Math.floor((left + right) / 2), Math.floor((top + bottom) / 2)]
+}
+function __turn(ms) {
+  return new Promise(r => setTimeout(r, ms ?? 0))
+}
+
+async function __click(e) {
+  __wpt_input('mount')
+  var r = e.getBoundingClientRect()
+  if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) e.scrollIntoView({behavior: 'instant', block: 'end', inline: 'nearest'})
+  var [x, y] = __center(e)
+  if (!e.getClientRects().length || !e.getRootNode().elementsFromPoint?.(x, y).includes(e)) throw new Error('element click intercepted error')
+  await test_driver.action_sequence([{type: 'pointer', id: 'click', parameters: {pointerType: 'mouse'}, actions: [
+    {type: 'pointerMove', x, y, origin: 'viewport'}, {type: 'pointerDown', button: 0}, {type: 'pointerUp', button: 0}]}])
+}
+
 var test_driver = {
-  click: () => Promise.reject(new Error('test_driver: no input yet')),
-  send_keys: () => Promise.reject(new Error('test_driver: no input yet')),
-  action_sequence: () => Promise.reject(new Error('test_driver: no input yet')),
+  // (a function: a test calls it with new)
+  click: function (e) { return __click(e) },
+  send_keys: async (e, keys) => {
+    __wpt_input('mount')
+    if (e.ownerDocument.activeElement !== e && e.getRootNode().activeElement !== e) e.focus()
+    for (var c of keys) {
+      __key(c, true)
+      if (!__mods[__keys[c]]) __key(c, false)
+    }
+    for (var c of keys) if (__mods[__keys[c]] && __held & __mods[__keys[c]]) __key(c, false)
+    await __turn()
+  },
+  action_sequence: async sources => {
+    __wpt_input('mount')
+    var ticks = Math.max(...sources.map(s => s.actions.length))
+    for (var i = 0; i < ticks; i++) {
+      var wait = 0
+      for (var s = 0; s < sources.length; s++) {
+        var {type, id, parameters, actions} = sources[s], a = actions[i]
+        if (!a) continue
+        wait = Math.max(wait, a.duration ?? 0)
+        var at = __pointers[id] ??= {x: 0, y: 0, id: parameters?.pointerType === 'touch' ? ++__touches : 0}
+        var from = a.origin === 'pointer' ? [at.x, at.y] : a.origin && typeof a.origin === 'object' ? __center(a.origin) : [0, 0]
+        if (type === 'key' && a.value) __key(a.value, a.type === 'keyDown')
+        else if (a.type === 'pointerMove') {
+          at.x = from[0] + a.x
+          at.y = from[1] + a.y
+          if (parameters?.pointerType !== 'touch' || at.down) __wpt_input('move', at.x, at.y, at.id)
+        } else if (a.type === 'pointerDown' || a.type === 'pointerUp') {
+          at.down = a.type === 'pointerDown'
+          __wpt_input(at.down ? 'down' : 'up', at.x, at.y, at.id, a.button + 1, __held, parameters?.pointerType ?? 'mouse')
+        } else if (a.type === 'scroll') __wpt_input('wheel', from[0] + a.x, from[1] + a.y, a.deltaX, a.deltaY, __held)
+      }
+      await __turn(Math.min(wait, 200))
+    }
+    await __turn()
+  },
+  action: () => Promise.resolve(),
+  get_computed_role: async e => __wpt_role(e),
+  get_computed_label: async e => __wpt_name(e),
   bless: (_, fn) => {
     if (typeof globalThis.__wptBless === 'function') globalThis.__wptBless()
     return Promise.resolve(fn ? fn() : undefined)
   },
   set_test_context: () => {},
-  Actions: function () {
-    var self = this
-    var methods = ['pointerMove', 'pointerDown', 'pointerUp', 'keyDown', 'keyUp', 'scroll', 'pause', 'addPointer', 'addTick', 'setPointer', 'setKeyboard', 'addKeyboard', 'addWheel', 'setWheel']
-    for (var i = 0; i < methods.length; i++) self[methods[i]] = () => self
-    self.send = () => Promise.reject(new Error('test_driver: no input yet'))
-  }
 }
+var __pointers = {}, __touches = 0

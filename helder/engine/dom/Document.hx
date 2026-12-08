@@ -31,6 +31,10 @@ class Document extends Node {
 	var iterators:Array<NodeIterator> = [];
 	// the top layer: its modal dialogs and open popovers, bottom to top (TopLayer)
 	public var topLayer(default, null):Array<Element> = [];
+	var popovers:Array<TopLayer.Opened> = [];
+	var toggles:Array<TopLayer.Toggle> = [];
+	var toggling:Array<Element> = [];
+	var pressed:Null<Element> = null;
 	var watched = false;
 	// (its live Ranges: the tree's steps move them)
 	var ranges:Array<Range> = [];

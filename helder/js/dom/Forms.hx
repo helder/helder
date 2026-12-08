@@ -15,6 +15,7 @@ import helder.engine.dom.HtmlActivation;
 import helder.engine.dom.Names;
 import helder.engine.dom.Node;
 import helder.engine.dom.SubmitEvent;
+import helder.engine.dom.TopLayer;
 import helder.engine.dom.ValidityState;
 import helder.js.Dates;
 import helder.js.Lib.*;
@@ -196,13 +197,13 @@ class Forms {
 		inline function inp(t:Dynamic):HTMLInputElement
 			return self(t, HTMLInputElement);
 		attr(input, "value", t -> inp(t).value, (t, v) -> inp(t).value = text(v));
-		attr(input, "defaultValue", t -> inp(t).defaultValue, (t, v) -> inp(t).defaultValue = text(v));
+		attr(input, "defaultValue", t -> inp(t).defaultValue, (t, v) -> inp(t).defaultValue = str(v));
 		attr(input, "checked", t -> inp(t).checked, (t, v) -> inp(t).checked = bool(v));
 		attr(input, "defaultChecked", t -> inp(t).defaultChecked, (t, v) -> inp(t).defaultChecked = bool(v));
 		attr(input, "indeterminate", t -> inp(t).indeterminate, (t, v) -> inp(t).indeterminate = bool(v));
 		attr(input, "defaultIndeterminate", t -> inp(t).defaultIndeterminate, (t, v) -> inp(t).defaultIndeterminate = bool(v));
 		attr(input, "type", t -> inp(t).type, (t, v) -> inp(t).type = str(v));
-		for (n in ["name", "placeholder", "min", "max", "step", "pattern", "alt", "src", "accept", "dirName", "formTarget", "align",
+		for (n in ["name", "placeholder", "min", "max", "step", "pattern", "alt", "accept", "dirName", "formTarget", "align",
 			"useMap"])
 			string(input, n, n == "dirName" ? "dirname" : n.toLowerCase());
 		autocompleteAttr(input);
@@ -369,9 +370,9 @@ class Forms {
 		var option = proto("HTMLOptionElement");
 		inline function opt(t:Dynamic):HTMLOptionElement
 			return self(t, HTMLOptionElement);
-		attr(option, "value", t -> opt(t).value, (t, v) -> opt(t).setAttribute("value", text(v)));
+		attr(option, "value", t -> opt(t).value, (t, v) -> opt(t).setAttribute("value", str(v)));
 		attr(option, "text", t -> opt(t).text, (t, v) -> opt(t).textContent = text(v));
-		attr(option, "label", t -> opt(t).label, (t, v) -> opt(t).setAttribute("label", text(v)));
+		attr(option, "label", t -> opt(t).label, (t, v) -> opt(t).setAttribute("label", str(v)));
 		attr(option, "selected", t -> opt(t).selected, (t, v) -> opt(t).selected = bool(v));
 		attr(option, "defaultSelected", t -> opt(t).defaultSelected, (t, v) -> opt(t).defaultSelected = bool(v));
 		attr(option, "index", t -> {
@@ -412,7 +413,9 @@ class Forms {
 			if (el.parentElement != null && el.parentElement.ns == Element.HTML && el.parentElement.localName == "select") return "button";
 			return "submit";
 		}, (t, v) -> element(t).setAttribute("type", str(v)));
-		for (n in ["name", "value", "formTarget", "command", "commandfor"]) string(button, n, n.toLowerCase());
+		for (n in ["name", "value", "formTarget", "commandfor"]) string(button, n, n.toLowerCase());
+		attr(button, "command", t -> helder.engine.dom.HtmlActivation.commandOf(element(t)), (t, v) -> element(t).setAttribute("command", str(v)));
+		ElementReflection.single(button, "commandForElement", "commandfor");
 		for (n in ["disabled", "autofocus", "formNoValidate"]) boolean(button, n, n.toLowerCase());
 		formActionAttr(button);
 		formEnctypeAttr(button);
@@ -614,7 +617,6 @@ class Forms {
 		// ---- HTMLObjectElement ----
 		var obj = proto("HTMLObjectElement");
 		for (n in ["name", "type", "width", "height", "useMap"]) string(obj, n, n.toLowerCase());
-		attr(obj, "data", t -> resolveUrlAttr(element(t), "data"), (t, v) -> element(t).setAttribute("data", str(v)));
 
 		// ---- Shared Form Control & Constraint Validation API ----
 		for (name in ["HTMLInputElement", "HTMLTextAreaElement", "HTMLSelectElement", "HTMLButtonElement", "HTMLFieldSetElement", "HTMLOutputElement",
@@ -701,6 +703,18 @@ class Forms {
 	}
 
 	static function setupGlobals() {
+		var h = proto("HTMLElement");
+		attr(h, "popover", t -> TopLayer.popoverState(element(t)), (t, v) -> {
+			if (v == null || absent(v)) element(t).removeAttribute("popover") else element(t).setAttribute("popover", str(v));
+		});
+		op(h, "showPopover", 0, (t, a) -> {
+			TopLayer.showPopover(element(t), sourceOf(dict(arg(a, 0))));
+			return undef();
+		});
+		op(h, "togglePopover", 0, (t, a) -> {
+			var o = arg(a, 0), force:Dynamic = isObject(o) ? member(o, "force") : o;
+			return TopLayer.togglePopover(element(t), absent(force) ? null : bool(force), isObject(o) ? sourceOf(o) : null);
+		});
 		var docProto = proto("Document");
 		if (docProto != null) {
 			attr(docProto, "forms", t -> {
@@ -899,6 +913,9 @@ class Forms {
 		}
 		return depth == 0;
 	}
+
+	static function sourceOf(d:Dynamic):Null<Element>
+		return of(member(d, "source"), Element, "HTMLElement", true);
 
 	static function finiteDouble(v:Dynamic, prop:String, ifaceName:String):Float {
 		var f = num(v);

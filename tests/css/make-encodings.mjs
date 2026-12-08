@@ -1,5 +1,5 @@
 // WHATWG Encoding's labels and single-byte indexes as
-// helder/engine/css/EncodingData.hx (Css.decode's): every label to its
+// helder/core/css/EncodingData.hx (Css.decode's): every label to its
 // encoding's name, and each single-byte encoding's bytes 0x80 to 0xFF as
 // a string of 128 code points (U+FFFD where the index has none). The
 // Shift_JIS decoder uses the same representation for the JIS0208 index.
@@ -23,7 +23,7 @@ const escaped = (c) => '\\u' + (c ?? 0xfffd).toString(16).toUpperCase().padStart
 for (const g of groups)
 	for (const e of g.encodings) {
 		const name = e.name.toLowerCase();
-		labels.push(`\t\t\tcase ${e.labels.map((l) => JSON.stringify(l)).join(' | ')}: "${name}";`);
+		labels.push(`${name}: ${e.labels.join(' ')} \\n`);
 		if (g.heading === 'Legacy single-byte encodings') {
 			// (ISO-8859-8-I decodes as ISO-8859-8: only its direction differs)
 			const index = indexes[name === 'iso-8859-8-i' ? 'iso-8859-8' : name];
@@ -39,17 +39,21 @@ const jisParts = [];
 for (let i = 0; i < jis.length; i += 128)
 	jisParts.push(`\t\t"${jis.slice(i, i + 128).map(escaped).join('')}"`);
 
-const out = `package helder.engine.css;
+const out = `package helder.core.css;
 
 // WHATWG Encoding's labels to their encodings' names and its single-byte
 // encodings' bytes 0x80 to 0xFF, with JIS0208; made by tests/css/make-encodings.mjs
 class EncodingData {
-	// (switches, not maps: nothing made or initialized before the first use)
-	public static function name(label:String):Null<String>
-		return switch label {
-${labels.join('\n')}
-			default: null;
-		}
+	// (a string and a switch, not maps: nothing made or initialized before the first use)
+	public static function name(label:String):Null<String> {
+		var at = label == "" || label.indexOf(" ") >= 0 ? -1 : LABELS.indexOf(" " + label + " ");
+		if (at < 0) return null;
+		var line = LABELS.lastIndexOf("\\n", at) + 1;
+		return LABELS.substring(line, LABELS.indexOf(": ", line));
+	}
+
+	// (a line an encoding: its name, then its labels)
+	static inline var LABELS = "${labels.join('')}";
 
 	public static function single(name:String):Null<String>
 		return switch name {
@@ -61,5 +65,5 @@ ${single.join('\n')}
 ${jisParts.join(' +\n')};
 }
 `;
-fs.writeFileSync(path.join(here, '../../helder/engine/css/EncodingData.hx'), out);
+fs.writeFileSync(path.join(here, '../../helder/core/css/EncodingData.hx'), out);
 console.log(`${labels.length} encodings' labels, ${single.length} single-byte encodings`);

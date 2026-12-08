@@ -162,5 +162,19 @@ function tests() {
 			})()");
 			equals(res, "true,true,true,true");
 		});
+
+		test(":defined once upgraded, :state() as its states are", () -> {
+			setup();
+			equals(Eval.run("(() => {
+				const el = document.createElement('late-el'), out = [el.matches(':defined')];
+				document.body.append(el);
+				customElements.define('late-el', class extends HTMLElement { i = this.attachInternals() });
+				out.push(el.matches(':defined'), el.matches(':state(on)'));
+				el.i.states.add('on');
+				out.push(el.matches(':state(on)'));
+				el.remove();
+				return out.join();
+			})()"), "false,true,false,true");
+		});
 	});
 }

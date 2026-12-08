@@ -5,6 +5,10 @@ import helder.core.url.Url;
 import helder.engine.dom.DOMImplementation;
 import helder.engine.dom.Element;
 import helder.engine.dom.Event;
+import helder.engine.css.CssCascade;
+import helder.engine.ui.Page;
+import helder.engine.ui.access.HtmlAccess;
+import helder.engine.ui.box.CascadeStyles;
 import helder.js.Builtins;
 import helder.js.Groups;
 import helder.js.Interop;
@@ -818,6 +822,16 @@ class WptWeb {
 			Navigators.notifyUserActivation();
 			return Lib.undef();
 		}), 0);
+		// (test_driver.get_computed_role and get_computed_label)
+		for (name in ["role", "name"]) g.setOwn('__wpt_$name', Builtins.native(name, 1, (_, a, _) -> {
+			var el = Bind.of(a[0], Element, "Element");
+			var access = new HtmlAccess(new CascadeStyles(CssCascade.styles(el.ownerDocument, {hints: true})));
+			return name == "role" ? access.role(el) : access.name(el);
+		}), 0);
+		g.setOwn("__wpt_input", Builtins.native("__wpt_input", 6, (_, a, _) -> {
+			input(Bind.str(a[0]), a);
+			return Lib.undef();
+		}), 0);
 		var wptBegin = Lib.get(g, "__wptBegin");
 		var wptScriptError = Lib.get(g, "__wptScriptError");
 		var wptAfterScripts = Lib.get(g, "__wptAfterScripts");
@@ -914,7 +928,12 @@ class WptWeb {
 				var rem = deadline - haxe.Timer.stamp();
 				if (rem <= 0) break;
 				var wait = rem < 0.05 ? rem : 0.05;
-				var alive = loop.turn(wait);
+				var alive = loop.turn(page == null ? wait : 0.002);
+				// (the page's frames, not waited for)
+				if (page != null) {
+					helder.engine.ui.Clock.tick(helder.engine.ui.Clock.now + 1 / 60);
+					page.update();
+				}
 				Promises.drain();
 				if (!alive && !Seed.truth(Lib.call(wptIsDone, Lib.undef(), []))) {
 					Promises.drain();
@@ -923,6 +942,9 @@ class WptWeb {
 			}
 
 			Lib.call(wptFinish, Lib.undef(), [i]);
+			helder.js.dom.IndexedDb.closeAll();
+			if (page != null) page.dispose();
+			page = null;
 			Sys.stdout().flush();
 
 			// Aggressive per-file cleanup so RSS stays flat across 1,000+ files
@@ -946,6 +968,29 @@ class WptWeb {
 			if (hxmc.GcStats.liveBytes() > 32 * 1024 * 1024) hxmc.NativeGc.collect(true);
 			#end
 		}
+	}
+
+	// (the document's page, made by a test's first input)
+	static var page:Null<Page> = null;
+
+	static function input(kind:String, a:Array<Dynamic>) {
+		if (page == null) page = Page.html(800, 600, Dom.document);
+		page.update();
+		function n(i:Int):Float
+			return Bind.num(a[i]);
+		switch kind {
+			case "move": page.pointerMove(n(1), n(2), Std.int(n(3)));
+			case "down": page.pointerDown(n(1), n(2), Std.int(n(4)), Std.int(n(3)), cast Bind.str(a[6]), 1.0, -1.0, Std.int(n(5)));
+			case "up": page.pointerUp(n(1), n(2), Std.int(n(4)), Std.int(n(3)));
+			case "wheel": page.wheel(n(1), n(2), n(3), n(4), false, Std.int(n(5)));
+			case "keydown":
+				page.keyDown(Std.int(n(1)), Std.int(n(2)));
+				var text = Bind.str(a[3]);
+				if (text != "") page.textInput(text);
+			case "keyup": page.keyUp(Std.int(n(1)), Std.int(n(2)));
+			case _:
+		}
+		page.update();
 	}
 
 	static final RESTORE = "(function () {

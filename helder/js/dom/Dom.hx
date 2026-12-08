@@ -111,6 +111,8 @@ class Dom {
 		helder.engine.dom.HtmlActivation.use();
 		Builtins.installEvents();
 		Nodes.setup();
+		Reflections.setup();
+		Tables.setup();
 		Observers.setup();
 		Ranges.setup();
 		var w = iface("Window", "EventTarget");
@@ -449,7 +451,11 @@ class Dom {
 
 	static var reporting = false;
 
+	// (how many exceptions listeners threw: an IndexedDB transaction aborts by one of its own)
+	public static var reported(default, null) = 0;
+
 	public static function report(e:Dynamic) {
+		reported++;
 		if (reporting) return;
 		reporting = true;
 		try {
@@ -474,7 +480,7 @@ class Dom {
 		return o.handlers ?? (o.handlers = new Map());
 	}
 
-	public static final HTML_INTERFACES = [
+	public static final HTML_INTERFACES = helder.core.Embed.words([
 		"HTMLAnchorElement", "HTMLAreaElement", "HTMLMediaElement", "HTMLBaseElement", "HTMLQuoteElement", "HTMLBodyElement", "HTMLBRElement",
 		"HTMLButtonElement", "HTMLCanvasElement", "HTMLTableCaptionElement", "HTMLTableColElement", "HTMLDataElement", "HTMLDataListElement",
 		"HTMLModElement", "HTMLDetailsElement", "HTMLDialogElement", "HTMLDivElement", "HTMLDListElement", "HTMLEmbedElement", "HTMLFieldSetElement",
@@ -486,9 +492,9 @@ class Dom {
 		"HTMLTableSectionElement", "HTMLTableCellElement", "HTMLTemplateElement", "HTMLTextAreaElement", "HTMLTimeElement", "HTMLTitleElement",
 		"HTMLTableRowElement", "HTMLTrackElement", "HTMLUListElement", "HTMLFrameSetElement", "HTMLFrameElement", "HTMLMarqueeElement",
 		"HTMLFontElement", "HTMLDirectoryElement", "HTMLParamElement", "HTMLSelectedContentElement", "HTMLUnknownElement"
-	];
+	]);
 
-	static final TAGS:Map<String, String> = [
+	static final TAGS:Map<String, String> = helder.core.Embed.map([
 		"a" => "HTMLAnchorElement", "area" => "HTMLAreaElement", "audio" => "HTMLAudioElement", "base" => "HTMLBaseElement",
 		"blockquote" => "HTMLQuoteElement", "q" => "HTMLQuoteElement", "body" => "HTMLBodyElement", "br" => "HTMLBRElement",
 		"button" => "HTMLButtonElement", "canvas" => "HTMLCanvasElement", "caption" => "HTMLTableCaptionElement", "col" => "HTMLTableColElement",
@@ -510,15 +516,15 @@ class Dom {
 		"track" => "HTMLTrackElement", "ul" => "HTMLUListElement", "video" => "HTMLVideoElement", "frameset" => "HTMLFrameSetElement",
 		"frame" => "HTMLFrameElement", "marquee" => "HTMLMarqueeElement", "font" => "HTMLFontElement", "dir" => "HTMLDirectoryElement",
 		"param" => "HTMLParamElement", "selectedcontent" => "HTMLSelectedContentElement"
-	];
+	]);
 
 	// (HTML's elements of no interface of their own)
-	static final PLAIN = [
+	static final PLAIN = helder.core.Embed.words([
 		"abbr", "address", "article", "aside", "b", "bdi", "bdo", "cite", "code", "dd", "dfn", "dt", "em", "figcaption", "figure", "footer",
 		"header", "hgroup", "i", "kbd", "main", "mark", "nav", "noscript", "rp", "rt", "ruby", "s", "samp", "search", "section", "small",
 		"strong", "sub", "summary", "sup", "u", "var", "wbr", "acronym", "basefont", "big", "center", "nobr", "noembed", "noframes",
 		"plaintext", "rb", "rtc", "strike", "tt"
-	];
+	]);
 }
 
 // (DOMParser's object: no state)

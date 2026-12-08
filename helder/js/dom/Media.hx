@@ -84,7 +84,7 @@ class Media {
 		constant(mediaEl, "HAVE_FUTURE_DATA", MediaController.HAVE_FUTURE_DATA);
 		constant(mediaEl, "HAVE_ENOUGH_DATA", MediaController.HAVE_ENOUGH_DATA);
 
-		attr(mediaEl, "src", t -> element(t).getAttribute("src") ?? "", (t, v) -> {
+		attr(mediaEl, "src", t -> element(t).hasAttribute("src") ? Reflections.url(element(t), element(t).getAttribute("src")) : "", (t, v) -> {
 			var el = element(t);
 			el.setAttribute("src", str(v));
 			var c = MediaController.of(el);

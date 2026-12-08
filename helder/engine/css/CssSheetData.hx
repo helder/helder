@@ -350,6 +350,8 @@ private class Writer extends CssPackedWriter {
 				if (sel != null) selector(sel);
 			case HostContext(sel):
 				selector(sel);
+			case CustomState(name):
+				str(name);
 			case Heading(levels):
 				nlist(levels, int);
 			case _:
@@ -736,6 +738,7 @@ private class Reader extends CssPacked {
 				CssPseudoClass.HostContext(selector());
 			case 38: CssPseudoClass.Nesting;
 			case 39: CssPseudoClass.Heading(nlist(int));
+			case 40: CssPseudoClass.CustomState(str());
 			case _: CssPseudoClass.Never(str());
 		}
 

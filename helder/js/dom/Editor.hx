@@ -16,9 +16,9 @@ typedef Override = {command:String, ?state:Bool, ?value:String}
 class Editor extends EditValues {
 	static final TOGGLES = ["bold", "italic", "strikethrough", "subscript", "superscript", "underline"];
 	static final VALUED = ["fontname", "fontsize", "forecolor", "hilitecolor"];
-	static final SECTIONS = ["article", "aside", "blockquote", "footer", "header", "hgroup", "main", "nav", "section"];
-	static final FORMATTABLE = ["address", "dd", "div", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "p", "pre"].concat(SECTIONS);
-	static final REMOVED = ["abbr", "acronym", "b", "bdi", "bdo", "big", "blink", "cite", "code", "dfn", "em", "font", "i", "ins", "kbd", "mark", "nobr", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "tt", "u", "var"];
+	static final SECTIONS = "article aside blockquote footer header hgroup main nav section".split(" ");
+	static final FORMATTABLE = "address dd div dt h1 h2 h3 h4 h5 h6 p pre".split(" ").concat(SECTIONS);
+	static final REMOVED = "abbr acronym b bdi bdo big blink cite code dfn em font i ins kbd mark nobr q s samp small span strike strong sub sup tt u var".split(" ");
 
 	// ---- the commands
 

@@ -126,24 +126,10 @@ class DOMTokenList {
 		return true;
 	}
 
-	static final LINK_REL = [
-		"alternate", "canonical", "dns-prefetch", "expect", "help", "icon", "license", "manifest", "modulepreload",
-		"next", "pingback", "preconnect", "prefetch", "preload", "prev", "privacy-policy", "search", "stylesheet",
-		"terms-of-service"
-	];
-	static final ANCHOR_REL = [
-		"alternate", "author", "bookmark", "external", "help", "license", "next", "nofollow", "noopener",
-		"noreferrer", "opener", "prev", "privacy-policy", "search", "tag", "terms-of-service"
-	];
-	static final FORM_REL = [
-		"external", "help", "license", "next", "nofollow", "noopener", "noreferrer", "opener", "prev", "search"
-	];
-	static final IFRAME_SANDBOX = [
-		"allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",
-		"allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation", "allow-same-origin",
-		"allow-scripts", "allow-top-navigation", "allow-top-navigation-by-user-activation",
-		"allow-top-navigation-to-custom-protocols"
-	];
+	static final LINK_REL = "alternate canonical dns-prefetch expect help icon license manifest modulepreload next pingback preconnect prefetch preload prev privacy-policy search stylesheet terms-of-service".split(" ");
+	static final ANCHOR_REL = "alternate author bookmark external help license next nofollow noopener noreferrer opener prev privacy-policy search tag terms-of-service".split(" ");
+	static final FORM_REL = "external help license next nofollow noopener noreferrer opener prev search".split(" ");
+	static final IFRAME_SANDBOX = "allow-downloads allow-forms allow-modals allow-orientation-lock allow-pointer-lock allow-popups allow-popups-to-escape-sandbox allow-presentation allow-same-origin allow-scripts allow-top-navigation allow-top-navigation-by-user-activation allow-top-navigation-to-custom-protocols".split(" ");
 	static final BLOCKING_TOKENS = ["render"];
 
 	function supportedTokens():Null<Array<String>> {

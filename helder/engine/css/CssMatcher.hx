@@ -322,7 +322,8 @@ class CssMatcher {
 			case ReadWrite: readWrite(el);
 			case ReadOnly: !readWrite(el);
 			case PlaceholderShown: placeholderShown(el);
-			case Defined: el.namespaceURI != HTML || el.localName.indexOf("-") < 0;
+			case Defined: el.namespaceURI != HTML || el.localName.indexOf("-") < 0 || el.state & ElementState.DEFINED != 0;
+			case CustomState(name): Element.stated != null && Element.stated(el, name);
 			case Valid:
 				var cv = customValidity != null ? customValidity(el) : 0;
 				cv != 0 ? cv > 0 : (requirable(el) && !invalid(el));
@@ -610,7 +611,7 @@ class CssMatcher {
 	}
 
 	static function formControl(el:Element):Bool
-		return el.namespaceURI == HTML && FORM.contains(el.localName);
+		return el.namespaceURI == HTML && (FORM.contains(el.localName) || el.state & ElementState.ASSOCIATED != 0);
 
 	// (HTML's actually disabled: its disabled attribute, an option's
 	// optgroup's, a disabled fieldset's descendants but its first legend's)
@@ -702,16 +703,11 @@ class CssMatcher {
 
 	static final FORM = ["button", "input", "select", "textarea", "optgroup", "option", "fieldset"];
 
-	static final TEXT_TYPES = ["text", "search", "url", "tel", "email", "password", "date", "month", "week", "time", "datetime-local", "number", ""];
+	static final TEXT_TYPES = "text search url tel email password date month week time datetime-local number ".split(" ");
 
 	// (HTML's attributes whose values selectors match ASCII case-insensitively, §4.16.2)
 	static final INSENSITIVE:Map<String, Bool> = [
-		for (n in [
-			"accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked", "clear", "codetype", "color", "compact", "declare",
-			"defer", "dir", "direction", "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language", "link", "media", "method",
-			"multiple", "nohref", "noresize", "noshade", "nowrap", "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected", "shape", "target",
-			"text", "type", "valign", "valuetype", "vlink"
-		]) n => true
+		for (n in "accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape target text type valign valuetype vlink".split(" ")) n => true
 	];
 }
 

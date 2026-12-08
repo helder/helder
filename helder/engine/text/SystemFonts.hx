@@ -39,11 +39,7 @@ class SystemFonts {
 	public static final EMOJI = ["Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"];
 
 	// fonts tried after those, each loaded when a character first needs it: CJK, other scripts
-	public static final MORE = [
-		"Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", "PingFang SC", "Hiragino Sans", "Yu Gothic", "Malgun Gothic", "Apple SD Gothic Neo",
-		"Source Han Sans SC", "WenQuanYi Zen Hei", "WenQuanYi Micro Hei", "Droid Sans Fallback", "IPAGothic", "Noto Sans Arabic", "Noto Sans Hebrew",
-		"Noto Sans Devanagari", "Noto Sans Thai"
-	];
+	public static final MORE = "Noto Sans CJK SC|Noto Sans SC|Microsoft YaHei|PingFang SC|Hiragino Sans|Yu Gothic|Malgun Gothic|Apple SD Gothic Neo|Source Han Sans SC|WenQuanYi Zen Hei|WenQuanYi Micro Hei|Droid Sans Fallback|IPAGothic|Noto Sans Arabic|Noto Sans Hebrew|Noto Sans Devanagari|Noto Sans Thai".split("|");
 
 	public function new() {}
 

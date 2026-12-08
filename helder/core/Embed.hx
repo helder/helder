@@ -42,7 +42,35 @@ class Embed {
 		}
 	}
 
+	// A list of strings as one, as ints is of numbers
+	public static macro function words(values:ExprOf<Array<String>>):ExprOf<Array<String>>
+		return switch values.expr {
+			case EArrayDecl(items): macro $v{[for (e in items) text(e)].join("\n")}.split("\n");
+			case _: Context.error("Embed.words: an array literal", values.pos);
+		}
+
+	// A map of strings to strings as one
+	public static macro function map(values:ExprOf<Map<String, String>>):ExprOf<Map<String, String>>
+		return switch values.expr {
+			case EArrayDecl(items):
+				final s = [for (e in items) switch e.expr {
+					case EBinop(OpArrow, k, v): text(k) + "\n" + text(v);
+					case _: Context.error("Embed.map: a key => its value", e.pos);
+				}].join("\n");
+				macro {
+					final s = $v{s}.split("\n");
+					[for (i in 0...s.length >> 1) s[2 * i] => s[2 * i + 1]];
+				}
+			case _: Context.error("Embed.map: a map literal", values.pos);
+		}
+
 	#if macro
+	static function text(e:Expr):String
+		return switch e.expr {
+			case EConst(CString(s, _)) if (s.indexOf("\n") < 0): s;
+			case _: Context.error("Embed: a string literal of one line", e.pos);
+		}
+
 	// the expression of file's bytes (a file embedded twice read once; by
 	// its time and size too, where a compilation server keeps the macros'
 	// statics)

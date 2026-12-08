@@ -22,8 +22,10 @@ class ImageSource {
 			while (c != null && c != img) {
 				if (c.localName == "source") {
 					var set = c.getAttribute("srcset"), media = c.getAttribute("media"), type = c.getAttribute("type");
-					if (set != null && set.trim() != "" && (media == null || matches(media, width, height, ratio)) && (type == null || decoded(type)))
-						return choose(candidates(set, c.getAttribute("sizes"), null, width, height, ratio), ratio);
+					if (set != null && (media == null || media.trim() == "" || matches(media, width, height, ratio)) && (type == null || type.trim() == "" || decoded(type))) {
+						var found = choose(candidates(set, c.getAttribute("sizes"), null, width, height, ratio), ratio);
+						if (found != null) return found;
+					}
 				}
 				c = c.nextElementSibling;
 			}
@@ -73,29 +75,35 @@ class ImageSource {
 			if (url.endsWith(",")) {
 				while (url.endsWith(",")) url = url.substr(0, url.length - 1);
 			} else {
-				var d = k, depth = 0;
-				while (k < n && (s.fastCodeAt(k) != ",".code || depth > 0)) {
+				var d = k, parens = false;
+				while (k < n && (s.fastCodeAt(k) != ",".code || parens)) {
 					var c = s.fastCodeAt(k);
-					if (c == "(".code) depth++ else if (c == ")".code && depth > 0) depth--;
+					if (c == "(".code) parens = true else if (c == ")".code) parens = false;
 					k++;
 				}
 				descriptors = s.substring(d, k).trim();
 			}
-			var w = 0.0, x = 0.0, bad = false;
+			// (each kind once, a height only beside a width; anything else: no candidate)
+			var w = 0.0, x = 0.0, h = 0.0, dense = false, bad = false;
 			for (t in words(descriptors)) {
-				if (t == "") continue;
-				var v = Std.parseFloat(t.substr(0, t.length - 1));
-				switch t.charAt(t.length - 1).toLowerCase() {
-					case "w" if (v > 0 && w == 0 && x == 0): w = v;
-					case "x" if (v > 0 && w == 0 && x == 0): x = v;
-					case "h":
+				var text = t.substr(0, t.length - 1), v = Std.parseFloat(text);
+				switch t.charAt(t.length - 1) {
+					case "w" if (INTEGER.match(text) && v > 0 && w == 0 && !dense): w = v;
+					case "x" if (NUMBER.match(text) && v >= 0 && w == 0 && h == 0 && !dense):
+						x = v;
+						dense = true;
+					case "h" if (INTEGER.match(text) && v > 0 && h == 0 && !dense): h = v;
 					case _: bad = true;
 				}
 			}
+			if (h > 0 && w == 0) bad = true;
 			if (!bad && url != "") out.push({url: url, w: w, x: x});
 		}
 		return out;
 	}
+
+	static final INTEGER = ~/^[0-9]+$/;
+	static final NUMBER = ~/^-?([0-9]+(\.[0-9]+)?|\.[0-9]+)([eE][-+]?[0-9]+)?$/;
 
 	// (the width sizes gives: its first entry whose condition matches, else the last's; 100vw where none is given)
 	static function sized(sizes:Null<String>, width:Float, height:Float, ratio:Float):Float {
@@ -167,9 +175,10 @@ class ImageSource {
 					ok = false;
 					continue;
 				}
+				// (not a query: never matches)
 				if (!t.startsWith("(")) {
-					ok = false;
-					continue;
+					ok = not;
+					break;
 				}
 				var inner = t.substring(1, t.lastIndexOf(")")).trim();
 				// (or inside parentheses: "(a) or (b)" kept whole, one of them)

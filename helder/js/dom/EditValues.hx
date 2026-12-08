@@ -13,9 +13,9 @@ typedef Recorded = {node:Node, command:String, value:Null<String>}
 // specifies for a command (a link, a colour, bold...), the one in effect at
 // a node, and a value set on the selection: cleared, pushed down, forced
 class EditValues extends EditTree {
-	static final SIZES = ["", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large"];
+	static final SIZES = " x-small small medium large x-large xx-large xxx-large".split(" ");
 	static final PIXELS = [0, 10, 13, 16, 18, 24, 32, 48];
-	static final INLINE = ["subscript", "bold", "fontname", "fontsize", "forecolor", "hilitecolor", "italic", "strikethrough", "underline"];
+	static final INLINE = "subscript bold fontname fontsize forecolor hilitecolor italic strikethrough underline".split(" ");
 
 	// (a CSS colour's computed text, null for none: the cascade's installer sets it, so editing alone links no CSS parser)
 	public static var color:String->Null<String> = v -> v;

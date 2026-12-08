@@ -18,6 +18,9 @@ import helder.js.Regex;
 import helder.js.Symbols;
 import helder.js.TypedArrays;
 import helder.js.Values;
+import helder.js.dom.Bind.wrap;
+import helder.web.file.Blob;
+import helder.web.file.File;
 
 // Compact binary structured-clone serializer/deserializer for Helder JS values.
 // Supports: undefined, null, Boolean, Number, String, BigInt, Date, RegExp,
@@ -51,6 +54,11 @@ class IdbCodec {
 	static inline var TAG_BOXED_STR = 20;
 	// (TAG_BIGINT: 64 bits, as older versions wrote one)
 	static inline var TAG_BIGINT_TEXT = 21;
+
+	static inline var TAG_BOXED_BIGINT = 22;
+	static inline var TAG_ERROR = 23;
+	static inline var TAG_BLOB = 24;
+	static inline var TAG_FILE = 25;
 
 	public static function encode(v:Dynamic):Bytes {
 		var buf = new BytesBuffer();
@@ -277,12 +285,36 @@ class IdbCodec {
 			} else if (Std.isOfType(prim, String)) {
 				buf.addByte(TAG_BOXED_STR);
 				writeString(buf, (prim : String));
+			} else if (Std.isOfType(prim, BigInts.JsBigInt)) {
+				buf.addByte(TAG_BOXED_BIGINT);
+				writeValue(buf, prim, seen, nextId);
 			} else {
 				dataCloneError("Boxed primitive could not be cloned.");
 			}
 			return;
 		}
+		if (Std.isOfType(v, Bind.JsDom)) {
+			var blob:Dynamic = (v : Bind.JsDom).target;
+			if (!Std.isOfType(blob, Blob)) dataCloneError("The object could not be cloned.");
+			seen.set(v, nextId.v++);
+			buf.addByte(Std.isOfType(blob, File) ? TAG_FILE : TAG_BLOB);
+			writeString(buf, (blob : Blob).type);
+			writeVarUInt(buf, (blob : Blob).data.length);
+			buf.add((blob : Blob).data);
+			if (Std.isOfType(blob, File)) {
+				writeString(buf, (blob : File).name);
+				writeDouble(buf, (blob : File).lastModified);
+			}
+			return;
+		}
 		seen.set(v, nextId.v++);
+		if (Std.isOfType(v, JsError)) {
+			buf.addByte(TAG_ERROR);
+			var name:Dynamic = get(o, "name");
+			writeString(buf, Seed.text(name));
+			for (k in ["message", "stack", "cause"]) writeValue(buf, o.hasOwn(k) ? get(o, k) : undef(), seen, nextId);
+			return;
+		}
 		var ks = keys(o);
 		buf.addByte(TAG_OBJECT);
 		writeVarUInt(buf, ks.length);
@@ -415,6 +447,26 @@ class IdbCodec {
 				o.setOwn("length", (s.length : Float), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 				refs.push(o);
 				o;
+			case TAG_BOXED_BIGINT:
+				var o = new JsObject(null), at = refs.push(o) - 1;
+				refs[at] = construct(Builtins.globals.get("Object"), [readValue(b, pos, refs)], Builtins.globals.get("Object"));
+				refs[at];
+			case TAG_BLOB | TAG_FILE:
+				var type = readString(b, pos), length = readVarUInt(b, pos), data = b.sub(pos.i, length);
+				pos.i += length;
+				Builtins.installFile();
+				var blob:Dynamic = wrap(tag == TAG_BLOB ? new Blob([data], {type: type}) : new File([data], readString(b, pos), {type: type, lastModified: readDouble(b, pos)}));
+				refs.push(blob);
+				blob;
+			case TAG_ERROR:
+				var name = readString(b, pos);
+				var e:JsObject = Builtins.makeError(["EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"].contains(name) ? name : "Error", "");
+				refs.push(e);
+				for (k in ["message", "stack", "cause"]) {
+					var v:Dynamic = readValue(b, pos, refs);
+					if (same(v, undef())) e.removeOwn(k) else e.setOwn(k, v, Attr.HIDDEN);
+				}
+				e;
 			case _:
 				throw new DOMException('Unknown structured clone tag: $tag', "DataCloneError");
 		};

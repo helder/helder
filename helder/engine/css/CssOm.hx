@@ -249,6 +249,7 @@ class CssOm {
 			case Host(sel): sel == null ? "host" : 'host(${serializeSelector(sel, namespaces)})';
 			case HostContext(sel): 'host-context(${serializeSelector(sel, namespaces)})';
 			case Nesting: "";
+			case CustomState(name): 'state(${escape(name)})';
 			case Heading(levels): levels == null ? "heading" : 'heading(${levels.join(", ")})';
 		}
 
@@ -956,19 +957,9 @@ class CssOmDeclarationBlock {
 	public final descriptors:Array<{name:String, value:String}> = [];
 	public var script:Dynamic = null;
 
-	static final PAGE_SIZE_KEYWORDS = ["a5", "a4", "a3", "b5", "b4", "jis-b5", "jis-b4", "letter", "legal", "ledger"];
+	static final PAGE_SIZE_KEYWORDS = "a5 a4 a3 b5 b4 jis-b5 jis-b4 letter legal ledger".split(" ");
 	static final PAGE_ORIENTATIONS = ["upright", "rotate-left", "rotate-right"];
-	static final PAGE_PROPERTIES = [
-		"margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
-		"margin-block", "margin-block-start", "margin-block-end", "margin-inline", "margin-inline-start", "margin-inline-end",
-		"padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
-		"border", "border-top", "border-right", "border-bottom", "border-left",
-		"border-width", "border-style", "border-color",
-		"background", "background-color", "background-image", "background-position", "background-repeat", "background-size",
-		"color", "font", "font-family", "font-size", "font-style", "font-weight", "line-height",
-		"width", "height", "min-width", "max-width", "min-height", "max-height",
-		"direction", "writing-mode", "text-align", "vertical-align", "visibility", "counter-reset", "counter-increment"
-	];
+	static final PAGE_PROPERTIES = "margin margin-top margin-right margin-bottom margin-left margin-block margin-block-start margin-block-end margin-inline margin-inline-start margin-inline-end padding padding-top padding-right padding-bottom padding-left border border-top border-right border-bottom border-left border-width border-style border-color background background-color background-image background-position background-repeat background-size color font font-family font-size font-style font-weight line-height width height min-width max-width min-height max-height direction writing-mode text-align vertical-align visibility counter-reset counter-increment".split(" ");
 
 	public function new(parentRule:Null<CssOmRule>, ?rawDecls:Array<CssDeclaration>, ?kind:CssOmBlockKind, allowImportant = true) {
 		this.parentRule = parentRule;

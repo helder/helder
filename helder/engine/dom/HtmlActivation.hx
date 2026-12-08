@@ -1,5 +1,17 @@
 package helder.engine.dom;
 
+// HTML's CommandEvent: what a button's command asks of the element it controls
+class CommandEvent extends Event {
+	public final command:String;
+	public final source:Null<Element>;
+
+	public function new(type:String, ?init:Event.EventInit, command = "", ?source:Element) {
+		super(type, init);
+		this.command = command;
+		this.source = source;
+	}
+}
+
 // HTML's activation behaviours (Element.behaviours), for a click however it
 // came (a pointer's, a key's, a script's click()): a checkbox toggled and a
 // radio checked before the click's listeners, back if one cancels it, then
@@ -31,7 +43,7 @@ class HtmlActivation implements Behaviours {
 					case "submit" | "image" | "reset": Forms.owner(el) != null;
 					case _: false;
 				}
-			case "button": Forms.type(el) != "button" && Forms.owner(el) != null;
+			case "button": el.hasAttribute("commandfor") && commandOf(el) != "" || Forms.type(el) != "button" && Forms.owner(el) != null;
 			case "label": true;
 			case "summary": summarises(el) != null;
 			case "a" | "area": el.hasAttribute("href");
@@ -85,18 +97,24 @@ class HtmlActivation implements Behaviours {
 						fire(el, new Event("change", {bubbles: true}));
 					case "submit" | "image":
 						var f = Forms.owner(el);
-						if (f != null && el.isConnected) Forms.submit(f, el);
+						if (f == null) return false;
+						if (el.isConnected) Forms.submit(f, el);
 					case "reset":
 						var f = Forms.owner(el);
-						if (f != null && el.isConnected) Forms.reset(f);
+						if (f == null) return false;
+						if (el.isConnected) Forms.reset(f);
 					case _: return false;
 				}
 				return true;
 			case "button":
-				var f = Forms.owner(el);
-				if (f == null || !el.isConnected || el.hasAttribute("disabled")) return false;
-				if (Forms.type(el) == "submit") Forms.submit(f, el) else if (Forms.type(el) == "reset") Forms.reset(f);
-				return true;
+				var f = Forms.owner(el), type = Forms.type(el);
+				if (f != null && el.isConnected && type != "button") {
+					if (type == "submit") Forms.submit(f, el) else Forms.reset(f);
+					return true;
+				}
+				// (one of a form that submits by default but for its command: nothing)
+				if (f != null && el.hasAttribute("command") && Names.lower(el.getAttribute("type") ?? "") != "button") return true;
+				return el.hasAttribute("commandfor") && command(el);
 			case "label":
 				var c = labelled(el);
 				var t = Std.isOfType(event.target, Element) ? (cast event.target : Element) : null;
@@ -111,7 +129,6 @@ class HtmlActivation implements Behaviours {
 				var d = summarises(el);
 				if (d == null) return false;
 				d.toggleAttribute("open");
-				d.dispatchEvent(new Event("toggle", {}));
 				return true;
 			case "a" | "area":
 				if (!el.hasAttribute("href")) return false;
@@ -120,6 +137,35 @@ class HtmlActivation implements Behaviours {
 			case _:
 				return false;
 		}
+	}
+
+	// a button's command keyword, or its custom one ("": none)
+	public static function commandOf(el:Element):String {
+		var c = el.getAttribute("command") ?? "", k = Names.lower(c);
+		return StringTools.startsWith(c, "--") ? c : COMMANDS.contains(k) ? k : "";
+	}
+
+	static final COMMANDS = "show-popover hide-popover toggle-popover show-modal close request-close".split(" ");
+
+	static function command(el:Element):Bool {
+		var target = el.controlled(), c = commandOf(el);
+		if (target == null) return false;
+		var dialog = Std.isOfType(target, HTMLDialogElement);
+		if (c == "" || !StringTools.startsWith(c, "--") && TopLayer.popoverState(target) == null && !dialog) return true;
+		var e = new CommandEvent("command", {cancelable: true, composed: true}, c, el);
+		e.isTrusted = true;
+		if (!target.dispatch(e) || !target.isConnected) return true;
+		var value = el.getAttribute("value");
+		switch c {
+			case "show-popover" | "hide-popover" | "toggle-popover":
+				TopLayer.invoke(target, c.substr(0, 4), el);
+			case _ if (!dialog):
+			case "show-modal": if (!target.hasAttribute("open") && !TopLayer.popoverOpen(target)) TopLayer.showModal(target, el);
+			case "close": TopLayer.close(target, value, el);
+			case "request-close": TopLayer.requestClose(target, value, el);
+			case _:
+		}
+		return true;
 	}
 
 	// a label's labeled control: its for's element when labelable, else its first labelable descendant

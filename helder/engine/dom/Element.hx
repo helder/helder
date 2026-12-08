@@ -184,6 +184,8 @@ class Element extends Node {
 	}
 
 	static function delegateFocusIn(sr:ShadowRoot):Null<Element> {
+		var asks = TopLayer.autofocus(sr);
+		if (asks != null) return asks;
 		var n:Null<Node> = sr.firstChild;
 		while (n != null) {
 			if (n.nodeType != Node.ELEMENT_NODE) {
@@ -332,7 +334,7 @@ class Element extends Node {
 		var start = i;
 		var v = 0.0;
 		while (i < n && s.charCodeAt(i) >= "0".code && s.charCodeAt(i) <= "9".code) v = v * 10 + (s.charCodeAt(i++) - "0".code);
-		if (i == start || v > 2147483647) return null;
+		if (i == start || v > (neg ? 2147483648.0 : 2147483647.0)) return null;
 		return Std.int(neg ? -v : v);
 	}
 
@@ -358,11 +360,17 @@ class Element extends Node {
 	@:noCompletion public static var behaviours:Null<Behaviours> = null;
 	// (the element an attribute stands for, where a script may have set it: popoverTargetElement)
 	@:noCompletion public static var associated:Null<(Element, String) -> Null<Element>> = null;
+	// (the elements aria-labelledby stands for, a script's too)
+	@:noCompletion public static var labelledBy:Null<Element->Array<Element>> = null;
+	// (whether a custom element has a state: :state())
+	@:noCompletion public static var stated:Null<(Element, String) -> Bool> = null;
+	// (a custom element's own role and ARIA attributes, its ElementInternals')
+	@:noCompletion public static var semantics:Null<(Element, String) -> Null<String>> = null;
 	// (custom elements' reactions: a registry's, where a script has one)
 	@:noCompletion public static var custom:Null<CustomHooks> = null;
 
 	override function hasActivation():Bool
-		return localName == "button" && namespaceURI == Namespaces.HTML && hasAttribute("popovertarget") || behaviours != null && behaviours.has(this);
+		return (localName == "button" || localName == "input") && namespaceURI == Namespaces.HTML && hasAttribute("popovertarget") || behaviours != null && behaviours.has(this);
 
 	override function preActivate(event:Event)
 		if (behaviours != null) behaviours.pre(this, event);
@@ -372,14 +380,17 @@ class Element extends Node {
 
 	override function activate(event:Event):Bool {
 		if (behaviours != null && behaviours.activate(this, event)) return true;
-		var target = associated != null ? associated(this, "popovertarget") : doc.getElementById(getAttribute("popovertarget"));
-		if (target == null || TopLayer.popoverState(target) == null) return false;
-		switch Names.lower(getAttribute("popovertargetaction") ?? "toggle") {
-			case "show": if (!TopLayer.popoverOpen(target)) TopLayer.showPopover(target, this);
-			case "hide": if (TopLayer.popoverOpen(target)) TopLayer.hidePopover(target);
-			case _: if (TopLayer.popoverOpen(target)) TopLayer.hidePopover(target) else TopLayer.showPopover(target, this);
-		}
+		if (localName == "input" && !["button", "submit", "image", "reset"].contains(Names.lower(getAttribute("type") ?? ""))) return false;
+		var target = controlled(), action = Names.lower(getAttribute("popovertargetaction") ?? "");
+		if (target == null || disabledControl() || TopLayer.popoverState(target) == null) return false;
+		TopLayer.invoke(target, action, this);
 		return true;
+	}
+
+	// (the element a button controls)
+	function controlled():Null<Element> {
+		var by = hasAttribute("commandfor") ? "commandfor" : "popovertarget", id = getAttribute(by);
+		return id == null ? null : associated != null ? associated(this, by) : doc.getElementById(id);
 	}
 
 	public function showPopover()
@@ -889,8 +900,11 @@ class Element extends Node {
 	}
 
 	// the state's bits turned on or off (the document's observer told)
-	public function setState(bits:Int, on:Bool) {
-		var old = state, value = on ? old | bits : old & ~bits;
+	public function setState(bits:Int, on:Bool)
+		changeState(bits, on ? bits : 0);
+
+	public function changeState(mask:Int, bits:Int) {
+		var old = state, value = old & ~mask | bits;
 		if (value == old) return;
 		state = value;
 		doc.stateVersion++;
@@ -913,6 +927,8 @@ class Element extends Node {
 		if (Node.record != null) Node.record("attributes", this, attr.localName, attr.namespaceURI, old, [], [], null, null);
 		if (d.observer != null) d.observer.attributeChanged(this, attr.namespaceURI, attr.localName, old, value);
 		d.depth++;
+		if (state & ElementState.POPOVER_OPEN != 0 && attr.localName == "popover" && attr.namespaceURI == null) TopLayer.retyped(this, old);
+		if (attr.localName == "open" && (old == null) != (value == null) && attr.namespaceURI == null && isHTML(Tags.DETAILS)) TopLayer.disclosed(this, value != null);
 		attributeChangeSteps(attr.localName, old, value, attr.namespaceURI);
 		d.depth--;
 		d.checkpoint();

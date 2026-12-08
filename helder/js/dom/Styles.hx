@@ -1008,9 +1008,6 @@ class Styles {
 				self(t, Element);
 			});
 			attr(linkElProto, "media", t -> self(t, Element).getAttribute("media") ?? "", (t, v) -> self(t, Element).setAttribute("media", str(v)));
-			attr(linkElProto, "type", t -> self(t, Element).getAttribute("type") ?? "", (t, v) -> self(t, Element).setAttribute("type", str(v)));
-			attr(linkElProto, "rel", t -> self(t, Element).getAttribute("rel") ?? "", (t, v) -> self(t, Element).setAttribute("rel", str(v)));
-			attr(linkElProto, "href", t -> self(t, Element).getAttribute("href") ?? "", (t, v) -> self(t, Element).setAttribute("href", str(v)));
 		}
 	}
 
@@ -1550,7 +1547,7 @@ class Styles {
 	}
 
 	static final LAID = [for (n in ["top", "right", "bottom", "left"]) for (p in ["", "margin-", "padding-"]) p + n => true];
-	static final REPLACED = [for (n in ["img", "canvas", "svg", "iframe", "video", "input", "textarea", "select", "button", "object", "embed"]) n => true];
+	static final REPLACED = [for (n in "img canvas svg iframe video input textarea select button object embed".split(" ")) n => true];
 
 	// (an element's width or height as laid out: CSSOM 9's resolved value; null: no box, an inline one, or a
 	// percentage in its padding)

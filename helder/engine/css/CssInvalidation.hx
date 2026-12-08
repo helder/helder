@@ -304,6 +304,7 @@ class CssInvalidation {
 			case Dir(_):
 				attrs(["dir"], f | SUBTREE, null);
 			case Enabled | Disabled:
+				state(ElementState.ASSOCIATED, f, null);
 				attrs(["disabled", "type"], f | SUBTREE, null);
 			case ReadOnly | ReadWrite:
 				attrs(["readonly", "disabled", "type", "contenteditable"], f | SUBTREE, null);
@@ -313,7 +314,11 @@ class CssInvalidation {
 				complex(sel, f | SUBTREE, true);
 			case Heading(_):
 				attrs(["headingoffset", "headingreset"], f | SUBTREE, null);
-			case Root | Scope | Defined | Never(_) | Nesting:
+			case Defined:
+				state(ElementState.DEFINED, f, g);
+			case CustomState(_):
+				state(ElementState.STATES, f, g);
+			case Root | Scope | Never(_) | Nesting:
 		}
 
 	function state(bits:Int, f:Int, g:Null<Guard>)

@@ -66,11 +66,13 @@ interface IdbBackend {
 	function getStore(name:String):Null<IdbStoreMeta>;
 	function createStore(name:String, keyPath:Null<IdbKeyPath>, autoIncrement:Bool):IdbStoreMeta;
 	function deleteStore(name:String):Void;
+	function renameStore(from:String, to:String):Void;
 	function updateStoreNextKey(storeId:Int, nextKey:Int64):Void;
 
 	function listIndexes(storeId:Int):Array<IdbIndexMeta>;
 	function createIndex(storeId:Int, name:String, keyPath:IdbKeyPath, unique:Bool, multiEntry:Bool):IdbIndexMeta;
 	function deleteIndex(storeId:Int, name:String):Void;
+	function renameIndex(storeId:Int, from:String, to:String):Void;
 
 	function getRecord(storeId:Int, key:Bytes):Null<Bytes>;
 	function hasRecord(storeId:Int, key:Bytes):Bool;
@@ -391,6 +393,26 @@ class SqliteIdbBackend implements IdbBackend {
 		}
 		stmt.finalize();
 		return getStore(name);
+	}
+
+	public function renameStore(from:String, to:String):Void
+		rename("UPDATE _stores SET name = ? WHERE name = ?", from, to, null);
+
+	public function renameIndex(storeId:Int, from:String, to:String):Void
+		rename("UPDATE _indexes SET name = ? WHERE name = ? AND store_id = ?", from, to, storeId);
+
+	function rename(sql:String, from:String, to:String, storeId:Null<Int>) {
+		var stmt = db.prepare(sql);
+		try {
+			stmt.bindText(1, to);
+			stmt.bindText(2, from);
+			if (storeId != null) stmt.bindInt(3, storeId);
+			stmt.step();
+		} catch (e:Dynamic) {
+			stmt.finalize();
+			throw e;
+		}
+		stmt.finalize();
 	}
 
 	public function deleteStore(name:String):Void {
@@ -964,6 +986,31 @@ class MemoryIdbBackend implements IdbBackend {
 		records.set(meta.id, []);
 		return meta;
 	}
+
+	public function renameStore(from:String, to:String):Void {
+		var s = stores.get(from);
+		stores.remove(from);
+		stores.set(to, {
+			id: s.id,
+			name: to,
+			keyPath: s.keyPath,
+			autoIncrement: s.autoIncrement,
+			nextKey: s.nextKey
+		});
+	}
+
+	public function renameIndex(storeId:Int, from:String, to:String):Void
+		indexes.set(storeId, [
+			for (i in indexes.get(storeId))
+				i.name != from ? i : {
+					id: i.id,
+					storeId: i.storeId,
+					name: to,
+					keyPath: i.keyPath,
+					unique: i.unique,
+					multiEntry: i.multiEntry
+				}
+		]);
 
 	public function deleteStore(name:String):Void {
 		var s = stores.get(name);

@@ -28,6 +28,7 @@ const SPARSE = [
   '/encoding/', '/url/', '/urlpattern/', '/fetch/',
   '/WebCryptoAPI/', '/workers/', '/xhr/', '/import-maps/',
   '/streams/', '/compression/', '/FileAPI/', '/console/', '/mimesniff/', '/wasm/',
+  '/IndexedDB/', '/webstorage/', '/html/dom/', '/html/syntax/', '/html/resources/', '/html/semantics/popovers/', '/html/semantics/tabular-data/',
 ]
 const DOM_SUITES = [
   'dom', 'custom-elements', 'shadow-dom', 'html/semantics/forms', 'html/dom',
@@ -35,7 +36,7 @@ const DOM_SUITES = [
   'css/cssom', 'css/cssom-view', 'css/selectors',
   'css/css-variables', 'css/css-cascade', 'css/css-conditional', 'css/css-nesting',
   'domxpath', 'uievents', 'pointerevents', 'user-timing', 'webmessaging',
-  'editing/run', 'editing/plaintext-only',
+  'editing/run', 'editing/plaintext-only', 'accname', 'html-aam', 'wai-aria', 'css/geometry',
 ]
 const KITESURF_BASELINE = {
   encoding: '1,140,000 (100%)',
@@ -96,6 +97,7 @@ let SUITES = [
   'encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI',
   'workers', 'xhr', 'import-maps',
   'streams', 'compression', 'FileAPI', 'console', 'mimesniff', 'wasm',
+  'IndexedDB', 'webstorage', 'html/dom', 'html/syntax', 'html/semantics/popovers', 'html/semantics/tabular-data',
 ]
 let useDomSuites = false
 for (const a of args) {
@@ -127,7 +129,7 @@ const work = path.resolve(`bin/wpt-web-work/work-${process.pid}`)
 const reportDir = path.resolve('bin/wpt-web-report')
 const here = 'tests/wpt-web'
 const HARNESS = fs.readFileSync(`${here}/harness.js`, 'utf8')
-const SHIMMED = /\/(resources\/(testharness|testharnessreport|testdriver|testdriver-vendor|testdriver-actions)|common\/(subset-tests|subset-tests-by-key))\.js$/
+const SHIMMED = /\/(resources\/(testharness|testharnessreport|testdriver|testdriver-vendor)|common\/(subset-tests|subset-tests-by-key))\.js$/
 
 if (!root) ensureCheckout(wantCheckout)
 if (wantCheckout && filters.length === 0) process.exit(0)
