@@ -117,6 +117,11 @@ class Shaping {
 	}
 
 	public static function rasterizeWith(be:TextBackend, font:FontFile, glyph:Int, size:Float, dx:Float, out:GlyphBitmap):Bool {
+		// (a hidden glyph, id -1, what an ellipsis cut: DirectWrite draws its missing glyph for it)
+		if (glyph < 0) {
+			out.size(0, 0);
+			return true;
+		}
 		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
 		if (FontFile.isParallel()) {
 			backendLock.acquire();

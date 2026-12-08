@@ -101,9 +101,13 @@ abstract class ReplacedContent {
 
 	// el's content (null: none, el as its tag has it); the document lays it out again
 	public static function set(el:Element, c:Null<ReplacedContent>) {
+		var old = of(el);
 		@:privateAccess el.replaced = c;
 		// (its box made again: the attribute's change does it; quiet, where its box is yet to be made)
-		if (!quiet) el.toggleAttribute("helder-replaced", c != null);
+		if (quiet) return;
+		// (content in other content's place: the attribute's other value, a change too)
+		if (c != null && old != null && old != c) el.setAttribute("helder-replaced", el.getAttribute("helder-replaced") == "" ? "1" : "")
+		else el.toggleAttribute("helder-replaced", c != null);
 	}
 
 	// (set while content is given to elements whose boxes are not made yet: no box made again for it, DocumentView's

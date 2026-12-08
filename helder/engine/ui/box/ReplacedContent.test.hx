@@ -40,7 +40,6 @@ function tests() {
 			d.resize(30, 10);
 			ReplacedContent.set(el, c);
 			equals(drawn(c), "2 2 40 20");
-			ReplacedContent.set(el, null);
 			ReplacedContent.set(el, d);
 			equals(drawn(d), "2 2 30 10");
 			equals(drawn(c), "");
