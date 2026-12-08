@@ -1000,7 +1000,7 @@ class GlslEmit {
 				line("};");
 			}
 			line((colors.length > 0 || depth ? "Out" : "void") + " main(Varyings input, bool front : SV_IsFrontFace) {");
-			line("gl_FragCoord = float4(input.position.xyz, input.position.w); gl_FragDepth = input.position.z; gl_FrontFacing = front; gl_PointCoord = input.pointCoord;");
+			line("gl_FragCoord = float4(input.position.xyz, 1.0f / input.position.w); gl_FragDepth = input.position.z; gl_FrontFacing = front; gl_PointCoord = input.pointCoord;");
 			for (c in colors) line('${c.name} = 0;');
 			for (f in fields) line('${f.of} = input.l${f.loc};');
 		}

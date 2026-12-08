@@ -1282,7 +1282,11 @@ class D3D11Backend {
 		return pipelines.length;
 	}
 
+	// (WebGL on this context, its state there: put back before a frame)
+	@:noCompletion public static var guest:Null<Void->Void> = null;
+
 	public function beginFrame():Bool {
+		if (guest != null) guest();
 		cursor = 0;
 		if (!onto.isNull()) {
 			// (no depth: the texture may be larger than the frame, an atlas)

@@ -25,12 +25,14 @@ import helder.platform.windows.Com.IUnknown;
 class ID3D11Device {
 	@:slot(3) static function CreateBuffer(self:Ptr, desc:Ptr<D3D11_BUFFER_DESC>, data:Ptr<D3D11_SUBRESOURCE_DATA>, out:Ptr<Ptr>):Int;
 	@:slot(5) static function CreateTexture2D(self:Ptr, desc:Ptr<D3D11_TEXTURE2D_DESC>, data:Ptr, out:Ptr<Ptr>):Int;
+	@:slot(6) static function CreateTexture3D(self:Ptr, desc:Ptr, data:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(7) static function CreateShaderResourceView(self:Ptr, resource:Ptr, desc:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(8) static function CreateUnorderedAccessView(self:Ptr, resource:Ptr, desc:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(9) static function CreateRenderTargetView(self:Ptr, resource:Ptr, desc:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(10) static function CreateDepthStencilView(self:Ptr, resource:Ptr, desc:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(11) static function CreateInputLayout(self:Ptr, elements:Ptr<D3D11_INPUT_ELEMENT_DESC>, count:Int, code:Ptr, size:Int64, out:Ptr<Ptr>):Int;
 	@:slot(12) static function CreateVertexShader(self:Ptr, code:Ptr, size:Int64, linkage:Ptr, out:Ptr<Ptr>):Int;
+	@:slot(13) static function CreateGeometryShader(self:Ptr, code:Ptr, size:Int64, linkage:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(15) static function CreatePixelShader(self:Ptr, code:Ptr, size:Int64, linkage:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(18) static function CreateComputeShader(self:Ptr, code:Ptr, size:Int64, linkage:Ptr, out:Ptr<Ptr>):Int;
 	@:slot(20) static function CreateBlendState(self:Ptr, desc:Ptr<D3D11_BLEND_DESC>, out:Ptr<Ptr>):Int;
@@ -65,6 +67,8 @@ class ID3D11DeviceContext {
 	@:slot(19) static function IASetIndexBuffer(self:Ptr, buffer:Ptr, format:Int, offset:Int):Void;
 	@:slot(20) static function DrawIndexedInstanced(self:Ptr, count:Int, instances:Int, first:Int, baseVertex:Int, firstInstance:Int):Void;
 	@:slot(21) static function DrawInstanced(self:Ptr, vertices:Int, instances:Int, first:Int, firstInstance:Int):Void;
+	@:slot(22) static function GSSetConstantBuffers(self:Ptr, start:Int, count:Int, buffers:Ptr<Ptr>):Void;
+	@:slot(23) static function GSSetShader(self:Ptr, shader:Ptr, classes:Ptr, count:Int):Void;
 	@:slot(24) static function IASetPrimitiveTopology(self:Ptr, topology:Int):Void;
 	@:slot(25) static function VSSetShaderResources(self:Ptr, start:Int, count:Int, views:Ptr<Ptr>):Void;
 	@:slot(26) static function VSSetSamplers(self:Ptr, start:Int, count:Int, samplers:Ptr<Ptr>):Void;
@@ -81,6 +85,8 @@ class ID3D11DeviceContext {
 	@:slot(42) static function DispatchIndirect(self:Ptr, args:Ptr, offset:Int):Void;
 	@:slot(43) static function RSSetState(self:Ptr, state:Ptr):Void;
 	@:slot(44) static function RSSetViewports(self:Ptr, count:Int, viewports:Ptr<D3D11_VIEWPORT>):Void;
+	// (D3D11_RECTs: left, top, right, bottom)
+	@:slot(45) static function RSSetScissorRects(self:Ptr, count:Int, rects:Ptr<Int32>):Void;
 	@:slot(46) static function CopySubresourceRegion(self:Ptr, dst:Ptr, dstSubresource:Int, x:Int, y:Int, z:Int, src:Ptr, srcSubresource:Int, box:Ptr<D3D11_BOX>):Void;
 	@:slot(47) static function CopyResource(self:Ptr, dst:Ptr, src:Ptr):Void;
 	@:slot(48) static function UpdateSubresource(self:Ptr, dst:Ptr, subresource:Int, box:Ptr<D3D11_BOX>, src:Ptr, rowPitch:Int, depthPitch:Int):Void;
@@ -105,6 +111,14 @@ class ID3D11DeviceContext1 {
 	@:slot(119) static function VSSetConstantBuffers1(self:Ptr, start:Int, count:Int, buffers:Ptr<Ptr>, first:Ptr<Int32>, num:Ptr<Int32>):Void;
 	@:slot(123) static function PSSetConstantBuffers1(self:Ptr, start:Int, count:Int, buffers:Ptr<Ptr>, first:Ptr<Int32>, num:Ptr<Int32>):Void;
 	@:slot(124) static function CSSetConstantBuffers1(self:Ptr, start:Int, count:Int, buffers:Ptr<Ptr>, first:Ptr<Int32>, num:Ptr<Int32>):Void;
+	// (the whole pipeline's state, the one before in old)
+	@:slot(131) static function SwapDeviceContextState(self:Ptr, state:Ptr, old:Ptr<Ptr>):Void;
+}
+
+@:build(helder.platform.windows.Com.build())
+@:hxmc.unsafe(gc)
+class ID3D11Device1 {
+	@:slot(47) static function CreateDeviceContextState(self:Ptr, flags:Int, levels:Ptr<Int32>, count:Int, sdkVersion:Int, emulated:Ptr, chosen:Ptr<Int32>, out:Ptr<Ptr>):Int;
 }
 
 @:build(helder.platform.windows.Com.build())
@@ -305,6 +319,9 @@ class IID {
 	public static final IDXGIKeyedMutex = guid(0x9d8e1289, 0xd7b3, 0x465f, [0x81, 0x26, 0x25, 0x0e, 0x34, 0x9a, 0xf8, 0x5d]);
 	public static final IDXGISwapChain2 = guid(0xa8be2ac4, 0x199f, 0x4946, [0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7]);
 	public static final ID3D11DeviceContext1 = guid(0xbb2c6faa, 0xb5fb, 0x4082, [0x8e, 0x6b, 0x38, 0x8b, 0x8c, 0xfa, 0x90, 0xe1]);
+
+	public static final ID3D11Device = guid(0xdb6f7ddb, 0xac77, 0x4e88, [0x82, 0x53, 0x81, 0x9d, 0xf9, 0xbb, 0xf1, 0x40]);
+	public static final ID3D11Device1 = guid(0xa04bfb29, 0x08ef, 0x43d6, [0xa4, 0x9c, 0xa9, 0xbd, 0xbd, 0xcb, 0xe6, 0x86]);
 
 	// a GUID in native memory, kept for the process
 	static function guid(d1:Int, d2:Int, d3:Int, d4:Array<Int>):Ptr {

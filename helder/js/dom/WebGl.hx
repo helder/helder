@@ -1282,6 +1282,8 @@ class WebGl {
 		return new helder.js.dom.gl.MetalGl(d);
 		#elseif (helder.os == "linux" || helder.os == "android")
 		return try new helder.js.dom.gl.EsGl(d) catch (_:haxe.Exception) null;
+		#elseif (helder.os == "windows")
+		return try new helder.js.dom.gl.D3dGl(d) catch (_:haxe.Exception) null;
 		#else
 		return null;
 		#end
