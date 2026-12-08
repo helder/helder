@@ -132,6 +132,8 @@ const work = path.resolve(`bin/wpt-web-work/work-${process.pid}`)
 const reportDir = path.resolve('bin/wpt-web-report')
 const here = 'tests/wpt-web'
 const HARNESS = fs.readFileSync(`${here}/harness.js`, 'utf8')
+// (what asks for WPT's long timeout)
+const LONG = /<meta\s+name=["']?timeout["']?\s+content=["']?long|^\/\/ META: timeout=long|\bsetup\(\{\s*timeout:/m
 const SHIMMED = /\/(resources\/(testharness|testharnessreport|testdriver|testdriver-vendor)|common\/(subset-tests|subset-tests-by-key))\.js$/
 
 if (!root) ensureCheckout(wantCheckout)
@@ -317,7 +319,7 @@ async function runBatchInterp(runner, list, name) {
         url: `${baseOrigin}/${f.id}${f.search ?? ''}`,
         charset: f.charset,
         scripts: f.scripts,
-        limit: LIMIT,
+        limit: f.long ? LIMIT * 4 : LIMIT,
       })),
     }
     fs.writeFileSync(batchFile, JSON.stringify(payload))
@@ -592,14 +594,22 @@ function collect(suites, port, port2) {
       if (/\.(html?|xhtml)$/.test(base)) {
         const text = fs.readFileSync(file, 'utf8')
         if (!/testharness\.js/.test(text)) continue
-        out.push({id, suite, ...parseHtml(file, text, port, port2)})
+        out.push(...variants(text, {id, suite, ...parseHtml(file, text, port, port2)}))
       } else if (/\.(any|window)\.js$/.test(base)) {
         const text = fs.readFileSync(file, 'utf8')
-        out.push({id, suite, ...parseJsTest(file, text, port, port2)})
+        out.push(...variants(text, {id, suite, ...parseJsTest(file, text, port, port2)}))
       }
     }
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+// a test for each of a file's variants, its URL's query (those of /common/subset-tests.js are parts of one run: all of it)
+function variants(text, test) {
+  const list = [...text.matchAll(/<meta\s+name=["']?variant["']?\s+content=(?:"([^"]*)"|'([^']*)'|([^\s>]*))|^\/\/ META: variant=(.*)$/gm)]
+    .map(m => (m[1] ?? m[2] ?? m[3] ?? m[4]).trim().replaceAll('&amp;', '&'))
+  if (test.skip || !list.length || /subset-tests/.test(text)) return [test]
+  return [...new Set(list)].map(search => ({...test, id: test.id + search}))
 }
 
 function substitute(text, port, port2 = port) {
@@ -682,7 +692,7 @@ function parseHtml(file, rawText, port, port2) {
       if (hm) charset = hm[1]
     }
   }
-  return {page: text, charset, scripts}
+  return {page: text, charset, scripts, long: LONG.test(text)}
 }
 
 function attribute(attrs, name) {
@@ -722,7 +732,7 @@ function parseJsTest(file, rawText, port, port2) {
   }
   scripts.push({kind: 'classic', code: text})
   const title = /^\/\/ META: title=(.*)$/m.exec(text)?.[1]?.trim() ?? path.basename(file)
-  return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts}
+  return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts, long: LONG.test(text)}
 }
 
 function includeScript(file, src, port, port2) {

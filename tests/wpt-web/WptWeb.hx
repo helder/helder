@@ -821,9 +821,19 @@ class WptWeb {
 		#end
 
 		// Evaluate harness.js once per worker process
-		Eval.script(batch.harness, "harness.js");
-
 		var g:JsObject = Builtins.globals.get("globalThis");
+		var own = [for (k in Objects.ownPropertyKeys(g)) k => true];
+		Eval.script(batch.harness, "harness.js");
+		// (testharness.js exposes its functions as plain properties: a test's own `let test` or `const done` may shadow them)
+		var harness:Map<String, Dynamic> = [for (k in Objects.ownPropertyKeys(g)) if (!own.exists(k)) k => g.getOwn(k)];
+		function expose(k:String) {
+			g.removeOwn(k);
+			g.setOwn(k, harness.get(k), 0);
+		}
+		for (k in harness.keys()) expose(k);
+		// (typing in contenteditable elements, as the browser has it)
+		helder.web.host.Editable.use();
+
 		g.setOwn("__wptBless", Builtins.native("__wptBless", 0, (_, _, _) -> {
 			Navigators.notifyUserActivation();
 			return Lib.undef();
@@ -919,10 +929,12 @@ class WptWeb {
 						Lib.call(wptScriptError, Lib.undef(), [e]);
 					}
 				} else {
-					if (s.url == null) {
-						Dom.currentScript = Lambda.find(elements, el -> el.textContent == s.code);
-						elements.remove(Dom.currentScript);
-					}
+					var base = Url.parse(t.url);
+					Dom.currentScript = Lambda.find(elements, el -> {
+						var src = el.getAttribute("src");
+						s.url == null ? src == null && el.textContent == s.code : src != null && Url.parse(src, base)?.href() == s.url;
+					});
+					elements.remove(Dom.currentScript);
 					try {
 						Eval.script(s.code, s.url != null ? s.url : t.url);
 					} catch (e:Dynamic) {
@@ -984,6 +996,8 @@ class WptWeb {
 			for (k in Objects.ownPropertyKeys(g)) if (!before.exists(k)) g.removeOwn(k);
 			for (k in Objects.ownPropertyKeys(Builtins.ObjectProto)) if (!beforeObj.exists(k)) Builtins.ObjectProto.removeOwn(k);
 			g.extensible = true;
+			// (a function of a page's in the place of one: locked, the restore can't define it again)
+			for (k => v in harness) if (Lib.isCallable(v) && g.getOwn(k) != v) expose(k);
 			try Lib.call(restore, Lib.undef(), []) catch (_:Dynamic) {}
 			#if hxmc
 			if (hxmc.GcStats.liveBytes() > 32 * 1024 * 1024) hxmc.NativeGc.collect(true);
@@ -1023,7 +1037,10 @@ class WptWeb {
 	static var page:Null<Page> = null;
 
 	static function input(kind:String, a:Array<Dynamic>) {
-		if (page == null) page = Page.html(800, 600, Dom.document, {image: image});
+		if (page == null) {
+			page = Page.html(800, 600, Dom.document, {image: image});
+			helder.js.dom.Editing.attachKeyboard(Dom.document);
+		}
 		page.update();
 		function n(i:Int):Float
 			return Bind.num(a[i]);
