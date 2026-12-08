@@ -868,7 +868,7 @@ class WebGl {
 		return Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, cls);
 
 	public static function getCanvasContext(el:HTMLCanvasElement, attrs:Dynamic):Null<JsDom> {
-		#if (helder.soft || target.name != "hxmc" || hxmc.target == "wasm32-wasi")
+		#if (helder.soft || target.name != "hxmc" || hxmc.target == "wasm32-wasi" || (helder.os == "linux" && hxmc.libc != "glibc"))
 		return null;
 		#else
 		setup();
@@ -888,7 +888,7 @@ class WebGl {
 	}
 
 	static function acquireDevice():Null<AcquiredDevice> {
-		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		var d = helder.engine.ui.box.UiPainter.lastDevice;
 		if (d != null && d.surface.kind == Headless && !@:privateAccess d.disposed && d.backend != Soft) {
 			return {device: d, shared: true};

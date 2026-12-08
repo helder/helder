@@ -52,7 +52,7 @@ class CompiledSheet {
 					d;
 				case Terms(t):
 					layout(d.property, t);
-					var c = CssResolver.contextFree(cast d.id, t);
+					var c = CssResolver.contextFree(cast d.id, t, true);
 					if (calc(t)) kind("calc");
 					if (c != null) {property: d.property, id: d.id, value: Computed(srgb(c)), important: d.important} else {
 						kind(lengths(t) ? "lengths" : "values");

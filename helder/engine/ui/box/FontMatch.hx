@@ -211,7 +211,9 @@ class FontMatch {
 							case Token(_.kind => Number(n, true, _)): Std.int(n);
 							case Function(_):
 								switch helder.engine.css.CssValues.reading("z-index", [pair[0]]) {
-									case Terms(t): switch helder.engine.css.CssComputed.terms("z-index", t, helder.engine.css.CssValues.DEFAULT) {
+									case Terms(t):
+										var fn = helder.engine.css.CssResolver.computeDefault;
+										switch (fn != null ? fn("z-index", t) : t) {
 											case [Number(n, _)]: Std.int(n);
 											case _: -1;
 										}
@@ -220,7 +222,9 @@ class FontMatch {
 							case _: -1;
 						}
 						var color = switch helder.engine.css.CssValues.reading("color", pair.slice(1)) {
-							case Terms(t): helder.engine.css.CssRgba.argb(helder.engine.css.CssComputed.terms("color", helder.engine.css.CssCanonical.terms("color", t), helder.engine.css.CssValues.DEFAULT));
+							case Terms(t):
+								var fn = helder.engine.css.CssResolver.computeDefault;
+								helder.engine.css.CssRgba.argb(fn != null ? fn("color", t) : t);
 							case _: null;
 						}
 						if (entry >= 0 && color != null) overrides.push({entry: entry, color: color});

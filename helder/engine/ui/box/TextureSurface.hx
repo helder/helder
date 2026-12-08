@@ -38,6 +38,9 @@ class TextureSurface implements CanvasSurface {
 		return null;
 
 	public function read():Null<Bitmap> {
+		#if (helder.soft || target.name != "hxmc" || hxmc.target == "wasm32-wasi" || (helder.os == "linux" && hxmc.libc != "glibc"))
+		return null;
+		#else
 		if (texture == null) return null;
 		var b = new Bitmap(width, height), px = b.pixels;
 		device.frameInto(texture);
@@ -48,5 +51,6 @@ class TextureSurface implements CanvasSurface {
 		device.frameInto(null);
 		if (opaque) for (i in 0...width * height) px.set(i * 4 + 3, 255);
 		return b;
+		#end
 	}
 }

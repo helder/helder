@@ -23,6 +23,8 @@ import helder.core.css.CssToken;
 @:hxmc.memo
 class CssMatch {
 	static final WIDE = "initial inherit unset revert revert-layer revert-rule default".split(" ");
+	static final GENERIC_FAMILIES = ("serif sans-serif cursive fantasy monospace system-ui emoji math fangsong ui-serif ui-sans-serif"
+		+ " ui-monospace ui-rounded generic").split(" ");
 	static final excludedCache = new Map<String, Map<String, Bool>>();
 
 	final items:Array<CssValue>;
@@ -251,7 +253,7 @@ class CssMatch {
 			case "font-family-name" if (ident(i) != null):
 				var j = i, words = [];
 				while (ident(j) != null) words.push(ident(j++));
-				var generic = words.exists(w -> excluded.exists(Css.lower(w)) && CssCanonical.GENERIC.contains(Css.lower(w)));
+				var generic = words.exists(w -> excluded.exists(Css.lower(w)) && GENERIC_FAMILIES.contains(Css.lower(w)));
 				return !generic && (words.length > 1 || !WIDE.contains(Css.lower(words[0]))) && k(j, [for (w in words) Ident(w)]);
 			case "dashed-ident":
 				var w = ident(i);
