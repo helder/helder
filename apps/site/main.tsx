@@ -111,6 +111,7 @@ const body = (
     <section class={styles.browser} data-scene="browser">
       <Window />
       <script src={file('tabs.js')}></script>
+      <script src={file('rise.js')}></script>
     </section>
     <section class={styles.build} data-scene="build">
       <h2>
