@@ -3,6 +3,7 @@ package helder.engine.ui.access;
 import helder.engine.css.CssProperty;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.Slots;
 
 using StringTools;
 
@@ -18,7 +19,6 @@ class HtmlAccess {
 	var ownsBuilt = false;
 	var ownerOf:haxe.ds.ObjectMap<Element, Element> = null;
 	var ownedBy:haxe.ds.ObjectMap<Element, Array<Element>> = null;
-	var actionTargets:haxe.ds.ObjectMap<Element, Bool> = null;
 
 	public function new(?styles:HtmlLook)
 		this.styles = styles;
@@ -26,7 +26,7 @@ class HtmlAccess {
 	// ---- roles
 
 	// WAI-ARIA 1.2's roles an author may give (abstract roles left out)
-	static final ROLES = "alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox comment complementary contentinfo definition deletion dialog directory document emphasis feed figure form generic grid gridcell group heading image img insertion link list listbox listitem log main mark marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status strong subscript suggestion superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem doc-abstract doc-acknowledgments doc-afterword doc-appendix doc-backlink doc-biblioentry doc-bibliography doc-biblioref doc-chapter doc-colophon doc-conclusion doc-cover doc-credit doc-credits doc-dedication doc-endnote doc-endnotes doc-epigraph doc-epilogue doc-errata doc-example doc-footnote doc-foreword doc-glossary doc-glossref doc-index doc-introduction doc-noteref doc-notice doc-pagebreak doc-pagefooter doc-pageheader doc-pagelist doc-part doc-preface doc-prologue doc-pullquote doc-qna doc-subtitle doc-tip doc-toc graphics-document graphics-object graphics-symbol".split(" ");
+	static final ROLES = "alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox comment complementary contentinfo definition deletion dialog directory document emphasis feed figure form generic grid gridcell group heading image img insertion link list listbox listitem log main mark marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox sectionfooter sectionheader separator slider spinbutton status strong subscript suggestion superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem doc-abstract doc-acknowledgments doc-afterword doc-appendix doc-backlink doc-biblioentry doc-bibliography doc-biblioref doc-chapter doc-colophon doc-conclusion doc-cover doc-credit doc-credits doc-dedication doc-endnote doc-endnotes doc-epigraph doc-epilogue doc-errata doc-example doc-footnote doc-foreword doc-glossary doc-glossref doc-index doc-introduction doc-noteref doc-notice doc-pagebreak doc-pagefooter doc-pageheader doc-pagelist doc-part doc-preface doc-prologue doc-pullquote doc-qna doc-subtitle doc-tip doc-toc graphics-document graphics-object graphics-symbol".split(" ");
 
 	static final roleSet = [for (r in ROLES) r => true];
 
@@ -95,8 +95,8 @@ class HtmlAccess {
 			case "dialog": "dialog";
 			case "em": "emphasis";
 			case "figure": "figure";
-			case "footer": sectioned(el) ? "generic" : "contentinfo";
-			case "header": sectioned(el) ? "generic" : "banner";
+			case "footer": sectioned(el, true) ? "sectionfooter" : "contentinfo";
+			case "header": sectioned(el, true) ? "sectionheader" : "banner";
 			case "form": authorNamed(el) ? "form" : "generic";
 			case "h1" | "h2" | "h3" | "h4" | "h5" | "h6": "heading";
 			case "hr": "separator";
@@ -122,14 +122,14 @@ class HtmlAccess {
 			case "sub": "subscript";
 			case "sup": "superscript";
 			case "table": "table";
-			case "tbody" | "thead" | "tfoot": "rowgroup";
-			case "td": cellRole(el);
+			case "tbody" | "thead" | "tfoot": inTable(el, "rowgroup");
+			case "td": inTable(el, "cell");
 			case "textarea": "textbox";
-			case "th": thRole(el);
+			case "th": inTable(el, thRole(el));
 			case "time": "time";
-			case "tr": "row";
+			case "tr": inTable(el, "row");
 			case "dl" | "dir": "list";
-			case "summary": "button";
+			case "summary": HtmlRoles.isSummary(el) ? "button" : "generic";
 			case "svg": "graphics-document";
 			case "b" | "bdi" | "bdo" | "body" | "data" | "div" | "i" | "pre" | "q" | "samp" | "small" | "span" | "u": "generic";
 			case "abbr" | "audio" | "video" | "canvas" | "cite" | "embed" | "iframe" | "kbd" | "label" | "legend" | "map" | "object" | "picture"
@@ -154,26 +154,27 @@ class HtmlAccess {
 		return t != null && t.trim() != "";
 	}
 
-	// (inside sectioning content or a sectioning root's landmark: not the page's own)
-	static function sectioned(el:Element):Bool {
+	// (inside sectioning content, or main for a header and a footer: not the page's own)
+	static function sectioned(el:Element, main = false):Bool {
 		var p = el.parentElement;
 		while (p != null) {
 			switch p.localName {
 				case "article" | "aside" | "nav" | "section": return true;
+				case "main" if (main): return true;
 				case _:
 			}
 			var r = explicitRole(p);
-			if (r != null && ["article", "complementary", "navigation", "region"].contains(r)) return true;
+			if (r == "article" || r == "complementary" || r == "navigation" || r == "region" || main && r == "main") return true;
 			p = p.parentElement;
 		}
 		return false;
 	}
 
-	// (alt="" presentational unless something makes it more; no name and no picture: generic)
+	// (a blank alt presentational unless something makes it more; no name and no picture: generic)
 	function imgRole(el:Element):String {
 		var alt = el.getAttribute("alt");
 		var named = authorNamed(el) || alt != null && alt.trim() != "";
-		if (alt != null && alt.trim() == "") return !hasGlobal(el) && !focusable(el) && alt == "" ? "none" : named ? "image" : "generic";
+		if (alt != null && alt.trim() == "") return !hasGlobal(el) && !focusable(el) ? "none" : named ? "image" : "generic";
 		if (!named && (el.getAttribute("src") ?? "").trim() == "" && (el.getAttribute("srcset") ?? "").trim() == "") return "generic";
 		return "image";
 	}
@@ -204,15 +205,8 @@ class HtmlAccess {
 		if (doc == null) return;
 		ownerOf = new haxe.ds.ObjectMap();
 		ownedBy = new haxe.ds.ObjectMap();
-		actionTargets = new haxe.ds.ObjectMap();
 		for (n in doc.getElementsByTagName("*")) {
 			var e:Element = cast n;
-			var actions = e.getAttribute("aria-actions");
-			if (actions != null && actions.trim() != "")
-				for (id in ids(actions)) {
-					var t = doc.getElementById(id);
-					if (t != null) actionTargets.set(t, true);
-				}
 			var owns = e.getAttribute("aria-owns");
 			if (owns == null || owns.trim() == "" || hidden(e)) continue;
 			var list:Array<Element> = [];
@@ -268,10 +262,14 @@ class HtmlAccess {
 		return p;
 	}
 
-	function cellRole(el:Element):String {
+	// (a table's part: nothing where its table is presentational, unless it takes the focus itself)
+	function inTable(el:Element, part:String):String {
 		var t = tableOf(el);
-		var r = t == null ? null : role(t);
-		return r == "grid" || r == "treegrid" ? "gridcell" : "cell";
+		return switch t == null ? null : role(t) {
+			case "none" if (!focusable(el)): "generic";
+			case "grid" | "treegrid" if (part == "cell"): "gridcell";
+			case _: part;
+		}
 	}
 
 	function thRole(el:Element):String {
@@ -296,7 +294,8 @@ class HtmlAccess {
 		if (el.hasAttribute("tabindex")) return true;
 		return switch el.localName {
 			case "a" | "area": el.hasAttribute("href");
-			case "button" | "select" | "textarea" | "summary" | "iframe": !el.hasAttribute("disabled");
+			case "summary": HtmlRoles.isSummary(el);
+			case "button" | "select" | "textarea" | "iframe": !el.hasAttribute("disabled");
 			case "input": el.getAttribute("type") != "hidden" && !el.hasAttribute("disabled");
 			case _: el.hasAttribute("contenteditable");
 		}
@@ -311,7 +310,7 @@ class HtmlAccess {
 		while (n != null) {
 			if (!ignoreAncestorAriaHidden && n.getAttribute("aria-hidden") == "true") return true;
 			if (displayNone(n)) return true;
-			n = n.parentElement;
+			n = Slots.flatParentElement(n);
 		}
 		return false;
 	}
@@ -329,16 +328,23 @@ class HtmlAccess {
 	function displayNone(el:Element):Bool {
 		if (styles == null) return el.hasAttribute("hidden") && el.getAttribute("hidden") != "until-found"
 			|| ["head", "script", "style", "template", "title", "meta", "link", "noscript"].contains(el.localName);
-		return styles.keyword(el, Display) == "none";
+		return styles.keyword(el, Display) == "none" && !(el.localName == "area" && mapped(el));
+	}
+
+	// (an area has no box of its own: shown where a picture uses its map)
+	static function mapped(el:Element):Bool {
+		var map = el.parentElement;
+		while (map != null && map.localName != "map") map = map.parentElement;
+		var name = map == null ? null : map.getAttribute("name");
+		if (name == null || name == "" || el.ownerDocument == null) return false;
+		for (n in el.ownerDocument.getElementsByTagName("img")) if ((cast n : Element).getAttribute("usemap") == "#" + name) return true;
+		return false;
 	}
 
 	// ---- names (accname 1.2)
 
 	// roles that take their name from their content
-	static final FROM_CONTENT = "button cell checkbox columnheader gridcell heading link menuitem menuitemcheckbox menuitemradio option radio row rowheader switch tab tooltip treeitem caption code deletion emphasis insertion mark strong subscript superscript term time definition doc-backlink doc-biblioref doc-glossref doc-noteref sectionhead comment suggestion".split(" ");
-
-	// roles whose name an author may not give (aria-label, aria-labelledby left out)
-	static final PROHIBITED = "caption code deletion emphasis generic insertion paragraph presentation none strong subscript superscript mark term time".split(" ");
+	static final FROM_CONTENT = "button cell checkbox columnheader gridcell heading link menuitem menuitemcheckbox menuitemradio option radio row rowheader switch tab tooltip treeitem doc-backlink doc-biblioref doc-glossref doc-noteref sectionhead comment suggestion".split(" ");
 
 	public function name(el:Element):String
 		return flat(compute(el, new Walk(el, false), false));
@@ -393,8 +399,9 @@ class HtmlAccess {
 		walk.seen.push(el);
 		var isRoot = el == walk.root;
 		// 2A: hidden, unless referenced: a hidden element referenced is named whole, a shown one without its hidden content
+		// (the element asked for keeps what its author calls it: a closed dialog)
 		if (referenced) walk.hiddenRoot = hidden(el);
-		else if (!walk.hiddenRoot) {
+		else if (!walk.hiddenRoot && !isRoot) {
 			if (excluded(el, owned)) return "";
 			if (visibilityHidden(el)) {
 				// (visibility: hidden hides this element's own text, but descendants with visibility: visible remain visible)
@@ -411,11 +418,12 @@ class HtmlAccess {
 			}
 		}
 		var r = role(el);
-		var prohibited = PROHIBITED.contains(r) && !(actionTargets != null && actionTargets.exists(el));
+		// (ARIA tells authors not to name generic, code, strong…, but a name given is still used: HTML-AAM's. A slot is only its nodes)
+		var slot = el.localName == "slot";
 		// 2B: aria-labelledby, not while already following it
 		if (!walk.inReference) {
 			var by = semantic(el, "aria-labelledby");
-			if (by != null && !prohibited) {
+			if (by != null && !slot) {
 				var parts = [];
 				var doc = el.ownerDocument;
 				var targets = Element.labelledBy != null ? Element.labelledBy(el) : [for (id in ids(by)) doc?.getElementById(id)];
@@ -438,7 +446,7 @@ class HtmlAccess {
 		}
 		// 2D: aria-label
 		var label = semantic(el, "aria-label");
-		if (label != null && label.trim() != "" && !prohibited) return label;
+		if (label != null && label.trim() != "" && !slot) return label;
 		// 2E: the host language's label (not for a presentational element, but an img's alt is its own)
 		if (r != "none" || el.localName == "img") {
 			var native = nativeName(el, walk);
@@ -457,15 +465,30 @@ class HtmlAccess {
 			var h = headingName(el);
 			if (h != null && h.trim() != "") return h;
 		}
-		// 2I: the tooltip (suppressed for presentational <img alt="">)
-		if (el.localName == "img" && el.getAttribute("alt") == "" && r == "none") return "";
+		// 2I: the tooltip (not where a blank alt says there is no name)
+		var pictured = el.localName == "img" ? r == "none" : el.localName == "area" || el.localName == "input";
+		if (pictured && el.getAttribute("alt")?.trim() == "") return "";
 		var title = el.getAttribute("title");
 		if (title != null && title.trim() != "") return title;
+		if (isRoot && el.localName == "img" && !el.hasAttribute("alt")) return captioned(el, walk) ?? "";
 		if (el.localName == "input" || el.localName == "textarea") {
 			var ph = el.getAttribute("placeholder") ?? el.getAttribute("aria-placeholder");
 			if (ph != null && ph.trim() != "") return ph;
 		}
 		return "";
+	}
+
+	// (a picture alone in its figure: the figcaption's text)
+	function captioned(img:Element, walk:Walk):Null<String> {
+		var figure = img.parentElement;
+		if (figure == null || figure.localName != "figure") return null;
+		var c = figure.firstChild;
+		while (c != null) {
+			if (c.nodeType == Node.TEXT_NODE ? (cast c : helder.engine.dom.Text).data.trim() != ""
+				: c.nodeType == Node.ELEMENT_NODE && c != img && (cast c : Element).localName != "figcaption") return null;
+			c = c.nextSibling;
+		}
+		return child(figure, "figcaption", walk);
 	}
 
 	function headingName(el:Element):Null<String> {
@@ -545,11 +568,7 @@ class HtmlAccess {
 					return t == "submit" ? "Submit" : t == "reset" ? "Reset" : null;
 				}
 				if (t == "image") {
-					var a = el.getAttribute("alt");
-					if (a != null) return a;
-					var l = labels(el, walk);
-					if (l != null) return l;
-					return el.getAttribute("value") ?? (el.hasAttribute("title") ? null : "Submit");
+					return labels(el, walk) ?? el.getAttribute("alt") ?? el.getAttribute("value") ?? (el.hasAttribute("title") ? null : "Submit");
 				}
 				return labels(el, walk);
 			case "select" | "textarea" | "meter" | "progress" | "output":
@@ -561,14 +580,13 @@ class HtmlAccess {
 				return el.getAttribute("alt");
 			case "fieldset":
 				return child(el, "legend", walk);
-			case "figure":
-				return child(el, "figcaption", walk);
 			case "table":
 				return child(el, "caption", walk);
 			case "details":
 				return null;
 			case "optgroup":
-				return el.getAttribute("label");
+				var first = el.firstElementChild;
+				return first != null && first.localName == "legend" && !hidden(first) ? contentOf(first, walk) : el.getAttribute("label");
 			case "option":
 				return el.getAttribute("label");
 			case "svg":
@@ -636,25 +654,13 @@ class HtmlAccess {
 		}
 		var out = new StringBuf();
 		out.add(pseudo(el, "before"));
-		var c = el.firstChild;
-		while (c != null) {
-			if (c.nodeType == Node.ELEMENT_NODE) {
-				var ce:Element = cast c;
-				if (ownerOf != null && ownerOf.get(ce) != null && ownerOf.get(ce) != el) {
-					c = c.nextSibling;
-					continue;
-				}
-				if (w.excludedActions != null && w.excludedActions.indexOf(ce) >= 0) {
-					c = c.nextSibling;
-					continue;
-				}
+		Slots.eachFlatChild(el, c -> if (c.nodeType == Node.ELEMENT_NODE) {
+			var ce:Element = cast c, owner = ownerOf?.get(ce);
+			if ((owner == null || owner == el) && (w.excludedActions == null || w.excludedActions.indexOf(ce) < 0)) {
 				var s = compute(ce, w, false);
 				if (block(ce)) out.add(" " + s + " ") else out.add(s);
-			} else if (c.nodeType == Node.TEXT_NODE) {
-				out.add(transformed(el, (cast c : helder.engine.dom.Text).data));
 			}
-			c = c.nextSibling;
-		}
+		} else if (c.nodeType == Node.TEXT_NODE) out.add(transformed(el, (cast c : helder.engine.dom.Text).data)));
 		var owned = ownedBy != null ? ownedBy.get(el) : null;
 		if (owned != null) {
 			for (o in owned) {

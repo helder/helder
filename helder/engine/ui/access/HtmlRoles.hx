@@ -56,11 +56,19 @@ class HtmlRoles {
 			case _: null;
 		}
 
+	// (the summary of its details: the first; another is text)
+	public static function isSummary(el:Element):Bool {
+		var p = el.parentElement, c = p == null || p.localName != "details" ? null : p.firstElementChild;
+		while (c != null && c.localName != "summary") c = c.nextElementSibling;
+		return c == el;
+	}
+
 	public static function takesFocus(el:Element):Bool {
 		if (el.hasAttribute("tabindex")) return (Std.parseInt(el.getAttribute("tabindex")) ?? 0) >= 0;
 		return switch el.localName {
 			case "a": el.hasAttribute("href");
-			case "button" | "select" | "textarea" | "summary": !el.hasAttribute("disabled");
+			case "summary": isSummary(el);
+			case "button" | "select" | "textarea": !el.hasAttribute("disabled");
 			case "input": el.getAttribute("type") != "hidden" && !el.hasAttribute("disabled");
 			case _: false;
 		}

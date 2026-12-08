@@ -4,6 +4,7 @@ import helder.engine.dom.Dom;
 import helder.tools.test.Test;
 import helder.engine.ui.Page;
 import helder.engine.ui.access.AccessTree;
+import helder.engine.ui.access.HtmlAccess;
 import helder.engine.ui.access.Role;
 
 // A window's HTML document in its accessibility tree: HTML's semantics and
@@ -27,6 +28,17 @@ function tests() {
 		equals([for (n in find(t, CheckBox)) '${n.name} ${n.checked}'], ["Done true"]);
 		equals([for (n in find(t, Label)) n.name], ["Some text"]);
 		equals([for (n in find(t, TextInput)) n.name], ["Search"]);
+	});
+	test("a presentational table, a header in main, a stray summary: no roles of their own", () -> {
+		var t = mount('<main><header>Top</header><table role=none><tr><td>Cell</td></tr></table><summary>Stray</summary></main><details><summary>More</summary></details>').ui.accessTree();
+		equals(find(t, Banner).length + find(t, Row).length + find(t, Cell).length, 0);
+		equals([for (n in find(t, Button)) n.name], ["More"]);
+	});
+	test("names through shadow trees, from a label given to any element, a picture's figcaption", () -> {
+		var doc = Dom.parse('<!doctype html><button id=b><span id=host>slotted</span></button><code id=c aria-label="Name">x</code><figure id=f><img id=i src=x><figcaption>Caption</figcaption></figure>');
+		doc.getElementById("host").attachShadow({mode: "open"}).innerHTML = "in <slot></slot>";
+		var access = new HtmlAccess();
+		equals([for (id in ["b", "c", "f", "i"]) access.name(doc.getElementById(id))], ["in slotted", "Name", "", "Caption"]);
 	});
 	test("a click asked for: the element's click event", () -> {
 		var m = mount('<button id=b>Go</button>');
