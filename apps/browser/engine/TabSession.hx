@@ -88,7 +88,7 @@ class TabSession {
 	var pendingSite:String = "";
 
 	// Out-of-Process Iframes (OOPIFs) hosted in their own site-isolated SiteProcesses
-	final iframes = new Map<Int, {proc:SiteProcess, pageId:Int, url:String, w:Float, h:Float, lastSeq:Int, ackedSeq:Int}>();
+	final iframes = new Map<Int, IframeSlot>();
 	var focusedIframe:Int = 0;
 
 	var viewW:Float = 1000;
@@ -1245,4 +1245,15 @@ class TabSession {
 		#end
 		return true;
 	}
+}
+
+@:structInit
+private class IframeSlot {
+	public var proc:SiteProcess;
+	public var pageId:Int;
+	public var url:String;
+	public var w:Float;
+	public var h:Float;
+	public var lastSeq:Int;
+	public var ackedSeq:Int;
 }

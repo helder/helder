@@ -150,18 +150,20 @@ class Rows implements Fragmentation.FragmentRows {
 	}
 }
 
-private typedef Row = {
-	key:Int,
-	items:Array<RowItem>,
-	top:Float,
-	bottom:Float
+@:structInit
+private class Row {
+	public var key:Int;
+	public var items:Array<RowItem>;
+	public var top:Float;
+	public var bottom:Float;
 }
 
-private typedef RowItem = {
-	box:Box,
-	frag:Int,
-	x:Float,
-	y:Float,
+@:structInit
+private class RowItem {
+	public var box:Box;
+	public var frag:Int;
+	public var x:Float;
+	public var y:Float;
 	// (its margin box's bottom in the content box)
-	after:Float
+	public var after:Float;
 }

@@ -1,15 +1,16 @@
 package helder.engine.css;
 
 // An element's font, as its computed values: what CssStyles.metrics is asked
-typedef CssFontQuery = {
-	family:Array<CssTerm>,
+@:structInit
+class CssFontQuery {
+	public var family:Array<CssTerm>;
 	// px
-	size:Float,
-	weight:Array<CssTerm>,
-	style:Array<CssTerm>,
-	stretch:Array<CssTerm>,
-	variations:Array<CssTerm>,
-	opticalSizing:Array<CssTerm>,
+	public var size:Float;
+	public var weight:Array<CssTerm>;
+	public var style:Array<CssTerm>;
+	public var stretch:Array<CssTerm>;
+	public var variations:Array<CssTerm>;
+	public var opticalSizing:Array<CssTerm>;
 	// font-size-adjust's: the size its metric makes of the font's
-	?sizeAdjust:Array<CssTerm>
+	public var sizeAdjust:Null<Array<CssTerm>> = null;
 }

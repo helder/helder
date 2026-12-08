@@ -119,4 +119,10 @@ class Der {
 	}
 }
 
-typedef DerNode = {tag:Int, at:Int, start:Int, end:Int};
+@:structInit
+class DerNode {
+	public var tag:Int;
+	public var at:Int;
+	public var start:Int;
+	public var end:Int;
+}

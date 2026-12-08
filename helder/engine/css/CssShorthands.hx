@@ -17,14 +17,14 @@ using StringTools;
 // border-image) are set to theirs too.
 @:hxmc.memo
 class CssShorthands {
-	static final SIDES = ["top", "right", "bottom", "left"];
-	static final CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
-	static final TRANSITION = ["transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"];
-	static final ANIMATION = ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
-		"animation-direction", "animation-fill-mode", "animation-play-state"];
-	static final RESET = ["animation-timeline", "animation-range-start", "animation-range-end"];
-	static final RANGE = ["animation-range-start", "animation-range-end"];
-	static final VIEW = ["view-timeline-name", "view-timeline-axis", "view-timeline-inset"];
+	static final SIDES = "top right bottom left".split(" ");
+	static final CORNERS = "top-left top-right bottom-right bottom-left".split(" ");
+	static final TRANSITION = "transition-property transition-duration transition-timing-function transition-delay transition-behavior".split(" ");
+	static final ANIMATION = ("animation-name animation-duration animation-timing-function animation-delay animation-iteration-count"
+		+ " animation-direction animation-fill-mode animation-play-state").split(" ");
+	static final RESET = "animation-timeline animation-range-start animation-range-end".split(" ");
+	static final RANGE = "animation-range-start animation-range-end".split(" ");
+	static final VIEW = "view-timeline-name view-timeline-axis view-timeline-inset".split(" ");
 
 	// (a logical border shorthand's sides: the longhands' prefixes)
 	static function borders(shorthand:String):Array<String>
@@ -34,7 +34,7 @@ class CssShorthands {
 			case _: [shorthand];
 		}
 
-	static final LINE_STYLES = ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"];
+	static final LINE_STYLES = "none hidden dotted dashed solid double groove ridge inset outset".split(" ");
 
 	// Every longhand a shorthand sets, reset-only ones included.
 	public static function longhands(shorthand:String):Array<String> {

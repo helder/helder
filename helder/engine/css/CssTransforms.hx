@@ -248,5 +248,17 @@ class CssTransforms {
 	}
 }
 
-private typedef Fn = {name:String, primitive:String, args:Array<CssTerm>, n:Int}
-private typedef Parts = {translate:Array<Float>, scale:Array<Float>, skew:Array<Float>, quaternion:Array<Float>}
+@:structInit
+private class Fn {
+	public var name:String;
+	public var primitive:String;
+	public var args:Array<CssTerm>;
+	public var n:Int;
+}
+@:structInit
+private class Parts {
+	public var translate:Array<Float>;
+	public var scale:Array<Float>;
+	public var skew:Array<Float>;
+	public var quaternion:Array<Float>;
+}

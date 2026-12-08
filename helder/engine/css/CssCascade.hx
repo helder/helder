@@ -90,7 +90,7 @@ class CssCascade {
 	// var() is substituted as ever.
 	// attributes: style attributes read, as CssInline has them (markup's literals compiled, others where a parser is linked)
 	public static function themed(doc:Document, sheets:Array<CssSheet>, ?options:{?media:CssMediaContext, ?share:Bool, ?attributes:Bool}):CssStyles {
-		var all = [for (s in sheets.concat(CssModule.sheets())) {sheet: s, media: null}];
+		var all:Array<CssTreeSheet> = [for (s in sheets.concat(CssModule.sheets())) {sheet: s, media: null}];
 		var styles = @:privateAccess new CssStyles(doc, all, options?.media ?? CssMedia.PRINT, options?.attributes == true ? CssInline.declarations : null, null);
 		@:privateAccess styles.sharing = options?.share != false;
 		return styles;
@@ -100,7 +100,7 @@ class CssCascade {
 	public static function documentSheets(doc:Document, ?options:CssCascadeOptions,
 			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<CssTreeSheet> {
 		var o = options ?? {};
-		var out = [];
+		var out:Array<CssTreeSheet> = [];
 		var base = baseUrl(doc, o.url);
 		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
 		collectTreeSheets(doc.documentElement, doc, doc, base, o, sheetOptions, out, cache);
@@ -113,7 +113,7 @@ class CssCascade {
 	public static function shadowSheets(root:ShadowRoot, ?options:CssCascadeOptions,
 			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<CssTreeSheet> {
 		var o = options ?? {};
-		var out = [];
+		var out:Array<CssTreeSheet> = [];
 		var doc = root.ownerDocument;
 		if (doc == null) return out;
 		// (worked out once while the document stays as it is: a walk of it where it has no <base>, for each root)
@@ -201,7 +201,7 @@ class CssCascade {
 	}
 
 	static function adoptedSheets(list:Array<Dynamic>, sheetOptions:CssSheetOptions):Array<CssTreeSheet> {
-		var out = [];
+		var out:Array<CssTreeSheet> = [];
 		for (item in list) {
 			if (Std.isOfType(item, CssSheet)) {
 				out.push({sheet: (cast item : CssSheet), media: null});

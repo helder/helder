@@ -309,11 +309,9 @@ class CssModule {
 		return ~/^[A-Za-z_][A-Za-z0-9_]*$/.match(out) && !KEYWORDS.contains(out) ? out : null;
 	}
 
-	static final KEYWORDS = [
-		"abstract", "break", "case", "cast", "catch", "class", "continue", "default", "do", "dynamic", "else", "enum", "extends", "extern", "false", "final",
-		"for", "function", "if", "implements", "import", "in", "inline", "interface", "macro", "new", "null", "operator", "overload", "override", "package",
-		"private", "public", "return", "static", "switch", "this", "throw", "true", "try", "typedef", "untyped", "using", "var", "while"
-	];
+	static final KEYWORDS = ("abstract break case cast catch class continue default do dynamic else enum extends extern false final for"
+		+ " function if implements import in inline interface macro new null operator overload override package private public return"
+		+ " static switch this throw true try typedef untyped using var while").split(" ");
 
 	// (the file's asset key, for helder dev's watcher: from the class path holding it, else the project)
 	static function assetKey(file:String, root:String):String {

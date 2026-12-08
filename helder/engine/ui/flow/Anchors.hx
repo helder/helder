@@ -5,11 +5,12 @@ import helder.engine.ui.box.BoxRare;
 import helder.engine.ui.box.Fragments;
 import helder.engine.ui.box.Len.Lens;
 
-typedef AnchorRect = {
-	x:Float,
-	y:Float,
-	w:Float,
-	h:Float
+@:structInit
+class AnchorRect {
+	public var x:Float;
+	public var y:Float;
+	public var w:Float;
+	public var h:Float;
 }
 
 // CSS Anchor Positioning Level 1: collects laid-out `anchor-name` boxes in a

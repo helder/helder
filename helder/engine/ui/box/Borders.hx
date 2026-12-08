@@ -31,7 +31,7 @@ class Borders {
 		return f < 1 ? [for (v in r) v * f] : r;
 	}
 
-	static final CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
+	static final CORNERS = "top-left top-right bottom-right bottom-left".split(" ");
 
 	// (radii shrunk by insets: top, right, bottom, left)
 	public static function inset(r:Null<Array<Float>>, t:Float, right:Float, b:Float, l:Float):Null<Array<Float>> {
@@ -134,7 +134,7 @@ class Borders {
 		return Math.abs(wide - gap) < Math.abs(narrow - gap) ? wide : narrow;
 	}
 
-	static final SIDES = ["top", "right", "bottom", "left"];
+	static final SIDES = "top right bottom left".split(" ");
 
 	// The device pixels a unit p draws in (a window's painter's, else 1)
 	public static function pixels(p:Painter):Float {

@@ -30,7 +30,7 @@ class Ranges {
 
 		iface("StaticRange", "AbstractRange", 1, (a, nt) -> {
 			var d = dict(a[0]);
-			for (k in ["startContainer", "startOffset", "endContainer", "endOffset"])
+			for (k in "startContainer startOffset endContainer endOffset".split(" "))
 				if (absent(member(d, k))) return error("TypeError", "Failed to construct 'StaticRange': required member " + k + " is undefined.");
 			var r = new StaticRange(nodeArg(member(d, "startContainer")), ulong(member(d, "startOffset")), nodeArg(member(d, "endContainer")),
 				ulong(member(d, "endOffset")));

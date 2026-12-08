@@ -30,7 +30,11 @@ enum ColorPaint {
 
 // a gradient's stops (offsets 0 to 1, a palette entry and an alpha each) and
 // what lies past them: ColorPaint.PAD, REPEAT or REFLECT
-typedef ColorLine = {extend:Int, stops:Array<{offset:Float, entry:Int, alpha:Float}>}
+@:structInit
+class ColorLine {
+	public var extend:Int;
+	public var stops:Array<{offset:Float, entry:Int, alpha:Float}>;
+}
 
 class ColorPaints {
 	// (the palette entry that is the text's colour)

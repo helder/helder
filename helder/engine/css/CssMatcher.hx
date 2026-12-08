@@ -701,7 +701,7 @@ class CssMatcher {
 		return false;
 	}
 
-	static final FORM = ["button", "input", "select", "textarea", "optgroup", "option", "fieldset"];
+	static final FORM = "button input select textarea optgroup option fieldset".split(" ");
 
 	static final TEXT_TYPES = "text search url tel email password date month week time datetime-local number ".split(" ");
 

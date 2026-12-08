@@ -16,6 +16,28 @@ import helder.js.dom.Bind.JsDom;
 // % a clamped one (,default,min,max), ! an enumerated one
 // (,missing,invalid,keywords), * one that can be null.
 class Reflections {
+	// (what Nodes sets first: Media and others have their own of some)
+	public static inline var PLAIN = "Image: $name $alt $srcset $sizes $useMap ?isMap #width #height
+Source: $type $srcset $sizes $media #width #height
+Area: $alt $coords $shape $target $download $ping $rel
+Anchor: $target $download $ping $rel $hreflang $type
+Mod Time: $dateTime
+TableCell: $headers $abbr
+Details: ?open $name
+Link: $rel $media $type $integrity ?disabled
+Meta: $name $content $media $httpEquiv=http-equiv
+Data: $value
+OList: ?reversed $type
+Map: $name
+Script: $type $integrity $charset $event $nonce $htmlFor=for ?async ?defer ?noModule
+Style: $media ?disabled
+Track: $srclang $label ?default
+Media: ?controls ?defaultMuted=muted
+Video: ?playsInline
+IFrame: $srcdoc $name $allow $width $height ?allowFullscreen
+Embed: $type $width $height
+Object: $type $name $width $height";
+
 	static inline var TABLE = "Paragraph Div Heading Legend TableCaption IFrame Embed Object Image HR Table TableCol TableSection TableRow TableCell: $align
 TableCol TableSection TableRow TableCell: $ch=char $chOff=charoff $vAlign
 Anchor Area Image IFrame Link Script: !referrerPolicy,,,no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url
@@ -57,14 +79,17 @@ Body: 0text 0link 0vLink 0aLink 0bgColor $background
 Html: $version
 Document: 0fgColor=text 0linkColor=link 0vlinkColor=vlink 0alinkColor=alink 0bgColor";
 
-	public static function setup() {
-		for (line in TABLE.split("\n")) {
+	public static function define(table:String)
+		for (line in table.split("\n")) {
 			var at = line.indexOf(":");
 			for (name in line.substr(0, at).split(" ")) {
 				var p = proto(name == "Document" ? name : "HTML" + name + "Element");
 				for (entry in line.substr(at + 2).split(" ")) add(p, entry);
 			}
 		}
+
+	public static function setup() {
+		define(TABLE);
 		#if helder.eval
 		attr(proto("HTMLImageElement"), "currentSrc", currentSrc);
 		#end
@@ -103,7 +128,7 @@ Document: 0fgColor=text 0linkColor=link 0vlinkColor=vlink 0alinkColor=alink 0bgC
 			var el = target(t);
 			if (el == null) return;
 			switch kind {
-				case "?".code: el.toggleAttribute(name, bool(v));
+				case "?".code: if (bool(v)) el.setAttribute(name, "") else el.removeAttribute(name);
 				case "-".code: el.setAttribute(name, Std.string(long(v)));
 				case "#".code | "%".code:
 					var f = toUint32(v);

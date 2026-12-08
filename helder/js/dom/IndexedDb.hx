@@ -135,9 +135,10 @@ class IdbDatabase extends EventTarget {
 	}
 }
 
-private typedef IdbOp = {
-	var request:IdbRequest;
-	var run:() -> Dynamic;
+@:structInit
+private class IdbOp {
+	public var request:IdbRequest;
+	public var run:() -> Dynamic;
 }
 
 // A transaction: started in turn (IndexedDb.settle), each request a task of
@@ -781,7 +782,7 @@ class IndexedDb {
 		return [Next, NextUnique, Prev, PrevUnique][i];
 	}
 
-	static final DIRECTIONS = ["next", "nextunique", "prev", "prevunique"];
+	static final DIRECTIONS = "next nextunique prev prevunique".split(" ");
 
 	static function directionName(d:IdbDirection):String
 		return DIRECTIONS[[Next, NextUnique, Prev, PrevUnique].indexOf(d)];

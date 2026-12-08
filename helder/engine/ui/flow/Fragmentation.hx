@@ -121,14 +121,15 @@ typedef Deferred = {
 // margin truncated after an unforced break), or at a line (its lines laid
 // out from its break, from); the block size it already took in the
 // fragmentainers before.
-typedef Resume = {
-	child:Null<Box>,
-	line:Int,
-	from:Null<InlineBreak>,
+@:structInit
+class Resume {
+	public var child:Null<Box>;
+	public var line:Int;
+	public var from:Null<InlineBreak>;
 	// (broken inside: its parallel flows' tokens, by box)
-	?parallel:ObjectMap<Box, BreakToken>,
-	consumed:Float,
-	forced:Bool,
+	public var parallel:Null<ObjectMap<Box, BreakToken>> = null;
+	public var consumed:Float;
+	public var forced:Bool;
 	// (at BreakToken.LINE: what the fragmentainers before took of its line)
-	?shift:Float
+	public var shift:Null<Float> = null;
 }

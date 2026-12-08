@@ -120,4 +120,13 @@ class CssCounterAlgorithms {
 		};
 }
 
-private typedef Cjk = {name:String, digits:Array<String>, markers:Array<String>, informal:Bool, chinese:Bool, minus:String, suffix:String}
+@:structInit
+private class Cjk {
+	public var name:String;
+	public var digits:Array<String>;
+	public var markers:Array<String>;
+	public var informal:Bool;
+	public var chinese:Bool;
+	public var minus:String;
+	public var suffix:String;
+}

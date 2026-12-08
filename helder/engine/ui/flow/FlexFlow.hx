@@ -459,7 +459,7 @@ class FlexFlow implements FormattingContext {
 		if (kw != "" || kmin != "" || kmax != "") {
 			var room = (row ? w : Math.isNaN(crossSize) ? Math.POSITIVE_INFINITY : crossSize) - (row ? it.mainStart + it.mainEnd : it.crossStart + it.crossEnd);
 			// (its content's, its own width aside)
-			var c = if (b.context == null || b.context == flow) flow.contentSizes(b, space) else if (b.context == this) contentSizes(b, space) else {
+			var c:BlockFlow.ContentSizes = if (b.context == null || b.context == flow) flow.contentSizes(b, space) else if (b.context == this) contentSizes(b, space) else {
 				b.context.intrinsic(b, space);
 				{min: b.minContent, max: b.maxContent};
 			}
@@ -514,7 +514,7 @@ class FlexFlow implements FormattingContext {
 			&& !(columnItem(b.parent) && looseColumns(b)) ? clamp(crossSize - it.crossStart - it.crossEnd, it.minCross, it.maxCross) : Math.NaN;
 		// (its content measured where its basis or its auto min is its content's: a whole document in an item, its
 		// basis set and clipping, not laid out for it)
-		var content:Null<{min:Float, max:Float}> = null;
+		var content:Null<BlockFlow.ContentSizes> = null;
 		function sizes()
 			return content != null ? content : content = contentMain(it, row, space, crossSize, row ? definiteCross : Math.NaN, single);
 		// (content and max-content its max-content size, min-content its min, fit-content the room within them,
@@ -557,12 +557,12 @@ class FlexFlow implements FormattingContext {
 
 	// (its content's main size, min and max, border box: in a row its min- and max-content widths; in a
 	// column its height laid out at its cross size)
-	function contentMain(it:Item, row:Bool, space:Space, crossSize:Float, cross:Float, single:Bool):{min:Float, max:Float} {
+	function contentMain(it:Item, row:Bool, space:Space, crossSize:Float, cross:Float, single:Bool):BlockFlow.ContentSizes {
 		var b = it.box;
 		if (row) {
 			// (its content's, its own width aside: the content size suggestion; an aspect-ratio's within
 			// its min and max height through it)
-			var c = if (b.context == null || b.context == flow) flow.contentSizes(b, space) else if (b.context == this) contentSizes(b, space, cross) else {
+			var c:BlockFlow.ContentSizes = if (b.context == null || b.context == flow) flow.contentSizes(b, space) else if (b.context == this) contentSizes(b, space, cross) else {
 				b.context.intrinsic(b, space);
 				{min: b.minContent, max: b.maxContent};
 			}
@@ -813,7 +813,7 @@ class FlexFlow implements FormattingContext {
 
 	// Its items' min- and max-content contributions, side by side in a row (the largest when wrapping), the
 	// largest in a column; its own width aside, border box; cached on the box when height-independent.
-	public function contentSizes(box:Box, space:Space, height = Math.NaN):{min:Float, max:Float} {
+	public function contentSizes(box:Box, space:Space, height = Math.NaN):BlockFlow.ContentSizes {
 		var dir = box.style.flexDirection;
 		var row = dir != "column" && dir != "column-reverse";
 		var wraps = box.style.flexWrap != "nowrap" && box.style.flexWrap != "";

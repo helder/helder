@@ -175,7 +175,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		return (cast CssProperties.impact(x.start.property) : Int) == (cast CssProperties.CssImpact.Composite : Int);
 
 	static function same(a:Array<CssTerm>, b:Array<CssTerm>):Bool
-		return Std.string(a) == Std.string(b);
+		return helder.engine.css.CssIntern.key(a) == helder.engine.css.CssIntern.key(b);
 
 	function fire(el:Element, type:String, x:Running, t:Float) {
 		var elapsed = type == "transitionend" ? x.start.duration : type == "transitioncancel" ? Math.max(0, t - x.begin - x.start.delay) : 0.0;

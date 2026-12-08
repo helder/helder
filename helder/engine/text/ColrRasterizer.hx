@@ -9,12 +9,13 @@ import helder.engine.text.ColorPaint;
 // PaintColrGlyph, PaintTransform / Translate / Scale / Rotate / Skew,
 // ClipBox, and all 28 PaintComposite Porter-Duff & blend modes into a
 // premultiplied RGBA8 bitmap.
-typedef ColrBitmap = {
-	width:Int,
-	height:Int,
-	left:Int,
-	top:Int,
-	pixels:Bytes
+@:structInit
+class ColrBitmap {
+	public var width:Int;
+	public var height:Int;
+	public var left:Int;
+	public var top:Int;
+	public var pixels:Bytes;
 }
 
 class ColrRasterizer {
@@ -199,7 +200,14 @@ private class AffineOutline implements Outline {
 		r.close();
 }
 
-private typedef ResolvedStop = {offset:Float, r:Float, g:Float, b:Float, a:Float};
+@:structInit
+private class ResolvedStop {
+	public var offset:Float;
+	public var r:Float;
+	public var g:Float;
+	public var b:Float;
+	public var a:Float;
+}
 
 private class EvalContext {
 	final face:FontFile;

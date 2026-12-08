@@ -85,8 +85,8 @@ class DocumentApp {
 	}
 
 	// (what needs counters or generated content set to anything but none or normal)
-	static final COUNTED = ["content", "counter-reset", "counter-increment", "counter-set", "list-style-type", "list-style-image", "quotes",
-		"string-set", "bookmark-label", "bookmark-level", "bookmark-state"];
+	static final COUNTED = ("content counter-reset counter-increment counter-set list-style-type list-style-image quotes string-set"
+		+ " bookmark-label bookmark-level bookmark-state").split(" ");
 
 	static function read(file:String):String {
 		Context.registerModuleDependency(Context.getLocalModule(), file);

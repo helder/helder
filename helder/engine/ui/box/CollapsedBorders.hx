@@ -130,4 +130,14 @@ class CollapsedBorders {
 	}
 }
 
-private typedef Segment = {x:Float, y:Float, w:Float, h:Float, across:Bool, style:String, color:Int, rank:Array<Float>}
+@:structInit
+private class Segment {
+	public var x:Float;
+	public var y:Float;
+	public var w:Float;
+	public var h:Float;
+	public var across:Bool;
+	public var style:String;
+	public var color:Int;
+	public var rank:Array<Float>;
+}

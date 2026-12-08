@@ -36,7 +36,7 @@ class CssUrl {
 		return null;
 	}
 
-	static function parts(s:String):{scheme:Null<String>, authority:Null<String>, path:String, query:Null<String>, fragment:Null<String>} {
+	static function parts(s:String):UrlParts {
 		var fragment = null, query = null;
 		var hash = s.indexOf("#");
 		if (hash >= 0) {
@@ -74,4 +74,13 @@ class CssUrl {
 		}
 		return out.join("/");
 	}
+}
+
+@:structInit
+private class UrlParts {
+	public var scheme:Null<String>;
+	public var authority:Null<String>;
+	public var path:String;
+	public var query:Null<String>;
+	public var fragment:Null<String>;
 }

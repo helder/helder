@@ -7,7 +7,18 @@ import helder.js.dom.Bind.*;
 
 using StringTools;
 
-private typedef Cookie = {name:String, value:String, domain:String, hostOnly:Bool, path:String, expires:Float, secure:Bool, sameSite:String, made:Float};
+@:structInit
+private class Cookie {
+	public var name:String;
+	public var value:String;
+	public var domain:String;
+	public var hostOnly:Bool;
+	public var path:String;
+	public var expires:Float;
+	public var secure:Bool;
+	public var sameSite:String;
+	public var made:Float;
+}
 
 // document.cookie (HTML 3.1.3): a jar of each document's own (no
 // network: none from a response, none shared), set and read as RFC 6265bis

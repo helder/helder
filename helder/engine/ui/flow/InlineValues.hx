@@ -147,7 +147,11 @@ enum abstract InlineEmoji(Int) to Int {
 
 // font-size-adjust: the first available font's metric (ex-height, cap-height, ch-width, ic-width, ic-height) its
 // font size times value, in ems (NaN: from-font, the font's own)
-typedef InlineSizeAdjust = {metric:String, value:Float}
+@:structInit
+class InlineSizeAdjust {
+	public var metric:String;
+	public var value:Float;
+}
 
 // font-variant-ligatures, added up (what is turned off or on; 0: normal)
 enum abstract InlineLigatures(Int) from Int to Int {

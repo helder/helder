@@ -30,6 +30,14 @@ class CssIntern {
 		return b.toString();
 	}
 
+	public static function specified(v:CssSpecified):String
+		return switch v {
+			case Wide(k): 'w$k';
+			case Unresolved(t): 'u$t';
+			case Terms(t): key(t);
+			case Computed(t): '=' + key(t);
+		}
+
 	static function write(b:StringBuf, t:Array<CssTerm>) {
 		b.add("[");
 		for (x in t) {

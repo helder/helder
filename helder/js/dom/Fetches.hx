@@ -32,10 +32,11 @@ import helder.web.file.File;
 import helder.web.file.MimeType;
 import helder.web.xhr.FormData;
 
-private typedef HeadersIterState = {
-	var headers:Headers;
-	var kind:Int; // 0 = entries, 1 = keys, 2 = values
-	var index:Int;
+@:structInit
+private class HeadersIterState {
+	public var headers:Headers;
+	public var kind:Int; // 0 = entries, 1 = keys, 2 = values
+	public var index:Int;
 }
 
 // The Fetch Standard as a script sees it: fetch(), Headers, Request, Response,

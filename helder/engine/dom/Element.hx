@@ -578,8 +578,7 @@ class Element extends Node {
 		return s != null && s.isUserAgent ? s : null;
 	}
 
-	static final SHADOW_HOSTS = ["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p",
-		"section", "span"];
+	static final SHADOW_HOSTS = "article aside blockquote body div footer h1 h2 h3 h4 h5 h6 header main nav p section span".split(" ");
 
 	// a valid custom element name (HTML 4.13.2): a lowercase ASCII letter, a dash, no uppercase, not a reserved name
 	public static function validCustomName(name:String):Bool {

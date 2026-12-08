@@ -355,7 +355,7 @@ class FontFile {
 
 	// a variable font's axes (empty when it is not): each tag ("wght",
 	// "wdth"...), range and default, in the axis's own units
-	public var axes(get, never):Array<{tag:String, min:Float, def:Float, max:Float}>;
+	public var axes(get, never):Array<helder.engine.text.Variations.FontAxis>;
 
 	inline function get_axes()
 		return vars == null ? [] : vars.axes;
@@ -652,11 +652,11 @@ class FontFile {
 	var gsubCache = new Map<String, Array<Int>>();
 
 	// a GSUB lookup's subtables (offsets) and type, extensions unwrapped
-	inline function gsubSubtables(lookup:Int):{type:Int, flag:Int, subtables:Array<Int>}
+	inline function gsubSubtables(lookup:Int):Lookup
 		return subtables("GSUB", lookup, 7);
 
 	// a lookup's subtables in a table (GSUB, GPOS: its extension type)
-	function subtables(table:String, lookup:Int, extension:Int):{type:Int, flag:Int, subtables:Array<Int>} {
+	function subtables(table:String, lookup:Int, extension:Int):Lookup {
 		var cache = extension == 9 ? gposSubtables : gsubSubtableCache;
 		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
 		if (isParallel()) {
@@ -683,10 +683,10 @@ class FontFile {
 		return r;
 	}
 
-	var gposSubtables = new IntTable<{type:Int, flag:Int, subtables:Array<Int>}>();
-	var gsubSubtableCache = new IntTable<{type:Int, flag:Int, subtables:Array<Int>}>();
+	var gposSubtables = new IntTable<Lookup>();
+	var gsubSubtableCache = new IntTable<Lookup>();
 
-	function readSubtables(table:String, lookup:Int, extension:Int):{type:Int, flag:Int, subtables:Array<Int>} {
+	function readSubtables(table:String, lookup:Int, extension:Int):Lookup {
 		var g = tables.get(table), list = g + u16(data, g + 8);
 		var t = list + u16(data, list + 2 + 2 * lookup);
 		var type = u16(data, t), flag = u16(data, t + 2), out = [];
@@ -1909,4 +1909,11 @@ private class OutlineScratch {
 	public var points = 0;
 
 	public function new() {}
+}
+
+@:structInit
+private class Lookup {
+	public var type:Int;
+	public var flag:Int;
+	public var subtables:Array<Int>;
 }

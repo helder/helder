@@ -26,20 +26,22 @@ import helder.web.file.Blob;
 import helder.web.file.MimeType;
 import helder.web.file.ObjectUrl;
 
-private typedef HttpResult = {
-	final status:Int;
-	final statusText:String;
-	final url:String;
-	final headers:Headers;
-	final body:Bytes;
-	final contentLength:Null<Int>;
+@:structInit
+private class HttpResult {
+	public final status:Int;
+	public final statusText:String;
+	public final url:String;
+	public final headers:Headers;
+	public final body:Bytes;
+	public final contentLength:Null<Int>;
 }
 
-private typedef BuiltReqHeaders = {
-	final wire:Array<Array<String>>;
-	final corsCheck:Headers;
-	final userAgent:String;
-	final referer:Null<String>;
+@:structInit
+private class BuiltReqHeaders {
+	public final wire:Array<Array<String>>;
+	public final corsCheck:Headers;
+	public final userAgent:String;
+	public final referer:Null<String>;
 }
 
 // The XMLHttpRequest Standard (xhr.spec.whatwg.org, 4), routed through
@@ -1167,7 +1169,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		}
 	}
 
-	static function parseMimeFull(raw:String):Null<{essence:String, params:Array<{name:String, value:String}>}> {
+	static function parseMimeFull(raw:String):Null<{essence:String, params:Array<MimeParam>}> {
 		var trimmed = trimHttpWhitespace(raw);
 		var slash = trimmed.indexOf("/");
 		if (slash <= 0) return null;
@@ -1178,7 +1180,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		var subtype = rtrimHttpWhitespace(subtypeRaw);
 		if (subtype.length == 0 || !Headers.isValidName(subtype)) return null;
 
-		var params:Array<{name:String, value:String}> = [];
+		var params:Array<MimeParam> = [];
 		var seen = new Map<String, Bool>();
 		if (semi >= 0) {
 			var pos = semi;
@@ -1329,4 +1331,10 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		if (c >= 'a'.code && c <= 'f'.code) return c - 'a'.code + 10;
 		return -1;
 	}
+}
+
+@:structInit
+private class MimeParam {
+	public var name:String;
+	public var value:String;
 }

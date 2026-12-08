@@ -57,10 +57,8 @@ class CssSupports {
 		return CssValues.read(Css.lower(d.name), d.value) != null;
 	}
 
-	static final AT_RULES = [
-		"container", "counter-style", "font-face", "font-feature-values", "font-palette-values", "import", "keyframes", "layer", "media", "namespace", "page",
-		"property", "scope", "supports", "-webkit-keyframes"
-	];
+	static final AT_RULES = ("container counter-style font-face font-feature-values font-palette-values import keyframes layer media"
+		+ " namespace page property scope supports -webkit-keyframes").split(" ");
 
 	static function items(values:Array<CssValue>):Array<CssValue>
 		return [for (v in values) if (!v.match(Token(_.kind => Whitespace))) v];

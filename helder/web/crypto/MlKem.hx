@@ -3,14 +3,15 @@ package helder.web.crypto;
 import haxe.ds.Vector;
 import haxe.io.Bytes;
 
-private typedef MlKemParams = {
-	final k:Int;
-	final eta1:Int;
-	final eta2:Int;
-	final du:Int;
-	final dv:Int;
-	final ekLen:Int;
-	final ctLen:Int;
+@:structInit
+private class MlKemParams {
+	public final k:Int;
+	public final eta1:Int;
+	public final eta2:Int;
+	public final du:Int;
+	public final dv:Int;
+	public final ekLen:Int;
+	public final ctLen:Int;
 }
 
 // Pure-Haxe FIPS 203 ML-KEM (ML-KEM-512, ML-KEM-768, ML-KEM-1024).

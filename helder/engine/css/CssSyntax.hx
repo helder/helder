@@ -11,7 +11,13 @@ import helder.core.css.CssToken;
 
 // An @property rule (Properties and Values API 1 §3): a custom property registered, its values of a syntax (as
 // written, * the universal one's), inherited or not, its initial value (null: none, the universal syntax's)
-typedef CssPropertyRule = {name:String, syntax:String, inherits:Bool, initial:Null<Array<CssValue>>}
+@:structInit
+class CssPropertyRule {
+	public var name:String;
+	public var syntax:String;
+	public var inherits:Bool;
+	public var initial:Null<Array<CssValue>>;
+}
 
 // A registered custom property's syntax (Properties and Values API 1 §5):
 // * or components of the data types it names, and idents, each with +
@@ -24,7 +30,7 @@ typedef CssPropertyRule = {name:String, syntax:String, inherits:Bool, initial:Nu
 // no tokenizer linked for it).
 class CssSyntax {
 	static final TYPES = "angle color custom-ident image integer length length-percentage number percentage resolution string time url transform-function transform-list".split(" ");
-	static final RESERVED = ["default", "initial", "inherit", "unset", "revert", "revert-layer"];
+	static final RESERVED = "default initial inherit unset revert revert-layer".split(" ");
 	// (the units that depend on the element or its container: not computationally independent)
 	static final RELATIVE = "em ex cap ch ic lh rlh rem rex rcap rch ric cqw cqh cqi cqb cqmin cqmax".split(" ");
 	static final grammars = new Map<String, CssGrammar>();

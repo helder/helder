@@ -5,6 +5,7 @@ import helder.core.Color;
 import helder.engine.canvas.Matrix;
 import helder.engine.canvas.SvgPath;
 import helder.engine.css.CssCascade;
+import helder.engine.css.CssIntern;
 import helder.engine.css.CssLength;
 import helder.engine.css.CssProperty;
 import helder.engine.css.CssRgba;
@@ -293,7 +294,7 @@ class SvgTree {
 	static function differs(css:CssStyle, parent:Null<CssStyle>, p:CssProperty):Bool {
 		if (parent == null) return true;
 		final a = css.terms(p), b = parent.terms(p);
-		return a != b && Std.string(a) != Std.string(b);
+		return a != b && CssIntern.key(a) != CssIntern.key(b);
 	}
 
 	// a fill's or a stroke's paint: none, a colour, currentcolor (s's), a

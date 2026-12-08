@@ -25,10 +25,11 @@ import helder.core.url.Url;
 import helder.web.encoding.TextDecoder;
 import helder.web.file.ObjectUrl;
 
-typedef FetchScriptResult = {
-	var source:Null<String>;
-	var finalUrl:String;
-	var failed:Bool;
+@:structInit
+class FetchScriptResult {
+	public var source:Null<String>;
+	public var finalUrl:String;
+	public var failed:Bool;
 }
 
 // Backing object for WorkerLocation (HTML 10.1.7).

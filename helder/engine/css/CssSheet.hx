@@ -25,25 +25,38 @@ enum CssOrigin {
 // component values; shorthand: the shorthand a pending-substitution
 // value came from (the longhand is taken from it once substituted). id:
 // the longhand's CssProperty, -1 for a custom property.
-typedef CssDeclared = {property:String, id:Int, value:CssSpecified, important:Bool, ?values:Array<CssValue>, ?shorthand:String}
+@:structInit
+class CssDeclared {
+	public var property:String;
+	public var id:Int;
+	public var value:CssSpecified;
+	public var important:Bool;
+	public var values:Null<Array<CssValue>> = null;
+	public var shorthand:Null<String> = null;
+}
 
 // An @page rule: its selectors (a name and :first, :left, :right, :blank),
 // its declarations (the page's properties) and descriptors (size,
 // marks, bleed, page-orientation: as written), its margin boxes' (by
 // name: top-left, ...). For the paged layout to cascade.
-typedef CssPageRule = {
-	selectors:Array<{name:Null<String>, pseudos:Array<String>}>,
-	declarations:Array<CssDeclared>,
-	descriptors:Array<CssDeclaration>,
-	margins:Map<String, Array<CssDeclared>>,
-	origin:CssOrigin,
-	order:Int
+@:structInit
+class CssPageRule {
+	public var selectors:Array<{name:Null<String>, pseudos:Array<String>}>;
+	public var declarations:Array<CssDeclared>;
+	public var descriptors:Array<CssDeclaration>;
+	public var margins:Map<String, Array<CssDeclared>>;
+	public var origin:CssOrigin;
+	public var order:Int;
 }
 
 // @font-face's and @counter-style's descriptors as written, for the
 // font and list stages.
 typedef CssFontFace = {descriptors:Array<CssDeclaration>, url:Null<String>}
-typedef CssCounterStyle = {name:String, descriptors:Array<CssDeclaration>}
+@:structInit
+class CssCounterStyle {
+	public var name:String;
+	public var descriptors:Array<CssDeclaration>;
+}
 // @font-palette-values --name { font-family; base-palette; override-colors }
 typedef CssFontPaletteValues = {name:String, descriptors:Array<CssDeclaration>}
 // @font-feature-values families { @stylistic { name: 1 } ... }: by feature type (stylistic, styleset...), a
@@ -74,7 +87,12 @@ enum CssSheetRule {
 }
 
 // A sheet of a document or a shadow tree: its media, the <style> or <link> it is of
-typedef CssTreeSheet = {sheet:CssSheet, media:Null<CssMedia>, ?owner:Element}
+@:structInit
+class CssTreeSheet {
+	public var sheet:CssSheet;
+	public var media:Null<CssMedia>;
+	public var owner:Null<Element> = null;
+}
 
 typedef CssSheetLoader = (url:String) -> Null<{bytes:haxe.io.Bytes, ?charset:String}>;
 
@@ -532,7 +550,7 @@ private class Builder {
 		return Style(selectors, CssSheet.compileWith(hasNamespaces ? [for (d in declarations) prefixed(d)] : declarations, intern));
 
 	// (the at-rules a style rule may hold)
-	static final NESTED = ["media", "supports", "layer", "container", "scope"];
+	static final NESTED = "media supports layer container scope".split(" ");
 
 	function at(name:String, prelude:Array<CssValue>, body:Null<Array<CssRule>>, layer:Null<String>, top:Bool):Null<Array<CssSheetRule>> {
 		return switch name {
@@ -673,7 +691,7 @@ private class Builder {
 		return out;
 	}
 
-	static final FEATURE_TYPES = ["stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation"];
+	static final FEATURE_TYPES = "stylistic historical-forms styleset character-variant swash ornaments annotation".split(" ");
 
 	static function declarations(body:Array<CssRule>):Array<CssDeclaration> {
 		var out = [];
@@ -800,7 +818,7 @@ private class Builder {
 
 	static final KNOWN = "media supports page font-face font-palette-values font-feature-values counter-style keyframes property container scope starting-style view-transition position-try font-display -webkit-keyframes".split(" ");
 
-	static final RESERVED = ["decimal", "disc", "square", "circle", "disclosure-open", "disclosure-closed"];
+	static final RESERVED = "decimal disc square circle disclosure-open disclosure-closed".split(" ");
 
 	static final MARGINS = "top-left-corner top-left top-center top-right top-right-corner bottom-left-corner bottom-left bottom-center bottom-right bottom-right-corner left-top left-middle left-bottom right-top right-middle right-bottom".split(" ");
 }

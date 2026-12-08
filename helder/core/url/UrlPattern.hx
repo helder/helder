@@ -14,37 +14,40 @@ class UrlPatternError extends haxe.Exception {
 		super(message);
 }
 
-typedef UrlPatternInit = {
-	?protocol:String,
-	?username:String,
-	?password:String,
-	?hostname:String,
-	?port:String,
-	?pathname:String,
-	?search:String,
-	?hash:String,
-	?baseURL:String
+@:structInit
+class UrlPatternInit {
+	public var protocol:Null<String> = null;
+	public var username:Null<String> = null;
+	public var password:Null<String> = null;
+	public var hostname:Null<String> = null;
+	public var port:Null<String> = null;
+	public var pathname:Null<String> = null;
+	public var search:Null<String> = null;
+	public var hash:Null<String> = null;
+	public var baseURL:Null<String> = null;
 }
 
 typedef UrlPatternOptions = {
 	?ignoreCase:Bool
 }
 
-typedef UrlPatternComponentResult = {
-	final input:String;
-	final groups:Map<String, Null<String>>;
-	final groupOrder:Array<String>;
+@:structInit
+class UrlPatternComponentResult {
+	public final input:String;
+	public final groups:Map<String, Null<String>>;
+	public final groupOrder:Array<String>;
 }
 
-typedef UrlPatternResult = {
-	final protocol:UrlPatternComponentResult;
-	final username:UrlPatternComponentResult;
-	final password:UrlPatternComponentResult;
-	final hostname:UrlPatternComponentResult;
-	final port:UrlPatternComponentResult;
-	final pathname:UrlPatternComponentResult;
-	final search:UrlPatternComponentResult;
-	final hash:UrlPatternComponentResult;
+@:structInit
+class UrlPatternResult {
+	public final protocol:UrlPatternComponentResult;
+	public final username:UrlPatternComponentResult;
+	public final password:UrlPatternComponentResult;
+	public final hostname:UrlPatternComponentResult;
+	public final port:UrlPatternComponentResult;
+	public final pathname:UrlPatternComponentResult;
+	public final search:UrlPatternComponentResult;
+	public final hash:UrlPatternComponentResult;
 }
 
 class UrlPattern {
@@ -433,10 +436,11 @@ private enum abstract TokenKind(Int) {
 	var InvalidChar = 9;
 }
 
-private typedef Token = {
-	final kind:TokenKind;
-	final index:Int;
-	final value:String;
+@:structInit
+private class Token {
+	public final kind:TokenKind;
+	public final index:Int;
+	public final value:String;
 }
 
 private class Tokenizer {
@@ -842,13 +846,14 @@ private enum abstract Modifier(Int) {
 	var OneOrMore = 3;
 }
 
-private typedef Part = {
-	final kind:PartKind;
-	final value:String;
-	final modifier:Modifier;
-	final name:String;
-	final prefix:String;
-	final suffix:String;
+@:structInit
+private class Part {
+	public final kind:PartKind;
+	public final value:String;
+	public final modifier:Modifier;
+	public final name:String;
+	public final prefix:String;
+	public final suffix:String;
 }
 
 private class Component {

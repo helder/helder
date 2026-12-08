@@ -277,13 +277,14 @@ class WasmIr {
 	}
 }
 
-typedef BrTableInfo = {
-	targets:Array<Int>, // PCs for labels 0..N-1
-	defaultTarget:Int,
-	copyDsts:Array<Int>, // base dst slot for each label's arity copy (-1 if arity 0)
-	copySrcs:Array<Int>, // base src slot at br_table site
-	copyCounts:Array<Int>, // arity per label
-	defaultDst:Int,
-	defaultSrc:Int,
-	defaultCount:Int
+@:structInit
+class BrTableInfo {
+	public var targets:Array<Int>; // PCs for labels 0..N-1
+	public var defaultTarget:Int;
+	public var copyDsts:Array<Int>; // base dst slot for each label's arity copy (-1 if arity 0)
+	public var copySrcs:Array<Int>; // base src slot at br_table site
+	public var copyCounts:Array<Int>; // arity per label
+	public var defaultDst:Int;
+	public var defaultSrc:Int;
+	public var defaultCount:Int;
 }

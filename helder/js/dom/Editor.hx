@@ -8,14 +8,19 @@ import helder.engine.dom.Range;
 import helder.engine.dom.Text;
 import helder.js.dom.EditNodes.*;
 
-typedef Override = {command:String, ?state:Bool, ?value:String}
+@:structInit
+class Override {
+	public var command:String;
+	public var state:Null<Bool> = null;
+	public var value:Null<String> = null;
+}
 
 // execCommand's commands, and their queries, on a document's selection (the
 // execCommand specification's, as its reference implementation has them)
 @:access(helder.engine.dom.Range)
 class Editor extends EditValues {
-	static final TOGGLES = ["bold", "italic", "strikethrough", "subscript", "superscript", "underline"];
-	static final VALUED = ["fontname", "fontsize", "forecolor", "hilitecolor"];
+	static final TOGGLES = "bold italic strikethrough subscript superscript underline".split(" ");
+	static final VALUED = "fontname fontsize forecolor hilitecolor".split(" ");
 	static final SECTIONS = "article aside blockquote footer header hgroup main nav section".split(" ");
 	static final FORMATTABLE = "address dd div dt h1 h2 h3 h4 h5 h6 p pre".split(" ").concat(SECTIONS);
 	static final REMOVED = "abbr acronym b bdi bdo big blink cite code dfn em font i ins kbd mark nobr q s samp small span strike strong sub sup tt u var".split(" ");

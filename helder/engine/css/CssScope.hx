@@ -28,15 +28,16 @@ typedef CssScopeOptions = {
 // space-joined), its rules scoped (composes taken out), the modules it
 // composes from (their sheets go first), what went wrong (its own; the
 // whole compile's at the top), and every file read.
-typedef CssScoped = {
-	file:String,
-	key:String,
+@:structInit
+class CssScoped {
+	public var file:String;
+	public var key:String;
 	// (each local name, its scoped value, and where it is first written in the file: its index, -1 when nowhere)
-	names:Array<{name:String, value:String, at:Int}>,
-	rules:Array<CssRule>,
-	composes:Array<CssScoped>,
-	diagnostics:Array<CssDiagnostic>,
-	files:Array<String>
+	public var names:Array<ScopeName>;
+	public var rules:Array<CssRule>;
+	public var composes:Array<CssScoped>;
+	public var diagnostics:Array<CssDiagnostic>;
+	public var files:Array<String>;
 }
 
 // What TypeScript's frontend makes of a module imported (`import s from
@@ -134,13 +135,14 @@ class CssScope {
 		return ~/^[A-Za-z_$][A-Za-z0-9_$]*$/.match(name) ? name : haxe.Json.stringify(name);
 }
 
-private typedef Composing = {
-	cls:String,
-	names:Array<{name:String, start:Int, end:Int}>,
+@:structInit
+private class Composing {
+	public var cls:String;
+	public var names:Array<ScopeSpan>;
 	// null: this file; "global": as written; else a module's path
-	from:Null<String>,
-	start:Int,
-	end:Int
+	public var from:Null<String>;
+	public var start:Int;
+	public var end:Int;
 }
 
 private class ScopeBuild {
@@ -245,7 +247,7 @@ private class ModuleBuild {
 		build.error(m, m.file, lines, start, end, message);
 
 	// (at-rules whose blocks hold style rules; @keyframes', @page's, @font-face's are not)
-	static final GROUPING = ["media", "supports", "layer", "container", "scope", "starting-style"];
+	static final GROUPING = "media supports layer container scope starting-style".split(" ");
 
 	function rules(list:Array<CssRule>):Array<CssRule>
 		return [for (r in list) switch r {
@@ -378,4 +380,18 @@ private class ModuleBuild {
 		expanded.set(name, out);
 		return out;
 	}
+}
+
+@:structInit
+private class ScopeName {
+	public var name:String;
+	public var value:String;
+	public var at:Int;
+}
+
+@:structInit
+private class ScopeSpan {
+	public var name:String;
+	public var start:Int;
+	public var end:Int;
 }

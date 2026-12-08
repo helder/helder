@@ -191,8 +191,8 @@ class Agent {
 			Sys.exit(0);
 			return {};
 		});
-		for (m in ["Browser.setDownloadBehavior", "Browser.grantPermissions", "Browser.resetPermissions", "Runtime.runIfWaitingForDebugger",
-			"Target.setRemoteLocations", "Log.startViolationsReport", "Log.stopViolationsReport", "Log.clear"])
+		for (m in ("Browser.setDownloadBehavior Browser.grantPermissions Browser.resetPermissions Runtime.runIfWaitingForDebugger"
+			+ " Target.setRemoteLocations Log.startViolationsReport Log.stopViolationsReport Log.clear").split(" "))
 			methods.set(m, (_, _) -> ok());
 		methods.set("Browser.getWindowForTarget", (_, _) -> {windowId: 1, bounds: {left: 0, top: 0, width: 800, height: 600, windowState: "normal"}});
 		methods.set("Target.getBrowserContexts", (_, _) -> {browserContextIds: []});

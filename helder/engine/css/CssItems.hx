@@ -49,7 +49,12 @@ enum CssContentItem {
 typedef CssStringSet = {name:String, items:Array<CssContentItem>}
 
 // (value: null for reversed() without one, its start worked out by CssCounters)
-typedef CssCounter = {name:String, value:Null<Int>, reversed:Bool}
+@:structInit
+class CssCounter {
+	public var name:String;
+	public var value:Null<Int>;
+	public var reversed:Bool;
+}
 
 // Computed values that are lists, read as layout and paint want them.
 class CssItems {

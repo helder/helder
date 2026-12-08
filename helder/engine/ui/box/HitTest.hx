@@ -2,6 +2,7 @@ package helder.engine.ui.box;
 
 import helder.engine.canvas.Matrix;
 import helder.engine.ui.flow.BlockFlow;
+import helder.engine.ui.box.BoxTexts.BoxPosition;
 
 // What a point is over: the last thing painted there (PaintOrder backwards),
 // through the transforms and clips around it. A text fragment gives the
@@ -13,7 +14,7 @@ class HitTest {
 	// (scrolls: scroll containers' offsets by their element, as BoxPainter's; moved: a fixed or sticky box's move, a
 	// MOVER state's, as BoxPainter's)
 	public static function at(f:Fragments, order:PaintOrder, x:Float, y:Float, ?scrolls:haxe.ds.ObjectMap<{}, Array<Float>>,
-			?moved:Int->Array<Float>):Null<{box:Box, offset:Int}> {
+			?moved:Int->Array<Float>):Null<BoxPosition> {
 		HitTest.moved = moved;
 		var k = order.count;
 		// (each state's point worked out once a test, from its parent's: the steps of a list share a few)
@@ -117,7 +118,7 @@ class HitTest {
 	// (the position in a text fragment's block's lines: the point taken to
 	// the block's fragment, its inline boxes' relative offsets undone, as
 	// the lines have them)
-	static function text(f:Fragments, id:Int, x:Float, y:Float):Null<{box:Box, offset:Int}> {
+	static function text(f:Fragments, id:Int, x:Float, y:Float):Null<BoxPosition> {
 		var owner = id;
 		while (owner >= 0 && !(f.kind(owner) == Fragments.BOX && f.box(owner).lines != null && f.box(owner).lines.fragment == owner))
 			owner = f.parent(owner);

@@ -2,10 +2,11 @@ package helder.web.crypto;
 
 import haxe.io.Bytes;
 
-typedef RawKeyPair = {
-	publicKey:Bytes,
-	privateKey:Bytes
-};
+@:structInit
+class RawKeyPair {
+	public var publicKey:Bytes;
+	public var privateKey:Bytes;
+}
 
 // Neutral interface for system cryptographic primitives (backed per platform in
 // helder.platform.<target>.Crypto). Platform backends implement what the OS

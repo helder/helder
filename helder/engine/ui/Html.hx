@@ -19,43 +19,26 @@ package helder.engine.ui;
 @:hxmc.memo
 class Html {
 	// elements without content or end tag
-	public static final VOID = [
-		"area" => true, "base" => true, "br" => true, "col" => true, "embed" => true, "hr" => true, "img" => true, "input" => true, "link" => true,
-		"meta" => true, "source" => true, "track" => true, "wbr" => true
-	];
+	public static final VOID = [for (k in "area base br col embed hr img input link meta source track wbr".split(" ")) k => true];
 
 	// boolean attributes (present or absent)
-	public static final BOOLEAN = [
-		"allowfullscreen" => true, "async" => true, "autofocus" => true, "autoplay" => true, "checked" => true, "controls" => true, "default" => true,
-		"defer" => true, "disabled" => true, "formnovalidate" => true, "hidden" => true, "inert" => true, "ismap" => true, "itemscope" => true,
-		"loop" => true, "multiple" => true, "muted" => true, "nomodule" => true, "novalidate" => true, "open" => true, "playsinline" => true,
-		"readonly" => true, "required" => true, "reversed" => true, "selected" => true
-	];
+	public static final BOOLEAN = [for (k in ("allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate"
+		+ " hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected").split(" ")) k => true];
 
 	// names the DOM renderer sets as properties
-	public static final PROPERTIES = [
-		"value" => true, "checked" => true, "selected" => true, "muted" => true, "indeterminate" => true, "innerHTML" => true, "textContent" => true
-	];
+	public static final PROPERTIES = [for (k in "value checked selected muted indeterminate innerHTML textContent".split(" ")) k => true];
 
 	// SVG's own elements (made in its namespace; an element whose name both
 	// have, a, title, style or script, is SVG's when written svg:a)
-	public static final SVG = [
-		"svg" => true, "animate" => true, "animateMotion" => true, "animateTransform" => true, "circle" => true, "clipPath" => true, "defs" => true,
-		"desc" => true, "ellipse" => true, "feBlend" => true, "feColorMatrix" => true, "feComposite" => true, "feFlood" => true,
-		"feGaussianBlur" => true, "feMerge" => true, "feMergeNode" => true, "feOffset" => true, "filter" => true, "foreignObject" => true, "g" => true,
-		"image" => true, "line" => true, "linearGradient" => true, "marker" => true, "mask" => true, "path" => true, "pattern" => true,
-		"polygon" => true, "polyline" => true, "radialGradient" => true, "rect" => true, "stop" => true, "symbol" => true, "text" => true,
-		"textPath" => true, "tspan" => true, "use" => true
-	];
+	public static final SVG = [for (k in ("svg animate animateMotion animateTransform circle clipPath defs desc ellipse feBlend feColorMatrix"
+		+ " feComposite feFlood feGaussianBlur feMerge feMergeNode feOffset filter foreignObject g image line linearGradient marker"
+		+ " mask path pattern polygon polyline radialGradient rect stop symbol text textPath tspan use").split(" ")) k => true];
 
 	public static inline final SVG_NS = "http://www.w3.org/2000/svg";
 
 	// CSS properties whose numbers have no unit
-	static final UNITLESS = [
-		"opacity" => true, "z-index" => true, "flex" => true, "flex-grow" => true, "flex-shrink" => true, "font-weight" => true,
-		"line-height" => true, "order" => true, "zoom" => true, "orphans" => true, "widows" => true, "tab-size" => true, "column-count" => true,
-		"fill-opacity" => true, "stroke-opacity" => true, "stroke-width" => true, "aspect-ratio" => true
-	];
+	static final UNITLESS = [for (k in ("opacity z-index flex flex-grow flex-shrink font-weight line-height order zoom orphans widows tab-size"
+		+ " column-count fill-opacity stroke-opacity stroke-width aspect-ratio").split(" ")) k => true];
 
 	// a markup attribute's HTML name: class for className, for for htmlFor
 	public static inline function attributeName(name:String):String

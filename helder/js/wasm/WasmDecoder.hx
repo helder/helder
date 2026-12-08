@@ -7,18 +7,20 @@ import helder.js.wasm.WasmIr;
 import helder.js.wasm.WasmTypes;
 import hxmc.I64;
 
-private typedef ControlFrame = {
-	kind:Int, // 0=func, 1=block, 2=loop, 3=if
-	params:Array<Int>,
-	results:Array<Int>,
-	stackHeight:Int, // operand stack height at block entry (after popping params)
-	unreachable:Bool,
-	loopPc:Int, // valid for loop
-	ifBranchPc:Int, // OP_BR_IF_Z pc to patch to else/end
-	elseJumpPc:Int, // OP_JMP pc at end of then-branch to patch to end
-	hasElse:Bool,
-	endPatches:Array<Int>, // OP_JMP / OP_BR_IF / OP_BR_IF_Z pcs to patch to end
-	brTablePatches:Array<{btIdx:Int, slotIdx:Int}> // slotIdx == -1 means defaultTarget
+@:structInit
+private class ControlFrame {
+	public var kind:Int; // 0=func, 1=block, 2=loop, 3=if
+	public var params:Array<Int>;
+	public var results:Array<Int>;
+	public var stackHeight:Int; // operand stack height at block entry (after popping params)
+	public var unreachable:Bool;
+	public var loopPc:Int; // valid for loop
+	public var ifBranchPc:Int; // OP_BR_IF_Z pc to patch to else/end
+	public var elseJumpPc:Int; // OP_JMP pc at end of then-branch to patch to end
+	public var hasElse:Bool;
+	public var endPatches:Array<Int>; // OP_JMP / OP_BR_IF / OP_BR_IF_Z pcs to patch to end
+	// slotIdx == -1 means defaultTarget
+	public var brTablePatches:Array<{btIdx:Int, slotIdx:Int}>;
 }
 
 // Single-pass WebAssembly 1.0 + 2.0 binary decoder, strict validator, and

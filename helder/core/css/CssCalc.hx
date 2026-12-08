@@ -19,28 +19,26 @@ enum CssCalcNode {
 }
 
 // What is known when computing: lengths' relative units in px.
-typedef CssCalcContext = {
-	?fontSize:Float,
-	?rootFontSize:Float,
+@:structInit
+class CssCalcContext {
+	public var fontSize:Null<Float> = null;
+	public var rootFontSize:Null<Float> = null;
 	// (lh's and rlh's: the line height in px; null for normal)
-	?lineHeight:Float,
-	?rootLineHeight:Float,
-	?viewport:{width:Float, height:Float},
+	public var lineHeight:Null<Float> = null;
+	public var rootLineHeight:Null<Float> = null;
+	public var viewport:Null<{width:Float, height:Float}> = null;
 	// (cqw/cqi on inline-axis length properties resolve against the containing block's inline size)
-	?inlineContainer:Bool,
+	public var inlineContainer:Null<Bool> = null;
 	// (ex, ch, cap and ic: the first available font's; rex, rch, rcap, ric: the root's)
-	?metrics:CssFontMetrics,
-	?rootMetrics:CssFontMetrics,
+	public var metrics:Null<CssFontMetrics> = null;
+	public var rootMetrics:Null<CssFontMetrics> = null;
 	// (cqw, cqh, cqi, cqb, cqmin, cqmax: the nearest query containers' content box)
-	?container:{width:Float, height:Float}
+	public var container:Null<{width:Float, height:Float}> = null;
 }
 
 @:hxmc.memo
 class CssCalc {
-	public static final FUNCTIONS = [
-		"calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
-		"abs", "sign"
-	];
+	public static final FUNCTIONS = "calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign".split(" ");
 	// (base types: length, angle, time, frequency, resolution, flex, percent)
 	static inline var BASES = 7;
 	static inline var PERCENT = 6;
@@ -302,9 +300,9 @@ class CssCalc {
 	// Units to their canonical one where the conversion is fixed (lengths
 	// to px, angles to deg, times to s, frequencies to hz, resolutions to
 	// dppx); a context resolves relative lengths too.
-	public static function canonical(value:Float, unit:String, ?ctx:CssCalcContext):Null<{value:Float, unit:String}> {
+	public static function canonical(value:Float, unit:String, ?ctx:CssCalcContext):Null<CssQuantity> {
 		inline function to(f:Float, u:String)
-			return {value: value * f, unit: u};
+			return new CssQuantity(value * f, u);
 		return switch unit {
 			case "px" | "deg" | "s" | "hz" | "dppx" | "" | "%": {value: value, unit: unit};
 			case "cm": to(96 / 2.54, "px");
@@ -521,7 +519,7 @@ class CssCalc {
 		}
 	}
 
-	static final STRATEGIES = ["nearest", "up", "down", "to-zero", "line-width"];
+	static final STRATEGIES = "nearest up down to-zero line-width".split(" ");
 
 	// (round()'s strategy or clamp()'s none, not a channel)
 	static function keyword(n:CssCalcNode):Bool
@@ -659,5 +657,16 @@ private class Reader {
 		if (!isComma()) return false;
 		i++;
 		return true;
+	}
+}
+
+@:structInit
+class CssQuantity {
+	public final value:Float;
+	public final unit:String;
+
+	public function new(value, unit) {
+		this.value = value;
+		this.unit = unit;
 	}
 }

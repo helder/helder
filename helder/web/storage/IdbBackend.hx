@@ -19,39 +19,44 @@ enum abstract IdbDirection(Int) to Int {
 	var PrevUnique = 3;
 }
 
-typedef IdbStoreMeta = {
-	var id:Int;
-	var name:String;
-	var keyPath:Null<IdbKeyPath>;
-	var autoIncrement:Bool;
-	var nextKey:Int64;
+@:structInit
+class IdbStoreMeta {
+	public var id:Int;
+	public var name:String;
+	public var keyPath:Null<IdbKeyPath>;
+	public var autoIncrement:Bool;
+	public var nextKey:Int64;
 }
 
-typedef IdbIndexMeta = {
-	var id:Int;
-	var storeId:Int;
-	var name:String;
-	var keyPath:IdbKeyPath;
-	var unique:Bool;
-	var multiEntry:Bool;
+@:structInit
+class IdbIndexMeta {
+	public var id:Int;
+	public var storeId:Int;
+	public var name:String;
+	public var keyPath:IdbKeyPath;
+	public var unique:Bool;
+	public var multiEntry:Bool;
 }
 
-typedef IdbRecord = {
-	var key:Bytes;
-	var value:Bytes;
+@:structInit
+class IdbRecord {
+	public var key:Bytes;
+	public var value:Bytes;
 }
 
-typedef IdbIndexEntry = {
-	var indexKey:Bytes;
-	var primaryKey:Bytes;
-	var value:Null<Bytes>;
+@:structInit
+class IdbIndexEntry {
+	public var indexKey:Bytes;
+	public var primaryKey:Bytes;
+	public var value:Null<Bytes>;
 }
 
-typedef IdbRange = {
-	var lower:Null<Bytes>;
-	var upper:Null<Bytes>;
-	var lowerOpen:Bool;
-	var upperOpen:Bool;
+@:structInit
+class IdbRange {
+	public var lower:Null<Bytes>;
+	public var upper:Null<Bytes>;
+	public var lowerOpen:Bool;
+	public var upperOpen:Bool;
 }
 
 interface IdbBackend {
@@ -891,14 +896,15 @@ class SqliteIdbBackend implements IdbBackend {
 	}
 }
 
-private typedef MemSnapshot = {
-	var version:Int64;
-	var nextStoreId:Int;
-	var nextIndexId:Int;
-	var stores:Map<String, IdbStoreMeta>;
-	var indexes:Map<Int, Array<IdbIndexMeta>>;
-	var records:Map<Int, Array<IdbRecord>>;
-	var indexEntries:Map<Int, Array<{indexKey:Bytes, primaryKey:Bytes}>>;
+@:structInit
+private class MemSnapshot {
+	public var version:Int64;
+	public var nextStoreId:Int;
+	public var nextIndexId:Int;
+	public var stores:Map<String, IdbStoreMeta>;
+	public var indexes:Map<Int, Array<IdbIndexMeta>>;
+	public var records:Map<Int, Array<IdbRecord>>;
+	public var indexEntries:Map<Int, Array<{indexKey:Bytes, primaryKey:Bytes}>>;
 }
 
 class MemoryIdbBackend implements IdbBackend {

@@ -5,12 +5,13 @@ import haxe.io.Bytes;
 
 private typedef Fe = Array<Float>;
 
-private typedef Point = {
-	x:Fe,
-	y:Fe,
-	z:Fe,
-	t:Fe
-};
+@:structInit
+private class Point {
+	public var x:Fe;
+	public var y:Fe;
+	public var z:Fe;
+	public var t:Fe;
+}
 
 // Pure-Haxe RFC 7748 (X25519) and RFC 8032 (Ed25519) over GF(2^255 - 19).
 // Field elements use 16 limbs of 16 bits in IEEE-754 Float (exact up to 2^53),

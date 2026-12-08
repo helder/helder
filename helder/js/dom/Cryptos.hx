@@ -19,8 +19,9 @@ import helder.web.crypto.SubtleCrypto;
 // programs using only crypto.getRandomValues / crypto.randomUUID link none of it.
 @:access(helder.js.Builtins)
 class Cryptos {
-	static final ALGO_SCALAR_FIELDS = ["name", "hash", "namedCurve", "modulusLength", "length", "tagLength", "saltLength", "iterations", "outputLength", "public"];
-	static final ALGO_BINARY_FIELDS = ["iv", "counter", "additionalData", "label", "salt", "info", "publicExponent", "customization", "functionName", "context", "secret", "nonce"];
+	static final ALGO_SCALAR_FIELDS = "name hash namedCurve modulusLength length tagLength saltLength iterations outputLength public".split(" ");
+	static final ALGO_BINARY_FIELDS = ("iv counter additionalData label salt info publicExponent customization functionName context"
+		+ " secret nonce").split(" ");
 
 	static function isDetachedBufferSource(v:Dynamic):Bool {
 		if (Std.isOfType(v, JsBuffer)) return (v : JsBuffer).data == null;

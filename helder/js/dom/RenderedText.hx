@@ -12,7 +12,7 @@ import helder.engine.dom.Text;
 // collapsed as its styles say, what isn't displayed left out; an element
 // not rendered is its textContent.
 class RenderedText {
-	static final REPLACED = ["audio", "canvas", "iframe", "img", "input", "meter", "object", "progress", "textarea", "video"];
+	static final REPLACED = "audio canvas iframe img input meter object progress textarea video".split(" ");
 
 	final out = new StringBuf();
 	// (a collapsed space, and the line breaks blocks ask for, written before the next text)

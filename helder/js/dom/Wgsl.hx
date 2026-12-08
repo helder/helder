@@ -4,69 +4,78 @@ import helder.gfx.ShaderBinding;
 import helder.gfx.ShaderCode;
 import helder.gfx.Stage;
 
-typedef WgslBinding = {
-	final group:Int;
-	final binding:Int;
-	final slot:Int;
-	final name:String;
-	final kind:BindingKind;
-	final isTexSampler:Bool;
-	final isSamplerOnly:Bool;
+@:structInit
+class WgslBinding {
+	public final group:Int;
+	public final binding:Int;
+	public final slot:Int;
+	public final name:String;
+	public final kind:BindingKind;
+	public final isTexSampler:Bool;
+	public final isSamplerOnly:Bool;
 }
 
-typedef WgslResult = {
-	final code:ShaderCode;
-	final bindings:Array<WgslBinding>;
-	final entryPoint:String;
-	final workgroupSize:Array<Int>;
-	final stage:Stage;
+@:structInit
+class WgslResult {
+	public final code:ShaderCode;
+	public final bindings:Array<WgslBinding>;
+	public final entryPoint:String;
+	public final workgroupSize:Array<Int>;
+	public final stage:Stage;
 }
 
-private typedef WAttr = {
-	final name:String;
-	final args:Array<String>;
+@:structInit
+private class WAttr {
+	public final name:String;
+	public final args:Array<String>;
 }
 
-private typedef WField = {
-	final attrs:Array<WAttr>;
-	final name:String;
-	final type:WType;
+@:structInit
+private class WField {
+	public final attrs:Array<WAttr>;
+	public final name:String;
+	public final type:WType;
 }
 
-private typedef WStruct = {
-	final name:String;
-	final fields:Array<WField>;
+@:structInit
+private class WStruct {
+	public final name:String;
+	public final fields:Array<WField>;
 }
 
-private typedef WGlobalVar = {
-	final attrs:Array<WAttr>;
-	final space:String; // "uniform", "storage", "private", "workgroup", "" (handle)
-	final access:String; // "read", "read_write", ""
-	final name:String;
-	final type:WType;
-	final init:Null<WExpr>;
-	final isConst:Bool;
+@:structInit
+private class WGlobalVar {
+	public final attrs:Array<WAttr>;
+	public final space:String; // "uniform", "storage", "private", "workgroup", "" (handle)
+	public final access:String; // "read", "read_write", ""
+	public final name:String;
+	public final type:WType;
+	public final init:Null<WExpr>;
+	public final isConst:Bool;
 }
 
-private typedef WParam = {
-	final attrs:Array<WAttr>;
-	final name:String;
-	final type:WType;
+@:structInit
+private class WParam {
+	public final attrs:Array<WAttr>;
+	public final name:String;
+	public final type:WType;
 }
 
-private typedef WFunc = {
-	final attrs:Array<WAttr>;
-	final name:String;
-	final params:Array<WParam>;
-	final retAttrs:Array<WAttr>;
-	final retType:Null<WType>;
-	final body:Array<WStmt>;
+@:structInit
+private class WFunc {
+	public final attrs:Array<WAttr>;
+	public final name:String;
+	public final params:Array<WParam>;
+	public final retAttrs:Array<WAttr>;
+	public final retType:Null<WType>;
+	public final body:Array<WStmt>;
 }
 
-private typedef WType = {
-	final name:String;
-	final args:Array<WType>;
-	final size:Int; // for array<T, N>, -1 if unsized
+@:structInit
+private class WType {
+	public final name:String;
+	public final args:Array<WType>;
+	public final size:Int; // for array<T, N>, -1 if unsized
 }
 
 private enum WStmt {
@@ -104,9 +113,10 @@ private enum TokKind {
 	TEof;
 }
 
-private typedef Tok = {
-	final kind:TokKind;
-	final text:String;
+@:structInit
+private class Tok {
+	public final kind:TokKind;
+	public final text:String;
 }
 
 // Pragmatic WGSL -> MSL / GLSL / HLSL translator for WebGPU shaders on helder/gfx.

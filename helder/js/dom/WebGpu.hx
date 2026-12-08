@@ -1043,12 +1043,13 @@ class GpuPipelineLayout {
 	public function new(label:String) this.label = label;
 }
 
-typedef GpuBindEntry = {
-	buffer:Null<GpuBuffer>,
-	offset:Int,
-	size:Int,
-	view:Null<GpuTextureView>,
-	sampler:Null<GpuSampler>
+@:structInit
+class GpuBindEntry {
+	public var buffer:Null<GpuBuffer>;
+	public var offset:Int;
+	public var size:Int;
+	public var view:Null<GpuTextureView>;
+	public var sampler:Null<GpuSampler>;
 }
 
 class GpuBindGroup {

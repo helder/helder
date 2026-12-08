@@ -472,11 +472,8 @@ class SelectorParser {
 		"popover-open" => ElementState.POPOVER_OPEN
 	];
 
-	static final NEVER = [
-		"visited", "local-link", "target-within", "current", "past", "future", "playing", "paused", "seeking", "buffering", "stalled", "muted",
-		"volume-locked", "autofill", "in-range", "out-of-range", "user-valid", "user-invalid", "blank", "fullscreen",
-		"picture-in-picture", "open", "closed"
-	];
+	static final NEVER = ("visited local-link target-within current past future playing paused seeking buffering stalled muted"
+		+ " volume-locked autofill in-range out-of-range user-valid user-invalid blank fullscreen picture-in-picture open closed").split(" ");
 
 	static final LEGACY:Map<String, CssPseudoElement> = ["before" => Before, "after" => After, "first-line" => FirstLine, "first-letter" => FirstLetter];
 

@@ -83,7 +83,7 @@ class PageAgent {
 		if (title != null && title != "") t.title = title;
 		Agent.changed(t);
 		Agent.event("Page.loadEventFired", {timestamp: haxe.Timer.stamp()}, t);
-		for (n in ["load", "networkAlmostIdle", "networkIdle", "firstPaint", "firstContentfulPaint", "firstMeaningfulPaint"]) lifecycle(t, n);
+		for (n in "load networkAlmostIdle networkIdle firstPaint firstContentfulPaint firstMeaningfulPaint".split(" ")) lifecycle(t, n);
 		Agent.event("Page.frameStoppedLoading", {frameId: t.id}, t);
 	}
 
@@ -115,7 +115,7 @@ class PageAgent {
 		t.title = w.window.title ?? t.url;
 		Agent.changed(t);
 		Agent.event("Page.loadEventFired", {timestamp: haxe.Timer.stamp()}, t);
-		for (n in ["load", "networkAlmostIdle", "networkIdle", "firstPaint", "firstContentfulPaint", "firstMeaningfulPaint"]) lifecycle(t, n);
+		for (n in "load networkAlmostIdle networkIdle firstPaint firstContentfulPaint firstMeaningfulPaint".split(" ")) lifecycle(t, n);
 		Agent.event("Page.frameStoppedLoading", {frameId: t.id}, t);
 	}
 
@@ -135,7 +135,7 @@ class PageAgent {
 			mimeType: "text/html", secureContextType: "Secure", crossOriginIsolatedContextType: "NotIsolated", gatedAPIFeatures: []};
 	}
 
-	static function targetOf(s:Session):{target:Target, page:helder.engine.ui.Page, window:Null<UiWindow>, headless:Null<HeadlessTarget>} {
+	static function targetOf(s:Session):PageTarget {
 		var t = s.target ?? Agent.list()[0];
 		if (t != null) {
 			var w:Null<UiWindow> = Std.downcast(t.host, UiWindow);
@@ -151,13 +151,15 @@ class PageAgent {
 		installed = true;
 		// (Network there before the first request: a client enables it on a blank page)
 		helder.web.devtools.NetworkAgent.install();
-		for (m in ["Page.setLifecycleEventsEnabled", "Page.bringToFront", "Page.setBypassCSP", "Page.setInterceptFileChooserDialog", "Page.setAdBlockingEnabled",
-			"Page.stopLoading", "Page.setFontFamilies", "Page.setFontSizes", "Page.setDownloadBehavior", "Page.setPrerenderingAllowed", "Page.setWebLifecycleState",
-			"Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia",
-			"Emulation.setFocusEmulationEnabled", "Emulation.setDefaultBackgroundColorOverride", "Emulation.setScriptExecutionDisabled",
-			"Emulation.setEmitTouchEventsForMouse", "Emulation.setUserAgentOverride", "Emulation.setLocaleOverride", "Emulation.setTimezoneOverride",
-			"Emulation.setEmulatedVisionDeficiency", "Emulation.setAutoDarkModeOverride", "Emulation.setGeolocationOverride", "Emulation.setIdleOverride",
-			"Emulation.setCPUThrottlingRate", "Input.setIgnoreInputEvents", "Input.setInterceptDrags", "Accessibility.enable", "Accessibility.disable"])
+		for (m in ("Page.setLifecycleEventsEnabled Page.bringToFront Page.setBypassCSP Page.setInterceptFileChooserDialog"
+			+ " Page.setAdBlockingEnabled Page.stopLoading Page.setFontFamilies Page.setFontSizes Page.setDownloadBehavior"
+			+ " Page.setPrerenderingAllowed Page.setWebLifecycleState Emulation.setDeviceMetricsOverride"
+			+ " Emulation.clearDeviceMetricsOverride Emulation.setTouchEmulationEnabled Emulation.setEmulatedMedia"
+			+ " Emulation.setFocusEmulationEnabled Emulation.setDefaultBackgroundColorOverride Emulation.setScriptExecutionDisabled"
+			+ " Emulation.setEmitTouchEventsForMouse Emulation.setUserAgentOverride Emulation.setLocaleOverride"
+			+ " Emulation.setTimezoneOverride Emulation.setEmulatedVisionDeficiency Emulation.setAutoDarkModeOverride"
+			+ " Emulation.setGeolocationOverride Emulation.setIdleOverride Emulation.setCPUThrottlingRate Input.setIgnoreInputEvents"
+			+ " Input.setInterceptDrags Accessibility.enable Accessibility.disable").split(" "))
 			Agent.handle(m, (_, _) -> Agent.ok());
 		Agent.handle("Page.enable", (_, _) -> Agent.ok());
 		Agent.handle("Page.getFrameTree", (_, s) -> {frameTree: {frame: frame(s.target ?? Agent.list()[0]), childFrames: []}});
@@ -476,4 +478,12 @@ private class HeadlessTarget {
 		this.reload = reload;
 		this.capture = capture;
 	}
+}
+
+@:structInit
+private class PageTarget {
+	public var target:Target;
+	public var page:helder.engine.ui.Page;
+	public var window:Null<UiWindow>;
+	public var headless:Null<HeadlessTarget>;
 }

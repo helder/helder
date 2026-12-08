@@ -49,7 +49,7 @@ class SiteProcess {
 	final pages = new Map<Int, PageCallbacks>();
 	final frameDir:String;
 	final reportsDir:String;
-	final writeQueue:Array<{msg:Null<Dynamic>, bytes:Null<Bytes>}> = [];
+	final writeQueue:Array<Outgoing> = [];
 	final recentErrors:Array<String> = [];
 	final recentStderr:Array<String> = [];
 
@@ -561,4 +561,10 @@ class SiteProcess {
 			sys.FileSystem.deleteDirectory(dir);
 		} catch (_:Dynamic) {}
 	}
+}
+
+@:structInit
+private class Outgoing {
+	public var msg:Null<Dynamic>;
+	public var bytes:Null<Bytes>;
 }

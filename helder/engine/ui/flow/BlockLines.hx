@@ -232,7 +232,7 @@ class BlockLines {
 		}
 	}
 
-	public function intrinsic(block:Box, space:Space):{min:Float, max:Float} {
+	public function intrinsic(block:Box, space:Space):BlockFlow.ContentSizes {
 		var bs = block.style.model();
 		var bpy = BlockFlow.fixed(bs.padding[0]) + BlockFlow.fixed(bs.padding[2]) + bs.border[0] + bs.border[2];
 		var bh = BlockFlow.size(bs.height, space.height, bs.borderBox, bpy);
@@ -281,8 +281,8 @@ class BlockLines {
 		return changed;
 	}
 
-	static function floatStatics(l:InlineLayout):Array<{item:Int, y:Float, leading:Bool, bottom:Float, line:Int}> {
-		var out = [];
+	static function floatStatics(l:InlineLayout):Array<FloatStatic> {
+		var out:Array<FloatStatic> = [];
 		for (line in 0...l.lines) {
 			var start = l.lineFragmentStart(line), end = l.lineFragmentEnd(line);
 			var first = l.content.items;
@@ -1115,4 +1115,13 @@ private class Lay {
 		c.quirks = from.quirks;
 		return c;
 	}
+}
+
+@:structInit
+private class FloatStatic {
+	public var item:Int;
+	public var y:Float;
+	public var leading:Bool;
+	public var bottom:Float;
+	public var line:Int;
 }

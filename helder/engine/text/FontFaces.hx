@@ -245,7 +245,11 @@ class FontFaceDescriptors {
 		return a <= b ? {min: a, max: b} : {min: b, max: a};
 }
 
-typedef Range = {min:Float, max:Float}
+@:structInit
+class Range {
+	public var min:Float;
+	public var max:Float;
+}
 
 enum abstract FontFaceStyle(Int) {
 	var Normal;

@@ -12,9 +12,7 @@ using StringTools;
 // helder.engine.css tokenizer or parser.
 class GridTerms {
 	// (the grammar's keywords: the rest names, idents)
-	static final KEYWORDS = [
-		"auto", "none", "min-content", "max-content", "span", "dense", "row", "column", "auto-fill", "auto-fit", "subgrid", "masonry"
-	];
+	static final KEYWORDS = "auto none min-content max-content span dense row column auto-fill auto-fit subgrid masonry".split(" ");
 
 	// A track list (grid-template-rows and -columns, grid-auto-rows and -columns).
 	public static function tracks(s:String):Array<CssTerm>

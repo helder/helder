@@ -711,28 +711,8 @@ class Nodes {
 		}
 		iface("HTMLAudioElement", "HTMLMediaElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLAudioElement"));
 		iface("HTMLVideoElement", "HTMLMediaElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLVideoElement"));
-		function reflectAs(p:JsObject, prop:String, attrName:String)
-			attr(p, prop, t -> element(t).getAttribute(attrName) ?? "", (t, v) -> element(t).setAttribute(attrName, str(v)));
-		function reflectBool(p:JsObject, prop:String, attrName:String)
-			attr(p, prop, t -> element(t).hasAttribute(attrName), (t, v) -> if (bool(v)) element(t).setAttribute(attrName, "") else element(t).removeAttribute(attrName));
-		function reflectUint(p:JsObject, prop:String, attrName:String, def = 0)
-			attr(p, prop, t -> {
-				var v = Std.parseInt(element(t).getAttribute(attrName) ?? "");
-				return int(v == null || v < 0 ? def : v);
-			}, (t, v) -> element(t).setAttribute(attrName, Std.string(ulong(v))));
-		function reflectInt(p:JsObject, prop:String, attrName:String, def = 0)
-			attr(p, prop, t -> {
-				var v = Std.parseInt(element(t).getAttribute(attrName) ?? "");
-				return int(v == null ? def : v);
-			}, (t, v) -> element(t).setAttribute(attrName, Std.string(long(v))));
+		Reflections.define(Reflections.PLAIN);
 		var img = proto("HTMLImageElement");
-		for (k in ["name", "alt", "src", "srcset", "sizes", "decoding", "loading"]) reflect(img, k);
-		reflectAs(img, "useMap", "usemap");
-		reflectAs(img, "referrerPolicy", "referrerpolicy");
-		reflectAs(img, "crossOrigin", "crossorigin");
-		reflectBool(img, "isMap", "ismap");
-		reflectUint(img, "width", "width");
-		reflectUint(img, "height", "height");
 		attr(img, "naturalWidth", t -> {
 			var v = Std.parseInt(element(t).getAttribute("width") ?? "");
 			return int(v != null && v > 0 ? v : 0);
@@ -757,84 +737,14 @@ class Nodes {
 			return wrap(el);
 		});
 		if (origImgCtor != null) img.setOwn("constructor", origImgCtor, Attr.HIDDEN);
-		var srcEl = proto("HTMLSourceElement");
-		for (k in ["src", "type", "srcset", "sizes", "media"]) reflect(srcEl, k);
-		reflectUint(srcEl, "width", "width");
-		reflectUint(srcEl, "height", "height");
-		var areaEl = proto("HTMLAreaElement");
-		for (k in ["alt", "coords", "shape", "target", "download", "ping", "rel"]) reflect(areaEl, k);
-		var anchorEl = proto("HTMLAnchorElement");
-		for (k in ["target", "download", "ping", "rel", "hreflang", "type"]) reflect(anchorEl, k);
-		reflectAs(anchorEl, "referrerPolicy", "referrerpolicy");
-		reflect(proto("HTMLQuoteElement"), "cite");
-		var modEl = proto("HTMLModElement");
-		reflect(modEl, "cite");
-		reflectAs(modEl, "dateTime", "datetime");
-		var cellEl = proto("HTMLTableCellElement");
-		for (k in ["headers", "scope", "abbr"]) reflect(cellEl, k);
-		reflectUint(cellEl, "colSpan", "colspan", 1);
-		reflectUint(cellEl, "rowSpan", "rowspan", 1);
-		reflectUint(proto("HTMLTableColElement"), "span", "span", 1);
-		var detailsEl = proto("HTMLDetailsElement");
-		reflectBool(detailsEl, "open", "open");
-		reflect(detailsEl, "name");
-		var linkEl = proto("HTMLLinkElement");
-		for (k in ["href", "rel", "as", "media", "type", "integrity"]) reflect(linkEl, k);
-		reflectAs(linkEl, "crossOrigin", "crossorigin");
-		reflectAs(linkEl, "referrerPolicy", "referrerpolicy");
-		reflectBool(linkEl, "disabled", "disabled");
-		var metaEl = proto("HTMLMetaElement");
-		for (k in ["name", "content", "media"]) reflect(metaEl, k);
-		reflectAs(metaEl, "httpEquiv", "http-equiv");
-		reflectAs(proto("HTMLTimeElement"), "dateTime", "datetime");
-		reflect(proto("HTMLDataElement"), "value");
-		reflectInt(proto("HTMLLIElement"), "value", "value");
-		var olEl = proto("HTMLOListElement");
-		reflectBool(olEl, "reversed", "reversed");
-		reflectInt(olEl, "start", "start", 1);
-		reflect(olEl, "type");
-		reflect(proto("HTMLMapElement"), "name");
 		var scriptEl = proto("HTMLScriptElement");
-		for (k in ["src", "type", "integrity", "charset", "event", "nonce"]) reflect(scriptEl, k);
-		reflectAs(scriptEl, "crossOrigin", "crossorigin");
-		reflectAs(scriptEl, "referrerPolicy", "referrerpolicy");
-		reflectAs(scriptEl, "htmlFor", "for");
-		reflectBool(scriptEl, "async", "async");
-		reflectBool(scriptEl, "defer", "defer");
-		reflectBool(scriptEl, "noModule", "nomodule");
 		attr(scriptEl, "text", t -> element(t).textContent ?? "", (t, v) -> element(t).textContent = v == null ? "" : str(v));
 		var scriptCtor:JsObject = Builtins.globals.get("HTMLScriptElement");
 		if (scriptCtor != null) op(scriptCtor, "supports", 1, (_, a) -> {
 			var t = str(arg(a, 0));
 			return t == "classic" || t == "module" || t == "importmap";
 		});
-		var styleEl = proto("HTMLStyleElement");
-		reflect(styleEl, "media");
-		reflectBool(styleEl, "disabled", "disabled");
-		var trackEl = proto("HTMLTrackElement");
-		for (k in ["kind", "src", "srclang", "label"]) reflect(trackEl, k);
-		reflectBool(trackEl, "default", "default");
-		var mediaEl = proto("HTMLMediaElement");
-		for (k in ["src", "preload"]) reflect(mediaEl, k);
-		reflectAs(mediaEl, "crossOrigin", "crossorigin");
-		reflectBool(mediaEl, "autoplay", "autoplay");
-		reflectBool(mediaEl, "loop", "loop");
-		reflectBool(mediaEl, "controls", "controls");
-		reflectBool(mediaEl, "defaultMuted", "muted");
-		var videoEl = proto("HTMLVideoElement");
-		reflectUint(videoEl, "width", "width");
-		reflectUint(videoEl, "height", "height");
-		reflect(videoEl, "poster");
-		reflectBool(videoEl, "playsInline", "playsinline");
 		Media.setup();
-		var iframeEl = proto("HTMLIFrameElement");
-		for (k in ["src", "srcdoc", "name", "allow", "width", "height", "loading"]) reflect(iframeEl, k);
-		reflectAs(iframeEl, "referrerPolicy", "referrerpolicy");
-		reflectBool(iframeEl, "allowFullscreen", "allowfullscreen");
-		var embedEl = proto("HTMLEmbedElement");
-		for (k in ["src", "type", "width", "height"]) reflect(embedEl, k);
-		var objectEl = proto("HTMLObjectElement");
-		for (k in ["data", "type", "name", "width", "height"]) reflect(objectEl, k);
 		function tokenListAttr(p:JsObject, prop:String, attrName:String) {
 			var slot = "\x00" + prop;
 			function listOf(t:Dynamic):Dynamic {
@@ -1131,7 +1041,7 @@ class Nodes {
 		attr(tw, "whatToShow", t -> u32(walker(t).whatToShow));
 		attr(tw, "filter", t -> walker(t).given);
 		attr(tw, "currentNode", t -> wrap(walker(t).currentNode), (t, v) -> walker(t).currentNode = nodeArg(v));
-		for (name in ["parentNode", "firstChild", "lastChild", "previousSibling", "nextSibling", "previousNode", "nextNode"]) op(tw, name, 0, (t, _) -> {
+		for (name in "parentNode firstChild lastChild previousSibling nextSibling previousNode nextNode".split(" ")) op(tw, name, 0, (t, _) -> {
 			var w = walker(t);
 			return wrap(switch name {
 				case "parentNode": w.parentNode();
@@ -1169,16 +1079,12 @@ class Nodes {
 		op(impl, "hasFeature", 0, (t, _) -> true);
 	}
 
-	public static final ARIA_STRINGS = [
-		"role", "ariaAtomic", "ariaAutoComplete", "ariaBrailleLabel", "ariaBrailleRoleDescription", "ariaBusy",
-		"ariaChecked", "ariaColCount", "ariaColIndex", "ariaColIndexText", "ariaColSpan", "ariaCurrent",
-		"ariaDescription", "ariaDisabled", "ariaExpanded", "ariaHasPopup", "ariaHidden", "ariaInvalid",
-		"ariaKeyShortcuts", "ariaLabel", "ariaLevel", "ariaLive", "ariaModal", "ariaMultiLine",
-		"ariaMultiSelectable", "ariaOrientation", "ariaPlaceholder", "ariaPosInSet", "ariaPressed",
-		"ariaReadOnly", "ariaRelevant", "ariaRequired", "ariaRoleDescription", "ariaRowCount", "ariaRowIndex",
-		"ariaRowIndexText", "ariaRowSpan", "ariaSelected", "ariaSetSize", "ariaSort", "ariaValueMax",
-		"ariaValueMin", "ariaValueNow", "ariaValueText"
-	];
+	public static final ARIA_STRINGS = ("role ariaAtomic ariaAutoComplete ariaBrailleLabel ariaBrailleRoleDescription ariaBusy"
+		+ " ariaChecked ariaColCount ariaColIndex ariaColIndexText ariaColSpan ariaCurrent ariaDescription ariaDisabled ariaExpanded"
+		+ " ariaHasPopup ariaHidden ariaInvalid ariaKeyShortcuts ariaLabel ariaLevel ariaLive ariaModal ariaMultiLine"
+		+ " ariaMultiSelectable ariaOrientation ariaPlaceholder ariaPosInSet ariaPressed ariaReadOnly ariaRelevant ariaRequired"
+		+ " ariaRoleDescription ariaRowCount ariaRowIndex ariaRowIndexText ariaRowSpan ariaSelected ariaSetSize ariaSort ariaValueMax"
+		+ " ariaValueMin ariaValueNow ariaValueText").split(" ");
 
 	public static final ARIA_ELEMENT_LISTS = [
 		["ariaControlsElements", "aria-controls"],
@@ -1539,7 +1445,7 @@ class Nodes {
 
 	// (forEach, entries, keys, values and iteration: Array.prototype's, as WebIDL's value iterators are)
 	static function iterable(p:JsObject) {
-		for (name in ["entries", "keys", "values", "forEach"]) p.setOwn(name, getNamed(Builtins.ArrayProto, name), 0);
+		for (name in "entries keys values forEach".split(" ")) p.setOwn(name, getNamed(Builtins.ArrayProto, name), 0);
 		p.setOwn(Symbols.iterator, getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
 	}
 

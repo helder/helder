@@ -563,7 +563,7 @@ class Frames {
 	static inline function normalizeScrollNum(v:Float):Float
 		return Math.isFinite(v) ? v : 0.0;
 
-	static function parseScrollArgs(a:Array<Dynamic>, relative:Bool):Null<{hasX:Bool, x:Float, hasY:Bool, y:Float, behavior:String}> {
+	static function parseScrollArgs(a:Array<Dynamic>, relative:Bool):Null<ScrollArgs> {
 		if (a.length == 0) return null;
 		if (a.length == 1) {
 			var v = a[0];
@@ -1975,4 +1975,19 @@ class MediaChange extends Event {
 		this.media = media;
 		this.matches = matches;
 	}
+}
+
+@:structInit
+private class ScrollPoint {
+	public var x:Float;
+	public var y:Float;
+}
+
+@:structInit
+private class ScrollArgs {
+	public var hasX:Bool;
+	public var x:Float;
+	public var hasY:Bool;
+	public var y:Float;
+	public var behavior:String;
 }

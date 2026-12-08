@@ -10,7 +10,8 @@ using Lambda;
 // inset(), two shapes of a kind brought to the same arguments to
 // interpolate, mask's shorthand.
 class CssClipMask {
-	static final MASK = ["mask-image", "mask-position-x", "mask-position-y", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode"];
+	static final MASK = ("mask-image mask-position-x mask-position-y mask-size mask-repeat mask-origin mask-clip mask-composite"
+		+ " mask-mode").split(" ");
 
 	// clip-path's specified value in its shortest form: the box border-box left out after a shape.
 	public static function canonical(terms:Array<CssTerm>):Array<CssTerm> {

@@ -393,7 +393,7 @@ class ClipMask implements ClipMasks {
 		numbers.push(own ? bp.svgEpoch : b.svg == null ? -2 : -1);
 	}
 
-	static final REFERS = ["fill", "stroke", "clip-path", "mask", "filter", "style", "href", "xlink:href"];
+	static final REFERS = "fill stroke clip-path mask filter style href xlink:href".split(" ");
 	static final PENDING = {};
 	// (a box that paints by more than its style, its size and its glyphs: an empty or collapsed cell, a marker outside)
 	static inline var OWN = Box.EMPTY | Box.COLLAPSED | Box.OUTSIDE;

@@ -18,7 +18,12 @@ import helder.js.eval.Scripts;
 
 using StringTools;
 
-private typedef Property = {name:String, value:Dynamic, attr:Int};
+@:structInit
+private class Property {
+	public var name:String;
+	public var value:Dynamic;
+	public var attr:Int;
+}
 private typedef Saved = {object:JsObject, properties:Array<Property>, names:Map<String, Bool>};
 
 enum abstract ScriptKind(Int) {
@@ -66,7 +71,7 @@ class Realm {
 			var o:JsObject = v;
 			if (o.locked || seen.exists(o) || o == Dom.document?.script) return;
 			seen.set(o, true);
-			var properties = [], names = new Map();
+			var properties:Array<Property> = [], names = new Map();
 			for (k in o.ownNames() ?? []) {
 				properties.push({name: k, value: o.getOwn(k), attr: o.attr(k)});
 				names.set(k, true);

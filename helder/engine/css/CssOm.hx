@@ -1329,7 +1329,7 @@ class CssOmGroupingRule extends CssOmRule {
 					throw new DOMException('Cannot insert @$n rule inside a grouping rule.', "HierarchyRequestError");
 			case _:
 		}
-		var ns = parentStyleSheet != null ? parentStyleSheet.namespaces : {prefixes: new Map()};
+		var ns:CssNamespaces = parentStyleSheet != null ? parentStyleSheet.namespaces : {prefixes: new Map()};
 		var isConstructed = parentStyleSheet != null && parentStyleSheet.constructed;
 		var parsed = CssOm.parseRule(raw, parentStyleSheet, this, ns, isConstructed);
 		if (parsed == null)

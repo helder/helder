@@ -418,9 +418,19 @@ class XPath {
 	}
 }
 
-typedef Context = {node:Node, position:Int, size:Int}
+@:structInit
+class Context {
+	public var node:Node;
+	public var position:Int;
+	public var size:Int;
+}
 
-typedef Step = {axis:String, test:Test, preds:Array<Expr>}
+@:structInit
+class Step {
+	public var axis:String;
+	public var test:Test;
+	public var preds:Array<Expr>;
+}
 
 enum Value {
 	Nodes(n:Array<Node>);
@@ -457,8 +467,8 @@ private class Parser {
 	final resolve:Null<String->Null<String>>;
 	var at = 0;
 
-	static final AXES = ["ancestor", "ancestor-or-self", "attribute", "child", "descendant", "descendant-or-self", "following", "following-sibling",
-		"namespace", "parent", "preceding", "preceding-sibling", "self"];
+	static final AXES = ("ancestor ancestor-or-self attribute child descendant descendant-or-self following following-sibling namespace"
+		+ " parent preceding preceding-sibling self").split(" ");
 
 	public function new(text:String, resolve) {
 		this.resolve = resolve;

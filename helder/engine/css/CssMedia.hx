@@ -11,22 +11,23 @@ using StringTools;
 // What @media and media="" queries are evaluated against: a printed page.
 // width and height: the page's (px; the viewport's for vw and vh too),
 // resolution in dppx; color: bits per component (0: monochrome).
-typedef CssMediaContext = {
-	type:String,
-	width:Float,
-	height:Float,
-	?resolution:Float,
-	?color:Int,
+@:structInit
+class CssMediaContext {
+	public var type:String;
+	public var width:Float;
+	public var height:Float;
+	public var resolution:Null<Float> = null;
+	public var color:Null<Int> = null;
 	// prefers-color-scheme's: light (the default) or dark
-	?scheme:String,
+	public var scheme:Null<String> = null;
 	// the device's input and the user's preferences (null: a printed page's, no hover, no pointer, no preference)
-	?prefs:CssMediaPrefs,
+	public var prefs:Null<CssMediaPrefs> = null;
 	// (what a query's relative lengths are against: a query container's, else the initial font's)
-	?calc:CssCalcContext,
+	public var calc:Null<CssCalcContext> = null;
 	// (a query container's custom property: whether it has the value, null any)
-	?declared:(name:String, value:Null<Array<CssValue>>) -> Bool,
+	public var declared:Null<(name:String, value:Null<Array<CssValue>>) -> Bool> = null;
 	// (a style range's operand as a number and its type, a custom property's the container's)
-	?numeric:(value:Array<CssValue>) -> Null<{value:Float, unit:String}>
+	public var numeric:Null<(value:Array<CssValue>) -> Null<CssQuantity>> = null;
 }
 
 // What a window's device and settings say (Media Queries 4 §7, 5 §6): its
@@ -116,7 +117,7 @@ class CssMedia {
 
 	// The queries against a container: its content box, its font, its custom properties.
 	public function within(width:Float, height:Float, ?calc:CssCalcContext, ?declared:(name:String, value:Null<Array<CssValue>>) -> Bool,
-			?numeric:(value:Array<CssValue>) -> Null<{value:Float, unit:String}>):Bool
+			?numeric:(value:Array<CssValue>) -> Null<CssQuantity>):Bool
 		return matches({type: CONTAINER, width: width, height: height, calc: calc, declared: declared, numeric: numeric});
 
 	// An empty list matches everything.
@@ -276,8 +277,8 @@ class CssMedia {
 		if (a == "=" || a.charAt(0) != b.charAt(0)) throw new Bad();
 
 	// (operators are delims, `<=` two of them)
-	static function split_(items:Array<CssValue>):Array<{?op:String, ?value:Array<CssValue>}> {
-		var parts:Array<{?op:String, ?value:Array<CssValue>}> = [], k = 0;
+	static function split_(items:Array<CssValue>):Array<RangePart> {
+		var parts:Array<RangePart> = [], k = 0;
 		while (k < items.length) {
 			var op = delim(items[k]);
 			if (op == "<" || op == ">" || op == "=") {
@@ -628,4 +629,10 @@ private class Reader {
 		space();
 		if (!done()) throw new Bad();
 	}
+}
+
+@:structInit
+private class RangePart {
+	public var op:Null<String> = null;
+	public var value:Null<Array<CssValue>> = null;
 }

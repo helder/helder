@@ -177,7 +177,7 @@ class DocumentChanges implements DomObserver {
 		// (ReplacedContent.set: the content drawn in its place)
 		"helder-replaced"]) k => true];
 
-	static final SHEET_ATTRIBUTES = ["media" => true, "href" => true, "rel" => true, "type" => true, "disabled" => true];
+	static final SHEET_ATTRIBUTES = [for (k in "media href rel type disabled".split(" ")) k => true];
 
 	function sheetChanged(n:Node) {
 		var root = Slots.rootShadow(n);
@@ -203,22 +203,12 @@ class DocumentChanges implements DomObserver {
 		return false;
 	}
 
-	static final STYLED = [
-		"class" => true, "id" => true, "style" => true, "title" => true, "href" => true, "role" => true, "tabindex" => true,
-		"lang" => true, "dir" => true, "hidden" => true, "part" => true, "exportparts" => true,
-		"for" => true, "name" => true, "target" => true, "rel" => true, "alt" => true, "download" => true,
-		"autocomplete" => true, "autofocus" => true, "spellcheck" => true, "contenteditable" => true, "draggable" => true,
-		"translate" => true, "accesskey" => true, "inputmode" => true, "enterkeyhint" => true, "novalidate" => true,
-		"action" => true, "method" => true, "enctype" => true, "accept" => true, "pattern" => true, "maxlength" => true,
-		"minlength" => true, "required" => true, "wrap" => true, "decoding" => true, "crossorigin" => true,
-		"referrerpolicy" => true, "integrity" => true, "async" => true, "defer" => true, "nonce" => true,
-		"itemprop" => true, "itemscope" => true, "itemtype" => true, "property" => true, "slot" => true,
-		"inert" => true, "popover" => true, "popovertarget" => true, "popovertargetaction" => true,
-		"datetime" => true, "cite" => true, "scope" => true, "headers" => true, "abbr" => true,
-		"sandbox" => true, "allow" => true, "allowfullscreen" => true, "frameborder" => true,
-		"playsinline" => true, "controls" => true, "autoplay" => true, "loop" => true, "muted" => true,
-		"preload" => true, "usemap" => true, "ismap" => true, "shape" => true, "coords" => true, "ping" => true
-	];
+	static final STYLED = [for (k in ("class id style title href role tabindex lang dir hidden part exportparts for name target rel alt download"
+		+ " autocomplete autofocus spellcheck contenteditable draggable translate accesskey inputmode enterkeyhint novalidate action"
+		+ " method enctype accept pattern maxlength minlength required wrap decoding crossorigin referrerpolicy integrity async defer"
+		+ " nonce itemprop itemscope itemtype property slot inert popover popovertarget popovertargetaction datetime cite scope headers"
+		+ " abbr sandbox allow allowfullscreen frameborder playsinline controls autoplay loop muted preload usemap ismap shape coords"
+		+ " ping").split(" ")) k => true];
 
 	public function dataChanged(node:CharacterData) {
 		if (!node.isConnected) return;

@@ -233,7 +233,7 @@ class CssStyles extends CssComputing {
 
 	static inline var SCOPES = 64;
 
-	function scopeLike(depth:Int, sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>):Null<ScopeRules> {
+	function scopeLike(depth:Int, sheets:Array<CssTreeSheet>):Null<ScopeRules> {
 		for (sc in scopes) {
 			if (sc.depth != depth || sc.sheets.length != sheets.length) continue;
 			var same = true;
@@ -805,7 +805,7 @@ class CssStyles extends CssComputing {
 			return [];
 		}
 		var gone:Array<CssSheetRule> = [], come:Array<CssSheetRule> = [];
-		function whole(l:Array<{sheet:CssSheet, media:Null<CssMedia>}>, from:Int, to:Int, into:Array<CssSheetRule>)
+		function whole(l:Array<CssTreeSheet>, from:Int, to:Int, into:Array<CssSheetRule>)
 			for (i in from...to) if (l[i].media == null || l[i].media.matches(media)) for (r in l[i].sheet.rules) into.push(r);
 		if (end - from == nextEnd - from) for (i in from...end) {
 			if (sameMedia(old[i].media, next[i].media, media)) {
@@ -877,7 +877,7 @@ class CssStyles extends CssComputing {
 	public final changedSelectors:Array<CssSelector> = [];
 
 	// (the sheets indexed of document.adoptedStyleSheets)
-	var adopted:Array<{sheet:CssSheet, media:Null<CssMedia>}> = [];
+	var adopted:Array<CssTreeSheet> = [];
 
 	// (a sheet's rules that differ from another's, between the first and the last that do, each by what it says)
 	static function ruleDiff(a:CssSheet, b:CssSheet, gone:Array<CssSheetRule>, come:Array<CssSheetRule>) {
@@ -897,7 +897,7 @@ class CssStyles extends CssComputing {
 		function key(r:CssSheetRule):String
 			return switch r {
 				case Style(selectors, declarations): [for (x in selectors) x.toString()].join(",") + "{" + [for (d in declarations)
-						d.property + (d.important ? "!" : ":") + (d.values != null ? Css.serialize(d.values) : Std.string(d.value))].join(";");
+						d.property + (d.important ? "!" : ":") + (d.values != null ? Css.serialize(d.values) : CssIntern.specified(d.value))].join(";");
 				case Media(m, inner): "@" + m.toString() + "{" + [for (x in inner) key(x)].join("}") + "}";
 				case Keyframes(k): "@keyframes " + k.name;
 				// (each its own)
@@ -1043,10 +1043,13 @@ class CssStyles extends CssComputing {
 				hintKeys.clear();
 				hintKeyCount = 0;
 			}
-			hintKeys.set(hinted, k = Std.string([for (d in hinted) [d.property, Std.string(d.value)]]));
+			hintKeys.set(hinted, k = hintText(hinted));
 		}
 		return k;
 	}
+
+	static function hintText(hinted:Array<CssDeclared>):String
+		return [for (d in hinted) d.property + ":" + CssIntern.specified(d.value)].join(";");
 
 	static final hintKeys = new ObjectMap<Array<CssDeclared>, String>();
 	static var hintKeyCount = 0;
@@ -1063,7 +1066,7 @@ class CssStyles extends CssComputing {
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;
 		if (lists != null) hinted = hinted == null ? lists : hinted.concat(lists);
-		var hintKey = hinted == null || hinted.length == 0 ? "" : lists == null ? keyOf(hinted) : Std.string([for (d in hinted) [d.property, Std.string(d.value)]]);
+		var hintKey = hinted == null || hinted.length == 0 ? "" : lists == null ? keyOf(hinted) : hintText(hinted);
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		var hasShadows = Node.shadows != null;
@@ -1361,8 +1364,7 @@ class CssStyles extends CssComputing {
 					idx.matching(el, found, null, r.root, cache, host);
 					for (m in found) if (!best.exists(m.value.index)) {
 						best.set(m.value.index, true);
-						var near = Reflect.copy(m.value);
-						near.proximity = r.distance;
+						var near = m.value.at(r.distance);
 						out.push(new CssIndexed(m.selector, near, m.order));
 					}
 				}
@@ -1404,7 +1406,7 @@ class CssStyles extends CssComputing {
 				size = sized(c, el);
 				if (size == null) return false;
 			}
-			var calc = {
+			var calc:CssCalcContext = {
 				fontSize: s.fontSize(), rootFontSize: rootFontSize(), lineHeight: s.lineHeight(), rootLineHeight: rootLineHeight(),
 				metrics: s.fontMetrics(), rootMetrics: rootMetrics(), viewport: viewport(), container: containerBox(c, null)
 			};
@@ -1428,7 +1430,7 @@ class CssStyles extends CssComputing {
 		return v == null || to == null ? v == to : trimmed(v) == trimmed(to);
 	}
 
-	static function numeric(s:CssStyle, value:Array<CssValue>, calc:CssCalcContext):Null<{value:Float, unit:String}>
+	static function numeric(s:CssStyle, value:Array<CssValue>, calc:CssCalcContext):Null<CssQuantity>
 		return switch [for (v in value) if (!v.match(Token(_.kind => Whitespace))) v] {
 			case [Token(_.kind => Ident(name))] | [Function(Css.lower(_) => "var", [Token(_.kind => Ident(name))], _, _)]:
 				var v:Null<Array<CssValue>> = name.startsWith("--") ? s.customs.get(name) : null;
@@ -1498,7 +1500,7 @@ class CssStyles extends CssComputing {
 	static function containerRelative(d:CssDeclared):Bool {
 		if (d.values != null && Css.serialize(d.values).toLowerCase().indexOf("cq") >= 0) return true;
 		return switch d.value {
-			case Terms(t): Std.string(t).indexOf("cq") >= 0;
+			case Terms(t): CssIntern.key(t).indexOf("cq") >= 0;
 			case _: false;
 		}
 	}
@@ -2230,47 +2232,68 @@ class CssStyles extends CssComputing {
 		return CssResolver.candidate(d, origin, attached, layer, specificity, order, context, proximity);
 }
 
-private typedef Rule = {selector:CssSelector, declarations:Array<CssDeclared>, origin:CssOrigin, layer:Int, order:Int, zero:Bool, index:Int, viewport:Bool,
-	context:Int, container:Null<Array<CssMedia>>, ?proximity:Int}
+@:structInit
+private class Rule {
+	public var selector:CssSelector;
+	public var declarations:Array<CssDeclared>;
+	public var origin:CssOrigin;
+	public var layer:Int;
+	public var order:Int;
+	public var zero:Bool;
+	public var index:Int;
+	public var viewport:Bool;
+	public var context:Int;
+	public var container:Null<Array<CssMedia>>;
+	public var proximity:Null<Int> = null;
 
-private typedef UaScope = {
-	index:CssRuleIndex<Rule>,
-	pseudos:Map<String, CssRuleIndex<Rule>>,
-	generators:Map<String, CssRuleIndex<Rule>>,
-	layers:Map<String, Int>,
-	watched:Array<CssSelector>
+	public function at(proximity:Int):Rule
+		return {
+			selector: selector, declarations: declarations, origin: origin, layer: layer, order: order, zero: zero, index: index, viewport: viewport,
+			context: context, container: container, proximity: proximity
+		};
 }
 
-private typedef ScopeRules = {
-	root:ShadowRoot,
-	depth:Int,
-	index:CssRuleIndex<Rule>,
-	pseudos:Map<String, CssRuleIndex<Rule>>,
-	generators:Map<String, CssRuleIndex<Rule>>,
-	hostRules:CssRuleIndex<Rule>,
-	hostPseudos:Map<String, CssRuleIndex<Rule>>,
-	hostGenerators:Map<String, CssRuleIndex<Rule>>,
-	slottedRules:Array<Rule>,
-	slottedPseudos:Map<String, Array<Rule>>,
-	slottedGenerators:Map<String, Array<Rule>>,
-	partRules:Array<Rule>,
-	partPseudos:Map<String, Array<Rule>>,
-	partGenerators:Map<String, Array<Rule>>,
-	layers:Map<String, Int>,
-	sharer:CssSharing<CssStyle>,
-	bloom:CssBloom,
-	sheets:Array<CssTreeSheet>
+@:structInit
+private class UaScope {
+	public var index:CssRuleIndex<Rule>;
+	public var pseudos:Map<String, CssRuleIndex<Rule>>;
+	public var generators:Map<String, CssRuleIndex<Rule>>;
+	public var layers:Map<String, Int>;
+	public var watched:Array<CssSelector>;
 }
 
-private typedef Shared = {
-	viewport:Bool,
-	parent:Null<CssStyle>,
-	pseudo:Null<String>,
-	root:Bool,
-	item:Bool,
-	context:Int,
-	attribute:Null<String>,
-	hints:String,
-	rules:Array<Int>,
-	style:CssStyle
+@:structInit
+private class ScopeRules {
+	public var root:ShadowRoot;
+	public var depth:Int;
+	public var index:CssRuleIndex<Rule>;
+	public var pseudos:Map<String, CssRuleIndex<Rule>>;
+	public var generators:Map<String, CssRuleIndex<Rule>>;
+	public var hostRules:CssRuleIndex<Rule>;
+	public var hostPseudos:Map<String, CssRuleIndex<Rule>>;
+	public var hostGenerators:Map<String, CssRuleIndex<Rule>>;
+	public var slottedRules:Array<Rule>;
+	public var slottedPseudos:Map<String, Array<Rule>>;
+	public var slottedGenerators:Map<String, Array<Rule>>;
+	public var partRules:Array<Rule>;
+	public var partPseudos:Map<String, Array<Rule>>;
+	public var partGenerators:Map<String, Array<Rule>>;
+	public var layers:Map<String, Int>;
+	public var sharer:CssSharing<CssStyle>;
+	public var bloom:CssBloom;
+	public var sheets:Array<CssTreeSheet>;
+}
+
+@:structInit
+private class Shared {
+	public var viewport:Bool;
+	public var parent:Null<CssStyle>;
+	public var pseudo:Null<String>;
+	public var root:Bool;
+	public var item:Bool;
+	public var context:Int;
+	public var attribute:Null<String>;
+	public var hints:String;
+	public var rules:Array<Int>;
+	public var style:CssStyle;
 }

@@ -14,7 +14,7 @@ import helder.engine.ui.svg.Svg;
 class SvgImages {
 	static inline var BUDGET = 64 * 1024 * 1024;
 	static inline var MAX = 4096 * 4096;
-	static final kept:Array<{svg:Svg, w:Int, h:Int, colour:Int, bitmap:Bitmap}> = [];
+	static final kept:Array<KeptSvg> = [];
 	static var bytes = 0;
 
 	// drop a superseded inline SVG from the raster cache immediately
@@ -65,4 +65,13 @@ class SvgImages {
 		p.drawImage(e.bitmap, 0, 0, pw, ph, x, y, w, h, PLAIN, true);
 		return true;
 	}
+}
+
+@:structInit
+private class KeptSvg {
+	public var svg:Svg;
+	public var w:Int;
+	public var h:Int;
+	public var colour:Int;
+	public var bitmap:Bitmap;
 }

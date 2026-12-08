@@ -21,10 +21,11 @@ typedef PortMessage = {
 	var ports:Array<Dynamic>;
 }
 
-typedef OwnerContext = {
-	var runInRealm:Null<(Void -> Void) -> Void>;
-	var isClosed:() -> Bool;
-	var origin:() -> String;
+@:structInit
+class OwnerContext {
+	public var runInRealm:Null<(Void -> Void) -> Void>;
+	public var isClosed:() -> Bool;
+	public var origin:() -> String;
 }
 
 // (a MessageEvent's: its data, origin, lastEventId, source, and frozen ports list)

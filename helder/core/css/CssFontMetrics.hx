@@ -3,15 +3,16 @@ package helder.core.css;
 // The first available font's metrics for an element (Values 4 §6.1.1), in
 // px at its font size: what ex, ch, cap and ic are, and line-height:
 // normal. The engine that has fonts gives them (CssStyles.metrics).
-typedef CssFontMetrics = {
+@:structInit
+class CssFontMetrics {
 	// x-height (ex)
-	ex:Float,
+	public var ex:Float;
 	// the advance of "0" (ch)
-	ch:Float,
+	public var ch:Float;
 	// the cap height (cap)
-	cap:Float,
+	public var cap:Float;
 	// the advance of "水" (ic)
-	ic:Float,
+	public var ic:Float;
 	// line-height: normal (ascent, descent and line gap)
-	lineHeight:Float
+	public var lineHeight:Float;
 }

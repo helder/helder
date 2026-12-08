@@ -14,8 +14,8 @@ class JsDate extends JsObject {
 class Dates {
 	public static var DateProto:JsObject;
 	static inline var msPerDay = 86400000.0;
-	static var dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-	static var monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+	static var dayNames = "Sun Mon Tue Wed Thu Fri Sat".split(" ");
+	static var monthNames = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 	static function day(t:Float):Float return Math.ffloor(t / msPerDay);
 
 	static function timeWithinDay(t:Float):Float {

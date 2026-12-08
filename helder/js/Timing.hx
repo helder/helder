@@ -57,13 +57,13 @@ class Timing {
 	static var measureProto:JsObject;
 	static var entryListProto:JsObject;
 	// (the navigation timing's names: no mark is called one)
-	static final NONZERO_TIMING = ["navigationStart", "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart", "connectEnd", "requestStart",
-		"responseStart", "responseEnd", "domLoading"];
-	static final ZERO_TIMING = ["unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd", "secureConnectionStart", "domInteractive",
-		"domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete", "loadEventStart", "loadEventEnd"];
-	static final RESERVED = ["navigationStart", "unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd", "fetchStart", "domainLookupStart",
-		"domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart", "requestStart", "responseStart", "responseEnd", "domLoading",
-		"domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete", "loadEventStart", "loadEventEnd"];
+	static final NONZERO_TIMING = ("navigationStart fetchStart domainLookupStart domainLookupEnd connectStart connectEnd requestStart"
+		+ " responseStart responseEnd domLoading").split(" ");
+	static final ZERO_TIMING = ("unloadEventStart unloadEventEnd redirectStart redirectEnd secureConnectionStart domInteractive"
+		+ " domContentLoadedEventStart domContentLoadedEventEnd domComplete loadEventStart loadEventEnd").split(" ");
+	static final RESERVED = ("navigationStart unloadEventStart unloadEventEnd redirectStart redirectEnd fetchStart domainLookupStart"
+		+ " domainLookupEnd connectStart connectEnd secureConnectionStart requestStart responseStart responseEnd domLoading"
+		+ " domInteractive domContentLoadedEventStart domContentLoadedEventEnd domComplete loadEventStart loadEventEnd").split(" ");
 	static final SUPPORTED = ["mark", "measure"];
 
 	public static function setup(performance:JsObject, now:Void->Float) {

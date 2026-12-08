@@ -151,7 +151,7 @@ class CssEasing {
 		return new CssEasing(Linear([for (p in points) {x: p.x, y: p.y}]));
 	}
 
-	static function piecewise(points:Array<{x:Float, y:Float}>, x:Float):Float {
+	static function piecewise(points:Array<CssEasingPoint>, x:Float):Float {
 		var n = points.length;
 		// (past either end: the first or last two points' line)
 		var a = 0;
@@ -173,7 +173,13 @@ class CssEasing {
 }
 
 private enum Kind {
-	Linear(points:Array<{x:Float, y:Float}>);
+	Linear(points:Array<CssEasingPoint>);
 	Bezier(x1:Float, y1:Float, x2:Float, y2:Float);
 	Steps(n:Int, position:String);
+}
+
+@:structInit
+private class CssEasingPoint {
+	public var x:Float;
+	public var y:Float;
 }

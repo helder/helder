@@ -839,7 +839,16 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		}
 }
 
-private typedef Shape = {x:Float, y:Float, w:Float, h:Float, radius:Float, corners:Null<Corners>, next:Int};
+@:structInit
+private class Shape {
+	public var x:Float;
+	public var y:Float;
+	public var w:Float;
+	public var h:Float;
+	public var radius:Float;
+	public var corners:Null<Corners>;
+	public var next:Int;
+}
 
 // (a run's paragraph as drawn where it was placed: x, y and snap given, its first glyph's place)
 private class PlacedParagraph {

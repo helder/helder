@@ -2,15 +2,16 @@ package helder.web.crypto;
 
 import haxe.io.Bytes;
 
-private typedef HybridKemParams = {
-	final mlKem:String;
-	final ekPqLen:Int;
-	final ctPqLen:Int;
-	final group:String; // "P-256", "P-384", or "X25519"
-	final ekTLen:Int;
-	final scalarLen:Int;
-	final nSeedT:Int;
-	final label:Bytes;
+@:structInit
+private class HybridKemParams {
+	public final mlKem:String;
+	public final ekPqLen:Int;
+	public final ctPqLen:Int;
+	public final group:String; // "P-256", "P-384", or "X25519"
+	public final ekTLen:Int;
+	public final scalarLen:Int;
+	public final nSeedT:Int;
+	public final label:Bytes;
 }
 
 // Pure-Haxe Concrete Hybrid PQ/T KEMs (draft-irtf-cfrg-concrete-hybrid-kems-03):

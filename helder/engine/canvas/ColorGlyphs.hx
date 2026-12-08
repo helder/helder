@@ -271,7 +271,7 @@ private class Drawing {
 		}
 
 	// (a colour line's stops past 0 to 1: the geometry stretched to them, the offsets made 0 to 1)
-	static function normalized(line:ColorLine):{lo:Float, hi:Float} {
+	static function normalized(line:ColorLine):StopRange {
 		var lo = Math.POSITIVE_INFINITY, hi = Math.NEGATIVE_INFINITY;
 		for (s in line.stops) {
 			lo = Math.min(lo, s.offset);
@@ -281,13 +281,13 @@ private class Drawing {
 		return {lo: lo, hi: hi};
 	}
 
-	function stops(line:ColorLine):Array<{offset:Float, color:Int}> {
-		var s = [for (x in line.stops) {offset: x.offset, color: color(x.entry, x.alpha)}];
+	function stops(line:ColorLine):Array<ColorStop> {
+		var s:Array<ColorStop> = [for (x in line.stops) {offset: x.offset, color: color(x.entry, x.alpha)}];
 		haxe.ds.ArraySort.sort(s, (a, b) -> a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : 0);
 		return s;
 	}
 
-	function shaded(g:Gradient, line:ColorLine, n:{lo:Float, hi:Float}):Paint {
+	function shaded(g:Gradient, line:ColorLine, n:StopRange):Paint {
 		g.premultiplied = true;
 		g.spread = line.extend == ColorPaints.REPEAT ? Gradient.REPEAT : line.extend == ColorPaints.REFLECT ? Gradient.REFLECT : Gradient.PAD;
 		var span = n.hi - n.lo;
@@ -357,7 +357,7 @@ private class Drawing {
 	}
 
 	// (the colour line's colour at t, from before it (side -1) or after it (1) where two stops meet)
-	static function at(st:Array<{offset:Float, color:Int}>, t:Float, side:Int):Int {
+	static function at(st:Array<ColorStop>, t:Float, side:Int):Int {
 		var n = st.length;
 		if (t <= st[0].offset && (side < 0 || t < st[0].offset)) return st[0].color;
 		if (t >= st[n - 1].offset && (side > 0 || t > st[n - 1].offset)) return st[n - 1].color;
@@ -414,4 +414,16 @@ private class Bounds implements helder.engine.text.Outline {
 	}
 
 	public function close() {}
+}
+
+@:structInit
+private class ColorStop {
+	public var offset:Float;
+	public var color:Int;
+}
+
+@:structInit
+private class StopRange {
+	public var lo:Float;
+	public var hi:Float;
 }

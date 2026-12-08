@@ -1,5 +1,6 @@
 package helder.engine.css;
 
+import helder.core.css.CssCalc.CssQuantity;
 import haxe.Exception;
 import helder.engine.css.CssTable;
 import helder.engine.css.CssGrammar;
@@ -279,7 +280,7 @@ private class Reader {
 		while (i < text.length && text.charAt(i) != ">" && text.charAt(i) != "[" && !isSpace(text.fastCodeAt(i))) i++;
 		var name = text.substring(start, i);
 		if (name == "") throw error("a type's name expected");
-		var range = null;
+		var range:Null<CssRange> = null;
 		if (eat("[")) {
 			var min = number();
 			expect(",");
@@ -292,7 +293,7 @@ private class Reader {
 		return Named(name, range);
 	}
 
-	function number():{value:Float, unit:String} {
+	function number():CssQuantity {
 		space();
 		var sign = 1.0;
 		if (text.charAt(i) == "-") {

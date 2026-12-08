@@ -20,9 +20,18 @@ import helder.engine.css.CssTerm;
 // context depth: outer wins normal, inner wins !important), attached
 // (a style attribute's), layer (its order, reversed for important ones),
 // specificity, order (the rule's, then the declaration's).
-typedef CssCandidate = {d:CssDeclared, rank:Int, context:Int, attached:Bool, layer:Int, specificity:Int, order:Int,
+@:structInit
+class CssCandidate {
+	public var d:CssDeclared;
+	public var rank:Int;
+	public var context:Int;
+	public var attached:Bool;
+	public var layer:Int;
+	public var specificity:Int;
+	public var order:Int;
 	// (how far up its @scope's root is: none's the farthest)
-	proximity:Int}
+	public var proximity:Int;
+}
 
 // One element's computed values worked out from its cascade (Cascade 5
 // §4), as terms, each when first asked: a CSS-wide keyword resolved
@@ -428,7 +437,7 @@ class CssResolver {
 		})) return null;
 		var name = CssProperties.name(p), canonical = CssCanonical.terms(name, t);
 		var a = CssComputed.terms(name, canonical, CONTEXTS[0]), b = CssComputed.terms(name, canonical, CONTEXTS[1]);
-		return Std.string(a) == Std.string(b) ? a : null;
+		return CssIntern.key(a) == CssIntern.key(b) ? a : null;
 	}
 
 	// (two elements as unlike as can be: a value computed the same in both reads nothing of either)

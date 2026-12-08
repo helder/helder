@@ -29,9 +29,9 @@ class NetworkAgent {
 			if (b == null) throw new RpcError(-32000, "No resource with given identifier found");
 			return text(b) ? {body: b.toString(), base64Encoded: false} : {body: Base64.encode(b), base64Encoded: true};
 		});
-		for (m in ["Network.setCacheDisabled", "Network.setExtraHTTPHeaders", "Network.setUserAgentOverride", "Network.setBypassServiceWorker",
-			"Network.setAttachDebugStack", "Network.clearBrowserCache", "Network.clearBrowserCookies", "Network.emulateNetworkConditions",
-			"Network.setBlockedURLs", "Network.setRequestInterception"])
+		for (m in ("Network.setCacheDisabled Network.setExtraHTTPHeaders Network.setUserAgentOverride Network.setBypassServiceWorker"
+			+ " Network.setAttachDebugStack Network.clearBrowserCache Network.clearBrowserCookies Network.emulateNetworkConditions"
+			+ " Network.setBlockedURLs Network.setRequestInterception").split(" "))
 			Agent.handle(m, (_, _) -> Agent.ok());
 		Agent.handle("Network.getCookies", (_, _) -> {cookies: []});
 		Agent.handle("Network.getAllCookies", (_, _) -> {cookies: []});

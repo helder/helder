@@ -20,74 +20,77 @@ enum abstract ControlKind(Int) to Int {
 	var Details = 11;
 }
 
-typedef PlatformPalette = {
-	var accent:String;
-	var onAccent:String;
-	var surface:String;
-	var surfaceAlt:String;
-	var surfaceHover:String;
-	var surfaceActive:String;
-	var border:String;
-	var borderStrong:String;
-	var text:String;
-	var muted:String;
-	var track:String;
-	var focusRing:String;
-	var thumbBg:String;
-	var thumbBorder:String;
-	var thumbShadow:String;
-	var meterGood:String;
-	var meterWarn:String;
-	var meterBad:String;
+@:structInit
+class PlatformPalette {
+	public var accent:String;
+	public var onAccent:String;
+	public var surface:String;
+	public var surfaceAlt:String;
+	public var surfaceHover:String;
+	public var surfaceActive:String;
+	public var border:String;
+	public var borderStrong:String;
+	public var text:String;
+	public var muted:String;
+	public var track:String;
+	public var focusRing:String;
+	public var thumbBg:String;
+	public var thumbBorder:String;
+	public var thumbShadow:String;
+	public var meterGood:String;
+	public var meterWarn:String;
+	public var meterBad:String;
 	// ARGB packed ints for canvas/control helpers (TextControl selection, SelectControl popup/accent, CheckControl fallback)
-	var accentColor:Int;
-	var selectionColor:Int;
-	var borderColor:Int;
+	public var accentColor:Int;
+	public var selectionColor:Int;
+	public var borderColor:Int;
 }
 
-typedef PlatformMetrics = {
-	var checkSize:Float;
-	var checkRadius:Float;
-	var checkBorder:Float;
-	var radioSize:Float;
-	var radioDot:Float;
-	var radioBorder:Float;
-	var radioRingOnly:Bool;
-	var rangeWidth:Float;
-	var rangeHeight:Float;
-	var trackHeight:Float;
-	var trackRadius:Float;
-	var thumbSize:Float;
-	var thumbRadius:Float;
-	var thumbBorderWidth:Float;
-	var thumbAccentFill:Bool;
-	var thumbInnerDot:Float;
-	var buttonRadius:Float;
-	var buttonPadV:Float;
-	var buttonPadH:Float;
-	var inputRadius:Float;
-	var inputPadV:Float;
-	var inputPadH:Float;
-	var inputBottomFocus:Bool;
-	var selectRadius:Float;
-	var popupRadius:Float;
-	var progressWidth:Float;
-	var progressHeight:Float;
-	var progressRadius:Float;
-	var meterWidth:Float;
-	var meterHeight:Float;
-	var meterRadius:Float;
-	var colorWidth:Float;
-	var colorHeight:Float;
-	var colorRadius:Float;
-	var fontFamily:String;
-	var fontSize:Float;
+@:structInit
+class PlatformMetrics {
+	public var checkSize:Float;
+	public var checkRadius:Float;
+	public var checkBorder:Float;
+	public var radioSize:Float;
+	public var radioDot:Float;
+	public var radioBorder:Float;
+	public var radioRingOnly:Bool;
+	public var rangeWidth:Float;
+	public var rangeHeight:Float;
+	public var trackHeight:Float;
+	public var trackRadius:Float;
+	public var thumbSize:Float;
+	public var thumbRadius:Float;
+	public var thumbBorderWidth:Float;
+	public var thumbAccentFill:Bool;
+	public var thumbInnerDot:Float;
+	public var buttonRadius:Float;
+	public var buttonPadV:Float;
+	public var buttonPadH:Float;
+	public var inputRadius:Float;
+	public var inputPadV:Float;
+	public var inputPadH:Float;
+	public var inputBottomFocus:Bool;
+	public var selectRadius:Float;
+	public var popupRadius:Float;
+	public var progressWidth:Float;
+	public var progressHeight:Float;
+	public var progressRadius:Float;
+	public var meterWidth:Float;
+	public var meterHeight:Float;
+	public var meterRadius:Float;
+	public var colorWidth:Float;
+	public var colorHeight:Float;
+	public var colorRadius:Float;
+	public var fontFamily:String;
+	public var fontSize:Float;
 }
 
-typedef PlatformTheme = {
-	var light:PlatformPalette;
-	var dark:PlatformPalette;
-	var metrics:PlatformMetrics;
+@:structInit
+class PlatformTheme {
+	public var light:PlatformPalette;
+	public var dark:PlatformPalette;
+	public var metrics:PlatformMetrics;
 }
 
 // Per-platform native form control styling (macOS Aqua/Sonoma, Windows Fluent/WinUI 3,

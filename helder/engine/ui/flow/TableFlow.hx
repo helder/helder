@@ -429,7 +429,7 @@ class TableFlow implements FormattingContext {
 		v(cols, 0, rows, t, 1);
 	}
 
-	static final SIDES = ["top", "right", "bottom", "left"];
+	static final SIDES = "top right bottom left".split(" ");
 
 	// (the table's own border and padding on the left and right: in the collapsing model half of its
 	// outer lines' widest, no padding)
@@ -1013,7 +1013,7 @@ class TableFlow implements FormattingContext {
 	}
 
 	function splitRowCells(g:Grid, cells:Array<Cell>, r:Int, space:Space, fr:Fragmentation, top:Float, reserve:Float, colX:Array<Float>,
-			curPass:Int):{height:Float, tokens:ObjectMap<Box, BreakToken>, progress:Bool} {
+			curPass:Int):RowPass {
 		var frags = space.fragments, tokens = new ObjectMap<Box, BreakToken>(), height = 0.0, progress = false;
 		for (cell in cells) {
 			var cw = colX[cell.col + cell.cols] - colX[cell.col] - g.spacingH;
@@ -1511,8 +1511,7 @@ class TableFlow implements FormattingContext {
 	// (a row's cells laid out from its top in the fragmentainer, each a parallel flow with its own breaks (one
 	// that ended before: an empty continuation); their tallest's height, the tokens of those that go on, whether
 	// any made progress (none: a break inside would take nothing of it, the row goes whole))
-	function splitRow(g:Grid, r:Int, space:Space, fr:Fragmentation, top:Float, reserve:Float, colX:Array<Float>):{height:Float, tokens:ObjectMap<Box, BreakToken>,
-			progress:Bool} {
+	function splitRow(g:Grid, r:Int, space:Space, fr:Fragmentation, top:Float, reserve:Float, colX:Array<Float>):RowPass {
 		var frags = space.fragments, tokens = new ObjectMap<Box, BreakToken>(), height = 0.0, progress = false;
 		for (cell in g.cells) if (cell.row == r) {
 			var cw = colX[cell.col + cell.cols] - colX[cell.col] - g.spacingH;
@@ -1623,8 +1622,28 @@ class TableFlow implements FormattingContext {
 }
 
 // a column for distribute: its min-content and max-content widths, a percentage (0: none), whether a width is set
-typedef TableColumn = {min:Float, max:Float, pct:Float, fixed:Bool};
-private typedef Cell = {box:Box, row:Int, col:Int, rows:Int, cols:Int, fragment:Int, fragPass:Int, borders:Null<Array<Float>>, height:Float, contentHeight:Float, baseline:Float, bottomEdge:Float};
+@:structInit
+class TableColumn {
+	public var min:Float;
+	public var max:Float;
+	public var pct:Float;
+	public var fixed:Bool;
+}
+@:structInit
+private class Cell {
+	public var box:Box;
+	public var row:Int;
+	public var col:Int;
+	public var rows:Int;
+	public var cols:Int;
+	public var fragment:Int;
+	public var fragPass:Int;
+	public var borders:Null<Array<Float>>;
+	public var height:Float;
+	public var contentHeight:Float;
+	public var baseline:Float;
+	public var bottomEdge:Float;
+}
 
 private class PagedTable {
 	public final table:Box;
@@ -1735,4 +1754,11 @@ private class Grid {
 		while (row.length <= c) row.push(false);
 		row[c] = true;
 	}
+}
+
+@:structInit
+private class RowPass {
+	public var height:Float;
+	public var tokens:ObjectMap<Box, BreakToken>;
+	public var progress:Bool;
 }

@@ -17,7 +17,7 @@ class CssInlineStyle {
 	// (a longhand's shorthands, those of the most longhands first: cssText's preferred order)
 	static var shorthandsOf:Null<Map<String, Array<String>>> = null;
 	static var allLonghandsCache:Null<Array<String>> = null;
-	static final WIDE_KEYWORDS = ["initial", "inherit", "unset", "revert", "revert-layer"];
+	static final WIDE_KEYWORDS = "initial inherit unset revert revert-layer".split(" ");
 
 	public static function declarations(el:Element):Array<Declaration> {
 		var text = el.getAttribute("style");
@@ -546,4 +546,11 @@ class CssInlineStyle {
 	}
 }
 
-typedef Declaration = {name:String, value:String, important:Bool, ?pending:String, ?text:String}
+@:structInit
+class Declaration {
+	public var name:String;
+	public var value:String;
+	public var important:Bool;
+	public var pending:Null<String> = null;
+	public var text:Null<String> = null;
+}

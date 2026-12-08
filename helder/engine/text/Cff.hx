@@ -425,7 +425,11 @@ class Cff {
 		return count < 1240 ? 107 : count < 33900 ? 1131 : 32768;
 }
 
-private typedef DictEntry = {op:Int, raw:Bytes};
+@:structInit
+private class DictEntry {
+	public var op:Int;
+	public var raw:Bytes;
+}
 
 // an INDEX: count objects, their data after the offsets (offSize bytes each, from 1)
 private class Index {

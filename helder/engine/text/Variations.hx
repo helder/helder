@@ -12,7 +12,7 @@ import haxe.ds.Vector;
 // components' offsets, then four phantom points: the first two's x change
 // the origin and the advance.
 class Variations {
-	public final axes:Array<{tag:String, min:Float, def:Float, max:Float}> = [];
+	public final axes:Array<FontAxis> = [];
 
 	final data:Bytes;
 	// per axis: avar's segment map (from, to pairs; empty: identity)
@@ -492,4 +492,12 @@ class ItemVariationStore {
 
 	inline function s32(p:Int):Int
 		return u32(p);
+}
+
+@:structInit
+class FontAxis {
+	public var tag:String;
+	public var min:Float;
+	public var def:Float;
+	public var max:Float;
 }

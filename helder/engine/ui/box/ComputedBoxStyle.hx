@@ -469,7 +469,7 @@ class ComputedBoxStyle extends BoxStyle {
 			case _: false;
 		}
 
-	static final CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
+	static final CORNERS = "top-left top-right bottom-right bottom-left".split(" ");
 
 	static function split(t:Array<CssTerm>):Array<Array<CssTerm>>
 		return BackgroundParts.split(t);
@@ -494,9 +494,9 @@ class ComputedBoxStyle extends BoxStyle {
 		clearValue = keyword("clear");
 	}
 
-	static final ALIGNS = ["justify-content", "align-content", "align-items", "align-self", "justify-items", "justify-self"];
+	static final ALIGNS = "justify-content align-content align-items align-self justify-items justify-self".split(" ");
 
-	static final SIDES = ["top", "right", "bottom", "left"];
+	static final SIDES = "top right bottom left".split(" ");
 	// (the sides' properties' names, made once: each style reads them)
 	// (margin, padding, border width, style and colour, each side's, in that order: four each)
 	static final SIDE_NAMES = ("margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left "
@@ -551,7 +551,7 @@ class ComputedBoxStyle extends BoxStyle {
 		return false;
 	}
 
-	static final ANCHOR_PROPS = ["top", "right", "bottom", "left", "width", "height", "min-width", "min-height", "max-width", "max-height"];
+	static final ANCHOR_PROPS = "top right bottom left width height min-width min-height max-width max-height".split(" ");
 
 	static function containsAnchor(ts:Array<CssTerm>):Bool {
 		for (t in ts) switch t {

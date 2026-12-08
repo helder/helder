@@ -24,7 +24,7 @@ class Transition {
 		return id < 0 ? id = ids++ : id;
 
 	// the Style properties that ease (as Style names them)
-	public static final EASED = ["background", "color", "borderColor", "outlineColor", "textDecorationColor", "opacity", "transform", "boxShadow"];
+	public static final EASED = "background color borderColor outlineColor textDecorationColor opacity transform boxShadow".split(" ");
 
 	// the properties (Style's names; "all": every one that eases), each with its own timing (several: CSS's lists)
 	public final properties:Array<String>;

@@ -294,7 +294,7 @@ function tests() {
 		test("media queries see the medium, viewport units the first page's area", () -> {
 			// (a 5in by 3in medium, as WPT's print tests have it; the page 10in square with 2in margins)
 			var css = "@page { size: 10in; margin: 2in } div { width: 100vw; height: 50vh } @media (min-width: 4in) and (max-width: 5in) { div { color: green } }";
-			var media = {type: "print", width: 480.0, height: 288.0, resolution: 1.0, color: 8};
+			var media:CssMedia.CssMediaContext = {type: "print", width: 480.0, height: 288.0, resolution: 1.0, color: 8};
 			var s = styles('<div id=d></div>', css, {media: media});
 			equals(text(s, "d", "color"), "rgb(0, 128, 0)");
 			equals(text(s, "d", "width"), "576px");

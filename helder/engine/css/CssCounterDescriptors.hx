@@ -153,9 +153,9 @@ class CssCounterDescriptors {
 			case _: null;
 		}
 
-	static final WIDE = ["initial", "inherit", "unset", "revert", "revert-layer", "default"];
-	static final IMAGES = ["url", "image", "image-set", "linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient",
-		"repeating-radial-gradient", "repeating-conic-gradient"];
+	static final WIDE = "initial inherit unset revert revert-layer default".split(" ");
+	static final IMAGES = ("url image image-set linear-gradient radial-gradient conic-gradient repeating-linear-gradient"
+		+ " repeating-radial-gradient repeating-conic-gradient").split(" ");
 
 	// The descriptor as CSSOM writes it (the syntax tests'): its values as
 	// written, a tuple's integer first; null when it's invalid.

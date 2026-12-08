@@ -4,8 +4,21 @@ package helder.engine.css;
 // the run time needs of CssData (the grammars, initial values, inheritance,
 // longhands, legacy names), without its prose and links; as data
 // (CssPacked), read when first asked.
-typedef CssDefinition = {name:String, syntax:String, initial:Null<String>, inherited:Null<Bool>, longhands:Array<String>, alias:Null<String>}
-typedef CssTypeDefinition = {name:String, scope:Array<String>, syntax:Null<String>}
+@:structInit
+class CssDefinition {
+	public var name:String;
+	public var syntax:String;
+	public var initial:Null<String>;
+	public var inherited:Null<Bool>;
+	public var longhands:Array<String>;
+	public var alias:Null<String>;
+}
+@:structInit
+class CssTypeDefinition {
+	public var name:String;
+	public var scope:Array<String>;
+	public var syntax:Null<String>;
+}
 
 @:hxmc.memo
 class CssTable {

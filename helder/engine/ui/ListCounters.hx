@@ -96,7 +96,7 @@ class ListCounters implements CssCounting {
 	}
 
 	static final VALUES = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-	static final NUMERALS = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
+	static final NUMERALS = "M CM D CD C XC L XL X IX V IV I".split(" ");
 
 	static function roman(v:Int):String {
 		if (v <= 0 || v >= 4000) return Std.string(v);

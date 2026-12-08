@@ -196,7 +196,7 @@ class Client {
 		s.close();
 	}
 
-	@:coroutine static function readHead(r:Reader):{status:Int, statusText:String, headers:Map<String, String>, headerList:Array<Array<String>>} {
+	@:coroutine static function readHead(r:Reader):Head {
 		var line = r.readLine();
 		if (line == null) throw new Exception("no response");
 		var sp1 = line.indexOf(" ");
@@ -456,4 +456,12 @@ class Url {
 		if (port == null) throw new Exception('bad port: $url');
 		return new Url(authority.substr(0, colon), port, path, secure);
 	}
+}
+
+@:structInit
+private class Head {
+	public var status:Int;
+	public var statusText:String;
+	public var headers:Map<String, String>;
+	public var headerList:Array<Array<String>>;
 }

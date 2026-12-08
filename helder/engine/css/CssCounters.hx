@@ -438,7 +438,7 @@ class CssCounters implements CssCounting {
 		var l = scopes.get(name);
 		if (l == null) scopes.set(name, l = []);
 		if (level.contains(name)) l.pop() else level.push(name);
-		var c = {value: value, reversed: reversed, order: counted++};
+		var c:Counter = {value: value, reversed: reversed, order: counted++};
 		l.push(c);
 		return c;
 	}
@@ -512,4 +512,9 @@ class CssCounters implements CssCounting {
 
 }
 
-private typedef Counter = {value:Int, reversed:Bool, order:Int}
+@:structInit
+private class Counter {
+	public var value:Int;
+	public var reversed:Bool;
+	public var order:Int;
+}

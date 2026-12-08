@@ -74,7 +74,7 @@ class Media {
 		throw new MediaError("not MP4 or Matroska");
 	}
 
-	static final BOXES = ["ftyp", "moov", "mdat", "free", "skip", "wide", "styp", "moof", "sidx", "pnot", "uuid"];
+	static final BOXES = "ftyp moov mdat free skip wide styp moof sidx pnot uuid".split(" ");
 
 	// the next packet of any track, in the file's order (each track's in
 	// decode order); null at the end

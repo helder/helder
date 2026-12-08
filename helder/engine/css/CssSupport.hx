@@ -217,5 +217,5 @@ class CssSupport {
 		return out;
 	}
 
-	static final GROUPING = ["@media", "@supports", "@layer", "@container", "@scope", "@starting-style", "@document"];
+	static final GROUPING = "@media @supports @layer @container @scope @starting-style @document".split(" ");
 }

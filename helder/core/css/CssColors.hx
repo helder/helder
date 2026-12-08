@@ -18,21 +18,41 @@ using StringTools;
 // in its expression; three when the alpha is left out, the origin's), no
 // components of its own until resolved (CssColors.absolute).
 // mix: a color-mix()'s, resolved as from is (CssColorMix).
-typedef CssColorValue = {space:String, c:Array<Float>, alpha:Float, ?keyword:String, ?parts:Array<CssColorPart>, ?from:CssColorValue, ?mix:CssColorMixValue}
+@:structInit
+class CssColorValue {
+	public var space:String;
+	public var c:Array<Float>;
+	public var alpha:Float;
+	public var keyword:Null<String> = null;
+	public var parts:Null<Array<CssColorPart>> = null;
+	public var from:Null<CssColorValue> = null;
+	public var mix:Null<CssColorMixValue> = null;
+}
 
 // color-mix() (Color 5 §3): its interpolation space (Oklab when none is
 // written), the hue method of a polar one, and its colours, each with its
 // percentage as written (null: none, a math function kept until computed).
-typedef CssColorMixValue = {space:String, hue:Null<String>, items:Array<{color:CssColorValue, ?pct:CssColorPart}>}
+@:structInit
+class CssColorMixValue {
+	public var space:String;
+	public var hue:Null<String>;
+	public var items:Array<CssColorMixItem>;
+}
 
 // kind: 0 a number, 1 a percentage, 2 an angle (in deg), 3 none; expr: the math function's tree;
 // word: a relative colour's channel keyword, as written
-typedef CssColorPart = {v:Float, kind:Int, ?expr:CssCalcNode, ?word:String}
+@:structInit
+class CssColorPart {
+	public var v:Float;
+	public var kind:Int;
+	public var expr:Null<CssCalcNode> = null;
+	public var word:Null<String> = null;
+}
 
 @:hxmc.memo
 class CssColors {
-	public static final SPACES = ["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50", "xyz-d65"];
-	static final FUNCTIONS = ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color"];
+	public static final SPACES = "srgb srgb-linear display-p3 display-p3-linear a98-rgb prophoto-rgb rec2020 xyz xyz-d50 xyz-d65".split(" ");
+	static final FUNCTIONS = "rgb rgba hsl hsla hwb lab lch oklab oklch color".split(" ");
 	static final SYSTEM = "accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext activeborder activecaption appworkspace background buttonhighlight buttonshadow captiontext inactiveborder inactivecaption inactivecaptiontext infobackground infotext menu menutext scrollbar threeddarkshadow threedface threedhighlight threedlightshadow threedshadow window windowframe windowtext".split(" ");
 
 	public static function functional(name:String):Bool
@@ -549,4 +569,10 @@ class CssColors {
 private class Bad extends haxe.Exception {
 	public function new()
 		super("not a colour");
+}
+
+@:structInit
+class CssColorMixItem {
+	public var color:CssColorValue;
+	public var pct:Null<CssColorPart> = null;
 }

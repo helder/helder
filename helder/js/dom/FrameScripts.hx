@@ -98,7 +98,7 @@ class FrameScripts {
 
 	static function timers(w:FrameWindow, g:JsDom) {
 		evaluate();
-		for (name in ["setTimeout", "setInterval", "setImmediate", "requestAnimationFrame"]) {
+		for (name in "setTimeout setInterval setImmediate requestAnimationFrame".split(" ")) {
 			var host = Builtins.globals.get(name);
 			if (host == null) continue;
 			var rest = name == "setImmediate" ? 1 : 2, frame = name == "requestAnimationFrame";

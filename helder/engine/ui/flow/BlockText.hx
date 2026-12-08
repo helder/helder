@@ -1,6 +1,7 @@
 package helder.engine.ui.flow;
 
 import helder.engine.ui.box.Box;
+import helder.engine.ui.box.BoxTexts.BoxPosition;
 
 // A block container's lines kept for hit testing, carets and selection
 // (InlineLayout's, in its boxes' positions through InlineContent): its content and
@@ -71,7 +72,7 @@ class BlockText {
 	}
 
 	// The position nearest (px, py) in the fragment: a text box and the offset in its text (an atomic's 0 or 1).
-	public function hit(px:Float, py:Float):Null<{box:Box, offset:Int}> {
+	public function hit(px:Float, py:Float):Null<BoxPosition> {
 		var h = lines().hitTest(px - x, py - y);
 		if (h.item < 0) return null;
 		var p = content.position(h.offset);

@@ -77,70 +77,80 @@ class WasmError {
 		return 'WasmError($kind): $message';
 }
 
-typedef FuncType = {
-	params:Array<Int>,
-	results:Array<Int>
+@:structInit
+class FuncType {
+	public var params:Array<Int>;
+	public var results:Array<Int>;
 }
 
-typedef Limits = {
-	min:Int,
-	max:Null<Int>,
-	?is64:Bool
+@:structInit
+class Limits {
+	public var min:Int;
+	public var max:Null<Int>;
+	public var is64:Null<Bool> = null;
 }
 
-typedef TableType = {
-	elemType:Int,
-	limits:Limits
+@:structInit
+class TableType {
+	public var elemType:Int;
+	public var limits:Limits;
 }
 
-typedef GlobalType = {
-	valType:Int,
-	mutable:Bool
+@:structInit
+class GlobalType {
+	public var valType:Int;
+	public var mutable:Bool;
 }
 
-typedef ImportDesc = {
-	module:String,
-	name:String,
-	kind:Int, // 0=func, 1=table, 2=mem, 3=global
-	typeIdx:Int,
-	?tableType:TableType,
-	?memLimits:Limits,
-	?globalType:GlobalType
+@:structInit
+class ImportDesc {
+	public var module:String;
+	public var name:String;
+	public var kind:Int; // 0=func, 1=table, 2=mem, 3=global
+	public var typeIdx:Int;
+	public var tableType:Null<TableType> = null;
+	public var memLimits:Null<Limits> = null;
+	public var globalType:Null<GlobalType> = null;
 }
 
-typedef ExportDesc = {
-	name:String,
-	kind:Int, // 0=func, 1=table, 2=mem, 3=global
-	index:Int
+@:structInit
+class ExportDesc {
+	public var name:String;
+	public var kind:Int; // 0=func, 1=table, 2=mem, 3=global
+	public var index:Int;
 }
 
-typedef ConstExpr = {
-	op:Int, // 0=i32, 1=i64, 2=f32, 3=f64, 4=global.get, 5=ref.null, 6=ref.func, 7=v128.const
-	i64Val:I64,
-	f64Val:Float,
-	index:Int,
-	refType:Int,
-	?v128Hi:I64
+@:structInit
+class ConstExpr {
+	public var op:Int; // 0=i32, 1=i64, 2=f32, 3=f64, 4=global.get, 5=ref.null, 6=ref.func, 7=v128.const
+	public var i64Val:I64;
+	public var f64Val:Float;
+	public var index:Int;
+	public var refType:Int;
+	public var v128Hi:Null<I64> = null;
 }
 
-typedef GlobalDef = {
-	type:GlobalType,
-	init:ConstExpr
+@:structInit
+class GlobalDef {
+	public var type:GlobalType;
+	public var init:ConstExpr;
 }
 
-typedef ElemSeg = {
-	mode:Int, // 0=active, 1=passive, 2=declarative
-	tableIdx:Int,
-	elemType:Int,
-	?offset:ConstExpr,
-	init:Array<ConstExpr>
+@:structInit
+class ElemSeg {
+	public var mode:Int; // 0=active, 1=passive, 2=declarative
+	public var tableIdx:Int;
+	public var elemType:Int;
+	public var offset:Null<ConstExpr> = null;
+	public var init:Array<ConstExpr>;
 }
 
-typedef DataSeg = {
-	mode:Int, // 0=active, 1=passive
-	memIdx:Int,
-	?offset:ConstExpr,
-	bytes:Bytes
+@:structInit
+class DataSeg {
+	public var mode:Int; // 0=active, 1=passive
+	public var memIdx:Int;
+	public var offset:Null<ConstExpr> = null;
+	public var bytes:Bytes;
 }
 
 typedef CustomSection = {

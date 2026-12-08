@@ -332,7 +332,8 @@ enum CssPseudoElement {
 }
 
 // what @namespace declares: prefix to URI, and the default (null: none)
-typedef CssNamespaces = {
-	?prefixes:Map<String, String>,
-	?defaultNamespace:String
+@:structInit
+class CssNamespaces {
+	public var prefixes:Null<Map<String, String>> = null;
+	public var defaultNamespace:Null<String> = null;
 }

@@ -56,42 +56,45 @@ class RuleDecl extends Declaration {
 }
 
 // (the inline block's members, dom.style's: set by its installer, so that getComputedStyle alone links none)
-typedef Block = {
-	get:(Element, String) -> String,
-	priority:(Element, String) -> String,
-	set:(Element, String, String, String) -> Void,
-	remove:(Element, String) -> String,
-	text:Element->String,
-	setText:(Element, String) -> Void,
-	length:Element->Int,
-	item:(Element, Int) -> String
+@:structInit
+class Block {
+	public var get:(Element, String) -> String;
+	public var priority:(Element, String) -> String;
+	public var set:(Element, String, String, String) -> Void;
+	public var remove:(Element, String) -> String;
+	public var text:Element->String;
+	public var setText:(Element, String) -> Void;
+	public var length:Element->Int;
+	public var item:(Element, Int) -> String;
 }
 
 // (the inline block's cached per-element fast path, dom.style's: set by setupInline so Styles.setup() links no CSS parser)
-typedef InlineBlock = {
-	get:(Inline, String) -> String,
-	getHot:(Inline, String) -> String,
-	priority:(Inline, String) -> String,
-	set:(Inline, String, String, String) -> Void,
-	setHot:(Inline, String, String) -> Void,
-	remove:(Inline, String) -> String,
-	text:Inline->String,
-	setText:(Inline, String) -> Void,
-	length:Inline->Int,
-	item:(Inline, Int) -> String
+@:structInit
+class InlineBlock {
+	public var get:(Inline, String) -> String;
+	public var getHot:(Inline, String) -> String;
+	public var priority:(Inline, String) -> String;
+	public var set:(Inline, String, String, String) -> Void;
+	public var setHot:(Inline, String, String) -> Void;
+	public var remove:(Inline, String) -> String;
+	public var text:Inline->String;
+	public var setText:(Inline, String) -> Void;
+	public var length:Inline->Int;
+	public var item:(Inline, Int) -> String;
 }
 
 // (a CSSOM rule declaration block's members, dom.style's: kept behind a hook so Styles.setup() links no CSS parser)
-typedef RuleBlock = {
-	get:(Dynamic, String) -> String,
-	priority:(Dynamic, String) -> String,
-	set:(Dynamic, String, String, String) -> Void,
-	remove:(Dynamic, String) -> String,
-	text:Dynamic->String,
-	setText:(Dynamic, String) -> Void,
-	length:Dynamic->Int,
-	item:(Dynamic, Int) -> String,
-	parentRule:Dynamic->Dynamic
+@:structInit
+class RuleBlock {
+	public var get:(Dynamic, String) -> String;
+	public var priority:(Dynamic, String) -> String;
+	public var set:(Dynamic, String, String, String) -> Void;
+	public var remove:(Dynamic, String) -> String;
+	public var text:Dynamic->String;
+	public var setText:(Dynamic, String) -> Void;
+	public var length:Dynamic->Int;
+	public var item:(Dynamic, Int) -> String;
+	public var parentRule:Dynamic->Dynamic;
 }
 
 // CSSStyleDeclaration & CSSOM as a script sees them (CSSOM §2–§7, CSS Conditional 3,
@@ -192,18 +195,11 @@ class Styles {
 			}
 			if (StringTools.startsWith(name, "-webkit-")) property(cs, camel(name.substr(1)), name);
 		}
-		for (alias in [
-			"scroll-behavior", "zoom",
-			"page-break-before", "page-break-after", "page-break-inside",
-			"-webkit-transition", "-webkit-transition-property", "-webkit-transition-duration",
-			"-webkit-transition-timing-function", "-webkit-transition-delay",
-			"-webkit-transform", "-webkit-transform-origin",
-			"-webkit-animation", "-webkit-animation-name", "-webkit-animation-duration",
-			"-webkit-box-sizing", "-webkit-appearance", "-webkit-user-select",
-			"-webkit-backdrop-filter", "-webkit-clip-path", "-webkit-mask",
-			"-webkit-flex", "-webkit-order", "-webkit-align-items", "-webkit-justify-content",
-			"word-wrap"
-		]) {
+		for (alias in ("scroll-behavior zoom page-break-before page-break-after page-break-inside -webkit-transition"
+			+ " -webkit-transition-property -webkit-transition-duration -webkit-transition-timing-function -webkit-transition-delay"
+			+ " -webkit-transform -webkit-transform-origin -webkit-animation -webkit-animation-name -webkit-animation-duration"
+			+ " -webkit-box-sizing -webkit-appearance -webkit-user-select -webkit-backdrop-filter -webkit-clip-path -webkit-mask"
+			+ " -webkit-flex -webkit-order -webkit-align-items -webkit-justify-content word-wrap").split(" ")) {
 			if (names.exists(alias)) continue;
 			names.set(alias, true);
 			property(cs, camel(alias), alias);
@@ -733,16 +729,13 @@ class Styles {
 
 		// 5b. CSSPageDescriptors & CSSFontFaceDescriptors (subclasses of CSSStyleDeclaration)
 		var pd = iface("CSSPageDescriptors", "CSSStyleDeclaration");
-		for (name in ["margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "size", "page-orientation"]) {
+		for (name in "margin margin-top margin-right margin-bottom margin-left size page-orientation".split(" ")) {
 			property(pd, camel(name), name);
 			if (name.indexOf("-") >= 0) property(pd, name, name);
 		}
 		var ffd = iface("CSSFontFaceDescriptors", "CSSStyleDeclaration");
-		for (name in [
-			"src", "font-family", "font-style", "font-weight", "font-stretch", "font-width", "font-variant",
-			"font-feature-settings", "font-variation-settings", "unicode-range", "font-display",
-			"ascent-override", "descent-override", "line-gap-override", "size-adjust"
-		]) {
+		for (name in ("src font-family font-style font-weight font-stretch font-width font-variant font-feature-settings"
+			+ " font-variation-settings unicode-range font-display ascent-override descent-override line-gap-override size-adjust").split(" ")) {
 			property(ffd, camel(name), name);
 			if (name.indexOf("-") >= 0) property(ffd, name, name);
 		}
@@ -852,7 +845,7 @@ class Styles {
 			r.name = str(v);
 			r.onMutate();
 		});
-		for (desc in ["system", "symbols", "additive-symbols", "negative", "prefix", "suffix", "range", "pad", "speak-as", "fallback"]) {
+		for (desc in "system symbols additive-symbols negative prefix suffix range pad speak-as fallback".split(" ")) {
 			attr(csr, camel(desc), t -> self(t, CssOmCounterStyleRule).getDesc(desc), (t, v) -> self(t, CssOmCounterStyleRule).setDesc(desc, str(v)));
 		}
 
@@ -1553,7 +1546,7 @@ class Styles {
 		return Frames.headless == null ? "" : Frames.headless.computed(d.el, name, c.pseudo);
 	}
 
-	static final LAID = [for (n in ["top", "right", "bottom", "left"]) for (p in ["", "margin-", "padding-"]) p + n => true];
+	static final LAID = [for (n in "top right bottom left".split(" ")) for (p in ["", "margin-", "padding-"]) p + n => true];
 	static final REPLACED = [for (n in "img canvas svg iframe video input textarea select button object embed".split(" ")) n => true];
 
 	// (an element's width or height as laid out: CSSOM 9's resolved value; null: no box, an inline one, or a
@@ -2514,8 +2507,8 @@ private class HeadlessLayout {
 		function paintStackingContext(scId:Int, ox:Float, oy:Float) {
 			var fx = ox + f.x(scId);
 			var fy = oy + f.y(scId);
-			var negSc:Array<{id:Int, ox:Float, oy:Float, z:Int, ord:Int}> = [];
-			var posSc:Array<{id:Int, ox:Float, oy:Float, z:Int, ord:Int}> = [];
+			var negSc:Array<StackItem> = [];
+			var posSc:Array<StackItem> = [];
 			var posAuto:Array<{id:Int, ox:Float, oy:Float}> = [];
 			var normalFlow:Array<{id:Int, fx:Float, fy:Float}> = [];
 			var seq = 0;
@@ -2842,7 +2835,7 @@ private class HeadlessLayout {
 		return mix.match(raw) ? Std.parseFloat(mix.matched(1)) * basis / 100 + Std.parseFloat(mix.matched(3)) * (mix.matched(2) == "-" ? -1 : 1) : Math.NaN;
 	}
 
-	static final OPPOSITE = ["top" => "bottom", "bottom" => "top", "left" => "right", "right" => "left"];
+	static final OPPOSITE = helder.core.Embed.map(["top" => "bottom", "bottom" => "top", "left" => "right", "right" => "left"]);
 
 	static function computed(el:Element, property:String, pseudo:Null<String>):String {
 		var doc = el.ownerDocument;
@@ -3021,4 +3014,13 @@ private class HeadlessLayout {
 		if (prop == "box-shadow" || prop == "text-shadow") return resolveShadowColors(res);
 		return res;
 	}
+}
+
+@:structInit
+private class StackItem {
+	public var id:Int;
+	public var ox:Float;
+	public var oy:Float;
+	public var z:Int;
+	public var ord:Int;
 }

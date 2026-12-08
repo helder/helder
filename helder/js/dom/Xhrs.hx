@@ -626,7 +626,7 @@ class Xhrs {
 		return o;
 	}
 
-	static function extractBlob(v:Dynamic):Null<{bytes:Bytes, type:String, filename:Null<String>, isFile:Bool, lastModified:Null<Float>}> {
+	static function extractBlob(v:Dynamic):Null<BlobEntry> {
 		if (!isObject(v)) return null;
 		if (Std.isOfType(v, JsDom)) {
 			var target = (v : JsDom).target;
@@ -682,4 +682,13 @@ class Xhrs {
 		if (Buffers.BufferProto == null) Builtins.installBuffers();
 		return new Buffers.JsBuffer(Buffers.BufferProto, bytes, bytes.length, false);
 	}
+}
+
+@:structInit
+private class BlobEntry {
+	public var bytes:Bytes;
+	public var type:String;
+	public var filename:Null<String>;
+	public var isFile:Bool;
+	public var lastModified:Null<Float>;
 }

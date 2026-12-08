@@ -421,7 +421,7 @@ class BlockFlow implements FormattingContext {
 				prev = last = c;
 				// (where its border box will be: its top margins as they will collapse, or clearance, §9.5.2)
 				// (none when truncated, or resumed: a continuation's start has no margin)
-				var strut = truncate || fr != null && fr.resume(c) != null ? {pos: 0.0, neg: 0.0, side: null} : predict(c, w);
+				var strut:Strut = truncate || fr != null && fr.resume(c) != null ? {pos: 0.0, neg: 0.0, side: null} : predict(c, w);
 				// (a descendant clearing floats whose collapsed margins don't take it past them: it has clearance, its
 				// margins not this box's)
 				if (!ex.empty && strut.side == null) {
@@ -735,7 +735,7 @@ class BlockFlow implements FormattingContext {
 		// (the absolutely positioned boxes this is the containing block of: its padding box, the root's
 		// the initial containing block, §10.1)
 		if (box.parent == null) {
-			var off = fr == null ? offset(box, space.width, space.height) : {x: 0.0, y: 0.0};
+			var off:BoxOffset = fr == null ? offset(box, space.width, space.height) : {x: 0.0, y: 0.0};
 			var ix = -box.marginLeft - off.x, iy = -(topPos + topNeg) - off.y;
 			if (s.positioned || cbox)
 				place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken, fixed);
@@ -808,7 +808,7 @@ class BlockFlow implements FormattingContext {
 	// (the top margins that will collapse into a child's: its own and its first in-flow descendants' while
 	// nothing parts them, before it is laid out)
 	// (beside floats: a descendant that clears them is taken to have clearance, its margins not the parent's)
-	static function predict(c:Box, cb:Float, floats = false):{pos:Float, neg:Float, side:Null<String>} {
+	static function predict(c:Box, cb:Float, floats = false):Strut {
 		var pos = 0.0, neg = 0.0, side:Null<String> = null;
 		// (the sides of floats passed on the way: one clearing them has clearance, its margins not joining, and a
 		// formatting context's root is kept from them alike)
@@ -1008,7 +1008,7 @@ class BlockFlow implements FormattingContext {
 
 	// (its border box's place in its containing block, given its static place there: CSS 2.1's equations)
 	public function positionedBox(b:Box, space:Space, sx:Float, sy:Float, cbw:Float, cbh:Float, rtl:Bool, ?align:Array<Float>,
-			?fixed:Positioned, ?anchors:Map<String, Anchors.AnchorRect>):{fragment:Int, x:Float, y:Float} {
+			?fixed:Positioned, ?anchors:Map<String, Anchors.AnchorRect>):PlacedOut {
 		var s = b.style.model();
 		var pl = res(s.padding[3], cbw), pr = res(s.padding[1], cbw), pt = res(s.padding[0], cbw), pb = res(s.padding[2], cbw);
 		var bpx = pl + pr + s.border[1] + s.border[3], bpy = pt + pb + s.border[0] + s.border[2];
@@ -1286,7 +1286,7 @@ class BlockFlow implements FormattingContext {
 				}
 				if (fr != null && fr.between(box, prev, c, prev == null && !atTop && !truncate && fr.resume(c) == null ? y + Math.max(pos, predict(c, colW).pos) + neg : y)) break;
 				prev = last = c;
-				var strut = truncate || fr != null && fr.resume(c) != null ? {pos: 0.0, neg: 0.0, side: null} : predict(c, colW);
+				var strut:Strut = truncate || fr != null && fr.resume(c) != null ? {pos: 0.0, neg: 0.0, side: null} : predict(c, colW);
 				var py = atTop ? 0.0 : y + Math.max(pos, strut.pos) + Math.min(neg, strut.neg);
 				var cs = st.childSpace(colW);
 				cs.fragmentation = fr;
@@ -1603,7 +1603,7 @@ class BlockFlow implements FormattingContext {
 
 	// Its content's min- and max-content border-box widths, its own width, min and max aside (a flex
 	// item's content size suggestion); cached on the box until stale().
-	public function contentSizes(box:Box, space:Space):{min:Float, max:Float} {
+	public function contentSizes(box:Box, space:Space):ContentSizes {
 		if (!Math.isNaN(box.contentMin)) return {min: box.contentMin, max: box.contentMax};
 		var s = box.style.model();
 		var bpx = fixed(s.padding[1]) + fixed(s.padding[3]) + s.border[1] + s.border[3];
@@ -1716,7 +1716,7 @@ class BlockFlow implements FormattingContext {
 
 	// A relatively positioned box's offset (§9.4.3): left over right (right in
 	// right-to-left), top over bottom; a percentage of an indefinite height is 0.
-	public static function offset(box:Box, cbw:Float, cbh:Float):{x:Float, y:Float} {
+	public static function offset(box:Box, cbw:Float, cbh:Float):BoxOffset {
 		var own = relativeOffset(box, cbw, cbh);
 		var hosts = box.splitInlines(), parent = box.floating ? box.parent : null;
 		if (hosts == null && (parent == null || parent.kind != Inline)) return own;
@@ -1736,7 +1736,7 @@ class BlockFlow implements FormattingContext {
 		return x == 0 && y == 0 ? ZERO : {x: x, y: y};
 	}
 
-	static function relativeOffset(box:Box, cbw:Float, cbh:Float):{x:Float, y:Float} {
+	static function relativeOffset(box:Box, cbw:Float, cbh:Float):BoxOffset {
 		var s = box.style;
 		if (s.position != "relative") return ZERO;
 		var left = s.inset(3), right = s.inset(1), top = s.inset(0), bottom = s.inset(2);
@@ -1747,7 +1747,7 @@ class BlockFlow implements FormattingContext {
 		return x == 0 && y == 0 ? ZERO : {x: x, y: y};
 	}
 
-	static final ZERO = {x: 0.0, y: 0.0};
+	static final ZERO:BoxOffset = {x: 0.0, y: 0.0};
 }
 
 // (a block container's layout's state its floats', positioned boxes' and
@@ -1996,4 +1996,30 @@ private class Block {
 		for (d in sub.deferred) fr.defer(d);
 		frags.adopt(frag, f, bl + pl + b.marginLeft, bt + pt);
 	}
+}
+
+@:structInit
+private class BoxOffset {
+	public var x:Float;
+	public var y:Float;
+}
+
+@:structInit
+class ContentSizes {
+	public var min:Float;
+	public var max:Float;
+}
+
+@:structInit
+private class PlacedOut {
+	public var fragment:Int;
+	public var x:Float;
+	public var y:Float;
+}
+
+@:structInit
+private class Strut {
+	public var pos:Float;
+	public var neg:Float;
+	public var side:Null<String>;
 }

@@ -36,7 +36,7 @@ function tests() {
 			case r: fail('$r');
 		});
 		test("attributes: operators, namespaces, flags", () -> {
-			var ns = {prefixes: ["x" => "http://x"]};
+			var ns:CssNamespaces = {prefixes: ["x" => "http://x"]};
 			equals(simple('[a="b" i]'), Attribute("a", NoNamespace, Equals, "b", Insensitive));
 			equals(simple("[a|=b]"), Attribute("a", NoNamespace, DashMatch, "b", AsDocument));
 			equals(simple("[ *|a ^= 'b' s ]"), Attribute("a", AnyNamespace, Prefix, "b", Sensitive));
@@ -44,7 +44,7 @@ function tests() {
 			equals(CssSelector.parse("[x|a]"), null);
 		});
 		test("type namespaces: declared prefixes, the default", () -> {
-			var ns = {prefixes: ["svg" => "http://www.w3.org/2000/svg"], defaultNamespace: "http://www.w3.org/1999/xhtml"};
+			var ns:CssNamespaces = {prefixes: ["svg" => "http://www.w3.org/2000/svg"], defaultNamespace: "http://www.w3.org/1999/xhtml"};
 			equals(require(CssSelector.parse("svg|rect", ns))[0].compounds[0][0], Type("rect", Uri("http://www.w3.org/2000/svg")));
 			equals(require(CssSelector.parse("p", ns))[0].compounds[0][0], Type("p", Uri("http://www.w3.org/1999/xhtml")));
 			equals(require(CssSelector.parse("*|p, |p", ns)).map(s -> s.compounds[0][0]), [Type("p", AnyNamespace), Type("p", NoNamespace)]);

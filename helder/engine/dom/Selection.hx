@@ -413,7 +413,7 @@ class Selection {
 			} else i++;
 		}
 		// Group into directional runs
-		var runs:Array<{start:Int, end:Int, rtl:Bool}> = [];
+		var runs:Array<VisualRun> = [];
 		i = 0;
 		while (i < len) {
 			var d = cls[i];
@@ -426,7 +426,7 @@ class Selection {
 		if (paraRtl) runs.reverse();
 
 		// Build visual character list: each entry is {idx, rtl}
-		var chars:Array<{idx:Int, rtl:Bool}> = [];
+		var chars:Array<VisualChar> = [];
 		for (r in runs) {
 			if (r.rtl) {
 				var k = r.end - 1;
@@ -805,4 +805,17 @@ class Selection {
 		doc.host.selectionChanged(anchorNode, anchorOffset, focusNode, focusOffset);
 		telling = false;
 	}
+}
+
+@:structInit
+private class VisualRun {
+	public var start:Int;
+	public var end:Int;
+	public var rtl:Bool;
+}
+
+@:structInit
+private class VisualChar {
+	public var idx:Int;
+	public var rtl:Bool;
 }

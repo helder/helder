@@ -3,10 +3,7 @@ package helder.engine.dom;
 // A node as XML (DOM Parsing 3.2): XMLSerializer's text. Prefixes are the
 // tree's where its declarations allow, made up (ns1, ns2) where they don't.
 class XmlSerializer {
-	static final VOID = [
-		"area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track",
-		"wbr"
-	];
+	static final VOID = "area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr".split(" ");
 
 	final out = new StringBuf();
 	var made = 1;

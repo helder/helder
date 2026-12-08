@@ -8,7 +8,11 @@ import helder.engine.dom.Node;
 import helder.engine.dom.Range;
 import helder.engine.dom.Text;
 
-typedef Point = {node:Node, offset:Int}
+@:structInit
+class Point {
+	public var node:Node;
+	public var offset:Int;
+}
 
 // What the execCommand specification (w3c.github.io/editing/docs/execCommand)
 // calls a node: editable, visible, a block, a prohibited paragraph child, an
@@ -577,13 +581,13 @@ class EditNodes {
 	}
 
 	public static function firstPoint(node:Node, offset:Int):Point {
-		var p = {node: node, offset: offset}, q;
+		var p:Point = {node: node, offset: offset}, q;
 		while ((q = previousPoint(p)) != null) p = q;
 		return p;
 	}
 
 	public static function lastPoint(node:Node, offset:Int):Point {
-		var p = {node: node, offset: offset}, q;
+		var p:Point = {node: node, offset: offset}, q;
 		while ((q = nextPoint(p)) != null) p = q;
 		return p;
 	}

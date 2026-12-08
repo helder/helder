@@ -252,7 +252,7 @@ class FontMatch {
 		if (c == null || c.palettes.length == 0) return null;
 		var terms = style.rare.fontPalette;
 		if (terms.length == 0 || terms[0].match(Keyword("normal"))) return null;
-		var family = (face.alias ?? face.family).toLowerCase(), key = face.id + "|" + Std.string(terms) + "|" + family;
+		var family = (face.alias ?? face.family).toLowerCase(), key = face.id + "|" + helder.engine.css.CssIntern.key(terms) + "|" + family;
 		if (palettes.exists(key)) return palettes.get(key);
 		var out = paletteOf(c, terms, family);
 		palettes.set(key, out);

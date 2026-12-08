@@ -229,18 +229,19 @@ class CssSharing<T> {
 	}
 }
 
-typedef CssShared<T> = {
-	viewport:Bool,
-	el:Element,
-	reval:Array<CssSelector>,
-	results:Array<Bool>,
-	parent:Null<T>,
-	tag:String,
-	ns:Null<String>,
-	cls:Null<String>,
-	attribute:Null<String>,
-	state:Int,
-	sig:String,
-	hints:String,
-	style:T
+@:structInit
+class CssShared<T> {
+	public var viewport:Bool;
+	public var el:Element;
+	public var reval:Array<CssSelector>;
+	public var results:Array<Bool>;
+	public var parent:Null<T>;
+	public var tag:String;
+	public var ns:Null<String>;
+	public var cls:Null<String>;
+	public var attribute:Null<String>;
+	public var state:Int;
+	public var sig:String;
+	public var hints:String;
+	public var style:T;
 }

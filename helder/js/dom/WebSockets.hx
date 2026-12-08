@@ -197,7 +197,7 @@ class WebSockets {
 			var type = str(v);
 			if (type == "blob" || type == "arraybuffer") self(t, Socket).binaryType = type;
 		});
-		for (type in ["open", "message", "error", "close"]) Events.handler(p, "on" + type, type);
+		for (type in "open message error close".split(" ")) Events.handler(p, "on" + type, type);
 		op(p, "send", 1, (t, a) -> {
 			var s = self(t, Socket), v = a[0];
 			if (s.state == Socket.CONNECTING) throw new DOMException("Still in CONNECTING state.", "InvalidStateError");

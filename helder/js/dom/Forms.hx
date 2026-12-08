@@ -203,11 +203,10 @@ class Forms {
 		attr(input, "indeterminate", t -> inp(t).indeterminate, (t, v) -> inp(t).indeterminate = bool(v));
 		attr(input, "defaultIndeterminate", t -> inp(t).defaultIndeterminate, (t, v) -> inp(t).defaultIndeterminate = bool(v));
 		attr(input, "type", t -> inp(t).type, (t, v) -> inp(t).type = str(v));
-		for (n in ["name", "placeholder", "min", "max", "step", "pattern", "alt", "accept", "dirName", "formTarget", "align",
-			"useMap"])
+		for (n in "name placeholder min max step pattern alt accept dirName formTarget align useMap".split(" "))
 			string(input, n, n == "dirName" ? "dirname" : n.toLowerCase());
 		autocompleteAttr(input);
-		for (n in ["disabled", "readOnly", "required", "multiple", "autofocus", "formNoValidate", "alpha"]) boolean(input, n, n.toLowerCase());
+		for (n in "disabled readOnly required multiple autofocus formNoValidate alpha".split(" ")) boolean(input, n, n.toLowerCase());
 		enumerated(input, "colorSpace", "colorspace", ["limited-srgb", "display-p3"], "limited-srgb");
 		op(input, "showPicker", 0, (t, _) -> {
 			var el = inp(t);
@@ -293,9 +292,9 @@ class Forms {
 		attr(area, "defaultValue", t -> ta(t).defaultValue, (t, v) -> ta(t).defaultValue = text(v));
 		attr(area, "textLength", t -> int(ValidityState.utf16Length(ta(t).value)));
 		attr(area, "type", t -> "textarea");
-		for (n in ["name", "placeholder", "wrap", "dirName"]) string(area, n, n == "dirName" ? "dirname" : n);
+		for (n in "name placeholder wrap dirName".split(" ")) string(area, n, n == "dirName" ? "dirname" : n);
 		autocompleteAttr(area);
-		for (n in ["disabled", "readOnly", "required", "autofocus"]) boolean(area, n, n.toLowerCase());
+		for (n in "disabled readOnly required autofocus".split(" ")) boolean(area, n, n.toLowerCase());
 		unsigned(area, "rows", "rows", 2, true);
 		unsigned(area, "cols", "cols", 20, true);
 		integer(area, "maxLength", "maxlength", -1);
@@ -345,7 +344,7 @@ class Forms {
 		});
 		string(select, "name", "name");
 		autocompleteAttr(select);
-		for (n in ["disabled", "required", "multiple", "autofocus"]) boolean(select, n, n);
+		for (n in "disabled required multiple autofocus".split(" ")) boolean(select, n, n);
 		unsigned(select, "size", "size", 0, false);
 
 		// ---- HTMLOptionsCollection ----
@@ -413,7 +412,7 @@ class Forms {
 			if (el.parentElement != null && el.parentElement.ns == Element.HTML && el.parentElement.localName == "select") return "button";
 			return "submit";
 		}, (t, v) -> element(t).setAttribute("type", str(v)));
-		for (n in ["name", "value", "formTarget", "commandfor"]) string(button, n, n.toLowerCase());
+		for (n in "name value formTarget commandfor".split(" ")) string(button, n, n.toLowerCase());
 		attr(button, "command", t -> helder.engine.dom.HtmlActivation.commandOf(element(t)), (t, v) -> element(t).setAttribute("command", str(v)));
 		ElementReflection.single(button, "commandForElement", "commandfor");
 		for (n in ["disabled", "autofocus", "formNoValidate"]) boolean(button, n, n.toLowerCase());
@@ -428,7 +427,7 @@ class Forms {
 			if (e.localName != "form") error("TypeError", "Illegal invocation");
 			return e;
 		}
-		for (n in ["name", "target", "rel", "acceptCharset"]) string(form, n, n == "acceptCharset" ? "accept-charset" : n);
+		for (n in "name target rel acceptCharset".split(" ")) string(form, n, n == "acceptCharset" ? "accept-charset" : n);
 		boolean(form, "noValidate", "novalidate");
 		attr(form, "action", t -> resolveUrlAttr(frm(t), "action"), (t, v) -> frm(t).setAttribute("action", str(v)));
 		enumerated(form, "method", "method", ["get", "post", "dialog"], "get");
@@ -616,11 +615,11 @@ class Forms {
 
 		// ---- HTMLObjectElement ----
 		var obj = proto("HTMLObjectElement");
-		for (n in ["name", "type", "width", "height", "useMap"]) string(obj, n, n.toLowerCase());
+		for (n in "name type width height useMap".split(" ")) string(obj, n, n.toLowerCase());
 
 		// ---- Shared Form Control & Constraint Validation API ----
-		for (name in ["HTMLInputElement", "HTMLTextAreaElement", "HTMLSelectElement", "HTMLButtonElement", "HTMLFieldSetElement", "HTMLOutputElement",
-			"HTMLObjectElement"]) {
+		for (name in ("HTMLInputElement HTMLTextAreaElement HTMLSelectElement HTMLButtonElement HTMLFieldSetElement HTMLOutputElement"
+			+ " HTMLObjectElement").split(" ")) {
 			var p = proto(name);
 			attr(p, "form", t -> wrap(DomForms.owner(element(t))));
 			if (name != "HTMLFieldSetElement" && name != "HTMLObjectElement") attr(p, "labels", t -> {

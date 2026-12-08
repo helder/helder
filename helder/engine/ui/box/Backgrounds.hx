@@ -66,7 +66,7 @@ class Backgrounds {
 		var pl = noLeft || !padded ? 0 : Lens.resolve(m.padding[3], w, 0), pr = noRight || !padded ? 0 : Lens.resolve(m.padding[1], w, 0);
 		var pt = noTop || !padded ? 0 : Lens.resolve(m.padding[0], w, 0), pb = noBottom || !padded ? 0 : Lens.resolve(m.padding[2], w, 0);
 		var bt = noTop ? 0 : e[0], bb = noBottom ? 0 : e[2];
-		function box(which:String):{x:Float, y:Float, w:Float, h:Float, r:Null<Array<Float>>}
+		function box(which:String):BackgroundBox
 			return switch which {
 				case "padding-box": {
 						x: x0 + bl,
@@ -97,7 +97,7 @@ class Backgrounds {
 				case [Keyword(k)]: k;
 				case _: fallback;
 			}
-		function clipPath(c:{x:Float, y:Float, w:Float, h:Float, r:Null<Array<Float>>}):Path {
+		function clipPath(c:BackgroundBox):Path {
 			var path = new Path();
 			if (area != null) path.rect(area[0], area[1], area[2], area[3]) else Borders.rect(path, c.x, c.y, c.w, c.h, c.r);
 			return path;
@@ -245,7 +245,7 @@ class Backgrounds {
 	// (a layer's size, §3.9, by Images 3 §5.2's default sizing: auto from the
 	// image's natural width, height and ratio, whichever it has (an SVG may
 	// have a ratio alone); a gradient's, with none, is the area's)
-	static function size(t:Array<CssTerm>, aw:Float, ah:Float, iw:Float, ih:Float, ratio:Float):{w:Float, h:Float} {
+	static function size(t:Array<CssTerm>, aw:Float, ah:Float, iw:Float, ih:Float, ratio:Float):BackgroundSize {
 		var r = Math.isNaN(ratio) || ratio <= 0 || !Math.isFinite(ratio) ? Math.NaN : ratio;
 		switch t {
 			case [Keyword("contain")] | [Keyword("cover")]:
@@ -468,7 +468,7 @@ class Gradients {
 		return b;
 	}
 
-	static final tiles:Array<{term:CssTerm, w:Int, h:Int, bitmap:Bitmap}> = [];
+	static final tiles:Array<Tile> = [];
 	static var tilePixels = 0;
 
 	static function drawTile(g:Gradient, tw:Int, th:Int):Null<Bitmap> {
@@ -478,4 +478,27 @@ class Gradients {
 		c.fill(path, Paint.shaded(g));
 		return c.snapshot();
 	}
+}
+
+@:structInit
+private class BackgroundBox {
+	public var x:Float;
+	public var y:Float;
+	public var w:Float;
+	public var h:Float;
+	public var r:Null<Array<Float>>;
+}
+
+@:structInit
+private class BackgroundSize {
+	public var w:Float;
+	public var h:Float;
+}
+
+@:structInit
+private class Tile {
+	public var term:CssTerm;
+	public var w:Int;
+	public var h:Int;
+	public var bitmap:Bitmap;
 }

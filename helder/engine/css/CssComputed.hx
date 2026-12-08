@@ -17,20 +17,21 @@ using StringTools;
 // heights (lh, rlh: the right one for the property, null for normal), the
 // viewport (vw, vh), its color (currentcolor), the first available font's
 // metrics (ex, ch, cap, ic) and the root's (rex...), when an engine gives them.
-typedef CssComputeContext = {
-	?fontSize:Float,
-	?parentFontSize:Float,
-	?rootFontSize:Float,
-	?lineHeight:Float,
-	?rootLineHeight:Float,
-	?viewport:{width:Float, height:Float},
-	?color:String,
+@:structInit
+class CssComputeContext {
+	public var fontSize:Null<Float> = null;
+	public var parentFontSize:Null<Float> = null;
+	public var rootFontSize:Null<Float> = null;
+	public var lineHeight:Null<Float> = null;
+	public var rootLineHeight:Null<Float> = null;
+	public var viewport:Null<{width:Float, height:Float}> = null;
+	public var color:Null<String> = null;
 	// (the same colour as a value: what a relative colour of currentcolor resolves against)
-	?currentColor:helder.core.css.CssColors.CssColorValue,
-	?metrics:CssFontMetrics,
-	?rootMetrics:CssFontMetrics,
+	public var currentColor:Null<helder.core.css.CssColors.CssColorValue> = null;
+	public var metrics:Null<CssFontMetrics> = null;
+	public var rootMetrics:Null<CssFontMetrics> = null;
 	// (cqw, cqh...: the nearest query containers' content box, Conditional 5 §7)
-	?container:{width:Float, height:Float}
+	public var container:Null<{width:Float, height:Float}> = null;
 }
 
 // A specified value's terms as computed values (CSS Cascade 4 §4.4):

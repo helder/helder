@@ -275,9 +275,9 @@ class Intl {
 		return s.charAt(0).toUpperCase() + s.substr(1).toLowerCase();
 	}
 
-	static final deprecatedLanguages:Map<String, String> = [
+	static final deprecatedLanguages:Map<String, String> = helder.core.Embed.map([
 		"iw" => "he", "in" => "id", "ji" => "yi", "jw" => "jv", "mo" => "ro"
-	];
+	]);
 
 	static function canonicalizeTag(tag:String):String {
 		if (tag.length == 0) return error("RangeError", "Invalid language tag: " + tag);
@@ -422,10 +422,10 @@ class Intl {
 		"HKD" => "$", "SGD" => "$", "BRL" => "R$", "MXN" => "$"
 	];
 
-	static final zeroDecimalCurrencies = ["JPY", "KRW", "VND", "CLP", "ISK", "TWD", "HUF"];
-	static final threeDecimalCurrencies = ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"];
+	static final zeroDecimalCurrencies = "JPY KRW VND CLP ISK TWD HUF".split(" ");
+	static final threeDecimalCurrencies = "BHD IQD JOD KWD LYD OMR TND".split(" ");
 
-	static final unitShort:Map<String, String> = [
+	static final unitShort:Map<String, String> = helder.core.Embed.map([
 		"byte" => "byte", "kilobyte" => "kB", "megabyte" => "MB", "gigabyte" => "GB", "terabyte" => "TB", "petabyte" => "PB",
 		"bit" => "bit", "kilobit" => "kb", "megabit" => "Mb", "gigabit" => "Gb", "terabit" => "Tb",
 		"nanosecond" => "ns", "microsecond" => "μs", "millisecond" => "ms", "second" => "sec",
@@ -436,9 +436,9 @@ class Intl {
 		"celsius" => "°C", "fahrenheit" => "°F", "degree" => "°",
 		"milliliter" => "mL", "liter" => "L", "gallon" => "gal", "fluid-ounce" => "fl oz",
 		"acre" => "ac", "hectare" => "ha", "percent" => "%"
-	];
+	]);
 
-	static final unitNarrow:Map<String, String> = [
+	static final unitNarrow:Map<String, String> = helder.core.Embed.map([
 		"byte" => "B", "kilobyte" => "kB", "megabyte" => "MB", "gigabyte" => "GB", "terabyte" => "TB", "petabyte" => "PB",
 		"bit" => "bit", "kilobit" => "kb", "megabit" => "Mb", "gigabit" => "Gb", "terabit" => "Tb",
 		"nanosecond" => "ns", "microsecond" => "μs", "millisecond" => "ms", "second" => "s",
@@ -449,7 +449,7 @@ class Intl {
 		"celsius" => "°C", "fahrenheit" => "°F", "degree" => "°",
 		"milliliter" => "mL", "liter" => "L", "gallon" => "gal", "fluid-ounce" => "fl oz",
 		"acre" => "ac", "hectare" => "ha", "percent" => "%"
-	];
+	]);
 
 	static function setupNumberFormat(intl:JsObject):Void {
 		var p = numberFormatProto = new JsObject(Builtins.ObjectProto);
@@ -825,13 +825,13 @@ class Intl {
 	// Intl.DateTimeFormat
 	// =========================================================================
 
-	static final weekdayLong = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-	static final weekdayShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-	static final weekdayNarrow = ["S", "M", "T", "W", "T", "F", "S"];
+	static final weekdayLong = "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split(" ");
+	static final weekdayShort = "Sun Mon Tue Wed Thu Fri Sat".split(" ");
+	static final weekdayNarrow = "S M T W T F S".split(" ");
 
-	static final monthLong = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-	static final monthShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-	static final monthNarrow = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+	static final monthLong = "January February March April May June July August September October November December".split(" ");
+	static final monthShort = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+	static final monthNarrow = "J F M A M J J A S O N D".split(" ");
 
 	static final knownTimeZones:Array<{name:String, offset:Int}> = [
 		{name: "UTC", offset: 0},

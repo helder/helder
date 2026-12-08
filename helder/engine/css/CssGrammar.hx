@@ -18,4 +18,9 @@ enum CssGrammar {
 	Required(item:CssGrammar);
 }
 
-typedef CssRange = {min:Float, max:Float, unit:String}
+@:structInit
+class CssRange {
+	public var min:Float;
+	public var max:Float;
+	public var unit:String;
+}

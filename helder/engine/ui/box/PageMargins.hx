@@ -16,10 +16,8 @@ import helder.engine.ui.flow.Space;
 // fills its margin. Its content is placed by vertical-align (top, middle,
 // bottom) in its height; text-align is its lines'.
 class PageMargins {
-	public static final NAMES = [
-		"top-left-corner", "top-left", "top-center", "top-right", "top-right-corner", "right-top", "right-middle", "right-bottom",
-		"bottom-right-corner", "bottom-right", "bottom-center", "bottom-left", "bottom-left-corner", "left-bottom", "left-middle", "left-top"
-	];
+	public static final NAMES = ("top-left-corner top-left top-center top-right top-right-corner right-top right-middle right-bottom"
+		+ " bottom-right-corner bottom-right bottom-center bottom-left bottom-left-corner left-bottom left-middle left-top").split(" ");
 
 	// The boxes (each a generated box's root, content() its children: null
 	// not generated) laid out on a page of width by height with margins

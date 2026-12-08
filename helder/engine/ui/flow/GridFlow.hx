@@ -592,17 +592,17 @@ class GridFlow implements FormattingContext {
 	static inline var MAX_TRACKS = 65535;
 	static inline var LARGE = 64;
 
-	static function place(items:Array<GridItem>, st:BoxStyle, colLines:GridLines, rowLines:GridLines):{cols:Int, rows:Int} {
+	static function place(items:Array<GridItem>, st:BoxStyle, colLines:GridLines, rowLines:GridLines):Shift {
 		var flow = text(st, "grid-auto-flow");
 		var byColumn = flow.startsWith("column"), dense = flow.indexOf("dense") >= 0;
-		function resolve(lines:GridLines, b:Box, p:String):{start:Int, span:Int} {
+		function resolve(lines:GridLines, b:Box, p:String):GridLines.GridSpan {
 			var r = lines.resolve(b.style, p);
 			if (r.span > MAX_TRACKS) r.span = MAX_TRACKS;
 			if (r.start != AUTO && r.start > MAX_TRACKS - r.span) r.start = MAX_TRACKS - r.span;
 			if (r.start != AUTO && r.start < -MAX_TRACKS) r.start = -MAX_TRACKS;
 			return r;
 		}
-		var res = [for (it in items) {
+		var res:Array<Axes> = [for (it in items) {
 			var c = resolve(colLines, it.box, "grid-column"), r = resolve(rowLines, it.box, "grid-row");
 			byColumn ? {major: c, minor: r} : {major: r, minor: c};
 		}];
@@ -713,7 +713,7 @@ class GridFlow implements FormattingContext {
 	// (an absolutely positioned child's area on an axis between the grid's lines, from the padding box's
 	// start: a line it hasn't, or auto, the padding edge, §9.1)
 	static function area(lines:GridLines, st:BoxStyle, p:String, starts:Array<Float>, ends:Array<Float>, shift:Int, map:Null<Array<Int>>,
-			full:Float):{from:Float, to:Float} {
+			full:Float):Extent {
 		var l = lines.lines(st, p), last = map == null ? starts.length - 1 : map.length - 1;
 		// (swapped when backwards first, then one the grid hasn't auto)
 		var a = l.from, b = l.to;
@@ -1315,24 +1315,44 @@ private class GridItem {
 		this.box = box;
 }
 
-private typedef SubgridSpec = {
-	colSizes:Null<Array<Float>>,
-	rowSizes:Null<Array<Float>>,
-	colGap:Float,
-	rowGap:Float,
-	colNames:Null<Array<Array<String>>>,
-	rowNames:Null<Array<Array<String>>>
+@:structInit
+private class SubgridSpec {
+	public var colSizes:Null<Array<Float>>;
+	public var rowSizes:Null<Array<Float>>;
+	public var colGap:Float;
+	public var rowGap:Float;
+	public var colNames:Null<Array<Array<String>>>;
+	public var rowNames:Null<Array<Array<String>>>;
 }
 
-private typedef Grid = {
-	cols:Array<Track>,
-	rows:Array<Track>,
-	items:Array<GridItem>,
-	absolute:Array<Box>,
-	colLines:GridLines,
-	rowLines:GridLines,
-	shiftCols:Int,
-	shiftRows:Int,
-	colMap:Null<Array<Int>>,
-	rowMap:Null<Array<Int>>
+@:structInit
+private class Grid {
+	public var cols:Array<Track>;
+	public var rows:Array<Track>;
+	public var items:Array<GridItem>;
+	public var absolute:Array<Box>;
+	public var colLines:GridLines;
+	public var rowLines:GridLines;
+	public var shiftCols:Int;
+	public var shiftRows:Int;
+	public var colMap:Null<Array<Int>>;
+	public var rowMap:Null<Array<Int>>;
+}
+
+@:structInit
+private class Shift {
+	public var cols:Int;
+	public var rows:Int;
+}
+
+@:structInit
+private class Extent {
+	public var from:Float;
+	public var to:Float;
+}
+
+@:structInit
+private class Axes {
+	public final major:GridLines.GridSpan;
+	public final minor:GridLines.GridSpan;
 }

@@ -22,7 +22,7 @@ import helder.core.css.CssToken;
 // the rest by their definitions in CssTable.
 @:hxmc.memo
 class CssMatch {
-	static final WIDE = ["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"];
+	static final WIDE = "initial inherit unset revert revert-layer revert-rule default".split(" ");
 	static final excludedCache = new Map<String, Map<String, Bool>>();
 
 	final items:Array<CssValue>;
@@ -325,7 +325,7 @@ class CssMatch {
 		var percent = name == "percentage" || StringTools.endsWith(name, "-percentage");
 		inline function within(x:Float, unit:String):Bool {
 			if (range == null) return true;
-			var c = range.unit == "" ? {value: x, unit: unit} : CssCalc.canonical(x, unit);
+			var c:CssQuantity = range.unit == "" ? {value: x, unit: unit} : CssCalc.canonical(x, unit);
 			var lo = range.min, hi = range.max;
 			if (range.unit != "") {
 				var l = CssCalc.canonical(lo, range.unit), h = CssCalc.canonical(hi, range.unit);

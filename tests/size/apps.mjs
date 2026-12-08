@@ -10,8 +10,8 @@ import { mkdirSync, statSync } from 'node:fs'
 
 // (the sizes of 2026-12-08 and 2%: lower them with the sizes)
 const budgets = {
-  browser: { 'macos-arm64': 23_130_000, 'macos-x86_64': 21_450_000, 'linux-x86_64': 22_130_000, 'windows-x86_64': 21_270_000 },
-  headless: { 'macos-arm64': 20_470_000 }
+  browser: { 'macos-arm64': 22_160_000, 'macos-x86_64': 20_710_000, 'linux-x86_64': 21_400_000, 'windows-x86_64': 20_530_000 },
+  headless: { 'macos-arm64': 19_460_000 }
 }
 const os = { darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform]
 const target = process.argv[2] ?? `${os}-${process.arch === 'x64' ? 'x86_64' : process.arch}`

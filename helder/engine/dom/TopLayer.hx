@@ -8,11 +8,12 @@ typedef ToggleEventInit = Event.EventInit & {
 
 // (an open popover: whether it closes with the auto or the hint ones, or
 // alone, the auto one a hint is in, and what had the focus before the first of them)
-typedef Opened = {
-	final el:Element;
-	final mode:String;
-	final parent:Null<Element>;
-	var previous:Null<Element>;
+@:structInit
+class Opened {
+	public final el:Element;
+	public final mode:String;
+	public final parent:Null<Element>;
+	public var previous:Null<Element>;
 }
 
 // (a toggle event queued)
@@ -396,7 +397,7 @@ class TopLayer {
 		if (doc.watched) return;
 		doc.watched = true;
 		var target:EventTarget = doc.defaultView ?? doc;
-		for (type in ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "wheel"]) {
+		for (type in "pointerdown pointerup mousedown mouseup click dblclick contextmenu wheel".split(" ")) {
 			var f:Event->Void = null;
 			f = e -> {
 				var t = e.target;

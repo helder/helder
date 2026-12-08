@@ -323,7 +323,7 @@ class KeyFormat {
 
 	// ---- EC key formats (X9.63: pub = 04||X||Y, priv = 04||X||Y||d) ----
 
-	static function ecCurveParams(curve:String):{p:haxe.ds.Vector<Int>, b:haxe.ds.Vector<Int>, n:haxe.ds.Vector<Int>, gx:haxe.ds.Vector<Int>, gy:haxe.ds.Vector<Int>, sqrtExp:haxe.ds.Vector<Int>, coord:Int} {
+	static function ecCurveParams(curve:String):EcCurve {
 		return switch curve {
 			case "P-256": {
 				p: Rsa.fromBytes(Bytes.ofHex("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")),
@@ -1333,4 +1333,15 @@ class KeyFormat {
 		if (bad != 0) throw CryptoError.operationError("Invalid AES-CBC PKCS#7 padding");
 		return out.sub(0, n - pad);
 	}
+}
+
+@:structInit
+private class EcCurve {
+	public var p:haxe.ds.Vector<Int>;
+	public var b:haxe.ds.Vector<Int>;
+	public var n:haxe.ds.Vector<Int>;
+	public var gx:haxe.ds.Vector<Int>;
+	public var gy:haxe.ds.Vector<Int>;
+	public var sqrtExp:haxe.ds.Vector<Int>;
+	public var coord:Int;
 }

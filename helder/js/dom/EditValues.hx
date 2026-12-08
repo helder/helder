@@ -7,7 +7,12 @@ import helder.engine.dom.Node;
 import helder.engine.dom.Text;
 import helder.js.dom.EditNodes.*;
 
-typedef Recorded = {node:Node, command:String, value:Null<String>}
+@:structInit
+class Recorded {
+	public var node:Node;
+	public var command:String;
+	public var value:Null<String>;
+}
 
 // The execCommand specification's inline formatting: the value an element
 // specifies for a command (a link, a colour, bold...), the one in effect at
@@ -175,7 +180,7 @@ class EditValues extends EditTree {
 	}
 
 	function record(nodes:Array<Node>):Array<Recorded> {
-		var out = [];
+		var out:Array<Recorded> = [];
 		for (n in nodes) for (command in INLINE) {
 			var a = specifier(n, command);
 			out.push({node: n, command: command, value: a == null ? null : specifiedValue(a, command)});

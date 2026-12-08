@@ -111,7 +111,7 @@ class TableGrid {
 		return strength(style) > strength(oldStyle);
 	}
 
-	static final STRENGTH = ["double", "solid", "dashed", "dotted", "ridge", "outset", "groove", "inset"];
+	static final STRENGTH = "double solid dashed dotted ridge outset groove inset".split(" ");
 
 	// (how strong a style is in a conflict, the stronger the higher: inset as ridge and outset as groove, as
 	// the collapsing model draws them, Chromium's)

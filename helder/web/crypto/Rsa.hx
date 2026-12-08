@@ -497,4 +497,14 @@ private class Mont {
 }
 
 // an RSA private key's numbers (big-endian, as PKCS#1's INTEGERs)
-typedef RsaKey = {n:Bytes, e:Bytes, d:Bytes, p:Bytes, q:Bytes, dp:Bytes, dq:Bytes, qi:Bytes};
+@:structInit
+class RsaKey {
+	public var n:Bytes;
+	public var e:Bytes;
+	public var d:Bytes;
+	public var p:Bytes;
+	public var q:Bytes;
+	public var dp:Bytes;
+	public var dq:Bytes;
+	public var qi:Bytes;
+}

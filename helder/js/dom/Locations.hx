@@ -250,7 +250,7 @@ class Locations {
 
 		// Move [LegacyUnforgeable] Location members off Location.prototype so every Location instance owns them
 		locMembers = [];
-		for (k in ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "ancestorOrigins", "assign", "replace", "reload", "toString"]) {
+		for (k in "href origin protocol host hostname port pathname search hash ancestorOrigins assign replace reload toString".split(" ")) {
 			var v = l.getOwn(k);
 			l.removeOwn(k);
 			locMembers.push({k: k, v: v, flags: Std.isOfType(v, Accessor) ? Attr.LOCKED : Attr.READONLY | Attr.LOCKED});

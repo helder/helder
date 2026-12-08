@@ -114,5 +114,5 @@ class CssContainer {
 	public static inline function isReserved(name:String):Bool
 		return RESERVED.contains(Css.lower(name));
 
-	static final RESERVED = ["not", "and", "or", "none"];
+	static final RESERVED = "not and or none".split(" ");
 }

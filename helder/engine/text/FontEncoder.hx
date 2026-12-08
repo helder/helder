@@ -8,39 +8,41 @@ import haxe.io.BytesOutput;
 // the on-curve point halfway between them, as glyf reads them)
 typedef FontPoint = {x:Float, y:Float, on:Bool};
 
-typedef FontGlyph = {
+@:structInit
+class FontGlyph {
 	// the characters it is (none: reached only by others, .notdef)
-	codes:Array<Int>,
-	advance:Float,
+	public var codes:Array<Int>;
+	public var advance:Float;
 	// closed contours, outer ones clockwise (y up), holes the other way
-	contours:Array<Array<FontPoint>>
+	public var contours:Array<Array<FontPoint>>;
 }
 
-typedef FontSource = {
-	family:String,
-	?style:String,
-	unitsPerEm:Int,
-	ascender:Int,
+@:structInit
+class FontSource {
+	public var family:String;
+	public var style:Null<String> = null;
+	public var unitsPerEm:Int;
+	public var ascender:Int;
 	// negative: below the baseline
-	descender:Int,
-	?lineGap:Int,
-	?xHeight:Int,
-	?capHeight:Int,
-	?weight:Int,
+	public var descender:Int;
+	public var lineGap:Null<Int> = null;
+	public var xHeight:Null<Int> = null;
+	public var capHeight:Null<Int> = null;
+	public var weight:Null<Int> = null;
 	// glyph 0 is .notdef, drawn where a character is missing
-	glyphs:Array<FontGlyph>,
+	public var glyphs:Array<FontGlyph>;
 	// its PostScript name (null: the family's and style's, "Family-Style");
 	// a font replaced while running needs a new one, as a system's engine
 	// (Core Text) keeps the first font of a name it was given
-	?postScriptName:String,
+	public var postScriptName:Null<String> = null;
 	// when it was made, in seconds since 1970 (null: now)
-	?modified:Float,
+	public var modified:Null<Float> = null;
 	// pairs of glyph indices and the space put between them
-	?kerning:Array<{left:Int, right:Int, value:Int}>,
+	public var kerning:Null<Array<{left:Int, right:Int, value:Int}>> = null;
 	// tables written as they are, beside the encoder's own (a font's GSUB,
 	// GPOS and GDEF kept: they name glyphs by index, so the glyphs keep
 	// their order); one the encoder writes itself is left out
-	?tables:Map<String, Bytes>
+	public var tables:Null<Map<String, Bytes>> = null;
 }
 
 // A TrueType font (.ttf) written from glyphs of quadratic contours: the
@@ -471,11 +473,12 @@ class FontEncoder {
 		return v < lo ? lo : v > hi ? hi : v;
 }
 
-private typedef Shape = {
-	contours:Array<Array<{x:Int, y:Int, on:Bool}>>,
-	advance:Int,
-	x0:Int,
-	y0:Int,
-	x1:Int,
-	y1:Int
+@:structInit
+private class Shape {
+	public var contours:Array<Array<{x:Int, y:Int, on:Bool}>>;
+	public var advance:Int;
+	public var x0:Int;
+	public var y0:Int;
+	public var x1:Int;
+	public var y1:Int;
 }

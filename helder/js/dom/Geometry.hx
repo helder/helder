@@ -1018,8 +1018,8 @@ class Geometry {
 		var pos = 0;
 		var n = inner.length;
 		inline function ws() while (pos < n && isCssWs(inner.fastCodeAt(pos))) pos++;
-		var parseExpr:Void->{v:Float, dim:Int} = null;
-		function parseFactor():{v:Float, dim:Int} {
+		var parseExpr:Void->Dimension = null;
+		function parseFactor():Dimension {
 			ws();
 			if (pos >= n) syntaxErr("Unexpected end of calc()");
 			if (inner.fastCodeAt(pos) == "(".code) {
@@ -1054,7 +1054,7 @@ class Geometry {
 			if (ang != null) return {v: ang, dim: 2};
 			return syntaxErr('Unsupported unit "${nt.unit}" in calc()');
 		}
-		function parseTerm():{v:Float, dim:Int} {
+		function parseTerm():Dimension {
 			var left = parseFactor();
 			while (true) {
 				var saved = pos;
@@ -1126,7 +1126,7 @@ class Geometry {
 			case _: null;
 		}
 
-	static function parseNumToken(s:String):{val:Float, unit:String} {
+	static function parseNumToken(s:String):NumToken {
 		var i = 0, n = s.length;
 		if (n == 0) syntaxErr("Empty numeric value");
 		if (s.fastCodeAt(i) == "+".code || s.fastCodeAt(i) == "-".code) i++;
@@ -1228,4 +1228,16 @@ class Geometry {
 		while (b > a && isCssWs(s.fastCodeAt(b - 1))) b--;
 		return s.substr(a, b - a);
 	}
+}
+
+@:structInit
+private class Dimension {
+	public var v:Float;
+	public var dim:Int;
+}
+
+@:structInit
+private class NumToken {
+	public var val:Float;
+	public var unit:String;
 }

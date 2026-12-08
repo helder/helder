@@ -71,7 +71,7 @@ class IdbCodec {
 
 	public static function decode(b:Bytes):Dynamic {
 		if (b == null || b.length < 2) return undef();
-		var pos = {i: 0};
+		var pos:helder.web.storage.IdbKey.IdbCursor = {i: 0};
 		var ver = b.get(pos.i++);
 		if (ver != VERSION) throw new DOMException('Unsupported structured clone version: $ver', "DataCloneError");
 		var refs:Array<Dynamic> = [];
@@ -91,7 +91,7 @@ class IdbCodec {
 		buf.addByte(v & 0x7F);
 	}
 
-	static function readVarUInt(b:Bytes, pos:{i:Int}):Int {
+	static function readVarUInt(b:Bytes, pos:helder.web.storage.IdbKey.IdbCursor):Int {
 		var result = 0;
 		var shift = 0;
 		while (pos.i < b.length) {
@@ -110,7 +110,7 @@ class IdbCodec {
 		buf.addByte((v >>> 24) & 0xFF);
 	}
 
-	static function readInt32(b:Bytes, pos:{i:Int}):Int {
+	static function readInt32(b:Bytes, pos:helder.web.storage.IdbKey.IdbCursor):Int {
 		var i = pos.i;
 		if (i + 4 > b.length) throw new DOMException("Truncated structured clone int32", "DataCloneError");
 		pos.i = i + 4;
@@ -123,7 +123,7 @@ class IdbCodec {
 		writeInt32(buf, bits.high);
 	}
 
-	static function readDouble(b:Bytes, pos:{i:Int}):Float {
+	static function readDouble(b:Bytes, pos:helder.web.storage.IdbKey.IdbCursor):Float {
 		var lo = readInt32(b, pos);
 		var hi = readInt32(b, pos);
 		return FPHelper.i64ToDouble(lo, hi);
@@ -135,7 +135,7 @@ class IdbCodec {
 		if (raw.length > 0) buf.addBytes(raw, 0, raw.length);
 	}
 
-	static function readString(b:Bytes, pos:{i:Int}):String {
+	static function readString(b:Bytes, pos:helder.web.storage.IdbKey.IdbCursor):String {
 		var len = readVarUInt(b, pos);
 		if (pos.i + len > b.length) throw new DOMException("Truncated structured clone string", "DataCloneError");
 		var s = len == 0 ? "" : b.getString(pos.i, len);
@@ -324,7 +324,7 @@ class IdbCodec {
 		}
 	}
 
-	static function readValue(b:Bytes, pos:{i:Int}, refs:Array<Dynamic>):Dynamic {
+	static function readValue(b:Bytes, pos:helder.web.storage.IdbKey.IdbCursor, refs:Array<Dynamic>):Dynamic {
 		if (pos.i >= b.length) throw new DOMException("Truncated structured clone value", "DataCloneError");
 		var tag = b.get(pos.i++);
 		return switch tag {

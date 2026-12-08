@@ -15,14 +15,15 @@ import engine.Protocol.CmdNetRes;
 
 using StringTools;
 
-typedef NetResponse = {
-	ok:Bool,
-	status:Int,
-	ct:String,
-	finalUrl:String,
-	bytes:Null<Bytes>,
-	err:String,
-	?cd:String
+@:structInit
+class NetResponse {
+	public var ok:Bool;
+	public var status:Int;
+	public var ct:String;
+	public var finalUrl:String;
+	public var bytes:Null<Bytes>;
+	public var err:String;
+	public var cd:Null<String> = null;
 }
 
 private typedef CookieEntry = {
@@ -52,11 +53,12 @@ private class CacheEntry {
 	}
 }
 
-private typedef FetchOutcome = {
-	res:NetResponse,
-	noStore:Bool,
-	maxAge:Float,
-	etag:String
+@:structInit
+private class FetchOutcome {
+	public var res:NetResponse;
+	public var noStore:Bool;
+	public var maxAge:Float;
+	public var etag:String;
 }
 
 private typedef DiskCacheMeta = {

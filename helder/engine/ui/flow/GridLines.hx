@@ -27,7 +27,7 @@ class GridLines {
 	}
 
 	// An item's start line (AUTO: placed automatically) and span.
-	public function resolve(st:BoxStyle, p:String):{start:Int, span:Int} {
+	public function resolve(st:BoxStyle, p:String):GridSpan {
 		var k = p == "grid-row" ? 0 : 2;
 		var s = GridLine.of(st.rare.gridLines[k]), e = GridLine.of(st.rare.gridLines[k + 1]);
 		if (s.span && e.span) e = GridLine.NONE;
@@ -138,4 +138,11 @@ class GridLine {
 		if (n == 0 && name == null) return NONE;
 		return new GridLine(true, false, n, name);
 	}
+}
+
+// An item's place on an axis: its first track, how many it spans.
+@:structInit
+class GridSpan {
+	public var start:Int;
+	public var span:Int;
 }

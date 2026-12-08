@@ -131,9 +131,9 @@ class Preferences {
 	static function mediaQuery(query:String):Null<js.html.MediaQueryList>
 		return js.Syntax.code("globalThis.matchMedia?.({0})", query);
 
-	static final queries = ["(prefers-reduced-motion: reduce)", "(prefers-contrast: more)", "(prefers-contrast: less)",
+	static final queries = helder.core.Embed.words(["(prefers-reduced-motion: reduce)", "(prefers-contrast: more)", "(prefers-contrast: less)",
 		"(prefers-contrast: custom)", "(prefers-color-scheme: dark)", "(orientation: portrait)", "(orientation: landscape)", "(inverted-colors: inverted)",
-		"(forced-colors: active)"];
+		"(forced-colors: active)"]);
 	#end
 
 	static function values():PreferenceValues {

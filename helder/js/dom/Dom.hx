@@ -46,7 +46,11 @@ class ScriptError extends Event {
 	}
 }
 
-typedef Handler = {fn:Dynamic, key:Dynamic};
+@:structInit
+class Handler {
+	public var fn:Dynamic;
+	public var key:Dynamic;
+}
 
 // The DOM for a script (helder.js's programs): the global object is
 // the window, `document` its document, and every helder.engine.dom object a

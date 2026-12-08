@@ -563,7 +563,7 @@ class ValidityState {
 		return days * MS_PER_DAY;
 	}
 
-	static function msToYmd(ms:Float):{y:Int, m:Int, d:Int} {
+	static function msToYmd(ms:Float):Ymd {
 		var dayNum = Math.ffloor(ms / MS_PER_DAY);
 		var y = Std.int(Math.ffloor(dayNum / 365.2425)) + 1970;
 		while (dayFromYear(y) > dayNum) y--;
@@ -603,7 +603,7 @@ class ValidityState {
 		return w1Mon + (w - 1) * MS_PER_WEEK;
 	}
 
-	static function msToIsoWeek(ms:Float):{y:Int, w:Int} {
+	static function msToIsoWeek(ms:Float):IsoWeek {
 		var dayNum = Math.ffloor(ms / MS_PER_DAY);
 		var ymd = msToYmd(dayNum * MS_PER_DAY);
 		var dow = isoWeekday(ymd.y, ymd.m, ymd.d);
@@ -616,7 +616,7 @@ class ValidityState {
 	}
 
 	// Parse YYYY-MM (year >= 1, 4+ digits)
-	public static function parseMonth(s:String):Null<{y:Int, m:Int}> {
+	public static function parseMonth(s:String):Null<YearMonth> {
 		var dash = s.indexOf("-");
 		if (dash < 4 || s.length != dash + 3) return null;
 		var y = parseDigits(s, 0, dash);
@@ -626,7 +626,7 @@ class ValidityState {
 	}
 
 	// Parse YYYY-MM-DD
-	public static function parseDate(s:String):Null<{y:Int, m:Int, d:Int}> {
+	public static function parseDate(s:String):Null<Ymd> {
 		var dash1 = s.indexOf("-");
 		if (dash1 < 4 || s.length != dash1 + 6 || s.fastCodeAt(dash1 + 3) != "-".code) return null;
 		var y = parseDigits(s, 0, dash1);
@@ -637,7 +637,7 @@ class ValidityState {
 	}
 
 	// Parse YYYY-Www
-	public static function parseWeek(s:String):Null<{y:Int, w:Int}> {
+	public static function parseWeek(s:String):Null<IsoWeek> {
 		var dash = s.indexOf("-");
 		if (dash < 4 || s.length != dash + 4 || s.fastCodeAt(dash + 1) != "W".code) return null;
 		var y = parseDigits(s, 0, dash);
@@ -647,7 +647,7 @@ class ValidityState {
 	}
 
 	// Parse HH:MM[:SS[.f[f[f]]]]
-	public static function parseTime(s:String):Null<{h:Int, m:Int, sec:Int, ms:Int}> {
+	public static function parseTime(s:String):Null<ClockTime> {
 		var n = s.length;
 		if (n < 5 || s.fastCodeAt(2) != ":".code) return null;
 		var h = parseDigits(s, 0, 2);
@@ -668,7 +668,7 @@ class ValidityState {
 	}
 
 	// Parse YYYY-MM-DD(T| )HH:MM[:SS[.f[f[f]]]]
-	public static function parseDateTimeLocal(s:String):Null<{y:Int, m:Int, d:Int, h:Int, min:Int, sec:Int, ms:Int}> {
+	public static function parseDateTimeLocal(s:String):Null<LocalTime> {
 		var sep = s.indexOf("T");
 		if (sep < 0) sep = s.indexOf(" ");
 		if (sep < 10) return null;
@@ -963,7 +963,7 @@ class ValidityState {
 		return decModIsZero(diff, sDigits);
 	}
 
-	static function parseDec(s:String):Null<{neg:Bool, digits:String, exp:Int}> {
+	static function parseDec(s:String):Null<Decimal> {
 		var i = 0, n = s.length;
 		if (n == 0) return null;
 		var neg = false;
@@ -1236,8 +1236,8 @@ class ValidityState {
 		return s;
 	}
 
-	static function parseCssColor(raw:String):{isP3:Bool, r:Float, g:Float, b:Float, a:Float} {
-		var fallback = {isP3: false, r: 0.0, g: 0.0, b: 0.0, a: 1.0};
+	static function parseCssColor(raw:String):ParsedColor {
+		var fallback:ParsedColor = {isP3: false, r: 0.0, g: 0.0, b: 0.0, a: 1.0};
 		var s = Names.lower(stripAsciiWhitespace(raw));
 		if (s.length == 0) return fallback;
 		// Hex formats: #rrggbb, #rgb, #rrggbbaa, #rgba
@@ -1262,10 +1262,8 @@ class ValidityState {
 		}
 		if (s == "transparent") return {isP3: false, r: 0.0, g: 0.0, b: 0.0, a: 0.0};
 		// Named CSS colors
-		var named = NAMED_COLORS.get(s);
-		if (named != null) {
-			return {isP3: false, r: hexByte(named, 1) / 255.0, g: hexByte(named, 3) / 255.0, b: hexByte(named, 5) / 255.0, a: 1.0};
-		}
+		var named = @:privateAccess helder.core.css.CssColors.names().get(s) ?? systemColor(s);
+		if (named != null) return {isP3: false, r: (named >> 16) / 255, g: (named >> 8 & 255) / 255, b: (named & 255) / 255, a: 1.0};
 		// color(srgb|display-p3 r g b [/ a])
 		if (s.startsWith("color(") && s.endsWith(")")) {
 			var inner = s.substring(6, s.length - 1).replace("/", " / ");
@@ -1405,6 +1403,20 @@ class ValidityState {
 		return {r: Math.max(0.0, Math.min(1.0, r + m)), g: Math.max(0.0, Math.min(1.0, g + m)), b: Math.max(0.0, Math.min(1.0, b + m))};
 	}
 
+	// (the system colours', light)
+	static function systemColor(name:String):Null<Int> {
+		for (c in SYSTEM.split(" ")) if (c.startsWith(name + ":")) return Std.parseInt("0x" + c.substr(name.length + 1));
+		return null;
+	}
+
+	static final SYSTEM = "accentcolor:007aff accentcolortext:ffffff activetext:ff0000 buttonborder:767676 buttonface:efefef buttontext:000000"
+		+ " canvas:ffffff canvastext:000000 field:ffffff fieldtext:000000 graytext:6d6d6d highlight:3390ff highlighttext:ffffff"
+		+ " linktext:0000ee mark:ffff00 marktext:000000 selecteditem:3390ff selecteditemtext:ffffff visitedtext:551a8b"
+		+ " activeborder:b4b4b4 activecaption:99b4d1 appworkspace:ababab background:000000 buttonhighlight:ffffff buttonshadow:a0a0a0"
+		+ " captiontext:000000 inactiveborder:f4f7fc inactivecaption:bfcddb inactivecaptiontext:000000 infobackground:ffffe1"
+		+ " infotext:000000 menu:f0f0f0 menutext:000000 scrollbar:c8c8c8 threeddarkshadow:696969 threedface:f0f0f0 threedhighlight:ffffff"
+		+ " threedlightshadow:e3e3e3 threedshadow:a0a0a0 window:ffffff windowframe:646464 windowtext:000000";
+
 	static function hexRgb(r:Int, g:Int, b:Int):String {
 		inline function h2(v:Int):String {
 			var clamped = v < 0 ? 0 : v > 255 ? 255 : v;
@@ -1412,61 +1424,6 @@ class ValidityState {
 		}
 		return "#" + h2(r) + h2(g) + h2(b);
 	}
-
-	static final NAMED_COLORS:Map<String, String> = [
-		"aliceblue" => "#f0f8ff", "antiquewhite" => "#faebd7", "aqua" => "#00ffff", "aquamarine" => "#7fffd4",
-		"azure" => "#f0ffff", "beige" => "#f5f5dc", "bisque" => "#ffe4c4", "black" => "#000000",
-		"blanchedalmond" => "#ffebcd", "blue" => "#0000ff", "blueviolet" => "#8a2be2", "brown" => "#a52a2a",
-		"burlywood" => "#deb887", "cadetblue" => "#5f9ea0", "chartreuse" => "#7fff00", "chocolate" => "#d2691e",
-		"coral" => "#ff7f50", "cornflowerblue" => "#6495ed", "cornsilk" => "#fff8dc", "crimson" => "#dc143c",
-		"cyan" => "#00ffff", "darkblue" => "#00008b", "darkcyan" => "#008b8b", "darkgoldenrod" => "#b8860b",
-		"darkgray" => "#a9a9a9", "darkgreen" => "#006400", "darkgrey" => "#a9a9a9", "darkkhaki" => "#bdb76b",
-		"darkmagenta" => "#8b008b", "darkolivegreen" => "#556b2f", "darkorange" => "#ff8c00", "darkorchid" => "#9932cc",
-		"darkred" => "#8b0000", "darksalmon" => "#e9967a", "darkseagreen" => "#8fbc8f", "darkslateblue" => "#483d8b",
-		"darkslategray" => "#2f4f4f", "darkslategrey" => "#2f4f4f", "darkturquoise" => "#00ced1", "darkviolet" => "#9400d3",
-		"deeppink" => "#ff1493", "deepskyblue" => "#00bfff", "dimgray" => "#696969", "dimgrey" => "#696969",
-		"dodgerblue" => "#1e90ff", "firebrick" => "#b22222", "floralwhite" => "#fffaf0", "forestgreen" => "#228b22",
-		"fuchsia" => "#ff00ff", "gainsboro" => "#dcdcdc", "ghostwhite" => "#f8f8ff", "gold" => "#ffd700",
-		"goldenrod" => "#daa520", "gray" => "#808080", "green" => "#008000", "greenyellow" => "#adff2f",
-		"grey" => "#808080", "honeydew" => "#f0fff0", "hotpink" => "#ff69b4", "indianred" => "#cd5c5c",
-		"indigo" => "#4b0082", "ivory" => "#fffff0", "khaki" => "#f0e68c", "lavender" => "#e6e6fa",
-		"lavenderblush" => "#fff0f5", "lawngreen" => "#7cfc00", "lemonchiffon" => "#fffacd", "lightblue" => "#add8e6",
-		"lightcoral" => "#f08080", "lightcyan" => "#e0ffff", "lightgoldenrodyellow" => "#fafad2", "lightgray" => "#d3d3d3",
-		"lightgreen" => "#90ee90", "lightgrey" => "#d3d3d3", "lightpink" => "#ffb6c1", "lightsalmon" => "#ffa07a",
-		"lightseagreen" => "#20b2aa", "lightskyblue" => "#87cefa", "lightslategray" => "#778899", "lightslategrey" => "#778899",
-		"lightsteelblue" => "#b0c4de", "lightyellow" => "#ffffe0", "lime" => "#00ff00", "limegreen" => "#32cd32",
-		"linen" => "#faf0e6", "magenta" => "#ff00ff", "maroon" => "#800000", "mediumaquamarine" => "#66cdaa",
-		"mediumblue" => "#0000cd", "mediumorchid" => "#ba55d3", "mediumpurple" => "#9370db", "mediumseagreen" => "#3cb371",
-		"mediumslateblue" => "#7b68ee", "mediumspringgreen" => "#00fa9a", "mediumturquoise" => "#48d1cc", "mediumvioletred" => "#c71585",
-		"midnightblue" => "#191970", "mintcream" => "#f5fffa", "mistyrose" => "#ffe4e1", "moccasin" => "#ffe4b5",
-		"navajowhite" => "#ffdead", "navy" => "#000080", "oldlace" => "#fdf5e6", "olive" => "#808000",
-		"olivedrab" => "#6b8e23", "orange" => "#ffa500", "orangered" => "#ff4500", "orchid" => "#da70d6",
-		"palegoldenrod" => "#eee8aa", "palegreen" => "#98fb98", "paleturquoise" => "#afeeee", "palevioletred" => "#db7093",
-		"papayawhip" => "#ffefd5", "peachpuff" => "#ffdab9", "peru" => "#cd853f", "pink" => "#ffc0cb",
-		"plum" => "#dda0dd", "powderblue" => "#b0e0e6", "purple" => "#800080", "rebeccapurple" => "#663399",
-		"red" => "#ff0000", "rosybrown" => "#bc8f8f", "royalblue" => "#4169e1", "saddlebrown" => "#8b4513",
-		"salmon" => "#fa8072", "sandybrown" => "#f4a460", "seagreen" => "#2e8b57", "seashell" => "#fff5ee",
-		"sienna" => "#a0522d", "silver" => "#c0c0c0", "skyblue" => "#87ceeb", "slateblue" => "#6a5acd",
-		"slategray" => "#708090", "slategrey" => "#708090", "snow" => "#fffafa", "springgreen" => "#00ff7f",
-		"steelblue" => "#4682b4", "tan" => "#d2b48c", "teal" => "#008080", "thistle" => "#d8bfd8",
-		"tomato" => "#ff6347", "turquoise" => "#40e0d0", "violet" => "#ee82ee", "wheat" => "#f5deb3",
-		"white" => "#ffffff", "whitesmoke" => "#f5f5f5", "yellow" => "#ffff00", "yellowgreen" => "#9acd32",
-		// CSS Color 4 system colors (and deprecated system colors)
-		"accentcolor" => "#007aff", "accentcolortext" => "#ffffff", "activetext" => "#ff0000",
-		"buttonborder" => "#767676", "buttonface" => "#efefef", "buttontext" => "#000000",
-		"canvas" => "#ffffff", "canvastext" => "#000000", "field" => "#ffffff", "fieldtext" => "#000000",
-		"graytext" => "#6d6d6d", "highlight" => "#3390ff", "highlighttext" => "#ffffff",
-		"linktext" => "#0000ee", "mark" => "#ffff00", "marktext" => "#000000",
-		"selecteditem" => "#3390ff", "selecteditemtext" => "#ffffff", "visitedtext" => "#551a8b",
-		"activeborder" => "#b4b4b4", "activecaption" => "#99b4d1", "appworkspace" => "#ababab",
-		"background" => "#000000", "buttonhighlight" => "#ffffff", "buttonshadow" => "#a0a0a0",
-		"captiontext" => "#000000", "inactiveborder" => "#f4f7fc", "inactivecaption" => "#bfcddb",
-		"inactivecaptiontext" => "#000000", "infobackground" => "#ffffe1", "infotext" => "#000000",
-		"menu" => "#f0f0f0", "menutext" => "#000000", "scrollbar" => "#c8c8c8",
-		"threeddarkshadow" => "#696969", "threedface" => "#f0f0f0", "threedhighlight" => "#ffffff",
-		"threedlightshadow" => "#e3e3e3", "threedshadow" => "#a0a0a0",
-		"window" => "#ffffff", "windowframe" => "#646464", "windowtext" => "#000000"
-	];
 
 	// ---- Stepping algorithm (HTML 4.10.5.4 stepUp / stepDown) ----
 
@@ -1540,4 +1497,58 @@ class ValidityState {
 		var formatted = formatInputNumber(t, val);
 		if (formatted != "") inp.value = formatted;
 	}
+}
+
+@:structInit
+private class Ymd {
+	public var y:Int;
+	public var m:Int;
+	public var d:Int;
+}
+
+@:structInit
+private class IsoWeek {
+	public var y:Int;
+	public var w:Int;
+}
+
+@:structInit
+private class YearMonth {
+	public var y:Int;
+	public var m:Int;
+}
+
+@:structInit
+private class ClockTime {
+	public var h:Int;
+	public var m:Int;
+	public var sec:Int;
+	public var ms:Int;
+}
+
+@:structInit
+private class LocalTime {
+	public var y:Int;
+	public var m:Int;
+	public var d:Int;
+	public var h:Int;
+	public var min:Int;
+	public var sec:Int;
+	public var ms:Int;
+}
+
+@:structInit
+private class Decimal {
+	public var neg:Bool;
+	public var digits:String;
+	public var exp:Int;
+}
+
+@:structInit
+private class ParsedColor {
+	public var isP3:Bool;
+	public var r:Float;
+	public var g:Float;
+	public var b:Float;
+	public var a:Float;
 }

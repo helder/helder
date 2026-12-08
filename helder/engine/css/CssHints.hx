@@ -102,11 +102,9 @@ class CssHints {
 	static final seen = new Map<String, Array<CssDeclared>>();
 	static var seenCount = 0;
 	static final NUMBER = ~/^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/;
-	static final PRESENTATION = [
-		"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-		"stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity", "color", "opacity", "visibility", "display", "pointer-events", "cursor", "font-family", "font-size",
-		"font-style", "font-weight"
-	];
+	static final PRESENTATION = ("fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin"
+		+ " stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity color opacity visibility display"
+		+ " pointer-events cursor font-family font-size font-style font-weight").split(" ");
 
 	// (the align attribute where the spec says so in prose, HTML §15.3.3 and §15.3.8: center, a div's and a table
 	// part's centre or side, their block-level descendants aligned too (text-align's legacy keywords, Blink's); an

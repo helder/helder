@@ -31,7 +31,7 @@ class Editing {
 	static final states = new haxe.ds.ObjectMap<Document, DocState>();
 
 	static final COMMANDS = "backcolor bold createlink defaultparagraphseparator delete fontname fontsize forecolor formatblock forwarddelete hilitecolor indent inserthorizontalrule inserthtml insertimage insertlinebreak insertorderedlist insertparagraph inserttext insertunorderedlist italic justifycenter justifyfull justifyleft justifyright outdent removeformat selectall strikethrough stylewithcss subscript superscript underline unlink usecss".split(" ");
-	static final PLAIN = ["delete", "forwarddelete", "inserthtml", "insertlinebreak", "insertparagraph", "inserttext"];
+	static final PLAIN = "delete forwarddelete inserthtml insertlinebreak insertparagraph inserttext".split(" ");
 
 	static function stateOf(doc:Document):DocState {
 		var s = states.get(doc);

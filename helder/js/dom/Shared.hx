@@ -100,7 +100,7 @@ private class Patches {
 // by every window while it is there.
 class Shared {
 	static final patches:Array<Patches> = [];
-	static final NAMESPACES = ["JSON", "Math", "Reflect", "Atomics", "Intl", "WebAssembly", "CSS", "navigator", "performance", "crypto", "console"];
+	static final NAMESPACES = "JSON Math Reflect Atomics Intl WebAssembly CSS navigator performance crypto console".split(" ");
 
 	// f, a frame's scripts, run from outside it; alive: its document still there after them
 	public static function during(scope:EventTarget, realm:Realm, f:() -> Void, alive:() -> Bool) {

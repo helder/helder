@@ -12,10 +12,11 @@ enum abstract HeadersGuard(String) to String {
 	var ResponseGuard = "response";
 }
 
-private typedef HeaderPair = {
-	var lower:String;
-	var orig:String;
-	var value:String;
+@:structInit
+private class HeaderPair {
+	public var lower:String;
+	public var orig:String;
+	public var value:String;
 }
 
 // The Fetch Standard's Headers interface (fetch.spec.whatwg.org, 5.1): a

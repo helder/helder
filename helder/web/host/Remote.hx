@@ -10,7 +10,12 @@ import helder.web.streams.Compression.Decompressor;
 
 using StringTools;
 
-typedef Loaded = {bytes:Bytes, charset:Null<String>, url:String};
+@:structInit
+class Loaded {
+	public var bytes:Bytes;
+	public var charset:Null<String>;
+	public var url:String;
+}
 
 // What a page names by URL, over HTTP or from a file
 class Remote {

@@ -363,15 +363,16 @@ class Breaks implements Fragmentation.Fragmentainer {
 	public static inline var LAST = 0;
 }
 
-private typedef Point = {
-	box:Box,
-	child:Null<Box>,
-	line:Int,
-	from:Null<InlineBreak>,
-	?parallel:ObjectMap<Box, BreakToken>,
-	bottom:Float,
-	appeal:Int,
-	forced:Null<String>,
-	keep:Bool,
-	?shift:Float
+@:structInit
+private class Point {
+	public var box:Box;
+	public var child:Null<Box>;
+	public var line:Int;
+	public var from:Null<InlineBreak>;
+	public var parallel:Null<ObjectMap<Box, BreakToken>> = null;
+	public var bottom:Float;
+	public var appeal:Int;
+	public var forced:Null<String>;
+	public var keep:Bool;
+	public var shift:Null<Float> = null;
 }

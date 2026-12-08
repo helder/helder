@@ -48,7 +48,7 @@ class Exclusions {
 
 	// The room between the floats across y...y + h, within left...right.
 	// (on each side, whether a float is there, a zero-width one too)
-	public function band(y:Float, h:Float, left:Float, right:Float):{left:Float, right:Float, onLeft:Bool, onRight:Bool} {
+	public function band(y:Float, h:Float, left:Float, right:Float):ExclusionBand {
 		var l = left, r = right, onLeft = false, onRight = false;
 		for (k in 0...lefts.length) {
 			if (y0s[k] >= y + Math.max(h, 1e-6) || y1s[k] <= y) continue;
@@ -165,4 +165,12 @@ class Exclusions {
 
 	// (lowest's, until the floats change)
 	var low = Math.NaN;
+}
+
+@:structInit
+private class ExclusionBand {
+	public var left:Float;
+	public var right:Float;
+	public var onLeft:Bool;
+	public var onRight:Bool;
 }

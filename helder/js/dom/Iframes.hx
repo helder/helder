@@ -321,7 +321,7 @@ class Iframes {
 		for (k in ["devicePixelRatio", "screen"]) if (Dom.global.hasOwn(k)) g.setOwn(k, Dom.global.getOwn(k));
 		replaceable(g, "innerWidth", () -> getNamed(wrap(w.element), "clientWidth"));
 		replaceable(g, "innerHeight", () -> getNamed(wrap(w.element), "clientHeight"));
-		for (k in ["scrollX", "scrollY", "pageXOffset", "pageYOffset"]) replaceable(g, k, () -> 0.0);
+		for (k in "scrollX scrollY pageXOffset pageYOffset".split(" ")) replaceable(g, k, () -> 0.0);
 		for (k in ["scroll", "scrollTo", "scrollBy"]) g.setOwn(k, Builtins.native(k, 0, (_, _, _) -> undef()));
 		describe(g, w);
 		members.remove(w);
@@ -421,7 +421,7 @@ class Iframes {
 		trap("setPrototypeOf", a -> a[1] == null);
 		trap("preventExtensions", _ -> false);
 		trap("ownKeys", _ -> array([]));
-		for (name in ["has", "deleteProperty", "defineProperty", "getOwnPropertyDescriptor"]) trap(name, _ -> denied());
+		for (name in "has deleteProperty defineProperty getOwnPropertyDescriptor".split(" ")) trap(name, _ -> denied());
 		var proxy = Builtins.globals.get("Proxy");
 		return construct(proxy, [new JsObject(null), handler], proxy);
 	}

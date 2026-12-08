@@ -56,7 +56,7 @@ function tests() {
 		});
 		test("namespaces: SVG's elements", () -> {
 			var svg = "<svg id=s><rect id=r /></svg><p id=p></p>";
-			var ns = {prefixes: ["svg" => "http://www.w3.org/2000/svg"]};
+			var ns:CssSelector.CssNamespaces = {prefixes: ["svg" => "http://www.w3.org/2000/svg"]};
 			equals(idsNs(svg, "svg|rect, svg|*", ns), ["s", "r"]);
 			equals(idsNs(svg, "|p", ns), []);
 		});

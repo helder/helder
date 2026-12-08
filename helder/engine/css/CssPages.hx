@@ -113,8 +113,8 @@ class CssPages {
 	}
 
 	// (the rules a selector of which matches, with that selector's specificity, the best)
-	function matching(index:Int, name:Null<String>, left:Bool, blank:Bool):Array<{rule:CssPageRule, specificity:Int}> {
-		var out = [];
+	function matching(index:Int, name:Null<String>, left:Bool, blank:Bool):Array<PageMatch> {
+		var out:Array<PageMatch> = [];
 		for (rule in styles.pages) {
 			var best = -1;
 			if (rule.selectors.length == 0) best = 0;
@@ -145,10 +145,10 @@ class CssPages {
 	}
 
 	// (size, bleed, marks and page-orientation: each the best declaration of a valid value)
-	function descriptors(style:CssStyle, matched:Array<{rule:CssPageRule, specificity:Int}>):CssPage {
+	function descriptors(style:CssStyle, matched:Array<PageMatch>):CssPage {
 		// (viewport units: the default page box's, the media's)
 		var viewport = {width: styles.media.width, height: styles.media.height};
-		var found = new Map<String, {value:Array<CssValue>, rank:Int, specificity:Int, order:Int}>();
+		var found = new Map<String, PageFound>();
 		for (m in matched) {
 			var o = switch m.rule.origin {
 				case UserAgent: 0;
@@ -277,4 +277,18 @@ class CssPages {
 		"bottom-left" => ["left", "middle"], "bottom-center" => ["center", "middle"], "bottom-right" => ["right", "middle"],
 		"bottom-right-corner" => ["left", "middle"]
 	];
+}
+
+@:structInit
+private class PageMatch {
+	public var rule:CssPageRule;
+	public var specificity:Int;
+}
+
+@:structInit
+private class PageFound {
+	public var value:Array<CssValue>;
+	public var rank:Int;
+	public var specificity:Int;
+	public var order:Int;
 }

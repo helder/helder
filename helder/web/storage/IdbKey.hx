@@ -171,11 +171,11 @@ class IdbKey {
 	}
 
 	public static function decode(b:Bytes):IdbKeyVal {
-		var pos = {i: 0};
+		var pos:IdbCursor = {i: 0};
 		return readKey(b, pos);
 	}
 
-	static function readKey(b:Bytes, pos:{i:Int}):IdbKeyVal {
+	static function readKey(b:Bytes, pos:IdbCursor):IdbKeyVal {
 		if (pos.i >= b.length) throw "Truncated IndexedDB key";
 		var tag = b.get(pos.i++);
 		return switch tag {
@@ -198,7 +198,7 @@ class IdbKey {
 		};
 	}
 
-	static function readOrderedFloat64(b:Bytes, pos:{i:Int}):Float {
+	static function readOrderedFloat64(b:Bytes, pos:IdbCursor):Float {
 		var i = pos.i;
 		if (i + 8 > b.length) throw "Truncated IndexedDB float key";
 		var hi = (b.get(i) << 24) | (b.get(i + 1) << 16) | (b.get(i + 2) << 8) | b.get(i + 3);
@@ -213,7 +213,7 @@ class IdbKey {
 		return FPHelper.i64ToDouble(lo, hi);
 	}
 
-	static function readOrderedString(b:Bytes, pos:{i:Int}):String {
+	static function readOrderedString(b:Bytes, pos:IdbCursor):String {
 		var sb = new StringBuf();
 		while (pos.i < b.length) {
 			var c0 = b.get(pos.i++);
@@ -236,7 +236,7 @@ class IdbKey {
 		return sb.toString();
 	}
 
-	static function readOrderedBinary(b:Bytes, pos:{i:Int}):Bytes {
+	static function readOrderedBinary(b:Bytes, pos:IdbCursor):Bytes {
 		var buf = new BytesBuffer();
 		while (pos.i < b.length) {
 			var c0 = b.get(pos.i++);
@@ -251,4 +251,9 @@ class IdbKey {
 		}
 		return buf.getBytes();
 	}
+}
+
+@:structInit
+class IdbCursor {
+	public var i:Int;
 }

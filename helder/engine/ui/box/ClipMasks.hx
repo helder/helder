@@ -20,7 +20,13 @@ interface ClipMasks {
 }
 
 // (circular: its corners' radii alike across and down; bounds: x0, y0, x1, y1)
-typedef ClipShape = {path:Path, evenOdd:Bool, circular:Bool, bounds:Array<Float>}
+@:structInit
+class ClipShape {
+	public var path:Path;
+	public var evenOdd:Bool;
+	public var circular:Bool;
+	public var bounds:Array<Float>;
+}
 
 // mask's lists, as a background's, and its own two
 class MaskParts {
@@ -75,8 +81,9 @@ class MaskedImage {
 
 // (a style as its mask is drawn from it: another that masks the same, its opacity or what it paints animated, the same)
 class MaskStyle {
-	static final READ = ["mask-image", "mask-size", "mask-position", "mask-repeat", "mask-clip", "mask-origin", "mask-mode", "mask-composite", "color", "clip-path",
-		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "padding-top", "padding-right", "padding-bottom", "padding-left"];
+	static final READ = ("mask-image mask-size mask-position mask-repeat mask-clip mask-origin mask-mode mask-composite color clip-path"
+		+ " border-top-width border-right-width border-bottom-width border-left-width padding-top padding-right padding-bottom"
+		+ " padding-left").split(" ");
 
 	final style:BoxStyle;
 	var read:Null<String> = null;

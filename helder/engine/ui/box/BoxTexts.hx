@@ -4,7 +4,11 @@ import haxe.ds.ObjectMap;
 
 // A position in a box tree's text: a text box and the offset in its text
 // (an atomic box's 0 or 1, before or after it; another box's -1).
-typedef BoxPosition = {box:Box, offset:Int};
+@:structInit
+class BoxPosition {
+	public var box:Box;
+	public var offset:Int;
+}
 
 // The text of a laid out box tree by position: its blocks with lines,
 // indexed by where they are; the position nearest a point, a caret, the

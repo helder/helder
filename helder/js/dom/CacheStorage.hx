@@ -24,17 +24,18 @@ typedef CacheQueryOptions = {
 	var cacheName:Null<String>;
 }
 
-private typedef CacheEntry = {
-	var url:String;
-	var method:String;
-	var reqHeaders:Array<Array<String>>;
-	var resType:String;
-	var resUrl:String;
-	var resRedirected:Bool;
-	var resStatus:Int;
-	var resStatusText:String;
-	var resHeaders:Array<Array<String>>;
-	var resBody:Null<Bytes>;
+@:structInit
+private class CacheEntry {
+	public var url:String;
+	public var method:String;
+	public var reqHeaders:Array<Array<String>>;
+	public var resType:String;
+	public var resUrl:String;
+	public var resRedirected:Bool;
+	public var resStatus:Int;
+	public var resStatusText:String;
+	public var resHeaders:Array<Array<String>>;
+	public var resBody:Null<Bytes>;
 }
 
 class CacheBucket {

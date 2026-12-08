@@ -7,11 +7,9 @@ import helder.core.css.CssColors;
 // resolved.
 @:access(helder.core.css.CssColors)
 class CssColorMix {
-	static final SPACES = [
-		"srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65", "hsl",
-		"hwb", "lch", "oklch"
-	];
-	static final HUES = ["shorter", "longer", "increasing", "decreasing"];
+	static final SPACES = ("srgb srgb-linear display-p3 display-p3-linear a98-rgb prophoto-rgb rec2020 lab oklab xyz xyz-d50 xyz-d65"
+		+ " hsl hwb lch oklch").split(" ");
+	static final HUES = "shorter longer increasing decreasing".split(" ");
 
 	// color-mix()'s arguments as a colour (null: not one): [in <space> [<hue> hue]?,]? [<color> && <percentage [0,100]>?]#
 	public static function parse(values:Array<CssValue>):Null<CssColorValue> {
@@ -28,7 +26,7 @@ class CssColorMix {
 			} else if (m.length != 2) return null;
 		}
 		if (groups.length == 0) return null;
-		var items = [];
+		var items:Array<CssColorMixItem> = [];
 		for (g in groups) {
 			var color:Null<CssColorValue> = null, pct:Null<CssColorPart> = null;
 			if (g.length == 0 || g.length > 2) return null;

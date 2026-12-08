@@ -614,7 +614,7 @@ private class Reader extends CssPacked {
 		if (bool()) {
 			var mixSpace = str(), hue = nstr();
 			out.mix = {space: mixSpace, hue: hue, items: list(() -> {
-				var item:{color:CssColorValue, ?pct:CssColorPart} = {color: color()};
+				var item:CssColorMixItem = {color: color()};
 				if (bool()) item.pct = part();
 				item;
 			})};
