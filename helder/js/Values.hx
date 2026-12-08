@@ -122,6 +122,11 @@ class JsObject {
 	public inline function hasOwn(k:String):Bool
 		return layout != null && layout.index.exists(k) || shape.slotOf(k) >= 0;
 
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	// (s0 to s3 are one after the other, behind proto and shape: Shapes.test)
+	@:hxmc.unsafe public inline function getSlot(i:Int):Dynamic
+		return i < INLINE ? hxmc.unsafe.Mem.getRefAt(hxmc.unsafe.Mem.addr(this), 16, i) : slots[i - INLINE];
+	#else
 	public inline function getSlot(i:Int):Dynamic {
 		return switch (i) {
 			case 0: s0;
@@ -131,6 +136,7 @@ class JsObject {
 			default: slots[i - 4];
 		};
 	}
+	#end
 
 	public inline function setSlot(i:Int, v:Dynamic):Void {
 		switch (i) {

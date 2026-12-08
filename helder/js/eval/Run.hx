@@ -38,6 +38,16 @@ import helder.js.eval.Resolve.CatchMark;
 import helder.js.eval.Resolve.GlobalCache;
 import helder.js.eval.Slots;
 
+// (read without testing which kind of storage a Vector<Dynamic> is)
+#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+private abstract Consts(Vector<Dynamic>) from Vector<Dynamic> {
+	@:hxmc.unsafe @:arrayAccess inline function get(i:Int):Dynamic
+		return hxmc.unsafe.Mem.getRefAt(hxmc.unsafe.Mem.addr(this), 0, i);
+}
+#else
+private typedef Consts = Vector<Dynamic>;
+#end
+
 // A captured variable.
 class Ref {
 	public var v:Dynamic;
@@ -53,9 +63,9 @@ class Ref {
 		return isNum ? (n : Dynamic) : v;
 
 	public inline function setBoxed(x:Dynamic):Void {
-		if (Std.isOfType(x, Float)) {
+		if (Kind.number(x)) {
 			isNum = true;
-			n = x;
+			n = Kind.float(x);
 		} else {
 			isNum = false;
 			v = x;
@@ -120,12 +130,17 @@ class ForIn {
 }
 
 // A call's frame: its locals then its operand stack, in the values' stack
-// all calls share (Slots) from `base`. A generator's or an async function's
-// are put there for each turn and kept in `saved` between them.
+// all calls share (Slots) from `base`, its this and its function the two
+// slots below. A generator's or an async function's are put there for each
+// turn and kept in `saved` between them.
 @:hxmc.unsafe(gc)
 class Frame {
-	public var fn:JsFunction;
-	public var c:Closure;
+	public var fn(get, never):JsFunction;
+	public var c(get, never):Closure;
+	public var self(get, never):Dynamic;
+	inline function get_fn():JsFunction return cast S[base - 1];
+	inline function get_c():Closure return fn.code;
+	inline function get_self():Dynamic return S[base - 2];
 	// (its segment's references: Slots.with)
 	public var S:Refs;
 	public var N(get, never):Nums;
@@ -137,7 +152,6 @@ class Frame {
 	public var stackBase:Int;
 	public var sp:Int;
 	public var pc = 0;
-	public var self:Dynamic;
 	public var newTarget:Dynamic;
 	// (the arguments as given, where the function keeps them: Code.needArgs)
 	public var args:Array<Dynamic>;
@@ -153,20 +167,15 @@ class Frame {
 	public var savedTop = 0;
 	// (the frame running when this one was entered: an error's frames, Run.trace)
 	public var caller:Null<Frame> = null;
-	public function new(fn:JsFunction, c:Closure, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
-		set(fn, c, base, self, newTarget, args);
-	}
+	public function new() {}
 
-	public inline function set(fn:JsFunction, c:Closure, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
+	public inline function set(b:Code, base:Int, newTarget:Dynamic, args:Array<Dynamic>) {
 		pc = 0;
-		if (this.fn != fn) this.fn = fn;
-		if (this.c != c) this.c = c;
 		S = Slots.refs;
 		this.base = base;
-		if (!Lib.same(this.self, self)) this.self = self;
 		if (!Lib.same(this.newTarget, newTarget)) this.newTarget = newTarget;
 		if (this.args != args) this.args = args;
-		stackBase = sp = base + c.code.localCount;
+		stackBase = sp = base + b.localCount;
 	}
 }
 
@@ -184,9 +193,9 @@ class Run {
 
 	static inline function storeVal(stack:Refs, nums:Nums, tags:Tags, i:Int, v:Dynamic):Void {
 		var idx = i;
-		if (Std.isOfType(v, Float)) {
+		if (Kind.number(v)) {
 			tags[idx] = true;
-			nums[idx] = v;
+			nums[idx] = Kind.float(v);
 		} else {
 			tags[idx] = false;
 			stack[idx] = v;
@@ -194,9 +203,9 @@ class Run {
 	}
 
 	static inline function pushVal(stack:Refs, nums:Nums, tags:Tags, i:Int, v:Dynamic):Int {
-		if (Std.isOfType(v, Float)) {
+		if (Kind.number(v)) {
 			tags[i] = true;
-			nums[i] = v;
+			nums[i] = Kind.float(v);
 		} else {
 			tags[i] = false;
 			stack[i] = v;
@@ -229,7 +238,7 @@ class Run {
 		}
 		var v:Dynamic = stack[i];
 		if (v == null || Lib.same(v, u)) return false;
-		if (Std.isOfType(v, Bool)) return v;
+		if (Kind.bool(v)) return v;
 		return Seed.truth(v);
 	}
 
@@ -337,20 +346,20 @@ class Run {
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		if (b.jitState == 0 || b.jitState == 4) helder.js.eval.jit.Jit.tryCompile(b);
 		#end
-		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs || top + b.localCount + b.maxStack > Slots.end) {
+		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs || top + size(b) > Slots.end) {
 			var args = [a0, a1, a2, a3];
 			args.resize(argc);
 			return call(fn, c, self, args, Lib.undef());
 		}
 		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 		self = thisOf(b, self);
-		var given = argc < b.argCount ? argc : b.argCount, base = top;
+		var given = argc < b.argCount ? argc : b.argCount, base = top + HEAD;
 		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
 		if (given > 0) storeVal(S, N, T, base, a0);
 		if (given > 1) storeVal(S, N, T, base + 1, a1);
 		if (given > 2) storeVal(S, N, T, base + 2, a2);
 		if (given > 3) storeVal(S, N, T, base + 3, a3);
-		return run(enter(fn, c, b, base, argc, self, Lib.undef(), null));
+		return run(enter(fn, b, base, argc, self, Lib.undef(), null));
 	}
 
 	public static function make(b:Code, refs:Vector<Ref>):JsFunction {
@@ -370,11 +379,14 @@ class Run {
 		return fn;
 	}
 
-	static function closure(b:Code, f:Frame):JsFunction {
+	static inline function closure(b:Code, f:Frame):JsFunction
+		return closureOf(b, f.c, f.S, f.base);
+
+	static function closureOf(b:Code, c:Closure, S:Refs, base:Int):JsFunction {
 		var cvs = b.closureVars, n = cvs.length;
 		var refs = n == 0 ? EMPTY_REFS : new Vector<Ref>(n);
 		if (n > 0) {
-			var argCount = f.c.code.argCount, S = f.S, base = f.base, parentRefs = f.c.refs;
+			var argCount = c.code.argCount, parentRefs = c.refs;
 			for (i in 0...n) {
 				var cv = cvs[i];
 				refs[i] = cv.isLocal ? cast S[base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : parentRefs[cv.varIdx];
@@ -392,6 +404,11 @@ class Run {
 	// (the first slot no frame holds)
 	static var top = 0;
 
+	// (a frame's this and function)
+	static inline var HEAD = 2;
+
+	static inline function size(b:Code):Int return HEAD + b.localCount + b.maxStack;
+
 	// f with room for n more slots: the first call's, and one deep in others
 	static function room(n:Int, f:() -> Dynamic):Dynamic {
 		if (Slots.end > 0) return Slots.with(top, n, f);
@@ -399,9 +416,6 @@ class Run {
 		// (no frame keeps what the code that ended used)
 		for (i in 0...highDepth) {
 			var fr = frames[i];
-			fr.fn = null;
-			fr.c = null;
-			fr.self = null;
 			fr.newTarget = null;
 			fr.args = null;
 			fr.caller = null;
@@ -416,21 +430,22 @@ class Run {
 	static var highDepth = 0;
 
 	// a call's frame from `base`, where its `argc` arguments are
-	static inline function enter(fn:JsFunction, c:Closure, b:Code, base:Int, argc:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
+	static inline function enter(fn:JsFunction, b:Code, base:Int, argc:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
 		var n = b.localCount, S = Slots.refs, T = Slots.tags, u = Lib.undef();
 		for (i in (argc < b.argCount ? argc : b.argCount)...n) {
 			T[base + i] = false;
 			S[base + i] = u;
 		}
+		S[base - 1] = fn;
+		S[base - 2] = self;
 		var d = depth++;
 		if (depth > highDepth) highDepth = depth;
 		var f = frames[d];
-		if (f != null) f.set(fn, c, base, self, target, args);
-		else {
-			f = new Frame(fn, c, base, self, target, args);
+		if (f == null) {
+			frames[d] = f = new Frame();
 			f.depth = d;
-			frames[d] = f;
 		}
+		f.set(b, base, target, args);
 		f.savedTop = top;
 		top = base + n + b.maxStack;
 		return f;
@@ -458,7 +473,7 @@ class Run {
 		if (c.realm != currentRealm) return withRealm(c.realm, () -> call(fn, c, self, args, target));
 		var b = c.code, u = Lib.undef();
 		if (b.code == null) Resolve.ensureCompiled(b);
-		if (top + b.localCount + b.maxStack > Slots.end) return room(b.localCount + b.maxStack, () -> call(fn, c, self, args, target));
+		if (top + size(b) > Slots.end) return room(size(b), () -> call(fn, c, self, args, target));
 		var constructing = !Lib.same(target, u);
 		self = receiver(b, self, target, constructing);
 		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
@@ -467,19 +482,23 @@ class Run {
 			if (!constructing && (b.jitState == 0 || b.jitState == 4)) helder.js.eval.jit.Jit.tryCompile(b);
 			#end
 			if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
-			var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
+			var base = top + HEAD, S = Slots.refs, N = Slots.nums, T = Slots.tags;
 			for (i in 0...given) storeVal(S, N, T, base + i, args[i]);
-			var r:Dynamic = run(enter(fn, c, b, base, args.length, self, target, b.needArgs ? args : null));
+			var r:Dynamic = run(enter(fn, b, base, args.length, self, target, b.needArgs ? args : null));
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
 		// (a generator or an async function: a frame of its own, kept between its turns)
-		var f = new Frame(fn, c, 0, self, target, args);
-		f.saved = new Vector<Dynamic>(n);
-		for (i in 0...n) f.saved[i] = i < given ? args[i] : u;
-		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, a[0], a[1], Std.int(Seed.numeric(a[2]))));
+		var f = new Frame();
+		f.newTarget = target;
+		f.args = args;
+		f.saved = new Vector<Dynamic>(HEAD + n);
+		f.saved[0] = self;
+		f.saved[1] = fn;
+		for (i in 0...n) f.saved[HEAD + i] = i < given ? args[i] : u;
+		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, c, a[0], a[1], Std.int(Seed.numeric(a[2]))));
 		if (b.funcKind == FuncKind.ASYNC) return Promises.async(step);
 		// (a generator's parameters are evaluated by the call)
-		turn(f, () -> exec(f, false, null));
+		turn(f, b, () -> exec(f, false, null));
 		var g:JsObject = b.funcKind == FuncKind.GENERATOR ? Async.generator(step) : Promises.asyncGenerator(step);
 		var p = Lib.get(fn, "prototype");
 		if (Lib.isObject(p)) g.proto = p;
@@ -497,7 +516,7 @@ class Run {
 		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 		var b = c.code, u = Lib.undef();
 		if (b.code == null) Resolve.ensureCompiled(b);
-		if (top + b.localCount + b.maxStack > Slots.end) return room(b.localCount + b.maxStack, () -> invoke(fn, self, from, fromN, fromT, at, argc, target));
+		if (top + size(b) > Slots.end) return room(size(b), () -> invoke(fn, self, from, fromN, fromT, at, argc, target));
 		var constructing = !Lib.same(target, u);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		if (!constructing && b.jitState >= 0 && b.jitState != 2 && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc, c.refs)) {
@@ -505,19 +524,19 @@ class Run {
 		}
 		#end
 		self = receiver(b, self, target, constructing);
-		var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		var base = top + HEAD, S = Slots.refs, N = Slots.nums, T = Slots.tags;
 		for (i in 0...(argc < b.argCount ? argc : b.argCount)) {
 			if (T[base + i] = fromT[at + i]) N[base + i] = fromN[at + i];
 			else S[base + i] = from[at + i];
 		}
-		var r:Dynamic = run(enter(fn, c, b, base, argc, self, target, b.needArgs ? slice(from, fromN, fromT, at, argc) : null));
+		var r:Dynamic = run(enter(fn, b, base, argc, self, target, b.needArgs ? slice(from, fromN, fromT, at, argc) : null));
 		return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 	}
 
 	// a generator's next, throw (mode 1) or return (2); an async function's turn after an await
-	static function resume(f:Frame, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
-		if (f.c.realm != currentRealm) return withRealm(f.c.realm, () -> resume(f, g, sent, mode));
-		return turn(f, () -> {
+	static function resume(f:Frame, c:Closure, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
+		if (c.realm != currentRealm) return withRealm(c.realm, () -> resume(f, c, g, sent, mode));
+		return turn(f, c.code, () -> {
 			f.gen = g;
 			if (!f.started) {
 				f.started = true;
@@ -541,22 +560,25 @@ class Run {
 	}
 
 	// a generator's or an async function's frame on the stack for as long as `run` takes
-	static function turn(f:Frame, run:() -> Dynamic):Dynamic {
-		var b = f.c.code, n = b.localCount + b.maxStack;
-		if (top + n > Slots.end) return room(n, () -> turn(f, run));
-		var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags, saved = f.saved;
-		for (i in 0...saved.length) storeVal(S, N, T, base + i, saved[i]);
+	static function turn(f:Frame, b:Code, run:() -> Dynamic):Dynamic {
+		if (top + size(b) > Slots.end) return room(size(b), () -> turn(f, b, run));
+		var from = top, S = Slots.refs, N = Slots.nums, T = Slots.tags, saved = f.saved;
+		S[from] = saved[0];
+		S[from + 1] = saved[1];
+		for (i in HEAD...saved.length) storeVal(S, N, T, from + i, saved[i]);
 		f.S = S;
-		f.base = base;
-		f.stackBase = base + b.localCount;
-		f.sp = base + saved.length;
-		f.savedTop = base;
-		top = base + n;
+		f.base = from + HEAD;
+		f.stackBase = f.base + b.localCount;
+		f.sp = from + saved.length;
+		f.savedTop = from;
+		top = from + size(b);
 		var r:Dynamic = run();
-		var live = f.sp - base, kept = new Vector<Dynamic>(live);
-		for (i in 0...live) kept[i] = boxAt(S, N, T, base + i);
+		var live = f.sp - from, kept = new Vector<Dynamic>(live);
+		kept[0] = S[from];
+		kept[1] = S[from + 1];
+		for (i in HEAD...live) kept[i] = boxAt(S, N, T, from + i);
 		f.saved = kept;
-		top = base;
+		top = from;
 		return r;
 	}
 
@@ -812,13 +834,14 @@ class Run {
 
 	// a module's function declaration, its closure the module's cells (Modules)
 	public static function moduleFunction(b:Code, module:Closure):JsFunction
-		return closure(b, new Frame(null, module, 0, Lib.undef(), Lib.undef(), []));
+		return closureOf(b, module, Slots.refs, 0);
+
 	public static var direct:(String, EvalScope, Vector<Ref>) -> Dynamic = null;
 
 	static function evalCall(f:Frame, fn:Dynamic, args:Array<Dynamic>, scope:EvalScope):Dynamic {
 		if (fn != intrinsicEval || intrinsicEval == null) return Lib.call(fn, Lib.undef(), args);
 		var src = Lib.arg(args, 0);
-		if (!Std.isOfType(src, String)) return src;
+		if (!Kind.string(src)) return src;
 		var n = scope.sources.length;
 		var refs = new Vector<Ref>(n);
 		for (i in 0...n) {
@@ -828,7 +851,7 @@ class Run {
 		return direct(src, scope, refs);
 	}
 
-	static function propKey(v:Dynamic):Dynamic return Lib.isNumber(v) || Std.isOfType(v, String) ? v : Lib.key(v);
+	static function propKey(v:Dynamic):Dynamic return Lib.isNumber(v) || Kind.string(v) ? v : Lib.key(v);
 
 	static function setName(f:Dynamic, name:String) {
 		if (!Std.isOfType(f, JsFunction)) return;
@@ -1051,7 +1074,7 @@ class Run {
 
 	public static function slowIncRef(r:Ref):Void {
 		var v:Dynamic = Operators.unary(Op.inc, r.v);
-		r.isNum = Std.isOfType(v, Float);
+		r.isNum = Kind.number(v);
 		if (r.isNum) r.n = v;
 		else r.v = v;
 	}
@@ -1218,7 +1241,7 @@ class Run {
 	}
 
 	static function execLoop(root:Frame, f:Frame):Dynamic {
-		var c = f.c, b = c.code, code = b.code, consts = b.consts, numConsts = b.numConsts;
+		var c = f.c, b = c.code, code = b.code, consts:Consts = b.consts, numConsts = b.numConsts;
 		var stack = f.S, nums = f.N, tags = f.T, L = f.base, refs = c.refs;
 		var pc = f.pc, sp = f.sp;
 		var u:Dynamic = Lib.undef();
@@ -1412,13 +1435,16 @@ class Run {
 							#end
 							f.pc = pc;
 							f.sp = argStart - 1;
-							var cn = cb.localCount, cbase = argStart;
+							var cn = cb.localCount, cbase = argStart + 1;
 							if (cbase + cn + cb.maxStack > Slots.end) {
 								f.sp = sp;
 								sp = pushVal(stack, nums, tags, argStart - 1, invoke(jfn, u, stack, nums, tags, argStart, n, u));
 								continue;
 							}
-							var nf = enter(jfn, cc, cb, cbase, n, cb.strict || cb.isArrow ? u : global(), u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
+							var cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
+							var i = n < cb.argCount ? n : cb.argCount;
+							while (i-- > 0) copySlot(stack, nums, tags, cbase + i, argStart + i);
+							var nf = enter(jfn, cb, cbase, n, cb.strict || cb.isArrow ? u : global(), u, cargs);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState == 2) {
@@ -1532,7 +1558,7 @@ class Run {
 								sp = pushVal(stack, nums, tags, argStart - 2, invoke(jfn, rawSelf, stack, nums, tags, argStart, n, u));
 								continue;
 							}
-							var nf = enter(jfn, cc, cb, cbase, n, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
+							var nf = enter(jfn, cb, cbase, n, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState == 2) {
@@ -1629,7 +1655,7 @@ class Run {
 														sp = pushVal(stack, nums, tags, argStart - 2, Collections.mapGetInt(m, Std.int(fk)));
 														continue;
 													}
-												} else if (Std.isOfType(stack[argStart], String)) {
+												} else if (Kind.string(stack[argStart])) {
 													sp = pushVal(stack, nums, tags, argStart - 2, Collections.mapGetStr(m, cast stack[argStart]));
 													continue;
 												}
@@ -1642,7 +1668,7 @@ class Run {
 														sp = argStart - 1;
 														continue;
 													}
-												} else if (Std.isOfType(stack[argStart], String)) {
+												} else if (Kind.string(stack[argStart])) {
 													tags[argStart - 2] = false;
 													stack[argStart - 2] = Collections.mapHasStr(m, cast stack[argStart]);
 													sp = argStart - 1;
@@ -1658,7 +1684,7 @@ class Run {
 														sp = argStart - 1;
 														continue;
 													}
-												} else if (Std.isOfType(stack[argStart], String)) {
+												} else if (Kind.string(stack[argStart])) {
 													Collections.mapPutStr(m, cast stack[argStart], boxAt(stack, nums, tags, argStart + 1));
 													tags[argStart - 2] = false;
 													stack[argStart - 2] = m;
@@ -1676,7 +1702,7 @@ class Run {
 														sp = argStart - 1;
 														continue;
 													}
-												} else if (Std.isOfType(stack[argStart], String)) {
+												} else if (Kind.string(stack[argStart])) {
 													tags[argStart - 2] = false;
 													stack[argStart - 2] = Collections.mapHasStr(m, cast stack[argStart]);
 													sp = argStart - 1;
@@ -1692,7 +1718,7 @@ class Run {
 														sp = argStart - 1;
 														continue;
 													}
-												} else if (Std.isOfType(stack[argStart], String)) {
+												} else if (Kind.string(stack[argStart])) {
 													Collections.mapPutStr(m, cast stack[argStart], u);
 													tags[argStart - 2] = false;
 													stack[argStart - 2] = m;
@@ -1861,7 +1887,7 @@ class Run {
 								sp = pushVal(stack, nums, tags, argStart - 2, invoke(jfn, u, stack, nums, tags, argStart, n, target));
 								continue;
 							}
-							var nf = enter(jfn, cc, cb, cbase, n, cself, target, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
+							var nf = enter(jfn, cb, cbase, n, cself, target, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							f = nf;
 							activeDepth = f.depth;
@@ -2162,7 +2188,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(consts, ci));
+					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(b.consts, ci));
 					storeVal(stack, nums, tags, sp - 1, fv);
 				case Op.get_length:
 					if (!tags[sp - 1]) {
@@ -2173,7 +2199,7 @@ class Run {
 							nums[sp - 1] = (o : JsArray).length;
 							continue;
 						}
-						if (Std.isOfType(o, String)) {
+						if (Kind.string(o)) {
 							pc++;
 							tags[sp - 1] = true;
 							nums[sp - 1] = (o : String).length;
@@ -2191,7 +2217,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					var lv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(consts, code[pc++]));
+					var lv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(b.consts, code[pc++]));
 					storeVal(stack, nums, tags, sp - 1, lv);
 				case Op.get_field2:
 					var ci = code[pc++];
@@ -2220,7 +2246,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(consts, ci));
+					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(b.consts, ci));
 					sp = pushVal(stack, nums, tags, sp, fv);
 				case Op.put_field:
 					sp -= 2;
@@ -2261,7 +2287,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					Sites.put(boxAt(stack, nums, tags, sp), ensureSite(consts, ci), boxAt(stack, nums, tags, sp + 1), !b.strict);
+					Sites.put(boxAt(stack, nums, tags, sp), ensureSite(b.consts, ci), boxAt(stack, nums, tags, sp + 1), !b.strict);
 				case Op.get_array_el:
 					sp--;
 					if (!tags[sp - 1]) {
@@ -2299,7 +2325,7 @@ class Run {
 									}
 								}
 							}
-						} else if (Std.isOfType(stack[sp - 1], JsObject) && Std.isOfType(stack[sp], String)) {
+						} else if (Std.isOfType(stack[sp - 1], JsObject) && Kind.string(stack[sp])) {
 							var obj:JsObject = cast stack[sp - 1];
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
@@ -2418,7 +2444,7 @@ class Run {
 									}
 								}
 							}
-						} else if (Std.isOfType(stack[sp], JsObject) && Std.isOfType(stack[sp + 1], String)) {
+						} else if (Std.isOfType(stack[sp], JsObject) && Kind.string(stack[sp + 1])) {
 							var obj:JsObject = cast stack[sp];
 							if (obj.form == Form.PLAIN && obj.bits & (JsObject.PROXY | JsObject.LOCKED) == 0) {
 								var s = obj.shape;
@@ -2888,7 +2914,7 @@ class Run {
 					tags[sp - 1] = false;
 					stack[sp - 1] = o;
 				case Op.to_propkey:
-					if (!tags[sp - 1] && !Std.isOfType(stack[sp - 1], String)) {
+					if (!tags[sp - 1] && !Kind.string(stack[sp - 1])) {
 						f.pc = pc;
 						f.sp = sp;
 						var k = Lib.key(stack[sp - 1]);
@@ -3014,7 +3040,7 @@ class Run {
 						stack[sp - 1] = Seed.numberText(nums[sp - 1]);
 					} else {
 						var v:Dynamic = stack[sp - 1];
-						if (!Std.isOfType(v, String)) {
+						if (!Kind.string(v)) {
 							f.pc = pc;
 							f.sp = sp;
 							var sv = Seed.text(v);
@@ -3174,7 +3200,7 @@ class Run {
 					sp--;
 					if (tags[sp - 1] && tags[sp]) {
 						nums[sp - 1] = nums[sp - 1] + nums[sp];
-					} else if (!tags[sp - 1] && !tags[sp] && Std.isOfType(stack[sp - 1], String) && Std.isOfType(stack[sp], String)) {
+					} else if (!tags[sp - 1] && !tags[sp] && Kind.string(stack[sp - 1]) && Kind.string(stack[sp])) {
 						stack[sp - 1] = (stack[sp - 1] : String) + (stack[sp] : String);
 					} else {
 						f.pc = pc;
@@ -3457,7 +3483,7 @@ class Run {
 					pc += 2;
 					if (tags[d] && tags[s]) {
 						nums[d] = nums[d] + nums[s];
-					} else if (!tags[d] && !tags[s] && Std.isOfType(stack[d], String) && Std.isOfType(stack[s], String)) {
+					} else if (!tags[d] && !tags[s] && Kind.string(stack[d]) && Kind.string(stack[s])) {
 						stack[d] = (stack[d] : String) + (stack[s] : String);
 					} else {
 						f.pc = pc;
@@ -3600,7 +3626,7 @@ class Run {
 									}
 								}
 							}
-						} else if (Std.isOfType(stack[al], JsObject) && Std.isOfType(stack[il], String)) {
+						} else if (Std.isOfType(stack[al], JsObject) && Kind.string(stack[il])) {
 							var obj:JsObject = cast stack[al];
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
@@ -3686,7 +3712,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					slowLocField(f, li, ensureSite(consts, ci), sp);
+					slowLocField(f, li, ensureSite(b.consts, ci), sp);
 					sp++;
 				case Op.get_loc_length:
 					var li = L + code[pc], si = code[pc + 1];
@@ -3698,7 +3724,7 @@ class Run {
 							tags[sp++] = true;
 							continue;
 						}
-						if (Std.isOfType(o, String)) {
+						if (Kind.string(o)) {
 							nums[sp] = (o : String).length;
 							tags[sp++] = true;
 							continue;
@@ -3706,7 +3732,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					slowLocField(f, li, ensureSite(consts, si), sp);
+					slowLocField(f, li, ensureSite(b.consts, si), sp);
 					sp++;
 				case Op.get_this_field:
 					var ci = code[pc++];
@@ -3733,7 +3759,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					slowThisField(f, o, ensureSite(consts, ci), sp);
+					slowThisField(f, o, ensureSite(b.consts, ci), sp);
 					sp++;
 				case var op:
 					f.pc = pc;
@@ -3806,7 +3832,7 @@ class Run {
 	}
 
 	static function jitOut(r:Dynamic):Void {
-		if (helder.js.eval.jit.Jit.outIsNum = Std.isOfType(r, Float)) helder.js.eval.jit.Jit.outNum = (r : Float);
+		if (helder.js.eval.jit.Jit.outIsNum = Kind.number(r)) helder.js.eval.jit.Jit.outNum = (r : Float);
 		else helder.js.eval.jit.Jit.outVal = r;
 	}
 
@@ -3832,13 +3858,13 @@ class Run {
 					}
 					return;
 				}
-				var base = top;
-				if (base + cb.localCount + cb.maxStack > Slots.end) {
+				var base = top + HEAD;
+				if (top + size(cb) > Slots.end) {
 					jitOut(invoke(jfn, selfVal, stack, nums, tags, at, argc, u));
 					return;
 				}
 				for (i in 0...(argc < cb.argCount ? argc : cb.argCount)) copySlot(stack, nums, tags, base + i, at + i);
-				var nf = enter(jfn, cc, cb, base, argc, thisOf(cb, selfVal), u, cb.needArgs ? slice(stack, nums, tags, at, argc) : null);
+				var nf = enter(jfn, cb, base, argc, thisOf(cb, selfVal), u, cb.needArgs ? slice(stack, nums, tags, at, argc) : null);
 				if (nf.caller != f) nf.caller = f;
 				var was = current, wasActive = activeDepth;
 				if (cb.jitState == 2) {
@@ -3848,14 +3874,14 @@ class Run {
 					try {
 						ran = helder.js.eval.jit.Jit.runGeneral(nf);
 					} catch (e:Dynamic) {
-						top = base;
+						top = nf.savedTop;
 						depth = nf.depth;
 						current = was;
 						activeDepth = wasActive;
 						throw e;
 					}
 					if (ran) {
-						top = base;
+						top = nf.savedTop;
 						depth = nf.depth;
 						current = was;
 						activeDepth = wasActive;
