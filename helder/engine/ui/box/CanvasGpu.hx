@@ -24,7 +24,7 @@ class CanvasGpu {
 		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		helder.engine.dom.canvas.Canvas.pageBackend = (w, h) -> {
 			var d = UiPainter.lastDevice;
-			if (d == null) return null;
+			if (d == null || @:privateAccess d.disposed) return null;
 			PageGpuCanvas.activeDevice = d;
 			return new PageGpuCanvas(w, h, d);
 		};
