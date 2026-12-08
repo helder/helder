@@ -361,7 +361,9 @@ class CodeSign {
 	// (timestamp: the signature's bytes to an RFC 3161 token, carried as the
 	// signer's unsigned id-aa-timeStampToken)
 	public static function cms(cd:Bytes, id:Identity, time:Date, sign:Bytes->Bytes, ?timestamp:Bytes->Bytes):Bytes {
-		var sha256 = Der.seq([Der.oid("2.16.840.1.101.3.4.2.1")]);
+		// (the algorithms as codesign writes them)
+		var none = Der.tlv(0x05, Bytes.alloc(0));
+		var sha256 = Der.seq([Der.oid("2.16.840.1.101.3.4.2.1"), none]);
 		var digest = haxe.crypto.Sha256.make(cd);
 		var hashes = Plist.xml(PDict(["cdhashes" => PArray([PData(digest.sub(0, 20))])]));
 		var attrs = [
@@ -381,7 +383,7 @@ class CodeSign {
 			Der.seq([leaf.issuer, leaf.serial]),
 			sha256,
 			Der.tlv(0xa0, signed),
-			id.key.algorithm(),
+			id.key.ec == null ? Der.seq([Der.oid("1.2.840.113549.1.1.11"), none]) : id.key.algorithm(),
 			Der.tlv(0x04, signature)
 		];
 		if (timestamp != null) fields.push(Der.tlv(0xa1, attr("1.2.840.113549.1.9.16.2.14", [timestamp(signature)])));

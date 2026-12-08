@@ -239,7 +239,8 @@ class Desktop {
 
 	// the Developer ID identity: HELDER_MACOS_IDENTITY, or
 	// HELDER_MACOS_CERTIFICATE and HELDER_MACOS_KEY (a "Developer ID
-	// Application" certificate with its chain, its key; PEM), timestamped by
+	// Application" certificate with its chain, Apple's root too: macOS 15 kills
+	// the program without it; its key; PEM), timestamped by
 	// HELDER_MACOS_TIMESTAMP_URL (Apple's by default; "none": not, which
 	// notarisation refuses); null: none set, ad hoc
 	public static function macSigning(?env:String->Null<String>):Null<MacSigning> {
