@@ -35,8 +35,8 @@ concurrency:
 # runners via `helder build apps/browser --target <t> --package` (no Xcode,
 # no Mac runner, no Windows runner needed).
 #
-# Note: Apple notarization (`xcrun notarytool` via `helder publish --notarize`)
-# historically requires macOS, or can be added on Linux via Apple's Notary API v2.
+# The macOS zip is then notarized and stapled on a Mac, Apple's tools' only
+# place (HELDER_ASC_API_KEY; without it the zip is published as it was built).
 jobs:
   meta:
     runs-on: ubuntu-24.04
@@ -175,8 +175,50 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  notarize:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      ZIP: Helder-Browser-macos-universal.zip
+      HELDER_ASC_API_KEY: ${{ secrets.HELDER_ASC_API_KEY }}
+    steps:
+      - if: env.HELDER_ASC_API_KEY != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: browser-macos
+      - if: env.HELDER_ASC_API_KEY != ''
+        run: |
+          set -euo pipefail
+          umask 077
+          p8="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$p8"' EXIT
+          field() { jq -r ".$1" <<< "$HELDER_ASC_API_KEY"; }
+          field private_key > "$p8"
+          auth=(--key "$p8" --key-id "$(field key_id)" --issuer "$(field issuer_id)")
+          result="$(xcrun notarytool submit "$ZIP" "${auth[@]}" --wait --output-format json)"
+          echo "$result"
+          if [ "$(jq -r .status <<< "$result")" != Accepted ]; then
+            xcrun notarytool log "$(jq -r .id <<< "$result")" "${auth[@]}"
+            exit 1
+          fi
+          umask 022
+          ditto -xk "$ZIP" app
+          xcrun stapler staple app/*.app
+          spctl -a -vv app/*.app
+          rm "$ZIP"
+          ditto -ck --keepParent app/*.app "$ZIP"
+      - if: env.HELDER_ASC_API_KEY != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-macos
+          path: ${{ env.ZIP }}
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+
   publish:
-    needs: [meta, build]
+    needs: [meta, build, notarize]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -262,7 +304,7 @@ jobs:
           - **Windows (x64)**: \`Helder-Browser-win32-x64.exe\`
           - **Linux (x64)**: \`Helder-Browser-linux-x64.tar.gz\`
 
-          These builds have no Apple or Microsoft signature yet. macOS blocks the first start: allow it under System Settings, Privacy & Security, Open Anyway. Windows: More info, Run anyway.
+          The Windows build has no signature yet. To start it: More info, Run anyway.
 
           Verify downloads against \`SHA256SUMS.txt\`. Auto-update metadata is published in \`latest.json\`.
           EOF
