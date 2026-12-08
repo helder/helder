@@ -3,13 +3,15 @@ import path from 'node:path'
 
 // The conformance report helder.io publishes (.github/workflows/conformance.yml):
 //
-//   node tests/conformance.mjs part <web|dom|test262> <out.json>   a run's counts
-//   node tests/conformance.mjs join <dir of parts> <conformance>   latest.json, history.json
+//   node tests/conformance.mjs part <web|dom-*|reftests-*|test262> <out.json>   a run's counts
+//   node tests/conformance.mjs join <dir of parts> <conformance>                latest.json, history.json
 
 const [command, a, b] = process.argv.slice(2)
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 const write = (file, value) =>
   fs.writeFileSync(file, JSON.stringify(value, null, 1) + '\n')
+
+const PARTS = ['web', 'dom-1', 'dom-2', 'reftests-1', 'reftests-2', 'test262']
 
 function rows(file) {
   return fs
@@ -39,6 +41,20 @@ function wpt() {
         ([id, r]) => id.startsWith(name + '/') && passes(r)
       ).length,
       skipped: count(skipped)
+    }))
+  }
+}
+
+function reftests() {
+  const data = read('bin/wpt-reftest-report/summary.json')
+  return {
+    revision: data.revision,
+    suites: data.suites.map(s => ({
+      name: s.name,
+      files: s.files,
+      filesPass: s.filesPass,
+      skipped: s.skipped,
+      reftest: true
     }))
   }
 }
@@ -82,30 +98,68 @@ async function areas(revision) {
   return Object.entries(counts).map(([name, files]) => ({name, files}))
 }
 
-const byName = (x, y) => x.name.toLowerCase().localeCompare(y.name.toLowerCase())
-const sum = (suites, key) => suites.reduce((n, s) => n + s[key], 0)
+function checkNoOverlap(suites, label) {
+  const names = suites.map(s => s.name).sort()
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      if (names[j].startsWith(names[i] + '/')) {
+        throw new Error(`${label} overlap: ${names[i]} contains ${names[j]}`)
+      }
+    }
+  }
+}
+
+const byName = (x, y) =>
+  x.name.toLowerCase().localeCompare(y.name.toLowerCase()) ||
+  Number(!!x.reftest) - Number(!!y.reftest)
+const sum = (suites, key) => suites.reduce((n, s) => n + (s[key] ?? 0), 0)
 
 if (command === 'part') {
-  const part = a === 'test262' ? test262() : wpt()
-  if (!sum(part.suites, 'total')) throw new Error(`no results for ${a}`)
+  const isReftest = a === 'reftests' || a.startsWith('reftests-')
+  const part = a === 'test262' ? test262() : isReftest ? reftests() : wpt()
+  const ok = isReftest ? sum(part.suites, 'files') : sum(part.suites, 'total')
+  if (!ok) throw new Error(`no results for ${a}`)
   write(b, part)
 } else if (command === 'join') {
-  const [web, dom, js] = ['web', 'dom', 'test262'].map(name =>
-    read(path.join(a, name + '.json'))
+  const parts = Object.fromEntries(
+    PARTS.map(name => [name, read(path.join(a, name + '.json'))])
   )
-  // (both runs have html/dom and popovers, at one revision)
-  const seen = new Set(web.suites.map(s => s.name))
-  const suites = [...web.suites, ...dom.suites.filter(s => !seen.has(s.name))]
-  suites.sort(byName)
-  const all = (await areas(web.revision)).sort(byName)
+  // (web and dom both have html/dom and popovers, at one revision)
+  const seenScript = new Set()
+  const scriptSuites = []
+  for (const name of ['web', 'dom-1', 'dom-2']) {
+    for (const s of parts[name].suites) {
+      if (seenScript.has(s.name)) continue
+      seenScript.add(s.name)
+      scriptSuites.push(s)
+    }
+  }
+  const seenRef = new Set()
+  const refSuites = []
+  for (const name of ['reftests-1', 'reftests-2']) {
+    for (const s of parts[name].suites) {
+      if (seenRef.has(s.name)) continue
+      seenRef.add(s.name)
+      refSuites.push(s)
+    }
+  }
+  checkNoOverlap(scriptSuites, 'testharness')
+  checkNoOverlap(refSuites, 'reftests')
+  const suites = [...scriptSuites, ...refSuites].sort(byName)
+  const revision = parts.web.revision
+  const all = (await areas(revision)).sort(byName)
+  const js = parts.test262
   const run = {
     date: new Date().toISOString(),
     commit: process.env.GITHUB_SHA ?? '',
-    wpt: {revision: web.revision, suites, areas: all},
+    wpt: {revision, suites, areas: all},
     test262: js
   }
   const history = path.join(b, 'history.json')
-  const total = ({suites}) => ({pass: sum(suites, 'pass'), total: sum(suites, 'total')})
+  const total = ({suites}) => {
+    const sub = suites.filter(s => !s.reftest)
+    return {pass: sum(sub, 'pass'), total: sum(sub, 'total')}
+  }
   write(path.join(b, 'latest.json'), run)
   write(history, [
     ...(fs.existsSync(history) ? read(history) : []),

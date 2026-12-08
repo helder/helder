@@ -3,11 +3,12 @@ import styles from './conformance.module.css'
 
 interface Suite {
   name: string
-  pass: number
-  total: number
+  pass?: number
+  total?: number
   files?: number
   filesPass?: number
   skipped: number
+  reftest?: boolean
 }
 
 interface Results {
@@ -71,20 +72,26 @@ function Suites(props: {suites: Array<Suite>; files: boolean; of: string}) {
         </tr>
       </thead>
       <tbody>
-        {props.suites.map(suite => (
-          <tr style={line(suite.pass, suite.total)}>
-            <td>{suite.name}</td>
-            {props.files && (
+        {props.suites.map(suite => {
+          const p = suite.reftest ? (suite.filesPass ?? 0) : (suite.pass ?? 0)
+          const t = suite.reftest ? (suite.files ?? 0) : (suite.total ?? 0)
+          return (
+            <tr style={line(p, t)}>
+              <td>{suite.name}</td>
+              {props.files && (
+                <td>
+                  {group(suite.filesPass ?? 0)} / {group(suite.files ?? 0)}
+                </td>
+              )}
               <td>
-                {group(suite.filesPass ?? 0)} / {group(suite.files ?? 0)}
+                {suite.reftest
+                  ? 'reftests'
+                  : `${group(suite.pass ?? 0)} / ${group(suite.total ?? 0)}`}
               </td>
-            )}
-            <td>
-              {group(suite.pass)} / {group(suite.total)}
-            </td>
-            <td>{percent(suite.pass, suite.total)}</td>
-          </tr>
-        ))}
+              <td>{percent(p, t)}</td>
+            </tr>
+          )
+        })}
       </tbody>
     </table>
   )
@@ -126,6 +133,8 @@ export function Conformance(props: {report: Report; repo: string}) {
   const {date, commit, wpt, test262} = props.report
   const areas = wpt.areas ?? []
   const run = sum(wpt.suites, s => s.files ?? 0)
+  const scripts = wpt.suites.filter(s => !s.reftest)
+  const reftests = wpt.suites.filter(s => s.reftest)
   return (
     <Page
       title="Conformance"
@@ -150,8 +159,8 @@ export function Conformance(props: {report: Report; repo: string}) {
               of="of the files we run pass"
             />
             <Total
-              pass={sum(wpt.suites, s => s.pass)}
-              total={sum(wpt.suites, s => s.total)}
+              pass={sum(scripts, s => s.pass ?? 0)}
+              total={sum(scripts, s => s.total ?? 0)}
               of="of their subtests pass"
             />
             {areas.length > 0 && (
@@ -163,14 +172,17 @@ export function Conformance(props: {report: Report; repo: string}) {
             )}
           </div>
           <p>
-            We run the {wpt.suites.length} suites below, at revision{' '}
+            We run the {scripts.length} script suites and {reftests.length}{' '}
+            reftest folders below, at revision{' '}
             <a href={'https://github.com/web-platform-tests/wpt/tree/' + wpt.revision}>
               {wpt.revision.slice(0, 9)}
             </a>
-            . A file passes when all of its subtests pass. Another{' '}
-            {group(sum(wpt.suites, s => s.skipped))} files in these suites are
-            skipped, such as manual tests and tests with frames. Tests that
-            compare screenshots, almost half of WPT, aren't part of this run.
+            . A script file passes when all of its subtests pass. A reftest
+            renders at 800×600 (or on printed pages) and passes when its pixels
+            match its WPT reference, or stay within the test's own fuzzy
+            tolerance. Another {group(sum(wpt.suites, s => s.skipped))} files in
+            these suites are skipped, such as manual tests and scripted
+            reftests.
           </p>
           {areas.length > 0 && <input type="checkbox" id="all" class={styles.all} />}
           {areas.length > 0 && <label for="all">Show all of WPT</label>}
@@ -181,8 +193,8 @@ export function Conformance(props: {report: Report; repo: string}) {
           <h2 id="test262">test262</h2>
           <div class={styles.totals}>
             <Total
-              pass={sum(test262.suites, s => s.pass)}
-              total={sum(test262.suites, s => s.total)}
+              pass={sum(test262.suites, s => s.pass ?? 0)}
+              total={sum(test262.suites, s => s.total ?? 0)}
               of="of the tests we run"
             />
           </div>

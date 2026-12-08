@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import vm from 'node:vm'
@@ -31,20 +32,30 @@ const SPARSE = [
   '/IndexedDB/', '/webstorage/', '/html/dom/', '/html/syntax/', '/html/resources/', '/html/semantics/popovers/', '/html/semantics/tabular-data/',
 ]
 const DOM_SUITES = [
-  'dom', 'custom-elements', 'shadow-dom', 'html/semantics/forms', 'html/dom',
+  'dom', 'custom-elements', 'shadow-dom', 'html/semantics/forms', 'html/dom', 'html/canvas',
   'html/browsers/history', 'selection',
   'css/cssom', 'css/cssom-view', 'css/selectors',
   'css/css-variables', 'css/css-cascade', 'css/css-conditional', 'css/css-nesting',
+  'css/css-grid', 'css/css-flexbox', 'css/css-align', 'css/css-sizing', 'css/css-overflow',
+  'css/css-values', 'css/css-text', 'css/css-anchor-position', 'css/css-transforms',
+  'css/css-multicol', 'css/css-borders', 'css/css-masking', 'css/css-inline',
+  'css/css-pseudo', 'css/css-counter-styles', 'css/compositing',
   'domxpath', 'uievents', 'pointerevents', 'user-timing', 'webmessaging',
   'editing/run', 'editing/plaintext-only', 'accname', 'html-aam', 'wai-aria', 'css/geometry',
-  'css/css-animations', 'css/css-transitions', 'web-animations', 'resize-observer', 'intersection-observer', 'svg',
-  'html/rendering', 'html/semantics/grouping-content', 'html/semantics/text-level-semantics', 'html/semantics/selectors',
-  'html/semantics/disabled-elements', 'html/semantics/the-button-element', 'html/semantics/popovers', 'quirks', 'page-visibility',
+  'css/css-animations', 'css/css-transitions', 'web-animations', 'scroll-animations',
+  'resize-observer', 'intersection-observer', 'svg',
+  'html/rendering', 'html/semantics/document-metadata', 'html/semantics/grouping-content',
+  'html/semantics/interactive-elements', 'html/semantics/links', 'html/semantics/sections',
+  'html/semantics/text-level-semantics', 'html/semantics/selectors',
+  'html/semantics/disabled-elements', 'html/semantics/the-button-element', 'html/semantics/popovers',
+  'quirks', 'page-visibility',
   'css/CSS2', 'css/css-backgrounds', 'css/css-box', 'css/css-break', 'css/css-color', 'css/css-contain', 'css/css-content',
   'css/css-display', 'css/css-easing', 'css/css-env', 'css/css-fonts', 'css/css-images', 'css/css-lists', 'css/css-page',
   'css/css-position', 'css/css-syntax', 'css/css-tables', 'css/css-text-decor', 'css/css-ui', 'css/filter-effects',
-  'html/semantics/edits', 'html/webappapis/atob',
-  'html/webappapis/microtask-queuing', 'html/webappapis/structured-clone', 'html/webappapis/the-windoworworkerglobalscope-mixin',
+  'html/semantics/edits', 'html/webappapis/animation-frames', 'html/webappapis/atob',
+  'html/webappapis/dynamic-markup-insertion', 'html/webappapis/events',
+  'html/webappapis/microtask-queuing', 'html/webappapis/structured-clone',
+  'html/webappapis/the-windoworworkerglobalscope-mixin', 'html/webappapis/timers',
   'core-aam', 'dpub-aam', 'ecmascript', 'timing-entrytypes-registry',
 ]
 const KITESURF_BASELINE = {
@@ -101,6 +112,7 @@ let BATCH = null
 let LIMIT = 4000
 let JOBS = Math.min(4, Math.max(1, os.cpus().length))
 let MAX_RSS_MB = 512
+let shard = null
 const filters = []
 let SUITES = [
   'encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI',
@@ -120,6 +132,7 @@ for (const a of args) {
   else if (a.startsWith('--limit=')) LIMIT = Math.max(200, Number(a.slice(8)) || 4000)
   else if (a.startsWith('--jobs=')) JOBS = Math.max(1, Number(a.slice(7)) || 1)
   else if (a.startsWith('--max-rss=')) MAX_RSS_MB = Math.max(0, Number(a.slice(10)) || 0)
+  else if (a.startsWith('--shard=')) shard = a.slice(8)
   else filters.push(a)
 }
 if (BATCH === null) BATCH = compiled ? 20 : 32
@@ -151,7 +164,12 @@ const baseOrigin = `http://localhost:${httpServer.port}`
 const selectedSuites = filters.length
   ? SUITES.filter(s => filters.some(f => f === s || f.startsWith(s + '/') || s.toLowerCase() === f.toLowerCase()))
   : SUITES
-const suitesToWalk = selectedSuites.length ? selectedSuites : SUITES
+let suitesToWalk = selectedSuites.length ? selectedSuites : SUITES
+if (shard) {
+  const [idx, total] = shard.split('/').map(Number)
+  if (!total || idx < 0 || idx >= total) throw new Error(`bad --shard=${shard}`)
+  suitesToWalk = suitesToWalk.filter((_, i) => i % total === idx)
+}
 
 const files = collect(suitesToWalk, httpServer.port, httpServer.port2)
 const results = new Map(), skipped = new Map(), refused = new Map()
@@ -324,6 +342,7 @@ async function runBatchInterp(runner, list, name) {
         page: f.page,
         url: `${baseOrigin}/${f.id}${f.search ?? ''}`,
         charset: f.charset,
+        xml: f.xml || undefined,
         scripts: f.scripts,
         limit: f.long ? LIMIT * 4 : LIMIT,
       })),
@@ -602,11 +621,11 @@ function collect(suites, port, port2) {
     for (const file of walk(dir)) {
       const id = path.relative(wpt, file).split(path.sep).join('/')
       const base = path.basename(file)
-      if (/\.(html?|xhtml)$/.test(base)) {
+      if (/\.(html?|xht|xhtml)$/.test(base)) {
         const text = fs.readFileSync(file, 'utf8')
         if (!/testharness\.js/.test(text)) continue
         out.push(...variants(text, {id, suite, ...parseHtml(file, text, port, port2)}))
-      } else if (/\.(any|window)\.js$/.test(base)) {
+      } else if (/\.(any|window|worker)\.js$/.test(base)) {
         const text = fs.readFileSync(file, 'utf8')
         out.push(...variants(text, {id, suite, ...parseJsTest(file, text, port, port2)}))
       }
@@ -623,19 +642,23 @@ function variants(text, test) {
   return [...new Set(list)].map(search => ({...test, id: test.id + search}))
 }
 
-function substitute(text, port, port2 = port) {
+function substitute(text, port, port2 = port, urlPath = '') {
   const p = String(port)
   const p2 = String(port2)
   return text
+    .replace(/\{\{uuid\(\)\}\}/g, () => crypto.randomUUID())
     .replace(/\{\{host\}\}/g, 'localhost')
     .replace(/\{\{hosts\[\]\[\]\}\}/g, 'localhost')
     .replace(/\{\{hosts\[\]\[www1?\]\}\}/g, '127.0.0.1')
     .replace(/\{\{hosts\[\]\[www2\]\}\}/g, '127.0.0.1')
+    .replace(/\{\{hosts\[\]\[not-wpt\]\}\}/g, '127.0.0.1')
     .replace(/\{\{hosts\[alt\]\[\]\}\}/g, '127.0.0.1')
     .replace(/\{\{hosts\[alt\]\[www\d*\]\}\}/g, '127.0.0.1')
+    .replace(/\{\{domains\[\]\}\}/g, 'localhost')
     .replace(/\{\{domains\[[^\]]*\]\}\}/g, '127.0.0.1')
     .replace(/\{\{ports\[http\]\[1\]\}\}/g, p2)
     .replace(/\{\{ports\[http\]\[\d+\]\}\}/g, p)
+    .replace(/\{\{ports\[h2\]\[\d+\]\}\}/g, p)
     .replace(/\{\{ports\[https[^\]]*\]\[1\]\}\}/g, p2)
     .replace(/\{\{ports\[https[^\]]*\]\[\d+\]\}\}/g, p)
     .replace(/\{\{ports\[ws\]\[1\]\}\}/g, p2)
@@ -645,6 +668,7 @@ function substitute(text, port, port2 = port) {
     .replace(/\{\{location\[scheme\]\}\}/g, 'http')
     .replace(/\{\{location\[host\]\}\}/g, `localhost:${p}`)
     .replace(/\{\{location\[server\]\}\}/g, `http://localhost:${p}`)
+    .replace(/\{\{location\[path\]\}\}/g, urlPath)
 }
 
 function resolveScriptUrl(file, src, port) {
@@ -655,13 +679,14 @@ function resolveScriptUrl(file, src, port) {
 
 function parseHtml(file, rawText, port, port2) {
   if (/-manual\./.test(file)) return {skip: 'manual'}
-  if (/\.xhtml$/.test(file)) return {skip: 'XHTML'}
+  const xml = /\.(xht|xhtml)$/.test(file)
   let text = rawText
   if (/\.sub\./.test(file)) {
-    text = substitute(rawText, port, port2)
+    const relPath = '/' + path.relative(wpt, file).split(path.sep).join('/')
+    text = substitute(rawText, port, port2, relPath)
     if (/\{\{[^}]+\}\}/.test(text)) return {skip: 'unsupported server substitution'}
   }
-  if (/<iframe|window\.open\(|\.contentDocument|\.contentWindow/.test(text)) return {skip: 'frames or multiple windows'}
+  if (/window\.open\(/.test(text)) return {skip: 'multiple windows'}
   // TODO: remove once helder/js/eval/Run.hx guards call stack depth (currently grows frames/values until OOM).
   if (/\(function\s+f\(\)\s*\{\s*1\s*\+\s*f\(\)\s*\}\)\(\)/.test(text)) return {skip: 'JS stack overflow probe (needs Run.hx call-depth limit)'}
   const scripts = []
@@ -681,7 +706,9 @@ function parseHtml(file, rawText, port, port2) {
       if (s === undefined) return {skip: `missing script ${src}`}
       scripts.push({kind, code: s, url: resolveScriptUrl(file, src, port)})
     } else {
-      scripts.push({kind, code: m[2]})
+      let code = m[2]
+      if (xml) code = code.replace(/^\s*(?:\/\/\s*)?<!\[CDATA\[/, '').replace(/\]\]>\s*$/, '')
+      scripts.push({kind, code})
     }
   }
   if (scripts.length === 0) return {skip: 'no runnable scripts'}
@@ -703,7 +730,7 @@ function parseHtml(file, rawText, port, port2) {
       if (hm) charset = hm[1]
     }
   }
-  return {page: text, charset, scripts, long: LONG.test(text)}
+  return {page: text, charset, xml, scripts, long: LONG.test(text)}
 }
 
 function attribute(attrs, name) {
@@ -727,12 +754,24 @@ function scriptType(attrs) {
 
 function parseJsTest(file, rawText, port, port2) {
   let text = rawText
+  const rel = path.relative(wpt, file).split(path.sep).join('/')
   if (/\.sub\./.test(file)) {
-    text = substitute(rawText, port, port2)
+    text = substitute(rawText, port, port2, '/' + rel)
     if (/\{\{[^}]+\}\}/.test(text)) return {skip: 'unsupported server substitution'}
   }
+  const isWorkerFile = /\.worker\.js$/.test(file)
   const globals = /^\/\/ META: global=(.*)$/m.exec(text)?.[1]
-  if (globals && !/\b(window|default)\b/.test(globals)) return {skip: `globals ${globals.trim()}`}
+  const isWorkerGlobal = !isWorkerFile && globals && !/\b(window|default)\b/.test(globals)
+  if (isWorkerGlobal && !/\b(worker|dedicatedworker)\b/.test(globals)) return {skip: `globals ${globals.trim()}`}
+  const title = /^\/\/ META: title=(.*)$/m.exec(text)?.[1]?.trim() ?? path.basename(file)
+  if (isWorkerFile || isWorkerGlobal) {
+    const workerUrl = isWorkerFile ? `/${rel}` : `/__wpt_worker__/${rel}`
+    return {
+      page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`,
+      scripts: [{kind: 'classic', code: `fetch_tests_from_worker(new Worker(${JSON.stringify(workerUrl)} + location.search));`}],
+      long: LONG.test(text),
+    }
+  }
   const scripts = []
   for (const m of text.matchAll(/^\/\/ META: script=(.*)$/gm)) {
     const src = m[1].trim()
@@ -742,7 +781,6 @@ function parseJsTest(file, rawText, port, port2) {
     scripts.push({kind: 'classic', code: s, url: resolveScriptUrl(file, src, port)})
   }
   scripts.push({kind: 'classic', code: text})
-  const title = /^\/\/ META: title=(.*)$/m.exec(text)?.[1]?.trim() ?? path.basename(file)
   return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts, long: LONG.test(text)}
 }
 
@@ -1035,6 +1073,26 @@ async function dispatchRequest(req, res, body, rootDir, stash, port, port1 = por
   const parsed = new URL(req.url || '/', `http://localhost:${port}`)
   const pathname = decodeURIComponent(parsed.pathname)
   const isHead = req.method === 'HEAD'
+
+  if (pathname.startsWith('/__wpt_worker__/')) {
+    const relPath = pathname.slice('/__wpt_worker__/'.length)
+    const safe = path.normalize('/' + relPath).replace(/^(\.\.(\/|\\|$))+/, '')
+    const full = path.join(rootDir, safe)
+    if (!full.startsWith(rootDir) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      res.send(404, 'Not Found', [['Content-Type', 'text/plain']], Buffer.from('Not Found'), isHead)
+      return
+    }
+    const text = fs.readFileSync(full, 'utf8')
+    const imports = ['/resources/testharness.js']
+    for (const m of text.matchAll(/^\/\/ META: script=(.*)$/gm)) {
+      const s = m[1].trim()
+      if (s) imports.push(s.startsWith('/') ? s : path.posix.normalize(path.posix.join(path.posix.dirname('/' + relPath), s)))
+    }
+    imports.push('/' + relPath)
+    const body = imports.map(u => `importScripts(${JSON.stringify(u)});`).join('\n') + '\ndone();\n'
+    res.send(200, 'OK', [['Content-Type', 'text/javascript; charset=utf-8']], Buffer.from(body, 'utf8'), isHead)
+    return
+  }
 
   if (pathname.endsWith('.py')) {
     if (await handlePyEndpoint(pathname, parsed, req, res, body, stash, port, port1, port2)) return

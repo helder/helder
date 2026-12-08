@@ -47,6 +47,7 @@ private typedef TestItem = {
 	var page:String;
 	var url:String;
 	var ?charset:String;
+	var ?xml:Bool;
 	var scripts:Array<ScriptItem>;
 	var ?limit:Int;
 }
@@ -538,7 +539,8 @@ class WptWeb {
 			made.push(Bind.self(t, Element));
 		});
 
-		// HTMLIFrameElement name/src reflection + local HTTP navigation (used by mimesniff/mime-types/charset-parameter.window.js).
+		// HTMLIFrameElement name/src reflection + local HTTP charset hook (for mimesniff/encoding charset tests).
+		// Regular same-origin iframes use helder.js.dom.Iframes.fetch.
 		var iframeProto = Bind.proto("HTMLIFrameElement");
 		Bind.attr(iframeProto, "name", t -> Bind.self(t, Element).getAttribute("name") ?? "",
 			(t, v) -> Bind.self(t, Element).setAttribute("name", Seed.text(v)));
@@ -554,6 +556,7 @@ class WptWeb {
 			var val = Seed.text(v);
 			el.setAttribute("src", val);
 			if (val == "" || val == "about:blank") return;
+			if (val.indexOf("mime-charset.py") < 0 && val.indexOf("encoding.py") < 0) return;
 			var setImm = Builtins.globals.get("setImmediate");
 			if (!Lib.isCallable(setImm)) return;
 			Lib.call(setImm, Lib.undef(), [Builtins.native("", 0, (_, _, _) -> {
@@ -816,6 +819,10 @@ class WptWeb {
 		httpPort2 = batch.port2 != null ? batch.port2 : 0;
 
 		Modules.fetch = fetchResource;
+		helder.js.dom.Iframes.fetch = (url, done) -> {
+			var html = fetchResource(url);
+			if (html != null) done(html);
+		};
 		#if helder.worker
 		Workers.fetchHttp = fetchWorkerHttp;
 		#end
@@ -889,7 +896,7 @@ class WptWeb {
 			Promises.clearQueues();
 			Dom.globalHandlers.clear();
 
-			var doc = try helder.engine.dom.Dom.parse(t.page) catch (_:Dynamic) emptyImpl.createHTMLDocument();
+			var doc = try (t.xml == true ? helder.engine.dom.Dom.parseXml(t.page) : helder.engine.dom.Dom.parse(t.page)) catch (_:Dynamic) emptyImpl.createHTMLDocument();
 			doc.url = t.url;
 			if (t.charset != null && t.charset != "") {
 				var enc = Encodings.fromLabel(t.charset);

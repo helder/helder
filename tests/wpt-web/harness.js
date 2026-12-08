@@ -278,6 +278,40 @@ function timeout() {}
 function on_event(target, type, fn) { target.addEventListener(type, fn, false) }
 function step_timeout(fn, ms, ...args) { return setTimeout(fn, ms, ...args) }
 
+function fetch_tests_from_worker(worker) {
+  __pendingCount++
+  var finished = false
+  function finish() {
+    if (finished) return
+    finished = true
+    try { if (typeof worker.terminate === 'function') worker.terminate() } catch (_) {}
+    __pendingCount--
+    __check()
+  }
+  worker.addEventListener('message', function (e) {
+    var data = e && e.data
+    if (!data || typeof data !== 'object') return
+    if (data.type === 'result' && data.test) {
+      __recordDone({
+        name: String(data.test.name ?? ''),
+        status: typeof data.test.status === 'number' ? data.test.status : FAIL,
+        message: data.test.message == null ? null : String(data.test.message),
+        phase: 2,
+        _tracked: false,
+      })
+    } else if (data.type === 'complete') {
+      if (data.status && data.status.status !== 0 && __harnessError === null) {
+        __harnessError = String(data.status.message ?? 'worker harness error')
+      }
+      finish()
+    }
+  })
+  worker.addEventListener('error', function (e) {
+    if (__harnessError === null) __harnessError = 'worker: ' + String((e && e.message) || 'error')
+    finish()
+  })
+}
+
 function __title() {
   try { return (typeof document === 'object' && document && document.title) || 'untitled' } catch (_) { return 'untitled' }
 }
