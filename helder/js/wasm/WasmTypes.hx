@@ -20,17 +20,41 @@ class WasmTypes {
 	public static inline var ANYREF = 0x6E;
 	public static inline var EQREF = 0x6D;
 	public static inline var VOID = 0x40;
+	public static inline var I8 = 0x78;
+	public static inline var I16 = 0x77;
+	public static inline var NOEXN = 0x74;
+	public static inline var NOFUNC = 0x73;
+	public static inline var NOEXTERN = 0x72;
+	public static inline var NONE = 0x71;
+	public static inline var I31 = 0x6C;
+	public static inline var STRUCT = 0x6B;
+	public static inline var ARRAYREF = 0x6A;
+	public static inline var EXN = 0x69;
+
+	// A reference type: an abstract heap type's byte, or CONCRETE and a defined
+	// type's number (FuncType.id) from bit 10 on; NONNULL where null is not one.
+	// OWN: a type of the group being decoded, its number its place in it.
+	public static inline var NONNULL = 0x100;
+	public static inline var CONCRETE = 0x200;
+	public static inline var OWN = 1;
+
+	// (FuncType.kind)
+	public static inline var FUNC = 0;
+	public static inline var STRUCTURE = 1;
+	public static inline var ARRAY = 2;
+
+	// (WasmGc.exec's, beside 0xFB's own)
+	public static inline var REF_EQ = 31;
+	public static inline var REF_AS_NON_NULL = 32;
 
 	public static inline var PAGE_SIZE = 65536;
 	public static inline var MAX_MEM_PAGES = 65536; // 4 GiB
 
-	public static inline function isValType(b:Int):Bool {
-		return b == I32 || b == I64 || b == F32 || b == F64 || b == V128 || b == FUNCREF || b == EXTERNREF || b == ANYREF || b == EQREF;
-	}
+	public static inline function isValType(b:Int):Bool
+		return b >= V128 && b <= I32 || isRefType(b);
 
-	public static inline function isRefType(b:Int):Bool {
-		return b == FUNCREF || b == EXTERNREF || b == ANYREF || b == EQREF;
-	}
+	public static inline function isRefType(b:Int):Bool
+		return b >= EXN && b <= NOEXN || b >= NONNULL;
 
 	public static inline function isNumType(b:Int):Bool {
 		return b == I32 || b == I64 || b == F32 || b == F64;
@@ -47,7 +71,15 @@ class WasmTypes {
 			case EXTERNREF: "externref";
 			case ANYREF: "anyref";
 			case EQREF: "eqref";
-			case _: "unknown";
+			case I31: "i31ref";
+			case STRUCT: "structref";
+			case ARRAYREF: "arrayref";
+			case EXN: "exnref";
+			case NONE: "nullref";
+			case NOFUNC: "nullfuncref";
+			case NOEXTERN: "nullexternref";
+			case NOEXN: "nullexnref";
+			case _: t < NONNULL ? "unknown" : t & NONNULL != 0 ? '(ref ${valTypeName(t & ~NONNULL)})' : 'type ${t >> 10}';
 		};
 	}
 
@@ -77,10 +109,42 @@ class WasmError {
 		return 'WasmError($kind): $message';
 }
 
+// A defined type: a function's, a struct's or an array's (its one field)
 @:structInit
 class FuncType {
 	public var params:Array<Int>;
 	public var results:Array<Int>;
+	public var kind:Int = WasmTypes.FUNC;
+	public var fields:Array<Int> = [];
+	public var muts:Array<Bool> = [];
+	// its supertype as a reference type (-1: none), and whether it may be one itself
+	public var sup:Int = -1;
+	public var open:Bool = false;
+	public var id:Int = -1;
+
+	public function ref():Int
+		return id << 10 | WasmTypes.CONCRETE | WasmTypes.NONNULL;
+}
+
+// A function's registers as WasmGc reads them
+class WasmFrame {
+	public final slots:Vector<I64>;
+	public final refs:Null<Vector<Dynamic>>;
+	public final his:Null<Vector<I64>>;
+
+	public function new(slots:Vector<I64>, refs:Null<Vector<Dynamic>>, his:Null<Vector<I64>>) {
+		this.slots = slots;
+		this.refs = refs;
+		this.his = his;
+	}
+}
+
+class WasmTag {
+	public final type:FuncType;
+	public var js:Dynamic = null;
+
+	public function new(type:FuncType)
+		this.type = type;
 }
 
 @:structInit
@@ -94,6 +158,7 @@ class Limits {
 class TableType {
 	public var elemType:Int;
 	public var limits:Limits;
+	public var init:Null<ConstExpr> = null;
 }
 
 @:structInit
@@ -106,28 +171,31 @@ class GlobalType {
 class ImportDesc {
 	public var module:String;
 	public var name:String;
-	public var kind:Int; // 0=func, 1=table, 2=mem, 3=global
+	public var kind:Int; // 0=func, 1=table, 2=mem, 3=global, 4=tag
 	public var typeIdx:Int;
 	public var tableType:Null<TableType> = null;
 	public var memLimits:Null<Limits> = null;
 	public var globalType:Null<GlobalType> = null;
+	// (a string constant or a js-string function: the engine's, not the imports object's)
+	public var builtin:Dynamic = null;
 }
 
 @:structInit
 class ExportDesc {
 	public var name:String;
-	public var kind:Int; // 0=func, 1=table, 2=mem, 3=global
+	public var kind:Int; // 0=func, 1=table, 2=mem, 3=global, 4=tag
 	public var index:Int;
 }
 
 @:structInit
 class ConstExpr {
-	public var op:Int; // 0=i32, 1=i64, 2=f32, 3=f64, 4=global.get, 5=ref.null, 6=ref.func, 7=v128.const
+	public var op:Int; // 0=i32, 1=i64, 2=f32, 3=f64, 4=global.get, 5=ref.null, 6=ref.func, 7=v128.const, 8=code
 	public var i64Val:I64;
 	public var f64Val:Float;
 	public var index:Int;
 	public var refType:Int;
 	public var v128Hi:Null<I64> = null;
+	public var code:Null<WasmFunc> = null;
 }
 
 @:structInit
@@ -159,7 +227,7 @@ typedef CustomSection = {
 }
 
 class WasmFunc {
-	public final typeIdx:Int;
+	public final type:FuncType;
 	public final locals:Array<Int>; // non-param local types
 	public final paramCount:Int;
 	public final resultCount:Int;
@@ -174,10 +242,10 @@ class WasmFunc {
 	public var jitCode:Null<Dynamic> = null;
 	public var jitFailed:Bool = false;
 
-	public function new(typeIdx:Int, paramCount:Int, resultCount:Int, locals:Array<Int>, bodyBytes:Bytes, bodyOff:Int, bodyLen:Int) {
-		this.typeIdx = typeIdx;
-		this.paramCount = paramCount;
-		this.resultCount = resultCount;
+	public function new(type:FuncType, locals:Array<Int>, bodyBytes:Bytes, bodyOff:Int, bodyLen:Int) {
+		this.type = type;
+		this.paramCount = type.params.length;
+		this.resultCount = type.results.length;
 		this.locals = locals;
 		this.localCount = paramCount + locals.length;
 		this.bodyBytes = bodyBytes;
@@ -200,6 +268,7 @@ class WasmModule {
 	public final datas:Array<DataSeg> = [];
 	public final customs:Array<CustomSection> = [];
 	public var dataCount:Int = -1;
+	public final tags:Array<FuncType> = []; // imported ones first
 
 	public var numImportedFuncs:Int = 0;
 	public var numImportedTables:Int = 0;
@@ -288,6 +357,8 @@ class WasmModule {
 }
 
 class WasmMemory {
+	// (its WebAssembly.Memory)
+	public var js:Dynamic = null;
 	public final minPages:Int;
 	public final maxPages:Null<Int>;
 	public final is64:Bool;
@@ -307,11 +378,16 @@ class WasmMemory {
 		this.data = Bytes.alloc(minPages * WasmTypes.PAGE_SIZE);
 	}
 
-	public function getBuffer():JsBuffer {
-		if (jsBuffer == null || jsBuffer.data == null) {
-			jsBuffer = new JsBuffer(Buffers.BufferProto, data, data.length, false);
+	public function getBuffer():JsBuffer
+		return jsBuffer == null || jsBuffer.data == null ? buffer(false) : jsBuffer;
+
+	// (a new buffer detaches the last)
+	public function buffer(resizable:Bool):JsBuffer {
+		if (jsBuffer != null) {
+			if (jsBuffer.data != null && jsBuffer.resizable == resizable) return jsBuffer;
+			jsBuffer.data = null;
 		}
-		return jsBuffer;
+		return jsBuffer = new MemoryBuffer(this, resizable);
 	}
 
 	public function grow(delta:Int):Int {
@@ -322,15 +398,30 @@ class WasmMemory {
 		if (nextPages < oldPages || nextPages > limit) return -1;
 		var nextBytes = Bytes.alloc(nextPages * WasmTypes.PAGE_SIZE);
 		if (data.length > 0) nextBytes.blit(0, data, 0, data.length);
-		if (jsBuffer != null) jsBuffer.data = null;
 		data = nextBytes;
 		pages = nextPages;
-		jsBuffer = null;
+		if (jsBuffer != null && jsBuffer.data != null && jsBuffer.resizable) jsBuffer.data = data;
+		else if (jsBuffer != null) {
+			jsBuffer.data = null;
+			jsBuffer = null;
+		}
 		return oldPages;
 	}
 }
 
+class MemoryBuffer extends JsBuffer {
+	public final memory:WasmMemory;
+
+	public function new(memory:WasmMemory, resizable:Bool) {
+		var most = (memory.maxPages ?? WasmTypes.MAX_MEM_PAGES : Float) * WasmTypes.PAGE_SIZE;
+		super(Buffers.BufferProto, memory.data, resizable ? Std.int(Math.min(most, Buffers.MAX_BYTES)) : memory.data.length, resizable);
+		this.memory = memory;
+	}
+}
+
 class WasmTable {
+	// (its WebAssembly.Table)
+	public var js:Dynamic = null;
 	public final elemType:Int;
 	public final min:Int;
 	public final max:Null<Int>;
@@ -360,6 +451,8 @@ class WasmTable {
 }
 
 class WasmGlobal {
+	// (its WebAssembly.Global)
+	public var js:Dynamic = null;
 	public final valType:Int;
 	public final mutable:Bool;
 	public var i64Val:I64 = (0 : I64);
@@ -379,9 +472,11 @@ class WasmFuncRef {
 	public final instance:Null<WasmInstance>;
 	public final func:Null<WasmFunc>; // non-null for defined Wasm functions
 	public final hostFn:Dynamic; // non-null for imported JS functions
+	public final index:Int; // its exported function's name
 	public var jsWrapper:Dynamic = null;
 
-	public function new(type:FuncType, instance:Null<WasmInstance>, func:Null<WasmFunc>, hostFn:Dynamic) {
+	public function new(type:FuncType, instance:Null<WasmInstance>, func:Null<WasmFunc>, hostFn:Dynamic, index = 0) {
+		this.index = index;
 		this.type = type;
 		this.instance = instance;
 		this.func = func;
@@ -395,12 +490,12 @@ class WasmInstance {
 	public final tables:Array<WasmTable> = [];
 	public final memories:Array<WasmMemory> = [];
 	public final globals:Array<WasmGlobal> = [];
-	public final droppedElems:Array<Bool> = [];
+	public final tags:Array<WasmTag> = [];
+	public final elems:Array<Array<Dynamic>> = []; // (a dropped segment's: none)
 	public final droppedDatas:Array<Bool> = [];
 
 	public function new(module:WasmModule) {
 		this.module = module;
-		for (_ in 0...module.elems.length) droppedElems.push(false);
 		for (_ in 0...module.datas.length) droppedDatas.push(false);
 	}
 }

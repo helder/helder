@@ -1,6 +1,6 @@
 package helder.js.wasm;
 
-import haxe.ds.ObjectMap;
+import haxe.ds.Vector;
 import haxe.io.Bytes;
 import helder.js.Async;
 import helder.js.BigInts;
@@ -14,7 +14,9 @@ import helder.js.Seed;
 import helder.js.Symbols;
 import helder.js.TypedArrays;
 import helder.js.Values;
+import helder.js.wasm.WasmGc;
 import helder.js.wasm.WasmTypes;
+import hxmc.I64;
 
 class JsWasmModule extends JsObject {
 	public final module:WasmModule;
@@ -73,11 +75,22 @@ class JsWasmGlobal extends JsObject {
 	override public function tag():String return "WebAssembly.Global";
 }
 
+class JsWasmTag extends JsObject {
+	public final of:WasmTag;
+
+	public function new(proto:JsObject, of:WasmTag) {
+		super(proto);
+		this.of = of;
+	}
+
+	override public function tag():String return "WebAssembly.Tag";
+}
+
 class JsWasmFunc extends JsFunction {
 	public final ref:WasmFuncRef;
 
-	public function new(proto:JsObject, ref:WasmFuncRef, name:String) {
-		super(proto, JsFunction.METHOD, name, ref.type.params.length);
+	public function new(proto:JsObject, ref:WasmFuncRef) {
+		super(proto, JsFunction.METHOD, Std.string(ref.index), ref.type.params.length);
 		this.ref = ref;
 		this.native = (_, a, _) -> {
 			try {
@@ -103,9 +116,8 @@ class WebAssembly {
 	public static var GlobalProto:JsObject;
 
 	static var wasmObj:Null<JsObject> = null;
-	static final memWrappers = new ObjectMap<WasmMemory, JsWasmMemory>();
-	static final tblWrappers = new ObjectMap<WasmTable, JsWasmTable>();
-	static final globWrappers = new ObjectMap<WasmGlobal, JsWasmGlobal>();
+	static var FunctionProto:JsObject;
+	static var TagProto:JsObject;
 
 	public static function makeJsError(e:WasmError):Dynamic {
 		var ctor = switch e.kind {
@@ -195,53 +207,35 @@ class WebAssembly {
 			case 1: "table";
 			case 2: "memory";
 			case 3: "global";
+			case 4: "tag";
 			case _: "unknown";
 		};
 	}
 
-	public static function wrapFunc(ref:WasmFuncRef, name:String = ""):Dynamic {
-		if (ref.jsWrapper != null) return ref.jsWrapper;
-		if (ref.func == null && ref.hostFn != null) return ref.hostFn;
-		var fn = new JsWasmFunc(Builtins.FunctionProto, ref, name);
-		ref.jsWrapper = fn;
-		return fn;
-	}
+	public static function wrapFunc(ref:WasmFuncRef):Dynamic
+		return ref.jsWrapper ??= new JsWasmFunc(FunctionProto, ref);
 
-	static function wrapMemory(mem:WasmMemory):JsWasmMemory {
-		var w = memWrappers.get(mem);
-		if (w == null) {
-			w = new JsWasmMemory(MemoryProto, mem);
-			memWrappers.set(mem, w);
-		}
-		return w;
-	}
+	static function wrapMemory(mem:WasmMemory):Dynamic
+		return mem.js ??= new JsWasmMemory(MemoryProto, mem);
 
-	static function wrapTable(tbl:WasmTable):JsWasmTable {
-		var w = tblWrappers.get(tbl);
-		if (w == null) {
-			w = new JsWasmTable(TableProto, tbl);
-			tblWrappers.set(tbl, w);
-		}
-		return w;
-	}
+	static function wrapTable(tbl:WasmTable):Dynamic
+		return tbl.js ??= new JsWasmTable(TableProto, tbl);
 
-	static function wrapGlobal(glob:WasmGlobal):JsWasmGlobal {
-		var w = globWrappers.get(glob);
-		if (w == null) {
-			w = new JsWasmGlobal(GlobalProto, glob);
-			globWrappers.set(glob, w);
-		}
-		return w;
-	}
+	static function wrapGlobal(glob:WasmGlobal):Dynamic
+		return glob.js ??= new JsWasmGlobal(GlobalProto, glob);
+
+	static function wrapTag(tag:WasmTag):Dynamic
+		return tag.js ??= new JsWasmTag(TagProto, tag);
 
 	static function buildExports(inst:WasmInstance):JsObject {
 		var exportsObj = new JsObject(null);
 		for (exp in inst.module.exports) {
 			var val:Dynamic = switch exp.kind {
-				case 0: wrapFunc(inst.funcs[exp.index], Std.string(exp.index));
+				case 0: wrapFunc(inst.funcs[exp.index]);
 				case 1: wrapTable(inst.tables[exp.index]);
 				case 2: wrapMemory(inst.memories[exp.index]);
 				case 3: wrapGlobal(inst.globals[exp.index]);
+				case 4: wrapTag(inst.tags[exp.index]);
 				case _: undef();
 			};
 			exportsObj.setOwn(exp.name, val, Attr.READONLY | Attr.LOCKED);
@@ -250,15 +244,146 @@ class WebAssembly {
 		return exportsObj;
 	}
 
-	static function compileSync(bytesSrc:Dynamic, proto:Null<JsObject> = null):JsWasmModule {
+	static function compileSync(bytesSrc:Dynamic, options:Dynamic, proto:Null<JsObject> = null):JsWasmModule {
 		var bytes = extractBytes(bytesSrc);
-		var mod:WasmModule;
+		var builtins = false, constants:Null<String> = null;
+		if (options != null && !same(options, undef())) {
+			if (!isObject(options)) return error("TypeError", "Compile options must be an object");
+			var sets:Dynamic = get(options, "builtins"), name:Dynamic = get(options, "importedStringConstants");
+			if (!same(sets, undef())) for (set in toList(sets)) if (Seed.text(set) == "js-string") builtins = true;
+			if (name != null && !same(name, undef())) constants = Seed.text(name);
+		}
 		try {
-			mod = WasmDecoder.decode(bytes);
+			var mod = WasmDecoder.decode(bytes);
+			if (builtins || constants != null) for (imp in mod.imports) {
+				if (imp.module == constants) {
+					var g = imp.globalType;
+					if (g == null || g.mutable || g.valType & ~WasmTypes.NONNULL != WasmTypes.EXTERNREF)
+						throw new WasmError("compile", "a string constant is an immutable externref global");
+					imp.builtin = imp.name;
+				} else if (builtins && imp.module == "wasm:js-string") {
+					var type = WasmStrings.type(imp.name);
+					if (type == null) continue;
+					if (imp.kind != 0 || mod.types[imp.typeIdx] != type) throw new WasmError("compile", 'js-string ${imp.name} has another type');
+					imp.builtin = new WasmFuncRef(type, null, null, Builtins.nativeFunction(imp.name, 0, (_, a, _) -> WasmStrings.call(imp.name, a)));
+				}
+			}
+			return new JsWasmModule(proto != null ? proto : ModuleProto, mod);
 		} catch (e:WasmError) {
 			return throwJs(e);
 		}
-		return new JsWasmModule(proto != null ? proto : ModuleProto, mod);
+	}
+
+	// (a descriptor's list of value types)
+	static function types(desc:Dynamic, key:String):Array<Int> {
+		var list:Dynamic = get(desc, key);
+		if (!isObject(list)) return error("TypeError", 'Descriptor requires "$key"');
+		return [for (v in toList(list)) {
+			var t = WasmTypes.parseValType(Seed.text(v));
+			t < 0 ? error("TypeError", 'Invalid value type in "$key"') : t;
+		}];
+	}
+
+	static function typeNames(types:Array<Int>):Dynamic
+		return array([for (t in types) (WasmTypes.valTypeName(t) : Dynamic)]);
+
+	static function scratch(n:Int):WasmFrame
+		return new WasmFrame(new Vector<I64>(n), new Vector<Dynamic>(n), new Vector<I64>(n));
+
+	static function tagOf(v:Dynamic):WasmTag
+		return Std.isOfType(v, JsWasmTag) ? (cast v : JsWasmTag).of : error("TypeError", "Argument must be a WebAssembly.Tag");
+
+	static function exceptionOf(v:Dynamic):WasmException
+		return Std.isOfType(v, WasmException) ? cast v : error("TypeError", "Incompatible WebAssembly.Exception receiver");
+
+	// (an interface: its constructor only with `new`, its prototype's tag)
+	static function define(name:String, arity:Int, proto:JsObject, make:(Array<Dynamic>, JsObject) -> Dynamic):JsFunction {
+		var c = Builtins.nativeFunction(name, arity, (_, a, nt) -> {
+			if (same(nt, undef())) return error("TypeError", 'WebAssembly.$name must be invoked with \'new\'');
+			if (a.length < arity) return error("TypeError", 'WebAssembly.$name requires $arity argument(s)');
+			return make(a, protoFrom(nt, proto));
+		}, true);
+		proto.setOwn(Symbols.toStringTag, "WebAssembly." + name, Attr.HIDDEN | Attr.READONLY);
+		c.setOwn("prototype", proto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		proto.setOwn("constructor", c, Attr.HIDDEN);
+		wasmObj.setOwn(name, c, Attr.HIDDEN);
+		return c;
+	}
+
+	// WebAssembly.Tag, Exception and Function
+	static function installTags():Void {
+		define("Tag", 1, TagProto, (a, proto) -> {
+			if (!isObject(a[0])) return error("TypeError", "Tag descriptor must be an object");
+			var tag = new WasmTag(WasmGc.func(types(a[0], "parameters"), []));
+			return tag.js = new JsWasmTag(proto, tag);
+		});
+		enumMethod(TagProto, "type", 0, (t, _, _) -> object(["parameters"], [typeNames(tagOf(t).type.params)]));
+		enumGetter(wasmObj, "JSTag", _ -> wrapTag(WasmGc.jsTag));
+
+		var proto = WasmGc.exceptions = new JsObject(Builtins.ObjectProto);
+		define("Exception", 2, proto, (a, proto) -> {
+			var tag = tagOf(a[0]), params = tag.type.params;
+			if (tag == WasmGc.jsTag) return error("TypeError", "WebAssembly.JSTag cannot be thrown with an Exception");
+			var list = isObject(a[1]) ? toList(a[1]) : error("TypeError", "Exception payload must be a sequence");
+			if (list.length != params.length) return error("TypeError", "Exception payload does not match its tag");
+			var options:Dynamic = arg(a, 2);
+			if (options != null && !same(options, undef()) && !isObject(options)) return error("TypeError", "Exception options must be an object");
+			var trace = isObject(options) && Seed.truth(get(options, "traceStack"));
+			var frame = scratch(1), args = new WasmObject(null, params.length, params);
+			for (i in 0...params.length) {
+				WasmExec.jsToSlot(params[i], list[i], frame.slots, frame.refs, 0);
+				args.put(i, params[i], frame, 0);
+			}
+			var e = new WasmException(proto, tag, args);
+			if (trace) e.stack = get(Builtins.makeError("Error", ""), "stack");
+			return e;
+		});
+		enumMethod(proto, "is", 1, (t, a, _) -> exceptionOf(t).of == tagOf(arg(a, 0)));
+		enumMethod(proto, "getArg", 2, (t, a, _) -> {
+			var e = exceptionOf(t), tag = tagOf(arg(a, 0));
+			if (a.length < 2) return error("TypeError", "getArg requires 2 arguments");
+			var i = Seed.numeric(a[1]);
+			if (e.of != tag) return error("TypeError", "The exception has another tag");
+			if (!(i > -1 && i < tag.type.params.length)) return error("RangeError", "Exception argument index out of range");
+			var at = Std.int(i), type = tag.type.params[at], frame = scratch(1);
+			e.args.take(at, type, false, frame, 0);
+			return WasmExec.slotToJs(type, frame.slots, frame.refs, 0);
+		});
+		enumGetter(proto, "stack", t -> exceptionOf(t).stack);
+
+		var ctor = define("Function", 2, FunctionProto, (a, proto) -> {
+			if (!isObject(a[0])) return error("TypeError", "Function descriptor must be an object");
+			var params = types(a[0], "parameters"), results = types(a[0], "results");
+			if (!isCallable(a[1])) return error("TypeError", "WebAssembly.Function requires a function");
+			var ref = new WasmFuncRef(WasmGc.func(params, results), null, null, a[1]);
+			return ref.jsWrapper = new JsWasmFunc(proto, ref);
+		});
+		ctor.proto = Builtins.globals.get("Function");
+		enumMethod(FunctionProto, "type", 0, (t, _, _) -> {
+			if (!Std.isOfType(t, JsWasmFunc)) return error("TypeError", "Incompatible WebAssembly.Function receiver");
+			var type = (cast t : JsWasmFunc).ref.type;
+			return object(["parameters", "results"], [typeNames(type.params), typeNames(type.results)]);
+		});
+	}
+
+	// (a memory's buffer grows with it, by whole pages, and stays attached)
+	static function guardBuffers():Void {
+		function wrap(name:String, then:(MemoryBuffer, Array<Dynamic>) -> Dynamic):Void {
+			var f:Dynamic = get(Buffers.BufferProto, name);
+			if (!isCallable(f)) return;
+			var fn:JsFunction = cast f, native = fn.native;
+			fn.native = (t, a, nt) -> Std.isOfType(t, MemoryBuffer) ? then(cast t, a) : native(t, a, nt);
+		}
+		wrap("resize", (b, a) -> {
+			if (!b.resizable) return error("TypeError", "ArrayBuffer is not resizable");
+			var n = Buffers.toIndex(arg(a, 0));
+			if (b.data == null) return error("TypeError", "ArrayBuffer is detached");
+			var delta = (n - b.data.length) / WasmTypes.PAGE_SIZE;
+			if (delta < 0 || delta != Math.ffloor(delta) || n > b.maximum || b.memory.grow(Std.int(delta)) < 0)
+				return error("RangeError", "A WebAssembly memory grows by whole pages up to its maximum");
+			return undef();
+		});
+		for (name in ["transfer", "transferToFixedLength"]) wrap(name, (_, _) -> error("TypeError", "A WebAssembly memory's buffer cannot be detached"));
 	}
 
 	static function instantiateSync(modVal:Dynamic, importObj:Dynamic, proto:Null<JsObject> = null):JsWasmInstance {
@@ -331,13 +456,15 @@ class WebAssembly {
 		}
 		Builtins.installPromise();
 		Builtins.installTypedArrays();
+		Builtins.installProxy();
 
 		// Wire WasmExec unwrap/wrap hooks
 		WasmExec.unwrapFunc = (v:Dynamic) -> Std.isOfType(v, JsWasmFunc) ? (cast v : JsWasmFunc).ref : null;
 		WasmExec.unwrapMemory = (v:Dynamic) -> Std.isOfType(v, JsWasmMemory) ? (cast v : JsWasmMemory).memory : null;
 		WasmExec.unwrapTable = (v:Dynamic) -> Std.isOfType(v, JsWasmTable) ? (cast v : JsWasmTable).table : null;
 		WasmExec.unwrapGlobal = (v:Dynamic) -> Std.isOfType(v, JsWasmGlobal) ? (cast v : JsWasmGlobal).global : null;
-		WasmExec.wrapFunc = (ref:WasmFuncRef) -> wrapFunc(ref);
+		WasmExec.unwrapTag = (v:Dynamic) -> Std.isOfType(v, JsWasmTag) ? (cast v : JsWasmTag).of : null;
+		WasmExec.wrapFunc = wrapFunc;
 
 		wasmObj = new JsObject(Builtins.ObjectProto);
 		wasmObj.setOwn(Symbols.toStringTag, "WebAssembly", Attr.HIDDEN | Attr.READONLY);
@@ -351,7 +478,15 @@ class WebAssembly {
 		wasmObj.setOwn("RuntimeError", RuntimeErrorCtor, Attr.HIDDEN);
 
 		// Prototypes
-		ModuleProto = new JsObject(Builtins.ObjectProto);
+		TagProto = new JsObject(Builtins.ObjectProto);
+		FunctionProto = new JsObject(Builtins.FunctionProto);
+		var source = Builtins.nativeFunction("AbstractModuleSource", 0, (_, _, _) -> error("TypeError", "AbstractModuleSource is abstract"), true);
+		var sourceProto = new JsObject(Builtins.ObjectProto);
+		source.setOwn("prototype", sourceProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		sourceProto.setOwn("constructor", source, Attr.HIDDEN);
+		sourceProto.setOwn(Symbols.toStringTag, new Accessor(Builtins.nativeFunction("get [Symbol.toStringTag]", 0,
+			(t, _, _) -> Std.isOfType(t, JsWasmModule) ? "WebAssembly.Module" : undef()), null), Attr.HIDDEN);
+		ModuleProto = new JsObject(sourceProto);
 		ModuleProto.setOwn(Symbols.toStringTag, "WebAssembly.Module", Attr.HIDDEN | Attr.READONLY);
 
 		InstanceProto = new JsObject(Builtins.ObjectProto);
@@ -368,20 +503,21 @@ class WebAssembly {
 
 		// ---- WebAssembly.validate(bytes)
 		enumMethod(wasmObj, "validate", 1, (_, a, _) -> {
-			var bytes = extractBytes(arg(a, 0));
+			extractBytes(arg(a, 0));
 			try {
-				WasmDecoder.decode(bytes);
+				compileSync(arg(a, 0), arg(a, 1));
 				return true;
-			} catch (_:Dynamic) {
-				return false;
+			} catch (e:Dynamic) {
+				return isObject(e) && same(get(e, "constructor"), CompileErrorCtor) ? false : throw e;
 			}
 		});
 
 		// ---- WebAssembly.Module
 		var moduleCtor = Builtins.nativeFunction("Module", 1, (_, a, nt) -> {
 			if (same(nt, undef())) return error("TypeError", "WebAssembly.Module must be invoked with 'new'");
-			return compileSync(arg(a, 0), protoFrom(nt, ModuleProto));
+			return compileSync(arg(a, 0), arg(a, 1), protoFrom(nt, ModuleProto));
 		}, true);
+		moduleCtor.proto = source;
 		moduleCtor.setOwn("prototype", ModuleProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		ModuleProto.setOwn("constructor", moduleCtor, Attr.HIDDEN);
 
@@ -401,7 +537,7 @@ class WebAssembly {
 			if (!Std.isOfType(m, JsWasmModule)) return error("TypeError", "Argument must be a WebAssembly.Module");
 			var mod = (cast m : JsWasmModule).module;
 			var out:Array<Dynamic> = [];
-			for (imp in mod.imports) {
+			for (imp in mod.imports) if (imp.builtin == null) {
 				out.push(object(["module", "name", "kind"], [imp.module, imp.name, kindName(imp.kind)]));
 			}
 			return array(out);
@@ -467,7 +603,7 @@ class WebAssembly {
 				return error("RangeError", e.message);
 			}
 			var wrapper = new JsWasmMemory(protoFrom(nt, MemoryProto), mem);
-			memWrappers.set(mem, wrapper);
+			mem.js = wrapper;
 			return wrapper;
 		}, true);
 		memoryCtor.setOwn("prototype", MemoryProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
@@ -476,6 +612,11 @@ class WebAssembly {
 			if (!Std.isOfType(t, JsWasmMemory)) return error("TypeError", "Incompatible WebAssembly.Memory receiver");
 			return (cast t : JsWasmMemory).memory.getBuffer();
 		});
+		for (resizable in [false, true]) enumMethod(MemoryProto, resizable ? "toResizableBuffer" : "toFixedLengthBuffer", 0, (t, _, _) -> {
+			if (!Std.isOfType(t, JsWasmMemory)) return error("TypeError", "Incompatible WebAssembly.Memory receiver");
+			return (cast t : JsWasmMemory).memory.buffer(resizable);
+		});
+		guardBuffers();
 		enumMethod(MemoryProto, "grow", 1, (t, a, _) -> {
 			if (!Std.isOfType(t, JsWasmMemory)) return error("TypeError", "Incompatible WebAssembly.Memory receiver");
 			var mem = (cast t : JsWasmMemory).memory;
@@ -524,13 +665,13 @@ class WebAssembly {
 			}
 			var fillVal:Dynamic = null;
 			if (a.length > 1) {
-				fillVal = validateTableVal(elemType, arg(a, 1));
+				fillVal = WasmGc.fromJs(elemType, arg(a, 1));
 			} else if (elemType == WasmTypes.EXTERNREF) {
 				fillVal = undef();
 			}
 			var tbl = new WasmTable(elemType, initial, maximum, fillVal, is64);
 			var wrapper = new JsWasmTable(protoFrom(nt, TableProto), tbl);
-			tblWrappers.set(tbl, wrapper);
+			tbl.js = wrapper;
 			return wrapper;
 		}, true);
 		tableCtor.setOwn("prototype", TableProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
@@ -545,27 +686,23 @@ class WebAssembly {
 			var tbl = (cast t : JsWasmTable).table;
 			var idx = toNonNegInt(arg(a, 0), "index", 2147483647.0, tbl.is64);
 			if (idx >= tbl.size()) return error("RangeError", "WebAssembly.Table.get(): invalid index");
-			var v:Dynamic = tbl.elems[idx];
-			if (tbl.elemType == WasmTypes.FUNCREF) {
-				return v == null ? null : wrapFunc(cast v);
-			}
-			return v;
+			return WasmGc.toJs(tbl.elemType, tbl.elems[idx]);
 		});
 		enumMethod(TableProto, "set", 1, (t, a, _) -> {
 			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
 			var tbl = (cast t : JsWasmTable).table;
 			var idx = toNonNegInt(arg(a, 0), "index", 2147483647.0, tbl.is64);
 			if (idx >= tbl.size()) return error("RangeError", "WebAssembly.Table.set(): invalid index");
-			var rawVal:Dynamic = a.length > 1 ? arg(a, 1) : (tbl.elemType == WasmTypes.FUNCREF ? null : undef());
-			tbl.elems[idx] = validateTableVal(tbl.elemType, rawVal);
+			var rawVal:Dynamic = a.length > 1 ? arg(a, 1) : (tbl.elemType & ~WasmTypes.NONNULL == WasmTypes.EXTERNREF ? undef() : null);
+			tbl.elems[idx] = WasmGc.fromJs(tbl.elemType, rawVal);
 			return undef();
 		});
 		enumMethod(TableProto, "grow", 1, (t, a, _) -> {
 			if (!Std.isOfType(t, JsWasmTable)) return error("TypeError", "Incompatible WebAssembly.Table receiver");
 			var tbl = (cast t : JsWasmTable).table;
 			var delta = toNonNegInt(arg(a, 0), "delta", 10000000, tbl.is64);
-			var rawVal:Dynamic = a.length > 1 ? arg(a, 1) : (tbl.elemType == WasmTypes.FUNCREF ? null : undef());
-			var fillVal:Dynamic = validateTableVal(tbl.elemType, rawVal);
+			var rawVal:Dynamic = a.length > 1 ? arg(a, 1) : (tbl.elemType & ~WasmTypes.NONNULL == WasmTypes.EXTERNREF ? undef() : null);
+			var fillVal:Dynamic = WasmGc.fromJs(tbl.elemType, rawVal);
 			var old = tbl.grow(delta, fillVal);
 			if (old < 0) return error("RangeError", "WebAssembly.Table.grow(): failed to grow table");
 			return indexToJs(old, tbl.is64);
@@ -601,7 +738,7 @@ class WebAssembly {
 				glob.refVal = undef();
 			}
 			var wrapper = new JsWasmGlobal(protoFrom(nt, GlobalProto), glob);
-			globWrappers.set(glob, wrapper);
+			glob.js = wrapper;
 			return wrapper;
 		}, true);
 		globalCtor.setOwn("prototype", GlobalProto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
@@ -630,10 +767,12 @@ class WebAssembly {
 		});
 		wasmObj.setOwn("Global", globalCtor, Attr.HIDDEN);
 
+		installTags();
+
 		// ---- Async APIs: compile, instantiate, compileStreaming, instantiateStreaming
 		enumMethod(wasmObj, "compile", 1, (_, a, _) -> {
 			try {
-				return Promises.resolved(compileSync(arg(a, 0)));
+				return Promises.resolved(compileSync(arg(a, 0), arg(a, 1)));
 			} catch (e:Dynamic) {
 				return rejectedPromise(e);
 			}
@@ -646,9 +785,10 @@ class WebAssembly {
 				if (Std.isOfType(src, JsWasmModule)) {
 					return Promises.resolved(instantiateSync(src, imports));
 				}
-				var mod = compileSync(src);
-				var inst = instantiateSync(mod, imports);
-				return Promises.resolved(object(["module", "instance"], [mod, inst]));
+				// (the imports are read once the module is there)
+				var mod = compileSync(src, arg(a, 2));
+				return callMethod(Promises.resolved(undef()), "then", [Builtins.nativeFunction("", 0, (_, _, _) ->
+					object(["module", "instance"], [mod, instantiateSync(mod, imports)]))]);
 			} catch (e:Dynamic) {
 				return rejectedPromise(e);
 			}
@@ -656,7 +796,7 @@ class WebAssembly {
 
 		enumMethod(wasmObj, "compileStreaming", 1, (_, a, _) -> {
 			var bufPromise = streamArrayBuffer(arg(a, 0));
-			var onBuf = Builtins.nativeFunction("", 1, (_, ba, _) -> compileSync(arg(ba, 0)));
+			var onBuf = Builtins.nativeFunction("", 1, (_, ba, _) -> compileSync(arg(ba, 0), arg(a, 1)));
 			return callMethod(bufPromise, "then", [onBuf]);
 		});
 
@@ -664,7 +804,7 @@ class WebAssembly {
 			var imports:Dynamic = arg(a, 1);
 			var bufPromise = streamArrayBuffer(arg(a, 0));
 			var onBuf = Builtins.nativeFunction("", 1, (_, ba, _) -> {
-				var mod = compileSync(arg(ba, 0));
+				var mod = compileSync(arg(ba, 0), arg(a, 2));
 				var inst = instantiateSync(mod, imports);
 				return object(["module", "instance"], [mod, inst]);
 			});
@@ -679,11 +819,4 @@ class WebAssembly {
 		install(null);
 	}
 
-	static function validateTableVal(elemType:Int, v:Dynamic):Dynamic {
-		if (elemType == WasmTypes.EXTERNREF) return v;
-		if (v == null) return null;
-		if (Std.isOfType(v, JsWasmFunc)) return (cast v : JsWasmFunc).ref;
-		if (Std.isOfType(v, WasmFuncRef)) return v;
-		return error("TypeError", "funcref table element must be null or an exported WebAssembly function");
-	}
 }

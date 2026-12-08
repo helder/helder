@@ -238,6 +238,14 @@ class WasmIr {
 	public static inline var OP_SIMD_MEM = 207; // dst = valSlot, a = (addrSlot << 16) | memArgIdx, b = (subOp << 8) | laneIdx
 	public static inline var OP_SIMD_LANE = 208; // dst = dstSlot, a = (srcA << 16) | srcB, b = (subOp << 8) | laneIdx
 
+	// References, exceptions
+	public static inline var OP_GC = 209; // dst = first operand's slot and the result's, a = (immediate << 8) | WasmGc.exec's op, b = immediate
+	public static inline var OP_CALL_REF = 210; // dst = argBaseSlot, a = refSlot
+	public static inline var OP_MARK = 211; // what comes next may throw: where it is, for tries
+	public static inline var OP_THROW = 212; // dst = argBaseSlot, a = tagIdx
+	public static inline var OP_THROW_REF = 213; // dst = exnref slot
+	public static inline var OP_RETHROW = 214; // a = the catch's try
+
 	public final code:Vector<Int>; // 4 ints per instruction: [op, dst, a, b]
 	public final opCount:Int;
 	public final maxSlots:Int;
@@ -254,10 +262,11 @@ class WasmIr {
 	public final hasGlobals:Bool;
 	public final hasMemGrow:Bool;
 	public final hasSimd:Bool;
+	public final tries:Array<TryRegion>; // (an inner one before those around it)
 
 	public function new(code:Vector<Int>, opCount:Int, maxSlots:Int, localCount:Int, resultCount:Int, i64Consts:Vector<I64>, f64Consts:Vector<Float>,
 			memOffsets:Vector<I64>, memIdxs:Vector<Int>, v128Consts:Vector<I64>, brTables:Array<BrTableInfo>, hasRefs:Bool, hasCalls:Bool, hasGlobals:Bool,
-			hasMemGrow:Bool, hasSimd:Bool) {
+			hasMemGrow:Bool, hasSimd:Bool, tries:Array<TryRegion>) {
 		this.code = code;
 		this.opCount = opCount;
 		this.maxSlots = maxSlots;
@@ -274,6 +283,7 @@ class WasmIr {
 		this.hasGlobals = hasGlobals;
 		this.hasMemGrow = hasMemGrow;
 		this.hasSimd = hasSimd;
+		this.tries = tries;
 	}
 }
 
@@ -287,4 +297,23 @@ class BrTableInfo {
 	public var defaultDst:Int;
 	public var defaultSrc:Int;
 	public var defaultCount:Int;
+}
+
+// Where a try's body is in the code, and what catches there
+@:structInit
+class TryRegion {
+	public var id:Int; // (its rethrow's)
+	public var start:Int;
+	public var end:Int;
+	public var depth:Int; // of its block
+	public var catches:Array<CatchClause>;
+	public var delegate:Int = -1; // the depth of the block handling it instead
+}
+
+@:structInit
+class CatchClause {
+	public var tag:Int; // -1: all
+	public var ref:Bool; // the exnref after its arguments
+	public var dst:Int;
+	public var pc:Int;
 }

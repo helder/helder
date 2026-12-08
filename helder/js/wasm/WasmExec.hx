@@ -8,9 +8,18 @@ import helder.js.Builtins;
 import helder.js.Lib;
 import helder.js.Seed;
 import helder.js.Values;
+import helder.js.wasm.WasmGc;
 import helder.js.wasm.WasmIr;
 import helder.js.wasm.WasmTypes;
 import hxmc.I64;
+
+// Where a function with tries last could throw, or goes on after a catch, and what each try caught
+private class Mark {
+	public var pc = 0;
+	public final caught:Array<Dynamic> = [];
+
+	public function new() {}
+}
 
 // WebAssembly instantiation, JS<->Wasm call marshaling, and flat-slot IR interpreter
 // with hot-function JIT hook (WasmJit).
@@ -31,6 +40,7 @@ class WasmExec {
 	public static var unwrapMemory:Dynamic->Null<WasmMemory> = null;
 	public static var unwrapTable:Dynamic->Null<WasmTable> = null;
 	public static var unwrapGlobal:Dynamic->Null<WasmGlobal> = null;
+	public static var unwrapTag:Dynamic->Null<WasmTag> = null;
 	public static var wrapFunc:WasmFuncRef->Dynamic = null;
 
 	// ---- Bit & I64 conversion helpers
@@ -280,15 +290,7 @@ class WasmExec {
 		return -u64ToF32(-v);
 	}
 
-	public static function funcTypesEqual(a:FuncType, b:FuncType):Bool {
-		if (a == b) return true;
-		if (a.params.length != b.params.length || a.results.length != b.results.length) return false;
-		for (i in 0...a.params.length) if (a.params[i] != b.params[i]) return false;
-		for (i in 0...a.results.length) if (a.results[i] != b.results[i]) return false;
-		return true;
-	}
-
-	static function resolveFunc(v:Dynamic):Null<WasmFuncRef> {
+	public static function resolveFunc(v:Dynamic):Null<WasmFuncRef> {
 		if (Std.isOfType(v, WasmFuncRef)) return cast v;
 		return unwrapFunc != null ? unwrapFunc(v) : null;
 	}
@@ -328,20 +330,10 @@ class WasmExec {
 				var f = Seed.numeric(v);
 				g.i64Val = f64ToSlot(f);
 				g.f64Val = f;
-			case WasmTypes.FUNCREF:
-				if (v == null) {
-					g.refVal = null;
-				} else {
-					var ref = resolveFunc(v);
-					if (ref == null) Lib.error("TypeError", "funcref value must be null or an exported WebAssembly function");
-					g.refVal = ref;
-				}
-			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF:
-				g.refVal = v;
 			case WasmTypes.V128:
 				Lib.error("TypeError", "v128 value cannot be converted from JS");
 			case _:
-				throw new WasmError("runtime", "unsupported global value type");
+				g.refVal = WasmGc.fromJs(g.valType, v);
 		}
 	}
 
@@ -353,17 +345,13 @@ class WasmExec {
 				BigInts.ofInt64(i64ToHaxeInt64(g.i64Val), true);
 			case WasmTypes.F32: slotToF32(g.i64Val);
 			case WasmTypes.F64: slotToF64(g.i64Val);
-			case WasmTypes.FUNCREF:
-				if (g.refVal == null) null;
-				else if (wrapFunc != null) wrapFunc(cast g.refVal) else g.refVal;
-			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF: g.refVal;
 			case WasmTypes.V128:
 				Lib.error("TypeError", "v128 value cannot be converted to JS");
-			case _: Lib.undef();
+			case _: WasmGc.toJs(g.valType, g.refVal);
 		};
 	}
 
-	static function jsToSlot(valType:Int, v:Dynamic, slots:Vector<I64>, refs:Null<Vector<Dynamic>>, idx:Int):Void {
+	public static function jsToSlot(valType:Int, v:Dynamic, slots:Vector<I64>, refs:Null<Vector<Dynamic>>, idx:Int):Void {
 		switch valType {
 			case WasmTypes.I32:
 				slots[idx] = (Lib.toInt32(v) : I64);
@@ -375,27 +363,15 @@ class WasmExec {
 				slots[idx] = f32ToSlot(Seed.numeric(v));
 			case WasmTypes.F64:
 				slots[idx] = f64ToSlot(Seed.numeric(v));
-			case WasmTypes.FUNCREF:
-				if (v == null) {
-					if (refs != null) refs[idx] = null;
-					slots[idx] = I64_ZERO;
-				} else {
-					var ref = resolveFunc(v);
-					if (ref == null) Lib.error("TypeError", "funcref argument must be null or an exported WebAssembly function");
-					if (refs != null) refs[idx] = ref;
-					slots[idx] = I64_ONE;
-				}
-			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF:
-				if (refs != null) refs[idx] = v;
-				slots[idx] = v == null ? I64_ZERO : I64_ONE;
 			case WasmTypes.V128:
 				Lib.error("TypeError", "v128 parameter cannot be called from JS");
 			case _:
-				throw new WasmError("runtime", "unsupported value type");
+				var ref:Dynamic = WasmGc.fromJs(valType, v);
+				if (refs != null) refs[idx] = ref;
 		}
 	}
 
-	static function slotToJs(valType:Int, slots:Vector<I64>, refs:Null<Vector<Dynamic>>, idx:Int):Dynamic {
+	public static function slotToJs(valType:Int, slots:Vector<I64>, refs:Null<Vector<Dynamic>>, idx:Int):Dynamic {
 		return switch valType {
 			case WasmTypes.I32: (slots[idx].toInt() : Float);
 			case WasmTypes.I64:
@@ -403,14 +379,9 @@ class WasmExec {
 				BigInts.ofInt64(i64ToHaxeInt64(slots[idx]), true);
 			case WasmTypes.F32: slotToF32(slots[idx]);
 			case WasmTypes.F64: slotToF64(slots[idx]);
-			case WasmTypes.FUNCREF:
-				var r:Dynamic = refs != null ? refs[idx] : null;
-				if (r == null) null else if (wrapFunc != null) wrapFunc(cast r) else r;
-			case WasmTypes.EXTERNREF | WasmTypes.ANYREF | WasmTypes.EQREF:
-				refs != null ? refs[idx] : null;
 			case WasmTypes.V128:
 				Lib.error("TypeError", "v128 result cannot be returned to JS");
-			case _: Lib.undef();
+			case _: WasmGc.toJs(valType, refs != null ? refs[idx] : null);
 		};
 	}
 
@@ -421,7 +392,9 @@ class WasmExec {
 			case 0: u32ToI64(expr.i64Val.toInt());
 			case 1: expr.i64Val;
 			case 4: is64 ? inst.globals[expr.index].i64Val : u32ToI64(inst.globals[expr.index].i64Val.toInt());
-			case _: throw new WasmError("runtime", "invalid address constant expression");
+			case _:
+				var v = evalConst(inst, expr, is64 ? WasmTypes.I64 : WasmTypes.I32).i64Val;
+				is64 ? v : u32ToI64(v.toInt());
 		};
 	}
 
@@ -431,18 +404,8 @@ class WasmExec {
 	static inline function inRange(start:I64, len:I64, limit:I64):Bool
 		return u64Le(start, limit) && u64Le(len, limit - start);
 
-	static function evalConstRef(inst:WasmInstance, expr:ConstExpr):Dynamic {
-		return switch expr.op {
-			case 4: inst.globals[expr.index].refVal;
-			case 5: null;
-			case 6: inst.funcs[expr.index];
-			case _: null;
-		};
-	}
-
-	static function evalConstGlobal(inst:WasmInstance, gd:GlobalDef):WasmGlobal {
-		var g = new WasmGlobal(gd.type.valType, gd.type.mutable);
-		var e = gd.init;
+	static function evalConst(inst:WasmInstance, e:ConstExpr, type:Int, mutable = false):WasmGlobal {
+		var g = new WasmGlobal(type, mutable);
 		switch e.op {
 			case 0: // i32.const
 				g.i64Val = (e.i64Val.toInt() : I64);
@@ -468,8 +431,12 @@ class WasmExec {
 			case 7: // v128.const
 				g.i64Val = e.i64Val;
 				g.v128Hi = e.v128Hi != null ? e.v128Hi : I64_ZERO;
-			case _:
-				throw new WasmError("runtime", "invalid global constant expression");
+			case _: // code
+				var frame = frameOf(e.code, 1);
+				runLoop(inst, e.code.ir, frame.slots, frame.refs, frame.his, null);
+				g.i64Val = frame.slots[0];
+				if (frame.his != null) g.v128Hi = frame.his[0];
+				if (frame.refs != null) g.refVal = frame.refs[0];
 		}
 		return g;
 	}
@@ -480,13 +447,22 @@ class WasmExec {
 		var inst = new WasmInstance(module);
 
 		// 1. Resolve imports
-		if (module.imports.length > 0) {
+		if (Lambda.exists(module.imports, imp -> imp.builtin == null)) {
 			if (importObj == null || Lib.same(importObj, Lib.undef()) || !Lib.isObject(importObj)) {
 				Lib.error("TypeError", "Imports argument must be present and must be an object");
 			}
 		}
 
 		for (imp in module.imports) {
+			if (imp.builtin != null) {
+				if (imp.kind == 0) inst.funcs.push(cast imp.builtin);
+				else {
+					var g = new WasmGlobal(imp.globalType.valType, false);
+					g.refVal = imp.builtin;
+					inst.globals.push(g);
+				}
+				continue;
+			}
 			var modVal:Dynamic = Lib.get(importObj, imp.module);
 			if (modVal == null || Lib.same(modVal, Lib.undef()) || !Lib.isObject(modVal)) {
 				Lib.error("TypeError", 'Import module "${imp.module}" not found or not an object');
@@ -497,12 +473,12 @@ class WasmExec {
 					var expectedType = module.types[imp.typeIdx];
 					var existing = resolveFunc(val);
 					if (existing != null) {
-						if (!funcTypesEqual(existing.type, expectedType)) {
+						if (!WasmGc.isSub(existing.type, expectedType)) {
 							throw new WasmError("link", 'Imported function "${imp.module}.${imp.name}" signature mismatch');
 						}
 						inst.funcs.push(existing);
 					} else if (Lib.isCallable(val)) {
-						inst.funcs.push(new WasmFuncRef(expectedType, null, null, val));
+						inst.funcs.push(new WasmFuncRef(expectedType, null, null, val, inst.funcs.length));
 					} else {
 						throw new WasmError("link", 'Import "${imp.module}.${imp.name}" is not a function');
 					}
@@ -541,7 +517,7 @@ class WasmExec {
 					var gt = imp.globalType;
 					var glob = resolveGlobal(val);
 					if (glob != null) {
-						if (glob.valType != gt.valType || glob.mutable != gt.mutable) {
+						if (glob.mutable != gt.mutable || (gt.mutable ? glob.valType != gt.valType : !WasmGc.matches(glob.valType, gt.valType))) {
 							throw new WasmError("link", 'Imported global "${imp.module}.${imp.name}" type or mutability mismatch');
 						}
 						inst.globals.push(glob);
@@ -555,37 +531,34 @@ class WasmExec {
 							case WasmTypes.I64:
 								if (!BigInts.is(val)) throw new WasmError("link", 'Imported global "${imp.module}.${imp.name}" must be a BigInt');
 								jsToGlobal(g, val);
-							case WasmTypes.FUNCREF:
-								if (val == null) g.refVal = null;
-								else {
-									var ref = resolveFunc(val);
-									if (ref == null) throw new WasmError("link", 'Imported funcref global "${imp.module}.${imp.name}" must be null or a Wasm function');
-									g.refVal = ref;
-								}
-							case WasmTypes.EXTERNREF:
-								g.refVal = val;
+							case WasmTypes.V128:
+								throw new WasmError("link", 'Imported global "${imp.module}.${imp.name}" must be a WebAssembly.Global');
 							case _:
-								throw new WasmError("link", 'Unsupported imported global type');
+								try {
+									jsToGlobal(g, val);
+								} catch (_:Dynamic) {
+									throw new WasmError("link", 'Imported global "${imp.module}.${imp.name}" must be of type ${WasmTypes.valTypeName(gt.valType)}');
+								}
 						}
 						inst.globals.push(g);
 					} else {
 						throw new WasmError("link", 'Mutable global import "${imp.module}.${imp.name}" must be a WebAssembly.Global');
 					}
-				case _:
-					throw new WasmError("link", "Unknown import kind");
+				case _: // tag
+					var tag = unwrapTag != null ? unwrapTag(val) : null;
+					if (tag == null || tag.type != module.tags[imp.typeIdx]) {
+						throw new WasmError("link", 'Import "${imp.module}.${imp.name}" is not a WebAssembly.Tag of its type');
+					}
+					inst.tags.push(tag);
 			}
 		}
 
 		// 2. Define functions
 		for (i in 0...module.funcs.length) {
 			var fn = module.funcs[i];
-			inst.funcs.push(new WasmFuncRef(module.types[fn.typeIdx], inst, fn, null));
+			inst.funcs.push(new WasmFuncRef(fn.type, inst, fn, null, inst.funcs.length));
 		}
-
-		// 3. Define tables
-		for (tt in module.tables) {
-			inst.tables.push(new WasmTable(tt.elemType, tt.limits.min, tt.limits.max, null, tt.limits.is64 == true));
-		}
+		for (i in inst.tags.length...module.tags.length) inst.tags.push(new WasmTag(module.tags[i]));
 
 		// 4. Define memories
 		for (lim in module.memories) {
@@ -594,8 +567,15 @@ class WasmExec {
 
 		// 5. Define globals
 		for (gd in module.globals) {
-			inst.globals.push(evalConstGlobal(inst, gd));
+			inst.globals.push(evalConst(inst, gd.init, gd.type.valType, gd.type.mutable));
 		}
+
+		// 5b. Define tables and element segments, whose values may read globals
+		for (tt in module.tables) {
+			var fill:Dynamic = tt.init == null ? null : evalConst(inst, tt.init, tt.elemType).refVal;
+			inst.tables.push(new WasmTable(tt.elemType, tt.limits.min, tt.limits.max, fill, tt.limits.is64 == true));
+		}
+		for (seg in module.elems) inst.elems.push([for (e in seg.init) evalConst(inst, e, seg.elemType).refVal]);
 
 		// 6. Check active element & data segment bounds before mutating (atomic instantiation)
 		var elemOffsets:Array<Int> = [];
@@ -635,12 +615,10 @@ class WasmExec {
 				var tbl = inst.tables[seg.tableIdx];
 				var off = elemOffsets[i];
 				for (k in 0...seg.init.length) {
-					tbl.elems[off + k] = evalConstRef(inst, seg.init[k]);
+					tbl.elems[off + k] = inst.elems[i][k];
 				}
-				inst.droppedElems[i] = true;
-			} else if (seg.mode == 2) {
-				inst.droppedElems[i] = true;
 			}
+			if (seg.mode != 1) inst.elems[i] = [];
 		}
 
 		// 8. Apply active data segments and drop active segments
@@ -664,47 +642,41 @@ class WasmExec {
 
 	// ---- Function invocation (JS entry point)
 
-	public static function callFunc(ref:WasmFuncRef, args:Array<Dynamic>):Dynamic {
-		if (ref.func == null) {
-			// Host JS function
-			return Lib.call(ref.hostFn, Lib.undef(), args);
-		}
-		var fn = ref.func;
+	static function zeros(n:Int):Vector<I64> {
+		var v = new Vector<I64>(n);
+		for (i in 0...n) v[i] = I64_ZERO;
+		return v;
+	}
+
+	static function frameOf(fn:WasmFunc, results:Int):WasmFrame {
 		var ir = fn.ir;
 		if (ir == null) throw new WasmError("runtime", "function body not compiled to IR");
-		var type = ref.type;
-		var slotCount = ir.maxSlots < type.results.length ? type.results.length : ir.maxSlots;
-		if (slotCount < fn.localCount) slotCount = fn.localCount;
-		var slots = new Vector<I64>(slotCount > 0 ? slotCount : 1);
-		for (i in 0...slots.length) slots[i] = I64_ZERO;
-		var needRefs = ir.hasRefs;
-		if (!needRefs) {
-			for (t in type.params) if (WasmTypes.isRefType(t)) {
-				needRefs = true;
-				break;
-			}
-		}
-		if (!needRefs) {
-			for (t in type.results) if (WasmTypes.isRefType(t)) {
-				needRefs = true;
-				break;
-			}
-		}
-		var refs:Null<Vector<Dynamic>> = needRefs ? new Vector<Dynamic>(slotCount > 0 ? slotCount : 1) : null;
-		var v128Hi:Null<Vector<I64>> = null;
-		if (ir.hasSimd) {
-			v128Hi = new Vector<I64>(slotCount > 0 ? slotCount : 1);
-			for (i in 0...v128Hi.length) v128Hi[i] = I64_ZERO;
-		}
+		var n = ir.maxSlots < results ? results : ir.maxSlots;
+		if (n < fn.localCount) n = fn.localCount;
+		if (n < 1) n = 1;
+		return new WasmFrame(zeros(n), ir.hasRefs ? new Vector<Dynamic>(n) : null, ir.hasSimd ? zeros(n) : null);
+	}
 
-		for (i in 0...type.params.length) {
+	// (v128 and exnref never cross into JavaScript)
+	static function checkJs(types:Array<Int>):Void
+		for (t in types) if (t == WasmTypes.V128 || WasmTypes.isRefType(t) && WasmGc.top(t) == WasmTypes.EXN)
+			Lib.error("TypeError", WasmTypes.valTypeName(t) + " cannot go between WebAssembly and JavaScript");
+
+	public static function callFunc(ref:WasmFuncRef, args:Array<Dynamic>):Dynamic {
+		var type = ref.type, nParams = type.params.length, nRes = type.results.length;
+		checkJs(type.params);
+		checkJs(type.results);
+		var host = ref.func == null, n = nParams > nRes ? nParams : nRes;
+		var frame = host ? new WasmFrame(zeros(n), new Vector<Dynamic>(n), null) : frameOf(ref.func, nRes);
+		var slots = frame.slots, refs = frame.refs;
+		for (i in 0...nParams) {
 			var a:Dynamic = i < args.length ? args[i] : Lib.undef();
 			jsToSlot(type.params[i], a, slots, refs, i);
 		}
 
-		execIr(ref.instance, fn, ir, slots, refs, v128Hi);
+		if (host) invokeDirect(ref, slots, refs, null, 0, 0);
+		else execIr(ref.instance, ref.func, ref.func.ir, slots, refs, frame.his);
 
-		var nRes = type.results.length;
 		if (nRes == 0) return Lib.undef();
 		if (nRes == 1) return slotToJs(type.results[0], slots, refs, 0);
 		var out:Array<Dynamic> = [];
@@ -720,6 +692,8 @@ class WasmExec {
 		var nRes = type.results.length;
 		if (ref.func == null) {
 			// Call imported JS host function
+			checkJs(type.params);
+			checkJs(type.results);
 			var jsArgs:Array<Dynamic> = [];
 			for (i in 0...nParams) {
 				jsArgs.push(slotToJs(type.params[i], callerSlots, callerRefs, argBase + i));
@@ -739,26 +713,15 @@ class WasmExec {
 		}
 
 		var fn = ref.func;
-		var ir = fn.ir;
-		if (ir == null) throw new WasmError("runtime", "function body not compiled to IR");
-		var slotCount = ir.maxSlots < nRes ? nRes : ir.maxSlots;
-		if (slotCount < fn.localCount) slotCount = fn.localCount;
-		var calleeSlots = new Vector<I64>(slotCount > 0 ? slotCount : 1);
-		for (i in 0...calleeSlots.length) calleeSlots[i] = I64_ZERO;
-		var calleeRefs:Null<Vector<Dynamic>> = ir.hasRefs ? new Vector<Dynamic>(slotCount > 0 ? slotCount : 1) : null;
-		var calleeV128Hi:Null<Vector<I64>> = null;
-		if (ir.hasSimd) {
-			calleeV128Hi = new Vector<I64>(slotCount > 0 ? slotCount : 1);
-			for (i in 0...calleeV128Hi.length) calleeV128Hi[i] = I64_ZERO;
-		}
-
+		var frame = frameOf(fn, nRes);
+		var calleeSlots = frame.slots, calleeRefs = frame.refs, calleeV128Hi = frame.his;
 		for (i in 0...nParams) {
 			calleeSlots[i] = callerSlots[argBase + i];
 			if (calleeRefs != null && callerRefs != null) calleeRefs[i] = callerRefs[argBase + i];
 			if (calleeV128Hi != null && callerV128Hi != null) calleeV128Hi[i] = callerV128Hi[argBase + i];
 		}
 
-		execIr(ref.instance, fn, ir, calleeSlots, calleeRefs, calleeV128Hi);
+		execIr(ref.instance, fn, fn.ir, calleeSlots, calleeRefs, calleeV128Hi);
 
 		for (i in 0...nRes) {
 			callerSlots[resBase + i] = calleeSlots[i];
@@ -801,7 +764,8 @@ class WasmExec {
 				callDepth--;
 				return;
 			}
-			runLoop(inst, ir, slots, refs, v128Hi);
+			if (ir.tries.length == 0) runLoop(inst, ir, slots, refs, v128Hi, null);
+			else runTries(inst, ir, new WasmFrame(slots, refs, v128Hi));
 			callDepth--;
 		} catch (e:Dynamic) {
 			callDepth--;
@@ -809,7 +773,47 @@ class WasmExec {
 		}
 	}
 
-	static function runLoop(inst:WasmInstance, ir:WasmIr, slots:Vector<I64>, refs:Null<Vector<Dynamic>>, v128Hi:Null<Vector<I64>>):Void {
+	static function runTries(inst:WasmInstance, ir:WasmIr, frame:WasmFrame):Void {
+		var mark = new Mark();
+		while (true) {
+			try {
+				runLoop(inst, ir, frame.slots, frame.refs, frame.his, mark);
+				return;
+			} catch (e:WasmError) {
+				throw e;
+			} catch (e:Dynamic) {
+				if (!handle(inst, ir, frame, mark, e)) throw e;
+			}
+		}
+	}
+
+	// (whether a try around the mark catches it: its values are put, and the mark is where to go on)
+	static function handle(inst:WasmInstance, ir:WasmIr, frame:WasmFrame, mark:Mark, e:Dynamic):Bool {
+		var depth = 0x7FFFFFFF;
+		var thrown:Null<WasmException> = Std.isOfType(e, WasmException) ? cast e : null;
+		for (t in ir.tries) if (mark.pc >= t.start && mark.pc < t.end && t.depth <= depth) {
+			if (t.delegate >= 0) {
+				depth = t.delegate;
+				continue;
+			}
+			for (c in t.catches) {
+				var tag = c.tag < 0 ? null : inst.tags[c.tag], count = 0;
+				if (tag != null) {
+					if (tag != (thrown != null ? thrown.of : WasmGc.jsTag)) continue;
+					count = tag.type.params.length;
+					if (thrown == null) frame.refs[c.dst] = e;
+					else for (i in 0...count) thrown.args.take(i, tag.type.params[i], false, frame, c.dst + i);
+				}
+				if (c.ref) frame.refs[c.dst + count] = new WasmExn(e);
+				mark.caught[t.id] = e;
+				mark.pc = c.pc;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static function runLoop(inst:WasmInstance, ir:WasmIr, slots:Vector<I64>, refs:Null<Vector<Dynamic>>, v128Hi:Null<Vector<I64>>, mark:Null<Mark>):Void {
 		var code = ir.code;
 		var opCount = ir.opCount;
 		var i64Consts = ir.i64Consts;
@@ -819,7 +823,8 @@ class WasmExec {
 		var v128Consts = ir.v128Consts;
 		var brTables = ir.brTables;
 		var memories = inst.memories;
-		var pc = 0;
+		var pc = mark == null ? 0 : mark.pc;
+		var frame:Null<WasmFrame> = null;
 
 		while (pc < opCount) {
 			var off = pc << 2;
@@ -896,10 +901,26 @@ class WasmExec {
 					var entry:Dynamic = tbl.elems[elemIdx.toInt()];
 					if (entry == null || !Std.isOfType(entry, WasmFuncRef)) throw new WasmError("runtime", "uninitialized element");
 					var target:WasmFuncRef = cast entry;
-					if (!funcTypesEqual(target.type, inst.module.types[a])) {
+					if (!WasmGc.isSub(target.type, inst.module.types[a])) {
 						throw new WasmError("runtime", "indirect call type mismatch");
 					}
 					invokeDirect(target, slots, refs, v128Hi, dst, dst);
+				case WasmIr.OP_CALL_REF:
+					var target:Dynamic = refs[a];
+					if (target == null) throw new WasmError("runtime", "null function reference");
+					invokeDirect(cast target, slots, refs, v128Hi, dst, dst);
+				case WasmIr.OP_GC:
+					WasmGc.exec(inst, a & 0xFF, a >>> 8, b, frame ??= new WasmFrame(slots, refs, v128Hi), dst);
+				case WasmIr.OP_MARK:
+					mark.pc = pc;
+				case WasmIr.OP_THROW:
+					WasmGc.raise(inst.tags[a], frame ??= new WasmFrame(slots, refs, v128Hi), dst);
+				case WasmIr.OP_THROW_REF:
+					var exn:Dynamic = refs[dst];
+					if (exn == null) throw new WasmError("runtime", "null exception reference");
+					throw (cast exn : WasmExn).value;
+				case WasmIr.OP_RETHROW:
+					throw mark.caught[a];
 				case WasmIr.OP_MOV:
 					slots[dst] = slots[a];
 					if (refs != null) refs[dst] = refs[a];
@@ -1187,17 +1208,16 @@ class WasmExec {
 					var d = addrOf(slots[dSlot], tbl.is64);
 					var s = u32ToI64(slots[sSlot].toInt());
 					var n = u32ToI64(slots[b].toInt());
-					var segLen:I64 = inst.droppedElems[elemIdx] ? I64_ZERO : (inst.module.elems[elemIdx].init.length : I64);
+					var segLen:I64 = (inst.elems[elemIdx].length : I64);
 					if (!inRange(d, n, (tbl.elems.length : I64)) || !inRange(s, n, segLen)) {
 						throw new WasmError("runtime", "out of bounds table access");
 					}
 					var di = d.toInt();
 					var si = s.toInt();
 					var cnt = n.toInt();
-					var seg = inst.module.elems[elemIdx];
-					for (k in 0...cnt) tbl.elems[di + k] = evalConstRef(inst, seg.init[si + k]);
+					for (k in 0...cnt) tbl.elems[di + k] = inst.elems[elemIdx][si + k];
 				case WasmIr.OP_ELEM_DROP:
-					inst.droppedElems[a] = true;
+					inst.elems[a] = [];
 
 				// ---- i32 Ops
 				case WasmIr.OP_I32_EQZ:

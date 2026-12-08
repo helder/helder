@@ -37,6 +37,9 @@ private function modBytes(sections:Array<Array<Int>>):String {
 	return "new Uint8Array([" + [for (b in out) Std.string(b & 0xFF)].join(",") + "])";
 }
 
+private function name(s:String):Array<Int>
+	return [s.length].concat([for (i in 0...s.length) s.charCodeAt(i)]);
+
 function tests() {
 	describe("WebAssembly Stage 1 (Decoder, Validator, Interpreter & JS API)", () -> {
 		test("WebAssembly global, Error types, and validate()", () -> {
@@ -272,6 +275,78 @@ function tests() {
 			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 			equals(WasmJit.compiledCount >= beforeJit + 2, true);
 			#end
+		});
+	});
+
+	describe("WebAssembly 3.0 and its JS API", () -> {
+		test("exceptions are caught by tag, thrown to scripts and back", () -> {
+			var wasm = modBytes([
+				sec(1, [3, 0x60, 1, 0x7f, 0, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 0, 0]),
+				sec(2, [2].concat(name("m")).concat(name("t")).concat([4, 0, 0]).concat(name("m")).concat(name("f")).concat([0, 2])),
+				sec(3, [3, 1, 1, 0]),
+				sec(7, [3].concat(name("old")).concat([0, 1]).concat(name("table")).concat([0, 2]).concat(name("raise")).concat([0, 3])),
+				sec(10, [3]
+					.concat(body([0, 0x06, 0x7f, 0x10, 0, 0x41, 0, 0x07, 0, 0x41, 1, 0x6a, 0x19, 0x41, 0x7f, 0x0b, 0x0b]))
+					.concat(body([0, 0x02, 0x7f, 0x1f, 0x40, 1, 0, 0, 0, 0x20, 0, 0x08, 0, 0x0b, 0x41, 5, 0x0b, 0x0b]))
+					.concat(body([0, 0x20, 0, 0x08, 0, 0x0b])))
+			]);
+			equals(evalJs('
+				const t = new WebAssembly.Tag({parameters: ["i32"]});
+				let thrown = new WebAssembly.Exception(t, [41]);
+				const f = () => { throw thrown };
+				const {old, table, raise} = new WebAssembly.Instance(new WebAssembly.Module(' + wasm + '), {m: {t, f}}).exports;
+				const out = [old(0)];
+				thrown = "text";
+				out.push(old(0), table(7));
+				try { raise(9) } catch (e) { out.push(e instanceof WebAssembly.Exception, e.is(t), e.getArg(t, 0)) }
+				out.join(",");
+			'), "42,-1,7,true,true,9");
+		});
+
+		test("structs cross into scripts as opaque objects", () -> {
+			var wasm = modBytes([
+				sec(1, [3, 0x5f, 1, 0x7f, 1, 0x60, 1, 0x7f, 1, 0x64, 0, 0x60, 1, 0x63, 0, 1, 0x7f]),
+				sec(3, [2, 1, 2]),
+				sec(7, [2].concat(name("make")).concat([0, 0]).concat(name("read")).concat([0, 1])),
+				sec(10, [2]
+					.concat(body([0, 0x20, 0, 0xfb, 0, 0, 0x0b]))
+					.concat(body([0, 0x20, 0, 0xfb, 2, 0, 0, 0x0b])))
+			]);
+			equals(evalJs('
+				const {make, read} = new WebAssembly.Instance(new WebAssembly.Module(' + wasm + ')).exports;
+				const name = f => { try { return f() } catch (e) { return e.name } };
+				const o = make(5);
+				[read(o), name(() => read({})), name(() => read(null)), name(() => o.x = 1), Object.getPrototypeOf(o)].join(",");
+			'), "5,TypeError,RuntimeError,TypeError,");
+		});
+
+		test("js-string functions and WebAssembly.Function", () -> {
+			var wasm = modBytes([
+				sec(1, [1, 0x60, 1, 0x6f, 1, 0x7f]),
+				sec(2, [1].concat(name("wasm:js-string")).concat(name("length")).concat([0, 0])),
+				sec(7, [1].concat(name("length")).concat([0, 0]))
+			]);
+			equals(evalJs('
+				const m = new WebAssembly.Module(' + wasm + ', {builtins: ["js-string"]});
+				const {length} = new WebAssembly.Instance(m).exports;
+				const add = new WebAssembly.Function({parameters: ["i32", "i32"], results: ["i32"]}, (a, b) => a + b + 0.5);
+				let error; try { length(1) } catch (e) { error = e.name }
+				[WebAssembly.Module.imports(m).length, length("four"), error, add(1, "2"), add.type().results, length instanceof WebAssembly.Function].join(",");
+			'), "0,4,RuntimeError,3,i32,true");
+		});
+
+		test("a memory\'s resizable buffer grows with it", () -> {
+			equals(evalJs('
+				const m = new WebAssembly.Memory({initial: 1, maximum: 4}), fixed = m.buffer, b = m.toResizableBuffer();
+				b.resize(131072);
+				m.grow(1);
+				const name = f => { try { f() } catch (e) { return e.name } };
+				[fixed.byteLength, b.byteLength, b.maxByteLength, m.buffer === b, name(() => b.resize(65536)), name(() => b.transfer())].join(",");
+			'), "0,196608,262144,true,RangeError,TypeError");
+		});
+
+		test("a truncated module is a CompileError", () -> {
+			equals(evalJs('WebAssembly.validate(' + modBytes([[0]]) + ')'), "false");
 		});
 	});
 }

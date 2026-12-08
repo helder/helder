@@ -9,18 +9,21 @@ import hxmc.I64;
 
 @:structInit
 private class ControlFrame {
-	public var kind:Int; // 0=func, 1=block, 2=loop, 3=if
+	public var kind:Int; // 0=func, 1=block, 2=loop, 3=if, 4=try, 5=catch, 6=try_table
 	public var params:Array<Int>;
 	public var results:Array<Int>;
 	public var stackHeight:Int; // operand stack height at block entry (after popping params)
-	public var unreachable:Bool;
 	public var loopPc:Int; // valid for loop
-	public var ifBranchPc:Int; // OP_BR_IF_Z pc to patch to else/end
-	public var elseJumpPc:Int; // OP_JMP pc at end of then-branch to patch to end
-	public var hasElse:Bool;
-	public var endPatches:Array<Int>; // OP_JMP / OP_BR_IF / OP_BR_IF_Z pcs to patch to end
+	public var set:Int; // how many locals without a default were set at block entry
+	public var unreachable:Bool = false;
+	public var ifBranchPc:Int = -1; // OP_BR_IF_Z pc to patch to else/end
+	public var elseJumpPc:Int = -1; // OP_JMP pc at end of then-branch to patch to end
+	public var hasElse:Bool = false;
+	public var endPatches:Array<Int> = []; // OP_JMP / OP_BR_IF / OP_BR_IF_Z pcs to patch to end
 	// slotIdx == -1 means defaultTarget
-	public var brTablePatches:Array<{btIdx:Int, slotIdx:Int}>;
+	public var brTablePatches:Array<{btIdx:Int, slotIdx:Int}> = [];
+	public var catchPatches:Array<CatchClause> = [];
+	public var region:Null<TryRegion> = null;
 }
 
 // Single-pass WebAssembly 1.0 + 2.0 binary decoder, strict validator, and
@@ -29,15 +32,24 @@ class WasmDecoder {
 	final bytes:Bytes;
 	final len:Int;
 	var pos:Int = 0;
+	final mod:WasmModule;
+	// (the types being decoded: a recursive group's, from types.length on)
+	var group = 0;
 
-	public function new(bytes:Bytes) {
+	public function new(bytes:Bytes, mod:WasmModule) {
+		this.mod = mod;
 		this.bytes = bytes;
 		this.len = bytes != null ? bytes.length : 0;
 	}
 
 	public static function decode(bytes:Bytes):WasmModule {
-		var d = new WasmDecoder(bytes);
-		return d.parseModule();
+		try {
+			return new WasmDecoder(bytes, new WasmModule()).parseModule();
+		} catch (e:WasmError) {
+			throw e;
+		} catch (_:haxe.io.Error) {
+			throw new WasmError("compile", "unexpected end");
+		}
 	}
 
 	inline function fail(msg:String):Dynamic {
@@ -209,15 +221,94 @@ class WasmDecoder {
 	}
 
 	function readValType():Int {
-		var b = readU8();
-		if (!WasmTypes.isValType(b)) fail("malformed value type: " + b);
-		return b;
+		if (pos < len && bytes.get(pos) >= WasmTypes.V128 && bytes.get(pos) <= WasmTypes.I32) return bytes.get(pos++);
+		return readRefType();
 	}
 
 	function readRefType():Int {
 		var b = readU8();
-		if (!WasmTypes.isRefType(b)) fail("malformed ref type: " + b);
+		if (b == 0x63) return readHeapType();
+		if (b == 0x64) return readHeapType() | WasmTypes.NONNULL;
+		if (b < WasmTypes.EXN || b > WasmTypes.NOEXN) fail("malformed value type: " + b);
 		return b;
+	}
+
+	// (as its nullable reference)
+	function readHeapType():Int {
+		if (pos < len && bytes.get(pos) >= WasmTypes.EXN && bytes.get(pos) <= WasmTypes.NOEXN) return readU8();
+		var n = readS33();
+		if (bytes.get(pos - 1) & 0x40 != 0) fail("malformed heap type");
+		return typeRef(n);
+	}
+
+	function typeRef(n:Int):Int {
+		var own = n - mod.types.length;
+		if (n < 0 || own >= group) fail("unknown type " + n);
+		return own >= 0 ? own << 10 | WasmTypes.CONCRETE | WasmTypes.OWN : mod.types[n].ref() & ~WasmTypes.NONNULL;
+	}
+
+	function readFuncType():FuncType {
+		var n = readU32();
+		if (n < 0 || n >= mod.types.length || mod.types[n].kind != WasmTypes.FUNC) fail("unknown function type " + n);
+		return mod.types[n];
+	}
+
+	function readTypes():Void {
+		var recursive = pos < len && bytes.get(pos) == 0x4E;
+		if (recursive) pos++;
+		group = recursive ? readU32() : 1;
+		if (group < 0 || group > len) fail("malformed recursive type");
+		var types = WasmGc.canonical([for (i in 0...group) readSubType(i)]);
+		group = 0;
+		for (t in types) mod.types.push(t);
+		for (t in types) if (t.sup >= 0 && !WasmGc.extend(t, WasmGc.def(t.sup >> 10))) fail("sub type does not match its super type");
+	}
+
+	function readSubType(place:Int):FuncType {
+		var sup = -1, open = false, b = readU8();
+		if (b == 0x50 || b == 0x4F) {
+			open = b == 0x50;
+			var n = readU32();
+			if (n > 1 || n < 0) fail("sub type has more than one super type");
+			if (n == 1) {
+				var at = readU32();
+				if (at >= mod.types.length + place) fail("unknown type " + at);
+				sup = typeRef(at);
+			}
+			b = readU8();
+		}
+		var t:FuncType = {params: [], results: [], sup: sup, open: open};
+		inline function field() {
+			var b = pos < len ? bytes.get(pos) : 0;
+			t.fields.push(b == WasmTypes.I8 || b == WasmTypes.I16 ? readU8() : readValType());
+			t.muts.push(readMut());
+		}
+		switch b {
+			case 0x60:
+				t.params = [for (_ in 0...readU32()) readValType()];
+				t.results = [for (_ in 0...readU32()) readValType()];
+			case 0x5F:
+				t.kind = WasmTypes.STRUCTURE;
+				for (_ in 0...readU32()) field();
+			case 0x5E:
+				t.kind = WasmTypes.ARRAY;
+				field();
+			case _: fail("malformed type 0x" + StringTools.hex(b, 2));
+		}
+		return t;
+	}
+
+	function readMut():Bool {
+		var mut = readU8();
+		if (mut > 1) fail("malformed mutability");
+		return mut == 1;
+	}
+
+	function readTag():FuncType {
+		if (readU8() != 0) fail("malformed tag attribute");
+		var t = readFuncType();
+		if (t.results.length != 0) fail("non-empty tag result type");
+		return t;
 	}
 
 	function readLimits(maxAllowed:Int, isMem:Bool = false):Limits {
@@ -257,61 +348,62 @@ class WasmDecoder {
 
 	function readGlobalType():GlobalType {
 		var vt = readValType();
-		var mut = readU8();
-		if (mut != 0 && mut != 1) fail("malformed mutability");
-		return {valType: vt, mutable: mut == 1};
+		return {valType: vt, mutable: readMut()};
 	}
 
 	function readConstExpr(mod:WasmModule, expectedType:Int):ConstExpr {
-		var op = readU8();
-		var expr:ConstExpr = switch op {
+		var start = pos, type = -1;
+		var expr:ConstExpr = {op: 0, i64Val: (0 : I64), f64Val: 0.0, index: 0, refType: 0};
+		switch readU8() {
 			case 0x41: // i32.const
-				if (expectedType != WasmTypes.I32) fail("type mismatch in const expr");
-				{op: 0, i64Val: (readS32() : I64), f64Val: 0.0, index: 0, refType: 0};
+				type = WasmTypes.I32;
+				expr.i64Val = (readS32() : I64);
 			case 0x42: // i64.const
-				if (expectedType != WasmTypes.I64) fail("type mismatch in const expr");
-				{op: 1, i64Val: readS64(), f64Val: 0.0, index: 0, refType: 0};
+				type = WasmTypes.I64;
+				expr.op = 1;
+				expr.i64Val = readS64();
 			case 0x43: // f32.const
-				if (expectedType != WasmTypes.F32) fail("type mismatch in const expr");
+				type = WasmTypes.F32;
 				var bits = readF32Bits();
-				{op: 2, i64Val: WasmExec.u32ToI64(bits), f64Val: FPHelper.i32ToFloat(bits), index: 0, refType: 0};
+				expr.op = 2;
+				expr.i64Val = WasmExec.u32ToI64(bits);
+				expr.f64Val = FPHelper.i32ToFloat(bits);
 			case 0x44: // f64.const
-				if (expectedType != WasmTypes.F64) fail("type mismatch in const expr");
-				var f = readF64();
-				{op: 3, i64Val: (0 : I64), f64Val: f, index: 0, refType: 0};
-			case 0xFD: // v128.const
-				var sub = readU32();
-				if (sub != 12) fail("constant expression required, got 0xFD " + sub);
-				if (expectedType != WasmTypes.V128) fail("type mismatch in v128.const expr");
-				if (pos + 16 > len) fail("unexpected end of v128.const");
-				var w0 = bytes.getInt32(pos);
-				var w1 = bytes.getInt32(pos + 4);
-				var w2 = bytes.getInt32(pos + 8);
-				var w3 = bytes.getInt32(pos + 12);
-				pos += 16;
-				{op: 7, i64Val: WasmExec.makeI64(w1, w0), v128Hi: WasmExec.makeI64(w3, w2), f64Val: 0.0, index: 0, refType: 0};
+				type = WasmTypes.F64;
+				expr.op = 3;
+				expr.f64Val = readF64();
 			case 0x23: // global.get
-				var idx = readU32();
-				if (idx < 0 || idx >= mod.numImportedGlobals) fail("unknown global in const expr");
-				var gt = mod.globalTypeOf(idx);
-				if (gt == null || gt.mutable || gt.valType != expectedType) fail("invalid global in const expr");
-				{op: 4, i64Val: (0 : I64), f64Val: 0.0, index: idx, refType: 0};
+				expr.index = readU32();
+				expr.op = 4;
+				type = constGlobal(expr.index);
 			case 0xD0: // ref.null
-				var rt = readRefType();
-				if (rt != expectedType) fail("type mismatch in ref.null const expr");
-				{op: 5, i64Val: (0 : I64), f64Val: 0.0, index: 0, refType: rt};
+				type = expr.refType = readHeapType();
+				expr.op = 5;
 			case 0xD2: // ref.func
-				var fidx = readU32();
-				if (expectedType != WasmTypes.FUNCREF) fail("type mismatch in ref.func const expr");
-				if (fidx < 0 || fidx >= mod.totalFuncs()) fail("unknown function in ref.func");
-				mod.funcRefDeclared.set(fidx, true);
-				{op: 6, i64Val: (0 : I64), f64Val: 0.0, index: fidx, refType: WasmTypes.FUNCREF};
+				expr.index = readU32();
+				if (expr.index < 0 || expr.index >= mod.totalFuncs()) fail("unknown function in ref.func");
+				mod.funcRefDeclared.set(expr.index, true);
+				type = mod.funcTypeOf(expr.index).ref();
+				expr.op = 6;
 			case _:
-				fail("constant expression required, got opcode 0x" + StringTools.hex(op, 2));
-				null;
-		};
-		if (readU8() != 0x0B) fail("constant expression missing end");
+		}
+		if (type >= 0 && pos < len && bytes.get(pos) == 0x0B) {
+			pos++;
+			if (!WasmGc.matches(type, expectedType)) fail("type mismatch in const expr");
+			return expr;
+		}
+		// (more than one instruction: a function's body, of the constant ones)
+		var fn = new WasmFunc({params: [], results: [expectedType]}, [], bytes, start, len - start);
+		pos = start + lowerAndValidate(mod, fn, true);
+		expr.op = 8;
+		expr.code = fn;
 		return expr;
+	}
+
+	function constGlobal(index:Int):Int {
+		var g = mod.globalTypeOf(index);
+		if (g == null || g.mutable) fail("constant expression required");
+		return g.valType;
 	}
 
 	function parseModule():WasmModule {
@@ -324,29 +416,13 @@ class WasmDecoder {
 		}
 		pos = 8;
 
-		var mod = new WasmModule();
 		var lastOrder = 0;
 		var hasCode = false;
 		var hasData = false;
 
-		// Section canonical order: 1,2,3,4,5,6,7,8,9,12,10,11 (DataCount=12 comes before Code=10!)
-		inline function sectionOrder(id:Int):Int {
-			return switch id {
-				case 1: 1;
-				case 2: 2;
-				case 3: 3;
-				case 4: 4;
-				case 5: 5;
-				case 6: 6;
-				case 7: 7;
-				case 8: 8;
-				case 9: 9;
-				case 12: 10; // DataCount
-				case 10: 11; // Code
-				case 11: 12; // Data
-				case _: -1;
-			};
-		}
+		// Section canonical order: tags (13) before globals, the data count (12) before code
+		inline function sectionOrder(id:Int):Int
+			return id > 13 ? -1 : [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6][id];
 
 		while (!eof()) {
 			var id = readU8();
@@ -370,14 +446,7 @@ class WasmDecoder {
 			switch id {
 				case 1: // Type
 					var count = readU32();
-					for (_ in 0...count) {
-						if (readU8() != 0x60) fail("expected func type 0x60");
-						var np = readU32();
-						var params = [for (_ in 0...np) readValType()];
-						var nr = readU32();
-						var results = [for (_ in 0...nr) readValType()];
-						mod.types.push({params: params, results: results});
-					}
+					for (_ in 0...count) readTypes();
 				case 2: // Import
 					var count = readU32();
 					for (_ in 0...count) {
@@ -387,7 +456,7 @@ class WasmDecoder {
 						switch kind {
 							case 0:
 								var tidx = readU32();
-								if (tidx < 0 || tidx >= mod.types.length) fail("unknown type in import");
+								if (tidx < 0 || tidx >= mod.types.length || mod.types[tidx].kind != WasmTypes.FUNC) fail("unknown type in import");
 								mod.imports.push({module: m, name: n, kind: 0, typeIdx: tidx});
 								mod.numImportedFuncs++;
 							case 1:
@@ -402,6 +471,9 @@ class WasmDecoder {
 								var gt = readGlobalType();
 								mod.imports.push({module: m, name: n, kind: 3, typeIdx: -1, globalType: gt});
 								mod.numImportedGlobals++;
+							case 4:
+								mod.imports.push({module: m, name: n, kind: 4, typeIdx: mod.tags.length});
+								mod.tags.push(readTag());
 							case _:
 								fail("malformed import kind");
 						}
@@ -410,12 +482,22 @@ class WasmDecoder {
 					var count = readU32();
 					for (_ in 0...count) {
 						var tidx = readU32();
-						if (tidx < 0 || tidx >= mod.types.length) fail("unknown type in function section");
+						if (tidx < 0 || tidx >= mod.types.length || mod.types[tidx].kind != WasmTypes.FUNC) fail("unknown type in function section");
 						mod.funcTypeIdxs.push(tidx);
 					}
 				case 4: // Table
 					var count = readU32();
-					for (_ in 0...count) mod.tables.push(readTableType());
+					for (_ in 0...count) {
+						var full = pos + 1 < len && bytes.get(pos) == 0x40;
+						if (full && bytes.get(pos + 1) != 0) fail("malformed table");
+						if (full) pos += 2;
+						var tt = readTableType();
+						if (full) tt.init = readConstExpr(mod, tt.elemType);
+						else if (tt.elemType & WasmTypes.NONNULL != 0) fail("a table of non-null references needs an initial value");
+						mod.tables.push(tt);
+					}
+				case 13: // Tag
+					for (_ in 0...readU32()) mod.tags.push(readTag());
 				case 5: // Memory
 					var count = readU32();
 					for (_ in 0...count) mod.memories.push(readLimits(WasmTypes.MAX_MEM_PAGES, true));
@@ -442,6 +524,7 @@ class WasmDecoder {
 							case 1: if (idx < 0 || idx >= mod.totalTables()) fail("unknown exported table");
 							case 2: if (idx < 0 || idx >= mod.totalMems()) fail("unknown exported memory");
 							case 3: if (idx < 0 || idx >= mod.totalGlobals()) fail("unknown exported global");
+							case 4: if (idx < 0 || idx >= mod.tags.length) fail("unknown exported tag");
 							case _: fail("malformed export kind");
 						}
 						mod.exports.push({name: name, kind: kind, index: idx});
@@ -473,8 +556,7 @@ class WasmDecoder {
 							for (_ in 0...n) locals.push(vt);
 						}
 						var tidx = mod.funcTypeIdxs[i];
-						var ft = mod.types[tidx];
-						var fn = new WasmFunc(tidx, ft.params.length, ft.results.length, locals, bytes, pos, bodyEnd - pos);
+						var fn = new WasmFunc(mod.types[tidx], locals, bytes, pos, bodyEnd - pos);
 						mod.funcs.push(fn);
 						pos = bodyEnd;
 					}
@@ -494,7 +576,7 @@ class WasmDecoder {
 
 		// Validate & lower every defined function body into Stitch-style flat-slot IR
 		for (fn in mod.funcs) {
-			fn.ir = lowerAndValidate(mod, fn);
+			lowerAndValidate(mod, fn);
 		}
 
 		return mod;
@@ -512,19 +594,20 @@ class WasmDecoder {
 			var tt0 = mod.tableTypeOf(tableIdx);
 			offset = readConstExpr(mod, (tt0 != null && tt0.limits.is64 == true) ? WasmTypes.I64 : WasmTypes.I32);
 		}
-		var elemType = WasmTypes.FUNCREF;
 		var hasExprs = (flags & 4) != 0;
+		var elemType = hasExprs || (flags & 3) != 0 ? WasmTypes.FUNCREF : WasmTypes.FUNCREF | WasmTypes.NONNULL;
 		if ((flags & 3) != 0) {
 			if (hasExprs) {
 				elemType = readRefType();
 			} else {
 				var ek = readU8();
 				if (ek != 0x00) fail("expected elemkind 0x00");
+				elemType |= WasmTypes.NONNULL;
 			}
 		}
 		if (mode == 0) {
 			var tt = mod.tableTypeOf(tableIdx);
-			if (tt == null || tt.elemType != elemType) fail("element segment type mismatch with table");
+			if (tt == null || !WasmGc.matches(elemType, tt.elemType)) fail("element segment type mismatch with table");
 		}
 		var n = readU32();
 		var init:Array<ConstExpr> = [];
@@ -569,12 +652,13 @@ class WasmDecoder {
 	// Single-pass Wasm Validator + Stitch-style Flat-Slot IR Lowerer
 	// =========================================================================
 
-	static function lowerAndValidate(mod:WasmModule, fn:WasmFunc):WasmIr {
-		var d = new WasmDecoder(fn.bodyBytes);
+	// (sets fn.ir; a constant expression's length)
+	static function lowerAndValidate(mod:WasmModule, fn:WasmFunc, constant = false):Int {
+		var d = new WasmDecoder(fn.bodyBytes, mod);
 		d.pos = fn.bodyOff;
 		var endPos = fn.bodyOff + fn.bodyLen;
 
-		var ft = mod.types[fn.typeIdx];
+		var ft = fn.type;
 		var localTypes:Array<Int> = [];
 		for (p in ft.params) localTypes.push(p);
 		for (l in fn.locals) localTypes.push(l);
@@ -605,6 +689,12 @@ class WasmDecoder {
 		}
 		for (t in ft.results) if (t == WasmTypes.V128) hasSimd = true;
 
+		var tries:Array<TryRegion> = [];
+		var tryCount = 0;
+		// (the locals without a default set so far, in order: a block's are forgotten at its end)
+		var sets:Array<Int> = [];
+		for (i in 0...ft.params.length) if (localTypes[i] & WasmTypes.NONNULL != 0) sets.push(i);
+
 		inline function curPc():Int return code.length >> 2;
 
 		inline function emit(op:Int, dst:Int, a:Int, b:Int):Int {
@@ -622,9 +712,14 @@ class WasmDecoder {
 
 		inline function topFrame():ControlFrame return ctrlStack[ctrlStack.length - 1];
 
-		inline function pushVal(t:Int):Int {
+		function room(slot:Int):Void
+			if (slot + 1 > maxSlots) maxSlots = slot + 1;
+
+		function pushVal(t:Int):Int {
 			var slot = localCount + valStack.length;
 			valStack.push(t);
+			if (t == WasmTypes.V128) hasSimd = true;
+			else if (WasmTypes.isRefType(t)) hasRefs = true;
 			if (slot + 1 > maxSlots) maxSlots = slot + 1;
 			return slot;
 		}
@@ -641,8 +736,13 @@ class WasmDecoder {
 		function popExpect(expected:Int):Int {
 			var actual = popVal();
 			if (actual == -1 || expected == -1) return expected;
-			if (actual != expected) d.fail('type mismatch: expected ${WasmTypes.valTypeName(expected)}, got ${WasmTypes.valTypeName(actual)}');
+			if (!WasmGc.matches(actual, expected)) d.fail('type mismatch: expected ${WasmTypes.valTypeName(expected)}, got ${WasmTypes.valTypeName(actual)}');
 			return actual;
+		}
+
+		function popAll(types:Array<Int>):Void {
+			var i = types.length;
+			while (--i >= 0) popExpect(types[i]);
 		}
 
 		inline function curSlot():Int return localCount + valStack.length;
@@ -670,18 +770,13 @@ class WasmDecoder {
 		}
 
 		function readBlockType():{params:Array<Int>, results:Array<Int>} {
-			var peek = d.bytes.get(d.pos);
+			var peek = d.pos < d.len ? d.bytes.get(d.pos) : -1;
 			if (peek == WasmTypes.VOID) {
 				d.pos++;
 				return {params: [], results: []};
 			}
-			if (WasmTypes.isValType(peek)) {
-				d.pos++;
-				return {params: [], results: [peek]};
-			}
-			var idx = d.readS33();
-			if (idx < 0 || idx >= mod.types.length) d.fail("invalid block type index");
-			var bt = mod.types[idx];
+			if (peek >= 0x63 && peek < 0x80) return {params: [], results: [d.readValType()]};
+			var bt = d.readFuncType();
 			return {params: bt.params, results: bt.results};
 		}
 
@@ -723,14 +818,115 @@ class WasmDecoder {
 			params: [],
 			results: ft.results,
 			stackHeight: 0,
-			unreachable: false,
 			loopPc: 0,
-			ifBranchPc: -1,
-			elseJumpPc: -1,
-			hasElse: false,
-			endPatches: [],
-			brTablePatches: []
+			set: sets.length
 		});
+
+		function label(depth:Int):ControlFrame {
+			if (depth < 0 || depth >= ctrlStack.length) d.fail("unknown label");
+			return ctrlStack[ctrlStack.length - 1 - depth];
+		}
+
+		function enter(kind:Int, bt:{params:Array<Int>, results:Array<Int>}, ifBr = -1):ControlFrame {
+			popAll(bt.params);
+			var height = valStack.length;
+			for (p in bt.params) pushVal(p);
+			lastLabelPc = curPc();
+			var f:ControlFrame = {
+				kind: kind,
+				params: bt.params,
+				results: bt.results,
+				stackHeight: height,
+				loopPc: curPc(),
+				set: sets.length,
+				ifBranchPc: ifBr
+			};
+			ctrlStack.push(f);
+			return f;
+		}
+
+		// (jumps to target where the condition is not zero, its values kept otherwise)
+		function branchIf(target:ControlFrame, condSlot:Int):Void {
+			var lt = labelTypes(target);
+			popAll(lt);
+			for (t in lt) pushVal(t);
+			if (topFrame().unreachable) return;
+			if (lt.length == 0 || valStack.length - lt.length == target.stackHeight) {
+				if (target.kind == 2) emit(WasmIr.OP_BR_IF, condSlot, target.loopPc, 0)
+				else target.endPatches.push(emit(WasmIr.OP_BR_IF, condSlot, 0, 0));
+				return;
+			}
+			var skipPc = emit(WasmIr.OP_BR_IF_Z, condSlot, 0, 0);
+			emitBranchCopy(target);
+			if (target.kind == 2) emit(WasmIr.OP_JMP, 0, target.loopPc, 0)
+			else target.endPatches.push(emit(WasmIr.OP_JMP, 0, 0, 0));
+			patchA(skipPc, curPc());
+			lastLabelPc = curPc();
+		}
+
+		// (the reference at ref tested into a register above the stack: ref.test of type, or null where it is -1)
+		function testRef(ref:Int, type:Int, not:Bool):Int {
+			var cond = curSlot() + 2;
+			room(cond);
+			if (topFrame().unreachable) return cond;
+			if (type < 0) emit(WasmIr.OP_REF_IS_NULL, cond, ref, 0);
+			else {
+				emit(WasmIr.OP_MOV, cond, ref, 0);
+				emit(WasmIr.OP_GC, cond, 20, type);
+			}
+			if (not) emit(WasmIr.OP_I32_EQZ, cond, cond, 0);
+			return cond;
+		}
+
+		// (0xFB's: operands popped, the result over them; -1: none)
+		function emitRef(op:Int, operands:Array<Int>, result:Int, x = 0, b = 0):Void {
+			hasRefs = true;
+			popAll(operands);
+			var at = curSlot();
+			room(at);
+			if (result >= 0) pushVal(result);
+			if (!topFrame().unreachable) emit(WasmIr.OP_GC, at, x << 8 | op, b);
+		}
+
+		function readDef(kind:Int):FuncType {
+			var n = d.readU32();
+			if (n < 0 || n >= mod.types.length || mod.types[n].kind != kind) d.fail("unknown type " + n);
+			return mod.types[n];
+		}
+
+		function unpacked(t:Int):Int
+			return t == WasmTypes.I8 || t == WasmTypes.I16 ? WasmTypes.I32 : t;
+
+		function readField(t:FuncType):Int {
+			var i = d.readU32();
+			if (i < 0 || i >= t.fields.length) d.fail("unknown field " + i);
+			return i;
+		}
+
+		function checkGet(t:Int, extended:Bool):Void
+			if ((t == WasmTypes.I8 || t == WasmTypes.I16) != extended) d.fail("field packing mismatch");
+
+		function popRef():Int {
+			hasRefs = true;
+			var t = popVal();
+			if (t != -1 && !WasmTypes.isRefType(t)) d.fail("type mismatch: reference expected");
+			return t;
+		}
+
+		function mark():Void {
+			hasCalls = true;
+			if (tryCount > 0 && !topFrame().unreachable) emit(WasmIr.OP_MARK, 0, 0, 0);
+		}
+
+		function region(f:ControlFrame, catches:Array<CatchClause>):TryRegion {
+			hasRefs = true;
+			return f.region = {id: tryCount++, start: curPc(), end: 0, depth: ctrlStack.length - 1, catches: catches};
+		}
+
+		function close(f:ControlFrame):Void {
+			f.region.end = curPc();
+			tries.push(f.region);
+		}
 
 		// Helper for binary ops: pop b (top), pop a (below), push res into a's slot!
 		function emitBin(op:Int, ta:Int, tb:Int, tr:Int):Void {
@@ -783,6 +979,10 @@ class WasmDecoder {
 
 		while (d.pos < endPos) {
 			var op = d.readU8();
+			if (constant) switch op {
+				case 0x0B | 0x23 | 0x41 | 0x42 | 0x43 | 0x44 | 0x6A | 0x6B | 0x6C | 0x7C | 0x7D | 0x7E | 0xD0 | 0xD2 | 0xFB | 0xFD:
+				case _: d.fail("constant expression required");
+			}
 			switch op {
 				case 0x00: // unreachable
 					if (!topFrame().unreachable) emit(WasmIr.OP_UNREACHABLE, 0, 0, 0);
@@ -795,32 +995,64 @@ class WasmDecoder {
 						condSlot = curSlot() - 1;
 						popExpect(WasmTypes.I32);
 					}
-					var pTypes = bt.params;
-					var i = pTypes.length - 1;
-					while (i >= 0) {
-						popExpect(pTypes[i]);
-						i--;
-					}
-					var entryH = valStack.length;
-					for (p in pTypes) pushVal(p);
-					var ifBr = -1;
-					if (op == 0x04 && !topFrame().unreachable) {
-						ifBr = emit(WasmIr.OP_BR_IF_Z, condSlot, 0, 0);
-					}
+					popAll(bt.params);
+					for (p in bt.params) pushVal(p);
+					var ifBr = op == 0x04 && !topFrame().unreachable ? emit(WasmIr.OP_BR_IF_Z, condSlot, 0, 0) : -1;
+					enter(op - 1, bt, ifBr);
+				case 0x06: // try
+					region(enter(4, readBlockType()), []);
+				case 0x07 | 0x19: // catch, catch_all
+					var f = topFrame();
+					if (f.kind != 4 && f.kind != 5 || f.kind == 5 && f.region.catches[f.region.catches.length - 1].tag < 0) d.fail("unexpected catch");
+					var tag = op == 0x19 ? -1 : d.readU32();
+					if (op == 0x07 && (tag < 0 || tag >= mod.tags.length)) d.fail("unknown tag");
+					popAll(f.results);
+					if (valStack.length != f.stackHeight) d.fail("type mismatch at catch");
+					if (!f.unreachable) f.endPatches.push(emit(WasmIr.OP_JMP, 0, 0, 0));
+					if (f.kind == 4) close(f);
+					f.kind = 5;
+					f.unreachable = false;
+					sets.resize(f.set);
 					lastLabelPc = curPc();
-					ctrlStack.push({
-						kind: op == 0x02 ? 1 : (op == 0x03 ? 2 : 3),
-						params: pTypes,
-						results: bt.results,
-						stackHeight: entryH,
-						unreachable: false,
-						loopPc: curPc(),
-						ifBranchPc: ifBr,
-						elseJumpPc: -1,
-						hasElse: false,
-						endPatches: [],
-						brTablePatches: []
-					});
+					f.region.catches.push({tag: tag, ref: false, dst: curSlot(), pc: curPc()});
+					if (tag >= 0) for (p in mod.tags[tag].params) pushVal(p);
+				case 0x08: // throw
+					var tag = d.readU32();
+					if (tag < 0 || tag >= mod.tags.length) d.fail("unknown tag");
+					hasRefs = true;
+					popAll(mod.tags[tag].params);
+					mark();
+					if (!topFrame().unreachable) emit(WasmIr.OP_THROW, curSlot(), tag, 0);
+					setUnreachable();
+				case 0x09: // rethrow
+					var f = label(d.readU32());
+					if (f.kind != 5) d.fail("rethrow outside of a catch");
+					mark();
+					if (!topFrame().unreachable) emit(WasmIr.OP_RETHROW, 0, f.region.id, 0);
+					setUnreachable();
+				case 0x0A: // throw_ref
+					popExpect(WasmTypes.EXN);
+					hasRefs = true;
+					mark();
+					if (!topFrame().unreachable) emit(WasmIr.OP_THROW_REF, curSlot(), 0, 0);
+					setUnreachable();
+				case 0x1F: // try_table
+					var bt = readBlockType();
+					var catches:Array<CatchClause> = [];
+					for (_ in 0...d.readU32()) {
+						var kind = d.readU8(), tag = kind < 2 ? d.readU32() : -1;
+						if (kind > 3 || kind < 2 && (tag < 0 || tag >= mod.tags.length)) d.fail("malformed catch");
+						var target = label(d.readU32()), ref = kind & 1 == 1;
+						var given = tag < 0 ? [] : mod.tags[tag].params.copy();
+						if (ref) given.push(WasmTypes.EXN | WasmTypes.NONNULL);
+						if (!WasmGc.all(given, labelTypes(target))) d.fail("type mismatch in catch");
+						for (t in given) if (t == WasmTypes.V128) hasSimd = true;
+						var c:CatchClause = {tag: tag, ref: ref, dst: localCount + target.stackHeight, pc: target.loopPc};
+						room(c.dst + given.length);
+						if (target.kind != 2) target.catchPatches.push(c);
+						catches.push(c);
+					}
+					region(enter(6, bt), catches);
 				case 0x05: // else
 					var f = topFrame();
 					if (f.kind != 3 || f.hasElse) d.fail("unexpected else");
@@ -836,14 +1068,16 @@ class WasmDecoder {
 					f.ifBranchPc = -1;
 					f.hasElse = true;
 					f.unreachable = false;
+					sets.resize(f.set);
 					for (p in f.params) pushVal(p);
-				case 0x0B: // end
+				case 0x0B | 0x18: // end, delegate
 					if (ctrlStack.length == 0) d.fail("unexpected end");
 					var f = topFrame();
+					if (op == 0x18 && f.kind != 4) d.fail("unexpected delegate");
 					if (f.kind == 3 && !f.hasElse) {
 						// if without else: params must equal results
 						if (f.params.length != f.results.length) d.fail("type mismatch in if without else");
-						for (k in 0...f.params.length) if (f.params[k] != f.results[k]) d.fail("type mismatch in if without else");
+						if (!WasmGc.all(f.params, f.results)) d.fail("type mismatch in if without else");
 					}
 					var i = f.results.length - 1;
 					while (i >= 0) {
@@ -851,8 +1085,16 @@ class WasmDecoder {
 						i--;
 					}
 					if (valStack.length != f.stackHeight) d.fail("type mismatch at end of block");
+					if (f.kind == 4 || f.kind == 6) close(f);
+					if (op == 0x18) {
+						var to = d.readU32();
+						if (to < 0 || to >= ctrlStack.length - 1) d.fail("unknown label");
+						f.region.delegate = ctrlStack.length - 2 - to;
+					}
 					ctrlStack.pop();
+					sets.resize(f.set);
 					var endPc = curPc();
+					for (c in f.catchPatches) c.pc = endPc;
 					lastLabelPc = endPc;
 					if (f.ifBranchPc >= 0) patchA(f.ifBranchPc, endPc);
 					if (f.elseJumpPc >= 0) patchA(f.elseJumpPc, endPc);
@@ -862,10 +1104,10 @@ class WasmDecoder {
 						if (bp.slotIdx < 0) bt.defaultTarget = endPc else bt.targets[bp.slotIdx] = endPc;
 					}
 					if (f.kind == 0) {
-						if (!f.unreachable || f.endPatches.length > 0 || f.brTablePatches.length > 0) {
+						if (!f.unreachable || f.endPatches.length > 0 || f.brTablePatches.length > 0 || f.catchPatches.length > 0) {
 							emit(WasmIr.OP_RETURN, localCount, f.results.length, 0);
 						}
-						if (d.pos != endPos) d.fail("trailing bytes after function end");
+						if (!constant && d.pos != endPos) d.fail("trailing bytes after function end");
 						break;
 					} else {
 						for (r in f.results) pushVal(r);
@@ -887,38 +1129,10 @@ class WasmDecoder {
 					}
 					setUnreachable();
 				case 0x0D: // br_if
-					var depth = d.readU32();
-					if (depth < 0 || depth >= ctrlStack.length) d.fail("unknown label");
-					var target = ctrlStack[ctrlStack.length - 1 - depth];
+					var target = label(d.readU32());
 					var condSlot = curSlot() - 1;
 					popExpect(WasmTypes.I32);
-					var lt = labelTypes(target);
-					// Check values on stack without destroying them (they stay on stack if not taken)
-					var saved:Array<Int> = [];
-					var i = lt.length - 1;
-					while (i >= 0) {
-						saved.push(popExpect(lt[i]));
-						i--;
-					}
-					i = saved.length - 1;
-					while (i >= 0) {
-						pushVal(saved[i]);
-						i--;
-					}
-					if (!topFrame().unreachable) {
-						var arity = lt.length;
-						var needsCopy = arity > 0 && (localCount + valStack.length - arity) != (localCount + target.stackHeight);
-						if (!needsCopy) {
-							if (target.kind == 2) emit(WasmIr.OP_BR_IF, condSlot, target.loopPc, 0)
-							else target.endPatches.push(emit(WasmIr.OP_BR_IF, condSlot, 0, 0));
-						} else {
-							var skipPc = emit(WasmIr.OP_BR_IF_Z, condSlot, 0, 0);
-							emitBranchCopy(target);
-							if (target.kind == 2) emit(WasmIr.OP_JMP, 0, target.loopPc, 0)
-							else target.endPatches.push(emit(WasmIr.OP_JMP, 0, 0, 0));
-							patchA(skipPc, curPc());
-						}
-					}
+					branchIf(target, condSlot);
 				case 0x0E: // br_table
 					var n = d.readU32();
 					var labels = [for (_ in 0...n) d.readU32()];
@@ -933,6 +1147,10 @@ class WasmDecoder {
 						var t = ctrlStack[ctrlStack.length - 1 - lbl];
 						var lt = labelTypes(t);
 						if (lt.length != defTypes.length) d.fail("br_table label arity mismatch");
+						for (i in 0...lt.length) {
+							var at = valStack.length - lt.length + i, has = at < topFrame().stackHeight ? -1 : valStack[at];
+							if (has == -1 ? !topFrame().unreachable : !WasmGc.matches(has, lt[i])) d.fail("type mismatch in br_table");
+						}
 					}
 					var arity = defTypes.length;
 					var srcBase = localCount + valStack.length - arity;
@@ -988,6 +1206,7 @@ class WasmDecoder {
 					var fidx = d.readU32();
 					var callee = mod.funcTypeOf(fidx);
 					if (callee == null) d.fail("unknown function in call");
+					mark();
 					var i = callee.params.length - 1;
 					while (i >= 0) {
 						popExpect(callee.params[i]);
@@ -1001,9 +1220,10 @@ class WasmDecoder {
 					hasRefs = true;
 					var tidx = d.readU32();
 					var tblIdx = d.readU32();
-					if (tidx < 0 || tidx >= mod.types.length) d.fail("unknown type in call_indirect");
+					if (tidx < 0 || tidx >= mod.types.length || mod.types[tidx].kind != WasmTypes.FUNC) d.fail("unknown type in call_indirect");
+					mark();
 					var tt = mod.tableTypeOf(tblIdx);
-					if (tt == null || tt.elemType != WasmTypes.FUNCREF) d.fail("invalid table in call_indirect");
+					if (tt == null || !WasmGc.matches(tt.elemType, WasmTypes.FUNCREF)) d.fail("invalid table in call_indirect");
 					var idxSlot = curSlot() - 1;
 					popExpect(tableAddrType(tblIdx));
 					var callee = mod.types[tidx];
@@ -1015,6 +1235,16 @@ class WasmDecoder {
 					var argBase = curSlot();
 					for (r in callee.results) pushVal(r);
 					if (!topFrame().unreachable) emit(WasmIr.OP_CALL_INDIRECT, argBase, tidx, (tblIdx << 16) | (idxSlot & 0xFFFF));
+				case 0x14: // call_ref
+					hasRefs = true;
+					var callee = d.readFuncType();
+					popExpect(callee.ref() & ~WasmTypes.NONNULL);
+					var refSlot = curSlot();
+					popAll(callee.params);
+					mark();
+					var argBase = curSlot();
+					for (r in callee.results) pushVal(r);
+					if (!topFrame().unreachable) emit(WasmIr.OP_CALL_REF, argBase, refSlot, 0);
 				case 0x1A: // drop
 					popVal();
 				case 0x1B | 0x1C: // select / select t*
@@ -1032,8 +1262,8 @@ class WasmDecoder {
 					var t1 = popVal();
 					var resType = explicitType >= 0 ? explicitType : (t1 == -1 ? t2 : t1);
 					if (explicitType >= 0) {
-						if (t1 != -1 && t1 != explicitType) d.fail("select type mismatch");
-						if (t2 != -1 && t2 != explicitType) d.fail("select type mismatch");
+						if (t1 != -1 && !WasmGc.matches(t1, explicitType)) d.fail("select type mismatch");
+						if (t2 != -1 && !WasmGc.matches(t2, explicitType)) d.fail("select type mismatch");
 					} else {
 						if (t1 != -1 && !WasmTypes.isNumType(t1) && t1 != WasmTypes.V128) d.fail("untyped select requires numeric type");
 						if (t2 != -1 && !WasmTypes.isNumType(t2) && t2 != WasmTypes.V128) d.fail("untyped select requires numeric type");
@@ -1044,6 +1274,7 @@ class WasmDecoder {
 				case 0x20: // local.get
 					var idx = d.readU32();
 					if (idx < 0 || idx >= localCount) d.fail("unknown local");
+					if (idx >= ft.params.length && localTypes[idx] & WasmTypes.NONNULL != 0 && localTypes[idx] > 0 && sets.indexOf(idx) < 0) d.fail("uninitialized local");
 					var dst = pushVal(localTypes[idx]);
 					if (!topFrame().unreachable) emit(WasmIr.OP_MOV, dst, idx, 0);
 				case 0x21: // local.set
@@ -1051,12 +1282,14 @@ class WasmDecoder {
 					if (idx < 0 || idx >= localCount) d.fail("unknown local");
 					var src = curSlot() - 1;
 					popExpect(localTypes[idx]);
+					if (localTypes[idx] & WasmTypes.NONNULL != 0 && sets.indexOf(idx) < 0) sets.push(idx);
 					if (!topFrame().unreachable) emit(WasmIr.OP_MOV, idx, src, 0);
 				case 0x22: // local.tee
 					var idx = d.readU32();
 					if (idx < 0 || idx >= localCount) d.fail("unknown local");
 					var src = curSlot() - 1;
 					popExpect(localTypes[idx]);
+					if (localTypes[idx] & WasmTypes.NONNULL != 0 && sets.indexOf(idx) < 0) sets.push(idx);
 					pushVal(localTypes[idx]);
 					if (!topFrame().unreachable) emit(WasmIr.OP_MOV, idx, src, 0);
 				case 0x23: // global.get
@@ -1064,6 +1297,7 @@ class WasmDecoder {
 					var idx = d.readU32();
 					var gt = mod.globalTypeOf(idx);
 					if (gt == null) d.fail("unknown global");
+					if (constant) d.constGlobal(idx);
 					var dst = pushVal(gt.valType);
 					if (!topFrame().unreachable) emit(WasmIr.OP_GLOBAL_GET, dst, idx, 0);
 				case 0x24: // global.set
@@ -1312,23 +1546,123 @@ class WasmDecoder {
 				// Reference ops
 				case 0xD0: // ref.null
 					hasRefs = true;
-					var rt = d.readRefType();
+					var rt = d.readHeapType();
 					var dst = pushVal(rt);
 					if (!topFrame().unreachable) emit(WasmIr.OP_REF_NULL, dst, rt, 0);
 				case 0xD1: // ref.is_null
 					hasRefs = true;
 					var sa = curSlot() - 1;
-					var t = popVal();
-					if (t != -1 && !WasmTypes.isRefType(t)) d.fail("ref.is_null expects ref type");
+					popRef();
 					var dst = pushVal(WasmTypes.I32);
 					if (!topFrame().unreachable) emit(WasmIr.OP_REF_IS_NULL, dst, sa, 0);
 				case 0xD2: // ref.func
 					hasRefs = true;
 					var fidx = d.readU32();
 					if (fidx < 0 || fidx >= mod.totalFuncs()) d.fail("unknown function in ref.func");
+					if (constant) mod.funcRefDeclared.set(fidx, true);
 					if (!mod.funcRefDeclared.exists(fidx)) d.fail("undeclared function reference");
-					var dst = pushVal(WasmTypes.FUNCREF);
+					var dst = pushVal(mod.funcTypeOf(fidx).ref());
 					if (!topFrame().unreachable) emit(WasmIr.OP_REF_FUNC, dst, fidx, 0);
+
+				case 0xD3: // ref.eq
+					emitRef(WasmTypes.REF_EQ, [WasmTypes.EQREF, WasmTypes.EQREF], WasmTypes.I32);
+				case 0xD4: // ref.as_non_null
+					var t = popRef();
+					emitRef(WasmTypes.REF_AS_NON_NULL, [], t == -1 ? t : t | WasmTypes.NONNULL);
+					if (t == -1) pushVal(t);
+				case 0xD5: // br_on_null
+					var target = label(d.readU32()), t = popRef();
+					branchIf(target, testRef(curSlot(), -1, false));
+					pushVal(t == -1 ? t : t | WasmTypes.NONNULL);
+				case 0xD6: // br_on_non_null
+					var target = label(d.readU32()), t = popRef(), cond = testRef(curSlot(), -1, true);
+					if (labelTypes(target).length == 0) d.fail("type mismatch in br_on_non_null");
+					pushVal(t == -1 ? t : t | WasmTypes.NONNULL);
+					branchIf(target, cond);
+					popVal();
+
+				// 0xFB prefix: structs, arrays, i31, casts
+				case 0xFB:
+					var sub = d.readU32();
+					if (constant && !(sub < 2 || sub > 5 && sub < 9 || sub > 25 && sub < 29)) d.fail("constant expression required");
+					switch sub {
+						case 0 | 1: // struct.new, new_default
+							var t = readDef(WasmTypes.STRUCTURE);
+							if (sub == 1) for (f in t.fields) if (f & WasmTypes.NONNULL != 0) d.fail("field type is not defaultable");
+							for (f in t.fields) if (f == WasmTypes.V128) hasSimd = true;
+							emitRef(sub, sub == 1 ? [] : t.fields.map(unpacked), t.ref(), 0, t.id);
+						case 2 | 3 | 4: // struct.get
+							var t = readDef(WasmTypes.STRUCTURE), i = readField(t);
+							checkGet(t.fields[i], sub != 2);
+							emitRef(sub, [t.ref() & ~WasmTypes.NONNULL], unpacked(t.fields[i]), i);
+						case 5: // struct.set
+							var t = readDef(WasmTypes.STRUCTURE), i = readField(t);
+							if (!t.muts[i]) d.fail("field is immutable");
+							emitRef(sub, [t.ref() & ~WasmTypes.NONNULL, unpacked(t.fields[i])], -1, i);
+						case 20 | 21 | 22 | 23: // ref.test, ref.cast
+							var t = d.readHeapType() | (sub & 1 == 0 ? WasmTypes.NONNULL : 0);
+							emitRef(sub & ~1, [WasmGc.top(t)], sub < 22 ? WasmTypes.I32 : t, 0, t);
+						case 24 | 25: // br_on_cast, br_on_cast_fail
+							var flags = d.readU8(), target = label(d.readU32());
+							if (flags > 3) d.fail("malformed br_on_cast flags");
+							var from = d.readHeapType() | (flags & 1 == 0 ? WasmTypes.NONNULL : 0);
+							var to = d.readHeapType() | (flags & 2 == 0 ? WasmTypes.NONNULL : 0);
+							if (!WasmGc.matches(to, from)) d.fail("type mismatch in br_on_cast");
+							if (labelTypes(target).length == 0) d.fail("type mismatch in br_on_cast");
+							popExpect(from);
+							hasRefs = true;
+							var rest = to & WasmTypes.NONNULL == 0 ? from | WasmTypes.NONNULL : from;
+							var cond = testRef(curSlot(), to, sub == 25);
+							pushVal(sub == 24 ? to : rest);
+							branchIf(target, cond);
+							popVal();
+							pushVal(sub == 24 ? rest : to);
+						case 15: // array.len
+							emitRef(sub, [WasmTypes.ARRAYREF], WasmTypes.I32);
+						case 26 | 27: // any.convert_extern, extern.convert_any
+							var t = popRef(), from = sub == 26 ? WasmTypes.EXTERNREF : WasmTypes.ANYREF;
+							if (t != -1 && WasmGc.top(t) != from) d.fail("type mismatch in extern conversion");
+							emitRef(sub, [], (sub == 26 ? WasmTypes.ANYREF : WasmTypes.EXTERNREF) | (t == -1 ? WasmTypes.NONNULL : t & WasmTypes.NONNULL));
+						case 28: // ref.i31
+							emitRef(sub, [WasmTypes.I32], WasmTypes.I31 | WasmTypes.NONNULL);
+						case 29 | 30: // i31.get
+							emitRef(sub, [WasmTypes.I31], WasmTypes.I32);
+						case 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 16 | 17 | 18 | 19:
+							var t = readDef(WasmTypes.ARRAY), f = t.fields[0], v = unpacked(f);
+							var ref = t.ref() & ~WasmTypes.NONNULL, i32 = WasmTypes.I32;
+							if (f == WasmTypes.V128) hasSimd = true;
+							if ((sub == 14 || sub > 15) && !t.muts[0]) d.fail("array is immutable");
+							// (the data and element segments')
+							function segment():Int {
+								var x = d.readU32(), data = sub == 9 || sub == 18;
+								if (x < 0 || x >= (data ? mod.dataCount : mod.elems.length)) d.fail("unknown segment");
+								if (data ? WasmTypes.isRefType(f) : !WasmGc.matches(mod.elems[x].elemType, f)) d.fail("array segment type mismatch");
+								return x;
+							}
+							switch sub {
+								case 6: emitRef(sub, [v, i32], t.ref(), 0, t.id);
+								case 7:
+									if (f & WasmTypes.NONNULL != 0) d.fail("array type is not defaultable");
+									emitRef(sub, [i32], t.ref(), 0, t.id);
+								case 8:
+									var n = d.readU32();
+									if (n < 0 || n > 10000) d.fail("array.new_fixed is too long");
+									emitRef(sub, [for (_ in 0...n) v], t.ref(), n, t.id);
+								case 9 | 10: emitRef(sub, [i32, i32], t.ref(), segment(), t.id);
+								case 11 | 12 | 13:
+									checkGet(f, sub != 11);
+									emitRef(sub, [ref, i32], v);
+								case 14: emitRef(sub, [ref, i32, v], -1);
+								case 16: emitRef(sub, [ref, i32, v, i32], -1);
+								case 17:
+									var from = readDef(WasmTypes.ARRAY);
+									if (f != from.fields[0] && !WasmGc.matches(from.fields[0], f)) d.fail("array types do not match");
+									emitRef(sub, [ref, i32, from.ref() & ~WasmTypes.NONNULL, i32, i32], -1);
+								case _: emitRef(sub, [ref, i32, i32, i32], -1, segment());
+							}
+						case _:
+							d.fail("unknown 0xFB sub-opcode: " + sub);
+					}
 
 				// 0xFC prefix: saturating truncs + bulk memory + table ops
 				case 0xFC:
@@ -1383,7 +1717,7 @@ class WasmDecoder {
 							var elemIdx = d.readU32();
 							var tblIdx = d.readU32();
 							var tt = mod.tableTypeOf(tblIdx);
-							if (tt == null || elemIdx < 0 || elemIdx >= mod.elems.length || mod.elems[elemIdx].elemType != tt.elemType) {
+							if (tt == null || elemIdx < 0 || elemIdx >= mod.elems.length || !WasmGc.matches(mod.elems[elemIdx].elemType, tt.elemType)) {
 								d.fail("invalid table.init");
 							}
 							var sn = curSlot() - 1; popExpect(WasmTypes.I32);
@@ -1401,7 +1735,7 @@ class WasmDecoder {
 							var srcTbl = d.readU32();
 							var td = mod.tableTypeOf(dstTbl);
 							var ts = mod.tableTypeOf(srcTbl);
-							if (td == null || ts == null || td.elemType != ts.elemType) d.fail("invalid table.copy");
+							if (td == null || ts == null || !WasmGc.matches(ts.elemType, td.elemType)) d.fail("invalid table.copy");
 							var dt = tableAddrType(dstTbl);
 							var st = tableAddrType(srcTbl);
 							var nt = (dt == WasmTypes.I64 && st == WasmTypes.I64) ? WasmTypes.I64 : WasmTypes.I32;
@@ -1442,6 +1776,7 @@ class WasmDecoder {
 				case 0xFD:
 					hasSimd = true;
 					var sub = d.readU32();
+					if (constant && sub != 12) d.fail("constant expression required");
 					switch sub {
 						// v128.load* (0..10, 92, 93)
 						case 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 92 | 93:
@@ -1612,7 +1947,8 @@ class WasmDecoder {
 		var memVec = Vector.fromArrayCopy(memOffsets);
 		var memIdxVec = Vector.fromArrayCopy(memIdxs);
 		var v128Vec = Vector.fromArrayCopy(v128Consts);
-		return new WasmIr(codeVec, code.length >> 2, maxSlots, localCount, ft.results.length, i64Vec, f64Vec, memVec, memIdxVec, v128Vec, brTables, hasRefs,
-			hasCalls, hasGlobals, hasMemGrow, hasSimd);
+		fn.ir = new WasmIr(codeVec, code.length >> 2, maxSlots, localCount, ft.results.length, i64Vec, f64Vec, memVec, memIdxVec, v128Vec, brTables, hasRefs,
+			hasCalls, hasGlobals, hasMemGrow, hasSimd, tries);
+		return d.pos - fn.bodyOff;
 	}
 }
