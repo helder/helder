@@ -40,8 +40,7 @@ using StringTools;
 	final doc:Document;
 	final tokenizer:Tokenizer;
 	final errors:Null<Array<ParseError>>;
-	final length:Int;
-	final source:String;
+	var source:String;
 
 	var mode = INITIAL;
 	var original = INITIAL;
@@ -88,13 +87,12 @@ using StringTools;
 	var tableTextEnd = 0;
 	var tableTextSpaces = true;
 
-	function new(doc:Document, html:String, errors:Null<Array<ParseError>>) {
+	function new(doc:Document, html:String, errors:Null<Array<ParseError>>, open = false) {
 		Attrs.decoder = Attrs.decode;
 		this.doc = doc;
 		this.errors = errors;
-		this.length = html.length;
 		this.source = html;
-		tokenizer = new Tokenizer(html, this, errors);
+		tokenizer = new Tokenizer(html, this, errors, open);
 		locParent = doc;
 	}
 
@@ -113,6 +111,34 @@ using StringTools;
 		doc.parsing--;
 		doc.checkpoint();
 		return doc;
+	}
+
+	// a document.open()ed document's parser: what is written to it, until it is closed
+	public static function writer(doc:Document):TreeBuilder {
+		doc.mode = NoQuirks;
+		var b = new TreeBuilder(doc, "", null, true);
+		b.shadowRoots = true;
+		return b;
+	}
+
+	// (a CR kept for the LF that may follow)
+	var heldCr = false;
+
+	public function write(html:String) {
+		if (heldCr) html = "\r" + html;
+		heldCr = tokenizer.open && html.endsWith("\r");
+		if (heldCr) html = html.substr(0, html.length - 1);
+		source += html;
+		doc.parsing++;
+		tokenizer.feed(source);
+		flushText();
+		doc.parsing--;
+		doc.checkpoint();
+	}
+
+	public function close() {
+		tokenizer.open = false;
+		write("");
 	}
 
 	// the HTML fragment parsing algorithm, context's children's place: a new fragment

@@ -2,6 +2,7 @@ package helder.js.dom;
 
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
+import helder.engine.dom.TreeBuilder;
 import helder.engine.dom.Window;
 import helder.js.Values;
 
@@ -20,8 +21,8 @@ class FrameWindow extends Window {
 	public var scripted = true;
 	// (the empty document it starts with, until another is shown: it loads nothing in its place)
 	public var initial = true;
-	// (document.open() or write(), until close())
-	public var writing = false;
+	// (its document's parser, from document.open() or write() until close())
+	public var writer:Null<TreeBuilder> = null;
 	// (moved by each navigation: an earlier document's timers and loads are dropped)
 	public var epoch = 0;
 	// (a load waiting for its task)
@@ -49,6 +50,7 @@ class FrameWindow extends Window {
 
 	@:access(helder.engine.dom.Document)
 	public function show(d:Document):Void {
+		writer = null;
 		document.defaultView = null;
 		d.defaultView = this;
 		document = place.doc = d;

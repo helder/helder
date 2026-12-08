@@ -3,7 +3,7 @@ package helder.engine.dom;
 // A string the tokenizer builds: a slice of the input while it is one
 // (no buffer, no copy until taken), a buffer once anything else is added.
 @:noCompletion class Run {
-	var s:String;
+	public var s:String;
 	var a = 0;
 	var b = 0;
 	var buf:Null<StringBuf> = null;

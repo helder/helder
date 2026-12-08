@@ -24,6 +24,7 @@ import helder.engine.dom.NodeList;
 import helder.engine.dom.NodeFilter;
 import helder.engine.dom.NodeFilter.Traversal;
 import helder.engine.dom.NodeIterator;
+import helder.engine.dom.TreeBuilder;
 import helder.engine.dom.TreeWalker;
 import helder.engine.dom.NodeOrString;
 import helder.engine.dom.ProcessingInstruction;
@@ -406,9 +407,10 @@ class Nodes {
 			if (cur != null && cur.ownerDocument == dc && cur.parentNode != null && cur.parentNode.nodeType != Node.DOCUMENT_NODE) {
 				cur.insertAdjacentHTML("beforebegin", html);
 			} else {
-				if (writing != null) writing(dc);
+				var writer = writing != null ? writing(dc) : null;
 				var target = dc.body ?? dc.documentElement;
-				if (target != null) {
+				if (writer != null) writer.write(html);
+				else if (target != null) {
 					target.insertAdjacentHTML("beforeend", html);
 				} else {
 					var parsed = helder.engine.dom.Dom.parse(html, null, true, dc.scripting);
@@ -1132,7 +1134,7 @@ class Nodes {
 	];
 
 	// (a document opened to be written to, and closed: a frame's, Iframes)
-	public static var writing:Null<Document->Void> = null;
+	public static var writing:Null<Document->Null<TreeBuilder>> = null;
 	public static var written:Null<Document->Void> = null;
 	// (custom elements': HTMLElement/built-in constructors for defined ones, createElement/createElementNS/importNode/cloneNode hooks)
 	public static var constructing:Null<(Dynamic, String) -> Dynamic> = null;

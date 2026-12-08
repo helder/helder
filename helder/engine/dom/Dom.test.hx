@@ -528,6 +528,14 @@ function tests() {
 			var again = Dom.parse(Dom.serialize(doc));
 			equals(tree(again), tree(doc));
 		}, {cases: 300}));
+		test("markup written a character at a time: the same tree", () -> property(MARKUP, html -> {
+			html = "&ampx&notit;&#65&" + html + "<!--a--!><p a=&lt b='&amp' C>\r\n&am";
+			var doc = Document.html();
+			var writer = TreeBuilder.writer(doc);
+			for (i in 0...html.length) writer.write(html.charAt(i));
+			writer.close();
+			equals(tree(doc), tree(Dom.parse(html)));
+		}, {cases: 100}));
 		test("mutated pages parse without throwing, in bounded time", () -> property(mutated(pages()), b -> {
 			// (a byte a character: a mutated page is seldom UTF-8)
 			var html = [for (i in 0...b.length) String.fromCharCode(b.get(i))].join("");

@@ -10,6 +10,7 @@ import helder.engine.dom.Event;
 import helder.engine.dom.MutationObserver;
 import helder.engine.dom.Node;
 import helder.engine.dom.Tags;
+import helder.engine.dom.TreeBuilder;
 import helder.engine.dom.Window;
 import helder.js.Lib.*;
 import helder.js.Values;
@@ -272,19 +273,21 @@ class Iframes {
 			(t, _, _) -> w.closed || t != w.document.script ? null : call(w.location.getter, undef(), [])), w.location.setter), Attr.LOCKED);
 
 	// (open(), or a write() to a document whose parser is done: emptied first, what was to load dropped)
-	static function writing(doc:Document) {
+	static function writing(doc:Document):Null<TreeBuilder> {
 		var w = frameOf(doc);
-		if (w == null || w.writing) return;
-		w.writing = true;
+		if (w == null || w.writer != null) return w?.writer;
 		w.pending = false;
 		w.epoch++;
 		while (doc.firstChild != null) doc.removeChild(doc.firstChild);
+		return w.writer = TreeBuilder.writer(doc);
 	}
 
 	static function written(doc:Document) {
 		var w = frameOf(doc);
-		if (w == null || !w.writing) return;
-		w.writing = w.initial = false;
+		if (w == null || w.writer == null) return;
+		w.writer.close();
+		w.writer = null;
+		w.initial = false;
 		if (onDocument != null && !w.foreign) onDocument(w.element, doc);
 		var epoch = w.epoch;
 		if (run != null) run(w, w.firing);

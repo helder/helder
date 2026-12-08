@@ -174,12 +174,14 @@ using StringTools;
 	// the tag name of the last start tag emitted (null: none)
 	public var lastStartTag:Null<String> = null;
 
-	final s:String;
-	final len:Int;
+	var s:String;
+	var len:Int;
 	final sink:TokenSink;
 	final errors:Null<Array<ParseError>>;
 	// (no errors asked for: attributes kept as spans, their references read when they are)
 	final lazy:Bool;
+	// more input may come (document.write): run returns where it ends, and goes on from there
+	public var open:Bool;
 	var pos = 0;
 	// the current input character and where it started (EOF: len)
 	var cur = EOF;
@@ -207,13 +209,15 @@ using StringTools;
 	var dQuirks = false;
 	var piTarget = "";
 
-	public function new(s:String, sink:TokenSink, ?errors:Array<ParseError>) {
+	public function new(s:String, sink:TokenSink, ?errors:Array<ParseError>, open = false) {
 		Attrs.decoder = Attrs.decode;
 		this.s = s;
 		this.len = s.length;
 		this.sink = sink;
 		this.errors = errors;
-		lazy = errors == null;
+		this.open = open;
+		// (a tag read in pieces: its attributes read as they come)
+		lazy = errors == null && !open;
 		tag = new Tag("", false, 0);
 		tagName = new Run(s);
 		attrName = new Run(s);
@@ -221,6 +225,19 @@ using StringTools;
 		data = new Run(s);
 		temp = new Run(s);
 	}
+
+	public function feed(source:String) {
+		s = tagName.s = attrName.s = attrValue.s = data.s = temp.s = source;
+		len = source.length;
+		run();
+	}
+
+	inline function dry():Bool
+		return open && !reconsume && pos >= len;
+
+	// the input so far ends in what may become word
+	function partial(word:String):Bool
+		return open && len - pos < word.length && lookingAt(word.substr(0, len - pos), true);
 
 	inline function error(code:String, ?offset:Int)
 		if (errors != null) errors.push({code: code, offset: offset == null ? at : offset});
@@ -490,6 +507,7 @@ using StringTools;
 
 	public function run() {
 		while (true) {
+			if (dry()) return;
 			switch state {
 				case DATA:
 					if (!reconsume) {
@@ -611,6 +629,7 @@ using StringTools;
 							pos = i;
 						}
 					}
+					if (dry()) return;
 					var c = next();
 					if (isWs(c)) {
 						endTagName();
@@ -796,6 +815,7 @@ using StringTools;
 							if (d < 128 && (cc[d] & CC_TAG_WS) != 0) pos++ else break;
 						}
 					}
+					if (dry()) return;
 					var c = next();
 					if (isWs(c)) {} else if (c == "/".code || c == ">".code || c == EOF) {
 						again();
@@ -822,6 +842,7 @@ using StringTools;
 							pos = i;
 						}
 					}
+					if (dry()) return;
 					var c = next();
 					if (isWs(c) || c == "/".code || c == ">".code || c == EOF) {
 						attrNamed();
@@ -901,6 +922,7 @@ using StringTools;
 							pos = i;
 						}
 					}
+					if (dry()) return;
 					var c = next();
 					if (c == quote) state = AFTER_ATTR_VALUE_Q;
 					else if (c == "&".code) {
@@ -926,6 +948,7 @@ using StringTools;
 							pos = i;
 						}
 					}
+					if (dry()) return;
 					var c = next();
 					if (isWs(c)) {
 						valueEnd = at;
@@ -1008,6 +1031,7 @@ using StringTools;
 						data.char(0xFFFD);
 					} else data.char(c);
 				case MARKUP_DECL:
+					if (partial("--") || partial("doctype") || partial("[cdata[")) return;
 					if (lookingAt("--", false)) {
 						pos += 2;
 						data.reset();
@@ -1071,6 +1095,7 @@ using StringTools;
 							pos = i;
 						}
 					}
+					if (dry()) return;
 					var c = next();
 					if (c == "<".code) {
 						data.char(c);
@@ -1223,6 +1248,7 @@ using StringTools;
 						return;
 					} else data.char(c);
 				case AFTER_DOCTYPE_NAME:
+					if (!reconsume && (partial("public") || partial("system"))) return;
 					var c = next();
 					if (isWs(c)) {} else if (c == ">".code) {
 						state = DATA;
@@ -1490,7 +1516,7 @@ using StringTools;
 						state = returnState;
 					}
 				case NAMED_REF:
-					namedRef();
+					if (!namedRef()) return;
 				case AMBIGUOUS_AMP:
 					var c = next();
 					if (isAlnum(c)) {
@@ -2025,15 +2051,16 @@ using StringTools;
 	static inline function grow(n:Int):Int
 		return n > 0x10FFFF ? 0x110000 : n;
 
-	function namedRef() {
+	function namedRef():Bool {
 		// the longest name the table has: the letters and digits ahead, with
 		// their ";" when it follows, else the longest legacy one among them
 		var start = reconsume ? at : pos;
-		reconsume = false;
-		pos = start;
 		var i = start;
 		while (i < len && i - start < Entities.LONGEST && isAlnum(s.fastCodeAt(i)))
 			i++;
+		if (open && i == len) return false;
+		reconsume = false;
+		pos = start;
 		var matched = -1, value:Null<String> = null;
 		if (i < len && s.fastCodeAt(i) == ";".code) {
 			value = Entities.get(s.substring(start, i + 1));
@@ -2053,7 +2080,7 @@ using StringTools;
 		if (value == null) {
 			flushSlice(refStart + 1);
 			state = AMBIGUOUS_AMP;
-			return;
+			return true;
 		}
 		var semicolon = s.fastCodeAt(matched - 1) == ";".code;
 		var following = matched < len ? s.fastCodeAt(matched) : EOF;
@@ -2061,12 +2088,13 @@ using StringTools;
 			pos = matched;
 			flushSlice(matched);
 			state = returnState;
-			return;
+			return true;
 		}
 		pos = matched;
 		if (!semicolon) error("missing-semicolon-after-character-reference", matched);
 		flushValue(value);
 		state = returnState;
+		return true;
 	}
 
 	function numericRefEnd() {
