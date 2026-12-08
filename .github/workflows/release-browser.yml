@@ -258,6 +258,8 @@ jobs:
           - **Windows (x64)**: \`Helder-Browser-win32-x64.zip\`
           - **Linux (x64)**: \`Helder-Browser-linux-x64.tar.gz\`
 
+          These builds have no Apple or Microsoft signature yet. macOS blocks the first start: allow it under System Settings, Privacy & Security, Open Anyway. Windows: More info, Run anyway.
+
           Verify downloads against \`SHA256SUMS.txt\`. Auto-update metadata is published in \`latest.json\`.
           EOF
           )"
@@ -270,19 +272,21 @@ jobs:
             dist/latest.json
           )
 
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Updating existing release: $TAG"
-            if [ "$PRERELEASE" = "true" ]; then
-              gh release edit "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" --prerelease
-            else
-              gh release edit "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" --prerelease=false
-            fi
-            gh release upload "$TAG" --repo "$REPO" --clobber "${ASSETS[@]}"
-          else
-            echo "Creating new release: $TAG"
-            if [ "$PRERELEASE" = "true" ]; then
-              gh release create "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" --prerelease "${ASSETS[@]}"
-            else
-              gh release create "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" "${ASSETS[@]}"
-            fi
+          # (a prerelease is the rolling `alpha` release too: its latest.json is
+          # what installed browsers ask, UpdateChecker.hx, and its links stay)
+          tags=("$TAG")
+          pre=(--prerelease=false)
+          if [ "$PRERELEASE" = "true" ]; then
+            pre=(--prerelease)
+            if [ "$TAG" != "alpha" ]; then tags+=(alpha); fi
           fi
+          for tag in "${tags[@]}"; do
+            if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+              echo "Updating existing release: $tag"
+              gh release edit "$tag" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" "${pre[@]}"
+              gh release upload "$tag" --repo "$REPO" --clobber "${ASSETS[@]}"
+            else
+              echo "Creating new release: $tag"
+              gh release create "$tag" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" "${pre[@]}" "${ASSETS[@]}"
+            fi
+          done
