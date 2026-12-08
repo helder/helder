@@ -177,6 +177,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # No release is published that can't update itself (tests/browser/update.mjs):
+  # its users would stay on it. macOS' here (Mac runners are waited for: one
+  # job), Windows' in update
   notarize:
     needs: build
     runs-on: macos-15
@@ -185,8 +188,8 @@ jobs:
       ZIP: Helder-Browser-macos-universal.zip
       HELDER_ASC_API_KEY: ${{ secrets.HELDER_ASC_API_KEY }}
     steps:
-      - if: env.HELDER_ASC_API_KEY != ''
-        uses: actions/download-artifact@v7
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
         with:
           name: browser-macos
       - if: env.HELDER_ASC_API_KEY != ''
@@ -210,6 +213,7 @@ jobs:
           spctl -a -vv app/*.app
           rm "$ZIP"
           ditto -ck --keepParent app/*.app "$ZIP"
+      - run: node tests/browser/update.mjs "$ZIP"
       - if: env.HELDER_ASC_API_KEY != ''
         uses: actions/upload-artifact@v7
         with:
@@ -219,24 +223,17 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # No release is published that can't update itself: its users would stay on it
   update:
-    needs: [build, notarize]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {runner: macos-15, id: macos, asset: Helder-Browser-macos-universal.zip}
-          - {runner: windows-2025, id: windows, asset: Helder-Browser-win32-x64.exe}
-    runs-on: ${{ matrix.runner }}
+    needs: build
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
-          name: browser-${{ matrix.id }}
+          name: browser-windows
           path: dist
-      - run: node tests/browser/update.mjs dist/${{ matrix.asset }}
+      - run: node tests/browser/update.mjs dist/Helder-Browser-win32-x64.exe
 
   publish:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
