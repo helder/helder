@@ -825,12 +825,11 @@ class WptWeb {
 		var own = [for (k in Objects.ownPropertyKeys(g)) k => true];
 		Eval.script(batch.harness, "harness.js");
 		// (testharness.js exposes its functions as plain properties: a test's own `let test` or `const done` may shadow them)
-		var harness:Map<String, Dynamic> = [for (k in Objects.ownPropertyKeys(g)) if (!own.exists(k)) k => g.getOwn(k)];
-		function expose(k:String) {
+		function expose(k:String, v:Dynamic) {
 			g.removeOwn(k);
-			g.setOwn(k, harness.get(k), 0);
+			g.setOwn(k, v, 0);
 		}
-		for (k in harness.keys()) expose(k);
+		for (k in Objects.ownPropertyKeys(g)) if (!own.exists(k)) expose(k, g.getOwn(k));
 		// (typing in contenteditable elements, as the browser has it)
 		helder.web.host.Editable.use();
 
@@ -857,6 +856,7 @@ class WptWeb {
 		// Snapshot clean globals & prototype descriptors after harness install
 		var restore = Eval.run(RESTORE);
 		var before = [for (k in Objects.ownPropertyKeys(g)) k => true];
+		var functions:Map<String, Dynamic> = [for (k in before.keys()) if (Lib.isCallable(g.getOwn(k))) k => g.getOwn(k)];
 		var beforeObj = [for (k in Objects.ownPropertyKeys(Builtins.ObjectProto)) k => true];
 
 		var loop = Loop.current();
@@ -997,7 +997,7 @@ class WptWeb {
 			for (k in Objects.ownPropertyKeys(Builtins.ObjectProto)) if (!beforeObj.exists(k)) Builtins.ObjectProto.removeOwn(k);
 			g.extensible = true;
 			// (a function of a page's in the place of one: locked, the restore can't define it again)
-			for (k => v in harness) if (Lib.isCallable(v) && g.getOwn(k) != v) expose(k);
+			for (k => v in functions) if (g.getOwn(k) != v) expose(k, v);
 			try Lib.call(restore, Lib.undef(), []) catch (_:Dynamic) {}
 			#if hxmc
 			if (hxmc.GcStats.liveBytes() > 32 * 1024 * 1024) hxmc.NativeGc.collect(true);

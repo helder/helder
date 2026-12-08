@@ -49,7 +49,7 @@ jobs:
       - if: matrix.part == 'dom'
         run: |
           node tests/css/import-wpt.mjs --checkout
-          git -C bin/wpt sparse-checkout add /editing/ /web-animations/ /resize-observer/ /intersection-observer/ /svg/ /html/dom/ /html/rendering/ /html/semantics/ /quirks/ /page-visibility/
+          git -C bin/wpt sparse-checkout add /editing/ /web-animations/ /resize-observer/ /intersection-observer/ /svg/ /html/dom/ /html/rendering/ /html/semantics/ /quirks/ /page-visibility/ /html/browsers/history/ /html/webappapis/ /core-aam/ /dpub-aam/ /ecmascript/ /timing-entrytypes-registry/
           node tests/wpt-web/run.mjs --dom
       # (its exit code is the manifest's gate: the counts are what is kept here)
       - if: matrix.part == 'test262'

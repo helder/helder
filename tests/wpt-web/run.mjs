@@ -32,7 +32,7 @@ const SPARSE = [
 ]
 const DOM_SUITES = [
   'dom', 'custom-elements', 'shadow-dom', 'html/semantics/forms', 'html/dom',
-  'html/browsers/history/the-location-interface', 'selection',
+  'html/browsers/history', 'selection',
   'css/cssom', 'css/cssom-view', 'css/selectors',
   'css/css-variables', 'css/css-cascade', 'css/css-conditional', 'css/css-nesting',
   'domxpath', 'uievents', 'pointerevents', 'user-timing', 'webmessaging',
@@ -40,6 +40,12 @@ const DOM_SUITES = [
   'css/css-animations', 'css/css-transitions', 'web-animations', 'resize-observer', 'intersection-observer', 'svg',
   'html/rendering', 'html/semantics/grouping-content', 'html/semantics/text-level-semantics', 'html/semantics/selectors',
   'html/semantics/disabled-elements', 'html/semantics/the-button-element', 'html/semantics/popovers', 'quirks', 'page-visibility',
+  'css/CSS2', 'css/css-backgrounds', 'css/css-box', 'css/css-break', 'css/css-color', 'css/css-contain', 'css/css-content',
+  'css/css-display', 'css/css-easing', 'css/css-env', 'css/css-fonts', 'css/css-images', 'css/css-lists', 'css/css-page',
+  'css/css-position', 'css/css-syntax', 'css/css-tables', 'css/css-text-decor', 'css/css-ui', 'css/filter-effects',
+  'html/semantics/edits', 'html/webappapis/atob',
+  'html/webappapis/microtask-queuing', 'html/webappapis/structured-clone', 'html/webappapis/the-windoworworkerglobalscope-mixin',
+  'core-aam', 'dpub-aam', 'ecmascript', 'timing-entrytypes-registry',
 ]
 const KITESURF_BASELINE = {
   encoding: '1,140,000 (100%)',
@@ -323,7 +329,7 @@ async function runBatchInterp(runner, list, name) {
       })),
     }
     fs.writeFileSync(batchFile, JSON.stringify(payload))
-    const r = await executeStreaming(runner, [batchFile], pending, 60000 + pending.length * (LIMIT + 1500))
+    const r = await executeStreaming(runner, [batchFile], pending, 60000 + pending.reduce((n, f) => n + (f.long ? LIMIT * 4 : LIMIT) + 1500, 0))
     fs.rmSync(batchFile, {force: true})
 
     const done = new Set(r.ended)
@@ -339,6 +345,11 @@ async function runBatchInterp(runner, list, name) {
     }
     const firstUndone = pending.findIndex(f => !done.has(f.id))
     if (firstUndone < 0) return
+    // (the memory may be the files' before it: again, in a worker of its own)
+    if (r.rssExceeded && firstUndone > 0) {
+      pending = pending.slice(firstUndone)
+      continue
+    }
     const bad = pending[firstUndone]
     const prev = results.get(bad.id) ?? {pass: 0, fail: 0, timeout: 0, notrun: 0, precond: 0, failures: []}
     results.set(bad.id, {
