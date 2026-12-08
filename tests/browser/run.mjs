@@ -339,7 +339,7 @@ async function runChromeSmoke(baseUrl) {
 	const scriptPath = path.join(TMP, "chrome-script.json");
 	const treePath = path.join(TMP, "chrome-tree.json");
 	const snapPath = path.join(TMP, "chrome-snap.png");
-	const newTabX = process.platform === "darwin" ? 264 : 196;
+	const newTabX = process.platform === "darwin" ? 278 : 196;
 	fs.writeFileSync(scriptPath, JSON.stringify([
 		{ t: 0.6, type: "tap", x: newTabX, y: 19 }, // New tab (+)
 		{ t: 0.8, type: "tap", x: 300, y: 63 }, // Focus #url-input

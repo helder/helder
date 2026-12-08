@@ -1267,21 +1267,26 @@ class TabSession {
 		#end
 	}
 
-	// the window's background: clear on Windows, for what useBackdrop puts behind it
-	@:typescript public static function windowBackground():helder.core.Color
-		return hxmc.Platform.os() == 2 && !BuildInfo.isHeadless() ? 0 : 0xFFFFFFFF;
+	// the window's background: clear on macOS and Windows, for what useBackdrop puts behind it
+	@:typescript public static function windowBackground():helder.core.Color {
+		var os = hxmc.Platform.os();
+		return (os == 1 || os == 2) && !BuildInfo.isHeadless() ? 0 : 0xFFFFFFFF;
+	}
 
-	// Windows 11's Acrylic behind the first window, what is there blurred (HELDER_BACKDROP: mica, the wallpaper's colours
-	// alone; none): whether it has one
+	// Native glass/vibrancy behind the first window (macOS NSVisualEffectView/NSGlassEffectView,
+	// Windows 11 Acrylic/Mica; HELDER_BACKDROP: blur, mica, glass, sidebar, none)
 	@:typescript public static function useBackdrop():Bool {
 		#if (target.name == "hxmc" && !helder.headless)
-		if (hxmc.Platform.os() != 2 || BuildInfo.isHeadless()) return false;
+		var os = hxmc.Platform.os();
+		if ((os != 1 && os != 2) || BuildInfo.isHeadless()) return false;
 		var ui = @:privateAccess helder.app.ui.UiWindow.windows[0], w = ui.window;
 		// (the canvas under the document clear too, not white)
 		@:privateAccess ui.page.options.background = 0;
 		switch Sys.getEnv("HELDER_BACKDROP") {
 			case "none":
 			case "mica": w.backdrop = Mica;
+			case "glass": w.backdrop = Glass;
+			case "sidebar": w.backdrop = Sidebar;
 			case _: w.backdrop = Blur;
 		}
 		return w.backdrop != None;

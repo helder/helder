@@ -396,7 +396,7 @@ function startBrowser() {
 		if (holdTabWidth) return;
 		const n = Math.max(1, tabs().length);
 		const s = ui.scale > 0 ? ui.scale : 1;
-		let stripW = Math.max(240, Math.floor(win.width / s) - (hasMacControls ? 164 : 186));
+		let stripW = Math.max(240, Math.floor(win.width / s) - (hasMacControls ? 178 : 186));
 		if (stripEl) {
 			const r = stripEl.getBoundingClientRect();
 			if (r.width > 120) stripW = r.width;

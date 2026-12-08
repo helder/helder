@@ -134,7 +134,7 @@
 	background: var(--desk);
 }
 
-/* ---------- Row 1: Traffic lights (14..66), tabs (78.., content 88..), +, right toggles ---------- */
+/* ---------- Row 1: Traffic lights (14..68), gap (15px to fillet), tabs (92.., content 102..), +, right toggles ---------- */
 
 .row1 {
 	height: 40px;
@@ -148,9 +148,9 @@
 }
 
 .macLights {
-	width: 52px;
+	width: 56px;
 	height: 100%;
-	margin-right: 12px;
+	margin-right: 22px;
 	flex: none;
 }
 
