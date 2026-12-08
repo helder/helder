@@ -772,7 +772,13 @@ class WebGlContext extends TextureSurface {
 		return drawTo.drawn();
 	}
 
+	static var uses = 0;
+
+	// when it last drew
+	public var used(default, null) = ++uses;
+
 	function touched() {
+		used = ++uses;
 		if (++draws & 2047 == 0) driver.flush();
 		if (drawTo != null) return;
 		fresh = false;
@@ -832,10 +838,10 @@ class WebGlContext extends TextureSurface {
 		return out;
 	}
 
-	override function read():Null<Bitmap> {
+	override function frame():Null<Bitmap> {
 		if (destroyed) return null;
 		present();
-		if (picture == null) picture = super.read();
+		if (picture == null) picture = super.frame();
 		return picture;
 	}
 
@@ -1694,6 +1700,10 @@ class WebGlContext extends TextureSurface {
 		var part = state.scissorTest && (c[0] > 0 || c[1] > 0 || c[0] + c[2] < t.width || c[1] + c[3] < t.height);
 		if (!part && (colors == null || state.colorMask == 15) && (stencil == null || state.front.write & 255 == 255)) {
 			driver.clear(t, colors, depth, stencil);
+			return touched();
+		}
+		if (driver.clearsParts) {
+			driver.clear(t, colors, depth, stencil, state);
 			return touched();
 		}
 		// a part of it, or some of its bits: drawn

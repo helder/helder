@@ -253,6 +253,8 @@ interface GlDriver {
 	final maxSamples:Int;
 	// whether unnormalized integers, 3-byte strides and such reach a float attribute as they are
 	final anyAttribute:Bool;
+	// whether clear() keeps to a state's scissor and masks (part)
+	final clearsParts:Bool;
 	function createTexture(kind:GlKind, format:GlFormat, w:Int, h:Int, depth:Int, levels:Int, samples:Int):Int;
 	// a colour texture of helder.gfx's (RGBA8), drawn into
 	function importTexture(t:Texture):Int;
@@ -270,7 +272,7 @@ interface GlDriver {
 	function createProgram(d:GlProgramDesc):Int;
 	function deleteProgram(id:Int):Void;
 	// (null: kept)
-	function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>):Void;
+	function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>, ?part:GlState):Void;
 	function draw(d:GlDraw):Void;
 	function beginQuery():Int;
 	function endQuery(id:Int):Void;

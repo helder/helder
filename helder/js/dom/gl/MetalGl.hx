@@ -43,6 +43,7 @@ private class MtlBuffer {
 class MetalGl implements GlDriver {
 	public final maxSamples = 4;
 	public final anyAttribute = false;
+	public final clearsParts = false;
 
 	final backend:MetalBackend;
 	final device:Ptr;
@@ -433,7 +434,7 @@ class MetalGl implements GlDriver {
 		if (query != 0) Msg.vIntInt(enc, ObjC.sel("setVisibilityResultMode:offset:"), 1, (query % QUERIES) * 8);
 	}
 
-	public function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>)
+	public function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>, ?part:GlState)
 		begin(t, colors, depth, stencil);
 
 	public function resolve(from:GlAttachment, to:GlAttachment, w:Int, h:Int) {

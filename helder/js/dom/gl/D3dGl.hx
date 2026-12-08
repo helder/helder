@@ -94,6 +94,7 @@ private class D3dConstants {
 class D3dGl implements GlDriver {
 	public final maxSamples = 4;
 	public final anyAttribute = false;
+	public final clearsParts = false;
 
 	static var current:Null<D3dGl> = null;
 
@@ -537,7 +538,7 @@ class D3dGl implements GlDriver {
 		target = t;
 	}
 
-	public function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>) {
+	public function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>, ?part:GlState) {
 		if (colors != null) for (i in 0...t.colors.length) {
 			var a = t.colors[i], c = colors[i];
 			if (a == null || c == null) continue;

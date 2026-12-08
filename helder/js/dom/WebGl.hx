@@ -1618,6 +1618,14 @@ class WebGl {
 		helder.engine.ui.box.CanvasGpu.enable();
 		var c = new WebGlContext(el, offscreen, d, shared, driver, version, attrs);
 		contexts.push(c);
+		// (as browsers do: the one longest unused is lost)
+		if (contexts.length > 16) {
+			var old = contexts[0];
+			for (o in contexts) if (o != c && o.used < old.used) old = o;
+			contexts.remove(old);
+			if (!old.lost) old.lose();
+			old.destroy();
+		}
 		return c;
 		#end
 	}

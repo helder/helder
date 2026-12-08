@@ -76,6 +76,10 @@ class GlslCheck {
 	final funcs:Array<GFunc>;
 	final scopes:Array<Map<String, GSymbol>> = [new Map()];
 	final precisions:Array<Map<String, String>> = [new Map()];
+	// (ANGLE's limit of calls and expressions within each other: past it a driver's compiler runs out of stack)
+	static inline var DEEPEST = 256;
+	var nested = 0;
+
 	// the functions each one calls
 	final calls = new Map<String, Array<String>>();
 	var inside:Null<GFunc> = null;
@@ -311,23 +315,28 @@ class GlslCheck {
 	// after the last line
 	public function finish() {
 		if (colorWritten && dataWritten) throw "gl_FragColor and gl_FragData are both written";
-		var done = new Map<String, Bool>();
-		function walk(name:String, path:Array<String>) {
+		// (how deep each one's calls go)
+		var done = new Map<String, Int>();
+		function walk(name:String, path:Array<String>):Int {
 			if (path.contains(name)) throw "a function calls itself";
-			if (done.exists(name)) return;
+			if (done.exists(name)) return done.get(name);
 			var to = calls.get(name);
 			if (to == null) throw 'the function $name) has no body';
-			for (n in to) walk(n, path.concat([name]));
-			done.set(name, true);
+			var deep = 1;
+			if (path.length < DEEPEST) for (n in to) deep = Std.int(Math.max(deep, walk(n, path.concat([name])) + 1));
+			if (deep > DEEPEST || path.length >= DEEPEST) throw "the calls go too deep";
+			done.set(name, deep);
+			return deep;
 		}
 		for (name in calls.keys()) walk(name, []);
 	}
 
 	// ---- statements
 
-	public function condition(e:GExpr) {
+	public function condition(e:GExpr):GType {
 		var t = expr(e);
 		if (t.t != "bool" || t.n > 0) throw "a condition is no bool";
+		return t;
 	}
 
 	public function returned(e:Null<GExpr>) {
@@ -415,6 +424,13 @@ class GlslCheck {
 		}
 
 	public function expr(e:GExpr):GType {
+		if (++nested > DEEPEST) throw "the expression is too complex";
+		var t = typeOf(e);
+		nested--;
+		return t;
+	}
+
+	function typeOf(e:GExpr):GType {
 		return switch e {
 			case EInt(v): {t: "int", constant: true, value: integer(v)};
 			case EUint(v): {t: "uint", constant: true, value: integer(v)};
@@ -435,8 +451,7 @@ class GlslCheck {
 			case EUnary(op, x, _): unary(op, x);
 			case EBinary(op, a, b): binary(op, a, b);
 			case ETernary(c, a, b):
-				condition(c);
-				var x = expr(a), y = expr(b), k = expr(c);
+				var k = condition(c), x = expr(a), y = expr(b);
 				if (x.t != y.t || x.n != y.n) throw "the two values of ?: are of two types";
 				if (!es3 && x.n > 0 || x.t == "void" && es3 || opaque(x.t)) throw '?: gives no ${label(x.t, x.n)}';
 				{t: x.t, n: x.n, constant: k.constant && x.constant && y.constant, value: k.value == null ? null : k.value != 0 ? x.value : y.value};

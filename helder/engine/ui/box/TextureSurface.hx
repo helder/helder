@@ -48,12 +48,21 @@ class TextureSurface implements CanvasSurface {
 	public function snapshot():Null<Bitmap>
 		return bitmap() ?? read();
 
-	public function read():Null<Bitmap> {
+	public function read():Null<Bitmap>
+		return shot(null);
+
+	var framed:Null<Bitmap> = null;
+
+	// (for a page drawn by the CPU: one bitmap every frame, its image made again)
+	public function frame():Null<Bitmap>
+		return framed = shot(framed);
+
+	function shot(into:Null<Bitmap>):Null<Bitmap> {
 		#if (helder.soft || target.name != "hxmc" || hxmc.target == "wasm32-wasi" || (helder.os == "linux" && hxmc.libc != "glibc"))
 		return null;
 		#else
 		if (texture == null) return null;
-		var b = new Bitmap(width, height), px = b.pixels;
+		var b = into != null && into.width == width && into.height == height ? into : new Bitmap(width, height), px = b.pixels;
 		device.frameInto(texture);
 		if (device.beginFrame() != null) {
 			device.readPixels(px);

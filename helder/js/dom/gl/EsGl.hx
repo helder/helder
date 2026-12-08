@@ -51,6 +51,8 @@ private class EsProgram {
 class EsGl implements GlDriver {
 	public final maxSamples = 4;
 	public final anyAttribute = true;
+	// (and llvmpipe draws into samples outside the scissor)
+	public final clearsParts = true;
 
 	final display:Ptr;
 	var context = Ptr.nil();
@@ -472,14 +474,20 @@ class EsGl implements GlDriver {
 		target = t;
 	}
 
-	public function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>) {
+	public function clear(t:GlTarget, colors:Null<Array<Null<Array<Float>>>>, depth:Null<Float>, stencil:Null<Int>, ?part:GlState) {
 		use();
 		into(t);
 		GL.glDisable(SCISSOR);
 		GL.glDisable(0x8C89);
 		Es.glColorMask(true, true, true, true);
 		GL.glDepthMask(true);
-		Es.glStencilMaskSeparate(0x0408, -1);
+		Es.glStencilMaskSeparate(0x0408, part == null ? -1 : part.front.write);
+		if (part != null) {
+			var c = part.scissor, m = part.colorMask;
+			enable(SCISSOR, part.scissorTest);
+			Es.glScissor(c[0], c[1], c[2], c[3]);
+			Es.glColorMask(m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0);
+		}
 		if (colors != null) for (i in 0...t.colors.length) {
 			var a = t.colors[i], c = colors[i];
 			if (a == null || c == null) continue;

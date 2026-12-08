@@ -50,7 +50,7 @@ class CanvasGpu {
 			if (shown.texture == null) return true;
 			if (g == null || r == null || r.device != shown.device) {
 				shown.prepare();
-				return read(b, shown.bitmap() ?? shown.read());
+				return read(b, shown.bitmap() ?? shown.frame(), ui);
 			}
 			r.beforePass(_ -> shown.prepare());
 			fit(g, b, shown.width, shown.height, x0, y0, bw, bh, (x, y, w, h) -> {

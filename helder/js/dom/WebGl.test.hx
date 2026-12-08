@@ -933,6 +933,11 @@ function tests() {
 			var first = shown();
 			Eval.run("fill(4, 1, 0)");
 			equals([first, shown()].map(p -> p.join(" ")), ["FF0000FF FF00FF00 FFFFFFFF", "FFFFFFFF FFFFFFFF FF0000FF"]);
+			// (a bitmap each frame was never let go)
+			var el:HTMLCanvasElement = cast page.document.getElementById("c"), surface:helder.engine.ui.box.TextureSurface = cast @:privateAccess el.surface;
+			var one = surface.frame();
+			Eval.run("fill(0, 1, 0)");
+			equals(one != null && surface.frame() == one, true);
 			WebGl.release();
 		});
 
@@ -1085,6 +1090,20 @@ function tests() {
 				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
 				out.push(r, px(0, 0).split(',')[0]);
 			"), "4,3,2,1 3 error 0");
+		});
+
+		test("sixteen contexts, the one longest unused lost", () -> {
+			boot();
+			equals(runJs("
+				const all = Array.from({length: 18}, () => {
+					const gl = document.createElement('canvas').getContext('webgl');
+					globalThis.first ??= gl;
+					first.clear(first.COLOR_BUFFER_BIT);
+					return gl;
+				});
+				__out = all.map(gl => +gl.isContextLost()).join('');
+			"), "011000000000000000");
+			WebGl.release();
 		});
 
 		test("textures past the limits, a context of a page that is gone", () -> {
