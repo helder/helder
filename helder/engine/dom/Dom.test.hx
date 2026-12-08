@@ -110,6 +110,19 @@ function tests() {
 			notEquals(t.content.ownerDocument, doc);
 			equals(t.innerHTML, "<td>a</td>");
 		});
+		test("a fragment's form controls and their groups", () -> {
+			var doc = Dom.parse("<div id=d></div>"), d = doc.getElementById("d");
+			d.innerHTML = "<form><input type=radio name=r checked><input type=radio name=r checked></form><select><option>a<option selected>b</select><template><input type=radio></template>";
+			var radios = d.getElementsByTagName("input");
+			equals((cast radios.item(0) : HTMLInputElement).checked, false);
+			equals((cast radios.item(1) : HTMLInputElement).checked, true);
+			equals((cast d.getElementsByTagName("select").item(0) : HTMLSelectElement).selectedIndex, 1);
+			d.innerHTML = "<select><button><selectedcontent></selectedcontent></button><option>A<option selected>B</select>";
+			equals(d.getElementsByTagName("selectedcontent").item(0).innerHTML, "B");
+			d.innerHTML = "<p><b id=x>1<p>2</b>3";
+			equals(doc.getElementById("x").innerHTML, "1");
+			equals(d.innerHTML, "<p><b id=\"x\">1</b></p><p><b id=\"x\">2</b>3</p>");
+		});
 		test("a template patches its markers' range", () -> {
 			var doc = Dom.parse("<div id=d><?start name='a'?>old<?end?></div><template for=a><b>new</b></template>");
 			equals(doc.getElementById("d").innerHTML, "<b>new</b>");

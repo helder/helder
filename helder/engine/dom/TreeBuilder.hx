@@ -561,6 +561,10 @@ using StringTools;
 		return e;
 	}
 
+	// (a fragment's nodes are seen once it is whole, unless it has shadow roots)
+	inline function insertNode(node:Node, parent:Node, ref:Null<Node>)
+		if (target != null && !shadowRoots) Node.attach(node, parent, ref) else Node.insert(node, parent, ref);
+
 	// insert an element at the adjusted insertion location (place() already run, or over)
 	function insertAt(e:Element) {
 		var parent = locParent, ref = locRef;
@@ -568,7 +572,7 @@ using StringTools;
 		if (e.firstChild != null && Node.hostIncludingAncestor(e, parent)) return;
 		if (parent.nodeType == Node.DOCUMENT_NODE && (cast parent : Document).documentElement != null) return;
 		if (ref != null && ref.parentNode != parent) return;
-		Node.insert(e, parent, ref);
+		insertNode(e, parent, ref);
 	}
 
 	// insert a foreign element (an HTML one: insertHtml)
@@ -651,7 +655,7 @@ using StringTools;
 				textReferences) : new Text(parent.doc, textFrom == 0 && textTo == textS.length ? textS : textS.substring(textFrom, textTo));
 			t.start = textStart;
 			t.end = textEnd;
-			Node.insert(t, parent, ref);
+			insertNode(t, parent, ref);
 		}
 		textS = "";
 	}
@@ -663,7 +667,7 @@ using StringTools;
 		var c = new Comment(p.doc, data);
 		c.start = start;
 		c.end = end;
-		Node.insert(c, p, ref);
+		insertNode(c, p, ref);
 	}
 
 	function insertPi(target:String, data:String, start:Int, end:Int, ?parent:Node) {
@@ -673,7 +677,7 @@ using StringTools;
 		var pi = new ProcessingInstruction(p.doc, target, data);
 		pi.start = start;
 		pi.end = end;
-		Node.insert(pi, p, ref);
+		insertNode(pi, p, ref);
 	}
 
 	function addMissingAttrs(e:Element, t:Tag)

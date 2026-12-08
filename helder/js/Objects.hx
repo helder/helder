@@ -1,5 +1,6 @@
 package helder.js;
 
+import helder.js.Shapes;
 import helder.js.Values;
 import helder.js.Symbols.JsSymbol;
 import helder.js.Lib.*;
@@ -21,8 +22,33 @@ class Objects {
 
 	static var cleanObjProtoEpoch = -1;
 
+	// an object whose enumerable own properties are its slots, each a value
 	static function isPlainFast(o:JsObject):Bool
-		return o.form == Form.PLAIN && o.bits & JsObject.PROXY == 0 && o.layout == null && o.shape.plain && !o.shape.indexed();
+		return o.form == Form.PLAIN && o.bits & JsObject.PROXY == 0 && o.layout == null && copyShape(o.shape) != null;
+
+	// (the last frozen or sealed objects' shapes, and their copies')
+	static final frozenShapes = new haxe.ds.Vector<Shape>(16);
+	static final thawedShapes = new haxe.ds.Vector<Shape>(16);
+
+	// the shape of a copy of s's objects (its own, or a frozen one's keys
+	// writable again), null where an accessor, a hidden key, a symbol or an
+	// index makes a copy more than its slots. A dictionary's only if all its
+	// keys are frozen (Object.freeze makes one once the root has many
+	// children): it may have more, no other change
+	static function copyShape(s:Shape):Null<Shape> {
+		if (s.plain) return s.indexed() ? null : s;
+		var i = s.id & 15, n = s.keys.length;
+		if (frozenShapes[i] == s && thawedShapes[i].keys.length == n) return thawedShapes[i];
+		var frozen = Attr.READONLY | Attr.LOCKED;
+		for (j in 0...n) {
+			var k = s.keys[j], a = s.attrs[j];
+			if (a & ~frozen != 0 || s.dict && a != frozen || k == null || index(k) >= 0 || Symbols.isSymbolKey(k)) return null;
+		}
+		var copy = Shapes.replay(Shapes.object, s.keys, [for (_ in 0...n) 0]);
+		if (copy == null) return null;
+		frozenShapes[i] = s;
+		return thawedShapes[i] = copy;
+	}
 
 	static function cleanObjProto():Bool {
 		if (Shapes.epoch == cleanObjProtoEpoch) return true;
@@ -36,6 +62,71 @@ class Objects {
 		Shapes.watch(op, null);
 		cleanObjProtoEpoch = Shapes.epoch;
 		return true;
+	}
+
+	// the shapes last seen to let an object below them have any own property
+	// (a shape's attributes never change, a dictionary's do)
+	static final openShapes = new haxe.ds.Vector<Shape>(16);
+
+	static function openShape(s:Shape):Bool {
+		if (s.plain) return true;
+		if (s.dict) return false;
+		var i = s.id & 15;
+		if (openShapes[i] == s) return true;
+		for (j in 0...s.keys.length) if (s.attrs[j] & (Attr.ACCESSOR | Attr.READONLY) != 0 && s.keys[j] != "__proto__") return false;
+		openShapes[i] = s;
+		return true;
+	}
+
+	// an ordinary object that takes any new key but __proto__ as its own: no
+	// setter nor read-only property above it (Object.create(x), a class's instance)
+	static function takesKeys(o:JsObject):Bool {
+		if (o.form != Form.PLAIN || o.bits & (JsObject.PROXY | JsObject.NOT_EXTENSIBLE | JsObject.LOCKED) != 0 || o.layout != null) return false;
+		var p = o.proto;
+		while (p != null) {
+			if (p == ObjectProto) return cleanObjProto();
+			if (p.form != Form.PLAIN || p.bits & JsObject.PROXY != 0 || p.layout != null || !openShape(p.shape)) return false;
+			p = p.proto;
+		}
+		return true;
+	}
+
+	// Object.assign's one source
+	static function assign(target:JsObject, s:JsObject):Void {
+		if (!isPlainFast(s)) {
+			for (k in ownPropertyKeys(s)) if (liveOwn(s, k)) put(target, k, get(s, k));
+			return;
+		}
+		var from = s.shape, ks = from.keys;
+		if (ks.length == 0) return;
+		var fast = takesKeys(target);
+		if (fast && target.shape == Shapes.object && from.slotOf("__proto__") < 0) {
+			target.shape = copyShape(from);
+			target.copySlotsFrom(s);
+			if (target.watched) Shapes.epoch++;
+			return;
+		}
+		for (i in 0...ks.length) {
+			var k = ks[i];
+			// (a setter may have changed the source, or what is above the target)
+			if (s.shape != from) {
+				if (liveOwn(s, k)) put(target, k, get(s, k));
+				continue;
+			}
+			var v:Dynamic = s.getSlot(i);
+			if (!fast || k == "__proto__") {
+				put(target, k, v);
+				fast = false;
+				continue;
+			}
+			var ts = target.shape, ti = ts.slotOf(k);
+			if (ti < 0) target.add(k, v, 0, Shapes.KEYS, false);
+			else if (ts.attrs[ti] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) target.setSlot(ti, v);
+			else {
+				put(target, k, v);
+				fast = false;
+			}
+		}
 	}
 
 	static var hiddenEpoch = -1;
@@ -137,42 +228,9 @@ class Objects {
 		}));
 		Named.only("assign", method(c, "assign", 2, (_, a, _) -> {
 			var target = toObject(arg(a, 0));
-			var targetFast = target.form == Form.PLAIN && target.bits & (JsObject.PROXY | JsObject.NOT_EXTENSIBLE) == 0 && target.layout == null && target.proto == ObjectProto && cleanObjProto();
-			for (si in 1...a.length) {
-				var source:Dynamic = a[si];
-				if (source == null || source == undef()) continue;
-				var s = toObject(source);
-				if (targetFast && isPlainFast(s)) {
-					var ks = s.shape.keys;
-					var n = ks.length;
-					if (n == 0) continue;
-					if (target.shape == Shapes.object && s.shape.slotOf("__proto__") < 0) {
-						target.shape = s.shape;
-						target.copySlotsFrom(s);
-						if (target.watched) Shapes.epoch++;
-						continue;
-					}
-					for (i in 0...n) {
-						var k = ks[i];
-						var v:Dynamic = s.getSlot(i);
-						if (k == "__proto__") {
-							put(target, k, v);
-							continue;
-						}
-						var ts = target.shape;
-						var ti = ts.slotOf(k);
-						if (ti >= 0) {
-							if (ts.attrs[ti] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) target.setSlot(ti, v);
-							else put(target, k, v);
-						} else if (target.extensible) {
-							target.add(k, v, 0, Shapes.KEYS, false);
-						} else {
-							put(target, k, v);
-						}
-					}
-				} else {
-					for (k in ownPropertyKeys(s)) if (enumerableOwn(s, k)) put(target, k, get(s, k));
-				}
+			for (i in 1...a.length) {
+				var source:Dynamic = a[i];
+				if (source != null && source != undef()) assign(target, toObject(source));
 			}
 			return target;
 		}));

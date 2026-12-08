@@ -8,6 +8,13 @@ class JsDate extends JsObject {
 	override public function tag():String return "Date";
 }
 
+@:structInit private class OffsetBlock {
+	public final at:Float;
+	public final ms:Float;
+	public final same:Bool;
+	public var left:Int;
+}
+
 // Date: the specification's time arithmetic (exact in UTC); local time uses
 // the screen's zone (helder.core.Now: a scenario's), else the host's offset
 // for each instant.
@@ -89,8 +96,25 @@ class Dates {
 	static function timeClip(t:Float):Float return !Math.isFinite(t) || Math.abs(t) > 8.64e15 ? Math.NaN : Math.abs(t) < 1 ? 0 : trunc(t);
 
 	// (local time minus UTC, in ms, at UTC instant t: the screen's zone, else the system's)
-	static function offsetAt(t:Float):Float
-		return helder.core.Now.offset(t);
+	static function offsetAt(t:Float):Float {
+		if (helder.core.Now.zone != null || !(Math.abs(t) < 8.6e15)) return helder.core.Now.offset(t);
+		var at = Math.ffloor(t / BLOCK), k = Std.int(at % BLOCKS) & BLOCKS - 1, b = blocks[k];
+		if (b == null || b.at != at || b.left-- <= 0) {
+			var ms = systemOffset(at * BLOCK);
+			blocks[k] = b = {at: at, ms: ms, same: systemOffset(at * BLOCK + BLOCK - 1) == ms, left: 1000};
+		}
+		return b.same ? b.ms : helder.core.Now.system(t);
+	}
+
+	static function systemOffset(t:Float):Float return -Date.fromTime(t).getTimezoneOffset() * 60000.0;
+
+	// The system's offset in each 6.2 days, where it is one: no zone changes
+	// and changes back in less than 7 (tzdata's shortest: Gaza, Recife), so
+	// the same at both ends is the same between them. Asked again now and
+	// then, as the system's zone may change.
+	static inline var BLOCK = 536870912.0;
+	static inline var BLOCKS = 512;
+	static final blocks:Array<Null<OffsetBlock>> = [];
 
 	static function localTime(t:Float):Float return t + offsetAt(t);
 

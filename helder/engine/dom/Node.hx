@@ -687,23 +687,41 @@ class Node extends EventTarget {
 		}
 	}
 
+	// a new node without children into a tree the parser is making, no document's and no shadow root's:
+	// insert, without what only a connected or a known tree has (records, ranges, ids, slots, views)
+	static function attach(node:Node, parent:Node, child:Null<Node>) {
+		var document = parent.doc;
+		if (node.doc != document) {
+			insert(node, parent, child);
+			return;
+		}
+		link(node, parent, child);
+		document.version++;
+		if (document.selects > 0 && node.nodeType == ELEMENT_NODE) (cast node : Element).insertionSteps();
+	}
+
 	// the insertion steps, then the post-connection steps, of the inserted nodes and their descendants
 	static function steps(first:Node, last:Node, document:Document) {
 		document.depth++;
-		for (post in [false, true]) {
+		var post = false;
+		while (true) {
 			var n = first;
 			while (true) {
 				var d:Null<Node> = n;
 				while (d != null) {
 					if (d.nodeType == ELEMENT_NODE) {
 						var e:Element = cast d;
-						if (!post) e.insertionSteps() else if (e.get_isConnected()) e.postConnection();
+						if (!post) e.insertionSteps()
+						// (an option's and a selectedcontent's, which has no id, alone)
+						else if ((e.tag == Tags.OPTION || e.tag == Tags.OTHER) && e.get_isConnected()) e.postConnection();
 					}
 					d = following(d, n);
 				}
 				if (n == last || n.nextSibling == null) break;
 				n = n.nextSibling;
 			}
+			if (post || !first.get_isConnected()) break;
+			post = true;
 		}
 		document.depth--;
 		document.checkpoint();
