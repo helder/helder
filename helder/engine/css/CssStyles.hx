@@ -619,11 +619,25 @@ class CssStyles extends CssComputing {
 	public function selectors():Array<CssSelector>
 		return ruleSelectors;
 
+	// (the page's schemes, its first <meta name=color-scheme> with any; null: normal)
+	@:allow(helder.engine.css) override function pageScheme():Null<Array<CssTerm>> {
+		var head = document.head, m = head == null ? null : head.firstElementChild;
+		while (m != null) {
+			if (m.localName == "meta" && (m.getAttribute("name") ?? "").toLowerCase() == "color-scheme") {
+				var words = [for (w in ~/[\s,]+/g.split((m.getAttribute("content") ?? "").toLowerCase())) if (w == "light" || w == "dark") Keyword(w)];
+				if (words.length > 0) return words;
+			}
+			m = m.nextElementSibling;
+		}
+		return null;
+	}
+
 	// Whether these styles hold in another media context (a window
 	// resized): every media query the cascade read matches it as it
 	// matched this one's, and, at another size, no declaration has a
 	// viewport unit.
 	public function holds(other:CssMediaContext):Bool {
+		if (schemed && other.scheme != media.scheme) return false;
 		if (other.type != media.type || other.resolution != media.resolution || other.color != media.color) return false;
 		if (viewportUnits && (other.width != media.width || other.height != media.height)) return false;
 		for (q in queries) if (q.matches(other) != q.matches(media)) return false;
@@ -639,6 +653,7 @@ class CssStyles extends CssComputing {
 	// it can't be: another media type, the root's font size or line height
 	// changed (rem everywhere): a cascade of its own then.
 	public function resize(other:CssMediaContext, ?skip:Element->Bool):Null<Array<Element>> {
+		if (schemed && other.scheme != media.scheme) return null;
 		if (other.type != media.type || other.resolution != media.resolution || other.color != media.color || media.type == "print") return null;
 		// (the rules inside the queries that change: what they match is styled again)
 		var changed = new CssRuleIndex<Bool>(), n = 0;

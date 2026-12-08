@@ -35,6 +35,9 @@ class CssColors {
 	static final FUNCTIONS = ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color"];
 	static final SYSTEM = "accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext activeborder activecaption appworkspace background buttonhighlight buttonshadow captiontext inactiveborder inactivecaption inactivecaptiontext infobackground infotext menu menutext scrollbar threeddarkshadow threedface threedhighlight threedlightshadow threedshadow window windowframe windowtext".split(" ");
 
+	public static function functional(name:String):Bool
+		return FUNCTIONS.contains(name);
+
 	// A system colour as a light page's, as Chromium's light scheme has it:
 	// [r, g, b] 0 to 255, then alpha 0 to 1; null for another keyword.
 	public static function system(keyword:String):Null<Array<Float>>

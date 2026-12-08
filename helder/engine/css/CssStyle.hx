@@ -330,6 +330,10 @@ class CssStyle extends CssStyleGroups {
 		return cast most;
 	}
 
+	// its used colour scheme is dark
+	public function dark():Bool
+		return CssScheme.dark(terms(ColorScheme), styles.media.scheme == "dark");
+
 	// Whether its children may compute differently from another style in
 	// its place: an inherited group, a custom property or display (which
 	// blockifies flex and grid items) differs.

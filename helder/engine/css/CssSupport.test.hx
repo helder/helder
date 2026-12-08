@@ -27,19 +27,19 @@ function tests() {
 			equals(CssSupport.status("selector", "::slotted()").status, Planned);
 			equals(CssSupport.status("function", "oklch()").status, Supported);
 			equals(CssSupport.status("function", "color-mix()").status, Supported);
-			equals(CssSupport.status("function", "light-dark()").status, Planned);
+			equals(CssSupport.status("function", "contrast-color()").status, Planned);
 		});
 
 		test("the program's own CSS: an error at each use", () -> {
 			equals(check(".a { margin: 1px; -webkit-appearance: none }"), []);
-			var said = check(".a:hover { mask-border: path(); colr: red }\n@scope (.k) { p { opacity: 0 } }\n.b::slotted(p) { color: light-dark(red, blue) }");
+			var said = check(".a:hover { mask-border: path(); colr: red }\n@scope (.k) { p { opacity: 0 } }\n.b::slotted(p) { color: contrast-color(red) }");
 			equals(said.length, 6);
 			equals(said[0].substr(0, 33), "1:12 error mask-border: planned, ");
 			equals(said[1].substr(0, 24), "1:25 error path(): plann");
 			equals(said[2], "1:33 error colr: no such property");
 			equals(said[3].substr(0, 22), "2:1 error @scope: plan");
 			equals(said[4].substr(0, 26), "3:3 error ::slotted(): pla");
-			equals(said[5].substr(0, 28), "3:25 error light-dark(): pla");
+			equals(said[5].substr(0, 28), "3:25 error contrast-color():");
 		});
 
 		test("a package's CSS: a warning per feature, with its count", () -> {

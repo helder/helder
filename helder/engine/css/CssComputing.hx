@@ -35,6 +35,13 @@ class CssComputing {
 	// their values serialized, what a theme changed compares)
 	@:allow(helder.engine.css) @:allow(helder.core.css) var theme:Null<Map<String, Array<CssValue>>> = null;
 
+	// (a color-scheme of both schemes was read: the preferred one's)
+	@:allow(helder.engine.css) var schemed = false;
+
+	// (the page's own color-scheme, its <meta>'s; null: normal)
+	@:allow(helder.engine.css) function pageScheme():Null<Array<CssTerm>>
+		return null;
+
 	// What viewport units resolve against: the cascade's `viewport`, else
 	// on print the first page's area (its @page size less its margins),
 	// else the media's size.

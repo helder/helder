@@ -37,6 +37,7 @@
     "css-conditional-5": ["container", "container-name", "container-type"],
     "css-ui-4": ["cursor", "pointer-events", "user-select", "accent-color", "appearance"],
     "css-scrollbars-1": ["scrollbar-width", "scrollbar-color"],
+    "css-color-adjust-1": ["color-scheme"],
     "css-overflow-4": ["line-clamp", "max-lines", "block-ellipsis", "continue", "text-overflow"],
     "css-text-4": ["text-wrap", "text-wrap-style"],
     "css-text-decor-4": ["text-underline-offset"],
@@ -254,7 +255,7 @@
     "css-will-change-1": "will-change: the stacking context and containing block it makes, not yet",
     "css-image-animation-1": "image-animation: animated images play as they are",
     "css-anchor-position-1": "anchor positioning: not yet",
-    "css-color-adjust-1": "color-scheme and forced colors: not read yet",
+    "css-color-adjust-1": "forced colors and print-color-adjust: not read yet",
     "css-color-hdr-1": "HDR colour: not yet",
     "css-conditional-5": "Conditional 5's scroll-state queries: not yet",
     "css-overflow-5": "scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet",
@@ -362,10 +363,10 @@
     }
   },
   "functions": {
-    "supported": ["calc()", "inset()", "xywh()", "circle()", "ellipse()", "polygon()", "min()", "max()", "clamp()", "round()", "mod()", "rem()", "sin()", "cos()", "tan()", "asin()", "acos()", "atan()", "atan2()", "pow()", "sqrt()", "hypot()", "log()", "exp()", "abs()", "sign()", "rgb()", "rgba()", "hsl()", "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()", "linear-gradient()", "radial-gradient()", "conic-gradient()", "repeating-linear-gradient()", "repeating-radial-gradient()", "repeating-conic-gradient()", "image-set()", "url()", "src()", "var()", "env()", "attr()", "type()", "counter()", "counters()", "symbols()", "target-counter()", "target-counters()", "target-text()", "leader()", "string()", "running()", "element()", "content()", "blur()", "brightness()", "contrast()", "drop-shadow()", "grayscale()", "hue-rotate()", "invert()", "opacity()", "saturate()", "sepia()", "matrix()", "rotate()", "scale()", "scaleX()", "scaleY()", "skew()", "skewX()", "skewY()", "translate()", "translateX()", "translateY()", "matrix3d()", "translate3d()", "scale3d()", "rotateZ()", "cubic-bezier()", "steps()", "linear()", "minmax()", "repeat()", "fit-content()", "rect()", "palette-mix()", "color-mix()", "anchor()", "anchor-size()"],
+    "supported": ["calc()", "inset()", "xywh()", "circle()", "ellipse()", "polygon()", "min()", "max()", "clamp()", "round()", "mod()", "rem()", "sin()", "cos()", "tan()", "asin()", "acos()", "atan()", "atan2()", "pow()", "sqrt()", "hypot()", "log()", "exp()", "abs()", "sign()", "rgb()", "rgba()", "hsl()", "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()", "linear-gradient()", "radial-gradient()", "conic-gradient()", "repeating-linear-gradient()", "repeating-radial-gradient()", "repeating-conic-gradient()", "image-set()", "url()", "src()", "var()", "env()", "attr()", "type()", "counter()", "counters()", "symbols()", "target-counter()", "target-counters()", "target-text()", "leader()", "string()", "running()", "element()", "content()", "blur()", "brightness()", "contrast()", "drop-shadow()", "grayscale()", "hue-rotate()", "invert()", "opacity()", "saturate()", "sepia()", "matrix()", "rotate()", "scale()", "scaleX()", "scaleY()", "skew()", "skewX()", "skewY()", "translate()", "translateX()", "translateY()", "matrix3d()", "translate3d()", "scale3d()", "rotateZ()", "cubic-bezier()", "steps()", "linear()", "minmax()", "repeat()", "fit-content()", "rect()", "palette-mix()", "color-mix()", "light-dark()", "anchor()", "anchor-size()"],
     "planned": {
       "3D transforms: not yet": ["rotateX()", "rotateY()", "rotate3d()", "scaleZ()", "translateZ()", "perspective()"],
-      "Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet": ["light-dark()", "contrast-color()", "alpha()", "device-cmyk()", "hdr-color()", "ictcp()", "jzazbz()", "jzczhz()", "color-layers()", "color-interpolate()", "wcag2()", "dynamic-range-limit-mix()"],
+      "Color 5 (contrast-color(), alpha() and the rest): not yet": ["contrast-color()", "alpha()", "device-cmyk()", "hdr-color()", "ictcp()", "jzazbz()", "jzczhz()", "color-layers()", "color-interpolate()", "wcag2()", "dynamic-range-limit-mix()"],
       "Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet": ["if()", "ident()", "inherit()", "first-valid()", "random()", "random-item()", "sibling-count()", "sibling-index()", "progress()", "calc-size()", "calc-mix()", "calc-interpolate()", "interpolate()", "transform-mix()", "transform-interpolate()", "cycle()", "change()", "param()", "media()", "supports()"],
       "scroll- and pointer-driven animations and their triggers: after animations": ["scroll()", "view()", "click()", "dblclick()", "focusin()", "focusout()", "keypress()", "pointer()", "pointerdown()", "pointerenter()", "pointerleave()", "pointerup()", "input()"],
       "path() and shape(), motion paths: not yet": ["path()", "shape()", "ray()", "superellipse()"],

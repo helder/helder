@@ -4,11 +4,11 @@
   "sha256": "18b474d16c2686f3aa45fa535ab418f4079bf97e82a80c9d3ed1f83de7512c58",
   "license": "MIT",
   "counts": {
-    "properties": 376,
+    "properties": 377,
     "types": 332,
     "primitives": 22,
     "descriptors": 72,
-    "out": 457
+    "out": 456
   },
   "out": {
     "compat: vendor prefixes and WebKit's compat properties, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know": 63,
@@ -24,7 +24,7 @@
     "out: line grids: no browser ships them": 3,
     "planned: carets, resize handles and interest: not yet": 10,
     "planned: mask borders and SVG's clip-rule and mask-type: not yet": 9,
-    "planned: color-scheme and forced colors: not read yet": 4,
+    "planned: forced colors and print-color-adjust: not read yet": 3,
     "planned: SVG painting in CSS: inline SVG reads its attributes, not these": 8,
     "planned: SVG filter primitives' properties: not yet (filter is)": 4,
     "planned: multi-column layout: not yet": 3,

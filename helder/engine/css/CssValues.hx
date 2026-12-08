@@ -232,11 +232,13 @@ class CssValues {
 	}
 
 	// (var() or env() anywhere, attr() too where asked: the value is checked once substituted)
-	static function substitutes(values:Array<CssValue>, attr = false):Bool {
+	static function substitutes(values:Array<CssValue>, attr = false, inColor = false):Bool {
 		for (v in values) switch v {
 			case Function(name, inner, _, _):
 				var n = Css.lower(name);
-				if (n == "var" || n == "env" || attr && n == "attr" || substitutes(inner, attr)) return true;
+				// (light-dark() in another colour's function: that one read once it is one of its two, CssScheme)
+				if (n == "light-dark" && inColor || substitutes(inner, attr, n == "color-mix" || CssColors.functional(n))) return true;
+				if (n == "var" || n == "env" || attr && n == "attr") return true;
 			case Block(_, inner, _):
 				if (substitutes(inner, attr)) return true;
 			case _:

@@ -978,6 +978,12 @@ class ContentProcess {
 		#end
 	}
 
+	// (the canvas under a page is its color-scheme's, not the user's preference: a page that says nothing is a light one)
+	static function canvasOf(ps:PageSlot):Color {
+		var root = ps.page.document.documentElement, styles = ps.page.view.styles, s = root == null || styles == null ? null : styles.cached(root);
+		return Color.rgb(s != null && s.css != null && s.css.dark() ? helder.engine.css.CssScheme.CANVAS : 0xFFFFFF);
+	}
+
 	function renderPage(ps:PageSlot, force:Bool, ?now:Float):Bool {
 		if (!force && !ps.visible) return false;
 		// Don't emit blank placeholder frames while initial navigation is still fetching HTML/CSS
@@ -1006,7 +1012,7 @@ class ContentProcess {
 
 		var pw = Std.int(Math.max(1, Math.round(ps.width * ps.scale)));
 		var ph = Std.int(Math.max(1, Math.round(ps.height * ps.scale)));
-		var bg = ps.dark ? Color.rgb(0x14161A) : Color.rgb(0xFFFFFF);
+		var bg = canvasOf(ps);
 
 		#if !helder.soft
 		if (device != null && renderer != null) {
@@ -1106,7 +1112,7 @@ class ContentProcess {
 		ps.page.update();
 		var pw = Std.int(Math.max(1, Math.round(ps.width * ps.scale)));
 		var ph = Std.int(Math.max(1, Math.round(ps.height * ps.scale)));
-		var bg = ps.dark ? Color.rgb(0x14161A) : Color.rgb(0xFFFFFF);
+		var bg = canvasOf(ps);
 		soft.scale = ps.scale;
 		soft.begin(pw, ph, bg);
 		@:privateAccess ps.page.stale = true;

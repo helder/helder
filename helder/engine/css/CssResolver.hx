@@ -232,6 +232,7 @@ class CssResolver {
 				// (invalid at computed-value time: as unset)
 				if (v == null) return defaulted(p);
 				// (a logical longhand's value read as it was declared)
+				if (rereader != null) v = CssScheme.values(v, dark);
 				var spec = rereader == null ? null : rereader(c.d.property, c.d.shorthand, v);
 				switch spec {
 					case null: defaulted(p);
@@ -320,10 +321,20 @@ class CssResolver {
 	function initial(p:CssProperty):Array<CssTerm> {
 		var t = styles.initialTerms(p);
 		if (t == null) return [];
+		// (the text's, a dark page's: CanvasText)
+		if (p == Color && parent == null && dark()) return [Color({space: "rgb", c: [255, 255, 255], alpha: 1})];
 		return special(p, t) ?? #if macro null #else CssInitial.computed(CssProperties.name(p)) #end ?? compute(p, t);
 	}
 
+	// (the element's used colour scheme: the styles made again where the user's preference, read for it, changes)
+	function dark():Bool {
+		var t = get(ColorScheme);
+		if (t.length > 1) styles.schemed = true;
+		return CssScheme.dark(t, styles.media.scheme == "dark");
+	}
+
 	function compute(p:CssProperty, t:Array<CssTerm>):Array<CssTerm> {
+		if (CssScheme.reads(t)) t = CssScheme.terms(t, dark());
 		var s = special(p, t);
 		if (s != null) return s;
 		var c = computing;
@@ -351,6 +362,8 @@ class CssResolver {
 
 	// (computed values that read the parent's or another property's: null for the rest)
 	function special(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
+		// (normal at the root: the page's own, its <meta name=color-scheme>'s, HTML §4.2.5.1)
+		if (p == ColorScheme && parent == null && t.length == 1 && t[0].match(Keyword("normal"))) return styles.pageScheme();
 		// (visible beside a scrolling axis computes to auto, Overflow 3 §3; browsers keep clip)
 		if ((p == OverflowX || p == OverflowY) && !pairing && t.length == 1 && t[0].match(Keyword("visible"))) {
 			// (the other axis's own value, before its pairing)
@@ -408,7 +421,7 @@ class CssResolver {
 	// closed world's sheets keep, computed when the program is built; null
 	// for the rest.
 	public static function contextFree(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
-		if (fromParent(p, t, _ -> []) != null) return null;
+		if (fromParent(p, t, _ -> []) != null || CssScheme.reads(t)) return null;
 		if (p == Color && Lambda.exists(t, x -> switch x {
 			case Color(c): CssColors.deferred(c);
 			case _: false;
