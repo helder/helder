@@ -889,6 +889,53 @@ function tests() {
 			"), "  0,255,0,255 255,0,0,255 error 0");
 		});
 
+		test("many draws of one program into the drawing buffer", () -> {
+			boot();
+			equals(gl2("
+				const p = program('uniform float x; uniform mat3 turn[2]; void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1);'
+					+ 'gl_Position = vec4((turn[1] * vec3(x + p.x / 2., p.y * 2. - 1., 1)).xy, 0, 1); }', 'uniform vec3 c; out vec4 color; void main() { color = vec4(c, 1); }');
+				gl.enable(gl.DEPTH_TEST);
+				gl.uniformMatrix3fv(gl.getUniformLocation(p, 'turn[1]'), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+				for (let i = 0; i < 4; i++) {
+					gl.uniform1f(gl.getUniformLocation(p, 'x'), i / 2 - 1);
+					gl.uniform3f(gl.getUniformLocation(p, 'c'), i & 1, i >> 1, 1);
+					gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				}
+				out.push(px(0), px(1), px(2), px(3));
+			"), "0,0,255,255 255,0,255,255 0,255,255,255 255,255,255,255 error 0");
+		});
+
+		test("a page drawn by the CPU shows every draw of a frame, a read between them ends none", () -> {
+			var page = new Page(8, 4, null, null, @:privateAccess helder.engine.ui.HtmlOpen.cascade);
+			Seed.libInit();
+			Groups.installEvery();
+			Eval.install();
+			Dom.adopt(page.document);
+			page.document.body.innerHTML = '<canvas id=c width=8 height=4 style="position:fixed;top:0;left:0"></canvas>';
+			runJs("
+				const gl = document.getElementById('c').getContext('webgl2', {antialias: false});
+				gl.enable(gl.SCISSOR_TEST);
+				window.fill = (x, r, g) => {
+					gl.scissor(x, 0, 2, 4);
+					gl.clearColor(r, g, 0, 1);
+					gl.clear(gl.COLOR_BUFFER_BIT);
+				};
+			");
+			function shown():Array<String> {
+				page.update();
+				var c = new helder.engine.ui.draw.soft.SoftCanvas(), px = haxe.io.Bytes.alloc(8 * 4 * 4);
+				c.begin(8, 4, helder.core.Color.WHITE);
+				page.paint(c);
+				c.readPixels(px);
+				return [for (x in [1, 3, 5]) StringTools.hex(px.getInt32((2 * 8 + x) * 4), 8)];
+			}
+			Eval.run("fill(0, 1, 0); document.getElementById('c').toDataURL(); fill(2, 0, 1)");
+			var first = shown();
+			Eval.run("fill(4, 1, 0)");
+			equals([first, shown()].map(p -> p.join(" ")), ["FF0000FF FF00FF00 FFFFFFFF", "FFFFFFFF FFFFFFFF FF0000FF"]);
+			WebGl.release();
+		});
+
 		test("gl_DepthRange", () -> {
 			boot();
 			equals(gl2("

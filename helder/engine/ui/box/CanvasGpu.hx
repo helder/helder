@@ -48,7 +48,10 @@ class CanvasGpu {
 		var r = Renderer.of(ui.canvas);
 		if (shown != null) {
 			if (shown.texture == null) return true;
-			if (g == null || r == null || r.device != shown.device) return read(b, shown.bitmap() ?? shown.read());
+			if (g == null || r == null || r.device != shown.device) {
+				shown.prepare();
+				return read(b, shown.bitmap() ?? shown.read());
+			}
 			r.beforePass(_ -> shown.prepare());
 			fit(g, b, shown.width, shown.height, x0, y0, bw, bh, (x, y, w, h) -> {
 				// (over black a premultiplied colour is as it is, whatever its alpha)

@@ -432,6 +432,8 @@ class WebGlContext extends TextureSurface {
 	final scratch = new Map<String, GlImage>();
 	var scratchIndices = 0;
 	var picture:Null<Bitmap> = null;
+	// whether the texture shown has every draw
+	var fresh = false;
 	var destroyed = false;
 
 	static inline var INVALID_ENUM = 0x0500;
@@ -528,24 +530,31 @@ class WebGlContext extends TextureSurface {
 
 	function touched() {
 		if (++draws & 2047 == 0) driver.flush();
-		if (drawTo != null || dirty) return;
+		if (drawTo != null) return;
+		fresh = false;
+		picture = null;
+		if (dirty) return;
 		dirty = true;
 		show(gfx, shownTexture, color.width, color.height);
-		picture = null;
 		canvas.drawn = false;
 		canvas.draw();
 	}
 
-	// (before the page's pass, or a read of the canvas) the drawing buffer as the page shows it
-	override function prepare() {
-		if (destroyed) return;
-		if (dirty && shownId != 0) {
-			dirty = false;
+	// the drawing buffer into the texture shown, the right way up
+	function present() {
+		if (!fresh && dirty && shownId != 0)
 			copy(single(color.at(), color), color.width, color.height, [0, 0, color.width, color.height],
 				new GlTarget([{texture: shownId, format: GlFormat.of(0x8058)}], null, color.width, color.height, 1), [0, color.height, color.width, 0], false, !premultiplied);
-			if (!preserve) stale = true;
-		}
+		fresh = true;
 		driver.flush();
+	}
+
+	// (the page takes the frame: the next draw starts with an empty buffer)
+	override function prepare() {
+		if (destroyed) return;
+		present();
+		if (dirty && !preserve) stale = true;
+		dirty = false;
 	}
 
 	override function sized(w:Int, h:Int) {
@@ -554,15 +563,12 @@ class WebGlContext extends TextureSurface {
 		defaultTarget = null;
 	}
 
-	override function bitmap():Null<Bitmap> {
-		if (shared) return null;
-		if (texture != null && (dirty || picture == null)) picture = read();
-		return picture;
-	}
-
+	// (a script's toDataURL or drawImage: the frame goes on)
 	override function read():Null<Bitmap> {
-		prepare();
-		return super.read();
+		if (destroyed) return null;
+		present();
+		if (picture == null) picture = super.read();
+		return picture;
 	}
 
 	public function destroy() {
