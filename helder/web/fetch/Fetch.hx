@@ -242,7 +242,9 @@ class Fetch {
 			var finalUrl = reply.url != "" ? reply.url : currentUrl;
 			var wasRedirected = redirected || reply.redirected;
 			var resBody = (method == "HEAD" || Response.isNullBodyStatus(reply.status)) ? null : reply.body;
-			if (resBody != null && validContentLength != null && resBody.length > validContentLength) {
+			// an encoded body's length is what was sent, not what it decodes to
+			var encoded = findHeaderValue(reply.headerList, "content-encoding") != null;
+			if (resBody != null && !encoded && validContentLength != null && resBody.length > validContentLength) {
 				var sliced = Bytes.alloc(validContentLength);
 				if (validContentLength > 0) sliced.blit(0, resBody, 0, validContentLength);
 				resBody = sliced;

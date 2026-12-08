@@ -794,7 +794,8 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			var resHeaders = corsMode ? Fetch.filterCorsResponseHeaders(reply.headerList, credsMode) : Headers.fromPairs(reply.headerList, Immutable);
 			var finalUrl = reply.url != "" ? stripFragment(reply.url) : stripCredentials(current).href(true);
 			var resBody = (curMethod == "HEAD" || Response.isNullBodyStatus(reply.status)) ? Bytes.alloc(0) : reply.body;
-			var clHeader = resHeaders.get("content-length");
+			var encoded = [for (h in reply.headerList) if (h[0].toLowerCase() == "content-encoding") h].length > 0;
+			var clHeader = encoded ? null : resHeaders.get("content-length");
 			var contentLength:Null<Int> = null;
 			if (clHeader != null) {
 				var parsedCl = Std.parseInt(StringTools.trim(clHeader));

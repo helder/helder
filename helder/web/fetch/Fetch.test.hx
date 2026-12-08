@@ -3,6 +3,7 @@ package helder.web.fetch;
 import haxe.io.Bytes;
 import helder.core.async.Async;
 import helder.core.async.Server;
+import helder.core.compress.Deflate;
 import helder.engine.dom.AbortController;
 import helder.tools.test.Test;
 import helder.web.async.http.Http as HttpServer;
@@ -215,6 +216,7 @@ function tests() {
 		#if (hxmc.target != "wasm32-wasi")
 		test("HTTP GET, POST, custom headers, status codes, multi Set-Cookie, redirects, and AbortSignal", () -> {
 			var summary = Async.run(task -> {
+				var long = StringTools.lpad("", "helder ", 700);
 				var server = Server.listen("127.0.0.1", 0);
 				var base = 'http://127.0.0.1:${server.port}';
 				var serving = task.async(_ -> HttpServer.serve(server, req -> {
@@ -239,6 +241,10 @@ function tests() {
 							req.socket.writeString("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nSet-Cookie: a=1; Path=/\r\nSet-Cookie: b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT; HttpOnly\r\nConnection: close\r\n\r\nok");
 							req.socket.close();
 							null;
+						case "/deflate":
+							var res = new ServerResponse(200, Deflate.zlib(Bytes.ofString(long)));
+							res.headers.set("content-encoding", "deflate");
+							res;
 						case "/not-found":
 							ServerResponse.text("missing", 404);
 						case "/redir-302":
@@ -286,6 +292,9 @@ function tests() {
 				equals(cookies[0], "a=1; Path=/");
 				equals(cookies[1], "b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT; HttpOnly");
 				equals(rc.text().await(), "ok");
+
+				// a compressed body is longer than its Content-Length
+				equals(Fetch.fetch('$base/deflate').await().text().await(), long);
 
 				// 404 is a resolved response with ok == false
 				var r404 = Fetch.fetch('$base/not-found').await();
