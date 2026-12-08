@@ -936,6 +936,27 @@ function tests() {
 			WebGl.release();
 		});
 
+		test("a texture of an image a script loads", () -> {
+			boot();
+			helder.js.eval.Scripts.installDynamic();
+			runJs("
+				const image = new Image();
+				image.onload = () => {
+					const gl = document.createElement('canvas').getContext('webgl2'), px = new Uint8Array(4);
+					gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+					gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+					gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+					gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
+					gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+					__out = [image.complete, image.naturalWidth, image.naturalHeight, px.join()].join(' ');
+				};
+				image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"2\"><rect width=\"4\" height=\"2\" fill=\"lime\"/></svg>');
+			");
+			helder.js.Promises.drain();
+			equals(Seed.text(Eval.run("__out")), "true 4 2 0,255,0,255");
+			WebGl.release();
+		});
+
 		test("gl_DepthRange", () -> {
 			boot();
 			equals(gl2("
