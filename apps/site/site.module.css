@@ -135,15 +135,15 @@ body {
 }
 
 .hero h1 {
-  max-width: 20em;
-  font-size: clamp(30px, 3.9vw, 60px);
+  font-size: clamp(24px, 2.5vw, 36px);
   font-weight: 500;
-  line-height: 1.14;
+  line-height: 1.25;
   text-wrap: balance;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.025em;
 }
 
 .hero h1 span {
+  display: block;
   color: rgba(23, 18, 29, 0.5);
 }
 
@@ -169,6 +169,7 @@ body {
 
 .page .parts p {
   max-width: 340px;
+  text-wrap: balance;
   margin: 4px 0 20px;
   color: var(--soft);
 }
