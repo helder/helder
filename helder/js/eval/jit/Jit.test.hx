@@ -1867,5 +1867,190 @@ function tests() {
 			Jit.enabled = enabled;
 			equals(Std.string(Eval.script(script)), expected);
 		});
+
+		test("SlotsJit differential parity: objects, overflow, poly ICs, proto methods, direct calls, OSR, TypedArrays, class ctors, exceptions", () -> {
+			Eval.install();
+			helder.js.TypedArrays.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevTier2 = Jit.enableTier2;
+			var prevThreshold = Jit.threshold;
+			var prevSlotsThreshold = SlotsJit.threshold;
+			var prevOsr = Jit.osrThreshold;
+			var script = "
+				(function() {
+					const GLOBAL_BIAS = 17;
+					class Box {
+						constructor(a, b, c, d, e, f) {
+							this.a = a; this.b = b; this.c = c;
+							this.d = d; this.e = e; this.f = f;
+						}
+						sum() { return this.a + this.b + this.c + this.d + this.e + this.f; }
+						bump(dx) {
+							this.a = this.a + dx;
+							this.e = this.e + 0.5;
+							this.f = (this.f + 1) % 7;
+							return this.sum();
+						}
+					}
+					function polyReadWrite(o, v) {
+						let r = o.x + (o.y === undefined ? 0 : o.y);
+						o.x = v;
+						return r + o.x;
+					}
+					function nestedCall(n, box) {
+						if (n <= 0) return box.sum() + GLOBAL_BIAS;
+						return nestedCall(n - 1, box) + (n % 3);
+					}
+					function checkBool(a, b) {
+						let ok = a !== b;
+						return ok && !(!a) ? 1 : 0;
+					}
+					function maybeThrow(depth) {
+						if (depth <= 0) throw new RangeError('sj-boom');
+						return maybeThrow(depth - 1) + 1;
+					}
+					// Single-call OSR loop with objects, TypedArrays, Uint32 bitwise, and -0.0
+					let bx = new Box(1, 2, 3, 4, 5.25, 6);
+					let u32 = new Uint32Array(16);
+					let f64 = new Float64Array(16);
+					let objs = [];
+					let total = 0;
+					for (let i = 0; i < 80; i++) {
+						total += bx.bump(i & 3);
+						let s1 = { x: i, y: 2 };
+						let s2 = { z: 9, x: i + 1, y: 3 };
+						let s3 = { w: 1, z: 2, x: i + 2 };
+						total += polyReadWrite(s1, i * 0.5) + polyReadWrite(s2, -0.0) + polyReadWrite(s3, i);
+						u32[i & 15] = ((i * 2654435761) ^ 0xbb67ae85) >>> 0;
+						f64[i & 15] = i * 1.125;
+						objs[i & 7] = s1;
+						total += checkBool(i, 50);
+					}
+					let negZeroOk = Object.is((function(o) { o.x = -0.0; return o.x; })({ x: 1 }), -0.0);
+					let ctorErr = '';
+					try { Box(1, 2, 3, 4, 5, 6); } catch (e) { ctorErr = e.name; }
+					let throwErr = '';
+					try { maybeThrow(8); } catch (e) { throwErr = e.name + ':' + e.message; }
+					let u32Sum = 0;
+					for (let i = 0; i < 16; i++) u32Sum = (u32Sum + u32[i]) >>> 0;
+					return [
+						Math.round(total * 100),
+						Math.round(nestedCall(10, bx) * 100),
+						u32Sum,
+						Math.round(f64[11] * 1000),
+						objs[3].x,
+						negZeroOk,
+						ctorErr,
+						throwErr
+					].join('|');
+				})()
+			";
+			try {
+				Jit.enabled = false;
+				var expected = Std.string(Eval.script(script));
+
+				Jit.enabled = true;
+				Jit.enableTier1B = false;
+				Jit.enableTier2 = false;
+				Jit.threshold = 4;
+				SlotsJit.threshold = 6;
+				Jit.osrThreshold = 16;
+				var beforeSj = SlotsJit.compiledCount;
+				var actual = Std.string(Eval.script(script));
+
+				equals(actual, expected);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable() && JitMem.isArm64()) {
+					equals(SlotsJit.compiledCount > beforeSj, true);
+				}
+				#end
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.enableTier2 = prevTier2;
+				Jit.threshold = prevThreshold;
+				SlotsJit.threshold = prevSlotsThreshold;
+				Jit.osrThreshold = prevOsr;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.enableTier2 = prevTier2;
+			Jit.threshold = prevThreshold;
+			SlotsJit.threshold = prevSlotsThreshold;
+			Jit.osrThreshold = prevOsr;
+		});
+
+		test("SlotsJit GC safety: forced NativeGc.collect during nested direct calls and old->young field/array writes", () -> {
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevTier2 = Jit.enableTier2;
+			var prevThreshold = Jit.threshold;
+			var prevSlotsThreshold = SlotsJit.threshold;
+			try {
+				var gcCalls = 0;
+				var forceGcFn = Builtins.nativeFunction("__sjForceGc", 1, (_, args, _) -> {
+					gcCalls++;
+					var junk = [for (i in 0...32) 'sj-junk-${gcCalls}-${i}'];
+					hxmc.NativeGc.collect(true);
+					return ((args.length > 0 && Std.isOfType(args[0], Float)) ? (args[0] : Float) + 1.0 : 1.0 : Dynamic);
+				});
+				helder.js.eval.Run.currentGlobal().setOwn("__sjForceGc", forceGcFn, 0);
+
+				Jit.enabled = true;
+				Jit.enableTier1B = false;
+				Jit.enableTier2 = false;
+				Jit.threshold = 4;
+				SlotsJit.threshold = 4;
+				var beforeSj = SlotsJit.compiledCount;
+				var res = Std.string(Eval.script("
+					(function() {
+						let oldHolder = { a: 0, b: 0, c: 0, d: 0, ovf: null, numOvf: 0 };
+						let oldArr = [null, null, null, null];
+						function leaf(holder, arr, tag, i) {
+							let v = __sjForceGc(i);
+							// Old->young ref writes + boxed float writes to inline & overflow slots
+							let fresh = { v: v, label: tag };
+							holder.a = fresh;
+							holder.ovf = fresh;
+							holder.numOvf = holder.numOvf + v + 0.25;
+							arr[i & 3] = fresh;
+							return fresh.label + ':' + fresh.v;
+						}
+						function driver(holder, arr, n) {
+							let last = '';
+							for (let i = 0; i < n; i++) {
+								last = leaf(holder, arr, 'k' + i, i);
+							}
+							return last + '|' + holder.ovf.v + '|' + arr[0].v + '|' + holder.numOvf;
+						}
+						let r = '';
+						for (let k = 0; k < 10; k++) r = driver(oldHolder, oldArr, 5);
+						return r;
+					})()
+				"));
+				equals(SlotsJit.compiledCount > beforeSj, true);
+				equals(gcCalls, 50);
+				// sum(1..5) = 15 per driver * 10 = 150; + 50 * 0.25 = 12.5 => 162.5
+				equals(res, "k4:5|5|5|162.5");
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.enableTier2 = prevTier2;
+				Jit.threshold = prevThreshold;
+				SlotsJit.threshold = prevSlotsThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.enableTier2 = prevTier2;
+			Jit.threshold = prevThreshold;
+			SlotsJit.threshold = prevSlotsThreshold;
+			#end
+		});
 	});
 }

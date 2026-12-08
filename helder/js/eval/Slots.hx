@@ -15,6 +15,9 @@ import hxmc.unsafe.Ptr;
 abstract Refs(Ptr) {
 	@:hxmc.unsafe public inline function new(p:Ptr) this = p;
 
+	@:hxmc.unsafe public inline function ptr(i:Int):Ptr
+		return this.add(i << 3);
+
 	@:hxmc.unsafe @:arrayAccess inline function get(i:Int):Dynamic
 		return Mem.getRefAt(this, 0, i);
 
@@ -65,6 +68,9 @@ class Slots {
 	public static final nums:Nums = new Nums(LibC.malloc(MAX * 8));
 	public static final tags:Tags = new Tags(LibC.malloc(MAX));
 	// (the index the segment ends before: 0 where no code runs)
+	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+	@:hxmc.export("helder_slots_end")
+	#end
 	public static var end = 0;
 
 	// Runs f with room for n slots from `top` on. The shadow stack's top is

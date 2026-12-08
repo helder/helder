@@ -282,7 +282,39 @@ class Jit {
 				b.jitState = 4; // Warm up in interpreter to collect IC & callee feedback for Tier 2
 				return;
 			}
+			#if (!hxmc.target || hxmc.target == "macos-arm64")
+			if (SlotsJit.enabled) {
+				if (b.jitHits < SlotsJit.threshold) {
+					b.jitState = 6;
+					return;
+				}
+				var sj = SlotsJit.compile(b);
+				if (sj != null) {
+					b.jitEntry = sj;
+					b.jitState = 5;
+					return;
+				}
+			}
+			#end
 			b.jitState = -1;
+		} else if (state == 6) {
+			#if (!hxmc.target || hxmc.target == "macos-arm64")
+			if (!SlotsJit.enabled) {
+				b.jitState = -1;
+				return;
+			}
+			b.jitHits++;
+			if (b.jitHits < SlotsJit.threshold) return;
+			var sj = SlotsJit.compile(b);
+			if (sj != null) {
+				b.jitEntry = sj;
+				b.jitState = 5;
+			} else {
+				b.jitState = -1;
+			}
+			#else
+			b.jitState = -1;
+			#end
 		} else if (state == 4) {
 			if (!enableTier2) {
 				b.jitState = -1;
@@ -303,7 +335,28 @@ class Jit {
 	public static function tryRun(b:Code, fromN:Nums, fromT:Tags, at:Int, argc:Int, ?refs:Vector<Ref>):Bool {
 		if (!enabled || inUse) return false;
 		var state = b.jitState;
-		if (state < 0 || state == 2) return false;
+		if (state < 0 || state == 2 || state == 5) return false;
+		if (state == 6) {
+			#if (!hxmc.target || hxmc.target == "macos-arm64")
+			if (!SlotsJit.enabled) {
+				b.jitState = -1;
+				return false;
+			}
+			b.jitHits++;
+			if (b.jitHits >= SlotsJit.threshold) {
+				var sj = SlotsJit.compile(b);
+				if (sj != null) {
+					b.jitEntry = sj;
+					b.jitState = 5;
+				} else {
+					b.jitState = -1;
+				}
+			}
+			#else
+			b.jitState = -1;
+			#end
+			return false;
+		}
 		if (state == 4) {
 			if (!enableTier2) {
 				b.jitState = -1;
@@ -341,6 +394,20 @@ class Jit {
 				b.jitState = 4;
 				return false;
 			} else {
+				#if (!hxmc.target || hxmc.target == "macos-arm64")
+				if (SlotsJit.enabled) {
+					if (b.jitHits < SlotsJit.threshold) {
+						b.jitState = 6;
+						return false;
+					}
+					var sj = SlotsJit.compile(b);
+					if (sj != null) {
+						b.jitEntry = sj;
+						b.jitState = 5;
+						return false;
+					}
+				}
+				#end
 				b.jitState = -1;
 				return false;
 			}
@@ -424,7 +491,28 @@ class Jit {
 	public static function tryRunArgs(b:Code, args:Array<Dynamic>):Bool {
 		if (!enabled || inUse) return false;
 		var state = b.jitState;
-		if (state < 0 || state == 2) return false;
+		if (state < 0 || state == 2 || state == 5) return false;
+		if (state == 6) {
+			#if (!hxmc.target || hxmc.target == "macos-arm64")
+			if (!SlotsJit.enabled) {
+				b.jitState = -1;
+				return false;
+			}
+			b.jitHits++;
+			if (b.jitHits >= SlotsJit.threshold) {
+				var sj = SlotsJit.compile(b);
+				if (sj != null) {
+					b.jitEntry = sj;
+					b.jitState = 5;
+				} else {
+					b.jitState = -1;
+				}
+			}
+			#else
+			b.jitState = -1;
+			#end
+			return false;
+		}
 		if (state == 4) {
 			if (!enableTier2) {
 				b.jitState = -1;
@@ -462,6 +550,20 @@ class Jit {
 				b.jitState = 4;
 				return false;
 			} else {
+				#if (!hxmc.target || hxmc.target == "macos-arm64")
+				if (SlotsJit.enabled) {
+					if (b.jitHits < SlotsJit.threshold) {
+						b.jitState = 6;
+						return false;
+					}
+					var sj = SlotsJit.compile(b);
+					if (sj != null) {
+						b.jitEntry = sj;
+						b.jitState = 5;
+						return false;
+					}
+				}
+				#end
 				b.jitState = -1;
 				return false;
 			}
@@ -6107,6 +6209,25 @@ class Jit {
 					slot = new JitOsrSlot(entryPc, 2, gen.entry, gen.consts, b.localCount);
 				}
 			}
+			#if (!hxmc.target || hxmc.target == "macos-arm64")
+			if (slot == null && !enableTier1B && !enableTier2 && SlotsJit.enabled && sp == f.stackBase) {
+				var comp:helder.js.eval.jit.SlotsJit.SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
+				if (comp == null && (b.jitState == 0 || b.jitState == 6 || b.jitState == -1)) {
+					comp = SlotsJit.compile(b);
+					if (comp != null) {
+						b.jitEntry = comp;
+						b.jitState = 5;
+					}
+				}
+				if (comp != null) {
+					var osrEntry:Ptr = comp.findOsr(entryPc);
+					if (!osrEntry.isNull()) {
+						osrCompiledCount++;
+						slot = new JitOsrSlot(entryPc, 5, osrEntry, Ptr.nil(), b.localCount);
+					}
+				}
+			}
+			#end
 			if (slot == null) {
 				slot = new JitOsrSlot(entryPc, enableTier1B ? -1 : 0, Ptr.nil(), Ptr.nil(), b.localCount);
 			}
@@ -6135,6 +6256,23 @@ class Jit {
 			b.osrHits = 0;
 			return 0;
 		}
+		#if (!hxmc.target || hxmc.target == "macos-arm64")
+		if (slot.tier == 5) {
+			if (sp != f.stackBase || !SlotsJit.enabled) {
+				b.osrHits = 0;
+				return 0;
+			}
+			osrEntryCount++;
+			if (SlotsJit.runAt(f, slot.entry)) {
+				outIsNum = SlotsJit.outIsNum;
+				outNum = SlotsJit.outNum;
+				outVal = SlotsJit.outVal;
+				return 1;
+			}
+			b.osrHits = 0;
+			return 0;
+		}
+		#end
 		var res = slot.tier == 1 ? runOsrTier1A(f, slot, sp) : #if helder.release 0 #else runOsrGeneral(f, slot, sp) #end;
 		if (res == 0 || (res == 2 && (slot.maxLoopPc < 0 || f.pc <= slot.maxLoopPc))) {
 			b.osrHits = 0;

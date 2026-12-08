@@ -11,6 +11,8 @@ class Arm64 {
 	public static inline var X3 = 3;
 	public static inline var X4 = 4;
 	public static inline var X5 = 5;
+	public static inline var X6 = 6;
+	public static inline var X7 = 7;
 	public static inline var X8 = 8;
 	public static inline var X9 = 9;
 	public static inline var X10 = 10;
@@ -19,6 +21,8 @@ class Arm64 {
 	public static inline var X13 = 13;
 	public static inline var X14 = 14;
 	public static inline var X15 = 15;
+	public static inline var X16 = 16;
+	public static inline var X17 = 17;
 	public static inline var X19 = 19;
 	public static inline var X20 = 20;
 	public static inline var X21 = 21;
@@ -198,11 +202,74 @@ class Arm64 {
 		emit(0xD63F0000 | ((rn & 31) << 5));
 	}
 
+	// BR Xn (branch to register, for tail calls)
+	public function br(rn:Int):Void {
+		emit(0xD61F0000 | ((rn & 31) << 5));
+	}
+
 	// ---- Integer moves & ALU ----
 
 	// MOV Xd, Xm  (ORR Xd, XZR, Xm)
 	public function movX(rd:Int, rm:Int):Void {
 		emit(0xAA0003E0 | ((rm & 31) << 16) | (rd & 31));
+	}
+
+	// MOV Wd, Wm (zero-extends 32-bit Wm to 64-bit Xd)
+	public function movW(rd:Int, rm:Int):Void {
+		emit(0x2A0003E0 | ((rm & 31) << 16) | (rd & 31));
+	}
+
+	// SXTW Xd, Wn (sign-extend 32-bit Wn to 64-bit Xd)
+	public function sxtw(rd:Int, rn:Int):Void {
+		emit(0x93407C00 | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// SUB Xd, Xn, Xm (64-bit register subtract)
+	public function subX(rd:Int, rn:Int, rm:Int):Void {
+		emit(0xCB000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// LSL Xd, Xn, #shift (1..63)
+	public function lslXImm(rd:Int, rn:Int, shift:Int):Void {
+		if (shift <= 0 || shift > 63) {
+			failed = true;
+			return;
+		}
+		var immr = (64 - shift) & 63;
+		var imms = 63 - shift;
+		emit(0xD3400000 | (immr << 16) | (imms << 10) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// LSR Wd, Wn, #shift (1..31) (UBFM Wd, Wn, #shift, #31)
+	public function lsrWImm(rd:Int, rn:Int, shift:Int):Void {
+		if (shift <= 0 || shift > 31) {
+			failed = true;
+			return;
+		}
+		emit(0x53007C00 | ((shift & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ASR Xd, Xn, #shift (1..63) (SBFM Xd, Xn, #shift, #63)
+	public function asrXImm(rd:Int, rn:Int, shift:Int):Void {
+		if (shift <= 0 || shift > 63) {
+			failed = true;
+			return;
+		}
+		emit(0x9340FC00 | ((shift & 63) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ADD Wd, Wn, Wm
+	public function addW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x0B000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ADD Wd, Wn, #imm12
+	public function addWImm(rd:Int, rn:Int, imm12:Int):Void {
+		if (imm12 < 0 || imm12 > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0x11000000 | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5) | (rd & 31));
 	}
 
 	// MOVZ Xd, #imm16, LSL #(shift16 * 16)
@@ -445,6 +512,81 @@ class Arm64 {
 		emit(0xFC207800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
 	}
 
+	// LDR Wt, [Xn, #uimm12 * 4] (32-bit unsigned scaled offset, index in 4-byte words)
+	public function ldrW(rt:Int, rn:Int, wordIndex:Int):Void {
+		if (wordIndex < 0 || wordIndex > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xB9400000 | ((wordIndex & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// STR Wt, [Xn, #uimm12 * 4] (32-bit unsigned scaled offset, index in 4-byte words)
+	public function strW(rt:Int, rn:Int, wordIndex:Int):Void {
+		if (wordIndex < 0 || wordIndex > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xB9000000 | ((wordIndex & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// LDURH Wt, [Xn, #simm9] (unsigned 16-bit load with signed 9-bit byte offset, e.g. -8 for hxmc typeIndex)
+	public function ldurH(rt:Int, rn:Int, simm9:Int):Void {
+		if (simm9 < -256 || simm9 > 255) {
+			failed = true;
+			return;
+		}
+		emit(0x78400000 | ((simm9 & 0x1FF) << 12) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	public inline function ldrXByte(rt:Int, rn:Int, byteOff:Int):Void {
+		if ((byteOff & 7) != 0) {
+			failed = true;
+			return;
+		}
+		ldrX(rt, rn, byteOff >> 3);
+	}
+
+	public inline function strXByte(rt:Int, rn:Int, byteOff:Int):Void {
+		if ((byteOff & 7) != 0) {
+			failed = true;
+			return;
+		}
+		strX(rt, rn, byteOff >> 3);
+	}
+
+	public inline function ldrDByte(dt:Int, rn:Int, byteOff:Int):Void {
+		if ((byteOff & 7) != 0) {
+			failed = true;
+			return;
+		}
+		ldrD(dt, rn, byteOff >> 3);
+	}
+
+	public inline function strDByte(dt:Int, rn:Int, byteOff:Int):Void {
+		if ((byteOff & 7) != 0) {
+			failed = true;
+			return;
+		}
+		strD(dt, rn, byteOff >> 3);
+	}
+
+	public inline function ldrWByte(rt:Int, rn:Int, byteOff:Int):Void {
+		if ((byteOff & 3) != 0) {
+			failed = true;
+			return;
+		}
+		ldrW(rt, rn, byteOff >> 2);
+	}
+
+	public inline function strWByte(rt:Int, rn:Int, byteOff:Int):Void {
+		if ((byteOff & 3) != 0) {
+			failed = true;
+			return;
+		}
+		strW(rt, rn, byteOff >> 2);
+	}
+
 	// LDRB Wt, [Xn, #uimm12]
 	public function ldrb(rt:Int, rn:Int, byteOff:Int):Void {
 		if (byteOff < 0 || byteOff > 4095) {
@@ -503,6 +645,11 @@ class Arm64 {
 	// FABS Dd, Dn
 	public function fabs(dd:Int, dn:Int):Void {
 		emit(0x1E60C000 | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FSQRT Dd, Dn
+	public function fsqrt(dd:Int, dn:Int):Void {
+		emit(0x1E61C000 | ((dn & 31) << 5) | (dd & 31));
 	}
 
 	// FMOV Dd, Dn
