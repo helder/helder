@@ -209,11 +209,58 @@ class ClipMask implements ClipMasks {
 			ui.pushed.push(UiPainter.CLIP);
 			return;
 		}
+		if (clip == null && smooth(masks, r) && r[2] * r[3] * k * k > 65536 && b[0] <= r[0] && b[1] <= r[1] && b[2] >= r[0] + r[2] && b[3] >= r[1] + r[3]) {
+			// (gradients without an edge in them: drawn small, its edges the box's, and drawn larger by the GPU, the same but
+			// for a level or two; a script that moves one each frame, a shine that follows the scroll)
+			var sw = Math.ceil(r[2] / COARSE), sh = Math.ceil(r[3] / COARSE), kx = sw / r[2], ky = sh / r[3];
+			var small = ui.maskImageAs(new MaskedImage([0, 0, sw, sh, 0, r[2], r[3]], [new helder.engine.ui.box.ClipMasks.MaskStyle(s)]), sw, sh,
+				() -> coverage(bp, s, r, masks, r[0] * kx, r[1] * ky, sw, sh, kx, null, ky));
+			ui.pushMask(small, r[0], r[1], r[2], r[3]);
+			return;
+		}
 		var by = () -> coverage(bp, s, r, masks, x0, y0, w, h, k, clipInMask ? clip : null);
-		var refs:Array<Null<{}>> = [s];
+		var refs:Array<Null<{}>> = [new helder.engine.ui.box.ClipMasks.MaskStyle(s)];
 		urls(bp, masks.parts.images, refs);
 		var maskImg = ui.maskImageAs(new MaskedImage([x0, y0, w, h, k, r[0], r[1], r[2], r[3], clipInMask ? 1 : 0], refs), w, h, by);
 		ui.pushMask(maskImg, x0 / k, y0 / k, w / k, h / k);
+	}
+
+	// (the points a pixel of a smooth mask's covers)
+	static inline var COARSE = 6.0;
+
+	// (whether each of the masks' layers is one gradient over the box r whose stops are COARSE's pixels apart or more)
+	static function smooth(masks:MaskParts, r:Array<Float>):Bool @:privateAccess {
+		var p = masks.parts, least = Math.min(r[2], r[3]);
+		for (l in [p.sizes, p.xs, p.ys]) for (t in l) switch t {
+			case [Keyword("auto")] | [Keyword("auto"), Keyword("auto")] | [Percentage(0)]:
+			case _: return false;
+		}
+		for (c in p.clips.concat(p.origins)) if (!c[0].match(Keyword("border-box"))) return false;
+		for (i in p.images) switch i {
+			case [Func("linear-gradient" | "radial-gradient", args)]:
+				var last = Math.NEGATIVE_INFINITY, base = least;
+				for (n => part in BackgroundParts.split(args)) {
+					if (!part.exists(t -> t.match(Color(_)))) {
+						// (a radial's radii, what its percentages are of; a hint between colours: not looked into)
+						if (n > 0) return false;
+						for (t in part) switch t {
+							case Dimension(v, "px"): base = Math.min(base, v);
+							case Keyword("at"): break;
+							case _:
+						}
+						continue;
+					}
+					for (t in part) switch t {
+						case Dimension(_, _) | Percentage(_) | Func(_, _):
+							var at = Transforms.length(t, base);
+							if (at - last < 4 * COARSE) return false;
+							last = at;
+						case _:
+					}
+				}
+			case _: return false;
+		}
+		return true;
 	}
 
 	static final PLAIN = new Paint();
@@ -246,7 +293,9 @@ class ClipMask implements ClipMasks {
 	}
 
 	// (the layers' coverage, each composited with those below it, Masking 1 §7.9; each painted as a background is)
-	static function coverage(bp:BoxPainter, s:BoxStyle, r:Array<Float>, masks:MaskParts, x0:Int, y0:Int, w:Int, h:Int, k:Float, ?clip:ClipShape):haxe.io.Bytes @:privateAccess {
+	static function coverage(bp:BoxPainter, s:BoxStyle, r:Array<Float>, masks:MaskParts, x0:Float, y0:Float, w:Int, h:Int, k:Float, ?clip:ClipShape, ?down:Float):haxe.io.Bytes @:privateAccess {
+		// (down: its pixels a point down, where they are not those across)
+		var ky = down ?? k;
 		var p = masks.parts, out:Null<haxe.io.Bytes> = null, i = p.images.length;
 		inline function at<T>(l:Array<T>, i:Int):T
 			return l[i % l.length];
@@ -255,9 +304,15 @@ class ClipMask implements ClipMasks {
 			style.bgParts = new BackgroundParts([p.images[i]], [clipBox], [box(at(p.origins, i))], [at(p.sizes, i)], [at(p.repeats, i)], [at(p.xs, i)], [at(p.ys, i)],
 				p.attachments);
 			var c = new Canvas(w, h);
-			c.setTransform(k, 0, 0, k, -x0, -y0);
+			c.setTransform(k, 0, 0, ky, -x0, -y0);
 			if (clip != null) c.clip(clip.path, clip.evenOdd);
-			Backgrounds.paint(c, style, r[0], r[1], r[2], r[3], bp.image, clipBox[0].match(Keyword("no-clip")) ? [x0 / k, y0 / k, w / k, h / k] : null, false, false, false,
+			// (a smooth one's layers, gradients over the box: at these pixels, no tile of the box's drawn first)
+			var g = down == null ? null : helder.engine.ui.box.Backgrounds.Gradients.shader(p.images[i][0], r[0], r[1], r[2], r[3]);
+			if (g != null) {
+				var all = new Path();
+				all.rect(r[0] - 1, r[1] - 1, r[2] + 2, r[3] + 2);
+				c.fill(all, Paint.shaded(g));
+			} else Backgrounds.paint(c, style, r[0], r[1], r[2], r[3], bp.image, clipBox[0].match(Keyword("no-clip")) ? [x0 / k, y0 / ky, w / k, h / ky] : null, false, false, false,
 				false, bp.svg);
 			var one = Mask.ofBitmap(c.snapshot(), at(masks.modes, i)[0].match(Keyword("luminance"))).coverage;
 			if (out != null) {

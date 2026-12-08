@@ -772,6 +772,12 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		sharer.clear();
 	}
 
+	public function extend(tracker:helder.engine.ui.box.DocumentStyles.DocumentRestyle):Bool
+		return false;
+
+	public function inherit(el:Element, old:BoxStyle, now:BoxStyle):Bool
+		return false;
+
 	// (whether its children may style differently: what they inherit, or its
 	// display, which blockifies flex and grid items; under the same parent
 	// only what either sets)

@@ -33,6 +33,26 @@ class CssStyle extends CssStyleGroups {
 	// the theme's tokens it read (CssStyles.theme: custom properties no element declared; null: none)
 	public var reads(default, null):Null<Array<String>> = null;
 
+	// the custom properties its values and its pseudo-elements' read by var() (null: none)
+	@:allow(helder.engine.css) var vars:Null<Array<String>> = null;
+
+	@:allow(helder.engine.css) function readVars(names:Null<Array<String>>) {
+		if (names == null || names == vars) return;
+		var r = vars ??= [];
+		for (n in names) if (r.indexOf(n) < 0) r.push(n);
+	}
+
+	// the custom properties alone that a child of it as other would inherit otherwise; null: more than them changed
+	@:allow(helder.engine.css) function customsChanged(other:CssStyle):Null<Array<String>> {
+		#if (!macro && target.name == "hxmc")
+		if (font != other.font || inheritedText != other.inheritedText || list != other.list || table != other.table || ui != other.ui) return null;
+		if (box != other.box && display != other.display) return null;
+		return helder.engine.css.CssResolver.LayeredCustomMap.changed(customs, other.customs);
+		#else
+		return null;
+		#end
+	}
+
 	@:allow(helder.engine.css) @:allow(helder.core.css) function read(names:Array<String>) {
 		var r = reads ??= [];
 		for (n in names) if (r.indexOf(n) < 0) r.push(n);
@@ -52,6 +72,7 @@ class CssStyle extends CssStyleGroups {
 		this.customs = customs;
 		this.id = -1;
 		this.reads = null;
+		this.vars = null;
 		this.metrics = null;
 		for (k in 0...CssGroups.COUNT) setGroup(k, k < groups.length ? groups[k] : null);
 	}
@@ -63,6 +84,7 @@ class CssStyle extends CssStyleGroups {
 		this.customs = null;
 		this.id = -1;
 		this.reads = null;
+		this.vars = null;
 		this.metrics = null;
 		for (k in 0...CssGroups.COUNT) setGroup(k, null);
 	}
@@ -79,7 +101,9 @@ class CssStyle extends CssStyleGroups {
 			@:privateAccess c.set(cast p, t, styles.intern);
 		}
 		for (g => c in copies) groups[g] = @:privateAccess styles.intern.group(g, c);
-		return @:privateAccess styles.made(groups, customs);
+		var s = @:privateAccess styles.made(groups, customs);
+		s.readVars(vars);
+		return s;
 	}
 
 	// An element's style with this as its parent's: a ::first-line's descendants on that line (CssStyles.computedUnder).
@@ -313,6 +337,10 @@ class CssStyle extends CssStyleGroups {
 		if (font != other.font || inheritedText != other.inheritedText || list != other.list || table != other.table || ui != other.ui) return true;
 		if (box != other.box && display != other.display) return true;
 		if (customs == other.customs) return false;
+		#if (!macro && target.name == "hxmc")
+		var names = helder.engine.css.CssResolver.LayeredCustomMap.changed(customs, other.customs);
+		if (names != null) return names.length > 0;
+		#end
 		var n = 0;
 		for (k => v in customs) {
 			n++;

@@ -181,6 +181,9 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 	public function drop(el:Element)
 		css.drop(el);
 
+	public function inherit(el:Element, old:BoxStyle, now:BoxStyle):Bool
+		return css.inherit(el, old.css, now.css);
+
 	public function passesDown(old:BoxStyle, now:BoxStyle):Bool
 		return old.css.passesDown(now.css);
 
@@ -227,6 +230,13 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 
 	public function tracker(document:Document):DocumentRestyle
 		return new CascadeRestyle(document, helder.engine.css.CssInvalidation.of(css.selectors()));
+
+	public function extend(tracker:DocumentRestyle):Bool {
+		var t = Std.downcast(tracker, CascadeRestyle);
+		if (t == null) return false;
+		t.extend(css.changedSelectors);
+		return true;
+	}
 
 	public function rules():Int
 		return css.reindexed;

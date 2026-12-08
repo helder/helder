@@ -87,6 +87,8 @@ class Modules {
 
 	public static function install() {
 		Eval.install();
+		// (a host's own, that waits on no network, stays: a worker's start installs again)
+		if (Run.dynamicImport != null) return;
 		Run.dynamicImport = (spec, referrer) -> {
 			try {
 				var base = (referrer != null && referrer != "" && referrer != "<anonymous>") ? referrer : (defaultReferrer != null ? defaultReferrer() : null);

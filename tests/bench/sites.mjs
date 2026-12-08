@@ -224,7 +224,9 @@ async function scroll(e, seconds, every, dy) {
 		await sleep(Math.max(0, t0 + (i + 1) * every - performance.now()));
 	}
 	const span = performance.now() - t0;
-	const f = (await e.frames()).slice(skip);
+	// (from the first notch on: what came before it aside, a wait for the first frame counted)
+	const all = await e.frames(), f = e.startFrames ? all : [t0, ...all.slice(skip)];
+	if (f.length === 1) f.length = 0;
 	const gaps = f.slice(1).map((t, i) => t - f[i]);
 	// (GAPS=1: each gap between frames, the notches marked)
 	if (process.env.GAPS && !e.startFrames) {

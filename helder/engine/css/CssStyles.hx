@@ -325,8 +325,10 @@ class CssStyles extends CssComputing {
 			order = start;
 		}
 		var docSheets = sheets;
+		adopted = [];
 		if (adoptedLoader != null && document.adoptedStyleSheets.length > 0) {
 			var extra = adoptedLoader(document.adoptedStyleSheets);
+			adopted = extra;
 			if (extra.length > 0) docSheets = sheets.concat(extra);
 		}
 		// (layers' order first, over every sheet, then the rules)
@@ -497,6 +499,7 @@ class CssStyles extends CssComputing {
 					case _: computed(el);
 				}
 				m.set(el, s = style(el, pseudo, parent, false));
+				if (s.vars != null) computed(el).readVars(s.vars);
 				if (s.reads != null) reader(el, s);
 			}
 			return s;
@@ -566,6 +569,46 @@ class CssStyles extends CssComputing {
 		if (prematched != null) prematched.remove(el);
 		for (m in pseudoCache) m.remove(el);
 	}
+
+	// An element's style under its parent's as it is now (was: as it was), nothing cascaded: where the custom properties
+	// alone changed, and none of them is one it or its pseudo-elements read (a script that moves a variable of a section's
+	// each frame: its hundreds of descendants that never read it). False: to be dropped and styled again.
+	public function inherit(el:Element, was:CssStyle, now:CssStyle):Bool {
+		#if (!macro && target.name == "hxmc")
+		var s = cache.get(el);
+		if (s == null) return false;
+		if (inheritWas != was || inheritNow != now) {
+			inheritWas = was;
+			inheritNow = now;
+			inheritNames = was.customsChanged(now);
+		}
+		var names = inheritNames;
+		if (names == null) return false;
+		if (s.vars != null) for (n in names) if (s.vars.indexOf(n) >= 0) return false;
+		function under(s:CssStyle):Null<CssStyle> {
+			var customs:Null<Map<String, Null<Array<helder.core.css.CssValue>>>> = s.customs == was.customs ? now.customs : CssResolver.LayeredCustomMap.over(s.customs, was.customs, now.customs);
+			if (customs == null) return null;
+			var n = made([for (g in 0...CssGroups.COUNT) @:privateAccess s.group(g)], customs);
+			n.readVars(s.vars);
+			if (s.reads != null) {
+				n.read(s.reads);
+				reader(el, n);
+			}
+			return n;
+		}
+		var n = under(s);
+		if (n == null) return false;
+		cache.set(el, n);
+		for (m in pseudoCache) m.remove(el);
+		return true;
+		#else
+		return false;
+		#end
+	}
+
+	var inheritWas:Null<CssStyle> = null;
+	var inheritNow:Null<CssStyle> = null;
+	var inheritNames:Null<Array<String>> = null;
 
 	// Every selector of the rules in effect (pseudo-elements' too), for a
 	// restyle tracker's invalidation sets (CssInvalidation.of).
@@ -670,76 +713,150 @@ class CssStyles extends CssComputing {
 	var docSheetCount = 0;
 	var docSheetLoader:Null<() -> Array<CssTreeSheet>> = null;
 
+	// (rules that change more than what their selectors match: a layer, a font, a registered property)
 	static function hasComplexAtRule(rules:Array<CssSheetRule>):Bool {
 		for (r in rules) switch r {
-			case Style(_, _):
+			case Style(_, _) | Keyframes(_):
 			case Media(_, inner): if (hasComplexAtRule(inner)) return true;
 			case _: return true;
 		}
 		return false;
 	}
 
-	// Incrementally append newly inserted document <style>/<link> sheets without
-	// rebuilding the entire rule index or BoxTree. Returns null if full recascade is needed.
+	static function sameMedia(a:Null<CssMedia>, b:Null<CssMedia>, media:CssMediaContext):Bool
+		return a == b || a != null && b != null && a.matches(media) == b.matches(media);
+
+	// The document's sheets read again, what changed of their rules made good without styling everything again: a <style>
+	// or <link> added or taken, rules put into one (a script's insertRule, its text set again). The elements those rules
+	// match, to style again, the rules indexed; null where a full recascade is needed. changedSelectors, the rules' put in.
 	public function updateSheets(?skip:Element->Bool):Null<Array<Element>> {
-		if (docSheetLoader == null || docSheetStart < 0 || document.adoptedStyleSheets.length > 0) return null;
+		changedSelectors.resize(0);
+		if (docSheetLoader == null || docSheetStart < 0) return null;
 		if (lastShadowVersion != document.shadowVersion) shadowed();
-		// (only the document's sheets are appended here: a shadow root's changed leaves its scope's rules stale)
+		// (only the document's sheets are read here: a shadow root's changed leaves its scope's rules stale)
 		if (shadowScopes != null && shadowLoader != null) for (sc in shadowScopes) {
 			var now = shadowLoader(sc.root);
 			if (now.length != sc.sheets.length) return null;
 			for (i in 0...now.length) if (now[i].sheet != sc.sheets[i].sheet || now[i].media != sc.sheets[i].media) return null;
 		}
-		var nextDoc = docSheetLoader();
-		if (nextDoc.length < docSheetCount) return null;
-		for (i in 0...docSheetCount) {
-			var a = sheets[docSheetStart + i];
-			var b = nextDoc[i];
-			if (a.sheet != b.sheet) return null;
-			if ((a.media == null) != (b.media == null)) return null;
-			if (a.media != null && a.media.matches(media) != b.media.matches(media)) return null;
+		var nowAdopted = adoptedLoader != null && document.adoptedStyleSheets.length > 0 ? adoptedLoader(document.adoptedStyleSheets) : [];
+		if (nowAdopted.length != adopted.length) return null;
+		for (i in 0...adopted.length) if (nowAdopted[i].sheet != adopted[i].sheet || !sameMedia(nowAdopted[i].media, adopted[i].media, media)) return null;
+		var next = docSheetLoader(), old = sheets.slice(docSheetStart, docSheetStart + docSheetCount);
+		inline function same(i:Int, j:Int):Bool
+			return old[i].sheet == next[j].sheet && sameMedia(old[i].media, next[j].media, media);
+		// (those between the first that differ and the last)
+		var from = 0, end = old.length, nextEnd = next.length;
+		while (from < end && from < nextEnd && same(from, from)) from++;
+		while (end > from && nextEnd > from && same(end - 1, nextEnd - 1)) {
+			end--;
+			nextEnd--;
 		}
-		if (nextDoc.length == docSheetCount) return [];
-		var addedSheets = nextDoc.slice(docSheetCount);
-		for (s in addedSheets) {
-			if (hasComplexAtRule(s.sheet.rules)) return null;
+		var version = document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion;
+		if (from == end && from == nextEnd) {
+			lastSheetVersion = version;
+			return [];
 		}
+		var gone:Array<CssSheetRule> = [], come:Array<CssSheetRule> = [];
+		function whole(l:Array<{sheet:CssSheet, media:Null<CssMedia>}>, from:Int, to:Int, into:Array<CssSheetRule>)
+			for (i in from...to) if (l[i].media == null || l[i].media.matches(media)) for (r in l[i].sheet.rules) into.push(r);
+		if (end - from == nextEnd - from) for (i in from...end) {
+			if (sameMedia(old[i].media, next[i].media, media)) {
+				if (old[i].media == null || old[i].media.matches(media)) ruleDiff(old[i].sheet, next[i].sheet, gone, come);
+			} else {
+				whole(old, i, i + 1, gone);
+				whole(next, i, i + 1, come);
+			}
+		} else {
+			whole(old, from, end, gone);
+			whole(next, from, nextEnd, come);
+		}
+		if (hasComplexAtRule(gone) || hasComplexAtRule(come)) return null;
 		var changed = new CssRuleIndex<Bool>();
 		var n = 0;
-		function collect(rules:Array<CssSheetRule>) {
+		function collect(rules:Array<CssSheetRule>, put:Bool) {
 			for (r in rules) switch r {
 				case Style(selectors, _):
-					for (sel in selectors) if (!never(sel)) {
-						changed.add(sel, true);
-						n++;
+					for (sel in selectors) {
+						if (put) changedSelectors.push(sel);
+						if (!never(sel)) {
+							changed.add(sel, true);
+							n++;
+						}
 					}
 				case Media(m, inner):
-					if (m.container != null || m.matches(media)) collect(inner);
+					if (m.container != null || m.matches(media)) collect(inner, put);
 				case _:
 			}
 		}
-		for (s in addedSheets) {
-			if (s.media != null) queries.push(s.media);
-			if (s.media == null || s.media.matches(media)) collect(s.sheet.rules);
-		}
+		collect(gone, false);
+		collect(come, true);
 		var out = new ObjectMap<Element, Bool>();
 		if (n > 0) changed.walk(document, (el, found) -> if (found.length > 0) out.set(el, true), null, skip);
-		// If the root element matched a new rule, custom properties / rem / rlh could change everywhere: full recascade.
-		var rootEl = document.documentElement;
-		if (rootEl != null && out.exists(rootEl)) return null;
-		// Commit the appended sheets to the live index.
-		for (s in addedSheets) {
-			sheets.insert(docSheetStart + docSheetCount, s);
-			docSheetCount++;
-			if (s.media == null || s.media.matches(media)) add(s.sheet.rules, s.sheet.origin, null);
-		}
+		var rootEl = document.documentElement, rootWas = rootEl != null && out.exists(rootEl) ? cache.get(rootEl) : null;
+		if (rootWas == null && rootEl != null && out.exists(rootEl)) return null;
+		sheets.splice(docSheetStart, docSheetCount);
+		for (i => s in next) sheets.insert(docSheetStart + i, s);
+		docSheetCount = next.length;
+		lastSheetVersion = version;
+		// (sheets after the last: their rules after the others', nothing indexed again)
+		if (from == old.length && adopted.length == 0) {
+			for (i in from...next.length) {
+				var s = next[i];
+				if (s.media != null) queries.push(s.media);
+				if (s.media == null || s.media.matches(media)) add(s.sheet.rules, s.sheet.origin, null);
+			}
+			reindexed++;
+		} else reindex();
 		if (n > 0 && skip != null) skipped.push(changed);
 		shared.clear();
+		sharer.clear();
 		prematched = null;
 		prematchedVersion = -1;
-		reindexed++;
+		// (the root matched, a script's `* { transition: none }`: rem and rlh others, everything's; else what it passes down)
+		if (rootWas != null) {
+			cache.remove(rootEl);
+			var now = computed(rootEl);
+			if (now.terms(FontSize) != rootWas.terms(FontSize) || now.terms(LineHeight) != rootWas.terms(LineHeight)) return null;
+			cache.set(rootEl, rootWas);
+		}
 		return [for (el in out.keys()) if (cache.exists(el)) el];
 	}
+
+	// (the selectors of the rules the last updateSheets put in: a tracker's to add)
+	public final changedSelectors:Array<CssSelector> = [];
+
+	// (the sheets indexed of document.adoptedStyleSheets)
+	var adopted:Array<{sheet:CssSheet, media:Null<CssMedia>}> = [];
+
+	// (a sheet's rules that differ from another's, between the first and the last that do, each by what it says)
+	static function ruleDiff(a:CssSheet, b:CssSheet, gone:Array<CssSheetRule>, come:Array<CssSheetRule>) {
+		var x = ruleKeys(a), y = ruleKeys(b), from = 0, i = x.length, j = y.length;
+		while (from < i && from < j && x[from] == y[from]) from++;
+		while (i > from && j > from && x[i - 1] == y[j - 1]) {
+			i--;
+			j--;
+		}
+		for (k in from...i) gone.push(a.rules[k]);
+		for (k in from...j) come.push(b.rules[k]);
+	}
+
+	static function ruleKeys(s:CssSheet):Array<String> {
+		var k = s.keys;
+		if (k != null) return k;
+		function key(r:CssSheetRule):String
+			return switch r {
+				case Style(selectors, declarations): [for (x in selectors) x.toString()].join(",") + "{" + [for (d in declarations)
+						d.property + (d.important ? "!" : ":") + (d.values != null ? Css.serialize(d.values) : Std.string(d.value))].join(";");
+				case Media(m, inner): "@" + m.toString() + "{" + [for (x in inner) key(x)].join("}") + "}";
+				case Keyframes(k): "@keyframes " + k.name;
+				// (each its own)
+				case _: "@" + keySerial++;
+			}
+		return s.keys = [for (r in s.rules) key(r)];
+	}
+
+	static var keySerial = 0;
 
 	// Of the elements in el, itself too, those a rule the resizes that
 	// skipped them (their skip) found changing matches: what they left to

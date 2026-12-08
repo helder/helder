@@ -73,7 +73,13 @@ interface DocumentStyles extends BoxStyles extends helder.engine.ui.access.HtmlL
 	// styled again when next asked
 	function forget(els:Array<Element>):Void;
 
+	// what the last updateSheets put in told a tracker made before it (false: another to be made)
+	function extend(tracker:DocumentRestyle):Bool;
+
 	function drop(el:Element):Void;
+
+	// el's style kept, but what it inherits of its parent's, old then now: where nothing it reads changed (false: dropped instead)
+	function inherit(el:Element, old:BoxStyle, now:BoxStyle):Bool;
 
 	// whether its children are styled again: what they inherit changed
 	function passesDown(old:BoxStyle, now:BoxStyle):Bool;

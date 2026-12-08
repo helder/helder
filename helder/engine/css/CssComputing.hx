@@ -127,6 +127,7 @@ class CssComputing {
 		}
 		var s = made(groups, r.allCustoms());
 		if (r.themeReads != null) s.read(r.themeReads);
+		s.readVars(r.varReads);
 		return s;
 	}
 

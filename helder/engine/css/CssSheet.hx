@@ -100,6 +100,8 @@ class CssSheet {
 	public final origin:CssOrigin;
 	public final url:Null<String>;
 	public final rules:Array<CssSheetRule>;
+	// (each rule as text: CssStyles.updateSheets', what changed of a sheet)
+	@:allow(helder.engine.css.CssStyles) var keys:Null<Array<String>> = null;
 
 	function new(origin:CssOrigin, url:Null<String>, rules:Array<CssSheetRule>) {
 		this.origin = origin;
@@ -140,7 +142,7 @@ class CssSheet {
 		if (hit != null && hit.origin == origin && hit.len == len && hit.h1 == h1 && hit.h2 == h2) return;
 		CssResolver.rereads();
 		var built = new Builder(origin, {url: url}, 0).sheet(Css.sheet(text));
-		if (parsedUrlCacheCount >= 64) {
+		if (parsedUrlCacheCount >= 512) {
 			parsedUrlCache.clear();
 			parsedUrlCacheCount = 0;
 			SheetIntern.clearShared();
@@ -172,7 +174,7 @@ class CssSheet {
 		CssResolver.rereads();
 		var built = new Builder(origin, {url: url, load: options.load, loadBytes: options.loadBytes, encoding: encoding}, depth).sheet(Css.sheet(text));
 		if (cacheable) {
-			if (parsedUrlCacheCount >= 64) {
+			if (parsedUrlCacheCount >= 512) {
 				parsedUrlCache.clear();
 				parsedUrlCacheCount = 0;
 				SheetIntern.clearShared();

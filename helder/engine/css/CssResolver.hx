@@ -597,6 +597,9 @@ class CssResolver {
 	// (the theme's tokens this element's values read)
 	@:allow(helder.engine.css) @:allow(helder.core.css) var themeReads:Null<Array<String>> = null;
 
+	// (the custom properties var() read)
+	@:allow(helder.engine.css) @:allow(helder.core.css) var varReads:Null<Array<String>> = null;
+
 	function customValue(name:String, from:Int):Null<Array<CssValue>> {
 		var cands = customCandidates.get(name);
 		if (cands == null || from >= cands.length) return unsetCustom(name);
@@ -679,7 +682,9 @@ class CssResolver {
 					}
 					var got:Null<Array<CssValue>> = null;
 					if (head.length == 1) switch head[0] {
-						case Token(_.kind => Ident(w)) if (n == "var" && StringTools.startsWith(w, "--")): got = custom(w);
+						case Token(_.kind => Ident(w)) if (n == "var" && StringTools.startsWith(w, "--")):
+							if (varReads == null) varReads = [w] else if (varReads.indexOf(w) < 0) varReads.push(w);
+							got = custom(w);
 						case Token(_.kind => Ident(w)) if (n == "env"): got = env(w);
 						case _:
 					}
@@ -716,7 +721,7 @@ class CssResolver {
 // Each style that declares custom properties stores only its own delta in `super`
 // (StringMap uses a compact 1..8-slot array without a hash index for small deltas),
 // avoiding O(N) full-map clones per element / ::before / ::after pseudo-element.
-private class LayeredCustomMap extends haxe.ds.StringMap<Null<Array<CssValue>>> {
+@:allow(helder.engine.css) class LayeredCustomMap extends haxe.ds.StringMap<Null<Array<CssValue>>> {
 	static inline var MAX_DEPTH = 24;
 
 	var parentLayer:Null<LayeredCustomMap>;
@@ -759,6 +764,46 @@ private class LayeredCustomMap extends haxe.ds.StringMap<Null<Array<CssValue>>> 
 		var m = new LayeredCustomMap(pLayer, pFallback, d);
 		for (i in 0...keys.length) m.setOwn(keys[i], vals[i]);
 		return m;
+	}
+
+	// the names two maps differ in; null where they share no layer (what is above the one they share compared alone: an
+	// element's and its last's, a thousand variables of :root's under both)
+	public static function changed(a:haxe.Constraints.IMap<String, Null<Array<CssValue>>>, b:haxe.Constraints.IMap<String, Null<Array<CssValue>>>):Null<Array<String>> {
+		var x = Std.downcast(a, LayeredCustomMap), y = Std.downcast(b, LayeredCustomMap);
+		if (x == null || y == null) return null;
+		var shared:Null<LayeredCustomMap> = x;
+		while (shared != null) {
+			var q:Null<LayeredCustomMap> = y;
+			while (q != null && q != shared) q = q.parentLayer;
+			if (q != null) break;
+			shared = shared.parentLayer;
+		}
+		// (both over one map not layered)
+		if (shared == null) {
+			var p = x, q = y;
+			while (p.parentLayer != null) p = p.parentLayer;
+			while (q.parentLayer != null) q = q.parentLayer;
+			if (p.fallbackParent == null || p.fallbackParent != q.fallbackParent) return null;
+		}
+		var out = [];
+		for (side in [x, y]) {
+			var cur:Null<LayeredCustomMap> = side;
+			while (cur != null && cur != shared) {
+				for (k in cur.ownKeys()) if ((x.get(k) != y.get(k) || x.exists(k) != y.exists(k)) && out.indexOf(k) < 0) out.push(k);
+				cur = cur.parentLayer;
+			}
+		}
+		return out;
+	}
+
+	// what a layer over from has of its own, over to; null where it isn't one
+	public static function over(map:haxe.Constraints.IMap<String, Null<Array<CssValue>>>, from:haxe.Constraints.IMap<String, Null<Array<CssValue>>>,
+			to:haxe.Constraints.IMap<String, Null<Array<CssValue>>>):Null<LayeredCustomMap> {
+		var m = Std.downcast(map, LayeredCustomMap), p = Std.downcast(to, LayeredCustomMap);
+		if (m == null || p == null || m.parentLayer == null || (m.parentLayer : Dynamic) != (from : Dynamic) || p.depth + 1 >= MAX_DEPTH) return null;
+		var out = new LayeredCustomMap(p, null, p.depth + 1);
+		for (k in m.ownKeys()) out.setOwn(k, m.ownGet(k));
+		return out;
 	}
 
 	function setOwn(k:String, v:Null<Array<CssValue>>):Void

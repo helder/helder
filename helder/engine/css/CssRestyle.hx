@@ -43,6 +43,10 @@ class CssRestyle implements DomObserver {
 	public function detach()
 		if (document.observer == this) document.observer = null;
 
+	// selectors more (a sheet's added: those gone stay, marking more than is needed)
+	public function extend(selectors:Array<CssSelector>)
+		for (s in selectors) sets.add(s);
+
 	// el to style again, whatever changed (what moves on the clock asks)
 	public function mark(el:Element)
 		self.set(el, true);

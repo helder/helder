@@ -1044,6 +1044,7 @@ class DocumentView {
 				recascade(cascade);
 				return TREE;
 			}
+			if (styles.extend(c.restyle)) tracked = styles.rules();
 		}
 		if (c.hosts.length > 0) styles.shadowed();
 		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
@@ -1381,7 +1382,7 @@ class DocumentView {
 						if (o != null && !queued.exists(ch) && !postponed(ch)) {
 							olds.set(ch, o);
 							queued.set(ch, true);
-							styles.drop(ch);
+							if (!styles.inherit(ch, old, now)) styles.drop(ch);
 							marked.push(ch);
 						}
 						ch = ch.nextElementSibling;
@@ -1393,7 +1394,7 @@ class DocumentView {
 						if (o != null && !queued.exists(ch) && !postponed(ch)) {
 							olds.set(ch, o);
 							queued.set(ch, true);
-							styles.drop(ch);
+							if (!styles.inherit(ch, old, now)) styles.drop(ch);
 							marked.push(ch);
 						}
 					});

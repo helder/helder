@@ -56,6 +56,12 @@ class CssMedia {
 	public static final PRINT:CssMediaContext = {type: "print", width: 793.7, height: 1122.5, resolution: 1, color: 8};
 
 	final queries:Array<CssMediaQuery>;
+	// (what it was parsed from)
+	var source:Null<Array<CssValue>> = null;
+
+	public function toString():String
+		return source == null ? "" : Css.serialize(source);
+
 	// an @container rule's container: the queries read its content box (within), not the viewport (matches
 	// keeps the viewport's answer for what has no layout: a closed world's compiled styles)
 	public var container(default, null):Null<CssContainer> = null;
@@ -72,6 +78,7 @@ class CssMedia {
 		var probe:CssMediaContext = {type: CONTAINER, width: 1, height: 1, declared: (_, _) -> true, numeric: _ -> {value: 1, unit: ""}, calc: {fontSize: 16, rootFontSize: 16, container: {width: 1, height: 1}}};
 		for (q in m.queries) if (!q.match(Condition(_)) || !known(q, probe)) axes = new CssContainer(axes.name, axes.axes | CssContainer.UNKNOWN);
 		m.container = axes;
+		m.source = prelude;
 		return m;
 	}
 
@@ -116,7 +123,9 @@ class CssMedia {
 	public static function parse(values:Array<CssValue>):CssMedia {
 		var out = [];
 		for (q in split(values)) out.push(try query(new Reader(q)) catch (e:Bad) Never);
-		return new CssMedia(out);
+		var m = new CssMedia(out);
+		m.source = values;
+		return m;
 	}
 
 	public static function text(s:String):CssMedia
