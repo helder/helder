@@ -715,6 +715,7 @@ class Jit {
 						}
 						if (calleeCode.jitState != 1) return null;
 						var ccomp:JitCompiled = cast calleeCode.jitEntry;
+						// (a function that reads captured numbers finds them where tryRun puts them: never called natively)
 						if (ccomp == null || ccomp.callees != null || ccomp.usedRefs != null) return null;
 						ce = new JitCallee(r, calleeCode, false, ccomp.entry, ccomp.consts, calleeCode.argCount, calleeCode.localCount);
 					}
@@ -3138,8 +3139,7 @@ class Jit {
 	}
 
 	public static function compileTier2(b:Code):Null<JitCompiled> {
-		// (ARM64's: on x86_64 it would be Tier 1B's code, slower than the interpreter's, made again at each call)
-		if (!enableTier2 || JitMem.isX64() || !canCompileGeneral(b)) return null;
+		if (!enableTier2 || !canCompileGeneral(b)) return null;
 		if (!ensureT2()) return null;
 		return compileGeneralImpl(b, -1, true);
 	}

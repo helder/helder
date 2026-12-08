@@ -1843,5 +1843,24 @@ function tests() {
 			Jit.threshold = prevThreshold;
 			Jit.osrThreshold = prevOsr;
 		});
+
+		test("a function of captured numbers called by a compiled one", () -> {
+			var script = "(function() {
+				let k = 3, b = 1
+				const scale = x => b + x * k
+				const both = x => scale(x) + scale(x + 1)
+				let sum = 0
+				for (let i = 0; i < 200; i++) {
+					k = i % 5
+					sum += both(i)
+				}
+				return sum
+			})()";
+			var enabled = Jit.enabled;
+			Jit.enabled = false;
+			var expected = Std.string(Eval.script(script));
+			Jit.enabled = enabled;
+			equals(Std.string(Eval.script(script)), expected);
+		});
 	});
 }
