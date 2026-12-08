@@ -68,7 +68,6 @@ const body = (
       <p>
         <code>npm install @helder.build/headless</code>
       </p>
-      <p>Coming to npm soon.</p>
     </section>
   </main>
 )
