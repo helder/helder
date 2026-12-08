@@ -3,6 +3,7 @@
 class Headless {
 	static function main() {
 		var args = Sys.args();
+		#if (helder.os == "linux") font(); #end
 		switch args[0] {
 			case "--worker":
 				new Worker(new Stdio()).run();
@@ -14,6 +15,14 @@ class Headless {
 				fail("usage: helder-headless --worker | cdp [--port <port>] [--url <url>]");
 		}
 	}
+
+	#if (helder.os == "linux")
+	// (a container's image often has no font at all)
+	static function font() {
+		var fonts = helder.engine.text.SystemFonts.get();
+		if (fonts.match("sans-serif") == null) fonts.add(helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
+	}
+	#end
 
 	static function option(args:Array<String>, name:String):Null<String> {
 		for (i => a in args) {

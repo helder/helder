@@ -13,6 +13,8 @@ Standalone, zero-Chromium precompiled headless HTML/CSS/JS/SVG renderer and CDP 
 npm install @helder.build/headless
 ```
 
+On Linux it needs glibc (`node:24-slim`, not Alpine) and no other library. An image without fonts draws with a built-in Inter. Loading `https:` pages needs the system's certificates: `apt-get install ca-certificates`.
+
 ### Binary Resolution & Platform Packages
 
 At runtime, `@helder.build/headless` locates the native `helder-headless` binary in this order:
