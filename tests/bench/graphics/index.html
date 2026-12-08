@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>graphics bench</title>
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f6fa; font: 13px sans-serif }
+	#stage { position: relative; width: 1200px; height: 800px; overflow: hidden; contain: strict }
+	#stage > canvas, #stage > svg { position: absolute; left: 0; top: 0; width: 1200px; height: 800px }
+	.leaf { position: absolute; left: 0; top: 0; width: 48px; height: 48px }
+	.card { position: absolute; left: 0; top: 0; width: 92px; height: 64px; box-sizing: border-box; padding: 8px; border-radius: 10px; border: 1px solid #cbd5e1; box-shadow: 0 2px 6px rgba(15, 23, 42, .18); color: #0f172a }
+	.card i { display: block; width: 60%; height: 8px; margin-top: 8px; border-radius: 4px; background: linear-gradient(90deg, #6366f1, #ec4899) }
+</style>
+<div id="stage"></div>
+<script src="suites.js"></script>
