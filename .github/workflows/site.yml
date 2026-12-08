@@ -4,7 +4,7 @@ name: Site
 
 on:
   push:
-    branches: [main, dom]
+    branches: [main]
     paths: ['apps/site/**', '.github/workflows/site.yml']
   workflow_dispatch:
   workflow_call:
