@@ -264,6 +264,8 @@ class GlslCheck {
 	public function blockInstance(name:String, block:GStruct)
 		add(name, {variable: {t: block.name, from: "uniform"}});
 
+	static final TEXTURES3 = ~/^(texture(Proj)?(Lod|Grad)?(Offset)?|textureSize|texelFetch(Offset)?)$/;
+
 	// what is declared by a prototype or a definition
 	public function func(f:GFunc) {
 		if (f.name == "main" && (f.params.length > 0 || f.retType != "void")) throw "main() takes and returns nothing";
@@ -271,7 +273,7 @@ class GlslCheck {
 		if (scopes[0].exists(f.name)) throw '"${f.name}" is declared twice';
 		if (structs.exists(f.retType) && opaque(f.retType) || isSampler(f.retType) && !structs.exists(f.retType) && f.retType != "void") throw "a function returns no sampler";
 		if (!es3 && holds(f.retType, x -> x.arraySize > 0)) throw "a function returns no array";
-		if (es3 && (BUILTINS1.exists(f.name) || BUILTINS3.exists(f.name) || DERIVATIVES.exists(f.name) || textureName(f.name))) throw '"${f.name}" is a built-in function';
+		if (es3 && (BUILTINS1.exists(f.name) || BUILTINS3.exists(f.name) || DERIVATIVES.exists(f.name) || TEXTURES3.match(f.name))) throw '"${f.name}" is a built-in function';
 		if (!es3 && builtin(f.name, [for (p in f.params) {t: p.type, n: p.arraySize}]) != null) throw '"${f.name}" is a built-in function';
 		for (p in f.params) {
 			if (p.type == "void") throw "a parameter is void";

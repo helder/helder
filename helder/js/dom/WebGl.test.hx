@@ -960,9 +960,9 @@ function tests() {
 		test("a shader's mistakes are said", () -> {
 			boot();
 			equals(gl2("
-				for (const body of ['int i = 1.0;', 'color = vec3(0);', 'missing();', 'float f; f.x = 1.0;', 'color = vec4(1);']) {
+				for (const body of ['int i = 1.0;', 'color = vec3(0);', 'missing();', 'float f; f.x = 1.0;', 'color = textureTwice(vec4(1));']) {
 					const s = gl.createShader(gl.FRAGMENT_SHADER);
-					gl.shaderSource(s, '#version 300 es\\nprecision highp float; out vec4 color; void main() { ' + body + ' }');
+					gl.shaderSource(s, '#version 300 es\\nprecision highp float; out vec4 color; vec4 textureTwice(vec4 v) { return v + v; } void main() { ' + body + ' }');
 					gl.compileShader(s);
 					out.push(gl.getShaderParameter(s, gl.COMPILE_STATUS));
 				}
