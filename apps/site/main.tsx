@@ -147,7 +147,7 @@ const body = (
       </p>
       <code>npm install @helder.build/headless</code>
     </section>
-    <footer class={styles.footer} data-scene="end">
+    <footer class={styles.footer}>
       <nav>
         <a href="docs/build/">Docs</a>
         {counts && <a href="conformance/">Conformance</a>}

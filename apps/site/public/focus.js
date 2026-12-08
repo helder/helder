@@ -1,6 +1,6 @@
 // One circle behind the whole page, drawn as it scrolls: a sun that comes up
-// under the intro, at night the horizon, then all there is, until a hole lets
-// the sky back in. With WebGL, or WebGPU where there is none (Helder); without
+// under the intro, at night the horizon, then all there is, and by day a
+// disc again. With WebGL, or WebGPU where there is none (Helder); without
 // either the sections keep their own colours.
 const vertex = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }'
 
@@ -14,8 +14,8 @@ uniform vec4 u[4];
 #define night u[1].w
 #define letter u[2].xyz
 #define full u[2].w
-#define hole u[3].xyz
-#define time u[3].w
+#define day u[3].x
+#define time u[3].y
 
 const vec3 lilac = vec3(.945, .918, 1.);
 const vec3 dusk = vec3(.42, .16, .40);
@@ -56,6 +56,8 @@ float e(vec2 p, float blur) {
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / ratio;
   vec3 color = mix(mix(vec3(1.), dusk, smoothstep(0., .5, night)), ink, smoothstep(.4, 1., night));
+  // (while the sun is all there is)
+  color = mix(color, lilac, step(1., full));
 
   // sharp to the right, and as the horizon to its sides
   vec2 q = (p - sun.xy) / sun.z;
@@ -67,17 +69,13 @@ void main() {
     night
   );
   vec3 sky = mix(mix(pink, orange, smoothstep(0., .45, t)), amber, smoothstep(.45, 1., t));
-  sky = mix(sky, orange, full);
+  sky = mix(sky, orange, full * (1. - day));
   color = mix(color, sky, cover(length(p - sun.xy) - sun.z, haze * far + haze * .02));
 
   q = (p - letter.xy) / letter.z;
   far = smoothstep(.5 + .25 * sin(time * .4), -1.1, q.x);
   float blur = haze * .6 * far;
   color = mix(color, ink, cover(e(q, blur / letter.z) * letter.z, blur));
-
-  q = (p - hole.xy) / hole.z;
-  far = smoothstep(.5 + .25 * sin(time * .4), -1.1, q.y);
-  color = mix(color, lilac, cover(length(p - hole.xy) - hole.z, haze * .7 * far));
 
   float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5;
   gl_FragColor = vec4(color + grain / 160., 1.);
@@ -94,7 +92,7 @@ struct Scene {
   night: f32,
   letter: vec3f,
   full: f32,
-  hole: vec3f,
+  day: f32,
   time: f32,
 }
 @group(0) @binding(0) var<uniform> u: Scene;
@@ -138,7 +136,8 @@ fn e(p: vec2f, blur: f32) -> f32 {
 
 @fragment fn draw(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let p: vec2f = at.xy / u.ratio;
-  var color: vec3f = mix(mix(lilac, dusk, smoothstep(0., .5, u.night)), ink, smoothstep(.4, 1., u.night));
+  var color: vec3f = mix(mix(vec3f(1., 1., 1.), dusk, smoothstep(0., .5, u.night)), ink, smoothstep(.4, 1., u.night));
+  color = mix(color, lilac, step(1., u.full));
 
   var q: vec2f = (p - u.sun.xy) / u.sun.z;
   var far: f32 = mix(1. - smoothstep(-1., .45, q.x), .55 + .25 * sin(u.time * .4), u.night);
@@ -149,17 +148,13 @@ fn e(p: vec2f, blur: f32) -> f32 {
     u.night
   );
   var sky: vec3f = mix(mix(pink, orange, smoothstep(0., .45, t)), amber, smoothstep(.45, 1., t));
-  sky = mix(sky, orange, u.full);
+  sky = mix(sky, orange, u.full * (1. - u.day));
   color = mix(color, sky, cover(length(p - u.sun.xy) - u.sun.z, u.haze * far + u.haze * .02, u.ratio));
 
   q = (p - u.letter.xy) / u.letter.z;
   far = 1. - smoothstep(-1.1, .5 + .25 * sin(u.time * .4), q.x);
   let blur: f32 = u.haze * .6 * far;
   color = mix(color, ink, cover(e(q, blur / u.letter.z) * u.letter.z, blur, u.ratio));
-
-  q = (p - u.hole.xy) / u.hole.z;
-  far = 1. - smoothstep(-1.1, .5 + .25 * sin(u.time * .4), q.y);
-  color = mix(color, lilac, cover(length(p - u.hole.xy) - u.hole.z, u.haze * .7 * far, u.ratio));
 
   let grain: f32 = fract(sin(dot(at.xy, vec2f(12.9898, 78.233))) * 43758.5453) - .5;
   return vec4f(color + grain / 160., 1.);
@@ -284,23 +279,27 @@ async function start(page) {
     radius = mix(radius, wide * 3, full)
     high = mix(high, -wide * 0.35, full)
 
-    const page = scenes.build.getBoundingClientRect()
-    const e = phone
-      ? [w * 0.66, page.top + w * 0.5, w * 0.38]
-      : [w * 0.74, page.top + page.height / 2, Math.min(h * 0.36, w * 0.22)]
-    const rect = scenes.headless.getBoundingClientRect()
-    const hole = [w / 2, rect.top + rect.height / 2, phone ? w * 0.62 : small * 0.44]
-    const open = ease(0.1, 0.9, (h - top('end')) / scenes.end.offsetHeight)
-    hole[0] = mix(hole[0], w / 2, open)
-    hole[1] = mix(hole[1], h / 2, open)
-    hole[2] = mix(hole[2], Math.hypot(w, h) * 0.9, open ** 1.5)
+    // (beside a section's text, on a phone over it)
+    const beside = name => {
+      const {top, height} = scenes[name].getBoundingClientRect()
+      return phone
+        ? [w * 0.66, top + w * 0.5, w * 0.38]
+        : [w * 0.74, top + height / 2, Math.min(h * 0.36, w * 0.22)]
+    }
+    const day = ease(0, 0.9, 1 - top('headless') / h)
+    const disc = beside('headless')
+    const size = radius * (disc[2] / radius) ** day
+    const left = day && (size - disc[2]) / (radius - disc[2])
+    const sun = day
+      ? [mix(disc[0], x, left), mix(disc[1], high + radius, left), size]
+      : [x, high + radius, radius]
 
-    const night = ease(0.7, 1.1, gone)
-    const haze = small * 0.13 * (1 + opening * 1.5)
+    const night = ease(0.7, 1.1, gone) * (1 - day)
+    const haze = small * mix(0.13, 0.09, day) * (1 + opening * 1.5)
     scene.set([canvas.width, canvas.height, ratio, haze])
-    scene.set([x, high + radius, radius, night], 4)
-    scene.set([...e, full], 8)
-    scene.set([...hole, time], 12)
+    scene.set([...sun, night], 4)
+    scene.set([...beside('build'), full], 8)
+    scene.set([day, time], 12)
     paint(scene)
     if (!still.matches) wake()
   }
