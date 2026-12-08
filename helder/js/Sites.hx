@@ -17,6 +17,7 @@ class Found {
 	public static inline var SET = 6; // a write of a writable data property: slots[slot]
 	public static inline var FIELD_SET = 7; // a write of a typed class's field
 	public static inline var ADD = 8; // a new property: next, its value appended
+	public static inline var SETTER = 9; // a write an accessor of holder takes
 
 	public final kind:Int;
 	public final shape:Shape;
@@ -103,7 +104,7 @@ class Sites {
 		return fill(o, s, site);
 	}
 
-	static function getter(acc:Accessor, receiver:Dynamic):Dynamic return acc.getter == null ? Lib.undef() : Lib.call(acc.getter, receiver, []);
+	static function getter(acc:Accessor, receiver:Dynamic):Dynamic return acc.getter == null ? Lib.undef() : Lib.call0(acc.getter, receiver);
 
 	static function record(site:Site, f:Found):Void {
 		var i = site.found.length;
@@ -158,7 +159,7 @@ class Sites {
 				Shapes.watch(proto, h);
 				var accessor = h.shape.attrs[j] & Attr.ACCESSOR != 0;
 				record(site, new Found(accessor ? Found.INHERITED_GETTER : Found.PROTO, s, j, proto, h, null));
-				if (!accessor && Std.isOfType(o, JsObject)) {
+				if (!accessor && (s == Shapes.string || Std.isOfType(o, JsObject))) {
 					site.protoShape = s;
 					site.protoObj = proto;
 					site.protoHolder = h;
@@ -195,6 +196,9 @@ class Sites {
 					obj.shape = f.next;
 					if (obj.watched) Shapes.epoch++;
 					return v;
+				case Found.SETTER if (f.epoch == Shapes.epoch && f.proto == obj.proto):
+					Lib.call1((f.holder.getSlot(f.slot) : Accessor).setter, obj, v);
+					return v;
 				case _:
 			}
 		}
@@ -225,6 +229,22 @@ class Sites {
 				return v;
 			}
 			return write(obj, key, v, sloppy);
+		}
+		// (an accessor's on the chain: a DOM property)
+		var holder = obj.proto;
+		while (holder != null && !exotic(holder, key) && holder.layout == null && holder.form != Form.INDEXED && holder.bits & JsObject.PROXY == 0) {
+			var j = holder.shape.slotOf(key);
+			if (j < 0) {
+				holder = holder.proto;
+				continue;
+			}
+			if (holder.shape.attrs[j] & Attr.ACCESSOR == 0) break;
+			var setter:Dynamic = (holder.getSlot(j) : Accessor).setter;
+			if (setter == null || Lib.same(setter, Lib.undef())) break;
+			Shapes.watch(obj.proto, holder);
+			record(site, new Found(Found.SETTER, s, j, obj.proto, holder, null));
+			Lib.call1(setter, obj, v);
+			return v;
 		}
 		// (a new property: nothing on the chain takes the write, a setter or a read-only one)
 		if (!obj.extensible || Lib.inherited(obj.proto, key) != null || Std.isOfType(v, Accessor)) return write(obj, key, v, sloppy);

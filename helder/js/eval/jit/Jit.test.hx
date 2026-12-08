@@ -146,6 +146,7 @@ private class JitGcCallbackFixture {
 // arguments or overflows.
 function tests() {
 	describe("JS Baseline JIT", () -> {
+		Jit.enableTier1A = true;
 		test("differential: arithmetic, loops, pow, switch, control flow, NaN, -0, Infinity, bitwise, and deopt match interpreter", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;
@@ -2052,5 +2053,153 @@ function tests() {
 			SlotsJit.threshold = prevSlotsThreshold;
 			#end
 		});
+
+		test("SlotsJit: try, catch, finally and for-of, their functions going on in the interpreter", () -> slotsParity("(function() {
+			const log = [];
+			function thrower(n) { if (n % 3 == 0) throw n; return n; }
+			function caught(n) { let r = 'a'; try { r += thrower(n); } catch (e) { r += 'c' + e; } return r + n; }
+			function viaCaught(n) { return [caught(n), caught(n + 1), n].join(); }
+			function fin(n) { let r = 0; try { if (n & 1) return 'odd' + r; r = n; } finally { log.push(n); } return 'even' + r; }
+			function finThrow(n) { try { try { thrower(n); return 'ok'; } finally { log.push('f' + n); } } catch (e) { return 'c' + e; } }
+			function override(n) { for (const x of [1, 2, 3]) { try { continue; } finally { if (x == n) return 'x' + x; } } return 'none'; }
+			function nested(n) { try { try { throw n; } catch (e) { return thrower(e) + 1; } finally { log.push('n'); } } catch (e) { return 'outer' + e; } }
+			function brk(n) { let s = 0; outer: for (const a of [1, 2, 3]) for (const b of [a, n]) { try { if (b > 2) break outer; if (b == 2) continue outer; s += b; } finally { s += 10; } } return s; }
+			function closing(n) {
+				let closed = 0;
+				const it = {[Symbol.iterator]() { let i = 0; return {next() { return {value: i++, done: i > 5}; }, return() { closed++; return {}; }}; }};
+				let s = 0;
+				for (const v of it) { if (v == n) break; s += v; }
+				try { for (const v of it) if (v == n) thrower(3); } catch (e) { s += e * 100; }
+				const [p, q] = it;
+				return s + ':' + closed + ':' + p + q;
+			}
+			function cmp(a, b) { try { return a < b ? 1 : a == b ? 2 : 3; } catch (e) { return 'cmp' + e; } }
+			function loc(a) { try { a++; let b = a + 1; for (let i = 0; i < a; i++) b += i; return b; } catch (e) { return 'loc' + e; } }
+			const bad = {valueOf() { throw 'v'; }};
+			function inLoop() { let s = 0; for (let i = 0; i < 60; i++) { try { s += thrower(i); } catch (e) { s += 1000; } } return s; }
+			function ofLoop(list) { let s = ''; for (const [k, v] of list) { s += k; if (v) s += v; } return s; }
+			class P { constructor(n) { if (n % 5 == 0) throw n; this.n = n; } }
+			function make(n) { try { return new P(n).n; } catch (e) { return 'new' + e; } }
+			const out = [];
+			for (let i = 0; i < 40; i++) out.push(caught(i), viaCaught(i), fin(i), finThrow(i), override(i % 5), nested(i), brk(i % 4), closing(i % 6),
+				cmp(i, 20), cmp(i, bad), cmp(bad, i), loc(i), loc(bad), make(i), ofLoop(new Map([['k' + i, i % 2], ['z', 0]])));
+			return out.concat(inLoop(), log).join();
+		})()"));
+
+		test("SlotsJit: class constructors, super, private members, accessors", () -> slotsParity("(function() {
+			class A { #x = 1; static made = 0; constructor(a) { this.a = a; A.made++; } get x() { return this.#x; } set x(v) { this.#x = v; } #m(n) { return n + this.#x; } call(n) { return this.#m(n); } who() { return 'A' + this.a; } }
+			class B extends A { #y = 2; constructor(a, b) { super(a); this.b = b; this.#y += b; } who() { return 'B' + super.who() + this.#y; } get z() { return super.x + 1; } }
+			class C extends B {}
+			class D extends A { constructor(r) { if (r === 1) return {who: () => 'other'}; super(r); if (r === 2) return undefined; } }
+			class E extends A { constructor() {} }
+			const out = [];
+			for (let i = 0; i < 40; i++) {
+				const b = new B(i, i * 2), c = new C(i, 1), d = new D(i % 4);
+				b.x += i;
+				out.push(b.who(), c.who(), d.who(), b.x, c.z, b.call(i), b instanceof A, c.constructor.name);
+				try { new E(); } catch (e) { out.push(e.name); }
+				try { B(1); } catch (e) { out.push(e.name); }
+				try { A.prototype.call.call({}, 1); } catch (e) { out.push(e.name); }
+			}
+			return out.concat(A.made).join();
+		})()"));
+
+		test("SlotsJit: equality, typeof, getters and setters, strings' methods, fn.call, captured variables, literals", () -> slotsParity("(function() {
+			const sym = Symbol('s'), fn = () => 1, ob = {}, big = 10n;
+			const vals = [undefined, null, 0, -0, NaN, 1, '', '1', 'ab', 'a' + 'b', 'abc'.slice(0, 2), 'ba', true, false, sym, fn, ob, [], [1], big, 5n + 5n, {valueOf: () => 1}, new String('ab')];
+			function eqs(a, b) { return (a === b ? 1 : 0) + (a !== b ? 2 : 0) + (a == b ? 4 : 0) + (a != b ? 8 : 0); }
+			function eqv(a, b) { const p = a === b, q = a !== b, r = a == b, s = a != b; return '' + p + q + r + s; }
+			function nullish(a) { return (a == null ? 1 : 0) + (a != undefined ? 2 : 0) + (null === a ? 4 : 0) + (void 0 !== a ? 8 : 0); }
+			function types(a) {
+				let r = '';
+				if (typeof a === 'number') r += 'n'; if (typeof a == 'string') r += 's'; if (typeof a !== 'undefined') r += 'u'; if (typeof a != 'boolean') r += 'b';
+				if (typeof a === 'function') r += 'f'; if (typeof a === 'object') r += 'o'; if (typeof a === 'symbol') r += 'y'; if (typeof a === 'bigint') r += 'i'; if (typeof a === 'nope') r += '?';
+				const k = typeof a === 'object', l = typeof a !== 'string', m = typeof a == 'object' && a;
+				return r + k + l + !!m + (typeof a == 'undefined' || typeof a == 'number' ? 'x' : 'z')
+					+ ('string' == typeof a ? 1 : 2) + ('object' !== typeof a) + ('function' == typeof a && 'x' < 'y') + ('ab' + typeof a) + ('number' == typeof a.length ? 'l' : 'm');
+			}
+			class G { constructor(n) { this.n = n; } get twice() { return this.n * 2; } get deep() { return this.twice + this.same(1); } same(x) { return x; } set n2(v) { this.n = v + 1; this.last = v; } get boom() { if (this.n % 4 == 0) throw 'g' + this.n; return this.n; } get self() { return this; } }
+			class H extends G { get twice() { return super.twice + 1; } get none() {} }
+			function reads(g) { let r; try { r = g.boom; } catch (e) { r = e; } g.n2 = g.n; g.n2 += 1; return [g.twice, g.deep, g.self.self === g, g.none, r, g.n, g.last].join('/'); }
+			function strs(s, i) { return s.charCodeAt(i) + s.charAt(i) + s.toUpperCase() + s.indexOf('b') + s[i] + s.length + s.nope + s.slice(1).charCodeAt(0.5) + s.charCodeAt(-1) + s.charCodeAt(99); }
+			function sum(a, b) { 'use strict'; return [this === undefined ? 'u' : this && this.k, a, b, arguments.length].join(); }
+			function calls(o, i) { return sum.call(o, i, 2) + sum.call() + sum.call(null) + sum.call(5, i) + Object.prototype.toString.call(o) + sum.call.call(sum, o, 1) + [].slice.call([1, 2, 3], i % 3) + Math.max.call(null, i, 3); }
+			function cells(v) { let a = v, b; const set = x => { b = a; a = x; return b; }; set(a); set([v]); const c = set({v}); set(v); a = a === v ? [a] : a; return [c, b && b.v, a].join('|'); }
+			function lits(i, v) { const o = {a: i, b: v, c: {d: i}, e: [v], f: null, g: 'x', a: v, 1: i, ['k' + i % 3]: i}; return Object.keys(o).map(k => k + o[k]).join() + o.c.d; }
+			function perms(o, i) { const r = o.x = o.y = i; o[i & 1] = o.z = r + 1; o.x++; const p = o.y++; const q = o[i & 1]--; return [r, p, q, o.x, o.y, o.z, ++o[i & 1], o.w = o.x += 2].join(); }
+			function locals(arr, i) { try { arr[i] = 7; } catch (e) { return e.name; } return arr[i]; }
+			const out = [];
+			for (let i = 0; i < 30; i++) {
+				for (const a of vals) { out.push(a == null ? 0 : types(a), types([a]), nullish(a)); if (i % 10 == 0) for (const b of vals) out.push(eqs(a, b), eqv(a, b)); }
+				for (let j = 0; j < 3; j++) for (const b of vals) eqs(vals[i % vals.length], b);
+				out.push(reads(new G(i)), reads(new H(i)), strs('abcdef', i % 7), strs('h\u20acllo', i % 7), calls({k: i}, i), cells(i), cells('s' + i), lits(i, 'v'), lits(i, 1.5), perms({x: 1}, i), locals([1, 2], i % 4), locals(Object.freeze([1]), 0), locals(null, 0));
+			}
+			return out.join();
+		})()"));
+
+		test("SlotsJit: typed arrays, and the same functions made again", () -> {
+			helder.js.TypedArrays.install();
+			var script = "(function() {
+				function kinds(T, n) { const a = new T(8); let s = 0; for (let i = 0; i < 10; i++) a[i] = (i - 3) * n; for (let i = 0; i < 10; i++) s += i + ':' + a[i] + ','; return s; }
+				function named(v) { return 'string' == typeof v ? {a: v, b: 1.5} : {c: v}; }
+				let out = '';
+				for (let i = 0; i < 12; i++) for (const T of [Float32Array, Float64Array, Uint16Array, Int16Array, Uint8Array, Int8Array, Uint8ClampedArray, Int32Array, Uint32Array]) out += kinds(T, i * 1.3) + Object.keys(named(i % 2 ? i : 'i'));
+				return out;
+			})()";
+			slotsParity(script);
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
+			var bytes = JitMem.bytesUsed, answer = Std.string(Eval.script(script));
+			equals(JitMem.bytesUsed, bytes);
+			equals(Std.string(Eval.script(StringTools.replace(script, "'string' ==", "'number' =="))) == answer, false);
+			#end
+		});
+
+		test("SlotsJit: an operation it does not have, and a function longer than TBZ reaches", () -> {
+			slotsParity("(function() {
+				function tagged(n) { let s = 0; for (let i = 0; i < 100; i++) { s += i; if (i % 10 == n) s += ((t, v) => t.length + v)`a${i}b`; } return s; }
+				function evals(n) { try { if (n % 3) return eval('n + 1'); eval('throw n'); } catch (e) { return 'e' + e; } }
+				const out = [];
+				function classes(n) { class A { #p = n; get p() { return this.#p; } } const k = 'm' + n, B = class extends A { [k]() { return super.p + 1; } static s = k; }; let s = 0; for (let i = 0; i < 30; i++) { const b = new B(); s += b[k]() + b.p; } return s + B.s + B.name + A.name; }
+				function late(n) { const t = (x => x)`a${n}b`; let s = t.length; for (let i = 0; i < 100; i++) s += i & n; return s + t.raw[0]; }
+				for (let i = 0; i < 40; i++) out.push(tagged(i % 10), evals(i), classes(i), late(i));
+				return out.join();
+			})()");
+			slotsParity("(function(o) { function long(a) { let s = 0; " + [for (i in 0...300) 'if (o.p$i) s += o.q; else if (a === "$i") s = -s; else s += a.length;'].join(" ") + " return s; }
+				const out = []; for (let i = 0; i < 40; i++) out.push(long('' + i)); return out.join(); })({q: 1, p5: true})");
+		});
 	});
+}
+
+// (the script's answer, and that of the interpreter alone; compiled after a few calls)
+private function slotsParity(script:String):Void {
+	Eval.install();
+	var was = [Jit.threshold, SlotsJit.threshold, Jit.osrThreshold], tier1A = Jit.enableTier1A, tier1B = Jit.enableTier1B, tier2 = Jit.enableTier2, enabled = Jit.enabled;
+	function reset() {
+		Jit.threshold = was[0];
+		SlotsJit.threshold = was[1];
+		Jit.osrThreshold = was[2];
+		Jit.enableTier1A = tier1A;
+		Jit.enableTier1B = tier1B;
+		Jit.enableTier2 = tier2;
+		Jit.enabled = enabled;
+	}
+	try {
+		Jit.enabled = false;
+		var expected = Std.string(Eval.script(script));
+		Jit.enabled = true;
+		Jit.enableTier1A = Jit.enableTier1B = Jit.enableTier2 = false;
+		Jit.threshold = 2;
+		SlotsJit.threshold = 4;
+		Jit.osrThreshold = 8;
+		var compiled = SlotsJit.compiledCount;
+		equals(Std.string(Eval.script(script)), expected);
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		if (JitMem.isAvailable() && JitMem.isArm64()) equals(SlotsJit.compiledCount > compiled, true);
+		#end
+	} catch (e:Dynamic) {
+		reset();
+		throw e;
+	}
+	reset();
 }

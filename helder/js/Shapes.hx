@@ -39,6 +39,11 @@ class Shape {
 	// deleted, its slots compacted, an attribute changed; adding one keeps
 	// the others: a cache of a slot by this shape checks it)
 	public var version = 0;
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	// (its id among the last lookups, another once a dictionary's keys change, and the lookups since they did)
+	var lookup:Int;
+	var quiet = 0;
+	#end
 	// (its id in compiled code: eval.jit.Jit)
 	public var jitId = 0;
 	// (an index among its keys, so its keys' order is not OwnPropertyKeys': 0 not known yet, 1 no, 2 yes)
@@ -58,6 +63,9 @@ class Shape {
 
 	public function new(parent:Null<Shape>, keys:Array<Null<String>>, attrs:Array<Int>, dict:Bool, plain:Bool, ?layout:Layout) {
 		this.parent = parent;
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		lookup = id;
+		#end
 		root = parent == null ? this : parent.root;
 		this.layout = parent == null ? layout : parent.layout;
 		this.keys = keys;
@@ -76,7 +84,47 @@ class Shape {
 	// (the number of slots, deleted ones included)
 	public inline function size():Int return keys.length;
 
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	// (the last lookups of all shapes, by shape and the key's hash, the keys a shape has not too)
+	static inline var LOOKUPS = 2048;
+	static final lookupShapes = new haxe.ds.Vector<Int>(LOOKUPS);
+	static final lookupKeys = new haxe.ds.Vector<String>(LOOKUPS);
+	static final lookupSlots = new haxe.ds.Vector<Int>(LOOKUPS);
+
+	// (a string keeps its hash in its header, 0 until asked for)
+	@:hxmc.unsafe static inline function hashOf(k:String):Int
+		return hxmc.unsafe.Mem.getI32(hxmc.unsafe.Mem.addr(k), -4);
+
 	public function slotOf(k:String):Int {
+		if (k == null || keys.length < 2) return find(k);
+		var h = hashOf(k);
+		if (h == 0) return find(k);
+		// (a prototype of many members changes no more; an object used as a map does)
+		if (dict && quiet < 16) {
+			quiet++;
+			return find(k);
+		}
+		var i = (h ^ lookup * 31) & (LOOKUPS - 1);
+		if (lookupShapes[i] == lookup && lookupKeys[i] == k) return lookupSlots[i];
+		var slot = find(k);
+		lookupShapes[i] = lookup;
+		lookupKeys[i] = k;
+		lookupSlots[i] = slot;
+		return slot;
+	}
+
+	inline function changed():Void {
+		if (quiet == 0) return;
+		quiet = 0;
+		lookup = ++nextId;
+	}
+	#else
+	public inline function slotOf(k:String):Int return find(k);
+
+	inline function changed():Void {}
+	#end
+
+	function find(k:String):Int {
 		if (index != null) {
 			var i = index.get(k);
 			return i == null ? -1 : i;
@@ -85,7 +133,7 @@ class Shape {
 		if (n > SCAN) {
 			index = [];
 			for (i in 0...n) if (keys[i] != null) index.set(keys[i], i);
-			return slotOf(k);
+			return find(k);
 		}
 		for (i in 0...n) if (keys[i] == k) return i;
 		return -1;
@@ -156,6 +204,7 @@ class Shape {
 
 	// (a dictionary's changes, in place)
 	public function add(k:String, attr:Int):Void {
+		changed();
 		if (index != null) index.set(k, keys.length);
 		keys.push(k);
 		attrs.push(attr);
@@ -164,6 +213,7 @@ class Shape {
 
 	public function delete(i:Int):Void {
 		version++;
+		changed();
 		if (index != null) index.remove(keys[i]);
 		keys[i] = null;
 		if (attrs[i] & Attr.PRIVATE != 0) secret--;
@@ -174,6 +224,7 @@ class Shape {
 	public function compact(obj:JsObject):Bool {
 		if (deleted < 8 || deleted * 2 < keys.length) return false;
 		version++;
+		changed();
 		var j = 0;
 		var oldLen = keys.length;
 		for (i in 0...oldLen) if (keys[i] != null) {

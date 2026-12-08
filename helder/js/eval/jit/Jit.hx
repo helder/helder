@@ -57,6 +57,8 @@ class JitOsrSlot {
 	public final deoptShapes:Null<Map<Int, Array<Int>>>;
 	public final maxLoopPc:Int;
 	public var bails:Int = 0;
+	// (SlotsJit's: the values on the operand stack where it enters)
+	public var height:Int = 0;
 
 	public function new(entryPc:Int, tier:Int, entry:Ptr, consts:Ptr, localCount:Int, ?usedLocals:Array<Bool>, ?arrLocals:Array<{slot:Int, kind:Int}>, ?deoptShapes:Map<Int, Array<Int>>, maxLoopPc = -1) {
 		this.entryPc = entryPc;
@@ -122,6 +124,9 @@ class CallSiteFeedback {
 @:hxmc.unsafe(gc)
 class Jit {
 	public static var enabled = true;
+	// Tier 1A's functions (of numbers alone): where SlotsJit is, it has them too, and calls them without the runtime
+	// (100 KB less). A long loop of numbers is compiled by itself everywhere (OSR).
+	public static var enableTier1A = JitMem.isX64();
 	// Tiers 1B (general code through callbacks) and 2 (polymorphic property
 	// reads, small callees inlined): not in a release, where they cost what
 	// they win (Speedometer 3.1 2% faster without) and 130 KB
@@ -258,11 +263,26 @@ class Jit {
 	public static var outNum:Float = 0.0;
 	public static var outUndef:Bool = false;
 
+	// (a function SlotsJit compiled before, its page loaded again: compiled at its second call)
+	static function reuse(b:Code):Bool {
+		#if (!hxmc.target || hxmc.target == "macos-arm64")
+		if (!SlotsJit.enabled || enableTier1B || enableTier2) return false;
+		var known = SlotsJit.compiledBefore(b);
+		if (known == null) return false;
+		b.jitEntry = known;
+		b.jitState = 5;
+		return true;
+		#else
+		return false;
+		#end
+	}
+
 	public static function tryCompile(b:Code):Void {
 		if (!enabled) return;
 		var state = b.jitState;
 		if (state == 0) {
 			b.jitHits++;
+			if (b.jitHits == 2 && reuse(b)) return;
 			if (b.jitHits < threshold) return;
 			var comp = compile(b);
 			if (comp != null) {
@@ -376,6 +396,7 @@ class Jit {
 		}
 		if (state == 0) {
 			b.jitHits++;
+			if (b.jitHits == 2 && reuse(b)) return false;
 			if (b.jitHits < threshold) return false;
 			var comp = compile(b, refs);
 			if (comp != null) {
@@ -412,6 +433,9 @@ class Jit {
 				return false;
 			}
 		}
+		#if (helder.release && hxmc.target == "macos-arm64")
+		return false;
+		#else
 		var comp:JitCompiled = cast b.jitEntry;
 		if (comp == null || !ensureScratch()) return false;
 
@@ -485,6 +509,7 @@ class Jit {
 		}
 		bailoutCount++;
 		return false;
+		#end
 	}
 
 	// Execute a compiled function from boxed Haxe/JS arguments (for Run.call / host callbacks).
@@ -880,6 +905,10 @@ class Jit {
 	}
 
 	public static function compile(b:Code, ?refs:Vector<Ref>):Null<JitCompiled> {
+		#if (helder.release && hxmc.target == "macos-arm64")
+		return null;
+		#else
+		if (!enableTier1A) return null;
 		var callInfo:Null<{callTargets:Map<Int, JitCallee>, callees:Array<JitCallee>}> = null;
 		if (!canCompile(b)) {
 			callInfo = analyzeDirectCalls(b, refs);
@@ -1913,6 +1942,7 @@ class Jit {
 		}
 		compiledCount++;
 		return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, nConsts, 1, callInfo != null ? callInfo.callees : null, 0, true, true, usedRefsList, writtenRefsList);
+		#end
 	}
 
 	// =========================================================================
@@ -3242,14 +3272,22 @@ class Jit {
 	}
 
 	public static function compileGeneral(b:Code):Null<JitCompiled> {
+		#if helder.release
+		return null;
+		#else
 		if (!canCompileGeneral(b)) return null;
 		return compileGeneralImpl(b, -1, false);
+		#end
 	}
 
 	public static function compileTier2(b:Code):Null<JitCompiled> {
+		#if helder.release
+		return null;
+		#else
 		if (!enableTier2 || !canCompileGeneral(b)) return null;
 		if (!ensureT2()) return null;
 		return compileGeneralImpl(b, -1, true);
+		#end
 	}
 
 	// Extract up to 8 polymorphic OWN-property (shapeId, slot) entries from a Site constant.
@@ -6202,6 +6240,7 @@ class Jit {
 		var slot = map.get(entryPc);
 		if (slot == null) {
 			slot = compileOsr(b, entryPc, f);
+			#if !helder.release
 			if (slot == null && enableTier1B) {
 				var gen = compileGeneralImpl(b, entryPc);
 				if (gen != null) {
@@ -6209,8 +6248,9 @@ class Jit {
 					slot = new JitOsrSlot(entryPc, 2, gen.entry, gen.consts, b.localCount);
 				}
 			}
+			#end
 			#if (!hxmc.target || hxmc.target == "macos-arm64")
-			if (slot == null && !enableTier1B && !enableTier2 && SlotsJit.enabled && sp == f.stackBase) {
+			if (slot == null && !enableTier1B && !enableTier2 && SlotsJit.enabled) {
 				var comp:helder.js.eval.jit.SlotsJit.SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
 				if (comp == null && (b.jitState == 0 || b.jitState == 6 || b.jitState == -1)) {
 					comp = SlotsJit.compile(b);
@@ -6224,6 +6264,7 @@ class Jit {
 					if (!osrEntry.isNull()) {
 						osrCompiledCount++;
 						slot = new JitOsrSlot(entryPc, 5, osrEntry, Ptr.nil(), b.localCount);
+						slot.height = comp.osrHeight(entryPc);
 					}
 				}
 			}
@@ -6235,6 +6276,7 @@ class Jit {
 		}
 		// If Tier 1B was turned on after an earlier Tier-1A-only check, allow trying Tier 1B once.
 		if (slot.tier <= 0) {
+			#if !helder.release
 			if (slot.tier == 0 && enableTier1B) {
 				var gen = compileGeneralImpl(b, entryPc);
 				if (gen != null) {
@@ -6247,7 +6289,9 @@ class Jit {
 					b.osrHits = 0;
 					return 0;
 				}
-			} else {
+			} else
+			#end
+			{
 				b.osrHits = 0;
 				return 0;
 			}
@@ -6258,7 +6302,7 @@ class Jit {
 		}
 		#if (!hxmc.target || hxmc.target == "macos-arm64")
 		if (slot.tier == 5) {
-			if (sp != f.stackBase || !SlotsJit.enabled) {
+			if (sp != f.stackBase + slot.height || !SlotsJit.enabled) {
 				b.osrHits = 0;
 				return 0;
 			}
@@ -6283,6 +6327,7 @@ class Jit {
 #else
 class Jit {
 	public static var enabled = false;
+	public static var enableTier1A = false;
 	public static var enableTier1B = false;
 	public static var enableTier2 = false;
 	public static var threshold = 32;

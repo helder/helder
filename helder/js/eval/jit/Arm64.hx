@@ -75,14 +75,21 @@ class Arm64 {
 
 	public final code:Array<Int> = [];
 	public var failed = false;
+	// (a function whose slow paths may be more than 8191 instructions away: TBZ's reach)
+	public var far = false;
 
 	final labelPos:Array<Int> = [];
-	final fixups:Array<{at:Int, label:Int, kind:Int}> = []; // kind: 0 = B (imm26), 1 = B.cond/CBZ/CBNZ (imm19), 2 = TBZ/TBNZ (imm14)
+	final fixups:Array<Int> = []; // (at, then label * 4 + kind) kind: 0 = B (imm26), 1 = B.cond/CBZ/CBNZ (imm19), 2 = TBZ/TBNZ (imm14)
 
 	public function new() {}
 
 	public inline function emit(word:Int):Void {
 		code.push(word);
+	}
+
+	function fix(label:Int, kind:Int):Void {
+		fixups.push(code.length);
+		fixups.push(label << 2 | kind);
 	}
 
 	public function newLabel():Int {
@@ -97,34 +104,36 @@ class Arm64 {
 
 	public function finish():Null<Array<Int>> {
 		if (failed) return null;
-		for (f in fixups) {
-			var target = labelPos[f.label];
+		var i = 0, n = fixups.length;
+		while (i < n) {
+			var at = fixups[i++], ref = fixups[i++], kind = ref & 3;
+			var target = labelPos[ref >> 2];
 			if (target < 0) {
 				failed = true;
 				return null;
 			}
-			var delta = target - f.at;
-			if (f.kind == 0) {
+			var delta = target - at;
+			if (kind == 0) {
 				// B imm26: signed 26-bit instruction offset
 				if (delta < -(1 << 25) || delta >= (1 << 25)) {
 					failed = true;
 					return null;
 				}
-				code[f.at] = (code[f.at] & 0xFC000000) | (delta & 0x03FFFFFF);
-			} else if (f.kind == 1) {
+				code[at] = (code[at] & 0xFC000000) | (delta & 0x03FFFFFF);
+			} else if (kind == 1) {
 				// B.cond / CBZ / CBNZ imm19: signed 19-bit instruction offset at bits [23:5]
 				if (delta < -(1 << 18) || delta >= (1 << 18)) {
 					failed = true;
 					return null;
 				}
-				code[f.at] = (code[f.at] & 0xFF00001F) | ((delta & 0x7FFFF) << 5);
+				code[at] = (code[at] & 0xFF00001F) | ((delta & 0x7FFFF) << 5);
 			} else {
 				// TBZ / TBNZ imm14: signed 14-bit instruction offset at bits [18:5]
 				if (delta < -(1 << 13) || delta >= (1 << 13)) {
 					failed = true;
 					return null;
 				}
-				code[f.at] = (code[f.at] & 0xFFF8001F) | ((delta & 0x3FFF) << 5);
+				code[at] = (code[at] & 0xFFF8001F) | ((delta & 0x3FFF) << 5);
 			}
 		}
 		return failed ? null : code;
@@ -404,6 +413,11 @@ class Arm64 {
 		emit(0x0A000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
 	}
 
+	// BIC Wd, Wn, Wm: Wn & ~Wm
+	public function bicW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x0A200000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
 	// ORR Wd, Wn, Wm
 	public function orrW(rd:Int, rn:Int, rm:Int):Void {
 		emit(0x2A000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
@@ -539,6 +553,14 @@ class Arm64 {
 		emit(0x78400000 | ((simm9 & 0x1FF) << 12) | ((rn & 31) << 5) | (rt & 31));
 	}
 
+	public function ldurW(rt:Int, rn:Int, simm9:Int):Void {
+		if (simm9 < -256 || simm9 > 255) {
+			failed = true;
+			return;
+		}
+		emit(0xB8400000 | ((simm9 & 0x1FF) << 12) | ((rn & 31) << 5) | (rt & 31));
+	}
+
 	public inline function ldrXByte(rt:Int, rn:Int, byteOff:Int):Void {
 		if ((byteOff & 7) != 0) {
 			failed = true;
@@ -603,6 +625,11 @@ class Arm64 {
 			return;
 		}
 		emit(0x39000000 | ((byteOff & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// LDRH Wt, [Xn, Xm, LSL #1]
+	public function ldrhIdx(rt:Int, rn:Int, rm:Int):Void {
+		emit(0x78607800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
 	}
 
 	// LDRB Wt, [Xn, Xm] (register-indexed byte load)
@@ -731,41 +758,41 @@ class Arm64 {
 	// ---- Branches ----
 
 	public function b(label:Int):Void {
-		fixups.push({at: code.length, label: label, kind: 0});
+		fix(label, 0);
 		emit(0x14000000);
 	}
 
 	public function bl(label:Int):Void {
-		fixups.push({at: code.length, label: label, kind: 0});
+		fix(label, 0);
 		emit(0x94000000);
 	}
 
 	public function bCond(cond:Int, label:Int):Void {
-		fixups.push({at: code.length, label: label, kind: 1});
+		fix(label, 1);
 		emit(0x54000000 | (cond & 15));
 	}
 
 	// CBZ Wt, label
 	public function cbzW(rt:Int, label:Int):Void {
-		fixups.push({at: code.length, label: label, kind: 1});
+		fix(label, 1);
 		emit(0x34000000 | (rt & 31));
 	}
 
 	// CBNZ Wt, label
 	public function cbnzW(rt:Int, label:Int):Void {
-		fixups.push({at: code.length, label: label, kind: 1});
+		fix(label, 1);
 		emit(0x35000000 | (rt & 31));
 	}
 
 	// CBZ Xt, label
 	public function cbzX(rt:Int, label:Int):Void {
-		fixups.push({at: code.length, label: label, kind: 1});
+		fix(label, 1);
 		emit(0xB4000000 | (rt & 31));
 	}
 
 	// CBNZ Xt, label
 	public function cbnzX(rt:Int, label:Int):Void {
-		fixups.push({at: code.length, label: label, kind: 1});
+		fix(label, 1);
 		emit(0xB5000000 | (rt & 31));
 	}
 
@@ -775,7 +802,12 @@ class Arm64 {
 			failed = true;
 			return;
 		}
-		fixups.push({at: code.length, label: label, kind: 2});
+		if (far) {
+			emit(0x37000040 | (((bit >> 5) & 1) << 31) | ((bit & 31) << 19) | (rt & 31));
+			b(label);
+			return;
+		}
+		fix(label, 2);
 		emit(0x36000000 | (((bit >> 5) & 1) << 31) | ((bit & 31) << 19) | (rt & 31));
 	}
 
@@ -785,7 +817,12 @@ class Arm64 {
 			failed = true;
 			return;
 		}
-		fixups.push({at: code.length, label: label, kind: 2});
+		if (far) {
+			emit(0x36000040 | (((bit >> 5) & 1) << 31) | ((bit & 31) << 19) | (rt & 31));
+			b(label);
+			return;
+		}
+		fix(label, 2);
 		emit(0x37000000 | (((bit >> 5) & 1) << 31) | ((bit & 31) << 19) | (rt & 31));
 	}
 }
