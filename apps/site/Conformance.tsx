@@ -1,4 +1,4 @@
-import {file} from './file'
+import {Page} from './Docs'
 import styles from './conformance.module.css'
 
 interface Suite {
@@ -83,59 +83,65 @@ function Suites(props: {suites: Array<Suite>; files: boolean; of: string}) {
 export function Conformance(props: {report: Report; repo: string}) {
   const {date, commit, wpt, test262} = props.report
   return (
-    <main class={styles.page}>
-      <a href="../">
-        <img src={'../' + file('logo.svg')} alt="Helder" width="132" />
-      </a>
-      <h1>Conformance</h1>
-      <p>
-        Run on {date.slice(0, 10)} at commit{' '}
-        <a href={props.repo + '/commit/' + commit}>{commit.slice(0, 9)}</a>.
-      </p>
-      <section>
-        <h2>Web Platform Tests</h2>
-        <div class={styles.totals}>
-          <Total
-            pass={sum(wpt.suites, s => s.filesPass ?? 0)}
-            total={sum(wpt.suites, s => s.files ?? 0)}
-            of="test files"
-          />
-          <Total
-            pass={sum(wpt.suites, s => s.pass)}
-            total={sum(wpt.suites, s => s.total)}
-            of="subtests"
-          />
-        </div>
+    <Page
+      title="Conformance"
+      root="../"
+      repo={props.repo}
+      sections={[
+        {id: 'wpt', title: 'Web Platform Tests'},
+        {id: 'test262', title: 'test262'}
+      ]}
+    >
+      <>
         <p>
-          These totals count the suites below, not all of WPT, at revision{' '}
-          <a href={'https://github.com/web-platform-tests/wpt/tree/' + wpt.revision}>
-            {wpt.revision.slice(0, 9)}
-          </a>
-          . A file passes when all of its subtests do.{' '}
-          {group(sum(wpt.suites, s => s.skipped))} files are skipped and not
-          counted.
+          Run on {date.slice(0, 10)} at commit{' '}
+          <a href={props.repo + '/commit/' + commit}>{commit.slice(0, 9)}</a>.
         </p>
-        <Suites suites={wpt.suites} files={true} of="Subtests" />
-      </section>
-      <section>
-        <h2>test262</h2>
-        <div class={styles.totals}>
-          <Total
-            pass={sum(test262.suites, s => s.pass)}
-            total={sum(test262.suites, s => s.total)}
-            of="tests"
-          />
-        </div>
-        <p>
-          Run at revision{' '}
-          <a href={'https://github.com/tc39/test262/tree/' + test262.revision}>
-            {test262.revision.slice(0, 9)}
-          </a>
-          . {group(sum(test262.suites, s => s.skipped))} tests are skipped and
-          not counted.
-        </p>
-        <Suites suites={test262.suites} files={false} of="Tests" />
-      </section>
-    </main>
+        <section>
+          <h2 id="wpt">Web Platform Tests</h2>
+          <div class={styles.totals}>
+            <Total
+              pass={sum(wpt.suites, s => s.filesPass ?? 0)}
+              total={sum(wpt.suites, s => s.files ?? 0)}
+              of="test files"
+            />
+            <Total
+              pass={sum(wpt.suites, s => s.pass)}
+              total={sum(wpt.suites, s => s.total)}
+              of="subtests"
+            />
+          </div>
+          <p>
+            This counts the suites listed below, not all of WPT, at revision{' '}
+            <a href={'https://github.com/web-platform-tests/wpt/tree/' + wpt.revision}>
+              {wpt.revision.slice(0, 9)}
+            </a>
+            . A file passes when all of its subtests pass.{' '}
+            {group(sum(wpt.suites, s => s.skipped))} files are skipped and not
+            counted.
+          </p>
+          <Suites suites={wpt.suites} files={true} of="Subtests" />
+        </section>
+        <section>
+          <h2 id="test262">test262</h2>
+          <div class={styles.totals}>
+            <Total
+              pass={sum(test262.suites, s => s.pass)}
+              total={sum(test262.suites, s => s.total)}
+              of="tests"
+            />
+          </div>
+          <p>
+            Run at revision{' '}
+            <a href={'https://github.com/tc39/test262/tree/' + test262.revision}>
+              {test262.revision.slice(0, 9)}
+            </a>
+            . {group(sum(test262.suites, s => s.skipped))} tests are skipped and
+            not counted.
+          </p>
+          <Suites suites={test262.suites} files={false} of="Tests" />
+        </section>
+      </>
+    </Page>
   )
 }

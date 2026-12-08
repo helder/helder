@@ -1,54 +1,13 @@
-.page {
-  --soft: rgba(23, 18, 29, 0.68);
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: clamp(24px, 5.6vw, 96px);
-  color: #17121d;
-  font: 400 18px/1.5 'Hanken Grotesk', sans-serif;
-  font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
-}
-
-.page a {
-  color: inherit;
-  text-underline-offset: 3px;
-}
-
-.page img {
-  display: block;
-}
-
-.page h1 {
-  margin: 96px 0 16px;
-  font-size: clamp(44px, 5.6vw, 84px);
-  font-weight: 600;
-  line-height: 1.02;
-  letter-spacing: -0.04em;
-}
-
-.page h2 {
-  margin: 96px 0 24px;
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-}
-
-.page p {
-  max-width: 600px;
-  margin: 0;
-  color: var(--soft);
-}
-
 .totals {
   display: flex;
   flex-wrap: wrap;
-  gap: 24px 72px;
+  gap: 24px 56px;
   margin-bottom: 24px;
 }
 
 .totals strong {
   display: block;
-  font-size: clamp(56px, 8vw, 112px);
+  font-size: clamp(48px, 6vw, 72px);
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.05em;
@@ -58,11 +17,12 @@
   width: 100%;
   margin-top: 40px;
   border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
   font-size: 16px;
 }
 
 .suites th {
-  color: var(--soft);
+  color: rgba(23, 18, 29, 0.72);
   font-size: 14px;
   font-weight: 400;
 }
@@ -95,10 +55,6 @@
 }
 
 @media (max-width: 720px) {
-  .page h1 {
-    margin-top: 64px;
-  }
-
   .suites {
     font-size: 14px;
   }

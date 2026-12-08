@@ -2,10 +2,10 @@ import {file} from './file'
 import styles from './window.module.css'
 
 const sites = [
+  {name: 'spacejam', title: 'Space Jam', url: 'spacejam.com/1996'},
   {name: 'nasa', title: 'NASA', url: 'nasa.gov'},
   {name: 'threejs', title: 'Three.js', url: 'threejs.org'},
-  {name: 'linear', title: 'Linear', url: 'linear.app'},
-  {name: 'spacejam', title: 'Space Jam', url: 'spacejam.com/1996'}
+  {name: 'linear', title: 'Linear', url: 'linear.app'}
 ]
 
 // Helder's window as it drew itself with these tabs (helder run apps/browser

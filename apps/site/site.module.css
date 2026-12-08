@@ -167,15 +167,6 @@ body {
   font-weight: 600;
 }
 
-.parts mark {
-  margin-left: 6px;
-  padding: 2px 9px;
-  border-radius: 12px;
-  background: #ff4f14;
-  color: var(--ink);
-  font-size: 14px;
-}
-
 .page .parts p {
   max-width: 340px;
   margin: 4px 0 20px;

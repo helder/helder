@@ -1,7 +1,7 @@
 import {args} from 'helder/app'
 import {Conformance} from './Conformance'
 import type {Report} from './Conformance'
-import {Docs, Sheet, docs} from './Docs'
+import {Docs, docs} from './Docs'
 import {Static} from './engine/Static.hx'
 import {file} from './file'
 import {Window} from './Window'
@@ -73,22 +73,15 @@ const body = (
         <a href={repo}>GitHub</a>
       </nav>
       <h1>
-        Helder is a modular browser engine with its own layout, graphics and
-        JavaScript.{' '}
+        Helder is a modular browser engine and a browser built with it.{' '}
         <span>
-          A browser, native apps and a headless renderer are built from its
-          parts.
+          Use the engine to build native apps or to render pages on a server.
         </span>
       </h1>
       <div class={styles.parts}>
         <section>
-          <h3>
-            Browser <mark>Alpha</mark>
-          </h3>
-          <p>
-            An alpha for macOS, Windows and Linux. Some sites do not work yet and
-            it can crash, so it is not ready for daily use.
-          </p>
+          <h3>Browser</h3>
+          <p>Test drive an alpha build of the browser. Not ready for daily use.</p>
           <div class={styles.download}>
             <Download os="mac" name="macOS" file="macos-universal.zip" />
             <details>
@@ -97,8 +90,8 @@ const body = (
                 <Download os="windows" name="Windows" file="win32-x64.exe" />
                 <Download os="linux" name="Linux" file="linux-x64.tar.gz" />
                 <p>
-                  If Windows warns that the program is not signed, choose More info,
-            then Run anyway.
+                  Windows will warn you that the app isn't signed. Click More
+                  info, then Run anyway.
                 </p>
               </div>
             </details>
@@ -107,14 +100,12 @@ const body = (
         </section>
         <section>
           <h3>Build</h3>
-          <p>Write a desktop or mobile app in TypeScript, JSX and CSS. It compiles
-            to a native program that holds only the parts of the engine it uses.</p>
+          <p>Compile JSX and CSS ahead of time to tiny, fast binaries.</p>
           <a href="docs/build/">Get started</a>
         </section>
         <section>
           <h3>Headless</h3>
-          <p>An npm package that renders HTML to PNG and PDF without Chromium. It
-            works with Puppeteer and Playwright.</p>
+          <p>Render HTML to PDF or PNG. Drive webpages via CDP.</p>
           <a href="docs/headless/">Get started</a>
         </section>
       </div>
@@ -129,9 +120,9 @@ const body = (
         <span>Native apps in TypeScript</span>
       </h2>
       <p>
-        You write the interface with HTML elements in JSX and style it with CSS.
-          Helder compiles it for macOS, Windows, Linux, iOS and Android, or to
-          WebAssembly. <a href="docs/build/">Read the docs</a>
+        Build your interface with HTML, CSS and signals. It runs on macOS,
+        Windows, Linux, iOS, Android and the web.{' '}
+        <a href="docs/build/">Read the docs</a>
       </p>
       <code>npx helder@next new hello</code>
     </section>
@@ -141,9 +132,8 @@ const body = (
         <span>Web pages to images and PDF</span>
       </h2>
       <p>
-        It renders HTML or a URL from Node and Bun, runs the page's scripts, and
-          can return each frame of an animation or the accessibility tree.{' '}
-        <a href="docs/headless/">Read the docs</a>
+        Runs in Node and Bun, with no Chromium to install. Works with Puppeteer
+        and Playwright. <a href="docs/headless/">Read the docs</a>
       </p>
       <code>npm install @helder.build/headless</code>
     </section>
@@ -162,7 +152,11 @@ const body = (
 Static.write(
   out + '/index.html',
   Static.html(
-    <Head title="Helder" about="Helder is a modular browser engine. It comes as a browser (alpha), a toolkit for native apps written in TypeScript, and an npm package that renders HTML to images and PDF." root="" />,
+    <Head
+      title="Helder"
+      about="Helder is a modular browser engine and a browser built with it."
+      root=""
+    />,
     body
   )
 )
@@ -171,9 +165,7 @@ for (const doc of docs)
     `${out}/docs/${doc.name}/index.html`,
     Static.html(
       <Head title={doc.title + ' docs'} about={doc.about} root="../../" />,
-      <Sheet>
-        <Docs doc={doc} repo={repo} />
-      </Sheet>
+      <Docs doc={doc} repo={repo} />
     )
   )
 if (counts)
@@ -185,9 +177,7 @@ if (counts)
         about="Helder's results on Web Platform Tests and test262."
         root="../"
       />,
-      <Sheet>
-        <Conformance report={JSON.parse(counts) as Report} repo={repo} />
-      </Sheet>
+      <Conformance report={JSON.parse(counts) as Report} repo={repo} />
     )
   )
 console.log('site written to ' + out)
