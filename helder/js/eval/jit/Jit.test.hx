@@ -1754,5 +1754,94 @@ function tests() {
 			Jit.threshold = prevThreshold;
 			Jit.tier2Threshold = prevTier2Threshold;
 		});
+
+		test("Tier 1A numeric closure upvalues & OSR TypedArray loops match interpreter", () -> {
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevThreshold = Jit.threshold;
+			var prevOsr = Jit.osrThreshold;
+
+			var script = "
+				(function() {
+					// 1. Shared mutable numeric upvalues + non-numeric bailout + TDZ
+					let seed = 1234567;
+					function nextRand() {
+						seed = ((seed + 0x7ed55d16) + (seed << 12)) & 0xffffffff;
+						seed = ((seed ^ 0xc761c23c) ^ (seed >>> 19)) & 0xffffffff;
+						return (seed >>> 0);
+					}
+					let acc = 0;
+					const add = (x) => { acc += x; return acc; };
+					for (let i = 0; i < 60; i++) add(nextRand() & 1023);
+					// Non-numeric upvalue bailout must preserve exact JS semantics
+					let dyn = 10;
+					const bump = (k) => { dyn = dyn + k; return dyn; };
+					let bSum = 0;
+					for (let i = 0; i < 40; i++) bSum += bump(i);
+					dyn = 'hi';
+					const strRes = bump('!');
+
+					// 2. OSR TypedArray loops: Uint32Array, Int32Array, Uint8Array, Float32Array, Float64Array + OOB deopt
+					const u32 = new Uint32Array(64);
+					const i32 = new Int32Array(64);
+					const u8 = new Uint8Array(64);
+					const f32 = new Float32Array(64);
+					const f64 = new Float64Array(64);
+					for (let round = 0; round < 10; round++) {
+						for (let i = 0; i < 64; i++) {
+							u32[i] = ((round * 64 + i) * 2654435761) >>> 0;
+							i32[i] = (u32[i] | 0) - 1000;
+							u8[i] = (u32[i] >>> 24) & 255;
+							f32[i] = (i - 32) * 0.25;
+							f64[i] = (i + round) * 1.125;
+						}
+					}
+					let taSum = 0;
+					for (let i = 0; i < 64; i++) {
+						taSum = (taSum + (u32[i] ^ (i32[i] >>> 1)) + u8[i]) >>> 0;
+					}
+					// Clean OOB deopt after writes: writes 0..63 must NOT be lost or doubled!
+					const oob = new Uint32Array(64);
+					let oobWrites = 0;
+					for (let i = 0; i <= 65; i++) {
+						oob[i] = (i * 7 + 1) >>> 0;
+						oobWrites++;
+					}
+					let oobSum = 0;
+					for (let i = 0; i < 64; i++) oobSum += oob[i];
+
+					return [acc, bSum, strRes, taSum, Math.round((f32[17] + f64[17]) * 1000), oobWrites, oobSum].join('|');
+				})()
+			";
+
+			helder.js.TypedArrays.install();
+			try {
+				Jit.enabled = false;
+				var expected = Std.string(Eval.script(script));
+
+				var beforeComp = Jit.compiledCount;
+				var beforeOsr = Jit.osrCompiledCount;
+				Jit.enabled = true;
+				Jit.threshold = 8;
+				Jit.osrThreshold = 16;
+				var actual = Std.string(Eval.script(script));
+
+				equals(actual, expected);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.compiledCount > beforeComp, true);
+					equals(Jit.osrCompiledCount > beforeOsr, true);
+				}
+				#end
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.threshold = prevThreshold;
+				Jit.osrThreshold = prevOsr;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.threshold = prevThreshold;
+			Jit.osrThreshold = prevOsr;
+		});
 	});
 }

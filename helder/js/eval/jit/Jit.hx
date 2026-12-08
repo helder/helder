@@ -6,6 +6,7 @@ import helder.js.Lib;
 import helder.js.Seed;
 import helder.js.Shapes;
 import helder.js.Sites;
+import helder.js.TypedArrays;
 import helder.js.Values;
 import helder.js.eval.Def;
 import helder.js.eval.Op;
@@ -15,6 +16,7 @@ import helder.js.eval.Run;
 import helder.js.eval.jit.JitMem.JitCall;
 import helder.js.eval.jit.JitMem.JitCallSafe;
 import hxmc.I64;
+import hxmc.unsafe.BytesPtr;
 import hxmc.unsafe.Callback;
 import hxmc.unsafe.Ptr;
 import hxmc.unsafe.UInt8;
@@ -50,15 +52,21 @@ class JitOsrSlot {
 	public final consts:Ptr;
 	public final localCount:Int;
 	public final usedLocals:Null<Array<Bool>>;
+	public final arrLocals:Null<Array<{slot:Int, kind:Int}>>;
+	public final deoptShapes:Null<Map<Int, Array<Int>>>;
+	public final maxLoopPc:Int;
 	public var bails:Int = 0;
 
-	public function new(entryPc:Int, tier:Int, entry:Ptr, consts:Ptr, localCount:Int, ?usedLocals:Array<Bool>) {
+	public function new(entryPc:Int, tier:Int, entry:Ptr, consts:Ptr, localCount:Int, ?usedLocals:Array<Bool>, ?arrLocals:Array<{slot:Int, kind:Int}>, ?deoptShapes:Map<Int, Array<Int>>, maxLoopPc = -1) {
 		this.entryPc = entryPc;
 		this.tier = tier;
 		this.entry = entry;
 		this.consts = consts;
 		this.localCount = localCount;
 		this.usedLocals = usedLocals;
+		this.arrLocals = arrLocals;
+		this.deoptShapes = deoptShapes;
+		this.maxLoopPc = maxLoopPc;
 	}
 }
 
@@ -72,9 +80,13 @@ class JitCompiled {
 	public final tier:Int;
 	public final callees:Null<Array<JitCallee>>;
 	public final extraSlots:Int;
+	public final cacheThis:Bool;
+	public final hasInlined:Bool;
+	public final usedRefs:Null<Array<Int>>;
+	public final writtenRefs:Null<Array<Int>>;
 	public var tier2Tried:Bool = false;
 
-	public function new(entry:Ptr, consts:Ptr, localCount:Int, maxStack:Int, constCount:Int, tier = 1, ?callees:Array<JitCallee>, extraSlots = 0) {
+	public function new(entry:Ptr, consts:Ptr, localCount:Int, maxStack:Int, constCount:Int, tier = 1, ?callees:Array<JitCallee>, extraSlots = 0, cacheThis = true, hasInlined = true, ?usedRefs:Array<Int>, ?writtenRefs:Array<Int>) {
 		this.entry = entry;
 		this.consts = consts;
 		this.localCount = localCount;
@@ -83,6 +95,10 @@ class JitCompiled {
 		this.tier = tier;
 		this.callees = callees;
 		this.extraSlots = extraSlots;
+		this.cacheThis = cacheThis;
+		this.hasInlined = hasInlined;
+		this.usedRefs = usedRefs;
+		this.writtenRefs = writtenRefs;
 	}
 }
 
@@ -187,6 +203,7 @@ class Jit {
 	static var scratchLocals:Ptr = Ptr.nil();
 	static var scratchStack:Ptr = Ptr.nil();
 	static var scratchTags:Ptr = Ptr.nil();
+	static var scratchArrs:Ptr = Ptr.nil();
 	static var inUse = false;
 
 	// Re-entrant off-heap numeric/tag stack + GC-traced Haxe Frame stack for Tier 1B.
@@ -225,7 +242,8 @@ class Jit {
 		scratchLocals = JitMem.allocOffHeap(MAX_NATIVE_DEPTH * MAX_LOCALS * 8);
 		scratchStack = JitMem.allocOffHeap(MAX_NATIVE_DEPTH * MAX_STACK * 8);
 		scratchTags = JitMem.allocOffHeap(MAX_NATIVE_DEPTH * MAX_LOCALS);
-		return !scratchLocals.isNull() && !scratchStack.isNull() && !scratchTags.isNull();
+		scratchArrs = JitMem.allocOffHeap(MAX_LOCALS * 16);
+		return !scratchLocals.isNull() && !scratchStack.isNull() && !scratchTags.isNull() && !scratchArrs.isNull();
 	}
 
 	// Execute a compiled function if all arguments are numbers; returns:
@@ -336,13 +354,24 @@ class Jit {
 			}
 		}
 
+		var locF:Ptr<Float> = scratchLocals.raw();
+		var tagsU:Ptr<UInt8> = scratchTags.raw();
+		if (comp.usedRefs != null) {
+			if (refs == null) return false;
+			var lc = comp.localCount;
+			for (ri in comp.usedRefs) {
+				if (ri >= refs.length) return false;
+				var r = refs[ri];
+				if (r == null || !r.isNum) return false;
+				locF[lc + ri] = r.n;
+			}
+		}
+
 		var given = argc < b.argCount ? argc : b.argCount;
 		for (i in 0...given) {
 			if (!fromT[at + i]) return false;
 		}
 
-		var locF:Ptr<Float> = scratchLocals.raw();
-		var tagsU:Ptr<UInt8> = scratchTags.raw();
 		for (i in 0...given) {
 			locF[i] = fromN[at + i];
 			tagsU[i] = 1;
@@ -356,12 +385,28 @@ class Jit {
 		inUse = false;
 
 		if (status == (0 : I64)) {
+			if (comp.writtenRefs != null) {
+				var lc = comp.localCount;
+				for (ri in comp.writtenRefs) {
+					var r = refs[ri];
+					r.n = locF[lc + ri];
+					r.isNum = true;
+				}
+			}
 			var stkF:Ptr<Float> = scratchStack.raw();
 			outNum = stkF[0];
 			outUndef = false;
 			return true;
 		}
 		if (status == (1 : I64)) {
+			if (comp.writtenRefs != null) {
+				var lc = comp.localCount;
+				for (ri in comp.writtenRefs) {
+					var r = refs[ri];
+					r.n = locF[lc + ri];
+					r.isNum = true;
+				}
+			}
 			outUndef = true;
 			return true;
 		}
@@ -418,7 +463,7 @@ class Jit {
 		var comp:JitCompiled = cast b.jitEntry;
 		if (comp == null || !ensureScratch()) return false;
 
-		if (comp.callees != null) return false;
+		if (comp.callees != null || comp.usedRefs != null) return false;
 		var argc = args != null ? args.length : 0;
 		var given = argc < b.argCount ? argc : b.argCount;
 		for (i in 0...given) {
@@ -478,7 +523,12 @@ class Jit {
 				pc += 1 + Op.SIZE[nextOp];
 				continue;
 			}
-			if (!isSupported(op)) return false;
+			if (!isSupported(op)) {
+				var allowRef = !JitMem.isX64()
+					&& (op == Op.get_var_ref || op == Op.get_var_ref_check || op == Op.put_var_ref || op == Op.put_var_ref_check || op == Op.set_var_ref || op == Op.inc_var_ref)
+					&& b.closureVars != null && b.localCount + b.closureVars.length <= MAX_LOCALS;
+				if (!allowRef) return false;
+			}
 			pc += Op.SIZE[op];
 		}
 		if (pairedBranches != null) {
@@ -730,24 +780,26 @@ class Jit {
 		var numConsts = b.numConsts;
 		var nConsts = numConsts != null ? numConsts.length : 0;
 
-		// Allocate off-heap constants array: [numConsts..., 2147483648.0, &jsPow, (callee entry, callee consts)...]
+		// Allocate off-heap constants array: [numConsts..., 2147483648.0, &jsPow, 2^52, (callee entry, callee consts)...]
 		var limitConstIdx = nConsts;
 		var powFnConstIdx = nConsts + 1;
+		var int52ConstIdx = nConsts + 2;
 		var extraPtrSlots = 0;
 		if (callInfo != null) {
 			for (ce in callInfo.callees) {
 				if (!ce.isSelf) {
-					ce.entryConstIdx = nConsts + 2 + extraPtrSlots;
-					ce.constsConstIdx = nConsts + 2 + extraPtrSlots + 1;
+					ce.entryConstIdx = nConsts + 3 + extraPtrSlots;
+					ce.constsConstIdx = nConsts + 3 + extraPtrSlots + 1;
 					extraPtrSlots += 2;
 				}
 			}
 		}
-		var constBuf = JitMem.allocOffHeap((nConsts + 2 + extraPtrSlots) * 8);
+		var constBuf = JitMem.allocOffHeap((nConsts + 3 + extraPtrSlots) * 8);
 		if (constBuf.isNull()) return null;
 		var constF:Ptr<Float> = constBuf.raw();
 		for (i in 0...nConsts) constF[i] = numConsts[i];
 		constF[limitConstIdx] = 2147483648.0;
+		constF[int52ConstIdx] = 4503599627370496.0;
 		var constP:Ptr<Ptr> = constBuf.raw();
 		constP[powFnConstIdx] = Callback.addr(jsPow);
 		if (callInfo != null) {
@@ -777,10 +829,14 @@ class Jit {
 		var a = new Arm64();
 		var localCount = b.localCount;
 		var argCount = b.argCount;
+		var refCount = (callInfo == null && b.closureVars != null && localCount + b.closureVars.length <= MAX_LOCALS) ? b.closureVars.length : 0;
+		var totalSlots = localCount + refCount;
 
-		// Pass 1: pre-create labels for every branch target and count local references
+		// Pass 1: pre-create labels for every branch target and count local/ref references
 		var pcLabels = new Map<Int, Int>();
-		var localRefs = [for (_ in 0...localCount) 0];
+		var localRefs = [for (_ in 0...totalSlots) 0];
+		var refRead = [for (_ in 0...refCount) false];
+		var refWrite = [for (_ in 0...refCount) false];
 		var scanPc = 0;
 		while (scanPc < code.length) {
 			var op = code[scanPc++];
@@ -802,15 +858,43 @@ class Jit {
 				case Op.add_loc_loc:
 					localRefs[code[scanPc]]++;
 					localRefs[code[scanPc + 1]]++;
+				case Op.get_var_ref | Op.get_var_ref_check:
+					if (callInfo == null) {
+						var ri = code[scanPc];
+						if (ri >= 0 && ri < refCount) {
+							localRefs[localCount + ri]++;
+							refRead[ri] = true;
+						}
+					}
+				case Op.put_var_ref | Op.put_var_ref_check | Op.set_var_ref | Op.inc_var_ref:
+					var ri = code[scanPc];
+					if (ri >= 0 && ri < refCount) {
+						localRefs[localCount + ri]++;
+						refRead[ri] = true;
+						refWrite[ri] = true;
+					}
 				case _:
 			}
 			scanPc += Op.SIZE[op];
 		}
 
+		var usedRefsList:Null<Array<Int>> = null;
+		var writtenRefsList:Null<Array<Int>> = null;
+		for (ri in 0...refCount) {
+			if (refRead[ri]) {
+				if (usedRefsList == null) usedRefsList = [];
+				usedRefsList.push(ri);
+			}
+			if (refWrite[ri]) {
+				if (writtenRefsList == null) writtenRefsList = [];
+				writtenRefsList.push(ri);
+			}
+		}
+
 		// Pass 2: straight-line entry block & initialization analysis
-		var hasUninitAny = [for (_ in 0...localCount) false];
-		var hasUninitAfterEntry = [for (_ in 0...localCount) false];
-		var entryInit = [for (_ in 0...localCount) false];
+		var hasUninitAny = [for (_ in 0...totalSlots) false];
+		var hasUninitAfterEntry = [for (_ in 0...totalSlots) false];
+		var entryInit = [for (_ in 0...totalSlots) false];
 		var entryEndPc = code.length;
 		var scanInEntry = true;
 		scanPc = 0;
@@ -837,17 +921,21 @@ class Jit {
 			scanPc += Op.SIZE[op];
 		}
 
-		// Referenced parameters with no TDZ uninit are checked once in the prologue
+		// Referenced parameters with no TDZ uninit are checked once in the prologue;
+		// referenced numeric closure upvalues are validated in tryRun before entry.
 		var paramHoisted = [for (s in 0...argCount) localRefs[s] > 0 && !hasUninitAny[s]];
 		for (s in 0...argCount) {
 			if (paramHoisted[s]) entryInit[s] = true;
 		}
-		var alwaysInit = [for (s in 0...localCount) entryInit[s] && !hasUninitAfterEntry[s]];
+		for (ri in 0...refCount) {
+			if (refRead[ri]) entryInit[localCount + ri] = true;
+		}
+		var alwaysInit = [for (s in 0...totalSlots) entryInit[s] && !hasUninitAfterEntry[s]];
 
-		// Assign top 8 most-referenced locals to callee-saved FP registers D8..D15
-		var localReg = [for (_ in 0...localCount) -1];
+		// Assign top 8 most-referenced locals/refs to callee-saved FP registers D8..D15
+		var localReg = [for (_ in 0...totalSlots) -1];
 		var candidates:Array<Int> = [];
-		for (s in 0...localCount) {
+		for (s in 0...totalSlots) {
 			if (localRefs[s] > 0) candidates.push(s);
 		}
 		candidates.sort((x, y) -> localRefs[y] - localRefs[x]);
@@ -886,7 +974,7 @@ class Jit {
 		a.fmovOne(Arm64.D4);         // D4 = 1.0 (for inc/dec)
 
 		// Load parameter locals once in the prologue; hoist tag checks for referenced params
-		var curInit = [for (_ in 0...localCount) false];
+		var curInit = [for (_ in 0...totalSlots) false];
 		for (s in 0...argCount) {
 			if (localRefs[s] == 0) continue;
 			if (paramHoisted[s]) {
@@ -898,6 +986,13 @@ class Jit {
 				a.ldrb(Arm64.X9, Arm64.X21, s);
 				a.orrXShift(Arm64.X24, Arm64.X24, Arm64.X9, s);
 				if (localReg[s] >= 0) a.ldrD(localReg[s], Arm64.X19, s);
+			}
+		}
+		for (ri in 0...refCount) {
+			if (refRead[ri]) {
+				var s = localCount + ri;
+				if (localReg[s] >= 0) a.ldrD(localReg[s], Arm64.X19, s);
+				curInit[s] = true;
 			}
 		}
 
@@ -930,12 +1025,13 @@ class Jit {
 				a.andXClearBit(Arm64.X24, Arm64.X24, slot);
 			}
 		}
-		// Convert Dreg -> Wreg with exact ToInt32 range guard (bails on |d| >= 2^31 or NaN)
+		// Convert Dreg -> Wreg with exact ToInt32 range guard (|d| < 2^52 via 64-bit fcvtzsX, covers all uint32/int32/sums)
 		inline function toInt32Guarded(wReg:Int, dReg:Int) {
+			a.ldrD(Arm64.D2, Arm64.X22, int52ConstIdx);
 			a.fabs(Arm64.D3, dReg);
-			a.fcmp(Arm64.D3, Arm64.D5);
+			a.fcmp(Arm64.D3, Arm64.D2);
 			a.bCond(Arm64.COND_CS, epilogueBail); // CS = >= or unordered (NaN)
-			a.fcvtzsW(wReg, dReg);
+			a.fcvtzsX(wReg, dReg);
 		}
 
 		inline function isGetLoc(op:Int):Bool {
@@ -1553,9 +1649,50 @@ class Jit {
 					a.b(pcLabels.get(target));
 
 				case Op.get_var_ref | Op.get_var_ref_check:
-					pc++;
-					// Push placeholder slot for direct native Tier 1A call target
-					a.addXImm(Arm64.X23, Arm64.X23, 1);
+					var ri = code[pc++];
+					if (callInfo != null) {
+						// Push placeholder slot for direct native Tier 1A call target
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+					} else {
+						var slot = localCount + ri;
+						var r = localReg[slot];
+						if (r >= 0) pushD(r) else {
+							a.ldrD(Arm64.D0, Arm64.X19, slot);
+							pushD(Arm64.D0);
+						}
+					}
+
+				case Op.put_var_ref | Op.put_var_ref_check:
+					var slot = localCount + code[pc++];
+					var r = localReg[slot];
+					if (r >= 0) {
+						popD(r);
+					} else {
+						popD(Arm64.D0);
+						a.strD(Arm64.D0, Arm64.X19, slot);
+					}
+
+				case Op.set_var_ref:
+					var slot = localCount + code[pc++];
+					a.subXImm(Arm64.X9, Arm64.X23, 1);
+					var r = localReg[slot];
+					if (r >= 0) {
+						a.ldrDIdx(r, Arm64.X20, Arm64.X9);
+					} else {
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.strD(Arm64.D0, Arm64.X19, slot);
+					}
+
+				case Op.inc_var_ref:
+					var slot = localCount + code[pc++];
+					var r = localReg[slot];
+					if (r >= 0) {
+						a.fadd(r, r, Arm64.D4);
+					} else {
+						a.ldrD(Arm64.D0, Arm64.X19, slot);
+						a.fadd(Arm64.D0, Arm64.D0, Arm64.D4);
+						a.strD(Arm64.D0, Arm64.X19, slot);
+					}
 
 				case Op.call:
 					var callPc = pc - 1;
@@ -1620,6 +1757,12 @@ class Jit {
 
 		// ---- Epilogues ----
 		a.bind(epilogueUndef);
+		if (writtenRefsList != null) {
+			for (ri in writtenRefsList) {
+				var s = localCount + ri;
+				if (localReg[s] >= 0) a.strD(localReg[s], Arm64.X19, s);
+			}
+		}
 		a.movzX(Arm64.X0, 1);
 		var epilogueDone = a.newLabel();
 		a.b(epilogueDone);
@@ -1629,6 +1772,12 @@ class Jit {
 		a.b(epilogueDone);
 
 		a.bind(epilogueOk);
+		if (writtenRefsList != null) {
+			for (ri in writtenRefsList) {
+				var s = localCount + ri;
+				if (localReg[s] >= 0) a.strD(localReg[s], Arm64.X19, s);
+			}
+		}
 		a.movzX(Arm64.X0, 0);
 
 		a.bind(epilogueDone);
@@ -1654,7 +1803,7 @@ class Jit {
 			return null;
 		}
 		compiledCount++;
-		return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, nConsts, 1, callInfo != null ? callInfo.callees : null);
+		return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, nConsts, 1, callInfo != null ? callInfo.callees : null, 0, true, true, usedRefsList, writtenRefsList);
 	}
 
 	// =========================================================================
@@ -1769,12 +1918,12 @@ class Jit {
 		} else tagP[at] = 0;
 	}
 
-	static function cacheObjSlot(absSlot:Int, v:Dynamic):Void {
+	static function cacheObjSlot(absSlot:Int, v:Dynamic, needFuncId = true):Void {
 		var metaP:Ptr<I64> = t2Meta.raw();
 		var mIdx = absSlot << 1;
 		if (Std.isOfType(v, JsObject)) {
 			var obj:JsObject = cast v;
-			if (Std.isOfType(v, JsFunction)) {
+			if (needFuncId && Std.isOfType(v, JsFunction)) {
 				var fn:JsFunction = cast v;
 				var cl:Closure = fn.code;
 				metaP[mIdx + 1] = cl != null && cl.code != null ? (codeIdOf(cl.code) : I64) : (0 : I64);
@@ -1784,7 +1933,7 @@ class Jit {
 			if (obj.bits & JsObject.PROXY == 0) {
 				var s = obj.shape;
 				if (!s.dict) {
-					metaP[mIdx] = (shapeIdOf(s) : I64);
+					metaP[mIdx] = (s.id : I64);
 					var n = s.size();
 					if (n > OBJ_SLOTS) n = OBJ_SLOTS;
 					var numP:Ptr<Float> = t2ObjNums.raw();
@@ -1881,6 +2030,7 @@ class Jit {
 		var numP:Ptr<Float> = t1bNums.raw();
 		var tagP:Ptr<UInt8> = t1bTags.raw();
 		if (isT2) {
+			var needFn = comp.hasInlined;
 			for (i in 0...localCount) {
 				if (T[base + i]) {
 					numP[off + i] = N[base + i];
@@ -1888,11 +2038,11 @@ class Jit {
 					clearObjSlot(off + i);
 				} else {
 					tagP[off + i] = 0;
-					cacheObjSlot(off + i, f.S[base + i]);
+					cacheObjSlot(off + i, f.S[base + i], needFn);
 				}
 			}
-			// Cache `this` at slot baseSlots (used by get_this_field poly IC)
-			cacheObjSlot(off + baseSlots, f.self);
+			// Cache `this` at slot baseSlots only when used by get_this_field poly IC
+			if (comp.cacheThis) cacheObjSlot(off + baseSlots, f.self, false);
 		} else {
 			for (i in 0...localCount) {
 				if (T[base + i]) {
@@ -2993,7 +3143,7 @@ class Jit {
 		return compileGeneralImpl(b, -1, true);
 	}
 
-	// Extract up to 4 polymorphic OWN-property (shapeId, slot) entries from a Site constant.
+	// Extract up to 8 polymorphic OWN-property (shapeId, slot) entries from a Site constant.
 	static function extractPolyEntries(consts:Vector<Dynamic>, ci:Int):Null<Array<{shapeId:Int, slot:Int}>> {
 		if (consts == null || ci < 0 || ci >= consts.length) return null;
 		var raw:Dynamic = consts[ci];
@@ -3003,11 +3153,11 @@ class Jit {
 		if (fs == null || fs.length == 0) return null;
 		var out:Array<{shapeId:Int, slot:Int}> = [];
 		var i = fs.length;
-		// Most-recently-seen shapes first for optimal branch prediction
-		while (i-- > 0 && out.length < 4) {
+		// Most-recently-seen shapes first for optimal branch prediction; only numeric OWN slots
+		while (i-- > 0 && out.length < 8) {
 			var fd = fs[i];
-			if (fd.kind == Sites.Found.OWN && fd.shape != null && !fd.shape.dict && fd.slot >= 0 && fd.slot < OBJ_SLOTS) {
-				out.push({shapeId: shapeIdOf(fd.shape), slot: fd.slot});
+			if (fd.kind == Sites.Found.OWN && fd.hasNum && fd.shape != null && !fd.shape.dict && fd.slot >= 0 && fd.slot < OBJ_SLOTS) {
+				out.push({shapeId: fd.shape.id, slot: fd.slot});
 			}
 		}
 		return out.length > 0 ? out : null;
@@ -3135,6 +3285,10 @@ class Jit {
 		var inlBase = thisCacheSlot + 1 + MAX_INLINE_STACK;
 		var polyCount = 0;
 		var inlinedCount = 0;
+		var putOps = 0;
+		var uninlinedCalls = 0;
+		var usesThisPoly = false;
+		var hasLoop = false;
 		var maxInlLocals = 0;
 		var callerFeedback:Null<Map<Int, CallSiteFeedback>> = isTier2 ? b.jitCalls : null;
 
@@ -3149,12 +3303,15 @@ class Jit {
 				switch op {
 					case Op.goto_ | Op.if_false | Op.if_true:
 						var t = code[scanPc];
+						if (t <= opPc) hasLoop = true;
 						if (!pcLabels.exists(t)) pcLabels.set(t, a.newLabel());
 					case Op.cmp_jump:
 						var t = code[scanPc + 2];
+						if (t <= opPc) hasLoop = true;
 						if (!pcLabels.exists(t)) pcLabels.set(t, a.newLabel());
 					case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump:
 						var t = code[scanPc + 4];
+						if (t <= opPc) hasLoop = true;
 						if (!pcLabels.exists(t)) pcLabels.set(t, a.newLabel());
 					case _:
 				}
@@ -4105,6 +4262,7 @@ class Jit {
 					var poly = isTier2 ? extractPolyEntries(b.consts, ci) : null;
 					if (poly != null) {
 						polyCount++;
+						usesThisPoly = true;
 						var slowLbl = a.newLabel();
 						var hitOut = a.newLabel();
 						var doneLbl = a.newLabel();
@@ -4130,6 +4288,7 @@ class Jit {
 					}
 
 				case Op.put_field:
+					putOps++;
 					var ci = code[pc++];
 					a.subXImm(Arm64.X23, Arm64.X23, 2);
 					a.movImm32(Arm64.X0, ci);
@@ -4139,6 +4298,7 @@ class Jit {
 					checkThrow();
 
 				case Op.define_field:
+					putOps++;
 					var ci = code[pc++];
 					a.subXImm(Arm64.X23, Arm64.X23, 1);
 					a.movImm32(Arm64.X0, ci);
@@ -4165,6 +4325,7 @@ class Jit {
 					a.addXImm(Arm64.X23, Arm64.X23, 1);
 
 				case Op.put_array_el:
+					putOps++;
 					a.subXImm(Arm64.X23, Arm64.X23, 3);
 					a.movX(Arm64.X0, Arm64.X23);
 					a.movImm32(Arm64.X1, pc);
@@ -4172,6 +4333,7 @@ class Jit {
 					checkThrow();
 
 				case Op.put_array_el_loc_num:
+					putOps++;
 					var al = code[pc++], il = code[pc++], ci = code[pc++];
 					a.movImm32(Arm64.X0, al);
 					a.movImm32(Arm64.X1, il);
@@ -4216,6 +4378,7 @@ class Jit {
 						if (argc > 0) a.subXImm(Arm64.X23, Arm64.X23, argc);
 						a.bind(doneCallLbl);
 					} else {
+						uninlinedCalls++;
 						a.movImm32(Arm64.X0, argc);
 						a.movX(Arm64.X1, Arm64.X23);
 						a.movImm32(Arm64.X2, pc);
@@ -4242,6 +4405,7 @@ class Jit {
 						a.subXImm(Arm64.X23, Arm64.X23, argc + 1);
 						a.bind(doneCallLbl);
 					} else {
+						uninlinedCalls++;
 						a.movImm32(Arm64.X0, argc);
 						a.movX(Arm64.X1, Arm64.X23);
 						a.movImm32(Arm64.X2, pc);
@@ -4572,8 +4736,13 @@ class Jit {
 		}
 		a.ret();
 
-		// Only promote to Tier 2 when we actually specialized at least 1 polymorphic IC or inlined 1 callee
-		if (isTier2 && polyCount == 0 && inlinedCount == 0 && !enableTier1B) return null;
+		// Tier 2 profitability gate: off-heap object mirroring (cacheObjSlot) + callback
+		// invalidation (dirty) only beats the interpreter when putOps == 0 and either:
+		//  - at least 1 call site is inlined and uninlinedCalls <= inlinedCount, OR
+		//  - function has a loop with >= 1 numeric poly IC site and uninlinedCalls < polyCount.
+		var profitable = putOps == 0 && ((inlinedCount > 0 && uninlinedCalls <= inlinedCount)
+			|| (hasLoop && polyCount > 0 && uninlinedCalls < polyCount));
+		if (isTier2 && !profitable && !enableTier1B) return null;
 
 		var words = a.finish();
 		if (words == null) return null;
@@ -4594,7 +4763,7 @@ class Jit {
 			polyIcSitesCompiled += polyCount;
 			inlinedCallSites += inlinedCount;
 			var extra = 1 + (inlinedCount > 0 ? MAX_INLINE_STACK + maxInlLocals : 0);
-			return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, totalConsts, 3, null, extra);
+			return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, totalConsts, 3, null, extra, usesThisPoly, inlinedCount > 0);
 		}
 		generalCompiledCount++;
 		return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, totalConsts, 2);
@@ -4604,27 +4773,103 @@ class Jit {
 	// OSR (On-Stack Replacement) into Tier 1A (numeric) and Tier 1B (general)
 	// =========================================================================
 
-	static function compileOsr(b:Code, entryPc:Int):Null<JitOsrSlot> {
+	static inline function isOsrTypedArrayKind(k:Int):Bool {
+		return k == TypedArrays.UINT8 || k == TypedArrays.INT32 || k == TypedArrays.UINT32 || k == TypedArrays.FLOAT32 || k == TypedArrays.FLOAT64;
+	}
+
+	static function compileOsr(b:Code, entryPc:Int, ?f:Frame):Null<JitOsrSlot> {
 		if (!enabled || !JitMem.isAvailable()) return null;
 		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return null;
 		if (b.localCount > MAX_LOCALS || b.maxStack > MAX_STACK) return null;
 		var code = b.code;
 		if (code == null || code.length == 0 || code.length > MAX_BC_LEN || entryPc < 0 || entryPc >= code.length) return null;
+		var localCount = b.localCount;
 
-		// Pass 0: BFS reachability + static relative stack depth from entryPc.
+		// Identify candidate immutable TypedArray locals from the live OSR frame (ARM64 only)
+		var arrKind = [for (_ in 0...localCount) -1];
+		var hasAnyArr = false;
+		if (!JitMem.isX64() && f != null && ensureScratch()) {
+			var fBase = f.base;
+			var fS = f.S, fT = f.T;
+			for (s in 0...localCount) {
+				if (!fT[fBase + s]) {
+					var sv:Dynamic = fS[fBase + s];
+					if (Std.isOfType(sv, TypedArrays.JsTypedArray)) {
+						var ta:TypedArrays.JsTypedArray = cast sv;
+						if (isOsrTypedArrayKind(ta.kind) && ta.buffer.data != null && ta.count >= 0) {
+							arrKind[s] = ta.kind;
+							hasAnyArr = true;
+						}
+					}
+				}
+			}
+		}
+
+		// Pre-scan reachable region from entryPc to disqualify any arrKind local that is written inside the loop
+		if (hasAnyArr) {
+			var preVis = new Map<Int, Bool>();
+			var preWl:Array<Int> = [entryPc];
+			preVis.set(entryPc, true);
+			inline function preEnq(s:Int) {
+				if (s >= 0 && s < code.length && !preVis.exists(s)) {
+					preVis.set(s, true);
+					preWl.push(s);
+				}
+			}
+			while (preWl.length > 0) {
+				var p = preWl.pop();
+				var op = code[p];
+				switch op {
+					case Op.put_loc | Op.put_loc_check | Op.put_loc_check_init | Op.set_loc | Op.set_loc_uninitialized
+						| Op.inc_loc | Op.dec_loc | Op.add_loc_loc:
+						var s = code[p + 1];
+						if (s >= 0 && s < localCount) arrKind[s] = -1;
+					case _:
+				}
+				var nextPc = p + 1 + Op.SIZE[op];
+				switch op {
+					case Op.goto_: preEnq(code[p + 1]);
+					case Op.if_false | Op.if_true: preEnq(code[p + 1]); preEnq(nextPc);
+					case Op.cmp_jump: preEnq(code[p + 3]); preEnq(nextPc);
+					case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump: preEnq(code[p + 5]); preEnq(nextPc);
+					case Op.return_ | Op.return_undef:
+					case _ if (isSupported(op) || boolProdKind(op) >= 0 || op == Op.get_loc_array_el || op == Op.get_array_el || op == Op.put_array_el):
+						preEnq(nextPc);
+					case _:
+				}
+			}
+			hasAnyArr = false;
+			for (s in 0...localCount) if (arrKind[s] >= 0) { hasAnyArr = true; break; }
+		}
+
+		// Pass 0: BFS reachability + static relative stack depth & array-base stack shape from entryPc.
 		// Any unsupported op or op that pops below entryRelSp (relDepth < 0) becomes a clean deopt exit.
 		var visited = new Map<Int, Int>();
+		var stackShape = new Map<Int, Array<Int>>();
 		var deoptPcs = new Map<Int, Bool>();
 		var pairedBranches = new Map<Int, Bool>();
+		var arrUsed = [for (_ in 0...localCount) false];
+		var hasArrWrites = false;
 		var hasBackEdge = false;
+		var maxLoopPc = entryPc;
 		var wl:Array<Int> = [entryPc];
 		visited.set(entryPc, 0);
+		stackShape.set(entryPc, []);
 
-		inline function enqueue(s:Int, d:Int):Bool {
+		inline function shapesEq(a:Array<Int>, b:Array<Int>):Bool {
+			if (a.length != b.length) return false;
+			var ok = true;
+			for (i in 0...a.length) if (a[i] != b[i]) { ok = false; break; }
+			return ok;
+		}
+
+		inline function enqueue(s:Int, d:Int, sh:Array<Int>, fromPc:Int):Bool {
 			if (s == entryPc) hasBackEdge = true;
+			if (s <= fromPc && fromPc > maxLoopPc) maxLoopPc = fromPc;
 			if (s < 0 || s >= code.length) return false;
-			if (visited.exists(s)) return visited.get(s) == d;
+			if (visited.exists(s)) return visited.get(s) == d && shapesEq(stackShape.get(s), sh);
 			visited.set(s, d);
+			stackShape.set(s, sh);
 			wl.push(s);
 			return true;
 		}
@@ -4632,6 +4877,7 @@ class Jit {
 		while (wl.length > 0) {
 			var p = wl.pop();
 			var curDepth = visited.get(p);
+			var curSh = stackShape.get(p);
 			var op = code[p];
 			var bk = boolProdKind(op);
 			if (bk >= 0) {
@@ -4643,16 +4889,54 @@ class Jit {
 				}
 				if (q < code.length && (code[q] == Op.if_false || code[q] == Op.if_true)) {
 					var pop = bk <= 5 ? 2 : (bk <= 7 ? 0 : 1);
-					if (curDepth - pop < 0) {
+					var okPop = curDepth - pop >= 0;
+					if (okPop) for (k in (curDepth - pop)...curDepth) if (curSh[k] >= 0) { okPop = false; break; }
+					if (!okPop) {
 						deoptPcs.set(p, true);
 						continue;
 					}
 					for (ip in inner) pairedBranches.set(ip, true);
 					pairedBranches.set(q, true);
 					var nextDepth = curDepth - pop;
+					var nextSh = pop > 0 ? curSh.slice(0, nextDepth) : curSh;
 					var target = code[q + 1];
 					var afterPc = q + 2;
-					if (!enqueue(target, nextDepth) || !enqueue(afterPc, nextDepth)) return null;
+					if (!enqueue(target, nextDepth, nextSh, q) || !enqueue(afterPc, nextDepth, nextSh, q)) return null;
+				} else {
+					deoptPcs.set(p, true);
+				}
+				continue;
+			}
+			// TypedArray fast-path ops (ARM64 OSR only)
+			if (hasAnyArr && op == Op.get_loc_array_el) {
+				var al = code[p + 1], il = code[p + 2];
+				if (al >= 0 && al < localCount && arrKind[al] >= 0 && il >= 0 && il < localCount && arrKind[il] < 0) {
+					arrUsed[al] = true;
+					var nextSh = curSh.copy();
+					nextSh.push(-1);
+					if (!enqueue(p + 3, curDepth + 1, nextSh, p)) return null;
+				} else {
+					deoptPcs.set(p, true);
+				}
+				continue;
+			}
+			if (hasAnyArr && op == Op.get_array_el) {
+				if (curDepth >= 2 && curSh[curDepth - 1] == -1 && curSh[curDepth - 2] >= 0) {
+					arrUsed[curSh[curDepth - 2]] = true;
+					var nextSh = curSh.slice(0, curDepth - 2);
+					nextSh.push(-1);
+					if (!enqueue(p + 1, curDepth - 1, nextSh, p)) return null;
+				} else {
+					deoptPcs.set(p, true);
+				}
+				continue;
+			}
+			if (hasAnyArr && op == Op.put_array_el) {
+				if (curDepth >= 3 && curSh[curDepth - 1] == -1 && curSh[curDepth - 2] == -1 && curSh[curDepth - 3] >= 0) {
+					arrUsed[curSh[curDepth - 3]] = true;
+					hasArrWrites = true;
+					var nextSh = curSh.slice(0, curDepth - 3);
+					if (!enqueue(p + 1, curDepth - 3, nextSh, p)) return null;
 				} else {
 					deoptPcs.set(p, true);
 				}
@@ -4668,20 +4952,39 @@ class Jit {
 				deoptPcs.set(p, true);
 				continue;
 			}
+			// Verify popped operands are numeric (except Op.drop which may drop an array base)
+			var popOk = true;
+			if (op != Op.drop) {
+				for (k in (curDepth - pop)...curDepth) if (curSh[k] >= 0) { popOk = false; break; }
+			}
+			if (!popOk) {
+				deoptPcs.set(p, true);
+				continue;
+			}
 			var nextDepth = curDepth - pop + push;
+			var nextSh:Array<Int>;
+			if (pop == 0 && push == 0) {
+				nextSh = curSh;
+			} else if (hasAnyArr && (op == Op.get_loc || op == Op.get_loc_check) && arrKind[code[p + 1]] >= 0) {
+				nextSh = curSh.copy();
+				nextSh.push(code[p + 1]);
+			} else {
+				nextSh = pop > 0 ? curSh.slice(0, curDepth - pop) : curSh.copy();
+				for (_ in 0...push) nextSh.push(-1);
+			}
 			var nextPc = p + 1 + Op.SIZE[op];
 			switch op {
 				case Op.goto_:
-					if (!enqueue(code[p + 1], nextDepth)) return null;
+					if (!enqueue(code[p + 1], nextDepth, nextSh, p)) return null;
 				case Op.if_false | Op.if_true:
-					if (!enqueue(code[p + 1], nextDepth) || !enqueue(nextPc, nextDepth)) return null;
+					if (!enqueue(code[p + 1], nextDepth, nextSh, p) || !enqueue(nextPc, nextDepth, nextSh, p)) return null;
 				case Op.cmp_jump:
-					if (!enqueue(code[p + 3], nextDepth) || !enqueue(nextPc, nextDepth)) return null;
+					if (!enqueue(code[p + 3], nextDepth, nextSh, p) || !enqueue(nextPc, nextDepth, nextSh, p)) return null;
 				case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump:
-					if (!enqueue(code[p + 5], nextDepth) || !enqueue(nextPc, nextDepth)) return null;
+					if (!enqueue(code[p + 5], nextDepth, nextSh, p) || !enqueue(nextPc, nextDepth, nextSh, p)) return null;
 				case Op.return_ | Op.return_undef:
 				case _:
-					if (!enqueue(nextPc, nextDepth)) return null;
+					if (!enqueue(nextPc, nextDepth, nextSh, p)) return null;
 			}
 		}
 
@@ -4690,17 +4993,31 @@ class Jit {
 			if (pairedBranches.exists(p)) return null;
 		}
 
+		var arrLocalsList:Null<Array<{slot:Int, kind:Int}>> = null;
+		if (hasAnyArr) {
+			for (s in 0...localCount) {
+				if (arrUsed[s]) {
+					if (arrLocalsList == null) arrLocalsList = [];
+					arrLocalsList.push({slot: s, kind: arrKind[s]});
+				}
+			}
+		}
+
 		var numConsts = b.numConsts;
 		var nConsts = numConsts != null ? numConsts.length : 0;
 		var limitConstIdx = nConsts;
 		var powFnConstIdx = nConsts + 1;
-		var constBuf = JitMem.allocOffHeap((nConsts + 2) * 8);
+		var int52ConstIdx = nConsts + 2;
+		var arrBufConstIdx = nConsts + 3;
+		var constBuf = JitMem.allocOffHeap((nConsts + 4) * 8);
 		if (constBuf.isNull()) return null;
 		var constF:Ptr<Float> = constBuf.raw();
 		for (i in 0...nConsts) constF[i] = numConsts[i];
 		constF[limitConstIdx] = 2147483648.0;
+		constF[int52ConstIdx] = 4503599627370496.0;
 		var constP:Ptr<Ptr> = constBuf.raw();
 		constP[powFnConstIdx] = Callback.addr(jsPow);
+		constP[arrBufConstIdx] = scratchArrs;
 
 		if (JitMem.isX64()) {
 			var res = JitX64.emitTier1AOsr(b, entryPc, visited, deoptPcs, limitConstIdx, powFnConstIdx);
@@ -4715,11 +5032,10 @@ class Jit {
 			}
 			compiledCount++;
 			osrCompiledCount++;
-			return new JitOsrSlot(entryPc, 1, entry, constBuf, b.localCount, res.usedLocals);
+			return new JitOsrSlot(entryPc, 1, entry, constBuf, b.localCount, res.usedLocals, null, null, maxLoopPc);
 		}
 
 		var a = new Arm64();
-		var localCount = b.localCount;
 
 		// Pass 1: create labels for branch targets & count local references in visited region
 		var pcLabels = new Map<Int, Int>();
@@ -4750,7 +5066,12 @@ class Jit {
 						if (!pcLabels.exists(t)) pcLabels.set(t, a.newLabel());
 						localRefs[code[scanPc]]++;
 						if (op == Op.cmp_loc_loc_jump) localRefs[code[scanPc + 1]]++;
-					case Op.get_loc | Op.get_loc_check | Op.put_loc | Op.put_loc_check | Op.put_loc_check_init | Op.set_loc | Op.inc_loc | Op.dec_loc
+					case Op.get_loc | Op.get_loc_check:
+						var s = code[scanPc];
+						if (arrKind[s] < 0) localRefs[s]++;
+					case Op.get_loc_array_el:
+						localRefs[code[scanPc + 1]]++;
+					case Op.put_loc | Op.put_loc_check | Op.put_loc_check_init | Op.set_loc | Op.inc_loc | Op.dec_loc
 						| Op.get_loc_add_num | Op.get_loc_sub_num | Op.set_loc_uninitialized:
 						localRefs[code[scanPc]]++;
 					case Op.add_loc_loc:
@@ -4811,6 +5132,17 @@ class Jit {
 		}
 		a.b(pcLabels.get(entryPc));
 
+		var inlineDeopts:Array<{lbl:Int, pc:Int, spDelta:Int}> = [];
+		var deoptShapes:Null<Map<Int, Array<Int>>> = arrLocalsList != null ? new Map<Int, Array<Int>>() : null;
+		var curOpPc = 0;
+
+		function makeFail(spDelta:Int):Int {
+			if (!hasArrWrites) return epilogueBail;
+			var lbl = a.newLabel();
+			inlineDeopts.push({lbl: lbl, pc: curOpPc, spDelta: spDelta});
+			if (deoptShapes != null) deoptShapes.set(curOpPc, stackShape.get(curOpPc));
+			return lbl;
+		}
 		inline function pushD(dReg:Int) {
 			a.strDIdx(dReg, Arm64.X20, Arm64.X23);
 			a.addXImm(Arm64.X23, Arm64.X23, 1);
@@ -4819,8 +5151,8 @@ class Jit {
 			a.subXImm(Arm64.X23, Arm64.X23, 1);
 			a.ldrDIdx(dReg, Arm64.X20, Arm64.X23);
 		}
-		inline function guardLocal(slot:Int) {
-			a.tbzX(Arm64.X24, slot, epilogueBail);
+		inline function guardLocal(slot:Int, fail = -1) {
+			a.tbzX(Arm64.X24, slot, fail >= 0 ? fail : makeFail(0));
 		}
 		inline function markLocalNum(slot:Int) {
 			a.orrXBit(Arm64.X24, Arm64.X24, slot);
@@ -4828,11 +5160,68 @@ class Jit {
 		inline function clearLocalInit(slot:Int) {
 			a.andXClearBit(Arm64.X24, Arm64.X24, slot);
 		}
-		inline function toInt32Guarded(wReg:Int, dReg:Int) {
+		inline function toInt32Guarded(wReg:Int, dReg:Int, fail:Int) {
+			a.ldrD(Arm64.D2, Arm64.X22, int52ConstIdx);
 			a.fabs(Arm64.D3, dReg);
-			a.fcmp(Arm64.D3, Arm64.D5);
-			a.bCond(Arm64.COND_CS, epilogueBail);
-			a.fcvtzsW(wReg, dReg);
+			a.fcmp(Arm64.D3, Arm64.D2);
+			a.bCond(Arm64.COND_CS, fail);
+			a.fcvtzsX(wReg, dReg);
+		}
+		function emitTypedLoad(al:Int, fail:Int) {
+			a.fcvtzsW(Arm64.X9, Arm64.D0);
+			a.scvtfW(Arm64.D2, Arm64.X9);
+			a.fcmp(Arm64.D0, Arm64.D2);
+			a.bCond(Arm64.COND_NE, fail);
+			a.ldrX(Arm64.X12, Arm64.X22, arrBufConstIdx);
+			a.ldrX(Arm64.X10, Arm64.X12, al * 2 + 1);
+			a.cmpX(Arm64.X9, Arm64.X10);
+			a.bCond(Arm64.COND_CS, fail);
+			a.ldrX(Arm64.X11, Arm64.X12, al * 2);
+			switch arrKind[al] {
+				case TypedArrays.UINT8:
+					a.ldrbIdx(Arm64.X9, Arm64.X11, Arm64.X9);
+					a.ucvtfW(Arm64.D0, Arm64.X9);
+				case TypedArrays.INT32:
+					a.ldrWIdx(Arm64.X9, Arm64.X11, Arm64.X9);
+					a.scvtfW(Arm64.D0, Arm64.X9);
+				case TypedArrays.UINT32:
+					a.ldrWIdx(Arm64.X9, Arm64.X11, Arm64.X9);
+					a.ucvtfW(Arm64.D0, Arm64.X9);
+				case TypedArrays.FLOAT32:
+					a.ldrSIdx(Arm64.D0, Arm64.X11, Arm64.X9);
+					a.fcvtDFromS(Arm64.D0, Arm64.D0);
+				case _:
+					a.ldrDIdx(Arm64.D0, Arm64.X11, Arm64.X9);
+			}
+		}
+		function emitTypedStore(al:Int, fail:Int) {
+			a.fcvtzsW(Arm64.X9, Arm64.D0);
+			a.scvtfW(Arm64.D2, Arm64.X9);
+			a.fcmp(Arm64.D0, Arm64.D2);
+			a.bCond(Arm64.COND_NE, fail);
+			a.ldrX(Arm64.X12, Arm64.X22, arrBufConstIdx);
+			a.ldrX(Arm64.X10, Arm64.X12, al * 2 + 1);
+			a.cmpX(Arm64.X9, Arm64.X10);
+			a.bCond(Arm64.COND_CS, fail);
+			switch arrKind[al] {
+				case TypedArrays.UINT8:
+					toInt32Guarded(Arm64.X11, Arm64.D1, fail);
+					a.ldrX(Arm64.X12, Arm64.X22, arrBufConstIdx);
+					a.ldrX(Arm64.X12, Arm64.X12, al * 2);
+					a.strbIdx(Arm64.X11, Arm64.X12, Arm64.X9);
+				case TypedArrays.INT32 | TypedArrays.UINT32:
+					toInt32Guarded(Arm64.X11, Arm64.D1, fail);
+					a.ldrX(Arm64.X12, Arm64.X22, arrBufConstIdx);
+					a.ldrX(Arm64.X12, Arm64.X12, al * 2);
+					a.strWIdx(Arm64.X11, Arm64.X12, Arm64.X9);
+				case TypedArrays.FLOAT32:
+					a.ldrX(Arm64.X12, Arm64.X12, al * 2);
+					a.fcvtSFromD(Arm64.D2, Arm64.D1);
+					a.strSIdx(Arm64.D2, Arm64.X12, Arm64.X9);
+				case _:
+					a.ldrX(Arm64.X12, Arm64.X12, al * 2);
+					a.strDIdx(Arm64.D1, Arm64.X12, Arm64.X9);
+			}
 		}
 		inline function isGetLoc(op:Int):Bool {
 			return op == Op.get_loc || op == Op.get_loc_check;
@@ -4869,11 +5258,13 @@ class Jit {
 			var lbl = pcLabels.get(pc);
 			if (lbl != null) a.bind(lbl);
 			if (deoptPcs.exists(pc)) {
+				if (deoptShapes != null) deoptShapes.set(pc, stackShape.get(pc));
 				a.movImm32(Arm64.X0, DEOPT_FLAG | (pc << 8));
 				a.b(epilogueDeopt);
 				pc += 1 + Op.SIZE[code[pc]];
 				continue;
 			}
+			curOpPc = pc;
 
 			var op0 = code[pc];
 			if (op0 == Op.push_num && canFuseAt(pc + 2) && isPutLoc(code[pc + 2])) {
@@ -4892,7 +5283,7 @@ class Jit {
 				pc += 4;
 				continue;
 			}
-			if (isGetLoc(op0)) {
+			if (isGetLoc(op0) && arrKind[code[pc + 1]] < 0) {
 				var la = code[pc + 1];
 				var p1 = pc + 2;
 				if (canFuseAt(p1)) {
@@ -4939,7 +5330,7 @@ class Jit {
 						pc = p1 + 3;
 						continue;
 					}
-					if (isGetLoc(op1) && canFuseAt(p1 + 2)) {
+					if (isGetLoc(op1) && arrKind[code[p1 + 1]] < 0 && canFuseAt(p1 + 2)) {
 						var lb = code[p1 + 1];
 						var p2 = p1 + 2;
 						var op2 = code[p2];
@@ -5063,12 +5454,45 @@ class Jit {
 					pushD(Arm64.D0);
 				case Op.get_loc | Op.get_loc_check:
 					var slot = code[pc++];
-					guardLocal(slot);
-					var r = localReg[slot];
-					if (r >= 0) pushD(r) else {
-						a.ldrD(Arm64.D0, Arm64.X19, slot);
-						pushD(Arm64.D0);
+					if (arrKind[slot] >= 0) {
+						// Reserve stack slot for static TypedArray base (no float value needed)
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+					} else {
+						guardLocal(slot);
+						var r = localReg[slot];
+						if (r >= 0) pushD(r) else {
+							a.ldrD(Arm64.D0, Arm64.X19, slot);
+							pushD(Arm64.D0);
+						}
 					}
+				case Op.get_loc_array_el:
+					var al = code[pc++], il = code[pc++];
+					var fail = makeFail(0);
+					guardLocal(il, fail);
+					var ri = loadLocReg(il, Arm64.D0);
+					if (ri != Arm64.D0) a.fmovD(Arm64.D0, ri);
+					emitTypedLoad(al, fail);
+					pushD(Arm64.D0);
+				case Op.get_array_el:
+					var sh = stackShape.get(curOpPc);
+					var al = sh[sh.length - 2];
+					var fail = makeFail(0);
+					a.subXImm(Arm64.X13, Arm64.X23, 1);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X13);
+					emitTypedLoad(al, fail);
+					a.subXImm(Arm64.X23, Arm64.X23, 1);
+					a.subXImm(Arm64.X13, Arm64.X23, 1);
+					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X13);
+				case Op.put_array_el:
+					var sh = stackShape.get(curOpPc);
+					var al = sh[sh.length - 3];
+					var fail = makeFail(0);
+					a.subXImm(Arm64.X13, Arm64.X23, 1);
+					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X13);
+					a.subXImm(Arm64.X13, Arm64.X23, 2);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X13);
+					emitTypedStore(al, fail);
+					a.subXImm(Arm64.X23, Arm64.X23, 3);
 				case Op.put_loc | Op.put_loc_check_init:
 					var slot = code[pc++];
 					var r = localReg[slot];
@@ -5236,16 +5660,17 @@ class Jit {
 					a.fdiv(Arm64.D0, Arm64.D0, Arm64.D1);
 					pushD(Arm64.D0);
 				case Op.mod:
+					var modFail = makeFail(2);
 					popD(Arm64.D1);
 					popD(Arm64.D0);
 					a.fsub(Arm64.D3, Arm64.D1, Arm64.D1);
 					a.fcmpZero(Arm64.D3);
-					a.bCond(Arm64.COND_VS, epilogueBail);
+					a.bCond(Arm64.COND_VS, modFail);
 					a.fdiv(Arm64.D2, Arm64.D0, Arm64.D1);
 					a.frintz(Arm64.D2, Arm64.D2);
 					a.fabs(Arm64.D3, Arm64.D2);
 					a.fcmp(Arm64.D3, Arm64.D5);
-					a.bCond(Arm64.COND_CS, epilogueBail);
+					a.bCond(Arm64.COND_CS, modFail);
 					a.fmsub(Arm64.D2, Arm64.D2, Arm64.D1, Arm64.D0);
 					a.fmovXFromD(Arm64.X9, Arm64.D0);
 					var modZero = a.newLabel();
@@ -5254,7 +5679,7 @@ class Jit {
 					a.bCond(Arm64.COND_EQ, modZero);
 					a.fmovXFromD(Arm64.X10, Arm64.D2);
 					a.eorX(Arm64.X9, Arm64.X9, Arm64.X10);
-					a.tbnzX(Arm64.X9, 63, epilogueBail);
+					a.tbnzX(Arm64.X9, 63, modFail);
 					a.b(modDone);
 					a.bind(modZero);
 					a.fabs(Arm64.D2, Arm64.D2);
@@ -5294,10 +5719,11 @@ class Jit {
 					a.fsub(Arm64.D0, Arm64.D0, Arm64.D4);
 					pushD(Arm64.D0);
 				case Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
+					var bitFail = makeFail(2);
 					popD(Arm64.D1);
 					popD(Arm64.D0);
-					toInt32Guarded(Arm64.X9, Arm64.D0);
-					toInt32Guarded(Arm64.X10, Arm64.D1);
+					toInt32Guarded(Arm64.X9, Arm64.D0, bitFail);
+					toInt32Guarded(Arm64.X10, Arm64.D1, bitFail);
 					switch op {
 						case Op.and: a.andW(Arm64.X9, Arm64.X9, Arm64.X10);
 						case Op.or: a.orrW(Arm64.X9, Arm64.X9, Arm64.X10);
@@ -5310,8 +5736,9 @@ class Jit {
 					if (op == Op.shr) a.ucvtfW(Arm64.D0, Arm64.X9) else a.scvtfW(Arm64.D0, Arm64.X9);
 					pushD(Arm64.D0);
 				case Op.not:
+					var notFail = makeFail(1);
 					popD(Arm64.D0);
-					toInt32Guarded(Arm64.X9, Arm64.D0);
+					toInt32Guarded(Arm64.X9, Arm64.D0, notFail);
 					a.mvnW(Arm64.X9, Arm64.X9);
 					a.scvtfW(Arm64.D0, Arm64.X9);
 					pushD(Arm64.D0);
@@ -5367,6 +5794,14 @@ class Jit {
 			}
 		}
 
+		// ---- Inline guard deopt stubs (used when hasArrWrites is true) ----
+		for (d in inlineDeopts) {
+			a.bind(d.lbl);
+			if (d.spDelta > 0) a.addXImm(Arm64.X23, Arm64.X23, d.spDelta);
+			a.movImm32(Arm64.X0, DEOPT_FLAG | (d.pc << 8));
+			a.b(epilogueDeopt);
+		}
+
 		// ---- Epilogues ----
 		var epilogueDone = a.newLabel();
 		a.bind(epilogueDeopt);
@@ -5412,7 +5847,7 @@ class Jit {
 		}
 		compiledCount++;
 		osrCompiledCount++;
-		return new JitOsrSlot(entryPc, 1, entry, constBuf, localCount, usedLocals);
+		return new JitOsrSlot(entryPc, 1, entry, constBuf, localCount, usedLocals, arrLocalsList, deoptShapes, maxLoopPc);
 	}
 
 	static function runOsrTier1A(f:Frame, slot:JitOsrSlot, sp:Int):Int {
@@ -5423,7 +5858,25 @@ class Jit {
 		var entryRelSp = sp - stackBase;
 		if (entryRelSp < 0 || entryRelSp > MAX_STACK) return 0;
 
-		var N = f.N, T = f.T;
+		var S = f.S, N = f.N, T = f.T;
+		if (slot.arrLocals != null) {
+			var arrPtrs:Ptr<Ptr> = scratchArrs.raw();
+			var arrLens:Ptr<I64> = scratchArrs.raw();
+			for (al in slot.arrLocals) {
+				var s = al.slot;
+				if (T[base + s]) return 0;
+				var sv:Dynamic = S[base + s];
+				if (!Std.isOfType(sv, TypedArrays.JsTypedArray)) return 0;
+				var ta:TypedArrays.JsTypedArray = cast sv;
+				if (ta.kind != al.kind || ta.count < 0) return 0;
+				var data = ta.buffer.data;
+				var w = TypedArrays.WIDTHS[ta.kind];
+				if (data == null || ta.offset + ta.count * w > data.length) return 0;
+				arrPtrs[s * 2] = BytesPtr.of(data, ta.offset, ta.count * w);
+				arrLens[s * 2 + 1] = (ta.count : I64);
+			}
+		}
+
 		var locF:Ptr<Float> = scratchLocals.raw();
 		var stkF:Ptr<Float> = scratchStack.raw();
 		var tagsU:Ptr<UInt8> = scratchTags.raw();
@@ -5460,7 +5913,6 @@ class Jit {
 			var exitPc = (packed & ~DEOPT_FLAG) >> 8;
 			var exitSp = packed & 0xFF;
 			var maskBytes:Ptr<UInt8> = scratchStack.add(MAX_STACK * 8).raw();
-			var S = f.S;
 			for (s in 0...localCount) {
 				if (!used[s]) continue;
 				var isNumNow = (maskBytes[s >> 3] & (1 << (s & 7))) != 0;
@@ -5472,13 +5924,22 @@ class Jit {
 					S[base + s] = Run.UNINIT;
 				}
 			}
+			var shape = slot.deoptShapes != null ? slot.deoptShapes.get(exitPc) : null;
 			for (i in entryRelSp...exitSp) {
-				N[stackBase + i] = stkF[i];
-				T[stackBase + i] = true;
+				var rel = i - entryRelSp;
+				var arrSlot = shape != null && rel < shape.length ? shape[rel] : -1;
+				if (arrSlot >= 0) {
+					S[stackBase + i] = S[base + arrSlot];
+					T[stackBase + i] = false;
+				} else {
+					N[stackBase + i] = stkF[i];
+					T[stackBase + i] = true;
+				}
 			}
 			f.pc = exitPc;
 			f.sp = stackBase + exitSp;
-			slot.bails++;
+			// Only count as a bailout when deopting inside the loop body (not a normal post-loop exit)
+			if (slot.maxLoopPc < 0 || exitPc <= slot.maxLoopPc) slot.bails++;
 			return 2;
 		}
 		// Speculative guard failure (-1): zero side effects, atomic rollback to interpreter at entryPc!
@@ -5631,7 +6092,7 @@ class Jit {
 		}
 		var slot = map.get(entryPc);
 		if (slot == null) {
-			slot = compileOsr(b, entryPc);
+			slot = compileOsr(b, entryPc, f);
 			if (slot == null && enableTier1B) {
 				var gen = compileGeneralImpl(b, entryPc);
 				if (gen != null) {
@@ -5668,7 +6129,7 @@ class Jit {
 			return 0;
 		}
 		var res = slot.tier == 1 ? runOsrTier1A(f, slot, sp) : runOsrGeneral(f, slot, sp);
-		if (res == 0 || res == 2) {
+		if (res == 0 || (res == 2 && (slot.maxLoopPc < 0 || f.pc <= slot.maxLoopPc))) {
 			b.osrHits = 0;
 		}
 		return res;

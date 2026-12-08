@@ -19,6 +19,25 @@ class Objects {
 	// (a wrapper's own key for the primitive it holds)
 	public static inline var PRIMITIVE = "\x00@primitive";
 
+	static var cleanObjProtoEpoch = -1;
+
+	static function isPlainFast(o:JsObject):Bool
+		return o.form == Form.PLAIN && o.bits & JsObject.PROXY == 0 && o.layout == null && o.shape.plain && !o.shape.indexed();
+
+	static function cleanObjProto():Bool {
+		if (Shapes.epoch == cleanObjProtoEpoch) return true;
+		var op = ObjectProto;
+		if (op == null || op.proto != null || op.bits & JsObject.PROXY != 0) return false;
+		var ks = op.shape.keys, attrs = op.shape.attrs;
+		for (i in 0...ks.length) {
+			var k = ks[i];
+			if (k != null && k != "__proto__" && attrs[i] & (Attr.ACCESSOR | Attr.READONLY) != 0) return false;
+		}
+		Shapes.watch(op, null);
+		cleanObjProtoEpoch = Shapes.epoch;
+		return true;
+	}
+
 	// Object
 	static function setupObject():Void {
 		var o = ObjectProto;
@@ -66,20 +85,79 @@ class Objects {
 			if (nt != undef() && nt != c) return new JsObject(protoFrom(nt, ObjectProto));
 			var v = arg(a, 0);
 			return v == null || v == undef() ? new JsObject(ObjectProto) : toObject(v);});
-		Named.only("keys", fixed(c, "keys", 1, (_, a0:Dynamic, _, _) -> array([for (k in keys(toObject(a0))) k])));
+		Named.only("keys", fixed(c, "keys", 1, (_, a0:Dynamic, _, _) -> {
+			var o = toObject(a0);
+			if (isPlainFast(o)) {
+				var ks = o.shape.keys;
+				var n = ks.length;
+				var out:Array<Dynamic> = [];
+				for (i in 0...n) out.push(ks[i]);
+				return array(out);
+			}
+			return array([for (k in keys(o)) k]);
+		}));
 		Named.only("values", fixed(c, "values", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) get(o, k)]);}));
+			if (isPlainFast(o)) {
+				var n = o.shape.keys.length;
+				var out:Array<Dynamic> = [];
+				for (i in 0...n) out.push(o.getSlot(i));
+				return array(out);
+			}
+			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) get(o, k)]);
+		}));
 		Named.only("entries", fixed(c, "entries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) array([k, get(o, k)])]);}));
+			if (isPlainFast(o)) {
+				var ks = o.shape.keys;
+				var n = ks.length;
+				var out:Array<Dynamic> = [];
+				for (i in 0...n) out.push(array([ks[i], o.getSlot(i)]));
+				return array(out);
+			}
+			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) array([k, get(o, k)])]);
+		}));
 		Named.only("assign", method(c, "assign", 2, (_, a, _) -> {
 			var target = toObject(arg(a, 0));
-			for (source in a.slice(1)) if (source != null && source != undef()) {
+			var targetFast = target.form == Form.PLAIN && target.bits & (JsObject.PROXY | JsObject.NOT_EXTENSIBLE) == 0 && target.layout == null && target.proto == ObjectProto && cleanObjProto();
+			for (si in 1...a.length) {
+				var source:Dynamic = a[si];
+				if (source == null || source == undef()) continue;
 				var s = toObject(source);
-				for (k in ownPropertyKeys(s)) if (enumerableOwn(s, k)) put(target, k, get(s, k));
+				if (targetFast && isPlainFast(s)) {
+					var ks = s.shape.keys;
+					var n = ks.length;
+					if (n == 0) continue;
+					if (target.shape == Shapes.object && s.shape.slotOf("__proto__") < 0) {
+						target.shape = s.shape;
+						target.copySlotsFrom(s);
+						if (target.watched) Shapes.epoch++;
+						continue;
+					}
+					for (i in 0...n) {
+						var k = ks[i];
+						var v:Dynamic = s.getSlot(i);
+						if (k == "__proto__") {
+							put(target, k, v);
+							continue;
+						}
+						var ts = target.shape;
+						var ti = ts.slotOf(k);
+						if (ti >= 0) {
+							if (ts.attrs[ti] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) target.setSlot(ti, v);
+							else put(target, k, v);
+						} else if (target.extensible) {
+							target.add(k, v, 0, Shapes.KEYS, false);
+						} else {
+							put(target, k, v);
+						}
+					}
+				} else {
+					for (k in ownPropertyKeys(s)) if (enumerableOwn(s, k)) put(target, k, get(s, k));
+				}
 			}
-			return target;}));
+			return target;
+		}));
 		Named.only("fromEntries", fixed(c, "fromEntries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = new JsObject(ObjectProto);
 			if (a0 == null || same(a0, undef())) error("TypeError", Seed.text(a0) + " is not iterable");

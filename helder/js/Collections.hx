@@ -71,7 +71,62 @@ class Collections {
 		else if (slot == null) m.objectIndex.remove(k) else MapIndex.objects(m).set(k, slot);
 	}
 
+	public static function mapGetInt(m:JsMap, k:Int):Dynamic {
+		if (m.intIndex == null) return undef();
+		var i = m.intIndex.get(k);
+		return i == null ? undef() : m.values[i];
+	}
+
+	public static inline function mapHasInt(m:JsMap, k:Int):Bool {
+		return m.intIndex != null && m.intIndex.exists(k);
+	}
+
+	public static function mapPutInt(m:JsMap, k:Int, v:Dynamic):JsMap {
+		var idx = MapIndex.ints(m);
+		var i = idx.get(k);
+		if (i != null) {
+			if (!m.isSet) m.values[i] = v;
+			return m;
+		}
+		var slot = m.keys.length;
+		var fk:Dynamic = (k : Float);
+		m.keys.push(fk);
+		m.values.push(m.isSet ? fk : v);
+		m.active.push(true);
+		m.count++;
+		idx.set(k, slot);
+		return m;
+	}
+
+	public static function mapGetStr(m:JsMap, k:String):Dynamic {
+		if (m.stringIndex == null) return undef();
+		var i = m.stringIndex.get(k);
+		return i == null ? undef() : m.values[i];
+	}
+
+	public static inline function mapHasStr(m:JsMap, k:String):Bool {
+		return m.stringIndex != null && m.stringIndex.exists(k);
+	}
+
+	public static function mapPutStr(m:JsMap, k:String, v:Dynamic):JsMap {
+		var idx = MapIndex.strings(m);
+		var i = idx.get(k);
+		if (i != null) {
+			if (!m.isSet) m.values[i] = v;
+			return m;
+		}
+		var slot = m.keys.length;
+		m.keys.push(k);
+		m.values.push(m.isSet ? (k : Dynamic) : v);
+		m.active.push(true);
+		m.count++;
+		idx.set(k, slot);
+		return m;
+	}
+
 	public static function mapPut(m:JsMap, k:Dynamic, v:Dynamic):JsMap {
+		if (Std.isOfType(k, String)) return mapPutStr(m, cast k, v);
+		if (integer(k)) return mapPutInt(m, Std.int((k : Float)), v);
 		if (isNumber(k) && Seed.numeric(k) == 0) k = 0.0;
 		if (m.isSet) v = k;
 		var i = mapIndex(m, k);

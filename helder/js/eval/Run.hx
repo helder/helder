@@ -30,6 +30,8 @@
 package helder.js.eval;
 
 import haxe.ds.Vector;
+import helder.js.Collections;
+import helder.js.TypedArrays;
 import helder.js.Values;
 import helder.js.eval.Def;
 import helder.js.eval.Resolve.CatchMark;
@@ -213,11 +215,7 @@ class Run {
 		return tags[i] ? nums[i] : Seed.numeric(stack[i]);
 
 	static inline function toInt32At(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, i:Int):Int {
-		if (tags[i]) {
-			var x = nums[i];
-			if (x >= -2147483648.0 && x <= 2147483647.0) return Std.int(x);
-			return Lib.toInt32(x);
-		}
+		if (tags[i]) return Lib.toInt32Float(nums[i]);
 		return Lib.toInt32(stack[i]);
 	}
 
@@ -235,6 +233,20 @@ class Run {
 	static var arrProtoCached:JsObject = null;
 	static var arrPush:JsFunction = null;
 	static var arrPop:JsFunction = null;
+	static var mapProtoCached:JsObject = null;
+	static var mapGetFn:JsFunction = null;
+	static var mapHasFn:JsFunction = null;
+	static var mapSetFn:JsFunction = null;
+	static var setHasFn:JsFunction = null;
+	static var setAddFn:JsFunction = null;
+	static var mathObjCached:JsObject = null;
+	static var mathSqrtFn:JsFunction = null;
+	static var mathAbsFn:JsFunction = null;
+	static var mathFloorFn:JsFunction = null;
+	static var mathCeilFn:JsFunction = null;
+	static var mathRoundFn:JsFunction = null;
+	static var mathSinFn:JsFunction = null;
+	static var mathCosFn:JsFunction = null;
 
 	static function initArrayFast():Void {
 		var ap = Builtins.ArrayProto;
@@ -242,10 +254,56 @@ class Run {
 		arrPush = null;
 		arrPop = null;
 		if (ap == null) return;
-		var p = ap.lookup("push", null);
+		var p:Dynamic = ap.lookup("push", null);
 		if (Std.isOfType(p, JsFunction)) arrPush = cast p;
-		var q = ap.lookup("pop", null);
+		var q:Dynamic = ap.lookup("pop", null);
 		if (Std.isOfType(q, JsFunction)) arrPop = cast q;
+	}
+
+	static function initCollFast():Void {
+		var mp = Builtins.MapProto;
+		var sp = Builtins.SetProto;
+		mapProtoCached = mp;
+		mapGetFn = null;
+		mapHasFn = null;
+		mapSetFn = null;
+		setHasFn = null;
+		setAddFn = null;
+		if (mp != null) {
+			var g:Dynamic = mp.lookup("get", null);
+			if (Std.isOfType(g, JsFunction)) mapGetFn = cast g;
+			var h:Dynamic = mp.lookup("has", null);
+			if (Std.isOfType(h, JsFunction)) mapHasFn = cast h;
+			var s:Dynamic = mp.lookup("set", null);
+			if (Std.isOfType(s, JsFunction)) mapSetFn = cast s;
+		}
+		if (sp != null) {
+			var sh:Dynamic = sp.lookup("has", null);
+			if (Std.isOfType(sh, JsFunction)) setHasFn = cast sh;
+			var sa:Dynamic = sp.lookup("add", null);
+			if (Std.isOfType(sa, JsFunction)) setAddFn = cast sa;
+		}
+	}
+
+	static function initMathFast():Void {
+		var mo:Dynamic = Builtins.globals != null ? Builtins.globals.get("Math") : null;
+		mathObjCached = Std.isOfType(mo, JsObject) ? cast mo : null;
+		mathSqrtFn = null;
+		mathAbsFn = null;
+		mathFloorFn = null;
+		mathCeilFn = null;
+		mathRoundFn = null;
+		mathSinFn = null;
+		mathCosFn = null;
+		if (mathObjCached == null) return;
+		var f:Dynamic;
+		f = mathObjCached.lookup("sqrt", null); if (Std.isOfType(f, JsFunction)) mathSqrtFn = cast f;
+		f = mathObjCached.lookup("abs", null); if (Std.isOfType(f, JsFunction)) mathAbsFn = cast f;
+		f = mathObjCached.lookup("floor", null); if (Std.isOfType(f, JsFunction)) mathFloorFn = cast f;
+		f = mathObjCached.lookup("ceil", null); if (Std.isOfType(f, JsFunction)) mathCeilFn = cast f;
+		f = mathObjCached.lookup("round", null); if (Std.isOfType(f, JsFunction)) mathRoundFn = cast f;
+		f = mathObjCached.lookup("sin", null); if (Std.isOfType(f, JsFunction)) mathSinFn = cast f;
+		f = mathObjCached.lookup("cos", null); if (Std.isOfType(f, JsFunction)) mathCosFn = cast f;
 	}
 
 	static var cleanArrayEpoch = -1;
@@ -307,10 +365,55 @@ class Run {
 		return r;
 	}
 
+	static function callFixed4FromLib(fn:JsFunction, self:Dynamic, a0:Dynamic, a1:Dynamic, a2:Dynamic, a3:Dynamic):Dynamic {
+		var c:Closure = fn.code;
+		var b = c.code;
+		if (b.code == null) Resolve.ensureCompiled(b);
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		if (b.jitState == 0 || b.jitState == 4) helder.js.eval.jit.Jit.tryCompile(b);
+		#end
+		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs) {
+			return call(fn, c, self, [a0, a1, a2, a3], Lib.undef());
+		}
+		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
+		var u = Lib.undef();
+		self = thisOf(b, self);
+		var n = b.localCount, given = 4 < b.argCount ? 4 : b.argCount;
+		var base = top, saved = top, d = depth;
+		reserve(base + n + b.maxStack);
+		var S = values, N = numValues, T = tagValues;
+		if (given > 0) storeVal(S, N, T, base, a0);
+		if (given > 1) storeVal(S, N, T, base + 1, a1);
+		if (given > 2) storeVal(S, N, T, base + 2, a2);
+		if (given > 3) storeVal(S, N, T, base + 3, a3);
+		for (i in given...n) {
+			T[base + i] = false;
+			if (!Lib.same(S[base + i], u)) S[base + i] = u;
+		}
+		top = base + n + b.maxStack;
+		if (top > highTop) highTop = top;
+		var f = frame(fn, c, S, N, T, base, self, u, null);
+		f.savedTop = saved;
+		var r:Dynamic, was = current;
+		try r = exec(f, false, null) catch (e:Dynamic) {
+			top = saved;
+			depth = d;
+			current = was;
+			if (d == 0) clearStack();
+			throw e;
+		}
+		top = saved;
+		depth = d;
+		current = was;
+		if (d == 0) clearStack();
+		return r;
+	}
+
 	public static function make(b:Code, refs:Vector<Ref>):JsFunction {
 		if (Lib.runCode == null) {
 			Lib.runCode = callFromLib;
 			Lib.runCodeFixed = callFixedFromLib;
+			Lib.runCodeFixed4 = callFixed4FromLib;
 			Lib.sloppy = f -> {
 				var c:Closure = f.code;
 				return !c.code.strict;
@@ -1697,6 +1800,169 @@ class Run {
 							continue;
 						}
 						if (cc == null && jfn.fixed != null && n <= 3) {
+							if (!tags[argStart - 2]) {
+								var recv:Dynamic = stack[argStart - 2];
+								if (n == 0 && Std.isOfType(recv, JsArray)) {
+									if (arrProtoCached != Builtins.ArrayProto) initArrayFast();
+									if (jfn == arrPop) {
+										var a:JsArray = cast recv;
+										if (a.bits == 0 && a.shape == Shapes.array && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+											if (a.nums != null) {
+												if (a.nums.length > 0) {
+													var pv = a.nums.pop();
+													a.length = a.nums.length;
+													tags[argStart - 2] = true;
+													nums[argStart - 2] = pv;
+													sp = argStart - 1;
+													continue;
+												} else {
+													tags[argStart - 2] = false;
+													stack[argStart - 2] = u;
+													sp = argStart - 1;
+													continue;
+												}
+											} else if (a.items.length == a.length) {
+												if (a.items.length == 0) {
+													tags[argStart - 2] = false;
+													stack[argStart - 2] = u;
+													sp = argStart - 1;
+													continue;
+												}
+												var pv:Dynamic = a.items[a.items.length - 1];
+												if (!Lib.same(pv, Lib.hole)) {
+													a.items.pop();
+													a.length = a.items.length;
+													sp = pushVal(stack, nums, tags, argStart - 2, pv);
+													continue;
+												}
+											}
+										}
+									}
+								} else if (Std.isOfType(recv, JsMap)) {
+									if (mapProtoCached != Builtins.MapProto) initCollFast();
+									var m:JsMap = cast recv;
+									if (!m.weak) {
+										if (!m.isSet) {
+											if (jfn == mapGetFn && n == 1) {
+												if (tags[argStart]) {
+													var fk = nums[argStart];
+													if (fk >= -2147483648.0 && fk <= 2147483647.0 && Std.int(fk) == fk) {
+														sp = pushVal(stack, nums, tags, argStart - 2, Collections.mapGetInt(m, Std.int(fk)));
+														continue;
+													}
+												} else if (Std.isOfType(stack[argStart], String)) {
+													sp = pushVal(stack, nums, tags, argStart - 2, Collections.mapGetStr(m, cast stack[argStart]));
+													continue;
+												}
+											} else if (jfn == mapHasFn && n == 1) {
+												if (tags[argStart]) {
+													var fk = nums[argStart];
+													if (fk >= -2147483648.0 && fk <= 2147483647.0 && Std.int(fk) == fk) {
+														tags[argStart - 2] = false;
+														stack[argStart - 2] = Collections.mapHasInt(m, Std.int(fk));
+														sp = argStart - 1;
+														continue;
+													}
+												} else if (Std.isOfType(stack[argStart], String)) {
+													tags[argStart - 2] = false;
+													stack[argStart - 2] = Collections.mapHasStr(m, cast stack[argStart]);
+													sp = argStart - 1;
+													continue;
+												}
+											} else if (jfn == mapSetFn && n == 2) {
+												if (tags[argStart]) {
+													var fk = nums[argStart];
+													if (fk >= -2147483648.0 && fk <= 2147483647.0 && Std.int(fk) == fk) {
+														Collections.mapPutInt(m, Std.int(fk), boxAt(stack, nums, tags, argStart + 1));
+														tags[argStart - 2] = false;
+														stack[argStart - 2] = m;
+														sp = argStart - 1;
+														continue;
+													}
+												} else if (Std.isOfType(stack[argStart], String)) {
+													Collections.mapPutStr(m, cast stack[argStart], boxAt(stack, nums, tags, argStart + 1));
+													tags[argStart - 2] = false;
+													stack[argStart - 2] = m;
+													sp = argStart - 1;
+													continue;
+												}
+											}
+										} else {
+											if (jfn == setHasFn && n == 1) {
+												if (tags[argStart]) {
+													var fk = nums[argStart];
+													if (fk >= -2147483648.0 && fk <= 2147483647.0 && Std.int(fk) == fk) {
+														tags[argStart - 2] = false;
+														stack[argStart - 2] = Collections.mapHasInt(m, Std.int(fk));
+														sp = argStart - 1;
+														continue;
+													}
+												} else if (Std.isOfType(stack[argStart], String)) {
+													tags[argStart - 2] = false;
+													stack[argStart - 2] = Collections.mapHasStr(m, cast stack[argStart]);
+													sp = argStart - 1;
+													continue;
+												}
+											} else if (jfn == setAddFn && n == 1) {
+												if (tags[argStart]) {
+													var fk = nums[argStart];
+													if (fk >= -2147483648.0 && fk <= 2147483647.0 && Std.int(fk) == fk) {
+														Collections.mapPutInt(m, Std.int(fk), u);
+														tags[argStart - 2] = false;
+														stack[argStart - 2] = m;
+														sp = argStart - 1;
+														continue;
+													}
+												} else if (Std.isOfType(stack[argStart], String)) {
+													Collections.mapPutStr(m, cast stack[argStart], u);
+													tags[argStart - 2] = false;
+													stack[argStart - 2] = m;
+													sp = argStart - 1;
+													continue;
+												}
+											}
+										}
+									}
+								} else if (n == 1 && tags[argStart]) {
+									if (mathObjCached == null && Builtins.globals != null) initMathFast();
+									if (jfn == mathSqrtFn) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = Math.sqrt(nums[argStart]);
+										sp = argStart - 1;
+										continue;
+									} else if (jfn == mathAbsFn) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = Math.abs(nums[argStart]);
+										sp = argStart - 1;
+										continue;
+									} else if (jfn == mathFloorFn) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = Math.ffloor(nums[argStart]);
+										sp = argStart - 1;
+										continue;
+									} else if (jfn == mathCeilFn) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = Math.fceil(nums[argStart]);
+										sp = argStart - 1;
+										continue;
+									} else if (jfn == mathRoundFn) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = helder.js.Numbers.round(nums[argStart]);
+										sp = argStart - 1;
+										continue;
+									} else if (jfn == mathSinFn) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = Math.sin(nums[argStart]);
+										sp = argStart - 1;
+										continue;
+									} else if (jfn == mathCosFn) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = Math.cos(nums[argStart]);
+										sp = argStart - 1;
+										continue;
+									}
+								}
+							}
 							f.pc = pc;
 							f.sp = sp;
 							var mself = boxAt(stack, nums, tags, argStart - 2);
@@ -2265,6 +2531,15 @@ class Run {
 							nums[sp - 1] = (o : String).length;
 							continue;
 						}
+						if (Std.isOfType(o, JsTypedArray)) {
+							var ta:JsTypedArray = cast o;
+							if (ta.shape == Shapes.typed && ta.proto != null && Shapes.epoch == cleanArrayEpoch) {
+								pc++;
+								tags[sp - 1] = true;
+								nums[sp - 1] = ta.length();
+								continue;
+							}
+						}
 					}
 					f.pc = pc;
 					f.sp = sp;
@@ -2357,25 +2632,41 @@ class Run {
 				case Op.get_array_el:
 					sp--;
 					if (!tags[sp - 1]) {
-						if (tags[sp] && Std.isOfType(stack[sp - 1], JsArray)) {
-							var a:JsArray = cast stack[sp - 1];
-							var fi = nums[sp];
-							var idx = Std.int(fi);
-							if (idx >= 0 && fi == idx) {
-								if (a.nums != null && idx < a.nums.length) {
-									tags[sp - 1] = true;
-									nums[sp - 1] = a.nums[idx];
-									continue;
+						if (tags[sp]) {
+							var o:Dynamic = stack[sp - 1];
+							if (Std.isOfType(o, JsArray)) {
+								var a:JsArray = cast o;
+								var fi = nums[sp];
+								var idx = Std.int(fi);
+								if (idx >= 0 && fi == idx) {
+									if (a.nums != null && idx < a.nums.length) {
+										tags[sp - 1] = true;
+										nums[sp - 1] = a.nums[idx];
+										continue;
+									}
+									if (a.nums == null && idx < a.items.length) {
+										var el:Dynamic = a.items[idx];
+										if (!Lib.same(el, Lib.hole)) {
+											storeVal(stack, nums, tags, sp - 1, el);
+											continue;
+										}
+									}
 								}
-								if (a.nums == null && idx < a.items.length) {
-									var el = a.items[idx];
-									if (!Lib.same(el, Lib.hole)) {
-										storeVal(stack, nums, tags, sp - 1, el);
+							} else if (Std.isOfType(o, JsTypedArray)) {
+								var ta:JsTypedArray = cast o;
+								var fi = nums[sp];
+								var idx = Std.int(fi);
+								if (idx >= 0 && fi == idx && ta.kind < TypedArrays.BIGINT64) {
+									var data = ta.buffer.data;
+									var len = ta.count;
+									if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
+										tags[sp - 1] = true;
+										nums[sp - 1] = TypedArrays.read(ta, idx);
 										continue;
 									}
 								}
 							}
-						} else if (!tags[sp] && Std.isOfType(stack[sp - 1], JsObject) && Std.isOfType(stack[sp], String)) {
+						} else if (Std.isOfType(stack[sp - 1], JsObject) && Std.isOfType(stack[sp], String)) {
 							var obj:JsObject = cast stack[sp - 1];
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
@@ -2397,20 +2688,36 @@ class Run {
 					}
 					storeVal(stack, nums, tags, sp - 1, av);
 				case Op.get_array_el2:
-					if (tags[sp - 1] && !tags[sp - 2] && Std.isOfType(stack[sp - 2], JsArray)) {
-						var a:JsArray = cast stack[sp - 2];
-						var fi = nums[sp - 1];
-						var idx = Std.int(fi);
-						if (idx >= 0 && fi == idx) {
-							if (a.nums != null && idx < a.nums.length) {
-								tags[sp - 1] = true;
-								nums[sp - 1] = a.nums[idx];
-								continue;
+					if (tags[sp - 1] && !tags[sp - 2]) {
+						var o:Dynamic = stack[sp - 2];
+						if (Std.isOfType(o, JsArray)) {
+							var a:JsArray = cast o;
+							var fi = nums[sp - 1];
+							var idx = Std.int(fi);
+							if (idx >= 0 && fi == idx) {
+								if (a.nums != null && idx < a.nums.length) {
+									tags[sp - 1] = true;
+									nums[sp - 1] = a.nums[idx];
+									continue;
+								}
+								if (a.nums == null && idx < a.items.length) {
+									var el:Dynamic = a.items[idx];
+									if (!Lib.same(el, Lib.hole)) {
+										storeVal(stack, nums, tags, sp - 1, el);
+										continue;
+									}
+								}
 							}
-							if (a.nums == null && idx < a.items.length) {
-								var el = a.items[idx];
-								if (!Lib.same(el, Lib.hole)) {
-									storeVal(stack, nums, tags, sp - 1, el);
+						} else if (Std.isOfType(o, JsTypedArray)) {
+							var ta:JsTypedArray = cast o;
+							var fi = nums[sp - 1];
+							var idx = Std.int(fi);
+							if (idx >= 0 && fi == idx && ta.kind < TypedArrays.BIGINT64) {
+								var data = ta.buffer.data;
+								var len = ta.count;
+								if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
+									tags[sp - 1] = true;
+									nums[sp - 1] = TypedArrays.read(ta, idx);
 									continue;
 								}
 							}
@@ -2444,41 +2751,56 @@ class Run {
 				case Op.put_array_el:
 					sp -= 3;
 					if (!tags[sp]) {
-						if (tags[sp + 1] && Std.isOfType(stack[sp], JsArray)) {
-							var a:JsArray = cast stack[sp];
-							var fi = nums[sp + 1];
-							var idx = Std.int(fi);
-							if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
-								if (a.nums != null) {
-									if (tags[sp + 2]) {
-										var nv = nums[sp + 2];
-										if (idx < a.nums.length) {
-											a.nums[idx] = nv;
+						if (tags[sp + 1]) {
+							var o:Dynamic = stack[sp];
+							if (Std.isOfType(o, JsArray)) {
+								var a:JsArray = cast o;
+								var fi = nums[sp + 1];
+								var idx = Std.int(fi);
+								if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
+									if (a.nums != null) {
+										if (tags[sp + 2]) {
+											var nv = nums[sp + 2];
+											if (idx < a.nums.length) {
+												a.nums[idx] = nv;
+												continue;
+											}
+											if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+												a.nums.push(nv);
+												a.length = a.nums.length;
+												continue;
+											}
+										} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+											a.items = [stack[sp + 2]];
+											a.length = 1;
 											continue;
 										}
-										if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
-											a.nums.push(nv);
-											a.length = a.nums.length;
+									} else {
+										if (idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
+											a.items[idx] = boxAt(stack, nums, tags, sp + 2);
 											continue;
 										}
-									} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
-										a.items = [stack[sp + 2]];
-										a.length = 1;
-										continue;
+										if (idx == a.items.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+											a.items.push(boxAt(stack, nums, tags, sp + 2));
+											if (idx >= a.length) a.length = idx + 1;
+											continue;
+										}
 									}
-								} else {
-									if (idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
-										a.items[idx] = boxAt(stack, nums, tags, sp + 2);
-										continue;
-									}
-									if (idx == a.items.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
-										a.items.push(boxAt(stack, nums, tags, sp + 2));
-										if (idx >= a.length) a.length = idx + 1;
+								}
+							} else if (tags[sp + 2] && Std.isOfType(o, JsTypedArray)) {
+								var ta:JsTypedArray = cast o;
+								var fi = nums[sp + 1];
+								var idx = Std.int(fi);
+								if (idx >= 0 && fi == idx && ta.kind < TypedArrays.BIGINT64) {
+									var data = ta.buffer.data;
+									var len = ta.count;
+									if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
+										TypedArrays.write(ta, idx, nums[sp + 2]);
 										continue;
 									}
 								}
 							}
-						} else if (!tags[sp + 1] && Std.isOfType(stack[sp], JsObject) && Std.isOfType(stack[sp + 1], String)) {
+						} else if (Std.isOfType(stack[sp], JsObject) && Std.isOfType(stack[sp + 1], String)) {
 							var obj:JsObject = cast stack[sp];
 							if (obj.form == Form.PLAIN && obj.bits & (JsObject.PROXY | JsObject.LOCKED) == 0) {
 								var s = obj.shape;
@@ -3504,7 +3826,8 @@ class Run {
 				case Op.shr:
 					sp--;
 					if (tags[sp - 1] && tags[sp]) {
-						nums[sp - 1] = Seed.libUnsigned(toInt32At(stack, nums, tags, sp - 1) >>> (toInt32At(stack, nums, tags, sp) & 31));
+						var u32 = toInt32At(stack, nums, tags, sp - 1) >>> (toInt32At(stack, nums, tags, sp) & 31);
+						nums[sp - 1] = u32 < 0 ? u32 + 4294967296.0 : u32;
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
@@ -3910,25 +4233,41 @@ class Run {
 					var al = L + code[pc], il = L + code[pc + 1];
 					pc += 2;
 					if (!tags[al]) {
-						if (tags[il] && Std.isOfType(stack[al], JsArray)) {
-							var a:JsArray = cast stack[al];
-							var fi = nums[il];
-							var idx = Std.int(fi);
-							if (idx >= 0 && fi == idx) {
-								if (a.nums != null && idx < a.nums.length) {
-									nums[sp] = a.nums[idx];
-									tags[sp++] = true;
-									continue;
+						if (tags[il]) {
+							var o:Dynamic = stack[al];
+							if (Std.isOfType(o, JsArray)) {
+								var a:JsArray = cast o;
+								var fi = nums[il];
+								var idx = Std.int(fi);
+								if (idx >= 0 && fi == idx) {
+									if (a.nums != null && idx < a.nums.length) {
+										nums[sp] = a.nums[idx];
+										tags[sp++] = true;
+										continue;
+									}
+									if (a.nums == null && idx < a.items.length) {
+										var el:Dynamic = a.items[idx];
+										if (!Lib.same(el, Lib.hole)) {
+											sp = pushVal(stack, nums, tags, sp, el);
+											continue;
+										}
+									}
 								}
-								if (a.nums == null && idx < a.items.length) {
-									var el = a.items[idx];
-									if (!Lib.same(el, Lib.hole)) {
-										sp = pushVal(stack, nums, tags, sp, el);
+							} else if (Std.isOfType(o, JsTypedArray)) {
+								var ta:JsTypedArray = cast o;
+								var fi = nums[il];
+								var idx = Std.int(fi);
+								if (idx >= 0 && fi == idx && ta.kind < TypedArrays.BIGINT64) {
+									var data = ta.buffer.data;
+									var len = ta.count;
+									if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
+										nums[sp] = TypedArrays.read(ta, idx);
+										tags[sp++] = true;
 										continue;
 									}
 								}
 							}
-						} else if (!tags[il] && Std.isOfType(stack[al], JsObject) && Std.isOfType(stack[il], String)) {
+						} else if (Std.isOfType(stack[al], JsObject) && Std.isOfType(stack[il], String)) {
 							var obj:JsObject = cast stack[al];
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
@@ -3952,24 +4291,39 @@ class Run {
 				case Op.put_array_el_loc_num:
 					var al = L + code[pc], il = L + code[pc + 1], nv = numConsts[code[pc + 2]];
 					pc += 3;
-					if (tags[il] && !tags[al] && Std.isOfType(stack[al], JsArray)) {
-						var a:JsArray = cast stack[al];
-						var fi = nums[il];
-						var idx = Std.int(fi);
-						if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
-							if (a.nums != null) {
-								if (idx < a.nums.length) {
-									a.nums[idx] = nv;
+					if (tags[il] && !tags[al]) {
+						var o:Dynamic = stack[al];
+						if (Std.isOfType(o, JsArray)) {
+							var a:JsArray = cast o;
+							var fi = nums[il];
+							var idx = Std.int(fi);
+							if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
+								if (a.nums != null) {
+									if (idx < a.nums.length) {
+										a.nums[idx] = nv;
+										continue;
+									}
+									if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+										a.nums.push(nv);
+										a.length = a.nums.length;
+										continue;
+									}
+								} else if (idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
+									a.items[idx] = (nv : Dynamic);
 									continue;
 								}
-								if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
-									a.nums.push(nv);
-									a.length = a.nums.length;
+							}
+						} else if (Std.isOfType(o, JsTypedArray)) {
+							var ta:JsTypedArray = cast o;
+							var fi = nums[il];
+							var idx = Std.int(fi);
+							if (idx >= 0 && fi == idx && ta.kind < TypedArrays.BIGINT64) {
+								var data = ta.buffer.data;
+								var len = ta.count;
+								if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
+									TypedArrays.write(ta, idx, nv);
 									continue;
 								}
-							} else if (idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
-								a.items[idx] = (nv : Dynamic);
-								continue;
 							}
 						}
 					}

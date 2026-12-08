@@ -397,6 +397,26 @@ class Arm64 {
 		emit(0xF8207800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
 	}
 
+	// LDR Wt, [Xn, Xm, LSL #2]
+	public function ldrWIdx(rt:Int, rn:Int, rm:Int):Void {
+		emit(0xB8607800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// STR Wt, [Xn, Xm, LSL #2]
+	public function strWIdx(rt:Int, rn:Int, rm:Int):Void {
+		emit(0xB8207800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// LDR St, [Xn, Xm, LSL #2]
+	public function ldrSIdx(st:Int, rn:Int, rm:Int):Void {
+		emit(0xBC607800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (st & 31));
+	}
+
+	// STR St, [Xn, Xm, LSL #2]
+	public function strSIdx(st:Int, rn:Int, rm:Int):Void {
+		emit(0xBC207800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (st & 31));
+	}
+
 	// LDR Dt, [Xn, #uimm12 * 8] (unsigned scaled offset, index in slots)
 	public function ldrD(dt:Int, rn:Int, slotIndex:Int):Void {
 		if (slotIndex < 0 || slotIndex > 4095) {
@@ -530,6 +550,11 @@ class Arm64 {
 		emit(0x1E780000 | ((dn & 31) << 5) | (rd & 31));
 	}
 
+	// FCVTZS Xd, Dn (truncate double to signed 64-bit int; low 32 bits are exact ToInt32 for |d| < 2^53)
+	public function fcvtzsX(rd:Int, dn:Int):Void {
+		emit(0x9E780000 | ((dn & 31) << 5) | (rd & 31));
+	}
+
 	// SCVTF Dd, Wn (signed 32-bit int -> double)
 	public function scvtfW(dd:Int, rn:Int):Void {
 		emit(0x1E620000 | ((rn & 31) << 5) | (dd & 31));
@@ -538,6 +563,16 @@ class Arm64 {
 	// UCVTF Dd, Wn (unsigned 32-bit int -> double, for >>>)
 	public function ucvtfW(dd:Int, rn:Int):Void {
 		emit(0x1E630000 | ((rn & 31) << 5) | (dd & 31));
+	}
+
+	// FCVT Dd, Sn (single-precision float -> double)
+	public function fcvtDFromS(dd:Int, sn:Int):Void {
+		emit(0x1E22C000 | ((sn & 31) << 5) | (dd & 31));
+	}
+
+	// FCVT Sd, Dn (double -> single-precision float)
+	public function fcvtSFromD(sd:Int, dn:Int):Void {
+		emit(0x1E624000 | ((dn & 31) << 5) | (sd & 31));
 	}
 
 	// CSET Wd, cond (CSINC Wd, WZR, WZR, invert(cond))

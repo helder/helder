@@ -25,14 +25,16 @@ class Found {
 	public final holder:Null<JsObject>;
 	public final epoch:Int;
 	public final next:Null<Shape>;
+	public var hasNum:Bool = false;
 
-	public function new(kind, shape, slot, proto, holder, next) {
+	public function new(kind, shape, slot, proto, holder, next, hasNum = false) {
 		this.kind = kind;
 		this.shape = shape;
 		this.slot = slot;
 		this.proto = proto;
 		this.holder = holder;
 		this.next = next;
+		this.hasNum = hasNum;
 		epoch = Shapes.epoch;
 	}
 }
@@ -64,7 +66,7 @@ class Site {
 }
 
 class Sites {
-	static inline var FOUND = 4;
+	static inline var FOUND = 8;
 
 	// a receiver's shape for a site, else null (null, undefined, a symbol, a proxy: the runtime's way)
 	static function shapeOf(o:Dynamic):Null<Shape> {
@@ -128,7 +130,8 @@ class Sites {
 			var i = s.slotOf(key);
 			if (i >= 0) {
 				var accessor = s.attrs[i] & Attr.ACCESSOR != 0;
-				record(site, new Found(accessor ? Found.GETTER : Found.OWN, s, i, null, null, null));
+				var val:Dynamic = obj.getSlot(i);
+				record(site, new Found(accessor ? Found.GETTER : Found.OWN, s, i, null, null, null, !accessor && Std.isOfType(val, Float)));
 				if (!accessor) {
 					site.ownShape = s;
 					site.ownSlot = i;
@@ -136,9 +139,9 @@ class Sites {
 						site.shape = s;
 						site.slot = i - JsObject.INLINE;
 					}
-					return obj.getSlot(i);
+					return val;
 				}
-				return getter(obj.getSlot(i), o);
+				return getter(val, o);
 			}
 			if (obj.layout != null && obj.layout.index.exists(key)) {
 				var j = obj.layout.index.get(key);

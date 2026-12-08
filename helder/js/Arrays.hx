@@ -192,10 +192,22 @@ class Arrays {
 			return n;
 		}));
 		Named.only("pop", fixed(p, "pop", 0, (t, _, _, _) -> {
-			if (Std.isOfType(t, JsArray) && (t : JsArray).nums != null && (t : JsArray).nums.length > 0 && (t : JsArray).lengthWritable) {
+			if (Std.isOfType(t, JsArray)) {
 				var arr:JsArray = cast t;
-				arr.length--;
-				return arr.nums.pop();
+				if (arr.shape == Shapes.array && arr.lengthWritable) {
+					if (arr.nums != null && arr.nums.length > 0 && arr.nums.length == arr.length) {
+						arr.length--;
+						return arr.nums.pop();
+					}
+					if (arr.nums == null && arr.items.length > 0 && arr.items.length == arr.length) {
+						var last:Dynamic = arr.items[arr.items.length - 1];
+						if (!same(last, hole)) {
+							arr.items.pop();
+							arr.length--;
+							return last;
+						}
+					}
+				}
 			}
 			var o = toObject(t);
 			var n = lengthOf(o);
@@ -264,6 +276,36 @@ class Arrays {
 			var custom = species(o, count);
 			if (custom != null) return sliceSpecies(o, custom, start, end);
 			if (count > 4294967295.0) return error("RangeError", "Invalid array length");
+			if (Std.isOfType(o, JsArray) && o.shape == Shapes.array && end <= 2147483647.0) {
+				var arr:JsArray = cast o;
+				var s = Std.int(start), e = Std.int(end);
+				if (arr.nums != null && e <= arr.nums.length) {
+					var outNums = arr.nums.slice(s, e);
+					var out = new JsArray(ArrayProto, null, outNums);
+					out.length = outNums.length;
+					return out;
+				}
+				if (arr.nums == null && e <= arr.items.length) {
+					var src = arr.items;
+					var outItems:Array<Dynamic> = [];
+					var dense = true;
+					var j = s;
+					while (j < e) {
+						var v:Dynamic = src[j];
+						if (same(v, hole)) {
+							dense = false;
+							break;
+						}
+						outItems.push(v);
+						j++;
+					}
+					if (dense) {
+						var out = new JsArray(ArrayProto, outItems, null);
+						out.length = outItems.length;
+						return out;
+					}
+				}
+			}
 			var out = new JsArray(ArrayProto);
 			var i = start;
 			var k:Float = 0;
@@ -285,8 +327,33 @@ class Arrays {
 			var n = lengthOf(o);
 			var i = n == 0 || same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
 			if (i < 0) i = Math.max(i + n, 0);
-			var x = a0;
-			if (Std.isOfType(o, JsObject)) {
+			var x:Dynamic = a0;
+			if (Std.isOfType(o, JsArray) && o.shape == Shapes.array && i == Std.int(i) && n <= 2147483647.0) {
+				var arr:JsArray = cast o;
+				var ii = Std.int(i), nn = Std.int(n);
+				if (arr.nums != null) {
+					if (!isNumber(x)) return (-1.0 : Float);
+					var xn:Float = x;
+					if (xn != xn) return (-1.0 : Float);
+					var lim = nn < arr.nums.length ? nn : arr.nums.length;
+					while (ii < lim) {
+						if (arr.nums[ii] == xn) return (ii : Float);
+						ii++;
+					}
+					i = ii;
+				} else {
+					var src = arr.items;
+					var lim = nn < src.length ? nn : src.length;
+					while (ii < lim) {
+						var v:Dynamic = src[ii];
+						if (!same(v, hole)) {
+							if (Seed.strictEq(v, x)) return (ii : Float);
+						} else if (hasAt(o, ii) && Seed.strictEq(get(o, ii), x)) return (ii : Float);
+						ii++;
+					}
+					i = ii;
+				}
+			} else if (Std.isOfType(o, JsObject)) {
 				var obj:JsObject = cast o;
 				if (obj.form == Form.INDEXED && i == Std.int(i)) {
 					var ii = Std.int(i);
@@ -319,7 +386,34 @@ class Arrays {
 			var n = lengthOf(o);
 			var i = n == 0 || same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
 			if (i < 0) i = Math.max(i + n, 0);
-			var x = a0;
+			var x:Dynamic = a0;
+			if (Std.isOfType(o, JsArray) && o.shape == Shapes.array && i == Std.int(i) && n <= 2147483647.0) {
+				var arr:JsArray = cast o;
+				var ii = Std.int(i), nn = Std.int(n);
+				if (arr.nums != null && nn <= arr.nums.length) {
+					if (isNumber(x)) {
+						var xn:Float = x;
+						var isNan = xn != xn;
+						while (ii < nn) {
+							var v = arr.nums[ii];
+							if (isNan ? (v != v) : (v == xn)) return true;
+							ii++;
+						}
+					}
+					return false;
+				}
+				if (arr.nums == null && nn <= arr.items.length) {
+					var src = arr.items;
+					while (ii < nn) {
+						var v:Dynamic = src[ii];
+						if (!same(v, hole)) {
+							if (sameValueZero(v, x)) return true;
+						} else if (sameValueZero(get(o, ii), x)) return true;
+						ii++;
+					}
+					return false;
+				}
+			}
 			while (i < n) {
 				if (sameValueZero(get(o, i), x)) return true;
 				i++;
@@ -327,35 +421,164 @@ class Arrays {
 			return false;}));
 		// (each its own function: the loop runs per element)
 		Named.only("map", fixed(p, "map", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
-			var o = toObject(t), n = lengthOf(o), f = callback(a0), self = a1;
-			var custom = species(o, n), plain = custom == null, out = plain ? resultArray(n) : custom;
+			var o = toObject(t), n = lengthOf(o), f = callback(a0), self:Dynamic = a1;
+			var custom = species(o, n), plain = custom == null;
+			if (plain && Std.isOfType(o, JsArray) && n <= 2147483647.0) {
+				var arr:JsArray = cast o;
+				var len = Std.int(n);
+				var outItems:Array<Dynamic> = [];
+				var out = new JsArray(ArrayProto, outItems, null);
+				out.length = len;
+				var k = 0;
+				while (k < len) {
+					var present = false;
+					var v:Dynamic = null;
+					if (arr.shape == Shapes.array) {
+						if (arr.nums != null) {
+							if (k < arr.nums.length) {
+								v = arr.nums[k];
+								present = true;
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						} else {
+							var src = arr.items;
+							if (k < src.length) {
+								v = src[k];
+								if (!same(v, hole)) present = true;
+								else if (hasAt(o, k)) {
+									v = get(o, k);
+									present = true;
+								}
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						}
+					} else if (hasAt(o, k)) {
+						v = get(o, k);
+						present = true;
+					}
+					if (present) {
+						var res:Dynamic = call3(f, self, v, (k : Float), o);
+						while (outItems.length < k) outItems.push(hole);
+						outItems.push(res);
+					}
+					k++;
+				}
+				return (out : JsObject);
+			}
+			var out = plain ? resultArray(n) : custom;
 			var i:Float = 0;
 			while (i < n) {
 				if (hasAt(o, i)) {
-					var v = get(o, i);
+					var v:Dynamic = get(o, i);
 					writeResult(out, plain, i, call3(f, self, v, i, o));
 				}
 				i++;
 			}
 			return out;}));
 		Named.only("filter", fixed(p, "filter", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
-			var o = toObject(t), n = lengthOf(o), f = callback(a0), self = a1;
-			var custom = species(o, 0), plain = custom == null, out = plain ? resultArray(0) : custom;
+			var o = toObject(t), n = lengthOf(o), f = callback(a0), self:Dynamic = a1;
+			var custom = species(o, 0), plain = custom == null;
+			if (plain && Std.isOfType(o, JsArray) && n <= 2147483647.0) {
+				var arr:JsArray = cast o;
+				var len = Std.int(n);
+				var outItems:Array<Dynamic> = [];
+				var k = 0;
+				while (k < len) {
+					var present = false;
+					var v:Dynamic = null;
+					if (arr.shape == Shapes.array) {
+						if (arr.nums != null) {
+							if (k < arr.nums.length) {
+								v = arr.nums[k];
+								present = true;
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						} else {
+							var src = arr.items;
+							if (k < src.length) {
+								v = src[k];
+								if (!same(v, hole)) present = true;
+								else if (hasAt(o, k)) {
+									v = get(o, k);
+									present = true;
+								}
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						}
+					} else if (hasAt(o, k)) {
+						v = get(o, k);
+						present = true;
+					}
+					if (present && Seed.truth(call3(f, self, v, (k : Float), o))) outItems.push(v);
+					k++;
+				}
+				var out = new JsArray(ArrayProto, outItems, null);
+				out.length = outItems.length;
+				return (out : JsObject);
+			}
+			var out = plain ? resultArray(0) : custom;
 			var i:Float = 0, to:Float = 0;
 			while (i < n) {
 				if (hasAt(o, i)) {
-					var v = get(o, i);
+					var v:Dynamic = get(o, i);
 					if (Seed.truth(call3(f, self, v, i, o))) writeResult(out, plain, to++, v);
 				}
 				i++;
 			}
 			return out;}));
 		Named.only("forEach", fixed(p, "forEach", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
-			var o = toObject(t), n = lengthOf(o), f = callback(a0), self = a1;
+			var o = toObject(t), n = lengthOf(o), f = callback(a0), self:Dynamic = a1;
+			if (Std.isOfType(o, JsArray) && n <= 2147483647.0) {
+				var arr:JsArray = cast o;
+				var len = Std.int(n);
+				var k = 0;
+				while (k < len) {
+					var present = false;
+					var v:Dynamic = null;
+					if (arr.shape == Shapes.array) {
+						if (arr.nums != null) {
+							if (k < arr.nums.length) {
+								v = arr.nums[k];
+								present = true;
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						} else {
+							var src = arr.items;
+							if (k < src.length) {
+								v = src[k];
+								if (!same(v, hole)) present = true;
+								else if (hasAt(o, k)) {
+									v = get(o, k);
+									present = true;
+								}
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						}
+					} else if (hasAt(o, k)) {
+						v = get(o, k);
+						present = true;
+					}
+					if (present) call3(f, self, v, (k : Float), o);
+					k++;
+				}
+				return undef();
+			}
 			var i:Float = 0;
 			while (i < n) {
 				if (hasAt(o, i)) {
-					var v = get(o, i);
+					var v:Dynamic = get(o, i);
 					call3(f, self, v, i, o);
 				}
 				i++;
@@ -372,15 +595,61 @@ class Arrays {
 			var n = lengthOf(o);
 			var f = callback(arg(a, 0));
 			var reverse = name == "reduceRight";
-			var i:Float = reverse ? n - 1 : 0;
-			var acc = arg(a, 1);
+			var acc:Dynamic = arg(a, 1);
 			var ready = a.length >= 2;
+			if (Std.isOfType(o, JsArray) && n <= 2147483647.0) {
+				var arr:JsArray = cast o;
+				var len = Std.int(n);
+				var k = reverse ? len - 1 : 0;
+				var step = reverse ? -1 : 1;
+				while (k >= 0 && k < len) {
+					var present = false;
+					var v:Dynamic = null;
+					if (arr.shape == Shapes.array) {
+						if (arr.nums != null) {
+							if (k < arr.nums.length) {
+								v = arr.nums[k];
+								present = true;
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						} else {
+							var src = arr.items;
+							if (k < src.length) {
+								v = src[k];
+								if (!same(v, hole)) present = true;
+								else if (hasAt(o, k)) {
+									v = get(o, k);
+									present = true;
+								}
+							} else if (hasAt(o, k)) {
+								v = get(o, k);
+								present = true;
+							}
+						}
+					} else if (hasAt(o, k)) {
+						v = get(o, k);
+						present = true;
+					}
+					if (present) {
+						if (!ready) {
+							acc = v;
+							ready = true;
+						} else acc = call4(f, undef(), acc, v, (k : Float), o);
+					}
+					k += step;
+				}
+				if (!ready) error("TypeError", "Reduce of empty array with no initial value");
+				return acc;
+			}
+			var i:Float = reverse ? n - 1 : 0;
 			while (i >= 0 && i < n) {
 				if (hasAt(o, i)) {
 					if (!ready) {
 						acc = get(o, i);
 						ready = true;
-					} else acc = call(f, undef(), [acc, get(o, i), i, o]);
+					} else acc = call4(f, undef(), acc, get(o, i), i, o);
 				}
 				i += reverse ? -1 : 1;
 			}
@@ -501,24 +770,51 @@ class Arrays {
 			var plain:JsArray = Std.isOfType(o, JsArray) ? cast o : null;
 			if (plain != null && (plain.shape != Shapes.array || plain.length != (plain.nums != null ? plain.nums.length : plain.items.length))) plain = null;
 			if (plain != null && plain.nums != null) present = [for (x in plain.nums) (x : Dynamic)];
-			else if (plain != null && !Lambda.exists(plain.items, v -> same(v, hole))) {
-				for (v in plain.items) if (same(v, undef())) undefineds++; else present.push(v);
+			else if (plain != null) {
+				var src = plain.items;
+				var dense = true;
+				for (i in 0...src.length) {
+					var v:Dynamic = src[i];
+					if (same(v, hole)) {
+						dense = false;
+						break;
+					}
+					if (same(v, undef())) undefineds++;
+					else present.push(v);
+				}
+				if (!dense) {
+					plain = null;
+					present = [];
+					undefineds = 0;
+				}
 			}
-			else {
-				plain = null;
+			if (plain == null) {
 				var i:Float = 0;
 				while (i < n) {
 					if (name == "toSorted" || hasAt(o, i)) {
-						var v = get(o, i);
+						var v:Dynamic = get(o, i);
 						if (same(v, undef())) undefineds++; else present.push(v);
 					}
 					i++;
 				}
 			}
-			if (!same(cmp, undef())) sortList(present, (x, y) -> {
-				var r = Seed.numeric(call2(cmp, undef(), x, y));
-				return r > 0 ? 1 : r < 0 ? -1 : 0;
-			});
+			if (!same(cmp, undef())) {
+				var cmpJs:JsFunction = Std.isOfType(cmp, JsFunction) && (cast cmp : JsFunction).code != null && Lib.runCodeFixed != null ? cast cmp : null;
+				var u = undef();
+				if (cmpJs != null) {
+					sortList(present, (x, y) -> {
+						var rv:Dynamic = Lib.runCodeFixed(cmpJs, u, 2, x, y, u);
+						var r:Float = Std.isOfType(rv, Float) ? (rv : Float) : Seed.numeric(rv);
+						return r > 0 ? 1 : r < 0 ? -1 : 0;
+					});
+				} else {
+					sortList(present, (x, y) -> {
+						var rv:Dynamic = call2(cmp, u, x, y);
+						var r:Float = Std.isOfType(rv, Float) ? (rv : Float) : Seed.numeric(rv);
+						return r > 0 ? 1 : r < 0 ? -1 : 0;
+					});
+				}
+			}
 			else if (Lambda.exists(present, v -> isObject(v))) sortList(present, (x, y) -> compareStrings(Seed.text(x), Seed.text(y)));
 			// (primitives' text has no side effects: each made once)
 			else {

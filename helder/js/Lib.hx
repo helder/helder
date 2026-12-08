@@ -93,6 +93,7 @@ class Lib {
 	// (hooks set by helder.js.eval.Run when the interpreter is linked: keeps eval tree-shakeable)
 	public static var runCode:(JsFunction, Dynamic, Array<Dynamic>, Dynamic) -> Dynamic = null;
 	public static var runCodeFixed:(JsFunction, Dynamic, Int, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
+	public static var runCodeFixed4:(JsFunction, Dynamic, Dynamic, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
 
 	public static var sloppy:JsFunction->Bool = _ -> false;
 
@@ -710,6 +711,19 @@ class Lib {
 		}
 	}
 
+	public static function call4(f:Dynamic, thisArg:Dynamic, a:Dynamic, b:Dynamic, c:Dynamic, d:Dynamic):Dynamic {
+		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
+		if (fn != null && fn.code != null && runCodeFixed4 != null) return runCodeFixed4(fn, thisArg, a, b, c, d);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a, b, c, d]);
+		return switch fn.arity {
+			case 0: fn.impl0(thisArg);
+			case 1: fn.impl1(thisArg, a);
+			case 2: fn.impl2(thisArg, a, b);
+			case 3: fn.impl3(thisArg, a, b, c);
+			case _: fn.impl4(thisArg, a, b, c, d);
+		}
+	}
+
 	public static function callMethod(o:Dynamic, k:Dynamic, args:Array<Dynamic>):Dynamic {
 		var f = get(o, k);
 		if (!Std.isOfType(f, JsFunction)) return error("TypeError", (isObject(o) ? describe(o) : Seed.typeOf(o)) + "." + key(k) + " is not a function");
@@ -1223,6 +1237,17 @@ class Lib {
 		if (!Math.isFinite(n)) return 0;
 		n = n % 4294967296.0;
 		return n < 0 ? n + 4294967296.0 : n;
+	}
+
+	public static inline function toInt32Float(x:Float):Int {
+		if (x > -2147483649.0 && x < 2147483648.0) return Std.int(x);
+		if (x >= 2147483648.0 && x < 4294967296.0) return Std.int(Math.ffloor(x) - 4294967296.0);
+		if (x > -4503599627370496.0 && x < 4503599627370496.0) {
+			var t = x >= 0 ? Math.ffloor(x) : Math.fceil(x);
+			var r = t - Math.ffloor(t / 4294967296.0) * 4294967296.0;
+			return r >= 2147483648.0 ? Std.int(r - 4294967296.0) : Std.int(r);
+		}
+		return toInt32(x);
 	}
 
 	public static function toInt32(v:Dynamic):Int {

@@ -104,10 +104,10 @@ class TypedArrays {
 	public static function write(t:JsTypedArray, i:Int, v:Float):Void {
 		var b = t.buffer.data, p = t.offset + i * WIDTHS[t.kind];
 		switch t.kind {
-			case INT8 | UINT8: b.set(p, toInt32(v) & 255);
+			case INT8 | UINT8: b.set(p, toInt32Float(v) & 255);
 			case UINT8C: b.set(p, clamp(v));
-			case INT16 | UINT16: b.setUInt16(p, toInt32(v) & 65535);
-			case INT32 | UINT32: b.setInt32(p, toInt32(v));
+			case INT16 | UINT16: b.setUInt16(p, toInt32Float(v) & 65535);
+			case INT32 | UINT32: b.setInt32(p, toInt32Float(v));
 			case FLOAT16: b.setUInt16(p, Buffers.halfBits(v));
 			case FLOAT32: b.setFloat(p, v);
 			case _: b.setDouble(p, v);

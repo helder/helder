@@ -15,6 +15,8 @@ import helder.js.Values;
 // many keys, or one a key was deleted from, as V8's): sites never cache
 // one. Its deleted keys stay as null slots until they are many.
 class Shape {
+	static var nextId = 0;
+	public final id:Int = ++nextId;
 	public final parent:Null<Shape>;
 	// (the root it grew from: which kind of object it is a shape of)
 	public final root:Shape;
