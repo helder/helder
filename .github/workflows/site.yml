@@ -26,8 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      # (helder's compiler links EGL)
-      - run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1 libgles2
       - run: bun run helder run apps/site
       - uses: actions/upload-pages-artifact@v5
         with:
