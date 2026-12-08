@@ -13,6 +13,13 @@ interface Suite {
 interface Results {
   revision: string
   suites: Array<Suite>
+  areas?: Array<Area>
+}
+
+// all of WPT's test files in a folder
+interface Area {
+  name: string
+  files: number
 }
 
 // tests/conformance.mjs writes it
@@ -40,11 +47,16 @@ function Total(props: {pass: number; total: number; of: string}) {
   return (
     <div>
       <strong>{percent(props.pass, props.total)}</strong>
-      <span>
-        {group(props.pass)} of {group(props.total)} {props.of}
-      </span>
+      <span>{props.of}</span>
+      <small>
+        {group(props.pass)} of {group(props.total)}
+      </small>
     </div>
   )
+}
+
+function line(pass: number, total: number): string {
+  return `background-size: ${total ? (pass / total) * 100 : 0}% 2px, 100% 2px`
 }
 
 function Suites(props: {suites: Array<Suite>; files: boolean; of: string}) {
@@ -60,9 +72,7 @@ function Suites(props: {suites: Array<Suite>; files: boolean; of: string}) {
       </thead>
       <tbody>
         {props.suites.map(suite => (
-          <tr
-            style={`background-size: ${suite.total ? (suite.pass / suite.total) * 100 : 0}% 2px, 100% 2px`}
-          >
+          <tr style={line(suite.pass, suite.total)}>
             <td>{suite.name}</td>
             {props.files && (
               <td>
@@ -80,8 +90,41 @@ function Suites(props: {suites: Array<Suite>; files: boolean; of: string}) {
   )
 }
 
+function Areas(props: {areas: Array<Area>; suites: Array<Suite>}) {
+  return (
+    <table class={styles.suites}>
+      <thead>
+        <tr>
+          <th>Folder</th>
+          <th>Files</th>
+          <th>Pass</th>
+        </tr>
+      </thead>
+      <tbody>
+        {props.areas.map(area => {
+          const run = props.suites.filter(suite =>
+            (suite.name + '/').startsWith(area.name + '/')
+          )
+          const pass = sum(run, suite => suite.filesPass ?? 0)
+          return (
+            <tr style={line(pass, area.files)}>
+              <td>{area.name}</td>
+              <td>
+                {group(pass)} / {group(area.files)}
+              </td>
+              <td>{percent(pass, area.files)}</td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
 export function Conformance(props: {report: Report; repo: string}) {
   const {date, commit, wpt, test262} = props.report
+  const areas = wpt.areas ?? []
+  const passed = sum(wpt.suites, s => s.filesPass ?? 0)
   return (
     <Page
       title="Conformance"
@@ -101,26 +144,37 @@ export function Conformance(props: {report: Report; repo: string}) {
           <h2 id="wpt">Web Platform Tests</h2>
           <div class={styles.totals}>
             <Total
-              pass={sum(wpt.suites, s => s.filesPass ?? 0)}
+              pass={passed}
               total={sum(wpt.suites, s => s.files ?? 0)}
-              of="test files"
+              of="of the test files we run"
             />
             <Total
               pass={sum(wpt.suites, s => s.pass)}
               total={sum(wpt.suites, s => s.total)}
-              of="subtests"
+              of="of the subtests in them"
             />
+            {areas.length > 0 && (
+              <Total
+                pass={passed}
+                total={areas.reduce((n, area) => n + area.files, 0)}
+                of="of all test files in WPT"
+              />
+            )}
           </div>
           <p>
-            This counts the suites listed below, not all of WPT, at revision{' '}
+            We run the {wpt.suites.length} suites below, at revision{' '}
             <a href={'https://github.com/web-platform-tests/wpt/tree/' + wpt.revision}>
               {wpt.revision.slice(0, 9)}
             </a>
-            . A file passes when all of its subtests pass.{' '}
-            {group(sum(wpt.suites, s => s.skipped))} files are skipped and not
-            counted.
+            . A file passes when all of its subtests pass. Another{' '}
+            {group(sum(wpt.suites, s => s.skipped))} files in these suites are
+            skipped, such as manual tests and tests with frames. Tests that
+            compare screenshots, almost half of WPT, aren't part of this run.
           </p>
+          {areas.length > 0 && <input type="checkbox" id="all" class={styles.all} />}
+          {areas.length > 0 && <label for="all">Show all of WPT</label>}
           <Suites suites={wpt.suites} files={true} of="Subtests" />
+          {areas.length > 0 && <Areas areas={areas} suites={wpt.suites} />}
         </section>
         <section>
           <h2 id="test262">test262</h2>
@@ -128,7 +182,7 @@ export function Conformance(props: {report: Report; repo: string}) {
             <Total
               pass={sum(test262.suites, s => s.pass)}
               total={sum(test262.suites, s => s.total)}
-              of="tests"
+              of="of the tests we run"
             />
           </div>
           <p>
@@ -136,8 +190,8 @@ export function Conformance(props: {report: Report; repo: string}) {
             <a href={'https://github.com/tc39/test262/tree/' + test262.revision}>
               {test262.revision.slice(0, 9)}
             </a>
-            . {group(sum(test262.suites, s => s.skipped))} tests are skipped and
-            not counted.
+            . {group(sum(test262.suites, s => s.skipped))} tests are skipped, and the
+            intl402 and staging folders aren't part of this run.
           </p>
           <Suites suites={test262.suites} files={false} of="Tests" />
         </section>

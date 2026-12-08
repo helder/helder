@@ -130,8 +130,8 @@ const body = (
         <span>Web pages to images and PDF</span>
       </h2>
       <p>
-        Runs in Node and Bun, with no Chromium to install. Works with Puppeteer
-        and Playwright. <a href="docs/headless/">Read the docs</a>
+        Give it HTML or a URL, from Node or Bun. Works with Playwright.{' '}
+        <a href="docs/headless/">Read the docs</a>
       </p>
       <code>npm install @helder.build/headless</code>
     </section>

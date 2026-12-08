@@ -37,17 +37,15 @@ await writeFile('card.png', card)
 const page = await pdf('https://example.com', {format: 'A4'})
 await writeFile('page.pdf', page)`
 
-const puppet = `import {launchCdp} from '@helder.build/headless'
-import puppeteer from 'puppeteer-core'
+const playwright = `import {launchCdp} from '@helder.build/headless'
+import {chromium} from 'playwright-core'
 
 const server = await launchCdp()
-const browser = await puppeteer.connect({
-  browserWSEndpoint: server.wsUrl
-})
-const page = await browser.newPage()
+const browser = await chromium.connectOverCDP(server.wsUrl)
+const page = await browser.contexts()[0].newPage()
 await page.goto('https://example.com')
 await page.screenshot({path: 'example.png'})
-await browser.disconnect()
+await browser.close()
 await server.close()`
 
 export const docs: Array<Doc> = [
@@ -58,7 +56,7 @@ export const docs: Array<Doc> = [
     sections: [
       {id: 'install', title: 'Install'},
       {id: 'start', title: 'Get started'},
-      {id: 'features', title: 'What it can do'}
+      {id: 'features', title: 'How it works'}
     ],
     body: () => (
       <>
@@ -69,10 +67,6 @@ export const docs: Array<Doc> = [
         </p>
         <h2 id="install">Install</h2>
         <Shell text={'npx helder@next new hello\ncd hello\nnpm install'} />
-        <p class={styles.note}>
-          This is a preview. The API will change. The package on npm is still
-          an older version, with different UI elements.
-        </p>
         <h2 id="start">Get started</h2>
         <p>
           A new project starts with <code>src/main.tsx</code>:
@@ -82,25 +76,24 @@ export const docs: Array<Doc> = [
         <Shell text="npx helder dev" />
         <p>Build a release for your own computer, the web or Android:</p>
         <Shell text={'npx helder build\nnpx helder build --target web\nnpx helder build --target android'} />
-        <h2 id="features">What it can do</h2>
+        <h2 id="features">How it works</h2>
         <p>
-          Use HTML elements and CSS modules, with signals for state. TypeScript
-          checks all of it, down to the class names in your CSS.
+          You write regular HTML elements and CSS modules, and keep your state in
+          signals. TypeScript checks everything, including the class names in
+          your CSS.
         </p>
         <p>
-          Your app only includes the parts of the engine it uses. The counter
-          above is a single 6 MB file.
+          Only the parts of the engine your app uses end up in the binary. The
+          counter above comes out at 6 MB.
         </p>
         <p>
-          You can build for every platform from one computer. Android and iOS
-          builds don't need the Android SDK or Xcode.
-        </p>
-        <p>
-          <code>helder publish</code> signs a release and uploads it to TestFlight
+          You can build for every platform from the computer you're on, without
+          Xcode or the Android SDK. When you're ready to ship,{' '}
+          <code>helder publish</code> signs your app and uploads it to TestFlight
           or Google Play.
         </p>
         <p>
-          There are more examples and an online editor at{' '}
+          For more examples and an online editor, see{' '}
           <a href="https://helder.build">helder.build</a>.
         </p>
       </>
@@ -109,56 +102,51 @@ export const docs: Array<Doc> = [
   {
     name: 'headless',
     title: 'Helder Headless',
-    about: 'Render HTML to PNG and PDF from Node and Bun, without Chromium.',
+    about: 'Render HTML to PNG and PDF from Node and Bun.',
     sections: [
       {id: 'install', title: 'Install'},
       {id: 'start', title: 'Get started'},
-      {id: 'puppeteer', title: 'Puppeteer and Playwright'},
-      {id: 'features', title: 'What it can do'}
+      {id: 'playwright', title: 'Playwright'},
+      {id: 'features', title: 'What else you can do'}
     ],
     body: () => (
       <>
         <p>
           Helder Headless turns HTML or a URL into a PNG or PDF, from Node or
           Bun. It runs the page's JavaScript like a browser would. It's one
-          native binary of about 20 MB, and you don't need Chromium.
+          native binary of about 20 MB.
         </p>
         <h2 id="install">Install</h2>
         <Shell text="npm install @helder.build/headless" />
         <p>
           Works on macOS, Windows and Linux. On Linux you need glibc, so use an
-          image like <code>node:24-slim</code>. Alpine won't work.
+          image like <code>node:24-slim</code>.
         </p>
-        <p class={styles.note}>This is an alpha. The API can change.</p>
         <h2 id="start">Get started</h2>
         <Code text={images} />
-        <h2 id="puppeteer">Puppeteer and Playwright</h2>
+        <h2 id="playwright">Playwright</h2>
         <p>
-          <code>launchCdp()</code> starts a DevTools server that Puppeteer and
-          Playwright can connect to:
+          <code>launchCdp()</code> starts a DevTools server that Playwright can
+          connect to:
         </p>
-        <Code text={puppet} />
-        <h2 id="features">What it can do</h2>
+        <Code text={playwright} />
+        <h2 id="features">What else you can do</h2>
         <p>
-          <code>png()</code> takes a URL or an HTML string.{' '}
-          <code>ImageResponse</code> works like the one in{' '}
-          <code>@vercel/og</code>.
-        </p>
-        <p>
-          <code>pdf()</code> supports page sizes, margins and print CSS. You can
-          select and search the text.
+          If you make social images with <code>@vercel/og</code>, there's an{' '}
+          <code>ImageResponse</code> here that works the same way.
         </p>
         <p>
-          <code>frames()</code> gives you every frame of a CSS animation as a PNG.
-          You get the same frames every time.
+          PDFs follow your print CSS, with the page size and margins you want, and
+          people can still select and search the text.
         </p>
         <p>
-          <code>tree()</code> returns the accessibility tree, with the role, name
-          and position of each element. It's handy for tests and agents.
+          <code>frames()</code> renders a CSS animation frame by frame, so you can
+          turn it into a video. <code>tree()</code> gives you the page's
+          accessibility tree, which is useful for tests and AI agents.
         </p>
         <p>
-          On a server, use a <code>Renderer</code>. It keeps a few workers running
-          and spreads the work over them.
+          On a server, create one <code>Renderer</code> and reuse it. It keeps a
+          few workers running, so pages render in parallel.
         </p>
       </>
     )

@@ -1,21 +1,47 @@
 .totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px 56px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
   margin-bottom: 24px;
+  font-size: 16px;
+  line-height: 1.4;
 }
 
 .totals strong {
   display: block;
-  font-size: clamp(48px, 6vw, 72px);
+  margin-bottom: 8px;
+  font-size: clamp(44px, 5vw, 60px);
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.05em;
 }
 
+.totals small {
+  display: block;
+  color: rgba(23, 18, 29, 0.72);
+  font-size: 14px;
+}
+
+.all {
+  width: 16px;
+  height: 16px;
+  margin: 0 8px 0 0;
+  vertical-align: -2px;
+  accent-color: #ff4f14;
+}
+
+.all + label {
+  font-size: 16px;
+}
+
+.all:checked ~ table:nth-of-type(1),
+.all:not(:checked) ~ table:nth-of-type(2) {
+  display: none;
+}
+
 .suites {
   width: 100%;
-  margin-top: 40px;
+  margin-top: 24px;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
   font-size: 16px;
@@ -55,6 +81,10 @@
 }
 
 @media (max-width: 720px) {
+  .totals {
+    grid-template-columns: 1fr;
+  }
+
   .suites {
     font-size: 14px;
   }
