@@ -64,7 +64,7 @@ class CssLength {
 			case Px: value;
 			case Percent: value * basis / 100;
 			case Mixed: switch CssCalc.simplify(calc, null, basis) {
-					case Value(v, "px"): v;
+					case Value(v, "px"): Math.isNaN(v) ? 0.0 : !Math.isFinite(v) ? (v > 0 ? 3.35544e+07 : -3.35544e+07) : v;
 					case _: Math.NaN;
 				}
 			case _: Math.NaN;

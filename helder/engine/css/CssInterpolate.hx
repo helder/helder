@@ -61,7 +61,12 @@ class CssInterpolate {
 			case "font-style": terms(oblique(a), oblique(b), t);
 			// (Fonts 4 §9.3: a palette-mix() of the two, the end's share p; each end its own)
 			case "font-palette": t <= 0 || CssText.join(a, CssText.term) == CssText.join(b, CssText.term) ? a : t >= 1 ? b : [Func("palette-mix", a.concat([Delim(",")]).concat(b).concat([Percentage(t * 100)]))];
-			case "background-position" | "object-position" | "transform-origin" | "background-size": list(a, b, t, true);
+			case "background-position" | "object-position" | "background-size": list(a, b, t, true);
+			case "transform-origin":
+				var fa = a.length == 2 ? a.concat([Dimension(0, "px")]) : a;
+				var fb = b.length == 2 ? b.concat([Dimension(0, "px")]) : b;
+				var r = terms(fa, fb, t);
+				r != null && r.length == 3 && r[2].match(Dimension(0, _)) ? r.slice(0, 2) : r;
 			// (one value of a pair is both)
 			case "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius" | "border-spacing":
 				var r = a.length == b.length ? terms(a, b, t) : terms(a.length == 1 ? [a[0], a[0]] : a, b.length == 1 ? [b[0], b[0]] : b, t);

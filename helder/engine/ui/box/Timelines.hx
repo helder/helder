@@ -34,17 +34,17 @@ using Lambda;
 	public var leaves:Float;
 	public var left:Float;
 
-	// a named range's start and end
-	public function range(name:String):Array<Float>
+	// a named range's start and end (null: unknown range name)
+	public function range(name:String):Null<Array<Float>>
 		return switch name {
-			case _ if (Math.isNaN(entered)): [enters, left];
-			case "scroll": [0, max];
-			case "contain": [Math.min(entered, leaves), Math.max(entered, leaves)];
-			case "entry": [enters, Math.min(entered, leaves)];
-			case "exit": [Math.max(entered, leaves), left];
-			case "entry-crossing": [enters, entered];
-			case "exit-crossing": [leaves, left];
-			case _: [enters, left];
+			case "cover" | "normal": [enters, left];
+			case "scroll": Math.isNaN(entered) ? [enters, left] : [0, max];
+			case "contain": Math.isNaN(entered) ? null : [Math.min(entered, leaves), Math.max(entered, leaves)];
+			case "entry": Math.isNaN(entered) ? null : [enters, Math.min(entered, leaves)];
+			case "exit": Math.isNaN(entered) ? null : [Math.max(entered, leaves), left];
+			case "entry-crossing": Math.isNaN(entered) ? null : [enters, entered];
+			case "exit-crossing": Math.isNaN(entered) ? null : [leaves, left];
+			case _: null;
 		}
 
 	// a keyframe's offset in a range of it (entry 20%) as a share from start to end; NaN: no subject, or nothing between
@@ -58,7 +58,7 @@ using Lambda;
 			case Keyword(k): name = k;
 			case _: at = t;
 		}
-		var r = range(name);
+		var r = range(name) ?? [enters, left];
 		return r[0] + (at == null ? (r[1] - r[0]) * edge : Timelines.length(at, r[1] - r[0]));
 	}
 }
@@ -69,7 +69,12 @@ using Lambda;
 // from the layout as it is. Elements' styles come from css, so that a
 // document without a page has them too (helder.js.dom's Animations).
 @:access(helder.engine.css.CssLength)
+@:access(helder.engine.ui.PageHost)
+@:access(helder.engine.ui.box.DocumentView)
 class Timelines {
+	// (headless DOM layout & style hooks for sticky view timelines when doc.host == null)
+	public static var headlessLayout:Null<Element->Null<Array<Float>>> = null;
+	public static var headlessStyle:Null<Element->Null<CssStyle>> = null;
 	// el's animation's timeline as it is laid out; null: none, or one that does not scroll
 	public static function of(view:DocumentView, el:Element, a:CssAnimationTiming):Null<Span> {
 		var host = view.document.host, t = host == null ? null : find(el, false, a.timeline, e -> view.styles.cached(e)?.css);
@@ -209,8 +214,127 @@ class Timelines {
 		if (box == null || t.source != null && port == null) return null;
 		var from = box[k] - (port == null ? 0 : port[k] + port[across ? 7 : 4]);
 		var top = t.inset.length == 0 ? 0.0 : length(t.inset[0], size), bottom = t.inset.length < 2 ? top : length(t.inset[1], size);
-		var enters = from - size + bottom, leaves = from - top;
-		return {offset: offset, max: max, enters: enters, entered: enters + box[2 + k], leaves: leaves, left: leaves + box[2 + k]};
+		var sticks = stickyData(t.subject, t.source, k, port, size);
+		if (sticks.length == 0) {
+			var enters = from - size + bottom, leaves = from - top;
+			return {offset: offset, max: max, enters: enters, entered: enters + box[2 + k], leaves: leaves, left: leaves + box[2 + k]};
+		}
+		// (undo layout's scroll=0 sticky shift to recover the subject's static flow position, then solve s - stuck(s) = target)
+		var d0 = 0.0, maxPos = 0.0, maxNeg = 0.0;
+		for (a in sticks) {
+			d0 += helder.engine.ui.flow.Sticky.stuck(a, k, 0);
+			var o = k * 8;
+			maxNeg += Math.max(0, a[o] - a[o + 4]);
+			maxPos += Math.max(0, a[o + 5] - (a[o] + a[o + 1]));
+		}
+		from -= d0;
+		inline function stuck(s:Float):Float {
+			var sum = 0.0;
+			for (a in sticks) sum += helder.engine.ui.flow.Sticky.stuck(a, k, s);
+			return sum;
+		}
+		function solve(target:Float, first:Bool):Float {
+			var lo = target - maxNeg - 1, hi = target + maxPos + 1;
+			for (_ in 0...60) {
+				var mid = (lo + hi) * 0.5;
+				if (first ? mid - stuck(mid) >= target : mid - stuck(mid) > target) hi = mid else lo = mid;
+			}
+			return first ? hi : lo;
+		}
+		var tEnters = from - size + bottom, tEntered = tEnters + box[2 + k], tLeaves = from - top, tLeft = tLeaves + box[2 + k];
+		return {
+			offset: offset,
+			max: max,
+			enters: solve(tEnters, true),
+			entered: solve(tEntered, true),
+			leaves: solve(tLeaves, false),
+			left: solve(tLeft, false)
+		};
+	}
+
+	// Sticky boxes along subject's ancestor chain whose scrollport is source (null: viewport) with a sticky inset on axis k.
+	static function stickyData(subject:Element, source:Null<Element>, k:Int, port:Null<Array<Float>>, size:Float):Array<Array<Float>> {
+		var host = subject.ownerDocument?.host;
+		if (host != null && Std.isOfType(host, helder.engine.ui.PageHost)) {
+			var ph:helder.engine.ui.PageHost = cast host;
+			var view = ph.page.view;
+			if (view == null || !view.sticky) return [];
+			var sourceBox = source == null ? null : ph.firstBox(source);
+			var out:Array<Array<Float>> = [], o = k * 8;
+			var at:Null<Element> = subject;
+			while (at != null && at != source) {
+				var b = ph.firstBox(at);
+				if (b != null) {
+					var st = view.sticks.get(b);
+					if (st != null && st.port == sourceBox && (!Math.isNaN(st.data[o + 6]) || !Math.isNaN(st.data[o + 7]))) out.push(st.data);
+				}
+				at = helder.engine.dom.Slots.flatParentElement(at);
+			}
+			return out;
+		}
+		if (headlessLayout == null || headlessStyle == null) return [];
+		var startSide = k == 0 ? 3 : 0, endSide = k == 0 ? 1 : 2;
+		var v0 = 0.0, v1 = size;
+		if (source != null) {
+			var sl = headlessLayout(source);
+			if (sl != null) {
+				v0 = sl[k] + sl[4 + startSide] + sl[8 + startSide];
+				v1 = sl[k] + sl[2 + k] - sl[4 + endSide] - sl[8 + endSide];
+			} else if (port != null) {
+				v0 = port[k] + port[4 + startSide];
+				v1 = v0 + size;
+			}
+		}
+		var out:Array<Array<Float>> = [], at:Null<Element> = subject;
+		while (at != null && at != source) {
+			var cs = headlessStyle(at);
+			if (cs != null && cs.keyword(Position) == "sticky") {
+				var sStart = insetPx(cs, k == 0 ? Left : Top, v1 - v0);
+				var sEnd = insetPx(cs, k == 0 ? Right : Bottom, v1 - v0);
+				if (!Math.isNaN(sStart) || !Math.isNaN(sEnd)) {
+					var elL = headlessLayout(at), par = helder.engine.dom.Slots.flatParentElement(at), parL = par == null ? null : headlessLayout(par);
+					if (elL != null && parL != null) {
+						var c0 = parL[k] + parL[4 + startSide] + parL[8 + startSide] + elL[12 + startSide];
+						var c1 = parL[k] + parL[2 + k] - parL[4 + endSide] - parL[8 + endSide] - elL[12 + endSide];
+						var cand = c0;
+						var prev = at.previousElementSibling;
+						while (prev != null) {
+							var pcs = headlessStyle(prev);
+							var ppos = pcs == null ? "static" : pcs.keyword(Position);
+							var pdisp = pcs == null ? "block" : pcs.text("display");
+							if (pdisp != "none" && ppos != "absolute" && ppos != "fixed") {
+								var pl = headlessLayout(prev);
+								if (pl != null) {
+									cand = pl[k] + pl[2 + k] + pl[12 + endSide] + elL[12 + startSide];
+									break;
+								}
+							}
+							prev = prev.previousElementSibling;
+						}
+						var data = [for (_ in 0...16) 0.0], o = k * 8;
+						data[o] = cand;
+						data[o + 1] = elL[2 + k];
+						data[o + 2] = v0;
+						data[o + 3] = v1;
+						data[o + 4] = c0;
+						data[o + 5] = c1;
+						data[o + 6] = sStart;
+						data[o + 7] = sEnd;
+						var d0 = helder.engine.ui.flow.Sticky.stuck(data, k, 0);
+						if (Math.abs((cand + d0) - elL[k]) > 1.0) data[o] = elL[k];
+						out.push(data);
+					}
+				}
+			}
+			at = helder.engine.dom.Slots.flatParentElement(at);
+		}
+		return out;
+	}
+
+	static function insetPx(s:CssStyle, p:CssProperty, basis:Float):Float {
+		var l = CssLength.of(s.terms(p));
+		if (l == null || l.is("auto")) return Math.NaN;
+		return l.resolve(basis);
 	}
 
 	// Keyframes with those in a timeline's range at their offsets from start to end (s null: those left out).

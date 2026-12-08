@@ -422,11 +422,59 @@ class CssCanonical {
 					}];
 					o.exists(a -> a.match(Dimension(_, "x" | "dppx" | "dpi" | "dpcm") | Calc(_, "resolution", _))) ? o : [o[0], Dimension(1, "x")].concat(o.slice(1));
 				}]));
+			case Func(name = "linear-gradient" | "repeating-linear-gradient", args): Func(name, linear(args));
 			case Func(name = "radial-gradient" | "repeating-radial-gradient", args): Func(name, radial(args));
 			case Func(name = "conic-gradient" | "repeating-conic-gradient", args): Func(name, centred(args));
 			case Func(name, args): Func(name, [for (a in args) images(a)]);
 			case _: t;
 		}
+
+	static function extractMethod(head:Array<CssTerm>, rest:Array<CssTerm>):{head:Array<CssTerm>, method:Array<CssTerm>} {
+		var idx = -1;
+		for (k in 0...head.length) if (head[k].match(Keyword("in"))) {
+			idx = k;
+			break;
+		}
+		if (idx < 0 || idx + 1 >= head.length) return {head: head, method: []};
+		var space = switch head[idx + 1] {
+			case Keyword(s) | Ident(s): s == "xyz" ? "xyz-d65" : s;
+			case _: return {head: head, method: []};
+		}
+		var len = 2, hue:Null<String> = null;
+		if (idx + 3 < head.length && head[idx + 3].match(Keyword("hue"))) switch head[idx + 2] {
+			case Keyword(h) | Ident(h):
+				hue = h;
+				len = 4;
+			case _:
+		}
+		var stripped = head.slice(0, idx).concat(head.slice(idx + len));
+		var legacy = true;
+		for (t in rest) switch t {
+			case Color(c):
+				if (c.from != null || c.mix != null || (c.space != "rgb" && c.space != "hsl" && c.space != "hwb")
+					|| c.c.exists(Math.isNaN) || Math.isNaN(c.alpha)) {
+					legacy = false;
+					break;
+				}
+			case _:
+		}
+		var defaultSpace = legacy ? "srgb" : "oklab";
+		var method:Array<CssTerm> = if ((hue == null || hue == "shorter") && space == defaultSpace) []
+			else if (hue == null || hue == "shorter") [Keyword("in"), Keyword(space)]
+			else [Keyword("in"), Keyword(space), Keyword(hue), Keyword("hue")];
+		return {head: stripped, method: method};
+	}
+
+	static function linear(args:Array<CssTerm>):Array<CssTerm> {
+		var comma = -1;
+		for (k in 0...args.length) if (args[k].match(Delim(","))) {
+			comma = k;
+			break;
+		}
+		if (comma < 0) return args;
+		var rest = args.slice(comma), m = extractMethod(args.slice(0, comma), rest);
+		return finish(m.head.concat(m.method), rest);
+	}
 
 	// radial-gradient()'s defaults left out: ellipse, farthest-corner, a single length's circle, a centre
 	static function radial(args:Array<CssTerm>):Array<CssTerm> {
@@ -436,7 +484,8 @@ class CssCanonical {
 			break;
 		}
 		if (comma < 0) return args;
-		var head = args.slice(0, comma), at = -1;
+		var rest = args.slice(comma), m = extractMethod(args.slice(0, comma), rest);
+		var head = m.head, at = -1;
 		for (k in 0...head.length) if (head[k].match(Keyword("at"))) at = k;
 		var shape = at < 0 ? head : head.slice(0, at), place = at < 0 ? [] : head.slice(at);
 		var sizes = shape.filter(t -> !t.match(Keyword("circle" | "ellipse")));
@@ -445,7 +494,7 @@ class CssCanonical {
 		var out:Array<CssTerm> = [];
 		if (circle && !(size.length == 1 && size[0].match(Dimension(_, _) | Calc(_, _, _)))) out.push(Keyword("circle"));
 		for (t in size) out.push(t);
-		return finish(out.concat(center(place)), args.slice(comma));
+		return finish(out.concat(center(place)).concat(m.method), rest);
 	}
 
 	static function centred(args:Array<CssTerm>):Array<CssTerm> {
@@ -455,12 +504,13 @@ class CssCanonical {
 			break;
 		}
 		if (comma < 0) return args;
-		var head = args.slice(0, comma), at = -1;
+		var rest = args.slice(comma), m = extractMethod(args.slice(0, comma), rest);
+		var head = m.head, at = -1;
 		// (from 0deg is the default)
 		if (head.length >= 2 && head[0].match(Keyword("from")) && head[1].match(Dimension(0, _) | Number(0, _))) head = head.slice(2);
 		for (k in 0...head.length) if (head[k].match(Keyword("at"))) at = k;
-		if (at < 0) return finish(head, args.slice(comma));
-		return finish(head.slice(0, at).concat(center(head.slice(at))), args.slice(comma));
+		if (at < 0) return finish(head.concat(m.method), rest);
+		return finish(head.slice(0, at).concat(center(head.slice(at))).concat(m.method), rest);
 	}
 
 	// (`at` a centre left out)

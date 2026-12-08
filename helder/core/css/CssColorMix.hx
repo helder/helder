@@ -20,6 +20,7 @@ class CssColorMix {
 			var m = groups.shift();
 			space = m.length > 1 ? word(m[1]) : null;
 			if (space == null || !SPACES.contains(space)) return null;
+			if (space == "xyz") space = "xyz-d65";
 			if (m.length == 4) {
 				hue = word(m[2]);
 				if (!HUES.contains(hue) || word(m[3]) != "hue" || !polar(space)) return null;
@@ -141,7 +142,7 @@ class CssColorMix {
 		// (premultiplied but the hue, then divided by the alpha; none an opaque one's, both transparent as they are)
 		var pa = Math.isNaN(alphaA) ? 1.0 : alphaA, pb = Math.isNaN(alphaB) ? 1.0 : alphaB;
 		var alpha = pa + (pb - pa) * t;
-		var c = [for (k in 0...3) if (Math.isNaN(a[k])) Math.NaN else if (k == hue || alpha == 0) a[k] + (b[k] - a[k]) * t else (a[k] * pa + (b[k] * pb - a[k] * pa) * t) / alpha];
+		var c = [for (k in 0...3) if (Math.isNaN(a[k])) Math.NaN else if (k == hue) a[k] + (b[k] - a[k]) * t else if (alpha == 0) 0.0 else (a[k] * pa + (b[k] * pb - a[k] * pa) * t) / alpha];
 		return {c: c, alpha: Math.isNaN(alphaA) ? Math.NaN : alpha};
 	}
 

@@ -30,7 +30,13 @@ class CssColorSpace {
 				c[0] = Math.NaN;
 			case _:
 		}
-		var out = fromXyz(to, toXyz(from, zeros));
+		var out = if (rgbs(from) && (to == "hsl" || to == "hwb")) {
+			var s = [for (x in zeros) x / scale(from)];
+			to == "hsl" ? hsl(s) : hwb(s);
+		} else if ((from == "hsl" || from == "hwb") && rgbs(to)) {
+			var s = [for (x in CssColors.srgb({space: from, c: zeros, alpha: 1})) x / 255 * scale(to)];
+			s;
+		} else fromXyz(to, toXyz(from, zeros));
 		// (rounding's dust in a converted grey: 0)
 		for (k in 0...3) if (Math.abs(out[k]) < 1e-10) out[k] = 0;
 		for (k in 0...3) if (Math.isNaN(c[k])) {
@@ -134,7 +140,7 @@ class CssColorSpace {
 		var r = c[0], g = c[1], b = c[2];
 		var max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
 		var hue = Math.NaN, sat = 0.0, light = (min + max) / 2, d = max - min;
-		if (d != 0) {
+		if (d > 1e-10) {
 			sat = light == 0 || light == 1 ? 0 : (max - light) / Math.min(light, 1 - light);
 			hue = (max == r ? (g - b) / d + (g < b ? 6 : 0) : max == g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
 		}

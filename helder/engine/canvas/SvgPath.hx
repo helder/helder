@@ -23,11 +23,12 @@ class SvgPath {
 			skip();
 			var start = i;
 			if (i < n && (code(i) == "+".code || code(i) == "-".code)) i++;
-			var dot = false, digits = false;
+			var dot = false, digits = false, frac = false;
 			while (i < n) {
 				var c = code(i);
 				if (c >= "0".code && c <= "9".code) {
 					digits = true;
+					if (dot) frac = true;
 					i++;
 				} else if (c == ".".code && !dot) {
 					dot = true;
@@ -35,7 +36,7 @@ class SvgPath {
 				} else
 					break;
 			}
-			if (!digits) {
+			if (!digits || (dot && !frac)) {
 				i = start;
 				return Math.NaN;
 			}
@@ -284,4 +285,106 @@ class SvgPath {
 		p.push(x);
 		p.push(y);
 	}
+
+	// Raw SVG path data segments (SVG Paths §3 SVGPathData.getPathData): valid-prefix on syntax error.
+	public static function segments(d:String):Array<SvgPathSeg> {
+		var out:Array<SvgPathSeg> = [];
+		var i = 0, n = d.length, cmd = 0, first = true;
+		inline function code(k:Int):Int
+			return StringTools.fastCodeAt(d, k);
+		function skip()
+			while (i < n && (code(i) == " ".code || code(i) == ",".code || code(i) == "\t".code || code(i) == "\n".code || code(i) == "\r".code
+				|| code(i) == 12))
+				i++;
+		function number():Float {
+			skip();
+			var start = i;
+			if (i < n && (code(i) == "+".code || code(i) == "-".code)) i++;
+			var dot = false, digits = false, frac = false;
+			while (i < n) {
+				var c = code(i);
+				if (c >= "0".code && c <= "9".code) {
+					digits = true;
+					if (dot) frac = true;
+					i++;
+				} else if (c == ".".code && !dot) {
+					dot = true;
+					i++;
+				} else
+					break;
+			}
+			if (!digits || (dot && !frac)) {
+				i = start;
+				return Math.NaN;
+			}
+			if (i < n && (code(i) == "e".code || code(i) == "E".code)) {
+				var j = i + 1;
+				if (j < n && (code(j) == "+".code || code(j) == "-".code)) j++;
+				if (j < n && code(j) >= "0".code && code(j) <= "9".code) {
+					i = j;
+					while (i < n && code(i) >= "0".code && code(i) <= "9".code) i++;
+				}
+			}
+			return Std.parseFloat(d.substring(start, i));
+		}
+		function flag():Float {
+			skip();
+			if (i < n && (code(i) == "0".code || code(i) == "1".code)) return code(i++) - "0".code;
+			return Math.NaN;
+		}
+		while (true) {
+			skip();
+			if (i >= n) break;
+			var c = code(i);
+			var isCmd = (c >= "A".code && c <= "Z".code) || (c >= "a".code && c <= "z".code);
+			if (isCmd) {
+				cmd = c;
+				i++;
+			} else if (cmd == 0) break;
+			else if (cmd == "M".code) cmd = "L".code;
+			else if (cmd == "m".code) cmd = "l".code;
+			else if (cmd == "Z".code || cmd == "z".code) break;
+			if (first && cmd != "M".code && cmd != "m".code) break;
+			first = false;
+			var vals:Array<Float> = switch cmd {
+				case "Z".code | "z".code: [];
+				case "H".code | "h".code | "V".code | "v".code: [number()];
+				case "M".code | "m".code | "L".code | "l".code | "T".code | "t".code: [number(), number()];
+				case "S".code | "s".code | "Q".code | "q".code: [number(), number(), number(), number()];
+				case "C".code | "c".code: [number(), number(), number(), number(), number(), number()];
+				case "A".code | "a".code: [number(), number(), number(), flag(), flag(), number(), number()];
+				case _: break;
+			}
+			var bad = false;
+			for (v in vals) if (Math.isNaN(v)) { bad = true; break; }
+			if (bad) break;
+			out.push({type: String.fromCharCode(cmd), values: vals});
+		}
+		return out;
+	}
+
+	// Normalized SVG path segments (absolute M, L, C, Z only).
+	public static function normalizedSegments(d:String):Array<SvgPathSeg> {
+		var cmds = commands(d), out:Array<SvgPathSeg> = [], i = 0;
+		while (i < cmds.length) switch Std.int(cmds[i]) {
+			case 0:
+				out.push({type: "M", values: [cmds[i + 1], cmds[i + 2]]});
+				i += 3;
+			case 1:
+				out.push({type: "L", values: [cmds[i + 1], cmds[i + 2]]});
+				i += 3;
+			case 2:
+				out.push({type: "C", values: [cmds[i + 1], cmds[i + 2], cmds[i + 3], cmds[i + 4], cmds[i + 5], cmds[i + 6]]});
+				i += 7;
+			case _:
+				out.push({type: "Z", values: []});
+				i++;
+		}
+		return out;
+	}
+}
+
+@:structInit class SvgPathSeg {
+	public var type:String;
+	public var values:Array<Float>;
 }

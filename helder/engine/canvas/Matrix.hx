@@ -82,15 +82,30 @@ final class Matrix {
 
 	public inline function invertible():Bool {
 		var det = determinant();
-		return det != 0 && Math.isFinite(det) && Math.isFinite(e) && Math.isFinite(f);
+		if (!Math.isFinite(e) || !Math.isFinite(f)) return false;
+		if (det != 0 && Math.isFinite(det)) return true;
+		if (!Math.isFinite(a) || !Math.isFinite(b) || !Math.isFinite(c) || !Math.isFinite(d)) return false;
+		var s = Math.max(Math.max(Math.abs(a), Math.abs(b)), Math.max(Math.abs(c), Math.abs(d)));
+		if (s == 0 || !Math.isFinite(s)) return false;
+		var sdet = (a / s) * (d / s) - (b / s) * (c / s);
+		return sdet != 0 && Math.isFinite(sdet);
 	}
 
 	// its inverse into out (false: it has none, out untouched)
 	public function invertInto(out:Matrix):Bool {
 		var det = determinant();
-		if (det == 0 || !Math.isFinite(det)) return false;
-		var id = 1 / det;
-		out.set(d * id, -b * id, -c * id, a * id, (c * f - d * e) * id, (b * e - a * f) * id);
+		if (det != 0 && Math.isFinite(det)) {
+			var id = 1 / det;
+			out.set(d * id, -b * id, -c * id, a * id, (c * f - d * e) * id, (b * e - a * f) * id);
+			return true;
+		}
+		if (!Math.isFinite(a) || !Math.isFinite(b) || !Math.isFinite(c) || !Math.isFinite(d) || !Math.isFinite(e) || !Math.isFinite(f)) return false;
+		var s = Math.max(Math.max(Math.abs(a), Math.abs(b)), Math.max(Math.abs(c), Math.abs(d)));
+		if (s == 0 || !Math.isFinite(s)) return false;
+		var sa = a / s, sb = b / s, sc = c / s, sd = d / s;
+		var sdet = sa * sd - sb * sc;
+		if (sdet == 0 || !Math.isFinite(sdet)) return false;
+		out.set((sd / sdet) / s, (-sb / sdet) / s, (-sc / sdet) / s, (sa / sdet) / s, ((sc * f - sd * e) / sdet) / s, ((sb * e - sa * f) / sdet) / s);
 		return true;
 	}
 

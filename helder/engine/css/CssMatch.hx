@@ -106,7 +106,7 @@ class CssMatch {
 				syntax != null && node(CssGrammars.of(syntax), i, ctx.concat([name]), tag ? (j, terms) -> k(j, [Part(name, terms)]) : k);
 			case Func(name, args):
 				i < items.length && switch items[i] {
-					case Function(f, values, _, _) if (Css.lower(f) == Css.lower(name)):
+					case Function(f, values, _, _) if (Css.lower(f) == Css.lower(name) || Css.lower(name) == "image-set" && Css.lower(f) == "-webkit-image-set"):
 						var inner = inside(values, args, ctx);
 						inner != null && k(i + 1, [Func(Css.lower(name), inner)]);
 					case _: false;

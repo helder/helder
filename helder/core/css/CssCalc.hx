@@ -369,9 +369,15 @@ class CssCalc {
 					case Sum(ys): for (y in ys) flat.push(y);
 					case y: flat.push(y);
 				}
-				// (values of a unit added up, in the order the units came)
-				var out:Array<CssCalcNode> = [], at = new Map<String, Int>();
+				// (values of a unit added up, in the order the units came; NaN propagates across compatible terms)
+				var out:Array<CssCalcNode> = [], at = new Map<String, Int>(), nanUnit:Null<String> = null;
 				for (y in flat) switch y {
+					case Value(v, u) if (Math.isNaN(v)):
+						if (nanUnit == null || (nanUnit == "%" && u != "%")) nanUnit = u;
+						if (at.exists(u)) out[at[u]] = Value(Math.NaN, u) else {
+							at[u] = out.length;
+							out.push(y);
+						}
 					case Value(v, u) if (at.exists(u)):
 						switch out[at[u]] {
 							case Value(w, _): out[at[u]] = Value(w + v, u);
@@ -382,7 +388,7 @@ class CssCalc {
 						out.push(y);
 					case _: out.push(y);
 				}
-				out.length == 1 ? out[0] : Sum(sort(out));
+				if (nanUnit != null && Lambda.foreach(out, y -> y.match(Value(_, _)))) Value(Math.NaN, nanUnit) else out.length == 1 ? out[0] : Sum(sort(out));
 			case Product(xs):
 				var flat = [];
 				for (x in xs) switch simplify(x, ctx, percent) {
@@ -441,7 +447,7 @@ class CssCalc {
 
 	// a function of values in one unit, else null (kept to compute later)
 	static function evaluate(name:String, args:Array<CssCalcNode>):Null<CssCalcNode> {
-		var strategy = "nearest", vals = [], unit:Null<String> = null, clampNone = [];
+		var strategy = "nearest", vals = [], unit:Null<String> = null, clampNone = [], mixed = false, hasNan = false, nanUnit:Null<String> = null;
 		for (a in args) switch a {
 			case Word("none"):
 				clampNone.push(vals.length);
@@ -450,12 +456,18 @@ class CssCalc {
 			// (a channel not bound yet)
 			case Word(_): return null;
 			case Value(v, u):
+				if (Math.isNaN(v)) {
+					hasNan = true;
+					if (nanUnit == null || (nanUnit == "%" && u != "%")) nanUnit = u;
+				}
 				if (unit == null || unit == "" && name == "pow") unit = u;
 				// (args of several units: mixed only for the trigonometric ones' numbers and angles)
-				else if (u != unit) return null;
+				else if (u != unit) mixed = true;
 				vals.push(v);
 			case _: return null;
 		}
+		if (hasNan && (name == "min" || name == "max" || name == "clamp")) return Value(Math.NaN, nanUnit ?? unit ?? "");
+		if (mixed) return null;
 		if (unit == null) unit = "";
 		inline function num(v:Float)
 			return Value(v, "");
@@ -477,6 +489,7 @@ class CssCalc {
 			case "clamp":
 				var lo = vals[0], v = vals[1], hi = vals[2];
 				if (clampNone.contains(1)) return null;
+				if ((!clampNone.contains(0) && Math.isNaN(lo)) || Math.isNaN(v) || (!clampNone.contains(2) && Math.isNaN(hi))) return same(Math.NaN);
 				var r = v;
 				if (!Math.isNaN(hi) && r > hi) r = hi;
 				if (!Math.isNaN(lo) && r < lo) r = lo;
@@ -488,9 +501,16 @@ class CssCalc {
 				for (v in vals) s += v * v;
 				same(Math.sqrt(s));
 			case "round":
-				var a = vals[0], b = vals.length > 1 ? vals[1] : 1;
+				var a = vals[0], b = Math.abs(vals.length > 1 ? vals[1] : 1);
 				if (vals.length == 1 && unit != "") return null;
-				same(switch strategy {
+				if (Math.isNaN(a) || Math.isNaN(b) || b == 0 || (!Math.isFinite(a) && !Math.isFinite(b))) same(Math.NaN);
+				else if (!Math.isFinite(a)) same(a);
+				else if (!Math.isFinite(b)) same(switch strategy {
+					case "up": a > 0 ? Math.POSITIVE_INFINITY : a == 0 ? a : -0.0;
+					case "down": a < 0 ? Math.NEGATIVE_INFINITY : a == 0 ? a : 0.0;
+					case _: a > 0 || (a == 0 && 1 / a > 0) ? 0.0 : -0.0;
+				});
+				else same(switch strategy {
 					case "up": Math.ceil(a / b) * b;
 					case "down": Math.floor(a / b) * b;
 					case "to-zero": (a < 0 ? Math.ceil(a / b) : Math.floor(a / b)) * b;
@@ -500,10 +520,14 @@ class CssCalc {
 				});
 			case "mod":
 				var a = vals[0], b = vals[1];
-				same(a - b * Math.floor(a / b));
+				if (Math.isNaN(a) || Math.isNaN(b) || b == 0 || !Math.isFinite(a)) same(Math.NaN);
+				else if (!Math.isFinite(b)) same(((a > 0 || (a == 0 && 1 / a > 0)) == (b > 0)) ? a : Math.NaN);
+				else same(a - b * Math.floor(a / b));
 			case "rem":
 				var a = vals[0], b = vals[1];
-				same(a % b);
+				if (Math.isNaN(a) || Math.isNaN(b) || b == 0 || !Math.isFinite(a)) same(Math.NaN);
+				else if (!Math.isFinite(b)) same(a);
+				else same(a % b);
 			case "sin": num(Math.sin(radians(vals[0])));
 			case "cos": num(Math.cos(radians(vals[0])));
 			case "tan": num(Math.tan(radians(vals[0])));

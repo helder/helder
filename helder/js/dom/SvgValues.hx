@@ -229,9 +229,12 @@ class SvgAngle extends SvgValue {
 	}
 
 	function set_value(v:Float) {
-		change(() -> n = v / scale(u));
+		change(() -> n = clamp(v / scale(u)));
 		return v;
 	}
+
+	static inline function clamp(v:Float):Float
+		return Math.max(-MAX, Math.min(MAX, v));
 
 	public var number(get, set):Float;
 
@@ -253,7 +256,7 @@ class SvgAngle extends SvgValue {
 
 	public function convert(unit:Int) {
 		var v = value;
-		specify(unit, v / scale(unit));
+		specify(unit, clamp(v / scale(unit)));
 	}
 
 	public function text(s:String)
@@ -672,7 +675,7 @@ class SvgValues {
 		"FEMergeNodeElement::feMergeNode:in1/s@in", "FEMorphologyElement::feMorphology:+ in1/s@in operator/eSVG_MORPHOLOGY_OPERATOR_ radiusX/n@radius:0 radiusY/n@radius:1", "FEOffsetElement::feOffset:+ in1/s@in dx/n dy/n",
 		"FESpecularLightingElement::feSpecularLighting:+ in1/s@in surfaceScale/n=1 specularConstant/n=1 specularExponent/n=1 kernelUnitLengthX/n@kernelUnitLength:0 kernelUnitLengthY/n@kernelUnitLength:1", "FETileElement::feTile:+ in1/s@in",
 		"FETurbulenceElement::feTurbulence:+ baseFrequencyX/n@baseFrequency:0 baseFrequencyY/n@baseFrequency:1 numOctaves/i=1 seed/n stitchTiles/eSVG_STITCHTYPE_=2 type/eSVG_TURBULENCE_TYPE_=2",
-		"AnimationElement", "AnimateElement:Animation:animate", "AnimateMotionElement:Animation:animateMotion", "AnimateTransformElement:Animation:animateTransform", "SetElement:Animation:set"
+		"AnimationElement", "AnimateElement:Animation:animate", "AnimateMotionElement:Animation:animateMotion", "AnimateTransformElement:Animation:animateTransform", "SetElement:Animation:set", "MPathElement::mpath:href/s"
 	]);
 	// (an enumeration's keywords by its constants' prefix: 1 the first)
 	static final ENUMS = Embed.map([
@@ -757,6 +760,7 @@ class SvgValues {
 				if (v != null) to.setOwn(n, v, 0);
 			}
 		}
+		attr(proto("SVGStyleElement"), "title", t -> self(t, Element).getAttribute("title") ?? "", (t, v) -> self(t, Element).setAttribute("title", str(v)));
 		var s = proto("SVGSVGElement");
 		op(s, "createSVGNumber", 0, (_, _) -> new SvgNumber().object("SVGNumber"));
 		op(s, "createSVGLength", 0, (_, _) -> new SvgLength(null).object("SVGLength"));

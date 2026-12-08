@@ -1,19 +1,94 @@
 package helder.js.dom;
 
+import helder.core.Bitmap;
+import helder.core.css.Css;
+import helder.core.css.CssColorSpace;
+import helder.core.css.CssColors;
+import helder.core.url.Url;
+import helder.engine.dom.Element;
+import helder.engine.dom.HTMLCanvasElement;
+import helder.engine.dom.canvas.Canvas;
+import helder.engine.dom.canvas.CanvasGradient;
+import helder.engine.dom.canvas.CanvasPattern;
+import helder.engine.dom.canvas.CanvasRenderingContext2D;
+import helder.engine.dom.canvas.Image;
+import helder.engine.dom.canvas.ImageData;
+import helder.engine.dom.canvas.Path2D;
+import helder.engine.dom.canvas.TextMetrics;
+import helder.engine.dom.DOMException as DomErr;
+import helder.engine.ui.box.BoxImages;
+import helder.engine.ui.svg.Svg;
+import helder.js.Builtins;
 import helder.js.Lib.*;
+import helder.js.Promises;
+import helder.js.Promises.JsPromise;
+import helder.js.TypedArrays;
+import helder.js.TypedArrays.JsTypedArray;
+import helder.js.Values;
 import helder.js.dom.Bind.*;
+import helder.js.dom.Bind.JsDom;
+import helder.web.file.Blob;
+
+private class ImageBitmapData {
+	public var bitmap:Null<Bitmap>;
+
+	public function new(bm:Bitmap)
+		this.bitmap = bm;
+}
+
+private class CtxStyleState extends JsObject {
+	public var fill:Null<String> = null;
+	public var stroke:Null<String> = null;
+	public final stack:Array<Array<Null<String>>> = [];
+
+	public function new()
+		super(null);
+}
+
+@:structInit
+private class ParsedCanvasColor {
+	public var rgba:String;
+	public var modern:Null<String>;
+}
 
 // Canvas 2D as a script sees it: a <canvas> element's width, height,
 // getContext and toDataURL, CanvasRenderingContext2D, Path2D, ImageData,
-// DOMMatrix, CanvasGradient, CanvasPattern and TextMetrics, each made from
-// its helder.engine.dom class (WebBind)
+// ImageBitmap, createImageBitmap, DOMMatrix, CanvasGradient, CanvasPattern
+// and TextMetrics, each made from its helder.engine.dom class (WebBind)
 @:access(helder.js.Builtins)
+@:access(helder.core.css.CssColorSpace)
+@:access(helder.engine.dom.Element)
+@:access(helder.engine.dom.canvas.CanvasRenderingContext2D)
 class Canvases {
 	@:world.links("canvas")
 	public static function setup() {
-		WebBind.members(proto("HTMLCanvasElement"), helder.engine.dom.HTMLCanvasElement);
-		op(proto("HTMLCanvasElement"), "getContext", 1, (t, a) -> {
-			var el = self(t, helder.engine.dom.HTMLCanvasElement);
+		// Map helder.engine.dom.canvas.Path2D.DOMException globally for all WebBind Canvas/Path2D/ImageData/Gradient ops
+		Bind.errorMappers.push(e -> {
+			if (Std.isOfType(e, helder.engine.dom.canvas.Path2D.DOMException)) {
+				var de:helder.engine.dom.canvas.Path2D.DOMException = cast e;
+				if (de.name == "TypeError" || de.name == "RangeError") return Builtins.makeError(de.name, de.message);
+				return toError(new DomErr(de.message, de.name));
+			}
+			var s = Std.string(e);
+			if (s.indexOf("Invalid NativeArray length") >= 0) return Builtins.makeError("RangeError", s);
+			return null;
+		});
+
+		var canvasProto = proto("HTMLCanvasElement");
+		WebBind.members(canvasProto, HTMLCanvasElement);
+		// HTML §2.3.4.2 non-negative integer parsing for canvas width/height (decimal only, never 0x hex)
+		for (side in ["width", "height"]) {
+			var def = side == "width" ? 300 : 150;
+			attr(canvasProto, side, t -> int(parseNonNegInt(self(t, HTMLCanvasElement).getAttribute(side), def)), (t, v) -> {
+				var el = self(t, HTMLCanvasElement);
+				var n = num(v);
+				var iv = Math.isFinite(n) ? Std.int(n) : 0;
+				if (iv < 0) iv = def;
+				el.setAttribute(side, Std.string(iv));
+			});
+		}
+		op(canvasProto, "getContext", 1, (t, a) -> {
+			var el = self(t, HTMLCanvasElement);
 			var kind = str(a[0]);
 			if (kind == "webgpu") return WebGpu.getCanvasContext(el);
 			// (a canvas has one kind of context)
@@ -23,17 +98,106 @@ class Canvases {
 		});
 		WebGpu.setup();
 		// (an element's context's canvas: the element)
-		Dom.register(x -> Std.isOfType(x, helder.engine.dom.canvas.Canvas.PixelCanvas) ? wrap((x : helder.engine.dom.canvas.Canvas.PixelCanvas).element) : null);
+		Dom.register(x -> Std.isOfType(x, PixelCanvas) ? wrap((x : PixelCanvas).element) : null);
 		Geometry.setupMatrix();
-		var path2d = WebBind.iface("Path2D", null, helder.engine.dom.canvas.Path2D);
-		WebBind.iface("ImageData", null, helder.engine.dom.canvas.ImageData);
-		WebBind.iface("CanvasGradient", null, helder.engine.dom.canvas.CanvasGradient);
-		var pattern = WebBind.iface("CanvasPattern", null, helder.engine.dom.canvas.CanvasPattern);
-		WebBind.iface("TextMetrics", null, helder.engine.dom.canvas.TextMetrics);
-		var ctx2d = WebBind.iface("CanvasRenderingContext2D", null, helder.engine.dom.canvas.CanvasRenderingContext2D);
-		// Geometry §5.1 DOMMatrix2DInit validation for Canvas2D setTransform / addPath / pattern.setTransform
+		var path2d = WebBind.iface("Path2D", null, Path2D);
+		var imgDataProto = WebBind.iface("ImageData", null, ImageData);
+		var gradProto = WebBind.iface("CanvasGradient", null, CanvasGradient);
+		var pattern = WebBind.iface("CanvasPattern", null, CanvasPattern);
+		WebBind.iface("TextMetrics", null, TextMetrics);
+		var ctx2d = WebBind.iface("CanvasRenderingContext2D", null, CanvasRenderingContext2D);
+
+		// ImageBitmap interface & global createImageBitmap()
+		var ibProto = iface("ImageBitmap", null);
+		attr(ibProto, "width", t -> {
+			var b = self(t, ImageBitmapData).bitmap;
+			return int(b == null ? 0 : b.width);
+		});
+		attr(ibProto, "height", t -> {
+			var b = self(t, ImageBitmapData).bitmap;
+			return int(b == null ? 0 : b.height);
+		});
+		op(ibProto, "close", 0, (t, _) -> {
+			self(t, ImageBitmapData).bitmap = null;
+			return undef();
+		});
+		Builtins.globals.set("createImageBitmap", Builtins.native("createImageBitmap", 1, (_, a, _) -> {
+			var p = new JsPromise(Promises.PromiseProto);
+			try {
+				if (a.length == 0 || absent(a[0]) || a[0] == null) {
+					Promises.reject(p, toError(error("TypeError", "Failed to execute 'createImageBitmap': 1 argument required.")));
+					return p;
+				}
+				var bm = decodeBitmap(a[0]);
+				if (bm == null || bm.width <= 0 || bm.height <= 0) {
+					Promises.reject(p, toError(new DomErr("The source image could not be decoded.", "InvalidStateError")));
+					return p;
+				}
+				// Optional crop rect: createImageBitmap(image, sx, sy, sw, sh, ?options)
+				if (a.length >= 5) {
+					var sx = Std.int(num(a[1])), sy = Std.int(num(a[2])), sw = Std.int(num(a[3])), sh = Std.int(num(a[4]));
+					if (sw == 0 || sh == 0) {
+						Promises.reject(p, toError(new DomErr("The crop rect has zero width or height.", "RangeError")));
+						return p;
+					}
+					if (sw < 0) { sx += sw; sw = -sw; }
+					if (sh < 0) { sy += sh; sh = -sh; }
+					bm = cropBitmap(bm, sx, sy, sw, sh);
+				}
+				Promises.resolve(p, new JsDom(ibProto, new ImageBitmapData(bm)));
+			} catch (e:Dynamic) {
+				Promises.reject(p, toError(e));
+			}
+			return p;
+		}));
+
+		// ---- CanvasGradient error wrapping & CSS Color 4/5 normalization
+		op(gradProto, "addColorStop", 2, (t, a) -> {
+			var g = self(t, CanvasGradient), off = finite(arg(a, 0)), col = str(arg(a, 1));
+			return guard(() -> {
+				var parsed = parseCanvasColor(null, col);
+				if (parsed == null) throw new DomErr("The string did not match the expected pattern.", "SyntaxError");
+				g.addColorStop(off, parsed.rgba);
+				return undef();
+			});
+		});
+
+		// ---- Path2D error wrapping & DOMMatrix2DInit validation
+		op(path2d, "addPath", 1, (t, a) -> {
+			var p = self(t, Path2D);
+			var other = of(a[0], Path2D, "Path2D");
+			if (a.length < 2 || absent(a[1]) || a[1] == null) p.addPath(other)
+			else p.addPath(other, Geometry.validateAndFixup2D(a[1]));
+			return undef();
+		});
+		op(path2d, "arc", 5, (t, a) -> guard(() -> {
+			self(t, Path2D).arc(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), a.length > 5 ? bool(a[5]) : false);
+			return undef();
+		}));
+		op(path2d, "arcTo", 5, (t, a) -> guard(() -> {
+			self(t, Path2D).arcTo(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]));
+			return undef();
+		}));
+		op(path2d, "ellipse", 7, (t, a) -> guard(() -> {
+			self(t, Path2D).ellipse(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5]), num(a[6]), a.length > 7 ? bool(a[7]) : false);
+			return undef();
+		}));
+		op(path2d, "roundRect", 4, (t, a) -> guard(() -> {
+			self(t, Path2D).roundRect(num(a[0]), num(a[1]), num(a[2]), num(a[3]), a.length > 4 ? unwrapRadii(a[4]) : null);
+			return undef();
+		}));
+
+		// ---- CanvasPattern setTransform
+		op(pattern, "setTransform", 0, (t, a) -> {
+			var p = self(t, CanvasPattern);
+			if (a.length == 0 || absent(a[0]) || a[0] == null) p.setTransform()
+			else p.setTransform(Geometry.validateAndFixup2D(a[0]));
+			return undef();
+		});
+
+		// ---- CanvasRenderingContext2D overrides: error translation, CanvasImageSource unwrapping, currentColor, validation
 		op(ctx2d, "setTransform", 0, (t, a) -> {
-			var ctx = self(t, helder.engine.dom.canvas.CanvasRenderingContext2D);
+			var ctx = self(t, CanvasRenderingContext2D);
 			if (a.length == 0 || (a.length == 1 && (absent(a[0]) || a[0] == null))) {
 				ctx.setTransform();
 			} else if (a.length >= 6 || (!isObject(a[0]) && a.length > 1)) {
@@ -45,19 +209,465 @@ class Canvases {
 			}
 			return undef();
 		});
-		op(path2d, "addPath", 1, (t, a) -> {
-			var p = self(t, helder.engine.dom.canvas.Path2D);
-			var other = of(a[0], helder.engine.dom.canvas.Path2D, "Path2D");
-			if (a.length < 2 || absent(a[1]) || a[1] == null) p.addPath(other)
-			else p.addPath(other, Geometry.validateAndFixup2D(a[1]));
+
+		op(ctx2d, "save", 0, (t, _) -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			var st = styleState(t, false);
+			if (st != null) st.stack.push([st.fill, st.stroke]);
+			ctx.save();
 			return undef();
 		});
-		op(pattern, "setTransform", 0, (t, a) -> {
-			var p = self(t, helder.engine.dom.canvas.CanvasPattern);
-			if (a.length == 0 || absent(a[0]) || a[0] == null) p.setTransform()
-			else p.setTransform(Geometry.validateAndFixup2D(a[0]));
+		op(ctx2d, "restore", 0, (t, _) -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			var st = styleState(t, false);
+			if (st != null && st.stack.length > 0) {
+				var prev = st.stack.pop();
+				st.fill = prev[0];
+				st.stroke = prev[1];
+			}
+			ctx.restore();
 			return undef();
 		});
+		op(ctx2d, "reset", 0, (t, _) -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			var st = styleState(t, false);
+			if (st != null) {
+				st.fill = null;
+				st.stroke = null;
+				st.stack.resize(0);
+			}
+			ctx.reset();
+			return undef();
+		});
+
+		for (prop in ["fillStyle", "strokeStyle"]) {
+			var isFill = prop == "fillStyle";
+			attr(ctx2d, prop, t -> {
+				var ctx = self(t, CanvasRenderingContext2D);
+				var st = styleState(t, false);
+				if (st != null) {
+					var mod = isFill ? st.fill : st.stroke;
+					if (mod != null) return mod;
+				}
+				var v:Dynamic = isFill ? ctx.fillStyle : ctx.strokeStyle;
+				return Std.isOfType(v, CanvasGradient) || Std.isOfType(v, CanvasPattern) ? wrap(v) : v;
+			}, (t, v) -> {
+				var ctx = self(t, CanvasRenderingContext2D);
+				if (Std.isOfType(v, JsDom)) {
+					var target:Dynamic = (v : JsDom).target;
+					if (Std.isOfType(target, CanvasGradient) || Std.isOfType(target, CanvasPattern)) {
+						var st = styleState(t, false);
+						if (st != null) {
+							if (isFill) st.fill = null else st.stroke = null;
+						}
+						if (isFill) ctx.fillStyle = target else ctx.strokeStyle = target;
+						return;
+					}
+				}
+				var parsed = parseCanvasColor(ctx, str(v));
+				if (parsed == null) return;
+				if (isFill) ctx.fillStyle = parsed.rgba else ctx.strokeStyle = parsed.rgba;
+				if (parsed.modern != null) {
+					var st = styleState(t, true);
+					if (isFill) st.fill = parsed.modern else st.stroke = parsed.modern;
+				} else {
+					var st = styleState(t, false);
+					if (st != null) {
+						if (isFill) st.fill = null else st.stroke = null;
+					}
+				}
+			});
+		}
+		attr(ctx2d, "shadowColor", t -> self(t, CanvasRenderingContext2D).shadowColor, (t, v) -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			var parsed = parseCanvasColor(ctx, str(v));
+			if (parsed != null) ctx.shadowColor = parsed.rgba;
+		});
+
+		op(ctx2d, "createLinearGradient", 4, (t, a) -> guard(() -> wrap(self(t, CanvasRenderingContext2D).createLinearGradient(num(a[0]), num(a[1]), num(a[2]), num(a[3])))));
+		op(ctx2d, "createRadialGradient", 6, (t, a) -> guard(() -> wrap(self(t, CanvasRenderingContext2D).createRadialGradient(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5])))));
+		op(ctx2d, "createConicGradient", 3, (t, a) -> guard(() -> wrap(self(t, CanvasRenderingContext2D).createConicGradient(num(a[0]), num(a[1]), num(a[2])))));
+
+		op(ctx2d, "createPattern", 2, (t, a) -> guard(() -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			if (a.length < 2) error("TypeError", "Failed to execute 'createPattern': 2 arguments required.");
+			var repArg:Dynamic = a[1];
+			// HTML spec: [LegacyNullToEmptyString] DOMString repetition
+			var rep:String = repArg == null ? "" : str(repArg);
+			var src = resolveSource(a[0], true);
+			if (src == null) {
+				// Still validate repetition syntax even when image is incomplete/zero-size
+				switch rep {
+					case "" | "repeat" | "repeat-x" | "repeat-y" | "no-repeat": return null;
+					case _: throw new DomErr("The provided type ('" + rep + "') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.", "SyntaxError");
+				}
+			}
+			var pat = ctx.createPattern(src, rep);
+			return pat == null ? null : wrap(pat);
+		}));
+
+		op(ctx2d, "drawImage", 3, (t, a) -> guard(() -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			if (a.length < 3 || (a.length != 3 && a.length != 5 && a.length < 9)) {
+				if (a.length < 3) error("TypeError", "Failed to execute 'drawImage': 3 arguments required.");
+			}
+			var src = resolveSource(a[0], false);
+			if (src == null) return undef();
+			if (a.length >= 9) {
+				ctx.drawImage(src, num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5]), num(a[6]), num(a[7]), num(a[8]));
+			} else if (a.length >= 5) {
+				ctx.drawImage(src, num(a[1]), num(a[2]), num(a[3]), num(a[4]));
+			} else {
+				ctx.drawImage(src, num(a[1]), num(a[2]));
+			}
+			return undef();
+		}));
+
+		op(ctx2d, "arc", 5, (t, a) -> guard(() -> {
+			self(t, CanvasRenderingContext2D).arc(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), a.length > 5 ? bool(a[5]) : false);
+			return undef();
+		}));
+		op(ctx2d, "arcTo", 5, (t, a) -> guard(() -> {
+			self(t, CanvasRenderingContext2D).arcTo(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]));
+			return undef();
+		}));
+		op(ctx2d, "ellipse", 7, (t, a) -> guard(() -> {
+			self(t, CanvasRenderingContext2D).ellipse(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5]), num(a[6]), a.length > 7 ? bool(a[7]) : false);
+			return undef();
+		}));
+		op(ctx2d, "roundRect", 4, (t, a) -> guard(() -> {
+			self(t, CanvasRenderingContext2D).roundRect(num(a[0]), num(a[1]), num(a[2]), num(a[3]), a.length > 4 ? unwrapRadii(a[4]) : null);
+			return undef();
+		}));
+
+		op(ctx2d, "getImageData", 4, (t, a) -> guard(() -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			if (a.length < 4) error("TypeError", "Failed to execute 'getImageData': 4 arguments required.");
+			var sx = finiteInt(a[0]), sy = finiteInt(a[1]), sw = finiteInt(a[2]), sh = finiteInt(a[3]);
+			return wrap(ctx.getImageData(sx, sy, sw, sh));
+		}));
+		op(ctx2d, "createImageData", 1, (t, a) -> guard(() -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			if (a.length == 0) error("TypeError", "Failed to execute 'createImageData': 1 argument required.");
+			var first:Dynamic = a[0];
+			if (Std.isOfType(first, JsDom) && Std.isOfType((first : JsDom).target, ImageData)) {
+				return wrap(ctx.createImageData((first : JsDom).target));
+			}
+			if (a.length < 2) error("TypeError", "Failed to execute 'createImageData': 2 arguments required.");
+			return wrap(ctx.createImageData(finiteInt(a[0]), finiteInt(a[1])));
+		}));
+		op(ctx2d, "putImageData", 3, (t, a) -> guard(() -> {
+			var ctx = self(t, CanvasRenderingContext2D);
+			if (a.length < 3) error("TypeError", "Failed to execute 'putImageData': 3 arguments required.");
+			var id = of(a[0], ImageData, "ImageData");
+			var dx = finiteInt(a[1]), dy = finiteInt(a[2]);
+			if (a.length >= 7) {
+				ctx.putImageData(id, dx, dy, finiteInt(a[3]), finiteInt(a[4]), finiteInt(a[5]), finiteInt(a[6]));
+			} else if (a.length > 3) {
+				error("TypeError", "Failed to execute 'putImageData': 3 or 7 arguments required.");
+			} else {
+				ctx.putImageData(id, dx, dy);
+			}
+			return undef();
+		}));
+		for (name in ["isPointInPath", "isPointInStroke"]) {
+			var isFill = name == "isPointInPath";
+			op(ctx2d, name, 2, (t, a) -> guard(() -> {
+				var ctx = self(t, CanvasRenderingContext2D);
+				if (a.length < 2) error("TypeError", "Failed to execute '" + name + "': 2 arguments required.");
+				var first:Dynamic = a[0];
+				if (Std.isOfType(first, JsDom) && Std.isOfType((first : JsDom).target, Path2D)) {
+					if (a.length < 3) error("TypeError", "Failed to execute '" + name + "': 3 arguments required.");
+					var x = num(a[1]), y = num(a[2]);
+					if (!isFill) return ctx.isPointInStroke((first : JsDom).target, x, y);
+					var rule = a.length > 3 && !absent(a[3]) ? checkFillRule(a[3]) : "nonzero";
+					return ctx.isPointInPath((first : JsDom).target, x, y, rule);
+				}
+				var x = num(a[0]), y = num(a[1]);
+				if (!isFill) return ctx.isPointInStroke(x, y);
+				var rule = a.length > 2 && !absent(a[2]) ? checkFillRule(a[2]) : "nonzero";
+				return ctx.isPointInPath(x, y, rule);
+			}));
+		}
+
+		// ImageData constructor (WebIDL overload resolution + error types + [SameObject] data)
+		Builtins.constructor("ImageData", 2, imgDataProto, (_, a, nt) -> {
+			if (same(nt, undef())) return error("TypeError", "Failed to construct 'ImageData': Please use the 'new' operator.");
+			if (a.length < 2) return error("TypeError", "Failed to construct 'ImageData': 2 arguments required, but only " + a.length + " present.");
+			return guard(() -> {
+				var first:Dynamic = a[0];
+				if (Std.isOfType(first, JsTypedArray) && (first : JsTypedArray).kind == TypedArrays.UINT8C) {
+					var ta:JsTypedArray = cast first;
+					if (ta.outside()) throw new DomErr("The source data is detached.", "InvalidStateError");
+					var len = ta.length();
+					if (len == 0 || len % 4 != 0) throw new DomErr("The input data byte length is not a multiple of 4.", "InvalidStateError");
+					var sw = toUnsignedLong(a[1]);
+					if (sw == 0) throw new DomErr("The source width is zero or not a number.", "IndexSizeError");
+					var pixels:Float = len / 4.0;
+					if (pixels % sw != 0) throw new DomErr("The input data length is not a multiple of (4 * width).", "IndexSizeError");
+					var sh = pixels / sw;
+					if (a.length >= 3 && !absent(a[2])) {
+						var givenH = toUnsignedLong(a[2]);
+						if (givenH == 0 || givenH != sh) throw new DomErr("The input data length is not equal to (4 * width * height).", "IndexSizeError");
+					}
+					var buf = ta.buffer.data;
+					var bytes = ta.offset == 0 && len == buf.length ? buf : buf.sub(ta.offset, len);
+					var id = ImageData.of(Std.int(sw), Std.int(sh), bytes);
+					var obj = new JsDom(protoFrom(nt, imgDataProto), id);
+					id.script = obj;
+					obj.animated = ["data" => ta];
+					return obj;
+				}
+				// 3+ args with non-object 3rd arg matches (data, sw, sh): reject invalid data type with TypeError
+				if (a.length >= 3 && !absent(a[2]) && !isObject(a[2])) {
+					return error("TypeError", "Failed to construct 'ImageData': parameter 1 is not of type 'Uint8ClampedArray'.");
+				}
+				var sw = toUnsignedLong(a[0]), sh = toUnsignedLong(a[1]);
+				if (sw == 0 || sh == 0) throw new DomErr("The source width or height is zero.", "IndexSizeError");
+				var byteLen = sw * sh * 4.0;
+				if (byteLen > 2147483647.0) return error("RangeError", "Invalid ImageData size.");
+				var id = ImageData.of(Std.int(sw), Std.int(sh), haxe.io.Bytes.alloc(Std.int(byteLen)));
+				var obj = new JsDom(protoFrom(nt, imgDataProto), id);
+				id.script = obj;
+				return obj;
+			});
+		});
+		attr(imgDataProto, "data", t -> {
+			var id = self(t, ImageData);
+			var d:JsDom = cast t;
+			if (d.animated != null) {
+				var cached = d.animated.get("data");
+				if (cached != null) return cached;
+			}
+			var ta = TypedArrays.ofBytes(id.bytes, TypedArrays.UINT8C);
+			if (d.animated == null) d.animated = new Map();
+			d.animated.set("data", ta);
+			return ta;
+		});
+		attr(imgDataProto, "pixelFormat", t -> {
+			self(t, ImageData);
+			return "rgba-unorm8";
+		});
+
 		Builtins.publish();
+	}
+
+	static function parseNonNegInt(raw:Null<String>, def:Int):Int {
+		if (raw == null) return def;
+		var i = 0, n = raw.length;
+		while (i < n && (raw.charCodeAt(i) == 32 || raw.charCodeAt(i) == 9 || raw.charCodeAt(i) == 10 || raw.charCodeAt(i) == 12 || raw.charCodeAt(i) == 13)) i++;
+		if (i < n && raw.charCodeAt(i) == "+".code) i++;
+		var start = i, val = 0.0;
+		while (i < n && raw.charCodeAt(i) >= "0".code && raw.charCodeAt(i) <= "9".code) {
+			val = val * 10 + (raw.charCodeAt(i) - "0".code);
+			i++;
+		}
+		if (i == start || val > 2147483647) return def;
+		return Std.int(val);
+	}
+
+	static function checkFillRule(v:Dynamic):String {
+		var s = str(v);
+		if (s != "nonzero" && s != "evenodd") error("TypeError", "The provided value '" + s + "' is not a valid enum value of type CanvasFillRule.");
+		return s;
+	}
+
+	static function finite(v:Dynamic):Float {
+		var n = num(v);
+		if (!Math.isFinite(n)) error("TypeError", "The provided double value is non-finite.");
+		return n;
+	}
+
+	static function finiteInt(v:Dynamic):Int {
+		var n = num(v);
+		if (!Math.isFinite(n)) error("TypeError", "The provided double value is non-finite.");
+		return Std.int(n);
+	}
+
+	static function guard<T>(f:() -> T):T {
+		try {
+			return f();
+		} catch (e:Dynamic) {
+			if (Std.isOfType(e, helder.engine.dom.canvas.Path2D.DOMException)) {
+				var de:helder.engine.dom.canvas.Path2D.DOMException = e;
+				if (de.name == "TypeError" || de.name == "RangeError") error(de.name, de.message);
+				throw new DomErr(de.message, de.name);
+			}
+			var s = Std.string(e);
+			if (s.indexOf("Invalid NativeArray length") >= 0) error("RangeError", s);
+			throw e;
+		}
+	}
+
+	static function unwrapRadii(v:Dynamic):Dynamic {
+		if (absent(v) || v == null) return null;
+		if (Std.isOfType(v, JsArray)) {
+			var a:JsArray = cast v;
+			return [for (k in 0...Std.int(a.length)) unwrapRadii(get(a, Std.string(k)))];
+		}
+		if (isObject(v)) {
+			var xv:Dynamic = get(v, "x"), yv:Dynamic = get(v, "y");
+			if (!absent(xv) || !absent(yv)) return {x: absent(xv) ? 0.0 : num(xv), y: absent(yv) ? 0.0 : num(yv)};
+		}
+		return num(v);
+	}
+
+	static function toUnsignedLong(v:Dynamic):Float {
+		var n = num(v);
+		if (!Math.isFinite(n) || n == 0) return 0.0;
+		var u = Math.ffloor(Math.abs(n)) % 4294967296.0;
+		if (n < 0 && u != 0) u = 4294967296.0 - u;
+		return u;
+	}
+
+	static function styleState(t:Dynamic, create:Bool):Null<CtxStyleState> {
+		var d:JsDom = cast t;
+		if (d.animated != null) {
+			var s = d.animated.get("style");
+			if (s != null) return cast s;
+		}
+		if (!create) return null;
+		var st = new CtxStyleState();
+		if (d.animated == null) d.animated = new Map();
+		d.animated.set("style", st);
+		return st;
+	}
+
+	static function currentColorOf(ctx:Null<CanvasRenderingContext2D>):String {
+		if (ctx == null) return "rgb(0, 0, 0)";
+		var pc = Std.downcast(ctx.canvas, PixelCanvas);
+		var el:Null<Element> = pc == null ? null : pc.element;
+		if (el != null && el.isConnected && el.ownerDocument != null && Animations.ensureStylesHook != null) {
+			var c = Animations.ensureStylesHook(el.ownerDocument).computed(el).text("color");
+			if (c != null && c != "") return c;
+		}
+		return "rgb(0, 0, 0)";
+	}
+
+	static function parseCanvasColor(ctx:Null<CanvasRenderingContext2D>, raw:String):Null<ParsedCanvasColor> {
+		var v = Css.value(raw);
+		if (v == null) return null;
+		var c = CssColors.parse(v);
+		if (c == null) return null;
+		var cur:Null<CssColorValue> = null;
+		var curStr:Null<String> = null;
+		if (Css.lower(raw).indexOf("currentcolor") >= 0) {
+			curStr = currentColorOf(ctx);
+			var cv = Css.value(curStr);
+			cur = cv == null ? null : CssColors.parse(cv);
+			if (cur == null) cur = {space: "rgb", c: [0, 0, 0], alpha: 1};
+		}
+		var abs = CssColors.absolute(c, cur);
+		if (abs == null || abs.c.length != 3) return null;
+		var rgb = CssColorSpace.srgb(abs);
+		inline function byte(x:Float):Int
+			return Math.round(Math.isNaN(x) ? 0 : x < 0 ? 0 : x > 1 ? 255 : x * 255);
+		var r = byte(rgb[0]), g = byte(rgb[1]), b = byte(rgb[2]);
+		var a = Math.isNaN(abs.alpha) ? 0.0 : abs.alpha < 0 ? 0.0 : abs.alpha > 1 ? 1.0 : abs.alpha;
+		var rgba = 'rgba($r, $g, $b, $a)';
+		var hasNone = Lambda.exists(c.c, Math.isNaN) || Math.isNaN(c.alpha);
+		var isModern = c.from != null || c.mix != null || hasNone || (c.space != "rgb" && c.space != "hsl" && c.space != "hwb");
+		var modern = isModern ? CssColors.computed(c, curStr, null, cur) : null;
+		return {rgba: rgba, modern: modern};
+	}
+
+	static function resolveSource(v:Dynamic, forPattern:Bool):Null<Dynamic> {
+		if (absent(v) || v == null) error("TypeError", "The provided value is not of type '(CanvasImageSource)'.");
+		if (Std.isOfType(v, JsDom)) {
+			var target:Dynamic = (v : JsDom).target;
+			if (Std.isOfType(target, ImageBitmapData)) {
+				var bm = (target : ImageBitmapData).bitmap;
+				if (bm == null) throw new DomErr("The image source is detached.", "InvalidStateError");
+				return Image.ofBitmap(bm);
+			}
+			if (Std.isOfType(target, HTMLCanvasElement)) {
+				var el:HTMLCanvasElement = cast target;
+				var w = parseNonNegInt(el.getAttribute("width"), 300), h = parseNonNegInt(el.getAttribute("height"), 150);
+				if (w <= 0 || h <= 0) throw new DomErr("The canvas element has a width or height of 0.", "InvalidStateError");
+				var pc = el.pixelCanvas();
+				if (pc != null) return pc;
+				return Image.ofBitmap(new Bitmap(w, h, haxe.io.Bytes.alloc(w * h * 4)));
+			}
+			if (Std.isOfType(target, Element)) {
+				var el:Element = cast target;
+				var isHtmlImg = el.localName == "img" && el.ns == Element.HTML;
+				var isSvgImg = el.localName == "image" && el.ns == Element.SVG;
+				if (isHtmlImg || isSvgImg) {
+					var src = isSvgImg ? (el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href")) : el.getAttribute("src");
+					if (src == null || StringTools.trim(src) == "") return null;
+					var doc = el.ownerDocument;
+					var base = doc == null ? null : Url.parse(Locations.base(doc));
+					var url = Url.parse(src, base)?.href();
+					if (url == null) {
+						if (!el.isConnected) return null;
+						throw new DomErr("The image element is in the 'broken' state.", "InvalidStateError");
+					}
+					var svg = BoxImages.svg(url, Styles.load);
+					if (svg != null) {
+						if (svg.width <= 0 || svg.height <= 0) return null;
+						return Image.ofBitmap(svg.render().toBitmap());
+					}
+					var bm = BoxImages.raster(url) ?? (Styles.image != null ? Styles.image(url) : null);
+					if (bm == null) {
+						if (!el.isConnected) return null;
+						throw new DomErr("The image element is in the 'broken' state.", "InvalidStateError");
+					}
+					if (bm.width <= 0 || bm.height <= 0) return null;
+					return Image.ofBitmap(bm);
+				}
+			}
+			if (Std.isOfType(target, Image) || Std.isOfType(target, Canvas) || Std.isOfType(target, ImageData)) return target;
+		}
+		error("TypeError", "The provided value is not of type '(CanvasImageSource)'.");
+		return null;
+	}
+
+	static function decodeBitmap(v:Dynamic):Null<Bitmap> {
+		if (Std.isOfType(v, JsDom)) {
+			var target:Dynamic = (v : JsDom).target;
+			if (Std.isOfType(target, Blob)) {
+				var bytes = (target : Blob).data;
+				if (bytes == null || bytes.length == 0) return null;
+				var decoded = try helder.web.image.Image.decode(bytes) catch (_:Dynamic) null;
+				if (decoded != null) return decoded.toBitmap();
+				var text = bytes.toString();
+				if (text.indexOf("<svg") >= 0) {
+					var svg = try Svg.read(text) catch (_:Dynamic) null;
+					if (svg != null && svg.width > 0 && svg.height > 0) return svg.render().toBitmap();
+				}
+				return null;
+			}
+			if (Std.isOfType(target, ImageData)) {
+				var d:ImageData = cast target;
+				return Bitmap.fromStraight(d.width, d.height, d.bytes);
+			}
+		}
+		var src = resolveSource(v, false);
+		if (src == null) return null;
+		if (Std.isOfType(src, Image)) return (src : Image).bitmap;
+		if (Std.isOfType(src, Canvas)) {
+			var b = (src : Canvas).core.snapshot();
+			return new Bitmap(b.width, b.height, b.pixels.sub(0, b.pixels.length));
+		}
+		return null;
+	}
+
+	static function cropBitmap(bm:Bitmap, sx:Int, sy:Int, sw:Int, sh:Int):Bitmap {
+		var out = haxe.io.Bytes.alloc(sw * sh * 4);
+		for (y in 0...sh) {
+			var srcY = sy + y;
+			if (srcY < 0 || srcY >= bm.height) continue;
+			for (x in 0...sw) {
+				var srcX = sx + x;
+				if (srcX < 0 || srcX >= bm.width) continue;
+				var si = (srcY * bm.width + srcX) * 4;
+				var di = (y * sw + x) * 4;
+				out.set(di, bm.pixels.get(si));
+				out.set(di + 1, bm.pixels.get(si + 1));
+				out.set(di + 2, bm.pixels.get(si + 2));
+				out.set(di + 3, bm.pixels.get(si + 3));
+			}
+		}
+		return new Bitmap(sw, sh, out);
 	}
 }

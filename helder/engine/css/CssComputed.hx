@@ -64,6 +64,10 @@ class CssComputed {
 		var out = [for (t in terms) term(t, calc)];
 		return switch property {
 			case "background-position" | "mask-position" | "object-position": CssText.unlayers([for (l in CssText.layers(out)) position(l)]);
+			case "transform-origin":
+				var z:Null<CssTerm> = out.length == 3 ? out[2] : null;
+				var xy = position(out.length == 3 ? out.slice(0, 2) : out);
+				z != null && !z.match(Dimension(0, _)) ? xy.concat([z]) : xy;
 			// (a logical keyword stays one alone; in a list of layers, browsers make it a percentage)
 			case "background-position-x" | "mask-position-x":
 				var ls = CssText.layers(out);
@@ -241,8 +245,9 @@ class CssComputed {
 			case Calc(n, type, range):
 				switch dropZeros(CssCalc.simplify(n, calc, percent)) {
 					case Value(v, u):
-						// (a NaN computes to 0, Values 4 §10.9)
+						// (a NaN computes to 0; infinities clamp to the type's finite range, Values 4 §10.9)
 						if (Math.isNaN(v)) v = 0;
+						else if (!Math.isFinite(v)) v = type == "integer" ? (v > 0 ? 2147483647.0 : -2147483648.0) : (v > 0 ? (u == "px" ? 3.35544e+07 : 3.40282e+38) : (u == "px" ? -3.35544e+07 : -3.40282e+38));
 						// (clamped to the grammar's range, an integer rounded)
 						if (range != null) {
 							var lo = CssCalc.canonical(range.min, range.unit), hi = CssCalc.canonical(range.max, range.unit);
@@ -343,15 +348,18 @@ class CssComputed {
 	static function placed(t:CssTerm):CssTerm
 		return switch t {
 			case Func(name = "radial-gradient" | "repeating-radial-gradient" | "conic-gradient" | "repeating-conic-gradient", args):
-				var at = -1, comma = -1;
+				var at = -1, comma = -1, inIdx = -1;
 				for (k in 0...args.length) {
 					if (comma < 0 && args[k].match(Delim(","))) comma = k;
 					if (comma < 0 && args[k].match(Keyword("at"))) at = k;
+					if (comma < 0 && at >= 0 && inIdx < 0 && args[k].match(Keyword("in"))) inIdx = k;
 				}
 				if (at < 0 || comma < 0) return t;
-				var p = position(args.slice(at + 1, comma));
+				var end = inIdx >= 0 ? inIdx : comma;
+				var p = position(args.slice(at + 1, end));
 				var centre = p.length == 2 && p[0].match(Percentage(50)) && p[1].match(Percentage(50));
-				var head = centre ? args.slice(0, at) : args.slice(0, at + 1).concat(p);
+				var tail = inIdx >= 0 ? args.slice(inIdx, comma) : [];
+				var head = (centre ? args.slice(0, at) : args.slice(0, at + 1).concat(p)).concat(tail);
 				Func(name, head.length == 0 ? args.slice(comma + 1) : head.concat(args.slice(comma)));
 			case _: t;
 		}

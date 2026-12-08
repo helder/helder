@@ -66,24 +66,81 @@ class CssHints {
 	// Whether HTML's hints are taken or not.
 	public static function presentation(el:Element):Array<CssDeclared> {
 		if (el.namespaceURI != SVG) return NONE;
-		var css = new StringBuf();
+		var css = new StringBuf(), tag = el.localName;
+		var isAnim = tag == "animate" || tag == "animateMotion" || tag == "animateTransform" || tag == "set";
+		inline function emitLen(name:String) {
+			var v = el.getAttribute(name);
+			if (v != null && v.indexOf(";") < 0) {
+				v = v.trim();
+				if (v != "") css.add('$name: ${NUMBER.match(v) ? v + "px" : v};');
+			}
+		}
 		for (name in PRESENTATION) {
+			if (name == "fill" && isAnim) continue;
 			var v = el.getAttribute(name);
-			if (v != null && v.indexOf(";") < 0) css.add('$name: $v${name == "font-size" && NUMBER.match(v) ? "px" : ""};');
+			if (v != null && v.indexOf(";") < 0) {
+				v = v.trim();
+				if (v != "") css.add('$name: ${LEN_ATTR.contains(name) && NUMBER.match(v) ? v + "px" : v};');
+			}
 		}
-		// (text's, inherited from what is around it)
-		if (TEXTUAL.contains(el.localName)) for (name in TEXT) {
-			var v = el.getAttribute(name);
-			if (v != null && v.indexOf(";") < 0) css.add('$name: $v${NUMBER.match(v) ? "px" : ""};');
+		// (SVG 2 §8.2 geometry presentation attributes: element-specific)
+		switch tag {
+			case "circle":
+				emitLen("cx");
+				emitLen("cy");
+				emitLen("r");
+			case "ellipse":
+				emitLen("cx");
+				emitLen("cy");
+				emitLen("rx");
+				emitLen("ry");
+			case "rect":
+				emitLen("x");
+				emitLen("y");
+				emitLen("width");
+				emitLen("height");
+				emitLen("rx");
+				emitLen("ry");
+			case "svg" | "image" | "foreignObject":
+				emitLen("x");
+				emitLen("y");
+				emitLen("width");
+				emitLen("height");
+			case _:
 		}
-		// (an svg element's width and height: its box's, SVG 2 §8.2's geometry properties, a number as px)
-		if (el.localName == "svg") for (name in ["width", "height"]) {
-			var v = el.getAttribute(name);
-			if (v == null || v.indexOf(";") >= 0) continue;
-			v = v.trim();
-			css.add('$name: ${NUMBER.match(v) ? v + "px" : v};');
+		// (SVG 2 §6.6 transform presentation attributes: patternTransform / gradientTransform / transform)
+		var trAttr = tag == "pattern" ? "patternTransform" : (tag == "linearGradient" || tag == "radialGradient") ? "gradientTransform" : "transform";
+		var trVal = el.getAttribute(trAttr);
+		if (trVal != null && trVal.indexOf(";") < 0) {
+			var tcss = svgTransformCss(trVal);
+			if (tcss != null) css.add('transform: $tcss;');
 		}
 		return parsed(css.toString());
+	}
+
+	static function svgTransformCss(s:String):Null<String> {
+		var out = [], rest = s;
+		var fn = ~/^\s*,?\s*(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/;
+		while (fn.match(rest)) {
+			var name = fn.matched(1), raw = fn.matched(2).trim();
+			var ns = [for (p in ~/[,\s]+/g.split(raw)) if (p != "") Std.parseFloat(p)];
+			if (ns.length == 0) return null;
+			for (x in ns) if (Math.isNaN(x)) return null;
+			switch name {
+				case "matrix" if (ns.length == 6): out.push('matrix(${ns.join(", ")})');
+				case "translate" if (ns.length == 1): out.push('translate(${ns[0]}px)');
+				case "translate" if (ns.length == 2): out.push('translate(${ns[0]}px, ${ns[1]}px)');
+				case "scale" if (ns.length == 1): out.push('scale(${ns[0]})');
+				case "scale" if (ns.length == 2): out.push('scale(${ns[0]}, ${ns[1]})');
+				case "rotate" if (ns.length == 1): out.push('rotate(${ns[0]}deg)');
+				case "rotate" if (ns.length == 3): out.push('translate(${ns[1]}px, ${ns[2]}px) rotate(${ns[0]}deg) translate(${-ns[1]}px, ${-ns[2]}px)');
+				case "skewX" if (ns.length == 1): out.push('skewX(${ns[0]}deg)');
+				case "skewY" if (ns.length == 1): out.push('skewY(${ns[0]}deg)');
+				case _: return null;
+			}
+			rest = fn.matchedRight();
+		}
+		return rest.trim() == "" && out.length > 0 ? out.join(" ") : null;
 	}
 
 	static inline var SVG = "http://www.w3.org/2000/svg";
@@ -109,10 +166,10 @@ class CssHints {
 	static final NUMBER = ~/^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/;
 	static final PRESENTATION = ("fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin"
 		+ " stroke-miterlimit stroke-dasharray stroke-dashoffset stop-color stop-opacity color opacity visibility display"
-		+ " pointer-events cursor font-family font-size font-style font-weight").split(" ");
-
-	static final TEXT = "text-anchor dominant-baseline alignment-baseline baseline-shift letter-spacing word-spacing direction unicode-bidi".split(" ");
-	static final TEXTUAL = "text g tspan svg textPath a".split(" ");
+		+ " pointer-events cursor font-family font-size font-size-adjust font-stretch font-style font-variant font-weight"
+		+ " text-anchor dominant-baseline alignment-baseline baseline-shift letter-spacing word-spacing direction unicode-bidi"
+		+ " clip-path filter mask overflow text-decoration text-overflow transform-origin white-space").split(" ");
+	static final LEN_ATTR = "font-size baseline-shift letter-spacing word-spacing stroke-width stroke-dashoffset".split(" ");
 
 	// (the align attribute where the spec says so in prose, HTML §15.3.3 and §15.3.8: center, a div's and a table
 	// part's centre or side, their block-level descendants aligned too (text-align's legacy keywords, Blink's); an
