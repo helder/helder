@@ -122,11 +122,16 @@ class CallSiteFeedback {
 @:hxmc.unsafe(gc)
 class Jit {
 	public static var enabled = true;
-	// Tier 1B (GC-safe general callback JIT) is opt-in until Phase 5 inlines IC/array fast paths
-	// in ARM64 (avoiding per-op @:hxmc.callback safepoint crossings on real websites).
+	// Tiers 1B (general code through callbacks) and 2 (polymorphic property
+	// reads, small callees inlined): not in a release, where they cost what
+	// they win (Speedometer 3.1 2% faster without) and 130 KB
+	#if helder.release
+	public static inline var enableTier1B = false;
+	public static inline var enableTier2 = false;
+	#else
 	public static var enableTier1B = false;
-	// Tier 2 (Polymorphic IC specialization + small hot callee inlining)
-	public static var enableTier2 = true;
+	public static var enableTier2 = false;
+	#end
 	// Number of calls before attempting tier-up compilation.
 	public static var threshold = 32;
 	// Number of calls before attempting Tier 2 optimizing compilation with collected IC/callee feedback.
@@ -6130,7 +6135,7 @@ class Jit {
 			b.osrHits = 0;
 			return 0;
 		}
-		var res = slot.tier == 1 ? runOsrTier1A(f, slot, sp) : runOsrGeneral(f, slot, sp);
+		var res = slot.tier == 1 ? runOsrTier1A(f, slot, sp) : #if helder.release 0 #else runOsrGeneral(f, slot, sp) #end;
 		if (res == 0 || (res == 2 && (slot.maxLoopPc < 0 || f.pc <= slot.maxLoopPc))) {
 			b.osrHits = 0;
 		}

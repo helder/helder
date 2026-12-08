@@ -1373,6 +1373,7 @@ function tests() {
 		test("Tier 2: a property that is no number, BigInts, and objects changed by a getter or valueOf", () -> {
 			Eval.install();
 			Seed.libInstallBigInt();
+			Jit.enableTier2 = true;
 			function hot(fn:String, warm:String, last:String):String
 				return Seed.text(Eval.run('(() => { const f = $fn; for (let i = 0; i < 300; i++) f($warm); return String(f($last)) })()'));
 			equals(hot("a => a.v", "{v: 1}", "{v: 's'}"), "s");
@@ -1380,6 +1381,7 @@ function tests() {
 			equals(hot("(a, b) => a.v === b.v", "{v: 1}, {v: 1}", "{v: eval}, {v: parseInt}"), "false");
 			equals(hot("(a, b, o) => { o.v; return a * b }", "6, 2, {v: 1}", "6n, 2n ** 70n, {v: 1}"), "7083549724304467820544");
 			equals(hot("(a, b) => { const x = a.v; b * 1; return x + a.v }", "{v: 1}, 2", "globalThis.jitO = {v: 1}, {valueOf() { jitO.v = 5 }}"), "6");
+			Jit.enableTier2 = false;
 		});
 
 		test("Tier 2 Polymorphic IC: 2, 3, and 4 shapes (inline + overflow slots), miss fallback, aliasing, and GC safety", () -> {
@@ -1636,6 +1638,7 @@ function tests() {
 			Eval.install();
 			var was = [Jit.threshold, Jit.tier2Threshold];
 			Jit.threshold = 2;
+			Jit.enableTier2 = true;
 			Jit.tier2Threshold = 4;
 			function hot(object:String, body:String):String
 				return Std.string(Eval.script('(function() {
@@ -1654,10 +1657,12 @@ function tests() {
 				equals(hot("{n: 1, get g() { this.n = 9; return 2 }}", "x.n + x.g + x.n"), "number 12");
 				equals(hot("{a: 2, b: 3}", "add(x.a, x.b)"), "number 32");
 			} catch (e:Dynamic) {
+				Jit.enableTier2 = false;
 				Jit.threshold = was[0];
 				Jit.tier2Threshold = was[1];
 				throw e;
 			}
+			Jit.enableTier2 = false;
 			Jit.threshold = was[0];
 			Jit.tier2Threshold = was[1];
 		});

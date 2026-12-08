@@ -16,8 +16,6 @@ class JsBench {
 	static function main() {
 		Builtins.freezeBuiltins = false;
 		if (Sys.getEnv("JIT") == "0") Jit.enabled = false;
-		if (Sys.getEnv("JIT") == "1") Jit.enableTier2 = false;
-		if (Sys.getEnv("JIT_T1B") == "1") Jit.enableTier1B = true;
 
 		Seed.libInit();
 		Seed.libInstallAll();

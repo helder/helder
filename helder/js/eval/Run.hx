@@ -1142,7 +1142,7 @@ class Run {
 	}
 
 	static function exec(root:Frame, thrown:Bool, error:Dynamic):Dynamic {
-		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		#if (!helder.release && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		if (!thrown && root.pc == 0 && root.c.code.jitState == 2 && !root.c.code.isClassConstructor && !root.c.code.isDerivedClassConstructor) {
 			var prevCurrent = current, prevActive = activeDepth;
 			var caller = prevActive >= 0 ? frames[prevActive] : prevCurrent;
@@ -1414,7 +1414,9 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							#if !helder.release
 							if (b.jitState == 4) helder.js.eval.jit.Jit.recordCallFeedback(b, pc - 2, cb);
+							#end
 							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 1] = false;
@@ -1437,7 +1439,7 @@ class Run {
 							}
 							var nf = enter(jfn, cc, cb, cbase, n, cb.strict || cb.isArrow ? u : global(), u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
-							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							#if (!helder.release && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState == 2) {
 								var prevActive = activeDepth;
 								activeDepth = nf.depth;
@@ -1526,7 +1528,9 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							#if !helder.release
 							if (b.jitState == 4) helder.js.eval.jit.Jit.recordCallFeedback(b, pc - 2, cb);
+							#end
 							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 2] = false;
@@ -1551,7 +1555,7 @@ class Run {
 							}
 							var nf = enter(jfn, cc, cb, cbase, n, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
-							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							#if (!helder.release && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState == 2) {
 								var prevActive = activeDepth;
 								activeDepth = nf.depth;
