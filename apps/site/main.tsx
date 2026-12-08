@@ -51,9 +51,7 @@ const body = (
         </div>
         <script src="download.js"></script>
         <p class={styles.note}>
-          An alpha, not signed yet. To open it on macOS: System Settings,
-          Privacy &amp; Security, Open Anyway. On Windows: More info, Run
-          anyway.
+          An alpha. Windows' is not signed yet: More info, Run anyway.
         </p>
       </div>
     </header>
