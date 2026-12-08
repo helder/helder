@@ -715,7 +715,7 @@ class Jit {
 						}
 						if (calleeCode.jitState != 1) return null;
 						var ccomp:JitCompiled = cast calleeCode.jitEntry;
-						if (ccomp == null || ccomp.callees != null) return null;
+						if (ccomp == null || ccomp.callees != null || ccomp.usedRefs != null) return null;
 						ce = new JitCallee(r, calleeCode, false, ccomp.entry, ccomp.consts, calleeCode.argCount, calleeCode.localCount);
 					}
 					calleeByRef.set(r, ce);
