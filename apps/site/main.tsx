@@ -114,7 +114,7 @@ const body = (
     </section>
     <section class={styles.build} data-scene="build">
       <h2>
-        Helder Build
+        <b>helder</b> build
         <span>Native apps in TypeScript</span>
       </h2>
       <p>
@@ -126,7 +126,7 @@ const body = (
     </section>
     <section class={styles.headless} data-scene="headless">
       <h2>
-        Helder Headless
+        <b>helder</b> headless
         <span>Web pages to images and PDF</span>
       </h2>
       <p>
