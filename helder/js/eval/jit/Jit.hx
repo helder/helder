@@ -5280,7 +5280,7 @@ class Jit {
 		a.b(pcLabels.get(entryPc));
 
 		var inlineDeopts:Array<{lbl:Int, pc:Int, spDelta:Int}> = [];
-		var deoptShapes:Null<Map<Int, Array<Int>>> = arrLocalsList != null ? new Map<Int, Array<Int>>() : null;
+		var deoptShapes:Null<Map<Int, Array<Int>>> = hasAnyArr ? new Map<Int, Array<Int>>() : null;
 		var curOpPc = 0;
 
 		function makeFail(spDelta:Int):Int {
@@ -6076,8 +6076,10 @@ class Jit {
 				var rel = i - entryRelSp;
 				var arrSlot = shape != null && rel < shape.length ? shape[rel] : -1;
 				if (arrSlot >= 0) {
+					// (the local as it is now: one no native code read was not checked to be an array still)
 					S[stackBase + i] = S[base + arrSlot];
-					T[stackBase + i] = false;
+					N[stackBase + i] = N[base + arrSlot];
+					T[stackBase + i] = T[base + arrSlot];
 				} else {
 					N[stackBase + i] = stkF[i];
 					T[stackBase + i] = true;

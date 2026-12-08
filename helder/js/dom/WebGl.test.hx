@@ -29,6 +29,52 @@ private function runJs(script:String):String {
 	return Seed.text(Eval.run("__out"));
 }
 
+#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && !helder.soft)
+// a script's result with a WebGL 2 context (gl, 4 by 4) and helpers: program, px (a pixel read), quad (drawn from gl_VertexID)
+private function gl2(script:String):String
+	return runJs("
+		const gl = Object.assign(document.createElement('canvas'), {width: 4, height: 4}).getContext('webgl2', {antialias: false});
+		const program = (vs, fs) => {
+			const p = gl.createProgram();
+			for (const [type, source] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+				const s = gl.createShader(type);
+				gl.shaderSource(s, '#version 300 es\\nprecision highp float; precision highp int; precision highp sampler3D; precision highp sampler2DArray; precision highp sampler2DShadow; precision highp usampler2D;' + source);
+				gl.compileShader(s);
+				if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+				gl.attachShader(p, s);
+			}
+			gl.linkProgram(p);
+			if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+			gl.useProgram(p);
+			return p;
+		};
+		const px = (x = 1, y = 1) => {
+			const b = new Uint8Array(4);
+			gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b);
+			return b.join();
+		};
+		const QUAD = 'out vec2 uv; void main() { uv = vec2(gl_VertexID & 1, gl_VertexID >> 1); gl_Position = vec4(uv * 2. - 1., 0, 1); }';
+		const quad = fs => {
+			const p = program(QUAD, 'in vec2 uv; out vec4 color;' + fs);
+			gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+			return p;
+		};
+		const target = (format, at = gl.COLOR_ATTACHMENT0) => {
+			const t = gl.createTexture();
+			gl.bindTexture(gl.TEXTURE_2D, t);
+			gl.texStorage2D(gl.TEXTURE_2D, 1, format, 4, 4);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+			gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, t, 0);
+			return t;
+		};
+		const out = [];
+		" + script + "
+		out.push('error ' + gl.getError());
+		__out = out.join(' ');
+	");
+#end
+
 function tests() {
 	describe("GlslEs", () -> {
 		test("preprocesses #define macros, function macros, and #if/#ifdef/#else/#endif", () -> {
@@ -621,6 +667,259 @@ function tests() {
 			equals([first, second, resized], [["FF0000FF", "FFFF0000"], ["FF00FF00", "FFFF0000"], ["FF0000FF", "FFFF0000"]]);
 			equals(readBack, false);
 			equals(freed > 0, true);
+		});
+	});
+
+	describe("WebGl 2", () -> {
+		test("context and constants", () -> {
+			boot();
+			equals(gl2("
+				out.push(gl instanceof WebGL2RenderingContext, gl.getParameter(gl.VERSION).startsWith('WebGL 2.0'), gl.INVALID_INDEX, gl.canvas.getContext('webgl'));
+				out.push(gl.getParameter(gl.MAX_DRAW_BUFFERS) >= 4, gl.getExtension('EXT_color_buffer_float') != null);
+			"), "true true 4294967295  true true error 0");
+		});
+
+		test("gl_VertexID and gl_InstanceID without buffers", () -> {
+			boot();
+			equals(gl2("
+				program('flat out int id; void main() { id = gl_InstanceID; vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1);'
+					+ 'gl_Position = vec4(vec2(float(id) - 1. + p.x, p.y * 2. - 1.), 0, 1); }',
+					'flat in int id; out vec4 color; void main() { color = id == 0 ? vec4(1, 0, 0, 1) : vec4(0, 1, 0, 1); }');
+				gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 2);
+				out.push(px(0), px(3));
+			"), "255,0,0,255 0,255,0,255 error 0");
+		});
+
+		test("vertex arrays, divisors and integer attributes", () -> {
+			boot();
+			equals(gl2("
+				program('in vec2 p; in float x; in uvec4 c; flat out uvec4 k; void main() { k = c; gl_Position = vec4(p.x + x, p.y, 0, 1); }',
+					'flat in uvec4 k; out vec4 color; void main() { color = vec4(k) / 10.; }');
+				const p = gl.getParameter(gl.CURRENT_PROGRAM), a = gl.createVertexArray();
+				const attribute = (name, data, size, divisor, integer) => {
+					const at = gl.getAttribLocation(p, name);
+					gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+					gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+					gl.enableVertexAttribArray(at);
+					if (integer) gl.vertexAttribIPointer(at, size, gl.UNSIGNED_BYTE, 0, 0);
+					else gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0);
+					gl.vertexAttribDivisor(at, divisor);
+				};
+				gl.bindVertexArray(a);
+				attribute('p', new Float32Array([-1, -1, 0, -1, -1, 1, 0, 1]), 2, 0);
+				attribute('x', new Float32Array([0, 1]), 1, 1);
+				attribute('c', new Uint8Array([10, 0, 0, 10, 0, 0, 10, 10]), 4, 1, true);
+				gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+				gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 2, 1, 3]), gl.STATIC_DRAW);
+				gl.bindVertexArray(null);
+				out.push(gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING));
+				gl.bindVertexArray(a);
+				gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, 2);
+				out.push(px(0), px(3));
+			"), " 255,0,0,255 0,0,255,255 error 0");
+		});
+
+		test("uniform blocks, by base and by range", () -> {
+			boot();
+			equals(gl2("
+				const p = program(QUAD, 'layout(std140) uniform Light { float power; vec3 tint[2]; }; in vec2 uv; out vec4 color; void main() { color = vec4(tint[1] * power, 1); }');
+				const i = gl.getUniformBlockIndex(p, 'Light'), b = gl.createBuffer();
+				out.push(gl.getActiveUniformBlockName(p, i), gl.getActiveUniformBlockParameter(p, i, gl.UNIFORM_BLOCK_DATA_SIZE));
+				out.push(gl.getActiveUniforms(p, gl.getUniformIndices(p, ['power', 'tint[0]']), gl.UNIFORM_OFFSET));
+				gl.uniformBlockBinding(p, i, 3);
+				const data = new Float32Array(64 + 12);
+				data[0] = 1; data[8] = 1; data[64] = 1; data[64 + 9] = 1;
+				gl.bindBuffer(gl.UNIFORM_BUFFER, b);
+				gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
+				gl.bindBufferBase(gl.UNIFORM_BUFFER, 3, b);
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(px());
+				gl.bindBufferRange(gl.UNIFORM_BUFFER, 3, b, 256, 48);
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(px());
+			"), "Light 48 0,16 255,0,0,255 0,255,0,255 error 0");
+		});
+
+		test("several render targets, cleared apart, and a blit", () -> {
+			boot();
+			equals(gl2("
+				const f = gl.createFramebuffer();
+				gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+				target(gl.RGBA8);
+				target(gl.RGBA8, gl.COLOR_ATTACHMENT1);
+				gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+				gl.clearBufferfv(gl.COLOR, 1, [0, 0, 1, 1]);
+				gl.readBuffer(gl.COLOR_ATTACHMENT1);
+				out.push(px());
+				program(QUAD, 'layout(location = 0) out vec4 a; layout(location = 1) out vec4 b; void main() { a = vec4(1, 0, 0, 1); b = vec4(0, 1, 0, 1); }');
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(px());
+				gl.readBuffer(gl.COLOR_ATTACHMENT0);
+				out.push(px());
+				gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+				gl.blitFramebuffer(0, 0, 4, 4, 0, 0, 2, 4, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+				gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+				out.push(px(1), px(3));
+			"), "0,0,255,255 0,255,0,255 255,0,0,255 255,0,0,255 0,0,0,0 error 0");
+		});
+
+		test("a multisampled renderbuffer resolved", () -> {
+			boot();
+			equals(gl2("
+				const ms = gl.createFramebuffer(), f = gl.createFramebuffer(), r = gl.createRenderbuffer();
+				gl.bindFramebuffer(gl.FRAMEBUFFER, ms);
+				gl.bindRenderbuffer(gl.RENDERBUFFER, r);
+				gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.RGBA8, 4, 4);
+				gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r);
+				out.push(gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES));
+				quad('void main() { color = vec4(0, 1, 1, 1); }');
+				gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+				target(gl.RGBA8);
+				gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms);
+				gl.blitFramebuffer(0, 0, 4, 4, 0, 0, 4, 4, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+				gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f);
+				out.push(px());
+			"), "4 0,255,255,255 error 0");
+		});
+
+		test("float targets keep what is past 1", () -> {
+			boot();
+			equals(gl2("
+				gl.getExtension('EXT_color_buffer_float');
+				gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+				for (const format of [gl.RGBA16F, gl.RGBA32F]) {
+					target(format);
+					quad('void main() { color = vec4(2.5, -4, 0.5, 1); }');
+					const b = new Float32Array(4);
+					gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, b);
+					out.push(b.join());
+				}
+			"), "2.5,-4,0.5,1 2.5,-4,0.5,1 error 0");
+		});
+
+		test("3D and array textures, part of a source read", () -> {
+			boot();
+			equals(gl2("
+				for (const [kind, type] of [[gl.TEXTURE_3D, 'sampler3D'], [gl.TEXTURE_2D_ARRAY, 'sampler2DArray']]) {
+					gl.bindTexture(kind, gl.createTexture());
+					gl.texImage3D(kind, 0, gl.R8, 1, 1, 2, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+					gl.texSubImage3D(kind, 0, 0, 0, 1, 1, 1, 1, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([9, 9, 255]), 2);
+					gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+					gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+					quad('uniform ' + type + ' t; void main() { color = vec4(texelFetch(t, ivec3(0, 0, 1), 0).r, texture(t, vec3(.5, .5, 0)).r, textureSize(t, 0).z == 2 ? 1 : 0, 1); }');
+					out.push(px());
+				}
+			"), "255,0,255,255 255,0,255,255 error 0");
+		});
+
+		test("unpack's row length and skips, a sampler object, sRGB and integer textures", () -> {
+			boot();
+			equals(gl2("
+				gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+				gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 2);
+				gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 1);
+				gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 1);
+				gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 188, 255, 0, 255]));
+				const s = gl.createSampler();
+				gl.samplerParameteri(s, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+				gl.bindSampler(0, s);
+				quad('uniform sampler2D t; void main() { color = texture(t, uv); }');
+				out.push(px());
+				for (const k of [gl.UNPACK_ROW_LENGTH, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_ROWS]) gl.pixelStorei(k, 0);
+				gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array([0xffffffff, 5, 0, 0]));
+				quad('uniform usampler2D t; void main() { uvec4 v = texelFetch(t, ivec2(0), 0); color = vec4(v.x == 0xffffffffu, v.y == 5u, v.z, 1); }');
+				out.push(px());
+			"), "128,255,0,255 255,255,0,255 error 0");
+		});
+
+		test("a depth texture compared by its sampler", () -> {
+			boot();
+			equals(gl2("
+				gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+				const t = target(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
+				gl.clearDepth(.5);
+				gl.clear(gl.DEPTH_BUFFER_BIT);
+				gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+				quad('uniform sampler2DShadow t; void main() { color = vec4(texture(t, vec3(uv, .4)), texture(t, vec3(uv, .6)), 0, 1); }');
+				out.push(px());
+			"), "255,0,0,255 error 0");
+		});
+
+		test("GLSL ES 3.00: switch, arrays, non-square matrices, bits, structs, out parameters", () -> {
+			boot();
+			equals(gl2("
+				quad('struct S { vec2 a[2]; float b; }; const float w[3] = float[](.25, .5, 1.); uniform mat2x3 m; uniform uint n;'
+					+ 'void two(in S s, out float x, inout vec3 y) { x = s.a[1].y * s.b; y.zx += 1.; }'
+					+ 'int pick(uint i) { switch (int(i)) { case 0: return 5; case 3: { int k = 0; for (int j = 0; j < 4; ++j) k += j; return k; } default: break; } return 9; }'
+					+ 'void main() { S s = S(vec2[2](vec2(0), vec2(0, 4)), .25); float x; vec3 y = vec3(0); two(s, x, y);'
+					+ 'vec3 v = m * vec2(1, 2); vec2 q = v * m; mat3 i = inverse(mat3(2)); color = vec4(x * w[2], pick(n) == 6 && v == vec3(9, 12, 15) && q == vec2(78, 186) ? 1 : 0,'
+					+ 'y == vec3(1, 0, 1) && i[1][1] == .5 && (floatBitsToInt(1.) >> 23) == 127 && w.length() == 3 && (7u % 4u) == 3u ? 1 : 0, 1); }');
+				const p = gl.getParameter(gl.CURRENT_PROGRAM);
+				gl.uniformMatrix2x3fv(gl.getUniformLocation(p, 'm'), false, new Float32Array([9, 1, 2, 3, 4, 5, 6]), 1, 6);
+				gl.uniform1ui(gl.getUniformLocation(p, 'n'), 3);
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(px());
+			"), "255,255,255,255 error 0");
+		});
+
+		test("WEBGL_multi_draw and gl_DrawID", () -> {
+			boot();
+			equals(gl2("
+				const multi = gl.getExtension('WEBGL_multi_draw');
+				const p = gl.createProgram();
+				const sources = ['#extension GL_ANGLE_multi_draw : require\\nflat out int id; void main() { id = gl_DrawID; vec2 p = vec2(gl_VertexID & 1, (gl_VertexID & 3) >> 1);'
+					+ 'gl_Position = vec4(vec2(float(id) - 1. + p.x, p.y * 2. - 1.), 0, 1); }', 'precision highp float; flat in int id; out vec4 color; void main() { color = vec4(id, 1 - id, 0, 1); }'];
+				for (const i of [0, 1]) {
+					const s = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
+					gl.shaderSource(s, '#version 300 es\\n' + sources[i]);
+					gl.compileShader(s);
+					out.push(gl.getShaderInfoLog(s));
+					gl.attachShader(p, s);
+				}
+				gl.linkProgram(p);
+				gl.useProgram(p);
+				multi.multiDrawArraysWEBGL(gl.TRIANGLE_STRIP, [0, 4], 0, new Int32Array([4, 4]), 0, 2);
+				out.push(px(0), px(3));
+			"), "  0,255,0,255 255,0,0,255 error 0");
+		});
+
+		test("buffers copied and read back, queries, syncs, stencil", () -> {
+			boot();
+			equals(gl2("
+				const a = gl.createBuffer(), b = gl.createBuffer(), r = new Uint8Array(4);
+				gl.bindBuffer(gl.COPY_READ_BUFFER, a);
+				gl.bufferData(gl.COPY_READ_BUFFER, new Uint8Array([1, 2, 3, 4, 5]), gl.STATIC_DRAW, 1, 4);
+				gl.bindBuffer(gl.COPY_WRITE_BUFFER, b);
+				gl.bufferData(gl.COPY_WRITE_BUFFER, 4, gl.STATIC_DRAW);
+				gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 1, 0, 2);
+				gl.getBufferSubData(gl.COPY_WRITE_BUFFER, 0, r);
+				out.push(r.join());
+				const q = gl.createQuery();
+				gl.beginQuery(gl.ANY_SAMPLES_PASSED, q);
+				quad('void main() { color = vec4(1); }');
+				gl.endQuery(gl.ANY_SAMPLES_PASSED);
+				gl.finish();
+				out.push(gl.getQueryParameter(q, gl.QUERY_RESULT), gl.clientWaitSync(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), 0, 0) == gl.ALREADY_SIGNALED);
+				const f = gl.createFramebuffer(), d = gl.createRenderbuffer();
+				gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+				target(gl.RGBA8);
+				gl.bindRenderbuffer(gl.RENDERBUFFER, d);
+				gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, 4, 4);
+				gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, d);
+				gl.enable(gl.SCISSOR_TEST);
+				gl.scissor(0, 0, 2, 4);
+				gl.clearStencil(1);
+				gl.clear(gl.STENCIL_BUFFER_BIT);
+				gl.disable(gl.SCISSOR_TEST);
+				gl.enable(gl.STENCIL_TEST);
+				gl.stencilFunc(gl.EQUAL, 1, 255);
+				quad('void main() { color = vec4(1, 0, 0, 1); }');
+				out.push(px(1), px(2));
+			"), "3,4,0,0 1 true 255,0,0,255 0,0,0,0 error 0");
 		});
 	});
 	#end

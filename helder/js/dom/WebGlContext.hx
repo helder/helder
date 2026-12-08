@@ -71,6 +71,7 @@ class GlProgram extends GlObject {
 	public var shadows:Array<Bool> = [];
 	// by a block's index: the buffer binding it reads
 	public var bindings:Array<Int> = [];
+	public var drawId = -1;
 
 	public function new(context:WebGlContext)
 		super(context, "WebGLProgram");
@@ -653,9 +654,21 @@ class WebGlContext extends TextureSurface {
 	// ---- shaders and programs
 
 	public function compile(s:GlShader) {
-		s.parsedSource = s.source;
-		s.parsed = GlslEs.parse(s.source, s.type == 0x8B31 ? Vertex : Fragment);
+		s.parsedSource = s.type == 0x8B31 ? numbered(s.source) : s.source;
+		s.parsed = GlslEs.parse(s.parsedSource, s.type == 0x8B31 ? Vertex : Fragment);
 	}
+
+	// gl_DrawID (GL_ANGLE_multi_draw) as a uniform, set at each draw
+	static function numbered(source:String):String {
+		var asked = ~/^[ \t]*#[ \t]*extension[ \t]+GL_ANGLE_multi_draw[ \t]*:[ \t]*(require|enable).*$/m;
+		if (!asked.match(source)) return source;
+		var lines = asked.replace(source, "#define HELDER_multi_draw 1").split("GL_ANGLE_multi_draw").join("HELDER_multi_draw").split("gl_DrawID").join(DRAW_ID).split("\n"), at = 0;
+		for (i in 0...lines.length) if (~/^[ \t]*#[ \t]*(extension|define HELDER_multi_draw)/.match(lines[i])) at = i + 1;
+		lines.insert(at, 'uniform highp int $DRAW_ID;');
+		return lines.join("\n");
+	}
+
+	static inline var DRAW_ID = "helder_DrawID";
 
 	public function linkProgram(p:GlProgram) {
 		p.linked = false;
@@ -692,6 +705,7 @@ class WebGlContext extends TextureSurface {
 			p.shadows.push(StringTools.endsWith(s.type, "Shadow"));
 		}
 		p.bindings = [for (_ in l.layout.blocks) 0];
+		p.drawId = Lambda.find(l.uniforms, u -> u.name == DRAW_ID)?.offset ?? -1;
 	}
 
 	// ---- uniforms
@@ -1239,7 +1253,8 @@ class WebGlContext extends TextureSurface {
 
 	// ---- draws
 
-	public function drawArrays(mode:Int, first:Int, count:Int, instances:Int) {
+	public function drawArrays(mode:Int, first:Int, count:Int, instances:Int, drawId = 0) {
+		if (program != null && program.drawId >= 0) program.uniforms.setInt32(program.drawId, drawId);
 		if (mode < 0 || mode > 6) return fail(INVALID_ENUM);
 		if (first < 0 || count < 0 || instances < 0) return fail(INVALID_VALUE);
 		if (count == 0 || instances == 0) return;
@@ -1247,7 +1262,8 @@ class WebGlContext extends TextureSurface {
 		submit(mode, first, count, instances, first + count - 1, 0, false, 0);
 	}
 
-	public function drawElements(mode:Int, count:Int, type:Int, offset:Int, instances:Int) {
+	public function drawElements(mode:Int, count:Int, type:Int, offset:Int, instances:Int, drawId = 0) {
+		if (program != null && program.drawId >= 0) program.uniforms.setInt32(program.drawId, drawId);
 		if (mode < 0 || mode > 6 || type != 0x1401 && type != 0x1403 && type != 0x1405) return fail(INVALID_ENUM);
 		if (count < 0 || offset < 0 || instances < 0) return fail(INVALID_VALUE);
 		var b = array.elements, n = GlFormat.typeBytes(type);

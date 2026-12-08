@@ -213,12 +213,24 @@ class Scan {
 				if (c == 92 || c == 10 || c == 13) break;
 				i++;
 			}
-			if (ok && i > start) {
+			if (ok && i > start && !inComment(code, idx)) {
 				out.push(code.substr(start, i - start));
 				pos = i + 1;
 			}
 		}
 		return out;
+	}
+
+	// (a line that starts as a comment's: "loaded from 'https://...'")
+	static function inComment(code:String, at:Int):Bool {
+		var i = at, first = at;
+		while (--i >= 0 && at - i < 400) {
+			var c = code.fastCodeAt(i);
+			if (c == "\n".code) break;
+			if (!isAsciiSpace(c)) first = i;
+		}
+		var c = code.fastCodeAt(first);
+		return c == "*".code || c == "/".code && code.fastCodeAt(first + 1) == "/".code;
 	}
 
 	public static function stripCssComments(css:String):String {

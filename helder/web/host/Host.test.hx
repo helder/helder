@@ -60,7 +60,7 @@ function tests() {
 		equals(Preload.base("<head>", base), base);
 	});
 	test("a module's imports", () ->
-		equals(Scan.specifiers('import a from "./a.js";export*from\'./b.js\';import "./c.js";import("./d.js");xfrom "no"').join(" "), "./a.js ./b.js ./c.js"));
+		equals(Scan.specifiers('import a from "./a.js";export*from\'./b.js\';import "./c.js";import("./d.js");xfrom "no"\n\t// comes from "./e.js"\n * import "./f.js"').join(" "), "./a.js ./b.js ./c.js"));
 	test("a file URL's path", () -> {
 		equals(Remote.path("file:///a%20b/c.html?x#y"), "/a b/c.html");
 		equals(Remote.path("file:///C:/c.html"), "C:/c.html");

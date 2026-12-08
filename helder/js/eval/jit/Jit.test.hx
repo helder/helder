@@ -2334,6 +2334,10 @@ function tests() {
 			})()");
 		});
 
+		test("a loop left with a typed array on the stack that it never read", () -> {
+			Eval.install();
+			equals(Std.string(Eval.script("(function (w) { const d = new Uint8Array(50); for (let j = 0; j < 3; j++) for (let i = 0; i < 50; i++) { const y = i % w; d[i] += y } return d[9] + d[48] })(7)")), "24");
+		});
 		test("SlotsJit: a throw is caught by the function a native's callback called", () -> {
 			slotsParity("(() => {
 				const out = [];

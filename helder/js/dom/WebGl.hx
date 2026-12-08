@@ -132,8 +132,8 @@ class WebGl {
 		"EXT_shader_texture_lod", "OES_texture_float", "OES_texture_half_float", "EXT_color_buffer_half_float", "WEBGL_color_buffer_float", "WEBGL_depth_texture",
 		"WEBGL_draw_buffers"];
 	static final FEATURES2 = ["EXT_color_buffer_float", "EXT_color_buffer_half_float"];
-	static final FEATURES = ["EXT_float_blend", "EXT_texture_filter_anisotropic", "OES_texture_float_linear", "OES_texture_half_float_linear", "WEBGL_debug_renderer_info",
-		"WEBGL_lose_context"];
+	static final FEATURES = ["EXT_float_blend", "EXT_texture_filter_anisotropic", "KHR_parallel_shader_compile", "OES_texture_float_linear", "OES_texture_half_float_linear", "WEBGL_debug_renderer_info",
+		"WEBGL_lose_context", "WEBGL_multi_draw"];
 
 	public static function setup() {
 		if (installed) return;
@@ -338,6 +338,7 @@ class WebGl {
 			var r:Dynamic = switch ulong(a[1]) {
 				case 0x8B4F: (int(s.type) : Dynamic);
 				case 0x8B80: s.deleted;
+				case 0x91B1: true;
 				case 0x8B81: s.parsed != null && s.parsed.ok;
 				case _: c.fail(INVALID_ENUM); null;
 			}
@@ -387,6 +388,7 @@ class WebGl {
 				case 0x8B86: int(l == null ? 0 : l.uniforms.length);
 				case 0x8A36: int(l == null ? 0 : l.layout.blocks.length);
 				case 0x8C83: int(0);
+				case 0x91B1: true;
 				case 0x8C7F: int(0x8C8C);
 				case _: c.fail(INVALID_ENUM); null;
 			}
@@ -1197,6 +1199,29 @@ class WebGl {
 			case "WEBGL_debug_renderer_info":
 				constant("UNMASKED_VENDOR_WEBGL", 0x9245);
 				constant("UNMASKED_RENDERER_WEBGL", 0x9246);
+			case "KHR_parallel_shader_compile": constant("COMPLETION_STATUS_KHR", 0x91B1);
+			case "WEBGL_multi_draw":
+				// each list with where in it the draws' numbers start
+				function numbers(a:Array<Dynamic>, k:Int, count:Dynamic):Array<Int> {
+					var v = sequence(a[k]), from = ulong(a[k + 1]), n = long(count);
+					if (n < 0 || from + n > v.length) {
+						c.fail(n < 0 ? INVALID_VALUE : INVALID_OPERATION);
+						return [];
+					}
+					return [for (i in 0...n) long(v[from + i])];
+				}
+				for (each in [false, true]) {
+					def(each ? "multiDrawArraysInstancedWEBGL" : "multiDrawArraysWEBGL", each ? 8 : 6, (c, a) -> {
+						var n:Dynamic = a[each ? 7 : 5], first = numbers(a, 1, n), count = numbers(a, 3, n), times = each ? numbers(a, 5, n) : null;
+						if (first.length == count.length) for (i in 0...count.length) c.drawArrays(ulong(a[0]), first[i], count[i], each ? times[i] ?? 0 : 1, i);
+						return undef();
+					});
+					def(each ? "multiDrawElementsInstancedWEBGL" : "multiDrawElementsWEBGL", each ? 9 : 7, (c, a) -> {
+						var n:Dynamic = a[each ? 8 : 6], count = numbers(a, 1, n), offset = numbers(a, 4, n), times = each ? numbers(a, 6, n) : null;
+						if (offset.length == count.length) for (i in 0...count.length) c.drawElements(ulong(a[0]), count[i], ulong(a[3]), offset[i], each ? times[i] ?? 0 : 1, i);
+						return undef();
+					});
+				}
 			case "WEBGL_draw_buffers":
 				for (i in 0...8) {
 					constant('COLOR_ATTACHMENT${i}_WEBGL', 0x8CE0 + i);
