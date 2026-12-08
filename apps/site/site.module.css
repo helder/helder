@@ -2,12 +2,19 @@
   font-family: 'Hanken Grotesk';
   src: url('hanken.woff2') format('woff2');
   font-weight: 100 900;
-  font-display: swap;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('jetbrains.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: block;
 }
 
 body {
   margin: 0;
-  background: #f1eaff;
+  background: #fff;
 }
 
 .page {
@@ -34,6 +41,7 @@ body {
 
 .page h1,
 .page h2,
+.page h3,
 .page p {
   margin: 0;
 }
@@ -59,31 +67,39 @@ body {
   padding: var(--edge);
 }
 
-/* (where the canvas does not draw them) */
 .hero {
   justify-content: space-between;
+  gap: 64px;
   min-height: 100vh;
   min-height: 100svh;
-  background: #f1eaff url('sun.webp') right -120px center / auto 106% no-repeat;
 }
 
+/* (where the canvas does not draw them) */
 .browser {
   align-items: center;
-  padding: 85vh var(--edge) 30vh;
-  background: url('horizon.webp') center 30vh / 130% auto no-repeat,
-    linear-gradient(#17121d calc(30vh + 45vw), #ff701c 0, #ff4f14);
+  padding: 45vh var(--edge) 22vh;
+  background: url('horizon.webp') center 10vh / 130% auto no-repeat,
+    linear-gradient(#17121d calc(10vh + 45vw), #ff701c 0, #ff4f14);
 }
 
-.build,
-.headless {
+.build {
   justify-content: center;
   align-items: flex-start;
   min-height: 100vh;
   background: #ff4f14;
 }
 
+.headless {
+  justify-content: center;
+  align-items: center;
+  min-height: 115vh;
+  background: radial-gradient(circle, #f1eaff min(44vh, 44vw), #ff4f14 0);
+  text-align: center;
+}
+
 .footer {
   justify-content: flex-end;
+  background: #f1eaff;
   gap: 40px;
   min-height: 100vh;
 }
@@ -93,33 +109,86 @@ body {
 }
 
 .page[data-live] section,
-.page[data-live] header {
+.page[data-live] footer {
   background: none;
 }
 
+.hero nav {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  font-size: 17px;
+}
+
+.hero nav a {
+  text-decoration: none;
+}
+
+.hero .logo {
+  margin-right: auto;
+}
+
 .hero h1 {
-  max-width: 600px;
-  font-size: clamp(44px, 5.6vw, 84px);
-  font-weight: 600;
-  line-height: 1.02;
-  letter-spacing: -0.04em;
+  max-width: 20em;
+  font-size: clamp(30px, 3.9vw, 60px);
+  font-weight: 500;
+  line-height: 1.14;
   text-wrap: balance;
+  letter-spacing: -0.035em;
+}
+
+.hero h1 span {
+  color: rgba(23, 18, 29, 0.5);
+}
+
+.parts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+  font-size: 17px;
+}
+
+.parts section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 16px;
+  border-top: 1px solid var(--ink);
+}
+
+.parts h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.parts mark {
+  margin-left: 6px;
+  padding: 2px 9px;
+  border-radius: 12px;
+  background: #ff4f14;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.page .parts p {
+  max-width: 340px;
+  margin: 4px 0 20px;
+  color: var(--soft);
 }
 
 .download {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 36px;
 }
 
 .page .pill {
   display: block;
-  padding: 12px 22px;
-  border-radius: 24px;
+  padding: 8px 18px;
+  border-radius: 20px;
   background: var(--ink);
   color: #fff;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 24px;
   text-decoration: none;
@@ -146,7 +215,7 @@ body {
   left: 0;
   z-index: 1;
   display: grid;
-  min-width: 100%;
+  width: 220px;
   margin-bottom: 8px;
   padding: 8px;
   border-radius: 16px;
@@ -165,15 +234,13 @@ body {
   background: #f6f4f8;
 }
 
-.download details div span {
-  display: none;
+.page .download details p {
+  margin: 4px 14px 8px;
+  font-size: 14px;
 }
 
-.hero .note {
-  max-width: 460px;
-  margin-top: 20px;
-  color: var(--soft);
-  font-size: 14px;
+.download details div span {
+  display: none;
 }
 
 .page h2 {
@@ -198,7 +265,7 @@ body {
   padding: 12px 18px;
   border-radius: 12px;
   background: #fff;
-  font: 16px/24px ui-monospace, Menlo, Consolas, monospace;
+  font: 400 15px/24px 'JetBrains Mono', monospace;
   overflow-wrap: anywhere;
 }
 
@@ -217,28 +284,35 @@ body {
     font-size: 18px;
   }
 
-  .hero {
-    background-position: right -240px top 20px;
-    background-size: auto 60%;
+  .hero nav {
+    gap: 16px;
+    font-size: 15px;
   }
 
-  .page .pill {
-    padding: 11px 16px;
-    font-size: 16px;
+  .hero .logo {
+    width: 96px;
+  }
+
+  .parts {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .page .parts p {
+    margin-bottom: 14px;
   }
 
   .browser {
-    padding: 70vh 0 30vh 24px;
+    padding: 35vh 0 22vh 24px;
     overflow: hidden;
   }
 
-  .build,
-  .headless {
+  .build {
     justify-content: flex-end;
     padding-top: 104vw;
   }
 
   .page code {
-    font-size: 15px;
+    font-size: 14px;
   }
 }

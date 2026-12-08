@@ -1,6 +1,6 @@
 package engine;
 
-
+import haxe.crypto.Md5;
 import haxe.io.Path;
 import helder.core.css.Css;
 import helder.core.css.CssDeclaration;
@@ -35,6 +35,10 @@ class Static {
 	// a file's text ("": there is none)
 	@:typescript public static function read(file:String):String
 		return FileSystem.exists(file) ? File.getContent(file) : "";
+
+	// for a file's URL: Cloudflare has browsers keep a file for hours
+	@:typescript public static function hash(file:String):String
+		return Md5.make(File.getBytes(file)).toHex().substr(0, 8);
 
 	@:typescript public static function write(file:String, text:String) {
 		FileSystem.createDirectory(Path.directory(file));

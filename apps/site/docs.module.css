@@ -1,0 +1,154 @@
+/* grey, its colour where the page ends: a circle coming up, soft on its left */
+.sheet {
+  background: #f4f4f3;
+}
+
+.sheet footer {
+  position: relative;
+  overflow: hidden;
+  height: 300px;
+}
+
+.sheet footer i {
+  position: absolute;
+  top: 110px;
+  left: 50%;
+  width: 900px;
+  height: 900px;
+  margin-left: -450px;
+  border-radius: 50%;
+  background: linear-gradient(165deg, #ff2f6b, #ff4f14 14%, #ffb02e 36%);
+  mask-image: linear-gradient(to right, transparent 35%, #000 70%);
+}
+
+.sheet footer i:first-child {
+  filter: blur(36px);
+  mask-image: none;
+}
+
+.page {
+  --soft: rgba(23, 18, 29, 0.72);
+  display: grid;
+  grid-template-columns: 200px minmax(0, 620px);
+  gap: clamp(48px, 10vw, 152px);
+  padding: clamp(24px, 5.6vw, 80px);
+  color: #17121d;
+  font: 400 18px/1.55 'Hanken Grotesk', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.page nav {
+  position: sticky;
+  top: clamp(24px, 5.6vw, 80px);
+  align-self: start;
+  font-size: 16px;
+}
+
+.page nav a {
+  color: var(--soft);
+  text-decoration: none;
+}
+
+.page nav a:hover,
+.page nav .open {
+  color: #17121d;
+}
+
+.page nav .open {
+  font-weight: 600;
+}
+
+.page nav img {
+  display: block;
+  margin-bottom: 48px;
+}
+
+.page ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page ul ul {
+  gap: 6px;
+  margin: 8px 0 6px;
+  padding-left: 14px;
+  border-left: 1px solid rgba(23, 18, 29, 0.16);
+  font-size: 15px;
+}
+
+.page h1 {
+  margin: 0 0 24px;
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+}
+
+.page h2 {
+  margin: 56px 0 16px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.page p {
+  margin: 0 0 16px;
+  color: var(--soft);
+}
+
+.page strong {
+  color: #17121d;
+  font-weight: 600;
+}
+
+.page pre {
+  overflow-x: auto;
+  margin: 0 0 20px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: #fff;
+  font: 400 14px/24px 'JetBrains Mono', monospace;
+}
+
+.page code {
+  color: #17121d;
+  font: 400 0.84em 'JetBrains Mono', monospace;
+}
+
+.page .note {
+  padding-left: 16px;
+  border-left: 3px solid rgba(23, 18, 29, 0.3);
+}
+
+@media (max-width: 800px) {
+  .page {
+    display: block;
+  }
+
+  .page nav {
+    position: static;
+    margin-bottom: 56px;
+  }
+
+  .page nav img {
+    margin-bottom: 28px;
+  }
+
+  .page ul ul {
+    display: none;
+  }
+
+  .page pre {
+    font-size: 13px;
+    line-height: 21px;
+  }
+}

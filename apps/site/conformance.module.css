@@ -48,7 +48,6 @@
 
 .totals strong {
   display: block;
-  color: #ff4f14;
   font-size: clamp(56px, 8vw, 112px);
   font-weight: 600;
   line-height: 1;

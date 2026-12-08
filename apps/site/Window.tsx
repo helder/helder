@@ -1,14 +1,16 @@
+import {file} from './file'
 import styles from './window.module.css'
 
 const sites = [
-  {name: 'nasa', title: 'NASA', url: 'www.nasa.gov'},
-  {name: 'threejs', title: 'Three.js – JavaScript 3D Library', url: 'threejs.org'},
-  {name: 'linear', title: 'Linear – The system for product development', url: 'linear.app'}
+  {name: 'nasa', title: 'NASA', url: 'nasa.gov'},
+  {name: 'threejs', title: 'Three.js', url: 'threejs.org'},
+  {name: 'linear', title: 'Linear', url: 'linear.app'}
 ]
 
-// Helder's window, its tabs radio buttons (tabs.js turns them): the pages as
-// Helder drew them (tests/bench/sites.mjs --shots), the window's own parts
-// after apps/browser's. (checked as an attribute: the property is not written)
+// Helder's window as it drew itself with these tabs (helder run apps/browser
+// --headless --size 1280x800 --scale 2 --snap): radio buttons, which tabs.js
+// turns. macOS draws the three lights. (checked as an attribute: the property
+// is not written)
 export function Window() {
   return (
     <div class={styles.frame}>
@@ -24,29 +26,22 @@ export function Window() {
             aria-label={site.title}
           />
         ))}
-        <div class={styles.tabs}>
-          <i />
-          <i />
-          <i />
-          {sites.map(site => (
-            <label for={site.name}>
-              <img src={site.name + '.png'} alt="" />
-              <span>{site.title}</span>
-            </label>
-          ))}
-        </div>
         <div class={styles.bar}>
           {sites.map(site => (
-            <span>{site.url}</span>
+            <img src={file(site.name + '-bar.webp')} alt="" />
+          ))}
+          <i />
+          <i />
+          <i />
+          {sites.map(site => (
+            <label for={site.name} />
           ))}
         </div>
         <div class={styles.pages}>
           {sites.map(site => (
             <img
-              src={site.name + '.webp'}
+              src={file(site.name + '.webp')}
               alt={'Helder showing ' + site.url}
-              width="2560"
-              height="1428"
             />
           ))}
         </div>

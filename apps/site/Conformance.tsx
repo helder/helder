@@ -1,3 +1,4 @@
+import {file} from './file'
 import styles from './conformance.module.css'
 
 interface Suite {
@@ -84,7 +85,7 @@ export function Conformance(props: {report: Report; repo: string}) {
   return (
     <main class={styles.page}>
       <a href="../">
-        <img src="../logo.svg" alt="Helder" width="132" />
+        <img src={'../' + file('logo.svg')} alt="Helder" width="132" />
       </a>
       <h1>Conformance</h1>
       <p>

@@ -1,5 +1,5 @@
-// One circle behind the whole page, drawn as it scrolls: the sun, at night the
-// horizon, then all there is, until the hole of the d lets the sky back in.
+// One circle behind the whole page, drawn as it scrolls: a sun that comes up
+// under the intro, at night the horizon, then all there is, until the hole of the d lets the sky back in.
 // Without WebGL the sections keep their own images and colours.
 const vertex = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }'
 
@@ -48,7 +48,7 @@ float e(vec2 p, float blur) {
 
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / ratio;
-  vec3 color = mix(mix(lilac, dusk, smoothstep(0., .5, night)), ink, smoothstep(.4, 1., night));
+  vec3 color = mix(mix(vec3(1.), dusk, smoothstep(0., .5, night)), ink, smoothstep(.4, 1., night));
 
   // sharp to the right, and as the horizon to its sides
   vec2 q = (p - sun.xy) / sun.z;
@@ -133,41 +133,34 @@ function start(page) {
     const opening = still.matches ? 0 : Math.exp(-time * 1.8)
     const small = Math.min(w, h)
 
-    const set = ease(0.4, 1.25, 1 - top('browser') / h)
+    const gone = 1 - top('browser') / h
+    const set = ease(0.2, 1.1, gone)
     const full = ease(0, 0.75, 1 - top('build') / h)
     const wide = Math.max(w, h) * 0.95
     // (its radius and its highest point)
-    let radius = phone ? w * 0.4 : h * 0.41
-    let high = (phone ? h * 0.3 : h * 0.5) - radius
-    // (on a phone it leaves with the text, which it would be behind)
-    if (phone) high -= Math.min(h - top('browser'), h)
-    let x = phone ? w * 0.8 : w - h * 0.36
-    radius = Math.exp(mix(Math.log(radius), Math.log(wide), set))
-    high = mix(high, h * 0.2, set)
-    x = mix(x, w / 2, set)
+    let radius = wide * mix(phone ? 0.3 : 0.4, 1, set)
+    let high = Math.max(top('browser') + h * 0.2, h * 0.2)
+    const x = w * mix(phone ? 0.6 : 0.62, 0.5, set)
     radius = mix(radius, wide * 3, full)
     high = mix(high, -wide * 0.35, full)
 
-    const art = name => {
-      const rect = scenes[name].getBoundingClientRect()
-      return phone
-        ? [w * 0.66, rect.top + w * 0.5, w * 0.38]
-        : [w * 0.74, rect.top + rect.height / 2, Math.min(h * 0.36, w * 0.22)]
-    }
-    const hole = art('headless')
+    const page = scenes.build.getBoundingClientRect()
+    const e = phone
+      ? [w * 0.66, page.top + w * 0.5, w * 0.38]
+      : [w * 0.74, page.top + page.height / 2, Math.min(h * 0.36, w * 0.22)]
+    const rect = scenes.headless.getBoundingClientRect()
+    const hole = [w / 2, rect.top + rect.height / 2, phone ? w * 0.62 : small * 0.44]
     const open = ease(0.1, 0.9, (h - top('end')) / scenes.end.offsetHeight)
-    hole[0] += phone ? 0 : w * 0.03
-    hole[2] *= phone ? 0.85 : 0.75
     hole[0] = mix(hole[0], w / 2, open)
     hole[1] = mix(hole[1], h / 2, open)
     hole[2] = mix(hole[2], Math.hypot(w, h) * 0.9, open ** 1.5)
 
     gl.uniform2f(at.size, canvas.width, canvas.height)
     gl.uniform3f(at.sun, x, high + radius, radius)
-    gl.uniform3f(at.letter, ...art('build'))
+    gl.uniform3f(at.letter, ...e)
     gl.uniform3f(at.hole, ...hole)
     gl.uniform1f(at.ratio, ratio)
-    gl.uniform1f(at.night, ease(0.8, 1.3, 1 - top('browser') / h))
+    gl.uniform1f(at.night, ease(0.7, 1.1, gone))
     gl.uniform1f(at.full, full)
     gl.uniform1f(at.haze, small * 0.13 * (1 + opening * 1.5))
     gl.uniform1f(at.time, time)
