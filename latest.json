@@ -1,6 +1,6 @@
 {
- "date": "2026-12-08T11:56:19.632Z",
- "commit": "6d5ec907855355350a7b7f8229c4c1c957dea13a",
+ "date": "2026-12-08T14:46:04.735Z",
+ "commit": "22ebfd1d4176722674dd2b5d6dfd0305ae4bf74c",
  "wpt": {
   "revision": "bc5ea7a9006b77c12118534bf7d2953e530d811f",
   "suites": [
@@ -29,28 +29,132 @@
     "skipped": 1
    },
    {
+    "name": "core-aam",
+    "pass": 8,
+    "total": 8,
+    "files": 1,
+    "filesPass": 1,
+    "skipped": 168
+   },
+   {
     "name": "css/css-animations",
-    "pass": 1193,
-    "total": 1337,
-    "files": 127,
-    "filesPass": 98,
+    "pass": 1195,
+    "total": 1338,
+    "files": 128,
+    "filesPass": 100,
     "skipped": 4
    },
    {
+    "name": "css/css-backgrounds",
+    "pass": 3347,
+    "total": 3429,
+    "files": 65,
+    "filesPass": 56,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-box",
+    "pass": 900,
+    "total": 982,
+    "files": 53,
+    "filesPass": 33,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-break",
+    "pass": 662,
+    "total": 788,
+    "files": 54,
+    "filesPass": 39,
+    "skipped": 0
+   },
+   {
     "name": "css/css-cascade",
-    "pass": 1028,
+    "pass": 1030,
     "total": 1135,
     "files": 90,
-    "filesPass": 70,
+    "filesPass": 72,
     "skipped": 5
    },
    {
+    "name": "css/css-color",
+    "pass": 12232,
+    "total": 12775,
+    "files": 72,
+    "filesPass": 44,
+    "skipped": 0
+   },
+   {
     "name": "css/css-conditional",
-    "pass": 2816,
-    "total": 3148,
+    "pass": 2817,
+    "total": 3149,
     "files": 226,
-    "filesPass": 122,
+    "filesPass": 123,
     "skipped": 11
+   },
+   {
+    "name": "css/css-contain",
+    "pass": 376,
+    "total": 459,
+    "files": 94,
+    "filesPass": 45,
+    "skipped": 7
+   },
+   {
+    "name": "css/css-content",
+    "pass": 271,
+    "total": 276,
+    "files": 12,
+    "filesPass": 9,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-display",
+    "pass": 621,
+    "total": 669,
+    "files": 42,
+    "filesPass": 28,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-easing",
+    "pass": 155,
+    "total": 162,
+    "files": 12,
+    "filesPass": 9,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-env",
+    "pass": 79,
+    "total": 81,
+    "files": 13,
+    "filesPass": 12,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-fonts",
+    "pass": 7971,
+    "total": 8640,
+    "files": 177,
+    "filesPass": 116,
+    "skipped": 2
+   },
+   {
+    "name": "css/css-images",
+    "pass": 3459,
+    "total": 3616,
+    "files": 41,
+    "filesPass": 26,
+    "skipped": 4
+   },
+   {
+    "name": "css/css-lists",
+    "pass": 919,
+    "total": 974,
+    "files": 38,
+    "filesPass": 33,
+    "skipped": 0
    },
    {
     "name": "css/css-nesting",
@@ -61,36 +165,100 @@
     "skipped": 0
    },
    {
+    "name": "css/css-page",
+    "pass": 133,
+    "total": 148,
+    "files": 23,
+    "filesPass": 14,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-position",
+    "pass": 1305,
+    "total": 1563,
+    "files": 121,
+    "filesPass": 72,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-syntax",
+    "pass": 355,
+    "total": 439,
+    "files": 43,
+    "filesPass": 21,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-tables",
+    "pass": 778,
+    "total": 972,
+    "files": 145,
+    "filesPass": 95,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-text-decor",
+    "pass": 1318,
+    "total": 1376,
+    "files": 48,
+    "filesPass": 37,
+    "skipped": 0
+   },
+   {
     "name": "css/css-transitions",
-    "pass": 2356,
+    "pass": 3138,
     "total": 3360,
     "files": 123,
-    "filesPass": 76,
+    "filesPass": 78,
     "skipped": 5
+   },
+   {
+    "name": "css/css-ui",
+    "pass": 2040,
+    "total": 2472,
+    "files": 120,
+    "filesPass": 68,
+    "skipped": 2
    },
    {
     "name": "css/css-variables",
     "pass": 509,
-    "total": 563,
+    "total": 586,
     "files": 63,
     "filesPass": 49,
     "skipped": 2
    },
    {
+    "name": "css/CSS2",
+    "pass": 2541,
+    "total": 2569,
+    "files": 79,
+    "filesPass": 64,
+    "skipped": 0
+   },
+   {
     "name": "css/cssom",
-    "pass": 3744,
-    "total": 3902,
+    "pass": 3748,
+    "total": 3908,
     "files": 258,
-    "filesPass": 205,
+    "filesPass": 208,
     "skipped": 16
    },
    {
     "name": "css/cssom-view",
-    "pass": 1502,
+    "pass": 1506,
     "total": 1695,
     "files": 213,
     "filesPass": 136,
     "skipped": 24
+   },
+   {
+    "name": "css/filter-effects",
+    "pass": 2617,
+    "total": 2793,
+    "files": 34,
+    "filesPass": 23,
+    "skipped": 1
    },
    {
     "name": "css/geometry",
@@ -118,10 +286,10 @@
    },
    {
     "name": "dom",
-    "pass": 52781,
-    "total": 53396,
-    "files": 625,
-    "filesPass": 431,
+    "pass": 52805,
+    "total": 53454,
+    "files": 628,
+    "filesPass": 439,
     "skipped": 102
    },
    {
@@ -133,18 +301,34 @@
     "skipped": 3
    },
    {
+    "name": "dpub-aam",
+    "pass": 39,
+    "total": 39,
+    "files": 1,
+    "filesPass": 1,
+    "skipped": 39
+   },
+   {
+    "name": "ecmascript",
+    "pass": 19,
+    "total": 21,
+    "files": 2,
+    "filesPass": 1,
+    "skipped": 0
+   },
+   {
     "name": "editing/plaintext-only",
-    "pass": 410,
-    "total": 565,
-    "files": 13,
-    "filesPass": 7,
+    "pass": 1506,
+    "total": 1707,
+    "files": 37,
+    "filesPass": 23,
     "skipped": 0
    },
    {
     "name": "editing/run",
-    "pass": 95710,
-    "total": 96704,
-    "files": 44,
+    "pass": 95727,
+    "total": 96716,
+    "files": 47,
     "filesPass": 3,
     "skipped": 1
    },
@@ -152,16 +336,16 @@
     "name": "encoding",
     "pass": 779186,
     "total": 779429,
-    "files": 114,
-    "filesPass": 106,
+    "files": 115,
+    "filesPass": 107,
     "skipped": 39
    },
    {
     "name": "fetch",
-    "pass": 2338,
-    "total": 3634,
+    "pass": 2441,
+    "total": 3709,
     "files": 345,
-    "filesPass": 114,
+    "filesPass": 123,
     "skipped": 141
    },
    {
@@ -181,24 +365,24 @@
     "skipped": 0
    },
    {
-    "name": "html/browsers/history/the-location-interface",
-    "pass": 93,
-    "total": 97,
-    "files": 27,
-    "filesPass": 23,
-    "skipped": 47
+    "name": "html/browsers/history",
+    "pass": 135,
+    "total": 148,
+    "files": 64,
+    "filesPass": 50,
+    "skipped": 88
    },
    {
     "name": "html/dom",
-    "pass": 62936,
-    "total": 64507,
-    "files": 213,
-    "filesPass": 108,
+    "pass": 63903,
+    "total": 65379,
+    "files": 227,
+    "filesPass": 121,
     "skipped": 30
    },
    {
     "name": "html/rendering",
-    "pass": 8964,
+    "pass": 9144,
     "total": 9669,
     "files": 153,
     "filesPass": 75,
@@ -213,11 +397,19 @@
     "skipped": 0
    },
    {
+    "name": "html/semantics/edits",
+    "pass": 2,
+    "total": 2,
+    "files": 2,
+    "filesPass": 2,
+    "skipped": 0
+   },
+   {
     "name": "html/semantics/forms",
-    "pass": 4632,
-    "total": 5257,
-    "files": 475,
-    "filesPass": 287,
+    "pass": 4831,
+    "total": 5448,
+    "files": 476,
+    "filesPass": 289,
     "skipped": 69
    },
    {
@@ -230,9 +422,9 @@
    },
    {
     "name": "html/semantics/popovers",
-    "pass": 3575,
-    "total": 3783,
-    "files": 73,
+    "pass": 3582,
+    "total": 3806,
+    "files": 78,
     "filesPass": 32,
     "skipped": 16
    },
@@ -262,42 +454,74 @@
    },
    {
     "name": "html/semantics/the-button-element",
-    "pass": 365,
-    "total": 432,
-    "files": 24,
-    "filesPass": 10,
+    "pass": 695,
+    "total": 762,
+    "files": 29,
+    "filesPass": 16,
     "skipped": 2
    },
    {
     "name": "html/syntax",
-    "pass": 2679,
-    "total": 2849,
-    "files": 191,
-    "filesPass": 37,
+    "pass": 7702,
+    "total": 7901,
+    "files": 361,
+    "filesPass": 181,
     "skipped": 43
+   },
+   {
+    "name": "html/webappapis/atob",
+    "pass": 285,
+    "total": 286,
+    "files": 1,
+    "filesPass": 0,
+    "skipped": 0
+   },
+   {
+    "name": "html/webappapis/microtask-queuing",
+    "pass": 7,
+    "total": 7,
+    "files": 3,
+    "filesPass": 2,
+    "skipped": 1
+   },
+   {
+    "name": "html/webappapis/structured-clone",
+    "pass": 129,
+    "total": 152,
+    "files": 1,
+    "filesPass": 0,
+    "skipped": 1
+   },
+   {
+    "name": "html/webappapis/the-windoworworkerglobalscope-mixin",
+    "pass": 6,
+    "total": 6,
+    "files": 1,
+    "filesPass": 1,
+    "skipped": 0
    },
    {
     "name": "import-maps",
     "pass": 45,
-    "total": 94,
-    "files": 49,
+    "total": 104,
+    "files": 59,
     "filesPass": 22,
     "skipped": 0
    },
    {
     "name": "IndexedDB",
-    "pass": 1308,
+    "pass": 1311,
     "total": 1345,
     "files": 214,
-    "filesPass": 195,
+    "filesPass": 198,
     "skipped": 15
    },
    {
     "name": "intersection-observer",
-    "pass": 219,
-    "total": 308,
+    "pass": 223,
+    "total": 309,
     "files": 122,
-    "filesPass": 65,
+    "filesPass": 67,
     "skipped": 38
    },
    {
@@ -310,18 +534,18 @@
    },
    {
     "name": "page-visibility",
-    "pass": 4,
-    "total": 4,
+    "pass": 13,
+    "total": 15,
     "files": 3,
-    "filesPass": 1,
+    "filesPass": 2,
     "skipped": 10
    },
    {
     "name": "pointerevents",
-    "pass": 469,
-    "total": 637,
-    "files": 169,
-    "filesPass": 26,
+    "pass": 550,
+    "total": 911,
+    "files": 223,
+    "filesPass": 34,
     "skipped": 26
    },
    {
@@ -342,18 +566,18 @@
    },
    {
     "name": "selection",
-    "pass": 33846,
-    "total": 34022,
-    "files": 126,
-    "filesPass": 78,
+    "pass": 33920,
+    "total": 34293,
+    "files": 166,
+    "filesPass": 96,
     "skipped": 7
    },
    {
     "name": "shadow-dom",
-    "pass": 14775,
+    "pass": 14778,
     "total": 15199,
     "files": 303,
-    "filesPass": 120,
+    "filesPass": 121,
     "skipped": 15
    },
    {
@@ -366,42 +590,50 @@
    },
    {
     "name": "svg",
-    "pass": 11545,
-    "total": 12593,
+    "pass": 11707,
+    "total": 12597,
     "files": 588,
-    "filesPass": 186,
+    "filesPass": 214,
     "skipped": 12
    },
    {
+    "name": "timing-entrytypes-registry",
+    "pass": 4,
+    "total": 4,
+    "files": 2,
+    "filesPass": 2,
+    "skipped": 0
+   },
+   {
     "name": "uievents",
-    "pass": 133,
-    "total": 242,
-    "files": 66,
-    "filesPass": 23,
+    "pass": 140,
+    "total": 293,
+    "files": 71,
+    "filesPass": 24,
     "skipped": 7
    },
    {
     "name": "url",
-    "pass": 6984,
-    "total": 7007,
+    "pass": 7553,
+    "total": 7575,
     "files": 30,
-    "filesPass": 27,
+    "filesPass": 28,
     "skipped": 5
    },
    {
     "name": "urlpattern",
-    "pass": 791,
-    "total": 792,
+    "pass": 765,
+    "total": 767,
     "files": 8,
-    "filesPass": 7,
+    "filesPass": 6,
     "skipped": 1
    },
    {
     "name": "user-timing",
-    "pass": 180,
-    "total": 180,
+    "pass": 578,
+    "total": 585,
     "files": 35,
-    "filesPass": 30,
+    "filesPass": 32,
     "skipped": 1
    },
    {
@@ -422,10 +654,10 @@
    },
    {
     "name": "web-animations",
-    "pass": 2924,
+    "pass": 2948,
     "total": 3206,
     "files": 131,
-    "filesPass": 71,
+    "filesPass": 80,
     "skipped": 13
    },
    {
@@ -454,19 +686,1509 @@
    },
    {
     "name": "workers",
-    "pass": 433,
-    "total": 552,
+    "pass": 435,
+    "total": 555,
     "files": 220,
-    "filesPass": 166,
+    "filesPass": 167,
     "skipped": 57
    },
    {
     "name": "xhr",
-    "pass": 1104,
-    "total": 1236,
-    "files": 309,
-    "filesPass": 224,
+    "pass": 1127,
+    "total": 1276,
+    "files": 333,
+    "filesPass": 252,
     "skipped": 26
+   }
+  ],
+  "areas": [
+   {
+    "name": "accelerometer",
+    "files": 12
+   },
+   {
+    "name": "accessibility",
+    "files": 60
+   },
+   {
+    "name": "accname",
+    "files": 22
+   },
+   {
+    "name": "acid",
+    "files": 3
+   },
+   {
+    "name": "ai",
+    "files": 200
+   },
+   {
+    "name": "ambient-light",
+    "files": 10
+   },
+   {
+    "name": "animation-worklet",
+    "files": 38
+   },
+   {
+    "name": "apng",
+    "files": 2
+   },
+   {
+    "name": "aria",
+    "files": 2
+   },
+   {
+    "name": "audio-output",
+    "files": 10
+   },
+   {
+    "name": "audio-session",
+    "files": 3
+   },
+   {
+    "name": "autoplay-policy-detection",
+    "files": 3
+   },
+   {
+    "name": "avif",
+    "files": 2
+   },
+   {
+    "name": "background-fetch",
+    "files": 13
+   },
+   {
+    "name": "background-sync",
+    "files": 2
+   },
+   {
+    "name": "badging",
+    "files": 5
+   },
+   {
+    "name": "battery-status",
+    "files": 17
+   },
+   {
+    "name": "beacon",
+    "files": 16
+   },
+   {
+    "name": "bluetooth",
+    "files": 158
+   },
+   {
+    "name": "captured-mouse-events",
+    "files": 4
+   },
+   {
+    "name": "clear-site-data",
+    "files": 15
+   },
+   {
+    "name": "client-hints",
+    "files": 132
+   },
+   {
+    "name": "clipboard-apis",
+    "files": 59
+   },
+   {
+    "name": "close-watcher",
+    "files": 53
+   },
+   {
+    "name": "compat",
+    "files": 41
+   },
+   {
+    "name": "compression",
+    "files": 20
+   },
+   {
+    "name": "compute-pressure",
+    "files": 25
+   },
+   {
+    "name": "connection-allowlist",
+    "files": 90
+   },
+   {
+    "name": "console",
+    "files": 12
+   },
+   {
+    "name": "contacts",
+    "files": 1
+   },
+   {
+    "name": "container-timing",
+    "files": 51
+   },
+   {
+    "name": "content-dpr",
+    "files": 6
+   },
+   {
+    "name": "content-index",
+    "files": 2
+   },
+   {
+    "name": "content-security-policy",
+    "files": 925
+   },
+   {
+    "name": "contenteditable",
+    "files": 6
+   },
+   {
+    "name": "cookies",
+    "files": 89
+   },
+   {
+    "name": "cookiestore",
+    "files": 56
+   },
+   {
+    "name": "core-aam",
+    "files": 183
+   },
+   {
+    "name": "cors",
+    "files": 26
+   },
+   {
+    "name": "cpu-performance",
+    "files": 1
+   },
+   {
+    "name": "credential-management",
+    "files": 16
+   },
+   {
+    "name": "css/compositing",
+    "files": 81
+   },
+   {
+    "name": "css/css-align",
+    "files": 308
+   },
+   {
+    "name": "css/css-anchor-position",
+    "files": 554
+   },
+   {
+    "name": "css/css-animations",
+    "files": 214
+   },
+   {
+    "name": "css/css-backgrounds",
+    "files": 654
+   },
+   {
+    "name": "css/css-borders",
+    "files": 431
+   },
+   {
+    "name": "css/css-box",
+    "files": 95
+   },
+   {
+    "name": "css/css-break",
+    "files": 1385
+   },
+   {
+    "name": "css/css-cascade",
+    "files": 154
+   },
+   {
+    "name": "css/css-color",
+    "files": 396
+   },
+   {
+    "name": "css/css-color-adjust",
+    "files": 41
+   },
+   {
+    "name": "css/css-color-hdr",
+    "files": 4
+   },
+   {
+    "name": "css/css-conditional",
+    "files": 474
+   },
+   {
+    "name": "css/css-contain",
+    "files": 606
+   },
+   {
+    "name": "css/css-content",
+    "files": 84
+   },
+   {
+    "name": "css/css-counter-styles",
+    "files": 272
+   },
+   {
+    "name": "css/css-device-adapt",
+    "files": 7
+   },
+   {
+    "name": "css/css-display",
+    "files": 270
+   },
+   {
+    "name": "css/css-easing",
+    "files": 15
+   },
+   {
+    "name": "css/css-env",
+    "files": 13
+   },
+   {
+    "name": "css/css-exclusions",
+    "files": 12
+   },
+   {
+    "name": "css/css-flexbox",
+    "files": 1448
+   },
+   {
+    "name": "css/css-font-loading",
+    "files": 35
+   },
+   {
+    "name": "css/css-fonts",
+    "files": 578
+   },
+   {
+    "name": "css/css-forced-color-adjust",
+    "files": 4
+   },
+   {
+    "name": "css/css-forms",
+    "files": 26
+   },
+   {
+    "name": "css/css-gaps",
+    "files": 651
+   },
+   {
+    "name": "css/css-grid",
+    "files": 2610
+   },
+   {
+    "name": "css/css-highlight-api",
+    "files": 141
+   },
+   {
+    "name": "css/css-image-animation",
+    "files": 23
+   },
+   {
+    "name": "css/css-images",
+    "files": 541
+   },
+   {
+    "name": "css/css-inline",
+    "files": 281
+   },
+   {
+    "name": "css/css-layout-api",
+    "files": 154
+   },
+   {
+    "name": "css/css-link-params",
+    "files": 9
+   },
+   {
+    "name": "css/css-lists",
+    "files": 256
+   },
+   {
+    "name": "css/css-logical",
+    "files": 92
+   },
+   {
+    "name": "css/css-masking",
+    "files": 590
+   },
+   {
+    "name": "css/css-mixins",
+    "files": 68
+   },
+   {
+    "name": "css/css-motion-path",
+    "files": 1
+   },
+   {
+    "name": "css/css-multicol",
+    "files": 731
+   },
+   {
+    "name": "css/css-namespaces",
+    "files": 23
+   },
+   {
+    "name": "css/css-navigation",
+    "files": 26
+   },
+   {
+    "name": "css/css-nesting",
+    "files": 47
+   },
+   {
+    "name": "css/css-overflow",
+    "files": 1025
+   },
+   {
+    "name": "css/css-overscroll-behavior",
+    "files": 12
+   },
+   {
+    "name": "css/css-page",
+    "files": 263
+   },
+   {
+    "name": "css/css-paint-api",
+    "files": 119
+   },
+   {
+    "name": "css/css-painting",
+    "files": 1
+   },
+   {
+    "name": "css/css-parser-api",
+    "files": 1
+   },
+   {
+    "name": "css/css-position",
+    "files": 405
+   },
+   {
+    "name": "css/css-properties-values-api",
+    "files": 126
+   },
+   {
+    "name": "css/css-pseudo",
+    "files": 370
+   },
+   {
+    "name": "css/css-rhythm",
+    "files": 35
+   },
+   {
+    "name": "css/css-ruby",
+    "files": 182
+   },
+   {
+    "name": "css/css-scroll-anchoring",
+    "files": 86
+   },
+   {
+    "name": "css/css-scroll-snap",
+    "files": 221
+   },
+   {
+    "name": "css/css-scrollbars",
+    "files": 57
+   },
+   {
+    "name": "css/css-shadow",
+    "files": 209
+   },
+   {
+    "name": "css/css-shapes",
+    "files": 396
+   },
+   {
+    "name": "css/css-size-adjust",
+    "files": 5
+   },
+   {
+    "name": "css/css-sizing",
+    "files": 842
+   },
+   {
+    "name": "css/css-style-attr",
+    "files": 16
+   },
+   {
+    "name": "css/css-syntax",
+    "files": 52
+   },
+   {
+    "name": "css/css-tables",
+    "files": 363
+   },
+   {
+    "name": "css/css-text",
+    "files": 1995
+   },
+   {
+    "name": "css/css-text-decor",
+    "files": 396
+   },
+   {
+    "name": "css/css-transforms",
+    "files": 937
+   },
+   {
+    "name": "css/css-transitions",
+    "files": 147
+   },
+   {
+    "name": "css/css-typed-om",
+    "files": 379
+   },
+   {
+    "name": "css/css-ui",
+    "files": 1088
+   },
+   {
+    "name": "css/css-values",
+    "files": 538
+   },
+   {
+    "name": "css/css-variables",
+    "files": 252
+   },
+   {
+    "name": "css/css-view-transitions",
+    "files": 551
+   },
+   {
+    "name": "css/css-viewport",
+    "files": 155
+   },
+   {
+    "name": "css/css-will-change",
+    "files": 53
+   },
+   {
+    "name": "css/css-writing-modes",
+    "files": 1272
+   },
+   {
+    "name": "css/css-zoom",
+    "files": 1
+   },
+   {
+    "name": "css/CSS2",
+    "files": 6396
+   },
+   {
+    "name": "css/cssom",
+    "files": 305
+   },
+   {
+    "name": "css/cssom-view",
+    "files": 254
+   },
+   {
+    "name": "css/fetching",
+    "files": 1
+   },
+   {
+    "name": "css/fill-stroke",
+    "files": 11
+   },
+   {
+    "name": "css/filter-effects",
+    "files": 436
+   },
+   {
+    "name": "css/geometry",
+    "files": 30
+   },
+   {
+    "name": "css/mediaqueries",
+    "files": 96
+   },
+   {
+    "name": "css/motion",
+    "files": 157
+   },
+   {
+    "name": "css/printing",
+    "files": 40
+   },
+   {
+    "name": "css/reference",
+    "files": 3
+   },
+   {
+    "name": "css/selectors",
+    "files": 841
+   },
+   {
+    "name": "css/WOFF2",
+    "files": 298
+   },
+   {
+    "name": "cssom",
+    "files": 2
+   },
+   {
+    "name": "custom-elements",
+    "files": 229
+   },
+   {
+    "name": "delegated-ink",
+    "files": 5
+   },
+   {
+    "name": "density-size-correction",
+    "files": 22
+   },
+   {
+    "name": "deprecation-reporting",
+    "files": 1
+   },
+   {
+    "name": "device-bound-session-credentials",
+    "files": 34
+   },
+   {
+    "name": "device-memory",
+    "files": 2
+   },
+   {
+    "name": "device-posture",
+    "files": 5
+   },
+   {
+    "name": "digital-credentials",
+    "files": 29
+   },
+   {
+    "name": "direct-sockets",
+    "files": 4
+   },
+   {
+    "name": "document-picture-in-picture",
+    "files": 22
+   },
+   {
+    "name": "document-policy",
+    "files": 10
+   },
+   {
+    "name": "dom",
+    "files": 801
+   },
+   {
+    "name": "domparsing",
+    "files": 100
+   },
+   {
+    "name": "domxpath",
+    "files": 37
+   },
+   {
+    "name": "dpub-aam",
+    "files": 1
+   },
+   {
+    "name": "ecmascript",
+    "files": 2
+   },
+   {
+    "name": "editing",
+    "files": 351
+   },
+   {
+    "name": "element-timing",
+    "files": 53
+   },
+   {
+    "name": "encoding",
+    "files": 159
+   },
+   {
+    "name": "encoding-detection",
+    "files": 75
+   },
+   {
+    "name": "encrypted-media",
+    "files": 100
+   },
+   {
+    "name": "entries-api",
+    "files": 6
+   },
+   {
+    "name": "event-timing",
+    "files": 74
+   },
+   {
+    "name": "eventsource",
+    "files": 67
+   },
+   {
+    "name": "eyedropper",
+    "files": 2
+   },
+   {
+    "name": "fedcm",
+    "files": 82
+   },
+   {
+    "name": "fenced-frame",
+    "files": 9
+   },
+   {
+    "name": "fetch",
+    "files": 503
+   },
+   {
+    "name": "file-system-access",
+    "files": 5
+   },
+   {
+    "name": "FileAPI",
+    "files": 76
+   },
+   {
+    "name": "focus",
+    "files": 43
+   },
+   {
+    "name": "font-access",
+    "files": 12
+   },
+   {
+    "name": "forced-colors-mode",
+    "files": 64
+   },
+   {
+    "name": "fs",
+    "files": 45
+   },
+   {
+    "name": "fullscreen",
+    "files": 101
+   },
+   {
+    "name": "gamepad",
+    "files": 6
+   },
+   {
+    "name": "generic-sensor",
+    "files": 3
+   },
+   {
+    "name": "geolocation",
+    "files": 24
+   },
+   {
+    "name": "geolocation-sensor",
+    "files": 1
+   },
+   {
+    "name": "gif",
+    "files": 1
+   },
+   {
+    "name": "gpc",
+    "files": 4
+   },
+   {
+    "name": "graphics-aria",
+    "files": 1
+   },
+   {
+    "name": "gyroscope",
+    "files": 10
+   },
+   {
+    "name": "hr-time",
+    "files": 15
+   },
+   {
+    "name": "hsts",
+    "files": 1
+   },
+   {
+    "name": "html-aam",
+    "files": 149
+   },
+   {
+    "name": "html-media-capture",
+    "files": 2
+   },
+   {
+    "name": "html-ruby-extensions",
+    "files": 84
+   },
+   {
+    "name": "html/anonymous-iframe",
+    "files": 18
+   },
+   {
+    "name": "html/browsers",
+    "files": 792
+   },
+   {
+    "name": "html/canvas",
+    "files": 4095
+   },
+   {
+    "name": "html/capability-delegation",
+    "files": 7
+   },
+   {
+    "name": "html/cross-origin-embedder-policy",
+    "files": 78
+   },
+   {
+    "name": "html/cross-origin-opener-policy",
+    "files": 118
+   },
+   {
+    "name": "html/document-isolation-policy",
+    "files": 46
+   },
+   {
+    "name": "html/dom",
+    "files": 374
+   },
+   {
+    "name": "html/editing",
+    "files": 167
+   },
+   {
+    "name": "html/infrastructure",
+    "files": 70
+   },
+   {
+    "name": "html/interaction",
+    "files": 209
+   },
+   {
+    "name": "html/links",
+    "files": 7
+   },
+   {
+    "name": "html/meta",
+    "files": 1
+   },
+   {
+    "name": "html/obsolete",
+    "files": 20
+   },
+   {
+    "name": "html/rendering",
+    "files": 532
+   },
+   {
+    "name": "html/semantics",
+    "files": 3036
+   },
+   {
+    "name": "html/syntax",
+    "files": 269
+   },
+   {
+    "name": "html/the-xhtml-syntax",
+    "files": 15
+   },
+   {
+    "name": "html/user-activation",
+    "files": 55
+   },
+   {
+    "name": "html/webappapis",
+    "files": 350
+   },
+   {
+    "name": "https-upgrades",
+    "files": 6
+   },
+   {
+    "name": "idle-detection",
+    "files": 12
+   },
+   {
+    "name": "imagebitmap-renderingcontext",
+    "files": 14
+   },
+   {
+    "name": "import-maps",
+    "files": 49
+   },
+   {
+    "name": "IndexedDB",
+    "files": 230
+   },
+   {
+    "name": "inert",
+    "files": 29
+   },
+   {
+    "name": "infrastructure",
+    "files": 172
+   },
+   {
+    "name": "input-device-capabilities",
+    "files": 3
+   },
+   {
+    "name": "input-events",
+    "files": 28
+   },
+   {
+    "name": "installedapp",
+    "files": 2
+   },
+   {
+    "name": "intersection-observer",
+    "files": 164
+   },
+   {
+    "name": "intervention-reporting",
+    "files": 1
+   },
+   {
+    "name": "is-input-pending",
+    "files": 12
+   },
+   {
+    "name": "jpegxl",
+    "files": 65
+   },
+   {
+    "name": "js",
+    "files": 26
+   },
+   {
+    "name": "js-self-profiling",
+    "files": 28
+   },
+   {
+    "name": "keyboard-lock",
+    "files": 7
+   },
+   {
+    "name": "keyboard-map",
+    "files": 8
+   },
+   {
+    "name": "largest-contentful-paint",
+    "files": 75
+   },
+   {
+    "name": "layout-instability",
+    "files": 83
+   },
+   {
+    "name": "loading",
+    "files": 53
+   },
+   {
+    "name": "long-animation-frame",
+    "files": 54
+   },
+   {
+    "name": "longtask-timing",
+    "files": 22
+   },
+   {
+    "name": "magnetometer",
+    "files": 10
+   },
+   {
+    "name": "managed",
+    "files": 2
+   },
+   {
+    "name": "mathml",
+    "files": 622
+   },
+   {
+    "name": "mathml-aam",
+    "files": 4
+   },
+   {
+    "name": "measure-memory",
+    "files": 16
+   },
+   {
+    "name": "media-capabilities",
+    "files": 7
+   },
+   {
+    "name": "media-playback-quality",
+    "files": 1
+   },
+   {
+    "name": "media-source",
+    "files": 98
+   },
+   {
+    "name": "mediacapture-extensions",
+    "files": 13
+   },
+   {
+    "name": "mediacapture-fromelement",
+    "files": 12
+   },
+   {
+    "name": "mediacapture-handle",
+    "files": 1
+   },
+   {
+    "name": "mediacapture-image",
+    "files": 24
+   },
+   {
+    "name": "mediacapture-insertable-streams",
+    "files": 20
+   },
+   {
+    "name": "mediacapture-record",
+    "files": 21
+   },
+   {
+    "name": "mediacapture-region",
+    "files": 1
+   },
+   {
+    "name": "mediacapture-streams",
+    "files": 60
+   },
+   {
+    "name": "mediasession",
+    "files": 9
+   },
+   {
+    "name": "merchant-validation",
+    "files": 4
+   },
+   {
+    "name": "mimesniff",
+    "files": 6
+   },
+   {
+    "name": "mixed-content",
+    "files": 388
+   },
+   {
+    "name": "mst-content-hint",
+    "files": 4
+   },
+   {
+    "name": "nav-tracking-mitigations",
+    "files": 2
+   },
+   {
+    "name": "navigation-api",
+    "files": 493
+   },
+   {
+    "name": "navigation-timing",
+    "files": 60
+   },
+   {
+    "name": "netinfo",
+    "files": 2
+   },
+   {
+    "name": "network-error-logging",
+    "files": 12
+   },
+   {
+    "name": "notifications",
+    "files": 27
+   },
+   {
+    "name": "old-tests",
+    "files": 15
+   },
+   {
+    "name": "orientation-event",
+    "files": 29
+   },
+   {
+    "name": "orientation-sensor",
+    "files": 16
+   },
+   {
+    "name": "page-lifecycle",
+    "files": 6
+   },
+   {
+    "name": "page-visibility",
+    "files": 11
+   },
+   {
+    "name": "paint-timing",
+    "files": 59
+   },
+   {
+    "name": "payment-method-basic-card",
+    "files": 4
+   },
+   {
+    "name": "payment-method-id",
+    "files": 1
+   },
+   {
+    "name": "payment-method-manifest",
+    "files": 11
+   },
+   {
+    "name": "payment-request",
+    "files": 33
+   },
+   {
+    "name": "performance-timeline",
+    "files": 53
+   },
+   {
+    "name": "periodic-background-sync",
+    "files": 2
+   },
+   {
+    "name": "permissions",
+    "files": 15
+   },
+   {
+    "name": "permissions-policy",
+    "files": 119
+   },
+   {
+    "name": "permissions-request",
+    "files": 1
+   },
+   {
+    "name": "permissions-revoke",
+    "files": 1
+   },
+   {
+    "name": "picture-in-picture",
+    "files": 18
+   },
+   {
+    "name": "png",
+    "files": 65
+   },
+   {
+    "name": "pointerevents",
+    "files": 189
+   },
+   {
+    "name": "pointerlock",
+    "files": 19
+   },
+   {
+    "name": "preload",
+    "files": 75
+   },
+   {
+    "name": "presentation-api",
+    "files": 13
+   },
+   {
+    "name": "print",
+    "files": 1
+   },
+   {
+    "name": "private-click-measurement",
+    "files": 1
+   },
+   {
+    "name": "proximity",
+    "files": 4
+   },
+   {
+    "name": "push-api",
+    "files": 11
+   },
+   {
+    "name": "quirks",
+    "files": 55
+   },
+   {
+    "name": "referrer-policy",
+    "files": 1483
+   },
+   {
+    "name": "remote-playback",
+    "files": 9
+   },
+   {
+    "name": "reporting",
+    "files": 30
+   },
+   {
+    "name": "requestidlecallback",
+    "files": 21
+   },
+   {
+    "name": "resize-observer",
+    "files": 41
+   },
+   {
+    "name": "resource-timing",
+    "files": 154
+   },
+   {
+    "name": "sanitizer-api",
+    "files": 49
+   },
+   {
+    "name": "savedata",
+    "files": 1
+   },
+   {
+    "name": "scheduler",
+    "files": 39
+   },
+   {
+    "name": "screen-capture",
+    "files": 15
+   },
+   {
+    "name": "screen-details",
+    "files": 3
+   },
+   {
+    "name": "screen-orientation",
+    "files": 15
+   },
+   {
+    "name": "screen-wake-lock",
+    "files": 18
+   },
+   {
+    "name": "scroll-animations",
+    "files": 292
+   },
+   {
+    "name": "scroll-performance-timing",
+    "files": 1
+   },
+   {
+    "name": "scroll-to-text-fragment",
+    "files": 27
+   },
+   {
+    "name": "secure-contexts",
+    "files": 13
+   },
+   {
+    "name": "secure-payment-confirmation",
+    "files": 20
+   },
+   {
+    "name": "selection",
+    "files": 189
+   },
+   {
+    "name": "serial",
+    "files": 8
+   },
+   {
+    "name": "server-timing",
+    "files": 9
+   },
+   {
+    "name": "service-workers",
+    "files": 299
+   },
+   {
+    "name": "shadow-dom",
+    "files": 389
+   },
+   {
+    "name": "shape-detection",
+    "files": 25
+   },
+   {
+    "name": "signed-exchange",
+    "files": 60
+   },
+   {
+    "name": "soft-navigation-heuristics",
+    "files": 96
+   },
+   {
+    "name": "speculation-rules",
+    "files": 214
+   },
+   {
+    "name": "speech-api",
+    "files": 18
+   },
+   {
+    "name": "storage",
+    "files": 27
+   },
+   {
+    "name": "storage-access-api",
+    "files": 42
+   },
+   {
+    "name": "streams",
+    "files": 101
+   },
+   {
+    "name": "subapps",
+    "files": 8
+   },
+   {
+    "name": "subresource-integrity",
+    "files": 25
+   },
+   {
+    "name": "svg",
+    "files": 1583
+   },
+   {
+    "name": "svg-aam",
+    "files": 7
+   },
+   {
+    "name": "timing-entrytypes-registry",
+    "files": 2
+   },
+   {
+    "name": "touch-events",
+    "files": 15
+   },
+   {
+    "name": "trust-tokens",
+    "files": 3
+   },
+   {
+    "name": "trusted-types",
+    "files": 235
+   },
+   {
+    "name": "ua-client-hints",
+    "files": 2
+   },
+   {
+    "name": "uievents",
+    "files": 70
+   },
+   {
+    "name": "upgrade-insecure-requests",
+    "files": 194
+   },
+   {
+    "name": "url",
+    "files": 35
+   },
+   {
+    "name": "urlpattern",
+    "files": 9
+   },
+   {
+    "name": "user-timing",
+    "files": 38
+   },
+   {
+    "name": "vibration",
+    "files": 4
+   },
+   {
+    "name": "video-rvfc",
+    "files": 8
+   },
+   {
+    "name": "viewport",
+    "files": 1
+   },
+   {
+    "name": "viewport-segments",
+    "files": 3
+   },
+   {
+    "name": "virtual-keyboard",
+    "files": 3
+   },
+   {
+    "name": "visual-viewport",
+    "files": 21
+   },
+   {
+    "name": "wai-aria",
+    "files": 35
+   },
+   {
+    "name": "wasm",
+    "files": 413
+   },
+   {
+    "name": "web-animations",
+    "files": 208
+   },
+   {
+    "name": "web-based-payment-handler",
+    "files": 10
+   },
+   {
+    "name": "web-bundle",
+    "files": 29
+   },
+   {
+    "name": "web-extensions",
+    "files": 7
+   },
+   {
+    "name": "web-install",
+    "files": 5
+   },
+   {
+    "name": "web-locks",
+    "files": 35
+   },
+   {
+    "name": "web-monetization",
+    "files": 1
+   },
+   {
+    "name": "web-nfc",
+    "files": 11
+   },
+   {
+    "name": "web-otp",
+    "files": 1
+   },
+   {
+    "name": "web-share",
+    "files": 15
+   },
+   {
+    "name": "webaudio",
+    "files": 313
+   },
+   {
+    "name": "webauthn",
+    "files": 56
+   },
+   {
+    "name": "webcodecs",
+    "files": 97
+   },
+   {
+    "name": "WebCryptoAPI",
+    "files": 138
+   },
+   {
+    "name": "webdriver",
+    "files": 698
+   },
+   {
+    "name": "webgl",
+    "files": 28
+   },
+   {
+    "name": "webhid",
+    "files": 5
+   },
+   {
+    "name": "webidl",
+    "files": 46
+   },
+   {
+    "name": "webmcp",
+    "files": 86
+   },
+   {
+    "name": "webmessaging",
+    "files": 138
+   },
+   {
+    "name": "webmidi",
+    "files": 1
+   },
+   {
+    "name": "webnn",
+    "files": 192
+   },
+   {
+    "name": "webrtc",
+    "files": 237
+   },
+   {
+    "name": "webrtc-encoded-transform",
+    "files": 41
+   },
+   {
+    "name": "webrtc-extensions",
+    "files": 14
+   },
+   {
+    "name": "webrtc-ice",
+    "files": 1
+   },
+   {
+    "name": "webrtc-identity",
+    "files": 4
+   },
+   {
+    "name": "webrtc-priority",
+    "files": 2
+   },
+   {
+    "name": "webrtc-stats",
+    "files": 11
+   },
+   {
+    "name": "webrtc-svc",
+    "files": 5
+   },
+   {
+    "name": "websockets",
+    "files": 216
+   },
+   {
+    "name": "webstorage",
+    "files": 54
+   },
+   {
+    "name": "webtransport",
+    "files": 46
+   },
+   {
+    "name": "webusb",
+    "files": 32
+   },
+   {
+    "name": "webvtt",
+    "files": 328
+   },
+   {
+    "name": "webxr",
+    "files": 182
+   },
+   {
+    "name": "window-management",
+    "files": 5
+   },
+   {
+    "name": "workers",
+    "files": 298
+   },
+   {
+    "name": "worklets",
+    "files": 21
+   },
+   {
+    "name": "x-frame-options",
+    "files": 6
+   },
+   {
+    "name": "xhr",
+    "files": 332
+   },
+   {
+    "name": "xml",
+    "files": 33
    }
   ]
  },
