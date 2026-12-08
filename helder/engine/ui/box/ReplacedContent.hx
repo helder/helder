@@ -105,9 +105,13 @@ abstract class ReplacedContent {
 		@:privateAccess el.replaced = c;
 		// (its box made again: the attribute's change does it; quiet, where its box is yet to be made)
 		if (quiet) return;
-		// (content in other content's place: the attribute's other value, a change too)
-		if (c != null && old != null && old != c) el.setAttribute("helder-replaced", el.getAttribute("helder-replaced") == "" ? "1" : "")
-		else el.toggleAttribute("helder-replaced", c != null);
+		// (always mutate the attribute value when attaching content so a quiet clear beforehand never skips box rebuild)
+		if (c != null) {
+			if (el.hasAttribute("helder-replaced")) el.setAttribute("helder-replaced", el.getAttribute("helder-replaced") == "" ? "1" : "")
+			else el.setAttribute("helder-replaced", "");
+		} else {
+			el.removeAttribute("helder-replaced");
+		}
 	}
 
 	// (set while content is given to elements whose boxes are not made yet: no box made again for it, DocumentView's

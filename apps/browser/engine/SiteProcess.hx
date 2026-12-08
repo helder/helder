@@ -20,6 +20,7 @@ typedef PageCallbacks = {
 	var onState:(msg:Dynamic) -> Void;
 	var onDevtools:(port:Int, targetId:String) -> Void;
 	var onLink:(url:String, newTab:Bool, nav:Navigation) -> Void;
+	@:optional var onFrameNav:(key:String, url:String, prev:String) -> Void;
 	var onFind:(active:Int, total:Int) -> Void;
 	var onDownload:(url:String, filename:String, mime:String) -> Void;
 	var onIframes:(frames:Array<IframeInfo>) -> Void;
@@ -384,6 +385,10 @@ class SiteProcess {
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
 				if (cb != null) cb.onLink(msg.url ?? "", msg.newTab == true, submitted(msg));
+			case "frame_nav":
+				var pageId:Int = msg.pid ?? 0;
+				var cb = pages.get(pageId);
+				if (cb != null && cb.onFrameNav != null) cb.onFrameNav(msg.key ?? "", msg.url ?? "", msg.prev ?? "");
 			case "find":
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);

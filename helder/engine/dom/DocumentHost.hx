@@ -33,8 +33,8 @@ interface DocumentHost {
 	// el brought into view in the scrollers around it (CSSOM View's scrollIntoView: block and inline "start",
 	// "center", "end" or "nearest"; smooth: glided)
 	function scrollIntoView(el:Element, block:String, across:String, smooth:Bool):Void;
-	// a script's navigation to url (Location's: href set, assign, replace; reload its own URL)
-	function navigate(url:String):Void;
+	// a script's navigation to url (Location's: href set, assign, replace; reload its own URL; source: link element if any)
+	function navigate(url:String, ?source:Element):Void;
 	// whether el is being rendered (a focusable area's condition): its boxes, or a layout not yet made since it changed
 	function rendered(el:Element):Bool;
 	// the focus moved (Document.moveFocus), before its events: what shows it focuses its field

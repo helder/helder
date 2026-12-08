@@ -108,6 +108,7 @@ class HtmlOpen {
 		// (every layout a sheet can ask for)
 		helder.engine.ui.flow.TableFlow.use();
 		helder.engine.ui.flow.GridFlow.use();
+		helder.engine.ui.flow.FramesetFlow.use();
 		helder.engine.ui.box.DocumentView.useCounters();
 		// (fixed and sticky boxes held as they scroll)
 		Page.useMovers();

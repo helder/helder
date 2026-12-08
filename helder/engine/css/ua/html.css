@@ -29,6 +29,7 @@ input[type=hidden i] { display: none !important; }
 @namespace "http://www.w3.org/1999/xhtml";
 
 html, body { display: block; }
+frameset, frame { display: block; }
 
 /* Flow content */
 @namespace "http://www.w3.org/1999/xhtml";

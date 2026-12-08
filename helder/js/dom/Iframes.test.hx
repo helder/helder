@@ -181,5 +181,42 @@ function tests() {
 				};
 			</script>"), "true|true|true|true|false");
 		});
+
+		test("frameset frames: nested browsing contexts, named targets, base target, relative urls", () -> {
+			Iframes.fetch = (u, done) -> switch u {
+				case "https://site.test/sub/nav.html":
+					done('<base target="main"><a id=b href="b.html">b</a><a id=top href="/fs.html#sec" target="_top">t</a>');
+				case "https://site.test/sub/a.html":
+					done('<a id=c href="c.html">c</a>');
+				case "https://site.test/sub/b.html":
+					done('<p>B</p><a id=c href="c.html">c</a>');
+				case "https://site.test/sub/c.html":
+					done('<p>C</p>');
+				case _:
+			};
+			Promises.eventHost = null;
+			Scripts.load('<frameset rows="70,*"><frame name="nav" src="/sub/nav.html"><frame name="main" src="/sub/a.html"></frameset>', "https://site.test/fs.html", _ -> null);
+			Promises.runEventLoop();
+			equals(Eval.run("[frames.length, frames.nav === frames[0], frames.main === frames[1], frames.nav.document.URL, frames.main.document.URL].join('|')"),
+				"2|true|true|https://site.test/sub/nav.html|https://site.test/sub/a.html");
+			Eval.run("frames.nav.document.getElementById('b').click()");
+			Promises.runEventLoop();
+			equals(Eval.run("frames.main.document.URL + '|' + frames.main.document.body.textContent"), "https://site.test/sub/b.html|Bc");
+			Eval.run("frames.main.document.getElementById('c').click()");
+			Promises.runEventLoop();
+			equals(Eval.run("frames.main.document.URL + '|' + frames.main.document.body.textContent"), "https://site.test/sub/c.html|C");
+			Eval.run("frames.nav.document.getElementById('top').click()");
+			Promises.runEventLoop();
+			equals(Eval.run("location.href"), "https://site.test/fs.html#sec");
+		});
+
+		test("a javascript: link runs its script, the page and its frames'", () -> {
+			Promises.eventHost = null;
+			Scripts.load('<a id=a href="javascript:void(ran = 1 + 1)">a</a><iframe srcdoc="<a id=a href=\'javascript:void(ran = 3)\'>a</a>"></iframe>', "https://site.test/", _ -> null);
+			Promises.runEventLoop();
+			Eval.run("document.getElementById('a').click(); frames[0].document.getElementById('a').click()");
+			Promises.runEventLoop();
+			equals(Eval.run("[ran, frames[0].ran, location.href].join('|')"), "2|3|https://site.test/");
+		});
 	});
 }

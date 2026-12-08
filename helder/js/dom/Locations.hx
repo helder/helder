@@ -172,10 +172,64 @@ class Locations {
 			var href = el.getAttribute("href");
 			if (href == null) return;
 			var doc = el.ownerDocument;
-			if (doc == null || doc != Dom.document) return;
+			if (doc == null) return;
+			var fromFrame:Null<FrameWindow> = doc == Dom.document ? null : Iframes.windowOf(doc);
+			if (doc != Dom.document && fromFrame == null) return;
+			helder.engine.dom.HtmlActivation.followed = el;
 			var cur = Url.parse(doc.url) ?? Url.parse("about:blank");
-			var target = Url.parse(href, Url.parse(Locations.base(doc)) ?? cur, doc.characterSet);
-			if (target != null && placeTarget != null) navigatePlace(placeTarget, target, cur);
+			var targetUrl = Url.parse(href, Url.parse(Locations.base(doc)) ?? cur, doc.characterSet);
+			if (targetUrl == null) return;
+			// (a javascript: link's script, run in its own window; a string it gives replaces no document)
+			if (targetUrl.scheme == "javascript") {
+				var code = decoded(targetUrl.href().substr("javascript:".length));
+				if (fromFrame != null && fromFrame.script != null) call((fromFrame.script : JsObject).getOwn("setTimeout"), undef(), [code, 0.0]);
+				else if (fromFrame == null) call(Builtins.globals.get("setTimeout"), undef(), [Builtins.native("", 0, (_, _, _) -> {
+					var run = Builtins.globals.get("eval");
+					if (doc == Dom.document && isCallable(run)) call(run, undef(), [code]);
+					return undef();
+				}), 0.0]);
+				return;
+			}
+			if (el.hasAttribute("download")) {
+				if (Dom.document.host != null) Dom.document.host.navigate(targetUrl.href(), el);
+				return;
+			}
+			var target = el.getAttribute("target") ?? "";
+			if (target == "") target = doc.baseTarget();
+			var low = target.toLowerCase();
+			if (low == "_blank") {
+				if (Dom.document.host != null) Dom.document.host.navigate(targetUrl.href(), el);
+				return;
+			}
+			if (low == "" || low == "_self") {
+				if (fromFrame != null) Iframes.link(fromFrame, targetUrl, el)
+				else if (placeTarget != null) navigatePlace(placeTarget, targetUrl, placeTarget.url(), false, el);
+				return;
+			}
+			if (low == "_top") {
+				if (placeTarget != null) navigatePlace(placeTarget, targetUrl, placeTarget.url(), false, el);
+				return;
+			}
+			if (low == "_parent") {
+				if (fromFrame != null && Std.isOfType(fromFrame.parent, FrameWindow)) {
+					var pw:FrameWindow = cast fromFrame.parent;
+					Iframes.link(pw, targetUrl, el);
+				} else if (placeTarget != null) navigatePlace(placeTarget, targetUrl, placeTarget.url(), false, el);
+				return;
+			}
+			var named = Iframes.findNamed(target, fromFrame);
+			if (named != null) {
+				Iframes.link(named, targetUrl, el);
+				return;
+			}
+			var topName:Dynamic = Dom.global.getOwn("name");
+			if (Std.isOfType(topName, String) && (topName : String) == target) {
+				if (placeTarget != null) navigatePlace(placeTarget, targetUrl, placeTarget.url(), false, el);
+			} else if (Dom.document.host != null) {
+				Dom.document.host.navigate(targetUrl.href(), el);
+			} else if (placeTarget != null) {
+				navigatePlace(placeTarget, targetUrl, placeTarget.url(), false, el);
+			}
 		};
 		var dsl = iface("DOMStringList", null);
 		attr(dsl, "length", t -> int(self(t, StringList).items.length));
@@ -443,16 +497,39 @@ class Locations {
 		if (x != null && pl.hasContext()) navigatePlace(pl, x, pl.url());
 	}
 
+	static function decoded(s:String):String
+		return try StringTools.urlDecode(StringTools.replace(s, "+", "%2B")) catch (_:Dynamic) s;
+
+	// (what a fragment names shown: an id, an <a name>, else the top for none and "top")
+	static function reach(doc:Document, fragment:String) {
+		if (doc.host == null) return;
+		var name = decoded(fragment);
+		var el = doc.getElementById(fragment) ?? doc.getElementById(name);
+		if (el == null && name != "") {
+			var named = doc.getElementsByName(name);
+			for (i in 0...named.length) {
+				var n:helder.engine.dom.Element = cast named.item(i);
+				if (n.localName != "a") continue;
+				el = n;
+				break;
+			}
+		}
+		if (el == null && (name == "" || name.toLowerCase() == "top")) el = doc.documentElement;
+		if (el != null) doc.host.scrollIntoView(el, "start", "nearest", false);
+	}
+
 	// (a URL differing in its fragment alone: the document's URL, popstate, hashchange; else what shows it navigates)
-	static function navigatePlace(pl:Place, x:Url, from:Url, replace = false) {
+	public static function navigatePlace(pl:Place, x:Url, from:Url, replace = false, ?source:helder.engine.dom.Element) {
 		var doc = pl.activeDoc();
 		if (x.fragment != null && x.href(true) == from.href(true)) {
 			var old = from.href(), now = x.href();
-			if (old == now) return;
-			pl.history.set(now, null, !replace);
-			pl.history.moved(old);
+			if (old != now) {
+				pl.history.set(now, null, !replace);
+				pl.history.moved(old);
+			}
+			if (old != now || source != null) reach(doc, x.fragment);
 			return;
 		}
-		if (pl.go != null) pl.go(x.href()) else if (pl.iframe == null && doc.host != null) doc.host.navigate(x.href());
+		if (pl.go != null) pl.go(x.href()) else if (pl.iframe == null && doc.host != null) doc.host.navigate(x.href(), source);
 	}
 }

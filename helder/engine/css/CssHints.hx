@@ -225,13 +225,15 @@ class CssHints {
 				add("color", color(el.getAttribute("text")));
 				add("background-color", color(el.getAttribute("bgcolor")));
 				add("background-image", image(el.getAttribute("background")));
-				// (HTML §15.3.2: the first of each margin's attributes that parses, else 8px)
-				inline function margin(property:String, a:String, b:String)
-					add(property, length(el.getAttribute(a)) ?? length(el.getAttribute(b)) ?? "8px");
-				margin("margin-top", "marginheight", "topmargin");
-				margin("margin-bottom", "marginheight", "bottommargin");
-				margin("margin-left", "marginwidth", "leftmargin");
-				margin("margin-right", "marginwidth", "rightmargin");
+				// (HTML §15.3.2: the first of each margin's attributes that parses, else container <frame>/<iframe>'s, else 8px)
+				var fmw = el.ownerDocument?.frameMarginWidth;
+				var fmh = el.ownerDocument?.frameMarginHeight;
+				inline function margin(property:String, a:String, b:String, fallback:Null<String>)
+					add(property, length(el.getAttribute(a)) ?? length(el.getAttribute(b)) ?? length(fallback) ?? "8px");
+				margin("margin-top", "marginheight", "topmargin", fmh);
+				margin("margin-bottom", "marginheight", "bottommargin", fmh);
+				margin("margin-left", "marginwidth", "leftmargin", fmw);
+				margin("margin-right", "marginwidth", "rightmargin", fmw);
 			// (the body's link; no link is known as visited)
 			case "a" | "area":
 				if (el.hasAttribute("href")) add("color", color(el.ownerDocument?.body?.getAttribute("link")));

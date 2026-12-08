@@ -454,7 +454,8 @@ class BoxTree {
 		if (kind != Text && !sticks && s.position == "sticky") sticks = true;
 		var b = arena != null ? arena.allocBox(kind, s, node, pseudo) : new Box(kind, s, node, pseudo);
 		if (node != null && pseudo == null && node.nodeType == Node.ELEMENT_NODE) facts(b, cast node, s);
-		if (b.container || kind == TableWrapper) b.context = contexts.of(kind == TableWrapper ? BoxStyle.TABLE : s.inner, note);
+		if (b.flags & Box.FRAMESET != 0) b.context = contexts.framesetContext()
+		else if (b.container || kind == TableWrapper) b.context = contexts.of(kind == TableWrapper ? BoxStyle.TABLE : s.inner, note);
 		return b;
 	}
 
@@ -482,7 +483,8 @@ class BoxTree {
 		}
 		if (ln == "body") b.flags |= Box.BODY;
 		if (ns == SVG) b.flags |= Box.INLINE_SVG;
-		if (ns == XHTML && ln == "iframe") b.flags |= Box.EMBEDDED_DOCUMENT;
+		if (ns == XHTML && (ln == "iframe" || ln == "frame")) b.flags |= Box.EMBEDDED_DOCUMENT;
+		if (ns == XHTML && ln == "frameset") b.flags |= Box.FRAMESET;
 		// (a canvas: its bitmap, transparent with nothing drawn on it, its width and height attributes' size, 300 by 150
 		// by default, HTML's)
 		if (ns == XHTML && ln == "canvas") {
@@ -586,7 +588,7 @@ class BoxTree {
 					var attached = DocumentView.mediaAttach(el, b);
 					if (attached != null) c = attached;
 				}
-				if (c == null && el.namespaceURI == XHTML && el.localName == "iframe" && DocumentView.iframeAttach != null) {
+				if (c == null && el.namespaceURI == XHTML && (el.localName == "iframe" || el.localName == "frame") && DocumentView.iframeAttach != null) {
 					var attached = DocumentView.iframeAttach(el);
 					if (attached != null) c = attached;
 				}
@@ -619,6 +621,21 @@ class BoxTree {
 				if (mark != null) kids.push(mark);
 				contents(el, s, kids);
 				split(el, s, orphans(kids, s, true), out);
+			case Container if (el.namespaceURI == XHTML && el.localName == "frameset"):
+				var b = make(Container, s, el);
+				var n = el.firstChild;
+				while (n != null) {
+					if (n.nodeType == Node.ELEMENT_NODE) {
+						var child:Element = cast n;
+						if (child.namespaceURI == XHTML && (child.localName == "frame" || child.localName == "frameset")) {
+							var kids = [];
+							generate(child, kids);
+							for (k in kids) b.append(k);
+						}
+					}
+					n = n.nextSibling;
+				}
+				out.push(b);
 			case Container if (s.inner == BoxStyle.TABLE):
 				var kids = [];
 				contents(el, s, kids);
@@ -648,7 +665,8 @@ class BoxTree {
 		if (ReplacedContent.of(el) != null) return inlineLevel ? InlineReplaced : BlockReplaced;
 		if (html) switch el.localName {
 			case "br": return Break;
-			case "img" | "iframe" | "canvas" | "video": return inlineLevel ? InlineReplaced : BlockReplaced;
+			case "frameset": return Container;
+			case "img" | "iframe" | "frame" | "canvas" | "video": return inlineLevel ? InlineReplaced : BlockReplaced;
 			case "select" if (!el.hasAttribute("multiple") && (Std.parseInt(el.getAttribute("size") ?? "") ?? 1) <= 1):
 				return inlineLevel ? InlineReplaced : BlockReplaced;
 			case "object" if (el.hasAttribute("data") && (load(el.getAttribute("data")) != null || vector(el.getAttribute("data")) != null)):

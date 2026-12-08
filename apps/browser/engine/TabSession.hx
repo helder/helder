@@ -62,6 +62,11 @@ typedef TabState = {
 	var findTotal:Int;
 }
 
+@:structInit private class HistoryEntry {
+	public var url:String;
+	public var frames:Null<Map<String, String>> = null;
+}
+
 // TypeScript-facing controller for a single browser tab backed by site-isolated
 // GPU SiteProcesses (SitePool) and a zero-copy SurfaceView (ReplacedContent).
 @:typescript
@@ -101,7 +106,7 @@ class TabSession {
 	var visible:Bool = true;
 	var destroying:Bool = false;
 
-	final history:Array<String> = [];
+	final history:Array<HistoryEntry> = [];
 	var historyAt:Int = -1;
 	var curUrl:String = "about:blank";
 	var curTitle:String = "New Tab";
@@ -370,9 +375,9 @@ class TabSession {
 		var url = SiteKey.normalizeAddress(raw);
 		if (url == "") return;
 		lastCrash = null;
-		if (historyAt < 0 || history[historyAt] != url) {
+		if (historyAt < 0 || history[historyAt].url != url || history[historyAt].frames != null) {
 			history.splice(historyAt + 1, history.length);
-			history.push(url);
+			history.push({url: url});
 			historyAt = history.length - 1;
 		}
 		startNavigation(url, nav);
@@ -406,16 +411,31 @@ class TabSession {
 
 	@:typescript public function back():Void {
 		if (historyAt <= 0) return;
+		var prev = history[historyAt];
 		historyAt--;
 		lastCrash = null;
-		startNavigation(history[historyAt]);
+		traverseHistory(prev, history[historyAt]);
 	}
 
 	@:typescript public function forward():Void {
 		if (historyAt < 0 || historyAt >= history.length - 1) return;
+		var prev = history[historyAt];
 		historyAt++;
 		lastCrash = null;
-		startNavigation(history[historyAt]);
+		traverseHistory(prev, history[historyAt]);
+	}
+
+	function traverseHistory(prev:HistoryEntry, next:HistoryEntry):Void {
+		if (prev != null && next.url == prev.url && activeProc != null && !activeProc.dead && activePageId > 0 && next.frames != null) {
+			for (k => u in next.frames) {
+				if (prev.frames == null || prev.frames.get(k) != u) {
+					activeProc.send(Protocol.cmdFrameNav(activePageId, k, u));
+				}
+			}
+			notifyUpdate();
+			return;
+		}
+		startNavigation(next.url);
 	}
 
 	@:typescript public function setJsEnabled(on:Bool):Void {
@@ -672,6 +692,20 @@ class TabSession {
 				if (activeProc == proc && activePageId == pageId) {
 					linkNav.user = acted();
 					if (newTab && onNewTab != null) onNewTab(linkUrl) else follow(linkUrl, linkNav);
+				}
+			},
+			onFrameNav: (key, url, prev) -> {
+				if (destroying || key == "" || url == "") return;
+				if (activeProc == proc && activePageId == pageId && historyAt >= 0 && history[historyAt].url == curUrl) {
+					var cur = history[historyAt];
+					if (cur.frames == null) cur.frames = [key => prev] else if (!cur.frames.exists(key)) cur.frames.set(key, prev);
+					var next = new Map<String, String>();
+					for (k => v in cur.frames) next.set(k, v);
+					next.set(key, url);
+					history.splice(historyAt + 1, history.length);
+					history.push({url: curUrl, frames: next});
+					historyAt = history.length - 1;
+					notifyUpdate();
 				}
 			},
 			onFind: (active, total) -> {
@@ -951,7 +985,7 @@ class TabSession {
 		if (msg.url != null && msg.url != "") {
 			if (msg.url != curUrl) hostChanged = true;
 			// (where a redirect led: what back and forward return to, not a form's action)
-			if (historyAt >= 0 && history[historyAt] == curUrl) history[historyAt] = msg.url;
+			if (historyAt >= 0 && history[historyAt].url == curUrl) history[historyAt].url = msg.url;
 			curUrl = msg.url;
 			updateRetainedTopSite(SiteStore.topSiteOf(curUrl));
 		}

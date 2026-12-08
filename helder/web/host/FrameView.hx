@@ -42,18 +42,36 @@ class FrameView extends ReplacedContent {
 	}
 
 	function buildPage(d:Document):Page {
+		applyFrameMargins(d);
 		var opts = makeOptions(element, d);
 		// Keep iframe background transparent by default so parent backdrop shows through
 		// unless the iframe document's own root/body specifies a background.
 		opts.background = 0;
 		var p = Page.html(at[2] > 0 ? at[2] : 300, at[3] > 0 ? at[3] : 150, d, opts);
+		p.browsing = true;
+		p.frameScrolling = scrollingMode(element);
 		// (a link in it: its own document's, or its target's)
 		p.onLink = (url, a) -> {
-			var target = a?.getAttribute("target")?.toLowerCase() ?? "";
+			var target = a == null ? "" : (a.getAttribute("target") ?? "");
+			if (target == "") target = d.baseTarget();
+			var low = target.toLowerCase();
 			#if helder.eval
-			if (target == "" || target == "_self") return helder.js.dom.Iframes.follow(element, url);
+			if (low == "" || low == "_self") return helder.js.dom.Iframes.follow(element, url);
+			if (low == "_parent") {
+				var pw = helder.js.dom.Iframes.windowOf(element.ownerDocument);
+				if (pw != null) return helder.js.dom.Iframes.follow(pw.element, url);
+			} else if (low != "_top" && low != "_blank") {
+				var named = helder.js.dom.Iframes.findNamed(target, helder.js.dom.Iframes.windowOf(d));
+				if (named != null) return helder.js.dom.Iframes.follow(named.element, url);
+			}
 			#end
-			var parent = Page.of(element.ownerDocument);
+			var topDoc = element.ownerDocument;
+			while (true) {
+				var parentFv = ofDocument(topDoc);
+				if (parentFv == null) break;
+				topDoc = parentFv.element.ownerDocument;
+			}
+			var parent = Page.of(topDoc);
 			if (parent != null && parent.onLink != null) parent.onLink(url, a);
 		};
 		p.sizing = size;
@@ -79,6 +97,7 @@ class FrameView extends ReplacedContent {
 			if (onWake != null) onWake();
 			return;
 		}
+		disposeOwner(doc);
 		try @:privateAccess child.view.releaseLayout() catch (_:Dynamic) {}
 		try child.dispose() catch (_:Dynamic) {}
 		doc = d;
@@ -106,7 +125,33 @@ class FrameView extends ReplacedContent {
 		return null;
 	}
 
+	function applyFrameMargins(d:Document) {
+		d.frameMarginWidth = element.getAttribute("marginwidth");
+		d.frameMarginHeight = element.getAttribute("marginheight");
+	}
+
+	static function scrollingMode(el:Element):Null<String> {
+		var sc = StringTools.trim(el.getAttribute("scrolling") ?? "").toLowerCase();
+		return switch sc {
+			case "no" | "n" | "off": "no";
+			case "yes" | "y" | "on": "yes";
+			case _: null;
+		}
+	}
+
+	public static function syncAttributes(el:Element):Void {
+		var fv = byElement.get(el);
+		if (fv == null) return;
+		fv.applyFrameMargins(fv.doc);
+		fv.child.frameScrolling = scrollingMode(el);
+		@:privateAccess fv.child.view.recascade(fv.child.view.cascade);
+		Mount.relayout(fv.child);
+		fv.repaint();
+		if (fv.onWake != null) fv.onWake();
+	}
+
 	public function dispose():Void {
+		disposeOwner(doc);
 		if (byElement.get(element) == this) byElement.remove(element);
 		active.remove(this);
 		if (ReplacedContent.of(element) == this) {
@@ -154,6 +199,7 @@ class FrameView extends ReplacedContent {
 	public static function disposeOwner(ownerDoc:Document):Void {
 		var i = active.length;
 		while (--i >= 0) {
+			if (i >= active.length) continue;
 			var fv = active[i];
 			if (fv.element.ownerDocument == ownerDoc) fv.dispose();
 		}
@@ -325,6 +371,7 @@ class FrameView extends ReplacedContent {
 		return child.cursor;
 
 	override public function wheel(x:Float, y:Float, dx:Float, dy:Float, eased:Bool, mods:Int, phase:Int, momentum:Int):Bool {
+		if (child.frameScrolling == "no") return false;
 		var pt = toLocal(x, y);
 		var dh = @:privateAccess child.docHeight;
 		var dw = @:privateAccess child.docWidth;

@@ -69,6 +69,9 @@ class Document extends Node {
 	var selection:Null<Selection> = null;
 	// (its Web Animations / CSS Animations / CSS Transitions state: helder.js.dom.Animations)
 	@:noCompletion public var animations:Null<Dynamic> = null;
+	// (container <frame>/<iframe> marginwidth/marginheight attributes, inherited by <body> hints, HTML §15.3.2)
+	@:noCompletion public var frameMarginWidth:Null<String> = null;
+	@:noCompletion public var frameMarginHeight:Null<String> = null;
 	// (what shows it sets its own selection into the document's (a pointer's drag): Selection's, once made)
 	@:noCompletion public var selecting:Null<(Null<Node>, Int, Null<Node>, Int) -> Void> = null;
 	// (a script's document, made before its window: the first window shows it, Page takes it)
@@ -580,6 +583,23 @@ class Document extends Node {
 			}
 		}
 		return fallback;
+	}
+
+	// the document's default browsing-context target (HTML 4.2.3: first HTML <base target>, else "")
+	public function baseTarget():String {
+		if (!based) return "";
+		var n = firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var e:Element = cast n;
+				if (e.isHTML(Tags.BASE)) {
+					var t = e.getAttribute("target");
+					if (t != null) return t;
+				}
+			}
+			n = Node.following(n, this);
+		}
+		return "";
 	}
 
 	public function createElement(localName:String):Element {

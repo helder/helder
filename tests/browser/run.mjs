@@ -279,6 +279,7 @@ function spawnContentProbe(initialUrl, label) {
 	let stdoutBuf = "";
 	let stderrBuf = "";
 	const frames = [];
+	const frameNavs = [];
 	let loadDoneCount = 0;
 	let loadErrors = 0;
 	let icon = "";
@@ -314,6 +315,8 @@ function spawnContentProbe(initialUrl, label) {
 			} else if (msg.t === "frame") {
 				frames.push({ at: performance.now(), seq: msg.seq, sy: msg.sy ?? 0, dh: msg.dh ?? 0 });
 				send({ t: "ack", pid: 1, seq: msg.seq });
+			} else if (msg.t === "frame_nav") {
+				frameNavs.push(msg);
 			} else if (msg.t === "state" && msg.loading === false) {
 				loadDoneCount++;
 				loadErrors = msg.errs ?? 0;
@@ -375,6 +378,7 @@ function spawnContentProbe(initialUrl, label) {
 	return {
 		proc,
 		frames,
+		frameNavs,
 		send,
 		navigate,
 		evalJson,
@@ -941,6 +945,87 @@ async function runGoldenSiteGate(baseUrl) {
 		assert(settledRssMb < 360, `Cross-site settled RSS exceeded 360 MB: ${settledRssMb} MB (${rssTrail.join(", ")})`);
 		assert(revisitDeltaMb <= 30, `Cross-site revisit RSS leaked +${revisitDeltaMb} MB (${formsRssMb} -> ${settledRssMb} MB)`);
 		console.log(`    PASS cross-site RSS ceiling (peak=${peakRssMb}MB, settled=${settledRssMb}MB, revisitDelta=${revisitDeltaMb >= 0 ? "+" : ""}${revisitDeltaMb}MB, trail=[${rssTrail.join(", ")}])`);
+
+		// ---- Nested Frameset & Targeted Frame Navigation ----
+		{
+			probe.frameNavs.length = 0;
+			const nav = await probe.navigate(`${baseUrl}/golden/frameset`);
+			assert(nav.errors === 0, `[Frameset] JS errors: ${nav.errors}`);
+			await sleep(150);
+
+			const fsInfo = await probe.evalJson(`(() => {
+				const r = el => {
+					const b = el.getBoundingClientRect();
+					return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)];
+				};
+				const fs = document.querySelectorAll("frame");
+				const nf = document.getElementById("nf");
+				return {
+					count: frames.length,
+					corner: r(fs[0]),
+					top: r(fs[1]),
+					main: r(fs[2]),
+					nf: nf ? r(nf) : [0, 0, 0, 0],
+					mainUrl: frames.main ? frames.main.document.URL : ""
+				};
+			})()`);
+
+			assert(fsInfo.count === 3, `[Frameset] expected 3 frames, got ${fsInfo.count}`);
+			assert(JSON.stringify(fsInfo.corner) === "[0,0,100,70]", `[Frameset] corner rect mismatch: ${JSON.stringify(fsInfo.corner)}`);
+			assert(JSON.stringify(fsInfo.top) === "[106,0,1134,70]", `[Frameset] top rect mismatch: ${JSON.stringify(fsInfo.top)}`);
+			assert(JSON.stringify(fsInfo.main) === "[0,76,1240,660]", `[Frameset] main rect mismatch: ${JSON.stringify(fsInfo.main)}`);
+			assert(fsInfo.nf[2] === 0 && fsInfo.nf[3] === 0, `[Frameset] <noframes> should not render: ${JSON.stringify(fsInfo.nf)}`);
+			assert(fsInfo.mainUrl.endsWith("/golden/fs/a.html"), `[Frameset] initial main URL mismatch: ${fsInfo.mainUrl}`);
+
+			const shotA = await probe.screenshot();
+			const cornerPx = sampleCssPixel(shotA, 50, 35, 2.0);
+			const borderPx = sampleCssPixel(shotA, 103, 35, 2.0);
+			const mainAPx = sampleCssPixel(shotA, 200, 150, 2.0);
+			assert(rgbClose(cornerPx, [30, 58, 138], 18), `[Frameset] corner pixel mismatch: rgba(${cornerPx.join(",")})`);
+			assert(rgbClose(borderPx, [208, 208, 208], 18), `[Frameset] border pixel mismatch: rgba(${borderPx.join(",")})`);
+			assert(rgbClose(mainAPx, [21, 128, 61], 18), `[Frameset] main A pixel mismatch: rgba(${mainAPx.join(",")})`);
+
+			// Click <a href="b.html" target="main"> inside top frame
+			probe.send({ t: "pdown", pid: 1, x: 140, y: 35, b: 1, m: 0 });
+			probe.send({ t: "pup", pid: 1, x: 140, y: 35, b: 1 });
+			const t0 = performance.now();
+			while (probe.frameNavs.length === 0 && performance.now() - t0 < 5000) await sleep(20);
+			assert(probe.frameNavs.length >= 1, `[Frameset] clicking target="main" link did not emit frame_nav`);
+			const navEvt = probe.frameNavs[0];
+			assert(navEvt.url.endsWith("/golden/fs/b.html") && navEvt.prev.endsWith("/golden/fs/a.html"),
+				`[Frameset] unexpected frame_nav: ${JSON.stringify(navEvt)}`);
+
+			let mainUrlB = "";
+			const t1 = performance.now();
+			while (performance.now() - t1 < 5000) {
+				mainUrlB = await probe.evalJson(`frames.main.document.URL`);
+				if (mainUrlB.endsWith("/golden/fs/b.html")) break;
+				await sleep(25);
+			}
+			assert(mainUrlB.endsWith("/golden/fs/b.html"), `[Frameset] main frame did not load b.html: ${mainUrlB}`);
+			const topPath = await probe.evalJson(`location.pathname`);
+			assert(topPath === "/golden/frameset", `[Frameset] top location changed unexpectedly: ${topPath}`);
+			await sleep(120);
+
+			const shotB = await probe.screenshot();
+			const mainBPx = sampleCssPixel(shotB, 200, 150, 2.0);
+			assert(rgbClose(mainBPx, [185, 28, 28], 18), `[Frameset] main B pixel mismatch: rgba(${mainBPx.join(",")})`);
+
+			// Traverse subframe history Back via frame_nav command
+			probe.send({ t: "frame_nav", pid: 1, key: navEvt.key, url: navEvt.prev });
+			let mainUrlBack = "";
+			const t2 = performance.now();
+			while (performance.now() - t2 < 5000) {
+				mainUrlBack = await probe.evalJson(`frames.main.document.URL`);
+				if (mainUrlBack.endsWith("/golden/fs/a.html")) break;
+				await sleep(25);
+			}
+			assert(mainUrlBack.endsWith("/golden/fs/a.html"), `[Frameset] frame_nav Back did not restore a.html: ${mainUrlBack}`);
+
+			const rss = recordRss("frameset");
+			assert(rss < 360, `[Frameset] RSS exceeded 360 MB: ${rss} MB`);
+			console.log(`    PASS frameset (load=${nav.loadMs}ms, rects=ok, target=main ok, back=ok, RSS=${rss}MB)`);
+		}
 	} finally {
 		probe.close();
 	}

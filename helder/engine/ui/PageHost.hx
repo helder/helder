@@ -44,8 +44,8 @@ class PageHost implements DocumentHost {
 	public function focusMoved(was:Null<helder.engine.dom.Element>, now:Null<helder.engine.dom.Element>, visible:Bool)
 		page.focusMoved(was, now, visible);
 
-	public function navigate(url:String)
-		page.navigate(url);
+	public function navigate(url:String, ?source:helder.engine.dom.Element)
+		page.navigate(url, source);
 
 	// (its boxes; laid out before the document last changed, a change not yet laid out: shown, as it will be)
 	public function rendered(el:helder.engine.dom.Element):Bool

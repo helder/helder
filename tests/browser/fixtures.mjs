@@ -736,6 +736,19 @@ export function createFixtureRoutes() {
 		["/golden/docs", buildDocsHtml()],
 		["/golden/media", buildMediaHtml()],
 		["/golden/forms", buildFormsHtml()],
+		["/golden/frameset", `<html><head><title>Frameset Gate</title></head>
+<frameset rows="70,*">
+  <frameset cols="100,*">
+    <frame name="corner" src="/golden/fs/corner.html" marginwidth="0" marginheight="0" scrolling="no">
+    <frame name="top" src="/golden/fs/top.html" marginwidth="0" marginheight="0" scrolling="no">
+  </frameset>
+  <frame name="main" src="/golden/fs/a.html" marginwidth="0" marginheight="0">
+  <noframes><p id="nf">No frames</p></noframes>
+</frameset></html>`],
+		["/golden/fs/corner.html", `<html><body style="background:#1e3a8a;color:#fff">Corner</body></html>`],
+		["/golden/fs/top.html", `<html><body style="background:#111827"><a href="b.html" target="main" style="display:block;width:240px;height:70px;color:#fff">Load B</a></body></html>`],
+		["/golden/fs/a.html", `<html><body style="background:#15803d;color:#fff">Frame A</body></html>`],
+		["/golden/fs/b.html", `<html><body style="background:#b91c1c;color:#fff">Frame B</body></html>`],
 		["/images", `<!doctype html><title>Images</title>
 <link rel="icon" href="/dark.png" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/light.png" media="(prefers-color-scheme: light)">

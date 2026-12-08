@@ -61,6 +61,7 @@ typedef CmdClose = {t:String, pid:Int}
 typedef CmdVis = {t:String, pid:Int, on:Bool}
 // (nav: the number of the Navigation kept for it, asked for with by its net_req)
 typedef CmdNav = {t:String, pid:Int, url:String, ?storageDir:String, ?nav:Int}
+typedef CmdFrameNav = {t:String, pid:Int, key:String, url:String}
 typedef CmdReload = {t:String, pid:Int}
 typedef CmdStop = {t:String, pid:Int}
 typedef CmdJs = {t:String, pid:Int, on:Bool}
@@ -105,6 +106,7 @@ typedef EvtState = {
 }
 // (from: the URL of the document it is in; body: a form's POST, base64)
 typedef EvtLink = {t:String, pid:Int, url:String, ?newTab:Bool, ?from:String, ?body:String, ?ct:String}
+typedef EvtFrameNav = {t:String, pid:Int, key:String, url:String, prev:String}
 typedef EvtFind = {t:String, pid:Int, active:Int, total:Int}
 typedef EvtDownload = {t:String, pid:Int, url:String, filename:String, mime:String}
 typedef EvtErr = {t:String, pid:Int, msg:String}
@@ -170,6 +172,10 @@ class Protocol {
 		var msg:CmdNav = {t: "nav", pid: pid, url: url, nav: nav};
 		if (storageDir != null && storageDir != "") msg.storageDir = storageDir;
 		return msg;
+	}
+
+	public static inline function cmdFrameNav(pid:Int, key:String, url:String):CmdFrameNav {
+		return {t: "frame_nav", pid: pid, key: key, url: url};
 	}
 
 	public static inline function cmdReload(pid:Int):CmdReload {
@@ -314,6 +320,10 @@ class Protocol {
 
 	public static inline function evtLink(pid:Int, url:String, newTab:Bool = false, from:String = "", ?body:Bytes, ct:String = ""):EvtLink {
 		return {t: "link", pid: pid, url: url, newTab: newTab, from: from, body: body == null ? null : Base64.encode(body), ct: ct};
+	}
+
+	public static inline function evtFrameNav(pid:Int, key:String, url:String, prev:String):EvtFrameNav {
+		return {t: "frame_nav", pid: pid, key: key, url: url, prev: prev};
 	}
 
 	public static inline function evtFind(pid:Int, active:Int, total:Int):EvtFind {

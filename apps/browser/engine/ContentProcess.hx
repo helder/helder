@@ -309,15 +309,19 @@ class ContentProcess {
 		#end
 	}
 
-	function optionsForIframe(el:Element, doc:Document):DocumentViewOptions {
-		var owner = el.ownerDocument;
-		var ps:Null<PageSlot> = null;
-		for (p in pages) {
-			if (p.page.document == owner) {
-				ps = p;
-				break;
-			}
+	function pageSlotOf(doc:Null<Document>):Null<PageSlot> {
+		var cur = doc;
+		while (cur != null) {
+			for (p in pages) if (p.page.document == cur) return p;
+			var fv = FrameView.ofDocument(cur);
+			if (fv == null) break;
+			cur = fv.element.ownerDocument;
 		}
+		return null;
+	}
+
+	function optionsForIframe(el:Element, doc:Document):DocumentViewOptions {
+		var ps = pageSlotOf(el.ownerDocument);
 		if (ps == null) {
 			return {url: doc.baseUrl(), background: 0};
 		}
@@ -363,6 +367,14 @@ class ContentProcess {
 		#if helder.eval
 		Iframes.onDocument = (el, doc) -> FrameView.notifyDocument(el, doc, optionsForIframe, () -> wake());
 		Iframes.onDisconnected = el -> FrameView.detach(el);
+		Iframes.onAttributes = el -> FrameView.syncAttributes(el);
+		Iframes.onNavigate = (el, url, prev) -> {
+			var ps = pageSlotOf(el.ownerDocument);
+			if (ps != null) {
+				var key = Iframes.keyOf(el);
+				if (key != "") emit(Protocol.evtFrameNav(ps.id, key, url, prev));
+			}
+		};
 		Iframes.fetch = frameLater;
 		#end
 		MediaController.onWake = () -> wake();
@@ -634,6 +646,20 @@ class ContentProcess {
 					ps.nav = cmd.nav ?? 0;
 					startLoad(ps, u, false);
 				}
+			case "frame_nav":
+				var ps = pages.get(cmd.pid ?? 0);
+				var key:String = cmd.key ?? "";
+				var u:String = cmd.url ?? "";
+				if (ps != null && key != "" && u != "") {
+					#if helder.eval
+					var el = Iframes.byKey(ps.page.document, key);
+					if (el != null) {
+						Iframes.navigateSilent(el, u);
+						ps.dirty = true;
+						wake();
+					}
+					#end
+				}
 			case "reload":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
@@ -878,13 +904,18 @@ class ContentProcess {
 		page.document.getSelection();
 		#if helder.eval helder.js.dom.Editing.attachKeyboard(page.document); #end
 		page.onLink = (url, a) -> {
+			// (a script's, run where there are scripts: never an address, which would be searched for)
+			if (url.toLowerCase().startsWith("javascript:")) return;
 			if (a != null && a.hasAttribute("download")) {
 				var dlName = a.getAttribute("download") ?? "";
 				emit(Protocol.evtDownload(ps.id, url, dlName, ""));
 				return;
 			}
-			var newTab = a != null && ((ps.lastDownMods & 10) != 0 || a.getAttribute("target") == "_blank");
-			emit(Protocol.evtLink(ps.id, url, newTab, ps.page.document.url));
+			var effTarget = a == null ? "" : ((a.getAttribute("target") ?? "") != "" ? a.getAttribute("target") : (a.ownerDocument?.baseTarget() ?? ""));
+			var lowTarget = effTarget.toLowerCase();
+			var newTab = a != null && ((ps.lastDownMods & 10) != 0 || lowTarget == "_blank"
+				|| (lowTarget != "" && lowTarget != "_self" && lowTarget != "_parent" && lowTarget != "_top"));
+			emit(Protocol.evtLink(ps.id, url, newTab, a?.ownerDocument?.url ?? ps.page.document.url));
 		};
 		pages.set(pid, ps);
 
@@ -936,7 +967,6 @@ class ContentProcess {
 		ps.iframeIds.clear();
 		ps.cachedIframes.resize(0);
 		ps.iframeDocVer = -1;
-		FrameView.disposeOwner(ps.page.document);
 		ps.stateElDocVer = -1;
 		ps.auxPressedLink = null;
 		ps.findQuery = "";
@@ -1886,8 +1916,11 @@ class ContentProcess {
 		helder.app.ui.PageAgent.pageContentLoaded(ps.page);
 		#end
 		yieldToUi();
-		// (its frames load first)
-		for (t in ps.frames.copy()) try t.await() catch (e:CancellationException) throw e catch (_:Dynamic) {}
+		// (its frames load first, those in them too: as deep as frames go, one that keeps loading itself not waited for)
+		for (_ in 0...16) {
+			if (ps.frames.length == 0 || gen != ps.loadGen) break;
+			for (t in ps.frames.copy()) try t.await() catch (e:CancellationException) throw e catch (_:Dynamic) {}
+		}
 		if (gen != ps.loadGen) return;
 		ps.activeScript = base + "#load";
 		doc.ready("complete");
@@ -2147,7 +2180,7 @@ class ContentProcess {
 		var n:Null<helder.engine.dom.Node> = hit.node;
 		var el:Null<Element> = n.nodeType == helder.engine.dom.Node.ELEMENT_NODE ? cast n : n.parentElement;
 		while (el != null) {
-			if (el.localName == "a" && el.hasAttribute("href")) return el;
+			if ((el.localName == "a" || el.localName == "area") && el.hasAttribute("href")) return el;
 			el = el.parentElement;
 		}
 		return null;
@@ -2157,28 +2190,35 @@ class ContentProcess {
 		var ownerDoc = form.ownerDocument;
 		if (ownerDoc == null) return;
 		var frameView = FrameView.ofDocument(ownerDoc);
-		var topDoc = frameView != null ? frameView.element.ownerDocument : ownerDoc;
-		var ps:Null<PageSlot> = null;
-		for (slot in pages) {
-			if (slot.page.document == topDoc) {
-				ps = slot;
-				break;
-			}
-		}
+		var ps = pageSlotOf(ownerDoc);
 		if (ps == null) return;
 
-		var sent = Submission.of(form, submitter, ps.currentUrl);
+		var sent = Submission.of(form, submitter, ownerDoc.baseUrl() != "" ? ownerDoc.baseUrl() : ps.currentUrl);
 		if (sent == null) return;
 		var from = ownerDoc.url.startsWith("http") ? ownerDoc.url : ps.page.document.url;
-		var target = sent.target, url = sent.url;
-		if (frameView == null || target == "_top" || target == "_parent" || target == "_blank") {
-			emit(Protocol.evtLink(ps.id, url, target == "_blank" && sent.body == null, from, sent.body, sent.contentType));
+		var target = sent.target;
+		if (target == "") target = ownerDoc.baseTarget();
+		var lowTarget = target.toLowerCase(), url = sent.url;
+		var targetView:Null<FrameView> = null;
+		if (lowTarget == "" || lowTarget == "_self") {
+			targetView = frameView;
+		} else if (lowTarget == "_parent") {
+			if (frameView != null) targetView = FrameView.ofDocument(frameView.element.ownerDocument);
+		} else if (lowTarget != "_top" && lowTarget != "_blank") {
+			#if helder.eval
+			var named = Iframes.findNamed(target, Iframes.windowOf(ownerDoc));
+			if (named != null) targetView = FrameView.byElement.get(named.element);
+			#end
+		}
+		if (targetView == null) {
+			var openNew = (lowTarget == "_blank" || (lowTarget != "" && lowTarget != "_self" && lowTarget != "_parent" && lowTarget != "_top")) && sent.body == null;
+			emit(Protocol.evtLink(ps.id, url, openNew, from, sent.body, sent.contentType));
 			return;
 		}
 		Async.launch(_ -> {
 			var page = try frameAnswer(ps, sent, from) catch (_:Dynamic) null;
-			if (page == null || !frameView.element.isConnected) return;
-			frameView.loadHtml(page.url, page.html);
+			if (page == null || !targetView.element.isConnected) return;
+			targetView.loadHtml(page.url, page.html);
 			ps.dirty = true;
 			wake();
 		});

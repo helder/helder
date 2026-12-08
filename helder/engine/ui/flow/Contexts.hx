@@ -12,10 +12,12 @@ class Contexts {
 	public var flex:Null<FormattingContext> = null;
 	public var grid:Null<FormattingContext> = null;
 	public var table:Null<FormattingContext> = null;
+	public var frameset:Null<FormattingContext> = null;
 
-	// (grid layout over a flow, set by GridFlow.use; tables', TableFlow.use)
+	// (grid layout over a flow, set by GridFlow.use; tables', TableFlow.use; framesets', FramesetFlow.use)
 	@:allow(helder.engine.ui.flow) static var grids:Null<BlockFlow->FormattingContext> = null;
 	@:allow(helder.engine.ui.flow) static var tables:Null<BlockFlow->FormattingContext> = null;
+	@:allow(helder.engine.ui.flow) static var framesets:Null<BlockFlow->FormattingContext> = null;
 
 	public function new(flow:FormattingContext)
 		this.flow = flow;
@@ -26,6 +28,7 @@ class Contexts {
 		c.table = new TableFlow(flow);
 		c.flex = new FlexFlow(flow);
 		c.grid = new GridFlow(flow);
+		c.frameset = new FramesetFlow(flow);
 		return c;
 	}
 
@@ -48,6 +51,9 @@ class Contexts {
 		note(inner == BoxStyle.FLEX ? "flex: not in the slice yet, laid out as flow" : "tables: not in the slice yet, laid out as flow");
 		return flow;
 	}
+
+	public function framesetContext():Null<FormattingContext>
+		return frameset ?? (frameset = framesets != null && Std.isOfType(flow, BlockFlow) ? framesets(cast flow) : null);
 
 	function gridOf():FormattingContext {
 		if (grids == null || !Std.isOfType(flow, BlockFlow)) throw "display: grid, but grid layout is not linked (GridFlow.use)";

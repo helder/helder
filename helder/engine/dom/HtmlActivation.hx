@@ -30,6 +30,8 @@ class HtmlActivation implements Behaviours {
 
 	// Opt-in link navigation hook (wired by helder.js.dom.Locations so closed-world builds stay lean).
 	public static var followLink:Null<Element->Void> = null;
+	// (the link it followed last: what shows a document it doesn't know, one without scripts, follows its own)
+	public static var followed:Null<Element> = null;
 
 	public static function use()
 		if (Element.behaviours == null) Element.behaviours = new HtmlActivation();

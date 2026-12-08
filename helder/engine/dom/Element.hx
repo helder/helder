@@ -205,7 +205,7 @@ class Element extends Node {
 		if (localName == "style") nodeFlags = Node.FLAG_SHEET;
 		else if (localName == "link") nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
 		else if (localName == "slot") nodeFlags = Node.FLAG_SLOT;
-		else if (localName == "iframe" || localName == "script" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;
+		else if (localName == "iframe" || localName == "frame" || localName == "script" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;
 		else if (ns == HTML) switch localName {
 			case "input" | "textarea" | "select" | "button" | "progress" | "meter" | "details":
 				nodeFlags = Node.FLAG_CONTROL;

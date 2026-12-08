@@ -50,6 +50,8 @@ class Box {
 	public var svg(get, set):Null<helder.engine.ui.svg.Svg>;
 	// a table box's grid as laid out (its columns, rows, collapsed borders)
 	public var table(get, set):Null<TableGrid>;
+	// a frameset box's laid-out grid (FramesetFlow.FramesetGrid)
+	public var frameset(get, set):Null<{}>;
 	// (a cell's borders in the collapsing model as laid out, its share of each line: what its padding box is
 	// inside; null: its style's)
 	public var cellBorders(get, set):Null<Array<Float>>;
@@ -103,6 +105,8 @@ class Box {
 	public static inline var COMPOSITED = 131072;
 	// (an HTML button's: as wide as its content in a block's flow, its content in the middle of its height, HTML §15.5.2)
 	public static inline var BUTTON = 262144;
+	// (an HTML frameset's container box: laid out by FramesetFlow, dividers painted by BoxPainter.framesetBorders)
+	public static inline var FRAMESET = 524288;
 
 	public inline function markerPseudo():Bool
 		return pseudo == "marker" || pseudo == "before::marker" || pseudo == "after::marker";
@@ -308,6 +312,12 @@ class Box {
 
 	inline function set_table(v:Null<TableGrid>):Null<TableGrid>
 		return extra == null && v == null ? v : own().table = v;
+
+	inline function get_frameset():Null<{}>
+		return extra == null ? null : extra.frameset;
+
+	inline function set_frameset(v:Null<{}>):Null<{}>
+		return extra == null && v == null ? v : own().frameset = v;
 
 	inline function get_firstLineColor():Int
 		return extra == null ? 0 : extra.firstLineColor;
@@ -623,6 +633,7 @@ private class BoxExtra {
 	public var svg:Null<helder.engine.ui.svg.Svg> = null;
 	public var content:Null<ReplacedContent> = null;
 	public var table:Null<TableGrid> = null;
+	public var frameset:Null<{}> = null;
 	public var cellBorders:Null<Array<Float>> = null;
 	public var firstLineColor = 0;
 	public var firstLine:Null<BoxStyle> = null;
@@ -646,6 +657,7 @@ private class BoxExtra {
 			content = null;
 		}
 		table = null;
+		frameset = null;
 		cellBorders = null;
 		firstLineColor = 0;
 		firstLine = null;

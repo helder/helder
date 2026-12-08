@@ -41,14 +41,23 @@ class Iframes {
 	public static var made:Null<(FrameWindow, JsDom) -> Void> = null;
 	// (a frame's customElements: CustomElements)
 	public static var elements:Null<FrameWindow->Dynamic> = null;
-	// (same-origin iframe view notifications: FrameView)
+	// (same-origin iframe/frame view notifications: FrameView)
 	public static var onDocument:Null<(Element, Document) -> Void> = null;
 	public static var onDisconnected:Null<Element -> Void> = null;
+	public static var onAttributes:Null<Element -> Void> = null;
+	// (a link followed in a frame, for the history of what shows the page: the element, its new URL, the one before)
+	public static var onNavigate:Null<(Element, String, String) -> Void> = null;
+
+	public static inline function isFrame(e:Element):Bool
+		return e.isHTML(Tags.IFRAME) || e.isHTML(Tags.FRAME);
 
 	public static function documentOf(el:Element):Null<Document> {
 		var w = windows.get(el);
 		return w == null || w.foreign ? null : w.document;
 	}
+
+	public static function windowOf(doc:Document):Null<FrameWindow>
+		return Std.isOfType(doc.defaultView, FrameWindow) ? cast doc.defaultView : null;
 
 	public static function loadHtml(el:Element, url:String, html:String):Void {
 		var w = windows.get(el);
@@ -59,6 +68,108 @@ class Iframes {
 	public static function follow(el:Element, href:String) {
 		var w = windows.get(el);
 		if (w != null && !w.foreign) Locations.follow(w.place, href);
+	}
+
+	// back and forward: no link's, so not told to onNavigate
+	public static function navigateSilent(el:Element, url:String):Void {
+		var w = windows.get(el);
+		if (w != null) navigate(w, url);
+	}
+
+	// a link followed in a frame (a script's navigations, an ad's, are no step of the history)
+	public static function link(w:FrameWindow, url:Url, source:Element):Void {
+		var from = w.place.url(), same = url.fragment != null && url.href(true) == from.href(true);
+		if (!w.closed && !w.initial && !same && url.scheme != "javascript" && url.href() != from.href() && onNavigate != null)
+			onNavigate(w.element, url.href(), w.document.url);
+		Locations.navigatePlace(w.place, url, from, false, source);
+	}
+
+	// HTML 7.1.5: find a non-closed nested browsing context by name (active subtree first, then top tree order)
+	public static function findNamed(name:String, ?from:FrameWindow):Null<FrameWindow> {
+		if (name == "") return null;
+		if (from != null) {
+			var sub = searchNamed(from, name);
+			if (sub != null) return sub;
+		}
+		return searchNamed(Dom.window, name);
+	}
+
+	static function searchNamed(root:Window, name:String):Null<FrameWindow> {
+		for (c in children(root)) {
+			if (!c.closed && frameName(c) == name) return c;
+			var sub = searchNamed(c, name);
+			if (sub != null) return sub;
+		}
+		return null;
+	}
+
+	static function frameName(w:FrameWindow):String {
+		if (w.script != null) {
+			var g:JsObject = w.script;
+			var v:Dynamic = g.getOwn("name");
+			if (Std.isOfType(v, String)) return cast v;
+		}
+		return w.element.getAttribute("name") ?? "";
+	}
+
+	// deterministic slash-separated tree-order index path of a frame from the top document
+	public static function keyOf(el:Element):String {
+		var parts:Array<String> = [];
+		var cur:Null<Element> = el;
+		while (cur != null) {
+			var doc = cur.ownerDocument;
+			if (doc == null) break;
+			var idx = 0, found = -1;
+			var n = doc.firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE) {
+					var e:Element = cast n;
+					if (isFrame(e)) {
+						if (e == cur) {
+							found = idx;
+							break;
+						}
+						idx++;
+					}
+				}
+				n = Node.following(n, doc);
+			}
+			if (found < 0) return "";
+			parts.unshift(Std.string(found));
+			var pw = windowOf(doc);
+			cur = pw == null ? null : pw.element;
+		}
+		return parts.join("/");
+	}
+
+	public static function byKey(doc:Document, key:String):Null<Element> {
+		if (key == "") return null;
+		var segs = key.split("/");
+		var curDoc:Null<Document> = doc;
+		var el:Null<Element> = null;
+		for (s in segs) {
+			var want = Std.parseInt(s);
+			if (want == null || want < 0 || curDoc == null) return null;
+			var idx = 0;
+			el = null;
+			var n = curDoc.firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE) {
+					var e:Element = cast n;
+					if (isFrame(e)) {
+						if (idx == want) {
+							el = e;
+							break;
+						}
+						idx++;
+					}
+				}
+				n = Node.following(n, curDoc);
+			}
+			if (el == null) return null;
+			curDoc = documentOf(el);
+		}
+		return el;
 	}
 
 	static inline var DEPTH = 16;
@@ -73,12 +184,14 @@ class Iframes {
 		Dom.adopted = adopted;
 		Nodes.writing = writing;
 		Nodes.written = written;
-		var p = proto("HTMLIFrameElement");
-		attr(p, "contentWindow", t -> wrap(windows.get(self(t, Element))));
-		attr(p, "contentDocument", t -> {
-			var w = windows.get(self(t, Element));
-			return w == null || w.foreign ? null : wrap(w.document);
-		});
+		for (name in ["HTMLIFrameElement", "HTMLFrameElement"]) {
+			var p = proto(name);
+			attr(p, "contentWindow", t -> wrap(windows.get(self(t, Element))));
+			attr(p, "contentDocument", t -> {
+				var w = windows.get(self(t, Element));
+				return w == null || w.foreign ? null : wrap(w.document);
+			});
+		}
 		register(x -> if (!Std.isOfType(x, FrameWindow)) null else {
 			var w:FrameWindow = cast x;
 			w.foreign ? w.remote ?? (w.remote = remote(w)) : w.script ?? global(w);
@@ -94,7 +207,7 @@ class Iframes {
 		describe(Dom.global, Dom.window);
 		// (its frames load before its load event: the window's first listener)
 		Dom.window.listen("load", _ -> flush(), doc, {once: true});
-		Node.eachShadowIncluding(doc, e -> if (e.isHTML(Tags.IFRAME)) connected(e));
+		Node.eachShadowIncluding(doc, e -> if (isFrame(e)) connected(e));
 	}
 
 	public static function connected(el:Element, atOnce = false) {
@@ -113,7 +226,8 @@ class Iframes {
 
 	static function isBlank(el:Element):Bool {
 		var src = StringTools.trim(el.getAttribute("src") ?? "");
-		return !el.hasAttribute("srcdoc") && (src == "" || src == "about:blank");
+		var hasSrcdoc = el.isHTML(Tags.IFRAME) && el.hasAttribute("srcdoc");
+		return !hasSrcdoc && (src == "" || src == "about:blank");
 	}
 
 	public static function disconnected(el:Element) {
@@ -128,8 +242,9 @@ class Iframes {
 		if (w == null) return;
 		switch name {
 			case "name": sync(w.parent);
-			case "srcdoc": process(w);
-			case "src": if (!el.hasAttribute("srcdoc")) process(w);
+			case "srcdoc": if (el.isHTML(Tags.IFRAME)) process(w);
+			case "src": if (!el.isHTML(Tags.IFRAME) || !el.hasAttribute("srcdoc")) process(w);
+			case "marginwidth" | "marginheight" | "scrolling": if (onAttributes != null) onAttributes(el);
 			case _:
 		}
 	}
@@ -148,7 +263,7 @@ class Iframes {
 
 	// what the element's attributes say it shows
 	static function process(w:FrameWindow) {
-		var srcdoc = w.element.getAttribute("srcdoc");
+		var srcdoc = w.element.isHTML(Tags.IFRAME) ? w.element.getAttribute("srcdoc") : null;
 		if (srcdoc != null) return load(w, "about:srcdoc", false, done -> done(srcdoc));
 		var src = StringTools.trim(w.element.getAttribute("src") ?? "");
 		var url = src == "" ? null : Url.parse(src, Url.parse(w.element.ownerDocument.baseUrl()));
@@ -244,7 +359,7 @@ class Iframes {
 		if (!w.initial) end(w, was);
 		if (w.script != null) fill(w, w.script);
 		w.initial = false;
-		Node.eachShadowIncluding(doc, e -> if (e.isHTML(Tags.IFRAME)) connected(e));
+		Node.eachShadowIncluding(doc, e -> if (isFrame(e)) connected(e));
 		if (run != null) run(w, true);
 	}
 
@@ -356,7 +471,8 @@ class Iframes {
 	// (in tree order, a shadow tree's left out)
 	static function children(w:Window):Array<FrameWindow> {
 		var doc = Std.isOfType(w, FrameWindow) ? (cast w : FrameWindow).document : Dom.document;
-		var list = doc.getElementsByTagName("iframe");
+		// (a frameset is its document's body)
+		var list = doc.getElementsByTagName(doc.body != null && doc.body.isHTML(Tags.FRAMESET) ? "frame" : "iframe");
 		return [for (i in 0...list.length) {
 			var c = windows.get(list.item(i));
 			if (c != null) c;
@@ -439,12 +555,12 @@ class FrameHooks implements CustomHooks {
 		this.next = next;
 
 	public function connected(el:Element) {
-		if (el.isHTML(Tags.IFRAME)) Iframes.connected(el, true);
+		if (Iframes.isFrame(el)) Iframes.connected(el, true);
 		if (next != null) next.connected(el);
 	}
 
 	public function disconnected(el:Element) {
-		if (el.isHTML(Tags.IFRAME)) Iframes.disconnected(el);
+		if (Iframes.isFrame(el)) Iframes.disconnected(el);
 		if (next != null) next.disconnected(el);
 	}
 
@@ -452,7 +568,7 @@ class FrameHooks implements CustomHooks {
 		if (next != null) next.adopted(el, old, now);
 
 	public function attributeChanged(el:Element, name:String, old:Null<String>, value:Null<String>, namespace:Null<String>) {
-		if (namespace == null && el.isHTML(Tags.IFRAME)) Iframes.changed(el, name);
+		if (namespace == null && Iframes.isFrame(el)) Iframes.changed(el, name);
 		if (next != null) next.attributeChanged(el, name, old, value, namespace);
 	}
 

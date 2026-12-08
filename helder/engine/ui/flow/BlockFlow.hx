@@ -346,6 +346,8 @@ class BlockFlow implements FormattingContext {
 		// percentage height quirk: the first ancestor with a height, the quirks spec §3.5)
 		else if (space.quirks && Math.isNaN(pctBase) && !space.looseHeight && box.kind == Block && s.part != BoxStyle.CELL && !s.absolute)
 			pctBase = space.height;
+		else if (box.parent == null && Math.isNaN(pctBase) && box.first != null && box.first.flags & Box.FRAMESET != 0)
+			pctBase = space.height;
 		if (canReuse && ov == null && s.part != BoxStyle.CELL) {
 			var hitF = reuseResolved(box, key, space, w, pctBase, s, Math.isNaN(floor) && Math.isNaN(Ratio.of(box)));
 			if (hitF >= 0) {

@@ -1004,9 +1004,13 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// the document's a web page's, shown as a browser shows it: its root's or body's overflow the viewport's (hidden: the
 	// user doesn't scroll it, no scrollbar); with scrollbars always shown, theirs takes its width from the layout
 	public var browsing = false;
+	// (container <frame>/<iframe> scrolling attribute override: "no" disables scrolling, "yes" forces scroll)
+	@:noCompletion public var frameScrolling:Null<String> = null;
 
 	// the viewport's overflow on an axis: the root's, else the body's (Overflow 3 §3.3)
 	public function overflow(across:Bool):String {
+		if (frameScrolling == "no") return "hidden";
+		if (frameScrolling == "yes") return "scroll";
 		var root = document.documentElement, body = document.body, styles = view.styles;
 		if (!browsing || root == null || styles == null) return "auto";
 		inline function of(el:Null<Element>):String {
@@ -1089,13 +1093,99 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	function target(el:Null<Element>):Null<Element>
 		return el ?? document.body ?? document.documentElement;
 
-	// (what is under a point of the window: a text position, or an element)
+	// (what is under a point of the window: a text position, or an element; <img usemap> resolves to its hit <area>)
 	function at(x:Float, y:Float):Null<{node:DomNode, offset:Int}> {
 		if (view.order == null) {
 			syncView();
 			if (view.root >= 0) view.paints(scrollY, scrollY + height);
 		}
-		return view.order == null ? null : view.hit(x + scrollX, y + scrollY);
+		var h = view.order == null ? null : view.hit(x + scrollX, y + scrollY);
+		if (h != null && h.node.nodeType == DomNode.ELEMENT_NODE) {
+			var el:Element = cast h.node;
+			if (el.localName == "img" && el.hasAttribute("usemap")) {
+				var area = areaAt(el, x + scrollX, y + scrollY);
+				if (area != null) return {node: area, offset: -1};
+			}
+		}
+		return h;
+	}
+
+	// (HTML image map hit test: <area> in the <map> referenced by img[usemap] containing doc point (dx, dy))
+	function areaAt(img:Element, dx:Float, dy:Float):Null<Element> {
+		var usemap = img.getAttribute("usemap");
+		if (usemap == null || !StringTools.startsWith(usemap, "#")) return null;
+		var mapName = usemap.substr(1);
+		if (mapName == "") return null;
+		var boxes = view.boxesOf(img);
+		if (boxes.length == 0) return null;
+		var fid = view.fragmentOf(boxes[0]);
+		if (fid < 0) return null;
+		var o = view.fragments.absolute(fid), m = boxes[0].style.model();
+		var cw = view.fragments.width(fid);
+		var pl = helder.engine.ui.box.Len.Lens.resolve(m.padding[3], cw, 0);
+		var pt = helder.engine.ui.box.Len.Lens.resolve(m.padding[0], cw, 0);
+		var ix = dx - (o.x + m.border[3] + pl), iy = dy - (o.y + m.border[0] + pt);
+		var maps = document.getElementsByTagName("map");
+		var mapEl:Null<Element> = null;
+		var low = mapName.toLowerCase();
+		for (i in 0...maps.length) {
+			var e = maps.item(i);
+			var n = e.getAttribute("name"), id = e.getAttribute("id");
+			if (n == mapName || id == mapName || (n != null && n.toLowerCase() == low)) {
+				mapEl = e;
+				break;
+			}
+		}
+		if (mapEl == null) return null;
+		var areas = mapEl.getElementsByTagName("area");
+		for (i in 0...areas.length) {
+			var a = areas.item(i);
+			if (!a.hasAttribute("href")) continue;
+			var shape = StringTools.trim((a.getAttribute("shape") ?? "rect").toLowerCase());
+			if (shape == "default") return a;
+			var nums = parseCoords(a.getAttribute("coords"));
+			switch shape {
+				case "" | "rect" | "rectangle" if (nums.length >= 4):
+					var x0 = Math.min(nums[0], nums[2]), x1 = Math.max(nums[0], nums[2]);
+					var y0 = Math.min(nums[1], nums[3]), y1 = Math.max(nums[1], nums[3]);
+					if (ix >= x0 && ix <= x1 && iy >= y0 && iy <= y1) return a;
+				case "circle" | "circ" if (nums.length >= 3):
+					var cx = nums[0], cy = nums[1], r = nums[2];
+					if (r > 0 && (ix - cx) * (ix - cx) + (iy - cy) * (iy - cy) <= r * r) return a;
+				case "poly" | "polygon" if (nums.length >= 6):
+					var pts = Std.int(nums.length / 2), inside = false, j = pts - 1;
+					for (k in 0...pts) {
+						var xi = nums[k * 2], yi = nums[k * 2 + 1];
+						var xj = nums[j * 2], yj = nums[j * 2 + 1];
+						if (((yi > iy) != (yj > iy)) && (ix < (xj - xi) * (iy - yi) / (yj - yi) + xi)) inside = !inside;
+						j = k;
+					}
+					if (inside) return a;
+				case _:
+			}
+		}
+		return null;
+	}
+
+	static function parseCoords(s:Null<String>):Array<Float> {
+		if (s == null) return [];
+		var out:Array<Float> = [], i = 0, n = s.length;
+		while (i < n) {
+			while (i < n) {
+				var c = s.charCodeAt(i);
+				if ((c >= "0".code && c <= "9".code) || c == "-".code || c == "+".code || c == ".".code) break;
+				i++;
+			}
+			if (i >= n) break;
+			var start = i;
+			while (i < n) {
+				var c = s.charCodeAt(i);
+				if ((c >= "0".code && c <= "9".code) || c == "-".code || c == "+".code || c == ".".code) i++ else break;
+			}
+			var v = Std.parseFloat(s.substring(start, i));
+			if (!Math.isNaN(v)) out.push(v);
+		}
+		return out;
 	}
 
 	// (a pointer event and its mouse one: false when either's default was prevented)
@@ -1368,9 +1458,11 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		fire(el ?? over, "up", x, y, button, id, Mouse, 0);
 		// (a click at the nearest element both the press and the release were in)
 		var both = common(el, over);
+		helder.engine.dom.HtmlActivation.followed = null;
 		if (button <= 1 && both != null && DomInput.fire(both, DomInput.pointerAt("click", x, y, button, mods, id, Mouse, 0)) && !dragged) {
+			// (a link the click's dispatch followed is not followed again)
 			var a = link(el);
-			if (a != null && over != null && link(over) == a) follow(a);
+			if (a != null && helder.engine.dom.HtmlActivation.followed != a && over != null && link(over) == a) follow(a);
 			activated(both);
 		}
 		requestFrame();
@@ -1826,8 +1918,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	}
 
 	// (a script's navigation: the host's, as a link followed)
-	@:allow(helder.engine.ui.PageHost) function navigate(url:String)
-		if (onLink != null) onLink(url, null);
+	@:allow(helder.engine.ui.PageHost) function navigate(url:String, ?source:Element)
+		if (onLink != null) onLink(url, source);
 
 	// (the document's selection, a script's, shown: a caret's none)
 	@:allow(helder.engine.ui.PageHost) function showSelection(a:Null<DomNode>, ao:Int, f:Null<DomNode>, fo:Int) {
@@ -1869,10 +1961,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return null;
 	}
 
-	// (the <a href> it is in)
+	// (the <a href> or <area href> it is in)
 	static function link(el:Null<Element>):Null<Element> {
 		while (el != null) {
-			if (el.localName == "a" && el.hasAttribute("href")) return el;
+			if ((el.localName == "a" || el.localName == "area") && el.hasAttribute("href")) return el;
 			el = el.parentElement;
 		}
 		return null;
@@ -1884,7 +1976,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			var target = document.getElementById(href.substr(1));
 			if (target != null) reveal(target, true);
 		}
-		if (onLink != null) onLink(helder.engine.css.CssUrl.resolve(options.url, href), a);
+		var base = document.baseUrl();
+		if (base == "" || base == "about:blank") base = options.url ?? base;
+		if (onLink != null) onLink(helder.engine.css.CssUrl.resolve(base, href), a);
 	}
 
 	// ---- the keyboard

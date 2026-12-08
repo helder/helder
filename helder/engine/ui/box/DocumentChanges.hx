@@ -215,6 +215,7 @@ class DocumentChanges implements DomObserver {
 	static final BOXES = [for (k in ["src", "srcset", "sizes", "width", "height", "colspan", "rowspan", "span", "start", "value", "reversed", "type", "open", "size",
 		"rows", "cols", "wrap", "placeholder", "multiple", "label", "selected", "checked", "disabled", "readonly", "min", "max", "step", "low", "high", "optimum",
 		"poster", "alt", "data", "srcdoc", "controls", "media", "loading", "slot", "name", "contenteditable", "popover", "accept", "maxlength",
+		"border", "frameborder", "framespacing", "bordercolor", "marginwidth", "marginheight", "scrolling",
 		// (ReplacedContent.set: the content drawn in its place)
 		"helder-replaced"]) k => true];
 

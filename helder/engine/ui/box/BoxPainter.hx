@@ -652,6 +652,7 @@ class BoxPainter {
 		if (b.flags & Box.COLLAPSED == 0 && (part == 0 || part == BoxStyle.CELL || part == BoxStyle.CAPTION))
 			Borders.paint(p, s, x, y, w, h, false, false, noTop, noBottom);
 		if (s.multicol) paintColumnRules(p, b, s, x, y);
+		if (framesetBorders != null && b.flags & Box.FRAMESET != 0) framesetBorders(p, b, x, y, w, h);
 	}
 
 	static function paintColumnRules(p:Painter, b:Box, s:BoxStyle, x:Float, y:Float) {
@@ -756,6 +757,8 @@ class BoxPainter {
 
 	// (a table's collapsed borders: CollapsedBorders', set where tables are laid out, TableFlow's)
 	@:noCompletion public static var collapsedBorders:Null<(Painter, TableGrid, Float, Float, Bool) -> Void> = null;
+	// (a frameset's dividers: FramesetFlow's, installed by HtmlOpen.use() and Contexts.all())
+	@:noCompletion public static var framesetBorders:Null<(Painter, Box, Float, Float, Float, Float) -> Void> = null;
 	// (GPU-accelerated page <canvas> painter, installed lazily by CanvasGpu.enable())
 	@:noCompletion public static var paintCanvas:Null<(Painter, Box, Float, Float, Float, Float) -> Bool> = null;
 
