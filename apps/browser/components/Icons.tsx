@@ -97,6 +97,26 @@ export function BookmarkIcon(props: { size?: number }) {
 	);
 }
 
+export function LockIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 18);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<rect x="3.5" y="7" width="9" height="6.5" rx="1.25" stroke="currentColor" stroke-width="1.25" />
+			<path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.25" />
+		</svg>
+	);
+}
+
+export function InfoIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 18);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.25" />
+			<path d="M8 7.25v3.75M8 4.75v1.25" stroke="currentColor" stroke-width="1.25" />
+		</svg>
+	);
+}
+
 export function SlidersIcon(props: { size?: number }) {
 	const sz = String(props.size ?? 16);
 	return (
@@ -108,22 +128,23 @@ export function SlidersIcon(props: { size?: number }) {
 	);
 }
 
-export function BoxIcon(props: { size?: number }) {
-	const sz = String(props.size ?? 14);
+// A site added to what is kept, and kept
+export function SaveIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 18);
 	return (
 		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
-			<path d="M2.5 3.5h11v3h-11z" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
-			<path d="M3.5 6.5v6h9v-6M6.5 9.25h3" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.25" />
+			<path d="M8 5.25v5.5M5.25 8h5.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
 		</svg>
 	);
 }
 
-export function KeptBoxIcon(props: { size?: number }) {
-	const sz = String(props.size ?? 14);
+export function SavedIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 18);
 	return (
 		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
-			<path d="M2.5 3.5h11v3h-11z" fill="currentColor" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
-			<path d="M3.5 6.5v6h9v-6M6.5 9.25h3" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<circle cx="8" cy="8" r="6.375" fill="currentColor" />
+			<path d="M5.25 8.25l2 2 3.5-4" stroke="var(--desk)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
 		</svg>
 	);
 }

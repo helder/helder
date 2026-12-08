@@ -405,6 +405,13 @@ class WinWindow {
 			v.value = b == None ? 1 : b == Blur ? 3 : 2;
 			var ok = Dwmapi.DwmSetWindowAttribute(hwnd, 38, v, 4) >= 0;
 			if (ok) Dwmapi.DwmExtendFrameIntoClientArea(hwnd, m);
+			// (an inset title bar's buttons are the app's: DWM draws its own in an extended frame, under them, while
+			// the window has a system menu: WS_SYSMENU 0x80000 off; GWL_STYLE, SWP_FRAMECHANGED and nothing else)
+			if (ok && owner.titlebar == Inset) {
+				var s = User32.GetWindowLongPtrW(hwnd, -16).toI64();
+				User32.SetWindowLongPtrW(hwnd, -16, Ptr.ofI64(b == None ? s | 0x80000 : s & ~(0x80000 : Int64)));
+				User32.SetWindowPos(hwnd, Ptr.nil(), 0, 0, 0, 0, 0x20 | 0x1 | 0x2 | 0x4 | 0x10);
+			}
 			ok;
 		}));
 	}

@@ -3,11 +3,11 @@ import styles from "../browser.module.css";
 import { Favicon } from "./Favicon";
 import {
 	BookmarkIcon,
-	BoxIcon,
+	SaveIcon,
 	DevToolsIcon,
 	EraseIcon,
 	HalfIcon,
-	KeptBoxIcon,
+	SavedIcon,
 	PlusIcon,
 	ScriptIcon,
 	SearchIcon,
@@ -57,8 +57,8 @@ function CommandItemIcon(props: { item: CommandItem; faviconRev: () => number })
 		return <Favicon host={() => h} title={() => props.item.name} rev={props.faviconRev} />;
 	}
 	if (kind === "plus") return <PlusIcon size={15} />;
-	if (kind === "box") return <BoxIcon size={14} />;
-	if (kind === "kept") return <KeptBoxIcon size={14} />;
+	if (kind === "box") return <SaveIcon size={14} />;
+	if (kind === "kept") return <SavedIcon size={14} />;
 	if (kind === "erase") return <EraseIcon size={15} />;
 	if (kind === "bookmark") return <BookmarkIcon size={15} />;
 	if (kind === "sliders") return <SlidersIcon size={15} />;

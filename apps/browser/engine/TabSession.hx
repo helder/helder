@@ -489,7 +489,7 @@ class TabSession {
 	// the browser's own shortcuts (main.tsx's): a page doesn't see them
 	static function ownShortcut(k:KeyboardEvent):Bool {
 		var mac = hxmc.Platform.os() == 1;
-		if (k.key == "F5" || k.ctrlKey && k.key == "Tab" || !mac && k.altKey && !k.ctrlKey && (k.key == "ArrowLeft" || k.key == "ArrowRight")) return true;
+		if (k.key == "F5" || !mac && k.altKey && k.key == "F4" || k.ctrlKey && k.key == "Tab" || !mac && k.altKey && !k.ctrlKey && (k.key == "ArrowLeft" || k.key == "ArrowRight")) return true;
 		if (!(mac ? k.metaKey : k.ctrlKey) || k.key == null) return false;
 		var key = k.key.toLowerCase();
 		if (key == "i") return mac ? k.altKey : k.shiftKey;
@@ -1264,6 +1264,29 @@ class TabSession {
 		@:privateAccess for (w in helder.app.ui.UiWindow.windows) {
 			w.window.dark = w.page.dark = on;
 		}
+		#end
+	}
+
+	// the window's background: clear on Windows, for what useBackdrop puts behind it
+	@:typescript public static function windowBackground():helder.core.Color
+		return hxmc.Platform.os() == 2 && !BuildInfo.isHeadless() ? 0 : 0xFFFFFFFF;
+
+	// Windows 11's Acrylic behind the first window, what is there blurred (HELDER_BACKDROP: mica, the wallpaper's colours
+	// alone; none): whether it has one
+	@:typescript public static function useBackdrop():Bool {
+		#if (target.name == "hxmc" && !helder.headless)
+		if (hxmc.Platform.os() != 2 || BuildInfo.isHeadless()) return false;
+		var ui = @:privateAccess helder.app.ui.UiWindow.windows[0], w = ui.window;
+		// (the canvas under the document clear too, not white)
+		@:privateAccess ui.page.options.background = 0;
+		switch Sys.getEnv("HELDER_BACKDROP") {
+			case "none":
+			case "mica": w.backdrop = Mica;
+			case _: w.backdrop = Blur;
+		}
+		return w.backdrop != None;
+		#else
+		return false;
 		#end
 	}
 

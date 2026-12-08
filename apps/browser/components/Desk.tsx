@@ -53,7 +53,7 @@ export function Desk(props: DeskProps) {
 								<div class={styles.emptyHint}>
 									<span class={styles.kbd}>{props.hasMacControls ? "⌘" : "Ctrl"}</span>
 									<span class={styles.kbd}>D</span>
-									<span class={styles.hintLabel}>on any page keeps it here</span>
+									<span class={styles.hintLabel}>saves a site and keeps it here</span>
 								</div>
 							</div>
 						}

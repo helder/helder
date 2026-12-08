@@ -1,15 +1,28 @@
 import { Show } from "helder/view";
 import styles from "../browser.module.css";
 import { hostOf, pathOf, type BrowserView, type TabState } from "../types";
-import { BackIcon, BoxIcon, ForwardIcon, KeptBoxIcon, ReloadIcon, SearchIcon, StopIcon } from "./Icons";
+import {
+	BackIcon,
+	BookmarkIcon,
+	SaveIcon,
+	ForwardIcon,
+	InfoIcon,
+	SavedIcon,
+	LockIcon,
+	ReloadIcon,
+	SearchIcon,
+	SlidersIcon,
+	SpinnerIcon,
+	StopIcon,
+	UpdateAvailableIcon,
+	UpdateRestartIcon
+} from "./Icons";
 
 export interface ToolbarProps {
 	state: () => TabState | null;
 	shownView: () => BrowserView;
 	urlDraft: () => string;
 	urlFocused: () => boolean;
-	// the first tab is open, its left edge the field's
-	underTab: () => boolean;
 	showFullAddress: () => boolean;
 	popoverOpen: () => boolean;
 	onBack: () => void;
@@ -21,6 +34,12 @@ export interface ToolbarProps {
 	onUrlSubmit: (value: string) => void;
 	onUrlCancel: () => void;
 	onTogglePopover: () => void;
+	spinFrame: () => number;
+	updateStatus: () => string;
+	// saves the site, or says what saving keeps where it is saved
+	onSave: () => void;
+	onToggleView: (target: "bookmarks" | "settings") => void;
+	onUpdateClick: () => void;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -33,61 +52,63 @@ export function Toolbar(props: ToolbarProps) {
 	const siteTrusted = () => props.state()?.siteTrusted === true;
 	const showPretty = () => isPage() && !props.urlFocused() && host() !== "";
 
-	const siteBtnClass = () => {
-		let cls = styles.siteBtn;
-		if (siteTrusted()) cls += ` ${styles.siteBtnSaved}`;
-		if (props.popoverOpen()) cls += ` ${styles.siteBtnOpen}`;
-		return cls;
-	};
-
-	const fieldClass = () => {
-		let cls = styles.field;
-		if (props.underTab()) cls += ` ${styles.fieldUnderTab}`;
-		return cls;
-	};
+	const siteBtnClass = () => (props.popoverOpen() ? `${styles.siteBtn} ${styles.siteBtnOpen}` : styles.siteBtn);
 
 	return (
 		<div class={styles.row2}>
-			<div id="address-field" class={fieldClass()}>
-				<div class={styles.inNav}>
-					<button
-						class={isPage() && props.state()?.canBack ? styles.fb : `${styles.fb} ${styles.fbDisabled}`}
-						title="Back"
-						aria-label="Back"
-						onClick={props.onBack}
-					>
-						<BackIcon size={20} />
-					</button>
+			<button
+				class={isPage() && props.state()?.canBack ? styles.fb : `${styles.fb} ${styles.fbDisabled}`}
+				title="Back"
+				aria-label="Back"
+				onClick={props.onBack}
+			>
+				<BackIcon size={20} />
+			</button>
 
-					<button
-						class={isPage() && props.state()?.canForward ? styles.fb : `${styles.fb} ${styles.fbDisabled}`}
-						title="Forward"
-						aria-label="Forward"
-						onClick={props.onForward}
-					>
-						<ForwardIcon size={20} />
-					</button>
+			<button
+				class={isPage() && props.state()?.canForward ? styles.fb : `${styles.fb} ${styles.fbDisabled}`}
+				title="Forward"
+				aria-label="Forward"
+				onClick={props.onForward}
+			>
+				<ForwardIcon size={20} />
+			</button>
 
-					<Show
-						when={isPage()}
-						fallback={
-							<span class={styles.glyph}>
-								<SearchIcon size={20} />
-							</span>
-						}
+			<button
+				class={isPage() ? styles.fb : `${styles.fb} ${styles.fbDisabled}`}
+				title={loading() ? "Stop" : "Reload"}
+				aria-label={loading() ? "Stop" : "Reload"}
+				onClick={props.onReloadOrStop}
+			>
+				<Show when={loading()} fallback={<ReloadIcon size={20} />}>
+					<StopIcon size={20} />
+				</Show>
+			</button>
+
+			<div id="address-field" class={props.urlFocused() ? `${styles.field} ${styles.fieldFocused}` : styles.field}>
+				<Show
+					when={isPage() && topSite() !== ""}
+					fallback={
+						<span class={styles.glyph}>
+							<SearchIcon size={18} />
+						</span>
+					}
+				>
+					<button
+						id="site-info-btn"
+						class={siteBtnClass()}
+						title="Site information"
+						aria-label="Site information"
+						onClick={e => {
+							e.stopPropagation();
+							props.onTogglePopover();
+						}}
 					>
-						<button
-							class={styles.fb}
-							title={loading() ? "Stop" : "Reload"}
-							aria-label={loading() ? "Stop" : "Reload"}
-							onClick={props.onReloadOrStop}
-						>
-							<Show when={loading()} fallback={<ReloadIcon size={20} />}>
-								<StopIcon size={20} />
-							</Show>
-						</button>
-					</Show>
-				</div>
+						<Show when={url().startsWith("https:")} fallback={<InfoIcon size={18} />}>
+							<LockIcon size={18} />
+						</Show>
+					</button>
+				</Show>
 
 				<div class={styles.urlWrap}>
 					<input
@@ -125,21 +146,89 @@ export function Toolbar(props: ToolbarProps) {
 
 				<Show when={isPage() && topSite() !== ""}>
 					<button
-						id="site-trust-btn"
-						class={siteBtnClass()}
-						title={siteTrusted() ? `Site data saved for ${topSite()}` : `Site data for ${topSite()}`}
-						aria-label="Site data"
+						id="site-save-btn"
+						class={siteTrusted() ? `${styles.siteBtn} ${styles.saveBtn} ${styles.saveBtnOn}` : `${styles.siteBtn} ${styles.saveBtn}`}
+						title={siteTrusted() ? `${topSite()} is saved` : `Save ${topSite()}: stay signed in, and find it under Bookmarks`}
+						aria-label={siteTrusted() ? "Saved" : "Save site"}
 						onClick={e => {
 							e.stopPropagation();
-							props.onTogglePopover();
+							props.onSave();
 						}}
 					>
-						<Show when={siteTrusted()} fallback={<BoxIcon size={20} />}>
-							<KeptBoxIcon size={20} />
-							<span>Saved</span>
+						<Show when={siteTrusted()} fallback={<SaveIcon size={18} />}>
+							<SavedIcon size={18} />
+						</Show>
+						<span>{siteTrusted() ? "Saved" : "Save"}</span>
+					</button>
+				</Show>
+			</div>
+
+			<div class={styles.side}>
+				<Show
+					when={
+						props.updateStatus() === "available" ||
+						props.updateStatus() === "downloading" ||
+						props.updateStatus() === "ready"
+					}
+				>
+					<button
+						id="update-btn"
+						class={
+							props.updateStatus() === "ready"
+								? `${styles.fb} ${styles.fbUpdateReady}`
+								: props.updateStatus() === "available"
+									? `${styles.fb} ${styles.fbUpdateAvail}`
+									: styles.fb
+						}
+						title={
+							props.updateStatus() === "ready"
+								? "Update downloaded — click to restart"
+								: props.updateStatus() === "downloading"
+									? "Downloading update…"
+									: "Update available — click to download"
+						}
+						aria-label={
+							props.updateStatus() === "ready"
+								? "Update downloaded — click to restart"
+								: props.updateStatus() === "downloading"
+									? "Downloading update…"
+									: "Update available — click to download"
+						}
+						onClick={props.onUpdateClick}
+					>
+						<Show
+							when={props.updateStatus() === "downloading"}
+							fallback={
+								<Show
+									when={props.updateStatus() === "ready"}
+									fallback={<UpdateAvailableIcon size={20} />}
+								>
+									<UpdateRestartIcon size={20} />
+								</Show>
+							}
+						>
+							<SpinnerIcon frame={props.spinFrame} size={16} />
 						</Show>
 					</button>
 				</Show>
+				<button
+					id="bookmarks-btn"
+					class={props.shownView() === "bookmarks" ? `${styles.fb} ${styles.fbOn}` : styles.fb}
+					title="Bookmarks"
+					aria-label="Bookmarks"
+					onClick={() => props.onToggleView("bookmarks")}
+				>
+					<BookmarkIcon size={20} />
+				</button>
+				<button
+					id="settings-btn"
+					class={props.shownView() === "settings" ? `${styles.fb} ${styles.fbOn}` : styles.fb}
+					title="Settings"
+					aria-label="Settings"
+					onClick={() => props.onToggleView("settings")}
+				>
+					<SlidersIcon size={20} />
+				</button>
 			</div>
 		</div>
 	);

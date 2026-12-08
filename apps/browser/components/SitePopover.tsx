@@ -4,7 +4,8 @@ import { formatBytes } from "../types";
 
 export interface SitePopoverProps {
 	open: () => boolean;
-	hasMacControls: boolean;
+	// opened by the pill's right end (Saved), not its left
+	atEnd: () => boolean;
 	topSite: () => string;
 	siteTrusted: () => boolean;
 	siteBytes: () => number;
@@ -19,13 +20,11 @@ export interface SitePopoverProps {
 }
 
 export function SitePopover(props: SitePopoverProps) {
-	const mod = props.hasMacControls ? "⌘" : "Ctrl+";
-
 	return (
 		<Show when={props.open() && props.topSite() !== ""}>
 			<div>
 				<div class={styles.popBackdrop} onClick={props.onClose} />
-				<div id="site-popover" class={styles.pop} onClick={e => e.stopPropagation()}>
+				<div id="site-popover" class={props.atEnd() ? `${styles.pop} ${styles.popEnd}` : styles.pop} onClick={e => e.stopPropagation()}>
 					<div class={styles.popHead}>
 						<div class={styles.popTop}>
 							<span class={styles.popHost}>{props.topSite()}</span>
@@ -33,15 +32,15 @@ export function SitePopover(props: SitePopoverProps) {
 						</div>
 						<div class={styles.popSub}>
 							{props.siteTrusted()
-								? "Data is kept between sessions."
-								: "Data is cleared when this tab closes."}
+								? "Saved: you stay signed in."
+								: "Cleared when this tab closes."}
 						</div>
 					</div>
 
 					<div class={styles.cut} />
 
 					<button id="pop-keep-btn" class={styles.mi} role="switch" onClick={props.onToggleTrust}>
-						<span>Keep site data</span>
+						<span>Save this site</span>
 						<span class={props.siteTrusted() ? `${styles.sw} ${styles.swOn}` : styles.sw}>
 							<span class={styles.swKnob} />
 						</span>
@@ -58,7 +57,6 @@ export function SitePopover(props: SitePopoverProps) {
 
 					<button class={styles.mi} onClick={props.onToggleBookmark}>
 						<span>{props.bookmarked() ? "Remove bookmark" : "Add bookmark"}</span>
-						<span class={styles.miKey}>{`${mod}D`}</span>
 					</button>
 
 					<button id="pop-report-btn" class={styles.mi} onClick={props.onReportBrokenSite}>

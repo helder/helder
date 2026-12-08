@@ -1,5 +1,5 @@
 import { UiWindow, args } from "helder/app";
-import { Show, memo, render, signal } from "helder/view";
+import { Show, flush, memo, render, signal } from "helder/view";
 import styles from "./browser.module.css";
 import { CommandBar, type CommandItem } from "./components/CommandBar";
 import { CrashOverlay } from "./components/CrashOverlay";
@@ -120,9 +120,12 @@ function startBrowser() {
 		title: "Helder Browser",
 		width: 1240,
 		height: 840,
-		titlebar: "inset"
+		titlebar: "inset",
+		background: TabSession.windowBackground()
 	});
 	const win = ui.window;
+	// (Windows 11: the system's material behind the tabs; none, the Desk's colour there)
+	const glass = TabSession.useBackdrop();
 	const hasMacControls = win.systemControls() != null;
 
 	// Position macOS native traffic lights cleanly inside the 40px Row 1 tab strip.
@@ -158,6 +161,7 @@ function startBrowser() {
 	const urlDraft = signal("");
 	const urlFocused = signal(false);
 	const popoverOpen = signal(false);
+	const popoverAtEnd = signal(false);
 	const commandOpen = signal(false);
 	const commandQuery = signal("");
 	const commandSel = signal(0);
@@ -172,6 +176,7 @@ function startBrowser() {
 	const faviconRev = signal(0);
 
 	let holdTabWidth = false;
+	let widenTimer: ReturnType<typeof setTimeout> | null = null;
 	let restoringSession = false;
 	let shuttingDown = false;
 	let lastStripWidth = 0;
@@ -339,6 +344,7 @@ function startBrowser() {
 	}
 
 	function applyTheme() {
+		flush();
 		const d = isDark();
 		TabSession.setWindowDark(d);
 		for (const t of tabs()) t.view.setDark(d);
@@ -396,8 +402,18 @@ function startBrowser() {
 		}
 		lastStripWidth = stripW;
 		const room = Math.max(112, stripW - 56);
-		const w = Math.max(112, Math.min(168, Math.floor((room - (n - 1) * 6) / n)));
+		const w = Math.max(36, Math.min(168, Math.floor((room - (n - 1) * 6) / n)));
 		if (w !== tabWidth()) tabWidth(w);
+	}
+
+	// (tabs made narrow stay so while some are closed, the next one's close under the pointer; then they ease wide again)
+	function widenLater(ms: number) {
+		if (widenTimer != null) clearTimeout(widenTimer);
+		widenTimer = setTimeout(() => {
+			widenTimer = null;
+			holdTabWidth = false;
+			fitTabWidth();
+		}, ms);
 	}
 
 	function viewportBounds(): { width: number; height: number; scale: number } {
@@ -408,13 +424,12 @@ function startBrowser() {
 		}
 		return {
 			width: Math.max(64, Math.floor(win.width / s)),
-			height: Math.max(64, Math.floor(win.height / s) - 84),
+			height: Math.max(64, Math.floor(win.height / s) - 86),
 			scale: s
 		};
 	}
 
-	// (activeTab and shownView are memos, settled after the handler that writes what they read: what acts at once
-	// on a switch reads the tab and the view themselves, or the tab left is the one shown)
+	// (a write is read once flushed: a switch flushes before it acts on what it wrote, or the tab left is the one shown)
 	function viewNow(): BrowserView {
 		if (view() === "settings") return "settings";
 		return view() === "bookmarks" || !currentTab || isBlankUrl(currentTab.state().url) ? "bookmarks" : "page";
@@ -464,6 +479,7 @@ function startBrowser() {
 		}
 		view(next);
 		popoverOpen(false);
+		flush();
 		syncSurfaceVisibility(next);
 		syncUrlBar(next);
 	}
@@ -483,6 +499,7 @@ function startBrowser() {
 		activeId(next.id);
 		view("page");
 		popoverOpen(false);
+		flush();
 		const st = next.state();
 		zoomPercent(Math.round((st.zoom || 1) * 100));
 		syncSurfaceVisibility();
@@ -543,6 +560,7 @@ function startBrowser() {
 
 		holdTabWidth = false;
 		tabs([...tabs(), tab]);
+		flush();
 		activateTab(tab);
 		fitTabWidth();
 		if (url && !isBlankUrl(url)) {
@@ -577,7 +595,9 @@ function startBrowser() {
 		}
 		// Keep tab widths held while closing so the next close button lands under the pointer.
 		holdTabWidth = true;
+		widenLater(1500);
 		tabs(nextList);
+		flush();
 		if (currentTab?.id === id) {
 			currentTab = null;
 			// (what was typed in its address bar goes with it: the next tab's address shown)
@@ -617,6 +637,7 @@ function startBrowser() {
 		closeFindBar();
 		view("page");
 		popoverOpen(false);
+		flush();
 		cur.view.navigate(targetUrl);
 		syncSurfaceVisibility();
 		saveSessionTabs();
@@ -632,6 +653,7 @@ function startBrowser() {
 		if (cur && isBlankUrl(cur.state().url)) {
 			closeFindBar();
 			view("page");
+			flush();
 			cur.view.navigate(bm.url);
 			syncSurfaceVisibility();
 			saveSessionTabs();
@@ -652,6 +674,23 @@ function startBrowser() {
 			: [...list, { group: "", url: st.url, host: h, title: st.title || h }];
 		bookmarks(next);
 		saveBookmarks(next);
+	}
+
+	// Saving is how a site is kept: its data and sign-ins, and a place among the bookmarks (arranged there later).
+	// One saved shows what that keeps instead: a click must not sign anyone out.
+	function saveActiveSite() {
+		const cur = currentTab;
+		const st = cur?.state();
+		if (!cur || !st || !st.topSite) return;
+		if (st.siteTrusted) {
+			popoverAtEnd(true);
+			popoverOpen(!popoverOpen());
+			return;
+		}
+		cur.view.trustSite();
+		trustedRev(trustedRev() + 1);
+		const h = hostOf(st.url);
+		if (!bookmarks().some(m => m.host === h)) toggleBookmarkForActive();
 	}
 
 	function applyZoomDelta(delta: number) {
@@ -736,10 +775,11 @@ function startBrowser() {
 				? {
 						id: "act-trust",
 						group: "Actions",
-						icon: st.siteTrusted ? "box" : "kept",
-						name: st.siteTrusted ? `Stop keeping data for ${st.topSite}` : `Keep site data for ${st.topSite}`,
+						icon: st.siteTrusted ? "kept" : "box",
+						name: st.siteTrusted ? `Stop saving ${st.topSite}` : `Save ${st.topSite}`,
 						run: () => {
-							cur?.view.toggleSiteTrust();
+							if (!st.siteTrusted) return saveActiveSite();
+							cur?.view.forgetSite();
 							trustedRev(trustedRev() + 1);
 						}
 					}
@@ -904,6 +944,11 @@ function startBrowser() {
 		}
 
 		// (as Chrome has them: TabSession.ownShortcut keeps them from the page)
+		if (!hasMacControls && e.altKey && e.key === "F4") {
+			e.preventDefault();
+			shutdownAll();
+			return;
+		}
 		if (e.key === "F5") {
 			e.preventDefault();
 			currentTab?.view.reload();
@@ -965,7 +1010,7 @@ function startBrowser() {
 			if (view() === "bookmarks" && urlInputEl) urlInputEl.focus();
 		} else if (key === "d") {
 			e.preventDefault();
-			toggleBookmarkForActive();
+			if (viewNow() === "page") saveActiveSite();
 		} else if (key === ",") {
 			e.preventDefault();
 			setViewMode(view() === "settings" ? "page" : "settings");
@@ -997,18 +1042,16 @@ function startBrowser() {
 
 	function BrowserChrome() {
 		return (
-			<div class={isDark() ? `${styles.shell} ${styles.shellDark}` : styles.shell}>
+			<div class={`${styles.shell}${isDark() ? ` ${styles.shellDark}` : ""}${glass ? ` ${styles.shellGlass}` : ""}`}>
 				<div class={styles.chrome}>
 					<TabBar
 						hasMacControls={hasMacControls}
 						tabs={tabs}
 						activeId={activeId}
-						view={shownView}
 						tabWidth={tabWidth}
 						maximized={maximized}
 						spinFrame={spinFrame}
 						faviconRev={faviconRev}
-						updateStatus={() => updateState().status}
 						onSelect={activateTab}
 						onClose={closeTab}
 						onNewTab={() => {
@@ -1016,16 +1059,8 @@ function startBrowser() {
 							if (urlInputEl) urlInputEl.focus();
 						}}
 						onStripLeave={() => {
-							if (!holdTabWidth) return;
-							holdTabWidth = false;
-							fitTabWidth();
+							if (holdTabWidth) widenLater(300);
 						}}
-						onToggleView={target => {
-							const next: BrowserView = view() === target ? "page" : target;
-							setViewMode(next);
-							if (next === "bookmarks" && urlInputEl) urlInputEl.focus();
-						}}
-						onUpdateClick={handleUpdateClick}
 						onMinimize={() => win.minimize()}
 						onToggleMaximize={() => {
 							win.maximized = !win.maximized;
@@ -1039,9 +1074,17 @@ function startBrowser() {
 						shownView={shownView}
 						urlDraft={urlDraft}
 						urlFocused={urlFocused}
-						underTab={() => !hasMacControls && shownView() === "page" && tabs()[0]?.id === activeId()}
 						showFullAddress={showFullAddress}
-						popoverOpen={popoverOpen}
+						popoverOpen={() => popoverOpen() && !popoverAtEnd()}
+						spinFrame={spinFrame}
+						updateStatus={() => updateState().status}
+						onSave={saveActiveSite}
+						onToggleView={target => {
+							const next: BrowserView = view() === target ? "page" : target;
+							setViewMode(next);
+							if (next === "bookmarks" && urlInputEl) urlInputEl.focus();
+						}}
+						onUpdateClick={handleUpdateClick}
 						onBack={() => activeTab()?.view.back()}
 						onForward={() => activeTab()?.view.forward()}
 						onReloadOrStop={() => {
@@ -1067,6 +1110,7 @@ function startBrowser() {
 							syncUrlBar();
 						}}
 						onTogglePopover={() => {
+							popoverAtEnd(false);
 							trustedRev(trustedRev() + 1);
 							popoverOpen(!popoverOpen());
 						}}
@@ -1204,7 +1248,7 @@ function startBrowser() {
 
 				<SitePopover
 					open={() => popoverOpen() && shownView() === "page"}
-					hasMacControls={hasMacControls}
+					atEnd={popoverAtEnd}
 					topSite={() => activeState()?.topSite ?? ""}
 					siteTrusted={() => activeState()?.siteTrusted === true}
 					siteBytes={activeSiteBytes}
@@ -1212,8 +1256,12 @@ function startBrowser() {
 					jsEnabled={() => activeState()?.jsEnabled ?? initialJs}
 					onClose={() => popoverOpen(false)}
 					onToggleTrust={() => {
-						activeTab()?.view.toggleSiteTrust();
-						trustedRev(trustedRev() + 1);
+						const cur = activeTab();
+						if (!cur) return;
+						if (cur.state().siteTrusted) {
+							cur.view.forgetSite();
+							trustedRev(trustedRev() + 1);
+						} else saveActiveSite();
 					}}
 					onToggleBookmark={toggleBookmarkForActive}
 					onToggleJs={() => {

@@ -1,18 +1,14 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
-import { hostOf, isBlankUrl, type BrowserView, type Tab } from "../types";
+import { hostOf, isBlankUrl, type Tab } from "../types";
 import { Favicon } from "./Favicon";
 import {
 	AlertIcon,
-	BookmarkIcon,
 	CloseIcon,
 	MaximizeIcon,
 	MinimizeIcon,
 	PlusIcon,
-	SlidersIcon,
 	SpinnerIcon,
-	UpdateAvailableIcon,
-	UpdateRestartIcon,
 	WinCloseIcon
 } from "./Icons";
 
@@ -20,18 +16,14 @@ export interface TabBarProps {
 	hasMacControls: boolean;
 	tabs: () => Tab[];
 	activeId: () => number;
-	view: () => BrowserView;
 	tabWidth: () => number;
 	maximized: () => boolean;
 	spinFrame: () => number;
 	faviconRev: () => number;
-	updateStatus: () => string;
 	onSelect: (tab: Tab) => void;
 	onClose: (id: number) => void;
 	onNewTab: () => void;
 	onStripLeave: () => void;
-	onToggleView: (target: "bookmarks" | "settings") => void;
-	onUpdateClick: () => void;
 	onMinimize: () => void;
 	onToggleMaximize: () => void;
 	onCloseWindow: () => void;
@@ -60,9 +52,10 @@ export function TabBar(props: TabBarProps) {
 								return blank() ? "New tab" : host() || "New tab";
 							};
 							const tabClass = () => {
-								if (!isActive()) return styles.tab;
-								if (props.view() === "page") return `${styles.tab} ${styles.tabOn}`;
-								return `${styles.tab} ${styles.tabParked}`;
+								let cls = styles.tab;
+								if (props.tabWidth() < 72) cls += ` ${styles.tabNarrow}`;
+								if (isActive()) cls += ` ${styles.tabOn}`;
+								return cls;
 							};
 
 							return (
@@ -129,74 +122,6 @@ export function TabBar(props: TabBarProps) {
 				</button>
 
 				<div class={styles.dragSpace} id="drag-space" />
-			</div>
-
-			<div class={styles.side}>
-				<Show
-					when={
-						props.updateStatus() === "available" ||
-						props.updateStatus() === "downloading" ||
-						props.updateStatus() === "ready"
-					}
-				>
-					<button
-						id="update-btn"
-						class={
-							props.updateStatus() === "ready"
-								? `${styles.ib} ${styles.ibUpdateReady}`
-								: props.updateStatus() === "available"
-									? `${styles.ib} ${styles.ibUpdateAvail}`
-									: styles.ib
-						}
-						title={
-							props.updateStatus() === "ready"
-								? "Update downloaded — click to restart"
-								: props.updateStatus() === "downloading"
-									? "Downloading update…"
-									: "Update available — click to download"
-						}
-						aria-label={
-							props.updateStatus() === "ready"
-								? "Update downloaded — click to restart"
-								: props.updateStatus() === "downloading"
-									? "Downloading update…"
-									: "Update available — click to download"
-						}
-						onClick={props.onUpdateClick}
-					>
-						<Show
-							when={props.updateStatus() === "downloading"}
-							fallback={
-								<Show
-									when={props.updateStatus() === "ready"}
-									fallback={<UpdateAvailableIcon size={20} />}
-								>
-									<UpdateRestartIcon size={20} />
-								</Show>
-							}
-						>
-							<SpinnerIcon frame={props.spinFrame} size={16} />
-						</Show>
-					</button>
-				</Show>
-				<button
-					id="bookmarks-btn"
-					class={props.view() === "bookmarks" ? `${styles.ib} ${styles.ibOn}` : styles.ib}
-					title="Bookmarks"
-					aria-label="Bookmarks"
-					onClick={() => props.onToggleView("bookmarks")}
-				>
-					<BookmarkIcon size={20} />
-				</button>
-				<button
-					id="settings-btn"
-					class={props.view() === "settings" ? `${styles.ib} ${styles.ibOn}` : styles.ib}
-					title="Settings"
-					aria-label="Settings"
-					onClick={() => props.onToggleView("settings")}
-				>
-					<SlidersIcon size={20} />
-				</button>
 			</div>
 
 			<Show when={!props.hasMacControls}>

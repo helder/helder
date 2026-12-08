@@ -16,7 +16,7 @@
 }
 
 .shell {
-	--sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+	--sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", system-ui, sans-serif;
 	--desk: #ededef;
 	--raised: #f8f8f9;
 	--page: #ffffff;
@@ -111,6 +111,25 @@
 	background: var(--desk);
 }
 
+/* (the system's material seen behind the tabs: the shell clear there, all below the tabs drawn) */
+.shellGlass,
+.shellGlass .chrome {
+	background: transparent;
+}
+
+/* (tinted: the tabs' titles read over a bright window behind it, and a dark one) */
+.shellGlass .row1 {
+	background: rgba(237, 237, 239, 0.5);
+}
+
+.shellGlass.shellDark .row1 {
+	background: rgba(30, 31, 34, 0.6);
+}
+
+.shellGlass .stage {
+	background: var(--desk);
+}
+
 /* ---------- Row 1: Traffic lights (14..66), tabs (78.., content 88..), +, right toggles ---------- */
 
 .row1 {
@@ -168,7 +187,7 @@
 	background: transparent;
 	font-size: 12px;
 	color: var(--ink-2);
-	transition: height 220ms cubic-bezier(0.22, 1.12, 0.36, 1), margin-bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1), padding-bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1), border-radius 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
+	transition: width 200ms cubic-bezier(0.2, 0, 0, 1), height 220ms cubic-bezier(0.22, 1.12, 0.36, 1), margin-bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1), padding-bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1), border-radius 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
 }
 
 .tab:first-child {
@@ -193,10 +212,6 @@
 	background: radial-gradient(circle at 0 0, transparent 8.5px, var(--raised) 9px);
 	transform-origin: right bottom;
 	transform: scale(0.2, 0);
-}
-
-.row1NoMac .tab:first-child::before {
-	display: none;
 }
 
 .tab::after {
@@ -237,10 +252,23 @@
 	transform: scale(1, 1);
 }
 
-.tabParked {
-	background: var(--hover);
-	border-radius: 7px;
-	color: var(--ink);
+/* (many tabs: their icon alone, the open one its close) */
+.tabNarrow .tabClose {
+	display: none;
+}
+
+.tabNarrow.tabOn {
+	padding: 0 5px 4px 8px;
+}
+
+.tabNarrow.tabOn .tabClose {
+	display: flex;
+}
+
+.tabNarrow.tabOn .fav,
+.tabNarrow.tabOn .favImg,
+.tabNarrow.tabOn .tabTitle {
+	display: none;
 }
 
 .tabTitle {
@@ -268,8 +296,7 @@
 }
 
 .tab:hover .tabClose,
-.tabOn .tabClose,
-.tabParked .tabClose {
+.tabOn .tabClose {
 	color: var(--ink);
 }
 
@@ -358,32 +385,6 @@
 	background: var(--press);
 }
 
-.ibOn {
-	background: var(--selected);
-	color: var(--ink);
-}
-
-.ibOn:hover {
-	background: var(--selected);
-	color: var(--ink);
-}
-
-.ibUpdateAvail {
-	color: var(--focus);
-}
-
-.ibUpdateAvail:hover {
-	color: var(--focus);
-}
-
-.ibUpdateReady {
-	color: var(--success);
-}
-
-.ibUpdateReady:hover {
-	color: var(--success);
-}
-
 .dragSpace {
 	flex: 1 1 24px;
 	height: 100%;
@@ -393,9 +394,9 @@
 .side {
 	display: flex;
 	gap: 2px;
-	margin-left: 8px;
+	margin-left: 0;
 	flex: none;
-	align-items: flex-end;
+	align-items: center;
 }
 
 .winControls {
@@ -449,52 +450,46 @@
 	font-weight: 400;
 }
 
-/* ---------- Row 2: Borderless address bar (nav 14..70 under lights, URL 88.. under tab content) ---------- */
+/* ---------- Row 2: the toolbar, edge to edge in the open tab's colour: back, forward, reload, the address's pill, the browser's own ---------- */
 
 .row2 {
-	height: 44px;
+	height: 46px;
 	display: flex;
-	align-items: flex-start;
-	padding: 0 10px 8px;
+	align-items: center;
+	padding: 0 8px;
+	gap: 2px;
+	background: var(--raised);
 }
 
 .field {
 	flex: 1;
 	min-width: 0;
-	height: 36px;
+	height: 34px;
 	display: flex;
 	align-items: center;
 	gap: 0;
 	padding: 0 3px;
-	background: var(--raised);
+	background: var(--desk);
 	border: 0;
-	border-radius: 8px;
+	border-radius: 17px;
 	box-shadow: none;
 	font-size: 14px;
-	transition: border-radius 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
+	margin: 0 6px;
 }
 
-/* (the first tab's left edge runs on into the field's) */
-.fieldUnderTab {
-	border-radius: 0 8px 8px 8px;
-}
-
-.inNav {
-	display: flex;
-	align-items: center;
-	gap: 1px;
-	margin-right: 6px;
-	flex: none;
+.fieldFocused {
+	background: var(--page);
+	box-shadow: 0 0 0 2px var(--focus);
 }
 
 .fb {
-	width: 30px;
-	height: 30px;
+	width: 34px;
+	height: 34px;
 	flex: none;
 	border: 0;
 	margin: 0;
 	padding: 0;
-	border-radius: 6px;
+	border-radius: 17px;
 	background: transparent;
 	display: flex;
 	align-items: center;
@@ -511,6 +506,32 @@
 	background: var(--press);
 }
 
+.fbOn {
+	background: var(--selected);
+	color: var(--ink);
+}
+
+.fbOn:hover {
+	background: var(--selected);
+	color: var(--ink);
+}
+
+.fbUpdateAvail {
+	color: var(--focus);
+}
+
+.fbUpdateAvail:hover {
+	color: var(--focus);
+}
+
+.fbUpdateReady {
+	color: var(--success);
+}
+
+.fbUpdateReady:hover {
+	color: var(--success);
+}
+
 .fbDisabled {
 	color: var(--ink-3);
 	opacity: 0.45;
@@ -519,12 +540,13 @@
 
 .glyph {
 	width: 30px;
-	height: 30px;
+	height: 28px;
 	flex: none;
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	color: var(--ink-3);
+	margin-right: 4px;
 }
 
 .urlWrap {
@@ -576,19 +598,19 @@
 }
 
 .siteBtn {
-	height: 30px;
+	height: 28px;
 	min-width: 30px;
 	padding: 0 5px;
 	flex: none;
 	border: 0;
-	margin: 0;
-	border-radius: 6px;
+	margin: 0 4px 0 0;
+	border-radius: 14px;
 	background: transparent;
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	gap: 4px;
-	color: var(--ink-3);
+	color: var(--ink-2);
 	font-family: inherit;
 	font-size: 13px;
 	font-weight: 500;
@@ -603,15 +625,22 @@
 	background: var(--press);
 }
 
-.siteBtnSaved {
-	color: var(--ink-2);
-	background: var(--hover);
-	padding-right: 7px;
-}
-
 .siteBtnOpen {
 	background: var(--selected);
 	color: var(--ink);
+}
+
+.saveBtn {
+	margin: 0 0 0 6px;
+	padding: 0 10px 0 7px;
+}
+
+.saveBtnOn {
+	color: var(--focus);
+}
+
+.saveBtnOn:hover {
+	color: var(--focus);
 }
 
 /* ---------- Stage & Edge-to-Edge Web Viewport ---------- */
@@ -1132,7 +1161,7 @@
 	gap: 3px;
 }
 
-/* ---------- Site Data Popover (right-aligned under Saved, Desk-gray + slight shadow) ---------- */
+/* ---------- Site Data Popover (under the address pill's site button) ---------- */
 
 .popBackdrop {
 	position: fixed;
@@ -1143,8 +1172,8 @@
 
 .pop {
 	position: fixed;
-	right: 10px;
-	top: 80px;
+	left: 120px;
+	top: 84px;
 	width: 256px;
 	z-index: 20;
 	padding: 5px;
@@ -1153,6 +1182,11 @@
 	border-radius: 10px;
 	box-shadow: var(--float);
 	color: var(--ink);
+}
+
+.popEnd {
+	left: auto;
+	right: 88px;
 }
 
 .popHead {

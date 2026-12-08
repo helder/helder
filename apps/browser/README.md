@@ -26,6 +26,7 @@ bun run helder run apps/browser -- --no-js https://codeurs.be/nl/projecten
 ## Shortcuts
 
 - `Cmd/Ctrl + L` — Focus address bar
+- `Cmd/Ctrl + D` — Save the site
 - `Cmd/Ctrl + K` — Command Bar
 - `Cmd/Ctrl + F` — Find in page
 - `Cmd/Ctrl + R` — Reload tab
