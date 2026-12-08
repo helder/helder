@@ -2,6 +2,7 @@ import {args} from 'helder/app'
 import {Conformance} from './Conformance'
 import type {Report} from './Conformance'
 import {Static} from './engine/Static.hx'
+import {Window} from './Window'
 import styles from './site.module.css'
 
 const repo = 'https://github.com/helder/helder'
@@ -56,17 +57,8 @@ const body = (
       </div>
     </header>
     <section class={styles.browser} data-scene="browser">
-      <div class={styles.window}>
-        <img
-          src="wikipedia.webp"
-          alt="Helder showing a Wikipedia article"
-          width="2560"
-          height="1600"
-        />
-        <i />
-        <i />
-        <i />
-      </div>
+      <Window />
+      <script src="tabs.js"></script>
     </section>
     <section class={styles.build} data-scene="build">
       <h2>
@@ -105,6 +97,7 @@ Static.copy(site + '/public', out)
 Static.write(
   out + '/site.css',
   Static.css(site + '/site.module.css', site) +
+    Static.css(site + '/window.module.css', site) +
     Static.css(site + '/conformance.module.css', site)
 )
 Static.write(

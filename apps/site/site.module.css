@@ -70,7 +70,8 @@ body {
 .browser {
   align-items: center;
   padding: 85vh var(--edge) 30vh;
-  background: #17121d url('horizon.webp') center 30vh / 130% auto no-repeat;
+  background: url('horizon.webp') center 30vh / 130% auto no-repeat,
+    linear-gradient(#17121d calc(30vh + 45vw), #ff701c 0, #ff4f14);
 }
 
 .build,
@@ -175,42 +176,6 @@ body {
   font-size: 14px;
 }
 
-.window {
-  position: relative;
-  width: 100%;
-  max-width: 1080px;
-  overflow: hidden;
-  border-radius: 12px;
-  box-shadow: 0 40px 120px rgba(23, 18, 29, 0.5);
-}
-
-.window img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-/* the window buttons, which a snapshot of the page leaves out */
-.window i {
-  position: absolute;
-  top: 2%;
-  left: 1.5%;
-  width: 0.95%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #ff5f57;
-}
-
-.window i:nth-of-type(2) {
-  left: 3.05%;
-  background: #febc2e;
-}
-
-.window i:nth-of-type(3) {
-  left: 4.6%;
-  background: #28c840;
-}
-
 .page h2 {
   font-size: clamp(34px, 4vw, 60px);
   font-weight: 600;
@@ -265,11 +230,6 @@ body {
   .browser {
     padding: 70vh 0 30vh 24px;
     overflow: hidden;
-  }
-
-  .window {
-    width: 170%;
-    align-self: flex-start;
   }
 
   .build,
