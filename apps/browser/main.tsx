@@ -285,6 +285,7 @@ function startBrowser() {
 
 	UpdateChecker.subscribe(s => {
 		updateState(s);
+		flush();
 		syncSpinner();
 	});
 	AppMenu.installUpdateMenu(() => {
@@ -373,6 +374,7 @@ function startBrowser() {
 
 	let spinTimer: ReturnType<typeof setInterval> | null = null;
 	function syncSpinner() {
+		flush();
 		if (anyTabLoading()) {
 			if (spinTimer == null) {
 				spinTimer = setInterval(() => {
@@ -461,10 +463,8 @@ function startBrowser() {
 			const st = currentTab?.state() ?? null;
 			const next = st && !isBlankUrl(st.url) ? st.url : "";
 			urlDraft(next);
-			if (urlInputEl) urlInputEl.value = next;
 		} else {
 			urlDraft("");
-			if (urlInputEl) urlInputEl.value = "";
 		}
 	}
 
@@ -622,8 +622,9 @@ function startBrowser() {
 				const hit = bookmarks().find(
 					m => m.title.toLowerCase().includes(lower) || m.host.toLowerCase().includes(lower)
 				);
-				if (hit) {
-					openBookmark(hit);
+				const saved = hit ?? savedSite(trustedSites().find(s => s.host.includes(lower))?.host ?? "");
+				if (saved) {
+					openBookmark(saved);
 					return;
 				}
 			}
@@ -642,6 +643,10 @@ function startBrowser() {
 		cur.view.navigate(targetUrl);
 		syncSurfaceVisibility();
 		saveSessionTabs();
+	}
+
+	function savedSite(host: string): Bookmark | null {
+		return host ? { group: "", url: `https://${host}`, host, title: host } : null;
 	}
 
 	function openBookmark(bm: Bookmark) {
@@ -677,7 +682,7 @@ function startBrowser() {
 		saveBookmarks(next);
 	}
 
-	// Saving is how a site is kept: its data and sign-ins, and a place among the bookmarks (arranged there later).
+	// Saving is how a site is kept: its data and sign-ins, and a place on the Desk, beside the bookmarks.
 	// One saved shows what that keeps instead: a click must not sign anyone out.
 	function saveActiveSite() {
 		const cur = currentTab;
@@ -690,8 +695,6 @@ function startBrowser() {
 		}
 		cur.view.trustSite();
 		trustedRev(trustedRev() + 1);
-		const h = hostOf(st.url);
-		if (!bookmarks().some(m => m.host === h)) toggleBookmarkForActive();
 	}
 
 	function applyZoomDelta(delta: number) {
@@ -1126,6 +1129,7 @@ function startBrowser() {
 						onUrlFocus={() => {
 							popoverOpen(false);
 							urlFocused(true);
+							flush();
 							// (a click in it, Ctrl+L: all of it selected, typed over)
 							if (urlInputEl) urlInputEl.select();
 						}}
@@ -1181,10 +1185,14 @@ function startBrowser() {
 						<Desk
 							bookmarks={bookmarks}
 							filter={() => (shownView() === "bookmarks" ? urlDraft() : "")}
-							trustedCount={() => trustedSites().length}
+							saved={() => trustedSites().map(s => s.host)}
 							faviconRev={faviconRev}
 							hasMacControls={hasMacControls}
 							onOpenBookmark={openBookmark}
+							onOpenSaved={host => {
+								const site = savedSite(host);
+								if (site) openBookmark(site);
+							}}
 							onOpenCommandBar={openCommandBar}
 							onOpenPrivacy={() => {
 								settingsSection("privacy");

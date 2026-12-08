@@ -200,6 +200,7 @@ class WinWindow {
 		wakeHandle.value = Kernel32.CreateEventW(Ptr.nil(), 0, 0, Ptr.nil());
 		OsThread.waitMain = pump;
 		OsThread.wakeMain = () -> Kernel32.SetEvent(wakeHandle.value);
+		helder.core.async.Loop.windowEvent = wakeHandle.value;
 		instance = Kernel32.GetModuleHandleW(Ptr.nil());
 		msg = LibC.malloc(48);
 		var name = "HxmcWindow", p:Ptr<UInt16> = LibC.malloc(2 * name.length + 2);

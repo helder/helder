@@ -198,7 +198,7 @@ class Http {
 			list = parsed.list;
 			if (follow) finalUrl = urlOf(req, url);
 			if (onHead != null) onHead(status, map, list, finalUrl);
-			var readBufCap = 0;
+			var readBufCap = 0, lgN = 0, lgB = 0, lgT = haxe.Timer.stamp();
 			while (true) {
 				if (!WinHttpApi.WinHttpQueryDataAvailable(req, Ptr.nil())) throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
 				await(ctx, DATA, url);
@@ -216,6 +216,9 @@ class Http {
 				var b = Bytes.alloc(got);
 				BytesPtr.copyIn(b, 0, readBuf, got);
 				if (onChunk != null) onChunk(b);
+				lgN++;
+				lgB += got;
+				if (lgN % 20 == 0) sys.io.File.saveContent("bin/http.log", lgN + " chunks " + lgB + " bytes " + Math.round((haxe.Timer.stamp() - lgT) * 1000) + " ms");
 			}
 		} catch (e:Exception) {
 			close();
@@ -279,8 +282,16 @@ class Http {
 		return out;
 	}
 
+	static var straight = 0;
+
 	// (the step's end, polled on the loop's turns: its event taken; a failure thrown)
 	@:coroutine static function await(ctx:Ptr, event:Int, url:String) {
+		// (ended already, what WinHTTP has at hand: no turn waited for, but for one in 64)
+		var at = Atomic.load32(ctx.add(EVENT));
+		if (at == event && ++straight & 63 != 0) {
+			Atomic.store32(ctx.add(EVENT), 0);
+			return;
+		}
 		var loop = Loop.current();
 		loop.hold();
 		loop.submitted = haxe.Timer.stamp();

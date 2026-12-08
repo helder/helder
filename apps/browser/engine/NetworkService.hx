@@ -227,7 +227,8 @@ class NetworkService {
 		try {
 			acquireSlot(isHighPriorityKind(kind));
 			acquired = true;
-			var timeoutSecs = kind == "Document" ? 15.0 : 10.0;
+			// (all of it, its body too: a slow line's, a release's or a file's)
+			var timeoutSecs = kind == "update" || kind == "download" ? 1800.0 : 60.0;
 			outcome = try Async.timeout(timeoutSecs, _ -> doFetch(key, kind, initiatorSite)) catch (e:CancellationException) {
 				if (e is helder.core.async.Async.TimeoutException) {
 					failOutcome(key, "request timeout");

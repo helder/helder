@@ -115,8 +115,8 @@ export function Toolbar(props: ToolbarProps) {
 						id="url-input"
 						class={showPretty() ? `${styles.urlInput} ${styles.urlInputHidden}` : styles.urlInput}
 						type="text"
-						placeholder="Search or enter address"
-						value={props.urlDraft()}
+						placeholder={showPretty() ? "" : "Search or enter address"}
+						value={showPretty() ? "" : props.urlDraft()}
 						onFocus={props.onUrlFocus}
 						onBlur={props.onUrlBlur}
 						onInput={e => props.onUrlInput(e.currentTarget.value)}
@@ -148,7 +148,7 @@ export function Toolbar(props: ToolbarProps) {
 					<button
 						id="site-save-btn"
 						class={siteTrusted() ? `${styles.siteBtn} ${styles.saveBtn} ${styles.saveBtnOn}` : `${styles.siteBtn} ${styles.saveBtn}`}
-						title={siteTrusted() ? "Saved" : "Save: stay signed in, and keep it in bookmarks"}
+						title={siteTrusted() ? "Saved" : "Save: stay signed in, and find it on a new tab"}
 						aria-label={siteTrusted() ? "Saved" : "Save site"}
 						onClick={e => {
 							e.stopPropagation();

@@ -254,19 +254,6 @@ export function WinCloseIcon() {
 	);
 }
 
-// The Desk with nothing on it yet: a page, kept with a ribbon
-export function EmptyDeskArt() {
-	return (
-		<svg width="120" height="96" viewBox="0 0 120 96" fill="none">
-			<rect x="31" y="9" width="58" height="74" rx="7" fill="var(--hover)" transform="rotate(-9 60 46)" />
-			<rect x="31" y="9" width="58" height="74" rx="7" fill="var(--raised)" stroke="var(--edge)" />
-			<path d="M41 50h38M41 58h38M41 66h24" stroke="var(--track)" stroke-width="3" stroke-linecap="round" />
-			<path d="M64 9h15v27l-7.5-6.5L64 36z" fill="var(--focus)" />
-			<rect x="41" y="20" width="15" height="15" rx="4" fill="var(--track)" />
-		</svg>
-	);
-}
-
 export function UpdateAvailableIcon(props: { size?: number }) {
 	const sz = String(props.size ?? 16);
 	return (

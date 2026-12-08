@@ -59,6 +59,10 @@ class UpdateChecker {
 		if (BuildInfo.isHeadless()) return;
 		if (bootScheduled) return;
 		bootScheduled = true;
+		// (the program an update took the place of)
+		if (Sys.systemName() == "Windows") try sys.FileSystem.deleteFile(Sys.programPath() + ".old") catch (_:Dynamic) {}
+		// (a checkout's build is mostly newer than the last release: asked in Settings alone)
+		if (!BuildInfo.released() && Sys.getEnv("HELDER_UPDATE_URL") == null) return;
 		Async.launch(_ -> {
 			Async.delay(1.5);
 			runCheck(true);
@@ -126,9 +130,52 @@ class UpdateChecker {
 			}
 		}
 
-		// Non-bundled dev run, Windows, or Linux: reveal the downloaded archive instead of replacing the running binary.
+		if (os == "Windows" && path.toLowerCase().endsWith(".exe") && replaceExe(path)) return true;
+
+		// Non-bundled dev run, or Linux: reveal the downloaded archive instead of replacing the running binary.
 		revealArchive(path, os);
 		return false;
+	}
+
+	// Windows: a running program can be renamed, not written: the new one put in its place and started (by the shell,
+	// so that it outlives this one); all as it was where it can't be
+	static function replaceExe(path:String):Bool {
+		var exe = Sys.programPath(), old = exe + ".old";
+		try {
+			if (sys.FileSystem.exists(old)) sys.FileSystem.deleteFile(old);
+			sys.FileSystem.rename(exe, old);
+		} catch (_:Dynamic) {
+			return false;
+		}
+		try {
+			sys.io.File.copy(path, exe);
+			new sys.io.Process("explorer", [haxe.io.Path.normalize(exe).split("/").join(String.fromCharCode(92))]);
+			try sys.FileSystem.deleteFile(path) catch (_:Dynamic) {}
+			return true;
+		} catch (_:Dynamic) {
+			try sys.FileSystem.deleteFile(exe) catch (_:Dynamic) {}
+			try sys.FileSystem.rename(old, exe) catch (_:Dynamic) {}
+			return false;
+		}
+	}
+
+	// (the system's: Haxe's own takes half a minute of a release, its garbage stopping every thread)
+	static function sha256(b:haxe.io.Bytes):String {
+		var c = helder.web.crypto.CryptoBackend.CryptoBackends.current();
+		return (c.available() ? c.digest("SHA-256", b) : Sha256.make(b)).toHex().toLowerCase();
+	}
+
+	// f on a thread of its own, the window's frames going on
+	@:coroutine static function aside(f:Void->String):String {
+		var answers = new sys.thread.Deque<{value:Null<String>, error:Null<String>}>();
+		sys.thread.Thread.create(() -> {
+			var a = try {value: f(), error: null} catch (e:Dynamic) {value: null, error: Std.string(e)};
+			answers.add(a);
+		});
+		var a = null;
+		while ((a = answers.pop(false)) == null) Async.delay(0.03);
+		if (a.error != null) throw a.error;
+		return a.value;
 	}
 
 	static function revealArchive(path:String, os:String):Void {
@@ -195,7 +242,8 @@ class UpdateChecker {
 			}
 
 			if (expectedSha256 != "" && expectedSha256.length == 64) {
-				var actual = Sha256.make(res.bytes).toHex().toLowerCase();
+				var bytes = res.bytes;
+				var actual = aside(() -> sha256(bytes));
 				if (actual != expectedSha256.toLowerCase()) {
 					currentState.status = "error";
 					currentState.error = "Checksum mismatch";
@@ -208,7 +256,11 @@ class UpdateChecker {
 			SiteStore.ensureDirRecursive(dir);
 			var filename = 'helder-update-${sanitizeTag(tagSha)}${archiveExtension(url)}';
 			var destPath = Path.join([dir, filename]);
-			sys.io.File.saveBytes(destPath, res.bytes);
+			var all = res.bytes;
+			aside(() -> {
+				sys.io.File.saveBytes(destPath, all);
+				destPath;
+			});
 
 			currentState.downloadedPath = destPath;
 			currentState.status = "ready";

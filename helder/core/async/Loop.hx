@@ -244,6 +244,10 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 	}
 
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	// (Windows: the event a window's thread waits for with its messages, not for the socket: set too; without it a
+	// request's each 8 KB waited for the next poll, 280 KB a second in a window)
+	@:noCompletion @:hxmc.unsafe public static var windowEvent:hxmc.unsafe.Ptr = hxmc.unsafe.Ptr.nil();
+
 	@:hxmc.noGc public static function signalWakeFd(fd:Int):Void {
 		if (fd >= 0) Wake.signalNoGc(fd);
 	}
@@ -580,6 +584,7 @@ private class Wake {
 	@:hxmc.noGc public static function signalNoGc(fd:Int):Void {
 		if (hxmc.Platform.os() == 2) {
 			if (!winByte.isNull()) WinSock.send(fd, winByte, 1, 0);
+			if (!Loop.windowEvent.isNull()) WinEvent.SetEvent(Loop.windowEvent);
 		}
 	}
 
@@ -622,6 +627,10 @@ private class Wake {
 		var b:hxmc.Span<hxmc.unsafe.UInt8> = hxmc.Span.stack(64);
 		while (Fds.read(fd, b).toInt() > 0) {}
 	}
+}
+
+@:hxmc.c @:hxmc.fast @:hxmc.lib("kernel32") private extern class WinEvent {
+	static function SetEvent(event:hxmc.unsafe.Ptr):Int;
 }
 
 @:hxmc.c @:hxmc.fast @:hxmc.lib("ws2_32") private extern class WinSock {

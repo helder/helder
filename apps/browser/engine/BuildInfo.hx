@@ -30,6 +30,13 @@ class BuildInfo {
 		return macro $v{StringTools.trim(s)};
 	}
 
+	static macro function resolveReleased():haxe.macro.Expr.ExprOf<Bool>
+		return macro $v{StringTools.trim(Context.definedValue("helder.build.sha") ?? "") != ""};
+
+	// a release (release-browser.yml names its commit), not a checkout's build
+	public static function released():Bool
+		return resolveReleased();
+
 	static macro function resolvePlatform():haxe.macro.Expr.ExprOf<String> {
 		var target = Context.definedValue("hxmc.target");
 		var mapped = switch (target) {
