@@ -5,6 +5,8 @@ import helder.gfx.Device;
 import helder.gfx.Texture;
 import helder.gfx.metal.Metal;
 import helder.gfx.metal.MetalBackend;
+import helder.gfx.metal.MetalDevice;
+import helder.gfx.metal.MetalDevice.*;
 import helder.js.dom.GlslEs;
 import helder.js.dom.gl.GlDriver;
 import helder.platform.apple.objc.*;
@@ -46,7 +48,7 @@ class MetalGl implements GlDriver {
 	public final clearsParts = false;
 
 	final backend:MetalBackend;
-	final device:Ptr;
+	final device:MetalDevice;
 	final queue:Ptr;
 	final textures:Array<Ptr> = [Ptr.nil()];
 	final texels:Array<Null<GlFormat>> = [null];
@@ -54,7 +56,6 @@ class MetalGl implements GlDriver {
 	final programs:Array<Null<MtlProgram>> = [null];
 	final samplers = new Map<String, Ptr>();
 	final depthStates = new Map<String, Ptr>();
-	final scratch:Ptr<Ptr> = LibC.malloc(8);
 	final clearColor:Ptr<MTLClearColor> = LibC.malloc(32);
 	final viewport:Ptr<MTLViewport> = LibC.malloc(48);
 	final scissor:Ptr<MTLScissorRect> = LibC.malloc(32);
@@ -91,15 +92,9 @@ class MetalGl implements GlDriver {
 
 	public function new(gfx:Device) {
 		backend = cast gfx.impl;
-		device = backend.device;
+		device = backend.native;
 		queue = backend.queue;
 	}
-
-	static inline function make(cls:String):Ptr
-		return Msg.id(Msg.id(ObjC.cls(cls), ObjC.sel("alloc")), ObjC.sel("init"));
-
-	static inline function at(list:Ptr, i:Int):Ptr
-		return Msg.idInt(list, ObjC.sel("objectAtIndexedSubscript:"), i);
 
 	// ---- the command buffer
 
@@ -199,27 +194,20 @@ class MetalGl implements GlDriver {
 		}
 
 	public function createTexture(kind:GlKind, format:GlFormat, w:Int, h:Int, depth:Int, levels:Int, samples:Int):Int {
-		var d = make("MTLTextureDescriptor");
-		Msg.vInt(d, ObjC.sel("setPixelFormat:"), pixelFormat(format));
-		Msg.vInt(d, ObjC.sel("setWidth:"), w);
-		Msg.vInt(d, ObjC.sel("setHeight:"), h);
+		// (RGB9_E5 is drawn into on Apple's GPUs, which WebGL does not ask for)
+		var d = textureDesc(pixelFormat(format), w, h, format.id == 0x8C3D ? MTL.TextureUsageShaderRead : MTL.TextureUsageShaderReadRenderTarget);
 		Msg.vInt(d, ObjC.sel("setMipmapLevelCount:"), levels);
-		Msg.vInt(d, ObjC.sel("setTextureType:"), samples > 1 ? 4 : switch kind {
+		gpuOnly(d);
+		if (samples > 1) multisampled(d, samples);
+		else Msg.vInt(d, ObjC.sel("setTextureType:"), switch kind {
 			case Flat: 2;
 			case Layers: 3;
 			case Cube: 5;
 			case Volume: 7;
 		});
-		if (samples > 1) Msg.vInt(d, ObjC.sel("setSampleCount:"), samples);
 		if (kind == Layers) Msg.vInt(d, ObjC.sel("setArrayLength:"), depth);
 		if (kind == Volume) Msg.vInt(d, ObjC.sel("setDepth:"), depth);
-		// (RGB9_E5 is drawn into on Apple's GPUs, which WebGL does not ask for)
-		Msg.vInt(d, ObjC.sel("setUsage:"), format.id == 0x8C3D ? MTL.TextureUsageShaderRead : MTL.TextureUsageShaderReadRenderTarget);
-		Msg.vInt(d, ObjC.sel("setStorageMode:"), MTL.StorageModePrivate);
-		var t = Msg.idPtr(device, ObjC.sel("newTextureWithDescriptor:"), d);
-		Runtime.objc_release(d);
-		if (t.isNull()) throw 'cannot create a $w x $h texture';
-		return add(t, format);
+		return add(device.texture(d, w, h), format);
 	}
 
 	function add(t:Ptr, format:GlFormat):Int {
@@ -254,7 +242,7 @@ class MetalGl implements GlDriver {
 
 	// (a depth and stencil texture's depth: MTLBlitOptionDepthFromDepthStencil)
 	public function writeTexture(id:Int, level:Int, x:Int, y:Int, z:Int, w:Int, h:Int, d:Int, data:Bytes) {
-		var b = staged(data, data.length), row = w * texels[id].bytes, sliced = slice(id);
+		var b = device.buffer(data.length < 4 ? 4 : data.length, data), row = w * texels[id].bytes, sliced = slice(id);
 		blit(e -> {
 			for (i in 0...(sliced ? d : 1)) {
 				setOrigin(toOrigin, x, y, sliced ? 0 : z);
@@ -267,22 +255,10 @@ class MetalGl implements GlDriver {
 		Runtime.objc_release(b);
 	}
 
-	function staged(data:Bytes, n:Int):Ptr {
-		var b = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), n < 4 ? 4 : n, MTL.ResourceStorageModeShared);
-		if (b.isNull()) throw 'cannot create a buffer of $n bytes';
-		LibC.memcpy(Msg.id(b, ObjC.sel("contents")), BytesPtr.of(data, 0, n), (n : Int64));
-		return b;
-	}
-
 	public function readTexture(a:GlAttachment, x:Int, y:Int, w:Int, h:Int):Bytes {
 		var row = w * a.format.bytes, n = row * h, sliced = slice(a.texture);
-		var b = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), n, MTL.ResourceStorageModeShared);
-		blit(e -> {
-			setOrigin(origin, x, y, sliced ? 0 : a.layer);
-			setSize(w, h, 1);
-			Msg.vCopy(e, ObjC.sel("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
-				textures[a.texture], sliced ? a.layer : 0, a.level, origin.value, size.value, b, 0, row, n);
-		});
+		var b = device.buffer(n);
+		blit(e -> device.copyOut(e, textures[a.texture], sliced ? a.layer : 0, a.level, x, y, sliced ? 0 : a.layer, w, h, b, row));
 		finish();
 		var out = Bytes.alloc(n), from = Msg.id(b, ObjC.sel("contents"));
 		LibC.memcpy(BytesPtr.of(out, 0, n), from, (n : Int64));
@@ -320,7 +296,7 @@ class MetalGl implements GlDriver {
 			return;
 		}
 		ObjC.release(b.ptr);
-		b.ptr = staged(data, size);
+		b.ptr = device.buffer(size < 4 ? 4 : size, data);
 		b.size = size;
 		b.used = 0;
 	}
@@ -335,7 +311,7 @@ class MetalGl implements GlDriver {
 		var n = data.length, k = (ringAt + 255) & ~255;
 		if (ring.isNull() || k + n > RING) {
 			ObjC.release(ring);
-			ring = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), RING, MTL.ResourceStorageModeShared);
+			ring = device.buffer(RING);
 			bound.clear();
 			k = 0;
 		}
@@ -353,26 +329,8 @@ class MetalGl implements GlDriver {
 		return programs.length - 1;
 	}
 
-	function compile(source:String):Ptr {
-		var pool = Runtime.objc_autoreleasePoolPush();
-		var src = ObjC.str(source);
-		scratch.value = Ptr.nil();
-		var lib = Msg.idPtrPtrPtr(device, ObjC.sel("newLibraryWithSource:options:error:"), src, Ptr.nil(), scratch);
-		ObjC.release(src);
-		var error = lib.isNull() ? describe() : null, fn = Ptr.nil();
-		if (!lib.isNull()) {
-			var name = ObjC.str("main0");
-			fn = Msg.idPtr(lib, ObjC.sel("newFunctionWithName:"), name);
-			ObjC.release(name);
-			Runtime.objc_release(lib);
-		}
-		Runtime.objc_autoreleasePoolPop(pool);
-		if (error != null) throw Sys.getEnv("HELDER_GL_DEBUG") == null ? error : error + "\n" + source;
-		return fn;
-	}
-
-	function describe():String
-		return scratch.value.isNull() ? "unknown error" : ObjC.string(Msg.id(scratch.value, ObjC.sel("localizedDescription")));
+	function compile(source:String):Ptr
+		return try device.compile(source) catch (e:String) throw Sys.getEnv("HELDER_GL_DEBUG") == null ? e : e + "\n" + source;
 
 	public function deleteProgram(id:Int) {
 		var p = programs[id];
@@ -423,7 +381,7 @@ class MetalGl implements GlDriver {
 				if (stencil != null) Msg.vInt(to, ObjC.sel("setClearStencil:"), stencil & 255);
 			}
 		}
-		if (visibility.isNull() && query != 0) visibility = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), QUERIES * 8, MTL.ResourceStorageModeShared);
+		if (visibility.isNull() && query != 0) visibility = device.buffer(QUERIES * 8);
 		if (query != 0) Msg.vPtr(pass, ObjC.sel("setVisibilityResultBuffer:"), visibility);
 		enc = Runtime.objc_retain(Msg.idPtr(commands(), ObjC.sel("renderCommandEncoderWithDescriptor:"), pass));
 		Runtime.objc_release(pass);
@@ -532,24 +490,17 @@ class MetalGl implements GlDriver {
 			var m = a.format.noAlpha ? s.colorMask & 7 : s.colorMask;
 			Msg.vInt(c, ObjC.sel("setWriteMask:"), (m & 1) << 3 | (m & 2) << 1 | (m & 4) >> 1 | (m & 8) >> 3);
 			if (!s.blend || a.format.integer) continue;
-			Msg.vBool(c, ObjC.sel("setBlendingEnabled:"), true);
-			Msg.vInt(c, ObjC.sel("setSourceRGBBlendFactor:"), factor(s.srcRgb));
-			Msg.vInt(c, ObjC.sel("setDestinationRGBBlendFactor:"), factor(s.dstRgb));
-			Msg.vInt(c, ObjC.sel("setSourceAlphaBlendFactor:"), factor(s.srcAlpha));
-			Msg.vInt(c, ObjC.sel("setDestinationAlphaBlendFactor:"), factor(s.dstAlpha));
-			Msg.vInt(c, ObjC.sel("setRgbBlendOperation:"), equation(s.eqRgb));
-			Msg.vInt(c, ObjC.sel("setAlphaBlendOperation:"), equation(s.eqAlpha));
+			MetalDevice.blend(c, factor(s.srcRgb), factor(s.dstRgb), equation(s.eqRgb), factor(s.srcAlpha), factor(s.dstAlpha), equation(s.eqAlpha));
 		}
 		var depth = d.target.depth;
 		if (depth != null) {
 			Msg.vInt(desc, ObjC.sel("setDepthAttachmentPixelFormat:"), pixelFormat(depth.format));
 			if (depth.format.stencil) Msg.vInt(desc, ObjC.sel("setStencilAttachmentPixelFormat:"), pixelFormat(depth.format));
 		}
-		var vd = make("MTLVertexDescriptor"), attributes = Msg.id(vd, ObjC.sel("attributes")), layouts = Msg.id(vd, ObjC.sel("layouts"));
+		var vd = make("MTLVertexDescriptor"), layouts = Msg.id(vd, ObjC.sel("layouts"));
 		for (a in d.attributes) {
-			var to = at(attributes, a.location), l = at(layouts, ATTRIBUTES + a.location);
-			Msg.vInt(to, ObjC.sel("setFormat:"), vertexFormat(a));
-			Msg.vInt(to, ObjC.sel("setBufferIndex:"), ATTRIBUTES + a.location);
+			var l = at(layouts, ATTRIBUTES + a.location);
+			attribute(vd, a.location, vertexFormat(a), 0, ATTRIBUTES + a.location);
 			Msg.vInt(l, ObjC.sel("setStride:"), a.stride);
 			if (a.buffer == 0) {
 				Msg.vInt(l, ObjC.sel("setStepFunction:"), 0);
@@ -559,14 +510,8 @@ class MetalGl implements GlDriver {
 				Msg.vInt(l, ObjC.sel("setStepRate:"), a.divisor);
 			}
 		}
-		Msg.vPtr(desc, ObjC.sel("setVertexDescriptor:"), vd);
-		scratch.value = Ptr.nil();
-		var state = Msg.idPtrPtr(device, ObjC.sel("newRenderPipelineStateWithDescriptor:error:"), desc, scratch);
-		var error = state.isNull() ? describe() : null;
-		Runtime.objc_release(vd);
-		Runtime.objc_release(desc);
 		Runtime.objc_autoreleasePoolPop(pool);
-		if (error != null) throw error;
+		var state = device.pipeline(desc, vd);
 		p.pipelines.set(k, state);
 		return state;
 	}
@@ -578,9 +523,7 @@ class MetalGl implements GlDriver {
 		var key = (depth ? '${s.depthFunc},${s.depthMask}' : "-") + (stencil ? ";" + part(s.front) + ";" + part(s.back) : "");
 		var made = depthStates.get(key);
 		if (made != null) return made;
-		var d = make("MTLDepthStencilDescriptor");
-		Msg.vInt(d, ObjC.sel("setDepthCompareFunction:"), depth ? compare(s.depthFunc) : 7);
-		Msg.vBool(d, ObjC.sel("setDepthWriteEnabled:"), depth && s.depthMask);
+		var d = depthDesc(depth ? compare(s.depthFunc) : 7, depth && s.depthMask);
 		if (stencil) for (front in [true, false]) {
 			var f = front ? s.front : s.back, o = make("MTLStencilDescriptor");
 			Msg.vInt(o, ObjC.sel("setStencilCompareFunction:"), compare(f.func));
@@ -592,8 +535,7 @@ class MetalGl implements GlDriver {
 			Msg.vPtr(d, front ? ObjC.sel("setFrontFaceStencil:") : ObjC.sel("setBackFaceStencil:"), o);
 			Runtime.objc_release(o);
 		}
-		made = Msg.idPtr(device, ObjC.sel("newDepthStencilStateWithDescriptor:"), d);
-		Runtime.objc_release(d);
+		made = device.depth(d);
 		depthStates.set(key, made);
 		return made;
 	}
@@ -603,19 +545,13 @@ class MetalGl implements GlDriver {
 		if (made != null) return made;
 		function wrap(w:Int)
 			return w == 0x2901 ? MTL.SamplerAddressModeRepeat : w == 0x8370 ? MTL.SamplerAddressModeMirrorRepeat : MTL.SamplerAddressModeClampToEdge;
-		var d = make("MTLSamplerDescriptor");
-		Msg.vInt(d, ObjC.sel("setMinFilter:"), s.min & 1);
-		Msg.vInt(d, ObjC.sel("setMagFilter:"), s.mag & 1);
-		Msg.vInt(d, ObjC.sel("setMipFilter:"), !s.mipmapped ? 0 : s.min >= 0x2702 ? 2 : 1);
-		Msg.vInt(d, ObjC.sel("setSAddressMode:"), wrap(s.wrapS));
-		Msg.vInt(d, ObjC.sel("setTAddressMode:"), wrap(s.wrapT));
+		var d = samplerDesc(s.min & 1, s.mag & 1, !s.mipmapped ? 0 : s.min >= 0x2702 ? 2 : 1, wrap(s.wrapS), wrap(s.wrapT));
 		Msg.vInt(d, ObjC.sel("setRAddressMode:"), wrap(s.wrapR));
 		if (s.anisotropy > 1 && s.min & 1 == 1) Msg.vInt(d, ObjC.sel("setMaxAnisotropy:"), Std.int(Math.min(s.anisotropy, 16)));
 		Msg.vF32(d, ObjC.sel("setLodMinClamp:"), Math.max(s.minLod, 0));
 		Msg.vF32(d, ObjC.sel("setLodMaxClamp:"), Math.max(s.lodEnd, 0));
 		if (s.compare) Msg.vInt(d, ObjC.sel("setCompareFunction:"), compare(s.compareFunc));
-		made = Msg.idPtr(device, ObjC.sel("newSamplerStateWithDescriptor:"), d);
-		Runtime.objc_release(d);
+		made = device.sampler(d);
 		samplers.set(key, made);
 		return made;
 	}
@@ -765,7 +701,6 @@ class MetalGl implements GlDriver {
 		for (s in depthStates) ObjC.release(s);
 		ObjC.release(ring);
 		ObjC.release(visibility);
-		LibC.free(scratch);
 		LibC.free(clearColor);
 		LibC.free(viewport);
 		LibC.free(scissor);

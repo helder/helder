@@ -4,6 +4,7 @@ import helder.gfx.*;
 
 import helder.core.*;
 import helder.gfx.metal.Metal;
+import helder.gfx.metal.MetalDevice.*;
 import helder.gfx.Surface;
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
@@ -49,6 +50,7 @@ class MetalBackend {
 
 	final surface:Surface;
 	final device:Ptr;
+	final native:MetalDevice;
 	final queue:Ptr;
 	final layer:Ptr; // Cocoa: the CAMetalLayer
 	final target:Ptr; // headless: the colour texture
@@ -64,8 +66,6 @@ class MetalBackend {
 	final scratch:Ptr<Ptr>;
 	final clear:Ptr<MTLClearColor>;
 	final viewport:Ptr<MTLViewport>;
-	final origin:Ptr<MTLOrigin>;
-	final size:Ptr<MTLSize>;
 	final uniforms:Ptr<UInt8>; // a block on its way to setVertexBytes (MAX_BYTES)
 	var readback = Ptr.nil(); // readPixels' MTLBuffer
 	final region:Ptr<MTLRegion>; // writeTexture's
@@ -80,7 +80,6 @@ class MetalBackend {
 	// the last frame into a shared texture (retained)
 	var lastShared = Ptr.nil();
 	final shaders:Array<Ptr> = []; // MTLFunction
-	final libraries:Array<Ptr> = [];
 	final pipelines:Array<MtlPipeline> = [];
 	final textures:Array<Ptr> = []; // MTLTexture
 	final infos:Array<TextureInfo> = [];
@@ -135,18 +134,17 @@ class MetalBackend {
 		var pool = Runtime.objc_autoreleasePoolPush();
 		device = Metal.MTLCreateSystemDefaultDevice();
 		if (device.isNull()) throw "helder.gfx: no Metal device";
+		native = new MetalDevice(device);
 		queue = Msg.id(device, ObjC.sel("newCommandQueue"));
 		scratch = LibC.malloc(8);
 		clear = LibC.malloc(32);
 		viewport = LibC.malloc(48);
-		origin = LibC.malloc(24);
-		size = LibC.malloc(24);
 		region = LibC.malloc(48);
 		uniforms = LibC.malloc(MAX_BYTES);
 		groupSize = LibC.malloc(24);
 		threadSize = LibC.malloc(24);
 		pass = make("MTLRenderPassDescriptor");
-		attachment = Msg.idInt(Msg.id(pass, ObjC.sel("colorAttachments")), ObjC.sel("objectAtIndexedSubscript:"), 0);
+		attachment = at(Msg.id(pass, ObjC.sel("colorAttachments")), 0);
 		depthAttachment = Msg.id(pass, ObjC.sel("depthAttachment"));
 		if (surface.kind == Cocoa) {
 			layer = surface.display;
@@ -157,15 +155,9 @@ class MetalBackend {
 			Msg.vBool(layer, ObjC.sel("setFramebufferOnly:"), false);
 		} else {
 			layer = Ptr.nil();
-			var d = make("MTLTextureDescriptor");
-			Msg.vInt(d, ObjC.sel("setPixelFormat:"), MTL.PixelFormatBGRA8Unorm);
-			Msg.vInt(d, ObjC.sel("setWidth:"), surface.width);
-			Msg.vInt(d, ObjC.sel("setHeight:"), surface.height);
-			Msg.vInt(d, ObjC.sel("setUsage:"), MTL.TextureUsageRenderTarget);
-			Msg.vInt(d, ObjC.sel("setStorageMode:"), MTL.StorageModePrivate);
-			target = Msg.idPtr(device, ObjC.sel("newTextureWithDescriptor:"), d);
-			Runtime.objc_release(d);
-			if (target.isNull()) throw "helder.gfx: cannot create a " + surface.width + "x" + surface.height + " texture";
+			var d = textureDesc(MTL.PixelFormatBGRA8Unorm, surface.width, surface.height, MTL.TextureUsageRenderTarget);
+			gpuOnly(d);
+			target = native.texture(d, surface.width, surface.height);
 		}
 		width = targetWidth = surface.width;
 		height = targetHeight = surface.height;
@@ -239,11 +231,7 @@ class MetalBackend {
 	}
 
 	function surfaceTexture(surf:Ptr, w:Int, h:Int, usage:Int, plane = 0, format = MTL.PixelFormatBGRA8Unorm):Ptr {
-		var d = make("MTLTextureDescriptor");
-		Msg.vInt(d, ObjC.sel("setPixelFormat:"), format);
-		Msg.vInt(d, ObjC.sel("setWidth:"), w);
-		Msg.vInt(d, ObjC.sel("setHeight:"), h);
-		Msg.vInt(d, ObjC.sel("setUsage:"), usage);
+		var d = textureDesc(format, w, h, usage);
 		var t = Msg.idPtrPtrInt(device, ObjC.sel("newTextureWithDescriptor:iosurface:plane:"), d, surf, plane);
 		Runtime.objc_release(d);
 		return t;
@@ -286,37 +274,16 @@ class MetalBackend {
 
 	// a texture of the frame's size and samples, in the GPU's memory
 	function frameTexture(format:Int):Ptr {
-		var d = make("MTLTextureDescriptor");
-		Msg.vInt(d, ObjC.sel("setPixelFormat:"), format);
-		Msg.vInt(d, ObjC.sel("setWidth:"), width);
-		Msg.vInt(d, ObjC.sel("setHeight:"), height);
-		Msg.vInt(d, ObjC.sel("setUsage:"), MTL.TextureUsageRenderTarget);
-		Msg.vInt(d, ObjC.sel("setStorageMode:"), MTL.StorageModePrivate);
-		if (samples > 1) {
-			Msg.vInt(d, ObjC.sel("setTextureType:"), MTL.TextureType2DMultisample);
-			Msg.vInt(d, ObjC.sel("setSampleCount:"), samples);
-		}
-		var t = Msg.idPtr(device, ObjC.sel("newTextureWithDescriptor:"), d);
-		Runtime.objc_release(d);
-		if (t.isNull()) throw "helder.gfx: cannot create a " + width + "x" + height + " frame texture";
-		return t;
+		var d = textureDesc(format, width, height, MTL.TextureUsageRenderTarget);
+		gpuOnly(d);
+		if (samples > 1) multisampled(d, samples);
+		return native.texture(d, width, height);
 	}
-
-	// a new instance of a class ([[cls alloc] init]: owned, not autoreleased)
-	static inline function make(cls:String):Ptr
-		return Msg.id(Msg.id(ObjC.cls(cls), ObjC.sel("alloc")), ObjC.sel("init"));
-
-	// an NSError's description
-	static function describe(error:Ptr):String
-		return error.isNull() ? "(no error)" : ObjC.string(Msg.id(error, ObjC.sel("localizedDescription")));
 
 	public function createBuffer(d:BufferDesc):Int {
 		var data = d.data, size = d.size;
 		if (data != null && data.length < size) throw "helder.gfx: createBuffer: data has fewer than size bytes";
-		var b = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), size, MTL.ResourceStorageModeShared);
-		if (b.isNull()) throw "helder.gfx: cannot create a buffer of " + size + " bytes";
-		// (a fast call: the Bytes cannot move during it)
-		if (data != null) LibC.memcpy(Msg.id(b, ObjC.sel("contents")), BytesPtr.of(data, 0, size), (size : Int64));
+		var b = native.buffer(size, data);
 		buffers.push(b);
 		gpuWritten.push(d.usage == Storage || d.usage == Indirect);
 		return buffers.length;
@@ -364,29 +331,20 @@ class MetalBackend {
 
 	public function createTexture(d:TextureDesc):Int {
 		var info = TextureInfo.of(d), target = info.target;
-		var desc = make("MTLTextureDescriptor");
-		Msg.vInt(desc, ObjC.sel("setPixelFormat:"), pixelFormat(info.format));
-		Msg.vInt(desc, ObjC.sel("setWidth:"), info.width);
-		Msg.vInt(desc, ObjC.sel("setHeight:"), info.height);
-		Msg.vInt(desc, ObjC.sel("setMipmapLevelCount:"), info.levels);
 		// (a render target: in the GPU's memory only, as depth textures must be;
 		// multisampled, only drawn into and resolved)
 		var multi = info.samples > 1;
-		Msg.vInt(desc, ObjC.sel("setUsage:"), (multi ? MTL.TextureUsageRenderTarget : target ? MTL.TextureUsageShaderRead | MTL.TextureUsageRenderTarget : MTL.TextureUsageShaderRead)
-			| (info.storage ? MTL.TextureUsageShaderWrite : 0));
-		if (target || info.storage) Msg.vInt(desc, ObjC.sel("setStorageMode:"), MTL.StorageModePrivate);
+		var desc = textureDesc(pixelFormat(info.format), info.width, info.height,
+			(multi ? MTL.TextureUsageRenderTarget : target ? MTL.TextureUsageShaderReadRenderTarget : MTL.TextureUsageShaderRead) | (info.storage ? MTL.TextureUsageShaderWrite : 0));
+		Msg.vInt(desc, ObjC.sel("setMipmapLevelCount:"), info.levels);
+		if (target || info.storage) gpuOnly(desc);
 		if (info.cube) Msg.vInt(desc, ObjC.sel("setTextureType:"), MTL.TextureTypeCube);
 		else if (info.array) {
 			Msg.vInt(desc, ObjC.sel("setTextureType:"), MTL.TextureType2DArray);
 			Msg.vInt(desc, ObjC.sel("setArrayLength:"), info.layers);
 		}
-		if (multi) {
-			Msg.vInt(desc, ObjC.sel("setTextureType:"), MTL.TextureType2DMultisample);
-			Msg.vInt(desc, ObjC.sel("setSampleCount:"), info.samples);
-		}
-		var t = Msg.idPtr(device, ObjC.sel("newTextureWithDescriptor:"), desc);
-		Runtime.objc_release(desc);
-		if (t.isNull()) throw "helder.gfx: cannot create a " + d.width + "x" + d.height + " texture";
+		if (multi) multisampled(desc, info.samples);
+		var t = native.texture(desc, info.width, info.height);
 		textures.push(t);
 		infos.push(info);
 		if (d.data != null)
@@ -450,44 +408,19 @@ class MetalBackend {
 	}
 
 	public function createSampler(d:SamplerDesc):Int {
-		var desc = make("MTLSamplerDescriptor");
 		var f = d.filter == Nearest ? MTL.SamplerMinMagFilterNearest : MTL.SamplerMinMagFilterLinear;
 		var w = switch d.wrap {
 			case null | Repeat: MTL.SamplerAddressModeRepeat;
 			case Clamp: MTL.SamplerAddressModeClampToEdge;
 			case Mirror: MTL.SamplerAddressModeMirrorRepeat;
 		}
-		Msg.vInt(desc, ObjC.sel("setMinFilter:"), f);
-		Msg.vInt(desc, ObjC.sel("setMagFilter:"), f);
-		Msg.vInt(desc, ObjC.sel("setMipFilter:"), d.mipFilter == null ? 0 : d.mipFilter == Nearest ? 1 : 2);
-		Msg.vInt(desc, ObjC.sel("setSAddressMode:"), w);
-		Msg.vInt(desc, ObjC.sel("setTAddressMode:"), w);
-		var s = Msg.idPtr(device, ObjC.sel("newSamplerStateWithDescriptor:"), desc);
-		Runtime.objc_release(desc);
-		if (s.isNull()) throw "helder.gfx: cannot create a sampler";
-		samplers.push(s);
+		samplers.push(native.sampler(samplerDesc(f, f, d.mipFilter == null ? 0 : d.mipFilter == Nearest ? 1 : 2, w, w)));
 		return samplers.length;
 	}
 
 	public function createShader(d:ShaderDesc):Int {
 		if (d.code.msl == null) throw "helder.gfx: createShader: no MSL source for the Metal back end";
-		var pool = Runtime.objc_autoreleasePoolPush();
-		var src = ObjC.str(d.code.msl);
-		scratch.value = Ptr.nil();
-		var lib = Msg.idPtrPtrPtr(device, ObjC.sel("newLibraryWithSource:options:error:"), src, Ptr.nil(), scratch);
-		ObjC.release(src);
-		var error = lib.isNull() ? describe(scratch.value) : null;
-		var fn = Ptr.nil();
-		if (!lib.isNull()) {
-			var name = ObjC.str("main0");
-			fn = Msg.idPtr(lib, ObjC.sel("newFunctionWithName:"), name);
-			ObjC.release(name);
-		}
-		Runtime.objc_autoreleasePoolPop(pool);
-		if (error != null) throw "helder.gfx: the shader does not compile:\n" + error;
-		if (fn.isNull()) throw "helder.gfx: the shader has no function main0";
-		libraries.push(lib);
-		shaders.push(fn);
+		shaders.push(try native.compile(d.code.msl) catch (e:String) throw "helder.gfx: the shader does not compile:\n" + e);
 		if (d.stage == Compute) workgroups.set(shaders.length, d.code.workgroupSize == null ? [1, 1, 1] : d.code.workgroupSize);
 		return shaders.length;
 	}
@@ -604,58 +537,39 @@ class MetalBackend {
 		var desc = make("MTLRenderPipelineDescriptor");
 		Msg.vPtr(desc, ObjC.sel("setVertexFunction:"), shaders[d.vertex.id() - 1]);
 		Msg.vPtr(desc, ObjC.sel("setFragmentFunction:"), shaders[d.fragment.id() - 1]);
-		var color = Msg.idInt(Msg.id(desc, ObjC.sel("colorAttachments")), ObjC.sel("objectAtIndexedSubscript:"), 0);
+		var color = at(Msg.id(desc, ObjC.sel("colorAttachments")), 0);
 		Msg.vInt(color, ObjC.sel("setPixelFormat:"), d.colorFormat == null ? MTL.PixelFormatBGRA8Unorm : pixelFormat(d.colorFormat));
 		Msg.vInt(desc, ObjC.sel("setRasterSampleCount:"), frame ? (plane ? 1 : samples) : d.samples == null ? 1 : d.samples);
 		var blend:Blend = d.blend == null ? Opaque : d.blend;
 		if (blend != Opaque) {
-			Msg.vBool(color, ObjC.sel("setBlendingEnabled:"), true);
 			var multiply = blend == Multiply, dstIn = blend == DestinationIn;
-			Msg.vInt(color, ObjC.sel("setSourceRGBBlendFactor:"),
-				dstIn ? MTL.BlendFactorZero : multiply ? MTL.BlendFactorDestinationColor : blend == Premultiplied || blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorSourceAlpha);
-			Msg.vInt(color, ObjC.sel("setDestinationRGBBlendFactor:"),
-				dstIn ? MTL.BlendFactorSourceAlpha : multiply ? MTL.BlendFactorZero : blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha);
-			Msg.vInt(color, ObjC.sel("setRgbBlendOperation:"), MTL.BlendOperationAdd);
-			Msg.vInt(color, ObjC.sel("setSourceAlphaBlendFactor:"), dstIn || multiply ? MTL.BlendFactorZero : MTL.BlendFactorOne);
-			Msg.vInt(color, ObjC.sel("setDestinationAlphaBlendFactor:"),
-				dstIn ? MTL.BlendFactorSourceAlpha : blend == Additive || multiply ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha);
-			Msg.vInt(color, ObjC.sel("setAlphaBlendOperation:"), MTL.BlendOperationAdd);
+			MetalDevice.blend(color,
+				dstIn ? MTL.BlendFactorZero : multiply ? MTL.BlendFactorDestinationColor : blend == Premultiplied || blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorSourceAlpha,
+				dstIn ? MTL.BlendFactorSourceAlpha : multiply ? MTL.BlendFactorZero : blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha,
+				MTL.BlendOperationAdd, dstIn || multiply ? MTL.BlendFactorZero : MTL.BlendFactorOne,
+				dstIn ? MTL.BlendFactorSourceAlpha : blend == Additive || multiply ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha, MTL.BlendOperationAdd);
 		}
 		Msg.vInt(desc, ObjC.sel("setDepthAttachmentPixelFormat:"), d.depthFormat != null ? pixelFormat(d.depthFormat) : frame && !plane ? MTL.PixelFormatDepth32Float : MTL.PixelFormatInvalid);
 		var vd = make("MTLVertexDescriptor");
-		var attributes = Msg.id(vd, ObjC.sel("attributes")), layouts = Msg.id(vd, ObjC.sel("layouts"));
+		var layouts = Msg.id(vd, ObjC.sel("layouts"));
 		for (slot in 0...d.layout.length) {
 			var l = d.layout[slot];
-			var ld = Msg.idInt(layouts, ObjC.sel("objectAtIndexedSubscript:"), VERTEX_BUFFERS + slot);
+			var ld = at(layouts, VERTEX_BUFFERS + slot);
 			Msg.vInt(ld, ObjC.sel("setStride:"), l.stride);
 			// (an instance buffer: one element per instance, the step rate 1 by default)
 			if (l.step == Instance) Msg.vInt(ld, ObjC.sel("setStepFunction:"), MTL.VertexStepFunctionPerInstance);
-			for (a in l.attributes) {
-				var ad = Msg.idInt(attributes, ObjC.sel("objectAtIndexedSubscript:"), a.location);
-				Msg.vInt(ad, ObjC.sel("setFormat:"), switch a.format {
+			for (a in l.attributes)
+				attribute(vd, a.location, switch a.format {
 					case Float1: MTL.VertexFormatFloat;
 					case Float2: MTL.VertexFormatFloat2;
 					case Float3: MTL.VertexFormatFloat3;
 					case Float4: MTL.VertexFormatFloat4;
 					case UByte4Norm: MTL.VertexFormatUChar4Normalized;
-				});
-				Msg.vInt(ad, ObjC.sel("setOffset:"), a.offset);
-				Msg.vInt(ad, ObjC.sel("setBufferIndex:"), VERTEX_BUFFERS + slot);
-			}
+				}, a.offset, VERTEX_BUFFERS + slot);
 		}
-		Msg.vPtr(desc, ObjC.sel("setVertexDescriptor:"), vd);
-		scratch.value = Ptr.nil();
-		var state = Msg.idPtrPtr(device, ObjC.sel("newRenderPipelineStateWithDescriptor:error:"), desc, scratch);
-		Runtime.objc_release(vd);
-		Runtime.objc_release(desc);
-		var error = state.isNull() ? describe(scratch.value) : null;
 		Runtime.objc_autoreleasePoolPop(pool);
-		if (error != null) throw "helder.gfx: the pipeline does not link:\n" + error;
-		var ds = make("MTLDepthStencilDescriptor");
-		Msg.vInt(ds, ObjC.sel("setDepthCompareFunction:"), d.depthCompare == null ? (cast Compare.Always : Int) : (cast d.depthCompare : Int));
-		Msg.vBool(ds, ObjC.sel("setDepthWriteEnabled:"), d.depthWrite == true);
-		var depthState = Msg.idPtr(device, ObjC.sel("newDepthStencilStateWithDescriptor:"), ds);
-		Runtime.objc_release(ds);
+		var state = try native.pipeline(desc, vd) catch (e:String) throw "helder.gfx: the pipeline does not link:\n" + e;
+		var depthState = native.depth(depthDesc(d.depthCompare == null ? (cast Compare.Always : Int) : (cast d.depthCompare : Int), d.depthWrite == true));
 		return new MtlPipeline(state, depthState, d);
 	}
 
@@ -839,8 +753,7 @@ class MetalBackend {
 	var activeQuery = -1;
 
 	public function createQueries(count:Int):Int {
-		var b = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), count * 8, MTL.ResourceStorageModeShared);
-		if (b.isNull()) throw "helder.gfx: createQueries: no buffer for " + count + " queries";
+		var b = native.buffer(count * 8);
 		LibC.memset(Msg.id(b, ObjC.sel("contents")), 0, (count * 8 : Int64));
 		querySets.push({
 			buffer: b,
@@ -1028,17 +941,10 @@ class MetalBackend {
 	public function readShown():Null<{width:Int, height:Int, pixels:haxe.io.Bytes}> {
 		if (lastShown.isNull()) return null;
 		var w = Msg.i(lastShown, S.width).toInt(), h = Msg.i(lastShown, S.height).toInt(), row = w * 4, n = row * h;
-		var buf = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), n, MTL.ResourceStorageModeShared);
+		var buf = native.buffer(n);
 		var c = Msg.id(queue, S.commandBuffer);
 		var blit = Msg.id(c, ObjC.sel("blitCommandEncoder"));
-		origin.value.x = 0;
-		origin.value.y = 0;
-		origin.value.z = 0;
-		size.value.width = w;
-		size.value.height = h;
-		size.value.depth = 1;
-		Msg.vCopy(blit, ObjC.sel("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
-			lastShown, 0, 0, origin.value, size.value, buf, 0, row, n);
+		native.copyOut(blit, lastShown, 0, 0, 0, 0, 0, w, h, buf, row);
 		Msg.v(blit, S.endEncoding);
 		Msg.v(c, S.commit);
 		Msg.v(c, ObjC.sel("waitUntilCompleted"));
@@ -1061,18 +967,11 @@ class MetalBackend {
 		if (dst.length < n) throw "helder.gfx: readPixels: " + n + " bytes needed";
 		if (readbackSize < n) {
 			ObjC.release(readback);
-			readback = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), n, MTL.ResourceStorageModeShared);
+			readback = native.buffer(n);
 			readbackSize = n;
 		}
 		var blit = Msg.id(cmd, ObjC.sel("blitCommandEncoder"));
-		origin.value.x = 0;
-		origin.value.y = 0;
-		origin.value.z = 0;
-		size.value.width = width;
-		size.value.height = height;
-		size.value.depth = 1;
-		Msg.vCopy(blit, ObjC.sel("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
-			texture, 0, 0, origin.value, size.value, readback, 0, row, n);
+		native.copyOut(blit, texture, 0, 0, 0, 0, 0, width, height, readback, row);
 		Msg.v(blit, S.endEncoding);
 		Msg.v(cmd, S.commit);
 		Msg.v(cmd, ObjC.sel("waitUntilCompleted"));
@@ -1106,7 +1005,7 @@ class MetalBackend {
 		}
 		for (c in computes)
 			Runtime.objc_release(c.state);
-		for (o in shaders.concat(libraries).concat(buffers).concat(textures).concat(samplers))
+		for (o in shaders.concat(buffers).concat(textures).concat(samplers))
 			Runtime.objc_release(o);
 		ObjC.release(readback);
 		ObjC.release(target);
@@ -1121,11 +1020,10 @@ class MetalBackend {
 		if (!layer.isNull()) Msg.vPtr(layer, ObjC.sel("setDevice:"), Ptr.nil());
 		#end
 		Runtime.objc_release(device);
+		native.dispose();
 		LibC.free(scratch);
 		LibC.free(clear);
 		LibC.free(viewport);
-		LibC.free(origin);
-		LibC.free(size);
 		LibC.free(region);
 		LibC.free(uniforms);
 		LibC.free(groupSize);
