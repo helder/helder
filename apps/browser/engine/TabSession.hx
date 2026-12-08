@@ -489,6 +489,7 @@ class TabSession {
 	// the browser's own shortcuts (main.tsx's): a page doesn't see them
 	static function ownShortcut(k:KeyboardEvent):Bool {
 		var mac = hxmc.Platform.os() == 1;
+		if (k.key == "F5" || k.ctrlKey && k.key == "Tab" || !mac && k.altKey && !k.ctrlKey && (k.key == "ArrowLeft" || k.key == "ArrowRight")) return true;
 		if (!(mac ? k.metaKey : k.ctrlKey) || k.key == null) return false;
 		var key = k.key.toLowerCase();
 		if (key == "i") return mac ? k.altKey : k.shiftKey;

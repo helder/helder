@@ -264,15 +264,13 @@
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	color: var(--ink-3);
-	opacity: 0;
-	transition: none;
+	color: var(--ink-2);
 }
 
 .tab:hover .tabClose,
 .tabOn .tabClose,
 .tabParked .tabClose {
-	opacity: 1;
+	color: var(--ink);
 }
 
 .tabClose:hover {
@@ -473,16 +471,12 @@
 	border-radius: 8px;
 	box-shadow: none;
 	font-size: 14px;
-	transition: box-shadow 120ms ease, border-radius 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
+	transition: border-radius 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
 }
 
 /* (the first tab's left edge runs on into the field's) */
 .fieldUnderTab {
 	border-radius: 0 8px 8px 8px;
-}
-
-.fieldFocused {
-	box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .inNav {
@@ -1676,3 +1670,4 @@
 		display: none;
 	}
 }
+

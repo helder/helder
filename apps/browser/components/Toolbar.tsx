@@ -43,7 +43,6 @@ export function Toolbar(props: ToolbarProps) {
 	const fieldClass = () => {
 		let cls = styles.field;
 		if (props.underTab()) cls += ` ${styles.fieldUnderTab}`;
-		if (props.urlFocused()) cls += ` ${styles.fieldFocused}`;
 		return cls;
 	};
 

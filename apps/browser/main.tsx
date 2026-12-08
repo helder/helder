@@ -181,6 +181,7 @@ function startBrowser() {
 	let dragSpacerEl: HTMLElement | null = null;
 	let winMaximizeEl: HTMLElement | null = null;
 	let currentTab: Tab | null = null;
+	const closedUrls: string[] = [];
 
 	const isDark = memo<boolean>(() => (themePref() === "system" ? systemDark() : themePref() === "dark"));
 
@@ -557,6 +558,7 @@ function startBrowser() {
 		const idx = list.findIndex(t => t.id === id);
 		if (idx < 0) return;
 		const target = list[idx];
+		if (!isBlankUrl(target.state().url)) closedUrls.push(target.state().url);
 		target.view.destroy();
 		const nextList = list.filter(t => t.id !== id);
 		if (nextList.length === 0) {
@@ -900,8 +902,28 @@ function startBrowser() {
 			return;
 		}
 
+		// (as Chrome has them: TabSession.ownShortcut keeps them from the page)
+		if (e.key === "F5") {
+			e.preventDefault();
+			currentTab?.view.reload();
+			return;
+		}
+		if (!hasMacControls && e.altKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+			e.preventDefault();
+			if (e.key === "ArrowLeft") currentTab?.view.back();
+			else currentTab?.view.forward();
+			return;
+		}
+		if (e.ctrlKey && e.key === "Tab") {
+			e.preventDefault();
+			const list = tabs();
+			const at = list.findIndex(t => t.id === currentTab?.id);
+			if (list.length > 1) activateTab(list[(at + (e.shiftKey ? list.length - 1 : 1)) % list.length]);
+			return;
+		}
+
 		const mod = hasMacControls ? e.metaKey : e.ctrlKey;
-		if (!mod) return;
+		if (!mod || (e.ctrlKey && e.altKey)) return;
 		const key = e.key.toLowerCase();
 		const cur = activeTab();
 		if (hasMacControls && key === "q") {
@@ -925,6 +947,10 @@ function startBrowser() {
 		} else if (key === "r" && cur) {
 			e.preventDefault();
 			cur.view.reload();
+		} else if (key === "t" && e.shiftKey) {
+			e.preventDefault();
+			const last = closedUrls.pop();
+			if (last) openTab(last);
 		} else if (key === "t") {
 			e.preventDefault();
 			openTab("about:blank");
@@ -1026,7 +1052,8 @@ function startBrowser() {
 						onUrlFocus={() => {
 							popoverOpen(false);
 							urlFocused(true);
-							if (shownView() === "page" && urlInputEl) urlInputEl.select();
+							// (a click in it, Ctrl+L: all of it selected, typed over)
+							if (urlInputEl) urlInputEl.select();
 						}}
 						onUrlBlur={() => {
 							urlFocused(false);

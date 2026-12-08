@@ -97,13 +97,37 @@ class TextControl extends ReplacedContent {
 	}
 
 	override public function press(x:Float, y:Float, extend:Bool):Bool {
-		var i = indexAt(x, y);
-		edit.select(extend ? edit.anchor : i, i);
+		var i = indexAt(x, y), now = helder.engine.ui.Page.now();
+		presses = presses < 3 && now - pressedAt < AGAIN_S && Math.abs(x - pressX) < SLOP && Math.abs(y - pressY) < SLOP ? presses + 1 : 1;
+		pressedAt = now;
+		pressX = x;
+		pressY = y;
+		dragging = false;
+		if (extend || presses == 1) edit.select(extend ? edit.anchor : i, i) else if (presses == 2) {
+			var w = edit.wordAround(i);
+			edit.select(w.start, w.end);
+		} else edit.selectAll();
 		return true;
 	}
 
-	override public function drag(x:Float, y:Float)
+	// (a second press selects its word, a third all of it; a hand's tremble is no drag: what the press selected, or
+	// the focus it gave, kept)
+	static inline var AGAIN_S = 0.5;
+	static inline var SLOP = 4.0;
+	var presses = 0;
+	var pressedAt = -1.0;
+	var pressX = 0.0;
+	var pressY = 0.0;
+	var dragging = false;
+
+	override public function drag(x:Float, y:Float) {
+		if (!dragging) {
+			if (Math.abs(x - pressX) < SLOP && Math.abs(y - pressY) < SLOP) return;
+			dragging = true;
+			if (presses == 1) edit.select(indexAt(pressX, pressY), indexAt(pressX, pressY));
+		}
 		edit.select(edit.anchor, indexAt(x, y));
+	}
 
 	override public function textState():Null<{text:String, start:Int, end:Int, multiline:Bool}>
 		return {text: edit.text, start: edit.start, end: edit.end, multiline: edit.multiline};
