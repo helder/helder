@@ -1351,7 +1351,7 @@ class CssStyles extends CssComputing {
 		var from = out.length;
 		function within(all:Null<Array<CssScoping<Rule>>>, cache:CssMatcher.CssHasCache, host:Null<Element>) {
 			if (all == null) return;
-			for (s in all) s.forget();
+			for (s in all) s.at(@:privateAccess document.version, document.stateVersion);
 			for (s in all) {
 				var idx = pseudo == null ? s.rules : s.pseudos.get(pseudo);
 				if (idx == null || idx.length == 0) continue;

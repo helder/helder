@@ -36,11 +36,20 @@ class CssScoping<T> {
 		i.add(s, value);
 	}
 
-	// (for one element's matching: an @scope's roots asked once for each element, however deep it is nested)
+	// (while the document stays as it is: an @scope's roots asked once for each element, however deep it is nested, and
+	// whether each is one, its descendants')
 	final known = new haxe.ds.ObjectMap<Element, Array<{root:Element, distance:Int}>>();
+	final tried = new haxe.ds.ObjectMap<Element, Bool>();
+	var version = -1;
+	var state = -1;
 
-	public function forget()
+	public function at(version:Int, state:Int) {
+		if (version == this.version && state == this.state) return;
+		this.version = version;
+		this.state = state;
 		known.clear();
+		tried.clear();
+	}
 
 	// The roots whose scope el is in, nearest first, and how far up each is.
 	public function roots(el:Element, cache:CssHasCache, host:Null<Element>):Array<{root:Element, distance:Int}> {
@@ -57,6 +66,12 @@ class CssScoping<T> {
 	}
 
 	function isRoot(el:Element, cache:CssHasCache, host:Null<Element>):Bool {
+		var was = tried.get(el);
+		if (was == null) tried.set(el, was = starts(el, cache, host));
+		return was;
+	}
+
+	function starts(el:Element, cache:CssHasCache, host:Null<Element>):Bool {
 		if (outer == null) return start == null ? el == root : CssMatcher.matchesAny(start, el, null, cache, host);
 		for (o in outer.roots(el, cache, host)) if (start == null ? el == root : CssMatcher.matchesAny(start, el, o.root, cache, host)) return true;
 		return false;
