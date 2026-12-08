@@ -1283,6 +1283,24 @@ function tests() {
 			equals([thumb, c.thumbs.join(",")], ["", "5.6"]);
 		});
 
+		test("a press after a drag from the same place is no second click", () -> {
+			var editor = Page.editor;
+			Page.editor = new NoEditing();
+			var page = new Page(300, 120, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.setAttribute("style", "margin:0;font-size:16px;line-height:20px");
+			page.document.body.innerHTML = "one two three";
+			page.update();
+			function drag():String {
+				page.pointerDown(2, 10, 1);
+				page.pointerMove(250, 10);
+				page.pointerUp(250, 10, 1);
+				return page.selectedText();
+			}
+			equals([drag(), drag()], ["one two three", "one two three"]);
+			page.dispose();
+			Page.editor = editor;
+		});
+
 		test("user-select: none prevents drag selection, and pointerLeave/resize clear stale selection anchor", () -> {
 			var page = new Page(300, 120, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.setAttribute("style", "margin:0;font-size:16px;line-height:20px");
@@ -1470,4 +1488,18 @@ private class WheelStub extends helder.engine.ui.box.ReplacedContent {
 		lastDy = dy;
 		return take;
 	}
+}
+
+private class NoEditing implements PageEditing {
+	public function new() {}
+
+	public function selectedText(_):String
+		return "";
+
+	public function host(_)
+		return null;
+
+	public function insert(_, _, _, _) {}
+
+	public function cut(_) {}
 }

@@ -1151,6 +1151,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			var to = view.position(x + scrollX, y + scrollY);
 			if (to != null && !unselectable(elementOf(to.node)) && (to.node != anchor.node || to.offset != anchor.offset)) {
 				dragged = true;
+				presses = 0;
 				setSelection(anchor, to);
 			}
 		}
