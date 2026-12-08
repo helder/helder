@@ -37,6 +37,7 @@ class CssReftestCheck {
 	static function main() {
 		var filters = Sys.args();
 		if (filters[0] == "--fonts") return fonts();
+		if (filters[0] == "--batch") return batch(filters[1]);
 		var bless = Sys.getEnv("BLESS") == "1";
 		// (each test's name before it is drawn: which one hangs or crashes; and why one fails)
 		var verbose = Sys.getEnv("VERBOSE") == "1";
@@ -125,6 +126,31 @@ class CssReftestCheck {
 		if (failures.length > 0 || fixed.length > 0) {
 			Sys.println('CssReftestCheck: ${failures.length} required failing, ${fixed.length} pending passing');
 			Sys.exit(1);
+		}
+	}
+
+	// (conformance batch worker: runs the given WPT reftests and streams `# i` / `P i` / `F i\twhy`)
+	static function batch(path:String) {
+		helder.engine.ui.svg.SvgTree.texts = (tree, el) -> new helder.engine.ui.svg.SvgText(tree, el).shapes();
+		var data:Dynamic = Json.parse(File.getContent(path));
+		if (data.wptRoot != null) WptPage.wpt = data.wptRoot;
+		var tests:Array<Dynamic> = data.tests;
+		for (i in 0...tests.length) {
+			var t = tests[i];
+			Sys.println('# $i');
+			Sys.stdout().flush();
+			var r = run(t.dir, t);
+			var why = r.why == null ? "" : r.why.split("\n")[0].split("\r")[0];
+			Sys.println(r.pass ? 'P $i' : 'F $i\t$why');
+			Sys.stdout().flush();
+			if (drawnCount > 48) {
+				drawn.clear();
+				drawnPages.clear();
+				drawnCount = 0;
+			}
+			#if hxmc
+			if (hxmc.GcStats.liveBytes() > 48 * 1024 * 1024) hxmc.NativeGc.collect(true);
+			#end
 		}
 	}
 
@@ -327,6 +353,7 @@ class CssReftestCheck {
 
 	static final drawn = new Map<String, Bytes>();
 	static final drawnPages = new Map<String, Array<Page>>();
+	static var drawnCount = 0;
 
 	// (WPT's print reftests' page: under the test's own @page)
 	static var printPage:Null<CssSheet> = null;
@@ -415,7 +442,10 @@ class CssReftestCheck {
 				File.saveBytes('$dir/${haxe.io.Path.withoutDirectory(path)}-${i + 1}.png', helder.web.image.png.PngEncoder.encode(px, w, h, true));
 			}
 		}
-		if (path.indexOf("-ref") >= 0 || path.indexOf("/reference/") >= 0) drawnPages.set(path, out);
+		if (path.indexOf("-ref") >= 0 || path.indexOf("/reference/") >= 0) {
+			drawnPages.set(path, out);
+			drawnCount++;
+		}
 		return out;
 	}
 
@@ -427,7 +457,10 @@ class CssReftestCheck {
 		DocumentView.render(WptPage.parse(path), W, c, WptPage.options(path));
 		var out = Bytes.alloc(W * H * 4);
 		c.readPixels(out, 0, 0, W, H);
-		if (path.indexOf("-ref") >= 0 || path.indexOf("/reference/") >= 0) drawn.set(path, out);
+		if (path.indexOf("-ref") >= 0 || path.indexOf("/reference/") >= 0) {
+			drawn.set(path, out);
+			drawnCount++;
+		}
 		return out;
 	}
 
