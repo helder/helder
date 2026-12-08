@@ -38,6 +38,39 @@ class Positioned {
 		aligns.push(align);
 	}
 
+	// each box from an index on once, its last entry
+	public function once(from:Int) {
+		var n = boxes.length;
+		if (n - from < 2) return;
+		var seen = n - from > 16 ? new haxe.ds.ObjectMap<Box, Bool>() : null, at = n, k = n;
+		while (k-- > from) {
+			var b = boxes[k];
+			if (seen != null ? seen.exists(b) : kept(b, at, n)) continue;
+			if (seen != null) seen.set(b, true);
+			at--;
+			boxes[at] = b;
+			fragments[at] = fragments[k];
+			xs[at] = xs[k];
+			ys[at] = ys[k];
+			aligns[at] = aligns[k];
+		}
+		if (at == from) return;
+		for (i in at...n) {
+			var to = from + i - at;
+			boxes[to] = boxes[i];
+			fragments[to] = fragments[i];
+			xs[to] = xs[i];
+			ys[to] = ys[i];
+			aligns[to] = aligns[i];
+		}
+		truncate(from + n - at);
+	}
+
+	function kept(b:Box, from:Int, to:Int):Bool {
+		for (i in from...to) if (boxes[i] == b) return true;
+		return false;
+	}
+
 	public function truncate(length:Int) {
 		boxes.resize(length);
 		fragments.resize(length);

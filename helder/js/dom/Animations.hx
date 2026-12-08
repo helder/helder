@@ -2213,8 +2213,13 @@ class Animations {
 		return s == "" ? null : s;
 	}
 
-	public static function syncDoc(doc:Document, styles:CssStyles, walkAll:Bool, ?focusEl:Element, ?focusPseudo:Null<String>) {
-		if (syncing) return;
+	// Whether CSS animations and transitions are looked for as a script asks for them alone (getAnimations), not as each
+	// frame changes the document: the browser's, whose view runs them (Motions) and sends their events. Looking at every
+	// element's style at each change took 250 ms a frame on github.com.
+	public static var asked = false;
+
+	public static function syncDoc(doc:Document, styles:CssStyles, walkAll:Bool, ?focusEl:Element, ?focusPseudo:Null<String>, ask = false) {
+		if (syncing || asked && !ask) return;
 		syncing = true;
 		try {
 			var st = stateFor(doc);
@@ -3231,7 +3236,7 @@ class Animations {
 
 	static function getAnimationsForRoot(doc:Document, root:Node):Array<Dynamic> {
 		if (ensureStylesHook != null) {
-			syncDoc(doc, ensureStylesHook(doc), true);
+			syncDoc(doc, ensureStylesHook(doc), true, null, null, true);
 		}
 		var st = stateFor(doc);
 		var list:Array<WebAnimation> = [];
@@ -3257,7 +3262,7 @@ class Animations {
 		var doc = el.ownerDocument;
 		if (doc == null) return [];
 		if (ensureStylesHook != null) {
-			syncDoc(doc, ensureStylesHook(doc), subtree, el, pseudoFilter);
+			syncDoc(doc, ensureStylesHook(doc), subtree, el, pseudoFilter, true);
 		}
 		var st = stateFor(doc);
 		var list:Array<WebAnimation> = [];

@@ -36,16 +36,19 @@ class FlexFlow implements FormattingContext {
 
 	public function layout(box:Box, space:Space):Int {
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;
-		var reusable = box.flags & Box.ESCAPES == 0 && space.fragmentation == null;
+		var reusable = space.fragmentation == null;
 		var cached = reusable ? BlockFlow.hit(box, key, space) : -1;
-		if (cached >= 0) return cached;
+		if (cached >= 0 && BlockFlow.took(box, space, cached)) return cached;
+		var p0 = space.positioned == null ? 0 : space.positioned.boxes.length, x0 = space.fixed == null ? 0 : space.fixed.boxes.length;
 		var cuts = space.lazy != null ? space.lazy.count : 0;
 		reused = false;
 		var f = container(box, space, reusable, key);
 		if (reused) {
 			reused = false;
+			BlockFlow.took(box, space, f);
 			return f;
 		}
+		BlockFlow.left(box, space, f, p0, x0);
 		// (cut short by a lazy layout: not kept, laid out again as the cut moves on)
 		if (space.lazy != null && space.lazy.count != cuts) {
 			box.uncache();
@@ -141,6 +144,10 @@ class FlexFlow implements FormattingContext {
 		var positioned = ownPos ? Positioned.take() : space.positioned;
 		var ownFixed = box.parent == null && !cbox;
 		var fixed = box.parent == null ? Positioned.take() : cbox ? positioned : space.fixed ?? positioned;
+		// (its items' for it too, where it is their containing block)
+		var around = space.positioned, aroundFixed = space.fixed;
+		space.positioned = positioned;
+		space.fixed = fixed;
 		var items:Array<Item> = [];
 		var c = box.first, index = 0;
 		var abs:Array<Box> = [];
@@ -371,6 +378,8 @@ class FlexFlow implements FormattingContext {
 			flow.place(positioned, frag, space, -box.marginLeft, 0, space.width, space.height);
 		} else if (owner)
 			flow.place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken);
+		space.positioned = around;
+		space.fixed = aroundFixed;
 		if (ownPos) positioned.give();
 		if (ownFixed) fixed.give();
 		lastContentW = w;

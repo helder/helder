@@ -337,6 +337,7 @@ class ContentProcess {
 	function run():Void {
 		helder.engine.ui.HtmlOpen.use();
 		helder.engine.ui.box.CascadeStyles.CascadeBoxStyles.viewports = true;
+		#if helder.eval helder.js.dom.Animations.asked = true; #end
 		DocumentView.mediaAttach = (el, box) -> {
 			var wasQuiet = ReplacedContent.quiet;
 			ReplacedContent.quiet = true;

@@ -47,15 +47,18 @@ class GridFlow implements FormattingContext {
 
 	public function layout(box:Box, space:Space):Int {
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;
-		var reusable = box.flags & Box.ESCAPES == 0 && space.fragmentation == null && !subgrids.exists(box);
+		var reusable = space.fragmentation == null && !subgrids.exists(box);
 		var cached = reusable ? BlockFlow.hit(box, key, space) : -1;
-		if (cached >= 0) return cached;
+		if (cached >= 0 && BlockFlow.took(box, space, cached)) return cached;
+		var p0 = space.positioned == null ? 0 : space.positioned.boxes.length, x0 = space.fixed == null ? 0 : space.fixed.boxes.length;
 		reused = false;
 		var f = container(box, space, reusable, key);
 		if (reused) {
 			reused = false;
+			BlockFlow.took(box, space, f);
 			return f;
 		}
+		BlockFlow.left(box, space, f, p0, x0);
 		var keepF = reusable ? f : -1;
 		BlockFlow.keep(box, key, space, keepF);
 		if (keepF >= 0) {
@@ -98,6 +101,16 @@ class GridFlow implements FormattingContext {
 		}
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
+		// (its items' absolutely positioned boxes for it too, where it is their containing block)
+		var cbox = box.style.fixedContainingBlock;
+		var owner = box.parent == null || st.positioned || cbox;
+		var ownPos = owner || space.positioned == null;
+		var positioned = ownPos ? Positioned.take() : space.positioned;
+		var ownFixed = box.parent == null && !cbox;
+		var fixed = box.parent == null ? Positioned.take() : cbox ? positioned : space.fixed ?? positioned;
+		var around = space.positioned, aroundFixed = space.fixed;
+		space.positioned = positioned;
+		space.fixed = fixed;
 		var rtl = st.rtl;
 		var sub = subgrids.get(box);
 		var subCols = sub != null && sub.colSizes != null;
@@ -288,12 +301,6 @@ class GridFlow implements FormattingContext {
 		box.through = false;
 		// (absolutely positioned children: at the content box's start, for their containing block; when it is
 		// this grid, the area their lines give (an auto one, or one the grid hasn't, its padding edge), §9.1)
-		var cbox = box.style.fixedContainingBlock;
-		var owner = box.parent == null || st.positioned || cbox;
-		var ownPos = owner || space.positioned == null;
-		var positioned = ownPos ? Positioned.take() : space.positioned;
-		var ownFixed = box.parent == null && !cbox;
-		var fixed = box.parent == null ? Positioned.take() : cbox ? positioned : space.fixed ?? positioned;
 		if (resume == null && g.absolute.length > 0) {
 			var fullW = w + pl + pr, fullH = h + pt + pb;
 			// (each line where an area starts at it, its next track's start, and where one ends at it, its track's end: gaps between)
@@ -322,6 +329,8 @@ class GridFlow implements FormattingContext {
 			flow.place(positioned, frag, space, -box.marginLeft, 0, space.width, space.height);
 		} else if (owner)
 			flow.place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken);
+		space.positioned = around;
+		space.fixed = aroundFixed;
 		if (ownPos) positioned.give();
 		if (ownFixed) fixed.give();
 		lastContentW = w;

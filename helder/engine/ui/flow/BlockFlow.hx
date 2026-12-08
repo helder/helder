@@ -44,13 +44,8 @@ class BlockFlow implements FormattingContext {
 			&& (!escapes || box.escapes != null) && (box.flags & Box.SPILLS == 0 || ex != null && ex.empty && box.spilled != null);
 		var marker = !Math.isNaN(space.outsideMarkerOffset);
 		var cached = reusable && !marker ? hit(box, key, space) : -1;
-		// (what it left outside it, its boxes or floats, its last layout's alone)
-		if (cached >= 0 && (!escapes && box.flags & Box.SPILLS == 0 || cached == box.cacheFragment && box.cacheWidth == key)) {
-			if (escapes) {
-				var e = box.escapes;
-				again(e[0], space.positioned);
-				if (e.length > 1) again(e[1], space.fixed);
-			}
+		// (floats it left outside it: its last layout's alone)
+		if (cached >= 0 && (box.flags & Box.SPILLS == 0 || cached == box.cacheFragment && box.cacheWidth == key) && took(box, space, cached)) {
 			// (its own floats reaching below it: placed again, for the blocks after it)
 			if (box.flags & Box.SPILLS != 0) ex.again(box.spilled, space.left, space.top);
 			return cached;
@@ -63,11 +58,7 @@ class BlockFlow implements FormattingContext {
 		var f = box.kind == BlockReplaced || box.kind == InlineReplaced ? replaced(box, space) : container(box, space, canReuse, key);
 		if (reused) {
 			reused = false;
-			if (escapes) {
-				var e = box.escapes;
-				again(e[0], space.positioned);
-				if (e.length > 1) again(e[1], space.fixed);
-			}
+			took(box, space, f);
 			return f;
 		}
 		if (clear && (ex == null || ex.count == floats)) box.flags |= Box.UNFLOATED else box.flags &= ~Box.UNFLOATED;
@@ -81,10 +72,7 @@ class BlockFlow implements FormattingContext {
 			box.spilled = null;
 		}
 		// (what it left the blocks around it: kept, given again where it is reused)
-		box.escapes = box.flags & Box.ESCAPES == 0 ? null : space.fixed == null || space.fixed == space.positioned ? [part(space.positioned, p0)] : [
-			part(space.positioned, p0),
-			part(space.fixed, x0)
-		];
+		left(box, space, f, p0, x0);
 		// (cut short by a lazy layout: not kept, laid out again as the cut moves on)
 		if (lazy != null && lazy.count != cuts) {
 			box.uncache();
@@ -150,6 +138,34 @@ class BlockFlow implements FormattingContext {
 
 
 	// (the absolutely positioned boxes a list got from from on)
+	// (what a layout left for the blocks around it, absolutely positioned boxes from p0 and fixed ones from x0 in their
+	// lists: kept with its fragment)
+	@:allow(helder.engine.ui.flow) static function left(box:Box, space:Space, f:Int, p0:Int, x0:Int) {
+		// (each once, its last: an item's measured and laid out gives its own twice, twice as many again at each level)
+		if (space.positioned != null) space.positioned.once(p0);
+		if (space.fixed != null && space.fixed != space.positioned) space.fixed.once(x0);
+		var any = space.positioned != null && space.positioned.boxes.length > p0 || space.fixed != null && space.fixed.boxes.length > x0;
+		if (!any) {
+			box.flags &= ~Box.ESCAPES;
+			if (box.escapes == null) return;
+			box.escapes = null;
+			box.escapesAt.remove(f);
+			return;
+		}
+		box.flags |= Box.ESCAPES;
+		box.escapes = space.fixed == null || space.fixed == space.positioned ? [part(space.positioned, p0)] : [part(space.positioned, p0), part(space.fixed, x0)];
+		box.escapesAt.set(f, box.escapes);
+	}
+
+	// (a layout reused: what it left given to the blocks around it again; false where that isn't known)
+	@:allow(helder.engine.ui.flow) static function took(box:Box, space:Space, f:Int):Bool {
+		var e = box.escaped(f);
+		if (e == null) return box.flags & Box.ESCAPES == 0;
+		again(e[0], space.positioned);
+		if (e.length > 1) again(e[1], space.fixed);
+		return true;
+	}
+
 	@:allow(helder.engine.ui.flow) static function part(list:Null<Positioned>, from:Int):Positioned {
 		var p = new Positioned();
 		if (list != null) for (k in from...list.boxes.length) p.add(list.boxes[k], list.fragments[k], list.xs[k], list.ys[k], list.aligns[k]);
@@ -873,6 +889,11 @@ class BlockFlow implements FormattingContext {
 		var spans:Null<Map<Int, ObjectMap<Box, {first:Int, last:Int}>>> = null;
 		var k = 0;
 		while (k < list.boxes.length) {
+			// (given more than once, a flex item's measured and laid out: where its last layout left it)
+			if (fr == null && k + 1 < list.boxes.length && list.boxes.indexOf(list.boxes[k], k + 1) >= 0) {
+				k++;
+				continue;
+			}
 			var b = list.boxes[k], containing = frags.box(owner);
 			var source = list.fragments[k], target = owner;
 			var from = frags.absolute(source), to = frags.absolute(owner);

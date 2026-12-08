@@ -141,6 +141,7 @@ class Box {
 		if (state == null) return;
 		state.cacheFragment = -1;
 		state.cacheMore = null;
+		state.escapesAt = null;
 	}
 
 	public var cacheFragment(get, set):Int;
@@ -382,6 +383,15 @@ class Box {
 		epoch++;
 
 	static var epoch = 0;
+
+	// (the same of each layout the cache keeps, by its fragment)
+	@:allow(helder.engine.ui.flow) var escapesAt(get, never):haxe.ds.IntMap<Array<helder.engine.ui.flow.Positioned>>;
+
+	inline function get_escapesAt():haxe.ds.IntMap<Array<helder.engine.ui.flow.Positioned>>
+		return laid().escapesAt ??= new haxe.ds.IntMap();
+
+	@:allow(helder.engine.ui.flow) inline function escaped(f:Int):Null<Array<helder.engine.ui.flow.Positioned>>
+		return state == null || state.escapesAt == null ? null : state.escapesAt.get(f);
 
 	inline function get_escapes():Null<Array<helder.engine.ui.flow.Positioned>>
 		return state == null ? null : state.escapes;
@@ -635,6 +645,7 @@ private class BoxState {
 	public var cacheContentW = Math.NaN;
 	public var cachePctH = Math.NaN;
 	public var escapes:Null<Array<helder.engine.ui.flow.Positioned>> = null;
+	public var escapesAt:Null<haxe.ds.IntMap<Array<helder.engine.ui.flow.Positioned>>> = null;
 	public var spilled:Null<Array<Float>> = null;
 	public var minContent = Math.NaN;
 	public var maxContent = Math.NaN;
@@ -663,6 +674,7 @@ private class BoxState {
 		cacheContentW = Math.NaN;
 		cachePctH = Math.NaN;
 		escapes = null;
+		escapesAt = null;
 		spilled = null;
 		minContent = Math.NaN;
 		maxContent = Math.NaN;
