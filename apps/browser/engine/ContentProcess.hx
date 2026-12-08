@@ -200,6 +200,7 @@ class ContentProcess {
 	// Pending IPC network requests: rid -> awaiting continuation
 	var nextRid = 1;
 	final netWaiters = new Map<Int, IContinuation<NetProxyReply>>();
+	final fetchWaiters = new Map<Int, IContinuation<helder.web.async.http.Client.Reply>>();
 
 	#if !helder.soft
 	var device:Null<Device> = null;
@@ -396,6 +397,7 @@ class ContentProcess {
 		Iframes.fetch = frameLater;
 		#end
 		if (useNetProxy) {
+			helder.web.fetch.Fetch.transport = (url, opt) -> Async.launch(_ -> fetchHttpProxy(url, opt));
 			helder.web.fetch.Fetch.cookieHeader = (url, method, sameOrigin) -> Async.launch(_ -> {
 				var pid = activeJsPage != null ? activeJsPage.id : firstPageId();
 				if (pid <= 0) return "";
@@ -527,6 +529,10 @@ class ContentProcess {
 				handleNetRes(cmd, binBody);
 				continue;
 			}
+			if (t == "fetch_res") {
+				handleFetchRes(cmd);
+				continue;
+			}
 			if (t == "cookie_sync") {
 				handleCookieSync(cmd);
 				continue;
@@ -565,6 +571,10 @@ class ContentProcess {
 		wake();
 
 		// Cancel pending network waiters
+		for (rid => cont in fetchWaiters) {
+			Async.resumeLater(cont, null, new haxe.Exception("Content process shutting down"));
+		}
+		fetchWaiters.clear();
 		for (rid => cont in netWaiters) {
 			Async.resumeLater(cont, {ok: false, status: 0, ct: "", cd: "", url: "", bytes: null, err: "shutdown"}, null);
 		}
@@ -2074,6 +2084,39 @@ class ContentProcess {
 	}
 
 	// ---- Network fetching (IPC NetworkService proxy with direct Client fallback) ----
+
+	function handleFetchRes(cmd:Dynamic):Void {
+		var rid:Int = cmd.rid ?? 0;
+		var cont = fetchWaiters.get(rid);
+		if (cont == null) return;
+		fetchWaiters.remove(rid);
+		if (cmd.ok != true) {
+			Async.resumeLater(cont, null, new haxe.Exception(cmd.err ?? "fetch proxy failed"));
+			return;
+		}
+		var b64:Null<String> = cmd.body;
+		var body = b64 != null && b64 != "" ? (try Base64.decode(b64) catch (_:Dynamic) Bytes.alloc(0)) : Bytes.alloc(0);
+		var list:Array<Array<String>> = cmd.headers != null ? cast cmd.headers : [];
+		var hdrs = new Map<String, String>();
+		for (pair in list) if (pair.length >= 2) hdrs.set(pair[0].toLowerCase(), pair[1]);
+		var reply = new helder.web.async.http.Client.Reply(cmd.status ?? 0, hdrs, body, cmd.statusText ?? "", list, cmd.url ?? "", cmd.redirected == true);
+		Async.resumeLater(cont, reply, null);
+	}
+
+	@:coroutine function fetchHttpProxy(url:String, opt:helder.web.async.http.Client.RequestOptions):helder.web.async.http.Client.Reply {
+		var rid = nextRid++;
+		var method = opt.method ?? "GET";
+		var headerList:Array<Array<String>> = opt.headerList != null ? opt.headerList : [];
+		if (opt.headerList == null && opt.headers != null) {
+			for (k => v in opt.headers) headerList.push([k, v]);
+		}
+		var bodyB64 = opt.body != null && opt.body.length > 0 ? Base64.encode(opt.body) : null;
+		emit(Protocol.evtFetchReq(rid, url, method, headerList, bodyB64, opt.kind ?? "Fetch"));
+		return Async.suspendCancellable(cont -> {
+			fetchWaiters.set(rid, cont);
+			return _ -> fetchWaiters.remove(rid);
+		});
+	}
 
 	function handleNetRes(cmd:Dynamic, ?binBody:Null<Bytes>):Void {
 		var rid:Int = cmd.rid ?? 0;
