@@ -126,11 +126,10 @@ fn meet(a: f32, b: f32, k: f32) -> f32 {
 }
 
 fn e(p: vec2f, blur: f32) -> f32 {
-  let k: f32 = blur * 2.5 + .02;
-  let inner: f32 = oval(p, vec2f(.466, .522));
-  let eye: f32 = meet(inner, p.y + .162, k);
-  let mouth: f32 = meet(.202 - p.y, min(inner, (p.y - .202 - .857 * (p.x - .294)) / 1.317), .02);
-  return meet(meet(length(p) - 1., -eye, .02), -mouth, .09);
+  let inner: f32 = oval(p, vec2f(.478, .522));
+  let eye: f32 = meet(inner, p.y + .174, blur * 2.5 + .002);
+  let mouth: f32 = max(.174 - p.y, min(inner, (p.y - .348 - .976 * (p.x - .357)) / 1.397));
+  return max(max(length(p) - 1., -eye), -mouth);
 }
 
 @vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
