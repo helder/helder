@@ -1,0 +1,994 @@
+{
+ "date": "2026-12-08T11:56:19.632Z",
+ "commit": "6d5ec907855355350a7b7f8229c4c1c957dea13a",
+ "wpt": {
+  "revision": "bc5ea7a9006b77c12118534bf7d2953e530d811f",
+  "suites": [
+   {
+    "name": "accname",
+    "pass": 470,
+    "total": 490,
+    "files": 20,
+    "filesPass": 16,
+    "skipped": 161
+   },
+   {
+    "name": "compression",
+    "pass": 311,
+    "total": 319,
+    "files": 19,
+    "filesPass": 18,
+    "skipped": 1
+   },
+   {
+    "name": "console",
+    "pass": 21,
+    "total": 27,
+    "files": 11,
+    "filesPass": 4,
+    "skipped": 1
+   },
+   {
+    "name": "css/css-animations",
+    "pass": 1193,
+    "total": 1337,
+    "files": 127,
+    "filesPass": 98,
+    "skipped": 4
+   },
+   {
+    "name": "css/css-cascade",
+    "pass": 1028,
+    "total": 1135,
+    "files": 90,
+    "filesPass": 70,
+    "skipped": 5
+   },
+   {
+    "name": "css/css-conditional",
+    "pass": 2816,
+    "total": 3148,
+    "files": 226,
+    "filesPass": 122,
+    "skipped": 11
+   },
+   {
+    "name": "css/css-nesting",
+    "pass": 123,
+    "total": 126,
+    "files": 24,
+    "filesPass": 22,
+    "skipped": 0
+   },
+   {
+    "name": "css/css-transitions",
+    "pass": 2356,
+    "total": 3360,
+    "files": 123,
+    "filesPass": 76,
+    "skipped": 5
+   },
+   {
+    "name": "css/css-variables",
+    "pass": 509,
+    "total": 563,
+    "files": 63,
+    "filesPass": 49,
+    "skipped": 2
+   },
+   {
+    "name": "css/cssom",
+    "pass": 3744,
+    "total": 3902,
+    "files": 258,
+    "filesPass": 205,
+    "skipped": 16
+   },
+   {
+    "name": "css/cssom-view",
+    "pass": 1502,
+    "total": 1695,
+    "files": 213,
+    "filesPass": 136,
+    "skipped": 24
+   },
+   {
+    "name": "css/geometry",
+    "pass": 831,
+    "total": 831,
+    "files": 27,
+    "filesPass": 27,
+    "skipped": 1
+   },
+   {
+    "name": "css/selectors",
+    "pass": 4328,
+    "total": 4588,
+    "files": 295,
+    "filesPass": 218,
+    "skipped": 7
+   },
+   {
+    "name": "custom-elements",
+    "pass": 4212,
+    "total": 4476,
+    "files": 185,
+    "filesPass": 111,
+    "skipped": 30
+   },
+   {
+    "name": "dom",
+    "pass": 52781,
+    "total": 53396,
+    "files": 625,
+    "filesPass": 431,
+    "skipped": 102
+   },
+   {
+    "name": "domxpath",
+    "pass": 1158,
+    "total": 1158,
+    "files": 32,
+    "filesPass": 32,
+    "skipped": 3
+   },
+   {
+    "name": "editing/plaintext-only",
+    "pass": 410,
+    "total": 565,
+    "files": 13,
+    "filesPass": 7,
+    "skipped": 0
+   },
+   {
+    "name": "editing/run",
+    "pass": 95710,
+    "total": 96704,
+    "files": 44,
+    "filesPass": 3,
+    "skipped": 1
+   },
+   {
+    "name": "encoding",
+    "pass": 779186,
+    "total": 779429,
+    "files": 114,
+    "filesPass": 106,
+    "skipped": 39
+   },
+   {
+    "name": "fetch",
+    "pass": 2338,
+    "total": 3634,
+    "files": 345,
+    "filesPass": 114,
+    "skipped": 141
+   },
+   {
+    "name": "FileAPI",
+    "pass": 633,
+    "total": 658,
+    "files": 56,
+    "filesPass": 50,
+    "skipped": 24
+   },
+   {
+    "name": "html-aam",
+    "pass": 876,
+    "total": 892,
+    "files": 36,
+    "filesPass": 32,
+    "skipped": 0
+   },
+   {
+    "name": "html/browsers/history/the-location-interface",
+    "pass": 93,
+    "total": 97,
+    "files": 27,
+    "filesPass": 23,
+    "skipped": 47
+   },
+   {
+    "name": "html/dom",
+    "pass": 62936,
+    "total": 64507,
+    "files": 213,
+    "filesPass": 108,
+    "skipped": 30
+   },
+   {
+    "name": "html/rendering",
+    "pass": 8964,
+    "total": 9669,
+    "files": 153,
+    "filesPass": 75,
+    "skipped": 8
+   },
+   {
+    "name": "html/semantics/disabled-elements",
+    "pass": 279,
+    "total": 329,
+    "files": 7,
+    "filesPass": 2,
+    "skipped": 0
+   },
+   {
+    "name": "html/semantics/forms",
+    "pass": 4632,
+    "total": 5257,
+    "files": 475,
+    "filesPass": 287,
+    "skipped": 69
+   },
+   {
+    "name": "html/semantics/grouping-content",
+    "pass": 22,
+    "total": 22,
+    "files": 13,
+    "filesPass": 13,
+    "skipped": 2
+   },
+   {
+    "name": "html/semantics/popovers",
+    "pass": 3575,
+    "total": 3783,
+    "files": 73,
+    "filesPass": 32,
+    "skipped": 16
+   },
+   {
+    "name": "html/semantics/selectors",
+    "pass": 350,
+    "total": 417,
+    "files": 34,
+    "filesPass": 16,
+    "skipped": 1
+   },
+   {
+    "name": "html/semantics/tabular-data",
+    "pass": 139,
+    "total": 139,
+    "files": 31,
+    "filesPass": 30,
+    "skipped": 1
+   },
+   {
+    "name": "html/semantics/text-level-semantics",
+    "pass": 25,
+    "total": 34,
+    "files": 6,
+    "filesPass": 4,
+    "skipped": 4
+   },
+   {
+    "name": "html/semantics/the-button-element",
+    "pass": 365,
+    "total": 432,
+    "files": 24,
+    "filesPass": 10,
+    "skipped": 2
+   },
+   {
+    "name": "html/syntax",
+    "pass": 2679,
+    "total": 2849,
+    "files": 191,
+    "filesPass": 37,
+    "skipped": 43
+   },
+   {
+    "name": "import-maps",
+    "pass": 45,
+    "total": 94,
+    "files": 49,
+    "filesPass": 22,
+    "skipped": 0
+   },
+   {
+    "name": "IndexedDB",
+    "pass": 1308,
+    "total": 1345,
+    "files": 214,
+    "filesPass": 195,
+    "skipped": 15
+   },
+   {
+    "name": "intersection-observer",
+    "pass": 219,
+    "total": 308,
+    "files": 122,
+    "filesPass": 65,
+    "skipped": 38
+   },
+   {
+    "name": "mimesniff",
+    "pass": 1934,
+    "total": 1988,
+    "files": 6,
+    "filesPass": 1,
+    "skipped": 0
+   },
+   {
+    "name": "page-visibility",
+    "pass": 4,
+    "total": 4,
+    "files": 3,
+    "filesPass": 1,
+    "skipped": 10
+   },
+   {
+    "name": "pointerevents",
+    "pass": 469,
+    "total": 637,
+    "files": 169,
+    "filesPass": 26,
+    "skipped": 26
+   },
+   {
+    "name": "quirks",
+    "pass": 71,
+    "total": 75,
+    "files": 6,
+    "filesPass": 4,
+    "skipped": 14
+   },
+   {
+    "name": "resize-observer",
+    "pass": 44,
+    "total": 62,
+    "files": 32,
+    "filesPass": 21,
+    "skipped": 4
+   },
+   {
+    "name": "selection",
+    "pass": 33846,
+    "total": 34022,
+    "files": 126,
+    "filesPass": 78,
+    "skipped": 7
+   },
+   {
+    "name": "shadow-dom",
+    "pass": 14775,
+    "total": 15199,
+    "files": 303,
+    "filesPass": 120,
+    "skipped": 15
+   },
+   {
+    "name": "streams",
+    "pass": 1229,
+    "total": 1286,
+    "files": 83,
+    "filesPass": 69,
+    "skipped": 4
+   },
+   {
+    "name": "svg",
+    "pass": 11545,
+    "total": 12593,
+    "files": 588,
+    "filesPass": 186,
+    "skipped": 12
+   },
+   {
+    "name": "uievents",
+    "pass": 133,
+    "total": 242,
+    "files": 66,
+    "filesPass": 23,
+    "skipped": 7
+   },
+   {
+    "name": "url",
+    "pass": 6984,
+    "total": 7007,
+    "files": 30,
+    "filesPass": 27,
+    "skipped": 5
+   },
+   {
+    "name": "urlpattern",
+    "pass": 791,
+    "total": 792,
+    "files": 8,
+    "filesPass": 7,
+    "skipped": 1
+   },
+   {
+    "name": "user-timing",
+    "pass": 180,
+    "total": 180,
+    "files": 35,
+    "filesPass": 30,
+    "skipped": 1
+   },
+   {
+    "name": "wai-aria",
+    "pass": 271,
+    "total": 305,
+    "files": 34,
+    "filesPass": 26,
+    "skipped": 234
+   },
+   {
+    "name": "wasm",
+    "pass": 189271,
+    "total": 189956,
+    "files": 394,
+    "filesPass": 308,
+    "skipped": 18
+   },
+   {
+    "name": "web-animations",
+    "pass": 2924,
+    "total": 3206,
+    "files": 131,
+    "filesPass": 71,
+    "skipped": 13
+   },
+   {
+    "name": "WebCryptoAPI",
+    "pass": 30370,
+    "total": 35311,
+    "files": 134,
+    "filesPass": 78,
+    "skipped": 3
+   },
+   {
+    "name": "webmessaging",
+    "pass": 163,
+    "total": 173,
+    "files": 90,
+    "filesPass": 80,
+    "skipped": 48
+   },
+   {
+    "name": "webstorage",
+    "pass": 1245,
+    "total": 1272,
+    "files": 43,
+    "filesPass": 23,
+    "skipped": 11
+   },
+   {
+    "name": "workers",
+    "pass": 433,
+    "total": 552,
+    "files": 220,
+    "filesPass": 166,
+    "skipped": 57
+   },
+   {
+    "name": "xhr",
+    "pass": 1104,
+    "total": 1236,
+    "files": 309,
+    "filesPass": 224,
+    "skipped": 26
+   }
+  ]
+ },
+ "test262": {
+  "revision": "4db99ac4",
+  "suites": [
+   {
+    "name": "annexB/built-ins",
+    "pass": 225,
+    "total": 225,
+    "skipped": 16
+   },
+   {
+    "name": "annexB/language",
+    "pass": 812,
+    "total": 819,
+    "skipped": 26
+   },
+   {
+    "name": "built-ins/AggregateError",
+    "pass": 24,
+    "total": 24,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/Array",
+    "pass": 3056,
+    "total": 3058,
+    "skipped": 25
+   },
+   {
+    "name": "built-ins/ArrayBuffer",
+    "pass": 182,
+    "total": 182,
+    "skipped": 39
+   },
+   {
+    "name": "built-ins/ArrayIteratorPrototype",
+    "pass": 27,
+    "total": 27,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/AsyncFromSyncIteratorPrototype",
+    "pass": 37,
+    "total": 38,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/AsyncFunction",
+    "pass": 17,
+    "total": 17,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/AsyncGeneratorFunction",
+    "pass": 21,
+    "total": 21,
+    "skipped": 2
+   },
+   {
+    "name": "built-ins/AsyncGeneratorPrototype",
+    "pass": 45,
+    "total": 48,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/AsyncIteratorPrototype",
+    "pass": 4,
+    "total": 4,
+    "skipped": 9
+   },
+   {
+    "name": "built-ins/BigInt",
+    "pass": 76,
+    "total": 76,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/Boolean",
+    "pass": 50,
+    "total": 50,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/DataView",
+    "pass": 503,
+    "total": 509,
+    "skipped": 51
+   },
+   {
+    "name": "built-ins/Date",
+    "pass": 598,
+    "total": 599,
+    "skipped": 11
+   },
+   {
+    "name": "built-ins/Error",
+    "pass": 88,
+    "total": 88,
+    "skipped": 5
+   },
+   {
+    "name": "built-ins/FinalizationRegistry",
+    "pass": 46,
+    "total": 46,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/Function",
+    "pass": 494,
+    "total": 496,
+    "skipped": 13
+   },
+   {
+    "name": "built-ins/GeneratorFunction",
+    "pass": 21,
+    "total": 21,
+    "skipped": 2
+   },
+   {
+    "name": "built-ins/GeneratorPrototype",
+    "pass": 61,
+    "total": 61,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/Infinity",
+    "pass": 6,
+    "total": 6,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/Iterator",
+    "pass": 408,
+    "total": 408,
+    "skipped": 276
+   },
+   {
+    "name": "built-ins/JSON",
+    "pass": 163,
+    "total": 164,
+    "skipped": 2
+   },
+   {
+    "name": "built-ins/Map",
+    "pass": 203,
+    "total": 203,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/MapIteratorPrototype",
+    "pass": 11,
+    "total": 11,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/Math",
+    "pass": 326,
+    "total": 327,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/NaN",
+    "pass": 6,
+    "total": 6,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/NativeErrors",
+    "pass": 88,
+    "total": 88,
+    "skipped": 6
+   },
+   {
+    "name": "built-ins/Number",
+    "pass": 339,
+    "total": 339,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/Object",
+    "pass": 3407,
+    "total": 3409,
+    "skipped": 2
+   },
+   {
+    "name": "built-ins/Promise",
+    "pass": 642,
+    "total": 642,
+    "skipped": 90
+   },
+   {
+    "name": "built-ins/Proxy",
+    "pass": 271,
+    "total": 274,
+    "skipped": 37
+   },
+   {
+    "name": "built-ins/Reflect",
+    "pass": 152,
+    "total": 153,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/RegExp",
+    "pass": 1821,
+    "total": 1867,
+    "skipped": 12
+   },
+   {
+    "name": "built-ins/RegExpStringIteratorPrototype",
+    "pass": 17,
+    "total": 17,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/Set",
+    "pass": 382,
+    "total": 382,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/SetIteratorPrototype",
+    "pass": 11,
+    "total": 11,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/String",
+    "pass": 1219,
+    "total": 1220,
+    "skipped": 3
+   },
+   {
+    "name": "built-ins/StringIteratorPrototype",
+    "pass": 7,
+    "total": 7,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/Symbol",
+    "pass": 77,
+    "total": 77,
+    "skipped": 21
+   },
+   {
+    "name": "built-ins/ThrowTypeError",
+    "pass": 13,
+    "total": 13,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/TypedArray",
+    "pass": 1437,
+    "total": 1438,
+    "skipped": 15
+   },
+   {
+    "name": "built-ins/TypedArrayConstructors",
+    "pass": 655,
+    "total": 658,
+    "skipped": 86
+   },
+   {
+    "name": "built-ins/Uint8Array",
+    "pass": 68,
+    "total": 68,
+    "skipped": 2
+   },
+   {
+    "name": "built-ins/WeakMap",
+    "pass": 140,
+    "total": 140,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/WeakRef",
+    "pass": 28,
+    "total": 28,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/WeakSet",
+    "pass": 84,
+    "total": 84,
+    "skipped": 1
+   },
+   {
+    "name": "built-ins/decodeURI",
+    "pass": 55,
+    "total": 55,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/decodeURIComponent",
+    "pass": 56,
+    "total": 56,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/encodeURI",
+    "pass": 31,
+    "total": 31,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/encodeURIComponent",
+    "pass": 31,
+    "total": 31,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/eval",
+    "pass": 10,
+    "total": 10,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/global",
+    "pass": 29,
+    "total": 29,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/isFinite",
+    "pass": 15,
+    "total": 15,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/isNaN",
+    "pass": 15,
+    "total": 15,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/parseFloat",
+    "pass": 54,
+    "total": 54,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/parseInt",
+    "pass": 55,
+    "total": 55,
+    "skipped": 0
+   },
+   {
+    "name": "built-ins/undefined",
+    "pass": 8,
+    "total": 8,
+    "skipped": 0
+   },
+   {
+    "name": "language/arguments-object",
+    "pass": 261,
+    "total": 263,
+    "skipped": 0
+   },
+   {
+    "name": "language/asi",
+    "pass": 102,
+    "total": 102,
+    "skipped": 0
+   },
+   {
+    "name": "language/block-scope",
+    "pass": 145,
+    "total": 145,
+    "skipped": 0
+   },
+   {
+    "name": "language/comments",
+    "pass": 52,
+    "total": 52,
+    "skipped": 0
+   },
+   {
+    "name": "language/computed-property-names",
+    "pass": 44,
+    "total": 48,
+    "skipped": 0
+   },
+   {
+    "name": "language/destructuring",
+    "pass": 18,
+    "total": 19,
+    "skipped": 0
+   },
+   {
+    "name": "language/directive-prologue",
+    "pass": 62,
+    "total": 62,
+    "skipped": 0
+   },
+   {
+    "name": "language/eval-code",
+    "pass": 338,
+    "total": 346,
+    "skipped": 1
+   },
+   {
+    "name": "language/export",
+    "pass": 3,
+    "total": 3,
+    "skipped": 0
+   },
+   {
+    "name": "language/expressions",
+    "pass": 10566,
+    "total": 10725,
+    "skipped": 431
+   },
+   {
+    "name": "language/function-code",
+    "pass": 217,
+    "total": 217,
+    "skipped": 0
+   },
+   {
+    "name": "language/future-reserved-words",
+    "pass": 55,
+    "total": 55,
+    "skipped": 0
+   },
+   {
+    "name": "language/global-code",
+    "pass": 42,
+    "total": 42,
+    "skipped": 0
+   },
+   {
+    "name": "language/identifier-resolution",
+    "pass": 13,
+    "total": 14,
+    "skipped": 0
+   },
+   {
+    "name": "language/identifiers",
+    "pass": 264,
+    "total": 268,
+    "skipped": 0
+   },
+   {
+    "name": "language/import",
+    "pass": 6,
+    "total": 21,
+    "skipped": 108
+   },
+   {
+    "name": "language/keywords",
+    "pass": 25,
+    "total": 25,
+    "skipped": 0
+   },
+   {
+    "name": "language/line-terminators",
+    "pass": 41,
+    "total": 41,
+    "skipped": 0
+   },
+   {
+    "name": "language/literals",
+    "pass": 534,
+    "total": 536,
+    "skipped": 0
+   },
+   {
+    "name": "language/module-code",
+    "pass": 585,
+    "total": 595,
+    "skipped": 4
+   },
+   {
+    "name": "language/punctuators",
+    "pass": 11,
+    "total": 11,
+    "skipped": 0
+   },
+   {
+    "name": "language/reserved-words",
+    "pass": 27,
+    "total": 27,
+    "skipped": 0
+   },
+   {
+    "name": "language/rest-parameters",
+    "pass": 11,
+    "total": 11,
+    "skipped": 0
+   },
+   {
+    "name": "language/source-text",
+    "pass": 1,
+    "total": 1,
+    "skipped": 0
+   },
+   {
+    "name": "language/statementList",
+    "pass": 80,
+    "total": 80,
+    "skipped": 0
+   },
+   {
+    "name": "language/statements",
+    "pass": 9147,
+    "total": 9176,
+    "skipped": 223
+   },
+   {
+    "name": "language/types",
+    "pass": 110,
+    "total": 111,
+    "skipped": 2
+   },
+   {
+    "name": "language/white-space",
+    "pass": 65,
+    "total": 67,
+    "skipped": 0
+   }
+  ]
+ }
+}
