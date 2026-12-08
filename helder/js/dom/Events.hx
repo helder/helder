@@ -480,7 +480,7 @@ class Events {
 				cancelable: memberBool(d, "cancelable"),
 				composed: memberBool(d, "composed"),
 				animationName: absent(member(d, "animationName")) ? "" : str(member(d, "animationName")),
-				elapsedTime: number(d, "elapsedTime"),
+				elapsedTime: finiteNumber(d, "elapsedTime"),
 				pseudoElement: absent(member(d, "pseudoElement")) ? "" : str(member(d, "pseudoElement"))
 			}), nt, "AnimationEvent");
 		});
@@ -679,7 +679,7 @@ class Events {
 				bubbles: memberBool(d, "bubbles"),
 				cancelable: memberBool(d, "cancelable"),
 				propertyName: absent(member(d, "propertyName")) ? "" : str(member(d, "propertyName")),
-				elapsedTime: number(d, "elapsedTime"),
+				elapsedTime: finiteNumber(d, "elapsedTime"),
 				pseudoElement: absent(member(d, "pseudoElement")) ? "" : str(member(d, "pseudoElement"))
 			}), nt, "TransitionEvent");
 		});
@@ -764,8 +764,16 @@ class Events {
 		return v == null || absent(v) ? null : v == Dom.global ? Dom.window : of(v, EventTarget, "EventTarget");
 
 	static function number(d:Dynamic, name:String):Float {
-		var v = member(d, name);
+		var v:Dynamic = member(d, name);
 		return absent(v) ? 0.0 : num(v);
+	}
+
+	static function finiteNumber(d:Dynamic, name:String):Float {
+		var v:Dynamic = member(d, name);
+		if (absent(v)) return 0.0;
+		var n = num(v);
+		if (!Math.isFinite(n)) throw new DOMException("The provided double value is non-finite.", "TypeError");
+		return n;
 	}
 
 	static function uiInit(d:Dynamic):Dynamic

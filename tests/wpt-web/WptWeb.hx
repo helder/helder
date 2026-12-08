@@ -927,6 +927,9 @@ class WptWeb {
 			while (!Seed.truth(Lib.call(wptIsDone, Lib.undef(), []))) {
 				var rem = deadline - haxe.Timer.stamp();
 				if (rem <= 0) break;
+				if (page == null && helder.js.dom.Animations.needsTick(Dom.document)) {
+					helder.js.dom.Animations.tickDocumentFrame(Dom.document);
+				}
 				var wait = rem < 0.05 ? rem : 0.05;
 				var alive = loop.turn(page == null ? wait : 0.002);
 				// (the page's frames, not waited for)
@@ -937,6 +940,10 @@ class WptWeb {
 				Promises.drain();
 				if (!alive && !Seed.truth(Lib.call(wptIsDone, Lib.undef(), []))) {
 					Promises.drain();
+					if (page == null && helder.js.dom.Animations.needsTick(Dom.document)) {
+						helder.js.dom.Animations.tickDocumentFrame(Dom.document);
+						continue;
+					}
 					if (!loop.alive()) break;
 				}
 			}

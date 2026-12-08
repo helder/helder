@@ -65,6 +65,8 @@ class Document extends Node {
 	var focusVisible = false;
 	// (its selection, made when first asked for: Selection)
 	var selection:Null<Selection> = null;
+	// (its Web Animations / CSS Animations / CSS Transitions state: helder.js.dom.Animations)
+	@:noCompletion public var animations:Null<Dynamic> = null;
 	// (what shows it sets its own selection into the document's (a pointer's drag): Selection's, once made)
 	@:noCompletion public var selecting:Null<(Null<Node>, Int, Null<Node>, Int) -> Void> = null;
 	// (a script's document, made before its window: the first window shows it, Page takes it)

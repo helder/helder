@@ -113,6 +113,8 @@ class Styles {
 	@:noCompletion public static var load:Null<String->Null<String>> = null;
 	@:noCompletion public static var syncHostHook:Null<Document->Void> = null;
 	@:noCompletion public static var fastComputedHook:Null<(Document, Element, String) -> Null<String>> = null;
+	@:noCompletion public static var animateStyleHook:Null<(Document, helder.engine.css.CssStyles, Element, Null<String>, helder.engine.css.CssStyle) -> helder.engine.css.CssStyle> = null;
+	@:noCompletion public static var hasAnimatedHook:Null<(Document, Element, Null<String>) -> Bool> = null;
 	@:noCompletion public static var liveReuseCount = 0;
 	public static final extraInlineZoom = new haxe.ds.ObjectMap<Element, String>();
 	static var computedPropNames:Null<Array<String>> = null;
@@ -525,6 +527,7 @@ class Styles {
 		}
 		setupCssOm();
 		HeadlessLayout.install();
+		Animations.setup();
 	}
 
 	// ---- Full CSSOM setup (only reachable from setupInline / dom.style)
@@ -1529,6 +1532,9 @@ class Styles {
 		if (!c.validPseudo) return "";
 		var doc = d.el.ownerDocument;
 		if (doc == null) return "";
+		if (doc.animations != null && hasAnimatedHook != null && Frames.headless != null && hasAnimatedHook(doc, d.el, c.pseudo)) {
+			return Frames.headless.computed(d.el, name, c.pseudo);
+		}
 		var l = doc.host;
 		if (l != null) {
 			if (c.pseudo == null && !StringTools.startsWith(name, "--") && fastComputedHook != null) {
@@ -1764,6 +1770,7 @@ private class HeadlessLayout {
 		Styles.customNamesHook = customNames;
 		Styles.syncHostHook = syncHost;
 		Styles.fastComputedHook = fastComputed;
+		Animations.ensureStylesHook = ensureStyles;
 		Frames.headless = {
 			computed: computed,
 			metrics: metrics,
@@ -2140,6 +2147,7 @@ private class HeadlessLayout {
 		if (cachedStyles == null && Std.isOfType(v.styles, helder.engine.ui.box.CascadeStyles)) {
 			cachedStyles = (cast v.styles : helder.engine.ui.box.CascadeStyles).css;
 		}
+		if (cachedStyles != null) Animations.syncDoc(doc, cachedStyles, false);
 		cachedBoxes = new haxe.ds.ObjectMap();
 		cachedNodeRects = new haxe.ds.ObjectMap();
 		var vw = page != null ? page.width : ctx.width;
@@ -2814,8 +2822,10 @@ private class HeadlessLayout {
 		if (doc == null || !el.isConnected) return "";
 		var styles = ensureStyles(doc);
 		var pName = normalizePseudo(pseudo);
-		var style = styles.computed(el, pName);
+		var baseStyle = styles.computed(el, pName);
+		var style = Styles.animateStyleHook != null ? Styles.animateStyleHook(doc, styles, el, pName, baseStyle) : baseStyle;
 		var prop = StringTools.startsWith(property, "--") ? property : helder.core.css.Css.lower(property);
+		var isAnimated = style != baseStyle && style.text(prop) != baseStyle.text(prop);
 
 		if (prop == "scroll-behavior") {
 			return extraScrollBehavior(el, doc);
@@ -2896,6 +2906,14 @@ private class HeadlessLayout {
 			// Layout-backed resolved values (CSSOM §9) when element generates a box
 			switch prop {
 				case "width" | "height":
+					if (isAnimated) {
+						var av = style.text(prop);
+						if (!StringTools.endsWith(av, "%") && !StringTools.startsWith(av, "calc(")) return av;
+						var cb = containingBlockRect(el, style.text("position"), styles);
+						var resolved = resolveInsetPx(av, prop == "width" ? cb[2] : cb[3]);
+						if (!Math.isNaN(resolved)) return fmtPx(resolved);
+						return av;
+					}
 					if (!hasDisplayNoneAncestor(el, styles)) {
 						var m = metrics(el);
 						if (m != null && m.rects.length > 0 && !m.isInline) {
@@ -2910,6 +2928,14 @@ private class HeadlessLayout {
 						}
 					}
 				case "padding-top" | "padding-right" | "padding-bottom" | "padding-left":
+					if (isAnimated) {
+						var av = style.text(prop);
+						if (!StringTools.endsWith(av, "%") && !StringTools.startsWith(av, "calc(")) return av;
+						var cb = containingBlockRect(el, style.text("position"), styles);
+						var resolved = resolveInsetPx(av, cb[2]);
+						if (!Math.isNaN(resolved)) return fmtPx(resolved);
+						return av;
+					}
 					if (!hasDisplayNoneAncestor(el, styles)) {
 						var m = metrics(el);
 						if (m != null && m.rects.length > 0) {
@@ -2918,6 +2944,14 @@ private class HeadlessLayout {
 						}
 					}
 				case "margin-top" | "margin-right" | "margin-bottom" | "margin-left":
+					if (isAnimated) {
+						var av = style.text(prop);
+						if (!StringTools.endsWith(av, "%") && !StringTools.startsWith(av, "calc(")) return av;
+						var cb = containingBlockRect(el, style.text("position"), styles);
+						var resolved = resolveInsetPx(av, cb[2]);
+						if (!Math.isNaN(resolved)) return fmtPx(resolved);
+						return av;
+					}
 					if (!hasDisplayNoneAncestor(el, styles)) {
 						var m = metrics(el);
 						if (m != null && m.rects.length > 0) {

@@ -166,6 +166,10 @@ class Frames {
 
 	// Registered by Styles.setupInline() so closed-world dom.frames links no CSS parser
 	public static var headless:Null<HeadlessEngine> = null;
+	// Registered by Animations.setup() so closed-world dom.frames links no Web Animations
+	public static var onFrame:Null<Float->Void> = null;
+	public static var hasPendingFrames:Null<Void->Bool> = null;
+	public static var onReset:Null<Void->Void> = null;
 
 	// Per-document viewport scroll & window position, and per-element scroll offsets (headless)
 	static final docScroll = new ObjectMap<Document, {x:Float, y:Float}>();
@@ -421,114 +425,6 @@ class Frames {
 		// Element CSSOM-View extensions (CSSOM View §6)
 		var el = proto("Element");
 		Events.handler(el, "onscrollend", "scrollend");
-		var animProto = iface("Animation", "EventTarget");
-		op(el, "getAnimations", 0, (t, _) -> {
-			self(t, Element);
-			return new JsArray(Builtins.ArrayProto);
-		});
-		var docProto = proto("Document");
-		if (docProto != null) op(docProto, "getAnimations", 0, (t, _) -> {
-			self(t, Document);
-			return new JsArray(Builtins.ArrayProto);
-		});
-		op(el, "animate", 1, (t, a) -> {
-			var targetEl = self(t, Element);
-			var keyframes = arg(a, 0);
-			var opts = arg(a, 1);
-			var fill = "none";
-			if (isObject(opts)) {
-				var fv = get(opts, "fill");
-				if (!absent(fv) && fv != null) fill = str(fv);
-			}
-			function cssPropName(k:String):String {
-				if (k == "cssFloat" || k == "float") return "float";
-				if (StringTools.startsWith(k, "--")) return k;
-				var buf = new StringBuf();
-				for (i in 0...k.length) {
-					var c = k.charCodeAt(i);
-					if (c >= 65 && c <= 90) {
-						buf.addChar('-'.code);
-						buf.addChar(c + 32);
-					} else buf.addChar(c);
-				}
-				return buf.toString();
-			}
-			function applyFinalKeyframes() {
-				if (Styles.block == null || absent(keyframes) || keyframes == null || !isObject(keyframes)) return;
-				if (Std.isOfType(keyframes, JsArray)) {
-					var arr:JsArray = cast keyframes;
-					var n = arr.length;
-					if (n > 0) {
-						var last = get(arr, Std.string(n - 1));
-						if (isObject(last)) {
-							for (k in keys(last)) {
-								if (k == "offset" || k == "easing" || k == "composite") continue;
-								var v = get(last, k);
-								if (!absent(v) && v != null) Styles.block.set(targetEl, cssPropName(k), str(v), "");
-							}
-						}
-					}
-				} else {
-					for (k in keys(keyframes)) {
-						if (k == "offset" || k == "easing" || k == "composite") continue;
-						var v = get(keyframes, k);
-						if (Std.isOfType(v, JsArray)) {
-							var va:JsArray = cast v;
-							if (va.length > 0) {
-								var lv = get(va, Std.string(va.length - 1));
-								if (!absent(lv) && lv != null) Styles.block.set(targetEl, cssPropName(k), str(lv), "");
-							}
-						} else if (!absent(v) && v != null) {
-							Styles.block.set(targetEl, cssPropName(k), str(v), "");
-						}
-					}
-				}
-			}
-			var readyP = makePromise();
-			var finishedP = makePromise();
-			var animTarget = new EventTarget();
-			var animObj = new JsDom(animProto, animTarget);
-			animTarget.script = animObj;
-			animObj.setOwn("playState", "running", 0);
-			animObj.setOwn("ready", readyP, 0);
-			animObj.setOwn("finished", finishedP, 0);
-			animObj.setOwn("onfinish", null, 0);
-			var settled = false;
-			function finishAnim() {
-				if (settled) return;
-				settled = true;
-				if (fill == "forwards" || fill == "both") applyFinalKeyframes();
-				animObj.setOwn("playState", "finished", 0);
-				helder.js.Promises.resolve(finishedP, animObj);
-				var onf = get(animObj, "onfinish");
-				if (isCallable(onf)) try call1(onf, animObj, new Event("finish")) catch (e:Dynamic) Dom.report(e);
-			}
-			animObj.setOwn("commitStyles", Builtins.native("commitStyles", 0, (_, _, _) -> {
-				applyFinalKeyframes();
-				return undef();
-			}), 0);
-			animObj.setOwn("finish", Builtins.native("finish", 0, (_, _, _) -> {
-				finishAnim();
-				return undef();
-			}), 0);
-			animObj.setOwn("cancel", Builtins.native("cancel", 0, (_, _, _) -> {
-				if (!settled) {
-					settled = true;
-					animObj.setOwn("playState", "idle", 0);
-					helder.js.Promises.reject(finishedP, Bind.toError(new helder.engine.dom.DOMException("The user aborted a request.", "AbortError")));
-				}
-				return undef();
-			}), 0);
-			animObj.setOwn("play", Builtins.native("play", 0, (_, _, _) -> undef()), 0);
-			animObj.setOwn("pause", Builtins.native("pause", 0, (_, _, _) -> undef()), 0);
-			helder.js.Promises.resolve(readyP, animObj);
-			callbacks.push({id: next++, fn: Builtins.native("", 1, (_, _, _) -> {
-				finishAnim();
-				return undef();
-			})});
-			schedule();
-			return animObj;
-		});
 		el.setOwn("getBoundingClientRect", Builtins.native("getBoundingClientRect", 0, (t, _, _) -> elementBoundingRect(self(t, Element))), 0);
 		op(el, "getClientRects", 0, (t, _) -> Geometry.makeRectList([for (b in rects(self(t, Element))) new Rect(b[0], b[1], b[2], b[3], true)]));
 		op(el, "scrollIntoView", 0, (t, a) -> scrollPromiseOp(() -> {
@@ -2085,7 +1981,16 @@ class Frames {
 		smoothAnims.resize(0);
 		pendingScrollEnds.resize(0);
 		lists.resize(0);
+		if (onReset != null) onReset();
 		Clock.clear();
+	}
+
+	public static function requestFrame():Void {
+		schedule();
+	}
+
+	public static function nowTimestamp():Float {
+		return frameTimestamp(Clock.now);
 	}
 
 	static function schedule() {
@@ -2115,7 +2020,7 @@ class Frames {
 			throw e;
 		}
 		running = false;
-		if (callbacks.length > 0 || smoothAnims.length > 0 || pendingScrollEnds.length > 0) schedule();
+		if (callbacks.length > 0 || smoothAnims.length > 0 || pendingScrollEnds.length > 0 || (hasPendingFrames != null && hasPendingFrames())) schedule();
 	}
 
 	static var timeOrigin = -1.0;
@@ -2138,6 +2043,7 @@ class Frames {
 
 	static function run(t:Float) {
 		var ms = frameTimestamp(t);
+		if (onFrame != null) onFrame(ms);
 		if (smoothAnims.length > 0) tickSmoothAnims();
 		flushScrollEnds();
 		var now = callbacks;
