@@ -36,6 +36,37 @@ private class ImageBitmapData {
 		this.bitmap = bm;
 }
 
+private class OffscreenPixelCanvas extends PixelCanvas {
+	public var owner:Null<JsDom> = null;
+	public var logicalWidth:Int;
+	public var logicalHeight:Int;
+	public var ctxWrapper:Null<JsDom> = null;
+
+	public function new(w:Int, h:Int) {
+		logicalWidth = w;
+		logicalHeight = h;
+		super(w, h);
+	}
+
+	override function make(w:Int, h:Int):helder.engine.canvas.Painter
+		return Canvas.backend(w, h);
+
+	public function setLogicalSize(w:Int, h:Int) {
+		logicalWidth = w;
+		logicalHeight = h;
+		sized(w, h);
+	}
+}
+
+private class OffscreenCanvasTarget extends helder.engine.dom.EventTarget {
+	public final canvas:OffscreenPixelCanvas;
+
+	public function new(w:Int, h:Int) {
+		super();
+		canvas = new OffscreenPixelCanvas(w, h);
+	}
+}
+
 private class CtxStyleState extends JsObject {
 	public var fill:Null<String> = null;
 	public var stroke:Null<String> = null;
@@ -103,29 +134,47 @@ class Canvases {
 			var el = self(t, HTMLCanvasElement);
 			var type = a.length > 0 && !absent(a[0]) ? str(a[0]) : "image/png";
 			var quality:Null<Float> = a.length > 1 && !absent(a[1]) ? num(a[1]) : null;
-			var ts = Std.downcast(@:privateAccess el.surface, helder.engine.ui.box.TextureSurface);
-			if (ts != null) {
-				var bmp = ts.bitmap() ?? ts.read();
-				if (bmp != null) {
-					var f = type.toLowerCase();
-					var encoded = if (f == "image/jpeg" || f == "image/jpg") {
-						f = "image/jpeg";
-						helder.web.image.jpeg.JpegEncoder.encode(bmp.straight(), bmp.width, bmp.height, Std.int(Math.round((quality ?? 0.92) * 100)));
-					} else {
-						f = "image/png";
-						helder.web.image.png.PngEncoder.encode(bmp.straight(), bmp.width, bmp.height);
-					};
-					return "data:" + f + ";base64," + haxe.crypto.Base64.encode(encoded);
-				}
-			}
-			return el.toDataURL(type, quality);
+			var enc = encodeElement(el, type, quality);
+			return "data:" + enc.mime + ";base64," + haxe.crypto.Base64.encode(enc.bytes);
 		});
+		op(canvasProto, "toBlob", 1, (t, a) -> {
+			var el = self(t, HTMLCanvasElement);
+			var cb:Dynamic = arg(a, 0);
+			if (!isCallable(cb)) return error("TypeError", "Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'BlobCallback'.");
+			var type = a.length > 1 && !absent(a[1]) ? str(a[1]) : "image/png";
+			var quality:Null<Float> = a.length > 2 && !absent(a[2]) ? num(a[2]) : null;
+			var w = parseNonNegInt(el.getAttribute("width"), 300), h = parseNonNegInt(el.getAttribute("height"), 150);
+			var result:Dynamic = if (w <= 0 || h <= 0) null else {
+				var enc = encodeElement(el, type, quality);
+				wrap(Blob.fromBytes(enc.bytes, enc.mime, false));
+			};
+			Promises.enqueue(() -> call(cb, undef(), [result]));
+			return undef();
+		});
+		op(canvasProto, "transferControlToOffscreen", 0, (t, _) -> guard(() -> {
+			var el = self(t, HTMLCanvasElement);
+			if (el.pixelCanvas() != null || WebGpu.drawsOn(el) #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi") || WebGl.drawsOn(el) #end) {
+				throw new DomErr("Cannot transfer control from a canvas that already has a context.", "InvalidStateError");
+			}
+			var d:JsDom = cast t;
+			if (d.animated != null && d.animated.exists("transferred")) {
+				throw new DomErr("Cannot transfer control from a canvas more than once.", "InvalidStateError");
+			}
+			if (d.animated == null) d.animated = new Map();
+			d.animated.set("transferred", new JsObject(null));
+			var w = parseNonNegInt(el.getAttribute("width"), 300), h = parseNonNegInt(el.getAttribute("height"), 150);
+			var oc = new OffscreenCanvasTarget(w, h);
+			var obj = new JsDom(proto("OffscreenCanvas"), oc);
+			oc.canvas.owner = obj;
+			return obj;
+		}));
 		WebGpu.setup();
 		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		WebGl.setup();
 		#end
-		// (an element's context's canvas: the element)
-		Dom.register(x -> Std.isOfType(x, PixelCanvas) ? wrap((x : PixelCanvas).element) : null);
+		// (an element's or OffscreenCanvas's context's canvas)
+		Dom.register(x -> Std.isOfType(x, OffscreenPixelCanvas) ? (x : OffscreenPixelCanvas).owner
+			: Std.isOfType(x, PixelCanvas) ? wrap((x : PixelCanvas).element) : null);
 		Geometry.setupMatrix();
 		var path2d = WebBind.iface("Path2D", null, Path2D);
 		var imgDataProto = WebBind.iface("ImageData", null, ImageData);
@@ -476,7 +525,116 @@ class Canvases {
 			return "rgba-unorm8";
 		});
 
+		// OffscreenCanvasRenderingContext2D shares CanvasRenderingContext2D's implementation on its own interface prototype
+		var offscreenCtxProto = iface("OffscreenCanvasRenderingContext2D", null);
+		for (k in ctx2d.ownNames()) {
+			if (k != "constructor" && !Symbols.isSymbolKey(k)) offscreenCtxProto.setOwn(k, ctx2d.getOwn(k), ctx2d.attr(k));
+		}
+
+		var offscreenProto = iface("OffscreenCanvas", "EventTarget", 2, (a, nt) -> {
+			var w = enforceNonNegLong(a[0]), h = enforceNonNegLong(a[1]);
+			var target = new OffscreenCanvasTarget(w, h);
+			var obj = new JsDom(protoFor(nt, "OffscreenCanvas"), target);
+			target.canvas.owner = obj;
+			return obj;
+		});
+		attr(offscreenProto, "width", t -> int(self(t, OffscreenCanvasTarget).canvas.logicalWidth), (t, v) -> {
+			var oc = self(t, OffscreenCanvasTarget).canvas;
+			oc.setLogicalSize(enforceNonNegLong(v), oc.logicalHeight);
+			resetCtxStyle(oc.ctxWrapper);
+		});
+		attr(offscreenProto, "height", t -> int(self(t, OffscreenCanvasTarget).canvas.logicalHeight), (t, v) -> {
+			var oc = self(t, OffscreenCanvasTarget).canvas;
+			oc.setLogicalSize(oc.logicalWidth, enforceNonNegLong(v));
+			resetCtxStyle(oc.ctxWrapper);
+		});
+		op(offscreenProto, "getContext", 1, (t, a) -> {
+			var oc = self(t, OffscreenCanvasTarget).canvas;
+			if (a.length < 1) return error("TypeError", "Failed to execute 'getContext' on 'OffscreenCanvas': 1 argument required.");
+			var kind = str(a[0]);
+			if (kind != "2d") return null;
+			if (oc.ctxWrapper == null) {
+				var ctx = oc.getContext("2d", a.length > 1 ? a[1] : null);
+				if (ctx == null) return null;
+				oc.ctxWrapper = new JsDom(offscreenCtxProto, ctx);
+			}
+			return oc.ctxWrapper;
+		});
+		op(offscreenProto, "transferToImageBitmap", 0, (t, _) -> guard(() -> {
+			var oc = self(t, OffscreenCanvasTarget).canvas;
+			if (oc.logicalWidth <= 0 || oc.logicalHeight <= 0) throw new DomErr("The canvas has a width or height of 0.", "InvalidStateError");
+			var snap = oc.core.snapshot();
+			var copy = new Bitmap(snap.width, snap.height, snap.pixels.sub(0, snap.pixels.length));
+			oc.sized(oc.logicalWidth, oc.logicalHeight);
+			resetCtxStyle(oc.ctxWrapper);
+			return new JsDom(ibProto, new ImageBitmapData(copy));
+		}));
+		op(offscreenProto, "convertToBlob", 0, (t, a) -> {
+			var p = new JsPromise(Promises.PromiseProto);
+			try {
+				var oc = self(t, OffscreenCanvasTarget).canvas;
+				if (oc.logicalWidth <= 0 || oc.logicalHeight <= 0) {
+					Promises.reject(p, toError(new DomErr("The canvas has a width or height of 0.", "IndexSizeError")));
+					return p;
+				}
+				var type = "image/png";
+				var quality:Null<Float> = null;
+				var opts:Dynamic = a.length > 0 ? a[0] : null;
+				if (isObject(opts)) {
+					var tv:Dynamic = get(opts, "type");
+					if (!absent(tv) && tv != null) type = str(tv);
+					var qv:Dynamic = get(opts, "quality");
+					if (!absent(qv) && qv != null) quality = num(qv);
+				}
+				var enc = encodeBitmap(oc.core.snapshot(), type, quality);
+				Promises.resolve(p, wrap(Blob.fromBytes(enc.bytes, enc.mime, false)));
+			} catch (e:Dynamic) {
+				Promises.reject(p, toError(e));
+			}
+			return p;
+		});
+
 		Builtins.publish();
+	}
+
+	static function resetCtxStyle(wrapper:Null<JsDom>) {
+		if (wrapper == null) return;
+		var st = styleState(wrapper, false);
+		if (st != null) {
+			st.fill = null;
+			st.stroke = null;
+			st.stack.resize(0);
+		}
+	}
+
+	static function enforceNonNegLong(v:Dynamic):Int {
+		var n = num(v);
+		if (!Math.isFinite(n)) error("TypeError", "Value is outside the 'unsigned long long' value range.");
+		var t = n < 0 ? Math.ceil(n) : Math.floor(n);
+		if (t < 0 || t > 2147483647.0) error("TypeError", "Value is outside the 'unsigned long long' value range.");
+		return Std.int(t);
+	}
+
+	static function encodeBitmap(bmp:Bitmap, type:String, quality:Null<Float>):{mime:String, bytes:haxe.io.Bytes} {
+		var f = type.toLowerCase();
+		if (f == "image/jpeg" || f == "image/jpg") {
+			var q = quality != null && Math.isFinite(quality) && quality >= 0 && quality <= 1 ? quality : 0.92;
+			return {mime: "image/jpeg", bytes: helder.web.image.jpeg.JpegEncoder.encode(bmp.straight(), bmp.width, bmp.height, Std.int(Math.round(q * 100)))};
+		}
+		return {mime: "image/png", bytes: helder.web.image.png.PngEncoder.encode(bmp.straight(), bmp.width, bmp.height)};
+	}
+
+	static function encodeElement(el:HTMLCanvasElement, type:String, quality:Null<Float>):{mime:String, bytes:haxe.io.Bytes} {
+		var ts = Std.downcast(@:privateAccess el.surface, helder.engine.ui.box.TextureSurface);
+		if (ts != null) {
+			var bmp = ts.bitmap() ?? ts.read();
+			if (bmp != null) return encodeBitmap(bmp, type, quality);
+		}
+		var pc = el.pixelCanvas();
+		if (pc != null) return encodeBitmap(pc.core.snapshot(), type, quality);
+		var w = parseNonNegInt(el.getAttribute("width"), 300), h = parseNonNegInt(el.getAttribute("height"), 150);
+		var bw = w < 1 ? 1 : w, bh = h < 1 ? 1 : h;
+		return encodeBitmap(new Bitmap(bw, bh, haxe.io.Bytes.alloc(bw * bh * 4)), type, quality);
 	}
 
 	static function parseNonNegInt(raw:Null<String>, def:Int):Int {
@@ -606,6 +764,11 @@ class Canvases {
 				var bm = (target : ImageBitmapData).bitmap;
 				if (bm == null) throw new DomErr("The image source is detached.", "InvalidStateError");
 				return Image.ofBitmap(bm);
+			}
+			if (Std.isOfType(target, OffscreenCanvasTarget)) {
+				var oc = (target : OffscreenCanvasTarget).canvas;
+				if (oc.logicalWidth <= 0 || oc.logicalHeight <= 0) throw new DomErr("The OffscreenCanvas has a width or height of 0.", "InvalidStateError");
+				return oc;
 			}
 			if (Std.isOfType(target, HTMLCanvasElement)) {
 				var el:HTMLCanvasElement = cast target;
