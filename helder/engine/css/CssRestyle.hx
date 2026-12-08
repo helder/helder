@@ -170,6 +170,14 @@ class CssRestyle implements DomObserver {
 	public function dirty():Bool
 		return all || self.keys().hasNext() || subtrees.keys().hasNext() || parts.keys().hasNext() || children.keys().hasNext();
 
+	// whether only individual elements (`self`) are marked (no subtrees/parts/children/all)
+	public inline function onlySelf():Bool
+		return !all && !subtrees.keys().hasNext() && !parts.keys().hasNext() && !children.keys().hasNext();
+
+	// whether any stylesheet selector queries the `style` attribute directly (e.g. `[style*=...]`)
+	public inline function watchesStyle():Bool
+		return @:privateAccess sets.attributes.exists("style");
+
 	public function clear() {
 		self.clear();
 		subtrees.clear();

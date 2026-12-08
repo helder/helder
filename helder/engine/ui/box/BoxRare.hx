@@ -85,6 +85,69 @@ class BoxRare {
 
 	public function new() {}
 
+	// Shallow copy replacing only `transform` (used by CssBoxStyle.fastPatch to avoid re-reading 50+ rare properties).
+	@:allow(helder.engine.ui.box)
+	function copyWithTransform(t:Array<CssTerm>):BoxRare {
+		var r = new BoxRare();
+		r.widthKeyword = widthKeyword;
+		r.heightKeyword = heightKeyword;
+		r.minWidthKeyword = minWidthKeyword;
+		r.maxWidthKeyword = maxWidthKeyword;
+		r.clip = clip;
+		r.zIndex = zIndex;
+		r.intrinsicWidth = intrinsicWidth;
+		r.intrinsicHeight = intrinsicHeight;
+		r.pointerEvents = pointerEvents;
+		r.touchAction = touchAction;
+		r.visibility = visibility;
+		r.scrollbarWidth = scrollbarWidth;
+		r.scrollbarColor = scrollbarColor;
+		r.scrollbarTrackColor = scrollbarTrackColor;
+		r.contentNormal = contentNormal;
+		r.listStyleType = listStyleType;
+		r.textAlign = textAlign;
+		r.boxDecorationBreak = boxDecorationBreak;
+		r.breakBefore = breakBefore;
+		r.breakAfter = breakAfter;
+		r.breakInside = breakInside;
+		r.pageBreakBefore = pageBreakBefore;
+		r.pageBreakAfter = pageBreakAfter;
+		r.pageBreakInside = pageBreakInside;
+		r.page = page;
+		r.orphans = orphans;
+		r.widows = widows;
+		r.borderCollapse = borderCollapse;
+		r.borderSpacing = borderSpacing;
+		r.tableLayout = tableLayout;
+		r.captionSide = captionSide;
+		r.emptyCells = emptyCells;
+		r.gridTemplateRows = gridTemplateRows;
+		r.gridTemplateColumns = gridTemplateColumns;
+		r.gridAutoRows = gridAutoRows;
+		r.gridAutoColumns = gridAutoColumns;
+		r.gridTemplateAreas = gridTemplateAreas;
+		r.gridAutoFlow = gridAutoFlow;
+		r.gridLines = gridLines;
+		r.transform = t;
+		r.transformOrigin = transformOrigin;
+		r.fontPalette = fontPalette;
+		r.fromFont = fromFont;
+		r.anchorNames = anchorNames;
+		r.positionAnchor = positionAnchor;
+		r.anchorInsets = anchorInsets;
+		r.anchorSizes = anchorSizes;
+		r.columnCount = columnCount;
+		r.columnWidth = columnWidth;
+		r.columnSpanAll = columnSpanAll;
+		r.columnRuleStyle = columnRuleStyle;
+		r.columnRuleWidth = columnRuleWidth;
+		r.columnRuleColor = columnRuleColor;
+		r.mixBlendMode = mixBlendMode;
+		r.isolation = isolation;
+		r.backdropFilter = backdropFilter;
+		return r;
+	}
+
 	// A length's terms as a Len: a dimension or number its px, a percentage, a calc(), the first length among
 	// keywords (text-indent's with hanging or each-line); else Auto.
 	public static function toLen(t:Array<CssTerm>):Len

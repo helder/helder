@@ -19,6 +19,9 @@ class Canvas {
 	// what each canvas draws with: helder.engine.canvas's CPU back end unless a
 	// back end set another (gpu.GpuCanvas.use(), web.WebCanvas.use())
 	@:noCompletion public static var backend:(width:Int, height:Int) -> helder.engine.canvas.Painter = (w, h) -> new helder.engine.canvas.Canvas(w, h);
+	// optional GPU back end for page <canvas> elements (installed by CanvasGpu.enable())
+	@:noCompletion public static var pageBackend:Null<(width:Int, height:Int) -> Null<helder.engine.canvas.Painter>> = null;
+	@:noCompletion public static var pageDispose:Null<helder.engine.canvas.Painter->Void> = null;
 	var context:Null<CanvasRenderingContext2D> = null;
 	// (every page drawn, recorded beside its pixels: toBuffer("pdf"), "svg"; not a document's <canvas>'s: PixelCanvas)
 	@:noCompletion public final document = new helder.pdf.doc.Document();
@@ -110,13 +113,34 @@ class Canvas {
 @:noCompletion class PixelCanvas extends Canvas implements helder.engine.dom.HTMLCanvasElement.CanvasSurface {
 	// (the element it is the pixels of: its context's canvas, as a script sees it)
 	public var element:Null<helder.engine.dom.Element> = null;
+	public var gpuBacked(default, null) = false;
 
-	override function make(w:Int, h:Int):helder.engine.canvas.Painter
+	override function make(w:Int, h:Int):helder.engine.canvas.Painter {
+		if (Canvas.pageBackend != null) {
+			var g = Canvas.pageBackend(w, h);
+			if (g != null) {
+				gpuBacked = true;
+				return g;
+			}
+		}
+		gpuBacked = false;
 		return Canvas.backend(w, h);
+	}
+
+	override function resize(w:Int, h:Int) {
+		if (gpuBacked && Canvas.pageDispose != null && core != null) Canvas.pageDispose(core);
+		super.resize(w, h);
+	}
+
+	public function upgradeCore(next:helder.engine.canvas.Painter) {
+		core = next;
+		gpuBacked = true;
+		if (context != null) context.swapCore(next);
+	}
 
 	public function sized(w:Int, h:Int)
 		resize(w, h);
 
-	public function bitmap():helder.core.Bitmap
-		return core.snapshot();
+	public function bitmap():Null<helder.core.Bitmap>
+		return gpuBacked ? null : core.snapshot();
 }

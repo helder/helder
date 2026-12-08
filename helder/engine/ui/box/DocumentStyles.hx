@@ -109,6 +109,15 @@ interface DocumentStyles extends BoxStyles extends helder.engine.ui.access.HtmlL
 
 	// the elements styled by a container that has another size since: to style again
 	function requery():Array<Element>;
+
+	// whether the restyle tracker has only single-element marks and no selector reads the `style` attribute
+	function fastReady(tracker:DocumentRestyle):Bool;
+
+	// fast-path inline style patch (transform/opacity/background-color only); null when full cascade is required
+	function fastInline(el:Element, old:BoxStyle, oldAttr:String, newAttr:String):Null<BoxStyle>;
+
+	// bitmask of properties patched by the last successful fastInline call (1=transform, 2=opacity, 4=background-color)
+	function fastInlineMask():Int;
 }
 
 // The elements a document's changes style again (DocumentChanges'): the

@@ -1082,7 +1082,12 @@ class DocumentView {
 		if (sheetMarked != null && sheetMarked.length > 0) {
 			for (el in sheetMarked) marked.push(el);
 		}
-		var redo = restyle(marked, structure, c.svgDirty);
+		var fastChanges:Null<DocumentChanges> = null;
+		if (!c.structure && !c.sheetsChanged && c.hosts.length == 0 && c.texts.length == 0 && c.svgDirty.length == 0 && c.remade.length == 0
+			&& (sheetMarked == null || sheetMarked.length == 0) && styles.fastReady(c.restyle)) {
+			fastChanges = c;
+		}
+		var redo = restyle(marked, structure, c.svgDirty, fastChanges);
 		// (inline <svg> mutations: refresh b.svg in place without rebuilding the document box tree)
 		if (redo < TREE && c.svgDirty.length > 0) redo = refreshSvgs(c.svgDirty, c.added, redo);
 		// (a text changed in place: its run's text, its blocks laid out again)
@@ -1414,14 +1419,17 @@ class DocumentView {
 
 	// (the elements marked styled again, those their changes reach too, their
 	// boxes' styles swapped: what it takes, the most of it and redo)
-	function restyle(marked:Array<Element>, redo:Int, ?svgDirty:Array<Element>):Int {
+	function restyle(marked:Array<Element>, redo:Int, ?svgDirty:Array<Element>, ?fastChanges:DocumentChanges):Int {
 		var olds = new ObjectMap<Element, BoxStyle>(), queued = new ObjectMap<Element, Bool>();
+		var toForget:Null<Array<Element>> = fastChanges != null ? [] : null;
 		for (el in marked) {
 			var o = styles.cached(el);
 			if (o != null) olds.set(el, o);
 			queued.set(el, true);
+			if (toForget != null && (!fastChanges.styleOld.exists(el) || fastChanges.otherDirty.exists(el))) toForget.push(el);
 		}
-		styles.forget(marked);
+		if (toForget == null) styles.forget(marked)
+		else if (toForget.length > 0) styles.forget(toForget);
 		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), quiet = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
 		var levels = new ObjectMap<BoxStyle, ObjectMap<BoxStyle, Int>>();
 		var patched:Array<Box> = [];
@@ -1430,7 +1438,19 @@ class DocumentView {
 			var el = marked[k++], old = olds.get(el);
 			// (an element never styled is under display: none, or new: an insertion's tree)
 			if (old == null) continue;
-			var now = styles.style(el);
+			var now:Null<BoxStyle> = null;
+			var fastMask = 0;
+			if (fastChanges != null && fastChanges.styleOld.exists(el) && !fastChanges.otherDirty.exists(el)) {
+				now = styles.fastInline(el, old, fastChanges.styleOld.get(el), el.getAttribute("style") ?? "");
+				if (now != null) {
+					fastMask = styles.fastInlineMask();
+				} else {
+					styles.forget([el]);
+					now = styles.style(el);
+				}
+			} else {
+				now = styles.style(el);
+			}
 			if (motions != null) moving();
 			if (motion != null) {
 				// (the style shown: a transition's, else the cascade's)
@@ -1438,7 +1458,9 @@ class DocumentView {
 				// (the same style, one with an animation: not started yet, a shape's in an <svg>)
 				if (shownStyle != null || now != old || now.css == null || now.css.keyword(AnimationName) != "none") {
 					if (shownStyle != null) old = shownStyle;
+					var beforeMotion = now;
 					now = motion.restyled(el, old, now);
+					if (now != beforeMotion) fastMask = 0;
 					// (a layer of its own while its opacity or transform moves, none once it rests: the order made again)
 					if (lift(el, motion.promoted(el) || jsPromoted.exists(el))) {
 						orderFresh = true;
@@ -1449,18 +1471,31 @@ class DocumentView {
 				}
 			}
 			if (now == old) continue;
-			// (what the change of one style to another takes, and whether it passes down, worked out once per pair: many elements share both)
-			var pairs = levels.get(old);
-			if (pairs == null) levels.set(old, pairs = new ObjectMap());
-			var packed = pairs.get(now);
-			if (packed == null) {
-				var lv = styles.level(old, now);
-				var pd = styles.passesDown(old, now) ? 16 : 0;
-				pairs.set(now, packed = lv | pd);
+			var level:Int;
+			var passes = false;
+			var compOnly = false;
+			var hasComp = false;
+			if (fastMask != 0) {
+				compOnly = (fastMask & 4) == 0;
+				hasComp = (fastMask & 3) != 0;
+				level = compOnly ? ORDER : PAINT;
+			} else {
+				// (what the change of one style to another takes, and whether it passes down, worked out once per pair: many elements share both)
+				var pairs = levels.get(old);
+				if (pairs == null) levels.set(old, pairs = new ObjectMap());
+				var packed = pairs.get(now);
+				if (packed == null) {
+					var lv = styles.level(old, now);
+					var pd = styles.passesDown(old, now) ? 16 : 0;
+					pairs.set(now, packed = lv | pd);
+				}
+				level = packed & 15;
+				passes = packed & 16 != 0;
+				compOnly = level == ORDER && styles.compositeOnly(old, now);
+				hasComp = level == PAINT && old.css != null && now.css != null && old.css.effects != now.css.effects;
 			}
-			var level = packed & 15;
 			// (what its children inherit, or their blockification, changed: they are styled again too)
-			if (packed & 16 != 0) {
+			if (passes) {
 				if (Node.shadows == null) {
 					var ch = el.firstElementChild;
 					while (ch != null) {
@@ -1509,7 +1544,7 @@ class DocumentView {
 			var boxes = boxesOf(el);
 			// (JS-driven opacity/transform mutation: promote on first change so subsequent scroll/rAF frames
 			// patch the held layer in place with zero PaintOrder rebuild or DisplayList re-record)
-			if (level == ORDER && styles.compositeOnly(old, now) && onComposite != null) {
+			if (compOnly && onComposite != null) {
 				var ready = @:bypassAccessor order != null && boxes.length > 0;
 				for (b in boxes) if (b.pseudo == null && b.flags & Box.COMPOSITED == 0) ready = false;
 				if (ready) {
@@ -1521,6 +1556,26 @@ class DocumentView {
 				}
 				jsPromoted.set(el, true);
 				lift(el, true);
+			} else if (level == PAINT && hasComp) {
+				// Both paint (e.g. background-color) and composite (transform/opacity) changed on this element:
+				// if already COMPOSITED, patch PaintOrder layer in place and repaint; else promote and rebuild order.
+				var ready = @:bypassAccessor order != null && boxes.length > 0;
+				for (b in boxes) if (b.pseudo == null && b.flags & Box.COMPOSITED == 0) ready = false;
+				if (ready) {
+					spans.fresh = true;
+					damage = null;
+					for (b in boxes) if (b.pseudo == null) {
+						swap(b, el, old, now, swaps, false);
+						patched.push(b);
+					}
+					if (redo < PAINT) redo = PAINT;
+					continue;
+				}
+				if (onComposite != null) {
+					jsPromoted.set(el, true);
+					lift(el, true);
+				}
+				level = ORDER;
 			}
 			// (what the paint order's steps hold changed: the next made afresh, nothing of the last one's used; what
 			// a paint recorded of it changed: nothing copied from the last paint)
@@ -1554,6 +1609,12 @@ class DocumentView {
 					if (swaps.keys().hasNext()) fonts.inlines.restyled();
 					return NOTHING;
 				}
+			} else if (redo == PAINT && remade.length == 0 && o != null && !orderFresh) {
+				for (b in patched) o.patch(b);
+				spans.fresh = true;
+				damage = null;
+				if (swaps.keys().hasNext()) fonts.inlines.restyled();
+				return PAINT;
 			}
 			orderFresh = true;
 			spans.fresh = true;
@@ -2107,10 +2168,10 @@ class DocumentView {
 
 	// (a canvas element drawn on: its boxes show its pixels, drawn the next frame)
 	public function canvasDrawn(el:helder.engine.dom.HTMLCanvasElement, b:Null<Bitmap>) {
-		if (b != null && tree != null && tree.root != null)
+		if (tree != null && tree.root != null)
 			for (k in boxesOf(el)) {
 				if (k.kind != BlockReplaced && k.kind != InlineReplaced) continue;
-				k.image = b;
+				if (b != null) k.image = b;
 				damaged(k);
 			}
 		spans.fresh = true;

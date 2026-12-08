@@ -39,6 +39,10 @@ class DocumentChanges implements DomObserver {
 	public var controlsAll(default, null) = false;
 	// the changes seen, of any kind (what the accessibility tree reads: aria-* too)
 	public var count(default, null) = 0;
+	// original `style` attribute before the first `style` mutation this tick (for inline-style fast path)
+	public final styleOld = new haxe.ds.ObjectMap<Element, String>();
+	// elements that also received a non-`style` attribute or state mutation this tick
+	public final otherDirty = new haxe.ds.ObjectMap<Element, Bool>();
 
 	public static inline var SVG = "http://www.w3.org/2000/svg";
 
@@ -100,6 +104,8 @@ class DocumentChanges implements DomObserver {
 		taken = [];
 		remade.resize(0);
 		texts.resize(0);
+		styleOld.clear();
+		otherDirty.clear();
 	}
 
 	public function inserted(parent:Node, node:Node) {
@@ -146,6 +152,11 @@ class DocumentChanges implements DomObserver {
 		if (!el.isConnected) return;
 		if (old != null && value != null && old == value) return;
 		count++;
+		if (namespace == null && localName == "style") {
+			if (!styleOld.exists(el)) styleOld.set(el, old ?? "");
+		} else {
+			otherDirty.set(el, true);
+		}
 		restyle.attributeChanged(el, namespace, localName, old, value);
 		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheetChanged(el);
 		if (el.namespaceURI == SVG) {
@@ -229,6 +240,7 @@ class DocumentChanges implements DomObserver {
 		// (a hover's or a press's: nothing the accessibility tree reads)
 		if ((old ^ value) & ~(helder.engine.dom.ElementState.HOVER | helder.engine.dom.ElementState.ACTIVE) != 0) count++;
 		if (el.namespaceURI == SVG) markSvg(el);
+		otherDirty.set(el, true);
 		restyle.stateChanged(el, old, value);
 	}
 

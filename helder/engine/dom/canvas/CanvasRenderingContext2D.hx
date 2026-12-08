@@ -50,6 +50,10 @@ class CanvasRenderingContext2D {
 		path.clear();
 	}
 
+	@:noCompletion public function swapCore(core:helder.engine.canvas.Painter) {
+		this.core = core;
+	}
+
 	// ---- state
 
 	public function save() {

@@ -58,6 +58,12 @@ class PaintOrder {
 	public var root(default, null) = -1;
 	public var rootX(default, null) = 0.0;
 	public var rootY(default, null) = 0.0;
+	// whether any LAYER state has a clip-path/mask rect (lets BoxPainter.cuts skip in O(1) when false)
+	public var hasShaped(default, null) = false;
+	// cached per-state owning held layer (scroller / mover / lifted), built lazily once per PaintOrder
+	var cachedOwners:Null<Array<Int>> = null;
+	// lazy box -> LAYER state index lookup for O(1) patch(b) instead of O(N) scan
+	var boxLayers:Null<haxe.ds.ObjectMap<Box, Array<Int>>> = null;
 
 	final f:Fragments;
 	var state = 0;
@@ -178,6 +184,9 @@ class PaintOrder {
 		state = 0;
 		canvas = null;
 		this.root = -1;
+		hasShaped = false;
+		cachedOwners = null;
+		boxLayers = null;
 		make(root, null, window, last);
 		return this;
 	}
@@ -239,8 +248,19 @@ class PaintOrder {
 	@:allow(helder.engine.ui.box) inline function contextFlat(r:Int):Bool
 		return ctxState1[r] == ctxState0[r];
 
-	inline function contextOf(id:Int):Int
+	@:allow(helder.engine.ui.box) inline function contextOf(id:Int):Int
 		return ctxOf.exists(id) ? ctxOf.get(id) : -1;
+
+	// Cached per-state owning held layer (scroller, mover, or lifted composited layer)
+	@:allow(helder.engine.ui.box) function ownedStates():Array<Int> {
+		if (cachedOwners != null) return cachedOwners;
+		var n = parents.length;
+		var out = new Array<Int>();
+		out.resize(n);
+		out[0] = 0;
+		for (s in 1...n) out[s] = scroller[s] || kinds[s] == MOVER || lifted(s) ? s : out[parents[s]];
+		return cachedOwners = out;
+	}
 
 	inline function setContext(id:Int, r:Int)
 		ctxOf.set(id, r);
@@ -296,6 +316,7 @@ class PaintOrder {
 			alphas.push(l.alphas[st]);
 			matrices.push(l.matrices[st]);
 			rects.push(l.rects[st]);
+			if (l.kinds[st] == LAYER && l.rects[st] != null) hasShaped = true;
 			layerFragment.push(l.layerFragment[st]);
 			transformed.push(l.transformed[st]);
 			scroller.push(l.scroller[st]);
@@ -393,16 +414,29 @@ class PaintOrder {
 	// in another's layer is culled as untransformed where it had no matrix
 	public function patch(b:Box):Bool {
 		if (b.flags & Box.COMPOSITED == 0) return false;
-		var s = b.style, any = false;
-		for (st in 1...parents.length) {
-			if (kinds[st] != LAYER) continue;
+		var bl = boxLayers;
+		if (bl == null) {
+			bl = new haxe.ds.ObjectMap<Box, Array<Int>>();
+			for (st in 1...parents.length) {
+				if (kinds[st] != LAYER) continue;
+				var id = layerFragment[st];
+				if (contextOf(id) < 0) continue;
+				var box = f.box(id);
+				var list = bl.get(box);
+				if (list == null) bl.set(box, list = []);
+				list.push(st);
+			}
+			boxLayers = bl;
+		}
+		var list = bl.get(b);
+		if (list == null) return false;
+		var s = b.style;
+		for (st in list) {
 			var id = layerFragment[st], r = contextOf(id);
-			if (f.box(id) != b || r < 0) continue;
 			alphas[st] = s.opacity;
 			matrices[st] = s.transformed ? Transforms.matrix(s, ctxX[r], ctxY[r], f.width(id), f.height(id)) : null;
-			any = true;
 		}
-		return any;
+		return true;
 	}
 
 	// whether a state is a composited box's layer (Box.COMPOSITED): held in a layer of its own by a window's
@@ -459,6 +493,7 @@ class PaintOrder {
 		alphas.push(alpha);
 		matrices.push(m);
 		rects.push(rect);
+		if (kind == LAYER && rect != null) hasShaped = true;
 		layerFragment.push(frag);
 		// (a mover's steps moved too: not culled by where they were laid out; a composited layer's, whose matrix
 		// patch changes, as though it always had one)

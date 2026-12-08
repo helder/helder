@@ -22,6 +22,8 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	final arena:Null<LayoutArena>;
 	// (one BoxStyle a computed style: helder.engine.css shares styles between like elements)
 	@:allow(helder.engine.ui.box) final boxes = new haxe.ds.ObjectMap<CssStyle, CssBoxStyle>();
+	// (un-interned fast-inline BoxStyles keyed by Element so per-frame inline mutations never grow `boxes`)
+	final inlineBox = new haxe.ds.ObjectMap<Element, CssBoxStyle>();
 
 	// the documents are web pages, their viewports a Page's that reads the root's and body's overflow (Page.browsing)
 	public static var viewports = false;
@@ -59,8 +61,12 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 		return s;
 	}
 
-	public function style(el:Element):BoxStyle
-		return boxOf(el, css.computed(el));
+	public function style(el:Element):BoxStyle {
+		var c = css.computed(el);
+		var ib = inlineBox.get(el);
+		if (ib != null && ib.css == c) return ib;
+		return boxOf(el, c);
+	}
 
 	public function pseudo(el:Element, which:String):Null<BoxStyle> {
 		if (which == "before" || which == "after" ? !css.generates(el, which) : which != "marker" && which.indexOf("::") < 0 && !css.hasPseudo(el, which))
@@ -212,14 +218,40 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 
 	public function cached(el:Element):Null<BoxStyle> {
 		var c = css.cached(el);
-		return c == null ? null : boxOf(el, c);
+		if (c == null) return null;
+		var ib = inlineBox.get(el);
+		if (ib != null && ib.css == c) return ib;
+		return boxOf(el, c);
 	}
 
-	public function forget(els:Array<Element>)
+	public function forget(els:Array<Element>) {
+		for (el in els) inlineBox.remove(el);
 		css.forget(els);
+	}
 
-	public function drop(el:Element)
+	public function drop(el:Element) {
+		inlineBox.remove(el);
 		css.drop(el);
+	}
+
+	public function fastInlineMask():Int
+		return helder.engine.css.FastInline.lastMask;
+
+	public function fastReady(tracker:DocumentRestyle):Bool {
+		var t = Std.downcast(tracker, CascadeRestyle);
+		return t != null && t.onlySelf() && !t.watchesStyle();
+	}
+
+	public function fastInline(el:Element, old:BoxStyle, oldAttr:String, newAttr:String):Null<BoxStyle> {
+		var oc = old.css;
+		if (oc == null || old.anonymous || CssBoxStyle.of(old).propagated) return null;
+		var nextCss = css.patchInline(el, oc, oldAttr, newAttr);
+		if (nextCss == null) return null;
+		if (nextCss == oc) return old;
+		var nextBox = CssBoxStyle.of(old).fastPatch(nextCss, helder.engine.css.FastInline.lastMask);
+		inlineBox.set(el, nextBox);
+		return nextBox;
+	}
 
 	public function inherit(el:Element, old:BoxStyle, now:BoxStyle):Bool
 		return css.inherit(el, old.css, now.css);
@@ -266,6 +298,7 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		return box.css == old.css;
 
 	public function restyled(box:BoxStyle, now:BoxStyle):BoxStyle {
+		if (!box.anonymous) return now;
 		var s = CssBoxStyle.of(box).restyled(now.css);
 		s.propagated = CssBoxStyle.of(now).propagated;
 		return s;

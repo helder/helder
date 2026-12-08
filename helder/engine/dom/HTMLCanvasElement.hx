@@ -51,6 +51,7 @@ class HTMLCanvasElement extends Element {
 	public function getContext(kind:String, ?options:Dynamic):Null<CanvasRenderingContext2D> {
 		if (kind != "2d") return null;
 		if (canvas == null) {
+			helder.engine.ui.box.CanvasGpu.enable();
 			final c = new helder.engine.dom.canvas.Canvas.PixelCanvas(width, height);
 			c.onDraw = draw;
 			c.element = this;
@@ -59,6 +60,9 @@ class HTMLCanvasElement extends Element {
 		}
 		return canvas.getContext(kind, options);
 	}
+
+	@:noCompletion public function pixelCanvas():Null<helder.engine.dom.canvas.Canvas.PixelCanvas>
+		return Std.downcast(canvas, helder.engine.dom.canvas.Canvas.PixelCanvas);
 
 	public function toDataURL(type = "image/png", ?quality:Float):String
 		return (canvas ?? new helder.engine.dom.canvas.Canvas.PixelCanvas(width, height)).toDataURL(type, quality);
@@ -99,7 +103,7 @@ class HTMLCanvasElement extends Element {
 // (a canvas element's pixels, its context's: resized, read)
 interface CanvasSurface {
 	function sized(w:Int, h:Int):Void;
-	function bitmap():Bitmap;
+	function bitmap():Null<Bitmap>;
 }
 
 private class BitmapSurface implements CanvasSurface {

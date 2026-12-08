@@ -870,6 +870,15 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 	// (its selectors compiled: the same at any size)
 	public function rules():Int
 		return 0;
+
+	public function fastReady(tracker:DocumentRestyle):Bool
+		return false;
+
+	public function fastInline(el:Element, old:BoxStyle, oldAttr:String, newAttr:String):Null<BoxStyle>
+		return null;
+
+	public function fastInlineMask():Int
+		return 0;
 	#end
 }
 

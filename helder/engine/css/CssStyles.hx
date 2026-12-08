@@ -188,6 +188,8 @@ class CssStyles extends CssComputing {
 	// or sets a numeric list-style-type: lets CascadeStyles.counted() skip unnumbered <li> in <ul>
 	public var explicitCounters(default, null) = false;
 	public var authorListStyle(default, null) = false;
+	// bitmask of fast-inline properties (1=transform, 2=opacity, 4=background-color/background) declared !important in any sheet
+	var importantFast = 0;
 	// (how styles came: shared from a sibling or cousin before matching, a
 	// cascade seen before, or worked out; distinct styles)
 	public var shares(default, null) = 0;
@@ -529,6 +531,20 @@ class CssStyles extends CssComputing {
 	// The element's style if it was worked out and not forgotten since; null: not asked for.
 	public function cached(el:Element):Null<CssStyle>
 		return cache.get(el);
+
+	// Fast-path inline-style update when only `transform`, `opacity`, and/or `background-color`
+	// changed in `style=""`. Bypasses selector matching, CSS tokenization/resolution, and
+	// CssIntern/shared table growth. Returns null when full cascade is required.
+	public function patchInline(el:Element, oldStyle:CssStyle, oldAttr:String, newAttr:String):Null<CssStyle> {
+		if (declarations == null || attrUses || containerRules || scopings.length > 0 || shadowScopings != null) return null;
+		if (el == document.documentElement || el == document.body) return null;
+		if (Node.shadows != null && Slots.rootShadow(el) != null) return null;
+		if (document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion != lastSheetVersion || document.shadowVersion != lastShadowVersion) return null;
+		var next = FastInline.patch(this, oldStyle, oldAttr, newAttr, importantFast);
+		if (next == null) return null;
+		if (next != oldStyle) cache.set(el, next);
+		return next;
+	}
 
 	// A page's computed style (Paged Media 3 §5): the @page rules that match
 	// it (its index for :first, its page type's name, its side, whether
@@ -954,6 +970,7 @@ class CssStyles extends CssComputing {
 		targets = false;
 		explicitCounters = false;
 		authorListStyle = false;
+		importantFast = 0;
 		sharer.unwatch();
 		pages.resize(0);
 		fontFaces.resize(0);
@@ -1585,6 +1602,16 @@ class CssStyles extends CssComputing {
 			case _:
 		}
 
+	inline function markImportantFast(d:CssDeclared) {
+		if (d.important) switch d.property {
+			case "transform": importantFast |= 1;
+			case "opacity": importantFast |= 2;
+			case "background-color" | "background": importantFast |= 4;
+			case "all": importantFast |= 7;
+			case _:
+		}
+	}
+
 	function add(rules:Array<CssSheetRule>, origin:CssOrigin, layer:Null<String>, zero = false) {
 		for (r in rules) switch r {
 			case Style(selectors, declarations):
@@ -1598,6 +1625,7 @@ class CssStyles extends CssComputing {
 				for (d in declarations) {
 					if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
 					if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+					markImportantFast(d);
 				}
 				if (viewport) viewportUnits = true;
 				var l = zero ? HINT_LAYER : layer == null ? UNLAYERED : layers.get(key(origin, layer));
@@ -1717,6 +1745,7 @@ class CssStyles extends CssComputing {
 					for (d in declarations) {
 						if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
 						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+						markImportantFast(d);
 					}
 					if (viewport) viewportUnits = true;
 					var l = zero ? HINT_LAYER : layer == null ? UNLAYERED : ua.layers.get(key(origin, layer));
@@ -1848,6 +1877,7 @@ class CssStyles extends CssComputing {
 					for (d in declarations) {
 						if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
 						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+						markImportantFast(d);
 					}
 					if (viewport) viewportUnits = true;
 					var l = layer == null ? UNLAYERED : scope.layers.get(key(origin, layer));

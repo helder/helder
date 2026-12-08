@@ -64,7 +64,7 @@ class BoxPainter {
 	// (an element's style as styled now, an inline SVG's shapes': what ClipMask tells their drawing by)
 	public var styleOf:Null<helder.engine.dom.Element->Null<BoxStyle>> = null;
 	// (each state's scroller: itself or its nearest ancestor that is one, 0 none)
-	final owners:Array<Int> = [];
+	var owners:Array<Int> = [];
 	// (each state's offset from its scrollers, x and y: culling where things are drawn)
 	final shifts:Array<Float> = [];
 
@@ -100,7 +100,7 @@ class BoxPainter {
 		// moved by its scrolls (a list's rows out of view))
 		var runs = cull && list == null && held == null ? order.chunks() : null;
 		var k = 0, run = -1;
-		if (held != null) owned();
+		if (held != null) owners = order.ownedStates();
 		var alone = held != null && scope != 0 && order.kinds[scope] == PaintOrder.LAYER && order.rects[scope] != null;
 		if (scope != 0) {
 			// (its scroller's clip and those around it entered where it is held)
@@ -111,14 +111,23 @@ class BoxPainter {
 			}
 			stack.reverse();
 		}
-		cut = clipMask != null && cuts(p);
+		cut = clipMask != null && order.hasShaped && cuts(p);
 		// (a composited layer's own clip-path: its layer's space is here)
 		if (alone) {
 			p.save();
 			clipTo(p, scope);
 		}
-		if (to >= 0) k = from;
-		var count = to >= 0 ? to : order.count;
+		var count = order.count;
+		if (to >= 0) {
+			k = from;
+			count = to;
+		} else if (held != null && scope != 0 && order.lifted(scope)) {
+			var r = order.contextOf(order.layerFragment[scope]);
+			if (r >= 0) {
+				k = order.contextStart(r);
+				count = order.contextEnd(r);
+			}
+		}
 		while (k < count) {
 			if (held != null) {
 				var c = inner(order.stateOf[k]);
@@ -331,6 +340,7 @@ class BoxPainter {
 	// scroller's, mover's or composited layer, a program's content, can't be: clipped to its shape's bounds, its
 	// mask left out)
 	function cuts(p:Painter):Bool {
+		if (!order.hasShaped) return false;
 		var n = order.parents.length, any = false;
 		for (s in 1...n) if (order.kinds[s] == PaintOrder.LAYER && order.rects[s] != null) any = true;
 		if (!any) return false;
@@ -361,14 +371,6 @@ class BoxPainter {
 			if (roots[s] != 0) any = true;
 		}
 		return any;
-	}
-
-	// (each state's scroller)
-	function owned() {
-		var n = order.parents.length;
-		owners.resize(n);
-		owners[0] = 0;
-		for (s in 1...n) owners[s] = order.scroller[s] || order.kinds[s] == PaintOrder.MOVER || order.lifted(s) ? s : owners[order.parents[s]];
 	}
 
 	// (the scroller held in scope that a state is in: scope, its content's
@@ -748,6 +750,8 @@ class BoxPainter {
 
 	// (a table's collapsed borders: CollapsedBorders', set where tables are laid out, TableFlow's)
 	@:noCompletion public static var collapsedBorders:Null<(Painter, TableGrid, Float, Float, Bool) -> Void> = null;
+	// (GPU-accelerated page <canvas> painter, installed lazily by CanvasGpu.enable())
+	@:noCompletion public static var paintCanvas:Null<(Painter, Box, Float, Float, Float, Float) -> Bool> = null;
 
 	// (the canvas's background, the root's or body's, CSS 2.1 §14.2: under everything, over the whole canvas)
 	function canvas(p:Painter) {
@@ -799,6 +803,7 @@ class BoxPainter {
 			BoxImages.draw(b.svg, p, x0, y0, x1 - x0, y1 - y0, own ? b.style.text.colour : 0xFF000000);
 			return;
 		}
+		if (paintCanvas != null && paintCanvas(p, b, x0, y0, x1 - x0, y1 - y0)) return;
 		// (not decoded yet: its box empty till it is, ImageDecodes)
 		if (img == null || ImageDecodes.pending(img)) return;
 		var bw = x1 - x0, bh = y1 - y0;

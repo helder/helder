@@ -78,6 +78,106 @@ class CssBoxStyle extends ComputedBoxStyle {
 		return s;
 	}
 
+	// Clone all already-read cached parts into a new CssBoxStyle backed by `next`,
+	// updating only the properties touched by `mask` (1=transform, 2=opacity, 4=background-color).
+	public function fastPatch(next:CssStyle, mask:Int):CssBoxStyle {
+		var s = new CssBoxStyle(next, anonymous);
+		s.propagated = propagated;
+		s.reach = reach;
+		if (displayRead) {
+			s.displayRead = true;
+			s.displayNone = displayNone;
+			s.displayContents = displayContents;
+			s.displayList = displayList;
+			s.displayOuter = displayOuter;
+			s.displayInner = displayInner;
+			s.displayPart = displayPart;
+			s.originalOuter = originalOuter;
+		}
+		s.textPart = textPart;
+		s.indentLen = indentLen;
+		if (paintRead) {
+			s.paintRead = true;
+			s.bgColor = (mask & 4) != 0 ? rgba(next.background.backgroundColor) : bgColor;
+			s.bgParts = bgParts;
+			s.bgClip = bgClip;
+			s.radiusTerms = radiusTerms;
+			for (v in sideStyles) s.sideStyles.push(v);
+			for (v in sideColors) s.sideColors.push(v);
+			s.shadowList = shadowList;
+			s.outlineStyleValue = outlineStyleValue;
+			s.outlineWidthValue = outlineWidthValue;
+			s.outlineOffsetValue = outlineOffsetValue;
+			s.outlineColorValue = outlineColorValue;
+		}
+		if (layoutRead) {
+			s.layoutRead = true;
+			s.orderValue = orderValue;
+			s.growValue = growValue;
+			s.shrinkValue = shrinkValue;
+			s.basisValue = basisValue;
+			s.basisWord = basisWord;
+			s.directionValue = directionValue;
+			s.wrapValue = wrapValue;
+			for (v in aligns) s.aligns.push(v);
+			s.rowGapValue = rowGapValue;
+			s.columnGapValue = columnGapValue;
+			for (v in insets) s.insets.push(v);
+			s.floatValue = floatValue;
+			s.clearValue = clearValue;
+		}
+		if (modelRead) {
+			s.modelRead = true;
+			for (v in margin) s.margin.push(v);
+			for (v in padding) s.padding.push(v);
+			for (v in border) s.border.push(v);
+			s.bordersKept = bordersKept;
+			s.paddingsKept = paddingsKept;
+			s.width = width;
+			s.height = height;
+			s.minWidth = minWidth;
+			s.minHeight = minHeight;
+			s.maxWidth = maxWidth;
+			s.maxHeight = maxHeight;
+			s.borderBox = borderBox;
+			s.ratio = ratio;
+			s.ratioAuto = ratioAuto;
+		}
+		s.contained = contained;
+		s.aligned = aligned;
+		if (maskRead) {
+			s.maskRead = true;
+			s.maskParts = maskParts;
+		}
+		var newOp = (mask & 2) != 0 ? next.effects.opacity : opacityValue;
+		s.opacityValue = newOp;
+		if (traits >= 0) {
+			var t = traits;
+			if ((mask & 1) != 0) {
+				var tr = next.effects.transform;
+				if (tr.length > 0 && !tr[0].match(Keyword("none"))) {
+					t |= BoxStyle.MOVED | BoxStyle.STACKS;
+				} else {
+					t = -1; // transform cleared to none: recompute exact MOVED/STACKS
+				}
+			}
+			if (t >= 0 && (mask & 2) != 0) {
+				if (newOp < 1) t |= BoxStyle.STACKS;
+				else if (opacityValue == opacityValue ? opacityValue < 1 : true) t = -1;
+			}
+			if (t >= 0) {
+				s.traits = t;
+				s.positionWord = positionWord;
+				s.overflowXWord = overflowXWord;
+				s.overflowYWord = overflowYWord;
+			}
+		}
+		if (rareRead != null) {
+			s.rareRead = (mask & 1) != 0 ? rareRead.copyWithTransform(next.effects.transform) : rareRead;
+		}
+		return s;
+	}
+
 	override public function anonymousTable(inner:Int, part:Int, outer = BoxStyle.BLOCK):BoxStyle {
 		var s = new CssBoxStyle(computed, true);
 		s.displayRead = true;

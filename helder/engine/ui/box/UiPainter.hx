@@ -42,6 +42,9 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	// the CPU's drawings and their pixels this paint (a test's, a bench's)
 	public var rasters(default, null) = 0;
 	public var rasterPixels(default, null) = 0;
+	#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	@:noCompletion public static var lastDevice:Null<helder.gfx.Device> = null;
+	#end
 
 	final m = new Matrix();
 	// (per save: the transform then, 6 each, and how many pushes were made before it)
@@ -92,6 +95,10 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	// A paint begins: on canvas, in the window's pixels a unit, what is seen
 	public function begin(canvas:helder.engine.ui.Canvas, width:Int, height:Int, scale:Float, x0:Float, y0:Float, x1:Float, y1:Float) {
 		this.canvas = canvas;
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		var r = helder.engine.ui.draw.Renderer.of(canvas);
+		if (r != null) lastDevice = r.device;
+		#end
 		this.width = width;
 		this.height = height;
 		pixels = scale;

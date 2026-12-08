@@ -22,6 +22,15 @@ final class Path implements Sink {
 	public var verbCount(default, null) = 0;
 	public var pointCount(default, null) = 0;
 
+	// fast-path metadata when the path is a single circular arc (1) or pie slice moveTo(cx,cy)+arc (2)
+	public var arcKind(default, null) = 0;
+	public var arcX(default, null) = 0.0;
+	public var arcY(default, null) = 0.0;
+	public var arcR(default, null) = 0.0;
+	public var arcStart(default, null) = 0.0;
+	public var arcSweep(default, null) = 0.0;
+	public var arcClosed(default, null) = false;
+
 	// the pen, the subpath's start, whether a subpath is open (a move made),
 	// whether the next segment starts a subpath at the start (after a close)
 	var penX = 0.0;
@@ -40,6 +49,8 @@ final class Path implements Sink {
 		verbCount = pointCount = 0;
 		open = pending = false;
 		penX = penY = startX = startY = 0;
+		arcKind = 0;
+		arcClosed = false;
 		return this;
 	}
 
@@ -119,6 +130,7 @@ final class Path implements Sink {
 
 	public function moveTo(x:Float, y:Float) {
 		if (!Math.isFinite(x) || !Math.isFinite(y)) return;
+		arcKind = 0;
 		// (a move right after a move replaces it)
 		if (verbCount > 0 && verbs[verbCount - 1] == MOVE) {
 			points[pointCount - 2] = x;
@@ -135,6 +147,7 @@ final class Path implements Sink {
 
 	public function lineTo(x:Float, y:Float) {
 		if (!Math.isFinite(x) || !Math.isFinite(y)) return;
+		arcKind = 0;
 		if (!open && !pending) {
 			moveTo(x, y);
 			return;
@@ -148,6 +161,7 @@ final class Path implements Sink {
 
 	public function quadTo(cx:Float, cy:Float, x:Float, y:Float) {
 		if (!Math.isFinite(cx) || !Math.isFinite(cy) || !Math.isFinite(x) || !Math.isFinite(y)) return;
+		arcKind = 0;
 		ensure(cx, cy);
 		verb(QUAD);
 		point(cx, cy);
@@ -159,6 +173,7 @@ final class Path implements Sink {
 	public function cubicTo(c1x:Float, c1y:Float, c2x:Float, c2y:Float, x:Float, y:Float) {
 		if (!Math.isFinite(c1x) || !Math.isFinite(c1y) || !Math.isFinite(c2x) || !Math.isFinite(c2y) || !Math.isFinite(x) || !Math.isFinite(y))
 			return;
+		arcKind = 0;
 		ensure(c1x, c1y);
 		verb(CUBIC);
 		point(c1x, c1y);
@@ -174,6 +189,7 @@ final class Path implements Sink {
 		penX = startX;
 		penY = startY;
 		pending = true;
+		if (arcKind != 0) arcClosed = true;
 	}
 
 	public var currentX(get, never):Float;
@@ -204,6 +220,7 @@ final class Path implements Sink {
 	// line from the pen to its start (Canvas 2D's arc)
 	public function arc(x:Float, y:Float, r:Float, start:Float, end:Float, anticlockwise = false) {
 		if (!Math.isFinite(x) || !Math.isFinite(y) || !Math.isFinite(r) || !Math.isFinite(start) || !Math.isFinite(end)) return;
+		var prevKind = verbCount == 0 ? 1 : (verbCount == 1 && verbs[0] == MOVE && points[0] == x && points[1] == y ? 2 : 0);
 		var tau = 2 * Math.PI;
 		if (!anticlockwise && start == 0 && end >= tau - 1e-9 && r > 0) {
 			var sx = x + r;
@@ -213,9 +230,34 @@ final class Path implements Sink {
 			cubicTo(x - kr, y + r, x - r, y + kr, x - r, y);
 			cubicTo(x - r, y - kr, x - kr, y - r, x, y - r);
 			cubicTo(x + kr, y - r, sx, y - kr, sx, y);
+			if (prevKind != 0) {
+				arcKind = prevKind;
+				arcX = x;
+				arcY = y;
+				arcR = r;
+				arcStart = 0;
+				arcSweep = tau;
+				arcClosed = false;
+			}
 			return;
 		}
 		ellipse(x, y, r, r, 0, start, end, anticlockwise);
+		if (prevKind != 0 && r > 0) {
+			var s = start % tau;
+			if (s < 0) s += tau;
+			var e = end + (s - start);
+			if (!anticlockwise && e - s >= tau) e = s + tau else if (anticlockwise && s - e >= tau) e = s - tau else if (!anticlockwise && s > e)
+				e = s + (tau - ((s - e) % tau)) else if (anticlockwise && s < e) e = s - (tau - ((e - s) % tau));
+			if (e != s) {
+				arcKind = prevKind;
+				arcX = x;
+				arcY = y;
+				arcR = r;
+				arcStart = s;
+				arcSweep = e - s;
+				arcClosed = false;
+			}
+		}
 	}
 
 	// an arc of the ellipse around (x, y) with radii rx, ry turned by
@@ -249,17 +291,31 @@ final class Path implements Sink {
 		if (n < 1) n = 1;
 		var step = sweep / n, k = 4 / 3 * Math.tan(step / 4);
 		var t = s;
-		for (i in 0...n) {
-			var t1 = i == n - 1 ? e : t + step;
-			var c0 = Math.cos(t), s0 = Math.sin(t), c1 = Math.cos(t1), s1 = Math.sin(t1);
-			// (in the ellipse's frame: the unit circle's control points, scaled and turned)
-			var ax = c0 - k * s0, ay = s0 + k * c0, bx = c1 + k * s1, by = s1 - k * c1;
-			inline function tx(u:Float, v:Float):Float
-				return x + rx * u * cos - ry * v * sin;
-			inline function ty(u:Float, v:Float):Float
-				return y + rx * u * sin + ry * v * cos;
-			cubicTo(tx(ax, ay), ty(ax, ay), tx(bx, by), ty(bx, by), tx(c1, s1), ty(c1, s1));
-			t = t1;
+		var c0 = Math.cos(t), s0 = Math.sin(t);
+		if (rotation == 0) {
+			for (i in 0...n) {
+				var t1 = i == n - 1 ? e : t + step;
+				var c1 = Math.cos(t1), s1 = Math.sin(t1);
+				cubicTo(x + rx * (c0 - k * s0), y + ry * (s0 + k * c0), x + rx * (c1 + k * s1), y + ry * (s1 - k * c1), x + rx * c1, y + ry * s1);
+				t = t1;
+				c0 = c1;
+				s0 = s1;
+			}
+		} else {
+			for (i in 0...n) {
+				var t1 = i == n - 1 ? e : t + step;
+				var c1 = Math.cos(t1), s1 = Math.sin(t1);
+				// (in the ellipse's frame: the unit circle's control points, scaled and turned)
+				var ax = c0 - k * s0, ay = s0 + k * c0, bx = c1 + k * s1, by = s1 - k * c1;
+				inline function tx(u:Float, v:Float):Float
+					return x + rx * u * cos - ry * v * sin;
+				inline function ty(u:Float, v:Float):Float
+					return y + rx * u * sin + ry * v * cos;
+				cubicTo(tx(ax, ay), ty(ax, ay), tx(bx, by), ty(bx, by), tx(c1, s1), ty(c1, s1));
+				t = t1;
+				c0 = c1;
+				s0 = s1;
+			}
 		}
 	}
 
@@ -376,6 +432,7 @@ final class Path implements Sink {
 
 	// every point transformed in place
 	public function transform(m:Matrix) {
+		arcKind = 0;
 		var i = 0;
 		while (i < pointCount) {
 			var x = points[i], y = points[i + 1];
