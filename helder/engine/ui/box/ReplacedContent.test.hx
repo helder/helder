@@ -24,6 +24,29 @@ function tests() {
 			view.paint(new Canvas(200, 100));
 			equals(c.drawn, "2 2 60 30");
 		});
+
+		test("given to an element, and taken from it, in a live document", () -> {
+			var doc = Dom.parse('<!doctype html><body style="margin:0"><div id=a style="padding:2px">a</div></body>');
+			var el = doc.getElementById("a"), c = new Square(), d = new Square(), view = DocumentView.html(doc);
+			view.layout(200, 100);
+			view.watch();
+			function drawn(s:Square):String {
+				s.drawn = "";
+				view.update();
+				view.paint(new Canvas(200, 100));
+				return s.drawn;
+			}
+			c.resize(40, 20);
+			d.resize(30, 10);
+			ReplacedContent.set(el, c);
+			equals(drawn(c), "2 2 40 20");
+			ReplacedContent.set(el, null);
+			ReplacedContent.set(el, d);
+			equals(drawn(d), "2 2 30 10");
+			equals(drawn(c), "");
+			ReplacedContent.set(el, null);
+			equals(drawn(d), "");
+		});
 	});
 }
 

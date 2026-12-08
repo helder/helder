@@ -173,7 +173,9 @@ class DocumentChanges implements DomObserver {
 	// (the HTML attributes an element's boxes are made from, its controls' too; any other is the cascade's alone)
 	static final BOXES = [for (k in ["src", "srcset", "sizes", "width", "height", "colspan", "rowspan", "span", "start", "value", "reversed", "type", "open", "size",
 		"rows", "cols", "wrap", "placeholder", "multiple", "label", "selected", "checked", "disabled", "readonly", "min", "max", "step", "low", "high", "optimum",
-		"poster", "alt", "data", "srcdoc", "controls", "media", "loading", "slot", "name", "contenteditable", "popover", "accept", "maxlength"]) k => true];
+		"poster", "alt", "data", "srcdoc", "controls", "media", "loading", "slot", "name", "contenteditable", "popover", "accept", "maxlength",
+		// (ReplacedContent.set: the content drawn in its place)
+		"helder-replaced"]) k => true];
 
 	static final SHEET_ATTRIBUTES = ["media" => true, "href" => true, "rel" => true, "type" => true, "disabled" => true];
 
