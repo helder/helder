@@ -118,12 +118,16 @@
 }
 
 /* (tinted: the tabs' titles read over a bright window behind it, and a dark one) */
+.shellGlass .tab {
+	color: var(--ink);
+}
+
 .shellGlass .row1 {
 	background: rgba(237, 237, 239, 0.5);
 }
 
 .shellGlass.shellDark .row1 {
-	background: rgba(30, 31, 34, 0.6);
+	background: rgba(30, 31, 34, 0.7);
 }
 
 .shellGlass .stage {
@@ -632,7 +636,7 @@
 
 .saveBtn {
 	margin: 0 0 0 6px;
-	padding: 0 10px 0 7px;
+	padding: 0;
 }
 
 .saveBtnOn {
@@ -1265,6 +1269,25 @@
 .miDisabled {
 	color: var(--ink-3);
 	opacity: 0.55;
+	pointer-events: none;
+}
+
+/* ---------- Tooltip (an element's title, rested on) ---------- */
+
+.tip {
+	position: fixed;
+	z-index: 40;
+	max-width: 320px;
+	padding: 4px 8px;
+	background: var(--desk);
+	border: var(--hw) solid var(--edge);
+	border-radius: 6px;
+	box-shadow: var(--float);
+	color: var(--ink);
+	font-size: 12px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	pointer-events: none;
 }
 

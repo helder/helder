@@ -162,6 +162,7 @@ function startBrowser() {
 	const urlFocused = signal(false);
 	const popoverOpen = signal(false);
 	const popoverAtEnd = signal(false);
+	const tip = signal<{ text: string; style: string } | null>(null);
 	const commandOpen = signal(false);
 	const commandQuery = signal("");
 	const commandSel = signal(0);
@@ -917,6 +918,35 @@ function startBrowser() {
 		syncViewport(currentTab);
 	};
 
+	// Tooltips: the title of what the pointer rests on, under it
+	let tipTimer: ReturnType<typeof setTimeout> | null = null;
+	let tipFor: Element | null = null;
+	function hideTip() {
+		if (tipTimer != null) clearTimeout(tipTimer);
+		tipTimer = null;
+		if (tip() != null) tip(null);
+	}
+	document.addEventListener("mouseover", e => {
+		let el = e.target as Element | null;
+		while (el && !el.getAttribute("title")) el = el.parentElement;
+		if (el === tipFor) return;
+		tipFor = el;
+		hideTip();
+		if (!el) return;
+		const over = el;
+		tipTimer = setTimeout(() => {
+			tipTimer = null;
+			const text = over.getAttribute("title") ?? "";
+			const r = over.getBoundingClientRect();
+			if (!text || r.width === 0) return;
+			const w = win.width / (ui.scale > 0 ? ui.scale : 1);
+			const side = r.left > w / 2 ? `right:${Math.max(8, Math.round(w - r.right))}px` : `left:${Math.max(8, Math.round(r.left))}px`;
+			tip({ text, style: `top:${Math.round(r.bottom + 6)}px;${side}` });
+		}, 500);
+	});
+	document.addEventListener("mousedown", hideTip);
+	document.addEventListener("keydown", hideTip);
+
 	// Browser keyboard shortcuts (Cmd on macOS, Ctrl on Linux/Windows)
 	document.addEventListener("keydown", e => {
 		if (e.key === "Escape") {
@@ -1279,6 +1309,12 @@ function startBrowser() {
 						trustedRev(trustedRev() + 1);
 					}}
 				/>
+
+				<Show when={tip() != null}>
+					<div id="tip" class={styles.tip} style={tip()?.style ?? ""}>
+						{tip()?.text ?? ""}
+					</div>
+				</Show>
 
 				<CommandBar
 					open={commandOpen}

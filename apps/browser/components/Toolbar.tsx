@@ -148,7 +148,7 @@ export function Toolbar(props: ToolbarProps) {
 					<button
 						id="site-save-btn"
 						class={siteTrusted() ? `${styles.siteBtn} ${styles.saveBtn} ${styles.saveBtnOn}` : `${styles.siteBtn} ${styles.saveBtn}`}
-						title={siteTrusted() ? `${topSite()} is saved` : `Save ${topSite()}: stay signed in, and find it under Bookmarks`}
+						title={siteTrusted() ? "Saved" : "Save: stay signed in, and keep it in bookmarks"}
 						aria-label={siteTrusted() ? "Saved" : "Save site"}
 						onClick={e => {
 							e.stopPropagation();
@@ -158,7 +158,6 @@ export function Toolbar(props: ToolbarProps) {
 						<Show when={siteTrusted()} fallback={<SaveIcon size={18} />}>
 							<SavedIcon size={18} />
 						</Show>
-						<span>{siteTrusted() ? "Saved" : "Save"}</span>
 					</button>
 				</Show>
 			</div>
