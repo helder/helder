@@ -540,7 +540,7 @@ class CssCanonical {
 			case _: t;
 		}
 
-	static final GENERIC = ("serif sans-serif cursive fantasy monospace system-ui emoji math fangsong ui-serif ui-sans-serif"
+	public static final GENERIC = ("serif sans-serif cursive fantasy monospace system-ui emoji math fangsong ui-serif ui-sans-serif"
 		+ " ui-monospace ui-rounded generic").split(" ");
 
 	// (empty line names left out: [] 150px is 150px)
