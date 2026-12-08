@@ -200,18 +200,32 @@ class CssResolver {
 	];
 
 	// The line height in px (lh's); normal's the first available font's, null without fonts.
-	function lineHeight():Null<Float>
-		return switch get(LineHeight) {
+	// (the parent's while it is worked out: a registered custom property it reads is computed with it)
+	function lineHeight():Null<Float> {
+		if (lining) return parent?.lineHeight();
+		lining = true;
+		var v = get(LineHeight);
+		lining = false;
+		return switch v {
 			case [Dimension(v, "px")]: v;
 			case [Number(n, _)]: n * fontSize();
 			case _: fontMetrics()?.lineHeight;
 		}
+	}
 
-	function fontSize():Float
-		return switch get(FontSize) {
+	var lining = false;
+	var sizing = false;
+
+	function fontSize():Float {
+		if (sizing) return parent == null ? 16 : parent.fontSize();
+		sizing = true;
+		var v = get(FontSize);
+		sizing = false;
+		return switch v {
 			case [Dimension(v, "px")]: v;
 			case _: 16;
 		}
+	}
 
 	var metrics:Null<CssFontMetrics> = null;
 	var measuring = false;
