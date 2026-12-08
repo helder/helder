@@ -13,7 +13,7 @@
 #   arm64), macOS (arm64) and Windows (x64), then `npx helder build` on
 #   tests/cli/counter (Haxe) and tests/cli/ts-counter (TypeScript), natively
 #   and --target web;
-# - publish (main only): the platform packages, then helder (with
+# - publish (main, or dom by hand): the platform packages, then helder (with
 #   provenance); one already on npm at this version is left as it is.
 # No secret: npm's trusted publishing (OIDC). Each of the seven packages
 # trusts this workflow, set once by its owner:
@@ -155,7 +155,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -e
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::notice::not main ($GITHUB_REF): not published"; exit 0; fi
+          case "$GITHUB_REF" in refs/heads/main|refs/heads/dom) ;; *) echo "::notice::not main or dom ($GITHUB_REF): not published"; exit 0 ;; esac
           for p in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64 win32-arm64; do
             if npm view "@helder.build/$p@$VERSION" version >/dev/null 2>&1; then echo "@helder.build/$p@$VERSION is on npm"; continue; fi
             npm publish "./tgz/helder.build-$p-$VERSION.tgz" --provenance --access public --tag next

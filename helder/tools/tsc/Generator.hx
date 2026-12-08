@@ -48,8 +48,10 @@ class Generator {
 		var out = [], seen = new Map<String, Bool>();
 		var from = ~/from\s+["'](\.[^"']*)["']/g;
 		function read(file:String) {
+			// (helder/scene is not in the npm package)
+			if (!FileSystem.exists(file)) return;
 			file = Path.normalize(FileSystem.fullPath(file));
-			if (seen.exists(file) || !FileSystem.exists(file)) return;
+			if (seen.exists(file)) return;
 			seen.set(file, true);
 			var text = sys.io.File.getContent(file), at = 0;
 			while (from.matchSub(text, at)) {
