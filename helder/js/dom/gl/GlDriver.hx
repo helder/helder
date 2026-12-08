@@ -25,6 +25,8 @@ class GlSampler {
 	public var wrapR = 0x2901;
 	public var minLod = -1000.0;
 	public var maxLod = 1000.0;
+	// (a texture's TEXTURE_MAX_LEVEL)
+	public var maxLevel = 1000;
 	public var anisotropy = 1.0;
 	public var compare = false;
 	public var compareFunc = 0x0203;
@@ -38,6 +40,17 @@ class GlSampler {
 	inline function get_mipmapped()
 		return min >= 0x2700;
 
+	public var lodEnd(get, never):Float;
+
+	inline function get_lodEnd()
+		return Math.min(maxLod, maxLevel);
+
+	// whether one texel is read, not several mixed
+	public var plain(get, never):Bool;
+
+	inline function get_plain()
+		return mag == 0x2600 && (min == 0x2600 || min == 0x2700);
+
 	public function set(name:Int, v:Float):Bool {
 		var i = Std.int(v);
 		switch name {
@@ -48,6 +61,7 @@ class GlSampler {
 			case 0x8072: wrapR = i;
 			case 0x813A: minLod = v;
 			case 0x813B: maxLod = v;
+			case 0x813D: maxLevel = i;
 			case 0x84FE: anisotropy = v;
 			case 0x884C: compare = i == 0x884E;
 			case 0x884D: compareFunc = i;
@@ -66,6 +80,7 @@ class GlSampler {
 			case 0x8072: wrapR;
 			case 0x813A: minLod;
 			case 0x813B: maxLod;
+			case 0x813D: maxLevel;
 			case 0x84FE: anisotropy;
 			case 0x884C: compare ? 0x884E : 0;
 			case 0x884D: compareFunc;
@@ -73,7 +88,7 @@ class GlSampler {
 		}
 
 	public function key():String {
-		if (cached == null) cached = '$min,$mag,$wrapS,$wrapT,$wrapR,$minLod,$maxLod,$anisotropy,$compare,$compareFunc';
+		if (cached == null) cached = '$min,$mag,$wrapS,$wrapT,$wrapR,$minLod,$lodEnd,$anisotropy,$compare,$compareFunc';
 		return cached;
 	}
 }

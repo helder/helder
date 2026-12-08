@@ -21,16 +21,21 @@ import helder.js.dom.gl.GlFormat;
 // what a script holds of a context's: the same object each time it is asked for
 class GlObject {
 	public final context:WebGlContext;
+	// (the context it was made in: one restored has none of those before)
+	public final life:Int;
 	public var deleted = false;
 	public final object:JsDom;
 
 	public function new(context:WebGlContext, iface:String) {
 		this.context = context;
+		life = context.life;
 		object = new JsDom(proto(iface), this);
 	}
 }
 
 class GlShader extends GlObject {
+	// the programs it is attached to: deleted, it goes with the last
+	public var uses = 0;
 	public final type:Int;
 	public var source = "";
 	public var parsed:Null<GlslParsed> = null;
@@ -59,6 +64,7 @@ class GlProgram extends GlObject {
 	public var vertex:Null<GlShader> = null;
 	public var fragment:Null<GlShader> = null;
 	public var linked = false;
+	public var gone = false;
 	public var log = "";
 	public final locations = new Map<String, Int>();
 	public var link:Null<GlslLinkResult> = null;
@@ -82,7 +88,8 @@ class GlProgram extends GlObject {
 		if (StringTools.endsWith(name, "]")) {
 			var at = name.lastIndexOf("[");
 			base = name.substr(0, at);
-			index = Std.parseInt(name.substring(at + 1, name.length - 1)) ?? -1;
+			var digits = name.substring(at + 1, name.length - 1);
+			index = ~/^[0-9]{1,6}$/.match(digits) ? Std.parseInt(digits) : -1;
 		}
 		for (u in link.uniforms) if (u.block < 0 && u.name == base && index >= 0 && index < u.size && (base == name || u.isArray)) return new GlUniformLocation(this, u, index);
 		return null;
@@ -152,9 +159,10 @@ class GlBuffer extends GlObject {
 	public function top(type:Int, offset:Int, count:Int):Int {
 		var key = '$type,$offset,$count', made = tops.get(key);
 		if (made != null && made.version == version) return made.top;
-		var top = 0;
+		var top = 0, restarts = context.version == 2, none = type == 0x1401 ? 255 : type == 0x1403 ? 65535 : -1;
 		for (i in 0...count) {
 			var v = index(type, offset, i);
+			if (v == none && restarts) continue;
 			if (v > top || v < 0) top = v;
 			if (top < 0) break;
 		}
@@ -165,9 +173,9 @@ class GlBuffer extends GlObject {
 	// (-1: past what an Int counts)
 	public inline function index(type:Int, offset:Int, i:Int):Int
 		return switch type {
-			case 0x1401: bytes.get(offset + i) == 255 ? 0 : bytes.get(offset + i);
-			case 0x1403: bytes.getUInt16(offset + i * 2) == 65535 ? 0 : bytes.getUInt16(offset + i * 2);
-			case _: bytes.getInt32(offset + i * 4) == -1 ? 0 : bytes.getInt32(offset + i * 4);
+			case 0x1401: bytes.get(offset + i);
+			case 0x1403: bytes.getUInt16(offset + i * 2);
+			case _: bytes.getInt32(offset + i * 4);
 		}
 
 	public function dispose() {
@@ -175,6 +183,8 @@ class GlBuffer extends GlObject {
 		for (f in floats) context.driver.deleteBuffer(f.id);
 		floats.clear();
 		id = 0;
+		from = 0;
+		to = size;
 	}
 }
 
@@ -195,6 +205,7 @@ class GlPointer {
 class GlVertexArray extends GlObject {
 	public final pointers = [for (_ in 0...16) new GlPointer()];
 	public var elements:Null<GlBuffer> = null;
+	public var bound = false;
 
 	public function new(context:WebGlContext, iface:String)
 		super(context, iface);
@@ -205,6 +216,18 @@ class GlSamplerObject extends GlObject {
 
 	public function new(context:WebGlContext)
 		super(context, "WebGLSampler");
+}
+
+// what texImage2D said of one level (data: not in the texture, which it does not fit)
+@:structInit
+class GlLevel {
+	public final w:Int;
+	public final h:Int;
+	public final d:Int;
+	public final internal:Int;
+	public final type:Int;
+	public final format:GlFormat;
+	public var data:Null<Bytes> = null;
 }
 
 // a texture's or renderbuffer's memory
@@ -222,6 +245,14 @@ class GlImage extends GlObject {
 	public var immutable = false;
 	// counted up with its memory: framebuffers look again
 	public var version = 0;
+	// by face and level (face * 32 + level)
+	public final given = new Map<Int, GlLevel>();
+	// the framebuffers it is attached to: deleted, its memory goes with the last
+	public var uses = 0;
+
+	var checked = -1;
+	var whole = false;
+	var mips = false;
 
 	public final sampler = new GlSampler();
 
@@ -235,6 +266,85 @@ class GlImage extends GlObject {
 		this.levels = levels;
 		this.samples = samples;
 		if (w > 0 && h > 0 && d > 0) id = context.driver.createTexture(kind, f, w, h, d, levels, samples);
+	}
+
+	public function held(level:Int, layer:Int):Null<GlLevel>
+		return given.get((kind == Cube ? layer * 32 : 0) + level);
+
+	function fits(l:GlLevel, level:Int):Bool
+		return id != 0 && l.format == format && level < full() && l.w == levelWidth(level) && l.h == levelHeight(level) && (kind != Volume || l.d == levelDepth(level));
+
+	// one level, or a cube's face of one
+	public function define(level:Int, layer:Int, l:GlLevel, data:Null<Bytes>) {
+		var sized = l.w > 0 && l.h > 0 && l.d > 0, key = (kind == Cube ? layer * 32 : 0) + level;
+		given.set(key, l);
+		version++;
+		if (level == 0 && !fits(l, 0)) {
+			// (a face of another size than the others: kept aside)
+			var other = kind == Cube && id != 0 && Lambda.exists([for (f in 0...6) given.get(f * 32)], o -> o != null && o != l && fits(o, 0));
+			if (!other) {
+				store(l.internal, l.format, l.w, l.h, kind == Cube ? 1 : l.d, 1);
+				if (id != 0 && (data == null || kind == Cube)) context.zero(this);
+				for (k => o in given) if (k != key && o.data != null && fits(o, k & 31)) {
+					write(k & 31, k >> 5, o, o.data);
+					o.data = null;
+				}
+			}
+		}
+		if (level == 0) internal = l.internal;
+		if (!sized) return;
+		if (data == null) data = level == 0 && kind != Cube && !l.format.depth ? null : Bytes.alloc(l.w * l.h * l.d * l.format.bytes);
+		if (!fits(l, level)) l.data = data;
+		else if (data != null && !(l.format.depth && data.getInt32(0) == 0 && level == 0)) write(level, layer, l, data);
+		else if (data == null) context.zero(this);
+	}
+
+	function write(level:Int, layer:Int, l:GlLevel, data:Bytes) {
+		if (level > 0) grow();
+		if (level < levels) context.driver.writeTexture(id, level, 0, 0, kind == Cube ? layer : 0, l.w, l.h, l.d, data);
+	}
+
+	// (generateMipmap's)
+	public function defineMips(base:GlLevel)
+		for (f in 0...(kind == Cube ? 6 : 1)) for (l in 1...full())
+			given.set(f * 32 + l, {w: levelWidth(l), h: levelHeight(l), d: levelDepth(l), internal: base.internal, type: base.type, format: base.format});
+
+	function check() {
+		if (checked == version) return;
+		checked = version;
+		var base = given.get(0), faces = kind == Cube ? 6 : 1;
+		function alike(level:Int):Bool {
+			for (f in 0...faces) {
+				var l = given.get(f * 32 + level);
+				if (l == null || !fits(l, level) || l.internal != base.internal || l.type != base.type) return false;
+			}
+			return true;
+		}
+		whole = immutable || base != null && alike(0);
+		mips = whole;
+		if (!immutable) for (l in 1...full()) if (mips && l <= sampler.maxLevel && !alike(l)) mips = false;
+	}
+
+	public var ready(get, never):Bool;
+
+	inline function get_ready():Bool {
+		check();
+		return id != 0 && whole;
+	}
+
+	// whether it is read so (or as black)
+	public function complete(s:GlSampler):Bool {
+		check();
+		if (id == 0 || !whole || s.mipmapped && !mips) return false;
+		var c = context;
+		if (c.version == 1 && (width & (width - 1) != 0 || height & (height - 1) != 0) && (s.mipmapped || s.wrapS != 0x812F || s.wrapT != 0x812F)) return false;
+		if (s.plain) return true;
+		if (format.integer || format.depth && c.version == 2 && !s.compare) return false;
+		return switch format.type {
+			case 0x1406 if (!format.depth): c.has("OES_texture_float_linear");
+			case 0x140B if (c.version == 1): c.has("OES_texture_half_float_linear");
+			case _: true;
+		}
 	}
 
 	public inline function levelWidth(l:Int):Int
@@ -295,7 +405,10 @@ class GlFramebuffer extends GlObject {
 	public final colors:Array<Null<GlAttached>> = [for (_ in 0...8) null];
 	public var depth:Null<GlAttached> = null;
 	public var stencil:Null<GlAttached> = null;
+	// (WebGL 1's third place)
+	public var both:Null<GlAttached> = null;
 	public var draws = [0];
+	public var bound = false;
 	public var read = 0;
 
 	var made:Null<GlTarget> = null;
@@ -304,23 +417,35 @@ class GlFramebuffer extends GlObject {
 	public function new(context:WebGlContext)
 		super(context, "WebGLFramebuffer");
 
+	public inline function depthOf():Null<GlAttached>
+		return depth ?? both;
+
+	public inline function stencilOf():Null<GlAttached>
+		return stencil ?? both;
+
 	public function status():Int {
-		var first:Null<GlAttached> = null;
-		for (a in colors.concat([depth, stencil])) {
+		var first:Null<GlAttached> = null, two = context.version == 2;
+		for (a in colors.concat([depth, stencil, both])) {
 			if (a == null) continue;
-			if (a.image.id == 0 || a.level >= a.image.levels || a.layer >= a.image.levelDepth(a.level)) return 0x8CD6;
+			var i = a.image, l = i.held(a.level, a.layer);
+			if (i.id == 0 || a.level >= i.levels || a.layer >= i.levelDepth(a.level)) return 0x8CD6;
+			if (Std.isOfType(i, GlTexture) && !i.immutable && (l == null || l.data != null || i.kind == Cube && !i.ready)) return 0x8CD6;
 			if (first == null) first = a;
 			else {
-				if (a.image.samples != first.image.samples) return 0x8D56;
+				if (i.samples != first.image.samples) return 0x8D56;
+				if (!two && (i.width != first.image.width || i.height != first.image.height)) return 0x8CD9;
 			}
 		}
-		for (c in colors) if (c != null && (c.image.format.depth || c.image.format.id == 0x8C3D)) return 0x8CD6;
-		if (depth != null && !depth.image.format.depth || stencil != null && !stencil.image.format.stencil) return 0x8CD6;
+		for (c in colors) if (c != null && !GlFormat.renderable(two, c.image.internal, c.image.held(0, c.layer)?.type ?? 0x1401, context.has)) return 0x8CD6;
+		if (depth != null && (!depth.image.format.depth || depth.image.internal == 0x8D48 || !two && depth.image.format.stencil)) return 0x8CD6;
+		if (stencil != null && (!stencil.image.format.stencil || !two && stencil.image.internal != 0x8D48)) return 0x8CD6;
+		if (both != null && (!both.image.format.stencil || both.image.internal == 0x8D48)) return 0x8CD6;
+		if (two ? depth != null && stencil != null && depth.image != stencil.image : [depth, stencil, both].filter(a -> a != null).length > 1) return 0x8CDD;
 		return first == null ? 0x8CD7 : 0x8CD5;
 	}
 
 	public function drawn():GlTarget {
-		var d = depth ?? stencil, k = new StringBuf();
+		var d = depth ?? stencil ?? both, k = new StringBuf();
 		for (a in colors.concat([d])) k.add(a == null ? "-" : '${a.image.id}.${a.level}.${a.layer},');
 		for (i in draws) k.add(i + " ");
 		var now = k.toString();
@@ -337,10 +462,31 @@ class GlFramebuffer extends GlObject {
 		return made = new GlTarget(to, d == null ? null : d.image.at(d.level, d.layer), w, h, samples);
 	}
 
-	public function drop(i:GlImage) {
-		for (k in 0...8) if (colors[k] != null && colors[k].image == i) colors[k] = null;
-		if (depth != null && depth.image == i) depth = null;
-		if (stencil != null && stencil.image == i) stencil = null;
+	public function holds(i:GlImage):Null<GlAttached>
+		return Lambda.find(colors.concat([depth, stencil, both]), a -> a != null && a.image == i);
+
+	public function put(point:Int, a:Null<GlAttached>) {
+		function swap(old:Null<GlAttached>):Null<GlAttached> {
+			if (a != null) a.image.uses++;
+			if (old != null && --old.image.uses == 0 && old.image.deleted) old.image.dispose();
+			return a;
+		}
+		switch point {
+			case 0x8D00: depth = swap(depth);
+			case 0x8D20: stencil = swap(stencil);
+			case 0x821A if (context.version == 1): both = swap(both);
+			case 0x821A:
+				depth = swap(depth);
+				stencil = swap(stencil);
+			case _: colors[point - 0x8CE0] = swap(colors[point - 0x8CE0]);
+		}
+	}
+
+	public function drop(i:Null<GlImage>) {
+		for (k in 0...8) if (colors[k] != null && (i == null || colors[k].image == i)) put(0x8CE0 + k, null);
+		if (depth != null && (i == null || depth.image == i)) put(0x8D00, null);
+		if (stencil != null && (i == null || stencil.image == i)) put(0x8D20, null);
+		if (both != null && (i == null || both.image == i)) put(0x821A, null);
 	}
 }
 
@@ -385,10 +531,16 @@ class WebGlContext extends TextureSurface {
 	public var premultiplied = true;
 	public var preserve = false;
 	public var lost = false;
+	public var life = 0;
+	// whether a page said it restores (webglcontextlost, preventDefault)
+	public var restorable = false;
+	public var lineWidth = 1.0;
+	public var coverage = 1.0;
+	public var coverageInverted = false;
 	public var powerPreference = "default";
 
 	public var error = 0;
-	public final state = new GlState();
+	public var state = new GlState();
 	public var clearColor = [0.0, 0.0, 0.0, 0.0];
 	public var clearDepth = 1.0;
 	public var clearStencil = 0;
@@ -399,7 +551,7 @@ class WebGlContext extends TextureSurface {
 	public var program:Null<GlProgram> = null;
 	public final buffers = new Map<Int, Null<GlBuffer>>();
 	public final uniformBuffers:Array<Null<{buffer:GlBuffer, offset:Int, size:Int}>> = [for (_ in 0...24) null];
-	public final defaultArray:GlVertexArray;
+	public var defaultArray:GlVertexArray;
 	public var array:GlVertexArray;
 	// the attributes' own values: 16 bytes each, and their type
 	public final values:Array<Bytes> = [];
@@ -462,17 +614,73 @@ class WebGlContext extends TextureSurface {
 			if (!absent(p)) powerPreference = str(p);
 		}
 		opaque = !alpha;
+		color = new GlImage(this, "WebGLTexture");
+		depth = new GlImage(this, "WebGLTexture");
+		reset();
+	}
+
+	// a new context's state
+	public function reset() {
+		state = new GlState();
+		state.viewport = [0, 0, bufferWidth(), bufferHeight()];
+		state.scissor = state.viewport.copy();
+		clearColor = [0, 0, 0, 0];
+		clearDepth = lineWidth = coverage = 1;
+		clearStencil = unit = 0;
+		coverageInverted = false;
+		program = null;
 		defaultArray = array = new GlVertexArray(this, version == 2 ? "WebGLVertexArrayObject" : "WebGLVertexArrayObjectOES");
-		for (_ in 0...16) {
+		drawTo = readFrom = null;
+		renderbuffer = null;
+		values.resize(0);
+		for (i in 0...16) {
 			var b = Bytes.alloc(16);
 			b.setFloat(12, 1);
 			values.push(b);
+			valueTypes[i] = 0x1406;
 		}
-		color = new GlImage(this, "WebGLTexture");
-		depth = new GlImage(this, "WebGLTexture");
-		state.viewport = [0, 0, bufferWidth(), bufferHeight()];
-		state.scissor = state.viewport.copy();
+		for (k in bound) for (u in 0...32) k[u] = null;
+		for (u in 0...32) samplers[u] = null;
+		for (i in 0...uniformBuffers.length) uniformBuffers[i] = null;
+		stored.clear();
+		caps.clear();
+		buffers.clear();
+		queries.clear();
+		extensions.clear();
+		stale = true;
+		defaultDraw = true;
 	}
+
+	public function has(extension:String):Bool
+		return extensions.exists(extension);
+
+	public function lose() {
+		lost = true;
+		restorable = false;
+		error = 0x9242;
+		later(() -> {
+			var e = new Events.WebGLContextEvent("webglcontextlost", {cancelable: true});
+			canvas.dispatchEvent(e);
+			restorable = e.defaultPrevented;
+		});
+	}
+
+	public function restore() {
+		later(() -> {
+			if (!lost || destroyed) return;
+			lost = false;
+			life++;
+			error = 0;
+			reset();
+			canvas.dispatchEvent(new Events.WebGLContextEvent("webglcontextrestored", {}));
+		});
+	}
+
+	static function later(f:() -> Void)
+		call(Builtins.globals.get("setImmediate"), undef(), [Builtins.native("", 0, (_, _, _) -> {
+			f();
+			return undef();
+		})]);
 
 	public function fail(e:Int) {
 		#if hxmc.dev
@@ -482,10 +690,10 @@ class WebGlContext extends TextureSurface {
 	}
 
 	public function bufferWidth():Int
-		return canvas.width > 0 ? canvas.width : 1;
+		return canvas.width > 0 ? Std.int(Math.min(canvas.width, gfx.maxTextureSize)) : 1;
 
 	public function bufferHeight():Int
-		return canvas.height > 0 ? canvas.height : 1;
+		return canvas.height > 0 ? Std.int(Math.min(canvas.height, gfx.maxTextureSize)) : 1;
 
 	// ---- the drawing buffer
 
@@ -557,6 +765,8 @@ class WebGlContext extends TextureSurface {
 	}
 
 	override function sized(w:Int, h:Int) {
+		// (the size it has set again: nothing is cleared)
+		if (defaultTarget != null && color.width == bufferWidth() && color.height == bufferHeight()) return;
 		hide();
 		dirty = false;
 		defaultTarget = null;
@@ -597,7 +807,8 @@ class WebGlContext extends TextureSurface {
 	function copier():GlProgram {
 		if (blitter == null) blitter = own("uniform vec4 from;\nout vec2 uv;\nvoid main() {\nvec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1);\n"
 			+ "uv = mix(from.xy, from.zw, p);\ngl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}",
-			"uniform sampler2D image;\nuniform float multiply;\nin vec2 uv;\nout vec4 color;\nvoid main() {\ncolor = textureLod(image, uv, 0.0);\ncolor.rgb *= mix(1.0, color.a, multiply);\n}");
+			"uniform sampler2D image;\nuniform float multiply;\nuniform float format;\nin vec2 uv;\nout vec4 color;\nvoid main() {\ncolor = textureLod(image, uv, 0.0);\n"
+			+ "color.rgb *= mix(1.0, color.a, multiply);\nif (format == 1.0) color.rgb = vec3(0);\nif (format > 1.0) color.rgb = color.rrr;\nif (format == 2.0) color.a = 1.0;\n}");
 		return blitter;
 	}
 
@@ -611,7 +822,7 @@ class WebGlContext extends TextureSurface {
 	}
 
 	// a texture's rectangle [x0, y0, x1, y1] drawn into the target's, scaled or turned round
-	function copy(from:Int, w:Int, h:Int, src:Array<Int>, to:GlTarget, dst:Array<Int>, smooth:Bool, multiply = false, ?scissor:Array<Int>) {
+	function copy(from:Int, w:Int, h:Int, src:Array<Int>, to:GlTarget, dst:Array<Int>, smooth:Bool, multiply = false, ?scissor:Array<Int>, format = 0) {
 		var p = copier(), s = new GlState(), b = Bytes.alloc(p.uniforms.length);
 		var r = src.copy(), x0 = dst[0], y0 = dst[1], x1 = dst[2], y1 = dst[3];
 		if (x1 < x0) {
@@ -626,6 +837,7 @@ class WebGlContext extends TextureSurface {
 		}
 		for (u in p.link.uniforms) if (!u.isSampler) {
 			if (u.name == "multiply") b.setFloat(u.offset, multiply ? 1 : 0);
+			else if (u.name == "format") b.setFloat(u.offset, format);
 			else for (i in 0...4) b.setFloat(u.offset + i * 4, r[i] / (i & 1 == 0 ? w : h));
 		}
 		s.viewport = [x0, y0, x1 - x0, y1 - y0];
@@ -855,22 +1067,41 @@ class WebGlContext extends TextureSurface {
 
 	// ---- buffers
 
-	public function bufferAt(target:Int):Null<GlBuffer>
-		return target == 0x8893 ? array.elements : buffers.get(target);
+	public function bufferAt(target:Int):Null<GlBuffer> {
+		switch target {
+			case 0x8892 | 0x8893:
+			case 0x8A11 | 0x8F36 | 0x8F37 | 0x88EB | 0x88EC | 0x8C8E if (version == 2):
+			case _:
+				fail(INVALID_ENUM);
+				return null;
+		}
+		var b = target == 0x8893 ? array.elements : buffers.get(target);
+		if (b == null) fail(INVALID_OPERATION);
+		return b;
+	}
 
 	public function bufferData(a:Array<Dynamic>) {
-		var b = bufferAt(ulong(a[0]));
-		if (b == null) return fail(INVALID_OPERATION);
-		var v:Dynamic = a[1];
-		b.usage = ulong(a[2]);
-		if (!isObject(v)) {
-			var n = num(v);
-			if (n < 0) return fail(INVALID_VALUE);
-			b.data(Bytes.alloc(Std.int(n)), Std.int(n));
-			return;
+		var v:Dynamic = a[1], usage = ulong(a[2]), n = isObject(v) || v == null ? 0.0 : num(v);
+		switch usage {
+			case 0x88E0 | 0x88E4 | 0x88E8:
+			case 0x88E1 | 0x88E2 | 0x88E5 | 0x88E6 | 0x88E9 | 0x88EA if (version == 2):
+			case _: return fail(INVALID_ENUM);
 		}
-		var s = part(v, a, 3);
-		if (s != null) b.data(s.bytes.sub(s.offset, s.length), s.length);
+		var b = bufferAt(ulong(a[0]));
+		if (b == null) return;
+		if (v == null || n < 0) return fail(INVALID_VALUE);
+		if (n > 1 << 30) return fail(0x0505);
+		// (an object that is no buffer is a number, as WebIDL has it)
+		if (isObject(v) && !Std.isOfType(v, helder.js.Buffers.JsBuffer) && !isView(v)) n = num(v);
+		else if (isObject(v)) {
+			var s = part(v, a, 3);
+			if (s == null) return;
+			b.usage = usage;
+			return b.data(s.bytes.sub(s.offset, s.length), s.length);
+		}
+		if (Math.isNaN(n)) n = 0;
+		b.usage = usage;
+		b.data(Bytes.alloc(Std.int(n)), Std.int(n));
 	}
 
 	// a view's bytes, from a[k] elements on, a[k + 1] of them (0: the rest)
@@ -885,8 +1116,9 @@ class WebGlContext extends TextureSurface {
 	}
 
 	public function bufferSubData(a:Array<Dynamic>) {
+		if (a[2] == null) return;
 		var b = bufferAt(ulong(a[0])), at = Std.int(num(a[1]));
-		if (b == null) return fail(INVALID_OPERATION);
+		if (b == null) return;
 		var s = part(a[2], a, 3);
 		if (s == null) return;
 		if (at < 0 || at + s.length > b.size) return fail(INVALID_VALUE);
@@ -933,6 +1165,10 @@ class WebGlContext extends TextureSurface {
 		if (view || !isObject(v)) {
 			var bytes:Bytes, from:Int, end:Int;
 			if (view) {
+				if (!takes(v, type)) {
+					fail(INVALID_OPERATION);
+					return null;
+				}
 				var s = part(v, a, k + 1);
 				if (s == null) return null;
 				bytes = s.bytes;
@@ -966,7 +1202,23 @@ class WebGlContext extends TextureSurface {
 			fail(INVALID_OPERATION);
 			return null;
 		}
-		return {w: w, h: h, data: f.unpack(s.data, (y * s.w + x) * 4, s.w * 4, s.w * 4 * h, w, h, d, 0x1908, 0x1401, flip && !s.bitmap, false)};
+		if (w == 0 || h == 0) return {w: w, h: h, data: Bytes.alloc(0)};
+		return {w: w, h: h, data: f.unpack(GlFormat.reduce(s.data, format, type), (y * s.w + x) * 4, s.w * 4, s.w * 4 * h, w, h, d, 0x1908, 0x1401, flip && !s.bitmap, false)};
+	}
+
+	// whether a view is of a type's numbers
+	function takes(v:Dynamic, type:Int):Bool {
+		if (!Std.isOfType(v, JsTypedArray)) return false;
+		return switch (v : JsTypedArray).kind {
+			case TypedArrays.UINT8 | TypedArrays.UINT8C: type == 0x1401;
+			case TypedArrays.INT8: type == 0x1400;
+			case TypedArrays.UINT16: GlFormat.arrayOf(type) == 0x1403;
+			case TypedArrays.INT16: type == 0x1402;
+			case TypedArrays.UINT32: GlFormat.arrayOf(type) == 0x1405;
+			case TypedArrays.INT32: type == 0x1404;
+			case TypedArrays.FLOAT32: type == 0x1406 || type == 0x8DAD;
+			case _: false;
+		}
 	}
 
 	static function isView(v:Dynamic):Bool
@@ -991,54 +1243,70 @@ class WebGlContext extends TextureSurface {
 	static function error_(s:String):Dynamic
 		return helder.js.Lib.error("TypeError", s);
 
+	static inline function isFace(target:Int):Bool
+		return target >= 0x8515 && target <= 0x851A;
+
+	// the texture a level of which a call names (null: an error said)
+	function imageAt(target:Int, level:Int, volume:Bool):Null<GlImage> {
+		if (target == 0x8513 || volume != (target == 0x8C1A || target == 0x806F)) {
+			fail(INVALID_ENUM);
+			return null;
+		}
+		var t = textureAt(target);
+		if (t == null) return null;
+		if (level < 0 || (gfx.maxTextureSize >> level) == 0 || level > 30) {
+			fail(INVALID_VALUE);
+			return null;
+		}
+		return t;
+	}
+
 	public function texImage2D(a:Array<Dynamic>) {
-		var target = ulong(a[0]), level = long(a[1]), internal = ulong(a[2]), t = textureAt(target);
+		var target = ulong(a[0]), level = long(a[1]), internal = ulong(a[2]), sized = a.length >= 9;
+		if (!sized && a.length > 6) helder.js.Lib.error("TypeError", "texImage2D takes 6 or 9 arguments");
+		if (!sized && !isObject(a[5])) helder.js.Lib.error("TypeError", "The provided value is not an image");
+		if (sized && version == 1 && a[8] != null && !absent(a[8]) && !isView(a[8])) helder.js.Lib.error("TypeError", "The provided value is not an ArrayBufferView");
+		var t = imageAt(target, level, false);
 		if (t == null) return;
-		var sized = a.length >= 9;
 		var w = sized ? long(a[3]) : -1, h = sized ? long(a[4]) : -1, format = ulong(a[sized ? 6 : 3]), type = ulong(a[sized ? 7 : 4]);
-		define(t, internal, level, target >= 0x8515 && target <= 0x851A ? target - 0x8515 : 0, w, h, 1, format, type, a, sized ? 8 : 5);
+		if (sized && (w < 0 || h < 0 || long(a[5]) != 0)) return fail(INVALID_VALUE);
+		define(t, internal, level, isFace(target) ? target - 0x8515 : 0, w, h, 1, format, type, a, sized ? 8 : 5);
 	}
 
 	public function texImage3D(a:Array<Dynamic>) {
-		var t = textureAt(ulong(a[0]));
-		if (t != null) define(t, ulong(a[2]), long(a[1]), 0, long(a[3]), long(a[4]), long(a[5]), ulong(a[7]), ulong(a[8]), a, 9);
+		var level = long(a[1]), t = imageAt(ulong(a[0]), level, true), w = long(a[3]), h = long(a[4]), d = long(a[5]);
+		if (t == null) return;
+		if (w < 0 || h < 0 || d < 0 || long(a[6]) != 0) return fail(INVALID_VALUE);
+		define(t, ulong(a[2]), level, 0, w, h, d, ulong(a[7]), ulong(a[8]), a, 9);
 	}
 
+	static inline function odd(n:Int):Bool
+		return n & (n - 1) != 0;
+
 	function define(t:GlImage, internal:Int, level:Int, layer:Int, w:Int, h:Int, d:Int, format:Int, type:Int, a:Array<Dynamic>, k:Int) {
+		var bad = GlFormat.refused(version == 2, internal, format, type, has);
+		if (bad != 0) return fail(bad);
 		var f = GlFormat.of(internal, type);
-		if (f == null) return fail(INVALID_ENUM);
 		if (t.immutable) return fail(INVALID_OPERATION);
-		if (level < 0 || a.length > 6 && (w < 0 || h < 0)) return fail(INVALID_VALUE);
+		if (version == 1 && f.depth && (level > 0 || t.kind != Flat || a[k] != null)) return fail(INVALID_OPERATION);
+		if (tooBig(t, level, w, h, d)) return fail(INVALID_VALUE);
 		var before = error, p = pixels(a, k, f, w, h, d, format, type);
-		if (p == null && (error != before || w < 0)) return;
+		if (p == null && (error != before || w < 0 || a[k] != null && !absent(a[k]))) return;
 		if (p != null) {
 			w = p.w;
 			h = p.h;
 		}
-		if (w > gfx.maxTextureSize || h > gfx.maxTextureSize) return fail(INVALID_VALUE);
-		if (t.kind == Cube && w != h) return fail(INVALID_VALUE);
-		var depth = t.kind == Cube ? 1 : d;
-		if (level == 0) {
-			if (t.id == 0 || t.format != f || t.width != w || t.height != h || t.depth != depth) {
-				t.store(internal, f, w, h, depth, 1);
-				if (t.id != 0 && (p == null || t.kind == Cube)) zero(t);
-			} else if (p == null)
-				zero(t);
-			t.internal = internal;
-		} else {
-			// (levels before the first: their size from this one)
-			if (t.id == 0) {
-				t.store(internal, f, w << level, h << level, t.kind == Volume ? depth << level : depth, 1);
-				if (t.id != 0) zero(t);
-			}
-			t.grow();
-			if (t.id == 0 || level >= t.levels || t.levelWidth(level) != w || t.levelHeight(level) != h) return;
-		}
-		if (p != null && t.id != 0 && w > 0 && h > 0) driver.writeTexture(t.id, level, 0, 0, layer, w, h, d, p.data);
+		if (tooBig(t, level, w, h, d)) return fail(INVALID_VALUE);
+		t.define(level, layer, {w: w, h: h, d: d, internal: internal, type: type, format: f}, p == null || w == 0 || h == 0 ? null : p.data);
+	}
+
+	function tooBig(t:GlImage, level:Int, w:Int, h:Int, d:Int):Bool {
+		var most = gfx.maxTextureSize >> level;
+		return w > most || h > most || d > (t.kind == Volume ? 2048 >> level : 2048) || t.kind == Cube && w != h || version == 1 && level > 0 && (odd(w) || odd(h));
 	}
 
 	// (new memory holds anything)
-	function zero(t:GlImage) {
+	public function zero(t:GlImage) {
 		if (t.format.id == 0x8C3D) return;
 		for (l in 0...t.levels) for (z in 0...t.levelDepth(l)) {
 			var a = t.at(l, z), w = t.levelWidth(l), h = t.levelHeight(l);
@@ -1054,6 +1322,7 @@ class WebGlContext extends TextureSurface {
 		if (f == null) return fail(INVALID_ENUM);
 		if (t.immutable) return fail(INVALID_OPERATION);
 		if (levels < 1 || w < 1 || h < 1 || d < 1 || w > gfx.maxTextureSize || h > gfx.maxTextureSize) return fail(INVALID_VALUE);
+		t.given.clear();
 		t.store(internal, f, w, h, d, levels);
 		if (levels > t.full()) {
 			t.dispose();
@@ -1064,24 +1333,43 @@ class WebGlContext extends TextureSurface {
 	}
 
 	public function texSubImage(a:Array<Dynamic>, volume:Bool) {
-		var target = ulong(a[0]), level = long(a[1]), t = textureAt(target);
+		var target = ulong(a[0]), level = long(a[1]), sized = volume || a.length >= 9;
+		if (!sized && !isObject(a[6])) helder.js.Lib.error("TypeError", "The provided value is not an image");
+		if (!volume && sized && version == 1 && a[8] != null && !isView(a[8])) helder.js.Lib.error("TypeError", "The provided value is not an ArrayBufferView");
+		var t = imageAt(target, level, volume);
 		if (t == null) return;
-		if (t.id == 0 || level < 0 || level >= t.levels) return fail(INVALID_OPERATION);
-		var x = long(a[2]), y = long(a[3]), z = volume ? long(a[4]) : target >= 0x8515 && target <= 0x851A ? target - 0x8515 : 0;
-		var k = volume ? 5 : 4, sized = volume || a.length >= 9;
+		var x = long(a[2]), y = long(a[3]), z = volume ? long(a[4]) : 0, k = volume ? 5 : 4, layer = isFace(target) ? target - 0x8515 : z;
 		var w = sized ? long(a[k]) : -1, h = sized ? long(a[k + 1]) : -1, d = volume ? long(a[k + 2]) : 1;
+		if (x < 0 || y < 0 || z < 0 || sized && (w < 0 || h < 0 || d < 0)) return fail(INVALID_VALUE);
 		if (sized) k += volume ? 3 : 2;
-		var p = pixels(a, k + 2, t.format, w, h, d, ulong(a[k]), ulong(a[k + 1]));
-		if (p == null || p.w == 0 || p.h == 0 || d == 0) return;
-		if (x < 0 || y < 0 || z < 0 || x + p.w > t.levelWidth(level) || y + p.h > t.levelHeight(level) || z + d > t.levelDepth(level)) return fail(INVALID_VALUE);
-		driver.writeTexture(t.id, level, x, y, z, p.w, p.h, d, p.data);
+		var format = ulong(a[k]), type = ulong(a[k + 1]), l = t.held(level, layer);
+		if (t.immutable ? level >= t.levels : l == null) return fail(INVALID_OPERATION);
+		var internal = t.immutable ? t.internal : l.internal;
+		var bad = GlFormat.refused(version == 2, version == 1 ? format : internal, format, type, has);
+		if (bad != 0) return fail(bad);
+		if (version == 1 && (internal != format || l.type != type || l.format.depth)) return fail(INVALID_OPERATION);
+		if (sized && a[k + 2] == null) return fail(INVALID_VALUE);
+		var p = pixels(a, k + 2, l?.format ?? t.format, w, h, d, format, type);
+		if (p == null) return;
+		var iw = l?.w ?? t.levelWidth(level), ih = l?.h ?? t.levelHeight(level);
+		if (x + p.w > iw || y + p.h > ih || volume && z + d > (l?.d ?? t.levelDepth(level))) return fail(INVALID_VALUE);
+		if (p.w == 0 || p.h == 0 || d == 0) return;
+		if (l?.data != null) {
+			// (kept aside: written there)
+			var n = l.format.bytes;
+			for (k in 0...d) for (r in 0...p.h) l.data.blit((((z + k) * ih + y + r) * iw + x) * n, p.data, (k * p.h + r) * p.w * n, p.w * n);
+		} else
+			driver.writeTexture(t.id, level, x, y, layer, p.w, p.h, d, p.data);
 	}
 
 	public function generateMipmap(target:Int) {
+		if (isFace(target)) return fail(INVALID_ENUM);
 		var t = textureAt(target);
 		if (t == null) return;
-		if (t.id == 0 || t.format.integer || t.format.depth) return fail(INVALID_OPERATION);
+		if (!t.ready || t.format.integer || t.format.depth || version == 1 && (odd(t.width) || odd(t.height) || t.internal == 0x8C40 || t.internal == 0x8C42)) return fail(INVALID_OPERATION);
+		if (!t.immutable) t.defineMips(t.given.get(0));
 		t.grow();
+		t.version++;
 		if (t.levels > 1) driver.generateMips(t.id);
 	}
 
@@ -1100,34 +1388,64 @@ class WebGlContext extends TextureSurface {
 		return a;
 	}
 
-	public function copyTexImage2D(target:Int, level:Int, internal:Int, x:Int, y:Int, w:Int, h:Int) {
-		var t = textureAt(target), from = readable();
-		if (t == null || from == null) return;
-		if (t.immutable) return fail(INVALID_OPERATION);
+	public function copyTexImage2D(target:Int, level:Int, internal:Int, x:Int, y:Int, w:Int, h:Int, border:Int) {
+		var t = imageAt(target, level, false);
+		if (t == null) return;
+		if (w < 0 || h < 0 || border != 0 || tooBig(t, level, w, h, 1)) return fail(INVALID_VALUE);
 		var f = GlFormat.of(internal);
-		if (f == null) return fail(INVALID_ENUM);
-		if (level == 0) {
-			t.store(internal, f, w, h, 1, 1);
-			if (t.id != 0) zero(t);
-		} else
-			t.grow();
-		copyTexSubImage(target, level, 0, 0, 0, x, y, w, h);
+		if (f == null || f.depth || version == 1 && (internal < 0x1906 || internal > 0x190A)) return fail(INVALID_ENUM);
+		var from = readable();
+		if (from == null) return;
+		if (t.immutable || !copies(from, internal) || from.image == t && from.level == level) return fail(INVALID_OPERATION);
+		var layer = isFace(target) ? target - 0x8515 : 0, type = version == 1 ? from.image.held(from.level, from.layer)?.type ?? 0x1401 : 0x1401;
+		if (type != 0x1406 && type != 0x8D61) type = 0x1401;
+		t.define(level, layer, {w: w, h: h, d: 1, internal: internal, type: type, format: GlFormat.of(internal, type)}, null);
+		if (w > 0 && h > 0) copied(t, target, level, 0, 0, 0, x, y, w, h, from);
 	}
 
-	public function copyTexSubImage(target:Int, level:Int, toX:Int, toY:Int, z:Int, x:Int, y:Int, w:Int, h:Int) {
-		var t = textureAt(target), from = readable();
-		if (t == null || from == null) return;
-		if (t.id == 0 || level >= t.levels) return fail(INVALID_OPERATION);
-		if (target >= 0x8515 && target <= 0x851A) z = target - 0x8515;
-		if (toX < 0 || toY < 0 || toX + w > t.levelWidth(level) || toY + h > t.levelHeight(level)) return fail(INVALID_VALUE);
-		blit(from, [x, y, x + w, y + h], new GlTarget([t.at(level, z)], null, t.levelWidth(level), t.levelHeight(level), 1), [toX, toY, toX + w, toY + h], false);
+	// (a framebuffer gives no channel it has not)
+	function copies(from:GlAttached, internal:Int):Bool {
+		var f = from.image.format, to = GlFormat.of(internal);
+		if (f.integer != to.integer || f.depth || to.depth) return false;
+		return !(f.noAlpha && (internal == 0x1906 || internal == 0x1908 || internal == 0x190A));
+	}
+
+	public function copyTexSubImage(target:Int, level:Int, toX:Int, toY:Int, z:Int, x:Int, y:Int, w:Int, h:Int, volume = false) {
+		var t = imageAt(target, level, volume);
+		if (t == null) return;
+		var layer = isFace(target) ? target - 0x8515 : z, l = t.held(level, layer);
+		if (w < 0 || h < 0 || toX < 0 || toY < 0 || z < 0) return fail(INVALID_VALUE);
+		if (t.immutable ? level >= t.levels : l == null) return fail(INVALID_OPERATION);
+		if (toX + w > (l?.w ?? t.levelWidth(level)) || toY + h > (l?.h ?? t.levelHeight(level))) return fail(INVALID_VALUE);
+		var from = readable();
+		if (from == null) return;
+		if (!copies(from, t.internal) || from.image == t && from.level == level && from.layer == layer) return fail(INVALID_OPERATION);
+		if (l?.data == null && w > 0 && h > 0) copied(t, target, level, toX, toY, layer, x, y, w, h, from);
+	}
+
+	function copied(t:GlImage, target:Int, level:Int, toX:Int, toY:Int, z:Int, x:Int, y:Int, w:Int, h:Int, from:GlAttached) {
+		if (level > 0) t.grow();
+		if (t.held(level, z)?.data != null || level >= t.levels) return;
+		if (isFace(target)) z = target - 0x8515;
+		var iw = from.image.levelWidth(from.level), ih = from.image.levelHeight(from.level);
+		// (what is outside the framebuffer leaves the texture as it is)
+		var cut = x < 0 ? -x : 0, low = y < 0 ? -y : 0;
+		var right = Std.int(Math.min(w, iw - x)), top = Std.int(Math.min(h, ih - y));
+		if (right <= cut || top <= low) return;
+		var src = [x + cut, y + low, x + right, y + top], dst = [toX + cut, toY + low, toX + right, toY + top];
+		blit(from, src, new GlTarget([t.at(level, z)], null, t.levelWidth(level), t.levelHeight(level), 1), dst, false, null, switch t.internal {
+			case 0x1906: 1;
+			case 0x1909: 2;
+			case 0x190A: 3;
+			case _: 0;
+		});
 	}
 
 	// a rectangle of a colour attachment into a target's first colour: copied when it can be, drawn otherwise
-	function blit(from:GlAttached, src:Array<Int>, to:GlTarget, dst:Array<Int>, smooth:Bool, ?scissor:Array<Int>) {
+	function blit(from:GlAttached, src:Array<Int>, to:GlTarget, dst:Array<Int>, smooth:Bool, ?scissor:Array<Int>, format = 0) {
 		var i = from.image, a = i.at(from.level, from.layer), w = i.levelWidth(from.level), h = i.levelHeight(from.level), c = to.colors[0];
 		var whole = src[0] == 0 && src[1] == 0 && src[2] == w && src[3] == h && dst[0] == 0 && dst[1] == 0 && dst[2] == w && dst[3] == h && to.width == w && to.height == h;
-		var same = c.format == i.format && to.samples == 1 && scissor == null;
+		var same = c.format == i.format && to.samples == 1 && scissor == null && format == 0;
 		if (i.samples > 1 && same && whole) return driver.resolve(a, c, w, h);
 		var x0 = src[0], y0 = src[1], x1 = src[2], y1 = src[3], shift = dst[0] - x0, up = dst[1] - y0;
 		if (i.samples == 1 && same && dst[2] - x1 == shift && dst[3] - y1 == up && x1 > x0 && y1 > y0) {
@@ -1139,7 +1457,7 @@ class WebGlContext extends TextureSurface {
 			return;
 		}
 		if (i.format.integer || c.format.integer) return fail(INVALID_OPERATION);
-		copy(single(a, i), w, h, src, to, dst, smooth, false, scissor);
+		copy(single(a, i), w, h, src, to, dst, smooth, false, scissor, format);
 	}
 
 	public function blitFramebuffer(src:Array<Int>, dst:Array<Int>, mask:Int, filter:Int) {
@@ -1176,23 +1494,28 @@ class WebGlContext extends TextureSurface {
 
 	public function attach(target:Int, point:Int, image:Null<GlImage>, level:Int, layer:Int) {
 		var f = framebufferAt(target);
+		if (!isPoint(point)) return fail(INVALID_ENUM);
 		if (f == null) return fail(INVALID_OPERATION);
+		if (image != null && (image.deleted || image.target == 0)) return fail(INVALID_OPERATION);
 		if (image != null && level > 0) image.grow();
-		var a:Null<GlAttached> = image == null ? null : {image: image, level: level, layer: layer};
-		switch point {
-			case 0x8D00: f.depth = a;
-			case 0x8D20: f.stencil = a;
-			case 0x821A: f.depth = f.stencil = a;
-			case _:
-				if (point < 0x8CE0 || point > 0x8CE7) return fail(INVALID_ENUM);
-				f.colors[point - 0x8CE0] = a;
-		}
+		f.put(point, image == null ? null : {image: image, level: level, layer: layer});
 	}
+
+	public function isPoint(point:Int):Bool
+		return point == 0x8D00 || point == 0x8D20 || point == 0x821A || point >= 0x8CE0 && point <= (version == 2 || has("WEBGL_draw_buffers") ? 0x8CE7 : 0x8CE0);
 
 	public function renderbufferStorage(samples:Int, internal:Int, w:Int, h:Int) {
 		var r = renderbuffer, f = GlFormat.of(internal);
+		var known = switch internal {
+			case 0x8056 | 0x8057 | 0x8D62 | 0x81A5 | 0x8D48 | 0x84F9: true;
+			case 0x8814: version == 2 || has("WEBGL_color_buffer_float");
+			case 0x881A | 0x881B: version == 2 || has("EXT_color_buffer_half_float");
+			case 0x8C43: version == 2 || has("EXT_sRGB");
+			case 0x81A6 | 0x8CAC | 0x88F0 | 0x8CAD: version == 2;
+			case _: version == 2 && f != null && internal > 0x2000 && GlFormat.renderable(true, internal, 0x1401, has);
+		}
+		if (!known) return fail(INVALID_ENUM);
 		if (r == null) return fail(INVALID_OPERATION);
-		if (f == null) return fail(INVALID_ENUM);
 		if (w < 0 || h < 0 || w > gfx.maxTextureSize || h > gfx.maxTextureSize) return fail(INVALID_VALUE);
 		if (samples > driver.maxSamples) return fail(INVALID_OPERATION);
 		r.store(internal, f, w, h, 1, 1, samples > 0 ? driver.maxSamples : 1);
@@ -1206,14 +1529,16 @@ class WebGlContext extends TextureSurface {
 		if (renderbuffer == i) renderbuffer = null;
 		if (drawTo != null) drawTo.drop(i);
 		if (readFrom != null) readFrom.drop(i);
-		i.dispose();
+		if (i.uses == 0) i.dispose();
 	}
 
 	public function drawBuffers(list:Array<Int>) {
 		if (drawTo == null) {
+			if (list.length != 1 || list[0] != 0 && list[0] != 0x0405) return fail(list.length == 0 ? INVALID_VALUE : INVALID_OPERATION);
 			defaultDraw = list[0] == 0x0405;
 			return;
 		}
+		if (list.length > 8) return fail(INVALID_VALUE);
 		for (i in 0...list.length) if (list[i] != 0 && list[i] != 0x8CE0 + i) return fail(INVALID_OPERATION);
 		drawTo.draws = [for (i in 0...list.length) list[i] == 0 ? -1 : i];
 	}
@@ -1291,12 +1616,12 @@ class WebGlContext extends TextureSurface {
 
 	public function drawElements(mode:Int, count:Int, type:Int, offset:Int, instances:Int, drawId = 0) {
 		if (program != null && program.drawId >= 0) program.uniforms.setInt32(program.drawId, drawId);
-		if (mode < 0 || mode > 6 || type != 0x1401 && type != 0x1403 && type != 0x1405) return fail(INVALID_ENUM);
+		if (mode < 0 || mode > 6 || type != 0x1401 && type != 0x1403 && (type != 0x1405 || version == 1 && !has("OES_element_index_uint"))) return fail(INVALID_ENUM);
 		if (count < 0 || offset < 0 || instances < 0) return fail(INVALID_VALUE);
 		var b = array.elements, n = GlFormat.typeBytes(type);
 		if (b == null || offset % n != 0) return fail(INVALID_OPERATION);
 		if (count == 0 || instances == 0) return;
-		if (offset + count * n > b.size) return fail(INVALID_OPERATION);
+		if (offset + (count : Float) * n > b.size) return fail(INVALID_OPERATION);
 		var top = b.top(type, offset, count);
 		if (mode == 2 || mode == 6 || type == 0x1401) return turned(mode, [for (i in 0...count) b.index(type, offset, i)], top, instances);
 		submit(mode, 0, count, instances, top, b.native(), type == 0x1405, offset);
@@ -1325,11 +1650,28 @@ class WebGlContext extends TextureSurface {
 		submit(mode, 0, v.length, instances, top, scratchIndices, true, 0);
 	}
 
+	// whether the stencil test has one value for both sides, as WebGL wants
+	function sided():Bool {
+		var a = state.front, b = state.back;
+		return !state.stencilTest || a.ref == b.ref && a.mask & 255 == b.mask & 255 && a.write & 255 == b.write & 255;
+	}
+
+	// whether a texture read is drawn into
+	function loops(textures:Array<GlBinding>, p:GlProgram):Bool {
+		if (drawTo != null) for (i in 0...p.units.length) {
+			var t = bound[p.kinds[i]][p.units[i]], a = t == null ? null : drawTo.holds(t);
+			if (a != null && textures[i].texture == t.id && (version == 1 || a.level == 0 || textures[i].sampler.mipmapped)) return true;
+		}
+		return false;
+	}
+
 	function submit(mode:Int, first:Int, count:Int, instances:Int, top:Int, index:Int, wide:Bool, offset:Int) {
 		var p = program;
-		if (p == null || !p.linked) return fail(INVALID_OPERATION);
+		if (p == null || p.id == 0 || !sided()) return fail(INVALID_OPERATION);
 		var t = target();
 		if (t == null) return;
+		for (v in array.pointers) if (v.enabled && v.buffer == null) return fail(INVALID_OPERATION);
+		for (i in 0...p.units.length) for (j in 0...i) if (p.units[i] == p.units[j] && p.kinds[i] != p.kinds[j]) return fail(INVALID_OPERATION);
 		if (state.cull && state.cullMode == 0x0408 && mode > 3) return;
 		if (p.depthRange >= 0) for (i => v in [state.near, state.far, state.far - state.near]) p.uniforms.setFloat(p.depthRange + i * 4, v);
 		var attributes:Array<GlAttribute> = [];
@@ -1339,7 +1681,6 @@ class WebGlContext extends TextureSurface {
 				attributes.push({location: at, type: valueTypes[at], integer: valueTypes[at] != 0x1406, value: values[at].sub(0, 16)});
 				continue;
 			}
-			if (v.buffer == null) return fail(INVALID_OPERATION);
 			var packed = v.type == 0x8D9F || v.type == 0x8368, n = packed ? 4 : v.size * GlFormat.typeBytes(v.type), stride = v.stride > 0 ? v.stride : n;
 			var last = v.divisor > 0 ? Std.int((instances - 1) / v.divisor) : top;
 			if (last < 0 || v.offset + (last : Float) * stride + n > v.buffer.size) return fail(INVALID_OPERATION);
@@ -1366,6 +1707,11 @@ class WebGlContext extends TextureSurface {
 			blocks.push({buffer: r.buffer.native(), offset: r.offset, size: b.size});
 		}
 		var textures = [for (i in 0...p.units.length) binding(p, i)];
+		if (loops(textures, p)) return fail(INVALID_OPERATION);
+		// (a depth or a stencil there is only for the other's sake)
+		var depthTest = state.depthTest, stencilTest = state.stencilTest;
+		if (drawTo == null ? !hasDepth : drawTo.depthOf() == null) state.depthTest = false;
+		if (drawTo == null ? !hasStencil : drawTo.stencilOf() == null) state.stencilTest = false;
 		try
 			driver.draw({
 				program: p.id, target: t, state: state, mode: mode, first: first, count: count, instances: instances, index: index, wide: wide, indexOffset: offset,
@@ -1373,15 +1719,17 @@ class WebGlContext extends TextureSurface {
 			})
 		catch (e:haxe.Exception) {
 			if (Sys.getEnv("HELDER_GL_DEBUG") != null) trace(e.message);
-			return fail(INVALID_OPERATION);
+			fail(INVALID_OPERATION);
 		}
+		state.depthTest = depthTest;
+		state.stencilTest = stencilTest;
 		touched();
 	}
 
 	// what a sampler reads: its unit's texture, or black
 	function binding(p:GlProgram, slot:Int):GlBinding {
 		var u = p.units[slot], kind = p.kinds[slot], t = bound[kind][u], o = samplers[u], shadow = p.shadows[slot];
-		if (t != null && t.id != 0 && (!shadow || t.format.depth)) return {texture: t.id, kind: kind, sampler: o != null ? o.sampler : t.sampler};
+		if (t != null && t.complete(o != null ? o.sampler : t.sampler) && (!shadow || t.format.depth)) return {texture: t.id, kind: kind, sampler: o != null ? o.sampler : t.sampler};
 		var key = kind + (shadow ? "s" : ""), b = empty.get(key);
 		if (b == null) {
 			var i = new GlImage(this, "WebGLTexture"), f = GlFormat.of(shadow ? 0x8CAC : 0x8058);
@@ -1401,9 +1749,24 @@ class WebGlContext extends TextureSurface {
 
 	public function readPixels(a:Array<Dynamic>) {
 		var x = long(a[0]), y = long(a[1]), w = long(a[2]), h = long(a[3]), format = ulong(a[4]), type = ulong(a[5]);
+		if (version == 1) switch format {
+			case 0x1906 | 0x1907 | 0x1908:
+			case _: return fail(INVALID_ENUM);
+		}
+		switch type {
+			case 0x1401 | 0x8363 | 0x8033 | 0x8034 | 0x1406:
+			case 0x8D61 if (version == 1 && has("OES_texture_half_float")):
+			case 0x1400 | 0x1402 | 0x1403 | 0x1404 | 0x1405 | 0x140B | 0x8368 | 0x8C3B | 0x8C3E if (version == 2):
+			case _: return fail(INVALID_ENUM);
+		}
+		if (w < 0 || h < 0) return fail(INVALID_VALUE);
 		var from = readable();
 		if (from == null) return;
-		if (w < 0 || h < 0) return fail(INVALID_VALUE);
+		if (isObject(a[6]) && !takes(a[6], type)) return fail(INVALID_OPERATION);
+		if (version == 1) {
+			var kind = from.image.format.type;
+			if (kind == 0x1401 ? format != 0x1908 || type != 0x1401 : type != 0x1406 && type != 0x8D61) return fail(INVALID_OPERATION);
+		}
 		var pack = buffers.get(0x88EB), bytes:Bytes, start:Int, end:Int;
 		if (pack != null && !isObject(a[6])) {
 			bytes = pack.bytes;

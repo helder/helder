@@ -611,7 +611,7 @@ class MetalGl implements GlDriver {
 		Msg.vInt(d, ObjC.sel("setRAddressMode:"), wrap(s.wrapR));
 		if (s.anisotropy > 1 && s.min & 1 == 1) Msg.vInt(d, ObjC.sel("setMaxAnisotropy:"), Std.int(Math.min(s.anisotropy, 16)));
 		Msg.vF32(d, ObjC.sel("setLodMinClamp:"), Math.max(s.minLod, 0));
-		Msg.vF32(d, ObjC.sel("setLodMaxClamp:"), Math.max(s.maxLod, 0));
+		Msg.vF32(d, ObjC.sel("setLodMaxClamp:"), Math.max(s.lodEnd, 0));
 		if (s.compare) Msg.vInt(d, ObjC.sel("setCompareFunction:"), compare(s.compareFunc));
 		made = Msg.idPtr(device, ObjC.sel("newSamplerStateWithDescriptor:"), d);
 		Runtime.objc_release(d);

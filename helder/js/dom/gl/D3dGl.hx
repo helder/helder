@@ -673,7 +673,7 @@ class D3dGl implements GlDriver {
 			d.value.ComparisonFunc = shadow && s.compare ? (s.compareFunc & 7) + 1 : D3D.COMPARISON_ALWAYS;
 			d.value.BorderColor0 = d.value.BorderColor1 = d.value.BorderColor2 = d.value.BorderColor3 = 0;
 			d.value.MinLOD = s.mipmapped ? s.minLod : 0;
-			d.value.MaxLOD = s.mipmapped ? s.maxLod : 0;
+			d.value.MaxLOD = s.mipmapped ? s.lodEnd : 0;
 			ID3D11Device.CreateSamplerState(device, d, scratch);
 		});
 

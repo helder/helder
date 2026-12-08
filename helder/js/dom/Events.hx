@@ -71,6 +71,15 @@ class HashChangeEvent extends Event {
 	}
 }
 
+class WebGLContextEvent extends Event {
+	public final statusMessage:String;
+
+	public function new(type:String, ?init:EventInit, statusMessage = "") {
+		super(type, init);
+		this.statusMessage = statusMessage;
+	}
+}
+
 class BeforeUnloadEvent extends Event {
 	public var beforeUnloadReturnValue:String = "";
 
@@ -428,6 +437,16 @@ class Events {
 		});
 		attr(hashEv, "oldURL", t -> self(t, HashChangeEvent).oldURL);
 		attr(hashEv, "newURL", t -> self(t, HashChangeEvent).newURL);
+
+		var glEv = iface("WebGLContextEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new WebGLContextEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}, absent(member(d, "statusMessage")) ? "" : str(member(d, "statusMessage"))), nt, "WebGLContextEvent");
+		});
+		attr(glEv, "statusMessage", t -> self(t, WebGLContextEvent).statusMessage);
 
 		var buEv = iface("BeforeUnloadEvent", "Event");
 		attr(buEv, "returnValue", t -> self(t, BeforeUnloadEvent).beforeUnloadReturnValue,
@@ -943,6 +962,7 @@ class Events {
 			else if (Std.isOfType(e, CommandEvent)) "CommandEvent"
 			else if (Std.isOfType(e, helder.engine.dom.SubmitEvent)) "SubmitEvent"
 			else if (Std.isOfType(e, HashChangeEvent)) "HashChangeEvent"
+			else if (Std.isOfType(e, WebGLContextEvent)) "WebGLContextEvent"
 			else if (Std.isOfType(e, BeforeUnloadEvent)) "BeforeUnloadEvent"
 			else if (Std.isOfType(e, PopStateEvent)) "PopStateEvent"
 			else if (Std.isOfType(e, PageTransitionEvent)) "PageTransitionEvent"

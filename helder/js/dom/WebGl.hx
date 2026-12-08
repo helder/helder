@@ -182,24 +182,64 @@ class WebGl {
 	}
 
 	static function define(p:JsObject, name:String, required:Int, f:GlOp)
-		plainOp(p, name, required, (t, a) -> f(self(t, WebGlContext), a));
+		plainOp(p, name, required, (t, a) -> {
+			var c = self(t, WebGlContext);
+			return c.lost ? lost(c, name, f, a) : f(c, a);
+		});
+
+	// what an operation gives of a lost context
+	static function lost(c:WebGlContext, name:String, f:GlOp, a:Array<Dynamic>):Dynamic {
+		switch name {
+			case "isContextLost" | "getError" | "loseContext" | "restoreContext": return f(c, a);
+			case "getAttribLocation": return int(-1);
+			case "getVertexAttribOffset": return int(0);
+			case "checkFramebufferStatus": return int(0x8CDD);
+			case _:
+		}
+		if (StringTools.startsWith(name, "create")) return f(c, a);
+		if (StringTools.startsWith(name, "is")) return false;
+		return StringTools.startsWith(name, "get") ? null : undef();
+	}
 
 	// the object an argument is (null: none, or one of another context's or deleted: an error said)
-	static function owned<T:GlObject>(c:WebGlContext, v:Dynamic, cls:Class<T>, name:String):Null<T> {
-		var o:Null<T> = of(v, cls, name, true);
+	static function owned<T:GlObject>(c:WebGlContext, v:Dynamic, cls:Class<T>, name:String, nullable = true):Null<T> {
+		var o:Null<T> = of(v, cls, name, nullable);
 		if (o == null) return null;
-		if (o.context != c) {
+		if (o.context != c || o.life != c.life) {
 			c.fail(INVALID_OPERATION);
 			return null;
 		}
 		return o;
 	}
 
+	// (binds: null is said by null, another context's object by an error)
+	static function foreign(c:WebGlContext, v:Dynamic, o:Null<GlObject>):Bool
+		return o == null && v != null && !absent(v);
+
+	// a name GLSL could have (null: an error said)
+	static function named(c:WebGlContext, v:Dynamic):Null<String> {
+		var s = str(v);
+		if (s.length > (c.version == 1 ? 256 : 1024)) c.fail(INVALID_VALUE);
+		else if (~/[^\x09-\x0d\x20!#%-?A-_a-~]|\\/.match(s)) c.fail(INVALID_VALUE);
+		else return s;
+		return null;
+	}
+
+	static function reserved(s:String):Bool
+		return StringTools.startsWith(s, "gl_") || StringTools.startsWith(s, "webgl_") || StringTools.startsWith(s, "_webgl_");
+
 	static inline function wrapped(o:Null<GlObject>):Dynamic
 		return o == null ? null : o.object;
 
-	static function is(v:Dynamic, cls:Class<GlObject>):Bool
-		return Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, cls) && !((v : JsDom).target : GlObject).deleted;
+	static function is(c:WebGlContext, v:Dynamic, cls:Class<GlObject>, name:String):Bool {
+		var o = of(v, cls, name, true);
+		if (o == null || o.context != c || o.life != c.life) return false;
+		return !o.deleted || alive(c, o);
+	}
+
+	// (deleted, but a program's shader or the program in use)
+	static function alive(c:WebGlContext, o:GlObject):Bool
+		return !o.deleted || o == c.program || Std.isOfType(o, GlShader) && (cast o : GlShader).uses > 0;
 
 	static function ints(v:Array<Int>, kind = TypedArrays.INT32):Dynamic {
 		var b = Bytes.alloc(v.length * 4);
@@ -240,8 +280,15 @@ class WebGl {
 		});
 		run("flush", 0, (c, _) -> c.driver.flush());
 		run("finish", 0, (c, _) -> c.driver.finish());
-		run("hint", 2, (c, a) -> c.stored.set(ulong(a[0]), ulong(a[1])));
-		run("sampleCoverage", 2, (_, _) -> {});
+		run("hint", 2, (c, a) -> {
+			var name = ulong(a[0]), v = ulong(a[1]);
+			if (!(name == 0x8192 && c.version == 1 || name == 0x8B8B && (c.version == 2 || c.has("OES_standard_derivatives"))) && name != 0x8192 || v < 0x1100 || v > 0x1102) c.fail(INVALID_ENUM);
+			else c.stored.set(name, v);
+		});
+		run("sampleCoverage", 2, (c, a) -> {
+			c.coverage = clamp(num(a[0]));
+			c.coverageInverted = bool(a[1]);
+		});
 
 		// state
 		run("viewport", 4, (c, a) -> box(c, c.state.viewport, a));
@@ -254,19 +301,11 @@ class WebGl {
 		run("disable", 1, (c, a) -> enable(c, ulong(a[0]), false));
 		def("isEnabled", 1, (c, a) -> {
 			var k = ulong(a[0]);
-			if (k == 0x0BD0) return c.caps.get(k) ?? true;
-			return c.caps.get(k) ?? false;
+			if (!isCap(c, k)) c.fail(INVALID_ENUM);
+			return c.caps.get(k) ?? (k == 0x0BD0);
 		});
-		run("blendFunc", 2, (c, a) -> {
-			c.state.srcRgb = c.state.srcAlpha = ulong(a[0]);
-			c.state.dstRgb = c.state.dstAlpha = ulong(a[1]);
-		});
-		run("blendFuncSeparate", 4, (c, a) -> {
-			c.state.srcRgb = ulong(a[0]);
-			c.state.dstRgb = ulong(a[1]);
-			c.state.srcAlpha = ulong(a[2]);
-			c.state.dstAlpha = ulong(a[3]);
-		});
+		run("blendFunc", 2, (c, a) -> factors(c, [a[0], a[1], a[0], a[1]]));
+		run("blendFuncSeparate", 4, (c, a) -> factors(c, a));
 		run("blendEquation", 1, (c, a) -> equation(c, ulong(a[0]), ulong(a[0])));
 		run("blendEquationSeparate", 2, (c, a) -> equation(c, ulong(a[0]), ulong(a[1])));
 		run("blendColor", 4, (c, a) -> c.state.blendColor = [for (i in 0...4) num(a[i])]);
@@ -289,34 +328,50 @@ class WebGl {
 			if (m != 0x0900 && m != 0x0901) c.fail(INVALID_ENUM) else c.state.frontFace = m;
 		});
 		run("colorMask", 4, (c, a) -> c.state.colorMask = (bool(a[0]) ? 1 : 0) | (bool(a[1]) ? 2 : 0) | (bool(a[2]) ? 4 : 0) | (bool(a[3]) ? 8 : 0));
-		run("lineWidth", 1, (c, a) -> if (!(num(a[0]) > 0)) c.fail(INVALID_VALUE));
+		run("lineWidth", 1, (c, a) -> if (num(a[0]) > 0) c.lineWidth = num(a[0]) else c.fail(INVALID_VALUE));
 		run("polygonOffset", 2, (c, a) -> {
 			c.state.offsetFactor = num(a[0]);
 			c.state.offsetUnits = num(a[1]);
 		});
-		run("stencilFunc", 3, (c, a) -> stencil(c, 0x0408, s -> stencilFunc(s, a, 0)));
-		run("stencilFuncSeparate", 4, (c, a) -> stencil(c, ulong(a[0]), s -> stencilFunc(s, a, 1)));
+		run("stencilFunc", 3, (c, a) -> stencilFunc(c, 0x0408, a, 0));
+		run("stencilFuncSeparate", 4, (c, a) -> stencilFunc(c, ulong(a[0]), a, 1));
 		run("stencilMask", 1, (c, a) -> stencil(c, 0x0408, s -> s.write = long(a[0])));
 		run("stencilMaskSeparate", 2, (c, a) -> stencil(c, ulong(a[0]), s -> s.write = long(a[1])));
-		run("stencilOp", 3, (c, a) -> stencil(c, 0x0408, s -> stencilOp(s, a, 0)));
-		run("stencilOpSeparate", 4, (c, a) -> stencil(c, ulong(a[0]), s -> stencilOp(s, a, 1)));
+		run("stencilOp", 3, (c, a) -> stencilOp(c, 0x0408, a, 0));
+		run("stencilOpSeparate", 4, (c, a) -> stencilOp(c, ulong(a[0]), a, 1));
 		run("pixelStorei", 2, (c, a) -> {
 			var name = ulong(a[0]), v = long(a[1]);
+			switch name {
+				case 0x0CF5 | 0x0D05 | 0x9240 | 0x9241:
+				case 0x9243: if (v != 0 && v != 0x9244) return c.fail(INVALID_VALUE);
+				case 0x0CF2 | 0x0CF3 | 0x0CF4 | 0x806D | 0x806E | 0x0D02 | 0x0D03 | 0x0D04 if (c.version == 2):
+				case _: return c.fail(INVALID_ENUM);
+			}
 			if ((name == 0x0CF5 || name == 0x0D05) && v != 1 && v != 2 && v != 4 && v != 8 || v < 0) return c.fail(INVALID_VALUE);
 			c.stored.set(name, name == 0x9240 || name == 0x9241 ? (bool(a[1]) ? 1 : 0) : v);
 		});
 		def("getParameter", 1, (c, a) -> parameter(c, ulong(a[0])));
 		def("getSupportedExtensions", 0, (c, _) -> array([for (n in (c.version == 1 ? FEATURES1 : FEATURES2).concat(FEATURES)) n]));
 		def("getExtension", 1, (c, a) -> extension(c, str(a[0])));
-		def("getShaderPrecisionFormat", 2, (_, a) -> {
+		def("getShaderPrecisionFormat", 2, (c, a) -> {
+			var stage = ulong(a[0]), kind = ulong(a[1]);
+			if (stage != 0x8B30 && stage != 0x8B31 || kind < 0x8DF0 || kind > 0x8DF5) {
+				c.fail(INVALID_ENUM);
+				return null;
+			}
 			return new JsDom(proto("WebGLShaderPrecisionFormat"), ulong(a[1]) >= 0x8DF3 ? new GlPrecision(31, 30, 0) : new GlPrecision(127, 127, 23));
 		});
 
 		// shaders and programs
+		function live<T:GlObject>(c:WebGlContext, o:Null<T>):Null<T> {
+			if (o == null || alive(c, o)) return o;
+			c.fail(INVALID_VALUE);
+			return null;
+		}
 		inline function shader(c:WebGlContext, v:Dynamic)
-			return owned(c, v, GlShader, "WebGLShader");
+			return live(c, owned(c, v, GlShader, "WebGLShader", false));
 		inline function program(c:WebGlContext, v:Dynamic)
-			return owned(c, v, GlProgram, "WebGLProgram");
+			return live(c, owned(c, v, GlProgram, "WebGLProgram", false));
 		def("createShader", 1, (c, a) -> {
 			var type = ulong(a[0]);
 			if (type == 0x8B31 || type == 0x8B30) return new GlShader(c, type).object;
@@ -349,7 +404,7 @@ class WebGl {
 			return s == null ? null : s.parsed == null ? "" : s.parsed.infoLog;
 		});
 		run("deleteShader", 1, (c, a) -> {
-			var s = shader(c, a[0]);
+			var s = owned(c, a[0], GlShader, "WebGLShader");
 			if (s != null) s.deleted = true;
 		});
 		def("createProgram", 0, (c, _) -> new GlProgram(c).object);
@@ -358,24 +413,27 @@ class WebGl {
 			if (p == null || s == null) return;
 			if ((s.type == 0x8B31 ? p.vertex : p.fragment) != null) return c.fail(INVALID_OPERATION);
 			if (s.type == 0x8B31) p.vertex = s else p.fragment = s;
+			s.uses++;
 		});
 		run("detachShader", 2, (c, a) -> {
 			var p = program(c, a[0]), s = shader(c, a[1]);
 			if (p == null || s == null) return;
-			if (p.vertex == s) p.vertex = null;
-			else if (p.fragment == s) p.fragment = null;
-			else c.fail(INVALID_OPERATION);
+			if (p.vertex != s && p.fragment != s) return c.fail(INVALID_OPERATION);
+			if (p.vertex == s) p.vertex = null else p.fragment = null;
+			s.uses--;
 		});
 		run("bindAttribLocation", 3, (c, a) -> {
-			var p = program(c, a[0]), at = ulong(a[1]);
-			if (at >= 16) c.fail(INVALID_VALUE);
-			else if (p != null) p.locations.set(str(a[2]), at);
+			var p = program(c, a[0]), at = ulong(a[1]), name = named(c, a[2]);
+			if (p == null || name == null) return;
+			if (reserved(name)) c.fail(INVALID_OPERATION);
+			else if (at < 0 || at >= 16) c.fail(INVALID_VALUE);
+			else p.locations.set(name, at);
 		});
 		run("linkProgram", 1, (c, a) -> {
 			var p = program(c, a[0]);
 			if (p != null) c.linkProgram(p);
 		});
-		run("validateProgram", 1, (_, _) -> {});
+		run("validateProgram", 1, (c, a) -> program(c, a[0]));
 		def("getProgramParameter", 2, (c, a) -> {
 			var p = program(c, a[0]);
 			if (p == null) return null;
@@ -396,14 +454,15 @@ class WebGl {
 		});
 		def("getProgramInfoLog", 1, (c, a) -> program(c, a[0])?.log);
 		run("useProgram", 1, (c, a) -> {
-			var p = program(c, a[0]);
+			var p = live(c, owned(c, a[0], GlProgram, "WebGLProgram"));
+			if (foreign(c, a[0], p)) return;
 			if (p != null && !p.linked) return c.fail(INVALID_OPERATION);
 			var old = c.program;
 			c.program = p;
 			if (old != null && old != p && old.deleted) drop(c, old);
 		});
 		run("deleteProgram", 1, (c, a) -> {
-			var p = program(c, a[0]);
+			var p = owned(c, a[0], GlProgram, "WebGLProgram");
 			if (p == null || p.deleted) return;
 			p.deleted = true;
 			if (c.program != p) drop(c, p);
@@ -424,11 +483,11 @@ class WebGl {
 				return null;
 			}
 			var u = p.link.uniforms[i];
-			return info(u.isArray ? u.name + "[0]" : u.name, u.glType, u.size);
+			return info(StringTools.replace(u.isArray ? u.name + "[0]" : u.name, "helder_", "gl_"), u.glType, u.size);
 		});
 		def("getAttribLocation", 2, (c, a) -> {
-			var p = program(c, a[0]), name = str(a[1]);
-			if (p == null) return int(-1);
+			var p = program(c, a[0]), name = named(c, a[1]);
+			if (p == null || name == null || reserved(name)) return int(-1);
 			if (!p.linked) {
 				c.fail(INVALID_OPERATION);
 				return int(-1);
@@ -437,10 +496,10 @@ class WebGl {
 			return int(-1);
 		});
 		def("getUniformLocation", 2, (c, a) -> {
-			var p = program(c, a[0]);
-			if (p == null) return null;
+			var p = program(c, a[0]), name = named(c, a[1]);
+			if (p == null || name == null || reserved(name)) return null;
 			if (!p.linked) c.fail(INVALID_OPERATION);
-			var l = p.find(str(a[1]));
+			var l = p.find(name);
 			return l == null ? null : new JsDom(proto("WebGLUniformLocation"), l);
 		});
 		def("getUniform", 2, (c, a) -> {
@@ -478,6 +537,7 @@ class WebGl {
 				case 0x8A11 | 0x8F36 | 0x8F37 | 0x88EB | 0x88EC | 0x8C8E if (c.version == 2):
 				case _: return c.fail(INVALID_ENUM);
 			}
+			if (foreign(c, a[1], b)) return;
 			if (b != null) {
 				if (b.deleted) return c.fail(INVALID_OPERATION);
 				if (target != 0x8F36 && target != 0x8F37) {
@@ -501,11 +561,11 @@ class WebGl {
 		});
 		def("getBufferParameter", 2, (c, a) -> {
 			var b = c.bufferAt(ulong(a[0]));
-			if (b == null) {
-				c.fail(INVALID_OPERATION);
-				return null;
-			}
-			return int(ulong(a[1]) == 0x8764 ? b.size : b.usage);
+			if (b == null) return null;
+			var name = ulong(a[1]);
+			if (name == 0x8764 || name == 0x8765) return int(name == 0x8764 ? b.size : b.usage);
+			c.fail(INVALID_ENUM);
+			return null;
 		});
 		for (on in [true, false]) run(on ? "enableVertexAttribArray" : "disableVertexAttribArray", 1, (c, a) -> {
 			var p = pointer(c, a[0]);
@@ -521,15 +581,18 @@ class WebGl {
 				case 0x8624: int(p.stride);
 				case 0x8625: int(p.type);
 				case 0x886A: p.normalized;
-				case 0x88FD: p.integer;
-				case 0x88FE: int(p.divisor);
+				case 0x88FD if (c.version == 2): p.integer;
+				case 0x88FE if (c.version == 2 || c.has("ANGLE_instanced_arrays")): int(p.divisor);
 				case 0x889F: wrapped(p.buffer);
 				case 0x8626: TypedArrays.ofBytes(c.values[i].sub(0, 16), c.valueTypes[i] == 0x1406 ? TypedArrays.FLOAT32 : c.valueTypes[i] == 0x1404 ? TypedArrays.INT32 : TypedArrays.UINT32);
 				case _: c.fail(INVALID_ENUM); null;
 			}
 			return r;
 		});
-		def("getVertexAttribOffset", 2, (c, a) -> int(pointer(c, a[0])?.offset ?? 0));
+		def("getVertexAttribOffset", 2, (c, a) -> {
+			if (ulong(a[1]) != 0x8645) c.fail(INVALID_ENUM);
+			return int(pointer(c, a[0])?.offset ?? 0);
+		});
 
 		// textures
 		inline function texture(c:WebGlContext, v:Dynamic)
@@ -542,6 +605,7 @@ class WebGl {
 		run("bindTexture", 2, (c, a) -> {
 			var target = ulong(a[0]), t = texture(c, a[1]), k = c.kindOf(target);
 			if (k < 0 || target >= 0x8515 && target <= 0x851A) return c.fail(INVALID_ENUM);
+			if (foreign(c, a[1], t)) return;
 			if (t != null) {
 				if (t.deleted || t.target != 0 && t.target != target) return c.fail(INVALID_OPERATION);
 				t.target = target;
@@ -552,18 +616,36 @@ class WebGl {
 		run("texImage2D", 6, (c, a) -> c.texImage2D(a));
 		run("texSubImage2D", 7, (c, a) -> c.texSubImage(a, false));
 		for (n in ["texParameteri", "texParameterf"]) run(n, 3, (c, a) -> {
-			var t = c.textureAt(ulong(a[0])), name = ulong(a[1]), v = num(a[2]);
-			if (t == null || name == 0x813C || name == 0x813D) return;
-			if (!t.sampler.set(name, v)) c.fail(INVALID_ENUM);
+			var target = ulong(a[0]), name = ulong(a[1]), v = num(a[2]);
+			if (target >= 0x8515 && target <= 0x851A) return c.fail(INVALID_ENUM);
+			var t = c.textureAt(target);
+			if (t == null) return;
+			if (!filter(c, name, v, true)) return;
+			t.sampler.set(name, v);
+			if (name == 0x813D) t.version++;
 		});
 		def("getTexParameter", 2, (c, a) -> {
-			var t = c.textureAt(ulong(a[0])), name = ulong(a[1]);
+			var target = ulong(a[0]), name = ulong(a[1]), two = c.version == 2;
+			if (target >= 0x8515 && target <= 0x851A) {
+				c.fail(INVALID_ENUM);
+				return null;
+			}
+			var t = c.textureAt(target);
 			if (t == null) return null;
+			var known = switch name {
+				case 0x2800 | 0x2801 | 0x2802 | 0x2803: true;
+				case 0x84FE: c.has("EXT_texture_filter_anisotropic");
+				case 0x8072 | 0x813A | 0x813B | 0x813C | 0x813D | 0x884C | 0x884D | 0x912F | 0x82DF: two;
+				case _: false;
+			}
+			if (!known) {
+				c.fail(INVALID_ENUM);
+				return null;
+			}
 			var r:Dynamic = switch name {
 				case 0x912F: (t.immutable : Dynamic);
 				case 0x82DF: int(t.immutable ? t.levels : 0);
 				case 0x813C: int(0);
-				case 0x813D: int(1000);
 				case _: t.sampler.get(name);
 			}
 			return r;
@@ -573,7 +655,7 @@ class WebGl {
 			var t = texture(c, a[0]);
 			if (t != null) c.deleteImage(t);
 		});
-		run("copyTexImage2D", 8, (c, a) -> c.copyTexImage2D(ulong(a[0]), long(a[1]), ulong(a[2]), long(a[3]), long(a[4]), long(a[5]), long(a[6])));
+		run("copyTexImage2D", 8, (c, a) -> c.copyTexImage2D(ulong(a[0]), long(a[1]), ulong(a[2]), long(a[3]), long(a[4]), long(a[5]), long(a[6]), long(a[7])));
 		run("copyTexSubImage2D", 8, (c, a) -> c.copyTexSubImage(ulong(a[0]), long(a[1]), long(a[2]), long(a[3]), 0, long(a[4]), long(a[5]), long(a[6]), long(a[7])));
 		// (no compressed format is offered)
 		run("compressedTexImage2D", 7, (c, _) -> c.fail(INVALID_ENUM));
@@ -586,15 +668,25 @@ class WebGl {
 		run("bindFramebuffer", 2, (c, a) -> {
 			var t = ulong(a[0]), f = owned(c, a[1], GlFramebuffer, "WebGLFramebuffer");
 			if (!framebufferTarget(c, t)) return c.fail(INVALID_ENUM);
+			if (foreign(c, a[1], f)) return;
 			if (f != null && f.deleted) return c.fail(INVALID_OPERATION);
+			if (f != null) f.bound = true;
 			if (t != 0x8CA8) c.drawTo = f;
 			if (t != 0x8CA9) c.readFrom = f;
 		});
 		run("framebufferTexture2D", 5, (c, a) -> {
-			var t = texture(c, a[3]), face = ulong(a[2]);
+			var t = texture(c, a[3]), face = ulong(a[2]), level = long(a[4]);
+			if (!framebufferTarget(c, ulong(a[0])) || face != 0x0DE1 && (face < 0x8515 || face > 0x851A)) return c.fail(INVALID_ENUM);
+			if (foreign(c, a[3], t)) return;
+			if (t != null && (level < 0 || level > (c.version == 1 && !c.has("OES_fbo_render_mipmap") ? 0 : 14))) return c.fail(INVALID_VALUE);
+			if (t != null && (face == 0x0DE1) != (t.kind == Flat)) return c.fail(INVALID_OPERATION);
 			c.attach(ulong(a[0]), ulong(a[1]), t, long(a[4]), face >= 0x8515 && face <= 0x851A ? face - 0x8515 : 0);
 		});
-		run("framebufferRenderbuffer", 4, (c, a) -> c.attach(ulong(a[0]), ulong(a[1]), owned(c, a[3], GlRenderbuffer, "WebGLRenderbuffer"), 0, 0));
+		run("framebufferRenderbuffer", 4, (c, a) -> {
+			var r = owned(c, a[3], GlRenderbuffer, "WebGLRenderbuffer");
+			if (!framebufferTarget(c, ulong(a[0])) || ulong(a[2]) != 0x8D41) return c.fail(INVALID_ENUM);
+			if (!foreign(c, a[3], r)) c.attach(ulong(a[0]), ulong(a[1]), r, 0, 0);
+		});
 		def("checkFramebufferStatus", 1, (c, a) -> {
 			var t = ulong(a[0]);
 			if (!framebufferTarget(c, t)) {
@@ -605,12 +697,17 @@ class WebGl {
 		});
 		run("deleteFramebuffer", 1, (c, a) -> {
 			var f = owned(c, a[0], GlFramebuffer, "WebGLFramebuffer");
-			if (f == null) return;
+			if (f == null || f.deleted) return;
 			f.deleted = true;
+			f.drop(null);
 			if (c.drawTo == f) c.drawTo = null;
 			if (c.readFrom == f) c.readFrom = null;
 		});
 		def("getFramebufferAttachmentParameter", 3, function(c, a):Dynamic {
+			if (!framebufferTarget(c, ulong(a[0])) || c.version == 1 && !c.isPoint(ulong(a[1]))) {
+				c.fail(INVALID_ENUM);
+				return null;
+			}
 			var f = c.framebufferAt(ulong(a[0])), at = ulong(a[1]);
 			if (f == null) {
 				if (c.version == 2 && ulong(a[2]) == 0x8CD0) return int(0x8218);
@@ -618,7 +715,22 @@ class WebGl {
 				c.fail(INVALID_OPERATION);
 				return null;
 			}
-			var i = at == 0x8D00 || at == 0x821A ? f.depth : at == 0x8D20 ? f.stencil : f.colors[(at - 0x8CE0) & 7];
+			var i = at == 0x821A && c.version == 1 ? f.both : at == 0x8D00 || at == 0x821A ? f.depth : at == 0x8D20 ? f.stencil : f.colors[(at - 0x8CE0) & 7];
+			var name = ulong(a[2]);
+			if (c.version == 1) {
+				var known = switch name {
+					case 0x8CD0: true;
+					case 0x8CD1: i != null;
+					case 0x8CD2 | 0x8CD3: i != null && Std.isOfType(i.image, GlTexture);
+					case 0x8210: i != null && c.has("EXT_sRGB");
+					case 0x8211: i != null && (c.has("EXT_color_buffer_half_float") || c.has("WEBGL_color_buffer_float"));
+					case _: false;
+				}
+				if (!known) {
+					c.fail(INVALID_ENUM);
+					return null;
+				}
+			}
 			var r:Dynamic = switch ulong(a[2]) {
 				case 0x8CD0: (int(i == null ? 0 : Std.isOfType(i.image, GlTexture) ? 0x1702 : 0x8D41) : Dynamic);
 				case 0x8CD1: i == null ? null : i.image.object;
@@ -635,25 +747,36 @@ class WebGl {
 			return r;
 		});
 		def("createRenderbuffer", 0, (c, _) -> new GlRenderbuffer(c).object);
-		run("bindRenderbuffer", 2, (c, a) -> c.renderbuffer = owned(c, a[1], GlRenderbuffer, "WebGLRenderbuffer"));
-		run("renderbufferStorage", 4, (c, a) -> c.renderbufferStorage(0, ulong(a[1]), long(a[2]), long(a[3])));
+		run("bindRenderbuffer", 2, (c, a) -> {
+			var r = owned(c, a[1], GlRenderbuffer, "WebGLRenderbuffer");
+			if (ulong(a[0]) != 0x8D41) return c.fail(INVALID_ENUM);
+			if (foreign(c, a[1], r)) return;
+			if (r != null && r.deleted) return c.fail(INVALID_OPERATION);
+			if (r != null) r.target = 0x8D41;
+			c.renderbuffer = r;
+		});
+		run("renderbufferStorage", 4, (c, a) -> if (ulong(a[0]) != 0x8D41) c.fail(INVALID_ENUM) else c.renderbufferStorage(0, ulong(a[1]), long(a[2]), long(a[3])));
 		run("deleteRenderbuffer", 1, (c, a) -> {
 			var r = owned(c, a[0], GlRenderbuffer, "WebGLRenderbuffer");
 			if (r != null) c.deleteImage(r);
 		});
 		def("getRenderbufferParameter", 2, (c, a) -> {
-			var r = c.renderbuffer;
+			var r = c.renderbuffer, name = ulong(a[1]);
+			if (ulong(a[0]) != 0x8D41 || !(name >= 0x8D42 && name <= 0x8D44 || name >= 0x8D50 && name <= 0x8D55 || name == 0x8CAB && c.version == 2)) {
+				c.fail(INVALID_ENUM);
+				return null;
+			}
 			if (r == null) {
 				c.fail(INVALID_OPERATION);
 				return null;
 			}
 			var f = r.format;
-			return int(switch ulong(a[1]) {
+			return int(switch name {
 				case 0x8D42: r.width;
 				case 0x8D43: r.height;
 				case 0x8D44: r.internal;
 				case 0x8CAB: r.samples > 1 ? r.samples : 0;
-				case 0x8D54: f != null && f.depth ? 24 : 0;
+				case 0x8D54: f != null && f.depth && r.internal != 0x8D48 ? (r.internal == 0x81A5 ? 16 : 24) : 0;
 				case 0x8D55: f != null && f.stencil ? 8 : 0;
 				case 0x8D53: f == null || f.depth || f.noAlpha ? 0 : 8;
 				case _: f == null || f.depth ? 0 : 8;
@@ -663,12 +786,12 @@ class WebGl {
 		run("drawArrays", 3, (c, a) -> c.drawArrays(ulong(a[0]), long(a[1]), long(a[2]), 1));
 		run("drawElements", 4, (c, a) -> c.drawElements(ulong(a[0]), long(a[1]), ulong(a[2]), long(a[3]), 1));
 		run("readPixels", 7, (c, a) -> c.readPixels(a));
-		def("isShader", 1, (_, a) -> is(a[0], cast GlShader));
-		def("isProgram", 1, (_, a) -> is(a[0], cast GlProgram));
-		def("isBuffer", 1, (_, a) -> is(a[0], cast GlBuffer));
-		def("isTexture", 1, (_, a) -> is(a[0], cast GlTexture) && ((a[0] : JsDom).target : GlTexture).target != 0);
-		def("isFramebuffer", 1, (_, a) -> is(a[0], cast GlFramebuffer));
-		def("isRenderbuffer", 1, (_, a) -> is(a[0], cast GlRenderbuffer));
+		def("isShader", 1, (c, a) -> is(c, a[0], cast GlShader, "WebGLShader"));
+		def("isProgram", 1, (c, a) -> is(c, a[0], cast GlProgram, "WebGLProgram"));
+		def("isBuffer", 1, (c, a) -> is(c, a[0], cast GlBuffer, "WebGLBuffer") && ((a[0] : JsDom).target : GlBuffer).target != 0);
+		def("isTexture", 1, (c, a) -> is(c, a[0], cast GlTexture, "WebGLTexture") && ((a[0] : JsDom).target : GlTexture).target != 0);
+		def("isFramebuffer", 1, (c, a) -> is(c, a[0], cast GlFramebuffer, "WebGLFramebuffer") && ((a[0] : JsDom).target : GlFramebuffer).bound);
+		def("isRenderbuffer", 1, (c, a) -> is(c, a[0], cast GlRenderbuffer, "WebGLRenderbuffer") && ((a[0] : JsDom).target : GlRenderbuffer).target != 0);
 	}
 
 	// WebGL 2's own
@@ -805,7 +928,7 @@ class WebGl {
 		run("texSubImage3D", 11, (c, a) -> c.texSubImage(a, true));
 		run("texStorage2D", 5, (c, a) -> c.texStorage(a, false));
 		run("texStorage3D", 6, (c, a) -> c.texStorage(a, true));
-		run("copyTexSubImage3D", 9, (c, a) -> c.copyTexSubImage(ulong(a[0]), long(a[1]), long(a[2]), long(a[3]), long(a[4]), long(a[5]), long(a[6]), long(a[7]), long(a[8])));
+		run("copyTexSubImage3D", 9, (c, a) -> c.copyTexSubImage(ulong(a[0]), long(a[1]), long(a[2]), long(a[3]), long(a[4]), long(a[5]), long(a[6]), long(a[7]), long(a[8]), true));
 		run("compressedTexImage3D", 8, (c, _) -> c.fail(INVALID_ENUM));
 		run("compressedTexSubImage3D", 10, (c, _) -> c.fail(INVALID_ENUM));
 		inline function sampler(c:WebGlContext, v:Dynamic)
@@ -823,10 +946,10 @@ class WebGl {
 		});
 		for (n in ["samplerParameteri", "samplerParameterf"]) run(n, 3, (c, a) -> {
 			var s = sampler(c, a[0]);
-			if (s != null && !s.sampler.set(ulong(a[1]), num(a[2]))) c.fail(INVALID_ENUM);
+			if (s != null && filter(c, ulong(a[1]), num(a[2]), false)) s.sampler.set(ulong(a[1]), num(a[2]));
 		});
 		def("getSamplerParameter", 2, (c, a) -> sampler(c, a[0])?.sampler.get(ulong(a[1])));
-		def("isSampler", 1, (_, a) -> is(a[0], cast GlSamplerObject));
+		def("isSampler", 1, (c, a) -> is(c, a[0], cast GlSamplerObject, "WebGLSampler"));
 
 		// framebuffers
 		run("framebufferTextureLayer", 5, (c, a) -> c.attach(ulong(a[0]), ulong(a[1]), owned(c, a[2], GlTexture, "WebGLTexture"), long(a[3]), long(a[4])));
@@ -860,7 +983,7 @@ class WebGl {
 			if (c.queries.get(q.target) == q) c.endQuery(q.target);
 			if (q.id != 0) c.driver.deleteQuery(q.id);
 		});
-		def("isQuery", 1, (_, a) -> is(a[0], cast GlQuery));
+		def("isQuery", 1, (c, a) -> is(c, a[0], cast GlQuery, "WebGLQuery"));
 		run("beginQuery", 2, (c, a) -> {
 			var q = query(c, a[1]), t = ulong(a[0]);
 			if (t != 0x8C2F && t != 0x8D6A && t != 0x8C88) c.fail(INVALID_ENUM);
@@ -881,7 +1004,7 @@ class WebGl {
 			c.driver.flush();
 			return new GlSync(c).object;
 		});
-		def("isSync", 1, (_, a) -> is(a[0], cast GlSync));
+		def("isSync", 1, (c, a) -> is(c, a[0], cast GlSync, "WebGLSync"));
 		run("deleteSync", 1, (c, a) -> {
 			var s = sync(c, a[0]);
 			if (s != null) s.deleted = true;
@@ -897,7 +1020,7 @@ class WebGl {
 
 		// transform feedback: its objects only
 		def("createTransformFeedback", 0, (c, _) -> new GlTransformFeedback(c).object);
-		def("isTransformFeedback", 1, (_, a) -> is(a[0], cast GlTransformFeedback));
+		def("isTransformFeedback", 1, (c, a) -> is(c, a[0], cast GlTransformFeedback, "WebGLTransformFeedback"));
 		run("deleteTransformFeedback", 1, (_, _) -> {});
 		run("bindTransformFeedback", 2, (_, _) -> {});
 		for (n in ["beginTransformFeedback", "endTransformFeedback", "pauseTransformFeedback", "resumeTransformFeedback"])
@@ -911,10 +1034,12 @@ class WebGl {
 
 	static function vertexArrays(def:(String, Int, GlOp) -> Void, suffix:String, name:String) {
 		def("createVertexArray" + suffix, 0, (c, _) -> new GlVertexArray(c, name).object);
-		def("isVertexArray" + suffix, 1, (_, a) -> is(a[0], cast GlVertexArray));
+		def("isVertexArray" + suffix, 1, (c, a) -> is(c, a[0], cast GlVertexArray, name) && ((a[0] : JsDom).target : GlVertexArray).bound);
 		def("bindVertexArray" + suffix, 1, (c, a) -> {
 			var v = owned(c, a[0], GlVertexArray, name);
+			if (foreign(c, a[0], v)) return undef();
 			if (v != null && v.deleted) c.fail(INVALID_OPERATION) else c.array = v ?? c.defaultArray;
+			c.array.bound = true;
 			return undef();
 		});
 		def("deleteVertexArray" + suffix, 1, (c, a) -> {
@@ -959,8 +1084,16 @@ class WebGl {
 		for (i in 0...4) to[i] = long(a[i]);
 	}
 
+	static function isCap(c:WebGlContext, cap:Int):Bool
+		return switch cap {
+			case 0x0BE2 | 0x0B71 | 0x0B44 | 0x0C11 | 0x0B90 | 0x8037 | 0x809E | 0x0BD0 | 0x80A0: true;
+			case 0x8C89: c.version == 2;
+			case _: false;
+		}
+
 	static function enable(c:WebGlContext, cap:Int, on:Bool) {
 		var s = c.state;
+		if (!isCap(c, cap)) return c.fail(INVALID_ENUM);
 		switch cap {
 			case 0x0BE2: s.blend = on;
 			case 0x0B71: s.depthTest = on;
@@ -969,17 +1102,57 @@ class WebGl {
 			case 0x0B90: s.stencilTest = on;
 			case 0x8037: s.polygonOffset = on;
 			case 0x809E: s.alphaToCoverage = on;
-			case 0x8C89 if (c.version == 2): s.discard = on;
-			case 0x0BD0 | 0x80A0:
-			case _: return c.fail(INVALID_ENUM);
+			case 0x8C89: s.discard = on;
+			case _:
 		}
 		c.caps.set(cap, on);
 	}
 
+	// blendFuncSeparate's four
+	static function factors(c:WebGlContext, a:Array<Dynamic>) {
+		var f = [for (i in 0...4) ulong(a[i])];
+		for (i => v in f) if (v != 0 && v != 1 && (v < 0x0300 || v > (i & 1 == 0 || c.version == 2 ? 0x0308 : 0x0307)) && (v < 0x8001 || v > 0x8004)) return c.fail(INVALID_ENUM);
+		// (a constant colour with a constant alpha)
+		inline function color(v:Int)
+			return v == 0x8001 || v == 0x8002;
+		inline function alpha(v:Int)
+			return v == 0x8003 || v == 0x8004;
+		if (color(f[0]) && alpha(f[1]) || alpha(f[0]) && color(f[1])) return c.fail(INVALID_OPERATION);
+		c.state.srcRgb = f[0];
+		c.state.dstRgb = f[1];
+		c.state.srcAlpha = f[2];
+		c.state.dstAlpha = f[3];
+	}
+
 	static function equation(c:WebGlContext, rgb:Int, alpha:Int) {
-		for (e in [rgb, alpha]) if (e != 0x8006 && e != 0x800A && e != 0x800B && e != 0x8007 && e != 0x8008) return c.fail(INVALID_ENUM);
+		var limits = c.version == 2 || c.has("EXT_blend_minmax");
+		for (e in [rgb, alpha]) if (e != 0x8006 && e != 0x800A && e != 0x800B && !(limits && (e == 0x8007 || e == 0x8008))) return c.fail(INVALID_ENUM);
 		c.state.eqRgb = rgb;
 		c.state.eqAlpha = alpha;
+	}
+
+	// whether a texture or sampler takes a parameter's value (or an error is said)
+	static function filter(c:WebGlContext, name:Int, v:Float, texture:Bool):Bool {
+		var two = c.version == 2, i = Std.int(v), e = INVALID_ENUM;
+		var ok = switch name {
+			case 0x2800: i == 0x2600 || i == 0x2601;
+			case 0x2801: i == 0x2600 || i == 0x2601 || i >= 0x2700 && i <= 0x2703;
+			case 0x2802 | 0x2803: i == 0x2901 || i == 0x812F || i == 0x8370;
+			case 0x8072: two && (i == 0x2901 || i == 0x812F || i == 0x8370);
+			case 0x84FE:
+				var on = c.has("EXT_texture_filter_anisotropic");
+				if (on) e = INVALID_VALUE;
+				on && v >= 1;
+			case 0x813A | 0x813B: two;
+			case 0x813C | 0x813D:
+				if (two && texture) e = INVALID_VALUE;
+				two && texture && v >= 0;
+			case 0x884C: two && (i == 0 || i == 0x884E);
+			case 0x884D: two && i >= 0x0200 && i <= 0x0207;
+			case _: false;
+		}
+		if (!ok) c.fail(e);
+		return ok;
 	}
 
 	static function stencil(c:WebGlContext, face:Int, f:GlStencil->Void) {
@@ -988,16 +1161,27 @@ class WebGl {
 		if (face != 0x0404) f(c.state.back);
 	}
 
-	static function stencilFunc(s:GlStencil, a:Array<Dynamic>, k:Int) {
-		s.func = ulong(a[k]);
-		s.ref = long(a[k + 1]);
-		s.mask = long(a[k + 2]);
+	static function stencilFunc(c:WebGlContext, face:Int, a:Array<Dynamic>, k:Int) {
+		var f = ulong(a[k]);
+		if (f < 0x0200 || f > 0x0207) return c.fail(INVALID_ENUM);
+		stencil(c, face, s -> {
+			s.func = f;
+			s.ref = long(a[k + 1]);
+			s.mask = long(a[k + 2]);
+		});
 	}
 
-	static function stencilOp(s:GlStencil, a:Array<Dynamic>, k:Int) {
-		s.fail = ulong(a[k]);
-		s.depthFail = ulong(a[k + 1]);
-		s.pass = ulong(a[k + 2]);
+	static function stencilOp(c:WebGlContext, face:Int, a:Array<Dynamic>, k:Int) {
+		var ops = [for (i in 0...3) ulong(a[k + i])];
+		for (o in ops) switch o {
+			case 0 | 0x1E00 | 0x1E01 | 0x1E02 | 0x1E03 | 0x150A | 0x8507 | 0x8508:
+			case _: return c.fail(INVALID_ENUM);
+		}
+		stencil(c, face, s -> {
+			s.fail = ops[0];
+			s.depthFail = ops[1];
+			s.pass = ops[2];
+		});
 	}
 
 	static function pointer(c:WebGlContext, v:Dynamic):Null<GlPointer> {
@@ -1011,9 +1195,19 @@ class WebGl {
 		var p = pointer(c, a[0]), size = long(a[1]), b = c.buffers.get(0x8892);
 		if (p == null) return;
 		if (size < 1 || size > 4 || stride < 0 || stride > 255 || offset < 0) return c.fail(INVALID_VALUE);
-		if (b == null && offset != 0) return c.fail(INVALID_OPERATION);
+		var type = ulong(a[2]), two = c.version == 2, ok = switch type {
+			case 0x1400 | 0x1401 | 0x1402 | 0x1403: true;
+			case 0x1406: !integer;
+			case 0x1404 | 0x1405: two;
+			case 0x140B | 0x8D9F | 0x8368: two && !integer;
+			case _: false;
+		}
+		if (!ok) return c.fail(INVALID_ENUM);
+		if (b == null && offset != 0 || (type == 0x8D9F || type == 0x8368) && size != 4) return c.fail(INVALID_OPERATION);
+		var n = GlFormat.typeBytes(type);
+		if (stride % n != 0 || offset % n != 0) return c.fail(INVALID_OPERATION);
 		p.size = size;
-		p.type = ulong(a[2]);
+		p.type = type;
 		p.normalized = normalized;
 		p.integer = integer;
 		p.stride = stride;
@@ -1046,6 +1240,24 @@ class WebGl {
 		var s = c.state, two = c.version == 2, size = c.gfx.maxTextureSize;
 		function bound(t:Int):Dynamic
 			return wrapped(c.bound[c.kindOf(t)][c.unit]);
+		var known = switch name {
+			case 0x8007 | 0x8008: false;
+			case 0x9245 | 0x9246: c.has("WEBGL_debug_renderer_info");
+			case 0x84FF: c.has("EXT_texture_filter_anisotropic");
+			case 0x8B8B: two || c.has("OES_standard_derivatives");
+			case 0x85B5: two || c.has("OES_vertex_array_object");
+			case 0x8824 | 0x8CDF: two || c.has("WEBGL_draw_buffers");
+			case _ if (name >= 0x8825 && name < 0x882D): two || c.has("WEBGL_draw_buffers");
+			case 0x8C89 | 0x8D57 | 0x8CAA | 0x8919 | 0x0C02 | 0x8A28 | 0x8F36 | 0x8F37 | 0x88ED | 0x88EF | 0x8E25 | 0x8C8F | 0x8D6B | 0x8904 | 0x8905 | 0x9111 | 0x8C8A | 0x8C8B
+				| 0x8C80 | 0x84FD | 0x80E8 | 0x80E9 | 0x8B4A | 0x8B49 | 0x8B4B | 0x9122 | 0x9125 | 0x0CF2 | 0x0CF3 | 0x0CF4 | 0x806D | 0x806E | 0x0D02 | 0x0D03 | 0x0D04: two;
+			case _: name < 0x8A2B || name > 0x8A34 || two;
+		}
+		if (!known) {
+			c.fail(INVALID_ENUM);
+			return null;
+		}
+		// (the framebuffer's bits)
+		var to = c.drawTo, drawn = to?.colors[0]?.image.format, off = to != null && drawn == null;
 		var r:Dynamic = switch name {
 			case 0x1F00: ("Helder" : Dynamic);
 			case 0x1F01: "Helder WebGL";
@@ -1093,7 +1305,7 @@ class WebGl {
 			case 0x0B74: int(s.depthFunc);
 			case 0x0B45: int(s.cullMode);
 			case 0x0B46: int(s.frontFace);
-			case 0x0B21: 1.0;
+			case 0x0B21: c.lineWidth;
 			case 0x8038: s.offsetFactor;
 			case 0x2A00: s.offsetUnits;
 			case 0x80C9: int(s.srcRgb);
@@ -1118,15 +1330,15 @@ class WebGl {
 			case 0x8803: int(s.back.pass);
 			case 0x0BE2 | 0x0B71 | 0x0B44 | 0x0C11 | 0x0B90 | 0x8037 | 0x809E | 0x80A0 | 0x8C89: c.caps.get(name) ?? false;
 			case 0x0BD0: c.caps.get(name) ?? true;
-			case 0x0D52 | 0x0D53 | 0x0D54: int(8);
-			case 0x0D55: int(c.alpha ? 8 : 0);
-			case 0x0D56: int(c.hasDepth ? 24 : 0);
-			case 0x0D57: int(c.hasStencil ? 8 : 0);
+			case 0x0D52 | 0x0D53 | 0x0D54: int(off ? 0 : 8);
+			case 0x0D55: int(off || (to == null ? !c.alpha : drawn.noAlpha) ? 0 : 8);
+			case 0x0D56: int((to == null ? c.hasDepth : to.depthOf() != null) ? 24 : 0);
+			case 0x0D57: int((to == null ? c.hasStencil : to.stencilOf() != null) ? 8 : 0);
 			case 0x0D50: int(4);
 			case 0x80A8: int(c.antialias ? 1 : 0);
 			case 0x80A9: int(c.antialias ? c.driver.maxSamples : 0);
-			case 0x80AA: 1.0;
-			case 0x80AB: false;
+			case 0x80AA: c.coverage;
+			case 0x80AB: c.coverageInverted;
 			case 0x84E0: int(0x84C0 + c.unit);
 			case 0x0CF5 | 0x0D05: int(c.stored.get(name) ?? 4);
 			case 0x9240 | 0x9241: c.stored.get(name) == 1;
@@ -1175,11 +1387,14 @@ class WebGl {
 		function def(name:String, n:Int, f:GlOp)
 			o.setOwn(name, Builtins.native(name, n, (_, a, _) -> {
 				while (a.length < n) a.push(undef());
-				return f(c, a);
+				return c.lost ? lost(c, name, f, a) : f(c, a);
 			}), 0);
 		switch found {
 			case "OES_standard_derivatives": constant("FRAGMENT_SHADER_DERIVATIVE_HINT_OES", 0x8B8B);
-			case "OES_texture_half_float": constant("HALF_FLOAT_OES", 0x8D61);
+			case "OES_texture_float": extension(c, "WEBGL_color_buffer_float");
+			case "OES_texture_half_float":
+				extension(c, "EXT_color_buffer_half_float");
+				constant("HALF_FLOAT_OES", 0x8D61);
 			case "EXT_blend_minmax":
 				constant("MIN_EXT", 0x8007);
 				constant("MAX_EXT", 0x8008);
@@ -1241,8 +1456,8 @@ class WebGl {
 				instances(def, "ANGLE");
 			case "WEBGL_lose_context":
 				for (lost in [true, false]) def(lost ? "loseContext" : "restoreContext", 0, (c, _) -> {
-					if (c.lost == lost) c.fail(INVALID_OPERATION);
-					c.lost = lost;
+					if (lost ? c.lost : !c.lost || !c.restorable) c.fail(INVALID_OPERATION);
+					else if (lost) c.lose() else c.restore();
 					return undef();
 				});
 			case _:

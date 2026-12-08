@@ -104,6 +104,64 @@ class GlFormat {
 		}
 	}
 
+	// what is wrong with an internal format, format and type (0: nothing); has: an extension turned on
+	public static function refused(two:Bool, internal:Int, format:Int, type:Int, has:String->Bool):Int {
+		var bad = 0x0500, depthTypes = type == U16 || type == U32;
+		if (!two) {
+			switch format {
+				case 0x1906 | 0x1907 | 0x1908 | 0x1909 | 0x190A:
+				case 0x1902 | 0x84F9 if (has("WEBGL_depth_texture")):
+				case 0x8C40 | 0x8C42 if (has("EXT_sRGB")):
+				case _: return bad;
+			}
+			switch type {
+				case U8 | 0x8363 | 0x8033 | 0x8034:
+				case F32 if (has("OES_texture_float")):
+				case 0x8D61 if (has("OES_texture_half_float")):
+				case U16 | U32 | 0x84FA if (has("WEBGL_depth_texture")):
+				case _: return bad;
+			}
+			if (internal != format) return of(internal) == null ? bad : 0x0502;
+		} else if (of(internal) == null) return 0x0501;
+		var ok = switch type {
+			case 0x8363: format == 0x1907;
+			case 0x8033 | 0x8034: format == 0x1908;
+			case 0x84FA: format == 0x84F9;
+			case _: switch format {
+				case 0x1902: depthTypes || two && type == F32;
+				case 0x84F9: two && type == 0x8DAD;
+				case 0x8C40 | 0x8C42: type == U8;
+				case _: two || !depthTypes;
+			}
+		}
+		return ok ? 0 : 0x0502;
+	}
+
+	// whether a framebuffer draws into an internal format
+	public static function renderable(two:Bool, internal:Int, type:Int, has:String->Bool):Bool {
+		var f = of(internal, type);
+		if (f == null || f.depth) return false;
+		switch internal {
+			case 0x1906 | 0x1909 | 0x190A | 0x8C40 | 0x8C41 | 0x8C3D | 0x8F94 | 0x8F95 | 0x8F96 | 0x8F97: return false;
+			case _:
+		}
+		if (f.integer) return !f.noAlpha;
+		return switch f.type {
+			case F32: two ? has("EXT_color_buffer_float") && !f.noAlpha : has("WEBGL_color_buffer_float") && (internal == 0x1908 || internal == 0x8814);
+			case F16: two ? (has("EXT_color_buffer_float") || has("EXT_color_buffer_half_float")) && !f.noAlpha : has("EXT_color_buffer_half_float");
+			case 0x8C3B: has("EXT_color_buffer_float");
+			case _: true;
+		}
+	}
+
+	// a typed array's kind for a type (its width in bytes, signed or float)
+	public static function arrayOf(type:Int):Int
+		return switch type {
+			case U16 | 0x8363 | 0x8033 | 0x8034 | F16 | 0x8D61: U16;
+			case U32 | 0x84FA | 0x8368 | 0x8C3B | 0x8C3E: U32;
+			case _: type;
+		}
+
 	public static function typeBytes(type:Int):Int
 		return switch type {
 			case U8 | I8: 1;
@@ -113,8 +171,8 @@ class GlFormat {
 
 	static function channelsOf(format:Int):Int
 		return switch format {
-			case 0x1908 | 0x8D99: 4;
-			case 0x1907 | 0x8D98: 3;
+			case 0x1908 | 0x8D99 | 0x8C42: 4;
+			case 0x1907 | 0x8D98 | 0x8C40: 3;
 			case 0x190A | 0x8227 | 0x8228: 2;
 			case _: 1;
 		}
@@ -228,6 +286,44 @@ class GlFormat {
 					case _: for (i in 0...channelsOf(format)) t[i] = get(b, at + i * n, type, normal);
 				}
 		}
+	}
+
+	// RGBA8 as an unsized format's channels, with the type's bits
+	public static function reduce(src:Bytes, format:Int, type:Int):Bytes {
+		if ((format == 0x1907 || format == 0x1908) && type != 0x8363 && type != 0x8033 && type != 0x8034 || format > 0x2000) return src;
+		var out = Bytes.alloc(src.length), i = 0;
+		inline function cut(v:Int, bits:Int):Int {
+			var top = (1 << bits) - 1;
+			return Std.int(Std.int(v * top / 255 + 0.5) * 255 / top + 0.5);
+		}
+		while (i < src.length) {
+			var r = src.get(i), g = src.get(i + 1), b = src.get(i + 2), a = src.get(i + 3);
+			if (format == 0x1906) r = g = b = 0;
+			else if (format == 0x1909 || format == 0x190A) g = b = r;
+			switch type {
+				case 0x8363:
+					r = cut(r, 5);
+					g = cut(g, 6);
+					b = cut(b, 5);
+				case 0x8033:
+					r = cut(r, 4);
+					g = cut(g, 4);
+					b = cut(b, 4);
+					a = cut(a, 4);
+				case 0x8034:
+					r = cut(r, 5);
+					g = cut(g, 5);
+					b = cut(b, 5);
+					a = a > 127 ? 255 : 0;
+				case _:
+			}
+			out.set(i, r);
+			out.set(i + 1, g);
+			out.set(i + 2, b);
+			out.set(i + 3, a);
+			i += 4;
+		}
+		return out;
 	}
 
 	// A script's pixels (rows of stride bytes, images of imageStride, from

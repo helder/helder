@@ -514,7 +514,7 @@ class EsGl implements GlDriver {
 		for (k => v in [0x2801 => s.min, 0x2800 => s.mag, 0x2802 => s.wrapS, 0x2803 => s.wrapT, 0x8072 => s.wrapR, 0x884C => s.compare ? 0x884E : 0, 0x884D => s.compareFunc])
 			GL.glSamplerParameteri(n, k, v);
 		Es.glSamplerParameterf(n, 0x813A, s.minLod);
-		Es.glSamplerParameterf(n, 0x813B, s.maxLod);
+		Es.glSamplerParameterf(n, 0x813B, s.lodEnd);
 		if (s.anisotropy > 1) Es.glSamplerParameterf(n, 0x84FE, s.anisotropy);
 		samplers.set(key, n);
 		return n;
