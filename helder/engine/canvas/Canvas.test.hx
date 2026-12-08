@@ -139,6 +139,27 @@ function tests() {
 			equals(alpha(c, 5, 7), 0);
 			equals(p.verbCount, 3);
 		});
+		test("a circle's stroke: as its path's, whole where it is thicker than its radius", () -> {
+			for (w in [1.0, 3.0, 5.0]) {
+				var a = new Canvas(24, 24), b = new Canvas(24, 24), p = new Path(), q = new Path();
+				p.arc(11.3, 12.6, 5, 0, 2 * Math.PI);
+				p.close();
+				q.arc(11.3, 12.6, 5, 1, 1 + 2 * Math.PI);
+				q.close();
+				equals(p.asCircle(new haxe.ds.Vector(4)), true);
+				equals(q.asCircle(new haxe.ds.Vector(4)), false);
+				a.stroke(p, new Stroke(w), Paint.solid(0xFF000000));
+				b.stroke(q, new Stroke(w), Paint.solid(0xFF000000));
+				var most = 0.0;
+				for (y in 0...24) for (x in 0...24) most = Math.max(most, Math.abs(alpha(a, x, y) - alpha(b, x, y)));
+				assert(most <= 20, 'width $w differs by $most');
+			}
+			// (all of its middle covered)
+			var c = new Canvas(24, 24), p = new Path();
+			p.arc(12, 12, 4, 0, 2 * Math.PI);
+			c.stroke(p, new Stroke(12), Paint.solid(0xFF000000));
+			equals([for (x in [12, 14, 20, 23]) alpha(c, x, 12)], [255, 255, 255, 0]);
+		});
 		test("an image drawn scaled, nearest and bilinear", () -> {
 			var img = Bitmap.fromStraight(2, 1, Bytes.ofHex("000000ffffffffff"));
 			var c = new Canvas(4, 1);

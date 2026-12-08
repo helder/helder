@@ -66,6 +66,22 @@ final class Path implements Sink {
 		return true;
 	}
 
+	// If this path is a whole circle alone, as arc adds one from 0 (closed or not), writes [x, y, r] into out and returns true.
+	public function asCircle(out:Vector<Float>):Bool {
+		if (verbCount != 5 && !(verbCount == 6 && verbs[5] == CLOSE) || verbs[0] != MOVE || verbs[1] != CUBIC) return false;
+		for (i in 2...5) if (verbs[i] != CUBIC) return false;
+		var p = points, x = p[6], y = p[1], r = p[0] - x, k = 0.5522847498307936 * r, e = 1e-6 * r;
+		if (!(r > 0)) return false;
+		inline function at(i:Int, dx:Float, dy:Float):Bool
+			return Math.abs(p[i] - x - dx) <= e && Math.abs(p[i + 1] - y - dy) <= e;
+		if (!(at(2, r, k) && at(4, k, r) && at(6, 0, r) && at(8, -k, r) && at(10, -r, k) && at(12, -r, 0) && at(14, -r, -k) && at(16, -k, -r)
+			&& at(18, 0, -r) && at(20, k, -r) && at(22, r, -k) && at(24, r, 0))) return false;
+		out[0] = x;
+		out[1] = y;
+		out[2] = r;
+		return true;
+	}
+
 	public function copy():Path {
 		var p = new Path();
 		p.addPath(this);

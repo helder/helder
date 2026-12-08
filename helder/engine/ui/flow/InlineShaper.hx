@@ -27,7 +27,9 @@ class InlineShaper {
 	// Minimum pieces in a paragraph to pre-scan for parallel word shaping.
 	public static inline var PARALLEL_PIECE_THRESHOLD = 64;
 	// Minimum unique cache-miss words to engage worker threads.
-	public static inline var PARALLEL_MISS_THRESHOLD = 16;
+	// (a word takes a microsecond or two, its lookups in FontFile's caches a lock each where threads share them: 2x
+	// slower on 8 threads than on one, on a long text's few thousand words)
+	public static inline var PARALLEL_MISS_THRESHOLD = 65536;
 	static inline var WORD_CHUNK = 16;
 
 	public var generation(default, null) = 0;

@@ -294,9 +294,45 @@ final class Canvas implements Painter {
 	public function stroke(path:Path, style:Stroke, paint:Paint) {
 		if (!(style.width > 0) || !Math.isFinite(style.width)) return;
 		raster.reset();
-		stroker.stroke(path, style, state.matrix, raster, tolerance);
+		if (!ring(path, style)) stroker.stroke(path, style, state.matrix, raster, tolerance);
 		draw(paint, false);
 	}
+
+	// (a circle's stroke, a chart's points: its outer edge and its inner one wound against it, no joins made)
+	function ring(path:Path, style:Stroke):Bool {
+		var m = state.matrix;
+		if (m.b != 0 || m.c != 0 || m.a != m.d || !(m.a > 0) || style.dash != null || !path.asCircle(rectBuf)) return false;
+		// (its ends capped past it)
+		if (path.verbCount == 5 && style.cap.kind != 0) return false;
+		var x = rectBuf[0] * m.a + m.e, y = rectBuf[1] * m.a + m.f, r = rectBuf[2] * m.a, h = style.width / 2 * m.a;
+		circle(x, y, r + h, 1);
+		if (r > h) circle(x, y, r - h, -1);
+		return true;
+	}
+
+	// (in device pixels, as many chords as flattening its curves makes)
+	function circle(x:Float, y:Float, r:Float, way:Int) {
+		var n = 4 + 4 * Std.int(Math.sqrt(0.345 * r / tolerance));
+		if (n > 4000) n = 4000;
+		if (n != chords) {
+			chords = n;
+			chordCos = Math.cos(2 * Math.PI / n);
+			chordSin = Math.sin(2 * Math.PI / n);
+		}
+		var c = chordCos, s = chordSin * way, dx = r, dy = 0.0;
+		raster.moveTo(x + r, y);
+		for (_ in 1...n) {
+			var t = dx * c - dy * s;
+			dy = dx * s + dy * c;
+			dx = t;
+			raster.lineTo(x + dx, y + dy);
+		}
+		raster.close();
+	}
+
+	var chords = 0;
+	var chordCos = 1.0;
+	var chordSin = 0.0;
 
 	public function fillRect(x:Float, y:Float, w:Float, h:Float, paint:Paint) {
 		scratch.clear();
