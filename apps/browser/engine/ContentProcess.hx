@@ -168,9 +168,27 @@ private class PageSlot {
 class ContentProcess {
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	public static function start(frameDir:String, useNetProxy:Bool = true):Void {
+		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || (!hxmc.target && helder.os == "macos"))
+		suppressMacDockIcon();
+		#end
 		var runner = new ContentProcess(frameDir, useNetProxy, JsonLineTransport.stdout());
 		runner.run();
 	}
+
+	#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || (!hxmc.target && helder.os == "macos"))
+	static function suppressMacDockIcon():Void {
+		var pool = helder.platform.apple.ObjC.Runtime.objc_autoreleasePoolPush();
+		var cls = helder.platform.apple.ObjC.cls("NSApplication");
+		if (!cls.isNull()) {
+			var app = helder.platform.apple.ObjC.Msg.id(cls, helder.platform.apple.ObjC.sel("sharedApplication"));
+			if (!app.isNull()) {
+				// NSApplicationActivationPolicyProhibited (2): background helper process, never appears or bounces in the Dock
+				helder.platform.apple.ObjC.Msg.iInt(app, helder.platform.apple.ObjC.sel("setActivationPolicy:"), 2);
+			}
+		}
+		helder.platform.apple.ObjC.Runtime.objc_autoreleasePoolPop(pool);
+	}
+	#end
 
 	final frameDir:String;
 	final useNetProxy:Bool;
