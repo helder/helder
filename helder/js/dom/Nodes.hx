@@ -5,6 +5,7 @@ import helder.engine.css.CssReads;
 import helder.engine.css.CssSelector;
 import helder.core.url.Url;
 import helder.engine.dom.Attr as DomAttr;
+import helder.engine.dom.AttrIndex;
 import helder.engine.dom.Tags;
 import helder.engine.dom.CDATASection;
 import helder.engine.dom.CharacterData;
@@ -1400,6 +1401,10 @@ class Nodes {
 	static inline function matchTagFast(el:Element, orig:String, lower:String, tagId:Int, isHtmlDoc:Bool):Bool
 		return el.ns == Element.HTML && isHtmlDoc ? (tagId != 0 ? el.tag == tagId : el.localName == lower) : el.localName == orig;
 
+	// (most elements' one class is of another length)
+	static inline function hasClass(el:Element, cls:String, want:String):Bool
+		return cls.length == want.length ? cls == want : cls.length > want.length && (el._icState & Element.IC_SINGLE_CLASS) == 0 && CssReads.hasClass(el, cls, want);
+
 	static inline function hasExtraAttrs(el:Element):Bool {
 		var al = el.attrs;
 		return if (al == null) {
@@ -1418,19 +1423,19 @@ class Nodes {
 				CssReads.id(el) == sel.a;
 			case FAST_CLASS:
 				var cls = CssReads.className(el);
-				cls != null && CssReads.hasClass(el, cls, sel.a);
+				cls != null && hasClass(el, cls, sel.a);
 			case FAST_TAG:
 				matchTagFast(el, sel.a, sel.b, sel.tagId, isHtmlDoc);
 			case FAST_TAG_CLASS:
 				matchTagFast(el, sel.a, sel.b, sel.tagId, isHtmlDoc) && {
 					var cls = CssReads.className(el);
-					cls != null && CssReads.hasClass(el, cls, sel.c);
+					cls != null && hasClass(el, cls, sel.c);
 				};
 			case FAST_TAG_ID:
 				CssReads.id(el) == sel.c && matchTagFast(el, sel.a, sel.b, sel.tagId, isHtmlDoc);
 			case FAST_CLASS2:
 				var cls = CssReads.className(el);
-				cls != null && CssReads.hasClass(el, cls, sel.a) && CssReads.hasClass(el, cls, sel.b);
+				cls != null && hasClass(el, cls, sel.a) && CssReads.hasClass(el, cls, sel.b);
 			case FAST_ALL:
 				true;
 			case FAST_ATTR:
@@ -1489,7 +1494,7 @@ class Nodes {
 					if (n.nodeType == Node.ELEMENT_NODE) {
 						var el:Element = cast n;
 						var cls = CssReads.className(el);
-						if (cls != null && CssReads.hasClass(el, cls, clsWant)) return el;
+						if (cls != null && hasClass(el, cls, clsWant)) return el;
 					}
 					n = Node.following(n, root);
 				}
@@ -1522,8 +1527,18 @@ class Nodes {
 			case FAST_ATTR_EQ:
 				var hasTag = sel.a.length > 0, orig = sel.a, lower = sel.b, tid = sel.tagId;
 				var aid = sel.attrId, attrOrig = sel.c, attrLower = sel.e, val = sel.d, ci = sel.ci;
-				var n = root.firstChild;
+				var index = aid == 0 && !ci && attrOrig == attrLower ? AttrIndex.of(doc, attrOrig) : null;
+				if (index != null) {
+					var hit = index.first(val);
+					if (index.made()) {
+						if (hit == null) {
+							if (root == doc) return null;
+						} else if ((!hasTag || matchTagFast(hit, orig, lower, tid, isHtmlDoc)) && (root == doc || hit != root && root.contains(hit))) return hit;
+					}
+				}
+				var n = root.firstChild, walked = 0;
 				while (n != null) {
+					walked++;
 					if (n.nodeType == Node.ELEMENT_NODE) {
 						var el:Element = cast n;
 						if (!hasTag || matchTagFast(el, orig, lower, tid, isHtmlDoc)) {
@@ -1532,11 +1547,15 @@ class Nodes {
 								else if (aid == 2) CssReads.className(el)
 								else if (!hasExtraAttrs(el)) null
 								else el.valueByNamespace(null, isHtml ? attrLower : attrOrig);
-							if (v != null && (ci && isHtml ? CssReads.eqAsciiCI(v, val) : v == val)) return el;
+							if (v != null && (ci && isHtml ? CssReads.eqAsciiCI(v, val) : v == val)) {
+								if (index != null) index.walked(walked);
+								return el;
+							}
 						}
 					}
 					n = Node.following(n, root);
 				}
+				if (index != null) index.walked(walked);
 				return null;
 			case _:
 		}
@@ -1573,7 +1592,7 @@ class Nodes {
 					if (n.nodeType == Node.ELEMENT_NODE) {
 						var el:Element = cast n;
 						var cls = CssReads.className(el);
-						if (cls != null && CssReads.hasClass(el, cls, clsWant)) out.push(el);
+						if (cls != null && hasClass(el, cls, clsWant)) out.push(el);
 					}
 					n = Node.following(n, root);
 				}

@@ -89,6 +89,8 @@ class Document extends Node {
 	var idMulti:Null<Map<String, Array<Element>>> = null;
 	var winNameSingle:Null<Map<String, Element>> = null;
 	var winNameMulti:Null<Map<String, Array<Element>>> = null;
+	// (the elements by the value of an attribute selectors ask for, made by what asks: AttrIndex.of)
+	var attrIndex:Null<AttrIndex> = null;
 	// the inert document its templates' contents live in (one made for that: itself)
 	var inert:Null<Document> = null;
 	var isInert = false;

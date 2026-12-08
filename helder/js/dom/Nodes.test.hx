@@ -13,6 +13,43 @@ function initDom() {
 }
 
 function tests() {
+	describe("querySelector by an attribute's value", () -> {
+		test("the first in tree order, as the tree and the attribute change", () -> {
+			initDom();
+			var res:String = Eval.script("
+				(function() {
+					var ul = document.createElement('ul');
+					document.documentElement.appendChild(ul);
+					ul.innerHTML = Array.from({length: 1500}, (_, i) => '<li data-key=\"' + i + '\">' + i + '</li>').join('');
+					var at = k => document.querySelector('[data-key=\"' + k + '\"]');
+					for (var i = 1490; i < 1500; i++) if (at(i).textContent != i) return 'find ' + i;
+					if (at('none') !== null) return 'none';
+					var last = at(1499);
+					last.remove();
+					if (at(1499) !== null) return 'removed';
+					for (i = 0; i < 10; i++) at('none');
+					ul.prepend(last);
+					if (at(1499) !== last) return 'back';
+					for (i = 0; i < 10; i++) at('none');
+					at(3).setAttribute('data-key', 'x');
+					if (at(3) !== null || at('x').textContent != '3') return 'changed';
+					for (i = 0; i < 10; i++) at('none');
+					last.setAttribute('data-key', '7');
+					if (at(7) !== last) return 'first';
+					for (i = 0; i < 10; i++) at('none');
+					ul.append(last);
+					if (at(7).textContent != '7' || at(7) === last) return 'moved';
+					for (i = 0; i < 10; i++) at('none');
+					if (document.querySelector('p[data-key=\"7\"]') !== null) return 'tag';
+					if (last.querySelector('[data-key=\"7\"]') !== null) return 'itself';
+					ul.remove();
+					return at(7) === null ? 'ok' : 'gone';
+				})()
+			");
+			equals(res, "ok");
+		});
+	});
+
 	describe("Zero-boxing DOM bridges (JS/DOM)", () -> {
 		test("el.style wrapper identity, hot inline style fast paths, and external attribute invalidation", () -> {
 			initDom();

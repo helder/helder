@@ -649,6 +649,7 @@ class Node extends EventTarget {
 				adoptInto(n, document);
 				link(n, parent, child);
 				if (document.idSingle != null) document.indexInserted(parent, n);
+				if (document.attrIndex != null) document.attrIndex.inserted(n);
 				if (document.observer != null) document.observer.inserted(parent, n);
 				n = next;
 			}
@@ -661,6 +662,7 @@ class Node extends EventTarget {
 			if (document.ranges.length > 0) Range.inserted(parent, child, 1);
 			link(node, parent, child);
 			if (document.idSingle != null) document.indexInserted(parent, node);
+			if (document.attrIndex != null) document.attrIndex.inserted(node);
 			if (document.observer != null) document.observer.inserted(parent, node);
 			if (added != null) record("childList", parent, null, null, null, added, [], prev, child);
 		}
@@ -798,6 +800,7 @@ class Node extends EventTarget {
 		var d = parent.doc;
 		d.version++;
 		if (d.idSingle != null) d.indexRemoved(parent, node);
+		if (d.attrIndex != null) d.attrIndex.removed();
 		if (d.observer != null) d.observer.removed(parent, node, prev, next);
 		if (shadows != null) shadows.removed(node, parent);
 		// (custom elements: each removed element disconnected, where it was connected)
@@ -930,6 +933,7 @@ class Node extends EventTarget {
 			if (wasIn && !nowIn) d.indexRemoved(d, node)
 			else if (!wasIn && nowIn) d.indexInserted(parent, node);
 		}
+		if (d.attrIndex != null) d.attrIndex.inserted(node);
 		if (d.observer != null) d.observer.inserted(parent, node);
 		if (record != null) record("childList", parent, null, null, null, [node], [], newPrev, child);
 		d.version++;

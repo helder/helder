@@ -1129,6 +1129,7 @@ class Element extends Node {
 			} else if (attr.localName == "is" && value != null && (nodeFlags & Node.FLAG_HOOKED) == 0) {
 				markFlags(Node.FLAG_HOOKED);
 			}
+			if (d.attrIndex != null) d.attrIndex.changed(attr.localName);
 		}
 		d.version++;
 		if (Node.record != null) Node.record("attributes", this, attr.localName, attr.namespaceURI, old, [], [], null, null);
