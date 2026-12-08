@@ -90,6 +90,9 @@ class Slots {
 		if (thrown) throw error;
 		return r;
 	}
+
+	// (a frame's slots when no code runs: nothing here, where they are the shadow stack's again)
+	public static inline function clear(from:Int, n:Int):Void {}
 }
 #else
 import haxe.ds.Vector;
@@ -108,8 +111,17 @@ class Slots {
 
 	public static function with(top:Int, n:Int, f:() -> Dynamic):Dynamic {
 		if (top + n > MAX) Lib.error("RangeError", "Maximum call stack size exceeded");
+		var was = end;
 		end = MAX;
-		return f();
+		var r:Dynamic = try f() catch (e:Dynamic) {
+			end = was;
+			throw e;
+		}
+		end = was;
+		return r;
 	}
+
+	public static function clear(from:Int, n:Int):Void
+		for (i in from...from + n) refs[i] = null;
 }
 #end

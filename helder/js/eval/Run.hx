@@ -416,6 +416,7 @@ class Run {
 		// (no frame keeps what the code that ended used)
 		for (i in 0...highDepth) {
 			var fr = frames[i];
+			if (fr.c != null) Slots.clear(fr.base, size(fr.c.code));
 			fr.fn = null;
 			fr.c = null;
 			fr.self = null;

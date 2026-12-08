@@ -179,7 +179,8 @@ class BuildCommand {
 		TestCommand.mkdirs(Path.directory(exe));
 		var words = e.args().concat(switch mode {
 			// (-D helder.release: what only development has left out)
-			case Release: ["-dce", "full", "-D", "helder.release"].concat(AssetStep.define(exe));
+			// (fixups as chains: a table of every pointer less, 160 KB of the browser's; an Intel Mac's oldest macOS may not read them)
+			case Release: ["-dce", "full", "-D", "helder.release"].concat(e.target == "macos-arm64" ? ["-D", "hxmc.fixup-chains"] : []).concat(AssetStep.define(exe));
 			case Dev: ["-D", "hxmc.dev", "-D", "disable-hxb-cache"];
 		}).concat(extra ?? []);
 		words = words.concat(["--custom-target", 'hxmc=$exe']);

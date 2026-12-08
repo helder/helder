@@ -3,6 +3,7 @@
 -D helder.worker
 # an uncaught exception's stack, in the crash reports (native symbols: build with HXMC_SYMBOLS=1)
 -D hxmc.stacks
-# size: constant loops not unrolled when typed, callees inlined up to 12 instructions (24 in a loop; hxmc's 16 and 48)
+# size: constant loops not unrolled when typed, callees inlined up to 8 instructions (24 in a loop; the runtime's only in
+# one; hxmc's 16, 48 and 3), of 24 nodes at most (hxmc's 40): 200 KB less than 12,24, Speedometer no slower
 -D loop-unroll-max-cost=0
--D hxmc.inline=12,24
+-D hxmc.inline=8,24,0,24

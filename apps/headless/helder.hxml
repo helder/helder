@@ -3,5 +3,5 @@
 -D helder.worker
 # (size: apps/browser/helder.hxml)
 -D loop-unroll-max-cost=0
--D hxmc.inline=12,24
+-D hxmc.inline=8,24,0,24
 -w -WInlineOptimizedField
