@@ -40,6 +40,10 @@
 
     "@hxmc/darwin-x64": ["@hxmc/darwin-x64@0.1.0-nightly.20261208.206487e", "", { "os": "darwin", "cpu": "x64" }, "sha512-2yhA61jfzBC3ThzPWtrKIzro2ABvwxnZWQ3PuII6PXEB1h6m023yqLQyLn0x+rHbA/vjcBW55Lfwv0QjhElYYg=="],
 
+    "@hxmc/linux-arm64": ["@hxmc/linux-arm64@0.1.0-nightly.20261208.206487e", "", { "os": "linux", "cpu": "arm64" }, "sha512-U+kRS8xJUgRIykmLs/II14rX2+a1Jpa8jgF3bmkAucNpFQFtx9I6ykTojIX2nHQqBQGYMjy/sBLaDfmaEUP/dg=="],
+
+    "@hxmc/linux-x64": ["@hxmc/linux-x64@0.1.0-nightly.20261208.206487e", "", { "os": "linux", "cpu": "x64" }, "sha512-EP7cOZY5gKwuM5AACvGbJ35ZRhiSLupJJOaJZspH08oxeUrBhx71j1EH2pmZJzzDFiedeYkLD1fNb9x1Nnm6XA=="],
+
     "@hxmc/source": ["@hxmc/source@0.1.0-nightly.20261208.206487e", "", { "peerDependencies": { "@hxmc/cli": "0.1.0-nightly.20261208.206487e" }, "bin": { "hxmc-rebuild": "hxmc/bootstrap/hxmc-rebuild" } }, "sha512-DoHtfgK21m5yZr+tG6UWXH5uVQfynWtFolLEajRX7P47Td1Rs/SN1LUsOxm3Twj5dx9+fHA8cukLRb7DIOMuGg=="],
 
     "@hxmc/win32-arm64": ["@hxmc/win32-arm64@0.1.0-nightly.20261208.206487e", "", { "os": "win32", "cpu": "arm64" }, "sha512-OWMUrbIg6Seva4wE2qDYdt6YWbEbxeYx2qz+SKQAtPK1wyL5QytMKiOv686oW29pBhcFkHnp/LeMpPfHoCG8kA=="],
