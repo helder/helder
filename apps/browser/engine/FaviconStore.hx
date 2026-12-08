@@ -19,7 +19,7 @@ class FaviconStore {
 
 	static var store:Null<Storage> = null;
 	static final cache = new Map<String, String>(); // host -> data:image/... URI ("" = checked, unavailable)
-	static final inFlight = new Map<String, Bool>();
+	static final inFlight = new Map<String, String>(); // host -> the page's own icon, asked for meanwhile ("": none)
 	static final triedUrls = new Map<String, Bool>();
 	static final listeners:Array<String->Void> = [];
 
@@ -91,9 +91,12 @@ class FaviconStore {
 		if (existing != null && explicit == "") return;
 		if (explicit != "" && triedUrls.exists(h + "|" + explicit)) return;
 		if (explicit == "" && cache.exists(h)) return;
-		if (inFlight.exists(h)) return;
+		if (inFlight.exists(h)) {
+			if (explicit != "") inFlight.set(h, explicit);
+			return;
+		}
 
-		inFlight.set(h, true);
+		inFlight.set(h, "");
 		if (explicit != "") triedUrls.set(h + "|" + explicit, true);
 
 		Async.launch(_ -> {
@@ -127,7 +130,9 @@ class FaviconStore {
 			} catch (_:Dynamic) {
 				if (!cache.exists(h)) cache.set(h, "");
 			}
+			var next = inFlight.get(h);
 			inFlight.remove(h);
+			if (next != "") request(h, next);
 		});
 	}
 

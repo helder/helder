@@ -68,7 +68,7 @@ function readRssMb(pid) {
 // ---- Local deterministic HTTP fixture server ----
 
 function startServer() {
-	const { htmlRoutes, pngRoutes } = createFixtureRoutes();
+	const { htmlRoutes, pngRoutes, svgRoutes } = createFixtureRoutes();
 	return new Promise(resolve => {
 		server = http.createServer((req, res) => {
 			const urlPath = (req.url || "/").split("?")[0];
@@ -78,6 +78,12 @@ function startServer() {
 			} else if (pngRoutes.has(urlPath)) {
 				res.writeHead(200, { "Content-Type": "image/png" });
 				res.end(pngRoutes.get(urlPath));
+			} else if (svgRoutes.has(urlPath)) {
+				// (late: the page is laid out before it is there)
+				setTimeout(() => {
+					res.writeHead(200, { "Content-Type": "image/svg+xml" });
+					res.end(svgRoutes.get(urlPath));
+				}, 150);
 			} else {
 				res.writeHead(404, { "Content-Type": "text/plain" });
 				res.end("Not found");
@@ -230,6 +236,7 @@ function spawnContentProbe(initialUrl, label) {
 	const frames = [];
 	let loadDoneCount = 0;
 	let loadErrors = 0;
+	let icon = "";
 	let devtoolsPort = 0;
 	let devtoolsTarget = "";
 
@@ -265,6 +272,7 @@ function spawnContentProbe(initialUrl, label) {
 			} else if (msg.t === "state" && msg.loading === false) {
 				loadDoneCount++;
 				loadErrors = msg.errs ?? 0;
+				icon = msg.icon ?? "";
 			}
 		}
 	});
@@ -279,7 +287,7 @@ function spawnContentProbe(initialUrl, label) {
 		}
 		const loadMs = Math.round(performance.now() - t0);
 		assert(loadDoneCount > prevDone, `Navigation to ${url} did not finish within ${timeoutMs}ms`);
-		return { loadMs, errors: loadErrors };
+		return { loadMs, errors: loadErrors, icon };
 	}
 
 	async function waitDevtools(timeoutMs = 5000) {
@@ -530,6 +538,15 @@ async function runGoldenSiteGate(baseUrl) {
 	}
 
 	try {
+		// ---- An SVG file in an <img>, the page's own icon ----
+		{
+			const nav = await probe.navigate(`${baseUrl}/images`);
+			assert(nav.icon.endsWith("/light.png"), `[Images] icon of the light scheme expected, got "${nav.icon}"`);
+			await sleep(400);
+			const px = sampleCssPixel(await probe.screenshot(), 50, 20, 2.0);
+			assert(rgbClose(px, [255, 0, 0], 16), `[Images] SVG image not drawn: got rgba(${px.join(",")})`);
+		}
+
 		// ---- Site 1: Marketing / Landing Page ----
 		{
 			const nav = await probe.navigate(`${baseUrl}/golden/marketing`);

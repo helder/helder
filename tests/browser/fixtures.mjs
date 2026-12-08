@@ -735,7 +735,11 @@ export function createFixtureRoutes() {
 		["/golden/spa", buildSpaHtml()],
 		["/golden/docs", buildDocsHtml()],
 		["/golden/media", buildMediaHtml()],
-		["/golden/forms", buildFormsHtml()]
+		["/golden/forms", buildFormsHtml()],
+		["/images", `<!doctype html><title>Images</title>
+<link rel="icon" href="/dark.png" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/light.png" media="(prefers-color-scheme: light)">
+<body style="margin:0"><img src="/red.svg" width="100" height="40" style="display:block">`]
 	]);
 
 	// Known solid/patterned PNGs for deterministic pixel assertions
@@ -748,5 +752,9 @@ export function createFixtureRoutes() {
 		["/golden/assets/card-3.png", makePng(256, 160, (x, y) => [210, 140 + (x & 31), 45 + (y & 31), 255])]
 	]);
 
-	return { htmlRoutes, pngRoutes };
+	const svgRoutes = new Map([
+		["/red.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><rect width="100" height="40" fill="#ff0000"/></svg>`]
+	]);
+
+	return { htmlRoutes, pngRoutes, svgRoutes };
 }

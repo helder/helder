@@ -1170,6 +1170,8 @@ class ContentProcess {
 					else if (tt == "apple-touch-icon" || tt == "apple-touch-icon-precomposed") isApple = true;
 				}
 				if (!isIcon && !isApple) continue;
+				var media = el.getAttribute("media");
+				if (media != null && !helder.engine.css.CssMedia.text(media).matches(helder.js.dom.Frames.context(doc))) continue;
 				var score = isIcon ? 50 : 20;
 				var type = el.getAttribute("type");
 				var lowType = type != null ? type.toLowerCase() : "";
@@ -1489,9 +1491,10 @@ class ContentProcess {
 		ps.findQuery = "";
 		ps.findIndex = -1;
 		seedCookies(ps);
-		var title = parsed.title;
-		var iconUrl = extractIconUrl(parsed, url);
+		// (what was parsed is in the page's document now)
 		parsed = null;
+		var title = ps.page.document.title;
+		var iconUrl = extractIconUrl(ps.page.document, url);
 		ps.currentTitle = title != null && title != "" ? title : (pageUrl == "about:blank" ? "New Tab" : pageUrl);
 		ps.currentIcon = iconUrl;
 		ps.hasDocument = true;
@@ -2014,7 +2017,9 @@ class ContentProcess {
 	function getCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<Bytes> {
 		if (Resources.inlined(url)) return null;
 		if (ps.resources.has(url)) return ps.resources.peek(url);
-		if (ps.inflight.exists(url) || ps.resources.loading(url)) return null;
+		var isSvg = url.split("#")[0].split("?")[0].toLowerCase().endsWith(".svg");
+		// (an image the preloader asked for first is waited for: nothing else shows it once there)
+		if (ps.inflight.exists(url) || !isSvg && ps.resources.loading(url)) return null;
 		ps.inflight.set(url, true);
 		var t:Task<Void> = null;
 		t = Async.launch(_ -> {
@@ -2022,7 +2027,6 @@ class ContentProcess {
 			ps.inflight.remove(url);
 			if (t != null) ps.pendingImages.remove(t);
 			if (gen == ps.loadGen && b != null) {
-				var isSvg = url.split("#")[0].split("?")[0].toLowerCase().endsWith(".svg");
 				if (isSvg) {
 					@:privateAccess ps.page.view.svgLoaded(url);
 					Mount.relayout(ps.page);
