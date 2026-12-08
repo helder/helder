@@ -380,9 +380,12 @@ class BoxTree {
 	public static inline function nodeOf(b:Box):Null<Node>
 		return b.flags & Box.MADE != 0 ? null : cast b.source;
 
+	static final BUTTONS = ["button" => true, "submit" => true, "reset" => true];
+
 	// (what layout and paint need of its element, on the box: its lang, an HTML table part's spans, the body,
 	// an svg element)
 	static function facts(b:Box, el:Element, s:BoxStyle) {
+		if (el.namespaceURI == XHTML && (el.localName == "button" || el.localName == "input" && BUTTONS.exists((el.getAttribute("type") ?? "").toLowerCase()))) b.flags |= Box.BUTTON;
 		var lang = el.getAttribute("lang") ?? el.getAttributeNS(XML, "lang");
 		if (lang != null) b.lang = lang;
 		var part = s.part;

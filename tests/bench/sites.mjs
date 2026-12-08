@@ -295,7 +295,9 @@ async function run(engine, name, url) {
 			if (p && p.exitCode === null) await new Promise(ok => p.on("exit", ok));
 		};
 		// (--eval=script: run before the interactions)
-		if (opt("eval", "")) await part("eval", () => e.cdp.evaluate(opt("eval", "")));
+		// (--eval=@file: the expression in it, past a shell's quoting)
+		const expr = opt("eval", "");
+		if (expr) await part("eval", () => e.cdp.evaluate(expr[0] === "@" ? fs.readFileSync(expr.slice(1), "utf8") : expr));
 		await during("hover", () => hover(e));
 		await during("scroll", () => scroll(e, 4, 120, 100));
 		await during("fast", () => scroll(e, 3, 40, 100));

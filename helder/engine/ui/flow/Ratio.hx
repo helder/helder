@@ -29,11 +29,16 @@ class Ratio {
 		return border(box) ? Math.max(0, (h + bpy) * r - bpx) : h * r;
 	}
 
+	// An image whose file hasn't come (a 1 by 1 placeholder without pixels): no natural size, no ratio yet.
+	public static inline function unsized(b:helder.core.Bitmap):Bool
+		return b.pixels.length == 0 && b.width == 1 && b.height == 1;
+
 	static function natural(box:Box):Float {
 		// (size containment: none, Contain 2 §3.1)
 		if (box.kind != BlockReplaced && box.kind != InlineReplaced || box.image == null && box.svg == null && box.content == null || sizeContained(box)) return Math.NaN;
 		if (box.content != null) return box.content.width > 0 && box.content.height > 0 ? box.content.width / box.content.height : Math.NaN;
 		if (box.image == null) return box.svg.ratio;
+		if (unsized(box.image)) return Math.NaN;
 		var w = box.image.width, h = box.image.height;
 		return w > 0 && h > 0 ? w / h : Math.NaN;
 	}

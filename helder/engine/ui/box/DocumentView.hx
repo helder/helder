@@ -1434,7 +1434,8 @@ class DocumentView {
 			if (motion != null) {
 				// (the style shown: a transition's, else the cascade's)
 				var shownStyle = motion.shown(el);
-				if (shownStyle != null || now != old) {
+				// (the same style, one with an animation: not started yet, a shape's in an <svg>)
+				if (shownStyle != null || now != old || now.css == null || now.css.keyword(AnimationName) != "none") {
 					if (shownStyle != null) old = shownStyle;
 					now = motion.restyled(el, old, now);
 					// (a layer of its own while its opacity or transform moves, none once it rests: the order made again)
@@ -2121,6 +2122,7 @@ class DocumentView {
 		var was = loaded.get(abs);
 		if (was == null || !ImageDecodes.pending(was)) return;
 		loaded.set(abs, b);
+		var sized = b == null || b.width != was.width || b.height != was.height, moved = false;
 		if (tree != null && tree.root != null) {
 			var stack = [tree.root];
 			while (stack.length > 0) {
@@ -2134,6 +2136,11 @@ class DocumentView {
 							if (el.namespaceURI == "http://www.w3.org/1999/xhtml" && el.localName == "video") k.flags |= Box.EMBEDDED_DOCUMENT;
 						}
 					}
+					// (another size than its placeholder's: laid out again)
+					if (sized) {
+						stale(k);
+						moved = true;
+					}
 					// (where it is: what the layer's tiles hold elsewhere kept)
 					damaged(k);
 				}
@@ -2144,8 +2151,10 @@ class DocumentView {
 				}
 			}
 		}
+		// (laid out at the next layout: many come at once)
+		if (moved) relayout = true;
 		spans.fresh = true;
-		if (onChange != null) onChange(true);
+		if (onChange != null) onChange(!moved);
 	}
 
 	// (an SVG image fetched asynchronously: drop its null cache entry and attach to any <img> boxes showing it)

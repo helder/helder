@@ -693,13 +693,12 @@ enum abstract ControlPlatform(Int) to Int {
 				+ ':host(:focus-visible) .ua-thumb, :host(:focus) .ua-thumb { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n';
 
 			case Button:
-				':host { display: inline-flex; align-items: center; justify-content: center; width: auto; padding: ${m.buttonPadV}px ${m.buttonPadH}px; border: 1px solid ${p.border}; border-radius: ${m.buttonRadius}px; background-color: ${p.surfaceAlt}; color: ${p.text}; font-family: ${m.fontFamily}; font-size: ${m.fontSize}px; line-height: 1.2; box-sizing: border-box; vertical-align: middle; cursor: default; user-select: none; white-space: nowrap; }\n'
+				':host { display: inline-block; text-align: center; font-weight: 400; font-style: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; width: auto; padding: ${m.buttonPadV}px ${m.buttonPadH}px; border: 1px solid ${p.border}; border-radius: ${m.buttonRadius}px; background-color: ${p.surfaceAlt}; color: ${p.text}; font-family: ${m.fontFamily}; font-size: ${m.fontSize}px; line-height: 1.2; box-sizing: border-box; cursor: default; user-select: none; }\n'
 				+ ':host(:hover) { background-color: ${p.surfaceHover}; }\n'
 				+ ':host(:active) { background-color: ${p.surfaceActive}; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
 				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
-				+ '.ua-root { display: inline-flex; align-items: center; justify-content: center; }\n'
-				+ '.ua-label { display: inline-block; }\n';
+				+ '.ua-root, .ua-label { display: inline; white-space: pre; }\n';
 
 			case Color:
 				':host { display: inline-block; width: ${m.colorWidth}px; height: ${m.colorHeight}px; padding: 3px; border: 1px solid ${p.border}; border-radius: ${m.colorRadius}px; background-color: ${p.surfaceAlt}; box-sizing: border-box; vertical-align: middle; cursor: default; }\n'

@@ -101,6 +101,8 @@ class Box {
 	// as will-change: a stacking context throughout): its paint order's LAYER patched in place each tick,
 	// DocumentView.composite, the order not made again)
 	public static inline var COMPOSITED = 131072;
+	// (an HTML button's: as wide as its content in a block's flow, its content in the middle of its height, HTML §15.5.2)
+	public static inline var BUTTON = 262144;
 
 	public inline function markerPseudo():Bool
 		return pseudo == "marker" || pseudo == "before::marker" || pseudo == "after::marker";

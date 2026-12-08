@@ -696,6 +696,19 @@ class BlockFlow implements FormattingContext {
 		box.bottomNegative = bottomNeg;
 		if (box.style.part == BoxStyle.CELL) space.cellContentHeight = content + bpy;
 		frags.resize(frag, w + bpx, h + bpy);
+		// (align-content, Align 3 §5.1: its content, floats too, down in what is left of its height; a button's in its middle)
+		if (fr == null && h > content && contentAligned(box)) {
+			var a = box.style.alignContent, middle = box.flags & Box.BUTTON != 0 && a == "normal";
+			var dy = (h - content) * (middle || a == "center" || a == "safe center" || a == "space-around" || a == "space-evenly" ? 0.5 : a == "end" || a == "flex-end" || a == "safe end" ? 1 : 0);
+			if (dy > 0) {
+				var k = frags.first(frag);
+				while (k >= 0) {
+					frags.moveTo(k, frags.x(k), frags.y(k) + dy);
+					k = frags.next(k);
+				}
+				if (!Math.isNaN(baseline)) baseline += dy;
+			}
+		}
 		if (!clone && (resume != null || broken)) frags.setRange(frag, resume != null ? Box.NO_START : 0, broken ? Box.NO_END : 0);
 		// (layout containment: no baseline for its parent, Contain 2 §3.2)
 		if (!contain.has(Layout)) {
@@ -731,6 +744,10 @@ class BlockFlow implements FormattingContext {
 		lastPctH = pctBase;
 		return frag;
 	}
+
+	// (a block container whose content is aligned in it: a formatting context of its own)
+	static inline function contentAligned(box:Box):Bool
+		return (box.kind == Block || box.kind == InlineBlock) && !box.anonymous && box.style.part != BoxStyle.CELL && (box.flags & Box.BUTTON != 0 || box.style.alignContent != "normal");
 
 	static function bpxOf(b:Box, cb:Float):Float {
 		var m = b.style.model();
@@ -1197,7 +1214,7 @@ class BlockFlow implements FormattingContext {
 		if (box.parent == null || box.kind != Block) return true;
 		var inner = box.parent.style.inner;
 		// (layout and paint containment: an independent formatting context, Contain 2 §3.2, §3.4)
-		return scrollContainer(s) && !viewportOverflow(box) || s.inner == BoxStyle.FLOW_ROOT || s.multicol || box.floating || box.absolute || s.containment.has(Layout)
+		return contentAligned(box) || scrollContainer(s) && !viewportOverflow(box) || s.inner == BoxStyle.FLOW_ROOT || s.multicol || box.floating || box.absolute || s.containment.has(Layout)
 			|| s.containment.has(Paint) || box.parent.kind == Container && (inner == BoxStyle.FLEX || inner == BoxStyle.GRID);
 	}
 
@@ -1314,7 +1331,7 @@ class BlockFlow implements FormattingContext {
 			return Math.max(0, space.fixedWidth - bpx);
 		}
 		var spec = size(s.width, cb, s.borderBox, bpx);
-		if (Math.isNaN(spec) && s.contentSized) spec = sizing(box, space, cb, ml, mr, bpx, () -> intrinsic(box, space));
+		if (Math.isNaN(spec) && (s.contentSized || button(box))) spec = sizing(box, space, cb, ml, mr, bpx, () -> intrinsic(box, space));
 		// (an auto width through an aspect-ratio from a height that is definite)
 		if (Math.isNaN(spec) && !Math.isNaN(height)) spec = Ratio.width(box, clampHeight(s, space.height, bpy, height), bpx, bpy);
 		// (a table's caption is laid out as a block in its table's width)
@@ -1338,10 +1355,18 @@ class BlockFlow implements FormattingContext {
 		return Math.max(0, w);
 	}
 
+	// (a button in a block's flow: an auto width is its content's, HTML §15.5.2; a flex or grid item's is its container's)
+	static function button(box:Box):Bool {
+		if (box.flags & Box.BUTTON == 0 || box.absolute || box.floating || !box.blockLevel || !Lens.isAuto(box.style.model().width)) return false;
+		var p = box.parent;
+		return p == null || p.kind != Container || p.style.inner != BoxStyle.FLEX && p.style.inner != BoxStyle.GRID;
+	}
+
 	// (width's min-content, max-content or fit-content, Sizing 3 §3.2: its content width from its intrinsic sizes, the
 	// room its margins leave the fit's; NaN: none of them)
 	public static function sizing(box:Box, space:Space, cb:Float, ml:Float, mr:Float, bpx:Float, intrinsic:() -> Void):Float {
 		var k = box.style.rare.widthKeyword;
+		if (k != "min-content" && k != "max-content" && button(box)) k = "fit-content";
 		if (k != "min-content" && k != "max-content" && k != "fit-content") return Math.NaN;
 		intrinsic();
 		var room = cb - (Math.isNaN(ml) ? 0 : ml) - (Math.isNaN(mr) ? 0 : mr);
@@ -1440,7 +1465,7 @@ class BlockFlow implements FormattingContext {
 
 	public static function replacedSize(box:Box, cbw:Float, cbh:Float, bpx:Float, bpy:Float):{w:Float, h:Float} {
 		var s = box.style.model();
-		var iw = box.image == null ? 0.0 : box.image.width, ih = box.image == null ? 0.0 : box.image.height;
+		var none = box.image == null || Ratio.unsized(box.image), iw = none ? 0.0 : box.image.width, ih = none ? 0.0 : box.image.height;
 		if (box.content != null) {
 			iw = Math.isNaN(box.content.width) ? 0.0 : box.content.width;
 			ih = Math.isNaN(box.content.height) ? 0.0 : box.content.height;
