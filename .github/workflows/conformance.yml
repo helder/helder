@@ -1,11 +1,11 @@
-# helder.io/conformance: WPT and test262 run on a push to dom, at most once a
-# day (a schedule would run main's), their counts kept on the conformance
-# branch (latest.json, history.json), the site deployed from them.
+# helder.io/conformance: WPT and test262 run on a push to main, at most once a
+# day, their counts kept on the conformance branch (latest.json, history.json),
+# the site deployed from them.
 name: Conformance
 
 on:
   push:
-    branches: [dom]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
