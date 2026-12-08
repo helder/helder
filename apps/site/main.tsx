@@ -37,7 +37,7 @@ const body = (
         runs on macOS, Windows and Linux.
       </p>
       <p>
-        <a href={repo + '/releases'}>Download the alpha</a>
+        <a href={repo + '/releases/tag/alpha'}>Download the alpha</a>
       </p>
       <div class={styles.shots}>
         <Shot name="wikipedia" alt="Helder showing a Wikipedia article" />
