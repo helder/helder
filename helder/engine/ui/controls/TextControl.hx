@@ -205,6 +205,28 @@ class TextControl extends ReplacedContent {
 		return boxes.length > 0 ? boxes[0].style.text.colour : 0xFF000000;
 	}
 
+	// (what a line shorter than its box leaves before it: its text-align's)
+	function slack(room:Float):Float {
+		var page = Page.of(element.ownerDocument), boxes = page == null ? [] : page.view.boxesOf(element);
+		if (boxes.length == 0) return 0;
+		var t = boxes[0].style.text;
+		return switch t.align {
+			case Center: room / 2;
+			case Right: room;
+			case End: boxes[0].style.rtl ? 0 : room;
+			case Start: boxes[0].style.rtl ? room : 0;
+			case _: 0;
+		}
+	}
+
+	// (a placeholder's colour: its ::placeholder's, at its opacity (none: a label floats over it); half the text's where
+	// no rule gives it one)
+	function hint(colour:Int):Int {
+		var page = Page.of(element.ownerDocument), styles = page == null ? null : page.view.styles, s = styles == null ? null : styles.pseudo(element, "placeholder");
+		var own = s == null || s.text.colour == colour ? (colour & 0xFFFFFF) | (colour >>> 25 << 24) : s.text.colour;
+		return s == null ? own : (own & 0xFFFFFF) | (Math.round((own >>> 24) * s.opacity) << 24);
+	}
+
 	public function paint(painter:Painter, x:Float, y:Float, w:Float, h:Float) {
 		at[0] = x;
 		at[1] = y;
@@ -229,7 +251,7 @@ class TextControl extends ReplacedContent {
 			var cx = p.caret(edit.caret + composition.length).x;
 			if (cx - scroll > w - 2) scroll = cx - w + 2;
 			if (cx - scroll < 0) scroll = cx;
-			if (p.width - scroll < w) scroll = Math.max(0, p.width - w);
+			if (p.width - scroll < w) scroll = p.width > w ? p.width - w : -slack(w - p.width);
 		} else scroll = 0;
 		c.pushClip(x, y, w, h, 0);
 		var ox = x - scroll;
@@ -238,7 +260,7 @@ class TextControl extends ReplacedContent {
 			for (r in p.selection(edit.start, edit.end)) c.rect(ox + r.x, ty + r.y, r.width, p.caret(edit.start).height, 0, selColor, 0, 0);
 		}
 		var colour = colour();
-		c.text(p, ox, ty, edit.multiline ? w : p.width, Left, empty ? (colour & 0xFFFFFF) | 0x80000000 : colour);
+		c.text(p, ox, ty, edit.multiline ? w : p.width, Left, empty ? hint(colour) : colour);
 		// (the composition underlined)
 		if (composition != "") for (r in p.selection(edit.start, edit.start + composition.length))
 			c.rect(ox + r.x, ty + r.y + p.baseline + 2, r.width, 1, 0, colour, 0, 0);
