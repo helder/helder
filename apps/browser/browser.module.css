@@ -401,7 +401,7 @@
 
 .side {
 	display: flex;
-	gap: 2px;
+	gap: 6px;
 	margin-left: 0;
 	flex: none;
 	align-items: center;
