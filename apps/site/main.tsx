@@ -7,24 +7,6 @@ const files = repo + '/releases/download/alpha/Helder-Browser-'
 const title = 'Helder'
 const about = 'Helder is a modular browser engine.'
 
-function Graphic(props: {
-  name: string
-  width: number
-  height: number
-  class?: string
-}) {
-  return (
-    <img
-      class={props.class}
-      data-focus={props.name}
-      src={props.name + '.webp'}
-      alt=""
-      width={props.width}
-      height={props.height}
-    />
-  )
-}
-
 function Download(props: {os: string; name: string; file: string}) {
   return (
     <a class={styles.pill} data-os={props.os} href={files + props.file}>
@@ -48,9 +30,8 @@ const head = (
 const body = (
   <main class={styles.page}>
     <header class={styles.hero}>
-      <Graphic name="sun" width={1600} height={1400} class={styles.sun} />
       <img class={styles.logo} src="logo.svg" alt="Helder" />
-      <div class={styles.intro}>
+      <div>
         <h1>A modular browser engine</h1>
         <div class={styles.download}>
           <Download os="mac" name="macOS" file="macos-universal.zip" />
@@ -70,13 +51,7 @@ const body = (
         </p>
       </div>
     </header>
-    <section class={styles.browser}>
-      <Graphic
-        name="horizon"
-        width={2600}
-        height={1000}
-        class={styles.horizon}
-      />
+    <section class={styles.browser} data-scene="browser">
       <div class={styles.window}>
         <img
           src="wikipedia.webp"
@@ -89,10 +64,7 @@ const body = (
         <i />
       </div>
     </section>
-    <div class={styles.art}>
-      <Graphic name="e" width={1300} height={1100} />
-    </div>
-    <section class={styles.text}>
+    <section class={styles.build} data-scene="build">
       <h2>
         Helder Build
         <span>Native apps in TypeScript</span>
@@ -103,10 +75,7 @@ const body = (
       </p>
       <code>npm install helder@next</code>
     </section>
-    <div class={styles.art + ' ' + styles.right}>
-      <Graphic name="d" width={1300} height={1100} />
-    </div>
-    <section class={styles.text}>
+    <section class={styles.headless} data-scene="headless">
       <h2>
         Helder Headless
         <span>Web pages to images and PDF</span>
@@ -114,9 +83,9 @@ const body = (
       <p>A native binary for Node and Bun. Works with Puppeteer and Playwright.</p>
       <code>npm install @helder.build/headless</code>
     </section>
-    <footer class={styles.footer}>
-      <img class={styles.logo} src="logo.svg" alt="Helder" />
+    <footer class={styles.footer} data-scene="end">
       <a href={repo}>GitHub</a>
+      <img class={styles.logo} src="logo.svg" alt="Helder" />
     </footer>
     <script src="focus.js"></script>
   </main>

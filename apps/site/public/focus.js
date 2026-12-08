@@ -1,50 +1,25 @@
-// The graphics drawn live, their images kept for browsers without WebGL. A
-// shape's edge is blurred by how far it is from the point in focus, which
-// drifts, and follows the pointer.
-const shapes = {
-  sun: {
-    blur: 120,
-    at: [2300, 700],
-    range: [1180, 1820],
-    edge: 'length(p - vec2(1050., 700.)) - 550.',
-    color: 'sky((p - vec2(1050., 700.)) / 1100.)'
-  },
-  horizon: {
-    blur: 90,
-    at: [1300, 2400],
-    range: [1780, 2360],
-    edge: 'length(p - vec2(1300., 1530.)) - 1400.',
-    color: 'sky((p - vec2(1300., 774.)) / 1288.)'
-  },
-  e: {
-    blur: 80,
-    at: [2200, 550],
-    range: [1264, 2148],
-    edge: 'max(length(p - vec2(400., 1025.)) - 820., join(-oval(p - vec2(400., 1025.), vec2(382., 428.)), 892. - p.y))',
-    color: 'vec3(.09, .07, .114)'
-  },
-  d: {
-    blur: 80,
-    at: [650, 2000],
-    range: [1318, 1978],
-    edge: 'max(join(length(p - vec2(630., 741.)) - 659., 925. - p.x), 313. - length(p - vec2(620., 741.)))',
-    color: 'vec3(1., .31, .078)'
-  }
-}
-
+// One circle behind the whole page, drawn as it scrolls: the sun, at night the
+// horizon, then all there is, until the hole of the d lets the sky back in.
+// Without WebGL the sections keep their own images and colours.
 const vertex = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }'
 
-const fragment = shape => `
+const fragment = `
 precision highp float;
-uniform vec2 size, offset, focus, range;
-uniform vec3 ground;
-uniform float unit, blur, time;
+uniform vec2 size;
+uniform vec3 sun, letter, hole;
+uniform float ratio, night, full, haze, time;
 
-vec3 sky(vec2 q) {
-  float angle = .26 + .35 * sin(time * .23);
-  float t = dot(q, vec2(sin(angle), cos(angle))) + .5;
-  vec3 low = mix(vec3(1., .184, .42), vec3(1., .31, .078), smoothstep(0., .45, t));
-  return mix(low, vec3(1., .69, .18), smoothstep(.45, 1., t));
+const vec3 lilac = vec3(.945, .918, 1.);
+const vec3 dusk = vec3(.42, .16, .40);
+const vec3 ink = vec3(.09, .07, .114);
+const vec3 pink = vec3(1., .184, .42);
+const vec3 orange = vec3(1., .31, .078);
+const vec3 amber = vec3(1., .69, .18);
+
+// how much of a point an edge at that distance covers, blurred so far
+float cover(float edge, float blur) {
+  float x = edge / (blur + .5 / ratio) * .707;
+  return .5 - .5 * sign(x) * sqrt(1. - exp(-1.273 * x * x));
 }
 
 float oval(vec2 p, vec2 r) {
@@ -52,36 +27,69 @@ float oval(vec2 p, vec2 r) {
   return k * (k - 1.) / max(length(p / (r * r)), 1e-5);
 }
 
-// two shapes as one, their corner as soft as the blur
-float haze;
-float join(float a, float b) {
-  float k = haze * 2. + 1.;
+// two shapes as one, their corner as soft as k
+float join(float a, float b, float k) {
   float h = max(k - abs(a - b), 0.) / k;
   return min(a, b) - h * h * k * .25;
 }
 
+float meet(float a, float b, float k) {
+  return -join(-a, -b, k);
+}
+
+// the logo's e, its radius 1
+float e(vec2 p, float blur) {
+  float k = blur * 2.5 + .02;
+  float inner = oval(p, vec2(.466, .522));
+  float eye = meet(inner, p.y + .162, k);
+  float mouth = meet(.202 - p.y, min(inner, (p.y - .202 - .857 * (p.x - .294)) / 1.317), .02);
+  return meet(meet(length(p) - 1., -eye, .02), -mouth, .09);
+}
+
 void main() {
-  vec2 p = (vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) - offset) * unit;
-  float far = clamp((length(p - focus) - range.x) / (range.y - range.x), 0., 1.);
-  haze = blur * pow(far, 1.8);
-  float x = (${shape.edge}) / (haze + unit * .5) * .707;
-  float cover = .5 - .5 * sign(x) * sqrt(1. - exp(-1.273 * x * x));
+  vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / ratio;
+  vec3 color = mix(mix(lilac, dusk, smoothstep(0., .5, night)), ink, smoothstep(.4, 1., night));
+
+  // sharp to the right, and as the horizon to its sides
+  vec2 q = (p - sun.xy) / sun.z;
+  float far = mix(smoothstep(.45, -1., q.x), .55 + .25 * sin(time * .4), night);
+  float angle = mix(.26 + .3 * sin(time * .23), .12 * sin(time * .2), night);
+  float t = mix(
+    dot(q, vec2(sin(angle), cos(angle))) * .5 + .5,
+    (p.y - sun.y + sun.z) / (size.y / ratio) * .85 + q.x * sin(angle),
+    night
+  );
+  vec3 sky = mix(mix(pink, orange, smoothstep(0., .45, t)), amber, smoothstep(.45, 1., t));
+  sky = mix(sky, orange, full);
+  color = mix(color, sky, cover(length(p - sun.xy) - sun.z, haze * far + haze * .02));
+
+  q = (p - letter.xy) / letter.z;
+  far = smoothstep(.5 + .25 * sin(time * .4), -1.1, q.x);
+  float blur = haze * .6 * far;
+  color = mix(color, ink, cover(e(q, blur / letter.z) * letter.z, blur));
+
+  q = (p - hole.xy) / hole.z;
+  far = smoothstep(.5 + .25 * sin(time * .4), -1.1, q.y);
+  color = mix(color, lilac, cover(length(p - hole.xy) - hole.z, haze * .7 * far));
+
   float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5;
-  gl_FragColor = vec4(mix(ground, ${shape.color}, cover) + grain / 160., 1.);
+  gl_FragColor = vec4(color + grain / 160., 1.);
 }`
 
-const still = matchMedia('(prefers-reduced-motion: reduce)')
+const mix = (a, b, t) => a + (b - a) * t
+const ease = (from, to, x) => {
+  const t = Math.min(Math.max((x - from) / (to - from), 0), 1)
+  return t * t * (3 - 2 * t)
+}
 
-function start(img) {
-  const shape = shapes[img.dataset.focus]
-  const panel = img.parentNode
+function start(page) {
   const canvas = document.createElement('canvas')
   const gl = canvas.getContext('webgl', {antialias: false, alpha: false})
   if (!gl) return
   const program = gl.createProgram()
   for (const [type, source] of [
     [gl.VERTEX_SHADER, vertex],
-    [gl.FRAGMENT_SHADER, fragment(shape)]
+    [gl.FRAGMENT_SHADER, fragment]
   ]) {
     const shader = gl.createShader(type)
     gl.shaderSource(shader, source)
@@ -93,106 +101,93 @@ function start(img) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return
   gl.useProgram(program)
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(
-    gl.ARRAY_BUFFER,
-    new Float32Array([-1, -1, 3, -1, -1, 3]),
-    gl.STATIC_DRAW
-  )
+  const corners = new Float32Array([-1, -1, 3, -1, -1, 3])
+  gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW)
   gl.enableVertexAttribArray(0)
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-  const at = name => gl.getUniformLocation(program, name)
-  const ground = getComputedStyle(panel).backgroundColor.match(/[\d.]+/g)
-  gl.uniform3f(at('ground'), ...ground.slice(0, 3).map(c => c / 255))
-  const [size, offset, focus, range, unit, blur, time] =
-    'size offset focus range unit blur time'.split(' ').map(at)
+  const at = {}
+  for (const name of 'size sun letter hole ratio night full haze time'.split(' '))
+    at[name] = gl.getUniformLocation(program, name)
 
-  // where the image is, so the shape lies where CSS put it
-  let box
-  function measure() {
-    const ratio = Math.min(devicePixelRatio, 2)
-    const width = +img.getAttribute('width')
-    const height = +img.getAttribute('height')
-    const scale = Math.max(img.offsetWidth / width, img.offsetHeight / height)
-    const top = getComputedStyle(img).objectPosition.endsWith(' 0%')
-    canvas.width = panel.clientWidth * ratio
-    canvas.height = panel.clientHeight * ratio
-    gl.viewport(0, 0, canvas.width, canvas.height)
-    box = {
-      ratio,
-      scale,
-      x: img.offsetLeft + (img.offsetWidth - width * scale) / 2,
-      y: img.offsetTop + (top ? 0 : (img.offsetHeight - height * scale) / 2)
-    }
-  }
-
-  let pointer = [...shape.at]
-  let spot = pointer
-  let pull = 0
-  let over = false
+  const scenes = {}
+  for (const el of document.querySelectorAll('[data-scene]'))
+    scenes[el.dataset.scene] = el
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+  const top = name => scenes[name].getBoundingClientRect().top
   let began = 0
-  let last = 0
   let frame = 0
-  const mix = (a, b, t) => a + (b - a) * t
 
   function draw(now) {
     frame = 0
     began ||= now
-    const step = 1 - Math.exp(-Math.min(now - last, 50) / 260)
-    last = now
-    pull = mix(pull, over ? 1 : 0, step * 0.6)
-    spot = spot.map((v, i) => mix(v, pointer[i], step))
-    const s = still.matches ? 0 : (now - began) / 1000
-    const opening = still.matches ? 0 : Math.exp(-s * 1.7)
-    const drift = Math.sin(s * 0.45) * 190
-    gl.uniform2f(size, canvas.width, canvas.height)
-    gl.uniform2f(offset, box.x * box.ratio, box.y * box.ratio)
-    gl.uniform2f(
-      focus,
-      mix(shape.at[0] + Math.sin(s * 0.31) * 260, spot[0], pull),
-      mix(shape.at[1] + Math.sin(s * 0.37) * 260, spot[1], pull)
-    )
-    gl.uniform2f(
-      range,
-      mix(shape.range[0] + drift, 120, pull) - opening * 1600,
-      mix(shape.range[1] + drift, 1100, pull) - opening * 1600
-    )
-    gl.uniform1f(unit, 1 / (box.scale * box.ratio))
-    gl.uniform1f(blur, shape.blur * (1 + opening))
-    gl.uniform1f(time, s)
+    const w = canvas.clientWidth
+    const h = canvas.clientHeight
+    const ratio = Math.min(devicePixelRatio, 2)
+    if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+      canvas.width = Math.round(w * ratio)
+      canvas.height = Math.round(h * ratio)
+      gl.viewport(0, 0, canvas.width, canvas.height)
+    }
+    const phone = w <= 720
+    const time = still.matches ? 0 : (now - began) / 1000
+    const opening = still.matches ? 0 : Math.exp(-time * 1.8)
+    const small = Math.min(w, h)
+
+    const set = ease(0.4, 1.25, 1 - top('browser') / h)
+    const full = ease(0, 0.75, 1 - top('build') / h)
+    const wide = Math.max(w, h) * 0.95
+    // (its radius and its highest point)
+    let radius = phone ? w * 0.4 : h * 0.41
+    let high = (phone ? h * 0.3 : h * 0.5) - radius
+    // (on a phone it leaves with the text, which it would be behind)
+    if (phone) high -= Math.min(h - top('browser'), h)
+    let x = phone ? w * 0.8 : w - h * 0.36
+    radius = Math.exp(mix(Math.log(radius), Math.log(wide), set))
+    high = mix(high, h * 0.2, set)
+    x = mix(x, w / 2, set)
+    radius = mix(radius, wide * 3, full)
+    high = mix(high, -wide * 0.35, full)
+
+    const art = name => {
+      const rect = scenes[name].getBoundingClientRect()
+      return phone
+        ? [w * 0.66, rect.top + w * 0.5, w * 0.38]
+        : [w * 0.74, rect.top + rect.height / 2, Math.min(h * 0.36, w * 0.22)]
+    }
+    const hole = art('headless')
+    const open = ease(0.1, 0.9, (h - top('end')) / scenes.end.offsetHeight)
+    hole[0] += phone ? 0 : w * 0.03
+    hole[2] *= phone ? 0.85 : 0.75
+    hole[0] = mix(hole[0], w / 2, open)
+    hole[1] = mix(hole[1], h / 2, open)
+    hole[2] = mix(hole[2], Math.hypot(w, h) * 0.9, open ** 1.5)
+
+    gl.uniform2f(at.size, canvas.width, canvas.height)
+    gl.uniform3f(at.sun, x, high + radius, radius)
+    gl.uniform3f(at.letter, ...art('build'))
+    gl.uniform3f(at.hole, ...hole)
+    gl.uniform1f(at.ratio, ratio)
+    gl.uniform1f(at.night, ease(0.8, 1.3, 1 - top('browser') / h))
+    gl.uniform1f(at.full, full)
+    gl.uniform1f(at.haze, small * 0.13 * (1 + opening * 1.5))
+    gl.uniform1f(at.time, time)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    if (seen && !still.matches) frame = requestAnimationFrame(draw)
+    if (!still.matches) wake()
   }
 
-  let seen = false
   function wake() {
-    if (seen && box && !frame) frame = requestAnimationFrame(draw)
+    frame ||= requestAnimationFrame(draw)
   }
 
-  panel.addEventListener('pointermove', event => {
-    if (event.pointerType !== 'mouse' || still.matches) return
-    const rect = panel.getBoundingClientRect()
-    pointer = [
-      (event.clientX - rect.left - box.x) / box.scale,
-      (event.clientY - rect.top - box.y) / box.scale
-    ]
-    if (pull < 0.02) spot = pointer
-    over = true
-  })
-  panel.addEventListener('pointerleave', () => (over = false))
+  addEventListener('scroll', wake, {passive: true})
+  addEventListener('resize', wake)
   canvas.addEventListener('webglcontextlost', () => {
     canvas.remove()
-    img.style.visibility = ''
+    delete page.dataset.live
   })
-  img.style.visibility = 'hidden'
-  img.after(canvas)
-  new ResizeObserver(() => {
-    measure()
-    wake()
-  }).observe(panel)
-  new IntersectionObserver(([entry]) => {
-    seen = entry.isIntersecting
-    wake()
-  }).observe(panel)
+  page.dataset.live = ''
+  page.prepend(canvas)
+  wake()
 }
 
-for (const img of document.querySelectorAll('[data-focus]')) start(img)
+start(document.querySelector('main'))
