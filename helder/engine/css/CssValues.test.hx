@@ -28,10 +28,14 @@ function tests() {
 			equals(text("grid-template-columns", "[a] 1fr repeat(2, 10px)"), "[a] 1fr repeat(2, 10px)");
 			equals(text("width", "var(--w, 10px)"), "var(--w, 10px)");
 			equals(text("width", "inherit"), "inherit");
+			equals(text("font", "16px menu"), "16px menu");
+			equals(text("font-family", "a, initial b, serif"), "a, initial b, serif");
+			equals(text("background-image", "linear-gradient(in oklab, oklab(0 0 0), red)"), "linear-gradient(oklab(0 0 0), red)");
+			equals(text("background-image", "conic-gradient(in hsl shorter hue at center, red, blue)"), "conic-gradient(in hsl, red, blue)");
 		});
 		test("rejects", () -> {
 			for (c in [["width", "-1px"], ["counter-reset", "none 1"], ["color", "rgb(1, 2%, 3)"], ["width", "1px 2px"], ["font-weight", "sign(10%)"], ["margin", "auto inherit"],
-				["width", "calc(1px+2px)"], ["no-such-property", "1px"], ["width", ""]])
+				["width", "calc(1px+2px)"], ["font-family", "a, initial"], ["font", "16px inherit"], ["no-such-property", "1px"], ["width", ""]])
 				equals(CssValues.parse(c[0], c[1]), null, c.join(": "));
 		});
 		test("computes", () -> {

@@ -167,6 +167,16 @@ function tests() {
 			});
 		});
 
+		test("a keyframe's inherit is its parent's, and past a missing one's end", () -> {
+			shown("<div style='width: 200px'><div id=x style='width: 40px'></div></div>", "var a = x.animate({width: ['inherit', '0px']}, 1000); a.pause(); a.currentTime = 250", page -> {
+				pass(page, 0.1);
+				equals(value(page, "width"), "150px");
+				Eval.run("a.cancel(); a = x.animate([{width: '60px'}], {duration: 1000, fill: 'both', easing: 'cubic-bezier(0, 2, 1, 2)'}); a.pause(); a.currentTime = 500");
+				pass(page, 0.1);
+				equals(Std.parseFloat(value(page, "width")) > 70, true);
+			});
+		});
+
 		test("animation-composition: added to the style under it", () -> {
 			shown("<style>@keyframes w { from, to { width: 100px } } #x { width: 50px; animation: w 1s; animation-composition: add }</style><div id=x></div>", "", page -> {
 				pass(page, 0.2);

@@ -3544,8 +3544,7 @@ class Animations {
 			}
 			var decls = CssSheet.attribute(cssBuf.toString());
 			if (decls.length == 0) continue;
-			var j = 0;
-			var computedStyle = styles.cascaded([for (d in decls) CssStyles.candidate(d, Author, false, CssStyles.UNLAYERED, 0, j++)], base, null, false, false, el);
+			var computedStyle = styles.keyframe(decls, el, base);
 			var effComp = kf.composite == "auto" ? ef.composite : kf.composite;
 			var seen = new Map<Int, Bool>();
 			for (d in decls) {
@@ -3588,66 +3587,13 @@ class Animations {
 				return item.value;
 			}
 
-			var first = list[0], last = list[list.length - 1];
-			var fromOff:Float, toOff:Float;
-			var fromVal:Array<CssTerm>, toVal:Array<CssTerm>;
-			var eas = CssEasing.LINEAR;
-
-			if (progress < first.offset) {
-				if (first.offset > 0.0) {
-					fromOff = 0.0;
-					fromVal = underlying;
-					toOff = first.offset;
-					toVal = composedVal(first);
-				} else if (list.length >= 2) {
-					fromOff = list[0].offset;
-					fromVal = composedVal(list[0]);
-					toOff = list[1].offset;
-					toVal = composedVal(list[1]);
-					eas = list[0].easing;
-				} else {
-					values.set(id, composedVal(first));
-					continue;
-				}
-			} else if (progress > last.offset) {
-				if (last.offset < 1.0) {
-					fromOff = last.offset;
-					fromVal = composedVal(last);
-					toOff = 1.0;
-					toVal = underlying;
-					eas = last.easing;
-				} else if (list.length >= 2) {
-					fromOff = list[list.length - 2].offset;
-					fromVal = composedVal(list[list.length - 2]);
-					toOff = last.offset;
-					toVal = composedVal(last);
-					eas = list[list.length - 2].easing;
-				} else {
-					values.set(id, composedVal(last));
-					continue;
-				}
-			} else {
-				var k = 0;
-				while (k < list.length - 1 && list[k + 1].offset <= progress) k++;
-				if (list[k].offset == progress) {
-					values.set(id, composedVal(list[k]));
-					continue;
-				}
-				fromOff = list[k].offset;
-				fromVal = composedVal(list[k]);
-				eas = list[k].easing;
-				if (k + 1 < list.length) {
-					toOff = list[k + 1].offset;
-					toVal = composedVal(list[k + 1]);
-				} else {
-					values.set(id, fromVal);
-					continue;
-				}
-			}
-
-			var span = toOff - fromOff;
-			var local = span <= 0.0 ? 1.0 : (progress - fromOff) / span;
-			var eased = eas.at(local);
+			// (the keyframes around it, the underlying value where there is none at 0 or 1; past the ends, the first or last two)
+			var k = 0;
+			while (k < list.length && list[k].offset < 1 && (list[k].offset <= progress || list[k].offset == 0)) k++;
+			var from = k == 0 ? null : list[k - 1], to = k == list.length ? null : list[k];
+			var fromVal = from == null ? underlying : composedVal(from), toVal = to == null ? underlying : composedVal(to);
+			var start = from == null ? 0.0 : from.offset, span = (to == null ? 1.0 : to.offset) - start;
+			var eased = (from == null ? CssEasing.LINEAR : from.easing).at((progress - start) / span);
 			var interp = if (p == Opacity) {
 				switch [fromVal, toVal] {
 					case [[Number(u, _)], [Number(v, _)]]: [Number(u + (v - u) * eased, false)];

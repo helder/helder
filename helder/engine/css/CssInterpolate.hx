@@ -199,7 +199,7 @@ class CssInterpolate {
 		return Color({space: legacy ? "rgb" : "oklab", c: out, alpha: clamped});
 	}
 
-	static final LEGACY = ["rgb", "hsl", "hwb"];
+	public static final LEGACY = ["rgb", "hsl", "hwb"];
 
 	// (a system colour as a light page's: CssColors.system)
 	static function system(c:CssColorValue):CssColorValue {

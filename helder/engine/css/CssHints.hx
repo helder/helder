@@ -241,6 +241,7 @@ class CssHints {
 				add("width", nonzero(el.getAttribute("width")));
 				add("height", length(el.getAttribute("height")));
 				add("border-spacing", length(el.getAttribute("cellspacing")));
+				add("border-color", color(el.getAttribute("bordercolor")));
 				var border = el.getAttribute("border");
 				if (border != null) {
 					var w = pixels(border) ?? 1;
@@ -267,7 +268,8 @@ class CssHints {
 			case "col" | "colgroup":
 				add("width", length(el.getAttribute("width")));
 			// (a canvas's width and height are its natural size alone, BoxTree's)
-			case "img" | "object" | "embed" | "iframe" | "video":
+			case "img" | "object" | "embed" | "iframe" | "video" | "marquee" | "input"
+				if (name != "input" || Css.lower(el.getAttribute("type") ?? "") == "image"):
 				var w = length(el.getAttribute("width")), height = length(el.getAttribute("height"));
 				add("width", w);
 				add("height", height);
@@ -277,13 +279,11 @@ class CssHints {
 				var h = length(el.getAttribute("hspace")), v = length(el.getAttribute("vspace"));
 				if (h != null) css.add('margin-left: $h; margin-right: $h;');
 				if (v != null) css.add('margin-top: $v; margin-bottom: $v;');
+				if (name == "marquee") add("background-color", color(el.getAttribute("bgcolor")));
 				if (name == "img" || name == "object") {
 					var b = pixels(el.getAttribute("border") ?? "");
 					if (b != null) css.add('border-width: ${b}px; border-style: solid;');
 				}
-			case "input" if (Css.lower(el.getAttribute("type") ?? "") == "image"):
-				add("width", length(el.getAttribute("width")));
-				add("height", length(el.getAttribute("height")));
 			case "hr":
 				add("width", length(el.getAttribute("width")));
 				var c = color(el.getAttribute("color"));

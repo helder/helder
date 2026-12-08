@@ -1392,10 +1392,7 @@ class CssStyles extends CssComputing {
 			fixed = [for (c in a.out) if (c.d.important) c];
 		}
 		for (stop in stops) {
-			var j = 0;
-			// (one with a CSS-wide keyword or a font size: in el's own cascade, what those roll back to and are relative to)
-			var s = of != null && Lambda.exists(stop.declarations, cascades) ? workOut(of, {more: stop.declarations})
-				: cascaded([for (d in stop.declarations) candidate(d, Author, false, UNLAYERED, 0, j++)], base, null, false, false, el);
+			var s = keyframe(stop.declarations, el, base);
 			var easing:Null<CssEasing> = null, composite:Null<String> = null, ids:Array<Int> = [];
 			for (d in stop.declarations) {
 				if (d.id < -1) continue;
@@ -1415,6 +1412,14 @@ class CssStyles extends CssComputing {
 			}
 		}
 		return out;
+	}
+
+	// A keyframe's declarations computed over el's own style (one with a CSS-wide keyword or a font size: in el's own
+	// cascade, what those roll back to and are relative to).
+	public function keyframe(declarations:Array<CssDeclared>, el:Element, base:CssStyle):CssStyle {
+		var of = Lambda.exists(declarations, cascades) ? originOf(base, el) : null, j = 0;
+		return of != null ? workOut(of, {more: declarations})
+			: cascaded([for (d in declarations) candidate(d, Author, false, UNLAYERED, 0, j++)], base, null, false, false, el);
 	}
 
 	static function cascades(d:CssDeclared):Bool

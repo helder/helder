@@ -2894,6 +2894,13 @@ private class HeadlessLayout {
 
 	static final OPPOSITE = helder.core.Embed.map(["top" => "bottom", "bottom" => "top", "left" => "right", "right" => "left"]);
 
+	static function lineHeight(style:helder.engine.css.CssStyle):String {
+		var v = style.text("line-height");
+		if (v == "" || v == "normal" || StringTools.endsWith(v, "px") || StringTools.endsWith(v, "%")) return v;
+		var times = Std.parseFloat(v), size = parsePxVal(style.text("font-size"));
+		return Math.isNaN(times) ? v : fmtPx(times * (Math.isNaN(size) ? 16.0 : size));
+	}
+
 	static function computed(el:Element, property:String, pseudo:Null<String>):String {
 		var doc = el.ownerDocument;
 		if (doc == null || !el.isConnected) return "";
@@ -2927,18 +2934,8 @@ private class HeadlessLayout {
 			if (v == "" || v == "auto") return resolveSystemColor(style.text("color"));
 			return resolveSystemColor(v);
 		}
-		if (prop == "line-height") {
-			var v = style.text(prop);
-			if (v != "" && v != "normal" && !StringTools.endsWith(v, "px") && !StringTools.endsWith(v, "%")) {
-				var mult = Std.parseFloat(v);
-				if (!Math.isNaN(mult)) {
-					var fs = parsePxVal(style.text("font-size"));
-					if (Math.isNaN(fs)) fs = 16.0;
-					return fmtPx(mult * fs);
-				}
-			}
-			return v;
-		}
+		if (prop == "line-height") return lineHeight(style);
+		if (prop == "font") return StringTools.replace(style.text(prop), ' / ${style.text("line-height")} ', ' / ${lineHeight(style)} ');
 		if (pName != null && (pName == "before" || pName == "after") && (prop == "width" || prop == "height")) {
 			var v = style.text(prop);
 			var pct = parsePctVal(v);

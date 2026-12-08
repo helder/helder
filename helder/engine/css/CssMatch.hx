@@ -247,6 +247,13 @@ class CssMatch {
 				// the animation's other values came first)
 				var names = ctx.contains("<counter-style-name>") || ctx.contains("<keyframes-name>");
 				return w != null && !WIDE.contains(Css.lower(w)) && (names ? Css.lower(w) != "none" : !excluded.exists(Css.lower(w))) && k(i + 1, [Ident(w)]);
+			// (its identifiers to the last: one alone no CSS-wide keyword or generic family, any among others)
+			case "font-family-name" if (ident(i) != null):
+				var j = i;
+				while (ident(j) != null) j++;
+				var w = Css.lower(ident(i));
+				if (j == i + 1 && (WIDE.contains(w) || CssCanonical.GENERIC.contains(w))) return false;
+				return k(j, [for (n in i...j) Ident(ident(n))]);
 			case "dashed-ident":
 				var w = ident(i);
 				return w != null && StringTools.startsWith(w, "--") && k(i + 1, [Ident(w)]);
