@@ -566,11 +566,19 @@ class ComputedBoxStyle extends BoxStyle {
 	override public function clipPath():Array<CssTerm>
 		return terms("clip-path");
 
+	var maskRead = false;
+	var maskParts:Null<helder.engine.ui.box.ClipMasks.MaskParts> = null;
+
 	override public function masks():Null<helder.engine.ui.box.ClipMasks.MaskParts> {
-		if (!shaped || imageless(terms("mask-image"))) return null;
+		if (!shaped) return null;
+		// (read once: asked of each masked box in view, each paint)
+		if (maskRead) return maskParts;
+		maskRead = true;
+		maskParts = null;
+		if (imageless(terms("mask-image"))) return null;
 		inline function list(p:String)
 			return BackgroundParts.split(terms(p));
-		return new helder.engine.ui.box.ClipMasks.MaskParts(new BackgroundParts(list("mask-image"), list("mask-clip"), list("mask-origin"), list("mask-size"),
+		return maskParts = new helder.engine.ui.box.ClipMasks.MaskParts(new BackgroundParts(list("mask-image"), list("mask-clip"), list("mask-origin"), list("mask-size"),
 			list("mask-repeat"), list("mask-position-x"), list("mask-position-y"), [[Keyword("scroll")]]), list("mask-composite"), list("mask-mode"));
 	}
 

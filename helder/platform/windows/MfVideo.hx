@@ -142,6 +142,7 @@ class MfVideo implements VideoDecoder {
 			case Av1: MfId.AV1_0;
 			case _: return true;
 		}
+		if (shaded(device)) return false;
 		return Arena.scopedValue(a -> {
 			var v:Ptr<Ptr> = a.alloc(8), ok:Ptr<Int32> = a.alloc(4);
 			if (IUnknown.QueryInterface(device, MfId.ID3D11VideoDevice, v) < 0) return false;
@@ -151,6 +152,23 @@ class MfVideo implements VideoDecoder {
 			hr >= 0 && ok.value != 0;
 		});
 	}
+
+	// (NVIDIA's GPUs before the second Maxwell say they decode HEVC and do in shaders, the same cores that draw: a 2.5K
+	// frame 30 ms of a GT 710's. Those have no conservative rasterization: D3D11_FEATURE_D3D11_OPTIONS2's fourth)
+	static function shaded(device:Ptr):Bool
+		return Arena.scopedValue(a -> {
+			var out:Ptr<Ptr> = a.alloc(8), desc = a.alloc(512), o:Ptr<Int32> = a.alloc(32);
+			if (IUnknown.QueryInterface(device, MfId.IDXGIDevice, out) < 0) return false;
+			var dxgi = out.value, hr = VideoAdapter.GetAdapter(dxgi, out);
+			Com.release(dxgi);
+			if (hr < 0) return false;
+			var adapter = out.value;
+			hr = VideoAdapter.GetDesc(adapter, desc);
+			Com.release(adapter);
+			if (hr < 0 || Mem.getI32(desc, 256) != 0x10DE) return false;
+			LibC.memset(o, 0, 32);
+			VideoAdapter.CheckFeatureSupport(device, 14, o, 32) < 0 || o[3] == 0;
+		});
 
 	static function aware(t:Ptr):Bool
 		return Arena.scopedValue(a -> {

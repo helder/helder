@@ -1677,6 +1677,10 @@ class Frames {
 		if (!Math.isFinite(x) || !Math.isFinite(y)) return null;
 		var v = context();
 		if (x < 0 || y < 0 || x >= v.width || y >= v.height) return null;
+		if (doc.host != null) {
+			doc.host.flush();
+			return doc.host.caretAt(x, y);
+		}
 		if (headless == null) return null;
 		return headless.caretAt(doc, x, y);
 	}
@@ -1929,6 +1933,10 @@ class Frames {
 	static function rangeRectsOf(r:Range):Array<Array<Float>> {
 		var doc = r.startContainer.nodeType == Node.DOCUMENT_NODE ? (cast r.startContainer : Document) : r.startContainer.ownerDocument;
 		if (doc == null || doc != Dom.document) return [];
+		if (doc.host != null) {
+			doc.host.flush();
+			return doc.host.rangeRects(r);
+		}
 		if (headless == null) return [];
 		var raw = headless.rangeRects(r);
 		if (raw.length == 0) return [];
@@ -2009,6 +2017,10 @@ class Frames {
 
 	static function rangeBoundingRect(r:Range):Dynamic {
 		var doc = r.startContainer.nodeType == Node.DOCUMENT_NODE ? (cast r.startContainer : Document) : r.startContainer.ownerDocument;
+		if (doc != null && doc == Dom.document && doc.host != null) {
+			var b = unionRects(rangeRectsOf(r));
+			return makeDomRect(b[0], b[1], b[2], b[3]);
+		}
 		if (doc == null || doc != Dom.document || headless == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
 		var raw = headless.rangeRects(r);
 		var len = raw.length;

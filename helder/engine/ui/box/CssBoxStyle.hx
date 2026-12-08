@@ -27,6 +27,8 @@ class CssBoxStyle extends ComputedBoxStyle {
 	@:allow(helder.engine.ui.box)
 	function reset(css:CssStyle, anonymous = false) {
 		resetBoxStyle(anonymous);
+		maskRead = false;
+		maskParts = null;
 		BoxStyle.colours = BoxStyle.anyColour;
 		computed = css;
 	}
@@ -34,6 +36,8 @@ class CssBoxStyle extends ComputedBoxStyle {
 	@:allow(helder.engine.ui.box)
 	function clear() {
 		resetBoxStyle(false);
+		maskRead = false;
+		maskParts = null;
 		computed = null;
 	}
 

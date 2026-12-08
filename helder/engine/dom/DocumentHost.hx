@@ -17,6 +17,10 @@ interface DocumentHost {
 	// a scroll container's, or any box's (el null: the viewport's): its padding box's width and height, its content's
 	// extent, its offsets now, whether it scrolls (1; null: not rendered)
 	function scrollArea(el:Null<Element>):Null<Array<Float>>;
+	// what a range covers, in the viewport (its text's rectangles a line each, the boxes of an element selected whole)
+	function rangeRects(range:Range):Array<Array<Float>>;
+	// the text position at a point of the viewport (null: none near)
+	function caretAt(x:Float, y:Float):Null<{node:Node, offset:Int, rect:Array<Float>}>;
 	// it scrolled to x, y, within its extent (smooth: glided); its scroll event at the next frame
 	function scrollTo(el:Null<Element>, x:Float, y:Float, smooth:Bool):Void;
 	// an element's computed value of a property, as CSS writes it (null: not styled)

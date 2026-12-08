@@ -275,6 +275,59 @@ class PageHost implements DocumentHost {
 		@:privateAccess page.scriptScroll(b, a[4], a[5], x, y, a[2] - a[0], a[3] - a[1], smooth);
 	}
 
+	public function rangeRects(range:helder.engine.dom.Range):Array<Array<Float>> {
+		var sn = range.startContainer, so = range.startOffset, en = range.endContainer, eo = range.endOffset;
+		// (one node selected whole)
+		if (sn == en && sn.nodeType != Node.TEXT_NODE && eo == so + 1) {
+			var c = sn.childNodes.item(so);
+			if (c != null && c.nodeType == Node.ELEMENT_NODE) return rects(c);
+		}
+		// (a boundary among children: the text from there on, the text before there)
+		var from = sn.nodeType == Node.TEXT_NODE ? sn : textAfter(sn.childNodes.item(so) ?? beyond(sn)), to = en.nodeType == Node.TEXT_NODE ? en : textBefore(en, eo);
+		if (from == null || to == null) return [];
+		var a = sn.nodeType == Node.TEXT_NODE ? so : 0, b = en.nodeType == Node.TEXT_NODE ? eo : (cast to : helder.engine.dom.CharacterData).data.length;
+		if (from == to && a == b) {
+			var c = page.view.caret(from, a);
+			return c == null ? [] : [[c.x - page.scrollX, c.y - page.scrollY, 0, c.height]];
+		}
+		return [for (r in page.view.selection({node: from, offset: a}, {node: to, offset: b})) [r.x - page.scrollX, r.y - page.scrollY, r.width, r.height]];
+	}
+
+	// (the node after n and what is in it)
+	static function beyond(n:Null<Node>):Null<Node> {
+		while (n != null && n.nextSibling == null) n = n.parentNode;
+		return n == null ? null : n.nextSibling;
+	}
+
+	static function textAfter(n:Null<Node>):Null<Node> {
+		while (n != null) {
+			if (n.nodeType == Node.TEXT_NODE) return n;
+			n = n.firstChild ?? beyond(n);
+		}
+		return null;
+	}
+
+	static function textBefore(n:Node, offset:Int):Null<Node> {
+		var c:Null<Node> = offset > 0 ? n.childNodes.item(offset - 1) : null;
+		// (nothing before it inside: before n)
+		if (c == null) c = before(n);
+		while (c != null) {
+			if (c.nodeType == Node.TEXT_NODE) return c;
+			c = c.lastChild ?? before(c);
+		}
+		return null;
+	}
+
+	static function before(n:Null<Node>):Null<Node> {
+		while (n != null && n.previousSibling == null) n = n.parentNode;
+		return n == null ? null : n.previousSibling;
+	}
+
+	public function caretAt(x:Float, y:Float):Null<{node:Node, offset:Int, rect:Array<Float>}> {
+		var p = page.view.position(x + page.scrollX, y + page.scrollY), c = p == null ? null : page.view.caret(p.node, p.offset);
+		return p == null ? null : {node: p.node, offset: p.offset, rect: c == null ? [x, y, 0, 0] : [c.x - page.scrollX, c.y - page.scrollY, 0, c.height]};
+	}
+
 	public function computed(el:helder.engine.dom.Element, property:String):Null<String> {
 		// (its box's style: what shows, a transition's values in it; else the cascade's)
 		var s:Null<helder.engine.ui.box.BoxStyle> = null;

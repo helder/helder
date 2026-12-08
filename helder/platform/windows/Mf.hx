@@ -78,6 +78,7 @@ class Mf {
 // (the GUIDs the decoders use, as the headers write them)
 @:hxmc.unsafe(gc)
 class MfId {
+	public static final IDXGIDevice = Com.guid(0x54ec77fa, 0x1377, 0x44e6, [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c]);
 	public static final ID3D11VideoDevice = Com.guid(0x10ec4d5b, 0x975a, 0x4689, [0xb9, 0xe4, 0xd0, 0xaa, 0xc3, 0x0f, 0xe3, 0x33]);
 	// (D3D11_DECODER_PROFILE_HEVC_VLD_MAIN and MAIN10, VP9_VLD_PROFILE0 and 10BIT_PROFILE2, AV1_VLD_PROFILE0)
 	public static final HEVC_MAIN = Com.guid(0x5b11d51b, 0x2f4c, 0x4452, [0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0]);
@@ -173,6 +174,15 @@ class IMFDXGIDeviceManager {
 @:hxmc.unsafe(gc)
 class ID3D10Multithread {
 	@:slot(5) static function SetMultithreadProtected(self:Ptr, on:Int):Int;
+}
+
+// (IDXGIAdapter's, of IDXGIDevice: DXGI_ADAPTER_DESC, its VendorId after 128 characters; ID3D11Device's)
+@:build(helder.platform.windows.Com.build())
+@:hxmc.unsafe(gc)
+class VideoAdapter {
+	@:slot(7) static function GetAdapter(device:Ptr, adapter:Ptr<Ptr>):Int;
+	@:slot(8) static function GetDesc(adapter:Ptr, desc:Ptr):Int;
+	@:slot(33) static function CheckFeatureSupport(device:Ptr, feature:Int, data:Ptr, size:Int):Int;
 }
 
 @:build(helder.platform.windows.Com.build())
