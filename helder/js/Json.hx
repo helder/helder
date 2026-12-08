@@ -55,6 +55,8 @@ class Json {
 	var s:String;
 	var i = 0;
 	final recent:Array<Shape> = [];
+	// (the values read of the objects not yet ended)
+	final open:Array<Dynamic> = [];
 
 	function new(s:String) this.s = s;
 
@@ -64,7 +66,9 @@ class Json {
 		return error("SyntaxError", i >= s.length ? "Unexpected end of JSON input" : "Unexpected token '" + s.charAt(i) + "', \"" + (s.length > 30 ? s.substr(0, 30) + "\"... " : s + "\" ") + "is not valid JSON");
 	}
 
-	function space() while (i < s.length) {
+	inline function space() if (i < s.length && StringTools.fastCodeAt(s, i) <= 32) spaces();
+
+	function spaces() while (i < s.length) {
 		var c = StringTools.fastCodeAt(s, i);
 		if (c == 32 || c == 9 || c == 10 || c == 13) i++; else break;
 	}
@@ -117,28 +121,27 @@ class Json {
 			i++;
 			return new JsObject(Builtins.ObjectProto);
 		}
-		var keys:Array<String> = [], values:Array<Dynamic> = [];
-		var guess:Shape = null, known = 0;
+		// (keys: null while they are guess's)
+		var keys:Array<String> = null, base = open.length, n = 0;
+		var guess:Shape = null;
 		while (true) {
 			space();
 			if (code(i) != "\"".code) fail();
-			var n = keys.length;
-			var k:String = null;
-			if (n == 0) {
-				for (r in recent) if (r.size() > 0 && read(r.keys[0])) {
-					guess = r;
-					k = r.keys[0];
-					break;
-				}
+			if (n == 0) for (r in recent) if (read(r.keys[0])) {
+				guess = r;
+				break;
 			}
-			else if (guess != null && known == n && n < guess.size() && read(guess.keys[n])) k = guess.keys[n];
-			if (k != null) known++; else k = string();
-			keys.push(k);
+			if (keys != null) keys.push(string());
+			else if (guess == null || n > 0 && !(n < guess.size() && read(guess.keys[n]))) {
+				keys = guess == null ? [] : guess.keys.slice(0, n);
+				keys.push(string());
+			}
+			n++;
 			space();
 			if (code(i) != ":".code) fail();
 			i++;
 			space();
-			values.push(value());
+			open.push(value());
 			space();
 			var d = code(i++);
 			if (d == "}".code) break;
@@ -147,25 +150,30 @@ class Json {
 				fail();
 			}
 		}
+		if (keys == null && (n < guess.size() || reads != null)) keys = guess.keys.slice(0, n);
 		var o = new JsObject(Builtins.ObjectProto);
-		if (reads != null) fieldsRead = [for (j in 0...keys.length) keys[j] => reads[j]];
-		var shape = guess != null && known == keys.length && keys.length == guess.size() ? guess : shapeOf(keys);
-		if (shape == null) {
-			for (j in 0...keys.length) defineOwn(o, keys[j], values[j]);
-			return o;
+		if (reads != null) fieldsRead = [for (j in 0...n) keys[j] => reads[j]];
+		var shape = keys == null ? guess : shapeOf(keys);
+		if (shape == null) for (j in 0...n) defineOwn(o, keys[j], open[base + j]);
+		else {
+			o.shape = shape;
+			o.s0 = open[base];
+			if (n > 1) o.s1 = open[base + 1];
+			if (n > 2) o.s2 = open[base + 2];
+			if (n > 3) o.s3 = open[base + 3];
+			if (n > JsObject.INLINE) o.slots = open.slice(base + JsObject.INLINE);
+			if (shape != guess) {
+				if (recent.length >= RECENT) recent.pop();
+				recent.unshift(shape);
+			}
 		}
-		o.shape = shape;
-		o.setSlots(values);
-		if (shape != guess) {
-			if (recent.length >= RECENT) recent.pop();
-			recent.unshift(shape);
-		}
+		open.resize(base);
 		return o;
 	}
 
 	// (a key at i, the string k exactly, without an escape: i past it)
 	function read(k:String):Bool {
-		var n = k.length, j = i + 1;
+		var s = s, n = k.length, j = i + 1;
 		if (j + n >= s.length || StringTools.fastCodeAt(s, j + n) != "\"".code) return false;
 		for (x in 0...n) {
 			var c = StringTools.fastCodeAt(s, j + x);
@@ -265,14 +273,17 @@ class Json {
 
 	// (the text between the quotes as it is, without an escape; else in runs between them)
 	function string():String {
-		i++;
-		var start = i;
-		while (i < s.length) {
-			var c = StringTools.fastCodeAt(s, i);
-			if (c == "\"".code) return s.substring(start, i++);
+		var s = s, start = i + 1, j = start, n = s.length;
+		while (j < n) {
+			var c = StringTools.fastCodeAt(s, j);
+			if (c == "\"".code) {
+				i = j + 1;
+				return s.substring(start, j);
+			}
 			if (c == "\\".code || c < 32) break;
-			i++;
+			j++;
 		}
+		i = j;
 		var b = new StringBuf();
 		b.addSub(s, start, i - start);
 		while (true) {
@@ -330,6 +341,9 @@ class Json {
 	// (hxmc's quoting is JSON.stringify's but for a lone surrogate, which it leaves as it is)
 	public static function quoted(b:StringBuf, s:String):Void {
 		var surrogate = false;
+		#if (target.name == "hxmc")
+		if (!hxmc.rt.StrView.isOne(s))
+		#end
 		for (j in 0...s.length) {
 			var c = StringTools.fastCodeAt(s, j);
 			if (c >= 0xd800 && c <= 0xdfff) {

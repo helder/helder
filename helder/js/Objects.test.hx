@@ -64,4 +64,19 @@ function tests() {
 			equals(js('var p = {q: 1}, o = Object.assign({}, JSON.parse(\'{"__proto__": {"q": 1}, "r": 2}\')); return JSON.stringify([Object.keys(o), o.q])'), '[["r"],1]');
 		});
 	});
+
+	describe("JSON.parse", () -> {
+		test("objects of shared, shorter, longer and other keys", () -> {
+			var text = '[{"a":1,"b":{"a":2,"b":3}},{"a":4},{"a":5,"b":6,"c":7,"d":8,"e":9},{"a":0,"b":0,"c":0,"d":0,"e":1},{"a":1,"x":[{"a":2,"b":3}],"b":4},{"b":1,"a":2},{}]';
+			equals(js('return JSON.stringify(JSON.parse(\'$text\'))'), text);
+		});
+
+		test("a key twice, an index, an escaped key", () -> {
+			equals(js('return JSON.stringify(JSON.parse(\'[{"a":1,"b":2},{"a":1,"b":2,"a":3},{"a":1,"0":2},{"\\\\u0061":1,"b":5}]\'))'), '[{"a":1,"b":2},{"a":3,"b":2},{"0":2,"a":1},{"a":1,"b":5}]');
+		});
+
+		test("a reviver's sources", () -> {
+			equals(js('var r = []; JSON.parse(\'[{"a":1,"b":2.0},{"a":3,"b":4.0}]\', (k, v, c) => { if (c.source) r.push(k + c.source); return v }); return r.join()'), 'a1,b2.0,a3,b4.0');
+		});
+	});
 }
