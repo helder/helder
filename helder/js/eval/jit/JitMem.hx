@@ -63,7 +63,7 @@ class JitMem {
 	static inline var PAGE_EXECUTE_READ = 0x20;
 
 	static inline var CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB per chunk
-	static inline var MAX_CHUNKS = 4; // 16 MiB hard cap
+	static inline var MAX_CHUNKS = 32; // 128 MiB hard cap (each taken as the last is full; code is never freed, a tab open for long goes on compiling)
 
 	static var chunks:Array<Ptr> = [];
 	static var curBase:Ptr = Ptr.nil();

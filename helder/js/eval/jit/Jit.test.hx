@@ -1477,7 +1477,7 @@ function tests() {
 				var actual = runPolySuite(true);
 				equals(actual, expected);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable()) {
+				if (JitMem.isAvailable() && JitMem.isArm64()) {
 					equals(Jit.tier2CompiledCount > beforeT2, true);
 					equals(Jit.polyIcSitesCompiled > beforePoly, true);
 					equals(gcRuns > 0, true);
@@ -1612,7 +1612,7 @@ function tests() {
 				var actual = runInlineSuite(true);
 				equals(actual, expected);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable()) {
+				if (JitMem.isAvailable() && JitMem.isArm64()) {
 					equals(Jit.tier2CompiledCount > beforeT2, true);
 					equals(Jit.inlinedCallSites > beforeInl, true);
 				}
@@ -1733,7 +1733,7 @@ function tests() {
 				equals(p2[0], pI[0]);
 				equals(p2[2], pI[2]);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable()) {
+				if (JitMem.isAvailable() && JitMem.isArm64()) {
 					equals(Jit.tier2CompiledCount > beforeT2, true);
 					equals(Jit.polyIcSitesCompiled > beforePoly, true);
 					equals(Jit.inlinedCallSites > beforeInl, true);
@@ -1828,7 +1828,7 @@ function tests() {
 
 				equals(actual, expected);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable()) {
+				if (JitMem.isAvailable() && JitMem.isArm64()) {
 					equals(Jit.compiledCount > beforeComp, true);
 					equals(Jit.osrCompiledCount > beforeOsr, true);
 				}

@@ -3138,7 +3138,8 @@ class Jit {
 	}
 
 	public static function compileTier2(b:Code):Null<JitCompiled> {
-		if (!enableTier2 || !canCompileGeneral(b)) return null;
+		// (ARM64's: on x86_64 it would be Tier 1B's code, slower than the interpreter's, made again at each call)
+		if (!enableTier2 || JitMem.isX64() || !canCompileGeneral(b)) return null;
 		if (!ensureT2()) return null;
 		return compileGeneralImpl(b, -1, true);
 	}
