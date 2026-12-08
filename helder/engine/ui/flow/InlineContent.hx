@@ -655,6 +655,11 @@ class InlineContent {
 				word = st.wordSpacing();
 			}
 			it[I * i + I_FLAGS] = flags;
+			// (an atomic: the line breaks beside it as its parent wraps)
+			if (kind(i) == Atomic) {
+				var open = it[I * i + I_BOX], parent = styles[open < 0 ? 0 : it[I * open + I_STYLE]];
+				it[I * i + I_FLAGS] = flags & ~(WRAPS | BREAK_SPACES) | (parent.textWrapMode() == Wrap ? WRAPS : 0);
+			}
 			it[I * i + I_FONT] = font;
 			fl[F * i + F_LETTER] = letter;
 			fl[F * i + F_WORD] = word;

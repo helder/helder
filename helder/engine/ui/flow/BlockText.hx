@@ -23,6 +23,7 @@ class BlockText {
 	final exact:Bool;
 	final firstLineEnd:Int;
 	final quirks:Bool;
+	final clamp:Int;
 
 	public function new(content:InlineContent, constraints:InlineConstraints, keep:Bool, fragment:Int, x:Float, y:Float) {
 		this.content = content;
@@ -32,6 +33,7 @@ class BlockText {
 		exact = constraints.exactMetrics;
 		firstLineEnd = constraints.firstLineEnd;
 		quirks = constraints.quirks;
+		clamp = constraints.clamp;
 		this.fragment = fragment;
 		this.x = x;
 		this.y = y;
@@ -55,6 +57,7 @@ class BlockText {
 			cons.exactMetrics = exact;
 			cons.firstLineEnd = firstLineEnd;
 			cons.quirks = quirks;
+			cons.clamp = clamp;
 		}
 		var k = texts.indexOf(this), generation = content.shaper.generation;
 		// (laid out for it already, its shaped words still kept: as it was, beside floats too)

@@ -21,6 +21,12 @@ function tests() {
 			equals([rect(v, "a")[2], rect(v, "b")[2]], [100.0, 200]);
 			equals([rect(v, "c")[2], rect(v, "d")[2]], [75.0, 25]);
 		});
+		test("preserved white space alone makes no item; a clipping block's first line is its item's baseline", () -> {
+			var v = view('<div style="display:flex;white-space:pre">\n  <div id=a style="width:20px;height:10px"></div>\n\n</div>'
+				+ '<div style="display:flex;align-items:baseline;line-height:20px"><div id=b><div style="overflow:hidden">a<br>b</div></div><div id=c>a</div></div>');
+			equals(rect(v, "a"), [0.0, 0, 20, 10]);
+			equals(rect(v, "c")[1], rect(v, "b")[1]);
+		});
 		test("justify-content and align-items place items in the free space", () -> {
 			var v = view('<div style="display:flex;justify-content:space-between;align-items:center;width:100px;height:50px">'
 				+ '<div id=a style="width:20px;height:10px"></div><div id=b style="width:20px;height:20px"></div></div>');

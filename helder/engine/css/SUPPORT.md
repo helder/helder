@@ -6,7 +6,7 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 440 supported, 329 planned, 42 out, 22 compat;
+Properties: 442 supported, 329 planned, 42 out, 20 compat;
 every supported one held by the closed world (helder.engine.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
@@ -741,6 +741,8 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
+| `-webkit-box-orient` | supported |  |  | -webkit-line-clamp: helder.engine.ui.flow's CssPolish tests |
+| `-webkit-line-clamp` | supported |  |  | -webkit-line-clamp: helder.engine.ui.flow's CssPolish tests |
 | `block-ellipsis` | supported | 15/15 |  |  |
 | `continue` | supported | 14/14 |  |  |
 | `line-clamp` | supported | 32/32 |  |  |

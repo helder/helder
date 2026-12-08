@@ -55,7 +55,7 @@ class BlockFlow implements FormattingContext {
 		var p0 = space.positioned == null ? 0 : space.positioned.boxes.length, x0 = space.fixed == null ? 0 : space.fixed.boxes.length;
 		reused = false;
 		var canReuse = reusable && !marker && box.flags & Box.SPILLS == 0;
-		var f = box.kind == BlockReplaced || box.kind == InlineReplaced ? replaced(box, space) : container(box, space, canReuse, key);
+		var f = box.kind == BlockReplaced || box.kind == InlineReplaced ? replaced(box, space) : clamped(box, space, canReuse, key);
 		if (reused) {
 			reused = false;
 			took(box, space, f);
@@ -210,6 +210,69 @@ class BlockFlow implements FormattingContext {
 		return box.context != null ? box.context.layout(box, space) : layout(box, space);
 
 	// ---- block containers
+
+	// (line-clamp over blocks: laid out whole, then with the block its last line is in cut there)
+	function clamped(box:Box, space:Space, canReuse:Bool, key:Float):Int {
+		if (box.cut != null) {
+			box.cut.clamp = 0;
+			uncut(box);
+			canReuse = false;
+		}
+		var f = container(box, space, canReuse, key), lines = box.style.model().text.clamp;
+		if (lines <= 0 || reused || box.anonymous || space.fragmentation != null) return f;
+		var c = space.fragments.first(f);
+		if (c < 0 || space.fragments.kind(c) == Fragments.LINE) return f;
+		clampLeft = lines;
+		clampLast = null;
+		var block = clampBlock(space.fragments, f);
+		if (block == null) return f;
+		block.clamp = clampAt;
+		box.cut = block;
+		for (b in [block, box]) b.uncache();
+		var up = block.parent;
+		while (up != null && up != box) {
+			up.uncache();
+			up = up.parent;
+		}
+		space.fragments.drop(f);
+		return container(box, space, false, key);
+	}
+
+	var clampLeft = 0;
+	var clampAt = 0;
+	var clampLast:Null<Box> = null;
+
+	function uncut(box:Box) {
+		var b = box.cut;
+		box.cut = null;
+		while (b != null && b != box) {
+			b.uncache();
+			b = b.parent;
+		}
+	}
+
+	// (the block the last of clampLeft's lines is in, more after it; clampAt: which of its own)
+	function clampBlock(f:Fragments, id:Int):Null<Box> {
+		var c = f.first(id), n = 0, last:Null<Box> = null;
+		while (c >= 0) {
+			switch f.kind(c) {
+				case Fragments.LINE: n++;
+				case Fragments.BOX if (f.box(c).kind == Block && !f.box(c).floating && !f.box(c).absolute && !formattingRoot(f.box(c))):
+					var b = clampBlock(f, c);
+					if (b != null) return b;
+				case _:
+			}
+			c = f.next(c);
+		}
+		if (n == 0) return null;
+		// (the last line a block's last, more in the next: that block's)
+		if (clampLeft == 0) return clampLast;
+		clampAt = n < clampLeft ? n : clampLeft;
+		if (n > clampLeft) return f.box(id);
+		clampLeft -= n;
+		clampLast = f.box(id);
+		return null;
+	}
 
 	function container(box:Box, space:Space, canReuse:Bool, key:Float):Int {
 		var s = box.style.model();
@@ -692,8 +755,21 @@ class BlockFlow implements FormattingContext {
 			content = y;
 		} else
 			content = Math.max(0, y + gap(pos, neg));
+		// (cut by line-clamp: to its last line's bottom, what is after it overflow)
+		if (box.cut != null) {
+			var c = box.cut.cacheFragment, k = c < 0 ? -1 : frags.first(c), bottom = 0.0;
+			while (k >= 0) {
+				if (frags.kind(k) == Fragments.LINE) bottom = Math.max(bottom, frags.y(k) + frags.height(k));
+				k = frags.next(k);
+			}
+			while (c >= 0 && c != frag) {
+				bottom += frags.y(c);
+				c = frags.parent(c);
+			}
+			if (c == frag) content = bottom - bt - pt;
+		}
 		// (a formatting context's root's auto height takes its floats in, §10.6.7)
-		if (root && !ex.empty) content = Math.max(content, ex.lowest() - cy);
+		else if (root && !ex.empty) content = Math.max(content, ex.lowest() - cy);
 		// (size containment: its content's height contain-intrinsic-height's, not its children's)
 		if (contain.has(Size)) content = box.style.intrinsicSize(false);
 		var h = space.ignoreHeight ? Math.max(0, autoHeight ? content : heightSpec) : clampHeight(s, space.height, bpy, autoHeight ? content : heightSpec);
@@ -1692,12 +1768,19 @@ class BlockFlow implements FormattingContext {
 		return Math.isNaN(v) || !borderBox ? v : Math.max(0, v - bp);
 	}
 
+	// A flex or grid item's first baseline: a block's its first line's, where the fragment's own is its last's, an
+	// inline-block's.
+	public static function itemBaseline(f:Fragments, id:Int):Float {
+		var b = firstBaseline(f, id);
+		return Math.isNaN(b) ? f.baseline(id) : b;
+	}
+
 	// A fragment's first baseline from its top (its first line's, through its first boxes; NaN: none):
 	// a table cell's and a table's, where CSS 2.1 §17.5.3 aligns rows.
 	public static function firstBaseline(f:Fragments, id:Int):Float {
 		var box = f.box(id);
 		if (box.style.containment.has(Layout)) return Math.NaN;
-		if (box.kind == TableWrapper) return f.baseline(id);
+		if (box.kind == TableWrapper || box.style.inner == BoxStyle.FLEX || box.style.inner == BoxStyle.GRID) return f.baseline(id);
 		var c = f.first(id);
 		while (c >= 0) {
 			switch f.kind(c) {

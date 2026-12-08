@@ -535,6 +535,15 @@ enum abstract CssVisibility(Int) to Int {
 	var Other = -2;
 }
 
+// -webkit-box-orient
+enum abstract CssWebkitBoxOrient(Int) to Int {
+	var Horizontal = 0;
+	var Vertical = 1;
+	var InlineAxis = 2;
+	var BlockAxis = 3;
+	var Other = -2;
+}
+
 // white-space-collapse
 enum abstract CssWhiteSpaceCollapse(Int) to Int {
 	var Collapse = 0;

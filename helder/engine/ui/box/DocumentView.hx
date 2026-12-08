@@ -102,6 +102,8 @@ class DocumentView {
 	public final fragments = new Fragments();
 	public final arena:LayoutArena;
 	public final fonts:FontMatch;
+	// (its controls' text: TextControl's and SelectControl's)
+	public var controlText:Null<helder.engine.ui.EngineText> = null;
 	public var styles(default, null):Null<DocumentStyles> = null;
 	public var tree(default, null):Null<BoxTree> = null;
 	public var root(default, null) = -1;
@@ -1214,7 +1216,7 @@ class DocumentView {
 		}
 		inline function spliceableParent(p:Null<Node>):Bool {
 			if (p == null || p.nodeType != Node.ELEMENT_NODE || !p.isConnected) return false;
-			if (Node.shadows != null && (Slots.shadowOf(p) != null || Slots.isSlot(p))) return false;
+			if (Node.shadows != null && (Slots.shown(p) != null || Slots.isSlot(p))) return false;
 			return true;
 		}
 		var known = new ObjectMap<Box, Bool>();

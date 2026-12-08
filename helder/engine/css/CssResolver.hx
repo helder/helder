@@ -205,18 +205,29 @@ class CssResolver {
 			case _: null;
 		}
 
-	// (display before blockification, when blockify changed it)
+	// (display before blockification, or -webkit-line-clamp, when blockify changed it)
 	public var unblockified(default, null):Null<Array<CssTerm>>;
+
+	// (Overflow 4 §4.1.1: a vertical -webkit-box whose lines -webkit-line-clamp cuts is a block container)
+	public static function clamped(v:Array<CssTerm>, goesOn:Null<String>, orient:Null<String>):Null<Array<CssTerm>>
+		return goesOn != "-webkit-legacy" || orient != "vertical" && orient != "block-axis" ? null : switch v {
+			case [Keyword("-webkit-box")]: [Keyword("flow-root")];
+			case [Keyword("-webkit-inline-box")]: [Keyword("inline-block")];
+			case _: null;
+		}
 
 	function blockify(v:Array<CssTerm>):Array<CssTerm> {
 		unblockified = null;
 		if (pseudo == "marker" || pseudo == "before::marker" || pseudo == "after::marker") return v;
-		if (!root && !positioned() && keyword(Float) == "none" && !item) return v;
-		var to = blockOf(v, root);
+		var to = legacyBox(v) ? clamped(v, keyword(Continue), keyword(WebkitBoxOrient)) : null;
+		if (root || positioned() || keyword(Float) != "none" || item) to = blockOf(to ?? v, root) ?? to;
 		if (to == null) return v;
 		unblockified = v;
 		return to;
 	}
+
+	public static function legacyBox(v:Array<CssTerm>):Bool
+		return v.length == 1 && v[0].match(Keyword("-webkit-box" | "-webkit-inline-box"));
 
 	// A display blockified (Display 3 §2.7): a flex or grid item's, an
 	// absolutely positioned or floated box's, the root's; null where it is
@@ -234,7 +245,7 @@ class CssResolver {
 	// (inline-level displays as block-level, layout-internal ones as block;
 	// inline-block as block, as CSS 2.1's table and browsers have it)
 	static final BLOCKIFIED = [
-		"inline" => "block", "inline-block" => "block", "inline-table" => "table", "inline-flex" => "flex", "inline-grid" => "grid",
+		"inline" => "block", "inline-block" => "block", "inline-table" => "table", "inline-flex" => "flex", "-webkit-inline-box" => "-webkit-box", "inline-grid" => "grid",
 		"inline-grid-lanes" => "grid-lanes", "inline grid-lanes" => "grid-lanes", "inline list-item" => "list-item",
 		"inline flow-root list-item" => "flow-root list-item", "ruby" => "block ruby", "run-in" => "block", "run-in flow-root" => "flow-root",
 		"run-in flex" => "flex", "run-in grid" => "grid", "run-in table" => "table", "run-in ruby" => "block ruby", "run-in list-item" => "list-item",

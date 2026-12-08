@@ -141,7 +141,7 @@ class FontMatch {
 		return try StringTools.endsWith(head, ";base64") ? haxe.crypto.Base64.decode(~/\s+/g.replace(body, "")) : Bytes.ofString(StringTools.urlDecode(body)) catch (_:Dynamic) null;
 	}
 
-	static function unquote(s:String):String
+	public static function unquote(s:String):String
 		return s.length > 1 && (s.startsWith('"') || s.startsWith("'")) ? s.substr(1, s.length - 2) : s;
 
 	// The face for a style: its first family there is.

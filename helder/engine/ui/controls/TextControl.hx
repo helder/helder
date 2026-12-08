@@ -34,6 +34,8 @@ class TextControl extends ReplacedContent {
 	// (where it was last painted: its content box, the document's coordinates)
 	final at = [0.0, 0.0, 0.0, 0.0];
 
+	var laidFaces = 0;
+
 	static final engine = new EngineText();
 
 	function new(el:Element) {
@@ -216,6 +218,12 @@ class TextControl extends ReplacedContent {
 	inline function top(p:Paragraph):Float
 		return edit.multiline ? 0 : Math.max(0, (at[3] - p.height) / 2);
 
+	// (in the fonts of the element's page)
+	public static function textOf(el:Element):EngineText {
+		var view = Page.of(el.ownerDocument)?.view;
+		return view == null ? engine : view.controlText ??= new EngineText(null, view.fonts);
+	}
+
 	function font():Font {
 		var page = Page.of(element.ownerDocument), boxes = page == null ? [] : page.view.boxesOf(element);
 		var t = boxes.length > 0 ? boxes[0].style.text : null;
@@ -261,9 +269,11 @@ class TextControl extends ReplacedContent {
 		var c = up.canvas, f = font(), text = display(), empty = text == "";
 		var placeholder = element.getAttribute("placeholder") ?? "";
 		var t = empty ? placeholder : text, width = edit.multiline ? w : Math.NaN;
-		if (para == null || t != laidText || width != laidWidth || laidFont == null || laidFont.size != f.size || laidFont.family != f.family || laidFont.lineHeight != f.lineHeight) {
+		var engine = textOf(element), faces = engine.faces();
+		if (para == null || faces != laidFaces || t != laidText || width != laidWidth || laidFont == null || laidFont.size != f.size || laidFont.family != f.family || laidFont.lineHeight != f.lineHeight) {
 			para = engine.layout(t, f, width, null, 0, false, -1, -1, para);
 			laidText = t;
+			laidFaces = faces;
 			laidWidth = width;
 			laidFont = f;
 			// (one line's height its natural height: laid out again where it differs)

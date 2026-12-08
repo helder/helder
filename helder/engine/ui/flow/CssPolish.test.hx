@@ -76,6 +76,34 @@ function tests() {
 		});
 	});
 
+	describe("CSS Polish — -webkit-line-clamp", () -> {
+		test("a vertical -webkit-box's lines are cut, no other box's", () -> {
+			var text = "width:20px;line-height:10px;-webkit-line-clamp:2", words = "aaaa bbbb cccc dddd";
+			var v = view('<div id=a style="$text;display:-webkit-box;-webkit-box-orient:vertical">$words</div>'
+				+ '<div id=b style="$text;display:-webkit-box;-webkit-box-orient:vertical;position:absolute">$words</div>'
+				+ '<div id=c style="$text;-webkit-box-orient:vertical">$words</div>'
+				+ '<div style="display:-webkit-box;-webkit-box-orient:vertical"><p style="margin:0;height:10px"></p><p id=d style="margin:0;height:10px"></p></div>');
+			equals([for (id in ["a", "b", "c"]) rect(v, id)[3]], [20.0, 20, 40]);
+			equals(rect(v, "d")[1], 70.0);
+		});
+
+		test("through the blocks inside, until the clamp goes", () -> {
+			var p = '<p style="margin:0">aaaa bbbb</p>';
+			var v = view('<div id=a style="width:20px;line-height:10px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3">$p<div>$p$p</div></div>'
+				+ '<div id=b style="width:20px;line-height:10px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2">$p$p</div>');
+			equals([rect(v, "a")[3], rect(v, "b")[3]], [30.0, 20]);
+			v.watch();
+			v.document.getElementById("a").setAttribute("style", "width:20px;line-height:10px");
+			v.update();
+			equals(rect(v, "a")[3], 60.0);
+		});
+	});
+
+	test("a line breaks beside an inline-block as its parent wraps", () -> {
+		var v = view('<div style="width:30px;white-space:nowrap">' + [for (id in ["a", "b"]) '<div id=$id style="display:inline-block;white-space:normal;width:20px;height:10px"></div>'].join("") + '</div>');
+		equals([rect(v, "b")[0], rect(v, "b")[1]], [20.0, rect(v, "a")[1]]);
+	});
+
 	describe("CSS Polish — Multi-Column Layout", () -> {
 		test("inline-blocks over several columns", () -> {
 			var items = [for (i in 0...40) '<i id=i$i style="display:inline-block;width:80px;height:20px"></i>'].join(" ");

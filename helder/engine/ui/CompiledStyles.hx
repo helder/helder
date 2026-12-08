@@ -619,9 +619,14 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		var position = s.keyword("position"), positioned = position == "absolute" || position == "fixed";
 		if (positioned && s.keyword("float") != "none") own.set(CssProperty.Float, [Keyword("none")]);
 		if (pseudo != "marker") {
+			var d = s.get(Display), clamped = CssResolver.clamped(d, s.keyword("continue"), s.keyword("-webkit-box-orient"));
+			if (clamped != null) {
+				own.set(Display, clamped);
+				s.original = d;
+			}
 			var inner = parent == null ? null : @:privateAccess CssDisplay.of(parent.get(Display)).inner;
 			if (root || positioned || s.keyword("float") != "none" || inner == Flex || inner == Grid || inner == GridLanes) {
-				var d = s.get(Display), b = CssResolver.blockOf(d, root);
+				var now = s.get(Display), b = CssResolver.blockOf(now, root);
 				if (b != null) {
 					own.set(Display, b);
 					s.original = d;

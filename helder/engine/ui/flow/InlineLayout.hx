@@ -59,6 +59,7 @@ class InlineLayout {
 	var laidCallback:Null<(y:Float, height:Float) -> {offset:Float, width:Float}> = null;
 	var laidGeneration = -1;
 	var laidDirection = -2;
+	var laidClamp = 0;
 	var laidFrom:Null<InlineBreak> = null;
 
 	static final builder = new LineBuilder();
@@ -73,13 +74,14 @@ class InlineLayout {
 		if (!content.finished) content.finish();
 		content.ensureShaped();
 		if (this.content == content && laidWidth == constraints.width && laidCallback == constraints.lineWidth && constraints.lineWidth == null
-			&& laidGeneration == content.shaper.generation && laidDirection == constraints.direction && laidFrom == from)
+			&& laidGeneration == content.shaper.generation && laidDirection == constraints.direction && laidFrom == from && laidClamp == constraints.clamp)
 			return this;
 		this.content = content;
 		laidWidth = constraints.width;
 		laidCallback = constraints.lineWidth;
 		laidGeneration = content.shaper.generation;
 		laidDirection = constraints.direction;
+		laidClamp = constraints.clamp;
 		laidFrom = from;
 		this.from = from;
 		firstLine = from == null ? 0 : from.line;

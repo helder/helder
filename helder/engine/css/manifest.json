@@ -4,14 +4,14 @@
   "sha256": "18b474d16c2686f3aa45fa535ab418f4079bf97e82a80c9d3ed1f83de7512c58",
   "license": "MIT",
   "counts": {
-    "properties": 440,
+    "properties": 442,
     "types": 342,
     "primitives": 22,
     "descriptors": 72,
-    "out": 393
+    "out": 391
   },
   "out": {
-    "compat: vendor prefixes and WebKit's compat properties but those that alias a supported property, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know": 22,
+    "compat: vendor prefixes and WebKit's compat properties but those that alias a supported property, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know": 20,
     "planned: anchor positioning: not yet": 6,
     "planned: Animations 2's delay ranges: not yet": 2,
     "planned: scroll- and pointer-driven animations: after animations": 19,

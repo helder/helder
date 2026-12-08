@@ -77,7 +77,8 @@ class CssDisplay {
 					case "math": inner = MathML;
 					case "inline-block": outer = Inline; inner = FlowRoot;
 					case "inline-table": outer = Inline; inner = Table;
-					case "inline-flex": outer = Inline; inner = Flex;
+					case "-webkit-box": inner = Flex;
+					case "inline-flex" | "-webkit-inline-box": outer = Inline; inner = Flex;
 					case "inline-grid": outer = Inline; inner = Grid;
 					case "inline-grid-lanes": outer = Inline; inner = GridLanes;
 					case _:

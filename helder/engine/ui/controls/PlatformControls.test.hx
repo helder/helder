@@ -522,10 +522,22 @@ function tests() {
 				equals(css.cached(b) == style, true);
 			}
 			equals(page.view.boxesOf(list.getElementsByTagName("button").item(0)).length, 1);
-			// (a button's text: its slot's nodes another)
 			list.getElementsByTagName("button").item(0).textContent = "more";
 			page.update();
 			equals(allText(page.view.boxesOf(list.getElementsByTagName("button").item(0))[0]), "more");
+			page.dispose();
+		});
+
+		test("what a button holds inherits from it", () -> {
+			HtmlOpen.use();
+			var doc = Dom.parse('<!doctype html><button style="display: flex; border-radius: 9px"><span id=a style="display: inherit; border-radius: inherit">x</span></button>');
+			var page = new Page(300, 200, doc, null, @:privateAccess HtmlOpen.cascade), a = doc.getElementById("a");
+			page.update();
+			var css = (cast page.view.styles : helder.engine.ui.box.CascadeStyles).css;
+			equals([css.computed(a).text("display"), css.computed(a).text("border-top-left-radius")], ["flex", "9px"]);
+			a.parentElement.setAttribute("style", "border-radius: 7px");
+			page.update();
+			equals([css.computed(a).text("display"), css.computed(a).text("border-top-left-radius")], ["inline-block", "7px"]);
 			page.dispose();
 		});
 	});

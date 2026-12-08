@@ -27,6 +27,7 @@ function tests() {
 			both("clip-path: rect(0 20px auto 10px)", [[5, 5], [15, 35], [25, 5]], ".b.");
 			both("clip-path: inset(50%)", [[20, 20], [1, 1]], "..");
 		});
+		test("border-radius: 50% of a box not square: an ellipse", () -> both("border-radius: 50%; height: 20px", [[4, 2], [20, 1], [1, 10], [20, 10]], ".bbb"));
 		test("reference boxes, a transform, opacity around them", () -> {
 			both("box-sizing: border-box; border: 10px solid blue; clip-path: padding-box", [[5, 20], [15, 20]], ".b");
 			both("box-sizing: border-box; padding: 10px; clip-path: circle(100%) content-box", [[2, 2], [20, 20]], ".b");

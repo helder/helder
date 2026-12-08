@@ -24,8 +24,13 @@ class EngineText implements TextEngine {
 	// (the styles made, by what they read: one for all text styled alike)
 	final styles = new Map<String, BoxStyle>();
 
-	public function new(?system:helder.engine.text.SystemFonts)
-		fonts = new FontMatch(system);
+	// (document: a page's fonts, its @font-face's among them: a control's text)
+	public function new(?system:helder.engine.text.SystemFonts, ?document:FontMatch)
+		fonts = document ?? new FontMatch(system);
+
+	// (which of its document's faces: another number where they changed)
+	public function faces():Int
+		return fonts.faces.generation;
 
 	public function generation():Int
 		return helder.engine.text.FontFile.generation;
@@ -37,6 +42,12 @@ class EngineText implements TextEngine {
 		if (base < 0 && !rtl(text)) base = 0;
 		// (no spans, no limit, no ellipsis: its boxes shared by its layouts at every width, shaped once (the engine's
 		// lines kept on its root, BlockLines); one line per hard break shared whole)
+		if (facesKept != fonts.faces.generation) {
+			facesKept = fonts.faces.generation;
+			styles.clear();
+			lastFont = null;
+			shapedIn = -1;
+		}
 		var plain = spans == null && maxLines == 0 && !justify && cut < 0;
 		var key = plain ? text + "\u0000" + base + "\u0000" + keyOf(font) : null;
 		if (plain && (shapedIn != helder.engine.text.FontFile.generation || plainCount >= 4096)) {
@@ -180,6 +191,12 @@ class EngineText implements TextEngine {
 		}
 		var t = new InlineBasicStyle();
 		t.families = [familyOf(font)];
+		if (fonts.faces.size > 0) for (f in font.family.split(",")) {
+			var name = helder.engine.ui.box.FontMatch.unquote(StringTools.trim(f));
+			if (fonts.faces.has(name)) t.families.unshift(name);
+			else if (fonts.system.named(name) == null) continue;
+			break;
+		}
 		// (a variable face's optical size axis left at its default, as helder.engine.text draws it)
 		t.opticalSizing = false;
 		// (its OpenType features: tabular figures, a stylistic set)
@@ -230,6 +247,8 @@ class EngineText implements TextEngine {
 		return lastStyle = s;
 	}
 
+	// (the document's faces the styles and layouts kept are of)
+	var facesKept = 0;
 	var lastFont:Null<Font> = null;
 	var lastFlags = -1;
 	var lastStyle:Null<BoxStyle> = null;

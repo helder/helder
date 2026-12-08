@@ -405,8 +405,8 @@ class CssShorthands {
 				set('$shorthand-axis', CssText.unlayers(axes));
 				if (shorthand == "view-timeline") set(VIEW[2], CssText.unlayers(insets));
 			// (Overflow 4 §4.1: none, or the lines and ellipsis, continue collapse, -webkit-legacy's)
-			case "line-clamp":
-				var lines:Array<CssTerm> = [], ellipsis = null, legacy = false, none = false;
+			case "line-clamp" | "-webkit-line-clamp":
+				var lines:Array<CssTerm> = [], ellipsis = null, legacy = shorthand != "line-clamp", none = false;
 				for (t in terms) switch t {
 					case Part("block-ellipsis", e): ellipsis = plain(e);
 					case Keyword("none"): none = true;
@@ -652,6 +652,9 @@ class CssShorthands {
 				if (e != "ellipsis") out.push(e);
 				if (legacy) out.push(c);
 				out.join(" ");
+			case "-webkit-line-clamp":
+				var c = v("continue"), lines = v("max-lines"), e = v("block-ellipsis");
+				c == "normal" ? "none" : c == "-webkit-legacy" && lines != "auto" && e == "ellipsis" ? lines : "";
 			case "container":
 				var n = v("container-name"), t = v("container-type");
 				t == "normal" ? n : '$n / $t';

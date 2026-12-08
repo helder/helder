@@ -6,6 +6,7 @@ import helder.core.css.CssColors;
 import helder.engine.css.CssContain;
 import helder.engine.css.CssDisplay;
 import helder.engine.css.CssProperties;
+import helder.engine.css.CssResolver;
 import helder.engine.css.CssShorthands;
 import helder.engine.css.CssTerm;
 import helder.engine.ui.box.BoxStyle.BackgroundParts;
@@ -374,8 +375,10 @@ class ComputedBoxStyle extends BoxStyle {
 		t.indentHanging = ti.contains(Keyword("hanging"));
 		var to = terms("text-overflow");
 		t.textOverflowEnd = to.length > 0 && to[to.length - 1].match(Keyword("ellipsis")) ? Ellipsis : Clip;
-		t.clamp = switch terms("line-clamp") {
-			case [Number(n, _)]: Std.int(n);
+		// (-webkit-line-clamp: in a vertical -webkit-box alone, a block container then)
+		t.clamp = switch terms("max-lines") {
+			case [Number(n, _)] if (keyword("continue") == "collapse" || keyword("continue") == "-webkit-legacy" && displayValue().inner != Flex
+				&& CssResolver.legacyBox(originalDisplayValue().terms)): Std.int(n);
 			case _: 0;
 		}
 		var va = verticalAlign();
@@ -512,6 +515,7 @@ class ComputedBoxStyle extends BoxStyle {
 		basisWord = keyword("flex-basis");
 		basisValue = len("flex-basis");
 		directionValue = keyword("flex-direction");
+		if (CssResolver.legacyBox(terms("display"))) directionValue = keyword("-webkit-box-orient") == "vertical" || keyword("-webkit-box-orient") == "block-axis" ? "column" : "row";
 		wrapValue = keyword("flex-wrap");
 		for (p in ALIGNS) {
 			var k = keyword(p);

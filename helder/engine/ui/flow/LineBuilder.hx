@@ -69,11 +69,11 @@ class LineBuilder {
 		dir = cons.direction < 0 ? c.direction : cons.direction;
 		exact = cons.exactMetrics;
 		quirks = cons.quirks;
-		lazy = cons.lazyText && root.textOverflow() != Ellipsis && root.lineClamp() <= 0;
+		var clamp = cons.clamp > 0 ? cons.clamp : root.lineClamp();
+		lazy = cons.lazyText && root.textOverflow() != Ellipsis && clamp <= 0;
 		stop = from == null ? cons.firstLineEnd : -1;
 		var indent = root.textIndent(), eachLine = root.textIndentEachLine(), hanging = root.textIndentHanging();
 		var strut = strutHeight();
-		var clamp = root.lineClamp();
 		clamped = false;
 		var p = 0, u = startOf(0), y = 0.0, first = c.startsBlock, afterForced = false;
 		// (a continuation: from its token; line-clamp counting the lines before it)

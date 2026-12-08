@@ -159,6 +159,9 @@ class Box {
 	public var escapes(get, set):Null<Array<helder.engine.ui.flow.Positioned>>;
 	// (SPILLS: its own floats, Exclusions.since's, where nothing floated before it: placed again when it is reused)
 	public var spilled(get, set):Null<Array<Float>>;
+	// (line-clamp's lines left to a block inside the box it cuts, 0: not cut; and that box's: the block it cut)
+	public var clamp(get, set):Int;
+	public var cut(get, set):Null<Box>;
 	// (its inline content as BlockLines built it, kept while its text and styles stay: BlockLines' Built)
 	public var inlineCache(get, set):Null<Any>;
 	// (its lines' last layout, kept for hit testing, carets and selection)
@@ -398,6 +401,18 @@ class Box {
 
 	inline function set_escapes(v:Null<Array<helder.engine.ui.flow.Positioned>>):Null<Array<helder.engine.ui.flow.Positioned>>
 		return state == null && v == null ? v : laid().escapes = v;
+
+	inline function get_clamp():Int
+		return state == null ? 0 : state.clamp;
+
+	inline function set_clamp(v:Int):Int
+		return laid().clamp = v;
+
+	inline function get_cut():Null<Box>
+		return state == null ? null : state.cut;
+
+	inline function set_cut(v:Null<Box>):Null<Box>
+		return laid().cut = v;
 
 	inline function get_spilled():Null<Array<Float>>
 		return state == null ? null : state.spilled;
@@ -651,6 +666,8 @@ private class BoxState {
 	public var escapes:Null<Array<helder.engine.ui.flow.Positioned>> = null;
 	public var escapesAt:Null<haxe.ds.IntMap<Array<helder.engine.ui.flow.Positioned>>> = null;
 	public var spilled:Null<Array<Float>> = null;
+	public var clamp = 0;
+	public var cut:Null<Box> = null;
 	public var minContent = Math.NaN;
 	public var maxContent = Math.NaN;
 	public var contentMin = Math.NaN;
@@ -680,6 +697,8 @@ private class BoxState {
 		escapes = null;
 		escapesAt = null;
 		spilled = null;
+		clamp = 0;
+		cut = null;
 		minContent = Math.NaN;
 		maxContent = Math.NaN;
 		contentMin = Math.NaN;

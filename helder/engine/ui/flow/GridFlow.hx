@@ -256,7 +256,7 @@ class GridFlow implements FormattingContext {
 		}
 		// (its baseline: the first row's item on its baseline, else its first; that item's bottom without one)
 		if (pick != null) {
-			var b = frags.baseline(pick.frag);
+			var b = BlockFlow.itemBaseline(frags, pick.frag);
 			baseline = bt + pt + pick.y + (Math.isNaN(b) ? frags.height(pick.frag) : b);
 		}
 		// (in a fragmentainer: its rows here, rows that spanning items join one, from where it resumes to a break;
@@ -1167,7 +1167,7 @@ class GridFlow implements FormattingContext {
 			var deepest = Math.NEGATIVE_INFINITY;
 			for (it in group) {
 				var f = laidAt(it, space);
-				var h = space.fragments.height(f), b = space.fragments.baseline(f);
+				var h = space.fragments.height(f), b = BlockFlow.itemBaseline(space.fragments, f);
 				it.shim = BlockFlow.fixed(it.box.style.model().margin[0]) + (Math.isNaN(b) ? h : b);
 				if (it.shim > deepest) deepest = it.shim;
 			}

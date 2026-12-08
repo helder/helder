@@ -32,6 +32,12 @@ class Slots implements ShadowHooks {
 	public static inline function shadowOf(n:Node):Null<ShadowRoot>
 		return n.nodeType == Node.ELEMENT_NODE && n.rare != null ? n.rare.shadow : null;
 
+	// (the shadow root shown instead of n's children)
+	public static inline function shown(n:Node):Null<ShadowRoot> {
+		var s = shadowOf(n);
+		return s == null || s.bare ? null : s;
+	}
+
 	public static function rootShadow(n:Node):Null<ShadowRoot> {
 		if (Node.shadows == null) return null;
 		var r = n.root();
@@ -73,7 +79,7 @@ class Slots implements ShadowHooks {
 			return null;
 		}
 		if (p.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast p : DocumentFragment).isShadow) return (cast p : DocumentFragment).host;
-		if (shadowOf(p) != null) return peek(n)?.slot;
+		if (shown(p) != null) return peek(n)?.slot;
 		if (isSlot(p) && rootShadow(p) != null) {
 			var a = peek(p)?.assigned;
 			return a != null && a.length > 0 ? null : p;
@@ -96,7 +102,7 @@ class Slots implements ShadowHooks {
 	// first flat child for nodes where flatSlotNodes(n) is null (shadow host -> shadowRoot.firstChild, else n.firstChild)
 	public static inline function flatFirstChild(n:Node):Null<Node> {
 		if (Node.shadows == null) return n.firstChild;
-		var sr = shadowOf(n);
+		var sr = shown(n);
 		return sr != null ? sr.firstChild : n.firstChild;
 	}
 

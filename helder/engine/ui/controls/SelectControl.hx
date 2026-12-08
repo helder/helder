@@ -27,7 +27,7 @@ class SelectControl extends ReplacedContent {
 	var para:Null<Paragraph> = null;
 	var laid:Null<String> = null;
 
-	static final engine = new EngineText();
+	var faces = 0;
 	// (the open one: the keys its)
 	public static var open(default, null):Null<SelectControl> = null;
 
@@ -59,7 +59,7 @@ class SelectControl extends ReplacedContent {
 
 	// (its natural width: the widest option's label and the chevron's room)
 	function measure(f:Font) {
-		var widest = 0.0, h = 17.0;
+		var widest = 0.0, h = 17.0, engine = TextControl.textOf(select);
 		for (o in select.options) {
 			var p = engine.layout(o.label, f, Math.NaN);
 			widest = Math.max(widest, p.width);
@@ -72,7 +72,9 @@ class SelectControl extends ReplacedContent {
 		var up = Std.downcast(painter, helder.engine.ui.box.UiPainter);
 		if (up == null) return;
 		var c = up.canvas, f = font(), i = select.selectedIndex, label = i < 0 ? "" : select.options[i].label;
-		if (laid != label || para == null) {
+		var engine = TextControl.textOf(select);
+		if (laid != label || para == null || faces != engine.faces()) {
+			faces = engine.faces();
 			measure(f);
 			para = engine.layout(label, f, Math.NaN, null, 0, false, -1, -1, para);
 			laid = label;

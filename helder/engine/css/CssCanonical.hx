@@ -330,6 +330,8 @@ class CssCanonical {
 	// Display 3's short forms: block flow is block, inline flex inline-flex, block flow list-item list-item.
 	static function display(terms:Array<CssTerm>):Array<CssTerm> {
 		var w = [for (t in terms) switch t {
+			case Keyword("-webkit-flex"): "flex";
+			case Keyword("-webkit-inline-flex"): "inline-flex";
 			case Keyword(k): k;
 			case _: return terms;
 		}];

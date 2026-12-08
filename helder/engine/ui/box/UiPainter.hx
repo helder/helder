@@ -266,7 +266,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	// whether clip cuts to the shape itself, not its bounds: a rectangle, its corners circular
 	public function clipsTo(s:ClipShape):Bool {
 		var r = s.circular ? shape(s.path, 0) : null;
-		return r != null && r.next < 0;
+		return r != null && r.next < 0 && !r.elliptical;
 	}
 
 	// whether it is a rectangle, its corners square
@@ -278,7 +278,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	// its four circular corner radii [tl, tr, br, bl] where shape() recognizes it; null otherwise
 	public static function radiiOf(path:Path):Null<Array<Float>> {
 		var r = shape(path, 0);
-		if (r == null || r.next >= 0) return null;
+		if (r == null || r.next >= 0 || r.elliptical) return null;
 		var c = r.corners;
 		return c == null ? [r.radius, r.radius, r.radius, r.radius] : [c.topLeft, c.topRight, c.bottomRight, c.bottomLeft];
 	}
@@ -410,6 +410,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 			var color = colorOf(paint);
 			if (color.a == 0) return;
 			var r = shape(path, 0);
+			if (r != null && r.elliptical) r = null;
 			if (r != null && r.next < 0) {
 				canvas.rect(r.x, r.y, r.w, r.h, r.radius, color, 0, Color.TRANSPARENT, r.corners);
 				return;
@@ -487,6 +488,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		// width, centred on the path; a list marker's circle)
 		if (paint.shader == null && paint.blend == null && style.dash == null) {
 			var r = shape(path, 0), w = style.width;
+			if (r != null && r.elliptical) r = null;
 			if (r != null && r.next < 0 && w > 0) {
 				var h = w / 2, c = r.corners;
 				canvas.rect(r.x - h, r.y - h, r.w + w, r.h + w, r.radius > 0 ? r.radius + h : 0, Color.TRANSPARENT, w, colorOf(paint),
@@ -906,6 +908,8 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		inline function side(x:Float, y:Float):Int
 			return (Math.abs(x - x0) <= e ? 1 : 0) | (Math.abs(y - y0) <= e ? 2 : 0) | (Math.abs(x - x1) <= e ? 4 : 0) | (Math.abs(y - y1) <= e ? 8 : 0);
 		var tl = Math.POSITIVE_INFINITY, tr = Math.POSITIVE_INFINITY, br = Math.POSITIVE_INFINITY, bl = Math.POSITIVE_INFINITY;
+		// (and down the sides)
+		var ltl = tl, ltr = tl, lbr = tl, lbl = tl;
 		var at = start, px = pts[start * 2], py = pts[start * 2 + 1];
 		for (v in from...end) {
 			var k = points(verbs[v]);
@@ -921,6 +925,14 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 				if (s & 8 != 0) {
 					bl = Math.min(bl, x - x0);
 					br = Math.min(br, x1 - x);
+				}
+				if (s & 1 != 0) {
+					ltl = Math.min(ltl, y - y0);
+					lbl = Math.min(lbl, y1 - y);
+				}
+				if (s & 4 != 0) {
+					ltr = Math.min(ltr, y - y0);
+					lbr = Math.min(lbr, y1 - y);
 				}
 			}
 			switch verbs[v] {
@@ -954,6 +966,8 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 			h: y1 - y0,
 			radius: same ? c.topLeft : Math.max(Math.max(c.topLeft, c.topRight), Math.max(c.bottomRight, c.bottomLeft)),
 			corners: same ? null : c,
+			// (half a pixel: a box of a fractional size rounded by 50%)
+			elliptical: Math.abs(fin(ltl) - fin(tl)) > 0.5 || Math.abs(fin(ltr) - fin(tr)) > 0.5 || Math.abs(fin(lbr) - fin(br)) > 0.5 || Math.abs(fin(lbl) - fin(bl)) > 0.5,
 			next: end < n ? end : -1
 		};
 	}
@@ -974,6 +988,7 @@ private class Shape {
 	public var w:Float;
 	public var h:Float;
 	public var radius:Float;
+	public var elliptical:Bool;
 	public var corners:Null<Corners>;
 	public var next:Int;
 }

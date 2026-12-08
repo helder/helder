@@ -20,6 +20,8 @@ class ShadowRoot extends DocumentFragment {
 	public var serializable(default, null):Bool;
 	// true for internal user-agent shadow roots (closed, never exposed to author JS / serialization / cloning)
 	public var isUserAgent(default, null):Bool = false;
+	// (a button's: a sheet for its host, whose children stay its own in the flat tree and inherit from it)
+	public var bare = false;
 	public var innerHTML(get, set):String;
 	public var activeElement(get, never):Null<Element>;
 	// Constructable stylesheets adopted by this shadow root (CssSheet or StyleSheetData)

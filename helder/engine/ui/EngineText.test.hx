@@ -90,6 +90,13 @@ function tests() {
 			near(text.layout("ab", f, Math.NaN).width, 11);
 			near(text.layout("ab", f, 100).width, 11);
 		});
+		test("a document's faces, there later: the same text in them", () -> {
+			var fonts = new helder.engine.ui.box.FontMatch(), text = new EngineText(null, fonts), f = new Font("Web, sans-serif", 10, 400, false, 1.2);
+			equals(text.layout("ab", f, Math.NaN).width == 20, false);
+			fonts.faces.add("Web", FontFile.parse(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf")));
+			near(text.layout("ab", f, Math.NaN).width, 20);
+			near(text.layout("ab", f, 100).width, 20);
+		});
 		test("hyphens: auto by the font's language", () -> {
 			helder.engine.text.Hyphenation.add(helder.engine.text.hyphenation.Nl.patterns());
 			var fonts = new SystemFonts();

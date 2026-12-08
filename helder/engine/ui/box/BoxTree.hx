@@ -793,6 +793,8 @@ class BoxTree {
 	// container's blocks, out) floats and absolutely positioned boxes alone, which stay the blocks' siblings)
 	function run(b:Box, kids:Array<Box>, from:Int, to:Int, out:Bool) {
 		if (from == to) return;
+		// (a flex or grid container's: preserved white space too)
+		if (!out && spacesOnly(kids, from, to)) return;
 		if (all(kids, from, to, out)) {
 			if (out) for (i in from...to) if (!blank(kids[i])) b.append(kids[i]);
 			return;
@@ -801,6 +803,11 @@ class BoxTree {
 		for (i in from...to)
 			anon.append(kids[i]);
 		b.append(anon);
+	}
+
+	static function spacesOnly(kids:Array<Box>, from:Int, to:Int):Bool {
+		for (i in from...to) if (!whitespaceText(kids[i])) return false;
+		return true;
 	}
 
 	// (whether each is blank, or out of flow too; loops, no closures: a box tree's every block)

@@ -80,6 +80,7 @@ class BlockLines {
 		constraints.exactMetrics = space.exact;
 		constraints.quirks = space.quirks;
 		constraints.lazyText = true;
+		constraints.clamp = block.clamp;
 		st.built = built;
 		try {
 			// (floats placed where their lines put them, the lines then laid out around them: until they stay)
@@ -1122,6 +1123,7 @@ private class Lay {
 		c.firstLineEnd = from.firstLineEnd;
 		c.exactMetrics = from.exactMetrics;
 		c.quirks = from.quirks;
+		c.clamp = from.clamp;
 		return c;
 	}
 }

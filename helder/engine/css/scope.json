@@ -43,7 +43,7 @@
     "css-ui-4": ["cursor", "pointer-events", "user-select", "accent-color", "appearance"],
     "css-scrollbars-1": ["scrollbar-width", "scrollbar-color"],
     "css-color-adjust-1": ["color-scheme"],
-    "css-overflow-4": ["line-clamp", "max-lines", "block-ellipsis", "continue", "text-overflow"],
+    "css-overflow-4": ["-webkit-box-orient", "-webkit-line-clamp", "line-clamp", "max-lines", "block-ellipsis", "continue", "text-overflow"],
     "css-text-4": ["text-wrap", "text-wrap-style"],
     "css-text-decor-4": ["text-underline-offset"],
     "filter-effects-1": ["filter", "backdrop-filter"],
@@ -112,6 +112,15 @@
       "why": "its axes, as background-position's: every browser has them"
     },
     "-webkit-user-select": {"alias": "user-select"},
+    "-webkit-box-orient": {
+      "syntax": "horizontal | vertical | inline-axis | block-axis", "initial": "horizontal", "inherited": "no", "animation": "discrete",
+      "why": "Compat has its name alone; the values and initial are browsers'"
+    },
+    "-webkit-line-clamp": {"syntax": "none | <integer [1,∞]>", "longhands": ["max-lines", "block-ellipsis", "continue"], "why": "Overflow 4 §4.1.1: line-clamp's longhands, continue -webkit-legacy"},
+    "display": {
+      "syntax": "[ <display-outside> || <display-inside> ] | <display-listitem> | <display-internal> | <display-box> | <display-legacy> | grid-lanes | inline-grid-lanes | <display-outside> || [ <display-inside> | math ] | -webkit-box | -webkit-inline-box | -webkit-flex | -webkit-inline-flex",
+      "why": "Compat's legacy values: sheets test @supports (display: -webkit-box) and clamp lines in one"
+    },
     "-webkit-mask-composite": {
       "syntax": "[ <compositing-operator> | source-over | source-in | source-out | xor ]#",
       "why": "WebKit's older operators, which compute to the standard ones (Compat)"
@@ -244,6 +253,7 @@
     "SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported)": ["fill", "fill-opacity", "fill-rule", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width"],
     "SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg": ["x", "y", "cx", "cy", "r", "rx", "ry", "text-anchor", "dominant-baseline"],
     "Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties')": ["-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-animation", "-webkit-animation-delay", "-webkit-animation-direction", "-webkit-animation-duration", "-webkit-animation-fill-mode", "-webkit-animation-iteration-count", "-webkit-animation-name", "-webkit-animation-play-state", "-webkit-animation-timing-function", "-webkit-appearance", "-webkit-background-clip", "-webkit-background-origin", "-webkit-background-size", "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius", "-webkit-border-radius", "-webkit-border-top-left-radius", "-webkit-border-top-right-radius", "-webkit-box-shadow", "-webkit-box-sizing", "-webkit-filter", "-webkit-flex", "-webkit-flex-basis", "-webkit-flex-direction", "-webkit-flex-flow", "-webkit-flex-grow", "-webkit-flex-shrink", "-webkit-flex-wrap", "-webkit-justify-content", "-webkit-order", "-webkit-transform", "-webkit-transform-origin", "-webkit-transition", "-webkit-transition-delay", "-webkit-transition-duration", "-webkit-transition-property", "-webkit-transition-timing-function", "-webkit-user-select"],
+    "-webkit-line-clamp: helder.engine.ui.flow's CssPolish tests": ["-webkit-box-orient", "-webkit-line-clamp"],
     "legacy aliases of break-before and break-after: their reftests are break-*'s (css-break)": ["page-break-after", "page-break-before"],
     "GCPM: the css lane's gcpm part (WPT's are pending on the paged host)": ["string-set", "bookmark-label"],
     "marker-side: helder.engine.ui's list markers' tests (no WPT case names it)": ["marker-side"],

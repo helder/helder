@@ -25,6 +25,8 @@ class InlineConstraints {
 	// (a quirks mode document's: a box with no text on a line, nor vertical edges, of line-height 0 there, the
 	// root's strut too, the Quirks Mode Standard §3.3)
 	public var quirks = false;
+	// (a block inside one line-clamp cuts: the lines left to it, 0 its own style's)
+	public var clamp = 0;
 	// (a block's own layout: the glyphs of its plain text not placed, made from the content when asked,
 	// BlockLines' LazyText; a hit test's lines have theirs)
 	public var lazyText = false;

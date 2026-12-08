@@ -216,6 +216,7 @@ class ControlShadow {
 	function rebuildKind(nextKind:Null<ControlKind>) {
 		kind = nextKind;
 		clearShadow();
+		shadow.bare = host.localName == "button";
 		var doc = host.ownerDocument;
 
 		// Ensure ReplacedContent state matches the active kind:
@@ -287,10 +288,7 @@ class ControlShadow {
 				secondaryEl = thumb;
 
 			case Button:
-				if (host.localName == "button") {
-					var slot = doc.createElement("slot");
-					shadow.appendChild(slot);
-				} else {
+				if (host.localName != "button") {
 					var root = el(doc, "div", "ua-root", "control");
 					var label = el(doc, "span", "ua-label", "label");
 					root.appendChild(label);

@@ -337,7 +337,7 @@ class FlexFlow implements FormattingContext {
 				if (placed != null) placed.push(it);
 				if (fr == null) frags.adopt(frag, it.frag, bl + pl + it.x, bt + pt + it.y);
 				if (Math.isNaN(baseline) && k == 0) {
-					var b = frags.baseline(it.frag);
+					var b = BlockFlow.itemBaseline(frags, it.frag);
 					baseline = bt + pt + y + (Math.isNaN(b) ? frags.height(it.frag) : b);
 				}
 			}
@@ -634,7 +634,7 @@ class FlexFlow implements FormattingContext {
 		it.frag = laid(it, row, Math.NaN, space, mainSize, crossSize, false);
 		var frags = space.fragments;
 		it.cross = row ? frags.height(it.frag) : frags.width(it.frag);
-		var b = frags.baseline(it.frag);
+		var b = BlockFlow.itemBaseline(frags, it.frag);
 		it.baseline = Math.isNaN(b) ? frags.height(it.frag) : b;
 	}
 
