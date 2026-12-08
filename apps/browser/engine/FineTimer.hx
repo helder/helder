@@ -21,10 +21,14 @@ class FineTimer {
 
 	// (fire: on the loop, with the time it was asked for)
 	public static function open(fire:Float->Void):Null<FineTimer> {
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		if (Platform.os() != 2) return null;
 		// (CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS; before Windows 10 1803: none)
 		var t = FineKernel.CreateWaitableTimerExW(Ptr.nil(), Ptr.nil(), 2, 0x1F0003);
 		return t.isNull() ? null : new FineTimer(fire, t);
+		#else
+		return null;
+		#end
 	}
 
 	function new(fire, timer) {
@@ -40,6 +44,7 @@ class FineTimer {
 	}
 
 	function run() {
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		while (true) {
 			asked.wait();
 			// (the last asked for: those before it are over)
@@ -57,9 +62,11 @@ class FineTimer {
 			}
 			loop.post(() -> fire(t));
 		}
+		#end
 	}
 }
 
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 @:hxmc.c @:hxmc.lib("kernel32") extern class FineKernel {
 	static function CreateWaitableTimerExW(attributes:Ptr, name:Ptr, flags:Int, access:Int):Ptr;
 	static function SetWaitableTimer(timer:Ptr, due:Ptr<Int64>, period:Int, routine:Ptr, arg:Ptr, resume:Int):Int;
@@ -68,3 +75,4 @@ class FineTimer {
 @:hxmc.c @:hxmc.lib("kernel32") extern class FineWait {
 	@:hxmc.blocking static function WaitForSingleObject(handle:Ptr, ms:Int):Int;
 }
+#end
