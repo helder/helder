@@ -57,6 +57,7 @@ class Handler {
 // script reaches is seen through its interface (Events, Nodes).
 // Installed when a program names the DOM's globals (lower.Features).
 @:access(helder.engine.dom.Event)
+@:access(helder.engine.dom.Element)
 @:access(helder.engine.dom.EventTarget)
 @:access(helder.engine.dom.Document)
 @:access(helder.js.Builtins)
@@ -106,6 +107,8 @@ class Dom {
 	public static var docLocation:Null<Accessor> = null;
 	// (hook invoked when ShadowRoot.prototype is available, set by CustomElements.setup)
 	public static var onShadowProto:Null<JsObject->Void> = null;
+	static var shadowMade = -1;
+	static var shadowProto:Null<JsObject> = null;
 
 	public static function setup() {
 		global = Builtins.globals.get("globalThis");
@@ -303,8 +306,11 @@ class Dom {
 	// the object a script sees for a helder.engine.dom value
 	static function object(x:Dynamic):Dynamic {
 		if (onShadowProto != null) {
-			var sp = proto("ShadowRoot");
-			if (sp != null) onShadowProto(sp);
+			if (shadowMade != Bind.made) {
+				shadowMade = Bind.made;
+				shadowProto = proto("ShadowRoot");
+			}
+			if (shadowProto != null) onShadowProto(shadowProto);
 		}
 		if (x == null) return null;
 		if (Std.isOfType(x, Node)) {
@@ -362,10 +368,14 @@ class Dom {
 		return wrap(@:privateAccess new NodeList(null, items));
 
 	static function nodeProto(n:Node):JsObject {
+		if (n.nodeType == Node.ELEMENT_NODE) {
+			var e:Element = cast n;
+			if (e.ns != Element.HTML || e.tag == helder.engine.dom.Tags.OTHER) return proto(elementInterface(e));
+			return Bind.tagged[e.tag] ?? (Bind.tagged[e.tag] = proto(elementInterface(e)));
+		}
 		if (n.nodeType == Node.DOCUMENT_FRAGMENT_NODE && @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow)
 			return proto("ShadowRoot");
 		return proto(switch n.nodeType {
-			case Node.ELEMENT_NODE: elementInterface(cast n);
 			case Node.ATTRIBUTE_NODE: "Attr";
 			case Node.TEXT_NODE: "Text";
 			case Node.CDATA_SECTION_NODE: "CDATASection";

@@ -102,7 +102,9 @@ class SvgText {
 		var css = tree.styles.computed(el), from = chars.length;
 		if (css.keyword(Display) == "none" || depth > 32) return;
 		var collapse = css.keyword(WhiteSpaceCollapse), keep = preserved(el) || collapse != "collapse";
-		var id = fonts.idOf(font(css)), exact = css.fontSize() < 8, up = fonts.ascent(id, exact), down = fonts.descent(id, exact);
+		var f = tree.fonts.get(css);
+		if (f == null) tree.fonts.set(css, f = font(css));
+		var id = fonts.idOf(f), exact = css.fontSize() < 8, up = fonts.ascent(id, exact), down = fonts.descent(id, exact);
 		var drop = baseline(el, css, up, down, fonts.xHeight(id));
 		var n = el.firstChild;
 		while (n != null) {
@@ -271,7 +273,7 @@ class SvgText {
 
 	// its glyphs' outlines, an element's characters in one path
 	public function shapes():Array<{el:Element, path:Array<Float>}> {
-		var out:Array<{el:Element, path:Array<Float>}> = [], last:Null<Element> = null, glyphs = new helder.engine.canvas.Glyphs();
+		var out:Array<{el:Element, path:Array<Float>}> = [], last:Null<Element> = null, glyphs = new helder.engine.canvas.Glyphs(), s = text.toString();
 		if (layout == null) return out;
 		function flush() {
 			if (last == null || glyphs.path.isEmpty()) return;
@@ -282,15 +284,15 @@ class SvgText {
 		}
 		for (i in 0...layout.lines[0].glyphEnd) {
 			var k = layout.glyphCluster(i), c = chars[k];
-			if (c == null || c.hidden || layout.glyphHidden(i) || text.toString().fastCodeAt(k) == " ".code) continue;
+			if (c == null || c.hidden || layout.glyphHidden(i) || s.fastCodeAt(k) == " ".code) continue;
 			if (c.el != last) {
 				flush();
 				last = c.el;
 			}
-			var set = layout.glyphFontSet(i), face = layout.glyphFont(i), s = set.scale(face), turn = c.rotate * Math.PI / 180, cos = Math.cos(turn), sin = Math.sin(turn);
+			var set = layout.glyphFontSet(i), face = layout.glyphFont(i), size = set.scale(face), turn = c.rotate * Math.PI / 180, cos = Math.cos(turn), sin = Math.sin(turn);
 			// (a glyph of several in its cell: from the cell's pen)
-			var gx = (layout.glyphOffsetX(i) + layout.glyphX(i) - first(k)) * c.scale, gy = layout.glyphOffsetY(i) + c.drop, sx = s * c.scale, skew = set.oblique ? 0.25 * sx : 0;
-			face.outline(layout.glyphId(i), glyphs, [sx * cos, sx * sin, skew * cos + s * sin, skew * sin - s * cos, c.x + gx * cos - gy * sin, c.y + gx * sin + gy * cos]);
+			var gx = (layout.glyphOffsetX(i) + layout.glyphX(i) - first(k)) * c.scale, gy = layout.glyphOffsetY(i) + c.drop, sx = size * c.scale, skew = set.oblique ? 0.25 * sx : 0;
+			face.outline(layout.glyphId(i), glyphs, [sx * cos, sx * sin, skew * cos + size * sin, skew * sin - size * cos, c.x + gx * cos - gy * sin, c.y + gx * sin + gy * cos]);
 		}
 		flush();
 		return out;

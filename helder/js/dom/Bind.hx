@@ -26,6 +26,10 @@ class JsDom extends JsObject {
 @:access(helder.js.Builtins)
 class Bind {
 	public static final protos = new Map<String, JsObject>();
+	// HTML's elements' prototypes by Tags' number, while the interfaces stay as they are
+	public static final tagged:Array<Null<JsObject>> = [];
+	// (how many interfaces were made)
+	public static var made = 0;
 
 	// an interface: its prototype under parent's, its constructor a global
 	// (none: Illegal constructor), the parent's constructor its constructor's prototype
@@ -40,6 +44,8 @@ class Bind {
 		if (parent != null) c.reproto(Builtins.globals.get(parent));
 		p.setOwn(Symbols.toStringTag, name, Attr.HIDDEN | Attr.READONLY);
 		protos.set(name, p);
+		made++;
+		tagged.resize(0);
 		return p;
 	}
 

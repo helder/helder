@@ -6,8 +6,10 @@ import helder.engine.canvas.Blend;
 import helder.engine.canvas.Canvas;
 import helder.engine.canvas.Gradient;
 import helder.engine.canvas.Paint;
+import helder.engine.canvas.Painter;
 import helder.engine.canvas.Path;
 import helder.engine.canvas.Stroke;
+import helder.engine.canvas.Stroke.Cap;
 import helder.tools.test.Test;
 
 #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
@@ -101,6 +103,65 @@ function tests() {
 			dev.dispose();
 		});
 
+		test("discs, rings, sectors and round caps are the CPU Canvas's within an edge's rounding", () -> {
+			var dev = Device.create(Surface.headless(256, 256));
+			function draw(c:Painter) {
+				function arc(x:Float, y:Float, r:Float, from:Float, to:Float, pie = false):Path {
+					var p = new Path();
+					if (pie) p.moveTo(x, y);
+					p.arc(x, y, r, from, to, false);
+					return p;
+				}
+				var tau = Math.PI * 2, half = Paint.solid(0x803366CC), round = new Stroke(9);
+				round.cap = Cap.round;
+				c.fill(arc(20.3, 20.6, 3, 0, tau), half);
+				c.stroke(arc(20.3, 20.6, 8, 0, tau), new Stroke(1.5), half);
+				c.fill(arc(70, 40, 30, 0, tau), half);
+				c.stroke(arc(180, 70, 60, 0, tau), new Stroke(5), half);
+				c.stroke(arc(180, 70, 45, 0.4, 3.9), round, half);
+				c.stroke(arc(180, 70, 30, 2, 2.3), new Stroke(6), half);
+				c.fill(arc(60, 180, 50, 0.3, 5, true), half);
+				c.fill(arc(180, 190, 50, 0.3, 2, true), half);
+				c.fill(arc(180, 190, 40, 2.5, 4.5), half);
+			}
+			var gpu = new PageGpuCanvas(256, 256, dev), cpu = new Canvas(256, 256);
+			draw(gpu);
+			draw(cpu);
+			equals(far(gpu, cpu, 256), 0);
+			gpu.dispose();
+			dev.dispose();
+		});
+
+		test("an overlay's clip is the draw's, kept and left", () -> {
+			var dev = Device.create(Surface.headless(64, 64));
+			function draw(c:Painter) {
+				var ring = new Path(), small = new Path(), clip = new Path(), other = new Path();
+				ring.rect(2, 2, 60, 60);
+				ring.rect(20, 20, 12, 12);
+				small.rect(22, 22, 6, 6);
+				small.rect(24, 24, 2, 2);
+				clip.rect(10.5, 10.5, 30, 30);
+				other.rect(30.5, 2.5, 20, 50);
+				c.save();
+				c.clip(clip);
+				c.fill(small, Paint.solid(0xFF00FF00), true);
+				c.fill(ring, Paint.solid(0x80FF0000), true);
+				c.fill(ring, Paint.solid(0x800000FF), true);
+				c.restore();
+				c.save();
+				c.clip(other);
+				c.fill(ring, Paint.solid(0x8000FF00), true);
+				c.restore();
+				c.fill(ring, Paint.solid(0x20FF00FF), true);
+			}
+			var gpu = new PageGpuCanvas(64, 64, dev), cpu = new Canvas(64, 64);
+			draw(gpu);
+			draw(cpu);
+			equals(far(gpu, cpu, 64), 0);
+			gpu.dispose();
+			dev.dispose();
+		});
+
 		test("overlay fallback (gradient + even-odd) and CPU fallback (writePixels / blend) preserve painter order", () -> {
 			var dev = Device.create(Surface.headless(32, 32));
 			var gpu = new PageGpuCanvas(32, 32, dev);
@@ -161,6 +222,15 @@ function tests() {
 }
 
 #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+// how many pixels' alpha is more than a slice's straight edge is off (its antialiasing lies outside it)
+private function far(a:Painter, b:Painter, size:Int):Int {
+	var x = Bytes.alloc(size * size * 4), y = Bytes.alloc(size * size * 4), n = 0;
+	a.readPixels(x, 0, 0, size, size);
+	b.readPixels(y, 0, 0, size, size);
+	for (i in 0...size * size) if (Math.abs(x.get(i * 4 + 3) - y.get(i * 4 + 3)) > 100) n++;
+	return n;
+}
+
 private function pxAt(buf:Bytes, w:Int, x:Int, y:Int):Array<Int> {
 	var o = (y * w + x) * 4;
 	return [buf.get(o), buf.get(o + 1), buf.get(o + 2), buf.get(o + 3)];

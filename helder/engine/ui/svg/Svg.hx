@@ -34,8 +34,9 @@ class Svg {
 	final alignX:Null<Float>;
 	final alignY:Null<Float>;
 	final slice:Bool;
-	final root:SvgGroup;
-	// (the element and its styles, built again at another viewport's size, its percentages resolved there)
+	// (null until drawn, an inline one's: a script that measures between its changes draws none of them)
+	@:isVar var root(get, null):SvgGroup;
+	// (the element and its styles, what root is made of; kept to build again at another viewport's size, its percentages resolved there)
 	var source:Null<{el:Element, styles:CssStyles}> = null;
 	var sized:Null<{w:Float, h:Float, root:SvgGroup}> = null;
 
@@ -48,6 +49,18 @@ class Svg {
 		this.slice = slice;
 		this.root = root;
 	}
+
+	function get_root():SvgGroup {
+		if (root == null) {
+			root = build(viewBox?.w ?? width, viewBox?.h ?? height);
+			if (viewBox != null) source = null;
+		}
+		return root;
+	}
+
+	// (one that cannot be made draws nothing: its page is being painted)
+	function build(w:Float, h:Float):SvgGroup
+		return try SvgTree.sized(source.el, source.styles, w, h) catch (_:Dynamic) new SvgGroup(new Matrix(), 1);
 
 	// an SVG document's text: its outermost svg element's drawing
 	public static function read(text:String):Svg
@@ -80,12 +93,9 @@ class Svg {
 		p.clip(box);
 		// (no viewBox: user units as the box's, the viewport clipping them, SVG 2 §8.2; percentages of the box)
 		if (viewBox == null) {
-			var r = root;
-			if (source != null && (w != width || h != height)) {
-				if (sized == null || sized.w != w || sized.h != h) sized = {w: w, h: h, root: SvgTree.sized(source.el, source.styles, w, h)};
-				r = sized.root;
-			}
-			new SvgCanvas(p, color).group(r, new Matrix(1, 0, 0, 1, x, y));
+			final other = source != null && (w != width || h != height);
+			if (other && (sized == null || sized.w != w || sized.h != h)) sized = {w: w, h: h, root: build(w, h)};
+			new SvgCanvas(p, color).group(other ? sized.root : root, new Matrix(1, 0, 0, 1, x, y));
 		} else
 			new SvgCanvas(p, color).group(root, viewport(x, y, w, h));
 		p.restore();

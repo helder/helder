@@ -257,10 +257,17 @@ final class Canvas implements Painter {
 			}
 			raster.row(y, cov, evenOdd);
 			var sa = raster.spanStart, sb = raster.spanEnd;
-			for (x in x0...x1) {
-				var c = x < sa || x >= sb ? 0 : cov.get(x);
-				var m = mask.get(row + x);
-				mask.set(row + x, c == 255 ? m : c == 0 ? 0 : div255(m * c));
+			if (sa < x0) sa = x0;
+			if (sb > x1) sb = x1;
+			if (sa >= sb) {
+				mask.fill(row + x0, x1 - x0, 0);
+				continue;
+			}
+			mask.fill(row + x0, sa - x0, 0);
+			mask.fill(row + sb, x1 - sb, 0);
+			for (x in sa...sb) {
+				var c = cov.get(x);
+				if (c != 255) mask.set(row + x, c == 0 ? 0 : div255(mask.get(row + x) * c));
 			}
 		}
 		raster.discard();

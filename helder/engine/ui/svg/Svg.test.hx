@@ -95,6 +95,14 @@ function tests() {
 			equals([alphaAt(6, 30) > 200, alphaAt(92, 40) == 0, alphaAt(120, 30) == 0, alphaAt(170, 40) == 0], [true, true, true, true]);
 		});
 
+		test("an inline one is made when it is drawn, as its document is then", () -> {
+			final doc = helder.engine.dom.Dom.parse('<!doctype html><svg viewBox="0 0 4 4"><path d="M0 0H4V4H0Z"/></svg>'), el = doc.body.firstElementChild;
+			final svg = Svg.of(el, helder.engine.css.CssCascade.styles(doc));
+			el.firstElementChild.setAttribute("d", "M0 0H2V4H0Z");
+			final b = svg.render(4, 4).pixels;
+			equals([b.get(3), b.get(15)], [255, 0]);
+		});
+
 		test("an inline one's text is drawn, in its tspans' paint; a circle's r from CSS", () -> {
 			helder.engine.ui.HtmlOpen.use();
 			final doc = helder.engine.dom.Dom.parse("<!doctype html><svg width=100 height=40><text y=30 font-size=30><tspan fill=red>M</tspan></text><circle cx=80 cy=20 fill=blue style='r: 10px' /></svg>");

@@ -25,11 +25,15 @@ import helder.gfx.Sampler;
 import helder.gfx.Texture;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
+import hxmc.simd.F32x4;
 
+// edge: how far from the line or the centre drawn around (pixels); ring: that circle's
+// radius (0: a line, a disc) and half the width drawn there. color: 4 bytes (GpuShared.fast).
 @:structInit @:publicFields class FastVert {
 	var pos:Vec2;
-	var color:Vec4;
 	var edge:Vec2;
+	var ring:Vec2;
+	var color:Vec4;
 }
 
 @:structInit @:publicFields class FastVaryings {
@@ -37,6 +41,7 @@ import helder.gfx.shader.ShaderMath.*;
 	var pixel:Vec2;
 	var color:Vec4;
 	var edge:Vec2;
+	var ring:Vec2;
 }
 
 @:structInit @:publicFields class FastView {
@@ -66,11 +71,12 @@ private final FastCanvasShader = shader({
 			pos: position(vec4(v.pos.x / p.view.size.x * 2 - 1, 1 - v.pos.y / p.view.size.y * 2, 0, 1)),
 			pixel: v.pos,
 			color: v.color,
-			edge: v.edge
+			edge: v.edge,
+			ring: v.ring
 		},
 	fragment: function(i:FastVaryings, p:{view:FastView}):Vec4 {
-		var hw = i.edge.y;
-		var cov = clamp(hw + 0.5 - abs(i.edge.x), 0.0, min(1.0, hw * 2.0));
+		var hw = i.ring.y;
+		var cov = clamp(hw + 0.5 - abs(length(i.edge) - i.ring.x), 0.0, min(1.0, hw * 2.0));
 		var cx = clamp(min(i.pixel.x - p.view.clip.x, p.view.clip.z - i.pixel.x) + 0.5, 0.0, 1.0);
 		var cy = clamp(min(i.pixel.y - p.view.clip.y, p.view.clip.w - i.pixel.y) + 0.5, 0.0, 1.0);
 		return i.color * (cov * cx * cy);
@@ -104,12 +110,8 @@ private class GpuShared {
 
 	public function new(d:Device) {
 		device = d;
-		var p = FastCanvasShader.pipeline({blend: Premultiplied});
-		p.colorFormat = RGBA8;
-		triPipe = d.createPipeline(p);
-		var cp = FastCanvasShader.pipeline({blend: Opaque});
-		cp.colorFormat = RGBA8;
-		clearPipe = d.createPipeline(cp);
+		triPipe = fast(Premultiplied);
+		clearPipe = fast(Opaque);
 		var bp = FastBlitShader.pipeline({blend: Premultiplied});
 		bp.colorFormat = RGBA8;
 		blitPremulPipe = d.createPipeline(bp);
@@ -120,6 +122,17 @@ private class GpuShared {
 		nearest = d.createSampler({filter: Nearest, wrap: Clamp});
 		indices = d.createBuffer({size: 24, usage: Index, data: Bytes.alloc(24)});
 		ensureQuads(256);
+	}
+
+	// (the colour as 4 bytes: a vertex is 32)
+	function fast(blend:helder.gfx.Blend):Pipeline {
+		var p = FastCanvasShader.pipeline({blend: blend});
+		p.colorFormat = RGBA8;
+		p.layout = [{
+			stride: 32,
+			attributes: [for (a in p.layout[0].attributes) a.offset == 24 ? {location: a.location, format: helder.gfx.VertexFormat.UByte4Norm, offset: 24} : a]
+		}];
+		return device.createPipeline(p);
 	}
 
 	public function ensureQuads(quads:Int) {
@@ -207,15 +220,17 @@ class PageGpuCanvas implements Painter {
 	var bcap = 0;
 
 	// Vertex scratch (32 bytes/vert, 128 bytes/quad)
-	var vertBuf = Bytes.alloc(128 * 256);
+	final small:Bytes;
+	var vertBuf:Bytes;
 	var quadCount = 0;
-	// Current draw color & edge AA parameters for emitBand()
-	var curR = 0.0;
-	var curG = 0.0;
-	var curB = 0.0;
-	var curA = 0.0;
+	// (a large one, let go once drawn: the next canvas's that needs it, a page's charts made anew)
+	static var spare:Null<Bytes> = null;
+	static inline var SPARE = 4 * 1024 * 1024;
+	// Current draw color (premultiplied bytes) & edge AA parameters for emitBand() and emitRound()
+	var curColor = 0;
 	var curE0 = 0.0;
 	var curE1 = 0.0;
+	var curRing = 0.0;
 	var curHw = 1000.0;
 
 	// Blit quad scratch (16 bytes/vert, 64 bytes/quad)
@@ -290,6 +305,7 @@ class PageGpuCanvas implements Painter {
 		state.reset(width, height);
 		states.push(state);
 		polySink = new PolySink(this);
+		vertBuf = small = Bytes.alloc(128 * 256);
 	}
 
 	public function initFromBitmap(b:Bitmap) {
@@ -469,7 +485,7 @@ class PageGpuCanvas implements Painter {
 			if (ax == Math.floor(ax) && ay == Math.floor(ay) && bx == Math.floor(bx) && by == Math.floor(by)) {
 				if (ovDirty) flushOverlay();
 				var start = quadCount;
-				setColor(0, 0, 0, 0);
+				curColor = 0;
 				emitSolidQuad(ax, ay, bx, by);
 				addTriCmd(CMD_CLEAR_RECT, start, 1);
 				gpuDirty = true;
@@ -568,14 +584,12 @@ class PageGpuCanvas implements Painter {
 		// Fast path 2: circular arc / pie slice / full circle under uniform scale
 		var m = state.matrix;
 		if (path.arcKind != 0 && uniformScale(m)) {
-			var scale = Math.sqrt(m.a * m.a + m.b * m.b);
-			var absSweep = Math.abs(path.arcSweep);
-			// Pure arc (arcKind == 1) with sweep < 2pi is a chord (convex iff sweep <= pi);
-			// pie slice (arcKind == 2) with sweep <= pi is convex, and any pie slice is star-shaped around center!
-			if (path.arcKind == 2 || absSweep >= 2 * Math.PI - 1e-6 || absSweep <= Math.PI + 1e-6) {
+			// (an arc's chord shape, not a circle: a convex polygon below)
+			var whole = Math.abs(path.arcSweep) >= 2 * Math.PI - 1e-6;
+			if (whole || path.arcKind == 2) {
 				if (ovDirty) flushOverlay();
 				var start = quadCount;
-				emitFillArc(path.arcX, path.arcY, path.arcR, path.arcStart, path.arcSweep, path.arcKind == 2 && absSweep < 2 * Math.PI - 1e-6, scale);
+				emitFillArc(path.arcX, path.arcY, path.arcR, path.arcStart, path.arcSweep, !whole, Math.sqrt(m.a * m.a + m.b * m.b));
 				if (quadCount > start) {
 					addTriCmd(CMD_TRIS, start, quadCount - start);
 					gpuDirty = true;
@@ -703,24 +717,17 @@ class PageGpuCanvas implements Painter {
 		return s0 > 0 && Math.abs(s0 - s1) <= 1e-4 * s0 && Math.abs(dot) <= 1e-4 * s0;
 	}
 
-	function setColor(r:Float, g:Float, b:Float, a:Float) {
-		curR = r;
-		curG = g;
-		curB = b;
-		curA = a;
-	}
-
 	function setPaintColor(paint:Paint, a:Float) {
 		var c = paint.color;
-		curR = ((c >> 16) & 255) / 255.0 * a;
-		curG = ((c >> 8) & 255) / 255.0 * a;
-		curB = (c & 255) / 255.0 * a;
-		curA = a;
+		inline function byte(shift:Int):Int
+			return Std.int(((c >> shift) & 255) * a + 0.5);
+		curColor = byte(16) | byte(8) << 8 | byte(0) << 16 | Std.int(a * 255 + 0.5) << 24;
 	}
 
 	inline function setEdge(e0:Float, e1:Float, hw:Float) {
 		curE0 = e0;
 		curE1 = e1;
+		curRing = 0;
 		curHw = hw;
 	}
 
@@ -729,25 +736,42 @@ class PageGpuCanvas implements Painter {
 		if (need > vertBuf.length) {
 			var cap = vertBuf.length << 1;
 			while (cap < need) cap <<= 1;
-			var next = Bytes.alloc(cap);
+			var next = spare;
+			if (next == null || next.length < need) next = Bytes.alloc(cap) else spare = null;
 			next.blit(0, vertBuf, 0, quadCount << 7);
 			vertBuf = next;
 		}
 	}
 
-	// Single compact non-inline quad writer: vertices (0,1,2,3) get edge.x = (curE0, curE1, curE1, curE0), edge.y = curHw.
+	static inline function vertex(buf:Bytes, o:Int, x:Float, y:Float, ex:Float, ey:Float, rest:F32x4) {
+		F32x4.make(x, y, ex, ey).store(buf, o);
+		rest.store(buf, o + 16);
+	}
+
+	inline function rest():F32x4
+		return F32x4.make(curRing, curHw, 0, 0).asI32x4().with(2, curColor).asF32x4();
+
+	// Single compact non-inline quad writer: vertices (0,1,2,3) get edge.x = (curE0, curE1, curE1, curE0).
 	function emitBand(x0:Float, y0:Float, x1:Float, y1:Float, x2:Float, y2:Float, x3:Float, y3:Float) {
 		var o = quadCount << 7;
 		if (o + 128 > vertBuf.length) ensureVerts(1);
-		var buf = vertBuf, r = curR, g = curG, b = curB, a = curA, e0 = curE0, e1 = curE1, hw = curHw;
-		buf.setFloat(o, x0); buf.setFloat(o + 4, y0); buf.setFloat(o + 8, r); buf.setFloat(o + 12, g);
-		buf.setFloat(o + 16, b); buf.setFloat(o + 20, a); buf.setFloat(o + 24, e0); buf.setFloat(o + 28, hw);
-		buf.setFloat(o + 32, x1); buf.setFloat(o + 36, y1); buf.setFloat(o + 40, r); buf.setFloat(o + 44, g);
-		buf.setFloat(o + 48, b); buf.setFloat(o + 52, a); buf.setFloat(o + 56, e1); buf.setFloat(o + 60, hw);
-		buf.setFloat(o + 64, x2); buf.setFloat(o + 68, y2); buf.setFloat(o + 72, r); buf.setFloat(o + 76, g);
-		buf.setFloat(o + 80, b); buf.setFloat(o + 84, a); buf.setFloat(o + 88, e1); buf.setFloat(o + 92, hw);
-		buf.setFloat(o + 96, x3); buf.setFloat(o + 100, y3); buf.setFloat(o + 104, r); buf.setFloat(o + 108, g);
-		buf.setFloat(o + 112, b); buf.setFloat(o + 116, a); buf.setFloat(o + 120, e0); buf.setFloat(o + 124, hw);
+		var buf = vertBuf, e0 = curE0, e1 = curE1, r = rest();
+		vertex(buf, o, x0, y0, e0, 0, r);
+		vertex(buf, o + 32, x1, y1, e1, 0, r);
+		vertex(buf, o + 64, x2, y2, e1, 0, r);
+		vertex(buf, o + 96, x3, y3, e0, 0, r);
+		quadCount++;
+	}
+
+	// A quad of a circle's around (cx, cy), its corners from there: the shader cuts curRing and curHw out of it.
+	function emitRound(cx:Float, cy:Float, x0:Float, y0:Float, x1:Float, y1:Float, x2:Float, y2:Float, x3:Float, y3:Float) {
+		var o = quadCount << 7;
+		if (o + 128 > vertBuf.length) ensureVerts(1);
+		var buf = vertBuf, r = rest();
+		vertex(buf, o, cx + x0, cy + y0, x0, y0, r);
+		vertex(buf, o + 32, cx + x1, cy + y1, x1, y1, r);
+		vertex(buf, o + 64, cx + x2, cy + y2, x2, y2, r);
+		vertex(buf, o + 96, cx + x3, cy + y3, x3, y3, r);
 		quadCount++;
 	}
 
@@ -811,132 +835,65 @@ class PageGpuCanvas implements Painter {
 		var sr = radius * scale;
 		var maxR = sr + hw + 0.5;
 		if (cx + maxR <= state.clipX0 || cx - maxR >= state.clipX1 || cy + maxR <= state.clipY0 || cy - maxR >= state.clipY1) return;
-		var absSweep = Math.abs(sweep);
-		var step = maxR > 0.35 ? 2.0 * Math.acos(Math.max(-1.0, 1.0 - 0.35 / maxR)) : Math.PI / 4;
-		var n = Std.int(Math.ceil(absSweep / step));
-		if (n < 4) n = 4;
-		if (n > 256) n = 256;
-		// Account for matrix rotation if any
-		var rot = m.b != 0 || m.c != 0 ? Math.atan2(m.b, m.a) : 0.0;
-		var a0 = start + rot;
-		var dTheta = sweep / n;
-		var dc = Math.cos(dTheta), ds = Math.sin(dTheta);
-		var ux0 = Math.cos(a0), uy0 = Math.sin(a0);
-		var ux = ux0, uy = uy0;
-		var rOut = sr + hw + 0.5;
-		var rIn = sr - hw - 0.5;
-		if (rIn < 0) rIn = 0;
-		var eOut = rOut - sr;
-		var eIn = rIn - sr;
-		var extraCaps = (!closed && capKind != 0) ? 2 : 0;
-		ensureVerts(n + extraCaps);
-		setEdge(eIn, eOut, hw);
-		for (i in 0...n) {
-			var nx:Float, ny:Float;
-			if (i == n - 1) {
-				if (closed && absSweep >= 2 * Math.PI - 1e-6) {
-					nx = ux0;
-					ny = uy0;
-				} else {
-					var ae = a0 + sweep;
-					nx = Math.cos(ae);
-					ny = Math.sin(ae);
-				}
-			} else {
-				nx = ux * dc - uy * ds;
-				ny = ux * ds + uy * dc;
-			}
-			emitBand(cx + ux * rIn, cy + uy * rIn, cx + ux * rOut, cy + uy * rOut, cx + nx * rOut, cy + ny * rOut, cx + nx * rIn, cy + ny * rIn);
+		curRing = sr;
+		curHw = hw;
+		if (closed && maxR < 32) {
+			emitRound(cx, cy, -maxR, -maxR, maxR, -maxR, maxR, maxR, -maxR, maxR);
+			return;
+		}
+		emitSector(cx, cy, start, sweep, Math.max(0, sr - hw - 0.5), maxR);
+		if (closed || capKind == 0) return;
+		var sgn = sweep >= 0 ? 1.0 : -1.0, x = arcX0, y = arcY0;
+		emitCap(cx + x * sr, cy + y * sr, y * sgn, -x * sgn, hw, capKind);
+		x = arcX1;
+		y = arcY1;
+		emitCap(cx + x * sr, cy + y * sr, -y * sgn, x * sgn, hw, capKind);
+	}
+
+	// where emitSector's arc started and ended, as unit vectors
+	var arcX0 = 0.0;
+	var arcY0 = 0.0;
+	var arcX1 = 0.0;
+	var arcY1 = 0.0;
+
+	// quads over a sector's pixels between two radii: sides at most 4 pixels off the circle, none over a quarter turn
+	function emitSector(cx:Float, cy:Float, start:Float, sweep:Float, rIn:Float, rOut:Float) {
+		var m = state.matrix, whole = Math.abs(sweep) >= 2 * Math.PI - 1e-6;
+		if (whole) sweep = sweep > 0 ? 2 * Math.PI : -2 * Math.PI;
+		var a0 = m.b != 0 || m.c != 0 ? start + Math.atan2(m.b, m.a) : start;
+		var n = Math.ceil(Math.abs(sweep) / (2 * Math.acos(Math.max(Math.sqrt(0.5), 1 - 4 / rOut))) - 1e-6);
+		if (n < 1) n = 1;
+		var d = sweep / n, far = rOut / Math.cos(d / 2);
+		var ux = arcX0 = Math.cos(a0), uy = arcY0 = Math.sin(a0);
+		ensureVerts(n);
+		for (i in 1...n + 1) {
+			var nx = whole && i == n ? arcX0 : Math.cos(a0 + d * i), ny = whole && i == n ? arcY0 : Math.sin(a0 + d * i);
+			emitRound(cx, cy, ux * rIn, uy * rIn, ux * far, uy * far, nx * far, ny * far, nx * rIn, ny * rIn);
 			ux = nx;
 			uy = ny;
 		}
-		if (!closed && capKind != 0) {
-			var sgn = sweep >= 0 ? 1.0 : -1.0;
-			var tx0 = -uy0 * sgn, ty0 = ux0 * sgn;
-			emitCap(cx + ux0 * sr, cy + uy0 * sr, -tx0, -ty0, hw, capKind);
-			var tx1 = -uy * sgn, ty1 = ux * sgn;
-			emitCap(cx + ux * sr, cy + uy * sr, tx1, ty1, hw, capKind);
-		}
+		arcX1 = ux;
+		arcY1 = uy;
 	}
 
+	// a disc, or a pie slice of one (star-shaped around its centre)
 	function emitFillArc(cx0:Float, cy0:Float, radius:Float, start:Float, sweep:Float, isPie:Bool, scale:Float) {
 		var m = state.matrix;
 		var cx = m.mapX(cx0, cy0), cy = m.mapY(cx0, cy0);
 		var sr = radius * scale;
-		var maxR = sr + 0.5;
-		if (sr <= 0 || cx + maxR <= state.clipX0 || cx - maxR >= state.clipX1 || cy + maxR <= state.clipY0 || cy - maxR >= state.clipY1) return;
-		var absSweep = Math.abs(sweep);
-		var step = sr > 0.35 ? 2.0 * Math.acos(Math.max(-1.0, 1.0 - 0.35 / sr)) : Math.PI / 4;
-		var n = Std.int(Math.ceil(absSweep / step));
-		if (n < 4) n = 4;
-		if (n > 256) n = 256;
-		var rot = m.b != 0 || m.c != 0 ? Math.atan2(m.b, m.a) : 0.0;
-		var a0 = start + rot;
-		var dTheta = sweep / n;
-		var dc = Math.cos(dTheta), ds = Math.sin(dTheta);
-		var rIn = sr > 0.5 ? sr - 0.5 : 0.0;
 		var rOut = sr + 0.5;
-		var fullCircle = absSweep >= 2 * Math.PI - 1e-6;
-		var fanQuads = (n + 1) >> 1;
-		var extraEdges = isPie ? 2 : (fullCircle ? 0 : 1);
-		ensureVerts(fanQuads + n + extraEdges);
-
-		// Compute perimeter unit vectors once in flatX/flatY
-		flatX.resize(n + 1);
-		flatY.resize(n + 1);
-		var ux = Math.cos(a0), uy = Math.sin(a0);
-		flatX[0] = ux;
-		flatY[0] = uy;
-		for (i in 1...n) {
-			var nx = ux * dc - uy * ds;
-			var ny = ux * ds + uy * dc;
-			flatX[i] = ux = nx;
-			flatY[i] = uy = ny;
+		if (sr <= 0 || cx + rOut <= state.clipX0 || cx - rOut >= state.clipX1 || cy + rOut <= state.clipY0 || cy - rOut >= state.clipY1) return;
+		curRing = 0;
+		curHw = sr;
+		if (!isPie) {
+			emitRound(cx, cy, -rOut, -rOut, rOut, -rOut, rOut, rOut, -rOut, rOut);
+			return;
 		}
-		if (fullCircle) {
-			flatX[n] = flatX[0];
-			flatY[n] = flatY[0];
-		} else {
-			var ae = a0 + sweep;
-			flatX[n] = Math.cos(ae);
-			flatY[n] = Math.sin(ae);
-		}
-
-		// Hub point: center (cx, cy) for pie/circle, or start point for chord
-		var hx = isPie || fullCircle ? cx : cx + flatX[0] * rIn;
-		var hy = isPie || fullCircle ? cy : cy + flatY[0] * rIn;
-
-		// Interior fan (2 triangles per quad)
-		setEdge(0, 0, 1000);
-		var i = 0;
-		while (i < n) {
-			var i2 = i + 2 <= n ? i + 2 : i + 1;
-			emitBand(hx, hy, cx + flatX[i] * rIn, cy + flatY[i] * rIn, cx + flatX[i + 1] * rIn, cy + flatY[i + 1] * rIn, cx + flatX[i2] * rIn, cy + flatY[i2] * rIn);
-			i += 2;
-		}
-
-		// Outer 1px AA fringe around arc perimeter
-		setEdge(0, 1, 0.5);
-		for (k in 0...n) {
-			var x0 = flatX[k], y0 = flatY[k], x1 = flatX[k + 1], y1 = flatY[k + 1];
-			emitBand(cx + x0 * rIn, cy + y0 * rIn, cx + x0 * rOut, cy + y0 * rOut, cx + x1 * rOut, cy + y1 * rOut, cx + x1 * rIn, cy + y1 * rIn);
-		}
-
-		// Radial edge AA fringes for pie slice
-		if (isPie) {
-			var sgn = sweep >= 0 ? 1.0 : -1.0;
-			var nx0 = flatY[0] * sgn, ny0 = -flatX[0] * sgn;
-			emitEdgeFringe(cx, cy, cx + flatX[0] * rIn, cy + flatY[0] * rIn, nx0, ny0);
-			var nx1 = -flatY[n] * sgn, ny1 = flatX[n] * sgn;
-			emitEdgeFringe(cx, cy, cx + flatX[n] * rIn, cy + flatY[n] * rIn, nx1, ny1);
-		} else if (!fullCircle) {
-			var ex = cx + flatX[n] * rIn - hx, ey = cy + flatY[n] * rIn - hy;
-			var el = Math.sqrt(ex * ex + ey * ey);
-			if (el > 1e-4) {
-				var sgn = sweep >= 0 ? 1.0 : -1.0;
-				emitEdgeFringe(hx, hy, cx + flatX[n] * rIn, cy + flatY[n] * rIn, ey / el * sgn, -ex / el * sgn);
-			}
-		}
+		emitSector(cx, cy, start, sweep, 0, rOut);
+		// Radial edge AA fringes
+		var sgn = sweep >= 0 ? 1.0 : -1.0, rIn = Math.max(0, sr - 0.5);
+		emitEdgeFringe(cx, cy, cx + arcX0 * rIn, cy + arcY0 * rIn, arcY0 * sgn, -arcX0 * sgn);
+		emitEdgeFringe(cx, cy, cx + arcX1 * rIn, cy + arcY1 * rIn, -arcY1 * sgn, arcX1 * sgn);
 	}
 
 	function emitEdgeFringe(x0:Float, y0:Float, x1:Float, y1:Float, nx:Float, ny:Float) {
@@ -1169,22 +1126,9 @@ class PageGpuCanvas implements Painter {
 			setEdge(-rad, rad, hw);
 			emitBand(x - nx, y - ny, x + nx, y + ny, x + dx * hw + nx, y + dy * hw + ny, x + dx * hw - nx, y + dy * hw - ny);
 		} else if (capKind == 1) {
-			var steps = hw > 4 ? 8 : 4;
-			var d = Math.PI / steps;
-			var dc = Math.cos(d), ds = Math.sin(d);
-			var ux = -dy, uy = dx;
-			ensureVerts((steps + 1) >> 1);
-			setEdge(0, 0, 1000);
-			var i = 0;
-			while (i < steps) {
-				var ux1 = ux * dc - uy * ds, uy1 = ux * ds + uy * dc;
-				var ux2 = i + 2 <= steps ? ux1 * dc - uy1 * ds : ux1;
-				var uy2 = i + 2 <= steps ? ux1 * ds + uy1 * dc : uy1;
-				emitBand(x, y, x + ux * hw, y + uy * hw, x + ux1 * hw, y + uy1 * hw, x + ux2 * hw, y + uy2 * hw);
-				ux = ux2;
-				uy = uy2;
-				i += 2;
-			}
+			curRing = 0;
+			curHw = hw;
+			emitRound(x, y, -nx, -ny, nx, ny, nx + dx * rad, ny + dy * rad, dx * rad - nx, dy * rad - ny);
 		}
 	}
 
@@ -1266,14 +1210,28 @@ class PageGpuCanvas implements Painter {
 		if (overlay == null) overlay = new Canvas(width, height);
 	}
 
-	function setupOverlay() {
-		var o = overlay;
-		o.restoreToCount(0);
-		o.save();
-		var m = state.matrix;
-		o.setTransform(1, 0, 0, 1, 0, 0);
-		if (state.clipX0 > 0 || state.clipY0 > 0 || state.clipX1 < width || state.clipY1 < height)
-			o.clipRect(state.clipX0, state.clipY0, state.clipX1 - state.clipX0, state.clipY1 - state.clipY0);
+	// (the clip the overlay has, kept from one draw to the next: one off the pixels' edges is a mask)
+	var ovClipX0 = 0.0;
+	var ovClipY0 = 0.0;
+	var ovClipX1 = 0.0;
+	var ovClipY1 = 0.0;
+
+	// inside: what is drawn lies within the clip
+	function setupOverlay(inside = false) {
+		var o = overlay, m = state.matrix;
+		var x0 = state.clipX0, y0 = state.clipY0, x1 = state.clipX1, y1 = state.clipY1;
+		if (o.saveCount == 0 || ovClipX0 != x0 || ovClipY0 != y0 || ovClipX1 != x1 || ovClipY1 != y1) {
+			o.restoreToCount(0);
+			if (!inside) {
+				o.save();
+				o.setTransform(1, 0, 0, 1, 0, 0);
+				if (x0 > 0 || y0 > 0 || x1 < width || y1 < height) o.clipRect(x0, y0, x1 - x0, y1 - y0);
+				ovClipX0 = x0;
+				ovClipY0 = y0;
+				ovClipX1 = x1;
+				ovClipY1 = y1;
+			}
+		}
 		o.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
 	}
 
@@ -1316,13 +1274,17 @@ class PageGpuCanvas implements Painter {
 		var cy1 = Std.int(Math.ceil(Math.min(y1 + pad + 1, state.clipY1)));
 		if (cx1 <= cx0 || cy1 <= cy0) return false;
 		expandOverlayRect(cx0, cy0, cx1, cy1);
+		ovInside = x0 - pad >= state.clipX0 && y0 - pad >= state.clipY0 && x1 + pad <= state.clipX1 && y1 + pad <= state.clipY1;
 		return true;
 	}
+
+	// (pathPixelBounds': its path within the clip)
+	var ovInside = false;
 
 	function drawOverlayFill(path:Path, paint:Paint, evenOdd:Bool) {
 		if (!pathPixelBounds(path, 1)) return;
 		ensureOverlay();
-		setupOverlay();
+		setupOverlay(ovInside);
 		overlay.fill(path, paint, evenOdd);
 		gpuDirty = true;
 	}
@@ -1331,7 +1293,7 @@ class PageGpuCanvas implements Painter {
 		var pad = style.width * state.matrix.maxScale() * Math.max(1.0, style.miterLimit * 0.5) + 2;
 		if (!pathPixelBounds(path, pad)) return;
 		ensureOverlay();
-		setupOverlay();
+		setupOverlay(ovInside);
 		overlay.stroke(path, style, paint);
 		gpuDirty = true;
 	}
@@ -1572,6 +1534,10 @@ class PageGpuCanvas implements Painter {
 		blitCount = 0;
 		cmdLen = 0;
 		gpuDirty = false;
+		if (vertBuf != small && vertBuf.length <= SPARE) {
+			if (spare == null || spare.length < vertBuf.length) spare = vertBuf;
+			vertBuf = small;
+		}
 	}
 
 	// ---- pixels (lazy readback for getImageData / toDataURL / drawImage(canvas))

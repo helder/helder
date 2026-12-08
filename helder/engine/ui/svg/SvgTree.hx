@@ -49,6 +49,8 @@ class SvgTree {
 	final styles:CssStyles;
 	final viewW:Float;
 	final viewH:Float;
+	// (its texts' fonts by their styles: SvgText's)
+	final fonts = new haxe.ds.ObjectMap<CssStyle, helder.engine.ui.box.BoxInline>();
 	// how deep uses are (a use of its own ancestor would never end)
 	var depth = 0;
 
@@ -77,12 +79,12 @@ class SvgTree {
 			final errors = [];
 			final el = XmlParser.under(shared.doc.documentElement, text, errors);
 			check(el, errors);
-			return of(el, shared.styles);
+			return of(el, shared.styles, true);
 		}
 		final errors = [];
 		final doc = XmlParser.document(text, errors);
 		check(doc.documentElement, errors);
-		return of(doc.documentElement, CssCascade.styles(doc, {userAgent: none}));
+		return of(doc.documentElement, CssCascade.styles(doc, {userAgent: none}), true);
 	}
 
 	static function check(el:Null<Element>, errors:Array<helder.engine.dom.ParseError>) {
@@ -95,7 +97,8 @@ class SvgTree {
 	static var shared:Null<{doc:helder.engine.dom.Document, styles:CssStyles}> = null;
 	static var sharedCount = 0;
 
-	public static function of(el:Element, styles:CssStyles):Svg {
+	// now: its drawing made at once (an image's, which holds no document), else when it is first drawn
+	public static function of(el:Element, styles:CssStyles, now = false):Svg {
 		var vb:Null<SvgBox> = null;
 		final v = el.getAttribute("viewBox");
 		if (v != null) {
@@ -124,13 +127,24 @@ class SvgTree {
 				slice = p.length > 1 && p[1] == "slice";
 			}
 		}
-		final svg = @:privateAccess new Svg(w, h, vb, ax, ay, slice, sized(el, styles, vb != null ? vb.w : w, vb != null ? vb.h : h));
-		// (kept to build again at another size only where percentages are of the box: no viewBox)
-		if (vb == null) @:privateAccess svg.source = {el: el, styles: styles};
+		if (!now) styled(el, styles);
+		final svg = @:privateAccess new Svg(w, h, vb, ax, ay, slice, now ? sized(el, styles, vb != null ? vb.w : w, vb != null ? vb.h : h) : null);
+		// (kept after to build again at another size only where percentages are of the box: no viewBox)
+		if (!now || vb == null) @:privateAccess svg.source = {el: el, styles: styles};
 		@:privateAccess svg.naturalWidth = nw;
 		@:privateAccess svg.naturalHeight = nh;
 		@:privateAccess svg.ratio = !Math.isNaN(nw) && !Math.isNaN(nh) && nh > 0 ? nw / nh : vb != null ? vb.w / vb.h : Math.NaN;
 		return svg;
+	}
+
+	// (what is drawn has its style now, the one a transition starts from, though it is drawn later)
+	static function styled(el:Element, styles:CssStyles) {
+		if (styles.computed(el).keyword(Display) == "none") return;
+		var c = el.firstElementChild;
+		while (c != null) {
+			if (c.namespaceURI == NS) styled(c, styles);
+			c = c.nextElementSibling;
+		}
 	}
 
 	// the outermost svg element's group at a viewport of w by h user units
