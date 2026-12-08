@@ -232,6 +232,9 @@ class CssHints {
 				margin("margin-bottom", "marginheight", "bottommargin");
 				margin("margin-left", "marginwidth", "leftmargin");
 				margin("margin-right", "marginwidth", "rightmargin");
+			// (the body's link; no link is known as visited)
+			case "a" | "area":
+				if (el.hasAttribute("href")) add("color", color(el.ownerDocument?.body?.getAttribute("link")));
 			case "table":
 				add("background-color", color(el.getAttribute("bgcolor")));
 				add("background-image", image(el.getAttribute("background")));

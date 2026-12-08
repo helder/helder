@@ -528,13 +528,7 @@ class LineBuilder {
 	function quirk(k:Int) {
 		var o = out;
 		for (f in o.lFirst[k]...o.fragments)
-			if (o.fKind[f] == TextRun) {
-				var s = fSlot[f];
-				while (s >= 0 && sEdges[s] & TEXT == 0) {
-					sEdges[s] |= TEXT;
-					s = sParent[s];
-				}
-			}
+			if (o.fKind[f] == TextRun) worded(fSlot[f]);
 		for (s in 0...slots) {
 			if (sEdges[s] & (TEXT | ATOMIC) != 0) continue;
 			var st = c.styles[sStyle[s]];
@@ -544,6 +538,24 @@ class LineBuilder {
 			sBelow[s] = d + leading - half;
 			sBottom[s] = -sBelow[s];
 		}
+	}
+
+	function worded(s:Int) {
+		while (s >= 0 && sEdges[s] & TEXT == 0) {
+			sEdges[s] |= TEXT;
+			s = sParent[s];
+		}
+	}
+
+	// (a forced break is text to the quirk but after an image in its box, as Blink's)
+	function broken(box:Int) {
+		for (s in box + 1...slots)
+			if (sEdges[s] & ATOMIC != 0) {
+				var b = sParent[s];
+				while (b > box) b = sParent[b];
+				if (b == box) return;
+			}
+		worded(box);
 	}
 
 	// (a box's baseline's shift up from its parent's by vertical-align: by its
@@ -760,6 +772,7 @@ class LineBuilder {
 					case Break:
 						// (a line a forced break ends is not empty: its strut)
 						filled = true;
+						if (quirks) broken(cur);
 					case _:
 				}
 			}
@@ -919,6 +932,7 @@ class LineBuilder {
 						leaf(0, i, from, to, c.level(item), 0, cur, false);
 					case Break:
 						filled = true;
+						if (quirks) broken(cur);
 					case _:
 				}
 			x += w;

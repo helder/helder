@@ -431,6 +431,15 @@ function tests() {
 			equals(host.rects(doc.getElementById("d"))[0][3], 20.0);
 			equals(host.rects(doc.getElementById("e"))[0][3] > 10, true);
 		});
+		test("quirks mode's line height quirk: a <br> has its line, but after an image", () -> {
+			var doc = helder.engine.dom.Dom.parse('<body link=#ff4c4c><div id=a>x</div><div id=b><br></div><div id=c><b><br></b><br>x</div>'
+				+ '<div id=d><img width=10 height=10><br></div><a id=e href=#>x</a>');
+			var page = new Page(400, 300, doc, null, @:privateAccess HtmlOpen.cascade);
+			page.update();
+			var host = page.document.host, tall = id -> host.rects(doc.getElementById(id))[0][3];
+			equals([tall("b"), tall("c"), tall("d")], [tall("a"), tall("a") * 3, 10.0]);
+			equals(host.computed(doc.getElementById("e"), "color"), "rgb(255, 76, 76)");
+		});
 		test("the open world's presentational hints: an img's width and height attributes", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = '<img id=i width=53 height=9><table id=t width=120><tr><td>x</td></tr></table>';
