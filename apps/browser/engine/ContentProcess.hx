@@ -1751,6 +1751,7 @@ class ContentProcess {
 			});
 			Realm.imports(importLater);
 			helder.js.eval.Scripts.linked = linkLater;
+			helder.js.dom.Images.later = imageLater;
 			WindowScript.install(url -> if (activeJsPage != null) emit(Protocol.evtLink(activeJsPage.id, url, true)));
 		});
 	}
@@ -1798,6 +1799,23 @@ class ContentProcess {
 			if (task != null) ps.pendingImages.remove(task);
 			if (gen != ps.loadGen) return;
 			el.dispatchEvent(new helder.engine.dom.Event(there ? "load" : "error"));
+			ps.dirty = true;
+			wake();
+		});
+		ps.pendingImages.push(task);
+	}
+
+	// a script's new Image()'s file
+	function imageLater(url:String, done:Null<Bytes>->Void):Void {
+		var ps = activeJsPage;
+		if (ps == null) return;
+		var gen = ps.loadGen;
+		var task:Task<Void> = null;
+		task = Async.launch(_ -> {
+			var b = try ps.resources.get(url, "Image") catch (_:Dynamic) null;
+			if (task != null) ps.pendingImages.remove(task);
+			if (gen != ps.loadGen) return;
+			done(b);
 			ps.dirty = true;
 			wake();
 		});
@@ -1994,7 +2012,7 @@ class ContentProcess {
 			var el = imgs.item(i);
 			if (el == null) continue;
 			var src = el.getAttribute("src");
-			if (src != null && CssUrl.resolve(base, src) == resolvedUrl) {
+			if (helder.js.dom.ImageLoad.of(el) == null && src != null && CssUrl.resolve(base, src) == resolvedUrl) {
 				try el.dispatchEvent(new helder.engine.dom.Event(type)) catch (_:Dynamic) {}
 			}
 		}

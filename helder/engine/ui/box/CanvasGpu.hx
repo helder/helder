@@ -49,6 +49,7 @@ class CanvasGpu {
 		if (shown != null) {
 			if (shown.texture == null) return true;
 			if (g == null || r == null || r.device != shown.device) return read(b, shown.bitmap() ?? shown.read());
+			r.beforePass(_ -> shown.prepare());
 			fit(g, b, shown.width, shown.height, x0, y0, bw, bh, (x, y, w, h) -> {
 				// (over black a premultiplied colour is as it is, whatever its alpha)
 				if (shown.opaque) g.rect(x, y, w, h, 0, Color.BLACK, 0, Color.TRANSPARENT);

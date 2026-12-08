@@ -123,7 +123,8 @@ class Canvases {
 			var kind = str(a[0]);
 			if (kind == "webgpu") return WebGpu.getCanvasContext(el);
 			#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
-			if (kind == "webgl" || kind == "experimental-webgl") return WebGl.getCanvasContext(el, a.length > 1 ? a[1] : null);
+			if (kind == "webgl" || kind == "experimental-webgl") return WebGl.getCanvasContext(el, 1, a.length > 1 ? a[1] : null);
+			if (kind == "webgl2") return WebGl.getCanvasContext(el, 2, a.length > 1 ? a[1] : null);
 			#end
 			// (a canvas has one kind of context)
 			if (WebGpu.drawsOn(el) #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc")) || WebGl.drawsOn(el) #end) return null;
@@ -772,6 +773,11 @@ class Canvases {
 				var isHtmlImg = el.localName == "img" && el.ns == Element.HTML;
 				var isSvgImg = el.localName == "image" && el.ns == Element.SVG;
 				if (isHtmlImg || isSvgImg) {
+					var l = ImageLoad.of(el);
+					if (l != null) {
+						var pixels = Images.pixels(l);
+						return pixels == null ? null : Image.ofBitmap(pixels);
+					}
 					var src = isSvgImg ? (el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href")) : el.getAttribute("src");
 					if (src == null || StringTools.trim(src) == "") return null;
 					var doc = el.ownerDocument;
@@ -800,6 +806,9 @@ class Canvases {
 		error("TypeError", "The provided value is not of type '(CanvasImageSource)'.");
 		return null;
 	}
+
+	static function isImageBitmap(v:Dynamic):Bool
+		return Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, ImageBitmapData);
 
 	static function decodeBitmap(v:Dynamic):Null<Bitmap> {
 		if (Std.isOfType(v, JsDom)) {

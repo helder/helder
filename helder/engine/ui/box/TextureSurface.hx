@@ -28,6 +28,9 @@ class TextureSurface implements CanvasSurface {
 		this.height = height;
 	}
 
+	// (before the page's pass) the texture as it is to be shown
+	public function prepare() {}
+
 	public function hide()
 		texture = null;
 

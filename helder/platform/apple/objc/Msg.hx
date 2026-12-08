@@ -136,4 +136,12 @@ class Msg {
 	static function vIntIntPtrIntPtrInt(self:Ptr, sel:Ptr, a:Int64, b:Int64, c:Ptr, d:Int64, e:Ptr, f:Int64):Void;
 	static function vCopy(self:Ptr, sel:Ptr, texture:Ptr, slice:Int64, level:Int64, origin:MTLOrigin, size:MTLSize, buffer:Ptr, offset:Int64,
 		bytesPerRow:Int64, bytesPerImage:Int64):Void;
+	static function vScissor(self:Ptr, sel:Ptr, r:MTLScissorRect):Void;
+	static function vF32F32F32(self:Ptr, sel:Ptr, a:Float32, b:Float32, c:Float32):Void;
+	static function vF32F32F32F32(self:Ptr, sel:Ptr, a:Float32, b:Float32, c:Float32, d:Float32):Void;
+	static function vF32(self:Ptr, sel:Ptr, a:Float32):Void;
+	static function vUpload(self:Ptr, sel:Ptr, buffer:Ptr, offset:Int64, bytesPerRow:Int64, bytesPerImage:Int64, size:MTLSize, texture:Ptr, slice:Int64,
+		level:Int64, origin:MTLOrigin):Void;
+	static function vCopyTexture(self:Ptr, sel:Ptr, texture:Ptr, slice:Int64, level:Int64, origin:MTLOrigin, size:MTLSize, to:Ptr, toSlice:Int64,
+		toLevel:Int64, toOrigin:MTLOrigin):Void;
 }

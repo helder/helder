@@ -1142,7 +1142,7 @@ class Element extends Node {
 		d.depth--;
 		d.checkpoint();
 		if (Node.shadows != null) Node.shadows.attributeChanged(this, attr.localName, attr.namespaceURI, old, value);
-		if (custom != null && ((nodeFlags & Node.FLAG_HOOKED) != 0 || (attr.localName == "disabled" && localName == "fieldset")))
+		if (custom != null && ((nodeFlags & Node.FLAG_HOOKED) != 0 || (attr.localName == "disabled" && localName == "fieldset") || (attr.localName == "src" && localName == "img")))
 			custom.attributeChanged(this, attr.localName, old, value, attr.namespaceURI);
 	}
 

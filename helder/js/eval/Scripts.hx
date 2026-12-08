@@ -31,6 +31,7 @@ class Scripts {
 		if (dynamicInstalled) return;
 		dynamicInstalled = true;
 		Element.custom = new ScriptHooks(Element.custom);
+		helder.js.dom.Images.install();
 	}
 
 	public static function resetDynamic():Void {
@@ -320,6 +321,8 @@ private class ScriptHooks implements CustomHooks {
 		if (namespace == null && (name == "href" || name == "rel") && old != value && el.localName == "link" && el.isConnected) link(el);
 		if (namespace == null && name == "src" && el.isConnected && el.localName == "script" && el.namespaceURI == Namespaces.HTML)
 			Scripts.onScriptConnected(el);
+		if (namespace == null && name == "src" && el.localName == "img" && el.namespaceURI == Namespaces.HTML && el.ownerDocument == helder.js.dom.Dom.document && !helder.js.dom.Nodes.mounting)
+			helder.js.dom.Images.changed(el);
 	}
 
 	public function shadowDisabled(el:Element):Bool

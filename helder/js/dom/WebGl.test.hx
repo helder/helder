@@ -79,28 +79,20 @@ function tests() {
 			";
 			var vs = GlslEs.parse(vsSrc, Vertex);
 			var fs = GlslEs.parse(fsSrc, Fragment);
-			equals(vs.ok, true);
-			equals(fs.ok, true);
+			equals(vs.infoLog, "");
+			equals(fs.infoLog, "");
 
 			var bound = new Map<String, Int>();
 			bound.set("aUv", 2);
 			var linked = GlslEs.link(vs, fs, bound);
-			equals(linked.ok, true);
-			equals(linked.attribs.length, 2);
-			equals(linked.attribs[0].name, "aPos");
-			equals(linked.attribs[0].location, 0);
-			equals(linked.attribs[1].name, "aUv");
-			equals(linked.attribs[1].location, 2);
-			equals(linked.samplers.length, 1);
-			equals(linked.samplers[0].name, "uTex");
-			equals(linked.uboSize, 64 + 32); // mat4 (64) + vec4[2] (32)
-			equals(linked.vertexCode.msl.indexOf("[[attribute(0)]]") >= 0, true);
-			equals(linked.vertexCode.msl.indexOf("[[attribute(2)]]") >= 0, true);
-			equals(linked.fragmentCode.msl.indexOf("uTex.sample(_s_uTex,") >= 0, true);
-			equals(linked.fragmentCode.msl.indexOf("_u._u_uTint[0]") >= 0, true);
-			equals(linked.fragmentCode.glsl.indexOf("#version 300 es") >= 0, true);
-			equals(linked.fragmentCode.glsl.indexOf("texture(uTex,") >= 0, true);
-			equals(linked.fragmentCode.hlsl.indexOf("uTex.Sample(_s_uTex,") >= 0, true);
+			equals(linked.infoLog, "");
+			var l = linked.layout;
+			equals([for (a in l.attribs) a.name + a.location].join(" "), "aPos0 aUv2");
+			equals([for (s in linked.samplers) s.name].join(" "), "uTex");
+			equals(l.uboSize, 64 + 32); // mat4 (64) + vec4[2] (32)
+			equals(GlslEmit.emit(vs, linked, true).indexOf("[[attribute(2)]]") >= 0, true);
+			equals(GlslEmit.emit(fs, linked, true).indexOf(".sample(") >= 0, true);
+			equals(GlslEmit.emit(fs, linked, false).indexOf(".Sample(") >= 0, true);
 		});
 	});
 

@@ -495,6 +495,13 @@ class Frames {
 		// HTMLImageElement.x / .y (CSSOM View §9)
 		var imgProto = Bind.protos.get("HTMLImageElement");
 		if (imgProto != null) {
+			// (as drawn, else as loaded)
+			for (side in ["width", "height"]) attr(imgProto, side, t -> {
+				var el = self(t, Element), v = @:privateAccess Element.parseNonNegativeInteger(el.getAttribute(side));
+				if (v != null) return int(v);
+				var l = ImageLoad.of(el);
+				return el.isConnected ? offsetSize(el, side == "width") : int(l == null ? 0 : Math.round(side == "width" ? l.width : l.height));
+			}, (t, v) -> self(t, Element).setAttribute(side, Std.string(ulong(v))));
 			attr(imgProto, "x", t -> imgCoord(self(t, Element), true));
 			attr(imgProto, "y", t -> imgCoord(self(t, Element), false));
 		}

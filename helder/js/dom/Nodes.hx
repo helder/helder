@@ -744,16 +744,26 @@ class Nodes {
 		Reflections.define(Reflections.PLAIN);
 		var img = proto("HTMLImageElement");
 		for (k => side in ["width", "height"]) attr(img, k == 0 ? "naturalWidth" : "naturalHeight", t -> {
-			var el = element(t), size = Frames.headless == null ? null : Frames.headless.picture(el);
+			var el = element(t), l = ImageLoad.of(el);
+			if (l != null) return int(Math.round(k == 0 ? l.width : l.height));
+			var size = Frames.headless == null ? null : Frames.headless.picture(el);
 			if (size != null) return int(Math.round(size[k]));
 			var v = Std.parseInt(el.getAttribute(side) ?? "");
 			return int(v != null && v > 0 ? v : 0);
 		});
 		attr(img, "complete", t -> {
-			element(t);
-			return true;
+			var l = ImageLoad.of(element(t));
+			return l == null || l.done;
 		});
-		promiseOp(img, "decode", 0, (_, _) -> undef());
+		promiseOp(img, "decode", 0, (t, _) -> {
+			var l = ImageLoad.of(element(t));
+			if (l == null) return undef();
+			var p = new helder.js.Promises.JsPromise(Promises.PromiseProto);
+			function end()
+				if (l.bytes != null) Promises.resolve(p, undef()) else Promises.reject(p, toError(new DOMException("The source image cannot be decoded.", "EncodingError")));
+			if (l.done) end() else l.waiting.push(end);
+			return p;
+		});
 		var origImgCtor = img.getOwn("constructor");
 		@:privateAccess Builtins.constructor("Image", 0, img, (_, a, nt) -> {
 			if (same(nt, undef())) return error("TypeError", "Failed to construct 'Image': Please use the 'new' operator.");
