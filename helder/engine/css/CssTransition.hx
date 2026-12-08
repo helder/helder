@@ -4,6 +4,7 @@ import helder.core.Color;
 
 import helder.engine.css.CssProperty;
 import helder.engine.css.CssTerm;
+using StringTools;
 
 // A transition that starts (Transitions 1 §3): its property, its ends
 // (computed, currentcolor resolved), its duration and delay in seconds,
@@ -31,6 +32,14 @@ import helder.engine.css.CssTerm;
 //   for (t in CssTransition.starts(before, after)) motion.start(t);
 //   CssTransition.value(t, 0.25);  // the terms a quarter second in
 class CssTransition {
+	// (all's custom properties: the registered ones, what interpolates, and every one that differs where one may be discrete)
+	static function customs(before:CssStyle, after:CssStyle, discrete:Bool):Array<Int> {
+		if (before.customs == after.customs) return [];
+		var names = [for (n in after.styles.registered.keys()) n];
+		if (discrete) for (m in [before.customs, after.customs]) for (n in m.keys()) if (!names.contains(n)) names.push(n);
+		return [for (n in names) if (before.customs.get(n) != after.customs.get(n)) CssProperties.custom(n, after.styles.registered.get(n)?.inherits ?? true)];
+	}
+
 	static var allAnimatable:Null<Array<Int>> = null;
 
 	public static function starts(before:CssStyle, after:CssStyle):Array<CssTransitionStart> {
@@ -71,18 +80,24 @@ class CssTransition {
 				discrete: discrete
 			});
 		}
-		if (lists.names.length == 1) {
+		if (lists.names.length == 1 && !word(lists.names[0])?.startsWith("--")) {
 			var duration = seconds(lists.durations[0]), delay = seconds(lists.delays[0]);
 			if (Math.max(duration, 0) + delay > 0) {
 				for (id in longhands(lists.names[0])) checkProp(cast id, duration, delay, 0);
+				if (word(lists.names[0]) == "all") for (id in customs(before, after, word(lists.behaviors[0]) == "allow-discrete")) checkProp(cast id, duration, delay, 0);
 			}
 			return out;
 		}
 		// (each longhand's index in the lists, the last naming it)
 		var chosen = new Map<Int, Int>(), order = [];
-		for (k in 0...lists.names.length) for (p in longhands(lists.names[k])) {
-			if (!chosen.exists(p)) order.push(p);
-			chosen.set(p, k);
+		for (k in 0...lists.names.length) {
+			var ids = longhands(lists.names[k]), name = word(lists.names[k]);
+			if (name == "all") ids = ids.concat(customs(before, after, word(lists.behaviors[k % lists.behaviors.length]) == "allow-discrete"));
+			else if (name != null && name.startsWith("--")) ids = [CssProperties.custom(name, after.styles.registered.get(name)?.inherits ?? true)];
+			for (p in ids) {
+				if (!chosen.exists(p)) order.push(p);
+				chosen.set(p, k);
+			}
 		}
 		for (id in order) {
 			var p:CssProperty = cast id, k = chosen[id];
@@ -114,10 +129,7 @@ class CssTransition {
 
 	// (a list item's longhands: all's animatable ones, a shorthand's, a name's own; none or a name not known, none)
 	static function longhands(item:Array<CssTerm>):Array<Int> {
-		var name = switch item {
-			case [Keyword(k)] | [Ident(k)]: k;
-			case _: null;
-		}
+		var name = word(item);
 		if (name == null || name == "none") return [];
 		if (name == "all")
 			return allAnimatable ?? (allAnimatable = [for (k in 0...CssProperties.COUNT) if (!CssProperties.logical(cast k) && CssProperties.animation(cast k) != 2) k]);
@@ -133,6 +145,12 @@ class CssTransition {
 			}
 		];
 	}
+
+	static function word(item:Array<CssTerm>):Null<String>
+		return switch item {
+			case [Keyword(k)] | [Ident(k)]: k;
+			case _: null;
+		}
 
 	// (a time in seconds)
 	static function seconds(t:Array<CssTerm>):Float

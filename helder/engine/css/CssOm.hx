@@ -82,7 +82,7 @@ class CssOm {
 		}
 		if (lower == "scroll-behavior") {
 			var s = Css.lower(StringTools.trim(Css.serialize(d.value)));
-			return s == "auto" || s == "smooth" || s == "initial" || s == "inherit" || s == "unset" || s == "revert" || s == "revert-layer";
+			return s == "auto" || s == "smooth" || CssKeyword.wide(s);
 		}
 		return CssValues.read(lower, d.value) != null;
 	}
@@ -123,7 +123,7 @@ class CssOm {
 		for (k in 0...s.compounds.length) {
 			if (k > 0) b.add(s.combinators[k - 1] == Descendant ? " " : " " + combinatorStr(s.combinators[k - 1]) + " ");
 			var comp = s.compounds[k];
-			for (p in comp) serializeSimple(b, p, comp.length > 1 || s.pseudo != null, namespaces);
+			for (i => p in comp) if (i == 0 || !p.match(Universal(_))) serializeSimple(b, p, comp.length > 1 || s.pseudo != null, namespaces);
 		}
 		if (s.pseudo != null) b.add("::" + serializePseudoElement(s.pseudo, namespaces));
 		return b.toString();
@@ -203,6 +203,8 @@ class CssOm {
 				b.add("]");
 			case Pseudo(Nesting):
 				b.add("&");
+			case Pseudo(Unparsed(text)):
+				b.add(text);
 			case Pseudo(p):
 				b.add(":");
 				b.add(serializePseudoClass(p, namespaces));
@@ -248,7 +250,8 @@ class CssOm {
 			case Defined: "defined";
 			case Host(sel): sel == null ? "host" : 'host(${serializeSelector(sel, namespaces)})';
 			case HostContext(sel): 'host-context(${serializeSelector(sel, namespaces)})';
-			case Nesting: "";
+			case Nesting | Unparsed(_): "";
+			case Open: "open";
 			case CustomState(name): 'state(${escape(name)})';
 			case Heading(levels): levels == null ? "heading" : 'heading(${levels.join(", ")})';
 		}
@@ -269,6 +272,7 @@ class CssOm {
 			case FootnoteCall: "footnote-call";
 			case FootnoteMarker: "footnote-marker";
 			case Scrollbar: "-webkit-scrollbar";
+			case Unknown(name): escape(name);
 			case Slotted(sel, sub): 'slotted(${serializeSelector(sel, namespaces)})${sub == null ? "" : "::" + serializePseudoElement(sub, namespaces)}';
 			case Part(names, pseudos, sub):
 				var b = new StringBuf();
@@ -381,7 +385,7 @@ class CssOm {
 						return r;
 					case "layer":
 						if (body == null) {
-							var names = parseLayerNames(prelude);
+							var names = CssSheet.layerNames(prelude);
 							if (names == null || names.length == 0) return null;
 							var r = new CssOmLayerStatementRule(names);
 							r.parentRule = parentRule;
@@ -426,7 +430,7 @@ class CssOm {
 						return r;
 					case "scope":
 						if (body == null) return null;
-						var s = CssNesting.scope(prelude, namespaces);
+						var s = CssNesting.scope(prelude, namespaces, !isNested(parentRule) ? null : (values, n) -> selectorsIn(parentRule, values, n));
 						if (s == null) return null;
 						var r = new CssOmScopeRule(s.start == null ? null : serializeSelectorList(s.start, namespaces), s.end == null ? null : serializeSelectorList(s.end, namespaces));
 						r.parentRule = parentRule;
@@ -504,10 +508,12 @@ class CssOm {
 				layerName = "";
 				k++;
 			case Function(fn, args, _, _) if (Css.lower(fn) == "layer"):
+				// (not a layer's name: a media query not known)
 				var ln = parseSingleLayerName(args);
-				if (ln == null || ln == "") return null;
-				layerName = ln;
-				k++;
+				if (ln != null && ln != "") {
+					layerName = ln;
+					k++;
+				}
 			case _:
 		}
 		if (k < items.length) switch items[k] {
@@ -577,7 +583,10 @@ class CssOm {
 			case _: false;
 		};
 		if (!ok) return null;
-		return StringTools.trim(Css.serialize(prelude));
+		return StringTools.trim(Css.serialize([for (v in prelude) switch v {
+			case Function(f, args, open, close) if (Css.lower(f) == "at-rule"): Function("at-rule", nonWs(args), open, close);
+			case _: v;
+		}]));
 	}
 
 	static function parsePageSelector(prelude:Array<CssValue>):Null<String> {
@@ -634,38 +643,15 @@ class CssOm {
 		return switch items[0] {
 			case Token(_.kind => Ident(w)):
 				var lw = Css.lower(w);
-				if (lw == "none" || lw == "initial" || lw == "inherit" || lw == "unset" || lw == "revert" || lw == "revert-layer") null else w;
-			case Token(_.kind => Str(s)): s;
+				if (lw == "none" || CssKeyword.reserved(lw)) null else w;
+			case Token(_.kind => Str(s)) if (s != ""): s;
 			case _: null;
 		}
 	}
 
 	public static function parseKeyframeSelectors(values:Array<CssValue>):Null<Array<String>> {
-		var items = nonWs(values);
-		if (items.length == 0) return null;
-		var out:Array<String> = [];
-		var expectValue = true;
-		for (v in items) {
-			if (expectValue) {
-				switch v {
-					case Token(_.kind => Ident(w)):
-						var lw = Css.lower(w);
-						if (lw == "from") out.push("0%")
-						else if (lw == "to") out.push("100%")
-						else return null;
-					case Token(_.kind => Percentage(n, _, _)):
-						if (n < 0 || n > 100) return null;
-						out.push(formatPercent(n));
-					case _: return null;
-				}
-				expectValue = false;
-			} else {
-				if (!v.match(Token(_.kind => Comma))) return null;
-				expectValue = true;
-			}
-		}
-		if (expectValue) return null;
-		return out;
+		var keys = CssSheet.keyframeKeys(values);
+		return keys == null ? null : [for (k in keys) (k.range == null ? "" : k.range + " ") + formatPercent(k.percent)];
 	}
 
 	static function formatPercent(n:Float):String {
@@ -683,7 +669,7 @@ class CssOm {
 					case Declarations(ds): all = all.concat(ds);
 					case _:
 				}
-				var kf = new CssOmKeyframeRule(keys.join(", "), all);
+				var kf = new CssOmKeyframeRule(keys.join(", "), [for (d in all) if (CssSheet.keyframable(Css.lower(d.name))) d]);
 				kf.parentRule = parent;
 				kf.parentStyleSheet = sheet;
 				kf;
@@ -691,43 +677,10 @@ class CssOm {
 		}
 	}
 
-	static function parseLayerNames(prelude:Array<CssValue>):Null<Array<String>> {
-		var items = nonWs(prelude);
-		if (items.length == 0) return null;
-		var out:Array<String> = [];
-		var i = 0;
-		while (i < items.length) {
-			var parts:Array<String> = [];
-			switch items[i] {
-				case Token(_.kind => Ident(w)):
-					parts.push(w);
-					i++;
-				case _: return null;
-			}
-			while (i < items.length && items[i].match(Token(_.kind => Delim(".")))) {
-				i++;
-				if (i >= items.length) return null;
-				switch items[i] {
-					case Token(_.kind => Ident(w)):
-						parts.push(w);
-						i++;
-					case _: return null;
-				}
-			}
-			out.push(parts.join("."));
-			if (i < items.length) {
-				if (!items[i].match(Token(_.kind => Comma))) return null;
-				i++;
-				if (i >= items.length) return null;
-			}
-		}
-		return out;
-	}
-
 	static function parseSingleLayerName(prelude:Array<CssValue>):Null<String> {
 		var items = nonWs(prelude);
 		if (items.length == 0) return "";
-		var names = parseLayerNames(prelude);
+		var names = CssSheet.layerNames(prelude);
 		return names != null && names.length == 1 ? names[0] : null;
 	}
 
@@ -1560,7 +1513,7 @@ class CssOmKeyframesRule extends CssOmRule {
 
 	static function needsQuotes(name:String):Bool {
 		var lw = Css.lower(name);
-		return lw == "none" || lw == "initial" || lw == "inherit" || lw == "unset" || lw == "revert" || lw == "revert-layer" || lw == "default";
+		return lw == "none" || CssKeyword.reserved(lw);
 	}
 
 	override public function cssText():String {
@@ -1660,13 +1613,19 @@ class CssOmContainerRule extends CssOmConditionRule {
 	public final containerQuery:String;
 
 	public function new(prelude:Array<CssValue>) {
-		super(0, [for (q in CssContainer.list(prelude)) StringTools.trim((CssContainer.parse(q).name ?? "") + " " + query(q))].join(", "));
+		super(0, [for (q in CssContainer.list(prelude)) StringTools.trim(named(q) + " " + query(q))].join(", "));
 		containerName = CssContainer.parse(prelude).name ?? "";
 		containerQuery = query(prelude);
 	}
 
+	static function named(q:Array<CssValue>):String {
+		var b = new StringBuf(), name = CssContainer.parse(q).name;
+		if (name != null) Serializer.ident(b, name);
+		return b.toString();
+	}
+
 	static function query(prelude:Array<CssValue>):String
-		return StringTools.trim(~/\bstyle\(/gi.replace(Css.serialize(CssContainer.query(prelude)), "style("));
+		return CssMedia.containerText(CssContainer.query(prelude));
 
 	override public function cssText():String {
 		var body = serializeBlockBody();

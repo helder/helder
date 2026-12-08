@@ -178,7 +178,7 @@ class FastInline {
 			var val = s.substr(vs, ve - vs);
 			var lv = val.toLowerCase();
 			if (lv.indexOf("var(") >= 0 || lv.indexOf("env(") >= 0 || lv.indexOf("attr(") >= 0 || lv.indexOf("calc(") >= 0) return false;
-			if (lv == "inherit" || lv == "initial" || lv == "unset" || lv == "revert" || lv == "revert-layer") return false;
+			if (CssKeyword.wide(lv)) return false;
 			// Deduplicate earlier declaration of same property name
 			var prev = findLast(names, name);
 			if (prev >= 0) {

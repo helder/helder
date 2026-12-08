@@ -37,6 +37,17 @@ function tests() {
 			equals(styles.computed(inside2).text("color"), "rgb(0, 0, 0)");
 		});
 
+		test("a featureless host: :not() of what may match it, :has() beside :host", () -> {
+			function matched(selector:String):Bool {
+				var doc = Dom.parse("<!doctype html><div id=host class=h></div>"), host = doc.getElementById("host");
+				host.attachShadow({mode: "open"}).innerHTML = '<style>$selector { z-index: 1 }</style><p class=in></p>';
+				return CssCascade.styles(doc).computed(host).text("z-index") == "1";
+			}
+			equals([":not(:not(:host))", ":not(:host(.nope))", ":host:has(> .in)"].map(matched), [true, true, true]);
+			equals([":not(div)", ":not(:host(.h))", ":has(.in)", ":host:has(.out)"].map(matched), [false, false, false, false]);
+			equals(["@namespace url(x); :host", "@namespace url(x); :is(:host)"].map(matched), [true, false]);
+		});
+
 		test("flat-tree inheritance across shadow root and slot", () -> {
 			var doc = Dom.parse('<!doctype html><style>#host { color: rgb(10, 20, 30); }</style><div id=host><span id=slotted>hi</span></div>');
 			var host:Element = cast doc.getElementById("host");

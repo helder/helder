@@ -6,7 +6,7 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 399 supported, 329 planned, 42 out, 63 compat;
+Properties: 440 supported, 329 planned, 42 out, 22 compat;
 every supported one held by the closed world (helder.engine.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
@@ -30,6 +30,52 @@ every supported one held by the closed world (helder.engine.ui's CompiledStyles)
 | `timeline-trigger-range` | planned |  |  | scroll- and pointer-driven animations: after animations |
 | `timeline-trigger-source` | planned |  |  | scroll- and pointer-driven animations: after animations |
 | `trigger-scope` | planned |  |  | scroll- and pointer-driven animations: after animations |
+
+### compat
+
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `-webkit-align-content` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-align-items` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-align-self` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-delay` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-direction` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-duration` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-fill-mode` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-iteration-count` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-name` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-play-state` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-animation-timing-function` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-appearance` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-background-clip` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-background-origin` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-background-size` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-border-bottom-left-radius` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-border-bottom-right-radius` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-border-radius` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-border-top-left-radius` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-border-top-right-radius` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-box-shadow` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-box-sizing` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-filter` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-flex` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-flex-basis` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-flex-direction` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-flex-flow` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-flex-grow` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-flex-shrink` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-flex-wrap` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-justify-content` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-order` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-transform` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-transform-origin` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-transition` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-transition-delay` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-transition-duration` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-transition-property` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-transition-timing-function` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
+| `-webkit-user-select` | supported |  |  | Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties') |
 
 ### compositing-2
 

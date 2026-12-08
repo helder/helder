@@ -25,6 +25,8 @@ class CssContainer {
 	public static inline var STYLE = 8;
 	// (a length in a container unit)
 	public static inline var UNITS = 16;
+	// (an attr())
+	public static inline var ATTRIBUTES = 32;
 
 	public final name:Null<String>;
 	public final axes:Int;
@@ -100,8 +102,9 @@ class CssContainer {
 					case "aspect-ratio" | "orientation": INLINE | BLOCK;
 					case _: 0;
 				}
-			case Function(name, inner, _, _) if (Css.lower(name) == "style"): out |= STYLE | (reads(inner) & UNITS);
+			case Function(name, inner, _, _) if (Css.lower(name) == "style"): out |= STYLE | (reads(inner) & (UNITS | ATTRIBUTES));
 			case Token(_.kind => Dimension(_, _, _, unit)): if (StringTools.startsWith(Css.lower(unit), "cq")) out |= UNITS;
+			case Function(name, _, _, _) if (Css.lower(name) == "attr"): out |= ATTRIBUTES;
 			case Block(_, inner, _) | Function(_, inner, _, _): out |= reads(inner);
 			case _:
 		}

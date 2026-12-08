@@ -243,8 +243,9 @@ class CssMatch {
 				return w != null && k(i + 1, [Ident(w)]);
 			case "custom-ident":
 				var w = ident(i);
-				// (a counter style's name is any but none, Counter Styles 3 §3: decimal and disc too)
-				var names = ctx.contains("<counter-style-name>");
+				// (a counter style's name is any but none, Counter Styles 3 §3: decimal and disc too; an @keyframes rule's, where
+				// the animation's other values came first)
+				var names = ctx.contains("<counter-style-name>") || ctx.contains("<keyframes-name>");
 				return w != null && !WIDE.contains(Css.lower(w)) && (names ? Css.lower(w) != "none" : !excluded.exists(Css.lower(w))) && k(i + 1, [Ident(w)]);
 			case "dashed-ident":
 				var w = ident(i);

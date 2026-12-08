@@ -28,6 +28,8 @@ class CssMediaContext {
 	public var declared:Null<(name:String, value:Null<Array<CssValue>>) -> Bool> = null;
 	// (a style range's operand as a number and its type, a custom property's the container's)
 	public var numeric:Null<(value:Array<CssValue>) -> Null<CssQuantity>> = null;
+	// (a value with a query container's var(), env() and attr() replaced; null: one can't be)
+	public var substitute:Null<(value:Array<CssValue>) -> Null<Array<CssValue>>> = null;
 }
 
 // What a window's device and settings say (Media Queries 4 §7, 5 §6): its
@@ -69,6 +71,9 @@ class CssMedia {
 	// keeps the viewport's answer for what has no layout: a closed world's compiled styles)
 	public var container(default, null):Null<CssContainer> = null;
 
+	// an @container rule's other queries, between commas: each its own container, one that holds enough
+	public var others(default, null):Null<Array<CssMedia>> = null;
+
 	function new(queries:Array<CssMediaQuery>, ?container:CssContainer) {
 		this.queries = queries;
 		this.container = container;
@@ -76,9 +81,16 @@ class CssMedia {
 
 	// An @container rule's prelude: its name and axes, its query.
 	public static function contained(prelude:Array<CssValue>):CssMedia {
+		var all = CssContainer.list(prelude);
+		if (all.length > 1) {
+			var first = contained(all[0]);
+			first.others = [for (q in all.slice(1)) contained(q)];
+			first.source = prelude;
+			return first;
+		}
 		var m = parse(CssContainer.query(prelude)), axes = CssContainer.parse(prelude);
 		// (a feature no container has, anywhere in it: no container is asked, §3.1)
-		var probe:CssMediaContext = {type: CONTAINER, width: 1, height: 1, declared: (_, _) -> true, numeric: _ -> {value: 1, unit: ""}, calc: {fontSize: 16, rootFontSize: 16, container: {width: 1, height: 1}}};
+		var probe:CssMediaContext = {type: CONTAINER, width: 1, height: 1, declared: (_, _) -> true, numeric: _ -> {value: 1, unit: ""}, calc: PROBE};
 		for (q in m.queries) if (!q.match(Condition(_)) || !known(q, probe)) axes = new CssContainer(axes.name, axes.axes | CssContainer.UNKNOWN);
 		m.container = axes;
 		m.source = prelude;
@@ -89,7 +101,7 @@ class CssMedia {
 	public static function containerRule(prelude:Array<CssValue>):Bool {
 		for (q in CssContainer.list(prelude)) {
 			var name = CssContainer.parse(q).name;
-			if (name != null && ["initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(Css.lower(name))) return false;
+			if (name != null && CssKeyword.reserved(Css.lower(name))) return false;
 			var r = new Reader(CssContainer.query(q));
 			r.space();
 			if (r.done() ? name == null : try {
@@ -101,6 +113,10 @@ class CssMedia {
 		return true;
 	}
 
+	static final METRICS:helder.core.css.CssFontMetrics = {ex: 8, ch: 8, cap: 8, ic: 16, lineHeight: 20};
+	static final PROBE:CssCalcContext = {fontSize: 16, rootFontSize: 16, lineHeight: 20, rootLineHeight: 20, metrics: METRICS, rootMetrics: METRICS,
+		viewport: {width: 1, height: 1}, container: {width: 1, height: 1}};
+
 	static inline var CONTAINER = "container";
 
 	static function known(q:CssMediaQuery, probe:CssMediaContext):Bool {
@@ -109,6 +125,8 @@ class CssMedia {
 				case Unknown: false;
 				case Negate(x): all(x);
 				case And(xs) | Or(xs): !Lambda.exists(xs, x -> !all(x));
+				// (its value known once substituted)
+				case Feature(n, _, v) if (v != null && replaced(v)): cond(Feature(n, null, null), probe) != -1 || cond(Feature(n, ":", [Token(new CssToken(Number(0, true, "0"), 0, 0))]), probe) != -1;
 				case _: cond(c, probe) != -1;
 			}
 		return switch q {
@@ -119,8 +137,16 @@ class CssMedia {
 
 	// The queries against a container: its content box, its font, its custom properties.
 	public function within(width:Float, height:Float, ?calc:CssCalcContext, ?declared:(name:String, value:Null<Array<CssValue>>) -> Bool,
-			?numeric:(value:Array<CssValue>) -> Null<CssQuantity>):Bool
-		return matches({type: CONTAINER, width: width, height: height, calc: calc, declared: declared, numeric: numeric});
+			?numeric:(value:Array<CssValue>) -> Null<CssQuantity>, ?substitute:(value:Array<CssValue>) -> Null<Array<CssValue>>):Bool
+		return matches({type: CONTAINER, width: width, height: height, calc: calc, declared: declared, numeric: numeric, substitute: substitute});
+
+	// (a value with a var(), env() or attr())
+	@:allow(helder.engine.css) static function replaced(values:Array<CssValue>):Bool
+		return Lambda.exists(values, v -> switch v {
+			case Function(Css.lower(_) => "var" | "env" | "attr", _, _, _): true;
+			case Function(_, inner, _, _) | Block(_, inner, _): replaced(inner);
+			case _: false;
+		});
 
 	// An empty list matches everything.
 	public static function parse(values:Array<CssValue>):CssMedia {
@@ -226,7 +252,7 @@ class CssMedia {
 				var inner = new Reader(values);
 				inner.space();
 				// (a nested condition, else a feature)
-				var nested = inner.peek() != null && (inner.peek().match(Block(_.kind => OpenParen, _, _) | Function(_, _, _, _)) || inner.ident() != null && Css.lower(inner.ident()) == "not");
+				var nested = inner.peek() != null && (inner.peek().match(Block(_.kind => OpenParen, _, _)) || inner.peek().match(Function(_, _, _, _)) && !compares(values) || inner.ident() != null && Css.lower(inner.ident()) == "not");
 				if (nested) {
 					var c = condition(inner);
 					inner.end();
@@ -262,6 +288,66 @@ class CssMedia {
 		if (value.length > 1 && delim(value[value.length - 2]) == "!") value = value.slice(0, -2);
 		if (Lambda.exists(value, v -> v.match(Token(_.kind => Semicolon)) || delim(v) == "!")) throw new Bad();
 		return Declared(name, value);
+	}
+
+	static function compares(values:Array<CssValue>):Bool
+		return Lambda.exists(values, v -> delim(v) == "<" || delim(v) == ">" || delim(v) == "=");
+
+	// An @container query as its rule writes it (CSSOM): a space around and, or, not and operators, one after a colon,
+	// features lowercase; what isn't known as it is.
+	public static function containerText(values:Array<CssValue>):String {
+		var out = [];
+		for (v in items(values)) out.push(switch v {
+			case Block(_.kind => OpenParen, inner, _): "(" + (nests(inner) ? containerText(inner) : featureText(inner, false)) + ")";
+			case Function(Css.lower(_) => n = "style" | "scroll-state", inner, _, _): '$n(' + (nests(inner) ? containerText(inner) : featureText(inner, true)) + ")";
+			case Token(_.kind => Ident(Css.lower(_) => w = "and" | "or" | "not")): w;
+			case _: Css.serialize([v]);
+		});
+		return out.join(" ");
+	}
+
+	static function nests(inner:Array<CssValue>):Bool
+		return switch items(inner)[0] {
+			case Block(_.kind => OpenParen, _, _) | Token(_.kind => Ident(Css.lower(_) => "not")): true;
+			case Function(_, _, _, _): !compares(inner);
+			case _: false;
+		}
+
+	static function featureText(values:Array<CssValue>, style:Bool):String {
+		var xs = items(values);
+		function side(v:Null<Array<CssValue>>):String
+			return switch v {
+				case null: "";
+				case [Token(_.kind => Ident(n))] if (!n.startsWith("--")): Css.lower(n);
+				case _: Css.serialize(v).trim();
+			}
+		var name = xs.length == 0 ? null : switch xs[0] {
+			case Token(_.kind => Ident(n)): n;
+			case _: null;
+		}
+		if (compares(values)) {
+			var parts = [], cur:Array<CssValue> = [], k = 0;
+			while (k < values.length) {
+				var op = delim(values[k++]);
+				if (op != "<" && op != ">" && op != "=") {
+					cur.push(values[k - 1]);
+					continue;
+				}
+				if (op != "=" && k < values.length && delim(values[k]) == "=") {
+					op += "=";
+					k++;
+				}
+				parts.push(side(items(cur).length == 1 ? items(cur) : cur));
+				parts.push(op);
+				cur = [];
+			}
+			parts.push(side(items(cur).length == 1 ? items(cur) : cur));
+			return parts.join(" ");
+		}
+		if (name == null) return Css.serialize(values);
+		if (xs.length == 1) return side(xs);
+		if (!xs[1].match(Token(_.kind => Colon)) || style && !name.startsWith("--") && !Lambda.exists(["stuck", "snapped", "scrollable", "scrolled"], n -> n == Css.lower(name))) return Css.serialize(values);
+		return side([xs[0]]) + ": " + Css.serialize(values.slice(values.indexOf(xs[1]) + 1)).trim();
 	}
 
 	// (a style range: two values compared, or a third on the other side, both operators the same way)
@@ -398,7 +484,9 @@ class CssMedia {
 					if (v == -1) out = -1;
 				}
 				out;
-			case Feature(name, op, value): feature_(name, op, value, ctx);
+			case Feature(name, op, value):
+				if (value != null && ctx.substitute != null && replaced(value)) value = ctx.substitute(value) ?? return -1;
+				feature_(name, op, value, ctx);
 			case Compared(a, op, b):
 				if (ctx.numeric == null) return -1;
 				var x = ctx.numeric(a), y = ctx.numeric(b);

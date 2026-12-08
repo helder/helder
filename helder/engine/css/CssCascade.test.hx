@@ -525,10 +525,44 @@ function tests() {
 			equals(text(layeredTable, "f", "margin-bottom"), "0px");
 			// (presentational hints still beat UA defaults when no author rule sets the property)
 			equals(text(layeredTable, "t", "background-color"), "rgb(255, 0, 0)");
-			// (revert-layer in the lowest author layer falls back to presentational hints; revert skips to UA)
+			// (the body's margins are the user agent's: what revert goes back to too)
 			var revertLayer = styles('<p>a</p>', "@layer base { body { margin-top: revert-layer; margin-bottom: revert } }", {hints: true});
 			equals(revertLayer.computed(revertLayer.document.body).text("margin-top"), "8px");
-			equals(revertLayer.computed(revertLayer.document.body).text("margin-bottom"), "0px");
+			equals(revertLayer.computed(revertLayer.document.body).text("margin-bottom"), "8px");
+		});
+		test("revert-rule, a var()'s name in a var(), an empty custom property", () -> {
+			var s = styles("<p id=x>a</p>", "p { color: green } #x { color: revert-rule; --e:; --n: --w; --w: 3px; width: var(var(--n)); height: var(--e) 4px }");
+			equals(text(s, "x", "color"), "rgb(0, 128, 0)");
+			equals(text(s, "x", "width"), "3px");
+			equals(text(s, "x", "height"), "4px");
+		});
+		test("a URL made with attr() is invalid", () -> {
+			var s = styles("<p id=x a='url(b.png)' b='c.png'>a</p>", "p { background-image: image-set(attr(b)); --u: attr(a type(*)) } #x { background-color: red; list-style-image: var(--u) }");
+			equals(text(s, "x", "background-image"), "none");
+			equals(text(s, "x", "list-style-image"), "none");
+		});
+		test("-webkit- aliases are their properties", () -> {
+			var s = styles("<p id=x>a</p>", "p { -webkit-border-radius: 3px; -webkit-transform: none; -webkit-box-sizing: border-box; -webkit-animation: a 1s }");
+			equals(text(s, "x", "border-top-left-radius"), "3px");
+			equals(text(s, "x", "box-sizing"), "border-box");
+			equals(text(s, "x", "animation-name"), "a");
+		});
+		test("@scope: a nested one relative, its end under its root, an adopted sheet's the document", () -> {
+			var s = styles("<div id=a class='a b'><p id=p></p><div class=b><p id=q></p></div></div>",
+				"@scope (.a) { @scope (> p) { :scope { width: 1px } } } @scope (.a) to (.b) { p { height: 2px } }");
+			equals([for (id in ["p", "q"]) text(s, id, "width")], ["1px", "auto"]);
+			equals([for (id in ["p", "q"]) text(s, id, "height")], ["2px", "auto"]);
+			var doc = Dom.parse("<p id=p>");
+			var own = CssCascade.styles(doc, {author: [CssSheet.parse("@scope { :scope p { width: 1px } > body { height: 1px } :scope { color: red } }", Author)]});
+			equals(text(own, "p", "width"), "1px");
+			equals(own.computed(doc.body).text("height"), "auto");
+			equals(own.computed(doc.documentElement).text("color"), "rgb(0, 0, 0)");
+		});
+		test("a layer's name has no spaces; its @font-face before a higher one's", () -> {
+			equals(CssSheet.layerNames(Css.values("a.b , c")), ["a.b", "c"]);
+			equals(CssSheet.layerNames(Css.values("a . b")), null);
+			var s = styles("", "@font-face { font-family: top } @layer a { @font-face { font-family: low } }");
+			equals([for (f in s.fontFaces) StringTools.trim(Css.serialize(f.descriptors[0].value))], ["low", "top"]);
 		});
 		test("inline <style> cache does not retain elements across documents", () -> {
 			CssCascade.clearInlineStyleCache();

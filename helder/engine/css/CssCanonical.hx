@@ -256,7 +256,7 @@ class CssCanonical {
 			// (Animations 1 §4.2: a string keyframes-name serializes as a custom-ident unless it collides with none, default or a CSS-wide keyword)
 			case "animation-name":
 				[for (t in terms) switch t {
-					case Str(s) if (!["none", "default", "initial", "inherit", "unset", "revert", "revert-layer"].contains(Css.lower(s))): Ident(s);
+					case Str(s) if (Css.lower(s) != "none" && !CssKeyword.reserved(Css.lower(s))): Ident(s);
 					case _: t;
 				}];
 			// (Scroll Animations 1: a range's own start or end left out, scroll()'s and view()'s nearest, block and auto)
@@ -483,7 +483,7 @@ class CssCanonical {
 			case Str(s):
 				var words = s.split(" ");
 				var plain = words.foreach(w -> ~/^-?[A-Za-z_][A-Za-z0-9_-]*$/.match(w)) && !GENERIC.contains(Css.lower(s))
-					&& !words.exists(w -> ["initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(Css.lower(w)));
+					&& !words.exists(w -> CssKeyword.reserved(Css.lower(w)));
 				plain ? Raw(s) : t;
 			case _: t;
 		}

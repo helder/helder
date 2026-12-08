@@ -17,7 +17,6 @@ class CssInlineStyle {
 	// (a longhand's shorthands, those of the most longhands first: cssText's preferred order)
 	static var shorthandsOf:Null<Map<String, Array<String>>> = null;
 	static var allLonghandsCache:Null<Array<String>> = null;
-	static final WIDE_KEYWORDS = "initial inherit unset revert revert-layer".split(" ");
 
 	public static function declarations(el:Element):Array<Declaration> {
 		var text = el.getAttribute("style");
@@ -30,7 +29,7 @@ class CssInlineStyle {
 		CssResolver.rereads();
 		var out:Array<Declaration> = [];
 		for (raw in Css.declarations(text)) {
-			for (d in expandRaw(raw, text)) put(out, d);
+			for (d in expandRaw(raw)) put(out, d);
 		}
 		return out;
 	}
@@ -54,14 +53,14 @@ class CssInlineStyle {
 			if (d == null) return "";
 			var v = d.value;
 			if (v == "page") return "always";
-			if (v == "auto" || v == "avoid" || v == "left" || v == "right" || WIDE_KEYWORDS.contains(v)) return v;
+			if (v == "auto" || v == "avoid" || v == "left" || v == "right" || CssKeyword.wide(v)) return v;
 			return "";
 		}
 		if (rawLower == "page-break-inside") {
 			var d = find(ds, "break-inside");
 			if (d == null) return "";
 			var v = d.value;
-			if (v == "auto" || v == "avoid" || WIDE_KEYWORDS.contains(v)) return v;
+			if (v == "auto" || v == "avoid" || CssKeyword.wide(v)) return v;
 			return "";
 		}
 		var name = canonical(property);
@@ -74,7 +73,7 @@ class CssInlineStyle {
 				var d = find(ds, l);
 				if (d == null || d.pending != null) return "";
 				if (first == null) {
-					if (!WIDE_KEYWORDS.contains(d.value)) return "";
+					if (!CssKeyword.wide(d.value)) return "";
 					first = d;
 				} else if (d.value != first.value || d.important != first.important) {
 					return "";
@@ -91,7 +90,7 @@ class CssInlineStyle {
 				if (first != null && (first.important != d.important || first.pending != d.pending || first.text != d.text)) return "";
 				if (first == null) {
 					first = d;
-					if (!WIDE_KEYWORDS.contains(d.value)) allSameWide = false;
+					if (!CssKeyword.wide(d.value)) allSameWide = false;
 				} else if (allSameWide && d.value != first.value) {
 					allSameWide = false;
 				}
@@ -206,30 +205,19 @@ class CssInlineStyle {
 			|| prop.startsWith("inset-block-") || prop.startsWith("inset-inline-");
 	}
 
-	static function expandRaw(raw:helder.core.css.CssDeclaration, ?source:String):Array<Declaration> {
+	static function expandRaw(raw:helder.core.css.CssDeclaration):Array<Declaration> {
 		var name = raw.name;
 		if (name == "--") return [];
 		if (name.startsWith("--")) {
 			var ser = Css.serialize(raw.value);
 			if (StringTools.trim(ser) == "") {
-				// Preserve whitespace-only custom property value (" ")
-				var hasWs = ser.length > 0;
-				if (!hasWs && source != null && raw.start >= 0 && raw.start < source.length) {
-					var p = raw.start;
-					while (p < source.length) {
-						var c = StringTools.fastCodeAt(source, p);
-						if (c == '\\'.code) { p += 2; continue; }
-						if (c == ':'.code) { p++; break; }
-						p++;
-					}
-					if (p < source.length) {
-						var c = StringTools.fastCodeAt(source, p);
-						if (c == ' '.code || c == '\t'.code || c == '\n'.code || c == '\r'.code || c == 0x0C) hasWs = true;
-					}
-				}
-				if (hasWs) ser = " ";
+				// (an empty value a space, Variables 1 §2.4)
+				ser = " ";
 			} else {
 				ser = StringTools.trim(ser);
+				// (as written, its white space and comments too, where nothing in it was left open)
+				var text = raw.text == null ? ser : StringTools.trim(raw.text);
+				if (text != ser && ~/^[^"'\\(\[{!]*$/.match(text)) ser = text;
 			}
 			return [{name: name, value: ser, important: raw.important}];
 		}
@@ -238,21 +226,21 @@ class CssInlineStyle {
 			var target = lower == "page-break-before" ? "break-before" : "break-after";
 			var v = Css.lower(StringTools.trim(Css.serialize(raw.value)));
 			if (v == "always") v = "page";
-			if (v == "auto" || v == "page" || v == "avoid" || v == "left" || v == "right" || WIDE_KEYWORDS.contains(v)) {
+			if (v == "auto" || v == "page" || v == "avoid" || v == "left" || v == "right" || CssKeyword.wide(v)) {
 				return [{name: target, value: v, important: raw.important}];
 			}
 			return [];
 		}
 		if (lower == "page-break-inside") {
 			var v = Css.lower(StringTools.trim(Css.serialize(raw.value)));
-			if (v == "auto" || v == "avoid" || WIDE_KEYWORDS.contains(v)) {
+			if (v == "auto" || v == "avoid" || CssKeyword.wide(v)) {
 				return [{name: "break-inside", value: v, important: raw.important}];
 			}
 			return [];
 		}
 		if (lower == "scroll-behavior") {
 			var v = Css.lower(StringTools.trim(Css.serialize(raw.value)));
-			if (v == "auto" || v == "smooth" || WIDE_KEYWORDS.contains(v)) {
+			if (v == "auto" || v == "smooth" || CssKeyword.wide(v)) {
 				return [{name: "scroll-behavior", value: v, important: raw.important}];
 			}
 			return [];
@@ -300,7 +288,7 @@ class CssInlineStyle {
 				if (d.pending != null) d.text = rawSer else d.value = rawSer;
 			} else if (hasQuotedRevertRule && d.name == "font-family" && d.value == "revert-rule") {
 				d.value = '"revert-rule"';
-			} else if (singleIntStr != null && (d.value.indexOf("e") >= 0 || d.value.indexOf("E") >= 0)) {
+			} else if (singleIntStr != null && ~/^[-+.0-9]+e/i.match(d.value)) {
 				d.value = canonicalIntegerText(singleIntStr);
 			}
 			out.push(d);
@@ -380,7 +368,7 @@ class CssInlineStyle {
 				var x = find(ds, l);
 				if (x == null || x.pending != null) { allMatch = false; break; }
 				if (first == null) {
-					if (!WIDE_KEYWORDS.contains(x.value)) { allMatch = false; break; }
+					if (!CssKeyword.wide(x.value)) { allMatch = false; break; }
 					first = x;
 				} else if (x.value != first.value || x.important != first.important) {
 					allMatch = false;
@@ -407,7 +395,7 @@ class CssInlineStyle {
 			}
 			for (s in shorthands(d.name)) {
 				var texts = new Map<String, String>(), longs = CssShorthands.longhands(s), ok = true;
-				var allSameWide = WIDE_KEYWORDS.contains(d.value);
+				var allSameWide = CssKeyword.wide(d.value);
 				var minIdx = ds.length, maxIdx = -1;
 				var longSet = new Map<String, Bool>();
 				for (l in longs) {

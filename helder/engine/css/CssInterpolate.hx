@@ -31,12 +31,20 @@ class CssInterpolate {
 	// Values computed with currentcolor resolved (CssTransition does it).
 	public static function values(p:CssProperty, a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Null<Array<CssTerm>> {
 		var name = CssProperties.name(p);
+		if ((p : Int) >= CssProperties.COUNT) return whole(a, b, list(a, b, t, false) ?? CssTransforms.interpolate(a, b, t));
 		return switch CssProperties.animation(p) {
 			case 0 | 2: null;
 			case 3: finish(name, list(a, b, t, true));
 			case _: finish(name, special(name, a, b, t));
 		}
 	}
+
+	// (a custom property's integers rounded, no grammar of its own to)
+	static function whole(a:Array<CssTerm>, b:Array<CssTerm>, r:Null<Array<CssTerm>>):Null<Array<CssTerm>>
+		return r == null || !Lambda.foreach(a.concat(b), x -> x.match(Number(_, true) | Delim(_))) ? r : [for (x in r) switch x {
+			case Number(v, _): Number(Math.ffloor(v + 0.5), true);
+			case _: x;
+		}];
 
 	// (the properties whose types say more than by computed value)
 	static function special(name:String, a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Null<Array<CssTerm>>

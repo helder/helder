@@ -21,17 +21,26 @@ class SelectorParser {
 	// (in a pseudo-class's arguments: no pseudo-elements there)
 	var inner = 0;
 	var inHas = false;
+	// (a compound alone: in :host(), :host-context() and ::slotted())
+	var single = false;
+	// (what may follow ::part(): no type, class, id or attribute)
+	var bare = false;
+	// (@supports selector(): nothing forgiven)
+	final strict:Bool;
 
-	public function new(?namespaces:CssNamespaces)
+	public function new(?namespaces:CssNamespaces, strict = false) {
 		this.namespaces = namespaces;
+		this.strict = strict;
+	}
 
 	// a list: each top-level comma's part a complex selector; forgiving:
-	// an invalid one dropped (:is(), :where()), else the whole list null
+	// an invalid one kept as text alone (:is(), :where()), else the whole list null
 	public function list(values:Array<CssValue>, relative:Bool, forgiving:Bool):Null<Array<CssSelector>> {
 		var out = [];
 		for (part in split(values)) {
 			var s = complex(new Cursor(part), relative);
-			if (s != null) out.push(s) else if (!forgiving) return null;
+			if (s != null) out.push(s) else if (!forgiving || strict) return null
+			else out.push(CssSelector.of([[Pseudo(Unparsed(StringTools.trim(Css.serialize(part))))]], [], null, null));
 		}
 		return out;
 	}
@@ -65,10 +74,19 @@ class SelectorParser {
 			if (c.end()) break;
 			var k = c.combinator();
 			if (k != null) c.whitespace() else if (spaced) k = Descendant else return null;
-			if (c.end()) return null;
+			if (c.end() || single || bare) return null;
 			combinators.push(k);
 		}
+		// (but in a pseudo-class's arguments, whose subject the compound around them types)
+		for (k in 0...compounds.length) if (inner == 0 || k < compounds.length - 1) imply(compounds[k]);
 		return CssSelector.of(compounds, combinators, lead, pseudo);
+	}
+
+	// (a compound with no type selector is of the default namespace, :host alone not: last, where none is written)
+	function imply(c:CssCompound) {
+		var ns = defaultNamespace();
+		if (ns == AnyNamespace || c.length == 0 || c[0].match(Type(_, _) | Universal(_)) || !Lambda.exists(c, s -> !s.match(Pseudo(Host(_) | HostContext(_) | Nesting)))) return;
+		c.push(Universal(ns));
 	}
 
 	function compound(c:Cursor):Null<{simple:CssCompound, pseudo:Null<CssPseudoElement>}> {
@@ -76,7 +94,9 @@ class SelectorParser {
 		switch type(c) {
 			case Fail: return null;
 			case None:
-			case Some(s): simple.push(s);
+			case Some(s):
+				if (bare) return null;
+				simple.push(s);
 		}
 		while (!c.end()) {
 			if (pseudo != null) {
@@ -130,7 +150,9 @@ class SelectorParser {
 									pseudo = Part(names, pseudos, legacy);
 									continue;
 								}
+								bare = true;
 								var p = pseudoClass(v);
+								bare = false;
 								if (p == null || !partAllowedPseudo(p)) return null;
 								var list = pseudos == null ? [] : pseudos;
 								list.push(p);
@@ -167,6 +189,7 @@ class SelectorParser {
 				}
 			}
 			switch c.peek() {
+				case Token({kind: Hash(_, _) | Delim("." | "&")}) | Block({kind: OpenSquare}, _, _) if (bare): return null;
 				case Token({kind: Hash(name, id)}):
 					if (!id) return null;
 					c.skip(1);
@@ -204,7 +227,7 @@ class SelectorParser {
 							pseudo = legacy;
 						} else {
 							var p = pseudoClass(v);
-							if (p == null) return null;
+							if (p == null || bare && !partAllowedPseudo(p)) return null;
 							simple.push(Pseudo(p));
 						}
 					}
@@ -333,9 +356,12 @@ class SelectorParser {
 					case "not": nested(() -> {var l = list(args, false, false); l == null ? null : Not(l);});
 					case "has":
 						if (inHas) return null;
+						var was = single;
 						inHas = true;
+						single = false;
 						var p = nested(() -> {var l = list(args, true, false); l == null ? null : Has(l);});
 						inHas = false;
+						single = was;
 						p;
 					case "host":
 						var s = nested(() -> singleCompound(args));
@@ -390,8 +416,8 @@ class SelectorParser {
 							default: return null;
 						}
 						c.whitespace();
-						if (!c.end() || (d != "ltr" && d != "rtl")) return null;
-						Dir(d == "rtl");
+						if (!c.end()) return null;
+						d == "ltr" || d == "rtl" ? Dir(d == "rtl") : Never('dir($d)');
 					default: null;
 				}
 			default:
@@ -402,17 +428,21 @@ class SelectorParser {
 	function singleCompound(args:Array<CssValue>):Null<CssSelector> {
 		var c = new Cursor(args);
 		c.whitespace();
+		var was = single;
+		single = true;
 		var r = compound(c);
+		single = was;
 		if (r == null || r.pseudo != null) return null;
 		c.whitespace();
 		if (!c.end()) return null;
+		imply(r.simple);
 		return CssSelector.of([r.simple], [], null, null);
 	}
 
 	static function partAllowedPseudo(p:CssPseudoClass):Bool
 		return switch p {
 			case FirstChild | LastChild | OnlyChild | FirstOfType | LastOfType | OnlyOfType | NthChild(_, _) | NthLastChild(_, _) | NthOfType(_)
-				| NthLastOfType(_) | Root | Empty | Scope | Has(_) | Host(_) | HostContext(_) | Is(_) | Where(_) | Not(_):
+				| NthLastOfType(_) | Root | Empty | Scope | Has(_) | Host(_) | HostContext(_):
 				false;
 			default: true;
 		}
@@ -437,7 +467,10 @@ class SelectorParser {
 
 	function pseudoElement(v:Null<CssValue>):Null<CssPseudoElement>
 		return switch v {
-			case Token({kind: Ident(n)}): ELEMENTS.get(Css.lower(n));
+			case Token({kind: Ident(n)}):
+				var name = Css.lower(n);
+				// (one of WebKit's not known is valid, of no element: Selectors 4 §3.6.4)
+				ELEMENTS.get(name) ?? (!strict && name.startsWith("-webkit-") ? Unknown(name) : null);
 			case Function(n, args, _, _):
 				switch Css.lower(n) {
 					case "slotted":
@@ -462,7 +495,7 @@ class SelectorParser {
 		"only-of-type" => OnlyOfType, "root" => Root, "empty" => Empty, "scope" => Scope, "heading" => Heading(null), "link" => Link, "any-link" => AnyLink, "enabled" => Enabled,
 		"disabled" => Disabled, "checked" => Checked, "indeterminate" => Indeterminate, "default" => Default, "required" => Required,
 		"optional" => Optional, "read-only" => ReadOnly, "read-write" => ReadWrite, "placeholder-shown" => PlaceholderShown, "defined" => Defined,
-		"valid" => Valid, "invalid" => Invalid
+		"valid" => Valid, "invalid" => Invalid, "open" => Open
 	];
 
 	// (the element's state bits; after a pseudo-element, these but :target)
@@ -473,7 +506,7 @@ class SelectorParser {
 	];
 
 	static final NEVER = ("visited local-link target-within current past future playing paused seeking buffering stalled muted"
-		+ " volume-locked autofill in-range out-of-range user-valid user-invalid blank fullscreen picture-in-picture open closed").split(" ");
+		+ " volume-locked autofill in-range out-of-range user-valid user-invalid blank fullscreen picture-in-picture closed").split(" ");
 
 	static final LEGACY:Map<String, CssPseudoElement> = ["before" => Before, "after" => After, "first-line" => FirstLine, "first-letter" => FirstLetter];
 

@@ -14,5 +14,9 @@ function tests() {
 			equals(s.text("line-height"), "30px");
 			equals(s.text("font-size"), "20px");
 		});
+		test("a colour's light-dark() is one of its two", () -> {
+			var doc = Dom.parse('<!doctype html><style>@property --c { syntax: "<color>"; inherits: true; initial-value: red } p { color-scheme: dark; --c: light-dark(white, black) }</style><p id=a>');
+			equals(CssCascade.styles(doc).computed(doc.getElementById("a")).text("--c"), "rgb(0, 0, 0)");
+		});
 	});
 }

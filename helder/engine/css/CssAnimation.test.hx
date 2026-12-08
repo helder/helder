@@ -35,6 +35,22 @@ function tests() {
 		test("the shorthand written back", () -> {
 			equals(written('animation: fade 2s ease-in 1s infinite alternate both paused', "animation"), "2s ease-in 1s infinite alternate both paused fade");
 			equals(written('animation: spin 1s linear infinite', "animation"), "1s linear infinite spin");
+			// (a name that is another part's keyword: that part first)
+			equals(written('animation: ease ease', "animation"), "ease ease");
+			equals(written('animation: none forwards', "animation"), "none forwards");
+		});
+		test("a step taken at its keyframe, a font size the rest is relative to, !important over both", () -> {
+			equals(values("@keyframes a { 0% { width: 10px; animation-timing-function: steps(2, start) } to { width: 20px } }", "", "a", 0).get(Width), "15px");
+			var css = "@keyframes a { from { font-size: 10px; color: red } to { font-size: 20px; color: red } } p { color: blue !important }";
+			var doc = Dom.parse('<!doctype html><style>$css</style><p style="width: 1em">');
+			var s = CssCascade.styles(doc), p:Element = cast doc.getElementsByTagName("p").item(0), base = s.computed(p), out = new Map<Int, Array<CssTerm>>();
+			CssAnimation.apply(s.keyframed(p, "a", base), base, 0.5, CssEasing.LINEAR, out);
+			equals(base.with(out).text("width"), "15px");
+			equals(base.with(out).text("color"), "rgb(0, 0, 255)");
+		});
+		test("a higher layer's @keyframes over a later one's; revert-layer in a keyframe", () -> {
+			equals(values("@layer a, b; @layer b { @keyframes k { from { width: 1px } } } @layer a { @keyframes k { from { width: 2px } } }", "", "k", 0).get(Width), "1px");
+			equals(values("@keyframes k { from { width: revert-layer } to { width: 0 } }", "width: 7px", "k", 0).get(Width), "7px");
 		});
 		test("phases, iterations and directions", () -> {
 			var a = timing({duration: 2, delay: 1, iterations: 2, direction: "normal", fill: "none"});

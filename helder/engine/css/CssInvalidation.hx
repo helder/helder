@@ -104,8 +104,9 @@ class CssInvalidation {
 	public function forId(id:String, el:Element, ?oldId:String):Int
 		return flagged(ids.get(Css.lower(id)), el, null, oldId);
 
+	// (*: any attribute's)
 	public function forAttribute(localName:String, el:Element):Int
-		return flagged(attributes.get(Css.lower(localName)), el, null, null);
+		return flagged(attributes.get(Css.lower(localName)), el, null, null) | flagged(attributes.get("*"), el, null, null);
 
 	public function forState(changed:Int, el:Element):Int {
 		var f = 0;
@@ -171,7 +172,7 @@ class CssInvalidation {
 		for (c in s.combinators.concat(s.relative == null ? [] : [s.relative])) if (c == NextSibling || c == SubsequentSibling) return true;
 		return Lambda.exists(s.compounds, c -> Lambda.exists(c, x -> switch x {
 			case Pseudo(Is(l) | Where(l) | Not(l)): Lambda.exists(l, counts);
-			case Pseudo(State(_, _) | Link | AnyLink | PlaceholderShown | Lang(_) | Dir(_)): false;
+			case Pseudo(State(_, _) | Link | AnyLink | PlaceholderShown | Lang(_) | Dir(_) | Open | Unparsed(_)): false;
 			case Pseudo(_): true;
 			case _: false;
 		}));
@@ -318,7 +319,9 @@ class CssInvalidation {
 				state(ElementState.DEFINED, f, g);
 			case CustomState(_):
 				state(ElementState.STATES, f, g);
-			case Root | Scope | Never(_) | Nesting:
+			case Open:
+				attrs(["open"], f, g);
+			case Root | Scope | Never(_) | Unparsed(_) | Nesting:
 		}
 
 	function state(bits:Int, f:Int, g:Null<Guard>)

@@ -50,6 +50,11 @@ function tests() {
 			var d = starts("display: none", "display: block; transition: display 1s allow-discrete");
 			equals(written(d[0], 0.1), "block");
 		});
+		test("a registered custom property", () -> {
+			var doc = Dom.parse('<!doctype html><style>@property --x { syntax: "<length>"; inherits: false; initial-value: 0px }</style><p id=a></p><p id=b style="--x: 10px; transition: --x 1s linear"></p>');
+			var s = CssCascade.styles(doc), t = CssTransition.starts(s.computed(doc.getElementById("a")), s.computed(doc.getElementById("b")));
+			equals([for (x in t) CssText.join(CssTransition.value(x, 0.5), CssText.term)], ["5px"]);
+		});
 		test("currentcolor transitions as the colour", () -> {
 			var t = starts("color: rgb(0, 0, 0); border-top-color: currentcolor", "color: rgb(0, 0, 0); border-top-color: rgb(0, 200, 0); transition: border-top-color 1s linear");
 			equals(written(t[0], 0.5), "rgb(0, 100, 0)");

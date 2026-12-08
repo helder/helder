@@ -336,6 +336,66 @@ class CssSheet {
 		var p = CssProperties.of(longhand);
 		return p == null ? -2 : (p : Int);
 	}
+
+	static final RANGES = "cover contain entry exit entry-crossing exit-crossing scroll".split(" ");
+
+	// A keyframe's selectors: from, to, percentages from 0 to 100, or a timeline range's; null where one is none of these.
+	public static function keyframeKeys(prelude:Array<CssValue>):Null<Array<CssKeyframeKey>> {
+		var out:Array<CssKeyframeKey> = [];
+		for (part in Css.list(Css.serialize(prelude))) {
+			var items = [for (v in part) if (!v.match(Token(_.kind => Whitespace))) v], range:Null<String> = null;
+			switch items {
+				case [Token(_.kind => Ident(w)), _] if (RANGES.contains(Css.lower(w))):
+					range = Css.lower(w);
+					items.shift();
+				case _:
+			}
+			var percent = switch items {
+				case [Token(_.kind => Ident(w))] if (range == null): Css.lower(w) == "from" ? 0.0 : Css.lower(w) == "to" ? 100.0 : null;
+				case [Token(_.kind => Percentage(n, _, _))] if (range != null || n >= 0 && n <= 100): n;
+				case [Function(_, _, _, _)]: switch CssSyntax.match("<percentage>", items) {
+						case [Percentage(n) | Calc(Value(n, "%"), _, _)]: range != null ? n : Math.max(0, Math.min(100, n));
+						case _: null;
+					}
+				case _: null;
+			}
+			if (percent == null) return null;
+			out.push({percent: percent, range: range});
+		}
+		return out.length == 0 ? null : out;
+	}
+
+	// (whether a keyframe may declare it: no animation property but these)
+	public static function keyframable(name:String):Bool
+		return !StringTools.startsWith(name, "animation") && !StringTools.startsWith(name, "-webkit-animation") || StringTools.endsWith(name, "-timing-function")
+			|| name == "animation-composition";
+
+	// layer names, comma-separated: idents joined by dots, no white space in one; null where they aren't
+	public static function layerNames(prelude:Array<CssValue>):Null<Array<String>> {
+		var out = [], cur = "", named = false, spaced = false;
+		for (v in prelude) switch v {
+			case Token(_.kind => Whitespace): spaced = cur != "";
+			case Token(_.kind => Ident(w)) if (!named && !spaced && !CssKeyword.reserved(Css.lower(w))):
+				cur += w;
+				named = true;
+			case Token(_.kind => Delim(".")) if (named && !spaced):
+				cur += ".";
+				named = false;
+			case Token(_.kind => Comma) if (named):
+				out.push(cur);
+				cur = "";
+				named = spaced = false;
+			case _: return null;
+		}
+		if (named) out.push(cur) else if (cur != "" || out.length > 0) return null;
+		return out;
+	}
+}
+
+@:structInit
+class CssKeyframeKey {
+	public var percent:Float;
+	public var range:Null<String>;
 }
 
 private class SheetIntern {
@@ -563,7 +623,7 @@ private class Builder {
 			case "container" if (body != null): CssMedia.containerRule(prelude) ? [Media(CssMedia.contained(prelude), block(body, layer, false))] : [];
 			case "supports" if (body != null): CssSupports.test(prelude) ? block(body, layer, false) : [];
 			case "scope" if (body != null):
-				var s = CssNesting.scope(prelude, namespaces);
+				var s = CssNesting.scope(prelude, namespaces, parent != null ? CssNesting.parse : scoped ? CssNesting.parseScoped : null);
 				if (s == null) return [];
 				var start = s.start == null ? null : parent != null ? CssNesting.nested(s.start, parent) : scoped ? CssNesting.limits(s.start) : CssNesting.top(s.start);
 				var was = parent, wasScoped = scoped;
@@ -572,9 +632,9 @@ private class Builder {
 				var rules = block(body, layer, false);
 				parent = was;
 				scoped = wasScoped;
-				[Scope(start, s.end == null ? null : CssNesting.limits(s.end), rules)];
+				[Scope(start, s.end == null ? null : CssNesting.scoped(s.end), rules)];
 			case "layer" if (parent == null || body != null):
-				var names = layerNames(prelude);
+				var names = CssSheet.layerNames(prelude);
 				if (names == null) return [];
 				var full = [for (n in names) layer == null ? n : '$layer.$n'];
 				if (body == null) [for (f in full) Layer(f, null)] else {
@@ -601,7 +661,7 @@ private class Builder {
 			case "keyframes" | "-webkit-keyframes" if (body != null):
 				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 				var name = switch items {
-					case [Token(_.kind => Ident(n))] if (!["none", "initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(Css.lower(n))): n;
+					case [Token(_.kind => Ident(n))] if (Css.lower(n) != "none" && !CssKeyword.reserved(Css.lower(n))): n;
 					case [Token(_.kind => Str(s))] if (s != ""): s;
 					case _: null;
 				}
@@ -634,7 +694,7 @@ private class Builder {
 				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 				switch items {
 					// (the user agent's sheet defines decimal and the like; no other may, Counter Styles 3 §3)
-					case [Token(_.kind => Ident(n))] if (!["none", "inherit", "initial", "unset", "revert", "revert-layer", "default"].contains(Css.lower(n))
+					case [Token(_.kind => Ident(n))] if (Css.lower(n) != "none" && !CssKeyword.reserved(Css.lower(n))
 						&& (origin == UserAgent || !RESERVED.contains(Css.lower(n)))):
 						[CounterStyle({name: n, descriptors: declarations(body)})];
 					case _: [];
@@ -664,39 +724,21 @@ private class Builder {
 		return out;
 	}
 
-	static final RANGES = "cover contain entry exit entry-crossing exit-crossing scroll".split(" ");
-
 	// (each keyframe block whose selectors are all from, to, percentages from 0 to 100 or a timeline range's)
 	static function keyframes(body:Array<CssRule>, intern:SheetIntern):Array<CssKeyframe> {
 		var out:Array<CssKeyframe> = [];
 		for (r in body) switch r {
 			case Qualified(prelude, ds, _):
-				var offsets = [], ranges:Null<Array<Null<String>>> = null;
-				for (part in Css.list(Css.serialize(prelude))) {
-					var at = switch [for (v in part) if (!v.match(Token(_.kind => Whitespace))) v] {
-						case [Token(_.kind => Ident(w))] if (Css.lower(w) == "from"): 0.0;
-						case [Token(_.kind => Ident(w))] if (Css.lower(w) == "to"): 1.0;
-						case [Token(_.kind => Percentage(n, _, _))] if (n >= 0 && n <= 100): n / 100;
-						case [Token(_.kind => Ident(w)), Token(_.kind => Percentage(n, _, _))] if (RANGES.contains(Css.lower(w))):
-							ranges ??= [];
-							ranges[offsets.length] = Css.lower(w);
-							n / 100;
-						case _: null;
-					}
-					if (at == null) {
-						offsets = null;
-						break;
-					}
-					offsets.push(at);
-				}
-				if (offsets == null || offsets.length == 0) continue;
+				var keys = CssSheet.keyframeKeys(prelude);
+				if (keys == null) continue;
+				var ranged = Lambda.exists(keys, k -> k.range != null);
 				var declared = [];
 				for (d in ds) if (!d.important) {
 					var n = Css.lower(d.name);
-					if (StringTools.startsWith(n, "animation") && n != "animation-timing-function" && n != "animation-composition") continue;
+					if (!CssSheet.keyframable(n)) continue;
 					@:privateAccess CssSheet.declaredInto(d, declared, intern);
 				}
-				out.push({offsets: offsets, ranges: ranges, declarations: declared});
+				out.push({offsets: [for (k in keys) k.percent / 100], ranges: ranged ? [for (k in keys) k.range] : null, declarations: declared});
 			case _:
 		}
 		return out;
@@ -726,10 +768,12 @@ private class Builder {
 				layer = '#import${anonymous++}';
 				k++;
 			case Function(f, args, _, _) if (Css.lower(f) == "layer"):
-				var n = layerNames(args);
-				if (n == null || n.length != 1) return [];
-				layer = n[0];
-				k++;
+				// (not a layer's name: a media query not known)
+				var n = CssSheet.layerNames(args);
+				if (n != null && n.length == 1) {
+					layer = n[0];
+					k++;
+				}
 			case _:
 		}
 		if (k < items.length) switch items[k] {
@@ -759,39 +803,6 @@ private class Builder {
 				} : null;
 			case _: null;
 		}
-
-	// (layer names: idents joined by dots, comma-separated)
-	static function layerNames(prelude:Array<CssValue>):Null<Array<String>> {
-		var out = [], cur = "";
-		var expectName = true;
-		for (v in prelude) switch v {
-			case Token(t): switch t.kind {
-					case Whitespace:
-						if (cur != "") expectName = false;
-					case Ident(w):
-						if (!expectName && cur != "") return null;
-						if (["initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(Css.lower(w))) return null;
-						cur += w;
-						expectName = false;
-					case Delim("."):
-						if (cur == "" || expectName) return null;
-						cur += ".";
-						expectName = true;
-					case Comma:
-						if (cur == "" || expectName) return null;
-						out.push(cur);
-						cur = "";
-						expectName = true;
-					case _: return null;
-				}
-			case _: return null;
-		}
-		if (cur != "") {
-			if (expectName) return null;
-			out.push(cur);
-		} else if (out.length > 0) return null;
-		return out;
-	}
 
 	function page(prelude:Array<CssValue>, body:Array<CssRule>):CssPageRule {
 		var selectors = [];

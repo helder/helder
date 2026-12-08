@@ -16,8 +16,8 @@ class SelectorPrinter {
 		if (s.relative != null && s.relative != Descendant) b.add(combinator(s.relative) + " ");
 		for (k in 0...s.compounds.length) {
 			if (k > 0) b.add(s.combinators[k - 1] == Descendant ? " " : " " + combinator(s.combinators[k - 1]) + " ");
-			for (p in s.compounds[k])
-				simple(b, p);
+			for (i => p in s.compounds[k])
+				if (i == 0 || !p.match(Universal(_))) simple(b, p);
 		}
 		if (s.pseudo != null) b.add("::" + element(s.pseudo));
 		return b.toString();
@@ -76,6 +76,8 @@ class SelectorPrinter {
 				b.add("]");
 			case Pseudo(Nesting):
 				b.add("&");
+			case Pseudo(Unparsed(text)):
+				b.add(text);
 			case Pseudo(p):
 				b.add(":" + pseudo(p));
 		}
@@ -119,7 +121,8 @@ class SelectorPrinter {
 			case Defined: "defined";
 			case Host(sel): sel == null ? "host" : 'host(${selector(sel)})';
 			case HostContext(sel): 'host-context(${selector(sel)})';
-			case Nesting: "";
+			case Nesting | Unparsed(_): "";
+			case Open: "open";
 			case CustomState(name): 'state(${ident(name)})';
 			case Heading(levels): levels == null ? "heading" : 'heading(${levels.join(", ")})';
 		}
@@ -140,6 +143,7 @@ class SelectorPrinter {
 			case FootnoteCall: "footnote-call";
 			case FootnoteMarker: "footnote-marker";
 			case Scrollbar: "-webkit-scrollbar";
+			case Unknown(name): ident(name);
 			case Slotted(sel, sub): 'slotted(${selector(sel)})${sub == null ? "" : "::" + element(sub)}';
 			case Part(names, pseudos, sub):
 				var b = new StringBuf();

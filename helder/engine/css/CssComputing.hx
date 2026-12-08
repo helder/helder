@@ -106,10 +106,11 @@ class CssComputing {
 
 	// (a style of these candidates: sorted, mapped, worked out, its groups interned)
 	@:allow(helder.engine.css) @:allow(helder.core.css)
-	function cascaded(out:Array<CssCandidate>, parent:Null<CssStyle>, pseudo:Null<String>, isRoot:Bool, item:Bool, ?el:Element):CssStyle {
+	function cascaded(out:Array<CssCandidate>, parent:Null<CssStyle>, pseudo:Null<String>, isRoot:Bool, item:Bool, ?el:Element, ?animated:Map<String, Null<Array<CssValue>>>):CssStyle {
 		CssResolver.rank(out);
 		var r = new CssResolver(this, parent, pseudo, isRoot, item);
 		r.element = el;
+		if (animated != null) r.animate(animated);
 		// (direction first, with the custom properties it may use: the logical
 		// properties map by it, Logical 1 §4; what working it out computed
 		// before the rest was there, forgotten)
@@ -149,7 +150,8 @@ class CssComputing {
 			if (g == BOX && r.unblockified != null) @:privateAccess (cast copy : CssGroups.CssBoxGroup).display = intern.display(r.get(Display), r.unblockified);
 			groups.push(intern.group(g, copy));
 		}
-		var s = made(groups, r.allCustoms());
+		// (one frame's: not kept for others)
+		var s = animated != null ? new CssStyle(this, groups, r.allCustoms()) : made(groups, r.allCustoms());
 		if (r.themeReads != null) s.read(r.themeReads);
 		s.readVars(r.varReads);
 		return s;
@@ -204,6 +206,14 @@ class CssComputing {
 		bucket.push(s);
 		return s;
 	}
+
+	// A style with animated values others read (the font size, custom properties: ids past CssProperties.COUNT): the
+	// cascade works those out again (CssStyles).
+	@:allow(helder.engine.css) function animated(s:CssStyle, values:Map<Int, Array<CssTerm>>):CssStyle
+		return s.plainWith(values);
+
+	// (a custom property's computed value as terms, what animates: installed with the cascade's, CssStyles)
+	@:allow(helder.engine.css) static var customTerms:Null<(s:CssStyle, name:String) -> Array<CssTerm>> = null;
 
 	// (every group's initial values, as an element with nothing declared has them)
 	function initialGroups():Array<CssGroup> {

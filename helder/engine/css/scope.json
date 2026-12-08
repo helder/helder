@@ -39,6 +39,7 @@
     "css-animations-2": ["animation-composition", "animation-timeline"],
     "scroll-animations-1": ["animation-range", "animation-range-start", "animation-range-end", "scroll-timeline", "scroll-timeline-name", "scroll-timeline-axis", "view-timeline", "view-timeline-name", "view-timeline-axis", "view-timeline-inset", "timeline-scope"],
     "css-conditional-5": ["container", "container-name", "container-type"],
+    "compat": ["-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-animation", "-webkit-animation-delay", "-webkit-animation-direction", "-webkit-animation-duration", "-webkit-animation-fill-mode", "-webkit-animation-iteration-count", "-webkit-animation-name", "-webkit-animation-play-state", "-webkit-animation-timing-function", "-webkit-appearance", "-webkit-background-clip", "-webkit-background-origin", "-webkit-background-size", "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius", "-webkit-border-radius", "-webkit-border-top-left-radius", "-webkit-border-top-right-radius", "-webkit-box-shadow", "-webkit-box-sizing", "-webkit-filter", "-webkit-flex", "-webkit-flex-basis", "-webkit-flex-direction", "-webkit-flex-flow", "-webkit-flex-grow", "-webkit-flex-shrink", "-webkit-flex-wrap", "-webkit-justify-content", "-webkit-order", "-webkit-transform", "-webkit-transform-origin", "-webkit-transition", "-webkit-transition-delay", "-webkit-transition-duration", "-webkit-transition-property", "-webkit-transition-timing-function", "-webkit-user-select"],
     "css-ui-4": ["cursor", "pointer-events", "user-select", "accent-color", "appearance"],
     "css-scrollbars-1": ["scrollbar-width", "scrollbar-color"],
     "css-color-adjust-1": ["color-scheme"],
@@ -110,6 +111,7 @@
       "longhands": ["mask-position-x", "mask-position-y"],
       "why": "its axes, as background-position's: every browser has them"
     },
+    "-webkit-user-select": {"alias": "user-select"},
     "-webkit-mask-composite": {
       "syntax": "[ <compositing-operator> | source-over | source-in | source-out | xor ]#",
       "why": "WebKit's older operators, which compute to the standard ones (Compat)"
@@ -241,6 +243,7 @@
     "mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these)": ["mask-position-x", "mask-position-y", "-webkit-mask", "-webkit-mask-clip", "-webkit-mask-composite", "-webkit-mask-image", "-webkit-mask-origin", "-webkit-mask-position", "-webkit-mask-position-x", "-webkit-mask-position-y", "-webkit-mask-repeat", "-webkit-mask-size", "-webkit-clip-path"],
     "SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported)": ["fill", "fill-opacity", "fill-rule", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width"],
     "SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg": ["x", "y", "cx", "cy", "r", "rx", "ry", "text-anchor", "dominant-baseline"],
+    "Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties')": ["-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-animation", "-webkit-animation-delay", "-webkit-animation-direction", "-webkit-animation-duration", "-webkit-animation-fill-mode", "-webkit-animation-iteration-count", "-webkit-animation-name", "-webkit-animation-play-state", "-webkit-animation-timing-function", "-webkit-appearance", "-webkit-background-clip", "-webkit-background-origin", "-webkit-background-size", "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius", "-webkit-border-radius", "-webkit-border-top-left-radius", "-webkit-border-top-right-radius", "-webkit-box-shadow", "-webkit-box-sizing", "-webkit-filter", "-webkit-flex", "-webkit-flex-basis", "-webkit-flex-direction", "-webkit-flex-flow", "-webkit-flex-grow", "-webkit-flex-shrink", "-webkit-flex-wrap", "-webkit-justify-content", "-webkit-order", "-webkit-transform", "-webkit-transform-origin", "-webkit-transition", "-webkit-transition-delay", "-webkit-transition-duration", "-webkit-transition-property", "-webkit-transition-timing-function", "-webkit-user-select"],
     "legacy aliases of break-before and break-after: their reftests are break-*'s (css-break)": ["page-break-after", "page-break-before"],
     "GCPM: the css lane's gcpm part (WPT's are pending on the paged host)": ["string-set", "bookmark-label"],
     "marker-side: helder.engine.ui's list markers' tests (no WPT case names it)": ["marker-side"],
@@ -334,7 +337,7 @@
     "interact.html": "SVG's pointer-events values for SVG content: inline SVG takes no input of its own"
   },
   "compat": {
-    "why": "vendor prefixes and WebKit's compat properties, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know",
+    "why": "vendor prefixes and WebKit's compat properties but those that alias a supported property, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know",
     "specs": ["compat.spec.whatwg.org", "css-size-adjust-1"],
     "prefixes": ["-webkit-", "-moz-", "-ms-", "-o-", "-apple-", "-epub-"]
   },

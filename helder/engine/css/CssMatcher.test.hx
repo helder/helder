@@ -20,6 +20,18 @@ function tests() {
 			equals(ids(html, ":has(> #e)"), ["d"]);
 			equals(ids(html, "div:not(:has(span))"), ["f"]);
 		});
+		test(":open, :disabled in a select, :lang() of no language tag", () -> {
+			equals(ids("<details id=a open></details><details id=b></details><dialog id=c open></dialog><p id=d open>", ":open"), ["a", "c"]);
+			equals(ids("<select disabled><option id=a><optgroup id=b><option id=c></select><select><option id=d></select>", "option:disabled, optgroup:disabled"), ["a", "b", "c"]);
+			equals(ids("<p id=a lang=fr-be></p><p id=b lang=fr-ninechars></p>", ":lang(fr)"), ["a"]);
+		});
+		test(":placeholder-shown asks the value there is, not the attribute", () -> {
+			var doc = Dom.parse("<input placeholder=x>"), input:helder.engine.dom.HTMLInputElement = cast doc.getElementsByTagName("input").item(0);
+			var shown = CssSelector.parse(":placeholder-shown");
+			equals(CssMatcher.matchesAny(shown, input), true);
+			input.value = "a";
+			equals(CssMatcher.matchesAny(shown, input), false);
+		});
 		test(":is(), :where(), :not() of lists", () -> {
 			equals(ids(html, ":is(#b, #e, nope)"), ["b", "e"]);
 			equals(ids(html, "div :where(p.x, em)"), ["b", "e"]);

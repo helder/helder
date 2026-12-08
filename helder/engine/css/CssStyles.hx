@@ -190,6 +190,8 @@ class CssStyles extends CssComputing {
 	public var authorListStyle(default, null) = false;
 	// bitmask of fast-inline properties (1=transform, 2=opacity, 4=background-color/background) declared !important in any sheet
 	var importantFast = 0;
+	// (any declaration is)
+	var important = false;
 	// (how styles came: shared from a sibling or cousin before matching, a
 	// cascade seen before, or worked out; distinct styles)
 	public var shares(default, null) = 0;
@@ -204,6 +206,7 @@ class CssStyles extends CssComputing {
 		super(media);
 		// (its sheets' values computed as each element needs them)
 		CssResolver.computes();
+		CssComputing.customTerms = customTermsOf;
 		this.declarations = declarations;
 		this.hints = hints;
 		this.sheets = sheets;
@@ -250,6 +253,7 @@ class CssStyles extends CssComputing {
 
 	function clearCaches() {
 		cache.clear();
+		origins.clear();
 		measured.clear();
 		for (m in pseudoCache) m.clear();
 		shared.clear();
@@ -971,9 +975,12 @@ class CssStyles extends CssComputing {
 		explicitCounters = false;
 		authorListStyle = false;
 		importantFast = 0;
+		important = false;
+		ranks.clear();
 		sharer.unwatch();
 		pages.resize(0);
 		fontFaces.resize(0);
+		fontRanks.resize(0);
 		counterStyles.resize(0);
 		fontPaletteValues.resize(0);
 		registered.clear();
@@ -1074,6 +1081,9 @@ class CssStyles extends CssComputing {
 	// ---- an element's style
 
 	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, foreign = false):CssStyle {
+		// (the element's again, with an animation's: no other's met on the way)
+		var again = again;
+		this.again = null;
 		var attribute = pseudo == null && declarations != null && el.hasAttributes() ? el.getAttribute("style") : null;
 		if (attribute != null && (!containerUnits || !explicitCounters || !authorListStyle)) {
 			var low = Css.lower(attribute);
@@ -1185,9 +1195,12 @@ class CssStyles extends CssComputing {
 		}
 		if ((scopings.length > 0 || shadowScopings != null) && matchScoped(el, pseudo, found)) inside = true;
 		if (containerRules) found = queried(el, pseudo != null, found);
-		if (inside) {
+		if (foreign && again == null && parent != null && origins.get(parent)?.values != null) inside = true;
+		if (inside || again != null) {
 			misses++;
-			return resolve(el, pseudo, parent, isRoot, item, [for (m in found) m.value], attribute, hinted, elContext);
+			var s = resolve(el, pseudo, parent, isRoot, item, [for (m in found) m.value], attribute, hinted, elContext, again);
+			if (foreign && again == null) keep({style: s, el: el, pseudo: pseudo, parent: parent});
+			return s;
 		}
 		// (the same parent style and cascade: the same style)
 		var h = parent == null ? 1 : parent.id;
@@ -1202,6 +1215,7 @@ class CssStyles extends CssComputing {
 			if (x.parent == parent && x.pseudo == pseudo && x.root == isRoot && x.item == item && x.context == elContext && x.attribute == attribute
 				&& x.hints == hintKey && same(x.rules, found)) {
 				hits++;
+				if (foreign) keep({style: x.style, el: el, pseudo: pseudo, parent: parent});
 				if (x.viewport) viewported.set(el, true);
 				if (sig != null && local) activeSharer.remember(el, parent, attribute, hintKey, sig, x.style, reval, results, x.viewport);
 				return x.style;
@@ -1213,6 +1227,7 @@ class CssStyles extends CssComputing {
 		for (r in matched) if (r.viewport) viewport = true;
 		if (hinted != null) for (d in hinted) if (viewportRelative(d)) viewport = true;
 		if (viewport) viewported.set(el, true);
+		if (foreign) keep({style: s, el: el, pseudo: pseudo, parent: parent});
 		if (sig != null && local) activeSharer.remember(el, parent, attribute, hintKey, sig, s, reval, results, viewport);
 		bucket.push({
 			viewport: viewport,
@@ -1257,11 +1272,86 @@ class CssStyles extends CssComputing {
 
 	// ---- animations
 
+	// (which element's a style is: what works it out again with an animation's values, custom properties among them)
+	final origins = new ObjectMap<CssStyle, Origin>();
+	var originCount = 0;
+	var again:Null<Again> = null;
+
+	function keep(o:Origin) {
+		if (originCount++ > 512) {
+			origins.clear();
+			originCount = 0;
+		}
+		origins.set(o.style, o);
+	}
+
+	// (parent null: the element's own in the caches, as long as it is there)
+	function originOf(s:CssStyle, ?el:Element):Null<Origin> {
+		if (el != null && cache.get(el) == s) return {style: s, el: el};
+		var o = origins.get(s);
+		if (o != null && (o.parent != null || (o.pseudo == null ? cache : pseudoCache.get(o.pseudo)).get(o.el) == s)) return o;
+		o = null;
+		for (el => x in cache) if (x == s) {
+			o = {style: s, el: el};
+			break;
+		}
+		if (o == null) for (name => m in pseudoCache) for (el => x in m) if (x == s) o = {style: s, el: el, pseudo: name};
+		if (o != null) keep(o);
+		return o;
+	}
+
+	// (more: a keyframe's declarations, over the rest; customs: animated custom properties' values)
+	function workOut(o:Origin, a:Again):CssStyle {
+		var parent = o.parent;
+		if (parent == null) {
+			if (o.pseudo != null) parent = computed(o.el);
+			else {
+				var p = parentOf(o.el);
+				if (p != null && p.nodeType == Node.ELEMENT_NODE) parent = computed(cast p);
+			}
+		}
+		again = a;
+		return style(o.el, o.pseudo, parent, o.pseudo == null && document.documentElement == o.el, true);
+	}
+
+	override function animated(s:CssStyle, values:Map<Int, Array<CssTerm>>):CssStyle {
+		var o = origins.get(s);
+		// (animated already: both's values over the cascade's)
+		if (o != null && o.values != null) {
+			var all = o.values.copy();
+			for (id => t in values) all.set(id, t);
+			values = all;
+			s = o.base;
+		}
+		var rest = new Map<Int, Array<CssTerm>>(), customs = new Map<String, Null<Array<CssValue>>>();
+		for (id => t in values) {
+			if (id < CssProperties.COUNT) rest.set(id, t);
+			else customs.set(CssProperties.name(cast id), t.length == 0 ? null : Css.values(CssText.join(t, CssText.term)));
+		}
+		// (a font size: what em is for the rest)
+		var size = values.get(FontSize), more:Null<Array<CssDeclared>> = size == null ? null : [{property: "font-size", id: FontSize, value: Terms(size), important: false}];
+		var of = originOf(s), n = of == null ? s : workOut(of, {customs: customs, more: more});
+		if (rest.keys().hasNext()) {
+			var vars = n.vars;
+			n = new CssStyle(this, n.groupsWith(rest), n.customs);
+			n.readVars(vars);
+		}
+		if (of != null && n != s) keep({style: n, el: of.el, pseudo: of.pseudo, parent: of.parent, base: s, values: values});
+		return n;
+	}
+
+	// (a registered property's of its syntax, what interpolates; any other's as it is; the guaranteed-invalid value none)
+	static function customTermsOf(s:CssStyle, name:String):Array<CssTerm> {
+		var v = s.customs.get(name), r = s.styles.registered.get(name);
+		if (v == null) return [];
+		return (r == null || CssSyntax.universal(r.syntax) ? null : CssSyntax.match(r.syntax, v)) ?? [Raw(Css.serialize(v).trim())];
+	}
+
 	// An animation's keyframes as el computes them (Animations 1 §3): the
 	// last @keyframes rule of the name, each keyframe's declarations computed
 	// over el's own style (base: what they inherit, em, var()), by property;
 	// at an offset written twice, the later's values. Null where no rule has
-	// the name.
+	// the name. A property el declares important isn't animated.
 	public function keyframed(el:Element, name:String, base:CssStyle):Null<CssAnimation.CssAnimationFrames> {
 		current();
 		var k = keyframes.get(name);
@@ -1271,13 +1361,25 @@ class CssStyles extends CssComputing {
 		for (f in k.frames) for (i in 0...f.offsets.length) stops.push({offset: f.offsets[i], range: f.ranges == null ? null : f.ranges[i], order: n++, declarations: f.declarations});
 		stops.sort((a, b) -> a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : a.order - b.order);
 		var out = new CssAnimation.CssAnimationFrames();
+		// (a custom property's keyframes say the animation's own easing themselves: a script's effect has none for them)
+		var own:Null<CssEasing> = null;
+		for (a in CssAnimation.of(base)) if (a.name == name) own = a.easing;
+		var of = originOf(base, el), fixed:Null<Array<CssCandidate>> = null;
+		if (of != null && (important || el.getAttribute("style")?.indexOf("!") >= 0)) {
+			var a:Again = {};
+			workOut(of, a);
+			fixed = [for (c in a.out) if (c.d.important) c];
+		}
 		for (stop in stops) {
 			var j = 0;
-			var s = cascaded([for (d in stop.declarations) candidate(d, Author, false, UNLAYERED, 0, j++)], base, null, false, false, el);
+			// (one with a CSS-wide keyword or a font size: in el's own cascade, what those roll back to and are relative to)
+			var s = of != null && Lambda.exists(stop.declarations, cascades) ? workOut(of, {more: stop.declarations})
+				: cascaded([for (d in stop.declarations) candidate(d, Author, false, UNLAYERED, 0, j++)], base, null, false, false, el);
 			var easing:Null<CssEasing> = null, composite:Null<String> = null, ids:Array<Int> = [];
 			for (d in stop.declarations) {
-				if (d.id < 0) continue;
-				var p = CssProperties.physical(cast d.id, rtl);
+				if (d.id < -1) continue;
+				var p = d.id == -1 ? cast CssProperties.custom(d.property, registered.get(d.property)?.inherits ?? true) : CssProperties.physical(cast d.id, rtl);
+				if (fixed != null && Lambda.exists(fixed, c -> d.id == -1 ? c.d.property == d.property : c.d.id >= 0 && CssProperties.physical(cast c.d.id, rtl) == p)) continue;
 				if (p == AnimationTimingFunction) {
 					var layers = CssText.layers(s.terms(p));
 					if (layers.length > 0) easing = CssEasing.of(layers[0]);
@@ -1287,12 +1389,15 @@ class CssStyles extends CssComputing {
 			for (p in ids) {
 				var list = out.get(p);
 				if (list == null) out.set(p, list = []);
-				var frame:CssAnimation.CssAnimationFrame = {offset: stop.offset, value: CssTransition.resolved(s, cast p), easing: easing, composite: composite, range: stop.range};
+				var frame:CssAnimation.CssAnimationFrame = {offset: stop.offset, value: CssTransition.resolved(s, cast p), easing: p >= CssProperties.COUNT ? easing ?? own : easing, composite: composite, range: stop.range};
 				if (list.length > 0 && list[list.length - 1].offset == stop.offset && list[list.length - 1].range == stop.range) list[list.length - 1] = frame else list.push(frame);
 			}
 		}
 		return out;
 	}
+
+	static function cascades(d:CssDeclared):Bool
+		return d.id == (FontSize : Int) || d.value.match(Wide(_)) || d.id == -1 && d.values != null && CssResolver.word(d.values) != null;
 
 	// ---- container queries
 
@@ -1397,9 +1502,13 @@ class CssStyles extends CssComputing {
 	}
 
 	function containerRule(m:CssMedia) {
+		if (m.others != null) for (o in m.others) containerRule(o);
 		containerRules = true;
 		if (m.container.axes & CssContainer.STYLE != 0) styleQueries = true;
 		if (m.container.axes & CssContainer.UNITS != 0) containerUnits = true;
+		// (a container's attributes style what is in it)
+		if (m.container.axes & CssContainer.ATTRIBUTES != 0)
+			ruleSelectors.push(CssSelector.of([[Attribute("*", NoNamespace, Exists, "", AsDocument)], [Universal(AnyNamespace)]], [Descendant], null, null));
 	}
 
 	function queried(el:Element, pseudo:Bool, found:Array<CssIndexed<Rule>>):Array<CssIndexed<Rule>> {
@@ -1410,27 +1519,46 @@ class CssStyles extends CssComputing {
 	}
 
 	function inside(el:Element, pseudo:Bool, conditions:Array<CssMedia>):Bool {
-		for (m in conditions) {
-			var c = containerFor(el, pseudo, m.container);
-			if (c == null) return false;
-			var s = computed(c), size:Null<Array<Float>> = null;
-			if (m.container.axes & (CssContainer.INLINE | CssContainer.BLOCK) != 0) {
-				// (a box size containment doesn't apply to: its size unknown)
-				switch s.text("display") {
-					case "inline" | "contents" | "none" | "table" | "inline-table" | "ruby": return false;
-					case d if (d.startsWith("table-") && d != "table-caption"): return false;
-					case _:
-				}
-				size = sized(c, el);
-				if (size == null) return false;
-			}
-			var calc:CssCalcContext = {
-				fontSize: s.fontSize(), rootFontSize: rootFontSize(), lineHeight: s.lineHeight(), rootLineHeight: rootLineHeight(),
-				metrics: s.fontMetrics(), rootMetrics: rootMetrics(), viewport: viewport(), container: containerBox(c, null)
-			};
-			if (!m.within(size == null ? 0 : size[0], size == null ? 0 : size[1], calc, (name, value) -> declares(c, s, name, value), v -> numeric(s, v, calc))) return false;
-		}
+		for (m in conditions) if (!holdsIn(el, pseudo, m) && (m.others == null || !Lambda.exists(m.others, o -> holdsIn(el, pseudo, o)))) return false;
 		return true;
+	}
+
+	function holdsIn(el:Element, pseudo:Bool, m:CssMedia):Bool {
+		var c = containerFor(el, pseudo, m.container);
+		if (c == null) return false;
+		var s = computed(c), size:Null<Array<Float>> = null;
+		if (m.container.axes & (CssContainer.INLINE | CssContainer.BLOCK) != 0) {
+			if (!contains(s)) return false;
+			size = sized(c, el);
+			if (size == null) return false;
+		}
+		var calc:CssCalcContext = {
+			fontSize: s.fontSize(), rootFontSize: rootFontSize(), lineHeight: s.lineHeight(), rootLineHeight: rootLineHeight(),
+			metrics: s.fontMetrics(), rootMetrics: rootMetrics(), viewport: viewport(), container: containerBox(c, null)
+		};
+		// (the container's own custom properties and attributes)
+		var r:Null<CssResolver> = null;
+		function substitute(v:Array<CssValue>):Null<Array<CssValue>> {
+			if (!CssMedia.replaced(v)) return v;
+			if (usesAttr(v)) CssResolver.attrs ??= @:privateAccess CssValues.attr;
+			return (r ??= resolverOf(c, s)).substitute(v);
+		}
+		return m.within(size == null ? 0 : size[0], size == null ? 0 : size[1], calc, (name, value) -> declares(c, s, name, value == null ? null : substitute(value) ?? return false),
+			v -> numeric(s, substitute(v) ?? return null, calc), substitute);
+	}
+
+	// (a box size containment applies to: another's size is not known)
+	static function contains(s:CssStyle):Bool
+		return switch s.text("display") {
+			case "inline" | "contents" | "none" | "table" | "inline-table" | "ruby": false;
+			case d: !d.startsWith("table-") || d == "table-caption";
+		}
+
+	function resolverOf(c:Element, s:CssStyle):CssResolver {
+		var r = new CssResolver(this, s, null, false, false);
+		@:privateAccess r.element = c;
+		@:privateAccess r.of = s;
+		return r;
 	}
 
 	// (a style query's: the container's computed custom property the query's value, a var() in it the container's too)
@@ -1442,15 +1570,22 @@ class CssStyles extends CssComputing {
 			case [Token(_.kind => Ident(Css.lower(_) => "inherit" | "unset"))]:
 				var p = parentOf(c);
 				p == null || p.nodeType != Node.ELEMENT_NODE ? initial : computed(cast p).customs.get(name);
-			case [Function(Css.lower(_) => "var", [Token(_.kind => Ident(other))], _, _)]: s.customs.get(other);
-			case _: value;
+			case _:
+				var rule = registered.get(name);
+				rule == null ? value : @:privateAccess resolverOf(c, s).registeredValue(rule, value);
 		}
-		return v == null || to == null ? v == to : trimmed(v) == trimmed(to);
+		return v == null || to == null ? v == to : trimmed(v) == trimmed(to) || registered.exists(name) && hued(v) == hued(to);
+	}
+
+	// (a colour whose hue is powerless, its chroma within the epsilon: the same whatever its hue, Color 4 §12.2)
+	static function hued(values:Array<CssValue>):String {
+		var t = trimmed(values), e = ~/^(ok)?lch\(([^ ]+) ([^ ]+) [^ \/)]+/;
+		return e.match(t) && Math.abs(Std.parseFloat(e.matched(3))) <= (e.matched(1) == null ? 0.0015 : 0.000004) ? e.replace(t, "$1lch($2 0 0") : t;
 	}
 
 	static function numeric(s:CssStyle, value:Array<CssValue>, calc:CssCalcContext):Null<CssQuantity>
 		return switch [for (v in value) if (!v.match(Token(_.kind => Whitespace))) v] {
-			case [Token(_.kind => Ident(name))] | [Function(Css.lower(_) => "var", [Token(_.kind => Ident(name))], _, _)]:
+			case [Token(_.kind => Ident(name))]:
 				var v:Null<Array<CssValue>> = name.startsWith("--") ? s.customs.get(name) : null;
 				// (not a name of another's again)
 				switch v {
@@ -1500,7 +1635,7 @@ class CssStyles extends CssComputing {
 		var w:Null<Float> = null, h:Null<Float> = null, unsized = false;
 		while (n != null && n.nodeType == Node.ELEMENT_NODE && (w == null || h == null)) {
 			var axes = CssContainer.gives(computed(cast n).terms(ContainerType)) & ~((w == null ? 0 : CssContainer.INLINE) | (h == null ? 0 : CssContainer.BLOCK));
-			if (axes != 0) {
+			if (axes != 0 && contains(computed(cast n))) {
 				var size = sized(cast n, el);
 				if (size == null) unsized = true else {
 					if (axes & CssContainer.INLINE != 0) w = size[0];
@@ -1524,7 +1659,7 @@ class CssStyles extends CssComputing {
 	}
 
 	function resolve(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, item:Bool, matched:Array<Rule>, attribute:Null<String>,
-			hinted:Null<Array<CssDeclared>>, elContext:Int):CssStyle {
+			hinted:Null<Array<CssDeclared>>, elContext:Int, ?again:Again):CssStyle {
 		var out:Array<CssCandidate> = [];
 		for (rule in matched) {
 			var spec = rule.zero ? 0 : rule.selector.specificity.toInt();
@@ -1535,13 +1670,25 @@ class CssStyles extends CssComputing {
 		// (presentational hints: author, specificity zero, before the author's rules and layers)
 		if (hinted != null) {
 			var k = 0;
-			for (d in hinted) out.push(candidate(d, Author, false, HINT_LAYER, 0, -1000000 + k++, elContext));
+			// (the body's margins the user agent's: what a revert goes back to)
+			var body = el.localName == "body";
+			for (d in hinted) out.push(body && d.property.startsWith("margin-") ? candidate(d, UserAgent, false, UNLAYERED, 0, 1 << 30)
+				: candidate(d, Author, false, HINT_LAYER, 0, -1000000 + k++, elContext));
 		}
 		if (attribute != null) {
 			var k = 0;
 			for (d in declarations(attribute)) out.push(candidate(d, Author, true, UNLAYERED, 0, k++, elContext));
 		}
-		return cascaded(out, parent, pseudo, isRoot, item, el);
+		if (again != null) {
+			again.out = out.copy();
+			var k = 0;
+			for (d in again.more ?? []) {
+				var c = candidate(d, Author, false, UNLAYERED, 0, k++ - 4096);
+				c.rank = CssResolver.KEYFRAME;
+				out.push(c);
+			}
+		}
+		return cascaded(out, parent, pseudo, isRoot, item, el, again?.customs);
 	}
 
 	override function rootStyle():Null<CssStyle> {
@@ -1604,6 +1751,7 @@ class CssStyles extends CssComputing {
 		}
 
 	inline function markImportantFast(d:CssDeclared) {
+		if (d.important) important = true;
 		if (d.important) switch d.property {
 			case "transform": importantFast |= 1;
 			case "opacity": importantFast |= 2;
@@ -1703,13 +1851,38 @@ class CssStyles extends CssComputing {
 			case Page(p):
 				p.order = order++;
 				pages.push(p);
-			case FontFace(f): fontFaces.push(f);
-			case CounterStyle(c): counterStyles.push(c);
+			case FontFace(f): fontFace(f, rankOf(origin, layer));
+			case CounterStyle(c): if (wins(origin, layer, "counter-style " + c.name)) counterStyles.push(c);
 			case FontPaletteValues(p): fontPaletteValues.push(p);
 			case FontFeatureValues(v): fontFeatureValues.push(v);
-			case Property(p): if (CssSyntax.registers(p)) registered.set(p.name, p);
-			case Keyframes(k): keyframes.set(k.name, k);
+			case Property(p): if (CssSyntax.registers(p) && wins(origin, layer, "property " + p.name)) registered.set(p.name, p);
+			case Keyframes(k):
+				if (!containerUnits) for (f in k.frames) for (d in f.declarations) if (containerRelative(d)) containerUnits = true;
+				if (wins(origin, layer, "keyframes " + k.name)) keyframes.set(k.name, k);
 		}
+	}
+
+	// (the layer of the rule that gives each name: a later rule's of a lower one doesn't)
+	final ranks = new Map<String, Int>();
+
+	function wins(origin:CssOrigin, layer:Null<String>, name:String):Bool {
+		var rank = rankOf(origin, layer), was = ranks.get(name);
+		if (was != null && was > rank) return false;
+		ranks.set(name, rank);
+		return true;
+	}
+
+	function rankOf(origin:CssOrigin, layer:Null<String>):Int
+		return origin.getIndex() * 2 * UNLAYERED + (layer == null ? UNLAYERED : layers.get(key(origin, layer)));
+
+	final fontRanks:Array<Int> = [];
+
+	// (a higher layer's after a lower one's, as if it came later)
+	function fontFace(f:CssFontFace, rank:Int) {
+		var k = fontRanks.length;
+		while (k > 0 && fontRanks[k - 1] > rank) k--;
+		fontFaces.insert(k, f);
+		fontRanks.insert(k, rank);
 	}
 
 	// ---- shadow tree scopes (CSS Scoping 1)
@@ -1985,7 +2158,7 @@ class CssStyles extends CssComputing {
 				case Import(sheet, m, l, _):
 					queries.push(m);
 					if (m.matches(media)) addScope(sheet.rules, origin, l ?? layer) else skip(sheet.rules);
-				case FontFace(f): fontFaces.push(f);
+				case FontFace(f): fontFace(f, rankOf(origin, null));
 				case CounterStyle(c): counterStyles.push(c);
 				case FontPaletteValues(p): fontPaletteValues.push(p);
 				case FontFeatureValues(v): fontFeatureValues.push(v);
@@ -2313,6 +2486,25 @@ private class ScopeRules {
 	public var sharer:CssSharing<CssStyle>;
 	public var bloom:CssBloom;
 	public var sheets:Array<CssTreeSheet>;
+}
+
+// A style's element, what it was worked out under (null: its own parent's), and for an animated one the cascade's
+// and the values over it
+@:structInit
+private class Origin {
+	public var style:CssStyle;
+	public var el:Element;
+	public var pseudo:Null<String> = null;
+	public var parent:Null<CssStyle> = null;
+	public var base:Null<CssStyle> = null;
+	public var values:Null<Map<Int, Array<CssTerm>>> = null;
+}
+
+@:structInit
+private class Again {
+	public var more:Null<Array<CssDeclared>> = null;
+	public var customs:Null<Map<String, Null<Array<CssValue>>>> = null;
+	public var out:Null<Array<CssCandidate>> = null;
 }
 
 @:structInit

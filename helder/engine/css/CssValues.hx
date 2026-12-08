@@ -39,11 +39,11 @@ class CssValues {
 		var custom = StringTools.startsWith(property, "--");
 		var name = custom ? property : Css.lower(property);
 		values = trim(values);
-		if (custom) return Unresolved(Css.serialize(values));
+		if (custom) return name == "--" ? null : Unresolved(Css.serialize(values));
 		if (CssGrammars.property(name) == null || values.length == 0) return null;
 		if (values.length == 1) switch values[0] {
 			case Token(t): switch t.kind {
-					case Ident(w) if (["initial", "inherit", "unset", "revert", "revert-layer"].contains(Css.lower(w))): return Wide(Css.lower(w));
+					case Ident(w) if (CssKeyword.wide(Css.lower(w))): return Wide(Css.lower(w));
 					case _:
 				}
 			case _:
@@ -193,7 +193,12 @@ class CssValues {
 	static function attr(args:Array<CssValue>, el:Null<helder.engine.dom.Element>, substitute:Array<CssValue>->Null<Array<CssValue>>):Null<Array<CssValue>> {
 		var comma = -1;
 		for (k in 0...args.length) if (comma < 0 && isComma(args[k])) comma = k;
-		var head = [for (x in (comma < 0 ? args : args.slice(0, comma))) if (!isSpace(x)) x];
+		var head = [for (x in substitute(comma < 0 ? args : args.slice(0, comma)) ?? return null) if (!isSpace(x)) x];
+		// (an argument in braces: what they hold, Values 5 §2.1)
+		switch head {
+			case [Block(_.kind => OpenCurly, inner, _)]: head = [for (x in inner) if (!isSpace(x)) x];
+			case _:
+		}
 		var fallback = comma < 0 ? null : args.slice(comma + 1);
 		inline function fall():Null<Array<CssValue>>
 			return fallback == null ? null : substitute(fallback);

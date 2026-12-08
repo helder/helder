@@ -59,14 +59,22 @@ function tests() {
 			equals(require(CssSelector.parse("p:first-line"))[0].pseudo, FirstLine);
 			equals(require(CssSelector.parse("::footnote-call"))[0].pseudo, FootnoteCall);
 		});
+		test("another ::-webkit- pseudo-element is valid, but not to @supports", () -> {
+			equals(require(CssSelector.parse("p::-webkit-Nope:hover"))[0].pseudo, Unknown("-webkit-nope"));
+			equals(CssSelector.parse("::-webkitnope"), null);
+			equals(CssSupports.text("selector(::-webkit-nope)"), false);
+		});
 		test("invalid: unknown names, misplaced pseudo-elements, nested :has()", () -> equals([
 			for (s in [":nope", "::nope", "p::before.a", "p::before span", ":not(::before)", ":not(p::after)", ":has(:has(a))", ":nth-child(of a)", "#1", "a,", "a >", "a | b"])
 				CssSelector.parse(s) == null
 		], [for (_ in 0...12) true]));
 		test(":is() and :where() forgive, :not() does not", () -> {
-			equals(require(CssSelector.parse(":is(:nope, a)"))[0].toString(), ":is(a)");
-			equals(require(CssSelector.parse(":where(:nope)"))[0].toString(), ":where()");
+			equals(require(CssSelector.parse(":is(:nope, a)"))[0].toString(), ":is(:nope, a)");
+			equals(require(CssSelector.parse(":where(:nope)"))[0].toString(), ":where(:nope)");
 			equals(CssSelector.parse(":not(:nope, a)"), null);
+			equals(require(CssSelector.parse(":is(,)"))[0].toString(), ":is(, )");
+			equals(require(CssSelector.parse("::part(x):is(:hover, .a)"))[0].toString(), "::part(x):is(:hover, .a)");
+			equals(CssSupports.text("selector(:is(:nope, a))"), false);
 		});
 		test("relative selectors", () -> {
 			var l = require(CssSelector.relativeList(Css.values("> a, b, + c")));

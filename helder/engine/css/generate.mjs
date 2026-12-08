@@ -94,18 +94,20 @@ const syntax = p => scope.overrides[p.name]?.syntax ?? p.syntax ?? null
 const chosen = [...module.keys()].sort().map(name => {
   const p = properties.get(name)
   for (const l of scope.overrides[name]?.longhands ?? p.longhands ?? []) if (!module.has(l)) throw Error(`${name}'s longhand ${l} is out of scope`)
-  if (p.legacyAliasOf && !module.has(p.legacyAliasOf)) throw Error(`${name} aliases ${p.legacyAliasOf}, out of scope`)
+  const alias = scope.overrides[name]?.alias ?? p.legacyAliasOf ?? null
+  if (alias && !module.has(alias)) throw Error(`${name} aliases ${alias}, out of scope`)
   return {
     name, module: module.get(name), href: scope.overrides[name]?.href ?? p.href,
     syntax: syntax(p), initial: scope.overrides[name]?.initial ?? p.initial ?? null,
     inherited: /^yes\b/.test(scope.overrides[name]?.inherited ?? p.inherited ?? '') ? true : /^no\b/.test(scope.overrides[name]?.inherited ?? p.inherited ?? '') ? false : null,
     appliesTo: p.appliesTo ?? null, percentages: p.percentages ?? null,
     computed: p.computedValue ?? null, animation: scope.overrides[name]?.animation ?? p.animationType ?? null,
-    longhands: scope.overrides[name]?.longhands ?? p.longhands ?? [], alias: p.legacyAliasOf ?? null
+    longhands: scope.overrides[name]?.longhands ?? p.longhands ?? [], alias
   }
 })
 // (a legacy name has its property's definition; a shorthand inherits as all its longhands do)
 const byChosen = new Map(chosen.map(p => [p.name, p]))
+for (const p of chosen) if (p.module === 'compat') p.syntax = byChosen.get(p.alias).syntax
 for (const p of chosen) if (p.alias)
   for (const k of ['initial', 'inherited', 'appliesTo', 'percentages', 'computed', 'animation'])
     if (p[k] == null) p[k] = byChosen.get(p.alias)[k]
@@ -477,6 +479,25 @@ ${(() => {
   ].join('\n')
 })()}
 \tstatic var byName:Null<Map<String, CssProperty>>;
+
+\t// (an animated custom property's id, past COUNT: CssStyles.animated's)
+\tpublic static function custom(name:String, inherits:Bool):Int {
+\t\tvar id:Null<Int> = cast of(name);
+\t\tif (id == null) {
+\t\t\tid = names.push(name) - 1;
+\t\t\tbyName.set(name, cast id);
+\t\t\tgroup.push(groups.length);
+\t\t\tkind.push(5);
+\t\t\tanimations.push(1);
+\t\t\timpacts.push(cast CssImpact.Layout);
+\t\t\tinherited.push(inherits);
+\t\t\tltr.push(id);
+\t\t\trtl.push(id);
+\t\t\twords.push([]);
+\t\t}
+\t\tinherited[id] = inherits;
+\t\treturn id;
+\t}
 
 \tpublic static function of(name:String):Null<CssProperty> {
 \t\tif (byName == null) byName = [for (k in 0...COUNT) names[k] => cast k];

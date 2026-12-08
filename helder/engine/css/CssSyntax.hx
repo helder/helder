@@ -30,7 +30,6 @@ class CssPropertyRule {
 // no tokenizer linked for it).
 class CssSyntax {
 	static final TYPES = "angle color custom-ident image integer length length-percentage number percentage resolution string time url transform-function transform-list".split(" ");
-	static final RESERVED = "default initial inherit unset revert revert-layer".split(" ");
 	// (the units that depend on the element or its container: not computationally independent)
 	static final RELATIVE = "em ex cap ch ic lh rlh rem rex rcap rch ric cqw cqh cqi cqb cqmin cqmax".split(" ");
 	static final grammars = new Map<String, CssGrammar>();
@@ -72,7 +71,7 @@ class CssSyntax {
 		if (!universal(syntax)) return match(syntax, initial) != null;
 		var v = trim(initial);
 		if (v.length == 1) switch v[0] {
-			case Token(_.kind => Ident(w)) if (RESERVED.contains(Css.lower(w)) && Css.lower(w) != "default"): return false;
+			case Token(_.kind => Ident(w)) if (CssKeyword.wide(Css.lower(w))): return false;
 			case _:
 		}
 		return declarationValue(v, true);
@@ -114,7 +113,7 @@ class CssSyntax {
 			return TYPES.contains(name) && !(multiplied && name == "transform-list");
 		}
 		var name = unescape(base);
-		return ident(name) && !RESERVED.contains(Css.lower(name));
+		return ident(name) && !CssKeyword.reserved(Css.lower(name));
 	}
 
 	// (an ident's name, unescaped: -- or an optional - and a letter, then letters, digits and -)

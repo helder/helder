@@ -8,7 +8,8 @@ import helder.engine.dom.Slots;
 // An @scope rule in a cascade (Cascade 6 §3.5): its scoping roots are the
 // elements its start selects, or root (the style element's parent) where it
 // has none, each in the @scope it is nested in; a root's scope ends at the
-// elements its end selects. Its rules by pseudo-element (null: none's).
+// elements its end selects. A sheet a document adopts has no element to be
+// its root: it is the document, above them all. Its rules by pseudo-element (null: none's).
 class CssScoping<T> {
 	public final rules = new CssRuleIndex<T>();
 	public final pseudos = new Map<String, CssRuleIndex<T>>();
@@ -18,15 +19,24 @@ class CssScoping<T> {
 
 	final root:Null<Element>;
 	final outer:Null<CssScoping<T>>;
+	final whole:Bool;
 
 	public function new(start:Null<Array<CssSelector>>, end:Null<Array<CssSelector>>, root:Null<Element>, outer:Null<CssScoping<T>>) {
-		this.start = start;
-		this.end = end;
+		whole = start == null && root == null && outer == null;
+		this.start = start == null || outer == null || !outer.whole ? start : unrooted(start);
+		this.end = end == null || !whole ? end : unrooted(end);
 		this.root = root;
 		this.outer = outer;
 	}
 
+	static function unrooted(list:Array<CssSelector>):Array<CssSelector>
+		return [for (s in list) CssNesting.unrooted(s)].filter(s -> s != null);
+
 	public function add(pseudo:Null<String>, s:CssSelector, value:T) {
+		if (whole) {
+			s = CssNesting.unrooted(s);
+			if (s == null) return;
+		}
 		if (pseudo == null) {
 			rules.add(s, value);
 			return;
@@ -57,9 +67,10 @@ class CssScoping<T> {
 		if (was != null) return was;
 		var out = [], at:Null<Element> = el, distance = 0;
 		while (at != null) {
-			if (isRoot(at, cache, host) && !ends(el, at, cache, host)) out.push({root: at, distance: distance});
+			var parent = up(at, host);
+			if ((whole ? parent == null : isRoot(at, cache, host)) && !ends(el, at, cache, host)) out.push({root: at, distance: whole ? distance + 1 : distance});
 			distance++;
-			at = up(at, host);
+			at = parent;
 		}
 		known.set(el, out);
 		return out;

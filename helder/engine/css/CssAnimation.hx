@@ -156,12 +156,13 @@ class CssAnimation {
 			var k = 0;
 			while (k < list.length && list[k].offset <= progress) k++;
 			var from = k == 0 ? null : list[k - 1], to = k == list.length ? null : list[k];
-			if (to == null && from.offset >= 1 || from != null && from.offset == progress) {
+			var start = from == null ? 0 : from.offset, span = (to == null ? 1 : to.offset) - start;
+			// (at a keyframe its own value, but where its easing has jumped already)
+			var eased = to == null && start >= 1 ? 0 : (from?.easing ?? easing).at(span <= 0 ? 1 : (progress - start) / span);
+			if (from != null && eased == 0 && (progress == start || start >= 1)) {
 				values.set(id, value(from));
 				continue;
 			}
-			var start = from == null ? 0 : from.offset, span = (to == null ? 1 : to.offset) - start;
-			var eased = (from?.easing ?? easing).at(span <= 0 ? 1 : (progress - start) / span);
 			var a = from == null ? under : value(from), b = to == null ? under : value(to);
 			values.set(id, CssInterpolate.values(p, a, b, eased) ?? CssInterpolate.discrete(p, a, b, eased));
 		}

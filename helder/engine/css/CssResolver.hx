@@ -69,6 +69,8 @@ class CssResolver {
 	}
 
 	public static inline var UNLAYERED = 1 << 20;
+	// (a keyframe's declarations' rank, over every origin's: an important declaration's property isn't animated at all)
+	public static inline var KEYFRAME = 6;
 	public static inline var FAR = 1 << 20;
 
 	// candidates best first: rank, then context, attached, layer, specificity, proximity, order
@@ -253,7 +255,7 @@ class CssResolver {
 			case Unresolved(_):
 				var v = substitute(c.d.values ?? []);
 				// (invalid at computed-value time: as unset)
-				if (v == null) return defaulted(p);
+				if (v == null || attrs != null && tainted(v, true)) return defaulted(p);
 				// (a logical longhand's value read as it was declared)
 				if (rereader != null) v = CssScheme.values(v, dark);
 				var spec = rereader == null ? null : rereader(c.d.property, c.d.shorthand, v);
@@ -277,19 +279,47 @@ class CssResolver {
 			case Wide("initial"): initial(p);
 			case Wide("inherit"): inherit(p);
 			case Wide("unset"): defaulted(p);
-			case Wide("revert"):
-				var next = below(cands, from, x -> x.rank != c.rank && origin(x.rank) != origin(c.rank));
-				next < 0 ? defaulted(p) : value(p, next);
-			case Wide("revert-layer"):
-				var next = below(cands, from, x -> x.rank != c.rank || x.context != c.context || x.layer != c.layer);
+			case Wide(k):
+				var next = reverted(cands, from, k);
 				next < 0 ? defaulted(p) : value(p, next);
 			case _: null;
 		}
 	}
 
-	static function below(cands:Array<CssCandidate>, from:Int, ok:CssCandidate->Bool):Int {
-		for (k in from + 1...cands.length) if (ok(cands[k])) return k;
+	// (the candidate a revert, revert-layer or revert-rule at from rolls back to; -1: none, as unset)
+	static function reverted(cands:Array<CssCandidate>, from:Int, keyword:String):Int {
+		var c = cands[from];
+		// (a layer rolled back to from an !important revert-rule of another: that one wins again, a cycle)
+		if (keyword == "revert-layer") for (k in 0...from) {
+			var x = cands[k];
+			if (x.rank != c.rank && x.layer != -c.layer && rolls(x)) return -1;
+		}
+		for (k in from + 1...cands.length) {
+			var x = cands[k];
+			if (switch keyword {
+				case "revert": origin(x.rank) != origin(c.rank == KEYFRAME ? 2 : c.rank);
+				case "revert-layer": x.rank != c.rank || x.context != c.context || x.layer != c.layer;
+				// (a rule's declarations are numbered together)
+				case _: x.attached != c.attached || x.order >> 12 != c.order >> 12;
+			}) return k;
+		}
 		return -1;
+	}
+
+	static function rolls(c:CssCandidate):Bool
+		return c.d.value.match(Wide("revert-rule")) || c.d.id < 0 && c.d.values != null && word(c.d.values) == "revert-rule";
+
+	// (a value that is one CSS-wide keyword: it)
+	@:allow(helder.engine.css) static function word(values:Array<CssValue>):Null<String> {
+		var one:Null<String> = null;
+		for (v in values) switch v {
+			case Token(_.kind => Whitespace):
+			case Token(_.kind => Ident(w)) if (one == null):
+				one = Css.lower(w);
+				if (!CssKeyword.wide(one)) return null;
+			case _: return null;
+		}
+		return one;
 	}
 
 	// (0 UA, 1 user, 2 author, whatever the importance)
@@ -372,7 +402,7 @@ class CssResolver {
 
 	public static function computes() {
 		computing = (r, p, t) -> r.computed(p, t);
-		registers = (r, rule, v) -> CssSyntax.computed(rule, v, r.context(Width));
+		registers = (r, rule, v) -> CssSyntax.computed(rule, CssScheme.values(v, r.dark), r.context(Width));
 	}
 
 	// (a registered custom property's value of its syntax, computed (CssSyntax's), with the rest)
@@ -511,12 +541,24 @@ class CssResolver {
 
 	// ---- custom properties
 
+	// (the style whose custom properties var() is: a query container's, what its queries read)
+	var of:Null<CssStyle> = null;
+
+	// (custom properties an animation gives their values)
+	var animated:Null<Map<String, Null<Array<CssValue>>>> = null;
+
+	@:allow(helder.engine.css) function animate(values:Map<String, Null<Array<CssValue>>>) {
+		animated = values;
+		for (name => v in values) customs.set(name, v);
+	}
+
 	// Every custom property this element declares, computed; the parent's
 	// map when it declares none. Uses a layered parent-chain IMap so
 	// elements and ::before/::after pseudo-elements that declare a few
 	// custom properties don't clone thousands of inherited :root entries.
 	public function allCustoms():Map<String, Null<Array<CssValue>>> {
 		var inherited = parent?.customs;
+		if (animated != null) for (name in animated.keys()) if (!customCandidates.exists(name)) customCandidates.set(name, []);
 		var hasCand = customCandidates.keys().hasNext();
 		// (registered properties: each one's value, initial where no one declares it, not inherited where it isn't)
 		var registered = styles.registered.keys().hasNext();
@@ -579,6 +621,7 @@ class CssResolver {
 	// A custom property's computed value: its tokens, var() substituted;
 	// null for the guaranteed-invalid value (unset, a cycle's, a missing name's).
 	public function custom(name:String):Null<Array<CssValue>> {
+		if (of != null) return of.customs.get(name);
 		if (customs.exists(name)) return customs.get(name);
 		var at = resolving.indexOf(name);
 		if (at >= 0) {
@@ -595,7 +638,7 @@ class CssResolver {
 		// nothing to substitute invalid at computed-value time: as unset, Properties and Values API 1 §2.4)
 		var r = styles.registered.get(name);
 		if (r != null && (declared || cyclic.exists(name))) {
-			var c = v == null || cyclic.exists(name) ? null : registeredValue(r, v);
+			var c = v == null || cyclic.exists(name) || attrs != null && !CssSyntax.universal(r.syntax) && tainted(v, true) ? null : registeredValue(r, v);
 			v = c ?? unsetCustom(name);
 		} else if (cyclic.exists(name)) v = null;
 		customs.set(name, v);
@@ -640,43 +683,26 @@ class CssResolver {
 		var cands = customCandidates.get(name);
 		if (cands == null || from >= cands.length) return unsetCustom(name);
 		var c = cands[from];
-		var values = c.d.values ?? [];
-		var keyword = switch [for (v in values) if (!v.match(Token(_.kind => Whitespace))) v] {
-			case [Token(_.kind => Ident(w))]: Css.lower(w);
-			case _: null;
+		var values = c.d.values ?? [], v:Null<Array<CssValue>> = values, keyword = word(values);
+		if (keyword == null) {
+			// (the same value the same array, an element styled again: what its variables changed compared by them)
+			if (Lambda.exists(values, x -> !x.match(Token(_)))) {
+				v = substitute(values);
+				if (attrs == null || v == null || !tainted(v, false)) v = styles.sameValue(v);
+			}
+			// (a CSS-wide keyword substituted: that keyword where the declaration stands)
+			if (v != null && v != values) keyword = word(v);
 		}
 		return switch keyword {
+			case null:
+				declared = true;
+				v;
 			case "initial": initialCustom(name);
 			case "inherit": inheritedCustom(name);
 			case "unset": unsetCustom(name);
-			case "revert":
-				var next = below(cands, from, x -> origin(x.rank) != origin(c.rank));
-				next < 0 ? unsetCustom(name) : customValue(name, next);
-			case "revert-layer":
-				var next = below(cands, from, x -> x.rank != c.rank || x.context != c.context || x.layer != c.layer);
-				next < 0 ? unsetCustom(name) : customValue(name, next);
 			case _:
-				// (the same value the same array, an element styled again: what its variables changed compared by them)
-				var v = Lambda.exists(values, x -> !x.match(Token(_))) ? styles.sameValue(substitute(values)) : values;
-				// (a CSS-wide keyword substituted: that keyword where the declaration stands)
-				var w = v == null ? null : switch [for (x in v) if (!x.match(Token(_.kind => Whitespace))) x] {
-					case [Token(_.kind => Ident(k))] if (["initial", "inherit", "unset", "revert", "revert-layer"].contains(Css.lower(k))): Css.lower(k);
-					case _: null;
-				}
-				switch w {
-					case null:
-						declared = true;
-						v;
-					case "initial": initialCustom(name);
-					case "inherit": inheritedCustom(name);
-					case "unset": unsetCustom(name);
-					case "revert":
-						var next = below(cands, from, x -> origin(x.rank) != origin(c.rank));
-						next < 0 ? unsetCustom(name) : customValue(name, next);
-					case _:
-						var next = below(cands, from, x -> x.rank != c.rank || x.context != c.context || x.layer != c.layer);
-						next < 0 ? unsetCustom(name) : customValue(name, next);
-				}
+				var next = reverted(cands, from, keyword);
+				next < 0 ? unsetCustom(name) : customValue(name, next);
 		}
 	}
 
@@ -699,7 +725,8 @@ class CssResolver {
 	// Values with var() and env() replaced (Variables 1 §3); null when one
 	// can't be: a missing name without a fallback, a cycle.
 	public function substitute(values:Array<CssValue>):Null<Array<CssValue>> {
-		var out = [];
+		// (what comes after one that can't be is read too: the cycles there found)
+		var out = [], bad = false;
 		for (v in values) switch v {
 			case Function(name, args, open, close):
 				var n = Css.lower(name);
@@ -707,46 +734,78 @@ class CssResolver {
 					var items = args;
 					var comma = -1;
 					for (k in 0...items.length) if (comma < 0 && items[k].match(Token(_.kind => Comma))) comma = k;
-					var head = [for (x in (comma < 0 ? items : items.slice(0, comma))) if (!x.match(Token(_.kind => Whitespace))) x];
-					var fallback = comma < 0 ? null : items.slice(comma + 1);
-					// (a fallback that is a {} block alone is its contents, Values 5 §3)
-					if (fallback != null) {
-						var f = [for (x in fallback) if (!x.match(Token(_.kind => Whitespace))) x];
-						if (f.length == 1) switch f[0] {
-							case Block(o, inner, _) if (o.kind.match(OpenCurly)): fallback = inner;
-							case _:
-						}
+					// (the name is substituted too, Variables 2 §3)
+					var head = solid(comma < 0 ? items : items.slice(0, comma)), named = false;
+					if (head.length == 1 && !head[0].match(Token(_))) {
+						head = solid(substitute(solid(unwrapped(head))) ?? []);
+						named = attrs != null && tainted(head, false);
 					}
+					var fallback = comma < 0 ? null : unwrapped(items.slice(comma + 1));
 					var got:Null<Array<CssValue>> = null;
 					if (head.length == 1) switch head[0] {
-						case Token(_.kind => Ident(w)) if (n == "var" && StringTools.startsWith(w, "--")):
+						case Token(_.kind => Ident(w)) if (n == "var" && w.length > 2 && StringTools.startsWith(w, "--")):
 							if (varReads == null) varReads = [w] else if (varReads.indexOf(w) < 0) varReads.push(w);
 							got = custom(w);
 						case Token(_.kind => Ident(w)) if (n == "env"): got = env(w);
 						case _:
 					}
 					if (got == null && fallback != null) got = substitute(fallback);
-					if (got == null) return null;
+					if (got == null) {
+						bad = true;
+						continue;
+					}
 					if (out.length + got.length > MOST) return null;
-					for (x in got) out.push(x);
+					for (x in (named ? taint(got) : got)) out.push(x);
 				} else if (n == "attr" && attrs != null) {
 					var got = attrs(args, element, substitute);
 					if (got == null) return null;
 					if (out.length + got.length > MOST) return null;
-					for (x in got) out.push(x);
+					for (x in taint(got)) out.push(x);
 				} else {
 					var inner = substitute(args);
-					if (inner == null) return null;
-					out.push(Function(name, inner, open, close));
+					if (inner == null) bad = true else out.push(Function(name, inner, open, close));
 				}
 			case Block(open, inner, close):
 				var s = substitute(inner);
-				if (s == null) return null;
-				out.push(Block(open, s, close));
+				if (s == null) bad = true else out.push(Block(open, s, close));
 			case _: out.push(v);
 		}
-		return out;
+		return bad ? null : out;
 	}
+
+	// (an attribute's value, and what it named, kept out of URLs, Values 5 §7.7.1: its tokens are nowhere in a text)
+	static function taint(values:Array<CssValue>):Array<CssValue> {
+		inline function mark(t:CssToken):CssToken
+			return t == null ? null : new CssToken(t.kind, -1, -1);
+		return [for (v in values) switch v {
+			case Token(t): Token(mark(t));
+			case Function(name, inner, open, close): Function(name, taint(inner), mark(open), close);
+			case Block(open, inner, close): Block(mark(open), taint(inner), close);
+		}];
+	}
+
+	// (url: only one in a URL)
+	static function tainted(values:Array<CssValue>, url:Bool):Bool
+		return Lambda.exists(values, v -> switch v {
+			case Token(t): t.start == -1 && (!url || t.kind.match(Url(_)));
+			case Function(name, inner, open, _):
+				var any = !url || switch Css.lower(name) {
+					case "url" | "src" | "image" | "image-set" | "-webkit-image-set": true;
+					case _: false;
+				}
+				any && open != null && open.start == -1 || tainted(inner, !any);
+			case Block(open, inner, _): !url && open.start == -1 || tainted(inner, url);
+		});
+
+	static function solid(values:Array<CssValue>):Array<CssValue>
+		return [for (x in values) if (!x.match(Token(_.kind => Whitespace))) x];
+
+	// (an argument that is a {} block alone is its contents, Values 5 §3)
+	static function unwrapped(values:Array<CssValue>):Array<CssValue>
+		return switch solid(values) {
+			case [Block(_.kind => OpenCurly, inner, _)]: inner;
+			case _: values;
+		}
 
 	// (a page's environment: no insets)
 	static function env(name:String):Null<Array<CssValue>>

@@ -343,7 +343,7 @@ private class Writer extends CssPackedWriter {
 			case State(bits, name):
 				int(bits);
 				str(name);
-			case Never(name):
+			case Never(name) | Unparsed(name):
 				str(name);
 			case Host(sel):
 				bool(sel != null);
@@ -370,6 +370,8 @@ private class Writer extends CssPackedWriter {
 				nlist(pseudos, pseudoClass);
 				bool(sub != null);
 				if (sub != null) pseudoElement(sub);
+			case Unknown(name):
+				str(name);
 			case _:
 		}
 	}
@@ -739,6 +741,8 @@ private class Reader extends CssPacked {
 			case 38: CssPseudoClass.Nesting;
 			case 39: CssPseudoClass.Heading(nlist(int));
 			case 40: CssPseudoClass.CustomState(str());
+			case 41: CssPseudoClass.Unparsed(str());
+			case 42: CssPseudoClass.Open;
 			case _: CssPseudoClass.Never(str());
 		}
 
@@ -761,6 +765,7 @@ private class Reader extends CssPacked {
 			case 13: CssPseudoElement.BeforeMarker;
 			case 14: CssPseudoElement.AfterMarker;
 			case 15: CssPseudoElement.Scrollbar;
+			case 16: CssPseudoElement.Unknown(str());
 			case _:
 				var names = list(str);
 				var pseudos = nlist(pseudoClass);

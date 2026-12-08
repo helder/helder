@@ -122,7 +122,7 @@ class CssSelector {
 			case _: CssSpecificity.make(0, 0, 1);
 		}
 
-	// whether this selector's subject compound can match a shadow host (:host, :host(), :host-context(), or :is/:where containing them)
+	// whether this selector's subject compound can match a shadow host (:host, :host(), :host-context(), or :is/:where/:not containing them)
 	public function targetsHost():Bool
 		return compoundHasHost(compounds[compounds.length - 1]);
 
@@ -130,7 +130,7 @@ class CssSelector {
 		for (s in c)
 			switch s {
 				case Pseudo(Host(_) | HostContext(_)): return true;
-				case Pseudo(Is(l) | Where(l)):
+				case Pseudo(Is(l) | Where(l) | Not(l)):
 					for (x in l)
 						if (x.targetsHost()) return true;
 				default:
@@ -182,6 +182,7 @@ class CssSelector {
 		var out = [];
 		for (x in list)
 			switch x.compounds {
+				case [[Pseudo(Unparsed(_))]]:
 				case [[Type(n, _)]] if (x.pseudo == null):
 					var k = Css.lower(n);
 					if (!out.contains(k)) out.push(k);
@@ -287,7 +288,7 @@ enum CssSensitivity {
 }
 
 enum CssPseudoClass {
-	// :is() and :where() lists are forgiving: their invalid selectors dropped
+	// :is() and :where() lists are forgiving: their invalid selectors kept as Unparsed
 	Is(list:Array<CssSelector>);
 	Where(list:Array<CssSelector>);
 	Not(list:Array<CssSelector>);
@@ -343,6 +344,10 @@ enum CssPseudoClass {
 	Heading(levels:Null<Array<Int>>);
 	// a custom element's state (HTML 4.13.5)
 	CustomState(name:String);
+	// what a forgiving list couldn't read, as written: never matching
+	Unparsed(text:String);
+	// an open details or dialog
+	Open;
 }
 
 enum CssPseudoElement {
@@ -365,6 +370,8 @@ enum CssPseudoElement {
 	AfterMarker;
 	// WebKit's, which sites hide a scroller's bars with (display: none, a width of 0)
 	Scrollbar;
+	// another ::-webkit- one: valid, of no element
+	Unknown(name:String);
 }
 
 // what @namespace declares: prefix to URI, and the default (null: none)

@@ -71,19 +71,33 @@ class CssNesting {
 		return [for (s in list) replaced(s.relative != null || !has(s, p -> p.match(Nesting | Scope)) ? prefixed(root, s) : s, root)];
 	}
 
-	// Its end's: as they are, but relative to :scope where they start with a combinator.
+	// A nested @scope's start: as it is, but relative to :scope where it starts with a combinator.
 	public static function limits(list:Array<CssSelector>):Array<CssSelector> {
 		var root = Pseudo(Where([CssSelector.of([[Pseudo(Scope)]], [], null, null)]));
 		return [for (s in list) replaced(s.relative != null ? prefixed(root, s) : s, root)];
 	}
 
-	// An @scope rule's prelude: (start)? (to (end))?, as written; null where it isn't one.
-	public static function scope(prelude:Array<CssValue>, ?namespaces:CssNamespaces):Null<CssScopePrelude> {
+	// Where :scope is the document (an adopted sheet's @scope with no start): what follows it, null where nothing does.
+	public static function unrooted(s:CssSelector):Null<CssSelector> {
+		switch s.compounds[0] {
+			case [Pseudo(Scope)] | [Pseudo(Where([_.compounds => [[Pseudo(Scope)]]]))]:
+			case _: return s;
+		}
+		if (s.combinators.length == 0 || s.combinators[0].match(NextSibling | SubsequentSibling)) return null;
+		var rest = s.compounds.slice(1);
+		if (s.combinators[0] == Child) rest[0] = rest[0].concat([Pseudo(Root)]);
+		return CssSelector.of(rest, s.combinators.slice(1), null, s.pseudo).weighing(s.specificity);
+	}
+
+	// An @scope rule's prelude: (start)? (to (end))?, as written; null where it isn't one. read: how the rule it is in
+	// reads a start (parse, parseScoped; null: a plain list).
+	public static function scope(prelude:Array<CssValue>, ?namespaces:CssNamespaces,
+			?read:(Array<CssValue>, Null<CssNamespaces>) -> Null<Array<CssSelector>>):Null<CssScopePrelude> {
 		var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 		var start:Null<Array<CssSelector>> = null, end:Null<Array<CssSelector>> = null;
 		if (items.length > 0) switch items[0] {
 			case Block(_.kind => OpenParen, values, _):
-				start = plain(CssSelector.list(values, namespaces));
+				start = plain(read == null ? CssSelector.list(values, namespaces) : read(values, namespaces));
 				if (start == null) return null;
 				items.shift();
 			case _:

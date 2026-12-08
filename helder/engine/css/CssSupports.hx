@@ -6,8 +6,8 @@ import helder.core.css.CssValue;
 import helder.core.css.CssToken;
 
 // @supports' condition (Conditional 3, 4): a declaration helder.engine.css reads
-// as valid, selector() one it parses; not, and, or. font-tech(),
-// font-format() and anything else unknown is false.
+// as valid, selector() one it parses, forgiving nothing; font-tech(),
+// font-format(); not, and, or. Anything else unknown is false.
 class CssSupports {
 	public static function test(values:Array<CssValue>):Bool
 		return try condition(items(values)) catch (e:Bad) false;
@@ -40,7 +40,11 @@ class CssSupports {
 			case Block(open, values, _) if (open.kind.match(OpenParen)):
 				var inner = items(values);
 				if (inner.length > 0 && (inner[0].match(Block(_.kind => OpenParen, _, _)) || word(inner[0]) == "not")) condition(inner) else declaration(values);
-			case Function(name, values, _, _) if (Css.lower(name) == "selector"): CssSelector.list(values) != null;
+			case Function(name, values, _, _) if (Css.lower(name) == "selector"): new SelectorParser(null, true).list(values, false, false)?.length == 1;
+			case Function(name, values, _, _) if (FONTS.exists(Css.lower(name))): switch items(values) {
+					case [Token(_.kind => Ident(w))]: FONTS.get(Css.lower(name)).contains(Css.lower(w));
+					case _: false;
+				}
 			case Function(name, values, _, _) if (Css.lower(name) == "at-rule"): switch items(values) {
 					case [Token(_.kind => AtKeyword(rule))]: AT_RULES.contains(Css.lower(rule));
 					case _: false;
@@ -53,9 +57,15 @@ class CssSupports {
 	static function declaration(values:Array<CssValue>):Bool {
 		var d = Css.declaration(Css.serialize(values));
 		if (d == null) return false;
-		if (StringTools.startsWith(d.name, "--")) return true;
+		if (StringTools.startsWith(d.name, "--")) return d.name.length > 2;
 		return CssValues.read(Css.lower(d.name), d.value) != null;
 	}
+
+	// (what Woff and FontFile read)
+	static final FONTS = [
+		"font-format" => "collection opentype truetype woff woff2".split(" "),
+		"font-tech" => "features-opentype variations palettes color-colrv0 color-colrv1".split(" ")
+	];
 
 	static final AT_RULES = ("container counter-style font-face font-feature-values font-palette-values import keyframes layer media"
 		+ " namespace page property scope supports -webkit-keyframes").split(" ");

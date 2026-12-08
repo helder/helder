@@ -53,6 +53,11 @@ function tests() {
 			equals(color(s, "pa"), "rgb(0, 128, 0)");
 			equals(s.requery().length, 0);
 		});
+		test("queries between commas, a var() and an attr() the container's", () -> {
+			var s = styles('#a { --tone: dark; --is: dark } p, span { color: red } @container other (width > 0px), style(--tone: var(--is)) { p { color: green } }
+				@container style(--tone: attr(id type(*), x)), style(--tone) { span { color: blue } }', CARDS);
+			equals([for (id in ["pa", "sa", "pb", "sb"]) color(s, id)], ["rgb(0, 128, 0)", "rgb(0, 0, 255)", "rgb(255, 0, 0)", "rgb(255, 0, 0)"]);
+		});
 		test("style() asks the container's custom properties", () -> {
 			var s = styles('#a { --tone: dark; --n: 3 } p, span { color: red } @container style(--tone: dark) { p { color: green } }
 				@container style(--n > 2) and (not style(--tone: light)) { span { color: blue } }', CARDS);

@@ -95,7 +95,7 @@ class CssMatcher {
 			} else {
 				if (!compound(cs[k], el, scope, cache, host)) return false;
 			}
-			if (k == 0) return anchor == null || related(s.relative ?? Descendant, anchor, el);
+			if (k == 0) return anchor == null || related(s.relative ?? Descendant, anchor, el, host);
 			if (host != null && el == host) return false;
 			k--;
 			switch combs[k] {
@@ -141,27 +141,50 @@ class CssMatcher {
 		}
 	}
 
-	// Featureless shadow host matching (CSS Scoping 1 §3.1.1): only :host, :host(), :host-context(), and :is()/:where() containing them match
-	static function hostCompound(c:CssCompound, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Bool {
-		if (c.length == 0) return false;
-		for (s in c)
-			if (!hostSimple(s, el, scope, cache, host)) return false;
-		return true;
+	// Featureless shadow host matching (CSS Scoping 1 §3.1.1): only :host, :host(), :host-context(), :is()/:where()/:not() containing them, and :has() beside them match
+	static function hostCompound(c:CssCompound, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Bool
+		return featureless(c, el, scope, cache, host) == true;
+
+	// (null: what never matches a featureless element, so nor does its :not(); a compound with such a simple selector,
+	// or with none but :has())
+	static function featureless(c:CssCompound, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Null<Bool> {
+		var out = true, asks = false;
+		for (s in c) {
+			var yes = switch s {
+				case Pseudo(Has(l)): has(l, el, scope, cache, host);
+				case _:
+					asks = true;
+					hostSimple(s, el, scope, cache, host);
+			}
+			if (yes == null) return null;
+			if (!yes) out = false;
+		}
+		return asks ? out : null;
 	}
 
-	static function hostSimple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Bool
+	static function hostSimple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Null<Bool> {
+		function any(l:Array<CssSelector>):Null<Bool> {
+			var out:Null<Bool> = null;
+			for (x in l) {
+				var yes = x.compounds.length > 1 ? null : featureless(x.compounds[0], el, scope, cache, host);
+				if (yes == true) return true;
+				if (yes != null) out = false;
+			}
+			return out;
+		}
 		return switch s {
 			case Pseudo(Scope): el == scope;
 			case Pseudo(Host(sel)):
 				sel == null || compound(sel.compounds[0], el, scope, cache, null);
 			case Pseudo(HostContext(sel)):
 				hostContext(sel, el, scope, cache);
-			case Pseudo(Is(l) | Where(l)):
-				for (x in l)
-					if (complex(x, x.compounds.length - 1, el, null, scope, cache, host)) return true;
-				false;
-			default: false;
+			case Pseudo(Is(l) | Where(l)): any(l);
+			case Pseudo(Not(l)):
+				var yes = any(l);
+				yes == null ? null : !yes;
+			default: null;
 		}
+	}
 
 	static function hostContext(sel:CssSelector, host:Element, scope:Null<Element>, cache:Null<CssHasCache>):Bool {
 		var n:Null<Node> = host;
@@ -173,13 +196,13 @@ class CssMatcher {
 	}
 
 	// (b is to a as the combinator says: a child, descendant, next or later sibling)
-	static function related(c:CssCombinator, a:Element, b:Element):Bool
+	static function related(c:CssCombinator, a:Element, b:Element, host:Null<Element>):Bool
 		return switch c {
-			case Child: b.parentElement == a;
+			case Child: scopeParent(b, host) == a;
 			case Descendant:
-				var p = b.parentElement;
+				var p = scopeParent(b, host);
 				while (p != null && p != a)
-					p = p.parentElement;
+					p = scopeParent(p, host);
 				p == a;
 			case NextSibling: b.previousElementSibling == a;
 			case SubsequentSibling:
@@ -429,7 +452,8 @@ class CssMatcher {
 				var cv = customValidity != null ? customValidity(el) : 0;
 				cv != 0 ? cv < 0 : (requirable(el) && invalid(el));
 			case State(bits, _): (el.state & bits) != 0;
-			case Never(_) | Host(_) | HostContext(_): false;
+			case Open: (html(el, "details") || html(el, "dialog")) && el.hasAttributeNS(null, "open");
+			case Never(_) | Unparsed(_) | Host(_) | HostContext(_): false;
 		}
 
 	// (:has(): an element its relative selectors reach from el matches)
@@ -449,9 +473,11 @@ class CssMatcher {
 			var last = s.compounds.length - 1;
 			// (descendants for > and space, later siblings and theirs for + and ~)
 			var sibling = s.relative == NextSibling || s.relative == SubsequentSibling;
-			var root:Node = sibling ? el.parentNode : el;
+			// (a host's: its shadow tree, and no siblings)
+			if (sibling && el == host) continue;
+			var root:Null<Node> = sibling ? el.parentNode : el == host ? Slots.shadowOf(el) : el;
 			if (root == null) continue;
-			var n = sibling ? el.nextSibling : el.firstChild;
+			var n = sibling ? el.nextSibling : root.firstChild;
 			while (n != null) {
 				if (n.nodeType == Node.ELEMENT_NODE && complex(s, last, cast n, el, scope, cache, host)) return true;
 				n = next(n, root);
@@ -500,6 +526,8 @@ class CssMatcher {
 		}
 		if (value == null) return false;
 		var tag = Css.lower(value).split("-");
+		// (no language tag: a subtag is 8 characters at most)
+		if (Lambda.exists(tag, t -> t.length > 8)) return false;
 		for (r in ranges)
 			if (filter(Css.lower(r).split("-"), tag)) return true;
 		return false;
@@ -712,14 +740,22 @@ class CssMatcher {
 		return el.namespaceURI == HTML && (FORM.contains(el.localName) || el.state & ElementState.ASSOCIATED != 0);
 
 	// (HTML's actually disabled: its disabled attribute, an option's
-	// optgroup's, a disabled fieldset's descendants but its first legend's)
+	// optgroup's, its select's, a disabled fieldset's descendants but its first legend's)
 	static function disabled(el:Element):Bool {
 		if (el.getAttributeNS(null, "disabled") != null) return true;
-		if (html(el, "option")) {
-			var g = el.parentElement;
-			return g != null && html(g, "optgroup") && g.getAttributeNS(null, "disabled") != null;
+		if (html(el, "option") || html(el, "optgroup")) {
+			// (none where it is nested as no option may be)
+			var p = el.parentElement, group = html(el, "optgroup"), off = false;
+			while (p != null && !html(p, "select")) {
+				if (html(p, "option") || html(p, "datalist") || html(p, "hr") || html(p, "optgroup") && group) return false;
+				if (html(p, "optgroup")) {
+					group = true;
+					off = p.getAttributeNS(null, "disabled") != null;
+				}
+				p = p.parentElement;
+			}
+			return off || p != null && disabled(p);
 		}
-		if (html(el, "optgroup")) return false;
 		var child = el, p = el.parentElement;
 		while (p != null) {
 			if (html(p, "fieldset") && p.getAttributeNS(null, "disabled") != null) {
@@ -794,9 +830,8 @@ class CssMatcher {
 
 	static function placeholderShown(el:Element):Bool {
 		if (el.getAttributeNS(null, "placeholder") == null) return false;
-		if (textInput(el)) return (el.getAttributeNS(null, "value") ?? "") == "";
-		if (html(el, "textarea")) return (el.textContent ?? "") == "";
-		return false;
+		if (textInput(el)) return (Std.isOfType(el, HTMLInputElement) ? (cast el : HTMLInputElement).value : el.getAttributeNS(null, "value") ?? "") == "";
+		return html(el, "textarea") && (Std.isOfType(el, HTMLTextAreaElement) ? (cast el : HTMLTextAreaElement).value : el.textContent ?? "") == "";
 	}
 
 	static final FORM = "button input select textarea optgroup option fieldset".split(" ");

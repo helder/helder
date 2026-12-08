@@ -92,18 +92,27 @@ class CssStyle extends CssStyleGroups {
 	// This style with some longhands' computed values replaced (a transition's
 	// or an animation's values at a time), its groups interned as the cascade's
 	public function with(values:Map<Int, Array<CssTerm>>):CssStyle {
+		for (p in values.keys()) if (p >= CssProperties.COUNT || p == (FontSize : Int)) return styles.animated(this, values);
+		return plainWith(values);
+	}
+
+	@:allow(helder.engine.css) function plainWith(values:Map<Int, Array<CssTerm>>):CssStyle {
+		var s = @:privateAccess styles.made(groupsWith(values), customs);
+		s.readVars(vars);
+		return s;
+	}
+
+	@:allow(helder.engine.css) function groupsWith(values:Map<Int, Array<CssTerm>>):Array<CssGroup> {
 		var groups = [for (g in 0...CssGroups.COUNT) group(g)];
 		var copies = new Map<Int, CssGroup>();
-		for (p => t in values) {
+		for (p => t in values) if (p < CssProperties.COUNT) {
 			var g = CssProperties.groupOf(cast p);
 			var c = copies.get(g);
 			if (c == null) copies.set(g, c = @:privateAccess groups[g].copy());
 			@:privateAccess c.set(cast p, t, styles.intern);
 		}
 		for (g => c in copies) groups[g] = @:privateAccess styles.intern.group(g, c);
-		var s = @:privateAccess styles.made(groups, customs);
-		s.readVars(vars);
-		return s;
+		return groups;
 	}
 
 	// An element's style with this as its parent's: a ::first-line's descendants on that line (CssStyles.computedUnder).
@@ -114,6 +123,7 @@ class CssStyle extends CssStyleGroups {
 
 	// The property's computed value as terms (a logical one's physical one's).
 	public function terms(p:CssProperty):Array<CssTerm> {
+		if ((p : Int) >= CssProperties.COUNT) return CssComputing.customTerms == null ? [] : CssComputing.customTerms(this, CssProperties.name(p));
 		p = physical(p);
 		return group(CssProperties.groupOf(p)).terms(p);
 	}
@@ -290,7 +300,10 @@ class CssStyle extends CssStyleGroups {
 	public function text(property:String):String {
 		if (StringTools.startsWith(property, "--")) {
 			var v = customs.get(property);
-			return v == null ? "" : StringTools.trim(Css.serialize(v));
+			if (v == null) return "";
+			// (an empty value a space: told from none, Variables 1 §2.4)
+			var t = StringTools.trim(Css.serialize(v));
+			return t == "" ? " " : t;
 		}
 		var name = Css.lower(property);
 		var d = CssGrammars.property(name);

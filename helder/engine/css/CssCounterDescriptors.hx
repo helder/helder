@@ -122,7 +122,7 @@ class CssCounterDescriptors {
 	static function symbol(v:CssValue):Null<String>
 		return switch v {
 			case Token(_.kind => Str(s)): s;
-			case Token(_.kind => Ident(w)) if (!WIDE.contains(Css.lower(w))): w;
+			case Token(_.kind => Ident(w)) if (!CssKeyword.reserved(Css.lower(w))): w;
 			case Token(_.kind => Url(_)): "";
 			case Function(f, _, _, _) if (IMAGES.contains(Css.lower(f))): "";
 			case _: null;
@@ -137,7 +137,7 @@ class CssCounterDescriptors {
 	// (<counter-style-name>: a custom ident but none)
 	static function styleName(v:CssValue):Null<String> {
 		var w = ident(v);
-		return w == null || WIDE.contains(Css.lower(w)) || Css.lower(w) == "none" ? null : w;
+		return w == null || CssKeyword.reserved(Css.lower(w)) || Css.lower(w) == "none" ? null : w;
 	}
 
 	static function integer(v:CssValue):Null<Int>
@@ -153,7 +153,6 @@ class CssCounterDescriptors {
 			case _: null;
 		}
 
-	static final WIDE = "initial inherit unset revert revert-layer default".split(" ");
 	static final IMAGES = ("url image image-set linear-gradient radial-gradient conic-gradient repeating-linear-gradient"
 		+ " repeating-radial-gradient repeating-conic-gradient").split(" ");
 

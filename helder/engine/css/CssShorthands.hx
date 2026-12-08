@@ -22,6 +22,8 @@ class CssShorthands {
 	static final TRANSITION = "transition-property transition-duration transition-timing-function transition-delay transition-behavior".split(" ");
 	static final ANIMATION = ("animation-name animation-duration animation-timing-function animation-delay animation-iteration-count"
 		+ " animation-direction animation-fill-mode animation-play-state").split(" ");
+	static final NAMED = [for (l in ("||linear ease ease-in ease-out ease-in-out step-start step-end||infinite|normal reverse alternate alternate-reverse"
+		+ "|forwards backwards both|running paused").split("|")) l.split(" ")];
 	static final RESET = "animation-timeline animation-range-start animation-range-end".split(" ");
 	static final RANGE = "animation-range-start animation-range-end".split(" ");
 	static final VIEW = "view-timeline-name view-timeline-axis view-timeline-inset".split(" ");
@@ -441,7 +443,7 @@ class CssShorthands {
 	public static function serialize(shorthand:String, texts:Map<String, String>, computed:Bool, ?initials:Map<String, String>):String {
 		var ls = longhands(shorthand);
 		for (l in ls) if (!texts.exists(l)) return "";
-		var wide = ls.map(l -> texts[l]).filter(v -> ["initial", "inherit", "unset", "revert", "revert-layer"].contains(v));
+		var wide = ls.map(l -> texts[l]).filter(CssKeyword.wide);
 		if (wide.length > 0) return wide.length == ls.length && wide.foreach(w -> w == wide[0]) ? wide[0] : "";
 		function v(l:String):String
 			return texts[l];
@@ -629,14 +631,15 @@ class CssShorthands {
 				});
 			case "animation":
 				layered(ANIMATION, texts, l -> {
-					var out = [];
+					// (a name that could be another longhand's: that one written too, before it)
+					var out = [], named = l[0] == "none" ? -1 : NAMED.findIndex(list -> list.contains(l[0]));
 					if (l[1] != "auto" && l[1] != "0s" || l[3] != "0s") out.push(l[1]);
-					if (l[2] != "ease") out.push(l[2]);
+					if (l[2] != "ease" || named == 2) out.push(l[2]);
 					if (l[3] != "0s") out.push(l[3]);
-					if (l[4] != "1") out.push(l[4]);
-					if (l[5] != "normal") out.push(l[5]);
-					if (l[6] != "none") out.push(l[6]);
-					if (l[7] != "running") out.push(l[7]);
+					if (l[4] != "1" || named == 4) out.push(l[4]);
+					if (l[5] != "normal" || named == 5) out.push(l[5]);
+					if (l[6] != "none" || named == 6) out.push(l[6]);
+					if (l[7] != "running" || named == 7) out.push(l[7]);
 					if (l[0] != "none" || out.length == 0) out.push(l[0]);
 					out.join(" ");
 				});
