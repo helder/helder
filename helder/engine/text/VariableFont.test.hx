@@ -12,6 +12,31 @@ import helder.tools.test.Test;
 // GlyphAtlas cache separation per variation instance.
 function tests() {
 	describe("VariableFont", () -> {
+		#if (helder.os == "macos" && target.name == "hxmc")
+		test("a variable font is drawn after another, its bytes still there", () -> {
+			var bytes = helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf");
+			function font(n:Int):FontFile {
+				var b = Bytes.alloc(bytes.length + n);
+				b.blit(0, bytes, 0, bytes.length);
+				return FontFile.parse(b);
+			}
+			function draw(f:FontFile, char:String):String {
+				var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush(), out = new Shaping.GlyphBitmap();
+				Shaping.backend().rasterize(f, f.glyph(char.charCodeAt(0)), 40, 0, out);
+				helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+				return out.width + "x" + out.height + " " + out.pixels.sub(0, out.width * out.height).toHex();
+			}
+			var first = font(1);
+			draw(first, "a");
+			draw(font(2), "a");
+			// (what was freed written over)
+			var n:hxmc.I64 = bytes.length + 1, junk = [for (i in 0...200) hxmc.unsafe.LibC.malloc(n)];
+			for (p in junk) hxmc.unsafe.LibC.memset(p, 0xFF, n);
+			for (p in junk) hxmc.unsafe.LibC.free(p);
+			assert(draw(first, "R") == draw(font(3), "R"));
+		});
+		#end
+
 		test("avar piecewise-linear segment mapping transforms normalized axis coords", () -> {
 			// Build fvar (1 axis: wght 100..400..900) + avar mapping 0.5 -> 0.25
 			var fvar = buildFvar([{tag: "wght", min: 100, def: 400, max: 900}]);

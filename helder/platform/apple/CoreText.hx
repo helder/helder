@@ -30,9 +30,12 @@ class CoreText implements TextBackend {
 	public static function create():Null<TextBackend>
 		return new CoreText();
 
-	// (per face: the CTFont at its units per em; per face and size, for rasters)
-	final fonts = new Map<Int, Ptr>();
+	// (per face and size)
 	final sized = new Map<String, Ptr>();
+	// the bytes faces are made from, for good: Core Text lets go of a variable font's at its axes' defaults
+	// when it makes the next one, and reads on. Per face, and by their content: a page's fonts are parsed again with its sheets
+	final data = new Map<Int, Ptr>();
+	final contents = new Map<String, Ptr>();
 	var system = Ptr.nil();
 	var buf:Ptr<UInt8> = Ptr.nil();
 	var bufSize = 0;
@@ -69,8 +72,7 @@ class CoreText implements TextBackend {
 			ObjC.release(s);
 			arr = CT.CTFontManagerCreateFontDescriptorsFromURL(url);
 		} else {
-			var data = Arena.scopedValue(a -> Msg.idPtrInt(ObjC.cls("NSData"), ObjC.sel("dataWithBytes:length:"), cast a.copyBytes(f.data), f.data.length));
-			arr = CT.CTFontManagerCreateFontDescriptorsFromData(data);
+			arr = CT.CTFontManagerCreateFontDescriptorsFromData(dataOf(f));
 		}
 		if (arr.isNull()) return Ptr.nil();
 		var n = CF.CFArrayGetCount(arr).toInt(), k = f.faceIndex < n ? f.faceIndex : 0;
@@ -84,6 +86,19 @@ class CoreText implements TextBackend {
 			CF.CFRelease(d);
 			d = at;
 		}
+		return d;
+	}
+
+	function dataOf(f:FontFile):Ptr {
+		var d = data.get(f.id);
+		if (d != null) return d;
+		var key = f.data.length + ":" + haxe.crypto.Crc32.make(f.data);
+		d = contents.get(key);
+		if (d == null) {
+			d = CF.CFRetain(Arena.scopedValue(a -> Msg.idPtrInt(ObjC.cls("NSData"), ObjC.sel("dataWithBytes:length:"), cast a.copyBytes(f.data), f.data.length)));
+			contents.set(key, d);
+		}
+		data.set(f.id, d);
 		return d;
 	}
 
