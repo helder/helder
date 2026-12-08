@@ -77,6 +77,8 @@ class MetalBackend {
 	final gpuWritten:Array<Bool> = [];
 	// the last command buffer committed (retained), which such a write waits for
 	var inFlight = Ptr.nil();
+	// the last frame into a shared texture (retained)
+	var lastShared = Ptr.nil();
 	final shaders:Array<Ptr> = []; // MTLFunction
 	final libraries:Array<Ptr> = [];
 	final pipelines:Array<MtlPipeline> = [];
@@ -107,7 +109,7 @@ class MetalBackend {
 	var ioffset = 0;
 
 	// frameInto's texture (0: the surface's), the headless target's size, the
-	// textures made by createShared (their frames waited for at endFrame)
+	// textures made by createShared (their frames waited for at endFrame: scheduled, the one before complete)
 	var frameTarget = 0;
 	var targetWidth = 0;
 	var targetHeight = 0;
@@ -979,8 +981,16 @@ class MetalBackend {
 			Msg.v(cmd, ObjC.sel("waitUntilScheduled"));
 			present(Runtime.objc_retain(drawable));
 		}
-		// (a frame into a shared texture: complete before the other process is told)
-		if (frameTarget != 0 && shared.exists(frameTarget)) Msg.v(cmd, ObjC.sel("waitUntilCompleted"));
+		// (a frame into a shared texture: scheduled before the other process is told, what its GPU work then reads of the
+		// IOSurface ordered after; complete before the next one is, one in flight at most)
+		if (frameTarget != 0 && shared.exists(frameTarget)) {
+			Msg.v(cmd, ObjC.sel("waitUntilScheduled"));
+			if (!lastShared.isNull()) {
+				Msg.v(lastShared, ObjC.sel("waitUntilCompleted"));
+				Runtime.objc_release(lastShared);
+			}
+			lastShared = Runtime.objc_retain(cmd);
+		}
 		cmd = Ptr.nil();
 		drawable = Ptr.nil();
 		texture = Ptr.nil();
@@ -1075,6 +1085,7 @@ class MetalBackend {
 
 	public function dispose() {
 		if (!inFlight.isNull()) Runtime.objc_release(inFlight);
+		if (!lastShared.isNull()) Runtime.objc_release(lastShared);
 		for (d in presents)
 			Runtime.objc_release(d);
 		presents.resize(0);
