@@ -148,7 +148,8 @@ class UpdateChecker {
 		try {
 			if (sys.FileSystem.exists(old)) sys.FileSystem.deleteFile(old);
 			sys.FileSystem.rename(exe, old);
-		} catch (_:Dynamic) {
+		} catch (e:Dynamic) {
+			currentState.error = 'moving $exe: $e';
 			return false;
 		}
 		try {
@@ -156,7 +157,8 @@ class UpdateChecker {
 			new sys.io.Process("explorer", [haxe.io.Path.normalize(exe).split("/").join(String.fromCharCode(92))]);
 			try sys.FileSystem.deleteFile(path) catch (_:Dynamic) {}
 			return true;
-		} catch (_:Dynamic) {
+		} catch (e:Dynamic) {
+			currentState.error = 'replacing $exe: $e';
 			try sys.FileSystem.deleteFile(exe) catch (_:Dynamic) {}
 			try sys.FileSystem.rename(old, exe) catch (_:Dynamic) {}
 			return false;

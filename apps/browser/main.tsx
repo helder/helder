@@ -289,6 +289,7 @@ function startBrowser() {
 		updateState(s);
 		flush();
 		syncSpinner();
+		if (updating) console.log(`update: ${s.status} ${s.error}`);
 		if (updating && (s.status === "available" || s.status === "ready")) setTimeout(handleUpdateClick, 0);
 	});
 	AppMenu.installUpdateMenu(() => {
