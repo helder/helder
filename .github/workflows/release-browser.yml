@@ -22,6 +22,8 @@ on:
     tags:
       - 'browser-*'
       - 'v*-alpha*'
+    # (a rehearsal: everything but the publishing)
+    branches: [release-rehearsal]
 
 permissions:
   contents: write
@@ -217,8 +219,28 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # No release is published that can't update itself: its users would stay on it
+  update:
+    needs: [build, notarize]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, id: macos, asset: Helder-Browser-macos-universal.zip}
+          - {runner: windows-2025, id: windows, asset: Helder-Browser-win32-x64.exe}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: browser-${{ matrix.id }}
+          path: dist
+      - run: node tests/browser/update.mjs dist/${{ matrix.asset }}
+
   publish:
-    needs: [meta, build, notarize]
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: [meta, build, notarize, update]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

@@ -103,11 +103,13 @@ function startBrowser() {
 	let initialUrl = "";
 	let initialJs = true;
 	let openDevtoolsOnStart = false;
+	let updating = false;
 	let hangMs = 8000;
 	for (const a of args()) {
 		if (a === "--no-js") initialJs = false;
 		else if (a === "--no-sandbox") TabSession.setSandboxEnabled(false);
 		else if (a === "--devtools") openDevtoolsOnStart = true;
+		else if (a === "--update") updating = true;
 		else if (a.startsWith("--hang-ms=")) {
 			const n = parseInt(a.slice(10), 10);
 			if (n >= 500) hangMs = n;
@@ -287,20 +289,20 @@ function startBrowser() {
 		updateState(s);
 		flush();
 		syncSpinner();
+		if (updating && (s.status === "available" || s.status === "ready")) setTimeout(handleUpdateClick, 0);
 	});
 	AppMenu.installUpdateMenu(() => {
 		UpdateChecker.checkNow();
 	});
 	UpdateChecker.checkOnBoot();
+	const updateTimer = setInterval(() => UpdateChecker.checkAgain(), 3600000);
 
 	function handleUpdateClick() {
 		const s = updateState();
-		if (s.status === "available") {
-			if (s.downloadUrl) {
-				UpdateChecker.downloadUpdate();
-			} else if (s.notesUrl) {
-				openTab(s.notesUrl, initialJs);
-			}
+		if (s.status === "manual") {
+			openTab("https://helder.io", initialJs);
+		} else if (s.status === "available") {
+			UpdateChecker.downloadUpdate();
 		} else if (s.status === "ready") {
 			saveSessionTabs();
 			if (UpdateChecker.applyAndRestart()) {
@@ -875,6 +877,7 @@ function startBrowser() {
 	function shutdownAll() {
 		if (shuttingDown) return;
 		shuttingDown = true;
+		clearInterval(updateTimer);
 		saveSessionTabs();
 		if (spinTimer != null) {
 			clearInterval(spinTimer);

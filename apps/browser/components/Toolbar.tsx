@@ -166,6 +166,7 @@ export function Toolbar(props: ToolbarProps) {
 				<Show
 					when={
 						props.updateStatus() === "available" ||
+						props.updateStatus() === "manual" ||
 						props.updateStatus() === "downloading" ||
 						props.updateStatus() === "ready"
 					}
@@ -175,7 +176,7 @@ export function Toolbar(props: ToolbarProps) {
 						class={
 							props.updateStatus() === "ready"
 								? `${styles.fb} ${styles.fbUpdateReady}`
-								: props.updateStatus() === "available"
+								: props.updateStatus() === "available" || props.updateStatus() === "manual"
 									? `${styles.fb} ${styles.fbUpdateAvail}`
 									: styles.fb
 						}
@@ -184,14 +185,18 @@ export function Toolbar(props: ToolbarProps) {
 								? "Update downloaded — click to restart"
 								: props.updateStatus() === "downloading"
 									? "Downloading update…"
-									: "Update available — click to download"
+									: props.updateStatus() === "manual"
+										? "Update available at helder.io"
+										: "Update available — click to download"
 						}
 						aria-label={
 							props.updateStatus() === "ready"
 								? "Update downloaded — click to restart"
 								: props.updateStatus() === "downloading"
 									? "Downloading update…"
-									: "Update available — click to download"
+									: props.updateStatus() === "manual"
+										? "Update available at helder.io"
+										: "Update available — click to download"
 						}
 						onClick={props.onUpdateClick}
 					>

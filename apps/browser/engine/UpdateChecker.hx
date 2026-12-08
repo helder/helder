@@ -20,7 +20,11 @@ typedef UpdateState = {
 	var error:String;
 }
 
-// Non-blocking boot & on-demand SHA update checker, downloader, and restarter.
+// Asks for the newest release at the start and every hour, downloads it and
+// puts it in this program's place. Whatever of that fails, or can't be done
+// where the program is, ends in "manual": the update's button stays and opens
+// helder.io. No release is published that can't update itself (`--update`:
+// tests/browser/update.mjs, release-browser.yml), so nobody is left on one.
 @:typescript
 class UpdateChecker {
 	static inline var DEFAULT_MANIFEST_URL = "https://github.com/helder/helder/releases/download/alpha/latest.json";
@@ -69,6 +73,12 @@ class UpdateChecker {
 		});
 	}
 
+	// (main.tsx's timer: a loop here would keep the program from ending)
+	@:typescript public static function checkAgain():Void {
+		if (!BuildInfo.released() || currentState.status == "downloading" || currentState.status == "ready") return;
+		Async.launch(_ -> runCheck(true));
+	}
+
 	@:typescript public static function checkNow():Void {
 		if (checking || currentState.status == "downloading") return;
 		currentState.status = "checking";
@@ -96,45 +106,39 @@ class UpdateChecker {
 	@:typescript public static function applyAndRestart():Bool {
 		if (currentState.status != "ready" || currentState.downloadedPath == "") return false;
 		var path = currentState.downloadedPath;
-		if (!(try sys.FileSystem.exists(path) catch (_:Dynamic) false)) {
-			currentState.status = "error";
-			currentState.error = "Downloaded update file not found";
-			notify();
-			return false;
-		}
-
-		var os = Sys.systemName();
-		if (os == "Mac") {
-			var exe = try Sys.programPath() catch (_:Dynamic) "";
-			var marker = ".app/Contents/MacOS/";
-			var idx = exe.indexOf(marker);
-			if (idx > 0) {
-				var appPath = exe.substr(0, idx + 4);
-				var script = '(sleep 0.5; '
-					+ 'TMP_DIR="$$(mktemp -d /tmp/helder-upd.XXXXXX)"; '
-					+ 'if ditto -xk "$$1" "$$TMP_DIR"; then '
-					+ '  NEW_APP="$$(find "$$TMP_DIR" -maxdepth 2 -name "*.app" -type d | head -n 1)"; '
-					+ '  if [ -n "$$NEW_APP" ]; then '
-					+ '    rm -rf "$$2.old"; '
-					+ '    mv "$$2" "$$2.old" && mv "$$NEW_APP" "$$2" && rm -rf "$$2.old"; '
-					+ '    open -n "$$2"; '
-					+ '  fi; '
-					+ 'fi; '
-					+ 'rm -rf "$$TMP_DIR" "$$1") </dev/null >/dev/null 2>&1 &';
-				try {
-					new sys.io.Process("/bin/sh", ["-c", script, "_", path, appPath]);
-					return true;
-				} catch (_:Dynamic) {
-					return false;
-				}
-			}
-		}
-
-		if (os == "Windows" && path.toLowerCase().endsWith(".exe") && replaceExe(path)) return true;
-
-		// Non-bundled dev run, or Linux: reveal the downloaded archive instead of replacing the running binary.
-		revealArchive(path, os);
+		if (Sys.systemName() == "Mac" ? replaceApp(path) : replaceExe(path)) return true;
+		currentState.status = "manual";
+		notify();
 		return false;
+	}
+
+	// the .app this program runs from; none in a checkout's build
+	static function bundle():Null<String> {
+		var exe = Sys.programPath(), at = exe.indexOf(".app/Contents/MacOS/");
+		return at > 0 ? exe.substr(0, at + 4) : null;
+	}
+
+	// (an app opened where it was downloaded runs from a read-only copy macOS makes, AppTranslocation, until it is moved)
+	static function replaceable():Bool
+		return switch Sys.systemName() {
+			case "Mac": bundle() != null && bundle().indexOf("/AppTranslocation/") < 0;
+			case "Windows": true;
+			case _: false;
+		}
+
+	// macOS: the new app put in this one's place, this one moved to the temporary folder (and back, where that fails:
+	// nothing is deleted), then opened once this one has ended
+	static function replaceApp(zip:String):Bool {
+		var app = bundle();
+		var unpack = 'T="$$(mktemp -d)" && ditto -xk "$$1" "$$T/new" && N="$$(find "$$T/new" -maxdepth 1 -name "*.app")" && [ -d "$$N" ]';
+		var swap = 'mv "$$2" "$$T/old.app" && { mv "$$N" "$$2" || { mv "$$T/old.app" "$$2"; false; }; }';
+		return try {
+			var p = new sys.io.Process("/bin/sh", ["-c", '$unpack && $swap', "_", zip, app]);
+			var ok = p.exitCode() == 0;
+			p.close();
+			if (ok) new sys.io.Process("/bin/sh", ["-c", '(sleep 1; open -n "$$1") </dev/null >/dev/null 2>&1 &', "_", app]);
+			ok;
+		} catch (_:Dynamic) false;
 	}
 
 	// Windows: a running program can be renamed, not written: the new one put in its place and started (by the shell,
@@ -176,18 +180,6 @@ class UpdateChecker {
 		while ((a = answers.pop(false)) == null) Async.delay(0.03);
 		if (a.error != null) throw a.error;
 		return a.value;
-	}
-
-	static function revealArchive(path:String, os:String):Void {
-		try {
-			if (os == "Mac") {
-				new sys.io.Process("open", ["-R", path]);
-			} else if (os == "Windows") {
-				new sys.io.Process("explorer", ["/select," + path]);
-			} else {
-				new sys.io.Process("xdg-open", [Path.directory(path)]);
-			}
-		} catch (_:Dynamic) {}
 	}
 
 	static function stagingDir():String {
@@ -235,7 +227,7 @@ class UpdateChecker {
 		try {
 			var res = SitePool.shared.network.fetchAsync(url, "update", true);
 			if (res == null || !res.ok || res.bytes == null || res.bytes.length == 0) {
-				currentState.status = "error";
+				currentState.status = "manual";
 				currentState.error = (res != null && res.err != "") ? res.err : "Download failed";
 				notify();
 				return;
@@ -245,7 +237,7 @@ class UpdateChecker {
 				var bytes = res.bytes;
 				var actual = aside(() -> sha256(bytes));
 				if (actual != expectedSha256.toLowerCase()) {
-					currentState.status = "error";
+					currentState.status = "manual";
 					currentState.error = "Checksum mismatch";
 					notify();
 					return;
@@ -266,7 +258,7 @@ class UpdateChecker {
 			currentState.status = "ready";
 			currentState.error = "";
 		} catch (e:Dynamic) {
-			currentState.status = "error";
+			currentState.status = "manual";
 			currentState.error = Std.string(e);
 		}
 		notify();
@@ -279,10 +271,7 @@ class UpdateChecker {
 			var url = manifestUrl();
 			var res = SitePool.shared.network.fetchAsync(url, "update", true);
 			if (res == null || !res.ok || res.bytes == null || res.bytes.length == 0) {
-				if (silent) {
-					currentState.status = "idle";
-					currentState.error = "";
-				} else {
+				if (!silent) {
 					currentState.status = "error";
 					currentState.error = (res != null && res.err != "") ? res.err : "Could not reach update server";
 				}
@@ -293,10 +282,7 @@ class UpdateChecker {
 
 			var parsed:Dynamic = try Json.parse(res.bytes.toString()) catch (_:Dynamic) null;
 			if (parsed == null) {
-				if (silent) {
-					currentState.status = "idle";
-					currentState.error = "";
-				} else {
+				if (!silent) {
 					currentState.status = "error";
 					currentState.error = "Invalid update manifest";
 				}
@@ -338,12 +324,9 @@ class UpdateChecker {
 				latestSha != "" && latestSha != curSha;
 			};
 
-			currentState.status = hasUpdate ? "available" : "up-to-date";
+			currentState.status = !hasUpdate ? "up-to-date" : downloadUrl != "" && replaceable() ? "available" : "manual";
 		} catch (e:Dynamic) {
-			if (silent) {
-				currentState.status = "idle";
-				currentState.error = "";
-			} else {
+			if (!silent) {
 				currentState.status = "error";
 				currentState.error = Std.string(e);
 			}

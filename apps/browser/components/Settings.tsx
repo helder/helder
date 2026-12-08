@@ -55,6 +55,10 @@ export function Settings(props: SettingsProps) {
 			const ver = s.latestSha ? `${s.latestVersion} (${s.latestSha})` : s.latestVersion;
 			return `${base} · Update available: ${ver}`;
 		}
+		if (s.status === "manual") {
+			const how = props.hasMacControls ? " (from Applications, Helder updates itself)" : "";
+			return `${base} · ${s.latestVersion} is at helder.io${how}`;
+		}
 		if (s.status === "downloading") return `${base} · Downloading update…`;
 		if (s.status === "ready") return `${base} · Update ready`;
 		if (s.status === "error") return `${base} · ${s.error || "Update check failed"}`;
@@ -203,6 +207,11 @@ export function Settings(props: SettingsProps) {
 								<Show when={props.updateState().status === "available"}>
 									<button class={`${styles.btn} ${styles.btnPrimary}`} onClick={props.onDownloadUpdate}>
 										Download update
+									</button>
+								</Show>
+								<Show when={props.updateState().status === "manual"}>
+									<button class={`${styles.btn} ${styles.btnPrimary}`} onClick={props.onDownloadUpdate}>
+										Open helder.io
 									</button>
 								</Show>
 								<Show when={props.updateState().status === "ready"}>
