@@ -43,6 +43,8 @@ class MappedArguments extends JsObject {
 		super(inner.proto);
 		this.inner = inner;
 		this.refs = refs;
+		// (no site records it: a proxy's)
+		shape = shape.dictionary();
 		bits |= JsObject.PROXY;
 	}
 

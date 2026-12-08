@@ -1123,9 +1123,13 @@ class Run {
 		return hit;
 	}
 
+	// (a property's constant: its name until the first use makes it a Site)
+	static inline function sited(raw:Dynamic):Bool
+		return !Kind.string(raw);
+
 	static inline function ensureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site {
 		var raw:Dynamic = consts[ci];
-		if (Std.isOfType(raw, Sites.Site)) return cast raw;
+		if (sited(raw)) return cast raw;
 		var site = new Sites.Site(cast raw);
 		consts[ci] = site;
 		return site;
@@ -2162,23 +2166,21 @@ class Run {
 				case Op.get_field:
 					var ci = code[pc++];
 					var raw:Dynamic = consts[ci];
-					if (!tags[sp - 1] && Std.isOfType(raw, Sites.Site)) {
+					if (!tags[sp - 1] && sited(raw)) {
 						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[sp - 1];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
-							if (obj.bits & JsObject.PROXY == 0) {
-								var s = obj.shape;
-								if (s == site.ownShape) {
-									storeVal(stack, nums, tags, sp - 1, obj.getSlot(site.ownSlot));
-									continue;
-								}
-								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-									storeVal(stack, nums, tags, sp - 1, site.protoHolder.getSlot(site.protoSlot));
-									continue;
-								}
-								if (icGetFound(site, obj, s, stack, nums, tags, sp - 1, u)) continue;
+							var s = obj.shape;
+							if (s == site.ownShape) {
+								storeVal(stack, nums, tags, sp - 1, obj.getSlot(site.ownSlot));
+								continue;
 							}
+							if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+								storeVal(stack, nums, tags, sp - 1, site.protoHolder.getSlot(site.protoSlot));
+								continue;
+							}
+							if (icGetFound(site, obj, s, stack, nums, tags, sp - 1, u)) continue;
 						}
 					}
 					f.pc = pc;
@@ -2217,25 +2219,23 @@ class Run {
 				case Op.get_field2:
 					var ci = code[pc++];
 					var raw:Dynamic = consts[ci];
-					if (!tags[sp - 1] && Std.isOfType(raw, Sites.Site)) {
+					if (!tags[sp - 1] && sited(raw)) {
 						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[sp - 1];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
-							if (obj.bits & JsObject.PROXY == 0) {
-								var s = obj.shape;
-								if (s == site.ownShape) {
-									sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
-									continue;
-								}
-								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-									sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
-									continue;
-								}
-								if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
-									sp++;
-									continue;
-								}
+							var s = obj.shape;
+							if (s == site.ownShape) {
+								sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
+								continue;
+							}
+							if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+								sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
+								continue;
+							}
+							if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
+								sp++;
+								continue;
 							}
 						}
 					}
@@ -2247,37 +2247,35 @@ class Run {
 					sp -= 2;
 					var ci = code[pc++];
 					var raw:Dynamic = consts[ci];
-					if (!tags[sp] && Std.isOfType(raw, Sites.Site)) {
+					if (!tags[sp] && sited(raw)) {
 						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[sp];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
-							if (obj.bits & JsObject.PROXY == 0) {
-								var s = obj.shape;
-								if (s == site.ownShape) {
-									obj.setSlot(site.ownSlot, boxAt(stack, nums, tags, sp + 1));
-									continue;
-								}
-								var fs = site.found;
-								var fi = 0, fl = fs.length, hit = false;
-								while (fi < fl) {
-									var fd = fs[fi++];
-									if (fd.shape == s) {
-										var fk = fd.kind;
-										if (fk == Sites.Found.SET) {
-											obj.setSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
-											hit = true;
-										} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
-											obj.pushSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
-											obj.shape = fd.next;
-											if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
-											hit = true;
-										}
-										break;
-									}
-								}
-								if (hit) continue;
+							var s = obj.shape;
+							if (s == site.ownShape) {
+								obj.setSlot(site.ownSlot, boxAt(stack, nums, tags, sp + 1));
+								continue;
 							}
+							var fs = site.found;
+							var fi = 0, fl = fs.length, hit = false;
+							while (fi < fl) {
+								var fd = fs[fi++];
+								if (fd.shape == s) {
+									var fk = fd.kind;
+									if (fk == Sites.Found.SET) {
+										obj.setSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
+										hit = true;
+									} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
+										obj.pushSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
+										obj.shape = fd.next;
+										if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
+										hit = true;
+									}
+									break;
+								}
+							}
+							if (hit) continue;
 						}
 					}
 					f.pc = pc;
@@ -3683,25 +3681,23 @@ class Run {
 					var li = L + code[pc], ci = code[pc + 1];
 					pc += 2;
 					var raw:Dynamic = consts[ci];
-					if (!tags[li] && Std.isOfType(raw, Sites.Site)) {
+					if (!tags[li] && sited(raw)) {
 						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[li];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
-							if (obj.bits & JsObject.PROXY == 0) {
-								var s = obj.shape;
-								if (s == site.ownShape) {
-									sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
-									continue;
-								}
-								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-									sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
-									continue;
-								}
-								if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
-									sp++;
-									continue;
-								}
+							var s = obj.shape;
+							if (s == site.ownShape) {
+								sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
+								continue;
+							}
+							if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+								sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
+								continue;
+							}
+							if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
+								sp++;
+								continue;
 							}
 						}
 					}
@@ -3733,23 +3729,21 @@ class Run {
 					var ci = code[pc++];
 					var raw:Dynamic = consts[ci];
 					var o:Dynamic = f.self;
-					if (Std.isOfType(raw, Sites.Site) && Std.isOfType(o, JsObject)) {
+					if (sited(raw) && Std.isOfType(o, JsObject)) {
 						var site:Sites.Site = cast raw;
 						var obj:JsObject = cast o;
-						if (obj.bits & JsObject.PROXY == 0) {
-							var s = obj.shape;
-							if (s == site.ownShape) {
-								sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
-								continue;
-							}
-							if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-								sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
-								continue;
-							}
-							if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
-								sp++;
-								continue;
-							}
+						var s = obj.shape;
+						if (s == site.ownShape) {
+							sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
+							continue;
+						}
+						if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+							sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
+							continue;
+						}
+						if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
+							sp++;
+							continue;
 						}
 					}
 					f.pc = pc;
