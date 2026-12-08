@@ -2333,6 +2333,17 @@ function tests() {
 				return out.join('#');
 			})()");
 		});
+
+		test("SlotsJit: a throw is caught by the function a native's callback called", () -> {
+			slotsParity("(() => {
+				const out = [];
+				const fail = i => { if (i % 3) throw new Error('e' + i); return i; };
+				const step = i => { try { return fail(i); } catch (e) { return e.message; } };
+				const each = i => { out.push(step(i)); };
+				for (let i = 0; i < 20; i++) [i, i + 1].forEach(each);
+				return out.join();
+			})()");
+		});
 	});
 }
 

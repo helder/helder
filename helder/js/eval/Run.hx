@@ -625,8 +625,10 @@ class Run {
 					return helder.js.eval.jit.SlotsJit.outIsNum ? (helder.js.eval.jit.SlotsJit.outNum : Dynamic) : helder.js.eval.jit.SlotsJit.outVal;
 				}
 			} catch (e:Dynamic) {
+				// (what threw may be in a function it called, whose catches come first)
+				var at = activeDepth;
 				activeDepth = prevActive;
-				var r:Dynamic = exec(nf, true, e);
+				var r:Dynamic = exec(nf, true, e, at);
 				top = nf.savedTop;
 				depth = nf.depth;
 				return r;
@@ -1475,7 +1477,7 @@ class Run {
 		storeVal(f.S, f.N, f.T, sp, fv);
 	}
 
-	static function exec(root:Frame, thrown:Bool, error:Dynamic):Dynamic {
+	static function exec(root:Frame, thrown:Bool, error:Dynamic, at = -1):Dynamic {
 		#if (!helder.release && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		if (!thrown && root.pc == 0 && root.c.code.jitState == 2 && !root.c.code.isClassConstructor && !root.c.code.isDerivedClassConstructor) {
 			var prevCurrent = current, prevActive = activeDepth;
@@ -1505,7 +1507,7 @@ class Run {
 		var caller = prevActive >= 0 ? frames[prevActive] : prevCurrent;
 		if (f.caller != caller) f.caller = caller;
 		current = f;
-		activeDepth = f.depth;
+		activeDepth = at < 0 ? f.depth : at;
 		while (true) {
 			try {
 				if (thrown) {
