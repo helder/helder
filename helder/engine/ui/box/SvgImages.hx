@@ -17,6 +17,16 @@ class SvgImages {
 	static final kept:Array<{svg:Svg, w:Int, h:Int, colour:Int, bitmap:Bitmap}> = [];
 	static var bytes = 0;
 
+	// drop a superseded inline SVG from the raster cache immediately
+	public static function drop(v:Null<Svg>) {
+		if (v == null) return;
+		var i = kept.length;
+		while (--i >= 0) if (kept[i].svg == v) {
+			var e = kept.splice(i, 1)[0];
+			bytes -= e.w * e.h * 4;
+		}
+	}
+
 	// a document closed: its inline ones
 	public static function forget(doc:helder.engine.dom.Document) {
 		for (e in kept.copy()) if (@:privateAccess e.svg.source?.el.ownerDocument == doc) {

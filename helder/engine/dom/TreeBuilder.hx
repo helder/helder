@@ -516,12 +516,23 @@ using StringTools;
 		if (n > 0 && t.names == null && namespace == Namespaces.HTML) {
 			e.raw = t.raw.slice(0, n * Attrs.SIZE);
 			e.src = t.src;
+			var checkName = Document.isWindowNamedTag(e.tag);
+			for (i in 0...n) {
+				if (Attrs.nameIs(e.src, e.raw, i, "id") || (checkName && Attrs.nameIs(e.src, e.raw, i, "name"))) {
+					e.nodeFlags |= Node.FLAG_INDEXED;
+				} else if (Attrs.nameIs(e.src, e.raw, i, "is")) {
+					e.nodeFlags |= Node.FLAG_HOOKED;
+				}
+			}
 			e.attributesSet();
 		} else if (n > 0) {
 			var list:Array<Attr> = [];
 			list.resize(n);
+			var checkName = namespace == Namespaces.HTML && Document.isWindowNamedTag(e.tag);
 			for (i in 0...n) {
 				var name = t.attrName(i), value = t.attrValue(i);
+				if (name == "id" || (checkName && name == "name")) e.nodeFlags |= Node.FLAG_INDEXED;
+				else if (name == "is") e.nodeFlags |= Node.FLAG_HOOKED;
 				if (namespace == Namespaces.HTML) {
 					list[i] = new Attr(e.doc, name, value);
 					continue;

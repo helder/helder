@@ -24,6 +24,7 @@ class Transitions implements DocumentView.DocumentMotion {
 	final running = new ObjectMap<Element, {base:CssStyle, items:Array<Running>}>();
 	// (each running element's eased values now, of the properties its descendants inherit)
 	final passing = new ObjectMap<Element, Map<Int, Array<CssTerm>>>();
+	var passingCount = 0;
 	var ticking = false;
 
 	public function new(view:DocumentView)
@@ -56,6 +57,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		// (the clock's tick: the same style asked again, sampled)
 		if (r != null && r.base == target) return sample(el, r);
 		var from = old.css;
+		if (r == null && from == target) return now;
 		var starts = from == null ? [] : CssTransition.starts(from, target);
 		if (starts.length == 0 && r == null) return now;
 		var items:Array<Running> = [];
@@ -74,7 +76,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		}
 		if (items.length == 0) {
 			running.remove(el);
-			passing.remove(el);
+			if (passing.remove(el)) passingCount--;
 			return now;
 		}
 		r = {base: target, items: items};
@@ -85,6 +87,7 @@ class Transitions implements DocumentView.DocumentMotion {
 
 	// (an element under one whose inherited properties ease: those it inherits, its parent's eased values)
 	function inherit(el:Element, s:BoxStyle):BoxStyle {
+		if (passingCount == 0) return s;
 		var css = s.css;
 		if (css == null || s.anonymous) return s;
 		var p = helder.engine.dom.Node.shadows == null ? el.parentElement : helder.engine.dom.Slots.flatParentElement(el);
@@ -114,10 +117,15 @@ class Transitions implements DocumentView.DocumentMotion {
 		}
 		var down = new Map<Int, Array<CssTerm>>();
 		for (k => v in values) if (CssProperties.inherits(cast k)) down.set(k, v);
-		if (down.keys().hasNext()) passing.set(el, down) else passing.remove(el);
+		if (down.keys().hasNext()) {
+			if (!passing.exists(el)) passingCount++;
+			passing.set(el, down);
+		} else if (passing.remove(el)) {
+			passingCount--;
+		}
 		if (r.items.length == 0) {
 			running.remove(el);
-			passing.remove(el);
+			if (passing.remove(el)) passingCount--;
 			return new CssBoxStyle(r.base);
 		}
 		return new CssBoxStyle(r.base.with(values));

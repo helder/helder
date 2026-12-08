@@ -184,6 +184,10 @@ class CssStyles extends CssComputing {
 	// whether a rule makes a cross-reference (target-counter(), target-counters()): what CssCounters keeps each
 	// element's counters for (an inline style's not seen: a known limit)
 	public var targets(default, null) = false;
+	// whether any rule/inline style uses explicit counters (counter-increment, counter-set, counter()/counters())
+	// or sets a numeric list-style-type: lets CascadeStyles.counted() skip unnumbered <li> in <ul>
+	public var explicitCounters(default, null) = false;
+	public var authorListStyle(default, null) = false;
 	// (how styles came: shared from a sibling or cousin before matching, a
 	// cascade seen before, or worked out; distinct styles)
 	public var shares(default, null) = 0;
@@ -902,6 +906,8 @@ class CssStyles extends CssComputing {
 		shadowScopings = null;
 		attrUses = false;
 		targets = false;
+		explicitCounters = false;
+		authorListStyle = false;
 		sharer.unwatch();
 		pages.resize(0);
 		fontFaces.resize(0);
@@ -946,7 +952,34 @@ class CssStyles extends CssComputing {
 		}
 	}
 
-	// (whether values call a function of a name f says yes to, lowercase, inside others too)
+	static function usesCounterDecl(d:CssDeclared):Bool {
+		if (d.property == "counter-increment" || d.property == "counter-set") return true;
+		if (d.property != "content" && d.property != "all") return false;
+		function isCounterFn(n:String)
+			return n == "counter" || n == "counters" || n == "target-counter" || n == "target-counters";
+		function within(t:Array<CssTerm>):Bool {
+			for (x in t) switch x {
+				case Func(n, args): if (isCounterFn(n) || within(args)) return true;
+				case _:
+			}
+			return false;
+		}
+		return switch d.value {
+			case Terms(t) | Computed(t): within(t);
+			case Unresolved(_): d.values != null && calls(d.values, isCounterFn);
+			case _: false;
+		};
+	}
+
+	static function isNumericListStyleDecl(d:CssDeclared):Bool {
+		if (d.property != "list-style-type" && d.property != "list-style" && d.property != "all") return false;
+		if (d.property != "list-style-type") return true;
+		return switch d.value {
+			case Terms([Keyword(k)]) | Computed([Keyword(k)]):
+				!(k == "none" || k == "disc" || k == "circle" || k == "square" || k == "disclosure-open" || k == "disclosure-closed" || k == "inherit" || k == "initial" || k == "unset");
+			case _: true;
+		};
+	}
 	static function calls(values:Array<CssValue>, f:String->Bool):Bool {
 		for (v in values) switch v {
 			case Function(name, inner, _, _): if (f(Css.lower(name)) || calls(inner, f)) return true;
@@ -976,7 +1009,11 @@ class CssStyles extends CssComputing {
 
 	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, foreign = false):CssStyle {
 		var attribute = pseudo == null && declarations != null ? el.getAttribute("style") : null;
-		if (!containerUnits && attribute != null && attribute.toLowerCase().indexOf("cq") >= 0) containerUnits = true;
+		if (attribute != null) {
+			if (!containerUnits && attribute.toLowerCase().indexOf("cq") >= 0) containerUnits = true;
+			if (!explicitCounters && attribute.toLowerCase().indexOf("counter") >= 0) explicitCounters = true;
+			if (!authorListStyle && attribute.toLowerCase().indexOf("list-style") >= 0) authorListStyle = true;
+		}
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;
 		if (lists != null) hinted = hinted == null ? lists : hinted.concat(lists);
@@ -1509,6 +1546,10 @@ class CssStyles extends CssComputing {
 				for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
 				for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 				for (d in declarations) if (!targets && targeting(d)) targets = true;
+				for (d in declarations) {
+					if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
+					if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+				}
 				if (viewport) viewportUnits = true;
 				var l = zero ? HINT_LAYER : layer == null ? UNLAYERED : layers.get(key(origin, layer));
 				for (s in selectors) {
@@ -1624,6 +1665,10 @@ class CssStyles extends CssComputing {
 					for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
 					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 					for (d in declarations) if (!targets && targeting(d)) targets = true;
+					for (d in declarations) {
+						if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
+						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+					}
 					if (viewport) viewportUnits = true;
 					var l = zero ? HINT_LAYER : layer == null ? UNLAYERED : ua.layers.get(key(origin, layer));
 					for (s in selectors) {
@@ -1751,6 +1796,10 @@ class CssStyles extends CssComputing {
 					for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
 					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 					for (d in declarations) if (!targets && targeting(d)) targets = true;
+					for (d in declarations) {
+						if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
+						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+					}
 					if (viewport) viewportUnits = true;
 					var l = layer == null ? UNLAYERED : scope.layers.get(key(origin, layer));
 					for (s in selectors) {

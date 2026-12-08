@@ -102,21 +102,21 @@ class Nodes {
 		for (i in 0...names.length) constant(n, names[i], i + 1);
 		var positions = ["DISCONNECTED", "PRECEDING", "FOLLOWING", "CONTAINS", "CONTAINED_BY", "IMPLEMENTATION_SPECIFIC"];
 		for (i in 0...positions.length) constant(n, "DOCUMENT_POSITION_" + positions[i], 1 << i);
-		attr(n, "nodeType", t -> int(node(t).nodeType));
-		attr(n, "nodeName", t -> node(t).nodeName);
-		attr(n, "baseURI", t -> node(t).nodeType == Node.DOCUMENT_NODE ? (cast node(t) : Document).baseUrl() : node(t).ownerDocument?.baseUrl() ?? "about:blank");
-		attr(n, "isConnected", t -> node(t).isConnected);
-		attr(n, "ownerDocument", t -> wrap(node(t).ownerDocument));
-		op(n, "getRootNode", 0, (t, a) -> wrap(node(t).getRootNode(memberBool(dict(arg(a, 0)), "composed"))));
-		attr(n, "parentNode", t -> wrap(node(t).parentNode));
-		attr(n, "parentElement", t -> wrap(node(t).parentElement));
-		op(n, "hasChildNodes", 0, (t, _) -> node(t).hasChildNodes());
-		attr(n, "childNodes", t -> wrap(node(t).childNodes));
-		attr(n, "firstChild", t -> wrap(node(t).firstChild));
-		attr(n, "lastChild", t -> wrap(node(t).lastChild));
-		attr(n, "previousSibling", t -> wrap(node(t).previousSibling));
-		attr(n, "nextSibling", t -> wrap(node(t).nextSibling));
-		attr(n, "nodeValue", t -> node(t).nodeValue, (t, v) -> node(t).nodeValue = v == null || absent(v) ? "" : str(v));
+		readAttr(n, "nodeType", t -> int(node(t).nodeType));
+		readAttr(n, "nodeName", t -> node(t).nodeName);
+		readAttr(n, "baseURI", t -> node(t).nodeType == Node.DOCUMENT_NODE ? (cast node(t) : Document).baseUrl() : node(t).ownerDocument?.baseUrl() ?? "about:blank");
+		readAttr(n, "isConnected", t -> node(t).isConnected);
+		readAttr(n, "ownerDocument", t -> wrapNode(node(t).ownerDocument));
+		plainOp(n, "getRootNode", 0, (t, a) -> wrapNode(node(t).getRootNode(memberBool(dict(arg(a, 0)), "composed"))));
+		readAttr(n, "parentNode", t -> wrapNode(node(t).parentNode));
+		readAttr(n, "parentElement", t -> wrapNode(node(t).parentElement));
+		plainOp(n, "hasChildNodes", 0, (t, _) -> node(t).hasChildNodes());
+		readAttr(n, "childNodes", t -> wrap(node(t).childNodes));
+		readAttr(n, "firstChild", t -> wrapNode(node(t).firstChild));
+		readAttr(n, "lastChild", t -> wrapNode(node(t).lastChild));
+		readAttr(n, "previousSibling", t -> wrapNode(node(t).previousSibling));
+		readAttr(n, "nextSibling", t -> wrapNode(node(t).nextSibling));
+		fastAttr(n, "nodeValue", t -> node(t).nodeValue, (t, v) -> node(t).nodeValue = v == null || absent(v) ? "" : str(v));
 		n.setOwn("textContent", new Accessor(
 			Builtins.native("get textContent", 0, (t, _, _) -> {
 				if (!Std.isOfType(t, JsDom)) return error("TypeError", "Illegal invocation");
@@ -150,11 +150,13 @@ class Nodes {
 							if (s == "") {
 								if (first != null) nd.textContent = "";
 							} else if (first != null && first.nextSibling == null && first.nodeType == Node.TEXT_NODE && first.script == null
-								&& Node.record == null && Node.leaving == null && Node.shadows == null
+								&& Node.record == null && Node.leaving == null
+								&& (nd.rare == null || (nd.rare.shadow == null && nd.rare.slotting == null))
+								&& (first.rare == null || first.rare.slotting == null)
 								&& nd.doc.ranges.length == 0 && nd.doc.iterators.length == 0 && nd.doc.selects == 0
 								&& (nd.nodeType != Node.ELEMENT_NODE || {
 									var ln = (cast nd : Element).localName;
-									ln != "textarea" && ln != "script" && ln != "style" && ln != "option";
+									ln != "textarea" && ln != "script" && ln != "style" && ln != "option" && ln != "slot";
 								})) {
 								var cd:CharacterData = cast first;
 								cd.v = s;
@@ -171,10 +173,10 @@ class Nodes {
 						case _:
 					}
 				} catch (e:DOMException) {
-					if (Bind.reactions != null) Bind.reactions();
+					if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 					return throw Bind.toError(e);
 				}
-				if (Bind.reactions != null) Bind.reactions();
+				if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 				return undef();
 			})
 		), 0);
@@ -184,16 +186,16 @@ class Nodes {
 		});
 		op(n, "cloneNode", 0, (t, a) -> cloning != null ? cloning(node(t), bool(arg(a, 0))) : wrap(node(t).cloneNode(bool(arg(a, 0)))));
 		op(n, "isEqualNode", 1, (t, a) -> node(t).isEqualNode(of(a[0], Node, "Node", true)));
-		op(n, "isSameNode", 1, (t, a) -> node(t).isSameNode(of(a[0], Node, "Node", true)));
-		op(n, "compareDocumentPosition", 1, (t, a) -> int(node(t).compareDocumentPosition(nodeArg(a[0]))));
-		op(n, "contains", 1, (t, a) -> node(t).contains(of(a[0], Node, "Node", true)));
+		plainOp(n, "isSameNode", 1, (t, a) -> node(t).isSameNode(of(a[0], Node, "Node", true)));
+		plainOp(n, "compareDocumentPosition", 1, (t, a) -> int(node(t).compareDocumentPosition(nodeArg(a[0]))));
+		plainOp(n, "contains", 1, (t, a) -> node(t).contains(of(a[0], Node, "Node", true)));
 		op(n, "lookupPrefix", 1, (t, a) -> node(t).lookupPrefix(strOrNull(a[0])));
 		op(n, "lookupNamespaceURI", 1, (t, a) -> node(t).lookupNamespaceURI(prefix(a[0])));
 		op(n, "isDefaultNamespace", 1, (t, a) -> node(t).isDefaultNamespace(prefix(a[0])));
-		op(n, "insertBefore", 2, (t, a) -> wrap(node(t).insertBefore(nodeArg(a[0]), of(a[1], Node, "Node", true))));
-		op(n, "appendChild", 1, (t, a) -> wrap(node(t).appendChild(nodeArg(a[0]))));
-		op(n, "replaceChild", 2, (t, a) -> wrap(node(t).replaceChild(nodeArg(a[0]), nodeArg(a[1]))));
-		op(n, "removeChild", 1, (t, a) -> wrap(node(t).removeChild(nodeArg(a[0]))));
+		op(n, "insertBefore", 2, (t, a) -> wrapNode(node(t).insertBefore(nodeArg(a[0]), of(a[1], Node, "Node", true))));
+		op(n, "appendChild", 1, (t, a) -> wrapNode(node(t).appendChild(nodeArg(a[0]))));
+		op(n, "replaceChild", 2, (t, a) -> wrapNode(node(t).replaceChild(nodeArg(a[0]), nodeArg(a[1]))));
+		op(n, "removeChild", 1, (t, a) -> wrapNode(node(t).removeChild(nodeArg(a[0]))));
 
 		var d = iface("Document", "Node", 0, (_, nt) -> {
 			var doc = new Document();
@@ -241,38 +243,44 @@ class Nodes {
 		attr(d, "charset", t -> doc(t).characterSet);
 		attr(d, "inputEncoding", t -> doc(t).characterSet);
 		attr(d, "contentType", t -> doc(t).contentType);
-		attr(d, "doctype", t -> wrap(doc(t).doctype));
-		attr(d, "documentElement", t -> wrap(doc(t).documentElement));
+		attr(d, "doctype", t -> wrapNode(doc(t).doctype));
+		attr(d, "documentElement", t -> wrapNode(doc(t).documentElement));
 		op(d, "getElementsByTagName", 1, (t, a) -> wrap(doc(t).getElementsByTagName(str(a[0]))));
 		op(d, "getElementsByTagNameNS", 2, (t, a) -> wrap(doc(t).getElementsByTagNameNS(ns(a[0]), str(a[1]))));
 		op(d, "getElementsByClassName", 1, (t, a) -> wrap(doc(t).getElementsByClassName(str(a[0]))));
 		op(d, "getElementsByName", 1, (t, a) -> wrap(doc(t).getElementsByName(str(a[0]))));
 		op(d, "createElement", 1, (t, a) -> {
 			var name = str(a[0]);
-			var opts = arg(a, 1);
+			var opts:Dynamic = arg(a, 1);
 			// (a defined custom element's name or explicit customElementRegistry: handled by CustomElements)
 			if (creating != null) {
-				var made = creating(doc(t), name, null, opts, false, helder.engine.dom.Namespaces.HTML);
+				var made:Dynamic = creating(doc(t), name, null, opts, false, helder.engine.dom.Namespaces.HTML);
 				if (made != null) return made;
 			}
-			return wrap(doc(t).createElement(name));
+			return wrapNode(doc(t).createElement(name));
 		});
 		op(d, "createElementNS", 2, (t, a) -> {
 			var n = ns(a[0]);
 			var qname = str(a[1]);
-			var opts = arg(a, 2);
+			var opts:Dynamic = arg(a, 2);
 			if (creating != null) {
-				var parts = helder.engine.dom.Names.extract(n, qname, true);
-				var made = creating(doc(t), parts[2], parts[1], opts, true, parts[0]);
-				if (made != null) return made;
+				if (qname.length > 0 && StringTools.fastCodeAt(qname, 0) != "-".code && qname != "xmlns"
+					&& isSimpleIdent(qname, 0, qname.length) && n != helder.engine.dom.Namespaces.XMLNS) {
+					var made:Dynamic = creating(doc(t), qname, null, opts, true, n);
+					if (made != null) return made;
+				} else {
+					var parts = helder.engine.dom.Names.extract(n, qname, true);
+					var made:Dynamic = creating(doc(t), parts[2], parts[1], opts, true, parts[0]);
+					if (made != null) return made;
+				}
 			}
-			return wrap(doc(t).createElementNS(n, qname));
+			return wrapNode(doc(t).createElementNS(n, qname));
 		});
-		op(d, "createDocumentFragment", 0, (t, _) -> wrap(doc(t).createDocumentFragment()));
-		op(d, "createTextNode", 1, (t, a) -> wrap(doc(t).createTextNode(str(a[0]))));
-		op(d, "createCDATASection", 1, (t, a) -> wrap(doc(t).createCDATASection(str(a[0]))));
-		op(d, "createComment", 1, (t, a) -> wrap(doc(t).createComment(str(a[0]))));
-		op(d, "createProcessingInstruction", 2, (t, a) -> wrap(doc(t).createProcessingInstruction(str(a[0]), str(a[1]))));
+		plainOp(d, "createDocumentFragment", 0, (t, _) -> wrapNode(doc(t).createDocumentFragment()));
+		plainOp(d, "createTextNode", 1, (t, a) -> wrapNode(doc(t).createTextNode(str(a[0]))));
+		op(d, "createCDATASection", 1, (t, a) -> wrapNode(doc(t).createCDATASection(str(a[0]))));
+		plainOp(d, "createComment", 1, (t, a) -> wrapNode(doc(t).createComment(str(a[0]))));
+		op(d, "createProcessingInstruction", 2, (t, a) -> wrapNode(doc(t).createProcessingInstruction(str(a[0]), str(a[1]))));
 		op(d, "importNode", 1, (t, a) -> {
 			var src = nodeArg(a[0]);
 			var opts = arg(a, 1);
@@ -297,9 +305,9 @@ class Nodes {
 			return traversal(w, "TreeWalker");
 		});
 		op(d, "createEvent", 1, (t, a) -> Dom.createEvent(str(a[0])));
-		op(d, "getElementById", 1, (t, a) -> wrap(doc(t).getElementById(str(a[0]))));
-		attr(d, "head", t -> wrap(doc(t).head));
-		attr(d, "body", t -> wrap(doc(t).body));
+		plainOp(d, "getElementById", 1, (t, a) -> wrapNode(doc(t).getElementById(str(a[0]))));
+		readAttr(d, "head", t -> wrapNode(doc(t).head));
+		readAttr(d, "body", t -> wrapNode(doc(t).body));
 		op(d, "elementFromPoint", 2, (t, a) -> {
 			var all = doc(t).host?.elementsAt(helder.js.Seed.numeric(a[0]), helder.js.Seed.numeric(a[1])) ?? [];
 			return all.length > 0 ? wrap(all[0]) : null;
@@ -421,12 +429,12 @@ class Nodes {
 		parentNode(f);
 
 		var e = iface("Element", "Node");
-		attr(e, "namespaceURI", t -> element(t).namespaceURI);
-		attr(e, "prefix", t -> element(t).prefix);
-		attr(e, "localName", t -> element(t).localName);
-		attr(e, "tagName", t -> element(t).tagName);
-		attr(e, "id", t -> element(t).id, (t, v) -> element(t).id = str(v));
-		attr(e, "className", t -> element(t).className, (t, v) -> element(t).className = str(v));
+		readAttr(e, "namespaceURI", t -> element(t).namespaceURI);
+		readAttr(e, "prefix", t -> element(t).prefix);
+		readAttr(e, "localName", t -> element(t).localName);
+		readAttr(e, "tagName", t -> element(t).tagName);
+		fastAttr(e, "id", t -> element(t).id, (t, v) -> element(t).id = str(v));
+		fastAttr(e, "className", t -> element(t).className, (t, v) -> element(t).className = str(v));
 		e.setOwn("classList", new Accessor(
 			Builtins.native("get classList", 0, (t, _, _) -> {
 				if (Std.isOfType(t, JsDom)) {
@@ -450,23 +458,24 @@ class Nodes {
 				try {
 					element(t).classList.value = str(arg(a, 0));
 				} catch (e:DOMException) {
-					if (Bind.reactions != null) Bind.reactions();
+					if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 					return throw Bind.toError(e);
 				}
-				if (Bind.reactions != null) Bind.reactions();
+				if (Bind.hasReactions && Bind.reactions != null) Bind.reactions();
 				return undef();
 			})
 		), 0);
-		attr(e, "slot", t -> element(t).slot, (t, v) -> element(t).slot = str(v));
-		op(e, "hasAttributes", 0, (t, _) -> element(t).hasAttributes());
-		attr(e, "attributes", t -> wrap(element(t).attributes));
-		op(e, "getAttributeNames", 0, (t, _) -> array(cast element(t).getAttributeNames()));
-		op(e, "getAttribute", 1, (t, a) -> element(t).getAttribute(str(a[0])));
-		op(e, "getAttributeNS", 2, (t, a) -> element(t).getAttributeNS(ns(a[0]), str(a[1])));
+		fastAttr(e, "slot", t -> element(t).slot, (t, v) -> element(t).slot = str(v));
+		plainOp(e, "hasAttributes", 0, (t, _) -> element(t).hasAttributes());
+		readAttr(e, "attributes", t -> wrap(element(t).attributes));
+		plainOp(e, "getAttributeNames", 0, (t, _) -> array(cast element(t).getAttributeNames()));
+		plainOp(e, "getAttribute", 1, (t, a) -> element(t).getAttribute(str(a[0])));
+		plainOp(e, "getAttributeNS", 2, (t, a) -> element(t).getAttributeNS(ns(a[0]), str(a[1])));
 		op(e, "setAttribute", 2, (t, a) -> {
 			var el = element(t), k = str(a[0]), v = str(a[1]);
 			el.setAttribute(k, v);
-			Events.attrChanged(el, k.toLowerCase(), v);
+			if (k.length > 2 && (StringTools.fastCodeAt(k, 0) | 32) == "o".code && (StringTools.fastCodeAt(k, 1) | 32) == "n".code)
+				Events.attrChanged(el, k.toLowerCase(), v);
 			return undef();
 		});
 		op(e, "setAttributeNS", 3, (t, a) -> {
@@ -476,7 +485,8 @@ class Nodes {
 		op(e, "removeAttribute", 1, (t, a) -> {
 			var el = element(t), k = str(a[0]);
 			el.removeAttribute(k);
-			Events.attrChanged(el, k.toLowerCase(), null);
+			if (k.length > 2 && (StringTools.fastCodeAt(k, 0) | 32) == "o".code && (StringTools.fastCodeAt(k, 1) | 32) == "n".code)
+				Events.attrChanged(el, k.toLowerCase(), null);
 			return undef();
 		});
 		op(e, "removeAttributeNS", 2, (t, a) -> {
@@ -484,25 +494,16 @@ class Nodes {
 			return undef();
 		});
 		op(e, "toggleAttribute", 1, (t, a) -> element(t).toggleAttribute(str(a[0]), absent(arg(a, 1)) ? null : bool(a[1])));
-		op(e, "hasAttribute", 1, (t, a) -> element(t).hasAttribute(str(a[0])));
-		op(e, "hasAttributeNS", 2, (t, a) -> element(t).hasAttributeNS(ns(a[0]), str(a[1])));
+		plainOp(e, "hasAttribute", 1, (t, a) -> element(t).hasAttribute(str(a[0])));
+		plainOp(e, "hasAttributeNS", 2, (t, a) -> element(t).hasAttributeNS(ns(a[0]), str(a[1])));
 		op(e, "getAttributeNode", 1, (t, a) -> wrap(element(t).getAttributeNode(str(a[0]))));
 		op(e, "getAttributeNodeNS", 2, (t, a) -> wrap(element(t).getAttributeNodeNS(ns(a[0]), str(a[1]))));
 		op(e, "setAttributeNode", 1, (t, a) -> wrap(element(t).setAttributeNode(of(a[0], DomAttr, "Attr"))));
 		op(e, "setAttributeNodeNS", 1, (t, a) -> wrap(element(t).setAttributeNodeNS(of(a[0], DomAttr, "Attr"))));
 		op(e, "removeAttributeNode", 1, (t, a) -> wrap(element(t).removeAttributeNode(of(a[0], DomAttr, "Attr"))));
-		op(e, "closest", 1, (t, a) -> {
-			var list = selectors(str(a[0]));
-			var el = element(t);
-			var at:Null<Node> = el;
-			while (at != null) {
-				if (at.nodeType == Node.ELEMENT_NODE && CssMatcher.matchesAny(list, cast at, el)) return wrap(at);
-				at = at.parentNode;
-			}
-			return null;
-		});
-		op(e, "matches", 1, (t, a) -> CssMatcher.matchesAny(selectors(str(a[0])), element(t), element(t)));
-		op(e, "webkitMatchesSelector", 1, (t, a) -> CssMatcher.matchesAny(selectors(str(a[0])), element(t), element(t)));
+		op(e, "closest", 1, (t, a) -> wrapNode(closestMatch(element(t), str(a[0]))));
+		op(e, "matches", 1, (t, a) -> matchesSelector(element(t), str(a[0])));
+		op(e, "webkitMatchesSelector", 1, (t, a) -> matchesSelector(element(t), str(a[0])));
 		op(e, "getElementsByTagName", 1, (t, a) -> wrap(element(t).getElementsByTagName(str(a[0]))));
 		op(e, "getElementsByTagNameNS", 2, (t, a) -> wrap(element(t).getElementsByTagNameNS(ns(a[0]), str(a[1]))));
 		op(e, "getElementsByClassName", 1, (t, a) -> wrap(element(t).getElementsByClassName(str(a[0]))));
@@ -872,8 +873,8 @@ class Nodes {
 		var cd = iface("CharacterData", "Node");
 		inline function chars(t:Dynamic):CharacterData
 			return self(t, CharacterData);
-		attr(cd, "data", t -> chars(t).data, (t, v) -> chars(t).data = v == null ? "" : str(v));
-		attr(cd, "length", t -> int(chars(t).length));
+		fastAttr(cd, "data", t -> chars(t).data, (t, v) -> chars(t).data = v == null ? "" : str(v));
+		readAttr(cd, "length", t -> int(chars(t).length));
 		op(cd, "substringData", 2, (t, a) -> chars(t).substringData(ulong(a[0]), ulong(a[1])));
 		op(cd, "appendData", 1, (t, a) -> {
 			chars(t).appendData(str(a[0]));
@@ -924,14 +925,14 @@ class Nodes {
 		attr(at, "specified", t -> true);
 
 		var nl = iface("NodeList", null);
-		attr(nl, "length", t -> int(self(t, NodeList).length));
-		op(nl, "item", 1, (t, a) -> wrap(self(t, NodeList).item(ulong(a[0]))));
+		readAttr(nl, "length", t -> int(self(t, NodeList).length));
+		plainOp(nl, "item", 1, (t, a) -> wrap(self(t, NodeList).item(ulong(a[0]))));
 		iterable(nl);
 
 		var hc = iface("HTMLCollection", null);
-		attr(hc, "length", t -> int(self(t, HTMLCollection).length));
-		op(hc, "item", 1, (t, a) -> wrap(self(t, HTMLCollection).item(ulong(a[0]))));
-		op(hc, "namedItem", 1, (t, a) -> wrap(self(t, HTMLCollection).namedItem(str(a[0]))));
+		readAttr(hc, "length", t -> int(self(t, HTMLCollection).length));
+		plainOp(hc, "item", 1, (t, a) -> wrap(self(t, HTMLCollection).item(ulong(a[0]))));
+		plainOp(hc, "namedItem", 1, (t, a) -> wrap(self(t, HTMLCollection).namedItem(str(a[0]))));
 		hc.setOwn(Symbols.iterator, getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
 
 		var nm = iface("NamedNodeMap", null);
@@ -1224,10 +1225,296 @@ class Nodes {
 	static function prefix(v:Dynamic):Null<String>
 		return ns(v);
 
+	// 2-generation bounded cache for parsed CSS selector ASTs (avoids reparsing hot selectors)
+	static inline var SELECTOR_CACHE_MAX = 256;
+	static var selectorCacheCur = new Map<String, Array<CssSelector>>();
+	static var selectorCachePrev = new Map<String, Array<CssSelector>>();
+	static var selectorCacheCount = 0;
+
 	public static function selectors(text:String):Array<CssSelector> {
+		var cached = selectorCacheCur.get(text);
+		if (cached != null) return cached;
+		cached = selectorCachePrev.get(text);
+		if (cached != null) {
+			selectorCacheCur.set(text, cached);
+			selectorCacheCount++;
+			return cached;
+		}
 		var list = CssSelector.parse(text);
 		if (list == null) throw new DOMException("'" + text + "' is not a valid selector", "SyntaxError");
+		if (selectorCacheCount >= SELECTOR_CACHE_MAX) {
+			selectorCachePrev = selectorCacheCur;
+			selectorCacheCur = new Map();
+			selectorCacheCount = 0;
+		}
+		selectorCacheCur.set(text, list);
+		selectorCacheCount++;
 		return list;
+	}
+
+	static inline function wrapNode(n:Null<Node>):Dynamic {
+		if (n == null) return null;
+		var s:Dynamic = n.script;
+		return s != null ? s : wrap(n);
+	}
+
+	// ---- Zero-parse fast paths for common simple selectors (#id, .class, tag, tag.class, .c1.c2, [attr], [attr="val"]) ----
+	static inline var FAST_NONE = 0;
+	static inline var FAST_ID = 1;
+	static inline var FAST_CLASS = 2;
+	static inline var FAST_TAG = 3;
+	static inline var FAST_TAG_CLASS = 4;
+	static inline var FAST_CLASS2 = 5;
+	static inline var FAST_ATTR = 6;
+	static inline var FAST_ATTR_EQ = 7;
+
+	static var fastKind = 0;
+	static var fastA = "";
+	static var fastB = "";
+	static var fastC = "";
+	static var fastD = "";
+	static var fastCi = false;
+
+	static inline function isIdentStart(c:Int):Bool
+		return (c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code) || c == "_".code;
+
+	static inline function isIdentChar(c:Int):Bool
+		return (c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code) || (c >= "0".code && c <= "9".code) || c == "_".code || c == "-".code;
+
+	static function isSimpleIdent(s:String, from:Int, to:Int):Bool {
+		if (from >= to) return false;
+		var c0 = StringTools.fastCodeAt(s, from);
+		var i = from + 1;
+		if (c0 == "-".code) {
+			if (i >= to) return false;
+			var c1 = StringTools.fastCodeAt(s, i);
+			if (!isIdentStart(c1) && c1 != "-".code) return false;
+			i++;
+		} else if (!isIdentStart(c0)) {
+			return false;
+		}
+		while (i < to) {
+			if (!isIdentChar(StringTools.fastCodeAt(s, i))) return false;
+			i++;
+		}
+		return true;
+	}
+
+	// Classify a selector string into a zero-parse fast kind (0 = fall back to cached CssSelector AST).
+	static function classifySelector(text:String, quirks:Bool):Int {
+		var len = text.length;
+		var start = 0;
+		while (start < len && isAsciiWs(StringTools.fastCodeAt(text, start))) start++;
+		var end = len;
+		while (end > start && isAsciiWs(StringTools.fastCodeAt(text, end - 1))) end--;
+		if (start >= end) return FAST_NONE;
+		var c0 = StringTools.fastCodeAt(text, start);
+		if (c0 == "#".code) {
+			if (quirks || !isSimpleIdent(text, start + 1, end)) return FAST_NONE;
+			fastA = text.substring(start + 1, end);
+			return fastKind = FAST_ID;
+		}
+		if (c0 == ".".code) {
+			if (quirks) return FAST_NONE;
+			var dot2 = text.indexOf(".", start + 1);
+			if (dot2 < 0 || dot2 >= end) {
+				if (!isSimpleIdent(text, start + 1, end)) return FAST_NONE;
+				fastA = text.substring(start + 1, end);
+				return fastKind = FAST_CLASS;
+			}
+			if (text.indexOf(".", dot2 + 1) >= 0 && text.indexOf(".", dot2 + 1) < end) return FAST_NONE;
+			if (!isSimpleIdent(text, start + 1, dot2) || !isSimpleIdent(text, dot2 + 1, end)) return FAST_NONE;
+			fastA = text.substring(start + 1, dot2);
+			fastB = text.substring(dot2 + 1, end);
+			return fastKind = FAST_CLASS2;
+		}
+		if (c0 == "[".code) {
+			return classifyAttrSelector(text, start, end, "", "");
+		}
+		if (isIdentStart(c0) || c0 == "-".code) {
+			// Scan tag prefix
+			var i = start;
+			while (i < end && isIdentChar(StringTools.fastCodeAt(text, i))) i++;
+			if (!isSimpleIdent(text, start, i)) return FAST_NONE;
+			if (i == end) {
+				var orig = text.substring(start, end);
+				fastA = orig;
+				fastB = helder.engine.dom.Names.lower(orig);
+				return fastKind = FAST_TAG;
+			}
+			var sep = StringTools.fastCodeAt(text, i);
+			if (sep == ".".code) {
+				if (quirks || !isSimpleIdent(text, i + 1, end)) return FAST_NONE;
+				var orig = text.substring(start, i);
+				fastA = orig;
+				fastB = helder.engine.dom.Names.lower(orig);
+				fastC = text.substring(i + 1, end);
+				return fastKind = FAST_TAG_CLASS;
+			}
+			if (sep == "[".code) {
+				var orig = text.substring(start, i);
+				return classifyAttrSelector(text, i, end, orig, helder.engine.dom.Names.lower(orig));
+			}
+		}
+		return FAST_NONE;
+	}
+
+	static function classifyAttrSelector(text:String, open:Int, end:Int, tagOrig:String, tagLower:String):Int {
+		if (StringTools.fastCodeAt(text, end - 1) != "]".code) return FAST_NONE;
+		var i = open + 1;
+		var limit = end - 1;
+		while (i < limit && isAsciiWs(StringTools.fastCodeAt(text, i))) i++;
+		var nameStart = i;
+		while (i < limit && isIdentChar(StringTools.fastCodeAt(text, i))) i++;
+		if (!isSimpleIdent(text, nameStart, i)) return FAST_NONE;
+		var attrOrig = text.substring(nameStart, i);
+		var attrLower = helder.engine.dom.Names.lower(attrOrig);
+		while (i < limit && isAsciiWs(StringTools.fastCodeAt(text, i))) i++;
+		if (i == limit) {
+			fastA = tagOrig;
+			fastB = tagLower;
+			fastC = attrOrig;
+			fastD = attrLower;
+			return fastKind = FAST_ATTR;
+		}
+		if (StringTools.fastCodeAt(text, i) != "=".code) return FAST_NONE;
+		i++;
+		while (i < limit && isAsciiWs(StringTools.fastCodeAt(text, i))) i++;
+		if (i >= limit) return FAST_NONE;
+		var q = StringTools.fastCodeAt(text, i);
+		var val:String;
+		if (q == '"'.code || q == "'".code) {
+			i++;
+			var vStart = i;
+			while (i < limit && StringTools.fastCodeAt(text, i) != q) {
+				var ch = StringTools.fastCodeAt(text, i);
+				if (ch == "\\".code || ch == 0x0A || ch == 0x0D || ch == 0x0C) return FAST_NONE;
+				i++;
+			}
+			if (i >= limit) return FAST_NONE;
+			val = text.substring(vStart, i);
+			i++;
+		} else {
+			var vStart = i;
+			while (i < limit && isIdentChar(StringTools.fastCodeAt(text, i))) i++;
+			if (!isSimpleIdent(text, vStart, i)) return FAST_NONE;
+			val = text.substring(vStart, i);
+		}
+		while (i < limit && isAsciiWs(StringTools.fastCodeAt(text, i))) i++;
+		if (i != limit) return FAST_NONE;
+		fastA = tagOrig;
+		fastB = tagLower;
+		fastC = attrOrig;
+		fastD = val;
+		fastCi = @:privateAccess CssMatcher.INSENSITIVE.exists(attrLower);
+		return fastKind = FAST_ATTR_EQ;
+	}
+
+	static inline function matchTag(el:Element, orig:String, lower:String):Bool
+		return el.ns == Element.HTML && el.doc.isHTML ? el.localName == lower : el.localName == orig;
+
+	static function matchFastElement(el:Element, kind:Int, a:String, b:String, c:String, d:String, ci:Bool):Bool {
+		return switch kind {
+			case FAST_ID:
+				el.valueByNamespace(null, "id") == a;
+			case FAST_CLASS:
+				Node.hasRawClassToken(el.valueByNamespace(null, "class"), a);
+			case FAST_TAG:
+				matchTag(el, a, b);
+			case FAST_TAG_CLASS:
+				matchTag(el, a, b) && Node.hasRawClassToken(el.valueByNamespace(null, "class"), c);
+			case FAST_CLASS2:
+				var raw = el.valueByNamespace(null, "class");
+				raw != null && Node.hasRawClassToken(raw, a) && Node.hasRawClassToken(raw, b);
+			case FAST_ATTR:
+				if (a.length > 0 && !matchTag(el, a, b)) return false;
+				var local = el.ns == Element.HTML && el.doc.isHTML ? d : c;
+				el.hasAttributeNS(null, local);
+			case FAST_ATTR_EQ:
+				if (a.length > 0 && !matchTag(el, a, b)) return false;
+				var isHtml = el.ns == Element.HTML && el.doc.isHTML;
+				var local = isHtml ? helder.engine.dom.Names.lower(c) : c;
+				var v = el.valueByNamespace(null, local);
+				if (v == null) return false;
+				if (ci && isHtml) helder.engine.dom.Names.lower(v) == helder.engine.dom.Names.lower(d) else v == d;
+			case _: false;
+		};
+	}
+
+	static function queryFirstFast(root:Node, text:String):Null<Element> {
+		var doc = root.doc;
+		var kind = classifySelector(text, doc.mode == Quirks);
+		if (kind != FAST_NONE) {
+			var a = fastA, b = fastB, c = fastC, d = fastD, ci = fastCi;
+			if (kind == FAST_ID) {
+				if (root == doc) return doc.getElementById(a);
+				if (root.root() == doc && !doc.hasMultipleId(a)) {
+					var hit = doc.uniqueElementById(a);
+					return hit != null && hit != root && root.contains(hit) ? hit : null;
+				}
+			}
+			var n = root.firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE && matchFastElement(cast n, kind, a, b, c, d, ci)) return cast n;
+				n = Node.following(n, root);
+			}
+			return null;
+		}
+		var list = selectors(text);
+		var sc = scope(root);
+		var n = root.firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE && CssMatcher.matchesAny(list, cast n, sc)) return cast n;
+			n = Node.following(n, root);
+		}
+		return null;
+	}
+
+	static function queryAllFast(root:Node, text:String):Array<Node> {
+		var doc = root.doc;
+		var kind = classifySelector(text, doc.mode == Quirks);
+		if (kind != FAST_NONE) {
+			var a = fastA, b = fastB, c = fastC, d = fastD, ci = fastCi;
+			if (kind == FAST_ID && root.root() == doc && !doc.hasMultipleId(a)) {
+				var hit = doc.uniqueElementById(a);
+				if (hit == null || hit == root || (root != doc && !root.contains(hit))) return [];
+				return [hit];
+			}
+			var out:Array<Node> = [];
+			var n = root.firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE && matchFastElement(cast n, kind, a, b, c, d, ci)) out.push(n);
+				n = Node.following(n, root);
+			}
+			return out;
+		}
+		return cast CssMatcher.query(selectors(text), root, scope(root));
+	}
+
+	static function matchesSelector(el:Element, text:String):Bool {
+		var kind = classifySelector(text, el.doc.mode == Quirks);
+		if (kind != FAST_NONE) return matchFastElement(el, kind, fastA, fastB, fastC, fastD, fastCi);
+		return CssMatcher.matchesAny(selectors(text), el, el);
+	}
+
+	static function closestMatch(el:Element, text:String):Null<Element> {
+		var kind = classifySelector(text, el.doc.mode == Quirks);
+		if (kind != FAST_NONE) {
+			var a = fastA, b = fastB, c = fastC, d = fastD, ci = fastCi;
+			var at:Null<Node> = el;
+			while (at != null) {
+				if (at.nodeType == Node.ELEMENT_NODE && matchFastElement(cast at, kind, a, b, c, d, ci)) return cast at;
+				at = at.parentNode;
+			}
+			return null;
+		}
+		var list = selectors(text);
+		var at:Null<Node> = el;
+		while (at != null) {
+			if (at.nodeType == Node.ELEMENT_NODE && CssMatcher.matchesAny(list, cast at, el)) return cast at;
+			at = at.parentNode;
+		}
+		return null;
 	}
 
 	// HTMLOrSVGElement's focus members: focus() and blur() as the document's focus moves (Document.moveFocus),
@@ -1257,10 +1544,10 @@ class Nodes {
 	}
 
 	static function parentNode(p:JsObject) {
-		attr(p, "children", t -> wrap(node(t).childElements()));
-		attr(p, "firstElementChild", t -> wrap(Node.firstElement(node(t).firstChild, true)));
-		attr(p, "lastElementChild", t -> wrap(Node.firstElement(node(t).lastChild, false)));
-		attr(p, "childElementCount", t -> int(Node.elementCount(node(t))));
+		readAttr(p, "children", t -> wrap(node(t).childElements()));
+		readAttr(p, "firstElementChild", t -> wrapNode(Node.firstElement(node(t).firstChild, true)));
+		readAttr(p, "lastElementChild", t -> wrapNode(Node.firstElement(node(t).lastChild, false)));
+		readAttr(p, "childElementCount", t -> int(Node.elementCount(node(t))));
 		op(p, "prepend", 0, (t, a) -> {
 			Node.prependTo(node(t), nodes(a));
 			return undef();
@@ -1277,11 +1564,8 @@ class Nodes {
 			Node.moveBeforeIn(node(t), nodeArg(a[0]), of(a[1], Node, "Node", true));
 			return undef();
 		});
-		op(p, "querySelector", 1, (t, a) -> {
-			var found = CssMatcher.query(selectors(str(a[0])), node(t), scope(node(t)));
-			return found.length > 0 ? wrap(found[0]) : null;
-		});
-		op(p, "querySelectorAll", 1, (t, a) -> Dom.staticList(cast CssMatcher.query(selectors(str(a[0])), node(t), scope(node(t)))));
+		op(p, "querySelector", 1, (t, a) -> wrapNode(queryFirstFast(node(t), str(a[0]))));
+		op(p, "querySelectorAll", 1, (t, a) -> Dom.staticList(queryAllFast(node(t), str(a[0]))));
 		addUnscopables(p, ["prepend", "append", "replaceChildren"]);
 	}
 
@@ -1318,7 +1602,7 @@ class Nodes {
 	}
 
 	static function siblings(p:JsObject) {
-		attr(p, "previousElementSibling", t -> wrap(Node.firstElement(node(t).previousSibling, false)));
-		attr(p, "nextElementSibling", t -> wrap(Node.firstElement(node(t).nextSibling, true)));
+		readAttr(p, "previousElementSibling", t -> wrapNode(Node.firstElement(node(t).previousSibling, false)));
+		readAttr(p, "nextElementSibling", t -> wrapNode(Node.firstElement(node(t).nextSibling, true)));
 	}
 }

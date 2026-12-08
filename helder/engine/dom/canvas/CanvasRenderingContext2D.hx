@@ -618,15 +618,28 @@ class CanvasRenderingContext2D {
 		return r == "evenodd";
 	}
 
+	inline function hasEffects():Bool
+		return s.filters != null || (((s.shadowColor >>> 24) & 255) > 0 && (s.shadowBlur > 0 || s.shadowX != 0 || s.shadowY != 0));
+
 	public function fill(?a:Dynamic, ?b:Dynamic) {
-		var p = pathArg(a);
-		var rule = ruleArg(a, b);
-		effects(() -> if (ready(s.fill)) core.fill(p, paint, rule));
+		var p = a == null ? path : pathArg(a);
+		var rule = a == null && b == null ? false : ruleArg(a, b);
+		if (!hasEffects()) {
+			drawn();
+			if (ready(s.fill)) core.fill(p, paint, rule);
+		} else {
+			effects(() -> if (ready(s.fill)) core.fill(p, paint, rule));
+		}
 	}
 
 	public function stroke(?a:Path2D) {
 		var p = a == null ? path : a.path;
-		effects(() -> if (ready(s.stroke)) core.stroke(p, s.line, paint));
+		if (!hasEffects()) {
+			drawn();
+			if (ready(s.stroke)) core.stroke(p, s.line, paint);
+		} else {
+			effects(() -> if (ready(s.stroke)) core.stroke(p, s.line, paint));
+		}
 	}
 
 	public function clip(?a:Dynamic, ?b:Dynamic)
@@ -636,7 +649,12 @@ class CanvasRenderingContext2D {
 		if (!finite4(x, y, w, h)) return;
 		scratch.clear();
 		scratch.rect(x, y, w, h);
-		effects(() -> if (ready(s.fill)) core.fill(scratch, paint));
+		if (!hasEffects()) {
+			drawn();
+			if (ready(s.fill)) core.fill(scratch, paint);
+		} else {
+			effects(() -> if (ready(s.fill)) core.fill(scratch, paint));
+		}
 	}
 
 	public function strokeRect(x:Float, y:Float, w:Float, h:Float) {
@@ -811,9 +829,16 @@ class CanvasRenderingContext2D {
 		var ox = t.alignOffset(s) * k, oy = t.baselineOffset(s);
 		var glyphs = t.glyphs;
 		// (as text where the painter keeps it: a recorded page's PDF; else the outlines)
-		effects(() -> if (fill) {
-			if (ready(s.fill)) glyphs.draw(core, t.lines, x + ox, y + oy, k, paint, null);
-		} else if (ready(s.stroke)) glyphs.draw(core, t.lines, x + ox, y + oy, k, paint, s.line));
+		if (!hasEffects()) {
+			drawn();
+			if (fill) {
+				if (ready(s.fill)) glyphs.draw(core, t.lines, x + ox, y + oy, k, paint, null);
+			} else if (ready(s.stroke)) glyphs.draw(core, t.lines, x + ox, y + oy, k, paint, s.line);
+		} else {
+			effects(() -> if (fill) {
+				if (ready(s.fill)) glyphs.draw(core, t.lines, x + ox, y + oy, k, paint, null);
+			} else if (ready(s.stroke)) glyphs.draw(core, t.lines, x + ox, y + oy, k, paint, s.line));
+		}
 	}
 
 	// the text's glyphs as a path, laid out as fillText would draw it at (x, y) (skia-canvas's outlineText)
@@ -833,6 +858,7 @@ class CanvasRenderingContext2D {
 private class Style {
 	var color = 0xFF000000;
 	var object:Dynamic = null;
+	var lastText:Null<String> = null;
 
 	public function new() {}
 
@@ -840,6 +866,7 @@ private class Style {
 		var s = new Style();
 		s.color = color;
 		s.object = object;
+		s.lastText = lastText;
 		return s;
 	}
 
@@ -848,12 +875,18 @@ private class Style {
 
 	public function set(v:Dynamic) {
 		if (Std.isOfType(v, String)) {
-			var c = Colors.parse(v);
+			var sv:String = cast v;
+			if (object == null && sv == lastText) return;
+			var c = Colors.parse(sv);
 			if (c != null) {
 				color = c;
 				object = null;
+				lastText = sv;
 			}
-		} else if (Std.isOfType(v, CanvasGradient) || Std.isOfType(v, CanvasPattern)) object = v;
+		} else if (Std.isOfType(v, CanvasGradient) || Std.isOfType(v, CanvasPattern)) {
+			object = v;
+			lastText = null;
+		}
 	}
 
 	// the paint set to it with the state's alpha and blend (false: nothing to draw)
@@ -875,8 +908,12 @@ private class Style {
 
 @:allow(helder.engine.dom.canvas)
 private class DrawState {
-	public var fill = new Style();
-	public var stroke = new Style();
+	static var defaultFontSpec:Null<FontSpec> = null;
+	static inline function defaultFont():FontSpec
+		return defaultFontSpec ?? (defaultFontSpec = FontSpec.parse("10px sans-serif"));
+
+	public var fill:Style;
+	public var stroke:Style;
 	public var alpha = 1.0;
 	public var composite = "source-over";
 	public var blend:Null<Blender> = null;
@@ -888,7 +925,7 @@ private class DrawState {
 	public var shadowY = 0.0;
 	public var filter = "none";
 	public var filters:Null<Array<helder.engine.canvas.Filter>> = null;
-	public var line = lineStyle();
+	public var line:Stroke;
 
 	static function lineStyle():Stroke {
 		var s = new Stroke(1);
@@ -897,9 +934,9 @@ private class DrawState {
 	}
 	public var cap = "butt";
 	public var join = "miter";
-	public var dash:Array<Float> = [];
+	public var dash:Array<Float>;
 	public var dashOffset = 0.0;
-	public var font:FontSpec = FontSpec.parse("10px sans-serif");
+	public var font:FontSpec;
 	public var align = "start";
 	public var baseline = "alphabetic";
 	public var direction = "inherit";
@@ -912,10 +949,18 @@ private class DrawState {
 	public var variantCaps = "normal";
 	public var textRendering = "auto";
 
-	public function new() {}
+	public function new(initDefaults = true) {
+		if (initDefaults) {
+			fill = new Style();
+			stroke = new Style();
+			line = lineStyle();
+			dash = [];
+			font = defaultFont();
+		}
+	}
 
 	public function copy():DrawState {
-		var d = new DrawState();
+		var d = new DrawState(false);
 		d.fill = fill.copy();
 		d.stroke = stroke.copy();
 		d.alpha = alpha;
@@ -932,7 +977,7 @@ private class DrawState {
 		d.line = new Stroke().copyFrom(line);
 		d.cap = cap;
 		d.join = join;
-		d.dash = dash.copy();
+		d.dash = dash.length == 0 ? [] : dash.copy();
 		d.dashOffset = dashOffset;
 		d.font = font;
 		d.align = align;
@@ -980,7 +1025,12 @@ private class FontSpec {
 		return null;
 	}
 
+	static final fontCache = new Map<String, FontSpec>();
+	static var fontCacheCount = 0;
+
 	public static function parse(v:String):Null<FontSpec> {
+		var cached = fontCache.get(v);
+		if (cached != null) return cached;
 		var f = new FontSpec();
 		var t = StringTools.trim(v);
 		// (the families: after the size, up to the end)
@@ -1017,6 +1067,12 @@ private class FontSpec {
 		parts.push(fmt(f.size) + "px");
 		parts.push([for (n in f.families) ~/[^a-zA-Z0-9-]/.match(n) ? '"$n"' : n].join(", "));
 		f.serialized = parts.join(" ");
+		if (fontCacheCount >= 64) {
+			fontCache.clear();
+			fontCacheCount = 0;
+		}
+		fontCache.set(v, f);
+		fontCacheCount++;
 		return f;
 	}
 
@@ -1071,7 +1127,14 @@ private class Text {
 		var fs = fontSet(s.font, s.kerning);
 		set = fs;
 		// (one line: newlines and tabs are spaces, as Canvas 2D's)
-		var t = ~/[\t\n\r\x0C]/g.replace(text, " ");
+		var t = text;
+		for (i in 0...text.length) {
+			var c = StringTools.fastCodeAt(text, i);
+			if (c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D) {
+				t = ~/[\t\n\r\x0C]/g.replace(text, " ");
+				break;
+			}
+		}
 		var base = s.direction == "rtl" ? 1 : 0;
 		if (current == null) current = new TextLayout(t, fs, 1.0, Math.POSITIVE_INFINITY, null, 0, s.letterSpacing, s.wordSpacing, base, Math.NaN, 0)
 		else current.reset(t, fs, 1.0, Math.POSITIVE_INFINITY, null, 0, s.letterSpacing, s.wordSpacing, base, Math.NaN, 0);

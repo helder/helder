@@ -79,6 +79,21 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	public function crossReferences():Bool
 		return css.targets;
 
+	static inline function unnumberedMarker(k:Null<String>):Bool
+		return k == null || k == "" || k == "none" || k == "disc" || k == "circle" || k == "square" || k == "disclosure-open" || k == "disclosure-closed";
+
+	function listItemNeedsCounter(e:Element, c:CssStyle):Bool {
+		if (css.explicitCounters || css.authorListStyle) return true;
+		if (!unnumberedMarker(c.keyword(ListStyleType))) return true;
+		var p = e.parentElement;
+		while (p != null) {
+			if (p.localName == "ol") return true;
+			if (p.localName == "ul" || p.localName == "menu") return !unnumberedMarker(css.computed(p).keyword(ListStyleType));
+			p = p.parentElement;
+		}
+		return true;
+	}
+
 	public function counted(el:Element, limit:Int):Bool {
 		var reset = new Map<String, Int>(), left = limit;
 		function names(terms:Array<CssTerm>):Array<String>
@@ -94,7 +109,7 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 			if (box(c).none) return false;
 			var own = names(c.terms(CounterReset));
 			for (n in own) reset.set(n, (reset.get(n) ?? 0) + 1);
-			var outside = box(c).listItem && reads("list-item");
+			var outside = box(c).listItem && reads("list-item") && listItemNeedsCounter(e, c);
 			for (p in [CounterIncrement, CounterSet]) for (n in names(c.terms(p))) if (reads(n)) outside = true;
 			// (generated content that reads a counter)
 			for (which in ["before", "after"])

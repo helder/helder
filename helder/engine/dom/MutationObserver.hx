@@ -74,8 +74,6 @@ class MutationObserver {
 
 	public function new(callback:(Array<MutationRecord>, MutationObserver) -> Void) {
 		this.callback = callback;
-		Node.record = queue;
-		Node.leaving = leaving;
 	}
 
 	public function observe(target:Node, ?options:MutationObserverInit) {
@@ -103,6 +101,8 @@ class MutationObserver {
 		var i = live.length;
 		while (i > 0 && live[i - 1].made > made) i--;
 		live.insert(i, this);
+		Node.record = queue;
+		Node.leaving = leaving;
 	}
 
 	public function disconnect() {
@@ -110,6 +110,10 @@ class MutationObserver {
 		nodes = [];
 		records = [];
 		live.remove(this);
+		if (live.length == 0) {
+			Node.record = null;
+			Node.leaving = null;
+		}
 	}
 
 	// a document let go (a frame's): what observes it alone disconnected
@@ -168,7 +172,7 @@ class MutationObserver {
 	// (the spec's "queue a mutation record")
 	static function queue(type:String, target:Node, name:Null<String>, namespace:Null<String>, oldValue:Null<String>, added:Array<Node>, removed:Array<Node>,
 			previous:Null<Node>, next:Null<Node>) {
-		var interested:Array<MutationObserver> = [], olds:Array<Null<String>> = [];
+		var interested:Null<Array<MutationObserver>> = null, olds:Null<Array<Null<String>>> = null;
 		var node:Null<Node> = target;
 		while (node != null) {
 			if (node.registered != null) for (r in (cast node.registered : Array<Registered>)) {
@@ -177,6 +181,10 @@ class MutationObserver {
 				if (type == "attributes" && (o.attributes != true || o.attributeFilter != null && (namespace != null || o.attributeFilter.indexOf(name) < 0))) continue;
 				if (type == "characterData" && o.characterData != true) continue;
 				if (type == "childList" && o.childList != true) continue;
+				if (interested == null) {
+					interested = [];
+					olds = [];
+				}
 				var i = interested.indexOf(r.observer);
 				if (i < 0) {
 					interested.push(r.observer);
@@ -187,6 +195,7 @@ class MutationObserver {
 			}
 			node = node.parentNode;
 		}
+		if (interested == null) return;
 		for (i in 0...interested.length) {
 			var mo = interested[i];
 			mo.records.push(new MutationRecord(type, target, added, removed, previous, next, name, namespace, olds[i]));
@@ -195,7 +204,7 @@ class MutationObserver {
 				pending.sort((a, b) -> live.indexOf(a) - live.indexOf(b));
 			}
 		}
-		if (interested.length > 0 && !queued && schedule != null) {
+		if (!queued && schedule != null) {
 			queued = true;
 			schedule(notify);
 		}

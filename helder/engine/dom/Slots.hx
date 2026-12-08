@@ -221,8 +221,13 @@ class Slots implements ShadowHooks {
 	}
 
 	static function hasSlot(node:Node):Bool {
+		if ((node.nodeFlags & Node.FLAG_SLOT) == 0) return false;
 		var n:Null<Node> = node;
 		while (n != null) {
+			if ((n.nodeFlags & Node.FLAG_SLOT) == 0) {
+				n = Node.skip(n, node);
+				continue;
+			}
 			if (isSlot(n)) return true;
 			n = Node.following(n, node);
 		}
@@ -253,8 +258,13 @@ class Slots implements ShadowHooks {
 
 	static function touchesStyle(node:Node, parent:Node):Bool {
 		if (parent.nodeType == Node.ELEMENT_NODE && (cast parent : Element).localName == "style") return true;
+		if ((node.nodeFlags & Node.FLAG_SHEET) == 0) return false;
 		var n:Null<Node> = node;
 		while (n != null) {
+			if ((n.nodeFlags & Node.FLAG_SHEET) == 0) {
+				n = Node.skip(n, node);
+				continue;
+			}
 			if (n.nodeType == Node.ELEMENT_NODE) {
 				var ln = (cast n : Element).localName;
 				if (ln == "style" || ln == "link") return true;
@@ -280,14 +290,14 @@ class Slots implements ShadowHooks {
 
 	public function removed(node:Node, parent:Node) {
 		var f = parent.doc.focused;
-		if (f != null && Node.shadowIncludingAncestor(node, f)) parent.doc.moveFocus(null, false, false);
+		if (f != null && (node.nodeFlags & Node.FLAG_HOOKED) != 0 && Node.shadowIncludingAncestor(node, f)) parent.doc.moveFocus(null, false, false);
 		var slot = peek(node)?.slot;
 		if (slot != null) assign(slot);
 		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) {
 			MutationObserver.signal(cast parent);
 			parent.doc.shadowChanged(hostOf(rootShadow(parent)));
 		}
-		if (hasSlot(node)) {
+		if ((node.nodeFlags & Node.FLAG_SLOT) != 0 && hasSlot(node)) {
 			assignTree(parent.root());
 			assignTree(node);
 		}

@@ -714,6 +714,22 @@ class CssResolver {
 	// (a page's environment: no insets)
 	static function env(name:String):Null<Array<CssValue>>
 		return StringTools.startsWith(name, "safe-area-") ? [Token(new CssToken(Dimension(0, true, "0", "px"), 0, 3))] : null;
+
+	@:allow(helder.engine.css)
+	static function equalCustoms(a:Map<String, Null<Array<CssValue>>>, b:Map<String, Null<Array<CssValue>>>):Bool {
+		#if (!macro && target.name == "hxmc")
+		return LayeredCustomMap.equal(a, b);
+		#else
+		if (a == b) return true;
+		var n = 0;
+		for (k => v in a) {
+			n++;
+			if (!b.exists(k) || b.get(k) != v) return false;
+		}
+		for (_ in b.keys()) n--;
+		return n == 0;
+		#end
+	}
 }
 
 #if (!macro && target.name == "hxmc")
@@ -804,6 +820,60 @@ class CssResolver {
 		var out = new LayeredCustomMap(p, null, p.depth + 1);
 		for (k in m.ownKeys()) out.setOwn(k, m.ownGet(k));
 		return out;
+	}
+
+	// Fast equality check between two custom-property maps that short-circuits at shared parent layers.
+	public static function equal(a:Map<String, Null<Array<CssValue>>>, b:Map<String, Null<Array<CssValue>>>):Bool {
+		if (a == b) return true;
+		var ra:haxe.Constraints.IMap<String, Null<Array<CssValue>>> = a;
+		var rb:haxe.Constraints.IMap<String, Null<Array<CssValue>>> = b;
+		if (Std.isOfType(ra, LayeredCustomMap) && Std.isOfType(rb, LayeredCustomMap)) {
+			var la:LayeredCustomMap = cast ra;
+			var lb:LayeredCustomMap = cast rb;
+			// Fast path: identical parent layer -> only compare own delta keys.
+			if (la.parentLayer == lb.parentLayer && la.fallbackParent == lb.fallbackParent) {
+				var n = 0;
+				for (k in la.ownKeys()) {
+					n++;
+					if (!lb.ownExists(k) || lb.ownGet(k) != la.ownGet(k)) return false;
+				}
+				for (_ in lb.ownKeys()) n--;
+				return n == 0;
+			}
+			// Walk down to lowest common ancestor layer and compare only keys touched above it.
+			var ca:Null<LayeredCustomMap> = la, cb:Null<LayeredCustomMap> = lb;
+			while (ca != null && cb != null && ca != cb) {
+				if (ca.depth > cb.depth) ca = ca.parentLayer
+				else if (cb.depth > ca.depth) cb = cb.parentLayer
+				else {
+					ca = ca.parentLayer;
+					cb = cb.parentLayer;
+				}
+			}
+			var common = ca == cb ? ca : null;
+			if (common != null) {
+				var cur:Null<LayeredCustomMap> = la;
+				while (cur != common) {
+					for (k in cur.ownKeys())
+						if (la.get(k) != lb.get(k) || la.exists(k) != lb.exists(k)) return false;
+					cur = cur.parentLayer;
+				}
+				cur = lb;
+				while (cur != common) {
+					for (k in cur.ownKeys())
+						if (la.get(k) != lb.get(k) || la.exists(k) != lb.exists(k)) return false;
+					cur = cur.parentLayer;
+				}
+				return true;
+			}
+		}
+		var n = 0;
+		for (k => v in a) {
+			n++;
+			if (!b.exists(k) || b.get(k) != v) return false;
+		}
+		for (_ in b.keys()) n--;
+		return n == 0;
 	}
 
 	function setOwn(k:String, v:Null<Array<CssValue>>):Void

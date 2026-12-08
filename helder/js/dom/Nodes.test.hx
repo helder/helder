@@ -310,5 +310,28 @@ function tests() {
 				var s = getComputedStyle(d);
 				return [s.top, s.bottom, s.right === '-' + s.left].join()"), "1px,3px,true");
 		});
+
+		test("selector fast paths, AST cache, and live id/window-name index", () -> {
+			equals(run("d.innerHTML = '<ul id=list><li class=\"a b\" data-k=\"v1\"><input type=\"checkbox\" id=c1 class=toggle></li><li class=\"a\" data-k=\"v2\" id=dup></li><li id=dup class=b></li></ul>';
+				var c1 = document.getElementById('c1');
+				var out = [
+					d.querySelector('#c1') === c1,
+					d.querySelector('.toggle') === c1,
+					d.querySelector('.a.b').getAttribute('data-k'),
+					d.querySelector('li.a').getAttribute('data-k'),
+					d.querySelectorAll('.a').length,
+					d.querySelectorAll('li').length,
+					d.querySelector('[data-k=\"v2\"]').id,
+					d.querySelector('input[type=\"CHECKBOX\"]') === c1,
+					c1.matches('input.toggle'),
+					c1.closest('li.a.b').getAttribute('data-k'),
+					document.getElementById('dup').getAttribute('data-k')
+				];
+				document.getElementById('dup').remove();
+				out.push(document.getElementById('dup').className);
+				c1.id = 'c2';
+				out.push(document.getElementById('c1') === null, document.getElementById('c2') === c1);
+				return out.join()"), "true,true,v1,v1,2,3,dup,true,true,v1,v2,b,true,true");
+		});
 	});
 }

@@ -73,6 +73,14 @@ class Element extends Node {
 			case _: OTHER;
 		}
 		tag = ns == OTHER ? Tags.OTHER : id >= 0 ? id : Tags.id(localName);
+		if (localName == "style" || localName == "link") nodeFlags = Node.FLAG_SHEET;
+		else if (localName == "slot") nodeFlags = Node.FLAG_SLOT;
+		else if (localName == "iframe" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;
+		else if (ns == HTML) switch localName {
+			case "input" | "textarea" | "select" | "button" | "progress" | "meter" | "details":
+				nodeFlags = Node.FLAG_CONTROL;
+			case _:
+		}
 	}
 
 	// create an element (no custom elements: the element interface for the name and namespace)
@@ -139,7 +147,7 @@ class Element extends Node {
 			if (target != null && doc.focused != target) focusTarget(target, visible);
 			return;
 		}
-		if (!focusable() || doc.focused == this) return;
+		if (doc.focused == this || !focusable()) return;
 		focusTarget(this, visible);
 	}
 
@@ -401,8 +409,20 @@ class Element extends Node {
 	override function get_nodeName():String
 		return get_tagName();
 
+	static var upperTags:Null<Array<String>> = null;
+
+	static function upperTag(id:Int):String {
+		var u = upperTags;
+		if (u == null) u = upperTags = [for (n in @:privateAccess Tags.NAMES) Names.upper(n)];
+		return u[id];
+	}
+
 	function get_tagName():String {
-		var q = qualifiedName();
+		if (prefix == null) {
+			if (ns == HTML && doc.isHTML) return tag > 0 ? upperTag(tag) : Names.upper(localName);
+			return localName;
+		}
+		var q = prefix + ":" + localName;
 		return ns == HTML && doc.isHTML ? Names.upper(q) : q;
 	}
 
@@ -515,6 +535,7 @@ class Element extends Node {
 		Slots.use();
 		var s = new ShadowRoot(this, init);
 		(rare ??= new EventTarget.TargetRare()).shadow = s;
+		markFlags(Node.FLAG_HOOKED);
 		doc.shadowChanged(this);
 		return s;
 	}
@@ -534,6 +555,7 @@ class Element extends Node {
 		s.isUserAgent = true;
 		// (given as its host is inserted, before anything is styled: no change told)
 		(rare ??= new EventTarget.TargetRare()).shadow = s;
+		markFlags(Node.FLAG_HOOKED);
 		return s;
 	}
 
@@ -658,7 +680,7 @@ class Element extends Node {
 		if (!Names.validAttributeLocalName(qualifiedName)) throw new DOMException("invalid name", "InvalidCharacterError");
 		if (ns == HTML && doc.isHTML) qualifiedName = Names.lower(qualifiedName);
 		for (a in attrList())
-			if (a.qualifiedName() == qualifiedName) {
+			if (a.prefix == null ? a.localName == qualifiedName : a.qualifiedName() == qualifiedName) {
 				changeAttr(a, value);
 				return;
 			}
@@ -666,11 +688,25 @@ class Element extends Node {
 	}
 
 	public function setAttributeNS(namespace:Null<String>, qualifiedName:String, value:String) {
+		if ((namespace == null || namespace == "") && qualifiedName.indexOf(":") < 0 && qualifiedName != "xmlns" && Names.validAttributeLocalName(qualifiedName)) {
+			setAttrValue(qualifiedName, value, null, null);
+			return;
+		}
 		var parts = Names.extract(namespace, qualifiedName, false);
 		setAttrValue(parts[2], value, parts[1], parts[0]);
 	}
 
 	public function removeAttribute(qualifiedName:String) {
+		if (raw != null && attrs == null) {
+			var q = ns == HTML && doc.isHTML ? Names.lower(qualifiedName) : qualifiedName;
+			var found = false;
+			for (i in 0...rawCount())
+				if (Attrs.nameIs(src, raw, i, q)) {
+					found = true;
+					break;
+				}
+			if (!found) return;
+		}
 		var a = byName(qualifiedName);
 		if (a != null) removeAttr(a);
 	}
@@ -863,8 +899,16 @@ class Element extends Node {
 
 	// handle attribute changes (mutation records will hook in here)
 	function attributeChanged(attr:Attr, old:Null<String>, value:Null<String>) {
-		if (attr.localName == "class" && attr.namespaceURI == null) slotVersion = -1;
 		var d = doc;
+		if (attr.namespaceURI == null) {
+			if (attr.localName == "class") slotVersion = -1;
+			else if (attr.localName == "id" || (attr.localName == "name" && ns == HTML && Document.isWindowNamedTag(tag))) {
+				if (value != null && value != "" && (nodeFlags & Node.FLAG_INDEXED) == 0) markFlags(Node.FLAG_INDEXED);
+				if (d.idSingle != null) d.indexAttrChanged(this, attr.localName, old, value);
+			} else if (attr.localName == "is" && value != null && (nodeFlags & Node.FLAG_HOOKED) == 0) {
+				markFlags(Node.FLAG_HOOKED);
+			}
+		}
 		d.version++;
 		if (Node.record != null) Node.record("attributes", this, attr.localName, attr.namespaceURI, old, [], [], null, null);
 		if (d.observer != null) d.observer.attributeChanged(this, attr.namespaceURI, attr.localName, old, value);
@@ -873,7 +917,8 @@ class Element extends Node {
 		d.depth--;
 		d.checkpoint();
 		if (Node.shadows != null) Node.shadows.attributeChanged(this, attr.localName, attr.namespaceURI, old, value);
-		if (custom != null) custom.attributeChanged(this, attr.localName, old, value, attr.namespaceURI);
+		if (custom != null && ((nodeFlags & Node.FLAG_HOOKED) != 0 || (attr.localName == "disabled" && localName == "fieldset")))
+			custom.attributeChanged(this, attr.localName, old, value, attr.namespaceURI);
 	}
 
 	function changeAttr(attr:Attr, value:String) {
@@ -946,6 +991,7 @@ class Element extends Node {
 		if (raw != null && attrs == null) {
 			copy.raw = raw;
 			copy.src = src;
+			copy.nodeFlags |= nodeFlags & Node.FLAG_PROPAGATE;
 			copy.attributesSet();
 			return copy;
 		}

@@ -76,6 +76,11 @@ class Document extends Node {
 	public var defaultView(default, null):Null<Window> = null;
 	// an engine's hooks on this document's changes (null: none)
 	public var observer:Null<DomObserver> = null;
+	// lazy incrementally-maintained light-DOM indexes for O(1) getElementById and window named lookup
+	var idSingle:Null<Map<String, Element>> = null;
+	var idMulti:Null<Map<String, Array<Element>>> = null;
+	var winNameSingle:Null<Map<String, Element>> = null;
+	var winNameMulti:Null<Map<String, Array<Element>>> = null;
 	// the inert document its templates' contents live in (one made for that: itself)
 	var inert:Null<Document> = null;
 	var isInert = false;
@@ -374,8 +379,160 @@ class Document extends Node {
 	function get_childElementCount():Int
 		return Node.elementCount(this);
 
-	public function getElementById(elementId:String):Null<Element>
-		return Node.elementById(this, elementId);
+	public function getElementById(elementId:String):Null<Element> {
+		if (elementId == "") return null;
+		if (idSingle == null) buildIdIndex();
+		var single = idSingle.get(elementId);
+		if (single != null) return single;
+		if (idMulti != null && idMulti.exists(elementId)) return Node.elementById(this, elementId);
+		return null;
+	}
+
+	// Fast lookup for unique element by ID (returns null if missing or if multiple elements share the ID).
+	@:noCompletion public function uniqueElementById(elementId:String):Null<Element> {
+		if (elementId == "") return null;
+		if (idSingle == null) buildIdIndex();
+		return idSingle.get(elementId);
+	}
+
+	@:noCompletion public function hasMultipleId(elementId:String):Bool {
+		if (idSingle == null) buildIdIndex();
+		return idMulti != null && idMulti.exists(elementId);
+	}
+
+	@:noCompletion public static inline function isWindowNamedTag(tag:Int):Bool
+		return tag == Tags.EMBED || tag == Tags.FORM || tag == Tags.IMG || tag == Tags.OBJECT;
+
+	// Fast lookup for HTML 7.2.2.3 window named properties (id or embed/form/img/object[name]).
+	// Returns null when 0 matches, an Element when 1 match, or MULTI_NAMED sentinel when >= 2 matches.
+	@:noCompletion public static final MULTI_NAMED:Dynamic = {};
+
+	@:noCompletion public function windowNamed(name:String):Dynamic {
+		if (name == "") return null;
+		if (idSingle == null) buildIdIndex();
+		var hasIdMulti = idMulti != null && idMulti.exists(name);
+		var hasWinMulti = winNameMulti != null && winNameMulti.exists(name);
+		if (hasIdMulti || hasWinMulti) return MULTI_NAMED;
+		var a = idSingle.get(name);
+		var b = winNameSingle != null ? winNameSingle.get(name) : null;
+		if (a == null) return b;
+		if (b == null || a == b) return a;
+		return MULTI_NAMED;
+	}
+
+	inline function inLightTree(n:Node):Bool
+		return Node.shadows == null ? n.isConnected : n.root() == this;
+
+	function buildIdIndex() {
+		idSingle = new Map();
+		winNameSingle = new Map();
+		var n = firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) indexAddElement(cast n);
+			n = Node.following(n, this);
+		}
+	}
+
+	inline function indexAddElement(e:Element) {
+		if (!e.hasAttributes()) return;
+		var id = e.valueByNamespace(null, "id");
+		if (id != null && id != "") indexAddMap(idSingle, idMulti, id, e, true);
+		if (e.ns == Element.HTML && isWindowNamedTag(e.tag)) {
+			var nm = e.valueByName("name");
+			if (nm != null && nm != "") indexAddMap(winNameSingle, winNameMulti, nm, e, false);
+		}
+	}
+
+	inline function indexRemoveElement(e:Element) {
+		if (!e.hasAttributes()) return;
+		var id = e.valueByNamespace(null, "id");
+		if (id != null && id != "") indexRemoveMap(idSingle, idMulti, id, e);
+		if (e.ns == Element.HTML && isWindowNamedTag(e.tag)) {
+			var nm = e.valueByName("name");
+			if (nm != null && nm != "") indexRemoveMap(winNameSingle, winNameMulti, nm, e);
+		}
+	}
+
+	function indexAddMap(single:Map<String, Element>, multi:Null<Map<String, Array<Element>>>, key:String, el:Element, isId:Bool) {
+		if (multi != null) {
+			var arr = multi.get(key);
+			if (arr != null) {
+				if (arr.indexOf(el) < 0) arr.push(el);
+				return;
+			}
+		}
+		var cur = single.get(key);
+		if (cur == null) {
+			single.set(key, el);
+		} else if (cur != el) {
+			single.remove(key);
+			var m = multi;
+			if (m == null) {
+				m = new Map();
+				if (isId) idMulti = m else winNameMulti = m;
+			}
+			m.set(key, [cur, el]);
+		}
+	}
+
+	function indexRemoveMap(single:Map<String, Element>, multi:Null<Map<String, Array<Element>>>, key:String, el:Element) {
+		var cur = single.get(key);
+		if (cur == el) {
+			single.remove(key);
+			return;
+		}
+		if (multi != null) {
+			var arr = multi.get(key);
+			if (arr != null) {
+				arr.remove(el);
+				if (arr.length == 1) {
+					multi.remove(key);
+					single.set(key, arr[0]);
+				} else if (arr.length == 0) {
+					multi.remove(key);
+				}
+			}
+		}
+	}
+
+	function indexInserted(parent:Node, node:Node) {
+		if (idSingle == null || (node.nodeFlags & Node.FLAG_INDEXED) == 0 || !inLightTree(parent)) return;
+		var n:Null<Node> = node;
+		while (n != null) {
+			if ((n.nodeFlags & Node.FLAG_INDEXED) == 0) {
+				n = Node.skip(n, node);
+				continue;
+			}
+			if (n.nodeType == Node.ELEMENT_NODE) indexAddElement(cast n);
+			n = Node.following(n, node);
+		}
+	}
+
+	function indexRemoved(parent:Node, node:Node) {
+		if (idSingle == null || (node.nodeFlags & Node.FLAG_INDEXED) == 0 || !inLightTree(parent)) return;
+		var n:Null<Node> = node;
+		while (n != null) {
+			if ((n.nodeFlags & Node.FLAG_INDEXED) == 0) {
+				n = Node.skip(n, node);
+				continue;
+			}
+			if (n.nodeType == Node.ELEMENT_NODE) indexRemoveElement(cast n);
+			n = Node.following(n, node);
+		}
+	}
+
+	function indexAttrChanged(el:Element, localName:String, old:Null<String>, value:Null<String>) {
+		if (idSingle == null) return;
+		if (localName == "id") {
+			if (!inLightTree(el)) return;
+			if (old != null && old != "") indexRemoveMap(idSingle, idMulti, old, el);
+			if (value != null && value != "") indexAddMap(idSingle, idMulti, value, el, true);
+		} else if (localName == "name" && el.ns == Element.HTML && isWindowNamedTag(el.tag)) {
+			if (!inLightTree(el)) return;
+			if (old != null && old != "") indexRemoveMap(winNameSingle, winNameMulti, old, el);
+			if (value != null && value != "") indexAddMap(winNameSingle, winNameMulti, value, el, false);
+		}
+	}
 
 	public function getElementsByTagName(qualifiedName:String):HTMLCollection
 		return Node.byQualifiedName(this, qualifiedName);

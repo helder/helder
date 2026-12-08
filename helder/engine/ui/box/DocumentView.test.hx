@@ -319,6 +319,26 @@ function tests() {
 			v.paint(c);
 			equals(at(c, 10, 10), 0x0000FFFF);
 		});
+		test("inline svg mutations refresh in place without rebuilding the box tree", () -> {
+			var doc = Dom.parse('<!doctype html><style>body{margin:0}</style><svg id=s width="40" height="40"><rect id=r width="40" height="40" fill="#ff0000"/></svg>');
+			var v = DocumentView.html(doc);
+			v.layout(200, 200);
+			v.watch();
+			var treeBefore = v.tree;
+			var rect = doc.getElementById("r");
+			rect.setAttribute("fill", "#0000ff");
+			var redo = v.update();
+			equals(redo, DocumentView.PAINT);
+			equals(v.tree == treeBefore, true);
+			var c = new Canvas(50, 50);
+			v.paint(c);
+			equals(at(c, 10, 10), 0x0000FFFF);
+			// Intrinsic size change triggers LAYOUT (not TREE)
+			doc.getElementById("s").setAttribute("width", "60");
+			equals(v.update(), DocumentView.LAYOUT);
+			equals(v.tree == treeBefore, true);
+			equals(width(v, "s"), 60.0);
+		});
 	});
 }
 

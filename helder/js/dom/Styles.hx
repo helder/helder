@@ -112,6 +112,7 @@ class Styles {
 	// (a stylesheet's text by its absolute URL, where no page loads them: <link>, @import)
 	@:noCompletion public static var load:Null<String->Null<String>> = null;
 	@:noCompletion public static var syncHostHook:Null<Document->Void> = null;
+	@:noCompletion public static var fastComputedHook:Null<(Document, Element, String) -> Null<String>> = null;
 	@:noCompletion public static var liveReuseCount = 0;
 	public static final extraInlineZoom = new haxe.ds.ObjectMap<Element, String>();
 	static var computedPropNames:Null<Array<String>> = null;
@@ -1533,6 +1534,10 @@ class Styles {
 		if (doc == null) return "";
 		var l = doc.host;
 		if (l != null) {
+			if (c.pseudo == null && !StringTools.startsWith(name, "--") && fastComputedHook != null) {
+				var fast = fastComputedHook(doc, d.el, name);
+				if (fast != null) return fast;
+			}
 			if (syncHostHook != null) syncHostHook(doc);
 			if (Frames.headless == null) return l.computed(d.el, name) ?? "";
 			if (c.pseudo == null && !StringTools.startsWith(name, "--")) {
@@ -1761,6 +1766,7 @@ private class HeadlessLayout {
 	public static function install() {
 		Styles.customNamesHook = customNames;
 		Styles.syncHostHook = syncHost;
+		Styles.fastComputedHook = fastComputed;
 		Frames.headless = {
 			computed: computed,
 			metrics: metrics,
@@ -2016,6 +2022,39 @@ private class HeadlessLayout {
 
 	static inline function livePage(doc:Document):Null<helder.engine.ui.Page> {
 		return doc.host != null ? helder.engine.ui.Page.of(doc) : null;
+	}
+
+	static function fastComputed(doc:Document, el:Element, name:String):Null<String> {
+		if (!el.isConnected) return null;
+		if (name == "width" || name == "height" || name == "transform" || name == "transform-origin"
+			|| name == "perspective-origin" || name == "grid-template-columns" || name == "grid-template-rows"
+			|| @:privateAccess Styles.LAID.exists(name)) return null;
+		var page = livePage(doc);
+		if (page == null || page.view.styles == null) return null;
+		@:privateAccess {
+			if (page.sizing != null) page.sizing();
+			if (page.width != page.laidWidth || page.height != page.laidHeight) return null;
+		}
+		if (!Std.isOfType(page.view.styles, helder.engine.ui.box.CascadeStyles)) return null;
+		var view = page.view;
+		if (view.motion != null && view.motion.shown(el) != null) return null;
+		var cs:helder.engine.ui.box.CascadeStyles = cast view.styles;
+		if (cs.css.containers()) return null;
+		var ch = @:privateAccess view.changes;
+		if (ch != null) {
+			if (ch.sheetsChanged || ch.hosts.length > 0) return null;
+			if (ch.restyle.dirty()) {
+				if (!Std.isOfType(ch.restyle, helder.engine.css.CssRestyle)) return null;
+				var cr:helder.engine.css.CssRestyle = cast ch.restyle;
+				var cur:Null<Element> = el;
+				while (cur != null) {
+					if (cr.isMarked(cur)) return null;
+					cur = Node.shadows == null ? cur.parentElement : helder.engine.dom.Slots.flatParentElement(cur);
+				}
+			}
+		}
+		var cached = cs.css.cached(el);
+		return cached != null ? cached.text(name) : null;
 	}
 
 	static function syncHost(doc:Document) {

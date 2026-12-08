@@ -54,6 +54,7 @@ class PlatformControls {
 	}
 
 	static function walkAttach(n:Node, platform:Null<ControlPlatform>, darkMode:Null<Bool>):Bool {
+		if ((n.nodeFlags & Node.FLAG_CONTROL) == 0) return false;
 		if (n.nodeType != Node.ELEMENT_NODE && n.nodeType != Node.DOCUMENT_NODE && n.nodeType != Node.DOCUMENT_FRAGMENT_NODE) return false;
 		var any = false;
 		if (n.nodeType == Node.ELEMENT_NODE) {
@@ -64,25 +65,27 @@ class PlatformControls {
 		}
 		var c = n.firstChild;
 		while (c != null) {
-			if (walkAttach(c, platform, darkMode)) any = true;
+			if ((c.nodeFlags & Node.FLAG_CONTROL) != 0 && walkAttach(c, platform, darkMode)) any = true;
 			c = c.nextSibling;
 		}
 		return any;
 	}
 
 	static function walkRefresh(n:Node, platform:ControlPlatform, darkMode:Null<Bool>) {
+		if ((n.nodeFlags & Node.FLAG_CONTROL) == 0) return;
 		if (n.nodeType == Node.ELEMENT_NODE) {
 			var ctrl = ControlShadow.of(cast n);
 			if (ctrl != null) ctrl.setTheme(platform, darkMode);
 		}
 		var c = n.firstChild;
 		while (c != null) {
-			walkRefresh(c, platform, darkMode);
+			if ((c.nodeFlags & Node.FLAG_CONTROL) != 0) walkRefresh(c, platform, darkMode);
 			c = c.nextSibling;
 		}
 	}
 
 	static function walkSync(n:Node, styles:Null<CssStyles>) {
+		if ((n.nodeFlags & Node.FLAG_CONTROL) == 0) return;
 		if (n.nodeType == Node.ELEMENT_NODE) {
 			var ctrl = ControlShadow.of(cast n);
 			if (ctrl != null) {
@@ -92,7 +95,7 @@ class PlatformControls {
 		}
 		var c = n.firstChild;
 		while (c != null) {
-			walkSync(c, styles);
+			if ((c.nodeFlags & Node.FLAG_CONTROL) != 0) walkSync(c, styles);
 			c = c.nextSibling;
 		}
 	}

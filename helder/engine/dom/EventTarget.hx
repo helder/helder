@@ -48,14 +48,19 @@ private class Listener {
 	public final closedSlot:Bool;
 	public final inShadow:Bool;
 
-	public function new(at, target, related = null, closedSlot = false) {
+	public function new(at, target, related = null, closedSlot = false, knownLight = false) {
 		this.at = at;
 		this.target = target;
 		this.related = related;
 		this.closedSlot = closedSlot;
-		closedRoot = Std.isOfType(at, Node) && (cast at : Node).nodeType == Node.DOCUMENT_FRAGMENT_NODE
-			&& (cast at : DocumentFragment).isShadow && (cast at : ShadowRoot).mode == "closed";
-		inShadow = EventTarget.inShadow(at);
+		if (knownLight) {
+			closedRoot = false;
+			inShadow = false;
+		} else {
+			closedRoot = Std.isOfType(at, Node) && (cast at : Node).nodeType == Node.DOCUMENT_FRAGMENT_NODE
+				&& (cast at : DocumentFragment).isShadow && (cast at : ShadowRoot).mode == "closed";
+			inShadow = EventTarget.inShadow(at);
+		}
 	}
 }
 
@@ -179,20 +184,38 @@ class EventTarget {
 		if (target != related || target == original) {
 			var click = event.type == "click" && Std.isOfType(event, MouseEvent);
 			if (click && hasActivation()) activation = this;
-			path.push(new PathItem(this, this, related));
-			var slottable = Std.isOfType(target, Node) && (cast target : Node).assigned() ? target : null;
+			var isNodeTarget = Std.isOfType(target, Node);
+			var root = isNodeTarget ? (cast target : Node).root() : null;
+			var slottable = isNodeTarget && Node.shadows != null && (cast target : Node).assigned() ? target : null;
+			var inLight = root != null && root.nodeType == Node.DOCUMENT_NODE && slottable == null;
+			path.push(new PathItem(this, this, related, false, inLight));
 			var closedSlot = false;
-			var root = Std.isOfType(target, Node) ? (cast target : Node).root() : null;
 			var parent = parentTarget(event);
 			while (parent != null) {
+				if (inLight) {
+					if (Std.isOfType(parent, Node)) {
+						var pn:Node = cast parent;
+						if (Node.shadows != null && pn.assigned()) {
+							slottable = parent;
+							inLight = false;
+						}
+					}
+					if (inLight) {
+						related = original == null ? null : Node.retarget(original, parent);
+						if (click && event.bubbles && activation == null && parent.hasActivation()) activation = parent;
+						path.push(new PathItem(parent, null, related, false, true));
+						parent = parent.parentTarget(event);
+						continue;
+					}
+				}
 				if (slottable != null) {
 					slottable = null;
 					var r = (cast parent : Node).root();
 					if (r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow && (cast r : ShadowRoot).mode == "closed")
 						closedSlot = true;
 				}
-				if (Std.isOfType(parent, Node) && (cast parent : Node).assigned()) slottable = parent;
-				related = Node.retarget(original, parent);
+				if (Std.isOfType(parent, Node) && Node.shadows != null && (cast parent : Node).assigned()) slottable = parent;
+				related = original == null ? null : Node.retarget(original, parent);
 				if (!Std.isOfType(parent, Node) || root != null && Node.shadowIncludingAncestor(root, cast parent)) {
 					if (click && event.bubbles && activation == null && parent.hasActivation()) activation = parent;
 					path.push(new PathItem(parent, null, related, closedSlot));
@@ -210,7 +233,7 @@ class EventTarget {
 			var i = path.length;
 			while (--i >= 0) if (path[i].target != null) break;
 			var last = path[i];
-			clear = inShadow(last.target) || inShadow(last.related);
+			clear = !inLight && (inShadow(last.target) || inShadow(last.related));
 			// (a checkbox toggled before its listeners see the click: legacy-pre-activation behaviour)
 			if (activation != null) activation.preActivate(event);
 			var i = path.length;
@@ -277,15 +300,15 @@ class EventTarget {
 		event.currentTarget = at;
 		event.inShadowTree = p.inShadow;
 		if (inlineHandler != null && !capture && Std.isOfType(at, Element)) inlineHandler(cast at, event.type);
-		if (at.listeners == null) return;
-		var list = at.listeners.copy();
+		var listeners = at.listeners;
+		if (listeners == null || listeners.length == 0) return;
 		var origType = event.type;
 		var matchType = origType;
 		if (event.isTrusted) {
 			var legacy = legacyType(origType);
 			if (legacy != null) {
 				var hasUnprefixed = false;
-				for (l in list)
+				for (l in listeners)
 					if (!l.removed && l.type == origType) {
 						hasUnprefixed = true;
 						break;
@@ -293,6 +316,14 @@ class EventTarget {
 				if (!hasUnprefixed) matchType = legacy;
 			}
 		}
+		var hasMatch = false;
+		for (l in listeners)
+			if (!l.removed && l.type == matchType && l.capture == capture) {
+				hasMatch = true;
+				break;
+			}
+		if (!hasMatch) return;
+		var list = listeners.copy();
 		if (matchType != origType) event.type = matchType;
 		for (l in list) {
 			if (l.removed || l.type != matchType || l.capture != capture) continue;

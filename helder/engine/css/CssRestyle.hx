@@ -102,13 +102,14 @@ class CssRestyle implements DomObserver {
 	public function changed():Array<Element> {
 		if (all) return marked();
 		var out = [], seen = new haxe.ds.ObjectMap<Element, Bool>();
-		for (el in self.keys()) if (!seen.exists(el)) {
+		// Collect subtrees first so overlapping nested roots skip already-visited subtrees in O(1).
+		for (root in subtrees.keys()) if (root.isConnected && !seen.exists(root)) collectSubtree(root, seen, out);
+		for (el in self.keys()) if (el.isConnected && !seen.exists(el)) {
 			seen.set(el, true);
 			out.push(el);
 		}
-		for (root in subtrees.keys()) collectSubtree(root, seen, out);
-		for (root => reach in parts) if (!subtrees.exists(root)) collectSubtree(root, seen, out, reach);
-		for (root in children.keys()) {
+		for (root => reach in parts) if (root.isConnected && !subtrees.exists(root)) collectSubtree(root, seen, out, reach);
+		for (root in children.keys()) if (root.isConnected) {
 			var c = root.firstElementChild;
 			while (c != null) {
 				if (!seen.exists(c) && sets.near.has(c)) {
@@ -130,6 +131,10 @@ class CssRestyle implements DomObserver {
 		while (n != null) {
 			if (n.nodeType == Node.ELEMENT_NODE) {
 				var el:Element = cast n;
+				if (reach == null && seen.exists(el)) {
+					n = n == root ? null : skipWithin(n, root);
+					continue;
+				}
 				if ((reach == null || reach.has(el)) && !seen.exists(el)) {
 					seen.set(el, true);
 					out.push(el);
@@ -141,6 +146,14 @@ class CssRestyle implements DomObserver {
 			}
 			n = n == root && n.firstChild == null ? null : within(n, root);
 		}
+	}
+
+	static function skipWithin(n:Node, root:Node):Null<Node> {
+		while (n != null && n != root) {
+			if (n.nextSibling != null) return n.nextSibling;
+			n = n.parentNode;
+		}
+		return null;
 	}
 
 	// (the node after n in tree order, inside root; null past it)
@@ -172,8 +185,14 @@ class CssRestyle implements DomObserver {
 		structure(parent, node);
 	}
 
-	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>)
+	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {
+		if (node.nodeType == Node.ELEMENT_NODE) {
+			var el:Element = cast node;
+			self.remove(el);
+			subtrees.remove(el);
+		}
 		structure(parent, node);
+	}
 
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
 		// (any attribute: its own style at least, for presentational hints and the style attribute)
@@ -211,7 +230,14 @@ class CssRestyle implements DomObserver {
 			} else if (!sets.near.empty || !sets.deep.empty) f |= CssInvalidation.DOCUMENT;
 		}
 		if (f == 0) return;
-		if (parent.nodeType == Node.ELEMENT_NODE) apply(cast parent, f) else if (f & (CssInvalidation.SUBTREE | CssInvalidation.DOCUMENT) != 0) all = true;
+		if (parent.nodeType == Node.ELEMENT_NODE) {
+			apply(cast parent, f);
+		} else if (f & CssInvalidation.DOCUMENT != 0) {
+			all = true;
+		} else if (f & CssInvalidation.SUBTREE != 0) {
+			var host = Node.shadows != null ? Slots.hostOf(parent) : null;
+			if (host != null) subtrees.set(host, true) else all = true;
+		}
 		sets.found.clear();
 		sets.ups.resize(0);
 	}

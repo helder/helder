@@ -140,7 +140,15 @@ class GamepadEvent extends Event {
 class Events {
 	static var perfTarget:Null<EventTarget> = null;
 
+	static final OPT_FALSE:ListenerOptions = {capture: false};
+	static final OPT_TRUE:ListenerOptions = {capture: true};
+
 	static function target(t:Dynamic):EventTarget {
+		if (Std.isOfType(t, JsDom)) {
+			var x:Dynamic = (cast t : JsDom).target;
+			if (Std.isOfType(x, EventTarget)) return cast x;
+			return error("TypeError", "Illegal invocation");
+		}
 		if (same(t, undef())) {
 			var cur = Dom.defaultTarget != null ? Dom.defaultTarget() : null;
 			return cur ?? Dom.window;
@@ -153,7 +161,7 @@ class Events {
 			}
 			return perfTarget;
 		}
-		return self(t, EventTarget);
+		return error("TypeError", "Illegal invocation");
 	}
 
 	static inline function event(t:Dynamic):Event
@@ -162,13 +170,16 @@ class Events {
 	// (a listener: a function called with the current target as this, or an object's handleEvent)
 	public static function callback(cb:Dynamic):Event->Void
 		return e -> {
-			var v = wrap(e);
+			var v:Dynamic = e.script ?? wrap(e);
 			var was = Dom.current;
 			Dom.current = e.inShadowTree ? null : v;
 			try {
-				if (isCallable(cb)) call1(cb, wrap(e.currentTarget), v);
-				else {
-					var h = getNamed(cb, "handleEvent");
+				if (isCallable(cb)) {
+					var ct = e.currentTarget;
+					var ctJs:Dynamic = ct == null ? null : (ct.script ?? wrap(ct));
+					call1(cb, ctJs, v);
+				} else {
+					var h:Dynamic = getNamed(cb, "handleEvent");
 					if (!isCallable(h)) error("TypeError", "The listener's handleEvent is not a function");
 					call1(h, cb, v);
 				}
@@ -180,8 +191,8 @@ class Events {
 		};
 
 	static function options(v:Dynamic):ListenerOptions {
-		if (!isObject(v)) return {capture: bool(v)};
-		var signal = member(v, "signal"), passive = member(v, "passive");
+		if (!isObject(v)) return bool(v) ? OPT_TRUE : OPT_FALSE;
+		var signal:Dynamic = member(v, "signal"), passive:Dynamic = member(v, "passive");
 		return {
 			capture: memberBool(v, "capture"),
 			once: memberBool(v, "once"),
@@ -191,7 +202,7 @@ class Events {
 	}
 
 	static function removeOptions(v:Dynamic):ListenerOptions
-		return isObject(v) ? {capture: memberBool(v, "capture")} : {capture: bool(v)};
+		return isObject(v) ? (memberBool(v, "capture") ? OPT_TRUE : OPT_FALSE) : (bool(v) ? OPT_TRUE : OPT_FALSE);
 
 	public static function setup() {
 		helder.engine.dom.EventTarget.inlineHandler = inlineHandler;
@@ -226,19 +237,19 @@ class Events {
 			t.script = o;
 			return o;
 		});
-		op(et, "addEventListener", 2, (t, a) -> {
+		plainOp(et, "addEventListener", 2, (t, a) -> {
 			var et = target(t);
 			var type = str(a[0]);
-			var cb = a[1];
+			var cb:Dynamic = a[1];
 			if (cb != null && !absent(cb) && !isObject(cb)) return error("TypeError", "The callback provided as parameter 2 is not an object.");
 			var opts = options(arg(a, 2));
 			if (cb != null && !absent(cb)) et.listen(type, callback(cb), cb, opts);
 			return undef();
 		});
-		op(et, "removeEventListener", 2, (t, a) -> {
+		plainOp(et, "removeEventListener", 2, (t, a) -> {
 			var et = target(t);
 			var type = str(a[0]);
-			var cb = a[1];
+			var cb:Dynamic = a[1];
 			if (cb != null && !absent(cb) && !isObject(cb)) return error("TypeError", "The callback provided as parameter 2 is not an object.");
 			var opts = removeOptions(arg(a, 2));
 			if (cb != null && !absent(cb)) et.unlisten(type, cb, opts);
@@ -254,31 +265,43 @@ class Events {
 		constant(ev, "CAPTURING_PHASE", 1);
 		constant(ev, "AT_TARGET", 2);
 		constant(ev, "BUBBLING_PHASE", 3);
-		attr(ev, "type", t -> event(t).type);
-		attr(ev, "target", t -> wrap(event(t).target));
-		attr(ev, "srcElement", t -> wrap(event(t).target));
-		attr(ev, "currentTarget", t -> wrap(event(t).currentTarget));
-		op(ev, "composedPath", 0, (t, _) -> list(cast event(t).composedPath()));
-		attr(ev, "eventPhase", t -> int(event(t).eventPhase));
-		op(ev, "stopPropagation", 0, (t, _) -> {
+		readAttr(ev, "type", t -> event(t).type);
+		readAttr(ev, "target", t -> {
+			var x = event(t).target;
+			var r:Dynamic = x == null ? null : (x.script ?? wrap(x));
+			return r;
+		});
+		readAttr(ev, "srcElement", t -> {
+			var x = event(t).target;
+			var r:Dynamic = x == null ? null : (x.script ?? wrap(x));
+			return r;
+		});
+		readAttr(ev, "currentTarget", t -> {
+			var x = event(t).currentTarget;
+			var r:Dynamic = x == null ? null : (x.script ?? wrap(x));
+			return r;
+		});
+		plainOp(ev, "composedPath", 0, (t, _) -> list(cast event(t).composedPath()));
+		readAttr(ev, "eventPhase", t -> int(event(t).eventPhase));
+		plainOp(ev, "stopPropagation", 0, (t, _) -> {
 			event(t).stopPropagation();
 			return undef();
 		});
-		attr(ev, "cancelBubble", t -> event(t).cancelBubble, (t, v) -> event(t).cancelBubble = bool(v));
-		op(ev, "stopImmediatePropagation", 0, (t, _) -> {
+		fastAttr(ev, "cancelBubble", t -> event(t).cancelBubble, (t, v) -> event(t).cancelBubble = bool(v));
+		plainOp(ev, "stopImmediatePropagation", 0, (t, _) -> {
 			event(t).stopImmediatePropagation();
 			return undef();
 		});
-		attr(ev, "bubbles", t -> event(t).bubbles);
-		attr(ev, "cancelable", t -> event(t).cancelable);
-		attr(ev, "returnValue", t -> event(t).returnValue, (t, v) -> event(t).returnValue = bool(v));
-		op(ev, "preventDefault", 0, (t, _) -> {
+		readAttr(ev, "bubbles", t -> event(t).bubbles);
+		readAttr(ev, "cancelable", t -> event(t).cancelable);
+		fastAttr(ev, "returnValue", t -> event(t).returnValue, (t, v) -> event(t).returnValue = bool(v));
+		plainOp(ev, "preventDefault", 0, (t, _) -> {
 			event(t).preventDefault();
 			return undef();
 		});
-		attr(ev, "defaultPrevented", t -> event(t).defaultPrevented);
-		attr(ev, "composed", t -> event(t).composed);
-		attr(ev, "timeStamp", t -> event(t).timeStamp);
+		readAttr(ev, "defaultPrevented", t -> event(t).defaultPrevented);
+		readAttr(ev, "composed", t -> event(t).composed);
+		readAttr(ev, "timeStamp", t -> event(t).timeStamp);
 		op(ev, "initEvent", 1, (t, a) -> {
 			event(t).initEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)));
 			return undef();
@@ -970,6 +993,7 @@ class Events {
 
 	// (markup a script parsed or cloned, innerHTML's: its handler listens before what scripts added)
 	static function inlineHandler(el:helder.engine.dom.Element, type:String) {
+		if (!el.hasAttributes()) return;
 		if (type != inlineType) {
 			inlineType = type;
 			inlineName = "on" + type.toLowerCase();

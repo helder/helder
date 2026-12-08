@@ -48,16 +48,72 @@ class Bind {
 	public static inline function protoFor(nt:Dynamic, name:String):JsObject
 		return protoFrom(nt, protos.get(name));
 
+	static function finishCatch(e:Dynamic):Dynamic {
+		if (hasReactions && reactions != null) reactions();
+		if (Std.isOfType(e, DOMException)) return throw toError(e);
+		if (Std.isOfType(e, haxe.Exception)) {
+			var ex:haxe.Exception = cast e;
+			for (g in guards)
+				if (g(ex)) return undef();
+			for (m in errorMappers) {
+				final err = m(ex);
+				if (err != null) return throw err;
+			}
+		}
+		return throw e;
+	}
+
 	public static function attr(p:JsObject, name:String, get:Dynamic->Dynamic, ?set:(Dynamic, Dynamic) -> Void) {
-		var g = Builtins.native("get " + name, 0, (t, _, _) -> guard(() -> get(t)));
+		var g = Builtins.native("get " + name, 0, (t, _, _) -> {
+			var r:Dynamic = null;
+			try {
+				r = get(t);
+			} catch (e:Dynamic) {
+				return finishCatch(e);
+			}
+			if (hasReactions && reactions != null) reactions();
+			return r;
+		});
 		var s = set == null ? null : Builtins.native("set " + name, 1, (t, a, _) -> {
-			guard(() -> {
+			try {
 				set(t, arg(a, 0));
-				return null;
-			});
+			} catch (e:Dynamic) {
+				return finishCatch(e);
+			}
+			if (hasReactions && reactions != null) reactions();
 			return undef();
 		});
 		p.setOwn(name, new Accessor(g, s), 0);
+	}
+
+	// Non-throwing read-only getter (no DOMException/haxe.Exception and no [CEReactions]): skips try/catch + reactions
+	public static function readAttr(p:JsObject, name:String, get:Dynamic->Dynamic) {
+		var g = Builtins.native("get " + name, 0, (t, _, _) -> get(t));
+		p.setOwn(name, new Accessor(g, null), 0);
+	}
+
+	// Fast getter (no try/catch) paired with a guarded setter
+	public static function fastAttr(p:JsObject, name:String, get:Dynamic->Dynamic, set:(Dynamic, Dynamic) -> Void) {
+		var g = Builtins.native("get " + name, 0, (t, _, _) -> get(t));
+		var s = Builtins.native("set " + name, 1, (t, a, _) -> {
+			try {
+				set(t, arg(a, 0));
+			} catch (e:Dynamic) {
+				return finishCatch(e);
+			}
+			if (hasReactions && reactions != null) reactions();
+			return undef();
+		});
+		p.setOwn(name, new Accessor(g, s), 0);
+	}
+
+	// Non-DOMException, non-[CEReactions] operation: skips try/catch + reactions
+	public static function plainOp(p:JsObject, name:String, required:Int, f:(Dynamic, Array<Dynamic>) -> Dynamic) {
+		var iface:String = p.getOwn(Symbols.toStringTag);
+		p.setOwn(name, Builtins.native(name, required, (t, a, _) -> {
+			if (a.length < required) return error("TypeError", "Failed to execute '" + name + "' on '" + iface + "': " + required + " argument" + (required > 1 ? "s" : "") + " required, but only " + a.length + " present.");
+			return f(t, a);
+		}), 0);
 	}
 
 	// an operation: required, the arguments it needs
@@ -65,7 +121,14 @@ class Bind {
 		var iface:String = p.getOwn(Symbols.toStringTag);
 		p.setOwn(name, Builtins.native(name, required, (t, a, _) -> {
 			if (a.length < required) return error("TypeError", "Failed to execute '" + name + "' on '" + iface + "': " + required + " argument" + (required > 1 ? "s" : "") + " required, but only " + a.length + " present.");
-			return guard(() -> f(t, a));
+			var r:Dynamic = null;
+			try {
+				r = f(t, a);
+			} catch (e:Dynamic) {
+				return finishCatch(e);
+			}
+			if (hasReactions && reactions != null) reactions();
+			return r;
 		}), 0);
 	}
 
@@ -139,10 +202,10 @@ class Bind {
 		try {
 			r = f();
 		} catch (e:DOMException) {
-			if (reactions != null) reactions();
+			if (hasReactions && reactions != null) reactions();
 			return throw toError(e);
 		} catch (e:haxe.Exception) {
-			if (reactions != null) reactions();
+			if (hasReactions && reactions != null) reactions();
 			for (g in guards)
 				if (g(e)) return undef();
 			for (m in errorMappers) {
@@ -151,15 +214,17 @@ class Bind {
 			}
 			throw e;
 		} catch (e:Dynamic) {
-			if (reactions != null) reactions();
+			if (hasReactions && reactions != null) reactions();
 			throw e;
 		}
-		if (reactions != null) reactions();
+		if (hasReactions && reactions != null) reactions();
 		return r;
 	}
 
 	// (the custom element reactions an operation queued, run as it ends: [CEReactions]; null where none can be)
 	public static var reactions:Null<Void->Void> = null;
+	// true only while elementStack has pending reactions (O(1) skip for Bind.attr/op/guard)
+	public static var hasReactions = false;
 
 	// the object a script sees for a host value (made once, then the same)
 	public static var wrap:Dynamic->Dynamic = x -> x;

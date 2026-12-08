@@ -54,6 +54,25 @@ class Node extends EventTarget {
 
 	// the node document
 	var doc:Document;
+	// subtree summary flags propagated upward on link() for O(1) skips in hot insert/remove paths
+	public static inline var FLAG_INDEXED = 1; // id or window-named name attribute
+	public static inline var FLAG_SHEET = 2; // <style> or <link> element
+	public static inline var FLAG_SLOT = 4; // <slot> element
+	public static inline var FLAG_HOOKED = 8; // <iframe>, custom element (hyphen / is / upgraded), or shadow host
+	public static inline var FLAG_CONTROL = 16; // HTML form control (<input>, <textarea>, <select>, <button>, <progress>, <meter>, <details>)
+	public static inline var FLAG_PROPAGATE = 31;
+
+	@:noCompletion public var nodeFlags = 0;
+	// true once any scoped CustomElementRegistry is created (forces full connected walk)
+	@:noCompletion public static var scopedCustomRegistries = false;
+
+	@:noCompletion public function markFlags(bits:Int) {
+		var n:Null<Node> = this;
+		while (n != null && (n.nodeFlags & bits) != bits) {
+			n.nodeFlags |= bits;
+			n = n.parentNode;
+		}
+	}
 
 	function new(type:Int, doc:Document) {
 		super();
@@ -131,6 +150,43 @@ class Node extends EventTarget {
 	}
 
 	// each element of node's shadow-including inclusive descendants, in shadow-including tree order
+	static function notifyConnected(node:Node, hooks:CustomHooks) {
+		var scoped = scopedCustomRegistries;
+		if (!scoped && (node.nodeFlags & FLAG_HOOKED) == 0) return;
+		var d:Null<Node> = node;
+		while (d != null) {
+			if (!scoped && (d.nodeFlags & FLAG_HOOKED) == 0) {
+				d = skip(d, node);
+				continue;
+			}
+			if (d.nodeType == ELEMENT_NODE) {
+				var e:Element = cast d;
+				hooks.connected(e);
+				var s = e.rare == null ? null : e.rare.shadow;
+				if (s != null) notifyConnected(s, hooks);
+			}
+			d = following(d, node);
+		}
+	}
+
+	static function notifyDisconnected(node:Node, hooks:CustomHooks) {
+		if ((node.nodeFlags & FLAG_HOOKED) == 0) return;
+		var d:Null<Node> = node;
+		while (d != null) {
+			if ((d.nodeFlags & FLAG_HOOKED) == 0) {
+				d = skip(d, node);
+				continue;
+			}
+			if (d.nodeType == ELEMENT_NODE) {
+				var e:Element = cast d;
+				hooks.disconnected(e);
+				var s = e.rare == null ? null : e.rare.shadow;
+				if (s != null) notifyDisconnected(s, hooks);
+			}
+			d = following(d, node);
+		}
+	}
+
 	static function eachShadowIncluding(node:Node, f:Element->Void) {
 		var d:Null<Node> = node;
 		while (d != null) {
@@ -591,6 +647,7 @@ class Node extends EventTarget {
 				n.parentNode = n.previousSibling = n.nextSibling = null;
 				adoptInto(n, document);
 				link(n, parent, child);
+				if (document.idSingle != null) document.indexInserted(parent, n);
 				if (document.observer != null) document.observer.inserted(parent, n);
 				n = next;
 			}
@@ -602,6 +659,7 @@ class Node extends EventTarget {
 			var prev = child == null ? parent.lastChild : child.previousSibling;
 			if (document.ranges.length > 0) Range.inserted(parent, child, 1);
 			link(node, parent, child);
+			if (document.idSingle != null) document.indexInserted(parent, node);
 			if (document.observer != null) document.observer.inserted(parent, node);
 			if (added != null) record("childList", parent, null, null, null, added, [], prev, child);
 		}
@@ -621,7 +679,7 @@ class Node extends EventTarget {
 		if (hooks != null && parent.isConnected) {
 			var n = first;
 			while (true) {
-				eachShadowIncluding(n, e -> hooks.connected(e));
+				if (scopedCustomRegistries || (n.nodeFlags & FLAG_HOOKED) != 0) notifyConnected(n, hooks);
 				if (n == last || n.nextSibling == null) break;
 				n = n.nextSibling;
 			}
@@ -661,6 +719,8 @@ class Node extends EventTarget {
 
 	static inline function link(node:Node, parent:Node, child:Null<Node>) {
 		node.parentNode = parent;
+		var prop = node.nodeFlags & FLAG_PROPAGATE;
+		if ((prop & ~parent.nodeFlags) != 0) parent.markFlags(prop);
 		if (child == null) {
 			var last = parent.lastChild;
 			node.previousSibling = last;
@@ -718,11 +778,12 @@ class Node extends EventTarget {
 		node.parentNode = node.previousSibling = node.nextSibling = null;
 		var d = parent.doc;
 		d.version++;
+		if (d.idSingle != null) d.indexRemoved(parent, node);
 		if (d.observer != null) d.observer.removed(parent, node, prev, next);
 		if (shadows != null) shadows.removed(node, parent);
 		// (custom elements: each removed element disconnected, where it was connected)
 		var hooks = Element.custom;
-		if (hooks != null && parent.isConnected) eachShadowIncluding(node, e -> hooks.disconnected(e));
+		if (hooks != null && (node.nodeFlags & FLAG_HOOKED) != 0 && parent.isConnected) notifyDisconnected(node, hooks);
 		// (the focus fixup rule: the focused element gone, the viewport focused, no events)
 		var f = d.focused;
 		if (f != null && node.contains(f)) d.moveFocus(null, false, false);
@@ -844,6 +905,12 @@ class Node extends EventTarget {
 		if (shadows != null) shadows.removed(node, old);
 		if (d.ranges.length > 0) Range.inserted(parent, child, 1);
 		link(node, parent, child);
+		if (d.idSingle != null && shadows != null) {
+			var wasIn = d.inLightTree(old);
+			var nowIn = d.inLightTree(parent);
+			if (wasIn && !nowIn) d.indexRemoved(d, node)
+			else if (!wasIn && nowIn) d.indexInserted(parent, node);
+		}
 		if (d.observer != null) d.observer.inserted(parent, node);
 		if (record != null) record("childList", parent, null, null, null, [node], [], newPrev, child);
 		d.version++;
@@ -928,15 +995,47 @@ class Node extends EventTarget {
 		return new HTMLCollection(root, false, e -> e.namespaceURI == namespace && e.localName == localName);
 	}
 
+	static inline function isAsciiSpace(c:Int):Bool
+		return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D;
+
+	@:noCompletion public static function hasRawClassToken(raw:Null<String>, token:String):Bool {
+		if (raw == null) return false;
+		var tlen = token.length;
+		var rlen = raw.length;
+		if (tlen == 0 || rlen < tlen) return false;
+		var pos = raw.indexOf(token);
+		while (pos >= 0) {
+			var end = pos + tlen;
+			if ((pos == 0 || isAsciiSpace(StringTools.fastCodeAt(raw, pos - 1)))
+				&& (end == rlen || isAsciiSpace(StringTools.fastCodeAt(raw, end)))) return true;
+			pos = raw.indexOf(token, pos + 1);
+		}
+		return false;
+	}
+
 	static function byClassName(root:Node, classNames:String):HTMLCollection {
 		var classes = DOMTokenList.parse(classNames);
 		if (classes.length == 0) return new HTMLCollection(root, false, e -> false);
+		if (root.doc.mode != Quirks) {
+			if (classes.length == 1) {
+				var c0 = classes[0];
+				return new HTMLCollection(root, false, e -> hasRawClassToken(e.valueByNamespace(null, "class"), c0));
+			}
+			return new HTMLCollection(root, false, e -> {
+				var raw = e.valueByNamespace(null, "class");
+				if (raw == null || raw == "") return false;
+				for (c in classes)
+					if (!hasRawClassToken(raw, c)) return false;
+				return true;
+			});
+		}
+		var lower = [for (c in classes) Names.lower(c)];
 		return new HTMLCollection(root, false, e -> {
-			var quirks = root.doc.mode == Quirks;
-			var have = DOMTokenList.parse(e.getAttribute("class") ?? "");
-			if (quirks) have = [for (c in have) Names.lower(c)];
-			for (c in classes)
-				if (!have.contains(quirks ? Names.lower(c) : c)) return false;
+			var raw = e.valueByNamespace(null, "class");
+			if (raw == null || raw == "") return false;
+			var lraw = Names.lower(raw);
+			for (c in lower)
+				if (!hasRawClassToken(lraw, c)) return false;
 			return true;
 		});
 	}

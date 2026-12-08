@@ -48,6 +48,8 @@ final class Canvas implements Painter {
 	final states:Array<State> = [];
 	var depth = 0;
 	var state:State;
+	var activeLayer:Null<State> = null;
+	final rectBuf = new Vector<Float>(4);
 	// the pixels drawn into: the bitmap's, or the innermost layer's
 	var target:Bytes;
 
@@ -119,8 +121,24 @@ final class Canvas implements Painter {
 		s.layerMask = mask;
 		s.layerFilter = filter;
 		s.under = target;
-		if (s.pixels == null || s.pixels.length != width * height * 4) s.pixels = Bytes.alloc(width * height * 4);
-		s.pixels.fill(0, width * height * 4, 0);
+		s.prevLayer = activeLayer;
+		activeLayer = s;
+		if (s.pixels == null || s.pixels.length != width * height * 4) {
+			s.pixels = Bytes.alloc(width * height * 4);
+			s.pixels.fill(0, width * height * 4, 0);
+		} else if (s.prevDirtyX0 < s.prevDirtyX1 && s.prevDirtyY0 < s.prevDirtyY1) {
+			var rw = (s.prevDirtyX1 - s.prevDirtyX0) * 4;
+			if (s.prevDirtyX0 == 0 && s.prevDirtyX1 == width) {
+				s.pixels.fill(s.prevDirtyY0 * width * 4, (s.prevDirtyY1 - s.prevDirtyY0) * width * 4, 0);
+			} else {
+				for (y in s.prevDirtyY0...s.prevDirtyY1)
+					s.pixels.fill((y * width + s.prevDirtyX0) * 4, rw, 0);
+			}
+		}
+		s.dirtyX0 = width;
+		s.dirtyY0 = height;
+		s.dirtyX1 = 0;
+		s.dirtyY1 = 0;
 		target = s.pixels;
 	}
 
@@ -132,9 +150,32 @@ final class Canvas implements Painter {
 		if (s.layer) {
 			target = s.under;
 			s.layer = false;
+			activeLayer = s.prevLayer;
+			s.prevLayer = null;
 			// (its filter on its pixels first: a blur, a shadow, a colour matrix)
-			if (s.layerFilter != null) s.layerFilter.apply(new Bitmap(width, height, s.pixels));
-			compositeLayer(s);
+			if (s.layerFilter != null) {
+				s.layerFilter.apply(new Bitmap(width, height, s.pixels));
+				s.prevDirtyX0 = 0;
+				s.prevDirtyY0 = 0;
+				s.prevDirtyX1 = width;
+				s.prevDirtyY1 = height;
+				compositeLayer(s, state.clipX0, state.clipY0, state.clipX1, state.clipY1);
+			} else {
+				s.prevDirtyX0 = s.dirtyX0;
+				s.prevDirtyY0 = s.dirtyY0;
+				s.prevDirtyX1 = s.dirtyX1;
+				s.prevDirtyY1 = s.dirtyY1;
+				var unbounded = s.layerBlend != null && s.layerBlend.unbounded;
+				if (unbounded) {
+					compositeLayer(s, state.clipX0, state.clipY0, state.clipX1, state.clipY1);
+				} else if (s.dirtyX0 < s.dirtyX1 && s.dirtyY0 < s.dirtyY1) {
+					var x0 = s.dirtyX0 > state.clipX0 ? s.dirtyX0 : state.clipX0;
+					var y0 = s.dirtyY0 > state.clipY0 ? s.dirtyY0 : state.clipY0;
+					var x1 = s.dirtyX1 < state.clipX1 ? s.dirtyX1 : state.clipX1;
+					var y1 = s.dirtyY1 < state.clipY1 ? s.dirtyY1 : state.clipY1;
+					if (x0 < x1 && y0 < y1) compositeLayer(s, x0, y0, x1, y1);
+				}
+			}
 			s.layerFilter = null;
 			s.layerMask = null;
 			s.layerBlend = null;
@@ -147,8 +188,49 @@ final class Canvas implements Painter {
 			restore();
 	}
 
+	function clipAxisRect(x0:Float, y0:Float, x1:Float, y1:Float):Bool {
+		var m = state.matrix;
+		if (m.b != 0 || m.c != 0) return false;
+		var ax = x0 * m.a + m.e, bx = x1 * m.a + m.e;
+		var ay = y0 * m.d + m.f, by = y1 * m.d + m.f;
+		if (ax > bx) {
+			var t = ax;
+			ax = bx;
+			bx = t;
+		}
+		if (ay > by) {
+			var t = ay;
+			ay = by;
+			by = t;
+		}
+		var cx0 = state.clipX0, cx1 = state.clipX1, cy0 = state.clipY0, cy1 = state.clipY1;
+		if (ax <= cx0 && bx >= cx1 && ay <= cy0 && by >= cy1) return true;
+		if (ax >= cx1 || bx <= cx0 || ay >= cy1 || by <= cy0) {
+			state.clipX1 = cx0;
+			state.clipY1 = cy0;
+			return true;
+		}
+		var ix0 = ax <= cx0 ? cx0 : Std.int(Math.round(ax));
+		var ix1 = bx >= cx1 ? cx1 : Std.int(Math.round(bx));
+		var iy0 = ay <= cy0 ? cy0 : Std.int(Math.round(ay));
+		var iy1 = by >= cy1 ? cy1 : Std.int(Math.round(by));
+		if ((ax > cx0 && Math.abs(ax - ix0) > 1e-5)
+			|| (bx < cx1 && Math.abs(bx - ix1) > 1e-5)
+			|| (ay > cy0 && Math.abs(ay - iy0) > 1e-5)
+			|| (by < cy1 && Math.abs(by - iy1) > 1e-5)) return false;
+		state.clipX0 = ix0;
+		state.clipX1 = ix1;
+		state.clipY0 = iy0;
+		state.clipY1 = iy1;
+		return true;
+	}
+
 	// the clip narrowed to the path's inside (by the transform now)
 	public function clip(path:Path, evenOdd = false) {
+		if (state.clipX0 >= state.clipX1 || state.clipY0 >= state.clipY1) return;
+		if (state.matrix.b == 0 && state.matrix.c == 0 && path.asRect(rectBuf)) {
+			if (clipAxisRect(rectBuf[0], rectBuf[1], rectBuf[2], rectBuf[3])) return;
+		}
 		raster.reset();
 		path.flatten(raster, state.matrix, tolerance);
 		var mask = state.ownMask(depth, width, height);
@@ -180,6 +262,9 @@ final class Canvas implements Painter {
 	}
 
 	public function clipRect(x:Float, y:Float, w:Float, h:Float) {
+		if (!Math.isFinite(x) || !Math.isFinite(y) || !Math.isFinite(w) || !Math.isFinite(h)) return;
+		if (state.clipX0 >= state.clipX1 || state.clipY0 >= state.clipY1) return;
+		if (clipAxisRect(x, y, x + w, y + h)) return;
 		scratch.clear();
 		scratch.rect(x, y, w, h);
 		clip(scratch);
@@ -224,6 +309,7 @@ final class Canvas implements Painter {
 		var p = premultiplied(color);
 		for (i in 0...width * height)
 			target.setInt32(i * 4, p);
+		if (activeLayer != null) activeLayer.expandDirty(0, 0, width, height);
 	}
 
 	// a bitmap's region (sx, sy, sw, sh) drawn into the rectangle (dx, dy,
@@ -318,10 +404,11 @@ final class Canvas implements Painter {
 		var ry0 = raster.y0, ry1 = raster.y1, rx0 = raster.x0, rx1 = raster.x1, empty = raster.isEmpty();
 		var ya = unbounded ? cy0 : (ry0 > cy0 ? ry0 : cy0), yb = unbounded ? cy1 : (ry1 < cy1 ? ry1 : cy1);
 		var xa = unbounded ? cx0 : (rx0 > cx0 ? rx0 : cx0), xb = unbounded ? cx1 : (rx1 < cx1 ? rx1 : cx1);
-		if (xb <= xa) {
+		if (xb <= xa || yb <= ya) {
 			raster.discard();
 			return;
 		}
+		if (activeLayer != null) activeLayer.expandDirty(xa, ya, xb, yb);
 		for (y in ya...yb) {
 			var inRaster = !empty && y >= ry0 && y < ry1;
 			// (the row's own span of coverage within the clip's columns; the whole clip's when unbounded, 0 past the span)
@@ -528,15 +615,47 @@ final class Canvas implements Painter {
 
 	// a layer's pixels onto those under it, with its alpha, blend and mask,
 	// within the clip it was made in
-	function compositeLayer(l:State) {
+	function compositeLayer(l:State, x0:Int, y0:Int, x1:Int, y1:Int) {
 		var s = state, blend = l.layerBlend, unbounded = blend != null && blend.unbounded;
 		var alpha = l.layerAlpha;
 		if (alpha > 1) alpha = 1;
 		if (!(alpha > 0)) alpha = 0;
 		var mask = s.mask, lm = l.layerMask, px = l.pixels;
-		for (y in s.clipY0...s.clipY1) {
+		if (activeLayer != null) activeLayer.expandDirty(x0, y0, x1, y1);
+		if (blend == null && lm == null) {
+			var ai = Std.int(alpha * 255 + 0.5);
+			if (ai <= 0) return;
+			for (y in y0...y1) {
+				var row = y * width;
+				for (x in x0...x1) {
+					var i = row + x, o = i * 4;
+					var la = px.get(o + 3);
+					if (la == 0) continue;
+					var f = mask == null ? ai : div255(ai * mask.get(i));
+					if (f == 0) continue;
+					var sr = f == 255 ? px.get(o) : div255(px.get(o) * f);
+					var sg = f == 255 ? px.get(o + 1) : div255(px.get(o + 1) * f);
+					var sb = f == 255 ? px.get(o + 2) : div255(px.get(o + 2) * f);
+					var sa = f == 255 ? la : div255(la * f);
+					if (sa == 255) {
+						target.set(o, sr);
+						target.set(o + 1, sg);
+						target.set(o + 2, sb);
+						target.set(o + 3, 255);
+					} else {
+						var inv = 255 - sa;
+						target.set(o, sr + div255(target.get(o) * inv));
+						target.set(o + 1, sg + div255(target.get(o + 1) * inv));
+						target.set(o + 2, sb + div255(target.get(o + 2) * inv));
+						target.set(o + 3, sa + div255(target.get(o + 3) * inv));
+					}
+				}
+			}
+			return;
+		}
+		for (y in y0...y1) {
 			var row = y * width;
-			for (x in s.clipX0...s.clipX1) {
+			for (x in x0...x1) {
 				var i = row + x, o = i * 4;
 				var m = mask == null ? 255 : mask.get(i);
 				if (m == 0) continue;
@@ -641,6 +760,22 @@ private final class State {
 	public var layerFilter:Null<Filter> = null;
 	public var pixels:Null<Bytes> = null;
 	public var under:Null<Bytes> = null;
+	public var prevLayer:Null<State> = null;
+	public var dirtyX0 = 0;
+	public var dirtyY0 = 0;
+	public var dirtyX1 = 0;
+	public var dirtyY1 = 0;
+	public var prevDirtyX0 = 0;
+	public var prevDirtyY0 = 0;
+	public var prevDirtyX1 = 0;
+	public var prevDirtyY1 = 0;
+
+	public inline function expandDirty(x0:Int, y0:Int, x1:Int, y1:Int) {
+		if (x0 < dirtyX0) dirtyX0 = x0;
+		if (y0 < dirtyY0) dirtyY0 = y0;
+		if (x1 > dirtyX1) dirtyX1 = x1;
+		if (y1 > dirtyY1) dirtyY1 = y1;
+	}
 
 	public function new() {}
 

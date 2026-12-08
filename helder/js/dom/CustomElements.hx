@@ -170,6 +170,7 @@ class CustomElements implements CustomHooks {
 		Nodes.importing = importNode;
 		Nodes.cloning = cloneNode;
 		var r = iface("CustomElementRegistry", null, 0, (_, nt) -> {
+			Node.scopedCustomRegistries = true;
 			var reg = new Registry(true);
 			var o = new JsDom(protoFor(nt, "CustomElementRegistry"), reg);
 			reg.jsObj = o;
@@ -630,13 +631,19 @@ class CustomElements implements CustomHooks {
 		var list = peek(el).reactions;
 		if (list == null) own(el).reactions = list = [];
 		list.push(f);
-		if (peek(el).upgrading == null) elementStack[elementStack.length - 1].push(el);
+		if (peek(el).upgrading == null) {
+			elementStack[elementStack.length - 1].push(el);
+			Bind.hasReactions = true;
+		}
 	}
 
 	// (per-element CEReactions queue drainage with nested frame support)
 	static function run() {
 		var top = elementStack[elementStack.length - 1];
-		if (top.length == 0) return;
+		if (top.length == 0) {
+			if (elementStack.length == 1) Bind.hasReactions = false;
+			return;
+		}
 		elementStack[elementStack.length - 1] = [];
 		elementStack.push([]);
 		try {
@@ -659,6 +666,8 @@ class CustomElements implements CustomHooks {
 			var cur = elementStack[elementStack.length - 1];
 			for (el in leftover) cur.push(el);
 			run();
+		} else if (elementStack.length == 1 && elementStack[0].length == 0) {
+			Bind.hasReactions = false;
 		}
 	}
 
@@ -881,6 +890,7 @@ class CustomElements implements CustomHooks {
 			}
 			own(el).builtin = d.localName != d.name ? d.name : "";
 			own(el).definition = d;
+			el.markFlags(Node.FLAG_HOOKED);
 			var o = new JsDom(elemProto, el);
 			el.script = o;
 			return o;
@@ -895,10 +905,12 @@ class CustomElements implements CustomHooks {
 
 	static inline function stampReg(el:Node, reg:Null<Registry>) {
 		if (reg == null) {
+			Node.scopedCustomRegistries = true;
 			own(el).unregistered = true;
 			clear(el, r -> r.registry = null);
 			clear(el, r -> r.tracked = false);
 		} else if (reg.isScoped) {
+			Node.scopedCustomRegistries = true;
 			clear(el, r -> r.unregistered = false);
 			clear(el, r -> r.tracked = false);
 			own(el).registry = reg;
@@ -913,6 +925,15 @@ class CustomElements implements CustomHooks {
 		if (!isNS && !helder.engine.dom.Names.validElementLocalName(name))
 			throw new DOMException("invalid name", "InvalidCharacterError");
 		var local = !isNS && @:privateAccess doc.isHTML ? helder.engine.dom.Names.lower(name) : name;
+		// Fast path: standard non-custom element with no options object and no scoped document registry
+		if ((absent(opts) || !isObject(opts)) && !Node.scopedCustomRegistries) {
+			var targetNs = isNS ? namespace : (@:privateAccess doc.isHTML ? Namespaces.HTML : null);
+			if (targetNs != Namespaces.HTML || local.indexOf("-") < 0) {
+				var el = Element.create(doc, local, targetNs, prefix);
+				el.customized = PLAIN;
+				return wrap(el);
+			}
+		}
 		var explicitReg = false;
 		var reg:Null<Registry> = registryOf(doc);
 		var isVal:Null<String> = null;
@@ -1128,8 +1149,12 @@ class CustomElements implements CustomHooks {
 		}
 		clear(el, r -> r.failed = false);
 		own(el).definition = d;
+		el.markFlags(Node.FLAG_HOOKED);
 		var pending = peek(el).reactions;
-		if (pending != null && pending.length > 0) elementStack[elementStack.length - 1].push(el);
+		if (pending != null && pending.length > 0) {
+			elementStack[elementStack.length - 1].push(el);
+			Bind.hasReactions = true;
+		}
 	}
 
 	static function tryUpgradeIn(el:Element, reg:Registry) {

@@ -12,6 +12,7 @@ import helder.engine.ui.svg.Svg;
 class SvgCanvas {
 	final canvas:Painter;
 	final base:Matrix;
+	final tmp = new Matrix();
 	final current:Int;
 	final path = new helder.engine.canvas.Path();
 	final paint = new helder.engine.canvas.Paint();
@@ -25,8 +26,9 @@ class SvgCanvas {
 
 	// (m in the painter's units, under its transform)
 	inline function set(m:Matrix) {
-		var t = base.clone().multiply(m);
-		canvas.setTransform(t.a, t.b, t.c, t.d, t.e, t.f);
+		tmp.copyFrom(base);
+		tmp.multiply(m);
+		canvas.setTransform(tmp.a, tmp.b, tmp.c, tmp.d, tmp.e, tmp.f);
 	}
 
 	// a stroke's style: its width, cap and join (0 butt or miter, 1 round, 2 square or bevel), dashes
@@ -39,34 +41,48 @@ class SvgCanvas {
 	}
 
 	public function group(g:SvgGroup, m:Matrix) {
-		var mm = m.clone().multiply(g.matrix);
-		if (g.opacity <= 0) return;
-		canvas.save();
+		if (g.opacity <= 0 || g.children.length == 0) return;
+		var mm = g.matrix.isIdentity() ? m : m.clone().multiply(g.matrix);
+		var needsSave = g.clip != null || g.opacity < 1;
+		// Collapse single-child opacity group when the child only fills or only strokes (avoids full-canvas saveLayer)
+		if (g.opacity < 1 && g.clip == null && g.children.length == 1 && !Std.isOfType(g.children[0], SvgGroup)) {
+			var child:SvgShape = cast g.children[0];
+			var st = child.style;
+			var hasFill = st.fill != None;
+			var hasStroke = st.strokeWidth > 0 && st.stroke != None;
+			if (hasFill != hasStroke) {
+				shape(child, mm, g.opacity);
+				return;
+			}
+		}
+		if (needsSave) canvas.save();
 		if (g.clip != null) {
 			// (the clip's shapes in one path, by the first one's rule)
 			var clip = new helder.engine.canvas.Path(), one = new helder.engine.canvas.Path();
 			for (c in g.clip)
-				clip.addPath(SvgPath.into(c.path, one), mm.clone().multiply(c.matrix));
-			set(new Matrix());
+				clip.addPath(SvgPath.into(c.path, one), c.matrix.isIdentity() ? mm : mm.clone().multiply(c.matrix));
+			canvas.setTransform(base.a, base.b, base.c, base.d, base.e, base.f);
 			canvas.clip(clip, g.clip[0].evenOdd);
 		}
 		if (g.opacity < 1) canvas.saveLayer(g.opacity);
 		for (c in g.children) {
-			if (Std.isOfType(c, SvgGroup)) group(cast c, mm) else shape(cast c, mm);
+			if (Std.isOfType(c, SvgGroup)) group(cast c, mm) else shape(cast c, mm, 1.0);
 		}
 		if (g.opacity < 1) canvas.restore();
-		canvas.restore();
+		if (needsSave) canvas.restore();
 	}
 
-	function shape(s:SvgShape, m:Matrix) {
-		var mm = m.clone().multiply(s.matrix), st = s.style;
-		if (s.opacity <= 0) return;
+	function shape(s:SvgShape, m:Matrix, groupAlpha:Float) {
+		var op = s.opacity * groupAlpha;
+		if (op <= 0) return;
+		var st = s.style;
 		var fill = st.fill, stroke = st.strokeWidth > 0 ? st.stroke : None;
 		if (fill == None && stroke == None) return;
+		var mm = s.matrix.isIdentity() ? m : m.clone().multiply(s.matrix);
 		// (both, at an opacity: composited as one)
-		var own = s.opacity < 1 && fill != None && stroke != None;
-		var alpha = own ? 1.0 : s.opacity;
-		if (own) canvas.saveLayer(s.opacity);
+		var own = op < 1 && fill != None && stroke != None;
+		var alpha = own ? 1.0 : op;
+		if (own) canvas.saveLayer(op);
 		set(mm);
 		SvgPath.into(s.path, path);
 		if (fill != None && paintWith(fill, st.fillOpacity * alpha, s.path)) canvas.fill(path, paint, st.evenOdd);

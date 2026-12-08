@@ -440,22 +440,11 @@ class Dom {
 	static function named(name:String):Dynamic {
 		var doc = here();
 		if (doc == null || name == "") return null;
-		inline function match(e:Element):Bool
-			return e.id == name || e.namespaceURI == helder.engine.dom.Namespaces.HTML && ["embed", "form", "img", "object"].contains(e.localName)
-				&& e.getAttribute("name") == name;
-		var found:Null<Element> = null, many = false, n:Null<Node> = doc;
-		while (n != null) {
-			if (n.nodeType == Node.ELEMENT_NODE && match(cast n)) {
-				if (found != null) {
-					many = true;
-					break;
-				}
-				found = cast n;
-			}
-			n = @:privateAccess Node.following(n, doc);
-		}
-		if (found == null) return null;
-		return wrap(many ? @:privateAccess new helder.engine.dom.HTMLCollection(doc, false, e -> match(e)) : found);
+		var hit:Dynamic = doc.windowNamed(name);
+		if (hit == null) return null;
+		if (hit != Document.MULTI_NAMED) return wrap(hit);
+		return wrap(@:privateAccess new helder.engine.dom.HTMLCollection(doc, false,
+			e -> e.id == name || e.ns == Element.HTML && Document.isWindowNamedTag(e.tag) && e.getAttribute("name") == name));
 	}
 
 	static var reporting = false;

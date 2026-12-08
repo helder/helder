@@ -5,11 +5,34 @@ package helder.engine.dom.canvas;
 // system colour and var() not one; serialized as the browser does
 // (#rrggbb when opaque, else rgba(r, g, b, a)).
 class Colors {
+	static inline var CACHE_MAX = 128;
+	static var cacheCur = new Map<String, Int>();
+	static var cachePrev = new Map<String, Int>();
+	static var cacheCount = 0;
+
 	public static function parse(s:String):Null<Int> {
+		var hit = cacheCur.get(s);
+		if (hit != null) return hit;
+		hit = cachePrev.get(s);
+		if (hit != null) {
+			cacheCur.set(s, hit);
+			cacheCount++;
+			return hit;
+		}
 		var v = StringTools.trim(s).toLowerCase();
 		if (v == "currentcolor") return 0xFF000000;
 		if (StringTools.startsWith(v, "var(") || v == "canvas" || v == "canvastext") return null;
-		return helder.core.css.CssColors.argb(s);
+		var res = helder.core.css.CssColors.argb(s);
+		if (res != null) {
+			if (cacheCount >= CACHE_MAX) {
+				cachePrev = cacheCur;
+				cacheCur = new Map();
+				cacheCount = 0;
+			}
+			cacheCur.set(s, res);
+			cacheCount++;
+		}
+		return res;
 	}
 
 	public static function serialize(c:Int):String {

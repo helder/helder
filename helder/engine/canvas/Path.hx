@@ -46,6 +46,26 @@ final class Path implements Sink {
 	public inline function isEmpty():Bool
 		return verbCount == 0;
 
+	// If this path is a single axis-aligned rectangle, writes [x0, y0, x1, y1] into out and returns true.
+	public function asRect(out:Vector<Float>):Bool {
+		var vc = verbCount;
+		if (vc < 4 || vc > 6) return false;
+		if (verbs[0] != MOVE || verbs[1] != LINE || verbs[2] != LINE || verbs[3] != LINE) return false;
+		if (vc == 5 && verbs[4] != CLOSE) return false;
+		if (vc == 6 && (verbs[4] != LINE || verbs[5] != CLOSE)) return false;
+		var x0 = points[0], y0 = points[1];
+		var x1 = points[2], y1 = points[3];
+		var x2 = points[4], y2 = points[5];
+		var x3 = points[6], y3 = points[7];
+		if (vc == 6 && (points[8] != x0 || points[9] != y0)) return false;
+		if (!((y0 == y1 && x1 == x2 && y2 == y3 && x3 == x0) || (x0 == x1 && y1 == y2 && x2 == x3 && y3 == y0))) return false;
+		out[0] = x0 < x2 ? x0 : x2;
+		out[1] = y0 < y2 ? y0 : y2;
+		out[2] = x0 > x2 ? x0 : x2;
+		out[3] = y0 > y2 ? y0 : y2;
+		return true;
+	}
+
 	public function copy():Path {
 		var p = new Path();
 		p.addPath(this);
@@ -166,8 +186,21 @@ final class Path implements Sink {
 	// an arc of the circle around (x, y) from the angle start to end
 	// (radians, clockwise in y-down units; anticlockwise the other way), a
 	// line from the pen to its start (Canvas 2D's arc)
-	public function arc(x:Float, y:Float, r:Float, start:Float, end:Float, anticlockwise = false)
+	public function arc(x:Float, y:Float, r:Float, start:Float, end:Float, anticlockwise = false) {
+		if (!Math.isFinite(x) || !Math.isFinite(y) || !Math.isFinite(r) || !Math.isFinite(start) || !Math.isFinite(end)) return;
+		var tau = 2 * Math.PI;
+		if (!anticlockwise && start == 0 && end >= tau - 1e-9 && r > 0) {
+			var sx = x + r;
+			if (open) lineTo(sx, y) else moveTo(sx, y);
+			var kr = 0.5522847498307936 * r;
+			cubicTo(sx, y + kr, x + kr, y + r, x, y + r);
+			cubicTo(x - kr, y + r, x - r, y + kr, x - r, y);
+			cubicTo(x - r, y - kr, x - kr, y - r, x, y - r);
+			cubicTo(x + kr, y - r, sx, y - kr, sx, y);
+			return;
+		}
 		ellipse(x, y, r, r, 0, start, end, anticlockwise);
+	}
 
 	// an arc of the ellipse around (x, y) with radii rx, ry turned by
 	// rotation (Canvas 2D's ellipse)

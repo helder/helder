@@ -1027,6 +1027,23 @@ class DocumentView {
 			}
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
+		if (controls != null && (c.controlsAll || c.controlNodes.length > 0)) {
+			if (c.controlsAll) {
+				quietly(document);
+			} else if (c.controlNodes.length == 1) {
+				var n = c.controlNodes[0];
+				if (n.isConnected) quietly(n);
+			} else {
+				var seen = new ObjectMap<Node, Bool>();
+				for (n in c.controlNodes) if (n.isConnected) seen.set(n, true);
+				var done = new ObjectMap<Node, Bool>();
+				for (n in c.controlNodes) {
+					if (!seen.exists(n) || done.exists(n)) continue;
+					done.set(n, true);
+					if (!inside(n, seen)) quietly(n);
+				}
+			}
+		}
 		if (fresh.length > 0) {
 			styles.forget([]);
 			settle(fresh);
@@ -1058,13 +1075,15 @@ class DocumentView {
 			var els = [for (el in c.remade) if (el.isConnected && !(boxesOf(el).length == 0 && displayNone(el))) el];
 			structure = long() && els.length > 0 ? TREE : rebuild(els, structure);
 		}
-		if (c.hosts.length > 0) structure = rebuild(hosts(c), structure);
+		if (c.hosts.length > 0 && structure < TREE) structure = rebuild(hosts(c), structure);
 		// (what is past the cut styled again when it is laid out)
 		var marked = later(c.restyle.changed());
 		if (sheetMarked != null && sheetMarked.length > 0) {
 			for (el in sheetMarked) marked.push(el);
 		}
-		var redo = restyle(marked, structure);
+		var redo = restyle(marked, structure, c.svgDirty);
+		// (inline <svg> mutations: refresh b.svg in place without rebuilding the document box tree)
+		if (redo < TREE && c.svgDirty.length > 0) redo = refreshSvgs(c.svgDirty, c.added, redo);
 		// (a text changed in place: its run's text, its blocks laid out again)
 		if (redo < TREE) for (t in c.texts) {
 			// (past where a tree made in part stopped: made from the text as it is then)
@@ -1079,6 +1098,7 @@ class DocumentView {
 			redo = LAYOUT;
 		}
 		if (c.taken != null) for (r in c.taken) if (!r.node.isConnected) gone(r.node);
+		for (n in c.svgGone) if (!n.isConnected) gone(n);
 		c.clear();
 		document.shadowsSeen();
 		redone(redo);
@@ -1108,6 +1128,8 @@ class DocumentView {
 	function gone(n:Node) {
 		if (n.nodeType == Node.ELEMENT_NODE) {
 			var el:Element = cast n;
+			// (an element never styled has no styled descendants in the cascade cache)
+			if (styles.cached(el) == null) return;
 			styles.drop(el);
 			var sr = Node.shadows == null ? null : Slots.shadowOf(el);
 			if (sr != null) gone(sr);
@@ -1347,9 +1369,51 @@ class DocumentView {
 	function mediaOf(width:Float, height:Float):CssMediaContext
 		return options.media ?? {type: "screen", width: width, height: height, resolution: options.resolution ?? 1, color: 8, scheme: options.scheme, prefs: options.prefs};
 
+	static inline function sameDim(a:Float, b:Float):Bool
+		return a == b || (Math.isNaN(a) && Math.isNaN(b));
+
+	// Refresh dirty inline <svg> replaced boxes in place (PAINT if intrinsic size unchanged, else LAYOUT).
+	function refreshSvgs(dirty:Array<Element>, added:Null<Array<Node>>, redo:Int):Int {
+		var addedSet:Null<ObjectMap<Node, Bool>> = null;
+		if (added != null && added.length > 0) {
+			addedSet = new ObjectMap();
+			for (n in added) addedSet.set(n, true);
+		}
+		for (svgEl in dirty) {
+			if (!svgEl.isConnected) continue;
+			if (addedSet != null && (addedSet.exists(svgEl) || inside(svgEl, addedSet))) continue;
+			var bs = boxesOf(svgEl);
+			if (bs.length == 0) continue;
+			for (b in bs) {
+				if (b.pseudo != null) continue;
+				if (b.kind != InlineReplaced && b.kind != BlockReplaced) continue;
+				var oldSvg = b.svg;
+				var newSvg = styles.svg(svgEl);
+				if (oldSvg != null) SvgImages.drop(oldSvg);
+				b.svg = newSvg;
+				spans.fresh = true;
+				var sameSize = oldSvg != null && newSvg != null
+					&& sameDim(oldSvg.width, newSvg.width)
+					&& sameDim(oldSvg.height, newSvg.height)
+					&& sameDim(oldSvg.naturalWidth, newSvg.naturalWidth)
+					&& sameDim(oldSvg.naturalHeight, newSvg.naturalHeight)
+					&& sameDim(oldSvg.ratio, newSvg.ratio);
+				if (sameSize) {
+					damaged(b);
+					if (redo < PAINT) redo = PAINT;
+				} else {
+					stale(b);
+					damage = null;
+					if (redo < LAYOUT) redo = LAYOUT;
+				}
+			}
+		}
+		return redo;
+	}
+
 	// (the elements marked styled again, those their changes reach too, their
 	// boxes' styles swapped: what it takes, the most of it and redo)
-	function restyle(marked:Array<Element>, redo:Int):Int {
+	function restyle(marked:Array<Element>, redo:Int, ?svgDirty:Array<Element>):Int {
 		var olds = new ObjectMap<Element, BoxStyle>(), queued = new ObjectMap<Element, Bool>();
 		for (el in marked) {
 			var o = styles.cached(el);
@@ -1369,19 +1433,32 @@ class DocumentView {
 			if (motions != null) moving();
 			if (motion != null) {
 				// (the style shown: a transition's, else the cascade's)
-				old = motion.shown(el) ?? old;
-				now = motion.restyled(el, old, now);
-				// (a layer of its own while its opacity or transform moves, none once it rests: the order made again)
-				if (lift(el, motion.promoted(el) || jsPromoted.exists(el))) {
-					orderFresh = true;
-					spans.fresh = true;
-					damage = null;
-					if (redo < ORDER) redo = ORDER;
+				var shownStyle = motion.shown(el);
+				if (shownStyle != null || now != old) {
+					if (shownStyle != null) old = shownStyle;
+					now = motion.restyled(el, old, now);
+					// (a layer of its own while its opacity or transform moves, none once it rests: the order made again)
+					if (lift(el, motion.promoted(el) || jsPromoted.exists(el))) {
+						orderFresh = true;
+						spans.fresh = true;
+						damage = null;
+						if (redo < ORDER) redo = ORDER;
+					}
 				}
 			}
 			if (now == old) continue;
+			// (what the change of one style to another takes, and whether it passes down, worked out once per pair: many elements share both)
+			var pairs = levels.get(old);
+			if (pairs == null) levels.set(old, pairs = new ObjectMap());
+			var packed = pairs.get(now);
+			if (packed == null) {
+				var lv = styles.level(old, now);
+				var pd = styles.passesDown(old, now) ? 16 : 0;
+				pairs.set(now, packed = lv | pd);
+			}
+			var level = packed & 15;
 			// (what its children inherit, or their blockification, changed: they are styled again too)
-			if (styles.passesDown(old, now)) {
+			if (packed & 16 != 0) {
 				if (Node.shadows == null) {
 					var ch = el.firstElementChild;
 					while (ch != null) {
@@ -1407,11 +1484,6 @@ class DocumentView {
 					});
 				}
 			}
-			// (what the change of one style to another takes, worked out once a pair: many elements share both)
-			var pairs = levels.get(old);
-			if (pairs == null) levels.set(old, pairs = new ObjectMap());
-			var level = pairs.get(now);
-			if (level == null) pairs.set(now, level = styles.level(old, now));
 			if (level == NOTHING) {
 				// (nothing of it shows, a custom property: its boxes given it, or the next change finds them in another)
 				for (b in boxesOf(el)) if (b.pseudo == null) swap(b, el, old, now, quiet, false, true);
@@ -1419,7 +1491,12 @@ class DocumentView {
 			}
 			if (el.namespaceURI == DocumentChanges.SVG) {
 				var r = DocumentChanges.svgRoot(el);
-				if (r != null) touched(r);
+				if (r != null) {
+					touched(r);
+					if (svgDirty != null && svgDirty.indexOf(r) < 0) svgDirty.push(r);
+					// SVG descendants have no boxes in BoxTree; refreshing r's inline Svg handles all visual/display changes.
+					if (el != r && boxesOf(el).length == 0) continue;
+				}
 			}
 			if (level == TREE) {
 				jsPromoted.remove(el);
@@ -1447,7 +1524,9 @@ class DocumentView {
 			// a paint recorded of it changed: nothing copied from the last paint)
 			if (level == ORDER) orderFresh = true;
 			if (level == ORDER || level == PAINT) spans.fresh = true;
-			if (level == PAINT) for (b in boxes) damaged(b) else damage = null;
+			if (level == PAINT) {
+				if (redo <= PAINT && damage != null) for (b in boxes) damaged(b);
+			} else damage = null;
 			for (b in boxes) if (b.pseudo == null) swap(b, el, old, now, swaps, level == LAYOUT);
 			// (its pseudo-elements' boxes: their styles made again, swapped the same way, or the tree made again)
 			for (b in boxes) if (b.pseudo != null && redo < TREE) {
@@ -1847,6 +1926,10 @@ class DocumentView {
 	function damaged(b:Box) {
 		var d = damage;
 		if (d == null) return;
+		if (d.length >= 64) {
+			damage = null;
+			return;
+		}
 		var id = kept(b);
 		if (id < 0 && (b.kind == Block || b.kind == Container)) id = fragmentOf(b);
 		if (b.kind != Block && b.kind != Container && b.kind != BlockReplaced && b.kind != InlineReplaced) id = -1;

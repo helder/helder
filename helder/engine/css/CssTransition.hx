@@ -31,7 +31,10 @@ typedef CssTransitionStart = {
 //   for (t in CssTransition.starts(before, after)) motion.start(t);
 //   CssTransition.value(t, 0.25);  // the terms a quarter second in
 class CssTransition {
+	static var allAnimatable:Null<Array<Int>> = null;
+
 	public static function starts(before:CssStyle, after:CssStyle):Array<CssTransitionStart> {
+		if (before == after) return [];
 		var names = after.terms(TransitionProperty);
 		if (names.length == 1 && names[0].match(Keyword("none"))) return [];
 		var durations = CssText.layers(after.terms(TransitionDuration)), delays = CssText.layers(after.terms(TransitionDelay));
@@ -47,22 +50,17 @@ class CssTransition {
 			easings: CssText.layers(after.terms(TransitionTimingFunction)),
 			behaviors: CssText.layers(after.terms(TransitionBehavior))
 		};
-		// (each longhand's index in the lists, the last naming it)
-		var chosen = new Map<Int, Int>(), order = [];
-		for (k in 0...lists.names.length) for (p in longhands(lists.names[k])) {
-			if (!chosen.exists(p)) order.push(p);
-			chosen.set(p, k);
-		}
+		var sameColor = before.terms(Color) == after.terms(Color);
 		var out = [];
-		for (id in order) {
-			var p:CssProperty = cast id, k = chosen[id];
-			var duration = seconds(lists.durations[k % lists.durations.length]), delay = seconds(lists.delays[k % lists.delays.length]);
-			if (Math.max(duration, 0) + delay <= 0) continue;
+		inline function checkProp(p:CssProperty, duration:Float, delay:Float, k:Int) {
+			if (Math.max(duration, 0) + delay <= 0) return;
+			var rawBefore = before.terms(p), rawAfter = after.terms(p);
+			if (rawBefore == rawAfter && (sameColor || (!usesCurrentColor(rawBefore) && p != OutlineColor))) return;
 			var from = resolved(before, p), to = resolved(after, p);
-			if (CssIntern.key(from) == CssIntern.key(to)) continue;
+			if (from == to || CssIntern.key(from) == CssIntern.key(to)) return;
 			var discrete = CssInterpolate.values(p, from, to, 0.5) == null;
 			var behavior = lists.behaviors[k % lists.behaviors.length];
-			if (discrete && !(behavior.length == 1 && behavior[0].match(Keyword("allow-discrete")))) continue;
+			if (discrete && !(behavior.length == 1 && behavior[0].match(Keyword("allow-discrete")))) return;
 			out.push({
 				property: p,
 				from: from,
@@ -73,7 +71,33 @@ class CssTransition {
 				discrete: discrete
 			});
 		}
+		if (lists.names.length == 1) {
+			var duration = seconds(lists.durations[0]), delay = seconds(lists.delays[0]);
+			if (Math.max(duration, 0) + delay > 0) {
+				for (id in longhands(lists.names[0])) checkProp(cast id, duration, delay, 0);
+			}
+			return out;
+		}
+		// (each longhand's index in the lists, the last naming it)
+		var chosen = new Map<Int, Int>(), order = [];
+		for (k in 0...lists.names.length) for (p in longhands(lists.names[k])) {
+			if (!chosen.exists(p)) order.push(p);
+			chosen.set(p, k);
+		}
+		for (id in order) {
+			var p:CssProperty = cast id, k = chosen[id];
+			checkProp(p, seconds(lists.durations[k % lists.durations.length]), seconds(lists.delays[k % lists.delays.length]), k);
+		}
 		return out;
+	}
+
+	static function usesCurrentColor(t:Array<CssTerm>):Bool {
+		for (x in t) switch x {
+			case Color(c) if (c.keyword == "currentcolor"): return true;
+			case Func(_, args): if (usesCurrentColor(args)) return true;
+			case _:
+		}
+		return false;
 	}
 
 	// The transition's value at a time since it started, in seconds: the
@@ -96,7 +120,7 @@ class CssTransition {
 		}
 		if (name == null || name == "none") return [];
 		if (name == "all")
-			return [for (k in 0...CssProperties.COUNT) if (!CssProperties.logical(cast k) && CssProperties.animation(cast k) != 2) k];
+			return allAnimatable ?? (allAnimatable = [for (k in 0...CssProperties.COUNT) if (!CssProperties.logical(cast k) && CssProperties.animation(cast k) != 2) k]);
 		var p = CssProperties.of(name);
 		if (p != null) return CssProperties.animation(p) == 2 ? [] : [p];
 		var d = CssGrammars.property(name);
@@ -124,12 +148,14 @@ class CssTransition {
 		var t = s.terms(p);
 		// (outline-color's auto is currentcolor's, to interpolate)
 		if (p == OutlineColor && t.length == 1 && t[0].match(Keyword("auto"))) return s.terms(Color);
+		if (!usesCurrentColor(t)) return t;
 		var current = s.terms(Color);
 		var color = current.length == 1 ? current[0] : null;
+		if (color == null) return t;
 		return [for (x in t) switch x {
-			case Color(c) if (c.keyword == "currentcolor" && color != null): color;
+			case Color(c) if (c.keyword == "currentcolor"): color;
 			case Func(f, args): Func(f, [for (a in args) switch a {
-					case Color(c) if (c.keyword == "currentcolor" && color != null): color;
+					case Color(c) if (c.keyword == "currentcolor"): color;
 					case _: a;
 				}]);
 			case _: x;

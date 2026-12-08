@@ -337,17 +337,7 @@ class CssStyle extends CssStyleGroups {
 		if (font != other.font || inheritedText != other.inheritedText || list != other.list || table != other.table || ui != other.ui) return true;
 		if (box != other.box && display != other.display) return true;
 		if (customs == other.customs) return false;
-		#if (!macro && target.name == "hxmc")
-		var names = helder.engine.css.CssResolver.LayeredCustomMap.changed(customs, other.customs);
-		if (names != null) return names.length > 0;
-		#end
-		var n = 0;
-		for (k => v in customs) {
-			n++;
-			if (!other.customs.exists(k) || other.customs.get(k) != v) return true;
-		}
-		for (_ in other.customs.keys()) n--;
-		return n != 0;
+		return !CssResolver.equalCustoms(customs, other.customs);
 	}
 
 	// (what writing needs: currentcolor's colour, and em for colours' math)
