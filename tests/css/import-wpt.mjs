@@ -14,7 +14,12 @@ const SUITES = ['css/CSS2', 'css/css-page', 'css/css-break', 'css/css-gcpm', 'cs
 const checkoutOnly = process.argv.includes('--checkout')
 const root = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'bin/wpt')
 // (the reftests' resources too: Ahem and the other test fonts, the shared images)
-const SPARSE = ['/css/', '/dom/nodes/', '/LICENSE.md', '/fonts/', '/images/']
+// (dom-api's suites too: html's forms and focus, selection, webmessaging, url, Location,
+// User Timing, cookies, error reporting; html/resources their helpers)
+const SPARSE = ['/css/', '/dom/', '/uievents/', '/pointerevents/', '/resources/', '/common/', '/LICENSE.md', '/fonts/', '/images/', '/accname/', '/wai-aria/', '/html-aam/',
+  '/html/semantics/forms/', '/html/interaction/focus/', '/html/resources/', '/selection/', '/webmessaging/', '/url/',
+  '/html/browsers/history/the-location-interface/', '/user-timing/', '/cookies/', '/html/webappapis/scripting/processing-model-2/',
+  '/custom-elements/', '/domxpath/', '/html/dom/elements/global-attributes/', '/shadow-dom/']
 const out = 'tests/css/fixtures'
 
 if (!fs.existsSync(root)) {
@@ -31,7 +36,7 @@ if (checkoutOnly) process.exit(0)
 fs.mkdirSync(out, {recursive: true})
 fs.copyFileSync(path.join(root, 'LICENSE.md'), 'tests/css/WPT-LICENSE.md')
 
-const scope = JSON.parse(fs.readFileSync('src/helder/css/scope.json', 'utf8'))
+const scope = JSON.parse(fs.readFileSync('helder/engine/css/scope.json', 'utf8'))
 const module = new Map(Object.entries(scope.modules).flatMap(([m, names]) => names.map(n => [n, m])))
 const report = []
 

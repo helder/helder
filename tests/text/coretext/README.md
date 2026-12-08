@@ -1,6 +1,6 @@
 # CoreText's own output
 
-What helder.text's CoreGraphics pipeline (`src/helder/text/GlyphPipeline.hx`)
+What helder.engine.text's CoreGraphics pipeline (`helder/engine/text/GlyphPipeline.hx`)
 is checked against.
 
 From Rune (github.com/anomalyco/rune, MIT, `RUNE-LICENSE.txt`), captured

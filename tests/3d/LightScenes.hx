@@ -1,8 +1,9 @@
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.math.Vec4;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
 import helder.scene.*;
-import helder.math.Quat;
+import helder.core.math.Quat;
 import helder.scene.render.*;
 import helder.scene.render.LightKind;
 import helder.scene.render.Lod.LodLevel;

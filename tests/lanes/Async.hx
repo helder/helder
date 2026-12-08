@@ -8,23 +8,20 @@ using StringTools;
 
 class Async {
 	public static final LANES:Array<Lane> = [
-		{name: "tls", about: "helder.async's https, wss and http natively", run: () -> {
+		{name: "tls", about: "helder.core.async's https, wss and http natively", run: () -> {
 			exe("bin/async/TlsCheck", cps(["src", "tests/async"]).concat(["-main", "TlsCheck"]));
 			run(exePath("bin/async/TlsCheck", HOST), []);
 		}},
-		{name: "async", about: "helder.async on Eval, natively and as wasm32-wasi", run: async},
+		{name: "async", about: "helder.core.async natively and as wasm32-wasi", run: async},
 		{name: "header-check", about: "typed C bindings against each POSIX target's headers", run: headerCheck},
-		{name: "jobs", about: "helder.jobs' sendable check's rejections", run: jobsLane},
-		{name: "parallel", about: "helder.parallel's body rules' rejections and HELDER_PARALLEL", run: parallelLane},
-		{name: "jobs-web", about: "helder.jobs on Web Workers in headless Chromium", run: jobsWeb},
-		{name: "async-web", about: "helder.async's browser loop in headless Chromium", run: asyncWeb}
+		{name: "jobs", about: "helder.core.jobs' sendable check's rejections", run: jobsLane},
+		{name: "parallel", about: "helder.scene.parallel's body rules' rejections and HELDER_PARALLEL", run: parallelLane},
+		{name: "jobs-web", about: "helder.core.jobs on Web Workers in headless Chromium", run: jobsWeb},
+		{name: "async-web", about: "helder.core.async's browser loop in headless Chromium", run: asyncWeb}
 	];
 
-	// (ASYNC_TARGETS: the example also built for those, comma-separated, e.g.
-	// macos-arm64,windows-x86_64: their runtime objects installed)
 	static function async() {
 		var cp = cps(["src", "tests/async"]);
-		interp(cp, "AsyncCheck");
 		exe("bin/async/AsyncCheck", cp.concat(["-main", "AsyncCheck"]));
 		run(exePath("bin/async/AsyncCheck", HOST), []);
 		// (TLS by mbedtls: a server and a client in one process, https and wss over it)
@@ -32,12 +29,6 @@ class Async {
 		run(exePath("bin/async/TlsCheck", HOST), []);
 		wasm("bin/async/WebCheck.wasm", cp.concat(["-main", "WebCheck"]));
 		run(NODE, ["tests/async/web.mjs", "bin/async/WebCheck.wasm"]);
-		var dev = cps(["src", "examples/async-dev"]).concat(["-main", "AsyncDev"]);
-		exe("bin/async/AsyncDev", dev);
-		Sys.println('AsyncDev: ${Math.round(FileSystem.stat(exePath("bin/async/AsyncDev", HOST)).size / 1024)} KB');
-		run(NODE, ["tests/async/dev.mjs", exePath("bin/async/AsyncDev", HOST), "bin/async"]);
-		for (t in (Sys.getEnv("ASYNC_TARGETS") ?? "").split(","))
-			if (t != "") native('bin/async/$t/AsyncDev', dev, t);
 	}
 
 	static function headerCheck() {
@@ -51,7 +42,7 @@ class Async {
 			var out = 'bin/header-check/$t', cpp = '$out.cpp';
 			var b = build(cp.concat(["-main", "HeaderCheck", "-D", 'hxmc.target=$t', "-D", "hxmc.lower-only", "-D", 'hxmc.header-check=$cpp', "--custom-target", 'hxmc=$out']), '$out.log');
 			if (b.code != 0) throw new Failed('header-check $t: the build failed:\n' + b.log);
-			var asserts = File.getContent(cpp).split("\n").filter(l -> l.indexOf("src/helder/") >= 0).length;
+			var asserts = File.getContent(cpp).split("\n").filter(l -> ~/src\/(\w+\/)+helder\//.match(l)).length;
 			run(zig, ["c++", "-target", triple, "-std=c++17", "-nostdinc++", "-c", "-o", '$out.o', "-x", "c++", cpp]);
 			Sys.println('header-check $t: $asserts assertions of helder\'s, ok');
 		}
@@ -61,9 +52,9 @@ class Async {
 	static function jobsLane() {
 		var cp = cps(["src", "tests/jobs/reject"]);
 		for (r in [
-			{main: "NotSendable", want: "helder.jobs: count's input cannot be sent: .items[]: Item is a class"},
-			{main: "NotSendableChannel", want: "helder.jobs: a Channel's value cannot be sent: Int -> Void is a function"},
-			{main: "NotKernel", want: "a GC-free job is an @:hxmc.kernel @:hxmc.callback static function (job:helder.jobs.Job):Int (raw)"},
+			{main: "NotSendable", want: "helder.core.jobs: count's input cannot be sent: .items[]: Item is a class"},
+			{main: "NotSendableChannel", want: "helder.core.jobs: a Channel's value cannot be sent: Int -> Void is a function"},
+			{main: "NotKernel", want: "a GC-free job is an @:hxmc.kernel @:hxmc.callback static function (job:helder.core.jobs.Job):Int (raw)"},
 			{main: "ReadsRaw", want: "Mem, Atomic and C functions need @:hxmc.unsafe"}
 		]) {
 			var b = build(cp.concat(["-main", r.main, "--custom-target", 'hxmc=bin/jobs/reject/${r.main}']), 'bin/jobs/reject/${r.main}.log');
@@ -72,9 +63,9 @@ class Async {
 		}
 	}
 
-	// (a body's rules, helder.parallel.ParallelScan's: a program each rejects,
+	// (a body's rules, helder.scene.parallel.ParallelScan's: a program each rejects,
 	// its message and line expected; then HELDER_PARALLEL's forms, each
-	// site's choice printed. The forms' tests are src/helder/parallel's, the test lane's)
+	// site's choice printed. The forms' tests are helder/scene/parallel's, the test lane's)
 	static function parallelLane() {
 		var cp = cps(["src", "tests/parallel/reject"]);
 		for (r in [

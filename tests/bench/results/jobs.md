@@ -246,7 +246,7 @@ them).
 
 ## What the API should look like
 
-This is a description; no API was added to helder.async.
+This is a description; no API was added to helder.core.async.
 
 - **GC-free jobs, the engine's default**: a job is an `@:hxmc.unsafe` static
   function over owned off-heap buffers. It takes an input buffer and a few
@@ -357,10 +357,10 @@ main thread), the counters from `hxmc.GcStats` (no `@:access`, no
 numbers hold. Probe: d's longest pause 0.61 ms (0.54-0.86), decode 168 ms;
 d0 154 ms; b 35 ms (32-47); the worker's allocation for b now exact (119 MB).
 
-## Through helder.jobs (2026-10-28)
+## Through helder.core.jobs (2026-10-28)
 
 The same frames and photo through the real API (tests/bench/JobsApi.hx,
-in `bun run test bench jobs`): the frames a task on helder.async's loop
+in `bun run test bench jobs`): the frames a task on helder.core.async's loop
 (its timers and waits, as App.run drives it), the decode
 `ImageJobs.pixels`: PngCore as a GC-free job on the pool natively, on a
 worker's instance on wasm32 (node 22, worker_threads, helder test's
@@ -412,7 +412,7 @@ for a loop), AsyncDev +4.4 KB (the loop's wake pipe).
 
 ## One PNG decoder (2026-10-28)
 
-OffHeapPng became helder.image's `PngCore`, the only PNG decoder (Adam7
+OffHeapPng became helder.web.image's `PngCore`, the only PNG decoder (Adam7
 and APNG frames' streams added, the errors PngDecoder's), over `Raw`
 (native memory on hxmc, Bytes on Eval); `PngDecoder` decodes a Bytes in
 place through it, `ImageJobs` an IoBuffer as a job. Against the

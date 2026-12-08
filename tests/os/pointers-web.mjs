@@ -1,4 +1,4 @@
-// helder.os's pointers in headless Chromium (bun run test touch-web):
+// helder.app.os's pointers in headless Chromium (bun run test touch-web):
 // PointersWebCheck.wasm on a 300x200 canvas at a pixel ratio of 2, driven by the
 // DevTools protocol's touches (two fingers at once, moved, lifted, one
 // cancelled), a pen and the mouse (Input.dispatchMouseEvent's pointerType),
@@ -24,10 +24,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const [wasm, thread] = process.argv.slice(2), worker = thread === 'worker', mode = worker ? ' (in a worker)' : '';
 const files = {
 	'/test.wasm': wasm,
-	'/os/browser.mjs': path.join(here, '../../src/helder/os/browser.mjs'),
-	'/os/imports.mjs': path.join(here, '../../src/helder/os/imports.mjs'),
-	'/os/thread.mjs': path.join(here, '../../src/helder/os/thread.mjs'),
-	'/os/worker.mjs': path.join(here, '../../src/helder/os/worker.mjs'),
+	'/os/browser.mjs': path.join(here, '../../helder/app/os/browser.mjs'),
+	'/os/imports.mjs': path.join(here, '../../helder/app/os/imports.mjs'),
+	'/os/thread.mjs': path.join(here, '../../helder/app/os/thread.mjs'),
+	'/os/worker.mjs': path.join(here, '../../helder/app/os/worker.mjs'),
 };
 const types = { '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
 const page = `<!doctype html><title>PointersWebCheck</title><body style="margin:0">

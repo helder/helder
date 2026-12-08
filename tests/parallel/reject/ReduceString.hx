@@ -1,5 +1,5 @@
-import helder.parallel.Items;
-import helder.parallel.Parallel;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.Parallel;
 
 // a reduction of what is no Int or Float
 function main() {

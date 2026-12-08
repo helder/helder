@@ -1,6 +1,6 @@
 # CSS tests
 
-helder.css's checks, natively: its tables and grammars against cases of
+helder.engine.css's checks, natively: its tables and grammars against cases of
 [web-platform-tests](https://github.com/web-platform-tests/wpt) read
 statically, its syntax against css-parsing-tests (below):
 
@@ -12,7 +12,7 @@ bun run test css
   inheritance helpers (`test_valid_value`, `test_invalid_value`,
   `test_computed_value`, `test_shorthand_value`, the fuzzy color ones,
   `assert_inherited` and `assert_not_inherited`), for checkpoint 1's
-  properties (src/helder/css/scope.json; `--*` for custom properties),
+  properties (helder/engine/css/scope.json; `--*` for custom properties),
   grouped by property and kind, each row with its file (`files`); the
   header names each kind's row.
 - `fixtures/selectors.json`: dom/nodes/selectors.js's invalid, valid and
@@ -53,7 +53,7 @@ The fixtures are WPT's, BSD-3-Clause licensed (`WPT-LICENSE.md`).
 
 ## css-parsing-tests
 
-helder.css's syntax against
+helder.engine.css's syntax against
 [css-parsing-tests](https://github.com/SimonSapin/css-parsing-tests), the
 css lane's second check (BLESS=1: manifest.json's pending cases from the
 results):
@@ -87,7 +87,7 @@ node tests/css/import-css-parsing-tests.mjs [checkout]
 BLESS=1 bun run test css
 ```
 
-`make-encodings.mjs` makes src/helder/css/EncodingData.hx from WHATWG
+`make-encodings.mjs` makes helder/engine/css/EncodingData.hx from WHATWG
 Encoding's encodings.json and indexes.json.
 
 ## Selectors
@@ -97,7 +97,7 @@ dom/nodes/selectors.js, BSD-3-Clause: `WPT-LICENSE.md`; extracted by
 `import-wpt.mjs`). Its invalid selectors must not parse and its valid and
 scoped ones must (querySelector's: no @namespace declared). Then the
 valid ones run as ParentNode-querySelector-All.html runs them, on
-`selectors.html` parsed by helder.dom:
+`selectors.html` parsed by helder.engine.dom:
 
 - setupSpecialElements' elements are added;
 - the contexts are the document, the in-document `#root`, a detached
@@ -114,7 +114,7 @@ so they are only parsed.
 
 ## Values
 
-helder.css's values against WPT's value cases (fixtures/values.json) and
+helder.engine.css's values against WPT's value cases (fixtures/values.json) and
 css-parsing-tests' colours, natively (`bun run test css`; BLESS=1:
 values-manifest.json and the counts below; SHOW=1: each case that doesn't
 pass):
@@ -149,69 +149,81 @@ pass):
 
 
 <!-- values -->
-22580 of 22876 required (98.7%): checkpoint 1's progress; 296 pending, our gaps; 7075 skipped, not checkpoint 1's.
+25623 of 25986 required (98.6%): checkpoint 1's progress; 363 pending, our gaps; 5468 skipped, not checkpoint 1's.
 
 | Pending, by the stage that clears them | Cases |
 | --- | --- |
-| layout | 255 |
-| values | 24 |
-| cascade | 17 |
+| layout | 258 |
+| cascade | 67 |
+| values | 38 |
 
 | Pending because | Cases |
 | --- | --- |
 | layout: grid tracks' sizes | 183 |
-| layout: getComputedStyle's resolved value (the used one) | 39 |
+| cascade: the test's own sizes (font size, container) | 47 |
+| layout: getComputedStyle's resolved value (the used one) | 42 |
 | layout: percentages of the containing block | 27 |
-| cascade: the test sets the element's color from a script (target.style.color), which a static read doesn't see | 17 |
+| cascade: the test sets the element's color from a script (target.style.color), which a static read doesn't see | 18 |
+| values: rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed) | 13 |
 | values: box-shadow's longhands (Borders 4): WPT has a draft's expectations, no browser the longhands | 9 |
 | layout: the font's own metrics | 6 |
 | values: Align 3's `[ first | last ]? && baseline` takes `baseline last` | 5 |
 | values: Images 3's grammar still has `<angle> || flip`, which browsers dropped and WPT rejects | 5 |
 | values: WPT's computed gradients in cursor: its expected texts drop a parenthesis, and cursor's grammar has image-set() of URLs, not <image> | 3 |
+| cascade: shorthands serialize from their longhands | 2 |
 | values: WPT disagrees with itself: translateX() as written in one file, scalex() lowercase in the others (followed) | 1 |
+| values: WPT's linear(): 8-digit percentage precision in one computed case and parse-time canonicalization of linear(calc(0/0), 1) | 1 |
 | values: its initial value: WPT has Text Decoration 4's auto, checkpoint 1's table 3's over right | 1 |
 
 | Skipped because | Cases |
 | --- | --- |
 | outdated fixture: css-parsing-tests leaves lab() and lch() unclamped (WPT and Color 4: L in its range, C at least 0) | 2760 |
-| out of scope: Color 5 and 6 (color-mix(), light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4 and Color 5's relative colours | 2371 |
-| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 617 |
+| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 645 |
 | outdated fixture: css-parsing-tests resolves none in hsl() and hwb() (WPT: kept) | 488 |
 | outdated fixture: css-parsing-tests keeps rgb()'s fractions (WPT: rounded) | 468 |
-| out of scope: container query units (@container is deferred) | 85 |
+| out of scope: Color 5 and 6 (light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4, Color 5's relative colours and color-mix() | 447 |
+| out of scope: clip-path path(), shape(), url() and polygon(round) | 205 |
+| out of scope: Gaps 1's lists of rules (repeat(), one per gap) | 114 |
 | out of scope: url()'s request modifiers and param() (Values 5) | 78 |
+| out of scope: a draft's value past checkpoint 1's modules | 64 |
 | out of scope: Text 4's white-space-trim | 51 |
 | out of scope: Flexbox 2's balance | 38 |
 | out of scope: Transforms 2 (3D functions, percentages in scale()) | 28 |
-| out of scope: a draft's value past checkpoint 1's modules | 28 |
 | out of scope: Fonts 5's oblique-only | 20 |
 | out of scope: Backgrounds 4's border-area | 13 |
 | out of scope: Grid 3's grid-lanes (masonry) | 12 |
 | out of scope: Images 5's object-fit pairs | 9 |
 | out of scope: writing modes (deferred): the test's page is vertical | 9 |
+| out of scope: Masking 1's mask-border-* (planned) | 8 |
+| out of scope: anchor positioning (container-type: anchored) | 8 |
+| out of scope: Animations 2 (animation-timeline, animation-range) | 3 |
 
 | Module | Required | Pending | Skipped |
 | --- | --- | --- | --- |
 | colors | 4326 | 0 | 3735 |
 | compositing-2 | 43 | 0 | 0 |
 | css-align-3 | 738 | 5 | 18 |
-| css-backgrounds-3 | 1502 | 26 | 250 |
+| css-anchor-position-1 | 27 | 0 | 4 |
+| css-animations-1 | 290 | 5 | 22 |
+| css-backgrounds-3 | 1506 | 31 | 241 |
 | css-box-3 | 202 | 6 | 6 |
 | css-break-3 | 96 | 0 | 0 |
 | css-cascade-4 | 10 | 0 | 0 |
-| css-color-4 | 8485 | 0 | 2372 |
+| css-color-4 | 10396 | 23 | 438 |
+| css-conditional-5 | 147 | 0 | 12 |
 | css-contain-2 | 55 | 0 | 0 |
 | css-content-3 | 235 | 0 | 12 |
 | css-display-3 | 281 | 0 | 12 |
-| css-flexbox-1 | 251 | 0 | 51 |
-| css-fonts-4 | 950 | 6 | 87 |
+| css-flexbox-1 | 253 | 2 | 47 |
+| css-fonts-4 | 955 | 13 | 75 |
 | css-forms-1 | 11 | 0 | 0 |
-| css-grid-1 | 1021 | 183 | 3 |
+| css-grid-1 | 1021 | 184 | 2 |
 | css-images-3 | 123 | 5 | 9 |
-| css-inline-3 | 149 | 3 | 3 |
-| css-lists-3 | 224 | 0 | 9 |
+| css-inline-3 | 149 | 6 | 0 |
+| css-lists-3 | 227 | 6 | 0 |
 | css-logical-1 | 582 | 21 | 6 |
-| css-masking-1 | 12 | 0 | 0 |
+| css-masking-1 | 512 | 0 | 213 |
+| css-multicol-2 | 133 | 0 | 150 |
 | css-overflow-3 | 55 | 0 | 0 |
 | css-overflow-4 | 89 | 0 | 0 |
 | css-page-3 | 21 | 0 | 0 |
@@ -221,7 +233,7 @@ pass):
 | css-sizing-3 | 369 | 13 | 218 |
 | css-sizing-4 | 121 | 0 | 0 |
 | css-tables-3 | 45 | 0 | 0 |
-| css-text-3 | 427 | 0 | 55 |
+| css-text-3 | 427 | 2 | 53 |
 | css-text-4 | 84 | 0 | 0 |
 | css-text-decor-3 | 281 | 1 | 11 |
 | css-text-decor-4 | 35 | 0 | 0 |
@@ -231,20 +243,20 @@ pass):
 | css-ui-3 | 114 | 0 | 0 |
 | css-ui-4 | 125 | 3 | 8 |
 | css-writing-modes-3 | 22 | 0 | 0 |
-| filter-effects-1 | 591 | 0 | 34 |
+| filter-effects-1 | 612 | 13 | 0 |
 <!-- /values -->
 
 ## Differential
 
 `differential.mjs` (the css-differential lane, not in CI: it fetches)
-compares helder.css with @csstools/css-tokenizer and
+compares helder.engine.css with @csstools/css-tokenizer and
 css-parser-algorithms (pinned devDependencies, spec-conformant) on real
 stylesheets (`sheets.mjs`: pinned npm builds of Bootstrap, Tailwind 2,
 Bulma, GitHub's Primer, Foundation, Font Awesome, animate.css and
 normalize.css, fetched into bin/css/sheets) and 2,000 generated inputs
 made of CSS's edges (`FUZZ_SEED`). It checks every token's kind,
 offsets and value and the component values' tree; `CssDump.hx` writes
-helder.css's side. A NUL is filtered to U+FFFD before @csstools reads
+helder.engine.css's side. A NUL is filtered to U+FFFD before @csstools reads
 the text, as Syntax 3 §3.3 filters it: @csstools reads a NUL in an
 unquoted url as non-printable (a bad url), which css-parsing-tests'
 component_value_list #26 says it is not.
@@ -256,7 +268,7 @@ dom/nodes/selectors.js, BSD-3-Clause: `WPT-LICENSE.md`; extracted by
 `import-wpt.mjs`). Its invalid selectors must not parse and its valid and
 scoped ones must (querySelector's: no @namespace declared). Then the
 valid ones run as ParentNode-querySelector-All.html runs them, on
-`selectors.html` parsed by helder.dom:
+`selectors.html` parsed by helder.engine.dom:
 
 - setupSpecialElements' elements are added;
 - the contexts are the document, the in-document `#root`, a detached
@@ -273,7 +285,7 @@ so they are only parsed.
 
 ## Cascade
 
-helder.css's cascade against WPT's css-cascade and css-variables tests,
+helder.engine.css's cascade against WPT's css-cascade and css-variables tests,
 natively (`bun run test css`: CssCascadeCheck; BLESS=1:
 cascade-manifest.json and the counts below; SHOW=1: each case that
 doesn't pass):
@@ -294,7 +306,7 @@ logical properties are left out (#321 had none).
   and `assert_not_equals` read statically: elements by id, the root,
   `querySelectorAll`'s), variable-cycles' `test_cycles` (an element of
   its declarations), crash tests (the page styled whole).
-- `CssCascadeCheck.hx`: each page parsed by helder.dom and cascaded as
+- `CssCascadeCheck.hx`: each page parsed by helder.engine.dom and cascaded as
   WPT's harness shows it (a screen of 800 by 600); each case required
   unless cascade-manifest.json's `pending` says why; a case that fails on
   a page past checkpoint 1 (revert-rule, @scope, @container, @property,
@@ -330,7 +342,7 @@ The tests, by what became of them:
 
 ## Reftests
 
-helder.ui.box drawing WPT's reftests, natively (`CssReftestCheck.hx`, the
+helder.engine.ui.box drawing WPT's reftests, natively (`CssReftestCheck.hx`, the
 css-reftests lane):
 
 ```sh
@@ -362,7 +374,7 @@ bun run test css-render bin/wpt/css/CSS2/box/x.xht out.png --tree --ref bin/wpt/
   (a table, a float or clear, absolute or fixed positioning, generated
   content and lists, first-line and first-letter, inline blocks,
   vertical-align, line-height, white-space and the other line properties,
-  ex and ch, which helder.css computes without the font's metrics yet,
+  ex and ch, which helder.engine.css computes without the font's metrics yet,
   images); a rough guess, kept while it holds.
 - Every page is drawn with the same fonts on every machine
   (`WptPage.shared`): none of the system's (`HELDER_FONT_DIRS`), DejaVu
@@ -483,7 +495,7 @@ Pending by stage: generated content 257, positioning 203, inline 114, tables 81,
 
 ## Geometry
 
-The reftests' pages laid out by helder.ui.box against Chromium's layout
+The reftests' pages laid out by helder.engine.ui.box against Chromium's layout
 of them, box by box (the css-geometry lane, not a gate): where a pending
 test's layout first goes wrong, instead of how many pixels differ.
 
@@ -509,7 +521,7 @@ GEOMETRY_TOLERANCE=1 bin/css/CssGeometryCheck floats   # the snapshots kept: no 
   is never taken again.
 - `CssGeometryCheck.hx` lays each page out natively (`DocumentView`,
   `WptPage`'s options) and reads its fragments as the same shape
-  (`helder.ui.box.Geometry`: a box's fragments in page coordinates, an
+  (`helder.engine.ui.box.Geometry`: a box's fragments in page coordinates, an
   inline box's one a line, anonymous boxes left out), then compares
   (`GeometryDiff`): nodes matched by path, each rectangle within 0.5 px
   (`GEOMETRY_TOLERANCE`), a text node's fragments as lines (those touching
@@ -524,7 +536,7 @@ GEOMETRY_TOLERANCE=1 bin/css/CssGeometryCheck floats   # the snapshots kept: no 
   bin/css/geometry/results/<test>.json.
 - `GeometryProperty.hx` holds generated nested blocks (widths, heights,
   margins, padding, borders, lines of Ahem) against Chromium as a
-  helder.test property: `Chromium.compare(html)` (`Chromium.hx`, one
+  helder.tools.test property: `Chromium.compare(html)` (`Chromium.hx`, one
   browser for the process, `geometry.mjs --serve`) is the hook for others.
   100 cases in about 2 s; a failure is shrunk to its smallest page.
 
@@ -545,7 +557,7 @@ kept, the comparison takes 12 s (1.4 ms a test).
 ## GCPM
 
 WPT's css-gcpm tests (visual, paged, without references: what passes is
-in their own words) read through helder.css's GCPM API, natively (`bun run
+in their own words) read through helder.engine.css's GCPM API, natively (`bun run
 test css`: CssGcpmCheck; BLESS=1: gcpm-manifest.json; SHOW=1: each test's
 pages and what its words want):
 
@@ -559,6 +571,33 @@ pages and what its words want):
   page's running heads, a leader's fill. All 20 pass. Their reftests are
   pending in reftest-manifest.json, stage paged: the paged host draws them
   (Chromium has no GCPM, so no golden).
+
+## Registered custom properties
+
+WPT's css-properties-values-api cases that read statically, through
+helder.engine.css's cascade, natively (`bun run test css`: CssPropertiesCheck;
+BLESS=1: properties-manifest.json):
+
+- `fixtures/properties.json` (made by `import-properties.mjs` from the
+  checkout): at-property.html's `test_descriptor` (an @property's
+  descriptor as CSSOM reads it: an invalid syntax or inherits ignored, an
+  invalid initial-value dropping the rule), `test_applied` and
+  `test_not_applied` (the property's computed value on an element), and
+  register-property-syntax-parsing.html's `assert_valid` and
+  `assert_invalid` (a syntax and an initial value registerProperty()
+  takes or not, its arguments as JavaScript makes them strings).
+- `CssPropertiesCheck.hx`: each case through CssSheet and CssCascade
+  (CssSyntax: the syntax, the initial value, a value computed).
+
+## Media queries
+
+WPT's css/mediaqueries features known and unknown, natively (`bun run
+test css`: CssMediaCheck; BLESS=1: mediaqueries-manifest.json):
+`fixtures/mediaqueries.json` (made by `import-mediaqueries.mjs`) holds
+the preference features' `query_should_be_known` and
+`query_should_be_unknown` calls and test_media_queries.html's
+`expression_should_be_known` and `expression_should_be_unknown`; a query
+is known when `q, not all and q` matches, in a desktop window's context.
 
 ## Interpolation
 
@@ -582,16 +621,17 @@ doesn't pass):
   interpolation-manifest.json's `pending` says why.
 
 <!-- interpolation -->
-3559 of 4504 cases pass.
+4429 of 5219 cases pass.
 
 | Pending because | Cases |
 | --- | --- |
 | sizes: calc-size() and interpolate-size not yet (Values 5) | 380 |
 | transforms: 3D functions, axes and perspective not yet (2D only) | 262 |
-| grid: track lists not interpolated yet (Grid 1 §7.2.5) | 192 |
 | images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does | 48 |
 | resolved values: getComputedStyle's px are layout's, and this check has none | 37 |
+| columns: Gaps 1's lists of rules and Multicol 2's column-height not yet | 20 |
 | math functions: sign(), progress() and random() not resolved in computed values yet | 18 |
+| clip-path: path(), shape() and polygon(round) not yet | 17 |
 | display: expects an animation's flip (none until p > 0); without allow-discrete no transition starts | 6 |
 | colours: one channel off by one, a browser's 8-bit premultiplied rounding | 1 |
 | page: its script sets height: auto before this case, so neutral isn't the page's 10px | 1 |
@@ -604,11 +644,11 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 
 ### Values
 
-41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 21890 rows for 305 in-scope properties from 894 files (373 duplicates dropped), 9743 calls on 332 properties out of scope (most: position-area 2541, clip-path 341, shape-outside 271, offset-path 208, will-change 171, mask 159, animation-timing-function 125, animation-range 111), and 316 not read statically:
+41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 23393 rows for 337 in-scope properties from 1015 files (401 duplicates dropped), 8207 calls on 300 properties out of scope (most: position-area 2541, shape-outside 271, offset-path 208, will-change 171, animation-range 111, text-box 100, position-try-fallbacks 82, text-autospace 78), and 321 not read statically:
 
 | Why not read | Calls |
 | --- | --- |
-| a name not bound to a literal | 282 |
+| a name not bound to a literal | 287 |
 | in a helper | 19 |
 | a loop over what it can't read | 14 |
 | undefined in a template | 1 |
@@ -617,11 +657,14 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | --- | --- | --- | --- | --- | --- | --- |
 | compositing-2 | 2 | 18 | 5 | 18 | 0 | 2 |
 | css-align-3 | 15 | 245 | 242 | 240 | 22 | 12 |
+| css-anchor-position-1 | 2 | 8 | 9 | 12 | 0 | 2 |
+| css-animations-1 | 9 | 118 | 92 | 95 | 4 | 8 |
 | css-backgrounds-3 | 48 | 489 | 729 | 485 | 43 | 32 |
 | css-box-3 | 10 | 97 | 75 | 26 | 8 | 8 |
 | css-break-3 | 6 | 35 | 18 | 37 | 0 | 6 |
 | css-cascade-4 | 1 | 3 | 7 | 0 | 0 | 0 |
 | css-color-4 | 2 | 2028 | 1113 | 7714 | 0 | 2 |
+| css-conditional-5 | 3 | 46 | 72 | 39 | 0 | 2 |
 | css-contain-2 | 2 | 16 | 19 | 18 | 0 | 2 |
 | css-content-3 | 4 | 88 | 113 | 43 | 0 | 3 |
 | css-display-3 | 2 | 117 | 57 | 117 | 0 | 2 |
@@ -633,7 +676,8 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | css-inline-3 | 5 | 59 | 34 | 58 | 0 | 4 |
 | css-lists-3 | 7 | 93 | 59 | 75 | 1 | 5 |
 | css-logical-1 | 52 | 216 | 192 | 160 | 12 | 29 |
-| css-masking-1 | 1 | 3 | 4 | 4 | 0 | 1 |
+| css-masking-1 | 11 | 293 | 217 | 197 | 8 | 10 |
+| css-multicol-2 | 8 | 119 | 65 | 91 | 3 | 5 |
 | css-overflow-3 | 3 | 15 | 9 | 29 | 0 | 2 |
 | css-overflow-4 | 5 | 42 | 38 | 5 | 0 | 4 |
 | css-page-3 | 1 | 5 | 9 | 6 | 0 | 1 |

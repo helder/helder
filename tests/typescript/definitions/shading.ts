@@ -1,4 +1,4 @@
-// helder/scene's shading models (src/helder/scene/shading.ts) are
+// helder/scene's shading models (helder/scene/shading.ts) are
 // helder.scene.render.shading's in TypeScript: their variants print the
 // same text in every language as Haxe's (Shading.hx), with their layouts,
 // blocks and textures: pbr with its direct and indirect slots replaced

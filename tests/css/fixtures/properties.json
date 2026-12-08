@@ -1,0 +1,2474 @@
+{
+ "source": "web-platform-tests css/css-properties-values-api (at-property.html, register-property-syntax-parsing.html)",
+ "license": "BSD-3-Clause (tests/css/WPT-LICENSE.md)",
+ "unread": [
+  "at-property.html: test_descriptor(a name not bound to a literal (uppercase_first))",
+  "at-property.html: test_descriptor(a name not bound to a literal (uppercase_first))",
+  "at-property.html: test_descriptor(a name not bound to a literal (uppercase_first))",
+  "at-property.html: test_descriptor(a name not bound to a literal (uppercase_first))",
+  "at-property.html: test_descriptor(a name not bound to a literal (uppercase_first))",
+  "at-property.html: test_descriptor(a name not bound to a literal (uppercase_first))"
+ ],
+ "cases": [
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"<color>\"",
+   "expected": "<color>",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"<color> | none\"",
+   "expected": "<color> | none",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"<color># | <image> | none\"",
+   "expected": "<color># | <image> | none",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"foo | <length>#\"",
+   "expected": "foo | <length>#",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"foo | bar | baz\"",
+   "expected": "foo | bar | baz",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"notasyntax\"",
+   "expected": "notasyntax",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"*\"",
+   "expected": "*",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\" * \"",
+   "expected": " * ",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"* \"",
+   "expected": "* ",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"\t*\t\"",
+   "expected": "\t*\t",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"red\"",
+   "expected": "red",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"rgb(255, 0, 0)\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "<color>",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "foo | bar",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"default\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"initial\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"inherit\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"unset\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"revert\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"revert-layer\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"foo bar\"",
+   "expected": null,
+   "others": {
+    "initial-value": "foo bar"
+   }
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"Foo <length>\"",
+   "expected": null,
+   "others": {
+    "initial-value": "Foo 42px"
+   }
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"foo, bar\"",
+   "expected": null,
+   "others": {
+    "initial-value": "foo, bar"
+   }
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"<length> <percentage>\"",
+   "expected": null,
+   "others": {
+    "initial-value": "42px 100%"
+   }
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "syntax",
+   "specified": "\"|<length>\"",
+   "expected": null,
+   "others": {
+    "initial-value": "42px"
+   }
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "initial-value",
+   "specified": "10px",
+   "expected": "10px",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "initial-value",
+   "specified": "rgb(1, 2, 3)",
+   "expected": "rgb(1, 2, 3)",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "initial-value",
+   "specified": "red",
+   "expected": "red",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "initial-value",
+   "specified": "foo",
+   "expected": "foo",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "initial-value",
+   "specified": "foo(){}",
+   "expected": "foo(){}",
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "initial-value",
+   "specified": "3em",
+   "expected": null,
+   "others": {
+    "syntax": "\"<length>\""
+   }
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "initial-value",
+   "specified": "var(--x)",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "true",
+   "expected": true,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "false",
+   "expected": false,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "none",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "0",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "1",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "\"true\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "\"false\"",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "descriptor",
+   "descriptor": "inherits",
+   "specified": "calc(0)",
+   "expected": null,
+   "others": {}
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "*",
+   "initial": "foo(){}",
+   "inherits": false,
+   "expected": "foo(){}"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<angle>",
+   "initial": "42deg",
+   "inherits": false,
+   "expected": "42deg"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<angle>",
+   "initial": "1turn",
+   "inherits": false,
+   "expected": "360deg"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<color>",
+   "initial": "green",
+   "inherits": false,
+   "expected": "rgb(0, 128, 0)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<color>",
+   "initial": "rgb(1, 2, 3)",
+   "inherits": false,
+   "expected": "rgb(1, 2, 3)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<image>",
+   "initial": "url(\"http://a/\")",
+   "inherits": false,
+   "expected": "url(\"http://a/\")"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<integer>",
+   "initial": "5",
+   "inherits": false,
+   "expected": "5"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<length-percentage>",
+   "initial": "10px",
+   "inherits": false,
+   "expected": "10px"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<length-percentage>",
+   "initial": "10%",
+   "inherits": false,
+   "expected": "10%"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<length-percentage>",
+   "initial": "calc(10% + 10px)",
+   "inherits": false,
+   "expected": "calc(10% + 10px)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<length>",
+   "initial": "10px",
+   "inherits": false,
+   "expected": "10px"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<number>",
+   "initial": "2.5",
+   "inherits": false,
+   "expected": "2.5"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<percentage>",
+   "initial": "10%",
+   "inherits": false,
+   "expected": "10%"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<resolution>",
+   "initial": "50dppx",
+   "inherits": false,
+   "expected": "50dppx"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<resolution>",
+   "initial": "96dpi",
+   "inherits": false,
+   "expected": "1dppx"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<time>",
+   "initial": "10s",
+   "inherits": false,
+   "expected": "10s"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<time>",
+   "initial": "1000ms",
+   "inherits": false,
+   "expected": "1s"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<transform-function>",
+   "initial": "rotateX(0deg)",
+   "inherits": false,
+   "expected": "rotateX(0deg)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<transform-list>",
+   "initial": "rotateX(0deg)",
+   "inherits": false,
+   "expected": "rotateX(0deg)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<transform-list>",
+   "initial": "rotateX(0deg) translateX(10px)",
+   "inherits": false,
+   "expected": "rotateX(0deg) translateX(10px)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<url>",
+   "initial": "url(\"http://a/\")",
+   "inherits": false,
+   "expected": "url(\"http://a/\")"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "'foo bar'",
+   "inherits": false,
+   "expected": "\"foo bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": " 'foo bar' ",
+   "inherits": false,
+   "expected": "\"foo bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "'\"foo\" bar'",
+   "inherits": false,
+   "expected": "\"\\\"foo\\\" bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "\"bar baz\"",
+   "inherits": false,
+   "expected": "\"bar baz\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "\"bar 'baz'\"",
+   "inherits": false,
+   "expected": "\"bar 'baz'\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>+",
+   "initial": "'foo' 'bar'",
+   "inherits": false,
+   "expected": "\"foo\" \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>#",
+   "initial": "'foo', 'bar'",
+   "inherits": false,
+   "expected": "\"foo\", \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>+ | <string>#",
+   "initial": "'foo' 'bar'",
+   "inherits": false,
+   "expected": "\"foo\" \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>+ | <string>#",
+   "initial": " 'foo' 'bar'",
+   "inherits": false,
+   "expected": "\"foo\" \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>+ | <string>#",
+   "initial": "'foo' \"bar\"",
+   "inherits": false,
+   "expected": "\"foo\" \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string># | <string>+",
+   "initial": "'foo', 'bar'",
+   "inherits": false,
+   "expected": "\"foo\", \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string># | <string>+",
+   "initial": "'foo', 'bar' ",
+   "inherits": false,
+   "expected": "\"foo\", \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string># | <string>+",
+   "initial": "\"foo\", 'bar'",
+   "inherits": false,
+   "expected": "\"foo\", \"bar\""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "1px",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "foo",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "calc(1 + 2)",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "rgb(255, 99, 71)",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<string>",
+   "initial": "'foo' 2px",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<color>",
+   "initial": "tomato",
+   "inherits": false,
+   "expected": "rgb(255, 99, 71)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<color>",
+   "initial": "tomato",
+   "inherits": true,
+   "expected": "rgb(255, 99, 71)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "initial": "green",
+   "inherits": false,
+   "expected": "green"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<color>",
+   "initial": "green",
+   "expected": "rgb(0, 128, 0)"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<gandalf>",
+   "initial": "grey",
+   "inherits": false,
+   "expected": "grey"
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "gandalf",
+   "initial": "grey",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<color>",
+   "initial": "notacolor",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<length>",
+   "initial": "10em",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<transform-function>",
+   "initial": "translateX(1em)",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<transform-function>",
+   "initial": "translateY(1lh)",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<transform-list>",
+   "initial": "rotate(10deg) translateX(1em)",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "at-property.html",
+   "kind": "applied",
+   "syntax": "<transform-list>",
+   "initial": "rotate(10deg) translateY(1lh)",
+   "inherits": false,
+   "expected": ""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "--foo",
+   "initial": "--foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "--foo | <color>",
+   "initial": "--foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "--foo | <color>",
+   "initial": "red"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "--foo+",
+   "initial": "--foo --foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "--a | --b | --c",
+   "initial": "--b"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "*",
+   "initial": "a"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": " * ",
+   "initial": "b"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": "2px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": " <number>",
+   "initial": "5"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<percentage> ",
+   "initial": "10%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>+",
+   "initial": "red"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": " <length>+ | <percentage>",
+   "initial": "2px 8px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": " <length>+ | <color>#",
+   "initial": "red, blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>|<percentage>|<length-percentage>",
+   "initial": "2px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color> | <image> | <url> | <integer> | <angle>",
+   "initial": "red"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<time> | <resolution> | <transform-list> | <custom-ident>",
+   "initial": "red"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "\t<color>\n|   foo",
+   "initial": "foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "*",
+   "initial": ":> hello"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "*",
+   "initial": "([ brackets ]) { yay (??)}"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "*",
+   "initial": "yep 'this is valid too'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "*",
+   "initial": "unmatched opening bracket is valid :("
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "*",
+   "initial": "\""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "*",
+   "initial": "default"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": "0"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": "10px /*:)*/"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": " calc(-2px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": "calc(2px*4 + 10px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": "7.1e-4cm"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": "calc(7in - 12px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>+",
+   "initial": "2px 7px calc(8px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>#",
+   "initial": "2px, 7px, calc(8px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<percentage>",
+   "initial": "-9.3e3%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length-percentage>",
+   "initial": "-54%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length-percentage>",
+   "initial": "0"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length-percentage>",
+   "initial": "calc(-11px + 10.4%)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<length>",
+   "initial": "10vmin"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<percentage> | <length>+",
+   "initial": "calc(100vh - 10px) 30px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<number>",
+   "initial": "-109"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<number>",
+   "initial": "2.3e4"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<number>",
+   "initial": "calc(1 / 2)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>",
+   "initial": "-109"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>",
+   "initial": "19"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>",
+   "initial": "calc(1)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>",
+   "initial": "calc(1 + 2)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>",
+   "initial": "calc(3.1415)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>",
+   "initial": "calc(3.1415 + 3.1415)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<angle>",
+   "initial": "10deg"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<angle>",
+   "initial": "20.5rad"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<angle>",
+   "initial": "calc(50grad + 3.14159rad)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<time>",
+   "initial": "2s"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<time>",
+   "initial": "calc(2s - 9ms)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<resolution>",
+   "initial": "10dpi"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<resolution>",
+   "initial": "3dPpX"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function>",
+   "initial": "translateX(2px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function>|<integer>",
+   "initial": "5"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function>|<integer>",
+   "initial": "scale(2)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function>+",
+   "initial": "translateX(2px) rotate(42deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-list>",
+   "initial": "scale(2)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-list>",
+   "initial": "translateX(2px) rotate(20deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>",
+   "initial": "'foo bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>",
+   "initial": " 'foo bar' "
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>",
+   "initial": "'foo bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>",
+   "initial": "'\"foo\" bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>",
+   "initial": "\"bar baz\""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>",
+   "initial": "\"bar 'baz'\""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>",
+   "initial": "\"bar 'baz'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>+",
+   "initial": "'foo' 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>#",
+   "initial": "'foo', 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>+ | <string>#",
+   "initial": "'foo' 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>+ | <string>#",
+   "initial": " 'foo' 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>+ | <string>#",
+   "initial": "'foo' \"bar\""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string>+ | <string>#",
+   "initial": "'foo' \"bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string># | <string>+",
+   "initial": "'foo', 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string># | <string>+",
+   "initial": "'foo', 'bar' "
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string># | <string>+",
+   "initial": "\"foo\", 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<string># | <string>+",
+   "initial": "\"foo\", 'bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>",
+   "initial": "rgb(12, 34, 56)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>",
+   "initial": "lightgoldenrodyellow"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<image>",
+   "initial": "url(a)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<image>",
+   "initial": "linear-gradient(yellow, blue)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<image>",
+   "initial": "light-dark(none, none)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<url>",
+   "initial": "url(a)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>+",
+   "initial": "yellow blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>+",
+   "initial": "yellow blue "
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>+ | <color>",
+   "initial": "yellow blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color> | <color>+",
+   "initial": "yellow blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color># | <color>",
+   "initial": "yellow, blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color> | <color>#",
+   "initial": "yellow, blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color># | <color>+",
+   "initial": "yellow blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>+ | <color>#",
+   "initial": "yellow, blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color>+ | yellow",
+   "initial": "yellow blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "yellow",
+   "initial": "yellow"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "yellow | <color>+",
+   "initial": "yellow blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<color># | yellow",
+   "initial": "yellow, blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "yellow | <color>#",
+   "initial": "yellow, blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-list> | <transform-function> ",
+   "initial": "scale(2) rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function> | <transform-list>",
+   "initial": "scale(2) rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-list> | <transform-function>+ ",
+   "initial": "scale(2) rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function>+ | <transform-list>",
+   "initial": "scale(2) rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-list> | <transform-function># ",
+   "initial": "scale(2) rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function># | <transform-list>",
+   "initial": "scale(2) rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-list> | <transform-function># ",
+   "initial": "scale(2), rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-function># | <transform-list>",
+   "initial": "scale(2), rotate(90deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<transform-list>",
+   "initial": "scale(2) rotate(90deg) "
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1 1"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1% 1%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1px 1px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "banana",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "bAnAnA",
+   "initial": "bAnAnA"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "ba-na-nya",
+   "initial": "ba-na-nya"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "banana",
+   "initial": "banan\\61"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "banan\\61",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "<custom-ident>",
+   "initial": "banan\\61"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "big | bigger | BIGGER",
+   "initial": "bigger"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "foo+|bar",
+   "initial": "foo foo foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "banana\t",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "\nbanana\r\n",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "ba\f\n|\tna\r|nya",
+   "initial": "nya"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "null",
+   "initial": "null"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "undefined",
+   "initial": "undefined"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "array",
+   "initial": "array"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "\\1F914",
+   "initial": "🤔"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "hmm\\1F914",
+   "initial": "hmm🤔"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "\\1F914hmm",
+   "initial": "🤔hmm"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "\\1F914 hmm",
+   "initial": "🤔hmm"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": true,
+   "syntax": "\\1F914\\1F914",
+   "initial": "🤔🤔"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<color>#",
+   "initial": "yellow blue"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "banana,nya",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<\\6c ength>",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<banana>",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<Number>",
+   "initial": "10"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<LENGTH>",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "< length>",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length >",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length> +",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<transform-list>+",
+   "initial": "scale(2)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<transform-list>#",
+   "initial": "scale(2)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>++",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>##",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>+#",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>#+",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length> | *",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>+",
+   "initial": "2px,7px,calc(8px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>#",
+   "initial": "2px 7px calc(8px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*|banana",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "|banana",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*+",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "|",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": " |",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "||",
+   "initial": "banana"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "foo bar",
+   "initial": "foo bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "foo foo foo",
+   "initial": "foo foo foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "foo § bar",
+   "initial": "foo § bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "foo \\1F914 bar",
+   "initial": "foo \\1F914 bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length> <number>",
+   "initial": "0px 0"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length> <length> <length>",
+   "initial": "0px 0px 0px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1 1%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1% 1"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1px 1"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1 1px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1px 1%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>+ | <percentage>+ | <length>+ ",
+   "initial": "1% 1px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "initial",
+   "initial": "initial"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "inherit",
+   "initial": "inherit"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "unset",
+   "initial": "unset"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "revert",
+   "initial": "revert"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "revert-layer",
+   "initial": "revert-layer"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "default",
+   "initial": "default"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>|initial",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>|INHERIT",
+   "initial": "10px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<percentage>|unsEt",
+   "initial": "2%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<color>|REVert",
+   "initial": "red"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>|deFAUlt",
+   "initial": "1"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "initial"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "inherit"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "unset"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "revert"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "revert-layer"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>",
+   "initial": "initial"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>",
+   "initial": "inherit"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>",
+   "initial": "unset"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>",
+   "initial": "revert"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>",
+   "initial": "revert-layer"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>",
+   "initial": "default"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>+",
+   "initial": "foo initial bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>+",
+   "initial": "foo inherit bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>+",
+   "initial": "foo unset bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>+",
+   "initial": "foo revert bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>+",
+   "initial": "foo revert-layer bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<custom-ident>+",
+   "initial": "foo default bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": ")"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "([)]"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "whee!"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "\"\n"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "url(moo '')"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "semi;colon"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "var(invalid var ref)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "*",
+   "initial": "var(--foo)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "banana",
+   "initial": "bAnAnA"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "var(--moo)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "10"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "10%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "calc(5px + 10%)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "10em"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "calc(4px + 3em)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "calc(4px + calc(8 * 2em))"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>+",
+   "initial": "calc(2ex + 16px)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>+",
+   "initial": "10px calc(20px + 4rem)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>+",
+   "initial": ""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>#",
+   "initial": ""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length>",
+   "initial": "10px;"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<length-percentage>",
+   "initial": "calc(2px + 10% + 7ex)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<percentage>",
+   "initial": "0"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>",
+   "initial": "1.0"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<integer>",
+   "initial": "1e0"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<number>|foo",
+   "initial": "foo var(--foo, bla)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "Foo | bar",
+   "initial": "foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "Foo | bar",
+   "initial": "Bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<angle>",
+   "initial": "0"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<angle>",
+   "initial": "10%"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<time>",
+   "initial": "2px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<resolution>",
+   "initial": "10"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<resolution>",
+   "initial": "-5.3dpcm"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<transform-function>",
+   "initial": "scale()"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<transform-list>",
+   "initial": "scale()"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<transform-list>+",
+   "initial": "translateX(2px) rotate(20deg)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<color>",
+   "initial": "fancy-looking"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<image>",
+   "initial": "banana.png"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<image>",
+   "initial": "none"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<url>",
+   "initial": "banana.png"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "foo bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "foo bar\""
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "\"foo\" bar"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "'foo' 2px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "foo"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "1"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "1px"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "calc(1 + 2)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>",
+   "initial": "rgb(255, 99, 71)"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>+",
+   "initial": "foo 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string>#",
+   "initial": "foo, 'bar'"
+  },
+  {
+   "file": "register-property-syntax-parsing.html",
+   "kind": "register",
+   "valid": false,
+   "syntax": "<string># | <string>+",
+   "initial": "foo', 'bar'"
+  }
+ ]
+}

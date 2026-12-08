@@ -1,9 +1,9 @@
 // `helder dev` without a window or a browser (the cli lane):
-// - native: tests/cli/tally (a console program whose count helder.dev.Hot
+// - native: tests/cli/tally (a console program whose count helder.core.dev.Hot
 //   keeps) copied into the work directory; edits reload it with its count
 //   (on Linux in the dev host: the same process), a broken edit keeps the
 //   last good build running, the fix applies;
-// - web: examples/counter's Counter.hx copied there, served: the page, its
+// - web: tests/cli/counter's Counter.hx copied there, served: the page, its
 //   modules and the wasm fetched, the WebSocket (node's client) told of each
 //   build (reload, error, ok), a swap after a failed build refused (409).
 // - native-nohost: native with HELDER_DEV_HOST=0, a process per build (each
@@ -12,11 +12,11 @@
 //   with exit code 3 a crash, helder dev stays up; an edit makes it 0, the
 //   program closed: helder dev ends, exit code 0.
 // - asset, asset-nohost: tests/cli/swatch, an image and a text loaded by
-//   path (helder.asset): a new PNG written over the image is sent, nothing
+//   path (helder.app.asset): a new PNG written over the image is sent, nothing
 //   built, the same Image object then has its size and pixels; a new text
 //   runs its reader again; an edit to the source still builds;
 // - css-module: tests/cli/cards, an element styled through a CSS module
-//   (helder.css's CssModule): an edit to the module's file swaps its sheet,
+//   (helder.engine.css's CssModule): an edit to the module's file swaps its sheet,
 //   nothing built; one that adds a name says a rebuild is needed; one with
 //   an error keeps the last sheet. css-module-ts also rebuilds on export changes.
 // - asset-web: Swatch for web: a new PNG sent to the page ({"type":
@@ -35,13 +35,16 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 let failures = 0;
 const check = (what, ok, detail = '') => {
 	console.log((ok ? 'ok   ' : 'FAIL ') + what + (ok || !detail ? '' : ': ' + detail));
-	if (!ok) failures++;
+	if (ok) return;
+	failures++;
+	// (what helder dev said last, but the program's counts)
+	if (!process.env.DEV_VERBOSE) for (const l of lines.filter((x) => !/count=\d+$/.test(x)).slice(-12)) console.log('  | ' + l);
 };
 
 fs.rmSync(work, { recursive: true, force: true });
 fs.mkdirSync(path.join(work, 'app'), { recursive: true });
 const assets = mode.startsWith('asset'), web = mode === 'web' || mode === 'asset-web', exit = mode === 'exit', tsCards = mode === 'css-module-ts', cards = mode === 'css-module' || tsCards
-const fixture = tsCards ? 'tests/cli/cards/Cards.ts' : cards ? 'tests/cli/cards/Cards.hx' : assets ? 'tests/cli/swatch/Swatch.hx' : web ? 'examples/counter/Counter.hx' : exit ? 'tests/cli/closer/Closer.hx' : 'tests/cli/tally/Tally.hx'
+const fixture = tsCards ? 'tests/cli/cards/Cards.ts' : cards ? 'tests/cli/cards/Cards.hx' : assets ? 'tests/cli/swatch/Swatch.hx' : web ? 'tests/cli/counter/Counter.hx' : exit ? 'tests/cli/closer/Closer.hx' : 'tests/cli/tally/Tally.hx'
 const file = path.join(work, 'app', path.basename(fixture));
 fs.copyFileSync(path.join(repo, fixture), file);
 // (an RGBA8 PNG of w x h pixels, each rgba: what Swatch loads)
@@ -148,18 +151,19 @@ async function native() {
 	if (hosted) check(`the dev host: the same process (${pids().length} builds)`, pids().length >= 4 && pids().every((p) => p === pids()[0]), pids().join(' '));
 	// (an edit while a build runs: seen after it, built again; the second
 	// written 60 ms after the first, which is seen within 35 ms and built in
-	// about 200)
+	// about 200. Its builds counted, not its reloads: the first build's
+	// program may be replaced before its first frame, which no reload says.
+	// The last build's program then runs: its reload said after it)
 	{
 		await sleep(300);
-		const reloads = () => lines.filter((l) => /^\s*reloaded in/.test(l)).length, r0 = reloads();
-		const again = line(/^v4 count=/);
+		const from = lines.length, after = () => lines.slice(from);
+		const builds = () => after().filter((l) => /^\s*rebuilt in/.test(l)).length;
+		const shown = () => after().findLastIndex((l) => /^\s*reloaded in/.test(l)) > after().findLastIndex((l) => /^\s*rebuilt in/.test(l));
 		edit((s) => s.replace('"v4 count="', '"v4b count="'));
 		await sleep(60);
 		edit((s) => s.replace('"v4b count="', '"v4 count="'));
-		await line(/^v4b count=/, 5000).catch(() => null);
-		await again;
-		for (let i = 0; i < 100 && reloads() < r0 + 2; i++) await sleep(50);
-		check(`an edit while building: built after it (${reloads() - r0} reloads)`, reloads() >= r0 + 2);
+		for (let i = 0; i < 100 && !(builds() >= 2 && shown()); i++) await sleep(50);
+		check(`an edit while building: built after it (${builds()} builds, the last shown)`, builds() >= 2 && shown());
 	}
 	const failed = line(/^\s*failed in/);
 	edit((s) => s.replace('"v4 count="', '"v5 count=" +* broken'));
@@ -205,7 +209,7 @@ async function asset() {
 async function cssModuleTs() {
 	check('the first build: the module exports card', !!(await line(/^cards: exports card$/, 240000, true)))
 	await sleep(300)
-	const swapped = line(/helder\.css: base\.module\.css swapped, nothing built/)
+	const swapped = line(/helder\.engine\.css: base\.module\.css swapped, nothing built/)
 	write('base.module.css', '.base { width: 30px }\n')
 	check('a composed sheet swapped without a build', !!(await swapped) && !lines.some(l => /^\s*rebuilt in/.test(l)))
 	const rebuilt = line(/^\s*rebuilt in/)
@@ -218,18 +222,18 @@ async function cssModuleTs() {
 async function cssModule() {
 	check('the first build: the module\'s width', !!(await line(/^cards: width 40px$/, 240000, true)));
 	await sleep(300);
-	let said = line(/helder\.css: cards\.module\.css swapped, nothing built/), seen = line(/^cards: width 30px$/);
+	let said = line(/helder\.engine\.css: cards\.module\.css swapped, nothing built/), seen = line(/^cards: width 30px$/);
 	let t0 = write('cards.module.css', '.card { width: 30px }\n');
 	check('an edit: swapped, nothing built', !!(await said));
 	check('an edit: the element restyled', !!(await seen));
 	times.push(performance.now() - t0);
 	await sleep(300);
-	said = line(/helder\.css: cards\.module\.css swapped, but its names changed \(\+extra\): rebuild to use them/), seen = line(/^cards: width 20px$/);
+	said = line(/helder\.engine\.css: cards\.module\.css swapped, but its names changed \(\+extra\): rebuild to use them/), seen = line(/^cards: width 20px$/);
 	write('cards.module.css', '.card { width: 20px }\n.extra { color: red }\n');
 	check('a name added: swapped, a rebuild asked for', !!(await said));
 	check('a name added: the element restyled', !!(await seen));
 	await sleep(300);
-	said = line(/helder\.css: cards\.module\.css not swapped: the last sheet stays/);
+	said = line(/helder\.engine\.css: cards\.module\.css not swapped: the last sheet stays/);
 	const error = line(/cards\.module\.css:1:19: composes: no class \.nope in this file/);
 	write('cards.module.css', '.card { composes: nope; width: 10px }\n');
 	check('an error: said at its line and column', !!(await error));

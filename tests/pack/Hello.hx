@@ -1,13 +1,13 @@
 // The smallest app helder packages (the pack lane; CI's emulator and
 // simulator jobs, tests/pack/android.sh and ios.sh): it prints a line and
 // returns. On Android its library is NativeActivity's through
-// helder.os.android.Activity (ANativeActivity_onCreate, the program on a
+// helder.platform.android.Activity (ANativeActivity_onCreate, the program on a
 // thread of its own, its output in logcat under the tag hxmc); on iOS
 // hxmc's generated main runs it as on any other target.
 class Hello {
 	static function main() {
 		#if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		helder.os.android.Activity.link();
+		helder.platform.android.Activity.link();
 		#end
 		// (the collector, a map, an exception: the runtime at work)
 		var squares = [for (i in 0...1000) Std.string(i * i)];

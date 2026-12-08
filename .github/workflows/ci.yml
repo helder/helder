@@ -5,43 +5,40 @@
 # entry per OS, .github/actions/key) and, on main, hands what it compiled to
 # the cache job (.github/actions/save), which merges every job's into the
 # OS's entry. Pull requests only restore it.
-# - changes: what the change touches; one of docs alone (docs/**, **/*.md)
-#   runs only the docs' checks (examples, site) and ci;
+# - changes: what the change touches; one of docs alone (**/*.md) runs
+#   only ci;
 # - headless: the lanes that need no GPU, display or browser (bun run test -j 3
-#   headless) but typescript and examples, which are jobs of their own; the
+#   headless) but typescript, a job of its own; the
 #   pack lane's Android half with bundletool (PACK_REQUIRE: the runtime
 #   objects required), its iOS bundles kept for ios-signing's signing
 #   lane; gfx-soft (helder.gfx on the CPU) a job of its own, with no Mesa;
 # - typescript: the TypeScript frontend's checks (tests/typescript/run.mjs,
 #   two jobs, --shard 0/2 and 1/2, four workers each);
-# - examples: every example built (EXAMPLES_WEB=site: the web builds the
-#   site job makes too left to it);
 # - size: release binary size budgets, native and wasm32-wasi, on Linux
 #   and macOS (Windows PE/COFF symbol attribution is unsupported);
-# - site: the examples' pages and the docs built (every web example's
-#   build, an unknown example, region, page or link a failure) and checked
-#   in headless Chromium (site-check: bun run site:check, its demos and
-#   docs pages in two shards, a machine each);
 # - fuzz (pushes to main, nightly): the robustness properties (images, PDF,
-#   media containers, fonts, Markdown) and the UI monkeys soaked for 20 s
+#   media containers, fonts) soaked for 20 s
 #   each from a random seed, then helder's TypeScript against node for 5
-#   minutes (tests/typescript/fuzz), the failing cases (and a monkey's
-#   scenario file) kept as an artifact;
-# - css-reftests: helder.ui.box against WPT's CSS 2.1 reftests and its
+#   minutes (tests/typescript/fuzz), the failing cases kept as an artifact;
+# - css-reftests: helder.engine.ui.box against WPT's CSS 2.1 reftests and its
 #   noref tests against goldens headless Chromium draws (bin/wpt and the
-#   goldens cached), the same fonts on every machine;
+#   goldens cached), the same fonts on every machine, plus box-conformance;
+# - wpt: WPT DOM API (testharness.js via helder's TypeScript frontend) and
+#   WPT ARIA (accname/, html-aam/, wai-aria/), with step summaries and reports;
+# - test262: TC39 test262 in both modes (--interp through helder.js.eval and
+#   compiled through helder's TypeScript frontend), with step summaries and
+#   reports;
 # - pdf-docs (advisory): tests/pdf-docs through helder pdf against
 #   WeasyPrint, the parity target, page by page (the similarity and the
 #   diffs an artifact);
 # - gfx, gfx-3d, gfx-apps: the native GPU and audio lanes on Mesa's
 #   llvmpipe and Xvfb (gfx: helder.gfx, audio, ui, helder run --headless,
-#   Wayland, helder.media on libavcodec; gfx-3d: helder.scene and helder.physics; gfx-apps: the demos,
-#   syntax-run, the studio, the story host, the window lanes, the viewer's,
-#   sprite, the app lane and the apps lane: apps/foundry and apps/tables built);
-# - browser, studio-web: WebGPU, WebGL2, WebAudio and the DOM in headless
-#   Chromium (the viewer's web build among ui-web's; touch, jobs and async
-#   on the web; 3d-web's scenes a job of their own); helder studio built for the web (studio-web) and helder's
-#   toolchain as wasm in a worker there (compiler-web), one build of it for both;
+#   Wayland, helder.web.media on libavcodec; gfx-3d: helder.scene,
+#   helder.scene.parallel and helder.scene.physics; gfx-apps: the window
+#   and app lanes);
+# - browser: WebGPU, WebGL2, WebAudio and the DOM in headless Chromium
+#   (touch, jobs and async on the web; 3d-web's scenes a job of their
+#   own); helder's toolchain as wasm in a worker (compiler-web);
 # - android: the android-device lane (tests/lanes/Pack.hx; its apps built first,
 #   --build-only, then run on the emulator, --prebuilt): tests/pack/Hello.hx (helder run, adb), the
 #   screen fixture (tests/pack/Screen.hx: its window, safe area and the
@@ -53,7 +50,7 @@
 #   native.jni from TypeScript (tests/typescript/native/android.sh), the
 #   web view (tests/platform/webview-android.sh: a page through its scheme
 #   handler, cross-origin isolated, wasm, the bridge's round trip, a
-#   snapshot, examples/todo's web build in it; over a drawn window and on
+#   snapshot; over a drawn window and on
 #   the whole screen), the JVM fixtures translated to dex
 #   (tests/pack/jvm.sh: their output against a JVM's, every class
 #   verified) and Play Billing through helder's Maven libraries
@@ -70,24 +67,22 @@
 #   SimTap's clicks) and text input (tests/platform/textinput-ios.sh).
 #   That is a pull request's
 #   (IOS_SUITE=smoke); pushes to main and the nightly run the full suite:
-#   the assets, the screen fixture, the planets example, UIAccessibility,
+#   the assets, the screen fixture, UIAccessibility,
 #   the cube's drags, fling and background, the whole-screen web view.
 # - ios-signing (after headless): the signing lane, the headless job's iOS
 #   bundles checked by codesign --verify, plutil -lint and assetutil, then
 #   an iPhone's app signed for distribution by helder with a throwaway
 #   identity, checked by codesign and assetutil;
-# - desktop-macos, desktop-windows: the window lane (and helder's viewer,
-#   apps/viewer), helder/native from TypeScript (typescript-native:
+# - desktop-macos, desktop-windows: the window lane, helder/js from TypeScript (typescript-native:
 #   Objective-C, COM) and helder.gfx's shared textures between two
-#   processes (gfx-shared: IOSurface, DXGI), the story host through them
-#   (story-shared) on a macOS and a Windows runner; on macOS the web
+#   processes (gfx-shared: IOSurface, DXGI) on a macOS and a Windows
+#   runner; on macOS the web
 #   view too (the webview-macos lane);
 # - ci: always run, the required jobs' verdict (changes, headless,
-#   typescript, examples, size, site, site-check): one check to require, also when a change
+#   typescript, size): one check to require, also when a change
 #   to the docs alone skips the others;
-# - the viewer's releases are release.yml's (a tag viewer-v<version>);
 # - the npm packages' nightlies are npm.yml's.
-# gfx, gfx-3d, gfx-apps, browser, studio-web, android, ios-simulator, ios-signing,
+# gfx, gfx-3d, gfx-apps, browser, android, ios-simulator, ios-signing,
 # fuzz and the desktops are not required (continue-on-error) while the
 # stack is unstable (android and ios-simulator were written without an
 # emulator, a simulator or a Mac: CI is where they run).
@@ -120,8 +115,6 @@ concurrency:
 env:
   # (test windows that never take the focus)
   HELDER_BACKGROUND: 1
-  # (no machine-wide job limit: the runners are single-tenant, src/helder/cli/Slots.hx)
-  HELDER_JOBS: 0
   # (the merged cache whole, not trimmed by a job: the cache job trims it)
   HXMC_CACHE_SIZE: 4G
 
@@ -148,7 +141,6 @@ jobs:
           filters: |
             code:
               - '**'
-              - '!docs/**'
               - '!**/*.md'
       - id: code
         run: echo "code=${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.code == 'true' }}" >> "$GITHUB_OUTPUT"
@@ -163,7 +155,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: lanes, run: -j 3 headless -x typescript -x examples -x gfx-soft}
+          - {part: lanes, run: -j 3 headless -x typescript -x gfx-soft}
           # (helder.gfx on the CPU: static builds, no Mesa; its shaders' check alone is a large build)
           - {part: soft, run: gfx-soft}
     steps:
@@ -188,7 +180,12 @@ jobs:
           export PATH="$PATH:$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           curl -sSL --retry 3 -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
           export BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
-          bun run test -k ${{ matrix.run }}
+          mkdir -p bin
+          set -o pipefail
+          bun run test -k ${{ matrix.run }} | tee bin/headless.log
+      - name: Conformance summary
+        if: ${{ !cancelled() && matrix.part == 'lanes' }}
+        run: node tests/conformance-summary.mjs headless bin/headless.log
       # (pack's iOS bundles for the signing lane on the iOS job's Mac:
       # Apple's tools check them there, nothing built again)
       - if: ${{ !cancelled() && matrix.part == 'lanes' }}
@@ -225,24 +222,6 @@ jobs:
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
-  examples:
-    needs: changes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - id: setup
-        uses: ./.github/actions/setup
-        with: {node-version: 24}
-      - name: Fonts (DejaVu Sans) and libEGL
-        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core fonts-liberation libegl1 libegl-mesa0 libgl1-mesa-dri
-      - name: Every example built (the web builds the site job makes too, there)
-        env:
-          EXAMPLES_WEB: site
-        run: bun run test examples
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-
   size:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -257,6 +236,9 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {node-version: 24}
+      - name: libEGL (linked by helder-compiler, for the TypeScript counter)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1
       - name: Release binary size budgets
         shell: bash
         run: |
@@ -266,6 +248,9 @@ jobs:
             export BLESS=1
           fi
           bun run test size
+      - name: The browser's and headless' release size
+        if: ${{ !cancelled() }}
+        run: bun run test size apps
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
@@ -276,68 +261,7 @@ jobs:
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
-  # The examples' pages and the docs (site/, docs/: bun run site), built and
-  # checked, not deployed: helder.build's deploy builds them from main on its
-  # own theme and serves them at helder.build/examples/ and /docs/. Here:
-  # every example that runs in a browser built for the web (the examples
-  # job leaves those builds to this one), the pages and the docs built and
-  # run (an unknown example, region, component, page or heading link fails
-  # the build), then the pages in headless Chromium (bun run site:check:
-  # every card, every demo played, every docs page and the docs' own
-  # examples, the top bar's links on an iPhone's screen), its screenshots
-  # kept a week. SITE_SKIP_DATA: the examples of fetched models (Sponza's,
-  # tens of MB) listed without a Play button (the examples job builds them).
-  site:
-    needs: changes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - id: setup
-        uses: ./.github/actions/setup
-        with: {node-version: 24}
-      - name: Fonts (DejaVu Sans, for the ui and text examples)
-        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core
-      - name: Build
-        env:
-          SITE_SKIP_DATA: 1
-        run: bun run site
-      # (the built site for site-check's machines)
-      - uses: actions/upload-artifact@v7
-        with: {name: site-built, path: "bin/site\nbin/site-build/examples.json", retention-days: 1, compression-level: 1}
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-
-  # The site's check (bun run site:check), its demos and docs pages in two
-  # shards (--shard), a machine each: on one machine, two Chromiums'
-  # SwiftShader starved each other's frames (a heavy demo's canvas beside
-  # the other's); each is alone on its cores as main's single check was.
-  site-check:
-    needs: site
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
-    steps:
-      - uses: actions/checkout@v7
-      - id: setup
-        uses: ./.github/actions/setup
-        with: {node-version: 24, playwright: 1.56.1}
-      - name: Fonts (DejaVu Sans), Mesa
-        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core libegl1 libegl-mesa0
-      - uses: actions/download-artifact@v7
-        with: {name: site-built, path: bin}
-      - name: Check (the pages in Chromium)
-        run: bun run site:check --shard ${{ matrix.shard }}/2 bin/site-check
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: {name: 'site-${{ matrix.shard }}', path: bin/site-check/*.png, retention-days: 7, if-no-files-found: ignore}
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-
-  # helder.ui.box against WPT's CSS 2.1 reftests, and its noref tests
+  # helder.engine.ui.box against WPT's CSS 2.1 reftests, and its noref tests
   # against goldens Chromium draws (bun run test css-reftests): the same
   # fonts on every machine (DejaVu, Ahem, WPT's test fonts), so the
   # manifest blessed on a Mac holds here. bin/wpt is cached by
@@ -368,8 +292,14 @@ jobs:
           key: css-goldens-${{ github.sha }}
           restore-keys: css-goldens-
       - name: The reftests and the noref tests' goldens
-        run: bun run test -k css-reftests
+        run: |
+          mkdir -p bin/css
+          set -o pipefail
+          bun run test -k css-reftests | tee bin/css/reftests.log
         env: {GOLDEN_OUT: bin/css/golden-out}
+      - name: Conformance summary
+        if: ${{ !cancelled() }}
+        run: node tests/conformance-summary.mjs css-reftests bin/css/reftests.log
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
         with:
@@ -396,6 +326,120 @@ jobs:
             bin/wpt
             bin/fonts
           key: ${{ steps.wpt.outputs.cache-primary-key }}
+      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
+        uses: ./.github/actions/save
+
+  # WPT DOM API (testharness.js via helder's TypeScript frontend) and WPT ARIA
+  # (accname/, html-aam/, wai-aria/): shares the bin/wpt cache with css-reftests
+  # and writes a pass-rate summary to the workflow's step summary.
+  wpt:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # (dom-api's 2,523 files ran 41 min by 2026-12-06: at 45 the job was cut off
+    # with no log and no report)
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [dom-api, aria]
+    steps:
+      - uses: actions/checkout@v7
+      - id: setup
+        uses: ./.github/actions/setup
+        with: {node-version: 24}
+      - id: wpt
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            bin/wpt
+            bin/fonts
+          key: css-wpt-${{ hashFiles('tests/css/import-wpt.mjs') }}
+      - name: WPT ARIA (accname/, html-aam/, wai-aria/)
+        if: matrix.suite == 'aria'
+        run: |
+          mkdir -p bin/access
+          set -o pipefail
+          bun run test aria | tee bin/access/aria.log
+      - name: Conformance summary (aria)
+        if: ${{ !cancelled() && matrix.suite == 'aria' }}
+        run: node tests/conformance-summary.mjs aria bin/access/aria.log
+      - name: libEGL (linked by helder-compiler)
+        if: matrix.suite == 'dom-api'
+        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1
+      - name: WPT DOM API (testharness.js)
+        if: matrix.suite == 'dom-api'
+        run: bun run test dom-api
+      - name: Conformance summary (dom-api)
+        if: ${{ !cancelled() && matrix.suite == 'dom-api' }}
+        run: node tests/conformance-summary.mjs dom-api bin/dom-api/report.md
+      - name: Upload DOM API report
+        if: ${{ !cancelled() && matrix.suite == 'dom-api' }}
+        uses: actions/upload-artifact@v7
+        with: {name: wpt-dom-api-report, path: bin/dom-api/report.md, retention-days: 14, if-no-files-found: ignore}
+      - if: ${{ !cancelled() && steps.wpt.outputs.cache-hit != 'true' && matrix.suite == 'aria' }}
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: |
+            bin/wpt
+            bin/fonts
+          key: ${{ steps.wpt.outputs.cache-primary-key }}
+      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
+        uses: ./.github/actions/save
+
+  # TC39 test262 in both modes: --interp (helder.js.eval interpreter, built-ins +
+  # language) and compiled (helder's TypeScript frontend, built-ins). Both write
+  # a pass-rate summary and upload their full report.md.
+  test262:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [interp, compiled]
+    steps:
+      - uses: actions/checkout@v7
+      - id: setup
+        uses: ./.github/actions/setup
+        with: {node-version: 24}
+      - id: checkout
+        uses: actions/cache/restore@v6
+        with:
+          path: bin/test262/checkout
+          key: test262-full-${{ hashFiles('tests/test262/run.mjs') }}
+      - name: test262 (--interp, helder.js.eval)
+        if: matrix.mode == 'interp'
+        run: bun run test test262 --interp
+      - name: Conformance summary (interp)
+        if: ${{ !cancelled() && matrix.mode == 'interp' }}
+        run: node tests/conformance-summary.mjs test262-interp bin/test262/report-interp.md
+      - name: Upload test262 (--interp) report
+        if: ${{ !cancelled() && matrix.mode == 'interp' }}
+        uses: actions/upload-artifact@v7
+        with: {name: test262-interp-report, path: bin/test262/report-interp.md, retention-days: 14, if-no-files-found: ignore}
+      - name: libEGL (linked by helder-compiler)
+        if: matrix.mode == 'compiled'
+        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1
+      - name: test262 (compiled, TypeScript frontend)
+        if: matrix.mode == 'compiled'
+        run: bun run test test262
+      - name: Conformance summary (compiled)
+        if: ${{ !cancelled() && matrix.mode == 'compiled' }}
+        run: node tests/conformance-summary.mjs test262 bin/test262/report.md
+      - name: Upload test262 (compiled) report
+        if: ${{ !cancelled() && matrix.mode == 'compiled' }}
+        uses: actions/upload-artifact@v7
+        with: {name: test262-compiled-report, path: bin/test262/report.md, retention-days: 14, if-no-files-found: ignore}
+      # (interp checks out the superset: built-ins + test/language)
+      - if: ${{ !cancelled() && steps.checkout.outputs.cache-hit != 'true' && matrix.mode == 'interp' }}
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: bin/test262/checkout
+          key: ${{ steps.checkout.outputs.cache-primary-key }}
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
@@ -459,7 +503,7 @@ jobs:
       # (a case that failed, hung, crashed or blew up: replayed first by helder test)
       - if: failure()
         uses: actions/upload-artifact@v7
-        with: {name: fuzz-cases, path: "bin/fuzz/properties\nbin/fuzz/monkey\napps/viewer/bin/fuzz/properties\napps/viewer/bin/fuzz/monkey", retention-days: 7, if-no-files-found: ignore}
+        with: {name: fuzz-cases, path: "bin/fuzz/properties\nbin/fuzz/monkey\n", retention-days: 7, if-no-files-found: ignore}
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
@@ -482,16 +526,15 @@ jobs:
         timeout-minutes: 6
         continue-on-error: true
         run: sudo apt-get install -qqy --no-install-recommends weston wayland-protocols libwayland-dev libwayland-egl1 libxkbcommon0 xcompmgr libxtst6 plasma-wayland-protocols
-      - name: gfx, audio, ui, helder run --headless, the shared textures and the story host across processes, Wayland (a headless weston), the platform's text, images and media decoders (Mesa llvmpipe, Xvfb; libavcodec, no VAAPI driver)
-        # (two at once: headless-run alone was 171 s of the step's 235)
-        run: bun run test -k -j 2 headless-run gfx gfx-compute gfx-shared story-shared audio ui-draw wayland dbus system-text system-images canvas-gpu sprite
+      - name: gfx, audio, ui, helder run --headless, the shared textures across processes, Wayland (a headless weston), the platform's text, images and media decoders (Mesa llvmpipe, Xvfb; libavcodec, no VAAPI driver)
+        run: bun run test -k -j 2 gfx gfx-compute gfx-shared audio ui-draw wayland dbus system-text system-images canvas-gpu sprite
       - uses: actions/upload-artifact@v7
         if: always()
-        with: {name: images, path: "bin/gfx/**/*.png\nbin/headless-run/**/*.png\nbin/canvas/*.png\nbin/ui/**/*.png\nbin/text/*.png\nbin/os/**/*.png", retention-days: 7, if-no-files-found: ignore}
+        with: {name: images, path: "bin/gfx/**/*.png\nbin/canvas/*.png\nbin/ui/**/*.png\nbin/text/*.png\nbin/os/**/*.png", retention-days: 7, if-no-files-found: ignore}
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
-  # helder.scene and helder.physics (the 3d lane), a job of their own: its
+  # helder.scene and helder.scene.physics (the 3d lane), a job of their own: its
   # builds (about 20 programs, made at once) and frames were half of gfx's
   gfx-3d:
     needs: changes
@@ -505,7 +548,9 @@ jobs:
         uses: ./.github/actions/setup
       - name: System packages
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri libgles2 xvfb xauth fonts-dejavu-core fonts-inter libharfbuzz0b libfreetype6 fontconfig
-      - name: helder.scene and helder.physics (Mesa llvmpipe, Xvfb)
+      - name: helder.scene.parallel
+        run: bun run test parallel
+      - name: helder.scene and helder.scene.physics (Mesa llvmpipe, Xvfb)
         # (3 builds at once: the runner's 4 cores)
         run: bun run test 3d --jobs 3
       - uses: actions/upload-artifact@v7
@@ -514,20 +559,13 @@ jobs:
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
-  # (two jobs: the demos and the viewer's packages and windows; the studio's
-  # lanes. One took 7 min)
+  # (the window lanes: Mesa llvmpipe, Xvfb)
   gfx-apps:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     continue-on-error: true
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {part: apps, lanes: demos viewer-package window}
-          - {part: studio, lanes: studio syntax-run story-host viewer-window app apps}
     steps:
       - uses: actions/checkout@v7
       - id: setup
@@ -536,11 +574,11 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qqy --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri libgles2 xvfb xauth libasound2t64 fonts-dejavu-core fonts-inter libgtk-3-0t64 dbus at-spi2-core fonts-noto-color-emoji fonts-freefont-ttf libharfbuzz0b libfreetype6 fontconfig libtiff6 libheif1 libheif-plugin-aomdec libraw23t64 osslsigncode desktop-file-utils appstream libenchant-2-2 hunspell-en-us
-      - name: The showcase demos headless, helder.syntax's edits run headless, helder studio headless, the story host, a window, the viewer's (Mesa llvmpipe, Xvfb; its release packages)
-        run: bun run test -k ${{ matrix.lanes }}
+      - name: a window, the app lane, the devtools' clients (Mesa llvmpipe, Xvfb)
+        run: bun run test -k window app devtools-clients
       - uses: actions/upload-artifact@v7
         if: always()
-        with: {name: 'images-${{ matrix.part }}', path: "bin/demos/*.png\nbin/studio-check/*.png\nbin/os/*.png", retention-days: 7, if-no-files-found: ignore}
+        with: {name: 'images-apps', path: "bin/os/*.png", retention-days: 7, if-no-files-found: ignore}
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
@@ -558,7 +596,7 @@ jobs:
       matrix:
         include:
           - {shard: scenes, lanes: 3d-web}
-          - {shard: lanes, lanes: gfx-web ui-web canvas-web web canvas-doc audio-web gfx-compute-web touch-web jobs-web async-web}
+          - {shard: lanes, lanes: gfx-web ui-web canvas-web canvas-doc audio-web gfx-compute-web touch-web jobs-web async-web compiler-web}
     steps:
       - uses: actions/checkout@v7
       - id: setup
@@ -578,239 +616,7 @@ jobs:
       # (the frames each API drew: a golden's difference seen)
       - uses: actions/upload-artifact@v7
         if: always()
-        with: {name: 'images-browser-${{ matrix.shard }}', path: "bin/3d/*-webgpu-*.png\nbin/3d/*-webgl2-*.png\nbin/ui/viewer/*.png\nbin/ui/web-layers-*.png", retention-days: 7, if-no-files-found: ignore}
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-
-  studio-web:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - id: setup
-        uses: ./.github/actions/setup
-        with: {playwright: 1.56.1}
-      - name: Fonts, Mesa
-        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core libegl1 libegl-mesa0
-      # Keep the expensive Brotli results separate from the shared compiler cache.
-      - id: compiler-web
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            bin/compiler-web/*.br
-            bin/compiler-web/manifest.json
-          key: compiler-web-br-${{ hashFiles('bun.lock', 'src/**') }}
-          restore-keys: compiler-web-br-
-      # (one job: compiler-web's toolchain is studio-web's too, built once in bin/compiler-web)
-      - name: helder studio in the browser, helder's compiler in the browser
-        run: bun run test -k studio-web compiler-web
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: {name: studio-web, path: "bin/studio-web/*.png\nbin/studio-web/results.md", retention-days: 7, if-no-files-found: ignore}
-      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.compiler-web.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
-        continue-on-error: true
-        with:
-          path: |
-            bin/compiler-web/*.br
-            bin/compiler-web/manifest.json
-          key: ${{ steps.compiler-web.outputs.cache-primary-key }}
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-
-  # Android on an x86-64 emulator with KVM (reactivecircus/android-emulator-runner,
-  # API 34, as hxmc's CI): tests/pack/android.sh (helder run --target
-  # android: built for the emulator's ABI, installed, started, the hello line
-  # from logcat; then the APK by adb alone; then tests/pack/Screen.hx,
-  # checked by tests/pack/screen.mjs) and tests/os/dev/dev-android.mjs
-  # (helder dev --target android: the APK installed once, two edits swapped
-  # into the same process, the state kept). A Pixel 6's profile: a
-  # navigation bar and a camera's cutout, for the insets. (The APKs' and the
-  # App Bundle's checks without a device, bundletool's too, are the
-  # headless job's pack lane.)
-  android:
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-24.04
-    continue-on-error: true
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - id: setup
-        uses: ./.github/actions/setup
-      # (the Maven libraries billing.sh and jvm.sh fetch: billing's tree,
-      # kotlin-stdlib; keyed by what names their versions)
-      - name: Maven's libraries
-        id: maven
-        uses: actions/cache/restore@v6
-        with:
-          path: bin/pack/cache/maven
-          key: maven-${{ hashFiles('src/helder/pack/android/Maven.hx', 'tests/pack/jvm/JvmDex.hx', 'src/helder/store/android/AndroidPurchases.hx') }}
-          restore-keys: maven-
-      - name: The CLI, Android's runtime objects, the device tests' apps (bun run test android-device --build-only)
-        env:
-          PACK_REQUIRE: 1
-        run: bun run test android-device --build-only
-      - name: KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Hello and helder dev on an emulator (x86-64, API 34)
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          HXMC_RT_DIR: ${{ github.workspace }}/bin/pack/rt
-          HELDER_CACHE: ${{ github.workspace }}/bin/pack/cache
-        with:
-          api-level: 34
-          arch: x86_64
-          target: default
-          # (a phone's screen: a navigation bar, its density; the generic
-          # device has hardware keys and no bar, so no inset)
-          profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: bun run test android-device --prebuilt
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: android
-          path: |
-            bin/pack/android/*.txt
-            bin/pack/android/*.png
-            bin/pack/android-gfx/*.txt
-            bin/pack/android-gfx/*.png
-            bin/pack/android-layers/*.txt
-            bin/pack/android-layers/*.png
-            bin/pack/android-media/*.txt
-            bin/pack/android-media/*.png
-            bin/pack/android-ts/*.txt
-            bin/pack/android-webview/*.txt
-            bin/pack/android-webview/*.png
-            bin/pack/android-jvm/*.txt
-            bin/pack/android-billing/*.txt
-            bin/pack/*.apk
-          retention-days: 7
-          if-no-files-found: ignore
-      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.maven.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
-        continue-on-error: true
-        with:
-          path: bin/pack/cache/maven
-          key: ${{ steps.maven.outputs.cache-primary-key }}
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-
-  # iOS on an iPhone simulator of a macOS runner (Apple silicon: hxmc's
-  # ios-sim-arm64), as hxmc's CI. One simulator for the job: made and
-  # booting first (its first boot on a fresh runner is minutes), while the
-  # CLI and every app the scripts install are built (IOS_BUILD_ONLY, the
-  # three scripts at once); then the scripts on it (HELDER_IOS_SIMULATOR,
-  # IOS_PREBUILT: the builds kept): tests/pack/ios.sh (helder run --target
-  # ios -d <it>: installed, launched, the hello line from the app's output;
-  # the audio stream; full: the assets, tests/pack/Screen.hx checked by
-  # tests/pack/screen.mjs, the planets example, UIAccessibility),
-  # tests/gfx/ios.sh, tests/platform/webview-ios.sh, textinput-ios.sh (gfx's
-  # shard: fields typed into, under the Main Thread Checker, 20 s). IOS_SUITE: smoke on a
-  # pull request, full on main and nightly.
-  # (two shards, a simulator each: its boot and first app, three and a half
-  # minutes, the floor of both; pack-webview's builds take about that
-  # beside it, gfx's a minute. The CLI and helder's compiler built before
-  # the simulator is made: beside its first boot they took 245 and 190 s,
-  # 4 and 17 s without it; the apps while it boots. One job: 910 s)
-  ios-simulator:
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: macos-15
-    continue-on-error: true
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {index: 0, name: pack-webview}
-          - {index: 1, name: gfx}
-    env:
-      IOS_SUITE: ${{ github.event_name == 'pull_request' && 'smoke' || 'full' }}
-    steps:
-      - uses: actions/checkout@v7
-      # (setup first: beside a booting simulator, setup-node and setup-bun
-      # took 1 and 3 minutes, 20 s otherwise)
-      - id: setup
-        uses: ./.github/actions/setup
-      # (helder's compiler before the simulator: beside its first boot it took 190 s, 17 s without)
-      - run: node src/helder/compiler/build.mjs > /dev/null
-      - name: The simulator's checks (bun run test ios-device, a simulator booting while the apps build)
-        run: bun run test ios-device --shard ${{ matrix.index }}/2
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: ios-${{ matrix.name }}
-          path: |
-            bin/pack/ios/*.txt
-            bin/pack/ios/*.png
-            bin/pack/ios-gfx/*.txt
-            bin/pack/ios-gfx/*.png
-            bin/pack/ios-webview/*.txt
-            bin/pack/ios-webview/*.png
-            bin/pack/ios-textinput/*.txt
-            bin/pack/ios-textinput/*.png
-          retention-days: 7
-          if-no-files-found: ignore
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-
-  # pack's iOS bundles, the headless job's, checked by Apple's tools (the
-  # signing lane, nothing rebuilt), then an iPhone's app signed for
-  # distribution. A job of its own, after headless: ios-simulator's gfx
-  # shard once waited for them and gave up at 15 minutes while the headless
-  # job was still queued for a runner. A headless job that failed without
-  # them says why itself: noted here, not failed twice.
-  ios-signing:
-    needs: [changes, headless]
-    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' && needs.headless.result != 'skipped' }}
-    runs-on: macos-15
-    continue-on-error: true
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - id: setup
-        uses: ./.github/actions/setup
-      - name: pack's iOS bundles (the headless job's)
-        id: bundles
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEADLESS: ${{ needs.headless.result }}
-        run: |
-          out="$RUNNER_TEMP/ios-pack"
-          listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=ios-pack" --jq '.total_count')
-          if [ "$listed" = 0 ]; then
-            if [ "$HEADLESS" != success ]; then
-              echo "::notice::no ios-pack artifact: the headless job ended in $HEADLESS before pack's iOS bundles; its own log says why"
-              exit 0
-            fi
-            echo "::error::no ios-pack artifact, though the headless job passed"
-            exit 1
-          fi
-          # (a gh call that fails is a try; the artifact is listed, its job ended)
-          for i in 1 2 3; do
-            rm -rf "$out"
-            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n ios-pack -D "$out" && [ -s "$out/ios-pack.tar" ] && break
-            sleep 10
-          done
-          [ -s "$out/ios-pack.tar" ] || { echo "::error::ios-pack listed, not downloaded"; exit 1; }
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-      - name: The bundles and distribution signing checked by Apple's tools (bun run test signing)
-        if: steps.bundles.outputs.ready == 'true'
-        env:
-          PACK_PREBUILT: 1
-        run: |
-          mkdir -p bin/pack
-          tar -C bin/pack -xf "$RUNNER_TEMP/ios-pack/ios-pack.tar"
-          bun run test signing
+        with: {name: 'images-browser-${{ matrix.shard }}', path: "bin/3d/*-webgpu-*.png\nbin/3d/*-webgl2-*.png\nbin/ui/web-layers-*.png", retention-days: 7, if-no-files-found: ignore}
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
@@ -834,11 +640,8 @@ jobs:
           # (HXMC_RT_DIR is where helder's compiler looks then: arm64's objects there too)
           cp -R node_modules/@hxmc/darwin-arm64/macos-arm64 "$RUNNER_TEMP/rt/package/"
           echo "HXMC_RT_DIR=$RUNNER_TEMP/rt/package" >> "$GITHUB_ENV"
-      - name: window, Liquid Glass's input (glass-window), the viewer (its tests, its builds, a real window, its app bundle, its release packages), helder/native from TypeScript (Core Foundation, Objective-C), helder.store's bundle (StoreKit 2), shared textures (IOSurface, helder.gfx's and the story host's)
-        run: bun run test -k os window glass-window viewer viewer-window viewer-app viewer-package store system-images system-text typescript-native gfx-shared story-shared gfx-compute
-      - name: The web view (tests/platform/webview-macos.sh, WKWebView in a drawn window)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bun run test webview-macos
+      - name: window, helder/js from TypeScript (Core Foundation, Objective-C), helder.store's bundle (StoreKit 2), shared textures (IOSurface)
+        run: bun run test -k os window store system-images system-text typescript-native gfx-shared gfx-compute
       - uses: actions/upload-artifact@v7
         if: always()
         # (and CoreText's sheets for the text-quality lane: tests/text/coretext/sheets is a copy of bin/text/coretext)
@@ -866,8 +669,8 @@ jobs:
       - uses: actions/checkout@v7
       - id: setup
         uses: ./.github/actions/setup
-      - name: window, the viewer (its tests, its builds, a real window), the system's decoders, helder/native from TypeScript (COM), shared textures (DXGI, helder.gfx's and the story host's)
-        run: bun run test -k os window viewer viewer-window system-images system-text typescript-native gfx-shared story-shared gfx-compute tls
+      - name: window, the app lane, the system's decoders, helder/js from TypeScript (COM), shared textures (DXGI)
+        run: bun run test -k os window app system-images system-text typescript-native gfx-shared gfx-compute tls
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: text-windows, path: "bin/text/*.png", retention-days: 7, if-no-files-found: ignore}
@@ -880,7 +683,7 @@ jobs:
   # removed), saved as the OS's one entry, the older entries deleted (a run
   # that ends after a newer one's: its merge restored first, still warm).
   cache:
-    needs: [changes, headless, typescript, examples, size, site, site-check, css-reftests, fuzz, gfx, gfx-3d, gfx-apps, browser, studio-web, android, ios-simulator, ios-signing, desktop-macos, desktop-windows]
+    needs: [changes, headless, typescript, size, css-reftests, wpt, test262, fuzz, gfx, gfx-3d, gfx-apps, browser, desktop-macos, desktop-windows]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.changes.outputs.code == 'true' }}
     strategy:
       fail-fast: false
@@ -918,7 +721,7 @@ jobs:
           du -sh $dirs
           find $dirs -name trim.txt -delete
           cd "$GITHUB_WORKSPACE"
-          node src/helder/cli/run.mjs help > /dev/null
+          node helder/tools/cli/run.mjs help > /dev/null
           for d in ~/.cache/helder ~/Library/Caches/helder ~/AppData/Local/helder/cache; do
             for k in compiler compiler-web; do
               { ls -1td "$d/$k"/*/ 2> /dev/null || true; } | tail -n +3 | xargs -r rm -rf
@@ -953,7 +756,7 @@ jobs:
   # The required jobs' verdict, always reported: a skipped job (a change to
   # the docs alone) passes, a failed or cancelled one fails it.
   ci:
-    needs: [changes, headless, typescript, examples, size, site, site-check]
+    needs: [changes, headless, typescript, size]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

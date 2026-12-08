@@ -10,12 +10,14 @@ using StringTools;
 // The checks, from the repository's root, with @hxmc/cli's compiler (`haxe`,
 // node_modules/.bin on the PATH):
 //
-//   bun run test                   the headless lanes (no GPU, display or browser)
+//   bun run test                   the unit tests: natively, no wasm, no TypeScript build,
+//                                  no slow test (the unit lane); the rest is CI's
+//   bun run test headless          the headless lanes (no GPU, display or browser)
 //   bun run test <lane> ...        those lanes (-k: the next one after a failure,
 //                                  headless's too; every failure listed at the end;
 //                                  -x <lane>: not that one, as headless -x typescript;
 //                                  -j <n>: n lanes at once, each its own process;
-//                                  -j alone: the machine's job slots)
+//                                  -j alone: as many as the cores)
 //   bun run test help              the lanes
 //
 // The lanes are in tests/lanes, a file per group; tests/README.md says what
@@ -27,17 +29,19 @@ using StringTools;
 // bunx playwright install chromium); the gfx, ui-draw and 3d lanes Mesa and
 // Xvfb on Linux.
 class Run {
-	static final HEADLESS = ["view", "text", "image", "ui", "layout-conformance", "gfx-shader", "async", "header-check", "jobs", "parallel", "test", "os", "cli", "asset", "pack", "devtools", "typescript", "examples", "viewer", "canvas", "pdf", "syntax", "text-quality", "ui-soft", "gfx-soft", "css", "dom"];
+	static final HEADLESS = ["view", "text", "image", "ui", "gfx-shader", "async", "header-check", "jobs", "test", "os", "cli", "asset", "pack", "devtools", "typescript", "canvas", "pdf", "text-quality", "gfx-soft", "css", "dom", "libraries"];
 
 	static final LANES:Array<Lane> = [{name: "headless", about: "the lanes that need no GPU, display or browser", run: () -> for (l in HEADLESS) lane(l)}]
-		.concat(View.LANES).concat(Text.LANES).concat(Css.LANES).concat(Flow.LANES).concat(Dom.LANES).concat(Image.LANES).concat(Canvas.LANES).concat(Async.LANES).concat(Os.LANES).concat(Viewer.LANES).concat(Pack.LANES).concat(Cli.LANES).concat(Gfx.LANES).concat(Scene.LANES).concat(Studio.LANES).concat(Bench.LANES).concat(Size.LANES);
+		.concat(View.LANES).concat(Text.LANES).concat(Css.LANES).concat(Flow.LANES).concat(Dom.LANES).concat(Image.LANES).concat(Canvas.LANES).concat(Async.LANES).concat(Os.LANES).concat(Pack.LANES).concat(Cli.LANES).concat(Gfx.LANES).concat(Scene.LANES).concat(Bench.LANES).concat(Size.LANES).concat(Access.LANES).concat(Perf.LANES);
 
 	static function main() {
-		// (helder.text's own engine for every lane's program: goldens the same on every OS; system-text's the platform's)
+		// (helder.engine.text's own engine for every lane's program: goldens the same on every OS; system-text's the platform's)
 		if (Sys.getEnv("HELDER_TEXT_ENGINE") == null) Sys.putEnv("HELDER_TEXT_ENGINE", "helder");
 		// (no helder build server kept warm: the lanes' builds, many at once, each its own compiler; BuildServer)
 		if (Sys.getEnv("HELDER_BUILD_SERVER") == null) Sys.putEnv("HELDER_BUILD_SERVER", "0");
 		if (Sys.getEnv("HELDER_BACKGROUND") == null) Sys.putEnv("HELDER_BACKGROUND", "1");
+		// (helder's packages' null safety, checked in our builds only: helder.tools.compiler.NullSafety)
+		if (Sys.getEnv("HELDER_NULL_SAFETY") == null) Sys.putEnv("HELDER_NULL_SAFETY", "1");
 		var args = Sys.args();
 		buildOnly = args.remove("--build-only");
 		usePrebuilt = args.remove("--prebuilt");
@@ -66,23 +70,22 @@ class Run {
 		var i = args.indexOf("--jobs");
 		if (i < 0) i = args.indexOf("-j");
 		if (i >= 0) {
-			// (-j alone: the machine's job slots, helder.cli.Slots; the cores' with no limit)
 			var n = Std.parseInt(args[i + 1] ?? "");
-			workerCount = jobs = n ?? (slots.count > 0 ? slots.count : cpus());
+			workerCount = jobs = n ?? cpus();
 			if (jobs < 1) {
 				Sys.stderr().writeString("--jobs must be positive\n");
 				Sys.exit(2);
 			}
 			args.splice(i, n == null ? 1 : 2);
 		}
-		// (css-reftests, css-geometry, css-render, box-conformance and test262 take what follows them)
-		for (l in ["css-reftests", "css-geometry", "css-render", "box-conformance", "test262"]) {
+		// (unit, css-reftests, css-geometry, css-render, box-conformance, test262 and dom-api take what follows them)
+		for (l in ["unit", "css-reftests", "css-geometry", "css-render", "box-conformance", "test262", "dom-api"]) {
 			var at = args.indexOf(l);
 			if (at >= 0) Css.laneArgs = args.splice(at + 1, args.length);
 		}
 		var size = args.indexOf("size");
 		if (size >= 0) Size.laneArgs = args.splice(size + 1, args.length);
-		if (args.length == 0) args = ["headless"];
+		if (args.length == 0) args = ["unit"];
 		args = benches(args);
 		if (args.contains("help")) {
 			Sys.println("bun run test [-k] [--jobs n] [--shard i/n] <lane> ...\n");
@@ -138,7 +141,7 @@ class Run {
 		// (the long ones first, CI's minutes: the short ones fill in after;
 		// the dev loops' lanes alone at the end, as a serial run has them: a
 		// watcher's and a build's times under the others' load timed out)
-		var long = ["pack", "test", "ui", "canvas", "syntax"], alone = ["cli", "devtools"];
+		var long = ["pack", "test", "ui", "canvas"], alone = ["cli", "devtools"];
 		var queue = [for (l in long) if (lanes.contains(l)) l].concat([for (l in lanes) if (!long.contains(l) && !alone.contains(l)) l]);
 		var last = [for (l in alone) if (lanes.contains(l)) l];
 		var failed = [], times = new Map<String, Int>();
@@ -156,7 +159,7 @@ class Run {
 						if (l == null) break;
 						var s = Sys.time();
 						var opts = buildOnly ? ["--build-only"] : usePrebuilt ? ["--prebuilt"] : [];
-						var p = new Process(TOOL, ["-cp", "tests", "-cp", "src", "--run", "Run", l].concat(shardArgs()).concat(opts)
+						var p = new Process(TOOL, ["-cp", "tests", "-cp", ".", "--run", "Run", l].concat(shardArgs()).concat(opts)
 							.concat(l == "size" ? Size.laneArgs : []));
 						var r = drain(p);
 						var code = p.exitCode();

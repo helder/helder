@@ -1,0 +1,41 @@
+# helder.io: apps/site run (it writes bin/site), deployed to GitHub Pages;
+# its conformance page from the conformance branch (conformance.yml)
+name: Site
+
+on:
+  push:
+    branches: [main, dom]
+    paths: ['apps/site/**', '.github/workflows/site.yml']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      # (the branch as it is now: a conformance run started long before)
+      - uses: actions/checkout@v7
+        with: {ref: '${{ github.ref }}'}
+      - uses: ./.github/actions/setup
+      - run: |
+          mkdir -p bin/conformance
+          if git fetch -q --depth 1 origin conformance; then git archive FETCH_HEAD | tar -x -C bin/conformance; fi
+      - run: bun run helder run apps/site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: bin/site
+      - id: pages
+        uses: actions/deploy-pages@v5

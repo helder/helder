@@ -1,0 +1,1719 @@
+/* Helder Browser — OS-native flat design system (Light + Dark) */
+
+.shell,
+.shell * {
+	box-sizing: border-box;
+	user-select: none;
+	cursor: default;
+}
+
+.shell button:focus {
+	outline: none;
+}
+
+.shell button:focus-visible {
+	box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.shell {
+	--sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", system-ui, sans-serif;
+	--desk: #ededef;
+	--raised: #f8f8f9;
+	--page: #ffffff;
+	--hover: rgba(0, 0, 0, 0.042);
+	--press: rgba(0, 0, 0, 0.075);
+	--selected: rgba(0, 0, 0, 0.065);
+	--caption: rgba(0, 0, 0, 0.1);
+	--caption-press: rgba(0, 0, 0, 0.16);
+	--line: rgba(0, 0, 0, 0.065);
+	--edge: rgba(0, 0, 0, 0.095);
+	--rule: rgba(0, 0, 0, 0.09);
+	--ink: #1e2024;
+	--ink-2: #62666e;
+	--ink-3: #92969f;
+	/* (the brand's orange, where something is on, kept or under way: little else) */
+	--focus: #ff4f14;
+	--focus-ring: rgba(255, 79, 20, 0.28);
+	--success: #1d8a4e;
+	--danger: #c5362c;
+	--danger-bg: rgba(197, 54, 44, 0.11);
+	--track: rgba(0, 0, 0, 0.14);
+	--on: #2c2f36;
+	--knob: #ffffff;
+	--knob-off: #ffffff;
+	--btn-hover: #eeeef0;
+	--btn-active: #e4e4e7;
+	--float: 0 10px 26px -8px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.06);
+	--scrim: rgba(0, 0, 0, 0.16);
+	--hw: 1px;
+
+	position: fixed;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	background: var(--desk);
+	color: var(--ink);
+	font-family: var(--sans);
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.shellDark {
+	--desk: #1e1f22;
+	--raised: #27292d;
+	--page: #141517;
+	--hover: rgba(255, 255, 255, 0.048);
+	--press: rgba(255, 255, 255, 0.09);
+	--selected: rgba(255, 255, 255, 0.075);
+	--caption: rgba(255, 255, 255, 0.12);
+	--caption-press: rgba(255, 255, 255, 0.18);
+	--line: rgba(255, 255, 255, 0.065);
+	--edge: rgba(255, 255, 255, 0.095);
+	--rule: rgba(0, 0, 0, 0.38);
+	--ink: #e2e3e6;
+	--ink-2: #9498a0;
+	--ink-3: #666a73;
+	--focus: #ff6a35;
+	--focus-ring: rgba(255, 106, 53, 0.32);
+	--success: #3dd68c;
+	--danger: #e86a61;
+	--danger-bg: rgba(232, 106, 97, 0.14);
+	--track: rgba(255, 255, 255, 0.14);
+	--on: #cfd2d8;
+	--knob: #1e1f22;
+	--knob-off: #d8d9dd;
+	--btn-hover: #313338;
+	--btn-active: #3a3d44;
+	--float: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.3);
+	--scrim: rgba(0, 0, 0, 0.34);
+}
+
+@media (min-resolution: 2dppx) {
+	.shell {
+		--hw: 0.5px;
+		--line: rgba(0, 0, 0, 0.09);
+		--edge: rgba(0, 0, 0, 0.14);
+		--rule: rgba(0, 0, 0, 0.13);
+	}
+	.shellDark {
+		--line: rgba(255, 255, 255, 0.09);
+		--edge: rgba(255, 255, 255, 0.13);
+		--rule: rgba(0, 0, 0, 0.5);
+	}
+}
+
+.hidden {
+	display: none !important;
+}
+
+.chrome {
+	flex: none;
+	background: var(--desk);
+}
+
+/* (the system's material seen behind the tabs: the shell clear there, all below the tabs drawn) */
+.shellGlass,
+.shellGlass .chrome {
+	background: transparent;
+}
+
+/* (tinted: the tabs' titles read over a bright window behind it, and a dark one) */
+.shellGlass .tab {
+	color: var(--ink);
+}
+
+.shellGlass .row1 {
+	background: rgba(237, 237, 239, 0.5);
+}
+
+.shellGlass.shellDark .row1 {
+	background: rgba(30, 31, 34, 0.7);
+}
+
+.shellGlass .stage {
+	background: var(--desk);
+}
+
+/* ---------- Row 1: Traffic lights (14..68), gap (15px to fillet), tabs (92.., content 102..), +, right toggles ---------- */
+
+.row1 {
+	height: 40px;
+	display: flex;
+	align-items: flex-end;
+	padding: 0 10px 0 14px;
+}
+
+.row1NoMac {
+	padding: 0 0 0 10px;
+}
+
+.macLights {
+	width: 56px;
+	height: 100%;
+	margin-right: 22px;
+	flex: none;
+}
+
+.strip {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+}
+
+.tabs {
+	position: relative;
+	display: flex;
+	flex: 0 1 auto;
+	min-width: 0;
+	padding: 6px 8px 0 8px;
+	margin: 0 -8px;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+.tab {
+	position: relative;
+	flex: none;
+	width: 168px;
+	height: 30px;
+	margin-left: 6px;
+	margin-bottom: 4px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 5px 0 10px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	font-size: 13px;
+	color: var(--ink-2);
+	transition: width 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.tab:first-child {
+	margin-left: 0;
+}
+
+/* (the open tab's foot, curved into the toolbar) */
+.tab::before,
+.tab::after {
+	content: "";
+	position: absolute;
+	bottom: 0;
+	width: 9px;
+	height: 9px;
+	pointer-events: none;
+	opacity: 0;
+}
+
+.tab::before {
+	left: -9px;
+	background: radial-gradient(circle at 0 0, transparent 8.5px, var(--raised) 9px);
+	transform-origin: right bottom;
+	transform: scale(0.2, 0);
+}
+
+.tab::after {
+	right: -9px;
+	background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--raised) 9px);
+	transform-origin: left bottom;
+	transform: scale(0.2, 0);
+}
+
+.tab:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.tab:active {
+	background: var(--press);
+}
+
+.tabOn {
+	height: 34px;
+	margin-bottom: 0;
+	padding: 0 5px 4px 10px;
+	background: var(--raised);
+	border-radius: 8px 8px 0 0;
+	color: var(--ink);
+	font-weight: 500;
+	z-index: 2;
+}
+
+.tabOn:hover {
+	background: var(--raised);
+	color: var(--ink);
+}
+
+.tabOn::before,
+.tabOn::after {
+	opacity: 1;
+	transform: scale(1, 1);
+}
+
+/* (many tabs: their icon alone, the open one its close) */
+.tabNarrow .tabClose {
+	display: none;
+}
+
+.tabNarrow.tabOn {
+	padding: 0 5px 4px 8px;
+}
+
+.tabNarrow.tabOn .tabClose {
+	display: flex;
+}
+
+.tabNarrow.tabOn .fav,
+.tabNarrow.tabOn .favImg,
+.tabNarrow.tabOn .tabTitle {
+	display: none;
+}
+
+.tabTitle {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	letter-spacing: -0.005em;
+}
+
+.tabClose {
+	width: 20px;
+	height: 20px;
+	flex: none;
+	border: 0;
+	margin: 0;
+	padding: 0;
+	border-radius: 4px;
+	background: transparent;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.tab:hover .tabClose,
+.tabOn .tabClose {
+	color: var(--ink);
+}
+
+.tabClose:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.tabClose:active {
+	background: var(--press);
+}
+
+.fav {
+	width: 16px;
+	height: 16px;
+	flex: none;
+	border-radius: 4px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: #74777f;
+	color: #ffffff;
+	font-size: 9px;
+	font-weight: 600;
+	line-height: 1;
+}
+
+.shellDark .fav {
+	box-shadow: inset 0 0 0 var(--hw) rgba(255, 255, 255, 0.14);
+}
+
+.favImg {
+	width: 16px;
+	height: 16px;
+	flex: none;
+	border-radius: 3.5px;
+	object-fit: contain;
+	display: block;
+}
+
+.shellDark .favImg {
+	background: rgba(255, 255, 255, 0.10);
+	border-radius: 4px;
+	padding: 1px;
+}
+
+.tabIcon {
+	width: 16px;
+	height: 16px;
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.tabIconLoading {
+	color: var(--focus);
+}
+
+.tabIconError {
+	color: var(--danger);
+}
+
+.ib {
+	width: 32px;
+	height: 28px;
+	flex: none;
+	border: 0;
+	margin: 0 0 5px 0;
+	padding: 0;
+	border-radius: 7px;
+	background: transparent;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.ib:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.ib:active {
+	background: var(--press);
+}
+
+.dragSpace {
+	flex: 1 1 24px;
+	height: 100%;
+	min-width: 16px;
+}
+
+.side {
+	display: flex;
+	gap: 2px;
+	margin-left: 0;
+	flex: none;
+	align-items: center;
+}
+
+.winControls {
+	display: flex;
+	align-items: stretch;
+	gap: 0;
+	margin-left: 8px;
+	flex: none;
+	height: 100%;
+}
+
+.winBtn {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 46px;
+	height: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--ink);
+	transition: none;
+}
+
+/* (as Windows 11 draws a window's buttons: 46px wide, the bar's height, square, its red) */
+.winBtn:hover {
+	background: var(--caption);
+	color: var(--ink);
+}
+
+.winBtn:active {
+	background: var(--caption-press);
+}
+
+.winBtnClose:hover {
+	background: #c42b1c;
+	color: #ffffff;
+}
+
+.winBtnClose:active {
+	background: #b4271a;
+	color: #ffffff;
+}
+
+.winGlyph {
+	font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+	font-size: 10px;
+	line-height: 10px;
+	font-weight: 400;
+}
+
+/* ---------- Row 2: the toolbar, edge to edge in the open tab's colour: back, forward, reload, the address's pill, the browser's own ---------- */
+
+.row2 {
+	height: 46px;
+	display: flex;
+	align-items: center;
+	padding: 0 8px;
+	gap: 2px;
+	background: var(--raised);
+}
+
+.field {
+	flex: 1;
+	min-width: 0;
+	height: 34px;
+	display: flex;
+	align-items: center;
+	gap: 0;
+	padding: 0 3px;
+	background: var(--desk);
+	border: 0;
+	border-radius: 17px;
+	box-shadow: none;
+	font-size: 14px;
+	margin: 0 6px;
+}
+
+.fieldFocused {
+	background: var(--page);
+	box-shadow: 0 0 0 1.5px var(--ink-3);
+}
+
+.fb {
+	width: 34px;
+	height: 34px;
+	flex: none;
+	border: 0;
+	margin: 0;
+	padding: 0;
+	border-radius: 17px;
+	background: transparent;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.fb:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.fb:active {
+	background: var(--press);
+}
+
+/* (what is shown now: Bookmarks, Settings) */
+.fbOn,
+.fbOn:hover {
+	background: var(--selected);
+	color: var(--focus);
+}
+
+.fbUpdateAvail {
+	color: var(--focus);
+}
+
+.fbUpdateAvail:hover {
+	color: var(--focus);
+}
+
+.fbUpdateReady {
+	color: var(--success);
+}
+
+.fbUpdateReady:hover {
+	color: var(--success);
+}
+
+.fbDisabled {
+	color: var(--ink-3);
+	opacity: 0.45;
+	pointer-events: none;
+}
+
+.glyph {
+	width: 30px;
+	height: 28px;
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-3);
+	margin-right: 4px;
+}
+
+.urlWrap {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+}
+
+.urlInput {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	font-family: inherit;
+	font-size: 14px;
+	letter-spacing: -0.005em;
+	color: var(--ink);
+	cursor: text;
+	user-select: text;
+}
+
+.urlInput::placeholder {
+	color: var(--ink-3);
+}
+
+.urlInputHidden {
+	opacity: 0;
+}
+
+.pretty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	white-space: nowrap;
+	overflow: hidden;
+	pointer-events: none;
+	letter-spacing: -0.005em;
+	color: var(--ink);
+}
+
+.prettyPath {
+	color: var(--ink-3);
+}
+
+.siteBtn {
+	height: 28px;
+	min-width: 30px;
+	padding: 0 5px;
+	flex: none;
+	border: 0;
+	margin: 0 4px 0 0;
+	border-radius: 14px;
+	background: transparent;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	color: var(--ink-2);
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.siteBtn:hover {
+	background: var(--selected);
+	color: var(--ink);
+}
+
+.siteBtn:active {
+	background: var(--press);
+}
+
+.siteBtnOpen {
+	background: var(--selected);
+	color: var(--ink);
+}
+
+.saveBtn {
+	margin: 0 0 0 6px;
+	padding: 0;
+}
+
+.saveBtnOn {
+	color: var(--focus);
+}
+
+.saveBtnOn:hover {
+	color: var(--focus);
+}
+
+/* ---------- Stage & Edge-to-Edge Web Viewport ---------- */
+
+.stage {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+}
+
+.viewport {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	background: var(--page);
+	overflow: hidden;
+	border-top: var(--hw) solid var(--rule);
+}
+
+.viewportCanvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+	outline: none;
+	pointer-events: auto;
+}
+
+/* ---------- The Desk (Bookmarks / Start Page — same surface as chrome, zero divider) ---------- */
+
+.desk {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	padding: 18px 88px 0;
+	background: var(--desk);
+	overflow-y: auto;
+}
+
+.headRow {
+	height: 36px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.heading {
+	margin: 0;
+	height: 28px;
+	display: flex;
+	align-items: center;
+	font-size: 15px;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	color: var(--ink);
+}
+
+.cols {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 24px 48px;
+}
+
+.bm {
+	height: 30px;
+	margin: 0 -8px;
+	padding: 0 8px;
+	border-radius: 6px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--ink);
+}
+
+.bm:hover {
+	background: var(--hover);
+}
+
+.bm:active {
+	background: var(--press);
+}
+
+.bmName {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.bmHost {
+	color: var(--ink-3);
+	font-size: 12px;
+	flex: none;
+}
+
+.none {
+	padding: 8px 0;
+	color: var(--ink-2);
+}
+
+.empty {
+	flex: 1;
+	min-height: 190px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding-bottom: 24px;
+	color: var(--ink-3);
+}
+
+.emptyHint {
+	margin-top: 12px;
+	font-size: 13px;
+	color: var(--ink-2);
+}
+
+.deskFoot {
+	margin-top: auto;
+	height: 44px;
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-size: 12px;
+	color: var(--ink-2);
+}
+
+.hintBtn {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	height: 24px;
+	margin: 0 0 0 -6px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--ink-2);
+	font-family: inherit;
+	font-size: 12px;
+}
+
+.hintBtn:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.hintLabel {
+	margin-left: 5px;
+}
+
+/* ---------- Settings on the Desk ---------- */
+
+.settings {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: 124px 1fr;
+	gap: 0 36px;
+	padding: 18px 88px 24px;
+	align-content: start;
+	background: var(--desk);
+	overflow-y: auto;
+}
+
+.snav {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	margin-left: -8px;
+}
+
+.snavBtn {
+	height: 28px;
+	padding: 0 8px;
+	border: 0;
+	margin: 0;
+	border-radius: 6px;
+	background: transparent;
+	text-align: left;
+	font-family: inherit;
+	font-size: 13px;
+	color: var(--ink-2);
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+}
+
+.snavBtn:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.snavBtn:active {
+	background: var(--press);
+}
+
+.snavBtnOn {
+	background: var(--selected);
+	color: var(--ink);
+	font-weight: 500;
+}
+
+.snavBtnOn:hover {
+	background: var(--selected);
+	color: var(--ink);
+}
+
+.sbody {
+	min-width: 0;
+	max-width: 640px;
+}
+
+.sHeading {
+	margin: 0 0 8px 0;
+	height: 28px;
+	display: flex;
+	align-items: center;
+	font-size: 15px;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	color: var(--ink);
+}
+
+.sSubHeading {
+	margin: 16px 0 0 0;
+	height: 28px;
+	display: flex;
+	align-items: center;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ink-2);
+}
+
+.row {
+	min-height: 44px;
+	padding: 10px 0;
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	border-top: var(--hw) solid var(--line);
+}
+
+.rowSlim {
+	min-height: 36px;
+	padding: 0;
+}
+
+.rowText {
+	flex: 1;
+	min-width: 0;
+}
+
+.rowLabel {
+	font-weight: 500;
+	color: var(--ink);
+}
+
+.rowSub {
+	margin-top: 2px;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--ink-2);
+}
+
+.rowActions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+
+.srow {
+	height: 34px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border-top: var(--hw) solid var(--line);
+}
+
+.srowName {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.srowSize {
+	color: var(--ink-3);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	margin-right: 6px;
+}
+
+.sNone {
+	border-top: var(--hw) solid var(--line);
+	padding-top: 10px;
+	font-size: 12px;
+	color: var(--ink-2);
+}
+
+/* ---------- Controls ---------- */
+
+.sw {
+	position: relative;
+	display: block;
+	width: 28px;
+	height: 16px;
+	flex: none;
+	border: 0;
+	margin: 0;
+	padding: 0;
+	border-radius: 8px;
+	background: var(--track);
+}
+
+.swKnob {
+	position: absolute;
+	left: 2px;
+	top: 2px;
+	width: 12px;
+	height: 12px;
+	border-radius: 6px;
+	background: var(--knob-off);
+	box-shadow: 0 0 0 var(--hw) rgba(0, 0, 0, 0.1), 0 1px 1px rgba(0, 0, 0, 0.22);
+	transition: transform 140ms cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+
+.swOn {
+	background: var(--on);
+}
+
+.swOn .swKnob {
+	transform: translate(12px, 0);
+	background: var(--knob);
+}
+
+.seg {
+	display: inline-flex;
+	gap: 1px;
+	padding: 2px;
+	border-radius: 6px;
+	background: var(--hover);
+}
+
+.segBtn {
+	height: 20px;
+	padding: 0 9px;
+	border: 0;
+	margin: 0;
+	border-radius: 4px;
+	background: transparent;
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ink-2);
+}
+
+.segBtn:hover {
+	color: var(--ink);
+}
+
+.segBtnOn {
+	background: var(--raised);
+	color: var(--ink);
+	box-shadow: 0 0 0 var(--hw) var(--edge);
+}
+
+.btn {
+	height: 24px;
+	padding: 0 9px;
+	border: var(--hw) solid var(--edge);
+	margin: 0;
+	border-radius: 5px;
+	background: var(--raised);
+	color: var(--ink);
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.btn:hover {
+	background: var(--btn-hover);
+}
+
+.btn:active {
+	background: var(--btn-active);
+}
+
+.btnDisabled {
+	opacity: 0.45;
+	pointer-events: none;
+}
+
+.btnPrimary {
+	background: var(--focus);
+	border-color: transparent;
+	color: #ffffff;
+}
+
+.btnPrimary:hover {
+	background: var(--focus);
+	opacity: 0.92;
+}
+
+.tbtn {
+	height: 22px;
+	padding: 0 6px;
+	border: 0;
+	margin: 0 -6px 0 0;
+	border-radius: 4px;
+	background: transparent;
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ink-2);
+}
+
+.tbtn:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.tbtn:active {
+	background: var(--press);
+}
+
+.tbtnDanger:hover {
+	color: var(--danger);
+	background: var(--danger-bg);
+}
+
+.step {
+	display: inline-flex;
+	align-items: center;
+	height: 24px;
+	background: var(--raised);
+	border: var(--hw) solid var(--edge);
+	border-radius: 5px;
+}
+
+.stepBtn {
+	width: 24px;
+	height: 100%;
+	border: 0;
+	margin: 0;
+	padding: 0;
+	background: transparent;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.stepBtn:hover {
+	color: var(--ink);
+	background: var(--hover);
+}
+
+.stepBtn:active {
+	background: var(--press);
+}
+
+.stepVal {
+	width: 46px;
+	text-align: center;
+	font-size: 12px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	border-left: var(--hw) solid var(--line);
+	border-right: var(--hw) solid var(--line);
+	line-height: 14px;
+	color: var(--ink);
+}
+
+.kbd {
+	min-width: 19px;
+	height: 19px;
+	padding: 0 5px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: var(--raised);
+	border: var(--hw) solid var(--edge);
+	border-radius: 4px;
+	font-size: 10.5px;
+	font-weight: 500;
+	letter-spacing: 0.01em;
+	line-height: 1;
+	color: var(--ink-2);
+}
+
+.keys {
+	display: flex;
+	gap: 3px;
+}
+
+/* ---------- Site Data Popover (under the address pill's site button) ---------- */
+
+.popBackdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 19;
+	background: transparent;
+}
+
+.pop {
+	position: fixed;
+	left: 120px;
+	top: 84px;
+	width: 256px;
+	z-index: 20;
+	padding: 5px;
+	background: var(--desk);
+	border: var(--hw) solid var(--edge);
+	border-radius: 10px;
+	box-shadow: var(--float);
+	color: var(--ink);
+}
+
+.popEnd {
+	left: auto;
+	right: 88px;
+}
+
+.popHead {
+	padding: 6px 8px 8px;
+}
+
+.popTop {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.popHost {
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.popSize {
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-3);
+	flex: none;
+}
+
+.popSub {
+	margin-top: 2px;
+	font-size: 12px;
+	line-height: 1.35;
+	color: var(--ink-2);
+}
+
+.cut {
+	height: var(--hw);
+	margin: 4px -5px;
+	background: var(--line);
+}
+
+.mi {
+	width: 100%;
+	height: 28px;
+	padding: 0 8px;
+	border: 0;
+	margin: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ink);
+	font-family: inherit;
+	font-size: 13px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	text-align: left;
+}
+
+.mi:hover {
+	background: var(--hover);
+}
+
+.mi:active {
+	background: var(--press);
+}
+
+.miKey {
+	font-size: 12px;
+	color: var(--ink-3);
+}
+
+.miDanger {
+	color: var(--danger);
+}
+
+.miDisabled {
+	color: var(--ink-3);
+	opacity: 0.55;
+	pointer-events: none;
+}
+
+/* ---------- Tooltip (an element's title, rested on) ---------- */
+
+.tip {
+	position: fixed;
+	z-index: 40;
+	max-width: 320px;
+	padding: 4px 8px;
+	background: var(--desk);
+	border: var(--hw) solid var(--edge);
+	border-radius: 6px;
+	box-shadow: var(--float);
+	color: var(--ink);
+	font-size: 12px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	pointer-events: none;
+}
+
+/* ---------- Command Bar (Cmd+K / Ctrl+K) ---------- */
+
+.scrim {
+	position: fixed;
+	inset: 0;
+	z-index: 30;
+	background: var(--scrim);
+}
+
+.cmd {
+	position: fixed;
+	left: 50%;
+	top: 80px;
+	width: min(440px, calc(100% - 32px));
+	transform: translate(-50%, 0);
+	z-index: 31;
+	background: var(--desk);
+	border: var(--hw) solid var(--edge);
+	border-radius: 10px;
+	box-shadow: var(--float);
+	overflow: hidden;
+	color: var(--ink);
+}
+
+.cmdIn {
+	height: 42px;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 12px;
+	border-bottom: var(--hw) solid var(--line);
+	color: var(--ink-3);
+}
+
+.cmdInput {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	font-family: inherit;
+	font-size: 14px;
+	line-height: 1.2;
+	color: var(--ink);
+	cursor: text;
+	user-select: text;
+}
+
+.cmdInput::placeholder {
+	color: var(--ink-3);
+}
+
+.cmdList {
+	max-height: 338px;
+	overflow-y: auto;
+	padding: 4px;
+	scrollbar-width: none;
+}
+
+.cmdGroup {
+	height: 26px;
+	padding: 4px 8px 0;
+	display: flex;
+	align-items: center;
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--ink-3);
+}
+
+.ci {
+	height: 30px;
+	padding: 0 8px;
+	border-radius: 6px;
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	color: var(--ink);
+}
+
+.ciSel {
+	background: var(--selected);
+}
+
+.ciIcon {
+	width: 16px;
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.ciName {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.ciMeta {
+	font-size: 12px;
+	color: var(--ink-3);
+	flex: none;
+}
+
+/* ---------- Native Crash Alert Sheet ---------- */
+
+.overlay {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	background: var(--scrim);
+	z-index: 10;
+}
+
+.alertSheet {
+	width: 348px;
+	max-width: 100%;
+	padding: 22px 22px 18px;
+	border-radius: 12px;
+	background: var(--desk);
+	border: var(--hw) solid var(--edge);
+	box-shadow: var(--float);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	color: var(--ink);
+}
+
+.alertIconWrap {
+	width: 44px;
+	height: 44px;
+	border-radius: 10px;
+	background: var(--raised);
+	border: var(--hw) solid var(--edge);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--danger);
+	margin-bottom: 14px;
+}
+
+.alertIconHang {
+	color: #c96a00;
+}
+
+.alertTitle {
+	margin: 0 0 6px;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.3;
+	color: var(--ink);
+}
+
+.alertMessage {
+	margin: 0 0 14px;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--ink-2);
+}
+
+.alertDetails {
+	width: 100%;
+	margin: 0 0 16px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--hover);
+	border: var(--hw) solid var(--line);
+	text-align: left;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.alertRow {
+	display: flex;
+	gap: 8px;
+	font-size: 11px;
+	line-height: 1.4;
+	color: var(--ink-2);
+	overflow: hidden;
+}
+
+.alertKey {
+	flex: none;
+	width: 44px;
+	color: var(--ink-3);
+	font-weight: 500;
+}
+
+.alertVal {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	font-size: 10.5px;
+	color: var(--ink);
+	user-select: text;
+	cursor: text;
+}
+
+.alertActions {
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+}
+
+.sheetBtn {
+	width: 100%;
+	height: 30px;
+	padding: 0 14px;
+	border-radius: 8px;
+	border: var(--hw) solid var(--edge);
+	background: var(--raised);
+	color: var(--ink);
+	font-family: inherit;
+	font-size: 12.5px;
+	font-weight: 500;
+}
+
+.sheetBtn:hover {
+	background: var(--btn-hover);
+}
+
+.sheetBtn:active {
+	background: var(--btn-active);
+}
+
+.sheetBtnPrimary {
+	background: var(--focus);
+	border-color: transparent;
+	color: #ffffff;
+}
+
+.sheetBtnPrimary:hover {
+	background: var(--focus);
+	opacity: 0.92;
+}
+
+.sheetBtnSubtle {
+	background: transparent;
+	border-color: transparent;
+	color: var(--ink-2);
+	height: 26px;
+	font-size: 12px;
+	font-weight: 450;
+}
+
+.sheetBtnSubtle:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+/* ---------- Find in Page Floating Pill (Cmd+F / Ctrl+F) ---------- */
+
+.findBar {
+	position: absolute;
+	top: 10px;
+	right: 14px;
+	z-index: 30;
+	height: 32px;
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	padding: 0 5px 0 10px;
+	background: var(--desk);
+	border: var(--hw) solid var(--edge);
+	border-radius: 9px;
+	box-shadow: var(--float);
+	color: var(--ink);
+}
+
+.findInput {
+	width: 170px;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	font-family: inherit;
+	font-size: 12.5px;
+	color: var(--ink);
+	cursor: text;
+	user-select: text;
+}
+
+.findInput::placeholder {
+	color: var(--ink-3);
+}
+
+.findCount {
+	flex: none;
+	padding: 0 4px;
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-2);
+	white-space: nowrap;
+}
+
+.findCountEmpty {
+	color: var(--danger);
+}
+
+.findSep {
+	width: var(--hw);
+	height: 14px;
+	margin: 0 2px;
+	background: var(--line);
+	flex: none;
+}
+
+.findBtn {
+	width: 22px;
+	height: 22px;
+	flex: none;
+	border: 0;
+	margin: 0;
+	padding: 0;
+	border-radius: 6px;
+	background: transparent;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.findBtn:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.findBtn:active {
+	background: var(--press);
+}
+
+.findBtnDisabled {
+	opacity: 0.38;
+	pointer-events: none;
+}
+
+/* ---------- Downloads Toast ---------- */
+
+.dlToast {
+	position: absolute;
+	bottom: 14px;
+	left: 14px;
+	z-index: 25;
+	max-width: 380px;
+	height: 30px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 6px 0 11px;
+	background: var(--desk);
+	border: var(--hw) solid var(--edge);
+	border-radius: 8px;
+	box-shadow: var(--float);
+	color: var(--ink);
+	font-size: 12px;
+}
+
+.dlToastText {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ink);
+}
+
+.dlToastError {
+	color: var(--danger);
+}
+
+.pillClose {
+	width: 20px;
+	height: 20px;
+	flex: none;
+	border: 0;
+	margin: 0;
+	padding: 0;
+	border-radius: 5px;
+	background: transparent;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-3);
+}
+
+.pillClose:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.pillClose:active {
+	background: var(--press);
+}
+
+/* ---------- Discrete Loading Spinner Rotation ---------- */
+
+.spinWrap {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.spin0 { transform: rotate(0deg); }
+.spin1 { transform: rotate(45deg); }
+.spin2 { transform: rotate(90deg); }
+.spin3 { transform: rotate(135deg); }
+.spin4 { transform: rotate(180deg); }
+.spin5 { transform: rotate(225deg); }
+.spin6 { transform: rotate(270deg); }
+.spin7 { transform: rotate(315deg); }
+
+@media (max-width: 560px) {
+	.desk,
+	.settings {
+		padding-left: 20px;
+		padding-right: 20px;
+	}
+	.cols,
+	.settings {
+		grid-template-columns: 1fr;
+	}
+	.snav {
+		display: none;
+	}
+}
+

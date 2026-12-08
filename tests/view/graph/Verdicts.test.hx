@@ -1,9 +1,9 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Awaitable;
-import helder.view.graph.Memo;
-import helder.view.graph.Graph.*;
+import helder.tools.test.Test;
+import helder.core.graph.Awaitable;
+import helder.core.graph.Memo;
+import helder.core.graph.Graph.*;
 import view.graph.Kit;
 
 // isPending and latest (F-6, F-9, F-10): createMemo.test.ts's verdict tests

@@ -1,0 +1,10 @@
+-D helder.devtools
+-D helder.eval
+-D helder.worker
+# drawn on the CPU: no GPU library to install in a container
+-D helder.soft
+-D helder.windowless
+# (size: apps/browser/helder.hxml)
+-D loop-unroll-max-cost=0
+-D hxmc.inline=4,24,0,16
+-w -WInlineOptimizedField

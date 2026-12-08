@@ -13,6 +13,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cps } from '../../../helder/tools/cli/roots.mjs';
+const repoRoot = new URL('../../..', import.meta.url).pathname;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
@@ -45,7 +47,7 @@ const cases = {
 
 const out = web ? 'out/app.wasm' : process.platform === 'win32' ? 'out/app.exe' : 'out/app';
 const ref = 'ref/' + path.basename(out);
-const args = (o) => ['-D', 'hxmc.markup-braces', '-cp', 'src', '-main', 'Main', ...(web ? ['-D', 'hxmc.target=wasm32-wasi'] : process.platform === 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
+const args = (o) => ['-D', 'hxmc.markup-braces', ...cps(repoRoot), '-main', 'Main', ...(web ? ['-D', 'hxmc.target=wasm32-wasi'] : process.platform === 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
 	'--custom-target', 'hxmc=' + o, ...(fs.existsSync(path.join(path.dirname(compiler), 'std')) ? ['-cp', path.join(path.dirname(compiler), 'std')] : [])];
 const env = { ...process.env, HXMC_MODULE_CACHE: '0' };
 

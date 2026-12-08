@@ -1,0 +1,2 @@
+.still { touch-action: none; }
+.side { touch-action: pan-x; }

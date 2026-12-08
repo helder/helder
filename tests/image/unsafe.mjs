@@ -1,6 +1,7 @@
-// Every use of hxmc.unsafe in helder.image (src/helder/image/*.hx, and the
+// Every use of hxmc.unsafe in helder.web.image (helder/web/image/*.hx, the
+// system decoders it uses, src/helder/platform/*/ImageDecoder.hx, and the
 // two files that hand its images to the GPU and the browser:
-// src/helder/asset/ImageAsset.hx, src/helder/gfx/ImageTexture.hx) against
+// helder/app/asset/ImageAsset.hx, helder/gfx/ImageTexture.hx) against
 // the reviewed list, tests/image/unsafe.txt (the image lane). A new use, or
 // one gone from the code but still listed, fails: the list is reviewed
 // with the change that edits it.
@@ -10,9 +11,12 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const files = [
-	...readdirSync("src/helder/image").filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/helder/image/${f}`),
-	"src/helder/asset/ImageAsset.hx",
-	"src/helder/gfx/ImageTexture.hx",
+	...readdirSync("helder/web/image", { recursive: true }).filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `helder/web/image/${f}`),
+	"helder/core/compress/Inflate.hx",
+	"helder/platform/apple/ImageDecoder.hx",
+	"helder/platform/android/ImageDecoder.hx",
+	"helder/app/asset/ImageAsset.hx",
+	"helder/gfx/ImageTexture.hx",
 ];
 const found = [];
 for (const f of files)
@@ -44,29 +48,29 @@ if (added.length + gone.length > 0) {
 	console.log(`unsafe: ${listPath} differs from the code (review the change; --write rewrites the list)`);
 	process.exit(1);
 }
-console.log(`unsafe: ${found.length} uses of hxmc.unsafe in helder.image, each reviewed (${listPath})`);
+console.log(`unsafe: ${found.length} uses of hxmc.unsafe in helder.web.image, each reviewed (${listPath})`);
 
 // The decoders read their input through ByteReader only (every read checked
 // against the file's end): a Bytes read (get, getString, getInt32...,
 // addBytes, blit) in them is on a buffer of their own, named here; any
 // other is a raw read of untrusted input, and fails.
 const own = {
-	"GifDecoder.hx": ["data", "indices", "out"], // (data: the frame's joined sub-blocks, read within its length)
-	"JpegDecoder.hx": ["out", "src", "this"], // (this: Coeffs, its own buffer)
-	"WebpDecoder.hx": ["a", "canvas", "d.rgba", "inner"],
-	"Vp8Decoder.hx": ["P", "U", "V", "Y", "b", "ws"],
+	"gif/GifDecoder.hx": ["data", "indices", "out"], // (data: the frame's joined sub-blocks, read within its length)
+	"jpeg/JpegDecoder.hx": ["out", "src", "this"], // (this: Coeffs, its own buffer)
+	"webp/WebpDecoder.hx": ["a", "canvas", "d.rgba", "inner"],
+	"webp/Vp8Decoder.hx": ["P", "U", "V", "Y", "b", "ws"],
 	"Exif.hx": ["rgba"],
-	"PngDecoder.hx": ["canvas", "info", "out"],
+	"png/PngDecoder.hx": ["canvas", "info", "out"],
 	"Image.hx": ["dst", "px", "src"], // (over: a decoder's own canvas and frame)
 	"AnimatedImage.hx": ["image.pixels"],
 };
 let raw = 0;
 for (const [f, names] of Object.entries(own))
-	readFileSync(`src/helder/image/${f}`, "utf8").split("\n").forEach((line, i) => {
+	readFileSync(`helder/web/image/${f}`, "utf8").split("\n").forEach((line, i) => {
 		const code = line.replace(/\/\/.*$/, "");
 		for (const m of code.matchAll(/([A-Za-z_0-9.]+)\.(get|getString|getInt32|getUInt16|getInt64|getFloat|getDouble|addBytes|blit)\(/g))
 			if (!names.includes(m[1])) {
-				console.log(`reads: src/helder/image/${f}:${i + 1}: ${m[1]}.${m[2]}: not through ByteReader`);
+				console.log(`reads: helder/web/image/${f}:${i + 1}: ${m[1]}.${m[2]}: not through ByteReader`);
 				raw++;
 			}
 	});

@@ -38,7 +38,7 @@ only in bounds (`i < a.length ? a[i] : x` with an integer i), a hole or a
 widened array never read into a typed slot, no comparison TypeScript
 calls unintentional. A case has a family (what it is mostly about) and a
 few plain statements; the families follow what helder represents
-specially (src/helder/typescript/README.md, "Strict"): numbers (-0, NaN,
+specially (helder/tools/tsc/README.md, "Strict"): numbers (-0, NaN,
 2^31 and 2^53 edges, `%`, bit operations, `toFixed`), loop counters (the
 Int64 rule and its near misses: a fractional start, a step of 2, written
 in the body, captured, declared outside, `<=`, counting down), number
@@ -69,7 +69,7 @@ parameter there, as diverge/missing-argument.ts says).
 
 **Driver** (`fuzz.mjs`, `Runner.mjs`, `Server.mjs`): each job keeps one
 of helder's compilers up as a compilation server (`--server-connect`, the
-protocol of src/helder/compiler/service/Resident.hx: tsgo and Haxe's side
+protocol of helder/tools/compiler/service/Resident.hx: tsgo and Haxe's side
 warm between builds), while node runs the same file. Program i of a seed
 is the same on every machine (`Random.mjs`, mulberry32 of the seed and
 i). About 340 cases a minute on a Mac (M-series, 2 servers, a loaded
@@ -87,7 +87,7 @@ plain program (no harness, the values printed alone) when that still
 fails, as `fuzz-<hash>.ts` in `<out>/found` (tests/typescript/cases with
 `--write`, the way cases are compared: against node). Findings are kept
 in the store and replayed first by the next run, removed once they pass,
-as helder.test's properties are (src/helder/test/README.md).
+as helder.tools.test's properties are (helder/tools/test/README.md).
 
 **Lanes**: the typescript lane runs seed 0's 8 programs, unshrunk (about
 a minute); the fuzz lane (`bun run test fuzz`) runs FUZZ_TS_SECONDS (300)

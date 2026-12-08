@@ -1,4 +1,4 @@
-import helder.os.*;
+import helder.app.os.*;
 
 // App.onBack and App.backDepth in a browser (`bun run test touch-web`:
 // back-web.mjs): the key "d" goes a step deeper (App.backDepth + 1), each

@@ -1,8 +1,8 @@
 import Cloth;
 import haxe.Timer;
 import helder.gfx.shader.ShaderMath.*;
-import helder.parallel.On;
-import helder.parallel.Parallel;
+import helder.scene.parallel.On;
+import helder.scene.parallel.Parallel;
 
 // examples/cloth's step (`bun run test bench cloth`): one Integrate and 16
 // Jacobi iterations over a sheet of N points, µs a step, the least of its
@@ -14,10 +14,10 @@ class ClothBench {
 	static final FORMS = [Scalar, Simd, Jobs, Gpu];
 
 	static function main() {
-		var device = try helder.gfx.Device.create(helder.os.Surface.headless(64, 64)) catch (_:Dynamic) null;
+		var device = try helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64)) catch (_:Dynamic) null;
 		if (device != null && device.has(Compute)) Parallel.device = device;
 		var forms = FORMS.filter(f -> f != Gpu || Parallel.device != null);
-		Sys.println('cloth: ${helder.jobs.Spread.threads() + 1} threads, gpu ' + (Parallel.device == null ? "none" : Std.string(device.backend)));
+		Sys.println('cloth: ${helder.core.jobs.Spread.threads() + 1} threads, gpu ' + (Parallel.device == null ? "none" : Std.string(device.backend)));
 		var given = Sys.getEnv("CLOTH_SIDES");
 		var sides = given == null ? SIDES : [for (x in given.split(" ")) if (x != "") Std.parseInt(x)];
 		var rows = [];

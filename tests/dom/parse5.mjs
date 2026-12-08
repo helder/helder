@@ -1,4 +1,4 @@
-// helder.dom against parse5 (the pinned devDependency, scripting off): the
+// helder.engine.dom against parse5 (the pinned devDependency, scripting off): the
 // same tree, in html5lib's format, for generated markup (seeded: the same
 // documents every run) and real pages (the repository's, and the bench's
 // when bin/bench/html has them). The tree construction tests' inputs are
@@ -6,7 +6,7 @@
 // parse5 differs from a few (<search> in the lists of block elements, a
 // frameset after a template, CDATA in integration points).
 //
-// parse5 8.1.1 predates two changes of the HTML standard that helder.dom
+// parse5 8.1.1 predates two changes of the HTML standard that helder.engine.dom
 // follows, content inside <select> and processing instructions: inputs with
 // "<select" or "<?" are left out and counted. Its other differences from the
 // standard are listed in tests/dom/parse5-known.json, each generated
@@ -77,7 +77,7 @@ for (let i = 0; i < count; i++) {
 	for (let k = 1 + Math.floor(random() * 40); k > 0; k--) s += token();
 	docs.push([`gen-${i}`, s]);
 }
-const real = ['src/helder/cli/page.html', 'apps/studio/web/index.html'];
+const real = ['helder/tools/cli/page.html'];
 if (fs.existsSync('bin/bench/html')) for (const f of fs.readdirSync('bin/bench/html')) if (f.endsWith('.html')) real.push(`bin/bench/html/${f}`);
 for (const f of real) if (fs.existsSync(f)) docs.push([path.basename(f, '.html'), fs.readFileSync(f, 'utf8')]);
 const skipped = docs.filter(([, s]) => /<select|<\?/i.test(s)).length;

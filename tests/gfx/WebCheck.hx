@@ -1,5 +1,7 @@
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
+import helder.gfx.Surface;
 import BuiltinShader;
 import LitShader;
 import TexturedShader;
@@ -18,7 +20,7 @@ import TexturedShader;
 //                      printed, Escape closes it (the loop ends)
 //
 // WebGPU reads pixels back asynchronously only: the harness does, through
-// src/helder/gfx/imports.mjs (readPixels), on both.
+// helder/gfx/imports.mjs (readPixels), on both.
 class WebCheck {
 	static function main() {
 		var scene = Sys.args()[1];

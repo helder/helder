@@ -1,7 +1,7 @@
 #!/bin/sh
 # Google Play Billing through helder's Maven libraries on the Android
 # device or emulator adb reaches (CI's android job): tests/pack/billing/
-# BillingCheck.hx (helder.store.Purchases) built for its ABI (billing
+# BillingCheck.hx (helder.app.os.Purchases) built for its ABI (billing
 # 9.1.0 and its tree fetched once into helder's cache, shrunk and
 # translated: the build's "libraries" line, the dex's size), the merged
 # manifest's billing permission and queries checked, installed, every class

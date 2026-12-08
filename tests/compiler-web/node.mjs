@@ -1,6 +1,7 @@
-// helder.compiler.web's toolchain in node, no browser (the compiler-web
+// helder.tools.compiler.web's toolchain in node, no browser (the compiler-web
 // lane's first half): build.mjs's modules started through toolchain.mjs as
-// the worker starts them, then todo and ts-todo checked and built to wasm32,
+// the worker starts them, then its todo and ts-todo (tests/compiler-web)
+// checked and built to wasm32,
 // built again warm, a type error found by the check, and a check writing
 // nothing (--no-output in the server).
 //   node tests/compiler-web/node.mjs [dir: build.mjs's output, bin/compiler-web]
@@ -12,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const dir = path.resolve(process.argv[2] ?? path.join(repo, 'bin/compiler-web'));
 const transport = await import(new URL('typescript/dist/wasm/index.js', 'file://' + dir + '/').href);
-const { Toolchain } = await import('../../src/helder/compiler/web/toolchain.mjs');
+const { Toolchain } = await import('../../helder/tools/compiler/web/toolchain.mjs');
 
 let failed = 0;
 const check = (what, ok, detail) => {
@@ -32,8 +33,8 @@ const t = await Toolchain.start({
 console.log(`node.mjs: started in ${Math.round(performance.now() - t0)} ms ${JSON.stringify(Object.fromEntries(Object.entries(t.ms).map(([k, v]) => [k, Math.round(v)])))}, ${t.version}`);
 
 const copy = (ex) => {
-	for (const f of fs.readdirSync(path.join(repo, 'examples', ex))) {
-		const p = path.join(repo, 'examples', ex, f);
+	for (const f of fs.readdirSync(path.join(repo, 'tests/compiler-web', ex))) {
+		const p = path.join(repo, 'tests/compiler-web', ex, f);
 		if (fs.statSync(p).isFile()) t.write(`/work/${ex}/${f}`, fs.readFileSync(p));
 	}
 };

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {take} from '../../src/helder/cli/slots.mjs';
 import assert from 'node:assert/strict';
 import {SourceMap} from 'node:module';
 // Errors' stacks (bun run test typescript, its stacks): each program of
@@ -16,16 +15,14 @@ import {SourceMap} from 'node:module';
 const T='tests/typescript/stacks',dir='bin/typescript/stacks';
 fs.rmSync(dir,{recursive:true,force:true});fs.mkdirSync(`${dir}/js`,{recursive:true});
 fs.writeFileSync(`${dir}/js/package.json`,'{"type":"module"}');
-// (under a slot of the machine's job limit)
-function run(cmd,args){const release=take();try{const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000});if(r.error)throw r.error;return r;}finally{release?.();}}
-// (not under run's slot and time limit: build.mjs takes a slot of its own, and
-// waiting for it while holding one could outlast the limit, as run.mjs builds)
-const compiler=spawnSync(process.execPath,['src/helder/compiler/build.mjs','--quiet'],{encoding:'utf8'});
+function run(cmd,args){const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000});if(r.error)throw r.error;return r;}
+// (not under run's time limit: building the compiler can outlast it)
+const compiler=spawnSync(process.execPath,['helder/tools/compiler/build.mjs','--quiet'],{encoding:'utf8'});
 assert.equal(compiler.status,0,compiler.stderr);
 const helder=compiler.stdout.trim();
 const files=fs.readdirSync(T).filter(f=>f.endsWith('.ts')).sort();
 const oracle=files.filter(f=>!fs.existsSync(`${T}/${f.slice(0,-3)}.out`));
-const tsc=run(process.execPath,['node_modules/typescript/bin/tsc','--target','esnext','--strict','--skipLibCheck','--module','esnext','--moduleResolution','bundler','--moduleDetection','force','--sourceMap','--outDir',`${dir}/js`,...oracle.map(f=>`${T}/${f}`)]);
+const tsc=run(process.execPath,['node_modules/typescript/bin/tsc','--ignoreConfig','--target','esnext','--strict','--skipLibCheck','--module','esnext','--moduleResolution','bundler','--moduleDetection','force','--sourceMap','--outDir',`${dir}/js`,...oracle.map(f=>`${T}/${f}`)]);
 assert.equal(tsc.status,0,tsc.stdout);
 // (a frame: at name (file:line:column), or at file:line:column; the program's
 // own files only, named from here, an unnamed one <anonymous>)

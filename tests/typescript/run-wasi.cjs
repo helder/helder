@@ -34,10 +34,10 @@ const host = {
 	}
 };
 (async () => {
-	// helder.async's loop turned by node's, as a page's would (src/helder/async/imports.mjs:
+	// helder.core.async's loop turned by node's, as a page's would (helder/core/async/imports.mjs:
 	// a program's timers and promises under helder's API); other modules' imports do nothing
-	if (WebAssembly.Module.imports(wasm).some(i => i.module === 'helder_async')) {
-		const url = require('node:url').pathToFileURL(path.join(__dirname, '../../src/helder/async/imports.mjs')).href;
+	if (WebAssembly.Module.imports(wasm).some(i => i.module === 'helder_core_async')) {
+		const url = require('node:url').pathToFileURL(path.join(__dirname, '../../helder/core/async/imports.mjs')).href;
 		Object.assign(imports, (await import(url)).default(host));
 	}
 	for (const i of WebAssembly.Module.imports(wasm))

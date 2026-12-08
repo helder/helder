@@ -1,9 +1,9 @@
-import helder.async.Async;
-import helder.jobs.Jobs;
-import helder.os.App;
-import helder.os.Window;
+import helder.core.async.Async;
+import helder.core.jobs.Jobs;
+import helder.app.os.App;
+import helder.app.os.Window;
 
-// App.run turning helder.async's loop (`bun run test app`; Linux: Xvfb): a
+// App.run turning helder.core.async's loop (`bun run test app`; Linux: Xvfb): a
 // task awaits Async.delay, then a job, inside the frame loop, while each
 // frame waits for the next event (App.wait(1), as an idle ui does). The
 // timer and the job's reply (a worker's post) must end the wait: neither

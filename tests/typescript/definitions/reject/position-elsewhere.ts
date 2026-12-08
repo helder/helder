@@ -1,7 +1,7 @@
 // Position(...) marks a varying where the vertex stage builds them (in Haxe: RejectPositionElsewhere.hx).
 // expect: shader: position(...) marks a field of the varyings where the vertex stage builds them
 import {shader, position, vec4} from "helder/gfx";
-import {type Vec2, type Vec3, type Vec4} from "helder/math";
+import type {Vec2, Vec3, Vec4} from "helder/core";
 
 type V = {pos: Vec2};
 type O = {pos: Vec4};

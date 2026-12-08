@@ -1,11 +1,14 @@
 import haxe.io.Bytes;
 import helder.gfx.*;
-import helder.os.*;
-import helder.ui.*;
-import helder.ui.draw.*;
-import helder.image.*;
+import helder.core.*;
+import helder.app.os.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
+import helder.engine.ui.draw.*;
+import helder.web.image.*;
+import helder.web.image.png.PngDecoder;
 
-// Colour emoji drawn by helder.ui.draw headless (Noto Color Emoji's bitmaps:
+// Colour emoji drawn by helder.engine.ui.draw headless (Noto Color Emoji's bitmaps:
 // a heart with VS16, a thumbs up with a skin tone, a flag;
 // bun run test ui-draw) against emoji.png, Chromium drawing the same at the same
 // place (emoji-ref.mjs): a pixel matches within TOLERANCE, at most MAX_OFF
@@ -22,10 +25,10 @@ class EmojiCheck {
 
 	static function main() {
 		var args = Sys.args();
-		var text = new helder.ui.EngineText();
+		var text = new helder.engine.ui.EngineText();
 		var family = "";
 		for (f in ["Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji"]) {
-			var face = helder.text.SystemFonts.get().match(f);
+			var face = helder.engine.text.SystemFonts.get().match(f);
 			if (family == "" && face != null && face.family == f && face.hasColor) family = f;
 		}
 		if (family == "") {

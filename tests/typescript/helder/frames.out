@@ -1,0 +1,6 @@
+true {"x":8,"y":10,"width":120,"height":40,"top":10,"right":128,"bottom":50,"left":8}
+true false 400 300
+resize 120 40
+intersecting true 1
+frames 3 50
+resize 200 40

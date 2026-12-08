@@ -1,12 +1,14 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.async.Async;
-import helder.media.*;
-import helder.media.apple.VtDecoder;
-import helder.media.ui.VideoTexture;
+import helder.core.async.Async;
+import helder.web.media.*;
+import helder.web.media.audio.AudioBuffer;
+import helder.web.media.video.VideoFrame;
+import helder.platform.apple.VtDecoder;
+import helder.engine.media.ui.VideoTexture;
 import sys.io.File;
 
-// helder.media's decoding on Apple's systems (the system-images lane on
+// helder.web.media's decoding on Apple's systems (the system-images lane on
 // macOS): every frame of tests/media's videos and this folder's
 // (fixtures.sh) through VideoToolbox, their count, times and planes'
 // CRC-32 against ffmpeg's decoding (decoded.json: expect.mjs); every
@@ -32,7 +34,7 @@ class MediaAppleCheck {
 	}
 
 	static function main() {
-		helder.media.VorbisDecoder.link();
+		helder.web.media.audio.VorbisDecoder.link();
 		if (Sys.args().length > 0) out = Sys.args()[0];
 		var expected:Dynamic = haxe.Json.parse(File.getContent("tests/media/apple/decoded.json"));
 		var t0 = haxe.Timer.stamp();
@@ -150,7 +152,7 @@ class MediaAppleCheck {
 	// from the IOSurfaces' planes) against ffmpeg's, upright, where the
 	// picture is flat (chroma's upsampling and siting differ at edges)
 	@:coroutine static function colours(rgbs:DynamicAccess<Dynamic>) {
-		var device = helder.gfx.Device.create(helder.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		var vt = new VideoTexture(device);
 		for (f => e in rgbs) {
 			if (!decodes(f)) continue;
@@ -202,7 +204,7 @@ class MediaAppleCheck {
 		device.dispose();
 	}
 
-	// tests/media's VP9 is 4:4:4 (profile 1), which Apple's decoder does not take: an error of helder.media's
+	// tests/media's VP9 is 4:4:4 (profile 1), which Apple's decoder does not take: an error of helder.web.media's
 	@:coroutine static function refused() {
 		var m = open("vp9.mp4"), t = m.tracks[0];
 		var e = try {

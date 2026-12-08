@@ -6,8 +6,10 @@ const out = 'bin/size'
 const [host, only] = process.argv.slice(2)
 const os = host?.split('-')[0]
 if (!['macos', 'linux'].includes(os)) throw new Error('expected a macOS or Linux host target')
-const programs = JSON.parse(readFileSync('tests/size/programs.json', 'utf8'))
-  .map(p => p.name).filter(p => !only || p === only)
+const listed = JSON.parse(readFileSync('tests/size/programs.json', 'utf8'))
+const programs = listed.map(p => p.name).filter(p => !only || p === only)
+// (a package's code held under a number of bytes, whatever the baseline: programs.json's budgets)
+const budgets = Object.fromEntries(listed.map(p => [p.name, p.budgets ?? {}]))
 if (programs.length === 0) throw new Error(`unknown size program ${only}`)
 const bless = Boolean(process.env.BLESS)
 const targets = [
@@ -63,8 +65,11 @@ function check(program, { target, ext, baseline }, before) {
   const { packages, classes } = group(symbols)
   const growth = before ? sizes.total - before.total : 0
   const limit = before ? Math.floor(Math.max(before.total * 0.02, 32 * 1024)) : 0
-  const ok = before && growth <= limit
-  const status = !before ? 'no baseline' : ok ? 'pass' : `regression (limit +${fmt(limit)} bytes)`
+  const over = Object.entries(budgets[program]).filter(([pkg, max]) => (packages[pkg] ?? 0) > max)
+  const ok = before && growth <= limit && over.length === 0
+  const status = !before ? 'no baseline' : over.length ? `over budget (${over.map(([pkg, max]) => `${pkg} ${fmt(packages[pkg])} of ${fmt(max)}`).join(', ')})`
+    : ok ? 'pass' : `regression (limit +${fmt(limit)} bytes)`
+  for (const [pkg, max] of Object.entries(budgets[program])) console.log(`  Budget: ${pkg} ${fmt(packages[pkg] ?? 0)} of ${fmt(max)} B`)
   const changes = compare(packages, before?.packages)
   const title = `${program} / ${target}`
   const verdict = before ? `${delta(growth)} bytes, ${status}` : status

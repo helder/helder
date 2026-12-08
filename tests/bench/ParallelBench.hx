@@ -1,15 +1,15 @@
 import haxe.Timer;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
-import helder.parallel.Items;
-import helder.parallel.On;
-import helder.parallel.Parallel;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.On;
+import helder.scene.parallel.Parallel;
 import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 import ParallelShaders;
 
-// helder.parallel's bench (`bun run test bench parallel`; docs/design/parallel.md,
+// helder.scene.parallel's bench (`bun run test bench parallel`; docs/design/parallel.md,
 // "Measured"): one particle step over N particles, as
 //
 //   today    ParallelShaders.Integrate's main over an Array<Particle> (the
@@ -18,7 +18,7 @@ import ParallelShaders;
 //            what the generated form is measured against
 //   scalar   each(n, ..., Scalar), the generated scalar form
 //   simd     each(n, ..., Simd): 4 particles a turn, one thread
-//   jobs     each(n, ..., Jobs): simd's chunks on helder.jobs' threads
+//   jobs     each(n, ..., Jobs): simd's chunks on helder.core.jobs' threads
 //   auto     each(n, ...): the form Auto picks
 //   gpu      each(n, ..., Gpu) on a headless device, its particles staying
 //            there (k steps, then 32 bytes read back: the wait for them)
@@ -44,9 +44,9 @@ class ParallelBench {
 	static var failures = 0;
 
 	static function main() {
-		Sys.println('parallel: ${hxmc.Platform.os() == 2 ? "windows" : hxmc.Platform.os() == 1 ? "macos" : hxmc.Platform.os() == 3 ? "wasm32" : "linux"}, ${helder.jobs.Spread.threads() + 1} threads');
+		Sys.println('parallel: ${hxmc.Platform.os() == 2 ? "windows" : hxmc.Platform.os() == 1 ? "macos" : hxmc.Platform.os() == 3 ? "wasm32" : "linux"}, ${helder.core.jobs.Spread.threads() + 1} threads');
 		if (Sys.getEnv("PARALLEL_GPU") != "0") {
-			device = try helder.gfx.Device.create(helder.os.Surface.headless(64, 64)) catch (_:Dynamic) null;
+			device = try helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64)) catch (_:Dynamic) null;
 			if (device != null && !device.has(Compute)) device = null;
 			Parallel.device = device;
 			Sys.println('parallel: gpu: ' + (device == null ? "none" : Std.string(device.backend)));

@@ -1,8 +1,7 @@
-// helder's CSS engine live in a window against helder.ui today and against
-// Chromium (bench document): the pages (the HTML Standard as one page, a
-// long Wikipedia article: fetched with their stylesheets into
-// bin/bench/html; the example's sample page, written by the bench), then
-// DocumentBench natively on the app screens and on each page, then
+// helder's CSS engine live in a window against Chromium (bench document):
+// the pages (the HTML Standard as one page, a long Wikipedia article:
+// fetched with their stylesheets into bin/bench/html), then
+// DocumentBench natively on each page, then
 // Chromium (Playwright, headless, the same viewport) on each page, its
 // sheets served from the same files and nothing else loaded: the time to
 // its first frame after load, and per scroll, hover and resize its main
@@ -11,7 +10,7 @@
 //
 //   node tests/bench/document.mjs bin/bench/DocumentBench
 import fs from 'node:fs';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { playwright } from '../playwright.mjs';
 import { page } from './pages.mjs';
 
@@ -29,36 +28,12 @@ function run(args) {
 	for (const l of text.split('\n')) if (l.startsWith('{')) lines.push({ ...JSON.parse(l), source: 'helder' });
 	process.stdout.write(text);
 }
-run(['sample-files', dir]);
-run(['sample']);
 for (const p of pages) run(['doc', p.file, p.sheets, p.name]);
-if (!process.env.SKIP_APPS) run(['apps']);
-
-// (each screen of 1,020 rows held in a process of its own: its resident memory, read by ps, and its live heap)
-async function memory(screen, variant) {
-	const p = spawn(bench, ['mem', screen, variant], { env: { ...process.env, HELDER_TEXT_ENGINE: 'helder' } });
-	let text = '';
-	const line = await new Promise((done, fail) => {
-		p.stdout.on('data', d => {
-			text += d;
-			const l = text.split('\n').find(x => x.startsWith('{'));
-			if (l) done(l);
-		});
-		p.on('exit', c => fail(new Error(`mem ${screen} ${variant}: exit ${c}`)));
-	});
-	const rss = Number(execFileSync('ps', ['-o', 'rss=', '-p', String(p.pid)], { encoding: 'utf8' }).trim()) * 1024;
-	p.stdin.end('\n');
-	const o = { ...JSON.parse(line), rss, source: 'helder' };
-	lines.push(o);
-	console.log(JSON.stringify(o));
-}
-if (!process.env.SKIP_APPS) for (const s of ['todo', 'mail']) for (const v of ['helder.ui', 'engine']) await memory(s, v);
 
 // ---- Chromium
 const { chromium } = playwright();
 const browser = await chromium.launch();
-const sample = { name: 'sample', url: 'https://example.com/sample.html', file: `${dir}/sample.html`, sheets: null };
-for (const p of [sample, ...pages]) {
+for (const p of pages) {
 	const sheets = p.sheets ? JSON.parse(fs.readFileSync(p.sheets, 'utf8')) : {};
 	const loads = [];
 	let last = null;
@@ -69,9 +44,6 @@ for (const p of [sample, ...pages]) {
 			const u = route.request().url();
 			if (u === p.url) return route.fulfill({ body: fs.readFileSync(p.file), contentType: 'text/html; charset=utf-8' });
 			if (sheets[u]) return route.fulfill({ body: fs.readFileSync(sheets[u]), contentType: 'text/css' });
-			// (the sample's images, written beside it)
-			const local = `${dir}/${u.split('/').pop()}`;
-			if (p === sample && u.endsWith('.png') && fs.existsSync(local)) return route.fulfill({ body: fs.readFileSync(local), contentType: 'image/png' });
 			return route.abort();
 		});
 		await tab.goto(p.url, { waitUntil: 'load' });
@@ -124,20 +96,7 @@ fs.writeFileSync(`${out}/results.jsonl`, lines.map(l => JSON.stringify(l)).join(
 const md = [];
 const f = v => v == null ? '' : typeof v === 'number' ? (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('en') : v.toFixed(2)) : v;
 const kb = v => v == null ? '' : Math.round(v / 1024).toLocaleString('en');
-const apps = lines.filter(l => l.op && l.variant && (l.screen === 'todo' || l.screen === 'mail'));
-for (const screen of ['todo', 'mail']) {
-	const rows = apps.filter(l => l.screen === screen);
-	if (rows.length == 0) continue;
-	md.push(`\n### ${screen}\n\n| operation | helder.ui: frame ms (median, min) | engine: frame ms (median, min) | engine's own: style + layout + paint | GC KB a frame (ui, engine) |\n| --- | ---: | ---: | ---: | ---: |`);
-	for (const op of [...new Set(rows.map(r => r.op))]) {
-		const u = rows.find(r => r.op === op && r.variant === 'helder.ui'), e = rows.find(r => r.op === op && r.variant === 'engine');
-		md.push(`| ${op} | ${f(u?.median)} (${f(u?.min)}) | ${f(e?.median)} (${f(e?.min)}) | ${f(e?.style)} + ${f(e?.layout)} + ${f(e?.paint)} | ${kb(u?.gcBytes)}, ${kb(e?.gcBytes)} |`);
-	}
-	const mem = v => lines.find(l => l.memory && l.screen === screen && l.variant === v);
-	const mu = mem('helder.ui'), me = mem('engine');
-	if (mu && me) md.push(`\n1,020 rows held: helder.ui ${kb(mu.heap)} KB live heap, ${kb(mu.rss)} KB resident; the engine ${kb(me.heap)} KB live heap, ${kb(me.rss)} KB resident.`);
-}
-for (const p of [sample, ...pages]) {
+for (const p of pages) {
 	const h = lines.filter(l => l.source === 'helder' && l.screen === p.name && l.op), c = lines.filter(l => l.source === 'chromium' && l.screen === p.name);
 	const info = lines.find(l => l.screen === p.name && l.boxes != null);
 	md.push(`\n### ${p.name}${info ? ` (${info.elements.toLocaleString('en')} elements, ${info.boxes.toLocaleString('en')} boxes, ${info.fragments.toLocaleString('en')} fragments, ${info.height.toLocaleString('en')} px tall)` : ''}\n\n| operation | helder: frame ms (median, min) | helder's engine: style + layout + paint | Chromium: main thread task ms | Chromium: style + layout | Chromium: wall ms a step |\n| --- | ---: | ---: | ---: | ---: | ---: |`);

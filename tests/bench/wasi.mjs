@@ -1,5 +1,5 @@
 // The benchmark as wasm32-wasi under node (as tests/wasi.mjs), its imports
-// besides WASI's (helder.text's browser fonts, hxmc_text) answered with 0:
+// besides WASI's (helder.engine.text's browser fonts, hxmc_text) answered with 0:
 //   node --stack-size=65500 tests/bench/wasi.mjs <module.wasm> [args...]
 import fs from 'node:fs';
 import process from 'node:process';

@@ -1,5 +1,5 @@
-import helder.parallel.Items;
-import helder.parallel.Parallel;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.Parallel;
 
 // a captured local assigned in a body
 function main() {

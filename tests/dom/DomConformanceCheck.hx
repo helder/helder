@@ -1,12 +1,12 @@
-import helder.dom.*;
-import helder.dom.Tokenizer;
+import helder.engine.dom.*;
+import helder.engine.dom.Tokenizer;
 import haxe.DynamicAccess;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// helder.dom against html5lib-tests' tokenizer tests and WPT's tree
+// helder.engine.dom against html5lib-tests' tokenizer tests and WPT's tree
 // construction tests (bun run test dom-conformance, natively):
 //
 //   bin/dom/DomConformanceCheck [filter]      BLESS=1: manifest.json from the results

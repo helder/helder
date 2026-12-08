@@ -1,1 +1,0 @@
-<main><article class="card"><h2>Counter</h2><ul><!--[--><li>ui</li><li>view</li><!--]--></ul></article><hxmc-island id="play" data-wasm="counter.wasm" data-runner="os/browser.mjs" data-imports="[&quot;os/imports.mjs&quot;]" data-assets="counter.wasm.assets.json" data-load="click"><canvas width="320" height="200"></canvas><button class="play">Play</button></hxmc-island></main>

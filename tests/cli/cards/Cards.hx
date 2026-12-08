@@ -1,7 +1,7 @@
-import helder.async.Async;
-import helder.css.CssCascade;
-import helder.css.CssModule;
-import helder.dom.Dom;
+import helder.core.async.Async;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssModule;
+import helder.engine.dom.Dom;
 
 // A console program for the dev loop with a CSS module (the cli lane's
 // css-module mode): an element styled through cards.module.css; under
@@ -16,7 +16,7 @@ class Cards {
 			var w = CssCascade.themed(doc, []).computed(doc.getElementsByTagName("div").item(0)).text("width");
 			if (w != last) Sys.println('cards: width ${last = w}');
 			#if hxmc.dev
-			helder.dev.Hot.framed();
+			helder.core.dev.Hot.framed();
 			#end
 			Async.delay(0.1);
 		});
@@ -25,7 +25,7 @@ class Cards {
 	// (the dev server's messages: false once this build handed over)
 	static function alive():Bool {
 		#if hxmc.dev
-		return helder.dev.Hot.poll();
+		return helder.core.dev.Hot.poll();
 		#else
 		return true;
 		#end

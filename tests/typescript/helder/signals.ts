@@ -1,5 +1,5 @@
 // a value written to a signal read back as written: the same objects, nested ones too (Interop.signal, held)
-import { signal } from "helder/view";
+import {signal} from "helder/view";
 const o = { a: 1, f: () => 2 };
 const s = signal(o);
 console.log(s() === o, s.peek() === o, s() === s());

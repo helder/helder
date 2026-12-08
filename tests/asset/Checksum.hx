@@ -1,5 +1,5 @@
-import helder.asset.Asset;
-import helder.async.Async;
+import helder.app.asset.Asset;
+import helder.core.async.Async;
 
 // Assets read where each build put them (the asset lane, the pack lane;
 // CI's emulator and simulator jobs: tests/pack/android.sh, ios.sh): a
@@ -11,7 +11,7 @@ import helder.async.Async;
 class Checksum {
 	static function main() {
 		#if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		helder.os.android.Activity.link();
+		helder.platform.android.Activity.link();
 		#end
 		Async.main(_ -> {
 			for (a in [Asset.bytes("files/kept.txt"), Asset.bytes("files/pixels.png")]) {
@@ -21,7 +21,7 @@ class Checksum {
 			var img = Asset.image("files/pixels.png").load();
 			Sys.println('asset: files/pixels.png ${img.width}x${img.height}, pixels crc ${hex(haxe.crypto.Crc32.make(img.pixels))}');
 			// (desktop: the executable's resources, the files it uses only)
-			var built = helder.asset.Assets.bundled();
+			var built = helder.web.assets.Assets.bundled();
 			if (built != null) Sys.println("asset: built in " + built.join(","));
 		});
 	}

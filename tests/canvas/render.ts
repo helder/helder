@@ -1,7 +1,7 @@
-// The canvas lane's scenes drawn by helder.canvas's DOM facade, natively:
+// The canvas lane's scenes drawn by helder.engine.canvas's DOM facade, natively:
 // bin/canvas/ours/<scene>.png (compare.mjs compares them with
 // tests/canvas/ref's, Chromium's)
-import { Canvas } from "helder/canvas";
+import {Canvas} from "helder/engine";
 import { scenes, fonts, images } from "./scenes";
 
 fonts("tests/canvas/fonts");

@@ -1,0 +1,7 @@
+transitionrun opacity
+transitionrun color
+0.25 0.25 rgb(0, 0, 64)
+0.5 0.5 rgb(0, 0, 128)
+transitionend opacity 1
+transitionend color 1
+1.1 1 rgb(0, 0, 255)

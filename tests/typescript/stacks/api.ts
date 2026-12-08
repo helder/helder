@@ -1,6 +1,6 @@
 // an error in a callback helder's API calls (a signal's update): its frames
 // the program's, helder's between them one line
-import { signal } from "helder/view";
+import {signal} from "helder/view";
 
 const count = signal(1);
 

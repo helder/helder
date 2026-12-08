@@ -1,17 +1,17 @@
 import haxe.io.Bytes;
-import helder.image.PngDecoder;
-import helder.image.PngEncoder;
-import helder.text.*;
+import helder.web.image.png.PngDecoder;
+import helder.web.image.png.PngEncoder;
+import helder.engine.text.*;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// The text-quality lane: helder.text's own engine against macOS's CoreText.
+// The text-quality lane: helder.engine.text's own engine against macOS's CoreText.
 // Sample strings (Inter Regular and Bold at seven sizes, DejaVu Sans at
 // three, a paragraph of Inter 16/26) laid out by helder's engine, drawn in
 // four inks on their pages (dark on light, light grey and near white on
-// dark, a mid blue on light), at 1x and 2x, the way helder.ui's Renderer
+// dark, a mid blue on light), at 1x and 2x, the way helder.engine.ui's Renderer
 // draws them (each glyph's coverage from the atlas, blended in sRGB-encoded
 // space over the page) in each font smoothing mode, and compared with
 // CoreText drawing the same glyphs at the same pens (CTFontDrawGlyphs
@@ -165,7 +165,7 @@ class TextQualityCheck {
 		var cs = cases();
 		for (scale in SCALES) {
 			var w = Std.int(WIDTH * scale), h = Std.int(sheetHeight(cs) * scale);
-			var runs:Array<helder.text.apple.CoreText.SheetRun> = [];
+			var runs:Array<helder.platform.apple.CoreText.SheetRun> = [];
 			for (c in cs) {
 				var gs = glyphs(c, scale);
 				runs.push({path: c.font.path, face: 0, size: c.size, ids: [for (g in gs) g.id], xs: [for (g in gs) g.x], ys: [for (g in gs) (g.y : Float)]});
@@ -173,7 +173,7 @@ class TextQualityCheck {
 			for (smooth in [true, false])
 				for (p in PAIRS) {
 					if (!smooth && !p.flat) continue;
-					var green = helder.text.apple.CoreText.sheet(w, h, scale, p.bg, p.fg, smooth, runs);
+					var green = helder.platform.apple.CoreText.sheet(w, h, scale, p.bg, p.fg, smooth, runs);
 					var name = '$dir/${smooth ? "" : "flat-"}${p.name}-${Std.int(scale)}x.png';
 					File.saveBytes(name, grey(green, w, h));
 					Sys.println('TextQualityCheck: $name');
@@ -341,7 +341,7 @@ class TextQualityCheck {
 
 	static function report(rows:Array<Row>):String {
 		var b = new StringBuf();
-		b.add("# helder.text's engine against CoreText\n\n");
+		b.add("# helder.engine.text's engine against CoreText\n\n");
 		b.add("Sample rows (Inter Regular and Bold 9 to 32, DejaVu Sans 11 to 16) pooled by pixel, and the Inter 16/26 paragraph; ");
 		b.add("green channel, 0 to 255. weight: helder's ink over CoreText's (1 is the same); SSIM: mean of the rows' structural similarity; ");
 		b.add("|d|: the share of pixels off by 0, 1 to 2, 3 to 8, 9 to 32 and more.\n\n");

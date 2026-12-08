@@ -1,6 +1,6 @@
-// helder.os.audio on WebAudio, in headless Chromium (bun run test audio):
-// AudioOutputCheck.wasm (AudioOutputCheck.hx) loaded by src/helder/os/browser.mjs with
-// src/helder/os/imports.mjs, twice:
+// helder.app.os.audio on WebAudio, in headless Chromium (bun run test audio):
+// AudioOutputCheck.wasm (AudioOutputCheck.hx) loaded by helder/app/os/browser.mjs with
+// helder/app/os/imports.mjs, twice:
 // - realtime: an AudioContext (Chromium without a sound card plays to a
 //   fake output, at the device's pace): AudioOutputCheck checks that its callbacks
 //   came at the sample rate (--rate) and reports from the callback;
@@ -29,8 +29,8 @@ const RATE = 48000, FRAMES = 48000;
 
 const files = {
 	'/test.wasm': wasm,
-	'/os/browser.mjs': path.join(here, '../../src/helder/os/browser.mjs'),
-	'/os/imports.mjs': path.join(here, '../../src/helder/os/imports.mjs'),
+	'/os/browser.mjs': path.join(here, '../../helder/app/os/browser.mjs'),
+	'/os/imports.mjs': path.join(here, '../../helder/app/os/imports.mjs'),
 };
 const types = { '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
 const page = `<!doctype html><title>AudioOutputCheck</title>

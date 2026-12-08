@@ -1,10 +1,10 @@
 // The devtools protocol end to end, without a window (the devtools lane):
 // `helder dev` on a fixture copied into the work directory, a tool on its
-// WebSocket at /__helder/devtools (node's client), and `helder inspect`.
-// - console: tests/devtools/Pulse.hx: the hello, the program's log (its
+// browser endpoint, /devtools/browser/helder (node's client), and `helder inspect`.
+// - console: tests/devtools/Pulse.hx: the Dev.hello, the program's log (Log.entryAdded: its
 //   output kept for a tool that comes late, its traces with positions),
 //   frame stats (no GC bytes while it allocates nothing, bytes in every
-//   frame once an edit makes it allocate), Runtime.state, a reload with the
+//   frame once an edit makes it allocate), Dev.state, a reload with the
 //   tool connected (the stats on again in the new build), a build error;
 // - ui: tests/devtools/Boxes.hx: Ui.getTree, before and after a reload;
 //   the source map (a markup node's source, Ui.nodesAt, inspect --at).
@@ -67,7 +67,7 @@ function lines(p) {
 
 // a tool: requests by id, notifications kept
 async function tool(port) {
-	const ws = new WebSocket(`ws://127.0.0.1:${port}/__helder/devtools`);
+	const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/browser/helder`);
 	const notes = [], waiting = new Map();
 	let id = 0;
 	ws.onmessage = (e) => {
@@ -84,7 +84,7 @@ async function tool(port) {
 			const n = ++id;
 			const timer = setTimeout(() => j(new Error(`no answer to ${method}`)), 20000);
 			waiting.set(n, (m) => { clearTimeout(timer); r(m); });
-			ws.send(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }));
+			ws.send(JSON.stringify({ id: n, method, params }));
 		}),
 		// the next notification (after from) for which f is true
 		note: async (f, from = 0, ms = 30000) => {
@@ -108,16 +108,18 @@ async function console_() {
 	const port = Number(/devtools ws:\/\/[^:]+:(\d+)\//.exec(await out.next(/^\s*devtools ws:/, 30000))[1]);
 	await out.next(/Pulse\.hx:\d+: v1 frames=/, 240000);
 	const info = JSON.parse(fs.readFileSync(path.join(repo, 'bin/dev/devtools.json'), 'utf8'));
-	check('bin/dev/devtools.json names the port', info.port === port && info.path === '/__helder/devtools', JSON.stringify(info));
+	check('bin/dev/devtools.json names the port', info.port === port && info.path === '/devtools/browser/helder' && info.protocol === 'cdp', JSON.stringify(info));
 	const t = await tool(port);
-	const hello = (await t.call('Runtime.hello', { protocol: 1, client: 'devtools.mjs' })).result;
-	check('hello: the protocol, the program', hello.protocol === 1 && hello.program?.name === 'Pulse' && hello.program?.target, JSON.stringify(hello));
-	check('hello: another version refused', (await t.call('Runtime.hello', { protocol: 99 })).error?.code === -32010);
-	const log = (await t.call('Log.enable')).result;
-	check('Log.enable: the output so far, kept', log.entries.some((e) => /v1 start/.test(e.message) && e.source === 'stdout'), JSON.stringify(log.entries.slice(0, 3)));
-	const traced = await t.note((m) => m.method === 'Log.entry' && m.params.source === 'trace');
-	check('Log.entry: a trace with its position', /^v1 frames=\d+$/.test(traced.params.message) && /Pulse\.hx$/.test(traced.params.position?.file) && traced.params.position.line > 0
-		&& traced.params.level === 'info', JSON.stringify(traced.params));
+	const hello = (await t.call('Dev.hello', { client: 'devtools.mjs' })).result;
+	check('Dev.hello: the program', hello.program?.name === 'Pulse' && hello.program?.target, JSON.stringify(hello));
+	check('Browser.getVersion: CDP\'s', (await t.call('Browser.getVersion')).result?.protocolVersion === '1.3');
+	await t.call('Dev.enable');
+	await t.call('Log.enable');
+	const kept = await t.note((m) => m.method === 'Log.entryAdded' && /v1 start/.test(m.params.entry.text) && m.params.entry.url == null);
+	check('Log.enable: the output so far, kept', !!kept, JSON.stringify(kept?.params));
+	const traced = await t.note((m) => m.method === 'Log.entryAdded' && m.params.entry.url != null);
+	check('Log.entryAdded: a trace with its position', /^v1 frames=\d+$/.test(traced.params.entry.text) && /Pulse\.hx$/.test(traced.params.entry.url) && traced.params.entry.lineNumber > 0
+		&& traced.params.entry.level === 'info', JSON.stringify(traced.params));
 	check('a trace still in the terminal', !!(await out.next(/^.*Pulse\.hx:\d+: v1 frames=/)));
 
 	// frame stats: nothing allocated
@@ -143,20 +145,21 @@ async function console_() {
 	check(`Frame.stats: no GC bytes while nothing allocates (${zero} of ${quiet.bytes.length} frames 0; the rest a trace's)`, zero >= quiet.bytes.length * 0.9,
 		quiet.bytes.join(' '));
 	check(`Frame.stats: the agent's own bytes apart (${median(quiet.agent)} a batch)`, quiet.agent.every((b) => b >= 0) && median(quiet.agent) > 0);
-	const state = (await t.call('Runtime.state')).result;
-	check('Runtime.state: the key Hot keeps', state.kept.some((k) => k.key === 'Pulse.main.state' || /state/.test(k.key)), JSON.stringify(state));
+	const state = (await t.call('Dev.state')).result;
+	check('Dev.state: the key Hot keeps', state.kept.some((k) => k.key === 'Pulse.main.state' || /state/.test(k.key)), JSON.stringify(state));
 	const noUi = await t.call('Ui.getTree');
-	check('Ui.getTree without helder.ui: no such method', noUi.error?.code === -32601, JSON.stringify(noUi));
+	check('Ui.getTree without helder.engine.ui: no such method', noUi.error?.code === -32601, JSON.stringify(noUi));
 
 	// a reload with the tool connected: the new build allocates
-	const frameCount = (m) => Number(/frames=(\d+)/.exec(m.params.message)[1]);
-	const before = frameCount(t.notes.filter((m) => m.method === 'Log.entry' && /^v1 frames=/.test(m.params.message)).at(-1));
+	const traceOf = (m, re) => m.method === 'Log.entryAdded' && m.params.entry.url != null && re.test(m.params.entry.text);
+	const frameCount = (m) => Number(/frames=(\d+)/.exec(m.params.entry.text)[1]);
+	const before = frameCount(t.notes.filter((m) => traceOf(m, /^v1 frames=/)).at(-1));
 	let from = t.notes.length;
 	edit((s) => s.replace('ALLOC = 0', 'ALLOC = 100').replaceAll('"v1 ', '"v2 '));
-	const reloaded = await t.note((m) => m.method === 'Runtime.reloaded', from, 60000);
-	check(`Runtime.reloaded (${reloaded.params.ms} ms, build ${reloaded.params.build} ms)`, reloaded.params.ms > 0);
-	check('Runtime.built and Runtime.connected', t.notes.slice(from).some((m) => m.method === 'Runtime.built') && t.notes.slice(from).some((m) => m.method === 'Runtime.connected'));
-	const after = frameCount(await t.note((m) => m.method === 'Log.entry' && /^v2 frames=/.test(m.params.message), from, 30000));
+	const reloaded = await t.note((m) => m.method === 'Dev.reloaded', from, 60000);
+	check(`Dev.reloaded (${reloaded.params.ms} ms, build ${reloaded.params.build} ms)`, reloaded.params.ms > 0);
+	check('Dev.built and Dev.connected', t.notes.slice(from).some((m) => m.method === 'Dev.built') && t.notes.slice(from).some((m) => m.method === 'Dev.connected'));
+	const after = frameCount(await t.note((m) => traceOf(m, /^v2 frames=/), from, 30000));
 	check(`the reload kept the count (${before}, then ${after})`, after > before && after < before + 600);
 	from = t.notes.length;
 	const busy = await stats(60, from);
@@ -167,8 +170,10 @@ async function console_() {
 
 	// a tool that comes late sees the log so far
 	const late = await tool(port);
-	const kept = (await late.call('Log.enable')).result.entries;
-	check(`a late tool: the log kept (${kept.length} entries)`, kept.some((e) => /^v1 frames=/.test(e.message)) && kept.some((e) => /^v2 frames=/.test(e.message)));
+	await late.call('Log.enable');
+	await sleep(200);
+	const lateLog = late.notes.filter((m) => m.method === 'Log.entryAdded').map((m) => m.params.entry.text);
+	check(`a late tool: the log kept (${lateLog.length} entries)`, lateLog.some((e) => /v1 frames=/.test(e)) && lateLog.some((e) => /v2 frames=/.test(e)));
 	late.ws.close();
 
 	// helder inspect: the frames and the log
@@ -185,9 +190,9 @@ async function console_() {
 	// a broken build: the error to the tool, the program keeps running
 	from = t.notes.length;
 	edit((s) => s.replace('ALLOC = 100', 'ALLOC = 100 +* broken'));
-	const error = await t.note((m) => m.method === 'Runtime.buildError', from, 60000);
-	check('Runtime.buildError', /Pulse\.hx/.test(error.params.message), error.params.message.slice(0, 200));
-	check('the build error in the log', t.notes.slice(from).some((m) => m.method === 'Log.entry' && m.params.source === 'build'));
+	const error = await t.note((m) => m.method === 'Dev.buildError', from, 60000);
+	check('Dev.buildError', /Pulse\.hx/.test(error.params.message), error.params.message.slice(0, 200));
+	check('the build error in the log', t.notes.slice(from).some((m) => m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && /Pulse\.hx/.test(m.params.entry.text)));
 	await t.note((m) => m.method === 'Frame.stats', t.notes.length);
 	check('the last good build keeps running', true);
 	check('helder inspect --log: the build error', !!(await logs.next(/Pulse\.hx:\d+: characters/, 30000)));
@@ -198,7 +203,8 @@ async function ui() {
 	const port = Number(/devtools ws:\/\/[^:]+:(\d+)\//.exec(await out.next(/^\s*devtools ws:/, 30000))[1]);
 	await out.next(/Boxes\.hx:\d+: v1 boxes/, 240000);
 	const t = await tool(port);
-	await t.call('Runtime.hello', { protocol: 1 });
+	await t.call('Dev.hello');
+	await t.call('Dev.enable');
 	// (the program's hello in: the CLI may have connected the tool first)
 	const tree = async () => {
 		for (let i = 0; i < 100; i++) {
@@ -239,7 +245,7 @@ async function ui() {
 	check('helder inspect --at', atPrinted.some((l) => /^cell #\d+ at .*Boxes\.hx:\d+:\d+$/.test(l)), atPrinted.join('\n'));
 	const from = t.notes.length;
 	edit((s) => s.replace('{width: 60, height: 40}', '{width: 70, height: 40}').replace('"v1 boxes"', '"v2 boxes"'));
-	await t.note((m) => m.method === 'Runtime.connected', from, 60000);
+	await t.note((m) => m.method === 'Dev.connected', from, 60000);
 	const after = (await tree()).result.uis[0].root.children[0];
 	check('Ui.getTree after a reload: the new build\'s', after.children.every((b) => b.width === 70) && after.children[1].x === 78, JSON.stringify(after).slice(0, 300));
 	t.ws.close();

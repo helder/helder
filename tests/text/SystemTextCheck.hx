@@ -1,8 +1,8 @@
 import haxe.io.Bytes;
-import helder.text.*;
-import helder.text.Shaping;
+import helder.engine.text.*;
+import helder.engine.text.Shaping;
 
-// The platform's text stack behind helder.text (the system-text lane,
+// The platform's text stack behind helder.engine.text (the system-text lane,
 // natively: Linux's fontconfig, HarfBuzz and FreeType; Windows' DirectWrite;
 // macOS's and iOS's Core Text, iOS's in CI's ios-simulator job:
 // tests/pack/ios.sh): fallback faces for each script, a family found, the
@@ -41,11 +41,11 @@ class SystemTextCheck {
 		var fonts = SystemFonts.get();
 		var sans = fonts.match("sans-serif", 400);
 		check("a sans-serif face", sans != null);
-		// (the generic families: the system's own interface faces, as its native apps draw)
+		// (the generic families as the browsers draw them: macOS's sans-serif Helvetica, as Safari's and Chromium's
+		// (system-ui the system's own interface face, San Francisco); Windows' Segoe UI)
 		var ui = sans == null ? "" : sans.family;
-		var expected = hxmc.Platform.os() == 1 ? ui.charAt(0) == "." || ui == "System Font" // (Apple's San Francisco: .SF NS, .SF UI...)
-			: hxmc.Platform.os() == 2 ? ui == "Segoe UI" || ui == "Segoe UI Variable" : true;
-		check("sans-serif: the system's interface font", expected, ui);
+		var expected = hxmc.Platform.os() == 1 ? ui == "Helvetica" : hxmc.Platform.os() == 2 ? ui == "Segoe UI" || ui == "Segoe UI Variable" : true;
+		check(hxmc.Platform.os() == 1 ? "sans-serif: Helvetica, as the browsers'" : "sans-serif: the system's interface font", expected, ui);
 		var bold = fonts.match("sans-serif", 700);
 		check("sans-serif bold: the same family, heavier", bold != null && bold.family == ui && bold != sans, bold == null ? "none" : bold.family);
 		var mono = fonts.match("monospace", 400);
@@ -151,7 +151,7 @@ class SystemTextCheck {
 		#end
 		sys.FileSystem.createDirectory("bin/text");
 		var os = Sys.systemName().toLowerCase();
-		sys.io.File.saveBytes('bin/text/system-$os.png', helder.image.PngEncoder.encode(img, W, H));
+		sys.io.File.saveBytes('bin/text/system-$os.png', helder.web.image.png.PngEncoder.encode(img, W, H));
 		Sys.println('     bin/text/system-$os.png: the platform\'s engine left, helder\'s right');
 	}
 }

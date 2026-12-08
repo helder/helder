@@ -1,18 +1,18 @@
 import haxe.Json;
-import helder.css.CssMatcher;
-import helder.css.CssSelector;
-import helder.dom.Document;
-import helder.dom.DocumentFragment;
-import helder.dom.Dom;
-import helder.dom.Element;
-import helder.dom.Node;
+import helder.engine.css.CssMatcher;
+import helder.engine.css.CssSelector;
+import helder.engine.dom.Document;
+import helder.engine.dom.DocumentFragment;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Element;
+import helder.engine.dom.Node;
 import sys.io.File;
 
-// helder.css's selectors against WPT's dom/nodes/selectors.js
+// helder.engine.css's selectors against WPT's dom/nodes/selectors.js
 // (fixtures/selectors.json): its invalid selectors do not parse, its
 // valid and scoped ones do (querySelector's: no @namespace declared).
 // Then its valid ones matched as ParentNode-querySelector-All.html runs
-// them on selectors.html parsed by helder.dom: setupSpecialElements' elements
+// them on selectors.html parsed by helder.engine.dom: setupSpecialElements' elements
 // added, the four contexts (the document, the in-document #root, a
 // detached clone, a fragment with a clone), each with the div
 // verifyStaticList appends, the clones marked data-clone appended to the

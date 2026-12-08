@@ -1,0 +1,11 @@
+.card {
+  box-sizing: border-box;
+  width: 100px;
+  padding: 10px;
+  margin-inline: 4px;
+}
+.odd {
+  --gap: 4px;
+  float: left;
+  padding: var(--gap);
+}

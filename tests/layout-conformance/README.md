@@ -1,6 +1,6 @@
 # Layout conformance
 
-helder.ui's flexbox and grid against the boxes Chrome measured for
+helder.engine.ui's flexbox and grid against the boxes Chrome measured for
 [Taffy](https://github.com/DioxusLabs/taffy)'s test fixtures, in pure Haxe
 on Eval:
 
@@ -20,10 +20,10 @@ bun run test layout-conformance            # BLESS=1: manifest.json from the res
   a property or value outside the subset; `differs:` the first box that
   does). A pending case that passes fails the run too, until BLESS=1
   requires it. `skip`: validated, not laid out (and why).
-- `capabilities.json`: the subset of CSS layout helder.ui claims against
+- `capabilities.json`: the subset of CSS layout helder.engine.ui claims against
   that reference, what it leaves out and where its defaults differ.
 - `LayoutConformanceCheck.hx`: the runner. It maps the fixtures' CSS onto
-  `Style` (CSS's initial values where helder.ui's differ), places the root
+  `Style` (CSS's initial values where helder.engine.ui's differ), places the root
   in a max-content viewport as Taffy does, and compares within half a
   pixel. Text is Taffy's test measure, not a font: Ahem's 10px squares,
   lines broken only at U+200B (`HH​HH`), the first baseline 8px down.
@@ -38,8 +38,8 @@ node tests/layout-conformance/import-taffy.mjs ../taffy
 BLESS=1 bun run test layout-conformance
 ```
 
-The same fixtures run through helder's CSS engine too (helder.ui.box,
-helder.ui.flow: one source of truth for both layouts), natively:
+The same fixtures run through helder's CSS engine too (helder.engine.ui.box,
+helder.engine.ui.flow: one source of truth for both layouts), natively:
 
 ```sh
 bun run test box-conformance [ids...]   # BLESS=1: box-manifest.json; SHOW=1: each failing case
@@ -52,6 +52,6 @@ zero-width spaces), the root at the start of a max-content flex row; lays
 it out with DocumentView and compares each node's border box to Chrome's,
 rounded as the fixture says, in all four variants (box-sizing and
 direction are CSS's there). `box-manifest.json` gates it as manifest.json
-does helder.ui's. The css-reftests lane's whole run includes it.
+does helder.engine.ui's. The css-reftests lane's whole run includes it.
 
 The fixtures are Taffy's, MIT licensed (`TAFFY-LICENSE`).

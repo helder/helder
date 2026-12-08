@@ -1,6 +1,8 @@
 import haxe.io.Bytes;
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
+import helder.gfx.Surface;
 import Cube.Spin;
 
 // The cube on iOS (CI's ios-simulator job: an iPhone simulator on a macOS

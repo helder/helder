@@ -1,4 +1,5 @@
 @:typescript("./probe", "probe.d.ts")
 @:typescript.classes(CssModuleProbe)
-@:build(helder.typescript.api.Manifest.build())
+@:typescript.renderers(helder.engine.ui.HtmlRenderer)
+@:build(helder.tools.tsc.api.Manifest.build())
 class CssModuleTypeScript {}

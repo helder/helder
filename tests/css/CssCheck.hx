@@ -1,6 +1,6 @@
 import haxe.DynamicAccess;
-import helder.css.CssData;
-import helder.css.CssGrammars;
+import helder.engine.css.CssData;
+import helder.engine.css.CssGrammars;
 import sys.io.File;
 
 // The CSS fixtures against the property table, natively (bun run test css).

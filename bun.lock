@@ -5,12 +5,12 @@
     "": {
       "name": "helder",
       "dependencies": {
-        "@hxmc/cli": "0.1.0-nightly.20261127.caf165c",
+        "@hxmc/cli": "0.1.0-nightly.20261208.206487e",
       },
       "devDependencies": {
         "@csstools/css-parser-algorithms": "4.0.3",
         "@csstools/css-tokenizer": "4.0.3",
-        "@hxmc/source": "0.1.0-nightly.20261127.caf165c",
+        "@hxmc/source": "0.1.0-nightly.20261208.206487e",
         "@lukeed/html": "1.0.2",
         "@typescript/typescript-wasip1-wasm": "7.1.0-dev.20261106.1",
         "lightningcss": "1.33.0",
@@ -34,21 +34,21 @@
 
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.3", "", {}, "sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA=="],
 
-    "@hxmc/cli": ["@hxmc/cli@0.1.0-nightly.20261127.caf165c", "", { "optionalDependencies": { "@hxmc/darwin-arm64": "0.1.0-nightly.20261127.caf165c", "@hxmc/darwin-x64": "0.1.0-nightly.20261127.caf165c", "@hxmc/linux-arm64": "0.1.0-nightly.20261127.caf165c", "@hxmc/linux-x64": "0.1.0-nightly.20261127.caf165c", "@hxmc/win32-arm64": "0.1.0-nightly.20261127.caf165c", "@hxmc/win32-x64": "0.1.0-nightly.20261127.caf165c" }, "os": [ "linux", "win32", "darwin", ], "hasInstallScript": true, "bin": { "haxe": "hxmc/bootstrap/haxe", "hxmc": "hxmc/bootstrap/haxe" } }, "sha512-eeE4r8wuOIkUZ7FgXjYl1/P8t0V3dniw9ewcRotu2MAQjOukUHfYqejXWbWLYWfgUavxpcXu4UrhExyri5QF3A=="],
+    "@hxmc/cli": ["@hxmc/cli@0.1.0-nightly.20261208.206487e", "", { "optionalDependencies": { "@hxmc/darwin-arm64": "0.1.0-nightly.20261208.206487e", "@hxmc/darwin-x64": "0.1.0-nightly.20261208.206487e", "@hxmc/linux-arm64": "0.1.0-nightly.20261208.206487e", "@hxmc/linux-x64": "0.1.0-nightly.20261208.206487e", "@hxmc/win32-arm64": "0.1.0-nightly.20261208.206487e", "@hxmc/win32-x64": "0.1.0-nightly.20261208.206487e" }, "os": [ "linux", "win32", "darwin", ], "hasInstallScript": true, "bin": { "haxe": "hxmc/bootstrap/haxe", "hxmc": "hxmc/bootstrap/haxe" } }, "sha512-+WqbBEbnXUdHDwMr1RiZzuDaZoNGjx1/6ai+Q8NFtcQfcJD1xiYUE4uiGBOjIgAtGC3MCOOkoDpk8nnqAZOhxA=="],
 
-    "@hxmc/darwin-arm64": ["@hxmc/darwin-arm64@0.1.0-nightly.20261127.caf165c", "", { "os": "darwin", "cpu": "arm64" }, "sha512-2ND++zcIfU9VqA2ikoXbmYLBQzWCuLb1L1SoLPbSvwF/5LwIC8zA23cUtb+jqFWhQ80bfo9JfxnF5l40pc1uTQ=="],
+    "@hxmc/darwin-arm64": ["@hxmc/darwin-arm64@0.1.0-nightly.20261208.206487e", "", { "os": "darwin", "cpu": "arm64" }, "sha512-dTX4cwatEtfUgqSpLwPcRZtn5h93bmP5C5+SHBd8rWvTkmwW0mh0fabJcSGWgWSd9Op/1Y5DK28axmfgkxCDGw=="],
 
-    "@hxmc/darwin-x64": ["@hxmc/darwin-x64@0.1.0-nightly.20261127.caf165c", "", { "os": "darwin", "cpu": "x64" }, "sha512-f6vMPxwblPW6FKVk0bjO55vrhw3LxkdrDscOen574+rvpSyzY1ERNJS6sLPV9lo1EKGISnYELtIaLmyIVhbVCA=="],
+    "@hxmc/darwin-x64": ["@hxmc/darwin-x64@0.1.0-nightly.20261208.206487e", "", { "os": "darwin", "cpu": "x64" }, "sha512-2yhA61jfzBC3ThzPWtrKIzro2ABvwxnZWQ3PuII6PXEB1h6m023yqLQyLn0x+rHbA/vjcBW55Lfwv0QjhElYYg=="],
 
-    "@hxmc/linux-arm64": ["@hxmc/linux-arm64@0.1.0-nightly.20261127.caf165c", "", { "os": "linux", "cpu": "arm64" }, "sha512-E1yCdC34sjEavhOAN64DRq+vWlNJ9KYCpJfYV4PS5gsHPaPzGnTCalYHKIrTeF4tFHxaTbfpBIHz+gL9/GOa3g=="],
+    "@hxmc/linux-arm64": ["@hxmc/linux-arm64@0.1.0-nightly.20261208.206487e", "", { "os": "linux", "cpu": "arm64" }, "sha512-U+kRS8xJUgRIykmLs/II14rX2+a1Jpa8jgF3bmkAucNpFQFtx9I6ykTojIX2nHQqBQGYMjy/sBLaDfmaEUP/dg=="],
 
-    "@hxmc/linux-x64": ["@hxmc/linux-x64@0.1.0-nightly.20261127.caf165c", "", { "os": "linux", "cpu": "x64" }, "sha512-6vC/FrBY9FKylz08VkWch07ZhyA4z9kHR+sHIFMhdXJTHry4CSS8YCgjX/CRhmx7/BE8O/qXdqe1Udnz9068DA=="],
+    "@hxmc/linux-x64": ["@hxmc/linux-x64@0.1.0-nightly.20261208.206487e", "", { "os": "linux", "cpu": "x64" }, "sha512-EP7cOZY5gKwuM5AACvGbJ35ZRhiSLupJJOaJZspH08oxeUrBhx71j1EH2pmZJzzDFiedeYkLD1fNb9x1Nnm6XA=="],
 
-    "@hxmc/source": ["@hxmc/source@0.1.0-nightly.20261127.caf165c", "", { "peerDependencies": { "@hxmc/cli": "0.1.0-nightly.20261127.caf165c" }, "bin": { "hxmc-rebuild": "hxmc/bootstrap/hxmc-rebuild" } }, "sha512-a0G9GG3ePyT8BO/16i6iTYu9elzDzRt1C42gZ3KXEdNCGsPd9N4T7rYt5ZyVU621JMbvXNYwDVQmO/pd6QZ83g=="],
+    "@hxmc/source": ["@hxmc/source@0.1.0-nightly.20261208.206487e", "", { "peerDependencies": { "@hxmc/cli": "0.1.0-nightly.20261208.206487e" }, "bin": { "hxmc-rebuild": "hxmc/bootstrap/hxmc-rebuild" } }, "sha512-DoHtfgK21m5yZr+tG6UWXH5uVQfynWtFolLEajRX7P47Td1Rs/SN1LUsOxm3Twj5dx9+fHA8cukLRb7DIOMuGg=="],
 
-    "@hxmc/win32-arm64": ["@hxmc/win32-arm64@0.1.0-nightly.20261127.caf165c", "", { "os": "win32", "cpu": "arm64" }, "sha512-n6KUV/UadTqwmjLkKIz2KAqa0k8H1VXVRFgXNYjF27B1hVlskvbdJRdvUaV3GfC60Rx0tL5WUAJlfU3kq9lTZw=="],
+    "@hxmc/win32-arm64": ["@hxmc/win32-arm64@0.1.0-nightly.20261208.206487e", "", { "os": "win32", "cpu": "arm64" }, "sha512-OWMUrbIg6Seva4wE2qDYdt6YWbEbxeYx2qz+SKQAtPK1wyL5QytMKiOv686oW29pBhcFkHnp/LeMpPfHoCG8kA=="],
 
-    "@hxmc/win32-x64": ["@hxmc/win32-x64@0.1.0-nightly.20261127.caf165c", "", { "os": "win32", "cpu": "x64" }, "sha512-31rTDUcoe359M2U4V1vxu3p49LR5yv6nbtdd0nFMGXhgpB4xLFswX9ySxcWJVppRpdro7KSoxdSSYc2bO27WEA=="],
+    "@hxmc/win32-x64": ["@hxmc/win32-x64@0.1.0-nightly.20261208.206487e", "", { "os": "win32", "cpu": "x64" }, "sha512-XhJUMAXubkBBYsbE8c0FhUf+I+hZ7Ihrf8Fh8B65DKzHyV/lVT1NXjxWAtFlzD9YXFwuTiuaaGBF5XGHVUrzcg=="],
 
     "@lukeed/html": ["@lukeed/html@1.0.2", "", { "dependencies": { "entities": "^8.1.0" } }, "sha512-WjYr6icU/YuTzjrMsF0mejoxM3BeJxbj433cGySiOn6YM6vgZG21PfJQn1zO4G4L8kgF54ddDgfKtCZfFZQ7ag=="],
 

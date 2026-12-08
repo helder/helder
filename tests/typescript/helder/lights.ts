@@ -6,8 +6,9 @@
 // ClusteredLights assigns them without compute). (Drawn: the 3d lane's
 // lights8, clustered, spotshadow, pointshadow, shadowatlas and lod frames,
 // tests/3d/LightScenes.hx.)
-import { World, Light, Lod, Clusters, Shapes, Geometry, Material, type LodLevel } from "helder/scene";
-import { vec3, vec4, mat4 } from "helder/gfx";
+import {World, Light, Lod, Clusters, Shapes, Geometry, Material} from "helder/scene";
+import type {LodLevel} from "helder/scene";
+import {vec3, vec4, mat4} from "helder/gfx";
 
 const world = new World("lights");
 const lamp = world.node("lamp");

@@ -97,7 +97,7 @@ class TestNode {
 		this.tag = tag;
 	}
 
-	// (for programs that render into a tree of their own: helder.typescript's tests)
+	// (for programs that render into a tree of their own: helder.js's tests)
 	@:typescript public static function root(tag:String):TestNode
 		return new TestNode(Element, tag);
 

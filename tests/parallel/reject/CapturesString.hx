@@ -1,5 +1,5 @@
-import helder.parallel.Items;
-import helder.parallel.Parallel;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.Parallel;
 
 // a capture of a type a body has no lanes of
 function main() {

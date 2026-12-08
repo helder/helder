@@ -15,3 +15,22 @@ for(const {k,v} of [{k:1,v:2}])console.log(k,v);for(const [i,ch] of Array.from("
 let q:any;for(q of [7,8]);console.log(q);let w:any[]=[];for([w[0]] of [[1],[2]]);console.log(w[0]);
 try{throw {code:42}}catch(e){const {code}=e as any;console.log(code)}
 }
+{
+const run = (cb: () => void) => cb();
+let a: any, b: any;
+run(() => { [a, b] = [10, 20]; });
+console.log(a, b);
+let [c, d] = [1, 2];
+run(() => { [c, d] = [30, 40]; });
+console.log(c, d);
+let x: any = 0, y: any = 0;
+run(() => { ({x, y} = {x: 50, y: 60}); });
+console.log(x, y);
+const fns: (() => number)[] = [];
+for (let [i] = [0]; i < 3; i++) {
+  fns.push(() => i);
+  run(() => { [i] = [i]; });
+}
+console.log(fns.map(fn => fn()).join());
+}
+

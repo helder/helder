@@ -1,23 +1,24 @@
 import haxe.DynamicAccess;
 import haxe.Json;
 import haxe.io.Bytes;
-import helder.canvas.Canvas;
-import helder.image.Image;
-import helder.css.CssSheet;
-import helder.ui.box.DocumentView;
-import helder.ui.box.PagedView;
+import helder.engine.canvas.Canvas;
+import helder.web.image.Image;
+import helder.engine.css.CssSheet;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.PagedView;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// WPT's CSS reftests drawn by helder.ui.box (natively, on the CPU canvas):
+// WPT's CSS reftests drawn by helder.engine.ui.box (natively, on the CPU canvas):
 // each in-scope test of fixtures/reftests.json and its references at
 // 800 by 600, their pixels compared as WPT's runner compares them (`==`
 // all alike, `!=` not, within the test's <meta name=fuzzy>); a crash
 // test passes when it draws. reftest-manifest.json is the gate: every
 // test is required to pass unless it is pending (its stage, and why) or
 // skipped; a pending test that passes fails the run too, until BLESS=1
+// (not one pending on one platform alone, "platform: ...": it passes on the other)
 // writes the manifest from the results. Per chapter counts at the end.
 // Print reftests (-print, WPT's) are drawn by PagedView instead, at WPT's
 // default page (5in by 3in, 0.5in margins, under the test's @page), and
@@ -84,14 +85,18 @@ class CssReftestCheck {
 				var r = run(dir, t);
 				if (verbose && !r.pass) Sys.println('  ${r.why}');
 				var pending:Null<String> = entry == null ? "new" : entry.pending;
+				// (pending on one platform alone, its fonts': passing on the other is no news, and a bless keeps it)
+				var platform = pending != null && pending.startsWith("platform:");
 				if (r.pass) {
 					st.pass++;
-					if (pending != null && entry != null) fixed.push('$id (pending: $pending)');
-					next[id] = {};
+					if (platform) next[id] = entry else {
+						if (pending != null && entry != null) fixed.push('$id (pending: $pending)');
+						next[id] = {};
+					}
 				} else {
 					st.pending++;
 					if (pending == null) failures.push('$id: ${r.why}');
-					next[id] = {pending: pending == null || pending == "new" || bless ? reason(dir, t, r.why, pending) : pending};
+					next[id] = {pending: !platform && (pending == null || pending == "new" || bless) ? reason(dir, t, r.why, pending) : pending};
 				}
 			}
 		}
@@ -132,7 +137,7 @@ class CssReftestCheck {
 		var files = [for (n in FileSystem.readDirectory(WptPage.DEJAVU)) if (n.endsWith(".ttf")) '${WptPage.DEJAVU}/$n'].concat(WptPage.installed());
 		files.sort(Reflect.compare);
 		for (path in files) {
-			var f = helder.text.FontFile.parse(File.getBytes(path), 0);
+			var f = helder.engine.text.FontFile.parse(File.getBytes(path), 0);
 			faces.push({file: path, family: path.endsWith("/Ahem.ttf") ? "Ahem" : f.family, weight: f.weight, italic: f.italic});
 		}
 		var generic:DynamicAccess<String> = {};
@@ -172,12 +177,14 @@ class CssReftestCheck {
 	// (goldens Chromium draws against the test's own words: skipped, why)
 	static final CHROMIUM = [
 		"css/CSS2/tables/row-visibility-003.xht" => "a cell spanning into a visibility: collapse row isn't clipped (its red shows)",
+		"css/CSS2/tables/column-visibility-003.xht" => "a cell spanning into a visibility: collapse column isn't clipped (its red shows)",
 		// (drawn differently by Chromium on Linux and macOS: no golden holds on both)
 		"css/CSS2/ui/system-colors-001.xht" => "Highlight is the platform's (macOS's selection colour, Linux's own)",
 		"css/CSS2/fonts/font-weight-017.xht" => "its glyphs' bottom row differs between Linux's and macOS's rasterizers",
 		"css/CSS2/tables/border-conflict-width-035.xht" => "11 pixels at the edges of its \"hidden\" on macOS, none on Linux",
 		"css/CSS2/borders/border-style-shorthand-004.xht" => "its 10 px dashes antialiased apart on macOS and Linux: 11 unexplained edge pixels on macOS, within the 10 on Linux",
-		"css/CSS2/text/text-decoration-thickness-001.xht" => "an underline's end a pixel apart on macOS and Linux: one edge pixel on macOS, one unexplained on Linux"
+		"css/CSS2/text/text-decoration-thickness-001.xht" => "an underline's end a pixel apart on macOS and Linux: one edge pixel on macOS, one unexplained on Linux",
+		"css/CSS2/margin-padding-clear/margin-collapse-154.xht" => "two floats' left edges antialiased apart on macOS and Linux (navy over cyan on macOS, as helder's, over lime on Linux): 60 unexplained edge pixels on Linux, none on macOS"
 	];
 
 	// (drawn on pages: a print reftest, a paged directory's crash test)
@@ -228,8 +235,8 @@ class CssReftestCheck {
 					if (out != null) {
 						var at = '$out/$dir/${t.name}';
 						FileSystem.createDirectory(haxe.io.Path.directory(at));
-						File.saveBytes('$at.png', helder.image.PngEncoder.encode(test, W, H, true));
-						File.saveBytes('$at.ref.png', helder.image.PngEncoder.encode(ref, W, H, true));
+						File.saveBytes('$at.png', helder.web.image.png.PngEncoder.encode(test, W, H, true));
+						File.saveBytes('$at.ref.png', helder.web.image.png.PngEncoder.encode(ref, W, H, true));
 					}
 					return {pass: false, why: '${d.pixels} pixels differ (by up to ${d.max})'};
 				}
@@ -263,7 +270,7 @@ class CssReftestCheck {
 		if (out != null) {
 			var at = '$out/$dir/${t.name}';
 			FileSystem.createDirectory(haxe.io.Path.directory(at));
-			File.saveBytes('$at.png', helder.image.PngEncoder.encode(test, W, H, true));
+			File.saveBytes('$at.png', helder.web.image.png.PngEncoder.encode(test, W, H, true));
 			File.copy(file, '$at.golden.png');
 		}
 		return {pass: false, why: '${u.flat + u.edges} pixels differ from Chromium\'s'};
@@ -326,7 +333,7 @@ class CssReftestCheck {
 
 	static inline var MAX_PAGES = 100;
 	// (the medium @media sees: WPT's default page, 5in by 3in, as its runners print)
-	public static final PRINT:helder.css.CssMedia.CssMediaContext = {type: "print", width: 480, height: 288, resolution: 1, color: 8};
+	public static final PRINT:helder.engine.css.CssMedia.CssMediaContext = {type: "print", width: 480, height: 288, resolution: 1, color: 8};
 
 	// (a print reftest against its references, page by page)
 	static function runPages(dir:String, t:Dynamic, path:String):{pass:Bool, why:String} {
@@ -389,7 +396,8 @@ class CssReftestCheck {
 		printPage ??= CssSheet.parse("@page { size: 5in 3in; margin: 0.5in }", User);
 		var v = new PagedView(WptPage.parse(path), {url: o.url, fonts: o.fonts, load: o.load, loadBytes: o.loadBytes, font: o.font, image: o.image, user: [printPage], media: PRINT, limit: MAX_PAGES + 1});
 		var n = v.layout();
-		if (n > MAX_PAGES) throw '$n pages';
+		// (PAGES_OUT: a runaway document's first pages drawn, to see why)
+		if (n > MAX_PAGES && Sys.getEnv("PAGES_OUT") != null) n = 6 else if (n > MAX_PAGES) throw '$n pages';
 		var out = [];
 		for (i in 0...n) {
 			var page = v.pages[i];
@@ -404,7 +412,7 @@ class CssReftestCheck {
 			var dir = Sys.getEnv("PAGES_OUT");
 			if (dir != null) {
 				FileSystem.createDirectory(dir);
-				File.saveBytes('$dir/${haxe.io.Path.withoutDirectory(path)}-${i + 1}.png', helder.image.PngEncoder.encode(px, w, h, true));
+				File.saveBytes('$dir/${haxe.io.Path.withoutDirectory(path)}-${i + 1}.png', helder.web.image.png.PngEncoder.encode(px, w, h, true));
 			}
 		}
 		if (path.indexOf("-ref") >= 0 || path.indexOf("/reference/") >= 0) drawnPages.set(path, out);
@@ -520,7 +528,7 @@ class CssReftestCheck {
 		if (~/::?first-(line|letter)/.match(src)) return "inline";
 		if (~/::?(before|after|marker)|counter|list-style|display\s*:\s*list-item|<li/.match(src)) return "generated";
 		if (~/inline-block|vertical-align|line-height|white-space|text-align|text-indent|letter-spacing|word-spacing|direction|<br|text-transform/.match(src)) return "inline";
-		// (ex and ch: helder.css computes them without the font's metrics yet)
+		// (ex and ch: helder.engine.css computes them without the font's metrics yet)
 		if (~/[0-9.](ex|ch)\b/.match(src)) return "fonts";
 		if (needs.contains("svg") || needs.contains("image")) return "images";
 		if (~/font(-family|-size|-weight|-style|-variant)?\s*:/.match(src)) return "fonts";

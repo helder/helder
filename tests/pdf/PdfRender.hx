@@ -14,7 +14,7 @@ class PdfRender {
 				var t = haxe.Timer.stamp();
 				var doc = Pdf.open(sys.io.File.getBytes('$dir/$f'));
 				var b = Pdf.render(doc, 0, 1.5);
-				sys.io.File.saveBytes('$out/${f.substr(0, f.length - 4)}.png', helder.image.PngEncoder.encode(b.straight(), b.width, b.height));
+				sys.io.File.saveBytes('$out/${f.substr(0, f.length - 4)}.png', helder.web.image.png.PngEncoder.encode(b.straight(), b.width, b.height));
 				sys.io.File.saveContent('$out/${f.substr(0, f.length - 4)}.txt', Pdf.text(doc.pages[0]));
 				Sys.println('$f: ${doc.pages.length} pages${doc.repaired ? " (repaired: " + doc.repairReason + ")" : ""}, page 1 in ${Math.round((haxe.Timer.stamp() - t) * 1000)} ms');
 			} catch (e:Dynamic) {

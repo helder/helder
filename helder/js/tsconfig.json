@@ -1,0 +1,22 @@
+{
+	"compilerOptions": {
+		"target": "esnext",
+		"module": "esnext",
+		"moduleResolution": "bundler",
+		"customConditions": ["browser"],
+		"lib": ["esnext", "dom", "dom.iterable"],
+		"types": [],
+		"strict": true,
+		"jsx": "preserve",
+		"useDefineForClassFields": true,
+		"allowJs": true,
+		"checkJs": false,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"allowArbitraryExtensions": true
+	},
+	"contentMappers": [{"package": "../..", "extensions": [".hx", ".module.css"]}],
+	"files": ["./globals.d.ts"],
+	"include": ["${configDir}/**/*"],
+	"exclude": ["${configDir}/node_modules", "${configDir}/bin"]
+}

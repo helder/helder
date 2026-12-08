@@ -1,0 +1,66 @@
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 56px;
+  margin-bottom: 24px;
+}
+
+.totals strong {
+  display: block;
+  font-size: clamp(48px, 6vw, 72px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+
+.suites {
+  width: 100%;
+  margin-top: 40px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+}
+
+.suites th {
+  color: rgba(23, 18, 29, 0.72);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.suites th,
+.suites td {
+  padding: 10px 0 10px 16px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.suites th:first-child,
+.suites td:first-child {
+  padding-left: 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* (each row's line is as long as what passes) */
+.suites tbody tr {
+  background-image: linear-gradient(#ff4f14, #ff4f14),
+    linear-gradient(rgba(23, 18, 29, 0.1), rgba(23, 18, 29, 0.1));
+  background-position: left bottom;
+  background-repeat: no-repeat;
+}
+
+.suites td:last-child {
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .suites {
+    font-size: 14px;
+  }
+
+  .suites th:nth-last-child(2),
+  .suites td:nth-last-child(2) {
+    display: none;
+  }
+}

@@ -1,5 +1,5 @@
-import helder.math.Vec3;
-import helder.math.Vec4;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
 import helder.scene.World;
 import helder.scene.view.SceneRenderer;
 import helder.view.*;

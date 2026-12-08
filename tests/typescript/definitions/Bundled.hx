@@ -1,5 +1,5 @@
-import helder.asset.Asset;
-import helder.async.Async;
+import helder.app.asset.Asset;
+import helder.core.async.Async;
 
 // Asset's definitions in Haxe: bundled.ts prints the same.
 class Bundled {

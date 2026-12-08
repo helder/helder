@@ -1,8 +1,8 @@
-// helder.css against lightningcss (napi, a pinned devDependency) on the
+// helder.engine.css against lightningcss (napi, a pinned devDependency) on the
 // same real stylesheets (tests/css/sheets.mjs), the bench css lane: MB/s,
 // the least of RUNS (10) after a warm-up, into bin/bench/css.md.
 //
-// What each side does differs, and the table says so: helder.css's
+// What each side does differs, and the table says so: helder.engine.css's
 // "tokens" is Syntax 3's tokenizer alone; its "sheet" tokenizes and
 // parses into rules, declarations and component values (no property
 // grammar). lightningcss's JavaScript API has no parse-only call: its
@@ -51,7 +51,7 @@ const cols = [
 	['wasm32-wasi', 'sheet'],
 	['lightningcss 1.33.0 (napi)', 'parse + print'],
 ].filter(([s]) => results.some((r) => r.side === s));
-const head = cols.map(([s, p]) => `${s === 'native' || s === 'wasm32-wasi' ? `helder.css ${s}` : s}: ${p}`);
+const head = cols.map(([s, p]) => `${s === 'native' || s === 'wasm32-wasi' ? `helder.engine.css ${s}` : s}: ${p}`);
 const lines = [
 	`| sheet | KB | ${head.join(' | ')} |`,
 	`| --- | ---: | ${cols.map(() => '---:').join(' | ')} |`,
@@ -65,7 +65,7 @@ for (const f of sheets) {
 	lines.push(`| ${name} | ${Math.round(size / 1024)} | ${cols.map(cell).join(' | ')} |`);
 }
 const table = lines.join('\n');
-const md = `# helder.css bench\n\nThe least of ${runs} runs after a warm-up, MB/s of the sheet's bytes (${process.platform}-${process.arch}, node ${process.version}).\n\n${table}\n\n- helder.css tokens: Syntax 3's tokenizer alone (Css.tokens).\n- helder.css sheet: tokenized and parsed into rules, declarations and component values (Css.sheet), no property grammar.\n- lightningcss parse + print: transform, minify off, no targets, error recovery on: every property parsed into typed values, then printed; its JavaScript API has no parse-only call.\n`;
+const md = `# helder.engine.css bench\n\nThe least of ${runs} runs after a warm-up, MB/s of the sheet's bytes (${process.platform}-${process.arch}, node ${process.version}).\n\n${table}\n\n- helder.engine.css tokens: Syntax 3's tokenizer alone (Css.tokens).\n- helder.engine.css sheet: tokenized and parsed into rules, declarations and component values (Css.sheet), no property grammar.\n- lightningcss parse + print: transform, minify off, no targets, error recovery on: every property parsed into typed values, then printed; its JavaScript API has no parse-only call.\n`;
 fs.mkdirSync('bin/bench', { recursive: true });
 fs.writeFileSync('bin/bench/css.md', md);
 console.log(md);

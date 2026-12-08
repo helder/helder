@@ -115,9 +115,9 @@ export class Shrinker {
     const {text, ranges} = emit(cases)
     const file = path.join(this.runner.dir, `typed-${process.pid}.ts`)
     fs.writeFileSync(file, text)
-    const r = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '--strict', '--target', 'esnext',
+    const r = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'esnext',
       '--module', 'esnext', '--moduleResolution', 'bundler', '--lib', 'esnext', '--types', '', '--skipLibCheck',
-      'src/helder/typescript/globals.d.ts', file], {encoding: 'utf8'})
+      'helder/js/globals.d.ts', file], {encoding: 'utf8'})
     fs.rmSync(file, {force: true})
     const lines = [...r.stdout.matchAll(/\.ts\((\d+),\d+\): error/g)].map(m => Number(m[1]))
     return cases.filter(c => !ranges.get(c.id).some(([a, b]) => lines.some(l => l >= a && l <= b)))

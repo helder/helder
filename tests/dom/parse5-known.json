@@ -1,5 +1,5 @@
 {
-	"about": "tests/dom/parse5.mjs's generated documents where parse5 8.1.1 differs from the HTML standard (and helder.dom follows it): each with what differs and its smallest form, checked by hand against the standard's text",
+	"about": "tests/dom/parse5.mjs's generated documents where parse5 8.1.1 differs from the HTML standard (and helder.engine.dom follows it): each with what differs and its smallest form, checked by hand against the standard's text",
 	"documents": {
 		"gen-277": "cdata: <math><mn/f><![CDATA[ (a CDATA section where the adjusted current node is not HTML, a MathML text integration point here; parse5: a bogus comment; WPT html5test-com.dat)",
 		"gen-2272": "cdata: <svg><title><![CDATA[ (SVG's title, an HTML integration point, is not an HTML element: a CDATA section; parse5: a bogus comment)",

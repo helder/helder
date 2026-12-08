@@ -1,9 +1,9 @@
 import haxe.crypto.Crc32;
-import helder.async.Async;
-import helder.media.*;
+import helder.core.async.Async;
+import helder.web.media.*;
 
-// helder.media's WebSource in headless Chromium (browser.mjs runs it, with
-// src/helder/media/imports.mjs): an MP4 by Range requests (its packets
+// helder.web.media's WebSource in headless Chromium (browser.mjs runs it, with
+// helder/web/media/imports.mjs): an MP4 by Range requests (its packets
 // against ffprobe's CRC-32s; browser.mjs counts what the server sent until
 // opened.mark is asked for), a
 // server that ignores Range, a Blob the page gave, a file in OPFS, a URL
@@ -31,7 +31,7 @@ class WebSourceCheck {
 			var s = m.seek(0.45);
 			eq(s[0].drop, 4, "its seek");
 			// (the server counts the MP4's bytes up to this request)
-			helder.async.Fetch.bytes("opened.mark");
+			helder.core.async.Fetch.bytes("opened.mark");
 			eq(crc(m.read(m.next())), "96b1e1aa", "its keyframe's bytes");
 			var whole = Media.open(WebSource.url("tests/media/h264-aac.mp4"));
 			var crcs = [], p;

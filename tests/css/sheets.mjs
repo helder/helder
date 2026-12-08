@@ -1,4 +1,4 @@
-// Real stylesheets for helder.css's bench and differential check, fetched
+// Real stylesheets for helder.engine.css's bench and differential check, fetched
 // once into bin/css/sheets (not committed), each at a pinned version from
 // npm (jsdelivr): frameworks' builds, Tailwind's full output, GitHub's
 // Primer. Prints the paths; `node tests/css/sheets.mjs` alone fetches.

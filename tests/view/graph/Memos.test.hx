@@ -1,8 +1,8 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Graph.*;
-import helder.view.graph.Memo;
+import helder.tools.test.Test;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Memo;
 
 // createMemo.test.ts (sync)
 function tests() {

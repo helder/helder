@@ -2,11 +2,11 @@ package async;
 
 import haxe.Exception;
 import haxe.exceptions.CancellationException;
-import helder.async.*;
-import helder.async.Async.TimeoutException;
-import helder.test.Test;
+import helder.core.async.*;
+import helder.core.async.Async.TimeoutException;
+import helder.tools.test.Test;
 
-// helder.async's tasks, cancellation, errors and timers (AsyncCheck.hx has
+// helder.core.async's tasks, cancellation, errors and timers (AsyncCheck.hx has
 // the loop and the I/O): `bun run helder test tests/async`. The tests of
 // Async.run itself are plain, the others coroutines on the runner's loop.
 function tests() {

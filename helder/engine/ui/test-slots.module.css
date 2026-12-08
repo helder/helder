@@ -1,0 +1,21 @@
+.base { padding: 4px; width: 80px; }
+.card { composes: base; width: 100px; background-color: rgb(10, 20, 30); color: rgb(1, 2, 3); }
+.active { background-color: rgb(200, 10, 10); }
+.urgent { border: 2px solid rgb(255, 0, 0); }
+.muted { opacity: 0.5; }
+.card.active { width: 120px; background-color: rgb(0, 128, 0); }
+.card.active.urgent { width: 140px; }
+.card:hover { background-color: rgb(0, 0, 255); }
+.card:focus { outline: 2px solid rgb(255, 255, 0); }
+.card:active { padding: 8px; }
+.card:hover:focus { width: 160px; }
+.card:not(.muted) { margin-top: 6px; }
+.card:not(:hover) { margin-bottom: 4px; }
+div.card { padding-left: 12px; }
+.first { color: rgb(11, 22, 33); }
+.second { color: rgb(44, 55, 66); }
+.btn { width: 60px; }
+button.btn:disabled { opacity: 0.25; }
+@media (min-width: 500px) {
+	.card { height: 50px; }
+}

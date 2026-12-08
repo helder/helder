@@ -1,19 +1,19 @@
 import haxe.DynamicAccess;
-import helder.css.CssCascade;
-import helder.css.CssMatcher;
-import helder.css.CssSelector;
-import helder.css.CssStyles;
-import helder.dom.Dom;
-import helder.dom.Document;
-import helder.dom.Element;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssMatcher;
+import helder.engine.css.CssSelector;
+import helder.engine.css.CssStyles;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Document;
+import helder.engine.dom.Element;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// helder.css's cascade against WPT's css-cascade and css-variables tests
+// helder.engine.css's cascade against WPT's css-cascade and css-variables tests
 // that read statically (fixtures/cascade.json), natively (bun run test
-// css): each page parsed by helder.dom and cascaded as WPT's harness shows
+// css): each page parsed by helder.engine.dom and cascaded as WPT's harness shows
 // it (a screen of 800 by 600), each case required to pass unless
 // cascade-manifest.json's `pending` says why (tagged with the stage that
 // clears it); a pending case that passes fails too, until BLESS=1. The
@@ -138,7 +138,7 @@ class CssCascadeCheck {
 				return wrong.length == 0 ? null : wrong.join(", ");
 			case kind:
 				var p = page(c.page);
-				logical = LOGICAL.match(pages[c.page]);
+				logical = LOGICAL.match(pages[c.page]) || REGISTERED.match(pages[c.page]);
 				var as = values(p, c.a), bs:Array<String> = c.b.value != null ? [c.b.value] : values(p, c.b);
 				if (as.length == 0) return 'no element ${c.a.el}';
 				for (k in 0...as.length) {
@@ -154,7 +154,7 @@ class CssCascadeCheck {
 		var els = if (el == "@root") [p.doc.documentElement] else if (el == "@body") [p.doc.body] else if (el.startsWith("@all:"))
 			CssMatcher.query(CssSelector.parse(el.substr(5)), p.doc) else [p.doc.getElementById(el)];
 		var out = [for (e in els) if (e != null) p.styles.computed(e).text(ref.property)];
-		// (the same through #321's cascade, frozen; it had no logical properties, and zeroed widths under none)
+		// (the same through #321's cascade, frozen; it had no logical properties nor @property, and zeroed widths under none)
 		if (logical || ~/^(border-(top|right|bottom|left)-width|outline-width)$/.match(ref.property)) return out;
 		var old = reference.RefCascade.styles(p.doc, {media: {type: "screen", width: 800, height: 600}});
 		var k = 0;
@@ -167,6 +167,8 @@ class CssCascadeCheck {
 		return out;
 	}
 
+	// (#321 registered no custom properties: a page with @property is WPT's alone, its cases checked as they say)
+	static final REGISTERED = ~/@property\b/;
 	static final LOGICAL = ~/(margin|padding|inset|border)-(block|inline)|(min-|max-|\b)(inline|block)-size|border-(start|end)-(start|end)-radius/;
 	static var logical = false;
 	static final parity:Array<String> = [];

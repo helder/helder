@@ -1,10 +1,10 @@
 import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
-import helder.math.Vec3;
+import helder.core.math.Vec3;
 import helder.scene.math.MathTools;
-import helder.math.Quat;
+import helder.core.math.Quat;
 
-// The sample glTF scene of helder.scene (examples/gltf-viewer/sample.glb, MIT as the
+// The sample glTF scene of helder.scene (tests/3d/scenes/sample.glb, MIT as the
 // repository), generated here: a ground, a turned pedestal carrying a
 // golden ball, a moon on an orbit given as a matrix, a small tilted cube
 // and a camera, four materials of the metallic-roughness model. Its data
@@ -14,7 +14,7 @@ import helder.math.Quat;
 // animations of each interpolation (linear, step, cubic spline).
 //
 //   haxe -cp src -cp tests/gfx \
-//     -cp tests/3d --run SampleModel examples/gltf-viewer/sample.glb
+//     -cp tests/3d --run SampleModel tests/3d/scenes/sample.glb
 //
 // (also skinned.glb, textured.glb, normals.glb, morph.glb and panorama.png beside it)
 //

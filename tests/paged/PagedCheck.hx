@@ -1,7 +1,7 @@
 import haxe.io.Bytes;
-import helder.canvas.Canvas;
-import helder.image.Image;
-import helder.ui.box.PagedView;
+import helder.engine.canvas.Canvas;
+import helder.web.image.Image;
+import helder.engine.ui.box.PagedView;
 import sys.FileSystem;
 import sys.io.File;
 

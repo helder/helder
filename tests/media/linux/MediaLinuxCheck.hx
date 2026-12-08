@@ -1,14 +1,16 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.asset.Embed;
-import helder.async.Async;
-import helder.media.*;
-import helder.media.linux.Av;
-import helder.media.linux.AvVideo;
-import helder.media.ui.VideoTexture;
+import helder.core.Embed;
+import helder.core.async.Async;
+import helder.web.media.*;
+import helder.web.media.audio.AudioBuffer;
+import helder.web.media.video.VideoFrame;
+import helder.platform.linux.Av;
+import helder.platform.linux.AvVideo;
+import helder.engine.media.ui.VideoTexture;
 import sys.io.File;
 
-// helder.media's decoding on Linux (the system-images lane on a Linux host,
+// helder.web.media's decoding on Linux (the system-images lane on a Linux host,
 // CI's gfx job: libavcodec installed, no VAAPI driver): the videos of
 // tests/media/apple/decoded.json through libavcodec in software, their
 // count, times and planes' CRC-32 against ffmpeg's; the audio tracks,
@@ -60,7 +62,7 @@ class MediaLinuxCheck {
 			Sys.exit(1);
 		}
 		say('libavcodec ${Av.major}');
-		var device = helder.gfx.Device.create(helder.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		Async.run(_ -> {
 			try {
 				var videos:DynamicAccess<Dynamic> = expected.video, rgbs:DynamicAccess<Dynamic> = expected.rgb;
@@ -190,7 +192,7 @@ class MediaLinuxCheck {
 		}
 		for (i in 0...samples.length)
 			if (i * 97 < left.length) worst = Math.max(worst, Math.abs(left[i * 97] - samples[i]));
-		var frames:Int = e.frames, name = Std.downcast(d, helder.media.linux.AvAudio)?.name;
+		var frames:Int = e.frames, name = Std.downcast(d, helder.platform.linux.AvAudio)?.name;
 		var ok = d.rate == e.rate && left.length == frames && worst <= tolerance;
 		check('$key ${t.codec} ($name): ${left.length} frames at ${d.rate}, its samples as ffmpeg\'s', ok, 'ffmpeg ${frames}, the largest difference $worst');
 		d.close();

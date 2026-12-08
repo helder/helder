@@ -1,13 +1,13 @@
-// helder.async's browser loop under node: the module run by
-// src/helder/os/browser.mjs with src/helder/async/imports.mjs (node has
+// helder.core.async's browser loop under node: the module run by
+// helder/app/os/browser.mjs with helder/core/async/imports.mjs (node has
 // fetch, setTimeout and setImmediate), the page's files served from
 // tests/async by a local HTTP server; exits with the program's code.
 //   node tests/async/web.mjs <module.wasm>
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { run } from '../../src/helder/os/browser.mjs';
-import imports from '../../src/helder/async/imports.mjs';
+import { run } from '../../helder/app/os/browser.mjs';
+import imports from '../../helder/core/async/imports.mjs';
 import { echo, echoSockets } from './echo.mjs';
 
 const dir = path.dirname(new URL(import.meta.url).pathname);

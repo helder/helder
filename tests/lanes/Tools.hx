@@ -1,7 +1,6 @@
 package lanes;
 
 import haxe.io.Path;
-import helder.cli.Slots;
 import sys.FileSystem;
 import sys.io.File;
 import sys.io.Process;
@@ -11,7 +10,7 @@ using StringTools;
 class Tools {
 	public static final TOOL = Sys.getEnv("HAXE") ?? (Sys.systemName() == "Windows" ? "haxe.cmd" : "haxe");
 
-	// (markup's braces read as code, as every helder build does: helder.cli.Compiler.markup)
+	// (markup's braces read as code, as every helder build does: helder.tools.cli.Compiler.markup)
 	public static final MARKUP = ["-D", "hxmc.markup-braces"];
 
 	public static final NODE = Sys.getEnv("NODE") ?? "node";
@@ -24,11 +23,6 @@ class Tools {
 	// next one's display is not the last one's still letting go)
 	public static final XVFB = "sh " + FileSystem.fullPath("tests/xvfb-run.sh");
 
-	// the machine's job limit (helder.cli.Slots): HELDER_JOBS slots, shared
-	// by every worktree and session; a lane's compile, test program's run,
-	// browser run and bench takes one
-	public static final slots = Slots.shared();
-
 	public static var shardIndex = 0;
 	public static var shardTotal = 1;
 	public static var workerCount:Null<Int> = null;
@@ -38,12 +32,44 @@ class Tools {
 	public static function shardArgs():Array<String>
 		return ["--shard", '$shardIndex/$shardTotal'];
 
-	// (the CLI's own build, as `bun run helder` makes it)
+	static final CLI_SOURCES = [
+		"helder/tools/cli", "helder/tools/pack", "helder/tools/compiler", "helder/core/async", "helder/core/compiler", "helder/core/css",
+		"helder/core/math", "helder/core/compress", "helder/web/image", "helder/web/crypto", "helder/engine/ui", "helder/engine/css",
+		"helder/engine/dom", "helder/engine/text", "helder/engine/canvas", "helder/app/ui", "helder/app/os", "helder/gfx"
+	];
+
+	static function newestMtime(path:String):Float {
+		if (!FileSystem.exists(path)) return 0;
+		if (!FileSystem.isDirectory(path)) return FileSystem.stat(path).mtime.getTime();
+		var best = 0.0;
+		for (e in FileSystem.readDirectory(path)) {
+			var p = '$path/$e';
+			if (FileSystem.isDirectory(p)) {
+				var t = newestMtime(p);
+				if (t > best) best = t;
+			} else if ((e.endsWith(".hx") && !e.endsWith(".test.hx")) || e.endsWith(".html")) {
+				var t = FileSystem.stat(p).mtime.getTime();
+				if (t > best) best = t;
+			}
+		}
+		return best;
+	}
+
+	// (the CLI's own build, as `bun run helder` makes it: skipped when newer than its sources)
 	public static function helderCli():String {
-		// (built by the run that started this lane: -j's)
-		if (Sys.getEnv("RUN_CLI_BUILT") == "1" && FileSystem.exists(exePath("bin/cli/helder", HOST))) return exePath("bin/cli/helder", HOST);
-		exe("bin/cli/helder", cps(["src"]).concat(["-main", "helder.cli.Cli"]));
-		return exePath("bin/cli/helder", HOST);
+		var path = exePath("bin/cli/helder", HOST);
+		if (FileSystem.exists(path)) {
+			if (Sys.getEnv("RUN_CLI_BUILT") == "1") return path;
+			var built = FileSystem.stat(path).mtime.getTime();
+			var src = newestMtime("package.json");
+			for (d in CLI_SOURCES) {
+				var t = newestMtime(d);
+				if (t > src) src = t;
+			}
+			if (built >= src) return path;
+		}
+		exe("bin/cli/helder", cps(["src"]).concat(["-main", "helder.tools.cli.Cli"]));
+		return path;
 	}
 
 	public static function copy(from:String, to:String) {
@@ -52,19 +78,19 @@ class Tools {
 			if (FileSystem.isDirectory('$from/$n')) copy('$from/$n', '$to/$n') else File.copy('$from/$n', '$to/$n');
 	}
 
-	// (the examples' directories of gfx's, which its tests use)
-	public static final GFX_EXAMPLES = [for (e in ["triangle", "cube", "instances", "mips", "formats"]) 'examples/$e'];
+	// (the scenes gfx's tests draw)
+	public static final GFX_SCENES = ["tests/gfx/scenes"];
 
 	public static function gfxCp()
-		return cps(["src", "tests/gfx"].concat(GFX_EXAMPLES));
+		return cps(["src", "tests/gfx"].concat(GFX_SCENES));
 
-	public static final SCENE_EXAMPLES = [for (e in ["gltf-viewer", "orbits", "showroom", "falling", "walker", "chains", "glow"]) 'examples/$e'];
+	public static final SCENE_DIRS = ["tests/3d/scenes"];
 
 	// the glTF samples packed for the packed scenes (the asset step)
-	public static final PACKED = ["examples/gltf-viewer/sample.glb", "tests/3d/skinned.glb", "examples/showroom/normals.glb", "examples/showroom/morph.glb"];
+	public static final PACKED = ["tests/3d/scenes/sample.glb", "tests/3d/skinned.glb", "tests/3d/scenes/normals.glb", "tests/3d/scenes/morph.glb"];
 
 	public static function sceneCp()
-		return gfxCp().concat(cps(SCENE_EXAMPLES.concat(["tests/3d", "tests/physics"])));
+		return gfxCp().concat(cps(SCENE_DIRS.concat(["tests/3d", "tests/physics"])));
 
 	public static function pack() {
 		mkdirs("bin/3d");
@@ -77,7 +103,7 @@ class Tools {
 	}
 
 	public static function sceneTsPaths():Array<String>
-		return [for (d in ["tests/3d/ts", "tests/gfx"].concat(GFX_EXAMPLES))
+		return [for (d in ["tests/3d/ts", "tests/gfx"].concat(GFX_SCENES))
 			for (a in ["--cp", d]) a];
 
 	// a file's lines repeated to n lines (and a last line break); unique:
@@ -94,16 +120,7 @@ class Tools {
 	}
 
 	public static function uiCp()
-		return cps(["src", "tests/gfx", "tests/ui", "examples/counter", "examples/todo", "examples/mail"]);
-
-	// AccessApp's screens, each with what its tree must have ("role:name", as
-	// AT-SPI names roles; the other platforms' probes map them)
-	public static final ACCESS_SCREENS = [
-		["todo", '"entry:What needs to be done?"', '"push button:Add"', '"check box:Write the docs"', '"check box:Ship it"', '"label:2 items left"'],
-		["mail", '"list:Folders"', '"list item:Inbox 3"', '"list:Messages"', '"entry:Search messages"', '"push button:Archive"'],
-		["guide", '"push button:+"', '"label:Total: € 60"', '"push button:Delete"', '"push button:Search"', '"entry:Subject"', '"entry:Body"', '"entry:Text"',
-			'"password text:Password"']
-	];
+		return cps(["src", "tests/gfx", "tests/ui", "tests/cli/counter"]);
 
 	// (DejaVu Sans: fonts-dejavu-core's, else fontconfig's)
 	public static function dejavu():String {
@@ -134,16 +151,19 @@ class Tools {
 		return out;
 	}
 
+	// (src: the package's roots, package.json's haxe.classPath)
 	public static function cps(dirs:Array<String>):Array<String>
-		return [for (d in dirs) for (a in ["-cp", d]) a];
+		return [for (d in dirs) for (r in (d == "src" ? ROOTS : [d])) for (a in ["-cp", r]) a];
+
+	public static final ROOTS:Array<String> = haxe.Json.parse(File.getContent("package.json")).haxe.classPath;
 
 	// the compiler on Eval: `--run main args`
 	public static function interp(cp:Array<String>, main:String, ?args:Array<String>, ?env:Map<String, String>)
-		heavy(TOOL, MARKUP.concat(cp).concat(["--run", main]).concat(args ?? []), env);
+		run(TOOL, MARKUP.concat(cp).concat(["--run", main]).concat(args ?? []), env);
 
 	public static function js(out:String, args:Array<String>) {
 		mkdirs(Path.directory(out));
-		heavy(TOOL, MARKUP.concat(args).concat(["-js", out]));
+		run(TOOL, MARKUP.concat(args).concat(["-js", out]));
 	}
 
 	// a program for this machine, for wasm32-wasi, for a target (Linux: the
@@ -160,7 +180,7 @@ class Tools {
 	public static function targetArgs(target:String):Array<String>
 		return ["-D", 'hxmc.target=$target'].concat(target.startsWith("linux-") ? ["-D", "hxmc.libc=glibc"] : []);
 
-	// helder.os, as the CLI gives it (helder.compiler.Os): the build's
+	// helder.app.os, as the CLI gives it (helder.core.compiler.Os): the build's
 	// target's system, its shared code typed for that one only
 	public static function os(args:Array<String>):Array<String> {
 		if (Lambda.exists(args, a -> a.startsWith("helder.os="))) return [];
@@ -209,16 +229,12 @@ class Tools {
 	public static function build(args:Array<String>, log:String, ?tool:String):{code:Int, log:String, seconds:Float} {
 		var t0 = Sys.time();
 		var out = "", err = "", code = 0;
-		function go() {
-			var p = new Process(tool ?? TOOL, tool == null ? MARKUP.concat(args) : args);
-			var r = drain(p);
-			out = r.out;
-			err = r.err;
-			code = p.exitCode();
-			p.close();
-		}
-		// (the compiler under a slot; another tool, the CLI, takes its own)
-		if (tool == null) slots.hold(go) else go();
+		var p = new Process(tool ?? TOOL, tool == null ? MARKUP.concat(args) : args);
+		var r = drain(p);
+		out = r.out;
+		err = r.err;
+		code = p.exitCode();
+		p.close();
 		mkdirs(Path.directory(log));
 		File.saveContent(log, out + err);
 		return {code: code, log: out + err, seconds: Sys.time() - t0};
@@ -235,7 +251,7 @@ class Tools {
 	}
 
 	public static function wasi(module:String)
-		heavy(NODE, ["--stack-size=65500", "tests/wasi.mjs", module]);
+		run(NODE, ["--stack-size=65500", "tests/wasi.mjs", module]);
 
 	// node's fast API calls off: WASI's fd_write is one, and a V8 collection
 	// started inside it segfaults once a module's memory is large (node 22;
@@ -243,22 +259,7 @@ class Tools {
 	public static function nodeArgs(cmd:String, args:Array<String>):Array<String>
 		return cmd == NODE && args.indexOf("--no-turbo-fast-api-calls") < 0 ? ["--no-turbo-fast-api-calls"].concat(args) : args;
 
-	// (a heavy step under a slot: a program of the lanes' (bin/, not the
-	// CLI, which takes its own), a browser's or a bench's script)
 	public static function run(cmd:String, args:Array<String>, ?env:Map<String, String>) {
-		var program = cmd.startsWith("bin/") && !cmd.startsWith("bin/cli/");
-		var script = cmd == NODE && args.length > 0 && ~/^tests\/(bench\/.*|playwright|css\/goldens|.*(web|browser)[\w-]*)\.mjs$/.match(args[0]);
-		if (program || script) heavy(cmd, args, env) else exec(cmd, args, env);
-	}
-
-	// cmd under a slot (waiting for one), its children under it too (HELDER_SLOT)
-	public static function heavy(cmd:String, args:Array<String>, ?env:Map<String, String>) {
-		var e = env == null ? new Map() : env.copy();
-		e.set(Slots.HELD, "1");
-		slots.hold(() -> exec(cmd, args, e));
-	}
-
-	static function exec(cmd:String, args:Array<String>, ?env:Map<String, String>) {
 		args = nodeArgs(cmd, args);
 		var saved = new Map<String, Null<String>>();
 		if (env != null) for (k => v in env) {
@@ -295,7 +296,7 @@ class Tools {
 
 	// each item in a thread, half the cores' worth at once (each build is parallel itself)
 	public static function parallel<T>(items:Array<T>, f:T->Void) {
-		var jobs = workerCount ?? (slots.count > 0 ? slots.count : Std.int(Math.max(1, cpus() / 2)));
+		var jobs = workerCount ?? Std.int(Math.max(1, cpus() / 2));
 		var queue = items.copy();
 		var mutex = new sys.thread.Mutex();
 		var done = new sys.thread.Lock();

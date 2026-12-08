@@ -1,6 +1,6 @@
-import helder.canvas.Canvas;
-import helder.canvas.Paint;
-import helder.canvas.Path;
+import helder.engine.canvas.Canvas;
+import helder.engine.canvas.Paint;
+import helder.engine.canvas.Path;
 
 // The canvas lane's DCE check, the small side: a path filled, the pixels
 // as a PNG; built with -dce full, its executable must hold none of the

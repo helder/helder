@@ -1,0 +1,317 @@
+@font-face {
+  font-family: 'Hanken Grotesk';
+  src: url('hanken.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('jetbrains.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: block;
+}
+
+body {
+  margin: 0;
+  background: #fff;
+}
+
+.page {
+  --ink: #17121d;
+  --soft: rgba(23, 18, 29, 0.68);
+  --edge: clamp(24px, 5.6vw, 96px);
+  color: var(--ink);
+  font: 400 20px/1.5 'Hanken Grotesk', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page * {
+  box-sizing: border-box;
+}
+
+.page canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
+}
+
+.page h1,
+.page h2,
+.page h3,
+.page p {
+  margin: 0;
+}
+
+.page a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.logo {
+  display: block;
+  width: 132px;
+}
+
+.hero,
+.browser,
+.build,
+.headless,
+.footer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: var(--edge);
+}
+
+.hero {
+  justify-content: space-between;
+  gap: 64px;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+/* (where the canvas does not draw them) */
+.browser {
+  align-items: center;
+  padding: 45vh var(--edge) 22vh;
+  background: radial-gradient(
+        circle at 50% 100%,
+        rgba(23, 18, 29, 0) 58vw,
+        rgba(23, 18, 29, 0.5) 65vw,
+        rgba(23, 18, 29, 0.9) 70vw,
+        #17121d 74vw
+      )
+      0 0 / 100% calc(20vh + 70vw) no-repeat,
+    linear-gradient(#ff2f6b 25vh, #ff4f14 calc(20vh + 35vw), #ff8a22 85%, #ff4f14);
+}
+
+.build {
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100vh;
+  background: #ff4f14;
+}
+
+.headless {
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100vh;
+  background: radial-gradient(circle at 74% 50%, #ff4f14 min(36vh, 22vw), #f1eaff 0);
+}
+
+.footer {
+  justify-content: flex-end;
+  background: #f1eaff;
+  gap: 40px;
+  padding-top: 20vh;
+}
+
+.footer .logo {
+  width: 100%;
+}
+
+.page[data-live] section,
+.page[data-live] footer {
+  background: none;
+}
+
+.hero nav {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  font-size: 17px;
+}
+
+.hero nav a {
+  text-decoration: none;
+}
+
+.hero .logo {
+  margin-right: auto;
+}
+
+.hero h1 {
+  font-size: clamp(24px, 2.5vw, 36px);
+  font-weight: 500;
+  line-height: 1.25;
+  text-wrap: balance;
+  letter-spacing: -0.025em;
+}
+
+.hero h1 span {
+  display: block;
+  color: rgba(23, 18, 29, 0.5);
+}
+
+.parts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+  font-size: 17px;
+}
+
+.parts section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 16px;
+  border-top: 1px solid var(--ink);
+}
+
+.parts h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.page .parts p {
+  max-width: 340px;
+  text-wrap: balance;
+  margin: 4px 0 20px;
+  color: var(--soft);
+}
+
+.download {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page .pill {
+  display: block;
+  padding: 8px 18px;
+  border-radius: 20px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  text-decoration: none;
+}
+
+.download details {
+  position: relative;
+}
+
+.page summary.pill {
+  background: rgba(23, 18, 29, 0.08);
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.download summary::-webkit-details-marker {
+  display: none;
+}
+
+.download details div {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  width: 220px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 8px 32px rgba(23, 18, 29, 0.12);
+}
+
+.page details div .pill {
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+}
+
+.page details div .pill:hover {
+  background: #f6f4f8;
+}
+
+.page .download details p {
+  margin: 4px 14px 8px;
+  font-size: 14px;
+}
+
+.download details div span {
+  display: none;
+}
+
+.page h2 {
+  font-size: clamp(34px, 4vw, 60px);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+
+.page h2 span {
+  display: block;
+  color: var(--soft);
+}
+
+.page section p {
+  max-width: 440px;
+  margin: 24px 0 32px;
+}
+
+.page code {
+  max-width: 100%;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: #fff;
+  font: 400 15px/24px 'JetBrains Mono', monospace;
+  overflow-wrap: anywhere;
+}
+
+.footer nav {
+  display: flex;
+  gap: 24px;
+}
+
+.footer a {
+  font-size: 18px;
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .page {
+    font-size: 18px;
+  }
+
+  .hero nav {
+    gap: 16px;
+    font-size: 15px;
+  }
+
+  .hero .logo {
+    width: 88px;
+  }
+
+  .parts {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .page .parts p {
+    margin-bottom: 14px;
+  }
+
+  .browser {
+    padding: 35vh 0 22vh 24px;
+    overflow: hidden;
+  }
+
+  .build,
+  .headless {
+    justify-content: flex-end;
+    padding-top: 104vw;
+  }
+
+  .page code {
+    font-size: 14px;
+  }
+}

@@ -21,9 +21,9 @@
 // account's edit opened and deleted, Google's 403s explained. No secret in
 // the output. helder publish --listing --no-screenshot: the App Store's
 // price (a price point found across pages) and availability made, then
-// one territory patched, Play's data safety CSV sent. --listing with the
-// screenshots: Play's image type replaced whole (deleteall, ours in order)
-// in the edit, App Store Connect read through once before its first write.
+// one territory patched, Play's data safety CSV sent. (The stores'
+// screenshots rendered from stories, --screenshots, went with helder.story in
+// the restructure's archive: 5a5075ec4.)
 // (Each against this stand-in only: none of it has been run against the
 // live stores.)
 import { spawn } from "node:child_process";
@@ -347,51 +347,6 @@ check("the parts PUT where the operations say: the .ipa put together", Buffer.co
 check("committed: uploaded, the file's MD5", asc.commit?.data?.attributes?.uploaded === true
   && asc.commit.data.attributes.sourceFileChecksums.file.hash === createHash("md5").update(data).digest("hex"));
 
-// the store listings' screenshots (tests/story's store story rendered by
-// helder publish --screenshots: a GPU, or Mesa's llvmpipe; skipped without
-// one unless STORE_SHOTS_REQUIRE=1), then helder.run's from the stories
-const both = { ...playEnv, ...ascEnv };
-calls = []; play = {}; asc = {}; parts = {};
-out = await publish(["--screenshots"], both, null);
-if (out.includes("rendering failed") && process.env.STORE_SHOTS_REQUIRE !== "1") console.log("skip store screenshots (no GPU or llvmpipe here)");
-else {
-  check("--screenshots: rendered, the review sheet written", out.includes("rendered 4 screenshots") && existsSync("bin/store/review.html"));
-  const shots = JSON.parse(readFileSync("bin/store/shots.json", "utf8"));
-  const png = (f) => readFileSync(join("bin/store", f));
-  check("each at its store size, opaque RGB (PNG colour type 2)", shots.filter((s) => s.type !== "icon").every((s) => { const b = png(s.file); return b.readUInt32BE(16) === s.width && b.readUInt32BE(20) === s.height && b[25] === 2; }),
-    shots.map((s) => `${s.size} ${s.width}x${s.height}`).join(", "));
-  calls = []; play = {}; asc = {};
-  out = await publish(["--listing", "--dry-run"], both);
-  check("listing dry run: the changes listed, nothing uploaded or deleted", out.includes("would") && out.includes("phoneScreenshots") && out.includes("APP_IPHONE_65")
-    && !play.images && !play.deletedImages && !asc.shots && !asc.deleted && !asc.sets);
-  check("listing dry run: the review sheet lists them", readFileSync("bin/store/review.html", "utf8").includes("What would change"));
-  calls = []; play = {}; asc = {}; parts = {};
-  out = await publish(["--listing"], both);
-  const android = shots.filter((s) => s.store === "android"), ios = shots.filter((s) => s.store === "ios");
-  check("Play: phoneScreenshots replaced whole (deleteall), ours uploaded in order (their bytes), committed", play.deletedTypes?.join() === "phoneScreenshots"
-    && !play.deletedImages && play.images?.length === android.length && android.every((s, i) => Buffer.compare(play.images[i], png(s.file)) === 0) && play.committed === true,
-    `${play.deletedTypes} ${play.deletedImages}`);
-  check("App Store: the old screenshot deleted, the missing sets made, once (the dry pass writes nothing)", asc.deleted?.join() === "shot-old"
-    && asc.sets?.sort().join() === "APP_IPAD_PRO_3GEN_129,APP_IPHONE_65", `${asc.deleted} ${asc.sets}`);
-  check("App Store: each screenshot reserved, sent, committed with its MD5", asc.shots?.length === ios.length && asc.shots.every((s, i) =>
-    asc.committed?.[s.id]?.uploaded === true && asc.committed[s.id].sourceFileChecksum === createHash("md5").update(parts[`/part/${s.id}`] ?? "").digest("hex")
-    && ios.some((x) => x.md5 === asc.committed[s.id].sourceFileChecksum)));
-  // helder.run's screenshots: the same stories (examples/todo's store one), at a window's size, no caption band
-  const run = await new Promise((done) => {
-    const c = spawn(helder, ["share", "examples/todo", "--dry-run"], { env: base, stdio: ["ignore", "pipe", "pipe"] });
-    let o = "";
-    c.stdout.on("data", (d) => (o += d));
-    c.stderr.on("data", (d) => (o += d));
-    c.on("close", (code) => done({ code, out: o }));
-  });
-  process.stdout.write(run.out);
-  const web = JSON.parse(readFileSync("bin/shots/run/shots.json", "utf8"));
-  const shot = readFileSync(join("bin/shots/run", web[0]?.file ?? "shot-1.png"));
-  check("--run: the store stories as helder.run's screenshots, 1280x800, opaque RGB, uncaptioned", run.code === 0 && run.out.includes("1 of the stories")
-    && web.length === 1 && web[0].story === "Phone/Three items" && shot.readUInt32BE(16) === 1280 && shot.readUInt32BE(20) === 800 && shot[25] === 2,
-    `${run.code} ${web.map((w) => w.story)}`);
-}
-
 // helder setup
 async function helderRun(args, env, want = 0) {
   const p = await new Promise((done) => {
@@ -457,6 +412,7 @@ out = await helderRun(["setup", "android", "tests/pack/Hello.hx", "-o", droid], 
 check("setup android, the API not enabled: where to enable it", out.includes("enable the Google Play Android Developer API"));
 
 // the listing's price, availability and data safety (no screenshots)
+const both = { ...playEnv, ...ascEnv };
 const app = join(dir, "listed");
 mkdirSync(app, { recursive: true });
 writeFileSync(join(app, "helder.json"), JSON.stringify({ name: "Listed", id: "org.helder.listed",

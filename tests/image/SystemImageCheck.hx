@@ -1,10 +1,10 @@
 import haxe.io.Bytes;
-import helder.asset.Asset;
-import helder.async.Async;
-import helder.image.Image;
-import helder.image.ImageJobs;
+import helder.app.asset.Asset;
+import helder.core.async.Async;
+import helder.web.image.Image;
+import helder.web.image.ImageJobs;
 
-// helder.image's system decoders (SystemDecoder: iOS's ImageIO, Android's
+// helder.web.image's system decoders (SystemDecoder: iOS's ImageIO, Android's
 // AImageDecoder; CI's ios-simulator and android jobs: tests/pack/ios.sh,
 // android.sh): helder's cases decoded on the loop's thread (Image.decode,
 // its pixels when read) and as a job (ImageJobs.decode), against the
@@ -54,7 +54,7 @@ class SystemImageCheck {
 			var e = try {
 				Image.decode(Bytes.ofString("not an image")).pixels;
 				null;
-			} catch (e:helder.image.ImageError) e;
+			} catch (e:helder.web.image.ImageError) e;
 			check("not an image: an ImageError", e != null);
 			Sys.println(failed == 0 ? 'images: $checks checks ok' : 'images: $failed of $checks checks FAILED');
 		});
@@ -71,7 +71,7 @@ class SystemImageCheck {
 			px.set(4 * i + 2, (i * 7) & 255);
 			px.set(4 * i + 3, 255);
 		}
-		var photo = helder.image.JpegEncoder.encode(px, n, n, 80);
+		var photo = helder.web.image.jpeg.JpegEncoder.encode(px, n, n, 80);
 		px = null;
 		var heap = hxmc.GcStats.bytesAllocated(), footprint = Footprint.now();
 		for (i in 0...100) {

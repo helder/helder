@@ -1,4 +1,4 @@
-// helder.css's selector matching, before and after the rule index and
+// helder.engine.css's selector matching, before and after the rule index and
 // Bloom filter (the bench match lane): tests/bench/MatchBench.hx natively
 // on two pages fetched into bin/bench/html (as the bench html lane does),
 // each against the sheets it links (fetched live from its site, so not
@@ -56,7 +56,7 @@ for (const r of rows) {
 	const tried = r.visited - r.rejected;
 	lines.push(`| ${r.page} | ${r.elements} | ${r.selectors} | ${r.way} | ${r.ms} | ${tried} (${pct(tried, r.elements * r.selectors)} of all pairs) | ${r.rejected ? `${r.rejected} (${pct(r.rejected, r.visited)} of the index's)` : ''} | ${r.matched} |`);
 }
-const md = `# helder.css matching bench\n\nEvery element of each page against the selectors of its sheets, Chromium's UA sheet and Bootstrap, natively (${process.platform}-${process.arch}). "each selector": every selector tried on every element (no index, run once); "index": the rule index's buckets, the least of 5; "index and Bloom filter": the same during a tree walk, the ancestors' filter rejecting before matching.\n\n${lines.join('\n')}\n`;
+const md = `# helder.engine.css matching bench\n\nEvery element of each page against the selectors of its sheets, Chromium's UA sheet and Bootstrap, natively (${process.platform}-${process.arch}). "each selector": every selector tried on every element (no index, run once); "index": the rule index's buckets, the least of 5; "index and Bloom filter": the same during a tree walk, the ancestors' filter rejecting before matching.\n\n${lines.join('\n')}\n`;
 fs.mkdirSync('bin/bench', { recursive: true });
 fs.writeFileSync('bin/bench/match.md', md);
 console.log(md);

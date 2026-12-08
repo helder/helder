@@ -14,7 +14,7 @@
 //   ({"type":"reload","snapshot","library"}: a Mach-O dylib on this
 //   machine's disk); the app ended (simctl's launch gone) is "closed", not
 //   the session's end.
-// Both: the program names an asset (note.txt, helder.asset): the dev build
+// Both: the program names an asset (note.txt, helder.app.asset): the dev build
 // has none in it (on Android the app asks for it on a connection of its
 // own, "asset note.txt": "ok" and its bytes); a change to the file builds
 // nothing and is sent to the app (Assets.changed {key}).
@@ -39,7 +39,7 @@ fs.mkdirSync(path.join(work, 'app'), { recursive: true });
 const file = path.join(work, 'app', 'Hello.hx');
 fs.copyFileSync(path.join(repo, 'tests/pack/Hello.hx'), file);
 // (an asset named: its handle made, nothing loaded without a loop)
-fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('static function main() {', 'static function main() {\n\t\thelder.asset.Asset.bytes("note.txt");'));
+fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('static function main() {', 'static function main() {\n\t\thelder.app.asset.Asset.bytes("note.txt");'));
 const note = path.join(work, 'app', 'note.txt');
 fs.writeFileSync(note, 'first note\n');
 const log = path.join(work, 'tools.log'), envFile = path.join(work, 'app.env'), launched = path.join(work, 'launch.pid');

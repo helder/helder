@@ -3,9 +3,10 @@
 // slot lifting the base colour), its five variants the same text in every
 // language as Haxe's MaterialShader.material (Material.hx), its block's
 // slot in each, its writer's bytes. (A literal below 1e-4: as pbr.ts says)
-import {material, pbr, type PbrSurface} from "helder/scene";
+import {material, pbr} from "helder/scene";
+import type {PbrSurface} from "helder/scene";
 import {sin, vec4} from "helder/gfx";
-import {type Vec3, type Vec4} from "helder/math";
+import type {Vec3, Vec4} from "helder/core";
 import {print} from "./print";
 
 type GlowParams = {color: Vec4, time: Vec4};

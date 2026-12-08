@@ -1,7 +1,7 @@
-// The converted WPT tests (wpt/cases.ts) on helder.canvas's DOM facade,
+// The converted WPT tests (wpt/cases.ts) on helder.engine.canvas's DOM facade,
 // natively: a line each, PASS or FAIL and why (wpt/check.mjs compares the
 // failures with the known ones, wpt/failing.txt)
-import { Canvas } from "helder/canvas";
+import {Canvas} from "helder/engine";
 import { cases } from "./wpt/cases";
 
 let passed = 0;

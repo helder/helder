@@ -1,9 +1,9 @@
-// helder dev's host without a dev server (src/helder/dev; the test lane
-// dev-host): the dev host (helder.dev.DevHost) and three builds of
+// helder dev's host without a dev server (helder/app/dev; the test lane
+// dev-host): the dev host (helder.tools.dev.DevHost) and three builds of
 // tests/gfx/DevHostCheck.hx as its shared libraries (-D hxmc.shared
 // -D hxmc.dev-host: .so, .dll, .dylib), the first run by the host with
 // HXMC_DEV_NEXT naming the other two, which the running build hands over to
-// in turn (helder.dev.Hot, a second after its first frame), in the same
+// in turn (helder.core.dev.Hot, a second after its first frame), in the same
 // process, on the same window, the GPU device kept: each build's line shows
 // its version, a count kept across the builds (keep, the snapshot) and
 // one more, the process and the window (the HWND on Windows, the view on
@@ -21,6 +21,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cps } from '../../../helder/tools/cli/roots.mjs';
+const repoRoot = new URL('../../..', import.meta.url).pathname;
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const [compilerArg, workArg, targetArg] = process.argv.slice(2);
@@ -48,15 +50,15 @@ const haxe = (args) => {
 	if (r.status !== 0) throw new Error('the build failed: ' + args.join(' ') + '\n' + (r.stdout + r.stderr).slice(-3000));
 };
 const host = path.join(work, 'host' + (win ? '.exe' : ''));
-haxe(['-D', 'hxmc.markup-braces', '-cp', 'src', '-main', 'helder.dev.DevHost', '--custom-target', 'hxmc=' + host]);
+haxe(['-D', 'hxmc.markup-braces', ...cps(repoRoot), '-main', 'helder.tools.dev.DevHost', '--custom-target', 'hxmc=' + host]);
 check('the host builds', fs.existsSync(host));
 // (Windows: each DLL at a base of its own, as helder dev gives them)
 const libs = [1, 2, 3].map((v) => {
 	const lib = path.join(work, `DevHost${v}${ext}`);
-	haxe(['-D', 'hxmc.markup-braces', '-cp', 'src', '-cp', 'tests/gfx', ...['triangle', 'cube', 'instances', 'mips', 'formats'].flatMap((e) => ['-cp', 'examples/' + e]), '-main', 'DevHostCheck', '-D', 'devhost_version=' + v, '-D', 'hxmc.dev',
+	haxe(['-D', 'hxmc.markup-braces', ...cps(repoRoot), '-cp', 'tests/gfx', '-cp', 'tests/gfx/scenes', '-main', 'DevHostCheck', '-D', 'devhost_version=' + v, '-D', 'hxmc.dev',
 		'-D', 'hxmc.shared', '-D', 'hxmc.dev-host', '-D', 'hxmc.exports=hxmc_dev_run,hxmc_dev_state',
 		...(win ? ['-D', 'hxmc.dll-base=0x' + (0x10000000 + (v % 3) * 0x20000000).toString(16)] : []),
-		'helder.dev.Hosted', '--custom-target', 'hxmc=' + lib]);
+		'helder.core.dev.Hosted', '--custom-target', 'hxmc=' + lib]);
 	return lib;
 });
 check(`three builds as ${ext} libraries`, libs.every((l) => fs.existsSync(l)));

@@ -1,6 +1,6 @@
 // Position(...) marks a varying where the vertex stage builds them (in TypeScript: position-elsewhere.ts).
 // expect: shader: position(...) marks a field of the varyings where the vertex stage builds them
-import helder.math.*;
+import helder.core.math.*;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
 

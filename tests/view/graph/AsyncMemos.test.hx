@@ -1,9 +1,9 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Awaitable;
-import helder.view.graph.Memo;
-import helder.view.graph.Graph.*;
+import helder.tools.test.Test;
+import helder.core.graph.Awaitable;
+import helder.core.graph.Memo;
+import helder.core.graph.Graph.*;
 import view.graph.Kit;
 
 // createMemo.test.ts "async compute" (the value side; isPending/latest are in

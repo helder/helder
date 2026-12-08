@@ -11,7 +11,7 @@ class DomDump {
 		var failed = 0;
 		for (f in Sys.args())
 			try {
-				File.saveContent(f + ".helder", Dump.tree(helder.dom.Dom.parse(File.getContent(f))) + "\n");
+				File.saveContent(f + ".helder", Dump.tree(helder.engine.dom.Dom.parse(File.getContent(f))) + "\n");
 			} catch (e:haxe.Exception) {
 				failed++;
 				Sys.stderr().writeString('DomDump: $f: ${e.message}\n${e.stack}\n');

@@ -1,0 +1,53 @@
+// helder/app's imports of a program's files (index.d.ts references it):
+// `import icon from "./icon.png" with {type: "image"}` is image("icon.png"),
+// a definition (its file found and bundled when the program is built), by
+// the type the import's attribute gives: image, font, model, sound or bytes.
+
+declare module "*.png" {
+	const asset: import("helder/app").Asset<import("helder/web").Image>;
+	export default asset;
+}
+declare module "*.jpg" {
+	const asset: import("helder/app").Asset<import("helder/web").Image>;
+	export default asset;
+}
+declare module "*.jpeg" {
+	const asset: import("helder/app").Asset<import("helder/web").Image>;
+	export default asset;
+}
+declare module "*.gif" {
+	const asset: import("helder/app").Asset<import("helder/web").Image>;
+	export default asset;
+}
+declare module "*.webp" {
+	const asset: import("helder/app").Asset<import("helder/web").Image>;
+	export default asset;
+}
+declare module "*.ttf" {
+	const asset: import("helder/app").Asset<import("helder/engine").FontFile>;
+	export default asset;
+}
+declare module "*.otf" {
+	const asset: import("helder/app").Asset<import("helder/engine").FontFile>;
+	export default asset;
+}
+declare module "*.glb" {
+	const asset: import("helder/app").Asset<unknown>;
+	export default asset;
+}
+declare module "*.wav" {
+	const asset: import("helder/app").Asset<Uint8Array>;
+	export default asset;
+}
+declare module "*.ogg" {
+	const asset: import("helder/app").Asset<Uint8Array>;
+	export default asset;
+}
+declare module "*.bin" {
+	const asset: import("helder/app").Asset<Uint8Array>;
+	export default asset;
+}
+declare module "*.txt" {
+	const asset: import("helder/app").Asset<Uint8Array>;
+	export default asset;
+}

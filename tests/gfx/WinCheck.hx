@@ -1,6 +1,6 @@
 import haxe.io.Bytes;
-import helder.os.Window;
-import helder.os.windows.User32;
+import helder.app.os.Window;
+import helder.platform.windows.User32;
 import hxmc.unsafe.*;
 
 // GfxCheck's window mode on Windows: the close button pressed (WM_CLOSE,

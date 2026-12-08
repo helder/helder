@@ -4,22 +4,15 @@ import lanes.Tools.*;
 
 class Css {
 	public static final LANES:Array<Lane> = [
-		{name: "css-differential", about: "helder.css's tokens and values against @csstools' on real stylesheets (fetched)", run: differential},
-		{name: "css-reftests", about: "helder.ui.box against WPT's CSS 2.1 reftests, drawn natively, and its noref tests against goldens Chromium draws (Playwright; reftest-manifest.json; args: directories or names to run alone)", run: reftests},
-		{name: "css-geometry", about: "helder.ui.box's layout against Chromium's, box by box: the reftests' pages against snapshots geometry.mjs takes (Playwright), the likely cause of each difference (bin/css/geometry/report.md; args: directories or names to run alone), and a property of generated blocks", run: geometry},
+		{name: "css-differential", about: "helder.engine.css's tokens and values against @csstools' on real stylesheets (fetched)", run: differential},
+		{name: "css-reftests", about: "helder.engine.ui.box against WPT's CSS 2.1 reftests, drawn natively, and its noref tests against goldens Chromium draws (Playwright; reftest-manifest.json; args: directories or names to run alone)", run: reftests},
+		{name: "css-geometry", about: "helder.engine.ui.box's layout against Chromium's, box by box: the reftests' pages against snapshots geometry.mjs takes (Playwright), the likely cause of each difference (bin/css/geometry/report.md; args: directories or names to run alone), and a property of generated blocks", run: geometry},
 		{name: "css-paged", about: "real documents on pages (tests/paged: an invoice, a report) against their goldens of our own output, drawn by PagedView (BLESS=1 takes them); a screen-only program without the paged host's fragmentation in its symbols", run: pagedLane},
-		{name: "pdf-docs", about: "real-world documents (tests/pdf-docs) through helder pdf, each page rasterised by helder.pdf against its golden of our own output (BLESS=1 takes them); against WeasyPrint's PDFs where bin/pdf-docs has them (CI: similarity.md, diff/)", run: pdfDocs},
-		{name: "css-app", about: "src/helder/css/ua/app.css against helder.ui today: example screens (todo, mail) mirrored as helder.dom trees, their computed values compared (a report: bin/css/app-ua.md)", run: app},
+		{name: "pdf-docs", about: "real-world documents (tests/pdf-docs) through PagedView's PDF writer (tests/size/HtmlToPdf), each page rasterised by helder.pdf against its golden of our own output (BLESS=1 takes them); against WeasyPrint's PDFs where bin/pdf-docs has them (CI: similarity.md, diff/)", run: pdfDocs},
 		{name: "box-conformance", about: "Taffy's flexbox and grid fixtures (Chrome's boxes) through helder's CSS engine, DocumentView (box-manifest.json; BLESS=1 takes it; args: fixture ids' parts)", run: boxConformance},
-		{name: "css-render", about: "a page drawn by helder.ui.box: css-render <page> <out.png> [width height] [--tree]", run: render},
-		{name: "css", about: "helder.css's property table, grammars, values, syntax and selectors (parsed, matched on helder.dom) against WPT's fixtures and css-parsing-tests", run: css}
+		{name: "css-render", about: "a page drawn by helder.engine.ui.box: css-render <page> <out.png> [width height] [--tree]", run: render},
+		{name: "css", about: "helder.engine.css's property table, grammars, values, syntax and selectors (parsed, matched on helder.engine.dom) against WPT's fixtures and css-parsing-tests", run: css}
 	];
-
-	// (the app user agent sheet's draft against helder.ui's defaults: a report, not a gate)
-	static function app() {
-		exe("bin/css/AppUaCheck", uiCp().concat(cps(["tests/css"])).concat(["-main", "AppUaCheck"]));
-		run(exePath("bin/css/AppUaCheck", HOST), []);
-	}
 
 	static function css() {
 		exe("bin/css/CssCheck", cps(["src", "tests/css"]).concat(["-main", "CssCheck"]));
@@ -30,6 +23,12 @@ class Css {
 		// (BLESS=1: values-manifest.json's skipped and pending cases from the results)
 		exe("bin/css/CssValuesCheck", cps(["src", "tests/css"]).concat(["-main", "CssValuesCheck"]));
 		run(exePath("bin/css/CssValuesCheck", HOST), []);
+		// (BLESS=1: properties-manifest.json's pending cases)
+		exe("bin/css/CssPropertiesCheck", cps(["src", "tests/css"]).concat(["-main", "CssPropertiesCheck"]));
+		run(exePath("bin/css/CssPropertiesCheck", HOST), []);
+		// (BLESS=1: mediaqueries-manifest.json's pending cases)
+		exe("bin/css/CssMediaCheck", cps(["src", "tests/css"]).concat(["-main", "CssMediaCheck"]));
+		run(exePath("bin/css/CssMediaCheck", HOST), []);
 		exe("bin/css/CssSelectorsCheck", cps(["src", "tests/css"]).concat(["-main", "CssSelectorsCheck"]));
 		run(exePath("bin/css/CssSelectorsCheck", HOST), []);
 		// (BLESS=1: cascade-manifest.json's pending cases)
@@ -44,6 +43,8 @@ class Css {
 		// (BLESS=1: gcpm-manifest.json's pending cases)
 		exe("bin/css/CssGcpmCheck", cps(["src", "tests/css"]).concat(["-main", "CssGcpmCheck"]));
 		run(exePath("bin/css/CssGcpmCheck", HOST), []);
+		// (what CSS helder supports beside its WPT results, SUPPORT.md: a supported property without a passing case fails)
+		run(NODE, ["helder/engine/css/support.mjs"]);
 		themes();
 		modules();
 	}
@@ -61,7 +62,7 @@ class Css {
 		probe("UaProbe", ua, []);
 		probe("UaProbe", ua, ["-D", "css.parse"]);
 		// (the engine as an app has it, DocumentApp: a tree built in code, compiled sheets: no CSS, HTML or XML parser, nor grid or table layout, nor counters)
-		var engine = "laid out 28px rgb(59, 130, 246) flex row scroll";
+		var engine = "laid out 28px rgb(59, 130, 246) flex row auto";
 		probe("EngineProbe", engine, [], true);
 		probe("EngineProbe", engine, ["-D", "css.parse"], true);
 	}
@@ -71,7 +72,7 @@ class Css {
 	// the latter at the CSS file's line; the TypeScript declarations
 	// CssScope makes type a program exactly, tsc's)
 	static function modules() {
-		probe("ModuleProbe", "4px rgb(0, 0, 200) 0px 2px 20px 700", []);
+		probe("ModuleProbe", "4px rgb(0, 0, 200) color(srgb 0.5 0.5 0.892157) 0px 2px 20px 700", []);
 		for (f in [
 			{main: "Misspelt", says: "has no field cardd"},
 			{main: "Broken", says: "broken.module.css:2: characters 20-27"}
@@ -98,7 +99,7 @@ class Css {
 
 	// (tsc on a file, strict: its exit code and what it printed)
 	static function tsc(file:String):{code:Int, out:String} {
-		var args = ["--noEmit", "--strict", "--allowArbitraryExtensions", "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022", "--types", "", file];
+		var args = ["--ignoreConfig", "--noEmit", "--strict", "--allowArbitraryExtensions", "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022", "--types", "", file];
 		var p = new sys.io.Process("node_modules/.bin/tsc", args);
 		var out = drain(p);
 		var code = p.exitCode();
@@ -108,13 +109,13 @@ class Css {
 
 	// (a probe built with -dce full and symbols: what it prints, and a CSS
 	// parser in its symbols only when it parses, -D css.parse; not on Windows)
-	// (app: an app's probe, its tree built in code and laid out: helder.dom's
-	// HTML and XML parsers counted too, the formatting contexts its sheets
-	// can't make, grid and table, and the counters they don't need: DocumentApp)
+	// (app: an app's probe, its tree built in code and laid out: helder.engine.dom's
+	// HTML and XML parsers counted too, and grid, which its sheets can't
+	// make: DocumentApp; HTML's sheet makes tables and list items)
 	static function probe(main:String, expected:String, defines:Array<String>, app = false) {
 		if (Sys.systemName() == "Windows") return;
-		var parser = ["helder_css_Tokenizer", "helder_css_Parser", "helder_css__Parser_", "helder_css_SelectorParser", "helder_css__CssSheet_Builder"];
-		if (app) parser = parser.concat(["helder_dom_Tokenizer", "helder_dom_TreeBuilder", "helder_dom_XmlParser", "helder_ui_flow_GridFlow", "helder_ui_flow_TableFlow", "helder_css_CssCounters", "helder_css_CssCounterStyles"]);
+		var parser = ["helder_core_css_Tokenizer", "helder_core_css_Parser", "helder_core_css__Parser_", "helder_engine_css_SelectorParser", "helder_engine_css__CssSheet_Builder"];
+		if (app) parser = parser.concat(["helder_engine_dom_Tokenizer", "helder_engine_dom_TreeBuilder", "helder_engine_dom_XmlParser", "helder_engine_ui_flow_GridFlow"]);
 		var parses = defines.contains("css.parse");
 		var out = 'bin/css/$main-${parses ? "parse" : "sym"}';
 		exe(out, cps(["src", "tests/css"]).concat(["-main", main, "-dce", "full", "-D", "hxmc.symbols"]).concat(defines));
@@ -144,6 +145,8 @@ class Css {
 		if (laneArgs.length == 0) {
 			paged();
 			boxConformance();
+			// (SUPPORT.md again from the results: the reftests' help links read from the checkout)
+			run(NODE, ["helder/engine/css/support.mjs"]);
 		}
 	}
 
@@ -170,7 +173,7 @@ class Css {
 	// pages links them, so the check checks)
 	static function screenOnly() {
 		if (Sys.systemName() == "Windows") return;
-		var paged = ["helder_ui_flow_Breaks", "helder_ui_flow_BreakToken", "helder_ui_box_PagedView", "helder_ui_box_PageMargins"];
+		var paged = ["helder_engine_ui_flow_Breaks", "helder_engine_ui_flow_BreakToken", "helder_engine_ui_box_PagedView", "helder_engine_ui_box_PageMargins"];
 		for (main in ["ScreenProbe", "PagedProbe"]) {
 			var out = 'bin/paged/$main';
 			exe(out, cps(["src", "tests/paged"]).concat(["-main", main, "-dce", "full", "-D", "hxmc.symbols"]));
@@ -192,11 +195,10 @@ class Css {
 
 	static function pdfDocs() {
 		if (!sys.FileSystem.exists("bin/fonts/dejavu-2.37/DejaVuSansMono.ttf")) run(NODE, ["tests/css/import-wpt.mjs", "--checkout"]);
-		var cli = helderCli();
-		mkdirs("bin/pdf-docs");
+		exe("bin/pdf-docs/HtmlToPdf", cps(["src", "tests/size"]).concat(["-main", "HtmlToPdf"]));
 		var names = [for (f in sys.FileSystem.readDirectory("tests/pdf-docs")) if (StringTools.endsWith(f, ".html")) f];
 		names.sort(Reflect.compare);
-		for (f in names) run(cli, ["pdf", 'tests/pdf-docs/$f', "-o", 'bin/pdf-docs/${f.substr(0, f.length - 5)}.pdf']);
+		for (f in names) run(exePath("bin/pdf-docs/HtmlToPdf", HOST), ['tests/pdf-docs/$f', "-o", 'bin/pdf-docs/${f.substr(0, f.length - 5)}.pdf']);
 		exe("bin/pdf-docs/DocsCheck", cps(["src", "tests/pdf-docs"]).concat(["-main", "DocsCheck"]));
 		run(exePath("bin/pdf-docs/DocsCheck", HOST), []);
 	}

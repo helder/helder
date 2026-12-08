@@ -6,20 +6,17 @@ using StringTools;
 
 class Text {
 	public static final LANES:Array<Lane> = [
-		{name: "text", about: "helder.text's rasterizer and layout on Eval", run: text},
-		{name: "system-text", about: "helder.text on the platform's own text stack", run: systemText},
-		{name: "text-quality", about: "helder.text's engine against Core Text's sheets", run: textQuality},
-		{name: "syntax", about: "helder.syntax reading every source file back byte for byte", run: syntaxLane},
-		{name: "syntax-run", about: "helder.syntax's edits on the examples, built and run", run: syntaxRun}
+		{name: "text", about: "helder.engine.text's rasterizer and layout natively", run: text},
+		{name: "system-text", about: "helder.engine.text on the platform's own text stack", run: systemText},
+		{name: "text-quality", about: "helder.engine.text's engine against Core Text's sheets", run: textQuality}
 	];
 
 	static function text() {
 		mkdirs("bin");
 		// (the faces its checks name on every machine, none of the system's: DejaVu 2.37, as CI's fonts-dejavu-core)
 		run(NODE, ["tests/dejavu.mjs"]);
-		Sys.putEnv("HELDER_FONT_DIRS", sys.FileSystem.fullPath("bin/fonts/dejavu-2.37"));
-		interp(cps(["src", "tests/text", "tests/gfx"]), "TextCheck", BLESS ? ["--bless"] : []);
-		Sys.putEnv("HELDER_FONT_DIRS", "");
+		exe("bin/text/TextCheck", cps(["src", "tests/text", "tests/gfx"]).concat(["-main", "TextCheck"]));
+		run(exePath("bin/text/TextCheck", HOST), BLESS ? ["--bless"] : [], ["HELDER_FONT_DIRS" => sys.FileSystem.fullPath("bin/fonts/dejavu-2.37")]);
 	}
 
 	// (Windows and macOS; a Windows target from Linux under Wine; macOS: a HEIC made by sips)
@@ -41,26 +38,5 @@ class Text {
 	static function textQuality() {
 		native("bin/text-quality/TextQualityCheck", cps(["src", "tests/text"]).concat(["-main", "TextQualityCheck"]), HOST);
 		run(exePath("bin/text-quality/TextQualityCheck", HOST), ["compare", "tests/text/coretext/sheets", "bin/text-quality"]);
-	}
-
-	static function syntaxLane() {
-		var cp = cps(["src", "tests/syntax"]);
-		interp(cp, "Check");
-		exe("bin/syntax/Check", cp.concat(["-main", "Check"]));
-		run(exePath("bin/syntax/Check", HOST), []);
-	}
-
-	// (the examples edited, built and run headless, their trees checked)
-	static function syntaxRun() {
-		var h = helderCli(), o = "bin/syntax/run";
-		var cp = cps(["src", "tests/syntax"]);
-		interp(cp, "ExamplesCheck", ["prepare", o]);
-		for (app in ["todo", "ts-todo"])
-			run(h, ["run", "--headless", '$o/$app', "--script", "tests/headless/todo.json", "--tree", '$o/$app-end.json']);
-		run(h, ["run", "--headless", '$o/mail', "--tree", '$o/mail.json']);
-		run(h, ["run", "--headless", '$o/guide/GuideScreen.hx', "--tree", '$o/guide.json']);
-		run(h, ["run", "--headless", '$o/viewer', "--script", "tests/headless/viewer.json", "--size", "480x360", "--tree", '$o/viewer-end.json']);
-		run(h, ["test", '$o/ts-todo-story', "--target", "host"]);
-		interp(cp, "ExamplesCheck", ["check", o]);
 	}
 }

@@ -1,14 +1,14 @@
 package asset;
 
 import haxe.io.Bytes;
-import helder.async.Async;
-import helder.asset.Asset;
-import helder.asset.Assets;
-import helder.image.Image;
-import helder.test.Test;
-import helder.view.graph.Graph.*;
+import helder.core.async.Async;
+import helder.app.asset.Asset;
+import helder.web.assets.Assets;
+import helder.web.image.Image;
+import helder.tools.test.Test;
+import helder.core.graph.Graph.*;
 
-// helder.asset in a program (natively: the files in the executable's
+// helder.app.asset in a program (natively: the files in the executable's
 // data; as wasm32-wasi beside the module, fetched): the bundle has what
 // code that runs names and nothing else (Bundle's markers), a handle per
 // path loaded by a coroutine, several at once, a failure, the handle a
@@ -68,7 +68,7 @@ function tests() {
 	describe("a group", () -> {
 		test("its progress by bytes, done once all are here", async(() -> {
 			var a = Asset.bytes("asset/files/kept.txt"), b = Asset.bytes("asset/files/pixels.png");
-			var g = new helder.asset.AssetGroup([a, b]);
+			var g = new helder.app.asset.AssetGroup([a, b]);
 			g.load();
 			assert(g.ready);
 			equals(g.fraction, 1.0);
@@ -80,7 +80,7 @@ function tests() {
 			equals(untrack(g.failed), null);
 		}));
 		test("a failure: its error, load throws", async(() -> {
-			var g = new helder.asset.AssetGroup([Asset.bytes("asset/files/kept.txt"), Asset.image("asset/files/kept.txt")]);
+			var g = new helder.app.asset.AssetGroup([Asset.bytes("asset/files/kept.txt"), Asset.image("asset/files/kept.txt")]);
 			var e:Dynamic = throwsAsync(() -> g.load());
 			assert(e is AssetError, Std.string(e));
 			assert(!g.ready);
@@ -93,7 +93,7 @@ function tests() {
 		test("its first face, added to the program's fonts", async(() -> {
 			var f = Asset.font("text/var.ttf").load();
 			assert(f.family != "", "a family");
-			equals(helder.text.SystemFonts.get().match(f.family)?.family, f.family);
+			equals(helder.engine.text.SystemFonts.get().match(f.family)?.family, f.family);
 		}));
 	});
 	// (what a reload does with the new value: the old object kept, its contents the new)
@@ -107,26 +107,10 @@ function tests() {
 		}));
 		test("a font: the new face, a new id, ui's texts laid out again", async(() -> {
 			var f = Asset.font("text/var.ttf").load();
-			var id = f.id, g = helder.text.FontFile.generation, glyph = f.glyph("A".code);
-			f.replace(helder.text.FontFile.parse(f.data));
-			assert(f.id != id && helder.text.FontFile.generation == g + 1);
+			var id = f.id, g = helder.engine.text.FontFile.generation, glyph = f.glyph("A".code);
+			f.replace(helder.engine.text.FontFile.parse(f.data));
+			assert(f.id != id && helder.engine.text.FontFile.generation == g + 1);
 			equals(f.glyph("A".code), glyph);
-		}));
-	});
-	describe("in ui's markup", () -> {
-		test("<Loading> over an image: its fallback, then the image bound to the handle", async(() -> {
-			// (a file no other test loads: not ready when it is rendered)
-			var handle = Asset.image("asset/files/shown.png");
-			var ui = new helder.ui.Ui(null, 200, 200);
-			var dispose = helder.view.Render.render(UiFixture.view(handle), ui.root);
-			ui.update();
-			assert(!handle.ready && ui.root.find("wait") != null && ui.root.find("pic") == null, "the fallback first");
-			var img = handle.load();
-			ui.update();
-			var node:Null<helder.ui.ImageNode> = cast ui.root.find("pic");
-			assert(node != null && ui.root.find("wait") == null, "the image once loaded");
-			equals(node.image, img);
-			dispose();
 		}));
 	});
 	describe("the handle", () -> {
@@ -195,7 +179,7 @@ function tests() {
 		test("a reload reaches the readers in every store (each screen's), one made later too", () -> {
 			var a = new Asset<String>("shared"), seen = [];
 			a.resolve("one");
-			var stores = [for (name in ["a", "b"]) new helder.view.graph.Atoms(name)];
+			var stores = [for (name in ["a", "b"]) new helder.core.graph.Atoms(name)];
 			for (s in stores)
 				s.run(() -> root(_ -> effect(() -> a.read(), x -> seen.push('${s.name}:$x'))));
 			flush();
@@ -203,7 +187,7 @@ function tests() {
 			flush();
 			a.resolve("two");
 			flush();
-			var later = new helder.view.graph.Atoms("c");
+			var later = new helder.core.graph.Atoms("c");
 			seen.push('c:${later.run(() -> untrack(a.read))}');
 			for (s in stores.concat([later]))
 				s.dispose();
@@ -217,11 +201,3 @@ function unused():Asset<Bytes>
 	return Asset.bytes("asset/files/dropped.txt");
 
 // (Loading's fallback, then an image whose src is the asset's handle)
-private class UiFixture implements helder.view.Markup {
-	public static function view(handle:Asset<Image>)
-		return <view>
-			<helder.view.Flow.Loading fallback={<view tag="wait"/>}>
-				<image tag="pic" src={handle}/>
-			</helder.view.Flow.Loading>
-		</view>;
-}

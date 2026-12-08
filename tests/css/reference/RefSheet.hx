@@ -3,18 +3,20 @@ package reference;
 // #321's cascade as it was merged (bee738a8), frozen: the oracle that
 // computed styles through CssStyle's groups are checked against.
 
-import helder.css.*;
+import helder.engine.css.*;
+
+import helder.core.css.*;
 import reference.RefStyle;
 import reference.RefStyles;
 import reference.RefCascade;
 import reference.RefUserAgent;
 import reference.RefHints;
-import helder.css.CssTerm;
-import helder.css.CssCalc;
-import helder.css.CssComputed;
+import helder.engine.css.CssTerm;
+import helder.core.css.CssCalc;
+import helder.engine.css.CssComputed;
 
-import helder.css.CssSelector;
-import helder.css.CssTerm;
+import helder.engine.css.CssSelector;
+import helder.engine.css.CssTerm;
 
 using Lambda;
 using StringTools;
@@ -117,6 +119,8 @@ class RefSheet {
 			case Terms(terms):
 				var parts = CssShorthands.expand(name, terms);
 				parts == null ? [] : [for (l in longhands) if (parts.exists(l)) {property: l, value: Terms(parts[l]), important: d.important}];
+			// (a compiled sheet's, never a parsed one's)
+			case Computed(_): [];
 		}
 	}
 

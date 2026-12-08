@@ -1,5 +1,5 @@
-// The dev loop in the browser (bun run test dev; src/helder/cli/README.md, "The dev loop"): `hxmc dev` on a
-// copy of helder.ui's Counter example (examples/counter/Counter.hx, with
+// The dev loop in the browser (bun run test dev; helder/tools/cli/README.md, "The dev loop"): `hxmc dev` on a
+// copy of helder.engine.ui's Counter example (tests/cli/counter/Counter.hx, with
 // a line printing its count), in headless Chromium:
 // - the counter clicked three times (its button in the canvas's ARIA mirror);
 // - an edit (the button's label, what it prints): the new build swapped in,
@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { roots } from '../../../helder/tools/cli/roots.mjs';
 
 const require = createRequire(import.meta.url);
 let pw;
@@ -46,11 +47,11 @@ const check = (what, ok, detail = '') => {
 fs.rmSync(work, { recursive: true, force: true });
 fs.mkdirSync(path.join(work, 'app'), { recursive: true });
 const counter = path.join(work, 'app', 'Counter.hx');
-const original = fs.readFileSync(path.join(repo, 'examples/counter/Counter.hx'), 'utf8');
+const original = fs.readFileSync(path.join(repo, 'tests/cli/counter/Counter.hx'), 'utf8');
 const v1 = original.replace('var count = signal(0);', 'var count = signal(0);\n\t\teffect(() -> count(), v -> trace("v1 count=" + v));');
 if (v1 === original) throw new Error('Counter.hx changed: its signal line is not found');
 fs.writeFileSync(counter, v1);
-const cp = [`-cp ${path.join(repo, 'src')}`];
+const cp = roots(repo).map((r) => `-cp ${r}`);
 fs.writeFileSync(path.join(work, 'build.hxml'), ['-cp app', '-D hxmc.markup-braces', ...cp, '-main Counter',
 	'-D hxmc.target=wasm32-wasi', '--custom-target hxmc=out/counter.wasm'].join('\n') + '\n');
 // (written beside and renamed over: the watcher never reads a half-written file)

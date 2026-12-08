@@ -1,8 +1,8 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Awaitable;
-import helder.view.graph.Graph.*;
+import helder.tools.test.Test;
+import helder.core.graph.Awaitable;
+import helder.core.graph.Graph.*;
 
 // Solid 2's async fundamentals (view's README, Holds), each test the F-rule it states.
 function tests() {

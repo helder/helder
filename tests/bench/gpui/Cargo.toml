@@ -1,0 +1,24 @@
+[package]
+name = "divs-gpui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# GPUI beside helder's bench divs (tests/bench/divs): 1,000 rows of plain
+# divs, the same operations, laid out and painted into a scene by GPUI's
+# test platform (no GPU); and a counter in a window, its binary's size.
+#   cargo test --release -- --nocapture       (the rows)
+#   cargo build --release --bin counter       (the counter)
+
+[dependencies]
+gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
+
+[dev-dependencies]
+gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
+
+[profile.release]
+debug = false
+
+[[bin]]
+name = "counter"
+path = "src/counter.rs"

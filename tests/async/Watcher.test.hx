@@ -1,7 +1,7 @@
 package async;
 
-import helder.async.*;
-import helder.test.Test;
+import helder.core.async.*;
+import helder.tools.test.Test;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -42,6 +42,13 @@ function tests() {
 			// (reported: its state taken again, and it is recent now)
 			t.w.watch(t.files, [root, '$root/sub']);
 			File.saveContent(f, "z");
+			equals(t.w.tick(), f);
+		});
+		slow("a first file (the project's own): its first edit the next tick", () -> {
+			var t = tree(2000);
+			var f = t.files[1234];
+			t.w.watch(t.files, [root, '$root/sub'], null, [f]);
+			File.saveContent(f, "y");
 			equals(t.w.tick(), f);
 		});
 		test("a new file: its directory's listing", () -> {

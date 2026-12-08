@@ -1,0 +1,5779 @@
+package helder.js.eval.jit;
+
+import haxe.ds.Vector;
+import helder.js.Builtins;
+import helder.js.Frames;
+import helder.js.Kind;
+import helder.js.Lib;
+import helder.js.Seed;
+import helder.js.Shapes;
+import helder.js.Sites;
+import helder.js.Symbols.JsSymbol;
+import helder.js.TypedArrays;
+import helder.js.Values;
+import helder.js.eval.Def;
+import helder.js.eval.Op;
+import helder.js.eval.Operators;
+import helder.js.eval.Resolve.GlobalCache;
+import helder.js.eval.Run;
+import helder.js.eval.Slots;
+
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+import hxmc.I64;
+import hxmc.rt.Types;
+import hxmc.unsafe.LibC;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+import hxmc.unsafe.Struct;
+import hxmc.unsafe.UInt8;
+
+@:hxmc.unsafe
+class SlotsCompiled {
+	// Off-heap 32-byte struct:
+	//   [+0]  fastEntry:Ptr
+	//   [+8]  numConsts:Ptr
+	//   [+16] argCount:Int32
+	//   [+20] localCount:Int32
+	//   [+24] frameSize:Int32 (localCount + maxStack)
+	//   [+28] flags:Int32 (bit 0: needArgs, bit 1: strict || isArrow, bit 2: isClassConstructor)
+	public final info:Ptr;
+	public final osrPcs:Null<Array<Int>>;
+	public final osrAddrs:Null<Array<Ptr>>;
+	final osrHeights:Null<Array<Int>>;
+	public final enterFromHaxe:Bool;
+
+	public function new(info:Ptr, enterFromHaxe:Bool, ?osrPcs:Array<Int>, ?osrAddrs:Array<Ptr>, ?osrHeights:Array<Int>) {
+		this.osrHeights = osrHeights;
+		this.info = info;
+		this.enterFromHaxe = enterFromHaxe;
+		this.osrPcs = osrPcs;
+		this.osrAddrs = osrAddrs;
+	}
+
+	public inline function osrHeight(pc:Int):Int return osrHeights[osrPcs.indexOf(pc)];
+
+	public function findOsr(pc:Int):Ptr {
+		if (osrPcs == null) return Ptr.nil();
+		for (i in 0...osrPcs.length) if (osrPcs[i] == pc) return osrAddrs[i];
+		return Ptr.nil();
+	}
+}
+
+// A function's machine code, which holds nothing of its own: the same bytecode with as many constants shares it
+// (a page loaded again, its functions made anew).
+@:hxmc.unsafe(gc)
+private class Template {
+	public final code:Vector<Int>;
+	public final consts:Int;
+	public final locals:Int;
+	// (the type names it compares typeof's answer to: constant, name)
+	public final names:Array<Dynamic> = [];
+	// (the constants that are property names, those an object literal defines)
+	public final sites:Array<Int> = [];
+	public final defines:Array<Int> = [];
+	public var entry:Ptr = Ptr.nil();
+	public var enterFromHaxe = false;
+	public var osrPcs:Null<Array<Int>> = null;
+	public var osrAddrs:Null<Array<Ptr>> = null;
+	public var osrHeights:Null<Array<Int>> = null;
+
+	public function new(b:Code) {
+		code = b.code;
+		consts = b.consts == null ? 0 : b.consts.length;
+		locals = b.localCount;
+	}
+
+	public function fits(b:Code):Bool {
+		if (b.localCount != locals || b.code.length != code.length || (b.consts == null ? 0 : b.consts.length) != consts) return false;
+		for (i in 0...code.length) if (code[i] != b.code[i]) return false;
+		var i = 0;
+		while (i < names.length) {
+			var c:Dynamic = b.consts[names[i]];
+			if (!Kind.string(c) || (c : String) != (names[i + 1] : String)) return false;
+			i += 2;
+		}
+		return true;
+	}
+}
+
+// Compact ARM64 Baseline JIT operating directly in-place on Slots (Slots.refs / Slots.nums / Slots.tags).
+//
+// Design invariants:
+//   1. Zero-copy shadow stack: locals and operands stay in Slots.refs (hxmc shadow stack),
+//      Slots.nums (off-heap double*), and Slots.tags (off-heap uint8*).
+//   2. Thread stays in RUNNING state (entered via Mem.callRef2, helpers via @:hxmc.export):
+//      no rt_blocking_enter/leave atomic barriers; no other thread can collect between helpers.
+//   3. Zero GC pointers in callee-saved registers (X19..X25 hold only shadow-stack or malloc'd
+//      addresses). Per-frame GC roots [f, consts, refs, self, undef, UNINIT] live in a 48-byte
+//      shadow-stack meta block (X23) that hxmc's collector scans and updates in place.
+//   4. Static operand-stack height (spAt[pc]) eliminates runtime SP tracking and uses constant
+//      ARM64 immediate offsets for every slot access.
+//   5. All slow paths live out-of-line at the end of each function for tight hot-loop I-cache.
+@:hxmc.unsafe(gc)
+class SlotsJit {
+	public static var enabled = true;
+	public static var threshold = 16;
+	public static var compiledCount(default, null) = 0;
+
+	static inline var MAX_SLOTS = 512;
+	// (no argument)
+	static inline var NONE = -0x7FFFFFFF;
+	static inline var MAX_BC_LEN = 4096;
+	static inline var META_SLAB = 128;
+	static inline var FAST_FRAMES = 256;
+
+	// Reusable compiler scratch buffers (avoid per-compile Map/Array churn)
+	static final spAtBuf:Array<Int> = [];
+	static final labelAtBuf:Array<Int> = [];
+	static final workBuf:Array<Int> = [];
+	static final backBuf:Array<Int> = [];
+
+	// typeFlags bitmask
+	static inline var TF_JSOBJ = 1;
+	static inline var TF_JSARR = 2;
+	static inline var TF_JSFN = 4;
+	static inline var TF_STR = 8;
+	static inline var TF_BOXFLOAT = 16;
+	static inline var TF_BOXINT = 32;
+	static inline var TF_BOXBOOL = 64;
+	static inline var TF_TYPED = 128;
+
+	// rtTable indices (X24)
+	static inline var RT_TYPE_FLAGS = 0;
+	static inline var RT_BOOL_FALSE = 1;
+	static inline var RT_BOOL_TRUE = 2;
+	static inline var RT_SMALL_INTS = 3;
+	static inline var RT_SHAPES_EPOCH = 4;
+	static inline var RT_YOUNG_START = 5;
+	static inline var RT_YOUNG_END = 6;
+	static inline var RT_WRITE_BARRIER = 7;
+	static inline var RT_HX_BOX_FLOAT = 8;
+	static inline var RT_RUN_TOP = 9;
+	static inline var RT_RUN_DEPTH = 10;
+	static inline var RT_RUN_HIGH_DEPTH = 11;
+	static inline var RT_RUN_ACTIVE_DEPTH = 12;
+	static inline var RT_RUN_LEX_EPOCH = 13;
+	static inline var RT_SLOTS_END = 14;
+	static inline var RT_STUB_SET_REF_WB = 15;
+	static inline var RT_STUB_GET_FIELD = 16;
+	static inline var RT_STUB_GET_FIELD_MISS = 17;
+	static inline var RT_STUB_PUT_FIELD = 18;
+	static inline var RT_STUB_GET_ARRAY_EL = 19;
+	static inline var RT_STUB_PUT_ARRAY_EL = 20;
+	static inline var RT_STUB_GET_VAR = 21;
+	static inline var RT_STUB_CALL = 22;
+	static inline var RT_STUB_CALL_METHOD = 23;
+	static inline var RT_H_GET_FIELD = 24;
+	static inline var RT_H_PUT_FIELD = 25;
+	static inline var RT_H_GET_ARRAY_EL = 26;
+	static inline var RT_H_PUT_ARRAY_EL = 27;
+	static inline var RT_H_GET_LENGTH = 28;
+	static inline var RT_H_CALL = 29;
+	static inline var RT_H_CALL_METHOD = 30;
+	static inline var RT_H_CALL_CTOR = 31;
+	static inline var RT_H_BINOP = 32;
+	static inline var RT_H_UNOP = 33;
+	static inline var RT_H_CMP = 34;
+	static inline var RT_H_CMP_LOC_NUM = 35;
+	static inline var RT_H_TRUTH = 36;
+	static inline var RT_H_LOC_SLOW = 37;
+	static inline var RT_H_VAR_OP = 38;
+	static inline var RT_H_MISC = 39;
+	static inline var RT_H_EXIT = 40;
+	static inline var RT_STUB_EQ = 41;
+	static inline var RT_STUB_GET_FIELD_PRIM = 42;
+	static inline var RT_H_DEFINE_FIELD = 43;
+	static inline var RT_H_NEW_CELL = 44;
+	static inline var RT_STUB_DEFINE_FIELD = 45;
+	static inline var RT_RUN_CLEAN_ARRAY_EPOCH = 46;
+	static inline var RT_TLS_BASE = 47;
+	static inline var RT_HEAD_REF = 48;
+	static inline var RT_HEAD_OBJECT = 49;
+	static inline var RT_STUB_NEW_CELL = 50;
+	static inline var RT_STUB_OBJECT = 51;
+	static inline var RT_STUB_TRUTH = 52;
+	static inline var RT_STUB_FOR_IN_NEXT = 53;
+	static inline var RT_COUNT = 54;
+
+	static var initialized = false;
+	static var available = false;
+	static var rtTable:Ptr = Ptr.nil();
+	static var typeFlags:Ptr = Ptr.nil();
+	static var stubEnter:Ptr = Ptr.nil();
+	static var stubGetFieldMissOff = 0;
+
+	// (where the thread's block, X27, keeps hxmc's young space: rt_young_ptr, and rt_young_limit after it; -1: not found, nothing
+	// allocated by compiled code itself)
+	static var offYoung = -1;
+
+	static var tHole = -1;
+	static var tStrRope = -1;
+	static var arrayShapeId = 0;
+	// (JsObject.PROXY's)
+	static inline var proxyBit = 3;
+
+	// The fields compiled code reads, where hxmc laid them out. (Its nightly of 2026-11-27 gives an Int's or a Bool's place
+	// twice as far as it is: asked of an object.)
+	static final smallShift:Int = shift();
+
+	static function shift():Int {
+		var o = new JsObject(null);
+		o.bits = 0x13572468;
+		return Mem.getI32(Mem.addr(o), Struct.fieldOffset((null : JsObject), "bits")) == 0x13572468 ? 0 : 1;
+	}
+
+	static inline function small(off:Int):Int return off >> smallShift;
+
+	static final offObjProto:Int = Struct.fieldOffset((null : JsObject), "proto");
+	static final offObjShape:Int = Struct.fieldOffset((null : JsObject), "shape");
+	static final offObjS0:Int = Struct.fieldOffset((null : JsObject), "s0");
+	static final offObjSlots:Int = Struct.fieldOffset((null : JsObject), "slots");
+	static final offObjForm:Int = small(Struct.fieldOffset((null : JsObject), "form"));
+	static final offObjBits:Int = small(Struct.fieldOffset((null : JsObject), "bits"));
+	static final offArrNums:Int = Struct.fieldOffset((null : JsArray), "nums");
+	static final offArrItems:Int = Struct.fieldOffset((null : JsArray), "items");
+	static final offArrLen:Int = Struct.fieldOffset((null : JsArray), "length");
+	static final offShapeId:Int = small(Struct.fieldOffset((null : Shape), "id"));
+	static final offShapeVersion:Int = small(Struct.fieldOffset((null : Shape), "version"));
+	static final offShapeLookup:Int = small(Struct.fieldOffset((null : Shape), "lookup"));
+	static final offShapeKeys:Int = Struct.fieldOffset((null : Shape), "keys");
+	static final offShapeAttrs:Int = Struct.fieldOffset((null : Shape), "attrs");
+	static final offShapeLayout:Int = Struct.fieldOffset((null : Shape), "layout");
+	static final offSiteOwnShape:Int = Struct.fieldOffset((null : Sites.Site), "ownShape");
+	static final offSiteOwnSlot:Int = small(Struct.fieldOffset((null : Sites.Site), "ownSlot"));
+	static final offSiteProtoShape:Int = Struct.fieldOffset((null : Sites.Site), "protoShape");
+	static final offSiteProtoObj:Int = Struct.fieldOffset((null : Sites.Site), "protoObj");
+	static final offSiteProtoHolder:Int = Struct.fieldOffset((null : Sites.Site), "protoHolder");
+	static final offSiteProtoSlot:Int = small(Struct.fieldOffset((null : Sites.Site), "protoSlot"));
+	static final offSiteProtoEpoch:Int = small(Struct.fieldOffset((null : Sites.Site), "protoEpoch"));
+	static final offSiteFound:Int = Struct.fieldOffset((null : Sites.Site), "found");
+	static final offFoundKind:Int = small(Struct.fieldOffset((null : Sites.Found), "kind"));
+	static final offFoundShape:Int = Struct.fieldOffset((null : Sites.Found), "shape");
+	static final offFoundSlot:Int = small(Struct.fieldOffset((null : Sites.Found), "slot"));
+	static final offFoundNext:Int = Struct.fieldOffset((null : Sites.Found), "next");
+	static final offFoundProto:Int = Struct.fieldOffset((null : Sites.Found), "proto");
+	static final offFoundHolder:Int = Struct.fieldOffset((null : Sites.Found), "holder");
+	static final offFoundEpoch:Int = small(Struct.fieldOffset((null : Sites.Found), "epoch"));
+	static final offForInObj:Int = Struct.fieldOffset((null : ForIn), "obj");
+	static final offForInKeys:Int = Struct.fieldOffset((null : ForIn), "keys");
+	static final offForInShape:Int = Struct.fieldOffset((null : ForIn), "shape");
+	static final offForInI:Int = small(Struct.fieldOffset((null : ForIn), "i"));
+	static final offAccGetter:Int = Struct.fieldOffset((null : Accessor), "getter");
+	static final offRefV:Int = Struct.fieldOffset((null : Ref), "v");
+	static final offRefN:Int = Struct.fieldOffset((null : Ref), "n");
+	static final offRefIsNum:Int = small(Struct.fieldOffset((null : Ref), "isNum"));
+	static final offGcEpoch:Int = small(Struct.fieldOffset((null : GlobalCache), "epoch"));
+	static final offGcLex:Int = Struct.fieldOffset((null : GlobalCache), "lex");
+	static final offGcShape:Int = Struct.fieldOffset((null : GlobalCache), "shape");
+	static final offGcSlot:Int = small(Struct.fieldOffset((null : GlobalCache), "slot"));
+	static final offGcVersion:Int = small(Struct.fieldOffset((null : GlobalCache), "version"));
+	static final offFnFast:Int = small(Struct.fieldOffset((null : JsFunction), "fast"));
+	static final offFnCode:Int = Struct.fieldOffset((null : JsFunction), "code");
+	static final offClosureCode:Int = Struct.fieldOffset((null : Run.Closure), "code");
+	static final offClosureRefs:Int = Struct.fieldOffset((null : Run.Closure), "refs");
+	static final offClosureRealm:Int = Struct.fieldOffset((null : Run.Closure), "realm");
+	static final offCodeConsts:Int = Struct.fieldOffset((null : Code), "consts");
+	static final offCodeJitState:Int = small(Struct.fieldOffset((null : Code), "jitState"));
+	static final offCodeJitEntry:Int = Struct.fieldOffset((null : Code), "jitEntry");
+	static final offCompInfo:Int = Struct.fieldOffset((null : SlotsCompiled), "info");
+	static final offFrameFn:Int = Struct.fieldOffset((null : Frame), "fn");
+	static final offFrameC:Int = Struct.fieldOffset((null : Frame), "c");
+	static final offFrameSelf:Int = Struct.fieldOffset((null : Frame), "self");
+	static final offFrameS:Int = Struct.fieldOffset((null : Frame), "S");
+	static final offFrameBase:Int = small(Struct.fieldOffset((null : Frame), "base"));
+	static final offFrameStackBase:Int = small(Struct.fieldOffset((null : Frame), "stackBase"));
+	static final offFrameSp:Int = small(Struct.fieldOffset((null : Frame), "sp"));
+	static final offFramePc:Int = small(Struct.fieldOffset((null : Frame), "pc"));
+	static final offFrameNewTarget:Int = Struct.fieldOffset((null : Frame), "newTarget");
+	static final offFrameArgs:Int = Struct.fieldOffset((null : Frame), "args");
+	static final offFrameSavedTop:Int = small(Struct.fieldOffset((null : Frame), "savedTop"));
+	static final offFrameCaller:Int = Struct.fieldOffset((null : Frame), "caller");
+	static final offTaBuffer:Int = Struct.fieldOffset((null : JsTypedArray), "buffer");
+	static final offTaOffset:Int = small(Struct.fieldOffset((null : JsTypedArray), "offset"));
+	static final offTaCount:Int = small(Struct.fieldOffset((null : JsTypedArray), "count"));
+	static final offTaKind:Int = small(Struct.fieldOffset((null : JsTypedArray), "kind"));
+	static final offBufData:Int = Struct.fieldOffset((null : helder.js.Buffers.JsBuffer), "data");
+	static final offBytesB:Int = Struct.fieldOffset((null : haxe.io.Bytes), "b");
+
+	public static var thrownError:Dynamic = null;
+	public static var outIsNum:Bool = false;
+	public static var outNum:Float = 0.0;
+	public static var outVal:Dynamic = null;
+
+	static function isSubType(t:Int, target:Int):Bool {
+		var cur = t;
+		var guard = 0;
+		while (cur >= Types.T_FIRST && guard++ < 64) {
+			if (cur == target) return true;
+			cur = Types.sup(Types.ty(cur));
+		}
+		return false;
+	}
+
+	static function init():Bool {
+		if (initialized) return available;
+		initialized = true;
+		if (Sys.getEnv("HELDER_NO_SLOTS_JIT") == "1") return false;
+		if (!JitMem.isAvailable() || !JitMem.isArm64()) return false;
+		tHole = Mem.typeIndexOf(Values.Hole);
+		tStrRope = Mem.typeIndexOf(StrRope);
+		arrayShapeId = Shapes.array.id;
+
+		var nt = Mem.getI32(Mem.sym("rt_ntypes"), 0);
+		if (nt <= 0 || nt > 65536) return false;
+		typeFlags = JitMem.allocOffHeap(nt);
+		if (typeFlags.isNull()) return false;
+		var tf:Ptr<UInt8> = typeFlags.raw();
+		var tJsObj = Mem.typeIndexOf(Values.JsObject);
+		var tJsArr = Mem.typeIndexOf(Values.JsArray);
+		var tJsFn = Mem.typeIndexOf(Values.JsFunction);
+		var tJsTyped = Mem.typeIndexOf(TypedArrays.JsTypedArray);
+		for (t in 0...nt) {
+			var f = 0;
+			if (t == Types.T_STRING || t == Types.T_STRING1) f |= TF_STR;
+			else if (t == Types.T_BOXFLOAT) f |= TF_BOXFLOAT;
+			else if (t == Types.T_BOXINT) f |= TF_BOXINT;
+			else if (t == Types.T_BOXBOOL) f |= TF_BOXBOOL;
+			else if (t >= Types.T_FIRST) {
+				if (isSubType(t, tJsObj)) {
+					f |= TF_JSOBJ;
+					if (isSubType(t, tJsArr)) f |= TF_JSARR;
+					if (isSubType(t, tJsFn)) f |= TF_JSFN;
+					if (isSubType(t, tJsTyped)) f |= TF_TYPED;
+				}
+			}
+			tf[t] = f;
+		}
+
+		rtTable = JitMem.allocOffHeap(RT_COUNT * 8);
+		if (rtTable.isNull()) return false;
+		Run.jitEnsureFrames(FAST_FRAMES);
+
+		var rt:Ptr<Ptr> = rtTable.raw();
+		rt[RT_TLS_BASE] = Mem.sym("hxmc_tls_base");
+		rt[RT_H_MISC] = Mem.sym("sj_misc");
+		rt[RT_H_NEW_CELL] = Mem.sym("sj_new_cell");
+		findYoung();
+		stubEnter = emitStubEnter();
+		var stubCell = emitStubNewCell(), stubObject = emitStubObject(), stubTruth = emitStubTruth(), stubForIn = emitStubForInNext();
+		var stubWB = emitStubSetRefWB();
+		var stubGet = emitStubGetField();
+		var stubPut = emitStubPutField();
+		var stubGetArr = emitStubGetArrayEl();
+		var stubPutArr = emitStubPutArrayEl();
+		var stubGetVar = emitStubGetVar();
+		var stubDefine = emitStubDefineField();
+		var stubEq = emitStubEq(), stubPrim = emitStubGetFieldPrim();
+		var stubCall = emitStubCall(false);
+		var stubCallMethod = emitStubCall(true);
+		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull())
+			return false;
+
+		rt[RT_STUB_NEW_CELL] = stubCell;
+		rt[RT_STUB_OBJECT] = stubObject;
+		rt[RT_STUB_TRUTH] = stubTruth;
+		rt[RT_STUB_FOR_IN_NEXT] = stubForIn;
+		rt[RT_TYPE_FLAGS] = typeFlags;
+		rt[RT_BOOL_FALSE] = Mem.sym("rt_bool_boxes").add(8);
+		rt[RT_BOOL_TRUE] = Mem.sym("rt_bool_boxes").add(24);
+		rt[RT_SMALL_INTS] = Mem.sym("rt_small_ints");
+		rt[RT_SHAPES_EPOCH] = Mem.sym("helder_shapes_epoch");
+		rt[RT_YOUNG_START] = Mem.sym("rt_young_start");
+		rt[RT_YOUNG_END] = Mem.sym("rt_young_end");
+		rt[RT_WRITE_BARRIER] = Mem.sym("hxmc_barrier_slow");
+		rt[RT_HX_BOX_FLOAT] = Mem.sym("hx_box_float");
+		rt[RT_RUN_TOP] = Mem.sym("helder_run_top");
+		rt[RT_RUN_DEPTH] = Mem.sym("helder_run_depth");
+		rt[RT_RUN_HIGH_DEPTH] = Mem.sym("helder_run_high_depth");
+		rt[RT_RUN_ACTIVE_DEPTH] = Mem.sym("helder_run_active_depth");
+		rt[RT_RUN_LEX_EPOCH] = Mem.sym("helder_run_lex_epoch");
+		rt[RT_SLOTS_END] = Mem.sym("helder_slots_end");
+		rt[RT_STUB_SET_REF_WB] = stubWB;
+		rt[RT_STUB_GET_FIELD] = stubGet;
+		rt[RT_STUB_GET_FIELD_MISS] = stubGet.add(stubGetFieldMissOff << 2);
+		rt[RT_STUB_PUT_FIELD] = stubPut;
+		rt[RT_STUB_GET_ARRAY_EL] = stubGetArr;
+		rt[RT_STUB_PUT_ARRAY_EL] = stubPutArr;
+		rt[RT_STUB_GET_VAR] = stubGetVar;
+		rt[RT_STUB_CALL] = stubCall;
+		rt[RT_STUB_CALL_METHOD] = stubCallMethod;
+		rt[RT_H_GET_FIELD] = Mem.sym("sj_get_field");
+		rt[RT_H_PUT_FIELD] = Mem.sym("sj_put_field");
+		rt[RT_H_GET_ARRAY_EL] = Mem.sym("sj_get_array_el");
+		rt[RT_H_PUT_ARRAY_EL] = Mem.sym("sj_put_array_el");
+		rt[RT_H_GET_LENGTH] = Mem.sym("sj_get_length");
+		rt[RT_H_CALL] = Mem.sym("sj_call");
+		rt[RT_H_CALL_METHOD] = Mem.sym("sj_call_method");
+		rt[RT_H_CALL_CTOR] = Mem.sym("sj_call_ctor");
+		rt[RT_H_BINOP] = Mem.sym("sj_binop");
+		rt[RT_H_UNOP] = Mem.sym("sj_unop");
+		rt[RT_H_CMP] = Mem.sym("sj_cmp");
+		rt[RT_H_CMP_LOC_NUM] = Mem.sym("sj_cmp_loc_num");
+		rt[RT_H_TRUTH] = Mem.sym("sj_truth");
+		rt[RT_H_LOC_SLOW] = Mem.sym("sj_loc_slow");
+		rt[RT_H_VAR_OP] = Mem.sym("sj_var_op");
+		rt[RT_H_EXIT] = Mem.sym("sj_exit");
+		rt[RT_STUB_EQ] = stubEq;
+		rt[RT_STUB_DEFINE_FIELD] = stubDefine;
+		rt[RT_STUB_GET_FIELD_PRIM] = stubPrim;
+		rt[RT_H_DEFINE_FIELD] = Mem.sym("sj_define_field");
+		rt[RT_RUN_CLEAN_ARRAY_EPOCH] = Mem.sym("helder_run_clean_array_epoch");
+
+		available = true;
+		return true;
+	}
+
+	// ---- Shared ARM64 Entry, Write-Barrier, Call, and IC Stubs ----
+
+	// What a new Ref's and a new object's headers are, and where the thread's young space is, looked for in its block.
+	static function findYoung():Void {
+		var a = new Arm64();
+		a.stpPre(Arm64.X29, Arm64.X30, -32);
+		a.strX(Arm64.X1, Arm64.SP, 2);
+		a.ldrX(Arm64.X15, Arm64.X1, RT_TLS_BASE);
+		a.blr(Arm64.X15);
+		a.ldrX(Arm64.X1, Arm64.SP, 2);
+		a.strX(Arm64.X0, Arm64.X1, RT_HEAD_REF);
+		a.movzX(Arm64.X0, 0);
+		a.ldpPost(Arm64.X29, Arm64.X30, 32);
+		a.ret();
+		var words = a.finish(), stub = words == null ? Ptr.nil() : JitMem.emitWords(words);
+		if (stub.isNull()) return;
+		Mem.callRef2(stub, null, rtTable);
+		var block = Mem.getPtr(rtTable, RT_HEAD_REF * 8);
+		var ref = new Ref(null), object = new JsObject(null);
+		var refHead = Mem.getI64(Mem.addr(ref), -8), objectHead = Mem.getI64(Mem.addr(object), -8);
+		Mem.setI64(rtTable, RT_HEAD_REF * 8, refHead);
+		Mem.setI64(rtTable, RT_HEAD_OBJECT * 8, objectHead);
+		if (refHead != ((3 << 16 | Mem.typeIndexOf(Ref)) : I64) || objectHead != ((8 << 16 | Mem.typeIndexOf(JsObject)) : I64)) return;
+		var ptr = Mem.tlsGet("rt_young_ptr"), limit = Mem.tlsGet("rt_young_limit");
+		if (ptr.isNull() || limit.isNull()) return;
+		for (i in 0...48) if (Mem.getPtr(block, i * 8) == ptr && Mem.getPtr(block, i * 8 + 8) == limit) {
+			offYoung = i * 8;
+			return;
+		}
+	}
+
+	// Emits: `to` = room for an object of `bytes` with its header, in the young space (zeros), or to slowLbl. Clobbers `tmp`.
+	static function emitAlloc(a:Arm64, to:Int, tmp:Int, bytes:Int, slowLbl:Int):Void {
+		if (offYoung < 0) {
+			a.b(slowLbl);
+			return;
+		}
+		a.ldrXByte(to, Arm64.X27, offYoung);
+		a.ldrXByte(tmp, Arm64.X27, offYoung + 8);
+		a.addXImm(to, to, bytes);
+		a.cmpX(to, tmp);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.strXByte(to, Arm64.X27, offYoung);
+		a.subXImm(to, to, bytes - 8);
+	}
+
+	// Emits: X10 = D0 boxed. Clobbers X12.
+	static function emitBoxFloat(a:Arm64, slowLbl:Int):Void {
+		emitAlloc(a, Arm64.X10, Arm64.X12, 16, slowLbl);
+		a.movImm32(Arm64.X12, 1 << 16 | Types.T_BOXFLOAT);
+		a.subXImm(Arm64.X10, Arm64.X10, 8);
+		a.strX(Arm64.X12, Arm64.X10, 0);
+		a.addXImm(Arm64.X10, Arm64.X10, 8);
+		a.strD(Arm64.D0, Arm64.X10, 0);
+	}
+
+	// stubNewCell(X0 = f, X1 = slot): sj_new_cell's
+	static function emitStubNewCell():Ptr {
+		var a = new Arm64(), slowLbl = a.newLabel(), refLbl = a.newLabel(), doneLbl = a.newLabel();
+		emitAlloc(a, Arm64.X9, Arm64.X10, 32, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_HEAD_REF);
+		a.subXImm(Arm64.X11, Arm64.X9, 8);
+		a.strX(Arm64.X10, Arm64.X11, 0);
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X10, refLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.strDByte(Arm64.D0, Arm64.X9, offRefN);
+		a.strb(Arm64.X10, Arm64.X9, offRefIsNum);
+		a.b(doneLbl);
+		a.bind(refLbl);
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1);
+		a.strXByte(Arm64.X10, Arm64.X9, offRefV);
+		a.bind(doneLbl);
+		a.strXIdx(Arm64.X9, Arm64.X19, Arm64.X1);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_NEW_CELL);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubObject(sj_misc's arguments, X4 = slot): {}
+	static function emitStubObject():Ptr {
+		var a = new Arm64(), slowLbl = a.newLabel();
+		emitAlloc(a, Arm64.X9, Arm64.X10, 72, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_HEAD_OBJECT);
+		a.subXImm(Arm64.X11, Arm64.X9, 8);
+		a.strX(Arm64.X10, Arm64.X11, 0);
+		a.ldrX(Arm64.X10, Arm64.X26, 10); // Builtins.ObjectProto
+		a.strXByte(Arm64.X10, Arm64.X9, offObjProto);
+		a.ldrX(Arm64.X10, Arm64.X26, 11); // Shapes.object
+		a.strXByte(Arm64.X10, Arm64.X9, offObjShape);
+		a.strXIdx(Arm64.X9, Arm64.X19, Arm64.X4);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X4);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubTruth(X0 = f, X1 = slot) -> W0: sj_truth's
+	static function emitStubTruth():Ptr {
+		var a = new Arm64(), refLbl = a.newLabel(), falseLbl = a.newLabel(), slowLbl = a.newLabel(), readLbl = a.newLabel();
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X9, refLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcmpZero(Arm64.D0);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.bCond(Arm64.COND_VS, falseLbl);
+		a.movzX(Arm64.X0, 1);
+		a.ret();
+		a.bind(refLbl);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X9, falseLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+		a.cmpX(Arm64.X9, Arm64.X10);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.movzX(Arm64.X0, 1);
+		a.tbnzX(Arm64.X10, 0, readLbl); // TF_JSOBJ
+		// (a Bool's value, a string's length)
+		a.ldrW(Arm64.X0, Arm64.X9, 0);
+		a.tbnzX(Arm64.X10, 6, readLbl);
+		a.tbzX(Arm64.X10, 3, slowLbl);
+		a.bind(readLbl);
+		a.ret();
+		a.bind(falseLbl);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_TRUTH);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubForInNext(sj_misc's arguments, X4 = slot, the ForIn before it): the next key and false, of an object that still has
+	// the shape it had, or its end
+	static function emitStubForInNext():Ptr {
+		var a = new Arm64(), slowLbl = a.newLabel(), endLbl = a.newLabel(), storeLbl = a.newLabel();
+		a.subXImm(Arm64.X9, Arm64.X4, 1);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X9); // ForIn
+		a.ldrXByte(Arm64.X10, Arm64.X9, offForInKeys);
+		a.ldrWByte(Arm64.X11, Arm64.X9, offForInI);
+		a.ldrW(Arm64.X12, Arm64.X10, 0);
+		a.ldrX(Arm64.X14, Arm64.X24, RT_BOOL_TRUE);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_GE, endLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offForInShape);
+		a.cbzX(Arm64.X12, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X9, offForInObj);
+		a.ldrXByte(Arm64.X13, Arm64.X13, offObjShape);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X10, 1);
+		a.ldrXIdx(Arm64.X10, Arm64.X10, Arm64.X11);
+		a.cbzX(Arm64.X10, slowLbl);
+		a.addWImm(Arm64.X11, Arm64.X11, 1);
+		a.strWByte(Arm64.X11, Arm64.X9, offForInI);
+		a.ldrX(Arm64.X14, Arm64.X24, RT_BOOL_FALSE);
+		a.b(storeLbl);
+		a.bind(endLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+		a.bind(storeLbl);
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X4);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X4);
+		a.addXImm(Arm64.X9, Arm64.X4, 1);
+		a.strXIdx(Arm64.X14, Arm64.X19, Arm64.X9);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X9);
+		a.ret();
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// Shared top-level entry trampoline called via Mem.callRef2(stubEnter, f, argsPtr).
+	// argsPtr[0..56]: [refs, nums, tags, numConsts, meta, rtTable, metaLimit, fastEntry]
+	static function emitStubEnter():Ptr {
+		var a = new Arm64();
+		a.stpPre(Arm64.X29, Arm64.X30, -112);
+		a.stpOff(Arm64.X19, Arm64.X20, 16);
+		a.stpOff(Arm64.X21, Arm64.X22, 32);
+		a.stpOff(Arm64.X23, Arm64.X24, 48);
+		a.stpOff(Arm64.X25, Arm64.X26, 64);
+		a.stpOff(Arm64.X27, Arm64.X28, 96);
+		a.strX(Arm64.X1, Arm64.SP, 10); // save argsPtr at [SP, #80]
+		a.ldrX(Arm64.X9, Arm64.X1, 5);
+		a.ldrX(Arm64.X15, Arm64.X9, RT_TLS_BASE);
+		a.blr(Arm64.X15);
+		a.movX(Arm64.X27, Arm64.X0); // the thread's block (hxmc's TLS)
+		a.ldrX(Arm64.X1, Arm64.SP, 10);
+		a.ldrX(Arm64.X19, Arm64.X1, 0); // refs
+		a.ldrX(Arm64.X20, Arm64.X1, 1); // nums
+		a.ldrX(Arm64.X21, Arm64.X1, 2); // tags
+		a.ldrX(Arm64.X22, Arm64.X1, 3); // numConsts
+		a.ldrX(Arm64.X23, Arm64.X1, 4); // meta
+		a.ldrX(Arm64.X24, Arm64.X1, 5); // rtTable
+		a.ldrX(Arm64.X25, Arm64.X24, RT_TYPE_FLAGS);
+		a.ldrX(Arm64.X26, Arm64.X1, 6); // metaLimit
+		a.ldrX(Arm64.X15, Arm64.X1, 7); // fastEntry
+		a.blr(Arm64.X15);
+		a.ldrX(Arm64.X9, Arm64.SP, 10); // saved argsPtr
+		a.strW(Arm64.X0, Arm64.X9, 0);  // write status into argsPtr[0]
+		a.movzX(Arm64.X0, 0);           // return null (valid Dynamic for Mem.callRef2!)
+		a.ldpOff(Arm64.X27, Arm64.X28, 96);
+		a.ldpOff(Arm64.X25, Arm64.X26, 64);
+		a.ldpOff(Arm64.X23, Arm64.X24, 48);
+		a.ldpOff(Arm64.X21, Arm64.X22, 32);
+		a.ldpOff(Arm64.X19, Arm64.X20, 16);
+		a.ldpPost(Arm64.X29, Arm64.X30, 112);
+		a.ret();
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// Write-barrier helper for ref fields: stubSetRefWB(X0 = obj, X1 = byteOff, X2 = val).
+	// Preserves X3..X14 and X19..X26! Clobbers only X0, X1, X2, X15, X16, X17.
+	// Safe across rt_write_barrier because rt_write_barrier NEVER triggers GC.
+	static function emitStubSetRefWB():Ptr {
+		var a = new Arm64();
+		var doneLbl = a.newLabel();
+		var slowLbl = a.newLabel();
+		a.addX(Arm64.X16, Arm64.X0, Arm64.X1); // slotAddr = obj + byteOff
+		a.ldrX(Arm64.X1, Arm64.X16, 0);        // X1 = prev
+		a.cmpX(Arm64.X1, Arm64.X2);
+		a.bCond(Arm64.COND_EQ, doneLbl);
+		a.strX(Arm64.X2, Arm64.X16, 0);        // *slotAddr = val
+		a.ldrX(Arm64.X17, Arm64.X24, RT_YOUNG_START);
+		a.ldrX(Arm64.X17, Arm64.X17, 0);       // X17 = ys
+		a.ldrX(Arm64.X15, Arm64.X24, RT_YOUNG_END);
+		a.ldrX(Arm64.X15, Arm64.X15, 0);
+		a.subX(Arm64.X15, Arm64.X15, Arm64.X17); // X15 = youngSize
+		a.subX(Arm64.X1, Arm64.X1, Arm64.X17);   // prev - ys
+		a.cmpX(Arm64.X1, Arm64.X15);
+		a.bCond(Arm64.COND_CC, doneLbl);       // prev was already young -> slot already remembered!
+		a.subX(Arm64.X1, Arm64.X2, Arm64.X17);   // val - ys
+		a.cmpX(Arm64.X1, Arm64.X15);
+		a.bCond(Arm64.COND_CS, doneLbl);       // val not young (incl. null!) -> no barrier
+		a.subX(Arm64.X1, Arm64.X0, Arm64.X17);   // obj - ys
+		a.cmpX(Arm64.X1, Arm64.X15);
+		a.bCond(Arm64.COND_CC, doneLbl);       // obj is young -> no barrier
+
+		a.bind(slowLbl);
+		// rt_write_barrier(X0 = obj, X1 = slotAddr, X2 = val) — never allocates / never GCs!
+		a.stpPre(Arm64.X29, Arm64.X30, -112);
+		a.stpOff(Arm64.X3, Arm64.X4, 16);
+		a.stpOff(Arm64.X5, Arm64.X6, 32);
+		a.stpOff(Arm64.X7, Arm64.X8, 48);
+		a.stpOff(Arm64.X9, Arm64.X10, 64);
+		a.stpOff(Arm64.X11, Arm64.X12, 80);
+		a.stpOff(Arm64.X13, Arm64.X14, 96);
+		a.movX(Arm64.X1, Arm64.X16);
+		a.movzX(Arm64.X3, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_WRITE_BARRIER);
+		a.blr(Arm64.X15);
+		a.ldpOff(Arm64.X13, Arm64.X14, 96);
+		a.ldpOff(Arm64.X11, Arm64.X12, 80);
+		a.ldpOff(Arm64.X9, Arm64.X10, 64);
+		a.ldpOff(Arm64.X7, Arm64.X8, 48);
+		a.ldpOff(Arm64.X5, Arm64.X6, 32);
+		a.ldpOff(Arm64.X3, Arm64.X4, 16);
+		a.ldpPost(Arm64.X29, Arm64.X30, 112);
+		a.bind(doneLbl);
+		a.ret();
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// Emits: store Dynamic value in `valReg` into dynamic slot `slotReg` (clobbers X12, D0), then `MOV W0, #0; RET`.
+	static function emitStoreDynAndRet(a:Arm64, valReg:Int, slotReg:Int):Void {
+		var isRefLbl = a.newLabel();
+		var isF64Lbl = a.newLabel();
+		var isI32Lbl = a.newLabel();
+		a.cbzX(valReg, isRefLbl);
+		a.ldurH(Arm64.X12, valReg, -8);
+		a.cmpWImm(Arm64.X12, Types.T_BOXFLOAT);
+		a.bCond(Arm64.COND_EQ, isF64Lbl);
+		a.cmpWImm(Arm64.X12, Types.T_BOXINT);
+		a.bCond(Arm64.COND_EQ, isI32Lbl);
+		a.bind(isRefLbl);
+		a.strXIdx(valReg, Arm64.X19, slotReg);
+		a.strbIdx(Arm64.XZR, Arm64.X21, slotReg);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+		a.bind(isF64Lbl);
+		a.ldrD(Arm64.D0, valReg, 0);
+		a.strDIdx(Arm64.D0, Arm64.X20, slotReg);
+		a.movzX(Arm64.X12, 1);
+		a.strbIdx(Arm64.X12, Arm64.X21, slotReg);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+		a.bind(isI32Lbl);
+		a.ldrW(Arm64.X12, valReg, 0);
+		a.scvtfW(Arm64.D0, Arm64.X12);
+		a.strDIdx(Arm64.D0, Arm64.X20, slotReg);
+		a.movzX(Arm64.X12, 1);
+		a.strbIdx(Arm64.X12, Arm64.X21, slotReg);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+	}
+
+	// Emits: read obj.getSlot(slotW) into X10, where obj is in `objReg` and slot index (u32) is in `slotReg`.
+	// Clobbers X10, X12.
+	static function emitReadObjSlot(a:Arm64, objReg:Int, slotReg:Int):Void {
+		var ovfLbl = a.newLabel();
+		var doneLbl = a.newLabel();
+		a.cmpWImm(slotReg, 4);
+		a.bCond(Arm64.COND_CS, ovfLbl);
+		a.addXImm(Arm64.X12, objReg, offObjS0);
+		a.ldrXIdx(Arm64.X10, Arm64.X12, slotReg);
+		a.b(doneLbl);
+		a.bind(ovfLbl);
+		a.ldrXByte(Arm64.X12, objReg, offObjSlots);
+		a.ldrX(Arm64.X12, Arm64.X12, 1); // slots.data at offset 8
+		a.subXImm(Arm64.X10, slotReg, 4);
+		a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X10);
+		a.bind(doneLbl);
+	}
+
+	// Emits: W14 = the shape X15's slot of the string X10, negative where it has none (Shape.slotOf's last lookups), to slowLbl
+	// where they do not tell. Clobbers X11 to X13, X16.
+	static function emitSlotOf(a:Arm64, slowLbl:Int):Void {
+		var manyLbl = a.newLabel(), sameLbl = a.newLabel(), doneLbl = a.newLabel();
+		a.ldrXByte(Arm64.X16, Arm64.X15, offShapeKeys);
+		a.ldrW(Arm64.X12, Arm64.X16, 0);
+		a.cmpWImm(Arm64.X12, 1);
+		a.bCond(Arm64.COND_HI, manyLbl);
+		a.movnX(Arm64.X14, 0);
+		a.bCond(Arm64.COND_NE, doneLbl);
+		a.ldrX(Arm64.X16, Arm64.X16, 1);
+		a.ldrX(Arm64.X16, Arm64.X16, 0);
+		a.cbzX(Arm64.X16, doneLbl);
+		a.cmpX(Arm64.X16, Arm64.X10);
+		a.bCond(Arm64.COND_EQ, sameLbl);
+		a.ldurW(Arm64.X11, Arm64.X10, -4);
+		a.cbzW(Arm64.X11, slowLbl);
+		a.ldurW(Arm64.X12, Arm64.X16, -4);
+		a.cbzW(Arm64.X12, slowLbl);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.b(doneLbl);
+		a.bind(sameLbl);
+		a.movzX(Arm64.X14, 0);
+		a.b(doneLbl);
+		a.bind(manyLbl);
+		a.ldurW(Arm64.X11, Arm64.X10, -4); // hash
+		a.cbzW(Arm64.X11, slowLbl);
+		a.ldrWByte(Arm64.X12, Arm64.X15, offShapeLookup);
+		a.lslXImm(Arm64.X13, Arm64.X12, 5);
+		a.subX(Arm64.X13, Arm64.X13, Arm64.X12);
+		a.eorW(Arm64.X13, Arm64.X11, Arm64.X13);
+		a.lsrWImm(Arm64.X14, Arm64.X11, 13);
+		a.eorW(Arm64.X13, Arm64.X13, Arm64.X14);
+		a.movImm32(Arm64.X14, Shape.LOOKUPS - 1);
+		a.andW(Arm64.X13, Arm64.X13, Arm64.X14);
+		a.ldrX(Arm64.X16, Arm64.X26, 8); // lookupKeys
+		a.ldrXIdx(Arm64.X16, Arm64.X16, Arm64.X13);
+		a.cmpX(Arm64.X16, Arm64.X10);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrX(Arm64.X14, Arm64.X26, 7); // lookupMeta: [lookup, slot]
+		a.addXShift(Arm64.X14, Arm64.X14, Arm64.X13, 3);
+		a.ldrW(Arm64.X13, Arm64.X14, 0);
+		a.cmpW(Arm64.X13, Arm64.X12);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrW(Arm64.X14, Arm64.X14, 1);
+		a.bind(doneLbl);
+	}
+
+	// stubGetField(X0 = obj, X1 = objSlot (-1 for this), X2 = ci, X3 = dstSlot, X4 = pc) -> W0 (0 or -2)
+	// Handles: monomorphic own (inline + overflow), monomorphic proto, polymorphic site.found (OWN/PROTO/ABSENT).
+	static function emitStubGetField():Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel();
+		var checkProtoLbl = a.newLabel();
+		var checkFoundLbl = a.newLabel();
+		var foundLoopLbl = a.newLabel();
+		var foundNextLbl = a.newLabel();
+		var storeValLbl = a.newLabel();
+
+		// 1. Check obj != null && is JsObject
+		a.cbzX(Arm64.X0, slowLbl);
+		a.ldurH(Arm64.X9, Arm64.X0, -8);
+		a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X9);
+		a.tbzX(Arm64.X9, 0, slowLbl);
+
+		// 2. X11 = b.consts[ci] (Site*), X12 = obj.shape
+		a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
+		a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X2);
+		a.ldrXByte(Arm64.X12, Arm64.X0, offObjShape);
+
+		// Secondary entry point (RT_STUB_GET_FIELD_MISS): caller already verified non-null JsObject
+		// and passed X0 = obj, X11 = Site*, X12 = obj.shape!
+		stubGetFieldMissOff = a.code.length;
+
+		// 3. Monomorphic own: obj.shape == site.ownShape
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, checkProtoLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
+		emitReadObjSlot(a, Arm64.X0, Arm64.X14);
+		a.b(storeValLbl);
+
+		// 4. Monomorphic proto: obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch
+		a.bind(checkProtoLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoShape);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, checkFoundLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X0, offObjProto);
+		a.ldrXByte(Arm64.X14, Arm64.X11, offSiteProtoObj);
+		a.cmpX(Arm64.X13, Arm64.X14);
+		a.bCond(Arm64.COND_NE, checkFoundLbl);
+		a.ldrX(Arm64.X13, Arm64.X24, RT_SHAPES_EPOCH);
+		a.ldrW(Arm64.X13, Arm64.X13, 0);
+		a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoEpoch);
+		a.cmpW(Arm64.X13, Arm64.X14);
+		a.bCond(Arm64.COND_NE, checkFoundLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoHolder);
+		a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoSlot);
+		emitReadObjSlot(a, Arm64.X13, Arm64.X14);
+		a.b(storeValLbl);
+
+		// 5. Polymorphic site.found loop (X11 = Site*, X12 = obj.shape)
+		// X5 = found.data, X6 = found.length, X7 = index (0..len)
+		a.bind(checkFoundLbl);
+		a.ldrXByte(Arm64.X5, Arm64.X11, offSiteFound);
+		a.ldrW(Arm64.X6, Arm64.X5, 0); // found.length
+		a.cbzW(Arm64.X6, slowLbl);
+		a.ldrX(Arm64.X5, Arm64.X5, 1); // found.data
+		a.movzX(Arm64.X7, 0);
+
+		a.bind(foundLoopLbl);
+		a.ldrXIdx(Arm64.X13, Arm64.X5, Arm64.X7); // X13 = Found*
+		a.ldrXByte(Arm64.X14, Arm64.X13, offFoundShape);
+		a.cmpX(Arm64.X14, Arm64.X12);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+
+		// Matched shape! Check fd.kind: OWN (0), PROTO (3), ABSENT (5)
+		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundKind);
+		var notOwnLbl = a.newLabel(), ownLbl = a.newLabel();
+		a.cbnzW(Arm64.X14, notOwnLbl);
+		a.bind(ownLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundSlot);
+		emitReadObjSlot(a, Arm64.X0, Arm64.X14);
+		a.b(storeValLbl);
+
+		a.bind(notOwnLbl);
+		var isAbsentLbl = a.newLabel(), ownGetterLbl = a.newLabel(), callGetterLbl = a.newLabel();
+		a.cmpWImm(Arm64.X14, Sites.Found.PROTO);
+		a.bCond(Arm64.COND_EQ, isAbsentLbl); // shared epoch+proto check below
+		a.cmpWImm(Arm64.X14, Sites.Found.ABSENT);
+		a.bCond(Arm64.COND_EQ, isAbsentLbl);
+		a.cmpWImm(Arm64.X14, Sites.Found.SET);
+		a.bCond(Arm64.COND_EQ, ownLbl);
+		a.cmpWImm(Arm64.X14, Sites.Found.GETTER);
+		a.bCond(Arm64.COND_EQ, ownGetterLbl);
+		a.cmpWImm(Arm64.X14, Sites.Found.INHERITED_GETTER);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+
+		a.bind(isAbsentLbl);
+		// Check fd.epoch == Shapes.epoch && fd.proto == obj.proto
+		a.ldrX(Arm64.X9, Arm64.X24, RT_SHAPES_EPOCH);
+		a.ldrW(Arm64.X9, Arm64.X9, 0);
+		a.ldrWByte(Arm64.X10, Arm64.X13, offFoundEpoch);
+		a.cmpW(Arm64.X9, Arm64.X10);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		a.ldrXByte(Arm64.X9, Arm64.X0, offObjProto);
+		a.ldrXByte(Arm64.X10, Arm64.X13, offFoundProto);
+		a.cmpX(Arm64.X9, Arm64.X10);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		// Differentiate PROTO vs ABSENT
+		var doAbsentLbl = a.newLabel();
+		a.cmpWImm(Arm64.X14, Sites.Found.ABSENT);
+		a.bCond(Arm64.COND_EQ, doAbsentLbl);
+		// PROTO / INHERITED_GETTER
+		a.ldrXByte(Arm64.X9, Arm64.X13, offFoundHolder);
+		a.ldrWByte(Arm64.X11, Arm64.X13, offFoundSlot);
+		emitReadObjSlot(a, Arm64.X9, Arm64.X11);
+		a.cmpWImm(Arm64.X14, Sites.Found.PROTO);
+		a.bCond(Arm64.COND_EQ, storeValLbl);
+		a.b(callGetterLbl);
+
+		a.bind(ownGetterLbl);
+		a.ldrWByte(Arm64.X11, Arm64.X13, offFoundSlot);
+		emitReadObjSlot(a, Arm64.X0, Arm64.X11);
+
+		// GETTER / INHERITED_GETTER: a call of it as a method's, obj and the getter where the value goes
+		a.bind(callGetterLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X10, offAccGetter);
+		a.cbzX(Arm64.X10, slowLbl);
+		a.strXIdx(Arm64.X0, Arm64.X19, Arm64.X3);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X3);
+		a.addXImm(Arm64.X9, Arm64.X3, 1);
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X9);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X9);
+		a.movzX(Arm64.X0, 0);
+		a.addXImm(Arm64.X1, Arm64.X3, 2);
+		a.movX(Arm64.X2, Arm64.X4);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_CALL_METHOD);
+		a.br(Arm64.X15);
+
+		a.bind(doAbsentLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 0); // Lib.undef()
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X3);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X3);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		a.bind(foundNextLbl);
+		a.addXImm(Arm64.X7, Arm64.X7, 1);
+		a.cmpW(Arm64.X7, Arm64.X6);
+		a.bCond(Arm64.COND_CC, foundLoopLbl);
+
+		// 6. Slow path: tail-call sj_get_field(f, objSlot, ci, dstSlot, pc)
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X0, Arm64.X23, 0); // f
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_GET_FIELD);
+		a.br(Arm64.X15);
+
+		// 7. Store X10 into dstSlot (X3) and return 0
+		a.bind(storeValLbl);
+		emitStoreDynAndRet(a, Arm64.X10, Arm64.X3);
+
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubGetFieldPrim(X1 = objSlot (-1 for this), X2 = ci, X3 = dstSlot, X4 = pc): a string's method, else the runtime's way.
+	static function emitStubGetFieldPrim():Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel();
+		a.tbnzX(Arm64.X1, 31, slowLbl);
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X1);
+		a.cbnzW(Arm64.X9, slowLbl);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.tbzX(Arm64.X10, 3, slowLbl); // TF_STR
+		a.ldrX(Arm64.X11, Arm64.X23, 1);
+		a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X2);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoShape);
+		a.ldrX(Arm64.X14, Arm64.X26, 5); // Shapes.string
+		a.cmpX(Arm64.X13, Arm64.X14);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoObj);
+		a.ldrX(Arm64.X14, Arm64.X26, 6); // Builtins.StringProto
+		a.cmpX(Arm64.X13, Arm64.X14);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrX(Arm64.X13, Arm64.X24, RT_SHAPES_EPOCH);
+		a.ldrW(Arm64.X13, Arm64.X13, 0);
+		a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoEpoch);
+		a.cmpW(Arm64.X13, Arm64.X14);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoHolder);
+		a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoSlot);
+		emitReadObjSlot(a, Arm64.X13, Arm64.X14);
+		emitStoreDynAndRet(a, Arm64.X10, Arm64.X3);
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_GET_FIELD);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubEq(X0 = f, X1 = kind (4 ===, 5 !==, 6 ==, 7 !=; 0 to 3 the helper's), X2 = sa, X3 = sb, X4 = pc, X5 = sp) -> W0.
+	// What is known of two references by their addresses, types, lengths and hashes; sj_cmp for the rest.
+	static function emitStubEq():Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel(), eqLbl = a.newLabel(), neLbl = a.newLabel(), looseLbl = a.newLabel(), typesLbl = a.newLabel();
+		var bNullishLbl = a.newLabel(), notStrLbl = a.newLabel(), numLbl = a.newLabel(), bytesLbl = a.newLabel(), wordLbl = a.newLabel(), lastLbl = a.newLabel();
+		a.cmpWImm(Arm64.X1, 4);
+		a.bCond(Arm64.COND_CC, slowLbl);
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X2);
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X3);
+		a.orrW(Arm64.X11, Arm64.X9, Arm64.X10);
+		a.cbnzW(Arm64.X11, numLbl);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X2);
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X3);
+		a.cmpX(Arm64.X9, Arm64.X10);
+		a.bCond(Arm64.COND_EQ, eqLbl);
+		a.ldrX(Arm64.X11, Arm64.X26, 0); // undef
+		a.tbnzX(Arm64.X1, 1, looseLbl);
+		a.cbzX(Arm64.X9, neLbl);
+		a.cbzX(Arm64.X10, neLbl);
+		a.cmpX(Arm64.X9, Arm64.X11);
+		a.bCond(Arm64.COND_EQ, neLbl);
+		a.cmpX(Arm64.X10, Arm64.X11);
+		a.bCond(Arm64.COND_EQ, neLbl);
+		a.b(typesLbl);
+
+		a.bind(looseLbl);
+		a.cbzX(Arm64.X10, bNullishLbl);
+		a.cmpX(Arm64.X10, Arm64.X11);
+		a.bCond(Arm64.COND_EQ, bNullishLbl);
+		a.cbzX(Arm64.X9, neLbl);
+		a.cmpX(Arm64.X9, Arm64.X11);
+		a.bCond(Arm64.COND_EQ, neLbl);
+		a.b(typesLbl);
+		a.bind(bNullishLbl);
+		a.cbzX(Arm64.X9, eqLbl);
+		a.cmpX(Arm64.X9, Arm64.X11);
+		a.bCond(Arm64.COND_EQ, eqLbl);
+		a.b(neLbl);
+
+		a.bind(typesLbl);
+		a.ldurH(Arm64.X11, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+		a.ldurH(Arm64.X12, Arm64.X10, -8);
+		a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X12);
+		a.andW(Arm64.X13, Arm64.X11, Arm64.X12);
+		a.tbnzX(Arm64.X13, 0, neLbl); // two objects
+		a.tbzX(Arm64.X13, 3, notStrLbl); // two strings
+		a.ldrW(Arm64.X11, Arm64.X9, 0);
+		a.ldrW(Arm64.X12, Arm64.X10, 0);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_NE, neLbl);
+		a.ldurW(Arm64.X14, Arm64.X9, -4);
+		a.ldurW(Arm64.X12, Arm64.X10, -4);
+		a.cbzW(Arm64.X14, bytesLbl);
+		a.cbzW(Arm64.X12, bytesLbl);
+		a.cmpW(Arm64.X14, Arm64.X12);
+		a.bCond(Arm64.COND_NE, neLbl);
+		// (as long as each other: their words, the length's and the units' of a byte, what is past the last one shifted out)
+		a.bind(bytesLbl);
+		a.ldurH(Arm64.X12, Arm64.X9, -8);
+		a.cmpWImm(Arm64.X12, Types.T_STRING1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldurH(Arm64.X12, Arm64.X10, -8);
+		a.cmpWImm(Arm64.X12, Types.T_STRING1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.addXImm(Arm64.X11, Arm64.X11, 4); // bytes left
+		a.movzX(Arm64.X12, 0); // the word
+		a.bind(wordLbl);
+		a.ldrXIdx(Arm64.X13, Arm64.X9, Arm64.X12);
+		a.ldrXIdx(Arm64.X14, Arm64.X10, Arm64.X12);
+		a.eorX(Arm64.X13, Arm64.X13, Arm64.X14);
+		a.cmpXImm(Arm64.X11, 8);
+		a.bCond(Arm64.COND_LS, lastLbl);
+		a.cbnzX(Arm64.X13, neLbl);
+		a.subXImm(Arm64.X11, Arm64.X11, 8);
+		a.addXImm(Arm64.X12, Arm64.X12, 1);
+		a.b(wordLbl);
+		a.bind(lastLbl);
+		a.movzX(Arm64.X12, 8);
+		a.subX(Arm64.X12, Arm64.X12, Arm64.X11);
+		a.lslXImm(Arm64.X12, Arm64.X12, 3);
+		a.lslvX(Arm64.X13, Arm64.X13, Arm64.X12);
+		a.cbzX(Arm64.X13, eqLbl);
+		a.b(neLbl);
+
+		// (a number and null or undefined, a number and what is not one for ===)
+		a.bind(numLbl);
+		a.cmpW(Arm64.X9, Arm64.X10);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.tbzX(Arm64.X1, 1, neLbl);
+		a.ldrXIdx(Arm64.X11, Arm64.X19, Arm64.X2);
+		a.ldrXIdx(Arm64.X12, Arm64.X19, Arm64.X3);
+		a.cmpWImm(Arm64.X9, 0);
+		a.cselX(Arm64.X11, Arm64.X11, Arm64.X12, Arm64.COND_EQ);
+		a.cbzX(Arm64.X11, neLbl);
+		a.ldrX(Arm64.X12, Arm64.X26, 0); // undef
+		a.cmpX(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, neLbl);
+		a.b(slowLbl);
+		a.bind(notStrLbl);
+		a.tbnzX(Arm64.X1, 1, slowLbl);
+		a.orrW(Arm64.X13, Arm64.X11, Arm64.X12);
+		a.tbnzX(Arm64.X13, 0, neLbl);
+		a.tbnzX(Arm64.X13, 6, neLbl); // TF_BOXBOOL
+
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_CMP);
+		a.br(Arm64.X15);
+		a.bind(eqLbl);
+		a.movzX(Arm64.X9, 1);
+		a.bicW(Arm64.X0, Arm64.X9, Arm64.X1);
+		a.ret();
+		a.bind(neLbl);
+		a.movzX(Arm64.X9, 1);
+		a.andW(Arm64.X0, Arm64.X1, Arm64.X9);
+		a.ret();
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// Emits: a young object's (X9) new property, the value of slot X1 in its slot W14 (inline < 4 OR in-capacity young overflow >= 4) and its shape X13,
+	// and `RET`; to slowLbl, nothing written, for an old one (its barriers), or full overflow. Clobbers X10 to X12, X15, D0, D1.
+	static function emitAddYoung(a:Arm64, slowLbl:Int):Void {
+		var storeLbl = a.newLabel(), ovfCheckLbl = a.newLabel(), ovfStoreLbl = a.newLabel();
+		var numLbl = a.newLabel(), notZeroLbl = a.newLabel(), valReadyLbl = a.newLabel(), boxLbl = a.newLabel();
+		a.ldrX(Arm64.X15, Arm64.X24, RT_YOUNG_START);
+		a.ldrX(Arm64.X15, Arm64.X15, 0); // ys
+		a.ldrX(Arm64.X12, Arm64.X24, RT_YOUNG_END);
+		a.ldrX(Arm64.X12, Arm64.X12, 0);
+		a.subX(Arm64.X12, Arm64.X12, Arm64.X15); // ysz
+		a.subX(Arm64.X10, Arm64.X9, Arm64.X15);
+		a.cmpX(Arm64.X10, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl); // obj not young
+		a.cmpWImm(Arm64.X14, JsObject.INLINE);
+		a.bCond(Arm64.COND_CC, valReadyLbl);
+		// Overflow slot (W14 >= 4): verify obj.slots != null, slots.length == W14 - 4 < cap, and slots.data is young!
+		a.bind(ovfCheckLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X9, offObjSlots);
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldrW(Arm64.X11, Arm64.X10, 0); // slots.length
+		a.subXImm(Arm64.X10, Arm64.X14, JsObject.INLINE);
+		a.cmpW(Arm64.X11, Arm64.X10);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X9, offObjSlots);
+		a.ldrX(Arm64.X10, Arm64.X10, 1); // slots.data
+		a.ldurW(Arm64.X10, Arm64.X10, -4); // cap
+		a.cmpW(Arm64.X11, Arm64.X10);
+		a.bCond(Arm64.COND_CS, slowLbl); // len >= cap
+		a.ldrXByte(Arm64.X10, Arm64.X9, offObjSlots);
+		a.ldrX(Arm64.X10, Arm64.X10, 1); // slots.data
+		a.subX(Arm64.X10, Arm64.X10, Arm64.X15);
+		a.cmpX(Arm64.X10, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl); // slots.data not young -> slow barrier
+		a.bind(valReadyLbl);
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X1);
+		a.cbnzW(Arm64.X10, numLbl);
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X10, storeLbl);
+		a.ldurH(Arm64.X11, Arm64.X10, -8);
+		a.movImm32(Arm64.X12, tStrRope);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.b(storeLbl);
+		// (rt_small_ints: -128 to 1023, -0 not one)
+		a.bind(numLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcvtzsW(Arm64.X11, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X11);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, boxLbl);
+		a.cbnzW(Arm64.X11, notZeroLbl);
+		a.fmovXFromD(Arm64.X12, Arm64.D0);
+		a.cbnzX(Arm64.X12, boxLbl);
+		a.bind(notZeroLbl);
+		a.addWImm(Arm64.X12, Arm64.X11, 128);
+		a.cmpWImm(Arm64.X12, 1152);
+		a.bCond(Arm64.COND_CS, boxLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
+		a.lslXImm(Arm64.X12, Arm64.X12, 4);
+		a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
+		a.addXImm(Arm64.X10, Arm64.X10, 8);
+		a.b(storeLbl);
+		a.bind(boxLbl);
+		emitBoxFloat(a, slowLbl);
+		a.bind(storeLbl);
+		a.cmpWImm(Arm64.X14, JsObject.INLINE);
+		a.bCond(Arm64.COND_CS, ovfStoreLbl);
+		a.addXImm(Arm64.X12, Arm64.X9, offObjS0);
+		a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+		a.strXByte(Arm64.X13, Arm64.X9, offObjShape);
+		a.ret();
+		a.bind(ovfStoreLbl);
+		a.ldrXByte(Arm64.X15, Arm64.X9, offObjSlots);
+		a.ldrX(Arm64.X12, Arm64.X15, 1); // slots.data
+		a.subXImm(Arm64.X11, Arm64.X14, JsObject.INLINE);
+		a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X11);
+		a.addWImm(Arm64.X11, Arm64.X11, 1);
+		a.strW(Arm64.X11, Arm64.X15, 0); // slots.length = len + 1
+		a.strXByte(Arm64.X13, Arm64.X9, offObjShape);
+		a.ret();
+	}
+
+	// stubDefineField(X0 = f, X1 = objSlot, X2 = ci, X3 = pc), the value after the object: sj_define_field's
+	static function emitStubDefineField():Ptr {
+		var a = new Arm64(), slowLbl = a.newLabel(), backLbl = a.newLabel();
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X1);
+		a.cbnzW(Arm64.X9, slowLbl);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.tbzX(Arm64.X10, 0, slowLbl);
+		a.ldrWByte(Arm64.X10, Arm64.X9, offObjBits);
+		a.ldrWByte(Arm64.X11, Arm64.X9, offObjForm);
+		a.orrW(Arm64.X10, Arm64.X10, Arm64.X11);
+		a.cbnzW(Arm64.X10, slowLbl);
+		a.ldrX(Arm64.X11, Arm64.X23, 1);
+		a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X2);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoShape);
+		a.addXImm(Arm64.X1, Arm64.X1, 1);
+		emitAddYoung(a, backLbl);
+		a.bind(backLbl);
+		a.subXImm(Arm64.X1, Arm64.X1, 1);
+		a.bind(slowLbl);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_DEFINE_FIELD);
+		a.br(Arm64.X15);
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubPutField(X0 = objSlot, X1 = valSlot, X2 = ci, X3 = pc)
+	// Handles: monomorphic own + polymorphic Found.SET, inline (<4) & overflow (>=4) slots,
+	// ref values, small-int numbers (zero-alloc rt_small_ints!), general floats (hx_box_float),
+	// and exact inline write-barrier skip + tail-call rt_write_barrier.
+	static function emitStubPutField():Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel();
+		var checkFoundLbl = a.newLabel();
+		var foundLoopLbl = a.newLabel();
+		var foundNextLbl = a.newLabel();
+		var haveSlotLbl = a.newLabel();
+		var numValLbl = a.newLabel();
+		var boxFloatLbl = a.newLabel();
+		var storeNoWbLbl = a.newLabel();
+		var storeRefLbl = a.newLabel();
+		var ovfNoWbLbl = a.newLabel();
+		var ovfRefLbl = a.newLabel();
+		var doWbCheckLbl = a.newLabel();
+		var doWbLbl = a.newLabel();
+		var retLbl = a.newLabel();
+
+		// Check tags[objSlot] == 0
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X0);
+		a.cbnzW(Arm64.X9, slowLbl);
+
+		// X9 = obj = refs[objSlot], check non-null JsObject
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0);
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.tbzX(Arm64.X10, 0, slowLbl);
+
+		// X11 = Site*, X12 = obj.shape
+		a.ldrX(Arm64.X11, Arm64.X23, 1);
+		a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X2);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+
+		// 1. Monomorphic ownShape hit
+		a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, checkFoundLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
+		a.b(haveSlotLbl);
+
+		// 2. Polymorphic site.found loop (Found.SET only)
+		a.bind(checkFoundLbl);
+		a.ldrXByte(Arm64.X5, Arm64.X11, offSiteFound);
+		a.ldrW(Arm64.X6, Arm64.X5, 0);
+		a.cbzW(Arm64.X6, slowLbl);
+		a.ldrX(Arm64.X5, Arm64.X5, 1);
+		a.movzX(Arm64.X7, 0);
+		a.bind(foundLoopLbl);
+		a.ldrXIdx(Arm64.X13, Arm64.X5, Arm64.X7);
+		a.ldrXByte(Arm64.X14, Arm64.X13, offFoundShape);
+		a.cmpX(Arm64.X14, Arm64.X12);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundKind);
+		var notSetLbl = a.newLabel();
+		a.cmpWImm(Arm64.X14, Sites.Found.SET);
+		a.bCond(Arm64.COND_NE, notSetLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundSlot);
+		a.b(haveSlotLbl);
+		// (a new property: nothing above the object has changed, nothing is found through it)
+		a.bind(notSetLbl);
+		a.cmpWImm(Arm64.X14, Sites.Found.ADD);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_SHAPES_EPOCH);
+		a.ldrW(Arm64.X10, Arm64.X10, 0);
+		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundEpoch);
+		a.cmpW(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X9, offObjProto);
+		a.ldrXByte(Arm64.X14, Arm64.X13, offFoundProto);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		a.ldrWByte(Arm64.X10, Arm64.X9, offObjBits);
+		a.cbnzW(Arm64.X10, slowLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundSlot);
+		a.ldrXByte(Arm64.X13, Arm64.X13, offFoundNext);
+		emitAddYoung(a, slowLbl);
+		a.bind(foundNextLbl);
+		a.addXImm(Arm64.X7, Arm64.X7, 1);
+		a.cmpW(Arm64.X7, Arm64.X6);
+		a.bCond(Arm64.COND_CC, foundLoopLbl);
+		a.b(slowLbl);
+
+		// 3. Have X9 = obj, W14 = slot. Dispatch on tags[valSlot].
+		a.bind(haveSlotLbl);
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X1);
+		a.cbnzW(Arm64.X10, numValLbl);
+		// Ref value
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X10, storeRefLbl);
+		a.ldurH(Arm64.X11, Arm64.X10, -8);
+		a.movImm32(Arm64.X12, tStrRope);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.b(storeRefLbl);
+
+		// Numeric value: try zero-alloc static rt_small_ints [-128, 1023] (excluding -0.0!)
+		a.bind(numValLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcvtzsW(Arm64.X11, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X11);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, boxFloatLbl);
+		var notZeroLbl = a.newLabel();
+		a.cbnzW(Arm64.X11, notZeroLbl);
+		a.fmovXFromD(Arm64.X12, Arm64.D0);
+		a.cbnzX(Arm64.X12, boxFloatLbl); // -0.0 must box as Float!
+		a.bind(notZeroLbl);
+		a.addWImm(Arm64.X12, Arm64.X11, 128);
+		a.cmpWImm(Arm64.X12, 1152); // 1023 - (-128) + 1
+		a.bCond(Arm64.COND_CS, boxFloatLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
+		a.lslXImm(Arm64.X12, Arm64.X12, 4);
+		a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
+		a.addXImm(Arm64.X10, Arm64.X10, 8);
+
+		// Static small int: store with ZERO write barrier!
+		a.bind(storeNoWbLbl);
+		a.cmpWImm(Arm64.X14, 4);
+		a.bCond(Arm64.COND_CS, ovfNoWbLbl);
+		a.addXImm(Arm64.X12, Arm64.X9, offObjS0);
+		a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+		a.ret();
+		a.bind(ovfNoWbLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offObjSlots);
+		a.ldrX(Arm64.X12, Arm64.X12, 1); // slots.data
+		a.subXImm(Arm64.X13, Arm64.X14, 4);
+		a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X13);
+		a.ret();
+
+		// General float: box via hx_box_float(D0), reload obj from shadow stack (GC-safe!)
+		a.bind(boxFloatLbl);
+		var boxSlowLbl = a.newLabel();
+		emitBoxFloat(a, boxSlowLbl);
+		a.b(storeRefLbl);
+		a.bind(boxSlowLbl);
+		a.stpPre(Arm64.X29, Arm64.X30, -32);
+		a.stpOff(Arm64.X0, Arm64.X14, 16); // save objSlot and slot (integers only!)
+		a.ldrX(Arm64.X15, Arm64.X24, RT_HX_BOX_FLOAT);
+		a.blr(Arm64.X15);
+		a.movX(Arm64.X10, Arm64.X0);
+		a.ldpOff(Arm64.X1, Arm64.X14, 16);
+		a.ldpPost(Arm64.X29, Arm64.X30, 32);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X1); // reload obj from Slots.refs
+
+		// Store X10 into obj slot W14 with write-barrier check
+		a.bind(storeRefLbl);
+		a.cmpWImm(Arm64.X14, 4);
+		a.bCond(Arm64.COND_CS, ovfRefLbl);
+		a.addXImm(Arm64.X15, Arm64.X9, offObjS0);
+		a.addXShift(Arm64.X15, Arm64.X15, Arm64.X14, 3);
+		a.movX(Arm64.X13, Arm64.X9);
+		a.b(doWbCheckLbl);
+		a.bind(ovfRefLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X9, offObjSlots);
+		a.ldrX(Arm64.X13, Arm64.X13, 1); // slots.data is the GC container
+		a.subXImm(Arm64.X12, Arm64.X14, 4);
+		a.addXShift(Arm64.X15, Arm64.X13, Arm64.X12, 3);
+
+		a.bind(doWbCheckLbl);
+		a.ldrX(Arm64.X14, Arm64.X15, 0); // prev
+		a.strX(Arm64.X10, Arm64.X15, 0);
+		a.ldrX(Arm64.X11, Arm64.X24, RT_YOUNG_START);
+		a.ldrX(Arm64.X11, Arm64.X11, 0);
+		a.ldrX(Arm64.X12, Arm64.X24, RT_YOUNG_END);
+		a.ldrX(Arm64.X12, Arm64.X12, 0);
+		a.subX(Arm64.X12, Arm64.X12, Arm64.X11); // ysz
+		a.subX(Arm64.X9, Arm64.X10, Arm64.X11);
+		a.cmpX(Arm64.X9, Arm64.X12);
+		a.bCond(Arm64.COND_CS, retLbl); // val not young (incl. null)
+		a.subX(Arm64.X9, Arm64.X13, Arm64.X11);
+		a.cmpX(Arm64.X9, Arm64.X12);
+		a.bCond(Arm64.COND_CC, retLbl); // container is young
+		a.subX(Arm64.X9, Arm64.X14, Arm64.X11);
+		a.cmpX(Arm64.X9, Arm64.X12);
+		a.bCond(Arm64.COND_CC, retLbl); // prev already young -> slot already remembered!
+
+		a.bind(doWbLbl);
+		a.movX(Arm64.X0, Arm64.X13);
+		a.movX(Arm64.X1, Arm64.X15);
+		a.movX(Arm64.X2, Arm64.X10);
+		a.movzX(Arm64.X3, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_WRITE_BARRIER);
+		a.br(Arm64.X15); // tail call!
+
+		a.bind(retLbl);
+		a.ret();
+
+		// Slow path: tail-call sj_put_field(f, objSlot, valSlot, ci, pc)
+		a.bind(slowLbl);
+		a.movX(Arm64.X4, Arm64.X3);
+		a.movX(Arm64.X3, Arm64.X2);
+		a.movX(Arm64.X2, Arm64.X1);
+		a.movX(Arm64.X1, Arm64.X0);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_PUT_FIELD);
+		a.br(Arm64.X15);
+
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubGetArrayEl(X0 = objSlot, X1 = keySlot, X2 = dstSlot, X3 = pc) -> W0 (0 or -2)
+	static function emitStubGetArrayEl():Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel();
+		var itemsLbl = a.newLabel();
+		var strKeyLbl = a.newLabel();
+
+		// tags[objSlot] == 0; branch to string-keyed IC when tags[keySlot] == 0
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X0);
+		a.cbnzW(Arm64.X9, slowLbl);
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X9, strKeyLbl);
+
+		// X9 = obj, check non-null JsArray or JsTypedArray
+		var typedLbl = a.newLabel();
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0);
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.tbzX(Arm64.X10, 1, typedLbl); // not TF_JSARR -> check TF_TYPED
+
+		// Convert key to non-negative exact int32 in W11 (zero-extended in X11)
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcvtzsW(Arm64.X11, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X11);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.cmpWImm(Arm64.X11, 0);
+		a.bCond(Arm64.COND_LT, slowLbl);
+
+		// Check a.nums != null
+		a.ldrXByte(Arm64.X10, Arm64.X9, offArrNums);
+		a.cbzX(Arm64.X10, itemsLbl);
+		a.ldrW(Arm64.X12, Arm64.X10, 0); // nums.length
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X10, 1); // nums.data
+		a.ldrDIdx(Arm64.D0, Arm64.X10, Arm64.X11);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
+		a.movzX(Arm64.X12, 1);
+		a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X2);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		// a.nums == null -> a.items
+		a.bind(itemsLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X9, offArrItems);
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldrW(Arm64.X12, Arm64.X10, 0); // items.length
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X10, 1); // items.data
+		a.ldrXIdx(Arm64.X10, Arm64.X10, Arm64.X11); // el
+		// Check for hole (tindex == tHole)
+		var notNullEl = a.newLabel();
+		a.cbnzX(Arm64.X10, notNullEl);
+		a.strXIdx(Arm64.XZR, Arm64.X19, Arm64.X2);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X2);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+		a.bind(notNullEl);
+		a.ldurH(Arm64.X12, Arm64.X10, -8);
+		a.movImm32(Arm64.X13, tHole);
+		a.cmpW(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		emitStoreDynAndRet(a, Arm64.X10, Arm64.X2);
+
+		// TypedArray fast path (UINT32, INT32, FLOAT64, UINT8)
+		a.bind(typedLbl);
+		a.tbzX(Arm64.X10, 7, slowLbl); // TF_TYPED
+		// Exact non-negative int32 index in W11
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcvtzsW(Arm64.X11, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X11);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.cmpWImm(Arm64.X11, 0);
+		a.bCond(Arm64.COND_LT, slowLbl);
+		// Check count > 0 && idx < count
+		a.ldrWByte(Arm64.X12, Arm64.X9, offTaCount);
+		a.cmpWImm(Arm64.X12, 0);
+		a.bCond(Arm64.COND_LE, slowLbl);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		// X13 = ta.buffer.data.b (BytesData*), W14 = bytesLen
+		a.ldrXByte(Arm64.X13, Arm64.X9, offTaBuffer);
+		a.ldrXByte(Arm64.X13, Arm64.X13, offBufData);
+		a.cbzX(Arm64.X13, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X13, offBytesB);
+		a.subXImm(Arm64.X14, Arm64.X13, 4);
+		a.ldrW(Arm64.X14, Arm64.X14, 0);
+		a.ldrWByte(Arm64.X15, Arm64.X9, offTaOffset);
+		a.ldrWByte(Arm64.X10, Arm64.X9, offTaKind);
+		var taNotU32 = a.newLabel();
+		var taNotI32 = a.newLabel();
+		var taNotF64 = a.newLabel(), taNotF32 = a.newLabel(), taNotU16 = a.newLabel();
+		var taStoreNum = a.newLabel();
+		// UINT32 (6)
+		a.cmpWImm(Arm64.X10, TypedArrays.UINT32);
+		a.bCond(Arm64.COND_NE, taNotU32);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 2);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.ldrWIdx(Arm64.X12, Arm64.X13, Arm64.X11);
+		a.ucvtfW(Arm64.D0, Arm64.X12);
+		a.b(taStoreNum);
+		// INT32 (5)
+		a.bind(taNotU32);
+		a.cmpWImm(Arm64.X10, TypedArrays.INT32);
+		a.bCond(Arm64.COND_NE, taNotI32);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 2);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.ldrWIdx(Arm64.X12, Arm64.X13, Arm64.X11);
+		a.scvtfW(Arm64.D0, Arm64.X12);
+		a.b(taStoreNum);
+		// FLOAT64 (9)
+		a.bind(taNotI32);
+		a.cmpWImm(Arm64.X10, TypedArrays.FLOAT64);
+		a.bCond(Arm64.COND_NE, taNotF64);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 3);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.ldrDIdx(Arm64.D0, Arm64.X13, Arm64.X11);
+		a.b(taStoreNum);
+		// FLOAT32 (8)
+		a.bind(taNotF64);
+		a.cmpWImm(Arm64.X10, TypedArrays.FLOAT32);
+		a.bCond(Arm64.COND_NE, taNotF32);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 2);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.ldrSIdx(Arm64.D0, Arm64.X13, Arm64.X11);
+		a.fcvtDFromS(Arm64.D0, Arm64.D0);
+		a.b(taStoreNum);
+		// UINT16 (4)
+		a.bind(taNotF32);
+		a.cmpWImm(Arm64.X10, TypedArrays.UINT16);
+		a.bCond(Arm64.COND_NE, taNotU16);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 1);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.ldrhIdx(Arm64.X12, Arm64.X13, Arm64.X11);
+		a.ucvtfW(Arm64.D0, Arm64.X12);
+		a.b(taStoreNum);
+		// UINT8 (1)
+		a.bind(taNotU16);
+		a.cmpWImm(Arm64.X10, TypedArrays.UINT8);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.addX(Arm64.X10, Arm64.X15, Arm64.X12);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.ldrbIdx(Arm64.X12, Arm64.X13, Arm64.X11);
+		a.ucvtfW(Arm64.D0, Arm64.X12);
+		a.bind(taStoreNum);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
+		a.movzX(Arm64.X12, 1);
+		a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X2);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		// A string key's property: the object's own or one it inherits, as sj_get_array_el finds it (X9 = obj or above it, X10 = key)
+		var strLoopLbl = a.newLabel(), strNextLbl = a.newLabel();
+		a.bind(strKeyLbl);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0);
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.tbzX(Arm64.X10, 0, slowLbl); // TF_JSOBJ
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldurH(Arm64.X11, Arm64.X10, -8);
+		a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+		a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
+		a.bind(strLoopLbl);
+		a.ldrWByte(Arm64.X11, Arm64.X9, offObjBits);
+		a.tbnzX(Arm64.X11, proxyBit, slowLbl);
+		a.ldrWByte(Arm64.X7, Arm64.X9, offObjForm);
+		a.cmpWImm(Arm64.X7, Form.INDEXED);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.ldrXByte(Arm64.X15, Arm64.X9, offObjShape);
+		emitSlotOf(a, slowLbl);
+		a.tbnzX(Arm64.X14, 31, strNextLbl);
+		a.ldrXByte(Arm64.X11, Arm64.X15, offShapeAttrs);
+		a.ldrX(Arm64.X11, Arm64.X11, 1);
+		a.ldrWIdx(Arm64.X11, Arm64.X11, Arm64.X14);
+		a.tbnzX(Arm64.X11, 3, slowLbl); // Attr.ACCESSOR
+		a.tbnzX(Arm64.X11, 4, slowLbl); // Attr.PRIVATE
+		emitReadObjSlot(a, Arm64.X9, Arm64.X14);
+		emitStoreDynAndRet(a, Arm64.X10, Arm64.X2);
+
+		// (not its own: an ordinary object's is its prototype's)
+		a.bind(strNextLbl);
+		a.cbnzW(Arm64.X7, slowLbl);
+		a.ldrXByte(Arm64.X11, Arm64.X15, offShapeLayout);
+		a.cbnzX(Arm64.X11, slowLbl);
+		a.ldrXByte(Arm64.X9, Arm64.X9, offObjProto);
+		a.cbnzX(Arm64.X9, strLoopLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X2);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X2);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		// Slow path: tail-call sj_get_array_el(f, objSlot, keySlot, dstSlot, pc)
+		a.bind(slowLbl);
+		a.movX(Arm64.X4, Arm64.X3);
+		a.movX(Arm64.X3, Arm64.X2);
+		a.movX(Arm64.X2, Arm64.X1);
+		a.movX(Arm64.X1, Arm64.X0);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_GET_ARRAY_EL);
+		a.br(Arm64.X15);
+
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubPutArrayEl(X0 = objSlot, X1 = keySlot, X2 = valSlot, X3 = pc)
+	// Fast path: in-bounds JsArray.nums write (zero GC barrier), JsArray.items write,
+	// TypedArray writes, AND string-keyed JsObject existing-slot writes via Shape.lookup*!
+	static function emitStubPutArrayEl():Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel();
+		var itemsLbl = a.newLabel();
+		var itemsNotHoleLbl = a.newLabel();
+		var itemsNumLbl = a.newLabel();
+		var strKeyPutLbl = a.newLabel();
+		var doWbCheckLbl = a.newLabel();
+		var doWbLbl = a.newLabel();
+		var retLbl = a.newLabel();
+
+		// tags[objSlot] == 0; branch to string-keyed IC when tags[keySlot] == 0
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X0);
+		a.cbnzW(Arm64.X9, slowLbl);
+		a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X9, strKeyPutLbl);
+
+		// Check non-null JsArray (or JsTypedArray)
+		var typedPutLbl = a.newLabel();
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0);
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.tbzX(Arm64.X10, 1, typedPutLbl);
+		a.ldrWByte(Arm64.X10, Arm64.X9, offObjBits);
+		a.tbnzX(Arm64.X10, 0, slowLbl); // NOT_EXTENSIBLE
+		a.ldrXByte(Arm64.X10, Arm64.X9, offObjShape);
+		a.ldrWByte(Arm64.X10, Arm64.X10, offShapeId);
+		a.movImm32(Arm64.X11, arrayShapeId);
+		a.cmpW(Arm64.X10, Arm64.X11);
+		a.bCond(Arm64.COND_NE, slowLbl);
+
+		// Exact non-negative int32 index in W11
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcvtzsW(Arm64.X11, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X11);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.cmpWImm(Arm64.X11, 0);
+		a.bCond(Arm64.COND_LT, slowLbl);
+
+		// Branch: a.nums != null vs a.items
+		a.ldrXByte(Arm64.X10, Arm64.X9, offArrNums);
+		a.cbzX(Arm64.X10, itemsLbl);
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X2);
+		a.cbzW(Arm64.X12, slowLbl); // non-num into nums array -> convert in slow helper
+		a.ldrW(Arm64.X12, Arm64.X10, 0);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X10, 1); // nums.data
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
+		a.strDIdx(Arm64.D0, Arm64.X10, Arm64.X11);
+		a.ret();
+
+		// a.items fast path
+		a.bind(itemsLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X9, offArrItems);
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldrW(Arm64.X12, Arm64.X10, 0); // items.length
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		a.ldrX(Arm64.X13, Arm64.X10, 1); // X13 = items.data (GC container)
+		a.ldrXIdx(Arm64.X12, Arm64.X13, Arm64.X11); // existing el
+		a.cbzX(Arm64.X12, itemsNotHoleLbl);
+		a.ldurH(Arm64.X14, Arm64.X12, -8);
+		a.movImm32(Arm64.X15, tHole);
+		a.cmpW(Arm64.X14, Arm64.X15);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+
+		a.bind(itemsNotHoleLbl);
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X2);
+		a.cbnzW(Arm64.X12, itemsNumLbl);
+		// Ref value into a.items[idx]
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X2);
+		var arrNotNullVal = a.newLabel();
+		a.cbzX(Arm64.X10, arrNotNullVal);
+		a.ldurH(Arm64.X12, Arm64.X10, -8);
+		a.movImm32(Arm64.X14, tStrRope);
+		a.cmpW(Arm64.X12, Arm64.X14);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.bind(arrNotNullVal);
+		a.addXShift(Arm64.X15, Arm64.X13, Arm64.X11, 3);
+		a.bind(doWbCheckLbl);
+		a.ldrX(Arm64.X14, Arm64.X15, 0); // prev
+		a.strX(Arm64.X10, Arm64.X15, 0);
+		a.ldrX(Arm64.X11, Arm64.X24, RT_YOUNG_START);
+		a.ldrX(Arm64.X11, Arm64.X11, 0);
+		a.ldrX(Arm64.X12, Arm64.X24, RT_YOUNG_END);
+		a.ldrX(Arm64.X12, Arm64.X12, 0);
+		a.subX(Arm64.X12, Arm64.X12, Arm64.X11); // ysz
+		a.subX(Arm64.X9, Arm64.X10, Arm64.X11);
+		a.cmpX(Arm64.X9, Arm64.X12);
+		a.bCond(Arm64.COND_CS, retLbl); // val not young (incl. null)
+		a.subX(Arm64.X9, Arm64.X13, Arm64.X11);
+		a.cmpX(Arm64.X9, Arm64.X12);
+		a.bCond(Arm64.COND_CC, retLbl); // container is young
+		a.subX(Arm64.X9, Arm64.X14, Arm64.X11);
+		a.cmpX(Arm64.X9, Arm64.X12);
+		a.bCond(Arm64.COND_CC, retLbl); // prev already young -> slot already remembered!
+
+		a.bind(doWbLbl);
+		a.movX(Arm64.X0, Arm64.X13);
+		a.movX(Arm64.X1, Arm64.X15);
+		a.movX(Arm64.X2, Arm64.X10);
+		a.movzX(Arm64.X3, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_WRITE_BARRIER);
+		a.br(Arm64.X15);
+
+		// Small-int number into a.items[idx] (zero barrier!)
+		var elBoxLbl = a.newLabel();
+		a.bind(itemsNumLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
+		a.fcvtzsW(Arm64.X12, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X12);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, elBoxLbl);
+		var arrNotZeroLbl = a.newLabel();
+		a.cbnzW(Arm64.X12, arrNotZeroLbl);
+		a.fmovXFromD(Arm64.X14, Arm64.D0);
+		a.cbnzX(Arm64.X14, elBoxLbl);
+		a.bind(arrNotZeroLbl);
+		a.addWImm(Arm64.X14, Arm64.X12, 128);
+		a.cmpWImm(Arm64.X14, 1152);
+		a.bCond(Arm64.COND_CS, elBoxLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
+		a.lslXImm(Arm64.X14, Arm64.X14, 4);
+		a.addX(Arm64.X10, Arm64.X10, Arm64.X14);
+		a.addXImm(Arm64.X10, Arm64.X10, 8);
+		a.strXIdx(Arm64.X10, Arm64.X13, Arm64.X11);
+		a.bind(retLbl);
+		a.ret();
+		a.bind(elBoxLbl);
+		emitBoxFloat(a, slowLbl);
+		a.addXShift(Arm64.X15, Arm64.X13, Arm64.X11, 3);
+		a.b(doWbCheckLbl);
+
+		// TypedArray numeric write fast path (UINT32 / INT32 / FLOAT64)
+		a.bind(typedPutLbl);
+		a.tbzX(Arm64.X10, 7, slowLbl); // TF_TYPED
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X2);
+		a.cbzW(Arm64.X12, slowLbl); // require numeric val
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.fcvtzsW(Arm64.X11, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X11);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.cmpWImm(Arm64.X11, 0);
+		a.bCond(Arm64.COND_LT, slowLbl);
+		a.ldrWByte(Arm64.X12, Arm64.X9, offTaCount);
+		a.cmpWImm(Arm64.X12, 0);
+		a.bCond(Arm64.COND_LE, slowLbl);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X9, offTaBuffer);
+		a.ldrXByte(Arm64.X13, Arm64.X13, offBufData);
+		a.cbzX(Arm64.X13, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X13, offBytesB);
+		a.subXImm(Arm64.X14, Arm64.X13, 4);
+		a.ldrW(Arm64.X14, Arm64.X14, 0);
+		a.ldrWByte(Arm64.X15, Arm64.X9, offTaOffset);
+		a.ldrWByte(Arm64.X10, Arm64.X9, offTaKind);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
+		var tpF64Lbl = a.newLabel(), tpF32Lbl = a.newLabel();
+		var tpIntLbl = a.newLabel();
+		a.cmpWImm(Arm64.X10, TypedArrays.UINT32);
+		a.bCond(Arm64.COND_EQ, tpIntLbl);
+		a.cmpWImm(Arm64.X10, TypedArrays.INT32);
+		a.bCond(Arm64.COND_NE, tpF64Lbl);
+		a.bind(tpIntLbl);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 2);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.fcvtzsX(Arm64.X12, Arm64.D0);
+		a.asrXImm(Arm64.X14, Arm64.X12, 52);
+		a.addXImm(Arm64.X14, Arm64.X14, 1);
+		a.cmpXImm(Arm64.X14, 1);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.strWIdx(Arm64.X12, Arm64.X13, Arm64.X11);
+		a.ret();
+		a.bind(tpF64Lbl);
+		a.cmpWImm(Arm64.X10, TypedArrays.FLOAT64);
+		a.bCond(Arm64.COND_NE, tpF32Lbl);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 3);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.strDIdx(Arm64.D0, Arm64.X13, Arm64.X11);
+		a.ret();
+		a.bind(tpF32Lbl);
+		a.cmpWImm(Arm64.X10, TypedArrays.FLOAT32);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 2);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
+		a.fcvtSFromD(Arm64.D0, Arm64.D0);
+		a.strSIdx(Arm64.D0, Arm64.X13, Arm64.X11);
+		a.ret();
+
+		// String-keyed plain JsObject existing writable slot write via Shape.lookupMeta/lookupKeys!
+		var strPutNumLbl = a.newLabel(), strPutOvfRefLbl = a.newLabel();
+		var strPutNotZeroLbl = a.newLabel(), strPutOvfNoWbLbl = a.newLabel(), strPutNotNullLbl = a.newLabel();
+		a.bind(strKeyPutLbl);
+		a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X0); // X9 = obj
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X10, Arm64.X9, -8);
+		a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+		a.tbzX(Arm64.X10, 0, slowLbl); // TF_JSOBJ
+		a.ldrWByte(Arm64.X10, Arm64.X9, offObjForm);
+		a.cbnzW(Arm64.X10, slowLbl); // Form.PLAIN == 0
+		a.ldrWByte(Arm64.X10, Arm64.X9, offObjBits);
+		a.movImm32(Arm64.X11, JsObject.PROXY | JsObject.LOCKED);
+		a.andW(Arm64.X10, Arm64.X10, Arm64.X11);
+		a.cbnzW(Arm64.X10, slowLbl);
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X1); // X10 = key
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldurH(Arm64.X11, Arm64.X10, -8);
+		a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+		a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
+		a.ldrXByte(Arm64.X15, Arm64.X9, offObjShape); // X15 = shape
+		emitSlotOf(a, slowLbl);
+		a.tbnzX(Arm64.X14, 31, slowLbl); // absent -> add in slowLbl
+		// Verify writable data property (not READONLY | ACCESSOR | FROZEN | PRIVATE)
+		a.ldrXByte(Arm64.X11, Arm64.X15, offShapeAttrs);
+		a.ldrX(Arm64.X11, Arm64.X11, 1);
+		a.ldrWIdx(Arm64.X11, Arm64.X11, Arm64.X14);
+		a.movImm32(Arm64.X12, Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN | Attr.PRIVATE);
+		a.andW(Arm64.X11, Arm64.X11, Arm64.X12);
+		a.cbnzW(Arm64.X11, slowLbl);
+		// Dispatch on tags[valSlot] (X2)
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X2);
+		a.cbnzW(Arm64.X10, strPutNumLbl);
+		// Ref value -> guard StrRope
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X2);
+		a.cbzX(Arm64.X10, strPutNotNullLbl);
+		a.ldurH(Arm64.X11, Arm64.X10, -8);
+		a.movImm32(Arm64.X12, tStrRope);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.bind(strPutNotNullLbl);
+		a.cmpWImm(Arm64.X14, 4);
+		a.bCond(Arm64.COND_CS, strPutOvfRefLbl);
+		a.addXImm(Arm64.X15, Arm64.X9, offObjS0);
+		a.addXShift(Arm64.X15, Arm64.X15, Arm64.X14, 3);
+		a.movX(Arm64.X13, Arm64.X9);
+		a.b(doWbCheckLbl);
+		a.bind(strPutOvfRefLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X9, offObjSlots);
+		a.ldrX(Arm64.X13, Arm64.X13, 1);
+		a.subXImm(Arm64.X12, Arm64.X14, 4);
+		a.addXShift(Arm64.X15, Arm64.X13, Arm64.X12, 3);
+		a.b(doWbCheckLbl);
+		// Small-int number into obj slot (zero barrier!)
+		a.bind(strPutNumLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
+		a.fcvtzsW(Arm64.X11, Arm64.D0);
+		a.scvtfW(Arm64.D1, Arm64.X11);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.cbnzW(Arm64.X11, strPutNotZeroLbl);
+		a.fmovXFromD(Arm64.X12, Arm64.D0);
+		a.cbnzX(Arm64.X12, slowLbl);
+		a.bind(strPutNotZeroLbl);
+		a.addWImm(Arm64.X12, Arm64.X11, 128);
+		a.cmpWImm(Arm64.X12, 1152);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
+		a.lslXImm(Arm64.X12, Arm64.X12, 4);
+		a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
+		a.addXImm(Arm64.X10, Arm64.X10, 8);
+		a.cmpWImm(Arm64.X14, 4);
+		a.bCond(Arm64.COND_CS, strPutOvfNoWbLbl);
+		a.addXImm(Arm64.X12, Arm64.X9, offObjS0);
+		a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+		a.ret();
+		a.bind(strPutOvfNoWbLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offObjSlots);
+		a.ldrX(Arm64.X12, Arm64.X12, 1);
+		a.subXImm(Arm64.X13, Arm64.X14, 4);
+		a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X13);
+		a.ret();
+
+		// Slow path: tail-call sj_put_array_el(f, objSlot, keySlot, valSlot, pc)
+		a.bind(slowLbl);
+		a.movX(Arm64.X4, Arm64.X3);
+		a.movX(Arm64.X3, Arm64.X2);
+		a.movX(Arm64.X2, Arm64.X1);
+		a.movX(Arm64.X1, Arm64.X0);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_PUT_ARRAY_EL);
+		a.br(Arm64.X15);
+
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubGetVar(X0 = op, X1 = ci, X2 = dstSlot, X3 = pc)
+	// Fast path for Op.get_var / Op.get_var_undef: GlobalCache hit on lex Ref or globalObject slot.
+	static function emitStubGetVar():Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel();
+		var checkGlobLbl = a.newLabel();
+		var lexRefLbl = a.newLabel();
+
+		// X9 = b.consts[ci] (GlobalCache*)
+		a.ldrX(Arm64.X9, Arm64.X23, 1);
+		a.ldrXIdx(Arm64.X9, Arm64.X9, Arm64.X1);
+
+		// Check gc.epoch == Run.lexEpoch
+		a.ldrWByte(Arm64.X10, Arm64.X9, offGcEpoch);
+		a.ldrX(Arm64.X11, Arm64.X24, RT_RUN_LEX_EPOCH);
+		a.ldrW(Arm64.X11, Arm64.X11, 0);
+		a.cmpW(Arm64.X10, Arm64.X11);
+		a.bCond(Arm64.COND_NE, slowLbl);
+
+		// Check gc.lex != null
+		a.ldrXByte(Arm64.X10, Arm64.X9, offGcLex);
+		a.cbzX(Arm64.X10, checkGlobLbl);
+		a.ldrb(Arm64.X11, Arm64.X10, offRefIsNum);
+		a.cbzW(Arm64.X11, lexRefLbl);
+		a.ldrDByte(Arm64.D0, Arm64.X10, offRefN);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
+		a.strbIdx(Arm64.X11, Arm64.X21, Arm64.X2);
+		a.ret();
+		a.bind(lexRefLbl);
+		a.ldrXByte(Arm64.X11, Arm64.X10, offRefV);
+		a.ldrX(Arm64.X12, Arm64.X26, 1); // UNINIT
+		a.cmpX(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_EQ, slowLbl);
+		a.strXIdx(Arm64.X11, Arm64.X19, Arm64.X2);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X2);
+		a.ret();
+
+		// Global object property cache hit: g.shape == gc.shape && shape.version == gc.version
+		a.bind(checkGlobLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 2); // globalObject
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldrXByte(Arm64.X11, Arm64.X10, offObjShape);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offGcShape);
+		a.cmpX(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrWByte(Arm64.X12, Arm64.X11, offShapeVersion);
+		a.ldrWByte(Arm64.X13, Arm64.X9, offGcVersion);
+		a.cmpW(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrWByte(Arm64.X14, Arm64.X9, offGcSlot);
+		emitReadObjSlot(a, Arm64.X10, Arm64.X14);
+		emitStoreDynAndRet(a, Arm64.X10, Arm64.X2);
+
+		// Slow path: tail-call sj_var_op(f, op, ci, dstSlot, pc)
+		a.bind(slowLbl);
+		a.movX(Arm64.X4, Arm64.X3);
+		a.movX(Arm64.X3, Arm64.X2);
+		a.movX(Arm64.X2, Arm64.X1);
+		a.movX(Arm64.X1, Arm64.X0);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_VAR_OP);
+		a.br(Arm64.X15);
+
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// Direct native ARM64 JIT-to-JIT call stub!
+	// stubCall / stubCallMethod(X0 = argc, X1 = argStartSlot, X2 = pc).
+	// Executes another SlotsJit-compiled function directly in-place on Slots with ZERO Haxe roundtrip!
+	// Emits: Run.runFast's that only compute (W11 its number, not IS_ARRAY), W0 arguments from X1 on, the value put at X17.
+	static function emitPure(a:Arm64, slowLbl:Int, boolLbl:Int, falseLbl:Int):Void {
+		var oneLbl = a.newLabel(), isLbl = a.newLabel(), refsLbl = a.newLabel(), numLbl = a.newLabel(), trueLbl = a.newLabel();
+		inline function on(id:Int, go:Void->Void):Void {
+			var next = a.newLabel();
+			a.cmpWImm(Arm64.X11, id);
+			a.bCond(Arm64.COND_NE, next);
+			go();
+			a.bind(next);
+		}
+		a.cmpWImm(Arm64.X11, Run.SQRT);
+		a.bCond(Arm64.COND_CS, oneLbl);
+		a.cmpWImm(Arm64.X0, 2);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.addXImm(Arm64.X9, Arm64.X1, 1);
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X1);
+		a.ldrbIdx(Arm64.X13, Arm64.X21, Arm64.X9);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
+		a.cmpWImm(Arm64.X11, Run.IS);
+		a.bCond(Arm64.COND_EQ, isLbl);
+		a.andW(Arm64.X12, Arm64.X12, Arm64.X13);
+		a.cbzW(Arm64.X12, slowLbl);
+		on(Run.MAX, () -> {
+			a.fmax(Arm64.D0, Arm64.D0, Arm64.D1);
+			a.b(numLbl);
+		});
+		on(Run.MIN, () -> {
+			a.fmin(Arm64.D0, Arm64.D0, Arm64.D1);
+			a.b(numLbl);
+		});
+		a.b(slowLbl);
+
+		// Object.is
+		a.bind(isLbl);
+		a.cmpW(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, falseLbl);
+		a.cbzW(Arm64.X12, refsLbl);
+		a.fmovXFromD(Arm64.X12, Arm64.D0);
+		a.fmovXFromD(Arm64.X13, Arm64.D1);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_EQ, trueLbl);
+		a.fcmp(Arm64.D0, Arm64.D0);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.fcmp(Arm64.D1, Arm64.D1);
+		a.bCond(Arm64.COND_EQ, falseLbl);
+		a.bind(trueLbl);
+		a.movzX(Arm64.X13, 1);
+		a.b(boolLbl);
+		a.bind(refsLbl);
+		a.ldrXIdx(Arm64.X12, Arm64.X19, Arm64.X1);
+		a.ldrXIdx(Arm64.X13, Arm64.X19, Arm64.X9);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_EQ, trueLbl);
+		a.cbzX(Arm64.X12, falseLbl);
+		a.cbzX(Arm64.X13, falseLbl);
+		a.ldurH(Arm64.X12, Arm64.X12, -8);
+		a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X12);
+		a.ldurH(Arm64.X13, Arm64.X13, -8);
+		a.ldrbIdx(Arm64.X13, Arm64.X25, Arm64.X13);
+		a.orrW(Arm64.X12, Arm64.X12, Arm64.X13);
+		a.tbnzX(Arm64.X12, 0, falseLbl); // TF_JSOBJ
+		a.tbnzX(Arm64.X12, 6, falseLbl); // TF_BOXBOOL
+		a.b(slowLbl);
+
+		a.bind(oneLbl);
+		a.cmpWImm(Arm64.X0, 1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X1);
+		a.cbzW(Arm64.X12, slowLbl);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		on(Run.IS_NAN, () -> {
+			a.fcmp(Arm64.D0, Arm64.D0);
+			a.csetW(Arm64.X13, Arm64.COND_NE);
+			a.b(boolLbl);
+		});
+		on(Run.IS_FINITE, () -> {
+			a.fsub(Arm64.D1, Arm64.D0, Arm64.D0);
+			a.fcmpZero(Arm64.D1);
+			a.csetW(Arm64.X13, Arm64.COND_EQ);
+			a.b(boolLbl);
+		});
+		on(Run.SQRT, () -> {
+			a.fsqrt(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		on(Run.ABS, () -> {
+			a.fabs(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		on(Run.FLOOR, () -> {
+			a.frintm(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		on(Run.CEIL, () -> {
+			a.frintp(Arm64.D0, Arm64.D0);
+			a.b(numLbl);
+		});
+		a.cmpWImm(Arm64.X11, Run.ROUND);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		// (a negative one's may be -0: Numbers.round)
+		a.fmovXFromD(Arm64.X12, Arm64.D0);
+		a.tbnzX(Arm64.X12, 63, slowLbl);
+		a.frinta(Arm64.D0, Arm64.D0);
+		a.bind(numLbl);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X17);
+		a.movzX(Arm64.X12, 1);
+		a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+		a.ret();
+	}
+
+	static function emitStubCall(isMethod:Bool):Ptr {
+		var a = new Arm64();
+		var slowLbl = a.newLabel();
+		var haveSelfLbl = a.newLabel();
+
+		// X17 = dstSlot (origArgStart - (isMethod ? 2 : 1)); preserved across fast checks and saved at [SP,#56]
+		a.subXImm(Arm64.X17, Arm64.X1, isMethod ? 2 : 1);
+
+		// 1. Check fn = refs[argStartSlot - 1] is a non-proxy JsFunction
+		a.subXImm(Arm64.X9, Arm64.X1, 1);
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X9);
+		a.cbnzW(Arm64.X10, slowLbl);
+		a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X9); // X10 = jfn
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldurH(Arm64.X11, Arm64.X10, -8);
+		a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+		a.tbzX(Arm64.X11, 2, slowLbl); // TF_JSFN
+		a.ldrWByte(Arm64.X11, Arm64.X10, offObjBits);
+		a.tbnzX(Arm64.X11, proxyBit, slowLbl);
+
+		// 2. X11 = cc = jfn.code (non-null -> interpreted), same realm as caller (works in main realm AND iframes!)
+		var nativeLbl = a.newLabel();
+		a.ldrXByte(Arm64.X11, Arm64.X10, offFnCode);
+		a.cbzX(Arm64.X11, nativeLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X11, offClosureRealm);
+		a.ldrX(Arm64.X13, Arm64.X26, 4); // currentRealm from sharedMeta
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+
+		// 3. X12 = cb = cc.code, check cb.jitState == 5, X14 = comp.info (off-heap!)
+		a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode);
+		a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
+		a.cmpWImm(Arm64.X13, 5);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
+		a.cbzX(Arm64.X13, slowLbl);
+		a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo); // X14 = off-heap info
+		a.ldrW(Arm64.X15, Arm64.X14, 7); // flags at +28
+		a.tbnzX(Arm64.X15, 0, slowLbl);  // needArgs != 0 -> slow
+		a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor != 0 -> slow (must throw without new)
+
+		// 4. Compute cself in X4
+		if (!isMethod) {
+			var useUndefLbl = a.newLabel();
+			a.tbnzX(Arm64.X15, 1, useUndefLbl); // strict || isArrow -> undef
+			a.ldrX(Arm64.X4, Arm64.X26, 2);     // globalObject
+			a.cbzX(Arm64.X4, slowLbl);
+			a.b(haveSelfLbl);
+			a.bind(useUndefLbl);
+			a.ldrX(Arm64.X4, Arm64.X26, 0);     // undef
+		} else {
+			var useGlobalLbl = a.newLabel();
+			a.subXImm(Arm64.X6, Arm64.X1, 2);   // selfSlot = argStartSlot - 2
+			a.ldrbIdx(Arm64.X7, Arm64.X21, Arm64.X6);
+			a.cbnzW(Arm64.X7, slowLbl);         // numeric `this` -> slow
+			a.ldrXIdx(Arm64.X4, Arm64.X19, Arm64.X6);
+			a.tbnzX(Arm64.X15, 1, haveSelfLbl); // strict || isArrow -> pass ref as-is
+			a.cbzX(Arm64.X4, useGlobalLbl);     // null -> global
+			a.ldrX(Arm64.X7, Arm64.X26, 0);     // undef
+			a.cmpX(Arm64.X4, Arm64.X7);
+			a.bCond(Arm64.COND_EQ, useGlobalLbl);
+			a.ldurH(Arm64.X7, Arm64.X4, -8);
+			a.ldrbIdx(Arm64.X7, Arm64.X25, Arm64.X7);
+			a.tbzX(Arm64.X7, 0, slowLbl);       // primitive ref (String/Bool/etc.) -> slow Lib.toObject
+			a.b(haveSelfLbl);
+			a.bind(useGlobalLbl);
+			a.ldrX(Arm64.X4, Arm64.X26, 2);     // globalObject
+			a.cbzX(Arm64.X4, slowLbl);
+		}
+		a.bind(haveSelfLbl);
+
+		// 5. Check meta slab room (X5 = X23 + 32 < X26)
+		a.addXImm(Arm64.X5, Arm64.X23, 32);
+		a.cmpX(Arm64.X5, Arm64.X26);
+		a.bCond(Arm64.COND_CS, slowLbl);
+
+		// 6. Check Slots.end room: newTop = callerF.base + argStartSlot + frameSize <= Slots.end
+		a.ldrX(Arm64.X6, Arm64.X23, 0); // X6 = callerF
+		a.ldrWByte(Arm64.X13, Arm64.X6, offFrameBase);
+		a.addW(Arm64.X7, Arm64.X13, Arm64.X1); // W7 = cbase
+		a.ldrW(Arm64.X3, Arm64.X14, 6);        // frameSize at +24
+		a.addW(Arm64.X3, Arm64.X7, Arm64.X3);  // W3 = newTop
+		a.ldrX(Arm64.X9, Arm64.X24, RT_SLOTS_END);
+		a.ldrW(Arm64.X9, Arm64.X9, 0);
+		a.cmpW(Arm64.X3, Arm64.X9);
+		a.bCond(Arm64.COND_HI, slowLbl);
+
+		// 7. Check Run.depth < FAST_FRAMES && frames[depth] != null
+		a.ldrX(Arm64.X9, Arm64.X24, RT_RUN_DEPTH);
+		a.ldrW(Arm64.X9, Arm64.X9, 0); // W9 = oldDepth = d
+		a.cmpWImm(Arm64.X9, FAST_FRAMES);
+		a.bCond(Arm64.COND_CS, slowLbl);
+		a.ldrX(Arm64.X8, Arm64.X26, 3); // Run.frames
+		a.ldrXIdx(Arm64.X8, Arm64.X8, Arm64.X9); // X8 = nf
+		a.cbzX(Arm64.X8, slowLbl);
+
+		// ---- Point of no return: commit frame & call fastEntry! ----
+		// (callerF.pc and sp as the interpreter has them at a call: a callee that catches goes on in it, and returns there)
+		a.strWByte(Arm64.X2, Arm64.X6, offFramePc);
+		a.addW(Arm64.X13, Arm64.X13, Arm64.X17); // callerF.base + dstSlot
+		a.strWByte(Arm64.X13, Arm64.X6, offFrameSp);
+
+		// Save caller registers + state on ARM64 stack (ZERO GC pointers!)
+		a.stpPre(Arm64.X29, Arm64.X30, -80);
+		a.stpOff(Arm64.X19, Arm64.X20, 16);
+		a.stpOff(Arm64.X21, Arm64.X22, 32);
+		a.stpOff(Arm64.X23, Arm64.X17, 48); // [SP,#48] = caller X23, [SP,#56] = dstSlot
+
+		// Read oldTop, prevActive; save oldTop/oldDepth/prevActive; update Run.top/depth/highDepth/activeDepth
+		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_TOP);
+		a.ldrW(Arm64.X13, Arm64.X15, 0); // W13 = oldTop
+		a.strW(Arm64.X3, Arm64.X15, 0);  // Run.top = newTop
+		a.strW(Arm64.X13, Arm64.SP, 16); // [SP,#64] = oldTop
+		a.strW(Arm64.X9, Arm64.SP, 17);  // [SP,#68] = oldDepth
+
+		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_ACTIVE_DEPTH);
+		a.ldrW(Arm64.X16, Arm64.X15, 0); // W16 = prevActive
+		a.strW(Arm64.X16, Arm64.SP, 18); // [SP,#72] = prevActive
+		a.strW(Arm64.X9, Arm64.X15, 0);  // Run.activeDepth = oldDepth (nf.depth)
+
+		a.addWImm(Arm64.X16, Arm64.X9, 1); // W16 = oldDepth + 1
+		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_DEPTH);
+		a.strW(Arm64.X16, Arm64.X15, 0);   // Run.depth = oldDepth + 1
+
+		// Populate nf non-GC fields (W13 = oldTop, W7 = cbase, X8 = nf, X6 = callerF, X14 = info)
+		a.strWByte(Arm64.XZR, Arm64.X8, offFramePc);
+		a.strWByte(Arm64.X7, Arm64.X8, offFrameBase);
+		a.strWByte(Arm64.X13, Arm64.X8, offFrameSavedTop);
+		a.ldrW(Arm64.X15, Arm64.X14, 5); // localCount at +20
+		a.addW(Arm64.X13, Arm64.X7, Arm64.X15);
+		a.strWByte(Arm64.X13, Arm64.X8, offFrameStackBase);
+		a.strWByte(Arm64.X13, Arm64.X8, offFrameSp);
+		a.ldrXByte(Arm64.X13, Arm64.X6, offFrameS);
+		a.strXByte(Arm64.X13, Arm64.X8, offFrameS);
+		a.ldrX(Arm64.X13, Arm64.X26, 0); // undef (static old -> no barrier!)
+		a.strXByte(Arm64.X13, Arm64.X8, offFrameNewTarget);
+		a.strXByte(Arm64.XZR, Arm64.X8, offFrameArgs);
+
+		// Populate calleeMeta (X5) — ONLY 4 slots [nf, cb.consts, cc.refs, cself]!
+		a.strX(Arm64.X8, Arm64.X5, 0);  // nf
+		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeConsts);
+		a.strX(Arm64.X13, Arm64.X5, 1); // cb.consts
+		a.ldrXByte(Arm64.X13, Arm64.X11, offClosureRefs);
+		a.strX(Arm64.X13, Arm64.X5, 2); // cc.refs
+		a.strX(Arm64.X4, Arm64.X5, 3);  // cself
+
+		// Shift X19..X23 to callee's view (X1 = argStartSlot)
+		a.addXShift(Arm64.X19, Arm64.X19, Arm64.X1, 3);
+		a.addXShift(Arm64.X20, Arm64.X20, Arm64.X1, 3);
+		a.addX(Arm64.X21, Arm64.X21, Arm64.X1);
+		a.ldrX(Arm64.X22, Arm64.X14, 1); // info.numConsts
+		a.movX(Arm64.X23, Arm64.X5);     // calleeMeta
+
+		// Initialize missing locals [min(argc, argCount) .. localCount) to undef
+		// (W0 = argc, W15 = localCount)
+		a.ldrW(Arm64.X13, Arm64.X14, 4); // argCount at +16
+		var haveGivenLbl = a.newLabel();
+		a.cmpW(Arm64.X0, Arm64.X13);
+		a.bCond(Arm64.COND_GE, haveGivenLbl);
+		a.movW(Arm64.X13, Arm64.X0);
+		a.bind(haveGivenLbl);
+		var doneInitLbl = a.newLabel();
+		a.cmpW(Arm64.X13, Arm64.X15);
+		a.bCond(Arm64.COND_CS, doneInitLbl);
+		a.ldrX(Arm64.X7, Arm64.X26, 0); // undef
+		var initLoopLbl = a.newLabel();
+		a.bind(initLoopLbl);
+		a.strXIdx(Arm64.X7, Arm64.X19, Arm64.X13);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X13);
+		a.addXImm(Arm64.X13, Arm64.X13, 1);
+		a.cmpW(Arm64.X13, Arm64.X15);
+		a.bCond(Arm64.COND_CC, initLoopLbl);
+		a.bind(doneInitLbl);
+
+		// Update nf.fn, nf.c, nf.self, nf.caller: skip barrier when val is old OR prev was already young!
+		a.ldrX(Arm64.X3, Arm64.X24, RT_YOUNG_START);
+		a.ldrX(Arm64.X3, Arm64.X3, 0);
+		a.ldrX(Arm64.X7, Arm64.X24, RT_YOUNG_END);
+		a.ldrX(Arm64.X7, Arm64.X7, 0);
+		a.subX(Arm64.X7, Arm64.X7, Arm64.X3); // X7 = youngSize
+		inline function setFrameField(off:Int, valReg:Int):Void {
+			var skipLbl = a.newLabel(), storeLbl = a.newLabel();
+			a.ldrXByte(Arm64.X16, Arm64.X8, off); // prev
+			a.cmpX(Arm64.X16, valReg);
+			a.bCond(Arm64.COND_EQ, skipLbl);
+			a.subX(Arm64.X15, valReg, Arm64.X3);
+			a.cmpX(Arm64.X15, Arm64.X7);
+			a.bCond(Arm64.COND_CS, storeLbl); // val not young -> plain store
+			a.subX(Arm64.X15, Arm64.X16, Arm64.X3);
+			a.cmpX(Arm64.X15, Arm64.X7);
+			a.bCond(Arm64.COND_CC, storeLbl); // prev already young -> slot already remembered!
+			a.movX(Arm64.X0, Arm64.X8);
+			a.movImm32(Arm64.X1, off);
+			a.movX(Arm64.X2, valReg);
+			a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_SET_REF_WB);
+			a.blr(Arm64.X15);
+			a.b(skipLbl);
+			a.bind(storeLbl);
+			a.strXByte(valReg, Arm64.X8, off);
+			a.bind(skipLbl);
+		}
+		setFrameField(offFrameFn, Arm64.X10);
+		setFrameField(offFrameC, Arm64.X11);
+		setFrameField(offFrameSelf, Arm64.X4);
+		setFrameField(offFrameCaller, Arm64.X6);
+
+		// Direct native call to callee's fastEntry!
+		a.ldrX(Arm64.X15, Arm64.X14, 0);
+		a.blr(Arm64.X15);
+
+		// Copy return value into caller's dstSlot and restore caller registers + Run state
+		var retUndefLbl = a.newLabel();
+		var retRefLbl = a.newLabel();
+		var finishLbl = a.newLabel();
+
+		a.ldrX(Arm64.X1, Arm64.SP, 7); // dstSlot at [SP, #56]
+
+		a.cmpWImm(Arm64.X0, 1);
+		a.bCond(Arm64.COND_EQ, retUndefLbl);
+
+		a.lsrWImm(Arm64.X9, Arm64.X0, 2); // retRel
+		a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X9);
+		a.cbzW(Arm64.X10, retRefLbl);
+		// Numeric return value
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+		a.ldpOff(Arm64.X19, Arm64.X20, 16);
+		a.ldpOff(Arm64.X21, Arm64.X22, 32);
+		a.ldrX(Arm64.X23, Arm64.SP, 6);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.strbIdx(Arm64.X10, Arm64.X21, Arm64.X1);
+		a.b(finishLbl);
+
+		// Ref return value
+		a.bind(retRefLbl);
+		a.ldrXIdx(Arm64.X11, Arm64.X19, Arm64.X9);
+		a.ldpOff(Arm64.X19, Arm64.X20, 16);
+		a.ldpOff(Arm64.X21, Arm64.X22, 32);
+		a.ldrX(Arm64.X23, Arm64.SP, 6);
+		a.strXIdx(Arm64.X11, Arm64.X19, Arm64.X1);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
+		a.b(finishLbl);
+
+		// return_undef
+		a.bind(retUndefLbl);
+		a.ldpOff(Arm64.X19, Arm64.X20, 16);
+		a.ldpOff(Arm64.X21, Arm64.X22, 32);
+		a.ldrX(Arm64.X23, Arm64.SP, 6);
+		a.ldrX(Arm64.X11, Arm64.X26, 0); // undef
+		a.strXIdx(Arm64.X11, Arm64.X19, Arm64.X1);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
+
+		// Restore Run.top, Run.depth, Run.activeDepth
+		a.bind(finishLbl);
+		a.ldrW(Arm64.X9, Arm64.SP, 16);  // oldTop
+		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_TOP);
+		a.strW(Arm64.X9, Arm64.X10, 0);
+		a.ldrW(Arm64.X9, Arm64.SP, 17);  // oldDepth
+		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_DEPTH);
+		a.strW(Arm64.X9, Arm64.X10, 0);
+		a.ldrW(Arm64.X9, Arm64.SP, 18);  // prevActive
+		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_ACTIVE_DEPTH);
+		a.strW(Arm64.X9, Arm64.X10, 0);
+		a.ldpPost(Arm64.X29, Arm64.X30, 80);
+		a.ret();
+
+		// Native fast paths: Array.isArray(x), s.charCodeAt(i), and direct JIT-to-JIT fn.call(self, ...args)!
+		a.bind(nativeLbl);
+		a.ldrWByte(Arm64.X11, Arm64.X10, offFnFast);
+		var notIsArrayLbl = a.newLabel(), boolLbl = a.newLabel(), pureLbl = a.newLabel();
+		a.cmpWImm(Arm64.X11, Run.IS);
+		a.bCond(Arm64.COND_CC, notIsArrayLbl);
+		a.cmpWImm(Arm64.X11, Run.IS_ARRAY);
+		a.bCond(Arm64.COND_NE, pureLbl);
+		// Array.isArray(arg0): non-proxy JsArray -> true, non-proxy non-array / num / null -> false
+		var isArrFalseLbl = a.newLabel();
+		a.cbzW(Arm64.X0, isArrFalseLbl);
+		a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X1);
+		a.cbnzW(Arm64.X12, isArrFalseLbl);
+		a.ldrXIdx(Arm64.X12, Arm64.X19, Arm64.X1);
+		a.cbzX(Arm64.X12, isArrFalseLbl);
+		a.ldurH(Arm64.X13, Arm64.X12, -8);
+		a.ldrbIdx(Arm64.X13, Arm64.X25, Arm64.X13);
+		a.tbzX(Arm64.X13, 0, isArrFalseLbl); // not JsObject -> false
+		a.ldrWByte(Arm64.X14, Arm64.X12, offObjBits);
+		a.tbnzX(Arm64.X14, proxyBit, slowLbl); // Proxy -> slow
+		a.tbzX(Arm64.X13, 1, isArrFalseLbl); // not TF_JSARR -> false
+		a.movzX(Arm64.X13, 1);
+		a.b(boolLbl);
+		a.bind(isArrFalseLbl);
+		a.movzX(Arm64.X13, 0);
+		// (W13, 0 or 1: rt_bool_boxes has false's, then true's)
+		a.bind(boolLbl);
+		a.ldrX(Arm64.X12, Arm64.X24, RT_BOOL_FALSE);
+		a.addXShift(Arm64.X12, Arm64.X12, Arm64.X13, 4);
+		a.strXIdx(Arm64.X12, Arm64.X19, Arm64.X17);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X17);
+		a.ret();
+		a.bind(pureLbl);
+		emitPure(a, slowLbl, boolLbl, isArrFalseLbl);
+
+		a.bind(notIsArrayLbl);
+		if (isMethod) {
+			// Direct JIT-to-JIT fn.call(self, ...args) & fn.apply(self, arr) with ZERO Haxe roundtrip!
+			var notFnCallLbl = a.newLabel(), notFnApplyLbl = a.newLabel();
+			var fcUseGlobalLbl = a.newLabel(), fcReadyLbl = a.newLabel(), fcNoArgsLbl = a.newLabel();
+			var hasOwnLbl = a.newLabel(), hasOwnGoLbl = a.newLabel(), callNativeLbl = a.newLabel();
+			a.cmpWImm(Arm64.X11, Run.HAS_OWN);
+			a.bCond(Arm64.COND_EQ, hasOwnLbl);
+			a.cmpWImm(Arm64.X11, Run.CALL);
+			a.bCond(Arm64.COND_NE, notFnCallLbl);
+			// Target function at X17 (= argStartSlot - 2)
+			a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X17);
+			a.cbnzW(Arm64.X10, slowLbl);
+			a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X17); // X10 = targetFn
+			a.cbzX(Arm64.X10, slowLbl);
+			a.ldurH(Arm64.X12, Arm64.X10, -8);
+			a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X12);
+			a.tbzX(Arm64.X12, 2, slowLbl); // TF_JSFN
+			a.ldrWByte(Arm64.X12, Arm64.X10, offObjBits);
+			a.tbnzX(Arm64.X12, proxyBit, slowLbl);
+			a.ldrXByte(Arm64.X11, Arm64.X10, offFnCode); // X11 = cc
+			a.cbzX(Arm64.X11, callNativeLbl);
+			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureRealm);
+			a.ldrX(Arm64.X13, Arm64.X26, 4);
+			a.cmpX(Arm64.X12, Arm64.X13);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode); // X12 = cb
+			a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
+			a.cmpWImm(Arm64.X13, 5);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
+			a.cbzX(Arm64.X13, slowLbl);
+			a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo);
+			a.ldrW(Arm64.X15, Arm64.X14, 7); // flags
+			a.tbnzX(Arm64.X15, 0, slowLbl);  // needArgs
+			a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor
+			a.cbzW(Arm64.X0, fcNoArgsLbl);
+			// New `this` is arg0 at X1
+			a.ldrbIdx(Arm64.X7, Arm64.X21, Arm64.X1);
+			a.cbnzW(Arm64.X7, slowLbl);
+			a.ldrXIdx(Arm64.X4, Arm64.X19, Arm64.X1);
+			a.tbnzX(Arm64.X15, 1, fcReadyLbl); // strict || isArrow
+			a.cbzX(Arm64.X4, fcUseGlobalLbl);
+			a.ldrX(Arm64.X7, Arm64.X26, 0); // undef
+			a.cmpX(Arm64.X4, Arm64.X7);
+			a.bCond(Arm64.COND_EQ, fcUseGlobalLbl);
+			a.ldurH(Arm64.X7, Arm64.X4, -8);
+			a.ldrbIdx(Arm64.X7, Arm64.X25, Arm64.X7);
+			a.tbzX(Arm64.X7, 0, slowLbl); // primitive ref -> Lib.toObject
+			a.b(fcReadyLbl);
+			a.bind(fcNoArgsLbl);
+			a.ldrX(Arm64.X4, Arm64.X26, 0); // undef
+			a.tbnzX(Arm64.X15, 1, haveSelfLbl); // strict || isArrow (X0=0, X1 unchanged)
+			a.ldrX(Arm64.X4, Arm64.X26, 2); // globalObject
+			a.cbzX(Arm64.X4, slowLbl);
+			a.b(haveSelfLbl);
+			a.bind(fcUseGlobalLbl);
+			a.ldrX(Arm64.X4, Arm64.X26, 2); // globalObject
+			a.cbzX(Arm64.X4, slowLbl);
+			a.bind(fcReadyLbl);
+			// Adjust argc = argc - 1, argStartSlot = argStartSlot + 1 (X17 still holds dstSlot = origArgStart - 2!)
+			a.subXImm(Arm64.X0, Arm64.X0, 1);
+			a.addXImm(Arm64.X1, Arm64.X1, 1);
+			a.b(haveSelfLbl);
+
+			// hasOwnProperty.call(o, k) and o.hasOwnProperty(k): an ordinary object and a string (X5, X6 their slots)
+			a.bind(callNativeLbl);
+			a.ldrWByte(Arm64.X11, Arm64.X10, offFnFast);
+			a.cmpWImm(Arm64.X11, Run.HAS_OWN);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.cmpWImm(Arm64.X0, 2);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.movX(Arm64.X5, Arm64.X1);
+			a.addXImm(Arm64.X6, Arm64.X1, 1);
+			a.b(hasOwnGoLbl);
+			a.bind(hasOwnLbl);
+			a.cbzW(Arm64.X0, slowLbl);
+			a.movX(Arm64.X5, Arm64.X17);
+			a.movX(Arm64.X6, Arm64.X1);
+			a.bind(hasOwnGoLbl);
+			a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X5);
+			a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X6);
+			a.orrW(Arm64.X9, Arm64.X9, Arm64.X10);
+			a.cbnzW(Arm64.X9, slowLbl);
+			a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X5);
+			a.cbzX(Arm64.X9, slowLbl);
+			a.ldurH(Arm64.X11, Arm64.X9, -8);
+			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+			a.tbzX(Arm64.X11, 0, slowLbl); // TF_JSOBJ
+			a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X6);
+			a.cbzX(Arm64.X10, slowLbl);
+			a.ldurH(Arm64.X11, Arm64.X10, -8);
+			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+			a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
+			a.ldrWByte(Arm64.X11, Arm64.X9, offObjBits);
+			a.tbnzX(Arm64.X11, proxyBit, slowLbl);
+			a.ldrWByte(Arm64.X11, Arm64.X9, offObjForm);
+			a.cbnzW(Arm64.X11, slowLbl);
+			a.ldrXByte(Arm64.X15, Arm64.X9, offObjShape);
+			a.ldrXByte(Arm64.X11, Arm64.X15, offShapeLayout);
+			a.cbnzX(Arm64.X11, slowLbl);
+			emitSlotOf(a, slowLbl);
+			a.mvnW(Arm64.X13, Arm64.X14);
+			a.lsrWImm(Arm64.X13, Arm64.X13, 31);
+			a.b(boolLbl);
+
+			// Direct JIT-to-JIT fn.apply(self, denseJsArray) (len <= 8) with ZERO Haxe roundtrip!
+			a.bind(notFnCallLbl);
+			a.cmpWImm(Arm64.X11, Run.APPLY);
+			a.bCond(Arm64.COND_NE, notFnApplyLbl);
+			a.cmpWImm(Arm64.X0, 2);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			// Target function at X17
+			a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X17);
+			a.cbnzW(Arm64.X10, slowLbl);
+			a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X17);
+			a.cbzX(Arm64.X10, slowLbl);
+			a.ldurH(Arm64.X12, Arm64.X10, -8);
+			a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X12);
+			a.tbzX(Arm64.X12, 2, slowLbl); // TF_JSFN
+			a.ldrWByte(Arm64.X12, Arm64.X10, offObjBits);
+			a.tbnzX(Arm64.X12, proxyBit, slowLbl);
+			a.ldrXByte(Arm64.X11, Arm64.X10, offFnCode);
+			a.cbzX(Arm64.X11, slowLbl);
+			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureRealm);
+			a.ldrX(Arm64.X13, Arm64.X26, 4);
+			a.cmpX(Arm64.X12, Arm64.X13);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode);
+			a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
+			a.cmpWImm(Arm64.X13, 5);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
+			a.cbzX(Arm64.X13, slowLbl);
+			a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo);
+			a.ldrW(Arm64.X15, Arm64.X14, 7);
+			a.tbnzX(Arm64.X15, 0, slowLbl); // needArgs
+			a.tbnzX(Arm64.X15, 2, slowLbl); // isClassConstructor
+			// Compute cself in X4 from arg0 (X1)
+			var faUseGlobalLbl = a.newLabel(), faSelfDoneLbl = a.newLabel();
+			a.ldrbIdx(Arm64.X7, Arm64.X21, Arm64.X1);
+			a.cbnzW(Arm64.X7, slowLbl);
+			a.ldrXIdx(Arm64.X4, Arm64.X19, Arm64.X1);
+			a.tbnzX(Arm64.X15, 1, faSelfDoneLbl);
+			a.cbzX(Arm64.X4, faUseGlobalLbl);
+			a.ldrX(Arm64.X7, Arm64.X26, 0);
+			a.cmpX(Arm64.X4, Arm64.X7);
+			a.bCond(Arm64.COND_EQ, faUseGlobalLbl);
+			a.ldurH(Arm64.X7, Arm64.X4, -8);
+			a.ldrbIdx(Arm64.X7, Arm64.X25, Arm64.X7);
+			a.tbzX(Arm64.X7, 0, slowLbl);
+			a.b(faSelfDoneLbl);
+			a.bind(faUseGlobalLbl);
+			a.ldrX(Arm64.X4, Arm64.X26, 2);
+			a.cbzX(Arm64.X4, slowLbl);
+			a.bind(faSelfDoneLbl);
+			// Pre-check meta slab, depth, and frames[depth] != null BEFORE mutating X0/X1!
+			a.addXImm(Arm64.X5, Arm64.X23, 32);
+			a.cmpX(Arm64.X5, Arm64.X26);
+			a.bCond(Arm64.COND_CS, slowLbl);
+			a.ldrX(Arm64.X9, Arm64.X24, RT_RUN_DEPTH);
+			a.ldrW(Arm64.X9, Arm64.X9, 0);
+			a.cmpWImm(Arm64.X9, FAST_FRAMES);
+			a.bCond(Arm64.COND_CS, slowLbl);
+			a.ldrX(Arm64.X8, Arm64.X26, 3);
+			a.ldrXIdx(Arm64.X8, Arm64.X8, Arm64.X9);
+			a.cbzX(Arm64.X8, slowLbl);
+			// Check arg1 (at X1 + 1) is null/undef or dense JsArray (len <= 8)
+			var faZeroLbl = a.newLabel(), faItemsLbl = a.newLabel(), faGoLbl = a.newLabel();
+			a.addXImm(Arm64.X6, Arm64.X1, 1);
+			a.ldrbIdx(Arm64.X7, Arm64.X21, Arm64.X6);
+			a.cbnzW(Arm64.X7, slowLbl);
+			a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X6); // X9 = arr
+			a.cbzX(Arm64.X9, faZeroLbl);
+			a.ldrX(Arm64.X7, Arm64.X26, 0);
+			a.cmpX(Arm64.X9, Arm64.X7);
+			a.bCond(Arm64.COND_EQ, faZeroLbl);
+			a.ldurH(Arm64.X7, Arm64.X9, -8);
+			a.ldrbIdx(Arm64.X7, Arm64.X25, Arm64.X7);
+			a.tbzX(Arm64.X7, 1, slowLbl); // TF_JSARR
+			a.ldrWByte(Arm64.X7, Arm64.X9, offObjBits);
+			a.cbnzW(Arm64.X7, slowLbl);
+			a.ldrXByte(Arm64.X7, Arm64.X9, offObjShape);
+			a.ldrWByte(Arm64.X7, Arm64.X7, offShapeId);
+			a.movImm32(Arm64.X6, arrayShapeId);
+			a.cmpW(Arm64.X7, Arm64.X6);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			// Check Slots.end room for cbase = X1 + 2 with max(frameSize, 8)
+			a.ldrX(Arm64.X6, Arm64.X23, 0); // callerF
+			a.ldrWByte(Arm64.X7, Arm64.X6, offFrameBase);
+			a.addW(Arm64.X7, Arm64.X7, Arm64.X1);
+			a.addWImm(Arm64.X7, Arm64.X7, 2); // cbase = callerF.base + X1 + 2
+			a.ldrW(Arm64.X3, Arm64.X14, 6);   // frameSize
+			a.addWImm(Arm64.X3, Arm64.X3, 8); // conservative room for up to 8 spread args
+			a.addW(Arm64.X3, Arm64.X7, Arm64.X3);
+			a.ldrX(Arm64.X6, Arm64.X24, RT_SLOTS_END);
+			a.ldrW(Arm64.X6, Arm64.X6, 0);
+			a.cmpW(Arm64.X3, Arm64.X6);
+			a.bCond(Arm64.COND_HI, slowLbl);
+			// Branch on arr.nums vs arr.items
+			a.ldrXByte(Arm64.X5, Arm64.X9, offArrNums);
+			a.cbzX(Arm64.X5, faItemsLbl);
+			a.ldrW(Arm64.X6, Arm64.X5, 0); // W6 = arrLen
+			a.cmpWImm(Arm64.X6, 8);
+			a.bCond(Arm64.COND_HI, slowLbl);
+			a.cbzW(Arm64.X6, faZeroLbl);
+			a.ldrX(Arm64.X5, Arm64.X5, 1); // nums.data
+			a.movzX(Arm64.X7, 0);
+			a.addXImm(Arm64.X3, Arm64.X1, 2); // dst base slot
+			a.movzX(Arm64.X13, 1);
+			var faNumLoop = a.newLabel();
+			a.bind(faNumLoop);
+			a.ldrDIdx(Arm64.D0, Arm64.X5, Arm64.X7);
+			a.addW(Arm64.X15, Arm64.X3, Arm64.X7);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X15);
+			a.strbIdx(Arm64.X13, Arm64.X21, Arm64.X15);
+			a.addWImm(Arm64.X7, Arm64.X7, 1);
+			a.cmpW(Arm64.X7, Arm64.X6);
+			a.bCond(Arm64.COND_CC, faNumLoop);
+			a.b(faGoLbl);
+
+			// arr.items path (check items.length == arr.length && len <= 8 && no holes)
+			a.bind(faItemsLbl);
+			a.ldrXByte(Arm64.X5, Arm64.X9, offArrItems);
+			a.cbzX(Arm64.X5, slowLbl);
+			a.ldrW(Arm64.X6, Arm64.X5, 0); // items.length
+			a.ldrDByte(Arm64.D0, Arm64.X9, offArrLen);
+			a.scvtfW(Arm64.D1, Arm64.X6);
+			a.fcmp(Arm64.D0, Arm64.D1);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.cmpWImm(Arm64.X6, 8);
+			a.bCond(Arm64.COND_HI, slowLbl);
+			a.cbzW(Arm64.X6, faZeroLbl);
+			a.ldrX(Arm64.X5, Arm64.X5, 1); // items.data
+			a.movzX(Arm64.X7, 0);
+			a.addXImm(Arm64.X3, Arm64.X1, 2);
+			var faItemLoop = a.newLabel(), faItemNext = a.newLabel(), faItemRef = a.newLabel(), faItemI32 = a.newLabel();
+			a.bind(faItemLoop);
+			a.ldrXIdx(Arm64.X9, Arm64.X5, Arm64.X7); // el
+			a.addW(Arm64.X15, Arm64.X3, Arm64.X7);
+			a.cbzX(Arm64.X9, faItemRef);
+			a.ldurH(Arm64.X13, Arm64.X9, -8);
+			a.movImm32(Arm64.X16, tHole);
+			a.cmpW(Arm64.X13, Arm64.X16);
+			a.bCond(Arm64.COND_EQ, slowLbl); // hole -> bail safely (X0/X1 untouched!)
+			a.cmpWImm(Arm64.X13, Types.T_BOXFLOAT);
+			a.bCond(Arm64.COND_NE, faItemI32);
+			a.ldrD(Arm64.D0, Arm64.X9, 0);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X15);
+			a.movzX(Arm64.X13, 1);
+			a.strbIdx(Arm64.X13, Arm64.X21, Arm64.X15);
+			a.b(faItemNext);
+			a.bind(faItemI32);
+			a.cmpWImm(Arm64.X13, Types.T_BOXINT);
+			a.bCond(Arm64.COND_NE, faItemRef);
+			a.ldrW(Arm64.X13, Arm64.X9, 0);
+			a.scvtfW(Arm64.D0, Arm64.X13);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X15);
+			a.movzX(Arm64.X13, 1);
+			a.strbIdx(Arm64.X13, Arm64.X21, Arm64.X15);
+			a.b(faItemNext);
+			a.bind(faItemRef);
+			a.strXIdx(Arm64.X9, Arm64.X19, Arm64.X15);
+			a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X15);
+			a.bind(faItemNext);
+			a.addWImm(Arm64.X7, Arm64.X7, 1);
+			a.cmpW(Arm64.X7, Arm64.X6);
+			a.bCond(Arm64.COND_CC, faItemLoop);
+			a.b(faGoLbl);
+
+			a.bind(faZeroLbl);
+			// Pre-check Slots.end for 0 args at X1 + 2
+			a.ldrX(Arm64.X6, Arm64.X23, 0);
+			a.ldrWByte(Arm64.X7, Arm64.X6, offFrameBase);
+			a.addW(Arm64.X7, Arm64.X7, Arm64.X1);
+			a.addWImm(Arm64.X7, Arm64.X7, 2);
+			a.ldrW(Arm64.X3, Arm64.X14, 6);
+			a.addW(Arm64.X3, Arm64.X7, Arm64.X3);
+			a.ldrX(Arm64.X6, Arm64.X24, RT_SLOTS_END);
+			a.ldrW(Arm64.X6, Arm64.X6, 0);
+			a.cmpW(Arm64.X3, Arm64.X6);
+			a.bCond(Arm64.COND_HI, slowLbl);
+			a.movzX(Arm64.X6, 0);
+
+			a.bind(faGoLbl);
+			// All checks passed! Commit X0 = arrLen (W6), X1 = X1 + 2, jump to haveSelfLbl!
+			a.movW(Arm64.X0, Arm64.X6);
+			a.addXImm(Arm64.X1, Arm64.X1, 2);
+			a.b(haveSelfLbl);
+
+			// Array.prototype.push (1-arg, in-capacity) and Array.prototype.pop (0-arg) in ARM64!
+			var notPushPopLbl = a.newLabel(), popLbl = a.newLabel();
+			a.bind(notFnApplyLbl);
+			a.cmpWImm(Arm64.X11, Run.PUSH);
+			a.bCond(Arm64.COND_EQ, popLbl); // shared header below
+			a.cmpWImm(Arm64.X11, Run.POP);
+			a.bCond(Arm64.COND_NE, notPushPopLbl);
+			a.bind(popLbl);
+			// Verify clean Array.prototype, plain JsArray receiver at X17, shape == Shapes.array, proto == Builtins.ArrayProto
+			a.ldrX(Arm64.X12, Arm64.X24, RT_SHAPES_EPOCH);
+			a.ldrW(Arm64.X12, Arm64.X12, 0);
+			a.ldrX(Arm64.X13, Arm64.X24, RT_RUN_CLEAN_ARRAY_EPOCH);
+			a.ldrW(Arm64.X13, Arm64.X13, 0);
+			a.cmpW(Arm64.X12, Arm64.X13);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+			a.cbnzW(Arm64.X12, slowLbl);
+			a.ldrXIdx(Arm64.X9, Arm64.X19, Arm64.X17); // X9 = arr
+			a.cbzX(Arm64.X9, slowLbl);
+			a.ldurH(Arm64.X12, Arm64.X9, -8);
+			a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X12);
+			a.tbzX(Arm64.X12, 1, slowLbl); // TF_JSARR
+			a.ldrWByte(Arm64.X12, Arm64.X9, offObjBits);
+			a.cbnzW(Arm64.X12, slowLbl);
+			a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+			a.ldrWByte(Arm64.X12, Arm64.X12, offShapeId);
+			a.movImm32(Arm64.X13, arrayShapeId);
+			a.cmpW(Arm64.X12, Arm64.X13);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrXByte(Arm64.X12, Arm64.X9, offObjProto);
+			a.ldrX(Arm64.X13, Arm64.X26, 9); // Builtins.ArrayProto
+			a.cmpX(Arm64.X12, Arm64.X13);
+			a.bCond(Arm64.COND_NE, slowLbl);
+
+			var doPopLbl = a.newLabel();
+			a.cmpWImm(Arm64.X11, Run.POP);
+			a.bCond(Arm64.COND_EQ, doPopLbl);
+			// ---- PUSH (require argc == 1) ----
+			a.cmpWImm(Arm64.X0, 1);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			var pushItemsLbl = a.newLabel();
+			a.ldrXByte(Arm64.X10, Arm64.X9, offArrNums);
+			a.cbzX(Arm64.X10, pushItemsLbl);
+			// nums.push(num)
+			a.ldrbIdx(Arm64.X12, Arm64.X21, Arm64.X1);
+			a.cbzW(Arm64.X12, slowLbl);
+			a.ldrW(Arm64.X12, Arm64.X10, 0); // len
+			a.ldrX(Arm64.X13, Arm64.X10, 1); // data
+			a.ldurW(Arm64.X14, Arm64.X13, -4); // cap
+			a.cmpW(Arm64.X12, Arm64.X14);
+			a.bCond(Arm64.COND_CS, slowLbl);
+			a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+			a.strDIdx(Arm64.D0, Arm64.X13, Arm64.X12);
+			a.addWImm(Arm64.X12, Arm64.X12, 1);
+			a.strW(Arm64.X12, Arm64.X10, 0);
+			a.scvtfW(Arm64.D0, Arm64.X12);
+			a.strDByte(Arm64.D0, Arm64.X9, offArrLen);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X17);
+			a.movzX(Arm64.X12, 1);
+			a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+			a.ret();
+
+			// items.push(val)
+			a.bind(pushItemsLbl);
+			a.ldrXByte(Arm64.X10, Arm64.X9, offArrItems);
+			a.cbzX(Arm64.X10, slowLbl);
+			a.ldrW(Arm64.X12, Arm64.X10, 0); // len
+			a.ldrDByte(Arm64.D0, Arm64.X9, offArrLen);
+			a.scvtfW(Arm64.D1, Arm64.X12);
+			a.fcmp(Arm64.D0, Arm64.D1);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrX(Arm64.X13, Arm64.X10, 1); // data (GC container)
+			a.ldurW(Arm64.X14, Arm64.X13, -4); // cap
+			a.cmpW(Arm64.X12, Arm64.X14);
+			a.bCond(Arm64.COND_CS, slowLbl);
+			var pushNumLbl = a.newLabel(), pushRefNotNull = a.newLabel(), pushRetLbl = a.newLabel();
+			a.ldrbIdx(Arm64.X14, Arm64.X21, Arm64.X1);
+			a.cbnzW(Arm64.X14, pushNumLbl);
+			// Ref value -> guard StrRope
+			a.ldrXIdx(Arm64.X14, Arm64.X19, Arm64.X1);
+			a.cbzX(Arm64.X14, pushRefNotNull);
+			a.ldurH(Arm64.X15, Arm64.X14, -8);
+			a.movImm32(Arm64.X16, tStrRope);
+			a.cmpW(Arm64.X15, Arm64.X16);
+			a.bCond(Arm64.COND_EQ, slowLbl);
+			a.bind(pushRefNotNull);
+			a.addXShift(Arm64.X15, Arm64.X13, Arm64.X12, 3); // slotAddr = data + len*8
+			a.strX(Arm64.X14, Arm64.X15, 0);
+			a.addWImm(Arm64.X12, Arm64.X12, 1);
+			a.strW(Arm64.X12, Arm64.X10, 0);
+			a.scvtfW(Arm64.D0, Arm64.X12);
+			a.strDByte(Arm64.D0, Arm64.X9, offArrLen);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X17);
+			a.movzX(Arm64.X12, 1);
+			a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+			// Write barrier iff X14 is young && X13 (data) is NOT young!
+			a.ldrX(Arm64.X11, Arm64.X24, RT_YOUNG_START);
+			a.ldrX(Arm64.X11, Arm64.X11, 0);
+			a.ldrX(Arm64.X12, Arm64.X24, RT_YOUNG_END);
+			a.ldrX(Arm64.X12, Arm64.X12, 0);
+			a.subX(Arm64.X12, Arm64.X12, Arm64.X11);
+			a.subX(Arm64.X16, Arm64.X14, Arm64.X11);
+			a.cmpX(Arm64.X16, Arm64.X12);
+			a.bCond(Arm64.COND_CS, pushRetLbl);
+			a.subX(Arm64.X16, Arm64.X13, Arm64.X11);
+			a.cmpX(Arm64.X16, Arm64.X12);
+			a.bCond(Arm64.COND_CC, pushRetLbl);
+			a.movX(Arm64.X0, Arm64.X13);
+			a.movX(Arm64.X1, Arm64.X15);
+			a.movX(Arm64.X2, Arm64.X14);
+			a.movzX(Arm64.X3, 0);
+			a.ldrX(Arm64.X15, Arm64.X24, RT_WRITE_BARRIER);
+			a.br(Arm64.X15);
+			a.bind(pushRetLbl);
+			a.ret();
+
+			// Small-int number into items.push (zero barrier!)
+			var pushBoxLbl = a.newLabel();
+			a.bind(pushNumLbl);
+			a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+			a.fcvtzsW(Arm64.X14, Arm64.D0);
+			a.scvtfW(Arm64.D1, Arm64.X14);
+			a.fcmp(Arm64.D0, Arm64.D1);
+			a.bCond(Arm64.COND_NE, pushBoxLbl);
+			var pushNotZero = a.newLabel();
+			a.cbnzW(Arm64.X14, pushNotZero);
+			a.fmovXFromD(Arm64.X15, Arm64.D0);
+			a.cbnzX(Arm64.X15, pushBoxLbl);
+			a.bind(pushNotZero);
+			a.addWImm(Arm64.X15, Arm64.X14, 128);
+			a.cmpWImm(Arm64.X15, 1152);
+			a.bCond(Arm64.COND_CS, pushBoxLbl);
+			a.ldrX(Arm64.X14, Arm64.X24, RT_SMALL_INTS);
+			a.lslXImm(Arm64.X15, Arm64.X15, 4);
+			a.addX(Arm64.X14, Arm64.X14, Arm64.X15);
+			a.addXImm(Arm64.X14, Arm64.X14, 8);
+			a.strXIdx(Arm64.X14, Arm64.X13, Arm64.X12);
+			a.addWImm(Arm64.X12, Arm64.X12, 1);
+			a.strW(Arm64.X12, Arm64.X10, 0);
+			a.scvtfW(Arm64.D0, Arm64.X12);
+			a.strDByte(Arm64.D0, Arm64.X9, offArrLen);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X17);
+			a.movzX(Arm64.X12, 1);
+			a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+			a.ret();
+			a.bind(pushBoxLbl);
+			a.movX(Arm64.X16, Arm64.X12);
+			a.movX(Arm64.X14, Arm64.X10);
+			emitBoxFloat(a, slowLbl);
+			a.movX(Arm64.X12, Arm64.X16);
+			a.movX(Arm64.X16, Arm64.X10);
+			a.movX(Arm64.X10, Arm64.X14);
+			a.movX(Arm64.X14, Arm64.X16);
+			a.b(pushRefNotNull);
+
+			// ---- POP (require argc == 0) ----
+			a.bind(doPopLbl);
+			a.cbnzW(Arm64.X0, slowLbl);
+			var popItemsLbl = a.newLabel(), popEmptyLbl = a.newLabel();
+			a.ldrXByte(Arm64.X10, Arm64.X9, offArrNums);
+			a.cbzX(Arm64.X10, popItemsLbl);
+			a.ldrW(Arm64.X12, Arm64.X10, 0);
+			a.cbzW(Arm64.X12, popEmptyLbl);
+			a.subXImm(Arm64.X12, Arm64.X12, 1);
+			a.strW(Arm64.X12, Arm64.X10, 0);
+			a.ldrX(Arm64.X13, Arm64.X10, 1);
+			a.ldrDIdx(Arm64.D0, Arm64.X13, Arm64.X12);
+			a.scvtfW(Arm64.D1, Arm64.X12);
+			a.strDByte(Arm64.D1, Arm64.X9, offArrLen);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X17);
+			a.movzX(Arm64.X12, 1);
+			a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+			a.ret();
+
+			a.bind(popItemsLbl);
+			a.ldrXByte(Arm64.X10, Arm64.X9, offArrItems);
+			a.cbzX(Arm64.X10, slowLbl);
+			a.ldrW(Arm64.X12, Arm64.X10, 0);
+			a.ldrDByte(Arm64.D0, Arm64.X9, offArrLen);
+			a.scvtfW(Arm64.D1, Arm64.X12);
+			a.fcmp(Arm64.D0, Arm64.D1);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.cbzW(Arm64.X12, popEmptyLbl);
+			a.subXImm(Arm64.X12, Arm64.X12, 1);
+			a.ldrX(Arm64.X13, Arm64.X10, 1);
+			a.ldrXIdx(Arm64.X14, Arm64.X13, Arm64.X12);
+			var popNotNull = a.newLabel();
+			a.cbzX(Arm64.X14, popNotNull);
+			a.ldurH(Arm64.X15, Arm64.X14, -8);
+			a.movImm32(Arm64.X16, tHole);
+			a.cmpW(Arm64.X15, Arm64.X16);
+			a.bCond(Arm64.COND_EQ, slowLbl);
+			a.bind(popNotNull);
+			a.strXIdx(Arm64.XZR, Arm64.X13, Arm64.X12);
+			a.strW(Arm64.X12, Arm64.X10, 0);
+			a.scvtfW(Arm64.D1, Arm64.X12);
+			a.strDByte(Arm64.D1, Arm64.X9, offArrLen);
+			emitStoreDynAndRet(a, Arm64.X14, Arm64.X17);
+
+			a.bind(popEmptyLbl);
+			a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+			a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X17);
+			a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X17);
+			a.ret();
+
+			// s.charCodeAt(i), an index in s: a string's length, then its units of one byte (T_STRING1) or two
+			var wideLbl = a.newLabel(), codeLbl = a.newLabel();
+			a.bind(notPushPopLbl);
+			a.cmpWImm(Arm64.X11, Run.CHAR_CODE_AT);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.cbzW(Arm64.X0, slowLbl);
+			a.ldrbIdx(Arm64.X11, Arm64.X21, Arm64.X1);
+			a.cbzW(Arm64.X11, slowLbl);
+			a.subXImm(Arm64.X9, Arm64.X1, 2);
+			a.ldrbIdx(Arm64.X11, Arm64.X21, Arm64.X9);
+			a.cbnzW(Arm64.X11, slowLbl);
+			a.ldrXIdx(Arm64.X10, Arm64.X19, Arm64.X9);
+			a.cbzX(Arm64.X10, slowLbl);
+			a.ldurH(Arm64.X12, Arm64.X10, -8);
+			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X12);
+			a.tbzX(Arm64.X11, 3, slowLbl); // TF_STR
+			a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+			a.fcvtzsW(Arm64.X11, Arm64.D0);
+			a.scvtfW(Arm64.D1, Arm64.X11);
+			a.fcmp(Arm64.D0, Arm64.D1);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrW(Arm64.X13, Arm64.X10, 0);
+			a.cmpW(Arm64.X11, Arm64.X13);
+			a.bCond(Arm64.COND_CS, slowLbl);
+			a.addXImm(Arm64.X10, Arm64.X10, 4);
+			a.cmpWImm(Arm64.X12, Types.T_STRING1);
+			a.bCond(Arm64.COND_NE, wideLbl);
+			a.ldrbIdx(Arm64.X11, Arm64.X10, Arm64.X11);
+			a.b(codeLbl);
+			a.bind(wideLbl);
+			a.ldrhIdx(Arm64.X11, Arm64.X10, Arm64.X11);
+			a.bind(codeLbl);
+			a.ucvtfW(Arm64.D0, Arm64.X11);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+			a.movzX(Arm64.X11, 1);
+			a.strbIdx(Arm64.X11, Arm64.X21, Arm64.X9);
+			a.ret();
+		}
+
+		// Slow path: tail-call sj_call / sj_call_method(f, argc, argStartSlot, pc)
+		a.bind(slowLbl);
+		if (isMethod) {
+			// If fn.call adjusted X0/X1 before a meta/Slots/depth bailout, restore them!
+			var normalSlowLbl = a.newLabel();
+			a.subX(Arm64.X9, Arm64.X1, Arm64.X17);
+			a.cmpWImm(Arm64.X9, 2);
+			a.bCond(Arm64.COND_EQ, normalSlowLbl);
+			a.addWImm(Arm64.X0, Arm64.X0, 1);
+			a.subXImm(Arm64.X1, Arm64.X1, 1);
+			a.bind(normalSlowLbl);
+		}
+		a.movX(Arm64.X3, Arm64.X2);
+		a.movX(Arm64.X2, Arm64.X1);
+		a.movX(Arm64.X1, Arm64.X0);
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.ldrX(Arm64.X15, Arm64.X24, isMethod ? RT_H_CALL_METHOD : RT_H_CALL);
+		a.br(Arm64.X15);
+
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// ---- Runtime @:hxmc.export helpers (direct AAPCS64 calls, ZERO rt_blocking overhead!) ----
+
+	static inline function boxSlot(f:Frame, relSlot:Int):Dynamic {
+		var i = f.base + relSlot;
+		if (Slots.tags[i]) return (Slots.nums[i] : Dynamic);
+		var v:Dynamic = f.S[i];
+		if (Std.isOfType(v, StrRope)) {
+			var s = (cast v : StrRope).flatten();
+			f.S[i] = s;
+			return s;
+		}
+		return v;
+	}
+
+	static inline function storeSlot(f:Frame, relSlot:Int, v:Dynamic):Void {
+		var i = f.base + relSlot;
+		if (Kind.number(v)) {
+			Slots.tags[i] = true;
+			Slots.nums[i] = Kind.float(v);
+		} else {
+			Slots.tags[i] = false;
+			f.S[i] = v;
+		}
+	}
+
+	static inline function storeNum(f:Frame, relSlot:Int, n:Float):Void {
+		var i = f.base + relSlot;
+		Slots.tags[i] = true;
+		Slots.nums[i] = n;
+	}
+
+	static inline function storeRef(f:Frame, relSlot:Int, v:Dynamic):Void {
+		var i = f.base + relSlot;
+		Slots.tags[i] = false;
+		f.S[i] = v;
+	}
+
+	static inline function copySlotLocal(f:Frame, dst:Int, src:Int):Void {
+		var di = f.base + dst, si = f.base + src;
+		if (Slots.tags[si]) {
+			Slots.tags[di] = true;
+			Slots.nums[di] = Slots.nums[si];
+		} else {
+			Slots.tags[di] = false;
+			f.S[di] = f.S[si];
+		}
+	}
+
+	@:keep @:hxmc.export("sj_get_field")
+	static function hjGetField(f:Frame, objSlot:Int, ci:Int, dstSlot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + dstSlot;
+		var o:Dynamic = objSlot < 0 ? StrRope.flattenIf(f.self) : boxSlot(f, objSlot);
+		var fv:Dynamic = Sites.get(o, Run.jitEnsureSite(f.c.code.consts, ci));
+		storeSlot(f, dstSlot, fv);
+	}
+
+	@:keep @:hxmc.export("sj_put_field")
+	static function hjPutField(f:Frame, objSlot:Int, valSlot:Int, ci:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + objSlot;
+		var b = f.c.code;
+		var oi = f.base + objSlot;
+		var raw:Dynamic = b.consts[ci];
+		if (!Slots.tags[oi] && !Kind.string(raw)) {
+			var site:Sites.Site = cast raw;
+			var o:Dynamic = f.S[oi];
+			if (Std.isOfType(o, JsObject)) {
+				var obj:JsObject = cast o;
+				var s = obj.shape;
+				if (s == site.ownShape) {
+					obj.setSlot(site.ownSlot, boxSlot(f, valSlot));
+					return;
+				}
+				var fs = site.found;
+				var fi = 0, fl = fs.length;
+				while (fi < fl) {
+					var fd = fs[fi++];
+					if (fd.shape == s) {
+						var fk = fd.kind;
+						if (fk == Sites.Found.SET) {
+							obj.setSlot(fd.slot, boxSlot(f, valSlot));
+							return;
+						} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
+							obj.pushSlot(fd.slot, boxSlot(f, valSlot));
+							obj.shape = fd.next;
+							if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
+							return;
+						}
+					}
+				}
+			}
+		}
+		Sites.put(boxSlot(f, objSlot), Run.jitEnsureSite(b.consts, ci), boxSlot(f, valSlot), !b.strict);
+	}
+
+	@:keep @:hxmc.export("sj_get_array_el")
+	public static function hjGetArrayEl(f:Frame, objSlot:Int, keySlot:Int, dstSlot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + dstSlot;
+		var oi = f.base + objSlot, ki = f.base + keySlot;
+		if (!Slots.tags[oi]) {
+			var o:Dynamic = f.S[oi];
+			if (Slots.tags[ki]) {
+				// (the interpreter's: compiled code's stub has looked)
+				if (Std.isOfType(o, JsArray)) {
+					var a:JsArray = cast o, fi = Slots.nums[ki], idx = Std.int(fi);
+					if (idx == fi && idx >= 0) {
+						if (a.nums != null && idx < a.nums.length) {
+							storeNum(f, dstSlot, a.nums[idx]);
+							return;
+						}
+						// (Array.prototype[1] = x is an element of its own)
+						if (idx >= a.length && a.shape == Shapes.array && a.proto == Builtins.ArrayProto && (cast a.proto : JsArray).length == 0 && Run.jitCleanArrayProto()) {
+							storeRef(f, dstSlot, Lib.undef());
+							return;
+						}
+					}
+				} else if (Std.isOfType(o, Run.JsArguments)) {
+					var a:Run.JsArguments = cast o, fi = Slots.nums[ki], idx = Std.int(fi);
+					if (idx == fi && idx >= 0 && idx < a.count && a.shape == a.made) {
+						storeSlot(f, dstSlot, a.getSlot(idx));
+						return;
+					}
+				} else if (Kind.string(o)) {
+					var s:String = cast o, fi = Slots.nums[ki], idx = Std.int(fi);
+					if (idx == fi && idx >= 0 && idx < s.length) {
+						storeRef(f, dstSlot, s.charAt(idx));
+						return;
+					}
+				} else if (Std.isOfType(o, JsTypedArray)) {
+					var ta:JsTypedArray = cast o;
+					var fi = Slots.nums[ki];
+					var idx = Std.int(fi);
+					if (idx >= 0 && fi == idx && ta.kind < TypedArrays.BIGINT64) {
+						var data = ta.buffer.data;
+						var len = ta.count;
+						if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
+							storeNum(f, dstSlot, TypedArrays.read(ta, idx));
+							return;
+						}
+					}
+				} else if (Std.isOfType(o, JsObject)) {
+					var obj:JsObject = cast o;
+					var fi = Slots.nums[ki], idx = Std.int(fi);
+					if (idx >= 0 && fi == idx && obj.bits & JsObject.PROXY == 0) {
+						if (obj.form == Form.INDEXED) {
+							if (idx < Indexed.length(obj)) {
+								storeSlot(f, dstSlot, Indexed.item(obj, idx));
+								return;
+							}
+						} else if (obj.form == Form.PLAIN && idx < 1024) {
+							var key = Lib.intKey(idx);
+							var p:JsObject = obj;
+							while (p != null && p.bits & JsObject.PROXY == 0) {
+								var s = p.shape, slot = s.slotOf(key);
+								if (slot >= 0) {
+									var v:Dynamic = p.getSlot(slot);
+									if (s.attrs[slot] & Attr.ACCESSOR != 0) {
+										var g:Dynamic = (v : Accessor).getter;
+										v = g == null ? Lib.undef() : Lib.call0(g, o);
+									}
+									storeSlot(f, dstSlot, v);
+									return;
+								}
+								if (p.form != Form.PLAIN || s.layout != null) break;
+								p = p.proto;
+								if (p == null) {
+									storeRef(f, dstSlot, Lib.undef());
+									return;
+								}
+							}
+						}
+					}
+				}
+			} else if (Std.isOfType(o, JsObject)) {
+				var k:Dynamic = f.S[ki], key:String = Kind.string(k) ? k : Std.isOfType(k, JsSymbol) ? (k : JsSymbol).key : null;
+				var p:JsObject = key == null ? null : cast o;
+				while (p != null && p.bits & JsObject.PROXY == 0) {
+					var s = p.shape, slot = s.slotOf(key);
+					if (slot >= 0) {
+						var v:Dynamic = p.getSlot(slot);
+						if (s.attrs[slot] & Attr.ACCESSOR != 0) {
+							var g:Dynamic = (v : Accessor).getter;
+							v = g == null ? Lib.undef() : Lib.call0(g, o);
+						}
+						storeSlot(f, dstSlot, v);
+						return;
+					}
+					// (an element, a host's property, a function's own: Lib's way)
+					if (p.form != Form.PLAIN || s.layout != null) break;
+					p = p.proto;
+					if (p == null) {
+						storeRef(f, dstSlot, Lib.undef());
+						return;
+					}
+				}
+			}
+		}
+		var av:Dynamic = Lib.get(boxSlot(f, objSlot), boxSlot(f, keySlot));
+		storeSlot(f, dstSlot, av);
+	}
+
+	@:keep @:hxmc.export("sj_put_array_el")
+	public static function hjPutArrayEl(f:Frame, objSlot:Int, keySlot:Int, valSlot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + (objSlot < f.c.code.localCount ? valSlot : objSlot);
+		var oi = f.base + objSlot, ki = f.base + keySlot, vi = f.base + valSlot;
+		if (!Slots.tags[oi]) {
+			var o:Dynamic = f.S[oi];
+			if (Slots.tags[ki]) {
+				if (Std.isOfType(o, JsArray)) {
+					var a:JsArray = cast o;
+					var fi = Slots.nums[ki];
+					var idx = Std.int(fi);
+					if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
+						if (a.nums != null) {
+							if (Slots.tags[vi]) {
+								var nv = Slots.nums[vi];
+								if (idx < a.nums.length) {
+									a.nums[idx] = nv;
+									return;
+								}
+								if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto()) {
+									a.nums.push(nv);
+									a.length = a.nums.length;
+									return;
+								}
+							} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto()) {
+								a.items = [boxSlot(f, valSlot)];
+								a.length = 1;
+								return;
+							}
+						} else {
+							if (idx < a.items.length && (!Lib.same(a.items[idx], Lib.hole) || a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto())) {
+								a.items[idx] = boxSlot(f, valSlot);
+								return;
+							}
+							if (idx == a.items.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto()) {
+								a.items.push(boxSlot(f, valSlot));
+								if (idx >= a.length) a.length = idx + 1;
+								return;
+							}
+						}
+					}
+				} else if (Slots.tags[vi] && Std.isOfType(o, JsTypedArray)) {
+					var ta:JsTypedArray = cast o;
+					var fi = Slots.nums[ki];
+					var idx = Std.int(fi);
+					if (idx >= 0 && fi == idx && ta.kind < TypedArrays.BIGINT64) {
+						var data = ta.buffer.data;
+						var len = ta.count;
+						if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
+							TypedArrays.write(ta, idx, Slots.nums[vi]);
+							return;
+						}
+					}
+				} else if (Std.isOfType(o, JsObject)) {
+					var obj:JsObject = cast o;
+					var fi = Slots.nums[ki], idx = Std.int(fi);
+					if (idx >= 0 && fi == idx && idx < 1024 && obj.form == Form.PLAIN && obj.bits & (JsObject.PROXY | JsObject.LOCKED) == 0) {
+						var key = Lib.intKey(idx);
+						var s = obj.shape, slot = s.slotOf(key);
+						if (slot >= 0) {
+							if (s.attrs[slot] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) {
+								obj.setSlot(slot, boxSlot(f, valSlot));
+								return;
+							}
+						} else if (obj.extensible && s.layout == null) {
+							var p = obj.proto;
+							if (p == null || p == Builtins.ObjectProto && p.proto == null && p.shape.slotOf(key) < 0) {
+								obj.add(key, boxSlot(f, valSlot), 0, Shapes.KEYED, true);
+								return;
+							}
+						}
+					}
+				}
+			} else if (Std.isOfType(o, JsObject) && Kind.string(f.S[ki])) {
+				var obj:JsObject = cast o;
+				if (obj.form == Form.PLAIN && obj.bits & (JsObject.PROXY | JsObject.LOCKED) == 0) {
+					var s = obj.shape;
+					var slot = s.slotOf(cast f.S[ki]);
+					if (slot >= 0) {
+						if (s.attrs[slot] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) {
+							obj.setSlot(slot, boxSlot(f, valSlot));
+							return;
+						}
+					} else if (obj.extensible && s.layout == null) {
+						// (a new one: none above it takes the write)
+						var p = obj.proto;
+						if (p == null || p == Builtins.ObjectProto && p.proto == null && p.shape.slotOf(cast f.S[ki]) < 0) {
+							obj.add(cast f.S[ki], boxSlot(f, valSlot), 0, Shapes.KEYED, true);
+							return;
+						}
+					}
+				}
+			}
+		}
+		var ov:Dynamic = boxSlot(f, objSlot), kv:Dynamic = boxSlot(f, keySlot), vv:Dynamic = boxSlot(f, valSlot);
+		if (f.c.code.strict) Lib.put(ov, kv, vv) else Run.jitSloppyPut(ov, kv, vv);
+	}
+
+	@:keep @:hxmc.export("sj_get_length")
+	static function hjGetLength(f:Frame, objSlot:Int, ci:Int, dstSlot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + dstSlot;
+		var oi = f.base + objSlot;
+		if (!Slots.tags[oi]) {
+			var o:Dynamic = f.S[oi];
+			if (Std.isOfType(o, StrRope)) {
+				storeNum(f, dstSlot, (cast o : StrRope).len);
+				return;
+			}
+			if (Std.isOfType(o, JsTypedArray)) {
+				var ta:JsTypedArray = cast o;
+				if (ta.shape == Shapes.typed && ta.proto != null && Run.jitCleanArrayProto()) {
+					storeNum(f, dstSlot, ta.length());
+					return;
+				}
+			}
+		}
+		var lv:Dynamic = Sites.get(boxSlot(f, objSlot), Run.jitEnsureSite(f.c.code.consts, ci));
+		storeSlot(f, dstSlot, lv);
+	}
+
+	@:keep @:hxmc.export("sj_call")
+	static function hjCall(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + argStartSlot - 1;
+		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, false);
+	}
+
+	@:keep @:hxmc.export("sj_call_method")
+	static function hjCallMethod(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + argStartSlot - 2;
+		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, true);
+	}
+
+	@:keep @:hxmc.export("sj_call_ctor")
+	static function hjCallCtor(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + argStartSlot - 2;
+		Run.jitSlotsCallCtor(f, argc, f.base + argStartSlot, pc);
+	}
+
+	@:keep @:hxmc.export("sj_binop")
+	public static function hjBinOp(f:Frame, op:Int, sa:Int, pc:Int):Void {
+		var sb = sa + 1;
+		f.pc = pc;
+		f.sp = f.base + sb + 1;
+		var ia = f.base + sa, ib = f.base + sb;
+		switch op {
+			case Op.add:
+				var rv:Dynamic = StrRope.addSlots(f.S[ia], Slots.tags[ia], Slots.nums[ia], f.S[ib], Slots.tags[ib], Slots.nums[ib]);
+				if (rv != null) {
+					storeRef(f, sa, rv);
+				} else {
+					rv = Seed.add(boxSlot(f, sa), boxSlot(f, sb));
+					storeSlot(f, sa, rv);
+				}
+			case Op.mod:
+				if (Slots.tags[ia] && Slots.tags[ib]) {
+					storeNum(f, sa, Slots.nums[ia] % Slots.nums[ib]);
+				} else {
+					var rv:Dynamic = Operators.binary(op, boxSlot(f, sa), boxSlot(f, sb));
+					storeSlot(f, sa, rv);
+				}
+			case Op.sub | Op.mul | Op.div | Op.pow | Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
+				var rv:Dynamic = Operators.binary(op, boxSlot(f, sa), boxSlot(f, sb));
+				storeSlot(f, sa, rv);
+			case Op.lt:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] < Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), "<");
+				storeRef(f, sa, r);
+			case Op.lte:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] <= Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), "<=");
+				storeRef(f, sa, r);
+			case Op.gt:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] > Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), ">");
+				storeRef(f, sa, r);
+			case Op.gte:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] >= Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), ">=");
+				storeRef(f, sa, r);
+			case Op.eq:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] == Slots.nums[ib] : Seed.looseEq(boxSlot(f, sa), boxSlot(f, sb));
+				storeRef(f, sa, r);
+			case Op.neq:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] != Slots.nums[ib] : !Seed.looseEq(boxSlot(f, sa), boxSlot(f, sb));
+				storeRef(f, sa, r);
+			case Op.strict_eq:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] == Slots.nums[ib] : (Slots.tags[ia] != Slots.tags[ib] ? false : Seed.strictEq(boxSlot(f, sa), boxSlot(f, sb)));
+				storeRef(f, sa, r);
+			case Op.strict_neq:
+				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] != Slots.nums[ib] : (Slots.tags[ia] != Slots.tags[ib] ? true : !Seed.strictEq(boxSlot(f, sa), boxSlot(f, sb)));
+				storeRef(f, sa, r);
+			case Op.instanceof_:
+				storeRef(f, sa, Lib.instanceOf(boxSlot(f, sa), boxSlot(f, sb)));
+			case Op.in_:
+				var obj:Dynamic = boxSlot(f, sb);
+				if (!Lib.isObject(obj)) Lib.error("TypeError", "Cannot use 'in' operator to search for '" + Seed.text(boxSlot(f, sa)) + "' in " + Seed.text(obj));
+				storeRef(f, sa, Lib.has(obj, Lib.key(boxSlot(f, sa))));
+			case Op.delete_:
+				storeRef(f, sa, Run.jitDeleteProperty(boxSlot(f, sa), boxSlot(f, sb), f.c.code.strict));
+			case _:
+		}
+	}
+
+	@:keep @:hxmc.export("sj_unop")
+	static function hjUnOp(f:Frame, op:Int, s:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + s + 1;
+		var is = f.base + s;
+		switch op {
+			case Op.neg | Op.plus | Op.inc | Op.dec | Op.not:
+				var rv:Dynamic = Operators.unary(op, boxSlot(f, s));
+				storeSlot(f, s, rv);
+			case Op.post_inc | Op.post_dec:
+				var v:Dynamic = Operators.toNumeric(boxSlot(f, s));
+				storeSlot(f, s, v);
+				var r2:Dynamic = Operators.unary(op == Op.post_inc ? Op.inc : Op.dec, v);
+				storeSlot(f, s + 1, r2);
+			case Op.lnot:
+				var truth = if (Slots.tags[is]) {
+					var x = Slots.nums[is];
+					x != 0 && x == x;
+				} else {
+					var v:Dynamic = f.S[is];
+					Std.isOfType(v, StrRope) ? (cast v : StrRope).len > 0 : Seed.truth(v);
+				}
+				storeRef(f, s, !truth);
+			case Op.typeof_:
+				storeRef(f, s, Slots.tags[is] ? "number" : (Std.isOfType(f.S[is], StrRope) ? "string" : Seed.typeOf(f.S[is])));
+			case Op.to_string:
+				if (!Slots.tags[is] && Std.isOfType(f.S[is], StrRope)) return;
+				var v:Dynamic = boxSlot(f, s);
+				if (Std.isOfType(v, helder.js.Symbols.JsSymbol)) Lib.error("TypeError", "Cannot convert a Symbol value to a string");
+				storeRef(f, s, Seed.text(v));
+			case Op.to_object:
+				storeRef(f, s, Lib.toObject(boxSlot(f, s)));
+			case Op.to_propkey:
+				storeSlot(f, s, Run.jitPropKey(boxSlot(f, s)));
+			case _:
+		}
+	}
+
+	@:keep @:hxmc.export("sj_cmp")
+	static function hjCmp(f:Frame, kind:Int, sa:Int, sb:Int, pc:Int, sp:Int):Int {
+		f.sp = f.base + sp;
+		f.pc = pc;
+		var ia = f.base + sa, ib = f.base + sb;
+		if (kind == 4 || kind == 5) {
+			var ta = Slots.tags[ia], tb = Slots.tags[ib];
+			var eq = if (ta && tb) Slots.nums[ia] == Slots.nums[ib] else if (ta != tb) false else Seed.strictEq(boxSlot(f, sa), boxSlot(f, sb));
+			return (kind == 4 ? eq : !eq) ? 1 : 0;
+		}
+		var a:Dynamic = boxSlot(f, sa), b:Dynamic = boxSlot(f, sb);
+		var res = switch kind {
+			case 0: Lib.relation(a, b, "<");
+			case 1: Lib.relation(a, b, "<=");
+			case 2: Lib.relation(a, b, ">");
+			case 3: Lib.relation(a, b, ">=");
+			case 6: Seed.looseEq(a, b);
+			case _: !Seed.looseEq(a, b);
+		};
+		return res ? 1 : 0;
+	}
+
+	@:keep @:hxmc.export("sj_cmp_loc_num")
+	static function hjCmpLocNum(f:Frame, loc:Int, ci:Int, kind:Int, pc:Int, sp:Int):Int {
+		f.sp = f.base + sp;
+		f.pc = pc;
+		var nv = f.c.code.numConsts[ci];
+		if (kind == 4 || kind == 5) {
+			var il = f.base + loc;
+			var eq = Slots.tags[il] && Slots.nums[il] == nv;
+			return (kind == 4 ? eq : !eq) ? 1 : 0;
+		}
+		var a:Dynamic = boxSlot(f, loc);
+		var b:Dynamic = (nv : Dynamic);
+		var res = switch kind {
+			case 0: Lib.relation(a, b, "<");
+			case 1: Lib.relation(a, b, "<=");
+			case 2: Lib.relation(a, b, ">");
+			case 3: Lib.relation(a, b, ">=");
+			case 6: Seed.looseEq(a, b);
+			case _: !Seed.looseEq(a, b);
+		};
+		return res ? 1 : 0;
+	}
+
+	@:keep @:hxmc.export("sj_truth")
+	static function hjTruth(f:Frame, slot:Int):Int {
+		var i = f.base + slot;
+		if (Slots.tags[i]) {
+			var x = Slots.nums[i];
+			return x != 0 && x == x ? 1 : 0;
+		}
+		var v:Dynamic = f.S[i];
+		if (Std.isOfType(v, StrRope)) return (cast v : StrRope).len > 0 ? 1 : 0;
+		return Seed.truth(v) ? 1 : 0;
+	}
+
+	@:keep @:hxmc.export("sj_loc_slow")
+	static function hjLocSlow(f:Frame, kind:Int, a:Int, b:Int, dstOrPc:Int, pc:Int, sp:Int):Void {
+		f.sp = f.base + sp;
+		f.pc = pc;
+		switch kind {
+			case 0: // inc_loc a
+				var r:Dynamic = Operators.unary(Op.inc, boxSlot(f, a));
+				storeSlot(f, a, r);
+			case 1: // dec_loc a
+				var r:Dynamic = Operators.unary(Op.dec, boxSlot(f, a));
+				storeSlot(f, a, r);
+			case 2: // add_loc_loc dst=a src=b
+				var ia = f.base + a, ib = f.base + b;
+				var r:Dynamic = StrRope.addSlots(f.S[ia], Slots.tags[ia], Slots.nums[ia], f.S[ib], Slots.tags[ib], Slots.nums[ib]);
+				if (r != null) storeRef(f, a, r) else {
+					r = Seed.add(boxSlot(f, a), boxSlot(f, b));
+					storeSlot(f, a, r);
+				}
+			case 3: // get_loc_add_num slot=a ci=b dst=dstOrPc
+				var ia = f.base + a, nv = f.c.code.numConsts[b];
+				var r:Dynamic = StrRope.addSlots(f.S[ia], Slots.tags[ia], Slots.nums[ia], null, true, nv);
+				if (r != null) storeRef(f, dstOrPc, r) else {
+					r = Seed.add(boxSlot(f, a), (nv : Dynamic));
+					storeSlot(f, dstOrPc, r);
+				}
+			case _: // get_loc_sub_num slot=a ci=b dst=dstOrPc
+				var r:Dynamic = Operators.binary(Op.sub, boxSlot(f, a), f.c.code.numConsts[b]);
+				storeSlot(f, dstOrPc, r);
+		}
+	}
+
+	@:keep @:hxmc.export("sj_var_op")
+	static function hjVarOp(f:Frame, op:Int, arg:Int, slot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + slot;
+		var b = f.c.code;
+		switch op {
+			case Op.get_var:
+				var gv:Dynamic = Run.jitGlobalGet(b.consts[arg], false);
+				storeSlot(f, slot, gv);
+			case Op.get_var_undef:
+				var gv:Dynamic = Run.jitGlobalGet(b.consts[arg], true);
+				storeSlot(f, slot, gv);
+			case Op.put_var:
+				Run.jitGlobalPut(b.consts[arg], boxSlot(f, slot), b.strict);
+			case Op.put_var_init:
+				Run.jitGlobalPutInit(b.consts[arg], boxSlot(f, slot), b.strict);
+			case Op.delete_var:
+				storeRef(f, slot, Run.jitDeleteVar(b.consts[arg]));
+			case Op.get_var_ref_check | Op.put_var_ref_check:
+				Run.jitUninitializedRef(b, arg);
+			case Op.inc_var_ref:
+				var r = f.c.refs[arg];
+				if (r.isNum) r.n = r.n + 1.0 else Run.slowIncRef(r);
+			case Op.get_cell_check | Op.put_cell_check:
+				Run.jitUninitialized(b, arg);
+			case _:
+		}
+	}
+
+	@:keep @:hxmc.export("sj_misc")
+	static function hjMisc(f:Frame, op:Int, a0:Int, a1:Int, slot:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + slot;
+		var b = f.c.code;
+		switch op {
+			case Op.object:
+				storeRef(f, slot, new JsObject(Builtins.ObjectProto));
+			case Op.fclosure:
+				storeRef(f, slot, Run.jitClosure(b.consts[a0], f));
+			case Op.array_from:
+				var n = a0;
+				var base = f.base + slot;
+				if (n == 0) {
+					storeRef(f, slot, new JsArray(Builtins.ArrayProto, null, []));
+				} else {
+					var allNum = true;
+					for (i in 0...n) if (!Slots.tags[base + i]) {
+						allNum = false;
+						break;
+					}
+					if (allNum) {
+						var an = new Array<Float>();
+						an.resize(n);
+						for (i in 0...n) an[i] = Slots.nums[base + i];
+						var arr = new JsArray(Builtins.ArrayProto, null, an);
+						arr.length = n;
+						storeRef(f, slot, arr);
+					} else {
+						var items = new Array<Dynamic>();
+						items.resize(n);
+						for (i in 0...n) items[i] = boxSlot(f, slot + i);
+						var arr = new JsArray(Builtins.ArrayProto, items);
+						arr.length = n;
+						storeRef(f, slot, arr);
+					}
+				}
+			case Op.define_array_el:
+				Lib.defineOwn(boxSlot(f, slot - 2), Lib.key(boxSlot(f, slot - 1)), boxSlot(f, slot));
+			case Op.append:
+				var idx = Run.jitAppend(boxSlot(f, slot - 2), boxSlot(f, slot - 1), boxSlot(f, slot));
+				storeNum(f, slot - 1, idx);
+			case Op.copy_data_properties:
+				var m = a0;
+				Run.jitCopyDataProperties(boxSlot(f, slot - 1 - (m & 3)), boxSlot(f, slot - 1 - ((m >> 2) & 7)), boxSlot(f, slot - 1 - ((m >> 5) & 7)));
+			case Op.set_name:
+				Run.jitSetName(boxSlot(f, slot - 1), b.consts[a0]);
+			case Op.set_name_computed:
+				Run.jitSetName(boxSlot(f, slot - 1), helder.js.Symbols.functionName(Lib.key(boxSlot(f, slot - 2))));
+			case Op.set_proto:
+				var p:Dynamic = boxSlot(f, slot);
+				if (p == null || Lib.isObject(p)) Lib.setPrototype(boxSlot(f, slot - 1), p);
+			case Op.define_method:
+				Run.jitDefineMethod(f, boxSlot(f, slot - 1), b.consts[a0], boxSlot(f, slot), a1);
+			case Op.define_method_computed:
+				Run.jitDefineMethod(f, boxSlot(f, slot - 1), boxSlot(f, slot), boxSlot(f, slot + 1), a0);
+			case Op.regexp:
+				storeRef(f, slot - 1, Seed.libRegExp(boxSlot(f, slot - 1), boxSlot(f, slot)));
+			case Op.special_object:
+				var res:Dynamic = switch a0 {
+					case Special.ARGUMENTS | Special.MAPPED_ARGUMENTS | Special.GIVEN_ARGUMENTS: Run.jitArguments(f, a0);
+					case Special.VAR_OBJECT: new JsObject(null);
+					case Special.THIS_FUNC: f.fn;
+					case Special.NEW_TARGET: f.newTarget;
+					case _: f.c.home;
+				};
+				storeRef(f, slot, res);
+			case Op.rest:
+				var first = a0;
+				storeRef(f, slot, Lib.array(first < f.args.length ? f.args.slice(first) : []));
+			case Op.apply:
+				if (a0 == 0 && Run.jitApply(f, slot, pc)) return;
+				var args = Lib.toList(boxSlot(f, slot + 2));
+				var r:Dynamic = a0 == 0 ? Lib.call(boxSlot(f, slot), boxSlot(f, slot + 1), args) : Lib.construct(boxSlot(f, slot), args, boxSlot(f, slot + 1));
+				storeSlot(f, slot, r);
+			case Op.close_loc:
+				var i = f.base + a0;
+				var r:Ref = cast f.S[i];
+				f.S[i] = new Ref(r.v, r.n, r.isNum);
+			case Op.get_array_el2:
+				hjGetArrayEl(f, slot - 2, slot - 1, slot - 1, pc);
+			case Op.get_array_el3:
+				var o:Dynamic = boxSlot(f, slot - 2), rawK:Dynamic = boxSlot(f, slot - 1);
+				if (o == null || Lib.same(o, Lib.undef())) Lib.get(o, rawK);
+				var k:Dynamic = Run.jitPropKey(rawK);
+				storeSlot(f, slot - 1, k);
+				var av:Dynamic = Lib.get(o, k);
+				storeSlot(f, slot, av);
+			case Op.put_array_el_loc_num:
+				var al = a0 & 1023, il = a0 >> 10, ci = a1;
+				var nv = b.numConsts[ci];
+				var ai = f.base + al, ii = f.base + il;
+				if (Slots.tags[ii] && !Slots.tags[ai] && Std.isOfType(f.S[ai], JsArray)) {
+					var a:JsArray = cast f.S[ai];
+					var fi = Slots.nums[ii];
+					var idx = Std.int(fi);
+					if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
+						if (a.nums != null) {
+							if (idx < a.nums.length) {
+								a.nums[idx] = nv;
+								return;
+							}
+							if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto()) {
+								a.nums.push(nv);
+								a.length = a.nums.length;
+								return;
+							}
+						} else if (idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
+							a.items[idx] = (nv : Dynamic);
+							return;
+						}
+					}
+				}
+				var ov:Dynamic = boxSlot(f, al), kv:Dynamic = boxSlot(f, il);
+				if (b.strict) Lib.put(ov, kv, (nv : Dynamic)) else Run.jitSloppyPut(ov, kv, (nv : Dynamic));
+			case Op.for_in_start:
+				Run.jitForInStart(f, slot - 1);
+			case Op.for_in_next:
+				Run.jitForInNext(f, slot);
+			case Op.throw_:
+				throw Frames.throwing(boxSlot(f, slot));
+			case Op.throw_error:
+				Run.jitThrowError(b.consts[a0], a1);
+			case Op.get_loc_check: // TDZ error
+				Run.jitUninitialized(b, a0);
+			case Op.perm4 | Op.perm5 | Op.insert4 | Op.swap2 | Op.rot4l | Op.rot5l | Op.dup3:
+				doStackPerm(f, op, slot);
+			case _:
+				Run.jitRareOp(f, op, a0, slot - 1);
+		}
+	}
+
+	// o.name = v in an object literal or a class's fields, after o the value; `ci` its site: the shape before (ownShape) and after (protoShape)
+	@:keep @:hxmc.export("sj_define_field")
+	static function hjDefineField(f:Frame, objSlot:Int, ci:Int, pc:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + objSlot + 2;
+		var site:Sites.Site = cast f.c.code.consts[ci];
+		var o:Dynamic = f.S[f.base + objSlot];
+		if (!Slots.tags[f.base + objSlot] && Std.isOfType(o, JsObject)) {
+			var obj:JsObject = cast o;
+			if (obj.bits == 0 && obj.form == Form.PLAIN) {
+				var s = obj.shape;
+				if (s == site.ownShape) {
+					obj.pushSlot(site.ownSlot, boxSlot(f, objSlot + 1));
+					obj.shape = site.protoShape;
+					return;
+				}
+				if (!s.dict && s.layout == null) {
+					var slot = s.slotOf(site.key);
+					if (slot < 0) {
+						var next = s.with(site.key, 0, Shapes.KEYS, false);
+						if (next != null) {
+							site.ownShape = s;
+							site.ownSlot = s.size();
+							site.protoShape = next;
+							obj.pushSlot(s.size(), boxSlot(f, objSlot + 1));
+							obj.shape = next;
+							return;
+						}
+					} else if (s.attrs[slot] == 0) {
+						obj.setSlot(slot, boxSlot(f, objSlot + 1));
+						return;
+					}
+				}
+			}
+		}
+		Lib.defineOwn(boxSlot(f, objSlot), site.key, boxSlot(f, objSlot + 1));
+	}
+
+	@:keep @:hxmc.export("sj_new_cell")
+	static function hjNewCell(f:Frame, slot:Int):Void {
+		var i = f.base + slot;
+		var r = Slots.tags[i] ? new Ref(null, Slots.nums[i], true) : new Ref(f.S[i], 0, false);
+		Slots.tags[i] = false;
+		f.S[i] = r;
+	}
+
+	// an operation's numbers for sj_misc: its operands, and the slot it works from, `top` the first free one
+	static var arg0 = 0;
+	static var arg1 = 0;
+
+	static function decode(op:Int, code:Vector<Int>, pc:Int, top:Int):Int {
+		var n = Op.SIZE[op];
+		arg0 = n > 0 ? code[pc] : 0;
+		arg1 = n > 1 ? code[pc + 1] : 0;
+		return switch op {
+			case Op.define_class | Op.define_class_computed:
+				arg0 = (arg0 << 1) | (arg1 & 1);
+				top;
+			case Op.put_array_el_loc_num:
+				arg0 |= arg1 << 10;
+				arg1 = code[pc + 2];
+				top;
+			case Op.define_method_computed: top - 2;
+			case Op.array_from: top - arg0;
+			case Op.apply: top - 3;
+			case Op.define_array_el | Op.append | Op.set_proto | Op.regexp | Op.define_method: top - 1;
+			case _: top;
+		}
+	}
+
+	// one of them run for the interpreter, at pc, `top` its first free slot: the next
+	public static function step(f:Frame, op:Int, pc:Int, top:Int):Int {
+		var code = f.c.code.code, slot = decode(op, code, pc, top);
+		hjMisc(f, op, arg0, arg1, slot, pc + Op.SIZE[op]);
+		return top + stackEffect(code, pc - 1, op);
+	}
+
+	// An operation compiled code does not have: the interpreter runs the rest of the function. (In a loop, its loops are
+	// not entered from the interpreter again: each turn would be a native frame deeper.)
+	@:keep @:hxmc.export("sj_exit")
+	static function hjExit(f:Frame, pc:Int, slot:Int, looped:Int):Void {
+		f.pc = pc;
+		f.sp = f.base + slot;
+		if (looped != 0) f.c.code.osrState = -1;
+		var v:Dynamic = Run.jitResume(f);
+		storeSlot(f, f.c.code.localCount, v);
+	}
+
+	static function doStackPerm(f:Frame, op:Int, sp:Int):Void {
+		switch op {
+			case Op.dup3: for (i in 0...3) copySlotLocal(f, sp + i, sp - 3 + i);
+			case Op.insert4:
+				copySlotLocal(f, sp, sp - 1);
+				move(f, sp - 1, sp - 4);
+			case Op.perm4: move(f, sp - 2, sp - 4);
+			case Op.perm5: move(f, sp - 2, sp - 5);
+			case Op.swap2:
+				move(f, sp - 4, sp - 1);
+				move(f, sp - 4, sp - 1);
+			case Op.rot4l: move(f, sp - 4, sp - 1);
+			case _: move(f, sp - 5, sp - 1);
+		}
+	}
+
+	// a slot's value to another's place, those between one nearer to where it was
+	static function move(f:Frame, from:Int, to:Int):Void {
+		var i = f.base + from, t = Slots.tags[i], n = t ? Slots.nums[i] : 0.0, v:Dynamic = t ? null : f.S[i];
+		var d = from < to ? 1 : -1, at = from;
+		while (at != to) {
+			copySlotLocal(f, at, at + d);
+			at += d;
+		}
+		i = f.base + to;
+		Slots.tags[i] = t;
+		if (t) Slots.nums[i] = n else f.S[i] = v;
+	}
+
+
+	// ---- Compiler ----
+
+	static function isSupported(op:Int):Bool {
+		return switch op {
+			case Op.push_num | Op.push_const | Op.fclosure | Op.undefined | Op.null_ | Op.push_this
+				| Op.push_false | Op.push_true | Op.object | Op.special_object | Op.rest
+				| Op.drop | Op.nip | Op.nip1 | Op.dup | Op.dup1 | Op.dup2 | Op.dup3
+				| Op.insert2 | Op.insert3 | Op.insert4 | Op.perm3 | Op.perm4 | Op.perm5
+				| Op.swap | Op.swap2 | Op.rot3l | Op.rot3r | Op.rot4l | Op.rot5l
+				| Op.call | Op.call_method | Op.call_constructor | Op.array_from | Op.apply
+				| Op.return_ | Op.return_undef | Op.throw_ | Op.throw_error | Op.regexp
+				| Op.get_var_undef | Op.get_var | Op.put_var | Op.put_var_init | Op.delete_var
+				| Op.get_field | Op.get_field2 | Op.put_field
+				| Op.get_array_el | Op.get_array_el2 | Op.get_array_el3 | Op.put_array_el
+				| Op.define_field | Op.set_name | Op.set_name_computed | Op.set_proto
+				| Op.define_array_el | Op.append | Op.copy_data_properties
+				| Op.define_method | Op.define_method_computed
+				| Op.get_loc | Op.put_loc | Op.set_loc | Op.set_loc_uninitialized
+				| Op.get_loc_check | Op.put_loc_check | Op.put_loc_check_init
+				| Op.get_cell | Op.put_cell | Op.set_cell
+				| Op.get_cell_check | Op.put_cell_check | Op.put_cell_check_init
+				| Op.new_cell | Op.close_loc
+				| Op.get_var_ref | Op.put_var_ref | Op.set_var_ref
+				| Op.get_var_ref_check | Op.put_var_ref_check | Op.put_var_ref_check_init
+				| Op.if_false | Op.if_true | Op.goto_
+				| Op.to_object | Op.to_propkey | Op.to_string
+				| Op.for_in_start | Op.for_in_next
+				| Op.neg | Op.plus | Op.dec | Op.inc | Op.post_dec | Op.post_inc | Op.not | Op.lnot
+				| Op.typeof_ | Op.delete_
+				| Op.mul | Op.div | Op.mod | Op.add | Op.sub | Op.pow
+				| Op.shl | Op.sar | Op.shr | Op.and | Op.xor | Op.or
+				| Op.lt | Op.lte | Op.gt | Op.gte | Op.instanceof_ | Op.in_
+				| Op.eq | Op.neq | Op.strict_eq | Op.strict_neq
+				| Op.is_undefined_or_null | Op.is_undefined | Op.is_null
+				| Op.nop | Op.line_num
+				| Op.get_length | Op.cmp_jump
+				| Op.inc_loc | Op.dec_loc | Op.inc_var_ref | Op.add_loc_loc
+				| Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump
+				| Op.get_loc_sub_num | Op.get_loc_add_num
+				| Op.get_loc_array_el | Op.put_array_el_loc_num
+				| Op.get_loc_field | Op.get_loc_length | Op.get_this_field
+				| Op.catch_ | Op.nip_catch | Op.gosub | Op.ret
+				| Op.for_of_start | Op.for_of_next | Op.iterator_close
+				| Op.check_ctor | Op.check_ctor_return | Op.init_ctor
+				| Op.get_super | Op.get_super_value | Op.set_home_object
+				| Op.get_private_field | Op.put_private_field | Op.define_private_field
+				| Op.add_brand | Op.check_brand | Op.define_class | Op.define_class_computed | Op.private_symbol:
+				true;
+			case _:
+				false;
+		}
+	}
+
+	static function typeofKnown(name:String):Bool
+		return switch name {
+			case "number" | "string" | "undefined" | "boolean" | "function" | "object": true;
+			case _: false;
+		}
+
+	static inline function cmpCond(kind:Int, jumpWhenTrue:Bool):Int {
+		var base = switch kind {
+			case 0: Arm64.COND_MI; // <  (false for NaN)
+			case 1: Arm64.COND_LS; // <= (false for NaN)
+			case 2: Arm64.COND_GT; // >  (false for NaN)
+			case 3: Arm64.COND_GE; // >= (false for NaN)
+			case 4 | 6: Arm64.COND_EQ; // === / == (false for NaN)
+			case _: Arm64.COND_NE; // !== / != (true for NaN)
+		};
+		return jumpWhenTrue ? base : (base ^ 1);
+	}
+
+	static inline function stackEffect(code:Vector<Int>, pc:Int, op:Int):Int {
+		return switch op {
+			case Op.call: -code[pc + 1];
+			case Op.call_method | Op.call_constructor: -code[pc + 1] - 1;
+			case Op.array_from: 1 - code[pc + 1];
+			case _: Op.STACK[op];
+		};
+	}
+
+	public static function compile(b:Code):Null<SlotsCompiled> {
+		if (!Jit.enabled || !enabled || !init()) return null;
+		if (b.funcKind != FuncKind.NORMAL) return null;
+		var code = b.code;
+		if (code == null || code.length == 0 || code.length > MAX_BC_LEN) return null;
+		var lc = b.localCount;
+		if (lc + b.maxStack >= MAX_SLOTS) return null;
+
+		var t = find(b);
+		if (t == null) {
+			t = build(b);
+			if (t == null) return null;
+			var h = hash(b.code);
+			if (templates.exists(h)) templates.get(h).push(t) else templates.set(h, [t]);
+			compiledCount++;
+		}
+		return instance(b, t);
+	}
+
+	static final templates = new Map<Int, Array<Template>>();
+
+	static function hash(code:Vector<Int>):Int {
+		var h = code.length;
+		for (i in 0...code.length) h = h * 31 + code[i];
+		return h;
+	}
+
+	static function find(b:Code):Null<Template> {
+		var known = templates.get(hash(b.code));
+		if (known != null) for (t in known) if (t.fits(b)) return t;
+		return null;
+	}
+
+	public static function compiledBefore(b:Code):Null<SlotsCompiled> {
+		if (!enabled || !initialized || !available || b.funcKind != FuncKind.NORMAL || b.code.length > MAX_BC_LEN) return null;
+		// (a copy's: compiled where it was run before, and not looked for where it was not)
+		var t:Template = b.origin == null ? find(b) : b.origin.jitEntry;
+		return t == null ? null : instance(b, t);
+	}
+
+	// b's own of it: its numbers off the heap (they never move), its constants' sites, its counts for the call stubs
+	static function instance(b:Code, t:Template):Null<SlotsCompiled> {
+		var numConsts = b.numConsts, n = numConsts != null ? numConsts.length : 0;
+		var info = JitMem.allocOffHeap(32 + n * 8);
+		if (info.isNull()) return null;
+		var nums = info.add(32);
+		for (i in 0...n) Mem.setF64(nums, i * 8, numConsts[i]);
+		for (ci in t.sites) Run.jitEnsureSite(b.consts, ci);
+		if (t.defines.length > 0) {
+			var all = new Vector<Dynamic>(t.consts + t.defines.length);
+			Vector.blit(b.consts, 0, all, 0, t.consts);
+			for (i in 0...t.defines.length) all[t.consts + i] = new Sites.Site(b.consts[t.defines[i]]);
+			b.consts = all;
+		}
+		if (b.origin != null) b.origin.jitEntry = t;
+		Mem.setPtr(info, 0, t.entry);
+		Mem.setPtr(info, 8, nums);
+		Mem.setI32(info, 16, b.argCount);
+		Mem.setI32(info, 20, b.localCount);
+		Mem.setI32(info, 24, b.localCount + b.maxStack);
+		Mem.setI32(info, 28, (b.needArgs ? 1 : 0) | ((b.strict || b.isArrow) ? 2 : 0) | (b.isClassConstructor ? 4 : 0));
+		return new SlotsCompiled(info, t.enterFromHaxe, t.osrPcs, t.osrAddrs, t.osrHeights);
+	}
+
+	static function build(b:Code, far = false):Null<Template> {
+		var code = b.code, lc = b.localCount, t = new Template(b);
+		// Pass 1: verify all ops supported + compute exact static sp at every reachable PC
+		var len = code.length;
+		var spAt = spAtBuf;
+		var labelAt = labelAtBuf;
+		var work = workBuf;
+		var backTargets = backBuf;
+		spAt.resize(len);
+		labelAt.resize(len);
+		for (i in 0...len) {
+			spAt[i] = -1;
+			labelAt[i] = -1;
+		}
+		work.resize(0);
+		backTargets.resize(0);
+		work.push(0);
+		spAt[0] = 0;
+
+		var a = new Arm64();
+
+		inline function getLabel(t:Int):Int {
+			var l = labelAt[t];
+			if (l < 0) {
+				l = a.newLabel();
+				labelAt[t] = l;
+			}
+			return l;
+		}
+
+		inline function recordBack(fromPc:Int, target:Int):Void {
+			if (target <= fromPc && backTargets.indexOf(target) < 0) backTargets.push(target);
+		}
+
+		// the catches (and for-ofs) around each operation: the innermost's place on the stack, and the one around it
+		var markAt = new Map<Int, Int>(), markPos = [-1], markOuter = [0];
+		// (where finally blocks return to)
+		var retSites:Array<Int> = [];
+		// (each loop's first and last operation)
+		var loops:Array<Int> = [];
+		var nipTo = new Map<Int, Int>();
+		var mark = 0;
+
+		inline function edge(target:Int, d:Int):Bool {
+			return if (target < 0 || target >= len || d < 0 || lc + d >= MAX_SLOTS) false else {
+				var prev = spAt[target];
+				if (prev == -1) {
+					spAt[target] = d;
+					if (mark != 0) markAt.set(target, mark);
+					work.push(target);
+					true;
+				} else prev == d;
+			}
+		}
+		inline function jump(from:Int, target:Int, d:Int):Bool {
+			return if (target < 0 || target >= len) false else {
+				getLabel(target);
+				if (target <= from) {
+					loops.push(target);
+					loops.push(from);
+				}
+				recordBack(from, target);
+				edge(target, d);
+			}
+		}
+
+		var hasCalls = false;
+		if (!isSupported(code[0])) return null;
+		while (work.length > 0) {
+			var p = work.pop();
+			var d = spAt[p];
+			var op = code[p];
+			if (!isSupported(op)) {
+				// (compiled code leaves here; a loop after it is entered from the interpreter)
+				mark = markAt.exists(p) ? markAt.get(p) : 0;
+				switch op {
+					case Op.template_object | Op.put_super_value | Op.private_in | Op.import_: edge(p + 1 + Op.SIZE[op], d + Op.STACK[op]);
+					case _:
+				}
+				continue;
+			}
+			if (op == Op.call || op == Op.call_method || op == Op.call_constructor || op == Op.apply) hasCalls = true;
+			var next = p + 1 + Op.SIZE[op];
+			var after = d + stackEffect(code, p, op);
+			mark = markAt.exists(p) ? markAt.get(p) : 0;
+			if (op == Op.nip_catch) {
+				if (mark == 0) return null;
+				after = markPos[mark] + 1;
+				nipTo.set(p, after - 1);
+			}
+			while (markPos[mark] >= after) mark = markOuter[mark];
+			if (op == Op.catch_ || op == Op.for_of_start) {
+				markPos.push(after - 1);
+				markOuter.push(mark);
+				mark = markPos.length - 1;
+			}
+			var ok = switch op {
+				case Op.return_ | Op.return_undef | Op.throw_ | Op.throw_error | Op.ret: true;
+				case Op.goto_: jump(p, code[p + 1], after);
+				case Op.if_false | Op.if_true: jump(p, code[p + 1], after) && edge(next, after);
+				case Op.cmp_jump: jump(p, code[p + 3], after) && edge(next, after);
+				case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump: jump(p, code[p + 5], after) && edge(next, after);
+				case Op.gosub:
+					if (retSites.indexOf(next) < 0) retSites.push(next);
+					getLabel(next);
+					jump(p, code[p + 1], d + 1) && edge(next, d);
+				case _: next >= len || edge(next, after);
+			}
+			if (!ok) {
+				return null;
+			}
+		}
+		// (TBZ reaches 8191 instructions: a slow path may be further in a long function)
+		a.far = far || len > 600;
+
+		// The property names' constants (Site objects from the start: compiled code reads them without asking),
+		// and those of object literals, whose sites come after the function's constants
+		var consts = b.consts;
+		var defineSite = t.consts;
+		var p = 0;
+		while (p < len) {
+			var op = code[p];
+			if (spAt[p] >= 0) switch op {
+				case Op.get_field | Op.get_field2 | Op.put_field | Op.get_this_field | Op.get_length:
+					t.sites.push(code[p + 1]);
+				case Op.get_loc_field | Op.get_loc_length:
+					t.sites.push(code[p + 2]);
+				case Op.define_field:
+					t.defines.push(code[p + 1]);
+				case _:
+			}
+			p += 1 + Op.SIZE[op];
+		}
+
+		inline function isIf(at:Int):Bool return at < len && (code[at] == Op.if_false || code[at] == Op.if_true);
+		// a && b, a || b: where a jump of a value kept (dup, if, drop) ends up, `jt` what the value is, past the tests of it
+		// there; keeps: whether the value is still asked for
+		var keeps = false;
+		function thread(to:Int, jt:Bool):Int {
+			var same = jt ? Op.if_true : Op.if_false;
+			keeps = true;
+			for (_ in 0...16) {
+				var dup = code[to] == Op.dup, at = dup ? to + 1 : to;
+				if (!isIf(at)) break;
+				if (code[at] == same) {
+					to = code[at + 1];
+					if (dup) continue;
+				} else if (at + 3 >= len) break;
+				else if (!dup) to = at + 2;
+				else if (code[at + 2] == Op.drop) to = at + 3;
+				else break;
+				keeps = false;
+				break;
+			}
+			return to;
+		}
+		p = 0;
+		while (p < len) {
+			if (spAt[p] >= 0 && code[p] == Op.dup && isIf(p + 1)) getLabel(thread(code[p + 2], code[p + 1] == Op.if_true));
+			p += 1 + Op.SIZE[code[p]];
+		}
+
+		// Out-of-line slow stubs appended after main bytecode stream
+		var slowFns:Array<() -> Void> = [];
+		inline function addSlow(fn:() -> Void):Int {
+			var lbl = a.newLabel();
+			slowFns.push(() -> {
+				a.bind(lbl);
+				fn();
+			});
+			return lbl;
+		}
+
+		var epilogue = a.newLabel();
+		var epilogueUndef = a.newLabel();
+		var epilogueThrow = a.newLabel();
+
+		var pc = 0, curSp = 0, litAt = -1, litCi = -1;
+
+		// ---- Fast Entry Prologue ----
+		// Entered from shared stubEnter OR directly from stubCall/stubCallMethod!
+		// X19..X26 are already set up: [refs, nums, tags, numConsts, meta, rtTable, typeFlags, metaLimit].
+		a.stpPre(Arm64.X29, Arm64.X30, -16);
+
+		// Helper emitters
+		inline function callRt(rtIdx:Int):Void {
+			a.ldrX(Arm64.X15, Arm64.X24, rtIdx);
+			a.blr(Arm64.X15);
+		}
+		// a stub or a runtime function called with these numbers from a register on; a runtime function of the frame (X0)
+		// and these; that out of line, going on at a label
+		function call(first:Int, rtIdx:Int, a1:Int, a2:Int, a3:Int, a4:Int, a5:Int, a6:Int):Void {
+			a.movImm32(first, a1);
+			if (a2 != NONE) a.movImm32(first + 1, a2);
+			if (a3 != NONE) a.movImm32(first + 2, a3);
+			if (a4 != NONE) a.movImm32(first + 3, a4);
+			if (a5 != NONE) a.movImm32(first + 4, a5);
+			if (a6 != NONE) a.movImm32(first + 5, a6);
+			callRt(rtIdx);
+		}
+		function helper(rtIdx:Int, a1:Int, a2 = NONE, a3 = NONE, a4 = NONE, a5 = NONE, a6 = NONE):Void {
+			a.ldrX(Arm64.X0, Arm64.X23, 0);
+			call(Arm64.X1, rtIdx, a1, a2, a3, a4, a5, a6);
+		}
+		function slowHelper(after:Int, rtIdx:Int, a1:Int, a2 = NONE, a3 = NONE, a4 = NONE, a5 = NONE, a6 = NONE):Int
+			return addSlow(() -> {
+				helper(rtIdx, a1, a2, a3, a4, a5, a6);
+				a.b(after);
+			});
+		function stub0(rtIdx:Int, a1:Int, a2:Int, a3:Int, a4 = NONE):Void call(Arm64.X0, rtIdx, a1, a2, a3, a4, NONE, NONE);
+		function stub1(rtIdx:Int, a1:Int, a2:Int, a3:Int, a4:Int):Void call(Arm64.X1, rtIdx, a1, a2, a3, a4, NONE, NONE);
+
+		// to numLbl where `reg` is a boxed number, W12 then 0 for T_BOXINT, 1 for T_BOXFLOAT
+		inline function emitIsNum(reg:Int, numLbl:Int):Void {
+			a.ldurH(Arm64.X12, reg, -8);
+			a.subXImm(Arm64.X12, Arm64.X12, Types.T_BOXINT);
+			a.cmpXImm(Arm64.X12, Types.T_BOXFLOAT - Types.T_BOXINT);
+			a.bCond(Arm64.COND_LS, numLbl);
+		}
+
+		// Copy slot `src` -> `dst` (branchless 6 instructions! Every Slots.refs slot holds null or valid GC ref)
+		function emitCopySlot(dst:Int, src:Int):Void {
+			if (dst == src) return;
+			a.ldrb(Arm64.X9, Arm64.X21, src);
+			a.ldrD(Arm64.D0, Arm64.X20, src);
+			a.ldrX(Arm64.X10, Arm64.X19, src);
+			a.strb(Arm64.X9, Arm64.X21, dst);
+			a.strD(Arm64.D0, Arm64.X20, dst);
+			a.strX(Arm64.X10, Arm64.X19, dst);
+		}
+
+		// Store Dynamic in `valReg` into constant slot `dst` (a boxed number unboxed, out of line).
+		function emitStoreDynConst(valReg:Int, dst:Int):Void {
+			var refLbl = a.newLabel(), doneLbl = a.newLabel();
+			var numLbl = addSlow(() -> {
+				var intLbl = a.newLabel(), storeLbl = a.newLabel();
+				a.cbzW(Arm64.X12, intLbl);
+				a.ldrD(Arm64.D0, valReg, 0);
+				a.b(storeLbl);
+				a.bind(intLbl);
+				a.ldrW(Arm64.X12, valReg, 0);
+				a.scvtfW(Arm64.D0, Arm64.X12);
+				a.bind(storeLbl);
+				a.strD(Arm64.D0, Arm64.X20, dst);
+				a.movzX(Arm64.X12, 1);
+				a.strb(Arm64.X12, Arm64.X21, dst);
+				a.b(doneLbl);
+			});
+			a.cbzX(valReg, refLbl);
+			emitIsNum(valReg, numLbl);
+			a.bind(refLbl);
+			a.strX(valReg, Arm64.X19, dst);
+			a.strb(Arm64.XZR, Arm64.X21, dst);
+			a.bind(doneLbl);
+		}
+
+		function emitBool(dst:Int, rtIdx:Int):Void {
+			a.ldrX(Arm64.X9, Arm64.X24, rtIdx);
+			a.strX(Arm64.X9, Arm64.X19, dst);
+			a.strb(Arm64.XZR, Arm64.X21, dst);
+		}
+
+		// Two numbers into D0 and D1.
+		function emitTwoNums(sa:Int, sb:Int, slowLbl:Int):Void {
+			a.ldrb(Arm64.X9, Arm64.X21, sa);
+			a.ldrb(Arm64.X10, Arm64.X21, sb);
+			a.andW(Arm64.X9, Arm64.X9, Arm64.X10);
+			a.cbzW(Arm64.X9, slowLbl);
+			a.ldrD(Arm64.D0, Arm64.X20, sa);
+			a.ldrD(Arm64.D1, Arm64.X20, sb);
+		}
+
+		// The value of `src` into the Ref in X10: a number with no barrier, a reference by the barrier's stub.
+		function emitPutRef(src:Int):Void {
+			var doneLbl = a.newLabel();
+			a.ldrb(Arm64.X9, Arm64.X21, src);
+			a.strb(Arm64.X9, Arm64.X10, offRefIsNum);
+			var refLbl = addSlow(() -> {
+				a.movX(Arm64.X0, Arm64.X10);
+				a.movImm32(Arm64.X1, offRefV);
+				a.ldrX(Arm64.X2, Arm64.X19, src);
+				callRt(RT_STUB_SET_REF_WB);
+				a.b(doneLbl);
+			});
+			a.cbzW(Arm64.X9, refLbl);
+			a.ldrD(Arm64.D0, Arm64.X20, src);
+			a.strDByte(Arm64.D0, Arm64.X10, offRefN);
+			a.bind(doneLbl);
+		}
+
+		// `typeof` of the value in `s`, its answer compared to a type's name (typeofKnown's): the branches.
+		function emitTypeofIs(s:Int, name:String, yes:Int, no:Int, curPc:Int):Void {
+			a.ldrb(Arm64.X9, Arm64.X21, s);
+			a.cbnzW(Arm64.X9, name == "number" ? yes : no);
+			a.ldrX(Arm64.X9, Arm64.X19, s);
+			a.cbzX(Arm64.X9, name == "object" ? yes : no);
+			a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+			a.cmpX(Arm64.X9, Arm64.X10);
+			a.bCond(Arm64.COND_EQ, name == "undefined" ? yes : no);
+			if (name == "undefined") {
+				a.b(no);
+				return;
+			}
+			a.ldurH(Arm64.X11, Arm64.X9, -8);
+			a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X11);
+			switch name {
+				case "string":
+					a.tbnzX(Arm64.X10, 3, yes);
+					a.movImm32(Arm64.X12, tStrRope);
+					a.cmpW(Arm64.X11, Arm64.X12);
+					a.bCond(Arm64.COND_EQ, yes);
+				case "boolean": a.tbnzX(Arm64.X10, 6, yes);
+				case "function": a.tbnzX(Arm64.X10, 2, yes);
+				case "number":
+					a.tbnzX(Arm64.X10, 4, yes);
+					a.tbnzX(Arm64.X10, 5, yes);
+				case _:
+					// (a host's value is neither: asked)
+					a.tbnzX(Arm64.X10, 2, no);
+					a.tbnzX(Arm64.X10, 0, yes);
+					helper(RT_H_UNOP, Op.typeof_, s, curPc);
+					a.ldrX(Arm64.X9, Arm64.X19, s);
+					a.ldrW(Arm64.X9, Arm64.X9, 0);
+					a.cmpWImm(Arm64.X9, 6);
+					// (of the answers as long as "object", the one that starts with an o)
+					a.bCond(Arm64.COND_NE, no);
+					a.ldrX(Arm64.X9, Arm64.X19, s);
+					a.ldrb(Arm64.X9, Arm64.X9, 4);
+					a.cmpWImm(Arm64.X9, 111);
+					a.bCond(Arm64.COND_EQ, yes);
+			}
+			a.b(no);
+		}
+
+		// The branch that comes next: if, or dup, if and drop (a && b, a || b), the value then kept for where it goes (brKeeps)
+		var brTrue = false, brTo = 0, brKeeps = false;
+		function takeBranch():Bool {
+			if (pc >= len || labelAt[pc] >= 0) return false;
+			if (isIf(pc)) {
+				brTrue = code[pc] == Op.if_true;
+				brTo = labelAt[code[pc + 1]];
+				brKeeps = false;
+				pc += 2;
+			} else if (code[pc] == Op.dup && isIf(pc + 1) && labelAt[pc + 1] < 0 && pc + 3 < len && code[pc + 3] == Op.drop) {
+				brTrue = code[pc + 1] == Op.if_true;
+				brTo = labelAt[thread(code[pc + 2], brTrue)];
+				brKeeps = keeps;
+				pc += 3;
+			} else return false;
+			litAt = -1;
+			return true;
+		}
+		// (a branch on a Bool: where it goes, with the Bool in its slot if that is asked for)
+		function takeBoolBranch(dst:Int):Bool {
+			if (!takeBranch()) return false;
+			if (brKeeps) {
+				var to = brTo, rtIdx = brTrue ? RT_BOOL_TRUE : RT_BOOL_FALSE;
+				brTo = addSlow(() -> {
+					emitBool(dst, rtIdx);
+					a.b(to);
+				});
+			}
+			return true;
+		}
+
+		// The truth of the reference in `reg`: to otherLbl where it is no object, Bool or string, to numLbl (if it may be one)
+		// where it is a boxed number. Clobbers X11 to X13.
+		function emitTruthRef(reg:Int, jt:Bool, tgtLbl:Int, fallLbl:Int, otherLbl:Int, numLbl = -1):Void {
+			var trueLbl = jt ? tgtLbl : fallLbl, falseLbl = jt ? fallLbl : tgtLbl;
+			var strLbl = addSlow(() -> {
+				a.tbzX(Arm64.X11, 3, otherLbl); // TF_STR
+				a.ldrW(Arm64.X11, reg, 0); // String.length
+				a.cbzW(Arm64.X11, falseLbl);
+				a.b(trueLbl);
+			});
+			a.cbzX(reg, falseLbl);
+			if (numLbl >= 0) emitIsNum(reg, numLbl);
+			a.ldrX(Arm64.X13, Arm64.X26, 0); // undef
+			a.cmpX(reg, Arm64.X13);
+			a.bCond(Arm64.COND_EQ, falseLbl);
+			a.ldurH(Arm64.X11, reg, -8);
+			a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+			a.tbnzX(Arm64.X11, 0, trueLbl); // TF_JSOBJ
+			a.tbzX(Arm64.X11, 6, strLbl); // TF_BOXBOOL
+			a.ldrW(Arm64.X11, reg, 0);
+			if (jt) a.cbnzW(Arm64.X11, tgtLbl) else a.cbzW(Arm64.X11, tgtLbl);
+			a.bind(fallLbl);
+		}
+
+		// Emit inline monomorphic property read (with inline overflow!) + out-of-line stubGetField fallback.
+		// `objSlot == -1` means `this` ([X23, #24]). `protoFirst == true` (for Op.get_field2 method calls) checks protoShape inline!
+		// Where a branch on the value comes next (takeBranch), the value is tested where it is, and goes to its slot only if
+		// it is asked for after.
+		function emitGetField(objSlot:Int, ci:Int, dstSlot:Int, curPc:Int, protoFirst:Bool = false):Void {
+			var contLbl = a.newLabel(), from = -1, readyLbl = a.newLabel();
+			var slowNonObjLbl = addSlow(() -> {
+				stub1(RT_STUB_GET_FIELD_PRIM, objSlot, ci, dstSlot, curPc);
+				a.b(contLbl);
+			});
+			var shapeMissLbl = addSlow(() -> {
+				// X9 = verified non-null JsObject, X11 = Site*, X12 = obj.shape!
+				a.movX(Arm64.X0, Arm64.X9);
+				stub1(RT_STUB_GET_FIELD_MISS, objSlot, ci, dstSlot, curPc);
+				a.b(contLbl);
+			});
+
+			// Hot inline fast path: JsObject + shape check + inline OR overflow slot read
+			if (objSlot < 0) {
+				a.ldrX(Arm64.X9, Arm64.X23, 3);
+			} else {
+				a.ldrb(Arm64.X9, Arm64.X21, objSlot);
+				a.cbnzW(Arm64.X9, slowNonObjLbl);
+				a.ldrX(Arm64.X9, Arm64.X19, objSlot);
+			}
+			a.cbzX(Arm64.X9, slowNonObjLbl);
+			a.ldurH(Arm64.X10, Arm64.X9, -8);
+			a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+			a.tbzX(Arm64.X10, 0, slowNonObjLbl);
+			a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
+			if (ci <= 4095) a.ldrX(Arm64.X11, Arm64.X11, ci) else {
+				a.movImm32(Arm64.X10, ci);
+				a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X10);
+			}
+			a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+			if (protoFirst) {
+				// Method lookup (obj.method()): 95% prototype hit!
+				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoShape);
+				a.cmpX(Arm64.X12, Arm64.X13);
+				a.bCond(Arm64.COND_NE, shapeMissLbl);
+				a.ldrXByte(Arm64.X13, Arm64.X9, offObjProto);
+				a.ldrXByte(Arm64.X14, Arm64.X11, offSiteProtoObj);
+				a.cmpX(Arm64.X13, Arm64.X14);
+				a.bCond(Arm64.COND_NE, shapeMissLbl);
+				a.ldrX(Arm64.X13, Arm64.X24, RT_SHAPES_EPOCH);
+				a.ldrW(Arm64.X13, Arm64.X13, 0);
+				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoEpoch);
+				a.cmpW(Arm64.X13, Arm64.X14);
+				a.bCond(Arm64.COND_NE, shapeMissLbl);
+				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoHolder);
+				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoSlot);
+				from = Arm64.X13;
+			} else {
+				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
+				a.cmpX(Arm64.X12, Arm64.X13);
+				a.bCond(Arm64.COND_NE, shapeMissLbl);
+				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
+				from = Arm64.X9;
+			}
+			var moreLbl = addSlow(() -> {
+				a.ldrXByte(Arm64.X12, from, offObjSlots);
+				a.ldrX(Arm64.X12, Arm64.X12, 1);
+				a.subXImm(Arm64.X10, Arm64.X14, JsObject.INLINE);
+				a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X10);
+				a.b(readyLbl);
+			});
+			a.cmpWImm(Arm64.X14, JsObject.INLINE);
+			a.bCond(Arm64.COND_CS, moreLbl);
+			a.addXImm(Arm64.X12, from, offObjS0);
+			a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+			a.bind(readyLbl);
+			if (protoFirst || !takeBranch()) {
+				emitStoreDynConst(Arm64.X10, dstSlot);
+				a.bind(contLbl);
+				return;
+			}
+			// (the stubs': the value in its slot)
+			var jt = brTrue, to = brTo, kept = brKeeps, fallLbl = a.newLabel();
+			slowFns.push(() -> {
+				a.bind(contLbl);
+				helper(RT_STUB_TRUTH, dstSlot);
+				if (jt) a.cbnzW(Arm64.X0, to) else a.cbzW(Arm64.X0, to);
+				a.b(fallLbl);
+			});
+			var numLbl = addSlow(() -> {
+				var intLbl = a.newLabel(), testLbl = a.newLabel(), zeroLbl = a.newLabel(), keepLbl = a.newLabel();
+				a.cbzW(Arm64.X12, intLbl);
+				a.ldrD(Arm64.D0, Arm64.X10, 0);
+				a.b(testLbl);
+				a.bind(intLbl);
+				a.ldrW(Arm64.X12, Arm64.X10, 0);
+				a.scvtfW(Arm64.D0, Arm64.X12);
+				a.bind(testLbl);
+				a.fcmpZero(Arm64.D0);
+				a.bCond(Arm64.COND_EQ, zeroLbl);
+				a.bCond(Arm64.COND_VS, zeroLbl);
+				a.b(jt ? keepLbl : fallLbl);
+				a.bind(zeroLbl);
+				a.b(jt ? fallLbl : keepLbl);
+				a.bind(keepLbl);
+				if (kept) {
+					a.strD(Arm64.D0, Arm64.X20, dstSlot);
+					a.movzX(Arm64.X12, 1);
+					a.strb(Arm64.X12, Arm64.X21, dstSlot);
+				}
+				a.b(to);
+			});
+			var outLbl = !kept ? to : addSlow(() -> {
+				a.strX(Arm64.X10, Arm64.X19, dstSlot);
+				a.strb(Arm64.XZR, Arm64.X21, dstSlot);
+				a.b(to);
+			});
+			emitTruthRef(Arm64.X10, jt, outLbl, fallLbl, addSlow(() -> {
+				a.strX(Arm64.X10, Arm64.X19, dstSlot);
+				a.strb(Arm64.XZR, Arm64.X21, dstSlot);
+				a.b(contLbl);
+			}), numLbl);
+		}
+
+		// Inline monomorphic own inline-slot (<4) property write (small-int or young/old-ref without barrier),
+		// falling out-of-line to RT_STUB_PUT_FIELD on miss/overflow/general-float/barrier.
+		function emitPutField(objSlot:Int, valSlot:Int, ci:Int, curPc:Int):Void {
+			var contLbl = a.newLabel();
+			var slowLbl = addSlow(() -> {
+				stub0(RT_STUB_PUT_FIELD, objSlot, valSlot, ci, curPc);
+				a.b(contLbl);
+			});
+			var storeLbl = a.newLabel();
+			// Small-int number (zero barrier!)
+			var numLbl = addSlow(() -> {
+				var notZeroLbl = a.newLabel();
+				a.ldrD(Arm64.D0, Arm64.X20, valSlot);
+				a.fcvtzsW(Arm64.X11, Arm64.D0);
+				a.scvtfW(Arm64.D1, Arm64.X11);
+				a.fcmp(Arm64.D0, Arm64.D1);
+				a.bCond(Arm64.COND_NE, slowLbl);
+				a.cbnzW(Arm64.X11, notZeroLbl);
+				a.fmovXFromD(Arm64.X12, Arm64.D0);
+				a.cbnzX(Arm64.X12, slowLbl);
+				a.bind(notZeroLbl);
+				a.addWImm(Arm64.X12, Arm64.X11, 128);
+				a.cmpWImm(Arm64.X12, 1152);
+				a.bCond(Arm64.COND_CS, slowLbl);
+				a.ldrX(Arm64.X10, Arm64.X24, RT_SMALL_INTS);
+				a.lslXImm(Arm64.X12, Arm64.X12, 4);
+				a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
+				a.addXImm(Arm64.X10, Arm64.X10, 8);
+				a.b(storeLbl);
+			});
+			a.ldrb(Arm64.X9, Arm64.X21, objSlot);
+			a.cbnzW(Arm64.X9, slowLbl);
+			a.ldrX(Arm64.X9, Arm64.X19, objSlot);
+			a.cbzX(Arm64.X9, slowLbl);
+			a.ldurH(Arm64.X10, Arm64.X9, -8);
+			a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+			a.tbzX(Arm64.X10, 0, slowLbl); // TF_JSOBJ
+			a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
+			if (ci <= 4095) a.ldrX(Arm64.X11, Arm64.X11, ci) else {
+				a.movImm32(Arm64.X10, ci);
+				a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X10);
+			}
+			a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+			a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
+			a.cmpX(Arm64.X12, Arm64.X13);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
+			a.cmpWImm(Arm64.X14, JsObject.INLINE);
+			a.bCond(Arm64.COND_CS, slowLbl);
+			a.ldrb(Arm64.X10, Arm64.X21, valSlot);
+			a.cbnzW(Arm64.X10, numLbl);
+			// Ref value: guard StrRope + write-barrier skip (val not young || obj young)
+			a.ldrX(Arm64.X10, Arm64.X19, valSlot);
+			a.cbzX(Arm64.X10, storeLbl);
+			a.ldurH(Arm64.X11, Arm64.X10, -8);
+			a.movImm32(Arm64.X12, tStrRope);
+			a.cmpW(Arm64.X11, Arm64.X12);
+			a.bCond(Arm64.COND_EQ, slowLbl);
+			a.ldrX(Arm64.X11, Arm64.X24, RT_YOUNG_START);
+			a.ldrX(Arm64.X11, Arm64.X11, 0);
+			a.ldrX(Arm64.X12, Arm64.X24, RT_YOUNG_END);
+			a.ldrX(Arm64.X12, Arm64.X12, 0);
+			a.subX(Arm64.X12, Arm64.X12, Arm64.X11);
+			a.subX(Arm64.X13, Arm64.X10, Arm64.X11);
+			a.cmpX(Arm64.X13, Arm64.X12);
+			a.bCond(Arm64.COND_CS, storeLbl); // val not young
+			a.subX(Arm64.X13, Arm64.X9, Arm64.X11);
+			a.cmpX(Arm64.X13, Arm64.X12);
+			a.bCond(Arm64.COND_CS, slowLbl); // obj not young & val young -> stubPutField handles prev-check + barrier
+			a.bind(storeLbl);
+			a.addXImm(Arm64.X12, Arm64.X9, offObjS0);
+			a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+			a.bind(contLbl);
+		}
+
+		// Emit inline truthiness test on `slot`, a number's out of line
+		function emitTruthBranch(slot:Int, jumpWhenTrue:Bool, tgtLbl:Int):Void {
+			var fallLbl = a.newLabel();
+			var numLbl = addSlow(() -> {
+				var zeroLbl = jumpWhenTrue ? fallLbl : tgtLbl;
+				a.ldrD(Arm64.D0, Arm64.X20, slot);
+				a.fcmpZero(Arm64.D0);
+				a.bCond(Arm64.COND_EQ, zeroLbl);
+				a.bCond(Arm64.COND_VS, zeroLbl);
+				a.b(jumpWhenTrue ? tgtLbl : fallLbl);
+			});
+			a.ldrb(Arm64.X9, Arm64.X21, slot);
+			a.cbnzW(Arm64.X9, numLbl);
+			a.ldrX(Arm64.X9, Arm64.X19, slot);
+			emitTruthRef(Arm64.X9, jumpWhenTrue, tgtLbl, fallLbl, addSlow(() -> {
+				helper(RT_H_TRUTH, slot);
+				if (jumpWhenTrue) a.cbnzW(Arm64.X0, tgtLbl) else a.cbzW(Arm64.X0, tgtLbl);
+				a.b(fallLbl);
+			}));
+		}
+
+
+		// Emit comparison + branch on slots `sa` and `sb` (numeric fast path + strict_eq/neq ref fast path!)
+		function emitCmpBranch(sa:Int, sb:Int, kind:Int, jt:Bool, tgtLbl:Int, curPc:Int):Void {
+			var opSp = lc + curSp;
+			var fallLbl = a.newLabel();
+			var slowLbl = addSlow(() -> {
+				helper(kind >= 4 ? RT_STUB_EQ : RT_H_CMP, kind, sa, sb, curPc, opSp);
+				if (jt) a.cbnzW(Arm64.X0, tgtLbl) else a.cbzW(Arm64.X0, tgtLbl);
+				a.b(fallLbl);
+			});
+
+			a.ldrb(Arm64.X9, Arm64.X21, sa);
+			a.ldrb(Arm64.X10, Arm64.X21, sb);
+			if (kind == 4 || kind == 5) {
+				// strict_eq (4) / strict_neq (5): fast path for BOTH nums AND refs (null/undef/obj/bool)!
+				var notBothNum = a.newLabel();
+				a.andW(Arm64.X11, Arm64.X9, Arm64.X10);
+				a.cbzW(Arm64.X11, notBothNum);
+				a.ldrD(Arm64.D0, Arm64.X20, sa);
+				a.ldrD(Arm64.D1, Arm64.X20, sb);
+				a.fcmp(Arm64.D0, Arm64.D1);
+				a.bCond(cmpCond(kind, jt), tgtLbl);
+				a.b(fallLbl);
+
+				a.bind(notBothNum);
+				var isEq = (kind == 4);
+				var eqLbl = (isEq == jt) ? tgtLbl : fallLbl;
+				var neLbl = (isEq == jt) ? fallLbl : tgtLbl;
+				// If tags differ -> definitely not strictly equal!
+				a.cmpW(Arm64.X9, Arm64.X10);
+				a.bCond(Arm64.COND_NE, neLbl);
+				// Both tags are 0 (refs): compare pointers
+				a.ldrX(Arm64.X9, Arm64.X19, sa);
+				a.ldrX(Arm64.X10, Arm64.X19, sb);
+				a.cmpX(Arm64.X9, Arm64.X10);
+				a.bCond(Arm64.COND_EQ, eqLbl);
+				// Pointers differ: if either is null -> definitely not equal!
+				a.cbzX(Arm64.X9, neLbl);
+				a.cbzX(Arm64.X10, neLbl);
+				// If X9 is JsObject or Bool -> identity equality -> definitely not equal!
+				a.ldurH(Arm64.X11, Arm64.X9, -8);
+				a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X11);
+				a.tbnzX(Arm64.X11, 0, neLbl); // TF_JSOBJ
+				a.tbnzX(Arm64.X11, 6, neLbl); // TF_BOXBOOL
+				// If X9 is undef -> identity equality -> definitely not equal!
+				a.ldrX(Arm64.X12, Arm64.X26, 0);
+				a.cmpX(Arm64.X9, Arm64.X12);
+				a.bCond(Arm64.COND_EQ, neLbl);
+				// Otherwise (String / BigInt): fall back to slow helper
+				a.b(slowLbl);
+			} else {
+				a.andW(Arm64.X11, Arm64.X9, Arm64.X10);
+				a.cbzW(Arm64.X11, slowLbl);
+				a.ldrD(Arm64.D0, Arm64.X20, sa);
+				a.ldrD(Arm64.D1, Arm64.X20, sb);
+				a.fcmp(Arm64.D0, Arm64.D1);
+				a.bCond(cmpCond(kind, jt), tgtLbl);
+			}
+			a.bind(fallLbl);
+		}
+
+		// is_null, is_undefined or is_undefined_or_null of slot `s`, and the branch taken (brTrue, brTo)
+		function emitNullBranch(op:Int, s:Int):Void {
+			var fallLbl = a.newLabel(), matchLbl = brTrue ? brTo : fallLbl;
+			a.ldrb(Arm64.X9, Arm64.X21, s);
+			a.cbnzW(Arm64.X9, brTrue ? fallLbl : brTo);
+			a.ldrX(Arm64.X9, Arm64.X19, s);
+			if (op == Op.is_null) {
+				if (brTrue) a.cbzX(Arm64.X9, brTo) else a.cbnzX(Arm64.X9, brTo);
+			} else {
+				if (op != Op.is_undefined) a.cbzX(Arm64.X9, matchLbl);
+				a.ldrX(Arm64.X10, Arm64.X26, 0);
+				a.cmpX(Arm64.X9, Arm64.X10);
+				a.bCond(brTrue ? Arm64.COND_EQ : Arm64.COND_NE, brTo);
+			}
+			a.bind(fallLbl);
+		}
+
+		// ---- Main Bytecode Emission ----
+		inline function dstOrPutLoc(defDst:Int):Int {
+			if (pc < len && labelAt[pc] < 0 && (code[pc] == Op.put_loc || code[pc] == Op.put_loc_check_init)) {
+				var loc = code[pc + 1];
+				pc += 2;
+				litAt = -1;
+				return loc;
+			}
+			return defDst;
+		}
+		while (pc < len) {
+			var sp = spAt[pc];
+			if (sp < 0) {
+				pc += 1 + Op.SIZE[code[pc]];
+				continue;
+			}
+			var lbl = labelAt[pc];
+			if (lbl >= 0) a.bind(lbl);
+			curSp = sp;
+
+			var op = code[pc++];
+			if (!isSupported(op)) {
+				a.ldrX(Arm64.X0, Arm64.X23, 0);
+				a.movImm32(Arm64.X1, pc - 1);
+				a.movImm32(Arm64.X2, lc + sp);
+				var looped = 0;
+				for (i in 0...loops.length >> 1) if (loops[i * 2] < pc && pc <= loops[i * 2 + 1] + 1) looped = 1;
+				a.movImm32(Arm64.X3, looped);
+				callRt(RT_H_EXIT);
+				a.movImm32(Arm64.X0, lc << 2);
+				a.b(epilogue);
+				pc += Op.SIZE[op];
+				continue;
+			}
+
+			// Fused comparison + branch when not jumped into the middle
+			var cmpKind = switch op {
+				case Op.lt: 0;
+				case Op.lte: 1;
+				case Op.gt: 2;
+				case Op.gte: 3;
+				case Op.strict_eq: 4;
+				case Op.strict_neq: 5;
+				case Op.eq: 6;
+				case Op.neq: 7;
+				case _: -1;
+			};
+			if (cmpKind >= 0 && takeBoolBranch(lc + sp - 2)) {
+				emitCmpBranch(lc + sp - 2, lc + sp - 1, cmpKind, brTrue, brTo, pc);
+				continue;
+			}
+
+			// Fused is_undefined / is_null / is_undefined_or_null + branch
+			if ((op == Op.is_undefined || op == Op.is_null || op == Op.is_undefined_or_null) && takeBoolBranch(lc + sp - 1)) {
+				emitNullBranch(op, lc + sp - 1);
+				continue;
+			}
+
+			// Fused lnot + branch
+			if (op == Op.lnot && takeBoolBranch(lc + sp - 1)) {
+				emitTruthBranch(lc + sp - 1, !brTrue, brTo);
+				continue;
+			}
+
+			// (dup and if: the value stays where it is)
+			if (op == Op.dup && isIf(pc) && labelAt[pc] < 0) {
+				litAt = -1;
+				var jt = code[pc] == Op.if_true, to = thread(code[pc + 1], jt);
+				pc += 2;
+				emitTruthBranch(lc + sp - 1, jt, labelAt[to]);
+				continue;
+			}
+
+			// typeof x == "name" or "name" == typeof x, and the branch on it
+			if (lbl >= 0) litAt = -1;
+			if (op == Op.typeof_) {
+				var after = pc, ci = -1, dst = lc + sp - 1;
+				if (litAt >= 0 && litAt == sp - 2) {
+					ci = litCi;
+					dst--;
+				} else if (pc < len && labelAt[pc] < 0 && code[pc] == Op.push_const) {
+					ci = code[pc + 1];
+					after += 2;
+				}
+				var then = ci >= 0 && after < len && labelAt[after] < 0 && Kind.string(consts[ci]) && typeofKnown(consts[ci]) ? code[after] : -1;
+				var jumps = then == Op.cmp_jump && code[after + 1] >= 4;
+				if (jumps || then == Op.strict_eq || then == Op.strict_neq || then == Op.eq || then == Op.neq) {
+					var name:String = consts[ci], at = pc;
+					var negated = jumps ? code[after + 1] & 1 != 0 : then == Op.strict_neq || then == Op.neq;
+					t.names.push(ci);
+					t.names.push(name);
+					litAt = -1;
+					if (jumps) {
+						brTrue = code[after + 2] != 0;
+						brTo = labelAt[code[after + 3]];
+					}
+					pc = after + 1 + Op.SIZE[then];
+					var fallLbl = a.newLabel();
+					if (jumps || takeBoolBranch(dst)) {
+						emitTypeofIs(lc + sp - 1, name, brTrue != negated ? brTo : fallLbl, brTrue != negated ? fallLbl : brTo, at);
+						a.bind(fallLbl);
+						continue;
+					}
+					var is = a.newLabel(), not = a.newLabel();
+					emitTypeofIs(lc + sp - 1, name, is, not, at);
+					a.bind(is);
+					a.ldrX(Arm64.X9, Arm64.X24, negated ? RT_BOOL_FALSE : RT_BOOL_TRUE);
+					a.b(fallLbl);
+					a.bind(not);
+					a.ldrX(Arm64.X9, Arm64.X24, negated ? RT_BOOL_TRUE : RT_BOOL_FALSE);
+					a.bind(fallLbl);
+					a.strX(Arm64.X9, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+					continue;
+				}
+			}
+			// (the string literal under the value being read for a typeof)
+			switch op {
+				case Op.push_const:
+					litAt = sp;
+					litCi = code[pc];
+				case Op.get_loc | Op.get_loc_check | Op.get_cell | Op.get_cell_check | Op.get_var_ref | Op.get_var_ref_check
+					| Op.get_var | Op.get_var_undef | Op.push_this | Op.get_loc_field | Op.get_this_field | Op.get_loc_array_el | Op.nop | Op.line_num:
+				case Op.get_field if (sp - 1 > litAt):
+				case _:
+					litAt = -1;
+			}
+
+			switch op {
+				case Op.nop | Op.line_num:
+					pc += Op.SIZE[op];
+
+				case Op.push_num:
+					var ci = code[pc++];
+					if (sp >= 1 && pc < len && labelAt[pc] < 0 && (code[pc] == Op.add || code[pc] == Op.sub || code[pc] == Op.mul || code[pc] == Op.div)) {
+						var binOp = code[pc++];
+						litAt = -1;
+						var sa = lc + sp - 1, sb = lc + sp, curPc = pc;
+						var contLbl = a.newLabel();
+						var slowLbl = addSlow(() -> {
+							if (ci <= 4095) a.ldrD(Arm64.D1, Arm64.X22, ci) else {
+								a.movImm32(Arm64.X9, ci);
+								a.ldrDIdx(Arm64.D1, Arm64.X22, Arm64.X9);
+							}
+							a.strD(Arm64.D1, Arm64.X20, sb);
+							a.movzX(Arm64.X9, 1);
+							a.strb(Arm64.X9, Arm64.X21, sb);
+							helper(RT_H_BINOP, binOp, sa, curPc);
+							a.b(contLbl);
+						});
+						a.ldrb(Arm64.X9, Arm64.X21, sa);
+						a.cbzW(Arm64.X9, slowLbl);
+						a.ldrD(Arm64.D0, Arm64.X20, sa);
+						if (ci <= 4095) a.ldrD(Arm64.D1, Arm64.X22, ci) else {
+							a.movImm32(Arm64.X9, ci);
+							a.ldrDIdx(Arm64.D1, Arm64.X22, Arm64.X9);
+						}
+						switch binOp {
+							case Op.add: a.fadd(Arm64.D0, Arm64.D0, Arm64.D1);
+							case Op.sub: a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+							case Op.mul: a.fmul(Arm64.D0, Arm64.D0, Arm64.D1);
+							case _: a.fdiv(Arm64.D0, Arm64.D0, Arm64.D1);
+						}
+						a.strD(Arm64.D0, Arm64.X20, sa);
+						a.bind(contLbl);
+					} else {
+						var dst = dstOrPutLoc(lc + sp);
+						if (ci <= 4095) a.ldrD(Arm64.D0, Arm64.X22, ci) else {
+							a.movImm32(Arm64.X9, ci);
+							a.ldrDIdx(Arm64.D0, Arm64.X22, Arm64.X9);
+						}
+						a.strD(Arm64.D0, Arm64.X20, dst);
+						a.movzX(Arm64.X9, 1);
+						a.strb(Arm64.X9, Arm64.X21, dst);
+					}
+
+				case Op.push_const | Op.catch_:
+					var ci = code[pc++];
+					var dst = op == Op.push_const ? dstOrPutLoc(lc + sp) : lc + sp;
+					a.ldrX(Arm64.X9, Arm64.X23, 1); // b.consts
+					if (ci <= 4095) a.ldrX(Arm64.X9, Arm64.X9, ci) else {
+						a.movImm32(Arm64.X10, ci);
+						a.ldrXIdx(Arm64.X9, Arm64.X9, Arm64.X10);
+					}
+					a.strX(Arm64.X9, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+
+				case Op.undefined:
+					var dst = dstOrPutLoc(lc + sp);
+					a.ldrX(Arm64.X9, Arm64.X26, 0);
+					a.strX(Arm64.X9, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+
+				case Op.null_:
+					var dst = dstOrPutLoc(lc + sp);
+					a.strX(Arm64.XZR, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+
+				case Op.push_false:
+					var dst = dstOrPutLoc(lc + sp);
+					emitBool(dst, RT_BOOL_FALSE);
+
+				case Op.push_true:
+					var dst = dstOrPutLoc(lc + sp);
+					emitBool(dst, RT_BOOL_TRUE);
+
+				case Op.push_this:
+					if (pc < len && labelAt[pc] < 0 && code[pc] == Op.get_field2) {
+						var dst = lc + sp;
+						a.ldrX(Arm64.X9, Arm64.X23, 3); // f.self
+						emitStoreDynConst(Arm64.X9, dst);
+						var ci = code[pc + 1];
+						pc += 2;
+						litAt = -1;
+						emitGetField(-1, ci, dst + 1, pc, true);
+					} else {
+						var dst = dstOrPutLoc(lc + sp);
+						a.ldrX(Arm64.X9, Arm64.X23, 3); // f.self
+						emitStoreDynConst(Arm64.X9, dst);
+					}
+
+				case Op.get_loc:
+					var slot = code[pc++];
+					if (pc < len && labelAt[pc] < 0) {
+						var nxt = code[pc];
+						if (nxt == Op.put_loc || nxt == Op.put_loc_check_init) {
+							var dst = code[pc + 1];
+							pc += 2;
+							litAt = -1;
+							emitCopySlot(dst, slot);
+						} else if (nxt == Op.return_) {
+							pc++;
+							litAt = -1;
+							a.movImm32(Arm64.X0, slot << 2);
+							a.b(epilogue);
+						} else if (takeBranch()) {
+							var to = brTo;
+							emitTruthBranch(slot, brTrue, !brKeeps ? to : addSlow(() -> {
+								emitCopySlot(lc + sp, slot);
+								a.b(to);
+							}));
+						} else if (nxt == Op.lnot || nxt == Op.is_null || nxt == Op.is_undefined || nxt == Op.is_undefined_or_null) {
+							pc++;
+							if (!takeBoolBranch(lc + sp)) {
+								pc--;
+								emitCopySlot(lc + sp, slot);
+							} else if (nxt == Op.lnot) emitTruthBranch(slot, !brTrue, brTo);
+							else emitNullBranch(nxt, slot);
+						} else if (nxt == Op.put_field && sp >= 1) {
+							var ci = code[pc + 1];
+							pc += 2;
+							litAt = -1;
+							emitPutField(lc + sp - 1, slot, ci, pc);
+						} else if ((nxt == Op.add || nxt == Op.sub || nxt == Op.mul || nxt == Op.div) && sp >= 1) {
+							pc++;
+							litAt = -1;
+							var sa = lc + sp - 1, sb = lc + sp, curPc = pc;
+							var contLbl = a.newLabel();
+							var slowLbl = addSlow(() -> {
+								emitCopySlot(sb, slot);
+								helper(RT_H_BINOP, nxt, sa, curPc);
+								a.b(contLbl);
+							});
+							emitTwoNums(sa, slot, slowLbl);
+							switch nxt {
+								case Op.add: a.fadd(Arm64.D0, Arm64.D0, Arm64.D1);
+								case Op.sub: a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+								case Op.mul: a.fmul(Arm64.D0, Arm64.D0, Arm64.D1);
+								case _: a.fdiv(Arm64.D0, Arm64.D0, Arm64.D1);
+							}
+							a.strD(Arm64.D0, Arm64.X20, sa);
+							a.bind(contLbl);
+						} else if (nxt == Op.get_field2) {
+							emitCopySlot(lc + sp, slot);
+							var ci = code[pc + 1];
+							pc += 2;
+							litAt = -1;
+							emitGetField(slot, ci, lc + sp + 1, pc, true);
+						} else {
+							emitCopySlot(lc + sp, slot);
+						}
+					} else {
+						emitCopySlot(lc + sp, slot);
+					}
+
+				case Op.get_loc_check:
+					var slot = code[pc++];
+					var dst = lc + sp;
+					var curPc = pc;
+					var tdzLbl = slowHelper(epilogueThrow, RT_H_MISC, Op.get_loc_check, slot, 0, dst, curPc);
+					var refLbl = a.newLabel();
+					var doneLbl = a.newLabel();
+					a.ldrb(Arm64.X9, Arm64.X21, slot);
+					a.cbzW(Arm64.X9, refLbl);
+					a.ldrD(Arm64.D0, Arm64.X20, slot);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.strb(Arm64.X9, Arm64.X21, dst);
+					a.b(doneLbl);
+					a.bind(refLbl);
+					a.ldrX(Arm64.X10, Arm64.X19, slot);
+					a.ldrX(Arm64.X11, Arm64.X26, 1); // UNINIT
+					a.cmpX(Arm64.X10, Arm64.X11);
+					a.bCond(Arm64.COND_EQ, tdzLbl);
+					a.strX(Arm64.X10, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+					a.bind(doneLbl);
+
+				case Op.put_loc | Op.put_loc_check_init:
+					var slot = code[pc++];
+					emitCopySlot(slot, lc + sp - 1);
+
+				case Op.put_loc_check:
+					var slot = code[pc++];
+					var curPc = pc;
+					var tdzLbl = slowHelper(epilogueThrow, RT_H_MISC, Op.get_loc_check, slot, 0, lc + sp - 1, curPc);
+					var okLbl = a.newLabel();
+					a.ldrb(Arm64.X9, Arm64.X21, slot);
+					a.cbnzW(Arm64.X9, okLbl);
+					a.ldrX(Arm64.X10, Arm64.X19, slot);
+					a.ldrX(Arm64.X11, Arm64.X26, 1);
+					a.cmpX(Arm64.X10, Arm64.X11);
+					a.bCond(Arm64.COND_EQ, tdzLbl);
+					a.bind(okLbl);
+					emitCopySlot(slot, lc + sp - 1);
+
+				case Op.set_loc:
+					var slot = code[pc++];
+					emitCopySlot(slot, lc + sp - 1);
+
+				case Op.set_loc_uninitialized:
+					var slot = code[pc++];
+					a.ldrX(Arm64.X9, Arm64.X26, 1); // UNINIT
+					a.strX(Arm64.X9, Arm64.X19, slot);
+					a.strb(Arm64.XZR, Arm64.X21, slot);
+
+				case Op.get_var_ref | Op.get_var_ref_check:
+					var ri = code[pc++];
+					var curPc = pc;
+					var dst = op == Op.get_var_ref ? dstOrPutLoc(lc + sp) : lc + sp;
+					var tdzLbl = op == Op.get_var_ref_check ? slowHelper(epilogueThrow, RT_H_VAR_OP, Op.get_var_ref_check, ri, dst, curPc) : -1;
+					var isObjLbl = a.newLabel();
+					var doneLbl = a.newLabel();
+					a.ldrX(Arm64.X9, Arm64.X23, 2); // c.refs
+					a.ldrX(Arm64.X9, Arm64.X9, ri);
+					a.ldrb(Arm64.X10, Arm64.X9, offRefIsNum);
+					a.cbzW(Arm64.X10, isObjLbl);
+					a.ldrDByte(Arm64.D0, Arm64.X9, offRefN);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.movzX(Arm64.X10, 1);
+					a.strb(Arm64.X10, Arm64.X21, dst);
+					a.b(doneLbl);
+					a.bind(isObjLbl);
+					a.ldrXByte(Arm64.X10, Arm64.X9, offRefV);
+					if (op == Op.get_var_ref_check) {
+						a.ldrX(Arm64.X11, Arm64.X26, 1);
+						a.cmpX(Arm64.X10, Arm64.X11);
+						a.bCond(Arm64.COND_EQ, tdzLbl);
+					}
+					a.strX(Arm64.X10, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+					a.bind(doneLbl);
+
+				case Op.put_var_ref | Op.put_var_ref_check_init | Op.put_var_ref_check | Op.set_var_ref:
+					var ri = code[pc++];
+					var src = lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_VAR_OP, op, ri, src, curPc);
+					a.ldrX(Arm64.X10, Arm64.X23, 2); // c.refs
+					a.ldrX(Arm64.X10, Arm64.X10, ri);
+					if (op == Op.put_var_ref_check) {
+						var okLbl = a.newLabel();
+						a.ldrb(Arm64.X11, Arm64.X10, offRefIsNum);
+						a.cbnzW(Arm64.X11, okLbl);
+						a.ldrXByte(Arm64.X11, Arm64.X10, offRefV);
+						a.ldrX(Arm64.X12, Arm64.X26, 1);
+						a.cmpX(Arm64.X11, Arm64.X12);
+						a.bCond(Arm64.COND_EQ, slowLbl);
+						a.bind(okLbl);
+					}
+					emitPutRef(src);
+					a.bind(contLbl);
+
+				case Op.inc_var_ref:
+					var ri = code[pc++];
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_VAR_OP, Op.inc_var_ref, ri, lc + sp, curPc);
+					a.ldrX(Arm64.X9, Arm64.X23, 2);
+					a.ldrX(Arm64.X9, Arm64.X9, ri);
+					a.ldrb(Arm64.X10, Arm64.X9, offRefIsNum);
+					a.cbzW(Arm64.X10, slowLbl);
+					a.ldrDByte(Arm64.D0, Arm64.X9, offRefN);
+					a.fmovOne(Arm64.D1);
+					a.fadd(Arm64.D0, Arm64.D0, Arm64.D1);
+					a.strDByte(Arm64.D0, Arm64.X9, offRefN);
+					a.bind(contLbl);
+
+				case Op.get_cell | Op.get_cell_check:
+					var loc = code[pc++];
+					var curPc = pc;
+					var dst = op == Op.get_cell ? dstOrPutLoc(lc + sp) : lc + sp;
+					var tdzLbl = op == Op.get_cell_check ? slowHelper(epilogueThrow, RT_H_VAR_OP, Op.get_cell_check, loc, dst, curPc) : -1;
+					var isObjLbl = a.newLabel();
+					var doneLbl = a.newLabel();
+					a.ldrX(Arm64.X9, Arm64.X19, loc); // Ref*
+					a.ldrb(Arm64.X10, Arm64.X9, offRefIsNum);
+					a.cbzW(Arm64.X10, isObjLbl);
+					a.ldrDByte(Arm64.D0, Arm64.X9, offRefN);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.movzX(Arm64.X10, 1);
+					a.strb(Arm64.X10, Arm64.X21, dst);
+					a.b(doneLbl);
+					a.bind(isObjLbl);
+					a.ldrXByte(Arm64.X10, Arm64.X9, offRefV);
+					if (op == Op.get_cell_check) {
+						a.ldrX(Arm64.X11, Arm64.X26, 1);
+						a.cmpX(Arm64.X10, Arm64.X11);
+						a.bCond(Arm64.COND_EQ, tdzLbl);
+					}
+					a.strX(Arm64.X10, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+					a.bind(doneLbl);
+
+				case Op.put_cell | Op.put_cell_check_init | Op.put_cell_check | Op.set_cell:
+					var loc = code[pc++];
+					var src = lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_VAR_OP, op, loc, src, curPc);
+					a.ldrX(Arm64.X10, Arm64.X19, loc);
+					if (op == Op.put_cell_check) {
+						var okLbl = a.newLabel();
+						a.ldrb(Arm64.X11, Arm64.X10, offRefIsNum);
+						a.cbnzW(Arm64.X11, okLbl);
+						a.ldrXByte(Arm64.X11, Arm64.X10, offRefV);
+						a.ldrX(Arm64.X12, Arm64.X26, 1);
+						a.cmpX(Arm64.X11, Arm64.X12);
+						a.bCond(Arm64.COND_EQ, slowLbl);
+						a.bind(okLbl);
+					}
+					emitPutRef(src);
+					a.bind(contLbl);
+
+				case Op.get_var | Op.get_var_undef:
+					var ci = code[pc++];
+					var curPc = pc;
+					var dst = sp == 0 ? dstOrPutLoc(lc + sp) : lc + sp;
+					stub0(RT_STUB_GET_VAR, op, ci, dst, curPc);
+
+				case Op.delete_var:
+					var ci = code[pc++];
+					helper(RT_H_VAR_OP, op, ci, lc + sp, pc);
+
+				case Op.put_var | Op.put_var_init:
+					var ci = code[pc++];
+					helper(RT_H_VAR_OP, op, ci, lc + sp - 1, pc);
+
+				case Op.inc_loc | Op.dec_loc:
+					var slot = code[pc++];
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_LOC_SLOW, op == Op.inc_loc ? 0 : 1, slot, 0, 0, curPc, lc + sp);
+					a.ldrb(Arm64.X9, Arm64.X21, slot);
+					a.cbzW(Arm64.X9, slowLbl);
+					a.ldrD(Arm64.D0, Arm64.X20, slot);
+					a.fmovOne(Arm64.D1);
+					if (op == Op.inc_loc) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+					a.strD(Arm64.D0, Arm64.X20, slot);
+					a.bind(contLbl);
+
+				case Op.add_loc_loc:
+					var dst = code[pc++], src = code[pc++];
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_LOC_SLOW, 2, dst, src, 0, curPc, lc + sp);
+					a.ldrb(Arm64.X9, Arm64.X21, dst);
+					a.ldrb(Arm64.X10, Arm64.X21, src);
+					a.andW(Arm64.X9, Arm64.X9, Arm64.X10);
+					a.cbzW(Arm64.X9, slowLbl);
+					a.ldrD(Arm64.D0, Arm64.X20, dst);
+					a.ldrD(Arm64.D1, Arm64.X20, src);
+					a.fadd(Arm64.D0, Arm64.D0, Arm64.D1);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.bind(contLbl);
+
+				case Op.get_loc_add_num | Op.get_loc_sub_num:
+					var slot = code[pc++], ci = code[pc++];
+					var curPc = pc;
+					var dst = dstOrPutLoc(lc + sp);
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_LOC_SLOW, op == Op.get_loc_add_num ? 3 : 4, slot, ci, dst, curPc, lc + sp);
+					a.ldrb(Arm64.X9, Arm64.X21, slot);
+					a.cbzW(Arm64.X9, slowLbl);
+					a.ldrD(Arm64.D0, Arm64.X20, slot);
+					if (ci <= 4095) a.ldrD(Arm64.D1, Arm64.X22, ci) else {
+						a.movImm32(Arm64.X10, ci);
+						a.ldrDIdx(Arm64.D1, Arm64.X22, Arm64.X10);
+					}
+					if (op == Op.get_loc_add_num) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.movzX(Arm64.X9, 1);
+					a.strb(Arm64.X9, Arm64.X21, dst);
+					a.bind(contLbl);
+
+				case Op.get_field:
+					var ci = code[pc++];
+					emitGetField(lc + sp - 1, ci, lc + sp - 1, pc);
+
+				case Op.get_field2:
+					var ci = code[pc++];
+					emitGetField(lc + sp - 1, ci, lc + sp, pc, true);
+
+				case Op.get_loc_field:
+					var loc = code[pc++], ci = code[pc++];
+					emitGetField(loc, ci, lc + sp, pc);
+
+				case Op.get_this_field:
+					var ci = code[pc++];
+					emitGetField(-1, ci, lc + sp, pc);
+
+				case Op.put_field:
+					var ci = code[pc++];
+					emitPutField(lc + sp - 2, lc + sp - 1, ci, pc);
+
+				case Op.get_length | Op.get_loc_length:
+					var objSlot = op == Op.get_loc_length ? code[pc++] : lc + sp - 1;
+					var ci = code[pc++];
+					var dst = op == Op.get_loc_length ? lc + sp : lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_GET_LENGTH, objSlot, ci, dst, curPc);
+					var checkStrLbl = a.newLabel();
+					a.ldrb(Arm64.X9, Arm64.X21, objSlot);
+					a.cbnzW(Arm64.X9, slowLbl);
+					a.ldrX(Arm64.X9, Arm64.X19, objSlot);
+					a.cbzX(Arm64.X9, slowLbl);
+					a.ldurH(Arm64.X10, Arm64.X9, -8);
+					a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+					a.tbzX(Arm64.X10, 1, checkStrLbl); // TF_JSARR
+					a.ldrDByte(Arm64.D0, Arm64.X9, offArrLen);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.movzX(Arm64.X9, 1);
+					a.strb(Arm64.X9, Arm64.X21, dst);
+					a.b(contLbl);
+					a.bind(checkStrLbl);
+					a.tbzX(Arm64.X10, 3, slowLbl); // TF_STR
+					a.ldrW(Arm64.X9, Arm64.X9, 0);
+					a.scvtfW(Arm64.D0, Arm64.X9);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.movzX(Arm64.X9, 1);
+					a.strb(Arm64.X9, Arm64.X21, dst);
+					a.bind(contLbl);
+
+				case Op.get_array_el:
+					stub0(RT_STUB_GET_ARRAY_EL, lc + sp - 2, lc + sp - 1, lc + sp - 2, pc);
+
+				case Op.get_array_el2:
+					stub0(RT_STUB_GET_ARRAY_EL, lc + sp - 2, lc + sp - 1, lc + sp - 1, pc);
+
+				case Op.get_loc_array_el:
+					var al = code[pc++], il = code[pc++];
+					var curPc = pc;
+					var dst = sp == 0 ? dstOrPutLoc(lc + sp) : lc + sp;
+					stub0(RT_STUB_GET_ARRAY_EL, al, il, dst, curPc);
+
+				case Op.put_array_el:
+					stub0(RT_STUB_PUT_ARRAY_EL, lc + sp - 3, lc + sp - 2, lc + sp - 1, pc);
+
+				case Op.put_array_el_loc_num:
+					var al = code[pc++], il = code[pc++], ci = code[pc++];
+					var tmp = lc + sp;
+					if (ci <= 4095) a.ldrD(Arm64.D0, Arm64.X22, ci) else {
+						a.movImm32(Arm64.X9, ci);
+						a.ldrDIdx(Arm64.D0, Arm64.X22, Arm64.X9);
+					}
+					a.strD(Arm64.D0, Arm64.X20, tmp);
+					a.movzX(Arm64.X9, 1);
+					a.strb(Arm64.X9, Arm64.X21, tmp);
+					stub0(RT_STUB_PUT_ARRAY_EL, al, il, tmp, pc);
+
+				case Op.call:
+					var argc = code[pc++];
+					stub0(RT_STUB_CALL, argc, lc + sp - argc, pc);
+
+				case Op.call_method:
+					var argc = code[pc++];
+					stub0(RT_STUB_CALL_METHOD, argc, lc + sp - argc, pc);
+
+				case Op.call_constructor:
+					var argc = code[pc++];
+					helper(RT_H_CALL_CTOR, argc, lc + sp - argc, pc);
+
+				case Op.add | Op.sub | Op.mul | Op.div:
+					var sa = lc + sp - 2, sb = lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_BINOP, op, sa, curPc);
+					emitTwoNums(sa, sb, slowLbl);
+					switch op {
+						case Op.add: a.fadd(Arm64.D0, Arm64.D0, Arm64.D1);
+						case Op.sub: a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+						case Op.mul: a.fmul(Arm64.D0, Arm64.D0, Arm64.D1);
+						case _: a.fdiv(Arm64.D0, Arm64.D0, Arm64.D1);
+					}
+					a.strD(Arm64.D0, Arm64.X20, sa);
+					a.bind(contLbl);
+
+				case Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
+					var sa = lc + sp - 2, sb = lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_BINOP, op, sa, curPc);
+					emitTwoNums(sa, sb, slowLbl);
+					// Exact JS ToInt32 for all finite doubles in [-2^52, 2^52-1] + NaN (handles Uint32 >= 2^31!)
+					a.fcvtzsX(Arm64.X9, Arm64.D0);
+					a.asrXImm(Arm64.X11, Arm64.X9, 52);
+					a.addXImm(Arm64.X11, Arm64.X11, 1);
+					a.cmpXImm(Arm64.X11, 1);
+					a.bCond(Arm64.COND_HI, slowLbl);
+					a.fcvtzsX(Arm64.X10, Arm64.D1);
+					a.asrXImm(Arm64.X11, Arm64.X10, 52);
+					a.addXImm(Arm64.X11, Arm64.X11, 1);
+					a.cmpXImm(Arm64.X11, 1);
+					a.bCond(Arm64.COND_HI, slowLbl);
+					switch op {
+						case Op.and: a.andW(Arm64.X9, Arm64.X9, Arm64.X10); a.scvtfW(Arm64.D0, Arm64.X9);
+						case Op.or: a.orrW(Arm64.X9, Arm64.X9, Arm64.X10); a.scvtfW(Arm64.D0, Arm64.X9);
+						case Op.xor: a.eorW(Arm64.X9, Arm64.X9, Arm64.X10); a.scvtfW(Arm64.D0, Arm64.X9);
+						case Op.shl: a.lslvW(Arm64.X9, Arm64.X9, Arm64.X10); a.scvtfW(Arm64.D0, Arm64.X9);
+						case Op.sar: a.asrvW(Arm64.X9, Arm64.X9, Arm64.X10); a.scvtfW(Arm64.D0, Arm64.X9);
+						case _: a.lsrvW(Arm64.X9, Arm64.X9, Arm64.X10); a.ucvtfW(Arm64.D0, Arm64.X9);
+					}
+					a.strD(Arm64.D0, Arm64.X20, sa);
+					a.bind(contLbl);
+
+				case Op.lt | Op.lte | Op.gt | Op.gte | Op.eq | Op.neq | Op.strict_eq | Op.strict_neq:
+					var sa = lc + sp - 2, sb = lc + sp - 1;
+					var trueLbl = a.newLabel();
+					var falseLbl = a.newLabel();
+					var doneLbl = a.newLabel();
+					emitCmpBranch(sa, sb, cmpKind, true, trueLbl, pc);
+					a.bind(falseLbl);
+					emitBool(sa, RT_BOOL_FALSE);
+					a.b(doneLbl);
+					a.bind(trueLbl);
+					emitBool(sa, RT_BOOL_TRUE);
+					a.bind(doneLbl);
+
+				case Op.mod:
+					var sa = lc + sp - 2, sb = lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_BINOP, Op.mod, sa, curPc);
+					emitTwoNums(sa, sb, slowLbl);
+					// Exact fast path for non-negative int32 operands: a >= 0, b > 0 -> a - trunc(a / b) * b
+					a.fcvtzsW(Arm64.X9, Arm64.D0);
+					a.cmpWImm(Arm64.X9, 0);
+					a.bCond(Arm64.COND_LT, slowLbl);
+					a.scvtfW(Arm64.D2, Arm64.X9);
+					a.fcmp(Arm64.D0, Arm64.D2);
+					a.bCond(Arm64.COND_NE, slowLbl);
+					a.fcvtzsW(Arm64.X10, Arm64.D1);
+					a.cmpWImm(Arm64.X10, 0);
+					a.bCond(Arm64.COND_LE, slowLbl);
+					a.scvtfW(Arm64.D2, Arm64.X10);
+					a.fcmp(Arm64.D1, Arm64.D2);
+					a.bCond(Arm64.COND_NE, slowLbl);
+					// Also reject -0.0 (bit 63 set)
+					a.fmovXFromD(Arm64.X11, Arm64.D0);
+					a.tbnzX(Arm64.X11, 63, slowLbl);
+					a.fdiv(Arm64.D2, Arm64.D0, Arm64.D1);
+					a.frintz(Arm64.D2, Arm64.D2);
+					a.fmsub(Arm64.D0, Arm64.D2, Arm64.D1, Arm64.D0);
+					a.strD(Arm64.D0, Arm64.X20, sa);
+					a.bind(contLbl);
+
+				case Op.pow | Op.instanceof_ | Op.in_ | Op.delete_:
+					var sa = lc + sp - 2;
+					helper(RT_H_BINOP, op, sa, pc);
+
+				case Op.neg | Op.inc | Op.dec | Op.plus:
+					var s = lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_UNOP, op, s, curPc);
+					a.ldrb(Arm64.X9, Arm64.X21, s);
+					a.cbzW(Arm64.X9, slowLbl);
+					if (op != Op.plus) {
+						a.ldrD(Arm64.D0, Arm64.X20, s);
+						if (op == Op.neg) a.fneg(Arm64.D0, Arm64.D0) else {
+							a.fmovOne(Arm64.D1);
+							if (op == Op.inc) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+						}
+						a.strD(Arm64.D0, Arm64.X20, s);
+					}
+					a.bind(contLbl);
+
+				case Op.post_inc | Op.post_dec:
+					var s = lc + sp - 1, dst = lc + sp;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_UNOP, op, s, curPc);
+					a.ldrb(Arm64.X9, Arm64.X21, s);
+					a.cbzW(Arm64.X9, slowLbl);
+					a.ldrD(Arm64.D0, Arm64.X20, s);
+					a.fmovOne(Arm64.D1);
+					if (op == Op.post_inc) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.strb(Arm64.X9, Arm64.X21, dst);
+					a.bind(contLbl);
+
+				case Op.not:
+					var s = lc + sp - 1;
+					var curPc = pc;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_UNOP, Op.not, s, curPc);
+					a.ldrb(Arm64.X9, Arm64.X21, s);
+					a.cbzW(Arm64.X9, slowLbl);
+					a.ldrD(Arm64.D0, Arm64.X20, s);
+					a.fcvtzsX(Arm64.X9, Arm64.D0);
+					a.asrXImm(Arm64.X11, Arm64.X9, 52);
+					a.addXImm(Arm64.X11, Arm64.X11, 1);
+					a.cmpXImm(Arm64.X11, 1);
+					a.bCond(Arm64.COND_HI, slowLbl);
+					a.mvnW(Arm64.X9, Arm64.X9);
+					a.scvtfW(Arm64.D0, Arm64.X9);
+					a.strD(Arm64.D0, Arm64.X20, s);
+					a.bind(contLbl);
+
+				case Op.is_undefined | Op.is_null | Op.is_undefined_or_null:
+					var s = lc + sp - 1;
+					var trueLbl = a.newLabel();
+					var falseLbl = a.newLabel();
+					var doneLbl = a.newLabel();
+					a.ldrb(Arm64.X9, Arm64.X21, s);
+					a.cbnzW(Arm64.X9, falseLbl);
+					a.ldrX(Arm64.X9, Arm64.X19, s);
+					if (op == Op.is_null) {
+						a.cbzX(Arm64.X9, trueLbl);
+					} else if (op == Op.is_undefined) {
+						a.ldrX(Arm64.X10, Arm64.X26, 0);
+						a.cmpX(Arm64.X9, Arm64.X10);
+						a.bCond(Arm64.COND_EQ, trueLbl);
+					} else {
+						a.cbzX(Arm64.X9, trueLbl);
+						a.ldrX(Arm64.X10, Arm64.X26, 0);
+						a.cmpX(Arm64.X9, Arm64.X10);
+						a.bCond(Arm64.COND_EQ, trueLbl);
+					}
+					a.bind(falseLbl);
+					emitBool(s, RT_BOOL_FALSE);
+					a.b(doneLbl);
+					a.bind(trueLbl);
+					emitBool(s, RT_BOOL_TRUE);
+					a.bind(doneLbl);
+
+				case Op.lnot:
+					var s = lc + sp - 1;
+					var trueLbl = a.newLabel();
+					var doneLbl = a.newLabel();
+					emitTruthBranch(s, false, trueLbl); // falsy -> !x is true!
+					emitBool(s, RT_BOOL_FALSE);
+					a.b(doneLbl);
+					a.bind(trueLbl);
+					emitBool(s, RT_BOOL_TRUE);
+					a.bind(doneLbl);
+
+				case Op.typeof_ | Op.to_string | Op.to_object | Op.to_propkey:
+					var s = lc + sp - 1, doneLbl = a.newLabel(), slowLbl = a.newLabel();
+					// (an object is one, a string is a key)
+					if (op == Op.to_object || op == Op.to_propkey) {
+						a.ldrb(Arm64.X9, Arm64.X21, s);
+						a.cbnzW(Arm64.X9, slowLbl);
+						a.ldrX(Arm64.X9, Arm64.X19, s);
+						a.cbzX(Arm64.X9, slowLbl);
+						a.ldurH(Arm64.X10, Arm64.X9, -8);
+						a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
+						a.tbnzX(Arm64.X10, op == Op.to_object ? 0 : 3, doneLbl);
+					}
+					a.bind(slowLbl);
+					helper(RT_H_UNOP, op, s, pc);
+					a.bind(doneLbl);
+
+				case Op.cmp_jump:
+					var kind = code[pc++], jt = code[pc++] != 0, target = code[pc++];
+					emitCmpBranch(lc + sp - 2, lc + sp - 1, kind, jt, labelAt[target], pc);
+
+				case Op.cmp_loc_num_jump:
+					var slot = code[pc++], ci = code[pc++], kind = code[pc++], jt = code[pc++] != 0, target = code[pc++];
+					var tgtLbl = labelAt[target];
+					var curPc = pc;
+					var fallLbl = a.newLabel();
+					var slowLbl = addSlow(() -> {
+						helper(RT_H_CMP_LOC_NUM, slot, ci, kind, curPc, lc + sp);
+						if (jt) a.cbnzW(Arm64.X0, tgtLbl) else a.cbzW(Arm64.X0, tgtLbl);
+						a.b(fallLbl);
+					});
+					a.ldrb(Arm64.X9, Arm64.X21, slot);
+					a.cbzW(Arm64.X9, slowLbl);
+					a.ldrD(Arm64.D0, Arm64.X20, slot);
+					if (ci <= 4095) a.ldrD(Arm64.D1, Arm64.X22, ci) else {
+						a.movImm32(Arm64.X10, ci);
+						a.ldrDIdx(Arm64.D1, Arm64.X22, Arm64.X10);
+					}
+					a.fcmp(Arm64.D0, Arm64.D1);
+					a.bCond(cmpCond(kind, jt), tgtLbl);
+					a.bind(fallLbl);
+
+				case Op.cmp_loc_loc_jump:
+					var la = code[pc++], lb = code[pc++], kind = code[pc++], jt = code[pc++] != 0, target = code[pc++];
+					emitCmpBranch(la, lb, kind, jt, labelAt[target], pc);
+
+				case Op.if_false:
+					var target = code[pc++];
+					emitTruthBranch(lc + sp - 1, false, labelAt[target]);
+
+				case Op.if_true:
+					var target = code[pc++];
+					emitTruthBranch(lc + sp - 1, true, labelAt[target]);
+
+				case Op.goto_:
+					var target = code[pc++];
+					a.b(labelAt[target]);
+
+				case Op.drop:
+					// Static sp! Zero instructions!
+
+				case Op.dup:
+					emitCopySlot(lc + sp, lc + sp - 1);
+
+				case Op.dup1:
+					emitCopySlot(lc + sp, lc + sp - 1);
+					emitCopySlot(lc + sp - 1, lc + sp - 2);
+
+				case Op.dup2:
+					emitCopySlot(lc + sp, lc + sp - 2);
+					emitCopySlot(lc + sp + 1, lc + sp - 1);
+
+				case Op.nip:
+					emitCopySlot(lc + sp - 2, lc + sp - 1);
+
+				case Op.nip1:
+					emitCopySlot(lc + sp - 3, lc + sp - 2);
+					emitCopySlot(lc + sp - 2, lc + sp - 1);
+
+				case Op.swap:
+					var s0 = lc + sp - 2, s1 = lc + sp - 1;
+					// Copy both tags, nums, and refs in place (no branches needed! Only touches valid refs/nums)
+					a.ldrb(Arm64.X9, Arm64.X21, s0);
+					a.ldrb(Arm64.X10, Arm64.X21, s1);
+					a.strb(Arm64.X10, Arm64.X21, s0);
+					a.strb(Arm64.X9, Arm64.X21, s1);
+					a.ldrD(Arm64.D0, Arm64.X20, s0);
+					a.ldrD(Arm64.D1, Arm64.X20, s1);
+					a.strD(Arm64.D1, Arm64.X20, s0);
+					a.strD(Arm64.D0, Arm64.X20, s1);
+					a.ldrX(Arm64.X11, Arm64.X19, s0);
+					a.ldrX(Arm64.X12, Arm64.X19, s1);
+					a.strX(Arm64.X12, Arm64.X19, s0);
+					a.strX(Arm64.X11, Arm64.X19, s1);
+
+				case Op.rot3l:
+					var s0 = lc + sp - 3, s1 = lc + sp - 2, s2 = lc + sp - 1;
+					a.ldrb(Arm64.X9, Arm64.X21, s0);
+					a.ldrb(Arm64.X10, Arm64.X21, s1);
+					a.ldrb(Arm64.X11, Arm64.X21, s2);
+					a.strb(Arm64.X10, Arm64.X21, s0);
+					a.strb(Arm64.X11, Arm64.X21, s1);
+					a.strb(Arm64.X9, Arm64.X21, s2);
+					a.ldrD(Arm64.D0, Arm64.X20, s0);
+					a.ldrD(Arm64.D1, Arm64.X20, s1);
+					a.ldrD(Arm64.D2, Arm64.X20, s2);
+					a.strD(Arm64.D1, Arm64.X20, s0);
+					a.strD(Arm64.D2, Arm64.X20, s1);
+					a.strD(Arm64.D0, Arm64.X20, s2);
+					a.ldrX(Arm64.X9, Arm64.X19, s0);
+					a.ldrX(Arm64.X10, Arm64.X19, s1);
+					a.ldrX(Arm64.X11, Arm64.X19, s2);
+					a.strX(Arm64.X10, Arm64.X19, s0);
+					a.strX(Arm64.X11, Arm64.X19, s1);
+					a.strX(Arm64.X9, Arm64.X19, s2);
+
+				case Op.rot3r:
+					var s0 = lc + sp - 3, s1 = lc + sp - 2, s2 = lc + sp - 1;
+					a.ldrb(Arm64.X9, Arm64.X21, s0);
+					a.ldrb(Arm64.X10, Arm64.X21, s1);
+					a.ldrb(Arm64.X11, Arm64.X21, s2);
+					a.strb(Arm64.X11, Arm64.X21, s0);
+					a.strb(Arm64.X9, Arm64.X21, s1);
+					a.strb(Arm64.X10, Arm64.X21, s2);
+					a.ldrD(Arm64.D0, Arm64.X20, s0);
+					a.ldrD(Arm64.D1, Arm64.X20, s1);
+					a.ldrD(Arm64.D2, Arm64.X20, s2);
+					a.strD(Arm64.D2, Arm64.X20, s0);
+					a.strD(Arm64.D0, Arm64.X20, s1);
+					a.strD(Arm64.D1, Arm64.X20, s2);
+					a.ldrX(Arm64.X9, Arm64.X19, s0);
+					a.ldrX(Arm64.X10, Arm64.X19, s1);
+					a.ldrX(Arm64.X11, Arm64.X19, s2);
+					a.strX(Arm64.X11, Arm64.X19, s0);
+					a.strX(Arm64.X9, Arm64.X19, s1);
+					a.strX(Arm64.X10, Arm64.X19, s2);
+
+				case Op.nip_catch:
+					emitCopySlot(lc + nipTo.get(pc - 1), lc + sp - 1);
+
+				case Op.gosub:
+					var target = code[pc++];
+					a.movImm32(Arm64.X9, pc);
+					a.scvtfW(Arm64.D0, Arm64.X9);
+					a.strD(Arm64.D0, Arm64.X20, lc + sp);
+					a.movzX(Arm64.X9, 1);
+					a.strb(Arm64.X9, Arm64.X21, lc + sp);
+					a.b(labelAt[target]);
+
+				case Op.ret:
+					a.ldrD(Arm64.D0, Arm64.X20, lc + sp - 1);
+					a.fcvtzsW(Arm64.X9, Arm64.D0);
+					for (site in retSites) {
+						a.movImm32(Arm64.X10, site);
+						a.cmpW(Arm64.X9, Arm64.X10);
+						a.bCond(Arm64.COND_EQ, labelAt[site]);
+					}
+					a.b(epilogueUndef);
+
+				case Op.return_:
+					var retSlot = lc + sp - 1;
+					a.movImm32(Arm64.X0, retSlot << 2);
+					a.b(epilogue);
+
+				case Op.return_undef:
+					a.b(epilogueUndef);
+
+				case Op.throw_:
+					helper(RT_H_MISC, Op.throw_, 0, 0, lc + sp - 1, pc);
+					a.b(epilogueThrow);
+
+				case Op.throw_error:
+					var ci = code[pc++], kind = code[pc++];
+					helper(RT_H_MISC, Op.throw_error, ci, kind, lc + sp, pc);
+					a.b(epilogueThrow);
+
+				case Op.define_field:
+					pc++;
+					helper(RT_STUB_DEFINE_FIELD, lc + sp - 2, defineSite++, pc);
+
+				case Op.new_cell:
+					helper(RT_STUB_NEW_CELL, code[pc++]);
+
+				case Op.insert2:
+					emitCopySlot(lc + sp, lc + sp - 1);
+					emitCopySlot(lc + sp - 1, lc + sp - 2);
+					emitCopySlot(lc + sp - 2, lc + sp);
+
+				case Op.insert3:
+					emitCopySlot(lc + sp, lc + sp - 1);
+					emitCopySlot(lc + sp - 1, lc + sp - 2);
+					emitCopySlot(lc + sp - 2, lc + sp - 3);
+					emitCopySlot(lc + sp - 3, lc + sp);
+
+				// (the slot above is free: Resolve.depth's room)
+				case Op.perm3:
+					emitCopySlot(lc + sp, lc + sp - 2);
+					emitCopySlot(lc + sp - 2, lc + sp - 3);
+					emitCopySlot(lc + sp - 3, lc + sp);
+
+				case Op.object | Op.fclosure | Op.array_from | Op.define_array_el
+					| Op.append | Op.copy_data_properties | Op.set_name | Op.set_name_computed
+					| Op.set_proto | Op.define_method | Op.define_method_computed | Op.regexp
+					| Op.special_object | Op.rest | Op.apply
+					| Op.close_loc
+					| Op.get_array_el3
+					| Op.for_in_start | Op.for_in_next
+					| Op.perm4 | Op.perm5 | Op.insert4
+					| Op.swap2 | Op.rot4l | Op.rot5l | Op.dup3
+					| Op.for_of_start | Op.for_of_next | Op.iterator_close
+					| Op.check_ctor | Op.check_ctor_return | Op.init_ctor
+					| Op.get_super | Op.get_super_value | Op.set_home_object
+					| Op.get_private_field | Op.put_private_field | Op.define_private_field
+					| Op.add_brand | Op.check_brand | Op.define_class | Op.define_class_computed | Op.private_symbol:
+					var slotArg = decode(op, code, pc, lc + sp);
+					pc += Op.SIZE[op];
+					helper(op == Op.object ? RT_STUB_OBJECT : op == Op.for_in_next ? RT_STUB_FOR_IN_NEXT : RT_H_MISC, op, arg0, arg1, slotArg, pc);
+
+				case _:
+					return null;
+			}
+		}
+
+		// Fallthrough off end of bytecode = return_undef
+		a.b(epilogueUndef);
+
+		// ---- Out-of-line slow stubs ----
+		var si = 0;
+		while (si < slowFns.length) slowFns[si++]();
+
+		// ---- Epilogues ----
+		a.bind(epilogueUndef);
+		a.movzX(Arm64.X0, 1);
+		a.b(epilogue);
+
+		a.bind(epilogueThrow);
+		a.movImm32(Arm64.X0, -2);
+
+		a.bind(epilogue);
+		a.ldpPost(Arm64.X29, Arm64.X30, 16);
+		a.ret();
+
+		// ---- OSR Entry Trampolines (2 instructions per loop header) ----
+		var osrPcs:Array<Int> = null;
+		var osrWordOffs:Array<Int> = null;
+		var osrHeights:Array<Int> = null;
+		for (t in backTargets) {
+			if (spAt[t] >= 0) {
+				var lbl = labelAt[t];
+				if (lbl >= 0) {
+					if (osrPcs == null) {
+						osrPcs = [];
+						osrWordOffs = [];
+						osrHeights = [];
+					}
+					osrPcs.push(t);
+					osrHeights.push(spAt[t]);
+					osrWordOffs.push(a.code.length);
+					a.stpPre(Arm64.X29, Arm64.X30, -16);
+					a.b(lbl);
+				}
+			}
+		}
+
+		var words = a.finish();
+		if (words == null) return a.far ? null : build(b, true);
+		t.entry = JitMem.emitWords(words);
+		if (t.entry.isNull()) return null;
+		t.osrPcs = osrPcs;
+		t.osrHeights = osrHeights;
+		if (osrPcs != null) t.osrAddrs = [for (off in osrWordOffs) t.entry.add(off << 2)];
+		t.enterFromHaxe = osrPcs != null || hasCalls || len >= 12;
+		return t;
+	}
+
+	// Execute a SlotsJit-compiled function directly in-place on `f`'s Slots segment.
+	// Returns true when handled (result in outIsNum / outNum / outVal); throws on JS exception.
+	public static inline function run(f:Frame):Bool {
+		var comp:SlotsCompiled = cast f.c.code.jitEntry;
+		if (comp == null || !comp.enterFromHaxe) return false;
+		return runAt(f, Ptr.nil());
+	}
+
+	// Execute a SlotsJit-compiled function unconditionally (used from jitSlotsCall / jitSlotsCallCtor).
+	public static inline function runAlways(f:Frame):Bool {
+		return runAt(f, Ptr.nil());
+	}
+
+	// Execute a SlotsJit-compiled function at `entryPtr` (or fastEntry when entryPtr is null).
+	public static function runAt(f:Frame, entryPtr:Ptr):Bool {
+		if (!Jit.enabled || !enabled) return false;
+		var b = f.c.code;
+		var comp:SlotsCompiled = cast b.jitEntry;
+		if (comp == null) return false;
+
+		var base = f.base;
+		var info = comp.info;
+		// Reserve a slab of META_SLAB shadow-stack meta frames (32 bytes each) + 96-byte shared root tail at X26.
+		var meta = Mem.tlsGet("rt_sp");
+		var sharedMeta = meta.add(META_SLAB * 32);
+		var nextMeta = sharedMeta.add(96);
+		Mem.tlsSet("rt_sp", nextMeta);
+		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
+		Mem.setRef(meta, 0, f);
+		Mem.setRef(meta, 8, b.consts);
+		Mem.setRef(meta, 16, f.c.refs);
+		Mem.setRef(meta, 24, f.self);
+		Mem.setRef(sharedMeta, 0, Lib.undef());
+		Mem.setRef(sharedMeta, 8, Run.UNINIT);
+		Mem.setRef(sharedMeta, 16, Run.currentGlobal());
+		Mem.setRef(sharedMeta, 24, Run.jitFrames());
+		Mem.setRef(sharedMeta, 32, Run.currentRealm);
+		Mem.setRef(sharedMeta, 40, Shapes.string);
+		Mem.setRef(sharedMeta, 48, Builtins.StringProto);
+		Mem.setRef(sharedMeta, 56, Shape.lookupMeta);
+		Mem.setRef(sharedMeta, 64, Shape.lookupKeys);
+		Mem.setRef(sharedMeta, 72, Builtins.ArrayProto);
+		Mem.setRef(sharedMeta, 80, Builtins.ObjectProto);
+		Mem.setRef(sharedMeta, 88, Shapes.object);
+
+		var args = Mem.stack(64);
+		Mem.setPtr(args, 0, f.S.ptr(base));
+		Mem.setPtr(args, 8, Slots.nums.ptr(base));
+		Mem.setPtr(args, 16, Slots.tags.ptr(base));
+		Mem.setPtr(args, 24, Mem.getPtr(info, 8)); // numConsts
+		Mem.setPtr(args, 32, meta);
+		Mem.setPtr(args, 40, rtTable);
+		Mem.setPtr(args, 48, sharedMeta); // metaLimit + shared roots [undef, UNINIT, globalObject, frames] (X26)
+		Mem.setPtr(args, 56, entryPtr.isNull() ? Mem.getPtr(info, 0) : entryPtr);
+
+		Mem.callRef2(stubEnter, f, args);
+		Mem.tlsSet("rt_sp", meta);
+
+		var status = Mem.getI32(args, 0);
+		if (status == 1) {
+			outIsNum = false;
+			outVal = Lib.undef();
+			return true;
+		}
+		if (status == -2) {
+			var err:Dynamic = thrownError;
+			thrownError = null;
+			throw err;
+		}
+		var retIdx = base + (status >> 2);
+		if (Slots.tags[retIdx]) {
+			outIsNum = true;
+			outNum = Slots.nums[retIdx];
+		} else {
+			outIsNum = false;
+			outVal = StrRope.flattenIf(f.S[retIdx]);
+		}
+		return true;
+	}
+}
+#else
+class SlotsJit {
+	public static var enabled = false;
+	public static var threshold = 64;
+	public static var compiledCount(default, null) = 0;
+	public static var outIsNum:Bool = false;
+	public static var outNum:Float = 0.0;
+	public static var outVal:Dynamic = null;
+
+	public static inline function compile(b:Code):Dynamic return null;
+	public static inline function run(f:Frame):Bool return false;
+	public static inline function runAlways(f:Frame):Bool return false;
+	public static inline function step(f:Frame, op:Int, pc:Int, top:Int):Int return top;
+	public static inline function hjGetArrayEl(f:Frame, objSlot:Int, keySlot:Int, dstSlot:Int, pc:Int):Void {}
+	public static inline function hjPutArrayEl(f:Frame, objSlot:Int, keySlot:Int, valSlot:Int, pc:Int):Void {}
+	public static inline function hjBinOp(f:Frame, op:Int, sa:Int, pc:Int):Void {}
+}
+#end

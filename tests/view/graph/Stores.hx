@@ -1,9 +1,9 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Atoms;
+import helder.tools.test.Test;
+import helder.core.graph.Atoms;
 
-// The graph's tests through stores (helder.view.graph.Atoms), by
+// The graph's tests through stores (helder.core.graph.Atoms), by
 // HELDER_GRAPH_STORES: "home", each test's body run in a fresh store, its
 // nodes made at home there; "foreign", its signals and unowned memos made
 // at home in the default store (a top level's) and every read, write and
@@ -18,7 +18,7 @@ class Stores {
 	// there the memo's default node computes once as it is made (as a top
 	// level's does at a program's start), the store's node again, and the
 	// count sees one run more; the values are the same
-	public static function counted(t:helder.test.Runner.Entry)
+	public static function counted(t:helder.tools.test.Runner.Entry)
 		if (mode == "foreign") t.skip();
 
 	// (a file's tests: its hooks)

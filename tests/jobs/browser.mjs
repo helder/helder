@@ -1,5 +1,5 @@
-// helder.jobs in headless Chromium: JobsWebCheck.wasm run by
-// src/helder/os/browser.mjs with os's, async's and jobs' imports (Web
+// helder.core.jobs in headless Chromium: JobsWebCheck.wasm run by
+// helder/app/os/browser.mjs with os's, async's and jobs' imports (Web
 // Workers instantiating the same module) on a page served from the
 // repository; "JobsWebCheck: hide" hides the canvas (no frames, as a hidden
 // tab), "JobsWebCheck: done <failures>" ends it.
@@ -17,12 +17,12 @@ try { pw = require('playwright'); } catch { pw = require(path.join(process.execP
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const wasm = path.resolve(process.argv[2]);
 const page = `<!doctype html><canvas id="c" width="64" height="64"></canvas><script type="module">
-import { run } from '/src/helder/os/browser.mjs';
+import { run } from '/helder/app/os/browser.mjs';
 const log = (l) => {
 	console.log(l);
 	if (l === 'JobsWebCheck: hide') document.getElementById('c').style.display = 'none';
 };
-await run('/module.wasm', { canvas: 'c', imports: ['/src/helder/os/imports.mjs', '/src/helder/async/imports.mjs', '/src/helder/jobs/imports.mjs'], stdout: log, stderr: log });
+await run('/module.wasm', { canvas: 'c', imports: ['/helder/app/os/imports.mjs', '/helder/core/async/imports.mjs', '/helder/core/jobs/imports.mjs'], stdout: log, stderr: log });
 </script>`;
 const types = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {

@@ -1,0 +1,5 @@
+/* a CSS module: go to definition from styles.card lands on its rule */
+
+.card {
+	color: red;
+}

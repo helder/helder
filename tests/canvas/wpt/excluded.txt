@@ -1,8 +1,8 @@
-# WPT tests convert.mjs leaves out by name: their code calls what helder.canvas.dom does not have (helder TypeScript rejects it when compiling), or reads a value only the browser gives
-2d.fillStyle.colormix.currentcolor: helder.canvas.dom.Canvas#setAttribute is not a member of helder's the manifest lists
-2d.fillStyle.parse.current.basic: helder.canvas.dom.Canvas#setAttribute is not a member of helder's the manifest lists
-2d.fillStyle.parse.current.changed: helder.canvas.dom.Canvas#setAttribute is not a member of helder's the manifest lists
-2d.fillStyle.relativecolor.currentcolor: helder.canvas.dom.Canvas#setAttribute is not a member of helder's the manifest lists
-2d.gradient.object.current: helder.canvas.dom.Canvas#setAttribute is not a member of helder's the manifest lists
-2d.shadow.attributes.shadowColor.current.basic: helder.canvas.dom.Canvas#style is not a member of helder's the manifest lists
-2d.shadow.attributes.shadowColor.current.changed: helder.canvas.dom.Canvas#style is not a member of helder's the manifest lists
+# WPT tests convert.mjs leaves out by name: their code calls what helder.engine.dom.canvas does not have (helder TypeScript rejects it when compiling), or reads a value only the browser gives
+2d.fillStyle.colormix.currentcolor: helder.engine.dom.canvas.Canvas#setAttribute is not a member of helder's the manifest lists
+2d.fillStyle.parse.current.basic: helder.engine.dom.canvas.Canvas#setAttribute is not a member of helder's the manifest lists
+2d.fillStyle.parse.current.changed: helder.engine.dom.canvas.Canvas#setAttribute is not a member of helder's the manifest lists
+2d.fillStyle.relativecolor.currentcolor: helder.engine.dom.canvas.Canvas#setAttribute is not a member of helder's the manifest lists
+2d.gradient.object.current: helder.engine.dom.canvas.Canvas#setAttribute is not a member of helder's the manifest lists
+2d.shadow.attributes.shadowColor.current.basic: helder.engine.dom.canvas.Canvas#style is not a member of helder's the manifest lists
+2d.shadow.attributes.shadowColor.current.changed: helder.engine.dom.canvas.Canvas#style is not a member of helder's the manifest lists

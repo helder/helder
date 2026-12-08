@@ -1,10 +1,10 @@
 import haxe.Timer;
-import helder.parallel.Items;
-import helder.parallel.ItemsData;
-import helder.parallel.On;
-import helder.parallel.Parallel;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.ItemsData;
+import helder.scene.parallel.On;
+import helder.scene.parallel.Parallel;
 
-// helder.parallel's reductions on the GPU (`bun run test bench reduce`):
+// helder.scene.parallel's reductions on the GPU (`bun run test bench reduce`):
 // the sum of squares of N floats a dispatch wrote (the GPU's values), as
 //
 //   gpu        sum(n, ..., Gpu): the tree on the GPU, one value read back
@@ -22,13 +22,13 @@ class ReduceBench {
 	static final FORMS = ["gpu", "read+simd", "read+jobs", "simd", "jobs"];
 
 	static function main() {
-		var device = try helder.gfx.Device.create(helder.os.Surface.headless(64, 64)) catch (_:Dynamic) null;
+		var device = try helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64)) catch (_:Dynamic) null;
 		if (device == null || !device.has(Compute)) {
 			Sys.println("reduce: no device with compute stages");
 			Sys.exit(3);
 		}
 		Parallel.device = device;
-		Sys.println('reduce: ${helder.jobs.Spread.threads() + 1} threads, gpu ${Std.string(device.backend)}');
+		Sys.println('reduce: ${helder.core.jobs.Spread.threads() + 1} threads, gpu ${Std.string(device.backend)}');
 		var given = Sys.getEnv("PARALLEL_N");
 		var sizes = given == null ? SIZES : [for (x in given.split(" ")) if (x != "") Std.parseInt(x)];
 		var rows = [];

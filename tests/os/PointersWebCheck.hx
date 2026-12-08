@@ -1,7 +1,7 @@
-import helder.os.*;
-import helder.os.Event;
+import helder.app.os.*;
+import helder.core.input.Event;
 
-// helder.os's pointers in a browser (`bun run test touch-web`:
+// helder.app.os's pointers in a browser (`bun run test touch-web`:
 // pointers-web.mjs, wasm32-wasi in headless Chromium): every event a line
 // for the harness ("down 1 touch 40,30 primary", "mouse-down 1"...),
 // and each frame with a change what Pointers says (the pointers down, in

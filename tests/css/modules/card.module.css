@@ -1,3 +1,4 @@
-.card { padding: 4px; color: rgb(0 0 200) }
+@property --gap { syntax: '<length>'; inherits: false; initial-value: 4px }
+.card { padding: var(--gap); color: rgb(0 0 200); background-color: color-mix(in srgb, currentcolor, white) }
 .card-title { composes: strong from "./base.module.css"; font-size: 20px }
 .list > .card + .card { margin-top: 2px }

@@ -1,9 +1,9 @@
-import helder.css.Css;
-import helder.css.CssToken;
-import helder.css.CssValue;
+import helder.core.css.Css;
+import helder.core.css.CssToken;
+import helder.core.css.CssValue;
 import sys.io.File;
 
-// helder.css's reading of stylesheets for tests/css/differential.mjs:
+// helder.engine.css's reading of stylesheets for tests/css/differential.mjs:
 // each file's tokens (comments are none) and its component values' tree,
 // a line each, in the form the script writes @csstools' in.
 //

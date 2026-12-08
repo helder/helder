@@ -9,36 +9,28 @@ using StringTools;
 class Bench {
 	// (bun run test bench <name>: one of them; bench alone: the engine's)
 	public static final LANES:Array<Lane> = [
-		{name: "bench", about: "the engine's benchmarks and the examples' sizes", run: bench},
-		{name: "bench image", about: "helder.image's decode speed against vips", run: imageBench},
-		{name: "bench css", about: "helder.css's tokenizer and parser against lightningcss", run: cssBench},
-		{name: "bench row", about: "helder.css's restyle of a viewer's rows: made, hovered, unhovered, focused, selected", run: rowBench},
-		{name: "bench match", about: "helder.css's selector matching: each selector against the rule index and Bloom filter", run: matchBench},
-		{name: "bench html", about: "helder.dom's parse against @lukeed/html and lexbor", run: htmlBench},
-		{name: "bench woff", about: "helder.text's WOFF and WOFF2 unwrapping, natively", run: woffBench},
-		{name: "bench cascade", about: "helder.css's cascade on the HTML Standard's page, by phase", run: cascadeBench},
-		{name: "bench layout", about: "helder.ui.box on the HTML Standard's page: box tree, layout, paint, memory per box and fragment", run: layoutBench},
-		{name: "bench inline", about: "helder.ui.flow's inline layout on the HTML Standard's paragraphs, against TextLayout", run: inlineBench},
-		{name: "bench motion", about: "helder.ui.motion's budget measured", run: motionBench},
-		{name: "bench code", about: "helder.ui.code's budgets measured", run: codeBench},
-		{name: "bench million", about: "VirtualList over a million rows measured", run: millionBench},
-		{name: "bench document", about: "the CSS engine live in a window (DocumentNode) against helder.ui's todo and mail and against Chromium on long pages", run: documentBench},
+		{name: "bench", about: "the engine's benchmarks and the programs' sizes", run: bench},
+		{name: "bench image", about: "helder.web.image's decode speed against vips", run: imageBench},
+		{name: "bench css", about: "helder.engine.css's tokenizer and parser against lightningcss", run: cssBench},
+		{name: "bench row", about: "helder.engine.css's restyle of a viewer's rows: made, hovered, unhovered, focused, selected", run: rowBench},
+		{name: "bench match", about: "helder.engine.css's selector matching: each selector against the rule index and Bloom filter", run: matchBench},
+		{name: "bench html", about: "helder.engine.dom's parse against @lukeed/html and lexbor", run: htmlBench},
+		{name: "bench woff", about: "helder.engine.text's WOFF and WOFF2 unwrapping, natively", run: woffBench},
+		{name: "bench cascade", about: "helder.engine.css's cascade on the HTML Standard's page, by phase", run: cascadeBench},
+		{name: "bench layout", about: "helder.engine.ui.box on the HTML Standard's page: box tree, layout, paint, memory per box and fragment", run: layoutBench},
+		{name: "bench inline", about: "helder.engine.ui.flow's inline layout on the HTML Standard's paragraphs, against TextLayout", run: inlineBench},
+		{name: "bench divs", about: "plain divs styled by a CSS module in a window's document: load, a change, hover, a class, scroll, resize, rows added (ENGINE.md item 3)", run: divsBench},
 		{name: "bench harbour", about: "a TypeScript 3D app of ~1,100 meshes, its frames", run: harbourBench},
 		{name: "bench scene-markup", about: "3D in markup against the same scene in code", run: sceneMarkupBench},
 		{name: "bench jobs", about: "background work against the main thread's frames", run: jobs},
-		{name: "bench thread", about: "the page's thread against a worker, in browsers", run: threadWeb},
 		{name: "bench effect", about: "post's effects a frame, headless", run: () -> scenes("EffectBench")},
 		{name: "bench light", about: "the lighting features a frame, headless", run: () -> scenes("LightBench")},
 		{name: "bench frame", about: "tests/3d's scenes timed, first frame and after", run: () -> scenes("FrameBench")},
-		{name: "bench async", about: "helder.async's tasks, timers, switches and locks", run: () -> program("AsyncBench", cps(["src"]))},
+		{name: "bench async", about: "helder.core.async's tasks, timers, switches and locks", run: () -> program("AsyncBench", cps(["src"]))},
 		{name: "bench watch", about: "the watchers' cost a tick on a large tree", run: () -> program("WatchBench", cps(["src"]))},
-		{name: "bench parallel", about: "helder.parallel's forms on a particle step (docs/design/parallel.md)", run: () -> program("ParallelBench", cps(["src", "tests/bench/parallel"]))},
-		{name: "bench cloth", about: "examples/cloth's step in helder.parallel's forms", run: () -> program("ClothBench", cps(["src", "examples/cloth"]))},
-		{name: "bench reduce", about: "helder.parallel's reductions on the GPU against reading back", run: () -> program("ReduceBench", cps(["src"]))},
-		{name: "bench soft", about: "the CPU's canvas against the GPU on the same scenes", run: () -> {
-			program("SoftBench", uiCp());
-			run(exePath("bin/bench/SoftBench", HOST), [], ["HELDER_SOFT" => "1"]);
-		}}
+		{name: "bench parallel", about: "helder.scene.parallel's forms on a particle step (docs/design/parallel.md)", run: () -> program("ParallelBench", cps(["src", "tests/bench/parallel"]))},
+		{name: "bench cloth", about: "the cloth's step in helder.scene.parallel's forms", run: () -> program("ClothBench", cps(["src", "tests/parallel"]))},
+		{name: "bench reduce", about: "helder.scene.parallel's reductions on the GPU against reading back", run: () -> program("ReduceBench", cps(["src"]))}
 	];
 
 	// a bench of tests/bench built natively and run
@@ -53,13 +45,8 @@ class Bench {
 		program(main, sceneCp());
 	}
 
-	static function threadWeb() {
-		wasm("bin/bench/ThreadBench.wasm", uiCp().concat(cps(["tests/bench"])).concat(["-main", "ThreadBench"]));
-		run(NODE, ["tests/bench/thread-bench.mjs", "bin/bench/ThreadBench.wasm", "--json", "bin/bench/thread-bench.json"]);
-	}
-
 	// (IMAGE_BENCH_JPEG, IMAGE_BENCH_PNG: the files, a photo and a large PNG;
-	// by default examples' comparison.jpg and tests/ui/todo.png)
+	// by default tests/bench/photo.jpg and tests/ui/draw.png)
 	// (natively and as wasm32-wasi, on the real stylesheets tests/css/sheets.mjs fetches into bin/css/sheets)
 	static function cssBench() {
 		var cp = cps(["src", "tests/bench"]).concat(["-main", "CssBench"]);
@@ -70,8 +57,8 @@ class Bench {
 
 	static function imageBench() {
 		exe("bin/bench/ImageBench", cps(["src", "tests/bench"]).concat(["-main", "ImageBench"]));
-		run(NODE, ["tests/bench/image.mjs", exePath("bin/bench/ImageBench", HOST), Sys.getEnv("IMAGE_BENCH_JPEG") ?? "examples/gltf-showcase/comparison.jpg",
-			Sys.getEnv("IMAGE_BENCH_PNG") ?? "tests/ui/todo.png"]);
+		run(NODE, ["tests/bench/image.mjs", exePath("bin/bench/ImageBench", HOST), Sys.getEnv("IMAGE_BENCH_JPEG") ?? "tests/bench/photo.jpg",
+			Sys.getEnv("IMAGE_BENCH_PNG") ?? "tests/ui/draw.png"]);
 	}
 
 	// (natively; the page and its sheets fetched into bin/bench/html)
@@ -120,72 +107,6 @@ class Bench {
 		run(exePath("bin/bench/WoffBench", HOST), ["20"].concat(files));
 	}
 
-	static function motionBench() {
-		var h = helderCli(), b = "bin/motion-bench";
-		mkdirs(b);
-		var rows = ["| 1,000 boxes | frames | ms median | ms p95 | retarget frames' ms median | GC bytes a frame (median) |", "|---|---|---|---|---|---|"];
-		var gc = new Map<String, Float>();
-		for (mode in ["still", "motion"]) {
-			run(h, ["run", "--headless", "tests/bench/MotionStress.hx", "--script", "tests/bench/motion-stress.json", "--stats", '$b/$mode.json', "--", "1000"].concat(mode == "still" ? ["still"] : []));
-			var frames:Array<Dynamic> = haxe.Json.parse(File.getContent('$b/$mode.json')).frames;
-			// (once the boxes move: between their retargets, and the frames of them)
-			var steady = [for (f in frames) if (f.t >= 0.6 && f.t < 3 && Math.abs((f.t - 0.5) % 0.25) > 0.02) f];
-			var at = [for (f in frames) if (f.t >= 0.6 && f.t < 3 && Math.abs((f.t - 0.5) % 0.25) <= 0.001) f];
-			function stat(fs:Array<Dynamic>, k:String, q:Float):Float {
-				var v:Array<Float> = [for (f in fs) Reflect.field(f, k)];
-				v.sort(Reflect.compare);
-				return v.length == 0 ? 0 : v[Std.int(Math.min(v.length - 1, v.length * q))];
-			}
-			gc.set(mode, stat(steady, "gcBytes", 0.5));
-			rows.push('| $mode | ${steady.length} | ${stat(steady, "ms", 0.5)} | ${stat(steady, "ms", 0.95)} | ${stat(at, "ms", 0.5)} | ${gc.get(mode)} |');
-		}
-		var table = rows.join("\n");
-		Sys.println(table);
-		File.saveContent('$b/results.md', table + "\n");
-		if (gc.get("motion") > gc.get("still")) throw new Failed('motion-bench: the moving frames allocate ${gc.get("motion")} bytes, the still ones ${gc.get("still")}');
-	}
-
-	static function codeBench() {
-		var h = helderCli(), b = "bin/code-bench";
-		mkdirs(b);
-		File.saveContent('$b/code.tsx', repeatedLines("examples/ts-todo/app.tsx", 10000, true));
-		// (the script: focus, go to line 5,000's end, a key a frame; the wheel
-		// down a frame at a time, then back up, at a place: a step aimed at a
-		// node finds it in the tree, the harness's work, not the frame's)
-		var ev:Array<Dynamic> = [{t: 0.2, type: "tap", tag: "code-view", ox: 300, oy: 10}, {t: 0.3, type: "key", name: "g", secondary: true},
-			{t: 0.35, type: "type", text: "5000"}, {t: 0.45, type: "key", name: "Enter"}, {t: 0.5, type: "key", name: "End"}];
-		var t = 0.6, dt = 1 / 60;
-		for (k in 0...240) {
-			ev.push(k % 40 == 39 ? {t: t, type: "key", name: "Enter"} : {t: t, type: "type", text: String.fromCharCode("a".code + k % 26)});
-			t += dt;
-		}
-		var typed = t;
-		t += 0.5;
-		var down = t;
-		for (_ in 0...600) {
-			ev.push({t: t, type: "wheel", x: 450, y: 320, dy: 80});
-			t += dt;
-		}
-		var up = t;
-		for (_ in 0...600) {
-			ev.push({t: t, type: "wheel", x: 450, y: 320, dy: -80});
-			t += dt;
-		}
-		var idle = t;
-		ev.push({t: t + 1, type: "mark", name: "end"});
-		File.saveContent('$b/script.json', haxe.Json.stringify({events: ev}));
-		File.saveContent('$b/phases.json', haxe.Json.stringify([
-			{name: "keystroke (to its frame)", kind: "keys", from: 0.59, to: typed},
-			{name: "wheel down (lines new)", kind: "wheels", from: down, to: up},
-			{name: "wheel back up (steady state)", kind: "wheels", from: up, to: idle},
-			{name: "idle (caret blinking)", kind: "idle", from: idle + 0.2, to: idle + 1}
-		]));
-		run(h, ["run", "--headless", "examples/code-editor", "--size", "900x640", "--script", '$b/script.json', "--stats", '$b/stats.json', "--", '$b/code.tsx']);
-		run(NODE, ["tests/bench/code.mjs", '$b/stats.json', '$b/phases.json']);
-		exe('$b/CodeBench', cps(["src", "tests/bench"]).concat(["-main", "CodeBench", "-D", "hxmc.libc=glibc"]));
-		run(exePath('$b/CodeBench', HOST), ['$b/code.tsx']);
-	}
-
 	// (tests/bench/harbour: a Studio field test's papercraft diorama in
 	// TypeScript, ~1,100 meshes of shared shapes, ~100 transforms moving a
 	// frame, soft shadows and SSAO; RUNS runs of 8 s, each a process:
@@ -203,67 +124,21 @@ class Bench {
 		File.saveContent('$b/results.md', output(NODE, ["tests/bench/harbour.mjs"].concat(stats).concat(["--markdown"])) ?? "");
 	}
 
-	// (natively, offscreen on the GPU; the pages fetched into bin/bench/html;
-	// Chromium through Playwright: tests/bench/document.mjs, bin/document-bench/results.md)
-	static function documentBench() {
-		var b = "bin/bench/DocumentBench";
-		exe(b, cps(["src", "tests/bench", "tests/bench/document", "tests/ui", "tests/css", "examples/todo", "examples/mail", "examples/document"]).concat(["-main", "DocumentBench"]));
-		run(NODE, ["tests/bench/document.mjs", exePath(b, HOST)]);
-	}
-
-	static function millionBench() {
-		var h = helderCli(), b = "bin/million-bench";
-		mkdirs(b);
-		// (the wheel down 400 frames (rows new), back and forth over 1,200 px
-		// 10 times (rows made before), End and Top 10 times, a row put in
-		// above the view 30 times, Down 120 times, idle)
-		var ev:Array<Dynamic> = [], t = 0.5, dt = 1 / 60;
-		function at(name:String) {
-			ev.push({t: t, type: "mark", name: name});
-		}
-		at("down");
-		for (_ in 0...400) {
-			ev.push({t: t, type: "wheel", x: 240, y: 300, dy: 60});
-			t += dt;
-		}
-		at("again");
-		for (k in 0...400) {
-			ev.push({t: t, type: "wheel", x: 240, y: 300, dy: k % 40 < 20 ? 60 : -60});
-			t += dt;
-		}
-		at("jumps");
-		for (k in 0...20) {
-			ev.push({t: t, type: "tap", tag: k % 2 == 0 ? "end" : "top"});
-			t += 0.2;
-		}
-		at("inserts");
-		for (_ in 0...30) {
-			ev.push({t: t, type: "tap", tag: "insert"});
-			t += 0.1;
-		}
-		ev.push({t: t, type: "tap", tag: "top"});
-		t += 0.2;
-		at("keys");
-		for (_ in 0...120) {
-			ev.push({t: t, type: "key", name: "ArrowDown"});
-			t += dt * 2;
-		}
-		at("idle");
-		t += 1;
-		at("end");
-		File.saveContent('$b/script.json', haxe.Json.stringify({events: ev}));
-		run(h, ["run", "--headless", "examples/million", "--size", "480x640", "--script", '$b/script.json', "--stats", '$b/stats.json']);
-		run(NODE, ["tests/bench/million.mjs", '$b/stats.json', '$b/script.json']);
-		exe('$b/MillionBench', cps(["src", "tests/bench", "examples/million"]).concat(["-main", "MillionBench", "-D", "hxmc.libc=glibc"]));
-		run(exePath('$b/MillionBench', HOST), []);
+	// (natively, offscreen on the GPU: JSON lines, RUNS processes in turn; ROWS
+	// rows; OPEN=1: the window's document shown by the cascade, HtmlOpen's)
+	static function divsBench() {
+		var open = Sys.getEnv("OPEN") == "1", b = "bin/bench/DivBench" + (open ? "-open" : "");
+		exe(b, cps(["src", "tests/bench", "tests/bench/divs", "tests/ui"]).concat(["-main", "DivBench", "-dce", "full"]).concat(open ? ["-D", "divs.open"] : []));
+		for (_ in 0...Std.parseInt(Sys.getEnv("RUNS") ?? "1"))
+			run(exePath(b, HOST), [Sys.getEnv("ROWS") ?? "1000"], ["HELDER_TEXT_ENGINE" => "helder"]);
 	}
 
 	// (the programs whose size and compile time are tracked: ui and text, scene and physics)
-	static final BENCH_BUILDS = [{dir: "examples/todo", main: "Todo"}, {dir: "examples/walker", main: "Walker"}];
+	static final BENCH_BUILDS = [{dir: "tests/cli/counter", main: "Counter"}, {dir: "tests/3d/scenes", main: "Walker"}];
 
 	// tests/bench/Bench.hx natively and as wasm32-wasi (BENCH: the workloads,
 	// by name, separated by spaces; each in a process of its own), then the
-	// examples above built for both: a table
+	// programs above built for both: a table
 	static function bench() {
 		var font = "bin/bench/DejaVuSans.ttf";
 		mkdirs("bin/bench");
@@ -445,12 +320,12 @@ class Bench {
 			var rows = lines(NODE, ["--no-turbo-fast-api-calls", "--stack-size=65500", "tests/bench/jobs.mjs", '$dir/JobsWasm.wasm', font, png, v]);
 			md.push('| $v | ' + [for (c in 3...11) cell(rows, c)].join(" | ") + " |");
 		}
-		// (the same through helder.jobs: frames on helder.async's loop, ImageJobs' job, a job's round trip)
+		// (the same through helder.core.jobs: frames on helder.core.async's loop, ImageJobs' job, a job's round trip)
 		exe('$dir/JobsApi', cp.concat(["-main", "JobsApi"]));
 		wasm('$dir/JobsApi.wasm', cp.concat(["-main", "JobsApi"]));
 		var api = exePath('$dir/JobsApi', HOST);
-		var wasi = ["--no-warnings", "--no-turbo-fast-api-calls", "--stack-size=65500", "src/helder/test/wasi.mjs", '$dir/JobsApi.wasm'];
-		md = md.concat(["", "## Through helder.jobs (JobsApi.hx)", "", "| target | variant | frame median | p99 | max | longest pause | decode |", "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]);
+		var wasi = ["--no-warnings", "--no-turbo-fast-api-calls", "--stack-size=65500", "helder/tools/test/wasi.mjs", '$dir/JobsApi.wasm'];
+		md = md.concat(["", "## Through helder.core.jobs (JobsApi.hx)", "", "| target | variant | frame median | p99 | max | longest pause | decode |", "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]);
 		for (mode in ["probe", "natural", "wasm"])
 			for (v in ["none", "inline", "job", "gc"]) {
 				var a = [font, png, v].concat(mode == "probe" ? ["probe"] : []);

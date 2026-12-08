@@ -1,18 +1,18 @@
 import haxe.DynamicAccess;
-import helder.css.CssCascade;
-import helder.css.CssInterpolate;
-import helder.css.CssProperties;
-import helder.css.CssProperty;
-import helder.css.CssShorthands;
-import helder.css.CssStyle;
-import helder.css.CssStyles;
-import helder.css.CssTransition;
-import helder.css.CssText;
-import helder.css.CssValues;
-import helder.dom.Dom;
-import helder.dom.Document;
-import helder.dom.Element;
-import helder.dom.HTMLTemplateElement;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssInterpolate;
+import helder.engine.css.CssProperties;
+import helder.engine.css.CssProperty;
+import helder.engine.css.CssShorthands;
+import helder.engine.css.CssStyle;
+import helder.engine.css.CssStyles;
+import helder.engine.css.CssTransition;
+import helder.engine.css.CssText;
+import helder.engine.css.CssValues;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Document;
+import helder.engine.dom.Element;
+import helder.engine.dom.HTMLTemplateElement;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -123,7 +123,7 @@ class CssInterpolationCheck {
 					else if (CssInterpolate.values(p, x, y, 0.5) != null) moving.push(CssProperties.name(p));
 				}
 				inline function unread(v:String):Bool
-					return v != "@neutral" && !~/^(initial|inherit|unset|revert)$/.match(v) && CssValues.read(prop, helder.css.Css.values(v)) == null;
+					return v != "@neutral" && !~/^(initial|inherit|unset|revert)$/.match(v) && CssValues.read(prop, helder.core.css.Css.values(v)) == null;
 				if (alike == ids.length && (unread(from) || unread(to))) return [{key: '$kind $head', why: 'an end not read: both compute alike'}];
 				// (allow-discrete or not, a value that interpolates here is wrong)
 				return [{key: '$kind $head', why: moving.length == 0 ? null : 'interpolates (${moving.join(", ")})'}];
@@ -220,10 +220,11 @@ class CssInterpolationCheck {
 			re: ~/3d|perspective|rotate[xyz]\(|translatez|scalez|^interpolation rotate .*(\[|\s)(-?[\d.]+ ){3}|^interpolation rotate .*\[[xyz] /i,
 			why: "transforms: 3D functions, axes and perspective not yet (2D only)"
 		},
-		{re: ~/^\S+ grid-template-/, why: "grid: track lists not interpolated yet (Grid 1 §7.2.5)"},
 		{re: ~/^interpolation (width|left|transform-origin) /, why: "resolved values: getComputedStyle's px are layout's, and this check has none"},
+		{re: ~/^\S+ (column-rule\S* .*repeat\(|columns .*\/)/, why: "columns: Gaps 1's lists of rules and Multicol 2's column-height not yet"},
 		{re: ~/^interpolation list-style-image /, why: "images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does"},
 		{re: ~/^interpolation clip /, why: "clip: rect() without commas, CSS 2's form the expected values use, not parsed"},
+		{re: ~/\b(shape|path)\(|polygon\(round\b/, why: "clip-path: path(), shape() and polygon(round) not yet"},
 		{re: ~/^interpolation display from \[none\] to \[flex\]/, why: "display: expects an animation's flip (none until p > 0); without allow-discrete no transition starts"},
 		{re: ~/^discrete height from neutral to \[100px\]/, why: "page: its script sets height: auto before this case, so neutral isn't the page's 10px"},
 		{re: ~/^interpolation background-color from \[currentcolor\]/, why: "colours: one channel off by one, a browser's 8-bit premultiplied rounding"}

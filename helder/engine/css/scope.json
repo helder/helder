@@ -1,0 +1,419 @@
+{
+  "about": "What CSS helder supports, for apps: every property, at-rule, selector and value function of @webref/css is supported, planned (what's missing) or out (why); vendor prefixes and WebKit's compat properties are compat, ignored quietly. Properties: modules lists the supported ones under the module they come from, planned and out by name or by spec (plannedSpecs, outSpecs). generate.mjs fails on anything left unexplained; support.json is its flat form, what builds check CSS against (CssSupport) and SUPPORT.md reads.",
+  "modules": {
+    "css-cascade-4": ["all"],
+    "css-color-4": ["color", "opacity"],
+    "svg-2": ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity"],
+    "geometry.html": ["x", "y", "cx", "cy", "r", "rx", "ry"],
+    "text.html": ["text-anchor"],
+    "css-box-3": ["margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding", "padding-top", "padding-right", "padding-bottom", "padding-left"],
+    "css-display-3": ["display", "visibility"],
+    "css-position-3": ["position", "top", "right", "bottom", "left", "inset", "z-index"],
+    "css-page-floats-3": ["float", "clear"],
+    "css-sizing-3": ["width", "height", "min-width", "min-height", "max-width", "max-height", "box-sizing"],
+    "css-overflow-3": ["overflow", "overflow-x", "overflow-y"],
+    "css-masking-1": ["clip", "clip-path", "mask", "mask-clip", "mask-composite", "mask-image", "mask-mode", "mask-origin", "mask-position", "mask-position-x", "mask-position-y", "mask-repeat", "mask-size", "-webkit-mask", "-webkit-mask-clip", "-webkit-mask-composite", "-webkit-mask-image", "-webkit-mask-origin", "-webkit-mask-position", "-webkit-mask-position-x", "-webkit-mask-position-y", "-webkit-mask-repeat", "-webkit-mask-size", "-webkit-clip-path"],
+    "css-writing-modes-3": ["direction", "unicode-bidi"],
+    "css-inline-3": ["line-height", "vertical-align", "alignment-baseline", "baseline-shift", "baseline-source", "dominant-baseline"],
+    "css-tables-3": ["table-layout", "border-collapse", "border-spacing", "caption-side", "empty-cells"],
+    "css-lists-3": ["list-style", "list-style-type", "list-style-image", "list-style-position", "marker-side", "counter-reset", "counter-increment", "counter-set"],
+    "css-content-3": ["content", "quotes", "bookmark-label", "bookmark-level", "bookmark-state"],
+    "css-gcpm-3": ["string-set"],
+    "css-text-3": ["text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "text-transform", "white-space", "white-space-collapse", "text-wrap-mode", "letter-spacing", "word-spacing", "word-break", "line-break", "overflow-wrap", "word-wrap", "hyphens", "tab-size"],
+    "css-text-decor-3": ["text-decoration", "text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position", "text-emphasis", "text-emphasis-style", "text-emphasis-color", "text-emphasis-position", "text-shadow"],
+    "css-fonts-4": ["font", "font-family", "font-size", "font-style", "font-weight", "font-width", "font-stretch", "font-variant", "font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji", "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing", "font-size-adjust", "font-variation-settings", "font-synthesis", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position", "font-palette"],
+    "css-backgrounds-3": ["background", "background-color", "background-image", "background-repeat", "background-attachment", "background-position", "background-position-x", "background-position-y", "background-clip", "background-origin", "background-size", "border", "border-top", "border-right", "border-bottom", "border-left", "border-color", "border-style", "border-width", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius", "border-image", "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat", "box-shadow", "box-shadow-color", "box-shadow-offset", "box-shadow-blur", "box-shadow-spread", "box-shadow-position"],
+    "css-ui-3": ["outline", "outline-color", "outline-style", "outline-width", "outline-offset"],
+    "css-break-3": ["break-before", "break-after", "break-inside", "orphans", "widows", "box-decoration-break", "page-break-before", "page-break-after", "page-break-inside"],
+    "css-page-3": ["page"],
+    "css-transforms-1": ["transform", "transform-origin", "transform-box"],
+    "css-images-3": ["object-fit", "object-position", "image-orientation"],
+    "css-flexbox-1": ["flex", "flex-direction", "flex-wrap", "flex-flow", "flex-grow", "flex-shrink", "flex-basis", "order"],
+    "css-align-3": ["align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self", "place-content", "place-items", "place-self", "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap"],
+    "css-grid-1": ["grid", "grid-template", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-auto-columns", "grid-auto-rows", "grid-auto-flow", "grid-area", "grid-row", "grid-column", "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end"],
+    "css-sizing-4": ["aspect-ratio", "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-block-size", "contain-intrinsic-inline-size"],
+    "css-contain-2": ["contain", "content-visibility"],
+    "css-forms-1": ["field-sizing"],
+    "css-transitions-1": ["transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"],
+    "css-animations-1": ["animation", "animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"],
+    "css-animations-2": ["animation-composition", "animation-timeline"],
+    "scroll-animations-1": ["animation-range", "animation-range-start", "animation-range-end", "scroll-timeline", "scroll-timeline-name", "scroll-timeline-axis", "view-timeline", "view-timeline-name", "view-timeline-axis", "view-timeline-inset", "timeline-scope"],
+    "css-conditional-5": ["container", "container-name", "container-type"],
+    "compat": ["-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-animation", "-webkit-animation-delay", "-webkit-animation-direction", "-webkit-animation-duration", "-webkit-animation-fill-mode", "-webkit-animation-iteration-count", "-webkit-animation-name", "-webkit-animation-play-state", "-webkit-animation-timing-function", "-webkit-appearance", "-webkit-background-clip", "-webkit-background-origin", "-webkit-background-size", "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius", "-webkit-border-radius", "-webkit-border-top-left-radius", "-webkit-border-top-right-radius", "-webkit-box-shadow", "-webkit-box-sizing", "-webkit-filter", "-webkit-flex", "-webkit-flex-basis", "-webkit-flex-direction", "-webkit-flex-flow", "-webkit-flex-grow", "-webkit-flex-shrink", "-webkit-flex-wrap", "-webkit-justify-content", "-webkit-order", "-webkit-transform", "-webkit-transform-origin", "-webkit-transition", "-webkit-transition-delay", "-webkit-transition-duration", "-webkit-transition-property", "-webkit-transition-timing-function", "-webkit-user-select"],
+    "css-ui-4": ["cursor", "pointer-events", "user-select", "accent-color", "appearance"],
+    "css-scrollbars-1": ["scrollbar-width", "scrollbar-color"],
+    "css-color-adjust-1": ["color-scheme"],
+    "css-overflow-4": ["-webkit-box-orient", "-webkit-line-clamp", "line-clamp", "max-lines", "block-ellipsis", "continue", "text-overflow"],
+    "css-text-4": ["text-wrap", "text-wrap-style"],
+    "css-text-decor-4": ["text-underline-offset"],
+    "filter-effects-1": ["filter", "backdrop-filter"],
+    "compositing-2": ["mix-blend-mode", "isolation"],
+    "css-transforms-2": ["translate", "rotate", "scale"],
+    "css-multicol-2": ["column-count", "column-width", "columns", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span"],
+    "css-anchor-position-1": ["anchor-name", "position-anchor"],
+    "css-logical-1": ["margin-block", "margin-block-start", "margin-block-end", "margin-inline", "margin-inline-start", "margin-inline-end", "padding-block", "padding-block-start", "padding-block-end", "padding-inline", "padding-inline-start", "padding-inline-end", "inset-block", "inset-block-start", "inset-block-end", "inset-inline", "inset-inline-start", "inset-inline-end", "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size", "border-block", "border-block-start", "border-block-end", "border-inline", "border-inline-start", "border-inline-end", "border-block-width", "border-block-style", "border-block-color", "border-inline-width", "border-inline-style", "border-inline-color", "border-block-start-width", "border-block-start-style", "border-block-start-color", "border-block-end-width", "border-block-end-style", "border-block-end-color", "border-inline-start-width", "border-inline-start-style", "border-inline-start-color", "border-inline-end-width", "border-inline-end-style", "border-inline-end-color", "border-start-start-radius", "border-start-end-radius", "border-end-start-radius", "border-end-end-radius"],
+    "pointerevents-3": ["touch-action"],
+    "helder": ["-helder-backdrop", "-helder-material", "-helder-material-spacing", "-helder-material-tint", "-helder-scrollbar"]
+  },
+  "ours": {
+    "about": "helder's own properties for app trees (ua/README.md's design note), defined as webref defines a spec's, in the module helder; and those every browser has that webref doesn't (mask-position's axes, -webkit-clip-path)",
+    "mask-position-x": {"syntax": "[ center | [ [ left | right | x-start | x-end ]? <length-percentage>? ]! ]#", "initial": "0%", "inherited": "no", "appliesTo": "all elements", "percentages": "refer to the mask positioning area less the mask image's size", "computedValue": "a list of length-percentages", "animationType": "repeatable list", "href": "https://drafts.csswg.org/css-masking-1/#propdef-mask-position"},
+    "mask-position-y": {"syntax": "[ center | [ [ top | bottom | y-start | y-end ]? <length-percentage>? ]! ]#", "initial": "0%", "inherited": "no", "appliesTo": "all elements", "percentages": "refer to the mask positioning area less the mask image's size", "computedValue": "a list of length-percentages", "animationType": "repeatable list", "href": "https://drafts.csswg.org/css-masking-1/#propdef-mask-position"},
+    "-webkit-mask-position-x": {"syntax": "[ center | [ [ left | right | x-start | x-end ]? <length-percentage>? ]! ]#", "legacyAliasOf": "mask-position-x", "href": "https://drafts.csswg.org/css-masking-1/#propdef-mask-position"},
+    "-webkit-mask-position-y": {"syntax": "[ center | [ [ top | bottom | y-start | y-end ]? <length-percentage>? ]! ]#", "legacyAliasOf": "mask-position-y", "href": "https://drafts.csswg.org/css-masking-1/#propdef-mask-position"},
+    "-webkit-clip-path": {"syntax": "[ <basic-shape> || <geometry-box> ] | none", "legacyAliasOf": "clip-path", "href": "https://drafts.csswg.org/css-masking-1/#the-clip-path"},
+    "-helder-backdrop": {"syntax": "none | auto | sidebar | popover", "initial": "none", "inherited": "no", "appliesTo": "the root element", "percentages": "n/a", "computedValue": "specified keyword", "animationType": "discrete", "href": "https://github.com/helder/helder/blob/main/src/engine/helder/css/ua/README.md#properties-of-our-own-and-the-rethinks-a-design-note"},
+    "-helder-material": {"syntax": "none | glass [ regular | clear ]?", "initial": "none", "inherited": "no", "appliesTo": "all elements", "percentages": "n/a", "computedValue": "as specified", "animationType": "discrete", "href": "https://github.com/helder/helder/blob/main/src/engine/helder/css/ua/README.md#properties-of-our-own-and-the-rethinks-a-design-note"},
+    "-helder-material-spacing": {"syntax": "none | <length [0,∞]>", "initial": "none", "inherited": "no", "appliesTo": "all elements", "percentages": "n/a", "computedValue": "the keyword none or an absolute length", "animationType": "by computed value type", "href": "https://github.com/helder/helder/blob/main/src/engine/helder/css/ua/README.md#properties-of-our-own-and-the-rethinks-a-design-note"},
+    "-helder-material-tint": {"syntax": "<color>", "initial": "transparent", "inherited": "no", "appliesTo": "all elements", "percentages": "n/a", "computedValue": "computed color", "animationType": "by computed value type", "href": "https://github.com/helder/helder/blob/main/src/engine/helder/css/ua/README.md#properties-of-our-own-and-the-rethinks-a-design-note"},
+    "-helder-scrollbar": {"syntax": "system | overlay | always", "initial": "system", "inherited": "yes", "appliesTo": "scroll containers", "percentages": "n/a", "computedValue": "specified keyword", "animationType": "discrete", "href": "https://github.com/helder/helder/blob/main/src/engine/helder/css/ua/README.md#properties-of-our-own-and-the-rethinks-a-design-note"}
+  },
+  "overrides": {
+    "animation": {
+      "longhands": ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state", "animation-timeline", "animation-range-start", "animation-range-end"],
+      "why": "as browsers have it: animation-timeline and animation-range reset only"
+    },
+    "animation-range": {
+      "syntax": "[ [ normal | <length-percentage> | <timeline-range-name> <length-percentage>? ]{1,2} ]#",
+      "why": "its longhands' lists, an item of each"
+    },
+    "scroll-timeline": {
+      "syntax": "[ [ none | <dashed-ident> ] <axis>? ]#",
+      "why": "its longhands' lists, an item of each"
+    },
+    "view-timeline": {
+      "syntax": "[ [ none | <dashed-ident> ] [ <axis> || [ auto | <length-percentage> ]{1,2} ]? ]#",
+      "longhands": ["view-timeline-name", "view-timeline-axis", "view-timeline-inset"],
+      "why": "its longhands' lists, an item of each; webref leaves view-timeline-inset out"
+    },
+    "animation-delay": {
+      "syntax": "<time>#",
+      "initial": "0s",
+      "inherited": "no",
+      "longhands": [],
+      "animation": "not animatable",
+      "why": "Animations 1's longhand: Animations 2's delay-start and delay-end ranges are for scroll-driven animations",
+      "href": "https://drafts.csswg.org/css-animations-1/#animation-delay"
+    },
+    "text-align": {
+      "syntax": "start | end | left | right | center | <string> | justify | match-parent | justify-all | -webkit-left | -webkit-right | -webkit-center",
+      "why": "Chromium's and WebKit's legacy alignment (HTML's center, align=center on a div or a cell): the text aligned, and block-level descendants with fixed margins aligned to it too"
+    },
+    "text-align-all": {
+      "syntax": "start | end | left | right | center | <string> | justify | match-parent | -webkit-left | -webkit-right | -webkit-center",
+      "why": "Chromium's and WebKit's legacy alignment (HTML's center, align=center on a div or a cell): the text aligned, and block-level descendants with fixed margins aligned to it too"
+    },
+    "clip-path": {
+      "syntax": "[ <basic-shape> || <geometry-box> ] | none",
+      "why": "no <clip-source>: an SVG clipPath element isn't drawn yet"
+    },
+    "mask-position": {
+      "longhands": ["mask-position-x", "mask-position-y"],
+      "why": "its axes, as background-position's: every browser has them"
+    },
+    "-webkit-user-select": {"alias": "user-select"},
+    "-webkit-box-orient": {
+      "syntax": "horizontal | vertical | inline-axis | block-axis", "initial": "horizontal", "inherited": "no", "animation": "discrete",
+      "why": "Compat has its name alone; the values and initial are browsers'"
+    },
+    "-webkit-line-clamp": {"syntax": "none | <integer [1,∞]>", "longhands": ["max-lines", "block-ellipsis", "continue"], "why": "Overflow 4 §4.1.1: line-clamp's longhands, continue -webkit-legacy"},
+    "display": {
+      "syntax": "[ <display-outside> || <display-inside> ] | <display-listitem> | <display-internal> | <display-box> | <display-legacy> | grid-lanes | inline-grid-lanes | <display-outside> || [ <display-inside> | math ] | -webkit-box | -webkit-inline-box | -webkit-flex | -webkit-inline-flex",
+      "why": "Compat's legacy values: sheets test @supports (display: -webkit-box) and clamp lines in one"
+    },
+    "-webkit-mask-composite": {
+      "syntax": "[ <compositing-operator> | source-over | source-in | source-out | xor ]#",
+      "why": "WebKit's older operators, which compute to the standard ones (Compat)"
+    },
+    "clip": {
+      "syntax": "<rect()> | rect( <top> <right> <bottom> <left> ) | auto",
+      "why": "CSS Masking 1 allows the legacy whitespace-separated form of rect() as well as commas"
+    },
+    "column-width": {
+      "syntax": "auto | <length [0,∞]>",
+      "initial": "auto",
+      "inherited": "no",
+      "animation": "by computed value type",
+      "why": "CSS Multicol 1 column-width syntax"
+    },
+    "columns": {
+      "syntax": "<'column-width'> || <'column-count'>",
+      "longhands": ["column-width", "column-count"],
+      "why": "CSS Multicol 1 columns shorthand without column-height"
+    },
+    "column-rule": {
+      "syntax": "<'column-rule-width'> || <'column-rule-style'> || <'column-rule-color'>",
+      "longhands": ["column-rule-width", "column-rule-style", "column-rule-color"],
+      "why": "CSS Multicol 1 column-rule shorthand without CSS Gaps 1 lists"
+    },
+    "column-rule-width": {
+      "syntax": "<line-width>",
+      "initial": "medium",
+      "inherited": "no",
+      "animation": "by computed value type",
+      "why": "CSS Multicol 1 single column-rule-width"
+    },
+    "column-rule-style": {
+      "syntax": "<line-style>",
+      "initial": "none",
+      "inherited": "no",
+      "animation": "discrete",
+      "why": "CSS Multicol 1 single column-rule-style"
+    },
+    "column-rule-color": {
+      "syntax": "<color>",
+      "initial": "currentcolor",
+      "inherited": "no",
+      "animation": "by computed value type",
+      "why": "CSS Multicol 1 single column-rule-color"
+    },
+    "column-span": {
+      "syntax": "none | all",
+      "initial": "none",
+      "inherited": "no",
+      "why": "CSS Multicol 1 column-span"
+    },
+    "text-overflow": {
+      "syntax": "[ clip | ellipsis | -helder-middle | <string> | fade | <fade()> ]{1,2}",
+      "why": "helder's own keyword: an ellipsis in the middle, the text's start and end kept (ua/README.md)"
+    },
+    "text-justify": {
+      "syntax": "[ auto | none | inter-word | inter-character | ruby | distribute ] || no-compress",
+      "why": "Text 3 keeps distribute, a legacy value that computes to inter-character, in prose",
+      "href": "https://drafts.csswg.org/css-text-3/#valdef-text-justify-distribute"
+    },
+    "string-set": {
+      "syntax": "[ <custom-ident> <content-list> ]# | none",
+      "why": "webref has CSS Content 3's string-set, strings only; GCPM 3's takes a content list (content(), counter(), attr())",
+      "href": "https://drafts.csswg.org/css-gcpm-3/#propdef-string-set"
+    }
+  },
+  "types": {
+    "basic-shape": {"syntax": "<basic-shape-rect> | <circle()> | <ellipse()> | <polygon()>", "why": "path() and shape() aren't drawn yet", "href": "https://drafts.csswg.org/css-shapes-1/#typedef-basic-shape"},
+    "circle()": {"syntax": "circle( [ closest-side | farthest-side | <length-percentage [0,∞]> ]? [ at <position> ]? )", "why": "Shapes 1's one radius: webref's <radial-size> takes two", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-circle"},
+    "ellipse()": {"syntax": "ellipse( [ [ closest-side | farthest-side | <length-percentage [0,∞]> ]{1,2} ]? [ at <position> ]? )", "why": "Shapes 1's one or two radii, each a side or a length", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-ellipse"},
+    "polygon()": {"syntax": "polygon( <'fill-rule'>? , [<length-percentage> <length-percentage>]# )", "why": "its rounded corners: no browser has them", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-polygon"},
+    "mask-layer": {"syntax": "<mask-reference> || <position> [ / <bg-size> ]? || <repeat-style> || <coord-box> || [ <coord-box> | no-clip ] || <compositing-operator> || <masking-mode>", "why": "mask-origin's and mask-clip's own boxes", "href": "https://drafts.csswg.org/css-masking-1/#typedef-mask-layer"},
+    "timeline-range-name": {"syntax": "cover | contain | entry | exit | entry-crossing | exit-crossing | scroll", "why": "webref names the type, not its keywords", "href": "https://drafts.csswg.org/scroll-animations-1/#view-timelines-ranges"},
+    "view()": {"syntax": "view( [ <axis> || [ auto | <length-percentage> ]{1,2} ]? )", "why": "one inset, not view-timeline-inset's list", "href": "https://drafts.csswg.org/scroll-animations-1/#funcdef-view"},
+    "single-animation": {"syntax": "[ auto | <time [0s,∞]> ] || <easing-function> || <time> || <single-animation-iteration-count> || <single-animation-direction> || <single-animation-fill-mode> || <single-animation-play-state> || [ none | <keyframes-name> ]", "why": "a delay, no timeline: animation-timeline is reset only", "href": "https://drafts.csswg.org/css-animations-1/#typedef-single-animation"},
+    "element()": {"syntax": "element( <id-selector> ) | element( <custom-ident> , [ first | start | last | first-except ]? )", "why": "GCPM 3's running elements' element(name, which) in a margin box's content, beside Images 4's element(#id)", "href": "https://drafts.csswg.org/css-gcpm-3/#funcdef-element"},
+    "target-counter()": {"syntax": "target-counter( [ <string> | <url> | <attr()> | attr( <attr-name> url ) ] , <custom-ident> , <counter-style>? )", "why": "GCPM 3's examples point at a link's target with attr(href url), a type Values 5 has dropped", "href": "https://drafts.csswg.org/css-gcpm-3/#target-counter"},
+    "target-counters()": {"syntax": "target-counters( [ <string> | <url> | <attr()> | attr( <attr-name> url ) ] , <custom-ident> , <string> , <counter-style>? )", "why": "as target-counter()'s: attr(href url)", "href": "https://drafts.csswg.org/css-content-3/#target-counters"},
+    "target-text()": {"syntax": "target-text( [ <string> | <url> | <attr()> | attr( <attr-name> url ) ] , [ content | before | after | first-letter ]? )", "why": "as target-counter()'s: attr(href url)", "href": "https://drafts.csswg.org/css-content-3/#target-text"},
+    "top": {
+      "syntax": "<length> | auto",
+      "why": "CSS 2.1's clip: rect(); the spec says it in prose"
+    },
+    "right": {
+      "syntax": "<length> | auto",
+      "why": "CSS 2.1's clip: rect(); the spec says it in prose"
+    },
+    "bottom": {
+      "syntax": "<length> | auto",
+      "why": "CSS 2.1's clip: rect(); the spec says it in prose"
+    },
+    "left": {
+      "syntax": "<length> | auto",
+      "why": "CSS 2.1's clip: rect(); the spec says it in prose"
+    },
+    "url-set": {"syntax": "<image-set()>", "why": "cursor's <url-set>: Images 4's image-set() of url()s; webref has no grammar for it"},
+    "paint": {"syntax": "none | <color> | <url> [ none | <color> ]? | context-fill | context-stroke", "why": "SVG 2's <paint>, fill's and stroke's (painting.html): webref has Fill and Stroke 3's, for text and boxes, without colours", "href": "https://w3c.github.io/svgwg/svg2-draft/painting.html#SpecifyingPaint"},
+    "font-src-list": {
+      "syntax": "<font-src>#",
+      "why": "Fonts 4 says it in prose: a list of <font-src>, each parsed on its own"
+    }
+  },
+  "primitives": {
+    "angle": "Values 4: a dimension in deg, grad, rad or turn (or 0, where a grammar says so)",
+    "time": "Values 4: a dimension in s or ms",
+    "custom-ident": "Values 4: an identifier, not a CSS-wide keyword nor `default`",
+    "dashed-ident": "Values 4: an identifier starting with --",
+    "declaration-value": "Syntax 3: any tokens but bad ones, unmatched closers and top-level ; or !",
+    "dimension": "Values 4: a number with a unit",
+    "flex": "Grid: a dimension in fr",
+    "hash-token": "Syntax 3's token",
+    "hex-color": "Color 4: a hash of 3, 4, 6 or 8 hex digits",
+    "ident": "Values 4: any identifier",
+    "ident-token": "Syntax 3's token",
+    "length": "Values 4: a dimension in a length unit, or 0",
+    "number": "Values 4: a number",
+    "number-token": "Syntax 3's token",
+    "percentage": "Values 4: a percentage",
+    "resolution": "Values 4: a dimension in dpi, dpcm, dppx or x",
+    "string": "Values 4: a string",
+    "unicode-range-token": "Syntax 3's <urange>",
+    "url-token": "Syntax 3's token",
+    "url-modifier": "Values 4: an identifier or a function, reserved for later",
+    "zero": "Values 4: the number 0",
+    "size-keyword": "Sizing 4's calc-size(): the sizing keywords of where it is used"
+  },
+  "testedElsewhere": {
+    "mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these)": ["mask-position-x", "mask-position-y", "-webkit-mask", "-webkit-mask-clip", "-webkit-mask-composite", "-webkit-mask-image", "-webkit-mask-origin", "-webkit-mask-position", "-webkit-mask-position-x", "-webkit-mask-position-y", "-webkit-mask-repeat", "-webkit-mask-size", "-webkit-clip-path"],
+    "SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported)": ["fill", "fill-opacity", "fill-rule", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width"],
+    "SVG geometry and text: helder's Svg.test.hx, tests/wpt-web's svg": ["x", "y", "cx", "cy", "r", "rx", "ry", "text-anchor", "dominant-baseline"],
+    "Compat's aliases: CssCascade.test.hx, tests/wpt-web's css-conditional (their cases are their properties')": ["-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-animation", "-webkit-animation-delay", "-webkit-animation-direction", "-webkit-animation-duration", "-webkit-animation-fill-mode", "-webkit-animation-iteration-count", "-webkit-animation-name", "-webkit-animation-play-state", "-webkit-animation-timing-function", "-webkit-appearance", "-webkit-background-clip", "-webkit-background-origin", "-webkit-background-size", "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius", "-webkit-border-radius", "-webkit-border-top-left-radius", "-webkit-border-top-right-radius", "-webkit-box-shadow", "-webkit-box-sizing", "-webkit-filter", "-webkit-flex", "-webkit-flex-basis", "-webkit-flex-direction", "-webkit-flex-flow", "-webkit-flex-grow", "-webkit-flex-shrink", "-webkit-flex-wrap", "-webkit-justify-content", "-webkit-order", "-webkit-transform", "-webkit-transform-origin", "-webkit-transition", "-webkit-transition-delay", "-webkit-transition-duration", "-webkit-transition-property", "-webkit-transition-timing-function", "-webkit-user-select"],
+    "-webkit-line-clamp: helder.engine.ui.flow's CssPolish tests": ["-webkit-box-orient", "-webkit-line-clamp"],
+    "legacy aliases of break-before and break-after: their reftests are break-*'s (css-break)": ["page-break-after", "page-break-before"],
+    "GCPM: the css lane's gcpm part (WPT's are pending on the paged host)": ["string-set", "bookmark-label"],
+    "marker-side: helder.engine.ui's list markers' tests (no WPT case names it)": ["marker-side"],
+    "touch-action: helder.engine.ui's Page tests (WPT's pointerevents touch-action cases need a real touch, not run headless)": ["touch-action"],
+    "scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations": ["animation-composition", "animation-timeline", "animation-range", "animation-range-end", "animation-range-start", "scroll-timeline", "scroll-timeline-axis", "scroll-timeline-name", "timeline-scope", "view-timeline", "view-timeline-axis", "view-timeline-inset", "view-timeline-name"],
+    "color-scheme: CssScheme.test.hx": ["color-scheme"],
+    "pointer-events: helder.engine.ui's hit-testing tests (reftests can't test input)": ["pointer-events"]
+  },
+  "planned": {
+    "writing-mode and vertical text: not yet": ["writing-mode", "text-orientation", "text-combine-upright", "glyph-orientation-vertical"],
+    "corner shapes, partial borders and side radii (Borders 4): not yet": ["border-clip", "border-top-clip", "border-right-clip", "border-bottom-clip", "border-left-clip", "border-limit", "border-shape", "border-top-radius", "border-right-radius", "border-bottom-radius", "border-left-radius", "corner", "corner-block-end", "corner-block-end-shape", "corner-block-start", "corner-block-start-shape", "corner-bottom", "corner-bottom-left", "corner-bottom-left-shape", "corner-bottom-right", "corner-bottom-right-shape", "corner-bottom-shape", "corner-end-end", "corner-end-end-shape", "corner-end-start", "corner-end-start-shape", "corner-inline-end", "corner-inline-end-shape", "corner-inline-start", "corner-inline-start-shape", "corner-left", "corner-left-shape", "corner-right", "corner-right-shape", "corner-shape", "corner-start-end", "corner-start-end-shape", "corner-start-start", "corner-start-start-shape", "corner-top", "corner-top-left", "corner-top-left-shape", "corner-top-right", "corner-top-right-shape", "corner-top-shape", "border-block-clip", "border-block-end-clip", "border-block-end-radius", "border-block-start-clip", "border-block-start-radius", "border-inline-clip", "border-inline-end-clip", "border-inline-end-radius", "border-inline-start-clip", "border-inline-start-radius", "overflow-block", "overflow-inline", "background-position-block", "background-position-inline", "background-repeat-block", "background-repeat-inline"],
+    "Backgrounds 4: not yet": ["background-repeat-x", "background-repeat-y", "background-tbd"],
+    "margin-trim: not yet": ["margin-trim"],
+    "margin-break: not yet": ["margin-break"],
+    "gap decorations: not yet": ["column-rule-break", "column-rule-inset", "column-rule-inset-cap", "column-rule-inset-cap-end", "column-rule-inset-cap-start", "column-rule-inset-end", "column-rule-inset-junction", "column-rule-inset-junction-end", "column-rule-inset-junction-start", "column-rule-inset-start", "column-rule-visibility-items", "row-rule", "row-rule-break", "row-rule-color", "row-rule-inset", "row-rule-inset-cap", "row-rule-inset-cap-end", "row-rule-inset-cap-start", "row-rule-inset-end", "row-rule-inset-junction", "row-rule-inset-junction-end", "row-rule-inset-junction-start", "row-rule-inset-start", "row-rule-style", "row-rule-visibility-items", "row-rule-width", "rule", "rule-break", "rule-color", "rule-inset", "rule-inset-cap", "rule-inset-end", "rule-inset-junction", "rule-inset-start", "rule-overlap", "rule-style", "rule-visibility-items", "rule-width"],
+    "reading order: not yet": ["reading-flow", "reading-order"],
+    "flex-line-count: not yet": ["flex-line-count"],
+    "page floats beyond CSS 2.1's: not yet": ["float-defer", "float-offset", "float-reference"],
+    "footnotes: not yet": ["footnote-display", "footnote-policy"],
+    "Inline 3's text-box trimming, initial letters and baselines: not yet": ["initial-letter", "initial-letter-align", "initial-letter-wrap", "inline-sizing", "line-fit-edge", "text-box", "text-box-edge", "text-box-trim"],
+    "mask borders and SVG's clip-rule and mask-type: not yet": ["clip-rule", "mask-border", "mask-border-mode", "mask-border-outset", "mask-border-repeat", "mask-border-slice", "mask-border-source", "mask-border-width", "mask-type"],
+    "scroll-behavior and scrollbar-gutter: not yet": ["scroll-behavior", "scrollbar-gutter"],
+    "Text 4: not yet": ["hanging-punctuation", "hyphenate-character", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-limit-lines", "hyphenate-limit-zone", "line-padding", "text-autospace", "text-autospace-size", "text-group-align", "text-spacing", "text-spacing-trim", "white-space-trim", "word-space-transform", "wrap-after", "wrap-before", "wrap-inside"],
+    "Text Decoration 4: not yet": ["text-decoration-inset", "text-decoration-skip", "text-decoration-skip-box", "text-decoration-skip-ink", "text-decoration-skip-self", "text-decoration-skip-spaces", "text-emphasis-skip"],
+    "carets, resize handles and interest: not yet": ["caret", "caret-animation", "caret-color", "caret-shape", "interactivity", "interest-delay", "interest-delay-end", "interest-delay-start", "resize", "window-drag"]
+  },
+  "plannedSpecs": {
+    "css-animations-1": "Animations 1 runs; its delay ranges not yet",
+    "css-animations-2": "Animations 2's delay ranges: not yet",
+    "animation-triggers-1": "scroll- and pointer-driven animations: after animations",
+    "scroll-animations-1": "scroll-driven animations run; range centers not yet",
+    "pointer-animations-1": "scroll- and pointer-driven animations: after animations",
+    "css-view-transitions-2": "view transitions: not yet",
+    "css-will-change-1": "will-change: the stacking context and containing block it makes, not yet",
+    "css-image-animation-1": "image-animation: animated images play as they are",
+    "css-anchor-position-1": "anchor positioning: not yet",
+    "css-color-adjust-1": "forced colors and print-color-adjust: not read yet",
+    "css-color-hdr-1": "HDR colour: not yet",
+    "css-conditional-5": "Conditional 5's scroll-state queries: not yet",
+    "css-overflow-5": "scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet",
+    "css-overscroll-1": "scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet",
+    "css-scroll-anchoring-1": "scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet",
+    "css-scroll-snap-1": "scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet",
+    "css-scroll-snap-2": "scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet",
+    "css-position-4": "the top layer's overlay property: not yet",
+    "css-transforms-2": "3D transforms: not yet",
+    "css-multicol-2": "multi-column layout: not yet",
+    "css-writing-modes-4": "vertical writing modes: not yet",
+    "css-ruby-1": "ruby layout: not yet",
+    "css-shapes-1": "shapes: not yet",
+    "css-shapes-2": "shapes: not yet",
+    "motion-1": "motion paths: not yet",
+    "css-gcpm-4": "GCPM 4: not yet",
+    "css-grid-3": "masonry (Grid 3): not yet",
+    "css-images-3": "image-rendering: images are always smoothed",
+    "css-images-4": "image-resolution: not yet",
+    "css-images-5": "object-view-box: not yet",
+    "css-text-5": "Text 5: not yet",
+    "css-viewport": "zoom: not yet",
+    "filter-effects-1": "SVG filter primitives' properties: not yet (filter is)",
+    "filter-effects-2": "backdrop filters: not yet",
+    "fill-stroke-3": "fill and stroke of text and boxes: not yet",
+    "mathml-core": "MathML layout: not yet",
+    "css-forms-1": "form controls' own properties: not yet",
+    "compositing-2": "blend modes beyond mix-blend-mode: not yet",
+    "coords.html": "SVG geometry in CSS: inline SVG reads its attributes, not these",
+    "geometry.html": "SVG geometry in CSS: inline SVG reads its attributes, not these",
+    "painting.html": "SVG painting in CSS: inline SVG reads its attributes, not these",
+    "paths.html": "SVG geometry in CSS: inline SVG reads its attributes, not these",
+    "pservers.html": "SVG painting in CSS: inline SVG reads its attributes, not these",
+    "text.html": "SVG text in CSS: inline SVG reads its attributes, not these",
+    "strokes": "SVG strokes in CSS: inline SVG reads its attributes, not these",
+    "css-logical-1": "logical properties beyond the horizontal ones: with vertical writing modes",
+    "css-sizing-4": "Sizing 4's calc-size(), interpolate-size and the rest: not yet",
+    "css-overflow-4": "overflow-clip-margin: not yet",
+    "css-transitions-2": "Transitions 2's rest: not yet",
+    "css-scrollbars-1": "scrollbar-color: not yet"
+  },
+  "out": {
+    "nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships": ["nav-down", "nav-left", "nav-right", "nav-up"]
+  },
+  "outSpecs": {
+    "css-speech-1": "speech: aural, not drawn",
+    "css-round-display-1": "round displays: no target helder builds for has one",
+    "css-regions-1": "regions: no browser ships them",
+    "css-exclusions-1": "exclusions: no browser ships them",
+    "css-line-grid-1": "line grids: no browser ships them",
+    "css-rhythm-1": "vertical rhythm: no browser ships it",
+    "css-link-params-1": "link parameters: no browser ships them",
+    "css-spatial-nav-1": "spatial navigation: no browser ships it",
+    "interact.html": "SVG's pointer-events values for SVG content: inline SVG takes no input of its own"
+  },
+  "compat": {
+    "why": "vendor prefixes and WebKit's compat properties but those that alias a supported property, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know",
+    "specs": ["compat.spec.whatwg.org", "css-size-adjust-1"],
+    "prefixes": ["-webkit-", "-moz-", "-ms-", "-o-", "-apple-", "-epub-"]
+  },
+  "mediaFeatures": {
+    "about": "Media Queries 5's features (webref lists none): what CssMedia evaluates, against the document's own medium",
+    "supported": ["width", "height", "aspect-ratio", "orientation", "resolution", "color", "monochrome", "color-index", "grid", "device-width", "device-height", "device-aspect-ratio", "prefers-color-scheme", "overflow-block", "overflow-inline", "color-gamut", "dynamic-range", "video-dynamic-range", "scan", "update", "scripting", "hover", "any-hover", "pointer", "any-pointer", "prefers-reduced-motion", "prefers-contrast", "forced-colors", "inverted-colors"],
+    "planned": {
+      "prefers-reduced-transparency and prefers-reduced-data: evaluated as no preference, not read from the system yet": ["prefers-reduced-transparency", "prefers-reduced-data"],
+      "display-mode and the rest of Media Queries 5: not yet": ["display-mode", "video-color-gamut", "nav-controls"]
+    },
+    "out": {
+      "foldable and XR devices' features: no target helder builds for has them": ["horizontal-viewport-segments", "vertical-viewport-segments", "device-posture", "environment-blending"]
+    }
+  },
+  "atRules": {
+    "supported": ["@property", "@media", "@container", "@keyframes", "@supports", "@layer", "@import", "@namespace", "@charset", "@page", "@font-face", "@font-palette-values", "@font-feature-values", "@annotation", "@character-variant", "@historical-forms", "@ornaments", "@styleset", "@stylistic", "@swash", "@counter-style", "@top-left-corner", "@top-left", "@top-center", "@top-right", "@top-right-corner", "@bottom-left-corner", "@bottom-left", "@bottom-center", "@bottom-right", "@bottom-right-corner", "@left-top", "@left-middle", "@left-bottom", "@right-top", "@right-middle", "@right-bottom"],
+  "planned": {
+      "@scope: not yet": ["@scope"],
+      "@starting-style: transitions from it not yet": ["@starting-style"],
+      "view transitions: not yet": ["@view-transition"],
+      "anchor positioning: not yet": ["@position-try"],
+      "@color-profile: not yet": ["@color-profile"],
+      "@custom-media: not yet": ["@custom-media"],
+      "conditional rules beyond @media and @supports (@when, @else, @supports-condition): not yet": ["@when", "@else", "@supports-condition"],
+      "mixins and functions: not yet": ["@mixin", "@apply", "@contents", "@function", "@private"]
+    },
+    "out": {
+      "@custom-selector: no browser ships it": ["@custom-selector"],
+      "@navigation and @location: cross-document navigation, not a program's": ["@navigation", "@location"]
+    }
+  },
+  "selectors": {
+    "supported": [":first-child", ":last-child", ":only-child", ":first-of-type", ":last-of-type", ":only-of-type", ":root", ":empty", ":scope", ":link", ":any-link", ":enabled", ":disabled", ":checked", ":indeterminate", ":default", ":required", ":optional", ":read-only", ":read-write", ":placeholder-shown", ":defined", ":valid", ":invalid", ":hover", ":active", ":focus", ":focus-visible", ":focus-within", ":target", ":modal", ":popover-open", ":visited", ":is()", ":where()", ":not()", ":has()", ":nth-child()", ":nth-last-child()", ":nth-of-type()", ":nth-last-of-type()", ":lang()", ":dir()", ":first", ":left", ":right", ":blank", ":before", ":after", ":first-line", ":first-letter", "::before", "::after", "::marker", "::first-line", "::first-letter", "::placeholder", "::selection", "::backdrop", "::file-selector-button", "&", "+", ">", "~"],
+    "planned": {
+      "media elements' states: not yet": [":playing", ":paused", ":seeking", ":buffering", ":stalled", ":muted", ":volume-locked", ":picture-in-picture", ":fullscreen"],
+      "form controls' states and parts: not yet": [":autofill", ":in-range", ":out-of-range", ":user-valid", ":user-invalid", ":unchecked", ":high-value", ":low-value", ":optimal-value", "::checkmark", "::picker-icon", "::picker()", "::clear-icon", "::color-swatch", "::field-component", "::field-content", "::field-separator", "::reveal-icon", "::slider-fill", "::slider-thumb", "::slider-track", "::step-control", "::step-down", "::step-up"],
+      "shadow DOM's selectors: not yet": [":host", ":host()", ":host-context()", ":has-slotted", "::slotted()", "::part()", ":state()"],
+      ":open and ::details-content: not yet": [":open", "::details-content"],
+      "time-dimensional and WebVTT selectors: not yet": [":current", ":current()", ":past", ":future", "::cue", "::cue()", "::cue-region", "::cue-region()"],
+      "view transitions: not yet": [":active-view-transition", ":active-view-transition-type()", "::view-transition", "::view-transition-group()", "::view-transition-group-children()", "::view-transition-image-pair()", "::view-transition-new()", "::view-transition-old()"],
+      "scroll markers and snapping: not yet": [":target-after", ":target-before", ":target-current", ":snapped", ":snapped-block", ":snapped-inline", ":snapped-x", ":snapped-y", "::scroll-button()", "::scroll-marker", "::scroll-marker-group", "::column"],
+      "Selectors 5 and Pseudo 4's rest (:heading, :local-link, :nth-col(), ||, highlights, ::target-text): not yet": [":heading", ":heading()", ":local-link", ":link-to()", ":nth-col()", ":nth-last-col()", ":interest-source", ":interest-target", ":navigation-source", ":animated-image", "||", "::highlight()", "::spelling-error", "::grammar-error", "::search-text", "::target-text", "::interest-button", "::nth-fragment()"],
+      "GCPM 4's page selectors: not yet": [":first-of-page", ":last-of-page", ":start-of-page", ":nth-of-page()", ":nth()"]
+    },
+    "out": {
+      ":xr-overlay: no XR targets": [":xr-overlay"],
+      ":matches(): the old name of :is(), which browsers dropped": [":matches()"]
+    }
+  },
+  "functions": {
+    "supported": ["calc()", "scroll()", "view()", "inset()", "xywh()", "circle()", "ellipse()", "polygon()", "min()", "max()", "clamp()", "round()", "mod()", "rem()", "sin()", "cos()", "tan()", "asin()", "acos()", "atan()", "atan2()", "pow()", "sqrt()", "hypot()", "log()", "exp()", "abs()", "sign()", "rgb()", "rgba()", "hsl()", "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()", "linear-gradient()", "radial-gradient()", "conic-gradient()", "repeating-linear-gradient()", "repeating-radial-gradient()", "repeating-conic-gradient()", "image-set()", "url()", "src()", "var()", "env()", "attr()", "type()", "counter()", "counters()", "symbols()", "target-counter()", "target-counters()", "target-text()", "leader()", "string()", "running()", "element()", "content()", "blur()", "brightness()", "contrast()", "drop-shadow()", "grayscale()", "hue-rotate()", "invert()", "opacity()", "saturate()", "sepia()", "matrix()", "rotate()", "scale()", "scaleX()", "scaleY()", "skew()", "skewX()", "skewY()", "translate()", "translateX()", "translateY()", "matrix3d()", "translate3d()", "scale3d()", "rotateZ()", "cubic-bezier()", "steps()", "linear()", "minmax()", "repeat()", "fit-content()", "rect()", "palette-mix()", "color-mix()", "light-dark()", "anchor()", "anchor-size()"],
+    "planned": {
+      "3D transforms: not yet": ["rotateX()", "rotateY()", "rotate3d()", "scaleZ()", "translateZ()", "perspective()"],
+      "Color 5 (contrast-color(), alpha() and the rest): not yet": ["contrast-color()", "alpha()", "device-cmyk()", "hdr-color()", "ictcp()", "jzazbz()", "jzczhz()", "color-layers()", "color-interpolate()", "wcag2()", "dynamic-range-limit-mix()"],
+      "Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet": ["if()", "ident()", "inherit()", "first-valid()", "random()", "random-item()", "sibling-count()", "sibling-index()", "progress()", "calc-size()", "calc-mix()", "calc-interpolate()", "interpolate()", "transform-mix()", "transform-interpolate()", "cycle()", "change()", "param()", "media()", "supports()"],
+      "scroll- and pointer-driven animations and their triggers: after animations": ["click()", "dblclick()", "focusin()", "focusout()", "keypress()", "pointer()", "pointerdown()", "pointerenter()", "pointerleave()", "pointerup()", "input()"],
+      "path() and shape(), motion paths: not yet": ["path()", "shape()", "ray()", "superellipse()"],
+      "Images 4 and 5 (image(), cross-fade(), stripes()): not yet": ["image()", "cross-fade()", "stripes()"],
+      "url() modifiers and url-pattern(): not yet": ["cross-origin()", "integrity()", "referrer-policy()", "url-pattern()"],
+      "text-overflow's fade(): not yet": ["fade()"],
+      "filter(): an image's filter not yet": ["filter()"],
+      "control-value(): not yet": ["control-value()"]
+    },
+    "out": {
+      "paint(): paint worklets need a script engine helder doesn't have": ["paint()"],
+      "snap-block() and snap-inline(): line grids no browser ships": ["snap-block()", "snap-inline()"]
+    }
+  }
+}

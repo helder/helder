@@ -1,7 +1,7 @@
 import haxe.io.Bytes;
-import helder.os.Folders;
+import helder.app.os.Folders;
 
-// helder.os.Folders on a phone, each line printed, the last "folders: ok"
+// helder.app.os.Folders on a phone, each line printed, the last "folders: ok"
 // (or "folders: kept ok" for a grant kept from an earlier launch): a
 // folder of "a.txt" ("hello") and "Sub/b.txt" ("bye") granted, listed,
 // a file read, one deleted, the grant still there at the next launch,
@@ -16,17 +16,17 @@ class FoldersCheck {
 		#if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 		// (no window, no App.run: the activity's commands answered here while
 		// it runs, so that the main thread, which the picker needs, is free)
-		var done = false, loop = helder.async.Loop.current();
-		helder.async.Async.launch(_ -> {
+		var done = false, loop = helder.core.async.Loop.current();
+		helder.core.async.Async.launch(_ -> {
 			check();
 			done = true;
 		});
 		while (!done) {
 			loop.turn(0);
-			helder.os.android.MainThread.wait(0.02);
+			helder.platform.android.MainThread.wait(0.02);
 		}
 		#else
-		helder.async.Async.run(_ -> check());
+		helder.core.async.Async.run(_ -> check());
 		#end
 	}
 
@@ -92,13 +92,13 @@ class FoldersCheck {
 
 	@:coroutine static function grant():Null<FolderGrant> {
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		var dir = helder.os.Paths.documents() + "/FoldersCheck";
+		var dir = helder.web.storage.Paths.documents() + "/FoldersCheck";
 		sys.FileSystem.createDirectory(dir + "/Sub");
 		sys.io.File.saveContent(dir + "/a.txt", "hello");
 		sys.io.File.saveContent(dir + "/Sub/b.txt", "bye");
-		var g = helder.os.apple.AppleFolders.grant(dir);
+		var g = helder.platform.apple.AppleFolders.grant(dir);
 		// (as at the next launch: the bookmark resolved again)
-		@:privateAccess helder.os.apple.AppleFolders.resolved.clear();
+		@:privateAccess helder.platform.apple.AppleFolders.resolved.clear();
 		return g;
 		#else
 		Sys.println("folders: picking");

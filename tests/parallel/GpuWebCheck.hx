@@ -1,12 +1,12 @@
-import helder.async.Async;
+import helder.core.async.Async;
 import helder.gfx.Device;
-import helder.os.App;
-import helder.os.Window;
-import helder.parallel.Items;
-import helder.parallel.On;
-import helder.parallel.Parallel;
+import helder.app.os.App;
+import helder.app.os.Window;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.On;
+import helder.scene.parallel.Parallel;
 
-// helder.parallel's Gpu form on WebGPU in headless Chromium (the
+// helder.scene.parallel's Gpu form on WebGPU in headless Chromium (the
 // gfx-compute-web lane, tests/parallel/browser.mjs): a dispatch's results
 // read back by awaiting read(items) (WebGPU reads back asynchronously
 // only: items[i] before it throws), against the Simd form; "GpuWebCheck:

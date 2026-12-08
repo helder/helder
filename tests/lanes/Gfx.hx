@@ -8,9 +8,9 @@ using StringTools;
 class Gfx {
 	public static final LANES:Array<Lane> = [
 		{name: "gfx-shader", about: "shader definitions on Eval and their emitted code", run: gfxShader},
-		{name: "gfx", about: "helder.gfx's examples against golden images", run: gfx},
+		{name: "gfx", about: "helder.gfx's scenes against golden images", run: gfx},
 		{name: "gfx-shared", about: "helder.gfx's shared textures between two processes", run: gfxShared},
-		{name: "sprite", about: "helder.sprite's SpriteBatch on a GPU", run: sprite},
+		{name: "sprite", about: "helder.scene.sprite's SpriteBatch on a GPU", run: sprite},
 		{name: "gfx-web", about: "helder.gfx on WebGPU and WebGL2 in headless Chromium", run: gfxWeb},
 		{name: "gfx-compute", about: "helder.gfx's compute tier, headless", run: gfxCompute},
 		{name: "gfx-compute-web", about: "helder.gfx's compute tier in headless Chromium", run: gfxComputeWeb},
@@ -18,7 +18,7 @@ class Gfx {
 	];
 
 	static function gfxShader() {
-		interp(cps(["src", "tests/gfx"]).concat(cps(GFX_EXAMPLES)), "ShaderCheck", [TOOL].concat(BLESS ? ["--bless"] : []));
+		interp(cps(["src", "tests/gfx"]).concat(cps(GFX_SCENES)), "ShaderCheck", [TOOL].concat(BLESS ? ["--bless"] : []));
 	}
 
 	static function gfxPrograms() {
@@ -50,13 +50,13 @@ class Gfx {
 		run(NODE, ["tests/gfx/web.mjs", "bin/gfx/WebCheck.wasm", "bin/gfx"]);
 	}
 
-	// (ComputeCheck, then helder.parallel's Gpu form: tests/parallel/GpuCheck,
-	// and examples/cloth's against its CPU forms: ClothCheck)
+	// (ComputeCheck, then helder.scene.parallel's Gpu form: tests/parallel/GpuCheck,
+	// and the cloth's against its CPU forms: ClothCheck)
 	static function gfxCompute() {
 		for (c in [
 			{main: "ComputeCheck", dirs: ["tests/gfx"]},
 			{main: "GpuCheck", dirs: ["tests/parallel"]},
-			{main: "ClothCheck", dirs: ["tests/parallel", "examples/cloth"]}
+			{main: "ClothCheck", dirs: ["tests/parallel"]}
 		]) {
 			native('bin/gfx-compute/$GFX_TARGET/${c.main}', cps(["src"].concat(c.dirs)).concat(["-main", c.main]), GFX_TARGET);
 			var exe = exePath('bin/gfx-compute/$GFX_TARGET/${c.main}', GFX_TARGET);
@@ -75,7 +75,7 @@ class Gfx {
 	static function gfxComputeWeb() {
 		wasm("bin/gfx-compute/ComputeCheck.wasm", cps(["src", "tests/gfx"]).concat(["-main", "ComputeCheck"]));
 		run(NODE, ["tests/gfx/compute-web.mjs", "bin/gfx-compute/ComputeCheck.wasm"]);
-		// (helder.parallel's Gpu form, its results awaited: Items.read)
+		// (helder.scene.parallel's Gpu form, its results awaited: Items.read)
 		wasm("bin/gfx-compute/GpuWebCheck.wasm", cps(["src", "tests/parallel"]).concat(["-main", "GpuWebCheck"]));
 		run(NODE, ["tests/parallel/browser.mjs", "bin/gfx-compute/GpuWebCheck.wasm"]);
 	}
@@ -90,7 +90,7 @@ class Gfx {
 			{out: exePath('$b/GfxCheck', HOST), args: gfxCp().concat(["-main", "GfxCheck", "-D", "helder.headless"]).concat(soft)},
 			{out: exePath('$b/ComputeCheck', HOST), args: cps(["src", "tests/gfx"]).concat(["-main", "ComputeCheck", "-D", "helder.headless"]).concat(soft)},
 			{out: exePath('$b/GpuCheck', HOST), args: cps(["src", "tests/parallel"]).concat(["-main", "GpuCheck", "-D", "helder.headless"]).concat(soft)},
-			{out: exePath('$b/ClothCheck', HOST), args: cps(["src", "tests/parallel", "examples/cloth"]).concat(["-main", "ClothCheck", "-D", "helder.headless"]).concat(soft)},
+			{out: exePath('$b/ClothCheck', HOST), args: cps(["src", "tests/parallel"]).concat(["-main", "ClothCheck", "-D", "helder.headless"]).concat(soft)},
 			{out: exePath('$b/RenderCheck', HOST), args: sceneCp().concat(["-main", "RenderCheck"]).concat(soft)}
 		];
 		prebuild(builds);

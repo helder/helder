@@ -1,13 +1,13 @@
 import haxe.io.Bytes;
-import helder.async.Async;
-import helder.image.ImageJobs;
-import helder.image.PngDecoder;
-import helder.jobs.Job;
-import helder.jobs.Jobs;
+import helder.core.async.Async;
+import helder.web.image.ImageJobs;
+import helder.web.image.png.PngDecoder;
+import helder.core.jobs.Job;
+import helder.core.jobs.Jobs;
 import hxmc.Buffer;
 
-// Jobs.hx's measurement through helder.jobs' API (`bun run test
-// bench jobs`): JobsFrame's frames at 60 fps, as a task on helder.async's
+// Jobs.hx's measurement through helder.core.jobs' API (`bun run test
+// bench jobs`): JobsFrame's frames at 60 fps, as a task on helder.core.async's
 // loop (its timers and waits, as App.run drives them), while the 4K PNG is
 // decoded from frame 60:
 //

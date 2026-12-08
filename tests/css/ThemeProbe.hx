@@ -1,6 +1,6 @@
-import helder.css.CssCascade;
-import helder.css.CssTheme;
-import helder.dom.Dom;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssTheme;
+import helder.engine.dom.Dom;
 
 // The theme probe (the css lane): a document styled with sheets compiled
 // at build time (CssTheme) alone, var() substituted when computed. Built
@@ -13,7 +13,7 @@ class ThemeProbe {
 	static function main() {
 		var doc = Dom.parse("<!doctype html><div class=list><p class=item>a</p><p class=item><span class=button>b</span></p></div>");
 		var styles = CssCascade.themed(doc, [
-			#if css.parse helder.css.CssSheet.parse(FIRST, Author) #else CssTheme.sheet(FIRST) #end,
+			#if css.parse helder.engine.css.CssSheet.parse(FIRST, Author) #else CssTheme.sheet(FIRST) #end,
 			CssTheme.file("theme/theme.css")
 		],
 			{media: {type: "screen", width: 800, height: 600}});

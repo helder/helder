@@ -1,5 +1,5 @@
-import helder.parallel.Items;
-import helder.parallel.Parallel;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.Parallel;
 
 // HELDER_PARALLEL forcing every call (the parallel lane runs it with each
 // value): Parallel.log prints the form the site took

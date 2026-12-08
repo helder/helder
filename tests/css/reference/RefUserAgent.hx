@@ -3,15 +3,17 @@ package reference;
 // #321's cascade as it was merged (bee738a8), frozen: the oracle that
 // computed styles through CssStyle's groups are checked against.
 
-import helder.css.*;
+import helder.engine.css.*;
+
+import helder.core.css.*;
 import reference.RefSheet;
 import reference.RefStyle;
 import reference.RefStyles;
 import reference.RefCascade;
 import reference.RefHints;
-import helder.css.CssTerm;
-import helder.css.CssCalc;
-import helder.css.CssComputed;
+import helder.engine.css.CssTerm;
+import helder.core.css.CssCalc;
+import helder.engine.css.CssComputed;
 
 
 // The user agent's style sheets (CssUserAgentData: HTML's rendering rules

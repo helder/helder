@@ -5,107 +5,71 @@
   "license": "MIT",
   "homepage": "https://helder.build",
   "files": [
-    "src/",
-    "apps/studio/src/",
-    "apps/studio/fonts/",
-    "apps/studio/icons/",
-    "apps/studio/guide/",
-    "apps/studio/web/",
-    "apps/studio/package.json",
+    "helder/",
+    "!helder/scene/",
     "!**/*.test.hx",
     "!**/*.test.ts",
     "!**/*.snap"
   ],
   "bin": {
-    "helder": "src/helder/cli/run.mjs"
+    "helder": "helder/tools/cli/run.mjs"
   },
   "exports": {
-    "./view": {
-      "types": "./src/helder/view/index.d.ts"
-    },
-    "./ui": {
-      "types": "./src/helder/ui/index.d.ts"
-    },
-    "./ui/actions": {
-      "types": "./src/helder/ui/actions/index.ts"
+    "./core": {
+      "types": "./helder/core/index.ts"
     },
     "./web": {
-      "types": "./src/helder/web/index.d.ts"
-    },
-    "./canvas": {
-      "types": "./src/helder/canvas/index.d.ts"
-    },
-    "./async": {
-      "types": "./src/helder/async/index.d.ts"
-    },
-    "./os": {
-      "types": "./src/helder/os/index.d.ts"
-    },
-    "./store": {
-      "types": "./src/helder/store/index.d.ts"
-    },
-    "./media": {
-      "types": "./src/helder/media/index.d.ts"
-    },
-    "./markdown": {
-      "types": "./src/helder/markdown/index.d.ts"
+      "types": "./helder/web/index.ts"
     },
     "./gfx": {
-      "types": "./src/helder/gfx/index.ts"
+      "types": "./helder/gfx/index.ts"
     },
-    "./math": {
-      "types": "./src/helder/math/index.ts"
+    "./engine": {
+      "types": "./helder/engine/index.ts"
     },
-    "./dev": {
-      "types": "./src/helder/dev/index.d.ts"
+    "./app": {
+      "types": "./helder/app/index.ts"
     },
-    "./asset": {
-      "types": "./src/helder/asset/index.d.ts"
+    "./view": {
+      "types": "./helder/view/index.ts"
     },
-    "./jobs": {
-      "types": "./src/helder/jobs/index.d.ts"
+    "./pdf": {
+      "types": "./helder/pdf/index.ts"
     },
-    "./story": {
-      "types": "./src/helder/story/index.d.ts"
+    "./js": {
+      "types": "./helder/js/index.ts"
     },
-    "./scenario": {
-      "types": "./src/helder/scenario/index.d.ts"
+    "./js/platform": {
+      "types": "./helder/js/platform.ts"
     },
     "./scene": {
-      "types": "./src/helder/scene/index.ts"
+      "types": "./helder/scene/index.ts"
     },
-    "./scene/view": {
-      "types": "./src/helder/scene/view/index.d.ts"
-    },
-    "./native": {
-      "types": "./src/helder/native/index.ts"
-    },
-    "./native/platform": {
-      "types": "./src/helder/native/platform.ts"
-    },
-    "./compiler/web/client": "./src/helder/compiler/web/client.mjs",
-    "./compiler/web/preview": "./src/helder/compiler/web/preview.mjs",
     "./test": {
-      "types": "./src/helder/test/index.ts"
+      "types": "./helder/tools/test/index.ts"
     },
-    "./tsconfig.json": "./src/helder/typescript/tsconfig.json",
+    "./compiler/web/client": "./helder/tools/compiler/web/client.mjs",
+    "./compiler/web/preview": "./helder/tools/compiler/web/preview.mjs",
+    "./tsconfig.json": "./helder/js/tsconfig.json",
     "./package.json": "./package.json"
   },
   "haxe": {
     "name": "helder",
-    "classPath": "src"
+    "classPath": [
+      "."
+    ]
   },
   "scripts": {
-    "test": "haxe -cp tests -cp src --run Run",
-    "helder": "node src/helder/cli/run.mjs",
-    "site": "node site/build.mjs",
-    "site:check": "node site/check.mjs",
-    "site:numbers": "node site/numbers.mjs",
-    "site:reel": "node site/reel.mjs",
-    "site:visuals": "node site/visuals.mjs"
+    "test": "haxe -cp tests -cp . --run Run",
+    "test:browser": "node tests/browser/run.mjs",
+    "test:headless": "node apps/headless/test.mjs",
+    "bench:browser": "node tests/bench/browser.mjs",
+    "bench:headless": "node tests/bench/headless.mjs --vs-chrome",
+    "helder": "node helder/tools/cli/run.mjs",
+    "browser": "HXMC_SYMBOLS=1 bun run helder run apps/browser"
   },
   "dependencies": {
-    "@hxmc/cli": "0.1.0-nightly.20261127.caf165c"
+    "@hxmc/cli": "0.1.0-nightly.20261208.206487e"
   },
   "peerDependencies": {
     "typescript": ">=7.1.0-0"
@@ -113,7 +77,7 @@
   "devDependencies": {
     "@csstools/css-parser-algorithms": "4.0.3",
     "@csstools/css-tokenizer": "4.0.3",
-    "@hxmc/source": "0.1.0-nightly.20261127.caf165c",
+    "@hxmc/source": "0.1.0-nightly.20261208.206487e",
     "@lukeed/html": "1.0.2",
     "@typescript/typescript-wasip1-wasm": "7.1.0-dev.20261106.1",
     "lightningcss": "1.33.0",
@@ -127,6 +91,11 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/helder/helder.git"
+  },
+  "typescript": {
+    "contentMapper": {
+      "exec": ["node", "helder/tools/tsc/mapper.mjs"]
+    }
   },
   "peerDependenciesMeta": {
     "typescript": {

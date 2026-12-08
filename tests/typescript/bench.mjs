@@ -18,7 +18,7 @@ function run(cmd,args){const r=spawnSync(cmd,args,{encoding:'utf8',timeout:60000
 const argv=process.argv.slice(2),only=[];let runs=5,base=null,save=null;
 for(let i=0;i<argv.length;i++){if(argv[i]==='--runs')runs=Number(argv[++i]);else if(argv[i]==='--base')base=argv[++i];else if(argv[i]==='--save')save=argv[++i];else only.push(argv[i]);}
 if(save)fs.mkdirSync(save,{recursive:true});
-const compiler=run(process.execPath,['src/helder/compiler/build.mjs','--quiet']).trim();
+const compiler=run(process.execPath,['helder/tools/compiler/build.mjs','--quiet']).trim();
 const bun=spawnSync('bun',['--version'],{encoding:'utf8'}).status===0;
 function timed(runners,oracle){
     for(const r of runners)assert.equal(run(r.cmd,r.args),oracle,r.name);
@@ -33,7 +33,7 @@ const ms=v=>v===undefined?'':v.toFixed(0),ratio=(a,b)=>a===undefined||b===undefi
 for(const file of fs.readdirSync(`${T}/bench`).filter(f=>f.endsWith('.ts')).sort()){
     const name=file.slice(0,-3);
     if(only.length&&!only.includes(name))continue;
-    run(process.execPath,['node_modules/typescript/bin/tsc','--target','esnext','--strict','--skipLibCheck','--module','commonjs','--outDir',`${dir}/js`,`${T}/bench/${file}`]);
+    run(process.execPath,['node_modules/typescript/bin/tsc','--ignoreConfig','--target','esnext','--strict','--skipLibCheck','--module','commonjs','--outDir',`${dir}/js`,`${T}/bench/${file}`]);
     run(compiler,[`${T}/bench/${file}`,'-o',`${dir}/${name}`]);
     if(save)fs.copyFileSync(`${dir}/${name}`,`${save}/${name}`);
     const oracle=run(process.execPath,[`${dir}/js/${name}.js`]);

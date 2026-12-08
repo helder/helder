@@ -1,7 +1,7 @@
-// native.c (helder/native): libc's functions called from TypeScript, their
+// native.c (helder/js): libc's functions called from TypeScript, their
 // C signatures from the annotations: a number, a string as a C string, a
 // buffer filled by C, a C string returned, a pointer kept and freed.
-import { native, i32, u32, usize, cstring, pointer, buffer, f64 } from "helder/native";
+import {native, i32, u32, usize, cstring, pointer, buffer, f64} from "helder/js";
 
 const libc = native.c({
 	fns: {

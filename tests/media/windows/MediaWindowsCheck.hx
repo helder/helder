@@ -1,13 +1,16 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.asset.Embed;
-import helder.async.Async;
-import helder.media.*;
-import helder.media.ui.VideoTexture;
-import helder.media.windows.MfTransform;
-import helder.media.windows.MfVideo;
+import helder.core.Embed;
+import helder.core.async.Async;
+import helder.web.media.*;
+import helder.web.media.audio.AudioBuffer;
+import helder.web.media.audio.VorbisDecoder;
+import helder.web.media.video.VideoFrame;
+import helder.engine.media.ui.VideoTexture;
+import helder.platform.windows.MfTransform;
+import helder.platform.windows.MfVideo;
 
-// helder.media's decoding on Windows (the system-images lane on a Windows
+// helder.web.media's decoding on Windows (the system-images lane on a Windows
 // host, CI's desktop-windows job): the videos of tests/media/apple/
 // decoded.json through Media Foundation, their count, times and planes'
 // CRC-32 against ffmpeg's; the audio tracks, their frames and samples;
@@ -50,9 +53,9 @@ class MediaWindowsCheck {
 		VorbisDecoder.link();
 		var expected:Dynamic = haxe.Json.parse(Embed.bytes("tests/media/apple/decoded.json").toString());
 		var t0 = haxe.Timer.stamp();
-		say('Media Foundation: ${helder.media.windows.Mf.loaded()}');
+		say('Media Foundation: ${helder.platform.windows.Mf.loaded()}');
 		// (the device first: where it is a GPU's, the decoders decode on it, DXVA)
-		var device = helder.gfx.Device.create(helder.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		say('a hardware device for DXVA: ${!helder.gfx.d3d11.D3D11Backend.decoding.isNull()}');
 		Async.run(_ -> {
 			try {
@@ -166,7 +169,7 @@ class MediaWindowsCheck {
 		var buf = new AudioBuffer(), left = [], outs = [];
 		function hear(k:Int) {
 			var q = d.decoded;
-			var mf = Std.downcast(d, helder.media.windows.MfAudio);
+			var mf = Std.downcast(d, helder.platform.windows.MfAudio);
 			if (k > 0 || q != null) outs.push('${q == null ? "-" : Std.string(q.pts) + "+" + q.duration} n=$k${mf == null ? "" : " at " + Math.round(mf.stamped * t.timescale)}');
 			if (q == null) return;
 			var keep = @:privateAccess Player.keep(q, k, d.rate, 0, @:privateAccess Player.end(t));
@@ -252,16 +255,6 @@ class MediaWindowsCheck {
 			var r = compare(e, px, w), how = decoders[0].hardware ? "DXVA" : "software";
 			check('$f ($how): frame ${e.frame} in RGB on ${device.backend}, ${w}x$h upright, as ffmpeg turns it where flat', ok && w == e.width && h == e.height
 				&& r.mean < 1 && r.worst <= 8, r.detail);
-			// (the system layer's conversion, on the CPU: the picture as decoded, not turned)
-			if (t.rotation == 0) {
-				var cw = frame.width, out:hxmc.unsafe.Ptr<hxmc.unsafe.UInt8> = hxmc.unsafe.LibC.malloc(cw * frame.height * 4);
-				@:privateAccess helder.media.ui.WinLayer.convert(frame, frame.pixels(), out);
-				var rgba = haxe.io.Bytes.alloc(cw * frame.height * 4);
-				hxmc.unsafe.BytesPtr.copyIn(rgba, 0, out, rgba.length);
-				hxmc.unsafe.LibC.free(out);
-				var l = compare(e, rgba, cw);
-				check('$f: frame ${e.frame} in RGB as the system layer is given it, as ffmpeg turns it where flat', l.mean < 1 && l.worst <= 8, l.detail);
-			}
 			for (fr in frames) fr.dispose();
 			close();
 		}

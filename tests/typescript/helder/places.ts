@@ -1,4 +1,5 @@
-import { Places, Trash, type Place, type PlaceKind, type Volume } from "helder/os";
+import {Places, Trash} from "helder/app";
+import type {Place, PlaceKind, Volume} from "helder/app";
 
 const home: PlaceKind = "Home";
 const places: Place[] = Places.user();

@@ -1,23 +1,23 @@
 import haxe.DynamicAccess;
-import helder.canvas.Canvas;
-import helder.canvas.doc.Recorder;
-import helder.css.CssCascade;
-import helder.dom.Dom;
-import helder.ui.box.BoxTree;
-import helder.ui.box.BoxPainter;
-import helder.ui.box.DocumentView;
-import helder.ui.box.FontMatch;
-import helder.ui.box.Fragments;
-import helder.ui.box.PaintOrder;
-import helder.ui.flow.Contexts;
-import helder.ui.flow.Space;
+import helder.engine.canvas.Canvas;
+import helder.pdf.doc.Recorder;
+import helder.engine.css.CssCascade;
+import helder.engine.dom.Dom;
+import helder.engine.ui.box.BoxTree;
+import helder.engine.ui.box.BoxPainter;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.FontMatch;
+import helder.engine.ui.box.Fragments;
+import helder.engine.ui.box.PaintOrder;
+import helder.engine.ui.flow.Contexts;
+import helder.engine.ui.flow.Space;
 import sys.io.File;
 
-// helder.ui.box on a page, by phase, the least of runs (bench layout): the
+// helder.engine.ui.box on a page, by phase, the least of runs (bench layout): the
 // page parsed, cascaded (every element's style), its box tree, flow layout
 // at 1024 pixels wide (lines through the inline stand-in), paint of its
 // first 1024 by 768 on the CPU, and of the whole page recorded
-// (helder.canvas.doc's Recorder: the calls, no pixels; its first million
+// (helder.pdf.doc's Recorder: the calls, no pixels; its first million
 // pixels). Then the boxes, fragments and
 // what they take: the GC's bytes allocated building the tree and laying it
 // out, per box and per fragment, and the fragment columns' own.
@@ -43,7 +43,7 @@ class LayoutBench {
 				hints: true
 			});
 			var n = doc.documentElement;
-			function walk(e:helder.dom.Element) {
+			function walk(e:helder.engine.dom.Element) {
 				styles.computed(e);
 				var c = e.firstElementChild;
 				while (c != null) {
@@ -54,7 +54,7 @@ class LayoutBench {
 			walk(n);
 			var t2 = haxe.Timer.stamp();
 			var b0 = GcStats.bytes();
-			var tree = BoxTree.build(doc, styles, {contexts: helder.ui.flow.Contexts.all(), counters: s -> new helder.css.CssCounters(s)});
+			var tree = BoxTree.build(doc, styles, {contexts: helder.engine.ui.flow.Contexts.all(), counters: s -> new helder.engine.css.CssCounters(s)});
 			var t3 = haxe.Timer.stamp();
 			var b1 = GcStats.bytes();
 			var frags = new Fragments();

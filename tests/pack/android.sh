@@ -46,7 +46,7 @@ grep "hxmc" "$out/logcat.txt" | tail -20
 grep -q "$line" "$out/logcat.txt"
 check "its line in logcat" $?
 
-# The assets (tests/asset/Checksum.hx: helder.asset's files in the APK's
+# The assets (tests/asset/Checksum.hx: helder.app.asset's files in the APK's
 # assets/, read through AAssetManager): `helder run` prints each file's
 # size and CRC-32, an image's decoded pixels', the bundle's list: the lines
 # of tests/asset/checksum.txt, which every other build prints too.
@@ -108,7 +108,7 @@ adb shell am start -n $sid/android.app.NativeActivity
 wait_for "first frame after resume" 30
 sleep 1
 adb logcat -d -v raw -s hxmc:I > "$out/screen.txt"
-adb logcat -d -s helder.os:D > "$out/screen-lifecycle.txt"
+adb logcat -d -s helder.app.os:D > "$out/screen-lifecycle.txt"
 adb shell am force-stop $sid
 adb shell settings put system user_rotation 0
 node tests/pack/screen.mjs "$out/screen.txt" android
@@ -129,82 +129,7 @@ adb logcat -d -v raw -s hxmc:I > "$out/settings.txt"
 adb shell am force-stop "$settings_id"
 adb shell settings put system user_rotation 0
 
-# The planets example (examples/planets: ui's markup with a <Scene> in it):
-# built for the emulator, started, its first frames drawn (its line), a
-# screenshot kept in <out dir>/planets.png. (helder/little-skies, the game,
-# has its own CI.)
-gid=org.helder.planets
-"$helder" build examples/planets/Planets.hx --target android-x86_64 -o "$out/Planets.apk"
-check "helder build examples/planets" $?
-adb uninstall $gid > /dev/null 2>&1
-adb install -r "$out/Planets.apk"
-check "adb install Planets.apk" $?
-adb logcat -c
-adb shell am start -W -n $gid/android.app.NativeActivity
-i=0
-while [ $i -lt 60 ] && ! seen "planets: drawing"; do
-	sleep 1
-	i=$((i + 1))
-done
-seen "planets: drawing"
-check "planets: its first frames" $?
-sleep 3
-adb exec-out screencap -p > "$out/planets.png"
-adb logcat -d > "$out/planets-logcat.txt"
-adb logcat -d -v raw -s hxmc:I | tail -20
-# (still running three seconds on, nothing uncaught: a crash after the first frame shows here)
-[ -n "$(adb shell pidof $gid)" ]
-check "planets: still running after its first frames" $?
-! seen "Uncaught exception"
-check "planets: nothing uncaught" $?
-adb shell am force-stop $gid
-
-# helder.ui's accessibility (tests/ui/AndroidAccessCheck.hx: AccessFixture's
-# controls): the window's tree as uiautomator reads it (the content view's
-# virtual views, android.Access's AccessibilityNodeProvider), each control
-# with its class, text or description and states.
-aid=org.helder.androidaccesscheck
-"$helder" build tests/ui/AndroidAccessCheck.hx --target android-x86_64 -o "$out/AndroidAccessCheck.apk"
-check "helder build tests/ui/AndroidAccessCheck.hx" $?
-adb uninstall $aid > /dev/null 2>&1
-adb install -r "$out/AndroidAccessCheck.apk"
-check "adb install AndroidAccessCheck.apk" $?
-adb logcat -c
-adb shell am start -W -n $aid/android.app.NativeActivity
-i=0
-while [ $i -lt 60 ] && ! seen "access: ready"; do
-	sleep 1
-	i=$((i + 1))
-done
-sleep 2
-# (the first question publishes the tree: a dump, then the one read)
-adb shell uiautomator dump /sdcard/access.xml > /dev/null 2>&1
-sleep 2
-adb shell uiautomator dump /sdcard/access.xml > /dev/null 2>&1
-adb pull /sdcard/access.xml "$out/access.xml" > /dev/null 2>&1
-check "uiautomator dump" $?
-seen "access: asked"
-check "access: the provider asked" $?
-dumped() {
-	grep -q -- "$1" "$out/access.xml"
-	check "access: $2" $?
-}
-dumped 'text="Save" [^>]*class="android.widget.Button"' "a button"
-dumped 'text="Remember" [^>]*class="android.widget.CheckBox"[^>]*checkable="true" checked="false"' "a checkbox"
-dumped 'class="android.widget.SeekBar" [^>]*content-desc="Volume"' "a slider"
-dumped 'text="Ada" [^>]*class="android.widget.EditText"' "a field's text"
-dumped 'text="Pear" ' "a list's item"
-dumped 'class="android.widget.GridView" [^>]*content-desc="Mail"' "a table"
-dumped 'text="Lunch" ' "a cell"
-dumped 'text="General" [^>]*selected="true"' "a tab selected"
-sed 's/></>\n</g' "$out/access.xml" | grep -c 'helder.androidaccesscheck' | sed 's/^/android.sh: access: nodes of the app: /'
-! seen "an accessibility"
-check "access: no failed node or action" $?
-adb logcat -d > "$out/access-logcat.txt"
-grep -E "hxmc|helder|AndroidRuntime|DEBUG|libc|Fatal|crash|JNI" "$out/access-logcat.txt" | grep -v "CarrierSvc\|ImsResolver\|WindowManager" | tail -60
-adb shell am force-stop $aid
-
-# helder.image on Android (tests/image/SystemImageCheck.hx): helder's cases
+# helder.web.image on Android (tests/image/SystemImageCheck.hx): helder's cases
 # decoded by AImageDecoder (SystemDecoder) and PNGs by helder, on the loop
 # and as jobs, a hundred photos through the pipeline; "images: N checks ok".
 "$helder" run tests/image/SystemImageCheck.hx --target android > "$out/images.txt" 2>&1

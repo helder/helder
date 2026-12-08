@@ -9,8 +9,9 @@
 //
 //   frames <scene> <golden.png> <out.png> [--bless]
 import { FrameCheck } from "./frames/frame-check";
-import { loaded, model } from "helder/asset";
-import { Glow, Showcase } from "../../../examples/ts-scene/scene";
+import {loaded} from "helder/app";
+import {Model} from "helder/scene";
+import { Glow, Showcase } from "../scenes/scene";
 import { primitives, toon } from "./twins";
 
 // (Scenes.TIME: the glow's phase)
@@ -29,7 +30,8 @@ async function main() {
 			return enc => glow.draw(enc);
 		});
 	} else {
-		const sample = await loaded(model("examples/gltf-viewer/sample.glb"));
+		// (scene's own loader: helder.app.asset's model(path) went with scene's root of its own, part 2a)
+		const sample = await loaded(Model.load("tests/3d/scenes/sample.glb"));
 		FrameCheck.run(device => {
 			const scene = new Showcase(device, sample);
 			scene.at(TIME);

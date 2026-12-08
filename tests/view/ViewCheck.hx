@@ -1,10 +1,10 @@
 import helder.view.*;
 import helder.view.Flow.*;
-import helder.view.graph.Graph.*;
-import helder.view.graph.Signal;
-import helder.view.graph.Read;
-import helder.view.graph.Owner;
-import helder.view.graph.Awaitable.Later;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
+import helder.core.graph.Read;
+import helder.core.graph.Owner;
+import helder.core.graph.Awaitable.Later;
 import TestRenderer.TestNode;
 import TestRenderer.TestEvent;
 import OtherRenderer.OtherNode;
@@ -14,7 +14,7 @@ import OtherRenderer.OtherNode;
 //
 //   <tool> -cp src -cp tests/view --run ViewCheck <tool>
 //
-// the graph as markup uses it (helder.view.graph: its own tests are
+// the graph as markup uses it (helder.core.graph: its own tests are
 // tests/view/graph's; writes land at a flush); markup (elements, attributes, JSX's whitespace
 // and entities, holes evaluated where the literal is, nesting, components
 // and their props, text runs, reactive text, attributes and regions); the
@@ -322,7 +322,7 @@ class ViewCheck implements Markup {
 
 	static final theme = context("light");
 
-	// a value that comes later (as helder.asset's Asset): an async memo,
+	// a value that comes later (as helder.app.asset's Asset): an async memo,
 	// pending until set; fail: its error; refresh: a new one on its way
 	static function later():Later<String>
 		return new Later<String>();
@@ -355,7 +355,7 @@ class ViewCheck implements Markup {
 		check("Loading: its children once it is", root.toHtml() == "<root><div><p>one</p><!--loading--></div></root>", root.toHtml());
 		// (a reload: a new value on its way, then here; the fallback never again, the content held)
 		var pending = [];
-		var dispose = helder.view.graph.Graph.root(d -> {
+		var dispose = helder.core.graph.Graph.root(d -> {
 			renderEffect(() -> isPending(() -> a.value()), v -> pending.push(v));
 			d;
 		});
@@ -710,7 +710,7 @@ class ViewCheck implements Markup {
 			];
 			// (// target: js, a program compiled as JavaScript: the DOM's types)
 			var js = content.indexOf("\n// target: js") >= 0 || StringTools.startsWith(content, "// target: js");
-			var args = ["-D", "hxmc.markup-braces", "-cp", "src", "-cp", dir, "-main", f.substr(0, f.length - 3)].concat(js ? ["-js", "bin/view/reject.js"] : ["--interp"]).concat(["--no-output"]);
+			var args = ["-D", "hxmc.markup-braces", "-cp", ".", "-cp", dir, "-main", f.substr(0, f.length - 3)].concat(js ? ["-js", "bin/view/reject.js"] : ["--interp"]).concat(["--no-output"]);
 			args = args.concat(["-cp", "tests/view"]);
 			var p = new sys.io.Process(tool, args);
 			var out = p.stdout.readAll().toString() + p.stderr.readAll().toString();
@@ -747,11 +747,11 @@ class TestWidgets implements Markup {
 		return <span class="badge">{props.label}</span>;
 }
 
-// a value that comes later (as helder.asset's Asset): value an async
+// a value that comes later (as helder.app.asset's Asset): value an async
 // memo, pending until set (a Later answered at the next flush); fail: its
 // error; refresh: a new one on its way, the last one kept meanwhile
 class Coming<T> {
-	public final value:helder.view.graph.Memo<T>;
+	public final value:helder.core.graph.Memo<T>;
 
 	var next:Later<T>;
 	final asked:Signal<Int>;

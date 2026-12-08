@@ -1,7 +1,7 @@
-import helder.store.Purchases;
+import helder.app.os.Purchases;
 #if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-import helder.os.android.Jni;
-import helder.store.android.AndroidPurchases as P;
+import helder.platform.android.Jni;
+import helder.platform.android.AndroidPurchases as P;
 #end
 
 // helder.store's Google Play Billing on a device or emulator
@@ -20,10 +20,10 @@ import helder.store.android.AndroidPurchases as P;
 class BillingCheck {
 	static function main() {
 		#if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		helder.os.android.Activity.link();
+		helder.platform.android.Activity.link();
 		Sys.println("billing: started");
 		var finished = false;
-		helder.async.Async.launch(_ -> {
+		helder.core.async.Async.launch(_ -> {
 			Sys.println('billing: available ${Purchases.available()}');
 			try Sys.println('billing: products ${Purchases.products(["x"]).length}') catch (e:Dynamic) Sys.println('billing: products failed $e');
 			try Sys.println('billing: owned ${Purchases.owned().length}') catch (e:Dynamic) Sys.println('billing: owned failed $e');
@@ -33,10 +33,10 @@ class BillingCheck {
 			if (e != null) Sys.println('billing: failed $e');
 			finished = true;
 		});
-		var loop = helder.async.Loop.current(), t0 = haxe.Timer.stamp();
+		var loop = helder.core.async.Loop.current(), t0 = haxe.Timer.stamp();
 		while (!finished && haxe.Timer.stamp() - t0 < 60) {
 			loop.turn(0);
-			helder.os.android.MainThread.wait(0.05);
+			helder.platform.android.MainThread.wait(0.05);
 		}
 		Sys.println(finished ? "billing: done" : "billing: no answer in 60 s");
 		#else
@@ -58,10 +58,10 @@ class BillingCheck {
 	static final JSON = '{"orderId":"GPA.3312-5551-0623-12345","packageName":"org.helder.billingcheck","productId":"coins","purchaseTime":1763700000000,"purchaseState":0,"purchaseToken":"abcdefghijklmnop.AO-J1Oy","quantity":3,"acknowledged":false}';
 
 	// (on the main thread: what each read gave, "ok" when all agree)
-	@:access(helder.store.android.AndroidPurchases) @:hxmc.unsafe(gc)
+	@:access(helder.platform.android.AndroidPurchases) @:hxmc.unsafe(gc)
 	static function fixtures():String {
 		var said = [];
-		helder.os.android.MainThread.run(() -> try {
+		helder.platform.android.MainThread.run(() -> try {
 			var pd = Jni.cls("com.android.billingclient.api.ProductDetails"), pc = Jni.cls("com.android.billingclient.api.Purchase");
 			var made = [for (json in [INAPP, SUBS]) Jni.newObject(pd, Jni.method(pd, "<init>", "(Ljava/lang/String;)V"), Jni.string(json).toI64())];
 			for (d in made) {

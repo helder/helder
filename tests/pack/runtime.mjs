@@ -5,7 +5,7 @@
 //   version, from npm's registry (on a Mac npm has installed it already);
 // - android-arm64 and android-x86_64: not on npm, but in the GitHub release
 //   rt-<16 hex> of benmerckx/hxmc that @hxmc/cli's package.json names
-//   ("hxmc": {"rt"}), as helder.cli.Runtime fetches them (HELDER_RT_URL:
+//   ("hxmc": {"rt"}), as helder.tools.cli.Runtime fetches them (HELDER_RT_URL:
 //   another place for the releases, <it>/<tag>/<asset>).
 // - with --desktop also macos-x86_64 and windows-x86_64 (@hxmc/darwin-x64,
 //   @hxmc/win32-x64), the desktop releases' builds from any host (the

@@ -1,2 +1,2 @@
-// a browser's globals: not a helder program's
+// the window's document: a helder global
 document.title = "dom";

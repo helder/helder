@@ -1,5 +1,5 @@
-import helder.async.Async;
-import helder.jobs.Jobs;
+import helder.core.async.Async;
+import helder.core.jobs.Jobs;
 
 // job(f) in Haxe: work.ts prints the same.
 typedef Text = {text:String, sep:String};

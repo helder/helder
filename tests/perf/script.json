@@ -1,0 +1,11 @@
+{
+  "width": 1024,
+  "height": 768,
+  "wheel": {"notches": 30, "every": 3, "delta": 100, "settle": 45},
+  "trackpad": {"frames": 20, "delta": 30, "momentum": 45, "decay": 0.93, "settle": 20},
+  "thumb": {"frames": 60, "drag": 0.8, "jumps": [0.9, 0.1, 0.5, 0.75, 0.25], "between": 8},
+  "hover": {"frames": 120, "cols": 12, "rows": 10, "at": 1},
+  "resize": {"from": 1024, "to": 688, "frames": 25, "at": 1},
+  "type": {"text": "helder is quick enough"},
+  "busy": {"ms": 50}
+}

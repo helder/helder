@@ -1,7 +1,7 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Graph.*;
+import helder.tools.test.Test;
+import helder.core.graph.Graph.*;
 
 // flush.test.ts
 function tests() {

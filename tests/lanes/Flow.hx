@@ -4,7 +4,7 @@ import lanes.Tools.*;
 
 class Flow {
 	public static final LANES:Array<Lane> = [
-		{name: "flow-differential", about: "helder.ui.flow's inline layout against headless Chromium's in Ahem (generated and kept cases)", run: differential}
+		{name: "flow-differential", about: "helder.engine.ui.flow's inline layout against headless Chromium's in Ahem (generated and kept cases)", run: differential}
 	];
 
 	// (a browser: not headless)

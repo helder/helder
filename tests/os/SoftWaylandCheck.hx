@@ -1,9 +1,10 @@
-import helder.math.Vec4;
+import helder.core.math.Vec4;
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
 
 // A -D helder.soft window on Wayland (tests/os/wayland.sh): frames of the
-// CPU's back end shown by helder.os.Blit (wl_shm buffers on the window's
+// CPU's back end shown by helder.gfx.Blit (wl_shm buffers on the window's
 // wl_surface), the compositor's screenshot (weston-screenshooter) then
 // holding the window's colour where the window is.
 class SoftWaylandCheck {

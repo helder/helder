@@ -1,4 +1,5 @@
 import helder.gfx.*;
+import helder.core.*;
 
 // The tests' scenes (GfxCheck, WebCheck): the triangle example, the cube
 // example turned by ANGLE radians, or the instances, targets (msaa: its

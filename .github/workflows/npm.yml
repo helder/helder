@@ -1,19 +1,19 @@
-# helder's nightlies on npm (src/helder/cli/README.md, "From npm"):
+# helder's nightlies on npm (helder/tools/cli/README.md, "From npm"):
 # `helder` and its platform packages @helder.build/<os>-<cpu> at
 # 0.1.0-nightly.<yyyymmdd>.<commit> (g<commit> when the hash is digits
 # alone), npm's tag next (latest untouched).
 # Nightly, when main has changed since the last published one (the commit
 # that ends `npm view helder@next version`), or by hand (workflow_dispatch).
-# - build: the packages by src/helder/cli/npm.mjs (the CLI and helder's
+# - build: the packages by helder/tools/cli/npm.mjs (the CLI and helder's
 #   compiler, built by hxmc, which cross-compiles): linux-x64, linux-arm64,
 #   win32-x64 and win32-arm64 on Linux, darwin-arm64 and darwin-x64 on
 #   macOS (arm64; x64 cross-compiled there), packed (npm pack keeps the
 #   executables' modes, an artifact would not);
 # - smoke: the tarballs installed into an empty project on Linux (x64,
 #   arm64), macOS (arm64) and Windows (x64), then `npx helder build` on
-#   examples/counter (Haxe) and examples/ts-counter (TypeScript), natively
+#   tests/cli/counter (Haxe) and tests/cli/ts-counter (TypeScript), natively
 #   and --target web;
-# - publish (main only): the platform packages, then helder (with
+# - publish (main, or dom by hand): the platform packages, then helder (with
 #   provenance); one already on npm at this version is left as it is.
 # No secret: npm's trusted publishing (OIDC). Each of the seven packages
 # trusts this workflow, set once by its owner:
@@ -31,10 +31,6 @@ permissions:
 concurrency:
   group: npm
   cancel-in-progress: false
-
-env:
-  # (no machine-wide job limit: the runners are single-tenant, src/helder/cli/Slots.hx)
-  HELDER_JOBS: 0
 
 jobs:
   version:
@@ -84,8 +80,8 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -e
-          node src/helder/cli/npm.mjs version "$VERSION"
-          node src/helder/cli/npm.mjs ${{ matrix.platforms }}
+          node helder/tools/cli/npm.mjs version "$VERSION"
+          node helder/tools/cli/npm.mjs ${{ matrix.platforms }}
           mkdir -p bin/npm/tgz
           for p in ${{ matrix.platforms }}; do npm pack "./bin/npm/$p" --pack-destination bin/npm/tgz; done
           if [ "${{ matrix.main }}" = "true" ]; then npm pack --pack-destination bin/npm/tgz; fi
@@ -126,7 +122,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
           echo '{"name": "app", "private": true}' > package.json
           npm install --no-audit --no-fund "$GITHUB_WORKSPACE/tgz/helder-$VERSION.tgz" "$GITHUB_WORKSPACE/tgz/helder.build-$p-$VERSION.tgz" "typescript@$ts"
-          cp "$GITHUB_WORKSPACE/examples/counter/Counter.hx" "$GITHUB_WORKSPACE/examples/ts-counter/main.tsx" .
+          cp "$GITHUB_WORKSPACE/tests/cli/counter/Counter.hx" "$GITHUB_WORKSPACE/tests/cli/ts-counter/main.tsx" .
       - name: npx helder build, natively and for the web
         working-directory: ${{ runner.temp }}/app
         run: |
@@ -159,7 +155,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -e
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::notice::not main ($GITHUB_REF): not published"; exit 0; fi
+          case "$GITHUB_REF" in refs/heads/main|refs/heads/dom) ;; *) echo "::notice::not main or dom ($GITHUB_REF): not published"; exit 0 ;; esac
           for p in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64 win32-arm64; do
             if npm view "@helder.build/$p@$VERSION" version >/dev/null 2>&1; then echo "@helder.build/$p@$VERSION is on npm"; continue; fi
             npm publish "./tgz/helder.build-$p-$VERSION.tgz" --provenance --access public --tag next

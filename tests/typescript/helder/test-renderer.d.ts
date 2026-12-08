@@ -1,24 +1,24 @@
 // tests/view's TestRenderer for the TypeScript tests (tests/typescript/helder):
 // a tree of nodes written out as HTML. A program's own Haxe classes declared
-// to it as helder's are: a module's declaration class (helder.typescript.api.Modules),
+// to it as helder's are: a module's declaration class (helder.tools.tsc.api.Modules),
 // its declarations generated (tests/typescript/run.mjs checks them).
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
-import type {Mat4, Quat, Vec2, Vec3, Vec4} from "helder/math";
+// Generated from helder's Haxe types (helder.tools.tsc.api.Declarations: node
+// helder/tools/tsc/api/declarations.mjs); edit the Haxe, not this file.
+import type {Mat4, Quat, Vec2, Vec3, Vec4} from "helder/core";
 
 declare const __haxe: {TestNode: "TestRenderer.TestNode", MathProbe: "MathProbe", StoreProbe: "StoreProbe", __module: "TestTypeScript"};
 
 export declare class TestNode {
-	// (for programs that render into a tree of their own: helder.typescript's tests)
+	// (for programs that render into a tree of their own: helder.js's tests)
 	static root(tag: string): TestNode;
 	// calls the listener for name of the first element with tag here or below
 	fire(tag: string, name: string): void;
 	toHtml(): string;
 }
 
-// helder's math types (helder.math's vectors, matrix and
-// quaternion: struct values) crossing to TypeScript as helder/math's classes
+// helder's math types (helder.core.math's vectors, matrix and
+// quaternion: struct values) crossing to TypeScript as helder/core/math's classes
 // (tests/typescript/helder/math.ts): arguments, results, a field, a property.
 export declare class MathProbe {
 	constructor(at: Vec3);
@@ -48,7 +48,7 @@ export declare class MathProbe {
 	moved(d: Vec3): Vec3;
 }
 
-// A store (helder.view.graph.Atoms) for the TypeScript tests
+// A store (helder.core.graph.Atoms) for the TypeScript tests
 // (tests/typescript/helder/stores.ts): what runs in it, and what it sets
 // running later (a timer, a promise's continuation), reads its nodes
 export declare class StoreProbe {

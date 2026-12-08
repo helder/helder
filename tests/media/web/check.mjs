@@ -1,6 +1,6 @@
 // MediaWebCheck's page side: the frame's pixels read back (helder.gfx's
 // readPixels: a headless target's as it is, resolved later), by handle;
-// each decoded frame's planes read before helder.media gives it out (its
+// each decoded frame's planes read before helder.web.media gives it out (its
 // hook host.mediaFrame), for the checksums. The test's alone: apps never
 // read a frame's planes.
 export default function (host) {
@@ -29,7 +29,7 @@ export default function (host) {
 	}
 	host.mediaFrame = (o) => planes(o.bitmap).then((p) => { o.pixels = p; });
 	return {
-		helder_media_check: {
+		helder_web_media_check: {
 			read() {
 				const r = { state: 0, data: null };
 				host.gfx.readPixels().then((p) => { r.data = p.data; r.state = 1; host.wake?.(0); }, () => { r.state = -1; host.wake?.(0); });

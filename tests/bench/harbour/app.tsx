@@ -1,9 +1,9 @@
-import { Read, signal } from "helder/view";
-import { Clock } from "helder/ui";
-import { Scene, Effects, Ssao } from "helder/scene/view";
-import { vec3, vec4 } from "helder/gfx";
-import { Quat } from "helder/math";
-import { Renderer, Shadows } from "helder/scene";
+import {Read, signal, effect} from "helder/view";
+import {Clock} from "helder/engine";
+import {Scene, Ssao} from "helder/scene";
+import {vec3, vec4} from "helder/gfx";
+import {Quat} from "helder/core";
+import {Renderer, Shadows, PostProcess} from "helder/scene";
 import { pieces as town, QUAY, LIGHTHOUSE } from "./harbour";
 import { dressing } from "./dressing";
 import { crease, rise, V3 } from "./paper";
@@ -39,6 +39,7 @@ function softShadows(r: Renderer) {
 	r.use(s);
 }
 
+
 const v = (a: V3) => vec3(a[0], a[1], a[2]);
 const q = (a: V3) => Quat.fromEuler(a[0], a[1], a[2]);
 
@@ -48,8 +49,19 @@ export function Diorama(p: { t: Read<number>; sky?: Read<Sky> }) {
 	const glow = () => m().glow; // lamps and the lantern burn brighter as it darkens
 	// the beam only shines once the lighthouse stands
 	const up = () => Math.min(1, Math.max(0, rise(p.t(), LIGHTHOUSE.delay)));
-	return <view flexGrow={1} background={m().bg}>
-		<Scene flexGrow={1} setup={softShadows}>
+	// the renderer once made: its shadows, and its post chain's (an hdr <Scene>'s)
+	// ambient occlusion and the mood's exposure
+	let post: PostProcess | null = null;
+	const setup = (r: Renderer) => {
+		softShadows(r);
+		post = r.post;
+		if (!post) return;
+		post.ao = new Ssao({radius: 0.6, intensity: 0.8});
+		post.exposure = m().exposure;
+	};
+	effect(() => m().exposure, e => { if (post) post.exposure = e; });
+	return <div style={() => `display: flex; flex: 1; background: ${m().bg}`}>
+		<Scene width={1280} height={720} hdr setup={setup}>
 			<camera position={vec3(-0.6, 21, 15.2)} rotation={Quat.fromEuler(-0.86, 0, 0)} fov={0.5} near={1} far={90}/>
 			<directionalLight color={v(m().key)} intensity={m().keyI} rotation={Quat.fromEuler(-0.9, -0.95, 0)} castShadows={true} shadowSize={2048} shadowRadius={2}/>
 			<directionalLight color={v(m().fill)} intensity={m().fillI} rotation={Quat.fromEuler(-0.6, 0, 0)} castShadows={false}/>
@@ -87,11 +99,8 @@ export function Diorama(p: { t: Read<number>; sky?: Read<Sky> }) {
 				</node>
 				</node>
 			</node>)}
-			<Effects exposure={m().exposure}>
-				<Ssao radius={0.6} intensity={0.8}/>
-			</Effects>
 		</Scene>
-	</view>;
+	</div>;
 }
 
 // the app: the page opens and the town folds up; a press folds it again
@@ -100,7 +109,7 @@ export function App() {
 		time(time() + Math.min(Math.max(dt, 0), 0.05));
 		return true;
 	});
-	return <view flexGrow={1} onPointerDown={() => time(0)}>
+	return <div style="position: fixed; inset: 0; display: flex" onPointerDown={() => time(0)}>
 		<Diorama t={time} sky={sky}/>
-	</view>;
+	</div>;
 }

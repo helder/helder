@@ -1,12 +1,12 @@
 package text;
 
 import haxe.io.Bytes;
-import helder.test.Gen;
-import helder.test.Test;
-import helder.text.FontFile;
-import helder.text.Outline;
+import helder.tools.test.Gen;
+import helder.tools.test.Test;
+import helder.engine.text.FontFile;
+import helder.engine.text.Outline;
 
-// helder.text's font reader against the repository's small fonts mutated
+// helder.engine.text's font reader against the repository's small fonts mutated
 // (Gen.mutated): one that parses answers for its glyphs (the character
 // map, advances, kerning, bounds, outlines), or a read past its data
 // throws haxe.io.Error (its callers' to catch, as helder.pdf's PdfFont
@@ -46,7 +46,7 @@ function tests() {
 		FontFile.parse(b).outline(6, out);
 		assert(out.n > 0 && out.n <= whole.n, '${out.n} segments, ${whole.n} in the glyph');
 	});
-	test("a mutated font: an error at parse, or its glyphs read", () -> property(mutated(seeds), b -> {
+	slow("a mutated font: an error at parse, or its glyphs read", () -> property(mutated(seeds), b -> {
 		var font = try FontFile.parse(b) catch (e:Dynamic) null;
 		if (font == null) return;
 		var out = new Count(), last = 0;

@@ -2,7 +2,7 @@
 // a block of its own (Uniforms: offset, then time, as first read), the
 // same text in every language as Haxe's (Pulse.hx), the same bytes.
 import {shader, uniform, position, sin, vec2, vec4} from "helder/gfx";
-import {type Vec2, type Vec4} from "helder/math";
+import type {Vec2, Vec4} from "helder/core";
 import {print} from "./print";
 
 type PulseVertex = {pos: Vec2};

@@ -1,10 +1,10 @@
 import haxe.Exception;
 import haxe.exceptions.CancellationException;
-import helder.async.*;
-import helder.async.Async.TimeoutException;
+import helder.core.async.*;
+import helder.core.async.Async.TimeoutException;
 
-// helder.async in the browser's loop (wasm32-wasi, run by browser.mjs with
-// src/helder/async/imports.mjs: tests/async/web.mjs, under node): main
+// helder.core.async in the browser's loop (wasm32-wasi, run by browser.mjs with
+// helder/core/async/imports.mjs: tests/async/web.mjs, under node): main
 // returns at once and the page's event loop turns the loop; timers, tasks,
 // cancellation, a timeout, fetches. Prints "ok" and the number of checks,
 // exits 1 on a failure.
@@ -66,17 +66,19 @@ class WebCheck {
 			})]);
 			eq(both.join(","), "20,7", "a fetch and a timer at once");
 			// (Client.request and WebSocket.open: the page's fetch and WebSocket, against the harness's echo)
-			var reply = helder.async.http.Client.request("echo", {method: "POST", text: "hi"});
+			var reply = helder.web.async.http.Client.request("echo", {method: "POST", text: "hi"});
 			eq(reply.status + " " + reply.text() + " " + reply.header("x-echo"), "200 POST|hi yes", "a request by the page's fetch");
-			eq(helder.async.http.Client.request("missing.txt").status, 404, "an error status a reply");
-			var ws = helder.async.http.WebSocket.open("echo-ws");
+			eq(helder.web.async.http.Client.request("missing.txt").status, 404, "an error status a reply");
+			var ws = helder.web.async.http.WebSocket.open("echo-ws");
 			ws.send("one");
 			eq(ws.receive(), "echo one", "the page's WebSocket");
 			ws.close();
 			eq(try {
-				helder.async.http.WebSocket.open("nowhere");
+				helder.web.async.http.WebSocket.open("nowhere");
 				"opened";
 			} catch (e:Exception) "failed", "failed", "a WebSocket refused");
+			var df = helder.web.fetch.Fetch.fetch("data:text/plain,hello-wasm").await();
+			eq(df.status + " " + df.text().await(), "200 hello-wasm", "Fetch API data: URL on wasm");
 			Sys.println(failures == 0 ? 'ok ($checks checks)' : '$failures of $checks checks failed');
 			Sys.exit(failures == 0 ? 0 : 1);
 		});

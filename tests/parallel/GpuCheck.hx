@@ -1,22 +1,22 @@
 import helder.gfx.Device;
-import helder.math.Mat4;
-import helder.math.Vec2;
-import helder.math.Vec3;
+import helder.core.math.Mat4;
+import helder.core.math.Vec2;
+import helder.core.math.Vec3;
 import helder.gfx.shader.ShaderMath.*;
-import helder.math.Vec4;
-import helder.os.Surface;
-import helder.parallel.GpuRunner;
-import helder.parallel.Items;
-import helder.parallel.ItemsData;
-import helder.parallel.On;
-import helder.parallel.Parallel;
+import helder.core.math.Vec4;
+import helder.gfx.Surface;
+import helder.scene.parallel.GpuRunner;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.ItemsData;
+import helder.scene.parallel.On;
+import helder.scene.parallel.Parallel;
 
 @:structInit @:publicFields class GpuParticle {
 	var pos:Vec4;
 	var vel:Vec4;
 }
 
-// helder.parallel's Gpu form against its Simd form on a headless device
+// helder.scene.parallel's Gpu form against its Simd form on a headless device
 // (the gfx-compute lane: D3D11, GL on Mesa; gfx-soft: the CPU back end,
 // whose buffers are the Items' own memory), within the GPU's rounding (its
 // fused multiply-adds, its own sin; a reduction's tree its own order), and

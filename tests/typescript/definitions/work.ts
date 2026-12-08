@@ -2,7 +2,7 @@
 // run on a worker, their input and result copied across (an object of a
 // string and an array, a number, nothing), a constant the function reads
 // sent with it, the function it calls compiled for the worker too.
-import {job} from "helder/jobs";
+import {job} from "helder/core";
 
 type Text = {text: string, sep: string};
 type Counted = {count: number, long: string[], last: string | null};

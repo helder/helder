@@ -1,5 +1,5 @@
-import helder.parallel.Items;
-import helder.parallel.Parallel;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.Parallel;
 
 // an Items written at i, read at another index
 function main() {

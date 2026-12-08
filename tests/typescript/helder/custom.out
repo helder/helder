@@ -1,0 +1,16 @@
+true hello Ann true x-greet
+x-greet true true
+SyntaxError
+TypeError
+7 x userId,longName true true false
+1 a true 2
+constructed Ann
+changed name null Ann
+connected early
+constructed -
+changed name null Bo
+connected made
+disconnected made
+constructed -
+disconnected early
+defined true

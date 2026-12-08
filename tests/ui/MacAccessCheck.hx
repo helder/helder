@@ -1,23 +1,18 @@
-import helder.os.apple.objc.*;
-import helder.ui.*;
-import helder.ui.UiWindow;
+import helder.platform.apple.objc.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
+import helder.app.ui.UiWindow;
 import helder.view.*;
-import helder.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 import helder.view.Flow.*;
-import Plain.*;
 import hxmc.unsafe.*;
 
-// helder.ui's accessibility on macOS (MacAccess): a window of controls
-// (Plain's), its tree read back as assistive technology reads it, through
-// the NSAccessibility protocol (the view's children, their roles, labels,
-// values and frames; the focused element; a hit test), and the actions
-// performed on its elements (press, increment) reaching the controls. Its
-// field native (host="native": drawn is the desktop's default; MacViews: an NSTextField over the window): the program's
-// text in it, an edit (its delegate told, as AppKit tells it) in the
-// field's signal, Tab left to the window moving its focus on; made a
-// password, an NSSecureTextField with the same text. A text area native:
-// an NSTextView, the program's text in it, an edit (textDidChange:, as
-// AppKit tells it) in the area's signal.
+// A window's HTML in macOS's accessibility (MacAccess): a page of an HTML
+// button, ARIA's checkbox and slider, an input; its tree read back as
+// assistive technology reads it, through the NSAccessibility protocol (the
+// view's children, their roles, labels, values and frames; the focused
+// element; a hit test), and the actions performed on its elements (press,
+// increment) reaching the page as DOM events.
 //   MacAccessCheck
 class MacAccessCheck implements Markup {
 	static var failed = 0;
@@ -41,16 +36,20 @@ class MacAccessCheck implements Markup {
 	}
 
 	static function main() {
-		var w = new UiWindow({title: "MacAccessCheck", width: 320, height: 240});
-		var saved = 0, checked = signal(false), volume = signal(0.5), name = signal(""), areaOn = signal(false), notes = signal("");
-		Render.render(<view padding={12} rowGap={8} alignItems="start">
-			<text>Settings</text>
-			<Button tag="save" label="Save" onPress={() -> saved++}/>
-			<Checkbox tag="remember" checked={checked} label="Remember"/>
-			<Slider tag="volume" value={volume} step={0.1} label="Volume"/>
-			<field tag="name" host="native" value={name} placeholder="Name" aria-label="Name" onInput={e -> name(e.text)}/>
-			<Show when={areaOn}><textarea tag="notes" host="native" value={notes} onInput={e -> notes(e.text)}/></Show>
-		</view>, w.root);
+		var saved = 0, checked = signal(false), volume = signal(0.5);
+		UiWindow.run(<div style="display: flex; flex-direction: column; align-items: start; gap: 8px; padding: 12px">
+			<p>Settings</p>
+			<button onClick={() -> saved++}>Save</button>
+			<div role="checkbox" tabindex="0" aria-checked={() -> checked() ? "true" : "false"} onClick={() -> checked(c -> !c)}>Remember</div>
+			<div role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="1" aria-valuenow={() -> Std.string(volume())}
+				onKeyDown={(e:helder.engine.dom.KeyboardEvent) -> if (e.key == "ArrowRight") volume(v -> Math.round(v * 10 + 1) / 10) else if (e.key == "ArrowLeft") volume(v -> Math.round(v * 10 - 1) / 10)}>volume</div>
+			<input aria-label="Name" placeholder="Name"/>
+		</div>, {title: "MacAccessCheck", width: 320, height: 240, ref: w -> checkTree(w, () -> saved, () -> checked.peek(), () -> volume.peek())});
+		Sys.println('MacAccessCheck: $checks checks' + (failed == 0 ? ", ok" : ', $failed FAILED'));
+		Sys.exit(failed == 0 && checks >= 9 ? 0 : 1);
+	}
+
+	static function checkTree(w:UiWindow, saved:Void->Int, checked:Void->Bool, volume:Void->Float) {
 		var view = w.window.surface.handle;
 		var frames = 0, step = 0;
 		var elements:Array<Ptr> = [];
@@ -62,9 +61,9 @@ class MacAccessCheck implements Markup {
 		w.onFrame = () -> {
 			frames++;
 			// (assistive technology and the fields asking AppKit as the system does: on the main thread)
-			helder.os.OsThread.run(() -> switch step {
+			helder.core.async.OsThread.run(() -> switch step {
 					case 0:
-						var ma:Null<helder.ui.access.apple.MacAccess> = cast @:privateAccess w.macAccess;
+						var ma:Null<helder.platform.apple.MacAccess> = cast @:privateAccess w.adapter;
 						check("no tree before a question", ma != null && @:privateAccess ma.tree == null);
 						elements = children(view);
 						var shape = [for (e in elements) str(e, "accessibilityRole") + ":" + (str(e, "accessibilityRole") == "AXStaticText" ? str(e, "accessibilityValue") : str(e, "accessibilityLabel"))];
@@ -82,7 +81,7 @@ class MacAccessCheck implements Markup {
 							var hit = @:privateAccess Msg.c_idPoint(Msg.send, view, ObjC.sel("accessibilityHitTest:"), pt.value.origin);
 							check("a hit test finds the button", hit == elements[1]);
 							// actions
-							check("press", Msg.i(elements[1], ObjC.sel("accessibilityPerformPress")).toInt() & 255 == 1 && saved == 1, '$saved');
+							check("press", Msg.i(elements[1], ObjC.sel("accessibilityPerformPress")).toInt() & 255 == 1 && saved() == 1, '${saved()}');
 							Msg.i(elements[2], ObjC.sel("accessibilityPerformPress"));
 							Msg.i(elements[3], ObjC.sel("accessibilityPerformIncrement"));
 						}
@@ -94,70 +93,12 @@ class MacAccessCheck implements Markup {
 								'${volume()} ' + str(elements[3], "accessibilityValue"));
 							check("the focused element", Msg.id(view, ObjC.sel("accessibilityFocusedUIElement")) == elements[3]);
 						}
-						var eds:Array<helder.ui.platform.apple.MacViews.MacEditor> = @:privateAccess helder.ui.platform.apple.MacViews.editors;
-						check("the field native: one NSTextField", eds.length == 1, "" + eds.length);
-						name("Ada");
-						flush();
 						step = 2;
-					case 2:
-						var eds:Array<helder.ui.platform.apple.MacViews.MacEditor> = @:privateAccess helder.ui.platform.apple.MacViews.editors;
-						if (eds.length == 1) {
-							var field = @:privateAccess eds[0].field;
-							check("the program's text in the NSTextField", @:privateAccess eds[0].text() == "Ada", @:privateAccess eds[0].text());
-							var t = ObjC.str("Adax");
-							Msg.vPtr(field, ObjC.sel("setStringValue:"), t);
-							var note = Msg.idPtrPtr(ObjC.cls("NSNotification"), ObjC.sel("notificationWithName:object:"), t, field);
-							Msg.vPtr(@:privateAccess helder.ui.platform.apple.MacViews.delegate, ObjC.sel("controlTextDidChange:"), note);
-							w.ui.setFocus(w.root.find("name"));
-						}
-						step = 3;
-					case 3:
-						check("an edit in the NSTextField, the field's signal follows", name() == "Adax", name());
-						var eds:Array<helder.ui.platform.apple.MacViews.MacEditor> = @:privateAccess helder.ui.platform.apple.MacViews.editors;
-						if (eds.length == 1)
-							Msg.idPtrPtrPtr(@:privateAccess helder.ui.platform.apple.MacViews.delegate, ObjC.sel("control:textView:doCommandBySelector:"), @:privateAccess eds[0].field,
-								Ptr.nil(), ObjC.sel("insertTab:"));
-						step = 4;
-					case 4:
-						check("Tab left to the window: its focus on", w.ui.focus != null && w.ui.focus.tag == "save", w.ui.focus == null ? "none" : w.ui.focus.tag);
-						(cast w.root.find("name") : helder.ui.controls.EditableText).secret = true;
-						step = 5;
-					case 5:
-						var eds:Array<helder.ui.platform.apple.MacViews.MacEditor> = @:privateAccess helder.ui.platform.apple.MacViews.editors;
-						if (eds.length == 1) {
-							var field = @:privateAccess eds[0].field;
-							check("a password: an NSSecureTextField", str(field, "class") == "NSSecureTextField", str(field, "class"));
-							check("a password: the text kept", @:privateAccess eds[0].text() == "Adax", @:privateAccess eds[0].text());
-						}
-						areaOn(true);
-						flush();
-						notes("Line");
-						flush();
-						step = 6;
-					case 6:
-						var areas = [for (e in (@:privateAccess helder.ui.platform.apple.MacViews.editors : Array<helder.ui.platform.apple.MacViews.MacEditor>)) if (Std.isOfType(e, helder.ui.platform.apple.MacViews.MacAreaEditor)) e];
-						check("the text area native: an NSTextView", areas.length == 1 && str(@:privateAccess areas[0].field, "class") == "NSTextView",
-							"" + areas.length);
-						if (areas.length == 1) {
-							var tv = @:privateAccess areas[0].field;
-							check("the program's text in the NSTextView", @:privateAccess areas[0].text() == "Line", @:privateAccess areas[0].text());
-							var t = ObjC.str("Line\nTwo");
-							Msg.vPtr(tv, ObjC.sel("setString:"), t);
-							var note = Msg.idPtrPtr(ObjC.cls("NSNotification"), ObjC.sel("notificationWithName:object:"), t, tv);
-							Msg.vPtr(@:privateAccess helder.ui.platform.apple.MacViews.delegate, ObjC.sel("textDidChange:"), note);
-						}
-						step = 7;
-					case 7:
-						check("an edit in the NSTextView, the area's signal follows", notes() == "Line\nTwo", notes());
-						step = 8;
 						w.close();
 					case _:
 			});
 			// (a frame again: the next step)
-			w.ui.requestFrame();
+			w.page.requestFrame();
 		};
-		UiWindow.run();
-		Sys.println('MacAccessCheck: $checks checks' + (failed == 0 ? ", ok" : ', $failed FAILED'));
-		Sys.exit(failed == 0 && checks >= 19 ? 0 : 1);
 	}
 }

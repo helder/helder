@@ -1,8 +1,8 @@
-// helder.compiler.web in headless Chromium (the compiler-web lane's second
+// helder.tools.compiler.web in headless Chromium (the compiler-web lane's second
 // half): the worker (worker.mjs, client.mjs) loads build.mjs's toolchain
 // as a page would (brotli where the page accepts it), builds todo and
 // ts-todo to wasm32 on the page, runs each in a frame of its own
-// (preview.mjs: helder.os's browser imports and helder dev's), reads its
+// (preview.mjs: helder.app.os's browser imports and helder dev's), reads its
 // view (Ui.getTree through the devtools protocol), then makes a literal
 // edit (patched in the running program, no build) and a structural one (a
 // build, swapped in) and reads the view again; then prints the numbers:
@@ -11,6 +11,7 @@
 //   node tests/compiler-web/browser.mjs [dir: build.mjs's output, bin/compiler-web]
 // (Playwright from npm, with Chromium: npx playwright install chromium)
 import { createServer } from 'node:http';
+import { helderFile } from '../page-imports.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -24,18 +25,18 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const dir = path.resolve(process.argv[2] ?? path.join(repo, 'bin/compiler-web'));
 const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-const font = path.join(repo, 'src/helder/text/fonts/Inter.ttf');
+const font = path.join(repo, 'helder/engine/text/fonts/Inter.ttf');
 
 const HARNESS = `<!doctype html><meta charset="utf-8"><title>compiler-web</title><body><script type="module">
-import { CompilerClient } from '/src/helder/compiler/web/client.mjs';
-window.client = new CompilerClient(new Worker('/src/helder/compiler/web/worker.mjs', { type: 'module' }));
+import { CompilerClient } from '/helder/tools/compiler/web/client.mjs';
+window.client = new CompilerClient(new Worker('/helder/tools/compiler/web/worker.mjs', { type: 'module' }));
 window.client.onLog = (t) => console.log('[compiler] ' + t);
 window.ready = true;
 </script>`;
 const PREVIEW = `<!doctype html><meta charset="utf-8"><title>preview</title><style>body { margin: 0 }</style><body><script type="module">
-import { Preview } from '/src/helder/compiler/web/preview.mjs';
+import { Preview } from '/helder/tools/compiler/web/preview.mjs';
 const fonts = [await (await fetch('/fonts/Inter.ttf')).arrayBuffer()];
-window.preview = new Preview({ base: '/src/helder/', fonts, stdout: (s) => console.log('[preview] ' + s), stderr: (s) => console.log('[preview] ' + s) });
+window.preview = new Preview({ base: '/helder/', fonts, stdout: (s) => console.log('[preview] ' + s), stderr: (s) => console.log('[preview] ' + s) });
 window.ready = true;
 </script>`;
 const types = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json', '.ttf': 'font/ttf' };
@@ -49,7 +50,8 @@ const server = createServer(async (req, res) => {
 		}
 		let file = p === '/fonts/Inter.ttf' ? font
 			: p.startsWith('/compiler-web/') ? path.join(dir, p.slice(14))
-			: p.startsWith('/src/') ? path.join(repo, p) : null;
+			: p.startsWith('/helder/') ? (helderFile(p.slice(8)) == null ? null : path.join(repo, helderFile(p.slice(8))))
+			: p.startsWith('/src/') || p.startsWith('/helder/tools/') ? path.join(repo, p) : null;
 		if (!file || (file !== font && !path.resolve(file).startsWith(p.startsWith('/compiler-web/') ? dir : repo))) throw new Error('not served');
 		const headers = { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' };
 		// (the toolchain's modules as brotli where the browser takes it, as a server would send them)
@@ -94,11 +96,11 @@ try {
 	numbers.start = init.ms;
 	numbers.downloaded = init.bytes;
 
-	const read = (ex) => Object.fromEntries(readdirSync(path.join(repo, 'examples', ex)).filter((f) => statSync(path.join(repo, 'examples', ex, f)).isFile())
-		.map((f) => [`/work/${ex}/${f}`, readFileSync(path.join(repo, 'examples', ex, f), 'utf8')]));
+	const read = (ex) => Object.fromEntries(readdirSync(path.join(repo, 'tests/compiler-web', ex)).filter((f) => statSync(path.join(repo, 'tests/compiler-web', ex, f)).isFile())
+		.map((f) => [`/work/${ex}/${f}`, readFileSync(path.join(repo, 'tests/compiler-web', ex, f), 'utf8')]));
 	const examples = [
-		{ ex: 'todo', file: '/work/todo/Todo.hx', title: '<text fontSize={28} fontWeight={700} color="#3b82f6">todos</text>' },
-		{ ex: 'ts-todo', file: '/work/ts-todo/app.tsx', title: '<text fontSize={28} fontWeight={700} color="#3b82f6">todos</text>' },
+		{ ex: 'todo', file: '/work/todo/Todo.hx', title: '<h1>todos</h1>' },
+		{ ex: 'ts-todo', file: '/work/ts-todo/main.tsx', title: '<h1>todos</h1>' },
 	];
 	numbers.examples = {};
 	for (const { ex, file, title } of examples) {
@@ -145,18 +147,18 @@ try {
 		check(`${ex}: its view read (Ui.getTree): the empty list's text`, t1.includes('Nothing here.'), t1.slice(0, 400));
 
 		// a literal edit: patched in the running program, nothing built
-		// (the title's colour: an attribute, bound as any read is)
-		const literal = source.replace('color="#3b82f6">todos', 'color="#ef4444">todos');
+		// (the title's text: a literal, bound as any read is)
+		const literal = source.replace('<h1>todos</h1>', '<h1>things to do</h1>');
 		const e1 = await page.evaluate(([file, text]) => window.client.edit({ [file]: text }), [file, literal]);
 		check(`${ex}: a literal edit patched, no build (${e1.ms} ms)`, e1.kind === 'patched', e1);
 		n.literalEdit = e1.ms;
 		await fh.waitForFunction((f) => window.preview.frames > f, await fh.evaluate(() => window.preview.frames), { timeout: 5000 }).catch(() => {});
 		const t2 = await tree();
-		check(`${ex}: the patched colour shown`, t2.includes('ef4444') && !t2.includes('3b82f6'), t2.slice(0, 400));
+		check(`${ex}: the patched text shown`, t2.includes('things to do') && !t2.includes('"todos"'), t2.slice(0, 400));
 
 		// a structural edit: a build's, swapped in
-		const patched = title.replace('#3b82f6', '#ef4444');
-		const structural = literal.replace(patched, patched + '<text tag="added">a structural edit</text>');
+		const patched = title.replace('todos', 'things to do');
+		const structural = literal.replace(patched, patched + '<p>a structural edit</p>');
 		const e2 = await page.evaluate(([file, text]) => window.client.edit({ [file]: text }), [file, structural]);
 		check(`${ex}: a structural edit is a build's (${e2.why})`, e2.kind === 'build', e2);
 		const b2 = await page.evaluate(async ([ex, file]) => {
@@ -172,7 +174,7 @@ try {
 		n.swap = b2.swap;
 		await fh.waitForFunction(() => window.preview.frames > 0 && window.preview.swaps > 0, null, { timeout: 20000 }).catch(() => {});
 		const t3 = await tree();
-		check(`${ex}: the new view shown, the patched colour kept`, t3.includes('a structural edit') && t3.includes('ef4444'), t3.slice(0, 400));
+		check(`${ex}: the new view shown, the patched text kept`, t3.includes('a structural edit') && t3.includes('things to do'), t3.slice(0, 400));
 		await page.evaluate((ex) => {
 			window.client.running = null;
 			const f = document.getElementById('preview-' + ex);

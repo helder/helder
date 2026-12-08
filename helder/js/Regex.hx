@@ -1,0 +1,924 @@
+package helder.js;
+
+import helder.js.RegexParser;
+import helder.js.Shapes;
+import helder.js.Values;
+import helder.js.Lib.*;
+
+class JsRegExp extends JsObject {
+	public var source:String;
+	public var flags:String;
+	// (shared by the RegExps of one source and flags: Regex.compile)
+	public var compiled:Compiled;
+	override public function tag():String return "RegExp";
+}
+
+// A RegExp String Iterator: matchAll's matches, one a step.
+class JsMatches extends JsObject {
+	public final regexp:Dynamic;
+	public final text:String;
+	public final global:Bool;
+	public final unicode:Bool;
+	public var done = false;
+
+	public function new(proto:JsObject, regexp:Dynamic, text:String, flags:String) {
+		super(proto);
+		this.regexp = regexp;
+		this.text = text;
+		global = flags.indexOf("g") >= 0;
+		unicode = Regex.full(flags);
+	}
+}
+
+// A pattern parsed, with what its matches need: the flags as bits, the code
+// units a match can start with (inclusive pairs; null: any, or the empty
+// string matches), whether it starts at a line's start.
+class Compiled {
+	public final matcher:RegexMatcher;
+	public final groups:Int;
+	public final names:Array<String>;
+	public final bits:Int;
+	public final flags:String;
+	public final first:Null<Array<Int>>;
+	// (first's ASCII code units, by code unit + 4x32-bit bitmasks for fast Latin1 scan)
+	public final ascii:Null<haxe.ds.Vector<Bool>>;
+	public final asciiM0:Int;
+	public final asciiM1:Int;
+	public final asciiM2:Int;
+	public final asciiM3:Int;
+	// (leading literal prefix for SIMD/SWAR indexOf scan; literalOnly when entire pattern is just prefix with 0 groups)
+	public final prefix:Null<String>;
+	public final literalOnly:Bool;
+	// (0-group non-unicode single char-class or char-class+ fast matcher)
+	public final fastSet:Null<helder.js.RegexMatcher.CharSet>;
+	public final fastMin:Int;
+	public final fastMax:Int;
+	// (a match starts where the subject does, or a line if ANCHOR_LINE)
+	public final anchor:Int;
+	// (a group has a name: a match has groups)
+	public final named:Bool;
+	// (a match's groups': its names in order, when they are distinct)
+	public final groupShape:Null<Shape>;
+
+	public static inline var ANCHOR_NONE = 0;
+	public static inline var ANCHOR_LINE = 1;
+	public static inline var ANCHOR_START = 2;
+
+	public function new(source:String, flags:String, bits:Int) {
+		var parsed = RegexParser.parse(source, flags), unicode = bits & Regex.UNICODE != 0;
+		matcher = new RegexMatcher(parsed.program, parsed.groups, unicode);
+		groups = parsed.groups;
+		names = parsed.names;
+		this.bits = bits;
+		this.flags = flags;
+		first = firsts(parsed.program, unicode);
+		if (first == null) {
+			ascii = null;
+			asciiM0 = asciiM1 = asciiM2 = asciiM3 = 0;
+		} else {
+			var av = new haxe.ds.Vector<Bool>(128);
+			var m0 = 0, m1 = 0, m2 = 0, m3 = 0;
+			for (c in 0...128) {
+				var ok = starts(c);
+				av[c] = ok;
+				if (ok) {
+					if (c < 32) m0 |= 1 << c
+					else if (c < 64) m1 |= 1 << (c - 32)
+					else if (c < 96) m2 |= 1 << (c - 64)
+					else m3 |= 1 << (c - 96);
+				}
+			}
+			ascii = av;
+			asciiM0 = m0;
+			asciiM1 = m1;
+			asciiM2 = m2;
+			asciiM3 = m3;
+		}
+		anchor = anchored(parsed.program);
+		var pbuf = new StringBuf();
+		var exact = !unicode && anchor == ANCHOR_NONE && literalPrefix(parsed.program, pbuf);
+		prefix = !unicode && anchor == ANCHOR_NONE && pbuf.length > 0 ? pbuf.toString() : null;
+		literalOnly = exact && groups == 0 && prefix != null;
+		if (!unicode && !literalOnly && groups == 0 && anchor == ANCHOR_NONE) {
+			var sr = simpleRun(parsed.program);
+			if (sr != null) {
+				fastSet = new helder.js.RegexMatcher.CharSet(sr.ranges);
+				fastMin = sr.min;
+				fastMax = sr.max;
+			} else {
+				fastSet = null;
+				fastMin = 0;
+				fastMax = 0;
+			}
+		} else {
+			fastSet = null;
+			fastMin = 0;
+			fastMax = 0;
+		}
+		var own = [for (n in names) if (n != null) n];
+		named = own.length > 0;
+		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
+	}
+
+	static function literalPrefix(n:RxNode, buf:StringBuf):Bool return switch n {
+		case RChar(c) if (c < 0xd800):
+			buf.addChar(c);
+			true;
+		case RGroup(_, x): literalPrefix(x, buf);
+		case RSeq(items):
+			for (it in items) if (!literalPrefix(it, buf)) return false;
+			true;
+		case _: false;
+	}
+
+	static function simpleRun(n:RxNode):Null<{ranges:Array<Int>, min:Int, max:Int}> return switch n {
+		case RSet(ranges) if (ranges.length > 0): {ranges: ranges, min: 1, max: 1};
+		case RRepeat(RSet(ranges), min, max, true, _, _) if (min >= 1 && ranges.length > 0): {ranges: ranges, min: min, max: max};
+		case RGroup(-1, x): simpleRun(x);
+		case RSeq(items) if (items.length == 1): simpleRun(items[0]);
+		case _: null;
+	}
+
+	// (the code units a match of n starts with, as inclusive pairs; null when
+	// any can, or n matches the empty string)
+	static function firsts(n:RxNode, unicode:Bool):Null<Array<Int>> return switch n {
+		case RChar(c): c >= 0xd800 ? null : [c, c];
+		case RSet(ranges): ranges.length == 0 || ranges[ranges.length - 1] >= 0xd800 && unicode ? null : ranges;
+		case RGroup(_, x): firsts(x, unicode);
+		// (what a sequence's first consumes: its assertions before it consume nothing)
+		case RSeq(items):
+			var i = 0;
+			while (i < items.length && items[i].match(RWord(_, _) | RStart(_) | REnd(_) | RLook(_, _, _))) i++;
+			i < items.length ? firsts(items[i], unicode) : null;
+		case RRepeat(x, min, _, _, _, _) if (min > 0): firsts(x, unicode);
+		case RAlt(options):
+			var out = [];
+			for (o in options) {
+				var f = firsts(o, unicode);
+				if (f == null) return null;
+				out = out.concat(f);
+			}
+			out;
+		case _: null;
+	}
+
+	static function anchored(n:RxNode):Int return switch n {
+		case RStart(multiline): multiline ? ANCHOR_LINE : ANCHOR_START;
+		case RGroup(_, x): anchored(x);
+		case RSeq(items): items.length > 0 ? anchored(items[0]) : ANCHOR_NONE;
+		case RAlt(options):
+			var least = ANCHOR_START;
+			for (o in options) if (anchored(o) < least) least = anchored(o);
+			least;
+		case _: ANCHOR_NONE;
+	}
+
+	// (first's pairs are in no order: an alternative's after another's)
+	function starts(c:Int):Bool {
+		var i = 0;
+		while (i < first.length) {
+			if (c >= first[i] && c <= first[i + 1]) return true;
+			i += 2;
+		}
+		return false;
+	}
+
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	@:hxmc.unsafe function scanOne(s:String, k:Int, n:Int):Int {
+		var p = hxmc.rt.Str.unitsAddr(s);
+		var m0 = asciiM0, m1 = asciiM1, m2 = asciiM2, m3 = asciiM3;
+		while (k < n) {
+			var c = hxmc.unsafe.Mem.getU8(p, k);
+			if (c < 128) {
+				var mask = c < 64 ? (c < 32 ? m0 : m1) : (c < 96 ? m2 : m3);
+				if ((mask & (1 << (c & 31))) != 0) return k;
+			} else return -(k + 2);
+			k++;
+		}
+		return -1;
+	}
+	#end
+
+	// the first position from k on a match can start at, else -1
+	public function scan(s:String, k:Int):Int {
+		var n = s.length;
+		if (prefix != null) return k <= n ? s.indexOf(prefix, k) : -1;
+		if (anchor != ANCHOR_NONE) {
+			if (k == 0) return 0;
+			if (anchor == ANCHOR_START) return -1;
+			while (k <= n && !RegexMatcher.line(StringTools.fastCodeAt(s, k - 1))) k++;
+			return k <= n ? k : -1;
+		}
+		if (first == null) return k;
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		if (hxmc.rt.Str.isOne(s)) {
+			while (k < n) {
+				var r = scanOne(s, k, n);
+				if (r >= -1) return r;
+				var pos = -r - 2;
+				if (starts(StringTools.fastCodeAt(s, pos))) return pos;
+				k = pos + 1;
+			}
+			return -1;
+		}
+		#end
+		var asc = ascii;
+		while (k < n) {
+			var c = StringTools.fastCodeAt(s, k);
+			if (c < 128 ? asc[c] : starts(c)) return k;
+			k++;
+		}
+		return -1;
+	}
+
+	// Returns match end index (>= k) if matched at exactly k, else -1 (zero allocation!).
+	public function matchEndAt(s:String, k:Int):Int {
+		if (literalOnly) {
+			var plen = prefix.length;
+			if (k + plen > s.length) return -1;
+			var i = 0;
+			while (i < plen) {
+				if (StringTools.fastCodeAt(s, k + i) != StringTools.fastCodeAt(prefix, i)) return -1;
+				i++;
+			}
+			return k + plen;
+		}
+		if (fastSet != null) {
+			var n = s.length, j = k, fs = fastSet, asc = fs.ascii, rng = fs.ranges, lim = fastMax;
+			if (lim == 1) {
+				if (j >= n) return -1;
+				var c = StringTools.fastCodeAt(s, j);
+				return (c < 128 ? asc[c] : RegexCase.has(rng, c)) ? j + 1 : -1;
+			}
+			var endLim = lim < 0 ? n : (k + lim < n ? k + lim : n);
+			while (j < endLim) {
+				var c = StringTools.fastCodeAt(s, j);
+				if (!(c < 128 ? asc[c] : RegexCase.has(rng, c))) break;
+				j++;
+			}
+			return j - k >= fastMin ? j : -1;
+		}
+		return matcher.matchInPlace(s, k) ? matcher.capEnd() : -1;
+	}
+
+	public function attempt(s:String, k:Int):Null<Array<Int>> {
+		if (literalOnly || fastSet != null) {
+			var end = matchEndAt(s, k);
+			return end < 0 ? null : [k, end];
+		}
+		return matcher.match(s, k, groups);
+	}
+}
+
+// RegExp: patterns compiled once (RegexParser, RegexMatcher), matching as
+// its methods do it, and the built-ins.
+@:access(helder.js.Builtins)
+class Regex {
+	public static var RegExpProto:JsObject;
+	static var StringIteratorProto:JsObject;
+	static var RegExpCtor:JsFunction;
+	static var execFn:JsFunction;
+	static var replaceFn:JsFunction;
+	static var flagsOf:Accessor;
+	// (a RegExp's shape with lastIndex alone: slot 0)
+	static var plain:Shape = null;
+	// (a match's array's: index, input and groups, slots 0 to 2)
+	static var matched:Shape = null;
+
+	public static function isRegExp(v:Dynamic):Bool return Std.isOfType(v, JsRegExp);
+
+	// (IsRegExp: what its Symbol.match says, else whether it is one)
+	public static function regExpLike(v:Dynamic):Bool {
+		if (!isObject(v)) return false;
+		var m = getKey(v, Symbols.match, v);
+		return same(m, undef()) ? isRegExp(v) : Seed.truth(m);
+	}
+
+	// flags as bits
+	static inline var GLOBAL = 1;
+	public static inline var UNICODE = 2; // u or v
+	static inline var STICKY = 4;
+	static inline var INDICES = 8;
+
+	// (u or v among the flags: a match moves by characters)
+	public static function full(flags:String):Bool return flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0;
+
+	// A literal's pattern as the runtime would parse it: its syntax error, else
+	// null (helder's compiler, for a diagnostic at the literal's line)
+	public static function check(source:String, flags:String):Null<String> {
+		if (RegexParser.properties == null) RegexParser.properties = UnicodeProperties.lookup;
+		return try {
+			RegexParser.parse(source, flags);
+			null;
+		} catch (e:RegexSyntax) e.message;
+	}
+
+	// (patterns are parsed once per source and flags: by flags, then source)
+	static var cache:Map<String, Map<String, Compiled>> = [];
+
+	static function compiled(source:String, flags:String):Compiled {
+		var sources = cache.get(flags);
+		if (sources == null) {
+			for (k in 0...flags.length) {
+				var f = flags.charAt(k);
+				if ("dgimsuvy".indexOf(f) < 0 || flags.indexOf(f) != k || f == "v" && flags.indexOf("u") >= 0)
+					error("SyntaxError", "Invalid flags supplied to RegExp constructor '" + flags + "'");
+			}
+			cache.set(flags, sources = []);
+		}
+		var found = sources.get(source);
+		if (found != null) return found;
+		var bits = 0, text = "";
+		for (f in ["d", "g", "i", "m", "s", "u", "v", "y"]) if (flags.indexOf(f) >= 0) {
+			text += f;
+			bits |= switch f {
+				case "d": INDICES;
+				case "g": GLOBAL;
+				case "u" | "v": UNICODE;
+				case "y": STICKY;
+				case _: 0;
+			}
+		}
+		found = try new Compiled(source, text, bits) catch (e:RegexSyntax) error("SyntaxError", "Invalid regular expression: /" + source + "/" + flags + ": " + e.message);
+		sources.set(source, found);
+		return found;
+	}
+
+	public static function compile(source:String, flags:String):JsRegExp return initialize(allocate(RegExpProto), source, flags);
+
+	static function allocate(proto:JsObject):JsRegExp {
+		var r = new JsRegExp(proto);
+		if (plain == null) {
+			r.setOwn("lastIndex", 0.0, Attr.HIDDEN | Attr.LOCKED);
+			plain = r.shape;
+		}
+		else {
+			r.shape = plain;
+			r.s0 = 0.0;
+		}
+		return r;
+	}
+
+	static function initialize(r:JsRegExp, source:String, flags:String):JsRegExp {
+		r.compiled = compiled(source, flags);
+		r.source = source == "" ? "(?:)" : source;
+		r.flags = r.compiled.flags;
+		return r;
+	}
+
+	// RegExpBuiltinExec: the match object (array with index, input, groups), or null.
+	public static function exec(r:JsRegExp, s:String):Dynamic {
+		var caps = execCaps(r, s);
+		return caps == null ? null : result(r, s, caps);
+	}
+
+	// (RegExpBuiltinExec's captures, lastIndex read and written as it does)
+	public static function execCaps(r:JsRegExp, s:String):Null<Array<Int>> {
+		var c = r.compiled, bits = c.bits;
+		var moves = bits & (GLOBAL | STICKY) != 0, sticky = bits & STICKY != 0, unicode = bits & UNICODE != 0;
+		var lastIndex = toLength(getLastIndex(r));
+		if (!moves) lastIndex = 0;
+		var caps:Array<Int> = null;
+		if (lastIndex <= s.length) {
+			var k = Std.int(lastIndex);
+			// (unicode: an index inside a surrogate pair is the pair's, the code point holding it)
+			if (unicode && k > 0 && advance(s, k - 1, true) == k + 1) k--;
+			if (sticky) caps = c.attempt(s, k);
+			else while (k <= s.length && (k = c.scan(s, k)) >= 0) {
+				caps = c.attempt(s, k);
+				if (caps != null) break;
+				k = advance(s, k, unicode);
+			}
+		}
+		if (caps == null) {
+			if (moves) setLastIndex(r, 0);
+			return null;
+		}
+		if (moves) setLastIndex(r, caps[1]);
+		last = r;
+		lastText = s;
+		lastCaps = caps;
+		lastStart = caps[0];
+		lastEnd = caps[1];
+		return caps;
+	}
+
+	// Zero-allocation match for RegExp.prototype.test and single-pass literal replace.
+	// Populates lastStart/lastEnd (and lastCaps if groups > 0) and updates lastIndex.
+	static function execFast(r:JsRegExp, s:String):Bool {
+		var c = r.compiled, bits = c.bits;
+		var moves = bits & (GLOBAL | STICKY) != 0, sticky = bits & STICKY != 0, unicode = bits & UNICODE != 0;
+		var lastIndex = toLength(getLastIndex(r));
+		if (!moves) lastIndex = 0;
+		var ms = -1, me = -1;
+		if (lastIndex <= s.length) {
+			var k = Std.int(lastIndex);
+			if (unicode && k > 0 && advance(s, k - 1, true) == k + 1) k--;
+			if (sticky) {
+				me = c.matchEndAt(s, k);
+				if (me >= 0) ms = k;
+			} else if (c.literalOnly) {
+				ms = s.indexOf(c.prefix, k);
+				if (ms >= 0) me = ms + c.prefix.length;
+			} else {
+				while (k <= s.length && (k = c.scan(s, k)) >= 0) {
+					me = c.matchEndAt(s, k);
+					if (me >= 0) {
+						ms = k;
+						break;
+					}
+					k = advance(s, k, unicode);
+				}
+			}
+		}
+		if (ms < 0) {
+			if (moves) setLastIndex(r, 0);
+			return false;
+		}
+		if (moves) setLastIndex(r, me);
+		last = r;
+		lastText = s;
+		lastStart = ms;
+		lastEnd = me;
+		lastCaps = c.groups > 0 ? c.matcher.copyCaps(c.groups) : null;
+		return true;
+	}
+
+	// (the last match, as RegExp.$1 and the others read it)
+	static var last:JsRegExp = null;
+	static var lastText = "";
+	static var lastCaps:Null<Array<Int>> = null;
+	static var lastStart = 0;
+	static var lastEnd = 0;
+
+	// (lastIndex as a RegExp of lastIndex alone has it, its slot, else read and written as a property)
+	static inline function getLastIndex(r:JsRegExp):Dynamic return r.shape == plain ? r.s0 : get(r, "lastIndex");
+
+	static inline function setLastIndex(r:JsRegExp, v:Int):Void if (r.shape == plain) r.s0 = v; else put(r, "lastIndex", v);
+
+	// (r a RegExp of RegExp.prototype's, its own properties lastIndex alone,
+	// the prototype's exec and flags the built-in ones: its methods skip
+	// reading them, and its matches are read as captures where no one sees
+	// their arrays)
+	public static function pristine(r:Dynamic):Bool
+		return Std.isOfType(r, JsRegExp) && (r : JsRegExp).shape == plain && (r : JsRegExp).proto == RegExpProto && untouched();
+
+	static function untouched():Bool return same(RegExpProto.getOwn("exec"), execFn) && same(RegExpProto.getOwn("flags"), flagsOf);
+
+	// (its Symbol.replace the built-in one: String's replace goes straight to it)
+	public static function replaces():Bool return same(RegExpProto.getOwn(Symbols.replace), replaceFn);
+
+	static function captures(r:JsRegExp, s:String, caps:Array<Int>):Array<Dynamic>
+		return [for (g in 0...r.compiled.groups + 1) caps[2 * g] < 0 ? undef() : s.substring(caps[2 * g], caps[2 * g + 1])];
+
+	// (values by group, 0 the match: the named ones; of a name's several groups the one that matched)
+	static function groupsOf(c:Compiled, values:Array<Dynamic>):Dynamic {
+		if (!c.named) return undef();
+		var g = new JsObject(null);
+		if (c.groupShape != null) {
+			g.shape = c.groupShape;
+			var j = 0;
+			for (k in 0...c.names.length) if (c.names[k] != null) g.pushSlot(j++, values[k + 1]);
+			return g;
+		}
+		for (k in 0...c.names.length) if (c.names[k] != null && (!g.hasOwn(c.names[k]) || !same(values[k + 1], undef()))) g.setOwn(c.names[k], values[k + 1]);
+		return g;
+	}
+
+	static function result(r:JsRegExp, s:String, caps:Array<Int>):Dynamic {
+		var items = captures(r, s, caps);
+		var a = new JsArray(Builtins.ArrayProto, items);
+		a.length = items.length;
+		if (matched == null) matched = Shapes.array.with("index", 0, Shapes.KEYS, false).with("input", 0, Shapes.KEYS, false).with("groups", 0, Shapes.KEYS, false);
+		a.shape = matched;
+		a.s0 = caps[0];
+		a.s1 = s;
+		a.s2 = groupsOf(r.compiled, items);
+		if (r.compiled.bits & INDICES != 0) {
+			var pairs:Array<Dynamic> = [for (g in 0...items.length) caps[2 * g] < 0 ? undef() : array([caps[2 * g], caps[2 * g + 1]])];
+			var indices:JsArray = cast array(pairs);
+			indices.setOwn("groups", groupsOf(r.compiled, pairs));
+			a.setOwn("indices", indices);
+		}
+		return a;
+	}
+
+	static function toLength(v:Dynamic):Float {
+		var n = toIntegerOrInfinity(v);
+		return n < 0 ? 0 : Math.min(n, 9007199254740991.0);
+	}
+
+	// AdvanceStringIndex
+	static function advance(s:String, k:Int, unicode:Bool):Int {
+		if (unicode && k + 1 < s.length) {
+			var c = StringTools.fastCodeAt(s, k);
+			if (c >= 0xd800 && c <= 0xdbff) {
+				var d = StringTools.fastCodeAt(s, k + 1);
+				if (d >= 0xdc00 && d <= 0xdfff) return k + 2;
+			}
+		}
+		return k + 1;
+	}
+
+	// (after an empty match: lastIndex one on, so the next one is another)
+	static function step(r:Dynamic, s:String, unicode:Bool):Void {
+		var k = toLength(get(r, "lastIndex"));
+		put(r, "lastIndex", k < s.length ? advance(s, Std.int(k), unicode) : k + 1);
+	}
+
+	// RegExpExec: by its exec method, which may be its own
+	static function regExpExec(r:Dynamic, s:String):Dynamic {
+		if (pristine(r)) return exec(r, s);
+		var f = get(r, "exec");
+		if (same(f, execFn) && isRegExp(r)) return exec(r, s);
+		if (!isCallable(f)) return exec(thisRegExp(r, "exec"), s);
+		var v = call(f, r, [s]);
+		return v == null || isObject(v) ? v : error("TypeError", "exec result must be an object or null");
+	}
+
+	static function thisRegExp(t:Dynamic, name:String):JsRegExp {
+		if (!isRegExp(t)) error("TypeError", "RegExp.prototype." + name + " requires that 'this' be a RegExp object");
+		return t;
+	}
+
+	static function thisObject(t:Dynamic, name:String):Dynamic
+		return isObject(t) ? t : error("TypeError", "RegExp.prototype." + name + " called on non-object");
+
+	public static function create(source:String, flags:String):Dynamic return compile(source, flags);
+
+	public static function setup():Void {
+		var p = RegExpProto = new JsObject(Builtins.ObjectProto);
+		RegExpCtor = Builtins.constructor("RegExp", 2, p, (_, a, nt) -> {
+			var pattern:Dynamic = arg(a, 0), flags:Dynamic = arg(a, 1), like = regExpLike(pattern);
+			if (nt == undef()) {
+				if (like && flags == undef() && same(get(pattern, "constructor"), RegExpCtor)) return pattern;
+				nt = RegExpCtor;
+			}
+			if (isRegExp(pattern)) {
+				if (flags == undef()) flags = (pattern : JsRegExp).flags;
+				pattern = (pattern : JsRegExp).source;
+			} else if (like) {
+				var source = get(pattern, "source");
+				if (flags == undef()) flags = get(pattern, "flags");
+				pattern = source;
+			}
+			return from(allocate(protoFrom(nt, p)), pattern, flags);
+		});
+		function method(name:String, arity:Int, fn:(Dynamic, Array<Dynamic>) -> Dynamic) Builtins.method(p, name, arity, (t, a, _) -> fn(t, a));
+		method("exec", 1, (t, a) -> exec(thisRegExp(t, "exec"), Seed.text(arg(a, 0))));
+		execFn = p.getOwn("exec");
+		var flags = [["hasIndices", "d"], ["global", "g"], ["ignoreCase", "i"], ["multiline", "m"], ["dotAll", "s"], ["unicode", "u"], ["unicodeSets", "v"], ["sticky", "y"]];
+		Builtins.getter(p, "source", t -> same(t, p) ? "(?:)" : escapeSource(thisRegExp(t, "source").source));
+		for (f in flags) Builtins.getter(p, f[0], t -> same(t, p) ? undef() : (thisRegExp(t, f[0]).flags.indexOf(f[1]) >= 0 : Dynamic));
+		Builtins.getter(p, "flags", t -> [for (f in flags) if (Seed.truth(get(thisObject(t, "flags"), f[0]))) f[1]].join(""));
+		flagsOf = p.getOwn("flags");
+		method("test", 1, (t, a) -> {
+			thisObject(t, "test");
+			var s = Seed.text(arg(a, 0));
+			return pristine(t) ? execFast(t, s) : regExpExec(t, s) != null;
+		});
+		method("toString", 0, (t, _) -> "/" + Seed.text(get(thisObject(t, "toString"), "source")) + "/" + Seed.text(get(t, "flags")));
+		method("compile", 2, (t, a) -> {
+			var r = thisRegExp(t, "compile"), pattern = arg(a, 0), flags = arg(a, 1);
+			if (r.proto != p) error("TypeError", "RegExp.prototype.compile called on a subclass's instance");
+			if (!isRegExp(pattern)) return from(r, pattern, flags);
+			if (flags != undef()) error("TypeError", "Invalid flags");
+			return from(r, (pattern : JsRegExp).source, (pattern : JsRegExp).flags);
+		});
+		method(Symbols.match, 1, (t, a) -> {
+			thisObject(t, "@@match");
+			var s = Seed.text(arg(a, 0));
+			if (pristine(t)) return matches(t, s);
+			var flags = Seed.text(get(t, "flags"));
+			if (flags.indexOf("g") < 0) return regExpExec(t, s);
+			put(t, "lastIndex", 0);
+			var out:Array<Dynamic> = [];
+			while (true) {
+				var m = regExpExec(t, s);
+				if (m == null) break;
+				var text = Seed.text(get(m, 0));
+				out.push(text);
+				if (text == "") step(t, s, full(flags));
+			}
+			return out.length == 0 ? null : array(out);
+		});
+		method(Symbols.matchAll, 1, (t, a) -> {
+			thisObject(t, "@@matchAll");
+			var s = Seed.text(arg(a, 0)), ctor = species(t, RegExpCtor), flags = Seed.text(get(t, "flags"));
+			var r = construct(ctor, [t, flags], ctor);
+			put(r, "lastIndex", toLength(get(t, "lastIndex")));
+			return new JsMatches(StringIteratorProto, r, s, flags);
+		});
+		StringIteratorProto = new JsObject(Builtins.IteratorProto);
+		Builtins.fixed(StringIteratorProto, "next", 0, (t, _, _, _) -> {
+			if (!Std.isOfType(t, JsMatches)) error("TypeError", "next method called on incompatible receiver");
+			var it:JsMatches = t, m = it.done ? null : regExpExec(it.regexp, it.text);
+			if (m == null) {
+				it.done = true;
+				return iterResult(undef(), true);
+			}
+			if (!it.global) it.done = true;
+			else if (Seed.text(get(m, 0)) == "") step(it.regexp, it.text, it.unicode);
+			return iterResult(m, false);
+		});
+		StringIteratorProto.setOwn(Symbols.toStringTag, "RegExp String Iterator", Attr.HIDDEN | Attr.READONLY);
+		method(Symbols.search, 1, (t, a) -> {
+			thisObject(t, "@@search");
+			var s = Seed.text(arg(a, 0)), previous = get(t, "lastIndex");
+			if (!sameValue(previous, 0)) put(t, "lastIndex", 0);
+			var m = regExpExec(t, s);
+			if (!sameValue(get(t, "lastIndex"), previous)) put(t, "lastIndex", previous);
+			return m == null ? (-1 : Dynamic) : get(m, "index");
+		});
+		method(Symbols.split, 2, (t, a) -> {
+			thisObject(t, "@@split");
+			return split(t, Seed.text(arg(a, 0)), arg(a, 1));
+		});
+		method(Symbols.replace, 2, (t, a) -> {
+			thisObject(t, "@@replace");
+			return replace(t, Seed.text(arg(a, 0)), arg(a, 1));
+		});
+		replaceFn = p.getOwn(Symbols.replace);
+		Named.only(["$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8", "$9", "input", "$_", "lastMatch", "$&", "lastParen", "$+", "leftContext", "$`", "rightContext", "$'"], legacy());
+	}
+
+	// RegExpInitialize
+	static function from(r:JsRegExp, pattern:Dynamic, flags:Dynamic):JsRegExp {
+		var source = pattern == undef() ? "" : Seed.text(pattern);
+		initialize(r, source, flags == undef() ? "" : Seed.text(flags));
+		put(r, "lastIndex", 0);
+		return r;
+	}
+
+	// RegExp.$1 and the others of the last match (Annex B's, the legacy features proposal)
+	static function legacy():Void {
+		function add(names:Array<String>, read:Void->String, ?write:Dynamic->Void) for (name in names) {
+			function own(t:Dynamic):Void if (!same(t, RegExpCtor)) error("TypeError", "RegExp." + name + " called on another receiver");
+			RegExpCtor.setOwn(name, new Accessor(Builtins.native("get " + name, 0, (t, _, _) -> {
+				own(t);
+				if (last != null && last.proto != RegExpProto) error("TypeError", "RegExp." + name + " after a subclass's match");
+				return read();
+			}), write == null ? null : Builtins.native("set " + name, 1, (t, a, _) -> {
+				own(t);
+				write(arg(a, 0));
+				return undef();
+			})), Attr.HIDDEN);
+		}
+		function group(g:Int):String {
+			if (g == 0) return lastCaps == null ? lastText.substring(lastStart, lastEnd) : lastCaps[0] < 0 ? "" : lastText.substring(lastCaps[0], lastCaps[1]);
+			if (lastCaps == null) return "";
+			var from = 2 * g < lastCaps.length ? lastCaps[2 * g] : -1;
+			return from < 0 ? "" : lastText.substring(from, lastCaps[2 * g + 1]);
+		}
+		for (g in 1...10) add(["$" + g], () -> group(g));
+		add(["input", "$_"], () -> lastText, v -> lastText = Seed.text(v));
+		add(["lastMatch", "$&"], () -> group(0));
+		add(["lastParen", "$+"], () -> lastCaps != null && lastCaps.length > 2 ? group((lastCaps.length >> 1) - 1) : "");
+		add(["leftContext", "$`"], () -> lastText.substr(0, lastCaps == null ? lastStart : lastCaps[0]));
+		add(["rightContext", "$'"], () -> lastText.substr(lastCaps == null ? lastEnd : lastCaps[1]));
+	}
+
+	static function split(t:Dynamic, s:String, limited:Dynamic):Dynamic {
+		var out:Array<Dynamic> = [], p = 0, q = 0;
+		if (pristine(t) && same(get(t, "constructor"), RegExpCtor)) {
+			var c = (t : JsRegExp).compiled, unicode = c.bits & UNICODE != 0, limit = limited == undef() ? 4294967295.0 : toUint32(limited);
+			if (limit == 0) return array(out);
+			if (s.length == 0) return array(c.attempt(s, 0) != null ? [] : [s]);
+			while ((q = c.scan(s, q)) >= 0 && q < s.length) {
+				var caps = c.attempt(s, q);
+				if (caps == null || caps[1] == p) {
+					q = advance(s, q, unicode);
+					continue;
+				}
+				out.push(s.substring(p, q));
+				for (g in 1...c.groups + 1) if (out.length < limit) out.push(caps[2 * g] < 0 ? undef() : s.substring(caps[2 * g], caps[2 * g + 1]));
+				if (out.length >= limit) return array(out);
+				p = q = caps[1];
+			}
+			out.push(s.substr(p));
+			return array(out);
+		}
+		var ctor = species(t, RegExpCtor), flags = Seed.text(get(t, "flags")), unicode = full(flags);
+		var r = construct(ctor, [t, flags.indexOf("y") >= 0 ? flags : flags + "y"], ctor);
+		var limit = limited == undef() ? 4294967295.0 : toUint32(limited);
+		if (limit == 0) return array(out);
+		if (s.length == 0) return array(regExpExec(r, s) != null ? [] : [s]);
+		while (q < s.length) {
+			put(r, "lastIndex", q);
+			var m = regExpExec(r, s), e = m == null ? p : Std.int(Math.min(toLength(get(r, "lastIndex")), s.length));
+			if (m == null || e == p) {
+				q = advance(s, q, unicode);
+				continue;
+			}
+			out.push(s.substring(p, q));
+			if (out.length >= limit) return array(out);
+			p = q = e;
+			for (g in 1...Std.int(Arrays.lengthOf(m))) {
+				out.push(get(m, g));
+				if (out.length >= limit) return array(out);
+			}
+		}
+		out.push(s.substr(p));
+		return array(out);
+	}
+
+	public static function replace(t:Dynamic, s:String, replaceValue:Dynamic):String {
+		var functional = isCallable(replaceValue);
+		var template = functional ? "" : Seed.text(replaceValue);
+		if (pristine(t)) return replaceAll(t, s, functional ? replaceValue : null, template);
+		var flags = Seed.text(get(t, "flags"));
+		var global = flags.indexOf("g") >= 0;
+		if (global) put(t, "lastIndex", 0);
+		var results:Array<Dynamic> = [];
+		while (true) {
+			var m = regExpExec(t, s);
+			if (m == null) break;
+			results.push(m);
+			if (!global) break;
+			if (Seed.text(get(m, 0)) == "") step(t, s, full(flags));
+		}
+		var out = new StringBuf();
+		var next = 0;
+		for (m in results) {
+			var n = Std.int(Arrays.lengthOf(m)), matched = Seed.text(get(m, 0));
+			var position = Std.int(Math.max(Math.min(toIntegerOrInfinity(get(m, "index")), s.length), 0));
+			var captures:Array<Dynamic> = [for (k in 1...n) {
+				var c = get(m, k);
+				c == undef() ? c : Seed.text(c);
+			}];
+			var groups = get(m, "groups");
+			var replacement = functional ? Seed.text(call(replaceValue, undef(), ([matched] : Array<Dynamic>).concat(captures).concat([position, s]).concat(groups == undef() ? [] : [groups]))) : expand(template, matched, s, position, captures, groups == undef() ? null : toObject(groups));
+			if (position >= next) {
+				out.add(s.substring(next, position));
+				out.add(replacement);
+				next = position + matched.length;
+			}
+		}
+		if (next < s.length) out.add(s.substr(next));
+		return out.toString();
+	}
+
+	// (@@match of a pristine RegExp: its matches' captures, no arrays for them)
+	static function matches(r:JsRegExp, s:String):Dynamic {
+		var bits = r.compiled.bits;
+		if (bits & GLOBAL == 0) return exec(r, s);
+		setLastIndex(r, 0);
+		var out:Array<Dynamic> = [];
+		while (true) {
+			var caps = execCaps(r, s);
+			if (caps == null) break;
+			out.push(s.substring(caps[0], caps[1]));
+			if (caps[0] == caps[1]) setLastIndex(r, advance(s, caps[1], bits & UNICODE != 0));
+		}
+		return out.length == 0 ? null : array(out);
+	}
+
+	// (@@replace of a pristine RegExp, by a function or a template: every
+	// match found first, as the method does, then each replaced)
+	static function replaceAll(r:JsRegExp, s:String, fn:Dynamic, template:String):String {
+		var bits = r.compiled.bits, global = bits & GLOBAL != 0;
+		if (global) setLastIndex(r, 0);
+		var literal = fn == null && template.indexOf("$") < 0;
+		if (literal) {
+			if (!execFast(r, s)) return s;
+			var out = new StringBuf();
+			var next = 0, unicode = bits & UNICODE != 0;
+			while (true) {
+				var position = lastStart, end = lastEnd;
+				if (position >= next) {
+					out.addSub(s, next, position - next);
+					out.add(template);
+					next = end;
+				}
+				if (!global) break;
+				if (position == end) setLastIndex(r, advance(s, end, unicode));
+				if (!execFast(r, s)) break;
+			}
+			out.addSub(s, next);
+			return out.toString();
+		}
+		var first = execCaps(r, s);
+		if (first == null) return s;
+		var found:Array<Array<Int>> = [first];
+		if (global) {
+			if (first[0] == first[1]) setLastIndex(r, advance(s, first[1], bits & UNICODE != 0));
+			while (true) {
+				var caps = execCaps(r, s);
+				if (caps == null) break;
+				found.push(caps);
+				if (caps[0] == caps[1]) setLastIndex(r, advance(s, caps[1], bits & UNICODE != 0));
+			}
+		}
+		var out = new StringBuf();
+		var next = 0;
+		for (caps in found) {
+			var position = caps[0];
+			var items = captures(r, s, caps);
+			var groups = groupsOf(r.compiled, items);
+			var matched:String = items.shift();
+			var replacement = if (fn == null) expand(template, matched, s, position, items, Lib.same(groups, undef()) ? null : groups);
+			else {
+				items.unshift(matched);
+				items.push(position);
+				items.push(s);
+				if (!Lib.same(groups, undef())) items.push(groups);
+				Seed.text(call(fn, undef(), items));
+			}
+			if (position >= next) {
+				out.addSub(s, next, position - next);
+				out.add(replacement);
+				next = caps[1];
+			}
+		}
+		out.addSub(s, next);
+		return out.toString();
+	}
+
+	static function escapeSource(source:String):String {
+		var out = new StringBuf();
+		var inClass = false;
+		var k = 0;
+		while (k < source.length) {
+			var c = source.charAt(k);
+			if (c == "\\") {
+				out.add(c);
+				if (k + 1 < source.length) out.add(source.charAt(k + 1));
+				k += 2;
+				continue;
+			}
+			if (c == "[") inClass = true; else if (c == "]") inClass = false;
+			if (c == "/" && !inClass) out.add("\\/"); else if (c == "\n") out.add("\\n"); else if (c == "\r") out.add("\\r"); else if (c == "\u2028") out.add("\\u2028"); else if (c == "\u2029") out.add("\\u2029"); else out.add(c);
+			k++;
+		}
+		return out.toString();
+	}
+
+	// GetSubstitution: $$, $&, $`, $', $n, $nn and $<name> in a replacement string.
+	public static function expand(replacement:String, matched:String, str:String, position:Int, captures:Array<Dynamic>, named:Dynamic):String {
+		if (replacement.indexOf("$") < 0) return replacement;
+		var out = new StringBuf();
+		var i = 0;
+		var m = captures.length;
+		while (i < replacement.length) {
+			var c = replacement.charAt(i);
+			if (c != "$" || i + 1 >= replacement.length) {
+				out.add(c);
+				i++;
+				continue;
+			}
+			var next = replacement.charAt(i + 1);
+			switch (next) {
+				case "$":
+					out.add("$");
+					i += 2;
+				case "&":
+					out.add(matched);
+					i += 2;
+				case "`":
+					out.add(str.substr(0, position));
+					i += 2;
+				case "'":
+					out.add(str.substr(Std.int(Math.min(position + matched.length, str.length))));
+					i += 2;
+				case "<":
+					if (named == null || named == undef()) {
+						out.add("$<");
+						i += 2;
+						continue;
+					}
+					var close = replacement.indexOf(">", i + 2);
+					if (close < 0) {
+						out.add("$<");
+						i += 2;
+						continue;
+					}
+					var v = get(named, replacement.substring(i + 2, close));
+					if (v != undef()) out.add(Seed.text(v));
+					i = close + 1;
+				case _:
+					var d1 = next.charCodeAt(0) - 48;
+					if (d1 < 0 || d1 > 9) {
+						out.add("$");
+						i++;
+						continue;
+					}
+					var d2 = i + 2 < replacement.length ? replacement.charCodeAt(i + 2) - 48 : -1;
+					if (d2 >= 0 && d2 <= 9 && d1 * 10 + d2 >= 1 && d1 * 10 + d2 <= m) {
+						var v = captures[d1 * 10 + d2 - 1];
+						if (v != undef()) out.add(Seed.text(v));
+						i += 3;
+						continue;
+					}
+					if (d1 >= 1 && d1 <= m) {
+						var v = captures[d1 - 1];
+						if (v != undef()) out.add(Seed.text(v));
+						i += 2;
+						continue;
+					}
+					out.add("$");
+					i++;
+			}
+		}
+		return out.toString();
+	}
+}

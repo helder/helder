@@ -1,4 +1,4 @@
-// "helder/canvas" in Chromium (chrome.mjs bundles scenes.ts with it): the
+// "helder/core" in Chromium (chrome.mjs bundles scenes.ts with it): the
 // browser's own canvas behind skia-canvas's shapes. Images and fonts are
 // loaded by the page before the scenes run (loadImage gives them at once,
 // as helder's does).

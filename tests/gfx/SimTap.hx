@@ -1,4 +1,4 @@
-import helder.os.apple.objc.CGPoint;
+import helder.platform.apple.objc.CGPoint;
 import hxmc.unsafe.*;
 
 // A tap on the iOS simulator's screen for ios.sh (macOS, a GUI session):

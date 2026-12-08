@@ -16,7 +16,7 @@ if (!fs.existsSync(page)) {
 const r = spawnSync(exe, [page, RUNS], {encoding: 'utf8'});
 if (r.status !== 0) throw Error(r.stderr || r.stdout);
 const o = JSON.parse(r.stdout.trim().split('\n').pop());
-const table = `# helder.ui.flow's inline layout, the HTML Standard's paragraphs
+const table = `# helder.engine.ui.flow's inline layout, the HTML Standard's paragraphs
 
 ${o.paragraphs} paragraphs, ${o.mb} MB of text (UTF-16 units), Inter 16px; ms per MB, the least of ${RUNS} runs
 

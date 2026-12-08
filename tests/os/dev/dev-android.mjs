@@ -8,7 +8,7 @@
 // - two edits: each build's library fetched by the running build into the
 //   app's files and loaded into the same process (the same pid, as adb
 //   sees it), the count kept, the new code running; no crash;
-// - an asset (note.txt, helder.asset: not in the dev APK, the app asks
+// - an asset (note.txt, helder.app.asset: not in the dev APK, the app asks
 //   helder dev for it, "asset note.txt"): its text printed; the file
 //   changed: sent to the app (Assets.changed), loaded again, the new text
 //   printed by the same process, nothing built;
@@ -40,11 +40,12 @@ fs.mkdirSync(path.join(work, 'app'), { recursive: true });
 const counter = path.join(work, 'app', 'Counter.hx');
 // (a drawn program without fonts: ui's need a font file on Android; the
 // cube of helder.gfx's examples, the count in keep)
-const v1 = `import helder.asset.Asset;
-import helder.dev.Hot;
-import helder.dev.Keep;
+const v1 = `import helder.app.asset.Asset;
+import helder.core.dev.Hot;
+import helder.core.dev.Keep;
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
 
 class Counter {
 	static var BUILD = Std.int((Sys.time() * 1000) % 1000000000);
@@ -80,7 +81,7 @@ const writeNote = (s) => {
 };
 writeNote('first note\n');
 // (the cube's classes beside it: helder dev's entry is the file, its class path the directory)
-for (const f of ['Cube.hx', 'CubeShader.hx']) fs.copyFileSync(path.join(repo, 'examples/cube', f), path.join(work, 'app', f));
+for (const f of ['Cube.hx', 'CubeShader.hx']) fs.copyFileSync(path.join(repo, 'tests/gfx/scenes', f), path.join(work, 'app', f));
 // (written beside and renamed over: the watcher never reads a half-written file)
 const edit = (f) => { fs.writeFileSync(counter + '.tmp', f(fs.readFileSync(counter, 'utf8'))); fs.renameSync(counter + '.tmp', counter); };
 
@@ -121,7 +122,7 @@ const line = (re, ms = 300000, past = false) => {
 	return pr;
 };
 // logcat's hxmc lines (what the program prints), and a crash
-const logcat = () => adb('logcat', '-d', '-s', 'hxmc:*', 'helder.os:*', 'AndroidRuntime:E', 'DEBUG:*', 'libc:*').stdout ?? '';
+const logcat = () => adb('logcat', '-d', '-s', 'hxmc:*', 'helder.app.os:*', 'AndroidRuntime:E', 'DEBUG:*', 'libc:*').stdout ?? '';
 const crashed = () => /Fatal signal|FATAL EXCEPTION|dlopen failed|CANNOT LINK/.test(adb('logcat', '-d').stdout ?? '');
 async function printed(re, what, ms = 120000) {
 	const end = Date.now() + ms;

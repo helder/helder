@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import {spawnSync} from 'node:child_process'
@@ -8,7 +9,6 @@ import {Server} from './Server.mjs'
 import {Runner} from './Runner.mjs'
 import {Shrinker} from './Shrinker.mjs'
 import {emit} from './Program.mjs'
-import {wait} from '../../../src/helder/cli/slots.mjs'
 
 // A differential fuzzer of helder's TypeScript (tests/typescript/fuzz,
 // README.md there): random well-typed programs run by node and by helder's
@@ -44,37 +44,55 @@ const write = flag('--write')
 const known = flag('--known')
 const root = process.cwd()
 
-const built = spawnSync(process.execPath, ['src/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
+const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
 if (built.status !== 0) process.exit(1)
 const compiler = built.stdout.trim()
 const store = path.resolve(option('--store', path.join(out, 'properties')))
 fs.mkdirSync(store, {recursive: true})
 
 const t0 = Date.now()
+const GRACE = 120
 const stats = {programs: 0, cases: 0, wasm: 0, typing: 0, findings: [], replayed: 0}
-// (each server under a slot of the machine's job limit while it runs)
 const workers = await Promise.all(Array.from({length: jobs}, async (_, k) => {
-  const release = await wait()
   const server = await Server.start(compiler, root)
   const runner = new Runner(server, path.join(out, `w${k}`), {lies})
-  return {server, runner, release}
+  return {server, runner}
 }))
 let next = only != null ? Number(only) : 0
 const last = only != null ? Number(only) + 1 : programs
 const done = () => next >= last || (seconds && Date.now() - t0 > seconds * 1000)
 
 console.log(`typescript fuzz: seed ${seed}${lies ? ', lies' : ''}, ${perProgram} cases a program, ${jobs} servers${seconds ? `, ${seconds} s` : `, ${last - next} programs`} (HELDER_PROPERTY_SEED=${seed} replays it)`)
-await replay(workers[0])
+// (the machine's memory as it runs: a runner stopped mid-run says nothing else)
+const sampler = setInterval(() => console.log(`typescript fuzz: ${Math.round((Date.now() - t0) / 1000)} s: ${memory()}`), 15000)
+sampler.unref()
+// (a timed run ends at its time and a grace, whatever is in flight: its
+// time was looked at between programs alone, and a cold server's first
+// build on a CI runner ran past the job's 30 minutes. It ends here: a
+// request to a server stopped may never settle)
+const stopAt = seconds ? setTimeout(() => {
+  console.log(`typescript fuzz: ${seconds + GRACE} s: stopped, what was in flight left`)
+  end(null)
+}, (seconds + GRACE) * 1000) : null
+let error = null
 try {
+  await replay(workers[0])
   await Promise.all(workers.map(w => work(w)))
-} finally {
+} catch (e) {
+  error = e
+}
+end(error)
+
+function end(error) {
+  if (stopAt) clearTimeout(stopAt)
+  clearInterval(sampler)
   for (const w of workers) {
     w.server.stop()
-    w.release?.()
   }
+  if (error) console.error(error)
+  report()
+  process.exit(error || stats.findings.length ? 1 : 0)
 }
-report()
-process.exit(stats.findings.length ? 1 : 0)
 
 async function work({runner}) {
   while (!done()) {
@@ -166,6 +184,18 @@ function keep(result, why) {
 
 function clean(result) {
   for (const f of [result.file, result.exe, result.exe + '.wasm']) fs.rmSync(f, {force: true})
+}
+
+// (free memory, and each server's resident size where /proc says it)
+function memory() {
+  const rss = workers.map(w => {
+    try {
+      return Math.round(Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${w.server.pid}/status`, 'utf8'))[1]) / 1024)
+    } catch {
+      return '?'
+    }
+  })
+  return `${Math.round(os.freemem() / 2 ** 20)} MB free, servers ${rss.join(', ')} MB`
 }
 
 function firstLine(text) {

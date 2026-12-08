@@ -1,15 +1,15 @@
 import haxe.DynamicAccess;
 import haxe.Json;
-import helder.ui.box.DocumentView;
-import helder.ui.box.Geometry;
-import helder.ui.box.GeometryDiff;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.Geometry;
+import helder.engine.ui.box.GeometryDiff;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// The reftests' pages laid out by helder.ui.box against Chromium's
-// layout of them, box by box (helder.ui.box.GeometryDiff): each test
+// The reftests' pages laid out by helder.engine.ui.box against Chromium's
+// layout of them, box by box (helder.engine.ui.box.GeometryDiff): each test
 // CssReftestCheck draws on a screen, at 800 by 600, against its snapshot
 // by geometry.mjs (GEOMETRY, its directory; else bin/css/geometry/current).
 // Not a gate: it says where a test's layout first differs, its likely
@@ -88,7 +88,7 @@ class CssGeometryCheck {
 		}
 		var matched = counts.pass[0] + counts.pending[0] + counts.other[0], ran = matched + counts.pass[1] + counts.pending[1] + counts.other[1];
 		var head = [
-			'# helder.ui.box against Chromium, box by box',
+			'# helder.engine.ui.box against Chromium, box by box',
 			'',
 			'$matched of $ran tests match within $tolerance px; ${counts.none} without a snapshot, ${counts.error} failed to lay out (${Math.round(seconds * 10) / 10} s, ${ran > 0 ? Math.round(seconds * 1000 / ran * 10) / 10 : 0} ms a test).',
 			'',

@@ -5,8 +5,8 @@ import helder.pdf.Document;
 import helder.pdf.Pdf;
 import helder.pdf.PdfLimits;
 import helder.pdf.PdfSource;
-import helder.test.Gen;
-import helder.test.Test;
+import helder.tools.test.Gen;
+import helder.tools.test.Test;
 
 // helder.pdf read lazily (Pdf.openSource), natively and on wasm32-wasi in
 // the test lane: the corpus (tests/pdf/corpus) the same whole and lazily

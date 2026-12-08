@@ -1,0 +1,13 @@
+start start text t 5 20 true 1 true
+typed start 5 5
+tXed 1 2 none
+on false null yes
+true click c true, input c true, change c true
+B 1 3 C 1 select-one 3 a
+d 4 1 3
+area area 4 2 20 textarea
+6 6 t get about:blank
+submitter none
+submitter go
+start false B area submit f true, click go true, submit f true, reset f true
+function function true true

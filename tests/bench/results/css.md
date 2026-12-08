@@ -1,4 +1,4 @@
-# helder.css: tokenizing and parsing speed
+# helder.engine.css: tokenizing and parsing speed
 
 `bun run test bench css` (tests/bench/CssBench.hx, tests/bench/css.mjs),
 2026-11-26, a MacBook (darwin-arm64) shared with other builds at the
@@ -19,7 +19,7 @@ others went is below the table.
 Across the five runs each side moved by up to a factor of two with the
 load:
 
-- In four of them, helder.css's native sheet was ahead of lightningcss's
+- In four of them, helder.engine.css's native sheet was ahead of lightningcss's
   parse + print on every sheet.
 - In one, lightningcss ran faster than in the others (63 MB/s on
   bootstrap, 54 on tailwind). It came out ahead of the native sheet on
@@ -29,8 +29,8 @@ load:
 
 What each side does:
 
-- **helder.css tokens**: Syntax 3's tokenizer alone (`Css.tokens`).
-- **helder.css sheet**: tokenized and parsed into rules, declarations
+- **helder.engine.css tokens**: Syntax 3's tokenizer alone (`Css.tokens`).
+- **helder.engine.css sheet**: tokenized and parsed into rules, declarations
   and component values (`Css.sheet`). No property grammar is applied:
   a declaration's value stays component values.
 - **lightningcss parse + print**: its JavaScript API has no parse-only
@@ -41,7 +41,7 @@ What each side does:
   has not.
 
 So the comparison is not like for like. lightningcss does more per byte
-(typed values, then printing); helder.css's sheet is the syntax layer
+(typed values, then printing); helder.engine.css's sheet is the syntax layer
 the values layer will build on.
 
 ## Where the time goes, and why no kernel or SIMD scan

@@ -1,8 +1,8 @@
-import helder.image.ImageError;
-import helder.image.ImageLimits;
-import helder.os.SystemImages;
+import helder.web.image.ImageError;
+import helder.web.image.ImageLimits;
+import helder.app.os.SystemImages;
 
-// helder.os's system decoders (the system-images lane: Windows' WIC,
+// helder.app.os's system decoders (the system-images lane: Windows' WIC,
 // macOS's ImageIO; under Wine too): a TIFF of a known gradient, plain and
 // LZW (its size, its pixels within a level, its straight alpha), one with
 // EXIF's orientation 6 (shown upright, turned), HEIC where

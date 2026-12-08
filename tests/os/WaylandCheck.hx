@@ -1,9 +1,9 @@
-import helder.os.*;
-import helder.os.linux.wayland.WaylandWindow;
-import helder.ui.UiWindow;
+import helder.app.os.*;
+import helder.platform.linux.wayland.WaylandWindow;
+import helder.app.ui.UiWindow;
 import hxmc.unsafe.*;
 
-// helder.os on Wayland (`bun run test wayland`: under a headless weston,
+// helder.app.os on Wayland (`bun run test wayland`: under a headless weston,
 // tests/os/wayland.sh): the back end chosen by WAYLAND_DISPLAY, a window
 // configured by the compositor, GL's frames through EGL on its wl_surface
 // read back (its background's colour), the buffer at the compositor's
@@ -23,8 +23,11 @@ class WaylandCheck {
 	static function main() {
 		var scale = Sys.args().length > 0 ? Std.parseInt(Sys.args()[0]) : 1;
 		check("Wayland chosen (WAYLAND_DISPLAY=" + Sys.getEnv("WAYLAND_DISPLAY") + ")", WaylandWindow.active());
+		// (the frame's colour the document's: its root's background, the canvas's; the window's own background is
+		// only what is behind the page, which paints its canvas over it, white by default)
+		helder.engine.ui.HtmlOpen.use();
 		var w = new UiWindow({title: "WaylandCheck", width: 320, height: 200});
-		w.background = helder.gfx.Color.rgb(0x2050A0);
+		w.page.document.documentElement.setAttribute("style", "background: #2050A0");
 		var native:WaylandWindow = @:privateAccess w.window.native;
 		check("the surface: a wl_egl_window on the wl_display", w.window.surface.kind == Wayland && !w.window.surface.handle.isNull());
 		check("configured by the compositor", @:privateAccess native.configured);
@@ -49,15 +52,15 @@ class WaylandCheck {
 				Clipboard.read(w.window, t -> read = t);
 				check("the clipboard: its own text", read == "wayland ✓", read);
 				// (text-input-v3 where the compositor has it: enabled, its state sent, no protocol error)
-				var ti:Null<helder.os.linux.wayland.WaylandTextInput> = @:privateAccess WaylandWindow.textInput;
+				var ti:Null<helder.platform.linux.wayland.WaylandTextInput> = @:privateAccess WaylandWindow.textInput;
 				if (ti == null) Sys.println("WaylandCheck: no zwp_text_input_manager_v3 here: text-input-v3 not checked under this compositor (WaylandTextInput.test.hx is)");
 				else {
 					w.window.startTextInput(20, 30, 1, 16);
 					w.window.textContext("héllo", 2, 2);
 					w.window.stopTextInput();
 					var d = @:privateAccess WaylandWindow.display;
-					helder.os.linux.wayland.WaylandClient.wl_display_roundtrip(d);
-					check("text-input-v3: enabled, its state, disabled: no protocol error", helder.os.linux.wayland.WaylandClient.wl_display_get_error(d) == 0);
+					helder.platform.linux.wayland.WaylandClient.wl_display_roundtrip(d);
+					check("text-input-v3: enabled, its state, disabled: no protocol error", helder.platform.linux.wayland.WaylandClient.wl_display_get_error(d) == 0);
 				}
 				w.window.fullscreen = true;
 				phase = 2;
@@ -75,9 +78,9 @@ class WaylandCheck {
 				check("in time", false, "phase " + phase);
 				w.close();
 			}
-			w.ui.requestFrame();
+			w.page.requestFrame();
 		};
-		UiWindow.run();
+		UiWindow.loop();
 		Sys.println('WaylandCheck: ${failed == 0 ? "ok" : failed + " failed"}');
 		Sys.exit(failed == 0 ? 0 : 1);
 	}

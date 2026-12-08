@@ -1,4 +1,4 @@
-// helder.dom's parse against the fastest parsers at hand (bench html), each
+// helder.engine.dom's parse against the fastest parsers at hand (bench html), each
 // on the same files, the least time of RUNS (5): helder natively and as
 // wasm32-wasi (node's WASI), @lukeed/html (the fastest JavaScript parser,
 // on node; it recovers from bad markup its own way, as htmlparser2 does,

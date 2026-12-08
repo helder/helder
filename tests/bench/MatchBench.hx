@@ -1,13 +1,13 @@
-import helder.css.Css;
-import helder.css.CssMatcher;
-import helder.css.CssRule;
-import helder.css.CssRuleIndex;
-import helder.css.CssSelector;
-import helder.dom.Dom;
-import helder.dom.Element;
+import helder.core.css.Css;
+import helder.engine.css.CssMatcher;
+import helder.core.css.CssRule;
+import helder.engine.css.CssRuleIndex;
+import helder.engine.css.CssSelector;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Element;
 import sys.io.File;
 
-// helder.css's selector matching on a page (the bench match lane,
+// helder.engine.css's selector matching on a page (the bench match lane,
 // natively): every element against every selector of the sheets given
 // (their style rules, those in @media and @supports too), three ways:
 // each selector tried on each element (before: no index), the rule index

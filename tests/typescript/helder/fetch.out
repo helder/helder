@@ -1,0 +1,24 @@
+h1 1, 3 true a=1; Path=/ | b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT
+h1-iter set-cookie,set-cookie,x-alpha set-cookie:a=1; Path=/;set-cookie:b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT;x-alpha:9 set-cookie=a=1; Path=/;set-cookie=b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT;x-alpha=9
+h2 1, 3 1, 3|2
+h3 1, 3
+h-err TypeError
+r1 GET https://example.com/items follow false
+r2 POST manual yes true 7 ok
+r2c false {"n":7,"s":"ok"} true
+r2-used TypeError
+r3 PUT 3 72 105 33 3 33
+r-get-body TypeError
+r-forbidden TypeError
+res1 201 Created true default false v text/plain;charset=UTF-8
+res1-body hello true 5
+res-json 202 application/json 1 two
+res-err error 0 false
+res-redir 301 https://example.com/next
+res-204 TypeError
+f1 200 true text/plain;charset=utf-8 hello fetch
+f2 200 application/json true 42
+f3 200 from-request
+f-bad TypeError
+f-abort1 AbortError
+f-abort2 custom-stop

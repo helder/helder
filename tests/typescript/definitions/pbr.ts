@@ -1,4 +1,4 @@
-// helder/scene's pbr (src/helder/scene/pbr.ts) is PbrShader.hx's in
+// helder/scene's pbr (helder/scene/pbr.ts) is PbrShader.hx's in
 // TypeScript: its variants (the renderer's five, the prepass' three) print the same text in
 // every language as Haxe's (Pbr.hx), with their layouts, blocks and
 // textures. (A literal below 1e-4 is printed by each runtime's Std.string:

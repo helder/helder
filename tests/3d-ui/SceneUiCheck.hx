@@ -1,4 +1,4 @@
-import helder.math.Vec3;
+import helder.core.math.Vec3;
 import helder.scene.*;
 import helder.scene.render.InstancedMesh;
 import helder.scene.render.Light;
@@ -8,8 +8,8 @@ import helder.scene.render.Sprites;
 import helder.scene.view.SceneRenderer;
 import helder.view.*;
 import helder.view.Flow.*;
-import helder.view.graph.Graph.*;
-import helder.view.graph.Signal;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
 
 // helder.scene.view (bun run test 3d: natively): markup making a
 // world's nodes, lights and cameras; properties bound to signals following
@@ -50,7 +50,7 @@ class SceneUiCheck implements Markup {
 			<light kind="point" intensity={() -> x() * 2} range={8.0}/>
 			<Show when={shown}><node name="flag"/></Show>
 			<For each={moons}>{m -> <node name={m()}/>}</For>
-			<hemisphereLight name="sky" sky={new helder.math.Vec3(0.5, 0.6, 0.9)} ground={new helder.math.Vec3(0.3, 0.2, 0.1)} intensity={2}/>
+			<hemisphereLight name="sky" sky={new helder.core.math.Vec3(0.5, 0.6, 0.9)} ground={new helder.core.math.Vec3(0.3, 0.2, 0.1)} intensity={2}/>
 			<sprites name="clouds" of={clouds} mode="axis"/>
 			<mesh name="post"><cylinderGeometry radiusTop={0.2} height={1} flat/><toonMaterial steps={3}/></mesh>
 			<spotLight name="lamp" range={12.0} castShadows shadowSize={512} shadowBias={0.002} shadowRadius={1.5}/>
@@ -118,9 +118,9 @@ class SceneUiCheck implements Markup {
 		var world = new World();
 		var angle = signal(0.5), lift = signal(1.0), red = signal(0.25), power = signal(2.0), kind = signal("point");
 		Render.render(<node>
-			<node name="turned" rotation={helder.math.Quat.axisAngle(up, angle())} position={new Vec3(0, lift(), 0)} scale={new Vec3(2, 2, 2)}/>
-			<node name="fixed" rotation={helder.math.Quat.axisAngle(up, 0.25)}/>
-			<mesh name="painted" shape="box" color={new helder.math.Vec4(red(), 0, 0, 1)} roughness={0.75}/>
+			<node name="turned" rotation={helder.core.math.Quat.axisAngle(up, angle())} position={new Vec3(0, lift(), 0)} scale={new Vec3(2, 2, 2)}/>
+			<node name="fixed" rotation={helder.core.math.Quat.axisAngle(up, 0.25)}/>
+			<mesh name="painted" shape="box" color={new helder.core.math.Vec4(red(), 0, 0, 1)} roughness={0.75}/>
 			<light name="bulb" kind={kind()} intensity={power()} range={6} castShadows/>
 			<camera name="lens" fov={angle() * 2}/>
 		</node>, SceneRenderer.root(world));
@@ -161,9 +161,9 @@ class SceneUiCheck implements Markup {
 		var world = new World();
 		var tint = signal(0.5);
 		Render.render(<node>
-			<mesh name="a"><cylinderGeometry radiusTop={0.2} height={1}/><lambertMaterial color={new helder.math.Vec4(1, 0, 0, 1)}/></mesh>
-			<mesh name="b"><cylinderGeometry radiusTop={0.2} height={1}/><lambertMaterial color={new helder.math.Vec4(1, 0, 0, 1)}/></mesh>
-			<mesh name="c"><cylinderGeometry radiusTop={0.2000001} height={1}/><lambertMaterial color={new helder.math.Vec4(tint(), 0, 0, 1)}/></mesh>
+			<mesh name="a"><cylinderGeometry radiusTop={0.2} height={1}/><lambertMaterial color={new helder.core.math.Vec4(1, 0, 0, 1)}/></mesh>
+			<mesh name="b"><cylinderGeometry radiusTop={0.2} height={1}/><lambertMaterial color={new helder.core.math.Vec4(1, 0, 0, 1)}/></mesh>
+			<mesh name="c"><cylinderGeometry radiusTop={0.2000001} height={1}/><lambertMaterial color={new helder.core.math.Vec4(tint(), 0, 0, 1)}/></mesh>
 		</node>, SceneRenderer.root(world));
 		inline function part(name:String)
 			return SceneRenderer.of(world.root.find(name));

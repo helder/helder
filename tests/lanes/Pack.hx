@@ -12,9 +12,8 @@ class Pack {
 	public static final LANES:Array<Lane> = [
 		{name: "android-device", about: "Android packaging and UI tests on adb's device", run: androidDevice},
 		{name: "ios-device", about: "iOS tests on a shared simulator (--shard 0/2, 1/2)", run: iosDevice},
-		{name: "webview-macos", about: "WKWebView in a drawn window on macOS", run: () -> run("sh", ["tests/platform/webview-macos.sh", helderCli(), "bin/pack/macos-webview"])},
 		{name: "signing", about: "iOS distribution signing verified by Apple's tools", run: signing},
-		{name: "asset", about: "helder.asset's rejections and embedded files", run: assetLane},
+		{name: "asset", about: "helder.app.asset's rejections and embedded files", run: assetLane},
 		{name: "pack", about: "Android and iOS packaging, checked without a device", run: packLane}
 	];
 
@@ -48,10 +47,7 @@ class Pack {
 			run(NODE, ["tests/pack/runtime.mjs", env["HXMC_RT_DIR"]]);
 			for (build in [
 				{entry: "tests/gfx/android", name: "AndroidCheck"},
-				{entry: "tests/os/AndroidTouchCheck.hx", name: "AndroidTouchCheck"},
-				{entry: "tests/ui/AndroidLayersCheck.hx", name: "AndroidLayersCheck"},
 				{entry: "tests/media/android/MediaAndroidCheck.hx", name: "MediaAndroidCheck"},
-				{entry: "tests/media/android/VideoStillCheck.hx", name: "VideoStillCheck"},
 				{entry: "tests/os/FoldersCheck.hx", name: "FoldersCheck"}
 			]) run(h, ["build", build.entry, "--target", "android-x86_64", "-o", 'bin/pack/${build.name}.apk'], env);
 		}
@@ -60,13 +56,9 @@ class Pack {
 			["sh", "tests/pack/android.sh", h, "bin/pack/android"],
 			[NODE, "tests/os/dev/dev-android.mjs", h, "bin/pack/dev-emulator"],
 			["sh", "tests/gfx/android.sh", "bin/pack/AndroidCheck.apk", "bin/pack/android-gfx"],
-			["sh", "tests/os/android-touch.sh", "bin/pack/AndroidTouchCheck.apk", "bin/pack/android-gfx"],
-			["sh", "tests/ui/android-layers.sh", "bin/pack/AndroidLayersCheck.apk", "bin/pack/android-layers"],
-			["sh", "tests/media/android/android.sh", "bin/pack/MediaAndroidCheck.apk", "bin/pack/VideoStillCheck.apk", "bin/pack/android-media"],
+			["sh", "tests/media/android/android.sh", "bin/pack/MediaAndroidCheck.apk", "", "bin/pack/android-media"],
 			["sh", "tests/typescript/native/android.sh", h, "bin/pack/android-ts"],
-			["sh", "tests/pack/viewer-android.sh", h, "bin/pack/android-viewer"],
 			["sh", "tests/os/folders-android.sh", "bin/pack/FoldersCheck.apk", "bin/pack/android-folders"],
-			["sh", "tests/platform/webview-android.sh", h, "bin/pack/android-webview"],
 			["sh", "tests/pack/jvm.sh", "bin/pack/android-jvm"],
 			["sh", "tests/pack/billing.sh", h, "bin/pack/android-billing"]
 		], env);
@@ -82,13 +74,9 @@ class Pack {
 		var gfx = shardTotal == 1 || shardIndex == 1;
 		var app = "bin/pack/IosCheck.app", tap = Path.join([Sys.getCwd(), "bin/pack/SimTap"]);
 		var hello = ["sh", "tests/pack/ios.sh", h, "bin/pack/ios"];
-		var webview = ["sh", "tests/platform/webview-ios.sh", h, "bin/pack/ios-webview"];
-		var text = ["sh", "tests/platform/textinput-ios.sh", h, "bin/pack/ios-textinput"];
-		// (the viewer's phone shell: its Documents browsed)
-		var viewer = ["sh", "tests/pack/viewer-ios.sh", h, "bin/pack/ios-viewer"];
 		var builds = [];
-		if (pack) builds = builds.concat([hello, webview]);
-		if (gfx) builds = builds.concat([text, viewer, [h, "build", "tests/gfx/ios", "--target", "ios-sim", "-o", app],
+		if (pack) builds = builds.concat([hello]);
+		if (gfx) builds = builds.concat([[h, "build", "tests/gfx/ios", "--target", "ios-sim", "-o", app],
 			[h, "build", "tests/gfx/SimTap.hx", "-o", tap]]);
 		function execute() {
 			if (!usePrebuilt) {
@@ -113,8 +101,8 @@ class Pack {
 				if (errors.length > 0) throw new Failed("iOS builds failed: " + errors.join(", "));
 			}
 			if (buildOnly) return;
-			var checks = pack ? [hello, webview] : [];
-			if (gfx) checks = checks.concat([["sh", "tests/gfx/ios.sh", app, "bin/pack/ios-gfx", tap], text, viewer]);
+			var checks = pack ? [hello] : [];
+			if (gfx) checks = checks.concat([["sh", "tests/gfx/ios.sh", app, "bin/pack/ios-gfx", tap]]);
 			deviceChecks(checks, ["HELDER_IOS_SIMULATOR" => udid, "IOS_PREBUILT" => "1"]);
 		}
 		try execute() catch (e:haxe.Exception) {
@@ -167,7 +155,7 @@ class Pack {
 		walk("assets");
 		files.sort(Reflect.compare);
 		if (files.join(",") != "assets/files/kept.txt,assets/files/pixels.png") throw new Failed('bin/asset/web/assets: ${files.join(", ")}');
-		var out = output(NODE, ["--no-warnings", "--stack-size=65500", "src/helder/test/wasi.mjs", "bin/asset/web/Checksum.wasm"]);
+		var out = output(NODE, ["--no-warnings", "--stack-size=65500", "helder/tools/test/wasi.mjs", "bin/asset/web/Checksum.wasm"]);
 		Sys.print(out);
 		for (l in CHECKSUM) if (!out.contains(l + "\n")) throw new Failed('Checksum, wasm32-wasi: no line "$l"');
 	}
@@ -201,7 +189,7 @@ class Pack {
 		rmrf("bin/pack/project");
 		copy("tests/pack/project", "bin/pack/project");
 		mkdirs("bin/pack/project/node_modules/helder");
-		var src = FileSystem.fullPath("src").split("\\").join("/");
+		var src = [for (r in ROOTS) FileSystem.fullPath(r).split("\\").join("/")];
 		File.saveContent("bin/pack/project/node_modules/helder/package.json", haxe.Json.stringify({name: "helder", haxe: {name: "helder", classPath: src}}));
 		var checks = [];
 		// (PACK_ONLY=ios: the iOS half alone, as CI's Mac runs it for Apple's
@@ -218,7 +206,7 @@ class Pack {
 			// (the asset fixture: its files in assets/, files/dropped.txt not; CI's emulator runs it)
 			run(h, ["build", "tests/asset/Checksum.hx", "--target", "android-x86_64", "-o", "bin/pack/Checksum.apk"], env);
 			// (Java's classes as the program needs them: a drawn ui's listeners, NativeActivity's surface)
-			run(h, ["build", "examples/counter", "--target", "android-x86_64", "-o", "bin/pack/Counter.apk"], env);
+			run(h, ["build", "tests/cli/counter", "--target", "android-x86_64", "-o", "bin/pack/Counter.apk"], env);
 			checks = checks.concat([
 				"bin/pack/Hello-arm64.apk@org.helder.hello@surface", "bin/pack/Hello-x86_64.apk", "bin/pack/project/bin/android/Packed.apk@org.helder.packcheck@landscape@fullscreen@icons",
 				"bin/pack/Counter.apk@@surface", "bin/pack/Screen.apk@org.helder.screen@surface",

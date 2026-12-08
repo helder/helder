@@ -1,5 +1,5 @@
-// helder.async's browser loop in headless Chromium: WebCheck.wasm run by
-// src/helder/os/browser.mjs with src/helder/async/imports.mjs on a page
+// helder.core.async's browser loop in headless Chromium: WebCheck.wasm run by
+// helder/app/os/browser.mjs with helder/core/async/imports.mjs on a page
 // served from the repository, its output read from the console.
 //   node tests/async/browser.mjs <module.wasm>
 // (Playwright from npm, with Chromium: npx playwright install chromium)
@@ -17,8 +17,8 @@ try { pw = require('playwright'); } catch { pw = require(path.join(process.execP
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const wasm = path.resolve(process.argv[2]);
 const page = `<!doctype html><script type="module">
-import { run } from '/src/helder/os/browser.mjs';
-const { host } = await run('/module.wasm', { imports: ['/src/helder/async/imports.mjs'], stdout: (l) => console.log(l), stderr: (l) => console.log(l) });
+import { run } from '/helder/app/os/browser.mjs';
+const { host } = await run('/module.wasm', { imports: ['/helder/core/async/imports.mjs'], stdout: (l) => console.log(l), stderr: (l) => console.log(l) });
 const wait = () => host.exitCode === null ? setTimeout(wait, 10) : console.log('exit ' + host.exitCode);
 wait();
 </script>`;
