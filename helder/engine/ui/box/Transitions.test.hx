@@ -55,6 +55,34 @@ function tests() {
 			equals(ends, ["opacity", "opacity"]);
 			equals(v.composited, 3);
 		}));
+		test("a ::before changes as its element's own transition starts, there and back", () -> on(() -> {
+			var p = page('#a { transition: all 1s linear; color: #111 } #a.f { color: #f00 }' +
+				' #a::before { content: ""; position: absolute; left: 0; top: 0; width: 8px; height: 8px; background: #00f; transform: scaleX(0) } #a.f::before { transform: scaleX(1) }');
+			var a = p.document.getElementById("a");
+			function shape():Float {
+				var b = [for (b in p.view.boxesOf(a)) if (b.pseudo == "before") b][0], o = p.view.order;
+				for (st in 1...o.parents.length) if (o.kinds[st] == PaintOrder.LAYER && p.view.fragments.box(o.layerFragment[st]) == b) return o.matrices[st] == null ? 1 : o.matrices[st].a;
+				return -1;
+			}
+			shown(p);
+			equals(shape(), 0.0);
+			a.className = "f";
+			shown(p);
+			equals(shape(), 1.0);
+			for (t in [0.5, 1.1]) {
+				at(t);
+				shown(p);
+			}
+			equals(shape(), 1.0);
+			a.className = "";
+			shown(p);
+			equals(shape(), 0.0);
+			for (t in [1.6, 2.3]) {
+				at(t);
+				shown(p);
+				equals(shape(), 0.0);
+			}
+		}));
 		test("a transform moves where it is hit, from none and back", () -> on(() -> {
 			var v = live('<style>#a { transition: transform 1s linear } #a.f { transform: translateX(50px) }</style><div id=a></div>');
 			var a = el(v, "a");

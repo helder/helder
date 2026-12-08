@@ -1688,6 +1688,12 @@ class Renderer implements TextureCanvas {
 		me = e2;
 		mf = f2;
 		mk = Math.sqrt(Math.abs(ma * md - mb * mc));
+		// (no area, scaleX(0): nothing of it seen; far away, as a scale of 0 divided by is no number, in all that is drawn with it)
+		if (mk == 0) {
+			ma = md = mk = 1;
+			mb = mc = 0;
+			me = mf = -1e7;
+		}
 		flat = ma == 1 && mb == 0 && mc == 0 && md == 1 && me == 0 && mf == 0;
 		aligned = mb == 0 && mc == 0 && ma == md && ma > 0;
 		// (its scale as the last frame's transform at its place had it for STILL frames: a new one too)

@@ -1890,6 +1890,8 @@ class DocumentView {
 						swap(b, el, old, now, swaps, false);
 						patched.push(b);
 					}
+					// (its ::before and ::after are other styles': a link's underline stayed)
+					redo = regenerated(el, now, swaps, remade, redo);
 					continue;
 				}
 				if (!jsPromoted.exists(el)) jsPromotedCount++;
@@ -1908,6 +1910,7 @@ class DocumentView {
 						patched.push(b);
 					}
 					if (redo < PAINT) redo = PAINT;
+					redo = regenerated(el, now, swaps, remade, redo);
 					continue;
 				}
 				if (onComposite != null) {
