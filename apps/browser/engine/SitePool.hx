@@ -19,6 +19,7 @@ class SitePool {
 	var maxProcesses:Int = 12;
 
 	public function new(maxProcesses:Int = 12, ?siteStore:SiteStore) {
+		BuildInfo.identify();
 		this.siteStore = siteStore != null ? siteStore : SiteStore.shared;
 		this.network = new NetworkService(67108864, 512, 12, this.siteStore);
 		this.maxProcesses = maxProcesses > 1 ? maxProcesses : 12;

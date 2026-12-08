@@ -662,7 +662,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		if (!hasAcceptLanguage)
 			out.push(["Accept-Language", "en-US,en;q=0.9"]);
 		if (userAgent == null) {
-			userAgent = "Mozilla/5.0 (helder)";
+			userAgent = helder.web.UserAgent.text();
 			out.push(["User-Agent", userAgent]);
 		}
 		if (!hasReferer) {

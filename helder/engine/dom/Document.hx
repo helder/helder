@@ -40,6 +40,8 @@ class Document extends Node {
 	var ranges:Array<Range> = [];
 	// what shows this document (its window's Page): its layout, viewport and clipboard as a script reads them
 	public var host:Null<DocumentHost> = null;
+	// its scripts run (HTML's scripting flag): a <noscript> in it is text, here and in innerHTML
+	public var scripting = false;
 	// its URL (DOM's document's URL: what shows it sets it, a page's address; else about:blank)
 	public var url = "about:blank";
 	// fallback base URL (copied by cloneNode so shallow clones preserve the computed base URL)
@@ -681,6 +683,7 @@ class Document extends Node {
 		d.isHTML = isHTML;
 		d.contentType = contentType;
 		d.mode = mode;
+		d.scripting = scripting;
 		d.url = url;
 		d.fallbackBaseUrl = baseUrl();
 		return d;

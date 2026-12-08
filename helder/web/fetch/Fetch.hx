@@ -129,7 +129,7 @@ class Fetch {
 				sendHeaders.setUnchecked("Accept-Encoding", "identity");
 			var userAgent = sendHeaders.get("user-agent");
 			if (userAgent == null) {
-				userAgent = "Mozilla/5.0 (helder)";
+				userAgent = helder.web.UserAgent.text();
 				sendHeaders.setUnchecked("User-Agent", userAgent);
 			}
 			var referer = computeReferer(currentReferrer, currentPolicy, baseParsed, current);
@@ -593,7 +593,7 @@ class Fetch {
 			["Accept", "*/*"],
 			["Origin", origin],
 			["Access-Control-Request-Method", method],
-			["User-Agent", userAgent ?? "Mozilla/5.0 (helder)"],
+			["User-Agent", userAgent ?? helder.web.UserAgent.text()],
 		];
 		if (unsafeHeaders.length > 0) {
 			preHeaders.push(["Access-Control-Request-Headers", unsafeHeaders.join(",")]);

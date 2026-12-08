@@ -49,7 +49,7 @@ class Navigators {
 		var uaObj = new JsDom(ua, new UserActivationData());
 
 		var nav = iface("Navigator", null);
-		attr(nav, "userAgent", t -> "Mozilla/5.0 (helder)");
+		attr(nav, "userAgent", t -> helder.web.UserAgent.text());
 		attr(nav, "language", t -> helder.web.Navigator.language.peek());
 		attr(nav, "languages", t -> array(cast helder.web.Navigator.languages()));
 		attr(nav, "platform", t -> "");

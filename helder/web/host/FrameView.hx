@@ -91,7 +91,7 @@ class FrameView extends ReplacedContent {
 			return;
 		}
 		#end
-		var parsed = Dom.parse(html);
+		var parsed = Dom.parse(html, null, true, element.ownerDocument.scripting);
 		parsed.url = url;
 		setDocument(parsed);
 	}
@@ -199,7 +199,7 @@ class FrameView extends ReplacedContent {
 		#end
 		var srcdoc = el.getAttribute("srcdoc");
 		if (srcdoc != null) {
-			var doc = Dom.parse(srcdoc);
+			var doc = Dom.parse(srcdoc, null, true, el.ownerDocument.scripting);
 			doc.url = "about:srcdoc";
 			doc.fallbackBaseUrl = el.ownerDocument.baseUrl();
 			return doc;

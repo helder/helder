@@ -44,6 +44,12 @@ class Preload {
 				return Scan.startsWithAsciiCI(html, lt + 1, name) && Scan.isTagBoundary(html, lt + 1 + name.length);
 			var c = html.fastCodeAt(lt + 1) | 32;
 			var link = c == "l".code && tag("link"), script = js && c == "s".code && tag("script"), style = c == "s".code && tag("style");
+			if (js && c == "n".code && tag("noscript")) {
+				pos = Scan.indexOfAsciiCI(html, "</noscript", lt);
+				if (pos < 0) return;
+				pos++;
+				continue;
+			}
 			if (!link && !script && !style) {
 				pos = lt + 1;
 				continue;

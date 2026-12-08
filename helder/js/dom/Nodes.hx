@@ -385,7 +385,7 @@ class Nodes {
 				if (target != null) {
 					target.insertAdjacentHTML("beforeend", html);
 				} else {
-					var parsed = helder.engine.dom.Dom.parse(html);
+					var parsed = helder.engine.dom.Dom.parse(html, null, true, dc.scripting);
 					dc.mode = parsed.mode;
 					while (parsed.firstChild != null) {
 						var child = parsed.firstChild;

@@ -67,6 +67,14 @@ function tests() {
 	});
 
 	describe("StreamPreload", () -> {
+		test("what is in <noscript> only where scripts are off", () -> {
+			var doc = '<noscript><link rel=stylesheet href=n.css><img src=n.png></noscript><link rel=stylesheet href=a.css>';
+			for (js in [true, false]) {
+				var out = [], sp = new StreamPreload("http://a/", js, (u, _, _) -> out.push(u));
+				sp.push(doc);
+				equals(out.join(" "), js ? "http://a/a.css" : "http://a/n.css http://a/n.png http://a/a.css");
+			}
+		});
 		test("tags, preloads, scripts, images and dedup across arbitrary chunk splits", () -> {
 			var doc = '<!doctype html><head>'
 				+ '<LINK rel="Stylesheet" href=a.css?x=1&amp;y=2>'

@@ -50,7 +50,8 @@ class NetworkAgent {
 		var method = options?.method ?? "GET";
 		if (on) {
 			var headers:Dynamic = {};
-			for (k => v in options?.headers ?? new Map()) Reflect.setField(headers, k, v);
+			if (options?.headerList != null) for (h in options.headerList) Reflect.setField(headers, h[0], h[1]);
+			else for (k => v in options?.headers ?? new Map()) Reflect.setField(headers, k, v);
 			Agent.event("Network.requestWillBeSent", {requestId: id, loaderId: id, documentURL: url,
 				request: {url: url, method: method, headers: headers, initialPriority: "High", referrerPolicy: "strict-origin-when-cross-origin"},
 				timestamp: started, wallTime: Date.now().getTime() / 1000, initiator: {type: "other"}, type: options?.kind ?? "Other", redirectHasExtraInfo: false});

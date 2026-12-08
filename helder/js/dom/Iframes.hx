@@ -232,7 +232,7 @@ class Iframes {
 
 	static function show(w:FrameWindow, url:String, html:String) {
 		for (c in [for (c in windows) if (c.parent == w) c]) discard(c);
-		var doc = html == "" ? blank(w.element.ownerDocument) : helder.engine.dom.Dom.parse(html);
+		var doc = html == "" ? blank(w.element.ownerDocument) : helder.engine.dom.Dom.parse(html, null, true, w.element.ownerDocument.scripting);
 		var was = w.document;
 		doc.url = url;
 		if (StringTools.startsWith(url, "about:")) doc.fallbackBaseUrl = w.element.ownerDocument.baseUrl();

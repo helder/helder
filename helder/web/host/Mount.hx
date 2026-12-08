@@ -13,6 +13,7 @@ class Mount {
 	public static function swap(page:Page, doc:Document, url:String) {
 		var d = page.document;
 		d.mode = doc.mode;
+		d.scripting = doc.scripting;
 		d.url = url;
 		page.view.navigated();
 		#if helder.eval

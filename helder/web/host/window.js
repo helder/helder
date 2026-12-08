@@ -518,7 +518,7 @@
 	const none = kind => Object.assign(Object.create(null), { length: 0, item: () => null, namedItem: () => null, refresh() {}, [Symbol.iterator]: function* () {}, [Symbol.toStringTag]: kind });
 	const facts = {
 		appCodeName: "Mozilla", appName: "Netscape", appVersion: navigator.userAgent.replace(/^Mozilla\//, ""), product: "Gecko", productSub: "20030107",
-		vendor: "", vendorSub: "", cookieEnabled: true, hardwareConcurrency: host.cores, maxTouchPoints: 0, doNotTrack: null, pdfViewerEnabled: false,
+		vendor: navigator.userAgent.includes(" Chrome/") ? "Google Inc." : "", vendorSub: "", cookieEnabled: true, hardwareConcurrency: host.cores, maxTouchPoints: 0, doNotTrack: null, pdfViewerEnabled: false,
 		plugins: none("PluginArray"), mimeTypes: none("MimeTypeArray"), userActivation: { hasBeenActive: true, isActive: true },
 		permissions: { query: d => Promise.resolve(Object.assign(new EventTarget(), { name: d && d.name, state: "denied", onchange: null })) },
 		storage: {

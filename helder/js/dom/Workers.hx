@@ -731,7 +731,7 @@ class Workers {
 		var wn = iface("WorkerNavigator", null);
 		attr(wn, "userAgent", t -> {
 			self(t, WorkerNavigatorData);
-			return "Mozilla/5.0 (helder)";
+			return helder.web.UserAgent.text();
 		});
 		attr(wn, "appCodeName", t -> {
 			self(t, WorkerNavigatorData);
@@ -743,7 +743,7 @@ class Workers {
 		});
 		attr(wn, "appVersion", t -> {
 			self(t, WorkerNavigatorData);
-			return "5.0";
+			return helder.web.UserAgent.text().substr("Mozilla/".length);
 		});
 		attr(wn, "platform", t -> {
 			self(t, WorkerNavigatorData);

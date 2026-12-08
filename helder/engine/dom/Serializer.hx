@@ -96,6 +96,7 @@ using StringTools;
 					var parent = n.parentNode;
 					var raw = parent != null && parent.nodeType == Node.ELEMENT_NODE && (cast parent : Element).ns == Element.HTML && switch (cast parent : Element).tag {
 						case Tags.STYLE | Tags.SCRIPT | Tags.XMP | Tags.IFRAME | Tags.NOEMBED | Tags.NOFRAMES | Tags.PLAINTEXT: true;
+						case Tags.NOSCRIPT: (cast parent : Element).doc.scripting;
 						case _: false;
 					}
 					buf.add(raw ? (cast n : Text).data : escape((cast n : Text).data, false));

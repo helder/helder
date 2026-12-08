@@ -103,8 +103,9 @@ using StringTools;
 	// (the parser's allow declarative shadow roots: a document's, setHTMLUnsafe's; not innerHTML's or DOMParser's)
 	var shadowRoots = false;
 
-	public static function document(html:String, errors:Null<Array<ParseError>>, shadowRoots = true):Document {
+	public static function document(html:String, errors:Null<Array<ParseError>>, shadowRoots = true, scripting = false):Document {
 		var doc = Document.html();
+		doc.scripting = scripting;
 		doc.parsing++;
 		var b = new TreeBuilder(doc, html, errors);
 		b.shadowRoots = shadowRoots;
@@ -118,6 +119,7 @@ using StringTools;
 	public static function fragment(html:String, context:Element, errors:Null<Array<ParseError>>, shadowRoots = false):DocumentFragment {
 		var temp = Document.html();
 		temp.mode = context.doc.mode;
+		temp.scripting = context.doc.scripting;
 		var fragment = new DocumentFragment(context.doc);
 		var b = new TreeBuilder(temp, html, errors);
 		b.shadowRoots = shadowRoots;
@@ -125,6 +127,7 @@ using StringTools;
 		if (context.ns == Element.HTML) b.tokenizer.state = switch context.tag {
 			case TITLE | TEXTAREA: Tokenizer.RCDATA;
 			case STYLE | XMP | IFRAME | NOEMBED | NOFRAMES: Tokenizer.RAWTEXT;
+			case NOSCRIPT if (temp.scripting): Tokenizer.RAWTEXT;
 			case SCRIPT: Tokenizer.SCRIPT_DATA;
 			case PLAINTEXT: Tokenizer.PLAINTEXT;
 			case _: Tokenizer.DATA;
@@ -1338,6 +1341,8 @@ using StringTools;
 				textElement(t, Tokenizer.RCDATA);
 			case NOFRAMES | STYLE:
 				textElement(t, Tokenizer.RAWTEXT);
+			case NOSCRIPT if (doc.scripting):
+				textElement(t, Tokenizer.RAWTEXT);
 			case NOSCRIPT:
 				insertHtml(t);
 				mode = IN_HEAD_NOSCRIPT;
@@ -1644,6 +1649,8 @@ using StringTools;
 				framesetOk = false;
 				textElement(t, Tokenizer.RAWTEXT);
 			case NOEMBED:
+				textElement(t, Tokenizer.RAWTEXT);
+			case NOSCRIPT if (doc.scripting):
 				textElement(t, Tokenizer.RAWTEXT);
 			case SELECT:
 				if (context != null && context.isHTML(SELECT)) {

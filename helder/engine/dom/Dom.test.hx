@@ -18,6 +18,16 @@ function tests() {
 		equals(d.title, "T");
 	});
 	describe("parse", () -> {
+		test("<noscript> is text where scripts run", () -> {
+			var html = "<html><head><noscript><style>p{}</style></noscript></head><body><noscript><img src=a></noscript></body></html>";
+			var doc = Dom.parse(html, null, true, true);
+			equals(doc.getElementsByTagName("style").length + doc.getElementsByTagName("img").length, 0);
+			equals(Dom.serialize(doc), html);
+			doc.body.innerHTML = "<noscript><b>x</b></noscript>";
+			equals(doc.getElementsByTagName("b").length, 0);
+			equals(doc.body.innerHTML, "<noscript><b>x</b></noscript>");
+			equals(Dom.parse(html).getElementsByTagName("img").length, 1);
+		});
 		test("a document", () -> {
 			var doc = Dom.parse("<!doctype html><title> A  &amp;\nB </title><p class=x>Hi");
 			equals(doc.mode, NoQuirks);

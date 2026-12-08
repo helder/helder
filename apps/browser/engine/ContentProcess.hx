@@ -330,11 +330,13 @@ class ContentProcess {
 			font: po.font,
 			resolution: ps.scale,
 			scheme: ps.dark ? "dark" : "light",
+			prefs: ps.page.prefs,
 			background: 0
 		};
 	}
 
 	function run():Void {
+		BuildInfo.identify();
 		helder.engine.ui.HtmlOpen.use();
 		helder.engine.ui.box.CascadeStyles.CascadeBoxStyles.viewports = true;
 		#if helder.eval helder.js.dom.Animations.asked = true; #end
@@ -850,7 +852,7 @@ class ContentProcess {
 		#end
 		page.browsing = true;
 		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
-		page.prefs = platformPrefs();
+		page.prefs = platformPrefs(js);
 
 		var ps = new PageSlot(pid, page, w, h, s, js, dark, visible, new Resources((url, kind, fresh) -> fetchBytes(pid, url, kind, fresh)));
 		page.onLink = (url, a) -> {
@@ -1455,9 +1457,10 @@ class ContentProcess {
 			return getCachedOrAsync(ps, u, "Font", gen);
 		};
 
-		var parsed:Null<helder.engine.dom.Document> = helder.engine.dom.Dom.parse(html);
+		var parsed:Null<helder.engine.dom.Document> = helder.engine.dom.Dom.parse(html, null, true, ps.jsEnabled);
 		html = "";
 		if (gen != ps.loadGen) return;
+		if (ps.page.prefs?.scripting != ps.jsEnabled) ps.page.prefs = platformPrefs(ps.jsEnabled);
 		Mount.swap(ps.page, parsed, url);
 		ps.findQuery = "";
 		ps.findIndex = -1;
@@ -2171,7 +2174,7 @@ class ContentProcess {
 					wake();
 				}
 			} else {
-				var parsed = helder.engine.dom.Dom.parse(html);
+				var parsed = helder.engine.dom.Dom.parse(html, null, true, ps.jsEnabled);
 				parsed.url = actionUrl;
 				ps.currentUrl = actionUrl;
 				Mount.swap(ps.page, parsed, actionUrl);
@@ -2415,7 +2418,7 @@ class ContentProcess {
 
 	// ---- Platform media preferences (matching UiWindow.prefs) ----
 
-	static function platformPrefs():CssMediaPrefs {
+	static function platformPrefs(scripting:Bool):CssMediaPrefs {
 		var touch = Platform.os() == 1 && Platform.apple() >= 1 || Platform.target() >= 9;
 		var s = helder.web.Preferences;
 		return {
@@ -2431,7 +2434,8 @@ class ContentProcess {
 				case _: "no-preference";
 			},
 			forcedColors: s.forcedColors.peek(),
-			invertedColors: s.invertedColors.peek()
+			invertedColors: s.invertedColors.peek(),
+			scripting: scripting
 		};
 	}
 

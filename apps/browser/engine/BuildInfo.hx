@@ -76,6 +76,11 @@ class BuildInfo {
 		return resolveVersion();
 	}
 
+	// (both processes': the one that fetches, the one pages run in)
+	public static function identify():Void {
+		helder.web.UserAgent.own = helder.web.UserAgent.compatible("Helder/" + version().split("-")[0]);
+	}
+
 	@:typescript public static function sha():String {
 		return resolveSha();
 	}

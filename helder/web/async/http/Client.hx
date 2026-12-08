@@ -20,6 +20,7 @@ import helder.core.async.Errors;
 @:typescript
 class Client {
 	@:coroutine public static function request(url:String, ?options:RequestOptions):Reply {
+		options = helder.web.UserAgent.named(options);
 		// (devtools: each request seen by the Network domain, a failure logged)
 		#if (hxmc.dev || helder.devtools)
 		return helder.web.devtools.NetworkAgent.observe(url, options);
@@ -87,6 +88,7 @@ class Client {
 	@:coroutine public static function stream(url:String, ?options:RequestOptions,
 			?onHead:(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void,
 			?onChunk:(chunk:Bytes) -> Void):StreamReply {
+		options = helder.web.UserAgent.named(options);
 		#if (hxmc.target == "wasm32-wasi")
 		return emitReply(helder.platform.web.Http.request(url, options), onHead, onChunk, true);
 		#end

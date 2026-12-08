@@ -88,7 +88,7 @@ class Tab {
 			}
 		}
 		if (!is()) return;
-		var doc = helder.engine.dom.Dom.parse(html);
+		var doc = helder.engine.dom.Dom.parse(html, null, true, s.js != false);
 		base = baseOf(doc, url.split("#")[0]);
 		doc.url = url;
 		if (s.css != null && s.css != "") {
@@ -134,7 +134,7 @@ class Tab {
 				font: font,
 				resolution: s.scale ?? 1.0,
 				scheme: s.dark == true ? "dark" : "light",
-				prefs: {pointer: "fine", anyPointer: "fine", hover: "hover", anyHover: "hover", reducedMotion: false, contrast: "no-preference", forcedColors: false, invertedColors: false}
+				prefs: {pointer: "fine", anyPointer: "fine", hover: "hover", anyHover: "hover", reducedMotion: false, contrast: "no-preference", forcedColors: false, invertedColors: false, scripting: s.js != false}
 			};
 			p = page = new Page(s.width ?? 1280, s.height ?? 720, doc, o);
 			doc.url = url;

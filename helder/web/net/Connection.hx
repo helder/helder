@@ -50,6 +50,7 @@ class Connection {
 		var out = new StringBuf();
 		out.add('GET ${url.pathname()}${url.query == null ? "" : "?" + url.query} HTTP/1.1\r\n');
 		out.add('Host: ${url.host}${url.port == null ? "" : ":" + url.port}\r\n');
+		if (helder.web.UserAgent.own != null) out.add('User-Agent: ${helder.web.UserAgent.own}\r\n');
 		for (h in headers) out.add('${h[0]}: ${h[1]}\r\n');
 		out.add("\r\n");
 		write(Bytes.ofString(out.toString()));

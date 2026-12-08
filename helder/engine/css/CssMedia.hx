@@ -42,7 +42,9 @@ typedef CssMediaPrefs = {
 	// no-preference, more, less or custom
 	contrast:String,
 	forcedColors:Bool,
-	invertedColors:Bool
+	invertedColors:Bool,
+	// scripts run (the scripting feature: enabled, else none)
+	?scripting:Bool
 }
 
 // A media query list (Media Queries 4): parsed from component values,
@@ -457,6 +459,8 @@ class CssMedia {
 					case _: p.anyPointer;
 				}
 				o == null ? (actual != "none" ? 1 : 0) : keyword(value, actual);
+			case "scripting" if (ctx.prefs?.scripting == true):
+				o == null ? 1 : keyword(value, "enabled");
 			// (a printed page: no updates, no scripts, as it is)
 			case "update" | "scripting" | "overflow-inline":
 				o == null ? 0 : keyword(value, "none");

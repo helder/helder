@@ -21,6 +21,7 @@ class StreamPreload {
 	static inline var S_RAW_STYLE = 4;
 	static inline var S_RAW_TITLE = 5;
 	static inline var S_RAW_TEXTAREA = 6;
+	static inline var S_RAW_NOSCRIPT = 8;
 	static inline var S_SKIP_TAG = 7;
 
 	public var base(default, null):String;
@@ -163,11 +164,12 @@ class StreamPreload {
 						return;
 					}
 
-				case S_RAW_SCRIPT | S_RAW_STYLE | S_RAW_TITLE | S_RAW_TEXTAREA:
+				case S_RAW_SCRIPT | S_RAW_STYLE | S_RAW_TITLE | S_RAW_TEXTAREA | S_RAW_NOSCRIPT:
 					var needle = switch state {
 						case S_RAW_SCRIPT: "</script";
 						case S_RAW_STYLE: "</style";
 						case S_RAW_TITLE: "</title";
+						case S_RAW_NOSCRIPT: "</noscript";
 						default: "</textarea";
 					};
 					var found = false;
@@ -259,6 +261,8 @@ class StreamPreload {
 			case 8:
 				if (Scan.startsWithAsciiCI(tag, 0, "textarea")) {
 					state = S_RAW_TEXTAREA;
+				} else if (js && Scan.startsWithAsciiCI(tag, 0, "noscript")) {
+					state = S_RAW_NOSCRIPT;
 				}
 			case _:
 		}

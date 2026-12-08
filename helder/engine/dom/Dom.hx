@@ -1,6 +1,6 @@
 package helder.engine.dom;
 
-// HTML in, a DOM out, and back: the WHATWG HTML parser (scripting off) and
+// HTML in, a DOM out, and back: the WHATWG HTML parser and
 // the HTML fragment serialization algorithm.
 //
 //   var doc = Dom.parse("<!doctype html><title>A</title><p class=x>Hi");
@@ -8,9 +8,10 @@ package helder.engine.dom;
 //   Dom.serialize(doc);                     // the document as markup
 class Dom {
 	// a document from markup (never throws; errors, when given, collects the parse errors;
-	// shadowRoots: a <template shadowrootmode> its parent's shadow root, as a page's)
-	public static function parse(html:String, ?errors:Array<ParseError>, shadowRoots = true):Document
-		return TreeBuilder.document(html, errors, shadowRoots);
+	// shadowRoots: a <template shadowrootmode> its parent's shadow root, as a page's;
+	// scripting: its scripts will run, so a <noscript> is text)
+	public static function parse(html:String, ?errors:Array<ParseError>, shadowRoots = true, scripting = false):Document
+		return TreeBuilder.document(html, errors, shadowRoots, scripting);
 
 	// markup parsed as context's children would be (innerHTML's parse), in a fragment of context's document
 	public static function parseFragment(html:String, context:Element, ?errors:Array<ParseError>):DocumentFragment
