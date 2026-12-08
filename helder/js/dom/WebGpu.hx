@@ -571,7 +571,7 @@ class WebGpu {
 	// Called from Canvases.hx when canvas.getContext("webgpu") is invoked
 	public static function getCanvasContext(el:HTMLCanvasElement):Null<JsDom> {
 		setup();
-		if (el.pixelCanvas() != null #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi") || WebGl.drawsOn(el) #end) return null;
+		if (el.pixelCanvas() != null #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc")) || WebGl.drawsOn(el) #end) return null;
 		var context = contextOf(el);
 		if (context == null) {
 			helder.engine.ui.box.CanvasGpu.enable();
@@ -592,7 +592,7 @@ class WebGpu {
 	public static function release() {
 		for (d in devices) d.destroy();
 		devices.resize(0);
-		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		WebGl.release();
 		#end
 	}
@@ -871,13 +871,18 @@ class GpuDevice {
 	public function new() {
 		var page = pageDevice();
 		shared = page != null;
+		#if (helder.os == "linux" && !helder.soft && hxmc.libc != "glibc")
+		if (page == null) throw "WebGPU unavailable in static Linux build";
+		gfx = page;
+		#else
 		gfx = page ?? Device.create(Surface.headless(1, 1));
+		#end
 		queue = new GpuQueue(this);
 	}
 
 	// (a window's has frames and a render thread of its own)
 	static function pageDevice():Null<Device> {
-		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		var d = helder.engine.ui.box.UiPainter.lastDevice;
 		return d == null || d.surface.kind != Headless || @:privateAccess d.disposed ? null : d;
 		#else

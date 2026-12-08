@@ -1,25 +1,39 @@
-**helder** is a toolkit for native apps built on its own web engine. It's written in Haxe and compiled ahead of time by hxmc to native code (macOS, iOS, Linux, Windows, Android) and to wasm. TypeScript is a second frontend that compiles the same way. It aims to be an Electron alternative: web-shaped APIs and real HTML and CSS, with no browser shipped, small binaries and native speed.
+**helder** is a toolkit for native apps, a browser, and a headless renderer built on its own web engine. It's written in Haxe and compiled ahead of time by [hxmc](https://github.com/hxmc-project/hxmc) to native code (macOS, iOS, Linux, Windows, Android) and to WebAssembly. TypeScript is a second frontend that compiles the same way: web-shaped APIs, real HTML and CSS, small binaries, and native speed.
+
+[helder.io](https://helder.io) · [Conformance](https://helder.io/conformance/)
 
 **What's there**
 
 - **Engine:**
 
-  - a WHATWG DOM, with an HTML parser within 2× of lexbor;
-  - full CSS: cascade, selectors, flex, grid, tables, floats, bidi text;
-  - its own text stack (OpenType, variable fonts, hyphenation);
-  - Canvas 2D on CPU and GPU, paint layers, a compositor, accessibility;
-  - paged media to PDF, scoring 98.5–100% per document against WeasyPrint.
+  - WHATWG HTML parser and DOM, Shadow DOM, Custom Elements, `contenteditable`, selection, and Mutation/Resize/Intersection observers;
+  - CSS cascade, nesting, `@scope`, `@layer`, `@container`, flex, grid and subgrid, multi-column, anchor positioning, tables, floats, sticky/fixed, transitions, animations, scroll-driven animations, `clip-path`, masks, `filter: blur()`, `backdrop-filter`, and `mix-blend-mode`;
+  - its own text stack (OpenType shaping, bidi, variable fonts, COLRv1 color/emoji, hyphenation);
+  - Canvas 2D on CPU and GPU, WebGL 1.0, WebGPU (WGSL), SVG, `<video>`/`<audio>`, AVIF/PNG/JPEG/WebP, paint layers, a compositor, and accessibility;
+  - paged media to PDF.
 
-  Measured on WPT: CSS values 19,924 of 20,206, reftests about 8,200 of 9,046, DOM API 61k of 77k subtests.
-- **UI:** `helder/view`, a typed framework built on signals, is the app framework. CSS modules are typed and compiled at build time.
-- **JS:**
+- **JavaScript & WebAssembly:**
 
-  - compiled TS runs on helder/js's runtime, passing 90.7% of test262's built-ins;
-  - an interpreter for `eval`, `<script>` and modules passes 94.8% of test262, in 361 KB;
-  - DOM bindings are generated from the Haxe classes.
-- **Toolchain:** `helder new`, `dev` (hot reload), `build`, `run`, `inspect`, `test` and `pack`. Devtools are moving to the Chrome DevTools Protocol, so Chrome and agents (Puppeteer, Playwright, MCP) can connect.
-- **Also:** GPU backends, a 3D scene with glTF and physics, media, images and PDF.
-- **Size and speed:** the counter app is 4.9 MB, against 5.6 MB for GPUI. Memory use is lower than Chromium's on almost every page measured, often half. Load time is still 3.7× slower on large documents.
+  - a bytecode interpreter with ARM64 (baseline + Tier 2 optimizing) and x86_64 baseline JITs, ESM and import maps, `BigInt`, `Intl`, `Proxy`, `RegExp` VM, `Worker`, `Fetch`, `WebSocket`, `EventSource`, `IndexedDB`, `ServiceWorker`, and Web Crypto;
+  - a WebAssembly 2.0 runtime (SIMD, relaxed SIMD, memory64, multi-memory, GC types, exceptions) with ARM64 and x86_64 baseline JITs;
+  - compiled TypeScript runs on the same runtime.
+
+- **Conformance** (measured on WPT and test262):
+
+  - test262: 41,562 / 41,871 (99.3%);
+  - WPT Web APIs & Wasm: 1,063,582 / 1,068,319 (99.6%);
+  - WPT DOM, CSS, editing & SVG (`--dom`, 69 suites): 366,577 / 379,390 (96.6%);
+  - CSS values: 25,623 / 25,986 (98.6%).
+
+- **UI:** `helder/view`, a typed framework built on signals. CSS modules are typed and compiled at build time.
+- **Apps & packages:**
+
+  - `apps/browser`: multi-process desktop browser (~20.9 MB binary, per-tab processes, ephemeral-by-default per-site storage, downloads, find-in-page, command bar, DevTools);
+  - `apps/headless` (`@helder.build/headless`): standalone CPU headless renderer for PNG, PDF, accessibility trees, deterministic animation frames, and CDP (~18.0 MB binary, zero runtime dependencies);
+  - `helder/app`: closed-world native apps (~360–410 KB binaries).
+
+- **Toolchain:** `helder new`, `dev` (hot reload), `build`, `run`, `inspect`, `test`, and `pack` (native app bundles and code signing).
+- **Also:** GPU backends (Metal, D3D11, OpenGL/GLES, WebGPU, CPU), a 3D scene with glTF and physics, media, image codecs, and PDF.
 
 **Principles**
 
@@ -28,9 +42,6 @@
 - **Two worlds:** compiled styles when everything is known at build time, a full cascade when the page is open.
 - WPT and test262 measure conformance. No backward compatibility before 1.0.
 
-**Next**
+**License**
 
-1. **MVP on helder.view:** the remaining paint layers, controls, the top layer, the first web APIs (fetch, crypto.subtle and Worker are in progress), and devtools over CDP.
-2. **Performance:** collector pauses, load time, memory, and hxmc's value model (unboxed numbers, inline type tests: hxmc PRs #250 and #251).
-3. **Platforms:** finishing Windows, Linux, mobile and the web, then custom elements and shadow DOM.
-4. **Later:** running React and other npm code by compiling untyped JS ahead of time with guarded type guesses, Bun AOT-style.
+[MIT](LICENSE).

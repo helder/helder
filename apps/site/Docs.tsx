@@ -51,7 +51,7 @@ await server.close()`
 export const docs: Array<Doc> = [
   {
     name: 'build',
-    title: 'Helder Build',
+    title: 'helder build',
     about: 'Write native apps in TypeScript, JSX and CSS.',
     sections: [
       {id: 'install', title: 'Install'},
@@ -101,7 +101,7 @@ export const docs: Array<Doc> = [
   },
   {
     name: 'headless',
-    title: 'Helder Headless',
+    title: 'helder headless',
     about: 'Render HTML to PNG and PDF from Node and Bun.',
     sections: [
       {id: 'install', title: 'Install'},
@@ -200,7 +200,16 @@ export function Page(props: PageProps) {
           </ul>
         </nav>
         <main>
-          <h1>{title}</h1>
+          <h1>
+            {title.startsWith('helder ') ? (
+              <>
+                <b>helder</b>
+                {title.slice(6)}
+              </>
+            ) : (
+              <b>{title}</b>
+            )}
+          </h1>
           {props.children}
         </main>
       </div>

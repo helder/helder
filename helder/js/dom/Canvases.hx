@@ -91,11 +91,11 @@ class Canvases {
 			var el = self(t, HTMLCanvasElement);
 			var kind = str(a[0]);
 			if (kind == "webgpu") return WebGpu.getCanvasContext(el);
-			#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+			#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 			if (kind == "webgl" || kind == "experimental-webgl") return WebGl.getCanvasContext(el, a.length > 1 ? a[1] : null);
 			#end
 			// (a canvas has one kind of context)
-			if (WebGpu.drawsOn(el) #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi") || WebGl.drawsOn(el) #end) return null;
+			if (WebGpu.drawsOn(el) #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc")) || WebGl.drawsOn(el) #end) return null;
 			var ctx = el.getContext(kind, a.length > 1 ? a[1] : null);
 			return ctx == null ? null : wrap(ctx);
 		});
@@ -121,7 +121,7 @@ class Canvases {
 			return el.toDataURL(type, quality);
 		});
 		WebGpu.setup();
-		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		WebGl.setup();
 		#end
 		// (an element's context's canvas: the element)

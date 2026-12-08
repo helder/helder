@@ -87,9 +87,13 @@
 .page h1 {
   margin: 0 0 24px;
   font-size: 40px;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.05;
   letter-spacing: -0.035em;
+}
+
+.page h1 b {
+  font-weight: 600;
 }
 
 .page h2 {

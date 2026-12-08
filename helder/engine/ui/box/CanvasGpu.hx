@@ -4,7 +4,7 @@ import helder.core.Bitmap;
 import helder.core.Color;
 import helder.engine.canvas.Painter;
 import helder.engine.dom.HTMLCanvasElement;
-#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 import helder.engine.canvas.gpu.PageGpuCanvas;
 import helder.engine.ui.draw.Renderer;
 import helder.engine.ui.draw.TextureCanvas;
@@ -21,7 +21,7 @@ class CanvasGpu {
 	public static function enable() {
 		if (enabled) return;
 		enabled = true;
-		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		helder.engine.dom.canvas.Canvas.pageBackend = (w, h) -> {
 			var d = UiPainter.lastDevice;
 			if (d == null) return null;
@@ -36,7 +36,7 @@ class CanvasGpu {
 		#end
 	}
 
-	#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 	static function paint(p:Painter, b:Box, x0:Float, y0:Float, bw:Float, bh:Float):Bool {
 		var ui = Std.downcast((p : Dynamic), UiPainter);
 		if (ui == null) return false;

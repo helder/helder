@@ -96,23 +96,24 @@ function Areas(props: {areas: Array<Area>; suites: Array<Suite>}) {
       <thead>
         <tr>
           <th>Folder</th>
-          <th>Files</th>
-          <th>Pass</th>
+          <th>Files run</th>
+          <th>Files passed</th>
         </tr>
       </thead>
       <tbody>
         {props.areas.map(area => {
-          const run = props.suites.filter(suite =>
+          const suites = props.suites.filter(suite =>
             (suite.name + '/').startsWith(area.name + '/')
           )
-          const pass = sum(run, suite => suite.filesPass ?? 0)
+          const run = sum(suites, suite => suite.files ?? 0)
+          const pass = sum(suites, suite => suite.filesPass ?? 0)
           return (
             <tr style={line(pass, area.files)}>
               <td>{area.name}</td>
               <td>
-                {group(pass)} / {group(area.files)}
+                {group(run)} / {group(area.files)}
               </td>
-              <td>{percent(pass, area.files)}</td>
+              <td>{run ? percent(pass, run) : 'not run'}</td>
             </tr>
           )
         })}
@@ -124,7 +125,7 @@ function Areas(props: {areas: Array<Area>; suites: Array<Suite>}) {
 export function Conformance(props: {report: Report; repo: string}) {
   const {date, commit, wpt, test262} = props.report
   const areas = wpt.areas ?? []
-  const passed = sum(wpt.suites, s => s.filesPass ?? 0)
+  const run = sum(wpt.suites, s => s.files ?? 0)
   return (
     <Page
       title="Conformance"
@@ -144,20 +145,20 @@ export function Conformance(props: {report: Report; repo: string}) {
           <h2 id="wpt">Web Platform Tests</h2>
           <div class={styles.totals}>
             <Total
-              pass={passed}
-              total={sum(wpt.suites, s => s.files ?? 0)}
-              of="of the test files we run"
+              pass={sum(wpt.suites, s => s.filesPass ?? 0)}
+              total={run}
+              of="of the files we run pass"
             />
             <Total
               pass={sum(wpt.suites, s => s.pass)}
               total={sum(wpt.suites, s => s.total)}
-              of="of the subtests in them"
+              of="of their subtests pass"
             />
             {areas.length > 0 && (
               <Total
-                pass={passed}
+                pass={run}
                 total={areas.reduce((n, area) => n + area.files, 0)}
-                of="of all test files in WPT"
+                of="of WPT is in this run so far"
               />
             )}
           </div>

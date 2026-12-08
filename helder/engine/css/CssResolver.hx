@@ -453,9 +453,11 @@ class CssResolver {
 	// its values have), so that a world whose values were computed when it
 	// was built links none of it)
 	static var computing:Null<(r:CssResolver, p:CssProperty, t:Array<CssTerm>) -> Array<CssTerm>> = null;
+	@:noCompletion public static var computeDefault:Null<(name:String, t:Array<CssTerm>) -> Array<CssTerm>> = null;
 
 	public static function computes() {
 		computing = (r, p, t) -> r.computed(p, t);
+		computeDefault = (name, t) -> CssComputed.terms(name, CssCanonical.terms(name, t), CssValues.DEFAULT);
 		registers = (r, rule, v) -> CssSyntax.computed(rule, CssScheme.values(v, r.dark), r.context(Width));
 	}
 
@@ -527,8 +529,9 @@ class CssResolver {
 	// font size, line height, viewport, parent or other property): what a
 	// closed world's sheets keep, computed when the program is built; null
 	// for the rest.
-	public static function contextFree(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
-		if (fromParent(p, t, _ -> []) != null || CssScheme.reads(t)) return null;
+	public static function contextFree(p:CssProperty, t:Array<CssTerm>, allowSystem = false):Null<Array<CssTerm>> {
+		if (fromParent(p, t, _ -> []) != null || (!allowSystem && CssScheme.reads(t))) return null;
+		if (allowSystem && hasLightDark(t)) return null;
 		if (p == Color && Lambda.exists(t, x -> switch x {
 			case Color(c): CssColors.deferred(c);
 			case _: false;
@@ -536,6 +539,14 @@ class CssResolver {
 		var name = CssProperties.name(p), canonical = CssCanonical.terms(name, t);
 		var a = CssComputed.terms(name, canonical, CONTEXTS[0]), b = CssComputed.terms(name, canonical, CONTEXTS[1]);
 		return CssIntern.key(a) == CssIntern.key(b) ? a : null;
+	}
+
+	static function hasLightDark(t:Array<CssTerm>):Bool {
+		for (x in t) switch x {
+			case Func(n, args): if (n == "light-dark" || hasLightDark(args)) return true;
+			case _:
+		}
+		return false;
 	}
 
 	// (two elements as unlike as can be: a value computed the same in both reads nothing of either)
