@@ -506,6 +506,29 @@ class ComputedBoxStyle extends BoxStyle {
 	// (the root's, or the body's: its overflow is the viewport's, its own visible, Overflow 3 §3.3)
 	@:allow(helder.engine.ui.box) var propagated = false;
 
+	// (translate, rotate, then scale before transform's own, Transforms 2 §5: one list)
+	function transforms():Array<CssTerm> {
+		var own = terms("transform");
+		if (keyword("translate") == "none" && keyword("rotate") == "none" && keyword("scale") == "none") return own;
+		var out:Array<CssTerm> = [], t = terms("translate"), r = terms("rotate"), k = terms("scale");
+		if (keyword("translate") != "none" && t.length > 0) out.push(Func("translate", t.slice(0, 2)));
+		// (an angle, about z: its axis z or 0 0 n; another axis' needs depth)
+		if (keyword("rotate") != "none" && r.length > 0) {
+			var flat = switch r {
+				case [_] | [_, Keyword("z")] | [Keyword("z"), _]: true;
+				case [Number(0, _), Number(0, _), Number(_, _), _]: true;
+				case _: false;
+			}
+			if (flat) for (x in r) if (x.match(Dimension(_, _) | Calc(_, _, _))) out.push(Func("rotate", [x]));
+		}
+		if (keyword("scale") != "none" && k.length > 0) out.push(Func("scale", [for (x in k.slice(0, 2)) switch x {
+			case Percentage(p): Number(p / 100, false);
+			case _: x;
+		}]));
+		for (x in own) if (!x.match(Keyword("none"))) out.push(x);
+		return out;
+	}
+
 	override function readTraits():Int {
 		positionWord = keyword("position");
 		var f = keyword("float"), x = keyword("overflow-x"), y = keyword("overflow-y"), v = keyword("visibility"), c = keyword("white-space-collapse");
@@ -535,7 +558,7 @@ class ComputedBoxStyle extends BoxStyle {
 		var anc = !anonymous && keyword("anchor-name") != "none" && terms("anchor-name").length > 0;
 		var spanAll = !anonymous && keyword("column-span") == "all";
 		var usesAnc = !anonymous && hasAnchorFunc();
-		var stacks = positioned && rare.zIndex != null || opacity < 1 || keyword("transform") != "none" && terms("transform").length > 0
+		var stacks = positioned && rare.zIndex != null || opacity < 1 || moved
 			|| positionWord == "fixed" || containment.stacking || iso || blend || bd;
 		// (Masking 1 §5, §7.1: a stacking context)
 		var shaped = !anonymous && (keyword("clip-path") != "none" || !imageless(terms("mask-image")));
@@ -670,7 +693,7 @@ class ComputedBoxStyle extends BoxStyle {
 		r.gridTemplateAreas = terms("grid-template-areas");
 		r.gridAutoFlow = terms("grid-auto-flow");
 		r.gridLines = [terms("grid-row-start"), terms("grid-row-end"), terms("grid-column-start"), terms("grid-column-end")];
-		r.transform = terms("transform");
+		r.transform = transforms();
 		r.transformOrigin = terms("transform-origin");
 		r.fontPalette = terms("font-palette");
 		r.fromFont = switch terms("text-decoration-thickness") {
