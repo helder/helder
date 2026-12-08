@@ -116,6 +116,7 @@ private class PageSlot {
 	public final fontFallbackOf = new Map<String, String>();
 	public final queuedFonts = new Map<String, Bool>();
 	public var pendingFontRecascade = false;
+	public var fontsDue = false;
 	public var loadGen = 0;
 	public var loadTask:Null<Task<Void>> = null;
 	public final pendingImages:Array<Task<Void>> = [];
@@ -1966,6 +1967,22 @@ class ContentProcess {
 		return b == null ? null : Resources.decodeText(b, kind);
 	}
 
+	// (fonts come a few at a time: their text laid out again once for those that come together)
+	function fontsLater(ps:PageSlot, gen:Int) {
+		if (ps.fontsDue) return;
+		ps.fontsDue = true;
+		Async.launch(_ -> {
+			Async.delay(0.06);
+			ps.fontsDue = false;
+			if (gen == ps.loadGen) {
+				Mount.fonts(ps.page);
+				FrameView.recascadeOwner(ps.page.document);
+				ps.dirty = true;
+				wake();
+			}
+		});
+	}
+
 	function getCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<Bytes> {
 		if (Resources.inlined(url)) return null;
 		if (ps.resources.has(url)) return ps.resources.peek(url);
@@ -1982,11 +1999,13 @@ class ContentProcess {
 					@:privateAccess ps.page.view.svgLoaded(url);
 					Mount.relayout(ps.page);
 					dispatchImageEvent(ps, url, "load");
-				} else if (kind == "Font" || kind == "Stylesheet") {
-					@:privateAccess ps.page.view.recascade(ps.page.view.cascade);
-					Mount.relayout(ps.page);
+				} else if (kind == "Stylesheet") {
+					// (its rules put among the others, what they match styled again: not every element of a page that loads
+					// its sheets as it is scrolled)
+					ps.page.document.bumpSheets();
+					ps.page.requestFrame();
 					FrameView.recascadeOwner(ps.page.document);
-				}
+				} else if (kind == "Font") fontsLater(ps, gen);
 				ps.dirty = true;
 				wake();
 			}

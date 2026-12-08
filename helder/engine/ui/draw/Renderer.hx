@@ -383,6 +383,10 @@ class Renderer implements TextureCanvas {
 		#end
 		b.bind(enc);
 		enc.setTexture(atlasSlot, atlasTexture, linear);
+		#if helder.eval
+		if (simple != null) covered(b);
+		var under = 0;
+		#end
 		for (r in 0...b.draws()) {
 			var t = textures[b.runs[r * 3]];
 			if (r == 0 || t != null) {
@@ -393,13 +397,19 @@ class Renderer implements TextureCanvas {
 			if (simple != null) {
 				var at = b.runs[r * 3 + 1], end = at + b.runs[r * 3 + 2], from = at;
 				while (at < end) {
+					if (under < hidden.length && hidden[under] == at) {
+						if (at > from) b.part(enc, from, at - from);
+						from = ++at;
+						under++;
+						continue;
+					}
 					if (!isPlain(b.bytes, at * STRIDE)) {
 						at++;
 						continue;
 					}
 					if (at > from) b.part(enc, from, at - from);
 					from = at;
-					while (at < end && isPlain(b.bytes, at * STRIDE)) at++;
+					while (at < end && isPlain(b.bytes, at * STRIDE) && !(under < hidden.length && hidden[under] == at)) at++;
 					enc.setPipeline(simple);
 					b.part(enc, from, at - from);
 					enc.setPipeline(pipe);
@@ -416,6 +426,48 @@ class Renderer implements TextureCanvas {
 	#if helder.eval
 	var plain:Null<Pipeline> = null;
 	var plainGroup:Null<Pipeline> = null;
+
+	// (the large quads a later opaque fill covers, by index, in order: not drawn, a page's backgrounds one over another)
+	final hidden:Array<Int> = [];
+	final covers:Array<Float> = [];
+
+	function covered(b:QuadBatch) {
+		hidden.resize(0);
+		covers.resize(0);
+		var q = b.count, d = b.bytes;
+		while (q-- > 0) {
+			var o = q * STRIDE;
+			if (d.getFloat(o + 64) < 32 || d.getFloat(o + 68) < 32) continue;
+			// (the pixels it can change: its corners', within its clip and its region)
+			var ax = d.getFloat(o + 8), ay = d.getFloat(o + 12), bx = d.getFloat(o + 24), by = d.getFloat(o + 28), cx = d.getFloat(o + 40), cy = d.getFloat(o + 44);
+			var dx = bx + cx - ax, dy = by + cy - ay;
+			var x0 = Math.max(Math.min(Math.min(ax, bx), Math.min(cx, dx)), Math.max(d.getFloat(o + 160), d.getFloat(o + 208)));
+			var y0 = Math.max(Math.min(Math.min(ay, by), Math.min(cy, dy)), Math.max(d.getFloat(o + 164), d.getFloat(o + 212)));
+			var x1 = Math.min(Math.max(Math.max(ax, bx), Math.max(cx, dx)), Math.min(d.getFloat(o + 168), d.getFloat(o + 216)));
+			var y1 = Math.min(Math.max(Math.max(ay, by), Math.max(cy, dy)), Math.min(d.getFloat(o + 172), d.getFloat(o + 220)));
+			x0 = Math.ffloor(x0);
+			y0 = Math.ffloor(y0);
+			x1 = Math.fceil(x1);
+			y1 = Math.fceil(y1);
+			var k = 0, gone = false;
+			while (k < covers.length && !gone) {
+				gone = x0 >= covers[k] && y0 >= covers[k + 1] && x1 <= covers[k + 2] && y1 <= covers[k + 3];
+				k += 4;
+			}
+			if (gone) {
+				hidden.push(q);
+				continue;
+			}
+			if (covers.length >= 96 || d.getFloat(o + 144) != 0 || d.getFloat(o + 92) < 1 || !isPlain(d, o)) continue;
+			// (an opaque fill's whole pixels: its own box's, which its corners reach a pixel past)
+			var mx = d.getFloat(o + 192) + d.getFloat(o + 200), my = d.getFloat(o + 196) + d.getFloat(o + 204), hx = d.getFloat(o + 64), hy = d.getFloat(o + 68);
+			covers.push(Math.fceil(Math.max(mx - hx, Math.max(d.getFloat(o + 160), d.getFloat(o + 208))) - 0.001));
+			covers.push(Math.fceil(Math.max(my - hy, Math.max(d.getFloat(o + 164), d.getFloat(o + 212))) - 0.001));
+			covers.push(Math.ffloor(Math.min(mx + hx, Math.min(d.getFloat(o + 168), d.getFloat(o + 216))) + 0.001));
+			covers.push(Math.ffloor(Math.min(my + hy, Math.min(d.getFloat(o + 172), d.getFloat(o + 220))) + 0.001));
+		}
+		hidden.reverse();
+	}
 
 	// (whether the quad at o is PlainShader's: an image or a fill, 64 pixels or more each way, unturned, no border, no rounding of it or its clip)
 	static function isPlain(b:Bytes, o:Int):Bool {
@@ -1872,11 +1924,12 @@ class Renderer implements TextureCanvas {
 			pushOpacity(a);
 			return;
 		}
-		var bd:Null<Backdrop> = null, g = spareGroups.pop() ?? new Group();
+		var bd:Null<Backdrop> = null, g = fitting(Std.int(gw), Std.int(gh), true);
 		if (mode >= 0) {
 			// (the group's own, its texture again at its next)
 			bd = g.behind ??= new Backdrop();
-			capturePixels(bd, gx0, gy0, Std.int(gw), Std.int(gh));
+			bd.ux = bd.uy = 0;
+			if (gw * gh < SETTLED || !settle(bd, gx0, gy0, Std.int(gw), Std.int(gh))) capturePixels(bd, gx0, gy0, Std.int(gw), Std.int(gh));
 		}
 		g.clear(Std.int(gw), Std.int(gh));
 		g.x = gx0;
@@ -1902,6 +1955,115 @@ class Renderer implements TextureCanvas {
 		targetW = gw;
 		targetH = gh;
 		alpha = 1;
+	}
+
+	// (a spare group whose texture holds w x h, the smallest; a blend's with its backdrop's too. Any of them, a frame's
+	// blends each took another's and made its textures again at its size, every frame, till the driver stopped for a second)
+	function fitting(w:Int, h:Int, blends:Bool):Group {
+		var best = -1, least = Math.POSITIVE_INFINITY;
+		for (i in 0...spareGroups.length) {
+			var g = spareGroups[i];
+			if (g.texture == null || g.textureWidth < w || g.textureHeight < h || (g.blendOut != null) != blends) continue;
+			var area = g.textureWidth * 1.0 * g.textureHeight;
+			if (area < least) {
+				least = area;
+				best = i;
+			}
+		}
+		if (best < 0) return new Group();
+		var g = spareGroups[best];
+		spareGroups.splice(best, 1);
+		return g;
+	}
+
+	static inline var SETTLED = 128 * 1024;
+
+	// (a large blend's backdrop: what the batch has drawn so far drawn now, into a texture of the target's size, which the
+	// batch goes on from and the blend reads. Captured, it was all drawn again: twice a frame's work under a section's
+	// overlay, linear.app's at 50 ms a frame on a GT 710)
+	function settle(b:Backdrop, gx0:Float, gy0:Float, gw:Int, gh:Int):Bool {
+		if (templating || cutting || keep || batch == kept.batch || targetW > device.maxTextureSize || targetH > device.maxTextureSize) return false;
+		var w = Std.int(targetW), h = Std.int(targetH), s = fitting(w, h, false);
+		s.open(device, w, h);
+		var tw = s.textureWidth, th = s.textureHeight, src = batch.bytes, runs = batch.runs, dst = s.batch, key = 0;
+		for (r in 0...batch.draws()) {
+			var t = runTextures[runs[r * 3]];
+			if (r == 0) s.textures[0] = t else if (t != s.textures[key]) {
+				s.textures.push(t);
+				key++;
+			}
+			for (i in runs[r * 3 + 1]...runs[r * 3 + 1] + runs[r * 3 + 2]) {
+				var at = dst.add(key);
+				dst.bytes.blit(at, src, i * STRIDE, STRIDE);
+				move(dst.bytes, at, 0, 0, tw, th);
+			}
+		}
+		var bg = batch == quads ? background : Color.TRANSPARENT;
+		ClearValue.set(s.pass.colors[0], bg.r / 255, bg.g / 255, bg.b / 255, bg.a / 255);
+		if (groupPipeline == null) {
+			var d = UiShader.pipeline({blend: Premultiplied});
+			d.layout = layout();
+			d.colorFormat = RGBA8;
+			groupPipeline = device.createPipeline(d);
+		}
+		uploadAtlas();
+		for (c in closedGroups) before.push(enc -> render(enc, c, c.pass));
+		closedGroups.resize(0);
+		before.push(enc -> render(enc, s, s.pass));
+		gpu.set(s.id, s.texture);
+		// (the batch again from it alone)
+		batch.clear();
+		runTextures.resize(0);
+		runTextures.push(null);
+		run = 0;
+		outerLive();
+		var sa = ma, sb = mb, sc = mc, sd = md, se = me, sf = mf, sk = mk, sflat = flat, salign = aligned, a = alpha;
+		var cx0 = clipX0, cy0 = clipY0, cx1 = clipX1, cy1 = clipY1, r0 = clipR0, r1 = clipR1, r2 = clipR2, r3 = clipR3;
+		ma = md = mk = 1;
+		mb = mc = me = mf = 0;
+		flat = aligned = true;
+		alpha = 1;
+		clipX0 = ox;
+		clipY0 = oy;
+		clipX1 = ox + w;
+		clipY1 = oy + h;
+		clipR0 = clipR1 = clipR2 = clipR3 = 0;
+		qr0 = qr1 = qr2 = qr3 = qw0 = qw1 = qw2 = qw3 = 0;
+		quad(ox, oy, ox + w, oy + h, 0, 0, w / tw, h / th, Color.WHITE, 0, 2, 0, 0, s.id);
+		ma = sa;
+		mb = sb;
+		mc = sc;
+		md = sd;
+		me = se;
+		mf = sf;
+		mk = sk;
+		flat = sflat;
+		aligned = salign;
+		alpha = a;
+		clipX0 = cx0;
+		clipY0 = cy0;
+		clipX1 = cx1;
+		clipY1 = cy1;
+		clipR0 = r0;
+		clipR1 = r1;
+		clipR2 = r2;
+		clipR3 = r3;
+		s.frame = frames;
+		s.ready = false;
+		blended.push(s);
+		b.texture = s.texture;
+		b.scale = scale;
+		b.fx = gx0;
+		b.fy = gy0;
+		b.px = Std.int(gx0);
+		b.py = Std.int(gy0);
+		b.ux = Std.int(gx0 - ox);
+		b.uy = Std.int(gy0 - oy);
+		b.pw = gw;
+		b.ph = gh;
+		b.tw = tw;
+		b.th = th;
+		return true;
 	}
 
 	function capturePixels(b:Backdrop, gx0:Float, gy0:Float, gw:Int, gh:Int) {
@@ -1989,13 +2151,12 @@ class Renderer implements TextureCanvas {
 			g.free(device);
 			g.target(device, Group.room(gw, device.maxTextureSize), Group.room(gh, device.maxTextureSize));
 		}
-		if (g.blendOut == null || g.blendOutW != gw || g.blendOutH != gh) {
-			if (g.blendOut != null) device.destroyTexture(g.blendOut);
-			g.blendOut = device.createTexture({width: gw, height: gh, format: RGBA8, renderTarget: true});
-			g.blendOutW = gw;
-			g.blendOutH = gh;
-		}
+		// (as large as its texture, of the same few sizes: one of its own size was made each frame it scrolled into view)
 		var tw = g.textureWidth, th = g.textureHeight;
+		if (g.blendOut == null || g.blendOutW != tw || g.blendOutH != th) {
+			if (g.blendOut != null) device.destroyTexture(g.blendOut);
+			g.blendOut = device.createTexture({width: g.blendOutW = tw, height: g.blendOutH = th, format: RGBA8, renderTarget: true});
+		}
 		var d = g.batch.bytes;
 		for (i in 0...g.batch.count) move(d, i * STRIDE, 0, 0, tw, th);
 		if (blendPipeline == null) {
@@ -2026,12 +2187,12 @@ class Renderer implements TextureCanvas {
 		var ub = Bytes.alloc(48);
 		ub.setFloat(0, 0);
 		ub.setFloat(4, 0);
-		ub.setFloat(8, gw / tw);
-		ub.setFloat(12, gh / th);
-		ub.setFloat(16, 0);
-		ub.setFloat(20, 0);
-		ub.setFloat(24, bd.pw / bd.tw);
-		ub.setFloat(28, bd.ph / bd.th);
+		ub.setFloat(8, 1);
+		ub.setFloat(12, 1);
+		ub.setFloat(16, bd.ux / bd.tw);
+		ub.setFloat(20, bd.uy / bd.th);
+		ub.setFloat(24, tw / bd.tw);
+		ub.setFloat(28, th / bd.th);
 		ub.setFloat(32, g.blendMode);
 		ub.setFloat(36, g.alpha);
 		ub.setFloat(40, 0);
@@ -2055,7 +2216,7 @@ class Renderer implements TextureCanvas {
 		flat = aligned = true;
 		alpha = 1;
 		qr0 = qr1 = qr2 = qr3 = qw0 = qw1 = qw2 = qw3 = 0;
-		quad(g.x, g.y, g.x + gw, g.y + gh, 0, 0, 1, 1, Color.WHITE, 0, 2, 0, 0, g.id);
+		quad(g.x, g.y, g.x + gw, g.y + gh, 0, 0, gw / tw, gh / th, Color.WHITE, 0, 2, 0, 0, g.id);
 		ma = sa;
 		mb = sb;
 		mc = sc;
@@ -2790,6 +2951,47 @@ class Renderer implements TextureCanvas {
 	// a quad over x0, y0, x1, y1 grown by margin m (a rectangle's anti-aliased
 	// edge, a shadow's blur), its texture coordinates growing with it; its
 	// corners and border sides: qr*, qw*; an instance of UiShader's quad
+	#if helder.eval
+	static inline var HOLLOW = 128;
+	var strip:Null<Array<Float>> = null;
+	var holeX0 = 0.0;
+	var holeY0 = 0.0;
+	var holeX1 = 0.0;
+	var holeY1 = 0.0;
+
+	// (whether a large quad leaves most of it as it is, and where (hole): a border around no fill, a shadow under its
+	// box, an inset one past its blur. Each pixel of it cost a weak GPU the whole shader for nothing: linear.app draws
+	// ten such boxes over each other, most of its frame)
+	function hollow(x0:Float, y0:Float, x1:Float, y1:Float, fill:Color, mode:Float, blur:Float):Bool {
+		var r = Math.max(Math.max(qr0, qr1), Math.max(qr2, qr3)), d:Float, dx = 0.0, dy = 0.0;
+		if (mode == 0) {
+			if (fill.a != 0) return false;
+			d = Math.max(Math.max(qw0, qw1), Math.max(qw2, qw3));
+		} else {
+			if (mode == 3 && qw3 != 1) return false;
+			d = qw2 + (mode == 4 ? 3 * blur : 0);
+			dx = mode == 3 ? -qw0 : qw0;
+			dy = mode == 3 ? -qw1 : qw1;
+			if (d < 0) r -= d;
+		}
+		// (inside a corner's arc: its radius less that over the root of 2)
+		d += r * 0.3 + 1;
+		holeX0 = Math.fceil(x0 + dx + d);
+		holeY0 = Math.fceil(y0 + dy + d);
+		holeX1 = Math.ffloor(x1 + dx - d);
+		holeY1 = Math.ffloor(y1 + dy - d);
+		// (an inset shadow's within its own box too, which rounds its corners)
+		if (mode == 4) {
+			var e = r * 0.3 + 1;
+			holeX0 = Math.max(holeX0, Math.fceil(x0 + e));
+			holeY0 = Math.max(holeY0, Math.fceil(y0 + e));
+			holeX1 = Math.min(holeX1, Math.ffloor(x1 - e));
+			holeY1 = Math.min(holeY1, Math.ffloor(y1 - e));
+		}
+		return holeX1 - holeX0 > HOLLOW / 2 && holeY1 - holeY0 > HOLLOW / 2;
+	}
+	#end
+
 	function quad(x0:Float, y0:Float, x1:Float, y1:Float, u0:Float, v0:Float, u1:Float, v1:Float, fill:Color, border:Color, mode:Float, blur:Float,
 			m:Float, image:Int) {
 		// (an image: its texture bound, its place in a page and its texels'
@@ -2805,6 +3007,31 @@ class Renderer implements TextureCanvas {
 			by = Math.min(by, cutY1);
 			if (ax >= bx || ay >= by) return;
 		}
+		#if helder.eval
+		if (strip != null) {
+			ax = Math.max(ax, strip[0]);
+			ay = Math.max(ay, strip[1]);
+			bx = Math.min(bx, strip[2]);
+			by = Math.min(by, strip[3]);
+			if (ax >= bx || ay >= by) return;
+		} else if (mode != 1 && mode != 2 && flat && !templating && bx - ax > HOLLOW && by - ay > HOLLOW && hollow(x0, y0, x1, y1, fill, mode, blur)) {
+			// (four strips around what it leaves as it is)
+			var i0 = holeX0, j0 = holeY0, i1 = holeX1, j1 = holeY1, d = dash;
+			for (k in 0...4) {
+				strip = switch k {
+					case 0: [ax, ay, bx, j0];
+					case 1: [ax, j0, i0, j1];
+					case 2: [i1, j0, bx, j1];
+					case _: [ax, j1, bx, by];
+				}
+				dash = d;
+				quad(x0, y0, x1, y1, u0, v0, u1, v1, fill, border, mode, blur, m, image);
+			}
+			dash = Solid;
+			strip = null;
+			return;
+		}
+		#end
 		if (mode == 2) {
 			var e = image < 0 ? null : textures.get(image);
 			// (neither an image of its own nor a group's or a tile's)
@@ -2970,14 +3197,14 @@ private class Group {
 
 	public function new() {}
 
-	// (begun for a part of w x h: its texture at least that, grown by 64s; exact: that)
+	// (begun for a part of w x h: its texture at least that, room's; exact: that)
 	public function open(device:Device, w:Int, h:Int, exact = false) {
 		width = w;
 		height = h;
 		if (texture == null || textureWidth < w || textureHeight < h || exact && (textureWidth != w || textureHeight != h)) {
 			free(device);
 			var most = device.maxTextureSize;
-			target(device, exact ? w : Std.int(Math.min(most, Math.ceil(w / 64) * 64)), exact ? h : Std.int(Math.min(most, Math.ceil(h / 64) * 64)));
+			target(device, exact ? w : room(w, most), exact ? h : room(h, most));
 		}
 		clear(w, h);
 	}

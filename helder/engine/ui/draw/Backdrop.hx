@@ -23,6 +23,9 @@ class Backdrop {
 	public var ph = 0;
 	public var tw = 0;
 	public var th = 0;
+	// (where in the texture the part is)
+	@:allow(helder.engine.ui) var ux = 0;
+	@:allow(helder.engine.ui) var uy = 0;
 	public var fx = 0.0;
 	public var fy = 0.0;
 	public var scale = 1.0;

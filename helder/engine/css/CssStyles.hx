@@ -732,12 +732,40 @@ class CssStyles extends CssComputing {
 	var docSheetCount = 0;
 	var docSheetLoader:Null<() -> Array<CssTreeSheet>> = null;
 
-	// (rules that change more than what their selectors match: a layer, a font, a registered property)
+	// (rules that change more than what their selectors match: a font, a page; a layer or a registered property may not:
+	// keeps)
 	static function hasComplexAtRule(rules:Array<CssSheetRule>):Bool {
 		for (r in rules) switch r {
-			case Style(_, _) | Keyframes(_):
+			case Style(_, _) | Keyframes(_) | Property(_):
+			case Layer(name, inner) if (name != null): if (inner != null && hasComplexAtRule(inner)) return true;
 			case Media(_, inner): if (hasComplexAtRule(inner)) return true;
 			case _: return true;
+		}
+		return false;
+	}
+
+	// (whether the layers there were are in the same order still, and the custom properties registered the same: a
+	// chunk of a page's CSS says them again)
+	function keeps(was:Map<String, Int>, properties:Map<String, helder.engine.css.CssSyntax.CssPropertyRule>):Bool {
+		var names = [for (n in was.keys()) if (layers.exists(n)) n];
+		names.sort((a, b) -> was.get(a) - was.get(b));
+		for (i in 1...names.length) if (layers.get(names[i - 1]) >= layers.get(names[i])) return false;
+		for (n => p in properties) if (!registered.exists(n)) return false;
+		for (n => p in registered) {
+			var old = properties.get(n);
+			if (old == null) return false;
+			if (old != p && (old.syntax != p.syntax || old.inherits != p.inherits || (old.initial == null) != (p.initial == null)
+				|| p.initial != null && Css.serialize(old.initial) != Css.serialize(p.initial))) return false;
+		}
+		return true;
+	}
+
+	// (a layer among the rules not known yet)
+	function layersNew(rules:Array<CssSheetRule>, origin:CssOrigin):Bool {
+		for (r in rules) switch r {
+			case Layer(name, inner): if (!layers.exists(key(origin, name)) || inner != null && layersNew(inner, origin)) return true;
+			case Media(_, inner): if (layersNew(inner, origin)) return true;
+			case _:
 		}
 		return false;
 	}
@@ -805,6 +833,7 @@ class CssStyles extends CssComputing {
 					}
 				case Media(m, inner):
 					if (m.container != null || m.matches(media)) collect(inner, put);
+				case Layer(_, inner) if (inner != null): collect(inner, put);
 				case _:
 			}
 		}
@@ -819,7 +848,8 @@ class CssStyles extends CssComputing {
 		docSheetCount = next.length;
 		lastSheetVersion = version;
 		// (sheets after the last: their rules after the others', nothing indexed again)
-		if (from == old.length && adopted.length == 0) {
+		var layersWere = layers.copy(), registeredWere = registered.copy();
+		if (from == old.length && adopted.length == 0 && !layersNew(come, Author)) {
 			for (i in from...next.length) {
 				var s = next[i];
 				if (s.media != null) queries.push(s.media);
@@ -827,6 +857,7 @@ class CssStyles extends CssComputing {
 			}
 			reindexed++;
 		} else reindex();
+		if (!keeps(layersWere, registeredWere)) return null;
 		if (n > 0 && skip != null) skipped.push(changed);
 		shared.clear();
 		sharer.clear();

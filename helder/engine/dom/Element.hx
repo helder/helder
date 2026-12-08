@@ -73,6 +73,7 @@ class Element extends Node {
 			case _: OTHER;
 		}
 		tag = ns == OTHER ? Tags.OTHER : id >= 0 ? id : Tags.id(localName);
+		if (tag == Tags.BASE) Document.based = true;
 		if (localName == "style" || localName == "link") nodeFlags = Node.FLAG_SHEET;
 		else if (localName == "slot") nodeFlags = Node.FLAG_SLOT;
 		else if (localName == "iframe" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;

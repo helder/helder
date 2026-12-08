@@ -552,10 +552,13 @@ class Document extends Node {
 	public function getElementsByName(elementName:String):NodeList
 		return new NodeList(this, null, e -> e.namespaceURI == Namespaces.HTML && e.getAttribute("name") == elementName);
 
+	// (a <base> was made in some document: none, no document is looked through for one, each link's href read does)
+	@:allow(helder.engine.dom) static var based = false;
+
 	// the document base URL (HTML 2.5.3): first HTML <base href> resolved against fallbackBaseUrl ?? url
 	public function baseUrl():String {
 		var fallback = fallbackBaseUrl ?? url;
-		if (resolveUrl != null) {
+		if (resolveUrl != null && based) {
 			var n = firstChild;
 			while (n != null) {
 				if (n.nodeType == Node.ELEMENT_NODE) {
