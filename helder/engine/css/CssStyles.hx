@@ -204,6 +204,7 @@ class CssStyles extends CssComputing {
 			?adoptedLoader:Array<Dynamic>->Array<CssTreeSheet>) {
 		this.document = document;
 		super(media);
+		numbered = false;
 		// (its sheets' values computed as each element needs them)
 		CssResolver.computes();
 		CssComputing.customTerms = customTermsOf;
@@ -261,6 +262,7 @@ class CssStyles extends CssComputing {
 		bloom.reset();
 		sharer.hasCache.clear();
 		root = null;
+		forgotten = null;
 		prematched = null;
 		prematchedVersion = -1;
 		prematchedDone = false;
@@ -484,6 +486,21 @@ class CssStyles extends CssComputing {
 		if (rootNode == null && (elements.length < CssParallel.THRESHOLD || CssParallel.workerCount() <= 1)) {
 			return 0;
 		}
+		return prematch(elements);
+	}
+
+	// (the elements forget let go, where they are many: matched together once one is styled again)
+	var forgotten:Null<Array<Element>> = null;
+
+	function matchForgotten() {
+		var els = forgotten;
+		forgotten = null;
+		if (els == null || !parallel || index.hasNamespacedAttr || CssParallel.workerCount() <= 1) return;
+		if (Node.shadows != null) els = [for (el in els) if (Slots.rootShadow(el) == null && Slots.shadowOf(el) == null && firstAssignedSlot(el) == null) el];
+		if (els.length >= CssParallel.THRESHOLD) prematch(els);
+	}
+
+	function prematch(elements:Array<Element>):Int {
 		var results = CssParallel.matchBatch(index, elements, parallel);
 		var map = new ObjectMap<Element, Array<CssIndexed<Rule>>>();
 		for (i in 0...elements.length) map.set(elements[i], results[i]);
@@ -516,7 +533,7 @@ class CssStyles extends CssComputing {
 		}
 		var s = cache.get(el);
 		if (s != null) return s;
-		if (!prematchedDone && parallel) matchAll();
+		if (!prematchedDone && parallel) matchAll() else if (forgotten != null) matchForgotten();
 		var p = Node.shadows == null ? el.parentNode : Slots.flatParent(el);
 		var parent = p != null && p.nodeType == Node.ELEMENT_NODE ? computed(cast p) : null;
 		s = style(el, null, parent, document.documentElement == el);
@@ -568,10 +585,12 @@ class CssStyles extends CssComputing {
 	// go, made again when next asked. The sharing cache's candidates and
 	// twins go too: what made two elements equivalent may have changed.
 	public function forget(elements:Iterable<Element>) {
+		var gone:Null<Array<Element>> = null;
 		for (el in elements) {
-			cache.remove(el);
+			if (cache.remove(el)) (gone ??= []).push(el);
 			for (m in pseudoCache) m.remove(el);
 		}
+		forgotten = gone != null && gone.length >= CssParallel.THRESHOLD ? gone : null;
 		prematched = null;
 		prematchedVersion = -1;
 		sharer.clear();
@@ -973,6 +992,7 @@ class CssStyles extends CssComputing {
 		attrUses = false;
 		targets = false;
 		explicitCounters = false;
+		numbered = false;
 		authorListStyle = false;
 		importantFast = 0;
 		important = false;
@@ -987,6 +1007,7 @@ class CssStyles extends CssComputing {
 		registeredInitials.clear();
 		keyframes.clear();
 		paged = null;
+		forgotten = null;
 		prematched = null;
 		prematchedVersion = -1;
 		prematchedDone = false;
@@ -1085,10 +1106,10 @@ class CssStyles extends CssComputing {
 		var again = again;
 		this.again = null;
 		var attribute = pseudo == null && declarations != null && el.hasAttributes() ? el.getAttribute("style") : null;
-		if (attribute != null && (!containerUnits || !explicitCounters || !authorListStyle)) {
+		if (attribute != null && (!containerUnits || !numbered || !authorListStyle)) {
 			var low = Css.lower(attribute);
 			if (!containerUnits && low.indexOf("cq") >= 0) containerUnits = true;
-			if (!explicitCounters && low.indexOf("counter") >= 0) explicitCounters = true;
+			if (!numbered && low.indexOf("counter") >= 0) explicitCounters = numbered = true;
 			if (!authorListStyle && low.indexOf("list-style") >= 0) authorListStyle = true;
 		}
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
@@ -1687,9 +1708,11 @@ class CssStyles extends CssComputing {
 				c.rank = CssResolver.KEYFRAME;
 				out.push(c);
 			}
-		}
+		} else if (out.length > MANY) CssResolver.prune(out);
 		return cascaded(out, parent, pseudo, isRoot, item, el, again?.customs);
 	}
+
+	static inline var MANY = 12;
 
 	override function rootStyle():Null<CssStyle> {
 		var r = document.documentElement;
@@ -1772,7 +1795,10 @@ class CssStyles extends CssComputing {
 				for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 				for (d in declarations) if (!targets && targeting(d)) targets = true;
 				for (d in declarations) {
-					if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
+					if ((!explicitCounters || !numbered && origin != UserAgent) && usesCounterDecl(d)) {
+						explicitCounters = true;
+						if (origin != UserAgent) numbered = true;
+					}
 					if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
 					markImportantFast(d);
 				}
@@ -1917,7 +1943,10 @@ class CssStyles extends CssComputing {
 					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 					for (d in declarations) if (!targets && targeting(d)) targets = true;
 					for (d in declarations) {
-						if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
+						if ((!explicitCounters || !numbered && origin != UserAgent) && usesCounterDecl(d)) {
+							explicitCounters = true;
+							if (origin != UserAgent) numbered = true;
+						}
 						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
 						markImportantFast(d);
 					}
@@ -2049,7 +2078,10 @@ class CssStyles extends CssComputing {
 					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 					for (d in declarations) if (!targets && targeting(d)) targets = true;
 					for (d in declarations) {
-						if (!explicitCounters && usesCounterDecl(d)) explicitCounters = true;
+						if ((!explicitCounters || !numbered && origin != UserAgent) && usesCounterDecl(d)) {
+							explicitCounters = true;
+							if (origin != UserAgent) numbered = true;
+						}
 						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
 						markImportantFast(d);
 					}

@@ -21,15 +21,15 @@ using StringTools;
 // and HTML's tags find their rules; CssMatcher decides the case. An
 // attribute selector with a namespace goes to the universal bucket.
 class CssRuleIndex<T> {
-	final ids = new Map<String, Array<CssIndexed<T>>>();
-	final classes = new Map<String, Array<CssIndexed<T>>>();
-	final tags = new Map<String, Array<CssIndexed<T>>>();
-	final tagBuckets = new Vector<Null<Array<CssIndexed<T>>>>(Tags.DESC + 1);
-	final attributes = new Map<String, Array<CssIndexed<T>>>();
+	final ids = new Map<String, CssEntries<T>>();
+	final classes = new Map<String, CssEntries<T>>();
+	final tags = new Map<String, CssEntries<T>>();
+	final tagBuckets = new Vector<Null<CssEntries<T>>>(Tags.DESC + 1);
+	final attributes = new Map<String, CssEntries<T>>();
 	// (each attribute bucket's names and entries, for hasAttributeNS without anonymous-struct reads or map lookups)
 	final attrBuckets:Array<CssAttrBucket<T>> = [];
-	final universal:Array<CssIndexed<T>> = [];
-	final roots:Array<CssIndexed<T>> = [];
+	final universal = new CssEntries<T>();
+	final roots = new CssEntries<T>();
 	var count = 0;
 	// (whether any entry is in an id, class, or tag bucket)
 	var hasIds = false;
@@ -78,19 +78,17 @@ class CssRuleIndex<T> {
 				var k = Css.lower(name);
 				var arr = attributes.get(k);
 				if (arr == null) {
-					arr = [e];
-					attributes.set(k, arr);
+					attributes.set(k, arr = new CssEntries());
 					attrBuckets.push(new CssAttrBucket(name, k, arr));
-				} else {
-					arr.push(e);
 				}
+				arr.push(e);
 			case Anywhere: universal.push(e);
 		}
 	}
 
-	static function push<T>(m:Map<String, Array<CssIndexed<T>>>, k:String, e:CssIndexed<T>):Array<CssIndexed<T>> {
+	static function push<T>(m:Map<String, CssEntries<T>>, k:String, e:CssIndexed<T>):CssEntries<T> {
 		var a = m.get(k);
-		if (a == null) m.set(k, a = []);
+		if (a == null) m.set(k, a = new CssEntries());
 		a.push(e);
 		return a;
 	}
@@ -134,28 +132,38 @@ class CssRuleIndex<T> {
 				if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower))) append(a.entries, out);
 			}
 		}
-		if (roots.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE) append(roots, out);
-		if (universal.length > 0) append(universal, out);
+		if (roots.all.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE) append(roots, out);
+		if (universal.all.length > 0) append(universal, out);
 	}
 
-	static inline function append<T>(a:Null<Array<CssIndexed<T>>>, out:Array<CssIndexed<T>>)
-		if (a != null) for (e in a) out.push(e);
+	static inline function append<T>(a:Null<CssEntries<T>>, out:Array<CssIndexed<T>>)
+		if (a != null) for (e in a.all) out.push(e);
 
-	function matchBucket(bucket:Null<Array<CssIndexed<T>>>, el:Element, out:Array<CssIndexed<T>>, bloom:Null<CssBloom>, scope:Null<Element>,
+	// (most are told not to match by their filter alone, read in a row: the subject's own tag and classes, then its
+	// ancestors')
+	function matchBucket(bucket:Null<CssEntries<T>>, el:Element, out:Array<CssIndexed<T>>, bloom:Null<CssBloom>, scope:Null<Element>,
 			cache:Null<CssMatcher.CssHasCache>, host:Null<Element>, fastType:Int) {
 		if (bucket == null) return;
-		var state = el.state;
-		var i = 0, n = bucket.length;
+		var state = el.state, all = bucket.all, filter = bucket.filter;
+		var without = ~CssReads.mask(el), lo = bloom == null ? 0 : ~bloom.maskLo, hi = bloom == null ? 0 : ~bloom.maskHi;
+		var i = 0, n = all.length, at = 0;
+		visited += n;
 		while (i < n) {
-			var e = bucket[i++];
-			visited++;
+			if (filter[at] & without != 0 || filter[at + 1] & lo != 0 || filter[at + 2] & hi != 0) {
+				rejected++;
+				i++;
+				at += CssEntries.FILTER;
+				continue;
+			}
+			at += CssEntries.FILTER;
+			var e = all[i++];
 			var sel = e.selector;
 			if (fastType != 0 && sel.fastBucket == fastType) {
 				matched++;
 				out.push(e);
 				continue;
 			}
-			if (bloom != null && !bloom.mightMatch(sel)) {
+			if (bloom != null && !bloom.mightMatchFull(sel)) {
 				rejected++;
 				continue;
 			}
@@ -172,13 +180,20 @@ class CssRuleIndex<T> {
 		}
 	}
 
-	static function matchBucketReadOnly<T>(bucket:Null<Array<CssIndexed<T>>>, el:Element, out:Array<CssIndexed<T>>, bloom:Null<CssBloom>,
+	static function matchBucketReadOnly<T>(bucket:Null<CssEntries<T>>, el:Element, out:Array<CssIndexed<T>>, bloom:Null<CssBloom>,
 			scope:Null<Element>, cache:Null<CssMatcher.CssHasCache>, host:Null<Element>, fastType:Int) {
 		if (bucket == null) return;
-		var state = el.state;
-		var i = 0, n = bucket.length;
+		var state = el.state, all = bucket.all, filter = bucket.filter;
+		var without = ~CssReads.mask(el), lo = bloom == null ? 0 : ~bloom.maskLo, hi = bloom == null ? 0 : ~bloom.maskHi;
+		var i = 0, n = all.length, at = 0;
 		while (i < n) {
-			var e = bucket[i++];
+			if (filter[at] & without != 0 || filter[at + 1] & lo != 0 || filter[at + 2] & hi != 0) {
+				i++;
+				at += CssEntries.FILTER;
+				continue;
+			}
+			at += CssEntries.FILTER;
+			var e = all[i++];
 			var sel = e.selector;
 			if (fastType != 0 && sel.fastBucket == fastType) {
 				out.push(e);
@@ -186,7 +201,7 @@ class CssRuleIndex<T> {
 			}
 			var req = sel.subjectState;
 			if (req != 0 && (state & req) != req) continue;
-			if (bloom != null && !bloom.mightMatch(sel)) continue;
+			if (bloom != null && !bloom.mightMatchFull(sel)) continue;
 			if (CssMatcher.matches(sel, el, scope, cache, host)) out.push(e);
 		}
 	}
@@ -242,9 +257,9 @@ class CssRuleIndex<T> {
 					matchBucket(a.entries, el, out, bloom, scope, cache, host, 0);
 			}
 		}
-		if (roots.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)
+		if (roots.all.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)
 			matchBucket(roots, el, out, bloom, scope, cache, host, 0);
-		if (universal.length > 0)
+		if (universal.all.length > 0)
 			matchBucket(universal, el, out, bloom, scope, cache, host, 0);
 		// (each entry in one bucket: sorted by order, no duplicates)
 		// (in place: few, mostly in order already)
@@ -324,9 +339,9 @@ class CssRuleIndex<T> {
 					matchBucketReadOnly(a.entries, el, out, bloom, scope, cache, host, 0);
 			}
 		}
-		if (roots.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)
+		if (roots.all.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)
 			matchBucketReadOnly(roots, el, out, bloom, scope, cache, host, 0);
-		if (universal.length > 0)
+		if (universal.all.length > 0)
 			matchBucketReadOnly(universal, el, out, bloom, scope, cache, host, 0);
 		for (i in from + 1...out.length) {
 			var e = out[i], j = i;
@@ -412,13 +427,33 @@ class CssIndexed<T> {
 	}
 }
 
+// (a bucket's entries, and what tells most of them not to match, three numbers each: their subject's needs, their
+// ancestors' Bloom mask)
+private class CssEntries<T> {
+	public static inline var FILTER = 3;
+
+	public final all:Array<CssIndexed<T>> = [];
+	public final filter:Array<Int> = [];
+
+	public function new() {}
+
+	public function push(e:CssIndexed<T>) {
+		var s = e.selector;
+		all.push(e);
+		// (a host's own: matched as featureless, its tag and classes not read; :host needs none)
+		filter.push(s.needs[s.needs.length - 1]);
+		filter.push(s.maskLo);
+		filter.push(s.maskHi);
+	}
+}
+
 private class CssAttrBucket<T> {
 	public final written:String;
 	public final lower:String;
 	public final sameCase:Bool;
-	public final entries:Array<CssIndexed<T>>;
+	public final entries:CssEntries<T>;
 
-	public function new(written:String, lower:String, entries:Array<CssIndexed<T>>) {
+	public function new(written:String, lower:String, entries:CssEntries<T>) {
 		this.written = written;
 		this.lower = lower;
 		this.sameCase = written == lower;

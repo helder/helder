@@ -82,6 +82,9 @@ class CssComputing {
 	// what an engine with fonts installs; null, they stay as written
 	public var metrics:Null<CssFontQuery->CssFontMetrics> = null;
 
+	// whether the page's own rules count (counter-increment, counter()): a box more or less may change others' text
+	@:allow(helder.engine.css) var numbered = true;
+
 	// (the metrics of a font's computed values: an element's, a resolver's on the way)
 	@:allow(helder.engine.css) @:allow(helder.core.css)
 	function fontMetrics(get:CssProperty->Array<CssTerm>, size:Float):Null<CssFontMetrics> {
@@ -124,21 +127,19 @@ class CssComputing {
 		}
 		var rtl = r.keyword(Direction) == "rtl";
 		r.forget();
+		var declared = new haxe.ds.Vector<Bool>(CssGroups.COUNT, false), groupOf = groupsOf();
 		for (c in out) {
 			var id = c.d.id;
-			if (id >= 0 && id != (Direction : Int)) push(r.cascaded, CssProperties.physical(cast id, rtl), c);
+			if (id < 0) continue;
+			if (id != (Direction : Int)) push(r.cascaded, id = CssProperties.physical(cast id, rtl), c);
+			if (groupOf[id] >= 0) declared[groupOf[id]] = true;
 		}
 		var groups = [];
 		var base = initialGroups();
 		for (g in 0...CssGroups.COUNT) {
 			var from = CssGroups.inherited(g) && parent != null ? @:privateAccess parent.group(g) : base[g];
 			var members = CssProperties.members[g];
-			var touched = extra(g, r, parent, pseudo, isRoot, item);
-			if (!touched) for (p in members) if (r.declares(cast p)) {
-				touched = true;
-				break;
-			}
-			if (!touched) {
+			if (!declared[g] && !extra(g, r, parent, pseudo, isRoot, item)) {
 				groups.push(from);
 				continue;
 			}
@@ -156,6 +157,16 @@ class CssComputing {
 		s.readVars(r.varReads);
 		return s;
 	}
+
+	// (each property's group, -1: none)
+	static function groupsOf():haxe.ds.Vector<Int> {
+		if (groupOf != null) return groupOf;
+		var v = new haxe.ds.Vector<Int>(CssProperties.COUNT, -1);
+		for (g => m in CssProperties.members) for (p in m) v[p] = g;
+		return groupOf = v;
+	}
+
+	static var groupOf:Null<haxe.ds.Vector<Int>> = null;
 
 	static inline function push(m:IntMap<Array<CssCandidate>>, id:Int, c:CssCandidate) {
 		var l = m.get(id);

@@ -82,15 +82,12 @@ class CssParallel {
 		parallelLock.release();
 
 		var n = elements.length;
-		// Pre-sync dirty parsed Element id/class caches on the main thread before workers start,
+		// Parsed Element id/class caches and masks (CssReads.mask) made on the main thread before workers start,
 		// so worker threads perform pure read-only field loads with zero races.
-		for (i in 0...n) {
-			var el = elements[i];
-			if ((el._icState & Element.IC_DIRTY) != 0) el.syncIdClass();
-		}
+		for (i in 0...n) CssReads.mask(elements[i]);
 		var p = elements[0].parentElement;
 		while (p != null) {
-			if ((p._icState & Element.IC_DIRTY) != 0) p.syncIdClass();
+			CssReads.mask(p);
 			p = p.parentElement;
 		}
 

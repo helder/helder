@@ -23,8 +23,8 @@ class CssBloom {
 	// 64-bit (2x32-bit) fast-reject bitmask + 64 single-byte counters (1 cache line)
 	// checked in O(1) via two bitwise ops before touching the 4KB `counts` table.
 	final fastCounts = Bytes.alloc(64);
-	var maskLo = 0;
-	var maskHi = 0;
+	public var maskLo(default, null) = 0;
+	public var maskHi(default, null) = 0;
 	// (the hashes pushed, and how many each element pushed: popped as pushed)
 	final hashes:Array<Int> = [];
 	final pushed:Array<Int> = [];
@@ -108,7 +108,7 @@ class CssBloom {
 	final chain:Array<Element> = [];
 	final ancestors:Array<Element> = [];
 
-	static final TAG_HASHES:Vector<Int> = {
+	@:allow(helder.engine.css) static final TAG_HASHES:Vector<Int> = {
 		var names = @:privateAccess Tags.NAMES;
 		var v = new Vector<Int>(names.length);
 		v[0] = 0;
@@ -159,7 +159,7 @@ class CssBloom {
 		return s.hashes.length == 0 || mightMatchFull(s);
 	}
 
-	function mightMatchFull(s:CssSelector):Bool {
+	public function mightMatchFull(s:CssSelector):Bool {
 		for (h in s.hashes)
 			if (!mightHave(h)) return false;
 		return true;

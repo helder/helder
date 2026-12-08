@@ -29,6 +29,36 @@ class CssReads {
 	public static inline function className(el:Element):Null<String>
 		return (el._icState & Element.IC_DIRTY) == 0 ? el._cachedClass : syncClass(el);
 
+	// An element's tag and classes as bits, two a name (bits), kept above _icState's flags while its tokens are
+	// ready: a compound that needs one it lacks (CssSelector.needs) cannot match it. All of them where a worker
+	// met an element not read before.
+	public static inline function mask(el:Element):Int {
+		var st = el._icState;
+		return (st & (Element.IC_DIRTY | Element.IC_TOKENS_READY)) == Element.IC_TOKENS_READY ? st : readMask(el);
+	}
+
+	static function readMask(el:Element):Int {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (parallel) return -1;
+		#end
+		prepareTokens(el);
+		return el._icState;
+	}
+
+	static inline var MASK_FROM = 6;
+	static inline var MASK_BITS = 25;
+	static inline var FLAGS = (1 << MASK_FROM) - 1;
+
+	public static inline function bits(hash:Int):Int
+		return 1 << MASK_FROM + (hash & 0x7FFF) % MASK_BITS | 1 << MASK_FROM + (hash >>> 15 & 0x7FFF) % MASK_BITS;
+
+	static function ready(el:Element) {
+		var tag = @:privateAccess el.tag;
+		var m = bits(tag > 0 ? CssBloom.TAG_HASHES[tag] : CssHash.of(el.localName));
+		for (t in el._cachedClassTokens) m |= bits(CssHash.of(t));
+		el._icState = el._icState & FLAGS | Element.IC_TOKENS_READY | m;
+	}
+
 	static function syncId(el:Element):Null<String> {
 		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
 		if (parallel) return el.getAttributeNS(null, "id");
@@ -122,7 +152,7 @@ class CssReads {
 		if (cls == null || cls.length == 0) {
 			el._cachedClassTokens = EMPTY;
 			el._cachedClassLowerTokens = EMPTY;
-			el._icState |= Element.IC_TOKENS_READY;
+			ready(el);
 			return;
 		}
 		var isLower = (el._icState & Element.IC_CLASS_LOWER) != 0;
@@ -130,7 +160,7 @@ class CssReads {
 			var exact = [cls];
 			el._cachedClassTokens = exact;
 			el._cachedClassLowerTokens = isLower ? exact : [Css.lower(cls)];
-			el._icState |= Element.IC_TOKENS_READY;
+			ready(el);
 			return;
 		}
 		var exact:Array<String> = [];
@@ -152,7 +182,7 @@ class CssReads {
 		}
 		el._cachedClassTokens = exact.length == 0 ? EMPTY : exact;
 		el._cachedClassLowerTokens = isLower ? el._cachedClassTokens : (lower.length == 0 ? EMPTY : lower);
-		el._icState |= Element.IC_TOKENS_READY;
+		ready(el);
 	}
 
 	// Fill caller-owned scratch array with distinct lowercased class tokens without allocating an Array (for CssParallel workers).

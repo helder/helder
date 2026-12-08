@@ -105,6 +105,33 @@ function tests() {
 			s.doc.getElementById("u").appendChild(li2);
 			equals(ids(s.r), ["a", "n"]);
 		});
+		test("a child inserted: the siblings whose place it changes", () -> {
+			function marks(sheet:String, at:Int, tag = "li"):Array<String> {
+				var t = tracked("<ul id=u><li id=a><i id=i></i></li><li id=b class=x></li><li id=c></li><li id=d></li></ul>", sheet), u = t.doc.getElementById("u");
+				u.insertBefore(t.doc.createElement(tag), u.childNodes.item(at));
+				return ids(t.r);
+			}
+			equals(marks("li:first-child", 0), ["a"]);
+			equals(marks("li:first-child", 2), []);
+			equals(marks("li:last-child", 4), ["d"]);
+			equals(marks("li:last-of-type", 4, "p"), []);
+			equals(marks("li:first-child i", 0), ["i"]);
+			equals(marks("li:nth-child(2n)", 4), []);
+			equals(marks("li:nth-child(2n)", 2), ["c", "d"]);
+			equals(marks("li.x:nth-child(2n)", 0), ["b"]);
+			equals(marks("li + li", 2), ["c"]);
+			equals(marks("li + li + li", 2), ["c", "d"]);
+			equals(marks(".x ~ li", 2), []);
+			equals(marks("p ~ li", 2, "p"), ["c", "d"]);
+		});
+		test("a class a sibling combinator follows: what its subject is, not what is in the siblings", () -> {
+			var t = tracked("<p id=a></p><div id=b><div id=c></div></div><div id=d></div>", ".x ~ div, .y + div div");
+			t.doc.getElementById("a").className = "x";
+			equals(ids(t.r), ["a", "b", "d"]);
+			t.r.clear();
+			t.doc.getElementById("a").className = "x y";
+			equals(ids(t.r), ["a", "c"]);
+		});
 		test("detached, nothing is told", () -> {
 			var t = tracked("<p id=a></p>", ".x");
 			t.r.detach();
@@ -159,6 +186,27 @@ function tests() {
 			if (was != now) assert(r.isMarked(el), '<${el.localName} id=${el.id} class=${el.className}> matched [$was], now [$now], not marked; after ${c.changes}');
 		}
 	}, {cases: 3000}));
+	test("a selector matches as its compounds one by one do, its siblings kept or not (random documents)", () -> property(CROWD, c -> {
+		var doc = Dom.parse("<!doctype html>" + c.html), kept = new CssMatcher.CssHasCache();
+		for (text in c.selectors) {
+			var list = CssSelector.parse(text);
+			if (list != null) for (s in list) for (el in elements(doc)) {
+				var yes = plain(s, s.compounds.length - 1, el);
+				equals([CssMatcher.matches(s, el), CssMatcher.matches(s, el, null, kept)], [yes, yes]);
+			}
+		}
+	}, {cases: 200}));
+}
+
+private function plain(s:CssSelector, k:Int, el:Element):Bool {
+	if (!CssMatcher.matches(CssSelector.of([s.compounds[k]], [], null, null), el)) return false;
+	if (k == 0) return true;
+	var c = s.combinators[k - 1], up = c == Child || c == Descendant, n = up ? el.parentElement : el.previousElementSibling;
+	while (n != null) {
+		if (plain(s, k - 1, n)) return true;
+		n = c == Child || c == NextSibling ? null : up ? n.parentElement : n.previousElementSibling;
+	}
+	return false;
 }
 
 private function tracked(html:String, sheet:String):{doc:Document, r:CssRestyle} {
@@ -228,11 +276,13 @@ private function el(c:helder.tools.test.Choices, children:String):String {
 
 private final SIMPLE = TAGS.concat([
 	"*", "#x", "#y", ".a", ".b", ".c", "[title]", "[title=x]", ":first-child", ":last-child", ":nth-child(2n)", ":nth-child(1 of .a)", ":empty",
+	":only-child", ":first-of-type", ":last-of-type", ":only-of-type", ":nth-last-child(2n)", ":nth-of-type(2n)", ":nth-last-of-type(2n)", ":not(:empty)",
+	":is(.a + .b)", ":not(.a ~ *)", ":is(.b ~ .c .a)",
 	":not(.a)", ":is(p, .b)", ":hover", ":focus", ":focus-within", ":active", ":checked", ":disabled", ":required", ":invalid", ":lang(en)",
 	":where(.c > *)"
 ]);
 
-private final EXTRA = [".a", ".b", ".c", "#x", ":hover", ":focus-within", ":checked", "[title]", ":first-child", ":not(.b)"];
+private final EXTRA = [".a", ".b", ".c", "#x", ":hover", ":focus-within", ":checked", "[title]", ":first-child", ":not(.b)", ":last-of-type", ":nth-child(2n)"];
 
 private final HAS = [":has(.a)", ":has(> .b)", ":has(+ .c)", ":has(~ p .a)", ":has(.a + .b)", ":has(.b:last-child)", ":has(.a:empty)", ":has(p:empty + .b)",
 	":has(.a:not(:first-child) > .c)", ":has(:is(.a, p + .b))", ":has(:not(.a):nth-child(2))", ":has(input:invalid)", ":has(:hover)"];
@@ -251,7 +301,7 @@ private final SELECTOR:Gen<String> = c -> {
 		c.draw(bool()) ? p + c.draw(pick(EXTRA)) : p;
 	};
 	var s = piece();
-	for (_ in 0...c.draw(int(0, 2)))
+	for (_ in 0...c.draw(int(0, 4)))
 		s = s + c.draw(pick(COMBINATOR)) + piece();
 	s;
 };
@@ -266,4 +316,10 @@ private final CASE:Gen<{html:String, selectors:Array<String>, changes:Array<Chan
 	html: (c.draw(bool()) ? "<!doctype html>" : "") + [for (_ in 0...c.draw(int(2, 6))) c.draw(ELEMENT)].join(""),
 	selectors: c.draw(array(SELECTOR, 1, 6)),
 	changes: c.draw(array(CHANGE, 2, 6))
+};
+
+// (parents of more children than are read one by one)
+private final CROWD:Gen<{html:String, selectors:Array<String>}> = c -> {
+	html: [for (_ in 0...c.draw(int(1, 3))) "<div class=a>" + [for (_ in 0...c.draw(int(10, 40))) c.draw(ELEMENT)].join("") + "</div>"].join(""),
+	selectors: c.draw(array(SELECTOR, 1, 4))
 };

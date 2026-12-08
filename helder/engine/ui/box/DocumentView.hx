@@ -571,6 +571,28 @@ class DocumentView {
 	inline function long():Bool
 		return tree != null && tree.count > LONG;
 
+	// (a tree counts the boxes it made, those since replaced too: counted again past LONG, then each half more, or a
+	// page that changes often is taken for a long one)
+	function recount() {
+		if (tree.count <= LONG || tree.partial || recounted == tree && tree.count < enough) return;
+		var n = 0, b = tree.root;
+		while (b != null) {
+			n++;
+			if (b.first != null) {
+				b = b.first;
+				continue;
+			}
+			while (b != null && b.next == null) b = b.parent;
+			b = b?.next;
+		}
+		@:privateAccess tree.count = n;
+		recounted = tree;
+		enough = n + (n >> 1);
+	}
+
+	var recounted:Null<BoxTree> = null;
+	var enough = 0;
+
 	// whether the last layout stopped short of the document's end
 	public var partial(get, never):Bool;
 
@@ -915,6 +937,7 @@ class DocumentView {
 		var fresh = fragments.count == 0;
 		var space = new Space(fragments, fonts, viewWidth - gutter, viewHeight);
 		space.quirks = document.mode == Quirks;
+		recount();
 		// (laid out to a cut while its tree was made in part: so on once it is whole, not laid out whole at once in
 		// the frame that made its last part, United States' 70 ms)
 		if (bottom < Math.POSITIVE_INFINITY && (tree.count > LONG || tree.partial || lazy != null)) {
@@ -1032,6 +1055,7 @@ class DocumentView {
 			}
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
+		recount();
 		if (controls != null && (c.controlsAll || c.controlNodes.length > 0)) {
 			if (c.controlsAll) {
 				quietly(document);
@@ -1172,7 +1196,7 @@ class DocumentView {
 	// (hybrid splice: splice every eligible block child removal/insertion directly, and rebuild ONLY the parents
 	// whose children cannot be spliced instead of discarding all splices when one unrelated text/shadow mutation occurs)
 	function spliceOrRemake(c:DocumentChanges):Int {
-		if (c.added == null || c.taken == null || long() || unstyled.length > 0 || lazy != null) return remake(c);
+		if (c.added == null || c.taken == null || tree.partial || unstyled.length > 0) return remake(c);
 		var dirtyParents:Array<Element> = [];
 		var dirtySet = new ObjectMap<Node, Bool>();
 		var needTree = false;
@@ -1196,6 +1220,8 @@ class DocumentView {
 		var known = new ObjectMap<Box, Bool>();
 		var out:Array<Box> = [], outNodes:Array<Node> = [], parents:Array<Box> = [];
 		var outParentNodes:Array<Node> = [];
+		var mixed = new ObjectMap<Box, Bool>(), gone = new ObjectMap<Box, Bool>();
+		var lines = new ObjectMap<Box, Int>(), cut:Array<{box:Box, from:Node}> = [];
 		for (r in c.taken) {
 			if (!r.parent.isConnected) {
 				disown(r.node);
@@ -1217,8 +1243,13 @@ class DocumentView {
 				disown(r.node);
 				continue;
 			}
+			if (boxes.length == 1 && boxes[0].kind == InlineBlock && BoxTree.nodeOf(boxes[0].parent) == r.parent && cuts(boxes[0], lines)) {
+				cut.push({box: boxes[0], from: r.parent});
+				disown(r.node);
+				continue;
+			}
 			var ok = true;
-			for (b in boxes) if (!BoxTree.canRemoveBox(b, known)) {
+			for (b in boxes) if (!BoxTree.canRemoveBox(b, known) || joins(b, mixed, gone)) {
 				ok = false;
 				break;
 			}
@@ -1228,6 +1259,7 @@ class DocumentView {
 				continue;
 			}
 			for (b in boxes) {
+				gone.set(b, true);
 				out.push(b);
 				outParentNodes.push(r.parent);
 				if (parents.indexOf(b.parent) < 0) parents.push(b.parent);
@@ -1235,6 +1267,10 @@ class DocumentView {
 			outNodes.push(r.node);
 		}
 		if (needTree) return TREE;
+		for (c in cut) if (!dirtySet.exists(c.from)) {
+			stale(c.box.parent);
+			c.box.remove();
+		}
 		if (out.length > 0) {
 			var filtered:Array<Box> = [];
 			for (i in 0...out.length) if (!dirtySet.exists(outParentNodes[i])) filtered.push(out[i]);
@@ -1259,7 +1295,7 @@ class DocumentView {
 			}
 			if (n.nodeType != Node.ELEMENT_NODE) {
 				// (whitespace among blocks: no box; other text, its parent made again)
-				if (n.nodeType == Node.TEXT_NODE && blank((cast n : helder.engine.dom.Text).data) && blocks(p, known)) continue;
+				if (n.nodeType == Node.TEXT_NODE && blank((cast n : helder.engine.dom.Text).data) && blocks(p, known, mixed)) continue;
 				markDirty(p);
 				continue;
 			}
@@ -1275,7 +1311,8 @@ class DocumentView {
 				markDirty(p);
 				continue;
 			}
-			var made = tree.insertElement(cast n, pBox, after(n, pBox), known);
+			var made = put(cast n, pBox, added, lines);
+			if (made == null && fits(cast n, pBox, mixed)) made = tree.insertElement(cast n, pBox, after(n, pBox), known);
 			if (made == null) {
 				markDirty(p);
 				continue;
@@ -1287,6 +1324,156 @@ class DocumentView {
 		tailOf = null;
 		if (needTree) return TREE;
 		return dirtyParents.length > 0 ? rebuild(dirtyParents, LAYOUT) : LAYOUT;
+	}
+
+	// ---- inline-level boxes put among lines' and taken out of them, their siblings' boxes and layouts kept
+
+	// (what makes its lines, of a block container of inline content alone: -1 for another box, or one where
+	// one box more or less changes the rest's: counters, a first letter, an anonymous table)
+	function solid(b:Box):Int {
+		if (b.kind != Block && b.kind != InlineBlock || b.pseudo != null || b.style.css == null || b.style.css.numbered()) return -1;
+		var n = 0, k = b.first;
+		while (k != null) {
+			if (!k.floating && !k.absolute) {
+				if (k.blockLevel || k.pseudo == null && BoxTree.nodeOf(k) == null) return -1;
+				if (@:privateAccess !BoxTree.blank(k)) n++;
+			}
+			k = k.next;
+		}
+		var up:Null<Box> = b;
+		while (up != null) {
+			var el = up.pseudo == null ? BoxTree.nodeOf(up) : null;
+			if (el != null && el.nodeType == Node.ELEMENT_NODE && styles.pseudo(cast el, "first-letter") != null) return -1;
+			up = up.kind == InlineBlock ? null : up.parent;
+		}
+		return n;
+	}
+
+	// (white space alone has no boxes: what is left has to be lines, or nothing at all)
+	function cuts(b:Box, lines:ObjectMap<Box, Int>):Bool {
+		var p = b.parent, n = lines.get(p) ?? solid(p);
+		lines.set(p, n == 1 && (p.first != b || b.next != null) ? -1 : n - (n > 0 ? 1 : 0));
+		return n > 1 || n == 1 && p.first == b && b.next == null;
+	}
+
+	static function bare(p:Box):Bool {
+		if (p.first != null) return false;
+		var n = BoxTree.nodeOf(p)?.firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.TEXT_NODE) return false;
+			n = n.nextSibling;
+		}
+		return true;
+	}
+
+	// (an inline block's box made and put in its parent's lines; null: another way)
+	function put(el:Element, p:Box, added:ObjectMap<Node, Bool>, lines:ObjectMap<Box, Int>):Null<Array<Box>> {
+		var s = styles.style(el);
+		if (s.outer != BoxStyle.INLINE || s.inner != BoxStyle.FLOW_ROOT || s.none || s.contents) return null;
+		var n = lines.get(p) ?? solid(p);
+		lines.set(p, n);
+		if (n < 0 || n == 0 && !bare(p)) return null;
+		// (the box before it: one whose boxes are in another's, a display: contents', says nothing of where)
+		var at:Null<Box> = null, prev = el.previousSibling;
+		while (at == null && prev != null) {
+			for (b in boxesOf(prev)) if (b.parent == p && b.pseudo == null) at = b;
+			if (at == null) switch prev.nodeType {
+				case Node.ELEMENT_NODE if (!added.exists(prev) && !styles.style(cast prev).none): return null;
+				case Node.TEXT_NODE if (!added.exists(prev) && (cast prev : helder.engine.dom.Text).data != ""): return null;
+				case _:
+			}
+			prev = prev.previousSibling;
+		}
+		var hold = new Box(InlineBlock, s);
+		place(hold, p, at, true);
+		var made = tree.rebuild(el, hold);
+		if (made == null) hold.remove() else lines.set(p, n + 1);
+		return made;
+	}
+
+	// (after at; null: first, after its marker and its ::before)
+	static function place(b:Box, p:Box, at:Null<Box>, before:Bool) {
+		if (at == null) {
+			var k = p.first;
+			while (k != null && (k.pseudo == "marker" || before && k.pseudo == "before")) {
+				at = k;
+				k = k.next;
+			}
+		}
+		if (at == null) p.insert(b, p.first) else p.insertAfter(b, at);
+	}
+
+	function regenerated(el:Element, now:BoxStyle, swaps:ObjectMap<BoxStyle, BoxStyle>, remade:Array<Element>, redo:Int):Int {
+		var level = generated(el, now, swaps);
+		if (level == NOTHING) return redo;
+		damage = null;
+		if (level != TREE) return level > redo ? level : redo;
+		remade.push(el);
+		return redo;
+	}
+
+	static final GENERATED = ["before", "after"];
+
+	// (el's ::before and ::after as its rules are now: their boxes' styles swapped, made where one comes, taken out
+	// where one goes; what it takes, TREE: el's boxes to be made again)
+	function generated(el:Element, now:BoxStyle, swaps:ObjectMap<BoxStyle, BoxStyle>):Int {
+		if (el.namespaceURI == DocumentChanges.SVG) return NOTHING;
+		var boxes = boxesOf(el), own:Null<Box> = null, count = 0;
+		for (b in boxes) if (b.pseudo == null) {
+			own = b;
+			count++;
+		}
+		if (own == null && !now.contents || own != null && (own.kind == Break || own.kind == InlineReplaced || own.kind == BlockReplaced)) return NOTHING;
+		if (count == 1 && own.container && styles.pseudo(el, "first-letter") != null && @:privateAccess BoxTree.firstText(own) != null) return TREE;
+		var redo = NOTHING;
+		for (which in GENERATED) {
+			var next = styles.pseudo(el, which), was:Null<Box> = null;
+			if (next != null && next.none) next = null;
+			for (b in boxes) if (b.pseudo == which && (b.parent == null || b.parent.pseudo != which)) was = b;
+			if (was == null && next == null || was != null && next != null && (styles.same(was.style, next) || styles.level(was.style, next) != TREE)) continue;
+			if (count != 1 || !regenerate(el, own, was, next, which)) return TREE;
+			redo = LAYOUT;
+		}
+		// (those that stay, markers and first letters too)
+		for (b in boxesOf(el)) if (b.pseudo != null) {
+			var was = b.style, next = styles.pseudo(el, b.pseudo);
+			if (next == null) return TREE;
+			if (styles.same(was, next)) continue;
+			orderFresh = true;
+			spans.fresh = true;
+			damage = null;
+			var l = styles.level(was, next);
+			if (l == TREE) return TREE;
+			swap(b, el, was, next, swaps, l == LAYOUT);
+			if (l > redo) redo = l;
+		}
+		return redo;
+	}
+
+	// (text alone, in lines: what it is made of isn't counted by what comes after)
+	function regenerate(el:Element, own:Box, was:Null<Box>, next:Null<BoxStyle>, which:String):Bool {
+		if (was != null && (was.parent != own || !plain(was.style)) || next != null && !plain(next) || tree.partial) return false;
+		var n = solid(own);
+		if (n < 0 || was == null && n == 0 && !bare(own) || was != null && n == 1 && own.first != own.last) return false;
+		if (was != null) {
+			was.remove();
+			owners.get(el).remove(was);
+		}
+		if (next != null) {
+			var made = [];
+			@:privateAccess tree.pseudo(el, which, made);
+			for (b in made) if (which == "after") own.append(b) else place(b, own, null, false);
+			owned(el, made, null, true);
+		}
+		stale(own);
+		tailOf = null;
+		return true;
+	}
+
+	function plain(s:BoxStyle):Bool {
+		if (s.outer != BoxStyle.INLINE || s.inner != BoxStyle.FLOW && s.inner != BoxStyle.FLOW_ROOT || s.listItem || s.css == null) return false;
+		for (t in s.css.terms(Content)) if (!t.match(Str(_))) return false;
+		return true;
 	}
 
 	// (what splice can't put in place: the boxes of each changed node's parent made again, the nearest block around it
@@ -1326,11 +1513,72 @@ class DocumentView {
 		var s = n.previousSibling;
 		while (s != null) {
 			var found:Null<Box> = null;
-			for (b in boxesOf(s)) if (b.parent == parent) found = b;
+			for (b in boxesOf(s)) if ((b = under(b, parent)) != null) found = b;
 			if (found != null) return found;
 			s = s.previousSibling;
 		}
 		return null;
+	}
+
+	// (the child of parent b is, or is in an anonymous block of; null: neither)
+	static function under(b:Box, parent:Box):Null<Box>
+		return b.parent == parent ? b : b.parent != null && b.parent.parent == parent && wraps(b.parent) ? b.parent : null;
+
+	static inline function wraps(b:Box):Bool
+		return b.kind == Block && b.pseudo == null && BoxTree.nodeOf(b) == null;
+
+	// (whether p has inline content in anonymous blocks; mixed: those looked at)
+	static function mixes(p:Box, mixed:ObjectMap<Box, Bool>):Bool {
+		var known = mixed.get(p);
+		if (known != null) return known;
+		var k = p.first;
+		while (k != null && !wraps(k)) k = k.next;
+		mixed.set(p, k != null);
+		return k != null;
+	}
+
+	// (whether inline content apart now is together without b: an anonymous block on each side of it, or one
+	// and a float)
+	static function joins(b:Box, mixed:ObjectMap<Box, Bool>, gone:ObjectMap<Box, Bool>):Bool {
+		if (!mixes(b.parent, mixed) || b.floating || b.absolute) return false;
+		// (beside it: 1 inline content, 2 a float; rest: how many stay in flow)
+		var before = 0, after = 0, rest = 0, past = false, beyond = false, k = b.parent.first;
+		while (k != null) {
+			if (k == b) past = true
+			else if (!gone.exists(k)) {
+				var flows = !k.floating && !k.absolute, kind = !flows ? 2 : wraps(k) ? 1 : 0;
+				if (flows) rest++;
+				if (!past) before = flows ? kind : before | 2
+				else if (!beyond) {
+					after |= kind;
+					beyond = flows;
+				}
+			}
+			k = k.next;
+		}
+		var beside = before | after;
+		return beside & 1 != 0 && (rest == 1 || beside == 3 || before == after);
+	}
+
+	// (whether el, a block, can be a child of p's beside its others: not in the middle of an anonymous block's content)
+	function fits(el:Element, p:Box, mixed:ObjectMap<Box, Bool>):Bool {
+		if (!mixes(p, mixed)) return true;
+		var s = styles.style(el);
+		if (s.none) return true;
+		var sides:Array<Null<Box>> = [null, null];
+		for (side in 0...2) {
+			var n = side == 0 ? el.previousSibling : el.nextSibling;
+			while (n != null && sides[side] == null) {
+				for (b in boxesOf(n)) if (b.pseudo == null && b.parent != null && BoxTree.nodeOf(b.parent) != n) {
+					var u = under(b, p), was = sides[side];
+					if (u == null || was != null && was != u) return false;
+					sides[side] = u;
+				}
+				n = side == 0 ? n.previousSibling : n.nextSibling;
+			}
+		}
+		var a = sides[0], b = sides[1];
+		return !(a != null && wraps(a) || b != null && wraps(b)) || a != b && !s.floating && !s.absolute;
 	}
 
 	// (an element of no box: display none, or under one)
@@ -1344,9 +1592,9 @@ class DocumentView {
 	}
 
 	// (an element whose box holds blocks alone; known: those seen to)
-	function blocks(p:Node, known:ObjectMap<Box, Bool>):Bool {
+	function blocks(p:Node, known:ObjectMap<Box, Bool>, mixed:ObjectMap<Box, Bool>):Bool {
 		var own = [for (b in boxesOf(p)) if (b.pseudo == null) b];
-		if (own.length != 1) return false;
+		if (own.length != 1 || own[0].kind == Inline || mixes(own[0], mixed)) return false;
 		if (known.exists(own[0])) return true;
 		var k = own[0].first;
 		while (k != null) {
@@ -1556,7 +1804,10 @@ class DocumentView {
 					}
 				}
 			}
-			if (now == old) continue;
+			if (now == old) {
+				redo = regenerated(el, now, swaps, remade, redo);
+				continue;
+			}
 			var level:Int;
 			var passes = false;
 			var compOnly = false;
@@ -1610,6 +1861,7 @@ class DocumentView {
 			if (level == NOTHING) {
 				// (nothing of it shows, a custom property: its boxes given it, or the next change finds them in another)
 				for (b in boxesOf(el)) if (b.pseudo == null) swap(b, el, old, now, quiet, false, true);
+				redo = regenerated(el, now, swaps, remade, redo);
 				continue;
 			}
 			if (el.namespaceURI == DocumentChanges.SVG) {
@@ -1673,19 +1925,7 @@ class DocumentView {
 				if (redo <= PAINT && damage != null) for (b in boxes) damaged(b);
 			} else damage = null;
 			for (b in boxes) if (b.pseudo == null) swap(b, el, old, now, swaps, level == LAYOUT);
-			// (its pseudo-elements' boxes: their styles made again, swapped the same way, or the tree made again)
-			for (b in boxes) if (b.pseudo != null && redo < TREE) {
-				var was = b.style, next = styles.pseudo(el, b.pseudo);
-				if (next == null) {
-					remade.push(el);
-					continue;
-				}
-				if (styles.same(was, next)) continue;
-				orderFresh = true;
-				spans.fresh = true;
-				var l = styles.level(was, next);
-				if (l == TREE) remade.push(el) else swap(b, el, was, next, swaps, l == LAYOUT);
-			}
+			redo = regenerated(el, now, swaps, remade, redo);
 			if (level > redo) redo = level;
 		}
 		if (patched.length > 0) {
@@ -1791,7 +2031,7 @@ class DocumentView {
 					eCount++;
 				}
 				if (eCount > 0 && !attached(eBox)) done = true;
-				else if (eCount == 1 && eBox.parent != null && (e == el || eBox.kind == Block || eBox.kind == Container)) {
+				else if (eCount == 1 && eBox.parent != null && (e == el || eBox.kind == Block || eBox.kind == Container) && !flows(e, eBox)) {
 					var p = eBox.parent, made = tree.rebuild(e, eBox);
 					if (made != null) {
 						stale(p);
@@ -1807,6 +2047,19 @@ class DocumentView {
 			redo = done ? (redo > LAYOUT ? redo : LAYOUT) : TREE;
 		}
 		return redo;
+	}
+
+	// (whether el goes in the flow, or out of it, beside inline content: its parent's children arranged again)
+	function flows(el:Element, b:Box):Bool {
+		var s = styles.style(el), out = b.floating || b.absolute;
+		if (!s.none && out == (s.floating || s.absolute)) return false;
+		var p = b.parent, k = p.first;
+		if (wraps(p)) return true;
+		while (k != null) {
+			if (wraps(k) || !k.blockLevel && !k.floating && !k.absolute) return true;
+			k = k.next;
+		}
+		return false;
 	}
 
 	// (the boxes of el and what is in it, made again: those of its nodes)
@@ -1886,7 +2139,7 @@ class DocumentView {
 		}
 		var c = b.first;
 		while (c != null) {
-			if (c.pseudo == null && (BoxTree.nodeOf(c) == null || BoxTree.nodeOf(c) == el || BoxTree.nodeOf(c).nodeType != Node.ELEMENT_NODE)) swap(c, el, old, now, swaps, relayout, quiet);
+			if ((c.pseudo == null || c.pseudo == b.pseudo) && (BoxTree.nodeOf(c) == null || BoxTree.nodeOf(c) == el || BoxTree.nodeOf(c).nodeType != Node.ELEMENT_NODE)) swap(c, el, old, now, swaps, relayout, quiet);
 			c = c.next;
 		}
 	}

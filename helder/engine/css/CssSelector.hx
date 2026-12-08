@@ -1,5 +1,6 @@
 package helder.engine.css;
 
+import haxe.ds.Vector;
 import helder.core.css.Css;
 import helder.core.css.CssValue;
 
@@ -21,6 +22,9 @@ class CssSelector {
 	// 64-bit (2x32-bit) fast-reject ancestor Bloom filter mask derived from `hashes`
 	public final maskLo:Int;
 	public final maskHi:Int;
+	// each compound's type's and classes' bits (CssReads.bits): an element whose own (CssReads.mask) lack one of them
+	// the compound cannot match
+	public final needs:Vector<Int>;
 	// whether its match reads only the element's own tag, id, classes,
 	// attributes (without a namespace) and state, and its ancestors': no
 	// sibling's or child's (combinators + and ~, :nth-*, :first-child...,
@@ -67,6 +71,15 @@ class CssSelector {
 			if (b1 < 32) lo |= 1 << b1 else hi |= 1 << (b1 - 32);
 			var b2 = (h >>> 6) & 63;
 			if (b2 < 32) lo |= 1 << b2 else hi |= 1 << (b2 - 32);
+		}
+		needs = new Vector(compounds.length);
+		for (k => c in compounds) {
+			var bits = 0;
+			for (x in c) switch x {
+				case Class(n) | Type(n, _): bits |= CssReads.bits(CssHash.of(n));
+				default:
+			}
+			needs[k] = bits;
 		}
 		this.maskLo = lo;
 		this.maskHi = hi;

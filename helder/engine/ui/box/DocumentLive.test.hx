@@ -249,7 +249,76 @@ function tests() {
 			el(v, "host").appendChild(box);
 			equals(v.update(), DocumentView.LAYOUT);
 		});
+		test("a ::before that comes, goes or changes while its element's style stays", () -> {
+			var html = '<style>body { font: 10px/1 Ahem; margin: 0 } .on::before { content: "ab" } .wide::before { content: "abcd" } .tall::before { font-size: 20px }</style><div id=a>x</div><span id=b>y</span>';
+			var v = live(html);
+			for (c in ["on", "on wide", "wide", "wide tall", "tall", ""]) {
+				for (id in ["a", "b"]) el(v, id).className = c;
+				v.update();
+				v.layout(300, 200);
+				equals(geometry(v), fresh(v));
+			}
+		});
+		test("inline blocks put in and taken out of lines keep their siblings' boxes", () -> {
+			var v = live('<style>body { font: 10px/1 Ahem; margin: 0 } i { display: inline-block; width: 20px; height: 10px }</style><div id=a><i id=b></i><i id=c></i></div>');
+			var a = el(v, "a"), c = v.boxesOf(el(v, "c"))[0], made = v.document.createElement("i");
+			a.insertBefore(made, el(v, "c"));
+			equals(v.update(), DocumentView.LAYOUT);
+			v.layout(300, 200);
+			equals(v.boxesOf(el(v, "c"))[0] == c, true);
+			equals(v.fragments.x(v.fragmentOf(c)), 40.0);
+			el(v, "b").remove();
+			equals(v.update(), DocumentView.LAYOUT);
+			v.layout(300, 200);
+			equals(v.boxesOf(el(v, "c"))[0] == c, true);
+			equals(v.fragments.x(v.fragmentOf(c)), 20.0);
+		});
+		test("changes of inline content lay out as a document made so does", () -> {
+			var css = '<style>body { font: 10px/1 Ahem; margin: 0 } i { display: inline-block; padding: 1px } p { margin: 3px } u { float: left; width: 7px; height: 7px } '
+				+ 's { display: inline-flex } q::before, q::after { content: "" } .b::before { content: "b" } .b + .c::after { content: "ab" } i.l::first-letter { font-size: 20px } i:empty { width: 5px; height: 5px } .n { display: none }</style>';
+			var seed = 7;
+			function pick(n:Int):Int {
+				seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+				return (seed >> 8) % n;
+			}
+			var tags = ["i", "i", "i", "i", "i", "b", "p", "u", "s", "q"], classes = ["", "", "b", "c", "l", "n"];
+			for (_ in 0...60) {
+				var v = live(css + "<div id=a></div>");
+				for (_ in 0...25) {
+					for (_ in 0...1 + pick(3)) {
+						var all = [el(v, "a")], k = 0;
+						while (k < all.length) {
+							var c = all[k++].firstElementChild;
+							while (c != null) {
+								all.push(c);
+								c = c.nextElementSibling;
+							}
+						}
+						var at = all[pick(3) == 0 ? 0 : pick(all.length)];
+						switch pick(6) {
+							case 0 if (at.id != "a"): at.remove();
+							case 1: at.insertBefore(v.document.createTextNode([" ", "x", "y z"][pick(3)]), at.firstChild);
+							case 2 if (at.id != "a"): at.className = classes[pick(classes.length)];
+							case _:
+								var e = v.document.createElement(tags[pick(tags.length)]);
+								e.className = classes[pick(classes.length)];
+								at.insertBefore(e, pick(2) == 0 ? at.firstChild : at.lastChild);
+						}
+					}
+					v.update();
+					v.layout(300, 200);
+					equals(geometry(v), fresh(v));
+				}
+			}
+		});
 	});
+}
+
+// (the geometry of the document as it is now, laid out from nothing)
+private function fresh(v:DocumentView):String {
+	var made = DocumentView.html(cast v.document.cloneNode(true), {fonts: ahem()});
+	made.layout(300, 200);
+	return geometry(made);
 }
 
 private function live(body:String):DocumentView {

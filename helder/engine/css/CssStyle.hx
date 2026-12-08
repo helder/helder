@@ -210,6 +210,10 @@ class CssStyle extends CssStyleGroups {
 	public inline function generated():Null<Array<CssItems.CssContentItem>>
 		return CssItems.content(terms(Content));
 
+	// whether a rule of the page's counts (CssComputing.numbered)
+	public inline function numbered():Bool
+		return styles.numbered;
+
 	public inline function generatedAlt():Null<Array<CssItems.CssContentItem>>
 		return CssItems.altContent(terms(Content));
 

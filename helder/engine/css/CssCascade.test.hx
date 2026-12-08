@@ -77,6 +77,18 @@ function tests() {
 			var t = styles('<p id=x>a</p>', "@layer { p { color: red } } @layer { p { color: blue } }");
 			equals(text(t, "x", "color"), "rgb(0, 0, 255)");
 		});
+		test("an element many rules match of one property: the best of them, what it reverts to under it", () -> {
+			var rules = [for (i in 0...20) '${i % 3 == 0 ? "p.a" : "p"} { color: rgb($i, 0, 0); margin-left: ${i}px }'].join(" ");
+			function look(css:String):String {
+				var s = styles("<p id=x class=a></p>", '@layer b { $rules } $css');
+				return text(s, "x", "color") + " " + text(s, "x", "margin-left");
+			}
+			equals(look(""), "rgb(18, 0, 0) 18px");
+			equals(look("p { color: blue }"), "rgb(0, 0, 255) 18px");
+			equals(look("p { color: blue } p.a { color: revert-layer }"), "rgb(18, 0, 0) 18px");
+			equals(look("p { color: lime !important } p.a { color: blue }"), "rgb(0, 255, 0) 18px");
+			equals(look("p { color: inherit }"), "rgb(0, 0, 0) 18px");
+		});
 		test("initial, inherit, unset, revert, revert-layer", () -> {
 			var ua = CssSheet.parse("p { margin-top: 7px; color: gray }", UserAgent);
 			var s = styles('<div id=d><p id=x>a</p></div>', "div { color: red; margin-top: 4px } p { color: initial; margin-top: revert } @layer a { p { margin-left: 9px } } p { margin-left: revert-layer; margin-bottom: inherit; padding-top: unset }", {userAgent: ua});

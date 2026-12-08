@@ -74,16 +74,59 @@ class CssResolver {
 	public static inline var FAR = 1 << 20;
 
 	// candidates best first: rank, then context, attached, layer, specificity, proximity, order
-	public static function rank(out:Array<CssCandidate>)
-		out.sort((a, b) -> {
-			if (a.rank != b.rank) return b.rank - a.rank;
-			if (a.context != b.context) return b.context - a.context;
-			if (a.attached != b.attached) return a.attached ? -1 : 1;
-			if (a.layer != b.layer) return b.layer - a.layer;
-			if (a.specificity != b.specificity) return b.specificity > a.specificity ? 1 : -1;
-			if (a.proximity != b.proximity) return a.proximity - b.proximity;
-			return b.order - a.order;
-		});
+	public static function rank(out:Array<CssCandidate>) {
+		if (out.length > FEW) {
+			out.sort(compare);
+			return;
+		}
+		// (as they come, the later first: mostly in order)
+		out.reverse();
+		for (i in 1...out.length) {
+			var c = out[i], j = i;
+			while (j > 0 && compare(out[j - 1], c) > 0) {
+				out[j] = out[j - 1];
+				j--;
+			}
+			out[j] = c;
+		}
+	}
+
+	static inline var FEW = 32;
+
+	// (each property's best alone, where none reverts or may to one under it: an element many rules match of a
+	// property or two)
+	@:allow(helder.engine.css) static function prune(out:Array<CssCandidate>) {
+		for (c in out) if (c.d.id < 0 || !settled(c.d.value)) return;
+		var best = bests ??= new haxe.ds.Vector<Int>(CssProperties.COUNT, 0), n = 0;
+		for (i in 0...out.length) {
+			var c = out[i], at = best[c.d.id];
+			if (at == 0) {
+				out[n++] = c;
+				best[c.d.id] = n;
+			} else if (compare(c, out[at - 1]) < 0) out[at - 1] = c;
+		}
+		out.resize(n);
+		for (c in out) best[c.d.id] = 0;
+	}
+
+	static var bests:Null<haxe.ds.Vector<Int>> = null;
+
+	static function settled(v:CssSpecified):Bool
+		return switch v {
+			case Terms(_) | Computed(_): true;
+			case Wide(k): k == "inherit" || k == "initial" || k == "unset";
+			case Unresolved(_): false;
+		}
+
+	static function compare(a:CssCandidate, b:CssCandidate):Int {
+		if (a.rank != b.rank) return b.rank - a.rank;
+		if (a.context != b.context) return b.context - a.context;
+		if (a.attached != b.attached) return a.attached ? -1 : 1;
+		if (a.layer != b.layer) return b.layer - a.layer;
+		if (a.specificity != b.specificity) return b.specificity > a.specificity ? 1 : -1;
+		if (a.proximity != b.proximity) return a.proximity - b.proximity;
+		return b.order - a.order;
+	}
 
 	final styles:CssComputing;
 	final parent:Null<CssStyle>;

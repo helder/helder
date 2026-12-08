@@ -36,7 +36,7 @@ class CssMatcher {
 		var cs = s.compounds;
 		var last = cs.length - 1;
 		if (last == 0 && host == null) return compound(cs[0], el, scope, cache, null);
-		return complex(s, last, el, null, scope, cache, host);
+		return complex(s, last, el, null, scope, cache, host) == MATCHES;
 	}
 
 	public static function matchesAny(list:Array<CssSelector>, el:Element, ?scope:Element, ?cache:CssHasCache, ?host:Element):Bool {
@@ -82,61 +82,64 @@ class CssMatcher {
 		return null;
 	}
 
+	// (how far a failure holds, as WebKit's: for this element, for its other siblings too, for its ancestors and
+	// theirs too: what a combinator to the right need not try)
+	static inline var MATCHES = 0;
+	static inline var FAILS = 1;
+	static inline var FAILS_SIBLINGS = 2;
+	static inline var FAILS_ALL = 3;
+
 	// (compound k matched on el, then the combinators left of it; anchor:
 	// a relative selector's, :has()'s element, which its lead combinator
 	// relates the leftmost compound to)
 	static function complex(s:CssSelector, k:Int, el:Element, anchor:Null<Element>, scope:Null<Element>, cache:Null<CssHasCache>,
-			host:Null<Element>):Bool {
+			host:Null<Element>):Int {
 		var cs = s.compounds;
 		var combs = s.combinators;
+		var needs = s.needs;
+		// (a failure past a parent holds for every sibling between)
+		var fails = FAILS;
 		while (true) {
 			if (host != null && el == host) {
-				if (!hostCompound(cs[k], el, scope, cache, host)) return false;
-			} else {
-				if (!compound(cs[k], el, scope, cache, host)) return false;
-			}
-			if (k == 0) return anchor == null || related(s.relative ?? Descendant, anchor, el, host);
-			if (host != null && el == host) return false;
+				if (!hostCompound(cs[k], el, scope, cache, host)) return fails;
+				if (k > 0) return FAILS_ALL;
+			} else if (needs[k] & ~CssReads.mask(el) != 0 || !compound(cs[k], el, scope, cache, host)) return fails;
+			if (k == 0) return anchor == null || related(s.relative ?? Descendant, anchor, el, host) ? MATCHES : fails;
 			k--;
 			switch combs[k] {
 				case Child:
 					var p = scopeParent(el, host);
-					if (p == null) return false;
+					if (p == null) return FAILS_ALL;
+					fails = FAILS_SIBLINGS;
 					el = p;
 				case Descendant:
 					var p = scopeParent(el, host);
-					if (k == 0 && anchor == null && host == null) {
-						var c0 = cs[0];
-						while (p != null) {
-							if (compound(c0, p, scope, cache, null)) return true;
-							p = p.parentElement;
-						}
-						return false;
-					}
 					while (p != null) {
-						if (complex(s, k, p, anchor, scope, cache, host)) return true;
+						if (p == host || needs[k] & ~CssReads.mask(p) == 0) {
+							var r = complex(s, k, p, anchor, scope, cache, host);
+							if (r == MATCHES || r == FAILS_ALL) return r;
+						}
 						p = scopeParent(p, host);
 					}
-					return false;
+					return FAILS_ALL;
 				case NextSibling:
 					var p = el.previousElementSibling;
-					if (p == null) return false;
+					if (p == null) return FAILS_SIBLINGS;
 					el = p;
 				case SubsequentSibling:
-					var p = el.previousElementSibling;
-					if (k == 0 && anchor == null && host == null) {
-						var c0 = cs[0];
-						while (p != null) {
-							if (compound(c0, p, scope, cache, null)) return true;
-							p = p.previousElementSibling;
-						}
-						return false;
-					}
+					var p = el.previousElementSibling, left = CssHasCache.NEAR;
 					while (p != null) {
-						if (complex(s, k, p, anchor, scope, cache, host)) return true;
+						if (left-- == 0 && cache != null && anchor == null && scope == null && host == null) {
+							var r = cache.after(s, k, el);
+							if (r >= 0) return r;
+						}
+						if (needs[k] & ~CssReads.mask(p) == 0) {
+							var r = complex(s, k, p, anchor, scope, cache, host);
+							if (r != FAILS) return r;
+						}
 						p = p.previousElementSibling;
 					}
-					return false;
+					return FAILS_SIBLINGS;
 			}
 		}
 	}
@@ -246,7 +249,7 @@ class CssMatcher {
 		return switch s {
 			case Type(name, ns):
 				(ns == AnyNamespace || namespaced(ns, el.namespaceURI))
-					&& (el.localName == name || (name.length == el.localName.length && htmlNames(el) && Css.lower(name) == el.localName));
+					&& (el.localName == name || (name.length == el.localName.length && htmlNames(el) && lowers(name, el.localName)));
 			case Universal(ns):
 				ns == AnyNamespace || namespaced(ns, el.namespaceURI);
 			case Id(name):
@@ -262,6 +265,15 @@ class CssMatcher {
 			case Pseudo(p):
 				pseudo(p, el, scope, cache, host);
 		}
+
+	// (name, its ASCII letters lowercased, is lower: of one length)
+	static function lowers(name:String, lower:String):Bool {
+		for (i in 0...name.length) {
+			var c = name.fastCodeAt(i);
+			if ((c <= 90 && c >= 65 ? c + 32 : c) != lower.fastCodeAt(i)) return false;
+		}
+		return true;
+	}
 
 	static function attribute(el:Element, name:String, ns:CssNamespace, op:CssAttributeOp, value:String, sensitivity:CssSensitivity):Bool {
 		if (!el.hasAttributes()) return false;
@@ -413,16 +425,18 @@ class CssMatcher {
 			case Is(l) | Where(l): matchesAny(l, el, scope, cache, host);
 			case Not(l): !matchesAny(l, el, scope, cache, host);
 			case Has(l): has(l, el, scope, cache, host);
-			case NthChild(anb, of): (of == null || matchesAny(of, el, scope, cache, host)) && anb.matches(position(el, false, e -> of == null || matchesAny(of, e, scope, cache, host)));
-			case NthLastChild(anb, of): (of == null || matchesAny(of, el, scope, cache, host)) && anb.matches(position(el, true, e -> of == null || matchesAny(of, e, scope, cache, host)));
-			case NthOfType(anb): anb.matches(position(el, false, e -> sameType(e, el)));
-			case NthLastOfType(anb): anb.matches(position(el, true, e -> sameType(e, el)));
+			case NthChild(anb, null): anb.matches(position(el, false, false, cache));
+			case NthLastChild(anb, null): anb.matches(position(el, true, false, cache));
+			case NthChild(anb, of): matchesAny(of, el, scope, cache, host) && anb.matches(counted(el, false, e -> matchesAny(of, e, scope, cache, host)));
+			case NthLastChild(anb, of): matchesAny(of, el, scope, cache, host) && anb.matches(counted(el, true, e -> matchesAny(of, e, scope, cache, host)));
+			case NthOfType(anb): anb.matches(position(el, false, true, cache));
+			case NthLastOfType(anb): anb.matches(position(el, true, true, cache));
 			case FirstChild: el.previousElementSibling == null;
 			case LastChild: el.nextElementSibling == null;
 			case OnlyChild: el.previousElementSibling == null && el.nextElementSibling == null;
-			case FirstOfType: position(el, false, e -> sameType(e, el)) == 1;
-			case LastOfType: position(el, true, e -> sameType(e, el)) == 1;
-			case OnlyOfType: position(el, false, e -> sameType(e, el)) == 1 && position(el, true, e -> sameType(e, el)) == 1;
+			case FirstOfType: !another(el, false);
+			case LastOfType: !another(el, true);
+			case OnlyOfType: !another(el, false) && !another(el, true);
 			case Root: el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE;
 			case Empty: empty(el);
 			case Scope: scope != null ? el == scope : el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE;
@@ -479,24 +493,47 @@ class CssMatcher {
 			if (root == null) continue;
 			var n = sibling ? el.nextSibling : root.firstChild;
 			while (n != null) {
-				if (n.nodeType == Node.ELEMENT_NODE && complex(s, last, cast n, el, scope, cache, host)) return true;
+				if (n.nodeType == Node.ELEMENT_NODE && complex(s, last, cast n, el, scope, cache, host) == MATCHES) return true;
 				n = next(n, root);
 			}
 		}
 		return false;
 	}
 
-	// (el's index from 1 among its element siblings counted, from the end if last)
-	static function position(el:Element, last:Bool, counted:Element->Bool):Int {
-		var k = 1, e = last ? el.nextElementSibling : el.previousElementSibling;
+	// (el's index from 1 among its element siblings, those of its type if typed, from the end if last)
+	static function position(el:Element, last:Bool, typed:Bool, cache:Null<CssHasCache>):Int {
+		var k = 1, left = CssHasCache.NEAR, e = last ? el.nextElementSibling : el.previousElementSibling;
 		while (e != null) {
-			if (counted(e)) k++;
+			if (left-- == 0 && cache != null) {
+				var known = cache.position(el, last, typed);
+				if (known > 0) return known;
+			}
+			if (!typed || sameType(e, el)) k++;
 			e = last ? e.nextElementSibling : e.previousElementSibling;
 		}
 		return k;
 	}
 
-	static function sameType(a:Element, b:Element):Bool
+	static function counted(el:Element, last:Bool, counts:Element->Bool):Int {
+		var k = 1, e = last ? el.nextElementSibling : el.previousElementSibling;
+		while (e != null) {
+			if (counts(e)) k++;
+			e = last ? e.nextElementSibling : e.previousElementSibling;
+		}
+		return k;
+	}
+
+	// (whether a sibling before it, after it if last, is of its type)
+	@:allow(helder.engine.css) static function another(el:Element, last:Bool):Bool {
+		var e = last ? el.nextElementSibling : el.previousElementSibling;
+		while (e != null) {
+			if (sameType(e, el)) return true;
+			e = last ? e.nextElementSibling : e.previousElementSibling;
+		}
+		return false;
+	}
+
+	@:allow(helder.engine.css) static function sameType(a:Element, b:Element):Bool
 		return a.localName == b.localName && a.namespaceURI == b.namespaceURI;
 
 	// (no element children and no text: comments and processing instructions do not count)
@@ -844,12 +881,19 @@ class CssMatcher {
 	];
 }
 
-// :has()'s results by its element and argument list, kept while the tree
-// and its state do not change (a style pass's: CssStyles clears it in
-// forget), as Blink's style recalc keeps them: an element's :has() asked
-// once, not by each descendant whose selector reads it
+// What a style pass keeps while the tree does not change (CssStyles clears
+// it in forget): :has()'s results by its element and argument list, as
+// Blink's style recalc keeps them (an element's :has() asked once, not by
+// each descendant whose selector reads it), and the siblings of the parents
+// whose children are many (CssCrowd).
 class CssHasCache {
+	// (siblings read before a parent's crowd is asked, and the times it is before its children are numbered)
+	public static inline var NEAR = 16;
+	static inline var ASKED = 4;
+
 	final known = new haxe.ds.ObjectMap<Element, Array<CssHasEntry>>();
+	final crowds = new haxe.ds.ObjectMap<Node, CssCrowd>();
+	var version = -1;
 
 	public function new() {}
 
@@ -865,8 +909,118 @@ class CssHasCache {
 		a.push(new CssHasEntry(list, result));
 	}
 
-	public function clear()
+	public function clear() {
 		known.clear();
+		crowds.clear();
+	}
+
+	function crowd(el:Element):Null<CssCrowd> {
+		var p = el.parentNode, d = el.ownerDocument;
+		if (p == null || d == null) return null;
+		var now = @:privateAccess d.version;
+		if (now != version) {
+			crowds.clear();
+			version = now;
+		}
+		var c = crowds.get(p);
+		if (c == null) crowds.set(p, c = new CssCrowd(p));
+		return ++c.asked < ASKED ? null : c;
+	}
+
+	// (its place among its siblings, from 1; 0: not worth numbering them yet)
+	public function position(el:Element, last:Bool, typed:Bool):Int {
+		var c = crowd(el);
+		return c == null ? 0 : c.position(el, last, typed);
+	}
+
+	// (CssMatcher.complex's for compound k of a selector on the siblings before el; -1: not worth it yet)
+	public function after(s:CssSelector, k:Int, el:Element):Int {
+		var c = crowd(el);
+		return c == null ? -1 : c.after(s, k, el, this);
+	}
+}
+
+// A parent's many children, numbered; for each part of a selector a ~
+// follows, the first of them it matches: asked of each later one, they are
+// matched once.
+private class CssCrowd {
+	public var asked = 0;
+
+	final parent:Node;
+	final children:Array<Element> = [];
+	final places = new haxe.ds.ObjectMap<Element, Int>();
+	// (each child's place among those of its type, and how many of its type there are by each one's first)
+	var typed:Null<Array<Int>> = null;
+	var types:Null<Map<String, Array<Int>>> = null;
+	final firsts = new haxe.ds.ObjectMap<CssSelector, Array<CssFirst>>();
+
+	public function new(parent:Node)
+		this.parent = parent;
+
+	function place(el:Element):Int {
+		if (children.length == 0) {
+			var n = parent.firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE) {
+					places.set(cast n, children.length);
+					children.push(cast n);
+				}
+				n = n.nextSibling;
+			}
+		}
+		return places.get(el);
+	}
+
+	static inline function typeOf(el:Element):String
+		return (el.namespaceURI ?? "") + " " + el.localName;
+
+	public function position(el:Element, last:Bool, ofType:Bool):Int {
+		var at = place(el);
+		if (!ofType) return last ? children.length - at : at + 1;
+		if (typed == null) {
+			typed = [];
+			types = new Map();
+			for (c in children) {
+				var count = types.get(typeOf(c));
+				if (count == null) types.set(typeOf(c), count = [0]);
+				typed.push(++count[0]);
+			}
+		}
+		return last ? types.get(typeOf(el))[0] - typed[at] + 1 : typed[at];
+	}
+
+	@:access(helder.engine.css.CssMatcher)
+	public function after(s:CssSelector, k:Int, el:Element, cache:CssHasCache):Int {
+		var at = place(el), all = firsts.get(s);
+		if (all == null) firsts.set(s, all = []);
+		var first:Null<CssFirst> = null;
+		for (f in all) if (f.compound == k) first = f;
+		if (first == null) all.push(first = new CssFirst(k));
+		var need = s.needs[k];
+		while (first.next < at && first.result == CssMatcher.FAILS) {
+			var e = children[first.next];
+			// (the siblings' failures are those before: not the next ones')
+			var r = need & ~CssReads.mask(e) != 0 ? CssMatcher.FAILS : complex(s, k, e, cache);
+			if (r == CssMatcher.FAILS_SIBLINGS) r = CssMatcher.FAILS;
+			first.result = r;
+			first.next++;
+		}
+		if (first.result == CssMatcher.FAILS) return CssMatcher.FAILS_SIBLINGS;
+		return first.result == CssMatcher.MATCHES && first.next > at ? CssMatcher.FAILS_SIBLINGS : first.result;
+	}
+
+	static inline function complex(s:CssSelector, k:Int, el:Element, cache:CssHasCache):Int
+		return @:privateAccess CssMatcher.complex(s, k, el, null, null, cache, null);
+}
+
+// (the siblings before next read for a selector's compound: the last of them is the first it matches, or none is)
+private class CssFirst {
+	public final compound:Int;
+	public var next = 0;
+	public var result = 1;
+
+	public function new(compound:Int)
+		this.compound = compound;
 }
 
 private class CssHasEntry {
