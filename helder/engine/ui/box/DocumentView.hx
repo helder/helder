@@ -145,6 +145,9 @@ class DocumentView {
 	var spare:Null<Map<String, Bitmap>> = null;
 	var spareSvgs:Null<Map<String, helder.engine.ui.svg.Svg>> = null;
 	var viewWidth = 0.0;
+	// what the viewport's scrollbar takes of its width: what is laid out in it has the rest, what media queries and vw
+	// read is the whole
+	public var gutter = 0.0;
 	var viewHeight = 0.0;
 	// (the document's changes followed, watch; each node's boxes, made as asked
 	// for; the boxes with lines; the fragments a whole layout made)
@@ -905,7 +908,7 @@ class DocumentView {
 			}
 		}
 		var fresh = fragments.count == 0;
-		var space = new Space(fragments, fonts, viewWidth, viewHeight);
+		var space = new Space(fragments, fonts, viewWidth - gutter, viewHeight);
 		space.quirks = document.mode == Quirks;
 		// (laid out to a cut while its tree was made in part: so on once it is whole, not laid out whole at once in
 		// the frame that made its last part, United States' 70 ms)
@@ -929,13 +932,13 @@ class DocumentView {
 		// (past a box it was to reach: the cut where that left it)
 		if (lazy != null) bottom = Math.max(bottom, lazy.bottom);
 		if (flow == null) {
-			var off = helder.engine.ui.flow.BlockFlow.offset(r, viewWidth, viewHeight);
+			var off = helder.engine.ui.flow.BlockFlow.offset(r, viewWidth - gutter, viewHeight);
 			fragments.moveTo(f, r.marginLeft + off.x, r.topPositive + r.topNegative + off.y);
 		}
 		// (sticky boxes against their scrollport at a scroll of 0; printed pages have none: they stay)
 		if (sticky && (options.media == null || options.media.type != "print")) {
 			sticks.clear();
-			helder.engine.ui.flow.Sticky.apply(fragments, f, viewWidth, viewHeight, sticks);
+			helder.engine.ui.flow.Sticky.apply(fragments, f, viewWidth - gutter, viewHeight, sticks);
 		}
 		orderDue = true;
 		if (fresh) whole = fragments.count;
@@ -1268,6 +1271,10 @@ class DocumentView {
 	}
 
 	// (what a restyle redid, carried on: the tree made again and laid out, laid out, a paint order made again)
+	// laid out again, another gutter
+	public function relaid()
+		redone(LAYOUT);
+
 	function redone(redo:Int) {
 		switch redo {
 			case TREE:

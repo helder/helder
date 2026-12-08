@@ -248,7 +248,8 @@ class PageHost implements DocumentHost {
 		if (el == null) {
 			if (page.view.partial) page.view.finish();
 			@:privateAccess page.measure();
-			return [page.width, page.height, Math.max(page.width, @:privateAccess page.docWidth), Math.max(page.height, @:privateAccess page.docHeight), page.scrollX, page.scrollY, 1];
+			var w = page.width - page.view.gutter;
+			return [w, page.height, Math.max(w, @:privateAccess page.docWidth), Math.max(page.height, @:privateAccess page.docHeight), page.scrollX, page.scrollY, 1];
 		}
 		if (boxes(el) == null) return null;
 		var b = firstBox(el);
@@ -372,5 +373,5 @@ class PageHost implements DocumentHost {
 		(page.clipboard ?? own).read(answer);
 
 	public function viewport()
-		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark, prefs: page.prefs, scrollX: page.scrollX, scrollY: page.scrollY};
+		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark, prefs: page.prefs, scrollX: page.scrollX, scrollY: page.scrollY, gutter: page.view.gutter};
 }

@@ -254,6 +254,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			pending = null;
 			requestFrame();
 		}
+		if (browsing) {
+			measure();
+			gutters();
+		}
 		return view;
 	}
 
@@ -353,6 +357,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		} else if (!scrolling()) slice();
 		uncover();
 		measure();
+		gutters();
 		busy = false;
 		// (what reads the layout: a script's ResizeObserver)
 		if (stale && document.host != null && document.host.laidOut != null) document.host.laidOut();
@@ -919,7 +924,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		var art = scrollbarArt, b = Scrollbars.size(art), g = composing;
 		var surfaceDark = l == top ? viewportIsDark() : (darkBars.get(l) ?? viewportIsDark());
 		for (horizontal in [false, true]) {
-			if (!Scrollbars.overflows(horizontal, w, h, ew, eh)) continue;
+			if (!Scrollbars.overflows(horizontal, w, h, ew, eh) || l == top && !scrolls(horizontal)) continue;
 			var t = Scrollbars.track(art, horizontal, x, y, w, h, ew, eh), view = horizontal ? w : h, content = horizontal ? ew : eh;
 			var len = Scrollbars.length(t[1], view, content), along = Scrollbars.start(t, len, horizontal ? sx : sy, content - view);
 			var active = grabbed != null && grabbed.key == key && grabbed.down != horizontal || barKey == key && barX == horizontal;
@@ -988,6 +993,43 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	public var scrollbarArt:Null<helder.engine.ui.scroll.ScrollbarArt> = null;
 	// keep scrollbars persistently visible on overflowing scrollers (Windows native feel; false: overlay fade)
 	public var alwaysShowScrollbars = false;
+	// the document's a web page's, shown as a browser shows it: its root's or body's overflow the viewport's (hidden: the
+	// user doesn't scroll it, no scrollbar); with scrollbars always shown, theirs takes its width from the layout
+	public var browsing = false;
+
+	// the viewport's overflow on an axis: the root's, else the body's (Overflow 3 §3.3)
+	public function overflow(across:Bool):String {
+		var root = document.documentElement, body = document.body, styles = view.styles;
+		if (!browsing || root == null || styles == null) return "auto";
+		inline function of(el:Null<Element>):String {
+			var s = el == null ? null : styles.cached(el);
+			// (the computed one: their boxes' own is visible)
+			return s == null || s.css == null || s.none ? "visible" : s.css.keyword(across ? OverflowX : OverflowY);
+		}
+		var v = of(root);
+		if (v == "visible") v = of(body);
+		return v == "visible" ? "auto" : v;
+	}
+
+	inline function scrolls(across:Bool):Bool {
+		var v = overflow(across);
+		return v != "hidden" && v != "clip";
+	}
+
+	// (the width its scrollbar takes, where there is one to show: laid out again where it came or went)
+	function gutters() {
+		if (!browsing || !alwaysShowScrollbars || view.styles == null || view.root < 0) return;
+		var v = overflow(false), root = view.styles.cached(document.documentElement);
+		var none = root != null && root.css != null && root.css.text("scrollbar-width") == "none";
+		var want = none || v == "hidden" || v == "clip" ? 0.0 : v == "scroll" || docHeight > height + 0.5 ? Scrollbars.gutter(scrollbarArt) : 0.0;
+		if (want == view.gutter) return;
+		view.gutter = want;
+		view.relaid();
+		stale = true;
+		pending = null;
+		measure();
+		requestFrame();
+	}
 	static inline var BAR:helder.core.Color = 0x59000000;
 	static inline var BAR_ACTIVE:helder.core.Color = 0x8C000000;
 	static inline var BAR_DARK:helder.core.Color = 0x73FFFFFF;
@@ -1388,6 +1430,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			}
 			return;
 		}
+		if (!scrolls(true)) deltaX = 0;
+		if (!scrolls(false)) deltaY = 0;
+		if (deltaX == 0 && deltaY == 0) return;
 		var g = glideOf(this);
 		if (eased) g.by(scrollX, scrollY, deltaX, deltaY, Math.max(0, docWidth - width), Math.max(0, docHeight - height)) else {
 			g.stop();
@@ -1664,7 +1709,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			};
 			if (barIn(key, press, x, y, q[0] + dx, q[1] + dy, q[2], q[3], q[4], q[5], o[0], o[1], (sx, sy) -> scrolled(key, sx, sy), extent)) return true;
 		}
-		return barIn(this, press, x, y, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY, scrollTo, h -> h ? docWidth : docHeight);
+		return barIn(this, press, x, y, 0, 0, width, height, scrolls(true) ? docWidth : width, scrolls(false) ? docHeight : height, scrollX, scrollY, scrollTo, h -> h ? docWidth : docHeight);
 	}
 
 	// (a press, or the pointer, at px, py on a scroller's bar: its gutter across, its track along, as macOS's
@@ -2090,7 +2135,7 @@ private class PageScroller implements helder.engine.ui.scroll.Scroller {
 	}
 
 	public function scrollsOn(x:Bool):Bool {
-		if (box == null) return true;
+		if (box == null) return page.scrolls(x);
 		var w = x ? box.style.overflowX : box.style.overflowY;
 		return w == "scroll" || w == "auto";
 	}

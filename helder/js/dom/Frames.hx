@@ -1871,7 +1871,8 @@ class Frames {
 
 	static function viewportSize(across:Bool, doc:Document):Float {
 		var h = doc.host;
-		if (h != null) return Math.round(across ? h.viewport().width : h.viewport().height);
+		// (less its scrollbar's, as innerWidth isn't)
+		if (h != null) return Math.round(across ? h.viewport().width - (h.viewport().gutter ?? 0.0) : h.viewport().height);
 		var ctx = context();
 		return Math.round(across ? ctx.width : ctx.height);
 	}

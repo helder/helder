@@ -335,6 +335,7 @@ class ContentProcess {
 
 	function run():Void {
 		helder.engine.ui.HtmlOpen.use();
+		helder.engine.ui.box.CascadeStyles.CascadeBoxStyles.viewports = true;
 		DocumentView.mediaAttach = (el, box) -> {
 			var wasQuiet = ReplacedContent.quiet;
 			ReplacedContent.quiet = true;
@@ -728,7 +729,7 @@ class ContentProcess {
 					var mods:Int = cmd.m ?? 0;
 					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
 					if (k != 0) ps.page.keyDown(k, mods);
-					if ((mods & 14) == 0 && !isEditableFocused(ps)) {
+					if ((mods & 14) == 0 && !isEditableFocused(ps) && ps.page.overflow(false) != "hidden") {
 						var keyStr:String = cmd.key ?? "";
 						var codeStr:String = cmd.code ?? "";
 						var shift = (mods & 1) != 0;
@@ -845,6 +846,7 @@ class ContentProcess {
 			page.alwaysShowScrollbars = true;
 		}
 		#end
+		page.browsing = true;
 		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
 		page.prefs = platformPrefs();
 

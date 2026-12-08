@@ -26,7 +26,7 @@ interface DocumentHost {
 	// an element's computed value of a property, as CSS writes it (null: not styled)
 	function computed(el:Element, property:String):Null<String>;
 	// (prefs: the device's input and the system's settings, null a printed page's)
-	function viewport():{width:Float, height:Float, scale:Float, dark:Bool, ?prefs:helder.engine.css.CssMedia.CssMediaPrefs, ?scrollX:Float, ?scrollY:Float};
+	function viewport():{width:Float, height:Float, scale:Float, dark:Bool, ?prefs:helder.engine.css.CssMedia.CssMediaPrefs, ?scrollX:Float, ?scrollY:Float, ?gutter:Float};
 	// the clipboard's text written, and read (null: none; the answer may come later)
 	function writeText(text:String):Void;
 	function readText(answer:Null<String>->Void):Void;

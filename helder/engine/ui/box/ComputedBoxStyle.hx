@@ -502,6 +502,9 @@ class ComputedBoxStyle extends BoxStyle {
 		+ "border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style "
 		+ "border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color").split(" ");
 
+	// (the root's, or the body's: its overflow is the viewport's, its own visible, Overflow 3 §3.3)
+	@:allow(helder.engine.ui.box) var propagated = false;
+
 	override function readTraits():Int {
 		positionWord = keyword("position");
 		var f = keyword("float"), x = keyword("overflow-x"), y = keyword("overflow-y"), v = keyword("visibility"), c = keyword("white-space-collapse");
@@ -511,6 +514,7 @@ class ComputedBoxStyle extends BoxStyle {
 				x = y = "visible";
 			case _:
 		}
+		if (propagated) x = y = "visible";
 		overflowXWord = x;
 		overflowYWord = y;
 		var positioned = positionWord != "static" && positionWord != "";

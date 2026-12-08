@@ -23,6 +23,31 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	// (one BoxStyle a computed style: helder.engine.css shares styles between like elements)
 	@:allow(helder.engine.ui.box) final boxes = new haxe.ds.ObjectMap<CssStyle, CssBoxStyle>();
 
+	// the documents are web pages, their viewports a Page's that reads the root's and body's overflow (Page.browsing)
+	public static var viewports = false;
+	// (theirs, apart: another element may have the same computed style)
+	final propagated = new haxe.ds.ObjectMap<CssStyle, CssBoxStyle>();
+
+	// (the body's where the root's is visible; one of a root that changed since stays until the body is styled again)
+	function propagates(el:Element):Bool {
+		var d = el.ownerDocument, root = d == null ? null : d.documentElement;
+		if (root == null) return false;
+		if (el == root) return true;
+		if (el.parentNode != root || el != d.body) return false;
+		var c = css.computed(root);
+		return c.keyword(OverflowX) == "visible" && c.keyword(OverflowY) == "visible";
+	}
+
+	function boxOf(el:Element, c:CssStyle):CssBoxStyle {
+		if (!viewports || !propagates(el)) return box(c);
+		var s = propagated.get(c);
+		if (s == null) {
+			propagated.set(c, s = new CssBoxStyle(c));
+			s.propagated = true;
+		}
+		return s;
+	}
+
 	public function new(css:CssStyles, ?arena:LayoutArena) {
 		this.css = css;
 		this.arena = arena;
@@ -35,7 +60,7 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	}
 
 	public function style(el:Element):BoxStyle
-		return box(css.computed(el));
+		return boxOf(el, css.computed(el));
 
 	public function pseudo(el:Element, which:String):Null<BoxStyle> {
 		if (which == "before" || which == "after" ? !css.generates(el, which) : which != "marker" && which.indexOf("::") < 0 && !css.hasPseudo(el, which))
@@ -172,7 +197,7 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 
 	public function cached(el:Element):Null<BoxStyle> {
 		var c = css.cached(el);
-		return c == null ? null : box(c);
+		return c == null ? null : boxOf(el, c);
 	}
 
 	public function forget(els:Array<Element>)
@@ -225,8 +250,11 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 	public function same(box:BoxStyle, old:BoxStyle):Bool
 		return box.css == old.css;
 
-	public function restyled(box:BoxStyle, now:BoxStyle):BoxStyle
-		return CssBoxStyle.of(box).restyled(now.css);
+	public function restyled(box:BoxStyle, now:BoxStyle):BoxStyle {
+		var s = CssBoxStyle.of(box).restyled(now.css);
+		s.propagated = CssBoxStyle.of(now).propagated;
+		return s;
+	}
 
 	public function tracker(document:Document):DocumentRestyle
 		return new CascadeRestyle(document, helder.engine.css.CssInvalidation.of(css.selectors()));
