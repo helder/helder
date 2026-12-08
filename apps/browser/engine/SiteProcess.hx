@@ -15,6 +15,7 @@ using StringTools;
 typedef PageCallbacks = {
 	var onFrame:(seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, file:Null<String>) -> Void;
 	var onCursor:(cursor:String) -> Void;
+	var onCopy:(text:String) -> Void;
 	var onState:(msg:Dynamic) -> Void;
 	var onDevtools:(port:Int, targetId:String) -> Void;
 	var onLink:(url:String, newTab:Bool) -> Void;
@@ -356,6 +357,9 @@ class SiteProcess {
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
 				if (cb != null) cb.onCursor(msg.cursor ?? "default");
+			case "copy":
+				var cb = pages.get(msg.pid ?? 0);
+				if (cb != null && msg.text != null) cb.onCopy(Std.string(msg.text));
 			case "state":
 				var pageId:Int = msg.pid ?? 0;
 				if (msg.stage != null) lastStage = Std.string(msg.stage);

@@ -1,4 +1,5 @@
 import styles from "../browser.module.css";
+import { BuildInfo } from "../engine/BuildInfo.hx";
 
 const SPIN_CLASSES = [
 	styles.spin0,
@@ -194,23 +195,53 @@ export function ScriptIcon(props: { size?: number }) {
 	);
 }
 
+// The window's buttons as the system draws them: on Windows the glyphs of its
+// own icon font (10px, as its title bars), elsewhere the same shapes.
+const ON_WINDOWS = BuildInfo.platform().startsWith("win32");
+
 export function MinimizeIcon() {
-	return (
-		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-			<path d="M2.5 6h7" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" />
+	return ON_WINDOWS ? (
+		<span class={styles.winGlyph}>{"\uE921"}</span>
+	) : (
+		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+			<path d="M0 5.5h10" stroke="currentColor" stroke-width="1" />
 		</svg>
 	);
 }
 
 export function MaximizeIcon(props: { maximized: boolean }) {
-	return props.maximized ? (
-		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-			<rect x="2.25" y="3.75" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2" />
-			<path d="M4.25 3.75V2.75a.75.75 0 0 1 .75-.75h4.25a.75.75 0 0 1 .75.75V7a.75.75 0 0 1-.75.75H8.25" stroke="currentColor" stroke-width="1.2" />
-		</svg>
+	return ON_WINDOWS ? (
+		<span class={styles.winGlyph}>{props.maximized ? "\uE923" : "\uE922"}</span>
 	) : (
-		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-			<rect x="2.25" y="2.25" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.25" />
+		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+			<path
+				d={props.maximized ? "M0.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2" : "M0.5 0.5h9v9h-9z"}
+				stroke="currentColor"
+				stroke-width="1"
+			/>
+		</svg>
+	);
+}
+
+export function WinCloseIcon() {
+	return ON_WINDOWS ? (
+		<span class={styles.winGlyph}>{"\uE8BB"}</span>
+	) : (
+		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+			<path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" stroke-width="1" />
+		</svg>
+	);
+}
+
+// The Desk with nothing on it yet: a page, kept with a ribbon
+export function EmptyDeskArt() {
+	return (
+		<svg width="120" height="96" viewBox="0 0 120 96" fill="none">
+			<rect x="31" y="9" width="58" height="74" rx="7" fill="var(--hover)" transform="rotate(-9 60 46)" />
+			<rect x="31" y="9" width="58" height="74" rx="7" fill="var(--raised)" stroke="var(--edge)" />
+			<path d="M41 50h38M41 58h38M41 66h24" stroke="var(--track)" stroke-width="3" stroke-linecap="round" />
+			<path d="M64 9h15v27l-7.5-6.5L64 36z" fill="var(--focus)" />
+			<rect x="41" y="20" width="15" height="15" rx="4" fill="var(--track)" />
 		</svg>
 	);
 }

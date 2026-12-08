@@ -93,7 +93,7 @@ class CssShorthands {
 				var width = null, style = null, color = null;
 				for (t in plain(terms)) switch t {
 					case Keyword(k) if (LINE_STYLES.contains(k)): style = t;
-					case Color(_): color = t;
+					case Color(_) | Func("light-dark", _): color = t;
 					case _: width = t;
 				}
 				var sides = shorthand == "border" ? SIDES : [shorthand.substr(7)];

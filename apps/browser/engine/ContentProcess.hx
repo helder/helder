@@ -89,6 +89,7 @@ private class PageSlot {
 	public var dark:Bool;
 	public var visible:Bool;
 
+	public var clip:PageClipboard;
 	public var dirty = true;
 	public var hasDocument = false;
 	public var frameSeq = 0;
@@ -339,7 +340,11 @@ class ContentProcess {
 		BuildInfo.identify();
 		helder.engine.ui.HtmlOpen.use();
 		helder.engine.ui.box.CascadeStyles.CascadeBoxStyles.viewports = true;
-		#if helder.eval helder.js.dom.Animations.asked = true; #end
+		helder.engine.ui.controls.ControlPlatform.schemes = true;
+		#if helder.eval
+		helder.js.dom.Animations.asked = true;
+		helder.web.host.Editable.use();
+		#end
 		DocumentView.mediaAttach = (el, box) -> {
 			var wasQuiet = ReplacedContent.quiet;
 			ReplacedContent.quiet = true;
@@ -732,7 +737,9 @@ class ContentProcess {
 					bindPageStorage(ps, false, false);
 					var mods:Int = cmd.m ?? 0;
 					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
+					ps.clip.text = cmd.clip;
 					if (k != 0) ps.page.keyDown(k, mods);
+					ps.clip.text = null;
 					if ((mods & 14) == 0 && !isEditableFocused(ps) && ps.page.overflow(false) != "hidden") {
 						var keyStr:String = cmd.key ?? "";
 						var codeStr:String = cmd.code ?? "";
@@ -855,6 +862,10 @@ class ContentProcess {
 		page.prefs = platformPrefs(js);
 
 		var ps = new PageSlot(pid, page, w, h, s, js, dark, visible, new Resources((url, kind, fresh) -> fetchBytes(pid, url, kind, fresh)));
+		page.clipboard = ps.clip = new PageClipboard(text -> emit({t: "copy", pid: pid, text: text}));
+		// (made now: what the pointer selects is the document's selection)
+		page.document.getSelection();
+		#if helder.eval helder.js.dom.Editing.attachKeyboard(page.document); #end
 		page.onLink = (url, a) -> {
 			if (a != null && a.hasAttribute("download")) {
 				var dlName = a.getAttribute("download") ?? "";
@@ -2496,3 +2507,20 @@ class ContentProcess {
 	static function timeEndPeriod(ms:Int):Int;
 }
 #end
+
+// A page's clipboard: what it copies goes to the browser's process, and it
+// reads the system's only as the user pastes (a script that asks reads "")
+private class PageClipboard implements helder.engine.ui.ClipboardHost {
+	public var text:Null<String> = null;
+
+	final copied:String->Void;
+
+	public function new(copied:String->Void)
+		this.copied = copied;
+
+	public function write(text:String)
+		copied(text);
+
+	public function read(callback:Null<String>->Void)
+		callback(text);
+}

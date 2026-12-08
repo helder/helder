@@ -5,6 +5,7 @@ import helder.engine.dom.Document;
 import helder.engine.dom.DocumentFragment;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.Range;
 import helder.engine.dom.Text;
 
 // HTML's innerText and outerText (3.2.7): an element's text as it is
@@ -31,21 +32,44 @@ class RenderedText {
 		return t.out.toString();
 	}
 
+	// a range's text, as innerText would have it: what can't be selected left out
+	public static function ofRange(range:Range):String {
+		var root = range.commonAncestorContainer;
+		while (root != null && root.nodeType != Node.ELEMENT_NODE && root.parentNode != null) root = root.parentNode;
+		var t = new RenderedText();
+		t.range = range;
+		if (root.nodeType == Node.DOCUMENT_NODE) root = (cast root : Document).documentElement;
+		if (root != null && root.nodeType == Node.ELEMENT_NODE) t.children(cast root);
+		return t.out.toString();
+	}
+
+	// (only what is in it)
+	var range:Null<Range> = null;
+
+	function cut(n:Text):String {
+		var d = n.data;
+		return range == null ? d : d.substring(range.startContainer == n ? range.startOffset : 0, range.endContainer == n ? range.endOffset : d.length);
+	}
+
 	function children(el:Element) {
 		if (html(el) && REPLACED.contains(el.localName)) return;
 		var shown = Styles.computed(el, "visibility") == "visible", collapse = Styles.computed(el, "white-space-collapse");
 		var transform = Styles.computed(el, "text-transform");
 		var c = el.firstChild;
 		while (c != null) {
+			if (range != null && !range.intersectsNode(c)) {
+				c = c.nextSibling;
+				continue;
+			}
 			if (c.nodeType == Node.ELEMENT_NODE) element(cast c);
-			else if (shown && (c.nodeType == Node.TEXT_NODE || c.nodeType == Node.CDATA_SECTION_NODE)) text((cast c : Text).data, collapse, transform);
+			else if (shown && (c.nodeType == Node.TEXT_NODE || c.nodeType == Node.CDATA_SECTION_NODE)) text(cut(cast c), collapse, transform);
 			c = c.nextSibling;
 		}
 	}
 
 	function element(el:Element) {
 		var display = Styles.computed(el, "display");
-		if (display == "none") return;
+		if (display == "none" || range != null && Styles.computed(el, "user-select") == "none") return;
 		if (html(el) && el.localName == "br") return line();
 		var lines = html(el) && el.localName == "p" ? 2 : switch display.split(" ")[0] {
 			case "block" | "flex" | "grid" | "flow-root" | "list-item" | "table" | "table-caption": 1;

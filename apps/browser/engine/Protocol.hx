@@ -68,7 +68,8 @@ typedef CmdPointerMove = {t:String, pid:Int, x:Float, y:Float}
 typedef CmdPointerDown = {t:String, pid:Int, x:Float, y:Float, b:Int, m:Int}
 typedef CmdPointerUp = {t:String, pid:Int, x:Float, y:Float, b:Int}
 typedef CmdWheel = {t:String, pid:Int, x:Float, y:Float, dx:Float, dy:Float, m:Int, eased:Bool, phase:Int, momentum:Int}
-typedef CmdKey = {t:String, pid:Int, key:String, code:String, m:Int}
+// (clip: the clipboard's text, with the key that pastes it)
+typedef CmdKey = {t:String, pid:Int, key:String, code:String, m:Int, ?clip:String}
 typedef CmdText = {t:String, pid:Int, text:String}
 typedef CmdAck = {t:String, pid:Int, seq:Int}
 typedef CmdFind = {t:String, pid:Int, q:String, dir:Int, clear:Bool}
@@ -214,8 +215,8 @@ class Protocol {
 		};
 	}
 
-	public static inline function cmdKeyDown(pid:Int, key:String, code:String, m:Int):CmdKey {
-		return {t: "kdown", pid: pid, key: key, code: code, m: m};
+	public static inline function cmdKeyDown(pid:Int, key:String, code:String, m:Int, ?clip:String):CmdKey {
+		return {t: "kdown", pid: pid, key: key, code: code, m: m, clip: clip};
 	}
 
 	public static inline function cmdKeyUp(pid:Int, key:String, code:String, m:Int):CmdKey {

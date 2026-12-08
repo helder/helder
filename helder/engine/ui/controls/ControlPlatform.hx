@@ -637,10 +637,46 @@ enum abstract ControlPlatform(Int) to Int {
 		return [mac, win, linux, ios, android];
 	}
 
+	// The controls of any page: dark where their own color-scheme is, not where the user prefers dark (the
+	// page may have none). Set before the first is made.
+	public static var schemes = false;
+
+	static function both(a:PlatformPalette, b:PlatformPalette):PlatformPalette {
+		inline function of(l:String, d:String):String
+			return l == d ? l : 'light-dark($l, $d)';
+		return {
+			accent: of(a.accent, b.accent),
+			onAccent: of(a.onAccent, b.onAccent),
+			surface: of(a.surface, b.surface),
+			surfaceAlt: of(a.surfaceAlt, b.surfaceAlt),
+			surfaceHover: of(a.surfaceHover, b.surfaceHover),
+			surfaceActive: of(a.surfaceActive, b.surfaceActive),
+			border: of(a.border, b.border),
+			borderStrong: of(a.borderStrong, b.borderStrong),
+			text: of(a.text, b.text),
+			muted: of(a.muted, b.muted),
+			track: of(a.track, b.track),
+			focusRing: of(a.focusRing, b.focusRing),
+			thumbBg: of(a.thumbBg, b.thumbBg),
+			thumbBorder: of(a.thumbBorder, b.thumbBorder),
+			meterGood: of(a.meterGood, b.meterGood),
+			meterWarn: of(a.meterWarn, b.meterWarn),
+			meterBad: of(a.meterBad, b.meterBad),
+			thumbShadow: a.thumbShadow,
+			accentColor: a.accentColor,
+			selectionColor: a.selectionColor,
+			borderColor: a.borderColor
+		};
+	}
+
 	static function buildCss(platform:ControlPlatform, kind:ControlKind, darkMode:Null<Bool>):String {
 		var t = theme(platform);
 		var m = t.metrics;
 		var basePal = darkMode == true ? t.dark : t.light;
+		if (schemes && darkMode == null) {
+			var p = both(t.light, t.dark);
+			return filled(cssForKind(kind, p, m), p, m);
+		}
 		var base = filled(cssForKind(kind, basePal, m), basePal, m);
 		if (darkMode != null) return base;
 		var darkOverrides = filled(darkCssForKind(kind, t.dark, m), t.dark, m);

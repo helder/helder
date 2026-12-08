@@ -29,19 +29,6 @@ export const SEARCH_ENGINES: Array<{ name: string; template: string }> = [
 	{ name: "Google", template: "https://www.google.com/search?q=" }
 ];
 
-export const DEFAULT_BOOKMARKS: Bookmark[] = [
-	{ group: "Work", url: "https://github.com", host: "github.com", title: "GitHub" },
-	{ group: "Work", url: "https://codeurs.be", host: "codeurs.be", title: "Codeurs" },
-	{ group: "Work", url: "https://linear.app", host: "linear.app", title: "Linear" },
-	{ group: "Work", url: "https://stripe.com", host: "stripe.com", title: "Stripe" },
-	{ group: "Work", url: "https://wpt.fyi", host: "wpt.fyi", title: "web-platform-tests" },
-	{ group: "Reference", url: "https://developer.mozilla.org", host: "developer.mozilla.org", title: "MDN Web Docs" },
-	{ group: "Reference", url: "https://sqlite.org", host: "sqlite.org", title: "SQLite" },
-	{ group: "Reference", url: "https://rsms.me/inter", host: "rsms.me", title: "Inter" },
-	{ group: "Reference", url: "https://en.wikipedia.org", host: "en.wikipedia.org", title: "Wikipedia" },
-	{ group: "Reference", url: "https://news.ycombinator.com", host: "news.ycombinator.com", title: "Hacker News" }
-];
-
 const SITE_COLORS: Record<string, string | undefined> = {
 	"linear.app": "#5e6ad2",
 	"github.com": "#24292f",

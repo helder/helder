@@ -57,6 +57,9 @@ class FrameView extends ReplacedContent {
 			if (parent != null && parent.onLink != null) parent.onLink(url, a);
 		};
 		p.sizing = size;
+		d.getSelection();
+		#if helder.eval helder.js.dom.Editing.attachKeyboard(d); #end
+		p.clipboard = Page.of(element.ownerDocument)?.clipboard;
 		var origChange = p.view.onChange;
 		p.view.onChange = paint -> {
 			if (origChange != null) origChange(paint);

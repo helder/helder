@@ -342,11 +342,11 @@ async function runChromeSmoke(baseUrl) {
 	const newTabX = process.platform === "darwin" ? 264 : 196;
 	fs.writeFileSync(scriptPath, JSON.stringify([
 		{ t: 0.6, type: "tap", x: newTabX, y: 19 }, // New tab (+)
-		{ t: 0.8, type: "tap", x: 300, y: 51 }, // Focus #url-input
+		{ t: 0.8, type: "tap", x: 300, y: 58 }, // Focus #url-input
 		{ t: 0.9, type: "type", text: `${baseUrl}/second` },
 		{ t: 1.1, type: "key", name: "Enter" },
-		{ t: 1.5, type: "tap", x: 1214, y: 51 }, // Open Site Data popover
-		{ t: 1.7, type: "tap", x: 1100, y: 174 } // Toggle JavaScript On -> JavaScript Off
+		{ t: 1.5, type: "tap", x: 1214, y: 58 }, // Open Site Data popover
+		{ t: 1.7, type: "tap", x: 1100, y: 184 } // Toggle JavaScript On -> JavaScript Off
 	]));
 
 	const res = await new Promise((resolve, reject) => {
@@ -384,11 +384,17 @@ async function runChromeSmoke(baseUrl) {
 	const tree = JSON.parse(fs.readFileSync(treePath, "utf8"));
 	const nodes = tree.nodes || [];
 
-	// Viewport canvas must have finite, non-zero edge-to-edge bounds (y=74, height=766)
+	// Viewport canvas must have finite, non-zero edge-to-edge bounds (y=85, height=755)
 	const vp = nodes.find(n => n.role === "group" && n.rect[2] >= 1000 && n.rect[3] >= 650);
 	assert(vp != null, "Viewport canvas node missing from accessibility tree");
-	assert(vp.rect[1] >= 70 && vp.rect[1] <= 80, `Unexpected viewport y=${vp.rect[1]}`);
+	assert(vp.rect[1] >= 80 && vp.rect[1] <= 88, `Unexpected viewport y=${vp.rect[1]}`);
 	assert(vp.rect[3] >= 750, `Viewport not edge-to-edge! height=${vp.rect[3]}`);
+
+	// Windows: the window's buttons as the system's title bars have them (46px wide, the row's height, flush right)
+	if (process.platform === "win32") {
+		const at = ["Minimize", "Maximize", "Close"].map(l => nodes.find(n => n.role === "button" && (n.label === l || l === "Maximize" && n.label === "Restore") && n.rect[1] === 0)?.rect);
+		assert(JSON.stringify(at) === JSON.stringify([[1102, 0, 46, 40], [1148, 0, 46, 40], [1194, 0, 46, 40]]), `Window buttons are not Windows' own: ${JSON.stringify(at)}`);
+	}
 
 	// Site Data popover JS toggle must have flipped to JavaScript Off
 	const jsBtn = nodes.find(n => (n.role === "switch" || n.role === "button") && (n.label === "JavaScript Off" || n.label === "JavaScript On"));
@@ -415,6 +421,32 @@ async function runStressGate(baseUrl) {
 	probe.send({ t: "create", pid: 1, w: 1240, h: 736, s: 2.0, js: true, dark: false, vis: true });
 	const nav = await probe.navigate(stressUrl, 8000);
 	assert(nav.errors === 0, `Stress fixture had ${nav.errors} JS errors`);
+
+	// The clipboard's text comes with the key that pastes it, and typed text with its own message (field, contenteditable)
+	const edited = await probe.evalJson(`(() => {
+		const d = document.createElement("div");
+		d.id = "gate-edit";
+		d.innerHTML = "<input><div contenteditable></div>";
+		document.body.prepend(d);
+		d.firstChild.focus();
+		return 1;
+	})()`);
+	assert(edited === 1, "No fields to type in");
+	await sleep(200);
+	const type = async () => {
+		probe.send({ t: "text", pid: 1, text: "1" });
+		probe.send({ t: "kdown", pid: 1, key: "v", code: "KeyV", m: 2, clip: "pasted" });
+		await sleep(150);
+	};
+	await type();
+	await probe.evalJson(`(document.querySelector("#gate-edit [contenteditable]").focus(), 1)`);
+	await type();
+	const typed = await probe.evalJson(`(() => {
+		const d = document.querySelector("#gate-edit"), v = [d.firstChild.value, d.lastChild.textContent];
+		d.remove();
+		return v;
+	})()`);
+	assert(JSON.stringify(typed) === '["1pasted","1pasted"]', `Typed and pasted text: ${JSON.stringify(typed)}`);
 
 	// 2a. Measure 1s steady-state rAF frame pacing (must not freeze AND must not flood >75 FPS)
 	await sleep(200);

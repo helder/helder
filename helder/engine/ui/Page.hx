@@ -70,6 +70,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	public var focusVisible(default, null) = false;
 	// what copies text out (the window's: UiWindow sets it)
 	public var clipboard:Null<ClipboardHost> = null;
+	// the selection as it is rendered, and contenteditable (a program that shows any page: helder.web.host.Editable)
+	public static var editor:Null<PageEditing> = null;
 	// an <a href> followed: its URL resolved against the document's, the element (null: a script's
 	// navigation, location.href set)
 	public var onLink:Null<(url:String, a:Null<Element>) -> Void> = null;
@@ -521,6 +523,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		}
 		if (selection != null)
 			for (q in view.selection(selection.from, selection.to, scrollY, scrollY + height)) canvas.rect(q.x, q.y, q.width, q.height, 0, SELECTION, 0, 0);
+		else if (editor != null && editor.host(focused) != null) {
+			var s = document.getSelection(), c = s.rangeCount == 0 ? null : view.caret(s.focusNode, s.focusOffset);
+			if (c != null) canvas.rect(c.x, c.y, 1, c.height, 0, CARET, 0, 0);
+		}
 		canvas.translate(scrollX, scrollY);
 		if (pushed) canvas.popTransform();
 		if (tagged) c.leave();
@@ -1069,6 +1075,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	@:noCompletion public function flights(c:Canvas, w:helder.engine.ui.draw.Walk) {}
 
 	static inline var SELECTION:helder.core.Color = 0x663B82F6;
+	static inline var CARET:helder.core.Color = 0xFF3B82F6;
 
 
 	// ---- input
@@ -1133,6 +1140,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		hoveredContent = hc;
 		if (hc != null) hc.move(x + scrollX, y + scrollY);
 		hover(el, x, y);
+		// (text that can be selected, or edited)
+		if (editor != null && cursor == Auto && h != null && (h.offset >= 0 && !unselectable(el) || editor.host(el) != null)) cursor = Text;
 		if (hc != null) {
 			var cc = hc.cursor();
 			if (cc != null) cursor = cc;
@@ -1277,7 +1286,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			}
 			dragged = false;
 			if (selection != null) setSelection(null, null);
-			focusOn(focusTarget(el), false);
+			var host = editor == null ? null : editor.host(el);
+			focusOn(host ?? focusTarget(el), false);
+			if (editor != null && type == Mouse) clicked(x, y, host != null);
 		}
 		requestFrame();
 		return el != null;
@@ -1763,6 +1774,46 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 
 	// ---- the selection
 
+	// (a press in text: what is edited has its caret there, a second one selects the word, a third its block)
+	var presses = 0;
+	var pressedAt = -1.0;
+	var pressedX = 0.0;
+	var pressedY = 0.0;
+
+	static inline var AGAIN_S = 0.5;
+
+	function clicked(x:Float, y:Float, edited:Bool) {
+		var now = Page.now();
+		presses = presses < 3 && now - pressedAt < AGAIN_S && Math.abs(x - pressedX) < 4 && Math.abs(y - pressedY) < 4 ? presses + 1 : 1;
+		pressedAt = now;
+		pressedX = x;
+		pressedY = y;
+		var at = anchor;
+		if (at == null) return;
+		if (presses == 1) {
+			if (edited) document.getSelection().collapse(at.node, at.offset);
+			return;
+		}
+		if (at.node.nodeType != DomNode.TEXT_NODE) return;
+		anchor = null;
+		if (presses == 2) {
+			var d:String = (cast at.node : helder.engine.dom.Text).data, a = at.offset, b = at.offset;
+			while (a > 0 && inWord(d, a - 1)) a--;
+			while (b < d.length && inWord(d, b)) b++;
+			if (b > a) setSelection({node: at.node, offset: a}, {node: at.node, offset: b});
+			return;
+		}
+		var block = at.node.parentElement;
+		while (block != null && block.parentElement != null && StringTools.startsWith(view.styles.keyword(block, helder.engine.css.CssProperty.Display), "inline"))
+			block = block.parentElement;
+		if (block != null) document.getSelection().selectAllChildren(block);
+	}
+
+	static function inWord(s:String, i:Int):Bool {
+		var c = StringTools.fastCodeAt(s, i);
+		return c >= "0".code && c <= "9".code || c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c == "_".code || c == "'".code || c >= 0xC0 && c != 0xD7 && c != 0xF7 && (c < 0x2000 || c > 0x206F);
+	}
+
 	// (the selection from one position to another, painted again; null: none; the document's
 	// set to it where a script has one, Document.selecting)
 	function setSelection(from:Null<DomPosition>, to:Null<DomPosition>) {
@@ -1877,6 +1928,13 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			requestFrame();
 			return;
 		}
+		// (all of it selected: what is edited, else the page)
+		if (command && key == "a".code && editor != null) {
+			var all = editor.host(focused) ?? document.body;
+			if (all != null) document.getSelection().selectAllChildren(all);
+			requestFrame();
+			return;
+		}
 		if (key == Key.TAB) {
 			var back = this.mods.has(Shift);
 			var all = [], n:Null<DomNode> = document.documentElement;
@@ -1917,9 +1975,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			imeOn = false;
 			DomInput.fire(t, new helder.engine.dom.CompositionEvent("compositionend", {bubbles: true, data: text}));
 		}
-		if (t != null && DomInput.fire(t, new helder.engine.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertText"}))
-			&& f != null) {
-			f.typed(text);
+		if (t != null && DomInput.fire(t, new helder.engine.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertText"}))) {
+			var host = f == null && editor != null ? editor.host(focused) : null;
+			if (f != null) f.typed(text) else if (host != null) editor.insert(host, text, "insertText", true);
 		}
 		requestFrame();
 	}
@@ -1959,7 +2017,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			clipboard.read(text -> {
 				data.setData("text/plain", text ?? "");
 				if (DomInput.fire(t, new helder.engine.dom.ClipboardEvent("paste", {bubbles: true, cancelable: true, composed: true, clipboardData: data}))
-					&& f != null && text != null) f.paste(text);
+					&& text != null) {
+					var host = f == null && editor != null ? editor.host(focused) : null;
+					if (f != null) f.paste(text) else if (host != null) editor.insert(host, text, "insertFromPaste", false);
+				}
 				requestFrame();
 			});
 			return;
@@ -1971,10 +2032,12 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			if (put != "") clipboard.write(put);
 			return;
 		}
-		var own = f == null ? null : f.copyText(), text = own ?? (selection != null ? selectedText() : "");
+		var own = f == null ? null : f.copyText(), text = own ?? (selection == null ? "" : editor != null ? editor.selectedText(document) : selectedText());
 		if (text == "") return;
 		clipboard.write(text);
-		if (type == "cut" && own != null) f.cut();
+		if (type != "cut") return;
+		var host = f == null && editor != null ? editor.host(focused) : null;
+		if (own != null) f.cut() else if (host != null) editor.cut(host);
 	}
 
 	// an input method's edit of the focused field's text around its caret (TSF's, Wayland's, Android's), and its selection

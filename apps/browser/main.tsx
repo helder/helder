@@ -17,7 +17,6 @@ import { FaviconStore } from "./engine/FaviconStore.hx";
 import { TabSession, type TabState } from "./engine/TabSession.hx";
 import { UpdateChecker, type UpdateState } from "./engine/UpdateChecker.hx";
 import {
-	DEFAULT_BOOKMARKS,
 	SEARCH_ENGINES,
 	buildIssueUrl,
 	formatBytes,
@@ -41,7 +40,7 @@ function loadBookmarks(): Bookmark[] {
 			if (Array.isArray(parsed)) return parsed as Bookmark[];
 		} catch {}
 	}
-	return DEFAULT_BOOKMARKS.slice();
+	return [];
 }
 
 function saveBookmarks(list: Bookmark[]) {
@@ -125,7 +124,7 @@ function startBrowser() {
 	const win = ui.window;
 	const hasMacControls = win.systemControls() != null;
 
-	// Position macOS native traffic lights cleanly inside the 36px Row 1 tab strip.
+	// Position macOS native traffic lights cleanly inside the 40px Row 1 tab strip.
 	let placedScale = 0;
 	let placedWidth = 0;
 	function placeNativeControls() {
@@ -134,7 +133,7 @@ function startBrowser() {
 		if (s === placedScale && win.width === placedWidth) return;
 		placedScale = s;
 		placedWidth = win.width;
-		win.placeControls(Math.round(14 * s), Math.round(11 * s));
+		win.placeControls(Math.round(14 * s), Math.round(14 * s));
 	}
 	placeNativeControls();
 
@@ -407,21 +406,28 @@ function startBrowser() {
 		}
 		return {
 			width: Math.max(64, Math.floor(win.width / s)),
-			height: Math.max(64, Math.floor(win.height / s) - 74),
+			height: Math.max(64, Math.floor(win.height / s) - 84),
 			scale: s
 		};
 	}
 
+	// (activeTab and shownView are memos, settled after the handler that writes what they read: what acts at once
+	// on a switch reads the tab and the view themselves, or the tab left is the one shown)
+	function viewNow(): BrowserView {
+		if (view() === "settings") return "settings";
+		return view() === "bookmarks" || !currentTab || isBlankUrl(currentTab.state().url) ? "bookmarks" : "page";
+	}
+
 	function syncViewport(tab: Tab | null) {
-		if (!tab || !canvasEl || shownView() !== "page") return;
+		if (!tab || !canvasEl || viewNow() !== "page") return;
 		const r = canvasEl.getBoundingClientRect();
 		if (r.width >= 64 && r.height >= 64) tab.view.syncSize(r.width, r.height, ui.scale);
 	}
 
 	function syncSurfaceVisibility(forcedView?: BrowserView) {
-		const cur = activeTab();
+		const cur = currentTab;
 		if (!cur) return;
-		const effective = forcedView ?? shownView();
+		const effective = forcedView ?? viewNow();
 		const pageVisible = effective === "page" && !isBlankUrl(cur.state().url);
 		cur.view.setVisible(pageVisible);
 		if (pageVisible && canvasEl) {
@@ -432,9 +438,9 @@ function startBrowser() {
 
 	function syncUrlBar(forcedView?: BrowserView) {
 		if (urlFocused()) return;
-		const effective = forcedView ?? shownView();
+		const effective = forcedView ?? viewNow();
 		if (effective === "page") {
-			const st = activeState();
+			const st = currentTab?.state() ?? null;
 			const next = st && !isBlankUrl(st.url) ? st.url : "";
 			urlDraft(next);
 			if (urlInputEl) urlInputEl.value = next;
@@ -446,7 +452,7 @@ function startBrowser() {
 
 	function setViewMode(next: BrowserView) {
 		if (next === "page") {
-			const st = activeState();
+			const st = currentTab?.state();
 			if (!st || isBlankUrl(st.url)) {
 				const nonBlank = tabs().find(t => !isBlankUrl(t.state().url));
 				if (nonBlank) activateTab(nonBlank);
@@ -518,7 +524,7 @@ function startBrowser() {
 				session.openDevtools();
 			}
 			if (currentTab?.id === tab.id) {
-				if (!urlFocused() && shownView() === "page") {
+				if (!urlFocused() && viewNow() === "page") {
 					urlDraft(isBlankUrl(next.url) ? "" : next.url);
 				}
 				win.title = next.title || "Helder Browser";
@@ -640,7 +646,7 @@ function startBrowser() {
 		const exists = list.some(m => m.host === h);
 		const next = exists
 			? list.filter(m => m.host !== h)
-			: [...list, { group: "Work", url: st.url, host: h, title: st.title || h }];
+			: [...list, { group: "", url: st.url, host: h, title: st.title || h }];
 		bookmarks(next);
 		saveBookmarks(next);
 	}
@@ -843,7 +849,7 @@ function startBrowser() {
 		const s = ui.scale;
 		const x = px / s;
 		const y = py / s;
-		if (y > 36) return "content";
+		if (y > 40) return "content";
 		if (winMaximizeEl) {
 			const r = winMaximizeEl.getBoundingClientRect();
 			if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return "maximize";
@@ -865,7 +871,7 @@ function startBrowser() {
 				fitTabWidth();
 			}
 		}
-		syncViewport(activeTab());
+		syncViewport(currentTab);
 	};
 
 	// Browser keyboard shortcuts (Cmd on macOS, Ctrl on Linux/Windows)
@@ -1006,6 +1012,7 @@ function startBrowser() {
 						shownView={shownView}
 						urlDraft={urlDraft}
 						urlFocused={urlFocused}
+						underTab={() => !hasMacControls && shownView() === "page" && tabs()[0]?.id === activeId()}
 						showFullAddress={showFullAddress}
 						popoverOpen={popoverOpen}
 						onBack={() => activeTab()?.view.back()}

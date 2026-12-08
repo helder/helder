@@ -2,6 +2,7 @@ import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
 import { type Bookmark } from "../types";
 import { Favicon } from "./Favicon";
+import { EmptyDeskArt } from "./Icons";
 
 export interface DeskProps {
 	bookmarks: () => Bookmark[];
@@ -43,16 +44,33 @@ export function Desk(props: DeskProps) {
 			<Show
 				when={filtered().length > 0}
 				fallback={
-					<div class={styles.none}>
-						No bookmark matches &ldquo;{props.filter().trim()}&rdquo;. Press Return to go there.
-					</div>
+					<Show
+						when={props.bookmarks().length > 0}
+						fallback={
+							<div id="desk-empty" class={styles.empty}>
+								<EmptyDeskArt />
+								<div class={styles.emptyTitle}>No bookmarks yet</div>
+								<div class={styles.emptyHint}>
+									<span class={styles.kbd}>{props.hasMacControls ? "⌘" : "Ctrl"}</span>
+									<span class={styles.kbd}>D</span>
+									<span class={styles.hintLabel}>on any page keeps it here</span>
+								</div>
+							</div>
+						}
+					>
+						<div class={styles.none}>
+							No bookmark matches &ldquo;{props.filter().trim()}&rdquo;. Press Return to go there.
+						</div>
+					</Show>
 				}
 			>
 				<div class={styles.cols}>
 					<For each={groups}>
 						{group => (
 							<div>
-								<div class={styles.grp}>{group()}</div>
+								<Show when={group() !== ""}>
+									<div class={styles.grp}>{group()}</div>
+								</Show>
 								<For each={() => filtered().filter(m => m.group === group())}>
 									{bm => (
 										<div class={styles.bm} onClick={() => props.onOpenBookmark(bm())}>

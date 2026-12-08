@@ -12,7 +12,8 @@ import {
 	SlidersIcon,
 	SpinnerIcon,
 	UpdateAvailableIcon,
-	UpdateRestartIcon
+	UpdateRestartIcon,
+	WinCloseIcon
 } from "./Icons";
 
 export interface TabBarProps {
@@ -100,7 +101,7 @@ export function TabBar(props: TabBarProps) {
 										}
 									>
 										<span class={`${styles.tabIcon} ${styles.tabIconLoading}`}>
-											<SpinnerIcon frame={props.spinFrame} size={13} />
+											<SpinnerIcon frame={props.spinFrame} size={15} />
 										</span>
 									</Show>
 
@@ -115,7 +116,7 @@ export function TabBar(props: TabBarProps) {
 											props.onClose(tab().id);
 										}}
 									>
-										<CloseIcon size={14} />
+										<CloseIcon size={20} />
 									</button>
 								</div>
 							);
@@ -124,7 +125,7 @@ export function TabBar(props: TabBarProps) {
 				</div>
 
 				<button id="new-tab-btn" class={styles.ib} title="New tab" aria-label="New tab" onClick={props.onNewTab}>
-					<PlusIcon size={16} />
+					<PlusIcon size={20} />
 				</button>
 
 				<div class={styles.dragSpace} id="drag-space" />
@@ -168,13 +169,13 @@ export function TabBar(props: TabBarProps) {
 							fallback={
 								<Show
 									when={props.updateStatus() === "ready"}
-									fallback={<UpdateAvailableIcon size={16} />}
+									fallback={<UpdateAvailableIcon size={20} />}
 								>
-									<UpdateRestartIcon size={16} />
+									<UpdateRestartIcon size={20} />
 								</Show>
 							}
 						>
-							<SpinnerIcon frame={props.spinFrame} size={14} />
+							<SpinnerIcon frame={props.spinFrame} size={16} />
 						</Show>
 					</button>
 				</Show>
@@ -185,7 +186,7 @@ export function TabBar(props: TabBarProps) {
 					aria-label="Bookmarks"
 					onClick={() => props.onToggleView("bookmarks")}
 				>
-					<BookmarkIcon size={16} />
+					<BookmarkIcon size={20} />
 				</button>
 				<button
 					id="settings-btn"
@@ -194,25 +195,26 @@ export function TabBar(props: TabBarProps) {
 					aria-label="Settings"
 					onClick={() => props.onToggleView("settings")}
 				>
-					<SlidersIcon size={16} />
+					<SlidersIcon size={20} />
 				</button>
 			</div>
 
 			<Show when={!props.hasMacControls}>
-				<div class={styles.winControls}>
-					<button class={styles.winBtn} title="Minimize" onClick={props.onMinimize}>
+				<div id="win-controls" class={styles.winControls}>
+					<button class={styles.winBtn} title="Minimize" aria-label="Minimize" onClick={props.onMinimize}>
 						<MinimizeIcon />
 					</button>
 					<button
 						id="win-maximize"
 						class={styles.winBtn}
 						title={props.maximized() ? "Restore" : "Maximize"}
+						aria-label={props.maximized() ? "Restore" : "Maximize"}
 						onClick={props.onToggleMaximize}
 					>
 						<MaximizeIcon maximized={props.maximized()} />
 					</button>
-					<button class={`${styles.winBtn} ${styles.winBtnClose}`} title="Close" onClick={props.onCloseWindow}>
-						<CloseIcon size={12} />
+					<button class={`${styles.winBtn} ${styles.winBtnClose}`} title="Close" aria-label="Close" onClick={props.onCloseWindow}>
+						<WinCloseIcon />
 					</button>
 				</div>
 			</Show>

@@ -17,6 +17,9 @@ function tests() {
 			return [c.r, c.g, c.b].map(v -> Math.round(v * 255)).join(" ");
 		}
 
+		test("light-dark() in border leaves its width", () -> {
+			equals(styles("p { border: 1px solid light-dark(red, blue) }", "<p>")("p").px(BorderTopWidth), 1.0);
+		});
 		test("light-dark() is the element's scheme's, through var() and in other functions", () -> {
 			var css = ":root { color-scheme: light dark; --c: light-dark(#010203, #040506) } p { color: light-dark(red, blue); background-color: var(--c) }"
 				+ " .d { color-scheme: dark } .l { color-scheme: light } i { color: color-mix(in srgb, light-dark(red, blue) 100%, lime) }";

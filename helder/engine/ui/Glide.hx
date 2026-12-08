@@ -2,10 +2,11 @@ package helder.engine.ui;
 
 // A scroll glided to rather than jumped to: a mouse wheel's notches where
 // the platform glides them (macOS: the event's eased), the keys' scrolls.
-// As Chromium's ScrollOffsetAnimationCurve: 12 frames (at 60 a second) for
-// 120 points or less, down to 6 for 480 or more; a notch while gliding goes
-// on from its speed to the new end, so that a wheel turned on flows; from
-// rest it eases in and out. It runs on the screen's clock, from its first
+// Chromium's ScrollOffsetAnimationCurve, its numbers: 12 frames (at 60 a
+// second) for 120 points or less, down to 6 for 480 or more, over
+// cubic-bezier(0.42, 0, 0.58, 1); a notch while gliding goes on from its
+// speed to the new end (the first control point on that slope), in no more
+// than 2.5 times what that speed takes. It runs on the screen's clock, from its first
 // tick (the clock's now is the last tick's, long ago when it was idle).
 class Glide {
 	public var gliding(default, null) = false;
@@ -38,11 +39,33 @@ class Glide {
 	}
 
 	// the curve, 0 to 1 over k (0 to 1), starting at slope s (0: from rest), ending at rest
-	public static inline function ease(k:Float, s:Float):Float
-		return s * k * (1 - k) * (1 - k) + k * k * (3 - 2 * k);
+	public static function ease(k:Float, s:Float):Float {
+		var t = param(k), u = 1 - t;
+		return 3 * u * u * t * X1 * s + 3 * u * t * t + t * t * t;
+	}
 
-	static inline function rate(k:Float, s:Float):Float
-		return s * (1 - k) * (1 - 3 * k) + 6 * k * (1 - k);
+	// (its slope at k)
+	static function rate(k:Float, s:Float):Float {
+		var t = param(k), u = 1 - t;
+		var dx = 3 * u * u * X1 + 6 * u * t * (X2 - X1) + 3 * t * t * (1 - X2);
+		var dy = 3 * u * u * X1 * s + 6 * u * t * (1 - X1 * s);
+		return dy / dx;
+	}
+
+	static inline var X1 = 0.42;
+	static inline var X2 = 0.58;
+
+	// (the Bézier's parameter where its x is k: Newton's steps, its x steep everywhere)
+	static function param(k:Float):Float {
+		if (k <= 0) return 0;
+		if (k >= 1) return 1;
+		var t = k;
+		for (_ in 0...6) {
+			var u = 1 - t;
+			t -= (3 * u * u * t * X1 + 3 * u * t * t * X2 + t * t * t - k) / (3 * u * u * X1 + 6 * u * t * (X2 - X1) + 3 * t * t * (1 - X2));
+		}
+		return t;
+	}
 
 	// glides on by dx, dy from x, y (or from where it heads), within 0 to max: whether it moves
 	public function by(x:Float, y:Float, dx:Float, dy:Float, maxX:Float, maxY:Float):Bool {
@@ -57,7 +80,10 @@ class Glide {
 		}
 		var ex = tx - x, ey = ty - y, d2 = ex * ex + ey * ey;
 		length = fixed > 0 ? fixed : duration(Math.max(Math.abs(ex), Math.abs(ey)));
-		slope = d2 > 0 ? Math.max(0, Math.min(3, (vx * ex + vy * ey) / d2 * length)) : 0;
+		// (its speed along the way left, as a share of it a second)
+		var along = d2 > 0 ? (vx * ex + vy * ey) / d2 : 0.0;
+		if (fixed == 0 && along > 0) length = Math.min(length, 2.5 / along);
+		slope = d2 > 0 ? Math.max(-1000, Math.min(1000, along * length)) : 0;
 		fromX = x;
 		fromY = y;
 		toX = tx;

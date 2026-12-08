@@ -8,6 +8,8 @@ export interface ToolbarProps {
 	shownView: () => BrowserView;
 	urlDraft: () => string;
 	urlFocused: () => boolean;
+	// the first tab is open, its left edge the field's
+	underTab: () => boolean;
 	showFullAddress: () => boolean;
 	popoverOpen: () => boolean;
 	onBack: () => void;
@@ -38,9 +40,16 @@ export function Toolbar(props: ToolbarProps) {
 		return cls;
 	};
 
+	const fieldClass = () => {
+		let cls = styles.field;
+		if (props.underTab()) cls += ` ${styles.fieldUnderTab}`;
+		if (props.urlFocused()) cls += ` ${styles.fieldFocused}`;
+		return cls;
+	};
+
 	return (
 		<div class={styles.row2}>
-			<div class={props.urlFocused() ? `${styles.field} ${styles.fieldFocused}` : styles.field}>
+			<div id="address-field" class={fieldClass()}>
 				<div class={styles.inNav}>
 					<button
 						class={isPage() && props.state()?.canBack ? styles.fb : `${styles.fb} ${styles.fbDisabled}`}
@@ -48,7 +57,7 @@ export function Toolbar(props: ToolbarProps) {
 						aria-label="Back"
 						onClick={props.onBack}
 					>
-						<BackIcon size={15} />
+						<BackIcon size={20} />
 					</button>
 
 					<button
@@ -57,14 +66,14 @@ export function Toolbar(props: ToolbarProps) {
 						aria-label="Forward"
 						onClick={props.onForward}
 					>
-						<ForwardIcon size={15} />
+						<ForwardIcon size={20} />
 					</button>
 
 					<Show
 						when={isPage()}
 						fallback={
 							<span class={styles.glyph}>
-								<SearchIcon size={14} />
+								<SearchIcon size={20} />
 							</span>
 						}
 					>
@@ -74,8 +83,8 @@ export function Toolbar(props: ToolbarProps) {
 							aria-label={loading() ? "Stop" : "Reload"}
 							onClick={props.onReloadOrStop}
 						>
-							<Show when={loading()} fallback={<ReloadIcon size={15} />}>
-								<StopIcon size={15} />
+							<Show when={loading()} fallback={<ReloadIcon size={20} />}>
+								<StopIcon size={20} />
 							</Show>
 						</button>
 					</Show>
@@ -126,8 +135,8 @@ export function Toolbar(props: ToolbarProps) {
 							props.onTogglePopover();
 						}}
 					>
-						<Show when={siteTrusted()} fallback={<BoxIcon size={14} />}>
-							<KeptBoxIcon size={14} />
+						<Show when={siteTrusted()} fallback={<BoxIcon size={20} />}>
+							<KeptBoxIcon size={20} />
 							<span>Saved</span>
 						</Show>
 					</button>

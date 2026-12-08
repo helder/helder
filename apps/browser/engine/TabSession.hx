@@ -159,6 +159,7 @@ class TabSession {
 	var onLeave:Null<Event->Void> = null;
 	var onKeyDown:Null<Event->Void> = null;
 	var onKeyUp:Null<Event->Void> = null;
+	var onInput:Null<Event->Void> = null;
 
 	@:typescript public function new(?options:TabSessionOptions) {
 		id = nextTabId++;
@@ -473,6 +474,33 @@ class TabSession {
 		devtools.open(devtoolsPort, devtoolsTarget, id);
 	}
 
+	// (a page has no clipboard of its own: what it copies is taken while the user acts on it, what it
+	// pastes comes with the key that pastes)
+	static inline var COPY_WITHIN_S = 5.0;
+
+	var lastActAt = -1.0;
+
+	function copied(text:String):Void {
+		if (destroying || hostEl == null || text == "" || haxe.Timer.stamp() - lastActAt > COPY_WITHIN_S) return;
+		var ui = resolveUiWindow();
+		if (ui != null) helder.app.os.Clipboard.write(ui.window, text);
+	}
+
+	// the browser's own shortcuts (main.tsx's): a page doesn't see them
+	static function ownShortcut(k:KeyboardEvent):Bool {
+		var mac = hxmc.Platform.os() == 1;
+		if (!(mac ? k.metaKey : k.ctrlKey) || k.key == null) return false;
+		var key = k.key.toLowerCase();
+		if (key == "i") return mac ? k.altKey : k.shiftKey;
+		return key.length == 1 && (mac ? "qfklrtwbd,[].=+-_0" : "fklrtwbd,[].=+-_0").indexOf(key) >= 0;
+	}
+
+	function keyTarget():Null<{proc:SiteProcess, page:Int}> {
+		var f = focusedIframe > 0 ? iframes.get(focusedIframe) : null;
+		if (f != null && !f.proc.dead) return {proc: f.proc, page: f.pageId};
+		return activeProc == null || activePageId <= 0 ? null : {proc: activeProc, page: activePageId};
+	}
+
 	function openPageContextMenu():Void {
 		var ui = resolveUiWindow();
 		if (ui == null) return;
@@ -606,6 +634,7 @@ class TabSession {
 					handleFrame(seq, w, h, s, handle, bg, cursor, file);
 				}
 			},
+			onCopy: text -> if (activeProc == proc && activePageId == pageId) copied(text),
 			onCursor: cursor -> {
 				if (destroying) return;
 				if (activeProc == proc && activePageId == pageId) {
@@ -764,7 +793,7 @@ class TabSession {
 				SitePool.shared.release(existing.proc, existing.pageId);
 				iframes.remove(info.fid);
 			}
-			var fProc = SitePool.shared.acquire(targetSite, hangMs);
+			var fProc = SitePool.shared.acquire(targetSite, hangMs, true);
 			var fid = info.fid;
 			var fPageId = 0;
 			var fCb:PageCallbacks = {
@@ -783,6 +812,7 @@ class TabSession {
 						} catch (_:Dynamic) {}
 					}
 				},
+				onCopy: copied,
 				onCursor: cursor -> {
 					if (destroying) return;
 					if (focusedIframe == fid) applyCursor(cursor);
@@ -1063,6 +1093,7 @@ class TabSession {
 		onDown = e -> {
 			var m:MouseEvent = cast e;
 			el.focus();
+			lastActAt = haxe.Timer.stamp();
 			var o = hostOrigin();
 			var lx = m.clientX - o.x;
 			var ly = m.clientY - o.y;
@@ -1096,6 +1127,7 @@ class TabSession {
 			lastMoveY = ly;
 			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
 			var wasRightDown = (pressedButtons & (1 << 3)) != 0;
+			lastActAt = haxe.Timer.stamp();
 			releasePressedButtons(1 << btn, lx, ly);
 			if (btn == 3 && wasRightDown && lastCrash == null && lx >= 0 && ly >= 0 && lx <= viewW && ly <= viewH) {
 				openPageContextMenu();
@@ -1113,26 +1145,38 @@ class TabSession {
 		};
 		onKeyDown = e -> {
 			var k:KeyboardEvent = cast e;
-			if (k.metaKey || k.ctrlKey) return;
-			var mods = eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey);
-			var f = focusedIframe > 0 ? iframes.get(focusedIframe) : null;
-			var targetProc = (f != null && !f.proc.dead) ? f.proc : activeProc;
-			var targetPage = (f != null && !f.proc.dead) ? f.pageId : activePageId;
-			if (targetProc == null || targetPage <= 0) return;
-			targetProc.send(Protocol.cmdKeyDown(targetPage, k.key, k.code, mods));
-			if (k.key != null && k.key.length == 1 && !k.altKey) {
-				targetProc.send(Protocol.cmdText(targetPage, k.key));
+			var t = keyTarget();
+			if (t == null) return;
+			// (AltGr, Windows' Ctrl+Alt: a character's, no command)
+			var typed = k.ctrlKey && k.altKey;
+			if (!typed && ownShortcut(k)) return;
+			lastActAt = haxe.Timer.stamp();
+			var mods = typed ? eventMods(k.shiftKey, false, false, k.metaKey) : eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey);
+			var command = !typed && (k.ctrlKey || k.metaKey);
+			if (command && k.key != null && k.key.toLowerCase() == "v") {
+				var ui = resolveUiWindow();
+				if (ui != null) helder.app.os.Clipboard.read(ui.window, text -> t.proc.send(Protocol.cmdKeyDown(t.page, k.key, k.code, mods, text)));
+				e.preventDefault();
+				return;
 			}
+			t.proc.send(Protocol.cmdKeyDown(t.page, k.key, k.code, mods));
+			// (macOS: no text without a text field of the window's own)
+			if (hxmc.Platform.os() == 1 && k.key != null && k.key.length == 1 && !k.altKey && !command) t.proc.send(Protocol.cmdText(t.page, k.key));
+			if (command) e.preventDefault();
+		};
+		// (what the keyboard's layout makes of the keys: digits on AZERTY, AltGr's, an accent and its letter)
+		onInput = e -> {
+			var text = (cast e : helder.engine.dom.InputEvent).data, t = keyTarget();
+			if (hxmc.Platform.os() == 1 || (cast e : helder.engine.dom.InputEvent).inputType != "insertText" || t == null || text == null || text == ""
+				|| text.charCodeAt(0) < 32 || text.charCodeAt(0) == 127) return;
+			t.proc.send(Protocol.cmdText(t.page, text));
 		};
 		onKeyUp = e -> {
 			var k:KeyboardEvent = cast e;
-			if (k.metaKey || k.ctrlKey) return;
-			var f = focusedIframe > 0 ? iframes.get(focusedIframe) : null;
-			var targetProc = (f != null && !f.proc.dead) ? f.proc : activeProc;
-			var targetPage = (f != null && !f.proc.dead) ? f.pageId : activePageId;
-			if (targetProc == null || targetPage <= 0) return;
-			targetProc.send(Protocol.cmdKeyUp(targetPage, k.key, k.code, eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey)));
+			var t = keyTarget();
+			if (t != null && !ownShortcut(k)) t.proc.send(Protocol.cmdKeyUp(t.page, k.key, k.code, eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey)));
 		};
+		el.addEventListener("beforeinput", onInput);
 		el.addEventListener("pointermove", onMove);
 		el.addEventListener("pointerdown", onDown);
 		el.addEventListener("pointerleave", onLeave);
@@ -1158,6 +1202,7 @@ class TabSession {
 			if (onBlur != null) hostEl.removeEventListener("blur", onBlur);
 			if (onKeyDown != null) hostEl.removeEventListener("keydown", onKeyDown);
 			if (onKeyUp != null) hostEl.removeEventListener("keyup", onKeyUp);
+			if (onInput != null) hostEl.removeEventListener("beforeinput", onInput);
 			if (listenerDoc == null) {
 				if (onUp != null) hostEl.removeEventListener("pointerup", onUp);
 				if (onCancel != null) hostEl.removeEventListener("pointercancel", onCancel);
@@ -1168,7 +1213,7 @@ class TabSession {
 			if (onCancel != null) listenerDoc.removeEventListener("pointercancel", onCancel, true);
 			listenerDoc = null;
 		}
-		onMove = onDown = onUp = onCancel = onBlur = onLeave = onKeyDown = onKeyUp = null;
+		onMove = onDown = onUp = onCancel = onBlur = onLeave = onKeyDown = onKeyUp = onInput = null;
 	}
 
 	// ---- Process-level entrypoints ----

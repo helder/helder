@@ -366,6 +366,7 @@ class MfVideo implements VideoDecoder {
 			halve(r);
 			return new VideoFrame(this, t, (width + 1) >> 1, (height + 1) >> 1, matrix, full, bits, r);
 		}
+		if (mft.provides && !Mem.getPtr(r, 16).isNull()) keep(r);
 		return new VideoFrame(this, t, width, height, matrix, full, bits, r);
 	}
 
@@ -404,6 +405,20 @@ class MfVideo implements VideoDecoder {
 				}
 			}
 		}
+		own(r, dst, out, h);
+	}
+
+	// (the decoder's own sample copied and let go at once: its pool is a few frames, and with all of them held it
+	// fails (MF_E_SAMPLEALLOCATOR_EMPTY): github.com's 4K AV1, shown or not as its frames came)
+	function keep(r:Ptr) {
+		var pitch = Mem.getI32(r, 24), rows = Mem.getI32(r, 28), n = pitch * (rows + (rows + 1 >> 1));
+		var dst:Ptr = LibC.malloc((n : Int64));
+		LibC.memcpy(dst, Mem.getPtr(r, 16), (n : Int64));
+		own(r, dst, pitch, rows);
+	}
+
+	// (r's frame in memory of ours from now on)
+	function own(r:Ptr, dst:Ptr, pitch:Int, rows:Int) {
 		unlock(r);
 		Com.release(Mem.getPtr(r, 8));
 		Com.release(Mem.getPtr(r, 0));
@@ -411,8 +426,8 @@ class MfVideo implements VideoDecoder {
 		Mem.setPtr(r, 0, Ptr.nil());
 		Mem.setPtr(r, 72, dst);
 		Mem.setPtr(r, 16, dst);
-		Mem.setI32(r, 24, out);
-		Mem.setI32(r, 28, h);
+		Mem.setI32(r, 24, pitch);
+		Mem.setI32(r, 28, rows);
 	}
 
 	// (r's buffer locked: its address and pitch; a 2D buffer's own pitch)

@@ -185,6 +185,9 @@ class Editing {
 		op(d, "queryCommandValue", 1, (t, a) -> queryCommandValue(doc(t), str(a[0])));
 	}
 
+	// (a printable key inserts itself; false where typed text comes on its own: Page.editor)
+	@:noCompletion public static var typedByKeys = true;
+
 	public static function attachKeyboard(doc:Document) {
 		var st = stateOf(doc);
 		if (st.keyHooked) return;
@@ -229,7 +232,7 @@ class Editing {
 				inputType = "insertParagraph";
 				cmd = "insertparagraph";
 			}
-		} else if (key.length == 1) {
+		} else if (key.length == 1 && typedByKeys) {
 			inputType = "insertText";
 			data = key;
 			cmd = "inserttext";
@@ -238,6 +241,13 @@ class Editing {
 			return false;
 		}
 
+		return edit(targetEl, inputType, data, cmd, cmdVal);
+	}
+
+	// a command run as input at targetEl: beforeinput (unless asked already), the edit, input
+	@:noCompletion public static function edit(targetEl:Element, inputType:String, data:Null<String>, cmd:String, cmdVal:String, asked = false):Bool {
+		var doc = targetEl.ownerDocument, host = editingHostOf(targetEl);
+		if (host == null) return false;
 		// Ensure selection is inside the editing host
 		var sel = doc.getSelection();
 		if (sel.rangeCount == 0 || editingHostOf(sel.getRangeAt(0).startContainer) != host) {
@@ -251,7 +261,7 @@ class Editing {
 			inputType: inputType,
 			data: data
 		});
-		if (!targetEl.dispatchEvent(before)) return false;
+		if (!asked && !targetEl.dispatchEvent(before)) return false;
 
 		var ok = execCommand(doc, cmd, cmdVal);
 		if (ok) {

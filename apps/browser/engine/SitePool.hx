@@ -117,8 +117,10 @@ class SitePool {
 		#end
 	}
 
-	public function acquire(siteKey:String, hangMs:Int = 15000):SiteProcess {
-		var existing = bySite.get(siteKey);
+	// A process for a tab's page, its own: a process has one JavaScript realm and document, and a second tab of the
+	// same site put its page in the first's. Frames of a site share one (frame), never a tab's.
+	public function acquire(siteKey:String, hangMs:Int = 15000, frame = false):SiteProcess {
+		var existing = frame ? bySite.get(siteKey) : null;
 		if (existing != null && !existing.dead) return existing;
 
 		pruneEmpty();
@@ -149,7 +151,7 @@ class SitePool {
 			sp = new SiteProcess(siteKey, network, hangMs, sandboxEnabled);
 			sp.onDead = p -> remove(p);
 		}
-		bySite.set(siteKey, sp);
+		if (frame) bySite.set(siteKey, sp);
 		all.push(sp);
 		return sp;
 	}
