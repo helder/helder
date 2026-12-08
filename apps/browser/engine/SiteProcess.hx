@@ -408,6 +408,19 @@ class SiteProcess {
 				var cb = pages.get(pageId);
 				var pageTs = cb != null ? SiteStore.topSiteOf(cb.getUrl()) : null;
 				if (u != "" && raw != "") network.setCookieFromScript(u, raw, pageTs);
+			case "cookie_resp":
+				var u:String = msg.url ?? "";
+				var raw:String = msg.raw ?? "";
+				var pageId:Int = msg.pid ?? 0;
+				var cb = pages.get(pageId);
+				var pageUrl = cb != null ? cb.getUrl() : "";
+				var pageTs = pageUrl != "" ? SiteStore.topSiteOf(pageUrl) : null;
+				if (u != "" && raw != "") {
+					network.storeResponseCookies(u, [["Set-Cookie", raw]], pageTs);
+					if (cb != null && pageId > 0 && pageUrl != "" && SiteStore.originOf(u) == SiteStore.originOf(pageUrl)) {
+						send(Protocol.cmdCookieSync(pageId, network.cookieHeaderFor(pageUrl, false, pageTs)));
+					}
+				}
 			case "err":
 				var m:String = msg.msg ?? "";
 				if (m != "") {
@@ -433,6 +446,15 @@ class SiteProcess {
 		var kind:String = msg.kind ?? "Other";
 		var nocache:Bool = msg.nocache == true;
 		if (rid <= 0 || url == "") return;
+		if (kind == "Cookie" || kind.startsWith("Cookie:")) {
+			var cb = pid > 0 ? pages.get(pid) : null;
+			var pageUrl = cb != null ? cb.getUrl() : "";
+			var pageTs = pageUrl != "" ? SiteStore.topSiteOf(pageUrl) : null;
+			var foreign = kind.startsWith("Cookie:") ? kind.substr(7) : "";
+			var ck = network.cookieHeaderFor(url, true, pageTs, foreign);
+			send(Protocol.cmdNetRes(rid, true, 200, "text/plain", url, Base64.encode(Bytes.ofString(ck)), null));
+			return;
+		}
 		var nav:Null<Navigation> = null, id:Int = msg.nav ?? 0;
 		if (id > 0) {
 			var last = navigations.get(pid);

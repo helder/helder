@@ -358,6 +358,10 @@ class Protocol {
 		return {t: "cookie_set", pid: pid, url: url, raw: raw};
 	}
 
+	public static inline function evtCookieResp(pid:Int, url:String, raw:String):EvtCookieSet {
+		return {t: "cookie_resp", pid: pid, url: url, raw: raw};
+	}
+
 	public static inline function cmdCookieSync(pid:Int, cookie:String):CmdCookieSync {
 		return {t: "cookie_sync", pid: pid, cookie: cookie};
 	}

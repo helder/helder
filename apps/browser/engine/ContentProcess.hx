@@ -176,17 +176,17 @@ class ContentProcess {
 	}
 
 	#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || (!hxmc.target && helder.os == "macos"))
-	static function suppressMacDockIcon():Void {
-		var pool = helder.platform.apple.ObjC.Runtime.objc_autoreleasePoolPush();
-		var cls = helder.platform.apple.ObjC.cls("NSApplication");
+	@:hxmc.unsafe(gc) static function suppressMacDockIcon():Void {
+		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
+		var cls = helder.platform.apple.objc.ObjC.cls("NSApplication");
 		if (!cls.isNull()) {
-			var app = helder.platform.apple.ObjC.Msg.id(cls, helder.platform.apple.ObjC.sel("sharedApplication"));
+			var app = helder.platform.apple.objc.Msg.id(cls, helder.platform.apple.objc.ObjC.sel("sharedApplication"));
 			if (!app.isNull()) {
 				// NSApplicationActivationPolicyProhibited (2): background helper process, never appears or bounces in the Dock
-				helder.platform.apple.ObjC.Msg.iInt(app, helder.platform.apple.ObjC.sel("setActivationPolicy:"), 2);
+				helder.platform.apple.objc.Msg.iInt(app, helder.platform.apple.objc.ObjC.sel("setActivationPolicy:"), 2);
 			}
 		}
-		helder.platform.apple.ObjC.Runtime.objc_autoreleasePoolPop(pool);
+		helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 	}
 	#end
 
@@ -395,6 +395,19 @@ class ContentProcess {
 		};
 		Iframes.fetch = frameLater;
 		#end
+		if (useNetProxy) {
+			helder.web.fetch.Fetch.cookieHeader = (url, method, sameOrigin) -> Async.launch(_ -> {
+				var pid = activeJsPage != null ? activeJsPage.id : firstPageId();
+				if (pid <= 0) return "";
+				var r = fetchProxy(pid, url, sameOrigin ? "Cookie" : 'Cookie:$method', false);
+				return r.ok && r.bytes != null ? r.bytes.toString() : "";
+			});
+			helder.web.fetch.Fetch.cookieStore = (url, setCookies) -> {
+				var pid = activeJsPage != null ? activeJsPage.id : firstPageId();
+				if (pid <= 0) return;
+				for (raw in setCookies) emit(Protocol.evtCookieResp(pid, url, raw));
+			};
+		}
 		MediaController.onWake = () -> wake();
 		MediaController.fetchUrl = (doc, url, done) -> fetchMediaAsync(doc, url, done);
 
@@ -2436,6 +2449,11 @@ class ContentProcess {
 			if (p != null && p.trim() != "") return p.trim();
 		}
 		return "";
+	}
+
+	function firstPageId():Int {
+		for (id in pages.keys()) return id;
+		return 0;
 	}
 
 	@:coroutine function fetchProxy(pid:Int, url:String, kind:String, nocache:Bool, nav:Int = 0):NetProxyReply {
