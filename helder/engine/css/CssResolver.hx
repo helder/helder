@@ -20,7 +20,9 @@ import helder.engine.css.CssTerm;
 // context depth: outer wins normal, inner wins !important), attached
 // (a style attribute's), layer (its order, reversed for important ones),
 // specificity, order (the rule's, then the declaration's).
-typedef CssCandidate = {d:CssDeclared, rank:Int, context:Int, attached:Bool, layer:Int, specificity:Int, order:Int}
+typedef CssCandidate = {d:CssDeclared, rank:Int, context:Int, attached:Bool, layer:Int, specificity:Int, order:Int,
+	// (how far up its @scope's root is: none's the farthest)
+	proximity:Int}
 
 // One element's computed values worked out from its cascade (Cascade 5
 // §4), as terms, each when first asked: a CSS-wide keyword resolved
@@ -38,7 +40,7 @@ class CssResolver {
 	// depth (outer beats inner for normal; inner beats outer for !important),
 	// and its layer (reversed for important ones; unlayered: UNLAYERED, last).
 	public static function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int,
-			context = 0):CssCandidate {
+			context = 0, proximity = FAR):CssCandidate {
 		var o = switch origin {
 			case UserAgent: 0;
 			case User: 1;
@@ -52,13 +54,15 @@ class CssResolver {
 			attached: attached,
 			layer: d.important ? -layer : layer,
 			specificity: specificity,
-			order: order
+			order: order,
+			proximity: proximity
 		};
 	}
 
 	public static inline var UNLAYERED = 1 << 20;
+	public static inline var FAR = 1 << 20;
 
-	// candidates best first: rank, then context, attached, layer, specificity, order
+	// candidates best first: rank, then context, attached, layer, specificity, proximity, order
 	public static function rank(out:Array<CssCandidate>)
 		out.sort((a, b) -> {
 			if (a.rank != b.rank) return b.rank - a.rank;
@@ -66,6 +70,7 @@ class CssResolver {
 			if (a.attached != b.attached) return a.attached ? -1 : 1;
 			if (a.layer != b.layer) return b.layer - a.layer;
 			if (a.specificity != b.specificity) return b.specificity > a.specificity ? 1 : -1;
+			if (a.proximity != b.proximity) return a.proximity - b.proximity;
 			return b.order - a.order;
 		});
 
@@ -88,7 +93,8 @@ class CssResolver {
 	public final customCandidates = new Map<String, Array<CssCandidate>>();
 	final cache = new IntMap<Array<CssTerm>>();
 	final customs = new Map<String, Null<Array<CssValue>>>();
-	final resolving = new Map<String, Bool>();
+	// (outermost first)
+	final resolving:Array<String> = [];
 	final cyclic = new Map<String, Bool>();
 	var pairing = false;
 
@@ -538,15 +544,17 @@ class CssResolver {
 	// null for the guaranteed-invalid value (unset, a cycle's, a missing name's).
 	public function custom(name:String):Null<Array<CssValue>> {
 		if (customs.exists(name)) return customs.get(name);
-		if (resolving.exists(name)) {
+		var at = resolving.indexOf(name);
+		if (at >= 0) {
 			// (a cycle: every property in it invalid)
-			for (k in resolving.keys()) cyclic.set(k, true);
+			for (k in resolving.slice(at)) cyclic.set(k, true);
 			return null;
 		}
-		resolving.set(name, true);
+		resolving.push(name);
 		declared = false;
 		var v = customValue(name, 0);
-		resolving.remove(name);
+		if (v != null && declared && room(v, MOST) < 0) v = null;
+		resolving.pop();
 		// (a registered property's declared value of its syntax, computed; one that isn't, a cycle's or one with
 		// nothing to substitute invalid at computed-value time: as unset, Properties and Values API 1 §2.4)
 		var r = styles.registered.get(name);
@@ -632,6 +640,22 @@ class CssResolver {
 		}
 	}
 
+	// (a value this long is invalid: var()s that double each other would be past any memory, Variables 1 §3.3)
+	static inline var MOST = 1 << 16;
+
+	// (what's left of a number of tokens past these, below 0 once there are more)
+	static function room(values:Array<CssValue>, left:Int):Int {
+		left -= values.length;
+		for (v in values) {
+			if (left < 0) return left;
+			switch v {
+				case Function(_, inner, _, _) | Block(_, inner, _): left = room(inner, left);
+				case _:
+			}
+		}
+		return left;
+	}
+
 	// Values with var() and env() replaced (Variables 1 §3); null when one
 	// can't be: a missing name without a fallback, a cycle.
 	public function substitute(values:Array<CssValue>):Null<Array<CssValue>> {
@@ -661,10 +685,12 @@ class CssResolver {
 					}
 					if (got == null && fallback != null) got = substitute(fallback);
 					if (got == null) return null;
+					if (out.length + got.length > MOST) return null;
 					for (x in got) out.push(x);
 				} else if (n == "attr" && attrs != null) {
 					var got = attrs(args, element, substitute);
 					if (got == null) return null;
+					if (out.length + got.length > MOST) return null;
 					for (x in got) out.push(x);
 				} else {
 					var inner = substitute(args);

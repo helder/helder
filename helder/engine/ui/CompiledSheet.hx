@@ -81,6 +81,7 @@ class CompiledSheet {
 				case FontPaletteValues(_): why ??= "@font-palette-values";
 				case FontFeatureValues(_): why ??= "@font-feature-values";
 				case Property(_): why ??= "@property";
+				case Scope(_, _, _): why ??= "@scope";
 			}
 			return out;
 		}

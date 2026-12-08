@@ -20,7 +20,13 @@ typedef CssMediaContext = {
 	// prefers-color-scheme's: light (the default) or dark
 	?scheme:String,
 	// the device's input and the user's preferences (null: a printed page's, no hover, no pointer, no preference)
-	?prefs:CssMediaPrefs
+	?prefs:CssMediaPrefs,
+	// (what a query's relative lengths are against: a query container's, else the initial font's)
+	?calc:CssCalcContext,
+	// (a query container's custom property: whether it has the value, null any)
+	?declared:(name:String, value:Null<Array<CssValue>>) -> Bool,
+	// (a style range's operand as a number and its type, a custom property's the container's)
+	?numeric:(value:Array<CssValue>) -> Null<{value:Float, unit:String}>
 }
 
 // What a window's device and settings say (Media Queries 4 §7, 5 §6): its
@@ -61,14 +67,50 @@ class CssMedia {
 
 	// An @container rule's prelude: its name and axes, its query.
 	public static function contained(prelude:Array<CssValue>):CssMedia {
-		var m = parse(CssContainer.query(prelude));
-		m.container = CssContainer.parse(prelude);
+		var m = parse(CssContainer.query(prelude)), axes = CssContainer.parse(prelude);
+		// (a feature no container has, anywhere in it: no container is asked, §3.1)
+		var probe:CssMediaContext = {type: CONTAINER, width: 1, height: 1, declared: (_, _) -> true, numeric: _ -> {value: 1, unit: ""}, calc: {fontSize: 16, rootFontSize: 16, container: {width: 1, height: 1}}};
+		for (q in m.queries) if (!q.match(Condition(_)) || !known(q, probe)) axes = new CssContainer(axes.name, axes.axes | CssContainer.UNKNOWN);
+		m.container = axes;
 		return m;
 	}
 
-	// The queries against a container's content box (a length in em against 16px, as in @media).
-	public function within(width:Float, height:Float):Bool
-		return matches({type: "screen", width: width, height: height});
+	// Whether an @container rule's prelude is one: a name, a condition, or both (an invalid one's rule is dropped).
+	public static function containerRule(prelude:Array<CssValue>):Bool {
+		for (q in CssContainer.list(prelude)) {
+			var name = CssContainer.parse(q).name;
+			if (name != null && ["initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(Css.lower(name))) return false;
+			var r = new Reader(CssContainer.query(q));
+			r.space();
+			if (r.done() ? name == null : try {
+				condition(r);
+				r.end();
+				false;
+			} catch (e:Bad) true) return false;
+		}
+		return true;
+	}
+
+	static inline var CONTAINER = "container";
+
+	static function known(q:CssMediaQuery, probe:CssMediaContext):Bool {
+		function all(c:CssMediaCondition):Bool
+			return switch c {
+				case Unknown: false;
+				case Negate(x): all(x);
+				case And(xs) | Or(xs): !Lambda.exists(xs, x -> !all(x));
+				case _: cond(c, probe) != -1;
+			}
+		return switch q {
+			case Condition(c): all(c);
+			case _: false;
+		}
+	}
+
+	// The queries against a container: its content box, its font, its custom properties.
+	public function within(width:Float, height:Float, ?calc:CssCalcContext, ?declared:(name:String, value:Null<Array<CssValue>>) -> Bool,
+			?numeric:(value:Array<CssValue>) -> Null<{value:Float, unit:String}>):Bool
+		return matches({type: CONTAINER, width: width, height: height, calc: calc, declared: declared, numeric: numeric});
 
 	// An empty list matches everything.
 	public static function parse(values:Array<CssValue>):CssMedia {
@@ -172,23 +214,93 @@ class CssMedia {
 				var inner = new Reader(values);
 				inner.space();
 				// (a nested condition, else a feature)
-				var nested = inner.peek() != null && (inner.peek().match(Block(_.kind => OpenParen, _, _)) || inner.ident() != null && Css.lower(inner.ident()) == "not");
+				var nested = inner.peek() != null && (inner.peek().match(Block(_.kind => OpenParen, _, _) | Function(_, _, _, _)) || inner.ident() != null && Css.lower(inner.ident()) == "not");
 				if (nested) {
 					var c = condition(inner);
 					inner.end();
 					c;
 				} else try feature(values) catch (e:Bad) Unknown;
-			case Function(_, _, _, _):
+			case Function(name, values, _, _):
 				// (general-enclosed: false, not invalid)
 				r.next();
-				Unknown;
+				Css.lower(name) == "style" ? try style(values) catch (e:Bad) Unknown : Unknown;
 			case _: throw new Bad();
 		}
 	}
 
+	// style(--name), style(--name: value), style of a condition on those (Conditional 5 §5.3)
+	static function style(values:Array<CssValue>):CssMediaCondition {
+		var r = new Reader(values);
+		r.space();
+		if (r.ident() == null && Lambda.exists(values, v -> delim(v) == "<" || delim(v) == ">" || delim(v) == "=")) return range(values);
+		if (r.ident() == null || Css.lower(r.ident()) == "not") {
+			var c = styled(condition(r));
+			r.end();
+			return c;
+		}
+		var name = r.ident();
+		if (Lambda.exists(values, v -> delim(v) == "<" || delim(v) == ">" || delim(v) == "=")) return range(values);
+		if (!name.startsWith("--")) throw new Bad();
+		r.next();
+		r.space();
+		if (r.done()) return Declared(name, null);
+		if (!r.peek().match(Token(_.kind => Colon))) throw new Bad();
+		r.next();
+		var value = r.rest();
+		if (value.length > 1 && delim(value[value.length - 2]) == "!") value = value.slice(0, -2);
+		if (Lambda.exists(value, v -> v.match(Token(_.kind => Semicolon)) || delim(v) == "!")) throw new Bad();
+		return Declared(name, value);
+	}
+
+	// (a style range: two values compared, or a third on the other side, both operators the same way)
+	static function range(values:Array<CssValue>):CssMediaCondition {
+		var parts = split_([for (v in values) if (!isSpace(v)) v]);
+		if (parts.length != 3 && parts.length != 5 || Lambda.exists(parts, p -> Lambda.exists(p.value ?? [], v -> delim(v) == "!"))) throw new Bad();
+		for (i in 0...parts.length) if ((i % 2 == 0) == (parts[i].op != null)) throw new Bad();
+		var first = Compared(parts[0].value, parts[1].op, parts[2].value);
+		if (parts.length == 3) return first;
+		sameWay(parts[1].op, parts[3].op);
+		return And([first, Compared(parts[2].value, parts[3].op, parts[4].value)]);
+	}
+
+	static function sameWay(a:String, b:String)
+		if (a == "=" || a.charAt(0) != b.charAt(0)) throw new Bad();
+
+	// (operators are delims, `<=` two of them)
+	static function split_(items:Array<CssValue>):Array<{?op:String, ?value:Array<CssValue>}> {
+		var parts:Array<{?op:String, ?value:Array<CssValue>}> = [], k = 0;
+		while (k < items.length) {
+			var op = delim(items[k]);
+			if (op == "<" || op == ">" || op == "=") {
+				k++;
+				if (op != "=" && k < items.length && delim(items[k]) == "=") {
+					op += "=";
+					k++;
+				}
+				parts.push({op: op});
+				continue;
+			}
+			var value = [];
+			while (k < items.length && !["<", ">", "="].contains(delim(items[k]))) value.push(items[k++]);
+			parts.push({value: value});
+		}
+		return parts;
+	}
+
+	// (a condition's features as the style features they are there)
+	static function styled(c:CssMediaCondition):CssMediaCondition
+		return switch c {
+			case Feature(n, op, v): throw new Bad();
+			case Negate(x): Negate(styled(x));
+			case And(xs): And(xs.map(styled));
+			case Or(xs): Or(xs.map(styled));
+			case _: c;
+		}
+
 	// (name), (name: value), (name op value), (value op name), (value op name op value)
 	static function feature(values:Array<CssValue>):CssMediaCondition {
 		var items = [for (v in values) if (!isSpace(v)) v];
+		if (items.length > 0 && items[0].match(Token(_.kind => Ident(_.startsWith("--") => true)))) return style(values);
 		if (items.length == 1) return switch items[0] {
 			case Token(_.kind => Ident(n)): Feature(Css.lower(n), null, null);
 			case _: throw new Bad();
@@ -199,41 +311,25 @@ class CssMedia {
 			case Token(_.kind => Ident(n)): Feature(Css.lower(n), ":", items.slice(2));
 			case _: throw new Bad();
 		}
-		// (range form: operators are delims, `<=` two of them)
-		var parts:Array<Dynamic> = [];
-		var k = 0;
-		while (k < items.length) {
-			var op = delim(items[k]);
-			if (op == "<" || op == ">" || op == "=") {
-				var o = op;
-				if (op != "=" && k + 1 < items.length && delim(items[k + 1]) == "=") {
-					o += "=";
-					k++;
-				}
-				parts.push(o);
-				k++;
-				continue;
-			}
-			var group = [];
-			while (k < items.length && !["<", ">", "="].contains(delim(items[k]))) group.push(items[k++]);
-			parts.push(group);
-		}
-		inline function name(p:Dynamic):Null<String>
-			return Std.isOfType(p, Array) && (p : Array<CssValue>).length == 1 ? switch (p : Array<CssValue>)[0] {
-				case Token(_.kind => Ident(n)): Css.lower(n);
+		var parts = split_(items);
+		for (i in 0...parts.length) if ((i % 2 == 0) == (parts[i].op != null)) throw new Bad();
+		inline function name(i:Int):Null<String>
+			return switch parts[i].value {
+				case [Token(_.kind => Ident(n))]: Css.lower(n);
 				case _: null;
-			} : null;
+			}
 		if (parts.length == 3) {
-			var n = name(parts[0]);
-			if (n != null) return Feature(n, parts[1], parts[2]);
-			n = name(parts[2]);
-			if (n != null) return Feature(n, flip(parts[1]), parts[0]);
+			var n = name(0);
+			if (n != null) return Feature(n, parts[1].op, parts[2].value);
+			n = name(2);
+			if (n != null) return Feature(n, flip(parts[1].op), parts[0].value);
 			throw new Bad();
 		}
 		if (parts.length == 5) {
-			var n = name(parts[2]);
+			var n = name(2);
 			if (n == null) throw new Bad();
-			return And([Feature(n, flip(parts[1]), parts[0]), Feature(n, parts[3], parts[4])]);
+			sameWay(parts[1].op, parts[3].op);
+			return And([Feature(n, flip(parts[1].op), parts[0].value), Feature(n, parts[3].op, parts[4].value)]);
 		}
 		throw new Bad();
 	}
@@ -291,6 +387,22 @@ class CssMedia {
 				}
 				out;
 			case Feature(name, op, value): feature_(name, op, value, ctx);
+			case Compared(a, op, b):
+				if (ctx.numeric == null) return -1;
+				var x = ctx.numeric(a), y = ctx.numeric(b);
+				if (x == null || y == null || x.unit != y.unit && !(x.value == 0 && x.unit == "" && y.unit == "px") && !(y.value == 0 && y.unit == "" && x.unit == "px")) return 0;
+				compare(x.value, op, y.value) ? 1 : 0;
+			case Declared(name, value): ctx.declared == null ? -1 : ctx.declared(name, value) ? 1 : 0;
+		}
+
+	static function compare(a:Float, op:String, b:Float):Bool
+		return switch op {
+			case "=": Math.abs(a - b) < 1e-6;
+			case "<": a < b;
+			case "<=": a <= b + 1e-6;
+			case ">": a > b;
+			case ">=": a >= b - 1e-6;
+			case _: false;
 		}
 
 	static function feature_(name:String, op:Null<String>, value:Null<Array<CssValue>>, ctx:CssMediaContext):Int {
@@ -298,27 +410,22 @@ class CssMedia {
 		var base = prefix == null ? name : name.substr(4);
 		// (min- and max- only in the plain form, with a value; `:` the plain form's, `=` the range form's)
 		var plain = op == ":";
+		if (ctx.type == CONTAINER) switch base {
+			case "width" | "height" | "inline-size" | "block-size" | "aspect-ratio" | "orientation":
+			case _: return -1;
+		}
 		if (prefix != null && !plain) return -1;
 		// (a discrete feature: one of its keywords, in the plain form alone)
 		var allowed = discrete(base);
 		if (allowed != null && (prefix != null || op != null && !plain || plain && allowed.indexOf('|${word(value) ?? ""}|') < 0)) return -1;
 		if (base == "grid" && (prefix != null || plain && number(value) != 0 && number(value) != 1)) return -1;
 		var o = prefix == "min" ? ">=" : prefix == "max" ? "<=" : plain ? "=" : op;
-		inline function compare(actual:Float, wanted:Null<Float>):Int {
-			if (wanted == null) return -1;
-			return (switch o {
-				case "=": Math.abs(actual - wanted) < 1e-6;
-				case "<": actual < wanted;
-				case "<=": actual <= wanted + 1e-6;
-				case ">": actual > wanted;
-				case ">=": actual >= wanted - 1e-6;
-				case _: false;
-			}) ? 1 : 0;
-		}
+		inline function compare(actual:Float, wanted:Null<Float>):Int
+			return wanted == null ? -1 : CssMedia.compare(actual, o, wanted) ? 1 : 0;
 		var resolution = ctx.resolution ?? 1, color = ctx.color ?? 8;
 		return switch base {
-			case "width" | "device-width" | "inline-size": o == null ? (ctx.width != 0 ? 1 : 0) : compare(ctx.width, length(value));
-			case "height" | "device-height" | "block-size": o == null ? (ctx.height != 0 ? 1 : 0) : compare(ctx.height, length(value));
+			case "width" | "device-width" | "inline-size": o == null ? (ctx.width != 0 ? 1 : 0) : compare(ctx.width, length(value, ctx.calc));
+			case "height" | "device-height" | "block-size": o == null ? (ctx.height != 0 ? 1 : 0) : compare(ctx.height, length(value, ctx.calc));
 			case "aspect-ratio" | "device-aspect-ratio": o == null ? 1 : compare(ctx.width / ctx.height, ratio(value));
 			// (in a boolean context true: it has no none)
 			case "orientation" if (o == null): 1;
@@ -406,20 +513,22 @@ class CssMedia {
 		}
 
 	// (a length in px: em and rem against 16px, the initial font size)
-	static function length(value:Null<Array<CssValue>>):Null<Float>
+	static function length(value:Null<Array<CssValue>>, ?calc:CssCalcContext):Null<Float> {
+		if (calc == null) calc = {fontSize: 16, rootFontSize: 16};
 		return switch items(value) {
 			case [Token(_.kind => Number(0, _, _))]: 0;
 			case [Token(_.kind => Dimension(n, _, _, unit))]:
-				var c = CssCalc.canonical(n, Css.lower(unit), {fontSize: 16, rootFontSize: 16});
+				var c = CssCalc.canonical(n, Css.lower(unit), calc);
 				c == null || c.unit != "px" ? null : c.value;
 			case [v = Function(_, _, _, _)]:
 				var c = CssCalc.parse(v);
-				c == null ? null : switch CssCalc.simplify(c, {fontSize: 16, rootFontSize: 16}) {
+				c == null ? null : switch CssCalc.simplify(c, calc) {
 					case Value(x, "px"): x;
 					case _: null;
 				}
 			case _: null;
 		}
+	}
 
 	static function dppx(value:Null<Array<CssValue>>):Null<Float>
 		return switch items(value) {
@@ -458,6 +567,10 @@ enum CssMediaCondition {
 	Or(items:Array<CssMediaCondition>);
 	// general-enclosed and unknown features
 	Unknown;
+	// style(--name: value), null any value
+	Declared(name:String, value:Null<Array<CssValue>>);
+	// style(value op value)
+	Compared(a:Array<CssValue>, op:String, b:Array<CssValue>);
 }
 
 private class Bad extends haxe.Exception {
@@ -492,6 +605,15 @@ private class Reader {
 			case Token(_.kind => Ident(w)): w;
 			case _: null;
 		}
+
+	// (what's left, the space around it not)
+	public function rest():Array<CssValue> {
+		space();
+		var out = values.slice(i);
+		while (out.length > 0 && out[out.length - 1].match(Token(_.kind => Whitespace))) out.pop();
+		i = values.length;
+		return out;
+	}
 
 	public function end() {
 		space();

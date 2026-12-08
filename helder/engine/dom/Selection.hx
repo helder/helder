@@ -795,6 +795,8 @@ class Selection {
 		var changed = (range == null) != (r == null)
 			|| (r != null && (range.startContainer != r.startContainer || range.startOffset != r.startOffset
 				|| range.endContainer != r.endContainer || range.endOffset != r.endOffset));
+		// (one no script has seen: live for nobody now)
+		if (range != null && range != r && range.script == null) range.drop();
 		range = r;
 		forwards = direction;
 		if (changed && onChange != null) onChange(doc);

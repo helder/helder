@@ -288,6 +288,37 @@ function tests() {
 			equals(res, "ok");
 		});
 
+		test("lines, formatting and islands as browsers have them", () -> {
+			initEditing();
+			var res:String = Eval.script("
+				(function() {
+					var ed = document.createElement('div');
+					ed.contentEditable = 'true';
+					document.body.appendChild(ed);
+					var sel = document.getSelection();
+					function run(html, find, offset, commands) {
+						ed.innerHTML = html;
+						sel.collapse(find(ed), offset);
+						for (var c of commands) document.execCommand(c[0], false, c[1]);
+						return ed.innerHTML;
+					}
+					var text = function(e) { while (e.firstChild) e = e.firstChild; return e; };
+					return [
+						// a new line keeps its formatting, not its link
+						run('<p><b>ab</b></p>', text, 2, [['insertParagraph'], ['insertText', 'c']]),
+						run('<p><a href=\"x\">ab</a></p>', text, 2, [['insertParagraph'], ['insertText', 'c']]),
+						// what can't be edited goes whole
+						run('a<span contenteditable=\"false\">x</span>b', function(e) { return e.lastChild; }, 0, [['delete']]),
+						// an emoji is one character
+						run('a' + String.fromCodePoint(0x1f600), text, 3, [['delete']]),
+						run('<p></p>', function(e) { return e.firstChild; }, 0, [['insertUnorderedList'], ['insertText', 'a']]),
+						run('a', text, 1, [['insertText', '  b']])
+					].join('|');
+				})()
+			");
+			equals(res, '<p><b>ab</b></p><p><b>c</b></p>|<p><a href="x">ab</a></p><p>c</p>|ab|a|<ul><li>a</li></ul>|a&nbsp; b');
+		});
+
 		test("interactive keyboard editing dispatches beforeinput/input and mutates contenteditable", () -> {
 			initEditing();
 			var res:String = Eval.script("

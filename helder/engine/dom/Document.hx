@@ -53,6 +53,10 @@ class Document extends Node {
 	public var shadowVersion(default, null):Int = 0;
 	// Tracked elements with :focus / :focus-within set (clears cleanly even after DOM removal)
 	var focusHosts:Array<Element> = [];
+	// (what the user did last here: a pointer pressed, not a key)
+	var pointed = false;
+	// (moves with any element's state: :hover, :focus...)
+	@:noCompletion public var stateVersion(default, null):Int = 0;
 	var focusWithin:Array<Element> = [];
 	var focusVisible = false;
 	// (its selection, made when first asked for: Selection)
@@ -230,6 +234,10 @@ class Document extends Node {
 			n = Node.shadows == null ? n.parentElement : Slots.flatParentElement(n);
 		}
 	}
+
+	// (the user's input at target: whether a pointer or a key, :focus-visible's)
+	@:noCompletion public static function noted(target:EventTarget, type:String)
+		if ((type == "pointerdown" || type == "keydown") && Std.isOfType(target, Node)) (cast target : Node).doc.pointed = type == "pointerdown";
 
 	static function fire(target:EventTarget, event:Event) {
 		event.isTrusted = true;

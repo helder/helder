@@ -208,6 +208,7 @@ class CssInlineStyle {
 
 	static function expandRaw(raw:helder.core.css.CssDeclaration, ?source:String):Array<Declaration> {
 		var name = raw.name;
+		if (name == "--") return [];
 		if (name.startsWith("--")) {
 			var ser = Css.serialize(raw.value);
 			if (StringTools.trim(ser) == "") {

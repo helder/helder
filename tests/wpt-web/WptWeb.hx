@@ -832,8 +832,15 @@ class WptWeb {
 		var loop = Loop.current();
 		var emptyImpl = new DOMImplementation();
 
+		var sheets = new Map<String, Null<String>>();
+		helder.js.dom.Styles.load = url -> {
+			if (!sheets.exists(url)) sheets.set(url, fetchResource(url));
+			return sheets.get(url);
+		};
+
 		for (i in 0...batch.tests.length) {
 			var t = batch.tests[i];
+			sheets.clear();
 			Sys.println("# " + i);
 			Sys.stdout().flush();
 
@@ -860,6 +867,8 @@ class WptWeb {
 			Lib.call(wptBegin, Lib.undef(), [i, t.url, limitMs, batch.verbose, batch.maxFails]);
 
 			var modIdx = 0;
+			// (the page's own script elements: document.currentScript, by their text)
+			var elements = [for (el in doc.getElementsByTagName("script")) el];
 			for (s in t.scripts) {
 				var kind = s.kind ?? "classic";
 				if (kind == "importmap") {
@@ -884,11 +893,16 @@ class WptWeb {
 						Lib.call(wptScriptError, Lib.undef(), [e]);
 					}
 				} else {
+					if (s.url == null) {
+						Dom.currentScript = Lambda.find(elements, el -> el.textContent == s.code);
+						elements.remove(Dom.currentScript);
+					}
 					try {
 						Eval.script(s.code, s.url != null ? s.url : t.url);
 					} catch (e:Dynamic) {
 						Lib.call(wptScriptError, Lib.undef(), [e]);
 					}
+					Dom.currentScript = null;
 				}
 			}
 

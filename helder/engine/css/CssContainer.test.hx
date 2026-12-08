@@ -53,6 +53,17 @@ function tests() {
 			equals(color(s, "pa"), "rgb(0, 128, 0)");
 			equals(s.requery().length, 0);
 		});
+		test("style() asks the container's custom properties", () -> {
+			var s = styles('#a { --tone: dark; --n: 3 } p, span { color: red } @container style(--tone: dark) { p { color: green } }
+				@container style(--n > 2) and (not style(--tone: light)) { span { color: blue } }', CARDS);
+			equals([for (id in ["pa", "sa", "pb", "sb"]) color(s, id)], ["rgb(0, 128, 0)", "rgb(0, 0, 255)", "rgb(255, 0, 0)", "rgb(255, 0, 0)"]);
+		});
+		test("a feature no container has: none asked", () -> {
+			var s = styles('.c { container-type: inline-size } p { color: red } @container (width > 0px) or (color) { p { color: green } }', CARDS);
+			s.sizeOf = sized(["a" => [500, 100], "b" => [300, 100]]);
+			equals(color(s, "pa"), "rgb(255, 0, 0)");
+			equals(CssMedia.containerRule(Css.values("screen and (width > 1px)")), false);
+		});
 		test("no container rules or units: nothing measured", () -> {
 			var s = styles('.c { container-type: inline-size } p { color: red }', CARDS);
 			equals(s.containers(), false);

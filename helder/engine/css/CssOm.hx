@@ -201,6 +201,8 @@ class CssOm {
 					if (flag == Insensitive) b.add(" i") else if (flag == Sensitive) b.add(" s");
 				}
 				b.add("]");
+			case Pseudo(Nesting):
+				b.add("&");
 			case Pseudo(p):
 				b.add(":");
 				b.add(serializePseudoClass(p, namespaces));
@@ -246,6 +248,8 @@ class CssOm {
 			case Defined: "defined";
 			case Host(sel): sel == null ? "host" : 'host(${serializeSelector(sel, namespaces)})';
 			case HostContext(sel): 'host-context(${serializeSelector(sel, namespaces)})';
+			case Nesting: "";
+			case Heading(levels): levels == null ? "heading" : 'heading(${levels.join(", ")})';
 		}
 
 	static function serializePseudoElement(e:CssPseudoElement, namespaces:Null<CssNamespaces>):String
@@ -274,22 +278,44 @@ class CssOm {
 
 	// ---- Rule parsing from Css.sheet / Css.rule
 
+	// (in a style rule or an @scope rule, other grouping rules between)
+	public static function isNested(rule:Null<CssOmRule>):Bool {
+		while (rule != null) {
+			if (Std.isOfType(rule, CssOmStyleRule) || Std.isOfType(rule, CssOmScopeRule)) return true;
+			rule = rule.parentRule;
+		}
+		return false;
+	}
+
+	public static function selectorsIn(parent:Null<CssOmRule>, prelude:Array<CssValue>, namespaces:CssNamespaces):Null<Array<CssSelector>> {
+		while (parent != null && !Std.isOfType(parent, CssOmStyleRule) && !Std.isOfType(parent, CssOmScopeRule)) parent = parent.parentRule;
+		return parent == null ? CssSelector.list(prelude, namespaces)
+			: Std.isOfType(parent, CssOmScopeRule) ? CssNesting.parseScoped(prelude, namespaces) : CssNesting.parse(prelude, namespaces);
+	}
+
 	public static function parseRule(rule:CssRule, sheet:Null<CssOmSheet>, parentRule:Null<CssOmRule>, namespaces:CssNamespaces, isConstructed:Bool):Null<CssOmRule> {
 		switch rule {
 			case Qualified(prelude, declarations, items):
-				var sels = CssSelector.list(prelude, namespaces);
+				var sels = selectorsIn(parentRule, prelude, namespaces);
 				if (sels == null) return null;
-				var all = declarations;
-				for (item in items) switch item {
-					case Declarations(ds): all = all.concat(ds);
-					case _:
+				var r = new CssOmStyleRule(serializeSelectorList(sels, namespaces), declarations);
+				r.parentRule = parentRule;
+				r.parentStyleSheet = sheet;
+				for (item in items) {
+					var c = parseRule(item, sheet, r, namespaces, isConstructed);
+					if (c != null) r.cssRules.push(c);
 				}
-				var r = new CssOmStyleRule(serializeSelectorList(sels, namespaces), all);
+				return r;
+			case Declarations(ds):
+				if (!isNested(parentRule)) return null;
+				var r = new CssOmNestedDeclarations(ds);
+				if (r.style.length() == 0) return null;
 				r.parentRule = parentRule;
 				r.parentStyleSheet = sheet;
 				return r;
 			case At(name, prelude, body):
 				var n = Css.lower(name);
+				if (Std.isOfType(parentRule, CssOmStyleRule) && !["media", "supports", "layer", "container", "scope"].contains(n)) return null;
 				switch n {
 					case "charset":
 						return null;
@@ -386,9 +412,8 @@ class CssOm {
 						return r;
 					case "container":
 						if (body == null) return null;
-						var condStr = StringTools.trim(Css.serialize(prelude));
-						if (condStr == "") return null;
-						var r = new CssOmContainerRule(condStr);
+						if (!CssMedia.containerRule(prelude)) return null;
+						var r = new CssOmContainerRule(prelude);
 						r.parentRule = parentRule;
 						r.parentStyleSheet = sheet;
 						for (child in body) {
@@ -399,7 +424,9 @@ class CssOm {
 						return r;
 					case "scope":
 						if (body == null) return null;
-						var r = new CssOmScopeRule(StringTools.trim(Css.serialize(prelude)));
+						var s = CssNesting.scope(prelude, namespaces);
+						if (s == null) return null;
+						var r = new CssOmScopeRule(s.start == null ? null : serializeSelectorList(s.start, namespaces), s.end == null ? null : serializeSelectorList(s.end, namespaces));
 						r.parentRule = parentRule;
 						r.parentStyleSheet = sheet;
 						for (child in body) {
@@ -440,8 +467,6 @@ class CssOm {
 					case _:
 						return null;
 				}
-			case Declarations(_):
-				return null;
 		}
 	}
 
@@ -1236,7 +1261,20 @@ class CssOmRule {
 	}
 }
 
-class CssOmStyleRule extends CssOmRule {
+// (a run of declarations after a nested rule, or in a grouping rule in a style rule)
+class CssOmNestedDeclarations extends CssOmRule {
+	public final style:CssOmDeclarationBlock;
+
+	public function new(?rawDecls:Array<CssDeclaration>) {
+		super(0);
+		style = new CssOmDeclarationBlock(this, rawDecls);
+	}
+
+	override public function cssText():String
+		return style.cssText();
+}
+
+class CssOmStyleRule extends CssOmGroupingRule {
 	public var selectorText:String;
 	public final style:CssOmDeclarationBlock;
 
@@ -1248,7 +1286,7 @@ class CssOmStyleRule extends CssOmRule {
 
 	public function setSelectorText(text:String) {
 		var ns = parentStyleSheet != null ? parentStyleSheet.namespaces : null;
-		var sels = CssSelector.parse(text, ns);
+		var sels = CssOm.selectorsIn(parentRule, Css.values(text), ns);
 		if (sels == null) return;
 		selectorText = CssOm.serializeSelectorList(sels, ns);
 		onMutate();
@@ -1256,6 +1294,7 @@ class CssOmStyleRule extends CssOmRule {
 
 	override public function cssText():String {
 		var body = style.cssText();
+		if (cssRules.length > 0) return '$selectorText {' + (body == "" ? "" : "\n  " + body) + serializeBlockBody() + "}";
 		return body == "" ? '$selectorText { }' : '$selectorText { $body }';
 	}
 }
@@ -1281,6 +1320,11 @@ class CssOmGroupingRule extends CssOmRule {
 		if (index < 0 || index > cssRules.length)
 			throw new DOMException('Failed to execute \'insertRule\' on \'CSSGroupingRule\': the index provided ($index) is larger than the maximum index (${cssRules.length}).', "IndexSizeError");
 		var raw = Css.rule(ruleText);
+		// (a run of declarations, in a style rule)
+		if (raw == null && CssOm.isNested(this)) {
+			var ds = Css.declarations(ruleText);
+			if (ds.length > 0) raw = Declarations(ds);
+		}
 		if (raw == null)
 			throw new DOMException('Failed to execute \'insertRule\' on \'CSSGroupingRule\': Failed to parse the rule \'$ruleText\'.', "SyntaxError");
 		// Reject @charset, @import, @namespace inside grouping rules
@@ -1289,7 +1333,7 @@ class CssOmGroupingRule extends CssOmRule {
 				var n = Css.lower(name);
 				if (n == "charset")
 					throw new DOMException("Cannot insert @charset rule.", "SyntaxError");
-				if (n == "import" || n == "namespace")
+				if (n == "import" || n == "namespace" || Std.isOfType(this, CssOmStyleRule) && !["media", "supports", "layer", "container", "scope"].contains(n))
 					throw new DOMException('Cannot insert @$n rule inside a grouping rule.', "HierarchyRequestError");
 			case _:
 		}
@@ -1313,7 +1357,7 @@ class CssOmGroupingRule extends CssOmRule {
 
 	function serializeBlockBody():String {
 		if (cssRules.length == 0) return "\n";
-		return "\n  " + [for (r in cssRules) r.cssText()].join("\n  ") + "\n";
+		return "\n" + [for (r in cssRules) if (r.cssText() != "") "  " + r.cssText() + "\n"].join("");
 	}
 
 	override public function detach() {
@@ -1623,17 +1667,14 @@ class CssOmContainerRule extends CssOmConditionRule {
 	public final containerName:String;
 	public final containerQuery:String;
 
-	public function new(prelude:String) {
-		super(0, prelude);
-		var lp = prelude.indexOf("(");
-		if (lp > 0) {
-			containerName = StringTools.trim(prelude.substr(0, lp));
-			containerQuery = StringTools.trim(prelude.substr(lp));
-		} else {
-			containerName = "";
-			containerQuery = prelude;
-		}
+	public function new(prelude:Array<CssValue>) {
+		super(0, [for (q in CssContainer.list(prelude)) StringTools.trim((CssContainer.parse(q).name ?? "") + " " + query(q))].join(", "));
+		containerName = CssContainer.parse(prelude).name ?? "";
+		containerQuery = query(prelude);
 	}
+
+	static function query(prelude:Array<CssValue>):String
+		return StringTools.trim(~/\bstyle\(/gi.replace(Css.serialize(CssContainer.query(prelude)), "style("));
 
 	override public function cssText():String {
 		var body = serializeBlockBody();
@@ -1642,16 +1683,18 @@ class CssOmContainerRule extends CssOmConditionRule {
 }
 
 class CssOmScopeRule extends CssOmGroupingRule {
-	public final prelude:String;
+	public final start:Null<String>;
+	public final end:Null<String>;
 
-	public function new(prelude:String) {
+	public function new(start:Null<String>, end:Null<String>) {
 		super(0);
-		this.prelude = prelude;
+		this.start = start;
+		this.end = end;
 	}
 
 	override public function cssText():String {
 		var body = serializeBlockBody();
-		return prelude == "" ? '@scope {$body}' : '@scope $prelude {$body}';
+		return "@scope" + (start == null ? "" : ' ($start)') + (end == null ? "" : ' to ($end)') + ' {$body}';
 	}
 }
 

@@ -132,6 +132,10 @@ private class Writer extends CssPackedWriter {
 				});
 				uint(p.origin.getIndex());
 				int(p.order);
+			case Scope(start, end, rules):
+				nlist(start, selector);
+				nlist(end, selector);
+				list(rules, rule);
 			case FontFace(f):
 				list(f.descriptors, declaration);
 				nstr(f.url);
@@ -346,6 +350,8 @@ private class Writer extends CssPackedWriter {
 				if (sel != null) selector(sel);
 			case HostContext(sel):
 				selector(sel);
+			case Heading(levels):
+				nlist(levels, int);
 			case _:
 		}
 	}
@@ -402,6 +408,13 @@ private class Writer extends CssPackedWriter {
 			case And(items) | Or(items):
 				list(items, condition);
 			case Unknown:
+			case Declared(name, values):
+				str(name);
+				nlist(values, value);
+			case Compared(a, op, b):
+				list(a, value);
+				str(op);
+				list(b, value);
 		}
 	}
 
@@ -487,6 +500,9 @@ private class Reader extends CssPacked {
 			case 3:
 				var s = sheet(), m = media(), layer = nstr();
 				CssSheetRule.Import(s, m, layer, bool());
+			case 11:
+				var start = nlist(selector), end = nlist(selector);
+				CssSheetRule.Scope(start, end, list(rule));
 			case 4:
 				var selectors = list(() -> {
 					var name = nstr();
@@ -718,6 +734,8 @@ private class Reader extends CssPacked {
 				CssPseudoClass.Host(bool() ? selector() : null);
 			case 37:
 				CssPseudoClass.HostContext(selector());
+			case 38: CssPseudoClass.Nesting;
+			case 39: CssPseudoClass.Heading(nlist(int));
 			case _: CssPseudoClass.Never(str());
 		}
 
@@ -769,7 +787,13 @@ private class Reader extends CssPacked {
 			case 1: CssMediaCondition.Negate(condition());
 			case 2: CssMediaCondition.And(list(condition));
 			case 3: CssMediaCondition.Or(list(condition));
-			case _: CssMediaCondition.Unknown;
+			case 4: CssMediaCondition.Unknown;
+			case 5:
+				var name = str();
+				CssMediaCondition.Declared(name, nlist(value));
+			case _:
+				var a = list(value), op = str();
+				CssMediaCondition.Compared(a, op, list(value));
 		}
 
 	function declaration():CssDeclaration {

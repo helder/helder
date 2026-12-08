@@ -8,6 +8,7 @@ import helder.core.css.CssValue;
 
 import helder.engine.css.CssSelector;
 import helder.engine.css.CssTerm;
+import helder.engine.dom.Element;
 
 using Lambda;
 using StringTools;
@@ -68,7 +69,12 @@ enum CssSheetRule {
 	FontFeatureValues(values:CssFontFeatureValues);
 	Property(rule:helder.engine.css.CssSyntax.CssPropertyRule);
 	Keyframes(rule:CssKeyframes);
+	// start null: the style element's parent; end null: no limit
+	Scope(start:Null<Array<CssSelector>>, end:Null<Array<CssSelector>>, rules:Array<CssSheetRule>);
 }
+
+// A sheet of a document or a shadow tree: its media, the <style> or <link> it is of
+typedef CssTreeSheet = {sheet:CssSheet, media:Null<CssMedia>, ?owner:Element}
 
 typedef CssSheetLoader = (url:String) -> Null<{bytes:haxe.io.Bytes, ?charset:String}>;
 
@@ -223,6 +229,8 @@ class CssSheet {
 	}
 
 	static function declaredInto(d:CssDeclaration, out:Array<CssDeclared>, intern:Null<SheetIntern>):Void {
+		// (-- alone: reserved, Variables 1 §2)
+		if (d.name == "--") return;
 		if (d.name.startsWith("--")) {
 			var text = d.text ?? Css.serialize(d.value);
 			if (intern != null) {
@@ -442,6 +450,9 @@ private class Builder {
 	var hasNamespaces = false;
 	var anonymous = 0;
 	var imports = true;
+	// (the style rule the rules being read are nested in, its selectors; else whether an @scope's)
+	var parent:Null<Array<CssSelector>> = null;
+	var scoped = false;
 
 	public function new(origin:CssOrigin, options:CssSheetOptions, depth:Int) {
 		this.origin = origin;
@@ -482,38 +493,62 @@ private class Builder {
 		for (r in rules) {
 			switch r {
 				case Qualified(prelude, declarations, items):
-					// (nested style rules are CSS Nesting's, past checkpoint 1: the rule's own declarations only, those
-					// after a nested rule too, its nested declarations rules; one whose selector is invalid is dropped, as if
-					// it weren't there)
-					var selectors = CssSelector.list(prelude, namespaces);
+					// (its nested rules after it, each a rule of its own; one whose selector is invalid is dropped, as
+					// if it weren't there)
+					var selectors = selectorsOf(prelude);
 					if (selectors != null) {
 						imports = false;
-						var all = declarations;
-						for (item in items) switch item {
-							case Declarations(ds): all = all.concat(ds);
-							case _:
+						if (declarations.length > 0 || items.length == 0) out.push(style(selectors, declarations));
+						if (items.length > 0) {
+							var was = parent;
+							parent = selectors;
+							for (x in block(items, layer, false)) out.push(x);
+							parent = was;
 						}
-						var decls = hasNamespaces ? [for (d in all) prefixed(d)] : all;
-						out.push(Style(selectors, CssSheet.compileWith(decls, intern)));
 					}
 				case At(name, prelude, body):
 					var n = Css.lower(name);
 					// (an at-rule not known is dropped, as if it weren't there: the imports after it still first)
 					if (n != "import" && n != "layer" && n != "charset" && n != "namespace" && KNOWN.contains(n)) imports = false;
+					if (parent != null && !NESTED.contains(n)) continue;
 					var rule = at(n, prelude, body, layer, top);
 					if (rule != null) for (x in rule) out.push(x);
-				case Declarations(_):
+				case Declarations(ds):
+					if (parent != null) out.push(style(parent, ds));
+					else if (scoped) out.push(style(CssNesting.limits(CssSelector.parse("&")), ds));
 			}
 		}
 		return out;
 	}
 
+	function selectorsOf(prelude:Array<CssValue>):Null<Array<CssSelector>> {
+		var list = parent != null ? CssNesting.parse(prelude, namespaces) : scoped ? CssNesting.parseScoped(prelude, namespaces) : CssSelector.list(prelude, namespaces);
+		return list == null ? null : parent != null ? CssNesting.nested(list, parent) : scoped ? CssNesting.scoped(list) : CssNesting.top(list);
+	}
+
+	function style(selectors:Array<CssSelector>, declarations:Array<CssDeclaration>):CssSheetRule
+		return Style(selectors, CssSheet.compileWith(hasNamespaces ? [for (d in declarations) prefixed(d)] : declarations, intern));
+
+	// (the at-rules a style rule may hold)
+	static final NESTED = ["media", "supports", "layer", "container", "scope"];
+
 	function at(name:String, prelude:Array<CssValue>, body:Null<Array<CssRule>>, layer:Null<String>, top:Bool):Null<Array<CssSheetRule>> {
 		return switch name {
 			case "media" if (body != null): [Media(CssMedia.parse(prelude), block(body, layer, false))];
-			case "container" if (body != null): [Media(CssMedia.contained(prelude), block(body, layer, false))];
+			case "container" if (body != null): CssMedia.containerRule(prelude) ? [Media(CssMedia.contained(prelude), block(body, layer, false))] : [];
 			case "supports" if (body != null): CssSupports.test(prelude) ? block(body, layer, false) : [];
-			case "layer":
+			case "scope" if (body != null):
+				var s = CssNesting.scope(prelude, namespaces);
+				if (s == null) return [];
+				var start = s.start == null ? null : parent != null ? CssNesting.nested(s.start, parent) : scoped ? CssNesting.limits(s.start) : CssNesting.top(s.start);
+				var was = parent, wasScoped = scoped;
+				parent = null;
+				scoped = true;
+				var rules = block(body, layer, false);
+				parent = was;
+				scoped = wasScoped;
+				[Scope(start, s.end == null ? null : CssNesting.limits(s.end), rules)];
+			case "layer" if (parent == null || body != null):
 				var names = layerNames(prelude);
 				if (names == null) return [];
 				var full = [for (n in names) layer == null ? n : '$layer.$n'];

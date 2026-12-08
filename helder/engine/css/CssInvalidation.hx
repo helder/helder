@@ -265,7 +265,9 @@ class CssInvalidation {
 				if (sel != null) complex(sel, f | SUBTREE, true);
 			case HostContext(sel):
 				complex(sel, f | SUBTREE, true);
-			case Root | Scope | Defined | Never(_):
+			case Heading(_):
+				attrs(["headingoffset", "headingreset"], f | SUBTREE, null);
+			case Root | Scope | Defined | Never(_) | Nesting:
 		}
 
 	function state(bits:Int, f:Int, g:Null<Guard>)

@@ -90,6 +90,7 @@ private function rules(list:Array<CssSheetRule>):String
 		case FontFeatureValues(v): 'font-feature-values ${v.families} ${[for (t => names in v.values) t + ":" + [for (n => k in names) n + "=" + k]]}';
 		case Property(p): 'property ${p.name} ${p.syntax} ${p.inherits} ${p.initial == null ? "" : Css.serialize(p.initial)}';
 		case Keyframes(k): 'keyframes ${k.name} ${[for (f in k.frames) f.offsets + ":" + [for (d in f.declarations) declared(d)].join("; ")]}';
+		case Scope(start, end, inner): 'scope ${start == null ? "" : [for (s in start) selector(s)].join(", ")} to ${end == null ? "" : [for (s in end) selector(s)].join(", ")} { ${rules(inner)} }';
 	}].join("\n");
 
 private function selector(s:CssSelector):String

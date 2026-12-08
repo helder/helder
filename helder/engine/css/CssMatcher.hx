@@ -124,6 +124,7 @@ class CssMatcher {
 
 	static function hostSimple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Bool
 		return switch s {
+			case Pseudo(Scope): el == scope;
 			case Pseudo(Host(sel)):
 				sel == null || compound(sel.compounds[0], el, scope, cache, null);
 			case Pseudo(HostContext(sel)):
@@ -305,6 +306,10 @@ class CssMatcher {
 			case Empty: empty(el);
 			case Scope: scope != null ? el == scope : el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE;
 			case Link | AnyLink: link(el);
+			case Nesting: pseudo(Scope, el, scope, cache, host);
+			case Heading(levels):
+				var level = heading(el);
+				level > 0 && (levels == null || levels.contains(level));
 			case Lang(ranges): lang(el, ranges);
 			case Dir(rtl): direction(el) == rtl;
 			case Enabled: formControl(el) && !disabled(el);
@@ -425,6 +430,22 @@ class CssMatcher {
 	}
 
 	// Classify first strong Unicode Bidi character: 1 = L (LTR), -1 = R/AL (RTL), 0 = none.
+	// (an HTML h1 to h6's level, its headingoffset and its ancestors' added up to a headingreset, at most 9; 0: no heading)
+	static function heading(el:Element):Int {
+		var n = el.localName;
+		if (el.namespaceURI != HTML || n.length != 2 || n.charCodeAt(0) != "h".code) return 0;
+		var level = n.charCodeAt(1) - "0".code;
+		if (level < 1 || level > 6) return 0;
+		var e:Null<Node> = el;
+		while (e != null && e.nodeType == Node.ELEMENT_NODE) {
+			var offset = Std.parseInt((cast e : Element).getAttribute("headingoffset") ?? "");
+			if (offset != null && offset > 0) level += offset > 8 ? 8 : offset;
+			if ((cast e : Element).hasAttribute("headingreset")) break;
+			e = @:privateAccess e.shadowIncludingParent();
+		}
+		return level > 9 ? 9 : level;
+	}
+
 	static function strongDir(s:String):Int {
 		var i = 0;
 		var n = s.length;

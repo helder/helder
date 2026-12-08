@@ -74,6 +74,8 @@ class SelectorPrinter {
 					if (flag == Insensitive) b.add(" i") else if (flag == Sensitive) b.add(" s");
 				}
 				b.add("]");
+			case Pseudo(Nesting):
+				b.add("&");
 			case Pseudo(p):
 				b.add(":" + pseudo(p));
 		}
@@ -117,6 +119,8 @@ class SelectorPrinter {
 			case Defined: "defined";
 			case Host(sel): sel == null ? "host" : 'host(${selector(sel)})';
 			case HostContext(sel): 'host-context(${selector(sel)})';
+			case Nesting: "";
+			case Heading(levels): levels == null ? "heading" : 'heading(${levels.join(", ")})';
 		}
 
 	static function element(e:CssPseudoElement):String

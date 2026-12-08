@@ -178,6 +178,9 @@ class SelectorParser {
 							simple.push(Class(name));
 						default: return null;
 					}
+				case Token({kind: Delim("&")}):
+					c.skip(1);
+					simple.push(Pseudo(Nesting));
 				case Block({kind: OpenSquare}, values, _):
 					c.skip(1);
 					var a = attribute(new Cursor(values));
@@ -367,6 +370,13 @@ class SelectorParser {
 							if (!c.end()) return null;
 						}
 						Lang(ranges);
+					case "heading":
+						var levels = [];
+						for (part in split(args)) switch [for (a in part) if (!a.match(Token({kind: Whitespace}))) a] {
+							case [Token({kind: Number(n, true, _)})]: levels.push(Std.int(n));
+							case _: return null;
+						}
+						Heading(levels);
 					case "dir":
 						var c = new Cursor(args);
 						c.whitespace();
@@ -444,7 +454,7 @@ class SelectorParser {
 
 	static final PLAIN:Map<String, CssPseudoClass> = [
 		"first-child" => FirstChild, "last-child" => LastChild, "only-child" => OnlyChild, "first-of-type" => FirstOfType, "last-of-type" => LastOfType,
-		"only-of-type" => OnlyOfType, "root" => Root, "empty" => Empty, "scope" => Scope, "link" => Link, "any-link" => AnyLink, "enabled" => Enabled,
+		"only-of-type" => OnlyOfType, "root" => Root, "empty" => Empty, "scope" => Scope, "heading" => Heading(null), "link" => Link, "any-link" => AnyLink, "enabled" => Enabled,
 		"disabled" => Disabled, "checked" => Checked, "indeterminate" => Indeterminate, "default" => Default, "required" => Required,
 		"optional" => Optional, "read-only" => ReadOnly, "read-write" => ReadWrite, "placeholder-shown" => PlaceholderShown, "defined" => Defined,
 		"valid" => Valid, "invalid" => Invalid

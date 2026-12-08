@@ -111,6 +111,7 @@ Test.prototype.step_func_done = function (fn, self) {
 Test.prototype.unreached_func = function (description) {
   return this.step_func(function () { assert_unreached(description) })
 }
+Test.prototype.assert_unreached = function (description) { assert_unreached(description) }
 Test.prototype.step_timeout = function (fn, ms, ...args) {
   var t = this
   return setTimeout(function () { t.step(fn, t, ...args) }, ms)

@@ -55,7 +55,7 @@ class CssCascade {
 		@:privateAccess CssComputing.printArea = s -> (cast s : CssStyles).pageStyle(0, null, false, false).area();
 		CssResolver.rereads();
 		var o = options ?? {};
-		var sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}> = [];
+		var sheets:Array<CssTreeSheet> = [];
 		sheets.push({sheet: o.userAgent ?? CssUserAgent.sheet(doc.mode == Quirks), media: null});
 		for (s in o.user ?? []) sheets.push({sheet: s, media: null});
 		var styleCache = new haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>();
@@ -98,7 +98,7 @@ class CssCascade {
 
 	// The document's own sheets, in tree order, each with its media attribute's query.
 	public static function documentSheets(doc:Document, ?options:CssCascadeOptions,
-			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
+			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<CssTreeSheet> {
 		var o = options ?? {};
 		var out = [];
 		var base = baseUrl(doc, o.url);
@@ -111,7 +111,7 @@ class CssCascade {
 
 	// A shadow root's own sheets (<style>, <link rel=stylesheet>, and adoptedStyleSheets), in tree order.
 	public static function shadowSheets(root:ShadowRoot, ?options:CssCascadeOptions,
-			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
+			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<CssTreeSheet> {
 		var o = options ?? {};
 		var out = [];
 		var doc = root.ownerDocument;
@@ -128,7 +128,7 @@ class CssCascade {
 	}
 
 	static function collectTreeSheets(start:Null<Node>, root:Node, doc:Document, base:Null<String>, o:CssCascadeOptions, sheetOptions:CssSheetOptions,
-			out:Array<{sheet:CssSheet, media:Null<CssMedia>}>, ?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>) {
+			out:Array<CssTreeSheet>, ?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>) {
 		var n = start;
 		while (n != null) {
 			if (n.nodeType == Node.ELEMENT_NODE) {
@@ -148,7 +148,7 @@ class CssCascade {
 											data.parsedVersion = data.version;
 										}
 										var om = data.media != "" ? CssMedia.text(data.media) : null;
-										out.push({sheet: (cast data.parsed : CssSheet), media: om});
+										out.push({sheet: (cast data.parsed : CssSheet), media: om, owner: el});
 									}
 								} else {
 									var txt = el.textContent;
@@ -178,19 +178,19 @@ class CssCascade {
 									} else {
 										parsed = CssSheet.parse(txt, Author, sheetOptions);
 									}
-									out.push({sheet: parsed, media: m});
+									out.push({sheet: parsed, media: m, owner: el});
 								}
 							}
 						case "link" if (el.namespaceURI == HTML):
 							var rel = " " + Css.lower(el.getAttribute("rel") ?? "").replace("\t", " ").replace("\n", " ") + " ";
 							var href = el.getAttribute("href");
-							if (rel.indexOf(" stylesheet ") >= 0 && rel.indexOf(" alternate ") < 0 && href != null && href != ""
+							if (rel.indexOf(" stylesheet ") >= 0 && rel.indexOf(" alternate ") < 0 && href != null && href != "" && !el.hasAttribute("disabled")
 								&& (o.load != null || o.loadBytes != null)) {
 								var url = CssUrl.resolve(base, href);
 								var charset = el.getAttribute("charset");
 								var encoding = (charset == null ? null : Encoding.get(charset)) ?? doc.characterSet;
 								var sheet = CssSheet.fromUrl(url, Author, {load: o.load, loadBytes: o.loadBytes, encoding: encoding});
-								if (sheet != null) out.push({sheet: sheet, media: m});
+								if (sheet != null) out.push({sheet: sheet, media: m, owner: el});
 							}
 						case _:
 					}
@@ -200,7 +200,7 @@ class CssCascade {
 		}
 	}
 
-	static function adoptedSheets(list:Array<Dynamic>, sheetOptions:CssSheetOptions):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
+	static function adoptedSheets(list:Array<Dynamic>, sheetOptions:CssSheetOptions):Array<CssTreeSheet> {
 		var out = [];
 		for (item in list) {
 			if (Std.isOfType(item, CssSheet)) {

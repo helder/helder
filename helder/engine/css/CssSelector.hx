@@ -69,6 +69,10 @@ class CssSelector {
 			bucketOf(compounds[compounds.length - 1]));
 	}
 
+	// The same selector of another specificity.
+	public function weighing(s:CssSpecificity):CssSelector
+		return new CssSelector(compounds, combinators, relative, pseudo, s, hashes, local, bucket);
+
 	static function pseudoSpecificity(p:CssPseudoElement):CssSpecificity
 		return switch p {
 			case BeforeMarker | AfterMarker: CssSpecificity.make(0, 0, 2);
@@ -297,6 +301,10 @@ enum CssPseudoClass {
 	// shadow host selectors (CSS Scoping 1): :host / :host(<compound>) and :host-context(<compound>)
 	Host(selector:Null<CssSelector>);
 	HostContext(selector:CssSelector);
+	// & (CSS Nesting 1), as written: CssNesting's nested() and scoped() put what it means in its place
+	Nesting;
+	// an h1 to h6, of these levels (null: any)
+	Heading(levels:Null<Array<Int>>);
 }
 
 enum CssPseudoElement {

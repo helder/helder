@@ -41,6 +41,10 @@ class CssSupports {
 				var inner = items(values);
 				if (inner.length > 0 && (inner[0].match(Block(_.kind => OpenParen, _, _)) || word(inner[0]) == "not")) condition(inner) else declaration(values);
 			case Function(name, values, _, _) if (Css.lower(name) == "selector"): CssSelector.list(values) != null;
+			case Function(name, values, _, _) if (Css.lower(name) == "at-rule"): switch items(values) {
+					case [Token(_.kind => AtKeyword(rule))]: AT_RULES.contains(Css.lower(rule));
+					case _: false;
+				}
 			case Function(_, _, _, _): false;
 			case _: throw new Bad();
 		}
@@ -52,6 +56,11 @@ class CssSupports {
 		if (StringTools.startsWith(d.name, "--")) return true;
 		return CssValues.read(Css.lower(d.name), d.value) != null;
 	}
+
+	static final AT_RULES = [
+		"container", "counter-style", "font-face", "font-feature-values", "font-palette-values", "import", "keyframes", "layer", "media", "namespace", "page",
+		"property", "scope", "supports", "-webkit-keyframes"
+	];
 
 	static function items(values:Array<CssValue>):Array<CssValue>
 		return [for (v in values) if (!v.match(Token(_.kind => Whitespace))) v];

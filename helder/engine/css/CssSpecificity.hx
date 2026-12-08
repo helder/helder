@@ -63,7 +63,7 @@ abstract CssSpecificity(Int) {
 			case Type(_, _): make(0, 0, 1);
 			case Universal(_): ZERO;
 			case Pseudo(Is(l) | Not(l) | Has(l)): most(l);
-			case Pseudo(Where(_)): ZERO;
+			case Pseudo(Where(_) | Nesting): ZERO;
 			case Pseudo(NthChild(_, of) | NthLastChild(_, of)): make(0, 1, 0).add(of == null ? ZERO : most(of));
 			case Pseudo(Host(sel)): make(0, 1, 0).add(sel == null ? ZERO : sel.specificity);
 			case Pseudo(HostContext(sel)): make(0, 1, 0).add(sel.specificity);

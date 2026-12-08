@@ -109,6 +109,8 @@ class Styles {
 	public static var inlineBlock:Null<InlineBlock> = null;
 	public static var ruleBlock:Null<RuleBlock> = null;
 	public static var customNamesHook:Null<(Element, Null<String>) -> Array<String>> = null;
+	// (a stylesheet's text by its absolute URL, where no page loads them: <link>, @import)
+	@:noCompletion public static var load:Null<String->Null<String>> = null;
 	@:noCompletion public static var syncHostHook:Null<Document->Void> = null;
 	@:noCompletion public static var liveReuseCount = 0;
 	public static final extraInlineZoom = new haxe.ds.ObjectMap<Element, String>();
@@ -215,6 +217,10 @@ class Styles {
 		setup();
 		if (inlineMade) return;
 		inlineMade = true;
+		EditValues.color = v -> {
+			var value = helder.core.css.Css.value(v), c = value == null ? null : helder.core.css.CssColors.parse(value);
+			return c == null || c.keyword == "currentcolor" ? null : helder.core.css.CssColors.computed(c);
+		};
 		block = {
 			get: (el, p) -> {
 				var lp = helder.core.css.Css.lower(p);
@@ -757,10 +763,6 @@ class Styles {
 		attr(rule, "parentRule", t -> wrapRule(self(t, CssOmRule).parentRule));
 		attr(rule, "parentStyleSheet", t -> wrapSheet(self(t, CssOmRule).parentStyleSheet));
 
-		var sr = iface("CSSStyleRule", "CSSRule");
-		attr(sr, "selectorText", t -> self(t, CssOmStyleRule).selectorText, (t, v) -> self(t, CssOmStyleRule).setSelectorText(str(v)));
-		attr(sr, "style", t -> wrapRuleDecl(self(t, CssOmStyleRule).style), (t, v) -> self(t, CssOmStyleRule).style.setCssText(text(v)));
-
 		var gr = iface("CSSGroupingRule", "CSSRule");
 		attr(gr, "cssRules", t -> wrapRuleList(self(t, CssOmGroupingRule).ruleList));
 		op(gr, "insertRule", 1, (t, a) -> int(self(t, CssOmGroupingRule).insertRule(str(a[0]), absent(arg(a, 1)) ? 0 : ulong(a[1]))));
@@ -768,6 +770,13 @@ class Styles {
 			self(t, CssOmGroupingRule).deleteRule(ulong(a[0]));
 			return undef();
 		});
+
+		var sr = iface("CSSStyleRule", "CSSGroupingRule");
+		attr(sr, "selectorText", t -> self(t, CssOmStyleRule).selectorText, (t, v) -> self(t, CssOmStyleRule).setSelectorText(str(v)));
+		attr(sr, "style", t -> wrapRuleDecl(self(t, CssOmStyleRule).style), (t, v) -> self(t, CssOmStyleRule).style.setCssText(text(v)));
+
+		var nd = iface("CSSNestedDeclarations", "CSSRule");
+		attr(nd, "style", t -> wrapRuleDecl(self(t, CssOmNestedDeclarations).style), (t, v) -> self(t, CssOmNestedDeclarations).style.setCssText(text(v)));
 
 		var cr = iface("CSSConditionRule", "CSSGroupingRule");
 		attr(cr, "conditionText", t -> self(t, CssOmConditionRule).getConditionText(), (t, _) -> {
@@ -846,7 +855,9 @@ class Styles {
 		attr(ctr, "containerName", t -> self(t, CssOmContainerRule).containerName);
 		attr(ctr, "containerQuery", t -> self(t, CssOmContainerRule).containerQuery);
 
-		iface("CSSScopeRule", "CSSGroupingRule");
+		var scr = iface("CSSScopeRule", "CSSGroupingRule");
+		attr(scr, "start", t -> self(t, CssOmScopeRule).start);
+		attr(scr, "end", t -> self(t, CssOmScopeRule).end);
 
 		// 6b. CSSFontFeatureValuesMap & CSSFontFeatureValuesRule (CSS Fonts 4 §6.11)
 		var ffvm = iface("CSSFontFeatureValuesMap", null);
@@ -1167,6 +1178,7 @@ class Styles {
 		if (r == null) return null;
 		if (r.script != null) return r.script;
 		var name = if (Std.isOfType(r, CssOmStyleRule)) "CSSStyleRule"
+			else if (Std.isOfType(r, CssOmNestedDeclarations)) "CSSNestedDeclarations"
 			else if (Std.isOfType(r, CssOmMediaRule)) "CSSMediaRule"
 			else if (Std.isOfType(r, CssOmSupportsRule)) "CSSSupportsRule"
 			else if (Std.isOfType(r, CssOmImportRule)) "CSSImportRule"
@@ -1727,6 +1739,7 @@ private class HeadlessLayout {
 	static var cachedSheetVer = -1;
 	static var cachedGlobalSheetVer = -1;
 	static var cachedShadowVer = -1;
+	static var cachedStateVer = -1;
 	static var cachedVW = -1.0;
 	static var cachedVH = -1.0;
 	static var cachedStyles:Null<helder.engine.css.CssStyles> = null;
@@ -1785,7 +1798,7 @@ private class HeadlessLayout {
 		var ctx = Frames.context();
 		var gv = StyleSheetData.globalVersion;
 		if (cachedDoc == doc && cachedVer == doc.version && cachedSheetVer == doc.sheetVersion
-			&& cachedGlobalSheetVer == gv && cachedShadowVer == doc.shadowVersion
+			&& cachedGlobalSheetVer == gv && cachedShadowVer == doc.shadowVersion && cachedStateVer == doc.stateVersion
 			&& cachedVW == ctx.width && cachedVH == ctx.height) {
 			return;
 		}
@@ -1794,6 +1807,7 @@ private class HeadlessLayout {
 		cachedSheetVer = doc.sheetVersion;
 		cachedGlobalSheetVer = gv;
 		cachedShadowVer = doc.shadowVersion;
+		cachedStateVer = doc.stateVersion;
 		cachedVW = ctx.width;
 		cachedVH = ctx.height;
 		cachedStyles = null;
@@ -2039,6 +2053,7 @@ private class HeadlessLayout {
 			cachedSheetVer = doc.sheetVersion;
 			cachedGlobalSheetVer = StyleSheetData.globalVersion;
 			cachedShadowVer = doc.shadowVersion;
+		cachedStateVer = doc.stateVersion;
 			if (Std.isOfType(v.styles, helder.engine.ui.box.CascadeStyles)) {
 				cachedStyles = (cast v.styles : helder.engine.ui.box.CascadeStyles).css;
 				return cachedStyles;
@@ -2049,8 +2064,14 @@ private class HeadlessLayout {
 			media: ctx,
 			viewport: {width: ctx.width, height: ctx.height},
 			url: doc.url,
+			load: Styles.load,
 			hints: true
 		});
+		// (a container query reads its container as laid out: the layout's styles)
+		if (cachedStyles.containers()) {
+			cachedStyles = null;
+			ensureLayout(doc);
+		}
 		return cachedStyles;
 	}
 
@@ -2066,7 +2087,8 @@ private class HeadlessLayout {
 			var view = helder.engine.ui.box.DocumentView.html(doc, {
 				media: ctx,
 				viewport: {width: ctx.width, height: ctx.height},
-				url: doc.url
+				url: doc.url,
+				load: Styles.load
 			});
 			view.layout(ctx.width, ctx.height);
 			view;
@@ -2076,6 +2098,7 @@ private class HeadlessLayout {
 		cachedSheetVer = doc.sheetVersion;
 		cachedGlobalSheetVer = StyleSheetData.globalVersion;
 		cachedShadowVer = doc.shadowVersion;
+		cachedStateVer = doc.stateVersion;
 		cachedView = v;
 		// Share cascade styles from layout view if available
 		if (cachedStyles == null && Std.isOfType(v.styles, helder.engine.ui.box.CascadeStyles)) {

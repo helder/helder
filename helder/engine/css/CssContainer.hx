@@ -19,6 +19,12 @@ import helder.engine.css.CssTerm;
 class CssContainer {
 	public static inline var INLINE = 1;
 	public static inline var BLOCK = 2;
+	// (a feature no container has: none is the one it asks for)
+	public static inline var UNKNOWN = 4;
+	// (a style() query: any element is its container)
+	public static inline var STYLE = 8;
+	// (a length in a container unit)
+	public static inline var UNITS = 16;
 
 	public final name:Null<String>;
 	public final axes:Int;
@@ -39,6 +45,13 @@ class CssContainer {
 		return new CssContainer(name, reads(prelude));
 	}
 
+	// A rule's queries: one or more between commas.
+	public static function list(prelude:Array<CssValue>):Array<Array<CssValue>> {
+		var out = [[]];
+		for (v in prelude) if (v.match(Token(_.kind => Comma))) out.push([]) else out[out.length - 1].push(v);
+		return out;
+	}
+
 	// The query without the name: what CssMedia parses.
 	public static function query(prelude:Array<CssValue>):Array<CssValue> {
 		var k = 0;
@@ -53,8 +66,8 @@ class CssContainer {
 	// Whether an element of this container-type and container-name is a container this asks for.
 	public function accepts(type:Array<CssTerm>, names:Array<CssTerm>):Bool {
 		if (name != null && !Lambda.exists(names, t -> t.match(Ident(_) | Keyword(_)) && word(t) == name)) return false;
-		var given = gives(type);
-		return axes == 0 ? name != null : (given & axes) == axes;
+		var sizes = axes & (INLINE | BLOCK);
+		return axes & UNKNOWN == 0 && (sizes == 0 ? name != null || axes & STYLE != 0 : gives(type) & sizes == sizes);
 	}
 
 	// The axes an element of this container-type gives: INLINE, BLOCK, both or none.
@@ -87,6 +100,8 @@ class CssContainer {
 					case "aspect-ratio" | "orientation": INLINE | BLOCK;
 					case _: 0;
 				}
+			case Function(name, inner, _, _) if (Css.lower(name) == "style"): out |= STYLE | (reads(inner) & UNITS);
+			case Token(_.kind => Dimension(_, _, _, unit)): if (StringTools.startsWith(Css.lower(unit), "cq")) out |= UNITS;
 			case Block(_, inner, _) | Function(_, inner, _, _): out |= reads(inner);
 			case _:
 		}

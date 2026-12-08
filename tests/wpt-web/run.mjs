@@ -33,6 +33,7 @@ const DOM_SUITES = [
   'dom', 'custom-elements', 'shadow-dom', 'html/semantics/forms', 'html/dom',
   'html/browsers/history/the-location-interface', 'selection',
   'css/cssom', 'css/cssom-view', 'css/selectors',
+  'css/css-variables', 'css/css-cascade', 'css/css-conditional', 'css/css-nesting',
   'domxpath', 'uievents', 'pointerevents', 'user-timing', 'webmessaging',
   'editing/run', 'editing/plaintext-only',
 ]

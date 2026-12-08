@@ -16,6 +16,7 @@ class DomInput {
 	// the event dispatched at target: its default not prevented
 	public static function fire(target:EventTarget, event:DomEvent):Bool {
 		event.isTrusted = true;
+		helder.engine.dom.Document.noted(target, event.type);
 		return target.dispatch(event);
 	}
 

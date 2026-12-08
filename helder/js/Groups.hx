@@ -100,7 +100,7 @@ class Groups {
 		// (an element's inline style, CSSStyleDeclaration's and CSSOM: within the DOM, style and its members' names)
 		{name: "dom.style", installer: "DomStyle", names: ["style", "setProperty", "getPropertyValue", "getPropertyPriority",
 			"removeProperty", "cssFloat", "CSSStyleDeclaration", "CSS", "CSSStyleSheet", "StyleSheet", "StyleSheetList", "CSSRule", "CSSRuleList",
-			"CSSStyleRule", "CSSGroupingRule", "CSSConditionRule", "CSSMediaRule", "CSSSupportsRule", "CSSImportRule", "CSSNamespaceRule",
+			"CSSStyleRule", "CSSNestedDeclarations", "CSSGroupingRule", "CSSConditionRule", "CSSMediaRule", "CSSSupportsRule", "CSSImportRule", "CSSNamespaceRule",
 			"CSSKeyframesRule", "CSSKeyframeRule", "CSSFontFaceRule", "CSSPageRule", "MediaList", "styleSheets", "sheet", "adoptedStyleSheets"]},
 		// (form controls' members, a form's and a label's: within the DOM, their names as common as value and type)
 		{name: "dom.forms", installer: "DomForms", names: ["HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement",

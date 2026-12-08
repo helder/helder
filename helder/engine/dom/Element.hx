@@ -128,24 +128,40 @@ class Element extends Node {
 	}
 
 	// HTMLOrSVGElement's focus(): the focusing steps, delegating into a delegatesFocus shadow tree when present
-	public function focus() {
+	// (visible: its :focus-visible; null: as the last focused element's, with none unless a pointer's press led here,
+	// and a text field's always, Selectors 4 §9.3)
+	public function focus(?visible:Bool) {
 		var sr = shadow();
 		if (sr != null && sr.delegatesFocus) {
 			if (!isConnected || closestInert()) return;
 			if (doc.focused != null && Node.shadowIncludingAncestor(sr, doc.focused)) return;
 			var target = delegateFocusIn(sr);
-			if (target != null && doc.focused != target) focusTarget(target);
+			if (target != null && doc.focused != target) focusTarget(target, visible);
 			return;
 		}
 		if (!focusable() || doc.focused == this) return;
-		focusTarget(this);
+		focusTarget(this, visible);
 	}
 
-	function focusTarget(target:Element) {
+	// (what a keyboard types into: its focus always shown)
+	function typed():Bool {
+		if (namespaceURI != Namespaces.HTML) return false;
+		return switch localName {
+			case "textarea": true;
+			case "input": switch Names.lower(getAttribute("type") ?? "") {
+					case "button" | "checkbox" | "color" | "file" | "hidden" | "image" | "radio" | "range" | "reset" | "submit": false;
+					case _: true;
+				}
+			case _: false;
+		}
+	}
+
+	function focusTarget(target:Element, ?asked:Bool) {
 		var was = doc.focused;
 		if (was == target) return;
+		var visible = asked ?? (target.typed() || (was == null ? !doc.pointed : doc.focusVisible));
 		if (was == null) {
-			doc.moveFocus(target, false, true);
+			doc.moveFocus(target, visible, true);
 			return;
 		}
 		doc.clearFocusStates();
@@ -154,8 +170,8 @@ class Element extends Node {
 		Document.focusEvents(was, "blur", "focusout", target);
 		if (doc.focused != null || !target.isConnected) return;
 		doc.focused = target;
-		if (doc.host != null) doc.host.focusMoved(null, target, false);
-		doc.setFocusStates(target, false);
+		if (doc.host != null) doc.host.focusMoved(null, target, visible);
+		doc.setFocusStates(target, visible);
 		Document.focusEvents(target, "focus", "focusin", was);
 	}
 
@@ -841,6 +857,7 @@ class Element extends Node {
 		var old = state, value = on ? old | bits : old & ~bits;
 		if (value == old) return;
 		state = value;
+		doc.stateVersion++;
 		if (doc.observer != null) doc.observer.stateChanged(this, old, value);
 	}
 

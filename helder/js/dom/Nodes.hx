@@ -1233,8 +1233,10 @@ class Nodes {
 	// HTMLOrSVGElement's focus members: focus() and blur() as the document's focus moves (Document.moveFocus),
 	// tabIndex, autofocus
 	static function focusing(p:JsObject) {
-		op(p, "focus", 0, (t, _) -> {
-			element(t).focus();
+		op(p, "focus", 0, (t, a) -> {
+			var options:Dynamic = arg(a, 0);
+			var visible:Dynamic = isObject(options) ? get(options, "focusVisible") : undef();
+			element(t).focus(absent(visible) ? null : bool(visible));
 			return undef();
 		});
 		op(p, "blur", 0, (t, _) -> {
