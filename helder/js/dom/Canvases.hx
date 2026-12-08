@@ -91,12 +91,39 @@ class Canvases {
 			var el = self(t, HTMLCanvasElement);
 			var kind = str(a[0]);
 			if (kind == "webgpu") return WebGpu.getCanvasContext(el);
+			#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+			if (kind == "webgl" || kind == "experimental-webgl") return WebGl.getCanvasContext(el, a.length > 1 ? a[1] : null);
+			#end
 			// (a canvas has one kind of context)
-			if (WebGpu.drawsOn(el)) return null;
+			if (WebGpu.drawsOn(el) #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi") || WebGl.drawsOn(el) #end) return null;
 			var ctx = el.getContext(kind, a.length > 1 ? a[1] : null);
 			return ctx == null ? null : wrap(ctx);
 		});
+		op(canvasProto, "toDataURL", 0, (t, a) -> {
+			var el = self(t, HTMLCanvasElement);
+			var type = a.length > 0 && !absent(a[0]) ? str(a[0]) : "image/png";
+			var quality:Null<Float> = a.length > 1 && !absent(a[1]) ? num(a[1]) : null;
+			var ts = Std.downcast(@:privateAccess el.surface, helder.engine.ui.box.TextureSurface);
+			if (ts != null) {
+				var bmp = ts.bitmap() ?? ts.read();
+				if (bmp != null) {
+					var f = type.toLowerCase();
+					var encoded = if (f == "image/jpeg" || f == "image/jpg") {
+						f = "image/jpeg";
+						helder.web.image.jpeg.JpegEncoder.encode(bmp.straight(), bmp.width, bmp.height, Std.int(Math.round((quality ?? 0.92) * 100)));
+					} else {
+						f = "image/png";
+						helder.web.image.png.PngEncoder.encode(bmp.straight(), bmp.width, bmp.height);
+					};
+					return "data:" + f + ";base64," + haxe.crypto.Base64.encode(encoded);
+				}
+			}
+			return el.toDataURL(type, quality);
+		});
 		WebGpu.setup();
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		WebGl.setup();
+		#end
 		// (an element's context's canvas: the element)
 		Dom.register(x -> Std.isOfType(x, PixelCanvas) ? wrap((x : PixelCanvas).element) : null);
 		Geometry.setupMatrix();
@@ -586,6 +613,11 @@ class Canvases {
 				if (w <= 0 || h <= 0) throw new DomErr("The canvas element has a width or height of 0.", "InvalidStateError");
 				var pc = el.pixelCanvas();
 				if (pc != null) return pc;
+				var ts = Std.downcast(@:privateAccess el.surface, helder.engine.ui.box.TextureSurface);
+				if (ts != null) {
+					var bmp = ts.bitmap() ?? ts.read();
+					if (bmp != null) return Image.ofBitmap(bmp);
+				}
 				return Image.ofBitmap(new Bitmap(w, h, haxe.io.Bytes.alloc(w * h * 4)));
 			}
 			if (Std.isOfType(target, Element)) {

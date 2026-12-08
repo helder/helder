@@ -571,7 +571,7 @@ class WebGpu {
 	// Called from Canvases.hx when canvas.getContext("webgpu") is invoked
 	public static function getCanvasContext(el:HTMLCanvasElement):Null<JsDom> {
 		setup();
-		if (el.pixelCanvas() != null) return null;
+		if (el.pixelCanvas() != null #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi") || WebGl.drawsOn(el) #end) return null;
 		var context = contextOf(el);
 		if (context == null) {
 			helder.engine.ui.box.CanvasGpu.enable();
@@ -592,6 +592,9 @@ class WebGpu {
 	public static function release() {
 		for (d in devices) d.destroy();
 		devices.resize(0);
+		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		WebGl.release();
+		#end
 	}
 
 	static function defineFlags(name:String, entries:Map<String, Int>) {
