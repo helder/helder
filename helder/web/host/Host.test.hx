@@ -66,6 +66,42 @@ function tests() {
 		equals(Remote.path("file:///C:/c.html"), "C:/c.html");
 	});
 
+	describe("Submission", () -> {
+		function sent(html:String, button = true) {
+			var doc = helder.engine.dom.Dom.parse(html);
+			doc.url = "https://a.test/login?x=1#y";
+			var form = doc.getElementsByTagName("form").item(0);
+			var all = form.getElementsByTagName("*"), commit = [for (i in 0...all.length) all.item(i)].filter(e -> e.getAttribute("name") == "commit")[0];
+			return Submission.of(form, button ? commit : null, doc.url);
+		}
+		final fields = '<input type=hidden name=authenticity_token value="a+b/c=="><input type=hidden name=add_account><input name=login value="é~(x) y">'
+			+ '<input type=password name=password value="p&amp;q"><input type=text name=required_field_1b68 hidden><input name=off value=1 disabled>'
+			+ '<fieldset disabled><input name=out value=1></fieldset><input type=checkbox name=no><input type=checkbox name=yes checked>'
+			+ '<input type=submit name=other value=Other><input type=submit name=commit value="Sign in">';
+		final encoded = "authenticity_token=a%2Bb%2Fc%3D%3D&add_account=&login=%C3%A9%7E%28x%29+y&password=p%26q&required_field_1b68=&yes=on";
+		test("a POST's fields in its body, the button pressed among them", () -> {
+			var s = sent('<form action="/session" accept-charset="UTF-8" method="POST">$fields</form>');
+			equals(s.url, "https://a.test/session");
+			equals(s.contentType, "application/x-www-form-urlencoded");
+			equals(s.body.toString(), '$encoded&commit=Sign+in');
+			equals(sent('<form method=post>$fields</form>', false).body.toString(), encoded);
+		});
+		test("no action: the document's own URL, whatever its base", () ->
+			equals(sent('<base href="/b/"><form method=post>$fields</form>').url, "https://a.test/login?x=1#y"));
+		test("a GET's fields for its query", () -> {
+			var s = sent('<form action="find?old=1#top"><input name=q value="a b"></form>');
+			equals(s.url, "https://a.test/find?q=a+b#top");
+			equals(s.body, null);
+		});
+		test("a button's own action and encoding, lines ended as the web has them", () -> {
+			var s = sent('<form action=/a><textarea name=t>1&#10;2</textarea><button name=commit formaction=/b formmethod=post formenctype="multipart/form-data"></form>');
+			equals(s.url, "https://a.test/b");
+			assert(s.contentType.startsWith("multipart/form-data; boundary="));
+			assert(s.body.toString().indexOf('name="t"\r\n\r\n1\r\n2\r\n') > 0);
+			equals(sent('<form method=post><textarea name=t>1&#10;2</textarea></form>').body.toString(), "t=1%0D%0A2");
+		});
+	});
+
 	describe("StreamPreload", () -> {
 		test("what is in <noscript> only where scripts are off", () -> {
 			var doc = '<noscript><link rel=stylesheet href=n.css><img src=n.png></noscript><link rel=stylesheet href=a.css>';

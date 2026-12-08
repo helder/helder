@@ -35,6 +35,8 @@ private typedef CookieEntry = {
 	secure:Bool,
 	httpOnly:Bool,
 	expiresAt:Float,
+	// (lax, strict or none; "": it said nothing)
+	?sameSite:String,
 	?origin:String,
 	?createdAt:Float
 }
@@ -59,6 +61,8 @@ private class FetchOutcome {
 	public var noStore:Bool;
 	public var maxAge:Float;
 	public var etag:String;
+	// (a document's: whether another visit may see it again)
+	public var shared = true;
 }
 
 private typedef DiskCacheMeta = {
@@ -89,6 +93,8 @@ class NetworkService {
 	static inline var DISK_PRUNE_INTERVAL = 32;
 	static inline var DEFAULT_DISK_TTL_SECS = 3600.0;
 	static inline var MAX_DISK_TTL_SECS = 30.0 * 86400.0;
+	// (Chrome's: how long a cookie that names no SameSite goes with another site's POST, for sign-ins)
+	static inline var LAX_POST_MS = 120000.0;
 
 	public final maxCacheBytes:Int;
 	public final maxCacheEntries:Int;
@@ -190,7 +196,9 @@ class NetworkService {
 	}
 
 	// Fetches a URL through the centralized cache, cookie store, deduplicator, and semaphore.
-	@:coroutine public function fetchAsync(url:String, kind:String = "Other", nocache:Bool = false, ?initiatorSite:String):NetResponse {
+	@:coroutine public function fetchAsync(url:String, kind:String = "Other", nocache:Bool = false, ?initiatorSite:String, ?nav:Navigation):NetResponse {
+		// (a form's POST is its own: never another's answer)
+		if (nav?.body != null) nocache = true;
 		var key = normalizeCacheKey(url);
 		if (key == "") {
 			return fail(url, "empty url");
@@ -229,7 +237,7 @@ class NetworkService {
 			acquired = true;
 			// (all of it, its body too: a slow line's, a release's or a file's)
 			var timeoutSecs = kind == "update" || kind == "download" ? 1800.0 : 60.0;
-			outcome = try Async.timeout(timeoutSecs, _ -> doFetch(key, kind, initiatorSite)) catch (e:CancellationException) {
+			outcome = try Async.timeout(timeoutSecs, _ -> doFetch(key, kind, initiatorSite, nav)) catch (e:CancellationException) {
 				if (e is helder.core.async.Async.TimeoutException) {
 					failOutcome(key, "request timeout");
 				} else {
@@ -253,7 +261,7 @@ class NetworkService {
 
 		var res = outcome.res;
 		if (res.ok && res.bytes != null && res.status >= 200 && res.status < 400) {
-			if (!outcome.noStore) {
+			if (!outcome.noStore && outcome.shared && nav?.body == null) {
 				cachePut(key, res);
 				if (res.status == 200 && outcome.maxAge > 0) {
 					diskCachePut(key, res, outcome.etag, outcome.maxAge);
@@ -622,7 +630,7 @@ class NetworkService {
 		}
 	}
 
-	@:coroutine function doFetch(url:String, kind:String, initiatorSite:Null<String>):FetchOutcome {
+	@:coroutine function doFetch(url:String, kind:String, initiatorSite:Null<String>, nav:Null<Navigation>):FetchOutcome {
 		if (url.startsWith("file://")) {
 			var path = StringTools.urlDecode(url.substr(7));
 			return try {
@@ -646,24 +654,39 @@ class NetworkService {
 		}
 
 		var u = url;
-		var curInitiator = initiatorSite;
-		for (_ in 0...8) {
+		var curInitiator = nav != null ? nav.initiator : initiatorSite;
+		var body = nav?.body, site = "", tainted = false;
+		for (_ in 0...20) {
 			var headers = new Map<String, String>();
 			headers.set("Accept-Encoding", "gzip, deflate, br");
-			headers.set("Sec-Fetch-Dest", secFetchDest(kind));
+			headers.set("Sec-Fetch-Dest", nav?.embedded == true ? "iframe" : secFetchDest(kind));
 			headers.set("Sec-Fetch-Mode", secFetchMode(kind));
-			headers.set("Sec-Fetch-Site", secFetchSite(u, curInitiator));
+			// (the farthest the redirects have been)
+			site = farther(site, secFetchSite(u, curInitiator));
+			headers.set("Sec-Fetch-Site", site);
+			if (nav != null) {
+				headers.set("Upgrade-Insecure-Requests", "1");
+				if (nav.user) headers.set("Sec-Fetch-User", "?1");
+				var referrer = nav.referrer(u);
+				if (referrer != "") headers.set("Referer", referrer);
+				if (body != null) {
+					headers.set("Origin", nav.origin(tainted));
+					headers.set("Content-Type", nav.contentType);
+				}
+			}
 
 			var reqTopSite = (kind != "Document" && curInitiator != null && curInitiator != "")
 				? SiteStore.topSiteOf(curInitiator)
 				: SiteStore.topSiteOf(u);
 			if (reqTopSite == "") reqTopSite = SiteStore.topSiteOf(u);
 
-			var cookieHdr = cookieHeaderFor(u, true, reqTopSite);
+			var cookieHdr = cookieHeaderFor(u, true, reqTopSite, nav == null || !nav.foreign(u) ? "" : body != null || nav.embedded ? "POST" : "GET");
 			if (cookieHdr != "") headers.set("Cookie", cookieHdr);
 
-			var r = Client.request(u, {
+			var r = Client.request(u.split("#")[0], {
 				kind: kind,
+				method: body != null ? "POST" : "GET",
+				body: body,
 				headers: headers,
 				followRedirects: false
 			});
@@ -672,35 +695,42 @@ class NetworkService {
 
 			var loc = r.header("location");
 			if (r.status >= 300 && r.status < 400 && loc != null && loc != "") {
-				u = CssUrl.resolve(u, loc);
+				// (307 and 308 send the form again, the others ask for a page)
+				if (r.status != 307 && r.status != 308) body = null;
+				var next = CssUrl.resolve(u, loc);
+				if (nav != null && originOf(next) != originOf(u) && originOf(u) != originOf(nav.initiator)) tainted = true;
+				u = next;
 				continue;
 			}
 
-			var body = r.body;
+			var bytes = r.body;
 			var ce = r.header("content-encoding");
-			if (ce != null && body != null && body.length > 0) {
-				body = maybeDecompress(ce.toLowerCase(), body);
+			if (ce != null && bytes != null && bytes.length > 0) {
+				bytes = maybeDecompress(ce.toLowerCase(), bytes);
 			}
 
 			var ct = r.header("content-type") ?? "";
 			var cd = r.header("content-disposition") ?? "";
-			var finalUrl = (r.url != null && r.url != "") ? r.url : u;
 			var ok = r.status >= 200 && r.status < 400;
 			var cc = parseCacheControl(r.header("cache-control"));
+			var document = kind == "Document";
 			var etag = r.header("etag") ?? "";
 			return {
 				res: {
 					ok: ok,
 					status: r.status,
 					ct: ct,
-					finalUrl: finalUrl,
-					bytes: ok ? body : null,
+					finalUrl: u,
+					// (a site's own error page is shown)
+					bytes: ok || document && bytes != null && bytes.length > 0 ? bytes : null,
 					err: ok ? "" : 'HTTP ${r.status}',
 					cd: cd
 				},
 				noStore: cc.noStore,
 				maxAge: cc.maxAge,
-				etag: etag
+				etag: etag,
+				// (a page as it was before signing in, or with a form's token of a session since gone, is no page to show)
+				shared: !document || cc.fresh && r.header("set-cookie") == null && (r.header("vary") ?? "").toLowerCase().indexOf("cookie") < 0
 			};
 		}
 		return failOutcome(u, "too many redirects");
@@ -769,7 +799,9 @@ class NetworkService {
 		return false;
 	}
 
-	static function parseCacheControl(raw:Null<String>):{noStore:Bool, maxAge:Float} {
+	static function parseCacheControl(raw:Null<String>):{noStore:Bool, maxAge:Float, fresh:Bool} {
+		// (it names a time itself)
+		var fresh = false;
 		var noStore = false;
 		var noCache = false;
 		var maxAge = DEFAULT_DISK_TTL_SECS;
@@ -787,6 +819,7 @@ class NetworkService {
 					}
 					var secs = Std.parseInt(valStr);
 					if (secs != null) {
+						fresh = secs > 0;
 						if (secs <= 0) {
 							maxAge = 0.0;
 						} else {
@@ -796,9 +829,9 @@ class NetworkService {
 				}
 			}
 		}
-		if (noStore) return {noStore: true, maxAge: 0.0};
-		if (noCache) return {noStore: false, maxAge: 0.0};
-		return {noStore: false, maxAge: maxAge};
+		if (noStore) return {noStore: true, maxAge: 0.0, fresh: false};
+		if (noCache) return {noStore: false, maxAge: 0.0, fresh: false};
+		return {noStore: false, maxAge: maxAge, fresh: fresh};
 	}
 
 	// ---- Fetch Metadata headers (Sec-Fetch-*) ----
@@ -842,6 +875,9 @@ class NetworkService {
 		}
 		return "cross-site";
 	}
+
+	static function farther(a:String, b:String):String
+		return a == "cross-site" || a == "same-site" && b == "same-origin" ? a : b;
 
 	static function originOf(url:String):Null<String> {
 		if (url == null) return null;
@@ -892,7 +928,8 @@ class NetworkService {
 
 	// ---- Cookie store & JS document.cookie sync API ----
 
-	@:typescript public function cookieHeaderFor(url:String, includeHttpOnly:Bool = true, ?topSite:String):String {
+	// foreign: the method another site's page navigates here with ("": not another's)
+	@:typescript public function cookieHeaderFor(url:String, includeHttpOnly:Bool = true, ?topSite:String, foreign:String = ""):String {
 		var host = SiteKey.hostOf(url);
 		if (host == null || host == "") return "";
 		var ts = resolveTopSite(url, topSite);
@@ -902,7 +939,7 @@ class NetworkService {
 		var siteJar = cookiesBySite.get(ts);
 		if (siteJar == null) return "";
 
-		var isSecure = url.trim().toLowerCase().startsWith("https://");
+		var isSecure = secureUrl(url);
 		var reqPath = pathOf(url);
 		var now = nowSecs();
 		var matched:Array<CookieEntry> = [];
@@ -925,7 +962,8 @@ class NetworkService {
 						continue;
 					}
 					var domainOk = c.hostOnly ? (host == c.domain) : (host == c.domain || host.endsWith("." + c.domain));
-					if (domainOk && pathMatches(reqPath, c.path) && (!c.secure || isSecure) && (includeHttpOnly || !c.httpOnly)) {
+					if (domainOk && pathMatches(reqPath, c.path) && (!c.secure || isSecure) && (includeHttpOnly || !c.httpOnly)
+						&& (foreign == "" || goesForeign(c, foreign, now))) {
 						matched.push(c);
 					}
 					i++;
@@ -955,6 +993,21 @@ class NetworkService {
 			pairs.push('${c.name}=${c.value}');
 		}
 		return pairs.join("; ");
+	}
+
+	static function goesForeign(c:CookieEntry, method:String, now:Float):Bool
+		return switch c.sameSite ?? "" {
+			case "none": true;
+			case "strict": false;
+			case "lax": method == "GET";
+			case _: method == "GET" || now * 1000.0 - (c.createdAt ?? 0.0) < LAX_POST_MS;
+		}
+
+	// (a program on this machine is as good as https, as browsers have it)
+	static function secureUrl(url:String):Bool {
+		if (url.trim().toLowerCase().startsWith("https://")) return true;
+		var host = SiteKey.hostOf(url) ?? "";
+		return host == "localhost" || host.endsWith(".localhost") || host == "[::1]" || ~/^127(\.[0-9]+){3}$/.match(host);
 	}
 
 	@:typescript public function setCookieFromScript(url:String, raw:String, ?topSite:String):Void {
@@ -994,10 +1047,12 @@ class NetworkService {
 		var targetDomain = requestHost;
 		var hostOnly = true;
 		var cookiePath = defaultCookiePath(requestUrl);
+		var rootPath = false;
 		var secure = false;
 		var httpOnly = false;
 		var expiresAt = 0.0;
-		var remove = false;
+		var sameSite = "";
+		var maxAge:Null<Int> = null;
 		var now = nowSecs();
 
 		for (i in 1...parts.length) {
@@ -1022,22 +1077,30 @@ class NetworkService {
 					if (av != "" && av.startsWith("/")) {
 						cookiePath = av;
 					}
+					rootPath = av == "/";
 				case "secure":
 					secure = true;
 				case "httponly":
 					if (!fromScript) httpOnly = true;
 				case "max-age":
-					var ma = Std.parseInt(av);
-					if (ma != null) {
-						if (ma <= 0) {
-							remove = true;
-						} else {
-							expiresAt = now + ma;
-						}
-					}
+					maxAge = Std.parseInt(av) ?? maxAge;
+				case "expires":
+					var at = @:privateAccess helder.js.dom.Cookies.date(av);
+					// (0 is a session's)
+					if (at != null) expiresAt = Math.max(1.0, at / 1000.0);
+				case "samesite":
+					var v = av.toLowerCase();
+					sameSite = v == "lax" || v == "strict" || v == "none" ? v : "";
 				case _:
 			}
 		}
+		if (maxAge != null) expiresAt = maxAge <= 0 ? 1.0 : now + maxAge;
+		var remove = expiresAt > 0 && expiresAt <= now;
+		var prefix = name.toLowerCase();
+		if (secure && !secureUrl(requestUrl)) return;
+		if (sameSite == "none" && !secure) return;
+		if (!secure && (prefix.startsWith("__secure-") || prefix.startsWith("__host-"))) return;
+		if (prefix.startsWith("__host-") && (!hostOnly || !rootPath)) return;
 
 		var list = siteJar != null ? siteJar.get(targetDomain) : null;
 		var existingIdx = -1;
@@ -1068,7 +1131,8 @@ class NetworkService {
 			return;
 		}
 
-		var existingCreated = (list != null && existingIdx >= 0 && list[existingIdx].createdAt != null) ? list[existingIdx].createdAt : 0.0;
+		// (another value is a new cookie, for LAX_POST_MS)
+		var existingCreated = (list != null && existingIdx >= 0 && list[existingIdx].value == value && list[existingIdx].createdAt != null) ? list[existingIdx].createdAt : 0.0;
 		var createdAt = existingCreated > 0.0 ? existingCreated : nextCookieCreated(now);
 
 		var entry:CookieEntry = {
@@ -1080,6 +1144,7 @@ class NetworkService {
 			secure: secure,
 			httpOnly: httpOnly,
 			expiresAt: expiresAt,
+			sameSite: sameSite,
 			origin: reqOrigin,
 			createdAt: createdAt
 		};
@@ -1154,6 +1219,7 @@ class NetworkService {
 						secure: item.secure == true,
 						httpOnly: item.httpOnly == true,
 						expiresAt: exp,
+						sameSite: Std.isOfType(item.sameSite, String) ? item.sameSite : "",
 						origin: (item.origin != null && Std.isOfType(item.origin, String)) ? item.origin : (originLabel != "" ? originLabel : 'https://$dom'),
 						createdAt: created
 					};

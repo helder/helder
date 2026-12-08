@@ -3,6 +3,7 @@ package engine;
 import engine.Protocol.IframeInfo;
 import engine.TabSession.TabCrash;
 import haxe.Json;
+import haxe.crypto.Base64;
 import haxe.io.Bytes;
 import haxe.io.Path;
 import helder.core.async.Async;
@@ -18,7 +19,7 @@ typedef PageCallbacks = {
 	var onCopy:(text:String) -> Void;
 	var onState:(msg:Dynamic) -> Void;
 	var onDevtools:(port:Int, targetId:String) -> Void;
-	var onLink:(url:String, newTab:Bool) -> Void;
+	var onLink:(url:String, newTab:Bool, nav:Navigation) -> Void;
 	var onFind:(active:Int, total:Int) -> Void;
 	var onDownload:(url:String, filename:String, mime:String) -> Void;
 	var onIframes:(frames:Array<IframeInfo>) -> Void;
@@ -34,6 +35,7 @@ class SiteProcess {
 
 	static var nextProcId = 1;
 	static var nextPageId = 1;
+	static var nextNav = 1;
 
 	public final id:Int;
 	public var siteKey:String;
@@ -48,6 +50,8 @@ class SiteProcess {
 	public var onDead:Null<SiteProcess->Void> = null;
 
 	final pages = new Map<Int, PageCallbacks>();
+	// (each page's last: a form's fields never go to the content process they are not from)
+	final navigations = new Map<Int, {id:Int, nav:Navigation}>();
 	final frameDir:String;
 	final reportsDir:String;
 	final writeQueue:Array<Outgoing> = [];
@@ -98,7 +102,14 @@ class SiteProcess {
 		return pageId;
 	}
 
+	public function navigate(pageId:Int, url:String, nav:Navigation, ?storageDir:String) {
+		var id = nextNav++;
+		navigations.set(pageId, {id: id, nav: nav});
+		send(Protocol.cmdNav(pageId, url, storageDir, id));
+	}
+
 	public function releasePage(pageId:Int) {
+		navigations.remove(pageId);
 		if (!pages.exists(pageId)) return;
 		pages.remove(pageId);
 		if (!dead && !destroying) send(Protocol.cmdClose(pageId));
@@ -372,7 +383,7 @@ class SiteProcess {
 			case "link":
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
-				if (cb != null) cb.onLink(msg.url ?? "", msg.newTab == true);
+				if (cb != null) cb.onLink(msg.url ?? "", msg.newTab == true, submitted(msg));
 			case "find":
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
@@ -405,6 +416,11 @@ class SiteProcess {
 		}
 	}
 
+	static function submitted(msg:Dynamic):Navigation {
+		var from:String = msg.from ?? "", body:Null<String> = msg.body;
+		return {initiator: from == "" ? "about:blank" : from, body: body == null ? null : Base64.decode(body), contentType: msg.ct ?? ""};
+	}
+
 	function handleNetReq(msg:Dynamic) {
 		var rid:Int = msg.rid ?? 0;
 		var pid:Int = msg.pid ?? 0;
@@ -412,12 +428,25 @@ class SiteProcess {
 		var kind:String = msg.kind ?? "Other";
 		var nocache:Bool = msg.nocache == true;
 		if (rid <= 0 || url == "") return;
+		var nav:Null<Navigation> = null, id:Int = msg.nav ?? 0;
+		if (id > 0) {
+			var last = navigations.get(pid);
+			// (one given up for a later one: its answer goes nowhere)
+			if (last == null || last.id != id) return send(Protocol.cmdNetRes(rid, false, 0, "", url, null, "cancelled"));
+			nav = last.nav;
+			// (a form is sent once: a reload asks for the page)
+			if (nav.body != null) navigations.set(pid, {id: id, nav: {initiator: nav.initiator, user: nav.user, embedded: nav.embedded}});
+		} else if (msg.body != null) {
+			// (its page reads the answer: its own origin's alone)
+			if (SiteStore.originOf(url) != SiteStore.originOf(pages.get(pid)?.getUrl() ?? "")) return send(Protocol.cmdNetRes(rid, false, 0, "", url, null, "another origin"));
+			nav = submitted(msg);
+		}
 		Async.launch(_ -> {
 			var cb = pid > 0 ? pages.get(pid) : null;
 			var initiator = cb != null ? cb.getUrl() : null;
-			var res = network.fetchAsync(url, kind, nocache, initiator);
+			var res = network.fetchAsync(url, kind, nocache, initiator, nav);
 			if (!dead && !destroying) {
-				if (res.ok && kind == "Document" && pid > 0) {
+				if (res.bytes != null && kind == "Document" && pid > 0) {
 					var ts = SiteStore.topSiteOf(res.finalUrl);
 					var origin = SiteStore.originOf(res.finalUrl);
 					var sdir = (ts != "" && origin != "") ? network.siteStore.originDir(ts, origin) : "";

@@ -20,9 +20,6 @@ import helder.engine.css.CssUrl;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Forms;
-import helder.engine.dom.HTMLInputElement;
-import helder.engine.dom.HTMLSelectElement;
-import helder.engine.dom.HTMLTextAreaElement;
 import helder.engine.media.MediaController;
 import helder.engine.media.ui.Video;
 import helder.engine.ui.Clock;
@@ -40,6 +37,7 @@ import helder.web.host.Realm;
 import helder.web.host.Remote;
 import helder.web.host.Resources;
 import helder.web.host.StreamPreload;
+import helder.web.host.Submission;
 import helder.web.host.WindowScript;
 import helder.web.storage.Storage;
 #if helder.eval
@@ -119,6 +117,8 @@ private class PageSlot {
 	public var pendingFontRecascade = false;
 	public var fontsDue = false;
 	public var loadGen = 0;
+	// (the browser's number for what it is navigated with: Protocol.CmdNav)
+	public var nav = 0;
 	public var loadTask:Null<Task<Void>> = null;
 	public final pendingImages:Array<Task<Void>> = [];
 	// (its iframes' pages on their way)
@@ -625,6 +625,7 @@ class ContentProcess {
 						ps.storageDir = cmd.storageDir;
 						bindPageStorage(ps, false, false);
 					}
+					ps.nav = cmd.nav ?? 0;
 					startLoad(ps, u, false);
 				}
 			case "reload":
@@ -877,14 +878,17 @@ class ContentProcess {
 				return;
 			}
 			var newTab = a != null && ((ps.lastDownMods & 10) != 0 || a.getAttribute("target") == "_blank");
-			emit(Protocol.evtLink(ps.id, url, newTab));
+			emit(Protocol.evtLink(ps.id, url, newTab, ps.page.document.url));
 		};
 		pages.set(pid, ps);
 
 		#if helder.devtools
 		var targetId = helder.app.ui.PageAgent.addPage(
 			page,
-			url -> startLoad(ps, url, false),
+			url -> {
+				ps.nav = 0;
+				startLoad(ps, url, false);
+			},
 			() -> {
 				ps.resources.clear();
 				startLoad(ps, ps.currentUrl, true);
@@ -1370,19 +1374,18 @@ class ContentProcess {
 			var htmlTask = Async.launch(_ -> {
 				// (the headless build's clock where it is, before a timeout is counted from it: JavaScript's boot sets it back)
 				#if helder.headless helder.core.async.Time.now = haxe.Timer.stamp() - headlessStart; #end
-				var r = try Async.timeout(20.0, _ -> fetchProxy(ps.id, pageUrl, "Document", nocache)) catch (e:CancellationException) {
+				var r = try Async.timeout(20.0, _ -> fetchProxy(ps.id, pageUrl, "Document", nocache, ps.nav)) catch (e:CancellationException) {
 					if (e is helder.core.async.Async.TimeoutException) null else throw e;
 				} catch (_:Dynamic) null;
 				docReply = r;
-				if (r != null && r.ok) {
-					if (isDownloadResponse(r.cd, r.ct)) return null;
-					if (r.bytes != null) {
-						ps.resources.put(pageUrl, r.bytes);
-						if (r.url != null && r.url != "") docBase = r.url.split("#")[0];
-						return Resources.decodeText(r.bytes, "Document");
-					}
+				if (r == null || r.bytes == null || r.ok && isDownloadResponse(r.cd, r.ct)) return null;
+				ps.resources.put(pageUrl, r.bytes);
+				if (r.url != "") {
+					var at = r.url.split("#");
+					docBase = at[0];
+					if (at.length > 1) fragment = at[1];
 				}
-				return null;
+				return Resources.decodeText(r.bytes, "Document");
 			});
 			#if helder.eval
 			if (ps.jsEnabled) ensureJsBooted();
@@ -1406,6 +1409,8 @@ class ContentProcess {
 		}
 		if (gen != ps.loadGen) return;
 
+		// (a redirect's page is where it led: its links, its cookies, and who it says it is)
+		if (!isViewSource && docBase != fetchUrl) ps.currentUrl = url = fragment == null ? docBase : '$docBase#$fragment';
 		var base = Preload.base(html, docBase);
 
 		// Phase 1 (FCP critical path): fetch stylesheets in parallel while immediately
@@ -2143,114 +2148,44 @@ class ContentProcess {
 		}
 		if (ps == null) return;
 
-		var rawAction = (submitter != null ? submitter.getAttribute("formaction") : null) ?? form.getAttribute("action") ?? "";
-		var baseUrl = ownerDoc.baseUrl();
-		if (baseUrl == "" || baseUrl.startsWith("about:")) baseUrl = ps.currentUrl;
-		var actionUrl = rawAction.trim() == "" ? baseUrl : CssUrl.resolve(baseUrl, rawAction.trim());
-		if (!actionUrl.startsWith("http://") && !actionUrl.startsWith("https://")) return;
-
-		var rawMethod = ((submitter != null ? submitter.getAttribute("formmethod") : null) ?? form.getAttribute("method") ?? "get").trim().toLowerCase();
-		var isPost = rawMethod == "post";
-		var rawTarget = ((submitter != null ? submitter.getAttribute("formtarget") : null) ?? form.getAttribute("target") ?? "").trim().toLowerCase();
-		var inFrame = frameView != null && rawTarget != "_top" && rawTarget != "_parent" && rawTarget != "_blank";
-
-		var encoded = encodeFormData(form, submitter);
-		if (!isPost) {
-			var hashIdx = actionUrl.indexOf("#");
-			var hash = hashIdx >= 0 ? actionUrl.substr(hashIdx) : "";
-			var withoutHash = hashIdx >= 0 ? actionUrl.substring(0, hashIdx) : actionUrl;
-			var qIdx = withoutHash.indexOf("?");
-			var base = qIdx >= 0 ? withoutHash.substring(0, qIdx) : withoutHash;
-			var getUrl = (encoded != "" ? base + "?" + encoded : base) + hash;
-			if (!inFrame) {
-				if (rawTarget == "_blank") {
-					emit(Protocol.evtLink(ps.id, getUrl, true));
-				} else {
-					emit(Protocol.evtLink(ps.id, getUrl, false));
-				}
-				return;
-			}
-			var targetFrame = frameView;
-			Async.launch(_ -> {
-				var loaded = try Remote.load(getUrl, "Document", true) catch (_:Dynamic) null;
-				if (loaded != null && targetFrame.element.isConnected) {
-					var html = Remote.decode(loaded.bytes, loaded.charset);
-					targetFrame.loadHtml(loaded.url, html);
-					ps.dirty = true;
-					wake();
-				}
-			});
+		var sent = Submission.of(form, submitter, ps.currentUrl);
+		if (sent == null) return;
+		var from = ownerDoc.url.startsWith("http") ? ownerDoc.url : ps.page.document.url;
+		var target = sent.target, url = sent.url;
+		if (frameView == null || target == "_top" || target == "_parent" || target == "_blank") {
+			emit(Protocol.evtLink(ps.id, url, target == "_blank" && sent.body == null, from, sent.body, sent.contentType));
 			return;
 		}
-
-		// POST submission (application/x-www-form-urlencoded)
-		var targetFrame = inFrame ? frameView : null;
 		Async.launch(_ -> {
-			var reply = try helder.web.async.http.Client.request(actionUrl, {
-				method: "POST",
-				body: Bytes.ofString(encoded),
-				headers: ["content-type" => "application/x-www-form-urlencoded"],
-				kind: "Document",
-				followRedirects: true
-			}) catch (_:Dynamic) null;
-			if (reply == null) return;
-			var html = Remote.decode(reply.body, null);
-			if (targetFrame != null) {
-				if (targetFrame.element.isConnected) {
-					targetFrame.loadHtml(actionUrl, html);
-					ps.dirty = true;
-					wake();
-				}
-			} else {
-				var parsed = helder.engine.dom.Dom.parse(html, null, true, ps.jsEnabled);
-				parsed.url = actionUrl;
-				ps.currentUrl = actionUrl;
-				Mount.swap(ps.page, parsed, actionUrl);
-				ps.dirty = true;
-				emitState(ps);
-				wake();
-			}
+			var page = try frameAnswer(ps, sent, from) catch (_:Dynamic) null;
+			if (page == null || !frameView.element.isConnected) return;
+			frameView.loadHtml(page.url, page.html);
+			ps.dirty = true;
+			wake();
 		});
 	}
 
-	static function encodeFormData(form:Element, submitter:Null<Element>):String {
-		var parts:Array<String> = [];
-		var list = Forms.elements(form);
-		for (i in 0...list.length) {
-			var el = list.item(i);
-			if (el == null || el.hasAttribute("disabled")) continue;
-			var name = el.getAttribute("name");
-			if (name == null || name == "") continue;
-			if (Std.isOfType(el, HTMLInputElement)) {
-				var inp:HTMLInputElement = cast el;
-				switch inp.type {
-					case "submit" | "button" | "reset" | "image":
-						if (el != submitter) continue;
-						parts.push(encodeFormPart(name) + "=" + encodeFormPart(inp.value));
-					case "checkbox" | "radio":
-						if (!inp.checked) continue;
-						parts.push(encodeFormPart(name) + "=" + encodeFormPart(inp.value));
-					case "file":
-						continue;
-					case _:
-						parts.push(encodeFormPart(name) + "=" + encodeFormPart(inp.value));
-				}
-			} else if (Std.isOfType(el, HTMLTextAreaElement)) {
-				var ta:HTMLTextAreaElement = cast el;
-				parts.push(encodeFormPart(name) + "=" + encodeFormPart(ta.value));
-			} else if (Std.isOfType(el, HTMLSelectElement)) {
-				var sel:HTMLSelectElement = cast el;
-				parts.push(encodeFormPart(name) + "=" + encodeFormPart(sel.value));
-			} else if (el.localName == "button") {
-				if (el != submitter) continue;
-				parts.push(encodeFormPart(name) + "=" + encodeFormPart(el.getAttribute("value") ?? ""));
+	// What a form in a frame is answered: with the site's cookies where it is the page's own origin's, whose
+	// scripts read it
+	@:coroutine function frameAnswer(ps:PageSlot, sent:Submission, from:String):Null<{html:String, url:String}> {
+		var own = SiteStore.originOf(ps.currentUrl);
+		if (useNetProxy && SiteStore.originOf(sent.url) == own) {
+			if (sent.body == null) {
+				var page = frameSource(ps, sent.url);
+				return page != null && SiteStore.originOf(page.url) == own ? page : null;
 			}
+			var rid = nextRid++;
+			emit({t: "net_req", rid: rid, pid: ps.id, url: sent.url, kind: "Document", nocache: true, from: from, body: Base64.encode(sent.body), ct: sent.contentType});
+			var r = reply(rid);
+			return r.bytes != null && SiteStore.originOf(r.url) == own ? {html: Resources.decodeText(r.bytes, "Document"), url: r.url} : null;
 		}
-		return parts.join("&");
+		if (sent.body == null) {
+			var r = Remote.load(sent.url, "Document", true);
+			return r == null ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url};
+		}
+		var r = helder.web.async.http.Client.request(sent.url, {method: "POST", body: sent.body, contentType: sent.contentType, kind: "Document", followRedirects: true});
+		return {html: Remote.decode(r.body, null), url: sent.url};
 	}
-
-	static function encodeFormPart(s:String):String
-		return StringTools.urlEncode(s).replace("%20", "+");
 
 	function fetchMediaAsync(doc:Null<Document>, url:String, done:Null<Bytes>->Void):Void {
 		var ps:Null<PageSlot> = null;
@@ -2426,9 +2361,13 @@ class ContentProcess {
 		return "";
 	}
 
-	@:coroutine function fetchProxy(pid:Int, url:String, kind:String, nocache:Bool):NetProxyReply {
+	@:coroutine function fetchProxy(pid:Int, url:String, kind:String, nocache:Bool, nav:Int = 0):NetProxyReply {
 		var rid = nextRid++;
-		emit(Protocol.evtNetReq(rid, pid, url, kind, nocache));
+		emit(Protocol.evtNetReq(rid, pid, url, kind, nocache, nav));
+		return reply(rid);
+	}
+
+	@:coroutine function reply(rid:Int):NetProxyReply {
 		return Async.suspendCancellable(cont -> {
 			netWaiters.set(rid, cont);
 			return _ -> netWaiters.remove(rid);

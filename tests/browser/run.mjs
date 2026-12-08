@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Offline automated quality gate for apps/browser:
 //   1. Full-chrome headless smoke & input test (viewport/footer rects, new tab, omnibox typing, JS toggle)
+//      and a sign-in: a form's POST with the headers, cookies and fields a site checks, its redirect followed
 //   2. Content-process interaction, scroll, rAF pacing, timer-starvation, WAAPI, cqw, & RSS stress test
 //   3. Phase 2 Golden-Site Regression Gate (5 representative offline layouts in a single content-process session:
 //      Marketing, Interactive SPA, Dense Docs, Media & Card Grid, Form-Heavy App + cross-site RSS ceiling)
@@ -72,6 +73,7 @@ function startServer() {
 	return new Promise(resolve => {
 		server = http.createServer((req, res) => {
 			const urlPath = (req.url || "/").split("?")[0];
+			if (urlPath.startsWith("/signin/")) return signIn(req, res, urlPath.slice(8));
 			if (htmlRoutes.has(urlPath)) {
 				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
 				res.end(htmlRoutes.get(urlPath));
@@ -93,6 +95,49 @@ function startServer() {
 			const addr = server.address();
 			resolve(`http://127.0.0.1:${addr.port}`);
 		});
+	});
+}
+
+// ---- A sign-in as GitHub has it: a POST without its session's cookie, its token or its own origin is refused ----
+
+const signIns = [];
+
+function signIn(req, res, page) {
+	const { port } = server.address(), token = "a+b/c==", sid = "s%2B1--x%3D%3D";
+	const html = (status, title, body = "", headers = {}) => {
+		res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "max-age=0, private", ...headers });
+		res.end(`<!doctype html><title>${title}</title><body style="margin:0">${body}`);
+	};
+	const signedIn = (req.headers.cookie ?? "").includes("__Host-user=ben");
+	let body = "";
+	req.on("data", d => { body += d; });
+	req.on("end", () => {
+		signIns.push({ page, method: req.method, headers: req.headers, body });
+		// (a page sent with an error is a page: shown, its form used)
+		if (page === "login") html(403, "Sign in", `<form action="/signin/session" accept-charset="UTF-8" method="post">
+			<input type="hidden" name="authenticity_token" value="${token}"><input type="hidden" name="add_account">
+			<input name="login" value="ben" style="position:absolute;left:20px;top:20px;width:200px;height:30px">
+			<input type="password" name="password" style="position:absolute;left:20px;top:70px;width:200px;height:30px">
+			<input type="text" name="required_field_1b68" hidden><input type="submit" name="commit" value="Sign in" style="position:absolute;left:20px;top:120px;width:200px;height:40px"></form>`, {
+			"Set-Cookie": [
+				`_sess=${sid}; path=/; HttpOnly; secure; SameSite=Lax`,
+				"_octo=GH1.1; expires=Wed, 08 Dec 2100 13:10:22 GMT; path=/; secure; SameSite=Lax",
+				"logged_in=no; expires=Wed, 08 Dec 2100 13:10:22 GMT; path=/; HttpOnly; secure; SameSite=Lax"
+			]
+		});
+		else if (page === "session") {
+			const ok = req.method === "POST" && req.headers.cookie === `_sess=${sid}; _octo=GH1.1; logged_in=no` && new URLSearchParams(body).get("authenticity_token") === token
+				&& req.headers.origin === `http://127.0.0.1:${port}`;
+			if (!ok) return html(422, "What? Your browser did something unexpected.");
+			res.writeHead(302, {
+				Location: "/signin/home#top",
+				"Set-Cookie": ["__Host-user=ben; path=/; HttpOnly; secure; SameSite=Strict", "_octo=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT"]
+			});
+			res.end();
+		// (then on to another site by a script's POST, as single sign-ons go)
+		} else if (page === "home") html(200, signedIn ? "Signed in" : "Signed out", `<form action="http://localhost:${port}/signin/other" method="post"><input name="from"></form>
+			<script>document.forms[0].from.value = location.pathname + location.hash; setTimeout(() => document.forms[0].submit(), 300)</script>`);
+		else html(200, "Other site's answer");
 	});
 }
 
@@ -214,7 +259,7 @@ function ensureProbeBuilt() {
 	if (!SKIP_BUILD || !fs.existsSync(PROBE_BIN)) {
 		console.log("    Building bin/browser-probe...");
 		const b = spawnSync("node", [CLI, "build", "apps/browser", "-o", PROBE_BIN], {
-			cwd: ROOT, encoding: "utf8", timeout: 120000
+			cwd: ROOT, encoding: "utf8", timeout: 240000
 		});
 		if (b.status !== 0) fail(`Build failed:\n${b.stdout}\n${b.stderr}`);
 	}
@@ -340,32 +385,28 @@ function spawnContentProbe(initialUrl, label) {
 	};
 }
 
-// ---- Test 1: Full-chrome headless smoke & input test ----
-
-async function runChromeSmoke(baseUrl) {
-	console.log("1/3 Running full-chrome headless smoke & input test...");
-	const scriptPath = path.join(TMP, "chrome-script.json");
-	const treePath = path.join(TMP, "chrome-tree.json");
-	const snapPath = path.join(TMP, "chrome-snap.png");
-	const newTabX = process.platform === "darwin" ? 278 : 196;
-	fs.writeFileSync(scriptPath, JSON.stringify([
-		{ t: 0.6, type: "tap", x: newTabX, y: 19 }, // New tab (+)
-		{ t: 0.8, type: "tap", x: 300, y: 63 }, // Focus #url-input
-		{ t: 0.9, type: "type", text: `${baseUrl}/second` },
-		{ t: 1.1, type: "key", name: "Enter" },
-		{ t: 1.5, type: "tap", x: 138, y: 63 }, // Open Site Data popover
-		{ t: 1.7, type: "tap", x: 246, y: 188 } // Toggle JavaScript On -> JavaScript Off
-	]));
-
+// The whole browser, headless: opened on url, the script's input given, its accessibility tree at a time
+// (built: the program an earlier call built, run as helder run does)
+async function runChrome(name, url, at, script, built = false) {
+	const scriptPath = path.join(TMP, `${name}-script.json`);
+	const treePath = path.join(TMP, `${name}-tree.json`);
+	const snapPath = path.join(TMP, `${name}-snap.png`);
+	fs.writeFileSync(scriptPath, JSON.stringify(script));
 	const res = await new Promise((resolve, reject) => {
-		const p = spawn("node", [
+		const exe = path.join(ROOT, `apps/browser/bin/headless/browser${process.platform === "win32" ? ".exe" : ""}`);
+		const options = { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] };
+		const headless = { script: scriptPath, trees: [{ path: treePath, at }], snaps: [{ path: snapPath, at }] };
+		const p = built ? spawn(exe, [url], {
+			...options,
+			env: { ...process.env, HELDER_HEADLESS: JSON.stringify(headless), LIBGL_ALWAYS_SOFTWARE: "1", HXMC_GFX_SOFTWARE: "1" }
+		}) : spawn("node", [
 			CLI, "run", "apps/browser", "--headless",
 			"--script", scriptPath,
 			"--tree", treePath,
 			"--snap", snapPath,
-			"--at", "2.1",
-			"--", `${baseUrl}/home`
-		], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+			"--at", String(at),
+			"--", url
+		], options);
 		children.push(p);
 		let stdout = "";
 		let stderr = "";
@@ -373,8 +414,8 @@ async function runChromeSmoke(baseUrl) {
 		p.stderr.on("data", d => { stderr += d.toString(); });
 		const timer = setTimeout(() => {
 			try { p.kill("SIGTERM"); } catch {}
-			reject(new Error("Chrome headless smoke timed out after 90s"));
-		}, 90000);
+			reject(new Error(`The headless browser (${name}) was not done in 240s`));
+		}, 240000); // (its build too, on a busy machine)
 		p.on("close", code => {
 			clearTimeout(timer);
 			resolve({ status: code, stdout, stderr });
@@ -390,7 +431,22 @@ async function runChromeSmoke(baseUrl) {
 	}
 
 	const tree = JSON.parse(fs.readFileSync(treePath, "utf8"));
-	const nodes = tree.nodes || [];
+	return { nodes: tree.nodes || [] };
+}
+
+// ---- Test 1: Full-chrome headless smoke & input test ----
+
+async function runChromeSmoke(baseUrl) {
+	console.log("1/3 Running full-chrome headless smoke & input test...");
+	const newTabX = process.platform === "darwin" ? 278 : 196;
+	const { nodes } = await runChrome("chrome", `${baseUrl}/home`, 2.1, [
+		{ t: 0.6, type: "tap", x: newTabX, y: 19 }, // New tab (+)
+		{ t: 0.8, type: "tap", x: 300, y: 63 }, // Focus #url-input
+		{ t: 0.9, type: "type", text: `${baseUrl}/second` },
+		{ t: 1.1, type: "key", name: "Enter" },
+		{ t: 1.5, type: "tap", x: 138, y: 63 }, // Open Site Data popover
+		{ t: 1.7, type: "tap", x: 246, y: 188 } // Toggle JavaScript On -> JavaScript Off
+	]);
 
 	// Viewport canvas must have finite, non-zero edge-to-edge bounds (y=87, height=753)
 	const vp = nodes.find(n => n.role === "group" && n.rect[2] >= 1000 && n.rect[3] >= 650);
@@ -417,6 +473,33 @@ async function runChromeSmoke(baseUrl) {
 	assert(allLabels.some(s => s.includes("Second Page")), `Missing second tab title 'Second Page' in ${JSON.stringify(allLabels)}`);
 
 	console.log(`    PASS chrome smoke (viewport=${vp.rect.join(",")}, tabs=[Gate Home, Second Page], popover=${jsBtn.label})`);
+}
+
+async function runSignIn(baseUrl) {
+	const { nodes } = await runChrome("signin", `${baseUrl}/signin/login`, 4.5, [
+		{ t: 1.5, type: "tap", x: 100, y: 87 + 85 },
+		{ t: 1.7, type: "type", text: "p&q" },
+		{ t: 2.0, type: "tap", x: 100, y: 87 + 140 }
+	], true);
+	const at = page => signIns.find(r => r.page === page);
+	const seen = `${JSON.stringify(signIns.map(r => [r.method, r.page, r.headers, r.body]), null, 1)}`;
+	const post = at("session");
+	assert(post != null, `The sign-in form was not sent: ${seen}`);
+	assert(post.body === "authenticity_token=a%2Bb%2Fc%3D%3D&add_account=&login=ben&password=p%26q&required_field_1b68=&commit=Sign+in", `Sign-in fields: ${post.body}`);
+	const want = (r, headers) => {
+		for (const [k, v] of Object.entries(headers)) assert(r.headers[k] === v, `${r.method} ${r.page}: ${k} is ${r.headers[k]}, not ${v}: ${seen}`);
+	};
+	const navigation = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-user": "?1" };
+	want(at("login"), { ...navigation, "sec-fetch-site": "none", origin: undefined, referer: undefined });
+	want(post, { ...navigation, origin: baseUrl, referer: `${baseUrl}/signin/login`, "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" });
+	const home = at("home");
+	assert(home?.method === "GET", `The sign-in was refused: ${seen}`);
+	want(home, { ...navigation, origin: undefined, "content-type": undefined, cookie: "_sess=s%2B1--x%3D%3D; logged_in=no; __Host-user=ben", "sec-fetch-site": "same-origin" });
+	const other = at("other");
+	assert(other?.method === "POST" && other.body === "from=%2Fsignin%2Fhome%23top", `The page a redirect led to is not at its URL: ${seen}`);
+	want(other, { origin: baseUrl, referer: `${baseUrl}/`, "sec-fetch-site": "cross-site", cookie: undefined });
+	assert(nodes.some(n => n.role === "tab" && (n.label || "").includes("Other site's answer")), "Another site's answer to a POST is not shown");
+	console.log("    PASS sign-in (cookies, token, Origin, Referer, Sec-Fetch-*, redirect, another site's POST)");
 }
 
 // ---- Test 2: Scroll, hover, rAF pacing, WAAPI, cqw, & RSS stress gate ----
@@ -867,6 +950,7 @@ const tStart = performance.now();
 try {
 	const baseUrl = await startServer();
 	await runChromeSmoke(baseUrl);
+	await runSignIn(baseUrl);
 	ensureProbeBuilt();
 	await runStressGate(baseUrl);
 	await runGoldenSiteGate(baseUrl);

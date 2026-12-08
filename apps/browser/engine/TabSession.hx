@@ -363,7 +363,10 @@ class TabSession {
 		}
 	}
 
-	@:typescript public function navigate(raw:String):Void {
+	@:typescript public function navigate(raw:String):Void
+		follow(raw, {});
+
+	function follow(raw:String, nav:Navigation):Void {
 		var url = SiteKey.normalizeAddress(raw);
 		if (url == "") return;
 		lastCrash = null;
@@ -372,7 +375,7 @@ class TabSession {
 			history.push(url);
 			historyAt = history.length - 1;
 		}
-		startNavigation(url);
+		startNavigation(url, nav);
 	}
 
 	@:typescript public function reload():Void {
@@ -480,8 +483,11 @@ class TabSession {
 
 	var lastActAt = -1.0;
 
+	function acted():Bool
+		return lastActAt >= 0 && haxe.Timer.stamp() - lastActAt <= COPY_WITHIN_S;
+
 	function copied(text:String):Void {
-		if (destroying || hostEl == null || text == "" || haxe.Timer.stamp() - lastActAt > COPY_WITHIN_S) return;
+		if (destroying || hostEl == null || text == "" || !acted()) return;
 		var ui = resolveUiWindow();
 		if (ui != null) helder.app.os.Clipboard.write(ui.window, text);
 	}
@@ -597,7 +603,8 @@ class TabSession {
 
 	// ---- Site-isolated navigation & atomic process swap ----
 
-	function startNavigation(url:String) {
+	function startNavigation(url:String, ?nav:Navigation) {
+		if (nav == null) nav = {};
 		prevUrlBeforeNav = curUrl;
 		curUrl = url;
 		findActive = 0;
@@ -614,7 +621,7 @@ class TabSession {
 		// Same-site navigation in a live process: reuse the existing Page directly
 		if (activeProc != null && !activeProc.dead && activePageId > 0 && activeSite == targetSite) {
 			cancelPending();
-			activeProc.send(Protocol.cmdNav(activePageId, url, storageDir));
+			activeProc.navigate(activePageId, url, nav, storageDir);
 			return;
 		}
 
@@ -660,10 +667,11 @@ class TabSession {
 					notifyUpdate();
 				}
 			},
-			onLink: (linkUrl, newTab) -> {
+			onLink: (linkUrl, newTab, linkNav) -> {
 				if (destroying || linkUrl == "") return;
 				if (activeProc == proc && activePageId == pageId) {
-					if (newTab && onNewTab != null) onNewTab(linkUrl) else navigate(linkUrl);
+					linkNav.user = acted();
+					if (newTab && onNewTab != null) onNewTab(linkUrl) else follow(linkUrl, linkNav);
 				}
 			},
 			onFind: (active, total) -> {
@@ -729,7 +737,7 @@ class TabSession {
 			pendingPageId = pageId;
 			pendingSite = targetSite;
 		}
-		proc.send(Protocol.cmdNav(pageId, url, storageDir));
+		proc.navigate(pageId, url, nav, storageDir);
 	}
 
 	function promotePending() {
@@ -820,9 +828,17 @@ class TabSession {
 				},
 				onState: _ -> {},
 				onDevtools: (_, _) -> {},
-				onLink: (linkUrl, newTab) -> {
-					if (!destroying && linkUrl != "") {
-						if (newTab && onNewTab != null) onNewTab(linkUrl) else navigate(linkUrl);
+				onLink: (linkUrl, newTab, linkNav) -> {
+					if (destroying || linkUrl == "") return;
+					linkNav.user = acted();
+					if (linkNav.body != null) {
+						// (a form's answer stays in its frame: a bank's, in a shop's page)
+						linkNav.embedded = true;
+						fProc.navigate(fPageId, linkUrl, linkNav);
+					} else if (newTab && onNewTab != null) {
+						onNewTab(linkUrl);
+					} else {
+						follow(linkUrl, linkNav);
 					}
 				},
 				onFind: (_, _) -> {},
@@ -934,6 +950,8 @@ class TabSession {
 		var hostChanged = false;
 		if (msg.url != null && msg.url != "") {
 			if (msg.url != curUrl) hostChanged = true;
+			// (where a redirect led: what back and forward return to, not a form's action)
+			if (historyAt >= 0 && history[historyAt] == curUrl) history[historyAt] = msg.url;
 			curUrl = msg.url;
 			updateRetainedTopSite(SiteStore.topSiteOf(curUrl));
 		}

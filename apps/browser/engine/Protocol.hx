@@ -1,6 +1,7 @@
 package engine;
 
 import haxe.Json;
+import haxe.crypto.Base64;
 import haxe.io.Bytes;
 import haxe.io.Output;
 
@@ -58,7 +59,8 @@ typedef CmdCreate = {
 
 typedef CmdClose = {t:String, pid:Int}
 typedef CmdVis = {t:String, pid:Int, on:Bool}
-typedef CmdNav = {t:String, pid:Int, url:String, ?storageDir:String}
+// (nav: the number of the Navigation kept for it, asked for with by its net_req)
+typedef CmdNav = {t:String, pid:Int, url:String, ?storageDir:String, ?nav:Int}
 typedef CmdReload = {t:String, pid:Int}
 typedef CmdStop = {t:String, pid:Int}
 typedef CmdJs = {t:String, pid:Int, on:Bool}
@@ -101,11 +103,13 @@ typedef EvtState = {
 	?loadMs:Int,
 	?icon:String
 }
-typedef EvtLink = {t:String, pid:Int, url:String, ?newTab:Bool}
+// (from: the URL of the document it is in; body: a form's POST, base64)
+typedef EvtLink = {t:String, pid:Int, url:String, ?newTab:Bool, ?from:String, ?body:String, ?ct:String}
 typedef EvtFind = {t:String, pid:Int, active:Int, total:Int}
 typedef EvtDownload = {t:String, pid:Int, url:String, filename:String, mime:String}
 typedef EvtErr = {t:String, pid:Int, msg:String}
-typedef EvtNetReq = {t:String, rid:Int, pid:Int, url:String, kind:String, nocache:Bool}
+// (from, body, ct: a form's POST in a frame of the page's own origin)
+typedef EvtNetReq = {t:String, rid:Int, pid:Int, url:String, kind:String, nocache:Bool, ?nav:Int, ?from:String, ?body:String, ?ct:String}
 typedef IframeInfo = {fid:Int, url:String, x:Float, y:Float, w:Float, h:Float}
 typedef EvtIframes = {t:String, pid:Int, frames:Array<IframeInfo>}
 typedef EvtCookieSet = {t:String, pid:Int, url:String, raw:String}
@@ -162,8 +166,8 @@ class Protocol {
 		return {t: "vis", pid: pid, on: on};
 	}
 
-	public static function cmdNav(pid:Int, url:String, ?storageDir:String):CmdNav {
-		var msg:CmdNav = {t: "nav", pid: pid, url: url};
+	public static function cmdNav(pid:Int, url:String, ?storageDir:String, nav:Int = 0):CmdNav {
+		var msg:CmdNav = {t: "nav", pid: pid, url: url, nav: nav};
 		if (storageDir != null && storageDir != "") msg.storageDir = storageDir;
 		return msg;
 	}
@@ -308,8 +312,8 @@ class Protocol {
 		};
 	}
 
-	public static inline function evtLink(pid:Int, url:String, newTab:Bool = false):EvtLink {
-		return {t: "link", pid: pid, url: url, newTab: newTab};
+	public static inline function evtLink(pid:Int, url:String, newTab:Bool = false, from:String = "", ?body:Bytes, ct:String = ""):EvtLink {
+		return {t: "link", pid: pid, url: url, newTab: newTab, from: from, body: body == null ? null : Base64.encode(body), ct: ct};
 	}
 
 	public static inline function evtFind(pid:Int, active:Int, total:Int):EvtFind {
@@ -324,14 +328,15 @@ class Protocol {
 		return {t: "err", pid: pid, msg: msg};
 	}
 
-	public static inline function evtNetReq(rid:Int, pid:Int, url:String, kind:String, nocache:Bool):EvtNetReq {
+	public static inline function evtNetReq(rid:Int, pid:Int, url:String, kind:String, nocache:Bool, nav:Int = 0):EvtNetReq {
 		return {
 			t: "net_req",
 			rid: rid,
 			pid: pid,
 			url: url,
 			kind: kind,
-			nocache: nocache
+			nocache: nocache,
+			nav: nav
 		};
 	}
 

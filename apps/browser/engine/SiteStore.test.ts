@@ -174,3 +174,46 @@ describe("SiteStore lifecycle", () => {
 		}
 	});
 });
+
+describe("cookies", () => {
+	const at = "https://github.com/login";
+	function jar(lines: string[], url = at): NetworkService {
+		const root = `${SiteStore.tempTestDir("jar")}`;
+		const net = new NetworkService(1024, 4, 1, new SiteStore(`${root}/p`, `${root}/e`));
+		net.storeResponseCookies(url, lines.map(l => ["set-cookie", l]));
+		SiteStore.deleteDirRecursive(root);
+		return net;
+	}
+
+	test("each Set-Cookie line is kept, as GitHub's sign-in sends them", () => {
+		const net = jar([
+			"_gh_sess=a%2Bb--c%3D%3D; path=/; HttpOnly; secure; SameSite=Lax",
+			"_octo=GH1.1; expires=Wed, 08 Dec 2100 13:10:22 GMT; domain=.github.com; path=/; secure; SameSite=Lax",
+			"__Host-user_session_same_site=s; path=/; HttpOnly; secure; SameSite=Strict"
+		]);
+		const all = "_gh_sess=a%2Bb--c%3D%3D; _octo=GH1.1; __Host-user_session_same_site=s";
+		equals(net.cookieHeaderFor("https://github.com/session"), all);
+		equals(net.cookieHeaderFor("https://gist.github.com/"), "_octo=GH1.1");
+		equals(net.cookieHeaderFor("http://github.com/session"), "");
+	});
+
+	test("one that has expired is gone, Max-Age before Expires", () => {
+		const net = jar(["a=1; Path=/", "b=2; Path=/", "c=3; Path=/; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT"]);
+		equals(net.cookieHeaderFor(at), "a=1; b=2; c=3");
+		net.storeResponseCookies(at, [["set-cookie", "a=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"], ["set-cookie", "b=; Path=/; Max-Age=0"]]);
+		equals(net.cookieHeaderFor(at), "c=3");
+	});
+
+	test("another site's page brings what SameSite lets it", () => {
+		const net = jar(["s=1; Path=/; SameSite=Strict", "l=1; Path=/; SameSite=Lax", "n=1; Path=/; Secure; SameSite=None", "new=1; Path=/"]);
+		equals(net.cookieHeaderFor(at, true, "github.com", "GET"), "l=1; n=1; new=1");
+		equals(net.cookieHeaderFor(at, true, "github.com", "POST"), "n=1; new=1");
+	});
+
+	test("a prefix keeps its promise", () => {
+		const net = jar(["__Host-a=1; Path=/", "__Host-b=1; Secure; Path=/; Domain=github.com", "__Host-c=1; Secure", "__Secure-d=1; Path=/", "e=1; SameSite=None"]);
+		equals(net.cookieHeaderFor(at), "");
+		equals(jar(["a=1; Secure; Path=/"], "http://github.com/").cookieHeaderFor(at), "");
+		equals(jar(["a=1; Secure; Path=/"], "http://127.0.0.1:80/").cookieHeaderFor("http://127.0.0.1:80/"), "a=1");
+	});
+});
