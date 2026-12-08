@@ -1,0 +1,75 @@
+@font-face {
+  font-family: 'Hanken Grotesk';
+  src: url('hanken.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 96px 24px;
+  background: #fff;
+  color: #000;
+  font: 400 20px/1.5 'Hanken Grotesk', sans-serif;
+}
+
+.page h1,
+.page h2,
+.page p {
+  max-width: 640px;
+  margin: 0 0 16px;
+}
+
+.page h1,
+.page h2 {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.page a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.page code {
+  font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace;
+}
+
+.section {
+  margin-top: 96px;
+}
+
+.shots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-top: 48px;
+}
+
+.shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #000;
+  box-sizing: border-box;
+}
+
+.shot:first-child {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 48px 20px;
+  }
+
+  .section {
+    margin-top: 64px;
+  }
+
+  .shots {
+    gap: 12px;
+    margin-top: 32px;
+  }
+}

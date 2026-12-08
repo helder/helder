@@ -13,6 +13,7 @@ Helder is **one layered core engine** with thin shells and standalone packages b
 - **Layer 2 — Thin Shells & Standalone Packages**:
   - `apps/browser` — interactive multi-process browser shell.
   - `apps/headless` (`@helder.build/headless`) — standalone precompiled headless renderer + CDP package built on the core engine without bloating `helder/app`.
+  - `apps/site` — helder.io, a TSX program with a CSS module that writes static HTML and CSS (`bun run helder run apps/site`, into `bin/site`); `.github/workflows/site.yml` deploys it to GitHub Pages.
 
 ### Invariants & Guard Checks
 - In `helder/js`, annotate locals and ternaries that hold JS values: `var v:Dynamic = get(o, k)`. Haxe leaves `var v = <Dynamic>` open and a later use as `Float`/`Int`/`Bool` types it so, making an earlier `Std.isOfType(v, Float)` always true (it broke Tier 2 property reads and `Number.isInteger`); `c ? dynamic : false` is a `Bool` the same way.
