@@ -760,6 +760,7 @@ private class Reader extends CssPacked {
 				CssPseudoElement.Slotted(sel, bool() ? pseudoElement() : null);
 			case 13: CssPseudoElement.BeforeMarker;
 			case 14: CssPseudoElement.AfterMarker;
+			case 15: CssPseudoElement.Scrollbar;
 			case _:
 				var names = list(str);
 				var pseudos = nlist(pseudoClass);

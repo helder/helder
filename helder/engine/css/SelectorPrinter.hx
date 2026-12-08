@@ -139,6 +139,7 @@ class SelectorPrinter {
 			case FileSelectorButton: "file-selector-button";
 			case FootnoteCall: "footnote-call";
 			case FootnoteMarker: "footnote-marker";
+			case Scrollbar: "-webkit-scrollbar";
 			case Slotted(sel, sub): 'slotted(${selector(sel)})${sub == null ? "" : "::" + element(sub)}';
 			case Part(names, pseudos, sub):
 				var b = new StringBuf();

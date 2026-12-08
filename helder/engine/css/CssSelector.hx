@@ -327,6 +327,8 @@ enum CssPseudoElement {
 	Part(names:Array<String>, ?pseudos:Null<Array<CssPseudoClass>>, ?sub:Null<CssPseudoElement>);
 	BeforeMarker;
 	AfterMarker;
+	// WebKit's, which sites hide a scroller's bars with (display: none, a width of 0)
+	Scrollbar;
 }
 
 // what @namespace declares: prefix to URI, and the default (null: none)

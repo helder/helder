@@ -631,6 +631,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		keys.clear();
 		sizes.clear();
 		darkBars.clear();
+		barless.clear();
 		lifts.clear();
 		liftedOf = order;
 		// (its tiles outside what changed kept)
@@ -695,6 +696,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 				|| order.lifted(scope)) done(l, -1e6, -1e6, 1e6, 1e6, 0) else {
 				var q = sizes.get(l), box = view.fragments.box(order.layerFragment[scope]), b = box.style;
 				darkBars.set(l, boxIsDark(box));
+				barless.set(l, hidesBars(helder.engine.ui.box.BoxTree.nodeOf(box), b));
 				// (its tiles over its own background where that is opaque and alone)
 				var under = b.backgroundColor >>> 24 == 255 && b.background == null ? b.backgroundColor : 0;
 				done(l, q[0], q[1], q[0] + Math.max(q[2], q[4]), q[1] + Math.max(q[3], q[5]), under);
@@ -909,7 +911,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// shown and its thumb wider, as macOS's overlay scroller has them)
 	function thumbs(c:Canvas, l:Layer, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
 		// (a platform's scroll views showing their own)
-		if (nativeBars) return;
+		if (nativeBars || barless.get(l) == true || l == top && browsing && alwaysShowScrollbars && view.gutter == 0 && docHeight > height + 0.5) return;
 		var key = l == top ? this : keys.get(l), now = Page.now();
 		if (barKey == key || grabbed != null && grabbed.key == key) moved.set(key, now);
 		var a = 1.0;
@@ -1017,10 +1019,20 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	}
 
 	// (the width its scrollbar takes, where there is one to show: laid out again where it came or went)
+	final barless = new Map<Layer, Bool>();
+
+	// (a scroller without bars: scrollbar-width none, or its ::-webkit-scrollbar not shown)
+	function hidesBars(n:Null<helder.engine.dom.Node>, s:helder.engine.ui.box.BoxStyle):Bool {
+		if (s.rare.scrollbarWidth == "none") return true;
+		if (view.styles == null || n == null || n.nodeType != helder.engine.dom.Node.ELEMENT_NODE) return false;
+		var bar = view.styles.pseudo(cast n, "-webkit-scrollbar");
+		return bar != null && (bar.none || bar.model().width.match(helder.engine.ui.box.Len.Px(0)) || bar.model().height.match(helder.engine.ui.box.Len.Px(0)));
+	}
+
 	function gutters() {
 		if (!browsing || !alwaysShowScrollbars || view.styles == null || view.root < 0) return;
 		var v = overflow(false), root = view.styles.cached(document.documentElement);
-		var none = root != null && root.css != null && root.css.text("scrollbar-width") == "none";
+		var none = root != null && hidesBars(document.documentElement, root);
 		var want = none || v == "hidden" || v == "clip" ? 0.0 : v == "scroll" || docHeight > height + 0.5 ? Scrollbars.gutter(scrollbarArt) : 0.0;
 		if (want == view.gutter) return;
 		view.gutter = want;
@@ -1691,6 +1703,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// there), else the pointer over it noted; whether there is one)
 	function scrollbarAt(x:Float, y:Float, press:Bool):Bool {
 		for (l => q in sizes) {
+			if (barless.get(l) == true) continue;
 			// (where it is in the window: its ancestors' scrolls and the viewport's taken off)
 			var dx = -scrollX, dy = -scrollY, p = @:privateAccess l.parent;
 			while (p != null && p != top) {

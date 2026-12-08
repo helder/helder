@@ -571,6 +571,8 @@ function startBrowser() {
 		tabs(nextList);
 		if (currentTab?.id === id) {
 			currentTab = null;
+			// (what was typed in its address bar goes with it: the next tab's address shown)
+			urlFocused(false);
 			const pick = nextList[Math.min(idx, nextList.length - 1)];
 			activateTab(pick);
 		} else {

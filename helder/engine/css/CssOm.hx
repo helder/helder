@@ -268,6 +268,7 @@ class CssOm {
 			case FileSelectorButton: "file-selector-button";
 			case FootnoteCall: "footnote-call";
 			case FootnoteMarker: "footnote-marker";
+			case Scrollbar: "-webkit-scrollbar";
 			case Slotted(sel, sub): 'slotted(${serializeSelector(sel, namespaces)})${sub == null ? "" : "::" + serializePseudoElement(sub, namespaces)}';
 			case Part(names, pseudos, sub):
 				var b = new StringBuf();

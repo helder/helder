@@ -2220,6 +2220,7 @@ class CssStyles extends CssComputing {
 			case FileSelectorButton: "file-selector-button";
 			case FootnoteCall: "footnote-call";
 			case FootnoteMarker: "footnote-marker";
+			case Scrollbar: "-webkit-scrollbar";
 			case _: null;
 		}
 

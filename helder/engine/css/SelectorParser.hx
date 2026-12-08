@@ -483,7 +483,7 @@ class SelectorParser {
 	static final ELEMENTS:Map<String, CssPseudoElement> = [
 		"before" => Before, "after" => After, "marker" => Marker, "first-line" => FirstLine, "first-letter" => FirstLetter,
 		"placeholder" => Placeholder, "selection" => Selection, "backdrop" => Backdrop, "file-selector-button" => FileSelectorButton,
-		"footnote-call" => FootnoteCall, "footnote-marker" => FootnoteMarker
+		"footnote-call" => FootnoteCall, "footnote-marker" => FootnoteMarker, "-webkit-scrollbar" => Scrollbar
 	];
 }
 
