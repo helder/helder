@@ -693,22 +693,23 @@ function tests() {
 		test("vertex arrays, divisors and integer attributes", () -> {
 			boot();
 			equals(gl2("
-				program('in vec2 p; in float x; in uvec4 c; flat out uvec4 k; void main() { k = c; gl_Position = vec4(p.x + x, p.y, 0, 1); }',
+				program('in vec2 p; in float x; in uvec4 c; in int n; flat out uvec4 k; void main() { k = n == -2 ? c : uvec4(7); gl_Position = vec4(p.x + x, p.y, 0, 1); }',
 					'flat in uvec4 k; out vec4 color; void main() { color = vec4(k) / 10.; }');
 				const p = gl.getParameter(gl.CURRENT_PROGRAM), a = gl.createVertexArray();
-				const attribute = (name, data, size, divisor, integer) => {
+				const attribute = (name, data, size, divisor, type) => {
 					const at = gl.getAttribLocation(p, name);
 					gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 					gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
 					gl.enableVertexAttribArray(at);
-					if (integer) gl.vertexAttribIPointer(at, size, gl.UNSIGNED_BYTE, 0, 0);
+					if (type) gl.vertexAttribIPointer(at, size, type, 0, 0);
 					else gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0);
 					gl.vertexAttribDivisor(at, divisor);
 				};
 				gl.bindVertexArray(a);
 				attribute('p', new Float32Array([-1, -1, 0, -1, -1, 1, 0, 1]), 2, 0);
 				attribute('x', new Float32Array([0, 1]), 1, 1);
-				attribute('c', new Uint8Array([10, 0, 0, 10, 0, 0, 10, 10]), 4, 1, true);
+				attribute('c', new Uint8Array([10, 0, 0, 10, 0, 0, 10, 10]), 4, 1, gl.UNSIGNED_BYTE);
+				attribute('n', new Int16Array([-2, -2, -2, -2]), 1, 0, gl.SHORT);
 				gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
 				gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 2, 1, 3]), gl.STATIC_DRAW);
 				gl.bindVertexArray(null);
@@ -823,6 +824,7 @@ function tests() {
 				gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 188, 255, 0, 255]));
 				const s = gl.createSampler();
 				gl.samplerParameteri(s, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+				gl.samplerParameteri(s, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 				gl.bindSampler(0, s);
 				quad('uniform sampler2D t; void main() { color = texture(t, uv); }');
 				out.push(px());
@@ -885,6 +887,16 @@ function tests() {
 				multi.multiDrawArraysWEBGL(gl.TRIANGLE_STRIP, [0, 4], 0, new Int32Array([4, 4]), 0, 2);
 				out.push(px(0), px(3));
 			"), "  0,255,0,255 255,0,0,255 error 0");
+		});
+
+		test("gl_DepthRange", () -> {
+			boot();
+			equals(gl2("
+				program(QUAD, 'in vec2 uv; out vec4 color; void main() { color = vec4(gl_DepthRange.near, gl_DepthRange.far, gl_DepthRange.diff, 1); }');
+				gl.depthRange(.2, .6);
+				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+				out.push(px());
+			"), "51,153,102,255 error 0");
 		});
 
 		test("buffers copied and read back, queries, syncs, stencil", () -> {

@@ -20,6 +20,7 @@ import hxmc.unsafe.*;
 	static function eglDestroySurface(d:Ptr, s:Ptr):Int;
 	static function eglQuerySurface(d:Ptr, s:Ptr, attribute:Int, value:Ptr<Int32>):Int;
 	static function eglCreateContext(d:Ptr, config:Ptr, share:Ptr, attribs:Ptr<Int32>):Ptr;
+	static function eglGetCurrentContext():Ptr;
 	static function eglDestroyContext(d:Ptr, c:Ptr):Int;
 	static function eglMakeCurrent(d:Ptr, draw:Ptr, read:Ptr, c:Ptr):Int;
 	static function eglSwapBuffers(d:Ptr, s:Ptr):Int;

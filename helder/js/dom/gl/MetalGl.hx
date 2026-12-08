@@ -383,16 +383,6 @@ class MetalGl implements GlDriver {
 
 	// ---- passes
 
-	static function same(a:Null<GlAttachment>, b:Null<GlAttachment>):Bool
-		return a == b || a != null && b != null && a.texture == b.texture && a.level == b.level && a.layer == b.layer;
-
-	static function sameTarget(a:GlTarget, b:GlTarget):Bool {
-		if (a == b) return true;
-		if (a.colors.length != b.colors.length || !same(a.depth, b.depth)) return false;
-		for (i in 0...a.colors.length) if (!same(a.colors[i], b.colors[i])) return false;
-		return true;
-	}
-
 	function attach(to:Ptr, a:GlAttachment, clear:Bool, resolve:Null<GlAttachment>) {
 		Msg.vPtr(to, ObjC.sel("setTexture:"), textures[a.texture]);
 		Msg.vInt(to, ObjC.sel("setLevel:"), a.level);
@@ -658,7 +648,7 @@ class MetalGl implements GlDriver {
 		}
 		if (x1 <= x0 || y1 <= y0 || v[2] <= 0 || v[3] <= 0) return;
 		var state = pipelineOf(p, d);
-		if (enc.isNull() || !sameTarget(target, t)) begin(t);
+		if (enc.isNull() || !target.same(t)) begin(t);
 
 		if (state != pipeline) {
 			pipeline = state;

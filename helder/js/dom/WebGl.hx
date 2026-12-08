@@ -1276,13 +1276,16 @@ class WebGl {
 		#end
 	}
 
-	static function driverOf(d:Device):Null<GlDriver> {
-		#if (helder.os == "macos")
-		return d.backend == Metal ? new helder.js.dom.gl.MetalGl(d) : null;
+	#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
+	static function driverOf(d:Device):Null<GlDriver>
+		#if (helder.os == "macos" || helder.os == "ios")
+		return new helder.js.dom.gl.MetalGl(d);
+		#elseif (helder.os == "linux" || helder.os == "android")
+		return try new helder.js.dom.gl.EsGl(d) catch (_:haxe.Exception) null;
 		#else
 		return null;
 		#end
-	}
+	#end
 
 	static function contextOf(el:HTMLCanvasElement):Null<WebGlContext>
 		return Std.downcast(@:privateAccess el.surface, WebGlContext);

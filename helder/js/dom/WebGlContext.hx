@@ -72,6 +72,7 @@ class GlProgram extends GlObject {
 	// by a block's index: the buffer binding it reads
 	public var bindings:Array<Int> = [];
 	public var drawId = -1;
+	public var depthRange = -1;
 
 	public function new(context:WebGlContext)
 		super(context, "WebGLProgram");
@@ -131,13 +132,17 @@ class GlBuffer extends GlObject {
 		return id;
 	}
 
-	// an attribute's vertices as floats, for a back end without its format
+	// an attribute's vertices as floats (an integer one's as 32-bit ones), for a back end without its format
 	public function converted(a:GlPointer, size:Int):Int {
 		var n = GlFormat.typeBytes(a.type), stride = a.stride > 0 ? a.stride : a.size * n;
-		var key = '${a.type},${a.size},${a.normalized},$stride,${a.offset}', made = floats.get(key);
+		var key = '${a.type},${a.size},${a.normalized},${a.integer},$stride,${a.offset}', made = floats.get(key);
 		if (made != null && made.version == version) return made.id;
 		var count = Std.int((this.size - a.offset - a.size * n) / stride) + 1, out = Bytes.alloc(count * 4 * a.size);
-		for (i in 0...count) for (c in 0...a.size) out.setFloat((i * a.size + c) * 4, GlFormat.component(bytes, a.offset + i * stride + c * n, a.type, a.normalized));
+		for (i in 0...count) for (c in 0...a.size) {
+			var to = (i * a.size + c) * 4, at = a.offset + i * stride + c * n;
+			if (!a.integer) out.setFloat(to, GlFormat.component(bytes, at, a.type, a.normalized));
+			else out.setInt32(to, n == 4 ? bytes.getInt32(at) : Std.int(GlFormat.component(bytes, at, a.type, false)));
+		}
 		var k = made == null ? context.driver.createBuffer() : made.id;
 		context.driver.setBuffer(k, out, out.length, 0, out.length);
 		floats.set(key, {id: k, version: version});
@@ -654,7 +659,7 @@ class WebGlContext extends TextureSurface {
 	// ---- shaders and programs
 
 	public function compile(s:GlShader) {
-		s.parsedSource = s.type == 0x8B31 ? numbered(s.source) : s.source;
+		s.parsedSource = ranged(s.type == 0x8B31 ? numbered(s.source) : s.source);
 		s.parsed = GlslEs.parse(s.parsedSource, s.type == 0x8B31 ? Vertex : Fragment);
 	}
 
@@ -662,13 +667,26 @@ class WebGlContext extends TextureSurface {
 	static function numbered(source:String):String {
 		var asked = ~/^[ \t]*#[ \t]*extension[ \t]+GL_ANGLE_multi_draw[ \t]*:[ \t]*(require|enable).*$/m;
 		if (!asked.match(source)) return source;
-		var lines = asked.replace(source, "#define HELDER_multi_draw 1").split("GL_ANGLE_multi_draw").join("HELDER_multi_draw").split("gl_DrawID").join(DRAW_ID).split("\n"), at = 0;
-		for (i in 0...lines.length) if (~/^[ \t]*#[ \t]*(extension|define HELDER_multi_draw)/.match(lines[i])) at = i + 1;
-		lines.insert(at, 'uniform highp int $DRAW_ID;');
+		source = asked.replace(source, "").split("gl_DrawID").join(DRAW_ID);
+		return declared(source, '#define GL_ANGLE_multi_draw 1\nuniform highp int $DRAW_ID;');
+	}
+
+	// gl_DepthRange the same way
+	static function ranged(source:String):String
+		return source.indexOf("gl_DepthRange") < 0 ? source : declared(source.split("gl_DepthRange").join(DEPTH_RANGE),
+			'struct gl_DepthRangeParameters { highp float near; highp float far; highp float diff; }; uniform gl_DepthRangeParameters $DEPTH_RANGE;'
+				.split("gl_DepthRange").join(DEPTH_RANGE));
+
+	// (after #version; the drivers leave #extension out or write it first)
+	static function declared(source:String, text:String):String {
+		var lines = source.split("\n"), at = 0;
+		for (i in 0...lines.length) if (StringTools.startsWith(StringTools.ltrim(lines[i]), "#version")) at = i + 1;
+		lines.insert(at, text);
 		return lines.join("\n");
 	}
 
 	static inline var DRAW_ID = "helder_DrawID";
+	static inline var DEPTH_RANGE = "helder_DepthRange";
 
 	public function linkProgram(p:GlProgram) {
 		p.linked = false;
@@ -706,6 +724,7 @@ class WebGlContext extends TextureSurface {
 		}
 		p.bindings = [for (_ in l.layout.blocks) 0];
 		p.drawId = Lambda.find(l.uniforms, u -> u.name == DRAW_ID)?.offset ?? -1;
+		p.depthRange = Lambda.find(l.uniforms, u -> u.name == DEPTH_RANGE + ".near")?.offset ?? -1;
 	}
 
 	// ---- uniforms
@@ -1304,6 +1323,7 @@ class WebGlContext extends TextureSurface {
 		var t = target();
 		if (t == null) return;
 		if (state.cull && state.cullMode == 0x0408 && mode > 3) return;
+		if (p.depthRange >= 0) for (i => v in [state.near, state.far, state.far - state.near]) p.uniforms.setFloat(p.depthRange + i * 4, v);
 		var attributes:Array<GlAttribute> = [];
 		for (a in p.link.layout.attribs) for (c in 0...GlslEs.slotsOf(a.type)) {
 			var at = a.location + c, v = array.pointers[at];
@@ -1321,10 +1341,13 @@ class WebGlContext extends TextureSurface {
 					location: at, buffer: v.buffer.native(), size: v.size, type: v.type, normalized: v.normalized && !float, integer: v.integer,
 					stride: stride, offset: v.offset, divisor: v.divisor
 				});
-			else if (v.integer || packed)
+			else if (packed)
 				return fail(INVALID_OPERATION);
 			else
-				attributes.push({location: at, buffer: v.buffer.converted(v, n), size: v.size, stride: v.size * 4, divisor: v.divisor});
+				attributes.push({
+					location: at, buffer: v.buffer.converted(v, n), size: v.size, type: !v.integer ? 0x1406 : v.type & 1 == 0 ? 0x1404 : 0x1405, integer: v.integer,
+					stride: v.size * 4, divisor: v.divisor
+				});
 		}
 		var blocks:Array<Null<GlRange>> = [];
 		for (b in p.link.layout.blocks) {

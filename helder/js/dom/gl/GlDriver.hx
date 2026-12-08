@@ -104,6 +104,16 @@ class GlTarget {
 		this.samples = samples;
 		formats = [for (c in colors) c == null ? "-" : c.format.id + (c.format.noAlpha ? "x" : "")].join(",") + ";" + (depth == null ? 0 : depth.format.id) + ";" + samples;
 	}
+	static function equal(a:Null<GlAttachment>, b:Null<GlAttachment>):Bool
+		return a == b || a != null && b != null && a.texture == b.texture && a.level == b.level && a.layer == b.layer;
+
+	public function same(t:GlTarget):Bool {
+		if (this == t) return true;
+		if (colors.length != t.colors.length || !equal(depth, t.depth)) return false;
+		for (i in 0...colors.length) if (!equal(colors[i], t.colors[i])) return false;
+		return true;
+	}
+
 }
 
 class GlStencil {
