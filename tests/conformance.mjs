@@ -56,6 +56,33 @@ function test262() {
   }
 }
 
+// WPT's test files by area (a folder, css's and html's one deeper), run here
+// or not: without those for people to judge and its copy of test262
+async function areas(revision) {
+  const url = 'https://wpt.fyi/api/manifest?sha=' + revision
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`${url}: ${res.status}`)
+  const {items} = await res.json()
+  const left = ['manual', 'support', 'test262', 'visual']
+  const files = new Set()
+  const walk = (tree, dir) => {
+    for (const [name, value] of Object.entries(tree))
+      if (Array.isArray(value)) files.add(dir + name)
+      else walk(value, dir + name + '/')
+  }
+  for (const type of Object.keys(items))
+    if (!left.includes(type)) walk(items[type], '')
+  const counts = {}
+  for (const file of files) {
+    const [top, next, ...rest] = file.split('/')
+    const deeper = (top === 'css' || top === 'html') && rest.length > 0
+    const name = deeper ? top + '/' + next : top
+    counts[name] = (counts[name] ?? 0) + 1
+  }
+  return Object.entries(counts).map(([name, files]) => ({name, files}))
+}
+
+const byName = (x, y) => x.name.toLowerCase().localeCompare(y.name.toLowerCase())
 const sum = (suites, key) => suites.reduce((n, s) => n + s[key], 0)
 
 if (command === 'part') {
@@ -69,11 +96,12 @@ if (command === 'part') {
   // (both runs have html/dom and popovers, at one revision)
   const seen = new Set(web.suites.map(s => s.name))
   const suites = [...web.suites, ...dom.suites.filter(s => !seen.has(s.name))]
-  suites.sort((x, y) => x.name.toLowerCase().localeCompare(y.name.toLowerCase()))
+  suites.sort(byName)
+  const all = (await areas(web.revision)).sort(byName)
   const run = {
     date: new Date().toISOString(),
     commit: process.env.GITHUB_SHA ?? '',
-    wpt: {revision: web.revision, suites},
+    wpt: {revision: web.revision, suites, areas: all},
     test262: js
   }
   const history = path.join(b, 'history.json')

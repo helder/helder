@@ -111,11 +111,6 @@
   white-space: nowrap;
 }
 
-.page .note {
-  padding-left: 16px;
-  border-left: 3px solid rgba(23, 18, 29, 0.3);
-}
-
 @media (max-width: 800px) {
   .page {
     display: block;
