@@ -80,6 +80,16 @@ function tests() {
 			for (at in [(x, y) -> cpu("width: 20px; height: 20px; margin: 10px; filter: blur(2px)").bitmap.pixels.get((y * 50 + x) * 4),
 				soft(view("width: 20px; height: 20px; margin: 10px; filter: blur(2px)", ""))]) equals(at(8, 20) > 150 && at(8, 20) < 250, true);
 		});
+		test("filter: blur() blurs elements with children and borders", () -> {
+			var style = "width: 20px; height: 20px; margin: 10px; background: none; filter: blur(2px)";
+			var body = '<div style="width: 20px; height: 20px; background: black"></div>';
+			for (at in [(x, y) -> cpu(style, body).bitmap.pixels.get((y * 50 + x) * 4),
+				soft(view(style, body))]) {
+				// Center is dark, 2px outside edge is partially blurred (neither 0 nor 255)
+				equals(at(20, 20) < 40, true);
+				equals(at(8, 20) > 150 && at(8, 20) < 250, true);
+			}
+		});
 		test("a point outside a clip-path misses, a mask changes nothing", () -> {
 			equals(hits("clip-path: circle(10px)", 20, 20), "a");
 			equals(hits("clip-path: circle(10px)", 2, 2), "body");

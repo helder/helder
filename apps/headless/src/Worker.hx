@@ -17,7 +17,7 @@ typedef Request = Tab.Source & {
 // its bytes after it
 class Worker {
 	// (bytes allocated between collections, made after an answer, not during one)
-	static inline var GARBAGE = 128 * 1024 * 1024;
+	static inline var GARBAGE = 24 * 1024 * 1024;
 
 	final io:Stdio;
 	final shared = new Shared();

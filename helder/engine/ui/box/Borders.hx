@@ -376,6 +376,13 @@ class Borders {
 		p.drawImage(off.snapshot(), 0, 0, iw, ih, Math.floor(x) - pad, Math.floor(y) - pad, iw, ih, PLAIN, false);
 	}
 
+	// Whether a blurred box can take the fast plain-colour SDF path (empty, no background images, shadows, or borders)
+	public static function fastBlur(b:Box, s:BoxStyle):Bool {
+		if (!s.filtered || !(s.rare.blur > 0) || b.first != null || s.background != null || s.shadows != null) return false;
+		for (v in s.model().border) if (v > 0) return false;
+		return true;
+	}
+
 	// A box's colour blurred (filter: blur() of a box with nothing else in it); false: it has borders
 	public static function blur(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float):Bool {
 		for (v in s.model().border) if (v > 0) return false;

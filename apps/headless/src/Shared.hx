@@ -8,8 +8,8 @@ import helder.engine.ui.draw.soft.SoftCanvas;
 @:access(helder.engine.ui.box.UiPainter)
 class Shared {
 	// (pixels decoded, and the frames a canvas keeps its copy of an image)
-	static inline var PIXELS = 32 * 1024 * 1024;
-	static inline var FRAMES = 4;
+	static inline var PIXELS = 8 * 1024 * 1024;
+	static inline var FRAMES = 2;
 
 	public final net = new Net();
 	public final fonts = new Fonts();

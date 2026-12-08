@@ -126,11 +126,18 @@ class ClipMask implements ClipMasks {
 
 	public function draw(bp:BoxPainter, p:Painter, st:Int, from:Int, to:Int) @:privateAccess {
 		var order = bp.order, r = order.rects[st], s = bp.f.box(order.layerFragment[st]).style, masks = masked(s) ? s.masks() : null, clip = shape(s, r);
+		var blur = s.filtered && s.rare.blur > 0 ? s.rare.blur : 0.0;
 		var b = [r[0], r[1], r[0] + r[2], r[1] + r[3]], ink = [0.0, 0.0, 0.0, 0.0], known = order.liftedBounds(st, ink);
-		if (masks == null) b = known ? meet(clip.bounds, ink) : clip.bounds.copy() else {
+		if (masks == null && clip == null) {
+			if (known) b = [Math.min(b[0], ink[0]), Math.min(b[1], ink[1]), Math.max(b[2], ink[2]), Math.max(b[3], ink[3])];
+		} else if (masks == null) b = known ? meet(clip.bounds, ink) : clip.bounds.copy() else {
 			if (known && masks.parts.clips.exists(c -> c[0].match(Keyword("no-clip"))))
 				b = [Math.min(b[0], ink[0]), Math.min(b[1], ink[1]), Math.max(b[2], ink[2]), Math.max(b[3], ink[3])];
 			if (clip != null) b = meet(b, clip.bounds);
+		}
+		if (blur > 0) {
+			var pad = Math.ceil(blur * 3);
+			b = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
 		}
 		var m = p.matrix;
 		var ui = Std.downcast(p, UiPainter), k = Borders.pixels(p) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
@@ -150,7 +157,7 @@ class ClipMask implements ClipMasks {
 		k = Math.min(k, Math.sqrt(MOST / ((b[2] - b[0]) * (b[3] - b[1]))));
 		if (!(k > 0)) return;
 		var x0 = Math.floor(b[0] * k), y0 = Math.floor(b[1] * k), w = Math.ceil(b[2] * k) - x0, h = Math.ceil(b[3] * k) - y0;
-		var root = bp.f.box(order.layerFragment[st]), drawn = ui == null ? null : signature(bp, st, from, to, [x0, y0, w, h, k]);
+		var root = bp.f.box(order.layerFragment[st]), drawn = ui == null ? null : signature(bp, st, from, to, [x0, y0, w, h, k, blur]);
 		var image = drawn == null ? null : ui.maskedAs(root, drawn);
 		if (image == null) {
 			var c = new Canvas(w, h);
@@ -159,6 +166,7 @@ class ClipMask implements ClipMasks {
 			bp.part(st, from, to).paint(c);
 			c.restoreToCount(0);
 			image = c.snapshot();
+			if (blur > 0) new helder.engine.canvas.Filter.Blur(blur * k).apply(image);
 			if (masks != null) {
 				var by = () -> coverage(bp, s, r, masks, x0, y0, w, h, k), refs:Array<Null<{}>> = [s];
 				urls(bp, masks.parts.images, refs);

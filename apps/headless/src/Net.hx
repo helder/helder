@@ -14,7 +14,7 @@ private typedef Entry = {bytes:Null<Bytes>, charset:Null<String>, at:Float, stam
 // What pages load, kept between renders: the same Bytes while a resource is
 // the same, so that what is decoded from it (images, fonts) is kept by it.
 class Net {
-	static inline var MAX = 64 * 1024 * 1024;
+	static inline var MAX = 16 * 1024 * 1024;
 	static inline var AGE = 300;
 	static inline var TIMEOUT = 15.0;
 

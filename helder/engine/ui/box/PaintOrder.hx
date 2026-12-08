@@ -599,7 +599,8 @@ class PaintOrder {
 		if (!atomic) {
 			if (movers && (s.position == "fixed" || s.position == "sticky") && !moving(b)) push(MOVER, 1, null, null, id);
 			var m = s.transformed ? Transforms.matrix(s, x, y, f.width(id), f.height(id)) : null;
-			var shaped = s.shaped && BoxPainter.clipMask != null;
+			var filtered = s.filtered && s.rare.blur > 0 && !Borders.fastBlur(b, s);
+			var shaped = (s.shaped || filtered) && BoxPainter.clipMask != null;
 			if (m != null || s.opacity < 1 || shaped || s.blends || s.isolated || b.flags & Box.COMPOSITED != 0)
 				push(LAYER, s.opacity, m, shaped ? [x, y, f.width(id), f.height(id)] : null, id);
 		}

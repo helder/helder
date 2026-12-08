@@ -364,8 +364,10 @@ class BoxPainter {
 				var c = shapeOf(s);
 				if (c != null && (c.bounds[2] <= c.bounds[0] || c.bounds[3] <= c.bounds[1])) roots[s] = -s;
 				else {
-					var isMasked = clipMask.masked(f.box(order.layerFragment[s]).style);
-					if (!(isMasked && gpuMask) && !hosted[s] && (isMasked || c != null && ui != null && !clipped(ui, s, c))) roots[s] = s;
+					var layerBox = f.box(order.layerFragment[s]), layerStyle = layerBox.style;
+					var isBlurred = layerStyle.filtered && layerStyle.rare.blur > 0 && !Borders.fastBlur(layerBox, layerStyle);
+					var isMasked = clipMask.masked(layerStyle);
+					if (!hosted[s] && (isBlurred || !(isMasked && gpuMask) && (isMasked || c != null && ui != null && !clipped(ui, s, c)))) roots[s] = s;
 				}
 			}
 			if (roots[s] != 0) any = true;
@@ -606,8 +608,8 @@ class BoxPainter {
 		// (an empty cell's, under empty-cells: hide in the separated borders model: nothing, §17.6.1.1)
 		if (b.flags & (Box.EMPTY | Box.COLLAPSED) == Box.EMPTY && s.rare.emptyCells == "hide") return;
 		var part = s.part;
-		// (a colour blurred, what pages make glows of; filters of anything else are not drawn yet)
-		if (s.filtered && s.rare.blur > 0 && b.first == null && s.background == null && s.shadows == null && Borders.blur(p, s, x, y, w, h)) return;
+		// (a plain colour blurred takes the fast SDF path; elements with children/borders/backgrounds blur offscreen via ClipMask)
+		if (Borders.fastBlur(b, s) && Borders.blur(p, s, x, y, w, h)) return;
 		Borders.shadows(p, s, x, y, w, h, false);
 		var track = part == BoxStyle.ROW || part == BoxStyle.ROW_GROUP || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP;
 		var cells = track ? gridCells(id, b, x, y, w, h, Borders.grid(p)) : null;
