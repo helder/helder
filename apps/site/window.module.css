@@ -73,6 +73,10 @@
   left: 44em;
 }
 
+.bar label:nth-of-type(4) {
+  left: 61.4em;
+}
+
 .pages {
   position: relative;
   aspect-ratio: 1280 / 713;
@@ -93,16 +97,19 @@
 .window input:nth-of-type(1):checked ~ .bar img:nth-of-type(1),
 .window input:nth-of-type(2):checked ~ .bar img:nth-of-type(2),
 .window input:nth-of-type(3):checked ~ .bar img:nth-of-type(3),
+.window input:nth-of-type(4):checked ~ .bar img:nth-of-type(4),
 .window input:nth-of-type(1):checked ~ .pages img:nth-of-type(1),
 .window input:nth-of-type(2):checked ~ .pages img:nth-of-type(2),
-.window input:nth-of-type(3):checked ~ .pages img:nth-of-type(3) {
+.window input:nth-of-type(3):checked ~ .pages img:nth-of-type(3),
+.window input:nth-of-type(4):checked ~ .pages img:nth-of-type(4) {
   opacity: 1;
 }
 
 /* (over the page before it, which goes once it is covered) */
 .window input:nth-of-type(1):checked ~ .pages img:nth-of-type(1),
 .window input:nth-of-type(2):checked ~ .pages img:nth-of-type(2),
-.window input:nth-of-type(3):checked ~ .pages img:nth-of-type(3) {
+.window input:nth-of-type(3):checked ~ .pages img:nth-of-type(3),
+.window input:nth-of-type(4):checked ~ .pages img:nth-of-type(4) {
   z-index: 1;
   transition: opacity 0.6s;
 }
