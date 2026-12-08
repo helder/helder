@@ -24,7 +24,7 @@ class CanvasGpu {
 		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc"))
 		helder.engine.dom.canvas.Canvas.pageBackend = (w, h) -> {
 			var d = UiPainter.lastDevice;
-			if (d == null || @:privateAccess d.disposed) return null;
+			if (d == null || @:privateAccess d.disposed || w > d.maxTextureSize || h > d.maxTextureSize) return null;
 			PageGpuCanvas.activeDevice = d;
 			return new PageGpuCanvas(w, h, d);
 		};
@@ -67,7 +67,7 @@ class CanvasGpu {
 		if (gpu == null) {
 			// Lazily upgrade a CPU PixelCanvas (created before first GPU paint) to PageGpuCanvas
 			var cpu = Std.downcast(pc.core, helder.engine.canvas.Canvas);
-			if (cpu == null || cpu.saveCount != 0) return false;
+			if (cpu == null || cpu.saveCount != 0 || pc.width > r.device.maxTextureSize || pc.height > r.device.maxTextureSize) return false;
 			gpu = new PageGpuCanvas(pc.width, pc.height, r.device);
 			var m = cpu.matrix;
 			gpu.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);

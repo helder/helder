@@ -3,7 +3,7 @@ import path from 'node:path'
 
 // The conformance report helder.io publishes (.github/workflows/conformance.yml):
 //
-//   node tests/conformance.mjs part <web|dom-*|reftests-*|test262> <out.json>   a run's counts
+//   node tests/conformance.mjs part <web|dom-*|reftests-*|test262|webgl> <out.json>   a run's counts
 //   node tests/conformance.mjs join <dir of parts> <conformance>                latest.json, history.json
 
 const [command, a, b] = process.argv.slice(2)
@@ -11,7 +11,15 @@ const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 const write = (file, value) =>
   fs.writeFileSync(file, JSON.stringify(value, null, 1) + '\n')
 
-const PARTS = ['web', 'dom-1', 'dom-2', 'reftests-1', 'reftests-2', 'test262']
+const PARTS = [
+  'web',
+  'dom-1',
+  'dom-2',
+  'reftests-1',
+  'reftests-2',
+  'test262',
+  'webgl'
+]
 
 function rows(file) {
   return fs
@@ -72,6 +80,9 @@ function test262() {
   }
 }
 
+// (tests/webgl/run.mjs writes it as it is kept)
+const webgl = () => read('bin/webgl-report/summary.json')
+
 // WPT's test files by area (a folder, css's and html's one deeper), run here
 // or not: without those for people to judge and its copy of test262
 async function areas(revision) {
@@ -116,7 +127,14 @@ const sum = (suites, key) => suites.reduce((n, s) => n + (s[key] ?? 0), 0)
 
 if (command === 'part') {
   const isReftest = a === 'reftests' || a.startsWith('reftests-')
-  const part = a === 'test262' ? test262() : isReftest ? reftests() : wpt()
+  const part =
+    a === 'test262'
+      ? test262()
+      : a === 'webgl'
+        ? webgl()
+        : isReftest
+          ? reftests()
+          : wpt()
   const ok = isReftest ? sum(part.suites, 'files') : sum(part.suites, 'total')
   if (!ok) throw new Error(`no results for ${a}`)
   write(b, part)
@@ -153,7 +171,8 @@ if (command === 'part') {
     date: new Date().toISOString(),
     commit: process.env.GITHUB_SHA ?? '',
     wpt: {revision, suites, areas: all},
-    test262: js
+    test262: js,
+    webgl: parts.webgl
   }
   const history = path.join(b, 'history.json')
   const total = ({suites}) => {
@@ -163,6 +182,12 @@ if (command === 'part') {
   write(path.join(b, 'latest.json'), run)
   write(history, [
     ...(fs.existsSync(history) ? read(history) : []),
-    {date: run.date, commit: run.commit, wpt: total(run.wpt), test262: total(js)}
+    {
+      date: run.date,
+      commit: run.commit,
+      wpt: total(run.wpt),
+      test262: total(js),
+      webgl: total(run.webgl)
+    }
   ])
 } else throw new Error('usage: node tests/conformance.mjs part|join ...')

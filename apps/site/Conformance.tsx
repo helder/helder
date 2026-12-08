@@ -29,6 +29,8 @@ export interface Report {
   commit: string
   wpt: Results
   test262: Results
+  // (not in the reports before December 2026)
+  webgl?: Results
 }
 
 function sum(suites: Array<Suite>, count: (suite: Suite) => number): number {
@@ -129,8 +131,38 @@ function Areas(props: {areas: Array<Area>; suites: Array<Suite>}) {
   )
 }
 
+function WebGl(props: {results: Results}) {
+  const {revision, suites} = props.results
+  return (
+    <section>
+      <h2 id="webgl">WebGL</h2>
+      <div class={styles.totals}>
+        {['webgl1', 'webgl2'].map(version => {
+          const own = suites.filter(s => s.name.startsWith(version + '/'))
+          return (
+            <Total
+              pass={sum(own, s => s.filesPass ?? 0)}
+              total={sum(own, s => s.files ?? 0)}
+              of={`of the WebGL ${version.slice(5)} pages pass`}
+            />
+          )
+        })}
+      </div>
+      <p>
+        Khronos' conformance suite at revision{' '}
+        <a href={'https://github.com/KhronosGroup/WebGL/tree/' + revision}>
+          {revision.slice(0, 9)}
+        </a>
+        , drawn by Mesa on the CPU. A page passes when all of its checks pass.
+        The dEQP tests aren't part of this run.
+      </p>
+      <Suites suites={suites} files={true} of="Checks" />
+    </section>
+  )
+}
+
 export function Conformance(props: {report: Report; repo: string}) {
-  const {date, commit, wpt, test262} = props.report
+  const {date, commit, wpt, test262, webgl} = props.report
   const areas = wpt.areas ?? []
   const run = sum(wpt.suites, s => s.files ?? 0)
   const scripts = wpt.suites.filter(s => !s.reftest)
@@ -142,7 +174,8 @@ export function Conformance(props: {report: Report; repo: string}) {
       repo={props.repo}
       sections={[
         {id: 'wpt', title: 'Web Platform Tests'},
-        {id: 'test262', title: 'test262'}
+        {id: 'test262', title: 'test262'},
+        ...(webgl ? [{id: 'webgl', title: 'WebGL'}] : [])
       ]}
     >
       <>
@@ -208,6 +241,7 @@ export function Conformance(props: {report: Report; repo: string}) {
           </p>
           <Suites suites={test262.suites} files={false} of="Tests" />
         </section>
+        {webgl && <WebGl results={webgl} />}
       </>
     </Page>
   )

@@ -17,6 +17,17 @@ class GlFormat {
 	// the format asked for has no alpha: it stays 1
 	public final noAlpha:Bool;
 
+	public var signed(get, never):Bool;
+
+	inline function get_signed()
+		return type == I8 || type == I16 || type == I32;
+
+	// 0 floats, 1 ints, 2 uints
+	public var kind(get, never):Int;
+
+	inline function get_kind()
+		return !integer ? 0 : signed ? 1 : 2;
+
 	static final made = new Map<Int, GlFormat>();
 
 	function new(id:Int, channels:Int, type:Int, bytes:Int, integer = false, noAlpha = false, depth = false, stencil = false) {
@@ -104,6 +115,41 @@ class GlFormat {
 		}
 	}
 
+	public static function sized(internal:Int):Bool
+		return internal > 0x2000 && internal != 0x84F9 && internal != 0x8C40 && internal != 0x8C42 && internal != 0x8D48;
+
+	// the formats and types WebGL 2 uploads into a sized format
+	static function uploads(internal:Int, format:Int, type:Int):Bool {
+		var f = of(internal), byte = type == U8, float = type == F32 || type == F16;
+		var own = switch internal {
+			case 0x1906 | 0x1909 | 0x190A: return format == internal && (byte || float);
+			case 0x1907: return format == internal && (byte || type == 0x8363 || float);
+			case 0x1908: return format == internal && (byte || type == 0x8033 || type == 0x8034 || float);
+			case 0x8C40 | 0x8C41: 0x1907;
+			case 0x8C42 | 0x8C43: 0x1908;
+			case 0x1902 | 0x81A5 | 0x81A6 | 0x8CAC: 0x1902;
+			case 0x84F9 | 0x88F0 | 0x8CAD: 0x84F9;
+			case 0x8D62: 0x1907;
+			case _: switch f.channels {
+				case 1: f.integer ? 0x8D94 : 0x1903;
+				case 2: f.integer ? 0x8228 : 0x8227;
+				case _: f.noAlpha ? (f.integer ? 0x8D98 : 0x1907) : f.integer ? 0x8D99 : 0x1908;
+			}
+		}
+		if (format != own) return false;
+		return switch internal {
+			case 0x8056: byte || type == 0x8033;
+			case 0x8057: byte || type == 0x8034 || type == 0x8368;
+			case 0x8D62: byte || type == 0x8363;
+			case 0x8C3A | 0x8C3D: type == f.type || float;
+			case 0x81A5: type == U16 || type == U32;
+			case 0x1902 | 0x81A6: type == U32 || internal == 0x1902 && type == U16;
+			case 0x84F9 | 0x88F0: type == 0x84FA;
+			case 0x8CAD: type == 0x8DAD;
+			case _: type == f.type || f.type == F16 && type == F32;
+		}
+	}
+
 	// what is wrong with an internal format, format and type (0: nothing); has: an extension turned on
 	public static function refused(two:Bool, internal:Int, format:Int, type:Int, has:String->Bool):Int {
 		var bad = 0x0500, depthTypes = type == U16 || type == U32;
@@ -122,16 +168,27 @@ class GlFormat {
 				case _: return bad;
 			}
 			if (internal != format) return of(internal) == null ? bad : 0x0502;
-		} else if (of(internal) == null) return 0x0501;
+		} else {
+			if (of(internal) == null || internal == 0x8D48) return 0x0501;
+			switch format {
+				case 0x1902 | 0x1903 | 0x1906 | 0x1907 | 0x1908 | 0x1909 | 0x190A | 0x84F9 | 0x8227 | 0x8228 | 0x8D94 | 0x8D98 | 0x8D99:
+				case _: return bad;
+			}
+			switch type {
+				case U8 | I8 | U16 | I16 | U32 | I32 | F32 | F16 | 0x8363 | 0x8033 | 0x8034 | 0x84FA | 0x8368 | 0x8C3B | 0x8C3E | 0x8DAD:
+				case _: return bad;
+			}
+			return uploads(internal, format, type) ? 0 : 0x0502;
+		}
 		var ok = switch type {
 			case 0x8363: format == 0x1907;
 			case 0x8033 | 0x8034: format == 0x1908;
 			case 0x84FA: format == 0x84F9;
 			case _: switch format {
-				case 0x1902: depthTypes || two && type == F32;
-				case 0x84F9: two && type == 0x8DAD;
+				case 0x1902: depthTypes;
+				case 0x84F9: false;
 				case 0x8C40 | 0x8C42: type == U8;
-				case _: two || !depthTypes;
+				case _: !depthTypes;
 			}
 		}
 		return ok ? 0 : 0x0502;

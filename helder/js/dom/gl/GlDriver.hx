@@ -27,6 +27,8 @@ class GlSampler {
 	public var maxLod = 1000.0;
 	// (a texture's TEXTURE_MAX_LEVEL)
 	public var maxLevel = 1000;
+	// (kept, not used)
+	public var baseLevel = 0;
 	public var anisotropy = 1.0;
 	public var compare = false;
 	public var compareFunc = 0x0203;
@@ -61,6 +63,7 @@ class GlSampler {
 			case 0x8072: wrapR = i;
 			case 0x813A: minLod = v;
 			case 0x813B: maxLod = v;
+			case 0x813C: baseLevel = i;
 			case 0x813D: maxLevel = i;
 			case 0x84FE: anisotropy = v;
 			case 0x884C: compare = i == 0x884E;
@@ -80,6 +83,7 @@ class GlSampler {
 			case 0x8072: wrapR;
 			case 0x813A: minLod;
 			case 0x813B: maxLod;
+			case 0x813C: baseLevel;
 			case 0x813D: maxLevel;
 			case 0x84FE: anisotropy;
 			case 0x884C: compare ? 0x884E : 0;

@@ -1044,7 +1044,9 @@ function tests() {
 				quad('void main() { color = vec4(1); }');
 				gl.endQuery(gl.ANY_SAMPLES_PASSED);
 				gl.finish();
-				out.push(gl.getQueryParameter(q, gl.QUERY_RESULT), gl.clientWaitSync(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), 0, 0) == gl.ALREADY_SIGNALED);
+				const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), done = () => [gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE), gl.clientWaitSync(s, 0, 0) == gl.ALREADY_SIGNALED];
+				out.push(done());
+				setImmediate(() => globalThis.later = [...done(), gl.getQueryParameter(q, gl.QUERY_RESULT)].join());
 				const f = gl.createFramebuffer(), d = gl.createRenderbuffer();
 				gl.bindFramebuffer(gl.FRAMEBUFFER, f);
 				target(gl.RGBA8);
@@ -1060,7 +1062,46 @@ function tests() {
 				gl.stencilFunc(gl.EQUAL, 1, 255);
 				quad('void main() { color = vec4(1, 0, 0, 1); }');
 				out.push(px(1), px(2));
-			"), "3,4,0,0 1 true 255,0,0,255 0,0,0,0 error 0");
+			"), "3,4,0,0 false,false 255,0,0,255 0,0,0,0 error 0");
+			helder.js.Promises.runEventLoop();
+			equals(Seed.text(Eval.run("later")), "true,true,1");
+		});
+
+		test("a part of an image turned over, layer by layer", () -> {
+			boot();
+			equals(gl2("
+				const image = new ImageData(new Uint8ClampedArray([1, 2, 3, 4].flatMap(v => [v, 0, 0, 255])), 1, 4), r = [];
+				gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+				gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());
+				gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+				gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+				for (const z of [0, 1]) {
+					gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY), 0, z);
+					r.push(px(0, 0).split(',')[0], px(0, 1).split(',')[0]);
+				}
+				gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 1);
+				gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
+				out.push(r, px(0, 0).split(',')[0]);
+			"), "4,3,2,1 3 error 0");
+		});
+
+		test("textures past the limits, a context of a page that is gone", () -> {
+			boot();
+			equals(gl2("
+				const store = (target, ...a) => {
+					gl.bindTexture(target, gl.createTexture());
+					gl[a.length > 3 ? 'texStorage3D' : 'texStorage2D'](target, a[0], gl.RGBA8, ...a.slice(1));
+					out.push(gl.getError() - gl.INVALID_ENUM);
+				};
+				store(gl.TEXTURE_2D, 4, 4, 4);
+				store(gl.TEXTURE_2D, 1, 1 << 20, 1);
+				store(gl.TEXTURE_3D, 1, 2049, 1, 1);
+				globalThis.gone = gl;
+			"), "2 1 1 error 0");
+			WebGl.release();
+			equals(Seed.text(Eval.run("gone.clear(gone.COLOR_BUFFER_BIT); gone.texImage2D(gone.TEXTURE_2D, 0, gone.RGBA, 1, 1, 0, gone.RGBA, gone.UNSIGNED_BYTE, null); gone.isContextLost()")), "true");
 		});
 	});
 	#end

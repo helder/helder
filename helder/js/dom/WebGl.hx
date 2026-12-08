@@ -129,10 +129,10 @@ class WebGl {
 	static inline var INVALID_OPERATION = 0x0502;
 
 	static final FEATURES1 = ["OES_element_index_uint", "OES_standard_derivatives", "OES_vertex_array_object", "ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth",
-		"EXT_shader_texture_lod", "OES_texture_float", "OES_texture_half_float", "EXT_color_buffer_half_float", "WEBGL_color_buffer_float", "WEBGL_depth_texture",
+		"EXT_shader_texture_lod", "OES_texture_float", "OES_texture_half_float", "OES_texture_half_float_linear", "EXT_color_buffer_half_float", "WEBGL_color_buffer_float", "WEBGL_depth_texture",
 		"WEBGL_draw_buffers"];
 	static final FEATURES2 = ["EXT_color_buffer_float", "EXT_color_buffer_half_float"];
-	static final FEATURES = ["EXT_float_blend", "EXT_texture_filter_anisotropic", "OES_texture_float_linear", "OES_texture_half_float_linear", "WEBGL_debug_renderer_info",
+	static final FEATURES = ["EXT_float_blend", "EXT_texture_filter_anisotropic", "OES_texture_float_linear", "WEBGL_debug_renderer_info",
 		"WEBGL_lose_context", "WEBGL_multi_draw"];
 
 	public static function setup() {
@@ -234,6 +234,9 @@ class WebGl {
 
 	static function reserved(s:String):Bool
 		return StringTools.startsWith(s, "gl_") || StringTools.startsWith(s, "webgl_") || StringTools.startsWith(s, "_webgl_");
+
+	static inline function framebufferTarget(c:WebGlContext, t:Int):Bool
+		return t == 0x8D40 || c.version == 2 && (t == 0x8CA8 || t == 0x8CA9);
 
 	static inline function wrapped(o:Null<GlObject>):Dynamic
 		return o == null ? null : o.object;
@@ -571,7 +574,7 @@ class WebGl {
 			for (k => v in c.buffers) if (v == b) c.buffers.set(k, null);
 			if (c.array.elements == b) c.array.elements = null;
 			for (p in c.array.pointers) if (p.buffer == b) p.buffer = null;
-			for (i in 0...c.uniformBuffers.length) if (c.uniformBuffers[i]?.buffer == b) c.uniformBuffers[i] = null;
+			for (to in [c.uniformBuffers, c.feedbackBuffers]) for (i in 0...to.length) if (to[i]?.buffer == b) to[i] = null;
 			b.dispose();
 		});
 		def("getBufferParameter", 2, (c, a) -> {
@@ -660,7 +663,6 @@ class WebGl {
 			var r:Dynamic = switch name {
 				case 0x912F: (t.immutable : Dynamic);
 				case 0x82DF: int(t.immutable ? t.levels : 0);
-				case 0x813C: int(0);
 				case _: t.sampler.get(name);
 			}
 			return r;
@@ -677,8 +679,6 @@ class WebGl {
 		run("compressedTexSubImage2D", 8, (c, a) -> a[7] == null ? error("TypeError", "The data is not an ArrayBufferView") : c.fail(INVALID_ENUM));
 
 		// framebuffers
-		inline function framebufferTarget(c:WebGlContext, t:Int):Bool
-			return t == 0x8D40 || c.version == 2 && (t == 0x8CA8 || t == 0x8CA9);
 		def("createFramebuffer", 0, (c, _) -> new GlFramebuffer(c).object);
 		run("bindFramebuffer", 2, (c, a) -> {
 			var t = ulong(a[0]), f = owned(c, a[1], GlFramebuffer, "WebGLFramebuffer");
@@ -719,33 +719,49 @@ class WebGl {
 			if (c.readFrom == f) c.readFrom = null;
 		});
 		def("getFramebufferAttachmentParameter", 3, function(c, a):Dynamic {
-			if (!framebufferTarget(c, ulong(a[0])) || c.version == 1 && !c.isPoint(ulong(a[1]))) {
-				c.fail(INVALID_ENUM);
+			var f = c.framebufferAt(ulong(a[0])), at = ulong(a[1]), name = ulong(a[2]), two = c.version == 2;
+			function no(e:Int):Dynamic {
+				c.fail(e);
 				return null;
 			}
-			var f = c.framebufferAt(ulong(a[0])), at = ulong(a[1]);
-			if (f == null) {
-				if (c.version == 2 && ulong(a[2]) == 0x8CD0) return int(0x8218);
-				if (c.version == 2 && ulong(a[2]) == 0x8210) return int(0x2601);
-				c.fail(INVALID_OPERATION);
-				return null;
-			}
-			var i = at == 0x821A && c.version == 1 ? f.both : at == 0x8D00 || at == 0x821A ? f.depth : at == 0x8D20 ? f.stencil : f.colors[(at - 0x8CE0) & 7];
-			var name = ulong(a[2]);
-			if (c.version == 1) {
-				var known = switch name {
-					case 0x8CD0: true;
-					case 0x8CD1: i != null;
-					case 0x8CD2 | 0x8CD3: i != null && Std.isOfType(i.image, GlTexture);
-					case 0x8210: i != null && c.has("EXT_sRGB");
-					case 0x8211: i != null && (c.has("EXT_color_buffer_half_float") || c.has("WEBGL_color_buffer_float"));
-					case _: false;
-				}
-				if (!known) {
-					c.fail(INVALID_ENUM);
-					return null;
+			if (!framebufferTarget(c, ulong(a[0]))) return no(INVALID_ENUM);
+			if (f == null && two) {
+				if (at != 0x0405 && at != 0x1801 && at != 0x1802) return no(INVALID_ENUM);
+				var there = at == 0x0405 || (at == 0x1801 ? c.hasDepth : c.hasStencil);
+				return switch name {
+					case 0x8CD0: int(there ? 0x8218 : 0);
+					case 0x8210: int(0x2601);
+					case 0x8211: int(at == 0x1801 ? 0x1406 : at == 0x1802 ? 0x1405 : 0x8C17);
+					case 0x8212 | 0x8213 | 0x8214: int(at == 0x0405 ? 8 : 0);
+					case 0x8215: int(at == 0x0405 && c.alpha ? 8 : 0);
+					case 0x8216: int(at == 0x1801 && there ? 24 : 0);
+					case 0x8217: int(at == 0x1802 && there ? 8 : 0);
+					case _: no(INVALID_ENUM);
 				}
 			}
+			if (!c.isPoint(at)) return no(INVALID_ENUM);
+			if (f == null) return no(INVALID_OPERATION);
+			var i = at == 0x821A && !two ? f.both : at == 0x8D00 || at == 0x821A ? f.depth : at == 0x8D20 ? f.stencil : f.colors[(at - 0x8CE0) & 7];
+			if (two && at == 0x821A && f.depth?.image != f.stencil?.image) return no(INVALID_OPERATION);
+			var texture = i != null && Std.isOfType(i.image, GlTexture);
+			var known = switch name {
+				case 0x8CD0: true;
+				case 0x8CD1: i != null || two;
+				case 0x8CD2 | 0x8CD3: texture || two && i == null;
+				case 0x8CD4: two && (texture || i == null);
+				case 0x8210: two || i != null && c.has("EXT_sRGB");
+				case 0x8211: two || i != null && (c.has("EXT_color_buffer_half_float") || c.has("WEBGL_color_buffer_float"));
+				case _: two && name >= 0x8212 && name <= 0x8217;
+			}
+			if (!known) return no(INVALID_ENUM);
+			if (i == null && name != 0x8CD0 && name != 0x8CD1) return no(INVALID_OPERATION);
+			var format = i?.image.format;
+			function bits(k:Int):Int
+				return format == null || format.depth || k >= format.channels || k == 3 && format.noAlpha ? 0 : switch format.type {
+					case 0x8368: k == 3 ? 2 : 10;
+					case 0x8C3B: k == 2 ? 10 : 11;
+					case t: GlFormat.typeBytes(t) * 8;
+				}
 			var r:Dynamic = switch ulong(a[2]) {
 				case 0x8CD0: (int(i == null ? 0 : Std.isOfType(i.image, GlTexture) ? 0x1702 : 0x8D41) : Dynamic);
 				case 0x8CD1: i == null ? null : i.image.object;
@@ -754,10 +770,11 @@ class WebGl {
 				case 0x8CD4: int(i == null ? 0 : i.layer);
 				case 0x8210: int(i != null && i.image.format != null && i.image.format.id == 0x8C43 ? 0x8C40 : 0x2601);
 				case 0x8211 if (at == 0x821A): c.fail(INVALID_OPERATION); null;
-				case 0x8211: int(i != null && i.image.format != null && (i.image.format.type == 0x1406 || i.image.format.type == 0x140B) ? 0x1406 : 0x8C17);
-				case 0x8212 | 0x8213 | 0x8214 | 0x8215: int(8);
-				case 0x8216: int(i == null ? 0 : 24);
-				case 0x8217: int(i == null ? 0 : 8);
+				case 0x8211: int(format == null ? 0x8C17 : at == 0x8D20 ? 0x1405 : format.integer ? (format.signed ? 0x1404 : 0x1405) : format.depth ? (i.image.internal == 0x8CAC || i.image.internal == 0x8CAD ? 0x1406 : 0x8C17)
+						: format.type == 0x1406 || format.type == 0x140B || format.type == 0x8C3B ? 0x1406 : format.type == 0x1400 ? 0x8F9C : 0x8C17);
+				case 0x8212 | 0x8213 | 0x8214 | 0x8215: int(bits(name - 0x8212));
+				case 0x8216: int(format == null || !format.depth || i.image.internal == 0x8D48 ? 0 : i.image.internal == 0x81A5 ? 16 : i.image.internal == 0x8CAC || i.image.internal == 0x8CAD ? 32 : 24);
+				case 0x8217: int(format != null && format.stencil ? 8 : 0);
 				case _: c.fail(INVALID_ENUM); null;
 			}
 			return r;
@@ -875,13 +892,17 @@ class WebGl {
 			if (p == null) return null;
 			return array([for (n in sequence(a[1])) {
 				var name = str(n), at = 4294967295.0;
-				for (i in 0...p.link.uniforms.length) if (p.link.uniforms[i].name == name || p.link.uniforms[i].name + "[0]" == name) at = i;
+				for (i in 0...p.link.uniforms.length) if (p.link.uniforms[i].name == name || p.link.uniforms[i].isArray && p.link.uniforms[i].name + "[0]" == name) at = i;
 				at;
 			}]);
 		});
 		def("getActiveUniforms", 3, (c, a) -> {
 			var p = linked(c, a[0]), name = ulong(a[2]);
 			if (p == null) return null;
+			if (name < 0x8A37 || name > 0x8A3E || name == 0x8A39) {
+				c.fail(INVALID_ENUM);
+				return null;
+			}
 			var out:Array<Dynamic> = [];
 			for (v in sequence(a[1])) {
 				var u = p.link.uniforms[ulong(v)];
@@ -910,32 +931,42 @@ class WebGl {
 		run("bindBufferBase", 3, (c, a) -> range(c, a, 0, -1));
 		run("bindBufferRange", 5, (c, a) -> {
 			var at = long(a[3]), size = long(a[4]);
-			if (at < 0 || size <= 0 || at % 256 != 0) return c.fail(INVALID_VALUE);
+			if (at < 0 || size <= 0 && a[2] != null || at % (ulong(a[0]) == 0x8A11 ? 256 : 4) != 0) return c.fail(INVALID_VALUE);
 			range(c, a, at, size);
 		});
-		def("getIndexedParameter", 2, (c, a) -> {
-			var b = c.uniformBuffers[ulong(a[1])];
-			var r:Dynamic = switch ulong(a[0]) {
-				case 0x8A28: (wrapped(b?.buffer) : Dynamic);
-				case 0x8A29: int(b?.offset ?? 0);
-				case 0x8A2A: int(b == null || b.size < 0 ? 0 : b.size);
-				case _: null;
+		def("getIndexedParameter", 2, function(c, a):Dynamic {
+			var name = ulong(a[0]), i = ulong(a[1]), uniform = name >= 0x8A28 && name <= 0x8A2A;
+			if (!uniform && name != 0x8C8F && name != 0x8C84 && name != 0x8C85) {
+				c.fail(INVALID_ENUM);
+				return null;
 			}
-			return r;
+			var from = uniform ? c.uniformBuffers : c.feedbackBuffers;
+			if (i < 0 || i >= from.length) {
+				c.fail(INVALID_VALUE);
+				return null;
+			}
+			var b = from[i];
+			return switch name {
+				case 0x8A28 | 0x8C8F: wrapped(b?.buffer);
+				case 0x8A29 | 0x8C84: int(b?.offset ?? 0);
+				case _: int(b == null || b.size < 0 ? 0 : b.size);
+			}
 		});
 		run("copyBufferSubData", 5, (c, a) -> {
 			var from = c.bufferAt(ulong(a[0])), to = c.bufferAt(ulong(a[1])), x = long(a[2]), y = long(a[3]), n = long(a[4]);
 			if (from == null || to == null) return c.fail(INVALID_OPERATION);
-			if (x < 0 || y < 0 || n < 0 || x + n > from.size || y + n > to.size) return c.fail(INVALID_VALUE);
+			if (x < 0 || y < 0 || n < 0 || x > from.size - n || y > to.size - n || from == to && Math.abs(x - y) < n) return c.fail(INVALID_VALUE);
+			if ((from.target == 0x8893) != (to.target == 0x8893) && from.target != 0 && to.target != 0) return c.fail(INVALID_OPERATION);
 			to.bytes.blit(y, from.bytes, x, n);
 			to.changed(y, y + n);
 		});
 		run("getBufferSubData", 3, (c, a) -> {
+			if (!@:privateAccess WebGlContext.isView(a[2])) error("TypeError", "The destination is not an ArrayBufferView");
 			var b = c.bufferAt(ulong(a[0])), at = long(a[1]);
-			if (b == null) return c.fail(INVALID_OPERATION);
+			if (b == null) return;
 			var to = @:privateAccess c.part(a[2], a, 3);
 			if (to == null) return;
-			if (at < 0 || at + to.length > b.size) return c.fail(INVALID_VALUE);
+			if (at < 0 || at > b.size - to.length) return c.fail(INVALID_VALUE);
 			to.bytes.blit(to.offset, b.bytes, at, to.length);
 		});
 
@@ -947,12 +978,19 @@ class WebGl {
 		run("copyTexSubImage3D", 9, (c, a) -> c.copyTexSubImage(ulong(a[0]), long(a[1]), long(a[2]), long(a[3]), long(a[4]), long(a[5]), long(a[6]), long(a[7]), long(a[8]), true));
 		run("compressedTexImage3D", 8, (c, _) -> c.fail(INVALID_ENUM));
 		run("compressedTexSubImage3D", 10, (c, _) -> c.fail(INVALID_ENUM));
-		inline function sampler(c:WebGlContext, v:Dynamic)
-			return owned(c, v, GlSamplerObject, "WebGLSampler");
+		function sampler(c:WebGlContext, v:Dynamic, nullable = true):Null<GlSamplerObject> {
+			var s = owned(c, v, GlSamplerObject, "WebGLSampler", nullable);
+			if (nullable || s == null || !s.deleted) return s;
+			c.fail(INVALID_OPERATION);
+			return null;
+		}
 		def("createSampler", 0, (c, _) -> new GlSamplerObject(c).object);
 		run("bindSampler", 2, (c, a) -> {
-			var u = ulong(a[0]);
-			if (u < 0 || u >= 32) c.fail(INVALID_VALUE) else c.samplers[u] = sampler(c, a[1]);
+			var u = ulong(a[0]), s = sampler(c, a[1]);
+			if (foreign(c, a[1], s)) return;
+			if (u < 0 || u >= 32) c.fail(INVALID_VALUE);
+			else if (s != null && s.deleted) c.fail(INVALID_OPERATION);
+			else c.samplers[u] = s;
 		});
 		run("deleteSampler", 1, (c, a) -> {
 			var s = sampler(c, a[0]);
@@ -961,31 +999,55 @@ class WebGl {
 			for (i in 0...32) if (c.samplers[i] == s) c.samplers[i] = null;
 		});
 		for (n in ["samplerParameteri", "samplerParameterf"]) run(n, 3, (c, a) -> {
-			var s = sampler(c, a[0]);
+			var s = sampler(c, a[0], false);
 			if (s != null && filter(c, ulong(a[1]), num(a[2]), false)) s.sampler.set(ulong(a[1]), num(a[2]));
 		});
-		def("getSamplerParameter", 2, (c, a) -> sampler(c, a[0])?.sampler.get(ulong(a[1])));
+		def("getSamplerParameter", 2, function(c, a):Dynamic {
+			var s = sampler(c, a[0], false), name = ulong(a[1]), v = name == 0x813C || name == 0x813D ? null : s?.sampler.get(name);
+			if (s != null && v == null) c.fail(INVALID_ENUM);
+			return v;
+		});
 		def("isSampler", 1, (c, a) -> is(c, a[0], cast GlSamplerObject, "WebGLSampler"));
 
 		// framebuffers
-		run("framebufferTextureLayer", 5, (c, a) -> c.attach(ulong(a[0]), ulong(a[1]), owned(c, a[2], GlTexture, "WebGLTexture"), long(a[3]), long(a[4])));
-		run("renderbufferStorageMultisample", 5, (c, a) -> c.renderbufferStorage(long(a[1]), ulong(a[2]), long(a[3]), long(a[4])));
+		run("framebufferTextureLayer", 5, (c, a) -> {
+			var t = owned(c, a[2], GlTexture, "WebGLTexture"), level = long(a[3]), layer = long(a[4]);
+			if (!framebufferTarget(c, ulong(a[0]))) return c.fail(INVALID_ENUM);
+			if (foreign(c, a[2], t)) return;
+			if (t != null && t.kind != Layers && t.kind != Volume) return c.fail(INVALID_OPERATION);
+			if (t != null && (level < 0 || level > (t.kind == Volume ? 11 : 14) || layer < 0 || layer >= 2048)) return c.fail(INVALID_VALUE);
+			c.attach(ulong(a[0]), ulong(a[1]), t, level, layer);
+		});
+		run("renderbufferStorageMultisample", 5, (c, a) -> if (ulong(a[0]) != 0x8D41) c.fail(INVALID_ENUM) else c.renderbufferStorage(long(a[1]), ulong(a[2]), long(a[3]), long(a[4]), true));
 		run("blitFramebuffer", 10, (c, a) -> c.blitFramebuffer([for (i in 0...4) long(a[i])], [for (i in 4...8) long(a[i])], ulong(a[8]), ulong(a[9])));
 		run("drawBuffers", 1, (c, a) -> c.drawBuffers([for (v in sequence(a[0])) ulong(v)]));
 		run("readBuffer", 1, (c, a) -> {
-			var v = ulong(a[0]);
-			if (c.readFrom != null) c.readFrom.read = v == 0 ? -1 : (v - 0x8CE0) & 7;
+			var v = ulong(a[0]), color = v >= 0x8CE0 && v < 0x8D00, f = c.readFrom;
+			if (v != 0 && v != 0x0405 && !color) return c.fail(INVALID_ENUM);
+			if (f == null ? color : v == 0x0405 || v > 0x8CE7) return c.fail(INVALID_OPERATION);
+			if (f == null) c.defaultRead = v != 0 else f.read = v == 0 ? -1 : v - 0x8CE0;
 		});
-		run("invalidateFramebuffer", 2, (_, _) -> {});
-		run("invalidateSubFramebuffer", 6, (_, _) -> {});
-		for (n in ["fv", "iv", "uiv"]) run("clearBuffer" + n, 3, (c, a) -> {
+		for (part in [false, true]) run(part ? "invalidateSubFramebuffer" : "invalidateFramebuffer", part ? 6 : 2, (c, a) -> {
+			var target = ulong(a[0]);
+			if (!framebufferTarget(c, target)) return c.fail(INVALID_ENUM);
+			for (v in sequence(a[1])) {
+				var at = ulong(v);
+				if (c.framebufferAt(target) == null ? at < 0x1800 || at > 0x1802 : !c.isPoint(at)) return c.fail(INVALID_ENUM);
+			}
+			if (part && (long(a[4]) < 0 || long(a[5]) < 0)) c.fail(INVALID_VALUE);
+		});
+		for (kind => n in ["fv", "iv", "uiv"]) run("clearBuffer" + n, 3, (c, a) -> {
 			var v = [for (x in sequence(a[2])) num(x)].slice(a.length > 3 ? ulong(a[3]) : 0);
-			if (v.length < (ulong(a[0]) == 0x1800 ? 4 : 1)) c.fail(INVALID_VALUE) else c.clearBuffer(ulong(a[0]), long(a[1]), v);
+			if (v.length < (ulong(a[0]) == 0x1800 ? 4 : 1)) c.fail(INVALID_VALUE) else if (ulong(a[0]) == 0x84F9) c.fail(INVALID_ENUM) else c.clearBuffer(kind, ulong(a[0]), long(a[1]), v);
 		});
-		run("clearBufferfi", 4, (c, a) -> c.clearBuffer(ulong(a[0]), long(a[1]), [num(a[2]), long(a[3])]));
+		run("clearBufferfi", 4, (c, a) -> if (ulong(a[0]) != 0x84F9) c.fail(INVALID_ENUM) else c.clearBuffer(0, 0x84F9, long(a[1]), [num(a[2]), long(a[3])]));
 		def("getInternalformatParameter", 3, (c, a) -> {
-			var f = GlFormat.of(ulong(a[1]));
-			return f == null || f.integer ? ints([]) : ints([c.driver.maxSamples]);
+			var internal = ulong(a[1]), f = GlFormat.of(internal);
+			if (ulong(a[0]) != 0x8D41 || ulong(a[2]) != 0x80A9 || f == null || !f.depth && !GlFormat.renderable(true, internal, 0x1401, c.has)) {
+				c.fail(INVALID_ENUM);
+				return null;
+			}
+			return f.integer ? ints([]) : ints([c.driver.maxSamples]);
 		});
 
 		// queries and syncs
@@ -999,40 +1061,67 @@ class WebGl {
 			if (c.queries.get(q.target) == q) c.endQuery(q.target);
 			if (q.id != 0) c.driver.deleteQuery(q.id);
 		});
-		def("isQuery", 1, (c, a) -> is(c, a[0], cast GlQuery, "WebGLQuery"));
+		def("isQuery", 1, (c, a) -> is(c, a[0], cast GlQuery, "WebGLQuery") && ((a[0] : JsDom).target : GlQuery).target != 0);
 		run("beginQuery", 2, (c, a) -> {
 			var q = query(c, a[1]), t = ulong(a[0]);
 			if (t != 0x8C2F && t != 0x8D6A && t != 0x8C88) c.fail(INVALID_ENUM);
 			else if (q != null) c.beginQuery(t, q);
 		});
 		run("endQuery", 1, (c, a) -> c.endQuery(ulong(a[0])));
-		def("getQuery", 2, (c, a) -> wrapped(c.queries.get(ulong(a[0]))));
+		def("getQuery", 2, function(c, a):Dynamic {
+			var t = ulong(a[0]);
+			if (ulong(a[1]) == 0x8865 && (t == 0x8C2F || t == 0x8D6A || t == 0x8C88)) return wrapped(c.queries.get(t));
+			c.fail(INVALID_ENUM);
+			return null;
+		});
 		def("getQueryParameter", 2, (c, a) -> {
-			var q = query(c, a[0]);
+			var q = owned(c, a[0], GlQuery, "WebGLQuery", false), name = ulong(a[1]);
 			if (q == null) return null;
-			var r = c.queryResult(q);
-			return ulong(a[1]) == 0x8867 ? (r >= 0 : Dynamic) : int(r > 0 ? 1 : 0);
+			if (name != 0x8866 && name != 0x8867 || q.deleted || q.target == 0 || c.queries.get(q.target) == q) {
+				c.fail(name != 0x8866 && name != 0x8867 ? INVALID_ENUM : INVALID_OPERATION);
+				return null;
+			}
+			return name == 0x8867 ? (q.ready && c.queryResult(q) >= 0 : Dynamic) : int(q.ready && c.queryResult(q) > 0 ? 1 : 0);
 		});
 		inline function sync(c:WebGlContext, v:Dynamic)
-			return owned(c, v, GlSync, "WebGLSync");
+			return owned(c, v, GlSync, "WebGLSync", false);
 		// (a read back waits for what is drawn: a sync is always passed)
-		def("fenceSync", 2, (c, _) -> {
+		def("fenceSync", 2, function(c, a):Dynamic {
+			if (ulong(a[0]) != 0x9117 || ulong(a[1]) != 0) {
+				c.fail(ulong(a[0]) != 0x9117 ? INVALID_ENUM : INVALID_VALUE);
+				return null;
+			}
 			c.driver.flush();
-			return new GlSync(c).object;
+			var s = new GlSync(c);
+			WebGlContext.later(() -> s.ready = true);
+			return s.object;
 		});
 		def("isSync", 1, (c, a) -> is(c, a[0], cast GlSync, "WebGLSync"));
 		run("deleteSync", 1, (c, a) -> {
-			var s = sync(c, a[0]);
+			var s = owned(c, a[0], GlSync, "WebGLSync");
 			if (s != null) s.deleted = true;
 		});
-		def("clientWaitSync", 3, (_, _) -> int(0x911A));
-		run("waitSync", 3, (_, _) -> {});
-		def("getSyncParameter", 2, (_, a) -> int(switch ulong(a[1]) {
-			case 0x9112: 0x9116;
-			case 0x9113: 0x9117;
-			case 0x9114: 0x9119;
-			case _: 0;
-		}));
+		def("clientWaitSync", 3, (c, a) -> {
+			var s = sync(c, a[0]), bad = s == null ? 0 : s.deleted || ulong(a[1]) & ~1 != 0 ? INVALID_VALUE : num(a[2]) > 0 ? INVALID_OPERATION : 0;
+			if (bad != 0) c.fail(bad);
+			return int(s == null || bad != 0 ? 0x911D : s.ready ? 0x911A : 0x911B);
+		});
+		run("waitSync", 3, (c, a) -> {
+			var s = sync(c, a[0]);
+			if (s != null && (s.deleted || ulong(a[1]) != 0 || num(a[2]) != -1)) c.fail(INVALID_VALUE);
+		});
+		def("getSyncParameter", 2, function(c, a):Dynamic {
+			var s = sync(c, a[0]);
+			if (s == null) return null;
+			return switch ulong(a[1]) {
+				case _ if (s.deleted): c.fail(INVALID_VALUE); null;
+				case 0x9112: int(0x9116);
+				case 0x9113: int(0x9117);
+				case 0x9114: int(s.ready ? 0x9119 : 0x9118);
+				case 0x9115: int(0);
+				case _: c.fail(INVALID_ENUM); null;
+			}
+		});
 
 		// transform feedback: its objects only
 		def("createTransformFeedback", 0, (c, _) -> new GlTransformFeedback(c).object);
@@ -1254,10 +1343,13 @@ class WebGl {
 	static function range(c:WebGlContext, a:Array<Dynamic>, offset:Int, size:Int) {
 		var target = ulong(a[0]), i = ulong(a[1]), b = owned(c, a[2], GlBuffer, "WebGLBuffer");
 		if (target != 0x8A11 && target != 0x8C8E) return c.fail(INVALID_ENUM);
-		if (i < 0 || i >= c.uniformBuffers.length) return c.fail(INVALID_VALUE);
+		var to = target == 0x8A11 ? c.uniformBuffers : c.feedbackBuffers;
+		if (i < 0 || i >= to.length) return c.fail(INVALID_VALUE);
+		if (foreign(c, a[2], b)) return;
+		if (b != null && (b.deleted || b.target == 0x8893)) return c.fail(INVALID_OPERATION);
 		if (b != null && b.target == 0) b.target = target;
 		c.buffers.set(target, b);
-		if (target == 0x8A11) c.uniformBuffers[i] = b == null ? null : {buffer: b, offset: offset, size: size};
+		to[i] = b == null ? null : {buffer: b, offset: offset, size: size};
 	}
 
 	static function parameter(c:WebGlContext, name:Int):Dynamic {
@@ -1272,7 +1364,7 @@ class WebGl {
 			case 0x85B5: two || c.has("OES_vertex_array_object");
 			case 0x8824 | 0x8CDF: two || c.has("WEBGL_draw_buffers");
 			case _ if (name >= 0x8825 && name < 0x882D): two || c.has("WEBGL_draw_buffers");
-			case 0x8C89 | 0x8D57 | 0x8CAA | 0x8919 | 0x0C02 | 0x8A28 | 0x8F36 | 0x8F37 | 0x88ED | 0x88EF | 0x8E25 | 0x8C8F | 0x8D6B | 0x8904 | 0x8905 | 0x9111 | 0x8C8A | 0x8C8B
+			case 0x8C89 | 0x8D57 | 0x8CAA | 0x8919 | 0x0C02 | 0x8A28 | 0x8F36 | 0x8F37 | 0x88ED | 0x88EF | 0x8E25 | 0x8C8F | 0x8D6B | 0x8904 | 0x8905 | 0x9111 | 0x9247 | 0x8E23 | 0x8E24 | 0x8C8A | 0x8C8B
 				| 0x8C80 | 0x84FD | 0x80E8 | 0x80E9 | 0x8B4A | 0x8B49 | 0x8B4B | 0x9122 | 0x9125 | 0x0CF2 | 0x0CF3 | 0x0CF4 | 0x806D | 0x806E | 0x0D02 | 0x0D03 | 0x0D04: two;
 			case _: name < 0x8A2B || name > 0x8A34 || two;
 		}
@@ -1295,7 +1387,8 @@ class WebGl {
 			case 0x8DFB | 0x8DFD: int(1024);
 			case 0x8B4A | 0x8B49: int(4096);
 			case 0x8DFC: int(15);
-			case 0x8B4B | 0x9122 | 0x9125: int(60);
+			case 0x8B4B | 0x9125: int(60);
+			case 0x9122: int(64);
 			case 0x8872 | 0x8B4C: int(16);
 			case 0x8B4D: int(32);
 			case 0x8A2B | 0x8A2D: int(12);
@@ -1311,7 +1404,8 @@ class WebGl {
 			case 0x8D6B: 4294967294.0;
 			case 0x8904: int(-8);
 			case 0x8905: int(7);
-			case 0x9111: int(0);
+			case 0x9111 | 0x9247: int(0);
+			case 0x8E23 | 0x8E24: false;
 			case 0x8C8A: int(64);
 			case 0x8C8B | 0x8C80: int(4);
 			case 0x0D3A: ints([size, size]);
@@ -1386,11 +1480,15 @@ class WebGl {
 			case 0x8514: bound(0x8513);
 			case 0x806A if (two): bound(0x806F);
 			case 0x8C1D if (two): bound(0x8C1A);
-			case 0x8E25 | 0x8C8F: null;
-			case 0x0C02: int(c.readFrom == null ? 0x0405 : c.readFrom.read < 0 ? 0 : 0x8CE0 + c.readFrom.read);
+			case 0x8E25: null;
+			case 0x8C8F: wrapped(c.buffers.get(0x8C8E));
+			case 0x0C02: int(c.readFrom == null ? (c.defaultRead ? 0x0405 : 0) : c.readFrom.read < 0 ? 0 : 0x8CE0 + c.readFrom.read);
 			case 0x8B9A | 0x8B9B if (c.readFrom != null && c.readFrom.status() != 0x8CD5): c.fail(INVALID_OPERATION); null;
 			case 0x8B9A | 0x8B9B:
-				var t = c.readFrom?.colors[0]?.image.format?.type, float = t == 0x140B || t == 0x1406;
+				var f = c.readFrom == null ? null : c.readFrom.colors[c.readFrom.read < 0 ? 0 : c.readFrom.read]?.image.format;
+				if (f != null && f.integer) return int(name == 0x8B9B ? 0x8D99 : f.signed ? 0x1404 : 0x1405);
+				if (f != null && f.type == 0x8368) return int(name == 0x8B9B ? 0x1908 : 0x8368);
+				var t = f?.type == 0x8C3B ? 0x1406 : f?.type, float = t == 0x140B || t == 0x1406;
 				int(name == 0x8B9B ? 0x1908 : !float ? 0x1401 : t == 0x140B && c.version == 1 ? 0x8D61 : t);
 			case _ if (name >= 0x8825 && name < 0x882D):
 				var i = name - 0x8825;
