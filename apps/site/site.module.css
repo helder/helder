@@ -36,6 +36,44 @@
   font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace;
 }
 
+.download {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin-bottom: 16px;
+}
+
+.download details {
+  position: relative;
+}
+
+.download summary {
+  cursor: pointer;
+}
+
+.download details div {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  min-width: 100%;
+  margin-top: 8px;
+  padding: 12px 16px;
+  border: 1px solid #000;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.download details span {
+  display: none;
+}
+
+.page .note {
+  font-size: 16px;
+}
+
 .section {
   margin-top: 96px;
 }

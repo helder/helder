@@ -3,6 +3,7 @@ import {Static} from './engine/Static.hx'
 import styles from './site.module.css'
 
 const repo = 'https://github.com/helder/helder'
+const files = repo + '/releases/download/alpha/Helder-Browser-'
 const title = 'Helder'
 const about = 'Helder is a modular browser engine.'
 
@@ -15,6 +16,15 @@ function Shot(props: {name: string; alt: string}) {
       width="2560"
       height="1600"
     />
+  )
+}
+
+function Download(props: {os: string; name: string; file: string}) {
+  return (
+    <a data-os={props.os} href={files + props.file}>
+      <span>Download for </span>
+      {props.name}
+    </a>
   )
 }
 
@@ -36,8 +46,20 @@ const body = (
         A modular browser engine, written from scratch. The browser built on it
         runs on macOS, Windows and Linux.
       </p>
-      <p>
-        <a href={repo + '/releases/tag/alpha'}>Download the alpha</a>
+      <div class={styles.download}>
+        <Download os="mac" name="macOS" file="macos-universal.zip" />
+        <details>
+          <summary>Other platforms</summary>
+          <div>
+            <Download os="windows" name="Windows" file="win32-x64.exe" />
+            <Download os="linux" name="Linux" file="linux-x64.tar.gz" />
+          </div>
+        </details>
+      </div>
+      <script src="download.js"></script>
+      <p class={styles.note}>
+        An alpha, not signed yet. To open it on macOS: System Settings, Privacy
+        &amp; Security, Open Anyway. On Windows: More info, Run anyway.
       </p>
       <div class={styles.shots}>
         <Shot name="wikipedia" alt="Helder showing a Wikipedia article" />
