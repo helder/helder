@@ -326,13 +326,17 @@ jobs:
             pre=(--prerelease)
             if [ "$TAG" != "alpha" ]; then tags+=(alpha); fi
           fi
+          # (a pushed tag is there already: named with its commit, GitHub refuses
+          # this token where the branch has moved on and workflows changed)
+          target=()
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then target=(--target "$FULL_SHA"); fi
           for tag in "${tags[@]}"; do
             if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
               echo "Updating existing release: $tag"
-              gh release edit "$tag" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" "${pre[@]}"
+              gh release edit "$tag" --repo "$REPO" "${target[@]}" --title "$TITLE" --notes "$NOTES" "${pre[@]}"
               gh release upload "$tag" --repo "$REPO" --clobber "${ASSETS[@]}"
             else
               echo "Creating new release: $tag"
-              gh release create "$tag" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" "${pre[@]}" "${ASSETS[@]}"
+              gh release create "$tag" --repo "$REPO" "${target[@]}" --title "$TITLE" --notes "$NOTES" "${pre[@]}" "${ASSETS[@]}"
             fi
           done
