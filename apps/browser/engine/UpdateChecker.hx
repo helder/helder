@@ -147,7 +147,7 @@ class UpdateChecker {
 		var exe = Sys.programPath(), old = exe + ".old";
 		try {
 			if (sys.FileSystem.exists(old)) sys.FileSystem.deleteFile(old);
-			sys.FileSystem.rename(exe, old);
+			move(exe, old);
 		} catch (e:Dynamic) {
 			currentState.error = 'moving $exe: $e';
 			return false;
@@ -160,9 +160,20 @@ class UpdateChecker {
 		} catch (e:Dynamic) {
 			currentState.error = 'replacing $exe: $e';
 			try sys.FileSystem.deleteFile(exe) catch (_:Dynamic) {}
-			try sys.FileSystem.rename(old, exe) catch (_:Dynamic) {}
+			try move(old, exe) catch (_:Dynamic) {}
 			return false;
 		}
+	}
+
+	// (a virus scanner has a program open a moment after it starts: tried again for 5 s)
+	static function move(from:String, to:String) {
+		for (_ in 0...20) {
+			try {
+				sys.FileSystem.rename(from, to);
+				return;
+			} catch (_:Dynamic) Sys.sleep(0.25);
+		}
+		sys.FileSystem.rename(from, to);
 	}
 
 	// (the system's: Haxe's own takes half a minute of a release, its garbage stopping every thread)
