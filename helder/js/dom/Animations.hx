@@ -6,6 +6,7 @@ import helder.core.css.CssCalc;
 import helder.core.css.CssCalc.CssCalcNode;
 import helder.core.css.CssColors;
 import helder.core.css.CssColors.CssColorValue;
+import helder.engine.css.CssAdd;
 import helder.engine.css.CssAnimation;
 import helder.engine.css.CssEasing;
 import helder.engine.css.CssGrammars;
@@ -31,6 +32,7 @@ import helder.engine.dom.Node;
 import helder.engine.dom.ShadowRoot;
 import helder.engine.dom.ShadowRoot.StyleSheetData;
 import helder.engine.dom.TransitionEvent;
+import helder.engine.ui.box.Motions;
 import helder.js.Builtins;
 import helder.js.Lib.*;
 import helder.js.Objects;
@@ -57,36 +59,37 @@ class AnimationPlaybackEvent extends Event {
 	}
 }
 
-typedef KeyframeProp = {
-	jsName:String,
-	cssName:String,
-	value:String
+@:structInit class KeyframeProp {
+	public var jsName:String;
+	public var cssName:String;
+	public var value:String;
 }
 
-typedef ProcessedKeyframe = {
-	offset:Null<Float>,
-	computedOffset:Float,
-	easingStr:String,
-	easing:CssEasing,
-	composite:String,
-	props:Array<KeyframeProp>
+@:structInit class ProcessedKeyframe {
+	public var offset:Null<Float>;
+	public var computedOffset:Float;
+	public var easingStr:String;
+	public var easing:CssEasing;
+	public var composite:String;
+	public var props:Array<KeyframeProp>;
 }
 
-typedef ComputedTiming = {
-	delay:Float,
-	endDelay:Float,
-	fill:String,
-	iterationStart:Float,
-	iterations:Float,
-	duration:Float,
-	direction:String,
-	easing:String,
-	endTime:Float,
-	activeDuration:Float,
-	localTime:Null<Float>,
-	progress:Null<Float>,
-	currentIteration:Null<Float>,
-	phase:Int // 0=idle, 1=before, 2=active, 3=after
+@:structInit class ComputedTiming {
+	public var delay:Float;
+	public var endDelay:Float;
+	public var fill:String;
+	public var iterationStart:Float;
+	public var iterations:Float;
+	public var duration:Float;
+	public var direction:String;
+	public var easing:String;
+	public var endTime:Float;
+	public var activeDuration:Float;
+	public var localTime:Null<Float>;
+	public var progress:Null<Float>;
+	public var currentIteration:Null<Float>;
+	// 0=idle, 1=before, 2=active, 3=after
+	public var phase:Int;
 }
 
 class EffectTiming {
@@ -246,6 +249,13 @@ class AnimTimeline {
 	}
 }
 
+@:structInit private class ComputedFrame {
+	public var offset:Float;
+	public var value:Array<CssTerm>;
+	public var easing:CssEasing;
+	public var composite:String;
+}
+
 class AnimEffect {
 	public var target:Null<Element>;
 	public var pseudoElement:Null<String>;
@@ -255,6 +265,8 @@ class AnimEffect {
 	public var keyframes:Array<ProcessedKeyframe>;
 	public var animation:Null<WebAnimation> = null;
 	public var script:Null<JsObject> = null;
+	// (its keyframes or how they combine, since a page last showed them)
+	public var changed = false;
 	// Cached pre-computed frames for CSS animations / transitions
 	public var cssFrames:Null<CssAnimationFrames> = null;
 	public var cssFramesBase:Null<CssStyle> = null;
@@ -264,6 +276,17 @@ class AnimEffect {
 		this.pseudoElement = pseudoElement;
 		this.timing = timing;
 		this.keyframes = keyframes;
+	}
+
+	// (its keyframes' values by property, and what they were computed from)
+	public var longhands:Null<Map<Int, Array<ComputedFrame>>> = null;
+	public var over:Null<CssStyle> = null;
+	public var from:Null<Array<ProcessedKeyframe>> = null;
+
+	public function touch() {
+		changed = true;
+		longhands = null;
+		if (animation != null) Animations.registerAnim(animation);
 	}
 
 	public function computeTiming():ComputedTiming {
@@ -314,6 +337,12 @@ class WebAnimation extends EventTarget {
 	public var cssKeyframesOverridden:Bool = false;
 	public var cssCompositeOverridden:Bool = false;
 	public var cssEffectOverridden:Bool = false;
+
+	// (the page's transition or animation it stands for: Motions.Motion's key)
+	public var motion:Null<{}> = null;
+	// (a script's: where it was at the last frame a page showed, and on what)
+	public var shownAt:Null<Float> = null;
+	public var shownOn:Null<Element> = null;
 
 	// CSS transition specifics
 	public var transPropId:Int = -1;
@@ -662,6 +691,7 @@ class WebAnimation extends EventTarget {
 		holdTime = null;
 		startTime = null;
 		previousCurrentTime = null;
+		if (wasState != "idle" && kind == KIND_SCRIPT) Animations.registerAnim(this);
 	}
 
 	public function reverse() {
@@ -756,11 +786,15 @@ class WebAnimation extends EventTarget {
 		}
 	}
 
+	// (a local time on its timeline)
+	function due(local:Float):Float
+		return startTime == null || playbackRate == 0 ? timeline?.currentTime() ?? 0.0 : startTime + local / playbackRate;
+
 	function queuePlaybackEvent(type:String, ct:Null<Float>, tlTime:Null<Float>) {
 		var ev = new AnimationPlaybackEvent(type, {bubbles: false, cancelable: false, currentTime: ct, timelineTime: tlTime});
 		ev.isTrusted = true;
 		ev.script = Events.object(ev, proto("AnimationPlaybackEvent"));
-		Animations.queueEvent(this, ev);
+		Animations.queueEvent(this, ev, this, type == "finish" ? due(associatedEffectEnd()) : Math.NEGATIVE_INFINITY);
 	}
 
 	function cssAnimElapsed(type:String):Float {
@@ -806,20 +840,22 @@ class WebAnimation extends EventTarget {
 
 	function queueCssAnimEvent(type:String, elapsed:Float) {
 		var el = owningElement;
-		if (el == null) return;
+		// (a page's own, as it shows them: helder.engine.ui.box's)
+		if (el == null || Animations.live(el.ownerDocument)) return;
 		var pseudo = owningPseudo != null ? owningPseudo : "";
 		var ev = new AnimationEvent(type, {bubbles: true, cancelable: false, animationName: animationName, elapsedTime: elapsed, pseudoElement: pseudo});
 		ev.isTrusted = true;
-		Animations.queueEvent(el, ev);
+		Animations.queueEvent(el, ev, this, type == "animationcancel" ? Math.NEGATIVE_INFINITY : due(effect == null ? 0 : effect.timing.delay + (type == "animationstart" && effect.timing.delay >= 0 ? 0 : elapsed * 1000)));
 	}
 
 	function queueCssTransEvent(type:String, elapsed:Float) {
 		var el = owningElement;
-		if (el == null) return;
+		// (a page's own, as it shows them: helder.engine.ui.box's)
+		if (el == null || Animations.live(el.ownerDocument)) return;
 		var pseudo = owningPseudo != null ? owningPseudo : "";
 		var ev = new TransitionEvent(type, {bubbles: true, cancelable: false, propertyName: transitionProperty, elapsedTime: elapsed, pseudoElement: pseudo});
 		ev.isTrusted = true;
-		Animations.queueEvent(el, ev);
+		Animations.queueEvent(el, ev, this, type == "transitioncancel" ? Math.NEGATIVE_INFINITY : due(type == "transitionrun" ? 0 : effect == null ? 0 : effect.timing.delay + elapsed * 1000));
 	}
 
 	public function checkCssEvents(immediate:Bool) {
@@ -953,7 +989,7 @@ class Animations {
 	static final activeDocs:Array<AnimDocState> = [];
 	static final pendingAnims:Array<WebAnimation> = [];
 	static final pendingCssEventAnims:Array<WebAnimation> = [];
-	static final eventQueue:Array<{target:EventTarget, event:Event}> = [];
+	static final eventQueue:Array<{target:EventTarget, event:Event, anim:WebAnimation, at:Float, order:Int}> = [];
 	static var eventFlushScheduled = false;
 	static var syncing = false;
 
@@ -989,7 +1025,7 @@ class Animations {
 		var st = stateFor(doc);
 		if (!st.all.contains(anim)) st.all.push(anim);
 		if (anim.effect != null && anim.effect.target != null) st.animatedTargets.set(anim.effect.target, true);
-		if (anim.pendingTask != WebAnimation.PENDING_NONE || anim.playState() == "running") {
+		if (live(doc) || anim.pendingTask != WebAnimation.PENDING_NONE || anim.playState() == "running") {
 			touchActiveDoc(st);
 			Frames.requestFrame();
 		}
@@ -1007,8 +1043,11 @@ class Animations {
 		Frames.requestFrame();
 	}
 
-	public static function queueEvent(target:EventTarget, ev:Event) {
-		eventQueue.push({target: target, event: ev});
+	// (at: when it should have fired, on the timeline; a cancel's before all)
+	public static function queueEvent(target:EventTarget, ev:Event, anim:WebAnimation, at = Math.NEGATIVE_INFINITY) {
+		// (one animation's in the order they come)
+		for (e in eventQueue) if (e.anim == anim && e.at > at) at = e.at;
+		eventQueue.push({target: target, event: ev, anim: anim, at: at, order: eventQueue.length});
 		scheduleEventFlush();
 	}
 
@@ -1023,6 +1062,7 @@ class Animations {
 		if (eventQueue.length == 0) return;
 		var due = eventQueue.copy();
 		eventQueue.resize(0);
+		due.sort((a, b) -> a.at != b.at ? (a.at < b.at ? -1 : 1) : a.anim == b.anim ? a.order - b.order : compareCompositeOrder(a.anim, b.anim));
 		for (item in due) {
 			try item.target.dispatch(item.event) catch (e:Dynamic) Dom.report(e);
 		}
@@ -1052,7 +1092,7 @@ class Animations {
 	static function syncIfCss(anim:Null<WebAnimation>) {
 		if (anim == null || anim.owningElement == null || ensureStylesHook == null) return;
 		var doc = anim.owningElement.ownerDocument;
-		if (doc == null) return;
+		if (doc == null || live(doc)) return;
 		syncDoc(doc, ensureStylesHook(doc), false, anim.owningElement, anim.owningPseudo);
 	}
 
@@ -1100,6 +1140,13 @@ class Animations {
 		Frames.requestFrame();
 	}
 
+	static function runPending(ms:Float) {
+		for (a in pendingAnims.splice(0, pendingAnims.length)) {
+			if (a.timeline != null && a.timeline.isActive()) a.runPendingTask(ms);
+			else if (a.pendingTask != WebAnimation.PENDING_NONE) pendingAnims.push(a);
+		}
+	}
+
 	static function onFrame(ms:Float) {
 		// 1. Update timeline timestamps for all active documents (including Dom.document)
 		if (Dom.document != null && Dom.document.animations != null) {
@@ -1110,23 +1157,14 @@ class Animations {
 		}
 
 		// 2. Run pending play/pause tasks
-		if (pendingAnims.length > 0) {
-			var list = pendingAnims.copy();
-			pendingAnims.resize(0);
-			for (a in list) {
-				if (a.timeline != null && a.timeline.isActive()) {
-					a.runPendingTask(ms);
-				} else if (a.pendingTask != WebAnimation.PENDING_NONE) {
-					pendingAnims.push(a);
-				}
-			}
-		}
+		runPending(ms);
 
 		// 3. Sync styles & update finished states / CSS events for active documents
 		var keep:Array<AnimDocState> = [];
 		for (st in activeDocs.copy()) {
 			if (st.doc != Dom.document && st.doc.defaultView == null) continue;
-			if (ensureStylesHook != null) {
+			if (live(st.doc)) paint(st);
+			else if (ensureStylesHook != null) {
 				var gv = StyleSheetData.globalVersion;
 				var dirty = st.lastDocVer != st.doc.version || st.lastWalkVer != st.doc.version || st.lastSheetVer != st.doc.sheetVersion
 					|| st.lastGlobalSheetVer != gv || st.lastShadowVer != st.doc.shadowVersion || st.lastStateVer != st.doc.stateVersion;
@@ -1143,6 +1181,9 @@ class Animations {
 		activeDocs.resize(0);
 		for (k in keep) activeDocs.push(k);
 
+		// (those the styles started: ready as the frame is)
+		runPending(ms);
+
 		// 3b. Check CSS events on animations that seeked/finished since last frame
 		if (pendingCssEventAnims.length > 0) {
 			var list = pendingCssEventAnims.copy();
@@ -1155,6 +1196,77 @@ class Animations {
 
 		// 4. Flush queued events
 		flushEvents();
+	}
+
+	// Whether a page shows doc: it runs its CSS transitions and animations, fires their events and shows a script's
+	// (Motions), nothing of them followed here but what getAnimations asks for.
+	public static inline function live(doc:Null<Document>):Bool
+		return doc != null && doc.host != null;
+
+	static function motions(doc:Document):Null<Motions> {
+		var page = helder.engine.ui.Page.of(doc);
+		return page == null || page.view.styles == null ? null : Std.downcast(@:privateAccess page.view.moving(), Motions);
+	}
+
+	// (what a script's animations changed since the last frame, shown; those done and without effect let go: played
+	// again, they are registered again)
+	static function paint(st:AnimDocState) {
+		var m:Null<Motions> = null;
+		for (a in st.all.copy()) {
+			if (a.kind != WebAnimation.KIND_SCRIPT) continue;
+			var ef = a.effect, target = ef == null || ef.pseudoElement != null ? null : ef.target;
+			var at = a.replaceState == "removed" || ef == null ? null : ef.computeTiming().progress;
+			if (at != a.shownAt || target != a.shownOn || ef != null && ef.changed) {
+				m ??= motions(st.doc);
+				if (m != null) {
+					if (a.shownOn != null && a.shownOn != target) m.move(a.shownOn);
+					if (target != null) m.move(target);
+				}
+				a.shownAt = at;
+				a.shownOn = target;
+				if (ef != null) ef.changed = false;
+			}
+			if (at == null && a.pendingTask == WebAnimation.PENDING_NONE && (a.finishedResolved || a.playState() == "idle")) {
+				st.all.remove(a);
+				if (target != null && !Lambda.exists(st.all, x -> x.effect != null && x.effect.target == target)) st.animatedTargets.remove(target);
+			}
+		}
+	}
+
+	// (el's values by a script's animations, over the style a page shows: Motions.scripted)
+	static function scripted(el:Element, base:CssStyle):Null<Map<Int, Array<CssTerm>>> {
+		var doc = el.ownerDocument;
+		if (doc == null || doc.animations == null || ensureStylesHook == null) return null;
+		var st = stateFor(doc);
+		if (!st.animatedTargets.exists(el)) return null;
+		var m = motions(doc);
+		return m == null ? null : sample(st, m.styles(), el, "", base, a -> a.kind == WebAnimation.KIND_SCRIPT);
+	}
+
+	// (the CSSTransitions and CSSAnimations of what the page runs now, at the times it has them)
+	static function follow(doc:Document) {
+		var m = motions(doc);
+		if (m == null) return;
+		var st = stateFor(doc), runs = m.running();
+		for (a in st.all.copy()) if (a.motion != null && !Lambda.exists(runs, r -> r.key == a.motion)) {
+			if (!a.finishedResolved) a.cancel();
+			st.all.remove(a);
+		}
+		for (r in runs) {
+			if (Lambda.exists(st.all, a -> a.motion == r.key)) continue;
+			var t = r.transition, anim:WebAnimation;
+			if (t != null) anim = makeCssTransition(st, r.el, null, t, r.base, t.duration, t.delay, null, 1.0);
+			else {
+				var built = buildCssKeyframes(m.styles(), r.el, r.animation.name, r.base);
+				if (built == null) continue;
+				anim = makeCssAnimation(st, r.el, null, r.animation, r.base, built, 0);
+			}
+			anim.motion = r.key;
+			anim.pendingTask = WebAnimation.PENDING_NONE;
+			anim.resolveReady();
+			anim.holdTime = r.paused >= 0 ? r.paused * 1000 : null;
+			anim.startTime = r.paused >= 0 ? null : Frames.nowTimestamp() - st.originOffset - (helder.engine.ui.Clock.now - r.begin) * 1000;
+		}
 	}
 
 	static function removeReplacedAnimations(st:AnimDocState) {
@@ -1205,7 +1317,7 @@ class Animations {
 							var ev = new AnimationPlaybackEvent("remove", {bubbles: false, cancelable: false, currentTime: a.getCurrentTime(), timelineTime: tlTime});
 							ev.isTrusted = true;
 							ev.script = Events.object(ev, proto("AnimationPlaybackEvent"));
-							queueEvent(a, ev);
+							queueEvent(a, ev, a);
 						}
 					}
 					if (allReplace && a.replaceState != "removed") {
@@ -1226,6 +1338,7 @@ class Animations {
 		Frames.onFrame = onFrame;
 		Frames.hasPendingFrames = hasPendingFrames;
 		Frames.onReset = reset;
+		Motions.scripted = scripted;
 		Styles.animateStyleHook = applyToStyle;
 		Styles.hasAnimatedHook = hasActiveScriptAnimation;
 		Dom.unloads.push(scope -> {
@@ -1301,6 +1414,7 @@ class Animations {
 					ef.animation.cssTimingMask |= mask;
 					ef.animation.updateFinishedState(false, false);
 				}
+				ef.touch();
 			}
 			return undef();
 		});
@@ -1310,7 +1424,7 @@ class Animations {
 			// Copy constructor: new KeyframeEffect(source)
 			if (Std.isOfType(a0, JsDom) && Std.isOfType((cast a0 : JsDom).target, AnimEffect)) {
 				var src:AnimEffect = cast (cast a0 : JsDom).target;
-				var kfCopy = [for (f in src.keyframes) {
+				var kfCopy:Array<ProcessedKeyframe> = [for (f in src.keyframes) {
 					offset: f.offset,
 					computedOffset: f.computedOffset,
 					easingStr: f.easingStr,
@@ -1378,11 +1492,12 @@ class Animations {
 		}, (t, v) -> {
 			var ef = self(t, AnimEffect);
 			ef.target = (v == null || absent(v)) ? null : of(v, Element, "Element");
-			if (ef.animation != null) registerAnim(ef.animation);
+			ef.touch();
 		});
 		attr(ke, "pseudoElement", t -> self(t, AnimEffect).pseudoElement, (t, v) -> {
 			var ef = self(t, AnimEffect);
 			ef.pseudoElement = (v == null || absent(v)) ? null : parsePseudoElement(str(v));
+			ef.touch();
 		});
 		attr(ke, "composite", t -> self(t, AnimEffect).composite, (t, v) -> {
 			var cs = str(v);
@@ -1390,6 +1505,7 @@ class Animations {
 			var ef = self(t, AnimEffect);
 			ef.composite = cs;
 			if (ef.animation != null) ef.animation.cssCompositeOverridden = true;
+			ef.touch();
 		});
 		attr(ke, "iterationComposite", t -> self(t, AnimEffect).iterationComposite, (t, v) -> {
 			var ics = str(v);
@@ -1406,6 +1522,7 @@ class Animations {
 			ef.keyframes = processKeyframes(a[0]);
 			ef.cssFrames = null;
 			if (ef.animation != null) ef.animation.cssKeyframesOverridden = true;
+			ef.touch();
 			return undef();
 		});
 
@@ -1454,6 +1571,7 @@ class Animations {
 			var anim = self(t, WebAnimation);
 			if (v == null || absent(v)) anim.setStartTime(null)
 			else anim.setStartTime(finiteNum(v, "startTime"));
+			if (anim.kind == WebAnimation.KIND_CSS_ANIM) anim.cssPlayStateOverridden = true;
 		});
 		attr(animProto, "currentTime", t -> {
 			var v = self(t, WebAnimation).getCurrentTime();
@@ -2168,7 +2286,13 @@ class Animations {
 
 	static function keyframesToJs(ef:AnimEffect):JsArray {
 		var arr:Array<Dynamic> = [];
-		for (f in ef.keyframes) {
+		var frames = ef.keyframes, a = ef.animation;
+		if (a != null && a.kind == WebAnimation.KIND_CSS_ANIM && a.owningElement != null && !a.cssEffectOverridden && ef.cssFrames != null && frames.length > 0) {
+			var easing = frames[0];
+			frames = [for (f in frames) ({offset: f.offset, computedOffset: f.computedOffset, easingStr: f.easingStr, easing: f.easing, composite: f.composite, props: f.props} : ProcessedKeyframe)];
+			for (offset in [0.0, 1.0]) ends(frames, offset, ef.cssFramesBase, easing);
+		}
+		for (f in frames) {
 			var o = new JsObject(Builtins.ObjectProto);
 			for (p in f.props) {
 				o.setOwn(p.jsName, p.value, 0);
@@ -2523,7 +2647,7 @@ class Animations {
 				var s = styles.cascaded([for (d in decls) CssStyles.candidate(d, Author, false, CssStyles.UNLAYERED, 0, j++)], base, null, false, false, el);
 				var easStr = "linear";
 				var eas = CssEasing.LINEAR;
-				var hasTiming = false;
+				var hasTiming = false, composite = "auto";
 				var props:Array<KeyframeProp> = [];
 				var seenP = new Map<String, Int>();
 				for (d in decls) {
@@ -2538,6 +2662,7 @@ class Animations {
 						}
 						continue;
 					}
+					if (p == AnimationComposition) composite = s.keyword(p);
 					if (CssProperties.animation(p) == 2) continue;
 					var cssName = CssProperties.name(p);
 					var jsName = cssPropToJs(cssName);
@@ -2553,15 +2678,68 @@ class Animations {
 					kfList.push({
 						offset: curOff,
 						computedOffset: curOff,
-						easingStr: hasTiming ? easStr : "linear",
+						easingStr: hasTiming ? easStr : "",
 						easing: hasTiming ? eas : CssEasing.LINEAR,
-						composite: "auto",
+						composite: composite,
 						props: props
 					});
 				}
 			}
 		}
 		return {frames: kfList, raw: raw};
+	}
+
+	// (CSS Animations 2 §4.2: the properties a 0% or 100% keyframe leaves out at their own values, in it, or in one of
+	// its own)
+	static function ends(frames:Array<ProcessedKeyframe>, offset:Float, base:CssStyle, easing:ProcessedKeyframe) {
+		var at = Lambda.find(frames, f -> f.offset == offset && (f.composite == "auto" || f.composite == "replace")), missing = new Map<String, KeyframeProp>();
+		for (f in frames) for (p in f.props) if (!missing.exists(p.cssName) && !Lambda.exists(frames, x -> x.offset == offset && Lambda.exists(x.props, q -> q.cssName == p.cssName)))
+			missing.set(p.cssName, {jsName: p.jsName, cssName: p.cssName, value: base.text(p.cssName)});
+		var props = [for (p in missing) p];
+		if (props.length == 0) return;
+		if (at != null) at.props = at.props.concat(props);
+		else {
+			var made:ProcessedKeyframe = {offset: offset, computedOffset: offset, easingStr: easing.easingStr, easing: easing.easing, composite: "replace", props: props};
+			if (offset == 0) frames.unshift(made) else frames.push(made);
+		}
+	}
+
+	static function makeCssAnimation(st:AnimDocState, el:Element, pNorm:Null<String>, tm:helder.engine.css.CssAnimation.CssAnimationTiming, after:CssStyle, built:{frames:Array<ProcessedKeyframe>, raw:CssAnimationFrames}, idx:Int):WebAnimation {
+		var rawEasings = CssText.layers(after.terms(AnimationTimingFunction));
+		var easStr = serializeEasing(rawEasings.length > 0 ? rawEasings[idx % rawEasings.length] : [Keyword("ease")]);
+		var et = new EffectTiming();
+		et.duration = tm.duration * 1000.0;
+		et.delay = tm.delay * 1000.0;
+		et.iterations = tm.iterations;
+		et.direction = tm.direction;
+		et.fill = tm.fill;
+		et.easingStr = "linear"; // CSS animations apply animation-timing-function per keyframe!
+		et.easing = CssEasing.LINEAR;
+
+		// Apply default keyframe easing from animation-timing-function to keyframes without their own
+		var kfs = built.frames;
+		for (f in kfs) {
+			if (f.easingStr == "") {
+				f.easingStr = easStr;
+				f.easing = tm.easing;
+			}
+		}
+
+		var ef = new AnimEffect(el, pNorm, et, kfs);
+		ef.cssFrames = built.raw;
+		ef.cssFramesBase = after;
+		ef.composite = tm.composite;
+		ef.script = new JsDom(proto("KeyframeEffect"), ef);
+
+		var anim = new WebAnimation(WebAnimation.KIND_CSS_ANIM, nextSeq++, ef, st.getTimeline());
+		anim.animationName = tm.name;
+		anim.owningElement = el;
+		anim.owningPseudo = pNorm;
+		anim.cssOrder = idx;
+		anim.script = new JsDom(proto("CSSAnimation"), anim);
+		anim.initReadyResolved();
+
+		return anim;
 	}
 
 	static function syncCssAnimations(st:AnimDocState, styles:CssStyles, el:Element, pKey:String, pNorm:Null<String>, after:CssStyle, existing:Null<Array<WebAnimation>>) {
@@ -2598,37 +2776,7 @@ class Animations {
 			var easStr = serializeEasing(easTerms);
 
 			if (found == null) {
-				var et = new EffectTiming();
-				et.duration = tm.duration * 1000.0;
-				et.delay = tm.delay * 1000.0;
-				et.iterations = tm.iterations;
-				et.direction = tm.direction;
-				et.fill = tm.fill;
-				et.easingStr = "linear"; // CSS animations apply animation-timing-function per keyframe!
-				et.easing = CssEasing.LINEAR;
-
-				// Apply default keyframe easing from animation-timing-function to keyframes without their own
-				var kfs = built.frames;
-				for (f in kfs) {
-					if (f.easingStr == "linear" && f.easing == CssEasing.LINEAR) {
-						f.easingStr = easStr;
-						f.easing = tm.easing;
-					}
-				}
-
-				var ef = new AnimEffect(el, pNorm, et, kfs);
-				ef.cssFrames = built.raw;
-				ef.cssFramesBase = after;
-				ef.script = new JsDom(proto("KeyframeEffect"), ef);
-
-				var anim = new WebAnimation(WebAnimation.KIND_CSS_ANIM, nextSeq++, ef, st.getTimeline());
-				anim.animationName = tm.name;
-				anim.owningElement = el;
-				anim.owningPseudo = pNorm;
-				anim.cssOrder = idx;
-				anim.script = new JsDom(proto("CSSAnimation"), anim);
-				anim.initReadyResolved();
-
+				var anim = makeCssAnimation(st, el, pNorm, tm, after, built, idx);
 				if (tm.paused) {
 					anim.holdTime = 0.0;
 					anim.pause();
@@ -2647,10 +2795,11 @@ class Animations {
 					if ((mask & 16) == 0) et.iterations = tm.iterations;
 					if ((mask & 64) == 0) et.direction = tm.direction;
 					if ((mask & 4) == 0) et.fill = tm.fill;
+					if (!found.cssCompositeOverridden) found.effect.composite = tm.composite;
 					if (!found.cssKeyframesOverridden) {
 						var kfs = built.frames;
 						for (f in kfs) {
-							if (f.easingStr == "linear" && f.easing == CssEasing.LINEAR) {
+							if (f.easingStr == "") {
 								f.easingStr = easStr;
 								f.easing = tm.easing;
 							}
@@ -2889,14 +3038,25 @@ class Animations {
 
 	// Hook called by Styles.hx HeadlessLayout.computed()
 	static function applyToStyle(doc:Document, styles:CssStyles, el:Element, pName:Null<String>, base:CssStyle):CssStyle {
+		var pKey = normalizePseudoKey(pName);
+		if (live(doc)) {
+			if (doc.animations == null) return base;
+			var values = sample(stateFor(doc), styles, el, pKey, base, a -> a.kind == WebAnimation.KIND_SCRIPT);
+			return values == null ? base : base.with(values);
+		}
 		syncDoc(doc, styles, false, el, pName);
 		var st = stateFor(doc);
-		var pKey = normalizePseudoKey(pName);
 		var effectiveBase = hasAnimatedAncestor(st, el) ? computedWithAnimatedAncestors(st, styles, el, pName) : base;
 		return sampleStyleForElement(st, styles, el, pKey, effectiveBase, true);
 	}
 
 	static function sampleStyleForElement(st:AnimDocState, styles:CssStyles, el:Element, pKey:String, base:CssStyle, includeTransitions:Bool):CssStyle {
+		var values = sample(st, styles, el, pKey, base, a -> includeTransitions || a.kind != WebAnimation.KIND_CSS_TRANS);
+		return values == null ? base : base.with(values);
+	}
+
+	// (the values the animations of el that counts takes give it, over base; null: none in effect)
+	static function sample(st:AnimDocState, styles:CssStyles, el:Element, pKey:String, base:CssStyle, counts:WebAnimation->Bool):Null<Map<Int, Array<CssTerm>>> {
 		// Gather all active animations targeting (el, pKey)
 		var anims:Array<WebAnimation> = [];
 		for (a in st.all) {
@@ -2904,13 +3064,13 @@ class Animations {
 			if (a.effect == null || a.effect.target != el) continue;
 			var ap = a.effect.pseudoElement ?? "";
 			if (ap != pKey) continue;
-			if (!includeTransitions && a.kind == WebAnimation.KIND_CSS_TRANS) continue;
+			if (!counts(a)) continue;
 			if (a.playState() == "idle") continue;
 			var ct = a.effect.computeTiming();
 			if (ct.progress == null) continue;
 			anims.push(a);
 		}
-		if (anims.length == 0) return base;
+		if (anims.length == 0) return null;
 
 		// Sort in cascade application order: CSS Animations -> Script Animations -> CSS Transitions
 		// (Wait: CSS Transitions override CSS Animations & normal styles; Script Animations override CSS Animations)
@@ -2937,13 +3097,13 @@ class Animations {
 				var raw = a.effect.cssFrames;
 				// Note: CSS animation timing function was applied per-keyframe in keyframes, or use CssAnimation.apply with LINEAR if effect easing is linear
 				var defaultEas = a.effect.keyframes.length > 0 ? a.effect.keyframes[0].easing : CssEasing.LINEAR;
-				CssAnimation.apply(raw, currentBase, p, defaultEas, values);
+				CssAnimation.apply(raw, currentBase, p, defaultEas, values, a.effect.composite);
 			} else {
 				applyKeyframeEffect(styles, el, currentBase, a.effect, p, values);
 			}
 		}
 
-		if (!values.keys().hasNext()) return base;
+		if (!values.keys().hasNext()) return null;
 		// Clamp final composited opacity to [0, 1] after all additive/accumulative layers have combined
 		var opVal = values.get(cast Opacity);
 		if (opVal != null) {
@@ -2954,7 +3114,7 @@ class Animations {
 				case _:
 			}
 		}
-		return base.with(values);
+		return values;
 	}
 
 	static inline function cascadePriority(a:WebAnimation):Int {
@@ -2966,12 +3126,10 @@ class Animations {
 		};
 	}
 
-	static function applyKeyframeEffect(styles:CssStyles, el:Element, base:CssStyle, ef:AnimEffect, progress:Float, values:Map<Int, Array<CssTerm>>) {
-		if (ef.keyframes.length == 0) return;
+	// (each keyframe's properties as longhands, computed over base)
+	static function longhands(styles:CssStyles, el:Element, base:CssStyle, ef:AnimEffect):Map<Int, Array<ComputedFrame>> {
 		var rtl = base.keyword(Direction) == "rtl";
-
-		// Expand each keyframe's properties into longhands computed over base
-		var byProp = new Map<Int, Array<{offset:Float, value:Array<CssTerm>, easing:CssEasing, composite:String}>>();
+		var byProp = new Map<Int, Array<ComputedFrame>>();
 		for (kf in ef.keyframes) {
 			if (kf.props.length == 0) continue;
 			var cssBuf = new StringBuf();
@@ -3000,7 +3158,7 @@ class Animations {
 					byProp.set(p, list);
 				}
 				var resolved = (p == Opacity && rawOpacity != null) ? [Number(rawOpacity, false)] : CssTransition.resolved(computedStyle, p);
-				var entry = {offset: kf.computedOffset, value: resolved, easing: kf.easing, composite: effComp};
+				var entry:ComputedFrame = {offset: kf.computedOffset, value: resolved, easing: kf.easing, composite: effComp};
 				if (list.length > 0 && list[list.length - 1].offset == kf.computedOffset) {
 					list[list.length - 1] = entry;
 				} else {
@@ -3008,15 +3166,24 @@ class Animations {
 				}
 			}
 		}
+		return byProp;
+	}
 
-		for (id => list in byProp) {
+	static function applyKeyframeEffect(styles:CssStyles, el:Element, base:CssStyle, ef:AnimEffect, progress:Float, values:Map<Int, Array<CssTerm>>) {
+		if (ef.keyframes.length == 0) return;
+		if (ef.longhands == null || ef.over != base || ef.from != ef.keyframes) {
+			ef.longhands = longhands(styles, el, base, ef);
+			ef.over = base;
+			ef.from = ef.keyframes;
+		}
+		for (id => list in ef.longhands) {
 			var p:CssProperty = cast id;
 			var underlying = values.exists(id) ? values.get(id) : CssTransition.resolved(base, p);
 
 			// Composite each keyframe value against underlying if "add" or "accumulate"
-			function composedVal(item:{offset:Float, value:Array<CssTerm>, easing:CssEasing, composite:String}):Array<CssTerm> {
+			function composedVal(item:ComputedFrame):Array<CssTerm> {
 				if (item.composite == "add" || item.composite == "accumulate") {
-					return combineTerms(p, underlying, item.value, item.composite == "accumulate");
+					return CssAdd.values(p, underlying, item.value, item.composite == "accumulate");
 				}
 				return item.value;
 			}
@@ -3103,105 +3270,6 @@ class Animations {
 		return Math.isNaN(n) ? null : n;
 	}
 
-	static function calcNodeOf(t:CssTerm):Null<CssCalcNode> {
-		return switch t {
-			case Dimension(v, u): Value(v, u);
-			case Percentage(v): Value(v, "%");
-			case Calc(n, _, _): n;
-			case _: null;
-		};
-	}
-
-	static function addCalcTerms(a:CssTerm, b:CssTerm):Null<CssTerm> {
-		var na = calcNodeOf(a), nb = calcNodeOf(b);
-		if (na == null || nb == null) return null;
-		CssCalc.use();
-		var sum = CssCalc.simplify(Sum([na, nb]));
-		return switch sum {
-			case Value(v, "%"): Percentage(v);
-			case Value(v, u): Dimension(v, u);
-			case n: Calc(n, "length-percentage", null);
-		};
-	}
-
-	static function addColors(c:CssColorValue, d:CssColorValue):Null<CssTerm> {
-		if (c.c.length < 3 || d.c.length < 3) return null;
-		var a = CssColors.srgb(c);
-		var b = CssColors.srgb(d);
-		var alphaA = Math.isNaN(c.alpha) ? 1.0 : c.alpha;
-		var alphaB = Math.isNaN(d.alpha) ? 1.0 : d.alpha;
-		var alpha = Math.min(1.0, Math.max(0.0, alphaA + alphaB));
-		// Keep channels unclamped until after interpolation (Web Animations 1 §5.4)
-		var out = [for (k in 0...3) alpha == 0.0 ? 0.0 : (a[k] * alphaA + b[k] * alphaB) / alpha];
-		return Color({space: "rgb", c: out, alpha: alpha});
-	}
-
-	static function isOneBasedFunc(fn:String):Bool {
-		return switch fn {
-			case "scale" | "scaleX" | "scaleY" | "scaleZ" | "scale3d" | "brightness" | "contrast" | "opacity" | "saturate": true;
-			case _: false;
-		};
-	}
-
-	static function combineSingleTerm(a:CssTerm, b:CssTerm, accumulate:Bool):Null<CssTerm> {
-		return switch [a, b] {
-			case [Number(u, _), Number(v, _)]: Number(u + v, false);
-			case [Dimension(u, ua), Dimension(v, ub)] if (ua == ub): Dimension(u + v, ua);
-			case [Percentage(u), Percentage(v)]: Percentage(u + v);
-			case [Dimension(_, _) | Percentage(_) | Calc(_, _, _), Dimension(_, _) | Percentage(_) | Calc(_, _, _)]: addCalcTerms(a, b);
-			case [Color(c), Color(d)]: addColors(c, d);
-			case [Func(fa, argsA), Func(fb, argsB)] if (accumulate && fa == fb && argsA.length == argsB.length):
-				var oneBased = isOneBasedFunc(fa);
-				var out:Array<CssTerm> = [];
-				for (i in 0...argsA.length) {
-					var merged:Null<CssTerm> = switch [argsA[i], argsB[i]] {
-						case [Number(u, _), Number(v, _)]: Number(oneBased ? u + v - 1.0 : u + v, false);
-						case [Percentage(u), Percentage(v)]: Percentage(oneBased ? u + v - 100.0 : u + v);
-						case [Delim(","), Delim(",")]: Delim(",");
-						case _: combineSingleTerm(argsA[i], argsB[i], accumulate);
-					};
-					if (merged == null) return null;
-					out.push(merged);
-				}
-				Func(fa, out);
-			case [Keyword(ka), Keyword(kb)] if (ka == kb): a;
-			case _: null;
-		};
-	}
-
-	static function combineTerms(p:CssProperty, base:Array<CssTerm>, add:Array<CssTerm>, accumulate:Bool):Array<CssTerm> {
-		// Additive list concatenation for transform / filter / backdrop-filter / box-shadow / text-shadow
-		if (p == Transform || p == Filter || p == BackdropFilter) {
-			if (base.length == 1 && base[0].match(Keyword("none"))) return add;
-			if (add.length == 1 && add[0].match(Keyword("none"))) return base;
-			if (!accumulate) return base.concat(add);
-			if (base.length == add.length) {
-				var out:Array<CssTerm> = [];
-				var ok = true;
-				for (i in 0...base.length) {
-					var c = combineSingleTerm(base[i], add[i], true);
-					if (c == null) { ok = false; break; }
-					out.push(c);
-				}
-				if (ok) return out;
-			}
-			return base.concat(add);
-		}
-		if (p == BoxShadow || p == TextShadow) {
-			if (base.length == 1 && base[0].match(Keyword("none"))) return add;
-			if (add.length == 1 && add[0].match(Keyword("none"))) return base;
-			return base.concat([Delim(",")]).concat(add);
-		}
-		if (base.length != add.length) return add;
-		var out:Array<CssTerm> = [];
-		for (i in 0...base.length) {
-			var c = combineSingleTerm(base[i], add[i], accumulate);
-			if (c == null) return add;
-			out.push(c);
-		}
-		return out;
-	}
-
 	// ---- commitStyles() ----
 
 	static function commitStylesOf(anim:WebAnimation) {
@@ -3235,9 +3303,8 @@ class Animations {
 	// ---- getAnimations() & Composite Ordering (Web Animations 1 §5.4 / CSS Animations 2 / CSS Transitions 2) ----
 
 	static function getAnimationsForRoot(doc:Document, root:Node):Array<Dynamic> {
-		if (ensureStylesHook != null) {
-			syncDoc(doc, ensureStylesHook(doc), true, null, null, true);
-		}
+		if (live(doc)) follow(doc);
+		else if (ensureStylesHook != null) syncDoc(doc, ensureStylesHook(doc), true, null, null, true);
 		var st = stateFor(doc);
 		var list:Array<WebAnimation> = [];
 		for (a in st.all) {
@@ -3261,9 +3328,8 @@ class Animations {
 	static function getAnimationsForElement(el:Element, subtree:Bool, hasPseudoFilter:Bool, pseudoFilter:Null<String>):Array<Dynamic> {
 		var doc = el.ownerDocument;
 		if (doc == null) return [];
-		if (ensureStylesHook != null) {
-			syncDoc(doc, ensureStylesHook(doc), subtree, el, pseudoFilter, true);
-		}
+		if (live(doc)) follow(doc);
+		else if (ensureStylesHook != null) syncDoc(doc, ensureStylesHook(doc), subtree, el, pseudoFilter, true);
 		var st = stateFor(doc);
 		var list:Array<WebAnimation> = [];
 		for (a in st.all) {

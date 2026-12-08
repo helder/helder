@@ -9,7 +9,11 @@ import helder.engine.dom.Element;
 import helder.engine.dom.TransitionEvent;
 import helder.engine.ui.Clock;
 
-private typedef Running = {start:CssTransitionStart, begin:Float, started:Bool};
+@:structInit private class Running {
+	public var start:CssTransitionStart;
+	public var begin:Float;
+	public var started:Bool;
+}
 
 // CSS transitions (CSS Transitions 1) on helder's motion clock: an element
 // styled again eases the properties its new style's transition-* name from
@@ -50,6 +54,11 @@ class Transitions implements DocumentView.DocumentMotion {
 		return s;
 	}
 
+	public function laidOut() {}
+
+	public function list():Array<Motions.Motion>
+		return [for (el => r in running) for (x in r.items) {key: x, el: el, base: r.base, begin: x.begin, paused: -1.0, transition: x.start}];
+
 	function ease(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle {
 		var target = now.css;
 		if (target == null || now.anonymous) return now;
@@ -70,7 +79,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		}
 		for (s in starts) {
 			for (x in (r == null ? [] : r.items)) if (x.start.property == s.property) fire(el, "transitioncancel", x, t);
-			var x = {start: s, begin: t, started: false};
+			var x:Running = {start: s, begin: t, started: false};
 			items.push(x);
 			fire(el, "transitionrun", x, t);
 		}

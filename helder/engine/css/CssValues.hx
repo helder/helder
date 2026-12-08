@@ -103,14 +103,17 @@ class CssValues {
 				CssShorthands.serialize(name, texts, true);
 			case Terms(terms):
 				var computed = CssComputed.terms(name, CssCanonical.terms(name, terms), c);
-				CssText.join(CssCanonical.terms(name, computed), t -> text(t, c));
+				written(name, computed, c);
 			case Computed(terms): written(name, terms, c);
 		}
 	}
 
 	// Computed terms as getComputedStyle writes them, colours resolved in the context.
-	public static function written(property:String, terms:Array<CssTerm>, ctx:CssComputeContext):String
-		return CssText.join(CssCanonical.terms(property, terms), t -> text(t, ctx));
+	public static function written(property:String, terms:Array<CssTerm>, ctx:CssComputeContext):String {
+		// (Animations 2 §4.3: an auto duration 0s but where animation-timeline is set: CssStyle.text's)
+		var auto = property == "animation-duration";
+		return CssText.join(CssCanonical.terms(property, terms), t -> auto && t.match(Keyword("auto")) ? "0s" : text(t, ctx));
+	}
 
 	static function text(t:CssTerm, ctx:CssComputeContext):String
 		return switch t {

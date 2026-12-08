@@ -8,18 +8,23 @@ import helder.engine.dom.AnimationEvent;
 import helder.engine.dom.Element;
 import helder.engine.ui.Clock;
 
-private typedef Running = {
-	timing:CssAnimationTiming,
+@:structInit private class Running {
+	public var timing:CssAnimationTiming;
 	// (the clock's time at its local time 0; paused: the local time it stopped at, else -1)
-	begin:Float,
-	paused:Float,
-	frames:Null<CssAnimationFrames>,
+	public var begin:Float;
+	public var paused:Float;
+	public var frames:Null<CssAnimationFrames>;
 	// (the phase and iteration it was last seen in: -1 not yet)
-	phase:Int,
-	iteration:Int
+	public var phase:Int;
+	public var iteration:Int;
+	// (one a timeline drives: its local time there; null: no effect, the timeline not active or not read yet)
+	public var at:Null<Float> = null;
 }
 
-private typedef Animated = {base:CssStyle, items:Array<Running>};
+@:structInit private class Animated {
+	public var base:CssStyle;
+	public var items:Array<Running>;
+}
 
 // CSS animations (CSS Animations 1) on helder's motion clock: the
 // animations an element's style names (CssAnimation) run from when it is
@@ -30,7 +35,9 @@ private typedef Animated = {base:CssStyle, items:Array<Running>};
 // before and after. Where they move only opacity and transforms, the
 // compositor moves its layer alone (DocumentView.composite), nothing
 // styled, laid out or ordered again. animationstart, animationiteration,
-// animationend and animationcancel are fired at the next tick.
+// animationend and animationcancel are fired at the next tick. Those a
+// scroll timeline drives (Timelines) are asked where they are after a
+// scroll or a layout, not each tick.
 @:access(helder.engine.dom.EventTarget)
 @:access(helder.engine.dom.Event)
 class Animations implements DocumentView.DocumentMotion {
@@ -56,12 +63,15 @@ class Animations implements DocumentView.DocumentMotion {
 		var a = running.get(el);
 		if (a == null) return false;
 		var any = false;
-		for (x in a.items) if (moving(x)) {
+		for (x in a.items) if (moving(x) || x.timing.timeline != null && x.at != null) {
 			if (!CssAnimation.composited(x.frames)) return false;
 			any = true;
 		}
 		return any;
 	}
+
+	public function list():Array<Motions.Motion>
+		return [for (el => a in running) for (x in a.items) if (x.frames != null && x.timing.timeline == null && el.isConnected) {key: x, el: el, base: a.base, begin: x.begin, paused: x.paused, animation: x.timing}];
 
 	function animate(el:Element, now:BoxStyle):BoxStyle {
 		var css = now.css;
@@ -81,7 +91,48 @@ class Animations implements DocumentView.DocumentMotion {
 		var s = sample(el, a, now, t);
 		if (s != now) showing.set(el, s) else showing.remove(el);
 		if (Lambda.exists(a.items, moving)) tick();
+		if (Lambda.exists(a.items, x -> x.timing.timeline != null)) drive();
 		return s;
+	}
+
+	var driven = false;
+	var asked = false;
+	var epoch = -1;
+
+	// (from the first element a timeline drives: where each is read again after a scroll)
+	function drive() {
+		if (!driven) {
+			driven = true;
+			view.document.addEventListener("scroll", _ -> scrolled(), {capture: true, passive: true});
+		}
+		if (epoch != view.layoutEpoch) scrolled();
+	}
+
+	// the layout made again
+	public function laidOut()
+		if (driven && epoch != view.layoutEpoch) scrolled();
+
+	function scrolled() {
+		if (asked || view.closed) return;
+		asked = true;
+		Clock.add(_ -> {
+			asked = false;
+			if (view.closed || view.styles == null) return false;
+			epoch = view.layoutEpoch;
+			for (el in [for (el in running.keys()) el]) {
+				var a = running.get(el), changed = false;
+				if (!el.isConnected) continue;
+				for (x in a.items) if (x.timing.timeline != null && x.paused < 0) {
+					var p = Timelines.progress(view, el, x.timing), all = x.timing.delay + CssAnimation.active(x.timing);
+					// (at its very end still in it)
+					var at = p == null ? null : p == 1 ? all * (1 - 1e-9) : p * (all <= 0 ? 1 : all);
+					if (at != x.at) changed = true;
+					x.at = at;
+				}
+				if (changed && !moved(el, a)) view.restyleLater(el);
+			}
+			return false;
+		});
 	}
 
 	// (the animations css names, those running already by their name: their time kept, their timing and keyframes
@@ -93,6 +144,10 @@ class Animations implements DocumentView.DocumentMotion {
 			var k = 0;
 			while (k < was.length && was[k].timing.name != timing.name) k++;
 			var x:Running = k < was.length ? was.splice(k, 1)[0] : {timing: timing, begin: t, paused: -1, frames: null, phase: -1, iteration: 0};
+			if ((timing.timeline == null) != (x.timing.timeline == null)) {
+				x.begin = t;
+				x.at = null;
+			}
 			if (timing.paused && x.paused < 0) x.paused = t - x.begin;
 			else if (!timing.paused && x.paused >= 0) {
 				x.begin = t - x.paused;
@@ -107,7 +162,7 @@ class Animations implements DocumentView.DocumentMotion {
 			running.remove(el);
 			return null;
 		}
-		var made = {base: css, items: items};
+		var made:Animated = {base: css, items: items};
 		running.set(el, made);
 		return made;
 	}
@@ -116,22 +171,22 @@ class Animations implements DocumentView.DocumentMotion {
 	function sample(el:Element, a:Animated, now:BoxStyle, t:Float):BoxStyle {
 		var values = new Map<Int, Array<CssTerm>>();
 		for (x in a.items) {
-			if (x.frames == null) continue;
+			if (x.frames == null || x.timing.timeline != null && x.at == null) continue;
 			var local = local(x, t);
 			seen(el, x, local, t);
 			var p = CssAnimation.progress(x.timing, local);
-			if (p != null) CssAnimation.apply(x.frames, a.base, p, x.timing.easing, values);
+			if (p != null) CssAnimation.apply(x.frames, a.base, p, x.timing.easing, values, x.timing.composite);
 		}
 		if (!values.keys().hasNext()) return now.css == a.base ? now : new CssBoxStyle(a.base);
 		return new CssBoxStyle(a.base.with(values));
 	}
 
 	static inline function local(x:Running, t:Float):Float
-		return x.paused >= 0 ? x.paused : t - x.begin;
+		return x.timing.timeline != null ? x.at ?? 0.0 : x.paused >= 0 ? x.paused : t - x.begin;
 
 	// (one whose values change with time: keyframes, not paused, not settled after its end)
 	static function moving(x:Running):Bool
-		return x.frames != null && x.paused < 0 && x.phase != CssAnimation.AFTER;
+		return x.frames != null && x.timing.timeline == null && x.paused < 0 && x.phase != CssAnimation.AFTER;
 
 	// (the events for the phase and iteration it is in now, against those it was last seen in)
 	function seen(el:Element, x:Running, local:Float, t:Float) {

@@ -22,6 +22,9 @@ class CssShorthands {
 	static final TRANSITION = ["transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"];
 	static final ANIMATION = ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
 		"animation-direction", "animation-fill-mode", "animation-play-state"];
+	static final RESET = ["animation-timeline", "animation-range-start", "animation-range-end"];
+	static final RANGE = ["animation-range-start", "animation-range-end"];
+	static final VIEW = ["view-timeline-name", "view-timeline-axis", "view-timeline-inset"];
 
 	// (a logical border shorthand's sides: the longhands' prefixes)
 	static function borders(shorthand:String):Array<String>
@@ -68,7 +71,7 @@ class CssShorthands {
 	// The longhands' terms of a shorthand's matched terms, null where the value is not one (a shorthand's prose rules).
 	public static function expand(shorthand:String, terms:Array<CssTerm>):Null<Map<String, Array<CssTerm>>> {
 		var out = new Map<String, Array<CssTerm>>();
-		inline function set(l:String, t:Array<CssTerm>)
+		function set(l:String, t:Array<CssTerm>)
 			out.set(l, plain(t));
 		var parts = top(terms);
 		switch shorthand {
@@ -203,7 +206,7 @@ class CssShorthands {
 				} else {
 					var dense = t.exists(x -> x.match(Keyword("dense")));
 					var rowsFlow = halves[0].exists(x -> x.match(Keyword("auto-flow")));
-					inline function tracks(h:Array<CssTerm>):Array<CssTerm>
+					function tracks(h:Array<CssTerm>):Array<CssTerm>
 						return h.filter(x -> !x.match(Keyword("auto-flow" | "dense")));
 					set("grid-auto-flow", rowsFlow ? (dense ? [Keyword("row"), Keyword("dense")] : [Keyword("row")]) : (dense ? [Keyword("column"), Keyword("dense")] : [Keyword("column")]));
 					if (rowsFlow) {
@@ -225,7 +228,7 @@ class CssShorthands {
 				set('$shorthand-end', lines.length > 1 ? lines[1] : ident(lines[0]) ? lines[0] : [Keyword("auto")]);
 			case "grid-area":
 				var lines = slashed(plain(terms));
-				inline function line(k:Int, from:Int):Array<CssTerm>
+				function line(k:Int, from:Int):Array<CssTerm>
 					return k < lines.length ? lines[k] : ident(lines[from]) ? lines[from] : [Keyword("auto")];
 				set("grid-row-start", lines[0]);
 				set("grid-column-start", line(1, 0));
@@ -377,6 +380,28 @@ class CssShorthands {
 					for (k in 0...ANIMATION.length) layers[k].push(parts[k] ?? initial[k]);
 				}
 				for (k in 0...ANIMATION.length) set(ANIMATION[k], CssText.unlayers(layers[k]));
+				for (n in RESET) set(n, initialTerms(n));
+			// (Scroll Animations 1 §4.4: an end left out is its start's range's end)
+			case "animation-range":
+				var starts = [], ends = [];
+				for (l in CssText.layers(plain(terms))) {
+					var n = l.length > 1 && ranged(l[0]) && !l[1].match(Keyword(_)) ? 2 : 1;
+					starts.push(l.slice(0, n));
+					ends.push(l.length > n ? l.slice(n) : [ranged(l[0]) ? l[0] : Keyword("normal")]);
+				}
+				set(RANGE[0], CssText.unlayers(starts));
+				set(RANGE[1], CssText.unlayers(ends));
+			case "scroll-timeline" | "view-timeline":
+				var names = [], axes = [], insets = [];
+				for (l in CssText.layers(plain(terms))) {
+					names.push([l[0]]);
+					axes.push([l.slice(1).find(axis) ?? Keyword("block")]);
+					var inset = l.slice(1).filter(t -> !axis(t));
+					insets.push(inset.length == 0 ? [Keyword("auto")] : inset);
+				}
+				set('$shorthand-name', CssText.unlayers(names));
+				set('$shorthand-axis', CssText.unlayers(axes));
+				if (shorthand == "view-timeline") set(VIEW[2], CssText.unlayers(insets));
 			// (Overflow 4 §4.1: none, or the lines and ellipsis, continue collapse, -webkit-legacy's)
 			case "line-clamp":
 				var lines:Array<CssTerm> = [], ellipsis = null, legacy = false, none = false;
@@ -418,11 +443,11 @@ class CssShorthands {
 		for (l in ls) if (!texts.exists(l)) return "";
 		var wide = ls.map(l -> texts[l]).filter(v -> ["initial", "inherit", "unset", "revert", "revert-layer"].contains(v));
 		if (wide.length > 0) return wide.length == ls.length && wide.foreach(w -> w == wide[0]) ? wide[0] : "";
-		inline function v(l:String):String
+		function v(l:String):String
 			return texts[l];
-		inline function isInitial(l:String):Bool
+		function isInitial(l:String):Bool
 			return texts[l] == (initials != null && initials.exists(l) ? initials[l] : initialText(l, computed));
-		inline function omitting(names:Array<String>, fallback:String):String {
+		function omitting(names:Array<String>, fallback:String):String {
 			var kept = names.filter(n -> !isInitial(n)).map(n -> v(n));
 			return kept.length == 0 ? v(fallback) : kept.join(" ");
 		}
@@ -484,7 +509,7 @@ class CssShorthands {
 				b == a && isIdent(a) || b == "auto" && !isIdent(a) ? a : '$a / $b';
 			case "grid-area":
 				var rs = v("grid-row-start"), cs = v("grid-column-start"), re = v("grid-row-end"), ce = v("grid-column-end");
-				inline function omits(end:String, start:String):Bool
+				function omits(end:String, start:String):Bool
 					return end == start && isIdent(start) || end == "auto" && !isIdent(start);
 				var out = [rs, cs, re, ce];
 				if (omits(ce, cs)) {
@@ -542,7 +567,7 @@ class CssShorthands {
 				for (n in names) if (lists[n].length != count) return "";
 				var layers = [];
 				for (k in 0...count) {
-					inline function at(n:String)
+					function at(n:String)
 						return lists[n][k];
 					var parts = [];
 					if (at("background-image") != "none") parts.push(at("background-image"));
@@ -588,6 +613,20 @@ class CssShorthands {
 					out.length == 0 ? "all" : out.join(" ");
 				});
 			// (each animation: what isn't initial, the duration where a delay follows, the name last)
+			case "animation" if (RESET.exists(n -> !isInitial(n))): "";
+			case "animation-range":
+				layered(RANGE, texts, l -> {
+					var start = l[0].split(" ");
+					var end = start[0] == "normal" || !~/^[a-z-]+$/.match(start[0]) ? "normal" : start[0];
+					l[1] == end || end == "normal" && l[1] == "100%" && l[0].endsWith("%") ? l[0] : '${l[0]} ${l[1]}';
+				});
+			case "scroll-timeline" | "view-timeline":
+				layered(shorthand == "view-timeline" ? VIEW : VIEW.slice(0, 2).map(n -> n.replace("view", "scroll")), texts, l -> {
+					var out = [l[0]];
+					if (l[1] != "block") out.push(l[1]);
+					if (l.length > 2 && l[2] != "auto") out.push(l[2]);
+					out.join(" ");
+				});
 			case "animation":
 				layered(ANIMATION, texts, l -> {
 					var out = [];
@@ -620,6 +659,16 @@ class CssShorthands {
 		}
 	}
 
+	// (a timeline's range: cover, contain, entry...)
+	static function ranged(t:CssTerm):Bool
+		return switch t {
+			case Keyword(k): k != "normal";
+			case _: false;
+		}
+
+	static function axis(t:CssTerm):Bool
+		return t.match(Keyword("block" | "inline" | "x" | "y"));
+
 	// ---- grid-template
 
 	// none; rows / columns; or the areas' form: [names] "row" size [names] ... [/ columns]
@@ -640,7 +689,7 @@ class CssShorthands {
 		// (rows: names merged where two meet, auto for a row without a size)
 		var rows:Array<CssTerm> = [], areas:Array<CssTerm> = [];
 		var k = 0, h = halves[0];
-		inline function names(into:Array<CssTerm>, b:CssTerm)
+		function names(into:Array<CssTerm>, b:CssTerm)
 			switch [into.length > 0 ? into[into.length - 1] : null, b] {
 				case [Brackets("[", a), Brackets("[", c)]: into[into.length - 1] = Brackets("[", a.concat(c));
 				case _: into.push(b);

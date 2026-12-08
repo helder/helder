@@ -5,8 +5,24 @@ using StringTools;
 // The HTML fragment serialization algorithm (HTML 13.3), without recursion:
 // a parser's tree can be as deep as its input is long.
 @:noCompletion class Serializer {
+	// an XML document's nodes as XML (XmlSerializer's, where a script's DOM links it)
+	public static var xml:Null<Node->String> = null;
+
+	static function isXml(n:Node):Bool {
+		var d = n.ownerDocument;
+		return xml != null && d != null && d.contentType != "text/html";
+	}
+
 	// a node's children (innerHTML; a template's: its contents')
 	public static function children(node:Node):String {
+		if (isXml(node)) {
+			var out = new StringBuf(), c = first(node);
+			while (c != null) {
+				out.add(xml(c));
+				c = c.nextSibling;
+			}
+			return out.toString();
+		}
 		if (node.nodeType == Node.ELEMENT_NODE && isVoid(cast node)) return "";
 		var buf = new StringBuf();
 		write(buf, first(node), false);
@@ -16,6 +32,7 @@ using StringTools;
 	// the node with its own markup (outerHTML; a document or fragment: its children)
 	public static function node(node:Node):String {
 		if (node.nodeType == Node.DOCUMENT_NODE || node.nodeType == Node.DOCUMENT_FRAGMENT_NODE) return children(node);
+		if (isXml(node)) return xml(node);
 		var buf = new StringBuf();
 		write(buf, node, true);
 		return buf.toString();

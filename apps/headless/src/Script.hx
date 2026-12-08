@@ -54,7 +54,6 @@ class Script {
 		Promises.clearQueues();
 		Frames.callbacks = [];
 		Frames.scheduled = false;
-		Frames.watchers.resize(0);
 		Frames.lists.resize(0);
 		Frames.smoothAnims.resize(0);
 		Frames.pendingScrollEnds.resize(0);
@@ -63,8 +62,9 @@ class Script {
 		Frames.docWinPos.clear();
 		Frames.activeDocAnim.clear();
 		Frames.activeElAnim.clear();
+		if (Frames.onReset != null) Frames.onReset();
 		// (a live page's document stays, its listeners don't)
-		Frames.scrollHookedDoc = null;
+		helder.js.dom.Watchers.reset();
 		Dom.globalHandlers.clear();
 		Realm.reset(true);
 	}

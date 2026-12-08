@@ -168,6 +168,11 @@ class BuildCommand {
 		}
 	}
 
+	static function sources():Array<String> {
+		var dir = Path.removeTrailingSlashes(Sys.getCwd()).split("\\").join("/");
+		return ~/[,=]/.match(dir) ? [] : ["-D", 'hxmc.paths=$dir=.,$dir/node_modules/@hxmc/cli/hxmc/bootstrap/hxmc-std=hxmc'];
+	}
+
 	// one build by the compiler (a server's when given), its time and size
 	// printed; pack (after a build that compiled) makes what the build is
 	// for from its output (an APK, a bundle) and names it, a thrown message
@@ -180,7 +185,8 @@ class BuildCommand {
 		var words = e.args().concat(switch mode {
 			// (-D helder.release: what only development has left out)
 			// (fixups as chains: a table of every pointer less, 160 KB of the browser's; an Intel Mac's oldest macOS may not read them)
-			case Release: ["-dce", "full", "-D", "helder.release"].concat(e.target == "macos-arm64" ? ["-D", "hxmc.fixup-chains"] : []).concat(AssetStep.define(exe));
+			// (its sources named from the project: no one's folders in what ships, and 60 KB less of them in the browser's)
+			case Release: ["-dce", "full", "-D", "helder.release"].concat(sources()).concat(e.target == "macos-arm64" ? ["-D", "hxmc.fixup-chains"] : []).concat(AssetStep.define(exe));
 			case Dev: ["-D", "hxmc.dev", "-D", "disable-hxb-cache"];
 		}).concat(extra ?? []);
 		words = words.concat(["--custom-target", 'hxmc=$exe']);

@@ -528,6 +528,7 @@ class Styles {
 		setupCssOm();
 		HeadlessLayout.install();
 		Animations.setup();
+		Svgs.setup();
 	}
 
 	// ---- Full CSSOM setup (only reachable from setupInline / dom.style)
@@ -1771,6 +1772,7 @@ private class HeadlessLayout {
 		Styles.syncHostHook = syncHost;
 		Styles.fastComputedHook = fastComputed;
 		Animations.ensureStylesHook = ensureStyles;
+		Watchers.around = around;
 		Frames.headless = {
 			computed: computed,
 			metrics: metrics,
@@ -2083,6 +2085,31 @@ private class HeadlessLayout {
 		syncedShadowVer = doc.shadowVersion;
 		syncedVW = ctx.width;
 		syncedVH = ctx.height;
+	}
+
+	static function around(el:Element):{parent:Null<Element>, clips:Int} {
+		inline function clips(x:String, y:String):Int
+			return (x == "visible" ? 0 : 1) | (y == "visible" ? 0 : 2);
+		@:privateAccess {
+			var page = livePage(el.ownerDocument), up = Frames.composedParentEl(el);
+			if (page == null) {
+				var m = Frames.metricsOf(el);
+				return m == null ? {parent: up, clips: 0} : {parent: Frames.containingBlockElement(el, m), clips: m.isInline ? 0 : clips(m.overflowX, m.overflowY)};
+			}
+			function style(e:Element):Null<helder.engine.ui.box.BoxStyle> {
+				for (b in page.view.boxesOf(e)) if (b.pseudo == null) return b.style;
+				return null;
+			}
+			var s = style(el);
+			if (s == null) return {parent: up, clips: 0};
+			if (s.position == "fixed") up = null;
+			else if (s.position == "absolute") while (up != null) {
+				var p = style(up);
+				if (p != null && (p.position != "static" || p.transformed)) break;
+				up = Frames.composedParentEl(up);
+			}
+			return {parent: up, clips: clips(s.overflowX, s.overflowY)};
+		}
 	}
 
 	static function ensureStyles(doc:Document):helder.engine.css.CssStyles {

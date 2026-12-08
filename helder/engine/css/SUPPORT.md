@@ -6,7 +6,7 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 376 supported, 352 planned, 42 out, 63 compat;
+Properties: 390 supported, 338 planned, 42 out, 63 compat;
 every supported one held by the closed world (helder.engine.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
@@ -96,10 +96,10 @@ every supported one held by the closed world (helder.engine.ui's CompiledStyles)
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `animation-composition` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
-| `animation-delay-end` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
-| `animation-delay-start` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
-| `animation-timeline` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
+| `animation-composition` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `animation-delay-end` | planned |  |  | Animations 2's delay ranges: not yet |
+| `animation-delay-start` | planned |  |  | Animations 2's delay ranges: not yet |
+| `animation-timeline` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
 
 ### css-backgrounds-3
 
@@ -288,10 +288,10 @@ Reftests in css/css-break: 53/62 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `color-adjust` | planned |  |  | color-scheme and forced colors: not read yet |
-| `color-scheme` | planned |  |  | color-scheme and forced colors: not read yet |
-| `forced-color-adjust` | planned |  |  | color-scheme and forced colors: not read yet |
-| `print-color-adjust` | planned |  |  | color-scheme and forced colors: not read yet |
+| `color-adjust` | planned |  |  | forced colors and print-color-adjust: not read yet |
+| `color-scheme` | supported |  |  | color-scheme: CssScheme.test.hx |
+| `forced-color-adjust` | planned |  |  | forced colors and print-color-adjust: not read yet |
+| `print-color-adjust` | planned |  |  | forced colors and print-color-adjust: not read yet |
 
 ### css-color-hdr-1
 
@@ -1231,17 +1231,17 @@ Reftests in css/css-page: 178/203 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `animation-range` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `animation-range-end` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `animation-range-start` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `scroll-timeline` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `scroll-timeline-axis` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `scroll-timeline-name` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-scope` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline-axis` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline-inset` | planned |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline-name` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `animation-range` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `animation-range-end` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `animation-range-start` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `scroll-timeline` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `scroll-timeline-axis` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `scroll-timeline-name` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `timeline-scope` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `view-timeline` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `view-timeline-axis` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `view-timeline-inset` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
+| `view-timeline-name` | supported |  |  | scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations |
 
 ### strokes
 
@@ -1504,7 +1504,7 @@ Reftests in css/css-page: 178/203 pass.
 |---|---|---|---|
 | `abs()` | supported |  |  |
 | `acos()` | supported |  |  |
-| `alpha()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `alpha()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `anchor()` | supported |  |  |
 | `anchor-size()` | supported |  |  |
 | `asin()` | supported |  |  |
@@ -1522,13 +1522,13 @@ Reftests in css/css-page: 178/203 pass.
 | `clamp()` | supported |  |  |
 | `click()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `color()` | supported |  |  |
-| `color-interpolate()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
-| `color-layers()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `color-interpolate()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
+| `color-layers()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `color-mix()` | supported |  |  |
 | `conic-gradient()` | supported |  |  |
 | `content()` | supported |  |  |
 | `contrast()` | supported |  |  |
-| `contrast-color()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `contrast-color()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `control-value()` | planned |  | control-value(): not yet |
 | `cos()` | supported |  |  |
 | `counter()` | supported |  |  |
@@ -1538,9 +1538,9 @@ Reftests in css/css-page: 178/203 pass.
 | `cubic-bezier()` | supported |  |  |
 | `cycle()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `dblclick()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
-| `device-cmyk()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `device-cmyk()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `drop-shadow()` | supported |  |  |
-| `dynamic-range-limit-mix()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `dynamic-range-limit-mix()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `element()` | supported |  |  |
 | `ellipse()` | supported |  |  |
 | `env()` | supported |  |  |
@@ -1552,13 +1552,13 @@ Reftests in css/css-page: 178/203 pass.
 | `focusin()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `focusout()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `grayscale()` | supported |  |  |
-| `hdr-color()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `hdr-color()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `hsl()` | supported |  |  |
 | `hsla()` | supported |  |  |
 | `hue-rotate()` | supported |  |  |
 | `hwb()` | supported |  |  |
 | `hypot()` | supported |  |  |
-| `ictcp()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `ictcp()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `ident()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `if()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `image()` | planned |  | Images 4 and 5 (image(), cross-fade(), stripes()): not yet |
@@ -1569,13 +1569,13 @@ Reftests in css/css-page: 178/203 pass.
 | `integrity()` | planned |  | url() modifiers and url-pattern(): not yet |
 | `interpolate()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `invert()` | supported |  |  |
-| `jzazbz()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
-| `jzczhz()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `jzazbz()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
+| `jzczhz()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `keypress()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `lab()` | supported |  |  |
 | `lch()` | supported |  |  |
 | `leader()` | supported |  |  |
-| `light-dark()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `light-dark()` | supported |  |  |
 | `linear()` | supported |  |  |
 | `linear-gradient()` | supported |  |  |
 | `log()` | supported |  |  |
@@ -1628,7 +1628,7 @@ Reftests in css/css-page: 178/203 pass.
 | `scaleX()` | supported |  |  |
 | `scaleY()` | supported |  |  |
 | `scaleZ()` | planned |  | 3D transforms: not yet |
-| `scroll()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
+| `scroll()` | supported |  |  |
 | `sepia()` | supported |  |  |
 | `shape()` | planned |  | path() and shape(), motion paths: not yet |
 | `sibling-count()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
@@ -1663,8 +1663,8 @@ Reftests in css/css-page: 178/203 pass.
 | `url()` | supported |  |  |
 | `url-pattern()` | planned |  | url() modifiers and url-pattern(): not yet |
 | `var()` | supported |  |  |
-| `view()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
-| `wcag2()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `view()` | supported |  |  |
+| `wcag2()` | planned |  | Color 5 (contrast-color(), alpha() and the rest): not yet |
 | `xywh()` | supported |  |  |
 
 ## Media features

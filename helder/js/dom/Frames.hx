@@ -22,35 +22,56 @@ using StringTools;
 typedef Rect = Geometry.DomRect;
 
 // (Layout metrics for a laid-out element, supplied by headless layout hook when doc.host == null)
-typedef BoxMetrics = {
-	rects:Array<Array<Float>>,
-	border:Array<Float>,        // [top, right, bottom, left]
-	padding:Array<Float>,       // [top, right, bottom, left]
-	margin:Array<Float>,        // [top, right, bottom, left]
-	scrollMargin:Array<Float>,  // [top, right, bottom, left]
-	scrollPadding:Array<Float>, // [top, right, bottom, left]
-	scrollWidth:Float,
-	scrollHeight:Float,
-	scrollOriginX:Float,        // minimum scrollLeft (0 for LTR, negative for RTL/vertical-rl)
-	scrollOriginY:Float,        // minimum scrollTop (0 for top-to-bottom, negative for bottom-to-top)
-	contentMinX:Float,          // scrollable content min X in doc coords
-	contentMinY:Float,          // scrollable content min Y in doc coords
-	writingMode:String,
-	direction:String,
-	isInline:Bool,
-	isTableOrCell:Bool,
-	isPositioned:Bool,
-	isAbsolute:Bool,
-	isFixed:Bool,
-	isFixedCb:Bool,
-	isScrollContainer:Bool,
-	isScrollableX:Bool,
-	isScrollableY:Bool,
-	overflowX:String,
-	overflowY:String,
-	displayNone:Bool,
-	displayContents:Bool,
-	zoom:Float
+@:structInit class Spot {
+	public var x:Float;
+	public var y:Float;
+}
+
+@:structInit class WindowBox {
+	public var x:Float;
+	public var y:Float;
+	public var w:Float;
+	public var h:Float;
+}
+
+@:structInit class BoxMetrics {
+	public var rects:Array<Array<Float>>;
+	public var border:Array<Float>;
+	// [top, right, bottom, left]
+	public var padding:Array<Float>;
+	// [top, right, bottom, left]
+	public var margin:Array<Float>;
+	// [top, right, bottom, left]
+	public var scrollMargin:Array<Float>;
+	// [top, right, bottom, left]
+	public var scrollPadding:Array<Float>;
+	// [top, right, bottom, left]
+	public var scrollWidth:Float;
+	public var scrollHeight:Float;
+	public var scrollOriginX:Float;
+	// minimum scrollLeft (0 for LTR, negative for RTL/vertical-rl)
+	public var scrollOriginY:Float;
+	// minimum scrollTop (0 for top-to-bottom, negative for bottom-to-top)
+	public var contentMinX:Float;
+	// scrollable content min X in doc coords
+	public var contentMinY:Float;
+	// scrollable content min Y in doc coords
+	public var writingMode:String;
+	public var direction:String;
+	public var isInline:Bool;
+	public var isTableOrCell:Bool;
+	public var isPositioned:Bool;
+	public var isAbsolute:Bool;
+	public var isFixed:Bool;
+	public var isFixedCb:Bool;
+	public var isScrollContainer:Bool;
+	public var isScrollableX:Bool;
+	public var isScrollableY:Bool;
+	public var overflowX:String;
+	public var overflowY:String;
+	public var displayNone:Bool;
+	public var displayContents:Bool;
+	public var zoom:Float;
 }
 
 // (Lazy headless cascade/layout hook registered by Styles.setupInline() so Frames.setup()
@@ -109,42 +130,16 @@ class CaretPos {
 	}
 }
 
-private typedef Observed = {target:Element, last:Array<Float>, state:Int};
-
-private typedef SmoothAnim = {
-	doc:Null<Document>,
-	el:Null<Element>,
-	startX:Float,
-	startY:Float,
-	targetX:Float,
-	targetY:Float,
-	step:Int,
-	totalSteps:Int,
-	onDone:Bool->Void
-};
-
-// (a ResizeObserver's or an IntersectionObserver's: its targets and callback)
-class Watcher {
-	public final callback:Dynamic;
-	public final resize:Bool;
-	public final targets:Array<Observed> = [];
-	public var thresholds:Array<Float> = [0];
-	public var root:Null<Element> = null;
-	public var margin:Null<Array<Float>> = null;
-	public var percent:Array<Bool> = [];
-	public var marginText = "0px 0px 0px 0px";
-	public var self:Dynamic = null;
-	public var lastLayout = -1;
-	public var lastScrollX = Math.NaN;
-	public var lastScrollY = Math.NaN;
-	public var dirty = true;
-	// (the window whose script made it)
-	public final view = Dom.view();
-
-	public function new(callback, resize) {
-		this.callback = callback;
-		this.resize = resize;
-	}
+@:structInit private class SmoothAnim {
+	public var doc:Null<Document>;
+	public var el:Null<Element>;
+	public var startX:Float;
+	public var startY:Float;
+	public var targetX:Float;
+	public var targetY:Float;
+	public var step:Int;
+	public var totalSteps:Int;
+	public var onDone:Bool->Void;
 }
 
 // The rendering's update as a script sees it (HTML 8.1.7.3) & CSSOM View Module:
@@ -159,22 +154,24 @@ class Frames {
 	static var callbacks:Array<{id:Int, fn:Dynamic}> = [];
 	static var next = 1;
 	static var scheduled = false;
-	static var layoutVersion = 0;
-	static var scrollHookedDoc:Null<Document> = null;
-	static final watchers:Array<Watcher> = [];
 	static final lists:Array<MediaList> = [];
 
 	// Registered by Styles.setupInline() so closed-world dom.frames links no CSS parser
 	public static var headless:Null<HeadlessEngine> = null;
+	// (an SVG element's rectangle, those of an svg at a point: Svgs')
+	public static var svgRect:Null<Element->Null<Array<Float>>> = null;
+	public static var svgUnder:Null<(Element, Float, Float) -> Array<Element>> = null;
+	// (a text's advance in a font, the font's ascent and descent: Canvases')
+	public static var textSize:Null<(String, String) -> Array<Float>> = null;
 	// Registered by Animations.setup() so closed-world dom.frames links no Web Animations
 	public static var onFrame:Null<Float->Void> = null;
 	public static var hasPendingFrames:Null<Void->Bool> = null;
 	public static var onReset:Null<Void->Void> = null;
 
 	// Per-document viewport scroll & window position, and per-element scroll offsets (headless)
-	static final docScroll = new ObjectMap<Document, {x:Float, y:Float}>();
-	static final elScroll = new ObjectMap<Element, {x:Float, y:Float}>();
-	static final docWinPos = new ObjectMap<Document, {x:Float, y:Float, w:Float, h:Float}>();
+	static final docScroll = new ObjectMap<Document, Spot>();
+	static final elScroll = new ObjectMap<Element, Spot>();
+	static final docWinPos = new ObjectMap<Document, WindowBox>();
 	static final activeDocAnim = new ObjectMap<Document, SmoothAnim>();
 	static final activeElAnim = new ObjectMap<Element, SmoothAnim>();
 	static final smoothAnims:Array<SmoothAnim> = [];
@@ -529,88 +526,16 @@ class Frames {
 			return new JsDom(proto("CSSStyleDeclaration"), new Styles.Computed(el, pseudo), true);
 		}));
 
-		var rs = iface("ResizeObserver", null, 1, (a, nt) -> watcher(a, nt, "ResizeObserver", true));
-		var is = iface("IntersectionObserver", null, 1, (a, nt) -> {
-			var o = watcher(a, nt, "IntersectionObserver", false);
-			var w:Watcher = (o : JsDom).target;
-			var d = dict(arg(a, 1));
-			var root = member(d, "root");
-			if (!absent(root) && root != null) w.root = of(root, Element, "Element");
-			var rm = member(d, "rootMargin");
-			if (!absent(rm) && str(rm) != "") {
-				var parts = ~/\s+/g.split(StringTools.trim(str(rm))), n:Array<Float> = [], pc = [];
-				for (p in parts) {
-					var v = Std.parseFloat(p), unit = ~/^[-+0-9.eE]+/.replace(p, "").toLowerCase();
-					if (parts.length > 4 || Math.isNaN(v) || unit != "px" && unit != "%" && !(unit == "" && v == 0))
-						return error("SyntaxError", "Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.");
-					n.push(v);
-					pc.push(unit == "%");
-				}
-				var at = switch n.length {
-					case 1: [0, 0, 0, 0];
-					case 2: [0, 1, 0, 1];
-					case 3: [0, 1, 2, 1];
-					case _: [0, 1, 2, 3];
-				}
-				w.margin = [for (k in at) n[k]];
-				w.percent = [for (k in at) pc[k]];
-				w.marginText = [for (k in at) n[k] + (pc[k] ? "%" : "px")].join(" ");
-			}
-			var t = member(d, "threshold");
-			if (!absent(t)) {
-				var list = isObject(t) ? [for (x in sequence(t)) num(x)] : [num(t)];
-				for (x in list) if (x < 0 || x > 1 || Math.isNaN(x)) return error("RangeError", "Threshold values must be numbers between 0 and 1");
-				list.sort(Reflect.compare);
-				w.thresholds = list.length == 0 ? [0] : list;
-			}
-			return o;
-		});
-		attr(is, "root", t -> wrap(self(t, Watcher).root));
-		attr(is, "rootMargin", t -> self(t, Watcher).marginText);
-		attr(is, "thresholds", t -> array(cast self(t, Watcher).thresholds));
-		op(is, "takeRecords", 0, (t, _) -> array([]));
-		for (p in [rs, is]) {
-			op(p, "observe", 1, (t, a) -> {
-				var w = self(t, Watcher), el = of(a[0], Element, "Element");
-				for (o in w.targets) if (o.target == el) return undef();
-				w.targets.push({target: el, last: null, state: -1});
-				w.dirty = true;
-				if (watchers.indexOf(w) < 0) watchers.push(w);
-				for (host in [Dom.document.host, el.ownerDocument.host]) if (host != null && host.laidOut == null) host.laidOut = () -> {
-					layoutVersion++;
-					var ms = frameTimestamp(Clock.now);
-					for (x in watchers.copy()) observe(x, ms);
-				};
-				if (!w.resize && scrollHookedDoc != Dom.document) {
-					scrollHookedDoc = Dom.document;
-					Dom.document.addEventListener("scroll", _ -> if (watchers.length > 0) schedule());
-				}
-				schedule();
-				return undef();
-			});
-			op(p, "unobserve", 1, (t, a) -> {
-				var w = self(t, Watcher), el = of(a[0], Element, "Element");
-				for (o in w.targets.copy()) if (o.target == el) w.targets.remove(o);
-				return undef();
-			});
-			op(p, "disconnect", 0, (t, _) -> {
-				var w = self(t, Watcher);
-				w.targets.resize(0);
-				watchers.remove(w);
-				return undef();
-			});
-		}
-		// (a window's program over: its observers and lists)
+		Watchers.setup();
+		// (a window's program over: its lists)
 		Dom.unloads.push(scope -> {
-			for (w in watchers.copy()) if (w.view == scope) watchers.remove(w);
 			for (l in lists.copy()) if (l.view == scope) lists.remove(l);
 		});
-		for (name in ["ResizeObserverEntry", "IntersectionObserverEntry", "ResizeObserverSize"]) iface(name, null);
 	}
 
 	// ---- Window / Document / Element scroll helpers
 
-	static function winPos(doc:Null<Document>):{x:Float, y:Float, w:Float, h:Float} {
+	static function winPos(doc:Null<Document>):WindowBox {
 		if (doc == null) return {x: 0, y: 0, w: 800, h: 600};
 		var p = docWinPos.get(doc);
 		if (p == null) {
@@ -620,7 +545,7 @@ class Frames {
 		return p;
 	}
 
-	public static function getWinScroll(doc:Null<Document>):{x:Float, y:Float} {
+	public static function getWinScroll(doc:Null<Document>):Spot {
 		if (doc == null) return {x: 0, y: 0};
 		var h = doc.host;
 		if (h != null) {
@@ -1504,7 +1429,7 @@ class Frames {
 
 	// ---- Hit testing & caret
 
-	static function requirePointArgs(a:Array<Dynamic>, method:String, ifaceName:String):{x:Float, y:Float} {
+	static function requirePointArgs(a:Array<Dynamic>, method:String, ifaceName:String):Spot {
 		if (a.length < 2)
 			return error("TypeError", 'Failed to execute \'$method\' on \'$ifaceName\': 2 arguments required, but only ${a.length} present.');
 		var x = num(a[0]);
@@ -1536,6 +1461,7 @@ class Frames {
 
 	static function elementsFromPointForRoot(targetRoot:Node, doc:Document, x:Float, y:Float):Array<Element> {
 		var raw = elementsFromPointOf(doc, x, y);
+		if (svgUnder != null && Lambda.exists(raw, e -> e.localName == "svg")) raw = [for (e in raw) for (hit in (e.localName == "svg" ? svgUnder(e, x, y).concat([e]) : [e])) hit];
 		var out:Array<Element> = [];
 		var seen = new ObjectMap<Element, Bool>();
 		for (el in raw) {
@@ -1739,12 +1665,6 @@ class Frames {
 	static function made(r:Rect):Dynamic
 		return new JsDom(r.writable ? (domRectProto ?? proto("DOMRect")) : (domRectReadOnlyProto ?? proto("DOMRectReadOnly")), r);
 
-	static function watcher(a:Array<Dynamic>, nt:Dynamic, name:String, resize:Bool):Dynamic {
-		if (!isCallable(a[0])) return error("TypeError", "Failed to construct '" + name + "': parameter 1 is not of type 'Function'.");
-		var w = new Watcher(a[0], resize);
-		return w.self = new JsDom(protoFor(nt, name), w);
-	}
-
 	// (laid out: the program's document, or a frame's with a page of its own)
 	static inline function shown(doc:Null<Document>):Bool
 		return doc != null && (doc == Dom.document || doc.host != null);
@@ -1777,6 +1697,11 @@ class Frames {
 		var doc = n.ownerDocument;
 		if (doc == null) return [];
 		var l = doc.host;
+		if (svgRect != null && n.nodeType == Node.ELEMENT_NODE) {
+			if (l != null && !observing) l.flush();
+			var r = svgRect(cast n);
+			if (r != null) return [r];
+		}
 		if (l != null) {
 			if (!observing) l.flush();
 			return l.rects(n);
@@ -1849,7 +1774,10 @@ class Frames {
 			l.flush();
 			var raw = l.rects(e);
 			var len = raw.length;
-			if (len == 0) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+			if (len == 0) {
+				var r = svgRect == null ? null : svgRect(e);
+				return r == null ? makeDomRect(0.0, 0.0, 0.0, 0.0) : makeDomRect(r[0], r[1], r[2], r[3]);
+			}
 			var r0 = raw[0];
 			if (len == 1) return makeDomRect(r0[0], r0[1], r0[2], r0[3]);
 			var minX = r0[0], minY = r0[1], maxX = r0[0] + r0[2], maxY = r0[1] + r0[3];
@@ -1863,53 +1791,8 @@ class Frames {
 			}
 			return makeDomRect(minX, minY, maxX - minX, maxY - minY);
 		}
-		if (doc != Dom.document) return makeDomRect(0.0, 0.0, 0.0, 0.0);
-		if (headless == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
-		var m = headless.metrics(e);
-		if (m == null || m.rects.length == 0) return makeDomRect(0.0, 0.0, 0.0, 0.0);
-		var ox = 0.0, oy = 0.0;
-		var fixedToViewport = false;
-		var curEl:Null<Element> = e;
-		var curM:Null<BoxMetrics> = m;
-		while (curEl != null) {
-			if (curM != null && curM.isFixed) {
-				var cb = containingBlockElement(curEl, curM);
-				if (cb == null) {
-					fixedToViewport = true;
-					break;
-				}
-				curEl = cb;
-			} else {
-				curEl = containingBlockElement(curEl, curM);
-				if (curEl == null) break;
-			}
-			if (isViewportScroller(curEl, doc)) break;
-			var ps = elScroll.get(curEl);
-			if (ps != null) {
-				ox += ps.x;
-				oy += ps.y;
-			}
-			curM = metricsOf(curEl);
-		}
-		if (!fixedToViewport) {
-			var ws = getWinScroll(doc);
-			ox += ws.x;
-			oy += ws.y;
-		}
-		var raw = m.rects;
-		var len = raw.length;
-		var r0 = raw[0];
-		if (len == 1) return makeDomRect(r0[0] - ox, r0[1] - oy, r0[2], r0[3]);
-		var minX = r0[0], minY = r0[1], maxX = r0[0] + r0[2], maxY = r0[1] + r0[3];
-		for (i in 1...len) {
-			var r = raw[i];
-			var rx = r[0], ry = r[1], rx1 = rx + r[2], ry1 = ry + r[3];
-			if (rx < minX) minX = rx;
-			if (ry < minY) minY = ry;
-			if (rx1 > maxX) maxX = rx1;
-			if (ry1 > maxY) maxY = ry1;
-		}
-		return makeDomRect(minX - ox, minY - oy, maxX - minX, maxY - minY);
+		var b = bounds(e);
+		return makeDomRect(b[0], b[1], b[2], b[3]);
 	}
 
 	static function rangeBoundingRect(r:Range):Dynamic {
@@ -1981,6 +1864,7 @@ class Frames {
 		smoothAnims.resize(0);
 		pendingScrollEnds.resize(0);
 		lists.resize(0);
+		Watchers.reset();
 		if (onReset != null) onReset();
 		Clock.clear();
 	}
@@ -2049,7 +1933,7 @@ class Frames {
 		var now = callbacks;
 		callbacks = [];
 		for (c in now) try call1(c.fn, undef(), ms) catch (e:Dynamic) Dom.report(e);
-		for (w in watchers.copy()) observe(w, ms);
+		Watchers.run(ms);
 		changes();
 	}
 
@@ -2078,81 +1962,6 @@ class Frames {
 			e.isTrusted = true;
 			l.dispatch(e);
 		}
-	}
-
-	static function observe(w:Watcher, ms:Float) {
-		if (w.targets.length == 0) return;
-		observing = true;
-		var entries = try observed(w, ms) catch (e:Dynamic) {
-			observing = false;
-			throw e;
-		}
-		observing = false;
-		if (entries != null && entries.length > 0) try call2(w.callback, w.self, array(entries), w.self) catch (e:Dynamic) Dom.report(e);
-	}
-
-	static function observed(w:Watcher, ms:Float):Null<Array<Dynamic>> {
-		var host = Dom.documentOf(w.view).host;
-		var sx = 0.0, sy = 0.0;
-		var view:CssMediaContext;
-		if (host != null) {
-			var v = host.viewport();
-			sx = v.scrollX ?? 0.0;
-			sy = v.scrollY ?? 0.0;
-			if (!w.dirty && w.lastLayout == layoutVersion && (w.resize || (w.lastScrollX == sx && w.lastScrollY == sy))) return null;
-			w.lastLayout = layoutVersion;
-			w.lastScrollX = sx;
-			w.lastScrollY = sy;
-			w.dirty = false;
-			view = {type: "screen", width: v.width, height: v.height, resolution: v.scale, color: 8, scheme: v.dark ? "dark" : "light", prefs: v.prefs};
-		} else {
-			view = context();
-		}
-		var entries:Array<Dynamic> = [];
-		var root:Null<Array<Float>> = w.resize ? null : (w.root == null ? [0.0, 0, view.width, view.height] : bounds(w.root));
-		// (rootMargin: top, right, bottom, left; a percentage of the root's size)
-		if (root != null && w.margin != null) {
-			var m = w.margin, g = [for (k in 0...4) m[k] < -1e8 ? 0.0 : w.percent[k] ? m[k] / 100 * (k & 1 == 0 ? root[3] : root[2]) : m[k]];
-			root = [root[0] - g[3], root[1] - g[0], root[2] + g[1] + g[3], root[3] + g[0] + g[2]];
-		}
-		for (o in w.targets) {
-			var rs = rects(o.target);
-			var b = unionRects(rs);
-			if (w.resize && host != null) {
-				// (its content box, transforms aside)
-				var l = host.layout(o.target);
-				b = l == null ? [0.0, 0, 0, 0] : [l[0], l[1], l[8], l[9]];
-				if (o.last != null && o.last[2] == b[2] && o.last[3] == b[3]) continue;
-				o.last = b;
-				var size = object(["inlineSize", "blockSize"], [b[2], b[3]]), outer = l == null ? size : object(["inlineSize", "blockSize"], [l[2], l[3]]);
-				var device = object(["inlineSize", "blockSize"], [Math.round(b[2] * (view.resolution ?? 1)), Math.round(b[3] * (view.resolution ?? 1))]);
-				entries.push(object(["target", "contentRect", "borderBoxSize", "contentBoxSize", "devicePixelContentBoxSize"],
-					[wrap(o.target), made(new Rect(0, 0, b[2], b[3], false)), array([outer]), array([size]), array([device])]));
-			} else if (w.resize) {
-				if (o.last != null && o.last[2] == b[2] && o.last[3] == b[3]) continue;
-				o.last = b;
-				var size = object(["inlineSize", "blockSize"], [b[2], b[3]]);
-				entries.push(object(["target", "contentRect", "borderBoxSize", "contentBoxSize", "devicePixelContentBoxSize"],
-					[wrap(o.target), made(new Rect(0, 0, b[2], b[3], false)), array([size]), array([size]), array([size])]));
-			} else {
-				var x0 = Math.max(b[0], root[0]), y0 = Math.max(b[1], root[1]);
-				var x1 = Math.min(b[0] + b[2], root[0] + root[2]), y1 = Math.min(b[1] + b[3], root[1] + root[3]);
-				var meets = x1 >= x0 && y1 >= y0 && o.target.isConnected && rs.length > 0;
-				var inter = meets ? [x0, y0, x1 - x0, y1 - y0] : [0.0, 0, 0, 0];
-				var area = b[2] * b[3];
-				var ratio = !meets ? 0.0 : area > 0 ? inter[2] * inter[3] / area : 1.0;
-				var state = 0;
-				if (meets) for (th in w.thresholds) if (ratio >= th) state++;
-				if (meets && state == 0) state = 1;
-				if (state == o.state) continue;
-				o.state = state;
-				entries.push(object(["time", "rootBounds", "boundingClientRect", "intersectionRect", "isIntersecting", "intersectionRatio", "target"], [
-					ms, made(new Rect(root[0], root[1], root[2], root[3], false)), made(new Rect(b[0], b[1], b[2], b[3], false)),
-					made(new Rect(inter[0], inter[1], inter[2], inter[3], false)), meets, ratio, wrap(o.target)
-				]));
-			}
-		}
-		return entries;
 	}
 }
 

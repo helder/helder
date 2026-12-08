@@ -56,6 +56,14 @@ class Canvases {
 			else p.setTransform(Geometry.validateAndFixup2D(a[0]));
 			return undef();
 		});
+		// (SVG text's box: its advance, its font's ascent and descent)
+		var ctx:Null<helder.engine.dom.canvas.CanvasRenderingContext2D> = null;
+		Frames.textSize = (font, text) -> {
+			ctx ??= (cast Dom.document.createElement("canvas") : helder.engine.dom.HTMLCanvasElement).getContext("2d", null);
+			ctx.font = font;
+			var m = ctx.measureText(text);
+			return [m.width, m.fontBoundingBoxAscent, m.fontBoundingBoxDescent];
+		}
 		Builtins.publish();
 	}
 }

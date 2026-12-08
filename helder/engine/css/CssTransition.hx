@@ -9,14 +9,14 @@ import helder.engine.css.CssTerm;
 // (computed, currentcolor resolved), its duration and delay in seconds,
 // its easing; discrete: a property that doesn't interpolate, its value
 // flipping halfway (transition-behavior: allow-discrete).
-typedef CssTransitionStart = {
-	property:CssProperty,
-	from:Array<CssTerm>,
-	to:Array<CssTerm>,
-	duration:Float,
-	delay:Float,
-	easing:CssEasing,
-	discrete:Bool
+@:structInit class CssTransitionStart {
+	public var property:CssProperty;
+	public var from:Array<CssTerm>;
+	public var to:Array<CssTerm>;
+	public var duration:Float;
+	public var delay:Float;
+	public var easing:CssEasing;
+	public var discrete:Bool;
 }
 
 // Which properties of an element start transitions when its style
@@ -51,7 +51,7 @@ class CssTransition {
 			behaviors: CssText.layers(after.terms(TransitionBehavior))
 		};
 		var sameColor = before.terms(Color) == after.terms(Color);
-		var out = [];
+		var out:Array<CssTransitionStart> = [];
 		inline function checkProp(p:CssProperty, duration:Float, delay:Float, k:Int) {
 			if (Math.max(duration, 0) + delay <= 0) return;
 			var rawBefore = before.terms(p), rawAfter = after.terms(p);

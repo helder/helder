@@ -170,6 +170,9 @@ class CssCanonical {
 		return Func("palette-mix", out);
 	}
 
+	static function inset(l:Array<CssTerm>):Array<CssTerm>
+		return l.length == 2 && CssText.term(l[0]) == CssText.term(l[1]) ? [l[0]] : l;
+
 	static function forms(property:String, terms:Array<CssTerm>):Array<CssTerm> {
 		return switch property {
 			case "clip":
@@ -254,6 +257,25 @@ class CssCanonical {
 			case "animation-name":
 				[for (t in terms) switch t {
 					case Str(s) if (!["none", "default", "initial", "inherit", "unset", "revert", "revert-layer"].contains(Css.lower(s))): Ident(s);
+					case _: t;
+				}];
+			// (Scroll Animations 1: a range's own start or end left out, scroll()'s and view()'s nearest, block and auto)
+			case "animation-range-start" | "animation-range-end":
+				var rest = property == "animation-range-start" ? 0 : 100;
+				CssText.unlayers([for (l in CssText.layers(terms)) switch l {
+					case [k = Keyword(_), Percentage(v)] if (v == rest): [k];
+					case _: l;
+				}]);
+			case "view-timeline-inset": CssText.unlayers([for (l in CssText.layers(terms)) inset(l)]);
+			case "animation-timeline":
+				[for (t in terms) switch t {
+					case Func("scroll", args):
+						var a = CssShorthands.plain(args);
+						Func("scroll", a.filter(x -> x.match(Keyword("root" | "self"))).concat(a.filter(x -> x.match(Keyword("inline" | "x" | "y")))));
+					case Func("view", args):
+						var a = CssShorthands.plain(args), axis = a.filter(x -> x.match(Keyword("inline" | "x" | "y")));
+						var sides = inset(a.filter(x -> !x.match(Keyword("block" | "inline" | "x" | "y"))));
+						Func("view", sides.length == 1 && sides[0].match(Keyword("auto")) ? axis : axis.concat(sides));
 					case _: t;
 				}];
 			case "opacity":

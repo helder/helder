@@ -51,7 +51,7 @@ typedef CssFontPaletteValues = {name:String, descriptors:Array<CssDeclaration>}
 typedef CssFontFeatureValues = {families:Array<String>, values:Map<String, Map<String, Array<Int>>>}
 
 // An @keyframes rule (Animations 1 §3): its name and its keyframes, each at its offsets (0 to 1) with its
-// declarations (an animation-timing-function the easing from it; !important ones and the other animation-* left out)
+// declarations (an animation-timing-function the easing from it, an animation-composition how it combines; !important ones and the other animation-* left out)
 typedef CssKeyframes = {name:String, frames:Array<CssKeyframe>}
 
 typedef CssKeyframe = {offsets:Array<Float>, declarations:Array<CssDeclared>}
@@ -579,7 +579,7 @@ private class Builder {
 				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 				var name = switch items {
 					case [Token(_.kind => Ident(n))] if (!["none", "initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(Css.lower(n))): n;
-					case [Token(_.kind => Str(s))]: s;
+					case [Token(_.kind => Str(s))] if (s != ""): s;
 					case _: null;
 				}
 				name == null ? [] : [Keyframes({name: name, frames: keyframes(body, intern)})];
@@ -664,7 +664,7 @@ private class Builder {
 				var declared = [];
 				for (d in ds) if (!d.important) {
 					var n = Css.lower(d.name);
-					if (StringTools.startsWith(n, "animation") && n != "animation-timing-function") continue;
+					if (StringTools.startsWith(n, "animation") && n != "animation-timing-function" && n != "animation-composition") continue;
 					@:privateAccess CssSheet.declaredInto(d, declared, intern);
 				}
 				out.push({offsets: offsets, declarations: declared});

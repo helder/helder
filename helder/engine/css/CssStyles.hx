@@ -1253,19 +1253,20 @@ class CssStyles extends CssComputing {
 		for (stop in stops) {
 			var j = 0;
 			var s = cascaded([for (d in stop.declarations) candidate(d, Author, false, UNLAYERED, 0, j++)], base, null, false, false, el);
-			var easing:Null<CssEasing> = null, ids:Array<Int> = [];
+			var easing:Null<CssEasing> = null, composite:Null<String> = null, ids:Array<Int> = [];
 			for (d in stop.declarations) {
 				if (d.id < 0) continue;
 				var p = CssProperties.physical(cast d.id, rtl);
 				if (p == AnimationTimingFunction) {
 					var layers = CssText.layers(s.terms(p));
 					if (layers.length > 0) easing = CssEasing.of(layers[0]);
-				} else if (CssProperties.animation(p) != 2 && !ids.contains(p)) ids.push(p);
+				} else if (p == AnimationComposition) composite = CssText.join(CssText.layers(s.terms(p))[0], CssText.term);
+				else if (CssProperties.animation(p) != 2 && !ids.contains(p)) ids.push(p);
 			}
 			for (p in ids) {
 				var list = out.get(p);
 				if (list == null) out.set(p, list = []);
-				var frame:CssAnimation.CssAnimationFrame = {offset: stop.offset, value: CssTransition.resolved(s, cast p), easing: easing};
+				var frame:CssAnimation.CssAnimationFrame = {offset: stop.offset, value: CssTransition.resolved(s, cast p), easing: easing, composite: composite};
 				if (list.length > 0 && list[list.length - 1].offset == stop.offset) list[list.length - 1] = frame else list.push(frame);
 			}
 		}

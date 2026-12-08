@@ -37,6 +37,9 @@ const DOM_SUITES = [
   'css/css-variables', 'css/css-cascade', 'css/css-conditional', 'css/css-nesting',
   'domxpath', 'uievents', 'pointerevents', 'user-timing', 'webmessaging',
   'editing/run', 'editing/plaintext-only', 'accname', 'html-aam', 'wai-aria', 'css/geometry',
+  'css/css-animations', 'css/css-transitions', 'web-animations', 'resize-observer', 'intersection-observer', 'svg',
+  'html/rendering', 'html/semantics/grouping-content', 'html/semantics/text-level-semantics', 'html/semantics/selectors',
+  'html/semantics/disabled-elements', 'html/semantics/the-button-element', 'html/semantics/popovers', 'quirks', 'page-visibility',
 ]
 const KITESURF_BASELINE = {
   encoding: '1,140,000 (100%)',
@@ -307,7 +310,7 @@ async function runBatchInterp(runner, list, name) {
       harness: HARNESS,
       limit: LIMIT,
       verbose,
-      maxFails: 25,
+      maxFails: verbose ? 10000 : 25,
       tests: pending.map(f => ({
         id: f.id,
         page: f.page,
@@ -643,14 +646,14 @@ function parseHtml(file, rawText, port, port2) {
   const scripts = []
   for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
     const attrs = m[1]
-    const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]?.toLowerCase()
+    const type = scriptType(attrs)
     if (type === 'importmap') {
       scripts.push({kind: 'importmap', code: m[2]})
       continue
     }
-    if (type && !/javascript|^module$/i.test(type)) continue
+    if (type === null) continue
     const kind = type === 'module' ? 'module' : 'classic'
-    const src = /\bsrc\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]
+    const src = attribute(attrs, 'src')
     if (src) {
       const s = includeScript(file, src, port, port2)
       if (s === null) continue
@@ -680,6 +683,25 @@ function parseHtml(file, rawText, port, port2) {
     }
   }
   return {page: text, charset, scripts}
+}
+
+function attribute(attrs, name) {
+  const m = new RegExp(`(?:^|\\s)${name}(?:\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+)))?(?=\\s|/|>|$)`, 'i').exec(attrs)
+  return m ? m[1] ?? m[2] ?? m[3] ?? '' : null
+}
+
+// (HTML 4.12.1.1, prepare the script element: what it is, null where it does not run)
+function scriptType(attrs) {
+  const type = attribute(attrs, 'type'), language = attribute(attrs, 'language')
+  const is = type !== null ? type.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase() || (type === '' ? 'text/javascript' : '') : language ? `text/${language.toLowerCase()}` : 'text/javascript'
+  // (these as written: no space around them)
+  if (is === 'module' || is === 'importmap') return is === type.toLowerCase() ? is : null
+  if (!/^(?:(?:application|text)\/(?:x-)?(?:ecma|java)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(is)) return null
+  if (attribute(attrs, 'nomodule') !== null) return null
+  const on = attribute(attrs, 'for'), event = attribute(attrs, 'event')
+  const trim = s => s.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').replace(/[A-Z]/g, c => c.toLowerCase())
+  if (on !== null && event !== null && (trim(on) !== 'window' || !['onload', 'onload()'].includes(trim(event)))) return null
+  return 'classic'
 }
 
 function parseJsTest(file, rawText, port, port2) {

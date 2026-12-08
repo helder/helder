@@ -10,6 +10,8 @@ class JsDom extends JsObject {
 	public final target:Dynamic;
 	// (its event handler attributes: onabort...)
 	public var handlers:Null<Map<String, Dom.Handler>> = null;
+	// (an SVG element's animated attributes: Svgs')
+	public var animated:Null<Map<String, JsObject>> = null;
 
 	public function new(proto:JsObject, target:Dynamic, indexed = false) {
 		super(proto);
@@ -41,11 +43,11 @@ class Bind {
 		return p;
 	}
 
-	public static inline function proto(name:String):JsObject
+	public static function proto(name:String):JsObject
 		return protos.get(name);
 
 	// (a constructor's instance: its prototype from new.target)
-	public static inline function protoFor(nt:Dynamic, name:String):JsObject
+	public static function protoFor(nt:Dynamic, name:String):JsObject
 		return protoFrom(nt, protos.get(name));
 
 	static function finishCatch(e:Dynamic):Dynamic {

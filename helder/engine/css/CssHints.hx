@@ -69,14 +69,14 @@ class CssHints {
 		var css = new StringBuf();
 		for (name in PRESENTATION) {
 			var v = el.getAttribute(name);
-			if (v != null && v.indexOf(";") < 0) css.add('$name: $v;');
+			if (v != null && v.indexOf(";") < 0) css.add('$name: $v${name == "font-size" && NUMBER.match(v) ? "px" : ""};');
 		}
 		// (an svg element's width and height: its box's, SVG 2 §8.2's geometry properties, a number as px)
 		if (el.localName == "svg") for (name in ["width", "height"]) {
 			var v = el.getAttribute(name);
 			if (v == null || v.indexOf(";") >= 0) continue;
 			v = v.trim();
-			css.add('$name: ${~/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.match(v) ? v + "px" : v};');
+			css.add('$name: ${NUMBER.match(v) ? v + "px" : v};');
 		}
 		return parsed(css.toString());
 	}
@@ -101,9 +101,11 @@ class CssHints {
 
 	static final seen = new Map<String, Array<CssDeclared>>();
 	static var seenCount = 0;
+	static final NUMBER = ~/^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/;
 	static final PRESENTATION = [
 		"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-		"stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity", "color", "opacity", "visibility", "display"
+		"stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity", "color", "opacity", "visibility", "display", "pointer-events", "cursor", "font-family", "font-size",
+		"font-style", "font-weight"
 	];
 
 	// (the align attribute where the spec says so in prose, HTML §15.3.3 and §15.3.8: center, a div's and a table
@@ -170,7 +172,7 @@ class CssHints {
 			case "table":
 				add("background-color", color(el.getAttribute("bgcolor")));
 				add("background-image", image(el.getAttribute("background")));
-				add("width", length(el.getAttribute("width")));
+				add("width", nonzero(el.getAttribute("width")));
 				add("height", length(el.getAttribute("height")));
 				add("border-spacing", length(el.getAttribute("cellspacing")));
 				var border = el.getAttribute("border");
@@ -181,8 +183,8 @@ class CssHints {
 			case "td" | "th":
 				add("background-color", color(el.getAttribute("bgcolor")));
 				add("background-image", image(el.getAttribute("background")));
-				add("width", length(el.getAttribute("width")));
-				add("height", length(el.getAttribute("height")));
+				add("width", nonzero(el.getAttribute("width")));
+				add("height", nonzero(el.getAttribute("height")));
 				if (el.hasAttribute("nowrap") && !(el.getAttribute("width") ?? "").endsWith("px")) css.add("white-space: nowrap;");
 				// (the table's cellpadding, and its border's 1px inset cells)
 				var table = ancestor(el, "table");
@@ -212,6 +214,9 @@ class CssHints {
 					var b = pixels(el.getAttribute("border") ?? "");
 					if (b != null) css.add('border-width: ${b}px; border-style: solid;');
 				}
+			case "input" if (Css.lower(el.getAttribute("type") ?? "") == "image"):
+				add("width", length(el.getAttribute("width")));
+				add("height", length(el.getAttribute("height")));
 			case "hr":
 				add("width", length(el.getAttribute("width")));
 				var c = color(el.getAttribute("color"));
@@ -237,10 +242,16 @@ class CssHints {
 		return null;
 	}
 
+	// (a table's and its cells' width: 0 is none)
+	static function nonzero(v:Null<String>):Null<String> {
+		var l = length(v);
+		return l == null || Std.parseFloat(l) == 0 ? null : l;
+	}
+
 	// (the rules for parsing dimension values: digits, maybe a fraction, then % or not)
 	static function length(v:Null<String>):Null<String> {
 		if (v == null) return null;
-		var r = ~/^[ \t\n\r\x0C]*([0-9]+(\.[0-9]+)?)(%?)/;
+		var r = ~/^[ \t\n\r\x0C]*([0-9]+(\.[0-9]+)?)\.?(%?)/;
 		if (!r.match(v)) return null;
 		return r.matched(3) == "%" ? r.matched(1) + "%" : r.matched(1) + "px";
 	}

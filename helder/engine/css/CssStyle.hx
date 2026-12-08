@@ -309,6 +309,7 @@ class CssStyle extends CssStyleGroups {
 			case _: "auto";
 		}
 		var p = CssProperties.of(name);
+		if (p == AnimationDuration && keyword(AnimationTimeline) != "auto" && keyword(p) == "auto") return "auto";
 		return p == null ? "" : CssValues.written(name, terms(p), context());
 	}
 

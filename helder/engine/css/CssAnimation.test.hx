@@ -114,7 +114,11 @@ private function timing(t:{duration:Float, delay:Float, iterations:Float, direct
 		direction: t.direction,
 		fill: t.fill,
 		paused: false,
-		easing: CssEasing.LINEAR
+		easing: CssEasing.LINEAR,
+		composite: "replace",
+		timeline: null,
+		start: [],
+		end: []
 	};
 
 private function keyframed(css:String, style:String, name:String):Null<CssAnimation.CssAnimationFrames> {

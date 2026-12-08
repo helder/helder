@@ -7,15 +7,21 @@ import helder.engine.css.CssTerm;
 // name and the animation-* values at its index (each list repeated as the
 // names' is long); duration and delay in seconds, iterations infinity for
 // infinite.
-typedef CssAnimationTiming = {
-	name:String,
-	duration:Float,
-	delay:Float,
-	iterations:Float,
-	direction:String,
-	fill:String,
-	paused:Bool,
-	easing:CssEasing
+@:structInit class CssAnimationTiming {
+	public var name:String;
+	public var duration:Float;
+	public var delay:Float;
+	public var iterations:Float;
+	public var direction:String;
+	public var fill:String;
+	public var paused:Bool;
+	public var easing:CssEasing;
+	public var composite:String;
+	// (what drives it instead of time, animation-timeline's value, and where its range starts and ends there: null:
+	// the document's. Its times are then shares of the range, an auto duration all of it)
+	public var timeline:Null<Array<CssTerm>>;
+	public var start:Array<CssTerm>;
+	public var end:Array<CssTerm>;
 }
 
 // An animation's keyframes as an element computes them (CssStyles.keyframed):
@@ -23,7 +29,12 @@ typedef CssAnimationTiming = {
 // each one's computed value and the easing from it (null: the animation's).
 typedef CssAnimationFrames = Map<Int, Array<CssAnimationFrame>>;
 
-typedef CssAnimationFrame = {offset:Float, value:Array<CssTerm>, easing:Null<CssEasing>}
+@:structInit class CssAnimationFrame {
+	public var offset:Float;
+	public var value:Array<CssTerm>;
+	public var easing:Null<CssEasing>;
+	public var composite:Null<String> = null;
+}
 
 // CSS animations' model (Animations 1, Web Animations 1 §4): the
 // animations a style names, where one is at a local time (its phase,
@@ -47,8 +58,10 @@ class CssAnimation {
 		var durations = CssText.layers(style.terms(AnimationDuration)), delays = CssText.layers(style.terms(AnimationDelay)),
 			counts = CssText.layers(style.terms(AnimationIterationCount)), directions = CssText.layers(style.terms(AnimationDirection)),
 			fills = CssText.layers(style.terms(AnimationFillMode)), states = CssText.layers(style.terms(AnimationPlayState)),
-			easings = CssText.layers(style.terms(AnimationTimingFunction));
-		var out = [];
+			easings = CssText.layers(style.terms(AnimationTimingFunction)), composites = CssText.layers(style.terms(AnimationComposition)),
+			timelines = CssText.layers(style.terms(AnimationTimeline)), starts = CssText.layers(style.terms(AnimationRangeStart)),
+			ends = CssText.layers(style.terms(AnimationRangeEnd));
+		var out:Array<CssAnimationTiming> = [];
 		for (k in 0...names.length) {
 			var name = switch names[k] {
 				case [Ident(n)] | [Str(n)]: n;
@@ -56,19 +69,25 @@ class CssAnimation {
 				case _: null;
 			}
 			if (name == null) continue;
+			var timeline = at(timelines, k), driven = word(timeline, timeline.length == 0 ? "auto" : "") != "auto", auto = driven && word(at(durations, k), "") == "auto";
+			var iterations = switch at(counts, k) {
+				case [Keyword("infinite")]: driven ? 1 : Math.POSITIVE_INFINITY;
+				case [Number(n, _)]: Math.max(0, n);
+				case _: 1;
+			}
 			out.push({
 				name: name,
-				duration: Math.max(0, seconds(at(durations, k))),
-				delay: seconds(at(delays, k)),
-				iterations: switch at(counts, k) {
-					case [Keyword("infinite")]: Math.POSITIVE_INFINITY;
-					case [Number(n, _)]: Math.max(0, n);
-					case _: 1;
-				},
+				duration: auto ? (iterations == 0 ? 0 : 1 / iterations) : Math.max(0, seconds(at(durations, k))),
+				delay: auto ? 0 : seconds(at(delays, k)),
+				iterations: iterations,
 				direction: word(at(directions, k), "normal"),
 				fill: word(at(fills, k), "none"),
 				paused: word(at(states, k), "running") == "paused",
-				easing: CssEasing.of(at(easings, k))
+				easing: CssEasing.of(at(easings, k)),
+				composite: word(at(composites, k), "replace"),
+				timeline: driven ? timeline : null,
+				start: at(starts, k),
+				end: at(ends, k)
 			});
 		}
 		return out;
@@ -121,32 +140,26 @@ class CssAnimation {
 
 	// Its keyframes' values at a directed progress into values (later animations over earlier: the caller's
 	// order): each property between the keyframes around it, eased by the first's easing (else easing),
-	// interpolated, a discrete one flipping halfway; a missing 0% or 100% is base's value.
-	public static function apply(frames:CssAnimationFrames, base:CssStyle, progress:Float, easing:CssEasing, values:Map<Int, Array<CssTerm>>) {
+	// interpolated, a discrete one flipping halfway; a missing 0% or 100% is the value under it (values' so far, else
+	// base's), what a keyframe's composite (else composite) adds to or accumulates on.
+	public static function apply(frames:CssAnimationFrames, base:CssStyle, progress:Float, easing:CssEasing, values:Map<Int, Array<CssTerm>>, composite = "replace") {
 		for (id => list in frames) {
-			var p:CssProperty = cast id;
-			var first = list[0], last = list[list.length - 1];
-			var from:CssAnimationFrame = null, to:CssAnimationFrame = null;
-			if (progress < first.offset) {
-				from = {offset: 0, value: CssTransition.resolved(base, p), easing: null};
-				to = first;
-			} else if (progress > last.offset) {
-				from = last;
-				to = {offset: 1, value: CssTransition.resolved(base, p), easing: null};
-			} else {
-				var k = 0;
-				while (k < list.length - 1 && list[k + 1].offset <= progress) k++;
-				from = list[k];
-				to = k + 1 < list.length ? list[k + 1] : list[k];
-				if (from == to) {
-					values.set(id, from.value);
-					continue;
-				}
+			var p:CssProperty = cast id, under = values.get(id) ?? CssTransition.resolved(base, p);
+			function value(f:CssAnimationFrame):Array<CssTerm> {
+				var c = f.composite ?? composite;
+				return c == "replace" ? f.value : CssAdd.values(p, under, f.value, c == "accumulate");
 			}
-			var span = to.offset - from.offset;
-			var local = span <= 0 ? 1 : (progress - from.offset) / span;
-			var eased = (from.easing ?? easing).at(local);
-			values.set(id, CssInterpolate.values(p, from.value, to.value, eased) ?? CssInterpolate.discrete(p, from.value, to.value, eased));
+			var k = 0;
+			while (k < list.length && list[k].offset <= progress) k++;
+			var from = k == 0 ? null : list[k - 1], to = k == list.length ? null : list[k];
+			if (to == null && from.offset >= 1 || from != null && from.offset == progress) {
+				values.set(id, value(from));
+				continue;
+			}
+			var start = from == null ? 0 : from.offset, span = (to == null ? 1 : to.offset) - start;
+			var eased = (from?.easing ?? easing).at(span <= 0 ? 1 : (progress - start) / span);
+			var a = from == null ? under : value(from), b = to == null ? under : value(to);
+			values.set(id, CssInterpolate.values(p, a, b, eased) ?? CssInterpolate.discrete(p, a, b, eased));
 		}
 	}
 

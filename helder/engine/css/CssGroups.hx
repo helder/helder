@@ -74,68 +74,68 @@ class CssFontGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 130: fontFamily = intern.terms(t);
-			case 131: fontFeatureSettings = intern.terms(t);
-			case 132: fontKerning = cast keyword(p, t);
-			case 133: fontLanguageOverride = intern.terms(t);
-			case 134: fontOpticalSizing = cast keyword(p, t);
-			case 135: fontPalette = intern.terms(t);
-			case 136: fontSize = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 137: fontSizeAdjust = intern.terms(t);
-			case 138: fontStyle = intern.terms(t);
-			case 139: fontSynthesisPosition = cast keyword(p, t);
-			case 140: fontSynthesisSmallCaps = cast keyword(p, t);
-			case 141: fontSynthesisStyle = cast keyword(p, t);
-			case 142: fontSynthesisWeight = cast keyword(p, t);
-			case 143: fontVariantAlternates = intern.terms(t);
-			case 144: fontVariantCaps = cast keyword(p, t);
-			case 145: fontVariantEastAsian = intern.terms(t);
-			case 146: fontVariantEmoji = cast keyword(p, t);
-			case 147: fontVariantLigatures = intern.terms(t);
-			case 148: fontVariantNumeric = intern.terms(t);
-			case 149: fontVariantPosition = cast keyword(p, t);
-			case 150: fontVariationSettings = intern.terms(t);
-			case 151: {fontWeight = number(p, t, false); fontWeightKeyword = numberKeyword(p, t);}
-			case 152: fontWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 178: lineHeight = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 134: fontFamily = intern.terms(t);
+			case 135: fontFeatureSettings = intern.terms(t);
+			case 136: fontKerning = cast keyword(p, t);
+			case 137: fontLanguageOverride = intern.terms(t);
+			case 138: fontOpticalSizing = cast keyword(p, t);
+			case 139: fontPalette = intern.terms(t);
+			case 140: fontSize = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 141: fontSizeAdjust = intern.terms(t);
+			case 142: fontStyle = intern.terms(t);
+			case 143: fontSynthesisPosition = cast keyword(p, t);
+			case 144: fontSynthesisSmallCaps = cast keyword(p, t);
+			case 145: fontSynthesisStyle = cast keyword(p, t);
+			case 146: fontSynthesisWeight = cast keyword(p, t);
+			case 147: fontVariantAlternates = intern.terms(t);
+			case 148: fontVariantCaps = cast keyword(p, t);
+			case 149: fontVariantEastAsian = intern.terms(t);
+			case 150: fontVariantEmoji = cast keyword(p, t);
+			case 151: fontVariantLigatures = intern.terms(t);
+			case 152: fontVariantNumeric = intern.terms(t);
+			case 153: fontVariantPosition = cast keyword(p, t);
+			case 154: fontVariationSettings = intern.terms(t);
+			case 155: {fontWeight = number(p, t, false); fontWeightKeyword = numberKeyword(p, t);}
+			case 156: fontWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 182: lineHeight = intern.length(t) ?? other(p, t, CssLength.OTHER);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 130: fontFamily;
-			case 131: fontFeatureSettings;
-			case 132: (fontKerning : Int) >= 0 ? CssProperties.keywordTerms(p, fontKerning) : others.get(p);
-			case 133: fontLanguageOverride;
-			case 134: (fontOpticalSizing : Int) >= 0 ? CssProperties.keywordTerms(p, fontOpticalSizing) : others.get(p);
-			case 135: fontPalette;
-			case 136: fontSize.id < 0 ? others.get(p) : fontSize.terms;
-			case 137: fontSizeAdjust;
-			case 138: fontStyle;
-			case 139: (fontSynthesisPosition : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisPosition) : others.get(p);
-			case 140: (fontSynthesisSmallCaps : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisSmallCaps) : others.get(p);
-			case 141: (fontSynthesisStyle : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisStyle) : others.get(p);
-			case 142: (fontSynthesisWeight : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisWeight) : others.get(p);
-			case 143: fontVariantAlternates;
-			case 144: (fontVariantCaps : Int) >= 0 ? CssProperties.keywordTerms(p, fontVariantCaps) : others.get(p);
-			case 145: fontVariantEastAsian;
-			case 146: (fontVariantEmoji : Int) >= 0 ? CssProperties.keywordTerms(p, fontVariantEmoji) : others.get(p);
-			case 147: fontVariantLigatures;
-			case 148: fontVariantNumeric;
-			case 149: (fontVariantPosition : Int) >= 0 ? CssProperties.keywordTerms(p, fontVariantPosition) : others.get(p);
-			case 150: fontVariationSettings;
-			case 151: fontWeightKeyword >= 0 ? CssProperties.keywordTerms(p, fontWeightKeyword) : fontWeightKeyword == -2 ? others.get(p) : [Number(fontWeight, false)];
-			case 152: fontWidth.id < 0 ? others.get(p) : fontWidth.terms;
-			case 178: lineHeight.id < 0 ? others.get(p) : lineHeight.terms;
+			case 134: fontFamily;
+			case 135: fontFeatureSettings;
+			case 136: (fontKerning : Int) >= 0 ? CssProperties.keywordTerms(p, fontKerning) : others.get(p);
+			case 137: fontLanguageOverride;
+			case 138: (fontOpticalSizing : Int) >= 0 ? CssProperties.keywordTerms(p, fontOpticalSizing) : others.get(p);
+			case 139: fontPalette;
+			case 140: fontSize.id < 0 ? others.get(p) : fontSize.terms;
+			case 141: fontSizeAdjust;
+			case 142: fontStyle;
+			case 143: (fontSynthesisPosition : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisPosition) : others.get(p);
+			case 144: (fontSynthesisSmallCaps : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisSmallCaps) : others.get(p);
+			case 145: (fontSynthesisStyle : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisStyle) : others.get(p);
+			case 146: (fontSynthesisWeight : Int) >= 0 ? CssProperties.keywordTerms(p, fontSynthesisWeight) : others.get(p);
+			case 147: fontVariantAlternates;
+			case 148: (fontVariantCaps : Int) >= 0 ? CssProperties.keywordTerms(p, fontVariantCaps) : others.get(p);
+			case 149: fontVariantEastAsian;
+			case 150: (fontVariantEmoji : Int) >= 0 ? CssProperties.keywordTerms(p, fontVariantEmoji) : others.get(p);
+			case 151: fontVariantLigatures;
+			case 152: fontVariantNumeric;
+			case 153: (fontVariantPosition : Int) >= 0 ? CssProperties.keywordTerms(p, fontVariantPosition) : others.get(p);
+			case 154: fontVariationSettings;
+			case 155: fontWeightKeyword >= 0 ? CssProperties.keywordTerms(p, fontWeightKeyword) : fontWeightKeyword == -2 ? others.get(p) : [Number(fontWeight, false)];
+			case 156: fontWidth.id < 0 ? others.get(p) : fontWidth.terms;
+			case 182: lineHeight.id < 0 ? others.get(p) : lineHeight.terms;
 			case _: throw 'not in font: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 136: fontSize;
-			case 152: fontWidth;
-			case 178: lineHeight;
+			case 140: fontSize;
+			case 156: fontWidth;
+			case 182: lineHeight;
 			case _: null;
 		}
 
@@ -147,22 +147,22 @@ class CssFontGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 132: fontKerning;
-			case 134: fontOpticalSizing;
-			case 139: fontSynthesisPosition;
-			case 140: fontSynthesisSmallCaps;
-			case 141: fontSynthesisStyle;
-			case 142: fontSynthesisWeight;
-			case 144: fontVariantCaps;
-			case 146: fontVariantEmoji;
-			case 149: fontVariantPosition;
-			case 151: fontWeightKeyword;
+			case 136: fontKerning;
+			case 138: fontOpticalSizing;
+			case 143: fontSynthesisPosition;
+			case 144: fontSynthesisSmallCaps;
+			case 145: fontSynthesisStyle;
+			case 146: fontSynthesisWeight;
+			case 148: fontVariantCaps;
+			case 150: fontVariantEmoji;
+			case 153: fontVariantPosition;
+			case 155: fontWeightKeyword;
 			case _: -1;
 		}
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 151: fontWeight;
+			case 155: fontWeight;
 			case _: Math.NaN;
 		}
 
@@ -293,104 +293,104 @@ class CssInheritedTextGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 93: color = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 116: direction = cast keyword(p, t);
-			case 176: letterSpacing = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 290: wordSpacing = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 263: textIndent = intern.terms(t);
-			case 254: textAlignAll = intern.terms(t);
-			case 255: textAlignLast = cast keyword(p, t);
-			case 264: textJustify = intern.terms(t);
-			case 267: textTransform = intern.terms(t);
-			case 286: whiteSpaceCollapse = cast keyword(p, t);
-			case 270: textWrapMode = cast keyword(p, t);
-			case 271: textWrapStyle = cast keyword(p, t);
-			case 289: wordBreak = cast keyword(p, t);
-			case 177: lineBreak = cast keyword(p, t);
-			case 219: overflowWrap = cast keyword(p, t);
-			case 164: hyphens = cast keyword(p, t);
-			case 252: tabSize = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 260: textEmphasisColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 261: textEmphasisPosition = intern.terms(t);
-			case 262: textEmphasisStyle = intern.terms(t);
-			case 266: textShadow = intern.terms(t);
-			case 269: textUnderlinePosition = intern.terms(t);
-			case 268: textUnderlineOffset = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 234: quotes = intern.terms(t);
-			case 33: blockEllipsis = intern.terms(t);
-			case 214: orphans = number(p, t, true);
-			case 287: widows = number(p, t, true);
+			case 97: color = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 120: direction = cast keyword(p, t);
+			case 180: letterSpacing = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 300: wordSpacing = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 269: textIndent = intern.terms(t);
+			case 260: textAlignAll = intern.terms(t);
+			case 261: textAlignLast = cast keyword(p, t);
+			case 270: textJustify = intern.terms(t);
+			case 273: textTransform = intern.terms(t);
+			case 296: whiteSpaceCollapse = cast keyword(p, t);
+			case 276: textWrapMode = cast keyword(p, t);
+			case 277: textWrapStyle = cast keyword(p, t);
+			case 299: wordBreak = cast keyword(p, t);
+			case 181: lineBreak = cast keyword(p, t);
+			case 223: overflowWrap = cast keyword(p, t);
+			case 168: hyphens = cast keyword(p, t);
+			case 258: tabSize = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 266: textEmphasisColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 267: textEmphasisPosition = intern.terms(t);
+			case 268: textEmphasisStyle = intern.terms(t);
+			case 272: textShadow = intern.terms(t);
+			case 275: textUnderlinePosition = intern.terms(t);
+			case 274: textUnderlineOffset = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 238: quotes = intern.terms(t);
+			case 37: blockEllipsis = intern.terms(t);
+			case 218: orphans = number(p, t, true);
+			case 297: widows = number(p, t, true);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 93: color.id < 0 ? others.get(p) : color.terms;
-			case 116: (direction : Int) >= 0 ? CssProperties.keywordTerms(p, direction) : others.get(p);
-			case 176: letterSpacing.id < 0 ? others.get(p) : letterSpacing.terms;
-			case 290: wordSpacing.id < 0 ? others.get(p) : wordSpacing.terms;
-			case 263: textIndent;
-			case 254: textAlignAll;
-			case 255: (textAlignLast : Int) >= 0 ? CssProperties.keywordTerms(p, textAlignLast) : others.get(p);
-			case 264: textJustify;
-			case 267: textTransform;
-			case 286: (whiteSpaceCollapse : Int) >= 0 ? CssProperties.keywordTerms(p, whiteSpaceCollapse) : others.get(p);
-			case 270: (textWrapMode : Int) >= 0 ? CssProperties.keywordTerms(p, textWrapMode) : others.get(p);
-			case 271: (textWrapStyle : Int) >= 0 ? CssProperties.keywordTerms(p, textWrapStyle) : others.get(p);
-			case 289: (wordBreak : Int) >= 0 ? CssProperties.keywordTerms(p, wordBreak) : others.get(p);
-			case 177: (lineBreak : Int) >= 0 ? CssProperties.keywordTerms(p, lineBreak) : others.get(p);
-			case 219: (overflowWrap : Int) >= 0 ? CssProperties.keywordTerms(p, overflowWrap) : others.get(p);
-			case 164: (hyphens : Int) >= 0 ? CssProperties.keywordTerms(p, hyphens) : others.get(p);
-			case 252: tabSize.id < 0 ? others.get(p) : tabSize.terms;
-			case 260: textEmphasisColor.id < 0 ? others.get(p) : textEmphasisColor.terms;
-			case 261: textEmphasisPosition;
-			case 262: textEmphasisStyle;
-			case 266: textShadow;
-			case 269: textUnderlinePosition;
-			case 268: textUnderlineOffset.id < 0 ? others.get(p) : textUnderlineOffset.terms;
-			case 234: quotes;
-			case 33: blockEllipsis;
-			case 214: others != null && others.exists(p) ? others.get(p) : [Number(orphans, true)];
-			case 287: others != null && others.exists(p) ? others.get(p) : [Number(widows, true)];
+			case 97: color.id < 0 ? others.get(p) : color.terms;
+			case 120: (direction : Int) >= 0 ? CssProperties.keywordTerms(p, direction) : others.get(p);
+			case 180: letterSpacing.id < 0 ? others.get(p) : letterSpacing.terms;
+			case 300: wordSpacing.id < 0 ? others.get(p) : wordSpacing.terms;
+			case 269: textIndent;
+			case 260: textAlignAll;
+			case 261: (textAlignLast : Int) >= 0 ? CssProperties.keywordTerms(p, textAlignLast) : others.get(p);
+			case 270: textJustify;
+			case 273: textTransform;
+			case 296: (whiteSpaceCollapse : Int) >= 0 ? CssProperties.keywordTerms(p, whiteSpaceCollapse) : others.get(p);
+			case 276: (textWrapMode : Int) >= 0 ? CssProperties.keywordTerms(p, textWrapMode) : others.get(p);
+			case 277: (textWrapStyle : Int) >= 0 ? CssProperties.keywordTerms(p, textWrapStyle) : others.get(p);
+			case 299: (wordBreak : Int) >= 0 ? CssProperties.keywordTerms(p, wordBreak) : others.get(p);
+			case 181: (lineBreak : Int) >= 0 ? CssProperties.keywordTerms(p, lineBreak) : others.get(p);
+			case 223: (overflowWrap : Int) >= 0 ? CssProperties.keywordTerms(p, overflowWrap) : others.get(p);
+			case 168: (hyphens : Int) >= 0 ? CssProperties.keywordTerms(p, hyphens) : others.get(p);
+			case 258: tabSize.id < 0 ? others.get(p) : tabSize.terms;
+			case 266: textEmphasisColor.id < 0 ? others.get(p) : textEmphasisColor.terms;
+			case 267: textEmphasisPosition;
+			case 268: textEmphasisStyle;
+			case 272: textShadow;
+			case 275: textUnderlinePosition;
+			case 274: textUnderlineOffset.id < 0 ? others.get(p) : textUnderlineOffset.terms;
+			case 238: quotes;
+			case 37: blockEllipsis;
+			case 218: others != null && others.exists(p) ? others.get(p) : [Number(orphans, true)];
+			case 297: others != null && others.exists(p) ? others.get(p) : [Number(widows, true)];
 			case _: throw 'not in inheritedText: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 176: letterSpacing;
-			case 290: wordSpacing;
-			case 252: tabSize;
-			case 268: textUnderlineOffset;
+			case 180: letterSpacing;
+			case 300: wordSpacing;
+			case 258: tabSize;
+			case 274: textUnderlineOffset;
 			case _: null;
 		}
 
 	override function rgbaOf(p:CssProperty):Null<CssRgba>
 		return switch (p : Int) {
-			case 93: color;
-			case 260: textEmphasisColor;
+			case 97: color;
+			case 266: textEmphasisColor;
 			case _: null;
 		}
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 116: direction;
-			case 255: textAlignLast;
-			case 286: whiteSpaceCollapse;
-			case 270: textWrapMode;
-			case 271: textWrapStyle;
-			case 289: wordBreak;
-			case 177: lineBreak;
-			case 219: overflowWrap;
-			case 164: hyphens;
+			case 120: direction;
+			case 261: textAlignLast;
+			case 296: whiteSpaceCollapse;
+			case 276: textWrapMode;
+			case 277: textWrapStyle;
+			case 299: wordBreak;
+			case 181: lineBreak;
+			case 223: overflowWrap;
+			case 168: hyphens;
 
 			case _: -1;
 		}
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 214: orphans;
-			case 287: widows;
+			case 218: orphans;
+			case 297: widows;
 			case _: Math.NaN;
 		}
 
@@ -481,20 +481,20 @@ class CssListGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 179: listStyleImage = intern.terms(t);
-			case 180: listStylePosition = cast keyword(p, t);
-			case 181: listStyleType = intern.terms(t);
-			case 190: markerSide = cast keyword(p, t);
+			case 183: listStyleImage = intern.terms(t);
+			case 184: listStylePosition = cast keyword(p, t);
+			case 185: listStyleType = intern.terms(t);
+			case 194: markerSide = cast keyword(p, t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 179: listStyleImage;
-			case 180: (listStylePosition : Int) >= 0 ? CssProperties.keywordTerms(p, listStylePosition) : others.get(p);
-			case 181: listStyleType;
-			case 190: (markerSide : Int) >= 0 ? CssProperties.keywordTerms(p, markerSide) : others.get(p);
+			case 183: listStyleImage;
+			case 184: (listStylePosition : Int) >= 0 ? CssProperties.keywordTerms(p, listStylePosition) : others.get(p);
+			case 185: listStyleType;
+			case 194: (markerSide : Int) >= 0 ? CssProperties.keywordTerms(p, markerSide) : others.get(p);
 			case _: throw 'not in list: ' + CssProperties.name(p);
 		}
 
@@ -512,8 +512,8 @@ class CssListGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 180: listStylePosition;
-			case 190: markerSide;
+			case 184: listStylePosition;
+			case 194: markerSide;
 
 			case _: -1;
 		}
@@ -565,20 +565,20 @@ class CssTableGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 49: borderCollapse = cast keyword(p, t);
-			case 69: borderSpacing = intern.terms(t);
-			case 89: captionSide = cast keyword(p, t);
-			case 118: emptyCells = cast keyword(p, t);
+			case 53: borderCollapse = cast keyword(p, t);
+			case 73: borderSpacing = intern.terms(t);
+			case 93: captionSide = cast keyword(p, t);
+			case 122: emptyCells = cast keyword(p, t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 49: (borderCollapse : Int) >= 0 ? CssProperties.keywordTerms(p, borderCollapse) : others.get(p);
-			case 69: borderSpacing;
-			case 89: (captionSide : Int) >= 0 ? CssProperties.keywordTerms(p, captionSide) : others.get(p);
-			case 118: (emptyCells : Int) >= 0 ? CssProperties.keywordTerms(p, emptyCells) : others.get(p);
+			case 53: (borderCollapse : Int) >= 0 ? CssProperties.keywordTerms(p, borderCollapse) : others.get(p);
+			case 73: borderSpacing;
+			case 93: (captionSide : Int) >= 0 ? CssProperties.keywordTerms(p, captionSide) : others.get(p);
+			case 122: (emptyCells : Int) >= 0 ? CssProperties.keywordTerms(p, emptyCells) : others.get(p);
 			case _: throw 'not in table: ' + CssProperties.name(p);
 		}
 
@@ -596,9 +596,9 @@ class CssTableGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 49: borderCollapse;
-			case 89: captionSide;
-			case 118: emptyCells;
+			case 53: borderCollapse;
+			case 93: captionSide;
+			case 122: emptyCells;
 
 			case _: -1;
 		}
@@ -658,28 +658,28 @@ class CssUiGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 285: visibility = cast keyword(p, t);
-			case 115: cursor = intern.terms(t);
-			case 231: pointerEvents = cast keyword(p, t);
+			case 295: visibility = cast keyword(p, t);
+			case 119: cursor = intern.terms(t);
+			case 235: pointerEvents = cast keyword(p, t);
 			case 5: accentColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 239: scrollbarColor = intern.terms(t);
-			case 165: imageOrientation = intern.terms(t);
+			case 245: scrollbarColor = intern.terms(t);
+			case 169: imageOrientation = intern.terms(t);
 			case 4: helderScrollbar = cast keyword(p, t);
-			case 94: colorScheme = intern.terms(t);
+			case 98: colorScheme = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 285: (visibility : Int) >= 0 ? CssProperties.keywordTerms(p, visibility) : others.get(p);
-			case 115: cursor;
-			case 231: (pointerEvents : Int) >= 0 ? CssProperties.keywordTerms(p, pointerEvents) : others.get(p);
+			case 295: (visibility : Int) >= 0 ? CssProperties.keywordTerms(p, visibility) : others.get(p);
+			case 119: cursor;
+			case 235: (pointerEvents : Int) >= 0 ? CssProperties.keywordTerms(p, pointerEvents) : others.get(p);
 			case 5: accentColor.id < 0 ? others.get(p) : accentColor.terms;
-			case 239: scrollbarColor;
-			case 165: imageOrientation;
+			case 245: scrollbarColor;
+			case 169: imageOrientation;
 			case 4: (helderScrollbar : Int) >= 0 ? CssProperties.keywordTerms(p, helderScrollbar) : others.get(p);
-			case 94: colorScheme;
+			case 98: colorScheme;
 			case _: throw 'not in ui: ' + CssProperties.name(p);
 		}
 
@@ -697,8 +697,8 @@ class CssUiGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 285: visibility;
-			case 231: pointerEvents;
+			case 295: visibility;
+			case 235: pointerEvents;
 			case 4: helderScrollbar;
 
 			case _: -1;
@@ -773,42 +773,42 @@ class CssSvgGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 120: fill = intern.terms(t);
-			case 121: fillOpacity = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 122: fillRule = cast keyword(p, t);
-			case 244: stroke = intern.terms(t);
-			case 251: strokeWidth = intern.terms(t);
-			case 250: strokeOpacity = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 247: strokeLinecap = cast keyword(p, t);
-			case 248: strokeLinejoin = intern.terms(t);
-			case 249: strokeMiterlimit = number(p, t, false);
-			case 245: strokeDasharray = intern.terms(t);
-			case 246: strokeDashoffset = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 124: fill = intern.terms(t);
+			case 125: fillOpacity = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 126: fillRule = cast keyword(p, t);
+			case 250: stroke = intern.terms(t);
+			case 257: strokeWidth = intern.terms(t);
+			case 256: strokeOpacity = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 253: strokeLinecap = cast keyword(p, t);
+			case 254: strokeLinejoin = intern.terms(t);
+			case 255: strokeMiterlimit = number(p, t, false);
+			case 251: strokeDasharray = intern.terms(t);
+			case 252: strokeDashoffset = intern.length(t) ?? other(p, t, CssLength.OTHER);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 120: fill;
-			case 121: fillOpacity.id < 0 ? others.get(p) : fillOpacity.terms;
-			case 122: (fillRule : Int) >= 0 ? CssProperties.keywordTerms(p, fillRule) : others.get(p);
-			case 244: stroke;
-			case 251: strokeWidth;
-			case 250: strokeOpacity.id < 0 ? others.get(p) : strokeOpacity.terms;
-			case 247: (strokeLinecap : Int) >= 0 ? CssProperties.keywordTerms(p, strokeLinecap) : others.get(p);
-			case 248: strokeLinejoin;
-			case 249: others != null && others.exists(p) ? others.get(p) : [Number(strokeMiterlimit, false)];
-			case 245: strokeDasharray;
-			case 246: strokeDashoffset.id < 0 ? others.get(p) : strokeDashoffset.terms;
+			case 124: fill;
+			case 125: fillOpacity.id < 0 ? others.get(p) : fillOpacity.terms;
+			case 126: (fillRule : Int) >= 0 ? CssProperties.keywordTerms(p, fillRule) : others.get(p);
+			case 250: stroke;
+			case 257: strokeWidth;
+			case 256: strokeOpacity.id < 0 ? others.get(p) : strokeOpacity.terms;
+			case 253: (strokeLinecap : Int) >= 0 ? CssProperties.keywordTerms(p, strokeLinecap) : others.get(p);
+			case 254: strokeLinejoin;
+			case 255: others != null && others.exists(p) ? others.get(p) : [Number(strokeMiterlimit, false)];
+			case 251: strokeDasharray;
+			case 252: strokeDashoffset.id < 0 ? others.get(p) : strokeDashoffset.terms;
 			case _: throw 'not in svg: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 121: fillOpacity;
-			case 250: strokeOpacity;
-			case 246: strokeDashoffset;
+			case 125: fillOpacity;
+			case 256: strokeOpacity;
+			case 252: strokeDashoffset;
 			case _: null;
 		}
 
@@ -820,15 +820,15 @@ class CssSvgGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 122: fillRule;
-			case 247: strokeLinecap;
+			case 126: fillRule;
+			case 253: strokeLinecap;
 
 			case _: -1;
 		}
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 249: strokeMiterlimit;
+			case 255: strokeMiterlimit;
 			case _: Math.NaN;
 		}
 
@@ -933,78 +933,78 @@ class CssBoxGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 117: display = intern.display(t);
-			case 129: float = cast keyword(p, t);
-			case 90: clear = cast keyword(p, t);
-			case 85: boxSizing = cast keyword(p, t);
-			case 288: width = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 163: height = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 208: minWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 206: minHeight = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 204: maxWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 201: maxHeight = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 20: aspectRatio = intern.terms(t);
-			case 220: overflowX = cast keyword(p, t);
-			case 221: overflowY = cast keyword(p, t);
+			case 121: display = intern.display(t);
+			case 133: float = cast keyword(p, t);
+			case 94: clear = cast keyword(p, t);
+			case 89: boxSizing = cast keyword(p, t);
+			case 298: width = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 167: height = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 212: minWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 210: minHeight = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 208: maxWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 205: maxHeight = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 24: aspectRatio = intern.terms(t);
+			case 224: overflowX = cast keyword(p, t);
+			case 225: overflowY = cast keyword(p, t);
 			case 9: alignmentBaseline = cast keyword(p, t);
-			case 31: baselineShift = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 32: baselineSource = cast keyword(p, t);
-			case 283: unicodeBidi = cast keyword(p, t);
-			case 253: tableLayout = cast keyword(p, t);
-			case 91: clip = intern.terms(t);
-			case 119: fieldSizing = cast keyword(p, t);
-			case 203: maxLines = intern.terms(t);
-			case 111: continues = intern.terms(t);
-			case 265: textOverflow = intern.terms(t);
-			case 102: contain = intern.terms(t);
-			case 110: contentVisibility = cast keyword(p, t);
-			case 106: containIntrinsicWidth = intern.terms(t);
-			case 104: containIntrinsicHeight = intern.terms(t);
+			case 35: baselineShift = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 36: baselineSource = cast keyword(p, t);
+			case 290: unicodeBidi = cast keyword(p, t);
+			case 259: tableLayout = cast keyword(p, t);
+			case 95: clip = intern.terms(t);
+			case 123: fieldSizing = cast keyword(p, t);
+			case 207: maxLines = intern.terms(t);
+			case 115: continues = intern.terms(t);
+			case 271: textOverflow = intern.terms(t);
+			case 106: contain = intern.terms(t);
+			case 114: contentVisibility = cast keyword(p, t);
+			case 110: containIntrinsicWidth = intern.terms(t);
+			case 108: containIntrinsicHeight = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 117: display.terms;
-			case 129: (float : Int) >= 0 ? CssProperties.keywordTerms(p, float) : others.get(p);
-			case 90: (clear : Int) >= 0 ? CssProperties.keywordTerms(p, clear) : others.get(p);
-			case 85: (boxSizing : Int) >= 0 ? CssProperties.keywordTerms(p, boxSizing) : others.get(p);
-			case 288: width.id < 0 ? others.get(p) : width.terms;
-			case 163: height.id < 0 ? others.get(p) : height.terms;
-			case 208: minWidth.id < 0 ? others.get(p) : minWidth.terms;
-			case 206: minHeight.id < 0 ? others.get(p) : minHeight.terms;
-			case 204: maxWidth.id < 0 ? others.get(p) : maxWidth.terms;
-			case 201: maxHeight.id < 0 ? others.get(p) : maxHeight.terms;
-			case 20: aspectRatio;
-			case 220: (overflowX : Int) >= 0 ? CssProperties.keywordTerms(p, overflowX) : others.get(p);
-			case 221: (overflowY : Int) >= 0 ? CssProperties.keywordTerms(p, overflowY) : others.get(p);
+			case 121: display.terms;
+			case 133: (float : Int) >= 0 ? CssProperties.keywordTerms(p, float) : others.get(p);
+			case 94: (clear : Int) >= 0 ? CssProperties.keywordTerms(p, clear) : others.get(p);
+			case 89: (boxSizing : Int) >= 0 ? CssProperties.keywordTerms(p, boxSizing) : others.get(p);
+			case 298: width.id < 0 ? others.get(p) : width.terms;
+			case 167: height.id < 0 ? others.get(p) : height.terms;
+			case 212: minWidth.id < 0 ? others.get(p) : minWidth.terms;
+			case 210: minHeight.id < 0 ? others.get(p) : minHeight.terms;
+			case 208: maxWidth.id < 0 ? others.get(p) : maxWidth.terms;
+			case 205: maxHeight.id < 0 ? others.get(p) : maxHeight.terms;
+			case 24: aspectRatio;
+			case 224: (overflowX : Int) >= 0 ? CssProperties.keywordTerms(p, overflowX) : others.get(p);
+			case 225: (overflowY : Int) >= 0 ? CssProperties.keywordTerms(p, overflowY) : others.get(p);
 			case 9: (alignmentBaseline : Int) >= 0 ? CssProperties.keywordTerms(p, alignmentBaseline) : others.get(p);
-			case 31: baselineShift.id < 0 ? others.get(p) : baselineShift.terms;
-			case 32: (baselineSource : Int) >= 0 ? CssProperties.keywordTerms(p, baselineSource) : others.get(p);
-			case 283: (unicodeBidi : Int) >= 0 ? CssProperties.keywordTerms(p, unicodeBidi) : others.get(p);
-			case 253: (tableLayout : Int) >= 0 ? CssProperties.keywordTerms(p, tableLayout) : others.get(p);
-			case 91: clip;
-			case 119: (fieldSizing : Int) >= 0 ? CssProperties.keywordTerms(p, fieldSizing) : others.get(p);
-			case 203: maxLines;
-			case 111: continues;
-			case 265: textOverflow;
-			case 102: contain;
-			case 110: (contentVisibility : Int) >= 0 ? CssProperties.keywordTerms(p, contentVisibility) : others.get(p);
-			case 106: containIntrinsicWidth;
-			case 104: containIntrinsicHeight;
+			case 35: baselineShift.id < 0 ? others.get(p) : baselineShift.terms;
+			case 36: (baselineSource : Int) >= 0 ? CssProperties.keywordTerms(p, baselineSource) : others.get(p);
+			case 290: (unicodeBidi : Int) >= 0 ? CssProperties.keywordTerms(p, unicodeBidi) : others.get(p);
+			case 259: (tableLayout : Int) >= 0 ? CssProperties.keywordTerms(p, tableLayout) : others.get(p);
+			case 95: clip;
+			case 123: (fieldSizing : Int) >= 0 ? CssProperties.keywordTerms(p, fieldSizing) : others.get(p);
+			case 207: maxLines;
+			case 115: continues;
+			case 271: textOverflow;
+			case 106: contain;
+			case 114: (contentVisibility : Int) >= 0 ? CssProperties.keywordTerms(p, contentVisibility) : others.get(p);
+			case 110: containIntrinsicWidth;
+			case 108: containIntrinsicHeight;
 			case _: throw 'not in box: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 288: width;
-			case 163: height;
-			case 208: minWidth;
-			case 206: minHeight;
-			case 204: maxWidth;
-			case 201: maxHeight;
-			case 31: baselineShift;
+			case 298: width;
+			case 167: height;
+			case 212: minWidth;
+			case 210: minHeight;
+			case 208: maxWidth;
+			case 205: maxHeight;
+			case 35: baselineShift;
 			case _: null;
 		}
 
@@ -1016,17 +1016,17 @@ class CssBoxGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 129: float;
-			case 90: clear;
-			case 85: boxSizing;
-			case 220: overflowX;
-			case 221: overflowY;
+			case 133: float;
+			case 94: clear;
+			case 89: boxSizing;
+			case 224: overflowX;
+			case 225: overflowY;
 			case 9: alignmentBaseline;
-			case 32: baselineSource;
-			case 283: unicodeBidi;
-			case 253: tableLayout;
-			case 119: fieldSizing;
-			case 110: contentVisibility;
+			case 36: baselineSource;
+			case 290: unicodeBidi;
+			case 259: tableLayout;
+			case 123: fieldSizing;
+			case 114: contentVisibility;
 
 			case _: -1;
 		}
@@ -1133,37 +1133,37 @@ class CssPositionGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 232: position = cast keyword(p, t);
-			case 272: top = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 235: right = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 77: bottom = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 175: left = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 291: {zIndex = number(p, t, true); zIndexKeyword = numberKeyword(p, t);}
+			case 236: position = cast keyword(p, t);
+			case 279: top = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 239: right = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 81: bottom = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 179: left = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 301: {zIndex = number(p, t, true); zIndexKeyword = numberKeyword(p, t);}
 			case 10: anchorName = intern.terms(t);
-			case 233: positionAnchor = intern.terms(t);
+			case 237: positionAnchor = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 232: (position : Int) >= 0 ? CssProperties.keywordTerms(p, position) : others.get(p);
-			case 272: top.id < 0 ? others.get(p) : top.terms;
-			case 235: right.id < 0 ? others.get(p) : right.terms;
-			case 77: bottom.id < 0 ? others.get(p) : bottom.terms;
-			case 175: left.id < 0 ? others.get(p) : left.terms;
-			case 291: zIndexKeyword >= 0 ? CssProperties.keywordTerms(p, zIndexKeyword) : zIndexKeyword == -2 ? others.get(p) : [Number(zIndex, true)];
+			case 236: (position : Int) >= 0 ? CssProperties.keywordTerms(p, position) : others.get(p);
+			case 279: top.id < 0 ? others.get(p) : top.terms;
+			case 239: right.id < 0 ? others.get(p) : right.terms;
+			case 81: bottom.id < 0 ? others.get(p) : bottom.terms;
+			case 179: left.id < 0 ? others.get(p) : left.terms;
+			case 301: zIndexKeyword >= 0 ? CssProperties.keywordTerms(p, zIndexKeyword) : zIndexKeyword == -2 ? others.get(p) : [Number(zIndex, true)];
 			case 10: anchorName;
-			case 233: positionAnchor;
+			case 237: positionAnchor;
 			case _: throw 'not in position: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 272: top;
-			case 235: right;
-			case 77: bottom;
-			case 175: left;
+			case 279: top;
+			case 239: right;
+			case 81: bottom;
+			case 179: left;
 			case _: null;
 		}
 
@@ -1175,14 +1175,14 @@ class CssPositionGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 232: position;
-			case 291: zIndexKeyword;
+			case 236: position;
+			case 301: zIndexKeyword;
 			case _: -1;
 		}
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 291: zIndex;
+			case 301: zIndex;
 			case _: Math.NaN;
 		}
 
@@ -1243,41 +1243,41 @@ class CssSpacingGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 189: marginTop = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 188: marginRight = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 184: marginBottom = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 187: marginLeft = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 229: paddingTop = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 228: paddingRight = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 224: paddingBottom = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 227: paddingLeft = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 193: marginTop = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 192: marginRight = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 188: marginBottom = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 191: marginLeft = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 233: paddingTop = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 232: paddingRight = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 228: paddingBottom = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 231: paddingLeft = intern.length(t) ?? other(p, t, CssLength.OTHER);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 189: marginTop.id < 0 ? others.get(p) : marginTop.terms;
-			case 188: marginRight.id < 0 ? others.get(p) : marginRight.terms;
-			case 184: marginBottom.id < 0 ? others.get(p) : marginBottom.terms;
-			case 187: marginLeft.id < 0 ? others.get(p) : marginLeft.terms;
-			case 229: paddingTop.id < 0 ? others.get(p) : paddingTop.terms;
-			case 228: paddingRight.id < 0 ? others.get(p) : paddingRight.terms;
-			case 224: paddingBottom.id < 0 ? others.get(p) : paddingBottom.terms;
-			case 227: paddingLeft.id < 0 ? others.get(p) : paddingLeft.terms;
+			case 193: marginTop.id < 0 ? others.get(p) : marginTop.terms;
+			case 192: marginRight.id < 0 ? others.get(p) : marginRight.terms;
+			case 188: marginBottom.id < 0 ? others.get(p) : marginBottom.terms;
+			case 191: marginLeft.id < 0 ? others.get(p) : marginLeft.terms;
+			case 233: paddingTop.id < 0 ? others.get(p) : paddingTop.terms;
+			case 232: paddingRight.id < 0 ? others.get(p) : paddingRight.terms;
+			case 228: paddingBottom.id < 0 ? others.get(p) : paddingBottom.terms;
+			case 231: paddingLeft.id < 0 ? others.get(p) : paddingLeft.terms;
 			case _: throw 'not in spacing: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 189: marginTop;
-			case 188: marginRight;
-			case 184: marginBottom;
-			case 187: marginLeft;
-			case 229: paddingTop;
-			case 228: paddingRight;
-			case 224: paddingBottom;
-			case 227: paddingLeft;
+			case 193: marginTop;
+			case 192: marginRight;
+			case 188: marginBottom;
+			case 191: marginLeft;
+			case 233: paddingTop;
+			case 232: paddingRight;
+			case 228: paddingBottom;
+			case 231: paddingLeft;
 			case _: null;
 		}
 
@@ -1383,81 +1383,81 @@ class CssBorderGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 76: borderTopWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 68: borderRightWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 48: borderBottomWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 65: borderLeftWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 75: borderTopStyle = cast keyword(p, t);
-			case 67: borderRightStyle = cast keyword(p, t);
-			case 47: borderBottomStyle = cast keyword(p, t);
-			case 64: borderLeftStyle = cast keyword(p, t);
-			case 72: borderTopColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 66: borderRightColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 44: borderBottomColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 63: borderLeftColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 73: borderTopLeftRadius = intern.terms(t);
-			case 74: borderTopRightRadius = intern.terms(t);
-			case 46: borderBottomRightRadius = intern.terms(t);
-			case 45: borderBottomLeftRadius = intern.terms(t);
-			case 55: borderImageSource = intern.terms(t);
-			case 54: borderImageSlice = intern.terms(t);
-			case 56: borderImageWidth = intern.terms(t);
-			case 52: borderImageOutset = intern.terms(t);
-			case 53: borderImageRepeat = intern.terms(t);
+			case 80: borderTopWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 72: borderRightWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 52: borderBottomWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 69: borderLeftWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 79: borderTopStyle = cast keyword(p, t);
+			case 71: borderRightStyle = cast keyword(p, t);
+			case 51: borderBottomStyle = cast keyword(p, t);
+			case 68: borderLeftStyle = cast keyword(p, t);
+			case 76: borderTopColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 70: borderRightColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 48: borderBottomColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 67: borderLeftColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 77: borderTopLeftRadius = intern.terms(t);
+			case 78: borderTopRightRadius = intern.terms(t);
+			case 50: borderBottomRightRadius = intern.terms(t);
+			case 49: borderBottomLeftRadius = intern.terms(t);
+			case 59: borderImageSource = intern.terms(t);
+			case 58: borderImageSlice = intern.terms(t);
+			case 60: borderImageWidth = intern.terms(t);
+			case 56: borderImageOutset = intern.terms(t);
+			case 57: borderImageRepeat = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 76: borderTopWidth.id < 0 ? others.get(p) : borderTopWidth.terms;
-			case 68: borderRightWidth.id < 0 ? others.get(p) : borderRightWidth.terms;
-			case 48: borderBottomWidth.id < 0 ? others.get(p) : borderBottomWidth.terms;
-			case 65: borderLeftWidth.id < 0 ? others.get(p) : borderLeftWidth.terms;
-			case 75: (borderTopStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderTopStyle) : others.get(p);
-			case 67: (borderRightStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderRightStyle) : others.get(p);
-			case 47: (borderBottomStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderBottomStyle) : others.get(p);
-			case 64: (borderLeftStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderLeftStyle) : others.get(p);
-			case 72: borderTopColor.id < 0 ? others.get(p) : borderTopColor.terms;
-			case 66: borderRightColor.id < 0 ? others.get(p) : borderRightColor.terms;
-			case 44: borderBottomColor.id < 0 ? others.get(p) : borderBottomColor.terms;
-			case 63: borderLeftColor.id < 0 ? others.get(p) : borderLeftColor.terms;
-			case 73: borderTopLeftRadius;
-			case 74: borderTopRightRadius;
-			case 46: borderBottomRightRadius;
-			case 45: borderBottomLeftRadius;
-			case 55: borderImageSource;
-			case 54: borderImageSlice;
-			case 56: borderImageWidth;
-			case 52: borderImageOutset;
-			case 53: borderImageRepeat;
+			case 80: borderTopWidth.id < 0 ? others.get(p) : borderTopWidth.terms;
+			case 72: borderRightWidth.id < 0 ? others.get(p) : borderRightWidth.terms;
+			case 52: borderBottomWidth.id < 0 ? others.get(p) : borderBottomWidth.terms;
+			case 69: borderLeftWidth.id < 0 ? others.get(p) : borderLeftWidth.terms;
+			case 79: (borderTopStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderTopStyle) : others.get(p);
+			case 71: (borderRightStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderRightStyle) : others.get(p);
+			case 51: (borderBottomStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderBottomStyle) : others.get(p);
+			case 68: (borderLeftStyle : Int) >= 0 ? CssProperties.keywordTerms(p, borderLeftStyle) : others.get(p);
+			case 76: borderTopColor.id < 0 ? others.get(p) : borderTopColor.terms;
+			case 70: borderRightColor.id < 0 ? others.get(p) : borderRightColor.terms;
+			case 48: borderBottomColor.id < 0 ? others.get(p) : borderBottomColor.terms;
+			case 67: borderLeftColor.id < 0 ? others.get(p) : borderLeftColor.terms;
+			case 77: borderTopLeftRadius;
+			case 78: borderTopRightRadius;
+			case 50: borderBottomRightRadius;
+			case 49: borderBottomLeftRadius;
+			case 59: borderImageSource;
+			case 58: borderImageSlice;
+			case 60: borderImageWidth;
+			case 56: borderImageOutset;
+			case 57: borderImageRepeat;
 			case _: throw 'not in border: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 76: borderTopWidth;
-			case 68: borderRightWidth;
-			case 48: borderBottomWidth;
-			case 65: borderLeftWidth;
+			case 80: borderTopWidth;
+			case 72: borderRightWidth;
+			case 52: borderBottomWidth;
+			case 69: borderLeftWidth;
 			case _: null;
 		}
 
 	override function rgbaOf(p:CssProperty):Null<CssRgba>
 		return switch (p : Int) {
-			case 72: borderTopColor;
-			case 66: borderRightColor;
-			case 44: borderBottomColor;
-			case 63: borderLeftColor;
+			case 76: borderTopColor;
+			case 70: borderRightColor;
+			case 48: borderBottomColor;
+			case 67: borderLeftColor;
 			case _: null;
 		}
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 75: borderTopStyle;
-			case 67: borderRightStyle;
-			case 47: borderBottomStyle;
-			case 64: borderLeftStyle;
+			case 79: borderTopStyle;
+			case 71: borderRightStyle;
+			case 51: borderBottomStyle;
+			case 68: borderLeftStyle;
 
 			case _: -1;
 		}
@@ -1553,30 +1553,30 @@ class CssBackgroundGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 24: backgroundColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 25: backgroundImage = intern.terms(t);
-			case 27: backgroundPositionX = intern.terms(t);
-			case 28: backgroundPositionY = intern.terms(t);
-			case 30: backgroundSize = intern.terms(t);
-			case 29: backgroundRepeat = intern.terms(t);
-			case 22: backgroundAttachment = intern.terms(t);
-			case 26: backgroundOrigin = intern.terms(t);
-			case 23: backgroundClip = intern.terms(t);
+			case 28: backgroundColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 29: backgroundImage = intern.terms(t);
+			case 31: backgroundPositionX = intern.terms(t);
+			case 32: backgroundPositionY = intern.terms(t);
+			case 34: backgroundSize = intern.terms(t);
+			case 33: backgroundRepeat = intern.terms(t);
+			case 26: backgroundAttachment = intern.terms(t);
+			case 30: backgroundOrigin = intern.terms(t);
+			case 27: backgroundClip = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 24: backgroundColor.id < 0 ? others.get(p) : backgroundColor.terms;
-			case 25: backgroundImage;
-			case 27: backgroundPositionX;
-			case 28: backgroundPositionY;
-			case 30: backgroundSize;
-			case 29: backgroundRepeat;
-			case 22: backgroundAttachment;
-			case 26: backgroundOrigin;
-			case 23: backgroundClip;
+			case 28: backgroundColor.id < 0 ? others.get(p) : backgroundColor.terms;
+			case 29: backgroundImage;
+			case 31: backgroundPositionX;
+			case 32: backgroundPositionY;
+			case 34: backgroundSize;
+			case 33: backgroundRepeat;
+			case 26: backgroundAttachment;
+			case 30: backgroundOrigin;
+			case 27: backgroundClip;
 			case _: throw 'not in background: ' + CssProperties.name(p);
 		}
 
@@ -1588,7 +1588,7 @@ class CssBackgroundGroup extends CssGroup {
 
 	override function rgbaOf(p:CssProperty):Null<CssRgba>
 		return switch (p : Int) {
-			case 24: backgroundColor;
+			case 28: backgroundColor;
 			case _: null;
 		}
 
@@ -1656,39 +1656,39 @@ class CssOutlineGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 215: outlineColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 217: outlineStyle = cast keyword(p, t);
-			case 218: outlineWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 216: outlineOffset = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 219: outlineColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 221: outlineStyle = cast keyword(p, t);
+			case 222: outlineWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 220: outlineOffset = intern.length(t) ?? other(p, t, CssLength.OTHER);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 215: outlineColor.id < 0 ? others.get(p) : outlineColor.terms;
-			case 217: (outlineStyle : Int) >= 0 ? CssProperties.keywordTerms(p, outlineStyle) : others.get(p);
-			case 218: outlineWidth.id < 0 ? others.get(p) : outlineWidth.terms;
-			case 216: outlineOffset.id < 0 ? others.get(p) : outlineOffset.terms;
+			case 219: outlineColor.id < 0 ? others.get(p) : outlineColor.terms;
+			case 221: (outlineStyle : Int) >= 0 ? CssProperties.keywordTerms(p, outlineStyle) : others.get(p);
+			case 222: outlineWidth.id < 0 ? others.get(p) : outlineWidth.terms;
+			case 220: outlineOffset.id < 0 ? others.get(p) : outlineOffset.terms;
 			case _: throw 'not in outline: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 218: outlineWidth;
-			case 216: outlineOffset;
+			case 222: outlineWidth;
+			case 220: outlineOffset;
 			case _: null;
 		}
 
 	override function rgbaOf(p:CssProperty):Null<CssRgba>
 		return switch (p : Int) {
-			case 215: outlineColor;
+			case 219: outlineColor;
 			case _: null;
 		}
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 217: outlineStyle;
+			case 221: outlineStyle;
 
 			case _: -1;
 		}
@@ -1740,38 +1740,38 @@ class CssDecorationGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 257: textDecorationLine = intern.terms(t);
-			case 258: textDecorationStyle = cast keyword(p, t);
-			case 256: textDecorationColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 259: textDecorationThickness = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 263: textDecorationLine = intern.terms(t);
+			case 264: textDecorationStyle = cast keyword(p, t);
+			case 262: textDecorationColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 265: textDecorationThickness = intern.length(t) ?? other(p, t, CssLength.OTHER);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 257: textDecorationLine;
-			case 258: (textDecorationStyle : Int) >= 0 ? CssProperties.keywordTerms(p, textDecorationStyle) : others.get(p);
-			case 256: textDecorationColor.id < 0 ? others.get(p) : textDecorationColor.terms;
-			case 259: textDecorationThickness.id < 0 ? others.get(p) : textDecorationThickness.terms;
+			case 263: textDecorationLine;
+			case 264: (textDecorationStyle : Int) >= 0 ? CssProperties.keywordTerms(p, textDecorationStyle) : others.get(p);
+			case 262: textDecorationColor.id < 0 ? others.get(p) : textDecorationColor.terms;
+			case 265: textDecorationThickness.id < 0 ? others.get(p) : textDecorationThickness.terms;
 			case _: throw 'not in decoration: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 259: textDecorationThickness;
+			case 265: textDecorationThickness;
 			case _: null;
 		}
 
 	override function rgbaOf(p:CssProperty):Null<CssRgba>
 		return switch (p : Int) {
-			case 256: textDecorationColor;
+			case 262: textDecorationColor;
 			case _: null;
 		}
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 258: textDecorationStyle;
+			case 264: textDecorationStyle;
 
 			case _: -1;
 		}
@@ -1843,47 +1843,47 @@ class CssContainerGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 125: flexDirection = cast keyword(p, t);
-			case 128: flexWrap = intern.terms(t);
+			case 129: flexDirection = cast keyword(p, t);
+			case 132: flexWrap = intern.terms(t);
 			case 6: alignContent = intern.terms(t);
 			case 7: alignItems = intern.terms(t);
-			case 172: justifyContent = intern.terms(t);
-			case 173: justifyItems = intern.terms(t);
-			case 237: rowGap = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 96: columnGap = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 161: gridTemplateColumns = intern.terms(t);
-			case 162: gridTemplateRows = intern.terms(t);
-			case 160: gridTemplateAreas = intern.terms(t);
-			case 153: gridAutoColumns = intern.terms(t);
-			case 155: gridAutoRows = intern.terms(t);
-			case 154: gridAutoFlow = intern.terms(t);
+			case 176: justifyContent = intern.terms(t);
+			case 177: justifyItems = intern.terms(t);
+			case 241: rowGap = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 100: columnGap = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 165: gridTemplateColumns = intern.terms(t);
+			case 166: gridTemplateRows = intern.terms(t);
+			case 164: gridTemplateAreas = intern.terms(t);
+			case 157: gridAutoColumns = intern.terms(t);
+			case 159: gridAutoRows = intern.terms(t);
+			case 158: gridAutoFlow = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 125: (flexDirection : Int) >= 0 ? CssProperties.keywordTerms(p, flexDirection) : others.get(p);
-			case 128: flexWrap;
+			case 129: (flexDirection : Int) >= 0 ? CssProperties.keywordTerms(p, flexDirection) : others.get(p);
+			case 132: flexWrap;
 			case 6: alignContent;
 			case 7: alignItems;
-			case 172: justifyContent;
-			case 173: justifyItems;
-			case 237: rowGap.id < 0 ? others.get(p) : rowGap.terms;
-			case 96: columnGap.id < 0 ? others.get(p) : columnGap.terms;
-			case 161: gridTemplateColumns;
-			case 162: gridTemplateRows;
-			case 160: gridTemplateAreas;
-			case 153: gridAutoColumns;
-			case 155: gridAutoRows;
-			case 154: gridAutoFlow;
+			case 176: justifyContent;
+			case 177: justifyItems;
+			case 241: rowGap.id < 0 ? others.get(p) : rowGap.terms;
+			case 100: columnGap.id < 0 ? others.get(p) : columnGap.terms;
+			case 165: gridTemplateColumns;
+			case 166: gridTemplateRows;
+			case 164: gridTemplateAreas;
+			case 157: gridAutoColumns;
+			case 159: gridAutoRows;
+			case 158: gridAutoFlow;
 			case _: throw 'not in container: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 237: rowGap;
-			case 96: columnGap;
+			case 241: rowGap;
+			case 100: columnGap;
 			case _: null;
 		}
 
@@ -1895,7 +1895,7 @@ class CssContainerGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 125: flexDirection;
+			case 129: flexDirection;
 
 			case _: -1;
 		}
@@ -1979,38 +1979,38 @@ class CssItemGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 126: flexGrow = number(p, t, false);
-			case 127: flexShrink = number(p, t, false);
-			case 124: flexBasis = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 213: order = number(p, t, true);
+			case 130: flexGrow = number(p, t, false);
+			case 131: flexShrink = number(p, t, false);
+			case 128: flexBasis = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 217: order = number(p, t, true);
 			case 8: alignSelf = intern.terms(t);
-			case 174: justifySelf = intern.terms(t);
-			case 159: gridRowStart = intern.terms(t);
-			case 158: gridRowEnd = intern.terms(t);
-			case 157: gridColumnStart = intern.terms(t);
-			case 156: gridColumnEnd = intern.terms(t);
+			case 178: justifySelf = intern.terms(t);
+			case 163: gridRowStart = intern.terms(t);
+			case 162: gridRowEnd = intern.terms(t);
+			case 161: gridColumnStart = intern.terms(t);
+			case 160: gridColumnEnd = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 126: others != null && others.exists(p) ? others.get(p) : [Number(flexGrow, false)];
-			case 127: others != null && others.exists(p) ? others.get(p) : [Number(flexShrink, false)];
-			case 124: flexBasis.id < 0 ? others.get(p) : flexBasis.terms;
-			case 213: others != null && others.exists(p) ? others.get(p) : [Number(order, true)];
+			case 130: others != null && others.exists(p) ? others.get(p) : [Number(flexGrow, false)];
+			case 131: others != null && others.exists(p) ? others.get(p) : [Number(flexShrink, false)];
+			case 128: flexBasis.id < 0 ? others.get(p) : flexBasis.terms;
+			case 217: others != null && others.exists(p) ? others.get(p) : [Number(order, true)];
 			case 8: alignSelf;
-			case 174: justifySelf;
-			case 159: gridRowStart;
-			case 158: gridRowEnd;
-			case 157: gridColumnStart;
-			case 156: gridColumnEnd;
+			case 178: justifySelf;
+			case 163: gridRowStart;
+			case 162: gridRowEnd;
+			case 161: gridColumnStart;
+			case 160: gridColumnEnd;
 			case _: throw 'not in item: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 124: flexBasis;
+			case 128: flexBasis;
 			case _: null;
 		}
 
@@ -2029,9 +2029,9 @@ class CssItemGroup extends CssGroup {
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 126: flexGrow;
-			case 127: flexShrink;
-			case 213: order;
+			case 130: flexGrow;
+			case 131: flexShrink;
+			case 217: order;
 			case _: Math.NaN;
 		}
 
@@ -2097,28 +2097,28 @@ class CssContentGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 109: content = intern.terms(t);
-			case 113: counterReset = intern.terms(t);
-			case 112: counterIncrement = intern.terms(t);
-			case 114: counterSet = intern.terms(t);
-			case 243: stringSet = intern.terms(t);
-			case 35: bookmarkLabel = intern.terms(t);
-			case 36: {bookmarkLevel = number(p, t, true); bookmarkLevelKeyword = numberKeyword(p, t);}
-			case 37: bookmarkState = cast keyword(p, t);
+			case 113: content = intern.terms(t);
+			case 117: counterReset = intern.terms(t);
+			case 116: counterIncrement = intern.terms(t);
+			case 118: counterSet = intern.terms(t);
+			case 249: stringSet = intern.terms(t);
+			case 39: bookmarkLabel = intern.terms(t);
+			case 40: {bookmarkLevel = number(p, t, true); bookmarkLevelKeyword = numberKeyword(p, t);}
+			case 41: bookmarkState = cast keyword(p, t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 109: content;
-			case 113: counterReset;
-			case 112: counterIncrement;
-			case 114: counterSet;
-			case 243: stringSet;
-			case 35: bookmarkLabel;
-			case 36: bookmarkLevelKeyword >= 0 ? CssProperties.keywordTerms(p, bookmarkLevelKeyword) : bookmarkLevelKeyword == -2 ? others.get(p) : [Number(bookmarkLevel, true)];
-			case 37: (bookmarkState : Int) >= 0 ? CssProperties.keywordTerms(p, bookmarkState) : others.get(p);
+			case 113: content;
+			case 117: counterReset;
+			case 116: counterIncrement;
+			case 118: counterSet;
+			case 249: stringSet;
+			case 39: bookmarkLabel;
+			case 40: bookmarkLevelKeyword >= 0 ? CssProperties.keywordTerms(p, bookmarkLevelKeyword) : bookmarkLevelKeyword == -2 ? others.get(p) : [Number(bookmarkLevel, true)];
+			case 41: (bookmarkState : Int) >= 0 ? CssProperties.keywordTerms(p, bookmarkState) : others.get(p);
 			case _: throw 'not in content: ' + CssProperties.name(p);
 		}
 
@@ -2136,14 +2136,14 @@ class CssContentGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 37: bookmarkState;
-			case 36: bookmarkLevelKeyword;
+			case 41: bookmarkState;
+			case 40: bookmarkLevelKeyword;
 			case _: -1;
 		}
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 36: bookmarkLevel;
+			case 40: bookmarkLevel;
 			case _: Math.NaN;
 		}
 
@@ -2211,65 +2211,65 @@ class CssPagedGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 87: breakBefore = cast keyword(p, t);
-			case 86: breakAfter = cast keyword(p, t);
-			case 88: breakInside = cast keyword(p, t);
-			case 78: boxDecorationBreak = cast keyword(p, t);
-			case 230: page = intern.terms(t);
-			case 95: {columnCount = number(p, t, true); columnCountKeyword = numberKeyword(p, t);}
-			case 101: columnWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 97: columnRuleColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 98: columnRuleStyle = cast keyword(p, t);
-			case 99: columnRuleWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
-			case 100: columnSpan = cast keyword(p, t);
+			case 91: breakBefore = cast keyword(p, t);
+			case 90: breakAfter = cast keyword(p, t);
+			case 92: breakInside = cast keyword(p, t);
+			case 82: boxDecorationBreak = cast keyword(p, t);
+			case 234: page = intern.terms(t);
+			case 99: {columnCount = number(p, t, true); columnCountKeyword = numberKeyword(p, t);}
+			case 105: columnWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 101: columnRuleColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 102: columnRuleStyle = cast keyword(p, t);
+			case 103: columnRuleWidth = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 104: columnSpan = cast keyword(p, t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 87: (breakBefore : Int) >= 0 ? CssProperties.keywordTerms(p, breakBefore) : others.get(p);
-			case 86: (breakAfter : Int) >= 0 ? CssProperties.keywordTerms(p, breakAfter) : others.get(p);
-			case 88: (breakInside : Int) >= 0 ? CssProperties.keywordTerms(p, breakInside) : others.get(p);
-			case 78: (boxDecorationBreak : Int) >= 0 ? CssProperties.keywordTerms(p, boxDecorationBreak) : others.get(p);
-			case 230: page;
-			case 95: columnCountKeyword >= 0 ? CssProperties.keywordTerms(p, columnCountKeyword) : columnCountKeyword == -2 ? others.get(p) : [Number(columnCount, true)];
-			case 101: columnWidth.id < 0 ? others.get(p) : columnWidth.terms;
-			case 97: columnRuleColor.id < 0 ? others.get(p) : columnRuleColor.terms;
-			case 98: (columnRuleStyle : Int) >= 0 ? CssProperties.keywordTerms(p, columnRuleStyle) : others.get(p);
-			case 99: columnRuleWidth.id < 0 ? others.get(p) : columnRuleWidth.terms;
-			case 100: (columnSpan : Int) >= 0 ? CssProperties.keywordTerms(p, columnSpan) : others.get(p);
+			case 91: (breakBefore : Int) >= 0 ? CssProperties.keywordTerms(p, breakBefore) : others.get(p);
+			case 90: (breakAfter : Int) >= 0 ? CssProperties.keywordTerms(p, breakAfter) : others.get(p);
+			case 92: (breakInside : Int) >= 0 ? CssProperties.keywordTerms(p, breakInside) : others.get(p);
+			case 82: (boxDecorationBreak : Int) >= 0 ? CssProperties.keywordTerms(p, boxDecorationBreak) : others.get(p);
+			case 234: page;
+			case 99: columnCountKeyword >= 0 ? CssProperties.keywordTerms(p, columnCountKeyword) : columnCountKeyword == -2 ? others.get(p) : [Number(columnCount, true)];
+			case 105: columnWidth.id < 0 ? others.get(p) : columnWidth.terms;
+			case 101: columnRuleColor.id < 0 ? others.get(p) : columnRuleColor.terms;
+			case 102: (columnRuleStyle : Int) >= 0 ? CssProperties.keywordTerms(p, columnRuleStyle) : others.get(p);
+			case 103: columnRuleWidth.id < 0 ? others.get(p) : columnRuleWidth.terms;
+			case 104: (columnSpan : Int) >= 0 ? CssProperties.keywordTerms(p, columnSpan) : others.get(p);
 			case _: throw 'not in paged: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 101: columnWidth;
-			case 99: columnRuleWidth;
+			case 105: columnWidth;
+			case 103: columnRuleWidth;
 			case _: null;
 		}
 
 	override function rgbaOf(p:CssProperty):Null<CssRgba>
 		return switch (p : Int) {
-			case 97: columnRuleColor;
+			case 101: columnRuleColor;
 			case _: null;
 		}
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 87: breakBefore;
-			case 86: breakAfter;
-			case 88: breakInside;
-			case 78: boxDecorationBreak;
-			case 98: columnRuleStyle;
-			case 100: columnSpan;
-			case 95: columnCountKeyword;
+			case 91: breakBefore;
+			case 90: breakAfter;
+			case 92: breakInside;
+			case 82: boxDecorationBreak;
+			case 102: columnRuleStyle;
+			case 104: columnSpan;
+			case 99: columnCountKeyword;
 			case _: -1;
 		}
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 95: columnCount;
+			case 99: columnCount;
 			case _: Math.NaN;
 		}
 
@@ -2366,25 +2366,25 @@ class CssEffectsGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 212: opacity = number(p, t, false);
-			case 274: transform = intern.terms(t);
-			case 276: transformOrigin = intern.terms(t);
-			case 275: transformBox = cast keyword(p, t);
-			case 282: translate = intern.terms(t);
-			case 236: rotate = intern.terms(t);
-			case 238: scale = intern.terms(t);
-			case 123: filter = intern.terms(t);
-			case 21: backdropFilter = intern.terms(t);
-			case 209: mixBlendMode = cast keyword(p, t);
-			case 171: isolation = cast keyword(p, t);
-			case 79: boxShadow = intern.terms(t);
-			case 81: boxShadowColor = intern.terms(t);
-			case 82: boxShadowOffset = intern.terms(t);
-			case 80: boxShadowBlur = intern.terms(t);
-			case 84: boxShadowSpread = intern.terms(t);
-			case 83: boxShadowPosition = intern.terms(t);
-			case 210: objectFit = intern.terms(t);
-			case 211: objectPosition = intern.terms(t);
+			case 216: opacity = number(p, t, false);
+			case 281: transform = intern.terms(t);
+			case 283: transformOrigin = intern.terms(t);
+			case 282: transformBox = cast keyword(p, t);
+			case 289: translate = intern.terms(t);
+			case 240: rotate = intern.terms(t);
+			case 242: scale = intern.terms(t);
+			case 127: filter = intern.terms(t);
+			case 25: backdropFilter = intern.terms(t);
+			case 213: mixBlendMode = cast keyword(p, t);
+			case 175: isolation = cast keyword(p, t);
+			case 83: boxShadow = intern.terms(t);
+			case 85: boxShadowColor = intern.terms(t);
+			case 86: boxShadowOffset = intern.terms(t);
+			case 84: boxShadowBlur = intern.terms(t);
+			case 88: boxShadowSpread = intern.terms(t);
+			case 87: boxShadowPosition = intern.terms(t);
+			case 214: objectFit = intern.terms(t);
+			case 215: objectPosition = intern.terms(t);
 			case 0: helderBackdrop = cast keyword(p, t);
 			case 1: helderMaterial = intern.terms(t);
 			case 2: helderMaterialSpacing = intern.length(t) ?? other(p, t, CssLength.OTHER);
@@ -2395,25 +2395,25 @@ class CssEffectsGroup extends CssGroup {
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 212: others != null && others.exists(p) ? others.get(p) : [Number(opacity, false)];
-			case 274: transform;
-			case 276: transformOrigin;
-			case 275: (transformBox : Int) >= 0 ? CssProperties.keywordTerms(p, transformBox) : others.get(p);
-			case 282: translate;
-			case 236: rotate;
-			case 238: scale;
-			case 123: filter;
-			case 21: backdropFilter;
-			case 209: (mixBlendMode : Int) >= 0 ? CssProperties.keywordTerms(p, mixBlendMode) : others.get(p);
-			case 171: (isolation : Int) >= 0 ? CssProperties.keywordTerms(p, isolation) : others.get(p);
-			case 79: boxShadow;
-			case 81: boxShadowColor;
-			case 82: boxShadowOffset;
-			case 80: boxShadowBlur;
-			case 84: boxShadowSpread;
-			case 83: boxShadowPosition;
-			case 210: objectFit;
-			case 211: objectPosition;
+			case 216: others != null && others.exists(p) ? others.get(p) : [Number(opacity, false)];
+			case 281: transform;
+			case 283: transformOrigin;
+			case 282: (transformBox : Int) >= 0 ? CssProperties.keywordTerms(p, transformBox) : others.get(p);
+			case 289: translate;
+			case 240: rotate;
+			case 242: scale;
+			case 127: filter;
+			case 25: backdropFilter;
+			case 213: (mixBlendMode : Int) >= 0 ? CssProperties.keywordTerms(p, mixBlendMode) : others.get(p);
+			case 175: (isolation : Int) >= 0 ? CssProperties.keywordTerms(p, isolation) : others.get(p);
+			case 83: boxShadow;
+			case 85: boxShadowColor;
+			case 86: boxShadowOffset;
+			case 84: boxShadowBlur;
+			case 88: boxShadowSpread;
+			case 87: boxShadowPosition;
+			case 214: objectFit;
+			case 215: objectPosition;
 			case 0: (helderBackdrop : Int) >= 0 ? CssProperties.keywordTerms(p, helderBackdrop) : others.get(p);
 			case 1: helderMaterial;
 			case 2: helderMaterialSpacing.id < 0 ? others.get(p) : helderMaterialSpacing.terms;
@@ -2435,9 +2435,9 @@ class CssEffectsGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 275: transformBox;
-			case 209: mixBlendMode;
-			case 171: isolation;
+			case 282: transformBox;
+			case 213: mixBlendMode;
+			case 175: isolation;
 			case 0: helderBackdrop;
 
 			case _: -1;
@@ -2445,7 +2445,7 @@ class CssEffectsGroup extends CssGroup {
 
 	override function numberOf(p:CssProperty):Float
 		return switch (p : Int) {
-			case 212: opacity;
+			case 216: opacity;
 			case _: Math.NaN;
 		}
 
@@ -2540,32 +2540,32 @@ class CssMaskingGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 92: clipPath = intern.terms(t);
-			case 193: maskImage = intern.terms(t);
-			case 196: maskPositionX = intern.terms(t);
-			case 197: maskPositionY = intern.terms(t);
-			case 199: maskSize = intern.terms(t);
-			case 198: maskRepeat = intern.terms(t);
-			case 195: maskOrigin = intern.terms(t);
-			case 191: maskClip = intern.terms(t);
-			case 192: maskComposite = intern.terms(t);
-			case 194: maskMode = intern.terms(t);
+			case 96: clipPath = intern.terms(t);
+			case 197: maskImage = intern.terms(t);
+			case 200: maskPositionX = intern.terms(t);
+			case 201: maskPositionY = intern.terms(t);
+			case 203: maskSize = intern.terms(t);
+			case 202: maskRepeat = intern.terms(t);
+			case 199: maskOrigin = intern.terms(t);
+			case 195: maskClip = intern.terms(t);
+			case 196: maskComposite = intern.terms(t);
+			case 198: maskMode = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 92: clipPath;
-			case 193: maskImage;
-			case 196: maskPositionX;
-			case 197: maskPositionY;
-			case 199: maskSize;
-			case 198: maskRepeat;
-			case 195: maskOrigin;
-			case 191: maskClip;
-			case 192: maskComposite;
-			case 194: maskMode;
+			case 96: clipPath;
+			case 197: maskImage;
+			case 200: maskPositionX;
+			case 201: maskPositionY;
+			case 203: maskSize;
+			case 202: maskRepeat;
+			case 199: maskOrigin;
+			case 195: maskClip;
+			case 196: maskComposite;
+			case 198: maskMode;
 			case _: throw 'not in masking: ' + CssProperties.name(p);
 		}
 
@@ -2643,28 +2643,28 @@ class CssSvgStopGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 241: stopColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
-			case 242: stopOpacity = intern.length(t) ?? other(p, t, CssLength.OTHER);
+			case 247: stopColor = intern.rgba(t) ?? other(p, t, CssRgba.OTHER);
+			case 248: stopOpacity = intern.length(t) ?? other(p, t, CssLength.OTHER);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 241: stopColor.id < 0 ? others.get(p) : stopColor.terms;
-			case 242: stopOpacity.id < 0 ? others.get(p) : stopOpacity.terms;
+			case 247: stopColor.id < 0 ? others.get(p) : stopColor.terms;
+			case 248: stopOpacity.id < 0 ? others.get(p) : stopOpacity.terms;
 			case _: throw 'not in svgStop: ' + CssProperties.name(p);
 		}
 
 	override function lengthOf(p:CssProperty):Null<CssLength>
 		return switch (p : Int) {
-			case 242: stopOpacity;
+			case 248: stopOpacity;
 			case _: null;
 		}
 
 	override function rgbaOf(p:CssProperty):Null<CssRgba>
 		return switch (p : Int) {
-			case 241: stopColor;
+			case 247: stopColor;
 			case _: null;
 		}
 
@@ -2748,50 +2748,50 @@ class CssControlGroup extends CssGroup {
 	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
 		forget(p);
 		switch (p : Int) {
-			case 19: appearance = cast keyword(p, t);
-			case 284: userSelect = cast keyword(p, t);
-			case 273: touchAction = intern.terms(t);
-			case 240: scrollbarWidth = cast keyword(p, t);
-			case 280: transitionProperty = intern.terms(t);
-			case 279: transitionDuration = intern.terms(t);
-			case 281: transitionTimingFunction = intern.terms(t);
-			case 278: transitionDelay = intern.terms(t);
-			case 277: transitionBehavior = intern.terms(t);
-			case 16: animationName = intern.terms(t);
-			case 13: animationDuration = intern.terms(t);
-			case 18: animationTimingFunction = intern.terms(t);
-			case 11: animationDelay = intern.terms(t);
-			case 15: animationIterationCount = intern.terms(t);
-			case 12: animationDirection = intern.terms(t);
-			case 14: animationFillMode = intern.terms(t);
-			case 17: animationPlayState = intern.terms(t);
-			case 107: containerName = intern.terms(t);
-			case 108: containerType = intern.terms(t);
+			case 23: appearance = cast keyword(p, t);
+			case 291: userSelect = cast keyword(p, t);
+			case 280: touchAction = intern.terms(t);
+			case 246: scrollbarWidth = cast keyword(p, t);
+			case 287: transitionProperty = intern.terms(t);
+			case 286: transitionDuration = intern.terms(t);
+			case 288: transitionTimingFunction = intern.terms(t);
+			case 285: transitionDelay = intern.terms(t);
+			case 284: transitionBehavior = intern.terms(t);
+			case 17: animationName = intern.terms(t);
+			case 14: animationDuration = intern.terms(t);
+			case 22: animationTimingFunction = intern.terms(t);
+			case 12: animationDelay = intern.terms(t);
+			case 16: animationIterationCount = intern.terms(t);
+			case 13: animationDirection = intern.terms(t);
+			case 15: animationFillMode = intern.terms(t);
+			case 18: animationPlayState = intern.terms(t);
+			case 111: containerName = intern.terms(t);
+			case 112: containerType = intern.terms(t);
 			case _:
 		}
 	}
 
 	override public function terms(p:CssProperty):Array<CssTerm>
 		return switch (p : Int) {
-			case 19: (appearance : Int) >= 0 ? CssProperties.keywordTerms(p, appearance) : others.get(p);
-			case 284: (userSelect : Int) >= 0 ? CssProperties.keywordTerms(p, userSelect) : others.get(p);
-			case 273: touchAction;
-			case 240: (scrollbarWidth : Int) >= 0 ? CssProperties.keywordTerms(p, scrollbarWidth) : others.get(p);
-			case 280: transitionProperty;
-			case 279: transitionDuration;
-			case 281: transitionTimingFunction;
-			case 278: transitionDelay;
-			case 277: transitionBehavior;
-			case 16: animationName;
-			case 13: animationDuration;
-			case 18: animationTimingFunction;
-			case 11: animationDelay;
-			case 15: animationIterationCount;
-			case 12: animationDirection;
-			case 14: animationFillMode;
-			case 17: animationPlayState;
-			case 107: containerName;
-			case 108: containerType;
+			case 23: (appearance : Int) >= 0 ? CssProperties.keywordTerms(p, appearance) : others.get(p);
+			case 291: (userSelect : Int) >= 0 ? CssProperties.keywordTerms(p, userSelect) : others.get(p);
+			case 280: touchAction;
+			case 246: (scrollbarWidth : Int) >= 0 ? CssProperties.keywordTerms(p, scrollbarWidth) : others.get(p);
+			case 287: transitionProperty;
+			case 286: transitionDuration;
+			case 288: transitionTimingFunction;
+			case 285: transitionDelay;
+			case 284: transitionBehavior;
+			case 17: animationName;
+			case 14: animationDuration;
+			case 22: animationTimingFunction;
+			case 12: animationDelay;
+			case 16: animationIterationCount;
+			case 13: animationDirection;
+			case 15: animationFillMode;
+			case 18: animationPlayState;
+			case 111: containerName;
+			case 112: containerType;
 			case _: throw 'not in control: ' + CssProperties.name(p);
 		}
 
@@ -2809,9 +2809,9 @@ class CssControlGroup extends CssGroup {
 
 	override function keywordOf(p:CssProperty):Int
 		return switch (p : Int) {
-			case 19: appearance;
-			case 284: userSelect;
-			case 240: scrollbarWidth;
+			case 23: appearance;
+			case 291: userSelect;
+			case 246: scrollbarWidth;
 
 			case _: -1;
 		}
@@ -2870,8 +2870,127 @@ class CssControlGroup extends CssGroup {
 	}
 }
 
+// Not inherited: animation-composition, animation-timeline, animation-range-start, animation-range-end, scroll-timeline-name, scroll-timeline-axis, view-timeline-name, view-timeline-axis, view-timeline-inset, timeline-scope.
+class CssTimelineGroup extends CssGroup {
+	public var animationComposition(default, null):Array<CssTerm>;
+	public var animationTimeline(default, null):Array<CssTerm>;
+	public var animationRangeStart(default, null):Array<CssTerm>;
+	public var animationRangeEnd(default, null):Array<CssTerm>;
+	public var scrollTimelineName(default, null):Array<CssTerm>;
+	public var scrollTimelineAxis(default, null):Array<CssTerm>;
+	public var viewTimelineName(default, null):Array<CssTerm>;
+	public var viewTimelineAxis(default, null):Array<CssTerm>;
+	public var viewTimelineInset(default, null):Array<CssTerm>;
+	public var timelineScope(default, null):Array<CssTerm>;
+
+	@:allow(helder.engine.css) @:allow(helder.core.css)
+	function new() {}
+
+	override function copy():CssGroup {
+		var g = new CssTimelineGroup();
+		g.animationComposition = animationComposition;
+		g.animationTimeline = animationTimeline;
+		g.animationRangeStart = animationRangeStart;
+		g.animationRangeEnd = animationRangeEnd;
+		g.scrollTimelineName = scrollTimelineName;
+		g.scrollTimelineAxis = scrollTimelineAxis;
+		g.viewTimelineName = viewTimelineName;
+		g.viewTimelineAxis = viewTimelineAxis;
+		g.viewTimelineInset = viewTimelineInset;
+		g.timelineScope = timelineScope;
+		g.others = others;
+		return g;
+	}
+
+	override function set(p:CssProperty, t:Array<CssTerm>, intern:CssIntern) {
+		forget(p);
+		switch (p : Int) {
+			case 11: animationComposition = intern.terms(t);
+			case 21: animationTimeline = intern.terms(t);
+			case 20: animationRangeStart = intern.terms(t);
+			case 19: animationRangeEnd = intern.terms(t);
+			case 244: scrollTimelineName = intern.terms(t);
+			case 243: scrollTimelineAxis = intern.terms(t);
+			case 294: viewTimelineName = intern.terms(t);
+			case 292: viewTimelineAxis = intern.terms(t);
+			case 293: viewTimelineInset = intern.terms(t);
+			case 278: timelineScope = intern.terms(t);
+			case _:
+		}
+	}
+
+	override public function terms(p:CssProperty):Array<CssTerm>
+		return switch (p : Int) {
+			case 11: animationComposition;
+			case 21: animationTimeline;
+			case 20: animationRangeStart;
+			case 19: animationRangeEnd;
+			case 244: scrollTimelineName;
+			case 243: scrollTimelineAxis;
+			case 294: viewTimelineName;
+			case 292: viewTimelineAxis;
+			case 293: viewTimelineInset;
+			case 278: timelineScope;
+			case _: throw 'not in timeline: ' + CssProperties.name(p);
+		}
+
+	override function lengthOf(p:CssProperty):Null<CssLength>
+		return switch (p : Int) {
+
+			case _: null;
+		}
+
+	override function rgbaOf(p:CssProperty):Null<CssRgba>
+		return switch (p : Int) {
+
+			case _: null;
+		}
+
+	override function keywordOf(p:CssProperty):Int
+		return switch (p : Int) {
+
+
+			case _: -1;
+		}
+
+	override function numberOf(p:CssProperty):Float
+		return switch (p : Int) {
+
+			case _: Math.NaN;
+		}
+
+	override function same(o:CssGroup):Bool {
+		var g:CssTimelineGroup = cast o;
+		return animationComposition == g.animationComposition
+			&& animationTimeline == g.animationTimeline
+			&& animationRangeStart == g.animationRangeStart
+			&& animationRangeEnd == g.animationRangeEnd
+			&& scrollTimelineName == g.scrollTimelineName
+			&& scrollTimelineAxis == g.scrollTimelineAxis
+			&& viewTimelineName == g.viewTimelineName
+			&& viewTimelineAxis == g.viewTimelineAxis
+			&& viewTimelineInset == g.viewTimelineInset
+			&& timelineScope == g.timelineScope && sameOthers(g);
+	}
+
+	override function hash(intern:CssIntern):Int {
+		var h = 17;
+		h = h * 31 + intern.id(animationComposition);
+		h = h * 31 + intern.id(animationTimeline);
+		h = h * 31 + intern.id(animationRangeStart);
+		h = h * 31 + intern.id(animationRangeEnd);
+		h = h * 31 + intern.id(scrollTimelineName);
+		h = h * 31 + intern.id(scrollTimelineAxis);
+		h = h * 31 + intern.id(viewTimelineName);
+		h = h * 31 + intern.id(viewTimelineAxis);
+		h = h * 31 + intern.id(viewTimelineInset);
+		h = h * 31 + intern.id(timelineScope);
+		return h;
+	}
+}
+
 class CssGroups {
-	public static inline var COUNT = 21;
+	public static inline var COUNT = 22;
 
 	public static function make(group:Int):CssGroup
 		return switch group {
@@ -2896,10 +3015,11 @@ class CssGroups {
 			case 18: new CssMaskingGroup();
 			case 19: new CssSvgStopGroup();
 			case 20: new CssControlGroup();
+			case 21: new CssTimelineGroup();
 			case _: throw 'no group ' + group;
 		}
 
-	static final INHERITED = [true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
+	static final INHERITED = [true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
 
 	public static inline function inherited(group:Int):Bool
 		return INHERITED[group];
@@ -2929,6 +3049,7 @@ class CssStyleGroups {
 	public var masking(default, null):CssMaskingGroup;
 	public var svgStop(default, null):CssSvgStopGroup;
 	public var control(default, null):CssControlGroup;
+	public var timeline(default, null):CssTimelineGroup;
 
 	function group(i:Int):CssGroup
 		return switch i {
@@ -2953,6 +3074,7 @@ class CssStyleGroups {
 			case 18: masking;
 			case 19: svgStop;
 			case 20: control;
+			case 21: timeline;
 			case _: throw 'no group ' + i;
 		}
 
@@ -2979,6 +3101,7 @@ class CssStyleGroups {
 			case 18: masking = cast g;
 			case 19: svgStop = cast g;
 			case 20: control = cast g;
+			case 21: timeline = cast g;
 			case _:
 		}
 }

@@ -156,7 +156,7 @@ class CssInterpolate {
 	// (Transitions 2 §3.3, Contain 2 §4.1).
 	public static function discrete(p:CssProperty, a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Array<CssTerm> {
 		if (p == Display) {
-			if (word(a) == "none" && word(b) != "none") return b;
+			if (word(a) == "none" && word(b) != "none") return t <= 0 ? a : b;
 			if (word(b) == "none" && word(a) != "none") return t >= 1 ? b : a;
 		}
 		// (Contain 2 §4.1: between hidden and another, the other inside the interval, each end its own)

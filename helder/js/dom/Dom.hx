@@ -152,6 +152,7 @@ class Dom {
 
 		// (nothing to stop: a document here is loaded before its scripts run)
 		Builtins.globals.set("stop", Builtins.native("stop", 0, (_, _, _) -> undef()));
+		helder.engine.dom.Serializer.xml = n -> helder.engine.dom.XmlSerializer.serialize(n);
 		var serializer = iface("XMLSerializer", null, 0, (_, nt) -> new JsDom(protoFor(nt, "XMLSerializer"), new Serializer()));
 		op(serializer, "serializeToString", 1, (t, a) -> {
 			self(t, Serializer);
@@ -382,8 +383,11 @@ class Dom {
 		return PLAIN.indexOf(localName) >= 0 ? "HTMLElement" : null;
 	}
 
+	// (SVG's elements' interfaces: Svgs')
+	public static var svgTags:Null<Map<String, String>> = null;
+
 	static function elementInterface(e:Element):String {
-		if (e.namespaceURI == Namespaces.SVG) return e.localName == "svg" ? "SVGSVGElement" : e.localName == "a" ? "SVGAElement" : "SVGElement";
+		if (e.namespaceURI == Namespaces.SVG) return svgTags != null ? svgTags.get(e.localName) ?? "SVGElement" : e.localName == "svg" ? "SVGSVGElement" : e.localName == "a" ? "SVGAElement" : "SVGElement";
 		if (e.namespaceURI == Namespaces.MATHML) return "MathMLElement";
 		if (e.namespaceURI != Namespaces.HTML) return "Element";
 		var name = TAGS.get(e.localName);

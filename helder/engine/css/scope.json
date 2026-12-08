@@ -34,6 +34,8 @@
     "css-forms-1": ["field-sizing"],
     "css-transitions-1": ["transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"],
     "css-animations-1": ["animation", "animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"],
+    "css-animations-2": ["animation-composition", "animation-timeline"],
+    "scroll-animations-1": ["animation-range", "animation-range-start", "animation-range-end", "scroll-timeline", "scroll-timeline-name", "scroll-timeline-axis", "view-timeline", "view-timeline-name", "view-timeline-axis", "view-timeline-inset", "timeline-scope"],
     "css-conditional-5": ["container", "container-name", "container-type"],
     "css-ui-4": ["cursor", "pointer-events", "user-select", "accent-color", "appearance"],
     "css-scrollbars-1": ["scrollbar-width", "scrollbar-color"],
@@ -65,8 +67,21 @@
   },
   "overrides": {
     "animation": {
-      "longhands": ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"],
-      "why": "Animations 1's shorthand: no animation-timeline (scroll-driven animations are planned)"
+      "longhands": ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state", "animation-timeline", "animation-range-start", "animation-range-end"],
+      "why": "as browsers have it: animation-timeline and animation-range reset only"
+    },
+    "animation-range": {
+      "syntax": "[ [ normal | <length-percentage> | <timeline-range-name> <length-percentage>? ]{1,2} ]#",
+      "why": "its longhands' lists, an item of each"
+    },
+    "scroll-timeline": {
+      "syntax": "[ [ none | <dashed-ident> ] <axis>? ]#",
+      "why": "its longhands' lists, an item of each"
+    },
+    "view-timeline": {
+      "syntax": "[ [ none | <dashed-ident> ] [ <axis> || [ auto | <length-percentage> ]{1,2} ]? ]#",
+      "longhands": ["view-timeline-name", "view-timeline-axis", "view-timeline-inset"],
+      "why": "its longhands' lists, an item of each; webref leaves view-timeline-inset out"
     },
     "animation-delay": {
       "syntax": "<time>#",
@@ -166,7 +181,9 @@
     "ellipse()": {"syntax": "ellipse( [ [ closest-side | farthest-side | <length-percentage [0,∞]> ]{1,2} ]? [ at <position> ]? )", "why": "Shapes 1's one or two radii, each a side or a length", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-ellipse"},
     "polygon()": {"syntax": "polygon( <'fill-rule'>? , [<length-percentage> <length-percentage>]# )", "why": "its rounded corners: no browser has them", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-polygon"},
     "mask-layer": {"syntax": "<mask-reference> || <position> [ / <bg-size> ]? || <repeat-style> || <coord-box> || [ <coord-box> | no-clip ] || <compositing-operator> || <masking-mode>", "why": "mask-origin's and mask-clip's own boxes", "href": "https://drafts.csswg.org/css-masking-1/#typedef-mask-layer"},
-    "single-animation": {"syntax": "[ auto | <time [0s,∞]> ] || <easing-function> || <time> || <single-animation-iteration-count> || <single-animation-direction> || <single-animation-fill-mode> || <single-animation-play-state> || [ none | <keyframes-name> ]", "why": "Animations 1's: a delay, no timeline", "href": "https://drafts.csswg.org/css-animations-1/#typedef-single-animation"},
+    "timeline-range-name": {"syntax": "cover | contain | entry | exit | entry-crossing | exit-crossing", "why": "webref names the type, not its keywords", "href": "https://drafts.csswg.org/scroll-animations-1/#view-timelines-ranges"},
+    "view()": {"syntax": "view( [ <axis> || [ auto | <length-percentage> ]{1,2} ]? )", "why": "one inset, not view-timeline-inset's list", "href": "https://drafts.csswg.org/scroll-animations-1/#funcdef-view"},
+    "single-animation": {"syntax": "[ auto | <time [0s,∞]> ] || <easing-function> || <time> || <single-animation-iteration-count> || <single-animation-direction> || <single-animation-fill-mode> || <single-animation-play-state> || [ none | <keyframes-name> ]", "why": "a delay, no timeline: animation-timeline is reset only", "href": "https://drafts.csswg.org/css-animations-1/#typedef-single-animation"},
     "element()": {"syntax": "element( <id-selector> ) | element( <custom-ident> , [ first | start | last | first-except ]? )", "why": "GCPM 3's running elements' element(name, which) in a margin box's content, beside Images 4's element(#id)", "href": "https://drafts.csswg.org/css-gcpm-3/#funcdef-element"},
     "target-counter()": {"syntax": "target-counter( [ <string> | <url> | <attr()> | attr( <attr-name> url ) ] , <custom-ident> , <counter-style>? )", "why": "GCPM 3's examples point at a link's target with attr(href url), a type Values 5 has dropped", "href": "https://drafts.csswg.org/css-gcpm-3/#target-counter"},
     "target-counters()": {"syntax": "target-counters( [ <string> | <url> | <attr()> | attr( <attr-name> url ) ] , <custom-ident> , <string> , <counter-style>? )", "why": "as target-counter()'s: attr(href url)", "href": "https://drafts.csswg.org/css-content-3/#target-counters"},
@@ -225,6 +242,8 @@
     "GCPM: the css lane's gcpm part (WPT's are pending on the paged host)": ["string-set", "bookmark-label"],
     "marker-side: helder.engine.ui's list markers' tests (no WPT case names it)": ["marker-side"],
     "touch-action: helder.engine.ui's Page tests (WPT's pointerevents touch-action cases need a real touch, not run headless)": ["touch-action"],
+    "scroll-driven animations and animation-composition: helder.js.dom's Animations.test.hx, tests/wpt-web's css-animations": ["animation-composition", "animation-timeline", "animation-range", "animation-range-end", "animation-range-start", "scroll-timeline", "scroll-timeline-axis", "scroll-timeline-name", "timeline-scope", "view-timeline", "view-timeline-axis", "view-timeline-inset", "view-timeline-name"],
+    "color-scheme: CssScheme.test.hx": ["color-scheme"],
     "pointer-events: helder.engine.ui's hit-testing tests (reftests can't test input)": ["pointer-events"]
   },
   "planned": {
@@ -246,10 +265,10 @@
     "carets, resize handles and interest: not yet": ["caret", "caret-animation", "caret-color", "caret-shape", "interactivity", "interest-delay", "interest-delay-end", "interest-delay-start", "resize", "window-drag"]
   },
   "plannedSpecs": {
-    "css-animations-1": "Animations 1 runs; scroll-driven timelines not yet",
-    "css-animations-2": "Animations 2's composition, timelines and delay ranges: not yet",
+    "css-animations-1": "Animations 1 runs; its delay ranges not yet",
+    "css-animations-2": "Animations 2's delay ranges: not yet",
     "animation-triggers-1": "scroll- and pointer-driven animations: after animations",
-    "scroll-animations-1": "scroll- and pointer-driven animations: after animations",
+    "scroll-animations-1": "scroll-driven animations run; range centers not yet",
     "pointer-animations-1": "scroll- and pointer-driven animations: after animations",
     "css-view-transitions-2": "view transitions: not yet",
     "css-will-change-1": "will-change: the stacking context and containing block it makes, not yet",
@@ -363,12 +382,12 @@
     }
   },
   "functions": {
-    "supported": ["calc()", "inset()", "xywh()", "circle()", "ellipse()", "polygon()", "min()", "max()", "clamp()", "round()", "mod()", "rem()", "sin()", "cos()", "tan()", "asin()", "acos()", "atan()", "atan2()", "pow()", "sqrt()", "hypot()", "log()", "exp()", "abs()", "sign()", "rgb()", "rgba()", "hsl()", "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()", "linear-gradient()", "radial-gradient()", "conic-gradient()", "repeating-linear-gradient()", "repeating-radial-gradient()", "repeating-conic-gradient()", "image-set()", "url()", "src()", "var()", "env()", "attr()", "type()", "counter()", "counters()", "symbols()", "target-counter()", "target-counters()", "target-text()", "leader()", "string()", "running()", "element()", "content()", "blur()", "brightness()", "contrast()", "drop-shadow()", "grayscale()", "hue-rotate()", "invert()", "opacity()", "saturate()", "sepia()", "matrix()", "rotate()", "scale()", "scaleX()", "scaleY()", "skew()", "skewX()", "skewY()", "translate()", "translateX()", "translateY()", "matrix3d()", "translate3d()", "scale3d()", "rotateZ()", "cubic-bezier()", "steps()", "linear()", "minmax()", "repeat()", "fit-content()", "rect()", "palette-mix()", "color-mix()", "light-dark()", "anchor()", "anchor-size()"],
+    "supported": ["calc()", "scroll()", "view()", "inset()", "xywh()", "circle()", "ellipse()", "polygon()", "min()", "max()", "clamp()", "round()", "mod()", "rem()", "sin()", "cos()", "tan()", "asin()", "acos()", "atan()", "atan2()", "pow()", "sqrt()", "hypot()", "log()", "exp()", "abs()", "sign()", "rgb()", "rgba()", "hsl()", "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()", "linear-gradient()", "radial-gradient()", "conic-gradient()", "repeating-linear-gradient()", "repeating-radial-gradient()", "repeating-conic-gradient()", "image-set()", "url()", "src()", "var()", "env()", "attr()", "type()", "counter()", "counters()", "symbols()", "target-counter()", "target-counters()", "target-text()", "leader()", "string()", "running()", "element()", "content()", "blur()", "brightness()", "contrast()", "drop-shadow()", "grayscale()", "hue-rotate()", "invert()", "opacity()", "saturate()", "sepia()", "matrix()", "rotate()", "scale()", "scaleX()", "scaleY()", "skew()", "skewX()", "skewY()", "translate()", "translateX()", "translateY()", "matrix3d()", "translate3d()", "scale3d()", "rotateZ()", "cubic-bezier()", "steps()", "linear()", "minmax()", "repeat()", "fit-content()", "rect()", "palette-mix()", "color-mix()", "light-dark()", "anchor()", "anchor-size()"],
     "planned": {
       "3D transforms: not yet": ["rotateX()", "rotateY()", "rotate3d()", "scaleZ()", "translateZ()", "perspective()"],
       "Color 5 (contrast-color(), alpha() and the rest): not yet": ["contrast-color()", "alpha()", "device-cmyk()", "hdr-color()", "ictcp()", "jzazbz()", "jzczhz()", "color-layers()", "color-interpolate()", "wcag2()", "dynamic-range-limit-mix()"],
       "Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet": ["if()", "ident()", "inherit()", "first-valid()", "random()", "random-item()", "sibling-count()", "sibling-index()", "progress()", "calc-size()", "calc-mix()", "calc-interpolate()", "interpolate()", "transform-mix()", "transform-interpolate()", "cycle()", "change()", "param()", "media()", "supports()"],
-      "scroll- and pointer-driven animations and their triggers: after animations": ["scroll()", "view()", "click()", "dblclick()", "focusin()", "focusout()", "keypress()", "pointer()", "pointerdown()", "pointerenter()", "pointerleave()", "pointerup()", "input()"],
+      "scroll- and pointer-driven animations and their triggers: after animations": ["click()", "dblclick()", "focusin()", "focusout()", "keypress()", "pointer()", "pointerdown()", "pointerenter()", "pointerleave()", "pointerup()", "input()"],
       "path() and shape(), motion paths: not yet": ["path()", "shape()", "ray()", "superellipse()"],
       "Images 4 and 5 (image(), cross-fade(), stripes()): not yet": ["image()", "cross-fade()", "stripes()"],
       "url() modifiers and url-pattern(): not yet": ["cross-origin()", "integrity()", "referrer-policy()", "url-pattern()"],

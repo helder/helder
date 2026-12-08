@@ -140,9 +140,6 @@ class CssComputed {
 					case Func("linear", args): linearEasing(args);
 					case _: t;
 				}];
-			// (Animations 2: auto duration computes to 0s with the default time-driven timeline)
-			case "animation-duration":
-				[for (t in out) t.match(Keyword("auto")) ? Dimension(0, "s") : t];
 			case "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end":
 				// (span 1 with a name is span and the name)
 				switch out {

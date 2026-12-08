@@ -894,6 +894,7 @@ class DocumentView {
 		placed = null;
 		var r = tree.root;
 		layoutEpoch++;
+		if (motion != null) motion.laidOut();
 		if (r == null) return root = -1;
 		// (the fragments of the layouts before it, kept for the cache, a few times what the last one holds: let go,
 		// everything laid out afresh)
@@ -2255,4 +2256,6 @@ interface DocumentMotion {
 	function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle;
 	// whether el keeps a layer of its own (its opacity or transform moving): Box.COMPOSITED
 	function promoted(el:Element):Bool;
+	// (the document laid out again: what a scroll timeline drives)
+	function laidOut():Void;
 }

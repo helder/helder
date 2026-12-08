@@ -638,127 +638,148 @@ enum abstract ControlPlatform(Int) to Int {
 		var t = theme(platform);
 		var m = t.metrics;
 		var basePal = darkMode == true ? t.dark : t.light;
-		var base = cssForKind(kind, basePal, m);
+		var base = filled(cssForKind(kind, basePal, m), basePal, m);
 		if (darkMode != null) return base;
-		var darkOverrides = darkCssForKind(kind, t.dark, m);
+		var darkOverrides = filled(darkCssForKind(kind, t.dark, m), t.dark, m);
 		if (darkOverrides == "") return base;
 		return base + "\n@media (prefers-color-scheme: dark) {\n" + darkOverrides + "\n}";
+	}
+
+	// (a sheet's {p.accent} and {m.fontSize}: the palette's and the metrics' values)
+	static function filled(css:String, p:PlatformPalette, m:PlatformMetrics):String {
+		var out = new StringBuf(), at = 0;
+		while (true) {
+			var i = css.indexOf("{", at);
+			if (i < 0) break;
+			var from = css.charAt(i + 1);
+			if (css.charAt(i + 2) != ".") {
+				out.addSub(css, at, i + 1 - at);
+				at = i + 1;
+				continue;
+			}
+			var end = css.indexOf("}", i), name = css.substring(i + 3, end);
+			out.addSub(css, at, i - at);
+			out.add(Std.string(from == "p" ? Reflect.field(p, name) : Reflect.field(m, name)));
+			at = end + 1;
+		}
+		out.addSub(css, at);
+		return out.toString();
 	}
 
 	static function cssForKind(kind:ControlKind, p:PlatformPalette, m:PlatformMetrics):String {
 		var appearanceReset = '.ua-root[data-appearance="none"] { display: none; }\n';
 		return switch kind {
 			case Checkbox:
-				':host { display: inline-block; width: ${m.checkSize}px; height: ${m.checkSize}px; margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; vertical-align: middle; box-sizing: border-box; cursor: default; }\n'
+				':host { display: inline-block; width: {m.checkSize}px; height: {m.checkSize}px; margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; vertical-align: middle; box-sizing: border-box; cursor: default; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
 				+ '.ua-root { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }\n'
 				+ appearanceReset
-				+ '.ua-box { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: ${m.checkRadius}px; border: ${m.checkBorder}px solid ${p.border}; background-color: ${p.surface}; }\n'
-				+ ':host(:checked) .ua-box, :host(:indeterminate) .ua-box { background-color: var(--ua-accent, ${p.accent}); border-color: var(--ua-accent, ${p.accent}); }\n'
-				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
-				+ '.ua-check { display: none; width: 32%; height: 58%; border-right: 2px solid ${p.onAccent}; border-bottom: 2px solid ${p.onAccent}; transform: rotate(45deg); margin-top: -12%; box-sizing: border-box; }\n'
+				+ '.ua-box { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: {m.checkRadius}px; border: {m.checkBorder}px solid {p.border}; background-color: {p.surface}; }\n'
+				+ ':host(:checked) .ua-box, :host(:indeterminate) .ua-box { background-color: var(--ua-accent, {p.accent}); border-color: var(--ua-accent, {p.accent}); }\n'
+				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline: 2px solid {p.focusRing}; outline-offset: 1px; }\n'
+				+ '.ua-check { display: none; width: 32%; height: 58%; border-right: 2px solid {p.onAccent}; border-bottom: 2px solid {p.onAccent}; transform: rotate(45deg); margin-top: -12%; box-sizing: border-box; }\n'
 				+ ':host(:checked:not(:indeterminate)) .ua-check { display: block; }\n'
-				+ '.ua-dash { display: none; width: 58%; height: 2px; border-radius: 1px; background-color: ${p.onAccent}; }\n'
+				+ '.ua-dash { display: none; width: 58%; height: 2px; border-radius: 1px; background-color: {p.onAccent}; }\n'
 				+ ':host(:indeterminate) .ua-dash { display: block; }\n';
 
 			case Radio:
 				var checkedBox = m.radioRingOnly
-					? 'background-color: transparent; border-color: var(--ua-accent, ${p.accent});'
-					: 'background-color: var(--ua-accent, ${p.accent}); border-color: var(--ua-accent, ${p.accent});';
-				var dotColor = m.radioRingOnly ? 'var(--ua-accent, ${p.accent})' : p.onAccent;
-				':host { display: inline-block; width: ${m.radioSize}px; height: ${m.radioSize}px; margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; vertical-align: middle; box-sizing: border-box; cursor: default; }\n'
+					? 'background-color: transparent; border-color: var(--ua-accent, {p.accent});'
+					: 'background-color: var(--ua-accent, {p.accent}); border-color: var(--ua-accent, {p.accent});';
+				var dotColor = m.radioRingOnly ? 'var(--ua-accent, {p.accent})' : p.onAccent;
+				':host { display: inline-block; width: {m.radioSize}px; height: {m.radioSize}px; margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; vertical-align: middle; box-sizing: border-box; cursor: default; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
 				+ '.ua-root { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }\n'
 				+ appearanceReset
-				+ '.ua-box { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: ${m.radioBorder}px solid ${p.border}; background-color: ${p.surface}; }\n'
+				+ '.ua-box { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: {m.radioBorder}px solid {p.border}; background-color: {p.surface}; }\n'
 				+ ':host(:checked) .ua-box { $checkedBox }\n'
-				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
-				+ '.ua-dot { display: none; width: ${m.radioDot}px; height: ${m.radioDot}px; border-radius: 50%; background-color: $dotColor; }\n'
+				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline: 2px solid {p.focusRing}; outline-offset: 1px; }\n'
+				+ '.ua-dot { display: none; width: {m.radioDot}px; height: {m.radioDot}px; border-radius: 50%; background-color: $dotColor; }\n'
 				+ ':host(:checked) .ua-dot { display: block; }\n';
 
 			case Range:
-				var thumbBg = m.thumbAccentFill ? 'var(--ua-accent, ${p.accent})' : p.thumbBg;
-				var thumbBorder = m.thumbBorderWidth > 0 ? '${m.thumbBorderWidth}px solid ${p.thumbBorder}' : 'none';
+				var thumbBg = m.thumbAccentFill ? 'var(--ua-accent, {p.accent})' : p.thumbBg;
+				var thumbBorder = m.thumbBorderWidth > 0 ? '{m.thumbBorderWidth}px solid {p.thumbBorder}' : 'none';
 				var innerDotCss = m.thumbInnerDot > 0
-					? '.ua-thumb-inner { display: block; width: ${m.thumbInnerDot}px; height: ${m.thumbInnerDot}px; border-radius: 50%; background-color: var(--ua-accent, ${p.accent}); }\n'
+					? '.ua-thumb-inner { display: block; width: {m.thumbInnerDot}px; height: {m.thumbInnerDot}px; border-radius: 50%; background-color: var(--ua-accent, {p.accent}); }\n'
 					: '.ua-thumb-inner { display: none; }\n';
-				':host { display: inline-block; width: ${m.rangeWidth}px; height: ${m.rangeHeight}px; margin: 2px; padding: 0; border: none; background-color: transparent; vertical-align: middle; box-sizing: border-box; cursor: default; user-select: none; }\n'
+				':host { display: inline-block; width: {m.rangeWidth}px; height: {m.rangeHeight}px; margin: 2px; padding: 0; border: none; background-color: transparent; vertical-align: middle; box-sizing: border-box; cursor: default; user-select: none; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
 				+ '.ua-root { position: relative; width: 100%; height: 100%; display: flex; align-items: center; box-sizing: border-box; }\n'
 				+ appearanceReset
-				+ '.ua-track { position: relative; width: 100%; height: ${m.trackHeight}px; border-radius: ${m.trackRadius}px; background-color: ${p.track}; overflow: hidden; }\n'
-				+ '.ua-fill { position: absolute; left: 0; top: 0; height: 100%; width: 50%; background-color: var(--ua-accent, ${p.accent}); border-radius: ${m.trackRadius}px; }\n'
-				+ '.ua-thumb { position: absolute; top: 50%; left: 50%; width: ${m.thumbSize}px; height: ${m.thumbSize}px; border-radius: ${m.thumbRadius}px; background-color: $thumbBg; border: $thumbBorder; box-shadow: ${p.thumbShadow}; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; box-sizing: border-box; }\n'
+				+ '.ua-track { position: relative; width: 100%; height: {m.trackHeight}px; border-radius: {m.trackRadius}px; background-color: {p.track}; overflow: hidden; }\n'
+				+ '.ua-fill { position: absolute; left: 0; top: 0; height: 100%; width: 50%; background-color: var(--ua-accent, {p.accent}); border-radius: {m.trackRadius}px; }\n'
+				+ '.ua-thumb { position: absolute; top: 50%; left: 50%; width: {m.thumbSize}px; height: {m.thumbSize}px; border-radius: {m.thumbRadius}px; background-color: $thumbBg; border: $thumbBorder; box-shadow: {p.thumbShadow}; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; box-sizing: border-box; }\n'
 				+ innerDotCss
-				+ ':host(:focus-visible) .ua-thumb, :host(:focus) .ua-thumb { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n';
+				+ ':host(:focus-visible) .ua-thumb, :host(:focus) .ua-thumb { outline: 2px solid {p.focusRing}; outline-offset: 1px; }\n';
 
 			case Button:
-				':host { display: inline-block; text-align: center; font-weight: 400; font-style: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; width: auto; padding: ${m.buttonPadV}px ${m.buttonPadH}px; border: 1px solid ${p.border}; border-radius: ${m.buttonRadius}px; background-color: ${p.surfaceAlt}; color: ${p.text}; font-family: ${m.fontFamily}; font-size: ${m.fontSize}px; line-height: 1.2; box-sizing: border-box; cursor: default; user-select: none; }\n'
-				+ ':host(:hover) { background-color: ${p.surfaceHover}; }\n'
-				+ ':host(:active) { background-color: ${p.surfaceActive}; }\n'
+				':host { display: inline-block; text-align: center; font-weight: 400; font-style: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; width: auto; padding: {m.buttonPadV}px {m.buttonPadH}px; border: 1px solid {p.border}; border-radius: {m.buttonRadius}px; background-color: {p.surfaceAlt}; color: {p.text}; font-family: {m.fontFamily}; font-size: {m.fontSize}px; line-height: 1.2; box-sizing: border-box; cursor: default; user-select: none; }\n'
+				+ ':host(:hover) { background-color: {p.surfaceHover}; }\n'
+				+ ':host(:active) { background-color: {p.surfaceActive}; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
-				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
+				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid {p.focusRing}; outline-offset: 1px; }\n'
 				+ '.ua-root, .ua-label { display: inline; white-space: pre; }\n';
 
 			case Color:
-				':host { display: inline-block; width: ${m.colorWidth}px; height: ${m.colorHeight}px; padding: 3px; border: 1px solid ${p.border}; border-radius: ${m.colorRadius}px; background-color: ${p.surfaceAlt}; box-sizing: border-box; vertical-align: middle; cursor: default; }\n'
+				':host { display: inline-block; width: {m.colorWidth}px; height: {m.colorHeight}px; padding: 3px; border: 1px solid {p.border}; border-radius: {m.colorRadius}px; background-color: {p.surfaceAlt}; box-sizing: border-box; vertical-align: middle; cursor: default; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
-				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
+				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid {p.focusRing}; outline-offset: 1px; }\n'
 				+ '.ua-root { width: 100%; height: 100%; box-sizing: border-box; display: flex; }\n'
 				+ appearanceReset
 				+ '.ua-swatch { width: 100%; height: 100%; border-radius: ${Math.max(1, m.colorRadius - 2)}px; background-color: #000000; border: 1px solid rgba(0, 0, 0, 0.12); box-sizing: border-box; }\n';
 
 			case File:
-				':host { display: inline-flex; align-items: center; width: auto; padding: 0; border: none; background-color: transparent; color: ${p.text}; font-family: ${m.fontFamily}; font-size: ${m.fontSize}px; vertical-align: middle; box-sizing: border-box; }\n'
+				':host { display: inline-flex; align-items: center; width: auto; padding: 0; border: none; background-color: transparent; color: {p.text}; font-family: {m.fontFamily}; font-size: {m.fontSize}px; vertical-align: middle; box-sizing: border-box; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
 				+ '.ua-root { display: inline-flex; align-items: center; gap: 6px; }\n'
-				+ '.ua-file-btn { display: inline-flex; align-items: center; padding: ${m.buttonPadV}px ${m.buttonPadH}px; border: 1px solid ${p.border}; border-radius: ${m.buttonRadius}px; background-color: ${p.surfaceAlt}; color: ${p.text}; cursor: default; user-select: none; white-space: nowrap; }\n'
-				+ ':host(:focus-visible) .ua-file-btn, :host(:focus) .ua-file-btn { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
-				+ '.ua-file-name { display: inline-block; color: ${p.muted}; white-space: nowrap; }\n';
+				+ '.ua-file-btn { display: inline-flex; align-items: center; padding: {m.buttonPadV}px {m.buttonPadH}px; border: 1px solid {p.border}; border-radius: {m.buttonRadius}px; background-color: {p.surfaceAlt}; color: {p.text}; cursor: default; user-select: none; white-space: nowrap; }\n'
+				+ ':host(:focus-visible) .ua-file-btn, :host(:focus) .ua-file-btn { outline: 2px solid {p.focusRing}; outline-offset: 1px; }\n'
+				+ '.ua-file-name { display: inline-block; color: {p.muted}; white-space: nowrap; }\n';
 
 			case Text:
 				var focusCss = m.inputBottomFocus
-					? ':host(:focus) { outline: none; border-bottom-width: 2px; border-bottom-color: var(--ua-accent, ${p.accent}); }\n'
-					: ':host(:focus) { outline: 2px solid ${p.focusRing}; outline-offset: -1px; border-color: var(--ua-accent, ${p.accent}); }\n';
-				':host { display: inline-block; width: 150px; padding: ${m.inputPadV}px ${m.inputPadH}px; border: 1px solid ${p.border}; border-radius: ${m.inputRadius}px; background-color: ${p.surface}; color: ${p.text}; font-family: ${m.fontFamily}; font-size: ${m.fontSize}px; box-sizing: border-box; }\n'
+					? ':host(:focus) { outline: none; border-bottom-width: 2px; border-bottom-color: var(--ua-accent, {p.accent}); }\n'
+					: ':host(:focus) { outline: 2px solid {p.focusRing}; outline-offset: -1px; border-color: var(--ua-accent, {p.accent}); }\n';
+				':host { display: inline-block; width: 150px; padding: {m.inputPadV}px {m.inputPadH}px; border: 1px solid {p.border}; border-radius: {m.inputRadius}px; background-color: {p.surface}; color: {p.text}; font-family: {m.fontFamily}; font-size: {m.fontSize}px; box-sizing: border-box; }\n'
 				+ focusCss
-				+ ':host(:disabled) { opacity: 0.45; background-color: ${p.surfaceAlt}; }\n';
+				+ ':host(:disabled) { opacity: 0.45; background-color: {p.surfaceAlt}; }\n';
 
 			case Textarea:
 				var focusCss = m.inputBottomFocus
-					? ':host(:focus) { outline: none; border-bottom-width: 2px; border-bottom-color: var(--ua-accent, ${p.accent}); }\n'
-					: ':host(:focus) { outline: 2px solid ${p.focusRing}; outline-offset: -1px; border-color: var(--ua-accent, ${p.accent}); }\n';
-				':host { display: inline-block; width: 180px; height: 42px; padding: ${m.inputPadV}px ${m.inputPadH}px; border: 1px solid ${p.border}; border-radius: ${m.inputRadius}px; background-color: ${p.surface}; color: ${p.text}; font-family: monospace; font-size: ${m.fontSize}px; box-sizing: border-box; }\n'
+					? ':host(:focus) { outline: none; border-bottom-width: 2px; border-bottom-color: var(--ua-accent, {p.accent}); }\n'
+					: ':host(:focus) { outline: 2px solid {p.focusRing}; outline-offset: -1px; border-color: var(--ua-accent, {p.accent}); }\n';
+				':host { display: inline-block; width: 180px; height: 42px; padding: {m.inputPadV}px {m.inputPadH}px; border: 1px solid {p.border}; border-radius: {m.inputRadius}px; background-color: {p.surface}; color: {p.text}; font-family: monospace; font-size: {m.fontSize}px; box-sizing: border-box; }\n'
 				+ focusCss
-				+ ':host(:disabled) { opacity: 0.45; background-color: ${p.surfaceAlt}; }\n';
+				+ ':host(:disabled) { opacity: 0.45; background-color: {p.surfaceAlt}; }\n';
 
 			case Select:
-				':host { display: inline-block; width: auto; padding: ${m.buttonPadV}px ${m.buttonPadH}px; border: 1px solid ${p.border}; border-radius: ${m.selectRadius}px; background-color: ${p.surfaceAlt}; color: ${p.text}; font-family: ${m.fontFamily}; font-size: ${m.fontSize}px; box-sizing: border-box; }\n'
-				+ ':host(:hover) { background-color: ${p.surfaceHover}; }\n'
-				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
+				':host { display: inline-block; width: auto; padding: {m.buttonPadV}px {m.buttonPadH}px; border: 1px solid {p.border}; border-radius: {m.selectRadius}px; background-color: {p.surfaceAlt}; color: {p.text}; font-family: {m.fontFamily}; font-size: {m.fontSize}px; box-sizing: border-box; }\n'
+				+ ':host(:hover) { background-color: {p.surfaceHover}; }\n'
+				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid {p.focusRing}; outline-offset: 1px; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n';
 
 			case Progress:
-				':host { display: inline-block; width: ${m.progressWidth}px; height: ${m.progressHeight}px; vertical-align: middle; box-sizing: border-box; }\n'
+				':host { display: inline-block; width: {m.progressWidth}px; height: {m.progressHeight}px; vertical-align: middle; box-sizing: border-box; }\n'
 				+ '.ua-root { width: 100%; height: 100%; display: flex; align-items: center; }\n'
 				+ appearanceReset
-				+ '.ua-track { position: relative; width: 100%; height: 100%; border-radius: ${m.progressRadius}px; background-color: ${p.track}; overflow: hidden; }\n'
-				+ '.ua-bar { height: 100%; width: 0%; border-radius: ${m.progressRadius}px; background-color: var(--ua-accent, ${p.accent}); }\n'
+				+ '.ua-track { position: relative; width: 100%; height: 100%; border-radius: {m.progressRadius}px; background-color: {p.track}; overflow: hidden; }\n'
+				+ '.ua-bar { height: 100%; width: 0%; border-radius: {m.progressRadius}px; background-color: var(--ua-accent, {p.accent}); }\n'
 				+ ':host(:indeterminate) .ua-bar { width: 35%; margin-left: 32%; }\n';
 
 			case Meter:
-				':host { display: inline-block; width: ${m.meterWidth}px; height: ${m.meterHeight}px; vertical-align: middle; box-sizing: border-box; }\n'
+				':host { display: inline-block; width: {m.meterWidth}px; height: {m.meterHeight}px; vertical-align: middle; box-sizing: border-box; }\n'
 				+ '.ua-root { width: 100%; height: 100%; display: flex; align-items: center; }\n'
 				+ appearanceReset
-				+ '.ua-track { position: relative; width: 100%; height: 100%; border-radius: ${m.meterRadius}px; background-color: ${p.track}; border: 1px solid ${p.border}; overflow: hidden; box-sizing: border-box; }\n'
-				+ '.ua-bar { height: 100%; width: 0%; border-radius: ${m.meterRadius}px; background-color: ${p.meterGood}; }\n'
-				+ '.ua-bar[data-meter-state="optimum"] { background-color: ${p.meterGood}; }\n'
-				+ '.ua-bar[data-meter-state="suboptimum"] { background-color: ${p.meterWarn}; }\n'
-				+ '.ua-bar[data-meter-state="even-less-good"] { background-color: ${p.meterBad}; }\n';
+				+ '.ua-track { position: relative; width: 100%; height: 100%; border-radius: {m.meterRadius}px; background-color: {p.track}; border: 1px solid {p.border}; overflow: hidden; box-sizing: border-box; }\n'
+				+ '.ua-bar { height: 100%; width: 0%; border-radius: {m.meterRadius}px; background-color: {p.meterGood}; }\n'
+				+ '.ua-bar[data-meter-state="optimum"] { background-color: {p.meterGood}; }\n'
+				+ '.ua-bar[data-meter-state="suboptimum"] { background-color: {p.meterWarn}; }\n'
+				+ '.ua-bar[data-meter-state="even-less-good"] { background-color: {p.meterBad}; }\n';
 
 			case Details:
 				':host { display: block; }\n'
-				+ 'summary.ua-default-summary { display: list-item; list-style: disclosure-closed inside; cursor: default; font-family: ${m.fontFamily}; color: ${p.text}; }\n'
+				+ 'summary.ua-default-summary { display: list-item; list-style: disclosure-closed inside; cursor: default; font-family: {m.fontFamily}; color: {p.text}; }\n'
 				+ ':host([open]) summary.ua-default-summary { list-style-type: disclosure-open; }\n'
 				+ '::slotted(summary) { cursor: default; }\n'
 				+ '.ua-details-content { display: block; }\n'
@@ -769,73 +790,73 @@ enum abstract ControlPlatform(Int) to Int {
 	static function darkCssForKind(kind:ControlKind, p:PlatformPalette, m:PlatformMetrics):String {
 		return switch kind {
 			case Checkbox:
-				'.ua-box { border-color: ${p.border}; background-color: ${p.surface}; }\n'
-				+ ':host(:checked) .ua-box, :host(:indeterminate) .ua-box { background-color: var(--ua-accent, ${p.accent}); border-color: var(--ua-accent, ${p.accent}); }\n'
-				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline-color: ${p.focusRing}; }\n'
-				+ '.ua-check { border-right-color: ${p.onAccent}; border-bottom-color: ${p.onAccent}; }\n'
-				+ '.ua-dash { background-color: ${p.onAccent}; }\n';
+				'.ua-box { border-color: {p.border}; background-color: {p.surface}; }\n'
+				+ ':host(:checked) .ua-box, :host(:indeterminate) .ua-box { background-color: var(--ua-accent, {p.accent}); border-color: var(--ua-accent, {p.accent}); }\n'
+				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline-color: {p.focusRing}; }\n'
+				+ '.ua-check { border-right-color: {p.onAccent}; border-bottom-color: {p.onAccent}; }\n'
+				+ '.ua-dash { background-color: {p.onAccent}; }\n';
 
 			case Radio:
 				var checkedBox = m.radioRingOnly
-					? 'background-color: transparent; border-color: var(--ua-accent, ${p.accent});'
-					: 'background-color: var(--ua-accent, ${p.accent}); border-color: var(--ua-accent, ${p.accent});';
-				var dotColor = m.radioRingOnly ? 'var(--ua-accent, ${p.accent})' : p.onAccent;
-				'.ua-box { border-color: ${p.border}; background-color: ${p.surface}; }\n'
+					? 'background-color: transparent; border-color: var(--ua-accent, {p.accent});'
+					: 'background-color: var(--ua-accent, {p.accent}); border-color: var(--ua-accent, {p.accent});';
+				var dotColor = m.radioRingOnly ? 'var(--ua-accent, {p.accent})' : p.onAccent;
+				'.ua-box { border-color: {p.border}; background-color: {p.surface}; }\n'
 				+ ':host(:checked) .ua-box { $checkedBox }\n'
-				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline-color: ${p.focusRing}; }\n'
+				+ ':host(:focus-visible) .ua-box, :host(:focus) .ua-box { outline-color: {p.focusRing}; }\n'
 				+ '.ua-dot { background-color: $dotColor; }\n';
 
 			case Range:
-				var thumbBg = m.thumbAccentFill ? 'var(--ua-accent, ${p.accent})' : p.thumbBg;
-				var innerDot = m.thumbInnerDot > 0 ? '.ua-thumb-inner { background-color: var(--ua-accent, ${p.accent}); }\n' : '';
-				'.ua-track { background-color: ${p.track}; }\n'
-				+ '.ua-fill { background-color: var(--ua-accent, ${p.accent}); }\n'
-				+ '.ua-thumb { background-color: $thumbBg; border-color: ${p.thumbBorder}; box-shadow: ${p.thumbShadow}; }\n'
+				var thumbBg = m.thumbAccentFill ? 'var(--ua-accent, {p.accent})' : p.thumbBg;
+				var innerDot = m.thumbInnerDot > 0 ? '.ua-thumb-inner { background-color: var(--ua-accent, {p.accent}); }\n' : '';
+				'.ua-track { background-color: {p.track}; }\n'
+				+ '.ua-fill { background-color: var(--ua-accent, {p.accent}); }\n'
+				+ '.ua-thumb { background-color: $thumbBg; border-color: {p.thumbBorder}; box-shadow: {p.thumbShadow}; }\n'
 				+ innerDot
-				+ ':host(:focus-visible) .ua-thumb, :host(:focus) .ua-thumb { outline-color: ${p.focusRing}; }\n';
+				+ ':host(:focus-visible) .ua-thumb, :host(:focus) .ua-thumb { outline-color: {p.focusRing}; }\n';
 
 			case Button:
-				':host { border-color: ${p.border}; background-color: ${p.surfaceAlt}; color: ${p.text}; }\n'
-				+ ':host(:hover) { background-color: ${p.surfaceHover}; }\n'
-				+ ':host(:active) { background-color: ${p.surfaceActive}; }\n'
-				+ ':host(:focus-visible), :host(:focus) { outline-color: ${p.focusRing}; }\n';
+				':host { border-color: {p.border}; background-color: {p.surfaceAlt}; color: {p.text}; }\n'
+				+ ':host(:hover) { background-color: {p.surfaceHover}; }\n'
+				+ ':host(:active) { background-color: {p.surfaceActive}; }\n'
+				+ ':host(:focus-visible), :host(:focus) { outline-color: {p.focusRing}; }\n';
 
 			case Color:
-				':host { border-color: ${p.border}; background-color: ${p.surfaceAlt}; }\n'
-				+ ':host(:focus-visible), :host(:focus) { outline-color: ${p.focusRing}; }\n';
+				':host { border-color: {p.border}; background-color: {p.surfaceAlt}; }\n'
+				+ ':host(:focus-visible), :host(:focus) { outline-color: {p.focusRing}; }\n';
 
 			case File:
-				':host { color: ${p.text}; }\n'
-				+ '.ua-file-btn { border-color: ${p.border}; background-color: ${p.surfaceAlt}; color: ${p.text}; }\n'
-				+ ':host(:focus-visible) .ua-file-btn, :host(:focus) .ua-file-btn { outline-color: ${p.focusRing}; }\n'
-				+ '.ua-file-name { color: ${p.muted}; }\n';
+				':host { color: {p.text}; }\n'
+				+ '.ua-file-btn { border-color: {p.border}; background-color: {p.surfaceAlt}; color: {p.text}; }\n'
+				+ ':host(:focus-visible) .ua-file-btn, :host(:focus) .ua-file-btn { outline-color: {p.focusRing}; }\n'
+				+ '.ua-file-name { color: {p.muted}; }\n';
 
 			case Text | Textarea:
 				var focusCss = m.inputBottomFocus
-					? ':host(:focus) { border-bottom-color: var(--ua-accent, ${p.accent}); }\n'
-					: ':host(:focus) { outline-color: ${p.focusRing}; border-color: var(--ua-accent, ${p.accent}); }\n';
-				':host { border-color: ${p.border}; background-color: ${p.surface}; color: ${p.text}; }\n'
+					? ':host(:focus) { border-bottom-color: var(--ua-accent, {p.accent}); }\n'
+					: ':host(:focus) { outline-color: {p.focusRing}; border-color: var(--ua-accent, {p.accent}); }\n';
+				':host { border-color: {p.border}; background-color: {p.surface}; color: {p.text}; }\n'
 				+ focusCss
-				+ ':host(:disabled) { background-color: ${p.surfaceAlt}; }\n';
+				+ ':host(:disabled) { background-color: {p.surfaceAlt}; }\n';
 
 			case Select:
-				':host { border-color: ${p.border}; background-color: ${p.surfaceAlt}; color: ${p.text}; }\n'
-				+ ':host(:hover) { background-color: ${p.surfaceHover}; }\n'
-				+ ':host(:focus-visible), :host(:focus) { outline-color: ${p.focusRing}; }\n';
+				':host { border-color: {p.border}; background-color: {p.surfaceAlt}; color: {p.text}; }\n'
+				+ ':host(:hover) { background-color: {p.surfaceHover}; }\n'
+				+ ':host(:focus-visible), :host(:focus) { outline-color: {p.focusRing}; }\n';
 
 			case Progress:
-				'.ua-track { background-color: ${p.track}; }\n'
-				+ '.ua-bar { background-color: var(--ua-accent, ${p.accent}); }\n';
+				'.ua-track { background-color: {p.track}; }\n'
+				+ '.ua-bar { background-color: var(--ua-accent, {p.accent}); }\n';
 
 			case Meter:
-				'.ua-track { background-color: ${p.track}; border-color: ${p.border}; }\n'
-				+ '.ua-bar { background-color: ${p.meterGood}; }\n'
-				+ '.ua-bar[data-meter-state="optimum"] { background-color: ${p.meterGood}; }\n'
-				+ '.ua-bar[data-meter-state="suboptimum"] { background-color: ${p.meterWarn}; }\n'
-				+ '.ua-bar[data-meter-state="even-less-good"] { background-color: ${p.meterBad}; }\n';
+				'.ua-track { background-color: {p.track}; border-color: {p.border}; }\n'
+				+ '.ua-bar { background-color: {p.meterGood}; }\n'
+				+ '.ua-bar[data-meter-state="optimum"] { background-color: {p.meterGood}; }\n'
+				+ '.ua-bar[data-meter-state="suboptimum"] { background-color: {p.meterWarn}; }\n'
+				+ '.ua-bar[data-meter-state="even-less-good"] { background-color: {p.meterBad}; }\n';
 
 			case Details:
-				'summary.ua-default-summary { color: ${p.text}; }\n';
+				'summary.ua-default-summary { color: {p.text}; }\n';
 		}
 	}
 }
