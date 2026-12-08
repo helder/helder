@@ -11,6 +11,7 @@ import helder.js.Values;
 import helder.js.eval.Def;
 import helder.js.eval.Op;
 import helder.js.eval.Run;
+import helder.js.eval.Slots;
 
 #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 import helder.js.eval.jit.JitMem.JitCall;
@@ -294,7 +295,7 @@ class Jit {
 		}
 	}
 
-	public static function tryRun(b:Code, fromN:Vector<Float>, fromT:Vector<Bool>, at:Int, argc:Int, ?refs:Vector<Ref>):Bool {
+	public static function tryRun(b:Code, fromN:Nums, fromT:Tags, at:Int, argc:Int, ?refs:Vector<Ref>):Bool {
 		if (!enabled || inUse) return false;
 		var state = b.jitState;
 		if (state < 0 || state == 2) return false;
@@ -6162,7 +6163,7 @@ class Jit {
 
 	public static inline function recordCallFeedback(caller:Code, callPc:Int, callee:Code):Void {}
 
-	public static inline function tryRun(b:Code, fromN:Vector<Float>, fromT:Vector<Bool>, at:Int, argc:Int, ?refs:Vector<Ref>):Bool
+	public static inline function tryRun(b:Code, fromN:Nums, fromT:Tags, at:Int, argc:Int, ?refs:Vector<Ref>):Bool
 		return false;
 
 	public static inline function tryRunArgs(b:Code, args:Array<Dynamic>):Bool
