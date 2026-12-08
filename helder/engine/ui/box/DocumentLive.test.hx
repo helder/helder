@@ -45,6 +45,57 @@ function tests() {
 			equals(v.update(), DocumentView.PAINT);
 			equals(v.boxesOf(el(v, "p"))[0].style.text.colour, 0xFF00FF00);
 		});
+		test("a custom property reaches what changed with it, whichever changed first", () -> {
+			for (first in [true, false]) {
+				var v = live('<style>#t { --a: #111; --b: #222 } #t.d { --a: #eee; --b: #ddd } p { color: var(--b) } p.on { color: var(--a) }</style>' +
+					'<div id=t><div><div><p id=p class=on>x</p><p id=q>y</p><p id=r>z</p></div></div></div>');
+				var t = el(v, "t"), p = el(v, "p"), q = el(v, "q");
+				function colours()
+					return [for (id in ["p", "q", "r"]) v.boxesOf(el(v, id).firstChild)[0].style.text.colour & 0xFFFFFF];
+				equals(colours(), [0x111111, 0x222222, 0x222222]);
+				for (dark in [true, false, true]) {
+					if (first) t.className = dark ? "d" : "";
+					p.className = dark ? "" : "on";
+					q.className = dark ? "on" : "";
+					if (!first) t.className = dark ? "d" : "";
+					v.update();
+					equals(colours(), dark ? [0xDDDDDD, 0xEEEEEE, 0xDDDDDD] : [0x111111, 0x222222, 0x222222]);
+				}
+			}
+		});
+		test("the text of display: contents, a button's too (its shadow tree's slot), follows a hover's colour", () -> {
+			var page = new helder.engine.ui.Page(300, 200, Dom.parse('<!doctype html><style>.b { color: #111; font: 10px Ahem } .b:hover { color: #eee } .b.w:hover { font-size: 20px }</style>' +
+				'<button class=b id=a>a</button><div class=b id=b><span style="display: contents">b</span></div><div class=b id=c style="display: contents">c</div>'), {fonts: ahem()});
+			page.update();
+			var v = page.view;
+			function text(id:String) {
+				var e = el(v, id), t = e.firstChild;
+				return v.boxesOf(t.firstChild ?? t)[0].style.text;
+			}
+			for (id in ["a", "b", "c"]) for (on in [true, false, true]) {
+				el(v, id).setState(ElementState.HOVER, on);
+				page.update();
+				equals(id + (text(id).colour & 0xFFFFFF), id + (on ? 0xEEEEEE : 0x111111));
+			}
+			el(v, "a").className = "b w";
+			page.update();
+			equals(text("a").size, 20.0);
+		});
+		test("a style attribute patched under a parent's new colour has it", () -> {
+			var v = live('<div id=d style="color: #111"><p id=p style="opacity: 0.5">x</p></div>');
+			el(v, "p").setAttribute("style", "opacity: 0.6");
+			el(v, "d").setAttribute("style", "color: #eee");
+			v.update();
+			equals(v.boxesOf(el(v, "p").firstChild)[0].style.text.colour & 0xFFFFFF, 0xEEEEEE);
+		});
+		test("a colour reaches the children where the tree is made again with it", () -> {
+			var v = live('<style>#t { --a: #111 } #t.d { --a: #eee } p { color: var(--a) }</style><div id=t><div><p id=p>x</p></div></div>');
+			el(v, "t").className = "d";
+			v.document.documentElement.setAttribute("style", "display: flex");
+			v.document.documentElement.appendChild(v.document.createElement("div"));
+			equals(v.update(), DocumentView.TREE);
+			equals(v.boxesOf(el(v, "p").firstChild)[0].style.text.colour & 0xFFFFFF, 0xEEEEEE);
+		});
 		test("a width lays out again as a fresh layout does", () -> {
 			var html = '<style>body { margin: 0; font: 10px/1 Ahem } .w { width: 50px } #b:hover { width: 120px }</style><div id=a class=w>aa aa</div><div id=b class=w>bb bb bb</div><p>after</p>';
 			var v = live(html);

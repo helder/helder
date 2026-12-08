@@ -189,10 +189,7 @@ class DocumentChanges implements DomObserver {
 					styleOld.set(el, old ?? "");
 					styleOldCount++;
 				}
-			} else {
-				if (!otherDirty.exists(el)) otherDirtyCount++;
-				otherDirty.set(el, true);
-			}
+			} else other(el);
 		}
 		restyle.attributeChanged(el, namespace, localName, old, value);
 		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheetChanged(el);
@@ -268,15 +265,18 @@ class DocumentChanges implements DomObserver {
 		}
 	}
 
+	// (more than its style attribute changed: cascaded again)
+	public function other(el:Element) {
+		if (!otherDirty.exists(el)) otherDirtyCount++;
+		otherDirty.set(el, true);
+	}
+
 	public function stateChanged(el:Element, old:Int, value:Int) {
 		if (!el.isConnected) return;
 		// (a hover's or a press's: nothing the accessibility tree reads)
 		if ((old ^ value) & ~(helder.engine.dom.ElementState.HOVER | helder.engine.dom.ElementState.ACTIVE) != 0) count++;
 		if (el.namespaceURI == SVG) markSvg(el);
-		if (trackInline()) {
-			if (!otherDirty.exists(el)) otherDirtyCount++;
-			otherDirty.set(el, true);
-		}
+		if (trackInline()) other(el);
 		restyle.stateChanged(el, old, value);
 	}
 

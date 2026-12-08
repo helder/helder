@@ -1767,9 +1767,16 @@ class DocumentView {
 		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), quiet = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
 		var levels = new ObjectMap<BoxStyle, ObjectMap<BoxStyle, Int>>();
 		var patched:Array<Box> = [];
-		var k = 0;
-		while (k < marked.length && redo < TREE) {
-			var el = marked[k++], old = olds.get(el);
+		// (parents before what is in them, by their depth: one styled while what is around it waited for a custom
+		// property from further up kept the old one's value. One element alone: what it reaches comes so already)
+		var rows = marked.length > 1 ? byDepth(marked) : [marked], depth = 0, k = 0;
+		while (redo < TREE) {
+			while (depth < rows.length && k >= rows[depth].length) {
+				depth++;
+				k = 0;
+			}
+			if (depth >= rows.length) break;
+			var el = rows[depth][k++], old = olds.get(el);
 			// (an element never styled is under display: none, or new: an insertion's tree)
 			if (old == null) continue;
 			var now:Null<BoxStyle> = null;
@@ -1833,6 +1840,8 @@ class DocumentView {
 			}
 			// (what its children inherit, or their blockification, changed: they are styled again too)
 			if (passes) {
+				if (depth + 1 == rows.length) rows.push([]);
+				var below = rows[depth + 1];
 				if (Node.shadows == null) {
 					var ch = el.firstElementChild;
 					while (ch != null) {
@@ -1841,8 +1850,8 @@ class DocumentView {
 							olds.set(ch, o);
 							queued.set(ch, true);
 							if (!styles.inherit(ch, old, now)) styles.drop(ch);
-							marked.push(ch);
-						}
+							below.push(ch);
+						} else if (fastChanges != null && queued.exists(ch)) slowly(ch, fastChanges);
 						ch = ch.nextElementSibling;
 					}
 				} else {
@@ -1853,14 +1862,14 @@ class DocumentView {
 							olds.set(ch, o);
 							queued.set(ch, true);
 							if (!styles.inherit(ch, old, now)) styles.drop(ch);
-							marked.push(ch);
-						}
+							below.push(ch);
+						} else if (fastChanges != null && queued.exists(ch)) slowly(ch, fastChanges);
 					});
 				}
 			}
 			if (level == NOTHING) {
 				// (nothing of it shows, a custom property: its boxes given it, or the next change finds them in another)
-				for (b in boxesOf(el)) if (b.pseudo == null) swap(b, el, old, now, quiet, false, true);
+				for (b in styledBy(el, now)) if (b.pseudo == null) swap(b, el, old, now, quiet, false, true);
 				redo = regenerated(el, now, swaps, remade, redo);
 				continue;
 			}
@@ -1879,7 +1888,7 @@ class DocumentView {
 				continue;
 			}
 			if (level == LAYOUT && jsPromotedCount > 0 && jsPromoted.remove(el)) jsPromotedCount--;
-			var boxes = boxesOf(el);
+			var boxes = styledBy(el, now);
 			// (JS-driven opacity/transform mutation: promote on first change so subsequent scroll/rAF frames
 			// patch the held layer in place with zero PaintOrder rebuild or DisplayList re-record)
 			if (compOnly && onComposite != null) {
@@ -1956,6 +1965,40 @@ class DocumentView {
 		// (styles swapped: the font sets' lookups by style made older, or they keep the old styles)
 		if (swaps.keys().hasNext()) fonts.inlines.restyled();
 		return redo;
+	}
+
+	// (the boxes of el's style: its own; display: contents has none, but its texts' have it: a button's, in its shadow tree's slot)
+	function styledBy(el:Element, now:BoxStyle):Array<Box> {
+		var out = boxesOf(el);
+		if (!now.contents) return out;
+		out = out.copy();
+		Slots.eachFlatChild(el, c -> if (c.nodeType == Node.TEXT_NODE || c.nodeType == Node.CDATA_SECTION_NODE) for (b in boxesOf(c)) out.push(b));
+		return out;
+	}
+
+	// (one whose style attribute alone changed, under a parent of other inherited values: cascaded, not its old style patched)
+	function slowly(el:Element, c:DocumentChanges) {
+		c.other(el);
+		styles.drop(el);
+	}
+
+	// (elements by how deep they are in the flat tree)
+	static function byDepth(els:Array<Element>):Array<Array<Element>> {
+		var rows:Array<Array<Element>> = [], last:Null<Node> = null, at = 0;
+		for (el in els) {
+			var p:Null<Node> = Slots.flatParent(el);
+			if (p == null || p != last) {
+				last = p;
+				at = 0;
+				while (p != null) {
+					at++;
+					p = Slots.flatParent(p);
+				}
+			}
+			while (rows.length <= at) rows.push([]);
+			rows[at].push(el);
+		}
+		return rows;
 	}
 
 	inline function touched(svg:Element)
