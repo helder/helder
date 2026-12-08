@@ -1936,7 +1936,7 @@ class Frames {
 		// (each with its microtasks, as any callback: what a framework renders in one is in this frame)
 		for (c in now) {
 			try call1(c.fn, undef(), ms) catch (e:Dynamic) Dom.report(e);
-			Promises.drain();
+			try Promises.drain() catch (e:Dynamic) Dom.report(e);
 		}
 		Watchers.run(ms);
 		changes();

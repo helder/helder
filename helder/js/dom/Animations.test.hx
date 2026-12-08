@@ -41,6 +41,15 @@ private function value(page:Page, property:String):String {
 }
 
 function tests() {
+	describe("requestAnimationFrame", () -> {
+		test("a callback's microtasks run before the next callback", () -> {
+			shown("", "requestAnimationFrame(() => { log.push('a'); Promise.resolve().then(() => log.push('b')) }); requestAnimationFrame(() => log.push('c'))", _ -> {
+				Clock.tick(Clock.now + 1 / 60);
+				equals(Eval.run("log.join()"), "a,b,c");
+			});
+		});
+	});
+
 	describe("animations a page shows", () -> {
 		test("Element.animate: each frame's values, its fill after it, the style's once cancelled", () -> {
 			shown("<div id=x style='opacity: 0; width: 10px'></div>", "var a = x.animate([{opacity: 0, width: '0px'}, {opacity: 1, width: '100px'}], {duration: 1000, fill: 'forwards'})", page -> {
