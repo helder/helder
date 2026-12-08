@@ -79,17 +79,22 @@ class Css {
 	// ASCII lowercase: CSS's keywords match ASCII case-insensitively, so
 	// "İmportant" is not "important" (String.toLowerCase folds U+0130 to "i")
 	public static function lower(s:String):String {
-		for (k in 0...s.length) {
+		var n = s.length, k = 0;
+		while (k < n) {
 			var c = StringTools.fastCodeAt(s, k);
-			if (c >= "A".code && c <= "Z".code) {
+			if (c <= 90 && c >= 65) {
 				var b = new StringBuf();
-				b.addSub(s, 0, k);
-				for (j in k...s.length) {
-					var d = StringTools.fastCodeAt(s, j);
-					b.addChar(d >= "A".code && d <= "Z".code ? d + 32 : d);
+				if (k > 0) b.addSub(s, 0, k);
+				b.addChar(c + 32);
+				k++;
+				while (k < n) {
+					var d = StringTools.fastCodeAt(s, k);
+					b.addChar(d <= 90 && d >= 65 ? d + 32 : d);
+					k++;
 				}
 				return b.toString();
 			}
+			k++;
 		}
 		return s;
 	}

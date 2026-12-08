@@ -19,7 +19,8 @@ class PageHost implements DocumentHost {
 	final page:Page;
 	public var laidOut:Null<() -> Void> = null;
 	public var mediaChanged:Null<() -> Void> = null;
-	var made:Null<ObjectMap<Node, Array<Float>>> = null;
+	final made = new ObjectMap<Node, Array<Float>>();
+	var madeValid = false;
 	var madeEpoch = -1;
 	var madeRoot = -2;
 
@@ -69,8 +70,9 @@ class PageHost implements DocumentHost {
 	function known() {
 		if (!flushing && !@:privateAccess page.busy) page.settle();
 		var view = page.view;
-		if (made != null && madeEpoch == view.layoutEpoch && madeRoot == view.root && madeTransforms == view.transformEpoch) return;
-		made = new ObjectMap();
+		if (madeValid && madeEpoch == view.layoutEpoch && madeRoot == view.root && madeTransforms == view.transformEpoch) return;
+		made.clear();
+		madeValid = true;
 		madeEpoch = view.layoutEpoch;
 		madeRoot = view.root;
 		madeTransforms = view.transformEpoch;
@@ -97,8 +99,12 @@ class PageHost implements DocumentHost {
 	public function rects(node:Node):Array<Array<Float>> {
 		var list = boxes(node);
 		if (list == null) return [];
-		var sx = page.scrollX, sy = page.scrollY, i = 0, out = [];
-		while (i < list.length) {
+		var sx = page.scrollX, sy = page.scrollY, len = list.length;
+		if (len == 5) {
+			return [list[4] >= 0 ? shown(Std.int(list[4])) : [list[0] - sx, list[1] - sy, list[2], list[3]]];
+		}
+		var i = 0, out = [];
+		while (i < len) {
 			if (list[i + 4] >= 0) out.push(shown(Std.int(list[i + 4]))) else
 			out.push([list[i] - sx, list[i + 1] - sy, list[i + 2], list[i + 3]]);
 			i += 5;
@@ -110,21 +116,28 @@ class PageHost implements DocumentHost {
 		x += f.x(id);
 		y += f.y(id);
 		var kind = f.kind(id), b = f.box(id);
-		var own = b != null && kind != Fragments.LINE && (b.style.transformed || b.flags & helder.engine.ui.box.Box.COMPOSITED != 0 || b.style.position == "fixed" || b.style.position == "sticky");
-		if (own) moved = true;
-		if (kind != Fragments.LINE) {
-			var n = BoxTree.nodeOf(b);
-			if (n != null && b.pseudo == null) {
-				var list = made.get(n);
-				if (list == null) made.set(n, list = []);
-				list.push(x);
-				list.push(y);
-				list.push(f.width(id));
-				list.push(f.height(id));
-				list.push(moved ? id : -1);
+		if (b != null) {
+			if (kind != Fragments.LINE) {
+				if (!moved) {
+					var s = b.style;
+					if (s.transformed || (b.flags & helder.engine.ui.box.Box.COMPOSITED) != 0 || s.position == "fixed" || s.position == "sticky") moved = true;
+				}
+				var n = BoxTree.nodeOf(b);
+				if (n != null && b.pseudo == null) {
+					var list = made.get(n);
+					if (list == null) {
+						made.set(n, [x, y, f.width(id), f.height(id), moved ? id : -1]);
+					} else {
+						list.push(x);
+						list.push(y);
+						list.push(f.width(id));
+						list.push(f.height(id));
+						list.push(moved ? id : -1);
+					}
+				}
 			}
+			if (!moved && b.style.scrolls) moved = true;
 		}
-		if (!moved && b != null && b.style.scrolls) moved = true;
 		var c = f.first(id);
 		while (c >= 0) {
 			visit(f, c, x, y, moved);

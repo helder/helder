@@ -1,7 +1,9 @@
 package helder.engine.css;
 
+import haxe.ds.Vector;
 import haxe.io.Bytes;
 import helder.engine.dom.Element;
+import helder.engine.dom.Tags;
 
 using StringTools;
 
@@ -106,21 +108,34 @@ class CssBloom {
 	final chain:Array<Element> = [];
 	final ancestors:Array<Element> = [];
 
+	static final TAG_HASHES:Vector<Int> = {
+		var names = @:privateAccess Tags.NAMES;
+		var v = new Vector<Int>(names.length);
+		v[0] = 0;
+		for (i in 1...names.length) v[i] = CssHash.of(names[i]);
+		v;
+	};
+
 	public function push(el:Element) {
 		var from = hashes.length;
-		hashes.push(CssHash.of(el.localName));
+		var tid = @:privateAccess el.tag;
+		hashes.push(tid > 0 ? TAG_HASHES[tid] : CssHash.of(el.localName));
 		var id = CssReads.id(el);
-		if (id != null && id != "") hashes.push(CssHash.of(id));
+		if (id != null && id.length > 0) hashes.push(CssHash.of(id));
 		var cls = CssReads.className(el);
-		if (cls != null) {
-			var n = cls.length, k = 0;
-			while (k < n) {
-				while (k < n && space(cls.fastCodeAt(k)))
-					k++;
-				var start = k;
-				while (k < n && !space(cls.fastCodeAt(k)))
-					k++;
-				if (k > start) hashes.push(CssHash.range(cls, start, k));
+		if (cls != null && cls.length > 0) {
+			if ((el._icState & (Element.IC_DIRTY | Element.IC_SINGLE_CLASS)) == Element.IC_SINGLE_CLASS) {
+				hashes.push(CssHash.of(cls));
+			} else {
+				var n = cls.length, k = 0;
+				while (k < n) {
+					while (k < n && space(cls.fastCodeAt(k)))
+						k++;
+					var start = k;
+					while (k < n && !space(cls.fastCodeAt(k)))
+						k++;
+					if (k > start) hashes.push(CssHash.range(cls, start, k));
+				}
 			}
 		}
 		for (i in from...hashes.length)
@@ -183,5 +198,5 @@ class CssBloom {
 	}
 
 	static inline function space(c:Int):Bool
-		return c == 32 || c == 9 || c == 10 || c == 12 || c == 13;
+		return c <= 32 && (c == 32 || c == 9 || c == 10 || c == 12 || c == 13);
 }

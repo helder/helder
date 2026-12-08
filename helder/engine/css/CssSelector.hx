@@ -32,8 +32,25 @@ class CssSelector {
 
 	// where a CssRuleIndex files it (by its rightmost compound)
 	public final bucket:CssBucket;
+	// required ElementState bits on the subject compound (for O(1) rejection of :hover/:focus/:active)
+	public final subjectState:Int;
+	// non-zero when this selector is a single lowercase Class/Type(AnyNamespace)/Id that matches its bucket key directly
+	public final fastBucket:Int;
 
 	public static inline var MAX_HASHES = 4;
+	public static inline var FAST_CLASS = 1;
+	public static inline var FAST_TAG = 2;
+	public static inline var FAST_ID = 3;
+
+	static function hasUpper(s:String):Bool {
+		var i = 0, n = s.length;
+		while (i < n) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c <= 90 && c >= 65) return true;
+			i++;
+		}
+		return false;
+	}
 
 	// (what a sheet compiled at build time makes, its parts worked out then: CssTheme)
 	function new(compounds:Array<CssCompound>, combinators:Array<CssCombinator>, relative:Null<CssCombinator>, pseudo:Null<CssPseudoElement>,
@@ -55,6 +72,25 @@ class CssSelector {
 		this.maskHi = hi;
 		this.local = local;
 		this.bucket = bucket;
+		var ss = 0, fb = 0;
+		if (compounds.length > 0) {
+			var last = compounds[compounds.length - 1];
+			for (p in last)
+				switch p {
+					case Pseudo(State(bits, _)): ss |= bits;
+					default:
+				}
+			if (compounds.length == 1 && last.length == 1 && relative == null) {
+				switch last[0] {
+					case Class(n) if (!hasUpper(n)): fb = FAST_CLASS;
+					case Type(n, AnyNamespace) if (!hasUpper(n)): fb = FAST_TAG;
+					case Id(n) if (!hasUpper(n)): fb = FAST_ID;
+					default:
+				}
+			}
+		}
+		this.subjectState = ss;
+		this.fastBucket = fb;
 	}
 
 	public static function of(compounds:Array<CssCompound>, combinators:Array<CssCombinator>, relative:Null<CssCombinator>,

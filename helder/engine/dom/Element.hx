@@ -37,9 +37,9 @@ class Element extends Node {
 	// the namespace as a number (HTML, SVG, MATHML, OTHER) and the local name's Tags id
 	var ns:Int;
 	var tag:Int;
-	var attrs:Null<Array<Attr>> = null;
+	var attrs(default, set):Null<Array<Attr>> = null;
 	// the parser's attributes, not yet Attr nodes (Attrs' spans of src; null: none, or made)
-	var raw:Null<Array<Int>> = null;
+	var raw(default, set):Null<Array<Int>> = null;
 	var src:Null<String> = null;
 	var _validity:Null<ValidityState> = null;
 	var customValidity:String = "";
@@ -50,6 +50,134 @@ class Element extends Node {
 	@:noCompletion public var slotMaskLo:Int = 0;
 	@:noCompletion public var slotMaskHi:Int = 0;
 	@:noCompletion public var slotIds:Null<Array<Int>> = null;
+	// Cached null-namespace id and class attributes for lock-free O(1) CSS selector matching.
+	// Maintained on the main thread; worker threads in CssParallel only perform read-only loads.
+	@:noCompletion public static inline var IC_DIRTY = 1;
+	@:noCompletion public static inline var IC_TOKENS_READY = 2;
+	@:noCompletion public static inline var IC_SINGLE_CLASS = 4;
+	@:noCompletion public static inline var IC_CLASS_LOWER = 8;
+	@:noCompletion public static inline var IC_ID_LOWER = 16;
+	@:noCompletion public var _icState:Int = IC_CLASS_LOWER | IC_ID_LOWER;
+	@:noCompletion public var _cachedId:Null<String> = null;
+	@:noCompletion public var _cachedClass:Null<String> = null;
+	@:noCompletion public var _cachedClassTokens:Null<Array<String>> = null;
+	@:noCompletion public var _cachedClassLowerTokens:Null<Array<String>> = null;
+
+	inline function set_attrs(v:Null<Array<Attr>>):Null<Array<Attr>> {
+		if (v != null && v.length > 0) _icState = IC_DIRTY;
+		return this.attrs = v;
+	}
+
+	inline function set_raw(v:Null<Array<Int>>):Null<Array<Int>> {
+		if (v != null) _icState = IC_DIRTY;
+		return this.raw = v;
+	}
+
+	static function hasAsciiUpper(s:String):Bool {
+		var i = 0, n = s.length;
+		while (i < n) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c <= 90 && c >= 65) return true;
+			i++;
+		}
+		return false;
+	}
+
+	function updateCachedId(value:Null<String>) {
+		_cachedId = value;
+		if (value == null || value.length == 0 || !hasAsciiUpper(value)) _icState |= IC_ID_LOWER;
+		else _icState &= ~IC_ID_LOWER;
+	}
+
+	function updateCachedClass(value:Null<String>) {
+		_cachedClass = value;
+		_cachedClassTokens = null;
+		_cachedClassLowerTokens = null;
+		var st = _icState & ~(IC_TOKENS_READY | IC_SINGLE_CLASS | IC_CLASS_LOWER);
+		if (value == null || value.length == 0) {
+			st |= IC_CLASS_LOWER;
+		} else {
+			var n = value.length, i = 0, hasSpace = false, hasUpper = false;
+			while (i < n) {
+				var c = StringTools.fastCodeAt(value, i);
+				if (c <= 90) {
+					if (c >= 65) hasUpper = true;
+					else if (c == 32 || c == 9 || c == 10 || c == 12 || c == 13) hasSpace = true;
+				}
+				i++;
+			}
+			if (!hasSpace) st |= IC_SINGLE_CLASS;
+			if (!hasUpper) st |= IC_CLASS_LOWER;
+		}
+		_icState = st;
+	}
+
+	// Sync cached id and class from raw/attrs on the main thread (never called from worker threads).
+	@:noCompletion public function syncIdClass() {
+		var idVal:Null<String> = null, clsVal:Null<String> = null;
+		var r = raw;
+		if (r != null && attrs == null) {
+			var s = src, len = r.length, k = 0;
+			while (k < len) {
+				var w = r[k];
+				if ((w & (Attrs.REF | Attrs.NAME_DIRTY)) == 0) {
+					var from = r[k + 1], nlen = r[k + 2] - from;
+					if (nlen == 2) {
+						if (idVal == null && StringTools.fastCodeAt(s, from) == "i".code && StringTools.fastCodeAt(s, from + 1) == "d".code) {
+							idVal = Attrs.valueAt(s, r, k);
+							if (clsVal != null) break;
+						}
+					} else if (nlen == 5) {
+						if (clsVal == null && StringTools.fastCodeAt(s, from) == "c".code && StringTools.fastCodeAt(s, from + 1) == "l".code
+							&& StringTools.fastCodeAt(s, from + 2) == "a".code && StringTools.fastCodeAt(s, from + 3) == "s".code
+							&& StringTools.fastCodeAt(s, from + 4) == "s".code) {
+							clsVal = Attrs.valueAt(s, r, k);
+							if (idVal != null) break;
+						}
+					}
+				} else {
+					var nm = Attrs.nameAt(s, r, k);
+					if (nm == "id") {
+						if (idVal == null) {
+							idVal = Attrs.valueAt(s, r, k);
+							if (clsVal != null) break;
+						}
+					} else if (nm == "class") {
+						if (clsVal == null) {
+							clsVal = Attrs.valueAt(s, r, k);
+							if (idVal != null) break;
+						}
+					}
+				}
+				k += Attrs.SIZE;
+			}
+		} else {
+			var al = attrs;
+			if (al != null) {
+				var i = 0, n = al.length;
+				while (i < n) {
+					var a = al[i];
+					if (a.namespaceURI == null) {
+						if (a.localName == "id") {
+							if (idVal == null) {
+								idVal = a.data;
+								if (clsVal != null) break;
+							}
+						} else if (a.localName == "class") {
+							if (clsVal == null) {
+								clsVal = a.data;
+								if (idVal != null) break;
+							}
+						}
+					}
+					i++;
+				}
+			}
+		}
+		_icState = 0;
+		updateCachedId(idVal);
+		updateCachedClass(clsVal);
+	}
 
 	@:noCompletion public inline function htmlTagId():Int
 		return ns == HTML ? tag : 0;
@@ -448,7 +576,7 @@ class Element extends Node {
 	}
 
 	function get_id():String
-		return attrValue("id");
+		return (_icState & IC_DIRTY) == 0 ? (_cachedId ?? "") : (valueByNamespace(null, "id") ?? "");
 
 	function set_id(v:String):String {
 		setAttrValue("id", v);
@@ -456,7 +584,7 @@ class Element extends Node {
 	}
 
 	function get_className():String
-		return attrValue("class");
+		return (_icState & IC_DIRTY) == 0 ? (_cachedClass ?? "") : (valueByNamespace(null, "class") ?? "");
 
 	function set_className(v:String):String {
 		setAttrValue("class", v);
@@ -614,15 +742,18 @@ class Element extends Node {
 	function attrList():Array<Attr> {
 		var r = raw;
 		if (r != null) {
+			var st = _icState;
 			raw = null;
-			var n = Std.int(r.length / Attrs.SIZE), list = [];
-			for (i in 0...n) {
-				var a = new Attr(doc, Attrs.name(src, r, i), Attrs.value(src, r, i));
+			var s = src, len = r.length, list = [], k = 0;
+			while (k < len) {
+				var a = new Attr(doc, Attrs.nameAt(s, r, k), Attrs.valueAt(s, r, k));
 				a.ownerElement = this;
 				list.push(a);
+				k += Attrs.SIZE;
 			}
 			src = null;
 			attrs = attrs == null ? list : list.concat(attrs);
+			_icState = st;
 		}
 		return attrs ?? NONE;
 	}
@@ -648,26 +779,64 @@ class Element extends Node {
 
 	// (the value of get an attribute by name, read from the parser's spans when they are still all there is)
 	function valueByName(qualifiedName:String):Null<String> {
-		if (raw != null && attrs == null) {
+		var r = raw;
+		if (r != null && attrs == null) {
 			if (ns == HTML && doc.isHTML) qualifiedName = Names.lower(qualifiedName);
-			for (i in 0...rawCount())
-				if (Attrs.nameIs(src, raw, i, qualifiedName)) return Attrs.value(src, raw, i);
+			var s = src, len = r.length, k = 0;
+			while (k < len) {
+				if (Attrs.nameIsAt(s, r, k, qualifiedName)) return Attrs.valueAt(s, r, k);
+				k += Attrs.SIZE;
+			}
 			return null;
 		}
-		var a = byName(qualifiedName);
-		return a == null ? null : a.data;
+		var al = attrs;
+		if (al == null) return null;
+		if (ns == HTML && doc.isHTML) qualifiedName = Names.lower(qualifiedName);
+		var i = 0, n = al.length;
+		while (i < n) {
+			var a = al[i];
+			if (a.prefix == null ? a.localName == qualifiedName : a.qualifiedName() == qualifiedName) return a.data;
+			i++;
+		}
+		return null;
 	}
 
 	// (by namespace and local name: the parser's attributes have none)
 	function valueByNamespace(namespace:Null<String>, localName:String):Null<String> {
-		if (raw != null && attrs == null) {
-			if (namespace != null && namespace != "") return null;
-			for (i in 0...rawCount())
-				if (Attrs.nameIs(src, raw, i, localName)) return Attrs.value(src, raw, i);
+		if (namespace == null || namespace == "") {
+			if ((_icState & IC_DIRTY) == 0) {
+				if (localName == "class") return _cachedClass;
+				if (localName == "id") return _cachedId;
+			}
+			var r = raw;
+			if (r != null && attrs == null) {
+				var s = src, len = r.length, k = 0;
+				while (k < len) {
+					if (Attrs.nameIsAt(s, r, k, localName)) return Attrs.valueAt(s, r, k);
+					k += Attrs.SIZE;
+				}
+				return null;
+			}
+			var al = attrs;
+			if (al == null) return null;
+			var i = 0, n = al.length;
+			while (i < n) {
+				var a = al[i];
+				if (a.namespaceURI == null && a.localName == localName) return a.data;
+				i++;
+			}
 			return null;
 		}
-		var a = byNamespace(namespace, localName);
-		return a == null ? null : a.data;
+		if (raw != null && attrs == null) return null;
+		var al = attrs;
+		if (al == null) return null;
+		var i = 0, n = al.length;
+		while (i < n) {
+			var a = al[i];
+			if (a.localName == localName && a.namespaceURI == namespace) return a.data;
+			i++;
+		}
+		return null;
 	}
 
 	// CSSOM View's scrollIntoView: true or nothing, its top at the start; false
@@ -753,10 +922,14 @@ class Element extends Node {
 
 	public function hasAttribute(qualifiedName:String):Bool {
 		// (the parser's: by name in place, no value made)
-		if (raw != null && attrs == null) {
+		var r = raw;
+		if (r != null && attrs == null) {
 			if (ns == HTML && doc.isHTML) qualifiedName = Names.lower(qualifiedName);
-			for (i in 0...rawCount())
-				if (Attrs.nameIs(src, raw, i, qualifiedName)) return true;
+			var s = src, len = r.length, k = 0;
+			while (k < len) {
+				if (Attrs.nameIsAt(s, r, k, qualifiedName)) return true;
+				k += Attrs.SIZE;
+			}
 			return false;
 		}
 		return valueByName(qualifiedName) != null;
@@ -764,13 +937,40 @@ class Element extends Node {
 
 	public function hasAttributeNS(namespace:Null<String>, localName:String):Bool {
 		// (the parser's: by name in place, no value made)
-		if (raw != null && attrs == null) {
-			if (namespace != null && namespace != "") return false;
-			for (i in 0...rawCount())
-				if (Attrs.nameIs(src, raw, i, localName)) return true;
+		if (namespace == null || namespace == "") {
+			if ((_icState & IC_DIRTY) == 0) {
+				if (localName == "class") return _cachedClass != null;
+				if (localName == "id") return _cachedId != null;
+			}
+			var r = raw;
+			if (r != null && attrs == null) {
+				var s = src, len = r.length, k = 0;
+				while (k < len) {
+					if (Attrs.nameIsAt(s, r, k, localName)) return true;
+					k += Attrs.SIZE;
+				}
+				return false;
+			}
+			var al = attrs;
+			if (al == null) return false;
+			var i = 0, n = al.length;
+			while (i < n) {
+				var a = al[i];
+				if (a.namespaceURI == null && a.localName == localName) return true;
+				i++;
+			}
 			return false;
 		}
-		return valueByNamespace(namespace, localName) != null;
+		if (raw != null && attrs == null) return false;
+		var al = attrs;
+		if (al == null) return false;
+		var i = 0, n = al.length;
+		while (i < n) {
+			var a = al[i];
+			if (a.localName == localName && a.namespaceURI == namespace) return true;
+			i++;
+		}
+		return false;
 	}
 
 	public function getAttributeNode(qualifiedName:String):Null<Attr>
@@ -916,8 +1116,14 @@ class Element extends Node {
 	function attributeChanged(attr:Attr, old:Null<String>, value:Null<String>) {
 		var d = doc;
 		if (attr.namespaceURI == null) {
-			if (attr.localName == "class") slotVersion = -1;
-			else if (attr.localName == "id" || (attr.localName == "name" && ns == HTML && Document.isWindowNamedTag(tag))) {
+			if (attr.localName == "class") {
+				slotVersion = -1;
+				if ((_icState & IC_DIRTY) == 0) updateCachedClass(value);
+			} else if (attr.localName == "id") {
+				if ((_icState & IC_DIRTY) == 0) updateCachedId(value);
+				if (value != null && value != "" && (nodeFlags & Node.FLAG_INDEXED) == 0) markFlags(Node.FLAG_INDEXED);
+				if (d.idSingle != null) d.indexAttrChanged(this, attr.localName, old, value);
+			} else if (attr.localName == "name" && ns == HTML && Document.isWindowNamedTag(tag)) {
 				if (value != null && value != "" && (nodeFlags & Node.FLAG_INDEXED) == 0) markFlags(Node.FLAG_INDEXED);
 				if (d.idSingle != null) d.indexAttrChanged(this, attr.localName, old, value);
 			} else if (attr.localName == "is" && value != null && (nodeFlags & Node.FLAG_HOOKED) == 0) {
@@ -1008,6 +1214,13 @@ class Element extends Node {
 		if (raw != null && attrs == null) {
 			copy.raw = raw;
 			copy.src = src;
+			if ((_icState & IC_DIRTY) == 0) {
+				copy._cachedId = _cachedId;
+				copy._cachedClass = _cachedClass;
+				copy._cachedClassTokens = _cachedClassTokens;
+				copy._cachedClassLowerTokens = _cachedClassLowerTokens;
+				copy._icState = _icState;
+			}
 			copy.nodeFlags |= nodeFlags & Node.FLAG_PROPAGATE;
 			copy.attributesSet();
 			return copy;

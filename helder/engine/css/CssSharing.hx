@@ -72,7 +72,7 @@ class CssSharing<T> {
 	// both alike)
 	public function share(el:Element, parent:Null<T>, attribute:Null<String>, hintKey:String, sig:String, ?host:Element):Null<CssShared<T>> {
 		var p = Node.shadows == null ? el.parentElement : Slots.flatParentElement(el);
-		var cls = el.getAttributeNS(null, "class"), state = el.state;
+		var cls = CssReads.className(el), state = el.state;
 		var rp = p == null ? null : twins.get(p) ?? p;
 		memo.resize(0);
 		memoed.resize(0);
@@ -141,7 +141,7 @@ class CssSharing<T> {
 			parent: parent,
 			tag: el.localName,
 			ns: el.namespaceURI,
-			cls: el.getAttributeNS(null, "class"),
+			cls: CssReads.className(el),
 			attribute: attribute,
 			state: el.state,
 			sig: sig,
@@ -156,8 +156,11 @@ class CssSharing<T> {
 	// some selector names, as WebKit's)
 	public function signature(el:Element):Null<String> {
 		var id = CssReads.id(el);
-		if (id != null && ids.exists(Css.lower(id))) return null;
-		if (!el.hasAttributes()) return "";
+		if (id != null && id.length > 0) {
+			var key = (el._icState & (Element.IC_DIRTY | Element.IC_ID_LOWER)) == Element.IC_ID_LOWER ? id : Css.lower(id);
+			if (ids.exists(key)) return null;
+		}
+		if (watchNames.length == 0 || !el.hasAttributes()) return "";
 		var b:Null<StringBuf> = null;
 		// (an HTML element's, its attributes' names lowercase: the watched ones asked for by name, none of its others
 		// read)

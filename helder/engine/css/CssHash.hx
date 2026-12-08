@@ -12,10 +12,12 @@ class CssHash {
 
 	public static function range(s:String, from:Int, to:Int):Int {
 		var h = 0x811C9DC5;
-		for (k in from...to) {
+		var k = from;
+		while (k < to) {
 			var c = s.fastCodeAt(k);
-			if (c >= "A".code && c <= "Z".code) c += 32;
+			if (c <= 90 && c >= 65) c += 32;
 			h = (h ^ c) * 0x01000193;
+			k++;
 		}
 		// (32 bits on every target, and not 0)
 		h = h & 0x7FFFFFFF;

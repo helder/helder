@@ -1,10 +1,12 @@
 package helder.engine.css;
 
+import haxe.ds.Vector;
 import helder.core.css.Css;
 
 import helder.engine.css.CssSelector;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.Tags;
 
 using StringTools;
 
@@ -22,15 +24,17 @@ class CssRuleIndex<T> {
 	final ids = new Map<String, Array<CssIndexed<T>>>();
 	final classes = new Map<String, Array<CssIndexed<T>>>();
 	final tags = new Map<String, Array<CssIndexed<T>>>();
+	final tagBuckets = new Vector<Null<Array<CssIndexed<T>>>>(Tags.DESC + 1);
 	final attributes = new Map<String, Array<CssIndexed<T>>>();
-	// (each attribute bucket's names: as written and lowercased, for hasAttributeNS)
-	final attributeNames:Array<{written:String, lower:String}> = [];
+	// (each attribute bucket's names and entries, for hasAttributeNS without anonymous-struct reads or map lookups)
+	final attrBuckets:Array<CssAttrBucket<T>> = [];
 	final universal:Array<CssIndexed<T>> = [];
 	final roots:Array<CssIndexed<T>> = [];
 	var count = 0;
-	final scratch:Array<CssIndexed<T>> = [];
-	// (whether any entry is in a class's bucket)
+	// (whether any entry is in an id, class, or tag bucket)
+	var hasIds = false;
 	var classed = false;
+	var hasTags = false;
 	// (whether any selector reads a namespaced attribute via Element.attributes, which lazily creates NamedNodeMap)
 	public var hasNamespacedAttr(default, null) = false;
 
@@ -56,61 +60,109 @@ class CssRuleIndex<T> {
 		if (!hasNamespacedAttr && selectorHasNamespacedAttr(selector)) hasNamespacedAttr = true;
 		var e = new CssIndexed(selector, value, count++);
 		switch selector.bucket {
-			case ById(k): push(ids, k, e);
+			case ById(k):
+				push(ids, k, e);
+				hasIds = true;
 			case ByClass(k):
 				push(classes, k, e);
 				classed = true;
-			case ByTag(keys): for (k in keys) push(tags, k, e);
+			case ByTag(keys):
+				hasTags = true;
+				for (k in keys) {
+					var arr = push(tags, k, e);
+					var tid = Tags.id(k);
+					if (tid > 0 && tid != Tags.FOREIGN_OBJECT) tagBuckets[tid] = arr;
+				}
 			case ByRoot: roots.push(e);
 			case ByAttribute(name):
 				var k = Css.lower(name);
-				if (!attributes.exists(k)) attributeNames.push({written: name, lower: k});
-				push(attributes, k, e);
+				var arr = attributes.get(k);
+				if (arr == null) {
+					arr = [e];
+					attributes.set(k, arr);
+					attrBuckets.push(new CssAttrBucket(name, k, arr));
+				} else {
+					arr.push(e);
+				}
 			case Anywhere: universal.push(e);
 		}
 	}
 
-	static function push<T>(m:Map<String, Array<CssIndexed<T>>>, k:String, e:CssIndexed<T>) {
+	static function push<T>(m:Map<String, Array<CssIndexed<T>>>, k:String, e:CssIndexed<T>):Array<CssIndexed<T>> {
 		var a = m.get(k);
 		if (a == null) m.set(k, a = []);
 		a.push(e);
+		return a;
 	}
 
 	// the entries el's buckets hold, into out (not matched)
 	public function candidates(el:Element, out:Array<CssIndexed<T>>) {
-		var id = CssReads.id(el);
-		if (id != null && id != "") append(ids.get(Css.lower(id)), out);
+		if (hasIds) {
+			var id = CssReads.id(el);
+			if (id != null && id.length > 0) {
+				var key = (el._icState & (Element.IC_DIRTY | Element.IC_ID_LOWER)) == Element.IC_ID_LOWER ? id : Css.lower(id);
+				append(ids.get(key), out);
+			}
+		}
 		// (class="a a": its bucket once)
-		if (classed)
-			for (key in CssReads.tokens(el))
-				append(classes.get(key), out);
-		append(tags.get(Css.lower(el.localName)), out);
-		for (a in attributeNames)
-			if (el.hasAttributeNS(null, a.written) || (a.lower != a.written && el.hasAttributeNS(null, a.lower))) append(attributes.get(a.lower), out);
+		if (classed) {
+			var cls = CssReads.className(el);
+			if (cls != null && cls.length > 0) {
+				var st = el._icState;
+				if ((st & (Element.IC_DIRTY | Element.IC_SINGLE_CLASS)) == Element.IC_SINGLE_CLASS) {
+					var key = (st & Element.IC_CLASS_LOWER) != 0 ? cls : Css.lower(cls);
+					append(classes.get(key), out);
+				} else {
+					var toks = CssReads.tokens(el);
+					var i = 0, n = toks.length;
+					while (i < n) {
+						append(classes.get(toks[i]), out);
+						i++;
+					}
+				}
+			}
+		}
+		if (hasTags) {
+			var tid = @:privateAccess el.tag;
+			if (tid > 0 && tid != Tags.FOREIGN_OBJECT) append(tagBuckets[tid], out);
+			else append(tags.get(Css.lower(el.localName)), out);
+		}
+		if (attrBuckets.length > 0 && el.hasAttributes()) {
+			var i = 0, n = attrBuckets.length;
+			while (i < n) {
+				var a = attrBuckets[i++];
+				if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower))) append(a.entries, out);
+			}
+		}
 		if (roots.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE) append(roots, out);
-		append(universal, out);
+		if (universal.length > 0) append(universal, out);
 	}
 
 	static inline function append<T>(a:Null<Array<CssIndexed<T>>>, out:Array<CssIndexed<T>>)
 		if (a != null) for (e in a) out.push(e);
 
-	// the entries whose selector matches el, in the order added, into out;
-	// bloom: el's ancestors (null: none checked); scope: :scope's element; host: shadow host when matching a shadow tree
-	public function matching(el:Element, out:Array<CssIndexed<T>>, ?bloom:CssBloom, ?scope:Element, ?cache:CssMatcher.CssHasCache, ?host:Element) {
-		scratch.resize(0);
-		candidates(el, scratch);
-		var from = out.length;
-		revalidate.resize(0);
-		revalidated.resize(0);
-		for (e in scratch) {
+	function matchBucket(bucket:Null<Array<CssIndexed<T>>>, el:Element, out:Array<CssIndexed<T>>, bloom:Null<CssBloom>, scope:Null<Element>,
+			cache:Null<CssMatcher.CssHasCache>, host:Null<Element>, fastType:Int) {
+		if (bucket == null) return;
+		var state = el.state;
+		var i = 0, n = bucket.length;
+		while (i < n) {
+			var e = bucket[i++];
 			visited++;
-			if (bloom != null && !bloom.mightMatch(e.selector)) {
+			var sel = e.selector;
+			if (fastType != 0 && sel.fastBucket == fastType) {
+				matched++;
+				out.push(e);
+				continue;
+			}
+			if (bloom != null && !bloom.mightMatch(sel)) {
 				rejected++;
 				continue;
 			}
-			var yes = CssMatcher.matches(e.selector, el, scope, cache, host);
-			if (!e.selector.local) {
-				revalidate.push(e.selector);
+			var req = sel.subjectState;
+			var yes = (req != 0 && (state & req) != req) ? false : CssMatcher.matches(sel, el, scope, cache, host);
+			if (!sel.local) {
+				revalidate.push(sel);
 				revalidated.push(yes);
 			}
 			if (yes) {
@@ -118,6 +170,82 @@ class CssRuleIndex<T> {
 				out.push(e);
 			}
 		}
+	}
+
+	static function matchBucketReadOnly<T>(bucket:Null<Array<CssIndexed<T>>>, el:Element, out:Array<CssIndexed<T>>, bloom:Null<CssBloom>,
+			scope:Null<Element>, cache:Null<CssMatcher.CssHasCache>, host:Null<Element>, fastType:Int) {
+		if (bucket == null) return;
+		var state = el.state;
+		var i = 0, n = bucket.length;
+		while (i < n) {
+			var e = bucket[i++];
+			var sel = e.selector;
+			if (fastType != 0 && sel.fastBucket == fastType) {
+				out.push(e);
+				continue;
+			}
+			var req = sel.subjectState;
+			if (req != 0 && (state & req) != req) continue;
+			if (bloom != null && !bloom.mightMatch(sel)) continue;
+			if (CssMatcher.matches(sel, el, scope, cache, host)) out.push(e);
+		}
+	}
+
+	// the entries whose selector matches el, in the order added, into out;
+	// bloom: el's ancestors (null: none checked); scope: :scope's element; host: shadow host when matching a shadow tree
+	public function matching(el:Element, out:Array<CssIndexed<T>>, ?bloom:CssBloom, ?scope:Element, ?cache:CssMatcher.CssHasCache, ?host:Element) {
+		var from = out.length;
+		revalidate.resize(0);
+		revalidated.resize(0);
+		if (hasIds) {
+			var id = CssReads.id(el);
+			if (id != null && id.length > 0) {
+				var exactId = (el._icState & (Element.IC_DIRTY | Element.IC_ID_LOWER)) == Element.IC_ID_LOWER;
+				var key = exactId ? id : Css.lower(id);
+				matchBucket(ids.get(key), el, out, bloom, scope, cache, host, host == null && exactId ? CssSelector.FAST_ID : 0);
+			}
+		}
+		if (classed) {
+			var cls = CssReads.className(el);
+			if (cls != null && cls.length > 0) {
+				var st = el._icState;
+				var exactCls = (st & (Element.IC_DIRTY | Element.IC_CLASS_LOWER)) == Element.IC_CLASS_LOWER;
+				var fast = host == null && exactCls ? CssSelector.FAST_CLASS : 0;
+				if ((st & (Element.IC_DIRTY | Element.IC_SINGLE_CLASS)) == Element.IC_SINGLE_CLASS) {
+					var key = exactCls ? cls : Css.lower(cls);
+					matchBucket(classes.get(key), el, out, bloom, scope, cache, host, fast);
+				} else {
+					var toks = CssReads.tokens(el);
+					var i = 0, n = toks.length;
+					while (i < n) {
+						matchBucket(classes.get(toks[i]), el, out, bloom, scope, cache, host, fast);
+						i++;
+					}
+				}
+			}
+		}
+		if (hasTags) {
+			var tid = @:privateAccess el.tag;
+			if (tid > 0 && tid != Tags.FOREIGN_OBJECT) {
+				matchBucket(tagBuckets[tid], el, out, bloom, scope, cache, host, host == null ? CssSelector.FAST_TAG : 0);
+			} else {
+				var ln = el.localName;
+				var key = Css.lower(ln);
+				matchBucket(tags.get(key), el, out, bloom, scope, cache, host, host == null && key == ln ? CssSelector.FAST_TAG : 0);
+			}
+		}
+		if (attrBuckets.length > 0 && el.hasAttributes()) {
+			var i = 0, n = attrBuckets.length;
+			while (i < n) {
+				var a = attrBuckets[i++];
+				if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower)))
+					matchBucket(a.entries, el, out, bloom, scope, cache, host, 0);
+			}
+		}
+		if (roots.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)
+			matchBucket(roots, el, out, bloom, scope, cache, host, 0);
+		if (universal.length > 0)
+			matchBucket(universal, el, out, bloom, scope, cache, host, 0);
 		// (each entry in one bucket: sorted by order, no duplicates)
 		// (in place: few, mostly in order already)
 		for (i in from + 1...out.length) {
@@ -133,14 +261,73 @@ class CssRuleIndex<T> {
 	// Thread-safe read-only selector matching using caller-owned scratch, bloom, and :has() cache.
 	// Does not mutate any state on this CssRuleIndex.
 	public function matchReadOnly(el:Element, out:Array<CssIndexed<T>>, scratchBuf:Array<CssIndexed<T>>, ?bloom:CssBloom, ?scope:Element,
-			?cache:CssMatcher.CssHasCache, ?host:Element) {
-		scratchBuf.resize(0);
-		candidates(el, scratchBuf);
+			?cache:CssMatcher.CssHasCache, ?host:Element, ?tokBuf:Array<String>) {
 		var from = out.length;
-		for (e in scratchBuf) {
-			if (bloom != null && !bloom.mightMatch(e.selector)) continue;
-			if (CssMatcher.matches(e.selector, el, scope, cache, host)) out.push(e);
+		if (hasIds) {
+			var id = CssReads.id(el);
+			if (id != null && id.length > 0) {
+				var exactId = (el._icState & (Element.IC_DIRTY | Element.IC_ID_LOWER)) == Element.IC_ID_LOWER;
+				var key = exactId ? id : Css.lower(id);
+				matchBucketReadOnly(ids.get(key), el, out, bloom, scope, cache, host, host == null && exactId ? CssSelector.FAST_ID : 0);
+			}
 		}
+		if (classed) {
+			var cls = CssReads.className(el);
+			if (cls != null && cls.length > 0) {
+				var st = el._icState;
+				var exactCls = (st & (Element.IC_DIRTY | Element.IC_CLASS_LOWER)) == Element.IC_CLASS_LOWER;
+				var fast = host == null && exactCls ? CssSelector.FAST_CLASS : 0;
+				if ((st & (Element.IC_DIRTY | Element.IC_SINGLE_CLASS)) == Element.IC_SINGLE_CLASS) {
+					var key = exactCls ? cls : Css.lower(cls);
+					matchBucketReadOnly(classes.get(key), el, out, bloom, scope, cache, host, fast);
+				} else if ((st & (Element.IC_DIRTY | Element.IC_TOKENS_READY)) == Element.IC_TOKENS_READY) {
+					var toks = el._cachedClassLowerTokens;
+					if (toks != null) {
+						var i = 0, n = toks.length;
+						while (i < n) {
+							matchBucketReadOnly(classes.get(toks[i]), el, out, bloom, scope, cache, host, fast);
+							i++;
+						}
+					}
+				} else if (tokBuf != null) {
+					CssReads.fillLowerTokens(cls, exactCls, tokBuf);
+					var i = 0, n = tokBuf.length;
+					while (i < n) {
+						matchBucketReadOnly(classes.get(tokBuf[i]), el, out, bloom, scope, cache, host, fast);
+						i++;
+					}
+				} else {
+					var toks = CssReads.tokens(el);
+					var i = 0, n = toks.length;
+					while (i < n) {
+						matchBucketReadOnly(classes.get(toks[i]), el, out, bloom, scope, cache, host, fast);
+						i++;
+					}
+				}
+			}
+		}
+		if (hasTags) {
+			var tid = @:privateAccess el.tag;
+			if (tid > 0 && tid != Tags.FOREIGN_OBJECT) {
+				matchBucketReadOnly(tagBuckets[tid], el, out, bloom, scope, cache, host, host == null ? CssSelector.FAST_TAG : 0);
+			} else {
+				var ln = el.localName;
+				var key = Css.lower(ln);
+				matchBucketReadOnly(tags.get(key), el, out, bloom, scope, cache, host, host == null && key == ln ? CssSelector.FAST_TAG : 0);
+			}
+		}
+		if (attrBuckets.length > 0 && el.hasAttributes()) {
+			var i = 0, n = attrBuckets.length;
+			while (i < n) {
+				var a = attrBuckets[i++];
+				if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower)))
+					matchBucketReadOnly(a.entries, el, out, bloom, scope, cache, host, 0);
+			}
+		}
+		if (roots.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)
+			matchBucketReadOnly(roots, el, out, bloom, scope, cache, host, 0);
+		if (universal.length > 0)
+			matchBucketReadOnly(universal, el, out, bloom, scope, cache, host, 0);
 		for (i in from + 1...out.length) {
 			var e = out[i], j = i;
 			while (j > from && out[j - 1].order > e.order) {
@@ -222,5 +409,19 @@ class CssIndexed<T> {
 		this.selector = selector;
 		this.value = value;
 		this.order = order;
+	}
+}
+
+private class CssAttrBucket<T> {
+	public final written:String;
+	public final lower:String;
+	public final sameCase:Bool;
+	public final entries:Array<CssIndexed<T>>;
+
+	public function new(written:String, lower:String, entries:Array<CssIndexed<T>>) {
+		this.written = written;
+		this.lower = lower;
+		this.sameCase = written == lower;
+		this.entries = entries;
 	}
 }

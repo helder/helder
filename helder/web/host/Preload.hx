@@ -26,8 +26,22 @@ class Preload {
 
 	// what relative URLs in html are against
 	public static function base(html:String, url:String):String {
-		var b = ~/<base\s[^>]*href=["']?([^"' >]+)/i;
-		return b.match(html) ? CssUrl.resolve(url, b.matched(1)) : url;
+		var n = html.length, pos = 0;
+		while (pos < n) {
+			var lt = html.indexOf("<", pos);
+			if (lt < 0 || lt + 6 >= n) return url;
+			var c = html.fastCodeAt(lt + 1);
+			if ((c == "b".code || c == "B".code) && Scan.startsWithAsciiCI(html, lt + 2, "ase") && Scan.isAsciiSpace(html.fastCodeAt(lt + 5))) {
+				var at = lt + 6, gt = html.indexOf(">", at);
+				if (gt < 0) return url;
+				var href = Scan.extractAttrCI(html, at, gt, "href");
+				if (href != null && href != "") return CssUrl.resolve(url, href.htmlUnescape());
+				pos = gt + 1;
+			} else {
+				pos = lt + 1;
+			}
+		}
+		return url;
 	}
 
 	// the sheets found since the last call, at most max of them

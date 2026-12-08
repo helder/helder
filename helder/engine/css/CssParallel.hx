@@ -57,11 +57,12 @@ class CssParallel {
 		var hasCache = new CssMatcher.CssHasCache();
 		var empty:Array<CssIndexed<T>> = [];
 		var outScratch:Array<CssIndexed<T>> = [];
+		var tokBuf:Array<String> = [];
 		for (i in 0...elements.length) {
 			var el = elements[i];
 			bloom.moveTo(el);
 			outScratch.resize(0);
-			index.matchReadOnly(el, outScratch, scratch, bloom, null, hasCache);
+			index.matchReadOnly(el, outScratch, scratch, bloom, null, hasCache, null, tokBuf);
 			results[i] = outScratch.length == 0 ? empty : outScratch.copy();
 		}
 	}
@@ -80,12 +81,24 @@ class CssParallel {
 		inParallel = true;
 		parallelLock.release();
 
+		var n = elements.length;
+		// Pre-sync dirty parsed Element id/class caches on the main thread before workers start,
+		// so worker threads perform pure read-only field loads with zero races.
+		for (i in 0...n) {
+			var el = elements[i];
+			if ((el._icState & Element.IC_DIRTY) != 0) el.syncIdClass();
+		}
+		var p = elements[0].parentElement;
+		while (p != null) {
+			if ((p._icState & Element.IC_DIRTY) != 0) p.syncIdClass();
+			p = p.parentElement;
+		}
+
 		CssReads.enterParallel();
 		var nextChunk = 0;
 		var chunkLock = new sys.thread.Mutex();
 		var done = new sys.thread.Lock();
 		var failure:Null<haxe.Exception> = null;
-		var n = elements.length;
 		var empty:Array<CssIndexed<T>> = [];
 
 		inline function claim():Int {
@@ -99,6 +112,7 @@ class CssParallel {
 			var bloom = new CssBloom();
 			var scratch:Array<CssIndexed<T>> = [];
 			var outScratch:Array<CssIndexed<T>> = [];
+			var tokBuf:Array<String> = [];
 			var hasCache = new CssMatcher.CssHasCache();
 			while (true) {
 				var c = claim();
@@ -110,7 +124,7 @@ class CssParallel {
 					var el = elements[i];
 					bloom.moveTo(el);
 					outScratch.resize(0);
-					index.matchReadOnly(el, outScratch, scratch, bloom, null, hasCache);
+					index.matchReadOnly(el, outScratch, scratch, bloom, null, hasCache, null, tokBuf);
 					results[i] = outScratch.length == 0 ? empty : outScratch.copy();
 				}
 			}

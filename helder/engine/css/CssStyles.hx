@@ -1074,11 +1074,12 @@ class CssStyles extends CssComputing {
 	// ---- an element's style
 
 	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, foreign = false):CssStyle {
-		var attribute = pseudo == null && declarations != null ? el.getAttribute("style") : null;
-		if (attribute != null) {
-			if (!containerUnits && attribute.toLowerCase().indexOf("cq") >= 0) containerUnits = true;
-			if (!explicitCounters && attribute.toLowerCase().indexOf("counter") >= 0) explicitCounters = true;
-			if (!authorListStyle && attribute.toLowerCase().indexOf("list-style") >= 0) authorListStyle = true;
+		var attribute = pseudo == null && declarations != null && el.hasAttributes() ? el.getAttribute("style") : null;
+		if (attribute != null && (!containerUnits || !explicitCounters || !authorListStyle)) {
+			var low = Css.lower(attribute);
+			if (!containerUnits && low.indexOf("cq") >= 0) containerUnits = true;
+			if (!explicitCounters && low.indexOf("counter") >= 0) explicitCounters = true;
+			if (!authorListStyle && low.indexOf("list-style") >= 0) authorListStyle = true;
 		}
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;

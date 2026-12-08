@@ -32,8 +32,12 @@ class CssMatcher {
 	// scope: what :scope is (null: the root element)
 	// cache: :has()'s results kept while the tree does not change (a style pass's)
 	// host: when matching a shadow tree's stylesheet, that shadow root's host (featureless)
-	public static function matches(s:CssSelector, el:Element, ?scope:Element, ?cache:CssHasCache, ?host:Element):Bool
-		return complex(s, s.compounds.length - 1, el, null, scope, cache, host);
+	public static function matches(s:CssSelector, el:Element, ?scope:Element, ?cache:CssHasCache, ?host:Element):Bool {
+		var cs = s.compounds;
+		var last = cs.length - 1;
+		if (last == 0 && host == null) return compound(cs[0], el, scope, cache, null);
+		return complex(s, last, el, null, scope, cache, host);
+	}
 
 	public static function matchesAny(list:Array<CssSelector>, el:Element, ?scope:Element, ?cache:CssHasCache, ?host:Element):Bool {
 		for (s in list)
@@ -83,34 +87,57 @@ class CssMatcher {
 	// relates the leftmost compound to)
 	static function complex(s:CssSelector, k:Int, el:Element, anchor:Null<Element>, scope:Null<Element>, cache:Null<CssHasCache>,
 			host:Null<Element>):Bool {
-		if (host != null && el == host) {
-			if (!hostCompound(s.compounds[k], el, scope, cache, host)) return false;
-		} else {
-			if (!compound(s.compounds[k], el, scope, cache, host)) return false;
-		}
-		if (k == 0) return anchor == null || related(s.relative ?? Descendant, anchor, el);
-		if (host != null && el == host) return false;
-		switch s.combinators[k - 1] {
-			case Child:
-				var p = scopeParent(el, host);
-				return p != null && complex(s, k - 1, p, anchor, scope, cache, host);
-			case Descendant:
-				var p = scopeParent(el, host);
-				while (p != null) {
-					if (complex(s, k - 1, p, anchor, scope, cache, host)) return true;
-					p = scopeParent(p, host);
-				}
-				return false;
-			case NextSibling:
-				var p = el.previousElementSibling;
-				return p != null && complex(s, k - 1, p, anchor, scope, cache, host);
-			case SubsequentSibling:
-				var p = el.previousElementSibling;
-				while (p != null) {
-					if (complex(s, k - 1, p, anchor, scope, cache, host)) return true;
-					p = p.previousElementSibling;
-				}
-				return false;
+		var cs = s.compounds;
+		var combs = s.combinators;
+		while (true) {
+			if (host != null && el == host) {
+				if (!hostCompound(cs[k], el, scope, cache, host)) return false;
+			} else {
+				if (!compound(cs[k], el, scope, cache, host)) return false;
+			}
+			if (k == 0) return anchor == null || related(s.relative ?? Descendant, anchor, el);
+			if (host != null && el == host) return false;
+			k--;
+			switch combs[k] {
+				case Child:
+					var p = scopeParent(el, host);
+					if (p == null) return false;
+					el = p;
+				case Descendant:
+					var p = scopeParent(el, host);
+					if (k == 0 && anchor == null && host == null) {
+						var c0 = cs[0];
+						while (p != null) {
+							if (compound(c0, p, scope, cache, null)) return true;
+							p = p.parentElement;
+						}
+						return false;
+					}
+					while (p != null) {
+						if (complex(s, k, p, anchor, scope, cache, host)) return true;
+						p = scopeParent(p, host);
+					}
+					return false;
+				case NextSibling:
+					var p = el.previousElementSibling;
+					if (p == null) return false;
+					el = p;
+				case SubsequentSibling:
+					var p = el.previousElementSibling;
+					if (k == 0 && anchor == null && host == null) {
+						var c0 = cs[0];
+						while (p != null) {
+							if (compound(c0, p, scope, cache, null)) return true;
+							p = p.previousElementSibling;
+						}
+						return false;
+					}
+					while (p != null) {
+						if (complex(s, k, p, anchor, scope, cache, host)) return true;
+						p = p.previousElementSibling;
+					}
+					return false;
+			}
 		}
 	}
 
@@ -163,26 +190,29 @@ class CssMatcher {
 		}
 
 	static function compound(c:CssCompound, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool {
-		for (s in c)
-			if (!simple(s, el, scope, cache, host)) return false;
+		var i = 0, n = c.length;
+		while (i < n) {
+			if (!simple(c[i], el, scope, cache, host)) return false;
+			i++;
+		}
 		return true;
 	}
 
-	static function htmlDocument(el:Element):Bool {
+	static inline function htmlDocument(el:Element):Bool {
 		var d = el.ownerDocument;
-		return d != null && d.contentType == "text/html";
+		return d != null && @:privateAccess d.isHTML;
 	}
 
 	// (an HTML element in an HTML document: names ASCII case-insensitive)
 	static inline function htmlNames(el:Element):Bool
-		return el.namespaceURI == HTML && htmlDocument(el);
+		return @:privateAccess (el.ns == Element.HTML) && htmlDocument(el);
 
-	static function quirks(el:Element):Bool {
+	static inline function quirks(el:Element):Bool {
 		var d = el.ownerDocument;
 		return d != null && d.mode == Quirks;
 	}
 
-	static function namespaced(ns:CssNamespace, uri:Null<String>):Bool
+	static inline function namespaced(ns:CssNamespace, uri:Null<String>):Bool
 		return switch ns {
 			case AnyNamespace: true;
 			case NoNamespace: uri == null;
@@ -192,15 +222,18 @@ class CssMatcher {
 	static function simple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool
 		return switch s {
 			case Type(name, ns):
-				namespaced(ns, el.namespaceURI) && name.length == el.localName.length && (name == el.localName || (htmlNames(el) && Css.lower(name) == el.localName));
+				(ns == AnyNamespace || namespaced(ns, el.namespaceURI))
+					&& (el.localName == name || (name.length == el.localName.length && htmlNames(el) && Css.lower(name) == el.localName));
 			case Universal(ns):
-				namespaced(ns, el.namespaceURI);
+				ns == AnyNamespace || namespaced(ns, el.namespaceURI);
 			case Id(name):
 				var id = CssReads.id(el);
-				id != null && (quirks(el) ? Css.lower(id) == Css.lower(name) : id == name);
+				id != null && (id == name || (quirks(el) && CssReads.eqAsciiCI(id, name)));
 			case Class(name):
-				var q = quirks(el), cls = q ? CssReads.classLower(el) : CssReads.className(el);
-				cls != null && includes(cls, q ? Css.lower(name) : name, false);
+				var cls = CssReads.className(el);
+				if (cls == null || cls.length == 0) false;
+				else if (!quirks(el)) CssReads.hasClass(el, cls, name);
+				else CssReads.hasClassCI(el, cls, name);
 			case Attribute(name, ns, op, value, sensitivity):
 				attribute(el, name, ns, op, value, sensitivity);
 			case Pseudo(p):
@@ -208,18 +241,25 @@ class CssMatcher {
 		}
 
 	static function attribute(el:Element, name:String, ns:CssNamespace, op:CssAttributeOp, value:String, sensitivity:CssSensitivity):Bool {
+		if (!el.hasAttributes()) return false;
 		var lower = htmlNames(el);
 		var local = lower ? Css.lower(name) : name;
-		var insensitive = switch sensitivity {
-			case Insensitive: true;
-			case Sensitive: false;
-			case AsDocument: lower && INSENSITIVE.exists(local);
-		}
 		// (no namespace, a selector's without a prefix: by name, the element's attributes not made into nodes)
 		if (ns == NoNamespace) {
 			if (op == Exists) return el.hasAttributeNS(null, local);
 			var v = el.getAttributeNS(null, local);
-			return v != null && compare(op, v, value, insensitive);
+			if (v == null) return false;
+			var insensitive = switch sensitivity {
+				case Insensitive: true;
+				case Sensitive: false;
+				case AsDocument: lower && INSENSITIVE.exists(local);
+			}
+			return compare(op, v, value, insensitive);
+		}
+		var insensitive = switch sensitivity {
+			case Insensitive: true;
+			case Sensitive: false;
+			case AsDocument: lower && INSENSITIVE.exists(local);
 		}
 		for (a in el.attributes) {
 			if (a.localName != local || !namespaced(ns, a.namespaceURI)) continue;
@@ -229,27 +269,72 @@ class CssMatcher {
 	}
 
 	static function compare(op:CssAttributeOp, actual:String, value:String, insensitive:Bool):Bool {
-		if (insensitive) {
-			actual = Css.lower(actual);
-			value = Css.lower(value);
+		if (!insensitive) {
+			return switch op {
+				case Exists: true;
+				case Equals: actual == value;
+				case Includes: value.length > 0 && !hasSpace(value) && includes(actual, value, false);
+				case DashMatch: actual == value || (actual.length > value.length && actual.fastCodeAt(value.length) == "-".code && actual.startsWith(value));
+				case Prefix: value.length > 0 && actual.startsWith(value);
+				case Suffix: value.length > 0 && actual.endsWith(value);
+				case Substring: value.length > 0 && actual.indexOf(value) >= 0;
+			}
 		}
 		return switch op {
 			case Exists: true;
-			case Equals: actual == value;
-			case Includes: value != "" && !hasSpace(value) && includes(actual, value, false);
-			case DashMatch: actual == value || actual.startsWith(value + "-");
-			case Prefix: value != "" && actual.startsWith(value);
-			case Suffix: value != "" && actual.endsWith(value);
-			case Substring: value != "" && actual.indexOf(value) >= 0;
+			case Equals: CssReads.eqAsciiCI(actual, value);
+			case Includes: value.length > 0 && !hasSpace(value) && includes(actual, value, true);
+			case DashMatch:
+				var vn = value.length, an = actual.length;
+				if (an == vn) CssReads.eqAsciiCI(actual, value);
+				else an > vn && actual.fastCodeAt(vn) == "-".code && startsWithAsciiCI(actual, value);
+			case Prefix: value.length > 0 && startsWithAsciiCI(actual, value);
+			case Suffix: value.length > 0 && endsWithAsciiCI(actual, value);
+			case Substring: value.length > 0 && Css.lower(actual).indexOf(Css.lower(value)) >= 0;
 		}
 	}
 
+	static function startsWithAsciiCI(s:String, prefix:String):Bool {
+		var m = prefix.length;
+		if (s.length < m) return false;
+		var i = 0;
+		while (i < m) {
+			var a = s.fastCodeAt(i), b = prefix.fastCodeAt(i);
+			if (a != b) {
+				if (a <= 90 && a >= 65) a += 32;
+				if (b <= 90 && b >= 65) b += 32;
+				if (a != b) return false;
+			}
+			i++;
+		}
+		return true;
+	}
+
+	static function endsWithAsciiCI(s:String, suffix:String):Bool {
+		var m = suffix.length, off = s.length - m;
+		if (off < 0) return false;
+		var i = 0;
+		while (i < m) {
+			var a = s.fastCodeAt(off + i), b = suffix.fastCodeAt(i);
+			if (a != b) {
+				if (a <= 90 && a >= 65) a += 32;
+				if (b <= 90 && b >= 65) b += 32;
+				if (a != b) return false;
+			}
+			i++;
+		}
+		return true;
+	}
+
 	static inline function space(c:Int):Bool
-		return c == 32 || c == 9 || c == 10 || c == 12 || c == 13;
+		return c <= 32 && (c == 32 || c == 9 || c == 10 || c == 12 || c == 13);
 
 	static function hasSpace(s:String):Bool {
-		for (k in 0...s.length)
-			if (space(s.fastCodeAt(k))) return true;
+		var i = 0, n = s.length;
+		while (i < n) {
+			if (space(s.fastCodeAt(i))) return true;
+			i++;
+		}
 		return false;
 	}
 
@@ -258,13 +343,24 @@ class CssMatcher {
 		var n = list.length, m = token.length;
 		if (m == 0 || m > n) return false;
 		if (!insensitive) {
-			var p = list.indexOf(token);
-			while (p >= 0) {
-				if ((p == 0 || space(list.fastCodeAt(p - 1))) && (p + m == n || space(list.fastCodeAt(p + m)))) return true;
-				p = list.indexOf(token, p + 1);
+			if (n == m) return list == token;
+			var k = 0;
+			while (k < n) {
+				while (k < n && space(list.fastCodeAt(k)))
+					k++;
+				var from = k;
+				while (k < n && !space(list.fastCodeAt(k)))
+					k++;
+				if (k - from == m) {
+					var i = 0;
+					while (i < m && list.fastCodeAt(from + i) == token.fastCodeAt(i))
+						i++;
+					if (i == m) return true;
+				}
 			}
 			return false;
 		}
+		if (n == m) return CssReads.eqAsciiCI(list, token);
 		var k = 0;
 		while (k < n) {
 			while (k < n && space(list.fastCodeAt(k)))
@@ -277,9 +373,11 @@ class CssMatcher {
 				for (i in 0...m) {
 					var a = list.fastCodeAt(from + i);
 					var b = token.fastCodeAt(i);
-					if (a >= 65 && a <= 90) a += 32;
-					if (b >= 65 && b <= 90) b += 32;
-					if (a != b) { eq = false; break; }
+					if (a != b) {
+						if (a <= 90 && a >= 65) a += 32;
+						if (b <= 90 && b >= 65) b += 32;
+						if (a != b) { eq = false; break; }
+					}
 				}
 				if (eq) return true;
 			}
@@ -716,7 +814,7 @@ class CssMatcher {
 // forget), as Blink's style recalc keeps them: an element's :has() asked
 // once, not by each descendant whose selector reads it
 class CssHasCache {
-	final known = new haxe.ds.ObjectMap<Element, Array<{list:Array<CssSelector>, result:Bool}>>();
+	final known = new haxe.ds.ObjectMap<Element, Array<CssHasEntry>>();
 
 	public function new() {}
 
@@ -729,9 +827,19 @@ class CssHasCache {
 	public function set(el:Element, list:Array<CssSelector>, result:Bool) {
 		var a = known.get(el);
 		if (a == null) known.set(el, a = []);
-		a.push({list: list, result: result});
+		a.push(new CssHasEntry(list, result));
 	}
 
 	public function clear()
 		known.clear();
+}
+
+private class CssHasEntry {
+	public final list:Array<CssSelector>;
+	public final result:Bool;
+
+	public function new(list:Array<CssSelector>, result:Bool) {
+		this.list = list;
+		this.result = result;
+	}
 }

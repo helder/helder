@@ -1,22 +1,20 @@
 package helder.engine.css;
 
 import helder.core.css.Css;
-
-import haxe.ds.Vector;
 import helder.engine.dom.Element;
 
 using StringTools;
 
-// An element's id and class as matching reads them, kept for the last few
-// elements while their document stays as it was (Document.version: any
-// change to a child list or an attribute): a selector's every id and class
-// test, each of the rule indexes' candidates and the Bloom filter read them,
-// and a parsed element's attribute is a copy of its source at each read.
+// An element's id, class, and tokenized class list as CSS selector matching
+// reads them. Cached directly on Element (maintained on the main thread when
+// attributes are mutated or synced before parallel matching), so matching and
+// CssParallel worker threads perform pure read-only field loads with zero
+// slot-table scans, zero Document.version invalidations, and zero data races.
 class CssReads {
-	static final main = new CssReadsCache();
+	static final EMPTY:Array<String> = [];
+
 	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
 	static var parallel = false;
-	static final tls = new sys.thread.Tls<CssReadsCache>();
 
 	@:allow(helder.engine.css) static inline function enterParallel()
 		parallel = true;
@@ -25,84 +23,208 @@ class CssReads {
 		parallel = false;
 	#end
 
-	static inline function cache():CssReadsCache {
+	public static inline function id(el:Element):Null<String>
+		return (el._icState & Element.IC_DIRTY) == 0 ? el._cachedId : syncId(el);
+
+	public static inline function className(el:Element):Null<String>
+		return (el._icState & Element.IC_DIRTY) == 0 ? el._cachedClass : syncClass(el);
+
+	static function syncId(el:Element):Null<String> {
 		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
-		if (parallel) {
-			var c = tls.value;
-			if (c == null) tls.value = c = new CssReadsCache();
-			return c;
-		}
+		if (parallel) return el.getAttributeNS(null, "id");
 		#end
-		return main;
+		el.syncIdClass();
+		return el._cachedId;
 	}
 
-	public static function id(el:Element):Null<String> {
-		var c = cache();
-		return c.ids[c.slot(el)];
-	}
-
-	public static function className(el:Element):Null<String> {
-		var c = cache();
-		return c.classes[c.slot(el)];
+	static function syncClass(el:Element):Null<String> {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (parallel) return el.getAttributeNS(null, "class");
+		#end
+		el.syncIdClass();
+		return el._cachedClass;
 	}
 
 	// (its class lowercased: quirks mode's matching)
 	public static function classLower(el:Element):Null<String> {
-		var c = cache(), k = c.slot(el), cls = c.classes[k];
-		return cls == null ? null : c.lowers[k] ??= Css.lower(cls);
+		var cls = className(el);
+		if (cls == null) return null;
+		return (el._icState & (Element.IC_DIRTY | Element.IC_CLASS_LOWER)) == Element.IC_CLASS_LOWER ? cls : Css.lower(cls);
+	}
+
+	// Fast case-sensitive class membership check (standards mode).
+	public static inline function hasClass(el:Element, cls:String, name:String):Bool {
+		var st = el._icState;
+		return if ((st & (Element.IC_DIRTY | Element.IC_SINGLE_CLASS)) == Element.IC_SINGLE_CLASS) cls == name
+			else hasClassMulti(el, cls, name);
+	}
+
+	static function hasClassMulti(el:Element, cls:String, name:String):Bool {
+		if ((el._icState & (Element.IC_DIRTY | Element.IC_TOKENS_READY)) == Element.IC_TOKENS_READY) {
+			var toks = el._cachedClassTokens;
+			if (toks == null) return false;
+			var i = 0, n = toks.length;
+			while (i < n) {
+				if (toks[i] == name) return true;
+				i++;
+			}
+			return false;
+		}
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (parallel) return includesExact(cls, name);
+		#end
+		prepareTokens(el);
+		var toks = el._cachedClassTokens;
+		if (toks == null) return false;
+		var i = 0, n = toks.length;
+		while (i < n) {
+			if (toks[i] == name) return true;
+			i++;
+		}
+		return false;
+	}
+
+	// Fast ASCII case-insensitive class membership check (quirks mode).
+	public static function hasClassCI(el:Element, cls:String, name:String):Bool {
+		var st = el._icState;
+		if ((st & (Element.IC_DIRTY | Element.IC_SINGLE_CLASS)) == Element.IC_SINGLE_CLASS) {
+			return eqAsciiCI(cls, name);
+		}
+		var lowerName = Css.lower(name);
+		var toks = tokens(el);
+		var i = 0, n = toks.length;
+		while (i < n) {
+			if (toks[i] == lowerName) return true;
+			i++;
+		}
+		return false;
 	}
 
 	// its classes, each once, lowercased (the rule index's buckets)
 	public static function tokens(el:Element):Array<String> {
-		var c = cache(), k = c.slot(el);
-		var t = c.tokenLists[k];
-		if (t != null) return t;
-		t = [];
-		var cls = c.classes[k];
-		if (cls != null) {
-			var n = cls.length, i = 0;
-			while (i < n) {
-				while (i < n && space(cls.fastCodeAt(i)))
-					i++;
-				var start = i;
-				while (i < n && !space(cls.fastCodeAt(i)))
-					i++;
-				if (i == start) continue;
-				var key = Css.lower(cls.substring(start, i));
-				if (!t.contains(key)) t.push(key);
+		var cls = className(el);
+		if (cls == null || cls.length == 0) return EMPTY;
+		var st = el._icState;
+		if ((st & (Element.IC_DIRTY | Element.IC_TOKENS_READY)) == Element.IC_TOKENS_READY) {
+			return el._cachedClassLowerTokens ?? EMPTY;
+		}
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (parallel) return splitLower(cls);
+		#end
+		prepareTokens(el);
+		return el._cachedClassLowerTokens ?? EMPTY;
+	}
+
+	// Pre-populate exact and lowercased token lists on the main thread (never called from worker threads).
+	@:allow(helder.engine.css) static function prepareTokens(el:Element) {
+		if ((el._icState & Element.IC_DIRTY) != 0) el.syncIdClass();
+		var cls = el._cachedClass;
+		if (cls == null || cls.length == 0) {
+			el._cachedClassTokens = EMPTY;
+			el._cachedClassLowerTokens = EMPTY;
+			el._icState |= Element.IC_TOKENS_READY;
+			return;
+		}
+		var isLower = (el._icState & Element.IC_CLASS_LOWER) != 0;
+		if ((el._icState & Element.IC_SINGLE_CLASS) != 0) {
+			var exact = [cls];
+			el._cachedClassTokens = exact;
+			el._cachedClassLowerTokens = isLower ? exact : [Css.lower(cls)];
+			el._icState |= Element.IC_TOKENS_READY;
+			return;
+		}
+		var exact:Array<String> = [];
+		var lower:Array<String> = isLower ? exact : [];
+		var n = cls.length, i = 0;
+		while (i < n) {
+			while (i < n && space(cls.fastCodeAt(i)))
+				i++;
+			var start = i;
+			while (i < n && !space(cls.fastCodeAt(i)))
+				i++;
+			if (i == start) continue;
+			var tok = cls.substring(start, i);
+			if (!contains(exact, tok)) exact.push(tok);
+			if (!isLower) {
+				var lk = Css.lower(tok);
+				if (!contains(lower, lk)) lower.push(lk);
 			}
 		}
-		return c.tokenLists[k] = t;
+		el._cachedClassTokens = exact.length == 0 ? EMPTY : exact;
+		el._cachedClassLowerTokens = isLower ? el._cachedClassTokens : (lower.length == 0 ? EMPTY : lower);
+		el._icState |= Element.IC_TOKENS_READY;
+	}
+
+	// Fill caller-owned scratch array with distinct lowercased class tokens without allocating an Array (for CssParallel workers).
+	@:allow(helder.engine.css) static function fillLowerTokens(cls:String, isLower:Bool, out:Array<String>) {
+		out.resize(0);
+		var n = cls.length, i = 0;
+		while (i < n) {
+			while (i < n && space(cls.fastCodeAt(i)))
+				i++;
+			var start = i;
+			while (i < n && !space(cls.fastCodeAt(i)))
+				i++;
+			if (i == start) continue;
+			var tok = cls.substring(start, i);
+			var key = isLower ? tok : Css.lower(tok);
+			if (!contains(out, key)) out.push(key);
+		}
+	}
+
+	static function splitLower(cls:String):Array<String> {
+		var t:Array<String> = [];
+		fillLowerTokens(cls, false, t);
+		return t;
+	}
+
+	static function includesExact(list:String, token:String):Bool {
+		var n = list.length, m = token.length;
+		if (m == 0 || m > n) return false;
+		if (n == m) return list == token;
+		var k = 0;
+		while (k < n) {
+			while (k < n && space(list.fastCodeAt(k)))
+				k++;
+			var from = k;
+			while (k < n && !space(list.fastCodeAt(k)))
+				k++;
+			if (k - from == m) {
+				var i = 0;
+				while (i < m && list.fastCodeAt(from + i) == token.fastCodeAt(i))
+					i++;
+				if (i == m) return true;
+			}
+		}
+		return false;
+	}
+
+	static function contains(arr:Array<String>, v:String):Bool {
+		var i = 0, n = arr.length;
+		while (i < n) {
+			if (arr[i] == v) return true;
+			i++;
+		}
+		return false;
+	}
+
+	public static function eqAsciiCI(a:String, b:String):Bool {
+		var n = a.length;
+		if (n != b.length) return false;
+		var i = 0;
+		while (i < n) {
+			var ca = a.fastCodeAt(i);
+			var cb = b.fastCodeAt(i);
+			if (ca != cb) {
+				if (ca <= 90 && ca >= 65) ca += 32;
+				if (cb <= 90 && cb >= 65) cb += 32;
+				if (ca != cb) return false;
+			}
+			i++;
+		}
+		return true;
 	}
 
 	static inline function space(c:Int):Bool
-		return c == " ".code || c == "\t".code || c == "\n".code || c == "\r".code || c == 0x0C;
-}
-
-private class CssReadsCache {
-	static inline var N = 8;
-	public final els = new Vector<Null<Element>>(N);
-	public final versions = new Vector<Int>(N);
-	public final ids = new Vector<Null<String>>(N);
-	public final classes = new Vector<Null<String>>(N);
-	public final lowers = new Vector<Null<String>>(N);
-	public final tokenLists = new Vector<Null<Array<String>>>(N);
-	public var next = 0;
-
-	public function new() {}
-
-	public function slot(el:Element):Int {
-		var d = el.ownerDocument, v = d == null ? -1 : @:privateAccess d.version;
-		for (k in 0...N)
-			if (els[k] == el && versions[k] == v) return k;
-		var k = next;
-		next = (next + 1) % N;
-		els[k] = el;
-		versions[k] = v;
-		ids[k] = el.getAttributeNS(null, "id");
-		classes[k] = el.getAttributeNS(null, "class");
-		lowers[k] = null;
-		tokenLists[k] = null;
-		return k;
-	}
+		return c <= 32 && (c == 32 || c == 9 || c == 10 || c == 13 || c == 12);
 }

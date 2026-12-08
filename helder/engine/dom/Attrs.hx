@@ -13,37 +13,56 @@ using StringTools;
 	public static inline var SIZE = 5;
 	public static inline var NAME_DIRTY = 1 << 16;
 	public static inline var VALUE_DIRTY = 1 << 17;
-	static inline var REF = 0xFFFF;
+	public static inline var REF = 0xFFFF;
 
-	public static function name(src:String, raw:Array<Int>, i:Int):String {
-		var k = i * SIZE, ref = raw[k] & REF;
+	public static inline function name(src:String, raw:Array<Int>, i:Int):String
+		return nameAt(src, raw, i * SIZE);
+
+	public static function nameAt(src:String, raw:Array<Int>, k:Int):String {
+		var w = raw[k], ref = w & REF;
 		if (ref != 0) return Tags.name(ref);
 		var from = raw[k + 1], to = raw[k + 2];
-		if (raw[k] & NAME_DIRTY == 0) return Tags.intern(src, from, to) ?? src.substring(from, to);
+		if (w & NAME_DIRTY == 0) return Tags.intern(src, from, to) ?? src.substring(from, to);
 		var b = new StringBuf();
 		for (j in from...to) {
 			var c = src.fastCodeAt(j);
-			b.addChar(c >= "A".code && c <= "Z".code ? c + 32 : c == 0 ? 0xFFFD : c);
+			b.addChar(c <= 90 && c >= 65 ? c + 32 : c == 0 ? 0xFFFD : c);
 		}
 		return b.toString();
 	}
 
 	// the name is n (no string made for a clean one)
-	public static function nameIs(src:String, raw:Array<Int>, i:Int, n:String):Bool {
-		var k = i * SIZE, ref = raw[k] & REF;
-		if (ref != 0) return Tags.name(ref) == n;
-		if (raw[k] & NAME_DIRTY != 0) return name(src, raw, i) == n;
-		var from = raw[k + 1], to = raw[k + 2];
-		if (to - from != n.length) return false;
-		for (j in 0...n.length)
+	public static inline function nameIs(src:String, raw:Array<Int>, i:Int, n:String):Bool
+		return nameIsAt(src, raw, i * SIZE, n);
+
+	public static inline function nameIsAt(src:String, raw:Array<Int>, k:Int, n:String):Bool {
+		var w = raw[k];
+		return (w & (REF | NAME_DIRTY)) == 0 ? matchClean(src, raw[k + 1], raw[k + 2], n) : nameIsSlow(src, raw, k, w, n);
+	}
+
+	static function matchClean(src:String, from:Int, to:Int, n:String):Bool {
+		var len = n.length;
+		if (to - from != len) return false;
+		var j = 0;
+		while (j < len) {
 			if (src.fastCodeAt(from + j) != n.fastCodeAt(j)) return false;
+			j++;
+		}
 		return true;
 	}
 
-	public static function value(src:String, raw:Array<Int>, i:Int):String {
-		var k = i * SIZE, from = raw[k + 3], to = raw[k + 4];
-		if (from == to) return "";
-		return raw[k] & VALUE_DIRTY == 0 ? src.substring(from, to) : decoder(src, from, to, true);
+	static function nameIsSlow(src:String, raw:Array<Int>, k:Int, w:Int, n:String):Bool {
+		var ref = w & REF;
+		if (ref != 0) return Tags.name(ref) == n;
+		return nameAt(src, raw, k) == n;
+	}
+
+	public static inline function value(src:String, raw:Array<Int>, i:Int):String
+		return valueAt(src, raw, i * SIZE);
+
+	public static inline function valueAt(src:String, raw:Array<Int>, k:Int):String {
+		var from = raw[k + 3], to = raw[k + 4];
+		return from == to ? "" : (raw[k] & VALUE_DIRTY == 0 ? src.substring(from, to) : decoder(src, from, to, true));
 	}
 
 	// (decode, set by the parser that makes raw attributes and lazy text,
