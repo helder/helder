@@ -138,11 +138,11 @@ class Jit {
 	public static var enableTier2 = false;
 	#end
 	// Number of calls before attempting tier-up compilation.
-	public static var threshold = 32;
+	public static var threshold = 16;
 	// Number of calls before attempting Tier 2 optimizing compilation with collected IC/callee feedback.
 	public static var tier2Threshold = 64;
 	// Number of backward-branch iterations before attempting OSR compilation/entry.
-	public static var osrThreshold = 64;
+	public static var osrThreshold = 32;
 	public static var compiledCount(default, null) = 0;
 	public static var generalCompiledCount(default, null) = 0;
 	public static var tier2CompiledCount(default, null) = 0;

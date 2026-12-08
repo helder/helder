@@ -2168,6 +2168,77 @@ function tests() {
 			slotsParity("(function(o) { function long(a) { let s = 0; " + [for (i in 0...300) 'if (o.p$i) s += o.q; else if (a === "$i") s = -s; else s += a.length;'].join(" ") + " return s; }
 				const out = []; for (let i = 0; i < 40; i++) out.push(long('' + i)); return out.join(); })({q: 1, p5: true})");
 		});
+
+		test("SlotsJit: ropes, TDZ elimination, string-keyed ICs, overflow define_field, fn.apply, array push/pop", () -> {
+			slotsParity("(function() {
+				function ropeLoop(n, wide) {
+					let s = '';
+					const unit = wide ? 'héllo-' : 'abcdef-';
+					for (let i = 0; i < n; i++) s += unit + i + ';';
+					const o = { a: s, b: 1, c: 2, d: 3, e: s.length, f: typeof s, g: !!s };
+					const arr = [];
+					arr.push(s);
+					const popped = arr.pop();
+					return [o.e, o.f, o.g, popped === s, popped.slice(0, 12), popped.slice(-8)].join('|');
+				}
+				function tdzCheck(k) {
+					let r = '';
+					try {
+						switch (k) {
+							case 0: r += x; break;
+							case 1: let x = 42; r += x; break;
+						}
+					} catch (e) { r += e.name; }
+					let a = 1, b = 2;
+					for (let i = 0; i < 10; i++) { const c = a + b; a = b; b = c; }
+					return r + ':' + b;
+				}
+				function keyedObj(o, keys) {
+					let s = 0;
+					for (let i = 0; i < keys.length; i++) {
+						const k = keys[i];
+						const v = o[k];
+						if (v !== undefined) { o[k] = v + 1; s += o[k]; }
+					}
+					return s;
+				}
+				function applyTarget(a, b, c) { 'use strict'; return (this ? this.k : 0) + (a || 0) * 10 + (b || 0) * 100 + (c || 0) * 1000; }
+				function applySloppy(a) { return (this === globalThis ? 7 : this.k) + (a || 0); }
+				function testApply(i) {
+					const o = { k: i };
+					const nums = [1, 2, 3];
+					const mixed = [i, 'x'.length, 2];
+					const sparse = [1, , 3];
+					return [
+						applyTarget.apply(o, nums),
+						applyTarget.apply(o, mixed),
+						applyTarget.apply(o, sparse),
+						applyTarget.apply(o, null),
+						applyTarget.apply(o, undefined),
+						applyTarget.call(),
+						applySloppy.call(),
+						applySloppy.apply(null, [i])
+					].join(',');
+				}
+				function testPushPop(n) {
+					const ns = [1, 2];
+					const os = ['a', { x: 1 }];
+					for (let i = 0; i < n; i++) { ns.push(i); os.push(i % 2 ? 's' + i : i); }
+					let acc = '' + ns.length + ':' + os.length;
+					for (let i = 0; i < 4; i++) acc += '/' + ns.pop() + ':' + os.pop();
+					const empty = [];
+					return acc + '/' + empty.pop() + '/' + [1, 2, 3].map(x => x * 2).filter(x => x > 2).join('-');
+				}
+				const out = [];
+				const dict = Object.create(null);
+				dict.alpha = 1; dict.beta = 2; dict.gamma = 3; dict.delta = 4; dict.eps = 5; dict.zeta = 6;
+				const ks = ['alpha', 'beta', 'gamma', 'delta', 'eps', 'zeta', 'missing'];
+				for (let i = 0; i < 20; i++) {
+					out.push(ropeLoop(20, i % 2 === 1), tdzCheck(i % 2), keyedObj(dict, ks), testApply(i), testPushPop(12));
+				}
+				return out.join('#');
+			})()");
+		});
 	});
 }
 

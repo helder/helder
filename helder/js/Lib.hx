@@ -40,6 +40,9 @@ class Lib {
 	static inline var INTS = 1024;
 	static final intKeys = new haxe.ds.Vector<Null<String>>(INTS);
 
+	public static inline function intKey(i:Int):String
+		return i >= 0 && i < INTS ? (intKeys[i] ?? (intKeys[i] = Std.string(i))) : Std.string(i);
+
 	public static function key(v:Dynamic):String {
 		if (Kind.string(v)) return v;
 		if (Kind.number(v)) {
@@ -182,7 +185,7 @@ class Lib {
 			var v = obj.getSlot(s);
 			if (obj.shape.attrs[s] & Attr.ACCESSOR == 0) return v;
 			var acc:Accessor = v;
-			return acc.getter == null ? undef() : call(acc.getter, receiver, []);
+			return acc.getter == null ? undef() : call0(acc.getter, receiver);
 		}
 		if (obj.layout != null) {
 			var i = obj.layout.index.get(name);
@@ -641,12 +644,12 @@ class Lib {
 		if (fn.code != null) return runCode(fn, thisArg, args, undef());
 		if (fn.native != null) return fn.native(thisArg, args, undef());
 		if (fn.kind >= JsFunction.BASE) return error("TypeError", "Class constructor " + fn.name + " cannot be invoked without 'new'");
-		if (!fn.rest) switch fn.arity {
-			case 0: return fn.impl0(thisArg);
-			case 1: return fn.impl1(thisArg, arg(args, 0));
-			case 2: return fn.impl2(thisArg, arg(args, 0), arg(args, 1));
-			case 3: return fn.impl3(thisArg, arg(args, 0), arg(args, 1), arg(args, 2));
-			case 4: return fn.impl4(thisArg, arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3));
+		if (!fn.rest && fn.aot != null) switch fn.arity {
+			case 0: return fn.aot.f0(thisArg);
+			case 1: return fn.aot.f1(thisArg, arg(args, 0));
+			case 2: return fn.aot.f2(thisArg, arg(args, 0), arg(args, 1));
+			case 3: return fn.aot.f3(thisArg, arg(args, 0), arg(args, 1), arg(args, 2));
+			case 4: return fn.aot.f4(thisArg, arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3));
 			case _:
 		}
 		var passed = positional(fn, args, 1);
@@ -661,13 +664,13 @@ class Lib {
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 0, undef(), undef(), undef());
 			if (fn.fixed != null) return fn.fixed(thisArg, undef(), undef(), undef());
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, []);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, []);
 		return switch fn.arity {
-			case 0: fn.impl0(thisArg);
-			case 1: fn.impl1(thisArg, undef());
-			case 2: fn.impl2(thisArg, undef(), undef());
-			case 3: fn.impl3(thisArg, undef(), undef(), undef());
-			case _: fn.impl4(thisArg, undef(), undef(), undef(), undef());
+			case 0: fn.aot.f0(thisArg);
+			case 1: fn.aot.f1(thisArg, undef());
+			case 2: fn.aot.f2(thisArg, undef(), undef());
+			case 3: fn.aot.f3(thisArg, undef(), undef(), undef());
+			case _: fn.aot.f4(thisArg, undef(), undef(), undef(), undef());
 		}
 	}
 
@@ -677,13 +680,13 @@ class Lib {
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 1, a, undef(), undef());
 			if (fn.fixed != null) return fn.fixed(thisArg, a, undef(), undef());
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a]);
 		return switch fn.arity {
-			case 0: fn.impl0(thisArg);
-			case 1: fn.impl1(thisArg, a);
-			case 2: fn.impl2(thisArg, a, undef());
-			case 3: fn.impl3(thisArg, a, undef(), undef());
-			case _: fn.impl4(thisArg, a, undef(), undef(), undef());
+			case 0: fn.aot.f0(thisArg);
+			case 1: fn.aot.f1(thisArg, a);
+			case 2: fn.aot.f2(thisArg, a, undef());
+			case 3: fn.aot.f3(thisArg, a, undef(), undef());
+			case _: fn.aot.f4(thisArg, a, undef(), undef(), undef());
 		}
 	}
 
@@ -693,13 +696,13 @@ class Lib {
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 2, a, b, undef());
 			if (fn.fixed != null) return fn.fixed(thisArg, a, b, undef());
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a, b]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a, b]);
 		return switch fn.arity {
-			case 0: fn.impl0(thisArg);
-			case 1: fn.impl1(thisArg, a);
-			case 2: fn.impl2(thisArg, a, b);
-			case 3: fn.impl3(thisArg, a, b, undef());
-			case _: fn.impl4(thisArg, a, b, undef(), undef());
+			case 0: fn.aot.f0(thisArg);
+			case 1: fn.aot.f1(thisArg, a);
+			case 2: fn.aot.f2(thisArg, a, b);
+			case 3: fn.aot.f3(thisArg, a, b, undef());
+			case _: fn.aot.f4(thisArg, a, b, undef(), undef());
 		}
 	}
 
@@ -709,26 +712,26 @@ class Lib {
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 3, a, b, c);
 			if (fn.fixed != null) return fn.fixed(thisArg, a, b, c);
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a, b, c]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a, b, c]);
 		return switch fn.arity {
-			case 0: fn.impl0(thisArg);
-			case 1: fn.impl1(thisArg, a);
-			case 2: fn.impl2(thisArg, a, b);
-			case 3: fn.impl3(thisArg, a, b, c);
-			case _: fn.impl4(thisArg, a, b, c, undef());
+			case 0: fn.aot.f0(thisArg);
+			case 1: fn.aot.f1(thisArg, a);
+			case 2: fn.aot.f2(thisArg, a, b);
+			case 3: fn.aot.f3(thisArg, a, b, c);
+			case _: fn.aot.f4(thisArg, a, b, c, undef());
 		}
 	}
 
 	public static function call4(f:Dynamic, thisArg:Dynamic, a:Dynamic, b:Dynamic, c:Dynamic, d:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
 		if (fn != null && fn.code != null && runCodeFixed4 != null) return runCodeFixed4(fn, thisArg, a, b, c, d);
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a, b, c, d]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a, b, c, d]);
 		return switch fn.arity {
-			case 0: fn.impl0(thisArg);
-			case 1: fn.impl1(thisArg, a);
-			case 2: fn.impl2(thisArg, a, b);
-			case 3: fn.impl3(thisArg, a, b, c);
-			case _: fn.impl4(thisArg, a, b, c, d);
+			case 0: fn.aot.f0(thisArg);
+			case 1: fn.aot.f1(thisArg, a);
+			case 2: fn.aot.f2(thisArg, a, b);
+			case 3: fn.aot.f3(thisArg, a, b, c);
+			case _: fn.aot.f4(thisArg, a, b, c, d);
 		}
 	}
 
@@ -810,13 +813,17 @@ class Lib {
 		var f = new JsFunction(Builtins.FunctionProto, kind, name, arity);
 		f.impl = impl;
 		f.rest = rest;
-		if (!rest) switch arity {
-			case 0: f.impl0 = impl;
-			case 1: f.impl1 = impl;
-			case 2: f.impl2 = impl;
-			case 3: f.impl3 = impl;
-			case 4: f.impl4 = impl;
-			case _:
+		if (!rest && arity <= 4) {
+			var aot = new JsAot();
+			switch arity {
+				case 0: aot.f0 = impl;
+				case 1: aot.f1 = impl;
+				case 2: aot.f2 = impl;
+				case 3: aot.f3 = impl;
+				case 4: aot.f4 = impl;
+				case _:
+			}
+			f.aot = aot;
 		}
 		return f;
 	}

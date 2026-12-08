@@ -59,8 +59,11 @@ class Ref {
 		this.isNum = isNum;
 	}
 
-	public inline function box():Dynamic
-		return isNum ? (n : Dynamic) : v;
+	public inline function box():Dynamic {
+		if (isNum) return (n : Dynamic);
+		if (Std.isOfType(v, StrRope)) v = (cast v : StrRope).flatten();
+		return v;
+	}
 
 	public inline function setBoxed(x:Dynamic):Void {
 		if (Kind.number(x)) {
@@ -244,8 +247,16 @@ class Run {
 	static final INITIAL:Dynamic = new Uninit();
 	static inline var MAX_DEPTH = 4096;
 
-	static inline function boxAt(stack:Refs, nums:Nums, tags:Tags, i:Int):Dynamic
-		return tags[i] ? (nums[i] : Dynamic) : stack[i];
+	static inline function boxAt(stack:Refs, nums:Nums, tags:Tags, i:Int):Dynamic {
+		if (tags[i]) return (nums[i] : Dynamic);
+		var v:Dynamic = stack[i];
+		if (Std.isOfType(v, StrRope)) {
+			var s = (cast v : StrRope).flatten();
+			stack[i] = s;
+			return s;
+		}
+		return v;
+	}
 
 	static inline function storeVal(stack:Refs, nums:Nums, tags:Tags, i:Int, v:Dynamic):Void {
 		var idx = i;
@@ -295,6 +306,7 @@ class Run {
 		var v:Dynamic = stack[i];
 		if (v == null || Lib.same(v, u)) return false;
 		if (Kind.bool(v)) return v;
+		if (Std.isOfType(v, StrRope)) return (cast v : StrRope).len > 0;
 		return Seed.truth(v);
 	}
 
@@ -326,10 +338,10 @@ class Run {
 		}
 	}
 
-	static inline var CALL = 1;
-	static inline var APPLY = 2;
-	static inline var PUSH = 3;
-	static inline var POP = 4;
+	public static inline var CALL = 1;
+	public static inline var APPLY = 2;
+	public static inline var PUSH = 3;
+	public static inline var POP = 4;
 	public static inline var CHAR_CODE_AT = 5;
 	static inline var MAP_GET = 6;
 	static inline var MAP_HAS = 7;
@@ -338,7 +350,7 @@ class Run {
 	static inline var SET_ADD = 10;
 	static inline var HAS_OWN = 11;
 	static inline var IS = 12;
-	static inline var IS_ARRAY = 13;
+	public static inline var IS_ARRAY = 13;
 	static inline var MAX = 14;
 	static inline var MIN = 15;
 	static inline var POW = 16;
@@ -393,7 +405,7 @@ class Run {
 			if (id == IS) {
 				if (!bothNum) {
 					if (isNum != tags[argStart + 1]) return ref(false);
-					var a:Dynamic = stack[argStart], b:Dynamic = stack[argStart + 1];
+					var a:Dynamic = boxAt(stack, nums, tags, argStart), b:Dynamic = boxAt(stack, nums, tags, argStart + 1);
 					return ref(Lib.same(a, b) || Seed.strictEq(a, b));
 				}
 				return ref(n == m ? n != 0 || 1 / n == 1 / m : n != n && m != m);
@@ -446,7 +458,7 @@ class Run {
 					if (push) {
 						if (isNum) a.nums.push(n);
 						else if (a.nums.length == 0 && a.length == 0) {
-							a.items = [stack[argStart]];
+							a.items = [boxAt(stack, nums, tags, argStart)];
 							a.length = 1;
 							return num(1);
 						} else return false;
@@ -540,6 +552,9 @@ class Run {
 	}
 
 	// (no element above an array's own, as of this epoch; the shapes and sizes it was seen with: most epochs change neither)
+	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+	@:hxmc.export("helder_run_clean_array_epoch")
+	#end
 	static var cleanArrayEpoch = -1;
 	static var cleanArray:Shapes.Shape = null;
 	static var cleanObject:Shapes.Shape = null;
@@ -595,7 +610,31 @@ class Run {
 			return helder.js.eval.jit.Jit.outUndef ? Lib.undef() : (helder.js.eval.jit.Jit.outNum : Dynamic);
 		}
 		#end
-		return run(enter(fn, c, b, base, argc, self, Lib.undef(), null));
+		var nf = enter(fn, c, b, base, argc, self, Lib.undef(), null);
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		if (b.jitState == 5) {
+			var prevActive = activeDepth;
+			var caller = prevActive >= 0 ? frames[prevActive] : current;
+			if (nf.caller != caller) nf.caller = caller;
+			activeDepth = nf.depth;
+			try {
+				if (helder.js.eval.jit.SlotsJit.runAlways(nf)) {
+					activeDepth = prevActive;
+					top = nf.savedTop;
+					depth = nf.depth;
+					return helder.js.eval.jit.SlotsJit.outIsNum ? (helder.js.eval.jit.SlotsJit.outNum : Dynamic) : helder.js.eval.jit.SlotsJit.outVal;
+				}
+			} catch (e:Dynamic) {
+				activeDepth = prevActive;
+				var r:Dynamic = exec(nf, true, e);
+				top = nf.savedTop;
+				depth = nf.depth;
+				return r;
+			}
+			activeDepth = prevActive;
+		}
+		#end
+		return run(nf);
 	}
 
 	public static function make(b:Code, refs:Vector<Ref>):JsFunction {
@@ -623,10 +662,27 @@ class Run {
 		var refs = n == 0 ? EMPTY_REFS : new Vector<Ref>(n);
 		if (n > 0) {
 			var argCount = c.code.argCount, parentRefs = c.refs;
-			for (i in 0...n) {
+			var i = 0;
+			while (i < n) {
 				var cv = cvs[i];
 				refs[i] = cv.isLocal ? cast S[base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : parentRefs[cv.varIdx];
+				i++;
 			}
+		}
+		if (b.funcKind == FuncKind.NORMAL && Lib.runCode != null) {
+			var kind = b.isClassConstructor ? (b.isDerivedClassConstructor ? JsFunction.DERIVED : JsFunction.BASE) : b.isConstructor ? JsFunction.PLAIN : JsFunction.METHOD;
+			var fn = new JsFunction(Builtins.FunctionProto, kind, b.name, b.definedArgCount);
+			if (n == 0) {
+				var ec:Closure = cast b.emptyClosure;
+				if (ec == null || ec.realm != currentRealm) {
+					ec = new Closure(b, EMPTY_REFS);
+					b.emptyClosure = ec;
+				}
+				fn.code = ec;
+			} else {
+				fn.code = new Closure(b, refs);
+			}
+			return fn;
 		}
 		var fn = make(b, refs);
 		if (b.funcKind == FuncKind.GENERATOR || b.funcKind == FuncKind.ASYNC_GENERATOR) {
@@ -650,9 +706,11 @@ class Run {
 		if (Slots.end > 0) return Slots.with(top, n, f);
 		var r:Dynamic = Slots.with(top, n, f);
 		// (no frame keeps what the code that ended used)
-		for (i in 0...highDepth) {
+		for (i in 0...frames.length) {
 			var fr = frames[i];
+			if (fr == null) break;
 			if (fr.c != null) Slots.clear(fr.base, size(fr.c.code));
+			else if (fr.fn == null && fr.self == null && fr.caller == null) continue;
 			fr.fn = null;
 			fr.c = null;
 			fr.self = null;
@@ -1309,7 +1367,7 @@ class Run {
 
 	static function slowCmpNum(f:Frame, li:Int, q:Float, kind:Int):Bool {
 		if (kind >= 4) return kind != 4;
-		var bx = f.S[li], by:Dynamic = q;
+		var bx:Dynamic = boxAt(f.S, f.N, f.T, li), by:Dynamic = q;
 		return if (kind == 0) Lib.relation(bx, by, "<")
 			else if (kind == 1) Lib.relation(bx, by, "<=")
 			else if (kind == 2) Lib.relation(bx, by, ">")
@@ -1320,7 +1378,7 @@ class Run {
 		var stack = f.S, nums = f.N, tags = f.T;
 		if (kind >= 4) {
 			if (tags[la] != tags[lb]) return kind != 4;
-			var x:Dynamic = stack[la], y:Dynamic = stack[lb];
+			var x:Dynamic = boxAt(stack, nums, tags, la), y:Dynamic = boxAt(stack, nums, tags, lb);
 			if (x == null || y == null) return (kind == 4) == (x == null && y == null);
 			return kind == 4 ? Seed.strictEq(x, y) : !Seed.strictEq(x, y);
 		}
@@ -1332,29 +1390,31 @@ class Run {
 	}
 
 	static function slowIncLoc(f:Frame, i:Int, delta:Float):Void {
-		var r = Operators.unary(delta > 0 ? Op.inc : Op.dec, f.S[i]);
+		var r = Operators.unary(delta > 0 ? Op.inc : Op.dec, boxAt(f.S, f.N, f.T, i));
 		storeVal(f.S, f.N, f.T, i, r);
 	}
 
 	public static function slowIncRef(r:Ref):Void {
-		var v:Dynamic = Operators.unary(Op.inc, r.v);
+		var v:Dynamic = Operators.unary(Op.inc, StrRope.flattenIf(r.v));
 		r.isNum = Kind.number(v);
 		if (r.isNum) r.n = v;
 		else r.v = v;
 	}
 
 	static function slowAddLocLoc(f:Frame, d:Int, s:Int):Void {
-		var ar = Seed.add(boxAt(f.S, f.N, f.T, d), boxAt(f.S, f.N, f.T, s));
+		var ar:Dynamic = StrRope.addSlots(f.S[d], f.T[d], f.N[d], f.S[s], f.T[s], f.N[s]);
+		if (ar == null) ar = Seed.add(boxAt(f.S, f.N, f.T, d), boxAt(f.S, f.N, f.T, s));
 		storeVal(f.S, f.N, f.T, d, ar);
 	}
 
 	static function slowLocSubNum(f:Frame, li:Int, q:Float, sp:Int):Void {
-		var r = Operators.binary(Op.sub, f.S[li], q);
+		var r = Operators.binary(Op.sub, boxAt(f.S, f.N, f.T, li), q);
 		storeVal(f.S, f.N, f.T, sp, r);
 	}
 
 	static function slowLocAddNum(f:Frame, li:Int, q:Float, sp:Int):Void {
-		var ar = Seed.add(f.S[li], q);
+		var ar:Dynamic = StrRope.addSlots(f.S[li], f.T[li], f.N[li], null, true, q);
+		if (ar == null) ar = Seed.add(boxAt(f.S, f.N, f.T, li), q);
 		storeVal(f.S, f.N, f.T, sp, ar);
 	}
 
@@ -1411,7 +1471,7 @@ class Run {
 	}
 
 	static function slowThisField(f:Frame, o:Dynamic, site:Sites.Site, sp:Int):Void {
-		var fv = Sites.get(o, site);
+		var fv = Sites.get(StrRope.flattenIf(o), site);
 		storeVal(f.S, f.N, f.T, sp, fv);
 	}
 
@@ -2277,6 +2337,12 @@ class Run {
 							nums[sp - 1] = (o : String).length;
 							continue;
 						}
+						if (Std.isOfType(o, StrRope)) {
+							pc++;
+							tags[sp - 1] = true;
+							nums[sp - 1] = (cast o : StrRope).len;
+							continue;
+						}
 						if (Std.isOfType(o, JsTypedArray)) {
 							var ta:JsTypedArray = cast o;
 							if (ta.shape == Shapes.typed && ta.proto != null && Shapes.epoch == cleanArrayEpoch) {
@@ -2497,7 +2563,7 @@ class Run {
 												continue;
 											}
 										} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
-											a.items = [stack[sp + 2]];
+											a.items = [boxAt(stack, nums, tags, sp + 2)];
 											a.length = 1;
 											continue;
 										}
@@ -3094,7 +3160,7 @@ class Run {
 						stack[sp - 1] = Seed.numberText(nums[sp - 1]);
 					} else {
 						var v:Dynamic = stack[sp - 1];
-						if (!Kind.string(v)) {
+						if (!Kind.string(v) && !Std.isOfType(v, StrRope)) {
 							f.pc = pc;
 							f.sp = sp;
 							var sv = Seed.text(v);
@@ -3178,14 +3244,14 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						var r = Operators.unary(Op.neg, stack[sp - 1]);
+						var r = Operators.unary(Op.neg, boxAt(stack, nums, tags, sp - 1));
 						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.plus:
 					if (!tags[sp - 1]) {
 						f.pc = pc;
 						f.sp = sp;
-						var r = Operators.unary(Op.plus, stack[sp - 1]);
+						var r = Operators.unary(Op.plus, boxAt(stack, nums, tags, sp - 1));
 						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.dec:
@@ -3194,7 +3260,7 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						var r = Operators.unary(Op.dec, stack[sp - 1]);
+						var r = Operators.unary(Op.dec, boxAt(stack, nums, tags, sp - 1));
 						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.inc:
@@ -3203,7 +3269,7 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						var r = Operators.unary(Op.inc, stack[sp - 1]);
+						var r = Operators.unary(Op.inc, boxAt(stack, nums, tags, sp - 1));
 						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.post_dec:
@@ -3213,7 +3279,7 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						var v = Operators.toNumeric(stack[sp - 1]);
+						var v = Operators.toNumeric(boxAt(stack, nums, tags, sp - 1));
 						storeVal(stack, nums, tags, sp - 1, v);
 						storeVal(stack, nums, tags, sp, Operators.unary(Op.dec, v));
 					}
@@ -3225,7 +3291,7 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						var v = Operators.toNumeric(stack[sp - 1]);
+						var v = Operators.toNumeric(boxAt(stack, nums, tags, sp - 1));
 						storeVal(stack, nums, tags, sp - 1, v);
 						storeVal(stack, nums, tags, sp, Operators.unary(Op.inc, v));
 					}
@@ -3236,7 +3302,7 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						var r = Operators.unary(Op.not, stack[sp - 1]);
+						var r = Operators.unary(Op.not, boxAt(stack, nums, tags, sp - 1));
 						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.lnot:
@@ -3244,7 +3310,7 @@ class Run {
 					tags[sp - 1] = false;
 					stack[sp - 1] = res;
 				case Op.typeof_:
-					var tstr = tags[sp - 1] ? "number" : Seed.typeOf(stack[sp - 1]);
+					var tstr = tags[sp - 1] ? "number" : (Std.isOfType(stack[sp - 1], StrRope) ? "string" : Seed.typeOf(stack[sp - 1]));
 					tags[sp - 1] = false;
 					stack[sp - 1] = tstr;
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
@@ -3264,13 +3330,17 @@ class Run {
 					sp--;
 					if (tags[sp - 1] && tags[sp]) {
 						nums[sp - 1] = nums[sp - 1] + nums[sp];
-					} else if (!tags[sp - 1] && !tags[sp] && Kind.string(stack[sp - 1]) && Kind.string(stack[sp])) {
-						stack[sp - 1] = (stack[sp - 1] : String) + (stack[sp] : String);
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var ar = Seed.add(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
-						storeVal(stack, nums, tags, sp - 1, ar);
+						var ar:Dynamic = StrRope.addSlots(stack[sp - 1], tags[sp - 1], nums[sp - 1], stack[sp], tags[sp], nums[sp]);
+						if (ar != null) {
+							tags[sp - 1] = false;
+							stack[sp - 1] = ar;
+						} else {
+							ar = Seed.add(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+							storeVal(stack, nums, tags, sp - 1, ar);
+						}
 					}
 				case Op.sub:
 					sp--;
@@ -3459,12 +3529,12 @@ class Run {
 					stack[sp - 1] = res;
 				case Op.strict_eq:
 					sp--;
-					var res = tags[sp - 1] && tags[sp] ? nums[sp - 1] == nums[sp] : (tags[sp - 1] != tags[sp] ? false : Seed.strictEq(stack[sp - 1], stack[sp]));
+					var res = tags[sp - 1] && tags[sp] ? nums[sp - 1] == nums[sp] : (tags[sp - 1] != tags[sp] ? false : Seed.strictEq(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp)));
 					tags[sp - 1] = false;
 					stack[sp - 1] = res;
 				case Op.strict_neq:
 					sp--;
-					var res = tags[sp - 1] && tags[sp] ? nums[sp - 1] != nums[sp] : (tags[sp - 1] != tags[sp] ? true : !Seed.strictEq(stack[sp - 1], stack[sp]));
+					var res = tags[sp - 1] && tags[sp] ? nums[sp - 1] != nums[sp] : (tags[sp - 1] != tags[sp] ? true : !Seed.strictEq(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp)));
 					tags[sp - 1] = false;
 					stack[sp - 1] = res;
 				case Op.and:
@@ -3565,8 +3635,6 @@ class Run {
 					pc += 2;
 					if (tags[d] && tags[s]) {
 						nums[d] = nums[d] + nums[s];
-					} else if (!tags[d] && !tags[s] && Kind.string(stack[d]) && Kind.string(stack[s])) {
-						stack[d] = (stack[d] : String) + (stack[s] : String);
 					} else {
 						f.pc = pc;
 						f.sp = sp;
@@ -3793,6 +3861,11 @@ class Run {
 							tags[sp++] = true;
 							continue;
 						}
+						if (Std.isOfType(o, StrRope)) {
+							nums[sp] = (cast o : StrRope).len;
+							tags[sp++] = true;
+							continue;
+						}
 					}
 					f.pc = pc;
 					f.sp = sp;
@@ -4006,8 +4079,61 @@ class Run {
 	public static inline function jitPropKey(v:Dynamic):Dynamic
 		return propKey(v);
 
+	static var cleanForInEpoch = -1;
+	static var cleanForInObjProto:Shapes.Shape = null;
+
+	static function checkCleanObjProtoForIn():Bool {
+		var op = Builtins.ObjectProto;
+		if (op == null || op.proto != null) return false;
+		var s = op.shape;
+		if (s != cleanForInObjProto) {
+			var attrs = s.attrs, keys = s.keys;
+			for (i in 0...keys.length) if (keys[i] != null && attrs[i] & (Attr.HIDDEN | Attr.PRIVATE) == 0 && !Symbols.isSymbolKey(keys[i])) return false;
+			cleanForInObjProto = s;
+		}
+		Shapes.watch(op, null);
+		cleanForInEpoch = Shapes.epoch;
+		return true;
+	}
+
+	public static function jitApply(f:Frame, slot:Int, pc:Int):Bool {
+		var stack = f.S, nums = Slots.nums, tags = Slots.tags;
+		var base = f.base + slot;
+		var count = spread(stack, nums, tags, base + 2, false);
+		if (count < 0) return false;
+		// Swap [fn, self] at [base, base + 1] to [self, fn] for jitSlotsCall(..., isMethod=true)
+		var ft = tags[base], fn = ft ? nums[base] : 0.0, fv:Dynamic = ft ? null : stack[base];
+		copySlot(stack, nums, tags, base, base + 1);
+		tags[base + 1] = ft;
+		if (ft) nums[base + 1] = fn else stack[base + 1] = fv;
+		var was = top, end = base + 2 + count;
+		if (end > top) top = end;
+		try {
+			jitSlotsCall(f, count, base + 2, pc, true);
+		} catch (e:Dynamic) {
+			top = was;
+			throw e;
+		}
+		top = was;
+		return true;
+	}
+
 	public static function jitForInStart(f:Frame, slot:Int):Void {
 		var i = f.base + slot, u = Lib.undef();
+		if (!Slots.tags[i]) {
+			var raw:Dynamic = f.S[i];
+			if (Std.isOfType(raw, JsObject)) {
+				var obj:JsObject = cast raw;
+				var s = obj.shape;
+				if (obj.form == Form.PLAIN && obj.bits & JsObject.PROXY == 0 && s.layout == null && !s.dict && s.plain && !s.indexed()) {
+					var p = obj.proto;
+					if (p == null || (p == Builtins.ObjectProto && (Shapes.epoch == cleanForInEpoch || checkCleanObjProtoForIn()))) {
+						f.S[i] = new ForIn(obj, cast s.keys);
+						return;
+					}
+				}
+			}
+		}
 		var o:Dynamic = boxAt(f.S, Slots.nums, Slots.tags, i);
 		var keys:JsArray = Lib.forInKeys(o);
 		Slots.tags[i] = false;

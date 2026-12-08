@@ -45,7 +45,7 @@ class Shape {
 	public var seen = 0;
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	// (its id among the last lookups, another once a dictionary's keys change, and the lookups since they did)
-	var lookup:Int;
+	public var lookup:Int;
 	var quiet = 0;
 	#end
 	// (its id in compiled code: eval.jit.Jit)
@@ -92,31 +92,72 @@ class Shape {
 
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	// (the last lookups of all shapes, by shape and the key's hash, the keys a shape has not too)
-	static inline var LOOKUPS = 2048;
-	static final lookupShapes = new haxe.ds.Vector<Int>(LOOKUPS);
-	static final lookupKeys = new haxe.ds.Vector<String>(LOOKUPS);
-	static final lookupSlots = new haxe.ds.Vector<Int>(LOOKUPS);
+	public static inline var LOOKUPS = 8192;
+	// interleaved [lookup, slot] pairs so shape id and slot share one cache line
+	public static final lookupMeta = new haxe.ds.Vector<Int>(LOOKUPS * 2);
+	public static final lookupKeys = new haxe.ds.Vector<String>(LOOKUPS);
 
 	// (a string keeps its hash in its header, 0 until asked for)
 	@:hxmc.unsafe static inline function hashOf(k:String):Int
 		return hxmc.unsafe.Mem.getI32(hxmc.unsafe.Mem.addr(k), -4);
 
+	@:hxmc.unsafe static inline function sameRef(a:String, b:String):Bool
+		return hxmc.unsafe.Mem.addr(a) == hxmc.unsafe.Mem.addr(b);
+
 	public function slotOf(k:String):Int {
-		if (k == null || keys.length < 2) return find(k);
+		var n = keys.length;
+		if (n == 0 || k == null) return -1;
+		if (n == 1) {
+			var k0 = keys[0];
+			return k0 != null && (sameRef(k0, k) || k0 == k) ? 0 : -1;
+		}
 		var h = hashOf(k);
-		if (h == 0) return find(k);
+		if (h == 0) h = hxmc.rt.Str.strHash(k);
 		// (a prototype of many members changes no more; an object used as a map does)
 		if (dict && quiet < 16) {
 			quiet++;
-			return find(k);
+			if (quiet < 2) return findHash(k, h);
 		}
-		var i = (h ^ lookup * 31) & (LOOKUPS - 1);
-		if (lookupShapes[i] == lookup && lookupKeys[i] == k) return lookupSlots[i];
-		var slot = find(k);
-		lookupShapes[i] = lookup;
+		var i = (h ^ (lookup * 31) ^ (h >>> 13)) & (LOOKUPS - 1);
+		var i2 = i << 1;
+		if (lookupMeta[i2] == lookup) {
+			var lk = lookupKeys[i];
+			if (sameRef(lk, k) || (hashOf(lk) == h && lk == k)) return lookupMeta[i2 | 1];
+		}
+		var slot = findHash(k, h);
+		lookupMeta[i2] = lookup;
 		lookupKeys[i] = k;
-		lookupSlots[i] = slot;
+		lookupMeta[i2 | 1] = slot;
 		return slot;
+	}
+
+	function findHash(k:String, h:Int):Int {
+		if (index != null) {
+			var i = index.get(k);
+			return i == null ? -1 : i;
+		}
+		var ks = keys, n = ks.length;
+		if (n > SCAN) {
+			var m = new Map<String, Int>();
+			for (i in 0...n) {
+				var ki = ks[i];
+				if (ki != null) m.set(ki, i);
+			}
+			index = m;
+			var hit = m.get(k);
+			return hit == null ? -1 : hit;
+		}
+		var i = 0;
+		while (i < n) {
+			var ki = ks[i];
+			if (ki != null) {
+				if (sameRef(ki, k)) return i;
+				var kh = hashOf(ki);
+				if ((kh == 0 || kh == h) && ki == k) return i;
+			}
+			i++;
+		}
+		return -1;
 	}
 
 	inline function changed():Void {
@@ -139,13 +180,22 @@ class Shape {
 			var i = index.get(k);
 			return i == null ? -1 : i;
 		}
-		var n = keys.length;
+		var ks = keys, n = ks.length;
 		if (n > SCAN) {
-			index = [];
-			for (i in 0...n) if (keys[i] != null) index.set(keys[i], i);
-			return find(k);
+			var m = new Map<String, Int>();
+			for (i in 0...n) {
+				var ki = ks[i];
+				if (ki != null) m.set(ki, i);
+			}
+			index = m;
+			var hit = m.get(k);
+			return hit == null ? -1 : hit;
 		}
-		for (i in 0...n) if (keys[i] == k) return i;
+		var i = 0;
+		while (i < n) {
+			if (ks[i] == k) return i;
+			i++;
+		}
 		return -1;
 	}
 

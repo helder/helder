@@ -491,6 +491,16 @@ class JsArray extends JsObject {
 	}
 }
 
+// Typed AOT closure dispatch slots for compiled JS functions (kept off JsFunction so interpreted closures stay smaller).
+class JsAot {
+	public var f0:Dynamic->Dynamic = null;
+	public var f1:(Dynamic, Dynamic) -> Dynamic = null;
+	public var f2:(Dynamic, Dynamic, Dynamic) -> Dynamic = null;
+	public var f3:(Dynamic, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
+	public var f4:(Dynamic, Dynamic, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
+	public function new() {}
+}
+
 class JsFunction extends JsObject {
 	public static inline var PLAIN = 0; // function: callable and constructible
 	public static inline var METHOD = 1; // arrow, method or accessor: callable only
@@ -510,11 +520,7 @@ class JsFunction extends JsObject {
 	public var fixed:(Dynamic, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
 	// (impl as the closure it is, by its arity (no rest): Lib.call's, converted
 	// from Dynamic once here rather than at each call)
-	public var impl0:Dynamic->Dynamic = null;
-	public var impl1:(Dynamic, Dynamic) -> Dynamic = null;
-	public var impl2:(Dynamic, Dynamic, Dynamic) -> Dynamic = null;
-	public var impl3:(Dynamic, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
-	public var impl4:(Dynamic, Dynamic, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
+	public var aot:JsAot = null;
 	public var arity:Int;
 	public var rest:Bool;
 	public var deletedSpecial:Map<String, Bool> = null;

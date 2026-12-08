@@ -50,6 +50,7 @@ class RegexMatcher {
 		code.push(SAVE);
 		code.push(1);
 		code.push(MATCH);
+		caps.resize(registers);
 	}
 
 	// ---- to code
@@ -146,16 +147,26 @@ class RegexMatcher {
 
 	// a match starting exactly at k: its captures (start and end, group 0 first), or null
 	public function match(s:String, k:Int, groups:Int):Null<Array<Int>> {
+		if (!matchInPlace(s, k)) return null;
+		return caps.slice(0, 2 * groups + 2);
+	}
+
+	// Matches starting at k without allocating a result slice; results live in `caps[0 .. 2*groups+1]`.
+	public function matchInPlace(s:String, k:Int):Bool {
 		this.s = s;
-		caps.resize(0);
-		for (_ in 0...registers) caps.push(-1);
+		var c = caps, reg = registers;
+		c[0] = k;
+		var i = 1;
+		while (i < reg) c[i++] = -1;
 		log.resize(0);
 		stack.resize(0);
 		steps = 0;
-		caps[0] = k;
-		if (!run(0, k)) return null;
-		return caps.slice(0, 2 * groups + 2);
+		return run(0, k);
 	}
+
+	public inline function capStart():Int return caps[0];
+	public inline function capEnd():Int return caps[1];
+	public inline function copyCaps(groups:Int):Array<Int> return caps.slice(0, 2 * groups + 2);
 
 	inline function write(r:Int, v:Int):Void {
 		log.push(r);
@@ -234,19 +245,33 @@ class RegexMatcher {
 	}
 
 	function run(pc:Int, k:Int):Bool {
-		var base = stack.length, code = code, n = s.length;
+		var base = stack.length, code = code, n = s.length, uni = unicode;
 		while (true) {
 			var ok = true;
 			switch code[pc] {
 				case CHAR:
-					if (k < n && ahead(k) == code[pc + 1]) {
-						k += width(code[pc + 1]);
+					var expected = code[pc + 1];
+					if (!uni) {
+						if (k < n && StringTools.fastCodeAt(s, k) == expected) {
+							k++;
+							pc += 2;
+						} else ok = false;
+					} else if (k < n && ahead(k) == expected) {
+						k += width(expected);
 						pc += 2;
 					} else ok = false;
 				case SET:
-					k = step(sets[code[pc + 1]], k, false);
-					pc += 2;
-					ok = k >= 0;
+					var cs = sets[code[pc + 1]];
+					if (!uni) {
+						if (k < n && cs.has(StringTools.fastCodeAt(s, k))) {
+							k++;
+							pc += 2;
+						} else ok = false;
+					} else {
+						k = step(cs, k, false);
+						pc += 2;
+						ok = k >= 0;
+					}
 				case CHAR_BACK:
 					if (k > 0 && before(k) == code[pc + 1]) {
 						k -= width(code[pc + 1]);
@@ -318,11 +343,21 @@ class RegexMatcher {
 					// RUN
 					var min = code[pc + 1], max = code[pc + 2], greedy = code[pc + 3] != 0, back = code[pc + 4] != 0, set = sets[code[pc + 5]];
 					var most = greedy ? max : min, count = 0, least = k;
-					while (count != most) {
-						var to = step(set, k, back);
-						if (to < 0) break;
-						k = to;
-						if (++count == min) least = k;
+					if (!uni && !back) {
+						var asc = set.ascii, rng = set.ranges;
+						while (count != most && k < n) {
+							var c = StringTools.fastCodeAt(s, k);
+							if (!(c < 128 ? asc[c] : RegexCase.has(rng, c))) break;
+							k++;
+							if (++count == min) least = k;
+						}
+					} else {
+						while (count != most) {
+							var to = step(set, k, back);
+							if (to < 0) break;
+							k = to;
+							if (++count == min) least = k;
+						}
 					}
 					pc += 6;
 					if (count < min) ok = false;
@@ -368,7 +403,7 @@ class RegexMatcher {
 // A set of characters: ASCII's by a table, the rest by its ranges.
 class CharSet {
 	public final ranges:Array<Int>;
-	final ascii:haxe.ds.Vector<Bool>;
+	public final ascii:haxe.ds.Vector<Bool>;
 
 	public function new(ranges:Array<Int>) {
 		this.ranges = ranges;

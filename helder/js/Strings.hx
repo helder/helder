@@ -254,12 +254,14 @@ class Strings {
 		var search = Seed.text(first);
 		var functional = isCallable(second);
 		var replacement = functional ? "" : Seed.text(second);
+		var pos = s.indexOf(search);
+		if (pos < 0) return s;
+		var literal = !functional && replacement.indexOf("$") < 0;
 		var b = new StringBuf();
 		var start = 0;
-		var pos = s.indexOf(search);
 		while (pos >= 0) {
-			b.add(s.substring(start, pos));
-			b.add(functional ? Seed.text(call(second, undef(), [search, pos, s])) : Regex.expand(replacement, search, s, pos, [], null));
+			b.addSub(s, start, pos - start);
+			b.add(literal ? replacement : functional ? Seed.text(call(second, undef(), [search, pos, s])) : Regex.expand(replacement, search, s, pos, [], null));
 			start = pos + search.length;
 			if (!all) break;
 			if (search == "") {
@@ -269,7 +271,7 @@ class Strings {
 			}
 			pos = s.indexOf(search, start);
 		}
-		b.add(s.substr(start));
+		b.addSub(s, start);
 		return b.toString();
 	}
 

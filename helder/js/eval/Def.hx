@@ -418,6 +418,8 @@ class Code {
 	public var lazy:Null<LazyFunc> = null;
 	// (what it is a copy of, never run itself: CodeCache. Its jitEntry is the copies' machine code, SlotsJit's template)
 	public var origin:Null<Code> = null;
+	// Cached immutable Closure for zero-capture functions (closureVars.length == 0).
+	public var emptyClosure:Dynamic = null;
 	public function new() {}
 
 	public function sourceText():Null<String>

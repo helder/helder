@@ -40,8 +40,19 @@ class Compiled {
 	public final bits:Int;
 	public final flags:String;
 	public final first:Null<Array<Int>>;
-	// (first's ASCII code units, by code unit)
-	public final ascii:Array<Bool>;
+	// (first's ASCII code units, by code unit + 4x32-bit bitmasks for fast Latin1 scan)
+	public final ascii:Null<haxe.ds.Vector<Bool>>;
+	public final asciiM0:Int;
+	public final asciiM1:Int;
+	public final asciiM2:Int;
+	public final asciiM3:Int;
+	// (leading literal prefix for SIMD/SWAR indexOf scan; literalOnly when entire pattern is just prefix with 0 groups)
+	public final prefix:Null<String>;
+	public final literalOnly:Bool;
+	// (0-group non-unicode single char-class or char-class+ fast matcher)
+	public final fastSet:Null<helder.js.RegexMatcher.CharSet>;
+	public final fastMin:Int;
+	public final fastMax:Int;
 	// (a match starts where the subject does, or a line if ANCHOR_LINE)
 	public final anchor:Int;
 	// (a group has a name: a match has groups)
@@ -61,11 +72,71 @@ class Compiled {
 		this.bits = bits;
 		this.flags = flags;
 		first = firsts(parsed.program, unicode);
-		ascii = first == null ? null : [for (c in 0...128) starts(c)];
+		if (first == null) {
+			ascii = null;
+			asciiM0 = asciiM1 = asciiM2 = asciiM3 = 0;
+		} else {
+			var av = new haxe.ds.Vector<Bool>(128);
+			var m0 = 0, m1 = 0, m2 = 0, m3 = 0;
+			for (c in 0...128) {
+				var ok = starts(c);
+				av[c] = ok;
+				if (ok) {
+					if (c < 32) m0 |= 1 << c
+					else if (c < 64) m1 |= 1 << (c - 32)
+					else if (c < 96) m2 |= 1 << (c - 64)
+					else m3 |= 1 << (c - 96);
+				}
+			}
+			ascii = av;
+			asciiM0 = m0;
+			asciiM1 = m1;
+			asciiM2 = m2;
+			asciiM3 = m3;
+		}
 		anchor = anchored(parsed.program);
+		var pbuf = new StringBuf();
+		var exact = !unicode && anchor == ANCHOR_NONE && literalPrefix(parsed.program, pbuf);
+		prefix = !unicode && anchor == ANCHOR_NONE && pbuf.length > 0 ? pbuf.toString() : null;
+		literalOnly = exact && groups == 0 && prefix != null;
+		if (!unicode && !literalOnly && groups == 0 && anchor == ANCHOR_NONE) {
+			var sr = simpleRun(parsed.program);
+			if (sr != null) {
+				fastSet = new helder.js.RegexMatcher.CharSet(sr.ranges);
+				fastMin = sr.min;
+				fastMax = sr.max;
+			} else {
+				fastSet = null;
+				fastMin = 0;
+				fastMax = 0;
+			}
+		} else {
+			fastSet = null;
+			fastMin = 0;
+			fastMax = 0;
+		}
 		var own = [for (n in names) if (n != null) n];
 		named = own.length > 0;
 		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
+	}
+
+	static function literalPrefix(n:RxNode, buf:StringBuf):Bool return switch n {
+		case RChar(c) if (c < 0xd800):
+			buf.addChar(c);
+			true;
+		case RGroup(_, x): literalPrefix(x, buf);
+		case RSeq(items):
+			for (it in items) if (!literalPrefix(it, buf)) return false;
+			true;
+		case _: false;
+	}
+
+	static function simpleRun(n:RxNode):Null<{ranges:Array<Int>, min:Int, max:Int}> return switch n {
+		case RSet(ranges) if (ranges.length > 0): {ranges: ranges, min: 1, max: 1};
+		case RRepeat(RSet(ranges), min, max, true, _, _) if (min >= 1 && ranges.length > 0): {ranges: ranges, min: min, max: max};
+		case RGroup(-1, x): simpleRun(x);
+		case RSeq(items) if (items.length == 1): simpleRun(items[0]);
+		case _: null;
 	}
 
 	// (the code units a match of n starts with, as inclusive pairs; null when
@@ -112,9 +183,26 @@ class Compiled {
 		return false;
 	}
 
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	@:hxmc.unsafe function scanOne(s:String, k:Int, n:Int):Int {
+		var p = hxmc.rt.Str.unitsAddr(s);
+		var m0 = asciiM0, m1 = asciiM1, m2 = asciiM2, m3 = asciiM3;
+		while (k < n) {
+			var c = hxmc.unsafe.Mem.getU8(p, k);
+			if (c < 128) {
+				var mask = c < 64 ? (c < 32 ? m0 : m1) : (c < 96 ? m2 : m3);
+				if ((mask & (1 << (c & 31))) != 0) return k;
+			} else return -(k + 2);
+			k++;
+		}
+		return -1;
+	}
+	#end
+
 	// the first position from k on a match can start at, else -1
 	public function scan(s:String, k:Int):Int {
 		var n = s.length;
+		if (prefix != null) return k <= n ? s.indexOf(prefix, k) : -1;
 		if (anchor != ANCHOR_NONE) {
 			if (k == 0) return 0;
 			if (anchor == ANCHOR_START) return -1;
@@ -122,15 +210,64 @@ class Compiled {
 			return k <= n ? k : -1;
 		}
 		if (first == null) return k;
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		if (hxmc.rt.Str.isOne(s)) {
+			while (k < n) {
+				var r = scanOne(s, k, n);
+				if (r >= -1) return r;
+				var pos = -r - 2;
+				if (starts(StringTools.fastCodeAt(s, pos))) return pos;
+				k = pos + 1;
+			}
+			return -1;
+		}
+		#end
+		var asc = ascii;
 		while (k < n) {
 			var c = StringTools.fastCodeAt(s, k);
-			if (c < 128 ? ascii[c] : starts(c)) return k;
+			if (c < 128 ? asc[c] : starts(c)) return k;
 			k++;
 		}
 		return -1;
 	}
 
-	public function attempt(s:String, k:Int):Null<Array<Int>> return matcher.match(s, k, groups);
+	// Returns match end index (>= k) if matched at exactly k, else -1 (zero allocation!).
+	public function matchEndAt(s:String, k:Int):Int {
+		if (literalOnly) {
+			var plen = prefix.length;
+			if (k + plen > s.length) return -1;
+			var i = 0;
+			while (i < plen) {
+				if (StringTools.fastCodeAt(s, k + i) != StringTools.fastCodeAt(prefix, i)) return -1;
+				i++;
+			}
+			return k + plen;
+		}
+		if (fastSet != null) {
+			var n = s.length, j = k, fs = fastSet, asc = fs.ascii, rng = fs.ranges, lim = fastMax;
+			if (lim == 1) {
+				if (j >= n) return -1;
+				var c = StringTools.fastCodeAt(s, j);
+				return (c < 128 ? asc[c] : RegexCase.has(rng, c)) ? j + 1 : -1;
+			}
+			var endLim = lim < 0 ? n : (k + lim < n ? k + lim : n);
+			while (j < endLim) {
+				var c = StringTools.fastCodeAt(s, j);
+				if (!(c < 128 ? asc[c] : RegexCase.has(rng, c))) break;
+				j++;
+			}
+			return j - k >= fastMin ? j : -1;
+		}
+		return matcher.matchInPlace(s, k) ? matcher.capEnd() : -1;
+	}
+
+	public function attempt(s:String, k:Int):Null<Array<Int>> {
+		if (literalOnly || fastSet != null) {
+			var end = matchEndAt(s, k);
+			return end < 0 ? null : [k, end];
+		}
+		return matcher.match(s, k, groups);
+	}
 }
 
 // RegExp: patterns compiled once (RegexParser, RegexMatcher), matching as
@@ -261,13 +398,58 @@ class Regex {
 		last = r;
 		lastText = s;
 		lastCaps = caps;
+		lastStart = caps[0];
+		lastEnd = caps[1];
 		return caps;
+	}
+
+	// Zero-allocation match for RegExp.prototype.test and single-pass literal replace.
+	// Populates lastStart/lastEnd (and lastCaps if groups > 0) and updates lastIndex.
+	static function execFast(r:JsRegExp, s:String):Bool {
+		var c = r.compiled, bits = c.bits;
+		var moves = bits & (GLOBAL | STICKY) != 0, sticky = bits & STICKY != 0, unicode = bits & UNICODE != 0;
+		var lastIndex = toLength(getLastIndex(r));
+		if (!moves) lastIndex = 0;
+		var ms = -1, me = -1;
+		if (lastIndex <= s.length) {
+			var k = Std.int(lastIndex);
+			if (unicode && k > 0 && advance(s, k - 1, true) == k + 1) k--;
+			if (sticky) {
+				me = c.matchEndAt(s, k);
+				if (me >= 0) ms = k;
+			} else if (c.literalOnly) {
+				ms = s.indexOf(c.prefix, k);
+				if (ms >= 0) me = ms + c.prefix.length;
+			} else {
+				while (k <= s.length && (k = c.scan(s, k)) >= 0) {
+					me = c.matchEndAt(s, k);
+					if (me >= 0) {
+						ms = k;
+						break;
+					}
+					k = advance(s, k, unicode);
+				}
+			}
+		}
+		if (ms < 0) {
+			if (moves) setLastIndex(r, 0);
+			return false;
+		}
+		if (moves) setLastIndex(r, me);
+		last = r;
+		lastText = s;
+		lastStart = ms;
+		lastEnd = me;
+		lastCaps = c.groups > 0 ? c.matcher.copyCaps(c.groups) : null;
+		return true;
 	}
 
 	// (the last match, as RegExp.$1 and the others read it)
 	static var last:JsRegExp = null;
 	static var lastText = "";
-	static var lastCaps:Array<Int> = [0, 0];
+	static var lastCaps:Null<Array<Int>> = null;
+	static var lastStart = 0;
+	static var lastEnd = 0;
 
 	// (lastIndex as a RegExp of lastIndex alone has it, its slot, else read and written as a property)
 	static inline function getLastIndex(r:JsRegExp):Dynamic return r.shape == plain ? r.s0 : get(r, "lastIndex");
@@ -393,7 +575,7 @@ class Regex {
 		method("test", 1, (t, a) -> {
 			thisObject(t, "test");
 			var s = Seed.text(arg(a, 0));
-			return pristine(t) ? execCaps(t, s) != null : regExpExec(t, s) != null;
+			return pristine(t) ? execFast(t, s) : regExpExec(t, s) != null;
 		});
 		method("toString", 0, (t, _) -> "/" + Seed.text(get(thisObject(t, "toString"), "source")) + "/" + Seed.text(get(t, "flags")));
 		method("compile", 2, (t, a) -> {
@@ -483,15 +665,17 @@ class Regex {
 			})), Attr.HIDDEN);
 		}
 		function group(g:Int):String {
+			if (g == 0) return lastCaps == null ? lastText.substring(lastStart, lastEnd) : lastCaps[0] < 0 ? "" : lastText.substring(lastCaps[0], lastCaps[1]);
+			if (lastCaps == null) return "";
 			var from = 2 * g < lastCaps.length ? lastCaps[2 * g] : -1;
 			return from < 0 ? "" : lastText.substring(from, lastCaps[2 * g + 1]);
 		}
 		for (g in 1...10) add(["$" + g], () -> group(g));
 		add(["input", "$_"], () -> lastText, v -> lastText = Seed.text(v));
 		add(["lastMatch", "$&"], () -> group(0));
-		add(["lastParen", "$+"], () -> lastCaps.length > 2 ? group((lastCaps.length >> 1) - 1) : "");
-		add(["leftContext", "$`"], () -> lastText.substr(0, lastCaps[0]));
-		add(["rightContext", "$'"], () -> lastText.substr(lastCaps[1]));
+		add(["lastParen", "$+"], () -> lastCaps != null && lastCaps.length > 2 ? group((lastCaps.length >> 1) - 1) : "");
+		add(["leftContext", "$`"], () -> lastText.substr(0, lastCaps == null ? lastStart : lastCaps[0]));
+		add(["rightContext", "$'"], () -> lastText.substr(lastCaps == null ? lastEnd : lastCaps[1]));
 	}
 
 	static function split(t:Dynamic, s:String, limited:Dynamic):Dynamic {
@@ -594,30 +778,51 @@ class Regex {
 	static function replaceAll(r:JsRegExp, s:String, fn:Dynamic, template:String):String {
 		var bits = r.compiled.bits, global = bits & GLOBAL != 0;
 		if (global) setLastIndex(r, 0);
-		var found:Array<Array<Int>> = [];
-		while (true) {
-			var caps = execCaps(r, s);
-			if (caps == null) break;
-			found.push(caps);
-			if (!global) break;
-			if (caps[0] == caps[1]) setLastIndex(r, advance(s, caps[1], bits & UNICODE != 0));
+		var literal = fn == null && template.indexOf("$") < 0;
+		if (literal) {
+			if (!execFast(r, s)) return s;
+			var out = new StringBuf();
+			var next = 0, unicode = bits & UNICODE != 0;
+			while (true) {
+				var position = lastStart, end = lastEnd;
+				if (position >= next) {
+					out.addSub(s, next, position - next);
+					out.add(template);
+					next = end;
+				}
+				if (!global) break;
+				if (position == end) setLastIndex(r, advance(s, end, unicode));
+				if (!execFast(r, s)) break;
+			}
+			out.addSub(s, next);
+			return out.toString();
+		}
+		var first = execCaps(r, s);
+		if (first == null) return s;
+		var found:Array<Array<Int>> = [first];
+		if (global) {
+			if (first[0] == first[1]) setLastIndex(r, advance(s, first[1], bits & UNICODE != 0));
+			while (true) {
+				var caps = execCaps(r, s);
+				if (caps == null) break;
+				found.push(caps);
+				if (caps[0] == caps[1]) setLastIndex(r, advance(s, caps[1], bits & UNICODE != 0));
+			}
 		}
 		var out = new StringBuf();
-		var next = 0, literal = fn == null && template.indexOf("$") < 0;
+		var next = 0;
 		for (caps in found) {
 			var position = caps[0];
-			var replacement = if (literal) template; else {
-				var items = captures(r, s, caps);
-				var groups = groupsOf(r.compiled, items);
-				var matched:String = items.shift();
-				if (fn == null) expand(template, matched, s, position, items, Lib.same(groups, undef()) ? null : groups);
-				else {
-					items.unshift(matched);
-					items.push(position);
-					items.push(s);
-					if (!Lib.same(groups, undef())) items.push(groups);
-					Seed.text(call(fn, undef(), items));
-				}
+			var items = captures(r, s, caps);
+			var groups = groupsOf(r.compiled, items);
+			var matched:String = items.shift();
+			var replacement = if (fn == null) expand(template, matched, s, position, items, Lib.same(groups, undef()) ? null : groups);
+			else {
+				items.unshift(matched);
+				items.push(position);
+				items.push(s);
+				if (!Lib.same(groups, undef())) items.push(groups);
+				Seed.text(call(fn, undef(), items));
 			}
 			if (position >= next) {
 				out.addSub(s, next, position - next);

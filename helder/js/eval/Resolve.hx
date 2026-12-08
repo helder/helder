@@ -1137,6 +1137,7 @@ class Resolve {
 		special(s.funcVarIdx, Special.THIS_FUNC);
 		special(s.varObjectIdx, Special.VAR_OBJECT);
 
+		elimTdz(s);
 		fuse(s);
 		var code = bufA;
 		var oldConsts = s.consts;
@@ -1295,6 +1296,172 @@ class Resolve {
 		if (gcMapUsed) gcMap.clear();
 		s.consts = null;
 		return hasRestOrInit;
+	}
+
+	// Sound forward may-be-uninitialized dataflow for lexical locals/cells (slots 0..61).
+	// Rewrites get_loc_check/put_loc_check/get_cell_check/put_cell_check to unchecked forms
+	// whenever the slot is provably initialized on all paths, enabling fuse() superinstructions
+	// on modern ES6+ let/const code.
+	static function elimTdz(s:FunctionDef) {
+		var code = bufA, n = code.length;
+		var hasCheck = false;
+		var hasCatch = false;
+		var pos = 0;
+		while (pos < n) {
+			var op = code[pos];
+			if (op == Op.get_loc_check || op == Op.put_loc_check || op == Op.get_cell_check || op == Op.put_cell_check) hasCheck = true;
+			else if (op == Op.catch_) hasCatch = true;
+			pos += 1 + Op.SIZE[op];
+		}
+		if (!hasCheck) return;
+
+		var labLen = s.labels.length;
+		if (addrBuf.length < labLen) addrBuf.resize(labLen);
+		if (remapBuf.length < labLen) remapBuf.resize(labLen);
+		var labLo = addrBuf, labHi = remapBuf;
+		for (i in 0...labLen) {
+			labLo[i] = 0;
+			labHi[i] = 0;
+		}
+		// Derived constructor `this` starts uninitialized at function entry.
+		var initLo = 0, initHi = 0;
+		if (s.isDerivedClassConstructor && s.thisVarIdx >= 0) {
+			var ts = slot(s, s.thisVarIdx);
+			if (ts < 31) initLo |= 1 << ts else if (ts < 62) initHi |= 1 << (ts - 31);
+		}
+		var catchLo = 0, catchHi = 0;
+
+		var changed = true;
+		var iter = 0;
+		while (changed && iter++ < 8) {
+			changed = false;
+			var lo = initLo, hi = initHi;
+			var reachable = true;
+			var seenCatch = false;
+			pos = 0;
+			while (pos < n) {
+				var op = code[pos], next = pos + 1 + Op.SIZE[op];
+				if (op == Op.label) {
+					var l = code[pos + 1];
+					if (reachable) {
+						lo |= labLo[l];
+						hi |= labHi[l];
+					} else {
+						lo = labLo[l];
+						hi = labHi[l];
+						reachable = true;
+					}
+					pos = next;
+					continue;
+				}
+				if (!reachable) {
+					pos = next;
+					continue;
+				}
+				if (seenCatch) {
+					var ncl = catchLo | lo, nch = catchHi | hi;
+					if (ncl != catchLo || nch != catchHi) {
+						catchLo = ncl;
+						catchHi = nch;
+						changed = true;
+					}
+				}
+				switch op {
+					case Op.set_loc_uninitialized:
+						var loc = code[pos + 1];
+						if (loc < 31) lo |= 1 << loc else if (loc < 62) hi |= 1 << (loc - 31);
+					case Op.put_loc | Op.set_loc | Op.put_cell | Op.set_cell | Op.put_loc_check_init | Op.put_cell_check_init:
+						var loc = code[pos + 1];
+						if (loc < 31) lo &= ~(1 << loc) else if (loc < 62) hi &= ~(1 << (loc - 31));
+					case Op.goto_:
+						var l = code[pos + 1];
+						var nl = labLo[l] | lo, nh = labHi[l] | hi;
+						if (nl != labLo[l] || nh != labHi[l]) {
+							labLo[l] = nl;
+							labHi[l] = nh;
+							changed = true;
+						}
+						reachable = false;
+					case Op.if_false | Op.if_true | Op.gosub:
+						var l = code[pos + 1];
+						var nl = labLo[l] | lo, nh = labHi[l] | hi;
+						if (nl != labLo[l] || nh != labHi[l]) {
+							labLo[l] = nl;
+							labHi[l] = nh;
+							changed = true;
+						}
+					case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
+						var l = code[pos + 2];
+						var nl = labLo[l] | lo, nh = labHi[l] | hi;
+						if (nl != labLo[l] || nh != labHi[l]) {
+							labLo[l] = nl;
+							labHi[l] = nh;
+							changed = true;
+						}
+					case Op.catch_:
+						seenCatch = true;
+						var l = code[pos + 1];
+						var nl = labLo[l] | lo | catchLo, nh = labHi[l] | hi | catchHi;
+						if (nl != labLo[l] || nh != labHi[l]) {
+							labLo[l] = nl;
+							labHi[l] = nh;
+							changed = true;
+						}
+					case Op.return_ | Op.return_undef | Op.return_async | Op.throw_ | Op.throw_error | Op.ret:
+						reachable = false;
+					case _:
+				}
+				pos = next;
+			}
+		}
+		if (changed) return; // did not converge within 8 iterations -> stay conservative
+
+		// Final pass: rewrite provably-initialized *_check ops to unchecked ops.
+		var lo = initLo, hi = initHi;
+		var reachable = true;
+		pos = 0;
+		while (pos < n) {
+			var op = code[pos], next = pos + 1 + Op.SIZE[op];
+			if (op == Op.label) {
+				var l = code[pos + 1];
+				if (reachable) {
+					lo |= labLo[l];
+					hi |= labHi[l];
+				} else {
+					lo = labLo[l];
+					hi = labHi[l];
+					reachable = true;
+				}
+				pos = next;
+				continue;
+			}
+			if (!reachable) {
+				pos = next;
+				continue;
+			}
+			switch op {
+				case Op.set_loc_uninitialized:
+					var loc = code[pos + 1];
+					if (loc < 31) lo |= 1 << loc else if (loc < 62) hi |= 1 << (loc - 31);
+				case Op.put_loc | Op.set_loc | Op.put_cell | Op.set_cell | Op.put_loc_check_init | Op.put_cell_check_init:
+					var loc = code[pos + 1];
+					if (loc < 31) lo &= ~(1 << loc) else if (loc < 62) hi &= ~(1 << (loc - 31));
+				case Op.get_loc_check | Op.put_loc_check | Op.get_cell_check | Op.put_cell_check:
+					var loc = code[pos + 1];
+					if (loc < 62 && (loc < 31 ? (lo & (1 << loc)) == 0 : (hi & (1 << (loc - 31))) == 0)) {
+						code[pos] = switch op {
+							case Op.get_loc_check: Op.get_loc;
+							case Op.put_loc_check: Op.put_loc;
+							case Op.get_cell_check: Op.get_cell;
+							case _: Op.put_cell;
+						};
+					}
+				case Op.goto_ | Op.return_ | Op.return_undef | Op.return_async | Op.throw_ | Op.throw_error | Op.ret:
+					reachable = false;
+				case _:
+			}
+			pos = next;
+		}
 	}
 
 	// Peephole fusion: strip dead keep-then-drop around assignments, unbox numeric
