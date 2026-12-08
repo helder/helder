@@ -26,7 +26,9 @@ jobs:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
     steps:
+      # (the branch as it is now: a conformance run started long before)
       - uses: actions/checkout@v7
+        with: {ref: '${{ github.ref }}'}
       - uses: ./.github/actions/setup
       - run: |
           mkdir -p bin/conformance
