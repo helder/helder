@@ -421,6 +421,8 @@ class SiteProcess {
 						send(Protocol.cmdCookieSync(pageId, network.cookieHeaderFor(pageUrl, false, pageTs)));
 					}
 				}
+			case "fetch_req":
+				handleFetchReq(msg);
 			case "err":
 				var m:String = msg.msg ?? "";
 				if (m != "") {
@@ -437,6 +439,36 @@ class SiteProcess {
 	static function submitted(msg:Dynamic):Navigation {
 		var from:String = msg.from ?? "", body:Null<String> = msg.body;
 		return {initiator: from == "" ? "about:blank" : from, body: body == null ? null : Base64.decode(body), contentType: msg.ct ?? ""};
+	}
+
+	function handleFetchReq(msg:Dynamic) {
+		var rid:Int = msg.rid ?? 0;
+		var url:String = msg.url ?? "";
+		if (rid <= 0 || url == "") return;
+		var method:String = msg.method ?? "GET";
+		var headerList:Array<Array<String>> = msg.headers != null ? cast msg.headers : [];
+		var bodyB64:Null<String> = msg.body;
+		var body:Null<Bytes> = bodyB64 != null && bodyB64 != "" ? try Base64.decode(bodyB64) catch (_:Dynamic) null : null;
+		var kind:String = msg.kind ?? "Fetch";
+		Async.launch(_ -> {
+			try {
+				var r = helder.web.async.http.Client.request(url, {
+					method: method,
+					headerList: headerList,
+					body: body,
+					followRedirects: false,
+					kind: kind
+				});
+				if (!dead && !destroying) {
+					var b64 = r.body != null && r.body.length > 0 ? Base64.encode(r.body) : null;
+					send(Protocol.cmdFetchRes(rid, true, r.status, r.statusText, r.url, r.redirected, r.headerList, b64, null));
+				}
+			} catch (e:Dynamic) {
+				if (!dead && !destroying) {
+					send(Protocol.cmdFetchRes(rid, false, 0, "", url, false, [], null, Std.string(e)));
+				}
+			}
+		});
 	}
 
 	function handleNetReq(msg:Dynamic) {

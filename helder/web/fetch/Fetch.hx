@@ -24,9 +24,15 @@ class Fetch {
 	static inline var MAX_REDIRECTS = 20;
 	static inline var MAX_KEEPALIVE_BYTES = 65536;
 
-	// Optional browser cookie jar hooks (wired by ContentProcess; null in standalone/WPT)
+	// Optional browser HTTP transport & cookie jar hooks (wired by ContentProcess; null in standalone/WPT)
+	@:noCompletion public static var transport:Null<(url:String, opt:RequestOptions) -> Task<Reply>> = null;
 	@:noCompletion public static var cookieHeader:Null<(url:String, method:String, sameOrigin:Bool) -> Task<String>> = null;
 	@:noCompletion public static var cookieStore:Null<(url:String, setCookies:Array<String>) -> Void> = null;
+
+	@:noCompletion @:coroutine public static function sendHttp(url:String, opt:RequestOptions):Reply {
+		var t = transport;
+		return t != null ? t(url, opt).await() : Client.request(url, opt);
+	}
 
 	public static function fetch(input:String, ?init:RequestInit):Task<Response> {
 		var req:Request;
@@ -163,7 +169,7 @@ class Fetch {
 
 			var reply:Reply;
 			try {
-				reply = Client.request(currentUrl, {
+				reply = sendHttp(currentUrl, {
 					method: method,
 					headerList: sendHeaders.wirePairs(),
 					body: body,
@@ -622,7 +628,7 @@ class Fetch {
 
 		var pre:Reply;
 		try {
-			pre = Client.request(url, {
+			pre = sendHttp(url, {
 				method: "OPTIONS",
 				headerList: preHeaders,
 				body: null,

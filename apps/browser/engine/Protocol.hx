@@ -362,6 +362,15 @@ class Protocol {
 		return {t: "cookie_resp", pid: pid, url: url, raw: raw};
 	}
 
+	public static inline function evtFetchReq(rid:Int, url:String, method:String, headers:Array<Array<String>>, bodyB64:Null<String>, kind:String):Dynamic {
+		return {t: "fetch_req", rid: rid, url: url, method: method, headers: headers, body: bodyB64, kind: kind};
+	}
+
+	public static inline function cmdFetchRes(rid:Int, ok:Bool, status:Int, statusText:String, url:String, redirected:Bool, headers:Array<Array<String>>,
+			bodyB64:Null<String>, err:Null<String>):Dynamic {
+		return {t: "fetch_res", rid: rid, ok: ok, status: status, statusText: statusText, url: url, redirected: redirected, headers: headers, body: bodyB64, err: err};
+	}
+
 	public static inline function cmdCookieSync(pid:Int, cookie:String):CmdCookieSync {
 		return {t: "cookie_sync", pid: pid, cookie: cookie};
 	}
