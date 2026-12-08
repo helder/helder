@@ -100,6 +100,10 @@ class LineBreaks {
 	static var bmp:Null<Bytes> = null;
 	static var starts:Null<Vector<Int>> = null;
 	static var values:Null<Vector<Int>> = null;
+	// (resolved values for ASCII 0..127 with opts == 0, and fast-path class:
+	// 0=other, 1=AL (A-Z,a-z), 2=NU (0-9), 3=SP (' '), 4=IS (,.:;), 5=EX (!?), 6=LF (\n))
+	static var asciiResolved:Null<Vector<Int>> = null;
+	static var asciiFast:Null<Bytes> = null;
 
 	static function valueOf(c:Int):Int {
 		if (bmp == null) decode();
@@ -129,6 +133,22 @@ class LineBreaks {
 		starts = st;
 		values = vs;
 		bmp = b;
+		var ar = new Vector<Int>(128);
+		var af = Bytes.alloc(128);
+		for (c in 0...128) {
+			var v = b.getUInt16(c << 1);
+			ar[c] = resolve(c, v, 0);
+			var fc = if ((c >= "A".code && c <= "Z".code) || (c >= "a".code && c <= "z".code)) 1
+				else if (c >= "0".code && c <= "9".code) 2
+				else if (c == 32) 3
+				else if (c == ",".code || c == ".".code || c == ":".code || c == ";".code) 4
+				else if (c == "!".code || c == "?".code) 5
+				else if (c == 10) 6
+				else 0;
+			af.set(c, fc);
+		}
+		asciiResolved = ar;
+		asciiFast = af;
 	}
 
 	static function base36(s:String, from:Int, to:Int):Int {
@@ -159,10 +179,85 @@ class LineBreaks {
 	// or NL, else NONE: the caller decides what follows); opts: each unit's
 	// options (STRICT, BREAK_ALL...; null: none)
 	public function analyze(text:String, start:Int, end:Int, out:Bytes, ?opts:Bytes) {
+		if (bmp == null) decode();
+		if (start >= end) {
+			out.set(end, NONE);
+			return;
+		}
+		// (fast single-pass UAX #14 for plain ASCII text with no options: A-Z, a-z, 0-9, SP, ,.:;, !?, LF;
+		// falls back on the first character outside that set)
+		if (opts == null) {
+			var af = asciiFast;
+			var c0 = StringTools.fastCodeAt(text, start);
+			var k0 = c0 < 128 ? af.get(c0) : 0;
+			if (k0 != 0) {
+				var ok = true;
+				out.set(start, CLUSTER);
+				var prev = k0;
+				var i = start + 1;
+				while (i < end) {
+					var c = StringTools.fastCodeAt(text, i);
+					var k = c < 128 ? af.get(c) : 0;
+					if (k == 0) {
+						ok = false;
+						break;
+					}
+					var s:Int;
+					if (prev == 6) s = FORCED
+					else if (k == 3 || k == 5 || k == 6) s = NONE
+					else if (k == 4) {
+						if (prev == 3 && i + 1 < end) {
+							var nc = StringTools.fastCodeAt(text, i + 1);
+							var nk = nc < 128 ? af.get(nc) : 0;
+							if (nk == 0) {
+								ok = false;
+								break;
+							}
+							s = nk == 2 ? ALLOWED : NONE;
+						} else s = NONE;
+					} else if (prev == 3 || prev == 5) s = ALLOWED
+					else s = NONE;
+					out.set(i, CLUSTER | s);
+					prev = k;
+					i++;
+				}
+				if (ok) {
+					out.set(end, prev == 6 ? FORCED : NONE);
+					return;
+				}
+			}
+		}
+		var b = bmp, ar = asciiResolved;
+		var noOpts = opts == null;
+		room(end - start);
+		var clsA = cls, unitAtA = unitAt, zwjA = zwj, optA = opt, beforeSpA = beforeSp, numA = num, riRunA = riRun;
 		units = 0;
+		var numSt = 0, lastNonSp = -1, riSt = 0;
+		var anyZwj = false, anyRi = false;
 		var i = start;
 		while (i < end) {
-			var c = StringTools.fastCodeAt(text, i), len = 1;
+			var c = StringTools.fastCodeAt(text, i);
+			var o = noOpts ? 0 : opts.get(i);
+			if (c >= 32 && c < 127 && o == 0) {
+				out.set(i, NONE);
+				var rv = ar[c], rk = rv & CLASS;
+				clsA[units] = rv;
+				unitAtA[units] = i;
+				zwjA[units] = false;
+				if (!noOpts) optA[units] = 0;
+				beforeSpA[units] = lastNonSp;
+				if (rk != SP) lastNonSp = units;
+				numSt = rk == NU ? 1 : (rk == SY || rk == IS) && numSt == 1 ? 1 : (rk == CL || rk == CP) && numSt == 1 ? 2 : 0;
+				numA[units] = numSt;
+				if (anyRi) {
+					riSt = 0;
+					riRunA[units] = 0;
+				}
+				units++;
+				i++;
+				continue;
+			}
+			var len = 1;
 			if (c >= 0xD800 && c < 0xDC00 && i + 1 < end) {
 				var d = StringTools.fastCodeAt(text, i + 1);
 				if (d >= 0xDC00 && d < 0xE000) {
@@ -170,47 +265,90 @@ class LineBreaks {
 					len = 2;
 				}
 			}
-			var o = opts == null ? 0 : opts.get(i);
-			var v = valueOf(c), k = v & CLASS;
+			var v = c < 0x10000 ? b.getUInt16(c << 1) : valueOf(c), k = v & CLASS;
 			if (k == SA && v & (MN | MC) != 0) k = CM;
 			for (j in i...i + len)
 				out.set(j, NONE);
 			// LB9: a mark joins the character before it, unless that is a break or space; LB10: else it is AL
 			if ((k == CM || k == ZWJ) && units > 0 && o & ATOMIC == 0) {
-				var p = cls[units - 1] & CLASS;
-				if (p != BK && p != CR && p != LF && p != NL && p != SP && p != ZW && opt[units - 1] & ATOMIC == 0) {
-					zwj[units - 1] = k == ZWJ;
+				var p = clsA[units - 1] & CLASS;
+				if (p != BK && p != CR && p != LF && p != NL && p != SP && p != ZW && (noOpts || optA[units - 1] & ATOMIC == 0)) {
+					if (k == ZWJ) {
+						zwjA[units - 1] = true;
+						anyZwj = true;
+					} else zwjA[units - 1] = false;
 					i += len;
 					continue;
 				}
 			}
-			room(units + 1);
-			cls[units] = resolve(c, v, o);
-			unitAt[units] = i;
-			zwj[units] = k == ZWJ;
-			opt[units] = o;
+			var rv = resolve(c, v, o), rk = rv & CLASS;
+			clsA[units] = rv;
+			unitAtA[units] = i;
+			var isZwj = k == ZWJ;
+			zwjA[units] = isZwj;
+			if (isZwj) anyZwj = true;
+			if (!noOpts) optA[units] = o;
+			beforeSpA[units] = lastNonSp;
+			if (rk != SP) lastNonSp = units;
+			numSt = rk == NU ? 1 : (rk == SY || rk == IS) && numSt == 1 ? 1 : (rk == CL || rk == CP) && numSt == 1 ? 2 : 0;
+			numA[units] = numSt;
+			if (rk == RI) {
+				if (!anyRi) {
+					for (z in 0...units) riRunA[z] = 0;
+					anyRi = true;
+				}
+				riSt++;
+				riRunA[units] = riSt;
+			} else if (anyRi) {
+				riSt = 0;
+				riRunA[units] = 0;
+			}
 			units++;
 			i += len;
 		}
 		out.set(end, NONE);
 		if (units == 0) return;
-		states();
-		for (u in 1...units) {
-			var s = pair(u);
-			// (a cluster: not after a joiner, nor between a flag's two regional indicators)
-			var c = zwj[u - 1] || at(u) == RI && riRun[u - 1] & 1 == 1 ? 0 : CLUSTER;
-			var o = opt[u] | opt[u - 1];
-			if (s != FORCED) {
-				// (an atomic inline: a break on both sides, whatever is next to it)
-				var k = at(u);
-				if (k == BK || k == CR || k == LF || k == NL) {} else if (opt[u] & ATOMIC != 0 || opt[u - 1] & ATOMIC != 0) s = ALLOWED;
-				else if (opt[u] & opt[u - 1] & KEEP_ALL != 0 && s == ALLOWED && letter(u - 1) && letter(u)) s = NONE;
-				else if (o & ANYWHERE != 0) s = ALLOWED;
+		if (noOpts && !anyZwj && !anyRi) {
+			for (u in 1...units) {
+				var fa = clsA[u - 1], fb = clsA[u], bk = fb & CLASS;
+				var s:Int;
+				if (fa == AL && (bk == AL || bk == NU || bk == SP || bk == IS || bk == EX || bk == CL || bk == CP)) s = NONE
+				else if ((fa == IS || fa == EX || fa == CL || fa == CP) && bk == SP) s = NONE
+				else if (fa == SP && (bk == AL || bk == NU) && (beforeSpA[u - 1] < 0 || clsA[beforeSpA[u - 1]] == AL || clsA[beforeSpA[u - 1]] == IS || clsA[beforeSpA[u - 1]] == EX)) s = ALLOWED
+				else s = pair(u);
+				out.set(unitAtA[u], CLUSTER | s);
 			}
-			out.set(unitAt[u], c | s);
+		} else if (noOpts) {
+			for (u in 1...units) {
+				var fa = clsA[u - 1], fb = clsA[u], bk = fb & CLASS;
+				var s:Int;
+				if (fa == AL && (bk == AL || bk == NU || bk == SP) && !zwjA[u - 1]) s = NONE
+				else if (fa == SP && (bk == AL || bk == NU) && !zwjA[u - 1] && (beforeSpA[u - 1] < 0 || clsA[beforeSpA[u - 1]] == AL)) s = ALLOWED
+				else s = pair(u);
+				var c = zwjA[u - 1] || (anyRi && bk == RI && riRunA[u - 1] & 1 == 1) ? 0 : CLUSTER;
+				out.set(unitAtA[u], c | s);
+			}
+		} else {
+			for (u in 1...units) {
+				var fa = clsA[u - 1], fb = clsA[u], bk = fb & CLASS;
+				var s:Int;
+				if (fa == AL && (bk == AL || bk == NU || bk == SP) && !zwjA[u - 1]) s = NONE
+				else if (fa == SP && (bk == AL || bk == NU) && !zwjA[u - 1] && (beforeSpA[u - 1] < 0 || clsA[beforeSpA[u - 1]] == AL)) s = ALLOWED
+				else s = pair(u);
+				// (a cluster: not after a joiner, nor between a flag's two regional indicators)
+				var c = zwjA[u - 1] || (anyRi && bk == RI && riRunA[u - 1] & 1 == 1) ? 0 : CLUSTER;
+				var o = optA[u] | optA[u - 1];
+				if (s != FORCED) {
+					// (an atomic inline: a break on both sides, whatever is next to it)
+					if (bk == BK || bk == CR || bk == LF || bk == NL) {} else if (optA[u] & ATOMIC != 0 || optA[u - 1] & ATOMIC != 0) s = ALLOWED;
+					else if (optA[u] & optA[u - 1] & KEEP_ALL != 0 && s == ALLOWED && letter(u - 1) && letter(u)) s = NONE;
+					else if (o & ANYWHERE != 0) s = ALLOWED;
+				}
+				out.set(unitAtA[u], c | s);
+			}
 		}
-		out.set(unitAt[0], CLUSTER);
-		var last = cls[units - 1] & CLASS;
+		out.set(unitAtA[0], CLUSTER);
+		var last = clsA[units - 1] & CLASS;
 		if (last == BK || last == CR || last == LF || last == NL) out.set(end, FORCED);
 	}
 

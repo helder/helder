@@ -216,6 +216,7 @@ class FlexFlow implements FormattingContext {
 		}
 		var crossUsed = 0.0;
 		for (k in 0...lineCross.length) crossUsed += lineCross[k] + (k > 0 ? crossGap : 0);
+		var hadCrossSize = crossSize;
 		if (Math.isNaN(crossSize)) crossSize = row ? clamp(crossUsed, nanTo(minH, 0), nanTo(maxH, Math.POSITIVE_INFINITY)) : crossUsed;
 		// (a single line: the container's cross size, its min and max in)
 		if (!wraps && lines.length == 1) {
@@ -251,7 +252,7 @@ class FlexFlow implements FormattingContext {
 			for (it in l)
 				if (it.align == "stretch" && it.crossAuto && it.autoCross == 0) {
 					var size = clamp(lc - it.crossStart - it.crossEnd, it.minCross, it.maxCross);
-					if (Math.abs(size - it.cross) > 1e-6 || !row) {
+					if (Math.abs(size - it.cross) > 1e-6 || (!row && Math.isNaN(hadCrossSize))) {
 						it.cross = size;
 						it.frag = laid(it, row, size, space, mainSize, crossSize, true);
 					}
@@ -454,9 +455,11 @@ class FlexFlow implements FormattingContext {
 		it.maxCross = nanTo(BlockFlow.size(row ? s.maxHeight : s.maxWidth, crossBase, s.borderBox, it.edgesCross), Math.POSITIVE_INFINITY) + it.edgesCross;
 		// (width, min-width, max-width as min-content, max-content or fit-content: its content's, border box, the
 		// room within them for fit-content)
-		var r = st.rare, kw = r.widthKeyword, kmin = r.minWidthKeyword, kmax = r.maxWidthKeyword;
+		var kw = st.widthKeyword(), kmin = st.minWidthKeyword(), kmax = st.maxWidthKeyword();
 		var keyMin = Math.NaN, keyMax = Math.NaN;
-		if (kw != "" || kmin != "" || kmax != "") {
+		inline function isSizingWord(k:String):Bool
+			return k == "min-content" || k == "max-content" || k == "fit-content";
+		if (isSizingWord(kw) || isSizingWord(kmin) || isSizingWord(kmax)) {
 			var room = (row ? w : Math.isNaN(crossSize) ? Math.POSITIVE_INFINITY : crossSize) - (row ? it.mainStart + it.mainEnd : it.crossStart + it.crossEnd);
 			// (its content's, its own width aside)
 			var c:BlockFlow.ContentSizes = if (b.context == null || b.context == flow) flow.contentSizes(b, space) else if (b.context == this) contentSizes(b, space) else {
@@ -532,7 +535,7 @@ class FlexFlow implements FormattingContext {
 		var minLen = row ? s.minWidth : s.minHeight, maxLen = row ? s.maxWidth : s.maxHeight;
 		var minMain = row && !Math.isNaN(keyMin) ? keyMin - it.edgesMain : BlockFlow.size(minLen, mainBase, s.borderBox, it.edgesMain);
 		if (Math.isNaN(minMain)) {
-			minMain = st.clips ? 0 : sizes().min - it.edgesMain;
+			minMain = st.clips || (!Math.isNaN(mainSet) && mainSet <= 0 && Math.isNaN(Ratio.of(b))) ? 0 : sizes().min - it.edgesMain;
 			if (!Math.isNaN(mainSet)) minMain = Math.min(minMain, mainSet);
 			// (an aspect-ratio item's content size suggestion within its min and max cross sizes through the
 			// ratio, §4.5)

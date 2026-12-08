@@ -884,6 +884,7 @@ class BoxPainter {
 
 	// (the block whose ::first-line a text fragment is on: its own first line's, or an ancestor's it is the first of)
 	function lineOwner(id:Int):Null<Box> {
+		if (!f.hasFirstLine) return null;
 		var line = f.parent(id);
 		while (line >= 0 && f.kind(line) != Fragments.LINE) line = f.parent(line);
 		if (line < 0) return null;
@@ -910,15 +911,39 @@ class BoxPainter {
 	function text(p:Painter, id:Int, b:Box, x:Float, y:Float) {
 		var r = f.run(id);
 		if (r < 0) return;
-		var run = f.glyphs(id);
-		if (run == null) return;
 		var s = b.style;
 		var baseline = y + f.baseline(id);
-		var color = firstLine(id, b) ?? s.text.colour;
+		var owner = lineOwner(id);
+		var color = owner != null && s.text.colour == owner.style.text.colour ? owner.firstLineColor : s.text.colour;
+		// (fast path: direct lazy text on UiPainter, skipping ShapedRun allocation and cluster-end computation)
+		if (r < f.runs.length && f.runs[r] == null && r < f.lazyContent.length && f.lazyContent[r] != null && !b.markerPseudo() && Std.isOfType(p, UiPainter)) {
+			var fonts = f.lazyFonts[r];
+			var face = fonts.first;
+			var synthBold = fonts.bold && (face == fonts.primary || face.weight < 600);
+			if (!synthBold) {
+				var runSize = fonts.sizeOf(face);
+				var decorations = decorating(b);
+				var lineStyle = owner == null ? null : owner.firstLine;
+				if (lineStyle != null && !lineStyle.decorates()) lineStyle = null;
+				var lineBaseline = decorations.length > 0 || lineStyle != null ? lineBaselineOf(id, y) : baseline;
+				inline function at(d:Box):Float
+					return d.kind == Inline ? baseline - FontMatch.ascent(face, runSize) + FontMatch.ascent(face, d.style.text.size) : lineBaseline;
+				inline function size(d:Box):Float
+					return d.style.text.size;
+				for (d in decorations) decorate(p, d.style, face, size(d), x, at(d), f.width(id), false);
+				if (lineStyle != null) decorate(p, lineStyle, face, lineStyle.text.size, x, lineBaseline, f.width(id), false);
+				if (color >>> 24 != 0) (cast p : UiPainter).runLazyText(f, r, x, baseline, snap, color);
+				for (d in decorations) decorate(p, d.style, face, size(d), x, at(d), f.width(id), true);
+				if (lineStyle != null) decorate(p, lineStyle, face, lineStyle.text.size, x, lineBaseline, f.width(id), true);
+				return;
+			}
+		}
+		var run = f.glyphs(id);
+		if (run == null) return;
 		if (symbol(p, id, b, run, x, baseline, color)) return;
 		var decorations = decorating(b);
 		// (a ::first-line's own decorations on its line's text, as an inline box's around it, at the line's baseline)
-		var owner = lineOwner(id), lineStyle = owner == null ? null : owner.firstLine;
+		var lineStyle = owner == null ? null : owner.firstLine;
 		if (lineStyle != null && !lineStyle.decorates()) lineStyle = null;
 		// (a block's decorations at its line's baseline in its own font's size, whatever the text's vertical-align, Text
 		// Decoration 3 §2: the line's, an inline's at the text's)
@@ -1011,7 +1036,7 @@ class BoxPainter {
 			// (not past an atomic inline, a float or an absolutely positioned box; through a flex, grid or table
 			// container to its in-flow children, Text Decoration 3 §2.1)
 			if (a.kind == InlineBlock || (a.kind == Container || a.kind == TableWrapper) && a.style.outer == BoxStyle.INLINE
-				&& a.style.inner != BoxStyle.TABLE_PART || a.style.floating || a.style.absolute)
+				&& a.style.inner != BoxStyle.TABLE_PART || a.floating || a.absolute)
 				break;
 			a = a.parent;
 		}
@@ -1028,7 +1053,7 @@ class BoxPainter {
 		var u = FontMatch.underline(face, size), strike = FontMatch.strikeout(face, size);
 		// (auto: a tenth of the font size, as Chromium's; from-font: the font's own)
 		var auto = size / 10;
-		var given = d.rare.fromFont ? (over ? strike.thickness : u.thickness) : t.decorationThickness == t.decorationThickness ? t.decorationThickness : auto;
+		var given = d.fromFont() ? (over ? strike.thickness : u.thickness) : t.decorationThickness == t.decorationThickness ? t.decorationThickness : auto;
 		var thickness = Math.max(1, Math.floor(given));
 		var style = switch t.decorationStyle {
 			case Double: "double";

@@ -16,18 +16,17 @@ import helder.engine.ui.box.Fragments;
 // at another offset it is where at (helder.engine.ui.box.Mover).
 class Sticky {
 	public static function apply(f:Fragments, root:Int, width:Float, height:Float, ?kept:haxe.ds.ObjectMap<Box, {data:Array<Float>, port:Null<Box>}>) {
-		if (root < 0) return;
+		if (root < 0 || !f.hasSticky(root)) return;
 		var stack = [root], kids = [];
 		while (stack.length > 0) {
 			var id = stack.pop();
 			var kind = f.kind(id);
-			if (kind == Fragments.TEXT) continue;
 			if (kind == Fragments.BOX && f.box(id).style.position == "sticky") stick(f, id, width, height, kept);
 			var c = f.first(id);
 			if (c < 0) continue;
 			kids.resize(0);
 			while (c >= 0) {
-				if (f.kind(c) != Fragments.TEXT) kids.push(c);
+				if (f.hasSticky(c)) kids.push(c);
 				c = f.next(c);
 			}
 			var k = kids.length;

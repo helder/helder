@@ -81,10 +81,11 @@ class InlineFonts {
 			// (another style of the same font's: a box's in a block of another width; or one asked for before the
 			// last restyle)
 			var source = style.fontSource();
-			known = bySource.get(source) ?? olderStyle.get(style) ?? olderSource.get(source);
+			var sameSrc = (source : Dynamic) == (style : Dynamic);
+			known = sameSrc ? olderStyle.get(style) : (bySource.get(source) ?? olderStyle.get(style) ?? olderSource.get(source));
 			if (known != null) {
 				byStyle.set(style, known);
-				bySource.set(source, known);
+				if (!sameSrc && !bySource.exists(source)) bySource.set(source, known);
 			}
 		}
 		if (known != null) {

@@ -48,22 +48,30 @@ class BoxRare {
 	public var widows(default, null) = 2.0;
 	// tables: border-collapse, border-spacing (horizontal, vertical), table-layout, caption-side, empty-cells
 	public var borderCollapse(default, null) = false;
-	public var borderSpacing(default, null):Array<Float> = [0, 0];
+	public var borderSpacing(default, null):Array<Float> = ZERO_SPACING;
 	public var tableLayout(default, null) = "auto";
 	public var captionSide(default, null) = "top";
 	public var emptyCells(default, null) = "show";
 	// the grid's: its templates, auto tracks, areas, auto-flow, an item's lines (start and end, rows then columns)
-	public var gridTemplateRows(default, null):Array<CssTerm> = [Keyword("none")];
-	public var gridTemplateColumns(default, null):Array<CssTerm> = [Keyword("none")];
-	public var gridAutoRows(default, null):Array<CssTerm> = [Keyword("auto")];
-	public var gridAutoColumns(default, null):Array<CssTerm> = [Keyword("auto")];
-	public var gridTemplateAreas(default, null):Array<CssTerm> = [Keyword("none")];
-	public var gridAutoFlow(default, null):Array<CssTerm> = [Keyword("row")];
-	public var gridLines(default, null):Array<Array<CssTerm>> = [[Keyword("auto")], [Keyword("auto")], [Keyword("auto")], [Keyword("auto")]];
+	public var gridTemplateRows(default, null):Array<CssTerm> = TERM_NONE;
+	public var gridTemplateColumns(default, null):Array<CssTerm> = TERM_NONE;
+	public var gridAutoRows(default, null):Array<CssTerm> = TERM_AUTO;
+	public var gridAutoColumns(default, null):Array<CssTerm> = TERM_AUTO;
+	public var gridTemplateAreas(default, null):Array<CssTerm> = TERM_NONE;
+	public var gridAutoFlow(default, null):Array<CssTerm> = TERM_ROW;
+	public var gridLines(default, null):Array<Array<CssTerm>> = TERM_GRID_LINES;
 	// transform's functions and transform-origin
-	public var transform(default, null):Array<CssTerm> = [Keyword("none")];
-	public var transformOrigin(default, null):Array<CssTerm> = [Percentage(50), Percentage(50)];
-	public var fontPalette(default, null):Array<CssTerm> = [Keyword("normal")];
+	public var transform(default, null):Array<CssTerm> = TERM_NONE;
+	public var transformOrigin(default, null):Array<CssTerm> = TERM_ORIGIN;
+	public var fontPalette(default, null):Array<CssTerm> = TERM_NORMAL;
+
+	static final ZERO_SPACING:Array<Float> = [0, 0];
+	static final TERM_NONE:Array<CssTerm> = [Keyword("none")];
+	static final TERM_AUTO:Array<CssTerm> = [Keyword("auto")];
+	static final TERM_ROW:Array<CssTerm> = [Keyword("row")];
+	static final TERM_GRID_LINES:Array<Array<CssTerm>> = [TERM_AUTO, TERM_AUTO, TERM_AUTO, TERM_AUTO];
+	static final TERM_ORIGIN:Array<CssTerm> = [Percentage(50), Percentage(50)];
+	static final TERM_NORMAL:Array<CssTerm> = [Keyword("normal")];
 	// text-decoration-thickness: from-font
 	public var fromFont(default, null) = false;
 	// anchor positioning: anchor-name, position-anchor, and raw inset/size terms containing anchor()/anchor-size()

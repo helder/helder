@@ -24,6 +24,7 @@ class Fragments {
 	public static inline var FLAG_SPOILED = 1 << 5;
 	public static inline var FLAG_DROPPED = 1 << 6;
 	public static inline var FLAG_INK_VALID = 1 << 7;
+	public static inline var FLAG_HAS_STICKY = 1 << 8;
 
 	public var count(default, null) = 0;
 	// (how many times cleared: a fragment's id another's after it)
@@ -39,13 +40,19 @@ class Fragments {
 	public final runs:Array<Null<ShapedRun>> = [];
 	// (by run: a line's plain text whose run is made when first asked for, glyphs(): its content, item, units
 	// and fonts, the layout's palettes)
+	@:allow(helder.engine.ui.box.BoxPainter, helder.engine.ui.box.UiPainter)
 	final lazyContent:Array<Null<helder.engine.ui.flow.InlineContent>> = [];
+	@:allow(helder.engine.ui.box.UiPainter)
 	final lazyItem:Array<Int> = [];
+	@:allow(helder.engine.ui.box.UiPainter)
 	final lazyStart:Array<Int> = [];
+	@:allow(helder.engine.ui.box.UiPainter)
 	final lazyEnd:Array<Int> = [];
+	@:allow(helder.engine.ui.box.BoxPainter, helder.engine.ui.box.UiPainter)
 	final lazyFonts:Array<Null<helder.engine.text.FontSet>> = [];
 	var palettes:Null<FontMatch> = null;
 	var positionedClips:Null<haxe.ds.IntMap<Array<Int>>> = null;
+	public var hasFirstLine(default, null) = false;
 
 	public function new() {}
 
@@ -55,6 +62,7 @@ class Fragments {
 		for (i in 0...count) boxes[i] = null;
 		count = 0;
 		epoch++;
+		hasFirstLine = false;
 		saved = null;
 		runs.resize(0);
 		made.resize(0);
@@ -87,6 +95,9 @@ class Fragments {
 	public inline function clipsToBox(id:Int):Bool
 		return (meta[id << 2] & FLAG_CLIP_TO_BOX) != 0;
 
+	public inline function hasSticky(id:Int):Bool
+		return (meta[id << 2] & FLAG_HAS_STICKY) != 0;
+
 	public inline function flags(id:Int):Int
 		return meta[id << 2] & ~KIND_MASK;
 
@@ -96,7 +107,7 @@ class Fragments {
 		var clips:Null<Array<Int>> = null;
 		while (source >= 0 && source != containing) {
 			var ancestor = box(source);
-			if (kind(source) == BOX && ancestor.absolute && ancestor.style.rare.clip != null) (clips ??= []).push(source);
+			if (kind(source) == BOX && ancestor.absolute && ancestor.style.hasClip()) (clips ??= []).push(source);
 			var inherited = clipsOfPositioned(source);
 			if (inherited != null) for (clip in inherited) (clips ??= []).push(clip);
 			source = parent(source);
@@ -123,7 +134,12 @@ class Fragments {
 		links[o + 1] = -1;
 		links[o + 2] = -1;
 		links[o + 3] = -1;
-		meta[o] = kind & KIND_MASK;
+		var m = kind & KIND_MASK;
+		if (box != null) {
+			if (m == BOX && box.style != null && box.style.position == "sticky") m |= FLAG_HAS_STICKY;
+			if (!hasFirstLine && box.firstLine != null) hasFirstLine = true;
+		}
+		meta[o] = m;
 		meta[o + 1] = 0;
 		meta[o + 2] = 0;
 		meta[o + 3] = -1;
@@ -270,6 +286,13 @@ class Fragments {
 		var last = links[po + 2];
 		if (last < 0) links[po + 1] = child else links[(last << 2) + 3] = child;
 		links[po + 2] = child;
+		if ((meta[co] & FLAG_HAS_STICKY) != 0) {
+			var up = parent;
+			while (up >= 0 && (meta[up << 2] & FLAG_HAS_STICKY) == 0) {
+				meta[up << 2] |= FLAG_HAS_STICKY;
+				up = links[up << 2];
+			}
+		}
 	}
 
 	// (a fragment's children as it had them before the first was taken: each one's id and place, in order)

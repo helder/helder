@@ -274,6 +274,15 @@ class LineBuilder {
 		var overP = -1, overUsed = 0.0;
 		// (nothing on the line yet but boxes' edges and spaces removed at its start: no soft break)
 		var content = false;
+		var anyCuts = false;
+		var cutFlag = minimum ? InlineContent.ANYWHERE : InlineContent.BREAK_WORD;
+		inline function finishOverflow(limit:Int) {
+			if (anyCuts) cut(p, u, x0, avail, limit)
+			else {
+				var forced = limit < n && c.pieceBreak(limit) & LineBreaks.STATUS == LineBreaks.FORCED;
+				end(limit, startOf(limit), forced ? FORCED : 0, x - trailing);
+			}
+		}
 		var i = p;
 		while (i < n) {
 			if (i > p) {
@@ -283,7 +292,7 @@ class LineBuilder {
 					// (the first line ends where its ::first-line content does, as if laid out alone)
 					if (x - trailing <= avail + EPSILON) end(i, startOf(i), 0, x - trailing);
 					else if (fitP >= 0) end(fitP, startOf(fitP), fitFlags, fitUsed);
-					else cut(p, u, x0, avail, i);
+					else finishOverflow(i);
 					return;
 				}
 				if (s == LineBreaks.FORCED) {
@@ -291,7 +300,7 @@ class LineBuilder {
 					if (x - trailing <= avail + EPSILON) end(i, startOf(i), FORCED, x - trailing);
 					else if (fitP >= 0) end(fitP, startOf(fitP), fitFlags, fitUsed);
 					else if (overP >= 0 && overUsed < x - trailing) end(overP, startOf(overP), HYPHENATED, overUsed);
-					else cut(p, u, x0, avail, i);
+					else finishOverflow(i);
 					return;
 				}
 				if (s == LineBreaks.ALLOWED) {
@@ -316,14 +325,22 @@ class LineBuilder {
 						end(overP, startOf(overP), HYPHENATED, overUsed);
 						return;
 					} else {
-						cut(p, u, x0, avail, i);
+						finishOverflow(i);
 						return;
 					}
 				}
 			}
-			var w = leading(i, content) ? 0 : advance(i, i == p ? u : c.pieceStart(i), c.pieceEnd(i), x);
-			if (!content && (solid(i) || c.pieceKind(i) != InlineContent.ITEM && !leading(i, false))) content = true;
-			trailing = trail(i, w, trailing);
+			var k = c.pieceKind(i);
+			var item = c.pieceItem(i);
+			var fl = c.flags(item);
+			if (!anyCuts && fl & InlineContent.WRAPS != 0 && fl & cutFlag != 0) anyCuts = true;
+			var isLeading = !content && k == InlineContent.SPACE && fl & InlineContent.COLLAPSIBLE != 0;
+			var w = isLeading ? 0.0 : (i > p && k != InlineContent.TAB) ? c.pieceWidth(i) : advance(i, i == p ? u : c.pieceStart(i), c.pieceEnd(i), x);
+			var isSolid = k == InlineContent.WORD || ((k == InlineContent.SPACE || k == InlineContent.TAB) ? fl & InlineContent.HANGS == 0 : c.kind(item) == Atomic);
+			if (!content && (isSolid || (k != InlineContent.ITEM && !isLeading))) content = true;
+			if ((k == InlineContent.SPACE || k == InlineContent.TAB) && fl & InlineContent.HANGS != 0) trailing += w
+			else if (isSolid) trailing = 0
+			else if (trailing > 0 && k == InlineContent.ITEM && c.kind(item) == Close) trailing += w;
 			x += w;
 			i++;
 		}
@@ -331,7 +348,7 @@ class LineBuilder {
 		if (used <= avail + EPSILON) end(n, c.text.length, 0, used);
 		else if (fitP >= 0) end(fitP, startOf(fitP), fitFlags, fitUsed);
 		else if (overP >= 0 && overUsed < used) end(overP, startOf(overP), HYPHENATED, overUsed);
-		else cut(p, u, x0, avail, n);
+		else finishOverflow(n);
 	}
 
 	// (what is left out of a line's fit after piece i: the spaces that hang

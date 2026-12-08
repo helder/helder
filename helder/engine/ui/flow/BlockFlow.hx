@@ -1131,7 +1131,7 @@ class BlockFlow implements FormattingContext {
 		cs.left = 0;
 		cs.top = 0;
 		var selfY = jy != "" && !Math.isNaN(top) && !Math.isNaN(bottom) && !Math.isNaN(mt) && !Math.isNaN(mb);
-		var stretch = !replaced && !ratio && jy == "" && !StringTools.endsWith(b.style.rare.heightKeyword, "-content") && Math.isNaN(anchorH) && Math.isNaN(size(s.height, cbh, s.borderBox, bpy)) && !Math.isNaN(top) && !Math.isNaN(bottom);
+		var stretch = !replaced && !ratio && jy == "" && !StringTools.endsWith(b.style.heightKeyword(), "-content") && Math.isNaN(anchorH) && Math.isNaN(size(s.height, cbh, s.borderBox, bpy)) && !Math.isNaN(top) && !Math.isNaN(bottom);
 		if (!Math.isNaN(anchorH)) {
 			cs.fixedHeight = clampHeight(s, cbh, bpy, Math.max(0, anchorH)) + bpy;
 		} else if (stretch) {
@@ -1386,7 +1386,7 @@ class BlockFlow implements FormattingContext {
 	// (width's min-content, max-content or fit-content, Sizing 3 §3.2: its content width from its intrinsic sizes, the
 	// room its margins leave the fit's; NaN: none of them)
 	public static function sizing(box:Box, space:Space, cb:Float, ml:Float, mr:Float, bpx:Float, intrinsic:() -> Void):Float {
-		var k = box.style.rare.widthKeyword;
+		var k = box.style.widthKeyword();
 		if (k != "min-content" && k != "max-content" && button(box)) k = "fit-content";
 		if (k != "min-content" && k != "max-content" && k != "fit-content") return Math.NaN;
 		intrinsic();

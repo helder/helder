@@ -226,11 +226,20 @@ class CssBoxStyle extends ComputedBoxStyle {
 				case "visibility": cast computed.ui.visibility;
 				case "pointer-events": cast computed.ui.pointerEvents;
 				case "float": cast computed.box.float;
+				case "clear": cast computed.box.clear;
 				case "box-sizing": cast computed.box.boxSizing;
 				case "overflow-x": cast computed.box.overflowX;
 				case "overflow-y": cast computed.box.overflowY;
 				case "unicode-bidi": cast computed.box.unicodeBidi;
 				case "position": cast computed.position.position;
+				case "border-top-style": cast computed.border.borderTopStyle;
+				case "border-right-style": cast computed.border.borderRightStyle;
+				case "border-bottom-style": cast computed.border.borderBottomStyle;
+				case "border-left-style": cast computed.border.borderLeftStyle;
+				case "flex-direction": cast computed.container.flexDirection;
+				case "mix-blend-mode": cast computed.effects.mixBlendMode;
+				case "isolation": cast computed.effects.isolation;
+				case "column-span": cast computed.paged.columnSpan;
 				case "outline-style": cast computed.outline.outlineStyle;
 				case "text-decoration-style": cast computed.decoration.textDecorationStyle;
 				case _: -2;
@@ -238,6 +247,57 @@ class CssBoxStyle extends ComputedBoxStyle {
 			if (k >= 0) return CssProperties.keywords(cast ComputedBoxStyle.idOf(p))[k];
 		}
 		return super.keyword(p);
+	}
+
+	override public function widthKeyword():String {
+		if (rareRead != null) return rareRead.widthKeyword;
+		if (anonymous) return "auto";
+		var l = computed.box.width;
+		return l.kind == Word ? (l.keyword ?? "") : l.kind == Other ? keyword("width") : "";
+	}
+
+	override public function heightKeyword():String {
+		if (rareRead != null) return rareRead.heightKeyword;
+		if (anonymous) return "auto";
+		var l = computed.box.height;
+		return l.kind == Word ? (l.keyword ?? "") : l.kind == Other ? keyword("height") : "";
+	}
+
+	override public function zIndex():Null<Int> {
+		if (rareRead != null) return rareRead.zIndex;
+		if (anonymous) return null;
+		var z = computed.position.zIndex;
+		return z == z ? Std.int(z) : null;
+	}
+
+	override public function hasClip():Bool {
+		if (rareRead != null) return rareRead.clip != null;
+		if (anonymous) return false;
+		var ct = computed.box.clip;
+		return ct.length == 1 && ct[0].match(Func("rect", [_, Delim(","), _, Delim(","), _, Delim(","), _]));
+	}
+
+	override public function pointerEventsNone():Bool {
+		if (rareRead != null) return rareRead.pointerEvents == "none";
+		var pe = computed.ui.pointerEvents;
+		return pe == None || (pe == Other && keyword("pointer-events") == "none");
+	}
+
+	override public function fromFont():Bool {
+		if (rareRead != null) return rareRead.fromFont;
+		if (anonymous) return false;
+		var l = computed.decoration.textDecorationThickness;
+		return l.kind == Word ? l.keyword == "from-font" : l.kind == Other && super.fromFont();
+	}
+
+	override function hasAnchorFunc():Bool {
+		var pos = computed.position, bx = computed.box;
+		inline function maybe(l:CssLength):Bool
+			return l.kind == Other || l.kind == Mixed;
+		if (!maybe(pos.top) && !maybe(pos.right) && !maybe(pos.bottom) && !maybe(pos.left) && !maybe(bx.width) && !maybe(bx.height)
+			&& !maybe(bx.minWidth) && !maybe(bx.minHeight) && !maybe(bx.maxWidth) && !maybe(bx.maxHeight))
+			return false;
+		return super.hasAnchorFunc();
 	}
 
 	override public function px(p:String):Float {

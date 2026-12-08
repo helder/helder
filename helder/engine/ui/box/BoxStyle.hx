@@ -705,17 +705,40 @@ class BoxStyle {
 	function get_absolute():Bool
 		return position == "absolute" || position == "fixed";
 
+	// width/height sizing keywords without forcing BoxRare allocation
+	public function widthKeyword():String
+		return rareRead != null ? rareRead.widthKeyword : "";
+
+	public function heightKeyword():String
+		return rareRead != null ? rareRead.heightKeyword : "";
+
+	public function minWidthKeyword():String
+		return rareRead != null ? rareRead.minWidthKeyword : "";
+
+	public function maxWidthKeyword():String
+		return rareRead != null ? rareRead.maxWidthKeyword : "";
+
+	public function hasClip():Bool
+		return rareRead != null && rareRead.clip != null;
+
+	public function pointerEventsNone():Bool
+		return rareRead != null && rareRead.pointerEvents == "none";
+
+	public function fromFont():Bool
+		return rareRead != null && rareRead.fromFont;
+
 	// width: min-content, max-content or fit-content (Sizing 3 §3.2)
 	public var contentSized(get, never):Bool;
 
 	function get_contentSized():Bool {
-		var k = rare.widthKeyword;
+		var k = widthKeyword();
 		return k == "min-content" || k == "max-content" || k == "fit-content";
 	}
 
 	// CSS Masking 1: clip's offsets are from the border box's top and left.
 	@:allow(helder.engine.ui.box.PaintOrder)
 	function positionedClip(x:Float, y:Float, w:Float, h:Float):Null<Array<Float>> {
+		if (!hasClip()) return null;
 		var c = rare.clip;
 		if (c == null) return null;
 		var t = Lens.resolve(c[0], Math.NaN, 0), r = Lens.resolve(c[1], Math.NaN, w);
@@ -818,8 +841,8 @@ class BoxStyle {
 		return trait(RTL);
 
 	// z-index: null for auto
-	public inline function zIndex():Null<Int>
-		return rare.zIndex;
+	public function zIndex():Null<Int>
+		return rareRead != null ? rareRead.zIndex : null;
 
 	public var opacity(get, never):Float;
 

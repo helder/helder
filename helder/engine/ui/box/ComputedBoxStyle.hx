@@ -404,33 +404,38 @@ class ComputedBoxStyle extends BoxStyle {
 	override function readPaint() {
 		paintRead = true;
 		bgColor = color("background-color");
-		var images = BackgroundParts.split(terms("background-image"));
-		if (!(images.length == 1 && (images[0].length == 0 || images[0][0].match(Keyword("none"))))) bgParts = new BackgroundParts(images, split(terms("background-clip")), split(terms("background-origin")), split(terms("background-size")),
-				split(terms("background-repeat")), split(terms("background-position-x")), split(terms("background-position-y")), split(terms("background-attachment")));
-		// (the colour's clip: the bottom layer's)
-		var clips = bgParts != null ? bgParts.clips : BackgroundParts.split(terms("background-clip"));
-		bgClip = switch clips[(images.length - 1) % clips.length] {
-			case [Keyword(k)]: k;
-			case _: "border-box";
+		var bgImg = terms("background-image");
+		if (bgImg.length > 0 && !(bgImg.length == 1 && bgImg[0].match(Keyword("none")))) {
+			var images = BackgroundParts.split(bgImg);
+			if (!(images.length == 1 && (images[0].length == 0 || images[0][0].match(Keyword("none"))))) {
+				bgParts = new BackgroundParts(images, split(terms("background-clip")), split(terms("background-origin")), split(terms("background-size")),
+					split(terms("background-repeat")), split(terms("background-position-x")), split(terms("background-position-y")), split(terms("background-attachment")));
+				var clips = bgParts.clips;
+				bgClip = switch clips[(images.length - 1) % clips.length] {
+					case [Keyword(k)]: k;
+					case _: "border-box";
+				}
+			} else {
+				var clip = keyword("background-clip");
+				bgClip = clip == "" ? "border-box" : clip;
+			}
+		} else {
+			var clip = keyword("background-clip");
+			bgClip = clip == "" ? "border-box" : clip;
 		}
-		var r = [], any = false;
-		for (c in CORNERS) switch terms('border-$c-radius') {
-			case [a, b]:
-				r.push(a);
-				r.push(b);
-				if (!zero(a) || !zero(b)) any = true;
-			case [a]:
-				r.push(a);
-				r.push(a);
-				if (!zero(a)) any = true;
-			case _:
-				r.push(Number(0, true));
-				r.push(Number(0, true));
+		var c0 = terms(CORNER_PROPS[0]), c1 = terms(CORNER_PROPS[1]), c2 = terms(CORNER_PROPS[2]), c3 = terms(CORNER_PROPS[3]);
+		if (nonZeroCorner(c0) || nonZeroCorner(c1) || nonZeroCorner(c2) || nonZeroCorner(c3)) {
+			var r:Array<CssTerm> = [];
+			pushCorner(r, c0);
+			pushCorner(r, c1);
+			pushCorner(r, c2);
+			pushCorner(r, c3);
+			radiusTerms = r;
 		}
-		if (any) radiusTerms = r;
-		for (k in 0...SIDES.length) {
-			sideStyles.push(keyword(SIDE_NAMES[12 + k]));
-			sideColors.push(color(SIDE_NAMES[16 + k]));
+		for (k in 0...4) {
+			var st = keyword(SIDE_NAMES[12 + k]);
+			sideStyles.push(st);
+			sideColors.push(st == "none" || st == "hidden" || st == "" ? 0 : color(SIDE_NAMES[16 + k]));
 		}
 		var shadow = terms("box-shadow");
 		if (shadow.length > 0 && !shadow[0].match(Keyword("none"))) {
@@ -462,6 +467,31 @@ class ComputedBoxStyle extends BoxStyle {
 			}
 		}
 	}
+
+	static inline function nonZeroCorner(t:Array<CssTerm>):Bool {
+		return switch t {
+			case [a, b]: !zero(a) || !zero(b);
+			case [a]: !zero(a);
+			case _: false;
+		}
+	}
+
+	static inline function pushCorner(r:Array<CssTerm>, t:Array<CssTerm>) {
+		switch t {
+			case [a, b]:
+				r.push(a);
+				r.push(b);
+			case [a]:
+				r.push(a);
+				r.push(a);
+			case _:
+				r.push(ZERO_TERM);
+				r.push(ZERO_TERM);
+		}
+	}
+
+	static final ZERO_TERM = CssTerm.Number(0, true);
+	static final CORNER_PROPS = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
 
 	static function zero(t:CssTerm):Bool
 		return switch t {
@@ -551,14 +581,17 @@ class ComputedBoxStyle extends BoxStyle {
 			| (keyword("text-wrap-mode") != "nowrap" ? BoxStyle.WRAPS : 0)
 			| (x == "auto" || x == "scroll" || y == "auto" || y == "scroll" ? BoxStyle.SCROLLS : 0) | (x == "hidden" || y == "hidden" ? BoxStyle.HIDDEN_OVERFLOW : 0)
 			| (moved ? BoxStyle.MOVED : 0) | (!anonymous && keyword("content-visibility") == "hidden" ? BoxStyle.CONTENT_HIDDEN : 0);
-		var blend = !anonymous && keyword("mix-blend-mode") != "normal" && keyword("mix-blend-mode") != "";
+		var mbm = anonymous ? "" : keyword("mix-blend-mode");
+		var blend = !anonymous && mbm != "normal" && mbm != "";
 		var iso = !anonymous && keyword("isolation") == "isolate";
-		var bd = !anonymous && keyword("backdrop-filter") != "none" && terms("backdrop-filter").length > 0;
+		var bdf = anonymous ? null : terms("backdrop-filter");
+		var bd = bdf != null && bdf.length > 0 && !(bdf.length == 1 && bdf[0].match(Keyword("none")));
 		var mc = !anonymous && (keyword("column-count") != "auto" || keyword("column-width") != "auto");
-		var anc = !anonymous && keyword("anchor-name") != "none" && terms("anchor-name").length > 0;
+		var an = anonymous ? null : terms("anchor-name");
+		var anc = an != null && an.length > 0 && !(an.length == 1 && an[0].match(Keyword("none")));
 		var spanAll = !anonymous && keyword("column-span") == "all";
 		var usesAnc = !anonymous && hasAnchorFunc();
-		var stacks = positioned && rare.zIndex != null || opacity < 1 || moved
+		var stacks = positioned && zIndex() != null || opacity < 1 || moved
 			|| positionWord == "fixed" || containment.stacking || iso || blend || bd;
 		// (Masking 1 §5, §7.1: a stacking context)
 		var shaped = !anonymous && (keyword("clip-path") != "none" || !imageless(terms("mask-image")));
@@ -633,6 +666,37 @@ class ComputedBoxStyle extends BoxStyle {
 		}
 	}
 
+	override public function widthKeyword():String
+		return rareRead != null ? rareRead.widthKeyword : keyword("width");
+
+	override public function heightKeyword():String
+		return rareRead != null ? rareRead.heightKeyword : keyword("height");
+
+	override public function zIndex():Null<Int> {
+		if (rareRead != null) return rareRead.zIndex;
+		return switch terms("z-index") {
+			case [Number(v, _)]: Std.int(v);
+			case _: null;
+		}
+	}
+
+	override public function hasClip():Bool {
+		if (rareRead != null) return rareRead.clip != null;
+		var ct = terms("clip");
+		return ct.length == 1 && ct[0].match(Func("rect", [_, Delim(","), _, Delim(","), _, Delim(","), _]));
+	}
+
+	override public function pointerEventsNone():Bool
+		return rareRead != null ? rareRead.pointerEvents == "none" : keyword("pointer-events") == "none";
+
+	override public function fromFont():Bool {
+		if (rareRead != null) return rareRead.fromFont;
+		return switch terms("text-decoration-thickness") {
+			case [Keyword("from-font")]: true;
+			case _: false;
+		}
+	}
+
 	override function readRare():BoxRare {
 		var r = new BoxRare();
 		r.widthKeyword = keyword("width");
@@ -681,7 +745,7 @@ class ComputedBoxStyle extends BoxStyle {
 		r.borderSpacing = switch terms("border-spacing") {
 			case [Dimension(a, _), Dimension(b, _)]: [a, b];
 			case [Dimension(a, _)]: [a, a];
-			case _: [0, 0];
+			case _: BoxRare.ZERO_SPACING;
 		}
 		r.tableLayout = keyword("table-layout");
 		r.captionSide = keyword("caption-side");

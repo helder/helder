@@ -70,6 +70,9 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	// (and those of the runs drawn where they are placed (runText), with that place)
 	var placed = new ObjectMap<ShapedRun, PlacedParagraph>();
 	var oldPlaced = new ObjectMap<ShapedRun, PlacedParagraph>();
+	// (direct lazy text paragraphs keyed by Fragments + run index, skipping ShapedRun allocation)
+	var lazyPlaced = new ObjectMap<Fragments, LazyCache>();
+	var oldLazyPlaced = new ObjectMap<Fragments, LazyCache>();
 	var redrawn = new Map<String, Image>();
 
 	static inline var THIN = 2.5;
@@ -145,6 +148,10 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		oldPlaced = placed;
 		placed = pp;
 		placed.clear();
+		var lp = oldLazyPlaced;
+		oldLazyPlaced = lazyPlaced;
+		lazyPlaced = lp;
+		lazyPlaced.clear();
 		if (framed) {
 			// (a retained scroller/composited layer may skip repainting for a few frames while another layer paints:
 			// keep its cached ClipMasks alive across those frames instead of evicting after 1 frame)
@@ -565,36 +572,144 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 			canvas.text(kept.paragraph, kept.x0, kept.base, kept.paragraph.width, Left, color);
 			return true;
 		}
-		inline function sx(k:Int):Float {
-			var gx = x + run.x(k);
-			return snap ? Math.floor(gx * 4 + 0.5 + 1e-3) / 4 : gx;
+		var snapBase = snap ? Math.round(baseline) : baseline;
+		var gx0 = x + run.x(0), x0 = snap ? Math.floor(gx0 * 4 + 0.5 + 1e-3) / 4 : gx0;
+		var ry0 = run.y(0), base = ry0 == 0 ? snapBase : (snap ? Math.round(baseline + ry0) : baseline + ry0);
+		var maxRx = run.x(0);
+		for (k in 1...n) {
+			var rx = run.x(k);
+			if (rx > maxRx) maxRx = rx;
 		}
-		inline function sy(k:Int):Float {
-			var gy = baseline + run.y(k);
-			return snap ? Math.round(gy) : gy;
-		}
-		var x0 = sx(0), base = sy(0), right = x0;
-		for (k in 0...n) if (sx(k) > right) right = sx(k);
-		var w = right - x0 + run.size;
-		var p = new RunParagraph(w, run.size, w, 0, run.size, [{top: 0, baseline: 0, width: w, height: run.size, start: 0, end: n}]);
-		var oblique = run.skew != 0;
-		p.faces.resize(n);
-		p.ids.resize(n);
-		p.xs.resize(n);
-		p.dys.resize(n);
-		p.sizes.resize(n);
-		p.obliques.resize(n);
-		p.spans.resize(n);
+		var gxMax = x + maxRx;
+		var right = snap ? Math.floor(gxMax * 4 + 0.5 + 1e-3) / 4 : gxMax;
+		var face = run.face, size = run.size, oblique = run.skew != 0;
+		var w = right - x0 + size;
+		var p = new RunParagraph(w, size, w, 0, size, [{top: 0, baseline: 0, width: w, height: size, start: 0, end: n}]);
+		var pFaces = p.faces, pIds = p.ids, pXs = p.xs, pDys = p.dys, pSizes = p.sizes, pObliques = p.obliques, pSpans = p.spans;
+		pFaces.resize(n);
+		pIds.resize(n);
+		pXs.resize(n);
+		pDys.resize(n);
+		pSizes.resize(n);
+		pObliques.resize(n);
+		pSpans.resize(n);
 		for (k in 0...n) {
-			p.faces[k] = run.face;
-			p.ids[k] = run.id(k);
-			p.xs[k] = sx(k) - x0;
-			p.dys[k] = sy(k) - base;
-			p.sizes[k] = run.size;
-			p.obliques[k] = oblique;
-			p.spans[k] = -1;
+			var gx = x + run.x(k);
+			var px = snap ? Math.floor(gx * 4 + 0.5 + 1e-3) / 4 : gx;
+			var ry = run.y(k);
+			var py = ry == 0 ? snapBase : (snap ? Math.round(baseline + ry) : baseline + ry);
+			pFaces[k] = face;
+			pIds[k] = run.id(k);
+			pXs[k] = px - x0;
+			pDys[k] = py - base;
+			pSizes[k] = size;
+			pObliques[k] = oblique;
+			pSpans[k] = -1;
 		}
 		placed.set(run, new PlacedParagraph(p, x, baseline, snap, x0, base));
+		canvas.text(p, x0, base, w, Left, color);
+		return true;
+	}
+
+	// Direct lazy plain-text draw: reads glyphs straight from InlineShaper into RunParagraph
+	// without allocating an intermediate ShapedRun or computing unused UTF-16 cluster ranges.
+	@:allow(helder.engine.ui.box.BoxPainter)
+	function runLazyText(f:Fragments, r:Int, x:Float, baseline:Float, snap:Bool, color:Color):Bool {
+		if (color.a == 0) return true;
+		var cache = lazyPlaced.get(f);
+		if (cache == null) {
+			cache = new LazyCache(f.epoch);
+			lazyPlaced.set(f, cache);
+		} else if (cache.epoch != f.epoch) {
+			cache.epoch = f.epoch;
+			cache.map.clear();
+		} else {
+			var kept = cache.map.get(r);
+			if (kept != null && kept.x == x && kept.y == baseline && kept.snap == snap) {
+				canvas.text(kept.paragraph, kept.x0, kept.base, kept.paragraph.width, Left, color);
+				return true;
+			}
+		}
+		var old = oldLazyPlaced.get(f);
+		if (old != null && old.epoch == f.epoch) {
+			var kept = old.map.get(r);
+			if (kept != null && kept.x == x && kept.y == baseline && kept.snap == snap) {
+				cache.map.set(r, kept);
+				canvas.text(kept.paragraph, kept.x0, kept.base, kept.paragraph.width, Left, color);
+				return true;
+			}
+		}
+		var c = f.lazyContent[r];
+		var fonts = f.lazyFonts[r];
+		if (c == null || fonts == null) return true;
+		var face = fonts.first;
+		var size = fonts.sizeOf(face);
+		var oblique = fonts.oblique && (face == fonts.primary || !face.italic);
+		var n = helder.engine.ui.flow.LazyText.collect(c, f.lazyItem[r], f.lazyStart[r], f.lazyEnd[r], false);
+		if (n == 0) return true;
+		var ids = helder.engine.ui.flow.LazyText.sIds;
+		var xs = helder.engine.ui.flow.LazyText.sXs;
+		var anyY = helder.engine.ui.flow.LazyText.sAnyY;
+		var snapBase = snap ? Math.round(baseline) : baseline;
+		var gx0 = x + xs[0], x0 = snap ? Math.floor(gx0 * 4 + 0.5 + 1e-3) / 4 : gx0;
+		var base = snapBase;
+		if (anyY) {
+			var ry0 = helder.engine.ui.flow.LazyText.sYs[0];
+			if (ry0 != 0) base = snap ? Math.round(baseline + ry0) : baseline + ry0;
+		}
+		var gxMax = x + helder.engine.ui.flow.LazyText.sMaxRx;
+		var right = snap ? Math.floor(gxMax * 4 + 0.5 + 1e-3) / 4 : gxMax;
+		var w = right - x0 + size;
+		var p = new RunParagraph(w, size, w, 0, size, [{top: 0, baseline: 0, width: w, height: size, start: 0, end: n}]);
+		var pFaces = p.faces, pIds = p.ids, pXs = p.xs, pDys = p.dys, pSizes = p.sizes, pObliques = p.obliques, pSpans = p.spans;
+		pFaces.resize(n);
+		pIds.resize(n);
+		pXs.resize(n);
+		pDys.resize(n);
+		pSizes.resize(n);
+		pObliques.resize(n);
+		pSpans.resize(n);
+		if (!anyY) {
+			if (snap) {
+				var xShift = x * 4 + 0.5 + 1e-3;
+				for (k in 0...n) {
+					pFaces[k] = face;
+					pIds[k] = ids[k];
+					pXs[k] = Math.floor(xShift + xs[k] * 4) * 0.25 - x0;
+					pDys[k] = 0.0;
+					pSizes[k] = size;
+					pObliques[k] = oblique;
+					pSpans[k] = -1;
+				}
+			} else {
+				var dx = x - x0;
+				for (k in 0...n) {
+					pFaces[k] = face;
+					pIds[k] = ids[k];
+					pXs[k] = dx + xs[k];
+					pDys[k] = 0.0;
+					pSizes[k] = size;
+					pObliques[k] = oblique;
+					pSpans[k] = -1;
+				}
+			}
+		} else {
+			var ys = helder.engine.ui.flow.LazyText.sYs;
+			for (k in 0...n) {
+				var gx = x + xs[k];
+				var px = snap ? Math.floor(gx * 4 + 0.5 + 1e-3) / 4 : gx;
+				var ry = ys[k];
+				var py = ry == 0 ? snapBase : (snap ? Math.round(baseline + ry) : baseline + ry);
+				pFaces[k] = face;
+				pIds[k] = ids[k];
+				pXs[k] = px - x0;
+				pDys[k] = py - base;
+				pSizes[k] = size;
+				pObliques[k] = oblique;
+				pSpans[k] = -1;
+			}
+		}
+		cache.map.set(r, new PlacedParagraph(p, x, baseline, snap, x0, base));
 		canvas.text(p, x0, base, w, Left, color);
 		return true;
 	}
@@ -855,6 +970,14 @@ private class Shape {
 	public var radius:Float;
 	public var corners:Null<Corners>;
 	public var next:Int;
+}
+
+private class LazyCache {
+	public var epoch:Int;
+	public final map = new haxe.ds.IntMap<PlacedParagraph>();
+
+	public function new(epoch:Int)
+		this.epoch = epoch;
 }
 
 // (a run's paragraph as drawn where it was placed: x, y and snap given, its first glyph's place)

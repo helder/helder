@@ -379,18 +379,37 @@ class InlineContent {
 	// (the items in order with their processed text: white space, transforms)
 	static final openScratch:Array<Int> = [];
 	static final styleScratch:Array<Int> = [];
+	static final chunkStr:Array<Null<String>> = [];
+	static final chunkA:Array<Int> = [];
+	static final chunkB:Array<Int> = [];
+	static final jumpScratch:Array<Int> = [];
+	static var optScratch = Bytes.alloc(0);
 
 	function process() {
-		var n = 0, cps = codes, cn = 0;
+		var n = 0, cps = codes, cn = 0, chunks = 0, cpMark = 0;
 		// (the boxes open and their styles: arrays reused, as codes is)
 		var stack = openScratch, styleStack = styleScratch;
 		stack.resize(0);
 		styleStack.resize(0);
 		styleStack.push(0);
+		var needCase = false;
+		for (st in styles) if ((st.textTransform() : Int) & InlineTransform.CASE == 1) {
+			needCase = true;
+			break;
+		}
 		// (the collapsible white space in progress: its space's item, the
 		// character before it, whether it has a segment break; a line's start)
 		var pending = false, pendingItem = -1, before = -1, segment = false;
 		var lineStart = true, letterBefore = false;
+		inline function flushCps() {
+			if (cn > cpMark) {
+				chunkStr[chunks] = null;
+				chunkA[chunks] = cpMark;
+				chunkB[chunks] = cn;
+				chunks++;
+				cpMark = cn;
+			}
+		}
 		inline function emit(c:Int, offset:Int) {
 			var len = c >= 0x10000 ? 2 : 1;
 			room(n + len);
@@ -469,16 +488,58 @@ class InlineContent {
 					var st = styles[rStyle], mode = st.whiteSpaceCollapse(), transform:Int = st.textTransform();
 					var s = raw.texts[j], item = -1, k = 0;
 					var collapse = mode == Collapse || mode == PreserveBreaks || mode == Discard;
-					while (k < s.length) {
-						var c = StringTools.fastCodeAt(s, k), len = 1;
-						if (c >= 0xD800 && c < 0xDC00 && k + 1 < s.length) {
+					var slen = s.length;
+					var fastAscii = transform == 0 && mode != Discard;
+					var baseRawOff = raw.offsets[j];
+					while (k < slen) {
+						var c = StringTools.fastCodeAt(s, k);
+						// (fast path for clean printable ASCII runs with no transform and no collapsing needed;
+						// stops before any trailing collapsible space so pending is only ever the last cps entry)
+						if (fastAscii && c >= 32 && c < 128 && !(c == 32 && (lineStart || pending))) {
+							var clean = k, prevSp = false;
+							while (clean < slen) {
+								var cc = StringTools.fastCodeAt(s, clean);
+								if (cc < 32 || cc >= 128) break;
+								if (cc == 32) {
+									if (collapse && prevSp) break;
+									prevSp = true;
+								} else prevSp = false;
+								clean++;
+							}
+							if (collapse && clean > k && StringTools.fastCodeAt(s, clean - 1) == 32) clean--;
+							var runLen = clean - k;
+							if (runLen > 0) {
+								if (pending && segment && before == 0x200B) dropPending();
+								pending = false;
+								segment = false;
+								lineStart = false;
+								if (item < 0) item = newItem(Text, rStyle, rSource);
+								room(n + runLen);
+								var baseOff = baseRawOff + k;
+								var o = offsets;
+								for (idx in 0...runLen) o[n + idx] = baseOff + idx;
+								flushCps();
+								chunkStr[chunks] = s;
+								chunkA[chunks] = k;
+								chunkB[chunks] = clean;
+								chunks++;
+								n += runLen;
+								before = StringTools.fastCodeAt(s, clean - 1);
+								if (needCase) letterBefore = isLetter(before);
+								it[I * item + I_END] = n;
+								k = clean;
+								continue;
+							}
+						}
+						var len = 1;
+						if (c >= 0xD800 && c < 0xDC00 && k + 1 < slen) {
 							var d = StringTools.fastCodeAt(s, k + 1);
 							if (d >= 0xDC00 && d < 0xE000) {
 								c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00);
 								len = 2;
 							}
 						}
-						var offset = raw.offsets[j] + k;
+						var offset = baseRawOff + k;
 						k += len;
 						// (carriage returns are spaces; segment breaks too where they are not preserved)
 						var space = c == 32 || c == 9 || c == 13;
@@ -529,19 +590,19 @@ class InlineContent {
 							letterBefore = false;
 						} else if (transform == 0) {
 							emit(c, offset);
-							letterBefore = isLetter(c);
+							if (needCase) letterBefore = isLetter(c);
 						} else {
-							var t = transformed(c, transform, letterBefore), j = 0;
-							while (j < t.length) {
-								var d = StringTools.fastCodeAt(t, j);
-								if (d >= 0xD800 && d < 0xDC00 && j + 1 < t.length) {
-									d = 0x10000 + ((d - 0xD800) << 10) + (StringTools.fastCodeAt(t, j + 1) - 0xDC00);
-									j++;
+							var t = transformed(c, transform, letterBefore), tj = 0;
+							while (tj < t.length) {
+								var d = StringTools.fastCodeAt(t, tj);
+								if (d >= 0xD800 && d < 0xDC00 && tj + 1 < t.length) {
+									d = 0x10000 + ((d - 0xD800) << 10) + (StringTools.fastCodeAt(t, tj + 1) - 0xDC00);
+									tj++;
 								}
 								emit(d, offset);
-								j++;
+								tj++;
 							}
-							letterBefore = isLetter(c);
+							if (needCase) letterBefore = isLetter(c);
 						}
 						before = c;
 						it[I * item + I_END] = n;
@@ -556,10 +617,26 @@ class InlineContent {
 			it[I * i + I_MATCH] = open;
 			it[I * open + I_MATCH] = i;
 		}
-		var buf = new StringBuf();
-		for (k in 0...cn)
-			buf.addChar(cps[k]);
-		text = buf.toString();
+		flushCps();
+		if (chunks == 0) {
+			text = "";
+		} else if (chunks == 1 && chunkStr[0] != null && chunkA[0] == 0 && chunkB[0] == chunkStr[0].length) {
+			text = chunkStr[0];
+			chunkStr[0] = null;
+		} else {
+			var buf = new StringBuf();
+			for (ci in 0...chunks) {
+				var cs = chunkStr[ci];
+				if (cs != null) {
+					buf.addSub(cs, chunkA[ci], chunkB[ci] - chunkA[ci]);
+					chunkStr[ci] = null;
+				} else {
+					for (k in chunkA[ci]...chunkB[ci])
+						buf.addChar(cps[k]);
+				}
+			}
+			text = buf.toString();
+		}
 		// (what each item's style asks, read once a style)
 		var last = -1, flags = 0, font = 0, letter = 0.0, word = 0.0;
 		for (i in 0...items) {
@@ -684,13 +761,31 @@ class InlineContent {
 			if (zero) fl = null;
 		}
 		var n = text.length;
-		var o = offsets, count = 0;
-		for (u in 0...n + 1) if (u == 0 || u >= o.length || o[u] != o[u - 1] + 1) count++;
-		var j = new Vector<Int>(2 * count), k = 0;
-		for (u in 0...n + 1) if (u == 0 || u >= o.length || o[u] != o[u - 1] + 1) {
-			j[k++] = u;
-			j[k++] = u < o.length ? o[u] : 0;
+		var o = offsets, oLen = o.length, js = jumpScratch;
+		js.resize(0);
+		var prev = oLen > 0 ? o[0] : 0;
+		js.push(0);
+		js.push(prev);
+		var lim = n < oLen ? n : oLen;
+		for (u in 1...lim) {
+			var cur = o[u];
+			if (cur != prev + 1) {
+				js.push(u);
+				js.push(cur);
+			}
+			prev = cur;
 		}
+		for (u in lim...n + 1) {
+			if (u == 0) continue;
+			var cur = u < oLen ? o[u] : 0;
+			if (u >= oLen || cur != prev + 1) {
+				js.push(u);
+				js.push(cur);
+			}
+			prev = cur;
+		}
+		var j = new Vector<Int>(js.length);
+		for (k in 0...js.length) j[k] = js[k];
 		jumps = j;
 		offsets = null;
 		// (all 0 without bidi: none kept)
@@ -1024,7 +1119,7 @@ class InlineContent {
 	function opportunities() {
 		var n = text.length;
 		if (breaks.length < n + 1) breaks = Bytes.alloc(n + 1);
-		var opts = Bytes.alloc(n + 1);
+		var opts:Null<Bytes> = null;
 		for (i in 0...items) {
 			if (it[I * i + I_END] == it[I * i + I_START]) continue;
 			var s = styles[it[I * i + I_STYLE]], o = 0;
@@ -1040,35 +1135,70 @@ class InlineContent {
 				case _:
 			}
 			if (kind(i) == Atomic) o |= LineBreaks.ATOMIC;
-			if (o != 0) opts.fill(it[I * i + I_START], it[I * i + I_END] - it[I * i + I_START], o);
+			if (o != 0) {
+				if (opts == null) {
+					if (optScratch.length < n + 1) optScratch = Bytes.alloc(n + 1);
+					opts = optScratch;
+					opts.fill(0, n + 1, 0);
+				}
+				opts.fill(it[I * i + I_START], it[I * i + I_END] - it[I * i + I_START], o);
+			}
 		}
 		analyzer.analyze(text, 0, n, breaks, opts);
 		// (white-space's wrapping, hyphens, break-spaces' spaces: each boundary by the items on its sides)
-		var a = 0;
-		for (u in 1...n) {
-			while (a < items - 1 && it[I * a + I_END] <= u - 1)
-				a++;
-			var s = breaks.get(u), status = s & LineBreaks.STATUS;
-			var before = StringTools.fastCodeAt(text, u - 1), fa = it[I * a + I_FLAGS];
-			// (break-spaces: after every preserved space)
-			if (status == LineBreaks.NONE && fa & BREAK_SPACES != 0 && (before == 32 || before == 9) && StringTools.fastCodeAt(text, u) != 10)
-				status = LineBreaks.ALLOWED;
-			// (a wrapping item that ends in a space: a break at its end, whatever starts the next, as Blink's line breaker)
-			if (status == LineBreaks.NONE && fa & WRAPS != 0 && it[I * a + I_END] == u && (before == 32 || before == 9) && StringTools.fastCodeAt(text, u) != 10)
-				status = LineBreaks.ALLOWED;
-			if (status != LineBreaks.ALLOWED) {
-				if (status != s & LineBreaks.STATUS) breaks.set(u, s & ~LineBreaks.STATUS | status);
-				continue;
+		var txt = text, br = breaks, itA = it;
+		for (a in 0...items) {
+			var aStart = itA[I * a + I_START], aEnd = itA[I * a + I_END];
+			if (aEnd <= aStart) continue;
+			var from = aStart + 1;
+			var to = aEnd < n ? aEnd + 1 : n;
+			if (from >= to) continue;
+			var fa = itA[I * a + I_FLAGS];
+			if (fa & WRAPS != 0 && fa & BREAK_SPACES == 0) {
+				var noHy = fa & NO_HYPHENS != 0;
+				for (u in from...to) {
+					var s = br.get(u), status = s & LineBreaks.STATUS;
+					if (status == LineBreaks.NONE) {
+						if (u == aEnd) {
+							var before = StringTools.fastCodeAt(txt, u - 1);
+							if ((before == 32 || before == 9) && StringTools.fastCodeAt(txt, u) != 10)
+								br.set(u, s & ~LineBreaks.STATUS | LineBreaks.ALLOWED);
+						}
+						continue;
+					}
+					if (status == LineBreaks.FORCED) continue;
+					var before = StringTools.fastCodeAt(txt, u - 1);
+					if (before == "|".code && (opts == null || (opts.get(u - 1) | opts.get(u)) == 0)) {
+						// Blink keeps a pipe inside printable ASCII text together at normal breaks.
+						var after = StringTools.fastCodeAt(txt, u);
+						if (after > 0x20 && after < 0x7F) br.set(u, s & ~LineBreaks.STATUS | LineBreaks.NONE);
+					} else if (before == 0xAD) {
+						if (noHy) br.set(u, s & ~LineBreaks.STATUS | LineBreaks.NONE) else br.set(u, s | HYPHEN);
+					}
+				}
+			} else {
+				var wraps = fa & WRAPS != 0, breakSpaces = fa & BREAK_SPACES != 0, noHy = fa & NO_HYPHENS != 0;
+				for (u in from...to) {
+					var s = br.get(u), status = s & LineBreaks.STATUS;
+					if (status == LineBreaks.FORCED) continue;
+					var before = StringTools.fastCodeAt(txt, u - 1);
+					if (status == LineBreaks.NONE) {
+						if ((before == 32 || before == 9) && StringTools.fastCodeAt(txt, u) != 10
+							&& (breakSpaces || (wraps && u == aEnd))) {
+							br.set(u, s & ~LineBreaks.STATUS | LineBreaks.ALLOWED);
+						}
+						continue;
+					}
+					if (!wraps) {
+						br.set(u, s & ~LineBreaks.STATUS | LineBreaks.NONE);
+					} else if (before == "|".code && (opts == null || (opts.get(u - 1) | opts.get(u)) == 0)) {
+						var after = StringTools.fastCodeAt(txt, u);
+						if (after > 0x20 && after < 0x7F) br.set(u, s & ~LineBreaks.STATUS | LineBreaks.NONE);
+					} else if (before == 0xAD) {
+						if (noHy) br.set(u, s & ~LineBreaks.STATUS | LineBreaks.NONE) else br.set(u, s | HYPHEN);
+					}
+				}
 			}
-			if (fa & WRAPS == 0) status = LineBreaks.NONE;
-			// Blink keeps a pipe inside printable ASCII text together at normal breaks.
-			else if (before == "|".code && (opts.get(u - 1) | opts.get(u)) == 0) {
-				var after = StringTools.fastCodeAt(text, u);
-				if (after > 0x20 && after < 0x7F) status = LineBreaks.NONE;
-			} else if (before == 0xAD) {
-				if (fa & NO_HYPHENS != 0) status = LineBreaks.NONE else s |= HYPHEN;
-			}
-			breaks.set(u, s & ~LineBreaks.STATUS | status);
 		}
 		hyphenate();
 	}
@@ -1149,27 +1279,45 @@ class InlineContent {
 	}
 
 	function split() {
+		var txt = text, br = breaks, itA = it;
 		for (i in 0...items) {
-			var k = kind(i);
+			var k:InlineItem = cast itA[I * i + I_KIND];
+			var iStart = itA[I * i + I_START], e = itA[I * i + I_END];
 			if (k != Text) {
-				var p = addPiece(ITEM, it[I * i + I_START], it[I * i + I_END], i);
+				var p = addPiece(ITEM, iStart, e, i);
 				// (a Close ends what is before it: no break before it; but a box's closing control is text: after a forced break, on the next line)
 				pb.set(2 * p + 1, k == Close && !takesBreak(i) ? LineBreaks.NONE : breakBefore(i));
 				continue;
 			}
-			var u = it[I * i + I_START], e = it[I * i + I_END];
+			var u = iStart;
 			while (u < e) {
-				var c = StringTools.fastCodeAt(text, u);
-				var kindOf = c == 9 ? TAB : c == 32 ? SPACE : WORD;
+				var c = StringTools.fastCodeAt(txt, u);
+				var kindOf:Int;
 				var v = u + 1;
-				if (kindOf != TAB)
+				if (c == 32) {
+					kindOf = SPACE;
+					while (v < e && StringTools.fastCodeAt(txt, v) == 32 && (br.get(v) & LineBreaks.STATUS) == LineBreaks.NONE)
+						v++;
+				} else if (c == 9) {
+					kindOf = TAB;
+				} else {
+					kindOf = WORD;
 					while (v < e) {
-						var d = StringTools.fastCodeAt(text, v);
-						if ((d == 9 ? TAB : d == 32 ? SPACE : WORD) != kindOf || breaks.get(v) & LineBreaks.STATUS != LineBreaks.NONE) break;
+						var d = StringTools.fastCodeAt(txt, v);
+						if (d == 32 || d == 9 || (br.get(v) & LineBreaks.STATUS) != LineBreaks.NONE) break;
 						v++;
 					}
-				var p = addPiece(kindOf, u, v, i);
-				pb.set(2 * p + 1, u == it[I * i + I_START] ? breakBefore(i) : breaks.get(u) & (LineBreaks.STATUS | HYPHEN));
+				}
+				var p = pieces++;
+				if (pieces * P > pc.length) pieceRoom(pieces);
+				var pb2 = p << 1, po = P * p;
+				pb.set(pb2, kindOf);
+				pb.set(pb2 + 1, u == iStart ? breakBefore(i) : br.get(u) & (LineBreaks.STATUS | HYPHEN));
+				pc[po + P_START] = u;
+				pc[po + P_END] = v;
+				pc[po + P_ITEM] = i;
+				pc[po + P_ENTRY] = -1;
+				pWidth[p] = 0;
 				u = v;
 			}
 		}
@@ -1223,7 +1371,7 @@ class InlineContent {
 	// each piece's advance: words and spaces shaped, boxes' edges, atomics' margin boxes
 	function shape() {
 		shapedIn = shaper.generation;
-		if (pieces >= InlineShaper.PARALLEL_PIECE_THRESHOLD && helder.engine.text.TextShaper.workerCount() > 1) {
+		if (pieces >= InlineShaper.PARALLEL_MISS_THRESHOLD && helder.engine.text.TextShaper.workerCount() > 1) {
 			var batch:Array<InlineShaper.InlineShapeRequest> = [];
 			for (p in 0...pieces) {
 				var k = pb.get(2 * p + 0);
@@ -1236,14 +1384,45 @@ class InlineContent {
 			shaper.preShapeBatch(batch);
 			shapedIn = shaper.generation;
 		}
+		var lastF = -1, lastSet:Null<helder.engine.text.FontSet> = null;
+		var spEntry = -1, spF = -1, spGen = -1, spLetter = 0.0, spWord = 0.0, spWidth = 0.0;
 		for (p in 0...pieces) {
-			var i = pc[P * p + P_ITEM];
-			switch pb.get(2 * p + 0) {
+			var po = P * p;
+			var i = pc[po + P_ITEM];
+			var k = pb.get(2 * p + 0);
+			switch k {
 				case WORD | SPACE:
 					var f = it[I * i + I_FONT];
-					var rtl = pb.get(2 * p + 0) != WORD ? 0 : (it[I * i + I_LEVEL] & 1 == 1 ? InlineShaper.RTL : 0) | (it[I * i + I_FLAGS] & OVERRIDE != 0 ? InlineShaper.OVERRIDE : 0);
-					var e = shaper.shape(fonts.set(f), f, text, pc[P * p + P_START], pc[P * p + P_END], rtl, letterSpacing(i), wordSpacing(i));
-					pc[P * p + P_ENTRY] = e;
+					var ps = pc[po + P_START], pe = pc[po + P_END];
+					var ls = letterSpacing(i), ws = wordSpacing(i);
+					if (k == SPACE && pe - ps == 1) {
+						if (spEntry >= 0 && spF == f && spLetter == ls && spWord == ws && spGen == shaper.generation) {
+							pc[po + P_ENTRY] = spEntry;
+							pWidth[p] = spWidth;
+							continue;
+						}
+						if (f != lastF) {
+							lastF = f;
+							lastSet = fonts.set(f);
+						}
+						var e = shaper.shape(lastSet, f, text, ps, pe, 0, ls, ws);
+						spGen = shaper.generation;
+						spEntry = e;
+						spF = f;
+						spLetter = ls;
+						spWord = ws;
+						spWidth = shaper.width(e);
+						pc[po + P_ENTRY] = e;
+						pWidth[p] = spWidth;
+						continue;
+					}
+					if (f != lastF) {
+						lastF = f;
+						lastSet = fonts.set(f);
+					}
+					var rtl = k != WORD ? 0 : (it[I * i + I_LEVEL] & 1 == 1 ? InlineShaper.RTL : 0) | (it[I * i + I_FLAGS] & OVERRIDE != 0 ? InlineShaper.OVERRIDE : 0);
+					var e = shaper.shape(lastSet, f, text, ps, pe, rtl, ls, ws);
+					pc[po + P_ENTRY] = e;
 					pWidth[p] = shaper.width(e);
 				case TAB:
 					// (tab-size: spaces of the block container's font, each with its spacing, as Blink measures it; or a length)
@@ -1270,6 +1449,9 @@ class InlineContent {
 	// (a word's last glyph kerned with the next word's or space's first, across inline boxes' edges too, as Blink
 	// shapes text in one font as one: but for an edge with margin, border or padding, which breaks its shaping)
 	function kernAcross() {
+		var lastSt = -1, noKern = false;
+		var lastF = -1, lastSet:Null<helder.engine.text.FontSet> = null;
+		var sh = shaper;
 		for (p in 0...pieces) {
 			var k = pb.get(2 * p + 0);
 			if (k != WORD && k != SPACE) continue;
@@ -1277,15 +1459,29 @@ class InlineContent {
 			while (q < pieces && pWidth[q] == 0 && (kind(pc[P * q + P_ITEM]) == Open || kind(pc[P * q + P_ITEM]) == Close)) q++;
 			if (q >= pieces) continue;
 			var kq = pb.get(2 * q + 0), j = pc[P * q + P_ITEM];
-			if (kq != WORD && kq != SPACE || it[I * j + I_FONT] != it[I * i + I_FONT] || it[I * i + I_LEVEL] & 1 == 1 || it[I * j + I_LEVEL] & 1 == 1) continue;
-			if (letterSpacing(i) != letterSpacing(j) || styles[it[I * i + I_STYLE]].fontKerning() == None) continue;
+			var fi = it[I * i + I_FONT];
+			if (kq != WORD && kq != SPACE || it[I * j + I_FONT] != fi || it[I * i + I_LEVEL] & 1 == 1 || it[I * j + I_LEVEL] & 1 == 1) continue;
+			if (fl != null && letterSpacing(i) != letterSpacing(j)) continue;
+			var si = it[I * i + I_STYLE];
+			if (si != lastSt) {
+				lastSt = si;
+				noKern = styles[si].fontKerning() == None;
+			}
+			if (noKern) continue;
 			var a = pc[P * p + P_ENTRY], b = pc[P * q + P_ENTRY];
-			if (shaper.glyphCount(a) == 0 || shaper.glyphCount(b) == 0) continue;
-			var g = shaper.glyphStart(a) + shaper.glyphCount(a) - 1, h = shaper.glyphStart(b);
-			var face = shaper.face(g);
-			if (shaper.face(h) != face) continue;
-			var kern = face.kerning(shaper.id(g), shaper.id(h));
-			if (kern != 0) pWidth[p] += kern * fonts.set(it[I * i + I_FONT]).scale(face);
+			var ac = sh.glyphCount(a);
+			if (ac == 0 || sh.glyphCount(b) == 0) continue;
+			var g = sh.glyphStart(a) + ac - 1, h = sh.glyphStart(b);
+			var faceIdx = sh.faceIndex(g);
+			if (sh.faceIndex(h) != faceIdx) continue;
+			var kern = sh.kerning(faceIdx, sh.id(g), sh.id(h));
+			if (kern != 0) {
+				if (fi != lastF) {
+					lastF = fi;
+					lastSet = fonts.set(fi);
+				}
+				pWidth[p] += kern * lastSet.scale(sh.faces[faceIdx]);
+			}
 		}
 	}
 }

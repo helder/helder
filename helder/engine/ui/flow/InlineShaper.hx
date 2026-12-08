@@ -59,12 +59,33 @@ class InlineShaper {
 	public final faces:Array<FontFile> = [];
 	// (the open-addressed table: an entry + 1, 0 empty)
 	var slots = new Vector<Int>(1024);
+	// (direct-mapped kerning pair cache: (faceIndex << 24) | (left << 12) | right -> font units)
+	static inline var KERN_SIZE = 4096;
+	static inline var KERN_MASK = KERN_SIZE - 1;
+	final kernKeys = new Vector<Int>(KERN_SIZE);
+	final kernVals = new Vector<Int>(KERN_SIZE);
 	var layout:Null<TextLayout> = null;
 	var fontGeneration = FontFile.generation;
 
 	public function new() {
 		for (i in 0...slots.length)
 			slots[i] = 0;
+		for (i in 0...KERN_SIZE)
+			kernKeys[i] = -1;
+	}
+
+	public inline function kerning(fi:Int, left:Int, right:Int):Int {
+		if (left < 0 || right < 0) return 0;
+		if (fi < 128 && left < 4096 && right < 4096) {
+			var key = (fi << 24) | (left << 12) | right;
+			var slot = ((key * 0x9E3779B1) >>> 20) & KERN_MASK;
+			if (kernKeys[slot] == key) return kernVals[slot];
+			var v = faces[fi].kerning(left, right);
+			kernKeys[slot] = key;
+			kernVals[slot] = v;
+			return v;
+		}
+		return faces[fi].kerning(left, right);
 	}
 
 	// the entry of text[start...end] in fonts (InlineFonts' set id), rtl,
@@ -154,6 +175,8 @@ class InlineShaper {
 		faces.resize(0);
 		for (i in 0...slots.length)
 			slots[i] = 0;
+		for (i in 0...KERN_SIZE)
+			kernKeys[i] = -1;
 		fontGeneration = FontFile.generation;
 	}
 

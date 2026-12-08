@@ -35,6 +35,27 @@ class Transitions implements DocumentView.DocumentMotion {
 		this.view = view;
 
 	final showing = new ObjectMap<Element, BoxStyle>();
+	// (bounded cache of CssTransition.starts(from, target): identical restyles across many elements skip re-matching)
+	final startsCache = new ObjectMap<CssStyle, ObjectMap<CssStyle, Array<CssTransitionStart>>>();
+	var startsCacheCount = 0;
+
+	function cachedStarts(from:CssStyle, target:CssStyle):Array<CssTransitionStart> {
+		var inner = startsCache.get(from);
+		if (inner != null) {
+			var hit = inner.get(target);
+			if (hit != null) return hit;
+		}
+		var res = CssTransition.starts(from, target);
+		if (startsCacheCount >= 64) {
+			startsCache.clear();
+			startsCacheCount = 0;
+			inner = null;
+		}
+		if (inner == null) startsCache.set(from, inner = new ObjectMap());
+		inner.set(target, res);
+		startsCacheCount++;
+		return res;
+	}
 
 	public function shown(el:Element):Null<BoxStyle>
 		return showing.get(el);
@@ -67,7 +88,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		if (r != null && r.base == target) return sample(el, r);
 		var from = old.css;
 		if (r == null && from == target) return now;
-		var starts = from == null ? [] : CssTransition.starts(from, target);
+		var starts = from == null ? NO_STARTS : cachedStarts(from, target);
 		if (starts.length == 0 && r == null) return now;
 		var items:Array<Running> = [];
 		var t = Clock.now;
@@ -122,11 +143,18 @@ class Transitions implements DocumentView.DocumentMotion {
 				fire(el, "transitionend", x, t);
 				continue;
 			}
-			values.set(x.start.property, CssTransition.value(x.start, since));
+			if (since < x.start.delay || (since == x.start.delay && x.start.duration > 0 && x.start.easing.at(0) == 0)) {
+				values.set(x.start.property, x.start.from);
+			} else {
+				values.set(x.start.property, CssTransition.value(x.start, since));
+			}
 		}
-		var down = new Map<Int, Array<CssTerm>>();
-		for (k => v in values) if (CssProperties.inherits(cast k)) down.set(k, v);
-		if (down.keys().hasNext()) {
+		var down:Null<Map<Int, Array<CssTerm>>> = null;
+		for (k => v in values) if (CssProperties.inherits(cast k)) {
+			if (down == null) down = new Map<Int, Array<CssTerm>>();
+			down.set(k, v);
+		}
+		if (down != null) {
 			if (!passing.exists(el)) passingCount++;
 			passing.set(el, down);
 		} else if (passing.remove(el)) {
@@ -174,8 +202,10 @@ class Transitions implements DocumentView.DocumentMotion {
 	static inline function composited(x:Running):Bool
 		return (cast CssProperties.impact(x.start.property) : Int) == (cast CssProperties.CssImpact.Composite : Int);
 
+	static final NO_STARTS:Array<CssTransitionStart> = [];
+
 	static function same(a:Array<CssTerm>, b:Array<CssTerm>):Bool
-		return helder.engine.css.CssIntern.key(a) == helder.engine.css.CssIntern.key(b);
+		return a == b || helder.engine.css.CssIntern.key(a) == helder.engine.css.CssIntern.key(b);
 
 	function fire(el:Element, type:String, x:Running, t:Float) {
 		var elapsed = type == "transitionend" ? x.start.duration : type == "transitioncancel" ? Math.max(0, t - x.begin - x.start.delay) : 0.0;

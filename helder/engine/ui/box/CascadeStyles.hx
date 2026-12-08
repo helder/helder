@@ -89,57 +89,111 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 		return k == null || k == "" || k == "none" || k == "disc" || k == "circle" || k == "square" || k == "disclosure-open" || k == "disclosure-closed";
 
 	function listItemNeedsCounter(e:Element, c:CssStyle):Bool {
-		if (css.explicitCounters || css.authorListStyle) return true;
+		if (css.explicitCounters) return true;
 		if (!unnumberedMarker(c.keyword(ListStyleType))) return true;
 		var p = e.parentElement;
 		while (p != null) {
 			if (p.localName == "ol") return true;
-			if (p.localName == "ul" || p.localName == "menu") return !unnumberedMarker(css.computed(p).keyword(ListStyleType));
+			if (p.localName == "ul" || p.localName == "menu") {
+				var pc = css.computed(p);
+				if (!unnumberedMarker(pc.keyword(ListStyleType))) return true;
+				if (!css.authorListStyle) return false;
+				// Ensure p still resets list-item and no following element in p's scope uses a numbered marker.
+				var cr = pc.terms(CounterReset);
+				var resets = false;
+				for (t in cr) switch t {
+					case Ident("list-item"):
+						resets = true;
+						break;
+					case _:
+				}
+				if (!resets) return true;
+				var budget = 64;
+				function hasNumbered(el:Element):Bool {
+					if (budget-- <= 0) return true;
+					var sc = css.computed(el);
+					if (box(sc).listItem && !unnumberedMarker(sc.keyword(ListStyleType))) return true;
+					if (el.localName == "ol" || el.localName == "ul" || el.localName == "menu") return false;
+					var ch = el.firstElementChild;
+					while (ch != null) {
+						if (hasNumbered(ch)) return true;
+						ch = ch.nextElementSibling;
+					}
+					return false;
+				}
+				var s = e.nextElementSibling;
+				while (s != null) {
+					if (hasNumbered(s)) return true;
+					s = s.nextElementSibling;
+				}
+				return false;
+			}
 			p = p.parentElement;
 		}
 		return true;
 	}
 
 	public function counted(el:Element, limit:Int):Bool {
-		var reset = new Map<String, Int>(), left = limit;
-		function names(terms:Array<CssTerm>):Array<String>
-			return [for (t in terms) switch t {
-				case Ident(n): n;
-				case _: continue;
-			}];
-		function reads(n:String):Bool
-			return !reset.exists(n) || reset.get(n) == 0;
+		var reset:Null<Map<String, Int>> = null, left = limit;
+		inline function reads(n:String):Bool
+			return reset == null || !reset.exists(n) || reset.get(n) == 0;
+		function termsReadCounter(terms:Array<CssTerm>):Bool {
+			for (t in terms) switch t {
+				case Ident(n): if (reads(n)) return true;
+				case _:
+			}
+			return false;
+		}
+		function checkPseudo(e:Element, which:String):Bool {
+			if (!css.generates(e, which)) return false;
+			var pseudo = css.computed(e, which);
+			if (pseudo.generated() == null) return false;
+			if (pseudo.box.display.listItem && reads("list-item")) return true;
+			if (css.explicitCounters) {
+				for (t in pseudo.terms(Content)) switch t {
+					case Func("counter" | "counters", args):
+						if (termsReadCounter(args)) return true;
+					case Func("target-counter" | "target-counters", _):
+						return true;
+					case _:
+				}
+			}
+			return false;
+		}
 		function walk(e:Element):Bool {
 			if (left-- <= 0) return true;
 			var c = css.computed(e);
-			if (box(c).none) return false;
-			var own = names(c.terms(CounterReset));
-			for (n in own) reset.set(n, (reset.get(n) ?? 0) + 1);
-			var outside = box(c).listItem && reads("list-item") && listItemNeedsCounter(e, c);
-			for (p in [CounterIncrement, CounterSet]) for (n in names(c.terms(p))) if (reads(n)) outside = true;
-			// (generated content that reads a counter)
-			for (which in ["before", "after"])
-				if (!outside && css.generates(e, which)) {
-					var pseudo = css.computed(e, which);
-					if (pseudo.generated() == null) continue;
-					if (pseudo.box.display.listItem && reads("list-item")) outside = true;
-					for (t in pseudo.terms(Content)) switch t {
-						case Func("counter" | "counters", args):
-							for (n in names(args)) if (reads(n)) outside = true;
-						case Func("target-counter" | "target-counters", _): outside = true;
-						case _:
-					}
+			var bx = box(c);
+			if (bx.none) return false;
+			var cr = c.terms(CounterReset);
+			var own:Null<Array<String>> = null;
+			if (cr.length > 0 && !(cr.length == 1 && cr[0].match(Keyword("none")))) {
+				for (t in cr) switch t {
+					case Ident(n):
+						if (own == null) own = [];
+						own.push(n);
+						if (reset == null) reset = new Map<String, Int>();
+						reset.set(n, (reset.get(n) ?? 0) + 1);
+					case _:
 				}
-			if (helder.engine.dom.Node.shadows == null) {
-				var ch = e.firstElementChild;
-				while (ch != null && !outside) {
-					if (walk(ch)) outside = true;
-					ch = ch.nextElementSibling;
-				}
-			} else {
-				helder.engine.dom.Slots.eachFlatChild(e, c -> if (!outside && c.nodeType == helder.engine.dom.Node.ELEMENT_NODE && walk(cast c)) outside = true);
 			}
-			for (n in own) reset.set(n, reset.get(n) - 1);
+			var outside = bx.listItem && reads("list-item") && listItemNeedsCounter(e, c);
+			if (!outside && css.explicitCounters) {
+				if (termsReadCounter(c.terms(CounterIncrement)) || termsReadCounter(c.terms(CounterSet))) outside = true;
+			}
+			if (!outside && (css.explicitCounters || reads("list-item")) && (checkPseudo(e, "before") || checkPseudo(e, "after"))) outside = true;
+			if (!outside) {
+				if (helder.engine.dom.Node.shadows == null) {
+					var ch = e.firstElementChild;
+					while (ch != null && !outside) {
+						if (walk(ch)) outside = true;
+						ch = ch.nextElementSibling;
+					}
+				} else {
+					helder.engine.dom.Slots.eachFlatChild(e, c -> if (!outside && c.nodeType == helder.engine.dom.Node.ELEMENT_NODE && walk(cast c)) outside = true);
+				}
+			}
+			if (own != null) for (n in own) reset.set(n, reset.get(n) - 1);
 			return outside;
 		}
 		return walk(el);

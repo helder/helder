@@ -310,18 +310,35 @@ class PaintOrder {
 		var base = parents.length, entry = state;
 		inline function map(st:Int):Int
 			return st == e ? entry : base + st - p0;
-		for (st in p0...p1) {
-			parents.push(map(l.parents[st]));
-			kinds.push(l.kinds[st]);
-			alphas.push(l.alphas[st]);
-			matrices.push(l.matrices[st]);
-			rects.push(l.rects[st]);
-			if (l.kinds[st] == LAYER && l.rects[st] != null) hasShaped = true;
-			layerFragment.push(l.layerFragment[st]);
-			transformed.push(l.transformed[st]);
-			scroller.push(l.scroller[st]);
-			scrolled.push(l.scrolled[st]);
-			scrollClip.push(l.scrollClip[st]);
+		var pCount = p1 - p0;
+		if (pCount > 0) {
+			var pEnd = base + pCount;
+			parents.resize(pEnd);
+			kinds.resize(pEnd);
+			alphas.resize(pEnd);
+			matrices.resize(pEnd);
+			rects.resize(pEnd);
+			layerFragment.resize(pEnd);
+			transformed.resize(pEnd);
+			scroller.resize(pEnd);
+			scrolled.resize(pEnd);
+			scrollClip.resize(pEnd);
+			var dst = base;
+			for (st in p0...p1) {
+				parents[dst] = map(l.parents[st]);
+				kinds[dst] = l.kinds[st];
+				alphas[dst] = l.alphas[st];
+				matrices[dst] = l.matrices[st];
+				var rect = l.rects[st];
+				rects[dst] = rect;
+				if (l.kinds[st] == LAYER && rect != null) hasShaped = true;
+				layerFragment[dst] = l.layerFragment[st];
+				transformed[dst] = l.transformed[st];
+				scroller[dst] = l.scroller[st];
+				scrolled[dst] = l.scrolled[st];
+				scrollClip[dst] = l.scrollClip[st];
+				dst++;
+			}
 		}
 		var shift = count - s0;
 		if (count + s1 - s0 > steps.length) {
@@ -343,20 +360,42 @@ class PaintOrder {
 		reused++;
 		// (its own contexts' records with it: the order after this one copies them where this one is made again)
 		var first = ctxFrag.length;
-		for (q in r...l.ctxEnd[r]) {
-			setContext(l.ctxFrag[q], ctxFrag.length);
-			ctxFrag.push(l.ctxFrag[q]);
-			ctxFrom.push(q);
-			ctxX.push(l.ctxX[q]);
-			ctxY.push(l.ctxY[q]);
-			ctxAtomic.push(l.ctxAtomic[q]);
-			ctxStep0.push(l.ctxStep0[q] + shift);
-			ctxStep1.push(l.ctxStep1[q] + shift);
-			ctxState0.push(l.ctxState0[q] - p0 + base);
-			ctxState1.push(l.ctxState1[q] - p0 + base);
-			ctxEntry.push(map(l.ctxEntry[q]));
-			ctxEnd.push(l.ctxEnd[q] - r + first);
-			for (v in 0...4) ctxBounds.push(l.ctxBounds[4 * q + v]);
+		var qEnd = l.ctxEnd[r], qCount = qEnd - r;
+		if (qCount > 0) {
+			var cEnd = first + qCount;
+			ctxFrag.resize(cEnd);
+			ctxFrom.resize(cEnd);
+			ctxX.resize(cEnd);
+			ctxY.resize(cEnd);
+			ctxAtomic.resize(cEnd);
+			ctxStep0.resize(cEnd);
+			ctxStep1.resize(cEnd);
+			ctxState0.resize(cEnd);
+			ctxState1.resize(cEnd);
+			ctxEntry.resize(cEnd);
+			ctxEnd.resize(cEnd);
+			ctxBounds.resize(cEnd * 4);
+			var dst = first;
+			for (q in r...qEnd) {
+				setContext(l.ctxFrag[q], dst);
+				ctxFrag[dst] = l.ctxFrag[q];
+				ctxFrom[dst] = q;
+				ctxX[dst] = l.ctxX[q];
+				ctxY[dst] = l.ctxY[q];
+				ctxAtomic[dst] = l.ctxAtomic[q];
+				ctxStep0[dst] = l.ctxStep0[q] + shift;
+				ctxStep1[dst] = l.ctxStep1[q] + shift;
+				ctxState0[dst] = l.ctxState0[q] - p0 + base;
+				ctxState1[dst] = l.ctxState1[q] - p0 + base;
+				ctxEntry[dst] = map(l.ctxEntry[q]);
+				ctxEnd[dst] = l.ctxEnd[q] - r + first;
+				var qb = 4 * q, db = 4 * dst;
+				ctxBounds[db] = l.ctxBounds[qb];
+				ctxBounds[db + 1] = l.ctxBounds[qb + 1];
+				ctxBounds[db + 2] = l.ctxBounds[qb + 2];
+				ctxBounds[db + 3] = l.ctxBounds[qb + 3];
+				dst++;
+			}
 		}
 		into(first, current);
 		return true;
