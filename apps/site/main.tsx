@@ -1,11 +1,11 @@
 import {args} from 'helder/app'
+import {Conformance} from './Conformance'
+import type {Report} from './Conformance'
 import {Static} from './engine/Static.hx'
 import styles from './site.module.css'
 
 const repo = 'https://github.com/helder/helder'
 const files = repo + '/releases/download/alpha/Helder-Browser-'
-const title = 'Helder'
-const about = 'Helder is a modular browser engine.'
 
 function Download(props: {os: string; name: string; file: string}) {
   return (
@@ -16,16 +16,22 @@ function Download(props: {os: string; name: string; file: string}) {
   )
 }
 
-const head = (
-  <>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    <meta name="description" content={about} />
-    <meta name="theme-color" content="#f1eaff" />
-    <link rel="stylesheet" href="site.css" />
-  </>
-)
+function Head(props: {title: string; about: string; root: string}) {
+  return (
+    <>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <title>{props.title}</title>
+      <meta name="description" content={props.about} />
+      <meta name="theme-color" content="#f1eaff" />
+      <link rel="icon" href={props.root + 'icon.png'} />
+      <link rel="stylesheet" href={props.root + 'site.css'} />
+    </>
+  )
+}
+
+// the counts CI keeps on the conformance branch (none: no page)
+const counts = Static.read('bin/conformance/latest.json')
 
 const body = (
   <main class={styles.page}>
@@ -84,7 +90,10 @@ const body = (
       <code>npm install @helder.build/headless</code>
     </section>
     <footer class={styles.footer} data-scene="end">
-      <a href={repo}>GitHub</a>
+      <nav>
+        {counts && <a href="conformance/">Conformance</a>}
+        <a href={repo}>GitHub</a>
+      </nav>
       <img class={styles.logo} src="logo.svg" alt="Helder" />
     </footer>
     <script src="focus.js"></script>
@@ -95,6 +104,28 @@ const body = (
 const site = 'apps/site'
 const out = args()[0] ?? 'bin/site'
 Static.copy(site + '/public', out)
-Static.write(out + '/site.css', Static.css(site + '/site.module.css', site))
-Static.write(out + '/index.html', Static.html(head, body))
+Static.write(
+  out + '/site.css',
+  Static.css(site + '/site.module.css', site) +
+    Static.css(site + '/conformance.module.css', site)
+)
+Static.write(
+  out + '/index.html',
+  Static.html(
+    <Head title="Helder" about="Helder is a modular browser engine." root="" />,
+    body
+  )
+)
+if (counts)
+  Static.write(
+    out + '/conformance/index.html',
+    Static.html(
+      <Head
+        title="Conformance - Helder"
+        about="Web Platform Tests and test262 results of Helder."
+        root="../"
+      />,
+      <Conformance report={JSON.parse(counts) as Report} repo={repo} />
+    )
+  )
 console.log('site written to ' + out)

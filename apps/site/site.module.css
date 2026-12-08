@@ -237,6 +237,11 @@ body {
   overflow-wrap: anywhere;
 }
 
+.footer nav {
+  display: flex;
+  gap: 24px;
+}
+
 .footer a {
   font-size: 18px;
   text-decoration: none;

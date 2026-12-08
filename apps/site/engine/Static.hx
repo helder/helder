@@ -32,6 +32,10 @@ class Static {
 		return [for (r in m.rules) rule(r)].join("\n") + "\n";
 	}
 
+	// a file's text ("": there is none)
+	@:typescript public static function read(file:String):String
+		return FileSystem.exists(file) ? File.getContent(file) : "";
+
 	@:typescript public static function write(file:String, text:String) {
 		FileSystem.createDirectory(Path.directory(file));
 		File.saveContent(file, text);
