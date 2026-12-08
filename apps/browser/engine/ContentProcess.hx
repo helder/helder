@@ -388,7 +388,7 @@ class ContentProcess {
 		#if helder.headless
 		// ContentProcess runs its own event loop without Headless.hx's virtual frame clock;
 		// keep Time.now synced to elapsed wall-clock seconds so Loop timers (rAF, setTimeout, heartbeat) fire.
-		var headlessStart = haxe.Timer.stamp();
+		headlessStart = haxe.Timer.stamp();
 		helder.core.async.Time.now = 0.0;
 		Loop.current().check(() -> {
 			helder.core.async.Time.now = haxe.Timer.stamp() - headlessStart;
@@ -405,6 +405,10 @@ class ContentProcess {
 		return false;
 		#end
 	}
+
+	#if helder.headless
+	var headlessStart = 0.0;
+	#end
 
 	@:coroutine function mainLoop():Void {
 		#if helder.devtools
@@ -1362,6 +1366,8 @@ class ContentProcess {
 		} else if (useNetProxy && !pageUrl.startsWith("file://")) {
 			var docReply:Null<NetProxyReply> = null;
 			var htmlTask = Async.launch(_ -> {
+				// (the headless build's clock where it is, before a timeout is counted from it: JavaScript's boot sets it back)
+				#if helder.headless helder.core.async.Time.now = haxe.Timer.stamp() - headlessStart; #end
 				var r = try Async.timeout(20.0, _ -> fetchProxy(ps.id, pageUrl, "Document", nocache)) catch (e:CancellationException) {
 					if (e is helder.core.async.Async.TimeoutException) null else throw e;
 				} catch (_:Dynamic) null;

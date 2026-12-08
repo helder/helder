@@ -31,8 +31,9 @@
 	--ink: #1e2024;
 	--ink-2: #62666e;
 	--ink-3: #92969f;
-	--focus: #2a6df4;
-	--focus-ring: rgba(42, 109, 244, 0.28);
+	/* (the brand's orange, where something is on, kept or under way: little else) */
+	--focus: #ff4f14;
+	--focus-ring: rgba(255, 79, 20, 0.28);
 	--success: #1d8a4e;
 	--danger: #c5362c;
 	--danger-bg: rgba(197, 54, 44, 0.11);
@@ -77,8 +78,8 @@
 	--ink: #e2e3e6;
 	--ink-2: #9498a0;
 	--ink-3: #666a73;
-	--focus: #5b95ff;
-	--focus-ring: rgba(91, 149, 255, 0.28);
+	--focus: #ff6a35;
+	--focus-ring: rgba(255, 106, 53, 0.32);
 	--success: #3dd68c;
 	--danger: #e86a61;
 	--danger-bg: rgba(232, 106, 97, 0.14);
@@ -486,7 +487,7 @@
 
 .fieldFocused {
 	background: var(--page);
-	box-shadow: 0 0 0 2px var(--focus);
+	box-shadow: 0 0 0 1.5px var(--ink-3);
 }
 
 .fb {
@@ -516,8 +517,8 @@
 /* (what is shown now: Bookmarks, Settings) */
 .fbOn,
 .fbOn:hover {
-	background: var(--focus);
-	color: #ffffff;
+	background: var(--selected);
+	color: var(--focus);
 }
 
 .fbUpdateAvail {
