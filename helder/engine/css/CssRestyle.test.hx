@@ -111,6 +111,15 @@ function tests() {
 			t.doc.getElementById("a").className = "x";
 			equals(t.r.dirty(), false);
 		});
+		test("a child of a shadow root: its host and what is in it, not the document", () -> {
+			var t = tracked("<div id=h></div><p id=p></p>", "p:last-child, :first-child > *");
+			var root = t.doc.getElementById("h").attachShadow({mode: "open"});
+			t.r.clear();
+			var el = t.doc.createElement("i");
+			el.id = "i";
+			root.appendChild(el);
+			equals(ids(t.r), ["h", "i"]);
+		});
 	});
 	describe("state", () -> {
 		test(":hover, :focus, :focus-within, :target match the element's state", () -> {

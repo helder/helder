@@ -227,16 +227,17 @@ class CssRestyle implements DomObserver {
 			if (parent.nodeType == Node.ELEMENT_NODE) {
 				if (!sets.near.empty) children.set(cast parent, true);
 				if (!sets.deep.empty) part(cast parent, sets.deep);
-			} else if (!sets.near.empty || !sets.deep.empty) f |= CssInvalidation.DOCUMENT;
+			} else if (!sets.near.empty || !sets.deep.empty) f |= CssInvalidation.SUBTREE;
 		}
 		if (f == 0) return;
 		if (parent.nodeType == Node.ELEMENT_NODE) {
 			apply(cast parent, f);
 		} else if (f & CssInvalidation.DOCUMENT != 0) {
 			all = true;
-		} else if (f & CssInvalidation.SUBTREE != 0) {
+		} else {
+			// (a shadow root's child: what counts it is in its tree or is its host, not the document a control is added to)
 			var host = Node.shadows != null ? Slots.hostOf(parent) : null;
-			if (host != null) subtrees.set(host, true) else all = true;
+			if (host != null) subtrees.set(host, true) else if (f & CssInvalidation.SUBTREE != 0) all = true;
 		}
 		sets.found.clear();
 		sets.ups.resize(0);
@@ -327,8 +328,8 @@ class CssRestyle implements DomObserver {
 		if (f & CssInvalidation.SELF != 0) self.set(el, true);
 		if (f & CssInvalidation.SUBTREE != 0) if (reach.empty) subtrees.set(el, true) else part(el, reach);
 		if (f & CssInvalidation.SIBLINGS != 0) {
-			var p = el.parentElement;
-			if (p != null) part(p, reach) else all = true;
+			var p = el.parentElement, host = p != null || Node.shadows == null || el.parentNode == null ? null : Slots.hostOf(el.parentNode);
+			if (p != null) part(p, reach) else if (host != null) subtrees.set(host, true) else all = true;
 			return;
 		}
 		if (f & CssInvalidation.LATER != 0) {

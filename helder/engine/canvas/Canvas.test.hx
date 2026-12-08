@@ -56,6 +56,16 @@ function tests() {
 			c.fillRect(0, 0, 10, 1, Paint.solid(0xFF000000));
 			equals(alpha(c, 8, 0), 255);
 		});
+		test("clearRect: whole pixels, half a pixel, within the clip", () -> {
+			var c = new Canvas(8, 4);
+			c.clear(0xFFFFFFFF);
+			c.clipRect(0, 0, 6, 4);
+			c.clearRect(4, 1, 10, 2);
+			c.clearRect(1.5, 0, 1, 1);
+			equals([for (x in 0...8) alpha(c, x, 1)], [255, 255, 255, 255, 0, 0, 255, 255]);
+			equals([for (x in 0...4) alpha(c, x, 0)], [255, 127, 127, 255]);
+			equals([for (y in 0...4) alpha(c, 4, y)], [255, 0, 0, 255]);
+		});
 		test("a layer composites once, at its alpha", () -> {
 			var c = new Canvas(4, 4);
 			c.saveLayer(0.5);

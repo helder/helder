@@ -60,7 +60,8 @@ class Node extends EventTarget {
 	public static inline var FLAG_SLOT = 4; // <slot> element
 	public static inline var FLAG_HOOKED = 8; // <iframe>, custom element (hyphen / is / upgraded), or shadow host
 	public static inline var FLAG_CONTROL = 16; // HTML form control (<input>, <textarea>, <select>, <button>, <progress>, <meter>, <details>)
-	public static inline var FLAG_PROPAGATE = 31;
+	public static inline var FLAG_BASE = 32; // <base> element
+	public static inline var FLAG_PROPAGATE = 63;
 
 	@:noCompletion public var nodeFlags = 0;
 	// true once any scoped CustomElementRegistry is created (forces full connected walk)

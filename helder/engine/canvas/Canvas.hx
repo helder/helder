@@ -188,11 +188,13 @@ final class Canvas implements Painter {
 			restore();
 	}
 
-	function clipAxisRect(x0:Float, y0:Float, x1:Float, y1:Float):Bool {
+	// (a rectangle through the transform, within the clip's, where its edges are the pixels': into box; empty outside it)
+	function pixelRect(x0:Float, y0:Float, x1:Float, y1:Float):Bool {
 		var m = state.matrix;
 		if (m.b != 0 || m.c != 0) return false;
 		var ax = x0 * m.a + m.e, bx = x1 * m.a + m.e;
 		var ay = y0 * m.d + m.f, by = y1 * m.d + m.f;
+		if (!Math.isFinite(ax) || !Math.isFinite(bx) || !Math.isFinite(ay) || !Math.isFinite(by)) return false;
 		if (ax > bx) {
 			var t = ax;
 			ax = bx;
@@ -204,10 +206,9 @@ final class Canvas implements Painter {
 			by = t;
 		}
 		var cx0 = state.clipX0, cx1 = state.clipX1, cy0 = state.clipY0, cy1 = state.clipY1;
-		if (ax <= cx0 && bx >= cx1 && ay <= cy0 && by >= cy1) return true;
 		if (ax >= cx1 || bx <= cx0 || ay >= cy1 || by <= cy0) {
-			state.clipX1 = cx0;
-			state.clipY1 = cy0;
+			box[0] = box[2] = cx0;
+			box[1] = box[3] = cy0;
 			return true;
 		}
 		var ix0 = ax <= cx0 ? cx0 : Std.int(Math.round(ax));
@@ -218,10 +219,21 @@ final class Canvas implements Painter {
 			|| (bx < cx1 && Math.abs(bx - ix1) > 1e-5)
 			|| (ay > cy0 && Math.abs(ay - iy0) > 1e-5)
 			|| (by < cy1 && Math.abs(by - iy1) > 1e-5)) return false;
-		state.clipX0 = ix0;
-		state.clipX1 = ix1;
-		state.clipY0 = iy0;
-		state.clipY1 = iy1;
+		box[0] = ix0;
+		box[1] = iy0;
+		box[2] = ix1;
+		box[3] = iy1;
+		return true;
+	}
+
+	final box = new Vector<Int>(4);
+
+	function clipAxisRect(x0:Float, y0:Float, x1:Float, y1:Float):Bool {
+		if (!pixelRect(x0, y0, x1, y1)) return false;
+		state.clipX0 = box[0];
+		state.clipY0 = box[1];
+		state.clipX1 = box[2];
+		state.clipY1 = box[3];
 		return true;
 	}
 
@@ -294,6 +306,14 @@ final class Canvas implements Painter {
 
 	// the rectangle made transparent (through the transform and the clip)
 	public function clearRect(x:Float, y:Float, w:Float, h:Float) {
+		// (whole pixels, no mask: zeros written, a chart's canvas cleared each frame)
+		if (state.mask == null && pixelRect(x, y, x + w, y + h)) {
+			var n = (box[2] - box[0]) * 4;
+			if (n <= 0 || box[3] <= box[1]) return;
+			if (activeLayer != null) activeLayer.expandDirty(box[0], box[1], box[2], box[3]);
+			if (n == width * 4) target.fill(box[1] * n, (box[3] - box[1]) * n, 0) else for (y in box[1]...box[3]) target.fill((y * width + box[0]) * 4, n, 0);
+			return;
+		}
 		scratch.clear();
 		scratch.rect(x, y, w, h);
 		raster.reset();

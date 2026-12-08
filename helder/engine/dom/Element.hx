@@ -79,6 +79,7 @@ class Element extends Node {
 		else if (ns == HTML) switch localName {
 			case "input" | "textarea" | "select" | "button" | "progress" | "meter" | "details":
 				nodeFlags = Node.FLAG_CONTROL;
+			case "base": nodeFlags = Node.FLAG_BASE;
 			case _:
 		}
 	}

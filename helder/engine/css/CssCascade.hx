@@ -252,6 +252,7 @@ class CssCascade {
 
 	// (the document's base: its first <base href>, against its URL)
 	static function baseUrl(doc:Document, url:Null<String>):Null<String> {
+		if (doc.nodeFlags & Node.FLAG_BASE == 0) return url;
 		var n:Null<Node> = doc.documentElement;
 		while (n != null) {
 			if (n.nodeType == Node.ELEMENT_NODE) {
