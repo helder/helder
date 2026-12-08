@@ -31,9 +31,9 @@ class SystemFonts {
 	];
 
 	// fonts tried for characters the matched face lacks, in order
-	public static final FALLBACK = [
+	public static final FALLBACK = helder.core.Embed.words([
 		"DejaVu Sans", "Noto Sans", "Segoe UI", "Segoe UI Symbol", "Arial Unicode MS", "FreeSans", "FreeSerif"
-	];
+	]);
 
 	// colour emoji fonts, each loaded when an emoji first needs it
 	public static final EMOJI = ["Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"];
@@ -51,6 +51,10 @@ class SystemFonts {
 
 	// the files added, and their faces
 	final addedFiles:Array<{data:Bytes, faces:Array<FontFile>}> = [];
+	public var added(get, never):Int;
+
+	function get_added():Int
+		return addedFiles.length;
 
 	// a font's bytes (every face of a collection), found before the system's
 	public function add(data:Bytes):Array<FontFile> {

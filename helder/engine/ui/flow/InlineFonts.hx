@@ -36,38 +36,44 @@ class InlineFonts {
 
 	final fonts:SystemFonts;
 	final faces:Null<FontFaces>;
-	// the shaper of these sets (its cache keyed by their numbers: another InlineFonts' would collide)
-	public final shaper:InlineShaper;
-	final byKey = new Map<String, Int>();
+	// the shaper of these sets
+	public var shaper(get, never):InlineShaper;
+	// (the sets and their words: every document's without @font-face faces one, its own for another)
+	var store:FontSets;
+	final own:Null<InlineShaper>;
 	var byStyle = new haxe.ds.ObjectMap<InlineStyle, Int>();
 	var bySource = new haxe.ds.ObjectMap<{}, Int>();
 	// (the lookups before the last restyle: one asked for again moved back, the rest let go at the next)
 	var olderStyle = new haxe.ds.ObjectMap<InlineStyle, Int>();
 	var olderSource = new haxe.ds.ObjectMap<{}, Int>();
-	final sets:Array<FontSet> = [];
-	final ascents:Array<Float> = [];
-	final descents:Array<Float> = [];
-	// (what Blink adds to a set's rounded ascent: FontMatch.taller)
-	final talls:Array<Float> = [];
-	final gaps:Array<Float> = [];
-	final xHeights:Array<Float> = [];
 	// (the last style asked for, and its set: runs of one style)
 	var lastStyle:Null<InlineStyle> = null;
 	var lastId = -1;
 	var generation = FontFile.generation;
 	var facesGeneration = 0;
-	// (the first set's number since the last clear)
-	var base = 0;
 
 	public function new(?fonts:SystemFonts, ?faces:FontFaces, ?shaper:InlineShaper) {
 		this.fonts = fonts == null ? SystemFonts.get() : fonts;
 		this.faces = faces;
-		this.shaper = shaper ?? new InlineShaper();
+		own = shaper;
+		if (faces != null) facesGeneration = faces.generation;
+		store = stored();
+	}
+
+	function stored():FontSets
+		return own != null || faces != null && faces.size > 0 ? new FontSets(fonts, own ?? new InlineShaper()) : FontSets.shared(fonts);
+
+	inline function refresh()
+		if (generation != FontFile.generation || faces != null && facesGeneration != faces.generation) clear();
+
+	function get_shaper():InlineShaper {
+		refresh();
+		return store.shaper;
 	}
 
 	// the number of a style's FontSet (set(id) is the set)
 	public function idOf(style:InlineStyle):Int {
-		if (generation != FontFile.generation || faces != null && facesGeneration != faces.generation) clear();
+		refresh();
 		if (style == lastStyle) return lastId;
 		// (each style object once: styles are interned, so most are seen again; the key only for a style not seen)
 		var known = byStyle.get(style);
@@ -106,12 +112,7 @@ class InlineFonts {
 			+ r.optical + "|" + (r.emoji : Int) + "|" + (r.features == null ? "" : FontFeature.key(r.features)) + "|"
 			+ (r.variations == null ? "" : [for (k => v in r.variations) k + "=" + v].join(",")) + "|"
 			+ (r.adjust == null ? "" : r.adjust.metric + "=" + r.adjust.value);
-		var id = byKey.get(key);
-		if (id == null) {
-			id = base + sets.length;
-			byKey.set(key, id);
-			add(make(r));
-		}
+		var id = store.byKey.get(key) ?? store.add(key, make(r));
 		byStyle.set(style, id);
 		bySource.set(style.fontSource(), id);
 		lastStyle = style;
@@ -119,30 +120,31 @@ class InlineFonts {
 	}
 
 	public inline function set(id:Int):FontSet
-		return sets[id - base];
+		return store.sets[id - store.base];
 
 	// the metrics of a set, pixels: above the baseline, below it, the line
 	// gap (each rounded, as Blink rounds them; exact: the font's own, as
 	// print wants them), the x-height
 	public inline function ascent(id:Int, exact = false):Float
-		return exact ? ascents[id - base] : Math.round(ascents[id - base]) + talls[id - base];
+		return exact ? store.ascents[id - store.base] : Math.round(store.ascents[id - store.base]) + store.talls[id - store.base];
 
 	public inline function descent(id:Int, exact = false):Float
-		return exact ? descents[id - base] : Math.round(descents[id - base]);
+		return exact ? store.descents[id - store.base] : Math.round(store.descents[id - store.base]);
 
 	public inline function lineGap(id:Int, exact = false):Float
-		return exact ? gaps[id - base] : Math.round(gaps[id - base]);
+		return exact ? store.gaps[id - store.base] : Math.round(store.gaps[id - store.base]);
 
 	public inline function xHeight(id:Int):Float
-		return xHeights[id - base];
+		return store.xHeights[id - store.base];
 
 	// line-height: normal's
 	// (a face whose metrics @font-face overrides: their sum rounded, not each, as Chromium's)
-	public inline function normalLineHeight(id:Int, exact = false):Float
-		return !exact && sets[id - base].first.overridden ? Math.round(ascents[id - base] + descents[id - base] + gaps[id - base]) : ascent(id, exact)
+	public function normalLineHeight(id:Int, exact = false):Float {
+		var k = id - store.base;
+		return !exact && store.sets[k].first.overridden ? Math.round(store.ascents[k] + store.descents[k] + store.gaps[k]) : ascent(id, exact)
 			+ descent(id, exact) + lineGap(id, exact);
+	}
 
-	// (a font replaced since: every set made again)
 	// The styles asked for let go (a box tree made again: its styles are
 	// new objects, the old ones' kept would keep the old tree); their sets
 	// stay, by their key.
@@ -168,34 +170,12 @@ class InlineFonts {
 		lastStyle = null;
 	}
 
+	// (a font replaced since, or the document's faces changed: every set made again)
 	function clear() {
-		byKey.clear();
-		fallbackSets.clear();
-		byStyle.clear();
-		bySource.clear();
-		olderStyle.clear();
-		olderSource.clear();
-		// (numbers never given twice: the shaper's cache keeps the old ones' words)
-		base += sets.length;
-		sets.resize(0);
-		ascents.resize(0);
-		descents.resize(0);
-		talls.resize(0);
-		gaps.resize(0);
-		xHeights.resize(0);
-		lastStyle = null;
+		forget();
+		store = stored();
 		generation = FontFile.generation;
 		if (faces != null) facesGeneration = faces.generation;
-	}
-
-	function add(set:FontSet) {
-		var f = set.first, s = set.scale(f);
-		sets.push(set);
-		ascents.push(f.ascender * s);
-		descents.push(-f.descender * s);
-		talls.push(helder.engine.ui.box.FontMatch.taller(f, Math.round(f.ascender * s), Math.round(-f.descender * s)));
-		gaps.push(f.lineGap * s);
-		xHeights.push(xHeightOf(f) * s);
 	}
 
 	// (a generic family's keyword; a name in quotes, "serif", is a family's)
@@ -329,11 +309,9 @@ class InlineFonts {
 	// family's face closest to them, as a browser's fallback keeps the text's
 	// weight and style (bold Arabic in DejaVu Sans Bold), its regular face
 	// where it has no other)
-	final fallbackSets = new Map<String, Array<FontFile>>();
-
 	function fallbacksAt(weight:Int, italic:Bool):Array<FontFile> {
 		var key = weight + (italic ? "i" : "");
-		var out = fallbackSets.get(key);
+		var out = store.fallbacks.get(key);
 		if (out != null) return out;
 		out = [];
 		for (f in fonts.fallbacks()) {
@@ -341,7 +319,7 @@ class InlineFonts {
 			if (g == null || g.family.toLowerCase() != f.family.toLowerCase()) g = f;
 			if (!out.contains(g)) out.push(g);
 		}
-		fallbackSets.set(key, out);
+		store.fallbacks.set(key, out);
 		return out;
 	}
 
@@ -407,7 +385,7 @@ class InlineFonts {
 		return f.ascender;
 	}
 
-	static function xHeightOf(f:FontFile):Float {
+	@:allow(helder.engine.ui.flow.FontSets) static function xHeightOf(f:FontFile):Float {
 		var os2 = f.table("OS/2");
 		if (os2 != null && os2.length >= 90 && (os2.get(0) << 8 | os2.get(1)) >= 2) {
 			var v = os2.get(86) << 8 | os2.get(87);
@@ -422,16 +400,17 @@ class InlineFonts {
 	}
 }
 
-private typedef Request = {
-	families:Array<String>,
-	size:Float,
-	weight:Int,
-	stretch:Float,
-	style:FontStyle,
-	synthesis:InlineSynthesis,
-	optical:Bool,
-	features:Null<Array<FontFeature>>,
-	variations:Null<Map<String, Float>>,
-	emoji:InlineEmoji,
-	adjust:Null<InlineSizeAdjust>
+@:structInit
+private class Request {
+	public var families:Array<String>;
+	public var size:Float;
+	public var weight:Int;
+	public var stretch:Float;
+	public var style:FontStyle;
+	public var synthesis:InlineSynthesis;
+	public var optical:Bool;
+	public var features:Null<Array<FontFeature>>;
+	public var variations:Null<Map<String, Float>>;
+	public var emoji:InlineEmoji;
+	public var adjust:Null<InlineSizeAdjust>;
 }
