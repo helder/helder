@@ -123,24 +123,23 @@ class ForIn {
 	public var obj:Dynamic;
 	public var keys:Array<Dynamic>;
 	public var i = 0;
+	// (an ordinary object's: no key is gone while it has this shape)
+	public var shape:Null<Shapes.Shape>;
 	public function new(obj:Dynamic, keys:Array<Dynamic>) {
 		this.obj = obj;
 		this.keys = keys;
+		shape = Std.isOfType(obj, JsObject) && Objects.forInPlain(obj) ? (obj : JsObject).shape : null;
 	}
 }
 
 // A call's frame: its locals then its operand stack, in the values' stack
-// all calls share (Slots) from `base`, its this and its function the two
-// slots below. A generator's or an async function's are put there for each
-// turn and kept in `saved` between them.
+// all calls share (Slots) from `base`. A generator's or an async function's
+// are put there for each turn and kept in `saved` between them.
 @:hxmc.unsafe(gc)
 class Frame {
-	public var fn(get, never):JsFunction;
-	public var c(get, never):Closure;
-	public var self(get, never):Dynamic;
-	inline function get_fn():JsFunction return cast S[base - 1];
-	inline function get_c():Closure return fn.code;
-	inline function get_self():Dynamic return S[base - 2];
+	public var fn:JsFunction;
+	public var c:Closure;
+	public var self:Dynamic;
 	// (its segment's references: Slots.with)
 	public var S:Refs;
 	public var N(get, never):Nums;
@@ -169,13 +168,17 @@ class Frame {
 	public var caller:Null<Frame> = null;
 	public function new() {}
 
-	public inline function set(b:Code, base:Int, newTarget:Dynamic, args:Array<Dynamic>) {
+	// (a reference that stays is not stored again: the write barrier)
+	public inline function set(fn:JsFunction, c:Closure, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
 		pc = 0;
+		if (this.fn != fn) this.fn = fn;
+		if (this.c != c) this.c = c;
 		S = Slots.refs;
 		this.base = base;
+		if (!Lib.same(this.self, self)) this.self = self;
 		if (!Lib.same(this.newTarget, newTarget)) this.newTarget = newTarget;
 		if (this.args != args) this.args = args;
-		stackBase = sp = base + b.localCount;
+		stackBase = sp = base + c.code.localCount;
 	}
 }
 
@@ -353,13 +356,13 @@ class Run {
 		}
 		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 		self = thisOf(b, self);
-		var given = argc < b.argCount ? argc : b.argCount, base = top + HEAD;
+		var given = argc < b.argCount ? argc : b.argCount, base = top;
 		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
 		if (given > 0) storeVal(S, N, T, base, a0);
 		if (given > 1) storeVal(S, N, T, base + 1, a1);
 		if (given > 2) storeVal(S, N, T, base + 2, a2);
 		if (given > 3) storeVal(S, N, T, base + 3, a3);
-		return run(enter(fn, b, base, argc, self, Lib.undef(), null));
+		return run(enter(fn, c, b, base, argc, self, Lib.undef(), null));
 	}
 
 	public static function make(b:Code, refs:Vector<Ref>):JsFunction {
@@ -404,10 +407,7 @@ class Run {
 	// (the first slot no frame holds)
 	static var top = 0;
 
-	// (a frame's this and function)
-	static inline var HEAD = 2;
-
-	static inline function size(b:Code):Int return HEAD + b.localCount + b.maxStack;
+	static inline function size(b:Code):Int return b.localCount + b.maxStack;
 
 	// f with room for n more slots: the first call's, and one deep in others
 	static function room(n:Int, f:() -> Dynamic):Dynamic {
@@ -416,6 +416,9 @@ class Run {
 		// (no frame keeps what the code that ended used)
 		for (i in 0...highDepth) {
 			var fr = frames[i];
+			fr.fn = null;
+			fr.c = null;
+			fr.self = null;
 			fr.newTarget = null;
 			fr.args = null;
 			fr.caller = null;
@@ -430,14 +433,12 @@ class Run {
 	static var highDepth = 0;
 
 	// a call's frame from `base`, where its `argc` arguments are
-	static inline function enter(fn:JsFunction, b:Code, base:Int, argc:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
+	static inline function enter(fn:JsFunction, c:Closure, b:Code, base:Int, argc:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
 		var n = b.localCount, S = Slots.refs, T = Slots.tags, u = Lib.undef();
 		for (i in (argc < b.argCount ? argc : b.argCount)...n) {
 			T[base + i] = false;
 			S[base + i] = u;
 		}
-		S[base - 1] = fn;
-		S[base - 2] = self;
 		var d = depth++;
 		if (depth > highDepth) highDepth = depth;
 		var f = frames[d];
@@ -445,7 +446,7 @@ class Run {
 			frames[d] = f = new Frame();
 			f.depth = d;
 		}
-		f.set(b, base, target, args);
+		f.set(fn, c, base, self, target, args);
 		f.savedTop = top;
 		top = base + n + b.maxStack;
 		return f;
@@ -482,23 +483,20 @@ class Run {
 			if (!constructing && (b.jitState == 0 || b.jitState == 4)) helder.js.eval.jit.Jit.tryCompile(b);
 			#end
 			if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
-			var base = top + HEAD, S = Slots.refs, N = Slots.nums, T = Slots.tags;
+			var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
 			for (i in 0...given) storeVal(S, N, T, base + i, args[i]);
-			var r:Dynamic = run(enter(fn, b, base, args.length, self, target, b.needArgs ? args : null));
+			var r:Dynamic = run(enter(fn, c, b, base, args.length, self, target, b.needArgs ? args : null));
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
 		// (a generator or an async function: a frame of its own, kept between its turns)
 		var f = new Frame();
-		f.newTarget = target;
-		f.args = args;
-		f.saved = new Vector<Dynamic>(HEAD + n);
-		f.saved[0] = self;
-		f.saved[1] = fn;
-		for (i in 0...n) f.saved[HEAD + i] = i < given ? args[i] : u;
-		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, c, a[0], a[1], Std.int(Seed.numeric(a[2]))));
+		f.set(fn, c, 0, self, target, args);
+		f.saved = new Vector<Dynamic>(n);
+		for (i in 0...n) f.saved[i] = i < given ? args[i] : u;
+		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, a[0], a[1], Std.int(Seed.numeric(a[2]))));
 		if (b.funcKind == FuncKind.ASYNC) return Promises.async(step);
 		// (a generator's parameters are evaluated by the call)
-		turn(f, b, () -> exec(f, false, null));
+		turn(f, () -> exec(f, false, null));
 		var g:JsObject = b.funcKind == FuncKind.GENERATOR ? Async.generator(step) : Promises.asyncGenerator(step);
 		var p = Lib.get(fn, "prototype");
 		if (Lib.isObject(p)) g.proto = p;
@@ -524,19 +522,19 @@ class Run {
 		}
 		#end
 		self = receiver(b, self, target, constructing);
-		var base = top + HEAD, S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
 		for (i in 0...(argc < b.argCount ? argc : b.argCount)) {
 			if (T[base + i] = fromT[at + i]) N[base + i] = fromN[at + i];
 			else S[base + i] = from[at + i];
 		}
-		var r:Dynamic = run(enter(fn, b, base, argc, self, target, b.needArgs ? slice(from, fromN, fromT, at, argc) : null));
+		var r:Dynamic = run(enter(fn, c, b, base, argc, self, target, b.needArgs ? slice(from, fromN, fromT, at, argc) : null));
 		return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 	}
 
 	// a generator's next, throw (mode 1) or return (2); an async function's turn after an await
-	static function resume(f:Frame, c:Closure, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
-		if (c.realm != currentRealm) return withRealm(c.realm, () -> resume(f, c, g, sent, mode));
-		return turn(f, c.code, () -> {
+	static function resume(f:Frame, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
+		if (f.c.realm != currentRealm) return withRealm(f.c.realm, () -> resume(f, g, sent, mode));
+		return turn(f, () -> {
 			f.gen = g;
 			if (!f.started) {
 				f.started = true;
@@ -560,25 +558,21 @@ class Run {
 	}
 
 	// a generator's or an async function's frame on the stack for as long as `run` takes
-	static function turn(f:Frame, b:Code, run:() -> Dynamic):Dynamic {
-		if (top + size(b) > Slots.end) return room(size(b), () -> turn(f, b, run));
-		var from = top, S = Slots.refs, N = Slots.nums, T = Slots.tags, saved = f.saved;
-		S[from] = saved[0];
-		S[from + 1] = saved[1];
-		for (i in HEAD...saved.length) storeVal(S, N, T, from + i, saved[i]);
+	static function turn(f:Frame, run:() -> Dynamic):Dynamic {
+		var b = f.c.code;
+		if (top + size(b) > Slots.end) return room(size(b), () -> turn(f, run));
+		var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags, saved = f.saved;
+		for (i in 0...saved.length) storeVal(S, N, T, base + i, saved[i]);
 		f.S = S;
-		f.base = from + HEAD;
-		f.stackBase = f.base + b.localCount;
-		f.sp = from + saved.length;
-		f.savedTop = from;
-		top = from + size(b);
+		f.base = base;
+		f.stackBase = base + b.localCount;
+		f.sp = base + saved.length;
+		f.savedTop = base;
+		top = base + size(b);
 		var r:Dynamic = run();
-		var live = f.sp - from, kept = new Vector<Dynamic>(live);
-		kept[0] = S[from];
-		kept[1] = S[from + 1];
-		for (i in HEAD...live) kept[i] = boxAt(S, N, T, from + i);
-		f.saved = kept;
-		top = from;
+		f.saved = new Vector<Dynamic>(f.sp - base);
+		for (i in 0...f.saved.length) f.saved[i] = boxAt(S, N, T, base + i);
+		top = base;
 		return r;
 	}
 
@@ -914,7 +908,7 @@ class Run {
 	static function forInNext(e:ForIn):Dynamic {
 		while (e.i < e.keys.length) {
 			var k = e.keys[e.i++];
-			if (Lib.has(e.obj, k)) return k;
+			if (e.shape != null && (e.obj : JsObject).shape == e.shape || Lib.has(e.obj, k)) return k;
 		}
 		return UNINIT;
 	}
@@ -1435,16 +1429,13 @@ class Run {
 							#end
 							f.pc = pc;
 							f.sp = argStart - 1;
-							var cn = cb.localCount, cbase = argStart + 1;
+							var cn = cb.localCount, cbase = argStart;
 							if (cbase + cn + cb.maxStack > Slots.end) {
 								f.sp = sp;
 								sp = pushVal(stack, nums, tags, argStart - 1, invoke(jfn, u, stack, nums, tags, argStart, n, u));
 								continue;
 							}
-							var cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
-							var i = n < cb.argCount ? n : cb.argCount;
-							while (i-- > 0) copySlot(stack, nums, tags, cbase + i, argStart + i);
-							var nf = enter(jfn, cb, cbase, n, cb.strict || cb.isArrow ? u : global(), u, cargs);
+							var nf = enter(jfn, cc, cb, cbase, n, cb.strict || cb.isArrow ? u : global(), u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState == 2) {
@@ -1558,7 +1549,7 @@ class Run {
 								sp = pushVal(stack, nums, tags, argStart - 2, invoke(jfn, rawSelf, stack, nums, tags, argStart, n, u));
 								continue;
 							}
-							var nf = enter(jfn, cb, cbase, n, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
+							var nf = enter(jfn, cc, cb, cbase, n, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState == 2) {
@@ -1887,7 +1878,7 @@ class Run {
 								sp = pushVal(stack, nums, tags, argStart - 2, invoke(jfn, u, stack, nums, tags, argStart, n, target));
 								continue;
 							}
-							var nf = enter(jfn, cb, cbase, n, cself, target, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
+							var nf = enter(jfn, cc, cb, cbase, n, cself, target, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							f = nf;
 							activeDepth = f.depth;
@@ -2928,7 +2919,7 @@ class Run {
 					var o:Dynamic = boxAt(stack, nums, tags, sp - 1);
 					var keys:JsArray = Lib.forInKeys(o);
 					tags[sp - 1] = false;
-					stack[sp - 1] = new ForIn(o, keys.nums == null ? keys.items : Lib.toList(keys));
+					stack[sp - 1] = new ForIn(o == null || Lib.same(o, u) ? o : Lib.toObject(o), keys.nums == null ? keys.items : Lib.toList(keys));
 				case Op.for_in_next:
 					f.pc = pc;
 					f.sp = sp;
@@ -3858,13 +3849,13 @@ class Run {
 					}
 					return;
 				}
-				var base = top + HEAD;
+				var base = top;
 				if (top + size(cb) > Slots.end) {
 					jitOut(invoke(jfn, selfVal, stack, nums, tags, at, argc, u));
 					return;
 				}
 				for (i in 0...(argc < cb.argCount ? argc : cb.argCount)) copySlot(stack, nums, tags, base + i, at + i);
-				var nf = enter(jfn, cb, base, argc, thisOf(cb, selfVal), u, cb.needArgs ? slice(stack, nums, tags, at, argc) : null);
+				var nf = enter(jfn, cc, cb, base, argc, thisOf(cb, selfVal), u, cb.needArgs ? slice(stack, nums, tags, at, argc) : null);
 				if (nf.caller != f) nf.caller = f;
 				var was = current, wasActive = activeDepth;
 				if (cb.jitState == 2) {

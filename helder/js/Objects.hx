@@ -38,6 +38,24 @@ class Objects {
 		return true;
 	}
 
+	static var hiddenEpoch = -1;
+
+	// (Object.prototype has nothing for-in gives)
+	static function hiddenProto():Bool {
+		if (Shapes.epoch == hiddenEpoch) return true;
+		var op = ObjectProto;
+		if (op.proto != null || op.layout != null || op.bits & JsObject.PROXY != 0) return false;
+		var keys = op.shape.keys, attrs = op.shape.attrs;
+		for (i in 0...keys.length) if (keys[i] != null && attrs[i] & Attr.HIDDEN == 0 && !Symbols.isSymbolKey(keys[i])) return false;
+		Shapes.watch(op, null);
+		hiddenEpoch = Shapes.epoch;
+		return true;
+	}
+
+	// an object whose for-in keys are its shape's
+	public static function forInPlain(o:JsObject):Bool
+		return isPlainFast(o) && (o.proto == null || o.proto == ObjectProto && hiddenProto());
+
 	// Object
 	static function setupObject():Void {
 		var o = ObjectProto;

@@ -32,12 +32,12 @@ class Lib {
 	}
 
 	// (a boxed Int is a Float to Std.isOfType)
-	public static function isNumber(v:Dynamic):Bool return Std.isOfType(v, Float);
+	public static function isNumber(v:Dynamic):Bool return Kind.number(v);
 
 	public static function arg(args:Array<Dynamic>, i:Int):Dynamic return i < args.length ? args[i] : undef();
 
 	public static function key(v:Dynamic):String {
-		if (Std.isOfType(v, String)) return v;
+		if (Kind.string(v)) return v;
 		if (Std.isOfType(v, JsSymbol)) return (v : JsSymbol).key;
 		if (isObject(v)) {
 			v = toPrimitive(v, "string");
@@ -1148,6 +1148,7 @@ class Lib {
 	public static function forInKeys(o:Dynamic):Dynamic {
 		if (o == null || same(o, undef())) return array([]);
 		var obj = toObject(o);
+		if (Objects.forInPlain(obj)) return array([for (k in obj.shape.keys) k]);
 		var seen:Map<String, Bool> = [];
 		var out:Array<Dynamic> = [];
 		while (obj != null) {

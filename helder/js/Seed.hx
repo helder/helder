@@ -101,9 +101,9 @@ class Seed {
 	public static function typeOf(v:Dynamic):String {
 		if (Lib.same(v, undefinedValue)) return "undefined";
 		if (v == null) return "object";
-		if (Std.isOfType(v, Bool)) return "boolean";
-		if (Std.isOfType(v, Float)) return "number";
-		if (Std.isOfType(v, String)) return "string";
+		if (Kind.bool(v)) return "boolean";
+		if (Kind.number(v)) return "number";
+		if (Kind.string(v)) return "string";
 		if (Std.isOfType(v, Symbols.JsSymbol)) return "symbol";
 		if (Std.isOfType(v, JsFunction)) return "function";
 		if (isBigInt(v)) return "bigint";
@@ -112,12 +112,10 @@ class Seed {
 
 	public static function strictEq(a:Dynamic, b:Dynamic):Bool {
 		// (numbers by value, NaN unequal; strings by value; the rest by identity)
-		if (Std.isOfType(a, Float)) {
-			if (!Std.isOfType(b, Float)) return false;
-			var x:Float = a, y:Float = b;
-			return x == y;
-		}
-		if (Std.isOfType(b, Float)) return false;
+		if (Kind.number(a)) return Kind.number(b) && Kind.float(a) == Kind.float(b);
+		if (Lib.same(a, b)) return true;
+		if (Kind.number(b) || Std.isOfType(a, JsObject)) return false;
+		if (Kind.string(a)) return Kind.string(b) && (a : String) == (b : String);
 		if (a == b) return true;
 		return bigIntEq != null && bigIntEq(a, b);
 	}
@@ -125,6 +123,7 @@ class Seed {
 	public static function looseEq(a:Dynamic, b:Dynamic):Bool {
 		var nullishA = a == null || Lib.same(a, undefinedValue), nullishB = b == null || Lib.same(b, undefinedValue);
 		if (nullishA || nullishB) return nullishA && nullishB;
+		if (Kind.number(a) && Kind.number(b) || Kind.string(a) && Kind.string(b)) return strictEq(a, b);
 		var ta = typeOf(a), tb = typeOf(b);
 		if (ta == tb || ta == "function" && tb == "object" || ta == "object" && tb == "function") return strictEq(a, b);
 		if (ta == "boolean") return looseEq(numeric(a), b);
@@ -137,7 +136,7 @@ class Seed {
 	}
 
 	public static function numeric(v:Dynamic):Float {
-		if (Std.isOfType(v, Float)) return v;
+		if (Kind.number(v)) return Kind.float(v);
 		if (Lib.same(v, undefinedValue)) return Math.NaN;
 		if (v == null) return 0;
 		if (Std.isOfType(v, Bool)) return v ? 1 : 0;
