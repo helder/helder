@@ -19,6 +19,9 @@ import helder.core.async.Errors;
 //   trace(res.status, res.text());
 @:typescript
 class Client {
+	// who makes the requests where the program has no connections of its own (as helder.web.net.NetHost)
+	@:noCompletion public static var host:Null<(url:String, options:Null<RequestOptions>) -> Task<Reply>> = null;
+
 	@:coroutine public static function request(url:String, ?options:RequestOptions):Reply {
 		options = helder.web.UserAgent.named(options);
 		// (devtools: each request seen by the Network domain, a failure logged)
@@ -30,6 +33,7 @@ class Client {
 	}
 
 	@:noCompletion @:coroutine public static function send(url:String, ?options:RequestOptions):Reply {
+		if (host != null) return host(url, options).await();
 		// (the browser: its fetch, for every url: no sockets there)
 		#if (hxmc.target == "wasm32-wasi")
 		return helder.platform.web.Http.request(url, options);
@@ -89,6 +93,7 @@ class Client {
 			?onHead:(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void,
 			?onChunk:(chunk:Bytes) -> Void):StreamReply {
 		options = helder.web.UserAgent.named(options);
+		if (host != null) return emitReply(host(url, options).await(), onHead, onChunk, false);
 		#if (hxmc.target == "wasm32-wasi")
 		return emitReply(helder.platform.web.Http.request(url, options), onHead, onChunk, true);
 		#end
@@ -367,7 +372,9 @@ typedef RequestOptions = {
 	?ca:String,
 	// what it is for, as devtools' Network.ResourceType names it (Document,
 	// Stylesheet, Script, Image, Font, Fetch...): else guessed from the reply
-	?kind:String
+	?kind:String,
+	// with the site's cookies, which a browser keeps (Client.host)
+	?credentials:Bool
 }
 
 @:typescript

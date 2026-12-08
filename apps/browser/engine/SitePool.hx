@@ -50,11 +50,11 @@ class SitePool {
 		if (ts == "") return false;
 		var trusted = siteStore.isTrusted(ts);
 		network.purgeSiteCookies(ts);
+		releaseData(ts);
+		network.local.drop(ts);
 		var ok = siteStore.clearSiteData(ts);
 		if (ok) {
-			for (p in all) {
-				if (!p.dead) p.notifySiteTrust(ts, trusted, true);
-			}
+			for (p in all) p.cleared(ts);
 			for (cb in onTrustListeners.copy()) cb(ts, trusted);
 		}
 		return ok;
@@ -64,11 +64,10 @@ class SitePool {
 		var ts = topSite != null ? StringTools.trim(topSite).toLowerCase() : "";
 		if (ts == "") return false;
 		network.promoteSiteCookies(ts);
+		releaseData(ts);
+		network.local.flush();
 		var ok = siteStore.trustSite(ts);
 		if (ok) {
-			for (p in all) {
-				if (!p.dead) p.notifySiteTrust(ts, true, false);
-			}
 			for (cb in onTrustListeners.copy()) cb(ts, true);
 		}
 		return ok;
@@ -78,15 +77,19 @@ class SitePool {
 		var ts = topSite != null ? StringTools.trim(topSite).toLowerCase() : "";
 		if (ts == "") return false;
 		network.purgeSiteCookies(ts);
+		releaseData(ts);
+		network.local.drop(ts);
 		var ok = siteStore.forgetSite(ts);
 		if (ok) {
-			for (p in all) {
-				if (!p.dead) p.notifySiteTrust(ts, false, true);
-			}
+			for (p in all) p.cleared(ts);
 			for (cb in onTrustListeners.copy()) cb(ts, false);
 		}
 		return ok;
 	}
+
+	function releaseData(topSite:String)
+		for (p in all)
+			p.releaseData(topSite);
 
 	public function retainTab(topSite:String):Void {
 		siteStore.retainTab(topSite);
@@ -94,14 +97,11 @@ class SitePool {
 
 	public function releaseTab(topSite:String):Bool {
 		var purged = siteStore.releaseTab(topSite);
-		if (purged) network.purgeSiteCookies(topSite);
+		if (purged) {
+			network.purgeSiteCookies(topSite);
+			network.local.drop(topSite);
+		}
 		return purged;
-	}
-
-	public function originDirFor(url:String):String {
-		var ts = SiteStore.topSiteOf(url);
-		var origin = SiteStore.originOf(url);
-		return (ts != "" && origin != "") ? siteStore.originDir(ts, origin) : "";
 	}
 
 	// Pre-spawn 1 spare SiteProcess in the background so its headless GPU device
@@ -109,7 +109,7 @@ class SitePool {
 	public function warmSpare(hangMs:Int = 15000) {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		if (spare != null && !spare.dead) return;
-		var sp = new SiteProcess("__spare__", network, hangMs, sandboxEnabled);
+		var sp = new SiteProcess(SiteProcess.SPARE, network, hangMs, sandboxEnabled);
 		sp.onDead = p -> {
 			if (spare == p) spare = null;
 		};
@@ -139,7 +139,7 @@ class SitePool {
 		if (spare != null && !spare.dead && spare.sandboxEnabled == sandboxEnabled) {
 			sp = spare;
 			spare = null;
-			sp.siteKey = siteKey;
+			sp.assign(siteKey);
 			sp.hangMs = hangMs > 0 ? hangMs : 15000;
 			sp.onDead = p -> remove(p);
 			// Pre-warm the next spare asynchronously so subsequent navigations stay instant
@@ -151,7 +151,13 @@ class SitePool {
 			sp = new SiteProcess(siteKey, network, hangMs, sandboxEnabled);
 			sp.onDead = p -> remove(p);
 		}
-		if (frame) bySite.set(siteKey, sp);
+		if (frame) {
+			bySite.set(siteKey, sp);
+			sp.onKey = old -> {
+				if (bySite.get(old) == sp) bySite.remove(old);
+				if (!bySite.exists(sp.siteKey)) bySite.set(sp.siteKey, sp);
+			};
+		}
 		all.push(sp);
 		return sp;
 	}
@@ -183,6 +189,7 @@ class SitePool {
 		}
 		all.resize(0);
 		bySite.clear();
+		network.local.flush();
 		siteStore.cleanup();
 	}
 

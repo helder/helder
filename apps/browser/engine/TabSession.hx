@@ -13,17 +13,6 @@ import helder.engine.ui.box.ReplacedContent;
 
 using StringTools;
 
-typedef TabCrash = {
-	var kind:String;
-	var badge:String;
-	var title:String;
-	var reason:String;
-	var url:String;
-	var stage:String;
-	var script:String;
-	var reportPath:String;
-}
-
 typedef TabSessionOptions = {
 	@:optional var width:Float;
 	@:optional var height:Float;
@@ -46,8 +35,8 @@ typedef TabState = {
 	var jsEnabled:Bool;
 	var canBack:Bool;
 	var canForward:Bool;
-	var devtoolsPort:Int;
-	var devtoolsUrl:String;
+	// how the page's process is confined ("": not)
+	var sandbox:String;
 	var loadMs:Int;
 	var resources:Int;
 	var missing:Int;
@@ -80,17 +69,16 @@ class TabSession {
 	final id:Int;
 	final surface:SurfaceView;
 	final devtools:DevtoolsLauncher;
+	var relay:Null<DevtoolsRelay> = null;
 
 	var hostEl:Null<Element> = null;
 	var activeProc:Null<SiteProcess> = null;
 	var activePageId:Int = 0;
-	var activeSite:String = "";
 	var retainedTopSite:String = "";
 	var trustListener:Null<String->Bool->Void> = null;
 
 	var pendingProc:Null<SiteProcess> = null;
 	var pendingPageId:Int = 0;
-	var pendingSite:String = "";
 
 	// Out-of-Process Iframes (OOPIFs) hosted in their own site-isolated SiteProcesses
 	final iframes = new Map<Int, IframeSlot>();
@@ -114,8 +102,6 @@ class TabSession {
 	var loading:Bool = false;
 	var progress:Float = 0.0;
 	var stage:String = "idle";
-	var devtoolsPort:Int = 0;
-	var devtoolsTarget:String = "";
 	var loadMs:Int = 0;
 	var resources:Int = 0;
 	var missing:Int = 0;
@@ -220,7 +206,7 @@ class TabSession {
 		var ts = SiteStore.topSiteOf(curUrl);
 		return {
 			url: curUrl,
-			siteKey: activeSite != "" ? activeSite : SiteKey.ofUrl(curUrl),
+			siteKey: activeProc != null ? activeProc.siteKey : SiteKey.ofUrl(curUrl),
 			topSite: ts,
 			siteTrusted: ts != "" && SitePool.shared.isTrusted(ts),
 			title: curTitle,
@@ -231,8 +217,7 @@ class TabSession {
 			jsEnabled: jsEnabled,
 			canBack: historyAt > 0,
 			canForward: historyAt >= 0 && historyAt < history.length - 1,
-			devtoolsPort: devtoolsPort,
-			devtoolsUrl: devtoolsInspectorUrl(),
+			sandbox: activeProc != null ? activeProc.confinement : "",
 			loadMs: loadMs,
 			resources: resources,
 			missing: missing,
@@ -493,8 +478,10 @@ class TabSession {
 	}
 
 	@:typescript public function openDevtools():Void {
-		if (devtoolsPort <= 0) return;
-		devtools.open(devtoolsPort, devtoolsTarget, id);
+		if (activeProc == null || activeProc.dead || activePageId <= 0) return;
+		relay?.close();
+		relay = new DevtoolsRelay(activeProc, activePageId);
+		devtools.open(relay.address, id);
 	}
 
 	// (a page has no clipboard of its own: what it copies is taken while the user acts on it, what it
@@ -600,6 +587,8 @@ class TabSession {
 		}
 		hostEl = null;
 		devtools.close();
+		relay?.close();
+		relay = null;
 		clearIframes();
 		cancelPending();
 		if (activeProc != null && activePageId > 0) {
@@ -607,7 +596,6 @@ class TabSession {
 		}
 		activeProc = null;
 		activePageId = 0;
-		activeSite = "";
 		updateRetainedTopSite("");
 		surface.clear();
 	}
@@ -636,12 +624,11 @@ class TabSession {
 		notifyUpdate();
 
 		var targetSite = SiteKey.ofUrl(url);
-		var storageDir = SitePool.shared.originDirFor(url);
 
 		// Same-site navigation in a live process: reuse the existing Page directly
-		if (activeProc != null && !activeProc.dead && activePageId > 0 && activeSite == targetSite) {
+		if (activeProc != null && !activeProc.dead && activePageId > 0 && activeProc.siteKey == targetSite) {
 			cancelPending();
-			activeProc.navigate(activePageId, url, nav, storageDir);
+			activeProc.navigate(activePageId, url, nav);
 			return;
 		}
 
@@ -679,13 +666,13 @@ class TabSession {
 					promotePending();
 				}
 			},
-			onDevtools: (port, targetId) -> {
+			onSwap: (to, swapped) -> {
 				if (destroying) return;
-				if ((pendingProc == proc && pendingPageId == pageId) || (activeProc == proc && activePageId == pageId)) {
-					devtoolsPort = port;
-					devtoolsTarget = targetId;
-					notifyUpdate();
-				}
+				if (!(pendingProc == proc && pendingPageId == pageId) && !(activeProc == proc && activePageId == pageId)) return;
+				var before = prevUrlBeforeNav;
+				if (historyAt >= 0 && history[historyAt].url == curUrl) history[historyAt].url = to;
+				startNavigation(to, swapped);
+				prevUrlBeforeNav = before;
 			},
 			onLink: (linkUrl, newTab, linkNav) -> {
 				if (destroying || linkUrl == "") return;
@@ -742,12 +729,10 @@ class TabSession {
 				if (pendingProc == proc && pendingPageId == pageId) {
 					pendingProc = null;
 					pendingPageId = 0;
-					pendingSite = "";
 				}
 				if (activeProc == proc && activePageId == pageId) {
 					activeProc = null;
 					activePageId = 0;
-					activeSite = "";
 				}
 				loading = false;
 				progress = 0;
@@ -763,15 +748,13 @@ class TabSession {
 		if (isFirst) {
 			activeProc = proc;
 			activePageId = pageId;
-			activeSite = targetSite;
 			lastFrameSeq = 0;
 			ackedFrameSeq = 0;
 		} else {
 			pendingProc = proc;
 			pendingPageId = pageId;
-			pendingSite = targetSite;
 		}
-		proc.navigate(pageId, url, nav, storageDir);
+		proc.navigate(pageId, url, nav);
 	}
 
 	function promotePending() {
@@ -781,10 +764,8 @@ class TabSession {
 		var oldPage = activePageId;
 		activeProc = pendingProc;
 		activePageId = pendingPageId;
-		activeSite = pendingSite;
 		pendingProc = null;
 		pendingPageId = 0;
-		pendingSite = "";
 		lastFrameSeq = 0;
 		ackedFrameSeq = 0;
 		if (oldProc != null && oldPage > 0) {
@@ -799,7 +780,6 @@ class TabSession {
 		}
 		pendingProc = null;
 		pendingPageId = 0;
-		pendingSite = "";
 	}
 
 	function clearIframes() {
@@ -819,8 +799,7 @@ class TabSession {
 			seen.set(info.fid, true);
 			surface.upsertSubSurface(info.fid, info.x * zoom, info.y * zoom, info.w * zoom, info.h * zoom);
 			var existing = iframes.get(info.fid);
-			var targetSite = SiteKey.ofUrl(info.url);
-			if (existing != null && !existing.proc.dead && existing.proc.siteKey == targetSite) {
+			if (existing != null && !existing.proc.dead && (existing.url == info.url || existing.proc.siteKey == SiteKey.ofUrl(info.url))) {
 				if (Math.abs(existing.w - info.w) >= 1 || Math.abs(existing.h - info.h) >= 1) {
 					existing.w = info.w;
 					existing.h = info.h;
@@ -828,7 +807,7 @@ class TabSession {
 				}
 				if (existing.url != info.url) {
 					existing.url = info.url;
-					existing.proc.send(Protocol.cmdNav(existing.pageId, info.url));
+					existing.proc.navigate(existing.pageId, info.url, embedded());
 				}
 				continue;
 			}
@@ -836,62 +815,7 @@ class TabSession {
 				SitePool.shared.release(existing.proc, existing.pageId);
 				iframes.remove(info.fid);
 			}
-			var fProc = SitePool.shared.acquire(targetSite, hangMs, true);
-			var fid = info.fid;
-			var fPageId = 0;
-			var fCb:PageCallbacks = {
-				onFrame: (seq, w, h, s, handle, bg, _, file) -> {
-					if (destroying) return;
-					var entry = iframes.get(fid);
-					if (entry == null || entry.proc != fProc || entry.pageId != fPageId) return;
-					entry.lastSeq = seq;
-					if (handle != null && handle != "" && w > 0 && h > 0) {
-						surface.presentSubShared(fid, handle, w, h, viewScale, bg);
-					} else if (file != null && file != "" && w > 0 && h > 0 && sys.FileSystem.exists(file)) {
-						try {
-							var bytes = sys.io.File.getBytes(file);
-							try sys.FileSystem.deleteFile(file) catch (_:Dynamic) {}
-							if (bytes.length == w * h * 4) surface.presentSubBitmap(fid, new Bitmap(w, h, bytes), viewScale, bg);
-						} catch (_:Dynamic) {}
-					}
-				},
-				onCopy: copied,
-				onCursor: cursor -> {
-					if (destroying) return;
-					if (focusedIframe == fid) applyCursor(cursor);
-				},
-				onState: _ -> {},
-				onDevtools: (_, _) -> {},
-				onLink: (linkUrl, newTab, linkNav) -> {
-					if (destroying || linkUrl == "") return;
-					linkNav.user = acted();
-					if (linkNav.body != null) {
-						// (a form's answer stays in its frame: a bank's, in a shop's page)
-						linkNav.embedded = true;
-						fProc.navigate(fPageId, linkUrl, linkNav);
-					} else if (newTab && onNewTab != null) {
-						onNewTab(linkUrl);
-					} else {
-						follow(linkUrl, linkNav);
-					}
-				},
-				onFind: (_, _) -> {},
-				onDownload: (dlUrl, filename, _) -> {
-					if (!destroying && dlUrl != "") {
-						DownloadManager.start(dlUrl, filename != "" ? filename : null);
-					}
-				},
-				onIframes: _ -> {},
-				onErr: _ -> {},
-				onCrash: _ -> {
-					iframes.remove(fid);
-					surface.removeSubSurface(fid);
-				},
-				getUrl: () -> info.url
-			};
-			fPageId = fProc.allocPage(fCb, Math.max(64, info.w), Math.max(64, info.h), pageScale(), jsEnabled, dark, visible);
-			iframes.set(fid, {proc: fProc, pageId: fPageId, url: info.url, w: info.w, h: info.h, lastSeq: 0, ackedSeq: 0});
-			fProc.send(Protocol.cmdNav(fPageId, info.url));
+			openFrame(info, info.url, embedded());
 		}
 		for (fid in [for (k in iframes.keys()) k]) {
 			if (!seen.exists(fid)) {
@@ -902,6 +826,76 @@ class TabSession {
 				if (focusedIframe == fid) focusedIframe = 0;
 			}
 		}
+	}
+
+	function embedded():Navigation
+		return {initiator: curUrl, user: false, embedded: true};
+
+	// info.url: its element's; url: where a redirect or a form led it since
+	function openFrame(info:IframeInfo, url:String, nav:Navigation) {
+		var fProc = SitePool.shared.acquire(SiteKey.ofUrl(url), hangMs, true);
+		var fid = info.fid;
+		var fPageId = 0;
+		function swap(to:String, nav:Navigation) {
+			var entry = iframes.get(fid);
+			if (destroying || entry == null || entry.proc != fProc || entry.pageId != fPageId) return;
+			iframes.remove(fid);
+			openFrame({fid: fid, url: entry.url, x: info.x, y: info.y, w: entry.w, h: entry.h}, to, nav);
+			SitePool.shared.release(fProc, fPageId);
+		}
+		var fCb:PageCallbacks = {
+			onFrame: (seq, w, h, s, handle, bg, _, file) -> {
+				if (destroying) return;
+				var entry = iframes.get(fid);
+				if (entry == null || entry.proc != fProc || entry.pageId != fPageId) return;
+				entry.lastSeq = seq;
+				if (handle != null && handle != "" && w > 0 && h > 0) {
+					surface.presentSubShared(fid, handle, w, h, viewScale, bg);
+				} else if (file != null && file != "" && w > 0 && h > 0 && sys.FileSystem.exists(file)) {
+					try {
+						var bytes = sys.io.File.getBytes(file);
+						try sys.FileSystem.deleteFile(file) catch (_:Dynamic) {}
+						if (bytes.length == w * h * 4) surface.presentSubBitmap(fid, new Bitmap(w, h, bytes), viewScale, bg);
+					} catch (_:Dynamic) {}
+				}
+			},
+			onCopy: copied,
+			onCursor: cursor -> {
+				if (destroying) return;
+				if (focusedIframe == fid) applyCursor(cursor);
+			},
+			onState: _ -> {},
+			onSwap: swap,
+			onLink: (linkUrl, newTab, linkNav) -> {
+				if (destroying || linkUrl == "") return;
+				linkNav.user = acted();
+				if (linkNav.body != null) {
+					// (a form's answer stays in its frame: a bank's, in a shop's page)
+					linkNav.embedded = true;
+					if (SiteKey.ofUrl(linkUrl) == fProc.siteKey) fProc.navigate(fPageId, linkUrl, linkNav) else swap(linkUrl, linkNav);
+				} else if (newTab && onNewTab != null) {
+					onNewTab(linkUrl);
+				} else {
+					follow(linkUrl, linkNav);
+				}
+			},
+			onFind: (_, _) -> {},
+			onDownload: (dlUrl, filename, _) -> {
+				if (!destroying && dlUrl != "") {
+					DownloadManager.start(dlUrl, filename != "" ? filename : null);
+				}
+			},
+			onIframes: _ -> {},
+			onErr: _ -> {},
+			onCrash: _ -> {
+				iframes.remove(fid);
+				surface.removeSubSurface(fid);
+			},
+			getUrl: () -> url
+		};
+		fPageId = fProc.allocPage(fCb, Math.max(64, info.w), Math.max(64, info.h), pageScale(), jsEnabled, dark, visible);
+		iframes.set(fid, {proc: fProc, pageId: fPageId, url: info.url, w: info.w, h: info.h, lastSeq: 0, ackedSeq: 0});
+		fProc.navigate(fPageId, url, nav);
 	}
 
 	static function parseCursor(name:Null<String>):helder.core.input.Cursor {
@@ -1015,13 +1009,6 @@ class TabSession {
 		if (msg.heapMb != null) heapMb = msg.heapMb;
 		if (msg.script != null) activeScript = msg.script;
 		notifyUpdate();
-	}
-
-	function devtoolsInspectorUrl():String {
-		if (devtoolsPort <= 0) return "";
-		var host = '127.0.0.1:$devtoolsPort';
-		if (devtoolsTarget != "") return 'http://$host/devtools/inspector.html?ws=$host/devtools/page/$devtoolsTarget';
-		return 'http://$host/devtools/inspector.html';
 	}
 
 	function notifyUpdate() {
@@ -1358,15 +1345,19 @@ class TabSession {
 	@:typescript public static function runContentProcessIfAsked():Bool {
 		var isContent = false;
 		var useNetProxy = true;
+		var sandbox = true;
 		var frameDir = "";
+		var check = "";
 		for (a in Sys.args()) {
 			if (a == SiteProcess.CONTENT_FLAG) isContent = true;
 			else if (a == "--no-net-proxy") useNetProxy = false;
+			else if (a == "--no-sandbox") sandbox = false;
+			else if (a.startsWith("--helder-sandbox-check=")) check = a.substr("--helder-sandbox-check=".length);
 			else if (a.startsWith("--frame-dir=")) frameDir = a.substr("--frame-dir=".length);
 		}
 		if (!isContent) return false;
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		ContentProcess.start(frameDir, useNetProxy);
+		ContentProcess.start(frameDir, useNetProxy, sandbox && useNetProxy, check);
 		Sys.exit(0);
 		#end
 		return true;

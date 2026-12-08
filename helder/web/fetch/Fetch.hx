@@ -24,16 +24,6 @@ class Fetch {
 	static inline var MAX_REDIRECTS = 20;
 	static inline var MAX_KEEPALIVE_BYTES = 65536;
 
-	// Optional browser HTTP transport & cookie jar hooks (wired by ContentProcess; null in standalone/WPT)
-	@:noCompletion public static var transport:Null<(url:String, opt:RequestOptions) -> Task<Reply>> = null;
-	@:noCompletion public static var cookieHeader:Null<(url:String, method:String, sameOrigin:Bool) -> Task<String>> = null;
-	@:noCompletion public static var cookieStore:Null<(url:String, setCookies:Array<String>) -> Void> = null;
-
-	@:noCompletion @:coroutine public static function sendHttp(url:String, opt:RequestOptions):Reply {
-		var t = transport;
-		return t != null ? t(url, opt).await() : Client.request(url, opt);
-	}
-
 	public static function fetch(input:String, ?init:RequestInit):Task<Response> {
 		var req:Request;
 		try {
@@ -161,21 +151,16 @@ class Fetch {
 				}
 			}
 
-			var includeCookies = request.credentials == "include" || (request.credentials == "same-origin" && !isCrossOrigin);
-			if (includeCookies && cookieHeader != null && sendHeaders.get("cookie") == null) {
-				var ck = cookieHeader(currentUrl, method, !isCrossOrigin).await();
-				if (ck != null && ck != "") sendHeaders.setUnchecked("Cookie", ck);
-			}
-
 			var reply:Reply;
 			try {
-				reply = sendHttp(currentUrl, {
+				reply = Client.request(currentUrl, {
 					method: method,
 					headerList: sendHeaders.wirePairs(),
 					body: body,
 					followRedirects: false,
 					ca: request.ca,
 					kind: "Fetch",
+					credentials: request.credentials == "include" || request.credentials == "same-origin" && !isCrossOrigin
 				});
 			} catch (e:CancellationException) {
 				throw e;
@@ -193,14 +178,6 @@ class Fetch {
 			for (pair in reply.headerList) {
 				if (pair.length >= 2 && hasNulByte(pair[1]))
 					throw FetchError.typeError("Response header value contains NUL byte");
-			}
-
-			if (includeCookies && cookieStore != null) {
-				var setCookies:Array<String> = [];
-				for (pair in reply.headerList) {
-					if (pair.length >= 2 && pair[0].toLowerCase() == "set-cookie") setCookies.push(pair[1]);
-				}
-				if (setCookies.length > 0) cookieStore(currentUrl, setCookies);
 			}
 
 			// RFC 9112 §6.3: validate multiple / comma-separated Content-Length headers.
@@ -628,7 +605,7 @@ class Fetch {
 
 		var pre:Reply;
 		try {
-			pre = sendHttp(url, {
+			pre = Client.request(url, {
 				method: "OPTIONS",
 				headerList: preHeaders,
 				body: null,

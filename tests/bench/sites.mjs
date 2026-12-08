@@ -103,7 +103,7 @@ async function connect(url) {
 
 async function helder(url) {
 	const dir = fs.mkdtempSync(path.join(TMP, "frames-"));
-	const proc = spawn(PROBE, ["--helder-web-content", "--no-net-proxy", `--frame-dir=${dir}`, `--site=${url}`], { stdio: ["pipe", "pipe", "pipe"] });
+	const proc = spawn(PROBE, ["--helder-web-content", "--no-net-proxy", "--remote-debugging-port=0", `--frame-dir=${dir}`, `--site=${url}`], { stdio: ["pipe", "pipe", "pipe"] });
 	let out = "", port = 0, target = "", done = 0, exited = null;
 	const frames = [], errors = [];
 	let errs = 0, stderr = "";

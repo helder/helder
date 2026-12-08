@@ -2,6 +2,7 @@
 // Offline automated quality gate for apps/browser:
 //   1. Full-chrome headless smoke & input test (viewport/footer rects, new tab, omnibox typing, JS toggle)
 //      and a sign-in: a form's POST with the headers, cookies and fields a site checks, its redirect followed
+//      and the sandbox: what a content process cannot reach, and what its pages have all the same
 //   2. Content-process interaction, scroll, rAF pacing, timer-starvation, WAAPI, cqw, & RSS stress test
 //   3. Phase 2 Golden-Site Regression Gate (5 representative offline layouts in a single content-process session:
 //      Marketing, Interactive SPA, Dense Docs, Media & Card Grid, Form-Heavy App + cross-site RSS ceiling)
@@ -15,6 +16,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { asked, checkSandbox, reports, serveSandbox, serveSocket } from "./sandbox.mjs";
 import { createFixtureRoutes, decodePngRgba, rgbClose, sampleCssPixel } from "./fixtures.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -74,6 +76,7 @@ function startServer() {
 		server = http.createServer((req, res) => {
 			const urlPath = (req.url || "/").split("?")[0];
 			if (urlPath.startsWith("/signin/")) return signIn(req, res, urlPath.slice(8));
+			if (urlPath.startsWith("/sandbox/")) return serveSandbox(req, res, urlPath.slice(9));
 			if (htmlRoutes.has(urlPath)) {
 				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
 				res.end(htmlRoutes.get(urlPath));
@@ -91,6 +94,7 @@ function startServer() {
 				res.end("Not found");
 			}
 		});
+		server.on("upgrade", serveSocket);
 		server.listen(0, "127.0.0.1", () => {
 			const addr = server.address();
 			resolve(`http://127.0.0.1:${addr.port}`);
@@ -156,6 +160,7 @@ function cdpCall(port, targetId, method, params = {}, timeoutMs = 8000) {
 			reject(new Error(`CDP timeout (${method})`));
 		});
 		sock.on("error", reject);
+		sock.on("close", () => reject(new Error(`CDP closed (${method})`)));
 
 		sock.on("connect", () => {
 			sock.write(
@@ -270,7 +275,7 @@ function spawnContentProbe(initialUrl, label) {
 	fs.mkdirSync(frameDir, { recursive: true });
 
 	const proc = spawn(PROBE_BIN, [
-		"--helder-web-content", "--no-net-proxy",
+		"--helder-web-content", "--no-net-proxy", "--remote-debugging-port=0",
 		`--frame-dir=${frameDir}`,
 		`--site=${initialUrl}`
 	], { stdio: ["pipe", "pipe", "pipe"] });
@@ -391,7 +396,7 @@ function spawnContentProbe(initialUrl, label) {
 
 // The whole browser, headless: opened on url, the script's input given, its accessibility tree at a time
 // (built: the program an earlier call built, run as helder run does)
-async function runChrome(name, url, at, script, built = false) {
+async function runChrome(name, url, at, script, built = false, flags = [], heard = () => {}) {
 	const scriptPath = path.join(TMP, `${name}-script.json`);
 	const treePath = path.join(TMP, `${name}-tree.json`);
 	const snapPath = path.join(TMP, `${name}-snap.png`);
@@ -400,7 +405,7 @@ async function runChrome(name, url, at, script, built = false) {
 		const exe = path.join(ROOT, `apps/browser/bin/headless/browser${process.platform === "win32" ? ".exe" : ""}`);
 		const options = { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] };
 		const headless = { script: scriptPath, trees: [{ path: treePath, at }], snaps: [{ path: snapPath, at }] };
-		const p = built ? spawn(exe, [url], {
+		const p = built ? spawn(exe, [...flags, url], {
 			...options,
 			env: { ...process.env, HELDER_HEADLESS: JSON.stringify(headless), LIBGL_ALWAYS_SOFTWARE: "1", HXMC_GFX_SOFTWARE: "1" }
 		}) : spawn("node", [
@@ -414,7 +419,10 @@ async function runChrome(name, url, at, script, built = false) {
 		children.push(p);
 		let stdout = "";
 		let stderr = "";
-		p.stdout.on("data", d => { stdout += d.toString(); });
+		p.stdout.on("data", d => {
+			stdout += d.toString();
+			heard(stdout);
+		});
 		p.stderr.on("data", d => { stderr += d.toString(); });
 		const timer = setTimeout(() => {
 			try { p.kill("SIGTERM"); } catch {}
@@ -504,6 +512,56 @@ async function runSignIn(baseUrl) {
 	want(other, { origin: baseUrl, referer: `${baseUrl}/`, "sec-fetch-site": "cross-site", cookie: undefined });
 	assert(nodes.some(n => n.role === "tab" && (n.label || "").includes("Other site's answer")), "Another site's answer to a POST is not shown");
 	console.log("    PASS sign-in (cookies, token, Origin, Referer, Sec-Fetch-*, redirect, another site's POST)");
+}
+
+// ---- The sandbox ----
+
+function same(what, got, want) {
+	assert(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+}
+
+async function runSandbox(baseUrl) {
+	const { confinement, through, intact, open } = await checkSandbox(PROBE_BIN);
+	assert(confinement !== "", "Content processes are not confined");
+	const got = Object.keys(through).filter(k => through[k]), files = confinement.includes("landlock") || process.platform !== "linux";
+	// (Windows' token stops no socket; a Linux without Landlock, no file)
+	if (process.platform !== "win32" && files) {
+		same("What a confined process reaches", got, ["writeFrame"]);
+		assert(intact, "A confined process changed the user's files");
+	}
+	// (outbound: this machine may have no network)
+	assert(Object.keys(open).every(k => open[k] || k === "outbound"), `The sandbox check tries what does not work without one: ${JSON.stringify(open)}`);
+
+	await runChrome("sandbox", `${baseUrl}/sandbox/first`, 4, [], true);
+	const stored = [[3, 3], [2, 2], [1, 1]], cookies = "hidden=1; late=1; script=1; seen=1";
+	const { first, again, there } = reports;
+	assert(first && again && there, `The sandboxed pages did not get through: ${JSON.stringify({ reports, asked })}`);
+	same("The first page", { ...first, after: first.after.split("; ").sort().join("; ") }, {
+		cookie: "seen=1; script=1",
+		stored,
+		fetch: "GET  hidden=1; script=1; seen=1",
+		xhr: `POST x ${cookies}`,
+		after: "late=1; script=1; seen=1",
+		closed: "error: TypeError",
+		open: "GET  ",
+		events: "event",
+		socket: "socket"
+	});
+	same("The next page", { ...again, cookie: again.cookie.split("; ").sort().join("; ") }, { kept: "yes", gone: null, stored, cookie: "late=1; script=1; seen=1" });
+	same("Another site's page, by a redirect", there, { at: `localhost:${server.address().port}`, kept: null, cookie: "" });
+	same("Asked for once after the redirect", asked.filter(r => r.page === "there").map(r => r.cookie), [""]);
+
+	// DevTools, once asked for: at an address with a secret in it
+	let title = null;
+	await runChrome("devtools", `${baseUrl}/home`, 2, [], true, ["--devtools"], out => {
+		const at = /devtools: ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/page\/([0-9a-f]{32})\s/.exec(out);
+		if (at && !title) title = Promise.allSettled([cdpEval(at[1], at[2], "document.title"), cdpEval(at[1], "0".repeat(32), "1")]);
+	});
+	assert(title, "DevTools did not open");
+	const [mine, guessed] = await title;
+	same("DevTools' page", mine.value ?? String(mine.reason), "Gate Home");
+	assert(guessed.status === "rejected", "DevTools answers at an address it did not give");
+	console.log(`    PASS sandbox (${confinement}; reaches=[${got}], localStorage, IndexedDB, cookies, fetch, XHR, EventSource, WebSocket, redirect to another site, DevTools)`);
 }
 
 // ---- Test 2: Scroll, hover, rAF pacing, WAAPI, cqw, & RSS stress gate ----
@@ -1037,6 +1095,7 @@ try {
 	await runChromeSmoke(baseUrl);
 	await runSignIn(baseUrl);
 	ensureProbeBuilt();
+	await runSandbox(baseUrl);
 	await runStressGate(baseUrl);
 	await runGoldenSiteGate(baseUrl);
 	const totalSec = ((performance.now() - tStart) / 1000).toFixed(1);

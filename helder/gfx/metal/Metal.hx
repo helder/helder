@@ -13,6 +13,8 @@ import hxmc.unsafe.*;
 	static function IOSurfaceCreate(properties:Ptr):Ptr;
 	static function IOSurfaceGetID(surface:Ptr):Int;
 	static function IOSurfaceLookup(id:Int):Ptr;
+	static function IOSurfaceGetWidth(surface:Ptr):hxmc.I64;
+	static function IOSurfaceGetHeight(surface:Ptr):hxmc.I64;
 }
 
 @:hxmc.c @:hxmc.lib("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation") extern class MtlCF {

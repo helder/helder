@@ -1,4 +1,5 @@
-import type { TabCrash, TabSession, TabState } from "./engine/TabSession.hx";
+import type { TabCrash } from "./engine/TabCrash.hx";
+import type { TabSession, TabState } from "./engine/TabSession.hx";
 import { BuildInfo } from "./engine/BuildInfo.hx";
 import type { signal } from "helder/view";
 

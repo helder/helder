@@ -729,23 +729,14 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 				}
 			}
 
-			var includeCookies = !isCrossOrigin || withCredentials;
-			if (includeCookies && Fetch.cookieHeader != null) {
-				var hasCookie = false;
-				for (p in hopHeaders) if (p.length >= 1 && p[0].toLowerCase() == "cookie") { hasCookie = true; break; }
-				if (!hasCookie) {
-					var ck = Fetch.cookieHeader(wireUrl, curMethod, !isCrossOrigin).await();
-					if (ck != null && ck != "") hopHeaders.push(["Cookie", ck]);
-				}
-			}
-
-			var reply = Fetch.sendHttp(wireUrl, {
+			var reply = Client.request(wireUrl, {
 				method: curMethod,
 				headerList: hopHeaders,
 				body: curBody,
 				followRedirects: false,
 				ca: ca,
 				kind: "XHR",
+				credentials: withCredentials || !isCrossOrigin
 			});
 
 			for (pair in reply.headerList) {
@@ -754,14 +745,6 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 					if (v.charCodeAt(i) == 0)
 						throw XhrError.network("Response header contains NUL byte");
 				}
-			}
-
-			if (includeCookies && Fetch.cookieStore != null) {
-				var setCookies:Array<String> = [];
-				for (pair in reply.headerList) {
-					if (pair.length >= 2 && pair[0].toLowerCase() == "set-cookie") setCookies.push(pair[1]);
-				}
-				if (setCookies.length > 0) Fetch.cookieStore(wireUrl, setCookies);
 			}
 
 			// CORS check on cross-origin responses before redirect processing.

@@ -217,6 +217,11 @@ class MetalBackend {
 		if (n == null) return 0;
 		var surf = IOSurface.IOSurfaceLookup(n);
 		if (surf.isNull()) return 0;
+		// (another process's word for its size)
+		if ((w : hxmc.I64) > IOSurface.IOSurfaceGetWidth(surf) || (h : hxmc.I64) > IOSurface.IOSurfaceGetHeight(surf)) {
+			MtlCF.CFRelease(surf);
+			return 0;
+		}
 		var plane = parts.length > 2 ? Std.parseInt(parts[1]) ?? 0 : 0;
 		var format = parts.length > 2 ? switch parts[2] {
 			case "r8": MTL.PixelFormatR8Unorm;
