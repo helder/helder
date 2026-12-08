@@ -127,9 +127,9 @@ class MulticolFlow {
 		} else if (n <= 1) {
 			colH = 1e9;
 		} else {
-			// Measure total unfragmented height at width colW on a temporary Fragments instance.
-			var tmp = new Fragments();
-			var full = layCol(tmp, 1e9, null, false);
+			// Measure total unfragmented height at width colW, in the same Fragments: the boxes in it cache theirs by their
+			// number there (in one of its own, read from this one after: memory of neither, Wikipedia's front page blank).
+			var full = layCol(frags, 1e9, null, false);
 			var totalH = full.height;
 			if (totalH <= 0) return 0;
 
@@ -138,10 +138,9 @@ class MulticolFlow {
 			var hi = Math.max(lo, Math.ceil(totalH));
 
 			function fitsInN(h:Float):Bool {
-				var probe = new Fragments();
 				var tok:Null<BreakToken> = null;
 				for (i in 0...n) {
-					var r = layCol(probe, h, tok, false);
+					var r = layCol(frags, h, tok, false);
 					tok = r.next;
 					if (tok == null) return true;
 				}

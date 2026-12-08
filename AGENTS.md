@@ -30,6 +30,7 @@ Helder is **one layered core engine** with thin shells and standalone packages b
 - A tab has a process of its own, two tabs of one site too (`SitePool.acquire`): a process has one JavaScript realm and document. A signal's write is read after a `flush()`: `main.tsx` flushes before it acts on what it wrote (the tab left was shown).
 - A page has no clipboard and sees no browser shortcut: `TabSession` sends the clipboard's text with the key that pastes, and takes what a page copies within 5 s of the user's input. Typed text comes from the window's `beforeinput` (the layout's characters: AZERTY digits, AltGr), not from `key`. `Page.editor` (`helder/web/host/Editable.hx`) is the rendered selection and contenteditable; arrow keys don't move its caret yet.
 - A wheel's notch glides by Chromium's own curve (`Glide.hx`), measured frame for frame against Chrome on Windows.
+- A box caches its fragment by its number in the view's `Fragments`: nothing is laid out, not even to measure, in another (columns did: memory of neither, wikipedia.org blank). A frame that fails is reported and left (`ContentProcess.renderTick`).
 - Media Foundation's own samples are copied and let go at once (`MfVideo.keep`): its pool is a few frames.
 - A document whose scripts run is parsed with `scripting` (`Document.scripting`, kept by `Mount.swap`, its frames and `innerHTML` too): a `<noscript>` is text (as markup, google.com's hid its page).
 - The x86_64 JIT has tiers 1A and 1B alone (tier 2 is ARM64's).

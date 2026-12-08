@@ -77,6 +77,12 @@ function tests() {
 	});
 
 	describe("CSS Polish — Multi-Column Layout", () -> {
+		test("inline-blocks over several columns", () -> {
+			var items = [for (i in 0...40) '<i id=i$i style="display:inline-block;width:80px;height:20px"></i>'].join(" ");
+			var v = view('<div id=mc style="width:320px;column-count:3;column-gap:10px">$items</div>');
+			var last = v.fragments.absolute(v.boxesOf(v.document.getElementById("i39"))[0].cacheFragment);
+			assert(last.x > 200 && last.y < 14 * 24);
+		});
 		test("column-count and column-gap distribute blocks into balanced columns", () -> {
 			var v = view('<div id=mc style="width:320px;column-count:3;column-gap:10px">'
 				+ '<div id=b1 style="height:40px"></div>'

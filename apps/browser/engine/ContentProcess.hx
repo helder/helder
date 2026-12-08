@@ -950,7 +950,14 @@ class ContentProcess {
 			if (!ps.visible) continue;
 			anyVisible = true;
 			var wantRender = due || ps.lastSentSeq == 0 || ps.blocked;
-			if (wantRender && renderPage(ps, false, now)) {
+			// (a frame that fails is that frame's: the loop goes on, the next change tried again)
+			var drawn = false;
+			if (wantRender) try drawn = renderPage(ps, false, now) catch (e:haxe.Exception) {
+				ps.dirty = false;
+				emit({t: "err", pid: ps.id, msg: "render: " + e.message + "
+" + e.stack.toString()});
+			}
+			if (drawn) {
 				lastPaintAt = lastFrameAt = now;
 				trimmed = false;
 				anyActive = true;
