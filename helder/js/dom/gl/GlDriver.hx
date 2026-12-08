@@ -220,8 +220,6 @@ class GlProgramDesc {
 	public final link:GlslLinkResult;
 	public final vertex:GlslParsed;
 	public final fragment:GlslParsed;
-	public final vertexSource:String;
-	public final fragmentSource:String;
 }
 
 // The GPU under a WebGL context, one a back end: textures, buffers and

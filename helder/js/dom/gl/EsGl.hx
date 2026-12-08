@@ -317,7 +317,7 @@ class EsGl implements GlDriver {
 
 	public function createProgram(d:GlProgramDesc):Int {
 		use();
-		var v = compile(GL.VERTEX_SHADER, d.vertexSource), f = try compile(GL.FRAGMENT_SHADER, d.fragmentSource) catch (e:haxe.Exception) {
+		var v = compile(GL.VERTEX_SHADER, d.vertex), f = try compile(GL.FRAGMENT_SHADER, d.fragment) catch (e:haxe.Exception) {
 			GL.glDeleteShader(v);
 			throw e;
 		}
@@ -353,14 +353,13 @@ class EsGl implements GlDriver {
 		return program;
 	}
 
-	function compile(stage:Int, source:String):Int {
-		var header = new StringBuf(), es3 = GlslEs.isEs3(source);
-		header.add(es3 ? "#version 300 es\n" : "#version 100\n");
-		for (name in ["GL_OES_standard_derivatives", "GL_EXT_shader_texture_lod", "GL_EXT_frag_depth", "GL_EXT_draw_buffers"])
-			if (!es3 && source.indexOf(name) >= 0) header.add('#extension $name : enable\n');
+	function compile(stage:Int, unit:GlslParsed):Int {
+		var header = new StringBuf();
+		header.add(unit.es3 ? "#version 300 es\n" : "#version 100\n");
+		for (name in unit.extensions) header.add('#extension $name : enable\n');
 		// (the blocks' places are std140's, whatever the script says)
-		if (es3) header.add("layout(std140) uniform;\n");
-		header.add(GlslEs.preprocess(source));
+		if (unit.es3) header.add("layout(std140) uniform;\n");
+		header.add(unit.text);
 		var text = header.toString(), s = GL.glCreateShader(stage);
 		Arena.scoped(a -> {
 			var src:Ptr<Ptr> = a.alloc(8);

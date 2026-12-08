@@ -15,6 +15,7 @@ private class Typed {
 	public final s:String;
 	public final t:String;
 	public var n:Int = 0;
+	public var global:Bool = false;
 }
 
 // something in a uniform block: the vec4 it starts at (plus dyn, the
@@ -44,7 +45,10 @@ class GlslEmit {
 	final structs = new Map<String, GStruct>();
 	final helpers = new Map<String, Bool>();
 	final helperText = new StringBuf();
-	final sb = new StringBuf();
+	var sb = new StringBuf();
+	// what a function keeps besides its variables: the copies of its out arguments
+	var temps:Array<String> = [];
+	var count = 0;
 	// the types in scope, the innermost last
 	var scopes:Array<Map<String, Typed>> = [new Map()];
 	final members = new Map<String, GPlace>();
@@ -66,7 +70,10 @@ class GlslEmit {
 			if (b.instance != null) instances.set(b.instance, b.name);
 			else for (f in b.fields) members.set(f.name, layout.places.get(b.name + "." + f.name));
 		}
-		for (v in unit.vars) if (v.qual == "uniform" && !isSampler(v.type) && layout.places.exists(v.name)) members.set(v.name, layout.places.get(v.name));
+		for (v in unit.vars) if (v.qual == "uniform" && !isSampler(v.type) && layout.places.exists(v.name)) {
+			var p = layout.places.get(v.name);
+			members.set(v.name, {block: p.block, offset: p.offset, type: v.type, arraySize: p.arraySize});
+		}
 	}
 
 	// ---- names and types
@@ -138,8 +145,15 @@ class GlslEmit {
 		return null;
 	}
 
-	function define(name:String, t:String, n:Int, ?s:String)
-		scopes[scopes.length - 1].set(name, {s: s ?? "v_" + name, t: t, n: n});
+	// (one that hides another gets a name of its own: C++ starts its scope before its value)
+	function define(name:String, t:String, n:Int):String {
+		var s = find(name) == null ? "v_" + name : 'v_${count++}_$name';
+		scopes[scopes.length - 1].set(name, {s: s, t: t, n: n, global: scopes.length == 1});
+		return s;
+	}
+
+	function zero(t:String, n:Int):String
+		return msl ? (n > 0 ? 'array<${type(t)}, $n>{}' : structs.exists(t) ? type(t) + "{}" : type(t) + "(0)") : n > 0 ? '(${type(t)}[$n])0' : '(${type(t)})0';
 
 	// ---- uniform memory
 
@@ -197,7 +211,7 @@ class GlslEmit {
 			return arrayOf(m.t, [for (i in 0...m.n) load({buf: m.buf, offset: m.offset + i * step, dyn: m.dyn, t: m.t, n: 0})]);
 		}
 		var st = structs.get(m.t);
-		if (st != null) return construct(m.t, [for (f in st.fields) load(field(m, st, f.name))]);
+		if (st != null) return construct(m.t, [for (f in st.fields) if (!isSampler(f.type)) load(field(m, st, f.name))]);
 		if (isMatrix(m.t)) return type(m.t) + "(" + [for (c in 0...slotsOf(m.t)) '${m.buf}[${(m.offset >> 4) + c}${m.dyn}].' + "xyzw".substr(0, rowsOf(m.t))].join(", ") + ")";
 		var v = '${m.buf}[${m.offset >> 4}${m.dyn}].' + "xyzw".substr((m.offset & 15) >> 2, rowsOf(m.t));
 		return switch scalarOf(m.t) {
@@ -221,9 +235,9 @@ class GlslEmit {
 
 	function construct(name:String, args:Array<String>):String {
 		if (msl) return "S_" + name + "{" + args.join(", ") + "}";
-		var st = structs.get(name), k = 0;
-		helper("mk_" + name, 'S_$name mk_$name(' + [for (f in st.fields) declare(f.type, f.arraySize, "a" + k++)].join(", ") + ') { S_$name r; '
-			+ [for (i in 0...st.fields.length) 'r.v_${st.fields[i].name} = a$i; '].join("") + "return r; }");
+		var fields = structs.get(name).fields.filter(f -> !isSampler(f.type)), k = 0;
+		helper("mk_" + name, 'S_$name mk_$name(' + [for (f in fields) declare(f.type, f.arraySize, "a" + k++)].join(", ") + ') { S_$name r; '
+			+ [for (i in 0...fields.length) 'r.v_${fields[i].name} = a$i; '].join("") + "return r; }");
 		return 'mk_$name(' + args.join(", ") + ")";
 	}
 
@@ -264,16 +278,27 @@ class GlslEmit {
 			case EIndex(o, i):
 				var x = expr(o), k = expr(i);
 				var t = x.n > 0 ? x.t : isMatrix(x.t) ? "vec" + rowsOf(x.t) : scalarOf(x.t);
-				{s: '${x.s}[${k.s}]', t: t};
+				// (an index outside stays in the array)
+				var size = x.n > 0 ? x.n : isMatrix(x.t) ? slotsOf(x.t) : rowsOf(x.t);
+				{s: literal(i) != null ? '${x.s}[${k.s}]' : '${x.s}[clamp(int(${k.s}), 0, ${size - 1})]', t: t};
 			case EUnary(op, x, post):
 				var r = expr(x);
-				{s: post ? '(${r.s}$op)' : '($op${r.s})', t: r.t};
+				if (msl && isMatrix(r.t) && op != "+") {s: turned(op, r, post), t: r.t};
+				else {s: post ? '(${r.s}$op)' : '($op${r.s})', t: r.t};
 			case ETernary(c, a, b):
 				var x = expr(a), y = expr(b);
 				{s: '(${expr(c).s} ? ${x.s} : ${y.s})', t: x.t, n: x.n};
 			case EBinary(op, a, b): binary(op, a, b);
 			case ECall(name, args): call(name, args);
 		}
+	}
+
+	// (MSL's matrices have no unary operators)
+	function turned(op:String, m:Typed, post:Bool):String {
+		var h = type(m.t), c = slotsOf(m.t);
+		if (op == "-") return '(${m.s} * -1.0f)';
+		return helper('mstep$h', 'inline $h mstep$h(thread $h& m, float by, bool post) { $h old = m; for (int i = 0; i < $c; i++) m[i] += by; return post ? old : m; }')
+			+ '(${m.s}, ${op == "++" ? "1.0f" : "-1.0f"}, $post)';
 	}
 
 	function ident(name:String):Typed {
@@ -288,8 +313,10 @@ class GlslEmit {
 			case "gl_VertexID" | "gl_InstanceID": {s: name, t: "int"};
 			case "gl_MaxVertexAttribs" | "gl_MaxTextureImageUnits" | "gl_MaxVertexTextureImageUnits": {s: "16", t: "int"};
 			case "gl_MaxCombinedTextureImageUnits": {s: "32", t: "int"};
-			case "gl_MaxVaryingVectors": {s: "30", t: "int"};
-			case "gl_MaxDrawBuffers": {s: "8", t: "int"};
+			case "gl_MaxVaryingVectors" | "gl_MaxVertexOutputVectors" | "gl_MaxFragmentInputVectors": {s: "15", t: "int"};
+			case "gl_MinProgramTexelOffset": {s: "(-8)", t: "int"};
+			case "gl_MaxProgramTexelOffset": {s: "7", t: "int"};
+			case "gl_MaxDrawBuffers": {s: unit.es3 || unit.extensions.contains("GL_EXT_draw_buffers") ? "8" : "1", t: "int"};
 			case "gl_MaxVertexUniformVectors" | "gl_MaxFragmentUniformVectors": {s: "1024", t: "int"};
 			case _: throw '"$name" is not declared';
 		}
@@ -382,13 +409,14 @@ class GlslEmit {
 		if (isMatrix(t)) return {s: matrixOf(t, args), t: t};
 		var n = rowsOf(t), k = scalarOf(t);
 		if (args.length == 1 && !isMatrix(args[0].t)) return {s: cast_(args[0], t), t: t};
+		if (args.length == 1 && n == 1) return {s: cast_({s: args[0].s + "[0].x", t: "float"}, t), t: t};
 		var parts:Array<String> = [], left = n;
 		for (a in args) {
 			if (left <= 0) break;
 			if (isMatrix(a.t)) {
 				for (c in 0...slotsOf(a.t)) if (left > 0) {
 					var take = rowsOf(a.t) < left ? rowsOf(a.t) : left;
-					parts.push('${a.s}[$c].' + "xyzw".substr(0, take));
+					parts.push(cast_({s: '${a.s}[$c].' + "xyzw".substr(0, take), t: vecOf("float", take)}, vecOf(k, take)));
 					left -= take;
 				}
 				continue;
@@ -411,19 +439,26 @@ class GlslEmit {
 				for (i in 0...c) for (j in 0...r) i < fc && j < fr ? 'm[$i][$j]' : i == j ? "1.0f" : "0.0f"
 			].join(", ") + "); }") + "(" + args[0].s + ")";
 		}
-		if (args.length == 1) {
+		if (args.length == 1 && rowsOf(args[0].t) == 1) {
 			var fn = h + "_diagonal";
 			return helper(fn, '${msl ? "inline " : ""}$h $fn(float s) { return $h(' + [for (i in 0...c) for (j in 0...r) i == j ? "s" : "0.0f"].join(", ") + "); }")
 				+ "(" + cast_(args[0], "float") + ")";
 		}
 		if (args.length == c && Lambda.foreach(args, a -> a.t == "vec" + r)) return h + "(" + [for (a in args) a.s].join(", ") + ")";
-		var parts:Array<String> = [];
+		var parts:Array<String> = [], first = "";
+		// (what each does is done once, in their order)
+		if (Lambda.exists(args, a -> a.s.indexOf("++") >= 0 || a.s.indexOf("--") >= 0 || a.s.indexOf(" = ") >= 0)) args = [for (a in args) {
+			var t = "t" + count++;
+			temps.push(declare(a.t, 0, t) + ";");
+			first += '$t = ${a.s}, ';
+			({s: t, t: a.t} : Typed);
+		}];
 		for (a in args) {
 			if (rowsOf(a.t) == 1) parts.push(cast_(a, "float"));
 			else for (i in 0...rowsOf(a.t)) parts.push('float(${a.s}.' + "xyzw".charAt(i) + ")");
 		}
 		if (parts.length < c * r) throw 'too few arguments for "$t"';
-		return h + "(" + parts.slice(0, c * r).join(", ") + ")";
+		return '($first$h(' + parts.slice(0, c * r).join(", ") + "))";
 	}
 
 	// a texture and its sampler, as an argument or a texture function's first
@@ -433,19 +468,64 @@ class GlslEmit {
 				return sampler(x);
 			case EIdent(name):
 				var v = find(name);
-				if (v != null && isSampler(v.t)) return {t: "v_" + name, s: "s_" + name, type: v.t};
+				if (v != null && isSampler(v.t)) return {t: v.s, s: "s_" + v.s.substr(2), type: v.t};
 			case EIndex(EIdent(name), i):
 				var v = find(name), k = expr(i).s;
-				if (v != null && isSampler(v.t)) return {t: 'v_$name[$k]', s: 's_$name[$k]', type: v.t};
+				if (v != null && isSampler(v.t)) return {t: '${v.s}[$k]', s: 's_${v.s.substr(2)}[$k]', type: v.t};
 			case _:
+		}
+		// (a struct's: a texture of its own)
+		var path = pathOf(e);
+		for (t in textures) {
+			if (t.name == path) return {t: "v_" + plain(t.name), s: "s_" + plain(t.name), type: t.type};
+			if (t.size > 0 && path.startsWith(t.name + "[")) return {t: "v_" + plain(t.name) + path.substr(t.name.length), s: "s_" + plain(t.name) + path.substr(t.name.length), type: t.type};
 		}
 		throw "not a sampler";
 	}
 
+	static function pathOf(e:GExpr):String
+		return switch e {
+			case EParen(x): pathOf(x);
+			case EIdent(n): n;
+			case EMember(o, f): pathOf(o) + "." + f;
+			case EIndex(o, i): pathOf(o) + '[${literal(i)}]';
+			case _: "";
+		}
+
+	static function plain(name:String):String
+		return name.replace("[", "_0").replace("].", "_").replace(".", "_0_");
+
+	// A call with out arguments, MSL's being references: GLSL copies them, so
+	// those that may be something else's too (or no reference can be had of)
+	// go through a variable.
+	function copied(f:GFunc, args:Array<GExpr>, parts:Array<String>, types:Array<Typed>):String {
+		var before:Array<String> = [], after:Array<String> = [], seen:Array<String> = [];
+		if (msl) for (i in 0...args.length) {
+			var p = f.params[i];
+			if (p.qual != "out" && p.qual != "inout") continue;
+			var plain = switch args[i] {
+				case EIdent(n): var v = find(n); v != null && !v.global && !seen.contains(n) && seen.push(n) > 0;
+				case _: false;
+			}
+			if (plain) continue;
+			var t = "t" + count++;
+			temps.push(declare(p.type, p.arraySize, t) + ";");
+			if (p.qual == "inout") before.push('$t = ${parts[i]}');
+			after.push('${parts[i]} = $t');
+			parts[i] = t;
+		}
+		var s = 'f_${f.name}(' + parts.join(", ") + ")";
+		if (after.length == 0) return s;
+		if (f.retType == "void") return "(" + before.concat([s]).concat(after).join(", ") + ")";
+		var r = "t" + count++;
+		temps.push(declare(f.retType, 0, r) + ";");
+		return "(" + before.concat(['$r = $s']).concat(after).concat([r]).join(", ") + ")";
+	}
+
 	function call(name:String, args:Array<GExpr>):Typed {
 		if (structs.exists(name)) return {s: construct(name, [for (a in args) expr(a).s]), t: name};
-		if (scalarOf(name) != "") return constructor(name, [for (a in args) expr(a)]);
 		var own = [for (f in unit.funcs) if (f.name == name) f];
+		if (own.length == 0 && scalarOf(name) != "") return constructor(name, [for (a in args) expr(a)]);
 		if (own.length > 0) {
 			var parts:Array<String> = [], types:Array<Typed> = [];
 			for (a in args) {
@@ -467,17 +547,12 @@ class GlslEmit {
 				if (f.params.length != args.length) continue;
 				var fits = true;
 				for (i in 0...args.length) if (f.params[i].type != types[i].t || f.params[i].arraySize != types[i].n) fits = false;
-				if (fits) return {s: 'f_$name(' + parts.join(", ") + ")", t: f.retType};
+				if (fits) return {s: copied(f, args, parts, types), t: f.retType};
 			}
-			if (scalarOf(own[0].retType) == "" || !isBuiltin(name)) throw 'no function "$name" takes ' + [for (t in types) t.t].join(", ");
 		}
 		if (name.startsWith("texture") || name.startsWith("texel")) return textureCall(name, args);
 		return builtin(name, [for (a in args) expr(a)]);
 	}
-
-	static function isBuiltin(name:String):Bool
-		return " radians degrees sin cos tan asin acos atan pow exp log exp2 log2 sqrt inversesqrt abs sign floor ceil fract mod min max clamp mix step smoothstep length distance dot cross normalize reflect refract round trunc transpose inverse determinant ".indexOf(
-			' $name ') >= 0;
 
 	function builtin(name:String, a:Array<Typed>):Typed {
 		if (a.length == 0) throw '"$name" is not a function';
@@ -497,6 +572,12 @@ class GlslEmit {
 		function bits(to:String):Typed {
 			var r = vecOf(to, rowsOf(x.t));
 			return {s: msl ? 'as_type<${type(r)}>(${x.s})' : 'as$to(${x.s})', t: r};
+		}
+		if (rowsOf(t) == 1) switch name {
+			case "normalize": return generic("g_normalize", "return sign(a);");
+			case "reflect": return generic("g_reflect", "return a - 2.0f * b * a * b;");
+			case "refract": return generic("g_refract", "float k = 1.0f - c * c * (1.0f - b * a * b * a); return k < 0.0f ? 0.0f : c * a - (c * b * a + sqrt(k)) * b;");
+			case _:
 		}
 		return switch name {
 			case "sin" | "cos" | "tan" | "asin" | "acos" | "sinh" | "cosh" | "tanh" | "exp" | "log" | "exp2" | "log2" | "sqrt" | "abs" | "floor" | "ceil" | "trunc"
@@ -704,8 +785,8 @@ class GlslEmit {
 
 	function variable(t:String, it:GDeclItem):String {
 		var init = it.init == null ? "" : " = " + expr(it.init).s;
-		define(it.name, t, it.arraySize);
-		return declare(t, it.arraySize, "v_" + it.name) + init;
+		if (init == "") init = " = " + zero(t, it.arraySize);
+		return declare(t, it.arraySize, define(it.name, t, it.arraySize)) + init;
 	}
 
 	function stmt(s:GStmt, indent:String) {
@@ -750,9 +831,23 @@ class GlslEmit {
 				body(b, indent);
 				sb.add(" while (" + expr(c).s + ");");
 			case SSwitch(e, stmts):
-				sb.add("switch (" + expr(e).s + ") {\n");
-				block(stmts, indent + "\t");
-				sb.add(indent + "}");
+				// (its variables before it: a case is not jumped to past one)
+				sb.add("{ ");
+				var on = expr(e).s, inner:Array<GStmt> = [];
+				scopes.push(new Map());
+				for (s in stmts) switch s {
+					case SVarDecl(_, t, items):
+						for (it in items) {
+							sb.add(declare(t, it.arraySize, define(it.name, t, it.arraySize)) + " = " + zero(t, it.arraySize) + "; ");
+							if (it.init != null) inner.push(SExpr(EBinary("=", EIdent(it.name), it.init)));
+						}
+					case _: inner.push(s);
+				}
+				sb.add("switch (" + on + ") {\n");
+				for (s in inner) stmt(s, indent + "\t");
+				// (a last label needs a statement)
+				sb.add(indent + "\tbreak;\n" + indent + "} }");
+				scopes.pop();
 			case SCase(e):
 				sb.add(e == null ? "default:" : "case " + expr(e).s + ":");
 			case SBreak:
@@ -768,18 +863,22 @@ class GlslEmit {
 	function func(f:GFunc) {
 		scopes.push(new Map());
 		var params = [for (p in f.params) {
-			define(p.name, p.type, p.arraySize);
-			if (isSampler(p.type)) '${texture(p.type)} v_${p.name}, ${samplerType(p.type)} s_${p.name}';
-			else if (p.qual != "out" && p.qual != "inout") declare(p.type, p.arraySize, "v_" + p.name);
-			else if (msl) "thread " + declare(p.type, p.arraySize, "&v_" + p.name);
-			else p.qual + " " + declare(p.type, p.arraySize, "v_" + p.name);
+			var v = define(p.name, p.type, p.arraySize);
+			if (isSampler(p.type)) declare(p.type, p.arraySize, v) + ", " + (p.arraySize == 0 ? '${samplerType(p.type)} s_${v.substr(2)}'
+				: msl ? 'array<sampler, ${p.arraySize}> s_${v.substr(2)}' : '${samplerType(p.type)} s_${v.substr(2)}[${p.arraySize}]');
+			else if (p.qual != "out" && p.qual != "inout") declare(p.type, p.arraySize, v);
+			else if (msl) "thread " + declare(p.type, p.arraySize, "&" + v);
+			else p.qual + " " + declare(p.type, p.arraySize, v);
 		}];
 		sb.add('${type(f.retType)} f_${f.name}(' + params.join(", ") + ")" + (msl ? " thread" : ""));
 		if (f.body == null) sb.add(";\n");
 		else {
-			sb.add(" {\n");
+			var all = sb;
+			sb = new StringBuf();
+			temps = [];
 			block(f.body, "\t");
-			sb.add("}\n");
+			all.add(" {\n" + temps.join("\n") + "\n" + sb.toString() + "}\n");
+			sb = all;
 		}
 		scopes.pop();
 	}
@@ -817,7 +916,7 @@ class GlslEmit {
 		var known = new Map<String, Bool>(), inits:Array<String> = [], globals:Array<String> = [];
 		var constants = new StringBuf(), inputs = new Map<String, Bool>();
 		for (a in layout.attribs) inputs.set(a.name, true);
-		for (t in textures) define(t.name, t.type, t.size);
+		for (t in textures) if (t.name.indexOf(".") < 0) define(t.name, t.type, t.size);
 		for (v in unit.vars) {
 			if (v.qual == "uniform") continue;
 			if (v.qual == "const" && v.init != null && constant(v.init, known)) {
@@ -831,6 +930,7 @@ class GlslEmit {
 			} else {
 				globals.push(declare(v.type, v.arraySize, "v_" + v.name));
 				if (v.init != null) inits.push('v_${v.name} = ${expr(v.init).s};');
+				else if (v.qual != "attribute" && !(v.qual == "varying" && !isVS)) inits.push('v_${v.name} = ${zero(v.type, v.arraySize)};');
 			}
 			define(v.name, v.type, v.arraySize);
 		}
@@ -855,7 +955,7 @@ class GlslEmit {
 		var structText = new StringBuf();
 		for (s in unit.structs) {
 			structText.add('struct S_${s.name} {\n');
-			for (f in s.fields) structText.add("\t" + declare(f.type, f.arraySize, "v_" + f.name) + ";\n");
+			for (f in s.fields) if (!isSampler(f.type)) structText.add("\t" + declare(f.type, f.arraySize, "v_" + f.name) + ";\n");
 			structText.add("};\n");
 		}
 
@@ -901,7 +1001,7 @@ class GlslEmit {
 			line("struct Shader {");
 			for (b in buffers) line('constant float4* B${b.slot};');
 			for (t in textures) {
-				line(t.size > 0 ? 'array<${texture(t.type)}, ${t.size}> v_${t.name};\narray<sampler, ${t.size}> s_${t.name};' : '${texture(t.type)} v_${t.name};\nsampler s_${t.name};');
+				line(t.size > 0 ? 'array<${texture(t.type)}, ${t.size}> v_${plain(t.name)};\narray<sampler, ${t.size}> s_${plain(t.name)};' : '${texture(t.type)} v_${plain(t.name)};\nsampler s_${plain(t.name)};');
 			}
 			for (g in globals) line(g + ";");
 			if (inits.length > 0) line("void init() thread {\n" + inits.join("\n") + "\n}");
@@ -938,7 +1038,7 @@ class GlslEmit {
 			var ret = isVS ? "Varyings" : colors.length > 0 || depth ? "Out" : "void";
 			line('${isVS ? "vertex" : "fragment"} $ret main0(${params.join(", ")}) {\nShader g;');
 			for (b in buffers) line('g.B${b.slot} = B${b.slot};');
-			for (t in textures) line('g.v_${t.name} = t${t.index}; g.s_${t.name} = s${t.index};');
+			for (t in textures) line('g.v_${plain(t.name)} = t${t.index}; g.s_${plain(t.name)} = s${t.index};');
 			if (isVS) {
 				line("g.gl_Position = float4(0.0f); g.gl_PointSize = 1.0f; g.gl_VertexID = int(vertexId); g.gl_InstanceID = int(instanceId);");
 				for (f in ins) line('g.${f.of} = in.a${f.loc};');
@@ -971,7 +1071,7 @@ class GlslEmit {
 		for (b in buffers) line('cbuffer C${b.slot} : register(b${b.slot}) { float4 B${b.slot}[${b.size}]; };');
 		for (t in textures) {
 			var n = t.size > 0 ? '[${t.size}]' : "";
-			line('${texture(t.type)} v_${t.name}$n : register(t${t.index});\n${samplerType(t.type)} s_${t.name}$n : register(s${t.index});');
+			line('${texture(t.type)} v_${plain(t.name)}$n : register(t${t.index});\n${samplerType(t.type)} s_${plain(t.name)}$n : register(s${t.index});');
 		}
 		o.add(structText.toString());
 		o.add(constants.toString());

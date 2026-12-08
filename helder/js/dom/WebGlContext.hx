@@ -34,7 +34,6 @@ class GlShader extends GlObject {
 	public final type:Int;
 	public var source = "";
 	public var parsed:Null<GlslParsed> = null;
-	public var parsedSource = "";
 
 	public function new(context:WebGlContext, type:Int) {
 		super(context, "WebGLShader");
@@ -588,8 +587,8 @@ class WebGlContext extends TextureSurface {
 		p.fragment = new GlShader(this, 0x8B30);
 		p.vertex.source = "#version 300 es\n" + vertex;
 		p.fragment.source = "#version 300 es\nprecision highp float;\n" + fragment;
-		compile(p.vertex);
-		compile(p.fragment);
+		compile(p.vertex, true);
+		compile(p.fragment, true);
 		linkProgram(p);
 		if (!p.linked) throw p.log;
 		return p;
@@ -664,17 +663,22 @@ class WebGlContext extends TextureSurface {
 
 	// ---- shaders and programs
 
-	public function compile(s:GlShader) {
-		s.parsedSource = ranged(s.type == 0x8B31 ? numbered(s.source) : s.source);
-		s.parsed = GlslEs.parse(s.parsedSource, s.type == 0x8B31 ? Vertex : Fragment);
+	public function compile(s:GlShader, ours = false) {
+		var vertex = s.type == 0x8B31, offered = [for (gl => glsl in GLSL) if (extensions.exists(gl) && (version == 1 || gl == "WEBGL_multi_draw")) glsl];
+		s.parsed = GlslEs.parse(ranged(vertex && extensions.exists("WEBGL_multi_draw") ? numbered(s.source) : s.source), vertex ? Vertex : Fragment, offered);
+		if (version == 1 && s.parsed.es3 && !ours) s.parsed = GlslEs.parse("#version 300 is WebGL 2's", Vertex, []);
 	}
+
+	// the extensions with a part in shaders
+	static final GLSL = [
+		"OES_standard_derivatives" => "GL_OES_standard_derivatives", "EXT_shader_texture_lod" => "GL_EXT_shader_texture_lod", "EXT_frag_depth" => "GL_EXT_frag_depth",
+		"WEBGL_draw_buffers" => "GL_EXT_draw_buffers", "WEBGL_multi_draw" => "GL_ANGLE_multi_draw"
+	];
 
 	// gl_DrawID (GL_ANGLE_multi_draw) as a uniform, set at each draw
 	static function numbered(source:String):String {
-		var asked = ~/^[ \t]*#[ \t]*extension[ \t]+GL_ANGLE_multi_draw[ \t]*:[ \t]*(require|enable).*$/m;
-		if (!asked.match(source)) return source;
-		source = asked.replace(source, "").split("gl_DrawID").join(DRAW_ID);
-		return declared(source, '#define GL_ANGLE_multi_draw 1\nuniform highp int $DRAW_ID;');
+		if (source.indexOf("gl_DrawID") < 0) return source;
+		return declared(source.split("gl_DrawID").join(DRAW_ID), 'uniform highp int $DRAW_ID;');
 	}
 
 	// gl_DepthRange the same way
@@ -710,9 +714,7 @@ class WebGlContext extends TextureSurface {
 		p.log = l.infoLog;
 		if (!l.ok) return;
 		try
-			p.id = driver.createProgram({
-				link: l, vertex: p.vertex.parsed, fragment: p.fragment.parsed, vertexSource: p.vertex.parsedSource, fragmentSource: p.fragment.parsedSource
-			})
+			p.id = driver.createProgram({link: l, vertex: p.vertex.parsed, fragment: p.fragment.parsed})
 		catch (e:haxe.Exception) {
 			p.log = "ERROR: " + e.message;
 			return;

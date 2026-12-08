@@ -93,10 +93,10 @@ function tests() {
 				void main() { gl_FragColor = vec4(k); }
 				#endif
 			";
-			var pp = GlslEs.preprocess(src);
-			equals(pp.indexOf("((3.0) * 2.0)") >= 0, true);
+			var pp = new GlslPre(src, []).text;
+			equals(pp.split(" ").join("").indexOf("((3.0)*2.0)") >= 0, true);
 			equals(pp.indexOf("const float k = 0.0") < 0, true);
-			var parsed = GlslEs.parse(src, Fragment);
+			var parsed = GlslEs.parse(src, Fragment, []);
 			equals(parsed.ok, true);
 		});
 
@@ -123,8 +123,8 @@ function tests() {
 					gl_FragColor = tintColor(texture2D(uTex, vUv));
 				}
 			";
-			var vs = GlslEs.parse(vsSrc, Vertex);
-			var fs = GlslEs.parse(fsSrc, Fragment);
+			var vs = GlslEs.parse(vsSrc, Vertex, []);
+			var fs = GlslEs.parse(fsSrc, Fragment, []);
 			equals(vs.infoLog, "");
 			equals(fs.infoLog, "");
 
