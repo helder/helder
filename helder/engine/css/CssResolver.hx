@@ -633,7 +633,8 @@ class CssResolver {
 				var next = below(cands, from, x -> x.rank != c.rank || x.context != c.context || x.layer != c.layer);
 				next < 0 ? unsetCustom(name) : customValue(name, next);
 			case _:
-				var v = substitute(values);
+				// (the same value the same array, an element styled again: what its variables changed compared by them)
+				var v = Lambda.exists(values, x -> !x.match(Token(_))) ? styles.sameValue(substitute(values)) : values;
 				// (a CSS-wide keyword substituted: that keyword where the declaration stands)
 				var w = v == null ? null : switch [for (x in v) if (!x.match(Token(_.kind => Whitespace))) x] {
 					case [Token(_.kind => Ident(k))] if (["initial", "inherit", "unset", "revert", "revert-layer"].contains(Css.lower(k))): Css.lower(k);
@@ -814,11 +815,14 @@ class CssResolver {
 			while (q.parentLayer != null) q = q.parentLayer;
 			if (p.fallbackParent == null || p.fallbackParent != q.fallbackParent) return null;
 		}
-		var out = [];
+		var out = [], seen = new Map<String, Bool>();
 		for (side in [x, y]) {
 			var cur:Null<LayeredCustomMap> = side;
 			while (cur != null && cur != shared) {
-				for (k in cur.ownKeys()) if ((x.get(k) != y.get(k) || x.exists(k) != y.exists(k)) && out.indexOf(k) < 0) out.push(k);
+				for (k in cur.ownKeys()) if (!seen.exists(k)) {
+					seen.set(k, true);
+					if (x.get(k) != y.get(k) || x.exists(k) != y.exists(k)) out.push(k);
+				}
 				cur = cur.parentLayer;
 			}
 		}

@@ -232,6 +232,9 @@ class BoxInline implements InlineStyle {
 	public function textOverflow():InlineTextOverflow
 		return s.cuts() ? t.textOverflowEnd : Clip;
 
+	public function balances():Bool
+		return t.balance;
+
 	public function lineClamp():Int
 		return t.clamp;
 

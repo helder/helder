@@ -85,6 +85,8 @@ class LineBuilder {
 			afterForced = from.afterForced;
 			before = from.line;
 		}
+		// (balanced: its lines broken at the least width that takes no more of them, aligned in the whole)
+		var narrow = root.balances() && from == null && stop < 0 && clamp <= 0 && whole(cons, strut) ? balanced(cons.width, indent) : Math.NaN;
 		while (p < c.pieces) {
 			var indented = first || eachLine && afterForced;
 			var x0 = indented != hanging ? indent : 0.0;
@@ -95,7 +97,7 @@ class LineBuilder {
 					off = r.offset;
 					avail = r.width;
 				}
-				breakLine(p, u, x0, avail);
+				breakLine(p, u, x0, Math.isNaN(narrow) ? avail : narrow);
 				// (shortened by floats and its first piece not fitting, but by a cut: down to where the floats
 				// change, until it fits or they end, CSS 2.1 §9.5)
 				var narrowed = cons.lineWidth != null && (avail < cons.width - EPSILON || off != 0);
@@ -147,6 +149,43 @@ class LineBuilder {
 		out.nextUnit = u;
 		out.nextForced = afterForced;
 		release();
+	}
+
+	// (no float beside the lines it may have)
+	static function whole(cons:InlineConstraints, strut:Float):Bool {
+		if (cons.lineWidth == null) return true;
+		var r = cons.lineWidth(0, strut * BALANCED);
+		return r.offset == 0 && r.width >= cons.width - EPSILON;
+	}
+
+	// (the lines balanced, at most: Chromium's)
+	static inline var BALANCED = 6;
+
+	function balanced(width:Float, indent:Float):Float {
+		var n = count(width, indent, BALANCED);
+		if (n < 2 || n > BALANCED) return Math.NaN;
+		var lo = width / n / 2, hi = width;
+		while (hi - lo > 1) {
+			var w = Math.fround((lo + hi) / 2);
+			if (w <= lo || w >= hi) break;
+			if (count(w, indent, n) <= n) hi = w else lo = w;
+		}
+		return hi;
+	}
+
+	// (the lines at a width, most + 1 where they are more or one overflows)
+	function count(width:Float, indent:Float, most:Int):Int {
+		var p = 0, u = startOf(0), n = 0;
+		while (p < c.pieces) {
+			if (n == most) return most + 1;
+			breakLine(p, u, n == 0 ? indent : 0, width);
+			if (endUsed > width + EPSILON || endFlags & CUT != 0) return most + 1;
+			n++;
+			if (endP == p && endU == u) return most + 1;
+			p = endP;
+			u = endU;
+		}
+		return n;
 	}
 
 	// (the clear of the br a line that ends before piece p ends with; null: none)

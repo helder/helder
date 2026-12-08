@@ -70,6 +70,8 @@ interface InlineStyle {
 	// ellipsis only where it applies: the block's overflow is not visible
 	function textOverflow():InlineTextOverflow;
 	function lineClamp():Int;
+	// text-wrap-style: balance (Text 4 §6.4)
+	function balances():Bool;
 	function verticalAlign():InlineVerticalAlign;
 	// vertical-align's length (pixels, Length) or percentage (a fraction of the line height, Percent)
 	function verticalShift():Float;

@@ -1,5 +1,6 @@
 package helder.engine.css;
 
+import helder.core.css.Css;
 import helder.core.css.CssValue;
 
 import haxe.ds.IntMap;
@@ -34,6 +35,22 @@ class CssComputing {
 	// (the theme's tokens, custom properties by name ("--surface"), each element's where no ancestor declares it;
 	// their values serialized, what a theme changed compares)
 	@:allow(helder.engine.css) @:allow(helder.core.css) var theme:Null<Map<String, Array<CssValue>>> = null;
+
+	// (the custom properties' substituted values met, by their text)
+	final values = new Map<String, Array<CssValue>>();
+	var valueCount = 0;
+
+	@:allow(helder.engine.css) function sameValue(v:Null<Array<CssValue>>):Null<Array<CssValue>> {
+		if (v == null || v.length > 64) return v;
+		var key = Css.serialize(v), was = values.get(key);
+		if (was != null) return was;
+		if (valueCount++ > 16384) {
+			values.clear();
+			valueCount = 0;
+		}
+		values.set(key, v);
+		return v;
+	}
 
 	// (a color-scheme of both schemes was read: the preferred one's)
 	@:allow(helder.engine.css) var schemed = false;

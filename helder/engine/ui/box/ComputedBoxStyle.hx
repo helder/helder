@@ -354,6 +354,7 @@ class ComputedBoxStyle extends BoxStyle {
 		}
 		var align = keyword("text-align-all");
 		t.align = TextTerms.align(align, Start);
+		t.balance = keyword("text-wrap-style") == "balance";
 		t.legacy = switch align {
 			case "-webkit-left": helder.engine.ui.flow.InlineBasicStyle.LEGACY_LEFT;
 			case "-webkit-right": helder.engine.ui.flow.InlineBasicStyle.LEGACY_RIGHT;

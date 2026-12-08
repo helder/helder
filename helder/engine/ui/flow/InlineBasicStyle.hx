@@ -92,6 +92,7 @@ class InlineBasicStyle implements InlineStyle {
 		s.dir = dir;
 		s.bidi = bidi;
 		s.align = align;
+		s.balance = balance;
 		s.legacy = legacy;
 		s.alignLast = alignLast;
 		s.justify = justify;
@@ -230,6 +231,11 @@ class InlineBasicStyle implements InlineStyle {
 
 	public function textOverflow()
 		return textOverflowEnd;
+
+	public var balance = false;
+
+	public function balances():Bool
+		return balance;
 
 	public function lineClamp()
 		return clamp;
