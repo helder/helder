@@ -3,7 +3,7 @@ import { NetworkService } from "./NetworkService.hx";
 import { SiteProcessTrial } from "./SiteProcessTrial.hx";
 import { SiteStore } from "./SiteStore.hx";
 
-describe("SiteProcess", () => {
+const group = describe("SiteProcess", () => {
 	function trial(siteKey: string, body: (p: SiteProcessTrial, net: NetworkService) => void) {
 		const root = SiteStore.tempTestDir("process");
 		const net = new NetworkService(1024, 4, 1, new SiteStore(`${root}/p`, `${root}/e`));
@@ -57,3 +57,4 @@ describe("SiteProcess", () => {
 		equals(p.assign("https://bank.com"), false);
 	}));
 });
+if (!SiteProcessTrial.native) group.skip();

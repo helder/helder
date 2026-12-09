@@ -5,6 +5,9 @@ package engine;
 class SiteProcessTrial {
 	@:typescript public final page:Int;
 
+	// wasm has no site processes: nothing there handles what a page says
+	@:typescript public static final native:Bool = #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi") true #else false #end;
+
 	final seen:Array<String> = [];
 	final proc:SiteProcess;
 

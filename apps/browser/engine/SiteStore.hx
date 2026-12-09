@@ -557,7 +557,9 @@ class SiteStore {
 	}
 
 	@:typescript public static function tempTestDir(tag:String):String {
-		var dir = Path.join([resolveTmpDir(), 'helder-sitestore-test-$tag-${currentPid()}-${Math.round(haxe.Timer.stamp() * 1000000)}']);
+		// wasm sees only its working directory (preopened), not /tmp
+		var tmp = #if (hxmc.target == "wasm32-wasi") "bin/test" #else resolveTmpDir() #end;
+		var dir = Path.join([tmp, 'helder-sitestore-test-$tag-${currentPid()}-${Math.round(haxe.Timer.stamp() * 1000000)}']);
 		ensureDirRecursive(dir);
 		return dir;
 	}
