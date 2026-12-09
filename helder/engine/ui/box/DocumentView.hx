@@ -1063,7 +1063,7 @@ class DocumentView {
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
 		recount();
 		// (what was inserted and never styled: styled as its controls and boxes are made, not again in the restyle)
-		var made = c.structure && c.added != null && !c.sheetsChanged && c.hosts.length == 0 ? unstyledIn(c.added) : null;
+		var made = c.structure && c.added != null && !c.sheetsChanged ? unstyledIn(c.added) : null;
 		if (controls != null && (c.controlsAll || c.controlNodes.length > 0)) {
 			if (c.controlsAll) {
 				quietly(document);
@@ -1103,6 +1103,7 @@ class DocumentView {
 			}
 			if (styles.extend(c.restyle)) tracked = styles.rules();
 		}
+		// (what shadow scopes changed let go: styled again as their boxes are made)
 		if (c.hosts.length > 0) styles.shadowed();
 		// (children inserted and removed: their boxes put in and taken out where they can be, only unspliceable parents rebuilt)
 		var structure = !c.structure ? NOTHING : c.added != null && c.taken != null && c.added.length + c.taken.length == 0 ? NOTHING : spliceOrRemake(c);
@@ -1169,18 +1170,27 @@ class DocumentView {
 		return redo;
 	}
 
-	// (the elements of the inserted subtrees, but for shadow trees, that have no style yet; null: none)
+	// (the elements of the inserted subtrees, their shadow trees' too, that have no style yet; null: none)
 	function unstyledIn(added:Array<Node>):Null<ObjectMap<Element, Bool>> {
 		var out:Null<ObjectMap<Element, Bool>> = null;
 		for (n in added) {
 			if (n.nodeType != Node.ELEMENT_NODE || !n.isConnected || out != null && out.exists(cast n)) continue;
-			var m:Null<Node> = n;
-			while (m != null) {
-				if (m.nodeType == Node.ELEMENT_NODE && styles.cached(cast m) == null) (out ??= new ObjectMap()).set(cast m, true);
-				if (m.firstChild != null) m = m.firstChild else {
-					while (m != n && m.nextSibling == null) m = m.parentNode;
-					m = m == n ? null : m.nextSibling;
-				}
+			out = unstyledUnder(n, out);
+		}
+		return out;
+	}
+
+	function unstyledUnder(root:Node, out:Null<ObjectMap<Element, Bool>>):Null<ObjectMap<Element, Bool>> {
+		var m:Null<Node> = root;
+		while (m != null) {
+			if (m.nodeType == Node.ELEMENT_NODE) {
+				if (styles.cached(cast m) == null) (out ??= new ObjectMap()).set(cast m, true);
+				var sr = Node.shadows == null ? null : Slots.shadowOf(cast m);
+				if (sr != null && sr.firstChild != null) out = unstyledUnder(sr, out);
+			}
+			if (m.firstChild != null) m = m.firstChild else {
+				while (m != root && m.nextSibling == null) m = m.parentNode;
+				m = m == root ? null : m.nextSibling;
 			}
 		}
 		return out;

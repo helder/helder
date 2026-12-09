@@ -104,6 +104,32 @@ function tests() {
 			equals(v.boxesOf(p)[0].style.text.colour, 0xFF0000FF);
 		});
 
+		test("hosts inserted with their shadow trees, under a parent restyled with them, are styled as a fresh document is", () -> {
+			for (first in [true, false]) {
+				var doc = Dom.parse('<!doctype html><style>body { margin: 0; font: 10px/1 Ahem } #list { color: #111 } #list.on { color: #eee }</style><div id=list><div>a</div></div>');
+				var v = DocumentView.html(doc, {fonts: ahem()});
+				v.layout(200, 100);
+				v.watch();
+				var list:Element = cast doc.getElementById("list"), items = [], bs = [];
+				if (first) list.className = "on";
+				for (k in 0...3) {
+					var item = doc.createElement("div");
+					var sr = item.attachShadow({mode: "open"});
+					sr.innerHTML = '<style>.done b { color: #0f0 } i { color: #00f }</style><p class=' + (k == 1 ? 'done' : 'x') + '><b>' + k + '</b><i><slot></slot></i></p>';
+					item.append(doc.createTextNode("s" + k));
+					list.append(item);
+					items.push(item);
+					bs.push(sr.lastChild.firstChild);
+				}
+				if (!first) list.className = "on";
+				v.update();
+				function colours(k:Int)
+					return [for (n in [bs[k].firstChild, items[k].firstChild]) v.boxesOf(n)[0].style.text.colour & 0xFFFFFF];
+				equals(colours(0), [0xEEEEEE, 0x0000FF]);
+				equals(colours(1), [0x00FF00, 0x0000FF]);
+			}
+		});
+
 		test("UA Shadow Root renders its internal box tree", () -> {
 			var doc = Dom.parse('<!doctype html><div id=ctrl>ignored</div>');
 			var ctrl:Element = cast doc.getElementById("ctrl");
