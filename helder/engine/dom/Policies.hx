@@ -16,7 +16,8 @@ import helder.web.file.MimeType;
 @:access(helder.engine.dom.EventTarget)
 class Policies {
 	// (what a violation becomes: a console message, an event; el where an element caused it)
-	public static var report:(doc:Document, el:Null<Element>, v:Violation) -> Void = (_, _, _) -> {};
+	// (doc null: a violation with no global, §4.2.5's, its console message alone)
+	public static var report:(doc:Null<Document>, el:Null<Element>, v:Violation) -> Void = (_, _, _) -> {};
 
 	// (its CSP list: empty, 'self' its URL's origin, until one is delivered)
 	public static function of(doc:Document):Csp
@@ -72,6 +73,8 @@ class Policies {
 	public static var fetching:Null<(doc:Document, el:Null<Element>, destination:String, url:String) -> Bool> = null;
 	public static var sheet:Null<(el:Element, url:Null<String>) -> Bool> = null;
 	public static var styleAttr:Null<(el:Element, value:String) -> Bool> = null;
+	public static var base:Null<(el:Element, url:String) -> Bool> = null;
+	public static var navigating:Null<(doc:Document, el:Null<Element>, url:String, type:String) -> Bool> = null;
 
 	// (a style attribute's text as the cascade and CSSOM read it: null where CSP blocked it as it was set)
 	public static function style(el:Element, value:Null<String>):Null<String>
@@ -93,6 +96,8 @@ class Policies {
 		fetching = (doc, el, destination, url) -> request(doc, el, destination, url, el?.nonce);
 		sheet = sheetBlocked;
 		styleAttr = styleBlocked;
+		base = baseBlocked;
+		navigating = navigation;
 	}
 
 	// (the policies a check of what el caused has: the document's list, and its head's meta elements the parser had
@@ -175,6 +180,18 @@ class Policies {
 		return blocked;
 	}
 
+	// (§6.3.1.1 is base allowed for document?, a base element's URL, once for each)
+	static function baseBlocked(el:Element, url:String):Bool {
+		var r = el.rare;
+		if (r != null && r.baseChecked == url) return r.baseBlocked;
+		var doc = el.ownerDocument, csp = at(doc, el), u = Url.parse(url);
+		var blocked = csp != null && u != null && Policies.blocked(doc, el, csp.base(u));
+		r = el.rare ??= new EventTarget.TargetRare();
+		r.baseChecked = url;
+		r.baseBlocked = blocked;
+		return blocked;
+	}
+
 	static function checkSheet(el:Element) {
 		if (el.localName == "link") {
 			var rel = " " + MimeType.asciiLower(el.getAttribute("rel") ?? "") + " ";
@@ -238,6 +255,16 @@ class Policies {
 		var csp = at(doc, el), u = Url.parse(url);
 		if (csp == null || u == null) return false;
 		return blocked(doc, el, csp.navigation({destination: "document", url: u, current: u, redirects: 0}, type));
+	}
+
+	// (§4.2.5's frame-ancestors check of a frame's response, its document's policies at url; ancestors the origins
+	// its container documents have, nearest first; violations have no global, so reported to the console alone)
+	public static function ancestors(doc:Document, url:String, ancestors:Array<String>):Bool {
+		var csp = doc.csp, u = Url.parse(url);
+		if (csp == null || csp.empty() || u == null) return false;
+		var check = csp.ancestors(u, [for (a in ancestors) Url.parse(a)]);
+		for (v in check.violations) report(null, null, v);
+		return check.blocked;
 	}
 
 	// (§4.4.1 EnsureCSPDoesNotBlockStringCompilation: whether doc's policies block compiling source, reported)

@@ -1738,7 +1738,9 @@ class ContentProcess {
 			if (gen != ps.loadGen) return;
 		}
 		#if helder.eval
-		if (ps.jsEnabled && !isViewSource && pageUrl != "about:blank") {
+		// (a CSP sandbox without allow-scripts: HTML's sandboxed scripts browsing context flag)
+		var sandbox = ps.page.document.csp?.sandbox();
+		if (ps.jsEnabled && !isViewSource && pageUrl != "about:blank" && (sandbox == null || sandbox.contains("allow-scripts"))) {
 			scriptsAsync(ps, base, gen);
 			if (gen != ps.loadGen) return;
 		} else {

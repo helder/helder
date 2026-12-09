@@ -147,6 +147,31 @@ function tests() {
 			clean();
 		});
 
+		test("base-uri and form-action", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="base-uri \'self\'; form-action \'none\'">
+				<base href="https://b.test/">
+				</head><body><p id="a"></p><form action="/go"><button>go</button></form>
+				<script>
+					var seen = [];
+					document.addEventListener("securitypolicyviolation", e => {
+						seen.push(e.effectiveDirective);
+						document.getElementById("a").textContent = document.baseURI + " " + seen.join();
+					});
+					document.baseURI;
+					document.querySelector("button").click();
+				</script>
+			</body></html>';
+			var submitted = false, was = helder.engine.dom.Forms.onSubmit;
+			helder.engine.dom.Forms.onSubmit = (_, _) -> submitted = true;
+			var doc = Scripts.load(html, "https://a.test/page", _ -> null);
+			helder.js.Promises.runEventLoop();
+			helder.engine.dom.Forms.onSubmit = was;
+			equals(doc.getElementById("a").textContent, "https://a.test/page base-uri,form-action");
+			equals(submitted, false);
+			clean();
+		});
+
 		test("a page's scripts can use fetch, Headers, Request, and Response", () -> {
 			var html = '<!doctype html><html><body>
 				<p id="out"></p>

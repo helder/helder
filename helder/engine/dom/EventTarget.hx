@@ -365,6 +365,9 @@ class EventTarget {
 	// (a style attribute's CSP check: the value it was for, and whether it blocked; CSSOM's own writes not checked)
 	public var attrStyle:Null<String> = null;
 	public var attrStyleBlocked = false;
+	// (a base element's base-uri check: the URL it was for, and whether it blocked)
+	public var baseChecked:Null<String> = null;
+	public var baseBlocked = false;
 
 	public function new() {}
 }

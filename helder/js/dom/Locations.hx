@@ -448,7 +448,8 @@ class Locations {
 				var e:helder.engine.dom.Element = cast n;
 				if (e.localName == "base" && e.namespaceURI == helder.engine.dom.Namespaces.HTML && e.hasAttribute("href")) {
 					var r = Url.parse(e.getAttribute("href"), u);
-					return r == null ? own : r.href();
+					// (base-uri: HTML's set the frozen base URL, blocked the fallback's)
+					return r == null || d.csp != null && helder.engine.dom.Policies.base != null && helder.engine.dom.Policies.base(e, r.href()) ? own : r.href();
 				}
 			}
 			n = @:privateAccess helder.engine.dom.Node.following(n, d);

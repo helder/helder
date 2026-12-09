@@ -93,8 +93,9 @@ class Violations {
 		Builtins.publish();
 	}
 
-	static function report(doc:Document, el:Null<Element>, v:Violation) {
+	static function report(doc:Null<Document>, el:Null<Element>, v:Violation) {
 		log(v);
+		if (doc == null) return;
 		var e = new SecurityPolicyViolationEvent("securitypolicyviolation", {bubbles: true, composed: true}, {
 			documentURI: strip(doc.url),
 			// (helder keeps no document referrer: document.referrer is "" too)

@@ -358,7 +358,25 @@ class Iframes {
 		var was = w.document;
 		doc.url = url;
 		// (a local document's policies its parent's, HTML's policy container inherited; else its response's)
-		if (local(url)) Policies.inherit(doc, w.element.ownerDocument) else Policies.deliver(doc, url, headers);
+		if (local(url)) Policies.inherit(doc, w.element.ownerDocument) else {
+			Policies.deliver(doc, url, headers);
+			// (frame-ancestors, the response's own: blocked, the navigation's result an error document, opaque)
+			if (Policies.ancestors(doc, url, ancestors(w))) {
+				w.foreign = true;
+				w.origin = "null";
+				doc = blank(w.element.ownerDocument);
+				doc.url = url;
+			}
+			// (sandbox: HTML's CSP-derived sandboxing flags, with the element's: no scripts, an opaque origin)
+			var flags = doc.csp?.sandbox();
+			if (flags != null) {
+				if (!flags.contains("allow-scripts")) w.scripted = false;
+				if (!flags.contains("allow-same-origin")) {
+					w.foreign = true;
+					w.origin = "null";
+				}
+			}
+		}
 		Policies.parsed(doc);
 		if (StringTools.startsWith(url, "about:")) doc.fallbackBaseUrl = w.element.ownerDocument.baseUrl();
 		w.show(doc);
@@ -370,6 +388,19 @@ class Iframes {
 		w.initial = false;
 		Node.eachShadowIncluding(doc, e -> if (isFrame(e)) connected(e));
 		if (run != null) run(w, true);
+	}
+
+	// (the origins of the documents a frame is in, nearest first: CSP's frame-ancestors)
+	static function ancestors(w:FrameWindow):Array<String> {
+		var frames = [], doc = w.element.ownerDocument, f = windowOf(doc);
+		while (f != null) {
+			frames.push(f);
+			doc = f.element.ownerDocument;
+			f = windowOf(doc);
+		}
+		// (the top's, doc now; a frame's its own where it is foreign, else the top's: only same-origin frames load)
+		var top = Messages.originOfUrl(doc.url);
+		return [for (f in frames) f.foreign ? f.origin : top].concat([top]);
 	}
 
 	// (a document's program over: its listeners, globals and timers gone)

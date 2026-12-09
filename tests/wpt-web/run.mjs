@@ -1153,7 +1153,9 @@ async function dispatchRequest(req, res, body, rootDir, stash, port, port1 = por
   if (MIME_TYPES[ext]) hdrs.push(['Content-Type', MIME_TYPES[ext]])
   applyHeadersSidecar(path.join(path.dirname(fullPath), '__dir__.headers'), hdrs)
   applyHeadersSidecar(fullPath + '.headers', hdrs)
-  applyHeadersSidecar(fullPath + '.sub.headers', hdrs, text => substitute(text, port1, port2))
+  // (a served page's headers: wptserve's {{GET[name]}} too, the request's query)
+  applyHeadersSidecar(fullPath + '.sub.headers', hdrs, text =>
+    substitute(text, port1, port2).replace(/\{\{GET\[([^\]]+)\]\}\}/g, (_, name) => parsed.searchParams.get(name) ?? ''))
 
   const dataRef = {data: fs.readFileSync(fullPath)}
   const statusRef = {code: 200}

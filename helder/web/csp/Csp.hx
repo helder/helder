@@ -207,7 +207,7 @@ class Csp {
 		var out:Null<Array<String>> = null;
 		for (policy in policies) {
 			var d = policy.get("sandbox");
-			if (d != null && policy.disposition == Enforce && policy.source == Header) out = d.value;
+			if (d != null && policy.disposition == Enforce && policy.source == Header) out = [for (t in d.value) t.toLowerCase()];
 		}
 		return out;
 	}

@@ -576,7 +576,9 @@ class Document extends Node {
 						var href = e.getAttribute("href");
 						if (href != null) {
 							var resolved = resolveUrl(href, fallback);
-							if (resolved != null) return resolved;
+							// (base-uri: HTML's set the frozen base URL, blocked the fallback's)
+							var base = Policies.base;
+							if (resolved != null && (csp == null || base == null || !base(e, resolved))) return resolved;
 							break;
 						}
 					}
