@@ -35,6 +35,12 @@ function tests() {
 			equals(js("/[\\p{L}--[a-z]]/v.exec('aB')"), '["B"]');
 			equals(js("/^[\\q{abc|d}&&\\q{abc}]$/v.exec('abc')"), '["abc"]');
 		});
+		test("places passed over by what follows a match's first", () -> {
+			equals(js("[/<script|<style|<link/i.test('<li><label><LINK>'), /<script|<style|<link/i.test('<li><label><lin')]"), "[true,false]");
+			equals(js("['<lab', 'x<la', '<a'].map(s => s.search(/<(?:la|b)b/))"), "[0,-1,-1]");
+			equals(js("'ab aab abb'.replace(/a{2}b|ab(?=b)/g, '-')"), '"ab - -b"');
+			equals(js("'xay ab'.match(/a(?:b|)/g)"), '["a","ab"]');
+		});
 		test("a replaced exec is called, where built-ins can be", () ->
 			equals(js("(() => { const r = /a/, e = RegExp.prototype.exec; RegExp.prototype.exec = () => null; try { return r.test('a') } catch (x) { return x.name } finally { RegExp.prototype.exec = e } })()"), Builtins.freezeBuiltins ? "true" : "false"));
 	});

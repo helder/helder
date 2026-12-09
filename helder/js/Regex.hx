@@ -46,12 +46,17 @@ class Compiled {
 	public final bits:Int;
 	public final flags:String;
 	public final first:Null<Array<Int>>;
+	// (the code units at offsets 1, 2, ... of every match, while they are
+	// known: a place first allows is passed over when one of them differs)
+	public final lead:Null<Array<helder.js.RegexMatcher.CharSet>>;
 	// (first's ASCII code units, by code unit + SIMD nibble/256-byte LUT for Latin1 scan)
 	public final ascii:Null<haxe.ds.Vector<Bool>>;
 	#if (target.name == "hxmc")
 	public final simdLut:Null<haxe.io.Bytes>;
 	// 0 = no char in 128..255 matches, 1 = all chars in 128..255 match, 2 = some match
 	public final highMode:Int;
+	// (lead's first as simdLut is first's, when neither has a character past ASCII: both scanned at once)
+	public final pairLut:Null<haxe.io.Bytes>;
 	#end
 	// (leading literal prefix for SIMD/SWAR indexOf scan; literalOnly when entire pattern is just prefix with 0 groups)
 	public final prefix:Null<String>;
@@ -116,6 +121,16 @@ class Compiled {
 			ascii = av;
 		}
 		anchor = anchored(parsed.program);
+		var leads = [];
+		if (!unicode && first != null && anchor == ANCHOR_NONE) while (leads.length < 4) {
+			var r = at(parsed.program, leads.length + 1);
+			if (r == null) break;
+			leads.push(new helder.js.RegexMatcher.CharSet(UnicodeProperties.normalize(r)));
+		}
+		lead = leads.length == 0 ? null : leads;
+		#if (target.name == "hxmc")
+		pairLut = lead != null && highMode == 0 && lead[0].ranges[lead[0].ranges.length - 1] < 128 ? nibbles(lead[0]) : null;
+		#end
 		var pbuf = new StringBuf();
 		var exact = !unicode && anchor == ANCHOR_NONE && literalPrefix(parsed.program, pbuf);
 		prefix = !unicode && anchor == ANCHOR_NONE && pbuf.length > 0 ? pbuf.toString() : null;
@@ -183,6 +198,57 @@ class Compiled {
 		case _: null;
 	}
 
+	// (a node's width when every match of it has the same, else -1)
+	static function width(n:RxNode):Int return switch n {
+		case RChar(_) | RSet(_): 1;
+		case RStart(_) | REnd(_) | RWord(_, _) | RLook(_, _, _): 0;
+		case RGroup(_, x): width(x);
+		case RSeq(items):
+			var w = 0;
+			for (it in items) {
+				var k = width(it);
+				if (k < 0) return -1;
+				w += k;
+			}
+			w;
+		case RAlt(options) if (options.length > 0):
+			var w = width(options[0]);
+			for (o in options) if (width(o) != w) return -1;
+			w;
+		case RRepeat(x, min, max, _, _, _) if (min == max):
+			var k = width(x);
+			k < 0 ? -1 : k * min;
+		case _: -1;
+	}
+
+	// (the code units at offset i of every match of n, as pairs; null when
+	// unknown, or a match can end before it)
+	static function at(n:RxNode, i:Int):Null<Array<Int>> return switch n {
+		case RChar(c): i == 0 && c < 0xd800 ? [c, c] : null;
+		case RSet(ranges): i == 0 && ranges.length > 0 ? ranges : null;
+		case RGroup(_, x): at(x, i);
+		case RSeq(items):
+			for (it in items) {
+				var w = width(it);
+				if (w < 0) return at(it, i);
+				if (i < w) return at(it, i);
+				i -= w;
+			}
+			null;
+		case RAlt(options) if (options.length > 0):
+			var out = [];
+			for (o in options) {
+				var r = at(o, i);
+				if (r == null) return null;
+				out = out.concat(r);
+			}
+			out;
+		case RRepeat(x, min, _, _, _, _):
+			var w = width(x);
+			w > 0 && i < min * w ? at(x, i % w) : null;
+		case _: null;
+	}
+
 	static function anchored(n:RxNode):Int return switch n {
 		case RStart(multiline): multiline ? ANCHOR_LINE : ANCHOR_START;
 		case RGroup(_, x): anchored(x);
@@ -205,6 +271,42 @@ class Compiled {
 	}
 
 	#if (target.name == "hxmc")
+	static function nibbles(set:helder.js.RegexMatcher.CharSet):haxe.io.Bytes {
+		var lut = haxe.io.Bytes.alloc(32 + 256);
+		for (h in 0...8) lut.set(16 + h, 1 << h);
+		for (c in 0...128) if (set.has(c)) {
+			lut.set(c & 0x0F, lut.get(c & 0x0F) | (1 << (c >> 4)));
+			lut.set(32 + c, 1);
+		}
+		return lut;
+	}
+
+	// (a place where first's character is followed by one of pair's: both ASCII)
+	@:hxmc.kernel static function scanPairKernel(s:String, k:Int, n:Int, lut:ReadOnlySpan<UInt8>, pair:ReadOnlySpan<UInt8>):Int {
+		var u = StrView.units1(s);
+		var i = k;
+		if (i + 17 <= n) {
+			var tLo = U8x16.loadSpan(lut, 0);
+			var tHi = U8x16.loadSpan(lut, 16);
+			var pLo = U8x16.loadSpan(pair, 0);
+			var pHi = U8x16.loadSpan(pair, 16);
+			var m0f = U8x16.splat(0x0F);
+			var zero = U8x16.zero();
+			while (i + 17 <= n) {
+				var v = U8x16.loadSpan(u, i);
+				var w = U8x16.loadSpan(u, i + 1);
+				var m = ((tLo.swizzle(v & m0f) & tHi.swizzle(v >>> 4)).ne(zero) & (pLo.swizzle(w & m0f) & pHi.swizzle(w >>> 4)).ne(zero)).bitmask();
+				if (m != 0) return i + lowBit(m);
+				i += 16;
+			}
+		}
+		while (i + 1 < n) {
+			if (lut[32 + u[i]] != 0 && pair[32 + u[i + 1]] != 0) return i;
+			i++;
+		}
+		return -1;
+	}
+
 	static inline function lowBit(m:Int):Int {
 		var k = 0;
 		if ((m & 0xFF) == 0) {
@@ -282,9 +384,17 @@ class Compiled {
 			return k <= n ? k : -1;
 		}
 		if (first == null) return k;
+		while (true) {
+			k = scanFirst(s, k, n);
+			if (k < 0 || lead == null || leads(s, k, n)) return k;
+			k++;
+		}
+	}
+
+	function scanFirst(s:String, k:Int, n:Int):Int {
 		if (k >= n) return -1;
 		#if (target.name == "hxmc")
-		if (StrView.isOne(s)) return scanOneKernel(s, k, n, ReadOnlySpan.ofBytes(simdLut), highMode);
+		if (StrView.isOne(s)) return pairLut != null ? scanPairKernel(s, k, n, ReadOnlySpan.ofBytes(simdLut), ReadOnlySpan.ofBytes(pairLut)) : scanOneKernel(s, k, n, ReadOnlySpan.ofBytes(simdLut), highMode);
 		#end
 		var asc = ascii;
 		while (k < n) {
@@ -293,6 +403,11 @@ class Compiled {
 			k++;
 		}
 		return -1;
+	}
+
+	function leads(s:String, k:Int, n:Int):Bool {
+		for (set in lead) if (++k >= n || !set.has(StringTools.fastCodeAt(s, k))) return false;
+		return true;
 	}
 
 	// Returns match end index (>= k) if matched at exactly k, else -1 (zero allocation!).
