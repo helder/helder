@@ -230,6 +230,64 @@ class JitMem {
 		return dst;
 	}
 
+	// Emits raw machine code bytes from haxe.io.Bytes (hxmc MIR backend) into W^X executable memory
+	// on both ARM64 (macOS MAP_JIT) and x86-64 (Linux/Windows/macOS).
+	public static function emitRawBytes(bytes:haxe.io.Bytes, byteLen:Int):Ptr {
+		if (disabled || bytes == null || byteLen <= 0 || byteLen > bytes.length) return Ptr.nil();
+		var alignedOff = (curOff + 15) & ~15;
+		if (curBase.isNull() || alignedOff + byteLen > CHUNK_BYTES) {
+			if (byteLen > CHUNK_BYTES || !allocChunk()) return Ptr.nil();
+			alignedOff = 0;
+		}
+		var dst = curBase.add(alignedOff);
+		var u8:Ptr<UInt8> = dst.raw();
+		var target = hxmc.Platform.target();
+		if (target == 3) {
+			MacJitNative.pthread_jit_write_protect_np(0);
+			try {
+				for (i in 0...byteLen) u8[i] = bytes.get(i);
+			} catch (e:Dynamic) {
+				MacJitNative.pthread_jit_write_protect_np(1);
+				return Ptr.nil();
+			}
+			MacJitNative.pthread_jit_write_protect_np(1);
+			MacJitNative.sys_icache_invalidate(dst, (byteLen : I64));
+		} else if (target == 4) {
+			var pageStart = alignedOff & ~4095;
+			var pageEnd = (alignedOff + byteLen + 4095) & ~4095;
+			var pageLen = pageEnd - pageStart;
+			var pageBase = curBase.add(pageStart);
+			if (WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_READWRITE, oldProtBuf) == 0) return Ptr.nil();
+			try {
+				for (i in 0...byteLen) u8[i] = bytes.get(i);
+			} catch (e:Dynamic) {
+				WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_EXECUTE_READ, oldProtBuf);
+				return Ptr.nil();
+			}
+			if (WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_EXECUTE_READ, oldProtBuf) == 0) return Ptr.nil();
+			WinJitNative.FlushInstructionCache(WinJitNative.GetCurrentProcess(), dst, (byteLen : I64));
+		} else if (target == 0 || target == 2 || target == 7) {
+			var pageStart = alignedOff & ~4095;
+			var pageEnd = (alignedOff + byteLen + 4095) & ~4095;
+			var pageLen = pageEnd - pageStart;
+			var pageBase = curBase.add(pageStart);
+			if (PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_WRITE) != 0) return Ptr.nil();
+			try {
+				for (i in 0...byteLen) u8[i] = bytes.get(i);
+			} catch (e:Dynamic) {
+				PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_EXEC);
+				return Ptr.nil();
+			}
+			if (PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_EXEC) != 0) return Ptr.nil();
+		} else {
+			return Ptr.nil();
+		}
+		curOff = alignedOff + byteLen;
+		bytesUsed += byteLen;
+		allocCount++;
+		return dst;
+	}
+
 	// Off-heap C buffer allocation (never traced or moved by hxmc GC).
 	public static inline function allocOffHeap(bytes:Int):Ptr {
 		return LibC.malloc((bytes : I64));

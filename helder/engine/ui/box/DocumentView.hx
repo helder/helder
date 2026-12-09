@@ -1617,20 +1617,22 @@ class DocumentView {
 
 	// (a removed node's boxes and those of what is in it: no longer its)
 	function disown(n:Node) {
-		if (owners == null) return;
-		var stack = [n];
-		while (stack.length > 0) {
-			var x = stack.pop();
-			owners.remove(x);
-			if (Node.shadows != null) {
-				var sr = Slots.shadowOf(x);
-				if (sr != null) stack.push(sr);
+		var own = owners;
+		if (own == null) return;
+		if (Node.shadows == null) {
+			var x:Null<Node> = n;
+			while (x != null) {
+				if (x.boxed) own.remove(x);
+				x = @:privateAccess Node.following(x, n);
 			}
-			var c = x.firstChild;
-			while (c != null) {
-				stack.push(c);
-				c = c.nextSibling;
-			}
+			return;
+		}
+		var x:Null<Node> = n;
+		while (x != null) {
+			if (x.boxed) own.remove(x);
+			var sr = Slots.shadowOf(x);
+			if (sr != null) disown(sr);
+			x = @:privateAccess Node.following(x, n);
 		}
 	}
 
@@ -2067,6 +2069,8 @@ class DocumentView {
 			if (k > 0 && within(el)) continue;
 			if (redo == TREE) break;
 			if (tree != null && tree.ahead(el)) continue;
+			// (in what shows nothing, <head>'s <title> say: nothing to make again)
+			if (boxesOf(el).length == 0 && displayNone(el)) continue;
 			// (it, else the nearest block around it that can be: a list item's marker counts on its list, say; one
 			// in what was made again already is)
 			var e:Null<Element> = el, done = false;
@@ -2130,7 +2134,7 @@ class DocumentView {
 				var stack:Array<Node> = [el];
 				while (stack.length > 0) {
 					var n = stack.pop();
-					owners.remove(n);
+					if (n.boxed) owners.remove(n);
 					if (Node.shadows == null) {
 						var c = n.firstChild;
 						while (c != null) {
@@ -2149,7 +2153,10 @@ class DocumentView {
 			var n = BoxTree.nodeOf(b);
 			if (n != null) {
 				var list = owners.get(n);
-				if (list == null) owners.set(n, list = []);
+				if (list == null) {
+					owners.set(n, list = []);
+					n.boxed = true;
+				}
 				list.push(b);
 			}
 			var c = b.first;
@@ -2302,9 +2309,13 @@ class DocumentView {
 				var stack = [tree.root];
 				while (stack.length > 0) {
 					var b = stack.pop();
-					if (BoxTree.nodeOf(b) != null) {
-						var list = m.get(BoxTree.nodeOf(b));
-						if (list == null) m.set(BoxTree.nodeOf(b), list = []);
+					var n = BoxTree.nodeOf(b);
+					if (n != null) {
+						var list = m.get(n);
+						if (list == null) {
+							m.set(n, list = []);
+							n.boxed = true;
+						}
 						list.push(b);
 					}
 					var c = b.first;
@@ -2317,11 +2328,12 @@ class DocumentView {
 			owners = m;
 		}
 		// (in what is not made yet, past where the making stopped: the rest made; a node that has no boxes, none)
-		if (!owners.exists(n) && tree != null && tree.ahead(n)) {
+		var own = n.boxed ? owners.get(n) : null;
+		if (own == null && tree != null && tree.ahead(n)) {
 			complete();
 			return boxesOf(n);
 		}
-		return owners.get(n) ?? [];
+		return own ?? [];
 	}
 
 	// Paints on p: all of it, or (area: x0, y0, x1, y1) what is seen of it
@@ -2344,7 +2356,7 @@ class DocumentView {
 		var bp = new BoxPainter(fragments, order, images(), svg);
 		bp.svgEpoch = changes != null ? svgEpoch : -1;
 		bp.svgEpochs = changes != null ? svgEpochs : null;
-		bp.styleOf = styles == null ? null : styles.cached;
+		bp.styleOf = styles == null ? null : styles.style;
 		if (area != null) {
 			if (scope == 0) placedRuns.next();
 			bp.placedRuns = placedRuns;

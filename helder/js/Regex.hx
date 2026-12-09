@@ -4,6 +4,12 @@ import helder.js.RegexParser;
 import helder.js.Shapes;
 import helder.js.Values;
 import helder.js.Lib.*;
+#if (target.name == "hxmc")
+import hxmc.ReadOnlySpan;
+import hxmc.rt.StrView;
+import hxmc.simd.U8x16;
+import hxmc.unsafe.UInt8;
+#end
 
 class JsRegExp extends JsObject {
 	public var source:String;
@@ -40,12 +46,13 @@ class Compiled {
 	public final bits:Int;
 	public final flags:String;
 	public final first:Null<Array<Int>>;
-	// (first's ASCII code units, by code unit + 4x32-bit bitmasks for fast Latin1 scan)
+	// (first's ASCII code units, by code unit + SIMD nibble/256-byte LUT for Latin1 scan)
 	public final ascii:Null<haxe.ds.Vector<Bool>>;
-	public final asciiM0:Int;
-	public final asciiM1:Int;
-	public final asciiM2:Int;
-	public final asciiM3:Int;
+	#if (target.name == "hxmc")
+	public final simdLut:Null<haxe.io.Bytes>;
+	// 0 = no char in 128..255 matches, 1 = all chars in 128..255 match, 2 = some match
+	public final highMode:Int;
+	#end
 	// (leading literal prefix for SIMD/SWAR indexOf scan; literalOnly when entire pattern is just prefix with 0 groups)
 	public final prefix:Null<String>;
 	public final literalOnly:Bool;
@@ -74,25 +81,39 @@ class Compiled {
 		first = firsts(parsed.program, unicode);
 		if (first == null) {
 			ascii = null;
-			asciiM0 = asciiM1 = asciiM2 = asciiM3 = 0;
+			#if (target.name == "hxmc")
+			simdLut = null;
+			highMode = 0;
+			#end
 		} else {
 			var av = new haxe.ds.Vector<Bool>(128);
-			var m0 = 0, m1 = 0, m2 = 0, m3 = 0;
+			#if (target.name == "hxmc")
+			var lut = haxe.io.Bytes.alloc(32 + 256);
+			for (h in 0...8) lut.set(16 + h, 1 << h);
+			#end
 			for (c in 0...128) {
 				var ok = starts(c);
 				av[c] = ok;
+				#if (target.name == "hxmc")
 				if (ok) {
-					if (c < 32) m0 |= 1 << c
-					else if (c < 64) m1 |= 1 << (c - 32)
-					else if (c < 96) m2 |= 1 << (c - 64)
-					else m3 |= 1 << (c - 96);
+					var lo = c & 0x0F;
+					lut.set(lo, lut.get(lo) | (1 << (c >> 4)));
+					lut.set(32 + c, 1);
+				}
+				#end
+			}
+			#if (target.name == "hxmc")
+			var hiCount = 0;
+			for (c in 128...256) {
+				if (starts(c)) {
+					lut.set(32 + c, 1);
+					hiCount++;
 				}
 			}
+			simdLut = lut;
+			highMode = hiCount == 0 ? 0 : (hiCount == 128 ? 1 : 2);
+			#end
 			ascii = av;
-			asciiM0 = m0;
-			asciiM1 = m1;
-			asciiM2 = m2;
-			asciiM3 = m3;
 		}
 		anchor = anchored(parsed.program);
 		var pbuf = new StringBuf();
@@ -183,17 +204,68 @@ class Compiled {
 		return false;
 	}
 
-	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-	@:hxmc.unsafe function scanOne(s:String, k:Int, n:Int):Int {
-		var p = hxmc.rt.Str.unitsAddr(s);
-		var m0 = asciiM0, m1 = asciiM1, m2 = asciiM2, m3 = asciiM3;
-		while (k < n) {
-			var c = hxmc.unsafe.Mem.getU8(p, k);
-			if (c < 128) {
-				var mask = c < 64 ? (c < 32 ? m0 : m1) : (c < 96 ? m2 : m3);
-				if ((mask & (1 << (c & 31))) != 0) return k;
-			} else return -(k + 2);
-			k++;
+	#if (target.name == "hxmc")
+	static inline function lowBit(m:Int):Int {
+		var k = 0;
+		if ((m & 0xFF) == 0) {
+			m >>>= 8;
+			k += 8;
+		}
+		if ((m & 0x0F) == 0) {
+			m >>>= 4;
+			k += 4;
+		}
+		if ((m & 0x03) == 0) {
+			m >>>= 2;
+			k += 2;
+		}
+		if ((m & 0x01) == 0) k += 1;
+		return k;
+	}
+
+	@:hxmc.kernel static function scanOneKernel(s:String, k:Int, n:Int, lut:ReadOnlySpan<UInt8>, highMode:Int):Int {
+		var u = StrView.units1(s);
+		var i = k;
+		if (i + 16 <= n) {
+			var tLo = U8x16.loadSpan(lut, 0);
+			var tHi = U8x16.loadSpan(lut, 16);
+			var m0f = U8x16.splat(0x0F);
+			var zero = U8x16.zero();
+			if (highMode == 0) {
+				while (i + 16 <= n) {
+					var v = U8x16.loadSpan(u, i);
+					var m = (tLo.swizzle(v & m0f) & tHi.swizzle(v >>> 4)).ne(zero).bitmask();
+					if (m != 0) return i + lowBit(m);
+					i += 16;
+				}
+			} else if (highMode == 1) {
+				var v128 = U8x16.splat(128);
+				while (i + 16 <= n) {
+					var v = U8x16.loadSpan(u, i);
+					var m = ((tLo.swizzle(v & m0f) & tHi.swizzle(v >>> 4)).ne(zero) | v.ge(v128)).bitmask();
+					if (m != 0) return i + lowBit(m);
+					i += 16;
+				}
+			} else {
+				var v128 = U8x16.splat(128);
+				while (i + 16 <= n) {
+					var v = U8x16.loadSpan(u, i);
+					var m = ((tLo.swizzle(v & m0f) & tHi.swizzle(v >>> 4)).ne(zero) | v.ge(v128)).bitmask();
+					while (m != 0) {
+						var bit = lowBit(m);
+						var pos = i + bit;
+						var c:Int = u[pos];
+						if (lut[32 + c] != 0) return pos;
+						m &= m - 1;
+					}
+					i += 16;
+				}
+			}
+		}
+		while (i < n) {
+			var c:Int = u[i];
+			if (lut[32 + c] != 0) return i;
+			i++;
 		}
 		return -1;
 	}
@@ -210,17 +282,9 @@ class Compiled {
 			return k <= n ? k : -1;
 		}
 		if (first == null) return k;
-		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		if (hxmc.rt.Str.isOne(s)) {
-			while (k < n) {
-				var r = scanOne(s, k, n);
-				if (r >= -1) return r;
-				var pos = -r - 2;
-				if (starts(StringTools.fastCodeAt(s, pos))) return pos;
-				k = pos + 1;
-			}
-			return -1;
-		}
+		if (k >= n) return -1;
+		#if (target.name == "hxmc")
+		if (StrView.isOne(s)) return scanOneKernel(s, k, n, ReadOnlySpan.ofBytes(simdLut), highMode);
 		#end
 		var asc = ascii;
 		while (k < n) {
@@ -764,11 +828,10 @@ class Regex {
 		if (bits & GLOBAL == 0) return exec(r, s);
 		setLastIndex(r, 0);
 		var out:Array<Dynamic> = [];
-		while (true) {
-			var caps = execCaps(r, s);
-			if (caps == null) break;
-			out.push(s.substring(caps[0], caps[1]));
-			if (caps[0] == caps[1]) setLastIndex(r, advance(s, caps[1], bits & UNICODE != 0));
+		var unicode = bits & UNICODE != 0;
+		while (execFast(r, s)) {
+			out.push(s.substring(lastStart, lastEnd));
+			if (lastStart == lastEnd) setLastIndex(r, advance(s, lastEnd, unicode));
 		}
 		return out.length == 0 ? null : array(out);
 	}
@@ -793,6 +856,33 @@ class Regex {
 				if (!global) break;
 				if (position == end) setLastIndex(r, advance(s, end, unicode));
 				if (!execFast(r, s)) break;
+			}
+			out.addSub(s, next);
+			return out.toString();
+		}
+		if (fn != null && r.compiled.groups == 0 && !r.compiled.named) {
+			if (!execFast(r, s)) return s;
+			var spans:Array<Int> = [lastStart, lastEnd];
+			if (global) {
+				var unicode = bits & UNICODE != 0;
+				if (lastStart == lastEnd) setLastIndex(r, advance(s, lastEnd, unicode));
+				while (execFast(r, s)) {
+					spans.push(lastStart);
+					spans.push(lastEnd);
+					if (lastStart == lastEnd) setLastIndex(r, advance(s, lastEnd, unicode));
+				}
+			}
+			var out = new StringBuf();
+			var next = 0, i = 0, len = spans.length;
+			while (i < len) {
+				var position = spans[i], end = spans[i + 1];
+				var replacement = Seed.text(call3(fn, undef(), s.substring(position, end), position, s));
+				if (position >= next) {
+					out.addSub(s, next, position - next);
+					out.add(replacement);
+					next = end;
+				}
+				i += 2;
 			}
 			out.addSub(s, next);
 			return out.toString();

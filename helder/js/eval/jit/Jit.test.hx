@@ -650,321 +650,6 @@ function tests() {
 			equals(true, true);
 		});
 
-		test("Tier 1B differential: objects, arrays, strings, nested/recursive calls, and exceptions match interpreter", () -> {
-			Eval.install();
-			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevThreshold = Jit.threshold;
-
-			function runGeneralSuite(jitOn:Bool):String {
-				Jit.enabled = jitOn;
-				Jit.enableTier1B = jitOn;
-				Jit.threshold = 4;
-				return Std.string(Eval.script("
-					(function() {
-						function propLoop(obj, n) {
-							let acc = 0;
-							for (let i = 0; i < n; i++) {
-								obj.x = obj.x + obj.y;
-								acc += obj.x;
-							}
-							return acc;
-						}
-						function polyRead(o) {
-							return o.a + (o.b || 0);
-						}
-						function arrDouble(arr) {
-							let s = 0;
-							for (let i = 0; i < arr.length; i++) {
-								arr[i] = arr[i] * 2;
-								s += arr[i];
-							}
-							return s;
-						}
-						function strLenSum(arr) {
-							let total = 0;
-							for (let i = 0; i < arr.length; i++) {
-								let s = arr[i];
-								total += s.length;
-							}
-							return total;
-						}
-						function concatTest(prefix, n) {
-							let s = prefix;
-							for (let i = 0; i < n; i++) s = s + ':' + i;
-							return s;
-						}
-						function pureAdd(a, b) {
-							return a + b;
-						}
-						const bObj = {
-							scale: 3,
-							bar: function(v) {
-								return pureAdd(v * this.scale, 1);
-							}
-						};
-						const aObj = {
-							bias: 5,
-							foo: function(v) {
-								return v + this.bias;
-							},
-							run: function(n) {
-								let s = 0;
-								for (let i = 0; i < n; i++) {
-									s += this.foo(bObj.bar(i));
-								}
-								return s;
-							},
-							pureMethod: pureAdd
-						};
-						function fib(n) {
-							if (n <= 1) return n;
-							return fib(n - 1) + fib(n - 2);
-						}
-						function isEvenRec(n) {
-							if (n === 0) return true;
-							return isOddRec(n - 1);
-						}
-						function isOddRec(n) {
-							if (n === 0) return false;
-							return isEvenRec(n - 1);
-						}
-						function throwDeep(depth, mode) {
-							if (depth > 0) return throwDeep(depth - 1, mode) + 1;
-							if (mode === 0) throw new Error('deep-boom');
-							if (mode === 1) {
-								let x = null;
-								return x.prop;
-							}
-							if (mode === 2) {
-								let f = 42;
-								return f(1, 2);
-							}
-							return 99;
-						}
-						function tdzThrow(flag) {
-							if (flag) return x;
-							let x = 7;
-							return x;
-						}
-
-						// Warm up past Tier 1B threshold
-						for (let k = 0; k < 8; k++) {
-							propLoop({ x: 1, y: 2 }, 5);
-							polyRead({ a: 1, b: 2 });
-							polyRead({ c: 0, a: 3, b: 4 });
-							polyRead({ a: 5 });
-							arrDouble([1, 2, 3, 4]);
-							strLenSum(['hi', 'there']);
-							concatTest('p', 3);
-							aObj.run(5);
-							aObj.pureMethod(k, 2);
-							fib(6);
-							isEvenRec(6);
-							throwDeep(2, 9);
-							tdzThrow(false);
-						}
-
-						let out = [];
-						let o1 = { x: 1, y: 3 };
-						out.push(propLoop(o1, 20) + ':' + o1.x);
-						out.push(polyRead({ a: 10, b: 20 }) + ',' + polyRead({ z: 1, a: 7, b: 8 }) + ',' + polyRead({ a: 4 }));
-						let a1 = [1, 2, 3, 4, 5, 6];
-						out.push(arrDouble(a1) + ':' + a1.join(','));
-						out.push(strLenSum(['alpha', 'beta', '', 'gamma']));
-						out.push(concatTest('v', 5));
-						out.push(aObj.run(30));
-						out.push(aObj.pureMethod(17, 25));
-						out.push(fib(12));
-						out.push(isEvenRec(10) + ',' + isEvenRec(9) + ',' + isOddRec(9));
-
-						// Exception propagation across nested JIT -> callback -> JS -> JIT frames
-						for (let mode = 0; mode < 3; mode++) {
-							try {
-								throwDeep(5, mode);
-								out.push('no-throw-' + mode);
-							} catch (e) {
-								out.push(e.name + ':' + (e.message.indexOf('deep-boom') >= 0 ? 'deep-boom' : 'ok'));
-							}
-						}
-						try {
-							tdzThrow(true);
-							out.push('no-tdz');
-						} catch (e) {
-							out.push(e.name);
-						}
-						// Verify Tier 1B stack is healthy after exceptions
-						out.push(aObj.run(10) + ':' + fib(10));
-						return out.join('|');
-					})()
-				"));
-			}
-
-			try {
-				var interpRes = runGeneralSuite(false);
-				var beforeGen = Jit.generalCompiledCount;
-				var jitRes = runGeneralSuite(true);
-				equals(jitRes, interpRes);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
-				if (JitMem.isAvailable()) {
-					equals(Jit.generalCompiledCount > beforeGen, true);
-				}
-				#end
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.threshold = prevThreshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.threshold = prevThreshold;
-		});
-
-		test("Tier 1B GC safety: forced NativeGc.collect inside JIT-invoked callback preserves live JS objects", () -> {
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
-			if (!JitMem.isAvailable()) return;
-			Eval.install();
-			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevThreshold = Jit.threshold;
-			try {
-				var gcCalls = 0;
-				var forceGcFn = Builtins.nativeFunction("__testForceGc", 1, (_, args, _) -> {
-					gcCalls++;
-					var junk = [for (i in 0...32) 'junk-${gcCalls}-${i}'];
-					hxmc.NativeGc.collect(true);
-					return ((args.length > 0 && Std.isOfType(args[0], Float)) ? (args[0] : Float) + 1.0 : 1.0 : Dynamic);
-				});
-				helder.js.eval.Run.currentGlobal().setOwn("__testForceGc", forceGcFn, 0);
-
-				Jit.enabled = true;
-				Jit.enableTier1B = true;
-				Jit.threshold = 4;
-				var beforeGen = Jit.generalCompiledCount;
-				var res = Std.string(Eval.script("
-					(function() {
-						function innerGc(obj, arr, tag, i) {
-							let v = __testForceGc(i);
-							obj.sum = obj.sum + v;
-							arr[i % arr.length] = arr[i % arr.length] + v;
-							return tag + ':' + obj.sum;
-						}
-						function outerGc(obj, arr, n) {
-							let last = '';
-							for (let i = 0; i < n; i++) {
-								last = innerGc(obj, arr, 'iter-' + i, i);
-							}
-							return last + '|' + arr.join(',');
-						}
-						let o = { sum: 0 };
-						let a = [0, 0, 0, 0];
-						// Warm up into Tier 1B then keep running with forced GC on every iteration
-						let r = '';
-						for (let k = 0; k < 10; k++) {
-							r = outerGc(o, a, 5);
-						}
-						return r + '|sum=' + o.sum;
-					})()
-				"));
-				equals(Jit.generalCompiledCount > beforeGen, true);
-				equals(gcCalls, 50);
-				// sum of (i+1) for i=0..4 is 15 per outerGc call * 10 calls = 150
-				equals(res, "iter-4:150|60,20,30,40|sum=150");
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.threshold = prevThreshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.threshold = prevThreshold;
-			#end
-		});
-
-		test("Tier 1B object/array/call microbenchmark", () -> {
-			Eval.install();
-			Builtins.installDate();
-			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevThreshold = Jit.threshold;
-			try {
-				var script = "
-					(function() {
-						function objArrBench(obj, arr, iters) {
-							let s = 0;
-							let len = arr.length;
-							for (let k = 0; k < iters; k++) {
-								for (let i = 0; i < len; i++) {
-									let v = arr[i];
-									obj.acc = obj.acc + v;
-									arr[i] = v + 1;
-									s += v;
-								}
-							}
-							return s + obj.acc;
-						}
-						const helper = {
-							bias: 3,
-							step: function(x) {
-								return x * 2 + this.bias;
-							}
-						};
-						function callBench(n) {
-							let s = 0;
-							for (let i = 0; i < n; i++) {
-								s += helper.step(i);
-							}
-							return s;
-						}
-						let warmObj = { acc: 0 };
-						let warmArr = [1, 2, 3, 4];
-						for (let w = 0; w < 20; w++) {
-							objArrBench(warmObj, warmArr, 2);
-							callBench(5);
-						}
-
-						let obj = { acc: 0 };
-						let arr = [];
-						for (let i = 0; i < 100; i++) arr[i] = i;
-
-						const t0 = Date.now();
-						const r0 = objArrBench(obj, arr, 2000);
-						const d0 = Date.now() - t0;
-
-						const t1 = Date.now();
-						const r1 = callBench(100000);
-						const d1 = Date.now() - t1;
-
-						return [r0, d0, r1, d1].join('|');
-					})()
-				";
-				Jit.enabled = false;
-				var rInterp = Std.string(Eval.script(script));
-
-				var beforeGen = Jit.generalCompiledCount;
-				Jit.enabled = true;
-				Jit.enableTier1B = true;
-				Jit.threshold = 16;
-				var rJit = Std.string(Eval.script(script));
-				var newGen = Jit.generalCompiledCount - beforeGen;
-
-				var pI = rInterp.split("|"), pJ = rJit.split("|");
-				equals(pJ[0], pI[0]);
-				equals(pJ[2], pI[2]);
-				Sys.println('  [Tier 1B bench] objArr(200k): interp=${pI[1]}ms, jit=${pJ[1]}ms | callBench(100k): interp=${pI[3]}ms, jit=${pJ[3]}ms (tier1bCompiled=+${newGen}, totalTier1b=${Jit.generalCompiledCount})');
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.threshold = prevThreshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.threshold = prevThreshold;
-		});
-
 		test("Tier 1A Phase 5: direct native self-recursion (fib) & helper call loops with callee-rebind guard", () -> {
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
@@ -1046,13 +731,11 @@ function tests() {
 		test("OSR Tier 1A: single-invocation numeric loops, nested loops, break/continue, clean deopt, try/catch, and bailout rollback", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
 			var prevThreshold = Jit.threshold;
 			var prevOsrThreshold = Jit.osrThreshold;
 
 			function runOsr1A(jitOn:Bool):String {
 				Jit.enabled = jitOn;
-				Jit.enableTier1B = false;
 				// High function-entry threshold so ONLY OSR can compile/enter these single-call functions
 				Jit.threshold = 10000;
 				Jit.osrThreshold = 32;
@@ -1158,153 +841,11 @@ function tests() {
 				#end
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
 				Jit.threshold = prevThreshold;
 				Jit.osrThreshold = prevOsrThreshold;
 				throw e;
 			}
 			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.threshold = prevThreshold;
-			Jit.osrThreshold = prevOsrThreshold;
-		});
-
-		test("OSR Tier 1B: single-invocation object/array/closure loops, top-level script, exceptions, and GC pressure", () -> {
-			Eval.install();
-			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevThreshold = Jit.threshold;
-			var prevOsrThreshold = Jit.osrThreshold;
-
-			function runOsr1B(jitOn:Bool):String {
-				Jit.enabled = jitOn;
-				Jit.enableTier1B = true;
-				Jit.threshold = 10000;
-				Jit.osrThreshold = 32;
-				var res1 = Std.string(Eval.script("
-					(function() {
-						let out = [];
-						// 1. Single-invocation object/array access & mutation loop
-						function objArrSingle() {
-							let obj = { acc: 0 };
-							let arr = [1, 2, 3, 4];
-							for (let i = 0; i < 400; i++) {
-								let idx = i & 3;
-								obj.acc = obj.acc + arr[idx];
-								arr[idx] = arr[idx] + 1;
-							}
-							return obj.acc + ':' + arr.join(',');
-						}
-						out.push(objArrSingle());
-
-						// 2. Single-invocation closure variable mutation loop
-						let captured = 0;
-						(function() {
-							for (let i = 0; i < 400; i++) {
-								captured += i;
-							}
-						})();
-						out.push(captured);
-
-						// 3. Exception thrown inside Tier 1B OSR loop caught by enclosing try/catch
-						function throwInLoop() {
-							let obj = { sum: 0 };
-							let s = 0;
-							try {
-								for (let i = 0; i < 500; i++) {
-									obj.sum = obj.sum + i;
-									s += i;
-									if (i === 200) throw 'tier1b-err-' + s;
-								}
-							} catch (e) {
-								return e + ':' + s + ':' + obj.sum;
-							}
-							return 'missed';
-						}
-						out.push(throwInLoop());
-
-						// 4. Runtime TypeError thrown inside Tier 1B OSR loop caught by enclosing try/catch
-						function typeErrInLoop() {
-							let arr = [10, 20, 30];
-							let s = 0;
-							try {
-								for (let i = 0; i < 300; i++) {
-									let o = i === 150 ? null : arr;
-									s += o.length;
-								}
-							} catch (e) {
-								return e.name + ':' + s;
-							}
-							return 'missed';
-						}
-						out.push(typeErrInLoop());
-
-						return out.join('|');
-					})()
-				"));
-				// 5. Top-level script loop (global lexical vars, no wrapping function!)
-				var topVar = jitOn ? "__osrTopSumJit" : "__osrTopSumInterp";
-				var topIdx = jitOn ? "__osrIJit" : "__osrIInterp";
-				var res2 = Std.string(Eval.script('
-					let $topVar = 0;
-					for (let $topIdx = 0; $topIdx < 400; $topIdx++) {
-						$topVar += $topIdx;
-					}
-					$topVar;
-				'));
-				return res1 + '|' + res2;
-			}
-
-			try {
-				var interpRes = runOsr1B(false);
-				var beforeEntries = Jit.osrEntryCount;
-				var jitRes = runOsr1B(true);
-				equals(jitRes, interpRes);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
-				if (JitMem.isAvailable()) {
-					equals(Jit.osrEntryCount > beforeEntries, true);
-
-					// 6. GC pressure inside single-invocation Tier 1B OSR loop
-					var gcCalls = 0;
-					var forceGcFn = Builtins.nativeFunction("__testOsrGc", 1, (_, args, _) -> {
-						gcCalls++;
-						var junk = [for (i in 0...32) 'osr-gc-${gcCalls}-${i}'];
-						hxmc.NativeGc.collect(true);
-						return ((args.length > 0 && Std.isOfType(args[0], Float)) ? (args[0] : Float) + 1.0 : 1.0 : Dynamic);
-					});
-					helder.js.eval.Run.currentGlobal().setOwn("__testOsrGc", forceGcFn, 0);
-
-					var beforeGcEntries = Jit.osrEntryCount;
-					var gcRes = Std.string(Eval.script("
-						(function() {
-							let o = { sum: 0 };
-							let a = [0, 0, 0, 0];
-							let last = '';
-							for (let i = 0; i < 120; i++) {
-								let tmp = { k: i };
-								let v = __testOsrGc(tmp.k);
-								o.sum = o.sum + v;
-								a[i & 3] = a[i & 3] + v;
-								last = 'i=' + i + ':' + o.sum;
-							}
-							return last + '|' + a.join(',');
-						})()
-					"));
-					equals(Jit.osrEntryCount > beforeGcEntries, true);
-					equals(gcCalls, 120);
-					// sum(1..120) = 7260
-					equals(gcRes, "i=119:7260|1770,1800,1830,1860");
-				}
-				#end
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.threshold = prevThreshold;
-				Jit.osrThreshold = prevOsrThreshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
 			Jit.threshold = prevThreshold;
 			Jit.osrThreshold = prevOsrThreshold;
 		});
@@ -1313,7 +854,6 @@ function tests() {
 			Eval.install();
 			Builtins.installDate();
 			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
 			var prevThreshold = Jit.threshold;
 			var prevOsrThreshold = Jit.osrThreshold;
 			try {
@@ -1344,7 +884,6 @@ function tests() {
 
 				var beforeEntries = Jit.osrEntryCount;
 				Jit.enabled = true;
-				Jit.enableTier1B = false;
 				Jit.threshold = 10000;
 				Jit.osrThreshold = 64;
 				var rOsr = Std.string(Eval.script(script));
@@ -1360,405 +899,13 @@ function tests() {
 				Sys.println('  [OSR bench] singleHot200k: interp=${pI[1]}ms, osr=${pO[1]}ms | singleHot2M: interp=${pI[3]}ms, osr=${pO[3]}ms (osrCompiled=${Jit.osrCompiledCount}, osrEntries=${Jit.osrEntryCount})');
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
 				Jit.threshold = prevThreshold;
 				Jit.osrThreshold = prevOsrThreshold;
 				throw e;
 			}
 			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
 			Jit.threshold = prevThreshold;
 			Jit.osrThreshold = prevOsrThreshold;
-		});
-
-		test("Tier 2: a property that is no number, BigInts, and objects changed by a getter or valueOf", () -> {
-			Eval.install();
-			Seed.libInstallBigInt();
-			Jit.enableTier2 = true;
-			function hot(fn:String, warm:String, last:String):String
-				return Seed.text(Eval.run('(() => { const f = $fn; for (let i = 0; i < 300; i++) f($warm); return String(f($last)) })()'));
-			equals(hot("a => a.v", "{v: 1}", "{v: 's'}"), "s");
-			equals(hot("a => a.v", "{v: 's'}", "{v: undefined}"), "undefined");
-			equals(hot("(a, b) => a.v === b.v", "{v: 1}, {v: 1}", "{v: eval}, {v: parseInt}"), "false");
-			equals(hot("(a, b, o) => { o.v; return a * b }", "6, 2, {v: 1}", "6n, 2n ** 70n, {v: 1}"), "7083549724304467820544");
-			equals(hot("(a, b) => { const x = a.v; b * 1; return x + a.v }", "{v: 1}, 2", "globalThis.jitO = {v: 1}, {valueOf() { jitO.v = 5 }}"), "6");
-			Jit.enableTier2 = false;
-		});
-
-		test("Tier 2 Polymorphic IC: 2, 3, and 4 shapes (inline + overflow slots), miss fallback, aliasing, and GC safety", () -> {
-			Eval.install();
-			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevTier2 = Jit.enableTier2;
-			var prevThreshold = Jit.threshold;
-			var prevTier2Threshold = Jit.tier2Threshold;
-
-			var gcRuns = 0;
-			var forceGc = Builtins.nativeFunction("forceGcPoly", 0, (_, _, _) -> {
-				gcRuns++;
-				#if (target.name == "hxmc")
-				hxmc.NativeGc.collect(true);
-				#end
-				return (gcRuns : Dynamic);
-			});
-			Builtins.globals.set("__t2ForceGc", forceGc);
-			helder.js.eval.Run.currentGlobal().setOwn("__t2ForceGc", forceGc, 0);
-
-			function runPolySuite(jitOn:Bool):String {
-				Jit.enabled = jitOn;
-				Jit.enableTier1B = false;
-				Jit.enableTier2 = jitOn;
-				Jit.threshold = 4;
-				Jit.tier2Threshold = 12;
-				return Std.string(Eval.script("
-					(function() {
-						// 2-shape polymorphic (inline slots s0..s3)
-						function sum2(o) {
-							return o.x + o.y;
-						}
-						// 3-shape polymorphic (mix of inline s0..s3 and overflow slots[0..3])
-						function sum3(o) {
-							return o.x * 2 + o.y;
-						}
-						// 4-shape polymorphic (inline + overflow + 5th shape miss fallback + getter fallback)
-						function sum4(o) {
-							return o.x + o.y + o.z;
-						}
-						// Mutation / aliasing safety check
-						function mutateAlias(a, b) {
-							let v1 = a.x;
-							b.x = v1 + 10;
-							return a.x + b.y;
-						}
-						// Polymorphic loop with forced GC mid-loop
-						function polyWithGc(objs) {
-							let s = 0;
-							for (let i = 0; i < 40; i++) {
-								let o = objs[i & 3];
-								s += o.x + o.y;
-								if (i === 15 || i === 30) __t2ForceGc();
-							}
-							return s;
-						}
-
-						const s1 = { x: 1, y: 2, z: 3 };
-						const s2 = { a: 9, x: 4, y: 5, z: 6 };
-						const s3 = { a: 1, b: 2, c: 3, d: 4, x: 7, y: 8, z: 9 }; // overflow slots 4,5,6!
-						const s4 = { p: 1, q: 2, z: 12, y: 11, x: 10 };          // overflow slot 4 for x!
-						const s5 = { k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, k6: 6, x: 100, y: 200, z: 300 }; // 5th shape + slot >= 6
-						const sGetter = { get x() { return 50; }, y: 60, z: 70 };
-
-						let r2 = 0;
-						for (let i = 0; i < 40; i++) r2 += sum2(i & 1 ? s1 : s2);
-
-						let r3 = 0;
-						const arr3 = [s1, s2, s3];
-						for (let i = 0; i < 45; i++) r3 += sum3(arr3[i % 3]);
-
-						let r4 = 0;
-						const arr4 = [s1, s2, s3, s4];
-						for (let i = 0; i < 60; i++) r4 += sum4(arr4[i & 3]);
-						// 5th shape miss + getter miss + non-numeric slot miss
-						r4 += sum4(s5) + sum4(sGetter);
-
-						let aliasObj = { x: 1, y: 2 };
-						let rAlias = 0;
-						for (let i = 0; i < 30; i++) rAlias += mutateAlias(aliasObj, aliasObj);
-
-						let rGc = 0;
-						for (let i = 0; i < 20; i++) rGc += polyWithGc(arr4);
-
-						return [r2, r3, r4, rAlias, rGc].join('|');
-					})()
-				"));
-			}
-
-			try {
-				var expected = runPolySuite(false);
-				var beforeT2 = Jit.tier2CompiledCount;
-				var beforePoly = Jit.polyIcSitesCompiled;
-				var actual = runPolySuite(true);
-				equals(actual, expected);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable() && JitMem.isArm64()) {
-					equals(Jit.tier2CompiledCount > beforeT2, true);
-					equals(Jit.polyIcSitesCompiled > beforePoly, true);
-					equals(gcRuns > 0, true);
-				}
-				#end
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.enableTier2 = prevTier2;
-				Jit.threshold = prevThreshold;
-				Jit.tier2Threshold = prevTier2Threshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.enableTier2 = prevTier2;
-			Jit.threshold = prevThreshold;
-			Jit.tier2Threshold = prevTier2Threshold;
-		});
-
-		test("Tier 2 Hot Callee Inlining: monomorphic fast path, callee-swap guard, exceptions, NaN/undef args, and method this", () -> {
-			Eval.install();
-			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevTier2 = Jit.enableTier2;
-			var prevThreshold = Jit.threshold;
-			var prevTier2Threshold = Jit.tier2Threshold;
-
-			function runInlineSuite(jitOn:Bool):String {
-				Jit.enabled = jitOn;
-				Jit.enableTier1B = false;
-				Jit.enableTier2 = jitOn;
-				Jit.threshold = 4;
-				Jit.tier2Threshold = 12;
-				return Std.string(Eval.script("
-					(function() {
-						function addMul(a, b) {
-							return a * 3 + b;
-						}
-						function objScore(o, k) {
-							return o.x * k + o.y;
-						}
-						function mayThrow(x) {
-							if (x < 0) throw new Error('neg:' + x);
-							return x * 2 + 1;
-						}
-						function defArg(a, b) {
-							if (b === undefined) return a + 100;
-							return a + b;
-						}
-
-						// Hot caller calling small arithmetic helper (monomorphic)
-						function callerArith(n) {
-							let s = 0;
-							for (let i = 0; i < n; i++) s += addMul(i, 5);
-							return s;
-						}
-
-						// Hot caller calling object-property helper with polymorphic shapes
-						function callerPolyObj(o, k) {
-							return objScore(o, k) + objScore(o, k + 1);
-						}
-
-						// Callee-swap guard test: rebind fn after Tier 2 compilation!
-						let dynFn = function(x) { return x + 10; };
-						function callerSwap(x) {
-							return dynFn(x) * 2;
-						}
-
-						// Exception inside inlined callee: must unwind cleanly & preserve callee name in stack
-						function callerThrow(x) {
-							return mayThrow(x) + 1;
-						}
-
-						// Missing / undefined default args & NaN
-						function callerDef(a, passB, b) {
-							return passB ? defArg(a, b) : defArg(a);
-						}
-
-						// Method call with `this` binding
-						const proto = {
-							weight(k) { return this.x * k + this.y; }
-						};
-						const m1 = Object.create(proto); m1.x = 3; m1.y = 4;
-						const m2 = Object.create(proto); m2.pad = 0; m2.x = 5; m2.y = 6;
-						function callerMethod(o, k) {
-							return o.weight(k);
-						}
-
-						let rArith = 0;
-						for (let i = 0; i < 30; i++) rArith += callerArith(20);
-
-						const p1 = { x: 2, y: 3 };
-						const p2 = { a: 0, x: 4, y: 5 };
-						const p3 = { a: 0, b: 0, c: 0, d: 0, x: 6, y: 7 };
-						let rPolyObj = 0;
-						const ps = [p1, p2, p3];
-						for (let i = 0; i < 45; i++) rPolyObj += callerPolyObj(ps[i % 3], 2);
-
-						let rSwap = 0;
-						for (let i = 0; i < 30; i++) {
-							if (i === 20) dynFn = function(x) { return x * 100; };
-							rSwap += callerSwap(i);
-						}
-
-						let rThrow = 0;
-						let errMsg = '';
-						for (let i = 0; i < 25; i++) {
-							try {
-								rThrow += callerThrow(i === 22 ? -7 : i);
-							} catch (e) {
-								errMsg = e.message + ':' + (String(e.stack).indexOf('mayThrow') >= 0 ? 'hasFrame' : 'noFrame');
-							}
-						}
-
-						let rDef = 0;
-						for (let i = 0; i < 25; i++) rDef += callerDef(i, i < 20, 2);
-						let nanRes = isNaN(callerArith(NaN));
-
-						let rMethod = 0;
-						for (let i = 0; i < 30; i++) rMethod += callerMethod(i & 1 ? m1 : m2, 3);
-
-						return [rArith, rPolyObj, rSwap, rThrow, errMsg, rDef, nanRes, rMethod].join('|');
-					})()
-				"));
-			}
-
-			try {
-				var expected = runInlineSuite(false);
-				var beforeT2 = Jit.tier2CompiledCount;
-				var beforeInl = Jit.inlinedCallSites;
-				var actual = runInlineSuite(true);
-				equals(actual, expected);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable() && JitMem.isArm64()) {
-					equals(Jit.tier2CompiledCount > beforeT2, true);
-					equals(Jit.inlinedCallSites > beforeInl, true);
-				}
-				#end
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.enableTier2 = prevTier2;
-				Jit.threshold = prevThreshold;
-				Jit.tier2Threshold = prevTier2Threshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.enableTier2 = prevTier2;
-			Jit.threshold = prevThreshold;
-			Jit.tier2Threshold = prevTier2Threshold;
-		});
-
-		test("tier 2 keeps non-numeric fields, stale caches and deep inlined stacks", () -> {
-			Eval.install();
-			var was = [Jit.threshold, Jit.tier2Threshold];
-			Jit.threshold = 2;
-			Jit.enableTier2 = true;
-			Jit.tier2Threshold = 4;
-			function hot(object:String, body:String):String
-				return Std.string(Eval.script('(function() {
-					function h(x) { return $body }
-					function add(a, b) { return a * 1 + (b * 2 + (a * 3 + (b * 4 + a * b))) }
-					var r
-					for (var i = 0; i < 20; i++) r = h($object)
-					return typeof r + " " + r
-				})()'));
-			try {
-				equals(hot("{s: 'a'}", "x.s"), "string a");
-				equals(hot("{s: true}", "x.s"), "boolean true");
-				equals(hot("{n: 1, s: 'q'}", "x.n && x.s ? 1 : 2"), "number 1");
-				equals(hot("{n: 1, s: 'q'}", "x.n + x.s.toUpperCase()"), "string 1Q");
-				equals(hot("{n: 1}", "x.n + (x['n'] = 5, x.n)"), "number 6");
-				equals(hot("{n: 1, get g() { this.n = 9; return 2 }}", "x.n + x.g + x.n"), "number 12");
-				equals(hot("{a: 2, b: 3}", "add(x.a, x.b)"), "number 32");
-			} catch (e:Dynamic) {
-				Jit.enableTier2 = false;
-				Jit.threshold = was[0];
-				Jit.tier2Threshold = was[1];
-				throw e;
-			}
-			Jit.enableTier2 = false;
-			Jit.threshold = was[0];
-			Jit.tier2Threshold = was[1];
-		});
-
-		test("Tier 2 microbenchmark: polymorphic IC loop + inlined helper vs interpreter", () -> {
-			Eval.install();
-			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevTier2 = Jit.enableTier2;
-			var prevThreshold = Jit.threshold;
-			var prevTier2Threshold = Jit.tier2Threshold;
-
-			var script = "
-				(function() {
-					function polyDot(a, b) {
-						let s = 0;
-						for (let i = 0; i < 200; i++) {
-							s += a.x * b.x + a.y * b.y + a.z * b.z;
-						}
-						return s;
-					}
-					function scale(v, k) {
-						return v * k + 1;
-					}
-					function inlineLoop(o) {
-						let s = 0;
-						for (let i = 0; i < 200; i++) {
-							s += scale(o.x, 3) + scale(o.y, 2);
-						}
-						return s;
-					}
-					const s0 = { x: 1, y: 2, z: 3 };
-					const s1 = { a: 0, x: 2, y: 3, z: 4 };
-					const s2 = { a: 0, b: 0, c: 0, d: 0, x: 3, y: 4, z: 5 };
-					const s3 = { p: 1, z: 6, y: 5, x: 4 };
-					const shapes = [s0, s1, s2, s3];
-
-					// Warmup
-					for (let i = 0; i < 40; i++) {
-						polyDot(shapes[i & 3], shapes[(i + 1) & 3]);
-						inlineLoop(shapes[i & 3]);
-					}
-
-					const t0 = Date.now();
-					let r0 = 0;
-					for (let i = 0; i < 1000; i++) r0 += polyDot(shapes[i & 3], shapes[(i + 1) & 3]);
-					const d0 = Date.now() - t0;
-
-					const t1 = Date.now();
-					let r1 = 0;
-					for (let i = 0; i < 1000; i++) r1 += inlineLoop(shapes[i & 3]);
-					const d1 = Date.now() - t1;
-
-					return [r0, d0, r1, d1].join('|');
-				})()
-			";
-
-			try {
-				Jit.enabled = false;
-				var rInterp = Std.string(Eval.script(script));
-
-				var beforeT2 = Jit.tier2CompiledCount;
-				var beforePoly = Jit.polyIcSitesCompiled;
-				var beforeInl = Jit.inlinedCallSites;
-				Jit.enabled = true;
-				Jit.enableTier1B = false;
-				Jit.enableTier2 = true;
-				Jit.threshold = 8;
-				Jit.tier2Threshold = 20;
-				var rTier2 = Std.string(Eval.script(script));
-
-				var pI = rInterp.split("|"), p2 = rTier2.split("|");
-				equals(p2[0], pI[0]);
-				equals(p2[2], pI[2]);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable() && JitMem.isArm64()) {
-					equals(Jit.tier2CompiledCount > beforeT2, true);
-					equals(Jit.polyIcSitesCompiled > beforePoly, true);
-					equals(Jit.inlinedCallSites > beforeInl, true);
-				}
-				#end
-				Sys.println('  [Tier 2 bench] polyDot(200k): interp=${pI[1]}ms, tier2=${p2[1]}ms | inlineLoop(200k): interp=${pI[3]}ms, tier2=${p2[3]}ms (t2Compiled=${Jit.tier2CompiledCount}, polySites=${Jit.polyIcSitesCompiled}, inlined=${Jit.inlinedCallSites})');
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.enableTier2 = prevTier2;
-				Jit.threshold = prevThreshold;
-				Jit.tier2Threshold = prevTier2Threshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.enableTier2 = prevTier2;
-			Jit.threshold = prevThreshold;
-			Jit.tier2Threshold = prevTier2Threshold;
 		});
 
 		test("Tier 1A numeric closure upvalues & OSR TypedArray loops match interpreter", () -> {
@@ -1873,8 +1020,6 @@ function tests() {
 			Eval.install();
 			helder.js.TypedArrays.install();
 			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevTier2 = Jit.enableTier2;
 			var prevThreshold = Jit.threshold;
 			var prevSlotsThreshold = SlotsJit.threshold;
 			var prevOsr = Jit.osrThreshold;
@@ -1952,8 +1097,6 @@ function tests() {
 				var expected = Std.string(Eval.script(script));
 
 				Jit.enabled = true;
-				Jit.enableTier1B = false;
-				Jit.enableTier2 = false;
 				Jit.threshold = 4;
 				SlotsJit.threshold = 6;
 				Jit.osrThreshold = 16;
@@ -1968,16 +1111,12 @@ function tests() {
 				#end
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.enableTier2 = prevTier2;
 				Jit.threshold = prevThreshold;
 				SlotsJit.threshold = prevSlotsThreshold;
 				Jit.osrThreshold = prevOsr;
 				throw e;
 			}
 			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.enableTier2 = prevTier2;
 			Jit.threshold = prevThreshold;
 			SlotsJit.threshold = prevSlotsThreshold;
 			Jit.osrThreshold = prevOsr;
@@ -1988,8 +1127,6 @@ function tests() {
 			if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
 			Eval.install();
 			var prevEnabled = Jit.enabled;
-			var prevTier1B = Jit.enableTier1B;
-			var prevTier2 = Jit.enableTier2;
 			var prevThreshold = Jit.threshold;
 			var prevSlotsThreshold = SlotsJit.threshold;
 			try {
@@ -2003,8 +1140,6 @@ function tests() {
 				helder.js.eval.Run.currentGlobal().setOwn("__sjForceGc", forceGcFn, 0);
 
 				Jit.enabled = true;
-				Jit.enableTier1B = false;
-				Jit.enableTier2 = false;
 				Jit.threshold = 4;
 				SlotsJit.threshold = 4;
 				var beforeSj = SlotsJit.compiledCount;
@@ -2040,17 +1175,53 @@ function tests() {
 				equals(res, "k4:5|5|5|162.5");
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
-				Jit.enableTier1B = prevTier1B;
-				Jit.enableTier2 = prevTier2;
 				Jit.threshold = prevThreshold;
 				SlotsJit.threshold = prevSlotsThreshold;
 				throw e;
 			}
 			Jit.enabled = prevEnabled;
-			Jit.enableTier1B = prevTier1B;
-			Jit.enableTier2 = prevTier2;
 			Jit.threshold = prevThreshold;
 			SlotsJit.threshold = prevSlotsThreshold;
+			#end
+		});
+
+		test("SlotsJit feedback-baked specialization: 2-4 shape poly-IC, inline + overflow slots, miss fallback", () -> {
+			Eval.install();
+			var prevSpec = SlotsJit.specializeEnabled;
+			SlotsJit.specializeEnabled = true;
+			var beforeSpec = SlotsJit.specializedCount;
+			var beforePoly = SlotsJit.polyIcCount;
+			try {
+				slotsParity("(function() {
+					function readX(o) { return o.x; }
+					function bumpX(o, d) { o.x = o.x + d; return o.x; }
+					const a = { x: 1, a: 0 };
+					const b = { b: 0, x: 2 };
+					const c = { c1: 0, c2: 0, c3: 0, c4: 0, x: 3 };
+					const d = { d1: 0, d2: 0, d3: 0, x: 4 };
+					const e = { e1: 0, e2: 0, e3: 0, e4: 0, e5: 0, x: 5 };
+					const objs = [a, b, c, d];
+					let sum = 0;
+					for (let i = 0; i < 200; i++) {
+						const o = objs[i & 3];
+						sum += readX(o) + bumpX(o, 1);
+					}
+					// 5th shape misses the 4-entry inline poly-IC and falls back cleanly
+					sum += readX(e) + bumpX(e, 10);
+					// String value in previously numeric slot
+					a.x = 'hi';
+					return sum + '|' + readX(a) + '|' + e.x;
+				})()");
+			} catch (e:Dynamic) {
+				SlotsJit.specializeEnabled = prevSpec;
+				throw e;
+			}
+			SlotsJit.specializeEnabled = prevSpec;
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (JitMem.isAvailable() && JitMem.isArm64()) {
+				equals(SlotsJit.specializedCount > beforeSpec, true);
+				equals(SlotsJit.polyIcCount > beforePoly, true);
+			}
 			#end
 		});
 
@@ -2149,6 +1320,8 @@ function tests() {
 			slotsParity(script);
 			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 			if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
+			// (the worker's MIR of the first run lands first)
+			SlotsJit.landMirs(true);
 			var bytes = JitMem.bytesUsed, answer = Std.string(Eval.script(script));
 			equals(JitMem.bytesUsed, bytes);
 			equals(Std.string(Eval.script(StringTools.replace(script, "'string' ==", "'number' =="))) == answer, false);
@@ -2348,27 +1521,240 @@ function tests() {
 				return out.join();
 			})()");
 		});
+		test("MirJit (hxmc MIR Tier-2): numeric loops, poly-IC object loads, dense arrays, and @cold guard bailout", () -> {
+			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
+			if (!JitMem.isAvailable()) return;
+			Eval.install();
+			Builtins.installDate();
+			var beforeComp = MirJit.compiledCount;
+			var beforeRuns = MirJit.runCount;
+			var beforeBails = MirJit.bailoutCount + SlotsJit.mirLeafBails();
+			// Expose a tiny test helper to explicitly tier up a JS function to MirJit after warming its ICs
+			var tierFn = Builtins.nativeFunction("__mirTierUp", 1, (_, args, _) -> {
+				if (args.length > 0 && Std.isOfType(args[0], helder.js.Values.JsFunction)) {
+					var jf:helder.js.Values.JsFunction = cast args[0];
+					if (jf.code != null) {
+						var cb:helder.js.eval.Def.Code = jf.code.code;
+						if (cb.jitState != 5) {
+							var sj = SlotsJit.compile(cb);
+							if (sj != null) { cb.jitEntry = sj; cb.jitState = 5; }
+						}
+						SlotsJit.tryTierUpMir(cb);
+						SlotsJit.landMirs(true);
+						return SlotsJit.tryTierUpMir(cb);
+					}
+				}
+				return false;
+			});
+			helder.js.eval.Run.currentGlobal().setOwn("__mirTierUp", tierFn, 0);
+			var res = Std.string(Eval.script("
+				(function() {
+					function sumLoop(n) {
+						let s = 0;
+						for (let i = 0; i < n; i++) s += (i * 3 + 1) | 0;
+						return s;
+					}
+					function propDot(o, n) {
+						let s = 0;
+						for (let i = 0; i < n; i++) s += o.x + o.y * 2;
+						return s;
+					}
+					function arrSum(a) {
+						let s = 0;
+						for (let i = 0; i < a.length; i++) s += a[i];
+						return s;
+					}
+					const p1 = { x: 3, y: 4 };
+					const p2 = { z: 0, x: 5, y: 6 };
+					const arr = [];
+					for (let i = 0; i < 1000; i++) arr.push(i * 0.5);
+
+					// Warm ICs + benchmark SlotsJit baseline
+					const e1 = sumLoop(100);
+					const e2 = propDot(p1, 10) + propDot(p2, 10);
+					const e3 = arrSum(arr);
+					const ts0 = Date.now();
+					sumLoop(1000000); propDot(p1, 1000000); for (let k = 0; k < 1000; k++) arrSum(arr);
+					const sjMs = Date.now() - ts0;
+
+					const ok1 = __mirTierUp(sumLoop);
+					const ok2 = __mirTierUp(propDot);
+					const ok3 = __mirTierUp(arrSum);
+
+					const r1 = sumLoop(100);
+					const r2 = propDot(p1, 10) + propDot(p2, 10);
+					const r3 = arrSum(arr);
+					const tm0 = Date.now();
+					sumLoop(1000000); propDot(p1, 1000000); for (let k = 0; k < 1000; k++) arrSum(arr);
+					const mirMs = Date.now() - tm0;
+					// @cold guard bailout: string arg & unseen 3rd shape
+					const b1 = sumLoop('5');
+					const b2 = propDot({ a: 1, b: 2, x: 7, y: 8 }, 2);
+					return [ok1, ok2, ok3, r1 === e1, r2 === e2, r3 === e3, b1, b2, sjMs, mirMs].join('|');
+				})()
+			"));
+			var parts = res.split("|");
+			equals(parts.slice(0, 8).join("|"), "true|true|true|true|true|true|35|46");
+			equals(MirJit.compiledCount >= beforeComp + 3, true);
+			// Leaf calls from compiled callers enter the MIR directly and skip runCount
+			equals(MirJit.bailoutCount + SlotsJit.mirLeafBails() >= beforeBails + 2, true);
+			Sys.println('  [MirJit] compiled=+${MirJit.compiledCount - beforeComp} (${MirJit.totalBytes} bytes), runs=+${MirJit.runCount - beforeRuns}, bails=+${MirJit.bailoutCount + SlotsJit.mirLeafBails() - beforeBails} | SlotsJit=${parts[8]}ms vs MirJit=${parts[9]}ms');
+			#end
+		});
+
+		test("MirJit: compiled callers enter leaves directly, numbers, refs, undefined, null and boxed floats, and leave after 8 bails; alike functions keep their own keys and numbers", () -> {
+			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable() || !JitMem.isArm64() || !MirJit.enabled) return;
+			Eval.install();
+			var leaves = new Map<String, String>();
+			var tier = Builtins.nativeFunction("__leaf", 2, (_, args, _) -> {
+				if (!Jit.enabled) return helder.js.Lib.undef();
+				var jf:helder.js.Values.JsFunction = cast args[0];
+				var cb:helder.js.eval.Def.Code = jf.code.code;
+				if (cb.jitState != 5) {
+					var sj = SlotsJit.compile(cb);
+					if (sj != null) {
+						cb.jitEntry = sj;
+						cb.jitState = 5;
+					}
+				}
+				SlotsJit.tryTierUpMir(cb);
+				SlotsJit.landMirs(true);
+				var mir = SlotsJit.tryTierUpMir(cb);
+				leaves.set(Std.string(args[1]), mir + '/' + SlotsJit.isMirLeaf(cb));
+				return helder.js.Lib.undef();
+			});
+			helder.js.eval.Run.currentGlobal().setOwn("__leaf", tier, 0);
+			var beforeBails = SlotsJit.mirLeafBails();
+			var beforeRuns = MirJit.runCount;
+			slotsParity("(function() {
+				function num(a, b) { return a * b + 5; }
+				function ref(o) { return o.p; }
+				function undef(a) { if (a > 2) return; return a; }
+				function nul(a) { return a > 2 ? null : a; }
+				function boxed(o) { return o.f; }
+				function bail(a) { return a + 1; }
+				// (the same bytecode as num and ref: MIR bakes slots and numbers)
+				function num2(a, b) { return a * b + 7; }
+				function ref2(o) { return o.f; }
+				// (no loop and a write: its MIR would never run)
+				function fx(o) { o.k = 1; return o.k; }
+				const inner = { k: 1 };
+				const o = { p: inner, f: 1.25 };
+				function drive(i) {
+					return [num(i, 2), ref(o) === inner, undef(i & 3), nul(i & 3), boxed(o), bail(i), num2(i, 3), ref2(o), fx(inner)].join();
+				}
+				const out = [];
+				for (let i = 0; i < 40; i++) drive(i);
+				__leaf(num, 'num'); __leaf(ref, 'ref'); __leaf(undef, 'undef');
+				__leaf(nul, 'nul'); __leaf(boxed, 'boxed'); __leaf(bail, 'bail');
+				__leaf(num2, 'num2'); __leaf(ref2, 'ref2'); __leaf(fx, 'fx');
+				for (let i = 0; i < 400; i++) {
+					const r = drive(i);
+					if (i % 50 == 0) out.push(r);
+				}
+				// strings miss the leaves' number guards, bail back into SlotsJit
+				for (let i = 0; i < 12; i++) out.push(bail('s' + i));
+				o.f = 2.5;
+				out.push(drive(7));
+				return out.join('|');
+			})()");
+			for (name in ['num', 'ref', 'undef', 'nul', 'boxed', 'bail', 'num2', 'ref2']) equals(name + '=' + leaves.get(name), name + '=true/true');
+			equals(leaves.get('fx'), 'false/false');
+			equals(SlotsJit.mirLeafBails() >= beforeBails + 8, true);
+			equals(MirJit.runCount - beforeRuns < 100, true);
+			#end
+		});
+
+		test("MirJit: hot loops compile on the worker and land while the script runs", () -> {
+			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
+			if (!JitMem.isAvailable() || !MirJit.enabled || !MirJit.async) return;
+			var before = MirJit.installed;
+			var script = "(function() {
+				const fs = [];
+				for (let k = 0; k < 24; k++) fs.push(new Function('n', 'let s = ' + k + '; for (let i = 0; i < n; i++) s += (i * ' + (k + 1) + ') % 7; return s'));
+				let out = 0;
+				for (let r = 0; r < 400; r++) for (const f of fs) out = (out + f(50)) % 1000003;
+				return out;
+			})()";
+			slotsParity(script);
+			SlotsJit.landMirs(true);
+			equals(MirJit.installed > before, true);
+			equals(MirJit.finished, MirJit.installed);
+			#end
+		});
+
+		test("MirJit: 6-shape poly-IC inlining with put_field, Uint32Array bitwise chaining, Math.sqrt/abs, and float overflow puts", () -> {
+			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable() || !JitMem.isArm64() || !MirJit.enabled) return;
+			Eval.install();
+			helder.js.TypedArrays.install();
+			var beforeInl = MirJit.inlinedCount;
+			var script = "(function() {
+				function polyWork() {
+					const nodes = [
+						{ x: 1, y: 2, w: 3, h: 4, tag: 1 },
+						{ a: 1, x: 2, y: 3, w: 4, h: 5, tag: 2 },
+						{ tag: 3, h: 6, w: 5, y: 4, x: 3 },
+						{ b: 1, c: 2, x: 4, w: 6, y: 5, h: 7, tag: 4 },
+						{ y: 6, x: 5, tag: 5, d: 1, w: 7, h: 8 },
+						{ e: 1, f: 2, g: 3, x: 6, y: 7, w: 8, h: 9, tag: 6 }
+					];
+					function measure(n) { return n.x + n.y * 2 + n.w * n.h + n.tag; }
+					function translate(n, dx, dy) { n.x = n.x + dx; n.y = n.y + dy; }
+					let sum = 0;
+					for (let it = 0; it < 10; it++) {
+						for (let i = 0; i < nodes.length; i++) {
+							const n = nodes[i];
+							sum += measure(n);
+							translate(n, 1, -1);
+						}
+					}
+					return sum;
+				}
+				function mathAndBits(n) {
+					const W = new Uint32Array(16);
+					for (let i = 0; i < 16; i++) W[i] = ((i + n) * 2654435761) >>> 0;
+					let acc = 0, fsum = 0;
+					for (let i = 0; i < 16; i++) {
+						const x = W[i];
+						acc = (acc ^ ((x >>> 7) | (x << 25))) >>> 0;
+						fsum += Math.sqrt(Math.abs(i - 7.5)) + 0.25;
+					}
+					return acc + '|' + Math.round(fsum * 1000);
+				}
+				function floatOvf(h) {
+					for (let i = 0; i < 8; i++) h.ovf = h.ovf + 0.375;
+					return h.ovf;
+				}
+				const h = { a: 0, b: 0, c: 0, d: 0, ovf: 1.5 };
+				let p = 0, m = '', f = 0;
+				for (let k = 0; k < 40; k++) { p = polyWork(); m = mathAndBits(k); f = floatOvf(h); }
+				return p + '|' + m + '|' + f;
+			})()";
+			slotsParity(script);
+			equals(MirJit.inlinedCount > beforeInl, true);
+			#end
+		});
 	});
 }
 
 // (the script's answer, and that of the interpreter alone; compiled after a few calls)
 private function slotsParity(script:String):Void {
 	Eval.install();
-	var was = [Jit.threshold, SlotsJit.threshold, Jit.osrThreshold], tier1A = Jit.enableTier1A, tier1B = Jit.enableTier1B, tier2 = Jit.enableTier2, enabled = Jit.enabled;
+	var was = [Jit.threshold, SlotsJit.threshold, Jit.osrThreshold], tier1A = Jit.enableTier1A, enabled = Jit.enabled;
 	function reset() {
 		Jit.threshold = was[0];
 		SlotsJit.threshold = was[1];
 		Jit.osrThreshold = was[2];
 		Jit.enableTier1A = tier1A;
-		Jit.enableTier1B = tier1B;
-		Jit.enableTier2 = tier2;
 		Jit.enabled = enabled;
 	}
 	try {
 		Jit.enabled = false;
 		var expected = Std.string(Eval.script(script));
 		Jit.enabled = true;
-		Jit.enableTier1A = Jit.enableTier1B = Jit.enableTier2 = false;
+		Jit.enableTier1A = false;
 		Jit.threshold = 2;
 		SlotsJit.threshold = 4;
 		Jit.osrThreshold = 8;

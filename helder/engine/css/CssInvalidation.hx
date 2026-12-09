@@ -426,6 +426,7 @@ class CssFound {
 	public final laterIn:CssReach;
 	public final around:CssReach;
 	public var far = 1;
+	var dirty = false;
 
 	public function new(keys:CssKeys) {
 		inside = new CssReach(keys);
@@ -437,6 +438,7 @@ class CssFound {
 	}
 
 	public function add(f:Int, subjects:Null<Array<Int>>, far:Int) {
+		dirty = true;
 		if (f & (CssInvalidation.SUBTREE | CssInvalidation.HOST) != 0) inside.add(subjects);
 		if (f & CssInvalidation.NEXT != 0) next.add(subjects);
 		if (f & CssInvalidation.NEXT_IN != 0) nextIn.add(subjects);
@@ -447,6 +449,8 @@ class CssFound {
 	}
 
 	public function clear() {
+		if (!dirty) return;
+		dirty = false;
 		inside.clear();
 		next.clear();
 		nextIn.clear();

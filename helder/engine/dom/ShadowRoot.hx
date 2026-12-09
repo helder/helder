@@ -35,6 +35,7 @@ class ShadowRoot extends DocumentFragment {
 		super(host.doc);
 		this.host = host;
 		isShadow = true;
+		nodeFlags |= Node.FLAG_IN_SHADOW;
 		mode = init.mode;
 		delegatesFocus = init.delegatesFocus == true;
 		slotAssignment = init.slotAssignment ?? "named";

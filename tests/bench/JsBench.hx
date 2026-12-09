@@ -55,10 +55,13 @@ class JsBench {
 		if (showStats) {
 			Sys.println("__JIT_STATS__ " + haxe.Json.stringify({
 				compiled: Jit.compiledCount,
-				general: Jit.generalCompiledCount,
-				tier2: Jit.tier2CompiledCount,
-				polyIc: Jit.polyIcSitesCompiled,
-				inlined: Jit.inlinedCallSites,
+				slotsCompiled: helder.js.eval.jit.SlotsJit.compiledCount,
+				mirEnabled: helder.js.eval.jit.MirJit.enabled,
+				mirCompiled: helder.js.eval.jit.MirJit.compiledCount,
+				mirInlined: helder.js.eval.jit.MirJit.inlinedCount,
+				mirRuns: helder.js.eval.jit.MirJit.runCount,
+				mirBails: helder.js.eval.jit.MirJit.bailoutCount,
+				mirRejects: helder.js.eval.jit.MirJit.rejectLog,
 				osrCompiled: Jit.osrCompiledCount,
 				osrEntries: Jit.osrEntryCount,
 				bailouts: Jit.bailoutCount,

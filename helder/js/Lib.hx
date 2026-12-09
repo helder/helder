@@ -642,6 +642,10 @@ class Lib {
 	public static function call(f:Dynamic, thisArg:Dynamic, args:Array<Dynamic>):Dynamic {
 		if (!Std.isOfType(f, JsFunction)) return error("TypeError", describe(f) + " is not a function");
 		var fn:JsFunction = f;
+		if (fn.boundFn != null && fn.boundArgs == null && fn.bits & JsObject.PROXY == 0) {
+			thisArg = fn.boundSelf;
+			fn = fn.boundFn;
+		}
 		if (fn.code != null) return runCode(fn, thisArg, args, undef());
 		if (fn.native != null) return fn.native(thisArg, args, undef());
 		if (fn.kind >= JsFunction.BASE) return error("TypeError", "Class constructor " + fn.name + " cannot be invoked without 'new'");
@@ -662,10 +666,18 @@ class Lib {
 	public static function call0(f:Dynamic, thisArg:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
 		if (fn != null) {
+			if (fn.boundFn != null && fn.bits & JsObject.PROXY == 0) {
+				var ba = fn.boundArgs;
+				if (ba == null) {
+					thisArg = fn.boundSelf;
+					fn = fn.boundFn;
+				} else if (ba.length == 1) return call1(fn.boundFn, fn.boundSelf, ba[0]);
+				else if (ba.length == 2) return call2(fn.boundFn, fn.boundSelf, ba[0], ba[1]);
+			}
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 0, undef(), undef(), undef());
 			if (fn.fixed != null) return fn.fixed(thisArg, undef(), undef(), undef());
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, []);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(fn != null ? fn : f, thisArg, []);
 		return switch fn.arity {
 			case 0: fn.aot.f0(thisArg);
 			case 1: fn.aot.f1(thisArg, undef());
@@ -678,10 +690,18 @@ class Lib {
 	public static function call1(f:Dynamic, thisArg:Dynamic, a:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
 		if (fn != null) {
+			if (fn.boundFn != null && fn.bits & JsObject.PROXY == 0) {
+				var ba = fn.boundArgs;
+				if (ba == null) {
+					thisArg = fn.boundSelf;
+					fn = fn.boundFn;
+				} else if (ba.length == 1) return call2(fn.boundFn, fn.boundSelf, ba[0], a);
+				else if (ba.length == 2) return call3(fn.boundFn, fn.boundSelf, ba[0], ba[1], a);
+			}
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 1, a, undef(), undef());
 			if (fn.fixed != null) return fn.fixed(thisArg, a, undef(), undef());
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(fn != null ? fn : f, thisArg, [a]);
 		return switch fn.arity {
 			case 0: fn.aot.f0(thisArg);
 			case 1: fn.aot.f1(thisArg, a);
@@ -694,10 +714,18 @@ class Lib {
 	public static function call2(f:Dynamic, thisArg:Dynamic, a:Dynamic, b:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
 		if (fn != null) {
+			if (fn.boundFn != null && fn.bits & JsObject.PROXY == 0) {
+				var ba = fn.boundArgs;
+				if (ba == null) {
+					thisArg = fn.boundSelf;
+					fn = fn.boundFn;
+				} else if (ba.length == 1) return call3(fn.boundFn, fn.boundSelf, ba[0], a, b);
+				else if (ba.length == 2) return call4(fn.boundFn, fn.boundSelf, ba[0], ba[1], a, b);
+			}
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 2, a, b, undef());
 			if (fn.fixed != null) return fn.fixed(thisArg, a, b, undef());
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a, b]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(fn != null ? fn : f, thisArg, [a, b]);
 		return switch fn.arity {
 			case 0: fn.aot.f0(thisArg);
 			case 1: fn.aot.f1(thisArg, a);
@@ -710,10 +738,14 @@ class Lib {
 	public static function call3(f:Dynamic, thisArg:Dynamic, a:Dynamic, b:Dynamic, c:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
 		if (fn != null) {
+			if (fn.boundFn != null && fn.boundArgs == null && fn.bits & JsObject.PROXY == 0) {
+				thisArg = fn.boundSelf;
+				fn = fn.boundFn;
+			}
 			if (fn.code != null) return runCodeFixed(fn, thisArg, 3, a, b, c);
 			if (fn.fixed != null) return fn.fixed(thisArg, a, b, c);
 		}
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a, b, c]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(fn != null ? fn : f, thisArg, [a, b, c]);
 		return switch fn.arity {
 			case 0: fn.aot.f0(thisArg);
 			case 1: fn.aot.f1(thisArg, a);
@@ -725,8 +757,12 @@ class Lib {
 
 	public static function call4(f:Dynamic, thisArg:Dynamic, a:Dynamic, b:Dynamic, c:Dynamic, d:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
+		if (fn != null && fn.boundFn != null && fn.boundArgs == null && fn.bits & JsObject.PROXY == 0) {
+			thisArg = fn.boundSelf;
+			fn = fn.boundFn;
+		}
 		if (fn != null && fn.code != null && runCodeFixed4 != null) return runCodeFixed4(fn, thisArg, a, b, c, d);
-		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(f, thisArg, [a, b, c, d]);
+		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4 || fn.aot == null) return call(fn != null ? fn : f, thisArg, [a, b, c, d]);
 		return switch fn.arity {
 			case 0: fn.aot.f0(thisArg);
 			case 1: fn.aot.f1(thisArg, a);

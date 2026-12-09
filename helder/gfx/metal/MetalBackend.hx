@@ -77,8 +77,8 @@ class MetalBackend {
 	final gpuWritten:Array<Bool> = [];
 	// the last command buffer committed (retained), which such a write waits for
 	var inFlight = Ptr.nil();
-	// the last frame into a shared texture (retained)
-	var lastShared = Ptr.nil();
+	// per-shared-texture last command buffer (retained), waited on before reusing that texture
+	final sharedCmd = new Map<Int, Ptr>();
 	final shaders:Array<Ptr> = []; // MTLFunction
 	final pipelines:Array<MtlPipeline> = [];
 	final textures:Array<Ptr> = []; // MTLTexture
@@ -404,6 +404,9 @@ class MetalBackend {
 		Runtime.objc_release(t);
 		textures[id - 1] = Ptr.nil();
 		shared.remove(id);
+		var sc = sharedCmd.get(id);
+		if (sc != null && !sc.isNull()) Runtime.objc_release(sc);
+		sharedCmd.remove(id);
 		if (frameTarget == id) frameTarget = 0;
 	}
 
@@ -591,6 +594,12 @@ class MetalBackend {
 			return true;
 		}
 		if (frameTarget != 0) {
+			var prev = sharedCmd.get(frameTarget);
+			if (prev != null && !prev.isNull()) {
+				Msg.v(prev, ObjC.sel("waitUntilCompleted"));
+				Runtime.objc_release(prev);
+				sharedCmd.remove(frameTarget);
+			}
 			texture = textures[frameTarget - 1];
 			width = infos[frameTarget - 1].width;
 			height = infos[frameTarget - 1].height;
@@ -902,14 +911,12 @@ class MetalBackend {
 			present(Runtime.objc_retain(drawable));
 		}
 		// (a frame into a shared texture: scheduled before the other process is told, what its GPU work then reads of the
-		// IOSurface ordered after; complete before the next one is, one in flight at most)
+		// IOSurface ordered after; waited for completion before this same texture is reused in beginFrame)
 		if (frameTarget != 0 && shared.exists(frameTarget)) {
 			Msg.v(cmd, ObjC.sel("waitUntilScheduled"));
-			if (!lastShared.isNull()) {
-				Msg.v(lastShared, ObjC.sel("waitUntilCompleted"));
-				Runtime.objc_release(lastShared);
-			}
-			lastShared = Runtime.objc_retain(cmd);
+			var prev = sharedCmd.get(frameTarget);
+			if (prev != null && !prev.isNull()) Runtime.objc_release(prev);
+			sharedCmd.set(frameTarget, Runtime.objc_retain(cmd));
 		}
 		cmd = Ptr.nil();
 		drawable = Ptr.nil();
@@ -991,7 +998,9 @@ class MetalBackend {
 
 	public function dispose() {
 		if (!inFlight.isNull()) Runtime.objc_release(inFlight);
-		if (!lastShared.isNull()) Runtime.objc_release(lastShared);
+		for (sc in sharedCmd)
+			if (!sc.isNull()) Runtime.objc_release(sc);
+		sharedCmd.clear();
 		for (d in presents)
 			Runtime.objc_release(d);
 		presents.resize(0);

@@ -189,6 +189,13 @@ class BuildCommand {
 			case Release: ["-dce", "full", "-D", "helder.release"].concat(sources()).concat(e.target == "macos-arm64" ? ["-D", "hxmc.fixup-chains"] : []).concat(AssetStep.define(exe));
 			case Dev: ["-D", "hxmc.dev", "-D", "disable-hxb-cache"];
 		}).concat(extra ?? []);
+		if (!e.isWeb()) {
+			var hxmcSrc = Sys.getEnv("HXMC_SRC");
+			if (hxmcSrc == null || hxmcSrc == "") hxmcSrc = Compiler.locate("node_modules/@hxmc/source") ?? Compiler.locate("node_modules/helder/node_modules/@hxmc/source");
+			if (hxmcSrc != null && FileSystem.exists(hxmcSrc + "/hxmc/src/hxmc/Mir.hx")) {
+				words = words.concat(["-cp", hxmcSrc + "/hxmc/src", "-cp", hxmcSrc + "/haxe/src", "-D", "helder.mir_jit"]);
+			}
+		}
 		words = words.concat(["--custom-target", 'hxmc=$exe']);
 		var t0 = haxe.Timer.stamp();
 		Term.spin("building " + e.name);

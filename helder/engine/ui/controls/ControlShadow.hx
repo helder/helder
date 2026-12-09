@@ -426,9 +426,18 @@ class ControlShadow {
 	// into the closed UA shadow root (never mutating any attribute on the light-DOM host).
 	public function syncComputed(styles:CssStyles) {
 		if (rootEl == null || kind == Details) return;
+		if (!styles.authorAppearance && !styles.authorAccentColor) {
+			var st = host.getAttribute("style");
+			if (st == null || st == "") {
+				applyAppearanceAndAccent(false, "auto");
+				return;
+			}
+		}
 		var cs = styles.computed(host);
-		var app = cs.text("appearance");
-		applyAppearanceAndAccent(app == "none", cs.text("accent-color"));
+		var appNone = cs.keyword(Appearance) == "none";
+		var accKw = cs.keyword(AccentColor);
+		var accent = accKw == "auto" ? "auto" : cs.text("accent-color");
+		applyAppearanceAndAccent(appNone, accent);
 	}
 
 	function syncInlineStyles() {

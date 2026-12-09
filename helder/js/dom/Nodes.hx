@@ -17,6 +17,8 @@ import helder.engine.dom.Document;
 import helder.engine.dom.DocumentFragment;
 import helder.engine.dom.DocumentType;
 import helder.engine.dom.Element;
+import helder.engine.dom.EventTarget;
+import helder.engine.dom.EventTarget.TargetRare;
 import helder.engine.dom.HTMLCollection;
 import helder.engine.dom.NamedNodeMap;
 import helder.engine.dom.Node;
@@ -33,6 +35,11 @@ import helder.js.Lib.*;
 import helder.js.Values;
 import helder.js.dom.Bind.*;
 import helder.js.dom.Bind.JsDom;
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+import helder.js.eval.jit.SlotsJit;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Struct;
+#end
 
 private class FastSel {
 	public var kind = 0;
@@ -51,6 +58,7 @@ private class FastSel {
 // Node and its kinds, the collections and DOMImplementation as a script
 // sees them (DOM 4), with selectors (querySelector, matches, closest)
 @:access(helder.engine.dom.Node)
+@:access(helder.engine.dom.EventTarget)
 @:access(helder.engine.dom.Document)
 @:access(helder.engine.dom.Element)
 @:access(helder.engine.dom.CharacterData)
@@ -110,7 +118,29 @@ class Nodes {
 	static function undefined(_:Dynamic):Dynamic
 		return undef();
 
+	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+	@:hxmc.unsafe(gc) static function registerJitDomLayout():Void {
+		var tDom = Mem.typeIndexOf(JsDom);
+		var tNode = Mem.typeIndexOf(Node);
+		var tEl = Mem.typeIndexOf(Element);
+		var offTarget = Struct.fieldOffset((null : JsDom), "target");
+		var offRare = Struct.fieldOffset((null : EventTarget), "rare");
+		var offScript = Struct.fieldOffset((null : TargetRare), "script");
+		var offType = Struct.fieldOffset((null : Node), "nodeType");
+		var offIc = Struct.fieldOffset((null : Element), "_icState");
+		SlotsJit.registerDomLayout(tDom, tNode, tEl, offTarget, offRare, offScript, offType, offIc);
+	}
+
+	@:hxmc.unsafe(gc) static inline function tagDom(g:JsFunction, kind:Int, off:Int):Void {
+		g.domKind = kind;
+		g.domOff = kind == SlotsJit.DOM_INT ? SlotsJit.domIntOffset(off) : off;
+	}
+	#end
+
 	public static function setup() {
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		registerJitDomLayout();
+		#end
 		Document.resolveUrl = (href, base) -> {
 			var u = Url.parse(href, Url.parse(base));
 			return u == null ? null : u.href();
@@ -121,20 +151,30 @@ class Nodes {
 		for (i in 0...names.length) constant(n, names[i], i + 1);
 		var positions = ["DISCONNECTED", "PRECEDING", "FOLLOWING", "CONTAINS", "CONTAINED_BY", "IMPLEMENTATION_SPECIFIC"];
 		for (i in 0...positions.length) constant(n, "DOCUMENT_POSITION_" + positions[i], 1 << i);
-		readAttr(n, "nodeType", t -> int(node(t).nodeType));
+		var gNodeType = readAttr(n, "nodeType", t -> int(node(t).nodeType));
 		readAttr(n, "nodeName", t -> node(t).nodeName);
 		readAttr(n, "baseURI", t -> node(t).nodeType == Node.DOCUMENT_NODE ? (cast node(t) : Document).baseUrl() : node(t).ownerDocument?.baseUrl() ?? "about:blank");
 		readAttr(n, "isConnected", t -> node(t).isConnected);
-		readAttr(n, "ownerDocument", t -> wrapNode(node(t).ownerDocument));
+		var gOwnerDoc = readAttr(n, "ownerDocument", t -> wrapNode(node(t).ownerDocument));
 		plainOp(n, "getRootNode", 0, (t, a) -> wrapNode(node(t).getRootNode(memberBool(dict(arg(a, 0)), "composed"))));
-		readAttr(n, "parentNode", t -> wrapNode(node(t).parentNode));
-		readAttr(n, "parentElement", t -> wrapNode(node(t).parentElement));
+		var gParentNode = readAttr(n, "parentNode", t -> wrapNode(node(t).parentNode));
+		var gParentEl = readAttr(n, "parentElement", t -> wrapNode(node(t).parentElement));
 		plainOp(n, "hasChildNodes", 0, (t, _) -> node(t).hasChildNodes());
 		readAttr(n, "childNodes", t -> wrap(node(t).childNodes));
-		readAttr(n, "firstChild", t -> wrapNode(node(t).firstChild));
-		readAttr(n, "lastChild", t -> wrapNode(node(t).lastChild));
-		readAttr(n, "previousSibling", t -> wrapNode(node(t).previousSibling));
-		readAttr(n, "nextSibling", t -> wrapNode(node(t).nextSibling));
+		var gFirstChild = readAttr(n, "firstChild", t -> wrapNode(node(t).firstChild));
+		var gLastChild = readAttr(n, "lastChild", t -> wrapNode(node(t).lastChild));
+		var gPrevSib = readAttr(n, "previousSibling", t -> wrapNode(node(t).previousSibling));
+		var gNextSib = readAttr(n, "nextSibling", t -> wrapNode(node(t).nextSibling));
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		tagDom(gNodeType, SlotsJit.DOM_INT, Struct.fieldOffset((null : Node), "nodeType"));
+		tagDom(gOwnerDoc, SlotsJit.DOM_OWNER_DOC, Struct.fieldOffset((null : Node), "doc"));
+		tagDom(gParentNode, SlotsJit.DOM_NODE, Struct.fieldOffset((null : Node), "parentNode"));
+		tagDom(gParentEl, SlotsJit.DOM_PARENT_EL, Struct.fieldOffset((null : Node), "parentNode"));
+		tagDom(gFirstChild, SlotsJit.DOM_NODE, Struct.fieldOffset((null : Node), "firstChild"));
+		tagDom(gLastChild, SlotsJit.DOM_NODE, Struct.fieldOffset((null : Node), "lastChild"));
+		tagDom(gPrevSib, SlotsJit.DOM_NODE, Struct.fieldOffset((null : Node), "previousSibling"));
+		tagDom(gNextSib, SlotsJit.DOM_NODE, Struct.fieldOffset((null : Node), "nextSibling"));
+		#end
 		fastAttr(n, "nodeValue", t -> node(t).nodeValue, (t, v) -> node(t).nodeValue = v == null || absent(v) ? "" : str(v));
 		n.setOwn("textContent", new Accessor(
 			Builtins.native("get textContent", 0, (t, _, _) -> {
@@ -457,12 +497,18 @@ class Nodes {
 		parentNode(f);
 
 		var e = iface("Element", "Node");
-		readAttr(e, "namespaceURI", t -> element(t).namespaceURI);
+		var gNsUri = readAttr(e, "namespaceURI", t -> element(t).namespaceURI);
 		readAttr(e, "prefix", t -> element(t).prefix);
-		readAttr(e, "localName", t -> element(t).localName);
+		var gLocalName = readAttr(e, "localName", t -> element(t).localName);
 		readAttr(e, "tagName", t -> element(t).tagName);
-		fastAttr(e, "id", t -> element(t).id, (t, v) -> element(t).id = str(v));
-		fastAttr(e, "className", t -> element(t).className, (t, v) -> element(t).className = str(v));
+		var gId = fastAttr(e, "id", t -> element(t).id, (t, v) -> element(t).id = str(v));
+		var gClassName = fastAttr(e, "className", t -> element(t).className, (t, v) -> element(t).className = str(v));
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		tagDom(gNsUri, SlotsJit.DOM_EL_STR, Struct.fieldOffset((null : Element), "namespaceURI"));
+		tagDom(gLocalName, SlotsJit.DOM_EL_STR, Struct.fieldOffset((null : Element), "localName"));
+		tagDom(gId, SlotsJit.DOM_EL_CACHED_STR, Struct.fieldOffset((null : Element), "_cachedId"));
+		tagDom(gClassName, SlotsJit.DOM_EL_CACHED_STR, Struct.fieldOffset((null : Element), "_cachedClass"));
+		#end
 		e.setOwn("classList", new Accessor(
 			Builtins.native("get classList", 0, (t, _, _) -> {
 				if (Std.isOfType(t, JsDom)) {

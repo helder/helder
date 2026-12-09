@@ -403,13 +403,16 @@ class Code {
 	public var text:Source = null;
 	// (each call's callee span in text.src: [pc, start, end, ...] triples in pc order, for TypeError messages)
 	public var callees:haxe.ds.Vector<Int> = null;
-	// Baseline JIT state: 0 = uncompiled, 1 = compiled, -1 = ineligible/failed
+	// Baseline JIT state: 0 = uncompiled, 1 = numeric Tier 1A, 5 = SlotsJit, 6 = needs recompile, -1 = ineligible
 	public var jitState = 0;
 	public var jitHits = 0;
 	public var jitEntry:Dynamic = null;
-	// (its id in compiled code; its calls' callees, by pc: Tier 2's monomorphic feedback)
-	public var jitId = 0;
-	public var jitCalls:Dynamic = null;
+	// Monomorphic callee feedback (call pc -> callee Code, or POLY_CALLEE) + GC-safe numeric ID for MIR inlining
+	public static final POLY_CALLEE = new Code();
+	static var nextMirId = 1;
+	@:keep public var mirId = 0;
+	public var callTargets:Null<Map<Int, Code>> = null;
+	public inline function ensureMirId():Int return mirId != 0 ? mirId : (mirId = nextMirId++);
 	// OSR (On-Stack Replacement) state: 0 = active, -1 = ineligible
 	public var osrState = 0;
 	public var osrHits = 0;

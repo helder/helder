@@ -877,6 +877,12 @@ private class Style {
 	public function value():Dynamic
 		return object != null ? object : Colors.serialize(color);
 
+	public inline function setColor(c:Int) {
+		color = c;
+		object = null;
+		lastText = null;
+	}
+
 	public function set(v:Dynamic) {
 		if (Std.isOfType(v, String)) {
 			var sv:String = cast v;

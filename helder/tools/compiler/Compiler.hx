@@ -55,7 +55,14 @@ class Compiler {
 		environment();
 		// hxmc's std, given last (as hxmc.HaxeMain does)
 		var hxmcStd = Sys.getEnv("HXMC_STD");
-		if (hxmcStd != null && hxmcStd != "" && @:privateAccess hxmc.HaxeMain.selectsHxmc(args, 0)) args = args.concat(["-cp", hxmcStd]);
+		if (hxmcStd != null && hxmcStd != "" && @:privateAccess hxmc.HaxeMain.selectsHxmc(args, 0)) {
+			args = args.concat(["-cp", hxmcStd]);
+			var hxmcSrc = Sys.getEnv("HXMC_SRC");
+			if (hxmcSrc == null || hxmcSrc == "") hxmcSrc = locate("node_modules/@hxmc/source") ?? locate("node_modules/helder/node_modules/@hxmc/source");
+			if (hxmcSrc != null && FileSystem.exists(hxmcSrc + "/hxmc/src/hxmc/Mir.hx")) {
+				args = args.concat(["-cp", hxmcSrc + "/hxmc/src", "-cp", hxmcSrc + "/haxe/src", "-D", "helder.mir_jit"]);
+			}
+		}
 		hxmc.Defines.install();
 		hxmc.ModuleCache.install();
 		hxmc.ir.CInterop.install();

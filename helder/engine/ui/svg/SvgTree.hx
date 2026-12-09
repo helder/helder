@@ -136,7 +136,7 @@ class SvgTree {
 				slice = p.length > 1 && p[1] == "slice";
 			}
 		}
-		if (!now) styled(el, styles);
+		if (!now && styles.hasTransitions) styled(el, styles);
 		final svg = @:privateAccess new Svg(w, h, vb, ax, ay, slice, now ? sized(el, styles, vb != null ? vb.w : w, vb != null ? vb.h : h) : null);
 		// (kept after to build again at another size only where percentages are of the box: no viewBox)
 		if (!now || vb == null) @:privateAccess svg.source = {el: el, styles: styles};
@@ -148,7 +148,10 @@ class SvgTree {
 
 	// (what is drawn has its style now, the one a transition starts from, though it is drawn later)
 	static function styled(el:Element, styles:CssStyles) {
-		if (styles.computed(el).keyword(Display) == "none") return;
+		if (skipped(el.localName)) return;
+		if (styles.mightTransition(el) || (el.hasAttributes() && el.hasAttribute("style"))) {
+			if (styles.computed(el).keyword(Display) == "none") return;
+		}
 		var c = el.firstElementChild;
 		while (c != null) {
 			if (c.namespaceURI == NS) styled(c, styles);
@@ -626,16 +629,42 @@ class SvgTree {
 	// (an absolute length in px: a number, or with px, in, cm, mm, pt, pc; NaN for a percentage, auto or none)
 	static function length(s:Null<String>):Float {
 		if (s == null) return Math.NaN;
-		final r = ~/^([+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?)(px|in|cm|mm|pt|pc|q)?$/;
-		if (!r.match(s.trim().toLowerCase())) return Math.NaN;
-		return Std.parseFloat(r.matched(1)) * switch r.matched(4) {
+		s = s.trim().toLowerCase();
+		// (a number: [+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?, then a unit or none; no regex, text's x and y lists read each)
+		final n = s.length;
+		var i = 0;
+		inline function digit(k:Int):Bool
+			return k < n && s.fastCodeAt(k) >= "0".code && s.fastCodeAt(k) <= "9".code;
+		if (i < n && (s.fastCodeAt(i) == "+".code || s.fastCodeAt(i) == "-".code)) i++;
+		final whole = digit(i);
+		while (digit(i))
+			i++;
+		if (i < n && s.fastCodeAt(i) == ".".code) {
+			if (!whole && !digit(i + 1)) return Math.NaN;
+			i++;
+			while (digit(i))
+				i++;
+		} else if (!whole) return Math.NaN;
+		if (i < n && s.fastCodeAt(i) == "e".code) {
+			var k = i + 1;
+			if (k < n && (s.fastCodeAt(k) == "+".code || s.fastCodeAt(k) == "-".code)) k++;
+			if (digit(k)) {
+				while (digit(k))
+					k++;
+				i = k;
+			}
+		}
+		final v = Std.parseFloat(s.substr(0, i));
+		return v * switch s.substr(i) {
+			case "": 1;
+			case "px": 1;
 			case "in": 96;
 			case "cm": 96 / 2.54;
 			case "mm": 96 / 25.4;
 			case "q": 96 / 101.6;
 			case "pt": 96 / 72;
 			case "pc": 16;
-			case _: 1;
+			case _: Math.NaN;
 		};
 	}
 

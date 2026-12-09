@@ -16,6 +16,7 @@ using StringTools;
 // properties, as WeasyPrint's -p does. Colours by the legacy colour value
 // rules (a name, or hex with or without #), lengths by the rules for
 // dimension values (px, or a percentage).
+@:access(helder.engine.dom.Element)
 class CssHints {
 	static inline var HTML = "http://www.w3.org/1999/xhtml";
 
@@ -60,62 +61,247 @@ class CssHints {
 		return Std.int(negative ? -v : v);
 	}
 
+	// Fast ASCII plain number parser (matches /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/); returns NaN on mismatch.
+	static function parsePlainNumber(s:String):Float {
+		var n = s.length, i = 0;
+		while (i < n) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == 32 || c == 9 || c == 10 || c == 13 || c == 12) i++ else break;
+		}
+		var end = n;
+		while (end > i) {
+			var c = StringTools.fastCodeAt(s, end - 1);
+			if (c == 32 || c == 9 || c == 10 || c == 13 || c == 12) end-- else break;
+		}
+		if (i >= end) return Math.NaN;
+		var start = i;
+		var c0 = StringTools.fastCodeAt(s, i);
+		if (c0 == "+".code || c0 == "-".code) i++;
+		var digits = 0;
+		while (i < end) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c >= "0".code && c <= "9".code) {
+				digits++;
+				i++;
+			} else break;
+		}
+		if (i < end && StringTools.fastCodeAt(s, i) == ".".code) {
+			i++;
+			while (i < end) {
+				var c = StringTools.fastCodeAt(s, i);
+				if (c >= "0".code && c <= "9".code) {
+					digits++;
+					i++;
+				} else break;
+			}
+		}
+		if (digits == 0) return Math.NaN;
+		if (i < end) {
+			var ce = StringTools.fastCodeAt(s, i);
+			if (ce == "e".code || ce == "E".code) {
+				i++;
+				if (i < end) {
+					var cs = StringTools.fastCodeAt(s, i);
+					if (cs == "+".code || cs == "-".code) i++;
+				}
+				var expDigits = 0;
+				while (i < end) {
+					var c = StringTools.fastCodeAt(s, i);
+					if (c >= "0".code && c <= "9".code) {
+						expDigits++;
+						i++;
+					} else break;
+				}
+				if (expDigits == 0) return Math.NaN;
+			}
+		}
+		if (i != end) return Math.NaN;
+		return Std.parseFloat(start == 0 && end == n ? s : s.substring(start, end));
+	}
+
+	static final attrDeclCache = new Map<String, Array<CssDeclared>>();
+	static var attrDeclCount = 0;
+
+	static function cachedAttrDecl(prop:String, val:String, isLen:Bool):Array<CssDeclared> {
+		var key = prop + ":" + val;
+		var d = attrDeclCache.get(key);
+		if (d != null) return d;
+		if (attrDeclCount++ > 2048) {
+			attrDeclCache.clear();
+			attrDeclCount = 0;
+		}
+		var text = isLen && !Math.isNaN(parsePlainNumber(val)) ? '$prop: ${val}px;' : '$prop: $val;';
+		d = CssSheet.attribute(text);
+		attrDeclCache.set(key, d);
+		return d;
+	}
+
+	static inline function pushDecls(out:Array<CssDeclared>, ds:Array<CssDeclared>) {
+		for (d in ds) out.push(d);
+	}
+
+	static inline function lenTerm(prop:String, id:CssProperty, val:String, out:Array<CssDeclared>) {
+		var num = parsePlainNumber(val);
+		if (!Math.isNaN(num) && (num >= 0 || id == X || id == Y || id == Cx || id == Cy)) {
+			out.push({property: prop, id: id, value: Terms([Dimension(num, "px")]), important: false});
+		} else {
+			pushDecls(out, cachedAttrDecl(prop, val, true));
+		}
+	}
+
+	static inline function numTerm(prop:String, id:CssProperty, val:String, out:Array<CssDeclared>) {
+		var num = parsePlainNumber(val);
+		if (!Math.isNaN(num)) {
+			out.push({property: prop, id: id, value: Terms([Number(num, Math.floor(num) == num)]), important: false});
+		} else {
+			pushDecls(out, cachedAttrDecl(prop, val, false));
+		}
+	}
+
+	// Fast parser for common single SVG transform functions like `translate(10, 20)` or `translate(10)`
+	static function fastSvgTransform(s:String):Null<CssDeclared> {
+		var n = s.length, i = 0;
+		while (i < n && StringTools.fastCodeAt(s, i) <= 32) i++;
+		var end = n;
+		while (end > i && StringTools.fastCodeAt(s, end - 1) <= 32) end--;
+		// Check for `translate(...)`
+		if (end - i > 11
+			&& StringTools.fastCodeAt(s, end - 1) == ")".code
+			&& StringTools.fastCodeAt(s, i) == "t".code
+			&& StringTools.fastCodeAt(s, i + 1) == "r".code
+			&& StringTools.fastCodeAt(s, i + 2) == "a".code
+			&& StringTools.fastCodeAt(s, i + 3) == "n".code
+			&& StringTools.fastCodeAt(s, i + 4) == "s".code
+			&& StringTools.fastCodeAt(s, i + 5) == "l".code
+			&& StringTools.fastCodeAt(s, i + 6) == "a".code
+			&& StringTools.fastCodeAt(s, i + 7) == "t".code
+			&& StringTools.fastCodeAt(s, i + 8) == "e".code) {
+			var p = i + 9;
+			while (p < end && StringTools.fastCodeAt(s, p) <= 32) p++;
+			if (p < end && StringTools.fastCodeAt(s, p) == "(".code) {
+				var bodyStart = p + 1, bodyEnd = end - 1;
+				// Reject if there's another ')' inside (multiple transform functions)
+				var k = bodyStart;
+				while (k < bodyEnd) {
+					if (StringTools.fastCodeAt(s, k) == ")".code) return null;
+					k++;
+				}
+				// Parse 1 or 2 numbers separated by comma or whitespace
+				k = bodyStart;
+				while (k < bodyEnd && StringTools.fastCodeAt(s, k) <= 32) k++;
+				var s0 = k;
+				while (k < bodyEnd) {
+					var c = StringTools.fastCodeAt(s, k);
+					if (c <= 32 || c == ",".code) break;
+					k++;
+				}
+				var e0 = k;
+				var x = parsePlainNumber(s.substring(s0, e0));
+				if (Math.isNaN(x)) return null;
+				while (k < bodyEnd && (StringTools.fastCodeAt(s, k) <= 32 || StringTools.fastCodeAt(s, k) == ",".code)) k++;
+				if (k == bodyEnd) {
+					return {property: "transform", id: Transform, value: Terms([Func("translate", [Dimension(x, "px")])]), important: false};
+				}
+				var s1 = k;
+				while (k < bodyEnd) {
+					var c = StringTools.fastCodeAt(s, k);
+					if (c <= 32 || c == ",".code) break;
+					k++;
+				}
+				var e1 = k;
+				while (k < bodyEnd && StringTools.fastCodeAt(s, k) <= 32) k++;
+				if (k != bodyEnd) return null;
+				var y = parsePlainNumber(s.substring(s1, e1));
+				if (Math.isNaN(y)) return null;
+				return {property: "transform", id: Transform, value: Terms([Func("translate", [Dimension(x, "px"), Delim(","), Dimension(y, "px")])]), important: false};
+			}
+		}
+		return null;
+	}
+
 	// SVG's presentation attributes (SVG 2 §6.6) of the properties helder has:
 	// declarations as the hints are, an author's rule of specificity zero
 	// (an SVG element's style attribute and the sheets' rules over them).
 	// Whether HTML's hints are taken or not.
 	public static function presentation(el:Element):Array<CssDeclared> {
-		if (el.namespaceURI != SVG) return NONE;
-		var css = new StringBuf(), tag = el.localName;
+		if (el.namespaceURI != SVG || !el.hasAttributes()) return NONE;
+		var tag = el.localName;
 		var isAnim = tag == "animate" || tag == "animateMotion" || tag == "animateTransform" || tag == "set";
-		inline function emitLen(name:String) {
-			var v = el.getAttribute(name);
-			if (v != null && v.indexOf(";") < 0) {
-				v = v.trim();
-				if (v != "") css.add('$name: ${NUMBER.match(v) ? v + "px" : v};');
-			}
-		}
-		for (name in PRESENTATION) {
-			if (name == "fill" && isAnim) continue;
-			var v = el.getAttribute(name);
-			if (v != null && v.indexOf(";") < 0) {
-				v = v.trim();
-				if (v != "") css.add('$name: ${LEN_ATTR.contains(name) && NUMBER.match(v) ? v + "px" : v};');
-			}
-		}
-		// (SVG 2 §8.2 geometry presentation attributes: element-specific)
-		switch tag {
-			case "circle":
-				emitLen("cx");
-				emitLen("cy");
-				emitLen("r");
-			case "ellipse":
-				emitLen("cx");
-				emitLen("cy");
-				emitLen("rx");
-				emitLen("ry");
-			case "rect":
-				emitLen("x");
-				emitLen("y");
-				emitLen("width");
-				emitLen("height");
-				emitLen("rx");
-				emitLen("ry");
-			case "svg" | "image" | "foreignObject":
-				emitLen("x");
-				emitLen("y");
-				emitLen("width");
-				emitLen("height");
-			case _:
-		}
-		// (SVG 2 §6.6 transform presentation attributes: patternTransform / gradientTransform / transform)
 		var trAttr = tag == "pattern" ? "patternTransform" : (tag == "linearGradient" || tag == "radialGradient") ? "gradientTransform" : "transform";
-		var trVal = el.getAttribute(trAttr);
-		if (trVal != null && trVal.indexOf(";") < 0) {
-			var tcss = svgTransformCss(trVal);
-			if (tcss != null) css.add('transform: $tcss;');
+		var out:Null<Array<CssDeclared>> = null;
+		inline function ensureOut():Array<CssDeclared> {
+			if (out == null) out = [];
+			return out;
 		}
-		return parsed(css.toString());
+		var al = el.attrs;
+		if (al == null) al = el.attrList();
+		var i = 0, len = al.length;
+		while (i < len) {
+			var a = al[i++];
+			if (a.namespaceURI != null) continue;
+			var name = a.name, v = a.value;
+			if (v.length == 0 || v.indexOf(";") >= 0) continue;
+			switch name {
+				case "x":
+					if (tag == "rect" || tag == "svg" || tag == "image" || tag == "foreignObject") lenTerm("x", X, v, ensureOut());
+				case "y":
+					if (tag == "rect" || tag == "svg" || tag == "image" || tag == "foreignObject") lenTerm("y", Y, v, ensureOut());
+				case "width":
+					if (tag == "rect" || tag == "svg" || tag == "image" || tag == "foreignObject") lenTerm("width", Width, v, ensureOut());
+				case "height":
+					if (tag == "rect" || tag == "svg" || tag == "image" || tag == "foreignObject") lenTerm("height", Height, v, ensureOut());
+				case "cx":
+					if (tag == "circle" || tag == "ellipse") lenTerm("cx", Cx, v, ensureOut());
+				case "cy":
+					if (tag == "circle" || tag == "ellipse") lenTerm("cy", Cy, v, ensureOut());
+				case "r":
+					if (tag == "circle") lenTerm("r", R, v, ensureOut());
+				case "rx":
+					if (tag == "ellipse" || tag == "rect") lenTerm("rx", Rx, v, ensureOut());
+				case "ry":
+					if (tag == "ellipse" || tag == "rect") lenTerm("ry", Ry, v, ensureOut());
+				case "stroke-width":
+					lenTerm("stroke-width", StrokeWidth, v, ensureOut());
+				case "font-size":
+					lenTerm("font-size", FontSize, v, ensureOut());
+				case "opacity":
+					numTerm("opacity", Opacity, v, ensureOut());
+				case "fill-opacity":
+					numTerm("fill-opacity", FillOpacity, v, ensureOut());
+				case "stroke-opacity":
+					numTerm("stroke-opacity", StrokeOpacity, v, ensureOut());
+				case "stop-opacity":
+					numTerm("stop-opacity", StopOpacity, v, ensureOut());
+				case "stroke-miterlimit":
+					numTerm("stroke-miterlimit", StrokeMiterlimit, v, ensureOut());
+				case "fill":
+					if (!isAnim) {
+						var tv = v.trim();
+						if (tv != "") pushDecls(ensureOut(), cachedAttrDecl("fill", tv, false));
+					}
+				case "stroke" | "fill-rule" | "stroke-linecap" | "stroke-linejoin" | "stroke-dasharray"
+					| "stop-color" | "color" | "visibility" | "display" | "pointer-events" | "cursor"
+					| "font-family" | "font-size-adjust" | "font-stretch" | "font-style" | "font-variant" | "font-weight"
+					| "text-anchor" | "dominant-baseline" | "alignment-baseline" | "direction" | "unicode-bidi"
+					| "clip-path" | "filter" | "mask" | "overflow" | "text-decoration" | "text-overflow"
+					| "transform-origin" | "white-space":
+					var tv = v.trim();
+					if (tv != "") pushDecls(ensureOut(), cachedAttrDecl(name, tv, false));
+				case "baseline-shift" | "letter-spacing" | "word-spacing" | "stroke-dashoffset":
+					var tv = v.trim();
+					if (tv != "") pushDecls(ensureOut(), cachedAttrDecl(name, tv, true));
+				case _ if (name == trAttr):
+					var fast = fastSvgTransform(v);
+					if (fast != null) {
+						ensureOut().push(fast);
+					} else {
+						var tcss = svgTransformCss(v);
+						if (tcss != null) pushDecls(ensureOut(), cachedAttrDecl("transform", tcss, false));
+					}
+				case _:
+			}
+		}
+		return out == null || out.length == 0 ? NONE : out;
 	}
 
 	static function svgTransformCss(s:String):Null<String> {

@@ -4,6 +4,7 @@ import haxe.ds.Vector;
 import helder.core.css.Css;
 
 import helder.engine.css.CssSelector;
+import helder.engine.dom.Attrs;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
 import helder.engine.dom.Tags;
@@ -35,6 +36,8 @@ class CssRuleIndex<T> {
 	var hasIds = false;
 	var classed = false;
 	var hasTags = false;
+	var hasClassAttr = false;
+	var hasIdAttr = false;
 	// (whether any selector reads a namespaced attribute via Element.attributes, which lazily creates NamedNodeMap)
 	public var hasNamespacedAttr(default, null) = false;
 
@@ -76,6 +79,7 @@ class CssRuleIndex<T> {
 			case ByRoot: roots.push(e);
 			case ByAttribute(name):
 				var k = Css.lower(name);
+				if (k == "class") hasClassAttr = true else if (k == "id") hasIdAttr = true;
 				var arr = attributes.get(k);
 				if (arr == null) {
 					attributes.set(k, arr = new CssEntries());
@@ -250,11 +254,59 @@ class CssRuleIndex<T> {
 			}
 		}
 		if (attrBuckets.length > 0 && el.hasAttributes()) {
-			var i = 0, n = attrBuckets.length;
-			while (i < n) {
-				var a = attrBuckets[i++];
-				if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower)))
-					matchBucket(a.entries, el, out, bloom, scope, cache, host, 0);
+			var al = @:privateAccess el.attrs;
+			if (al != null && al.length <= attrBuckets.length) {
+				var i = 0, n = al.length;
+				while (i < n) {
+					var attr = al[i++];
+					if (attr.namespaceURI != null) continue;
+					var an = attr.name;
+					if (an == "class" && !hasClassAttr) continue;
+					if (an == "id" && !hasIdAttr) continue;
+					var b = attributes.get(an);
+					if (b == null) {
+						var low = Css.lower(an);
+						if (low != an) b = attributes.get(low);
+					}
+					if (b != null) matchBucket(b, el, out, bloom, scope, cache, host, 0);
+				}
+			} else {
+				var r = @:privateAccess el.raw;
+				if (al == null && r != null && r.length <= attrBuckets.length * Attrs.SIZE) {
+					var s = @:privateAccess el.src, rlen = r.length, k = 0;
+					while (k < rlen) {
+						var w = r[k];
+						if ((w & (Attrs.REF | Attrs.NAME_DIRTY)) == 0) {
+							var from = r[k + 1], nlen = r[k + 2] - from;
+							if (nlen == 5 && !hasClassAttr && StringTools.fastCodeAt(s, from) == "c".code
+								&& StringTools.fastCodeAt(s, from + 1) == "l".code && StringTools.fastCodeAt(s, from + 2) == "a".code
+								&& StringTools.fastCodeAt(s, from + 3) == "s".code && StringTools.fastCodeAt(s, from + 4) == "s".code) {
+								k += Attrs.SIZE;
+								continue;
+							}
+							if (nlen == 2 && !hasIdAttr && StringTools.fastCodeAt(s, from) == "i".code
+								&& StringTools.fastCodeAt(s, from + 1) == "d".code) {
+								k += Attrs.SIZE;
+								continue;
+							}
+						}
+						var an = Attrs.nameAt(s, r, k);
+						var b = attributes.get(an);
+						if (b == null) {
+							var low = Css.lower(an);
+							if (low != an) b = attributes.get(low);
+						}
+						if (b != null) matchBucket(b, el, out, bloom, scope, cache, host, 0);
+						k += Attrs.SIZE;
+					}
+				} else {
+					var i = 0, n = attrBuckets.length;
+					while (i < n) {
+						var a = attrBuckets[i++];
+						if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower)))
+							matchBucket(a.entries, el, out, bloom, scope, cache, host, 0);
+					}
+				}
 			}
 		}
 		if (roots.all.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)
@@ -332,11 +384,59 @@ class CssRuleIndex<T> {
 			}
 		}
 		if (attrBuckets.length > 0 && el.hasAttributes()) {
-			var i = 0, n = attrBuckets.length;
-			while (i < n) {
-				var a = attrBuckets[i++];
-				if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower)))
-					matchBucketReadOnly(a.entries, el, out, bloom, scope, cache, host, 0);
+			var al = @:privateAccess el.attrs;
+			if (al != null && al.length <= attrBuckets.length) {
+				var i = 0, n = al.length;
+				while (i < n) {
+					var attr = al[i++];
+					if (attr.namespaceURI != null) continue;
+					var an = attr.name;
+					if (an == "class" && !hasClassAttr) continue;
+					if (an == "id" && !hasIdAttr) continue;
+					var b = attributes.get(an);
+					if (b == null) {
+						var low = Css.lower(an);
+						if (low != an) b = attributes.get(low);
+					}
+					if (b != null) matchBucketReadOnly(b, el, out, bloom, scope, cache, host, 0);
+				}
+			} else {
+				var r = @:privateAccess el.raw;
+				if (al == null && r != null && r.length <= attrBuckets.length * Attrs.SIZE) {
+					var s = @:privateAccess el.src, rlen = r.length, k = 0;
+					while (k < rlen) {
+						var w = r[k];
+						if ((w & (Attrs.REF | Attrs.NAME_DIRTY)) == 0) {
+							var from = r[k + 1], nlen = r[k + 2] - from;
+							if (nlen == 5 && !hasClassAttr && StringTools.fastCodeAt(s, from) == "c".code
+								&& StringTools.fastCodeAt(s, from + 1) == "l".code && StringTools.fastCodeAt(s, from + 2) == "a".code
+								&& StringTools.fastCodeAt(s, from + 3) == "s".code && StringTools.fastCodeAt(s, from + 4) == "s".code) {
+								k += Attrs.SIZE;
+								continue;
+							}
+							if (nlen == 2 && !hasIdAttr && StringTools.fastCodeAt(s, from) == "i".code
+								&& StringTools.fastCodeAt(s, from + 1) == "d".code) {
+								k += Attrs.SIZE;
+								continue;
+							}
+						}
+						var an = Attrs.nameAt(s, r, k);
+						var b = attributes.get(an);
+						if (b == null) {
+							var low = Css.lower(an);
+							if (low != an) b = attributes.get(low);
+						}
+						if (b != null) matchBucketReadOnly(b, el, out, bloom, scope, cache, host, 0);
+						k += Attrs.SIZE;
+					}
+				} else {
+					var i = 0, n = attrBuckets.length;
+					while (i < n) {
+						var a = attrBuckets[i++];
+						if (el.hasAttributeNS(null, a.written) || (!a.sameCase && el.hasAttributeNS(null, a.lower)))
+							matchBucketReadOnly(a.entries, el, out, bloom, scope, cache, host, 0);
+					}
+				}
 			}
 		}
 		if (roots.all.length > 0 && el.parentNode != null && el.parentNode.nodeType == Node.DOCUMENT_NODE)

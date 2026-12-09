@@ -39,7 +39,7 @@ class Slots implements ShadowHooks {
 	}
 
 	public static function rootShadow(n:Node):Null<ShadowRoot> {
-		if (Node.shadows == null) return null;
+		if (Node.shadows == null || (n.nodeFlags & Node.FLAG_IN_SHADOW) == 0) return null;
 		var r = n.root();
 		return r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow ? cast r : null;
 	}

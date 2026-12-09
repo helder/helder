@@ -95,7 +95,8 @@ private class CtxStyleState extends JsObject {
 
 @:structInit
 private class ParsedCanvasColor {
-	public var rgba:String;
+	public var argb:Int;
+	public var rgba:Null<String>;
 	public var modern:Null<String>;
 }
 
@@ -262,7 +263,9 @@ class Canvases {
 			return guard(() -> {
 				var parsed = parseCanvasColor(null, col);
 				if (parsed == null) throw new DomErr("The string did not match the expected pattern.", "SyntaxError");
-				g.addColorStop(off, parsed.rgba);
+				var rgba = parsed.rgba;
+				if (rgba == null) rgba = parsed.rgba = helder.engine.dom.canvas.Colors.serialize(parsed.argb);
+				g.addColorStop(off, rgba);
 				return undef();
 			});
 		});
@@ -371,7 +374,7 @@ class Canvases {
 				}
 				var parsed = parseCanvasColor(ctx, str(v));
 				if (parsed == null) return;
-				if (isFill) ctx.fillStyle = parsed.rgba else ctx.strokeStyle = parsed.rgba;
+				if (isFill) ctx.s.fill.setColor(parsed.argb) else ctx.s.stroke.setColor(parsed.argb);
 				if (parsed.modern != null) {
 					var st = styleState(t, true);
 					if (isFill) st.fill = parsed.modern else st.stroke = parsed.modern;
@@ -386,7 +389,7 @@ class Canvases {
 		attr(ctx2d, "shadowColor", t -> self(t, CanvasRenderingContext2D).shadowColor, (t, v) -> {
 			var ctx = self(t, CanvasRenderingContext2D);
 			var parsed = parseCanvasColor(ctx, str(v));
-			if (parsed != null) ctx.shadowColor = parsed.rgba;
+			if (parsed != null) ctx.s.shadowColor = parsed.argb;
 		});
 
 		op(ctx2d, "createLinearGradient", 4, (t, a) -> guard(() -> wrap(self(t, CanvasRenderingContext2D).createLinearGradient(num(a[0]), num(a[1]), num(a[2]), num(a[3])))));
@@ -817,14 +820,63 @@ class Canvases {
 		return "rgb(0, 0, 0)";
 	}
 
+	static inline var COLOR_CACHE_MAX = 1024;
+	static var colorCacheCur = new Map<String, ParsedCanvasColor>();
+	static var colorCachePrev = new Map<String, ParsedCanvasColor>();
+	static var colorCacheCount = 0;
+
+	static function hasCurrentColor(s:String):Bool {
+		var n = s.length;
+		if (n < 12) return false;
+		// ASCII case-insensitive search for "currentcolor"
+		var i = 0, limit = n - 12;
+		while (i <= limit) {
+			var c0 = StringTools.fastCodeAt(s, i) | 32;
+			if (c0 == "c".code
+				&& (StringTools.fastCodeAt(s, i + 1) | 32) == "u".code
+				&& (StringTools.fastCodeAt(s, i + 2) | 32) == "r".code
+				&& (StringTools.fastCodeAt(s, i + 3) | 32) == "r".code
+				&& (StringTools.fastCodeAt(s, i + 4) | 32) == "e".code
+				&& (StringTools.fastCodeAt(s, i + 5) | 32) == "n".code
+				&& (StringTools.fastCodeAt(s, i + 6) | 32) == "t".code
+				&& (StringTools.fastCodeAt(s, i + 7) | 32) == "c".code
+				&& (StringTools.fastCodeAt(s, i + 8) | 32) == "o".code
+				&& (StringTools.fastCodeAt(s, i + 9) | 32) == "l".code
+				&& (StringTools.fastCodeAt(s, i + 10) | 32) == "o".code
+				&& (StringTools.fastCodeAt(s, i + 11) | 32) == "r".code) return true;
+			i++;
+		}
+		return false;
+	}
+
+	static inline function cacheCanvasColor(raw:String, res:ParsedCanvasColor):ParsedCanvasColor {
+		if (colorCacheCount >= COLOR_CACHE_MAX) {
+			colorCachePrev = colorCacheCur;
+			colorCacheCur = new Map();
+			colorCacheCount = 0;
+		}
+		colorCacheCur.set(raw, res);
+		colorCacheCount++;
+		return res;
+	}
+
 	static function parseCanvasColor(ctx:Null<CanvasRenderingContext2D>, raw:String):Null<ParsedCanvasColor> {
+		var hit = colorCacheCur.get(raw);
+		if (hit != null) return hit;
+		hit = colorCachePrev.get(raw);
+		if (hit != null) return cacheCanvasColor(raw, hit);
+		var fast = helder.engine.css.FastInline.fastColorArgb(raw);
+		if (fast != null) {
+			return cacheCanvasColor(raw, {argb: fast, rgba: null, modern: null});
+		}
 		var v = Css.value(raw);
 		if (v == null) return null;
 		var c = CssColors.parse(v);
 		if (c == null) return null;
 		var cur:Null<CssColorValue> = null;
 		var curStr:Null<String> = null;
-		if (Css.lower(raw).indexOf("currentcolor") >= 0) {
+		var isCurrent = hasCurrentColor(raw);
+		if (isCurrent) {
 			curStr = currentColorOf(ctx);
 			var cv = Css.value(curStr);
 			cur = cv == null ? null : CssColors.parse(cv);
@@ -837,11 +889,14 @@ class Canvases {
 			return Math.round(Math.isNaN(x) ? 0 : x < 0 ? 0 : x > 1 ? 255 : x * 255);
 		var r = byte(rgb[0]), g = byte(rgb[1]), b = byte(rgb[2]);
 		var a = Math.isNaN(abs.alpha) ? 0.0 : abs.alpha < 0 ? 0.0 : abs.alpha > 1 ? 1.0 : abs.alpha;
-		var rgba = 'rgba($r, $g, $b, $a)';
-		var hasNone = Lambda.exists(c.c, Math.isNaN) || Math.isNaN(c.alpha);
+		var ab = Math.round(a * 255);
+		var argb = (ab << 24) | (r << 16) | (g << 8) | b;
+		var hasNone = Math.isNaN(c.alpha);
+		if (!hasNone) for (ch in c.c) if (Math.isNaN(ch)) { hasNone = true; break; }
 		var isModern = c.from != null || c.mix != null || hasNone || (c.space != "rgb" && c.space != "hsl" && c.space != "hwb");
 		var modern = isModern ? CssColors.computed(c, curStr, null, cur) : null;
-		return {rgba: rgba, modern: modern};
+		var res:ParsedCanvasColor = {argb: argb, rgba: null, modern: modern};
+		return isCurrent ? res : cacheCanvasColor(raw, res);
 	}
 
 	// a <video>'s picture (Media's)

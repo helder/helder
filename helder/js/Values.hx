@@ -126,7 +126,7 @@ class JsObject {
 
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	// (s0 to s3 are one after the other, behind proto and shape: Shapes.test)
-	@:hxmc.unsafe public inline function getSlot(i:Int):Dynamic
+	@:hxmc.unsafe(gc) public inline function getSlot(i:Int):Dynamic
 		return i < INLINE ? hxmc.unsafe.Mem.getRefAt(hxmc.unsafe.Mem.addr(this), 16, i) : slots[i - INLINE];
 	#else
 	public inline function getSlot(i:Int):Dynamic {
@@ -518,6 +518,9 @@ class JsFunction extends JsObject {
 	public var kind:Int;
 	// (a built-in the interpreter runs itself: eval.Run's number of it)
 	public var fast = 0;
+	// (inline DOM getter metadata for SlotsJit / MIR: domKind > 0 bypasses Accessor + Bind)
+	@:keep public var domKind = 0;
+	@:keep public var domOff = 0;
 	// compiled code: (this, args...) for functions, (this, newTarget, args...) for classes
 	public var impl:Dynamic;
 	// a built-in: (this, args, newTarget) -> result
@@ -525,6 +528,10 @@ class JsFunction extends JsObject {
 	// (a built-in reading at most three arguments by their places: called without
 	// a list, the missing ones undefined; Builtins.fixed)
 	public var fixed:(Dynamic, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
+	// (Function.prototype.bind fast dispatch: bound target, bound `this`, and optional pre-bound args)
+	public var boundFn:JsFunction = null;
+	public var boundSelf:Dynamic = null;
+	public var boundArgs:Array<Dynamic> = null;
 	// (impl as the closure it is, by its arity (no rest): Lib.call's, converted
 	// from Dynamic once here rather than at each call)
 	public var aot:JsAot = null;

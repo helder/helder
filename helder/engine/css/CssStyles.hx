@@ -188,6 +188,18 @@ class CssStyles extends CssComputing {
 	// or sets a numeric list-style-type: lets CascadeStyles.counted() skip unnumbered <li> in <ul>
 	public var explicitCounters(default, null) = false;
 	public var authorListStyle(default, null) = false;
+	public var hasTransitions(default, null) = false;
+	var transitionIndex:Null<CssRuleIndex<Bool>> = null;
+	final transitionScratch:Array<CssRuleIndex.CssIndexed<Bool>> = [];
+	public var authorAppearance(default, null) = false;
+	public var authorAccentColor(default, null) = false;
+
+	public function mightTransition(el:Element):Bool {
+		if (transitionIndex == null) return false;
+		transitionScratch.resize(0);
+		transitionIndex.matching(el, transitionScratch);
+		return transitionScratch.length > 0;
+	}
 	// bitmask of fast-inline properties (1=transform, 2=opacity, 4=background-color/background) declared !important in any sheet
 	var importantFast = 0;
 	// (any declaration is)
@@ -994,6 +1006,10 @@ class CssStyles extends CssComputing {
 		explicitCounters = false;
 		numbered = false;
 		authorListStyle = false;
+		hasTransitions = false;
+		transitionIndex = null;
+		authorAppearance = false;
+		authorAccentColor = false;
 		importantFast = 0;
 		important = false;
 		ranks.clear();
@@ -1115,7 +1131,17 @@ class CssStyles extends CssComputing {
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;
 		if (lists != null) hinted = hinted == null ? lists : hinted.concat(lists);
-		var hintKey = hinted == null || hinted.length == 0 ? "" : lists == null ? keyOf(hinted) : hintText(hinted);
+		var isSvgUnique = false;
+		if (hinted != null && hinted.length > 0 && el.namespaceURI == "http://www.w3.org/2000/svg") {
+			for (d in hinted) switch d.id {
+				case CssProperty.X | CssProperty.Y | CssProperty.Width | CssProperty.Height
+					| CssProperty.Cx | CssProperty.Cy | CssProperty.R | CssProperty.Transform:
+					isSvgUnique = true;
+					break;
+				case _:
+			}
+		}
+		var hintKey = hinted == null || hinted.length == 0 || isSvgUnique ? "" : lists == null ? keyOf(hinted) : hintText(hinted);
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		var hasShadows = Node.shadows != null;
@@ -1130,7 +1156,7 @@ class CssStyles extends CssComputing {
 		var partAttr:Null<String> = elShadow != null ? el.getAttribute("part") : null;
 		var activeSharer = elScope == null ? sharer : elScope.sharer;
 		// (under a query container: its rules and units read that container, no style shared with another's)
-		var inside = (containerRules || containerUnits) && insideContainer(el, pseudo != null);
+		var inside = isSvgUnique || ((containerRules || containerUnits) && insideContainer(el, pseudo != null));
 		var canShare = pre == null && sharing && pseudo == null && !isRoot && !foreign && !inside
 			&& scopings.length == 0 && shadowScopings == null
 			&& (!hasShadows || (ownShadow == null && slot == null && (partAttr == null || partAttr == "")));
@@ -1792,7 +1818,7 @@ class CssStyles extends CssComputing {
 	function add(rules:Array<CssSheetRule>, origin:CssOrigin, layer:Null<String>, zero = false) {
 		for (r in rules) switch r {
 			case Style(selectors, declarations):
-				var o = order++, viewport = false, content = false;
+				var o = order++, viewport = false, content = false, ruleTrans = false;
 				for (d in declarations) if (viewportRelative(d)) viewport = true;
 				if (viewport && !containerUnits) for (d in declarations) if (containerRelative(d)) containerUnits = true;
 				// (content, or all: what generates a ::before or ::after)
@@ -1805,6 +1831,15 @@ class CssStyles extends CssComputing {
 						if (origin != UserAgent) numbered = true;
 					}
 					if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+					if (d.id == CssProperty.TransitionDuration || d.id == CssProperty.TransitionDelay
+						|| d.id == CssProperty.AnimationName || d.id == CssProperty.AnimationDuration || d.property == "all") {
+						hasTransitions = true;
+						ruleTrans = true;
+					}
+					if (origin == Author) {
+						if (!authorAppearance && (d.id == CssProperty.Appearance || d.property == "all")) authorAppearance = true;
+						if (!authorAccentColor && (d.id == CssProperty.AccentColor || d.property == "all")) authorAccentColor = true;
+					}
 					markImportantFast(d);
 				}
 				if (viewport) viewportUnits = true;
@@ -1832,6 +1867,7 @@ class CssStyles extends CssComputing {
 						case _ if (never(s)):
 						case null:
 							index.add(s, rule);
+							if (ruleTrans) (transitionIndex ??= new CssRuleIndex()).add(s, true);
 							sharer.watch(s);
 						case Slotted(_, _):
 						case Part(_, _, sub):
@@ -1953,6 +1989,12 @@ class CssStyles extends CssComputing {
 							if (origin != UserAgent) numbered = true;
 						}
 						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+					if (!hasTransitions && (d.id == CssProperty.TransitionDuration || d.id == CssProperty.TransitionDelay
+						|| d.id == CssProperty.AnimationName || d.id == CssProperty.AnimationDuration || d.property == "all")) hasTransitions = true;
+					if (origin == Author) {
+						if (!authorAppearance && (d.id == CssProperty.Appearance || d.property == "all")) authorAppearance = true;
+						if (!authorAccentColor && (d.id == CssProperty.AccentColor || d.property == "all")) authorAccentColor = true;
+					}
 						markImportantFast(d);
 					}
 					if (viewport) viewportUnits = true;
@@ -2088,6 +2130,12 @@ class CssStyles extends CssComputing {
 							if (origin != UserAgent) numbered = true;
 						}
 						if (origin == Author && !authorListStyle && isNumericListStyleDecl(d)) authorListStyle = true;
+					if (!hasTransitions && (d.id == CssProperty.TransitionDuration || d.id == CssProperty.TransitionDelay
+						|| d.id == CssProperty.AnimationName || d.id == CssProperty.AnimationDuration || d.property == "all")) hasTransitions = true;
+					if (origin == Author) {
+						if (!authorAppearance && (d.id == CssProperty.Appearance || d.property == "all")) authorAppearance = true;
+						if (!authorAccentColor && (d.id == CssProperty.AccentColor || d.property == "all")) authorAccentColor = true;
+					}
 						markImportantFast(d);
 					}
 					if (viewport) viewportUnits = true;

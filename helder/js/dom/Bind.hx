@@ -95,13 +95,14 @@ class Bind {
 	}
 
 	// Non-throwing read-only getter (no DOMException/haxe.Exception and no [CEReactions]): skips try/catch + reactions
-	public static function readAttr(p:JsObject, name:String, get:Dynamic->Dynamic) {
+	public static function readAttr(p:JsObject, name:String, get:Dynamic->Dynamic):JsFunction {
 		var g = Builtins.native("get " + name, 0, (t, _, _) -> get(t));
 		p.setOwn(name, new Accessor(g, null), 0);
+		return g;
 	}
 
 	// Fast getter (no try/catch) paired with a guarded setter
-	public static function fastAttr(p:JsObject, name:String, get:Dynamic->Dynamic, set:(Dynamic, Dynamic) -> Void) {
+	public static function fastAttr(p:JsObject, name:String, get:Dynamic->Dynamic, set:(Dynamic, Dynamic) -> Void):JsFunction {
 		var g = Builtins.native("get " + name, 0, (t, _, _) -> get(t));
 		var s = Builtins.native("set " + name, 1, (t, a, _) -> {
 			try {
@@ -113,6 +114,7 @@ class Bind {
 			return undef();
 		});
 		p.setOwn(name, new Accessor(g, s), 0);
+		return g;
 	}
 
 	// Non-DOMException, non-[CEReactions] operation: skips try/catch + reactions

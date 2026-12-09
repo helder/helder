@@ -52,6 +52,9 @@ class Node extends EventTarget {
 	// (what a script's custom elements know of it: helder.js.dom.CustomElements)
 	@:noCompletion public var customized:Dynamic = null;
 
+	// (whether a view ever had boxes of it: one that never had, and what is in it, let go without looking it up)
+	@:noCompletion public var boxed = false;
+
 	// the node document
 	var doc:Document;
 	// subtree summary flags propagated upward on link() for O(1) skips in hot insert/remove paths
@@ -62,6 +65,8 @@ class Node extends EventTarget {
 	public static inline var FLAG_CONTROL = 16; // HTML form control (<input>, <textarea>, <select>, <button>, <progress>, <meter>, <details>)
 	public static inline var FLAG_BASE = 32; // <base> element
 	public static inline var FLAG_PROPAGATE = 63;
+	// downward-propagated flag: node is a ShadowRoot or a descendant of one (not propagated upward)
+	public static inline var FLAG_IN_SHADOW = 64;
 
 	@:noCompletion public var nodeFlags = 0;
 	// true once any scoped CustomElementRegistry is created (forces full connected walk)
@@ -119,6 +124,7 @@ class Node extends EventTarget {
 		return composed ? shadowIncludingRoot() : root();
 
 	function shadowIncludingRoot():Node {
+		if ((nodeFlags & FLAG_IN_SHADOW) == 0) return root();
 		var r = root();
 		while (r.nodeType == DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow)
 			r = (cast r : DocumentFragment).host.root();
@@ -618,15 +624,28 @@ class Node extends EventTarget {
 		return out;
 	}
 
+	static function hasRegistered(n:Null<Node>):Bool {
+		while (n != null) {
+			if (n.registered != null) return true;
+			n = n.parentNode;
+		}
+		return false;
+	}
+
 	// the spec's insert: node (a fragment: its children) into parent before child
 	static function insert(node:Node, parent:Node, child:Null<Node>, suppressObservers = false) {
 		var document = parent.doc;
 		var first = node, last = node;
 		var added:Null<Array<Node>> = null;
 		if (record != null && !suppressObservers) {
-			added = node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node];
-			if (added.length == 0) added = null;
-			else if (node.nodeType == DOCUMENT_FRAGMENT_NODE) record("childList", node, null, null, null, [], added, null, null);
+			var parentObs = hasRegistered(parent);
+			var fragObs = node.nodeType == DOCUMENT_FRAGMENT_NODE && node.registered != null;
+			if (parentObs || fragObs) {
+				added = node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node];
+				if (added.length == 0) added = null;
+				else if (fragObs) record("childList", node, null, null, null, [], added, null, null);
+				if (!parentObs) added = null;
+			}
 		}
 		if (node.nodeType == DOCUMENT_FRAGMENT_NODE) {
 			first = node.firstChild;
@@ -738,8 +757,28 @@ class Node extends EventTarget {
 		}
 	}
 
+	static function setInShadow(node:Node, on:Bool) {
+		var d:Null<Node> = node;
+		if (on) {
+			while (d != null) {
+				d.nodeFlags |= FLAG_IN_SHADOW;
+				d = following(d, node);
+			}
+		} else {
+			while (d != null) {
+				d.nodeFlags &= ~FLAG_IN_SHADOW;
+				d = following(d, node);
+			}
+		}
+	}
+
 	static inline function link(node:Node, parent:Node, child:Null<Node>) {
 		node.parentNode = parent;
+		if ((parent.nodeFlags & FLAG_IN_SHADOW) != 0) {
+			if ((node.nodeFlags & FLAG_IN_SHADOW) == 0) setInShadow(node, true);
+		} else if ((node.nodeFlags & FLAG_IN_SHADOW) != 0) {
+			setInShadow(node, false);
+		}
 		var prop = node.nodeFlags & FLAG_PROPAGATE;
 		if ((prop & ~parent.nodeFlags) != 0) parent.markFlags(prop);
 		if (child == null) {
@@ -762,27 +801,44 @@ class Node extends EventTarget {
 		if (ref == node) ref = node.nextSibling;
 		var prev = child.previousSibling;
 		if (prev == node) prev = node.previousSibling;
-		var added = record == null ? [] : node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node];
-		if (record != null && node.nodeType == DOCUMENT_FRAGMENT_NODE && added.length > 0) record("childList", node, null, null, null, [], added, null, null);
+		var parentObs = record != null && hasRegistered(parent);
+		var fragObs = record != null && node.nodeType == DOCUMENT_FRAGMENT_NODE && node.registered != null;
+		var added = (parentObs || fragObs) ? (node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node]) : null;
+		if (fragObs && added != null && added.length > 0) record("childList", node, null, null, null, [], added, null, null);
 		adopt(node, parent.doc);
-		var removed = [];
+		var removed:Null<Array<Node>> = parentObs ? [] : null;
 		if (child.parentNode != null) {
-			removed.push(child);
+			if (removed != null) removed.push(child);
 			remove(child, true);
 		}
 		insert(node, parent, ref, true);
-		if (record != null) record("childList", parent, null, null, null, added, removed, prev, ref);
+		if (parentObs) record("childList", parent, null, null, null, added ?? [], removed ?? [], prev, ref);
 		return child;
 	}
 
 	static function replaceAll(node:Null<Node>, parent:Node) {
-		var removed = record == null ? [] : children(parent);
-		var added = record == null || node == null ? [] : node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node];
-		if (record != null && node != null && node.nodeType == DOCUMENT_FRAGMENT_NODE && added.length > 0) record("childList", node, null, null, null, [], added, null, null);
-		while (parent.firstChild != null)
-			remove(parent.firstChild, true);
+		var parentObs = record != null && hasRegistered(parent);
+		var fragObs = record != null && node != null && node.nodeType == DOCUMENT_FRAGMENT_NODE && node.registered != null;
+		var removed = parentObs ? children(parent) : null;
+		var added = (parentObs || fragObs) && node != null ? (node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node]) : null;
+		if (fragObs && added != null && added.length > 0) record("childList", node, null, null, null, [], added, null, null);
+		var d = parent.doc;
+		var fastBack = d.iterators.length == 0
+			&& d.ranges.length == 0
+			&& d.selects == 0
+			&& (Element.custom == null || (!scopedCustomRegistries && (parent.nodeFlags & FLAG_HOOKED) == 0))
+			&& (leaving == null || !parentObs)
+			&& (shadows == null || ((parent.nodeFlags & FLAG_IN_SHADOW) == 0 && Slots.shown(parent) == null));
+		if (fastBack) {
+			while (parent.lastChild != null)
+				remove(parent.lastChild, true);
+		} else {
+			while (parent.firstChild != null)
+				remove(parent.firstChild, true);
+		}
 		if (node != null) insert(node, parent, null, true);
-		if (record != null && (added.length > 0 || removed.length > 0)) record("childList", parent, null, null, null, added, removed, null, null);
+		if (parentObs && ((added != null && added.length > 0) || (removed != null && removed.length > 0)))
+			record("childList", parent, null, null, null, added ?? [], removed ?? [], null, null);
 	}
 
 	// the spec's remove
@@ -797,6 +853,7 @@ class Node extends EventTarget {
 		if (prev == null) parent.firstChild = next else prev.nextSibling = next;
 		if (next == null) parent.lastChild = prev else next.previousSibling = prev;
 		node.parentNode = node.previousSibling = node.nextSibling = null;
+		if ((node.nodeFlags & FLAG_IN_SHADOW) != 0) setInShadow(node, false);
 		var d = parent.doc;
 		d.version++;
 		if (d.idSingle != null) d.indexRemoved(parent, node);
@@ -923,6 +980,7 @@ class Node extends EventTarget {
 		if (oldPrev == null) old.firstChild = oldNext else oldPrev.nextSibling = oldNext;
 		if (oldNext == null) old.lastChild = oldPrev else oldNext.previousSibling = oldPrev;
 		node.parentNode = node.previousSibling = node.nextSibling = null;
+		if ((node.nodeFlags & FLAG_IN_SHADOW) != 0) setInShadow(node, false);
 		if (d.observer != null) d.observer.removed(old, node, oldPrev, oldNext);
 		if (shadows != null) shadows.removed(node, old);
 		if (d.ranges.length > 0) Range.inserted(parent, child, 1);

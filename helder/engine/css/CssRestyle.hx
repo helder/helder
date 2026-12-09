@@ -33,6 +33,8 @@ class CssRestyle implements DomObserver {
 	final counted = new Map<Element, Bool>();
 	var pending = false;
 	var all = false;
+	var hasSelf = false;
+	var hasSubtrees = false;
 
 	public function new(document:Document, sets:CssInvalidation) {
 		this.document = document;
@@ -53,8 +55,10 @@ class CssRestyle implements DomObserver {
 		for (s in selectors) sets.add(s);
 
 	// el to style again, whatever changed (what moves on the clock asks)
-	public function mark(el:Element)
+	public function mark(el:Element) {
+		hasSelf = true;
 		self.set(el, true);
+	}
 
 	// whether el may need its style made again
 	public function isMarked(el:Element):Bool {
@@ -175,33 +179,46 @@ class CssRestyle implements DomObserver {
 		return @:privateAccess sets.attributes.exists("style");
 
 	public function clear() {
-		self.clear();
-		subtrees.clear();
+		if (hasSelf) {
+			self.clear();
+			hasSelf = false;
+		}
+		if (hasSubtrees) {
+			subtrees.clear();
+			hasSubtrees = false;
+		}
 		parts.clear();
-		laters.clear();
-		counted.clear();
-		pending = false;
+		if (pending) {
+			laters.clear();
+			counted.clear();
+			pending = false;
+		}
 		all = false;
 	}
 
 	// ---- the document's changes
 
 	public function inserted(parent:Node, node:Node) {
-		if (node.nodeType == Node.ELEMENT_NODE) subtrees.set(cast node, true);
+		if (node.nodeType == Node.ELEMENT_NODE) {
+			hasSubtrees = true;
+			subtrees.set(cast node, true);
+		}
 		structure(parent, node, node.previousSibling, node.nextSibling);
 	}
 
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {
 		if (node.nodeType == Node.ELEMENT_NODE) {
 			var el:Element = cast node;
-			self.remove(el);
-			subtrees.remove(el);
+			if (hasSelf) self.remove(el);
+			if (hasSubtrees) subtrees.remove(el);
 			// (what it was the first of: the next ones')
-			var l = laters.get(el);
-			if (l != null) {
-				laters.remove(el);
-				var s = element(next, true);
-				if (s != null) later(s).join(l);
+			if (pending) {
+				var l = laters.get(el);
+				if (l != null) {
+					laters.remove(el);
+					var s = element(next, true);
+					if (s != null) later(s).join(l);
+				}
 			}
 		}
 		structure(parent, node, previous, next);
@@ -228,8 +245,10 @@ class CssRestyle implements DomObserver {
 		apply(el, sets.forState(old ^ value, el));
 
 	// (what it holds too: slotted nodes inherit through their slots)
-	public function shadowChanged(host:Element)
+	public function shadowChanged(host:Element) {
+		hasSubtrees = true;
 		subtrees.set(host, true);
+	}
 
 	// (a child list changed: the parent's :empty, its children's places, what is beside the child, what asks :has()
 	// of it; not a detached tree's, a fragment's children taken out as it is inserted)
@@ -237,7 +256,7 @@ class CssRestyle implements DomObserver {
 		if (all || !parent.isConnected) return;
 		var f = sets.forChild(parent, child);
 		if (parent.nodeType == Node.ELEMENT_NODE) {
-			apply(cast parent, f);
+			if (f != 0) apply(cast parent, f);
 			if (child.nodeType == Node.ELEMENT_NODE && !all) siblings(cast parent, cast child, element(previous, false), element(next, true));
 			return;
 		}
@@ -245,7 +264,10 @@ class CssRestyle implements DomObserver {
 			// (a shadow root's child: what counts it is in its tree or is its host, not the document a control is added to;
 			// a document has one)
 			var host = Node.shadows != null ? Slots.hostOf(parent) : null;
-			if (host != null && (f != 0 || child.nodeType == Node.ELEMENT_NODE)) subtrees.set(host, true);
+			if (host != null && (f != 0 || child.nodeType == Node.ELEMENT_NODE)) {
+				hasSubtrees = true;
+				subtrees.set(host, true);
+			}
 		}
 		forget();
 	}
@@ -256,13 +278,19 @@ class CssRestyle implements DomObserver {
 		if (after != null) {
 			if (before == null) place(CssInvalidation.FIRST, after);
 			if (sets.counts(CssInvalidation.NTH) || sets.counts(CssInvalidation.NTH_TYPE)) later(after).counts = true;
-			beside(after, sets.forSide(child, false), sets.found);
-			forget();
+			var sf = sets.forSide(child, false);
+			if (sf != 0) {
+				beside(after, sf, sets.found);
+				forget();
+			}
 			var b = before;
 			for (_ in 0...sets.hops) {
 				if (b == null) break;
-				beside(after, sets.forSide(b, true), sets.found);
-				forget();
+				var bf = sets.forSide(b, true);
+				if (bf != 0) {
+					beside(after, bf, sets.found);
+					forget();
+				}
 				b = b.previousElementSibling;
 			}
 		} else if (before != null) place(CssInvalidation.LAST, before);
@@ -320,7 +348,10 @@ class CssRestyle implements DomObserver {
 		while (c != null && !all) {
 			var l = laters.get(c);
 			if (l != null) so.join(l);
-			if (so.themselves != null && so.themselves.has(c)) self.set(c, true);
+			if (so.themselves != null && so.themselves.has(c)) {
+				hasSelf = true;
+				self.set(c, true);
+			}
 			if (so.inside != null && c.firstChild != null) part(c, so.inside);
 			if (so.counts || last) {
 				var f = 0;
@@ -370,6 +401,7 @@ class CssRestyle implements DomObserver {
 	// (what is in el that reach has)
 	function part(el:Element, reach:CssReach) {
 		if (reach.all) {
+			hasSubtrees = true;
 			subtrees.set(el, true);
 			return;
 		}
@@ -419,14 +451,24 @@ class CssRestyle implements DomObserver {
 			return;
 		}
 		if (f & CssInvalidation.HOST != 0 && Node.shadows != null && Slots.shadowOf(el) != null) {
+			hasSelf = true;
 			self.set(el, true);
 			part(el, found.inside);
 		}
-		if (f & CssInvalidation.SELF != 0) self.set(el, true);
-		if (f & CssInvalidation.SUBTREE != 0) if (found.inside.empty) subtrees.set(el, true) else part(el, found.inside);
+		if (f & CssInvalidation.SELF != 0) {
+			hasSelf = true;
+			self.set(el, true);
+		}
+		if (f & CssInvalidation.SUBTREE != 0) if (found.inside.empty) {
+			hasSubtrees = true;
+			subtrees.set(el, true);
+		} else part(el, found.inside);
 		if (f & CssInvalidation.SIBLINGS != 0) {
 			var p = el.parentElement, host = p != null || Node.shadows == null || el.parentNode == null ? null : Slots.hostOf(el.parentNode);
-			if (p != null) part(p, found.around) else if (host != null) subtrees.set(host, true) else all = true;
+			if (p != null) part(p, found.around) else if (host != null) {
+				hasSubtrees = true;
+				subtrees.set(host, true);
+			} else all = true;
 		}
 		beside(el.nextElementSibling, f, found);
 	}
@@ -438,7 +480,10 @@ class CssRestyle implements DomObserver {
 		if (f & (CssInvalidation.NEXT | CssInvalidation.NEXT_IN) != 0) {
 			var s = after;
 			for (_ in 0...found.far) {
-				if (found.next.has(s)) self.set(s, true);
+				if (found.next.has(s)) {
+					hasSelf = true;
+					self.set(s, true);
+				}
 				if (!found.nextIn.empty && s.firstChild != null) part(s, found.nextIn);
 				s = s.nextElementSibling;
 				if (s == null) break;

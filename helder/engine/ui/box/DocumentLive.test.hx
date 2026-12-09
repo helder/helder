@@ -120,6 +120,24 @@ function tests() {
 			equals(v.update(), DocumentView.LAYOUT);
 			equals(top(v, "b"), 30.0);
 		});
+		test("a title's text replaced keeps the boxes", () -> {
+			var v = live('<title id=t>a</title><p id=p>p</p>');
+			var p = v.boxesOf(el(v, "p"))[0];
+			el(v, "t").textContent = "b";
+			equals(v.update() < DocumentView.TREE, true);
+			equals(v.boxesOf(el(v, "p"))[0] == p, true);
+		});
+		test("a removed list's items let go of their boxes", () -> {
+			var v = live('<ul id=u><li id=a>a</li></ul>');
+			var a = el(v, "a");
+			equals(v.boxesOf(a).length > 0, true);
+			var li = v.document.createElement("li");
+			el(v, "u").replaceChildren(li);
+			li.remove();
+			v.update();
+			equals(v.boxesOf(a).length, 0);
+			equals(v.boxesOf(li).length, 0);
+		});
 		test("children inserted where they can't be spliced remake their parent's block, the rest kept", () -> {
 			var v = live('<ul id=u><li>a</li></ul><p id=p>p</p>');
 			var u = el(v, "u"), p = v.boxesOf(el(v, "p"))[0];

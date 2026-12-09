@@ -1,0 +1,3250 @@
+package helder.js.eval.jit;
+
+import helder.js.eval.Def;
+import helder.js.eval.Run.Frame;
+
+#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
+import haxe.ds.Vector;
+import helder.js.Shapes;
+import helder.js.Sites;
+import helder.js.TypedArrays;
+import helder.js.Values;
+import helder.js.eval.Op as JsOp;
+import helder.js.eval.Run;
+import helder.js.eval.Slots;
+import helder.js.eval.jit.JitMem.JitCall;
+import hxmc.Abi;
+import hxmc.I64;
+import hxmc.Mir;
+import hxmc.Obj;
+import hxmc.Opt;
+import hxmc.Regalloc;
+import hxmc.Regalloc.Scratch;
+import hxmc.Ssa.SsaReader;
+import hxmc.Target;
+import hxmc.rt.Types;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+
+@:hxmc.unsafe(gc)
+class MirCompiled {
+	public final entry:Ptr;
+	public final numConsts:Ptr;
+	public final codeLen:Int;
+	public final localCount:Int;
+	public final totalSlots:Int;
+	public final isLeaf:Bool;
+	public var bails = 0;
+
+	public function new(entry:Ptr, numConsts:Ptr, codeLen:Int, localCount:Int, totalSlots:Int, isLeaf:Bool) {
+		this.entry = entry;
+		this.numConsts = numConsts;
+		this.codeLen = codeLen;
+		this.localCount = localCount;
+		this.totalSlots = totalSlots;
+		this.isLeaf = isLeaf;
+	}
+}
+
+// A function's MIR on its way to machine code: built on the main thread, lowered wherever (the worker),
+// installed on the main thread. Holds no JS value but `owner`, which only the main thread reads.
+class MirJob {
+	public var mf:Null<MFunc>;
+	public final abi:Abi;
+	public final nums:Vector<Float>;
+	public final lc:Int;
+	public final slots:Int;
+	public final leaf:Bool;
+	public var owner:Dynamic = null;
+	public var text:Null<haxe.io.Bytes> = null;
+	public var len = 0;
+
+	public function new(mf:MFunc, abi:Abi, nums:Vector<Float>, lc:Int, slots:Int, leaf:Bool) {
+		this.mf = mf;
+		this.abi = abi;
+		this.nums = nums;
+		this.lc = lc;
+		this.slots = slots;
+		this.leaf = leaf;
+	}
+}
+
+// Unified Tier-2 Optimizing JS JIT built directly on hxmc's SSA MIR + Opt + Regalloc + a64/x64 stack.
+//
+// Lowers hot Def.Code + warm Sites.Site IC feedback into speculative SSA MIR:
+//   - Numeric locals & expressions live in unboxed F64 hardware registers across loops (zero Slots traffic).
+//   - Object/Array/TypedArray/DOM locals live in I64 hardware registers (hot path is GC-free; guard misses
+//     exit to @cold bailout blocks that flush live locals + stack back to Slots + off-heap bailRefs, then
+//     resume Run.jitResume(f) cleanly at the exact bytecode PC & SP with 100% GC write-barrier safety).
+//   - Feedback-baked 1..4 shape poly-ICs for get_field & put_field, dense JsArray.nums / items,
+//     JsTypedArray (UINT32/INT32/FLOAT64/UINT8), closure upvalues (Ref), and direct inline DOM getters
+//     with typed memory classes (MConst, MFieldAt, MHdr, MElem) so hxmc.Opt's GVN + condProp + LICM
+//     automatically eliminate redundant checks and hoist loop-invariant guards & headers out of loops.
+//   - Compiles for both ARM64 and x86-64 via hxmc.Target.selector + Regalloc + Target.emitter.
+@:access(hxmc.Opt)
+@:access(helder.js.eval.jit.SlotsJit)
+@:access(helder.js.eval.Run)
+@:hxmc.unsafe(gc)
+class MirJit {
+	public static var enabled = true;
+	public static var compiledCount(default, null) = 0;
+	public static var inlinedCount(default, null) = 0;
+	public static var directCallCount(default, null) = 0;
+	public static var runCount(default, null) = 0;
+	public static var bailoutCount(default, null) = 0;
+	public static var midBailoutCount(default, null) = 0;
+	public static var totalBytes(default, null) = 0;
+	public static var rejectLog:Array<String> = [];
+
+	static inline function rej(reason:String):Dynamic {
+		if (rejectLog.length < 30) rejectLog.push(reason);
+		return null;
+	}
+
+	public static var outIsNum = false;
+	public static var outNum = 0.0;
+	public static var outVal:Dynamic = null;
+
+	static inline var TY_UNK = 0;
+	static inline var TY_NUM = 1;
+	static inline var TY_REF = 2;
+
+	// Off-heap execution context (128 bytes) passed as param 4 (`ctx`) to every compiled MIR function:
+	//   [+0]  selfPtr:Ptr
+	//   [+8]  typeFlags:Ptr
+	//   [+16] rtTable:Ptr
+	//   [+24] bailRefs:Ptr (off-heap Ptr[96] for GC-safe ref flushing on @cold mid-function deopt)
+	//   [+32] bailRefMaskLo:I64 (slots 0..63)
+	//   [+40] bailRefMaskHi:I64 (slots 64..95)
+	//   [+48] ccRefs:Ptr (f.c.refs data pointer for upvalues)
+	//   [+56] youngStart:Ptr
+	//   [+64] youngSize:I64
+	//   [+72] smallInts:Ptr
+	//   [+80] undefPtr:Ptr
+	//   [+88] boolFalsePtr:Ptr
+	//   [+96] boolTruePtr:Ptr
+	//   [+104] emptyStrPtr:Ptr
+	//   [+112] domInfo:Ptr
+	//   [+120] shapesEpochPtr:Ptr
+	static inline var CTX_SELF = 0;
+	static inline var CTX_TYPE_FLAGS = 8;
+	static inline var CTX_RT_TABLE = 16;
+	static inline var CTX_BAIL_REFS = 24;
+	static inline var CTX_BAIL_MASK_LO = 32;
+	static inline var CTX_BAIL_MASK_HI = 40;
+	static inline var CTX_CC_REFS = 48;
+	static inline var CTX_YOUNG_START = 56;
+	static inline var CTX_YOUNG_SIZE = 64;
+	static inline var CTX_SMALL_INTS = 72;
+	static inline var CTX_UNDEF = 80;
+	static inline var CTX_BOOL_FALSE = 88;
+	static inline var CTX_BOOL_TRUE = 96;
+	static inline var CTX_EMPTY_STR = 104;
+	static inline var CTX_DOM_INFO = 112;
+	static inline var CTX_SHAPES_EPOCH = 120;
+	static inline var CTX_MIR_CALL = 128;
+	static inline var CTX_CONSTS = 136;
+	static inline var CTX_MIR_SET_NUM = 144;
+	static inline var CTX_MATH_SQRT = 152;
+	static inline var CTX_MATH_ABS = 160;
+	static inline var CTX_YOUNG_TLS = 168;
+	static inline var CTX_STRIDE = 176;
+	static inline var BAIL_REFS_STRIDE = 128 * 8;
+	static inline var MAX_MIR_DEPTH = 16;
+
+	static var mirCtxBase:Ptr = Ptr.nil();
+	static var mirLeafCtxBase:Ptr = Ptr.nil();
+	static var bailRefsBase:Ptr = Ptr.nil();
+	static var symYoungStart:Ptr = Ptr.nil();
+	static var symYoungEnd:Ptr = Ptr.nil();
+	static var mirDepth = 0;
+	static var curFrame:Null<Frame> = null;
+	static var curCtx:Ptr = Ptr.nil();
+	static var curBailRefs:Ptr = Ptr.nil();
+	static var thrownError:Dynamic = null;
+	static var cachedAbi:Null<Abi> = null;
+	static var cachedScratch:Null<Scratch> = null;
+	static var mathSqrtFn:Dynamic = null;
+	static var mathAbsFn:Dynamic = null;
+	static var mathLookedUp = false;
+
+	public static function leafCtxPtr():Ptr {
+		if (!ensureCtx()) return Ptr.nil();
+		return mirLeafCtxBase;
+	}
+
+	public static inline function entryPtr(comp:Dynamic):Ptr {
+		var c:MirCompiled = cast comp;
+		return c != null ? c.entry : Ptr.nil();
+	}
+
+	public static inline function numConstsPtr(comp:Dynamic):Ptr {
+		var c:MirCompiled = cast comp;
+		return c != null ? c.numConsts : Ptr.nil();
+	}
+
+	public static inline function isLeafComp(comp:Dynamic):Bool {
+		var c:MirCompiled = cast comp;
+		return c != null && c.isLeaf;
+	}
+
+	static function ensureCtx():Bool {
+		if (!mirCtxBase.isNull()) return true;
+		mirCtxBase = JitMem.allocOffHeap(MAX_MIR_DEPTH * CTX_STRIDE);
+		mirLeafCtxBase = JitMem.allocOffHeap(MAX_MIR_DEPTH * CTX_STRIDE);
+		bailRefsBase = JitMem.allocOffHeap(MAX_MIR_DEPTH * BAIL_REFS_STRIDE);
+		if (mirCtxBase.isNull() || mirLeafCtxBase.isNull() || bailRefsBase.isNull()) return false;
+		var mirCallAddr = Mem.sym("mir_call");
+		var mirSetNumAddr = Mem.sym("mir_set_num");
+		symYoungStart = Mem.sym("rt_young_start");
+		symYoungEnd = Mem.sym("rt_young_end");
+		var rt:Ptr<Ptr> = SlotsJit.rtTable.raw();
+		for (d in 0...MAX_MIR_DEPTH) {
+			var br = bailRefsBase.add(d * BAIL_REFS_STRIDE);
+			for (baseP in [mirCtxBase, mirLeafCtxBase]) {
+				var c = baseP.add(d * CTX_STRIDE);
+				Mem.setPtr(c, CTX_TYPE_FLAGS, SlotsJit.typeFlags);
+				Mem.setPtr(c, CTX_RT_TABLE, SlotsJit.rtTable);
+				Mem.setPtr(c, CTX_BAIL_REFS, br);
+				Mem.setPtr(c, CTX_SMALL_INTS, rt[SlotsJit.RT_SMALL_INTS]);
+				Mem.setPtr(c, CTX_UNDEF, Mem.addr(Lib.undef()));
+				Mem.setPtr(c, CTX_BOOL_FALSE, rt[SlotsJit.RT_BOOL_FALSE]);
+				Mem.setPtr(c, CTX_BOOL_TRUE, rt[SlotsJit.RT_BOOL_TRUE]);
+				Mem.setPtr(c, CTX_EMPTY_STR, Mem.addr(""));
+				Mem.setPtr(c, CTX_DOM_INFO, SlotsJit.domInfo);
+				Mem.setPtr(c, CTX_SHAPES_EPOCH, rt[SlotsJit.RT_SHAPES_EPOCH]);
+				Mem.setPtr(c, CTX_MIR_CALL, mirCallAddr);
+				Mem.setPtr(c, CTX_MIR_SET_NUM, mirSetNumAddr);
+				Mem.setPtr(c, CTX_YOUNG_TLS, SlotsJit.youngTlsPtr);
+			}
+		}
+		Mem.setPtr(SlotsJit.rtTable, SlotsJit.RT_MIR_LEAF_CTX * 8, mirLeafCtxBase);
+		return true;
+	}
+
+	static function refreshCtx(ctx:Ptr, f:Frame):Void {
+		if (!mathLookedUp) {
+			var g = Run.currentGlobal();
+			if (g != null) {
+				mathLookedUp = true;
+				var m:Dynamic = Lib.get(g, "Math");
+				if (m != null && Std.isOfType(m, JsObject)) {
+					mathSqrtFn = Lib.get(m, "sqrt");
+					mathAbsFn = Lib.get(m, "abs");
+				}
+			}
+		}
+		var ys = Mem.getPtr(symYoungStart, 0);
+		var ye = Mem.getPtr(symYoungEnd, 0);
+		var rt:Ptr<Ptr> = SlotsJit.rtTable.raw();
+		Mem.setPtr(ctx, CTX_SELF, f.self != null ? Mem.addr(f.self) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_TYPE_FLAGS, SlotsJit.typeFlags);
+		Mem.setPtr(ctx, CTX_RT_TABLE, SlotsJit.rtTable);
+		Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_YOUNG_START, ys);
+		Mem.setI64(ctx, CTX_YOUNG_SIZE, ye.toI64() - ys.toI64());
+		Mem.setPtr(ctx, CTX_SMALL_INTS, rt[SlotsJit.RT_SMALL_INTS]);
+		Mem.setPtr(ctx, CTX_UNDEF, Mem.addr(Lib.undef()));
+		Mem.setPtr(ctx, CTX_BOOL_FALSE, rt[SlotsJit.RT_BOOL_FALSE]);
+		Mem.setPtr(ctx, CTX_BOOL_TRUE, rt[SlotsJit.RT_BOOL_TRUE]);
+		Mem.setPtr(ctx, CTX_EMPTY_STR, Mem.addr(""));
+		Mem.setPtr(ctx, CTX_DOM_INFO, SlotsJit.domInfo);
+		Mem.setPtr(ctx, CTX_SHAPES_EPOCH, rt[SlotsJit.RT_SHAPES_EPOCH]);
+		Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_MATH_SQRT, mathSqrtFn != null ? Mem.addr(mathSqrtFn) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_MATH_ABS, mathAbsFn != null ? Mem.addr(mathAbsFn) : Ptr.nil());
+	}
+
+	// Fast GC-safe float-boxing slot setter (ONLY roots/reloads live I64 refs; keeps all FP locals in registers!).
+	@:keep @:hxmc.export("mir_set_num")
+	static function mirSetNum(objSlot:Int, slotIdx:Int, liveTotal:Int, val:Float):Void {
+		var f = curFrame;
+		var ctx = curCtx;
+		var bRefs = curBailRefs;
+		var base = f.base;
+		var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
+		var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
+		for (s in 0...liveTotal) {
+			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
+			if (hasRef) {
+				var p = Mem.getPtr(bRefs, s * 8);
+				f.S[base + s] = p.isNull() ? null : Mem.obj(p);
+			}
+		}
+		var o:JsObject = cast f.S[base + objSlot];
+		o.setSlot(slotIdx, val);
+		for (s in 0...liveTotal) {
+			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
+			if (hasRef) {
+				var v:Dynamic = f.S[base + s];
+				Mem.setPtr(bRefs, s * 8, v != null ? Mem.addr(v) : Ptr.nil());
+			}
+		}
+		refreshCtx(ctx, f);
+	}
+
+	// GC-safe runtime call bridge invoked from MirJit via indirect Op.Call:
+	//   kind 0 = call, 1 = call_method, 2 = call_constructor
+	// Roots live I64 refs into f.S (with Haxe write barriers), executes the call,
+	// copies post-GC ref addresses back to bailRefs, refreshes mirCtx, and returns 0 (or -2 on throw).
+	@:keep @:hxmc.export("mir_call")
+	static function mirCall(argc:Int, argStart:Int, pc:Int, kind:Int, liveTotal:Int):Int {
+		var f = curFrame;
+		var ctx = curCtx;
+		var bRefs = curBailRefs;
+		var base = f.base;
+		var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
+		var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
+		for (s in 0...liveTotal) {
+			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
+			if (hasRef) {
+				var p = Mem.getPtr(bRefs, s * 8);
+				f.S[base + s] = p.isNull() ? null : Mem.obj(p);
+			}
+		}
+		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
+		f.pc = pc;
+		f.sp = base + dstSlot;
+		try {
+			if (kind == 2) Run.jitSlotsCallCtor(f, argc, base + argStart, pc)
+			else if (kind == 3) {
+				var arr:JsArray;
+				if (argc > 0) {
+					var allNum = true;
+					for (i in 0...argc) if (!Slots.tags[base + argStart + i]) { allNum = false; break; }
+					if (allNum) {
+						var ns = new Array<Float>();
+						for (i in 0...argc) ns.push(Slots.nums[base + argStart + i]);
+						arr = new JsArray(helder.js.Builtins.ArrayProto, null, ns);
+					} else {
+						var its = new Array<Dynamic>();
+						for (i in 0...argc) its.push(Slots.tags[base + argStart + i] ? (Slots.nums[base + argStart + i] : Dynamic) : f.S[base + argStart + i]);
+						arr = new JsArray(helder.js.Builtins.ArrayProto, its, null);
+					}
+				} else {
+					arr = new JsArray(helder.js.Builtins.ArrayProto, null, []);
+				}
+				arr.length = argc;
+				f.S[base + argStart] = arr;
+				Slots.tags[base + argStart] = false;
+			} else if (kind == 4) {
+				SlotsJit.hjVarOp(f, JsOp.get_var, argc, argStart, pc);
+			} else if (kind == 5) {
+				// Explicit rare/setup op bridge (argc = op, argStart = top = lc + sp, pc = p + 1)
+				var bc = f.c.code.code;
+				var eff = SlotsJit.stackEffect(bc, pc - 1, argc);
+				switch argc {
+					case JsOp.object:
+						SlotsJit.storeRef(f, argStart, new JsObject(helder.js.Builtins.ObjectProto));
+					case JsOp.fclosure:
+						SlotsJit.storeRef(f, argStart, Run.jitClosure(f.c.code.consts[bc[pc]], f));
+					case JsOp.define_field:
+						var dk:Dynamic = f.c.code.consts[bc[pc]];
+						var key:String = Std.isOfType(dk, Sites.Site) ? (cast dk : Sites.Site).key : dk;
+						Lib.defineOwn(SlotsJit.boxSlot(f, argStart - 2), key, SlotsJit.boxSlot(f, argStart - 1));
+					case JsOp.to_string:
+						SlotsJit.storeRef(f, argStart - 1, helder.js.Seed.text(SlotsJit.boxSlot(f, argStart - 1)));
+					case JsOp.put_var | JsOp.put_var_init:
+						SlotsJit.hjVarOp(f, argc, bc[pc], argStart - 1, pc);
+					case JsOp.add:
+						SlotsJit.hjBinOp(f, JsOp.add, argStart - 2, pc);
+					case JsOp.new_cell:
+						var i = base + bc[pc];
+						var isN = Slots.tags[i];
+						Slots.tags[i] = false;
+						f.S[i] = new helder.js.eval.Run.Ref(isN ? null : f.S[i], isN ? Slots.nums[i] : 0, isN);
+					case JsOp.new_cell_uninit:
+						var i = base + bc[pc];
+						Slots.tags[i] = false;
+						f.S[i] = new helder.js.eval.Run.Ref(Lib.undef(), 0, false);
+					case JsOp.close_loc:
+						var i = base + bc[pc];
+						var r:helder.js.eval.Run.Ref = cast f.S[i];
+						f.S[i] = new helder.js.eval.Run.Ref(r.v, r.n, r.isNum);
+					case JsOp.set_name:
+						Run.setName(SlotsJit.boxSlot(f, argStart - 1), f.c.code.consts[bc[pc]]);
+					case JsOp.copy_data_properties:
+						var mask = bc[pc];
+						Run.copyDataProperties(SlotsJit.boxSlot(f, argStart - 1 - (mask & 3)), SlotsJit.boxSlot(f, argStart - 1 - ((mask >> 2) & 7)), SlotsJit.boxSlot(f, argStart - 1 - ((mask >> 5) & 7)));
+					case JsOp.get_field:
+						var o:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
+						var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+						var v:Dynamic = Sites.get(o, site);
+						if (helder.js.Kind.number(v)) { Slots.tags[base + argStart - 1] = true; Slots.nums[base + argStart - 1] = (v : Float); }
+						else SlotsJit.storeRef(f, argStart - 1, v);
+					case JsOp.get_loc_field:
+						var o:Dynamic = SlotsJit.boxSlot(f, bc[pc]);
+						var site:Sites.Site = cast f.c.code.consts[bc[pc + 1]];
+						var v:Dynamic = Sites.get(o, site);
+						if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
+						else SlotsJit.storeRef(f, argStart, v);
+					case JsOp.get_this_field:
+						var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+						var v:Dynamic = Sites.get(f.self, site);
+						if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
+						else SlotsJit.storeRef(f, argStart, v);
+					case JsOp.get_field2:
+						var o:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
+						var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+						var v:Dynamic = Sites.get(o, site);
+						if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
+						else SlotsJit.storeRef(f, argStart, v);
+					case JsOp.put_field:
+						var o:Dynamic = SlotsJit.boxSlot(f, argStart - 2);
+						var v:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
+						var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+						Sites.put(o, site, v, !f.c.code.strict);
+					case JsOp.put_array_el:
+						SlotsJit.hjPutArrayEl(f, argStart - 3, argStart - 2, argStart - 1, pc);
+					case _:
+				}
+				var newTop = argStart + eff;
+				var refreshEnd = newTop > argStart ? newTop : argStart;
+				for (s in 0...refreshEnd) {
+					if (!Slots.tags[base + s]) {
+						var v:Dynamic = f.S[base + s];
+						Mem.setPtr(bRefs, s * 8, v != null ? Mem.addr(v) : Ptr.nil());
+					}
+				}
+				refreshCtx(ctx, f);
+				return 0;
+			} else Run.jitSlotsCall(f, argc, base + argStart, pc, kind == 1);
+		} catch (e:Dynamic) {
+			thrownError = e;
+			return -2;
+		}
+		// Copy post-GC ref pointers back to off-heap bailRefs (for live refs + dstSlot!)
+		for (s in 0...dstSlot) {
+			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
+			if (hasRef) {
+				var v:Dynamic = f.S[base + s];
+				Mem.setPtr(bRefs, s * 8, v != null ? Mem.addr(v) : Ptr.nil());
+			}
+		}
+		if (!Slots.tags[base + dstSlot]) {
+			var rv:Dynamic = f.S[base + dstSlot];
+			Mem.setPtr(bRefs, dstSlot * 8, rv != null ? Mem.addr(rv) : Ptr.nil());
+		}
+		refreshCtx(ctx, f);
+		return 0;
+	}
+
+	static function hostAbi():Null<Abi> {
+		if (cachedAbi != null) return cachedAbi;
+		var t = hxmc.Platform.target();
+		cachedAbi = switch t {
+			case 3: Abi.get("macos-arm64");
+			case 0: Abi.get("linux-x86_64");
+			case 2: Abi.get("macos-x86_64");
+			case 4: Abi.get("windows-x86_64");
+			case 7: Abi.get("linux-arm64");
+			case _: null;
+		};
+		if (cachedAbi != null) cachedScratch = new Scratch(Target.selector(cachedAbi));
+		return cachedAbi;
+	}
+
+	// Block layout identical to hxmc.Driver.Layout.order (hot loops fall through, @cold blocks last).
+	static function orderBlocks(f:MFunc):Vector<MBlock> {
+		var cfg = f.cfg(), rpo = cfg.rpo, n = rpo.length;
+		var r = new Vector<MBlock>(n);
+		var k = 0;
+		var placed = new Vector<Bool>(n);
+		cfg.loops();
+		var head = cfg.loopHead;
+		function next(b:MBlock):Null<MBlock> {
+			var t = b.term();
+			if (t == null || t.op != Br) return null;
+			var h = head[cfg.index(b)];
+			if (h < 0) return null;
+			var x = cfg.index(t.targets[0]), y = cfg.index(t.targets[1]);
+			if (x < 0 || y < 0) return null;
+			var inX = head[x] == h, inY = head[y] == h;
+			if (inX == inY) return null;
+			var s = inX ? x : y;
+			return placed[s] || rpo[s].cold ? null : rpo[s];
+		}
+		var start = 0;
+		while (true) {
+			while (start < n && (placed[start] || rpo[start].cold)) start++;
+			if (start == n) break;
+			var b = rpo[start];
+			while (b != null) {
+				placed[cfg.index(b)] = true;
+				r[k++] = b;
+				b = next(b);
+			}
+		}
+		for (b in rpo) if (b.cold) r[k++] = b;
+		return r;
+	}
+
+	// Lean JIT pass preset on hxmc.Opt (1-pass GVN + condProp + 1-pass LICM + lowered cleanup + compact).
+	static function optimizeJit(mf:MFunc, arm:Bool):Void {
+		var o = new Opt(mf);
+		o.simplifyCfg();
+		var cfg = mf.cfg();
+		if (cfg.size == 0) return;
+		o.redundancy(cfg);
+		if (o.cmpFolded || o.constJoin()) {
+			o.simplifyCfg();
+			o.pruneBlocks();
+			o.mergeBlocks();
+			o.simplifyCfg();
+			o.dce();
+		}
+		if (o.condProp()) {
+			o.pruneBlocks();
+			o.mergeBlocks();
+			o.simplifyCfg();
+			o.dce();
+		}
+		if (o.licm()) {
+			o.redundancy(mf.cfg());
+		}
+		Opt.lowered(mf, arm);
+		mf.compact();
+	}
+
+	// MIR -> Opt -> Isel -> Regalloc -> Emit, into job.text: touches nothing but the job's MFunc, so it runs
+	// on the worker as well as here.
+	static function lower(job:MirJob, scratch:Scratch):Void {
+		var mf = job.mf, abi = job.abi;
+		job.mf = null;
+		optimizeJit(mf, abi.arm);
+		var layout = orderBlocks(mf);
+		var isel = Target.selector(abi);
+		var lf = isel.select(mf, layout);
+		var ra = new Regalloc(lf, isel, scratch);
+		ra.run();
+		var obj = new Obj();
+		var emit = Target.emitter(abi, obj);
+		emit.func(lf, ra.usedRegs, true);
+		var text = obj.section(".text", Text, 16);
+		if (text.relocs.length > 0 || text.buf.len == 0) return;
+		job.text = text.buf.b;
+		job.len = text.buf.len;
+	}
+
+	// The lowered code made executable, on the main thread (MAP_JIT's write protection is per thread).
+	static function install(job:MirJob):Null<MirCompiled> {
+		if (job.text == null) return null;
+		var ptr = JitMem.emitRawBytes(job.text, job.len);
+		job.text = null;
+		if (ptr.isNull()) return null;
+		var nums = job.nums, n = nums.length;
+		var numBuf = n > 0 ? JitMem.allocOffHeap(n * 8) : Ptr.nil();
+		if (!numBuf.isNull()) for (i in 0...n) Mem.setF64(numBuf, i * 8, nums[i]);
+		compiledCount++;
+		totalBytes += job.len;
+		ensureCtx();
+		return new MirCompiled(ptr, numBuf, job.len, job.lc, job.slots, job.leaf);
+	}
+
+	// Compile on the main thread, waited for.
+	public static function compile(b:Code):Null<MirCompiled> {
+		var job = prepare(b);
+		if (job == null) return null;
+		lower(job, cachedScratch);
+		return install(job);
+	}
+
+	// Whether hot functions compile on the worker; HELDER_MIR_ASYNC=0 waits for each as before.
+	public static var async = Sys.getEnv('HELDER_MIR_ASYNC') != '0';
+
+	// Jobs the worker finished (written by it alone) and those the main thread installed: read without
+	// the lock, a late read only installs on a later poll.
+	public static var finished(default, null) = 0;
+	public static var installed(default, null) = 0;
+	static var pending = 0;
+	static var todo:Null<sys.thread.Deque<MirJob>> = null;
+	static final done = new sys.thread.Deque<MirJob>();
+
+	// b's MIR built here (it reads b's live feedback), lowered on the worker; `owner` comes back with it
+	// from poll. False when b is rejected.
+	public static function submit(b:Code, owner:Dynamic):Bool {
+		var job = prepare(b);
+		if (job == null) return false;
+		job.owner = owner;
+		var q = todo;
+		if (q == null) {
+			q = todo = new sys.thread.Deque<MirJob>();
+			sys.thread.Thread.create(() -> work(q, job.abi));
+		}
+		pending++;
+		q.add(job);
+		return true;
+	}
+
+	static function work(q:sys.thread.Deque<MirJob>, abi:Abi):Void {
+		var scratch = new Scratch(Target.selector(abi));
+		while (true) {
+			var job = q.pop(true);
+			try lower(job, scratch) catch (e:Dynamic) {
+				job.text = null;
+				scratch = new Scratch(Target.selector(abi));
+			}
+			// (counted before it is handed over: installed never passes finished)
+			finished++;
+			done.add(job);
+		}
+	}
+
+	// The finished jobs installed: each owner with its code, null where lowering failed.
+	public static function poll(f:(Dynamic, Null<MirCompiled>) -> Void):Void {
+		var job = done.pop(false);
+		while (job != null) {
+			installed++;
+			pending--;
+			f(job.owner, install(job));
+			job = done.pop(false);
+		}
+	}
+
+	// Waits for every submitted job and installs it (tests).
+	public static function flush(f:(Dynamic, Null<MirCompiled>) -> Void):Void {
+		while (pending > 0) {
+			var job = done.pop(true);
+			installed++;
+			pending--;
+			f(job.owner, install(job));
+		}
+	}
+
+	// Lower Def.Code + warm Site feedback to speculative SSA MIR, on the main thread.
+	static function prepare(b:Code):Null<MirJob> {
+		if (!enabled || !JitMem.isAvailable()) return null;
+		var abi = hostAbi();
+		if (abi == null) return null;
+		if (!SlotsJit.init() || !ensureCtx()) return null;
+		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return rej('${b.name}:kind');
+		var code = b.code;
+		if (code == null || code.length == 0 || code.length > 1024) return rej('${b.name}:len=${code == null ? 0 : code.length}');
+		var lc = b.localCount, ms = b.maxStack;
+		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${b.name}:slots=$lc+$ms');
+
+		var len = code.length;
+		// Pass 1: Verify supported ops, compute static spAt[pc], block headers, and slot types.
+		var spAt = new Vector<Int>(len);
+		for (i in 0...len) spAt[i] = -1;
+		var isHeader = new Vector<Bool>(len);
+		isHeader[0] = true;
+
+		var locTy = new Vector<Int>(lc);
+		for (i in 0...lc) locTy[i] = TY_UNK;
+		var hasSideEffect = false;
+		var hasGcCall = false;
+
+		// Feedback metadata for get_field / put_field / inline DOM getters
+		var siteShapes = new Map<Int, Array<Int>>();
+		var siteSlots = new Map<Int, Array<Int>>();
+		var siteIsNum = new Map<Int, Bool>();
+		// Inline DOM getter metadata per ci: {domKind, domOff, shapes, epoch}
+		var siteDom = new Map<Int, {kind:Int, off:Int, shapes:Array<Int>, epoch:Int}>();
+
+		function analyzeSite(ci:Int, forPut:Bool):Bool {
+			if (forPut) {
+				if (siteShapes.exists(ci)) return true;
+			} else {
+				if (siteShapes.exists(ci) || siteDom.exists(ci)) return true;
+			}
+			if (b.consts == null || ci < 0 || ci >= b.consts.length) return false;
+			var c:Dynamic = b.consts[ci];
+			if (!Std.isOfType(c, Sites.Site)) return false;
+			var s:Sites.Site = cast c;
+			var sids:Array<Int> = [];
+			var sls:Array<Int> = [];
+			var allNum = true;
+			var domKind = 0, domOff = 0, domEpoch = Shapes.epoch;
+			var domSids:Array<Int> = [];
+			var fi = s.found.length;
+			while (--fi >= 0) {
+				var fd = s.found[fi];
+				var okKind = forPut ? (fd.kind == Sites.Found.SET) : (fd.kind == Sites.Found.OWN || fd.kind == Sites.Found.SET);
+				if (okKind && !fd.shape.dict) {
+					var sid = fd.shape.id;
+					if (sids.length < 6 && sids.indexOf(sid) < 0) {
+						sids.push(sid);
+						sls.push(fd.slot);
+						if (!fd.hasNum) allNum = false;
+					}
+				} else if (!forPut && fd.kind == Sites.Found.INHERITED_GETTER && !fd.shape.dict && fd.epoch == domEpoch && fd.holder != null) {
+					var acc:Dynamic = fd.holder.getSlot(fd.slot);
+					if (Std.isOfType(acc, Accessor)) {
+						var g = (cast acc : Accessor).getter;
+						if (g != null && g.domKind > 0) {
+							if (domKind == 0) { domKind = g.domKind; domOff = g.domOff; }
+							if (domKind == g.domKind && domOff == g.domOff && domSids.length < 4 && domSids.indexOf(fd.shape.id) < 0) {
+								domSids.push(fd.shape.id);
+							}
+						}
+					}
+				}
+			}
+			if (!forPut && s.ownShape != Shapes.none && !s.ownShape.dict) {
+				var sid = s.ownShape.id;
+				if (sids.length < 6 && sids.indexOf(sid) < 0) {
+					sids.push(sid);
+					sls.push(s.ownSlot);
+					allNum = false;
+				}
+			}
+			if (sids.length > 0) {
+				siteShapes.set(ci, sids);
+				siteSlots.set(ci, sls);
+				siteIsNum.set(ci, allNum);
+				return true;
+			}
+			if (!forPut && domKind > 0 && domSids.length > 0) {
+				siteDom.set(ci, {kind: domKind, off: domOff, shapes: domSids, epoch: domEpoch});
+				return true;
+			}
+			return false;
+		}
+
+		// Prototype method cache for Op.get_field2: ci -> {shapeId, epoch}
+		var siteProto = new Map<Int, Bool>();
+
+		function analyzeProtoSite(ci:Int):Bool {
+			if (siteProto.exists(ci)) return true;
+			if (b.consts == null || ci < 0 || ci >= b.consts.length) return false;
+			var c:Dynamic = b.consts[ci];
+			if (!Std.isOfType(c, Sites.Site)) return false;
+			var s:Sites.Site = cast c;
+			if (s.protoShape != Shapes.none && !s.protoShape.dict && s.protoHolder != null && s.protoEpoch == Shapes.epoch) {
+				siteProto.set(ci, true);
+				return true;
+			}
+			return analyzeSite(ci, false);
+		}
+		var wl = [0];
+		spAt[0] = 0;
+		var stkTy = new Vector<Int>(ms + 4);
+		for (i in 0...stkTy.length) stkTy[i] = TY_UNK;
+
+		function setLocTy(s:Int, ty:Int):Bool {
+			if (s < 0 || s >= lc) return false;
+			if (locTy[s] == TY_UNK) { locTy[s] = ty; return true; }
+			return locTy[s] == ty;
+		}
+
+		function enq(t:Int, sp:Int):Bool {
+			if (t < 0 || t >= len || sp < 0 || sp > ms) return false;
+			if (spAt[t] < 0) {
+				spAt[t] = sp;
+				wl.push(t);
+			} else if (spAt[t] != sp) return false;
+			return true;
+		}
+
+		while (wl.length > 0) {
+			var p = wl.pop();
+			var sp = spAt[p];
+			var op = code[p];
+			var next = p + 1 + JsOp.SIZE[op];
+			switch op {
+				case JsOp.set_loc_uninitialized | JsOp.nop:
+					if (!enq(next, sp)) return null;
+				case JsOp.push_num | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined | JsOp.null_ | JsOp.push_this | JsOp.get_var:
+					if (op == JsOp.get_var) hasSideEffect = true;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.get_loc | JsOp.get_loc_check | JsOp.get_var_ref | JsOp.get_var_ref_check:
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.get_cell | JsOp.get_cell_check:
+					if (!setLocTy(code[p + 1], TY_REF)) return null;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init:
+					if (sp < 1) return null;
+					if (!enq(next, sp - 1)) return null;
+				case JsOp.put_cell | JsOp.put_cell_check | JsOp.put_cell_check_init:
+					if (sp < 1 || !setLocTy(code[p + 1], TY_REF)) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp - 1)) return null;
+				case JsOp.set_cell:
+					if (sp < 1 || !setLocTy(code[p + 1], TY_REF)) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp)) return null;
+				case JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc:
+					if (code[p + 1] < b.argCount || !setLocTy(code[p + 1], TY_REF)) return rej('${b.name}:cell_arg');
+					hasSideEffect = true;
+					if (!enq(next, sp)) return null;
+				case JsOp.put_var_ref | JsOp.put_var_ref_check:
+					if (sp < 1) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp - 1)) return null;
+				case JsOp.set_loc:
+					if (sp < 1) return null;
+					if (!enq(next, sp)) return null;
+				case JsOp.set_var_ref:
+					if (sp < 1) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp)) return null;
+				case JsOp.inc_var_ref:
+					hasSideEffect = true;
+					if (!enq(next, sp)) return null;
+				case JsOp.drop | JsOp.nip:
+					if (sp < (op == JsOp.nip ? 2 : 1)) return null;
+					if (!enq(next, sp - 1)) return null;
+				case JsOp.dup | JsOp.dup1:
+					if (sp < (op == JsOp.dup1 ? 2 : 1)) return null;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.dup2:
+					if (sp < 2) return null;
+					if (!enq(next, sp + 2)) return null;
+				case JsOp.swap | JsOp.perm3 | JsOp.rot3l | JsOp.rot3r:
+					if (sp < (op == JsOp.swap ? 2 : 3)) return null;
+					if (!enq(next, sp)) return null;
+				case JsOp.add | JsOp.sub | JsOp.mul | JsOp.div | JsOp.mod | JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr
+					| JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.eq | JsOp.neq | JsOp.strict_eq | JsOp.strict_neq:
+					if (sp < 2) return null;
+					if (!enq(next, sp - 1)) return null;
+				case JsOp.neg | JsOp.plus | JsOp.inc | JsOp.dec | JsOp.post_inc | JsOp.post_dec | JsOp.not | JsOp.lnot | JsOp.is_undefined_or_null | JsOp.is_undefined | JsOp.is_null:
+					if (sp < 1) return null;
+					if (!enq(next, op == JsOp.post_inc || op == JsOp.post_dec ? sp + 1 : sp)) return null;
+				case JsOp.inc_loc | JsOp.dec_loc:
+					if (!setLocTy(code[p + 1], TY_NUM)) return null;
+					if (!enq(next, sp)) return null;
+				case JsOp.add_loc_loc:
+					if (!setLocTy(code[p + 1], TY_NUM) || !setLocTy(code[p + 2], TY_NUM)) return null;
+					if (!enq(next, sp)) return null;
+				case JsOp.get_loc_add_num | JsOp.get_loc_sub_num:
+					if (!setLocTy(code[p + 1], TY_NUM)) return null;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.get_field:
+					if (sp < 1) return null;
+					if (!analyzeSite(code[p + 1], false)) hasSideEffect = true;
+					if (!enq(next, sp)) return null;
+				case JsOp.get_field2:
+					if (sp < 1) return null;
+					if (!analyzeProtoSite(code[p + 1])) hasSideEffect = true;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.call:
+					var n = code[p + 1];
+					if (sp < n + 1) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp - n)) return null;
+				case JsOp.call_method | JsOp.call_constructor:
+					var n = code[p + 1];
+					if (sp < n + 2) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp - n - 1)) return null;
+				case JsOp.array_from:
+					var n = code[p + 1];
+					if (sp < n) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp - n + 1)) return null;
+				case JsOp.get_array_el2:
+					if (sp < 2) return null;
+					if (!enq(next, sp)) return null;
+				case JsOp.get_loc_field:
+					if (!setLocTy(code[p + 1], TY_REF)) return null;
+					if (!analyzeSite(code[p + 2], false)) hasSideEffect = true;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.get_this_field:
+					if (!analyzeSite(code[p + 1], false)) hasSideEffect = true;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.put_field:
+					if (sp < 2) return null;
+					analyzeSite(code[p + 1], true);
+					hasSideEffect = true;
+					if (!enq(next, sp - 2)) return null;
+				case JsOp.get_length:
+					if (sp < 1) return null;
+					if (!enq(next, sp)) return null;
+				case JsOp.get_loc_length:
+					if (!setLocTy(code[p + 1], TY_REF)) return null;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.get_array_el:
+					if (sp < 2) return null;
+					if (!enq(next, sp - 1)) return null;
+				case JsOp.get_loc_array_el:
+					if (!setLocTy(code[p + 1], TY_REF) || !setLocTy(code[p + 2], TY_NUM)) return null;
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.put_array_el:
+					if (sp < 3) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp - 3)) return null;
+				case JsOp.put_array_el_loc_num:
+					if (sp < 1 || !setLocTy(code[p + 1], TY_REF)) return null;
+					hasSideEffect = true;
+					if (!enq(next, sp - 1)) return null;
+				case JsOp.goto_:
+					var t = code[p + 1];
+					isHeader[t] = true;
+					if (!enq(t, sp)) return null;
+				case JsOp.if_false | JsOp.if_true:
+					if (sp < 1) return null;
+					var t = code[p + 1];
+					isHeader[t] = true;
+					if (next < len) isHeader[next] = true;
+					if (!enq(t, sp - 1) || !enq(next, sp - 1)) return null;
+				case JsOp.cmp_jump:
+					if (sp < 2) return null;
+					var t = code[p + 3];
+					isHeader[t] = true;
+					if (next < len) isHeader[next] = true;
+					if (!enq(t, sp - 2) || !enq(next, sp - 2)) return null;
+				case JsOp.cmp_loc_num_jump:
+					if (!setLocTy(code[p + 1], TY_NUM)) return null;
+					var t = code[p + 5];
+					isHeader[t] = true;
+					if (next < len) isHeader[next] = true;
+					if (!enq(t, sp) || !enq(next, sp)) return null;
+				case JsOp.cmp_loc_loc_jump:
+					if (!setLocTy(code[p + 1], TY_NUM) || !setLocTy(code[p + 2], TY_NUM)) return null;
+					var t = code[p + 5];
+					isHeader[t] = true;
+					if (next < len) isHeader[next] = true;
+					if (!enq(t, sp) || !enq(next, sp)) return null;
+				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties:
+					hasSideEffect = true;
+					var eff = SlotsJit.stackEffect(code, p, op);
+					if (!enq(next, sp + eff)) return null;
+				case JsOp.return_:
+					if (sp < 1) return null;
+				case JsOp.return_undef:
+				case _:
+					return rej('${b.name}:op$op');
+			}
+		}
+
+		// (without a loop only a leaf's MIR runs, entered by compiled callers: the rest would never run)
+		var loop = SlotsJit.codeHasLoop(b);
+		if (hasSideEffect && !loop) return rej('${b.name}:fx');
+
+		// Per-block forward type inference for locals (never pollutes stkTy[sp] across unrelated PCs!)
+		var curStk = new Vector<Int>(ms + 4);
+		var changed = true;
+		var rounds = 0;
+		while (changed && rounds++ < 6) {
+			changed = false;
+			for (i in 0...curStk.length) curStk[i] = TY_UNK;
+			var p = 0;
+			while (p < len) {
+				if (spAt[p] < 0) { p++; continue; }
+				if (isHeader[p]) for (i in 0...curStk.length) curStk[i] = TY_UNK;
+				var op = code[p];
+				var sp = spAt[p];
+				var next = p + 1 + JsOp.SIZE[op];
+				switch op {
+					case JsOp.get_loc | JsOp.get_loc_check:
+						var s = code[p + 1];
+						curStk[sp] = locTy[s];
+						// Peek consumer if locTy[s] is still unknown
+						if (locTy[s] == TY_UNK && next < len) {
+							switch code[next] {
+								case JsOp.get_field | JsOp.get_field2 | JsOp.get_length | JsOp.call:
+									locTy[s] = TY_REF; curStk[sp] = TY_REF; changed = true;
+								case JsOp.sub | JsOp.mul | JsOp.div | JsOp.mod | JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr | JsOp.neg | JsOp.inc | JsOp.dec | JsOp.post_inc | JsOp.post_dec | JsOp.not | JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.cmp_jump:
+									locTy[s] = TY_NUM; curStk[sp] = TY_NUM; changed = true;
+								case _:
+							}
+						}
+					case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
+						var s = code[p + 1];
+						if (curStk[sp - 1] != TY_UNK && locTy[s] == TY_UNK) { locTy[s] = curStk[sp - 1]; changed = true; }
+					case JsOp.push_num | JsOp.get_loc_add_num | JsOp.get_loc_sub_num | JsOp.get_loc_length:
+						curStk[sp] = TY_NUM;
+					case JsOp.get_loc_array_el:
+						curStk[sp] = (next < len && (code[next] == JsOp.get_field || code[next] == JsOp.get_field2 || code[next] == JsOp.put_field || code[next] == JsOp.get_length || code[next] == JsOp.get_array_el || code[next] == JsOp.put_array_el)) ? TY_REF : TY_UNK;
+					case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check:
+						curStk[sp] = TY_UNK;
+					case JsOp.push_this | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined | JsOp.null_ | JsOp.get_var | JsOp.object | JsOp.fclosure:
+						curStk[sp] = TY_REF;
+					case JsOp.to_string | JsOp.lnot | JsOp.is_undefined_or_null | JsOp.is_undefined | JsOp.is_null:
+						curStk[sp - 1] = TY_REF;
+					case JsOp.define_field:
+						curStk[sp - 2] = TY_REF;
+					case JsOp.array_from:
+						curStk[sp - code[p + 1]] = TY_REF;
+					case JsOp.get_field2:
+						curStk[sp] = TY_REF;
+					case JsOp.get_array_el2:
+						curStk[sp - 1] = TY_REF;
+					case JsOp.call | JsOp.call_method | JsOp.call_constructor:
+						var n = code[p + 1];
+						var retSp = op == JsOp.call ? sp - n - 1 : sp - n - 2;
+						// Propagate ref-param hints from monomorphic callee bytecode (e.g. measure(n) reads n.x -> n is TY_REF!)
+						if ((op == JsOp.call || op == JsOp.call_method) && b.callTargets != null && n > 0) {
+							var callee = b.callTargets.get(p);
+							if (callee != null && callee != Code.POLY_CALLEE && callee.code != null && callee.argCount == n) {
+								var cc = callee.code;
+								var cp = 0;
+								while (cp < cc.length) {
+									var cop = cc[cp];
+									if ((cop == JsOp.get_loc_field || cop == JsOp.get_loc_length || cop == JsOp.get_loc_array_el) && cc[cp + 1] < n) {
+										var ai = cc[cp + 1];
+										// Check if caller pushed a local into arg slot ai
+										var argSp = sp - n + ai;
+										if (curStk[argSp] == TY_UNK) { curStk[argSp] = TY_REF; }
+										// Also find if preceding get_loc loaded this arg
+										var scanP = p;
+										var backSp = sp;
+										// Simple scan for direct `get_loc s` in caller before call
+										var k = 0;
+										while (k < p) {
+											var kop = code[k];
+											var knext = k + 1 + JsOp.SIZE[kop];
+											if ((kop == JsOp.get_loc || kop == JsOp.get_loc_check) && spAt[k] == argSp && knext <= p) {
+												var ls = code[k + 1];
+												if (locTy[ls] == TY_UNK) { locTy[ls] = TY_REF; changed = true; }
+											}
+											k = knext;
+										}
+									}
+									cp += 1 + JsOp.SIZE[cop];
+								}
+							}
+						}
+						curStk[retSp] = op == JsOp.call_constructor ? TY_REF : TY_UNK;
+					case JsOp.get_field:
+						var ci = code[p + 1];
+						var dom = siteDom.get(ci);
+						curStk[sp - 1] = dom != null ? (dom.kind == SlotsJit.DOM_INT ? TY_NUM : TY_REF) : (siteIsNum.get(ci) == true ? TY_NUM : TY_REF);
+					case JsOp.get_loc_field | JsOp.get_this_field:
+						var ci = op == JsOp.get_loc_field ? code[p + 2] : code[p + 1];
+						var dom = siteDom.get(ci);
+						curStk[sp] = dom != null ? (dom.kind == SlotsJit.DOM_INT ? TY_NUM : TY_REF) : (siteIsNum.get(ci) == true ? TY_NUM : TY_REF);
+					case JsOp.get_length:
+						curStk[sp - 1] = TY_NUM;
+					case JsOp.get_array_el:
+						curStk[sp - 2] = (next < len && (code[next] == JsOp.get_field || code[next] == JsOp.get_field2 || code[next] == JsOp.put_field || code[next] == JsOp.get_length || code[next] == JsOp.get_array_el || code[next] == JsOp.put_array_el)) ? TY_REF : TY_UNK;
+					case JsOp.add:
+						curStk[sp - 2] = (curStk[sp - 2] == TY_REF || curStk[sp - 1] == TY_REF) ? TY_REF : TY_NUM;
+					case JsOp.sub | JsOp.mul | JsOp.div | JsOp.mod | JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr:
+						curStk[sp - 2] = TY_NUM;
+					case JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.eq | JsOp.neq | JsOp.strict_eq | JsOp.strict_neq:
+						curStk[sp - 2] = TY_REF;
+					case JsOp.neg | JsOp.plus | JsOp.inc | JsOp.dec | JsOp.not:
+						curStk[sp - 1] = TY_NUM;
+					case JsOp.post_inc | JsOp.post_dec:
+						curStk[sp - 1] = TY_NUM;
+						curStk[sp] = TY_NUM;
+					case JsOp.dup:
+						curStk[sp] = curStk[sp - 1];
+					case JsOp.swap:
+						var t = curStk[sp - 2]; curStk[sp - 2] = curStk[sp - 1]; curStk[sp - 1] = t;
+					case JsOp.nip:
+						curStk[sp - 2] = curStk[sp - 1];
+					case JsOp.dup1:
+						var a = curStk[sp - 2], bv = curStk[sp - 1];
+						curStk[sp - 2] = bv; curStk[sp - 1] = a; curStk[sp] = bv;
+					case JsOp.dup2:
+						curStk[sp] = curStk[sp - 2]; curStk[sp + 1] = curStk[sp - 1];
+					case JsOp.perm3:
+						var t = curStk[sp - 3]; curStk[sp - 3] = curStk[sp - 2]; curStk[sp - 2] = t;
+					case JsOp.rot3l:
+						var a = curStk[sp - 3]; curStk[sp - 3] = curStk[sp - 2]; curStk[sp - 2] = curStk[sp - 1]; curStk[sp - 1] = a;
+					case JsOp.rot3r:
+						var c = curStk[sp - 1]; curStk[sp - 1] = curStk[sp - 2]; curStk[sp - 2] = curStk[sp - 3]; curStk[sp - 3] = c;
+					case _:
+				}
+				p = next;
+			}
+		}
+		for (i in 0...lc) if (locTy[i] == TY_UNK) locTy[i] = TY_NUM;
+		function wantRefArrayEl(nextPc:Int, spAfter:Int):Bool {
+			if (nextPc >= len) return false;
+			switch code[nextPc] {
+				case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
+					return locTy[code[nextPc + 1]] == TY_REF;
+				case JsOp.get_field | JsOp.get_field2 | JsOp.put_field | JsOp.get_length | JsOp.get_array_el | JsOp.put_array_el | JsOp.call | JsOp.call_method:
+					return true;
+				case _:
+					// Check if this element is used as the callee of a subsequent JsOp.call (e.g. subs[i](value)!)
+					var scan = nextPc;
+					var steps = 0;
+					while (scan < len && steps++ < 6) {
+						var sop = code[scan];
+						var ssp = spAt[scan];
+						if (ssp < spAfter) break;
+						if (sop == JsOp.call && ssp - code[scan + 1] - 1 == spAfter - 1) return true;
+						if (sop == JsOp.goto_ || sop == JsOp.if_false || sop == JsOp.if_true || sop == JsOp.cmp_jump || sop == JsOp.return_ || sop == JsOp.return_undef) break;
+						scan += 1 + JsOp.SIZE[sop];
+					}
+					return false;
+			}
+		}
+		inline function wantRefNext(nextPc:Int, spAfter:Int, curIsRefVec:Vector<Bool>):Bool {
+			if (nextPc >= len) return true;
+			return switch code[nextPc] {
+				case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
+					locTy[code[nextPc + 1]] == TY_REF;
+				case JsOp.sub | JsOp.mul | JsOp.div | JsOp.mod | JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr
+					| JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.cmp_jump | JsOp.neg | JsOp.plus | JsOp.inc | JsOp.dec | JsOp.post_inc | JsOp.post_dec | JsOp.not:
+					false;
+				case JsOp.add:
+					spAfter >= 2 && curIsRefVec[lc + spAfter - 2];
+				case JsOp.return_:
+					false;
+				case _:
+					true;
+			};
+		}
+
+		// Build MFunc: fn(refs:I64, nums:I64, tags:I64, numConsts:I64, ctx:I64) -> I64
+		var mf = new MFunc("js_mir_" + compiledCount);
+		mf.params = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
+		mf.ret = MTy.I64;
+		var entry = mf.newBlock();
+		mf.entry = entry;
+
+		function emit(blk:MBlock, op:Op, ty:MTy):MIns {
+			var ins = new MIns(op, ty);
+			ins.id = mf.vals.length;
+			ins.block = blk;
+			mf.vals.push(ins);
+			blk.ins.push(ins);
+			return ins;
+		}
+		function i32Const(blk:MBlock, v:Int):Int {
+			var ins = emit(blk, Const, I32);
+			ins.imm = v;
+			return ins.id;
+		}
+		function i64Const(blk:MBlock, v:Int):Int {
+			var ins = emit(blk, Const, I64);
+			ins.imm = v;
+			ins.imm2 = v < 0 ? -1 : 0;
+			return ins.id;
+		}
+		function i64Const2(blk:MBlock, lo:Int, hi:Int):Int {
+			var ins = emit(blk, Const, I64);
+			ins.imm = lo;
+			ins.imm2 = hi;
+			return ins.id;
+		}
+		function f64Const(blk:MBlock, v:Float):Int {
+			var ins = emit(blk, ConstF, F64);
+			ins.f = v;
+			return ins.id;
+		}
+		function bin(blk:MBlock, op:Op, ty:MTy, a:Int, b:Int):Int {
+			var ins = emit(blk, op, ty);
+			ins.a = a;
+			ins.b = b;
+			return ins.id;
+		}
+		function un(blk:MBlock, op:Op, ty:MTy, a:Int):Int {
+			var ins = emit(blk, op, ty);
+			ins.a = a;
+			return ins.id;
+		}
+		function cmp(blk:MBlock, cond:Cond, a:Int, b:Int):Int {
+			var ins = emit(blk, Cmp, I32);
+			ins.imm = cond;
+			ins.a = a;
+			ins.b = b;
+			return ins.id;
+		}
+		function load(blk:MBlock, ty:MTy, base:Int, disp:Int, size:Int, mem:Int, signed = false, idx = -1, scale = 0):Int {
+			var ins = emit(blk, Load, ty);
+			ins.a = base;
+			ins.b = idx;
+			ins.imm = disp;
+			ins.imm2 = scale;
+			ins.size = size;
+			ins.signed = signed;
+			ins.mem = mem;
+			return ins.id;
+		}
+		function store(blk:MBlock, base:Int, val:Int, disp:Int, size:Int, mem:Int, idx = -1, scale = 0):Void {
+			var ins = emit(blk, Store, Void);
+			ins.a = base;
+			ins.b = idx;
+			ins.c = val;
+			ins.imm = disp;
+			ins.imm2 = scale;
+			ins.size = size;
+			ins.mem = mem;
+		}
+		function addEdge(from:MBlock, to:MBlock):Void {
+			from.succs.push(to);
+			to.preds.push(from);
+		}
+		function jmp(from:MBlock, to:MBlock):Void {
+			var ins = emit(from, Jmp, Void);
+			ins.targets = Vector.fromArrayCopy([to]);
+			addEdge(from, to);
+		}
+		function br(from:MBlock, cond:Int, tBlk:MBlock, fBlk:MBlock):Void {
+			var ins = emit(from, Br, Void);
+			ins.a = cond;
+			ins.targets = Vector.fromArrayCopy([tBlk, fBlk]);
+			addEdge(from, tBlk);
+			addEdge(from, fBlk);
+		}
+		function select(blk:MBlock, ty:MTy, cond:Int, tVal:Int, fVal:Int):Int {
+			var ins = emit(blk, Select, ty);
+			ins.a = cond;
+			ins.b = tVal;
+			ins.c = fVal;
+			return ins.id;
+		}
+		function ret(blk:MBlock, val:Int):Void {
+			var ins = emit(blk, Ret, Void);
+			ins.a = val;
+		}
+
+		// Parameters
+		var pRefs = emit(entry, Param, I64); pRefs.imm = 0;
+		var pNums = emit(entry, Param, I64); pNums.imm = 1;
+		var pTags = emit(entry, Param, I64); pTags.imm = 2;
+		var pNConsts = emit(entry, Param, I64); pNConsts.imm = 3;
+		var pCtx = emit(entry, Param, I64); pCtx.imm = 4;
+
+		var pSelf = load(entry, I64, pCtx.id, CTX_SELF, 8, Opt.MCallOnly);
+		var pTypeFlags = load(entry, I64, pCtx.id, CTX_TYPE_FLAGS, 8, Opt.MConst);
+
+		// Shared @cold entry bailout block (returns -1 -> clean atomic fallback to SlotsJit at pc=0)
+		var entryBailBlk = mf.newBlock();
+		entryBailBlk.cold = true;
+		ret(entryBailBlk, i64Const(entryBailBlk, -1));
+
+		// Create MIR blocks for each JS bytecode basic block header
+		var pcToBlk = new Map<Int, MBlock>();
+		var headerPcs:Array<Int> = [];
+		for (p in 0...len) {
+			if (spAt[p] >= 0 && isHeader[p]) {
+				pcToBlk.set(p, mf.newBlock());
+				headerPcs.push(p);
+			}
+		}
+
+		var numVars = lc + ms;
+		var varTy = new Vector<MTy>(numVars);
+		for (i in 0...lc) varTy[i] = locTy[i] == TY_REF ? MTy.I64 : MTy.F64;
+		for (i in 0...ms) varTy[lc + i] = stkTy[i] == TY_REF ? MTy.I64 : MTy.F64;
+
+		// Entry block: load parameters with type guards, initialize remaining locals
+		var cur = entry;
+		var entryVals = new Vector<Int>(numVars);
+		for (i in 0...numVars) entryVals[i] = -1;
+		var argc = b.argCount;
+		var cZeroI32 = i32Const(entry, 0);
+		for (i in 0...argc) {
+			var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
+			var okBlk = mf.newBlock();
+			if (locTy[i] == TY_REF) {
+				br(cur, cmp(cur, CEq, tag, cZeroI32), okBlk, entryBailBlk);
+				cur = okBlk;
+				entryVals[i] = load(cur, I64, pRefs.id, i * 8, 8, Opt.MConst);
+			} else {
+				br(cur, cmp(cur, CNe, tag, cZeroI32), okBlk, entryBailBlk);
+				cur = okBlk;
+				entryVals[i] = load(cur, F64, pNums.id, i * 8, 8, Opt.MConst);
+			}
+		}
+		var zeroF = f64Const(cur, 0.0);
+		var zeroP = i64Const(cur, 0);
+		for (i in argc...lc) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
+		for (i in 0...ms) entryVals[lc + i] = varTy[lc + i] == MTy.I64 ? zeroP : zeroF;
+		jmp(cur, pcToBlk.get(0));
+
+		// Track cross-block variable reads for SsaReader
+		var blkEnds = new Map<Int, Vector<Int>>();
+		var blkReads:Array<{blk:MBlock, v:Int, placeholder:MIns}> = [];
+
+		var entryEnd = new Vector<Int>(numVars);
+		for (i in 0...numVars) entryEnd[i] = entryVals[i];
+		blkEnds.set(cur.id, entryEnd);
+
+		// Pass 2: Lower each JS basic block
+		for (hi in 0...headerPcs.length) {
+			var startPc = headerPcs[hi];
+			var startBlk = pcToBlk.get(startPc);
+			var curB = startBlk;
+			var curVals = new Vector<Int>(numVars);
+			for (i in 0...numVars) curVals[i] = -1;
+			var curIsRef = new Vector<Bool>(numVars);
+			for (i in 0...lc) curIsRef[i] = locTy[i] == TY_REF;
+			for (i in 0...ms) curIsRef[lc + i] = stkTy[i] == TY_REF;
+			var slotKey = new Vector<Null<String>>(numVars);
+			// Optional cached I32 SSA value for intra-block bitwise chaining (eliminates I2F->F2I round-trips; Opt DCE drops dead I2F!)
+			var curI32 = new Vector<Int>(numVars);
+			for (i in 0...numVars) curI32[i] = -1;
+
+			function readVar(v:Int):Int {
+				if (curVals[v] >= 0) return curVals[v];
+				var ph = emit(curB, Copy, varTy[v]);
+				blkReads.push({blk: startBlk, v: v, placeholder: ph});
+				curVals[v] = ph.id;
+				return ph.id;
+			}
+			inline function writeVar(v:Int, id:Int, isRef:Bool):Void {
+				curVals[v] = id;
+				curIsRef[v] = isRef;
+				slotKey[v] = null;
+				curI32[v] = -1;
+			}
+			inline function readI32(v:Int):Int {
+				return curI32[v] >= 0 ? curI32[v] : un(curB, Trunc, I32, un(curB, F2I, I64, readVar(v)));
+			}
+
+			// Create a @cold bailout block at `(pc, sp)`:
+			// - If `!hasSideEffect`: returns shared `entryBailBlk` (zero flushes, atomic rollback!).
+			// - If `hasSideEffect`: flushes all live locals 0..lc-1 & stack 0..sp-1 to Slots.nums/tags + off-heap bailRefs,
+			//   records ref bitmask in ctx, and returns `-(0x40000000 | (pc << 8) | sp)` for Run.jitResume(f)!
+			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1):MBlock {
+				if (!hasSideEffect || (bailPc == 0 && bailSp == 0 && resumeSp <= 0)) return entryBailBlk;
+				var bb = mf.newBlock();
+				bb.cold = true;
+				var bRefsPtr = load(bb, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+				var cOne = i32Const(bb, 1);
+				var cZero = i32Const(bb, 0);
+				var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0, maskHi1 = 0;
+				var totalSlots = lc + bailSp;
+				for (s in 0...totalSlots) {
+					var valId:Int;
+					var isR = curIsRef[s];
+					if (curVals[s] >= 0) {
+						valId = curVals[s];
+					} else {
+						var ph = emit(bb, Copy, varTy[s]);
+						blkReads.push({blk: startBlk, v: s, placeholder: ph});
+						valId = ph.id;
+						isR = varTy[s] == MTy.I64;
+					}
+					if (isR) {
+						store(bb, bRefsPtr, valId, s * 8, 8, Opt.MFrame);
+						store(bb, pTags.id, cZero, s, 1, Opt.MFrame);
+						if (s < 32) maskLo0 |= (1 << s)
+						else if (s < 64) maskLo1 |= (1 << (s - 32))
+						else if (s < 96) maskHi0 |= (1 << (s - 64))
+						else if (s < 128) maskHi1 |= (1 << (s - 96));
+					} else {
+						store(bb, pNums.id, valId, s * 8, 8, Opt.MFrame);
+						store(bb, pTags.id, cOne, s, 1, Opt.MFrame);
+					}
+				}
+				store(bb, pCtx.id, i64Const2(bb, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
+				store(bb, pCtx.id, i64Const2(bb, maskHi0, maskHi1), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
+				var encSp = resumeSp >= 0 ? resumeSp : bailSp;
+				var enc = -(0x40000000 | (bailPc << 8) | encSp);
+				ret(bb, i64Const(bb, enc));
+				return bb;
+			}
+
+			// Guard helpers (branch to `bail` on failure)
+			function guardJsObj(blk:MBlock, objV:Int, bail:MBlock):MBlock {
+				var notNullBlk = mf.newBlock();
+				br(blk, cmp(blk, CNe, objV, i64Const(blk, 0)), notNullBlk, bail);
+				var ti = load(notNullBlk, I32, objV, -8, 2, Opt.MConst);
+				var ti64 = un(notNullBlk, ZExt, I64, ti);
+				var tf = load(notNullBlk, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti64, 1);
+				var okObjBlk = mf.newBlock();
+				var isObj = bin(notNullBlk, And, I32, tf, i32Const(notNullBlk, 1)); // TF_JSOBJ
+				br(notNullBlk, cmp(notNullBlk, CNe, isObj, i32Const(notNullBlk, 0)), okObjBlk, bail);
+				return okObjBlk;
+			}
+
+			function unboxNum(blk:MBlock, refV:Int, bail:MBlock):{blk:MBlock, val:Int} {
+				var notNullBlk = mf.newBlock();
+				br(blk, cmp(blk, CNe, refV, i64Const(blk, 0)), notNullBlk, bail);
+				var ti = load(notNullBlk, I32, refV, -8, 2, Opt.MConst);
+				var isFlt = cmp(notNullBlk, CEq, ti, i32Const(notNullBlk, Types.T_BOXFLOAT));
+				var fltBlk = mf.newBlock(), chkIntBlk = mf.newBlock(), intBlk = mf.newBlock(), joinBlk = mf.newBlock();
+				br(notNullBlk, isFlt, fltBlk, chkIntBlk);
+				var fv = load(fltBlk, F64, refV, 0, 8, Opt.MConst);
+				jmp(fltBlk, joinBlk);
+				var isInt = cmp(chkIntBlk, CEq, ti, i32Const(chkIntBlk, Types.T_BOXINT));
+				br(chkIntBlk, isInt, intBlk, bail);
+				var iv = load(intBlk, I32, refV, 0, 4, Opt.MConst);
+				var ifv = un(intBlk, I2F, F64, iv);
+				jmp(intBlk, joinBlk);
+				var phi = emit(joinBlk, Phi, F64);
+				phi.args = Vector.fromArrayCopy([fv, ifv]);
+				return {blk: joinBlk, val: phi.id};
+			}
+
+			function emitGetFieldMir(blk:MBlock, objV:Int, ci:Int, bail:MBlock):{blk:MBlock, val:Int, isNum:Bool} {
+				var dom = siteDom.get(ci);
+				if (dom != null) {
+					// Direct inline DOM getter in MIR (hoistable & CSE-able by hxmc.Opt!)
+					var curB = blk;
+					var epochPtr = load(curB, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst);
+					var curEpoch = load(curB, I32, epochPtr, 0, 4, Opt.MCallOnly);
+					var epOk = mf.newBlock();
+					br(curB, cmp(curB, CEq, curEpoch, i32Const(curB, dom.epoch)), epOk, bail);
+					curB = epOk;
+					var nnBlk = mf.newBlock();
+					br(curB, cmp(curB, CNe, objV, i64Const(curB, 0)), nnBlk, bail);
+					curB = nnBlk;
+					var dInfo = load(curB, I64, pCtx.id, CTX_DOM_INFO, 8, Opt.MConst);
+					var tDom = load(curB, I32, dInfo, 0, 4, Opt.MConst);
+					var objTi = load(curB, I32, objV, -8, 2, Opt.MConst);
+					var domOk = mf.newBlock();
+					br(curB, cmp(curB, CEq, objTi, tDom), domOk, bail);
+					curB = domOk;
+					// Shape check (1..4 seen JsDom shapes)
+					var shape = load(curB, I64, objV, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+					var sid = load(curB, I32, shape, SlotsJit.offShapeId, 4, Opt.MConst);
+					var shapeOk = mf.newBlock();
+					for (k in 0...dom.shapes.length) {
+						var nextCheck = k < dom.shapes.length - 1 ? mf.newBlock() : bail;
+						br(curB, cmp(curB, CEq, sid, i32Const(curB, dom.shapes[k])), shapeOk, nextCheck);
+						curB = nextCheck;
+					}
+					curB = shapeOk;
+					var offTarget = un(curB, ZExt, I64, load(curB, I32, dInfo, 4, 4, Opt.MConst));
+					var target = load(curB, I64, objV, 0, 8, Opt.MConst, false, offTarget, 1);
+					var tnn = mf.newBlock();
+					br(curB, cmp(curB, CNe, target, i64Const(curB, 0)), tnn, bail);
+					curB = tnn;
+					var tFlagsPtr = load(curB, I64, dInfo, 24, 8, Opt.MConst);
+					var tgtTi = un(curB, ZExt, I64, load(curB, I32, target, -8, 2, Opt.MConst));
+					var df = load(curB, I32, tFlagsPtr, 0, 1, Opt.MConst, false, tgtTi, 1);
+					var reqBit = (dom.kind == SlotsJit.DOM_EL_STR || dom.kind == SlotsJit.DOM_EL_CACHED_STR) ? 2 : 1;
+					var tgtOk = mf.newBlock();
+					br(curB, cmp(curB, CNe, bin(curB, And, I32, df, i32Const(curB, reqBit)), i32Const(curB, 0)), tgtOk, bail);
+					curB = tgtOk;
+					if (dom.kind == SlotsJit.DOM_INT) {
+						var iv = load(curB, I32, target, dom.off, 4, Opt.MFieldAt + 2);
+						return {blk: curB, val: un(curB, I2F, F64, iv), isNum: true};
+					} else if (dom.kind == SlotsJit.DOM_EL_STR) {
+						var sv = load(curB, I64, target, dom.off, 8, Opt.MFieldAt + 3);
+						return {blk: curB, val: sv, isNum: false};
+					} else if (dom.kind == SlotsJit.DOM_EL_CACHED_STR) {
+						var offIc = un(curB, ZExt, I64, load(curB, I32, dInfo, 16, 4, Opt.MConst));
+						var icSt = load(curB, I32, target, 0, 4, Opt.MFieldAt + 4, false, offIc, 1);
+						var cleanBlk = mf.newBlock();
+						br(curB, cmp(curB, CEq, bin(curB, And, I32, icSt, i32Const(curB, 1)), i32Const(curB, 0)), cleanBlk, bail);
+						curB = cleanBlk;
+						var sv = load(curB, I64, target, dom.off, 8, Opt.MFieldAt + 5);
+						var emptyS = load(curB, I64, pCtx.id, CTX_EMPTY_STR, 8, Opt.MConst);
+						var isNn = cmp(curB, CNe, sv, i64Const(curB, 0));
+						return {blk: curB, val: select(curB, I64, isNn, sv, emptyS), isNum: false};
+					} else {
+						// DOM_NODE / DOM_OWNER_DOC / DOM_PARENT_EL
+						var nodeV = load(curB, I64, target, dom.off, 8, Opt.MFieldAt + 3);
+						var isNull = cmp(curB, CEq, nodeV, i64Const(curB, 0));
+						var nullBlk = mf.newBlock(), wrapBlk = mf.newBlock(), joinBlk = mf.newBlock();
+						if (dom.kind == SlotsJit.DOM_OWNER_DOC) {
+							var offNt = un(curB, ZExt, I64, load(curB, I32, dInfo, 12, 4, Opt.MConst));
+							var nt = load(curB, I32, target, 0, 4, Opt.MConst, false, offNt, 1);
+							var isDoc = cmp(curB, CEq, nt, i32Const(curB, 9));
+							var notDocBlk = mf.newBlock();
+							br(curB, isDoc, nullBlk, notDocBlk);
+							br(notDocBlk, isNull, nullBlk, wrapBlk);
+						} else {
+							br(curB, isNull, nullBlk, wrapBlk);
+						}
+						var nullZero = i64Const(nullBlk, 0);
+						jmp(nullBlk, joinBlk);
+						var wCur = wrapBlk;
+						if (dom.kind == SlotsJit.DOM_PARENT_EL) {
+							var offNt = un(wCur, ZExt, I64, load(wCur, I32, dInfo, 12, 4, Opt.MConst));
+							var pnt = load(wCur, I32, nodeV, 0, 4, Opt.MConst, false, offNt, 1);
+							var isElBlk = mf.newBlock();
+							br(wCur, cmp(wCur, CEq, pnt, i32Const(wCur, 1)), isElBlk, nullBlk);
+							wCur = isElBlk;
+						}
+						var offRare = un(wCur, ZExt, I64, load(wCur, I32, dInfo, 8, 4, Opt.MConst));
+						var rare = load(wCur, I64, nodeV, 0, 8, Opt.MFieldAt + 6, false, offRare, 1);
+						var rOk = mf.newBlock();
+						br(wCur, cmp(wCur, CNe, rare, i64Const(wCur, 0)), rOk, bail);
+						var offScr = un(rOk, ZExt, I64, load(rOk, I32, dInfo, 20, 4, Opt.MConst));
+						var scr = load(rOk, I64, rare, 0, 8, Opt.MFieldAt + 7, false, offScr, 1);
+						var sOk = mf.newBlock();
+						br(rOk, cmp(rOk, CNe, scr, i64Const(rOk, 0)), sOk, bail);
+						jmp(sOk, joinBlk);
+						var phi = emit(joinBlk, Phi, I64);
+						phi.args = Vector.fromArrayCopy([nullZero, scr]);
+						return {blk: joinBlk, val: phi.id, isNum: false};
+					}
+				}
+
+				var curB = guardJsObj(blk, objV, bail);
+				var shape = load(curB, I64, objV, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+				var sid = load(curB, I32, shape, SlotsJit.offShapeId, 4, Opt.MConst);
+				var sids = siteShapes.get(ci);
+				var sls = siteSlots.get(ci);
+				var bn = sids.length;
+				var wantNum = siteIsNum.get(ci) == true;
+
+				inline function loadSlot(b0:MBlock, sl:Int):Int {
+					if (sl < JsObject.INLINE) {
+						return load(b0, I64, objV, SlotsJit.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
+					} else {
+						var oi = sl - JsObject.INLINE;
+						var arr = load(b0, I64, objV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
+						var data = load(b0, I64, arr, 8, 8, Opt.MHdr);
+						return load(b0, I64, data, oi * 8, 8, Opt.MElem);
+					}
+				}
+
+				var rawRef:Int;
+				if (bn == 1) {
+					var hitBlk = mf.newBlock();
+					br(curB, cmp(curB, CEq, sid, i32Const(curB, sids[0])), hitBlk, bail);
+					curB = hitBlk;
+					rawRef = loadSlot(curB, sls[0]);
+				} else {
+					var joinBlk = mf.newBlock();
+					var phiArgs:Array<Int> = [];
+					for (k in 0...bn) {
+						var hitBlk = mf.newBlock();
+						var nextBlk = k < bn - 1 ? mf.newBlock() : bail;
+						br(curB, cmp(curB, CEq, sid, i32Const(curB, sids[k])), hitBlk, nextBlk);
+						var rv = loadSlot(hitBlk, sls[k]);
+						jmp(hitBlk, joinBlk);
+						phiArgs.push(rv);
+						curB = nextBlk;
+					}
+					var phi = emit(joinBlk, Phi, I64);
+					phi.args = Vector.fromArrayCopy(phiArgs);
+					curB = joinBlk;
+					rawRef = phi.id;
+				}
+				if (wantNum) {
+					var ub = unboxNum(curB, rawRef, bail);
+					return {blk: ub.blk, val: ub.val, isNum: true};
+				}
+				return {blk: curB, val: rawRef, isNum: false};
+			}
+
+			// Array / TypedArray element read (handles JsArray.nums, JsArray.items, and JsTypedArray UINT32/INT32/FLOAT64/UINT8!)
+			function emitGetArrayElMir(blk:MBlock, arrV:Int, idxF:Int, wantRef:Bool, bail:MBlock):{blk:MBlock, val:Int, isRef:Bool} {
+				var nnBlk = mf.newBlock();
+				br(blk, cmp(blk, CNe, arrV, i64Const(blk, 0)), nnBlk, bail);
+				var ti = load(nnBlk, I32, arrV, -8, 2, Opt.MConst);
+				var ti64 = un(nnBlk, ZExt, I64, ti);
+				var tf = load(nnBlk, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti64, 1);
+				var idxI = un(nnBlk, F2I, I32, idxF);
+				var idxBack = un(nnBlk, I2F, F64, idxI);
+				var exactBlk = mf.newBlock();
+				br(nnBlk, cmp(nnBlk, FEq, idxF, idxBack), exactBlk, bail);
+
+				if (wantRef) {
+					// Dense JsArray.items (object/ref array)
+					var arrOk = mf.newBlock();
+					br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), arrOk, bail);
+					var itemsArr = load(arrOk, I64, arrV, SlotsJit.offArrItems, 8, Opt.MHdr);
+					var hasItems = mf.newBlock();
+					br(arrOk, cmp(arrOk, CNe, itemsArr, i64Const(arrOk, 0)), hasItems, bail);
+					var alen = load(hasItems, I32, itemsArr, 0, 4, Opt.MHdr);
+					var inBnd = mf.newBlock();
+					br(hasItems, cmp(hasItems, CULt, idxI, alen), inBnd, bail);
+					var data = load(inBnd, I64, itemsArr, 8, 8, Opt.MHdr);
+					var idx64 = un(inBnd, ZExt, I64, idxI);
+					var el = load(inBnd, I64, data, 0, 8, Opt.MElem, false, idx64, 8);
+					// Check not hole (tHole)
+					var notHole = mf.newBlock(), checkHole = mf.newBlock();
+					br(inBnd, cmp(inBnd, CEq, el, i64Const(inBnd, 0)), notHole, checkHole);
+					var elTi = load(checkHole, I32, el, -8, 2, Opt.MConst);
+					br(checkHole, cmp(checkHole, CNe, elTi, i32Const(checkHole, SlotsJit.tHole)), notHole, bail);
+					return {blk: notHole, val: el, isRef: true};
+				}
+
+				// Numeric read: JsArray.nums OR JsTypedArray (UINT32 / INT32 / FLOAT64 / UINT8)
+				var jsArrBlk = mf.newBlock(), taCheckBlk = mf.newBlock(), joinBlk = mf.newBlock();
+				br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), jsArrBlk, taCheckBlk);
+
+				// JsArray.nums
+				var numsArr = load(jsArrBlk, I64, arrV, SlotsJit.offArrNums, 8, Opt.MHdr);
+				var hasNums = mf.newBlock();
+				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, bail);
+				var nlen = load(hasNums, I32, numsArr, 0, 4, Opt.MHdr);
+				var nInBnd = mf.newBlock();
+				br(hasNums, cmp(hasNums, CULt, idxI, nlen), nInBnd, bail);
+				var ndata = load(nInBnd, I64, numsArr, 8, 8, Opt.MHdr);
+				var idx64A = un(nInBnd, ZExt, I64, idxI);
+				var elA = load(nInBnd, F64, ndata, 0, 8, Opt.MElem, false, idx64A, 8);
+				jmp(nInBnd, joinBlk);
+
+				// JsTypedArray
+				var taBlk = mf.newBlock();
+				br(taCheckBlk, cmp(taCheckBlk, CNe, bin(taCheckBlk, And, I32, tf, i32Const(taCheckBlk, 128)), i32Const(taCheckBlk, 0)), taBlk, bail);
+				var taCount = load(taBlk, I32, arrV, SlotsJit.offTaCount, 4, Opt.MHdr);
+				var taInBnd = mf.newBlock();
+				br(taBlk, cmp(taBlk, CULt, idxI, taCount), taInBnd, bail);
+				var taBuf = load(taInBnd, I64, arrV, SlotsJit.offTaBuffer, 8, Opt.MConst);
+				var taBytes = load(taInBnd, I64, taBuf, SlotsJit.offBufData, 8, Opt.MHdr);
+				var taDataOk = mf.newBlock();
+				br(taInBnd, cmp(taInBnd, CNe, taBytes, i64Const(taInBnd, 0)), taDataOk, bail);
+				var rawPtr = load(taDataOk, I64, taBytes, SlotsJit.offBytesB, 8, Opt.MHdr);
+				var taOff = un(taDataOk, ZExt, I64, load(taDataOk, I32, arrV, SlotsJit.offTaOffset, 4, Opt.MConst));
+				var basePtr = bin(taDataOk, Add, I64, rawPtr, taOff);
+				var taKind = load(taDataOk, I32, arrV, SlotsJit.offTaKind, 4, Opt.MConst);
+				var idx64T = un(taDataOk, ZExt, I64, idxI);
+
+				// UINT32 (5) | INT32 (4) | FLOAT64 (8) | UINT8 (1)
+				var u32Blk = mf.newBlock(), notU32 = mf.newBlock();
+				br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, TypedArrays.UINT32)), u32Blk, notU32);
+				var u32v = un(u32Blk, I2F, F64, un(u32Blk, ZExt, I64, load(u32Blk, I32, basePtr, 0, 4, Opt.MElem, false, idx64T, 4)));
+				jmp(u32Blk, joinBlk);
+
+				var i32Blk = mf.newBlock(), notI32 = mf.newBlock();
+				br(notU32, cmp(notU32, CEq, taKind, i32Const(notU32, TypedArrays.INT32)), i32Blk, notI32);
+				var i32v = un(i32Blk, I2F, F64, load(i32Blk, I32, basePtr, 0, 4, Opt.MElem, false, idx64T, 4));
+				jmp(i32Blk, joinBlk);
+
+				var f64Blk = mf.newBlock(), notF64 = mf.newBlock();
+				br(notI32, cmp(notI32, CEq, taKind, i32Const(notI32, TypedArrays.FLOAT64)), f64Blk, notF64);
+				var f64v = load(f64Blk, F64, basePtr, 0, 8, Opt.MElem, false, idx64T, 8);
+				jmp(f64Blk, joinBlk);
+
+				var u8Blk = mf.newBlock();
+				br(notF64, cmp(notF64, CEq, taKind, i32Const(notF64, TypedArrays.UINT8)), u8Blk, bail);
+				var u8v = un(u8Blk, I2F, F64, load(u8Blk, I32, basePtr, 0, 1, Opt.MElem, false, idx64T, 1));
+				jmp(u8Blk, joinBlk);
+
+				var phi = emit(joinBlk, Phi, F64);
+				phi.args = Vector.fromArrayCopy([elA, u32v, i32v, f64v, u8v]);
+				return {blk: joinBlk, val: phi.id, isRef: false};
+			}
+
+			// Array / TypedArray numeric element write (zero GC barriers!)
+			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock):MBlock {
+				var nnBlk = mf.newBlock();
+				br(blk, cmp(blk, CNe, arrV, i64Const(blk, 0)), nnBlk, bail);
+				var ti = load(nnBlk, I32, arrV, -8, 2, Opt.MConst);
+				var ti64 = un(nnBlk, ZExt, I64, ti);
+				var tf = load(nnBlk, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti64, 1);
+				var idxI = un(nnBlk, F2I, I32, idxF);
+				var idxBack = un(nnBlk, I2F, F64, idxI);
+				var exactBlk = mf.newBlock();
+				br(nnBlk, cmp(nnBlk, FEq, idxF, idxBack), exactBlk, bail);
+
+				var jsArrBlk = mf.newBlock(), taCheckBlk = mf.newBlock(), joinBlk = mf.newBlock();
+				br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), jsArrBlk, taCheckBlk);
+
+				// JsArray.nums write (guard !NOT_EXTENSIBLE && arrayShapeId)
+				var numsArr = load(jsArrBlk, I64, arrV, SlotsJit.offArrNums, 8, Opt.MHdr);
+				var hasNums = mf.newBlock();
+				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, bail);
+				var nlen = load(hasNums, I32, numsArr, 0, 4, Opt.MHdr);
+				var nInBnd = mf.newBlock();
+				br(hasNums, cmp(hasNums, CULt, idxI, nlen), nInBnd, bail);
+				var ndata = load(nInBnd, I64, numsArr, 8, 8, Opt.MHdr);
+				var idx64A = un(nInBnd, ZExt, I64, idxI);
+				store(nInBnd, ndata, valF, 0, 8, Opt.MElem, idx64A, 8);
+				jmp(nInBnd, joinBlk);
+
+				// JsTypedArray write (UINT32 / INT32 / FLOAT64 / UINT8)
+				var taBlk = mf.newBlock();
+				br(taCheckBlk, cmp(taCheckBlk, CNe, bin(taCheckBlk, And, I32, tf, i32Const(taCheckBlk, 128)), i32Const(taCheckBlk, 0)), taBlk, bail);
+				var taCount = load(taBlk, I32, arrV, SlotsJit.offTaCount, 4, Opt.MHdr);
+				var taInBnd = mf.newBlock();
+				br(taBlk, cmp(taBlk, CULt, idxI, taCount), taInBnd, bail);
+				var taBuf = load(taInBnd, I64, arrV, SlotsJit.offTaBuffer, 8, Opt.MConst);
+				var taBytes = load(taInBnd, I64, taBuf, SlotsJit.offBufData, 8, Opt.MHdr);
+				var taDataOk = mf.newBlock();
+				br(taInBnd, cmp(taInBnd, CNe, taBytes, i64Const(taInBnd, 0)), taDataOk, bail);
+				var rawPtr = load(taDataOk, I64, taBytes, SlotsJit.offBytesB, 8, Opt.MHdr);
+				var taOff = un(taDataOk, ZExt, I64, load(taDataOk, I32, arrV, SlotsJit.offTaOffset, 4, Opt.MConst));
+				var basePtr = bin(taDataOk, Add, I64, rawPtr, taOff);
+				var taKind = load(taDataOk, I32, arrV, SlotsJit.offTaKind, 4, Opt.MConst);
+				var idx64T = un(taDataOk, ZExt, I64, idxI);
+
+				var u32Blk = mf.newBlock(), notU32 = mf.newBlock();
+				br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, TypedArrays.UINT32)), u32Blk, notU32);
+				// Truncate F64 -> I64 -> low 32 bits (exact JS ToUint32 for values in [0, 2^32))
+				var u32w = un(u32Blk, Trunc, I32, un(u32Blk, F2I, I64, valF));
+				store(u32Blk, basePtr, u32w, 0, 4, Opt.MElem, idx64T, 4);
+				jmp(u32Blk, joinBlk);
+
+				var i32Blk = mf.newBlock(), notI32 = mf.newBlock();
+				br(notU32, cmp(notU32, CEq, taKind, i32Const(notU32, TypedArrays.INT32)), i32Blk, notI32);
+				var i32w = un(i32Blk, Trunc, I32, un(i32Blk, F2I, I64, valF));
+				store(i32Blk, basePtr, i32w, 0, 4, Opt.MElem, idx64T, 4);
+				jmp(i32Blk, joinBlk);
+
+				var f64Blk = mf.newBlock(), notF64 = mf.newBlock();
+				br(notI32, cmp(notI32, CEq, taKind, i32Const(notI32, TypedArrays.FLOAT64)), f64Blk, notF64);
+				store(f64Blk, basePtr, valF, 0, 8, Opt.MElem, idx64T, 8);
+				jmp(f64Blk, joinBlk);
+
+				var u8Blk = mf.newBlock();
+				br(notF64, cmp(notF64, CEq, taKind, i32Const(notF64, TypedArrays.UINT8)), u8Blk, bail);
+				var u8w = un(u8Blk, Trunc, I32, un(u8Blk, F2I, I64, valF));
+				store(u8Blk, basePtr, u8w, 0, 1, Opt.MElem, idx64T, 1);
+				jmp(u8Blk, joinBlk);
+
+				return joinBlk;
+			}
+
+			// Shared GC-safe mir_call(kind=5) helper: flushes live locals + stack (up to 128 slots),
+			// invokes mir_call(op, liveTotal, p + 1, 5, liveTotal), checks throw, and reloads live refs.
+			function emitMirStep(stepOp:Int, stepPc:Int, liveTotal:Int, reloadEnd:Int):Int {
+				hasGcCall = true;
+				var bRefsP = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+				var cOne = i32Const(curB, 1), cZero = i32Const(curB, 0);
+				var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0, maskHi1 = 0;
+				for (s in 0...liveTotal) {
+					var valId = readVar(s);
+					if (curIsRef[s]) {
+						store(curB, bRefsP, valId, s * 8, 8, Opt.MFrame);
+						store(curB, pTags.id, cZero, s, 1, Opt.MFrame);
+						if (s < 32) maskLo0 |= (1 << s)
+						else if (s < 64) maskLo1 |= (1 << (s - 32))
+						else if (s < 96) maskHi0 |= (1 << (s - 64))
+						else if (s < 128) maskHi1 |= (1 << (s - 96));
+					} else {
+						store(curB, pNums.id, valId, s * 8, 8, Opt.MFrame);
+						store(curB, pTags.id, cOne, s, 1, Opt.MFrame);
+					}
+				}
+				store(curB, pCtx.id, i64Const2(curB, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
+				store(curB, pCtx.id, i64Const2(curB, maskHi0, maskHi1), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
+				var fnPtr = load(curB, I64, pCtx.id, CTX_MIR_CALL, 8, Opt.MConst);
+				var callIns = emit(curB, Call, I32);
+				callIns.a = fnPtr;
+				callIns.args = Vector.fromArrayCopy([i32Const(curB, stepOp), i32Const(curB, liveTotal), i32Const(curB, stepPc + 1), i32Const(curB, 5), i32Const(curB, liveTotal)]);
+				callIns.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
+				var okStep = mf.newBlock(), throwStep = mf.newBlock();
+				throwStep.cold = true;
+				ret(throwStep, i64Const(throwStep, -2));
+				br(curB, cmp(curB, CEq, callIns.id, i32Const(curB, 0)), okStep, throwStep);
+				curB = okStep;
+				var bRefsP2 = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+				for (s in 0...reloadEnd) if (curIsRef[s]) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true);
+				return bRefsP2;
+			}
+
+			var p = startPc;
+			var sp = spAt[p];
+			var terminated = false;
+			while (p < len && !terminated) {
+				if (p != startPc && isHeader[p]) {
+					jmp(curB, pcToBlk.get(p));
+					terminated = true;
+					break;
+				}
+				var op = code[p];
+				var next = p + 1 + JsOp.SIZE[op];
+				switch op {
+					case JsOp.set_loc_uninitialized | JsOp.nop:
+						// no-op
+					case JsOp.push_num:
+						var nv = b.numConsts[code[p + 1]];
+						writeVar(lc + sp, f64Const(curB, nv), false);
+						var ni = Std.int(nv);
+						if ((ni : Float) == nv) curI32[lc + sp] = i32Const(curB, ni);
+						sp++;
+					case JsOp.push_const:
+						var constsP = load(curB, I64, pCtx.id, CTX_CONSTS, 8, Opt.MCallOnly);
+						writeVar(lc + sp, load(curB, I64, constsP, code[p + 1] * 8, 8, Opt.MCallOnly), true);
+						sp++;
+					case JsOp.push_this:
+						writeVar(lc + sp, load(curB, I64, pCtx.id, CTX_SELF, 8, Opt.MCallOnly), true);
+						sp++;
+					case JsOp.push_true:
+						writeVar(lc + sp, load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst), true);
+						sp++;
+					case JsOp.push_false:
+						writeVar(lc + sp, load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst), true);
+						sp++;
+					case JsOp.undefined:
+						writeVar(lc + sp, load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst), true);
+						sp++;
+					case JsOp.null_:
+						writeVar(lc + sp, i64Const(curB, 0), true);
+						sp++;
+					case JsOp.get_loc | JsOp.get_loc_check:
+						var s = code[p + 1];
+						var ci32 = curI32[s];
+						writeVar(lc + sp, readVar(s), locTy[s] == TY_REF);
+						curI32[lc + sp] = ci32;
+						sp++;
+					case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init:
+						sp--;
+						var s = code[p + 1];
+						var v = readVar(lc + sp);
+						var ci32 = curI32[lc + sp];
+						if (curIsRef[lc + sp] && locTy[s] == TY_NUM) {
+							var ub = unboxNum(curB, v, makeBail(p, sp + 1));
+							curB = ub.blk;
+							v = ub.val;
+							ci32 = -1;
+						} else if (!curIsRef[lc + sp] && locTy[s] == TY_REF) {
+							return rej('${b.name}:put_loc_ty');
+						}
+						writeVar(s, v, locTy[s] == TY_REF);
+						curI32[s] = ci32;
+					case JsOp.set_loc:
+						var s = code[p + 1];
+						var v = readVar(lc + sp - 1);
+						var ci32 = curI32[lc + sp - 1];
+						if (curIsRef[lc + sp - 1] && locTy[s] == TY_NUM) {
+							var ub = unboxNum(curB, v, makeBail(p, sp));
+							curB = ub.blk;
+							v = ub.val;
+							ci32 = -1;
+						} else if (!curIsRef[lc + sp - 1] && locTy[s] == TY_REF) {
+							return rej('${b.name}:set_loc_ty');
+						}
+						writeVar(s, v, locTy[s] == TY_REF);
+						curI32[s] = ci32;
+					case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check:
+						var bail = makeBail(p, sp);
+						var refObj:Int;
+						if (op == JsOp.get_cell || op == JsOp.get_cell_check) {
+							refObj = readVar(code[p + 1]);
+						} else {
+							var ccRefs = load(curB, I64, pCtx.id, CTX_CC_REFS, 8, Opt.MCallOnly);
+							refObj = load(curB, I64, ccRefs, code[p + 1] * 8, 8, Opt.MCallOnly);
+						}
+						var isN = load(curB, I32, refObj, SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+						var okBlk = mf.newBlock();
+						if (wantRefNext(next, sp + 1, curIsRef)) {
+							br(curB, cmp(curB, CEq, isN, i32Const(curB, 0)), okBlk, bail);
+							curB = okBlk;
+							writeVar(lc + sp, load(curB, I64, refObj, SlotsJit.offRefV, 8, Opt.MFieldAt + 2), true);
+						} else {
+							br(curB, cmp(curB, CNe, isN, i32Const(curB, 0)), okBlk, bail);
+							curB = okBlk;
+							writeVar(lc + sp, load(curB, F64, refObj, SlotsJit.offRefN, 8, Opt.MFieldAt + 3), false);
+						}
+						sp++;
+					case JsOp.put_var_ref | JsOp.put_var_ref_check | JsOp.set_var_ref | JsOp.put_cell | JsOp.put_cell_check | JsOp.put_cell_check_init | JsOp.set_cell:
+						var bail = makeBail(p, sp);
+						var valSlot = lc + sp - 1;
+						var v = readVar(valSlot);
+						var refObj:Int;
+						var isCell = op == JsOp.put_cell || op == JsOp.put_cell_check || op == JsOp.put_cell_check_init || op == JsOp.set_cell;
+						if (isCell) {
+							refObj = readVar(code[p + 1]);
+						} else {
+							var ccRefs = load(curB, I64, pCtx.id, CTX_CC_REFS, 8, Opt.MCallOnly);
+							refObj = load(curB, I64, ccRefs, code[p + 1] * 8, 8, Opt.MCallOnly);
+						}
+						if (curIsRef[valSlot]) {
+							// Guard write barrier (!isYoung(v) || isYoung(refObj))
+							var ys = load(curB, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+							var ysz = load(curB, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+							var okW = mf.newBlock(), chkObj = mf.newBlock();
+							br(curB, cmp(curB, CUGe, bin(curB, Sub, I64, v, ys), ysz), okW, chkObj);
+							br(chkObj, cmp(chkObj, CULt, bin(chkObj, Sub, I64, refObj, ys), ysz), okW, bail);
+							curB = okW;
+							store(curB, refObj, v, SlotsJit.offRefV, 8, Opt.MFieldAt + 2);
+							store(curB, refObj, i32Const(curB, 0), SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+						} else {
+							store(curB, refObj, v, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
+							store(curB, refObj, i32Const(curB, 1), SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+						}
+						if (op != JsOp.set_var_ref && op != JsOp.set_cell) sp--;
+					case JsOp.inc_var_ref:
+						var bail = makeBail(p, sp);
+						var ri = code[p + 1];
+						var ccRefs = load(curB, I64, pCtx.id, CTX_CC_REFS, 8, Opt.MCallOnly);
+						var refObj = load(curB, I64, ccRefs, ri * 8, 8, Opt.MCallOnly);
+						var isN = load(curB, I32, refObj, SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+						var okBlk = mf.newBlock();
+						br(curB, cmp(curB, CNe, isN, i32Const(curB, 0)), okBlk, bail);
+						curB = okBlk;
+						var nv = bin(curB, FAdd, F64, load(curB, F64, refObj, SlotsJit.offRefN, 8, Opt.MFieldAt + 3), f64Const(curB, 1.0));
+						store(curB, refObj, nv, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
+					case JsOp.drop:
+						sp--;
+					case JsOp.nip:
+						var v = readVar(lc + sp - 1);
+						var r = curIsRef[lc + sp - 1];
+						sp--;
+						writeVar(lc + sp - 1, v, r);
+					case JsOp.dup:
+						var v = readVar(lc + sp - 1);
+						writeVar(lc + sp, v, curIsRef[lc + sp - 1]);
+						sp++;
+					case JsOp.dup1:
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						var ar = curIsRef[lc + sp - 2], brr = curIsRef[lc + sp - 1];
+						writeVar(lc + sp - 2, bv, brr);
+						writeVar(lc + sp - 1, a, ar);
+						writeVar(lc + sp, bv, brr);
+						sp++;
+					case JsOp.dup2:
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						var ar = curIsRef[lc + sp - 2], brr = curIsRef[lc + sp - 1];
+						writeVar(lc + sp, a, ar);
+						writeVar(lc + sp + 1, bv, brr);
+						sp += 2;
+					case JsOp.swap:
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						var ar = curIsRef[lc + sp - 2], brr = curIsRef[lc + sp - 1];
+						writeVar(lc + sp - 2, bv, brr);
+						writeVar(lc + sp - 1, a, ar);
+					case JsOp.perm3:
+						// obj a b -> a obj b (swaps sp-3 and sp-2)
+						var a = readVar(lc + sp - 3), bv = readVar(lc + sp - 2);
+						var ar = curIsRef[lc + sp - 3], brr = curIsRef[lc + sp - 2];
+						writeVar(lc + sp - 3, bv, brr);
+						writeVar(lc + sp - 2, a, ar);
+					case JsOp.rot3l:
+						var a = readVar(lc + sp - 3), bv = readVar(lc + sp - 2), cv = readVar(lc + sp - 1);
+						var ar = curIsRef[lc + sp - 3], brr = curIsRef[lc + sp - 2], cr = curIsRef[lc + sp - 1];
+						writeVar(lc + sp - 3, bv, brr);
+						writeVar(lc + sp - 2, cv, cr);
+						writeVar(lc + sp - 1, a, ar);
+					case JsOp.rot3r:
+						var a = readVar(lc + sp - 3), bv = readVar(lc + sp - 2), cv = readVar(lc + sp - 1);
+						var ar = curIsRef[lc + sp - 3], brr = curIsRef[lc + sp - 2], cr = curIsRef[lc + sp - 1];
+						writeVar(lc + sp - 3, cv, cr);
+						writeVar(lc + sp - 2, a, ar);
+						writeVar(lc + sp - 1, bv, brr);
+					case JsOp.add:
+						if (curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1]) {
+							var bRefsP2 = emitMirStep(JsOp.add, p, lc + sp, lc + sp - 2);
+							sp--;
+							var outSlot = lc + sp - 1;
+							var wantR = wantRefNext(next, sp, curIsRef);
+							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
+							var outOk = mf.newBlock();
+							var bailAfter = makeBail(next, sp - 1, sp);
+							if (wantR) {
+								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(outSlot, load(curB, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame), true);
+							} else {
+								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
+							}
+						} else {
+							var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+							sp--;
+							writeVar(lc + sp - 1, bin(curB, FAdd, F64, a, bv), false);
+						}
+					case JsOp.sub:
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						if (curIsRef[lc + sp - 2]) { var ub = unboxNum(curB, a, makeBail(p, sp)); curB = ub.blk; a = ub.val; }
+						if (curIsRef[lc + sp - 1]) { var ub = unboxNum(curB, bv, makeBail(p, sp)); curB = ub.blk; bv = ub.val; }
+						sp--;
+						writeVar(lc + sp - 1, bin(curB, FSub, F64, a, bv), false);
+					case JsOp.mul:
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						if (curIsRef[lc + sp - 2]) { var ub = unboxNum(curB, a, makeBail(p, sp)); curB = ub.blk; a = ub.val; }
+						if (curIsRef[lc + sp - 1]) { var ub = unboxNum(curB, bv, makeBail(p, sp)); curB = ub.blk; bv = ub.val; }
+						sp--;
+						writeVar(lc + sp - 1, bin(curB, FMul, F64, a, bv), false);
+					case JsOp.div:
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						if (curIsRef[lc + sp - 2]) { var ub = unboxNum(curB, a, makeBail(p, sp)); curB = ub.blk; a = ub.val; }
+						if (curIsRef[lc + sp - 1]) { var ub = unboxNum(curB, bv, makeBail(p, sp)); curB = ub.blk; bv = ub.val; }
+						sp--;
+						writeVar(lc + sp - 1, bin(curB, FDiv, F64, a, bv), false);
+					case JsOp.mod:
+						var bail = makeBail(p, sp);
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						sp--;
+						// Fast exact integer/small-quotient mod: q = trunc(a / b), res = a - q * b (bail on b == 0 or |q| >= 2^31)
+						var nzBlk = mf.newBlock();
+						br(curB, cmp(curB, FNe, bv, f64Const(curB, 0.0)), nzBlk, bail);
+						curB = nzBlk;
+						var q = bin(curB, FDiv, F64, a, bv);
+						var qi = un(curB, F2I, I32, q);
+						var qf = un(curB, I2F, F64, qi);
+						var absQ = un(curB, FAbs, F64, q);
+						var okQ = mf.newBlock();
+						br(curB, cmp(curB, FLt, absQ, f64Const(curB, 2147483647.0)), okQ, bail);
+						curB = okQ;
+						writeVar(lc + sp - 1, bin(curB, FSub, F64, a, bin(curB, FMul, F64, qf, bv)), false);
+					case JsOp.neg:
+						writeVar(lc + sp - 1, un(curB, FNeg, F64, readVar(lc + sp - 1)), false);
+					case JsOp.plus:
+						// already F64
+					case JsOp.inc:
+						writeVar(lc + sp - 1, bin(curB, FAdd, F64, readVar(lc + sp - 1), f64Const(curB, 1.0)), false);
+					case JsOp.dec:
+						writeVar(lc + sp - 1, bin(curB, FSub, F64, readVar(lc + sp - 1), f64Const(curB, 1.0)), false);
+					case JsOp.post_inc | JsOp.post_dec:
+						var oldV = readVar(lc + sp - 1);
+						var newV = bin(curB, op == JsOp.post_inc ? FAdd : FSub, F64, oldV, f64Const(curB, 1.0));
+						writeVar(lc + sp - 1, oldV, false);
+						writeVar(lc + sp, newV, false);
+						sp++;
+					case JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr:
+						var a = readI32(lc + sp - 2);
+						var bv = readI32(lc + sp - 1);
+						sp--;
+						var mop:Op = switch op {
+							case JsOp.and: And;
+							case JsOp.or: Or;
+							case JsOp.xor: Xor;
+							case JsOp.shl: Shl;
+							case JsOp.sar: Sar;
+							case _: Shr;
+						};
+						var ir = bin(curB, mop, I32, a, bv);
+						var fr = op == JsOp.shr ? un(curB, I2F, F64, un(curB, ZExt, I64, ir)) : un(curB, I2F, F64, ir);
+						writeVar(lc + sp - 1, fr, false);
+						curI32[lc + sp - 1] = ir;
+					case JsOp.not:
+						var a = readI32(lc + sp - 1);
+						var ir = un(curB, Not, I32, a);
+						writeVar(lc + sp - 1, un(curB, I2F, F64, ir), false);
+						curI32[lc + sp - 1] = ir;
+					case JsOp.lnot:
+						var slot = lc + sp - 1;
+						var v = readVar(slot);
+						var isFalse:Int;
+						if (curIsRef[slot]) {
+							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+							var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							isFalse = bin(curB, Or, I32, cmp(curB, CEq, v, i64Const(curB, 0)),
+								bin(curB, Or, I32, cmp(curB, CEq, v, bFalse), cmp(curB, CEq, v, uPtr)));
+						} else {
+							isFalse = cmp(curB, FEq, v, f64Const(curB, 0.0));
+						}
+						var bT = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+						var bF = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+						writeVar(slot, select(curB, I64, isFalse, bT, bF), true);
+					case JsOp.is_undefined_or_null | JsOp.is_undefined | JsOp.is_null:
+						var slot = lc + sp - 1;
+						var v = readVar(slot);
+						var resC:Int;
+						if (!curIsRef[slot]) {
+							resC = i32Const(curB, 0);
+						} else if (op == JsOp.is_null) {
+							resC = cmp(curB, CEq, v, i64Const(curB, 0));
+						} else if (op == JsOp.is_undefined) {
+							resC = cmp(curB, CEq, v, load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst));
+						} else {
+							resC = bin(curB, Or, I32, cmp(curB, CEq, v, i64Const(curB, 0)),
+								cmp(curB, CEq, v, load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst)));
+						}
+						var bT = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+						var bF = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+						writeVar(slot, select(curB, I64, resC, bT, bF), true);
+					case JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.eq | JsOp.neq | JsOp.strict_eq | JsOp.strict_neq:
+						var bail = makeBail(p, sp);
+						var s0 = lc + sp - 2, s1 = lc + sp - 1;
+						var a = readVar(s0), bv = readVar(s1);
+						var r0 = curIsRef[s0], r1 = curIsRef[s1];
+						sp--;
+						var resC:Int;
+						if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq || op == JsOp.eq || op == JsOp.neq)) {
+							// Safe pointer equality ONLY for JsObjects / null / undefined / bools; bail on Strings & boxed numbers!
+							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+							var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+							var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							inline function guardPtrEqSafe(v:Int):Void {
+								var isSpec = bin(curB, Or, I32,
+									bin(curB, Or, I32, cmp(curB, CEq, v, i64Const(curB, 0)), cmp(curB, CEq, v, uPtr)),
+									bin(curB, Or, I32, cmp(curB, CEq, v, bFalse), cmp(curB, CEq, v, bTrue)));
+								var okS = mf.newBlock(), chkT = mf.newBlock();
+								br(curB, cmp(curB, CNe, isSpec, i32Const(curB, 0)), okS, chkT);
+								var ti = un(chkT, ZExt, I64, load(chkT, I32, v, -8, 2, Opt.MConst));
+								var tf = load(chkT, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
+								br(chkT, cmp(chkT, CNe, bin(chkT, And, I32, tf, i32Const(chkT, 1)), i32Const(chkT, 0)), okS, bail);
+								curB = okS;
+							}
+							guardPtrEqSafe(a);
+							guardPtrEqSafe(bv);
+							if (op == JsOp.eq || op == JsOp.neq) {
+								var aNullish = bin(curB, Or, I32, cmp(curB, CEq, a, i64Const(curB, 0)), cmp(curB, CEq, a, uPtr));
+								var bNullish = bin(curB, Or, I32, cmp(curB, CEq, bv, i64Const(curB, 0)), cmp(curB, CEq, bv, uPtr));
+								var eqC = bin(curB, Or, I32, cmp(curB, CEq, a, bv), bin(curB, And, I32, aNullish, bNullish));
+								resC = op == JsOp.eq ? eqC : cmp(curB, CEq, eqC, i32Const(curB, 0));
+							} else {
+								resC = cmp(curB, op == JsOp.strict_eq ? CEq : CNe, a, bv);
+							}
+						} else {
+							if (r0) { var ub = unboxNum(curB, a, bail); curB = ub.blk; a = ub.val; }
+							if (r1) { var ub = unboxNum(curB, bv, bail); curB = ub.blk; bv = ub.val; }
+							var cc:Cond = switch op {
+								case JsOp.lt: FLt;
+								case JsOp.lte: FLe;
+								case JsOp.gt: FGt;
+								case JsOp.gte: FGe;
+								case JsOp.eq | JsOp.strict_eq: FEq;
+								case _: FNe;
+							};
+							resC = cmp(curB, cc, a, bv);
+						}
+						var bT = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+						var bF = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+						writeVar(lc + sp - 1, select(curB, I64, resC, bT, bF), true);
+					case JsOp.inc_loc:
+						var s = code[p + 1];
+						writeVar(s, bin(curB, FAdd, F64, readVar(s), f64Const(curB, 1.0)), false);
+					case JsOp.dec_loc:
+						var s = code[p + 1];
+						writeVar(s, bin(curB, FSub, F64, readVar(s), f64Const(curB, 1.0)), false);
+					case JsOp.add_loc_loc:
+						var d = code[p + 1], s = code[p + 2];
+						writeVar(d, bin(curB, FAdd, F64, readVar(d), readVar(s)), false);
+					case JsOp.get_loc_add_num:
+						var s = code[p + 1], ci = code[p + 2];
+						writeVar(lc + sp, bin(curB, FAdd, F64, readVar(s), f64Const(curB, b.numConsts[ci])), false);
+						sp++;
+					case JsOp.get_loc_sub_num:
+						var s = code[p + 1], ci = code[p + 2];
+						writeVar(lc + sp, bin(curB, FSub, F64, readVar(s), f64Const(curB, b.numConsts[ci])), false);
+						sp++;
+					case JsOp.get_field:
+						var ci = code[p + 1];
+						if (!curIsRef[lc + sp - 1] || (!siteShapes.exists(ci) && !siteDom.exists(ci))) {
+							var bRefsP2 = emitMirStep(JsOp.get_field, p, lc + sp, lc + sp - 1);
+							var outSlot = lc + sp - 1;
+							var wantR = wantRefNext(next, sp, curIsRef);
+							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
+							var outOk = mf.newBlock();
+							var bailAfter = makeBail(next, sp - 1, sp);
+							if (wantR) {
+								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(outSlot, load(curB, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame), true);
+							} else {
+								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
+							}
+						} else {
+							var bail = makeBail(p, sp);
+							var objV = readVar(lc + sp - 1);
+							var r = emitGetFieldMir(curB, objV, ci, bail);
+							curB = r.blk;
+							writeVar(lc + sp - 1, r.val, !r.isNum);
+						}
+					case JsOp.get_field2:
+						var ci = code[p + 1];
+						if (siteProto.exists(ci)) {
+							var bail = makeBail(p, sp);
+							var objV = readVar(lc + sp - 1);
+							// Prototype method lookup: guard JsObject + site.protoShape + obj.proto + Shapes.epoch -> load protoHolder[protoSlot]!
+							curB = guardJsObj(curB, objV, bail);
+							var constsP = load(curB, I64, pCtx.id, CTX_CONSTS, 8, Opt.MCallOnly);
+							var siteP = load(curB, I64, constsP, ci * 8, 8, Opt.MCallOnly);
+							var objShape = load(curB, I64, objV, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+							var pShape = load(curB, I64, siteP, SlotsJit.offSiteProtoShape, 8, Opt.MCallOnly);
+							var shOk = mf.newBlock();
+							br(curB, cmp(curB, CEq, objShape, pShape), shOk, bail);
+							curB = shOk;
+							var objProto = load(curB, I64, objV, SlotsJit.offObjProto, 8, Opt.MFieldAt + 2);
+							var pObj = load(curB, I64, siteP, SlotsJit.offSiteProtoObj, 8, Opt.MCallOnly);
+							var prOk = mf.newBlock();
+							br(curB, cmp(curB, CEq, objProto, pObj), prOk, bail);
+							curB = prOk;
+							var epPtr = load(curB, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst);
+							var epCur = load(curB, I32, epPtr, 0, 4, Opt.MCallOnly);
+							var epSite = load(curB, I32, siteP, SlotsJit.offSiteProtoEpoch, 4, Opt.MCallOnly);
+							var epOk = mf.newBlock();
+							br(curB, cmp(curB, CEq, epCur, epSite), epOk, bail);
+							curB = epOk;
+							var holder = load(curB, I64, siteP, SlotsJit.offSiteProtoHolder, 8, Opt.MCallOnly);
+							var pSlot = load(curB, I32, siteP, SlotsJit.offSiteProtoSlot, 4, Opt.MCallOnly);
+							var inlBlk = mf.newBlock(), ovfBlk = mf.newBlock(), joinP = mf.newBlock();
+							br(curB, cmp(curB, CULt, pSlot, i32Const(curB, JsObject.INLINE)), inlBlk, ovfBlk);
+							var pSlot64 = un(inlBlk, ZExt, I64, pSlot);
+							var hSlotPtr = bin(inlBlk, Add, I64, holder, bin(inlBlk, Shl, I64, pSlot64, i64Const(inlBlk, 3)));
+							var vInl = load(inlBlk, I64, hSlotPtr, SlotsJit.offObjS0, 8, Opt.MCallOnly);
+							jmp(inlBlk, joinP);
+							var ovfArr = load(ovfBlk, I64, holder, SlotsJit.offObjSlots, 8, Opt.MCallOnly);
+							var ovfData = load(ovfBlk, I64, ovfArr, 8, 8, Opt.MHdr);
+							var oi64 = un(ovfBlk, ZExt, I64, bin(ovfBlk, Sub, I32, pSlot, i32Const(ovfBlk, JsObject.INLINE)));
+							var vOvf = load(ovfBlk, I64, ovfData, 0, 8, Opt.MCallOnly, false, oi64, 8);
+							jmp(ovfBlk, joinP);
+							var phiM = emit(joinP, Phi, I64);
+							phiM.args = Vector.fromArrayCopy([vInl, vOvf]);
+							curB = joinP;
+							writeVar(lc + sp, phiM.id, true);
+							sp++;
+						} else if (siteShapes.exists(ci) || siteDom.exists(ci)) {
+							var bail = makeBail(p, sp);
+							var objV = readVar(lc + sp - 1);
+							var r = emitGetFieldMir(curB, objV, ci, bail);
+							curB = r.blk;
+							writeVar(lc + sp, r.val, !r.isNum);
+							sp++;
+						} else {
+							var bRefsP2 = emitMirStep(JsOp.get_field2, p, lc + sp, lc + sp);
+							writeVar(lc + sp, load(curB, I64, bRefsP2, (lc + sp) * 8, 8, Opt.MFrame), true);
+							sp++;
+						}
+						if (b.consts != null && ci >= 0 && ci < b.consts.length && Std.isOfType(b.consts[ci], Sites.Site)) {
+							slotKey[lc + sp - 1] = (cast b.consts[ci] : Sites.Site).key;
+						}
+					case JsOp.call | JsOp.call_method | JsOp.call_constructor | JsOp.array_from | JsOp.get_var:
+						var argcCall = code[p + 1];
+						var inlined = false;
+						// Hardware Math.sqrt / Math.abs intrinsic (1-arg numeric call_method!)
+						if (op == JsOp.call_method && argcCall == 1 && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1]) {
+							var fk = slotKey[lc + sp - 2];
+							if (fk == "sqrt" || fk == "abs") {
+								hasGcCall = true; // CTX_MATH_SQRT/ABS refreshed by MirJit.run (not in static mirLeafCtx)
+								var bail = makeBail(p, sp);
+								var fnV = readVar(lc + sp - 2);
+								var argV = readVar(lc + sp - 1);
+								var wantFn = load(curB, I64, pCtx.id, fk == "sqrt" ? CTX_MATH_SQRT : CTX_MATH_ABS, 8, Opt.MCallOnly);
+								var okFn = mf.newBlock();
+								br(curB, cmp(curB, CEq, fnV, wantFn), okFn, bail);
+								curB = okFn;
+								var res = un(curB, fk == "sqrt" ? FSqrt : FAbs, F64, argV);
+								writeVar(lc + sp - 3, res, false);
+								sp -= 2;
+								inlinedCount++;
+								inlined = true;
+							}
+						}
+						if ((op == JsOp.call || op == JsOp.call_method) && b.callTargets != null) {
+							var callee = b.callTargets.get(p);
+							var fnSlot = lc + sp - argcCall - 1;
+							if (callee != null && callee != Code.POLY_CALLEE && callee != b
+								&& callee.code != null && callee.code.length > 0 && callee.code.length <= 64
+								&& callee.funcKind == FuncKind.NORMAL && !callee.needArgs
+								&& !callee.isClassConstructor && !callee.isDerivedClassConstructor
+								&& callee.argCount == argcCall && callee.localCount <= 12 && callee.maxStack <= 12
+								&& curIsRef[fnSlot]) {
+								// Verify straight-line callee body (pure, or <= 2 numeric put_field / put_var_ref writes with upfront guards!)
+								var ccode = callee.code;
+								var canInl = true;
+								var cp = 0;
+								var cSiteShapes = new Map<Int, Array<Int>>();
+								var cSiteSlots = new Map<Int, Array<Int>>();
+								var cSiteIsNum = new Map<Int, Bool>();
+								var cPutShapes = new Map<Int, Array<Int>>();
+								var cPutSlots = new Map<Int, Array<Int>>();
+								var cHasVarRef = false;
+								var cWriteCount = 0;
+								var lastCop = -1;
+								while (cp < ccode.length) {
+									var cop = ccode[cp];
+									switch cop {
+										case JsOp.set_loc_uninitialized | JsOp.nop | JsOp.push_num | JsOp.push_this
+											| JsOp.get_loc | JsOp.get_loc_check | JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init
+											| JsOp.set_loc | JsOp.drop | JsOp.dup | JsOp.swap
+											| JsOp.add | JsOp.sub | JsOp.mul | JsOp.div | JsOp.neg | JsOp.plus | JsOp.inc | JsOp.dec
+											| JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr | JsOp.not
+											| JsOp.inc_loc | JsOp.dec_loc | JsOp.add_loc_loc | JsOp.get_loc_add_num | JsOp.get_loc_sub_num
+											| JsOp.get_length | JsOp.get_loc_length | JsOp.return_ | JsOp.return_undef:
+										case JsOp.get_var_ref | JsOp.get_var_ref_check:
+											cHasVarRef = true;
+										case JsOp.put_var_ref | JsOp.put_var_ref_check | JsOp.set_var_ref | JsOp.inc_var_ref:
+											cHasVarRef = true;
+											cWriteCount++;
+											if (cWriteCount > 1) { canInl = false; break; }
+										case JsOp.get_field | JsOp.get_loc_field | JsOp.get_this_field:
+											var cci = cop == JsOp.get_loc_field ? ccode[cp + 2] : ccode[cp + 1];
+											if (!cSiteShapes.exists(cci)) {
+												if (callee.consts == null || cci < 0 || cci >= callee.consts.length || !Std.isOfType(callee.consts[cci], Sites.Site)) {
+													canInl = false; break;
+												}
+												var cs:Sites.Site = cast callee.consts[cci];
+												var csids:Array<Int> = [], csls:Array<Int> = [];
+												var cAllNum = true;
+												var cfi = cs.found.length;
+												while (--cfi >= 0) {
+													var cfd = cs.found[cfi];
+													if ((cfd.kind == Sites.Found.OWN || cfd.kind == Sites.Found.SET) && !cfd.shape.dict) {
+														if (csids.length < 6 && csids.indexOf(cfd.shape.id) < 0) {
+															csids.push(cfd.shape.id); csls.push(cfd.slot);
+															if (!cfd.hasNum) cAllNum = false;
+														}
+													}
+												}
+												if (cs.ownShape != Shapes.none && !cs.ownShape.dict) {
+													if (csids.length < 6 && csids.indexOf(cs.ownShape.id) < 0) {
+														csids.push(cs.ownShape.id); csls.push(cs.ownSlot);
+														if (csids.length == 1) cAllNum = false;
+													}
+												}
+												if (csids.length == 0) { canInl = false; break; }
+												cSiteShapes.set(cci, csids); cSiteSlots.set(cci, csls); cSiteIsNum.set(cci, cAllNum);
+											}
+										case JsOp.put_field:
+											cWriteCount++;
+											if (cWriteCount > 2) { canInl = false; break; }
+											// Only inline put_field when preceded by a numeric op (add/sub/mul/div/inc/dec/push_num) so ref puts never bail mid-callee!
+											if (cp < 1 || !(lastCop == JsOp.add || lastCop == JsOp.sub || lastCop == JsOp.mul || lastCop == JsOp.div || lastCop == JsOp.inc || lastCop == JsOp.dec || lastCop == JsOp.push_num)) {
+												canInl = false; break;
+											}
+											var cci = ccode[cp + 1];
+											if (!cPutShapes.exists(cci)) {
+												if (callee.consts == null || cci < 0 || cci >= callee.consts.length || !Std.isOfType(callee.consts[cci], Sites.Site)) {
+													canInl = false; break;
+												}
+												var cs:Sites.Site = cast callee.consts[cci];
+												var csids:Array<Int> = [], csls:Array<Int> = [];
+												var cfi = cs.found.length;
+												while (--cfi >= 0) {
+													var cfd = cs.found[cfi];
+													if (cfd.kind == Sites.Found.SET && !cfd.shape.dict) {
+														if (csids.length < 6 && csids.indexOf(cfd.shape.id) < 0) {
+															csids.push(cfd.shape.id); csls.push(cfd.slot);
+														}
+													}
+												}
+												if (csids.length == 0) { canInl = false; break; }
+												cPutShapes.set(cci, csids); cPutSlots.set(cci, csls);
+											}
+										case _:
+											canInl = false; break;
+									}
+									lastCop = cop;
+									cp += 1 + JsOp.SIZE[cop];
+								}
+								if (canInl) {
+									var bail = makeBail(p, sp);
+									// Guard callee identity: fn is non-null JsFunction, fn.code.code.mirId == callee.mirId!
+									var fnV = readVar(fnSlot);
+									var fnNn = mf.newBlock();
+									br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), fnNn, bail);
+									var fnTi = un(fnNn, ZExt, I64, load(fnNn, I32, fnV, -8, 2, Opt.MConst));
+									var fnTf = load(fnNn, I32, pTypeFlags, 0, 1, Opt.MConst, false, fnTi, 1);
+									var isFnBlk = mf.newBlock();
+									br(fnNn, cmp(fnNn, CNe, bin(fnNn, And, I32, fnTf, i32Const(fnNn, 4)), i32Const(fnNn, 0)), isFnBlk, bail);
+									var ccP = load(isFnBlk, I64, fnV, SlotsJit.offFnCode, 8, Opt.MConst);
+									var ccOk = mf.newBlock();
+									br(isFnBlk, cmp(isFnBlk, CNe, ccP, i64Const(isFnBlk, 0)), ccOk, bail);
+									var cbP = load(ccOk, I64, ccP, SlotsJit.offClosureCode, 8, Opt.MConst);
+									var mid = load(ccOk, I32, cbP, SlotsJit.offCodeMirId, 4, Opt.MConst);
+									var idOk = mf.newBlock();
+									br(ccOk, cmp(ccOk, CEq, mid, i32Const(ccOk, callee.ensureMirId())), idOk, bail);
+									curB = idOk;
+									var cRefsP = cHasVarRef ? load(curB, I64, ccP, SlotsJit.offClosureRefs, 8, Opt.MCallOnly) : -1;
+									// If callee has put_field, pre-compute live caller ref IDs before any write for mir_set_num fallback!
+									var inlLiveTotal = lc + sp;
+									var inlLiveRefIds:Null<Vector<Int>> = null;
+									if (cWriteCount > 0) {
+										inlLiveRefIds = new Vector<Int>(inlLiveTotal);
+										for (s in 0...inlLiveTotal) inlLiveRefIds[s] = curIsRef[s] ? readVar(s) : -1;
+									}
+
+									// Inline straight-line callee body directly into curB!
+									var cLoc = new Vector<Int>(callee.localCount);
+									var cLocRef = new Vector<Bool>(callee.localCount);
+									var cStk = new Vector<Int>(callee.maxStack + 2);
+									var cStkRef = new Vector<Bool>(callee.maxStack + 2);
+									var argBase = lc + sp - argcCall;
+									for (ai in 0...argcCall) {
+										cLoc[ai] = readVar(argBase + ai);
+										cLocRef[ai] = curIsRef[argBase + ai];
+									}
+									for (ai in argcCall...callee.localCount) { cLoc[ai] = zeroF; cLocRef[ai] = false; }
+									var cSelf = op == JsOp.call_method ? readVar(argBase - 2) : zeroP;
+									var csp = 0;
+									var retVal = zeroF;
+									var retIsRef = false;
+									cp = 0;
+									while (cp < ccode.length) {
+										var cop = ccode[cp];
+										var cnext = cp + 1 + JsOp.SIZE[cop];
+										switch cop {
+											case JsOp.set_loc_uninitialized | JsOp.nop:
+											case JsOp.push_num:
+												cStk[csp] = f64Const(curB, callee.numConsts[ccode[cp + 1]]); cStkRef[csp] = false; csp++;
+											case JsOp.push_this:
+												cStk[csp] = cSelf; cStkRef[csp] = true; csp++;
+											case JsOp.get_loc | JsOp.get_loc_check:
+												var cs = ccode[cp + 1]; cStk[csp] = cLoc[cs]; cStkRef[csp] = cLocRef[cs]; csp++;
+											case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init:
+												csp--; var cs = ccode[cp + 1]; cLoc[cs] = cStk[csp]; cLocRef[cs] = cStkRef[csp];
+											case JsOp.set_loc:
+												var cs = ccode[cp + 1]; cLoc[cs] = cStk[csp - 1]; cLocRef[cs] = cStkRef[csp - 1];
+											case JsOp.drop: csp--;
+											case JsOp.dup: cStk[csp] = cStk[csp - 1]; cStkRef[csp] = cStkRef[csp - 1]; csp++;
+											case JsOp.swap:
+												var tv = cStk[csp - 2], tr = cStkRef[csp - 2];
+												cStk[csp - 2] = cStk[csp - 1]; cStkRef[csp - 2] = cStkRef[csp - 1];
+												cStk[csp - 1] = tv; cStkRef[csp - 1] = tr;
+											case JsOp.add | JsOp.sub | JsOp.mul | JsOp.div:
+												var ca = cStk[csp - 2], cb = cStk[csp - 1];
+												if (cStkRef[csp - 2]) { var ub = unboxNum(curB, ca, bail); curB = ub.blk; ca = ub.val; }
+												if (cStkRef[csp - 1]) { var ub = unboxNum(curB, cb, bail); curB = ub.blk; cb = ub.val; }
+												csp--;
+												var fop:Op = cop == JsOp.add ? FAdd : (cop == JsOp.sub ? FSub : (cop == JsOp.mul ? FMul : FDiv));
+												cStk[csp - 1] = bin(curB, fop, F64, ca, cb); cStkRef[csp - 1] = false;
+											case JsOp.get_var_ref | JsOp.get_var_ref_check:
+												var refObj = load(curB, I64, cRefsP, ccode[cp + 1] * 8, 8, Opt.MCallOnly);
+												var isN = load(curB, I32, refObj, SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+												var okR = mf.newBlock();
+												br(curB, cmp(curB, CNe, isN, i32Const(curB, 0)), okR, bail);
+												curB = okR;
+												cStk[csp] = load(curB, F64, refObj, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
+												cStkRef[csp] = false;
+												csp++;
+											case JsOp.put_var_ref | JsOp.put_var_ref_check | JsOp.set_var_ref:
+												var refObj = load(curB, I64, cRefsP, ccode[cp + 1] * 8, 8, Opt.MCallOnly);
+												var cv = cStk[csp - 1];
+												if (cStkRef[csp - 1]) { var ub = unboxNum(curB, cv, bail); curB = ub.blk; cv = ub.val; }
+												store(curB, refObj, cv, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
+												store(curB, refObj, i32Const(curB, 1), SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+												if (cop != JsOp.set_var_ref) csp--;
+											case JsOp.inc_var_ref:
+												var refObj = load(curB, I64, cRefsP, ccode[cp + 1] * 8, 8, Opt.MCallOnly);
+												var isN = load(curB, I32, refObj, SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+												var okR = mf.newBlock();
+												br(curB, cmp(curB, CNe, isN, i32Const(curB, 0)), okR, bail);
+												curB = okR;
+												var nv = bin(curB, FAdd, F64, load(curB, F64, refObj, SlotsJit.offRefN, 8, Opt.MFieldAt + 3), f64Const(curB, 1.0));
+												store(curB, refObj, nv, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
+											case JsOp.neg: cStk[csp - 1] = un(curB, FNeg, F64, cStk[csp - 1]); cStkRef[csp - 1] = false;
+											case JsOp.plus:
+											case JsOp.inc: cStk[csp - 1] = bin(curB, FAdd, F64, cStk[csp - 1], f64Const(curB, 1.0)); cStkRef[csp - 1] = false;
+											case JsOp.dec: cStk[csp - 1] = bin(curB, FSub, F64, cStk[csp - 1], f64Const(curB, 1.0)); cStkRef[csp - 1] = false;
+											case JsOp.inc_loc: var cs = ccode[cp + 1]; cLoc[cs] = bin(curB, FAdd, F64, cLoc[cs], f64Const(curB, 1.0)); cLocRef[cs] = false;
+											case JsOp.dec_loc: var cs = ccode[cp + 1]; cLoc[cs] = bin(curB, FSub, F64, cLoc[cs], f64Const(curB, 1.0)); cLocRef[cs] = false;
+											case JsOp.add_loc_loc: var cd = ccode[cp + 1], cs = ccode[cp + 2]; cLoc[cd] = bin(curB, FAdd, F64, cLoc[cd], cLoc[cs]); cLocRef[cd] = false;
+											case JsOp.get_loc_add_num: cStk[csp] = bin(curB, FAdd, F64, cLoc[ccode[cp + 1]], f64Const(curB, callee.numConsts[ccode[cp + 2]])); cStkRef[csp] = false; csp++;
+											case JsOp.get_loc_sub_num: cStk[csp] = bin(curB, FSub, F64, cLoc[ccode[cp + 1]], f64Const(curB, callee.numConsts[ccode[cp + 2]])); cStkRef[csp] = false; csp++;
+											case JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr:
+												var ca = un(curB, Trunc, I32, un(curB, F2I, I64, cStk[csp - 2]));
+												var cb = un(curB, Trunc, I32, un(curB, F2I, I64, cStk[csp - 1]));
+												csp--;
+												var mop:Op = cop == JsOp.and ? And : (cop == JsOp.or ? Or : (cop == JsOp.xor ? Xor : (cop == JsOp.shl ? Shl : (cop == JsOp.sar ? Sar : Shr))));
+												var ir = bin(curB, mop, I32, ca, cb);
+												cStk[csp - 1] = cop == JsOp.shr ? un(curB, I2F, F64, un(curB, ZExt, I64, ir)) : un(curB, I2F, F64, ir);
+												cStkRef[csp - 1] = false;
+											case JsOp.not:
+												cStk[csp - 1] = un(curB, I2F, F64, un(curB, Not, I32, un(curB, Trunc, I32, un(curB, F2I, I64, cStk[csp - 1]))));
+												cStkRef[csp - 1] = false;
+											case JsOp.get_field | JsOp.get_loc_field | JsOp.get_this_field:
+												var cObjV = cop == JsOp.get_this_field ? cSelf : (cop == JsOp.get_loc_field ? cLoc[ccode[cp + 1]] : cStk[csp - 1]);
+												var cci = cop == JsOp.get_loc_field ? ccode[cp + 2] : ccode[cp + 1];
+												curB = guardJsObj(curB, cObjV, bail);
+												var csh = load(curB, I64, cObjV, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+												var csid = load(curB, I32, csh, SlotsJit.offShapeId, 4, Opt.MConst);
+												var csids = cSiteShapes.get(cci), csls = cSiteSlots.get(cci);
+												var cRaw:Int;
+												if (csids.length == 1) {
+													var ch = mf.newBlock();
+													br(curB, cmp(curB, CEq, csid, i32Const(curB, csids[0])), ch, bail);
+													curB = ch;
+													var sl = csls[0];
+													cRaw = sl < JsObject.INLINE ? load(curB, I64, cObjV, SlotsJit.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7))
+														: load(curB, I64, load(curB, I64, load(curB, I64, cObjV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6), 8, 8, Opt.MHdr), (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
+												} else {
+													var cj = mf.newBlock();
+													var cpa:Array<Int> = [];
+													for (k in 0...csids.length) {
+														var ch = mf.newBlock();
+														var cn = k < csids.length - 1 ? mf.newBlock() : bail;
+														br(curB, cmp(curB, CEq, csid, i32Const(curB, csids[k])), ch, cn);
+														var sl = csls[k];
+														var rv = sl < JsObject.INLINE ? load(ch, I64, cObjV, SlotsJit.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7))
+															: load(ch, I64, load(ch, I64, load(ch, I64, cObjV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6), 8, 8, Opt.MHdr), (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
+														jmp(ch, cj);
+														cpa.push(rv);
+														curB = cn;
+													}
+													var cphi = emit(cj, Phi, I64);
+													cphi.args = Vector.fromArrayCopy(cpa);
+													curB = cj;
+													cRaw = cphi.id;
+												}
+												var cOutV = cRaw, cOutRef = true;
+												if (cSiteIsNum.get(cci) == true) {
+													var ub = unboxNum(curB, cRaw, bail);
+													curB = ub.blk; cOutV = ub.val; cOutRef = false;
+												}
+												if (cop == JsOp.get_field) { cStk[csp - 1] = cOutV; cStkRef[csp - 1] = cOutRef; }
+												else { cStk[csp] = cOutV; cStkRef[csp] = cOutRef; csp++; }
+											case JsOp.put_field:
+												// Inlined numeric put_field: match shape -> small-int 0-alloc fast path OR young-gen BoxFloat!
+												var cObjV = cStk[csp - 2], cValV = cStk[csp - 1];
+												if (cStkRef[csp - 1]) { var ub = unboxNum(curB, cValV, bail); curB = ub.blk; cValV = ub.val; }
+												csp -= 2;
+												var cci = ccode[cp + 1];
+												curB = guardJsObj(curB, cObjV, bail);
+												var csh = load(curB, I64, cObjV, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+												var csid = load(curB, I32, csh, SlotsJit.offShapeId, 4, Opt.MConst);
+												var csids = cPutShapes.get(cci), csls = cPutSlots.get(cci);
+												var cSlBlk = mf.newBlock();
+												var cSlArgs:Array<Int> = [];
+												for (k in 0...csids.length) {
+													var ch = mf.newBlock();
+													var cn = k < csids.length - 1 ? mf.newBlock() : bail;
+													br(curB, cmp(curB, CEq, csid, i32Const(curB, csids[k])), ch, cn);
+													cSlArgs.push(i32Const(ch, csls[k]));
+													jmp(ch, cSlBlk);
+													curB = cn;
+												}
+												var cSlVal:Int;
+												if (csids.length == 1) cSlVal = cSlArgs[0]
+												else {
+													var phiCS = emit(cSlBlk, Phi, I32);
+													phiCS.args = Vector.fromArrayCopy(cSlArgs);
+													cSlVal = phiCS.id;
+												}
+												curB = cSlBlk;
+												var cFltBlk = mf.newBlock(), cStoreBlk = mf.newBlock(), cPutJoin = mf.newBlock();
+												var cvi = un(curB, F2I, I32, cValV);
+												var cvback = un(curB, I2F, F64, cvi);
+												var cExact = mf.newBlock();
+												br(curB, cmp(curB, FEq, cValV, cvback), cExact, cFltBlk);
+												var cNotNZ = mf.newBlock(), cChkZ = mf.newBlock();
+												br(cExact, cmp(cExact, CNe, cvi, i32Const(cExact, 0)), cNotNZ, cChkZ);
+												br(cChkZ, cmp(cChkZ, CEq, un(cChkZ, FToBits, I64, cValV), i64Const(cChkZ, 0)), cNotNZ, cFltBlk);
+												var cSh = bin(cNotNZ, Add, I32, cvi, i32Const(cNotNZ, 128));
+												var cInR = mf.newBlock();
+												br(cNotNZ, cmp(cNotNZ, CULt, cSh, i32Const(cNotNZ, 1152)), cInR, cFltBlk);
+												var cSmBase = load(cInR, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
+												var cSmOff = bin(cInR, Add, I64, bin(cInR, Shl, I64, un(cInR, ZExt, I64, cSh), i64Const(cInR, 4)), i64Const(cInR, 8));
+												var cSmBox = bin(cInR, Add, I64, cSmBase, cSmOff);
+												jmp(cInR, cStoreBlk);
+												// Young-gen BoxFloat bump alloc (zero call when target is young!)
+												var cYTls = load(cFltBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+												var cHasTls = mf.newBlock();
+												br(cFltBlk, cmp(cFltBlk, CNe, cYTls, i64Const(cFltBlk, 0)), cHasTls, bail);
+												var cYs = load(cHasTls, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+												var cYsz = load(cHasTls, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+												var cObjY = mf.newBlock();
+												br(cHasTls, cmp(cHasTls, CULt, bin(cHasTls, Sub, I64, cObjV, cYs), cYsz), cObjY, bail);
+												var cYCur = load(cObjY, I64, cYTls, 0, 8, Opt.MFrame);
+												var cYLim = load(cObjY, I64, cYTls, 8, 8, Opt.MFrame);
+												var cYNxt = bin(cObjY, Add, I64, cYCur, i64Const(cObjY, 16));
+												var cRoom = mf.newBlock();
+												br(cObjY, cmp(cObjY, CULe, cYNxt, cYLim), cRoom, bail);
+												store(cRoom, cYTls, cYNxt, 0, 8, Opt.MFrame);
+												store(cRoom, cYCur, i64Const(cRoom, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
+												var cFltBox = bin(cRoom, Add, I64, cYCur, i64Const(cRoom, 8));
+												store(cRoom, cFltBox, cValV, 0, 8, Opt.MFrame);
+												jmp(cRoom, cStoreBlk);
+												var cPhiB = emit(cStoreBlk, Phi, I64);
+												cPhiB.args = Vector.fromArrayCopy([cSmBox, cFltBox]);
+												var cBox = cPhiB.id;
+												var cInl = mf.newBlock(), cOvf = mf.newBlock();
+												br(cStoreBlk, cmp(cStoreBlk, CULt, cSlVal, i32Const(cStoreBlk, JsObject.INLINE)), cInl, cOvf);
+												var cInlP = bin(cInl, Add, I64, cObjV, bin(cInl, Shl, I64, un(cInl, ZExt, I64, cSlVal), i64Const(cInl, 3)));
+												store(cInl, cInlP, cBox, SlotsJit.offObjS0, 8, Opt.MFieldAt + 1);
+												jmp(cInl, cPutJoin);
+												var cArr = load(cOvf, I64, cObjV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
+												var cArrNn = mf.newBlock(), cInB = mf.newBlock(), cWbOk = mf.newBlock(), cChkDY = mf.newBlock();
+												br(cOvf, cmp(cOvf, CNe, cArr, i64Const(cOvf, 0)), cArrNn, bail);
+												var cOi = bin(cArrNn, Sub, I32, cSlVal, i32Const(cArrNn, JsObject.INLINE));
+												br(cArrNn, cmp(cArrNn, CULt, cOi, load(cArrNn, I32, cArr, 0, 4, Opt.MHdr)), cInB, bail);
+												var cData = load(cInB, I64, cArr, 8, 8, Opt.MHdr);
+												var cYs2 = load(cInB, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+												var cYsz2 = load(cInB, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+												br(cInB, cmp(cInB, CUGe, bin(cInB, Sub, I64, cBox, cYs2), cYsz2), cWbOk, cChkDY);
+												br(cChkDY, cmp(cChkDY, CULt, bin(cChkDY, Sub, I64, cData, cYs2), cYsz2), cWbOk, bail);
+												store(cWbOk, cData, cBox, 0, 8, Opt.MElem, un(cWbOk, ZExt, I64, cOi), 8);
+												jmp(cWbOk, cPutJoin);
+												curB = cPutJoin;
+											case JsOp.get_length | JsOp.get_loc_length:
+												var cArrV = cop == JsOp.get_loc_length ? cLoc[ccode[cp + 1]] : cStk[csp - 1];
+												var cnn = mf.newBlock();
+												br(curB, cmp(curB, CNe, cArrV, i64Const(curB, 0)), cnn, bail);
+												var clen = load(cnn, F64, cArrV, SlotsJit.offArrLen, 8, Opt.MHdr);
+												curB = cnn;
+												if (cop == JsOp.get_loc_length) { cStk[csp] = clen; cStkRef[csp] = false; csp++; }
+												else { cStk[csp - 1] = clen; cStkRef[csp - 1] = false; }
+											case JsOp.return_:
+												csp--; retVal = cStk[csp]; retIsRef = cStkRef[csp]; break;
+											case JsOp.return_undef:
+												retVal = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst); retIsRef = true; break;
+											case _:
+										}
+										cp = cnext;
+									}
+									var dstSlot = op == JsOp.call ? argBase - 1 : argBase - 2;
+									var retSp = dstSlot - lc;
+									writeVar(dstSlot, retVal, retIsRef);
+									sp = retSp + 1;
+									inlinedCount++;
+									inlined = true;
+								}
+							}
+						}
+						if (!inlined && (op == JsOp.call || op == JsOp.call_method) && b.callTargets != null) {
+							var callee = b.callTargets.get(p);
+							var fnSlot = lc + sp - argcCall - 1;
+							var calleeComp:Null<SlotsJit.SlotsCompiled> = (callee != null && callee != Code.POLY_CALLEE && callee != b && callee.jitState == 5) ? cast callee.jitEntry : null;
+							var calleeMir:Null<MirCompiled> = calleeComp != null ? calleeComp.mir : null;
+							if (calleeMir != null && calleeMir.isLeaf && callee.argCount == argcCall
+								&& lc + sp + calleeMir.totalSlots <= 128 && curIsRef[fnSlot]
+								&& (op == JsOp.call || curIsRef[lc + sp - argcCall - 2])) {
+								// Direct MIR->MIR call to a GC-free leaf MirCompiled callee (ZERO Frame, ZERO mir_call!)
+								var bail = makeBail(p, sp);
+								var fnV = readVar(fnSlot);
+								var fnNn = mf.newBlock();
+								br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), fnNn, bail);
+								var fnTi = un(fnNn, ZExt, I64, load(fnNn, I32, fnV, -8, 2, Opt.MConst));
+								var fnTf = load(fnNn, I32, pTypeFlags, 0, 1, Opt.MConst, false, fnTi, 1);
+								var isFnBlk = mf.newBlock();
+								br(fnNn, cmp(fnNn, CNe, bin(fnNn, And, I32, fnTf, i32Const(fnNn, 4)), i32Const(fnNn, 0)), isFnBlk, bail);
+								var ccP = load(isFnBlk, I64, fnV, SlotsJit.offFnCode, 8, Opt.MConst);
+								var ccOk = mf.newBlock();
+								br(isFnBlk, cmp(isFnBlk, CNe, ccP, i64Const(isFnBlk, 0)), ccOk, bail);
+								var cbP = load(ccOk, I64, ccP, SlotsJit.offClosureCode, 8, Opt.MConst);
+								var mid = load(ccOk, I32, cbP, SlotsJit.offCodeMirId, 4, Opt.MConst);
+								var idOk = mf.newBlock();
+								br(ccOk, cmp(ccOk, CEq, mid, i32Const(ccOk, callee.ensureMirId())), idOk, bail);
+								curB = idOk;
+
+								var subOff = lc + sp;
+								var bRefsP = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+								var subRefs = bin(curB, Add, I64, bRefsP, i64Const(curB, subOff * 8));
+								var subNums = bin(curB, Add, I64, pNums.id, i64Const(curB, subOff * 8));
+								var subTags = bin(curB, Add, I64, pTags.id, i64Const(curB, subOff));
+								var argBase = lc + sp - argcCall;
+								var cZeroB = i32Const(curB, 0);
+								var cOneB = i32Const(curB, 1);
+								for (ai in 0...argcCall) {
+									var av = readVar(argBase + ai);
+									if (curIsRef[argBase + ai]) {
+										store(curB, subRefs, av, ai * 8, 8, Opt.MFrame);
+										store(curB, subTags, cZeroB, ai, 1, Opt.MFrame);
+									} else {
+										store(curB, subNums, av, ai * 8, 8, Opt.MFrame);
+										store(curB, subTags, cOneB, ai, 1, Opt.MFrame);
+									}
+								}
+								var childCtx = bin(curB, Add, I64, pCtx.id, i64Const(curB, CTX_STRIDE));
+								var cSelfV = op == JsOp.call_method ? readVar(argBase - 2) : i64Const(curB, 0);
+								store(curB, childCtx, cSelfV, CTX_SELF, 8, Opt.MFrame);
+								store(curB, childCtx, load(curB, I64, ccP, SlotsJit.offClosureRefs, 8, Opt.MCallOnly), CTX_CC_REFS, 8, Opt.MFrame);
+								store(curB, childCtx, load(curB, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly), CTX_YOUNG_START, 8, Opt.MFrame);
+								store(curB, childCtx, load(curB, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly), CTX_YOUNG_SIZE, 8, Opt.MFrame);
+								store(curB, childCtx, load(curB, I64, cbP, SlotsJit.offCodeConsts, 8, Opt.MCallOnly), CTX_CONSTS, 8, Opt.MFrame);
+								var entryI64 = calleeMir.entry.toI64();
+								var ncI64 = calleeMir.numConsts.toI64();
+								var entryPtrV = i64Const2(curB, entryI64.toInt(), (entryI64 >>> 32).toInt());
+								var ncPtrV = i64Const2(curB, ncI64.toInt(), (ncI64 >>> 32).toInt());
+								var dCall = emit(curB, Call, I64);
+								dCall.a = entryPtrV;
+								dCall.args = Vector.fromArrayCopy([subRefs, subNums, subTags, ncPtrV, childCtx]);
+								dCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
+								var st = dCall.id;
+								var dstSlot = op == JsOp.call ? argBase - 1 : argBase - 2;
+								var retSp = dstSlot - lc;
+								sp = retSp + 1;
+								var wantRetRef = wantRefNext(next, sp, curIsRef);
+								var okRet = mf.newBlock();
+								if (!wantRetRef) {
+									br(curB, cmp(curB, CEq, st, i64Const(curB, 0)), okRet, bail);
+									curB = okRet;
+									writeVar(dstSlot, load(curB, F64, subNums, 0, 8, Opt.MFrame), false);
+								} else {
+									// st == 1 (undef), st == 2 (null), st > 2 (ref), st <= 0 (num or bail)
+									br(curB, cmp(curB, CGt, st, i64Const(curB, 0)), okRet, bail);
+									curB = okRet;
+									var isU = cmp(curB, CEq, st, i64Const(curB, 1));
+									var isN = cmp(curB, CEq, st, i64Const(curB, 2));
+									var uP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+									var zP = i64Const(curB, 0);
+									var r1 = select(curB, I64, isN, zP, st);
+									var r2 = select(curB, I64, isU, uP, r1);
+									writeVar(dstSlot, r2, true);
+								}
+								directCallCount++;
+								inlined = true;
+							}
+						}
+						if (!inlined) {
+						hasGcCall = true;
+						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
+						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
+						var dstSlot = callKind == 0 ? argStartSlot - 1 : (callKind >= 3 ? argStartSlot : argStartSlot - 2);
+						var liveTotal = lc + sp;
+						// Flush all live locals + stack + call args to Slots.nums/tags + off-heap bailRefs
+						var bRefsP = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+						var cOne = i32Const(curB, 1);
+						var cZero = i32Const(curB, 0);
+						var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0;
+						for (s in 0...liveTotal) {
+							var valId = readVar(s);
+							if (curIsRef[s]) {
+								store(curB, bRefsP, valId, s * 8, 8, Opt.MFrame);
+								store(curB, pTags.id, cZero, s, 1, Opt.MFrame);
+								if (s < 32) maskLo0 |= (1 << s)
+								else if (s < 64) maskLo1 |= (1 << (s - 32))
+								else if (s < 96) maskHi0 |= (1 << (s - 64));
+							} else {
+								store(curB, pNums.id, valId, s * 8, 8, Opt.MFrame);
+								store(curB, pTags.id, cOne, s, 1, Opt.MFrame);
+							}
+						}
+						store(curB, pCtx.id, i64Const2(curB, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
+						store(curB, pCtx.id, i64Const2(curB, maskHi0, 0), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
+						// Indirect call to mir_call(argc, argStartSlot, pc, kind, liveTotal)
+						var fnPtr = load(curB, I64, pCtx.id, CTX_MIR_CALL, 8, Opt.MConst);
+						var callIns = emit(curB, Call, I32);
+						callIns.a = fnPtr;
+						callIns.args = Vector.fromArrayCopy([
+							i32Const(curB, argcCall),
+							i32Const(curB, argStartSlot),
+							i32Const(curB, next),
+							i32Const(curB, callKind),
+							i32Const(curB, liveTotal)
+						]);
+						callIns.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
+						var okCall = mf.newBlock(), throwBlk = mf.newBlock();
+						throwBlk.cold = true;
+						ret(throwBlk, i64Const(throwBlk, -2));
+						br(curB, cmp(curB, CEq, callIns.id, i32Const(curB, 0)), okCall, throwBlk);
+						curB = okCall;
+						// Reload all live I64 refs from post-GC bailRefs!
+						var bRefsP2 = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+						for (s in 0...dstSlot) {
+							if (curIsRef[s]) {
+								writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true);
+							}
+						}
+						// Read return value at dstSlot into the expected SSA type (bail if mismatched!)
+						var retSp = dstSlot - lc;
+						sp = retSp + 1;
+						var retTag = load(curB, I32, pTags.id, dstSlot, 1, Opt.MFrame);
+						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef);
+						var retOk = mf.newBlock();
+						// On tag mismatch after call, resume cleanly at `next` (result is ALREADY in Slots[dstSlot]!)
+						var bailAfter = makeBail(next, retSp, retSp + 1);
+						if (wantRetRef) {
+							br(curB, cmp(curB, CEq, retTag, i32Const(curB, 0)), retOk, bailAfter);
+							curB = retOk;
+							writeVar(dstSlot, load(curB, I64, bRefsP2, dstSlot * 8, 8, Opt.MFrame), true);
+						} else {
+							br(curB, cmp(curB, CNe, retTag, i32Const(curB, 0)), retOk, bailAfter);
+							curB = retOk;
+							writeVar(dstSlot, load(curB, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), false);
+						}
+						}
+					case JsOp.get_loc_field | JsOp.get_this_field:
+						var ci = op == JsOp.get_loc_field ? code[p + 2] : code[p + 1];
+						if (!siteShapes.exists(ci) && !siteDom.exists(ci)) {
+							var liveTotal = lc + sp;
+							var bRefsP2 = emitMirStep(op, p, liveTotal, liveTotal);
+							var wantR = wantRefNext(next, sp + 1, curIsRef);
+							var outTag = load(curB, I32, pTags.id, liveTotal, 1, Opt.MFrame);
+							var outOk = mf.newBlock();
+							var bailAfter = makeBail(next, sp, sp + 1);
+							if (wantR) {
+								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(liveTotal, load(curB, I64, bRefsP2, liveTotal * 8, 8, Opt.MFrame), true);
+							} else {
+								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(liveTotal, load(curB, F64, pNums.id, liveTotal * 8, 8, Opt.MFrame), false);
+							}
+							sp++;
+						} else {
+							var bail = makeBail(p, sp);
+							var objV = op == JsOp.get_loc_field ? readVar(code[p + 1]) : load(curB, I64, pCtx.id, CTX_SELF, 8, Opt.MCallOnly);
+							var r = emitGetFieldMir(curB, objV, ci, bail);
+							curB = r.blk;
+							writeVar(lc + sp, r.val, !r.isNum);
+							sp++;
+						}
+					case JsOp.put_field:
+						var ci = code[p + 1];
+						if (!curIsRef[lc + sp - 2] || !siteShapes.exists(ci)) {
+							emitMirStep(JsOp.put_field, p, lc + sp, lc + sp - 2);
+							sp -= 2;
+						} else {
+						var bail = makeBail(p, sp);
+						var objSlot = lc + sp - 2;
+						var objV = readVar(objSlot);
+						var valSlot = lc + sp - 1;
+						var valV = readVar(valSlot);
+						curB = guardJsObj(curB, objV, bail);
+						var shape = load(curB, I64, objV, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+						var sid = load(curB, I32, shape, SlotsJit.offShapeId, 4, Opt.MConst);
+						var sids = siteShapes.get(ci);
+						var sls = siteSlots.get(ci);
+
+						if (curIsRef[valSlot]) {
+							// Guard not StrRope + write-barrier skip (!isYoung(val) || isYoung(obj))
+							var chkRope = mf.newBlock(), wbOk = mf.newBlock(), chkObjY = mf.newBlock();
+							br(curB, cmp(curB, CEq, valV, i64Const(curB, 0)), wbOk, chkRope);
+							var vti = load(chkRope, I32, valV, -8, 2, Opt.MConst);
+							var notRope = mf.newBlock();
+							br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, SlotsJit.tStrRope)), notRope, bail);
+							var ys = load(notRope, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+							var ysz = load(notRope, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+							br(notRope, cmp(notRope, CUGe, bin(notRope, Sub, I64, valV, ys), ysz), wbOk, chkObjY);
+							br(chkObjY, cmp(chkObjY, CULt, bin(chkObjY, Sub, I64, objV, ys), ysz), wbOk, bail);
+							curB = wbOk;
+							var putJoin = mf.newBlock();
+							for (k in 0...sids.length) {
+								var hitBlk = mf.newBlock();
+								var nextBlk = k < sids.length - 1 ? mf.newBlock() : bail;
+								br(curB, cmp(curB, CEq, sid, i32Const(curB, sids[k])), hitBlk, nextBlk);
+								var sl = sls[k];
+								if (sl < JsObject.INLINE) {
+									store(hitBlk, objV, valV, SlotsJit.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
+									jmp(hitBlk, putJoin);
+								} else {
+									var oi = sl - JsObject.INLINE;
+									var arr = load(hitBlk, I64, objV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
+									var arrNn = mf.newBlock(), inBnd = mf.newBlock();
+									br(hitBlk, cmp(hitBlk, CNe, arr, i64Const(hitBlk, 0)), arrNn, bail);
+									var alen = load(arrNn, I32, arr, 0, 4, Opt.MHdr);
+									br(arrNn, cmp(arrNn, CULt, i32Const(arrNn, oi), alen), inBnd, bail);
+									var data = load(inBnd, I64, arr, 8, 8, Opt.MHdr);
+									var ys2 = load(inBnd, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+									var ysz2 = load(inBnd, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+									var okOvf = mf.newBlock(), chkDY = mf.newBlock();
+									br(inBnd, cmp(inBnd, CUGe, bin(inBnd, Sub, I64, valV, ys2), ysz2), okOvf, chkDY);
+									br(chkDY, cmp(chkDY, CULt, bin(chkDY, Sub, I64, data, ys2), ysz2), okOvf, bail);
+									store(okOvf, data, valV, oi * 8, 8, Opt.MElem);
+									jmp(okOvf, putJoin);
+								}
+								curB = nextBlk;
+							}
+							curB = putJoin;
+							sp -= 2;
+						} else {
+							// Numeric put_field: match shape -> small-int 0-alloc fast path OR mir_set_num float path (no bailout!)
+							var slPhiBlk = mf.newBlock();
+							var slArgs:Array<Int> = [];
+							for (k in 0...sids.length) {
+								var hitBlk = mf.newBlock();
+								var nextBlk = k < sids.length - 1 ? mf.newBlock() : bail;
+								br(curB, cmp(curB, CEq, sid, i32Const(curB, sids[k])), hitBlk, nextBlk);
+								slArgs.push(i32Const(hitBlk, sls[k]));
+								jmp(hitBlk, slPhiBlk);
+								curB = nextBlk;
+							}
+							var slVal:Int;
+							if (sids.length == 1) {
+								slVal = slArgs[0];
+							} else {
+								var phiS = emit(slPhiBlk, Phi, I32);
+								phiS.args = Vector.fromArrayCopy(slArgs);
+								slVal = phiS.id;
+							}
+							curB = slPhiBlk;
+							// Materialize live ref SSA values before terminating slPhiBlk!
+							var liveTotal = lc + sp - 1; // up to and including objSlot
+							var liveRefIds = new Vector<Int>(liveTotal);
+							for (s in 0...liveTotal) liveRefIds[s] = curIsRef[s] ? readVar(s) : -1;
+							var floatFastBlk = mf.newBlock(), floatBlk = mf.newBlock(), putJoin = mf.newBlock();
+							// Small-int fast path (-128..1023 -> smallInts table, immortal / zero GC barrier!)
+							var vi = un(curB, F2I, I32, valV);
+							var vback = un(curB, I2F, F64, vi);
+							var exactI = mf.newBlock();
+							br(curB, cmp(curB, FEq, valV, vback), exactI, floatFastBlk);
+							var notNegZero = mf.newBlock(), checkZ = mf.newBlock();
+							br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
+							var bits = un(checkZ, FToBits, I64, valV);
+							br(checkZ, cmp(checkZ, CEq, bits, i64Const(checkZ, 0)), notNegZero, floatFastBlk);
+							var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
+							var inRange = mf.newBlock();
+							br(notNegZero, cmp(notNegZero, CULt, shifted, i32Const(notNegZero, 1152)), inRange, floatFastBlk);
+							var smBase = load(inRange, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
+							var smOff = bin(inRange, Add, I64, bin(inRange, Shl, I64, un(inRange, ZExt, I64, shifted), i64Const(inRange, 4)), i64Const(inRange, 8));
+							var smBoxRef = bin(inRange, Add, I64, smBase, smOff);
+							var storeRefBlk = mf.newBlock();
+							jmp(inRange, storeRefBlk);
+
+							// Inline young-gen bump allocation for BoxFloat (8 insns, zero call, zero barrier when target is young!)
+							var yTls = load(floatFastBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+							var hasTls = mf.newBlock();
+							br(floatFastBlk, cmp(floatFastBlk, CNe, yTls, i64Const(floatFastBlk, 0)), hasTls, floatBlk);
+							// Check target (objV for inline, or check young for objV first; overflow checks data below)
+							var ysF = load(hasTls, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+							var yszF = load(hasTls, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+							var objYOk = mf.newBlock();
+							br(hasTls, cmp(hasTls, CULt, bin(hasTls, Sub, I64, objV, ysF), yszF), objYOk, floatBlk);
+							var yCur = load(objYOk, I64, yTls, 0, 8, Opt.MFrame);
+							var yLim = load(objYOk, I64, yTls, 8, 8, Opt.MFrame);
+							var yNxt = bin(objYOk, Add, I64, yCur, i64Const(objYOk, 16));
+							var roomOk = mf.newBlock();
+							br(objYOk, cmp(objYOk, CULe, yNxt, yLim), roomOk, floatBlk);
+							store(roomOk, yTls, yNxt, 0, 8, Opt.MFrame);
+							store(roomOk, yCur, i64Const(roomOk, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
+							var fltBoxRef = bin(roomOk, Add, I64, yCur, i64Const(roomOk, 8));
+							store(roomOk, fltBoxRef, valV, 0, 8, Opt.MFrame);
+							jmp(roomOk, storeRefBlk);
+
+							var phiBox = emit(storeRefBlk, Phi, I64);
+							phiBox.args = Vector.fromArrayCopy([smBoxRef, fltBoxRef]);
+							var boxRef = phiBox.id;
+							// Store boxRef into inline or overflow slot
+							var inlBlk = mf.newBlock(), ovfBlk = mf.newBlock();
+							br(storeRefBlk, cmp(storeRefBlk, CULt, slVal, i32Const(storeRefBlk, JsObject.INLINE)), inlBlk, ovfBlk);
+							var inlPtr = bin(inlBlk, Add, I64, objV, bin(inlBlk, Shl, I64, un(inlBlk, ZExt, I64, slVal), i64Const(inlBlk, 3)));
+							store(inlBlk, inlPtr, boxRef, SlotsJit.offObjS0, 8, Opt.MFieldAt + 1);
+							jmp(inlBlk, putJoin);
+							var arr = load(ovfBlk, I64, objV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
+							var arrNn = mf.newBlock(), inBnd = mf.newBlock(), ovfWbOk = mf.newBlock();
+							br(ovfBlk, cmp(ovfBlk, CNe, arr, i64Const(ovfBlk, 0)), arrNn, floatBlk);
+							var oi = bin(arrNn, Sub, I32, slVal, i32Const(arrNn, JsObject.INLINE));
+							var alen = load(arrNn, I32, arr, 0, 4, Opt.MHdr);
+							br(arrNn, cmp(arrNn, CULt, oi, alen), inBnd, floatBlk);
+							var data = load(inBnd, I64, arr, 8, 8, Opt.MHdr);
+							// Guard write barrier on overflow array data (!isYoung(boxRef) || isYoung(data))
+							var ysO = load(inBnd, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+							var yszO = load(inBnd, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+							var chkDataY = mf.newBlock();
+							br(inBnd, cmp(inBnd, CUGe, bin(inBnd, Sub, I64, boxRef, ysO), yszO), ovfWbOk, chkDataY);
+							br(chkDataY, cmp(chkDataY, CULt, bin(chkDataY, Sub, I64, data, ysO), yszO), ovfWbOk, floatBlk);
+							store(ovfWbOk, data, boxRef, 0, 8, Opt.MElem, un(ovfWbOk, ZExt, I64, oi), 8);
+							jmp(ovfWbOk, putJoin);
+
+							// Float path: mir_set_num(objSlot, slVal, liveTotal, valV) — ONLY roots/reloads live I64 refs!
+							hasGcCall = true;
+							var bRefsP = load(floatBlk, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+							var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0;
+							for (s in 0...liveTotal) {
+								if (curIsRef[s]) {
+									store(floatBlk, bRefsP, liveRefIds[s], s * 8, 8, Opt.MFrame);
+									if (s < 32) maskLo0 |= (1 << s) else if (s < 64) maskLo1 |= (1 << (s - 32)) else if (s < 96) maskHi0 |= (1 << (s - 64));
+								}
+							}
+							store(floatBlk, pCtx.id, i64Const2(floatBlk, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
+							store(floatBlk, pCtx.id, i64Const2(floatBlk, maskHi0, 0), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
+							var snPtr = load(floatBlk, I64, pCtx.id, CTX_MIR_SET_NUM, 8, Opt.MConst);
+							var snCall = emit(floatBlk, Call, Void);
+							snCall.a = snPtr;
+							snCall.args = Vector.fromArrayCopy([i32Const(floatBlk, objSlot), slVal, i32Const(floatBlk, liveTotal), valV]);
+							snCall.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.F64]);
+							var bRefsP2 = load(floatBlk, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+							// Reload live I64 refs via Phi at putJoin so fast path keeps original register values!
+							var preRefs = new Array<{s:Int, fastV:Int, slowV:Int}>();
+							for (s in 0...lc + sp - 2) {
+								if (curIsRef[s]) {
+									preRefs.push({s: s, fastV: liveRefIds[s], slowV: load(floatBlk, I64, bRefsP2, s * 8, 8, Opt.MFrame)});
+								}
+							}
+							jmp(floatBlk, putJoin);
+							curB = putJoin;
+							for (pr in preRefs) {
+								// putJoin has 3 preds: inlBlk, inBnd, floatBlk
+								var ph = emit(curB, Phi, I64);
+								ph.args = Vector.fromArrayCopy([pr.fastV, pr.fastV, pr.slowV]);
+								writeVar(pr.s, ph.id, true);
+							}
+							sp -= 2;
+						}
+						}
+					case JsOp.get_length | JsOp.get_loc_length:
+						var bail = makeBail(p, sp);
+						var arrV = op == JsOp.get_loc_length ? readVar(code[p + 1]) : readVar(lc + sp - 1);
+						var nnBlk = mf.newBlock();
+						br(curB, cmp(curB, CNe, arrV, i64Const(curB, 0)), nnBlk, bail);
+						var ti = load(nnBlk, I32, arrV, -8, 2, Opt.MConst);
+						var ti64 = un(nnBlk, ZExt, I64, ti);
+						var tf = load(nnBlk, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti64, 1);
+						var arrBlk = mf.newBlock(), taChk = mf.newBlock(), taBlk = mf.newBlock(), joinL = mf.newBlock();
+						br(nnBlk, cmp(nnBlk, CNe, bin(nnBlk, And, I32, tf, i32Const(nnBlk, 2)), i32Const(nnBlk, 0)), arrBlk, taChk);
+						var lenA = load(arrBlk, F64, arrV, SlotsJit.offArrLen, 8, Opt.MHdr);
+						jmp(arrBlk, joinL);
+						br(taChk, cmp(taChk, CNe, bin(taChk, And, I32, tf, i32Const(taChk, 128)), i32Const(taChk, 0)), taBlk, bail);
+						var lenT = un(taBlk, I2F, F64, load(taBlk, I32, arrV, SlotsJit.offTaCount, 4, Opt.MHdr));
+						jmp(taBlk, joinL);
+						var phiL = emit(joinL, Phi, F64);
+						phiL.args = Vector.fromArrayCopy([lenA, lenT]);
+						curB = joinL;
+						if (op == JsOp.get_loc_length) { writeVar(lc + sp, phiL.id, false); sp++; }
+						else writeVar(lc + sp - 1, phiL.id, false);
+					case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
+						var bail = makeBail(p, sp);
+						var arrV:Int, idxF:Int, wantRef:Bool;
+						if (op == JsOp.get_loc_array_el) {
+							arrV = readVar(code[p + 1]);
+							idxF = readVar(code[p + 2]);
+							wantRef = wantRefArrayEl(next, sp + 1);
+						} else if (op == JsOp.get_array_el2) {
+							arrV = readVar(lc + sp - 2);
+							idxF = readVar(lc + sp - 1);
+							wantRef = wantRefArrayEl(next, sp);
+						} else {
+							arrV = readVar(lc + sp - 2);
+							idxF = readVar(lc + sp - 1);
+							wantRef = wantRefArrayEl(next, sp - 1);
+						}
+						var r = emitGetArrayElMir(curB, arrV, idxF, wantRef, bail);
+						curB = r.blk;
+						if (op == JsOp.get_loc_array_el) { writeVar(lc + sp, r.val, r.isRef); sp++; }
+						else if (op == JsOp.get_array_el2) { writeVar(lc + sp - 1, r.val, r.isRef); }
+						else { sp--; writeVar(lc + sp - 1, r.val, r.isRef); }
+					case JsOp.put_array_el:
+						if (curIsRef[lc + sp - 1] || !curIsRef[lc + sp - 3] || curIsRef[lc + sp - 2]) {
+							emitMirStep(JsOp.put_array_el, p, lc + sp, lc + sp - 3);
+							sp -= 3;
+						} else {
+							var bail = makeBail(p, sp);
+							var arrV = readVar(lc + sp - 3);
+							var idxF = readVar(lc + sp - 2);
+							var valF = readVar(lc + sp - 1);
+							curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail);
+							sp -= 3;
+						}
+					case JsOp.put_array_el_loc_num:
+						if (curIsRef[lc + sp - 1]) return rej('${b.name}:put_arr_loc_ref');
+						var bail = makeBail(p, sp);
+						var arrV = readVar(code[p + 1]);
+						var idxF = f64Const(curB, b.numConsts[code[p + 2]]);
+						var valF = readVar(lc + sp - 1);
+						curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail);
+						sp--;
+					case JsOp.goto_:
+						jmp(curB, pcToBlk.get(code[p + 1]));
+						terminated = true;
+					case JsOp.if_false | JsOp.if_true:
+						var bail = makeBail(p, sp);
+						sp--;
+						var slot = lc + sp;
+						var v = readVar(slot);
+						var tBlk = pcToBlk.get(code[p + 1]);
+						var fBlk = pcToBlk.get(next);
+						var trueDst = op == JsOp.if_true ? tBlk : fBlk;
+						var falseDst = op == JsOp.if_true ? fBlk : tBlk;
+						if (curIsRef[slot]) {
+							// Exact JS truthiness for refs: null / false / undefined / "" -> false; true / JsObject -> true; other (boxed num / non-empty str) -> bail!
+							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+							var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+							var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							var ePtr = load(curB, I64, pCtx.id, CTX_EMPTY_STR, 8, Opt.MConst);
+							var isFalsy = bin(curB, Or, I32, bin(curB, Or, I32, cmp(curB, CEq, v, i64Const(curB, 0)), cmp(curB, CEq, v, bFalse)),
+								bin(curB, Or, I32, cmp(curB, CEq, v, uPtr), cmp(curB, CEq, v, ePtr)));
+							var notFalsy = mf.newBlock();
+							br(curB, cmp(curB, CNe, isFalsy, i32Const(curB, 0)), falseDst, notFalsy);
+							var chkObj = mf.newBlock();
+							br(notFalsy, cmp(notFalsy, CEq, v, bTrue), trueDst, chkObj);
+							var ti = un(chkObj, ZExt, I64, load(chkObj, I32, v, -8, 2, Opt.MConst));
+							var tf = load(chkObj, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
+							br(chkObj, cmp(chkObj, CNe, bin(chkObj, And, I32, tf, i32Const(chkObj, 1)), i32Const(chkObj, 0)), trueDst, bail);
+						} else {
+							var truthy = cmp(curB, FNe, v, f64Const(curB, 0.0));
+							br(curB, truthy, trueDst, falseDst);
+						}
+						terminated = true;
+					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
+						var a:Int, bv:Int, kind:Int, jt:Bool, target:Int;
+						if (op == JsOp.cmp_jump) {
+							if (curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1]) return rej('${b.name}:cmp_ref');
+							a = readVar(lc + sp - 2);
+							bv = readVar(lc + sp - 1);
+							sp -= 2;
+							kind = code[p + 1];
+							jt = code[p + 2] != 0;
+							target = code[p + 3];
+						} else if (op == JsOp.cmp_loc_num_jump) {
+							if (curIsRef[code[p + 1]]) return rej('${b.name}:cmp_ref');
+							a = readVar(code[p + 1]);
+							bv = f64Const(curB, b.numConsts[code[p + 2]]);
+							kind = code[p + 3];
+							jt = code[p + 4] != 0;
+							target = code[p + 5];
+						} else {
+							if (curIsRef[code[p + 1]] || curIsRef[code[p + 2]]) return rej('${b.name}:cmp_ref');
+							a = readVar(code[p + 1]);
+							bv = readVar(code[p + 2]);
+							kind = code[p + 3];
+							jt = code[p + 4] != 0;
+							target = code[p + 5];
+						}
+						var cc:Cond = switch kind {
+							case 0: FLt;
+							case 1: FLe;
+							case 2: FGt;
+							case 3: FGe;
+							case 4: FEq;
+							case _: FNe;
+						};
+						var c = cmp(curB, cc, a, bv);
+						var tBlk = pcToBlk.get(target);
+						var fBlk = pcToBlk.get(next);
+						if (jt) br(curB, c, tBlk, fBlk) else br(curB, c, fBlk, tBlk);
+						terminated = true;
+					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties:
+						var eff = SlotsJit.stackEffect(code, p, op);
+						var oldTotal = lc + sp;
+						var bRefsP2 = emitMirStep(op, p, oldTotal, 0);
+						sp += eff;
+						var newTotal = lc + sp;
+						for (s in 0...newTotal) {
+							var wantR = s < lc ? (locTy[s] == TY_REF) : (s < oldTotal ? curIsRef[s] : true);
+							if (wantR) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true)
+							else writeVar(s, load(curB, F64, pNums.id, s * 8, 8, Opt.MFrame), false);
+						}
+				case JsOp.return_:
+						sp--;
+						var rv = readVar(lc + sp);
+						if (curIsRef[lc + sp]) {
+							var isNull = cmp(curB, CEq, rv, i64Const(curB, 0));
+							var two = i64Const(curB, 2);
+							ret(curB, select(curB, I64, isNull, two, rv));
+						} else {
+							store(curB, pNums.id, rv, 0, 8, Opt.MFrame);
+							ret(curB, i64Const(curB, 0));
+						}
+						terminated = true;
+					case JsOp.return_undef:
+						ret(curB, i64Const(curB, 1));
+						terminated = true;
+					case _:
+						return null;
+				}
+				p = next;
+			}
+			var endV = new Vector<Int>(numVars);
+			var liveEnd = lc + sp;
+			for (i in 0...numVars) {
+				if (i < liveEnd) {
+					if (curVals[i] >= 0 && curIsRef[i] != (varTy[i] == MTy.I64)) return rej('${b.name}:blk_ty');
+					endV[i] = curVals[i];
+				} else {
+					endV[i] = -1;
+				}
+			}
+			blkEnds.set(curB.id, endV);
+		}
+
+		// Pass 3: Resolve all cross-block variable reads using hxmc.Ssa.SsaReader (Braun et al.)!
+		var nb = mf.blocks.length;
+		var memo = new Vector<Int>(nb);
+		for (v in 0...numVars) {
+			var anyRead = false;
+			for (r in blkReads) if (r.v == v) { anyRead = true; break; }
+			if (!anyRead) continue;
+			var ends = new Vector<Int>(nb);
+			for (bi in 0...nb) {
+				memo[bi] = SsaReader.NOTSET;
+				var ev = blkEnds.get(bi);
+				ends[bi] = (ev != null && ev[v] >= 0) ? ev[v] : SsaReader.NONE;
+			}
+			var undefId = varTy[v] == MTy.I64 ? zeroP : zeroF;
+			var reader = new SsaReader(entry, undefId, ends, memo, blk -> {
+				var phi = new MIns(Phi, varTy[v]);
+				phi.id = mf.vals.length;
+				phi.block = blk;
+				mf.vals.push(phi);
+				blk.ins.insert(0, phi);
+				return phi.id;
+			}, (phiId, args) -> {
+				mf.vals[phiId].args = args;
+			});
+			for (r in blkReads) {
+				if (r.v == v) r.placeholder.a = reader.readEntry(r.blk);
+			}
+			reader.finish();
+		}
+
+		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
+		if (hasGcCall && !loop) return rej('${b.name}:gc');
+		return new MirJob(mf, abi, nums, lc, lc + ms, !hasGcCall && !hasSideEffect);
+	}
+
+	// Execute a MirCompiled function on Frame `f`!
+	// Handles:
+	//   - status == 0: numeric return in Slots.nums[base]
+	//   - status == 1: undefined return
+	//   - status == 2: null return
+	//   - status > 2:  ref return (unboxes boxed numbers!)
+	//   - status == -1: atomic entry bailout (returns false -> SlotsJit runs from pc=0)
+	//   - status < -1: @cold mid-function deopt -> restores flushed refs with GC barriers & calls Run.jitResume(f)!
+	public static function run(comp:MirCompiled, f:Frame):Bool {
+		if (!enabled || comp == null || mirDepth >= MAX_MIR_DEPTH - 1) return false;
+		var d = mirDepth++;
+		var ctx = mirCtxBase.add(d * CTX_STRIDE);
+		var bRefs = bailRefsBase.add(d * BAIL_REFS_STRIDE);
+		var prevFrame = curFrame, prevCtx = curCtx, prevBailRefs = curBailRefs;
+		curFrame = f;
+		curCtx = ctx;
+		curBailRefs = bRefs;
+		var base = f.base;
+		refreshCtx(ctx, f);
+
+		var status:I64 = JitCall.call6Fast(
+			comp.entry,
+			f.S.ptr(base),
+			Slots.nums.ptr(base),
+			Slots.tags.ptr(base),
+			comp.numConsts,
+			ctx.toI64(),
+			(0 : I64)
+		);
+		mirDepth = d;
+		curFrame = prevFrame;
+		curCtx = prevCtx;
+		curBailRefs = prevBailRefs;
+
+		if (status == (-2 : I64)) {
+			var err:Dynamic = thrownError;
+			thrownError = null;
+			throw err;
+		}
+		if (status == (0 : I64)) {
+			runCount++;
+			outIsNum = true;
+			outNum = Slots.nums[base];
+			return true;
+		}
+		if (status == (1 : I64)) {
+			runCount++;
+			outIsNum = false;
+			outVal = Lib.undef();
+			return true;
+		}
+		if (status == (2 : I64)) {
+			runCount++;
+			outIsNum = false;
+			outVal = null;
+			return true;
+		}
+		if (status == (-1 : I64)) {
+			bailoutCount++;
+			comp.bails++;
+			return false;
+		}
+		if (status < (-2 : I64)) {
+			// @cold mid-function deopt: restore flushed I64 refs with GC write barriers and resume in Run.hx!
+			bailoutCount++;
+			midBailoutCount++;
+			comp.bails++;
+			var enc = (-(status)).toInt();
+			var pc = (enc >>> 8) & 0x3fffff;
+			var sp = enc & 0xff;
+			if (pc == 0) return false;
+			var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
+			var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
+			var total = comp.localCount + sp;
+			for (s in 0...total) {
+				var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
+				if (hasRef) {
+					var p = Mem.getPtr(bRefs, s * 8);
+					f.S[base + s] = p.isNull() ? null : Mem.obj(p);
+				}
+			}
+			f.pc = pc;
+			f.sp = base + total;
+			var r:Dynamic = Run.jitResume(f);
+			if (helder.js.Kind.number(r)) {
+				outIsNum = true;
+				outNum = (r : Float);
+			} else {
+				outIsNum = false;
+				outVal = r;
+			}
+			return true;
+		}
+		runCount++;
+		var rv:Dynamic = Mem.obj(Ptr.ofI64(status));
+		if (helder.js.Kind.number(rv)) {
+			outIsNum = true;
+			outNum = (rv : Float);
+		} else {
+			outIsNum = false;
+			outVal = rv;
+		}
+		return true;
+	}
+}
+#else
+class MirJit {
+	public static var enabled = false;
+	public static var compiledCount(default, null) = 0;
+	public static var inlinedCount(default, null) = 0;
+	public static var directCallCount(default, null) = 0;
+	public static var runCount(default, null) = 0;
+	public static var bailoutCount(default, null) = 0;
+	public static var midBailoutCount(default, null) = 0;
+	public static var totalBytes(default, null) = 0;
+	public static var rejectLog:Array<String> = [];
+
+	static inline function rej(reason:String):Dynamic {
+		if (rejectLog.length < 30) rejectLog.push(reason);
+		return null;
+	}
+	public static var outIsNum = false;
+	public static var outNum = 0.0;
+	public static var outVal:Dynamic = null;
+	public static inline function compile(b:Code):Dynamic return null;
+	public static inline function run(comp:Dynamic, f:Frame):Bool return false;
+	public static inline function leafCtxPtr():hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
+	public static inline function entryPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
+	public static inline function numConstsPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
+	public static inline function isLeafComp(comp:Dynamic):Bool return false;
+	public static var async = false;
+	public static var finished(default, null) = 0;
+	public static var installed(default, null) = 0;
+	public static inline function submit(b:Code, owner:Dynamic):Bool return false;
+	public static inline function poll(f:(Dynamic, Dynamic) -> Void):Void {}
+	public static inline function flush(f:(Dynamic, Dynamic) -> Void):Void {}
+}
+#end

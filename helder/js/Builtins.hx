@@ -627,7 +627,23 @@ class Builtins {
 				if (isNumber(n)) length = Math.max(0, toIntegerOrInfinity(n) - bound.length);
 			}
 			var name = getNamed(target, "name");
-			f = native("bound " + (Std.isOfType(name, String) ? name : ""), length < 1e9 ? Std.int(length) : 0, (_, more, nt) -> nt == undef() ? call(target, self, bound.concat(more)) : construct(target, bound.concat(more), nt == f ? target : nt), isConstructor(target));
+			var hasBound = bound.length > 0;
+			f = native("bound " + (Std.isOfType(name, String) ? name : ""), length < 1e9 ? Std.int(length) : 0,
+				(_, more, nt) -> {
+					var passed = hasBound ? bound.concat(more) : more;
+					return nt == undef() ? call(target, self, passed) : construct(target, passed, nt == f ? target : nt);
+				},
+				isConstructor(target));
+			if (target.bits & JsObject.PROXY == 0) {
+				if (!hasBound && target.boundFn != null && target.boundArgs == null) {
+					f.boundFn = target.boundFn;
+					f.boundSelf = target.boundSelf;
+				} else {
+					f.boundFn = target;
+					f.boundSelf = self;
+					if (hasBound) f.boundArgs = bound;
+				}
+			}
 			if (length >= 1e9) f.setOwn("length", length, Attr.HIDDEN | Attr.READONLY);
 			f.proto = prototypeOf(target);
 			f.setOwn(boundTarget, target, Attr.HIDDEN);

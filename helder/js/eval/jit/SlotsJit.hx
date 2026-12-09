@@ -27,20 +27,26 @@ import hxmc.unsafe.Ptr;
 import hxmc.unsafe.Struct;
 import hxmc.unsafe.UInt8;
 
-@:hxmc.unsafe
+@:hxmc.unsafe(gc)
 class SlotsCompiled {
-	// Off-heap 32-byte struct:
+	// Off-heap 40-byte struct (+ numConsts tail at +40):
 	//   [+0]  fastEntry:Ptr
 	//   [+8]  numConsts:Ptr
 	//   [+16] argCount:Int32
 	//   [+20] localCount:Int32
 	//   [+24] frameSize:Int32 (localCount + maxStack)
 	//   [+28] flags:Int32 (bit 0: needArgs, bit 1: strict || isArrow, bit 2: isClassConstructor)
+	//   [+32] specBudget:Int32 (countdown to feedback-baked specialization; 0 = done/disabled)
+	//   [+36] mirLeafBails:Int32 (bails of the direct MIR leaf entry)
+	//   [+40] mirEntry:Ptr, [+48] mirNumConsts:Ptr
 	public final info:Ptr;
 	public final osrPcs:Null<Array<Int>>;
-	public final osrAddrs:Null<Array<Ptr>>;
+	public var osrAddrs:Null<Array<Ptr>>;
 	final osrHeights:Null<Array<Int>>;
 	public final enterFromHaxe:Bool;
+	public var specialized:Bool = false;
+	public var mir:Dynamic = null;
+	public var mirEntry:Dynamic = null;
 
 	public function new(info:Ptr, enterFromHaxe:Bool, ?osrPcs:Array<Int>, ?osrAddrs:Array<Ptr>, ?osrHeights:Array<Int>) {
 		this.osrHeights = osrHeights;
@@ -56,6 +62,46 @@ class SlotsCompiled {
 		if (osrPcs == null) return Ptr.nil();
 		for (i in 0...osrPcs.length) if (osrPcs[i] == pc) return osrAddrs[i];
 		return Ptr.nil();
+	}
+}
+
+// Who waits for a MIR job: its entry and the function that sent it.
+private class MirOwner {
+	public final entry:MirEntry;
+	public final comp:Dynamic;
+	public final loop:Bool;
+
+	public function new(entry:MirEntry, comp:Dynamic, loop:Bool) {
+		this.entry = entry;
+		this.comp = comp;
+		this.loop = loop;
+	}
+}
+
+// A template's MIR for the functions whose constants read the same: MIR bakes
+// the sites' slots and the numbers, which a template's functions don't share.
+private class MirEntry {
+	final keys:Array<Null<String>>;
+	public var mir:Dynamic = null;
+	public var tried = false;
+	// (on the worker: the functions sharing it keep counting down until it lands)
+	public var pending = false;
+
+	public function new(keys:Array<Null<String>>) {
+		this.keys = keys;
+	}
+
+	public static function keysOf(b:Code):Array<Null<String>> {
+		final keys:Array<Null<String>> = ['${b.argCount}/${b.needArgs}/${b.strict || b.isArrow}/${b.isClassConstructor}'];
+		if (b.numConsts != null) for (n in b.numConsts) keys.push(n == 0 && 1 / n < 0 ? '#-0' : '#' + n);
+		if (b.consts != null) for (c in b.consts) keys.push(Std.isOfType(c, Sites.Site) ? '.' + (cast c : Sites.Site).key : Kind.string(c) ? '"' + c : Kind.number(c) ? '#' + c : null);
+		return keys;
+	}
+
+	public function fits(other:Array<Null<String>>):Bool {
+		if (other.length != keys.length) return false;
+		for (i in 0...keys.length) if (keys[i] != other[i]) return false;
+		return true;
 	}
 }
 
@@ -76,11 +122,21 @@ private class Template {
 	public var osrPcs:Null<Array<Int>> = null;
 	public var osrAddrs:Null<Array<Ptr>> = null;
 	public var osrHeights:Null<Array<Int>> = null;
+	final mirs:Array<MirEntry> = [];
 
 	public function new(b:Code) {
 		code = b.code;
 		consts = b.consts == null ? 0 : b.consts.length;
 		locals = b.localCount;
+	}
+
+	public function mirFor(b:Code):Null<MirEntry> {
+		var keys = MirEntry.keysOf(b);
+		for (e in mirs) if (e.fits(keys)) return e;
+		if (mirs.length >= 16) return null;
+		var e = new MirEntry(keys);
+		mirs.push(e);
+		return e;
 	}
 
 	public function fits(b:Code):Bool {
@@ -109,11 +165,23 @@ private class Template {
 //   4. Static operand-stack height (spAt[pc]) eliminates runtime SP tracking and uses constant
 //      ARM64 immediate offsets for every slot access.
 //   5. All slow paths live out-of-line at the end of each function for tight hot-loop I-cache.
+@:access(helder.js.eval.Run)
 @:hxmc.unsafe(gc)
 class SlotsJit {
 	public static var enabled = true;
-	public static var threshold = 16;
+	public static var threshold = 8;
+	public static var specializeEnabled = false;
+	public static var specializeThreshold = 64;
 	public static var compiledCount(default, null) = 0;
+	public static var specializedCount(default, null) = 0;
+	public static var polyIcCount(default, null) = 0;
+
+	public static inline var DOM_INT = 1;
+	public static inline var DOM_NODE = 2;
+	public static inline var DOM_OWNER_DOC = 3;
+	public static inline var DOM_PARENT_EL = 4;
+	public static inline var DOM_EL_STR = 5;
+	public static inline var DOM_EL_CACHED_STR = 6;
 
 	static inline var MAX_SLOTS = 512;
 	// (no argument)
@@ -193,18 +261,24 @@ class SlotsJit {
 	static inline var RT_STUB_OBJECT = 51;
 	static inline var RT_STUB_TRUTH = 52;
 	static inline var RT_STUB_FOR_IN_NEXT = 53;
-	static inline var RT_COUNT = 54;
+	static inline var RT_DOM_INFO = 54;
+	public static inline var RT_MIR_LEAF_CTX = 55;
+	static inline var RT_MIR_LEAF_BAILS = 56;
+	static inline var RT_COUNT = 57;
 
 	static var initialized = false;
 	static var available = false;
 	static var rtTable:Ptr = Ptr.nil();
 	static var typeFlags:Ptr = Ptr.nil();
+	static var domInfo:Ptr = Ptr.nil();
+	static var domNodeFlags:Ptr = Ptr.nil();
 	static var stubEnter:Ptr = Ptr.nil();
 	static var stubGetFieldMissOff = 0;
 
 	// (where the thread's block, X27, keeps hxmc's young space: rt_young_ptr, and rt_young_limit after it; -1: not found, nothing
 	// allocated by compiled code itself)
-	static var offYoung = -1;
+	public static var offYoung = -1;
+	public static var youngTlsPtr:Ptr = Ptr.nil();
 
 	static var tHole = -1;
 	static var tStrRope = -1;
@@ -268,12 +342,18 @@ class SlotsJit {
 	static final offGcSlot:Int = small(Struct.fieldOffset((null : GlobalCache), "slot"));
 	static final offGcVersion:Int = small(Struct.fieldOffset((null : GlobalCache), "version"));
 	static final offFnFast:Int = small(Struct.fieldOffset((null : JsFunction), "fast"));
+	static final offFnDomKind:Int = small(Struct.fieldOffset((null : JsFunction), "domKind"));
+	static final offFnDomOff:Int = small(Struct.fieldOffset((null : JsFunction), "domOff"));
 	static final offFnCode:Int = Struct.fieldOffset((null : JsFunction), "code");
+	static final offFnBoundFn:Int = Struct.fieldOffset((null : JsFunction), "boundFn");
+	static final offFnBoundSelf:Int = Struct.fieldOffset((null : JsFunction), "boundSelf");
+	static final offFnBoundArgs:Int = Struct.fieldOffset((null : JsFunction), "boundArgs");
 	static final offClosureCode:Int = Struct.fieldOffset((null : Run.Closure), "code");
 	static final offClosureRefs:Int = Struct.fieldOffset((null : Run.Closure), "refs");
 	static final offClosureRealm:Int = Struct.fieldOffset((null : Run.Closure), "realm");
 	static final offCodeConsts:Int = Struct.fieldOffset((null : Code), "consts");
 	static final offCodeJitState:Int = small(Struct.fieldOffset((null : Code), "jitState"));
+	static final offCodeMirId:Int = small(Struct.fieldOffset((null : Code), "mirId"));
 	static final offCodeJitEntry:Int = Struct.fieldOffset((null : Code), "jitEntry");
 	static final offCompInfo:Int = Struct.fieldOffset((null : SlotsCompiled), "info");
 	static final offFrameFn:Int = Struct.fieldOffset((null : Frame), "fn");
@@ -346,7 +426,19 @@ class SlotsJit {
 		}
 
 		rtTable = JitMem.allocOffHeap(RT_COUNT * 8);
-		if (rtTable.isNull()) return false;
+		domInfo = JitMem.allocOffHeap(40);
+		domNodeFlags = JitMem.allocOffHeap(nt);
+		if (rtTable.isNull() || domInfo.isNull() || domNodeFlags.isNull()) return false;
+		Mem.setI64(rtTable, RT_MIR_LEAF_BAILS * 8, 0);
+		Mem.setI32(domInfo, 0, 0);
+		Mem.setI32(domInfo, 4, 0);
+		Mem.setI32(domInfo, 8, 0);
+		Mem.setI32(domInfo, 12, 0);
+		Mem.setI32(domInfo, 16, 0);
+		Mem.setI32(domInfo, 20, 0);
+		Mem.setPtr(domInfo, 24, domNodeFlags);
+		var df:Ptr<UInt8> = domNodeFlags.raw();
+		for (t in 0...nt) df[t] = 0;
 		Run.jitEnsureFrames(FAST_FRAMES);
 
 		var rt:Ptr<Ptr> = rtTable.raw();
@@ -418,9 +510,31 @@ class SlotsJit {
 		rt[RT_STUB_GET_FIELD_PRIM] = stubPrim;
 		rt[RT_H_DEFINE_FIELD] = Mem.sym("sj_define_field");
 		rt[RT_RUN_CLEAN_ARRAY_EPOCH] = Mem.sym("helder_run_clean_array_epoch");
+		rt[RT_DOM_INFO] = domInfo;
+		rt[RT_MIR_LEAF_CTX] = Ptr.nil();
 
 		available = true;
 		return true;
+	}
+
+	public static inline function domIntOffset(off:Int):Int return off >> smallShift;
+
+	// Register JsDom / Node / Element field offsets and type indices at startup from Nodes.setup()
+	// (keeps helder.js.eval.jit completely decoupled from helder.engine.dom for standalone JS builds).
+	public static function registerDomLayout(tJsDom:Int, tNode:Int, tElement:Int, offDomTarget:Int, offTargetRare:Int, offRareScript:Int, offNodeType:Int, offElIcState:Int):Void {
+		if (!init()) return;
+		var nt = Mem.getI32(Mem.sym("rt_ntypes"), 0);
+		if (nt <= 0 || nt > 65536) return;
+		var df:Ptr<UInt8> = domNodeFlags.raw();
+		for (t in Types.T_FIRST...nt) {
+			if (isSubType(t, tNode)) df[t] = isSubType(t, tElement) ? 3 : 1;
+		}
+		Mem.setI32(domInfo, 0, tJsDom);
+		Mem.setI32(domInfo, 4, offDomTarget);
+		Mem.setI32(domInfo, 8, offTargetRare);
+		Mem.setI32(domInfo, 12, offNodeType >> smallShift);
+		Mem.setI32(domInfo, 16, offElIcState >> smallShift);
+		Mem.setI32(domInfo, 20, offRareScript);
 	}
 
 	// ---- Shared ARM64 Entry, Write-Barrier, Call, and IC Stubs ----
@@ -450,6 +564,7 @@ class SlotsJit {
 		if (ptr.isNull() || limit.isNull()) return;
 		for (i in 0...48) if (Mem.getPtr(block, i * 8) == ptr && Mem.getPtr(block, i * 8 + 8) == limit) {
 			offYoung = i * 8;
+			youngTlsPtr = block.add(offYoung);
 			return;
 		}
 	}
@@ -917,9 +1032,12 @@ class SlotsJit {
 		emitReadObjSlot(a, Arm64.X0, Arm64.X11);
 
 		// GETTER / INHERITED_GETTER: a call of it as a method's, obj and the getter where the value goes
+		var domGetterLbl = a.newLabel();
 		a.bind(callGetterLbl);
 		a.ldrXByte(Arm64.X10, Arm64.X10, offAccGetter);
 		a.cbzX(Arm64.X10, slowLbl);
+		a.ldrWByte(Arm64.X11, Arm64.X10, offFnDomKind);
+		a.cbnzW(Arm64.X11, domGetterLbl);
 		a.strXIdx(Arm64.X0, Arm64.X19, Arm64.X3);
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X3);
 		a.addXImm(Arm64.X9, Arm64.X3, 1);
@@ -930,6 +1048,116 @@ class SlotsJit {
 		a.movX(Arm64.X2, Arm64.X4);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_CALL_METHOD);
 		a.br(Arm64.X15);
+
+		// Direct inline ARM64 DOM field getters (bypasses Accessor + Bind + closure + wrapNode!)
+		var domNotIntLbl = a.newLabel(), domNodeLbl = a.newLabel(), domNotNodeLbl = a.newLabel();
+		var domNotOwnerLbl = a.newLabel(), domNotParentElLbl = a.newLabel(), domNotElStrLbl = a.newLabel();
+		var domRetNullLbl = a.newLabel(), domStoreRefLbl = a.newLabel();
+		a.bind(domGetterLbl);
+		a.ldrX(Arm64.X14, Arm64.X24, RT_DOM_INFO);
+		a.ldrW(Arm64.X13, Arm64.X14, 0); // domTypeIdx
+		a.cbzW(Arm64.X13, slowLbl);
+		a.ldurH(Arm64.X12, Arm64.X0, -8); // obj.tindex
+		a.cmpW(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrW(Arm64.X12, Arm64.X14, 1); // offDomTarget
+		a.addX(Arm64.X9, Arm64.X0, Arm64.X12);
+		a.ldrX(Arm64.X9, Arm64.X9, 0); // X9 = obj.target
+		a.cbzX(Arm64.X9, slowLbl);
+		a.ldurH(Arm64.X12, Arm64.X9, -8); // target.tindex
+		a.ldrX(Arm64.X13, Arm64.X14, 3); // domNodeFlags (+24)
+		a.ldrbIdx(Arm64.X12, Arm64.X13, Arm64.X12); // W12: bit 0 = Node, bit 1 = Element
+		a.tbzX(Arm64.X12, 0, slowLbl);
+		a.ldrWByte(Arm64.X13, Arm64.X10, offFnDomOff); // W13 = field byte offset
+
+		// DOM_INT (1): nodeType
+		a.cmpWImm(Arm64.X11, DOM_INT);
+		a.bCond(Arm64.COND_NE, domNotIntLbl);
+		a.addX(Arm64.X9, Arm64.X9, Arm64.X13);
+		a.ldrW(Arm64.X10, Arm64.X9, 0);
+		a.scvtfW(Arm64.D0, Arm64.X10);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X3);
+		a.movzX(Arm64.X10, 1);
+		a.strbIdx(Arm64.X10, Arm64.X21, Arm64.X3);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		// DOM_NODE (2): firstChild, lastChild, previousSibling, nextSibling, parentNode
+		var domWrapNodeLbl = a.newLabel();
+		a.bind(domNotIntLbl);
+		a.cmpWImm(Arm64.X11, DOM_NODE);
+		a.bCond(Arm64.COND_NE, domNotNodeLbl);
+		a.bind(domNodeLbl);
+		a.addX(Arm64.X9, Arm64.X9, Arm64.X13);
+		a.ldrX(Arm64.X10, Arm64.X9, 0); // child/sibling/parent Node
+		a.cbzX(Arm64.X10, domRetNullLbl);
+		a.bind(domWrapNodeLbl);
+		a.ldrW(Arm64.X12, Arm64.X14, 2); // offTargetRare (+8)
+		a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
+		a.ldrX(Arm64.X10, Arm64.X10, 0); // node.rare
+		a.cbzX(Arm64.X10, slowLbl);
+		a.ldrW(Arm64.X12, Arm64.X14, 5); // offRareScript (+20)
+		a.addX(Arm64.X10, Arm64.X10, Arm64.X12);
+		a.ldrX(Arm64.X10, Arm64.X10, 0); // rare.script (cached JsDom wrapper)
+		a.cbzX(Arm64.X10, slowLbl);
+		a.b(domStoreRefLbl);
+
+		// DOM_OWNER_DOC (3): ownerDocument (null for Document nodeType == 9, else node.doc)
+		a.bind(domNotNodeLbl);
+		a.cmpWImm(Arm64.X11, DOM_OWNER_DOC);
+		a.bCond(Arm64.COND_NE, domNotOwnerLbl);
+		a.ldrW(Arm64.X12, Arm64.X14, 3); // offNodeType (+12)
+		a.addX(Arm64.X15, Arm64.X9, Arm64.X12);
+		a.ldrW(Arm64.X15, Arm64.X15, 0);
+		a.cmpWImm(Arm64.X15, 9); // Node.DOCUMENT_NODE
+		a.bCond(Arm64.COND_EQ, domRetNullLbl);
+		a.b(domNodeLbl);
+
+		// DOM_PARENT_EL (4): parentElement
+		a.bind(domNotOwnerLbl);
+		a.cmpWImm(Arm64.X11, DOM_PARENT_EL);
+		a.bCond(Arm64.COND_NE, domNotParentElLbl);
+		a.addX(Arm64.X9, Arm64.X9, Arm64.X13);
+		a.ldrX(Arm64.X10, Arm64.X9, 0); // parentNode
+		a.cbzX(Arm64.X10, domRetNullLbl);
+		a.ldrW(Arm64.X12, Arm64.X14, 3); // offNodeType (+12)
+		a.addX(Arm64.X15, Arm64.X10, Arm64.X12);
+		a.ldrW(Arm64.X15, Arm64.X15, 0);
+		a.cmpWImm(Arm64.X15, 1); // Node.ELEMENT_NODE
+		a.bCond(Arm64.COND_NE, domRetNullLbl);
+		a.b(domWrapNodeLbl);
+
+		// DOM_EL_STR (5): Element.localName / namespaceURI
+		a.bind(domNotParentElLbl);
+		a.cmpWImm(Arm64.X11, DOM_EL_STR);
+		a.bCond(Arm64.COND_NE, domNotElStrLbl);
+		a.tbzX(Arm64.X12, 1, slowLbl); // must be Element
+		a.addX(Arm64.X9, Arm64.X9, Arm64.X13);
+		a.ldrX(Arm64.X10, Arm64.X9, 0);
+		a.b(domStoreRefLbl);
+
+		// DOM_EL_CACHED_STR (6): Element.id / className (when (_icState & 1) == 0)
+		a.bind(domNotElStrLbl);
+		a.cmpWImm(Arm64.X11, DOM_EL_CACHED_STR);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.tbzX(Arm64.X12, 1, slowLbl); // must be Element
+		a.ldrW(Arm64.X15, Arm64.X14, 4); // offElIcState (+16)
+		a.addX(Arm64.X15, Arm64.X9, Arm64.X15);
+		a.ldrW(Arm64.X15, Arm64.X15, 0);
+		a.tbnzX(Arm64.X15, 0, slowLbl); // IC_DIRTY
+		a.addX(Arm64.X9, Arm64.X9, Arm64.X13);
+		a.ldrX(Arm64.X10, Arm64.X9, 0);
+		a.cbnzX(Arm64.X10, domStoreRefLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 12); // "" from sharedMeta
+		a.b(domStoreRefLbl);
+
+		a.bind(domRetNullLbl);
+		a.movzX(Arm64.X10, 0);
+		a.bind(domStoreRefLbl);
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X3);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X3);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
 
 		a.bind(doAbsentLbl);
 		a.ldrX(Arm64.X10, Arm64.X26, 0); // Lib.undef()
@@ -1468,11 +1696,12 @@ class SlotsJit {
 		a.bCond(Arm64.COND_LT, slowLbl);
 
 		// Check a.nums != null
+		var oobLbl = a.newLabel();
 		a.ldrXByte(Arm64.X10, Arm64.X9, offArrNums);
 		a.cbzX(Arm64.X10, itemsLbl);
 		a.ldrW(Arm64.X12, Arm64.X10, 0); // nums.length
 		a.cmpW(Arm64.X11, Arm64.X12);
-		a.bCond(Arm64.COND_CS, slowLbl);
+		a.bCond(Arm64.COND_CS, oobLbl);
 		a.ldrX(Arm64.X10, Arm64.X10, 1); // nums.data
 		a.ldrDIdx(Arm64.D0, Arm64.X10, Arm64.X11);
 		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X2);
@@ -1484,10 +1713,10 @@ class SlotsJit {
 		// a.nums == null -> a.items
 		a.bind(itemsLbl);
 		a.ldrXByte(Arm64.X10, Arm64.X9, offArrItems);
-		a.cbzX(Arm64.X10, slowLbl);
+		a.cbzX(Arm64.X10, oobLbl);
 		a.ldrW(Arm64.X12, Arm64.X10, 0); // items.length
 		a.cmpW(Arm64.X11, Arm64.X12);
-		a.bCond(Arm64.COND_CS, slowLbl);
+		a.bCond(Arm64.COND_CS, oobLbl);
 		a.ldrX(Arm64.X10, Arm64.X10, 1); // items.data
 		a.ldrXIdx(Arm64.X10, Arm64.X10, Arm64.X11); // el
 		// Check for hole (tindex == tHole)
@@ -1503,6 +1732,35 @@ class SlotsJit {
 		a.cmpW(Arm64.X12, Arm64.X13);
 		a.bCond(Arm64.COND_EQ, slowLbl);
 		emitStoreDynAndRet(a, Arm64.X10, Arm64.X2);
+
+		// Out-of-bounds dense array read -> undefined (when idx >= a.length && clean Array.prototype)
+		a.bind(oobLbl);
+		a.ldrDByte(Arm64.D1, Arm64.X9, offArrLen);
+		a.fcmp(Arm64.D0, Arm64.D1);
+		a.bCond(Arm64.COND_LT, slowLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+		a.ldrWByte(Arm64.X12, Arm64.X12, offShapeId);
+		a.movImm32(Arm64.X13, arrayShapeId);
+		a.cmpW(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X9, offObjProto);
+		a.ldrX(Arm64.X13, Arm64.X26, 9); // Builtins.ArrayProto
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrDByte(Arm64.D1, Arm64.X13, offArrLen);
+		a.fcmpZero(Arm64.D1);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrX(Arm64.X12, Arm64.X24, RT_SHAPES_EPOCH);
+		a.ldrW(Arm64.X12, Arm64.X12, 0);
+		a.ldrX(Arm64.X13, Arm64.X24, RT_RUN_CLEAN_ARRAY_EPOCH);
+		a.ldrW(Arm64.X13, Arm64.X13, 0);
+		a.cmpW(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrX(Arm64.X10, Arm64.X26, 0); // undef
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X2);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X2);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
 
 		// TypedArray fast path (UINT32, INT32, FLOAT64, UINT8)
 		a.bind(typedLbl);
@@ -2182,6 +2440,16 @@ class SlotsJit {
 		a.ldrW(Arm64.X15, Arm64.X14, 7); // flags at +28
 		a.tbnzX(Arm64.X15, 0, slowLbl);  // needArgs != 0 -> slow
 		a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor != 0 -> slow (must throw without new)
+		a.tbnzX(Arm64.X15, 3, slowLbl);  // hasMir != 0 -> dispatch via runAt -> MirJit.run
+
+		// 3b. Feedback-baked specialization countdown (before haveSelfLbl so fn.call/apply never bail with mutated X0/X1)
+		var budgetOkLbl = a.newLabel();
+		a.ldrW(Arm64.X6, Arm64.X14, 8); // specBudget at +32
+		a.cbzW(Arm64.X6, budgetOkLbl);
+		a.subXImm(Arm64.X6, Arm64.X6, 1);
+		a.strW(Arm64.X6, Arm64.X14, 8);
+		a.cbzW(Arm64.X6, slowLbl);
+		a.bind(budgetOkLbl);
 
 		// 4. Compute cself in X4
 		if (!isMethod) {
@@ -2212,6 +2480,115 @@ class SlotsJit {
 			a.cbzX(Arm64.X4, slowLbl);
 		}
 		a.bind(haveSelfLbl);
+
+		// 4b. Direct ARM64 SlotsJit -> MirJit leaf fast entry (HAS_MIR_LEAF, bit 4):
+		//     Zero Frame, zero Run.depth/top, zero Haxe bridge (~4 ns/call).
+		//     Atomic bailout (status < 0) restores regs and falls through to SlotsJit fast path.
+		var notMirLeafLbl = a.newLabel();
+		a.tbzX(Arm64.X15, 4, notMirLeafLbl);
+		a.ldrW(Arm64.X9, Arm64.X14, 4);      // argCount at +16
+		a.cmpW(Arm64.X0, Arm64.X9);          // exact argc == argCount
+		a.bCond(Arm64.COND_NE, notMirLeafLbl);
+		a.ldrX(Arm64.X16, Arm64.X24, RT_MIR_LEAF_CTX);
+		a.cbzX(Arm64.X16, notMirLeafLbl);
+		a.ldrX(Arm64.X9, Arm64.X14, 5);      // mirEntry at +40
+		a.cbzX(Arm64.X9, notMirLeafLbl);
+		// Ensure callerF.base + argStartSlot + frameSize <= Slots.end
+		a.ldrX(Arm64.X6, Arm64.X23, 0);
+		a.ldrWByte(Arm64.X13, Arm64.X6, offFrameBase);
+		a.addW(Arm64.X7, Arm64.X13, Arm64.X1);
+		a.ldrW(Arm64.X3, Arm64.X14, 6);      // frameSize at +24
+		a.addW(Arm64.X3, Arm64.X7, Arm64.X3);
+		a.ldrX(Arm64.X6, Arm64.X24, RT_SLOTS_END);
+		a.ldrW(Arm64.X6, Arm64.X6, 0);
+		a.cmpW(Arm64.X3, Arm64.X6);
+		a.bCond(Arm64.COND_HI, notMirLeafLbl);
+
+		// Populate per-call leaf ctx fields: CTX_SELF(+0), CTX_CC_REFS(+48), CTX_CONSTS(+136)
+		a.strX(Arm64.X4, Arm64.X16, 0);
+		a.ldrXByte(Arm64.X13, Arm64.X11, offClosureRefs);
+		a.strX(Arm64.X13, Arm64.X16, 6);
+		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeConsts);
+		a.strX(Arm64.X13, Arm64.X16, 17);
+
+		// Save caller state (96 bytes, 16-byte aligned; restored only on rare bailout)
+		a.stpPre(Arm64.X29, Arm64.X30, -96);
+		a.stpOff(Arm64.X0, Arm64.X1, 16);
+		a.stpOff(Arm64.X2, Arm64.X17, 32);
+		a.stpOff(Arm64.X4, Arm64.X10, 48);
+		a.stpOff(Arm64.X11, Arm64.X12, 64);
+		a.stpOff(Arm64.X14, Arm64.X15, 80);
+
+		// Call MirCompiled.entry(refs+argStart*8, nums+argStart*8, tags+argStart, mirNumConsts, mirLeafCtx, 0)
+		a.addXShift(Arm64.X0, Arm64.X19, Arm64.X1, 3);
+		a.addX(Arm64.X2, Arm64.X21, Arm64.X1);
+		a.addXShift(Arm64.X1, Arm64.X20, Arm64.X1, 3);
+		a.ldrX(Arm64.X3, Arm64.X14, 6);      // mirNumConsts at +48
+		a.movX(Arm64.X4, Arm64.X16);
+		a.movzX(Arm64.X5, 0);
+		a.blr(Arm64.X9);
+
+		var mirBailLbl = a.newLabel();
+		var mirNotNumLbl = a.newLabel();
+		var mirNotUndefLbl = a.newLabel();
+		var mirNotNullLbl = a.newLabel();
+		a.tbnzX(Arm64.X0, 63, mirBailLbl);   // status < 0 -> atomic bailout
+		a.ldrX(Arm64.X17, Arm64.SP, 5);      // [SP, #40] = dstSlot
+		a.cbnzX(Arm64.X0, mirNotNumLbl);
+		// status == 0: numeric return at nums[argStartSlot]
+		a.ldrX(Arm64.X1, Arm64.SP, 3);       // [SP, #24] = argStartSlot
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X17);
+		a.movzX(Arm64.X12, 1);
+		a.strbIdx(Arm64.X12, Arm64.X21, Arm64.X17);
+		a.ldpPost(Arm64.X29, Arm64.X30, 96);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		a.bind(mirNotNumLbl);
+		a.cmpXImm(Arm64.X0, 1);
+		a.bCond(Arm64.COND_NE, mirNotUndefLbl);
+		a.ldrX(Arm64.X9, Arm64.X26, 0);      // undef
+		a.strXIdx(Arm64.X9, Arm64.X19, Arm64.X17);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X17);
+		a.ldpPost(Arm64.X29, Arm64.X30, 96);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		a.bind(mirNotUndefLbl);
+		a.cmpXImm(Arm64.X0, 2);
+		a.bCond(Arm64.COND_NE, mirNotNullLbl);
+		a.strXIdx(Arm64.XZR, Arm64.X19, Arm64.X17);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X17);
+		a.ldpPost(Arm64.X29, Arm64.X30, 96);
+		a.movzX(Arm64.X0, 0);
+		a.ret();
+
+		a.bind(mirNotNullLbl);
+		a.ldpPost(Arm64.X29, Arm64.X30, 96);
+		emitStoreDynAndRet(a, Arm64.X0, Arm64.X17);
+
+		a.bind(mirBailLbl);
+		a.ldpOff(Arm64.X14, Arm64.X15, 80);
+		a.ldpOff(Arm64.X11, Arm64.X12, 64);
+		a.ldpOff(Arm64.X4, Arm64.X10, 48);
+		a.ldpOff(Arm64.X2, Arm64.X17, 32);
+		a.ldpOff(Arm64.X0, Arm64.X1, 16);
+		a.ldpPost(Arm64.X29, Arm64.X30, 96);
+		// Bails never reach MirJit.run here, so count them and drop the leaf after 8
+		a.ldrX(Arm64.X9, Arm64.X24, RT_MIR_LEAF_BAILS);
+		a.addXImm(Arm64.X9, Arm64.X9, 1);
+		a.strX(Arm64.X9, Arm64.X24, RT_MIR_LEAF_BAILS);
+		a.ldrW(Arm64.X9, Arm64.X14, 9);      // leaf bails at +36
+		a.addWImm(Arm64.X9, Arm64.X9, 1);
+		a.strW(Arm64.X9, Arm64.X14, 9);
+		a.cmpWImm(Arm64.X9, 8);
+		a.bCond(Arm64.COND_CC, notMirLeafLbl);
+		a.ldrW(Arm64.X13, Arm64.X14, 7);
+		a.movzX(Arm64.X9, 16);
+		a.bicW(Arm64.X13, Arm64.X13, Arm64.X9);
+		a.strW(Arm64.X13, Arm64.X14, 7);
+		a.bind(notMirLeafLbl);
 
 		// 5. Check meta slab room (X5 = X23 + 32 < X26)
 		a.addXImm(Arm64.X5, Arm64.X23, 32);
@@ -2407,8 +2784,49 @@ class SlotsJit {
 		a.ldpPost(Arm64.X29, Arm64.X30, 80);
 		a.ret();
 
-		// Native fast paths: Array.isArray(x), s.charCodeAt(i), and direct JIT-to-JIT fn.call(self, ...args)!
+		// Native fast paths: direct JIT-to-JIT bound functions, Array.isArray(x), s.charCodeAt(i), and fn.call/apply!
 		a.bind(nativeLbl);
+		var notBoundLbl = a.newLabel();
+		a.ldrXByte(Arm64.X11, Arm64.X10, offFnBoundFn);
+		a.cbzX(Arm64.X11, notBoundLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X10, offFnBoundArgs);
+		a.cbnzX(Arm64.X12, slowLbl);
+		a.ldrXByte(Arm64.X4, Arm64.X10, offFnBoundSelf);
+		a.movX(Arm64.X10, Arm64.X11);
+		a.ldrWByte(Arm64.X12, Arm64.X10, offObjBits);
+		a.tbnzX(Arm64.X12, proxyBit, slowLbl);
+		a.ldrXByte(Arm64.X11, Arm64.X10, offFnCode);
+		a.cbzX(Arm64.X11, slowLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X11, offClosureRealm);
+		a.ldrX(Arm64.X13, Arm64.X26, 4);
+		a.cmpX(Arm64.X12, Arm64.X13);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode);
+		a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
+		a.cmpWImm(Arm64.X13, 5);
+		a.bCond(Arm64.COND_NE, slowLbl);
+		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
+		a.cbzX(Arm64.X13, slowLbl);
+		a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo);
+		a.ldrW(Arm64.X15, Arm64.X14, 7);
+		a.tbnzX(Arm64.X15, 0, slowLbl); // needArgs
+		a.tbnzX(Arm64.X15, 2, slowLbl); // isClassConstructor
+		a.tbnzX(Arm64.X15, 1, haveSelfLbl); // strict || isArrow -> pass boundSelf ref directly
+		var bdUseGlobalLbl = a.newLabel();
+		a.cbzX(Arm64.X4, bdUseGlobalLbl);
+		a.ldrX(Arm64.X7, Arm64.X26, 0); // undef
+		a.cmpX(Arm64.X4, Arm64.X7);
+		a.bCond(Arm64.COND_EQ, bdUseGlobalLbl);
+		a.ldurH(Arm64.X7, Arm64.X4, -8);
+		a.ldrbIdx(Arm64.X7, Arm64.X25, Arm64.X7);
+		a.tbzX(Arm64.X7, 0, slowLbl); // primitive ref -> slow Lib.toObject
+		a.b(haveSelfLbl);
+		a.bind(bdUseGlobalLbl);
+		a.ldrX(Arm64.X4, Arm64.X26, 2); // globalObject
+		a.cbzX(Arm64.X4, slowLbl);
+		a.b(haveSelfLbl);
+
+		a.bind(notBoundLbl);
 		a.ldrWByte(Arm64.X11, Arm64.X10, offFnFast);
 		var notIsArrayLbl = a.newLabel(), boolLbl = a.newLabel(), pureLbl = a.newLabel();
 		a.cmpWImm(Arm64.X11, Run.IS);
@@ -3934,9 +4352,9 @@ class SlotsJit {
 	// b's own of it: its numbers off the heap (they never move), its constants' sites, its counts for the call stubs
 	static function instance(b:Code, t:Template):Null<SlotsCompiled> {
 		var numConsts = b.numConsts, n = numConsts != null ? numConsts.length : 0;
-		var info = JitMem.allocOffHeap(32 + n * 8);
+		var info = JitMem.allocOffHeap(56 + n * 8);
 		if (info.isNull()) return null;
-		var nums = info.add(32);
+		var nums = info.add(56);
 		for (i in 0...n) Mem.setF64(nums, i * 8, numConsts[i]);
 		for (ci in t.sites) Run.jitEnsureSite(b.consts, ci);
 		if (t.defines.length > 0) {
@@ -3952,10 +4370,85 @@ class SlotsJit {
 		Mem.setI32(info, 20, b.localCount);
 		Mem.setI32(info, 24, b.localCount + b.maxStack);
 		Mem.setI32(info, 28, (b.needArgs ? 1 : 0) | ((b.strict || b.isArrow) ? 2 : 0) | (b.isClassConstructor ? 4 : 0));
-		return new SlotsCompiled(info, t.enterFromHaxe, t.osrPcs, t.osrAddrs, t.osrHeights);
+		Mem.setI32(info, 36, 0);
+		Mem.setPtr(info, 40, Ptr.nil());
+		Mem.setPtr(info, 48, Ptr.nil());
+		var hasLoop = codeHasLoop(b);
+		var e = MirJit.enabled ? t.mirFor(b) : null;
+		var wantMir = e != null && (!e.tried || e.pending) && (hasLoop || (MirJit.async && !specializeEnabled && b.code.length >= 6 && b.code.length <= 256));
+		var wantSpec = specializeEnabled && t.sites.length > 0;
+		Mem.setI32(info, 32, wantMir ? (hasLoop ? (b.osrEntries != null ? 1 : 32) : 64) : (wantSpec ? specializeThreshold : 0));
+		var sc = new SlotsCompiled(info, t.enterFromHaxe, t.osrPcs, t.osrAddrs, t.osrHeights);
+		sc.mirEntry = e;
+		if (e != null && e.mir != null) {
+			attachMir(sc, e.mir, hasLoop);
+			sc.specialized = true;
+		} else if (!wantMir && !wantSpec) {
+			sc.specialized = true;
+		}
+		return sc;
 	}
 
-	static function build(b:Code, far = false):Null<Template> {
+	public static function codeHasLoop(b:Code):Bool {
+		var p = 0, code = b.code;
+		while (p < code.length) {
+			var op = code[p];
+			if ((op == Op.goto_ || op == Op.if_false || op == Op.if_true) && code[p + 1] <= p) return true;
+			if (op == Op.cmp_jump && code[p + 3] <= p) return true;
+			if ((op == Op.cmp_loc_num_jump || op == Op.cmp_loc_loc_jump) && code[p + 5] <= p) return true;
+			p += 1 + Op.SIZE[op];
+		}
+		return false;
+	}
+
+	// Tier-up a hot SlotsJit function to unified hxmc MIR Tier-2 (for loops) or feedback-baked SlotsJit.
+	public static function maybeSpecialize(b:Code):Void {
+		if (!enabled || !available) return;
+		var comp:SlotsCompiled = cast b.jitEntry;
+		if (comp == null || comp.specialized) return;
+		var bud = Mem.getI32(comp.info, 32);
+		if (bud > 1) return;
+		comp.specialized = true;
+		Mem.setI32(comp.info, 32, 0);
+		if (MirJit.enabled && (codeHasLoop(b) || !specializeEnabled)) {
+			if (tryTierUpMir(b)) return;
+			var e:Null<MirEntry> = comp.mirEntry;
+			if (e != null && e.pending) {
+				comp.specialized = false;
+				Mem.setI32(comp.info, 32, 16);
+				return;
+			}
+		}
+		if (!specializeEnabled) return;
+		var consts = b.consts;
+		if (consts == null) return;
+		var warm = false;
+		for (i in 0...consts.length) {
+			var c:Dynamic = consts[i];
+			if (Std.isOfType(c, Sites.Site)) {
+				var s:Sites.Site = cast c;
+				if (s.ownShape != Shapes.none && !s.ownShape.dict) {
+					warm = true;
+					break;
+				}
+				for (f in s.found) {
+					if ((f.kind == Sites.Found.OWN || f.kind == Sites.Found.SET) && !f.shape.dict) {
+						warm = true;
+						break;
+					}
+				}
+				if (warm) break;
+			}
+		}
+		if (!warm) return;
+		var specT = build(b, false, b);
+		if (specT == null || specT.entry.isNull()) return;
+		Mem.setPtr(comp.info, 0, specT.entry);
+		comp.osrAddrs = specT.osrAddrs;
+		specializedCount++;
+	}
+
+	static function build(b:Code, far = false, spec:Null<Code> = null):Null<Template> {
 		var code = b.code, lc = b.localCount, t = new Template(b);
 		// Pass 1: verify all ops supported + compute exact static sp at every reachable PC
 		var len = code.length;
@@ -4073,7 +4566,6 @@ class SlotsJit {
 		// The property names' constants (Site objects from the start: compiled code reads them without asking),
 		// and those of object literals, whose sites come after the function's constants
 		var consts = b.consts;
-		var defineSite = t.consts;
 		var p = 0;
 		while (p < len) {
 			var op = code[p];
@@ -4088,6 +4580,7 @@ class SlotsJit {
 			}
 			p += 1 + Op.SIZE[op];
 		}
+		var defineSite = spec != null ? t.consts - t.defines.length : t.consts;
 
 		inline function isIf(at:Int):Bool return at < len && (code[at] == Op.if_false || code[at] == Op.if_true);
 		// a && b, a || b: where a jump of a value kept (dup, if, drop) ends up, `jt` what the value is, past the tests of it
@@ -4186,8 +4679,36 @@ class SlotsJit {
 			a.strX(Arm64.X10, Arm64.X19, dst);
 		}
 
-		// Store Dynamic in `valReg` into constant slot `dst` (a boxed number unboxed, out of line).
-		function emitStoreDynConst(valReg:Int, dst:Int):Void {
+		// Store Dynamic in `valReg` into constant slot `dst` (a boxed number unboxed; inline Float unbox when preferNum).
+		function emitStoreDynConst(valReg:Int, dst:Int, preferNum:Bool = false):Void {
+			if (preferNum) {
+				var doneLbl = a.newLabel();
+				var refLbl = addSlow(() -> {
+					a.strX(valReg, Arm64.X19, dst);
+					a.strb(Arm64.XZR, Arm64.X21, dst);
+					a.b(doneLbl);
+				});
+				var intLbl = addSlow(() -> {
+					a.ldrW(Arm64.X12, valReg, 0);
+					a.scvtfW(Arm64.D0, Arm64.X12);
+					a.strD(Arm64.D0, Arm64.X20, dst);
+					a.movzX(Arm64.X12, 1);
+					a.strb(Arm64.X12, Arm64.X21, dst);
+					a.b(doneLbl);
+				});
+				a.cbzX(valReg, refLbl);
+				a.ldurH(Arm64.X12, valReg, -8);
+				a.subXImm(Arm64.X12, Arm64.X12, Types.T_BOXINT);
+				a.cmpXImm(Arm64.X12, Types.T_BOXFLOAT - Types.T_BOXINT);
+				a.bCond(Arm64.COND_HI, refLbl);
+				a.cbzW(Arm64.X12, intLbl);
+				a.ldrD(Arm64.D0, valReg, 0);
+				a.strD(Arm64.D0, Arm64.X20, dst);
+				a.movzX(Arm64.X12, 1);
+				a.strb(Arm64.X12, Arm64.X21, dst);
+				a.bind(doneLbl);
+				return;
+			}
 			var refLbl = a.newLabel(), doneLbl = a.newLabel();
 			var numLbl = addSlow(() -> {
 				var intLbl = a.newLabel(), storeLbl = a.newLabel();
@@ -4354,9 +4875,60 @@ class SlotsJit {
 				stub1(RT_STUB_GET_FIELD_PRIM, objSlot, ci, dstSlot, curPc);
 				a.b(contLbl);
 			});
+
+			// Feedback-baked specialization: check up to 4 non-dict Shape.id immediates with exact baked byte offsets
+			var bakedIds:Null<Array<Int>> = null;
+			var bakedSlots:Null<Array<Int>> = null;
+			var preferNum = false;
+			if (spec != null && !protoFirst && ci < spec.consts.length && Std.isOfType(spec.consts[ci], Sites.Site)) {
+				var site:Sites.Site = cast spec.consts[ci];
+				var allNum = true;
+				var found = site.found;
+				var fi = found.length;
+				while (--fi >= 0) {
+					var f = found[fi];
+					if ((f.kind == Sites.Found.OWN || f.kind == Sites.Found.SET) && !f.shape.dict) {
+						var sid = f.shape.id;
+						if (bakedIds == null) {
+							bakedIds = [sid];
+							bakedSlots = [f.slot];
+							if (!f.hasNum) allNum = false;
+						} else if (bakedIds.length < 4 && bakedIds.indexOf(sid) < 0) {
+							bakedIds.push(sid);
+							bakedSlots.push(f.slot);
+							if (!f.hasNum) allNum = false;
+						}
+					}
+				}
+				if (site.ownShape != Shapes.none && !site.ownShape.dict) {
+					var sid = site.ownShape.id;
+					if (bakedIds == null) {
+						bakedIds = [sid];
+						bakedSlots = [site.ownSlot];
+						allNum = false;
+					} else if (bakedIds.length < 4 && bakedIds.indexOf(sid) < 0) {
+						bakedIds.push(sid);
+						bakedSlots.push(site.ownSlot);
+						allNum = false;
+					}
+				}
+				if (bakedIds != null) {
+					preferNum = allNum;
+					if (bakedIds.length >= 2) polyIcCount++;
+				}
+			}
+
 			var shapeMissLbl = addSlow(() -> {
-				// X9 = verified non-null JsObject, X11 = Site*, X12 = obj.shape!
+				// X9 = verified non-null JsObject; RT_STUB_GET_FIELD_MISS expects X0 = obj, X11 = Site*, X12 = obj.shape!
 				a.movX(Arm64.X0, Arm64.X9);
+				if (bakedIds != null) {
+					a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
+					if (ci <= 4095) a.ldrX(Arm64.X11, Arm64.X11, ci) else {
+						a.movImm32(Arm64.X10, ci);
+						a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X10);
+					}
+					a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+				}
 				stub1(RT_STUB_GET_FIELD_MISS, objSlot, ci, dstSlot, curPc);
 				a.b(contLbl);
 			});
@@ -4373,50 +4945,96 @@ class SlotsJit {
 			a.ldurH(Arm64.X10, Arm64.X9, -8);
 			a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
 			a.tbzX(Arm64.X10, 0, slowNonObjLbl);
-			a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
-			if (ci <= 4095) a.ldrX(Arm64.X11, Arm64.X11, ci) else {
-				a.movImm32(Arm64.X10, ci);
-				a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X10);
-			}
-			a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
-			if (protoFirst) {
-				// Method lookup (obj.method()): 95% prototype hit!
-				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoShape);
-				a.cmpX(Arm64.X12, Arm64.X13);
-				a.bCond(Arm64.COND_NE, shapeMissLbl);
-				a.ldrXByte(Arm64.X13, Arm64.X9, offObjProto);
-				a.ldrXByte(Arm64.X14, Arm64.X11, offSiteProtoObj);
-				a.cmpX(Arm64.X13, Arm64.X14);
-				a.bCond(Arm64.COND_NE, shapeMissLbl);
-				a.ldrX(Arm64.X13, Arm64.X24, RT_SHAPES_EPOCH);
-				a.ldrW(Arm64.X13, Arm64.X13, 0);
-				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoEpoch);
-				a.cmpW(Arm64.X13, Arm64.X14);
-				a.bCond(Arm64.COND_NE, shapeMissLbl);
-				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoHolder);
-				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoSlot);
-				from = Arm64.X13;
+			if (bakedIds != null) {
+				inline function emitCmpId(sid:Int):Void {
+					if (sid < 4096) a.cmpWImm(Arm64.X12, sid) else {
+						a.movImm32(Arm64.X13, sid);
+						a.cmpW(Arm64.X12, Arm64.X13);
+					}
+				}
+				inline function emitLoadSlot(sl:Int):Void {
+					if (sl < JsObject.INLINE) {
+						a.ldrXByte(Arm64.X10, Arm64.X9, offObjS0 + sl * 8);
+					} else {
+						var oi = sl - JsObject.INLINE;
+						a.ldrXByte(Arm64.X12, Arm64.X9, offObjSlots);
+						a.ldrX(Arm64.X12, Arm64.X12, 1);
+						if (oi <= 4095) a.ldrX(Arm64.X10, Arm64.X12, oi) else {
+							a.movImm32(Arm64.X13, oi);
+							a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X13);
+						}
+					}
+				}
+				a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+				a.ldrWByte(Arm64.X12, Arm64.X12, offShapeId);
+				var bn = bakedIds.length;
+				if (bn == 1) {
+					emitCmpId(bakedIds[0]);
+					a.bCond(Arm64.COND_NE, shapeMissLbl);
+					emitLoadSlot(bakedSlots[0]);
+				} else {
+					var hitLbls = [for (_ in 0...bn - 1) a.newLabel()];
+					for (k in 0...bn - 1) {
+						emitCmpId(bakedIds[k]);
+						a.bCond(Arm64.COND_EQ, hitLbls[k]);
+					}
+					emitCmpId(bakedIds[bn - 1]);
+					a.bCond(Arm64.COND_NE, shapeMissLbl);
+					emitLoadSlot(bakedSlots[bn - 1]);
+					a.b(readyLbl);
+					for (k in 0...bn - 1) {
+						a.bind(hitLbls[k]);
+						emitLoadSlot(bakedSlots[k]);
+						if (k < bn - 2) a.b(readyLbl);
+					}
+				}
+				a.bind(readyLbl);
 			} else {
-				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
-				a.cmpX(Arm64.X12, Arm64.X13);
-				a.bCond(Arm64.COND_NE, shapeMissLbl);
-				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
-				from = Arm64.X9;
+				a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
+				if (ci <= 4095) a.ldrX(Arm64.X11, Arm64.X11, ci) else {
+					a.movImm32(Arm64.X10, ci);
+					a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X10);
+				}
+				a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+				if (protoFirst) {
+					// Method lookup (obj.method()): 95% prototype hit!
+					a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoShape);
+					a.cmpX(Arm64.X12, Arm64.X13);
+					a.bCond(Arm64.COND_NE, shapeMissLbl);
+					a.ldrXByte(Arm64.X13, Arm64.X9, offObjProto);
+					a.ldrXByte(Arm64.X14, Arm64.X11, offSiteProtoObj);
+					a.cmpX(Arm64.X13, Arm64.X14);
+					a.bCond(Arm64.COND_NE, shapeMissLbl);
+					a.ldrX(Arm64.X13, Arm64.X24, RT_SHAPES_EPOCH);
+					a.ldrW(Arm64.X13, Arm64.X13, 0);
+					a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoEpoch);
+					a.cmpW(Arm64.X13, Arm64.X14);
+					a.bCond(Arm64.COND_NE, shapeMissLbl);
+					a.ldrXByte(Arm64.X13, Arm64.X11, offSiteProtoHolder);
+					a.ldrWByte(Arm64.X14, Arm64.X11, offSiteProtoSlot);
+					from = Arm64.X13;
+				} else {
+					a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
+					a.cmpX(Arm64.X12, Arm64.X13);
+					a.bCond(Arm64.COND_NE, shapeMissLbl);
+					a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
+					from = Arm64.X9;
+				}
+				var moreLbl = addSlow(() -> {
+					a.ldrXByte(Arm64.X12, from, offObjSlots);
+					a.ldrX(Arm64.X12, Arm64.X12, 1);
+					a.subXImm(Arm64.X10, Arm64.X14, JsObject.INLINE);
+					a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X10);
+					a.b(readyLbl);
+				});
+				a.cmpWImm(Arm64.X14, JsObject.INLINE);
+				a.bCond(Arm64.COND_CS, moreLbl);
+				a.addXImm(Arm64.X12, from, offObjS0);
+				a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+				a.bind(readyLbl);
 			}
-			var moreLbl = addSlow(() -> {
-				a.ldrXByte(Arm64.X12, from, offObjSlots);
-				a.ldrX(Arm64.X12, Arm64.X12, 1);
-				a.subXImm(Arm64.X10, Arm64.X14, JsObject.INLINE);
-				a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X10);
-				a.b(readyLbl);
-			});
-			a.cmpWImm(Arm64.X14, JsObject.INLINE);
-			a.bCond(Arm64.COND_CS, moreLbl);
-			a.addXImm(Arm64.X12, from, offObjS0);
-			a.ldrXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
-			a.bind(readyLbl);
 			if (protoFirst || !takeBranch()) {
-				emitStoreDynConst(Arm64.X10, dstSlot);
+				emitStoreDynConst(Arm64.X10, dstSlot, preferNum);
 				a.bind(contLbl);
 				return;
 			}
@@ -4500,18 +5118,35 @@ class SlotsJit {
 			a.ldurH(Arm64.X10, Arm64.X9, -8);
 			a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X10);
 			a.tbzX(Arm64.X10, 0, slowLbl); // TF_JSOBJ
-			a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
-			if (ci <= 4095) a.ldrX(Arm64.X11, Arm64.X11, ci) else {
-				a.movImm32(Arm64.X10, ci);
-				a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X10);
+			var bakedPutSlot = -1;
+			if (spec != null && ci < spec.consts.length && Std.isOfType(spec.consts[ci], Sites.Site)) {
+				var site:Sites.Site = cast spec.consts[ci];
+				if (site.ownShape != Shapes.none && !site.ownShape.dict && site.ownSlot < JsObject.INLINE) {
+					bakedPutSlot = site.ownSlot;
+					a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+					a.ldrWByte(Arm64.X12, Arm64.X12, offShapeId);
+					var sid = site.ownShape.id;
+					if (sid < 4096) a.cmpWImm(Arm64.X12, sid) else {
+						a.movImm32(Arm64.X13, sid);
+						a.cmpW(Arm64.X12, Arm64.X13);
+					}
+					a.bCond(Arm64.COND_NE, slowLbl);
+				}
 			}
-			a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
-			a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
-			a.cmpX(Arm64.X12, Arm64.X13);
-			a.bCond(Arm64.COND_NE, slowLbl);
-			a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
-			a.cmpWImm(Arm64.X14, JsObject.INLINE);
-			a.bCond(Arm64.COND_CS, slowLbl);
+			if (bakedPutSlot < 0) {
+				a.ldrX(Arm64.X11, Arm64.X23, 1); // b.consts
+				if (ci <= 4095) a.ldrX(Arm64.X11, Arm64.X11, ci) else {
+					a.movImm32(Arm64.X10, ci);
+					a.ldrXIdx(Arm64.X11, Arm64.X11, Arm64.X10);
+				}
+				a.ldrXByte(Arm64.X12, Arm64.X9, offObjShape);
+				a.ldrXByte(Arm64.X13, Arm64.X11, offSiteOwnShape);
+				a.cmpX(Arm64.X12, Arm64.X13);
+				a.bCond(Arm64.COND_NE, slowLbl);
+				a.ldrWByte(Arm64.X14, Arm64.X11, offSiteOwnSlot);
+				a.cmpWImm(Arm64.X14, JsObject.INLINE);
+				a.bCond(Arm64.COND_CS, slowLbl);
+			}
 			a.ldrb(Arm64.X10, Arm64.X21, valSlot);
 			a.cbnzW(Arm64.X10, numLbl);
 			// Ref value: guard StrRope + write-barrier skip (val not young || obj young)
@@ -4533,8 +5168,12 @@ class SlotsJit {
 			a.cmpX(Arm64.X13, Arm64.X12);
 			a.bCond(Arm64.COND_CS, slowLbl); // obj not young & val young -> stubPutField handles prev-check + barrier
 			a.bind(storeLbl);
-			a.addXImm(Arm64.X12, Arm64.X9, offObjS0);
-			a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+			if (bakedPutSlot >= 0) {
+				a.strXByte(Arm64.X10, Arm64.X9, offObjS0 + bakedPutSlot * 8);
+			} else {
+				a.addXImm(Arm64.X12, Arm64.X9, offObjS0);
+				a.strXIdx(Arm64.X10, Arm64.X12, Arm64.X14);
+			}
 			a.bind(contLbl);
 		}
 
@@ -5669,7 +6308,7 @@ class SlotsJit {
 		}
 
 		var words = a.finish();
-		if (words == null) return a.far ? null : build(b, true);
+		if (words == null) return a.far ? null : build(b, true, spec);
 		t.entry = JitMem.emitWords(words);
 		if (t.entry.isNull()) return null;
 		t.osrPcs = osrPcs;
@@ -5692,19 +6331,105 @@ class SlotsJit {
 		return runAt(f, Ptr.nil());
 	}
 
+	static function attachMir(comp:SlotsCompiled, m:Dynamic, isLoop:Bool):Void {
+		comp.mir = m;
+		var entry = MirJit.entryPtr(m);
+		Mem.setPtr(comp.info, 40, entry);
+		Mem.setPtr(comp.info, 48, MirJit.numConstsPtr(m));
+		var flags = Mem.getI32(comp.info, 28) & ~24;
+		if (!entry.isNull() && MirJit.isLeafComp(m)) {
+			MirJit.leafCtxPtr();
+			flags |= 16;
+		} else if (isLoop) {
+			flags |= 8;
+		}
+		Mem.setI32(comp.info, 28, flags);
+	}
+
+	// Bails taken by direct leaf entries from compiled callers (tests).
+	public static function mirLeafBails():Int {
+		return rtTable.isNull() ? 0 : Mem.getI64(rtTable, RT_MIR_LEAF_BAILS * 8).toInt();
+	}
+
+	// Whether compiled callers enter `b`'s MIR directly (tests).
+	public static function isMirLeaf(b:Code):Bool {
+		var comp:SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
+		return comp != null && (Mem.getI32(comp.info, 28) & 16) != 0;
+	}
+
+	public static function tryTierUpMir(b:Code):Bool {
+		var comp:SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
+		if (comp == null || comp.mir != null) return comp != null && comp.mir != null;
+		var hasLoop = codeHasLoop(b);
+		var e:Null<MirEntry> = comp.mirEntry;
+		if (e == null) return false;
+		if (e.tried) {
+			if (e.mir == null) return false;
+			attachMir(comp, e.mir, hasLoop);
+			return true;
+		}
+		e.tried = true;
+		if (MirJit.async) {
+			e.pending = MirJit.submit(b, new MirOwner(e, comp, hasLoop));
+			return false;
+		}
+		var m = MirJit.compile(b);
+		e.mir = m;
+		if (m == null) return false;
+		attachMir(comp, m, hasLoop);
+		return true;
+	}
+
+	static function landMir(owner:Dynamic, m:Dynamic):Void {
+		var o:MirOwner = owner;
+		var comp:SlotsCompiled = o.comp;
+		o.entry.pending = false;
+		o.entry.mir = m;
+		if (m == null || comp.mir != null) return;
+		comp.specialized = true;
+		Mem.setI32(comp.info, 32, 0);
+		attachMir(comp, m, o.loop);
+	}
+
+	// Installs what the worker finished (tests: waits for all of it).
+	public static function landMirs(wait = false):Void {
+		if (wait) MirJit.flush(landMir) else MirJit.poll(landMir);
+	}
+
 	// Execute a SlotsJit-compiled function at `entryPtr` (or fastEntry when entryPtr is null).
 	public static function runAt(f:Frame, entryPtr:Ptr):Bool {
 		if (!Jit.enabled || !enabled) return false;
+		if (MirJit.finished != MirJit.installed) MirJit.poll(landMir);
 		var b = f.c.code;
 		var comp:SlotsCompiled = cast b.jitEntry;
 		if (comp == null) return false;
+		var mir = comp.mir;
+		if (mir != null && entryPtr.isNull() && (Mem.getI32(comp.info, 28) & 24) != 0) {
+			var ok = MirJit.run(mir, f);
+			if (mir.bails >= 8 && comp.mir == mir) {
+				comp.mir = null;
+				Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~24);
+				Mem.setPtr(comp.info, 40, Ptr.nil());
+			}
+			if (ok) {
+				outIsNum = MirJit.outIsNum;
+				outNum = MirJit.outNum;
+				outVal = MirJit.outVal;
+				return true;
+			}
+		}
+		if (!comp.specialized && entryPtr.isNull()) {
+			var bud = Mem.getI32(comp.info, 32);
+			if (bud > 1) Mem.setI32(comp.info, 32, bud - 1)
+			else maybeSpecialize(b);
+		}
 
 		var base = f.base;
 		var info = comp.info;
 		// Reserve a slab of META_SLAB shadow-stack meta frames (32 bytes each) + 96-byte shared root tail at X26.
 		var meta = Mem.tlsGet("rt_sp");
 		var sharedMeta = meta.add(META_SLAB * 32);
-		var nextMeta = sharedMeta.add(96);
+		var nextMeta = sharedMeta.add(104);
 		Mem.tlsSet("rt_sp", nextMeta);
 		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
 		Mem.setRef(meta, 0, f);
@@ -5723,6 +6448,7 @@ class SlotsJit {
 		Mem.setRef(sharedMeta, 72, Builtins.ArrayProto);
 		Mem.setRef(sharedMeta, 80, Builtins.ObjectProto);
 		Mem.setRef(sharedMeta, 88, Shapes.object);
+		Mem.setRef(sharedMeta, 96, "");
 
 		var args = Mem.stack(64);
 		Mem.setPtr(args, 0, f.S.ptr(base));
@@ -5758,6 +6484,899 @@ class SlotsJit {
 		}
 		return true;
 	}
+
+	// Unboxed direct-SlotsJit loop for Array.prototype.{forEach, map, filter, some, every, reduce}.
+	// Reuses a single Frame + META_SLAB + args buffer across all elements with zero boxing of numbers or indices.
+	public static function runArrayHof(callerF:Frame, id:Int, arr:JsArray, argc:Int, argStart:Int, dst:Int):Bool {
+		if (!Jit.enabled || !enabled || !available) return false;
+		if (argc < 1 || argc > 2) return false;
+		if (arr.bits != 0 || arr.shape != Shapes.array || arr.proto != Builtins.ArrayProto || arr.length > 2147483647.0 || !Run.jitCleanArrayProto()) return false;
+		var len = Std.int(arr.length);
+		var S = callerF.S, N = Slots.nums, T = Slots.tags;
+		if (T[argStart]) return false;
+		var rawFn:Dynamic = S[argStart];
+		if (!Std.isOfType(rawFn, JsFunction)) return false;
+		var jfn:JsFunction = cast rawFn;
+		var u = Lib.undef();
+		var hasBoundSelf = false;
+		var boundSelfVal:Dynamic = u;
+		if (jfn.boundFn != null && jfn.boundArgs == null && jfn.bits & JsObject.PROXY == 0) {
+			boundSelfVal = jfn.boundSelf;
+			jfn = jfn.boundFn;
+			hasBoundSelf = true;
+		}
+		var cc:Run.Closure = jfn.code;
+		if (cc == null || jfn.kind >= JsFunction.BASE || jfn.bits & JsObject.PROXY != 0 || cc.realm != Run.currentRealm) return false;
+		var cb = cc.code;
+		if (cb.funcKind != FuncKind.NORMAL || cb.needArgs) return false;
+		if (cb.code == null) Resolve.ensureCompiled(cb);
+		if (cb.jitState == 0 || cb.jitState == 6) {
+			if (len >= 4) {
+				var sj = compile(cb);
+				if (sj != null) {
+					cb.jitEntry = sj;
+					cb.jitState = 5;
+				}
+			}
+		}
+		if (cb.jitState != 5) return false;
+		var comp:SlotsCompiled = cast cb.jitEntry;
+		if (comp == null) return false;
+
+		var lc = cb.localCount, ac = cb.argCount;
+		var frameSize = lc + cb.maxStack;
+		var cbase = Run.top;
+		if (cbase < argStart + argc) cbase = argStart + argc;
+		if (cbase + frameSize > Slots.end || Run.depth >= FAST_FRAMES) return false;
+		var frames = Run.jitFrames();
+		var d = Run.depth;
+		var nf = frames[d];
+		if (nf == null) return false;
+
+		var isReduce = id == Run.REDUCE;
+		var isFind = id == Run.FIND || id == Run.FIND_INDEX;
+		var rawSelf:Dynamic = hasBoundSelf ? boundSelfVal : (!isReduce && argc >= 2 ? Run.boxAt(S, N, T, argStart + 1) : u);
+		var cself:Dynamic = Run.thisOf(cb, rawSelf);
+
+		// Empty array fast paths (before allocating meta slab)
+		if (len == 0) {
+			if (isReduce) {
+				if (argc < 2) Lib.error("TypeError", "Reduce of empty array with no initial value");
+				Run.copySlot(S, N, T, dst, argStart + 1);
+				return true;
+			}
+			if (id == Run.FIND_INDEX) {
+				T[dst] = true;
+				N[dst] = -1.0;
+				return true;
+			}
+			T[dst] = false;
+			var emptyRes:Dynamic = switch id {
+				case Run.FOR_EACH | Run.FIND: u;
+				case Run.MAP | Run.FILTER: (new JsArray(Builtins.ArrayProto, [], null) : JsObject);
+				case Run.SOME: false;
+				case _: true; // EVERY
+			};
+			S[dst] = emptyRes;
+			return true;
+		}
+
+		// Set up Frame & META_SLAB ONCE for the entire array loop!
+		var oldTop = Run.top, oldDepth = Run.depth, prevActive = Run.activeDepth;
+		var info = comp.info;
+		var fastEntry = Mem.getPtr(info, 0);
+		var refsPtr = S.ptr(cbase);
+
+		nf.fn = jfn;
+		nf.c = cc;
+		nf.self = cself;
+		nf.newTarget = u;
+		nf.args = null;
+		nf.caller = callerF;
+		nf.S = S;
+		nf.base = cbase;
+		nf.stackBase = cbase + lc;
+		nf.sp = cbase + lc;
+		nf.pc = 0;
+		nf.savedTop = oldTop;
+
+		var meta = Mem.tlsGet("rt_sp");
+		var sharedMeta = meta.add(META_SLAB * 32);
+		var nextMeta = sharedMeta.add(104);
+		Mem.tlsSet("rt_sp", nextMeta);
+		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
+		Mem.setRef(meta, 0, nf);
+		Mem.setRef(meta, 8, cb.consts);
+		Mem.setRef(meta, 16, cc.refs);
+		Mem.setRef(meta, 24, cself);
+		Mem.setRef(sharedMeta, 0, u);
+		Mem.setRef(sharedMeta, 8, Run.UNINIT);
+		Mem.setRef(sharedMeta, 16, Run.currentGlobal());
+		Mem.setRef(sharedMeta, 24, frames);
+		Mem.setRef(sharedMeta, 32, Run.currentRealm);
+		Mem.setRef(sharedMeta, 40, Shapes.string);
+		Mem.setRef(sharedMeta, 48, Builtins.StringProto);
+		Mem.setRef(sharedMeta, 56, Shape.lookupMeta);
+		Mem.setRef(sharedMeta, 64, Shape.lookupKeys);
+		Mem.setRef(sharedMeta, 72, Builtins.ArrayProto);
+		Mem.setRef(sharedMeta, 80, Builtins.ObjectProto);
+		Mem.setRef(sharedMeta, 88, Shapes.object);
+		Mem.setRef(sharedMeta, 96, "");
+
+		var args = Mem.stack(64);
+		Mem.setPtr(args, 8, N.ptr(cbase));
+		Mem.setPtr(args, 16, T.ptr(cbase));
+		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
+		Mem.setPtr(args, 32, meta);
+		Mem.setPtr(args, 40, rtTable);
+		Mem.setPtr(args, 48, sharedMeta);
+		Mem.setPtr(args, 56, fastEntry);
+
+		Run.top = cbase + frameSize;
+		Run.depth = d + 1;
+		if (d + 1 > Run.highDepth) Run.highDepth = d + 1;
+		Run.activeDepth = d;
+
+		var err:Dynamic = null;
+		var thrown = false;
+		var outNums:Null<Array<Float>> = null;
+		var outItems:Null<Array<Dynamic>> = null;
+		var boolRes = id == Run.EVERY;
+		var foundIdx = -1;
+		var foundIsNum = false;
+		var foundNum = 0.0;
+		var foundRef:Dynamic = u;
+		var accIsNum = false;
+		var accNum = 0.0;
+		var accRef:Dynamic = u;
+		var accSet = false;
+		var k = 0;
+
+		if (id == Run.MAP) {
+			if (arr.nums != null) outNums = [] else outItems = [];
+		} else if (id == Run.FILTER) {
+			if (arr.nums != null) outNums = [] else outItems = [];
+		} else if (isReduce && argc >= 2) {
+			accIsNum = T[argStart + 1];
+			if (accIsNum) accNum = N[argStart + 1] else accRef = S[argStart + 1];
+			accSet = true;
+		}
+
+		var hole = Lib.hole;
+		var needIdx = isReduce ? ac > 2 : ac > 1;
+		var needArr = isReduce ? ac > 3 : ac > 2;
+		var initFrom = isReduce ? (ac < 4 ? ac : 4) : (ac < 3 ? ac : 3);
+		if (initFrom > lc) initFrom = lc;
+
+		try {
+			while (k < len) {
+				var present = false;
+				var elIsNum = false;
+				var elNum = 0.0;
+				var elRef:Dynamic = null;
+
+				if (arr.shape == Shapes.array && arr.bits == 0) {
+					var an = arr.nums;
+					if (an != null) {
+						if (k < an.length) {
+							elIsNum = true;
+							elNum = an[k];
+							present = true;
+						} else {
+							var ks = Seed.numberText(k);
+							if (Lib.has(arr, ks)) {
+								elRef = Lib.get(arr, k);
+								present = true;
+							}
+						}
+					} else {
+						var ai = arr.items;
+						if (ai != null && k < ai.length) {
+							var raw:Dynamic = ai[k];
+							if (!Lib.same(raw, hole)) {
+								elRef = raw;
+								present = true;
+							} else {
+								var ks = Seed.numberText(k);
+								if (Lib.has(arr, ks)) {
+									elRef = Lib.get(arr, k);
+									present = true;
+								}
+							}
+						} else {
+							var ks = Seed.numberText(k);
+							if (Lib.has(arr, ks)) {
+								elRef = Lib.get(arr, k);
+								present = true;
+							}
+						}
+					}
+				} else {
+					var ks = Seed.numberText(k);
+					if (Lib.has(arr, ks)) {
+						elRef = Lib.get(arr, k);
+						present = true;
+					}
+				}
+
+				if (!present) {
+					if (isFind) {
+						elIsNum = false;
+						elRef = u;
+					} else {
+						k++;
+						continue;
+					}
+				}
+
+				if (isReduce && !accSet) {
+					if (elIsNum) {
+						accIsNum = true;
+						accNum = elNum;
+					} else if (Std.isOfType(elRef, Float)) {
+						accIsNum = true;
+						accNum = (elRef : Float);
+					} else {
+						accIsNum = false;
+						accRef = elRef;
+					}
+					accSet = true;
+					k++;
+					continue;
+				}
+
+				// Populate callback arguments in Slots[cbase..]
+				if (isReduce) {
+					if (ac > 0) {
+						T[cbase] = accIsNum;
+						if (accIsNum) N[cbase] = accNum else S[cbase] = accRef;
+					}
+					if (ac > 1) {
+						if (elIsNum) {
+							T[cbase + 1] = true;
+							N[cbase + 1] = elNum;
+						} else {
+							Run.storeVal(S, N, T, cbase + 1, elRef);
+						}
+					}
+					if (needIdx) {
+						T[cbase + 2] = true;
+						N[cbase + 2] = k;
+					}
+					if (needArr) {
+						T[cbase + 3] = false;
+						S[cbase + 3] = arr;
+					}
+				} else {
+					if (ac > 0) {
+						if (elIsNum) {
+							T[cbase] = true;
+							N[cbase] = elNum;
+						} else {
+							Run.storeVal(S, N, T, cbase, elRef);
+						}
+					}
+					if (needIdx) {
+						T[cbase + 1] = true;
+						N[cbase + 1] = k;
+					}
+					if (needArr) {
+						T[cbase + 2] = false;
+						S[cbase + 2] = arr;
+					}
+				}
+				var li = initFrom;
+				while (li < lc) {
+					T[cbase + li] = false;
+					S[cbase + li] = u;
+					li++;
+				}
+
+				nf.pc = 0;
+				nf.sp = cbase + lc;
+				Mem.setPtr(args, 0, refsPtr);
+				var status = 0;
+				try {
+					Mem.callRef2(stubEnter, nf, args);
+					status = Mem.getI32(args, 0);
+					if (status == -2) {
+						var je:Dynamic = thrownError;
+						thrownError = null;
+						var at = Run.activeDepth;
+						Run.activeDepth = prevActive;
+						var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+						Run.top = cbase + frameSize;
+						Run.depth = d + 1;
+						Run.activeDepth = d;
+						Run.storeVal(S, N, T, cbase, rv);
+						status = 0;
+					}
+				} catch (je:Dynamic) {
+					var at = Run.activeDepth;
+					Run.activeDepth = prevActive;
+					var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+					Run.top = cbase + frameSize;
+					Run.depth = d + 1;
+					Run.activeDepth = d;
+					Run.storeVal(S, N, T, cbase, rv);
+					status = 0;
+				}
+
+				switch id {
+					case Run.FOR_EACH:
+					case Run.MAP:
+						var retIsNum = false;
+						var retNum = 0.0;
+						var retRef:Dynamic = u;
+						if (status != 1) {
+							var ri = cbase + (status >> 2);
+							if (T[ri]) {
+								retIsNum = true;
+								retNum = N[ri];
+							} else {
+								retRef = StrRope.flattenIf(S[ri]);
+							}
+						}
+						if (outNums != null) {
+							if (retIsNum && outNums.length == k) {
+								outNums.push(retNum);
+							} else {
+								outItems = [for (x in outNums) (x : Dynamic)];
+								outNums = null;
+								while (outItems.length < k) outItems.push(hole);
+								outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
+							}
+						} else {
+							while (outItems.length < k) outItems.push(hole);
+							outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
+						}
+					case Run.FILTER:
+						var truthy = false;
+						if (status != 1) {
+							var ri = cbase + (status >> 2);
+							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+						}
+						if (truthy) {
+							if (outNums != null) {
+								if (elIsNum) outNums.push(elNum)
+								else {
+									outItems = [for (x in outNums) (x : Dynamic)];
+									outNums = null;
+									outItems.push(elRef);
+								}
+							} else {
+								outItems.push(elIsNum ? (elNum : Dynamic) : elRef);
+							}
+						}
+					case Run.SOME:
+						var truthy = false;
+						if (status != 1) {
+							var ri = cbase + (status >> 2);
+							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+						}
+						if (truthy) {
+							boolRes = true;
+							break;
+						}
+					case Run.EVERY:
+						var truthy = false;
+						if (status != 1) {
+							var ri = cbase + (status >> 2);
+							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+						}
+						if (!truthy) {
+							boolRes = false;
+							break;
+						}
+					case Run.FIND | Run.FIND_INDEX:
+						var truthy = false;
+						if (status != 1) {
+							var ri = cbase + (status >> 2);
+							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+						}
+						if (truthy) {
+							foundIdx = k;
+							foundIsNum = elIsNum;
+							foundNum = elNum;
+							foundRef = elRef;
+							break;
+						}
+					case _: // REDUCE
+						if (status == 1) {
+							accIsNum = false;
+							accRef = u;
+						} else {
+							var ri = cbase + (status >> 2);
+							accIsNum = T[ri];
+							if (accIsNum) accNum = N[ri] else accRef = StrRope.flattenIf(S[ri]);
+						}
+				}
+				k++;
+			}
+		} catch (e:Dynamic) {
+			err = e;
+			thrown = true;
+		}
+
+		Mem.tlsSet("rt_sp", meta);
+		Run.top = oldTop;
+		Run.depth = oldDepth;
+		Run.activeDepth = prevActive;
+
+		if (thrown) throw err;
+		if (isReduce) {
+			if (!accSet) Lib.error("TypeError", "Reduce of empty array with no initial value");
+			T[dst] = accIsNum;
+			if (accIsNum) N[dst] = accNum else S[dst] = accRef;
+			return true;
+		}
+		if (id == Run.FIND_INDEX) {
+			T[dst] = true;
+			N[dst] = foundIdx;
+			return true;
+		}
+		if (id == Run.FIND) {
+			if (foundIdx < 0) {
+				T[dst] = false;
+				S[dst] = u;
+			} else if (foundIsNum) {
+				T[dst] = true;
+				N[dst] = foundNum;
+			} else {
+				Run.storeVal(S, N, T, dst, foundRef);
+			}
+			return true;
+		}
+		T[dst] = false;
+		var hofRes:Dynamic = switch id {
+			case Run.FOR_EACH: u;
+			case Run.MAP:
+				var out = new JsArray(Builtins.ArrayProto, outItems, outNums);
+				out.length = len;
+				(out : JsObject);
+			case Run.FILTER:
+				var out = new JsArray(Builtins.ArrayProto, outItems, outNums);
+				out.length = outNums != null ? outNums.length : outItems.length;
+				(out : JsObject);
+			case _: boolRes; // SOME | EVERY
+		};
+		S[dst] = hofRes;
+		return true;
+	}
+
+	static inline var SORT_RUN = 32;
+
+	static function cmpNumPair(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Float, y:Float):Int {
+		if (ac > 0) {
+			T[cbase] = true;
+			N[cbase] = x;
+		}
+		if (ac > 1) {
+			T[cbase + 1] = true;
+			N[cbase + 1] = y;
+		}
+		var li = ac < 2 ? ac : 2;
+		while (li < lc) {
+			T[cbase + li] = false;
+			S[cbase + li] = u;
+			li++;
+		}
+		nf.pc = 0;
+		nf.sp = cbase + lc;
+		Mem.setPtr(args, 0, refsPtr);
+		var status = 0;
+		try {
+			Mem.callRef2(stubEnter, nf, args);
+			status = Mem.getI32(args, 0);
+			if (status == -2) {
+				var je:Dynamic = thrownError;
+				thrownError = null;
+				var at = Run.activeDepth;
+				Run.activeDepth = prevActive;
+				var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+				Run.top = cbase + frameSize;
+				Run.depth = d + 1;
+				Run.activeDepth = d;
+				var r:Float = Std.isOfType(rv, Float) ? (rv : Float) : Seed.numeric(rv);
+				return r > 0 ? 1 : r < 0 ? -1 : 0;
+			}
+		} catch (je:Dynamic) {
+			var at = Run.activeDepth;
+			Run.activeDepth = prevActive;
+			var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+			Run.top = cbase + frameSize;
+			Run.depth = d + 1;
+			Run.activeDepth = d;
+			var r:Float = Std.isOfType(rv, Float) ? (rv : Float) : Seed.numeric(rv);
+			return r > 0 ? 1 : r < 0 ? -1 : 0;
+		}
+		if (status == 1) return 0;
+		var ri = cbase + (status >> 2);
+		var r:Float = T[ri] ? N[ri] : Seed.numeric(StrRope.flattenIf(S[ri]));
+		return r > 0 ? 1 : r < 0 ? -1 : 0;
+	}
+
+	static function cmpItemPair(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Dynamic, y:Dynamic):Int {
+		if (ac > 0) Run.storeVal(S, N, T, cbase, x);
+		if (ac > 1) Run.storeVal(S, N, T, cbase + 1, y);
+		var li = ac < 2 ? ac : 2;
+		while (li < lc) {
+			T[cbase + li] = false;
+			S[cbase + li] = u;
+			li++;
+		}
+		nf.pc = 0;
+		nf.sp = cbase + lc;
+		Mem.setPtr(args, 0, refsPtr);
+		var status = 0;
+		try {
+			Mem.callRef2(stubEnter, nf, args);
+			status = Mem.getI32(args, 0);
+			if (status == -2) {
+				var je:Dynamic = thrownError;
+				thrownError = null;
+				var at = Run.activeDepth;
+				Run.activeDepth = prevActive;
+				var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+				Run.top = cbase + frameSize;
+				Run.depth = d + 1;
+				Run.activeDepth = d;
+				var r:Float = Std.isOfType(rv, Float) ? (rv : Float) : Seed.numeric(rv);
+				return r > 0 ? 1 : r < 0 ? -1 : 0;
+			}
+		} catch (je:Dynamic) {
+			var at = Run.activeDepth;
+			Run.activeDepth = prevActive;
+			var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+			Run.top = cbase + frameSize;
+			Run.depth = d + 1;
+			Run.activeDepth = d;
+			var r:Float = Std.isOfType(rv, Float) ? (rv : Float) : Seed.numeric(rv);
+			return r > 0 ? 1 : r < 0 ? -1 : 0;
+		}
+		if (status == 1) return 0;
+		var ri = cbase + (status >> 2);
+		var r:Float = T[ri] ? N[ri] : Seed.numeric(StrRope.flattenIf(S[ri]));
+		return r > 0 ? 1 : r < 0 ? -1 : 0;
+	}
+
+	// Stable unboxed TimSort for Array.prototype.sort / toSorted on dense Float arrays with a SlotsJit comparator.
+	public static function sortNums(a:Array<Float>, rawFn:JsFunction):Bool {
+		var n = a.length;
+		if (n < 2) return true;
+		if (!Jit.enabled || !enabled || !available) return false;
+		var jfn = rawFn;
+		var u = Lib.undef();
+		var rawSelf:Dynamic = u;
+		if (jfn.boundFn != null && jfn.boundArgs == null && jfn.bits & JsObject.PROXY == 0) {
+			rawSelf = jfn.boundSelf;
+			jfn = jfn.boundFn;
+		}
+		var cc:Run.Closure = jfn.code;
+		if (cc == null || jfn.kind >= JsFunction.BASE || jfn.bits & JsObject.PROXY != 0 || cc.realm != Run.currentRealm) return false;
+		var cb = cc.code;
+		if (cb.funcKind != FuncKind.NORMAL || cb.needArgs) return false;
+		if (cb.code == null) Resolve.ensureCompiled(cb);
+		if ((cb.jitState == 0 || cb.jitState == 6) && n >= 4) {
+			var sj = compile(cb);
+			if (sj != null) {
+				cb.jitEntry = sj;
+				cb.jitState = 5;
+			}
+		}
+		if (cb.jitState != 5) return false;
+		var comp:SlotsCompiled = cast cb.jitEntry;
+		if (comp == null) return false;
+
+		var lc = cb.localCount, ac = cb.argCount;
+		var frameSize = lc + cb.maxStack;
+		var cbase = Run.top;
+		if (cbase + frameSize > Slots.end || Run.depth >= FAST_FRAMES) return false;
+		var frames = Run.jitFrames();
+		var d = Run.depth;
+		var nf = frames[d];
+		if (nf == null) return false;
+
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		var oldTop = Run.top, oldDepth = Run.depth, prevActive = Run.activeDepth;
+		var info = comp.info;
+		var fastEntry = Mem.getPtr(info, 0);
+		var refsPtr = S.ptr(cbase);
+		var cself:Dynamic = Run.thisOf(cb, rawSelf);
+
+		nf.fn = jfn;
+		nf.c = cc;
+		nf.self = cself;
+		nf.newTarget = u;
+		nf.args = null;
+		nf.caller = d > 0 ? frames[d - 1] : null;
+		nf.S = S;
+		nf.base = cbase;
+		nf.stackBase = cbase + lc;
+		nf.sp = cbase + lc;
+		nf.pc = 0;
+		nf.savedTop = oldTop;
+
+		var meta = Mem.tlsGet("rt_sp");
+		var sharedMeta = meta.add(META_SLAB * 32);
+		var nextMeta = sharedMeta.add(104);
+		Mem.tlsSet("rt_sp", nextMeta);
+		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
+		Mem.setRef(meta, 0, nf);
+		Mem.setRef(meta, 8, cb.consts);
+		Mem.setRef(meta, 16, cc.refs);
+		Mem.setRef(meta, 24, cself);
+		Mem.setRef(sharedMeta, 0, u);
+		Mem.setRef(sharedMeta, 8, Run.UNINIT);
+		Mem.setRef(sharedMeta, 16, Run.currentGlobal());
+		Mem.setRef(sharedMeta, 24, frames);
+		Mem.setRef(sharedMeta, 32, Run.currentRealm);
+		Mem.setRef(sharedMeta, 40, Shapes.string);
+		Mem.setRef(sharedMeta, 48, Builtins.StringProto);
+		Mem.setRef(sharedMeta, 56, Shape.lookupMeta);
+		Mem.setRef(sharedMeta, 64, Shape.lookupKeys);
+		Mem.setRef(sharedMeta, 72, Builtins.ArrayProto);
+		Mem.setRef(sharedMeta, 80, Builtins.ObjectProto);
+		Mem.setRef(sharedMeta, 88, Shapes.object);
+		Mem.setRef(sharedMeta, 96, "");
+
+		var args = Mem.stack(64);
+		Mem.setPtr(args, 8, N.ptr(cbase));
+		Mem.setPtr(args, 16, T.ptr(cbase));
+		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
+		Mem.setPtr(args, 32, meta);
+		Mem.setPtr(args, 40, rtTable);
+		Mem.setPtr(args, 48, sharedMeta);
+		Mem.setPtr(args, 56, fastEntry);
+
+		Run.top = cbase + frameSize;
+		Run.depth = d + 1;
+		if (d + 1 > Run.highDepth) Run.highDepth = d + 1;
+		Run.activeDepth = d;
+
+		var err:Dynamic = null;
+		var thrown = false;
+		try {
+			var bounds = [0];
+			var lo = 0;
+			while (lo < n) {
+				var hi = lo + 1;
+				if (hi < n) {
+					if (cmpNumPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[hi], a[lo]) < 0) {
+						while (hi + 1 < n && cmpNumPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[hi + 1], a[hi]) < 0) hi++;
+						var i = lo, j = hi;
+						while (i < j) {
+							var x = a[i];
+							a[i++] = a[j];
+							a[j--] = x;
+						}
+					} else {
+						while (hi + 1 < n && cmpNumPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[hi + 1], a[hi]) >= 0) hi++;
+					}
+					hi++;
+				}
+				var end = lo + SORT_RUN < n ? lo + SORT_RUN : n;
+				if (hi < end) {
+					for (i in hi...end) {
+						var x = a[i];
+						var l = lo, r = i;
+						while (l < r) {
+							var m = (l + r) >> 1;
+							if (cmpNumPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, x, a[m]) < 0) r = m else l = m + 1;
+						}
+						var j = i;
+						while (j > l) {
+							a[j] = a[j - 1];
+							j--;
+						}
+						a[l] = x;
+					}
+					hi = end;
+				}
+				bounds.push(hi);
+				lo = hi;
+			}
+			var scratch:Array<Float> = [];
+			while (bounds.length > 2) {
+				var next = [0], k = 0;
+				while (k + 2 < bounds.length) {
+					var mlo = bounds[k], mid = bounds[k + 1], mhi = bounds[k + 2];
+					if (cmpNumPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[mid - 1], a[mid]) > 0) {
+						var leftLen = mid - mlo;
+						for (x in 0...leftLen) scratch[x] = a[mlo + x];
+						var i = 0, j = mid, w = mlo;
+						while (i < leftLen && j < mhi) {
+							if (cmpNumPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, scratch[i], a[j]) <= 0) a[w++] = scratch[i++] else a[w++] = a[j++];
+						}
+						while (i < leftLen) a[w++] = scratch[i++];
+					}
+					next.push(mhi);
+					k += 2;
+				}
+				if (k + 1 < bounds.length) next.push(bounds[k + 1]);
+				bounds = next;
+			}
+		} catch (e:Dynamic) {
+			err = e;
+			thrown = true;
+		}
+
+		Mem.tlsSet("rt_sp", meta);
+		Run.top = oldTop;
+		Run.depth = oldDepth;
+		Run.activeDepth = prevActive;
+		if (thrown) throw err;
+		return true;
+	}
+
+	// Stable TimSort for Array.prototype.sort / toSorted on boxed/object arrays with a SlotsJit comparator.
+	public static function sortItems(a:Array<Dynamic>, rawFn:JsFunction):Bool {
+		var n = a.length;
+		if (n < 2) return true;
+		if (!Jit.enabled || !enabled || !available) return false;
+		var jfn = rawFn;
+		var u = Lib.undef();
+		var rawSelf:Dynamic = u;
+		if (jfn.boundFn != null && jfn.boundArgs == null && jfn.bits & JsObject.PROXY == 0) {
+			rawSelf = jfn.boundSelf;
+			jfn = jfn.boundFn;
+		}
+		var cc:Run.Closure = jfn.code;
+		if (cc == null || jfn.kind >= JsFunction.BASE || jfn.bits & JsObject.PROXY != 0 || cc.realm != Run.currentRealm) return false;
+		var cb = cc.code;
+		if (cb.funcKind != FuncKind.NORMAL || cb.needArgs) return false;
+		if (cb.code == null) Resolve.ensureCompiled(cb);
+		if ((cb.jitState == 0 || cb.jitState == 6) && n >= 4) {
+			var sj = compile(cb);
+			if (sj != null) {
+				cb.jitEntry = sj;
+				cb.jitState = 5;
+			}
+		}
+		if (cb.jitState != 5) return false;
+		var comp:SlotsCompiled = cast cb.jitEntry;
+		if (comp == null) return false;
+
+		var lc = cb.localCount, ac = cb.argCount;
+		var frameSize = lc + cb.maxStack;
+		var cbase = Run.top;
+		if (cbase + frameSize > Slots.end || Run.depth >= FAST_FRAMES) return false;
+		var frames = Run.jitFrames();
+		var d = Run.depth;
+		var nf = frames[d];
+		if (nf == null) return false;
+
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		var oldTop = Run.top, oldDepth = Run.depth, prevActive = Run.activeDepth;
+		var info = comp.info;
+		var fastEntry = Mem.getPtr(info, 0);
+		var refsPtr = S.ptr(cbase);
+		var cself:Dynamic = Run.thisOf(cb, rawSelf);
+
+		nf.fn = jfn;
+		nf.c = cc;
+		nf.self = cself;
+		nf.newTarget = u;
+		nf.args = null;
+		nf.caller = d > 0 ? frames[d - 1] : null;
+		nf.S = S;
+		nf.base = cbase;
+		nf.stackBase = cbase + lc;
+		nf.sp = cbase + lc;
+		nf.pc = 0;
+		nf.savedTop = oldTop;
+
+		var meta = Mem.tlsGet("rt_sp");
+		var sharedMeta = meta.add(META_SLAB * 32);
+		var nextMeta = sharedMeta.add(104);
+		Mem.tlsSet("rt_sp", nextMeta);
+		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
+		Mem.setRef(meta, 0, nf);
+		Mem.setRef(meta, 8, cb.consts);
+		Mem.setRef(meta, 16, cc.refs);
+		Mem.setRef(meta, 24, cself);
+		Mem.setRef(sharedMeta, 0, u);
+		Mem.setRef(sharedMeta, 8, Run.UNINIT);
+		Mem.setRef(sharedMeta, 16, Run.currentGlobal());
+		Mem.setRef(sharedMeta, 24, frames);
+		Mem.setRef(sharedMeta, 32, Run.currentRealm);
+		Mem.setRef(sharedMeta, 40, Shapes.string);
+		Mem.setRef(sharedMeta, 48, Builtins.StringProto);
+		Mem.setRef(sharedMeta, 56, Shape.lookupMeta);
+		Mem.setRef(sharedMeta, 64, Shape.lookupKeys);
+		Mem.setRef(sharedMeta, 72, Builtins.ArrayProto);
+		Mem.setRef(sharedMeta, 80, Builtins.ObjectProto);
+		Mem.setRef(sharedMeta, 88, Shapes.object);
+		Mem.setRef(sharedMeta, 96, "");
+
+		var args = Mem.stack(64);
+		Mem.setPtr(args, 8, N.ptr(cbase));
+		Mem.setPtr(args, 16, T.ptr(cbase));
+		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
+		Mem.setPtr(args, 32, meta);
+		Mem.setPtr(args, 40, rtTable);
+		Mem.setPtr(args, 48, sharedMeta);
+		Mem.setPtr(args, 56, fastEntry);
+
+		Run.top = cbase + frameSize;
+		Run.depth = d + 1;
+		if (d + 1 > Run.highDepth) Run.highDepth = d + 1;
+		Run.activeDepth = d;
+
+		var err:Dynamic = null;
+		var thrown = false;
+		try {
+			var bounds = [0];
+			var lo = 0;
+			while (lo < n) {
+				var hi = lo + 1;
+				if (hi < n) {
+					if (cmpItemPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[hi], a[lo]) < 0) {
+						while (hi + 1 < n && cmpItemPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[hi + 1], a[hi]) < 0) hi++;
+						var i = lo, j = hi;
+						while (i < j) {
+							var x = a[i];
+							a[i++] = a[j];
+							a[j--] = x;
+						}
+					} else {
+						while (hi + 1 < n && cmpItemPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[hi + 1], a[hi]) >= 0) hi++;
+					}
+					hi++;
+				}
+				var end = lo + SORT_RUN < n ? lo + SORT_RUN : n;
+				if (hi < end) {
+					for (i in hi...end) {
+						var x = a[i];
+						var l = lo, r = i;
+						while (l < r) {
+							var m = (l + r) >> 1;
+							if (cmpItemPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, x, a[m]) < 0) r = m else l = m + 1;
+						}
+						var j = i;
+						while (j > l) {
+							a[j] = a[j - 1];
+							j--;
+						}
+						a[l] = x;
+					}
+					hi = end;
+				}
+				bounds.push(hi);
+				lo = hi;
+			}
+			var scratch:Array<Dynamic> = [];
+			while (bounds.length > 2) {
+				var next = [0], k = 0;
+				while (k + 2 < bounds.length) {
+					var mlo = bounds[k], mid = bounds[k + 1], mhi = bounds[k + 2];
+					if (cmpItemPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, a[mid - 1], a[mid]) > 0) {
+						var leftLen = mid - mlo;
+						for (x in 0...leftLen) scratch[x] = a[mlo + x];
+						var i = 0, j = mid, w = mlo;
+						while (i < leftLen && j < mhi) {
+							if (cmpItemPair(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, scratch[i], a[j]) <= 0) a[w++] = scratch[i++] else a[w++] = a[j++];
+						}
+						while (i < leftLen) a[w++] = scratch[i++];
+					}
+					next.push(mhi);
+					k += 2;
+				}
+				if (k + 1 < bounds.length) next.push(bounds[k + 1]);
+				bounds = next;
+			}
+		} catch (e:Dynamic) {
+			err = e;
+			thrown = true;
+		}
+
+		Mem.tlsSet("rt_sp", meta);
+		Run.top = oldTop;
+		Run.depth = oldDepth;
+		Run.activeDepth = prevActive;
+		if (thrown) throw err;
+		return true;
+	}
 }
 #else
 class SlotsJit {
@@ -5768,6 +7387,15 @@ class SlotsJit {
 	public static var outNum:Float = 0.0;
 	public static var outVal:Dynamic = null;
 
+	public static inline var DOM_INT = 1;
+	public static inline var DOM_NODE = 2;
+	public static inline var DOM_OWNER_DOC = 3;
+	public static inline var DOM_PARENT_EL = 4;
+	public static inline var DOM_EL_STR = 5;
+	public static inline var DOM_EL_CACHED_STR = 6;
+
+	public static inline function domIntOffset(off:Int):Int return off;
+	public static inline function registerDomLayout(tJsDom:Int, tNode:Int, tElement:Int, offDomTarget:Int, offTargetRare:Int, offRareScript:Int, offNodeType:Int, offElIcState:Int):Void {}
 	public static inline function compile(b:Code):Dynamic return null;
 	public static inline function run(f:Frame):Bool return false;
 	public static inline function runAlways(f:Frame):Bool return false;

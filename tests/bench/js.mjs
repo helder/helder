@@ -91,10 +91,13 @@ function buildRunner() {
 		if (exeMtime >= srcMtime) return exe;
 	}
 	fs.mkdirSync(path.dirname(base), { recursive: true });
+	const hxmcSrc = process.env.HXMC_SRC || path.join(ROOT, "node_modules/@hxmc/source");
+	const hasMirJit = fs.existsSync(path.join(hxmcSrc, "hxmc/src/hxmc/Mir.hx"));
 	const hxArgs = [
 		"-D", "hxmc.markup-braces",
 		"-cp", ROOT,
 		"-cp", HERE,
+		...(hasMirJit ? ["-cp", path.join(hxmcSrc, "hxmc/src"), "-cp", path.join(hxmcSrc, "haxe/src"), "-D", "helder.mir_jit"] : []),
 		"-main", "JsBench",
 		"-dce", "full",
 		"-D", "helder.release",

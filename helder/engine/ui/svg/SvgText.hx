@@ -273,8 +273,26 @@ class SvgText {
 		return Math.isNaN(v) ? 0 : v;
 	}
 
-	function lengths(s:Null<String>, axis:Int):Array<Float>
-		return s == null || s.trim() == "" ? [] : [for (p in ~/[\s,]+/g.split(s.trim())) unit(p, axis)];
+	function lengths(s:Null<String>, axis:Int):Array<Float> {
+		final out:Array<Float> = [];
+		if (s == null) return out;
+		final n = s.length;
+		var i = 0;
+		inline function apart(k:Int):Bool {
+			final c = s.fastCodeAt(k);
+			return c == ",".code || StringTools.isSpace(s, k);
+		}
+		while (i < n) {
+			while (i < n && apart(i))
+				i++;
+			if (i >= n) break;
+			final start = i;
+			while (i < n && !apart(i))
+				i++;
+			out.push(unit(s.substring(start, i), axis));
+		}
+		return out;
+	}
 
 	function unit(s:String, axis:Int):Float {
 		var px = SvgTree.length(s);

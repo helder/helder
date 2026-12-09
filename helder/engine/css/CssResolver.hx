@@ -555,8 +555,96 @@ class CssResolver {
 		{fontSize: 23, parentFontSize: 29, rootFontSize: 31, lineHeight: 37, rootLineHeight: 41, viewport: {width: 1117, height: 773}}
 	];
 
+	static final STATIC_CTX:CssComputed.CssComputeContext = {
+		fontSize: 16,
+		parentFontSize: 16,
+		rootFontSize: 16,
+		lineHeight: null,
+		rootLineHeight: null,
+		viewport: {width: 0, height: 0},
+		color: null,
+		metrics: null,
+		rootMetrics: null,
+		container: null
+	};
+
+	static function termNeedsContext(t:CssTerm):Bool {
+		return switch t {
+			case Dimension(_, u):
+				!(u == "px" || u == "deg" || u == "rad" || u == "grad" || u == "turn" || u == "s" || u == "ms" || u == "pt" || u == "pc" || u == "in" || u == "cm" || u == "mm" || u == "q" || u == "fr" || u == "hz" || u == "khz" || u == "dpi" || u == "dpcm" || u == "dppx" || u == "x");
+			case Calc(_, _, _): true;
+			case Color(c): CssColors.deferred(c);
+			case Func(name, args):
+				if (name == "light-dark" || name == "env" || name == "attr") return true;
+				for (a in args) if (termNeedsContext(a)) return true;
+				false;
+			case Brackets(_, args) | Part(_, args):
+				for (a in args) if (termNeedsContext(a)) return true;
+				false;
+			case _: false;
+		};
+	}
+
+	static function termsNeedContext(p:CssProperty, ts:Array<CssTerm>):Bool {
+		if (p == FontSize || p == LineHeight) return true;
+		for (t in ts) if (termNeedsContext(t)) return true;
+		return false;
+	}
+
+	// Fast bypass for already-computed single-term values that CssCanonical/CssComputed leave unchanged.
+	static inline function fastComputed(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
+		if (t.length != 1) return null;
+		return switch t[0] {
+			case Dimension(_, "px"):
+				switch p {
+					case X | Y | Width | Height | Cx | Cy | R | Rx | Ry | Top | Right | Bottom | Left
+						| MarginTop | MarginRight | MarginBottom | MarginLeft
+						| PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
+						| MinWidth | MaxWidth | MinHeight | MaxHeight
+						| FlexBasis | RowGap | ColumnGap | StrokeWidth | FontSize
+						| BorderTopWidth | BorderRightWidth | BorderBottomWidth | BorderLeftWidth
+						| OutlineWidth: t;
+					case _: null;
+				}
+			case Number(v, _):
+				switch p {
+					case Opacity:
+						v >= 0 && v <= 1 ? t : [Number(v < 0 ? 0 : 1, false)];
+					case FillOpacity | StrokeOpacity | StopOpacity | StrokeMiterlimit | FlexGrow | FlexShrink:
+						t;
+					case _: null;
+				}
+			case Keyword(_):
+				switch p {
+					case Display | Position | BoxSizing | OverflowX | OverflowY | Visibility | PointerEvents
+						| FlexDirection | FlexWrap | TextAlignAll | WhiteSpaceCollapse | Cursor | Float | Clear
+						| Fill | Stroke | FillRule | StrokeLinecap | StrokeLinejoin | TextAnchor
+						| Appearance | BorderTopStyle | BorderRightStyle | BorderBottomStyle | BorderLeftStyle
+						| BorderCollapse | TableLayout | TextTransform | FontStyle
+						| UserSelect | Direction | UnicodeBidi | MixBlendMode | Isolation: t;
+					case _: null;
+				}
+			case Color(c) if (!CssColors.deferred(c)):
+				switch p {
+					case Color | BackgroundColor | BorderTopColor | BorderRightColor | BorderBottomColor | BorderLeftColor
+						| OutlineColor | Fill | Stroke | StopColor | TextDecorationColor | AccentColor: t;
+					case _: null;
+				}
+			case Func("translate", args) if (p == Transform):
+				switch args {
+					case [Dimension(_, "px")] | [Dimension(_, "px"), Delim(","), Dimension(_, "px")]: t;
+					case _: null;
+				}
+			case _: null;
+		};
+	}
+
+	var cachedNormalCtx:Null<CssComputeContext> = null;
+
 	// (the rest: a relative colour of currentcolor in color against the parent's, Color 5 §4)
 	function computed(p:CssProperty, t:Array<CssTerm>):Array<CssTerm> {
+		var fast = fastComputed(p, t);
+		if (fast != null) return fast;
 		if (p == Color && t.length == 1) switch t[0] {
 			case Color(c) if (CssColors.deferred(c) && CssColors.absolute(c) == null):
 				var pc = parent?.color(Color);
@@ -565,7 +653,8 @@ class CssResolver {
 			case _:
 		}
 		var name = CssProperties.name(p);
-		return CssComputed.terms(name, CssCanonical.terms(name, t), context(p));
+		var ctx = termsNeedContext(p, t) ? context(p) : STATIC_CTX;
+		return CssComputed.terms(name, CssCanonical.terms(name, t), ctx);
 	}
 
 	static function bolder(w:Float):Float
@@ -575,17 +664,15 @@ class CssResolver {
 		return w < 100 ? w : w < 550 ? 100 : w < 750 ? 400 : 700;
 
 	function context(p:CssProperty):CssComputeContext {
-		var parentSize = parent != null ? parent.fontSize() : 16;
-		// (color's em and font-size's colour are their parent's: neither depends on the
-		// other; em in the font properties is the parent's, Values 4 §6.1.1)
 		var own = p != FontSize && p != Color;
-		// (lh and rlh in font-size and line-height are the parent's and the
-		// initial value's, Values 4 §6.1.1; color's the parent's too)
 		var metric = p == FontSize || p == LineHeight;
 		var name = CssProperties.name(p);
+		var isNormal = own && !metric && !StringTools.startsWith(name, "font-");
+		if (isNormal && cachedNormalCtx != null) return cachedNormalCtx;
+		var parentSize = parent != null ? parent.fontSize() : 16;
 		// (the root's rem and rlh are its own, but in font-size, initial's)
 		var top = parent == null;
-		return {
+		var ctx:CssComputeContext = {
 			fontSize: own && !StringTools.startsWith(name, "font-") ? fontSize() : parentSize,
 			parentFontSize: parentSize,
 			rootFontSize: !top ? styles.rootFontSize() : p == FontSize ? 16 : fontSize(),
@@ -602,6 +689,8 @@ class CssResolver {
 				box = @:privateAccess styles.containerBox(element, pseudo);
 			}
 		};
+		if (isNormal) cachedNormalCtx = ctx;
+		return ctx;
 	}
 
 	// ---- custom properties
