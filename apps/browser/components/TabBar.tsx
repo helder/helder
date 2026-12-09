@@ -25,6 +25,7 @@ export interface TabBarProps {
 	faviconRev: () => number;
 	onSelect: (tab: Tab) => void;
 	onClose: (id: number) => void;
+	onTabMenu: (tab: Tab) => void;
 	onNewTab: () => void;
 	onView: (view: "bookmarks" | "settings") => void;
 	onStripLeave: () => void;
@@ -84,6 +85,10 @@ export function TabBar(props: TabBarProps) {
 									onClick={() => props.onSelect(tab())}
 									onMouseDown={e => {
 										if (e.button === 1) e.preventDefault();
+									}}
+									onContextMenu={e => {
+										e.preventDefault();
+										props.onTabMenu(tab());
 									}}
 									onAuxClick={e => {
 										if (e.button === 1) {

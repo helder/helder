@@ -13,6 +13,7 @@ import { Toolbar } from "./components/Toolbar";
 import { AppMenu } from "./engine/AppMenu.hx";
 import { BrowserStore } from "./engine/BrowserStore.hx";
 import { BuildInfo } from "./engine/BuildInfo.hx";
+import { ContextMenu } from "./engine/ContextMenu.hx";
 import { DownloadManager, type DownloadItem } from "./engine/DownloadManager.hx";
 import { FaviconStore } from "./engine/FaviconStore.hx";
 import { LocalBuilds, type LocalBuild } from "./engine/LocalBuilds.hx";
@@ -712,6 +713,40 @@ function startBrowser() {
 		return tab;
 	}
 
+	// (the chrome's right-click menus: shown after the event's dispatch, the window's own)
+	function tabMenu(tab: Tab) {
+		setTimeout(() => {
+			const others = tabs().filter(t => t.id !== tab.id);
+			const items = ["Reload", "Duplicate", "-", "Close Tab", ...(others.length > 0 ? ["Close Other Tabs"] : [])];
+			switch (items[ContextMenu.show(ui, items)]) {
+				case "Reload":
+					tab.view.reload();
+					break;
+				case "Duplicate":
+					openTab(tab.state().url);
+					break;
+				case "Close Tab":
+					closeTab(tab.id);
+					break;
+				case "Close Other Tabs":
+					for (const t of others) closeTab(t.id);
+			}
+		}, 0);
+	}
+
+	function urlMenu() {
+		setTimeout(() => {
+			const items = ["Cut", "Copy", "Paste", "Paste and Go", "-", "Select All"];
+			const ops = ["cut", "copy", "paste", "", "", "selectAll"];
+			const pick = ContextMenu.show(ui, items);
+			if (pick === 3) {
+				ContextMenu.paste(ui, text => {
+					if (text.trim()) navigateActive(text.trim());
+				});
+			} else if (ops[pick]) ContextMenu.edit(ui, ops[pick]);
+		}, 0);
+	}
+
 	function closeTab(id: number) {
 		const list = tabs();
 		const idx = list.findIndex(t => t.id === id);
@@ -1247,6 +1282,7 @@ function startBrowser() {
 						faviconRev={faviconRev}
 						onSelect={activateTab}
 						onClose={closeTab}
+						onTabMenu={tabMenu}
 						onView={target => {
 							setViewMode(target);
 							if (target === "bookmarks" && urlInputEl) urlInputEl.focus();
@@ -1298,6 +1334,7 @@ function startBrowser() {
 						}}
 						onUrlInput={value => urlDraft(value)}
 						onUrlSubmit={navigateActive}
+						onUrlMenu={urlMenu}
 						onUrlCancel={() => {
 							urlFocused(false);
 							syncUrlBar();

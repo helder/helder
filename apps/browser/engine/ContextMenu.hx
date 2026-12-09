@@ -1,6 +1,7 @@
 package engine;
 
 import helder.app.os.Window;
+import helder.app.ui.UiWindow;
 #if (!helder.headless && target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 import helder.core.async.OsThread;
 import helder.platform.windows.User32;
@@ -14,6 +15,7 @@ import hxmc.unsafe.*;
 
 // Native OS right-click context menu anchored at the current cursor position.
 // Returns the 0-based index of the chosen item, or -1 if dismissed/unsupported.
+@:typescript
 #if (!helder.headless && target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 @:hxmc.unsafe(gc)
 #elseif (!helder.headless && target.name == "hxmc" && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || (!hxmc.target && helder.os == "macos")))
@@ -72,6 +74,17 @@ class ContextMenu {
 		return pick >= 0 && pick < items.length && items[pick] != "-" ? pick : -1;
 	}
 	#end
+
+	// the browser's own: a menu over its window, an edit of its focused field ("cut", "copy", "paste",
+	// "selectAll"), the clipboard's text
+	@:typescript public static function show(ui:UiWindow, items:Array<String>):Int
+		return popup(ui.window, items);
+
+	@:typescript public static function edit(ui:UiWindow, op:String):Void
+		ui.page.edit(op);
+
+	@:typescript public static function paste(ui:UiWindow, then:String->Void):Void
+		helder.app.os.Clipboard.read(ui.window, text -> then(text ?? ""));
 
 	public static function popup(window:Null<Window>, items:Array<String>):Int {
 		if (window == null || items == null || items.length == 0) return -1;

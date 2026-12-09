@@ -31,6 +31,7 @@ export interface ToolbarProps {
 	onUrlInput: (value: string) => void;
 	onUrlSubmit: (value: string) => void;
 	onUrlCancel: () => void;
+	onUrlMenu: () => void;
 	onTogglePopover: () => void;
 	spinFrame: () => number;
 	updateStatus: () => string;
@@ -117,6 +118,10 @@ export function Toolbar(props: ToolbarProps) {
 						onFocus={props.onUrlFocus}
 						onBlur={props.onUrlBlur}
 						onInput={e => props.onUrlInput(e.currentTarget.value)}
+						onContextMenu={e => {
+							e.preventDefault();
+							props.onUrlMenu();
+						}}
 						onKeyDown={e => {
 							if (e.key === "Enter") {
 								const target = e.currentTarget.value.trim();
