@@ -202,7 +202,16 @@ class Element extends Node {
 		}
 		tag = ns == OTHER ? Tags.OTHER : id >= 0 ? id : Tags.id(localName);
 		if (tag == Tags.BASE) Document.based = true;
-		if (localName == "style") nodeFlags = Node.FLAG_SHEET;
+		// (a name the parser knows by its number: no string compared)
+		if (tag != Tags.OTHER) switch tag {
+			case Tags.STYLE: nodeFlags = Node.FLAG_SHEET;
+			case Tags.LINK: nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
+			case Tags.IFRAME | Tags.FRAME | Tags.SCRIPT | Tags.ANNOTATION_XML: nodeFlags = Node.FLAG_HOOKED;
+			case Tags.INPUT | Tags.TEXTAREA | Tags.SELECT | Tags.BUTTON | Tags.DETAILS if (ns == HTML): nodeFlags = Node.FLAG_CONTROL;
+			case Tags.BASE if (ns == HTML): nodeFlags = Node.FLAG_BASE;
+			case _:
+		}
+		else if (localName == "style") nodeFlags = Node.FLAG_SHEET;
 		else if (localName == "link") nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
 		else if (localName == "slot") nodeFlags = Node.FLAG_SLOT;
 		else if (localName == "iframe" || localName == "frame" || localName == "script" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;
@@ -216,18 +225,21 @@ class Element extends Node {
 
 	// create an element (no custom elements: the element interface for the name and namespace)
 	static function create(document:Document, localName:String, namespace:Null<String>, ?prefix:String, id = -1):Element {
-		if (namespace == Namespaces.HTML) switch localName {
-			case "template": return new HTMLTemplateElement(document, prefix);
-			case "option": return new HTMLOptionElement(document, prefix);
-			case "select": return new HTMLSelectElement(document, prefix);
-			case "selectedcontent": return new HTMLSelectedContentElement(document, prefix);
-			case "dialog": return new HTMLDialogElement(document, prefix);
-			case "input": return new HTMLInputElement(document, prefix);
-			case "textarea": return new HTMLTextAreaElement(document, prefix);
-			#if !macro
-			// (its context, helder.engine.canvas's rasterizer, not in a macro's reach)
-			case "canvas": return new HTMLCanvasElement(document, prefix);
-			#end
+		if (namespace == Namespaces.HTML) switch id >= 0 ? id : Tags.id(localName) {
+			case Tags.TEMPLATE: return new HTMLTemplateElement(document, prefix);
+			case Tags.OPTION: return new HTMLOptionElement(document, prefix);
+			case Tags.SELECT: return new HTMLSelectElement(document, prefix);
+			case Tags.DIALOG: return new HTMLDialogElement(document, prefix);
+			case Tags.INPUT: return new HTMLInputElement(document, prefix);
+			case Tags.TEXTAREA: return new HTMLTextAreaElement(document, prefix);
+			case Tags.OTHER: switch localName {
+				case "selectedcontent": return new HTMLSelectedContentElement(document, prefix);
+				#if !macro
+				// (its context, helder.engine.canvas's rasterizer, not in a macro's reach)
+				case "canvas": return new HTMLCanvasElement(document, prefix);
+				#end
+				case _:
+			}
 			case _:
 		}
 		return new Element(document, localName, namespace, prefix, id);
@@ -922,10 +934,15 @@ class Element extends Node {
 	}
 
 	public function hasAttribute(qualifiedName:String):Bool {
+		if (raw == null || attrs != null) return valueByName(qualifiedName) != null;
+		return hasLowerAttribute(ns == HTML && doc.isHTML ? Names.lower(qualifiedName) : qualifiedName);
+	}
+
+	// (a name in lower case already, or not to be lowered)
+	function hasLowerAttribute(qualifiedName:String):Bool {
 		// (the parser's: by name in place, no value made)
 		var r = raw;
 		if (r != null && attrs == null) {
-			if (ns == HTML && doc.isHTML) qualifiedName = Names.lower(qualifiedName);
 			var s = src, len = r.length, k = 0;
 			while (k < len) {
 				if (Attrs.nameIsAt(s, r, k, qualifiedName)) return true;

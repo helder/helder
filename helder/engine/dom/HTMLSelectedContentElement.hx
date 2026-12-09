@@ -8,7 +8,7 @@ class HTMLSelectedContentElement extends Element {
 	var cachedSelect:Null<HTMLSelectElement> = null;
 
 	function new(doc:Document, prefix:Null<String>) {
-		super(doc, "selectedcontent", Namespaces.HTML, prefix);
+		super(doc, "selectedcontent", Namespaces.HTML, prefix, Tags.OTHER);
 		doc.selects++;
 	}
 

@@ -9,7 +9,7 @@ class HTMLSelectElement extends Element {
 	var pending = false;
 
 	function new(doc:Document, prefix:Null<String>) {
-		super(doc, "select", Namespaces.HTML, prefix);
+		super(doc, "select", Namespaces.HTML, prefix, Tags.SELECT);
 		doc.selects++;
 	}
 

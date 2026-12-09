@@ -22,7 +22,7 @@ class HTMLCanvasElement extends Element {
 	@:noCompletion public var drawn = false;
 
 	function new(doc:Document, prefix:Null<String>)
-		super(doc, "canvas", Namespaces.HTML, prefix);
+		super(doc, "canvas", Namespaces.HTML, prefix, Tags.OTHER);
 
 	function get_width():Int
 		return size("width", 300);

@@ -40,7 +40,7 @@ class HTMLInputElement extends Element {
 	var selEnd = 0;
 
 	function new(doc:Document, prefix:Null<String>)
-		super(doc, "input", Namespaces.HTML, prefix);
+		super(doc, "input", Namespaces.HTML, prefix, Tags.INPUT);
 
 	static function normalizeType(raw:Null<String>):String {
 		if (raw == null) return "text";
@@ -374,8 +374,10 @@ class HTMLInputElement extends Element {
 	}
 
 	override function attributesSet() {
-		if (ownIndeterminate == null && hasAttribute("defaultindeterminate")) setState(ElementState.INDETERMINATE, true);
-		if (type == "radio") {
+		if (ownIndeterminate == null && hasLowerAttribute("defaultindeterminate")) setState(ElementState.INDETERMINATE, true);
+		// (the type read only where it can be a radio's: five units)
+		var t = getAttribute("type");
+		if (t != null && t.length == 5 && normalizeType(t) == "radio") {
 			ensureRadioTracked();
 			if (checked && (isConnected || Forms.owner(this) != null)) uncheckRadioSiblings();
 		}

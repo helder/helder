@@ -12,7 +12,7 @@ class HTMLTemplateElement extends Element {
 	var endMarker:Null<ProcessingInstruction> = null;
 
 	function new(doc:Document, prefix:Null<String>) {
-		super(doc, "template", Namespaces.HTML, prefix);
+		super(doc, "template", Namespaces.HTML, prefix, Tags.TEMPLATE);
 		content = new DocumentFragment(doc.templateOwner());
 		content.host = this;
 	}
