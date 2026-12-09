@@ -98,6 +98,8 @@ function tests() {
 			equals(cs.code.msl.indexOf("device float* output [[buffer(1)]]") >= 0, true);
 			equals(cs.code.glsl.indexOf("#version 310 es") >= 0, true);
 			equals(cs.code.glsl.indexOf("local_size_x = 64") >= 0, true);
+			// (a let's type in GLSL, which has no auto: the builtin's component, an element)
+			equals(cs.code.glsl.indexOf("uint i = id.x;") >= 0, true);
 			equals(cs.code.hlsl.indexOf("[numthreads(64, 1, 1)]") >= 0, true);
 			equals(cs.code.hlsl.indexOf("RWByteAddressBuffer output : register(u1)") >= 0, true);
 		});
