@@ -46,7 +46,7 @@ class BuildInfo {
 	static macro function resolveCommitTime():haxe.macro.Expr.ExprOf<Float>
 		return macro $v{Std.parseFloat("0" + git(["show", "-s", "--format=%ct", "HEAD"]))};
 
-	// the full commit built (sha() is its short form), for Change Helder's prompt
+	// the full commit built (sha() is its short form), for Ask an agent's prompt
 	@:typescript public static function commit():String {
 		var c = resolveCommit();
 		return c != "" ? c : sha();

@@ -14,6 +14,7 @@ import { AppMenu } from "./engine/AppMenu.hx";
 import { BrowserStore } from "./engine/BrowserStore.hx";
 import { BuildInfo } from "./engine/BuildInfo.hx";
 import { ContextMenu } from "./engine/ContextMenu.hx";
+import type { MenuTarget } from "./engine/MenuTarget.hx";
 import { DownloadManager, type DownloadItem } from "./engine/DownloadManager.hx";
 import { FaviconStore } from "./engine/FaviconStore.hx";
 import { LocalBuilds, type LocalBuild } from "./engine/LocalBuilds.hx";
@@ -23,14 +24,14 @@ import { UpdateChecker, type UpdateState } from "./engine/UpdateChecker.hx";
 import {
 	SEARCH_ENGINES,
 	buildIssueUrl,
-	changePrompt,
+	agentPrompt,
 	formatBytes,
 	hostOf,
 	isBlankUrl,
 	isLikelyAddress,
 	type Bookmark,
 	type BrowserView,
-	type FixContext,
+	type PageContext,
 	type SettingsSection,
 	type StartupPref,
 	type Tab,
@@ -158,7 +159,7 @@ function startBrowser() {
 	const showFullAddress = signal<boolean>(loadBoolPref("fullAddress", true));
 	const clearOnClose = signal<boolean>(loadBoolPref("clearOnClose", true));
 	TabSession.setClearOnClose(clearOnClose());
-	// (Change Helder: off, none of it exists, no menu item, no folder watched)
+	// (Ask an agent: off, none of it exists, no menu item, no folder watched)
 	const developerMode = signal<boolean>(loadBoolPref("developer", false));
 	const localState = LocalBuilds.current();
 
@@ -318,7 +319,7 @@ function startBrowser() {
 		setViewMode("settings");
 	}
 
-	// ---- Change Helder (Developer mode): started from the chrome alone, never from a page ----
+	// ---- Ask an agent (Developer mode): started from the chrome alone, never from a page ----
 
 	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 	function showNotice(text: string, error = false) {
@@ -330,7 +331,7 @@ function startBrowser() {
 		}, 6000);
 	}
 
-	// (the tabs whose "Fix this" link is open, each closed after 30 minutes or when a local build arrives)
+	// (the tabs whose agent link is open, each closed after 30 minutes or when a local build arrives)
 	const fixRelays = new Map<Tab, ReturnType<typeof setTimeout>>();
 	function closeFixRelay(tab: Tab) {
 		const timer = fixRelays.get(tab);
@@ -339,7 +340,8 @@ function startBrowser() {
 		tab.view.closeFixRelay();
 	}
 
-	function changeHelder(fixTab?: Tab) {
+	// (from a tab: its page's context, with what was right-clicked in it)
+	function askAgent(tab?: Tab, element?: MenuTarget | null) {
 		if (!developerMode()) return;
 		let folder = "";
 		try {
@@ -348,28 +350,30 @@ function startBrowser() {
 			showNotice(`Could not make a build folder: ${e}`, true);
 			return;
 		}
-		let fix: FixContext | undefined;
-		if (fixTab) {
-			const st = fixTab.state();
-			const c = fixTab.crash();
-			closeFixRelay(fixTab);
-			const devtools = st.pid > 0 && c == null ? fixTab.view.openFixRelay() : "";
-			if (devtools) fixRelays.set(fixTab, setTimeout(() => closeFixRelay(fixTab), 30 * 60 * 1000));
-			fix = {
+		let page: PageContext | undefined;
+		if (tab) {
+			const st = tab.state();
+			const c = tab.crash();
+			closeFixRelay(tab);
+			const devtools = st.pid > 0 && c == null ? tab.view.openFixRelay() : "";
+			if (devtools) fixRelays.set(tab, setTimeout(() => closeFixRelay(tab), 30 * 60 * 1000));
+			page = {
 				url: c?.url || st.url,
 				crash: c ? `${c.title}: ${c.reason}` : undefined,
-				errors: fixTab.view.recentErrors(),
-				devtools
+				errors: tab.view.recentErrors(),
+				devtools,
+				element: element ?? undefined
 			};
 		}
-		if (LocalBuilds.copy(changePrompt(folder, localState, fix))) showNotice("Prompt copied — paste it into your agent");
+		if (LocalBuilds.copy(agentPrompt(folder, localState, page))) showNotice("Prompt copied — paste it into your agent");
 		else showNotice("Could not copy the prompt", true);
 	}
 
 	let buildTimer: ReturnType<typeof setInterval> | null = null;
 	function watchBuilds() {
 		const on = developerMode();
-		AppMenu.setChangeHelder(on ? () => changeHelder() : null);
+		AppMenu.setAskAgent(on ? () => askAgent() : null);
+		syncMenus();
 		if (on && buildTimer == null) buildTimer = setInterval(pollBuilds, 2000);
 		if (!on && buildTimer != null) {
 			clearInterval(buildTimer);
@@ -646,7 +650,7 @@ function startBrowser() {
 
 	// (each tab's page menu: Search with the engine)
 	function syncMenus() {
-		for (const t of tabs()) t.view.setMenu(false, searchEngine().name);
+		for (const t of tabs()) t.view.setMenu(developerMode(), searchEngine().name);
 	}
 
 	function openTab(url?: string, js = initialJs) {
@@ -696,8 +700,9 @@ function startBrowser() {
 		session.onNewTab = linkUrl => {
 			openTab(linkUrl, initialJs);
 		};
+		session.onAskAgent = element => askAgent(tab, element);
 		session.onSearch = text => openTab(searchEngine().template + encodeURIComponent(text), initialJs);
-		session.setMenu(false, searchEngine().name);
+		session.setMenu(developerMode(), searchEngine().name);
 
 		holdTabWidth = false;
 		tabs([...tabs(), tab]);
@@ -1020,11 +1025,11 @@ function startBrowser() {
 				: null,
 			developerMode()
 				? {
-						id: "act-change",
+						id: "act-ask",
 						group: "Actions",
 						icon: "change",
-						name: "Change Helder…",
-						run: () => changeHelder()
+						name: "Ask an agent…",
+						run: () => askAgent()
 					}
 				: null,
 			cur && cur.state().pid > 0
@@ -1389,10 +1394,10 @@ function startBrowser() {
 								});
 								openTab(issueUrl, initialJs);
 							}}
-							canFix={developerMode}
-							onFix={() => {
+							canAsk={developerMode}
+							onAsk={() => {
 								const cur = activeTab();
-								if (cur) changeHelder(cur);
+								if (cur) askAgent(cur);
 							}}
 							onDismiss={() => activeTab()?.view.dismissCrash()}
 						/>
@@ -1486,7 +1491,7 @@ function startBrowser() {
 								BrowserStore.setItem("developer", next ? "1" : "0");
 								watchBuilds();
 							}}
-							onChangeHelder={() => changeHelder()}
+							onAskAgent={() => askAgent()}
 							onShowBuild={() => {
 								showChanges(false);
 								buildDialog(true);
@@ -1597,11 +1602,11 @@ function startBrowser() {
 						const issueUrl = buildIssueUrl("site", { url: activeState()?.url ?? "" });
 						openTab(issueUrl, initialJs);
 					}}
-					canFix={developerMode}
-					onFix={() => {
+					canAsk={developerMode}
+					onAsk={() => {
 						popoverOpen(false);
 						const cur = activeTab();
-						if (cur) changeHelder(cur);
+						if (cur) askAgent(cur);
 					}}
 					onClearData={() => {
 						activeTab()?.view.clearSiteData();

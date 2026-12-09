@@ -1,4 +1,4 @@
-// Change Helder's last step (AGENTS.md, "Changing the browser you run"):
+// Ask an agent's last step (AGENTS.md, "Changing the browser you run"):
 //   bun run browser:fix <folder the browser handed out>
 // builds the browser from this checkout for this machine alone, opens the
 // build once as the system would (macOS: open -n, its own profile under

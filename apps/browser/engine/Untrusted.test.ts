@@ -97,7 +97,7 @@ describe("LocalStores", () => {
 });
 
 describe("Untrusted.cdp", () => {
-	test("a Fix this link reaches its page's domains alone", () => {
+	test("an agent's link reaches its page's domains alone", () => {
 		equals(Untrusted.cdp('{"id":1,"method":"Runtime.evaluate","params":{"expression":"1"}}'), null);
 		equals(Untrusted.cdp('{"id":2,"method":"DOM.getDocument"}'), null);
 		const refused = (text: string) => JSON.parse(Untrusted.cdp(text) ?? "{}");

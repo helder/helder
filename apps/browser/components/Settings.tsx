@@ -44,7 +44,7 @@ export interface SettingsProps {
 	onDownloadUpdate: () => void;
 	onRestartToUpdate: () => void;
 	onToggleDeveloperMode: () => void;
-	onChangeHelder: () => void;
+	onAskAgent: () => void;
 	onShowBuild: () => void;
 	onBackToOfficial: () => void;
 }
@@ -216,7 +216,7 @@ export function Settings(props: SettingsProps) {
 							<div class={styles.rowText}>
 								<div class={styles.rowLabel}>Developer mode</div>
 								<div class={styles.rowSub}>
-									Change Helder with your own coding agent, then restart into what it builds.
+									Have your own coding agent work on Helder, then restart into what it builds.
 								</div>
 							</div>
 							<button
@@ -233,14 +233,14 @@ export function Settings(props: SettingsProps) {
 						<Show when={props.developerMode()}>
 							<div class={styles.row}>
 								<div class={styles.rowText}>
-									<div class={styles.rowLabel}>Change Helder</div>
+									<div class={styles.rowLabel}>Ask an agent</div>
 									<div class={styles.rowSub}>
 										Copies a prompt for your agent: the source, where to build, and your request. Helder offers to
 										restart when the build is ready.
 									</div>
 								</div>
-								<button class={styles.btn} onClick={props.onChangeHelder}>
-									Change Helder…
+								<button class={styles.btn} onClick={props.onAskAgent}>
+									Ask an agent…
 								</button>
 							</div>
 						</Show>

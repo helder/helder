@@ -32,7 +32,7 @@ typedef LocalState = {
 	var failed:Bool;
 }
 
-// Change Helder (Settings' Developer mode): the folders this browser hands a
+// Ask an agent (Settings' Developer mode): the folders this browser hands a
 // coding agent to build into (`bun run browser:fix <folder>`, which writes a
 // tested app there and build.json last), and the switch to such a build.
 // Only folders it handed out are looked at, for two days. A build is copied

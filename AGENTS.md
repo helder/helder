@@ -27,9 +27,10 @@ found later. Don't bury it inside a large commit.
 ## Changing the browser you run
 
 You are here because someone copied a prompt from Helder Browser
-("Change Helder…" or "Fix this", Settings › Developer). It names a
-commit, a build folder and a request. Their browser offers to restart
-into what you build there.
+("Ask an agent…" in Developer mode, Settings › Developer: from the command
+bar, the app menu, a crash, or a page's right-click menu, which adds the
+element clicked). It names a commit, a build folder and a request.
+Their browser offers to restart into what you build there.
 
 1. Get the source at that commit: a checkout of github.com/helder/helder
    the person already has, or a fresh clone. Run `bun install`.

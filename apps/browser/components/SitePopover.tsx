@@ -16,8 +16,8 @@ export interface SitePopoverProps {
 	onToggleBookmark: () => void;
 	onToggleJs: () => void;
 	onReportBrokenSite: () => void;
-	canFix: () => boolean;
-	onFix: () => void;
+	canAsk: () => boolean;
+	onAsk: () => void;
 	onClearData: () => void;
 }
 
@@ -65,9 +65,9 @@ export function SitePopover(props: SitePopoverProps) {
 						<span>Report broken site</span>
 					</button>
 
-					<Show when={props.canFix()}>
-						<button id="pop-fix-btn" class={styles.mi} onClick={props.onFix}>
-							<span>Fix this…</span>
+					<Show when={props.canAsk()}>
+						<button id="pop-ask-btn" class={styles.mi} onClick={props.onAsk}>
+							<span>Ask an agent…</span>
 						</button>
 					</Show>
 

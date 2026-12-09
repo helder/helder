@@ -9,8 +9,8 @@ import helder.web.devtools.Endpoints;
 
 // A tab's devtools, from when it is asked for until it is closed: served by
 // the browser at an address no one else can guess, each message passed on to
-// the content process, which has no port of its own. A scoped one (Change
-// Helder's "Fix this": handed to a coding agent) reaches that one page alone:
+// the content process, which has no port of its own. A scoped one (Ask an
+// agent's: handed to a coding agent) reaches that one page alone:
 // no sessions, no Target or Browser domain (the process may hold other tabs
 // of the site), no inspector page.
 class DevtoolsRelay {
