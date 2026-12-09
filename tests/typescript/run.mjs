@@ -287,7 +287,8 @@ if(!HOST.startsWith('windows')) {
 const none=run(compiler,[`${dir}/groups.ts`,'-D','hxmc.symbols','-o',`${dir}/groups-symbols`]);ok(none,'groups.ts compile (symbols)');
 const nm=run('nm',[`${dir}/groups-symbols`]);ok(nm,'nm');
 assert.doesNotMatch(nm.stdout,/helder_js_eval_/,'a program that never names eval links the interpreter');
-assert.doesNotMatch(nm.stdout,/helder_web_fetch_|helder_js_dom_Fetches/,'a program that never names fetch links fetch');
+// (Integrity is a digest, not the network: CSP's hash sources check an inline script's with it)
+assert.doesNotMatch(nm.stdout,/helder_web_fetch_(?!Integrity_)|helder_js_dom_Fetches/,'a program that never names fetch links fetch');
 }
 fs.writeFileSync(`${dir}/eval.ts`,'console.log(eval("1 + 2"), new Function("a", "return a * 2")(4));\n');
 const e=run(compiler,[`${dir}/eval.ts`,'-o',`${dir}/eval`]);ok(e,'eval.ts compile');
