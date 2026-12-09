@@ -1794,6 +1794,35 @@ function tests() {
 			#end
 		});
 
+		test("MirJit waits for a loop function's budget: a few short runs stay in SlotsJit, many reach MirJit", () -> {
+			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable() || !JitMem.isArm64() || !MirJit.enabled || !Jit.enabled) return;
+			Eval.install();
+			var mir = Builtins.nativeFunction("__mir", 1, (_, args, _) -> {
+				var jf:helder.js.Values.JsFunction = cast args[0];
+				return SlotsJit.hasMir(jf.code.code);
+			});
+			helder.js.eval.Run.currentGlobal().setOwn("__mir", mir, 0);
+			var async = MirJit.async;
+			MirJit.async = false;
+			try {
+				equals(Std.string(Eval.script("(function() {
+					const a = [];
+					for (let i = 0; i < 64; i++) a.push(i);
+					function short(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 3; return s; }
+					function hot(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 5; return s; }
+					for (let k = 0; k < 4; k++) short(a);
+					for (let k = 0; k < 400; k++) hot(a);
+					return [__mir(short), __mir(hot)].join();
+				})()")), "false,true");
+			} catch (e:Dynamic) {
+				MirJit.async = async;
+				throw e;
+			}
+			MirJit.async = async;
+			#end
+		});
+
 		test("MirJit: hot loops compile on the worker and land while the script runs", () -> {
 			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
 			if (!JitMem.isAvailable() || !MirJit.enabled || !MirJit.async) return;

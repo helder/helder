@@ -26,6 +26,7 @@ Tiers (as node's --max-opt and --jitless):
   --no-mir-jit          no MirJit
   --no-osr              no on-stack replacement into compiled loops
   --mir-sync            MirJit compiles on the main thread (as HELDER_MIR_ASYNC=0)
+  --mir-budget=N        bytecode words a loop function runs in SlotsJit before MirJit compiles it
 
 Diagnostics (JSON lines on stderr, or --trace-out):
   --trace-tier          each function's tier changes: counts, bytecode size, compile time by phase
@@ -75,6 +76,10 @@ Diagnostics (JSON lines on stderr, or --trace-out):
 					Jit.osrThreshold = 1 << 30;
 				case "--mir-sync":
 					MirJit.async = false;
+				case "--mir-budget":
+					var n = Std.parseInt(value ?? "");
+					if (n == null || n < 1) fail("--mir-budget: bytecode words a loop function runs before MirJit");
+					SlotsJit.mirLoopBudget = n;
 				case "--trace-tier":
 					JitTrace.tier = true;
 				case "--trace-deopt":
@@ -104,6 +109,8 @@ Diagnostics (JSON lines on stderr, or --trace-out):
 
 		// (as node has them: the built-ins writable, a polyfill may patch them)
 		Builtins.freezeBuiltins = false;
+		// (performance.now as node's: a script here is the user's own, not a page's)
+		helder.js.WebGlobals.clockSteps = 0;
 		WinterGlobals.install();
 
 		var path = sys.FileSystem.absolutePath(file);

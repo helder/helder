@@ -28,6 +28,9 @@ private class JsTextDecoder extends JsObject {
 @:access(helder.js.Builtins)
 class WebGlobals {
 	public static var crypto:Null<JsObject> = null;
+	// (the steps of a ms performance.now counts: 10, HR-Time's 0.1 ms, a browser's guard against timing attacks;
+	// 0 the clock's own, for programs that only run what their user chose, as node's: apps/js)
+	public static var clockSteps = 10.0;
 	public static var makeDomError:Null<(String, String) -> Dynamic> = null;
 	static final webEncoder = new WebTextEncoder();
 
@@ -125,12 +128,13 @@ class WebGlobals {
 		Builtins.globals.set("crypto", crypto);
 
 		// hxmc exposes its monotonic clock in seconds on native and WASI.
-		// Coarsen to 0.1 ms (W3C HR-TIME §4.4) and clamp monotonic so start + (end - start)
+		// Coarsen to clockSteps (W3C HR-TIME §4.4) and clamp monotonic so start + (end - start)
 		// never drops across a .xx5 toFixed(2) boundary.
 		var performance = new JsObject(Builtins.ObjectProto), origin = hxmc.GcStats.now();
 		var lastPerfNow = 0.0;
 		inline function perfNow():Float {
-			var ms = Math.ffloor((hxmc.GcStats.now() - origin) * 10000.0) / 10.0;
+			var raw = (hxmc.GcStats.now() - origin) * 1000.0, steps = clockSteps;
+			var ms = steps > 0 ? Math.ffloor(raw * steps) / steps : raw;
 			if (ms < lastPerfNow) ms = lastPerfNow else lastPerfNow = ms;
 			return ms;
 		}

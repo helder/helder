@@ -36,7 +36,8 @@ class SlotsCompiled {
 	//   [+20] localCount:Int32
 	//   [+24] frameSize:Int32 (localCount + maxStack)
 	//   [+28] flags:Int32 (bit 0: needArgs, bit 1: strict || isArrow, bit 2: isClassConstructor)
-	//   [+32] specBudget:Int32 (countdown to feedback-baked specialization; 0 = done/disabled)
+	//   [+32] budget:Int32 (countdown to MirJit or feedback-baked specialization, in bytecode words run: a call
+	//         CALL_UNITS, a loop's turn its body's length; 0 = done/disabled)
 	//   [+36] mirLeafBails:Int32 (bails of the direct MIR leaf entry)
 	//   [+40] mirEntry:Ptr, [+48] mirNumConsts:Ptr
 	public final info:Ptr;
@@ -176,6 +177,11 @@ class SlotsJit {
 	public static var threshold = 8;
 	public static var specializeEnabled = false;
 	public static var specializeThreshold = 64;
+	// (a function's budget before MirJit compiles it, in bytecode words run: what V8's interrupt budget is
+	// for Maglev. A loop's turns spend their body's length, a call CALL_UNITS)
+	public static var mirLoopBudget = 1 << 14;
+	public static var mirCallBudget = 64 * CALL_UNITS;
+	static inline var CALL_UNITS = 16;
 	public static var compiledCount(default, null) = 0;
 	public static var specializedCount(default, null) = 0;
 	public static var polyIcCount(default, null) = 0;
@@ -2658,11 +2664,11 @@ class SlotsJit {
 
 		// 3b. Feedback-baked specialization countdown (before haveSelfLbl so fn.call/apply never bail with mutated X0/X1)
 		var budgetOkLbl = a.newLabel();
-		a.ldrW(Arm64.X6, Arm64.X14, 8); // specBudget at +32
+		a.ldrW(Arm64.X6, Arm64.X14, 8); // budget at +32
 		a.cbzW(Arm64.X6, budgetOkLbl);
-		a.subXImm(Arm64.X6, Arm64.X6, 1);
+		a.subsWImm(Arm64.X6, Arm64.X6, CALL_UNITS);
 		a.strW(Arm64.X6, Arm64.X14, 8);
-		a.cbzW(Arm64.X6, slowLbl);
+		a.bCond(Arm64.COND_LE, slowLbl);
 		a.bind(budgetOkLbl);
 
 		// 4. Compute cself in X4
@@ -4818,7 +4824,7 @@ class SlotsJit {
 		var e = MirJit.enabled ? t.mirFor(b) : null;
 		var wantMir = e != null && (!e.tried || e.pending) && (hasLoop || (MirJit.async && !specializeEnabled && b.code.length >= 6 && b.code.length <= 256));
 		var wantSpec = specializeEnabled && t.sites.length > 0;
-		Mem.setI32(info, 32, wantMir ? (hasLoop ? (b.osrEntries != null ? 1 : 32) : 64) : (wantSpec ? specializeThreshold : 0));
+		Mem.setI32(info, 32, wantMir ? (hasLoop ? mirLoopBudget : mirCallBudget) : (wantSpec ? specializeThreshold * CALL_UNITS : 0));
 		var sc = new SlotsCompiled(info, t.enterFromHaxe, t.osrPcs, t.osrAddrs, t.osrHeights);
 		sc.mirEntry = e;
 		if (e != null && e.mir != null) {
@@ -4848,7 +4854,7 @@ class SlotsJit {
 		var comp:SlotsCompiled = cast b.jitEntry;
 		if (comp == null || comp.specialized) return;
 		var bud = Mem.getI32(comp.info, 32);
-		if (bud > 1) return;
+		if (bud > CALL_UNITS) return;
 		comp.specialized = true;
 		Mem.setI32(comp.info, 32, 0);
 		if (MirJit.enabled && (codeHasLoop(b) || !specializeEnabled)) {
@@ -4856,7 +4862,7 @@ class SlotsJit {
 			var e:Null<MirEntry> = comp.mirEntry;
 			if (e != null && e.pending) {
 				comp.specialized = false;
-				Mem.setI32(comp.info, 32, 16);
+				Mem.setI32(comp.info, 32, 16 * CALL_UNITS);
 				return;
 			}
 		}
@@ -5649,6 +5655,20 @@ class SlotsJit {
 		}
 
 		// Emit inline truthiness test on `slot`, a number's out of line
+		// A loop's turn spends the budget its body's length (X22 is info + 56: the budget at -24), down to 1, never
+		// to 0 (off): the next call tiers up, as MirJit has no entry into a running loop
+		function tick(head:Int):Void {
+			var body = 1;
+			for (i in 0...loops.length >> 1) if (loops[i * 2] == head && loops[i * 2 + 1] - head > body) body = loops[i * 2 + 1] - head;
+			var skip = a.newLabel();
+			a.ldurW(Arm64.X9, Arm64.X22, -24);
+			a.cbzW(Arm64.X9, skip);
+			a.subsWImm(Arm64.X9, Arm64.X9, body > 4095 ? 4095 : body);
+			a.csincW(Arm64.X9, Arm64.X9, 31, Arm64.COND_GT);
+			a.sturW(Arm64.X9, Arm64.X22, -24);
+			a.bind(skip);
+		}
+
 		function emitTruthBranch(slot:Int, jumpWhenTrue:Bool, tgtLbl:Int):Void {
 			var fallLbl = a.newLabel();
 			var numLbl = addSlow(() -> {
@@ -5766,6 +5786,7 @@ class SlotsJit {
 			var lbl = labelAt[pc];
 			if (lbl >= 0) a.bind(lbl);
 			curSp = sp;
+			if (lbl >= 0 && backTargets.indexOf(pc) >= 0) tick(pc);
 
 			var op = code[pc++];
 			if (!isSupported(op)) {
@@ -6918,7 +6939,7 @@ class SlotsJit {
 		}
 		if (!comp.specialized && entryPtr.isNull()) {
 			var bud = Mem.getI32(comp.info, 32);
-			if (bud > 1) Mem.setI32(comp.info, 32, bud - 1)
+			if (bud > CALL_UNITS) Mem.setI32(comp.info, 32, bud - CALL_UNITS)
 			else maybeSpecialize(b);
 		}
 

@@ -199,7 +199,6 @@ class Jit {
 				if (sj != null) {
 					b.jitEntry = sj;
 					b.jitState = 5;
-					SlotsJit.tryTierUpMir(b);
 					return;
 				}
 			}
@@ -281,7 +280,6 @@ class Jit {
 				if (sj != null) {
 					b.jitEntry = sj;
 					b.jitState = 5;
-					SlotsJit.tryTierUpMir(b);
 					return false;
 				}
 			}

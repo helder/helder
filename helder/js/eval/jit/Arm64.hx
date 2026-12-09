@@ -272,6 +272,18 @@ class Arm64 {
 		emit(0x0B000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
 	}
 
+	// SUBS Wd, Wn, #imm12
+	public function subsWImm(rd:Int, rn:Int, imm12:Int):Void {
+		if (imm12 < 0 || imm12 > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0x71000000 | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// CSINC Wd, Wn, Wm, cond (Wd = cond ? Wn : Wm + 1)
+	public function csincW(rd:Int, rn:Int, rm:Int, cond:Int):Void emit(0x1A800400 | ((rm & 31) << 16) | (cond << 12) | ((rn & 31) << 5) | (rd & 31));
+
 	// ADD Wd, Wn, #imm12
 	public function addWImm(rd:Int, rn:Int, imm12:Int):Void {
 		if (imm12 < 0 || imm12 > 4095) {
@@ -557,6 +569,14 @@ class Arm64 {
 			return;
 		}
 		emit(0x78400000 | ((simm9 & 0x1FF) << 12) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	public function sturW(rt:Int, rn:Int, simm9:Int):Void {
+		if (simm9 < -256 || simm9 > 255) {
+			failed = true;
+			return;
+		}
+		emit(0xB8000000 | ((simm9 & 0x1FF) << 12) | ((rn & 31) << 5) | (rt & 31));
 	}
 
 	public function ldurW(rt:Int, rn:Int, simm9:Int):Void {
