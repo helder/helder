@@ -16,7 +16,7 @@ import hxmc.unsafe.Mem;
 class StrRope {
 	// Minimum combined length to build a rope when joining two flat Strings.
 	public static inline var MIN_LEN = 24;
-	static inline var MAX_LEN = 536870888;
+	public static inline var MAX_LEN = 536870888;
 
 	public var left:Dynamic;
 	public var right:Dynamic;
