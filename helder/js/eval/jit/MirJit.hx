@@ -58,6 +58,15 @@ class MirJob {
 	public var owner:Dynamic = null;
 	public var text:Null<haxe.io.Bytes> = null;
 	public var len = 0;
+	// (JitTrace's, set only while it traces: the function, its phases' ms, when it was queued and lowered, its MIR)
+	public var code:Null<Code> = null;
+	public var times:Null<Array<Float>> = null;
+	public var queued = 0.0;
+	public var started = 0.0;
+	public var sync = true;
+	public var dump = false;
+	public var before:Null<String> = null;
+	public var after:Null<String> = null;
 
 	public function new(mf:MFunc, abi:Abi, nums:Vector<Float>, lc:Int, slots:Int, leaf:Bool) {
 		this.mf = mf;
@@ -96,8 +105,12 @@ class MirJit {
 	public static var totalBytes(default, null) = 0;
 	public static var rejectLog:Array<String> = [];
 
+	// (why the last prepare made no job: JitTrace)
+	public static var lastReject = "";
+
 	static inline function rej(reason:String):Dynamic {
 		if (rejectLog.length < 30) rejectLog.push(reason);
+		lastReject = reason;
 		if (JitStats.on) JitStats.count("mir rejects (attempts)", JitStats.why(reason));
 		return null;
 	}
@@ -512,25 +525,59 @@ class MirJit {
 	// MIR -> Opt -> Isel -> Regalloc -> Emit, into job.text: touches nothing but the job's MFunc, so it runs
 	// on the worker as well as here.
 	static function lower(job:MirJob, scratch:Scratch):Void {
-		var mf = job.mf, abi = job.abi;
+		var mf = job.mf, abi = job.abi, times = job.times;
 		job.mf = null;
+		if (times != null) job.started = JitTrace.now();
+		if (job.dump) job.before = mf.dump();
+		var t = times != null ? JitTrace.now() : 0.0;
 		optimizeJit(mf, abi.arm);
+		if (times != null) t = lap(times, t);
+		if (job.dump) job.after = mf.dump();
 		var layout = orderBlocks(mf);
 		var isel = Target.selector(abi);
 		var lf = isel.select(mf, layout);
+		if (times != null) t = lap(times, t);
 		var ra = new Regalloc(lf, isel, scratch);
 		ra.run();
+		if (times != null) t = lap(times, t);
 		var obj = new Obj();
 		var emit = Target.emitter(abi, obj);
 		emit.func(lf, ra.usedRegs, true);
 		var text = obj.section(".text", Text, 16);
+		if (times != null) lap(times, t);
 		if (text.relocs.length > 0 || text.buf.len == 0) return;
 		job.text = text.buf.b;
 		job.len = text.buf.len;
 	}
 
+	static function lap(times:Array<Float>, t:Float):Float {
+		var now = JitTrace.now();
+		times.push(now - t);
+		return now;
+	}
+
+	// (a job JitTrace reports on: b's, its prepare's ms)
+	static function traced(job:MirJob, b:Code, t0:Float, sync:Bool) {
+		job.code = b;
+		job.times = [JitTrace.now() - t0];
+		job.queued = JitTrace.now();
+		job.sync = sync;
+		job.dump = JitTrace.wants(b);
+	}
+
 	// The lowered code made executable, on the main thread (MAP_JIT's write protection is per thread).
 	static function install(job:MirJob):Null<MirCompiled> {
+		var t = job.times != null ? JitTrace.now() : 0.0;
+		var hex = job.dump && job.text != null ? job.text.sub(0, job.len).toHex() : null;
+		var comp = made(job);
+		if (job.times != null) {
+			job.times.push(JitTrace.now() - t);
+			JitTrace.mir(job.code, comp != null, job.sync, job.started - job.queued, job.times, comp == null ? 0 : comp.codeLen, job.before, job.after, hex);
+		}
+		return comp;
+	}
+
+	static function made(job:MirJob):Null<MirCompiled> {
 		if (job.text == null) return null;
 		var ptr = JitMem.emitRawBytes(job.text, job.len);
 		job.text = null;
@@ -546,8 +593,13 @@ class MirJit {
 
 	// Compile on the main thread, waited for.
 	public static function compile(b:Code):Null<MirCompiled> {
+		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
 		var job = prepare(b);
-		if (job == null) return null;
+		if (job == null) {
+			if (JitTrace.on()) JitTrace.reject(b, "mir", lastReject);
+			return null;
+		}
+		if (JitTrace.on()) traced(job, b, t0, true);
 		lower(job, cachedScratch);
 		return install(job);
 	}
@@ -566,8 +618,13 @@ class MirJit {
 	// b's MIR built here (it reads b's live feedback), lowered on the worker; `owner` comes back with it
 	// from poll. False when b is rejected.
 	public static function submit(b:Code, owner:Dynamic):Bool {
+		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
 		var job = prepare(b);
-		if (job == null) return false;
+		if (job == null) {
+			if (JitTrace.on()) JitTrace.reject(b, "mir", lastReject);
+			return false;
+		}
+		if (JitTrace.on()) traced(job, b, t0, false);
 		job.owner = owner;
 		var q = todo;
 		if (q == null) {
@@ -3173,6 +3230,7 @@ class MirJit {
 		if (status == (-1 : I64)) {
 			bailoutCount++;
 			comp.bails++;
+			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", -1, "entry", comp.bails);
 			return false;
 		}
 		if (status < (-2 : I64)) {
@@ -3183,6 +3241,7 @@ class MirJit {
 			var enc = (-(status)).toInt();
 			var pc = (enc >>> 8) & 0x3fffff;
 			var sp = enc & 0xff;
+			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", pc, "guard", comp.bails);
 			if (pc == 0) return false;
 			var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
 			var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);

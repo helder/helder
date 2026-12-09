@@ -1,0 +1,15 @@
+// WinterCG's globals are there, the DOM's are not
+const web = ['console', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'structuredClone', 'performance', 'TextEncoder', 'TextDecoder', 'URL', 'URLSearchParams', 'atob', 'btoa', 'crypto', 'AbortController', 'AbortSignal', 'EventTarget', 'Event', 'DOMException']
+console.log(web.filter(n => typeof globalThis[n] == 'undefined').join(',') || 'all there')
+console.log(['document', 'window', 'HTMLElement', 'customElements'].map(n => typeof globalThis[n]).join(','))
+console.log(new TextDecoder().decode(new TextEncoder().encode('héllo')), btoa('abc'), atob('YWJj'))
+console.log(new URL('../x?a=1#h', 'http://h/a/b').href, new URLSearchParams('a=1&b=2').get('b'))
+console.log(structuredClone({a: [1, {b: 2}], d: new Map([[1, 2]])}).d.get(1))
+console.log(crypto.getRandomValues(new Uint8Array(4)).length, /^[0-9a-f-]{36}$/.test(crypto.randomUUID()))
+const ac = new AbortController()
+ac.signal.addEventListener('abort', () => console.log('aborted', ac.signal.aborted))
+ac.abort()
+const t = new EventTarget()
+t.addEventListener('x', e => console.log('event', e.type))
+t.dispatchEvent(new Event('x'))
+console.log(typeof performance.now(), performance.now() >= 0)

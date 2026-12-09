@@ -3011,6 +3011,7 @@ class Jit {
 					var osrEntry:Ptr = comp.findOsr(entryPc);
 					if (!osrEntry.isNull()) {
 						osrCompiledCount++;
+						if (JitTrace.on()) JitTrace.osr(b, entryPc);
 						slot = new JitOsrSlot(entryPc, 5, osrEntry, Ptr.nil(), b.localCount);
 						slot.height = comp.osrHeight(entryPc);
 					}

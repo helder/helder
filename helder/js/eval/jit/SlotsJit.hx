@@ -4727,6 +4727,16 @@ class SlotsJit {
 	}
 
 	public static function compile(b:Code):Null<SlotsCompiled> {
+		if (!JitTrace.on()) return compileIn(b);
+		var t0 = JitTrace.now(), made = compiledCount;
+		rejected = null;
+		var comp = compileIn(b);
+		if (comp == null) JitTrace.reject(b, "slots", rejected ?? "no code")
+		else JitTrace.slots(b, compiledCount == made, JitTrace.now() - t0);
+		return comp;
+	}
+
+	static function compileIn(b:Code):Null<SlotsCompiled> {
 		if (!Jit.enabled || !enabled || !init()) return null;
 		if (b.funcKind != FuncKind.NORMAL) return reject("not a plain function");
 		var code = b.code;
@@ -4752,6 +4762,7 @@ class SlotsJit {
 	static var rejected:Null<String> = null;
 
 	static function reject(why:String):Null<SlotsCompiled> {
+		rejected = why;
 		if (JitStats.on) JitStats.count("slots rejects (attempts)", why);
 		return null;
 	}
@@ -4772,7 +4783,11 @@ class SlotsJit {
 		if (!enabled || !initialized || !available || b.funcKind != FuncKind.NORMAL || b.code.length > MAX_BC_LEN) return null;
 		// (a copy's: compiled where it was run before, and not looked for where it was not)
 		var t:Template = b.origin == null ? find(b) : b.origin.jitEntry;
-		return t == null ? null : instance(b, t);
+		if (t == null) return null;
+		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
+		var comp = instance(b, t);
+		if (comp != null && JitTrace.on()) JitTrace.slots(b, true, JitTrace.now() - t0);
+		return comp;
 	}
 
 	// b's own of it: its numbers off the heap (they never move), its constants' sites, its counts for the call stubs
@@ -6889,6 +6904,7 @@ class SlotsJit {
 		if (mir != null && entryPtr.isNull() && (Mem.getI32(comp.info, 28) & 24) != 0) {
 			var ok = MirJit.run(mir, f);
 			if (mir.bails >= 8 && comp.mir == mir) {
+				if (JitTrace.on()) JitTrace.drop(b, "mir", "8 bails");
 				comp.mir = null;
 				Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~24);
 				Mem.setPtr(comp.info, 40, Ptr.nil());
