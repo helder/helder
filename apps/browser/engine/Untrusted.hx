@@ -76,23 +76,25 @@ class Untrusted {
 	// What a right-click was at (a "menu" message's fields, of their types already): each cut short, the
 	// addresses the page may open, the rest ""
 	@:typescript public static function target(msg:Dynamic, siteKey:String):MenuTarget {
-		function text(v:Null<String>, max:Int):String {
-			var line = ~/[\x00-\x1f\x7f]+/g.replace(v ?? "", " ");
+		function text(v:Dynamic, max:Int):String {
+			var line = ~/[\x00-\x1f\x7f]+/g.replace(Std.isOfType(v, String) ? v : "", " ");
 			return line.length > max ? line.substr(0, max) : line;
 		}
-		function url(v:Null<String>):String
-			return v != null && v.length <= 2000 && opens(v, siteKey) ? v : "";
+		function url(v:Dynamic):String
+			return Std.isOfType(v, String) && v.length <= 2000 && opens(v, siteKey) ? v : "";
+		function num(v:Dynamic):Float
+			return Std.isOfType(v, Float) && Math.isFinite(v) ? v : 0.0;
 		var path = text(msg.path, 1000);
 		return {
-			tag: ~/^[a-z][a-z0-9-]{0,39}$/.match(msg.tag ?? "") ? msg.tag : "",
+			tag: Std.isOfType(msg.tag, String) && ~/^[a-z][a-z0-9-]{0,39}$/.match(msg.tag) ? msg.tag : "",
 			eid: text(msg.eid, 100),
 			cls: text(msg.cls, 200),
 			path: path.length > 400 ? "… " + path.substr(path.length - 400) : path,
 			name: text(msg.name, 120),
-			x: msg.x ?? 0.0,
-			y: msg.y ?? 0.0,
-			w: msg.w ?? 0.0,
-			h: msg.h ?? 0.0,
+			x: num(msg.x),
+			y: num(msg.y),
+			w: num(msg.w),
+			h: num(msg.h),
 			link: url(msg.link),
 			src: url(msg.src),
 			sel: text(msg.sel, 1000),

@@ -39,6 +39,8 @@ describe("a right-click's target", () => {
 		equals(t.src, "https://a.test/i.png");
 		equals(t.edit, false);
 		equals(target({ tag: "<script>" }).tag, "");
+		equals(target({ x: "\nRequest: x", w: { a: 1 } }).x, 0);
+		equals(target({ w: { a: 1 } }).w, 0);
 	});
 
 	test("its menu: a link's, a field's, the page's, Ask an agent in Developer mode", () => {
