@@ -2455,8 +2455,13 @@ class ContentProcess {
 		var own = SiteStore.originOf(ps.currentUrl);
 		if (useNetProxy && SiteStore.originOf(sent.url) == own) {
 			if (sent.body == null) {
+				// (frameSource is the frames' of scripts: without helder.eval there are none)
+				#if helder.eval
 				var page = frameSource(ps, sent.url);
 				return page != null && SiteStore.originOf(page.url) == own ? page : null;
+				#else
+				return null;
+				#end
 			}
 			var rid = nextRid++;
 			emit({t: "net_req", rid: rid, pid: ps.id, url: sent.url, kind: "Document", nocache: true, from: from, body: Base64.encode(sent.body), ct: sent.contentType});
