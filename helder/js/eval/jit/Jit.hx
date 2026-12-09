@@ -749,11 +749,11 @@ class Jit {
 	static function opStackPush(op:Int):Int {
 		return switch op {
 			case Op.put_loc | Op.put_loc_check | Op.put_loc_check_init | Op.set_loc_uninitialized | Op.inc_loc | Op.dec_loc
-				| Op.drop | Op.cmp_jump | Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump | Op.if_false | Op.if_true
+				| Op.add_loc_loc | Op.drop | Op.cmp_jump | Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump | Op.if_false | Op.if_true
 				| Op.goto_ | Op.return_ | Op.return_undef | Op.nop | Op.line_num:
 				0;
 			case Op.push_num | Op.get_loc | Op.get_loc_check | Op.set_loc | Op.get_loc_add_num | Op.get_loc_sub_num
-				| Op.add_loc_loc | Op.add | Op.sub | Op.mul | Op.div | Op.mod | Op.pow | Op.neg | Op.plus | Op.inc | Op.dec
+				| Op.add | Op.sub | Op.mul | Op.div | Op.mod | Op.pow | Op.neg | Op.plus | Op.inc | Op.dec
 				| Op.and | Op.or | Op.xor | Op.not | Op.shl | Op.sar | Op.shr | Op.nip
 				| Op.lt | Op.lte | Op.gt | Op.gte | Op.eq | Op.strict_eq | Op.neq | Op.strict_neq
 				| Op.push_true | Op.push_false | Op.lnot | Op.is_undefined | Op.is_null | Op.is_undefined_or_null:
