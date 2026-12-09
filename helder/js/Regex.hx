@@ -65,6 +65,11 @@ class Compiled {
 	public final fastSet:Null<helder.js.RegexMatcher.CharSet>;
 	public final fastMin:Int;
 	public final fastMax:Int;
+	// (0-group non-unicode sequence of characters, sets and greedy repeats of them where a repeat's set meets none
+	// after it: what it gives back no later step could take, so matching it greedily is what backtracking would)
+	public final linear:Null<Array<helder.js.RegexMatcher.CharSet>>;
+	public final linearMin:Null<Array<Int>>;
+	public final linearMax:Null<Array<Int>>;
 	// (a match starts where the subject does, or a line if ANCHOR_LINE)
 	public final anchor:Int;
 	// (a group has a name: a match has groups)
@@ -151,6 +156,17 @@ class Compiled {
 			fastMin = 0;
 			fastMax = 0;
 		}
+		var steps = fastSet == null && !literalOnly && !unicode && groups == 0 && anchor == ANCHOR_NONE && flags.indexOf("i") < 0
+			? linearSteps(parsed.program) : null;
+		if (steps != null && steps.length > 1) {
+			linear = [for (st in steps) new helder.js.RegexMatcher.CharSet(st.ranges)];
+			linearMin = [for (st in steps) st.min];
+			linearMax = [for (st in steps) st.max];
+		} else {
+			linear = null;
+			linearMin = null;
+			linearMax = null;
+		}
 		var own = [for (n in names) if (n != null) n];
 		named = own.length > 0;
 		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
@@ -165,6 +181,42 @@ class Compiled {
 			for (it in items) if (!literalPrefix(it, buf)) return false;
 			true;
 		case _: false;
+	}
+
+	static function linearSteps(n:RxNode):Null<Array<{ranges:Array<Int>, min:Int, max:Int}>> {
+		var items = switch n {
+			case RSeq(items): items;
+			case RGroup(-1, RSeq(items)): items;
+			case _: return null;
+		};
+		var steps = [];
+		for (it in items) {
+			var st = switch it {
+				case RChar(c) if (c < 0xd800): {ranges: [c, c], min: 1, max: 1};
+				case RSet(ranges) if (ranges.length > 0 && ranges[ranges.length - 1] < 0xd800): {ranges: ranges, min: 1, max: 1};
+				case RRepeat(RChar(c), min, max, greedy, _, _) if (c < 0xd800 && (greedy || min == max)): {ranges: [c, c], min: min, max: max};
+				case RRepeat(RSet(ranges), min, max, greedy, _, _) if (ranges.length > 0 && ranges[ranges.length - 1] < 0xd800
+					&& (greedy || min == max)): {ranges: ranges, min: min, max: max};
+				case _: null;
+			};
+			if (st == null) return null;
+			steps.push(st);
+		}
+		for (i in 0...steps.length)
+			if (steps[i].min != steps[i].max)
+				for (j in i + 1...steps.length)
+					if (meets(steps[i].ranges, steps[j].ranges)) return null;
+		return steps;
+	}
+
+	static function meets(a:Array<Int>, b:Array<Int>):Bool {
+		var i = 0, j = 0;
+		while (i < a.length && j < b.length) {
+			if (a[i + 1] < b[j]) i += 2
+			else if (b[j + 1] < a[i]) j += 2
+			else return true;
+		}
+		return false;
 	}
 
 	static function simpleRun(n:RxNode):Null<{ranges:Array<Int>, min:Int, max:Int}> return switch n {
@@ -437,11 +489,25 @@ class Compiled {
 			}
 			return j - k >= fastMin ? j : -1;
 		}
+		if (linear != null) {
+			var n = s.length, j = k;
+			for (i in 0...linear.length) {
+				var set = linear[i], asc = set.ascii, rng = set.ranges, min = linearMin[i], max = linearMax[i];
+				var end = max < 0 || j + max > n ? n : j + max, from = j;
+				while (j < end) {
+					var c = StringTools.fastCodeAt(s, j);
+					if (!(c < 128 ? asc[c] : RegexCase.has(rng, c))) break;
+					j++;
+				}
+				if (j - from < min) return -1;
+			}
+			return j;
+		}
 		return matcher.matchInPlace(s, k) ? matcher.capEnd() : -1;
 	}
 
 	public function attempt(s:String, k:Int):Null<Array<Int>> {
-		if (literalOnly || fastSet != null) {
+		if (literalOnly || fastSet != null || linear != null) {
 			var end = matchEndAt(s, k);
 			return end < 0 ? null : [k, end];
 		}
