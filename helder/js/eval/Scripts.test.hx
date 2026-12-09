@@ -350,6 +350,40 @@ function tests() {
 			helder.js.Promises.runEventLoop();
 			equals(doc.getElementById("out").textContent, "inline|ext:s2|s2-load|s3-err|mod|s4-load|data|sup:true,true,true,false");
 		});
+		test("inserted scripts with async false run in insertion order, fetched in any", () -> {
+			var files = [for (n in ["a", "b", "c"]) 'https://site.example/$n.js' => 'document.getElementById("out").textContent += "$n"'];
+			var waiting = new Map<String, Void->Void>(), was = Scripts.prefetch;
+			Scripts.prefetch = (url, run, _) -> {
+				waiting.set(url, run);
+				return true;
+			};
+			try {
+				var html = '<!doctype html><html><body><p id="out"></p><p id="async"></p><script>
+					const flags = [];
+					for (const [n, async] of [["a", false], ["b", false], ["c", true]]) {
+						const s = document.createElement("script");
+						flags.push(s.async);
+						s.async = async;
+						flags.push(s.async);
+						s.src = n + ".js";
+						document.head.appendChild(s);
+					}
+					document.getElementById("async").textContent = flags.join();
+				</script></body></html>';
+				var doc = Scripts.load(html, "https://site.example/", url -> files.get(url));
+				var out = doc.getElementById("out");
+				waiting["https://site.example/b.js"]();
+				waiting["https://site.example/c.js"]();
+				equals(out.textContent, "c");
+				waiting["https://site.example/a.js"]();
+				equals(out.textContent, "cab");
+				equals(doc.getElementById("async").textContent, "true,false,true,false,true,true");
+				Scripts.prefetch = was;
+			} catch (e:Dynamic) {
+				Scripts.prefetch = was;
+				throw e;
+			}
+		});
 		test("WPT Document collections (scripts, images, links, embeds, plugins, anchors) and attributes (referrer, visibilityState, hidden)", () -> {
 			var html = '<!doctype html><html><body>
 				<img id="i1" src="a.png">

@@ -779,6 +779,11 @@ class Nodes {
 		if (origImgCtor != null) img.setOwn("constructor", origImgCtor, Attr.HIDDEN);
 		var scriptEl = proto("HTMLScriptElement");
 		attr(scriptEl, "text", t -> element(t).textContent ?? "", (t, v) -> element(t).textContent = v == null ? "" : str(v));
+		attr(scriptEl, "async", t -> element(t).forceAsync || element(t).hasAttribute("async"), (t, v) -> {
+			var el = element(t);
+			el.forceAsync = false;
+			if (bool(v)) el.setAttribute("async", "") else el.removeAttribute("async");
+		});
 		var scriptCtor:JsObject = Builtins.globals.get("HTMLScriptElement");
 		if (scriptCtor != null) op(scriptCtor, "supports", 1, (_, a) -> {
 			var t = str(arg(a, 0));

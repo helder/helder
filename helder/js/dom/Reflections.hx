@@ -29,7 +29,7 @@ Meta: $name $content $media $httpEquiv=http-equiv
 Data: $value
 OList: ?reversed $type
 Map: $name
-Script: $type $integrity $charset $event $htmlFor=for ?async ?defer ?noModule
+Script: $type $integrity $charset $event $htmlFor=for ?defer ?noModule
 Style: $media ?disabled
 Track: $srclang $label ?default
 Media: ?controls ?defaultMuted=muted

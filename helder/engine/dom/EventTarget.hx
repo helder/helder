@@ -369,5 +369,8 @@ class EventTarget {
 	public var baseChecked:Null<String> = null;
 	public var baseBlocked = false;
 
+	// (its "force async" false: the parser's, or async set)
+	public var ordered = false;
+
 	public function new() {}
 }

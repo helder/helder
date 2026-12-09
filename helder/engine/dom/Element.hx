@@ -649,6 +649,17 @@ class Element extends Node {
 	function set_nonce(v:String):String
 		return (rare ??= new EventTarget.TargetRare()).nonce = v;
 
+	// (a script element's "force async": true until the parser or async says otherwise)
+	@:noCompletion public var forceAsync(get, set):Bool;
+
+	inline function get_forceAsync():Bool
+		return rare == null || !rare.ordered;
+
+	inline function set_forceAsync(v:Bool):Bool {
+		if (!v || rare != null) (rare ??= new EventTarget.TargetRare()).ordered = !v;
+		return v;
+	}
+
 	var replaced(get, set):Dynamic;
 
 	inline function get_replaced():Dynamic

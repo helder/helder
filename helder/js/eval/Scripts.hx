@@ -29,6 +29,9 @@ class Scripts {
 	public static var linked:Null<(el:Element, url:String, kind:String) -> Void> = null;
 	static var dynamicInstalled = false;
 	static var nextDynId = 0;
+	// (the list of scripts that will execute in order as soon as possible: those inserted with async
+	// false, each run once it and those before it are fetched)
+	static var ordered:Array<{go:Null<Void->Void>}> = [];
 
 	public static function installDynamic():Void {
 		policies();
@@ -40,6 +43,20 @@ class Scripts {
 
 	public static function resetDynamic():Void {
 		nextDynId = 0;
+		ordered = [];
+	}
+
+	// run when fetched (fetch: whether there is a fetch to wait for), or failed: in insertion order where
+	// the script is neither async nor force async
+	static function whenFetched(el:Element, url:String, fetch:Bool, run:Void->Void, fail:Void->Void):Void {
+		var slot = el.hasAttribute("async") || el.forceAsync ? null : {go: null};
+		if (slot != null) ordered.push(slot);
+		function done(go:Void->Void) {
+			if (slot == null) return go();
+			slot.go = go;
+			while (ordered.length > 0 && ordered[0].go != null) ordered.shift().go();
+		}
+		if (!fetch || prefetch == null || !prefetch(url, () -> done(run), _ -> done(fail))) done(run);
 	}
 
 	public static function markStarted(el:Element):Void {
@@ -287,10 +304,7 @@ class Scripts {
 					return;
 				}
 				if (!runs(el, url, false)) return;
-				if (prefetch != null && !Modules.registry.exists(url)) {
-					if (prefetch(url, () -> evalDynamicModule(el, url), _ -> el.dispatchEvent(new Event("error")))) return;
-				}
-				evalDynamicModule(el, url);
+				whenFetched(el, url, !Modules.registry.exists(url), () -> evalDynamicModule(el, url), () -> el.dispatchEvent(new Event("error")));
 			} else {
 				var code = el.textContent ?? "";
 				if (code == "") return;
@@ -317,8 +331,9 @@ class Scripts {
 			if (StringTools.startsWith(src.toLowerCase(), "data:")) {
 				if (!runs(el, src, false)) return;
 				var decoded = decodeDataScript(src);
-				if (decoded == null) el.dispatchEvent(new Event("error"))
-				else evalDynamicClassic(el, src, decoded);
+				function fail()
+					el.dispatchEvent(new Event("error"));
+				whenFetched(el, src, false, decoded == null ? fail : () -> evalDynamicClassic(el, src, decoded), fail);
 				return;
 			}
 			var url = try resolve(src, base) catch (_:Dynamic) null;
@@ -327,10 +342,7 @@ class Scripts {
 				return;
 			}
 			if (!runs(el, url, false)) return;
-			if (prefetch != null) {
-				if (prefetch(url, () -> evalDynamicClassic(el, url), _ -> el.dispatchEvent(new Event("error")))) return;
-			}
-			evalDynamicClassic(el, url);
+			whenFetched(el, url, true, () -> evalDynamicClassic(el, url), () -> el.dispatchEvent(new Event("error")));
 		} else {
 			var code = el.textContent ?? "";
 			if (code == "") return;
@@ -371,6 +383,8 @@ private class ScriptHooks implements CustomHooks {
 	public function attributeChanged(el:Element, name:String, old:Null<String>, value:Null<String>, namespace:Null<String>) {
 		if (next != null) next.attributeChanged(el, name, old, value, namespace);
 		if (namespace == null && (name == "href" || name == "rel") && old != value && el.localName == "link" && el.isConnected) link(el);
+		// (the async attribute added sets force async false)
+		if (namespace == null && name == "async" && old == null && value != null && el.localName == "script") el.forceAsync = false;
 		if (namespace == null && name == "src" && el.isConnected && el.localName == "script" && el.namespaceURI == Namespaces.HTML)
 			Scripts.onScriptConnected(el);
 		if (namespace == null && name == "src" && el.localName == "img" && el.namespaceURI == Namespaces.HTML && el.ownerDocument == helder.js.dom.Dom.document && !helder.js.dom.Nodes.mounting)
