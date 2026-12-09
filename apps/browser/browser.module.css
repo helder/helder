@@ -1736,3 +1736,65 @@
 	}
 }
 
+
+/* ---------- Change Helder (Developer mode) ---------- */
+
+.noticeToast {
+	left: auto;
+	right: 14px;
+}
+
+.alertWarn {
+	color: #c96a00;
+}
+
+.changeList {
+	max-height: 160px;
+	overflow-y: auto;
+}
+
+.changeItem {
+	font-size: 11px;
+	line-height: 1.4;
+	color: var(--ink);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	user-select: text;
+}
+
+.localBar {
+	flex: none;
+	height: 28px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 6px 0 12px;
+	border-top: var(--hw) solid var(--rule);
+	background: var(--desk);
+	color: var(--ink-2);
+	font-size: 12px;
+}
+
+.localBarText {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.localBarBtn {
+	height: 22px;
+	padding: 0 9px;
+	border-radius: 6px;
+	border: var(--hw) solid var(--edge);
+	background: var(--raised);
+	color: var(--ink);
+	font-family: inherit;
+	font-size: 12px;
+}
+
+.localBarBtn:hover {
+	background: var(--btn-hover);
+}

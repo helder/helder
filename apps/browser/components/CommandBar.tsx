@@ -12,7 +12,8 @@ import {
 	PlusIcon,
 	ScriptIcon,
 	SearchIcon,
-	SlidersIcon
+	SlidersIcon,
+	WrenchIcon
 } from "./Icons";
 
 export type CommandIconKind =
@@ -26,6 +27,7 @@ export type CommandIconKind =
 	| "half"
 	| "devtools"
 	| "info"
+	| "change"
 	| "script";
 
 export interface CommandItem {
@@ -67,6 +69,7 @@ function CommandItemIcon(props: { item: CommandItem; faviconRev: () => number })
 	if (kind === "half") return <HalfIcon size={15} />;
 	if (kind === "devtools") return <DevToolsIcon size={15} />;
 	if (kind === "info") return <InfoIcon size={15} />;
+	if (kind === "change") return <WrenchIcon size={15} />;
 	return <ScriptIcon size={15} />;
 }
 

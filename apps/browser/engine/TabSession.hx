@@ -70,6 +70,10 @@ class TabSession {
 	final surface:SurfaceView;
 	final devtools:DevtoolsLauncher;
 	var relay:Null<DevtoolsRelay> = null;
+	// (Change Helder's "Fix this": the agent's link to this tab, DevtoolsRelay's scoped one)
+	var fixRelay:Null<DevtoolsRelay> = null;
+	// (the page's last uncaught errors, as it reported them: untrusted text)
+	final errors:Array<String> = [];
 
 	var hostEl:Null<Element> = null;
 	var activeProc:Null<SiteProcess> = null;
@@ -484,6 +488,22 @@ class TabSession {
 		devtools.open(relay.address, id);
 	}
 
+	@:typescript public function recentErrors():Array<String>
+		return errors.copy();
+
+	// a WebSocket URL reaching this tab's page alone, while its content process lives ("" where it doesn't)
+	@:typescript public function openFixRelay():String {
+		closeFixRelay();
+		if (activeProc == null || activeProc.dead || activePageId <= 0) return "";
+		fixRelay = new DevtoolsRelay(activeProc, activePageId, true);
+		return 'ws://${fixRelay.address}';
+	}
+
+	@:typescript public function closeFixRelay():Void {
+		fixRelay?.close();
+		fixRelay = null;
+	}
+
 	// (a page has no clipboard of its own: what it copies is taken while the user acts on it, what it
 	// pastes comes with the key that pastes)
 	static inline var COPY_WITHIN_S = 5.0;
@@ -589,6 +609,7 @@ class TabSession {
 		devtools.close();
 		relay?.close();
 		relay = null;
+		closeFixRelay();
 		clearIframes();
 		cancelPending();
 		if (activeProc != null && activePageId > 0) {
@@ -723,7 +744,11 @@ class TabSession {
 				if (destroying) return;
 				if (activeProc == proc && activePageId == pageId) reconcileIframes(frames);
 			},
-			onErr: _ -> {},
+			onErr: msg -> {
+				if (destroying || msg == "" || activeProc != proc || activePageId != pageId) return;
+				errors.push(msg);
+				if (errors.length > 20) errors.shift();
+			},
 			onCrash: crash -> {
 				if (destroying) return;
 				if (pendingProc == proc && pendingPageId == pageId) {

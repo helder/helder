@@ -1,5 +1,5 @@
 import { UiWindow, args } from "helder/app";
-import { Show, flush, memo, render, signal } from "helder/view";
+import { For, Show, flush, memo, render, signal } from "helder/view";
 import styles from "./browser.module.css";
 import { CommandBar, type CommandItem } from "./components/CommandBar";
 import { CrashOverlay } from "./components/CrashOverlay";
@@ -12,20 +12,24 @@ import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
 import { AppMenu } from "./engine/AppMenu.hx";
 import { BrowserStore } from "./engine/BrowserStore.hx";
+import { BuildInfo } from "./engine/BuildInfo.hx";
 import { DownloadManager, type DownloadItem } from "./engine/DownloadManager.hx";
 import { FaviconStore } from "./engine/FaviconStore.hx";
+import { LocalBuilds, type LocalBuild } from "./engine/LocalBuilds.hx";
 import { SiteKey } from "./engine/SiteKey.hx";
 import { TabSession, type TabState } from "./engine/TabSession.hx";
 import { UpdateChecker, type UpdateState } from "./engine/UpdateChecker.hx";
 import {
 	SEARCH_ENGINES,
 	buildIssueUrl,
+	changePrompt,
 	formatBytes,
 	hostOf,
 	isBlankUrl,
 	isLikelyAddress,
 	type Bookmark,
 	type BrowserView,
+	type FixContext,
 	type SettingsSection,
 	type StartupPref,
 	type Tab,
@@ -153,6 +157,9 @@ function startBrowser() {
 	const showFullAddress = signal<boolean>(loadBoolPref("fullAddress", true));
 	const clearOnClose = signal<boolean>(loadBoolPref("clearOnClose", true));
 	TabSession.setClearOnClose(clearOnClose());
+	// (Change Helder: off, none of it exists, no menu item, no folder watched)
+	const developerMode = signal<boolean>(loadBoolPref("developer", false));
+	const localState = LocalBuilds.current();
 
 	// Reactive browser chrome state
 	let nextTabId = 1;
@@ -177,6 +184,11 @@ function startBrowser() {
 	const tabWidth = signal(168);
 	const trustedRev = signal(0);
 	const faviconRev = signal(0);
+	const notice = signal<{ text: string; error: boolean } | null>(null);
+	const pendingBuild = signal<LocalBuild | null>(null);
+	const buildDialog = signal(false);
+	const showChanges = signal(false);
+	const localBar = signal(localState.running);
 
 	let holdTabWidth = false;
 	let widenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -304,6 +316,111 @@ function startBrowser() {
 		settingsSection("about");
 		setViewMode("settings");
 	}
+
+	// ---- Change Helder (Developer mode): started from the chrome alone, never from a page ----
+
+	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+	function showNotice(text: string, error = false) {
+		if (noticeTimer != null) clearTimeout(noticeTimer);
+		notice({ text, error });
+		noticeTimer = setTimeout(() => {
+			noticeTimer = null;
+			notice(null);
+		}, 6000);
+	}
+
+	// (the tabs whose "Fix this" link is open, each closed after 30 minutes or when a local build arrives)
+	const fixRelays = new Map<Tab, ReturnType<typeof setTimeout>>();
+	function closeFixRelay(tab: Tab) {
+		const timer = fixRelays.get(tab);
+		if (timer != null) clearTimeout(timer);
+		fixRelays.delete(tab);
+		tab.view.closeFixRelay();
+	}
+
+	function changeHelder(fixTab?: Tab) {
+		if (!developerMode()) return;
+		let folder = "";
+		try {
+			folder = LocalBuilds.begin();
+		} catch (e) {
+			showNotice(`Could not make a build folder: ${e}`, true);
+			return;
+		}
+		let fix: FixContext | undefined;
+		if (fixTab) {
+			const st = fixTab.state();
+			const c = fixTab.crash();
+			closeFixRelay(fixTab);
+			const devtools = st.pid > 0 && c == null ? fixTab.view.openFixRelay() : "";
+			if (devtools) fixRelays.set(fixTab, setTimeout(() => closeFixRelay(fixTab), 30 * 60 * 1000));
+			fix = {
+				url: c?.url || st.url,
+				crash: c ? `${c.title}: ${c.reason}` : undefined,
+				errors: fixTab.view.recentErrors(),
+				devtools
+			};
+		}
+		if (LocalBuilds.copy(changePrompt(folder, localState, fix))) showNotice("Prompt copied — paste it into your agent");
+		else showNotice("Could not copy the prompt", true);
+	}
+
+	let buildTimer: ReturnType<typeof setInterval> | null = null;
+	function watchBuilds() {
+		const on = developerMode();
+		AppMenu.setChangeHelder(on ? () => changeHelder() : null);
+		if (on && buildTimer == null) buildTimer = setInterval(pollBuilds, 2000);
+		if (!on && buildTimer != null) {
+			clearInterval(buildTimer);
+			buildTimer = null;
+		}
+	}
+
+	function pollBuilds() {
+		const b = LocalBuilds.poll();
+		if (!b) return;
+		for (const t of [...fixRelays.keys()]) closeFixRelay(t);
+		pendingBuild(b);
+		showChanges(false);
+		buildDialog(true);
+	}
+
+	function restartIntoBuild() {
+		const b = pendingBuild();
+		if (!b) return;
+		saveSessionTabs();
+		const error = LocalBuilds.restart(b.folder);
+		if (error) {
+			buildDialog(false);
+			showNotice(error, true);
+			return;
+		}
+		shutdownAll();
+	}
+
+	function backToOfficial() {
+		saveSessionTabs();
+		const error = LocalBuilds.backToOfficial();
+		if (error) showNotice(error, true);
+		else shutdownAll();
+	}
+
+	function buildSummary(b: LocalBuild): string {
+		const n = b.changes.length;
+		const on = b.base === BuildInfo.commit() ? BuildInfo.version() : b.base.slice(0, 7);
+		const dirty = b.dirty ? ", with uncommitted edits" : "";
+		return `${n} ${n === 1 ? "change" : "changes"} on top of ${on}${dirty}`;
+	}
+
+	// (the browser is up: a switch to this build, waiting for that, is done: LocalBuilds.started)
+	let upReported = false;
+	function reportUp() {
+		if (upReported) return;
+		upReported = true;
+		LocalBuilds.started();
+	}
+	setTimeout(reportUp, 8000);
+	watchBuilds();
 
 	function handleUpdateClick() {
 		const s = updateState();
@@ -549,6 +666,7 @@ function startBrowser() {
 					closeFindBar();
 				}
 			}
+			if (next.pid > 0 && !next.loading && session.crash() == null) reportUp();
 			if (openDevtoolsOnStart && next.pid > 0 && !next.loading) {
 				openDevtoolsOnStart = false;
 				session.openDevtools();
@@ -589,6 +707,7 @@ function startBrowser() {
 		if (idx < 0) return;
 		const target = list[idx];
 		if (!isBlankUrl(target.state().url)) closedUrls.push(target.state().url);
+		closeFixRelay(target);
 		target.view.destroy();
 		const nextList = list.filter(t => t.id !== id);
 		if (nextList.length === 0) {
@@ -854,6 +973,15 @@ function startBrowser() {
 						run: () => cur.view.setJsEnabled(!cur.state().jsEnabled)
 					}
 				: null,
+			developerMode()
+				? {
+						id: "act-change",
+						group: "Actions",
+						icon: "change",
+						name: "Change Helder…",
+						run: () => changeHelder()
+					}
+				: null,
 			cur && cur.state().pid > 0
 				? {
 						id: "act-devtools",
@@ -893,6 +1021,9 @@ function startBrowser() {
 		if (shuttingDown) return;
 		shuttingDown = true;
 		clearInterval(updateTimer);
+		if (buildTimer != null) clearInterval(buildTimer);
+		if (noticeTimer != null) clearTimeout(noticeTimer);
+		for (const t of [...fixRelays.keys()]) closeFixRelay(t);
 		saveSessionTabs();
 		if (spinTimer != null) {
 			clearInterval(spinTimer);
@@ -1167,6 +1298,22 @@ function startBrowser() {
 							popoverOpen(!popoverOpen());
 						}}
 					/>
+
+					<Show when={localBar()}>
+						<div id="local-build-bar" class={styles.localBar}>
+							<span class={styles.localBarText}>
+								{`Local build · ${localState.head.slice(0, 7)}${localState.branch ? ` · ${localState.branch}` : ""}`}
+							</span>
+							<Show when={localState.canGoBack}>
+								<button class={styles.localBarBtn} onClick={backToOfficial}>
+									Back to official
+								</button>
+							</Show>
+							<button class={styles.pillClose} aria-label="Hide" onClick={() => localBar(false)}>
+								<CloseIcon size={12} />
+							</button>
+						</div>
+					</Show>
 				</div>
 
 				<div class={styles.stage}>
@@ -1194,6 +1341,11 @@ function startBrowser() {
 									script: c?.script
 								});
 								openTab(issueUrl, initialJs);
+							}}
+							canFix={developerMode}
+							onFix={() => {
+								const cur = activeTab();
+								if (cur) changeHelder(cur);
 							}}
 							onDismiss={() => activeTab()?.view.dismissCrash()}
 						/>
@@ -1234,6 +1386,9 @@ function startBrowser() {
 							trustedSites={trustedSites}
 							faviconRev={faviconRev}
 							updateState={updateState}
+							developerMode={developerMode}
+							localState={localState}
+							pendingBuild={pendingBuild}
 							onSection={s => {
 								if (s === "privacy") trustedRev(trustedRev() + 1);
 								settingsSection(s);
@@ -1277,6 +1432,18 @@ function startBrowser() {
 							onCheckUpdates={() => UpdateChecker.checkNow()}
 							onDownloadUpdate={handleUpdateClick}
 							onRestartToUpdate={handleUpdateClick}
+							onToggleDeveloperMode={() => {
+								const next = !developerMode();
+								developerMode(next);
+								BrowserStore.setItem("developer", next ? "1" : "0");
+								watchBuilds();
+							}}
+							onChangeHelder={() => changeHelder()}
+							onShowBuild={() => {
+								showChanges(false);
+								buildDialog(true);
+							}}
+							onBackToOfficial={backToOfficial}
 						/>
 					</div>
 
@@ -1298,6 +1465,58 @@ function startBrowser() {
 							>
 								<CloseIcon size={12} />
 							</button>
+						</div>
+					</Show>
+
+					<Show when={notice() != null}>
+						<div id="notice-toast" class={`${styles.dlToast} ${styles.noticeToast}`}>
+							<span class={notice()?.error ? `${styles.dlToastText} ${styles.dlToastError}` : styles.dlToastText}>
+								{notice()?.text ?? ""}
+							</span>
+							<button class={styles.pillClose} aria-label="Dismiss" onClick={() => notice(null)}>
+								<CloseIcon size={12} />
+							</button>
+						</div>
+					</Show>
+
+					<Show when={buildDialog() && pendingBuild() != null}>
+						<div id="local-build-dialog" class={styles.overlay}>
+							<div class={styles.alertSheet}>
+								<h3 class={styles.alertTitle}>Local build ready</h3>
+								<p class={styles.alertMessage}>
+									{`${pendingBuild() ? buildSummary(pendingBuild()!) : ""}${pendingBuild()?.branch ? ` · ${pendingBuild()?.branch}` : ""}`}
+								</p>
+								<Show when={pendingBuild()?.older === true}>
+									<p class={`${styles.alertMessage} ${styles.alertWarn}`}>
+										{`It starts from ${pendingBuild()?.base.slice(0, 7) ?? ""}, older than the build you run (${BuildInfo.sha()}): what changed since then is not in it.`}
+									</p>
+								</Show>
+								<Show
+									when={showChanges()}
+									fallback={
+										<button class={`${styles.sheetBtn} ${styles.sheetBtnSubtle}`} onClick={() => showChanges(true)}>
+											Show changes
+										</button>
+									}
+								>
+									<div class={`${styles.alertDetails} ${styles.changeList}`}>
+										<For each={() => pendingBuild()?.changes ?? []}>
+											{c => <div class={styles.changeItem}>{c()}</div>}
+										</For>
+										<Show when={pendingBuild()?.dirty === true}>
+											<div class={styles.changeItem}>Uncommitted edits</div>
+										</Show>
+									</div>
+								</Show>
+								<div class={styles.alertActions}>
+									<button class={`${styles.sheetBtn} ${styles.sheetBtnPrimary}`} onClick={restartIntoBuild}>
+										Restart
+									</button>
+									<button class={styles.sheetBtn} onClick={() => buildDialog(false)}>
+										Later
+									</button>
+								</div>
+							</div>
 						</div>
 					</Show>
 				</div>
@@ -1329,6 +1548,12 @@ function startBrowser() {
 						popoverOpen(false);
 						const issueUrl = buildIssueUrl("site", { url: activeState()?.url ?? "" });
 						openTab(issueUrl, initialJs);
+					}}
+					canFix={developerMode}
+					onFix={() => {
+						popoverOpen(false);
+						const cur = activeTab();
+						if (cur) changeHelder(cur);
 					}}
 					onClearData={() => {
 						activeTab()?.view.clearSiteData();
@@ -1371,7 +1596,10 @@ function startBrowser() {
 	dragSpacerEl = document.querySelector("#drag-space") as HTMLElement | null;
 	winMaximizeEl = document.querySelector("#win-maximize") as HTMLElement | null;
 
-	const savedSession = initialUrl === "" && startupPref() === "last" ? loadSessionTabs() : null;
+	// (a switch of builds, LocalBuilds: the tabs as they were, once, whatever the startup setting)
+	const restoreOnce = BrowserStore.getItem("restoreOnce") === "1";
+	if (restoreOnce) BrowserStore.setItem("restoreOnce", "");
+	const savedSession = initialUrl === "" && (startupPref() === "last" || restoreOnce) ? loadSessionTabs() : null;
 	if (savedSession && savedSession.urls.length > 0) {
 		restoringSession = true;
 		const opened: Tab[] = [];
@@ -1386,6 +1614,7 @@ function startBrowser() {
 		openTab(initialUrl || "about:blank", initialJs);
 	}
 	TabSession.warmSpare();
+	if (localState.failed) showNotice("The local build didn't start: this is the build from before it", true);
 
 	UiWindow.loop();
 }

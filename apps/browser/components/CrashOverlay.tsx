@@ -8,6 +8,9 @@ export interface CrashOverlayProps {
 	onRetry: () => void;
 	onRetryWithoutJs: () => void;
 	onReportIssue: () => void;
+	// (Developer mode: Change Helder from this crash)
+	canFix: () => boolean;
+	onFix: () => void;
 	onDismiss: () => void;
 }
 
@@ -60,6 +63,11 @@ export function CrashOverlay(props: CrashOverlayProps) {
 						<button class={styles.sheetBtn} onClick={props.onReportIssue}>
 							Report issue
 						</button>
+						<Show when={props.canFix()}>
+							<button class={styles.sheetBtn} onClick={props.onFix}>
+								Fix this…
+							</button>
+						</Show>
 						<button class={`${styles.sheetBtn} ${styles.sheetBtnSubtle}`} onClick={props.onDismiss}>
 							Dismiss
 						</button>

@@ -1,6 +1,7 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
 import { BuildInfo } from "../engine/BuildInfo.hx";
+import type { LocalBuild, LocalState } from "../engine/LocalBuilds.hx";
 import type { UpdateState } from "../engine/UpdateChecker.hx";
 import {
 	formatBytes,
@@ -26,6 +27,9 @@ export interface SettingsProps {
 	trustedSites: () => Array<{ host: string; bytes: number }>;
 	faviconRev: () => number;
 	updateState: () => UpdateState;
+	developerMode: () => boolean;
+	localState: LocalState;
+	pendingBuild: () => LocalBuild | null;
 	onSection: (s: SettingsSection) => void;
 	onStartup: (s: StartupPref) => void;
 	onCycleEngine: () => void;
@@ -39,6 +43,10 @@ export interface SettingsProps {
 	onCheckUpdates: () => void;
 	onDownloadUpdate: () => void;
 	onRestartToUpdate: () => void;
+	onToggleDeveloperMode: () => void;
+	onChangeHelder: () => void;
+	onShowBuild: () => void;
+	onBackToOfficial: () => void;
 }
 
 export function Settings(props: SettingsProps) {
@@ -88,6 +96,12 @@ export function Settings(props: SettingsProps) {
 					onClick={() => props.onSection("shortcuts")}
 				>
 					Shortcuts
+				</button>
+				<button
+					class={props.section() === "developer" ? `${styles.snavBtn} ${styles.snavBtnOn}` : styles.snavBtn}
+					onClick={() => props.onSection("developer")}
+				>
+					Developer
 				</button>
 				<button
 					class={props.section() === "about" ? `${styles.snavBtn} ${styles.snavBtnOn}` : styles.snavBtn}
@@ -194,6 +208,71 @@ export function Settings(props: SettingsProps) {
 					</div>
 				</Show>
 
+				<Show when={props.section() === "developer"}>
+					<div>
+						<h2 class={styles.sHeading}>Developer</h2>
+
+						<div class={styles.row}>
+							<div class={styles.rowText}>
+								<div class={styles.rowLabel}>Developer mode</div>
+								<div class={styles.rowSub}>
+									Change Helder with your own coding agent, then restart into what it builds.
+								</div>
+							</div>
+							<button
+								id="settings-developer-toggle"
+								class={props.developerMode() ? `${styles.sw} ${styles.swOn}` : styles.sw}
+								role="switch"
+								aria-label="Developer mode"
+								onClick={props.onToggleDeveloperMode}
+							>
+								<span class={styles.swKnob} />
+							</button>
+						</div>
+
+						<Show when={props.developerMode()}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>Change Helder</div>
+									<div class={styles.rowSub}>
+										Copies a prompt for your agent: the source, where to build, and your request. Helder offers to
+										restart when the build is ready.
+									</div>
+								</div>
+								<button class={styles.btn} onClick={props.onChangeHelder}>
+									Change Helder…
+								</button>
+							</div>
+						</Show>
+
+						<Show when={props.developerMode() && props.pendingBuild() != null}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>Local build ready</div>
+									<div class={styles.rowSub}>{props.pendingBuild()?.folder ?? ""}</div>
+								</div>
+								<button class={`${styles.btn} ${styles.btnPrimary}`} onClick={props.onShowBuild}>
+									Restart…
+								</button>
+							</div>
+						</Show>
+
+						<Show when={props.localState.running}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>{`Local build · ${props.localState.head.slice(0, 7)}`}</div>
+									<div class={styles.rowSub}>{localSummary(props.localState)}</div>
+								</div>
+								<Show when={props.localState.canGoBack}>
+									<button class={styles.btn} onClick={props.onBackToOfficial}>
+										Back to official
+									</button>
+								</Show>
+							</div>
+						</Show>
+					</div>
+				</Show>
+
 				<Show when={props.section() === "about"}>
 					<div>
 						<h2 class={styles.sHeading}>About</h2>
@@ -204,6 +283,20 @@ export function Settings(props: SettingsProps) {
 								<div class={styles.rowSub}>{`Version ${BuildInfo.version()} (${BuildInfo.sha()}) · ${BuildInfo.platform()}`}</div>
 							</div>
 						</div>
+
+						<Show when={props.localState.running}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>{`Local build · ${props.localState.head.slice(0, 7)}`}</div>
+									<div class={styles.rowSub}>{localSummary(props.localState)}</div>
+								</div>
+								<Show when={props.localState.canGoBack}>
+									<button class={styles.btn} onClick={props.onBackToOfficial}>
+										Back to official
+									</button>
+								</Show>
+							</div>
+						</Show>
 
 						<div class={styles.row}>
 							<div class={styles.rowText}>
@@ -447,4 +540,10 @@ export function Settings(props: SettingsProps) {
 			</div>
 		</div>
 	);
+}
+
+function localSummary(local: LocalState): string {
+	const n = local.changes.length;
+	const on = local.branch ? `branch ${local.branch}, ` : "";
+	return `${on}${n} ${n === 1 ? "change" : "changes"} on top of ${local.base.slice(0, 7)}`;
 }

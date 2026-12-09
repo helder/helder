@@ -30,6 +30,32 @@ class BuildInfo {
 		return macro $v{StringTools.trim(s)};
 	}
 
+	#if macro
+	// (git's answer at compile time, "" without one)
+	static function git(args:Array<String>):String
+		return try {
+			var p = new sys.io.Process("git", args);
+			var text = StringTools.trim(p.stdout.readAll().toString());
+			p.exitCode() == 0 ? text : "";
+		} catch (_:Dynamic) "";
+	#end
+
+	static macro function resolveCommit():haxe.macro.Expr.ExprOf<String>
+		return macro $v{git(["rev-parse", "HEAD"])};
+
+	static macro function resolveCommitTime():haxe.macro.Expr.ExprOf<Float>
+		return macro $v{Std.parseFloat("0" + git(["show", "-s", "--format=%ct", "HEAD"]))};
+
+	// the full commit built (sha() is its short form), for Change Helder's prompt
+	@:typescript public static function commit():String {
+		var c = resolveCommit();
+		return c != "" ? c : sha();
+	}
+
+	// that commit's time (Unix seconds, 0 unknown): whether a local build's base is older
+	@:typescript public static function commitTime():Float
+		return resolveCommitTime();
+
 	static macro function resolveReleased():haxe.macro.Expr.ExprOf<Bool>
 		return macro $v{StringTools.trim(Context.definedValue("helder.build.sha") ?? "") != ""};
 
