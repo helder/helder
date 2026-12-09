@@ -52,7 +52,8 @@ class MenuTargets {
 	static function resolve(base:String, url:Null<String>):String
 		return url == null || url.trim() == "" ? "" : helder.engine.css.CssUrl.resolve(base, url.trim());
 
-	// (html > body > div:nth-of-type(2) > a: each step by its tag, an id ending the walk up)
+	// (html > body > div:nth-of-type(2) > a: each step by its tag, an id ending the walk up; one in a shadow tree
+	// its host's path, then >> and its own)
 	public static function path(el:Element):String {
 		var steps = [], e:Null<Element> = el;
 		while (e != null) {
@@ -72,6 +73,10 @@ class MenuTargets {
 			steps.unshift(n > 1 ? '$step:nth-of-type($i)' : step);
 			e = e.parentElement;
 		}
+		var root:Node = el;
+		while (root.parentNode != null) root = root.parentNode;
+		var host = Std.isOfType(root, helder.engine.dom.ShadowRoot) ? @:privateAccess (cast root : helder.engine.dom.ShadowRoot).host : null;
+		if (host != null) return path(host) + " >> " + steps.join(" > ");
 		return steps.join(" > ");
 	}
 
