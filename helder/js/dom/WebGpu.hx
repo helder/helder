@@ -574,7 +574,6 @@ class WebGpu {
 		if (el.pixelCanvas() != null #if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi" && (helder.os != "linux" || hxmc.libc == "glibc")) || WebGl.drawsOn(el) #end) return null;
 		var context = contextOf(el);
 		if (context == null) {
-			helder.engine.ui.box.CanvasGpu.enable();
 			context = new GpuCanvasContext(el);
 			context.object = new JsDom(proto("GPUCanvasContext"), context);
 			@:privateAccess el.surface = context;

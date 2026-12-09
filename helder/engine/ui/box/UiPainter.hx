@@ -100,7 +100,11 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		this.canvas = canvas;
 		#if (!helder.soft && target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		var r = helder.engine.ui.draw.Renderer.of(canvas);
-		if (r != null) lastDevice = r.device;
+		// (page canvases on this device from now on: a program that paints on none links no GPU canvas)
+		if (r != null) {
+			lastDevice = r.device;
+			CanvasGpu.enable();
+		}
 		#end
 		this.width = width;
 		this.height = height;
