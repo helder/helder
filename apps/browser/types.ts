@@ -156,8 +156,8 @@ function described(el: MenuTarget): string[] {
 // (the request is the person's own, typed in the browser: the last lines, outside the page's fence)
 export function agentPrompt(folder: string, local: LocalState, page?: PageContext, request = ""): string {
 	const source = local.running
-		? `Source: github.com/helder/helder at ${local.base}; this browser is a local build of branch ${local.branch || "(none)"} at ${local.head} on top of it (use that checkout; work on a branch).`
-		: `Source: github.com/helder/helder at ${BuildInfo.commit()} (use a checkout you have, or clone it; work on a branch).`;
+		? `Source: github.com/helder/helder at ${local.base}; this browser is a local build of branch ${local.branch || "(none)"} at ${local.head} on top of it.`
+		: `Source: github.com/helder/helder at ${BuildInfo.commit()}.`;
 	const lines = [
 		`Work on Helder Browser. ${source}`,
 		`Read AGENTS.md, "Changing the browser you run", first.`,
