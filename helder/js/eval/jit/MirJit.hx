@@ -976,6 +976,28 @@ class MirJit {
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: the rest would never run)
 		var loop = SlotsJit.codeHasLoop(b);
 		if (hasSideEffect && !loop) return rej('${b.name}:fx');
+		var live = Liveness.of(code, len, lc, spAt);
+
+		// (a local read only as the object of an element or field access, `out[i] = s`: a ref, where the peek at
+		// the op after its get_loc sees only the index)
+		var order = [for (p in 0...len) if (spAt[p] >= 0) p];
+		for (j in 0...order.length) {
+			var p = order[j], sp = spAt[p];
+			var pos = switch code[p] {
+				case JsOp.put_array_el: sp - 3;
+				case JsOp.get_array_el | JsOp.get_array_el2 | JsOp.put_field: sp - 2;
+				case JsOp.get_field | JsOp.get_field2 | JsOp.get_length: sp - 1;
+				case _: -1;
+			}
+			var k = j;
+			while (pos >= 0 && !isHeader[order[k]] && --k >= 0) {
+				var q = order[k], next = q + 1 + JsOp.SIZE[code[q]];
+				if (spAt[q] > pos || next >= len || spAt[next] <= pos) continue;
+				if ((code[q] == JsOp.get_loc || code[q] == JsOp.get_loc_check) && spAt[q] == pos)
+					setLocTy(code[q + 1], TY_REF);
+				break;
+			}
+		}
 
 		// Per-block forward type inference for locals (never pollutes stkTy[sp] across unrelated PCs!)
 		var curStk = new Vector<Int>(ms + 4);
@@ -1394,6 +1416,8 @@ class MirJit {
 				var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0, maskHi1 = 0;
 				var totalSlots = lc + bailSp;
 				for (s in 0...totalSlots) {
+					// (a local no op after the bail reads keeps whatever the frame holds)
+					if (s < lc && live != null && !live.live(bailPc, s)) continue;
 					var valId:Int;
 					var isR = curIsRef[s];
 					if (curVals[s] >= 0) {
@@ -3187,6 +3211,7 @@ class MirJit {
 		// Pass 3: Resolve all cross-block variable reads using hxmc.Ssa.SsaReader (Braun et al.)!
 		var nb = mf.blocks.length;
 		var memo = new Vector<Int>(nb);
+		var made:Array<MIns> = [];
 		for (v in 0...numVars) {
 			var anyRead = false;
 			for (r in blkReads) if (r.v == v) { anyRead = true; break; }
@@ -3204,6 +3229,7 @@ class MirJit {
 				phi.block = blk;
 				mf.vals.push(phi);
 				blk.ins.insert(0, phi);
+				made.push(phi);
 				return phi.id;
 			}, (phiId, args) -> {
 				mf.vals[phiId].args = args;
@@ -3213,6 +3239,8 @@ class MirJit {
 			}
 			reader.finish();
 		}
+		// (a join whose ways all bring one value: that value, not a phi the register allocator moves on each way)
+		hxmc.Ssa.trivialPhis(mf.vals, made);
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		if (hasGcCall && !loop) return rej('${b.name}:gc');

@@ -8,3 +8,26 @@ let r0 = 0, r1 = 0
 for (let r = 0; r < 200; r++) r0 = f0(arr)
 for (let r = 0; r < 200; r++) r1 = f1(arr)
 console.log(r0, r1)
+
+// a deopt in the middle of a loop keeps the locals read after it and drops
+// the ones written before their next read (t, u)
+function mixed(a, out) {
+  let s = 0, t = 0, n = 0
+  for (let i = 0; i < a.length; i++) {
+    t = a[i] * 2
+    const u = t + 1
+    s += u
+    out[i & 7] = s
+    n++
+  }
+  return s + n + t
+}
+const nums = []
+for (let i = 0; i < 300; i++) nums.push(i)
+const out = new Float64Array(8)
+let m = 0
+for (let r = 0; r < 300; r++) m += mixed(nums, out)
+const odd = nums.slice()
+odd[150] = '5'
+odd[151] = {valueOf: () => 7}
+console.log(m, mixed(odd, out), Array.from(out).join())

@@ -36,6 +36,9 @@ JSON lines on stderr (or `--trace-out=FILE`), `"ev"` their kind:
 - `--print-code=NAME` (`*`: all): `code` the bytecode, the MIR before
   (`mir`) and after Opt (`mir-opt`), the machine code (`machine`, hex:
   `node apps/js/disasm.mjs trace.jsonl`).
+  Its static cost, without timing a run: `node apps/js/cost.mjs trace.jsonl`
+  gives each loop's cycles per turn (llvm-mca, Apple M1), instructions,
+  spills, moves, int/float conversions and calls.
 - `--print-ic=NAME`: `ic` the inline caches' feedback when the program ends.
 - `--jit-stats`: `stats` a summary when the program ends.
 
