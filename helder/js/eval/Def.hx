@@ -371,6 +371,11 @@ class LazyFunc {
 // A compiled function: what Run executes.
 class Code {
 	public var code:haxe.ds.Vector<Int>;
+	// (MirJit's deopt feedback: reads whose guess of number or ref bailed, guessed the other way when it recompiles)
+	public var mirFlips:Null<Array<Int>> = null;
+	public var mirRecompiles = 0;
+	// (the element reads its last compile guessed refs)
+	public var mirRefEls:Null<Array<Int>> = null;
 	public var consts:haxe.ds.Vector<Dynamic>;
 	public var numConsts:haxe.ds.Vector<Float>;
 	public var argCount = 0;

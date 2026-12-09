@@ -35,6 +35,8 @@ class MirCompiled {
 	public final totalSlots:Int;
 	public final isLeaf:Bool;
 	public var bails = 0;
+	// (a bail that taught it another guess: recompile rather than bail again)
+	public var flipped = false;
 
 	public function new(entry:Ptr, numConsts:Ptr, codeLen:Int, localCount:Int, totalSlots:Int, isLeaf:Bool) {
 		this.entry = entry;
@@ -601,6 +603,29 @@ class MirJit {
 	}
 
 	// Compile on the main thread, waited for.
+	// (an element read bails out of bounds too: it flips only when the array holds the other kind)
+	static function flip(comp:MirCompiled, f:Frame, b:Code, pc:Int, sp:Int):Void {
+		var op = b.code[pc];
+		switch op {
+			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check:
+			case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
+				var arr:Dynamic = f.S[f.base + (op == JsOp.get_loc_array_el ? b.code[pc + 1] : b.localCount + sp - 2)];
+				if (!Std.isOfType(arr, JsArray)) return;
+				var asRef = b.mirRefEls != null && b.mirRefEls.indexOf(pc) >= 0;
+				if (asRef != ((arr : JsArray).nums != null)) return;
+			case _:
+				return;
+		}
+		var flips = b.mirFlips;
+		if (flips != null && flips.indexOf(pc) >= 0) return;
+		b.mirFlips = flips == null ? [pc] : flips.concat([pc]);
+		comp.flipped = true;
+	}
+
+	static inline function flipped(b:Code, pc:Int):Bool {
+		return b.mirFlips != null && b.mirFlips.indexOf(pc) >= 0;
+	}
+
 	public static function compile(b:Code):Null<MirCompiled> {
 		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
 		var job = prepare(b);
@@ -693,6 +718,7 @@ class MirJit {
 		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${b.name}:slots=$lc+$ms');
 
 		var len = code.length;
+		var refEls:Array<Int> = [];
 		// Pass 1: Verify supported ops, compute static spAt[pc], block headers, and slot types.
 		var spAt = new Vector<Int>(len);
 		for (i in 0...len) spAt[i] = -1;
@@ -1237,7 +1263,7 @@ class MirJit {
 						var sop = code[scan];
 						var ssp = spAt[scan];
 						if (ssp < spAfter) break;
-						if (sop == JsOp.call && ssp - code[scan + 1] - 1 == spAfter - 1) return true;
+						if ((sop == JsOp.call || sop == JsOp.call_method || sop == JsOp.call_constructor) && ssp - code[scan + 1] - 1 == spAfter - 1) return true;
 						if (sop == JsOp.goto_ || sop == JsOp.if_false || sop == JsOp.if_true || sop == JsOp.cmp_jump || sop == JsOp.return_ || sop == JsOp.return_undef) break;
 						scan += 1 + JsOp.SIZE[sop];
 					}
@@ -2027,7 +2053,7 @@ class MirJit {
 						}
 						var isN = load(curB, I32, refObj, SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
 						var okBlk = mf.newBlock();
-						if (wantRefNext(next, sp + 1, curIsRef)) {
+						if (wantRefNext(next, sp + 1, curIsRef) != flipped(b, p)) {
 							br(curB, cmp(curB, CEq, isN, i32Const(curB, 0)), okBlk, bail);
 							curB = okBlk;
 							writeVar(lc + sp, load(curB, I64, refObj, SlotsJit.offRefV, 8, Opt.MFieldAt + 2), true);
@@ -2857,7 +2883,9 @@ class MirJit {
 						}
 						if (!inlined) {
 						hasGcCall = true;
-						bridged++;
+						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
+						// there: SlotsJit calls it directly)
+						bridged += inLoop[p] && b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p)) ? 2 : 1;
 						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
 						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
 						var dstSlot = callKind == 0 ? argStartSlot - 1 : (callKind >= 3 ? argStartSlot : argStartSlot - 2);
@@ -3156,6 +3184,8 @@ class MirJit {
 							idxF = readVar(lc + sp - 1);
 							wantRef = wantRefArrayEl(next, sp - 1);
 						}
+						if (flipped(b, p)) wantRef = !wantRef;
+						if (wantRef) refEls.push(p);
 						var kind = kindAt(op == JsOp.get_loc_array_el ? code[p + 1] : fromLoc(p, sp - 2));
 						var r = emitGetArrayElMir(curB, arrV, idxF, wantRef, bail, kind);
 						curB = r.blk;
@@ -3376,6 +3406,7 @@ class MirJit {
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
 		if (bridged * 32 > code.length) return rej('${b.name}:calls');
+		b.mirRefEls = refEls;
 		return new MirJob(mf, abi, nums, lc, lc + ms, !hasGcCall && (!hasSideEffect || !loop));
 	}
 
@@ -3462,6 +3493,7 @@ class MirJit {
 					f.S[base + s] = p.isNull() ? null : Mem.obj(p);
 				}
 			}
+			flip(comp, f, f.c.code, pc, sp);
 			f.pc = pc;
 			f.sp = base + total;
 			var r:Dynamic = Run.jitResume(f);

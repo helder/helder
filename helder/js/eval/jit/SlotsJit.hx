@@ -7881,6 +7881,17 @@ class SlotsJit {
 		return comp != null && comp.mir != null;
 	}
 
+	// Whether MirJit's callers can't enter `b` directly: many functions, or one MirJit rejected or compiled whole.
+	public static function notLeaf(b:Null<Code>):Bool {
+		if (b == null) return false;
+		if (b == Code.POLY_CALLEE) return true;
+		var comp:SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
+		if (comp == null) return false;
+		if (comp.mir != null) return !MirJit.isLeafComp(comp.mir);
+		var e:Null<MirEntry> = comp.mirEntry;
+		return e != null && e.tried && !e.pending && e.mir == null;
+	}
+
 	public static function isMirLeaf(b:Code):Bool {
 		var comp:SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
 		return comp != null && (Mem.getI32(comp.info, 28) & 16) != 0;
@@ -7965,11 +7976,20 @@ class SlotsJit {
 		var mir = comp.mir;
 		if (mir != null && entryPtr.isNull() && (Mem.getI32(comp.info, 28) & 24) != 0) {
 			var ok = MirJit.run(mir, f);
-			if (mir.bails >= 8 && comp.mir == mir) {
-				if (JitTrace.on()) JitTrace.drop(b, "mir", "8 bails");
+			if ((mir.bails >= 8 || mir.flipped) && comp.mir == mir) {
+				if (JitTrace.on()) JitTrace.drop(b, "mir", mir.flipped ? "feedback" : "8 bails");
 				comp.mir = null;
 				Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~24);
 				Mem.setPtr(comp.info, 40, Ptr.nil());
+				var e:Null<MirEntry> = comp.mirEntry;
+				// (what the bails taught it: compile again, a few times at most)
+				if (mir.flipped && e != null && e.mir == mir && b.mirRecompiles < 3) {
+					b.mirRecompiles++;
+					e.tried = false;
+					e.mir = null;
+					comp.specialized = false;
+					Mem.setI32(comp.info, 32, 16 * CALL_UNITS);
+				}
 			}
 			if (ok) {
 				outIsNum = MirJit.outIsNum;
