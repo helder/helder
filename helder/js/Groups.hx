@@ -32,6 +32,7 @@ class Groups {
 		// (CSP's violations: the console's)
 		calls.push(macro helder.js.dom.Violations.install());
 		calls.push(macro helder.js.eval.Scripts.policies());
+		calls.push(macro helder.js.dom.Csps.install());
 		return macro $b{calls};
 	}
 

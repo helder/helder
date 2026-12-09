@@ -354,8 +354,17 @@ class EventTarget {
 	public var started = false;
 	// (an element's [[CryptographicNonce]] once its nonce attribute was hidden: Policies.hide)
 	public var nonce:Null<String> = null;
-	// (a meta element whose policy its document has: Policies.meta)
-	public var policy = false;
+	// (a meta element's Content Security Policy, read once; kept: in its document's list, not only seen by the checks of
+	// what follows it: Policies)
+	public var policy:Null<helder.web.csp.Policy> = null;
+	public var policyRead = false;
+	public var policyKept = false;
+	// (a <style>'s or <link rel=stylesheet>'s CSP check: what it was for, and whether it blocked)
+	public var sheet:Null<String> = null;
+	public var sheetBlocked = false;
+	// (a style attribute's CSP check: the value it was for, and whether it blocked; CSSOM's own writes not checked)
+	public var attrStyle:Null<String> = null;
+	public var attrStyleBlocked = false;
 
 	public function new() {}
 }

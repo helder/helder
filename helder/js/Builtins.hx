@@ -75,6 +75,12 @@ class Builtins {
 
 	static function constant(target:JsObject, name:String, v:Dynamic):Void target.setOwn(name, v, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 
+	// (source the page's own markup gave, an event handler attribute's, compiled by the Function constructor: not a
+	// string a script compiles, so not eval's to allow; Eval.ensure)
+	@:noCompletion public static var markup = 0;
+	// (a javascript: URL's script, its navigation checked already: run once as it is, by eval or a string timer)
+	@:noCompletion public static var navigated:Array<String> = [];
+
 	static function constructor(name:String, arity:Int, proto:JsObject, fn:(Dynamic, Array<Dynamic>, Dynamic) -> Dynamic):JsFunction {
 		var c = native(name, arity, fn, true);
 		c.setOwn("prototype", proto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);

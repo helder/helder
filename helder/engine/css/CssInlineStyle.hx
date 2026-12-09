@@ -19,7 +19,7 @@ class CssInlineStyle {
 	static var allLonghandsCache:Null<Array<String>> = null;
 
 	public static function declarations(el:Element):Array<Declaration> {
-		var text = el.getAttribute("style");
+		var text = helder.engine.dom.Policies.style(el, el.getAttribute("style"));
 		if (text == null || text == "") return [];
 		return parseList(text);
 	}
@@ -471,8 +471,11 @@ class CssInlineStyle {
 	}
 
 	// (the block written back as the style attribute: CSSOM's update style attribute)
-	static function write(el:Element, ds:Array<Declaration>)
-		el.setAttribute("style", serialize(ds));
+	static function write(el:Element, ds:Array<Declaration>) {
+		var text = serialize(ds);
+		helder.engine.dom.Policies.trust(el, text);
+		el.setAttribute("style", text);
+	}
 
 	// (a property's name as the block keeps it: a custom one as given, else lowercased, a legacy alias its property's; null: not supported)
 	public static function canonical(property:String):Null<String> {

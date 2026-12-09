@@ -19,8 +19,11 @@ class Eval {
 		Builtins.init();
 		var eval = Builtins.nativeFunction("eval", 1, (_, a, _) -> {
 			var x = Lib.arg(a, 0);
-			return Std.isOfType(x, String) ? run(x) : x;
+			if (!Std.isOfType(x, String)) return x;
+			ensure(x);
+			return run(x);
 		});
+		Promises.strings = timer;
 		Builtins.globals.set("eval", eval);
 		var g = global();
 		g.setOwn("eval", eval, Attr.HIDDEN);
@@ -38,6 +41,19 @@ class Eval {
 	}
 
 	static inline function global():JsObject return Run.currentGlobal();
+
+	// (HostEnsureCanCompileStrings: CSP's EnsureCSPDoesNotBlockStringCompilation where a host has policies, Scripts.policies;
+	// eval, the Function constructors and string timers ask it, not a page's own handlers or devtools)
+	public static var allowed:(source:String) -> Bool = _ -> true;
+
+	public static function ensure(source:String)
+		if (Builtins.markup == 0 && !Builtins.navigated.remove(source) && !allowed(source)) Lib.error("EvalError", "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the Content Security Policy.");
+
+	// (a timer's string handler: HTML's timer initialization steps)
+	public static function timer(source:String):Dynamic {
+		ensure(source);
+		return run(source);
+	}
 
 	// source to a function of no arguments that runs it (a SyntaxError where it does not parse)
 	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String, ?etag:String):JsFunction
@@ -84,6 +100,7 @@ class Eval {
 
 	// a direct eval: its caller's variables in `refs`, in `scope`'s order
 	static function direct(src:String, scope:EvalScope, refs:haxe.ds.Vector<Ref>):Dynamic {
+		ensure(src);
 		var fd = Parser.program(src, Parser.EVAL, scope);
 		var fn = Run.make(Resolve.create(fd, src), refs);
 		return Run.call(fn, fn.code, Lib.undef(), [], Lib.undef());

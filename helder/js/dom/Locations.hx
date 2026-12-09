@@ -181,7 +181,9 @@ class Locations {
 			if (targetUrl == null) return;
 			// (a javascript: link's script, run in its own window; a string it gives replaces no document)
 			if (targetUrl.scheme == "javascript") {
+				if (helder.engine.dom.Policies.navigation(doc, el, targetUrl.href(), "other")) return;
 				var code = decoded(targetUrl.href().substr("javascript:".length));
+				Builtins.navigated.push(code);
 				if (fromFrame != null && fromFrame.script != null) call((fromFrame.script : JsObject).getOwn("setTimeout"), undef(), [code, 0.0]);
 				else if (fromFrame == null) call(Builtins.globals.get("setTimeout"), undef(), [Builtins.native("", 0, (_, _, _) -> {
 					var run = Builtins.globals.get("eval");

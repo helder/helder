@@ -2,6 +2,10 @@ package helder.js.eval;
 
 import helder.tools.test.Test;
 
+// (a page with policies left as the scripts' document would hold them over later tests)
+function clean()
+	helder.js.dom.Dom.adopt(helder.engine.dom.Dom.parse(""));
+
 function tests() {
 	describe("Scripts", () -> {
 		test("a page's scripts, handlers and modules run", () -> {
@@ -48,6 +52,7 @@ function tests() {
 			var doc = Scripts.load(html, "https://a.test/index.html", url -> files.get(url));
 			helder.js.Promises.runEventLoop();
 			equals(doc.getElementById("a").textContent, "src shown module");
+			clean();
 		});
 
 		test("a violation's securitypolicyviolation event", () -> {
@@ -55,16 +60,91 @@ function tests() {
 				<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'report-sample\'">
 				<script nonce="n">
 					var seen = [];
-					document.addEventListener("securitypolicyviolation", e => seen.push([e.target.id, e.blockedURI, e.effectiveDirective,
-						e.violatedDirective, e.disposition, e.sample, e.bubbles, e.composed, e.isTrusted, e instanceof SecurityPolicyViolationEvent].join()));
+					document.addEventListener("securitypolicyviolation", e => document.getElementById("a").textContent = [e.target.id, e.blockedURI,
+						e.effectiveDirective, e.violatedDirective, e.disposition, e.sample, e.bubbles, e.composed, e.isTrusted,
+						e instanceof SecurityPolicyViolationEvent].join());
 				</script>
 				</head><body><p id="a"></p>
 				<script id="s">out("inline")</script>
-				<script nonce="n">setTimeout(() => document.getElementById("a").textContent = seen.join(" | "))</script>
 			</body></html>';
 			var doc = Scripts.load(html, "https://a.test/index.html", _ -> null);
 			helder.js.Promises.runEventLoop();
 			equals(doc.getElementById("a").textContent, "s,inline,script-src-elem,script-src-elem,enforce,out(\"inline\"),true,true,true,true");
+			clean();
+		});
+
+		test("eval, Function and string timers wait on 'unsafe-eval'", () -> {
+			var page = csp -> '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="$csp">
+				</head><body><p id="a"></p>
+				<script nonce="n">
+					var out = [];
+					function attempt(f) { try { out.push(f()) } catch (e) { out.push(e.name) } }
+					attempt(() => eval("1 + 1"));
+					attempt(() => (0, eval)("2 + 2"));
+					attempt(() => new Function("return 3")());
+					setTimeout("out.push(4)");
+					setTimeout(() => document.getElementById("a").textContent = out.join());
+				</script>
+			</body></html>';
+			var blocked = Scripts.load(page("script-src \'nonce-n\'"), "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(blocked.getElementById("a").textContent, "EvalError,EvalError,EvalError");
+			var allowed = Scripts.load(page("script-src \'nonce-n\' \'unsafe-eval\'"), "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(allowed.getElementById("a").textContent, "2,4,3,4");
+			clean();
+		});
+
+		test("style-src: a style element's nonce", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="style-src \'nonce-n\'">
+				<style>#a { color: rgb(255, 0, 0) }</style>
+				<style nonce="n">#b { color: rgb(0, 128, 0) }</style>
+				</head><body><p id="a"></p><p id="b"></p>
+				<script>
+					var a = document.getElementById("a"), b = document.getElementById("b");
+					a.textContent = getComputedStyle(a).color + " " + getComputedStyle(b).color;
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "rgb(0, 0, 0) rgb(0, 128, 0)");
+			clean();
+		});
+
+		test("connect-src: fetch and XMLHttpRequest", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="connect-src \'none\'">
+				</head><body><p id="a"></p>
+				<script>
+					var out = document.getElementById("a"), x = new XMLHttpRequest();
+					x.open("GET", "data:text/plain,x", false);
+					try { x.send() } catch (e) { out.textContent += e.name + " " }
+					fetch("data:text/plain,x").then(() => out.textContent += "fetched", e => out.textContent += e.name);
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "NetworkError TypeError");
+			clean();
+		});
+
+		test("script-src-attr and style-src-attr: handlers and style attributes", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="script-src \'nonce-n\'; style-src \'self\'">
+				</head><body><p id="a" style="color: rgb(255, 0, 0)" onclick="this.title = \'clicked\'"></p><p id="b"></p>
+				<script nonce="n">
+					var a = document.getElementById("a"), b = document.getElementById("b");
+					a.click();
+					b.style.color = "rgb(0, 128, 0)";
+					a.textContent = [a.title, a.onclick, getComputedStyle(a).color, a.style.color, getComputedStyle(b).color].join();
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, ",,rgb(0, 0, 0),,rgb(0, 128, 0)");
+			clean();
 		});
 
 		test("a page's scripts can use fetch, Headers, Request, and Response", () -> {

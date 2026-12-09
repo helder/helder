@@ -115,6 +115,9 @@ class Promises {
 	public static var eventHost:Null<EventHost> = null;
 	static var hostTimers:Map<Int, Void->Void> = [];
 	static var draining = false;
+	// (a timer's string handler run: Eval's, where it is installed)
+	public static var strings:Null<String->Dynamic> = null;
+
 	public static function enqueue(job:() -> Void):Void {
 		jobs.push(job);
 		if (requestCheckpoint != null) requestCheckpoint();
@@ -194,6 +197,11 @@ class Promises {
 		function timerFunction(name:String, repeat:Bool, immediate:Bool) {
 			var f = Builtins.nativeFunction(name, immediate ? 1 : 2, (_, a, _) -> {
 				var cb = arg(a, 0);
+				// (HTML's string handler, where an interpreter is there to compile it when the timer runs)
+				if (!isCallable(cb) && strings != null && !immediate) {
+					var src = Seed.text(cb), run = strings;
+					cb = Builtins.nativeFunction("", 0, (_, _, _) -> run(src));
+				}
 				if (!isCallable(cb)) error("TypeError", "The \"callback\" argument must be of type function. Received " + Inspect.inspect(cb));
 				var t = new Timer();
 				t.id = ++timerSeq;

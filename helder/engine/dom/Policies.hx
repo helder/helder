@@ -37,18 +37,26 @@ class Policies {
 	// (a local document, about:blank, srcdoc, blob: or data:, its creator's policies: a clone of its policy container)
 	public static function inherit(doc:Document, from:Document) {
 		install();
-		doc.csp = of(from).clone();
+		doc.csp = (at(from, null) ?? of(from)).clone();
 	}
 
-	// (a document the parser made, its elements not inserted one by one: its nonces hidden; its meta elements' policies
-	// are its as the parser reaches them, so as a check reaches them: until)
-	public static function parsed(doc:Document)
-		if (of(doc).headerDelivered()) Node.eachShadowIncluding(doc, hide);
+	// (a document the parser made, its elements not inserted one by one: its nonces hidden, its sheets checked)
+	public static function parsed(doc:Document) {
+		if (at(doc, null) == null) return;
+		var hiding = of(doc).headerDelivered();
+		Node.eachShadowIncluding(doc, n -> {
+			if (!Std.isOfType(n, Element)) return;
+			var el:Element = cast n;
+			if (hiding) hide(el);
+			if (el.localName == "style" || el.localName == "link") checkSheet(el);
+			style(el, el.getAttribute("style"));
+		});
+	}
 
 	static var installed = false;
 	static var mounting:Null<Document> = null;
 
-	// (a parsed document's content moved into doc, as if the parser had made it there: its meta elements and nonces left to parsed and until)
+	// (a parsed document's content moved into doc, as if the parser had made it there: its nonces left to parsed)
 	public static function mount(doc:Document, f:() -> Void) {
 		var was = mounting;
 		mounting = doc;
@@ -59,55 +67,120 @@ class Policies {
 		mounting = was;
 	}
 
+	// (the engine's own loads, by hooks so that a program never given a policy links none of this: an image's, a
+	// sheet's; true where blocked)
+	public static var fetching:Null<(doc:Document, el:Null<Element>, destination:String, url:String) -> Bool> = null;
+	public static var sheet:Null<(el:Element, url:Null<String>) -> Bool> = null;
+	public static var styleAttr:Null<(el:Element, value:String) -> Bool> = null;
+
+	// (a style attribute's text as the cascade and CSSOM read it: null where CSP blocked it as it was set)
+	public static function style(el:Element, value:Null<String>):Null<String>
+		return value == null || value == "" || el.ownerDocument.csp == null || styleAttr == null || !styleAttr(el, value) ? value : null;
+
+	// (a style attribute CSSOM wrote, a script's change: not markup's, so not style-src-attr's to check)
+	public static function trust(el:Element, value:String) {
+		if (el.ownerDocument.csp == null) return;
+		var r = el.rare ??= new EventTarget.TargetRare();
+		r.attrStyle = value;
+		r.attrStyleBlocked = false;
+	}
+
 	// (meta elements and nonces as they are inserted)
 	static function install() {
 		if (installed) return;
 		installed = true;
 		Element.custom = new PolicyHooks(Element.custom);
+		fetching = (doc, el, destination, url) -> request(doc, el, destination, url, el?.nonce);
+		sheet = sheetBlocked;
+		styleAttr = styleBlocked;
 	}
 
-	// (the meta elements in its head, in tree order)
-	public static function metas(doc:Document) {
-		var head = doc.head;
-		if (head == null) return;
-		var c = head.firstChild;
-		while (c != null) {
-			if (Std.isOfType(c, Element)) meta(cast c);
-			c = c.nextSibling;
-		}
-	}
-
-	// (those before el in tree order: what the parser had inserted when it reached el)
-	public static function until(el:Element) {
-		var doc = el.ownerDocument, head = doc.head;
-		if (head == null) return;
-		if (!el.isConnected) return metas(doc);
-		var c = head.firstChild;
-		while (c != null && c != el) {
-			var at = c.compareDocumentPosition(el);
-			if ((at & Node.DOCUMENT_POSITION_CONTAINED_BY) != 0 || (at & Node.DOCUMENT_POSITION_FOLLOWING) == 0) return;
-			if (Std.isOfType(c, Element)) meta(cast c);
-			c = c.nextSibling;
-		}
-	}
-
-	// (the policies a check of what el caused sees: el null, all its head's)
+	// (the policies a check of what el caused has: the document's list, and its head's meta elements the parser had
+	// inserted by the time it reached el, all of them where el is null or not in the document: helder runs a page's
+	// scripts and loads after it is parsed, not as the parser goes)
 	static function at(doc:Document, el:Null<Element>):Null<Csp> {
-		if (el == null) metas(doc) else until(el);
-		var csp = doc.csp;
-		return csp == null || csp.empty() ? null : csp;
+		var own = doc.csp, seen:Array<Policy> = [];
+		var head = doc.head, c = head?.firstChild;
+		var whole = el == null || !el.isConnected;
+		while (c != null && c != el) {
+			if (!whole) {
+				var pos = c.compareDocumentPosition(el);
+				if ((pos & Node.DOCUMENT_POSITION_CONTAINED_BY) != 0 || (pos & Node.DOCUMENT_POSITION_FOLLOWING) == 0) break;
+			}
+			if (Std.isOfType(c, Element)) {
+				var m:Element = cast c;
+				var p = read(m);
+				if (p != null && !m.rare.policyKept) seen.push(p);
+			}
+			c = c.nextSibling;
+		}
+		if (seen.length == 0) return own == null || own.empty() ? null : own;
+		var list = of(doc);
+		return new Csp(list.policies.concat(seen), list.self);
 	}
 
-	// (HTML's http-equiv Content-Security-Policy state, run as a meta element is inserted)
-	public static function meta(el:Element) {
-		if (!el.isHTML(Tags.META) || !el.isConnected) return;
-		if (MimeType.asciiLower(el.getAttribute("http-equiv") ?? "") != "content-security-policy") return;
+	// (HTML's http-equiv Content-Security-Policy state: a meta element in its head, its content's policy, read once)
+	static function read(el:Element):Null<Policy> {
+		if (el.rare?.policyRead == true) return el.rare.policy;
+		if (!el.isHTML(Tags.META)) return null;
+		if (MimeType.asciiLower(el.getAttribute("http-equiv") ?? "") != "content-security-policy") return null;
 		var parent = el.parentNode;
-		if (parent == null || !Std.isOfType(parent, Element) || !(cast parent : Element).isHTML(Tags.HEAD)) return;
+		if (parent == null || !Std.isOfType(parent, Element) || !(cast parent : Element).isHTML(Tags.HEAD)) return null;
 		var content = el.getAttribute("content");
-		if (content == null || content == "" || el.rare?.policy == true) return;
-		(el.rare ??= new EventTarget.TargetRare()).policy = true;
-		of(el.ownerDocument).policies.push(Policy.parse(content, Meta, Enforce).meta());
+		var r = el.rare ??= new EventTarget.TargetRare();
+		r.policyRead = true;
+		r.policy = content == null || content == "" ? null : Policy.parse(content, Meta, Enforce).meta();
+		return r.policy;
+	}
+
+	// (a meta element's policy in its document's list for good: one a script inserted, or one the parser's that
+	// leaves the head)
+	public static function meta(el:Element)
+		if (el.isConnected) keep(el);
+
+	public static function keep(el:Element) {
+		if (el.rare?.policyKept == true) return;
+		var p = read(el);
+		if (p == null) return;
+		el.rare.policyKept = true;
+		of(el.ownerDocument).policies.push(p);
+	}
+
+	// (HTML's update a style block and a stylesheet link's fetch: whether its sheet is blocked, checked once for what
+	// it has, its text or its href)
+	static function sheetBlocked(el:Element, url:Null<String>):Bool {
+		var doc = el.ownerDocument;
+		if (at(doc, el) == null) return false;
+		var key = el.localName == "style" ? "style:" + (el.textContent ?? "") : "link:" + (el.getAttribute("href") ?? "");
+		var r = el.rare;
+		if (r != null && r.sheet == key) return r.sheetBlocked;
+		var blocked = if (el.localName == "style") behavior(el, "style", el.textContent ?? "") else {
+			var href = url ?? Url.parse(el.getAttribute("href") ?? "", Url.parse(doc.baseUrl()))?.href();
+			href != null && request(doc, el, "style", href, el.nonce);
+		}
+		r = el.rare ??= new EventTarget.TargetRare();
+		r.sheet = key;
+		r.sheetBlocked = blocked;
+		return blocked;
+	}
+
+	// (CSSOM's style attribute set: should element's inline behavior be blocked for "style attribute", once for each value)
+	static function styleBlocked(el:Element, value:String):Bool {
+		var r = el.rare;
+		if (r != null && r.attrStyle == value) return r.attrStyleBlocked;
+		var blocked = behavior(el, "style attribute", value);
+		r = el.rare ??= new EventTarget.TargetRare();
+		r.attrStyle = value;
+		r.attrStyleBlocked = blocked;
+		return blocked;
+	}
+
+	static function checkSheet(el:Element) {
+		if (el.localName == "link") {
+			var rel = " " + MimeType.asciiLower(el.getAttribute("rel") ?? "") + " ";
+			if (rel.indexOf(" stylesheet ") < 0 || (el.getAttribute("href") ?? "") == "") return;
+		}
+		sheetBlocked(el, null);
 	}
 
 	// (HTML's nonce hiding, as an element becomes connected: its nonce attribute emptied where a header delivered a policy)
@@ -159,6 +232,26 @@ class Policies {
 		}));
 	}
 
+	// (§4.2.4 should navigation request of type be blocked?, doc's the navigation's initiator: a form's action, a
+	// javascript: URL's inline check; reported)
+	public static function navigation(doc:Document, el:Null<Element>, url:String, type:String):Bool {
+		var csp = at(doc, el), u = Url.parse(url);
+		if (csp == null || u == null) return false;
+		return blocked(doc, el, csp.navigation({destination: "document", url: u, current: u, redirects: 0}, type));
+	}
+
+	// (§4.4.1 EnsureCSPDoesNotBlockStringCompilation: whether doc's policies block compiling source, reported)
+	public static function eval(doc:Document, source:String):Bool {
+		var csp = at(doc, null);
+		return csp != null && blocked(doc, null, csp.eval(source));
+	}
+
+	// (§4.5.1 EnsureCSPDoesNotBlockWasmByteCompilation: whether doc's policies block compiling WebAssembly, reported)
+	public static function wasm(doc:Document):Bool {
+		var csp = at(doc, null);
+		return csp != null && blocked(doc, null, csp.wasm());
+	}
+
 	// (a speculative fetch: only what no policy objects to without the element's nonce, the rest left for the real request's check)
 	public static function quiet(doc:Document, destination:String, url:String):Bool {
 		var csp = at(doc, null), u = Url.parse(url);
@@ -184,12 +277,16 @@ private class PolicyHooks implements CustomHooks {
 		var doc = el.ownerDocument;
 		if (@:privateAccess Policies.mounting == doc) return;
 		Policies.hide(el);
-		// (the parser's: as a check reaches them, Policies.until)
-		if (el.localName == "meta" && @:privateAccess doc.parsing == 0) Policies.meta(el);
+		// (the parser's meta elements and sheets: as checks reach them, and once it is done, Policies.parsed)
+		if (@:privateAccess doc.parsing > 0) return;
+		if (el.localName == "meta") Policies.meta(el);
+		else if (el.localName == "style" || el.localName == "link") @:privateAccess Policies.checkSheet(el);
 	}
 
-	public function disconnected(el:Element)
+	public function disconnected(el:Element) {
 		if (next != null) next.disconnected(el);
+		if (el.rare?.policyRead == true) Policies.keep(el);
+	}
 
 	public function adopted(el:Element, old:Document, now:Document)
 		if (next != null) next.adopted(el, old, now);

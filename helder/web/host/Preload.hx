@@ -25,6 +25,11 @@ class Preload {
 		this.better = better;
 
 	// what relative URLs in html are against
+	// (whether a page may have a meta element's Content Security Policy: any mention of one, so that nothing is
+	// fetched ahead of its checks)
+	public static function policied(html:String):Bool
+		return html.toLowerCase().indexOf("content-security-policy") >= 0;
+
 	public static function base(html:String, url:String):String {
 		var n = html.length, pos = 0;
 		while (pos < n) {

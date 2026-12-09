@@ -426,6 +426,14 @@ class MediaController {
 		networkState = NETWORK_LOADING;
 		fire("loadstart");
 
+		// (media-src, where the document has policies: blocked, the candidate fails as a network error)
+		var doc = element.ownerDocument, fetching = helder.engine.dom.Policies.fetching;
+		if (doc.csp != null && fetching != null && fetching(doc, element, element.localName == "audio" ? "audio" : "video", url)) {
+			lastErr = "Refused by the Content Security Policy: " + url;
+			tryCandidate(myGen);
+			return;
+		}
+
 		if (url.startsWith("data:")) {
 			var bytes = decodeDataUrl(url);
 			if (bytes == null || bytes.length == 0) {

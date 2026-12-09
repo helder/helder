@@ -125,7 +125,9 @@ class Remote {
 					};
 					charset = parseCharset(headers.get("content-type"));
 					csp = [for (h in list) if (policy(h[0])) {name: h[0], value: h[1]}];
-					decoder = onChunk != null ? makeDecoder(charset) : null;
+					// (a document with a Content Security Policy: no chunks, so nothing in it is fetched ahead of its checks)
+					decoder = onChunk != null && csp.length == 0 ? makeDecoder(charset) : null;
+					if (csp.length > 0) emitted = true;
 				}, chunk -> {
 					if (skipBody || chunk.length == 0) return;
 					var plain = decomp != null ? decomp.write(chunk) : chunk;

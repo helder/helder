@@ -275,7 +275,11 @@ class Iframes {
 	static function navigate(w:FrameWindow, href:String) {
 		if (w.closed) return;
 		var url = Url.parse(href), own = Messages.originOf(w.parent);
-		switch url == null ? "about" : url.scheme {
+		// (frame-src, the parent's policies: blocked, a network error's document, opaque to the parent)
+		var scheme = url == null ? "about" : url.scheme;
+		if (scheme != "about" && scheme != "javascript" && Policies.request(w.element.ownerDocument, w.element, w.element.localName == "frame" ? "frame" : "iframe", href))
+			return load(w, href, true, done -> done("", []));
+		switch scheme {
 			case "about": load(w, href, false, done -> done("", []));
 			case "javascript": load(w, w.document.url, false, null);
 			case "data": load(w, href, true, done -> done("", []));

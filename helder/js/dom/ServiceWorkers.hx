@@ -606,6 +606,10 @@ class ServiceWorkers {
 		if (scriptType != "classic" && scriptType != "module")
 			return rejected(Builtins.makeError("TypeError", "Failed to execute 'register' on 'ServiceWorkerContainer': Invalid worker type '" + scriptType + "'"));
 
+		// (worker-src: the script's fetch blocked, a network error)
+		if (Csps.blocks("serviceworker", scriptUrl))
+			return rejected(Builtins.makeError("TypeError", "Failed to register a ServiceWorker: the script's fetch was blocked by the Content Security Policy."));
+
 		var rawUpdateVia = d != null ? member(d, "updateViaCache") : undef();
 		var updateViaCache = absent(rawUpdateVia) ? "imports" : str(rawUpdateVia);
 

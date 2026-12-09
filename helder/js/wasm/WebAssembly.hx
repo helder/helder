@@ -244,8 +244,13 @@ class WebAssembly {
 		return exportsObj;
 	}
 
+	// (HostEnsureCanCompileWasmBytes: CSP's EnsureCSPDoesNotBlockWasmByteCompilation where a host has policies, Scripts.policies)
+	public static var allowed:() -> Bool = () -> true;
+
 	static function compileSync(bytesSrc:Dynamic, options:Dynamic, proto:Null<JsObject> = null):JsWasmModule {
 		var bytes = extractBytes(bytesSrc);
+		if (!allowed())
+			return throwJs(new WasmError("compile", "Refused to compile or instantiate WebAssembly module because neither 'wasm-unsafe-eval' nor 'unsafe-eval' is an allowed source of script in the Content Security Policy."));
 		var builtins = false, constants:Null<String> = null;
 		if (options != null && !same(options, undef())) {
 			if (!isObject(options)) return error("TypeError", "Compile options must be an object");

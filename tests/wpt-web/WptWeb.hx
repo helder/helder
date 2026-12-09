@@ -1062,7 +1062,10 @@ class WptWeb {
 			var src = el.getAttribute("src");
 			if (src == null || shown.get(el) == src) continue;
 			shown.set(el, src);
-			var ev = new Event(src != "" && Frames.headless.picture(el) != null ? "load" : "error", {bubbles: false, cancelable: false});
+			// (the page's img-src, as the engine's DocumentView.image has it)
+			var url = Url.parse(src, Url.parse(el.ownerDocument.baseUrl()))?.href();
+			var blocked = url != null && helder.engine.dom.Policies.request(el.ownerDocument, el, "image", url);
+			var ev = new Event(!blocked && src != "" && Frames.headless.picture(el) != null ? "load" : "error", {bubbles: false, cancelable: false});
 			ev.isTrusted = true;
 			ev.script = Events.object(ev, Bind.proto("Event"));
 			@:privateAccess el.dispatch(ev);

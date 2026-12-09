@@ -145,6 +145,7 @@ class Scripts {
 		for (name in el.getAttributeNames()) {
 			if (!StringTools.startsWith(name, "on") || name.length < 3) continue;
 			var body = el.getAttribute(name);
+			if (helder.js.dom.Events.refused(el, name, body)) continue;
 			guard(() -> {
 				var maker = Eval.run("(function (document, form, element) { with (document) with (form) with (element) return function " + name
 					+ "(event) {\n" + body + "\n} })");
@@ -172,11 +173,20 @@ class Scripts {
 	}
 
 	// (a module's request, the document's policies')
-	public static function policies()
+	public static function policies() {
 		Modules.blocked = (url, o) -> {
 			var doc = helder.js.dom.Dom.here();
 			doc != null && Policies.request(doc, null, "script", url, o.nonce, o.integrity ?? "", o.parserInserted);
 		};
+		Eval.allowed = source -> {
+			var doc = helder.js.dom.Dom.here();
+			doc == null || !Policies.eval(doc, source);
+		};
+		helder.js.wasm.WebAssembly.allowed = () -> {
+			var doc = helder.js.dom.Dom.here();
+			doc == null || !Policies.wasm(doc);
+		};
+	}
 
 	// (Subresource Integrity: an external script's source against its integrity attribute)
 	public static function intact(el:Element, code:String):Bool {

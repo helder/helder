@@ -872,7 +872,8 @@ class Workers {
 					throw new DOMException("Failed to construct 'Worker': Failed to parse URL '" + rawUrl + "'.", "SyntaxError");
 				}
 
-				var failOriginOnStart = shouldFailOrigin(resolvedUrl, baseUrl);
+				// (worker-src, a document's policies: blocked, the fetch fails; a worker's own policies aren't kept yet)
+				var failOriginOnStart = shouldFailOrigin(resolvedUrl, baseUrl) || parent == null && Csps.blocks("worker", resolvedUrl);
 
 				// Snapshot blob: URLs synchronously so immediate URL.revokeObjectURL() still works.
 				var prefetchedBlob = false;
@@ -950,7 +951,7 @@ class Workers {
 					throw new DOMException("Failed to construct 'SharedWorker': Failed to parse URL '" + rawUrl + "'.", "SyntaxError");
 				}
 
-				var failOriginOnStart = shouldFailOrigin(resolvedUrl, baseUrl);
+				var failOriginOnStart = shouldFailOrigin(resolvedUrl, baseUrl) || parent == null && Csps.blocks("sharedworker", resolvedUrl);
 				var handle = new SharedWorkerHandle(parent);
 				var jsHandle = handle.script = new JsDom(protoFor(nt, "SharedWorker"), handle);
 
@@ -1197,7 +1198,7 @@ class Workers {
 					Run.withRealm(w.realm, () -> {
 						try {
 							if (isCallable(cb)) call(cb, g, extra)
-							else Eval.run(Seed.text(cb));
+							else Eval.timer(Seed.text(cb));
 						} catch (err:Dynamic) {
 							w.reportError(err);
 						}

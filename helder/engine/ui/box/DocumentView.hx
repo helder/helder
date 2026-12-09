@@ -253,7 +253,7 @@ class DocumentView {
 			// (release the previous styles/tree/fragments before building the new cascade so peak live heap doesn't double)
 			if (styles != null || tree != null) releaseLayout();
 			styles = cascade(document, media, options);
-			styles.prepare(fonts, options.theme, options.font);
+			styles.prepare(fonts, options.theme, fontLoad());
 			// (what an img's sizes reads: the viewport's)
 			viewWidth = width;
 			viewHeight = height;
@@ -2195,7 +2195,7 @@ class DocumentView {
 	// Re-apply @font-face font bytes after async font loads without re-parsing CSS sheets or rebuilding BoxTree.
 	public function reloadFonts():Void {
 		if (styles == null) return;
-		styles.prepare(fonts, options.theme, options.font);
+		styles.prepare(fonts, options.theme, fontLoad());
 		fragments.clear();
 		placedRuns.clear();
 		Box.forgetFragments();
@@ -2597,10 +2597,30 @@ class DocumentView {
 		return a == null || z == null ? [] : texts().rects(a, z, top, bottom);
 	}
 
+	// (font-src, where the document has policies: each URL checked once)
+	var fontChecks:Null<Map<String, Bool>> = null;
+
+	function fontLoad():Null<String->Null<Bytes>> {
+		var load = options.font, fetching = helder.engine.dom.Policies.fetching;
+		if (load == null || document.csp == null || fetching == null) return load;
+		var checks = fontChecks ??= new Map();
+		return url -> {
+			var blocked = checks.get(url);
+			if (blocked == null) checks.set(url, blocked = fetching(document, null, "font", url));
+			blocked ? null : load(url);
+		};
+	}
+
 	function image(url:String):Null<Bitmap> {
 		if (rasters == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (loaded.exists(abs)) return loaded.get(abs);
+		// (Content Security Policy's img-src, where the document has one)
+		var fetching = helder.engine.dom.Policies.fetching;
+		if (document.csp != null && fetching != null && fetching(document, null, "image", abs)) {
+			loaded.set(abs, null);
+			return null;
+		}
 		var kept = spare?.get(abs);
 		if (kept != null) {
 			loaded.set(abs, kept);

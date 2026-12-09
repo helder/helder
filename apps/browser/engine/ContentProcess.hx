@@ -1608,7 +1608,8 @@ class ContentProcess {
 		ps.fontFallbackOf.clear();
 		ps.queuedFonts.clear();
 		var preload = new Preload(ps.fontFallbackOf);
-		if (!isViewSource && pageUrl != "about:blank") {
+		// (a document with a Content Security Policy: nothing fetched ahead of its checks)
+		if (!isViewSource && pageUrl != "about:blank" && csp.length == 0 && !Preload.policied(html)) {
 			setStage(ps, "prefetch", 0.35);
 			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, preload, speculative);
 			if (gen != ps.loadGen) return;
@@ -1964,13 +1965,16 @@ class ContentProcess {
 				if (gen == ps.loadGen && page != null && Url.parse(page.url)?.origin() == Url.parse(at)?.origin()) {
 					html = page.html;
 					csp = page.csp;
-					var preload = new Preload(ps.fontFallbackOf);
-					var scripts = prefetchCriticalAsync(ps, html, Preload.base(html, at), gen, false, preload);
-					if (scripts != null) {
-						scripts.await();
-						ps.pendingImages.remove(scripts);
+					// (a frame with a Content Security Policy: nothing fetched ahead of its checks)
+					if (csp.length == 0 && !Preload.policied(html)) {
+						var preload = new Preload(ps.fontFallbackOf);
+						var scripts = prefetchCriticalAsync(ps, html, Preload.base(html, at), gen, false, preload);
+						if (scripts != null) {
+							scripts.await();
+							ps.pendingImages.remove(scripts);
+						}
+						if (preload.modules.length > 0) prefetchModulesAsync(ps, new ModuleGraph(preload.modules), gen);
 					}
-					if (preload.modules.length > 0) prefetchModulesAsync(ps, new ModuleGraph(preload.modules), gen);
 				}
 			} catch (e:CancellationException) {
 				if (!(e is helder.core.async.Async.TimeoutException)) throw e;
