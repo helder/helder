@@ -990,7 +990,9 @@ class ContentProcess {
 		// Native platform scroll physics & overlay scrollbars (matching UiWindow)
 		page.elastic = Platform.os() == 1 && Platform.apple() < 1;
 		#if (!helder.os || helder.os == "macos")
-		if (Platform.os() == 1 && Platform.apple() < 1) page.scrollbarArt = new helder.platform.apple.MacScrollbarArt();
+		// (an NSScroller starts NSApplication, whose check-in with the window
+		// server Seatbelt shuts: in an app bundle that aborts the process)
+		if (Platform.os() == 1 && Platform.apple() < 1 && confinement == "") page.scrollbarArt = new helder.platform.apple.MacScrollbarArt();
 		#end
 		#if (!helder.os || helder.os == "windows")
 		if (Platform.os() == 2) {
