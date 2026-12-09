@@ -113,30 +113,50 @@ class UpdateChecker {
 	}
 
 	// the .app this program runs from; none in a checkout's build
-	static function bundle():Null<String> {
+	public static function bundle():Null<String> {
 		var exe = Sys.programPath(), at = exe.indexOf(".app/Contents/MacOS/");
 		return at > 0 ? exe.substr(0, at + 4) : null;
 	}
 
 	// (an app opened where it was downloaded runs from a read-only copy macOS makes, AppTranslocation, until it is moved)
-	static function replaceable():Bool
+	public static function replaceable():Bool
 		return switch Sys.systemName() {
 			case "Mac": bundle() != null && bundle().indexOf("/AppTranslocation/") < 0;
 			case "Windows": true;
 			case _: false;
 		}
 
-	// macOS: the new app put in this one's place, this one moved to the temporary folder (and back, where that fails:
-	// nothing is deleted), then opened once this one has ended
+	// macOS: the downloaded app unpacked to the temporary folder, then swapped in (swapApp), this one kept there
 	static function replaceApp(zip:String):Bool {
-		var app = bundle();
-		var unpack = 'T="$$(mktemp -d)" && ditto -xk "$$1" "$$T/new" && N="$$(find "$$T/new" -maxdepth 1 -name "*.app")" && [ -d "$$N" ]';
-		var swap = 'mv "$$2" "$$T/old.app" && { mv "$$N" "$$2" || { mv "$$T/old.app" "$$2"; false; }; }';
+		var unpack = 'T="$$(mktemp -d)" && ditto -xk "$$1" "$$T/new" && N="$$(find "$$T/new" -maxdepth 1 -name "*.app")" && [ -d "$$N" ] && printf "%s\n%s" "$$N" "$$T"';
 		return try {
-			var p = new sys.io.Process("/bin/sh", ["-c", '$unpack && $swap', "_", zip, app]);
+			var p = new sys.io.Process("/bin/sh", ["-c", unpack, "_", zip]);
+			var out = p.stdout.readAll().toString().split("\n");
+			var ok = p.exitCode() == 0 && out.length == 2;
+			p.close();
+			ok && swapApp(out[0], out[1] + "/old.app");
+		} catch (_:Dynamic) false;
+	}
+
+	// macOS: next put in this app's place, this one moved to keep (and back, where that fails: nothing is
+	// deleted), then opened once this one has ended. With started, a file the new one makes once it is up
+	// (LocalBuilds): where it doesn't within a minute, the new one is ended, moved to keep + ".failed", and
+	// the kept one put back and opened (started + ".failed" says so).
+	public static function swapApp(next:String, keep:String, ?started:String):Bool {
+		var app = bundle();
+		if (app == null || !replaceable() || sys.FileSystem.exists(keep)) return false;
+		var swap = 'mv "$$1" "$$3" && { mv "$$2" "$$1" || { mv "$$3" "$$1"; false; }; }';
+		// (a run's own stores, HELDER_HOME: kept by the app opened again, which the system starts afresh)
+		var open = 'open -n $${HELDER_HOME:+--env "HELDER_HOME=$$HELDER_HOME"} "$$1"';
+		var wait = 'i=0; while [ ! -e "$$2" ] && [ $$i -lt 60 ]; do sleep 1; i=$$((i+1)); done; [ -e "$$2" ] && exit 0';
+		var end = 'ps -axo pid=,comm= | while read -r p e; do case "$$e" in "$$1"/Contents/MacOS/*) kill "$$p";; esac; done; sleep 1';
+		var back = 'touch "$$2.failed"; rm -rf "$$3.failed"; mv "$$1" "$$3.failed" && mv "$$3" "$$1" && $open';
+		var later = started == null ? 'sleep 1; $open' : 'sleep 1; $open; $wait; $end; $back';
+		return try {
+			var p = new sys.io.Process("/bin/sh", ["-c", swap, "_", app, next, keep]);
 			var ok = p.exitCode() == 0;
 			p.close();
-			if (ok) new sys.io.Process("/bin/sh", ["-c", '(sleep 1; open -n "$$1") </dev/null >/dev/null 2>&1 &', "_", app]);
+			if (ok) new sys.io.Process("/bin/sh", ["-c", '($later) </dev/null >/dev/null 2>&1 &', "_", app, started ?? "", keep]);
 			ok;
 		} catch (_:Dynamic) false;
 	}
@@ -195,7 +215,7 @@ class UpdateChecker {
 		return a.value;
 	}
 
-	static function stagingDir():String {
+	public static function stagingDir():String {
 		var isWin = Sys.systemName() == "Windows";
 		var raw = if (isWin) {
 			Sys.getEnv("TEMP") ?? Sys.getEnv("TMP") ?? DownloadManager.downloadsDir();

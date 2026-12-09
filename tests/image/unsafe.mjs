@@ -61,7 +61,7 @@ const own = {
 	"webp/Vp8Decoder.hx": ["P", "U", "V", "Y", "b", "ws"],
 	"Exif.hx": ["rgba"],
 	"png/PngDecoder.hx": ["canvas", "info", "out"],
-	"Image.hx": ["dst", "px", "src"], // (over: a decoder's own canvas and frame)
+	"Image.hx": ["dst", "out", "px", "rgba", "src"], // (over: a decoder's own canvas and frame; toBitmap, premultiplyInPlace: decoded pixels)
 	"AnimatedImage.hx": ["image.pixels"],
 };
 let raw = 0;

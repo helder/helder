@@ -35,7 +35,7 @@ class Source extends EventTarget {
 	var lastId = "";
 	var retry = 3000;
 
-	public function new(url:Url, credentials:Bool, origin:String) {
+	public function new(url:Url, credentials:Bool, origin:String, refused = false) {
 		super();
 		this.url = url;
 		this.credentials = credentials;
@@ -44,7 +44,7 @@ class Source extends EventTarget {
 		task = Async.launch(_ -> {
 			while (state != CLOSED) {
 				// (a connection lost, or none made: tried again)
-				var again = try connect() catch (_:Exception) true;
+				var again = !refused && try connect() catch (_:Exception) true;
 				if (state == CLOSED) break;
 				state = again ? CONNECTING : CLOSED;
 				fire("error");
@@ -137,7 +137,9 @@ class EventSources {
 			var text = str(a[0]), base = Fetches.currentBaseUrl();
 			var url = Url.parse(text, base == null ? null : Url.parse(base));
 			if (url == null) throw new DOMException("Cannot open an EventSource to '" + text + "'. The URL is invalid.", "SyntaxError");
-			var s = new Source(url, memberBool(dict(arg(a, 1)), "withCredentials"), WebSockets.origin());
+			// (connect-src: blocked, a network error it is futile to try again)
+			var refused = Csps.blocks("", url.href());
+			var s = new Source(url, memberBool(dict(arg(a, 1)), "withCredentials"), WebSockets.origin(), refused);
 			return s.script = new JsDom(protoFor(nt, "EventSource"), s);
 		});
 		constant(p, "CONNECTING", Source.CONNECTING);

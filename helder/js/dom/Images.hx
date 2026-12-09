@@ -52,6 +52,10 @@ class Images {
 			if (of(el) == l) el.dispatchEvent(new Event(l.bytes == null ? "error" : "load"));
 		}
 		o.setOwn(SLOT, new JsDom(null, l), Attr.HIDDEN);
+		if (helder.engine.dom.Policies.request(el.ownerDocument, el, "image", url)) {
+			Promises.enqueue(() -> done(null));
+			return;
+		}
 		var inside = StringTools.startsWith(url, "blob:") ? ObjectUrl.resolve(url)?.data : BoxImages.data(url)?.bytes;
 		if (inside != null || later == null) Promises.enqueue(() -> done(inside));
 		else later(url, done);

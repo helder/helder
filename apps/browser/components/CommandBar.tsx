@@ -2,6 +2,7 @@ import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
 import { Favicon } from "./Favicon";
 import {
+	InfoIcon,
 	BookmarkIcon,
 	SaveIcon,
 	DevToolsIcon,
@@ -11,7 +12,8 @@ import {
 	PlusIcon,
 	ScriptIcon,
 	SearchIcon,
-	SlidersIcon
+	SlidersIcon,
+	WrenchIcon
 } from "./Icons";
 
 export type CommandIconKind =
@@ -24,6 +26,8 @@ export type CommandIconKind =
 	| "sliders"
 	| "half"
 	| "devtools"
+	| "info"
+	| "change"
 	| "script";
 
 export interface CommandItem {
@@ -64,6 +68,8 @@ function CommandItemIcon(props: { item: CommandItem; faviconRev: () => number })
 	if (kind === "sliders") return <SlidersIcon size={15} />;
 	if (kind === "half") return <HalfIcon size={15} />;
 	if (kind === "devtools") return <DevToolsIcon size={15} />;
+	if (kind === "info") return <InfoIcon size={15} />;
+	if (kind === "change") return <WrenchIcon size={15} />;
 	return <ScriptIcon size={15} />;
 }
 

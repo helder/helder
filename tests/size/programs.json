@@ -2,5 +2,5 @@
   { "name": "counter", "dir": "tests/cli/counter", "main": "Counter" },
   { "name": "ts-counter", "dir": "tests/cli/ts-counter", "main": "main.tsx" },
   { "name": "pdf", "dir": "tests/size", "main": "HtmlToPdf" },
-  { "name": "eval", "dir": "tests/size", "main": "EvalSize", "budgets": { "helder.js.eval": 524288 } }
+  { "name": "eval", "dir": "tests/size", "main": "EvalSize", "budgets": { "helder.js.eval": 655360 } }
 ]

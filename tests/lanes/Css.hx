@@ -58,7 +58,8 @@ class Css {
 		probe("ThemeProbe", expected, []);
 		probe("ThemeProbe", expected, ["-D", "css.parse"]);
 		// (the user agent's sheet compiled too: a document styled by it alone links no parser)
-		var ua = "32px 700 16px block inline list-item underline linktext 1";
+		// (a system colour computed as the scheme has it, CssScheme)
+		var ua = "32px 700 16px block inline list-item underline rgb(0, 0, 238) 1";
 		probe("UaProbe", ua, []);
 		probe("UaProbe", ua, ["-D", "css.parse"]);
 		// (the engine as an app has it, DocumentApp: a tree built in code, compiled sheets: no CSS, HTML or XML parser, nor grid or table layout, nor counters)

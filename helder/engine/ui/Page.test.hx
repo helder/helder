@@ -619,6 +619,32 @@ function tests() {
 			equals([typed, cut[0], cut[1], input.value, Std.string(inputs)], ["hXi", "", "hXi", "hXihXi", "5"]);
 		});
 
+		test("a right-click's contextmenu: prevented, no menu; a field it was at focused and edited from the menu", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(300, 100);
+			var doc = page.document;
+			var input:helder.engine.dom.HTMLInputElement = cast helder.engine.ui.controls.TextControl.attach(doc.createElement("input"));
+			input.setAttribute("style", "display:block;width:200px;height:30px");
+			var block = doc.createElement("div");
+			block.setAttribute("style", "height:40px");
+			doc.body.append(input, block);
+			var clip = new ClipboardHost.MemoryClipboard();
+			page.clipboard = clip;
+			page.update();
+			var types = [];
+			block.addEventListener("contextmenu", e -> {
+				types.push(e.type + ":" + (cast e : helder.engine.dom.MouseEvent).button);
+				e.preventDefault();
+			});
+			var shown = page.contextMenu(20, 50);
+			var at = page.contextMenu(20, 10);
+			page.textInput("hi");
+			page.edit("selectAll");
+			page.edit("copy");
+			page.edit("paste");
+			equals([Std.string(shown), at?.localName, types.join(","), doc.activeElement?.localName, clip.text, input.value], ["null", "input", "contextmenu:2", "input", "hi", "hi"]);
+		});
+
 		test("a checkbox toggled by Space, a radio's group checked one at a time, their change events", () -> {
 			var page = new Page(300, 100, null, null, (_, _, _) -> new CompiledStyles());
 			var doc = page.document;

@@ -549,7 +549,7 @@ using StringTools;
 			for (i in 0...n) {
 				if (Attrs.nameIs(e.src, e.raw, i, "id") || (checkName && Attrs.nameIs(e.src, e.raw, i, "name"))) {
 					e.nodeFlags |= Node.FLAG_INDEXED;
-				} else if (Attrs.nameIs(e.src, e.raw, i, "is")) {
+				} else if (Attrs.nameIs(e.src, e.raw, i, "is") || Attrs.nameIs(e.src, e.raw, i, "nonce")) {
 					e.nodeFlags |= Node.FLAG_HOOKED;
 				}
 			}
@@ -561,7 +561,7 @@ using StringTools;
 			for (i in 0...n) {
 				var name = t.attrName(i), value = t.attrValue(i);
 				if (name == "id" || (checkName && name == "name")) e.nodeFlags |= Node.FLAG_INDEXED;
-				else if (name == "is") e.nodeFlags |= Node.FLAG_HOOKED;
+				else if (name == "is" || name == "nonce") e.nodeFlags |= Node.FLAG_HOOKED;
 				if (namespace == Namespaces.HTML) {
 					list[i] = new Attr(e.doc, name, value);
 					continue;

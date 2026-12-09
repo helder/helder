@@ -1121,7 +1121,7 @@ class CssStyles extends CssComputing {
 		// (the element's again, with an animation's: no other's met on the way)
 		var again = again;
 		this.again = null;
-		var attribute = pseudo == null && declarations != null && el.hasAttributes() ? el.getAttribute("style") : null;
+		var attribute = pseudo == null && declarations != null && el.hasAttributes() ? helder.engine.dom.Policies.style(el, el.getAttribute("style")) : null;
 		if (attribute != null && (!containerUnits || !numbered || !authorListStyle)) {
 			var low = Css.lower(attribute);
 			if (!containerUnits && low.indexOf("cq") >= 0) containerUnits = true;

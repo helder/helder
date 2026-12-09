@@ -204,17 +204,17 @@ class Element extends Node {
 		if (tag == Tags.BASE) Document.based = true;
 		// (a name the parser knows by its number: no string compared)
 		if (tag != Tags.OTHER) switch tag {
-			case Tags.STYLE: nodeFlags = Node.FLAG_SHEET;
+			case Tags.STYLE: nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
 			case Tags.LINK: nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
-			case Tags.IFRAME | Tags.FRAME | Tags.SCRIPT | Tags.ANNOTATION_XML: nodeFlags = Node.FLAG_HOOKED;
+			case Tags.IFRAME | Tags.FRAME | Tags.SCRIPT | Tags.META | Tags.ANNOTATION_XML: nodeFlags = Node.FLAG_HOOKED;
 			case Tags.INPUT | Tags.TEXTAREA | Tags.SELECT | Tags.BUTTON | Tags.DETAILS if (ns == HTML): nodeFlags = Node.FLAG_CONTROL;
 			case Tags.BASE if (ns == HTML): nodeFlags = Node.FLAG_BASE;
 			case _:
 		}
-		else if (localName == "style") nodeFlags = Node.FLAG_SHEET;
+		else if (localName == "style") nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
 		else if (localName == "link") nodeFlags = Node.FLAG_SHEET | Node.FLAG_HOOKED;
 		else if (localName == "slot") nodeFlags = Node.FLAG_SLOT;
-		else if (localName == "iframe" || localName == "frame" || localName == "script" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;
+		else if (localName == "iframe" || localName == "frame" || localName == "script" || localName == "meta" || localName.indexOf("-") >= 0) nodeFlags = Node.FLAG_HOOKED;
 		else if (ns == HTML) switch localName {
 			case "input" | "textarea" | "select" | "button" | "progress" | "meter" | "details":
 				nodeFlags = Node.FLAG_CONTROL;
@@ -651,6 +651,26 @@ class Element extends Node {
 
 	inline function set_started(v:Bool):Bool
 		return (rare ??= new EventTarget.TargetRare()).started = v;
+
+	// (HTML's [[CryptographicNonce]]: its nonce attribute's value, or what that held before CSP hid it)
+	@:noCompletion public var nonce(get, set):String;
+
+	function get_nonce():String
+		return rare?.nonce ?? getAttribute("nonce") ?? "";
+
+	function set_nonce(v:String):String
+		return (rare ??= new EventTarget.TargetRare()).nonce = v;
+
+	// (a script element's "force async": true until the parser or async says otherwise)
+	@:noCompletion public var forceAsync(get, set):Bool;
+
+	inline function get_forceAsync():Bool
+		return rare == null || !rare.ordered;
+
+	inline function set_forceAsync(v:Bool):Bool {
+		if (!v || rare != null) (rare ??= new EventTarget.TargetRare()).ordered = !v;
+		return v;
+	}
 
 	var replaced(get, set):Dynamic;
 
@@ -1146,6 +1166,10 @@ class Element extends Node {
 				if (d.idSingle != null) d.indexAttrChanged(this, attr.localName, old, value);
 			} else if (attr.localName == "is" && value != null && (nodeFlags & Node.FLAG_HOOKED) == 0) {
 				markFlags(Node.FLAG_HOOKED);
+			} else if (attr.localName == "nonce") {
+				if (rare?.nonce != null) rare.nonce = value ?? "";
+				// (connected, it may be hidden: Policies.hide)
+				if (value != null && (nodeFlags & Node.FLAG_HOOKED) == 0) markFlags(Node.FLAG_HOOKED);
 			}
 			if (d.attrIndex != null) d.attrIndex.changed(attr.localName);
 		}

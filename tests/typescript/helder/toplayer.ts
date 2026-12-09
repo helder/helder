@@ -27,6 +27,7 @@ d.close("done");
 document.getElementById("open")!.click();
 console.log(menu.matches(":popover-open"));
 document.getElementById("tip")!.showPopover();
-document.getElementById("outside")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+// (light dismiss: a press and its release outside)
+for (const type of ["pointerdown", "pointerup"]) document.getElementById("outside")!.dispatchEvent(new PointerEvent(type, { bubbles: true }));
 console.log(menu.matches(":popover-open"), document.getElementById("tip")!.matches(":popover-open"));
 setTimeout(() => console.log("after"), 0);

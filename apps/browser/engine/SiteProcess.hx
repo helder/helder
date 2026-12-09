@@ -23,6 +23,8 @@ typedef PageCallbacks = {
 	var onLink:(url:String, newTab:Bool, nav:Navigation) -> Void;
 	@:optional var onFrameNav:(key:String, url:String, prev:String) -> Void;
 	var onFind:(active:Int, total:Int) -> Void;
+	// what a right-click the browser asked about was at (none: the page prevented its menu)
+	@:optional var onMenu:(target:MenuTarget) -> Void;
 	var onDownload:(url:String, filename:String, mime:String) -> Void;
 	var onIframes:(frames:Array<IframeInfo>) -> Void;
 	var onErr:(msg:String) -> Void;
@@ -67,8 +69,8 @@ class SiteProcess {
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	var databases:Null<IdbServer> = null;
 	#end
-	// what the tab's devtools is sent
-	public var onCdp:Null<(pageId:Int, client:Int, text:String) -> Void> = null;
+	// what the tabs' devtools are sent (each relay its own clients')
+	public final onCdp:Array<(pageId:Int, client:Int, text:String) -> Void> = [];
 	final frameDir:String;
 	final reportsDir:String;
 	final writeQueue:Array<Outgoing> = [];
@@ -422,13 +424,15 @@ class SiteProcess {
 				if (url != "" && SiteKey.ofUrl(url) != siteKey && url != navigations.get(pageId)?.url) Reflect.deleteField(msg, "url");
 				cb.onState(msg);
 			case "cdp":
-				if (onCdp != null && msg.text != null) onCdp(pageId, msg.cid ?? 0, msg.text);
+				if (msg.text != null) for (f in onCdp.copy()) f(pageId, msg.cid ?? 0, msg.text);
 			case "link":
 				if (Untrusted.opens(url, siteKey)) cb.onLink(url, msg.newTab == true, submitted(msg, pageId));
 			case "frame_nav":
 				if (cb.onFrameNav != null) cb.onFrameNav(msg.key ?? "", url, msg.prev ?? "");
 			case "find":
 				cb.onFind(msg.active ?? 0, msg.total ?? 0);
+			case "menu":
+				if (cb.onMenu != null) cb.onMenu(Untrusted.target(msg, siteKey));
 			case "download":
 				if (Untrusted.opens(url, siteKey)) cb.onDownload(url, msg.filename ?? "", msg.mime ?? "");
 			case "iframes":
@@ -534,7 +538,8 @@ class SiteProcess {
 				ct: res.ct,
 				url: res.finalUrl,
 				err: res.err != "" ? res.err : null,
-				cd: res.cd != null && res.cd != "" ? res.cd : null
+				cd: res.cd != null && res.cd != "" ? res.cd : null,
+				csp: res.csp != null && res.csp.length > 0 ? res.csp : null
 			};
 			sendBinary(header, res.bytes);
 		});

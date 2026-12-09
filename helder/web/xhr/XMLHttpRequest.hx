@@ -61,6 +61,8 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 
 	// Optional global base URL resolver (hooked by helder.js.dom.Xhrs to read Document/Location URL).
 	@:noCompletion public static var resolveBaseUrl:Null<Void->Null<String>> = null;
+	// (Content Security Policy's connect-src, the host's: true where the request is blocked, a network error)
+	@:noCompletion public static var blocked:Null<Url->Bool> = null;
 	// Optional hook invoked on every Event before dispatch (lets JS bindings attach ProgressEvent prototypes).
 	@:noCompletion public static var prepareEvent:Null<Event->Void> = null;
 
@@ -302,8 +304,11 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		var method = requestMethod;
 		var customCa = ca;
 		var blobSnap = requestBlobEntry;
+		var refused = blocked != null && blocked(url);
 		var task = Async.launch(_ -> {
-			if (url.scheme == "data") {
+			if (refused) {
+				throw XhrError.network('Refused to connect to ${url.href(true)}');
+			} else if (url.scheme == "data") {
 				fetchData(method, url);
 			} else if (url.scheme == "blob") {
 				fetchBlob(method, url, blobSnap, built.wire);
@@ -444,7 +449,9 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		var result:Null<HttpResult> = null;
 		var failed = false;
 		try {
-			if (url.scheme == "data") {
+			if (blocked != null && blocked(url)) {
+				failed = true;
+			} else if (url.scheme == "data") {
 				result = fetchData(method, url);
 			} else if (url.scheme == "blob") {
 				result = fetchBlob(method, url, requestBlobEntry, built.wire);

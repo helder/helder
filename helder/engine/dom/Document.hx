@@ -44,6 +44,8 @@ class Document extends Node {
 	public var scripting = false;
 	// its URL (DOM's document's URL: what shows it sets it, a page's address; else about:blank)
 	public var url = "about:blank";
+	// (its policy container's CSP list: Policies)
+	@:noCompletion public var csp:Null<helder.web.csp.Csp> = null;
 	// fallback base URL (copied by cloneNode so shallow clones preserve the computed base URL)
 	public var fallbackBaseUrl:Null<String> = null;
 	// (URL resolver hook wired by helder.js.dom.Nodes when URL parsing is linked)
@@ -574,7 +576,9 @@ class Document extends Node {
 						var href = e.getAttribute("href");
 						if (href != null) {
 							var resolved = resolveUrl(href, fallback);
-							if (resolved != null) return resolved;
+							// (base-uri: HTML's set the frozen base URL, blocked the fallback's)
+							var base = Policies.base;
+							if (resolved != null && (csp == null || base == null || !base(e, resolved))) return resolved;
 							break;
 						}
 					}

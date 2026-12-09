@@ -1468,6 +1468,31 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		requestFrame();
 	}
 
+	// a right-click's contextmenu at (x, y), after its release (Windows' order, Chrome's everywhere it shows the
+	// menu on release): the element it was at, null when a listener prevented the menu. A field it was at takes
+	// the focus, for the menu's edits
+	public function contextMenu(x:Float, y:Float):Null<Element> {
+		var el = target(elementOf(this.at(x, y)?.node));
+		if (el == null || !DomInput.fire(el, DomInput.pointerAt("contextmenu", x, y, 3, mods, 0, Mouse, 0))) return null;
+		var host = ReplacedContent.of(el) != null ? el : editor?.host(el);
+		if (host != null && focused != host) focusOn(host, false);
+		requestFrame();
+		return el;
+	}
+
+	// a context menu's edit of the focused field, else the selection: "cut", "copy" and "paste" with their
+	// events, as their keys do, or "selectAll"
+	public function edit(op:String) {
+		if (op != "selectAll") clip(op) else {
+			var f = field();
+			if (f == null || !f.keyDown("a".code, Mods.META)) {
+				var all = editor?.host(focused) ?? document.body;
+				if (all != null) document.getSelection().selectAllChildren(all);
+			}
+		}
+		requestFrame();
+	}
+
 	public function pointerCancel(id:Int) {
 		touch.up(id, Page.now() * 1000, true);
 		pressCancelled(id);

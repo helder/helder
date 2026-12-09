@@ -164,7 +164,7 @@ class CssAnimation {
 				continue;
 			}
 			var a = from == null ? under : value(from), b = to == null ? under : value(to);
-			values.set(id, CssInterpolate.values(p, a, b, eased) ?? CssInterpolate.discrete(p, a, b, eased));
+			values.set(id, CssInterpolate.values(p, a, b, eased) ?? CssInterpolate.discrete(p, a, b, eased, true));
 		}
 	}
 

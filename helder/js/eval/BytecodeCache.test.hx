@@ -132,7 +132,7 @@ function tests() {
 			Eval.install();
 			var prevDir = BytecodeCache.getDir();
 			var prevMaxFiles = BytecodeCache.maxFiles;
-			var tmpDir = "/tmp/helder-bc-cache-test-" + Std.int(Date.now().getTime());
+			var tmpDir = "bin/test/helder-bc-cache-test-" + Std.int(Date.now().getTime());
 
 			try {
 				// Memory-only mode (setDir(null)) disables disk cache
@@ -208,7 +208,7 @@ function tests() {
 		test("compile speedup benchmark: disk cache hit vs cold parse+compile", () -> {
 			Eval.install();
 			var prevDir = BytecodeCache.getDir();
-			var tmpDir = "/tmp/helder-bc-bench-" + Std.int(Date.now().getTime());
+			var tmpDir = "bin/test/helder-bc-bench-" + Std.int(Date.now().getTime());
 
 			// Build a realistic eagerly-parsed ~35KB JS bundle (top-level expressions + objects + loops)
 			var sb = new StringBuf();

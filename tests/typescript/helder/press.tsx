@@ -1,6 +1,7 @@
 // Press feedback: a CSS module's :active transform and colour eased on
 // helder's motion clock (its transitions the cascade's: a module with one
-// opens the world), the transitions that end together in their order.
+// opens the world), the transitions that end together in their order, their
+// events at the next tick.
 import {render} from "helder/view";
 import {Page, Clock} from "helder/engine";
 import s from "./press.module.css";
@@ -19,3 +20,5 @@ for (const t of [0.05, 0.1, 0.3]) {
 	const style = getComputedStyle(button);
 	console.log(t, style.backgroundColor, style.transform, style.boxShadow);
 }
+Clock.tick(0.35);
+page.update();

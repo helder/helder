@@ -4,5 +4,5 @@ a,b measure 4
 SyntaxError 1
 k=v; other=1
 other=1
-true true false true object 678
+true true true true object 886
 onerror string true 0 0 late

@@ -19,8 +19,8 @@ import helder.engine.ui.Clock;
 // styled again eases the properties its new style's transition-* name from
 // their values then (CssTransition) to the new ones, its style each tick
 // the new one with those values (CssStyle.with); transitionrun,
-// transitionstart, transitionend and transitioncancel fired at it. A
-// view's (DocumentView.motion), for the cascade's styles.
+// transitionstart, transitionend and transitioncancel fired at it at the
+// next tick. A view's (DocumentView.motion), for the cascade's styles.
 @:access(helder.engine.dom.EventTarget)
 @:access(helder.engine.dom.Event)
 class Transitions implements DocumentView.DocumentMotion {
@@ -31,6 +31,7 @@ class Transitions implements DocumentView.DocumentMotion {
 	final passing = new ObjectMap<Element, Map<Int, Array<CssTerm>>>();
 	var passingCount = 0;
 	var ticking = false;
+	final events:Array<{el:Element, event:TransitionEvent}> = [];
 
 	public function new(view:DocumentView)
 		this.view = view;
@@ -182,8 +183,9 @@ class Transitions implements DocumentView.DocumentMotion {
 		ticking = true;
 		Clock.add(_ -> {
 			if (view.closed) return false;
+			dispatch();
 			for (el in [for (el in running.keys()) el]) if (!moved(el)) view.restyleLater(el);
-			ticking = running.keys().hasNext();
+			ticking = running.keys().hasNext() || events.length > 0;
 			return ticking;
 		});
 	}
@@ -218,6 +220,16 @@ class Transitions implements DocumentView.DocumentMotion {
 		var elapsed = type == "transitionend" ? x.start.duration : type == "transitioncancel" ? Math.max(0, t - x.begin - x.start.delay) : 0.0;
 		var e = new TransitionEvent(type, {bubbles: true, cancelable: false, propertyName: CssProperties.name(x.start.property), elapsedTime: elapsed});
 		e.isTrusted = true;
-		el.dispatch(e);
+		events.push({el: el, event: e});
+		tick();
+	}
+
+	// (the events queued since the last tick, fired: a listener's changes made good at the next update, not lost in
+	// the middle of styling, as Google's sign-in's, which removes the view it slid away from at its transitionend)
+	function dispatch() {
+		if (events.length == 0) return;
+		var due = events.copy();
+		events.resize(0);
+		for (e in due) e.el.dispatch(e.event);
 	}
 }

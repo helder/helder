@@ -205,7 +205,7 @@ function tests() {
 				<p id="out"></p>
 				<script type="importmap">{
 					"imports": { "pkg": "/lib/v1.mjs" },
-					"integrity": { "/lib/v1.mjs": "sha256-abc" }
+					"integrity": { "/lib/v1.mjs": "sha256-MDgOIudw8lwH/3gKJaY62YmqrkZIbSmNFg1hn8HQ8wE=" }
 				}</script>
 				<script type="importmap">{
 					"imports": { "pkg": "/lib/v2.mjs", "extra/": "/lib/" }
@@ -220,7 +220,7 @@ function tests() {
 			var doc = Scripts.load(html, "https://example.com/index.html", url -> files.get(url));
 			helder.js.Promises.runEventLoop();
 			equals(doc.getElementById("out").textContent, "v1:ok");
-			equals(Modules.integrity("https://example.com/lib/v1.mjs"), "sha256-abc");
+			equals(Modules.integrity("https://example.com/lib/v1.mjs"), "sha256-MDgOIudw8lwH/3gKJaY62YmqrkZIbSmNFg1hn8HQ8wE=");
 		});
 	});
 }

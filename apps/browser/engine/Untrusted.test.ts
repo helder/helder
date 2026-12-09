@@ -1,5 +1,6 @@
 import { describe, equals, test } from "helder/test";
 import { LocalStores } from "./LocalStores.hx";
+import { PageMenu } from "./PageMenu.hx";
 import { PageNet } from "./PageNet.hx";
 import { SiteStore } from "./SiteStore.hx";
 import { Untrusted } from "./Untrusted.hx";
@@ -21,6 +22,34 @@ describe("Untrusted", () => {
 		equals(Untrusted.frameFile("/d/frame-1-2.rgba", "/d"), true);
 		equals(Untrusted.frameFile("/d/../frame-1-2.rgba", "/d"), false);
 		equals(Untrusted.frameFile("/e/frame-1-2.rgba", "/d"), false);
+	});
+});
+
+describe("a right-click's target", () => {
+	const target = (fields: object) => Untrusted.target(Untrusted.message(JSON.stringify({ t: "menu", pid: 1, ...fields })), "https://a.test");
+
+	test("each field cut short, a line of its own, the addresses the page may open", () => {
+		const t = target({ tag: "a", eid: 7, name: `${"n".repeat(200)}\nRequest: x`, path: "p".repeat(900), link: "javascript:alert(1)", src: "https://a.test/i.png", edit: "yes" });
+		equals(t.tag, "a");
+		equals(t.eid, "");
+		equals(t.name.length, 120);
+		equals(t.name.includes("\n"), false);
+		equals(t.path.length, 402);
+		equals(t.link, "");
+		equals(t.src, "https://a.test/i.png");
+		equals(t.edit, false);
+		equals(target({ tag: "<script>" }).tag, "");
+		equals(target({ x: "\nRequest: x", w: { a: 1 } }).x, 0);
+		equals(target({ w: { a: 1 } }).w, 0);
+	});
+
+	test("its menu: a link's, a field's, the page's, Ask an agent in Developer mode", () => {
+		const labels = (fields: object | null, developer = false) =>
+			PageMenu.of(fields && target(fields), true, false, true, developer, "Kagi").map(i => i.label).join("|");
+		equals(labels({ tag: "a", link: "https://a.test/b" }), "Open Link in New Tab|Copy Link Address|-|View Page Source|Inspect");
+		equals(labels({ tag: "input", edit: true }), "Cut|Copy|Paste|Select All|-|View Page Source|Inspect");
+		equals(labels({ tag: "p", sel: "  a   long selection of words here " }), "Copy|Search Kagi for “a long selection of wor…”|-|View Page Source|Inspect");
+		equals(labels(null, true), "Back|Reload|-|View Page Source|Inspect|-|Ask an agent…");
 	});
 });
 
@@ -66,5 +95,18 @@ describe("LocalStores", () => {
 		const two = new LocalStores(new SiteStore(`${root}/p`, `${root}/e2`));
 		equals([two.get("a.com", at, "k"), two.get("a.com", at, "gone"), two.get("a.com", at, "big"), two.get("b.com", "https://b.com", "k")].join(), "v,,,");
 		SiteStore.deleteDirRecursive(root);
+	});
+});
+
+describe("Untrusted.cdp", () => {
+	test("an agent's link reaches its page's domains alone", () => {
+		equals(Untrusted.cdp('{"id":1,"method":"Runtime.evaluate","params":{"expression":"1"}}'), null);
+		equals(Untrusted.cdp('{"id":2,"method":"DOM.getDocument"}'), null);
+		const refused = (text: string) => JSON.parse(Untrusted.cdp(text) ?? "{}");
+		equals(refused('{"id":3,"method":"Target.attachToTarget","params":{"targetId":"2"}}').error.code, -32601);
+		equals(refused('{"id":4,"method":"Browser.close"}').id, 4);
+		equals(refused('{"id":5,"method":"Runtime.evaluate","sessionId":"s1"}').id, 5);
+		equals(refused('{"id":6,"method":"Runtimes.evaluate"}').id, 6);
+		equals(refused("[").id, 0);
 	});
 });

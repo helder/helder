@@ -11,7 +11,8 @@ using StringTools;
 
 // `helder build --target macos`: a macOS app bundle, universal
 // (bin/macos/<Label>.app: Contents/Info.plist, MacOS/<name> both arm64's and
-// x86-64's slices; Resources/AppIcon.icns from the manifest's icons, the
+// x86-64's slices; `--target macos-arm64 --bundle` one slice alone, quicker,
+// for this machine: bin/macos-arm64/<Label>.app; Resources/AppIcon.icns from the manifest's icons, the
 // "any" icon on Apple's grid, 824 of 1024, transparent around; then sealed,
 // _CodeSignature/CodeResources, and each slice signed binding it (helder's
 // libraries the program uses signed alike beside it, Contents/Frameworks/:
@@ -97,12 +98,20 @@ class Mac {
 		return false;
 	}
 
-	// both slices built, joined, the bundle written around them
-	@:coroutine public static function build(e:Entry, out:String, mode:BuildCommand.Mode, ?signing:Desktop.MacSigning):{ok:Bool, ms:Int, messages:String} {
+	// a single slice's bundle: bin/macos-arm64/<Label>.app
+	public static function outFor(e:Entry, target:String):String {
+		var o = App.ios(e.name, e.config);
+		return Entry.clean('${e.root}/bin/$target/${o.label}.app');
+	}
+
+	// both slices built (or those of targets), joined, the bundle written around them
+	@:coroutine public static function build(e:Entry, out:String, mode:BuildCommand.Mode, ?signing:Desktop.MacSigning,
+			?targets:Array<String>):{ok:Bool, ms:Int, messages:String} {
 		if (!out.endsWith(".app")) throw '$out: a macOS app is a .app';
 		var o = App.ios(e.name, e.config);
 		var t0 = haxe.Timer.stamp(), slices = [], messages = "";
-		for (target in ["macos-arm64", "macos-x86_64"]) {
+		targets = targets ?? ["macos-arm64", "macos-x86_64"];
+		for (target in targets) {
 			e.target = target;
 			var exe = Entry.clean('${e.root}/bin/$target/${e.name}');
 			// (helder's libraries the program uses: their names in <exe>.frameworks)
@@ -130,7 +139,7 @@ class Mac {
 		}
 		var s = signing ?? Desktop.macSigning();
 		var nested = new Map<String, {cdhash:haxe.io.Bytes, requirement:String}>();
-		var list = Entry.clean('${e.root}/bin/macos-arm64/${e.name}.frameworks');
+		var list = Entry.clean('${e.root}/bin/${targets[0]}/${e.name}.frameworks');
 		var used = FileSystem.exists(list) ? File.getContent(list).split("\n").filter(n -> n != "") : [];
 		for (n in used) {
 			var lib = helder.tools.pack.apple.Frameworks.mac(n, helder.tools.pack.apple.Frameworks.binary(e.helder, n, "macos"), s?.identity, s == null ? null : 0x0B0000, s?.timestamp);
@@ -157,7 +166,7 @@ class Mac {
 		}));
 		if (Sys.systemName() != "Windows") Sys.command("chmod", ["+x", exe]);
 		var ms = Math.round((haxe.Timer.stamp() - t0) * 1000);
-		Term.out(Style.status("bundled", Ok, Style.path(out) + Style.dim(Style.sep() + "arm64, x86_64" + Style.sep() + (s == null ? "signed ad hoc" : "signed: " + s.identity.leaf.commonName))));
+		Term.out(Style.status("bundled", Ok, Style.path(out) + Style.dim(Style.sep() + [for (t in targets) t.substr(6)].join(", ") + Style.sep() + (s == null ? "signed ad hoc" : "signed: " + s.identity.leaf.commonName))));
 		return {ok: true, ms: ms, messages: messages};
 	}
 }

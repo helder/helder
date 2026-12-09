@@ -86,7 +86,6 @@ const body = (
               <summary class={styles.pill}>Other</summary>
               <div>
                 <Download os="windows" name="Windows" file="win32-x64.exe" />
-                <Download os="linux" name="Linux" file="linux-x64.tar.gz" />
                 <p>
                   Windows will warn you that the app isn't signed. Click More
                   info, then Run anyway.

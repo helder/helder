@@ -232,7 +232,9 @@ class WebSockets {
 			throw new DOMException("The subprotocol '" + p + "' is invalid or duplicated.", "SyntaxError");
 		var local = url.host == "localhost" || url.host == "[::1]" || StringTools.startsWith(url.host, "127.") || StringTools.endsWith(url.host, ".localhost");
 		var origin = origin();
-		return new Socket(url, {protocols: protocols, origin: origin}, url.scheme == "wss" || local || !StringTools.startsWith(origin, "https:"));
+		var secure = url.scheme == "wss" || local || !StringTools.startsWith(origin, "https:");
+		// (connect-src: blocked, the connection fails as a network error's does)
+		return new Socket(url, {protocols: protocols, origin: origin}, secure && !Csps.blocks("", url.href()));
 	}
 
 	// the origin of what runs now

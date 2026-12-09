@@ -966,6 +966,7 @@ class Events {
 			else if (Std.isOfType(e, BeforeUnloadEvent)) "BeforeUnloadEvent"
 			else if (Std.isOfType(e, PopStateEvent)) "PopStateEvent"
 			else if (Std.isOfType(e, PageTransitionEvent)) "PageTransitionEvent"
+			else if (Std.isOfType(e, Violations.SecurityPolicyViolationEvent)) "SecurityPolicyViolationEvent"
 			else if (Std.isOfType(e, StorageEvent)) "StorageEvent"
 			else if (Std.isOfType(e, DeviceMotionEvent)) "DeviceMotionEvent"
 			else if (Std.isOfType(e, DeviceOrientationEvent)) "DeviceOrientationEvent"
@@ -1037,13 +1038,29 @@ class Events {
 	// (compile an HTML event handler content attribute via Function when Eval is installed: the element, its
 	// form and the document before the global scope, HTML 8.1.8.1; with a lightweight fallback for AOT builds
 	// without dynamic eval)
+	// (CSP's script-src-attr as an event handler attribute is set: blocked, no handler; checked once for its value)
+	public static function refused(el:helder.engine.dom.Element, name:String, src:String):Bool {
+		if (el.ownerDocument.csp == null) return false;
+		var o:JsObject = wrap(el), key = "\x00csp " + name;
+		if (o.getOwn(key) == src) return true;
+		if (!helder.engine.dom.Policies.behavior(el, "script attribute", src)) return false;
+		o.setOwn(key, src, Attr.HIDDEN);
+		return true;
+	}
+
 	static function compileAttribute(el:helder.engine.dom.Element, name:String, src:String, onerror:Bool):Dynamic {
 		var fnCtor = Builtins.globals.get("Function");
 		if (fnCtor == null) return null;
+		if (refused(el, name, src)) return null;
 		return try {
 			var parameters = onerror ? "event, source, lineno, colno, error" : "event";
-			var maker = construct(fnCtor, ["document", "form", "element",
-				'with (document) with (form) with (element) return function $name($parameters) {\n$src\n}'], fnCtor);
+			Builtins.markup++;
+			var maker = try construct(fnCtor, ["document", "form", "element",
+				'with (document) with (form) with (element) return function $name($parameters) {\n$src\n}'], fnCtor) catch (e:Dynamic) {
+				Builtins.markup--;
+				throw e;
+			}
+			Builtins.markup--;
 			var form:Null<helder.engine.dom.Node> = el.parentNode;
 			while (form != null && !(Std.isOfType(form, helder.engine.dom.Element) && (cast form : helder.engine.dom.Element).localName == "form")) form = form.parentNode;
 			call(maker, undef(), [wrap(el.ownerDocument), form == null ? new JsObject(null) : wrap(form), wrap(el)]);

@@ -3,7 +3,6 @@ import styles from "../browser.module.css";
 import { hostOf, pathOf, type BrowserView, type TabState } from "../types";
 import {
 	BackIcon,
-	BookmarkIcon,
 	SaveIcon,
 	ForwardIcon,
 	InfoIcon,
@@ -11,7 +10,6 @@ import {
 	LockIcon,
 	ReloadIcon,
 	SearchIcon,
-	SlidersIcon,
 	SpinnerIcon,
 	StopIcon,
 	UpdateAvailableIcon,
@@ -33,13 +31,16 @@ export interface ToolbarProps {
 	onUrlInput: (value: string) => void;
 	onUrlSubmit: (value: string) => void;
 	onUrlCancel: () => void;
+	onUrlMenu: () => void;
 	onTogglePopover: () => void;
 	spinFrame: () => number;
 	updateStatus: () => string;
 	// saves the site, or says what saving keeps where it is saved
 	onSave: () => void;
-	onToggleView: (target: "bookmarks" | "settings") => void;
 	onUpdateClick: () => void;
+	// a local build waits to be switched to (Ask an agent): shown until it is
+	buildReady: () => boolean;
+	onBuildClick: () => void;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -120,6 +121,10 @@ export function Toolbar(props: ToolbarProps) {
 						onFocus={props.onUrlFocus}
 						onBlur={props.onUrlBlur}
 						onInput={e => props.onUrlInput(e.currentTarget.value)}
+						onContextMenu={e => {
+							e.preventDefault();
+							props.onUrlMenu();
+						}}
 						onKeyDown={e => {
 							if (e.key === "Enter") {
 								const target = e.currentTarget.value.trim();
@@ -163,6 +168,17 @@ export function Toolbar(props: ToolbarProps) {
 			</div>
 
 			<div class={styles.side}>
+				<Show when={props.buildReady()}>
+					<button
+						id="build-btn"
+						class={`${styles.fb} ${styles.fbUpdateReady}`}
+						title="Local build ready — click to restart into it"
+						aria-label="Local build ready — click to restart into it"
+						onClick={props.onBuildClick}
+					>
+						<UpdateRestartIcon size={20} />
+					</button>
+				</Show>
 				<Show
 					when={
 						props.updateStatus() === "available" ||
@@ -215,24 +231,6 @@ export function Toolbar(props: ToolbarProps) {
 						</Show>
 					</button>
 				</Show>
-				<button
-					id="bookmarks-btn"
-					class={props.shownView() === "bookmarks" ? `${styles.fb} ${styles.fbOn}` : styles.fb}
-					title="Bookmarks"
-					aria-label="Bookmarks"
-					onClick={() => props.onToggleView("bookmarks")}
-				>
-					<BookmarkIcon size={20} />
-				</button>
-				<button
-					id="settings-btn"
-					class={props.shownView() === "settings" ? `${styles.fb} ${styles.fbOn}` : styles.fb}
-					title="Settings"
-					aria-label="Settings"
-					onClick={() => props.onToggleView("settings")}
-				>
-					<SlidersIcon size={20} />
-				</button>
 			</div>
 		</div>
 	);

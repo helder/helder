@@ -352,6 +352,25 @@ class EventTarget {
 	public var content:Dynamic = null;
 	// (a script element's: its script run, or never to be)
 	public var started = false;
+	// (an element's [[CryptographicNonce]] once its nonce attribute was hidden: Policies.hide)
+	public var nonce:Null<String> = null;
+	// (a meta element's Content Security Policy, read once; kept: in its document's list, not only seen by the checks of
+	// what follows it: Policies)
+	public var policy:Null<helder.web.csp.Policy> = null;
+	public var policyRead = false;
+	public var policyKept = false;
+	// (a <style>'s or <link rel=stylesheet>'s CSP check: what it was for, and whether it blocked)
+	public var sheet:Null<String> = null;
+	public var sheetBlocked = false;
+	// (a style attribute's CSP check: the value it was for, and whether it blocked; CSSOM's own writes not checked)
+	public var attrStyle:Null<String> = null;
+	public var attrStyleBlocked = false;
+	// (a base element's base-uri check: the URL it was for, and whether it blocked)
+	public var baseChecked:Null<String> = null;
+	public var baseBlocked = false;
+
+	// (its "force async" false: the parser's, or async set)
+	public var ordered = false;
 
 	public function new() {}
 }

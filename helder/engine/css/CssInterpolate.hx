@@ -166,10 +166,12 @@ class CssInterpolate {
 	// A discrete property's value p of the way (transition-behavior:
 	// allow-discrete's): the start's below halfway, the end's after; display
 	// stays what isn't none, content-visibility what isn't hidden
-	// (Transitions 2 §3.3, Contain 2 §4.1).
-	public static function discrete(p:CssProperty, a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Array<CssTerm> {
+	// (Transitions 2 §3.3, Contain 2 §4.1). An animation's display from none
+	// is none until p > 0 (Display 4 §2.9); a transition's is the other's
+	// throughout.
+	public static function discrete(p:CssProperty, a:Array<CssTerm>, b:Array<CssTerm>, t:Float, animation = false):Array<CssTerm> {
 		if (p == Display) {
-			if (word(a) == "none" && word(b) != "none") return t <= 0 ? a : b;
+			if (word(a) == "none" && word(b) != "none") return animation && t <= 0 ? a : b;
 			if (word(b) == "none" && word(a) != "none") return t >= 1 ? b : a;
 		}
 		// (Contain 2 §4.1: between hidden and another, the other inside the interval, each end its own)

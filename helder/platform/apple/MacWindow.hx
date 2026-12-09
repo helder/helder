@@ -706,9 +706,11 @@ class MacWindow {
 
 	// the cursor at a move: the app's over the content (and while a button is
 	// held), the arrow once as the pointer leaves it (AppKit's then: the
-	// edges' resize cursors, the other windows')
+	// edges' resize cursors, the other windows'). Set on every move, the arrow
+	// too: AppKit sets the I-beam of its own as the text view (text input) is
+	// shown, which the app's unchanged arrow would otherwise leave
 	function hover(inside:Bool) {
-		if (inside && (cursor != Default || !over)) applyCursor() else if (!inside && over)
+		if (inside) applyCursor() else if (over)
 			Msg.v(Msg.id(ObjC.cls("NSCursor"), ObjC.sel("arrowCursor")), ObjC.sel("set"));
 		over = inside;
 	}

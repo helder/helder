@@ -275,7 +275,8 @@ class Styles {
 		inline function syncInline(d:Inline):Array<helder.engine.css.CssInlineStyle.Declaration> {
 			var raw = readStyleAttr(d);
 			if (d.hasCached && raw == d.cachedAttr) return cast d.cachedDecls;
-			var ds = (raw == null || raw == "") ? [] : CssInlineStyle.parseList(raw);
+			var allowed = helder.engine.dom.Policies.style(d.el, raw);
+			var ds = (allowed == null || allowed == "") ? [] : CssInlineStyle.parseList(allowed);
 			d.cachedAttr = raw;
 			d.cachedDecls = ds;
 			d.hasCached = true;
@@ -325,6 +326,7 @@ class Styles {
 		}
 		inline function writeInline(d:Inline, ds:Array<helder.engine.css.CssInlineStyle.Declaration>) {
 			var ser = serializeInline(ds);
+			helder.engine.dom.Policies.trust(d.el, ser);
 			d.cachedAttr = ser;
 			d.cachedDecls = ds;
 			d.hasCached = true;

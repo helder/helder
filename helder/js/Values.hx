@@ -126,8 +126,12 @@ class JsObject {
 
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	// (s0 to s3 are one after the other, behind proto and shape: Shapes.test)
-	@:hxmc.unsafe(gc) public inline function getSlot(i:Int):Dynamic
-		return i < INLINE ? hxmc.unsafe.Mem.getRefAt(hxmc.unsafe.Mem.addr(this), 16, i) : slots[i - INLINE];
+	public inline function getSlot(i:Int):Dynamic
+		return i < INLINE ? inlineSlot(i) : slots[i - INLINE];
+
+	// (unsafe alone: slots' read may box, a GC point)
+	@:hxmc.unsafe inline function inlineSlot(i:Int):Dynamic
+		return hxmc.unsafe.Mem.getRefAt(hxmc.unsafe.Mem.addr(this), 16, i);
 	#else
 	public inline function getSlot(i:Int):Dynamic {
 		return switch (i) {

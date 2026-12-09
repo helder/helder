@@ -23,6 +23,7 @@ class PageEvents {
 				page.pointerDown(e.x / k, e.y / k, e.button, 0, Mouse, 1.0, -1.0, e.mods);
 			case MouseUp:
 				page.pointerUp(e.x / k, e.y / k, e.button);
+				if (e.button == 3) page.contextMenu(e.x / k, e.y / k);
 			// (fingers and pens: the mouse's are its Mouse* events above)
 			case PointerDown if (e.pointer.type != helder.core.input.PointerType.Mouse):
 				var p = e.pointer;

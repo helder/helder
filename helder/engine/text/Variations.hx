@@ -365,7 +365,8 @@ class ItemVariationStore {
 		}
 		var rOff = u32(store + 2);
 		var rl = store + rOff;
-		if (rOff == 0 || rl + 4 > this.end) {
+		// (an Offset32 past 2^31 reads negative: past any font)
+		if (rOff <= 0 || rl + 4 > this.end) {
 			regionList = 0;
 			regionAxes = 0;
 			regionCount = 0;
@@ -384,7 +385,7 @@ class ItemVariationStore {
 		var offPos = store + 8 + outer * 4;
 		if (offPos + 4 > end) return 0;
 		var ivdOff = u32(offPos);
-		if (ivdOff == 0) return 0;
+		if (ivdOff <= 0) return 0;
 		var ivd = store + ivdOff;
 		if (ivd + 6 > end) return 0;
 		var itemCount = u16(ivd);

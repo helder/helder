@@ -39,6 +39,7 @@ class Functions {
 	public static function create(kind:Int, a:Array<Dynamic>, target:Dynamic):Dynamic {
 		var n = a.length, prefix = "(" + PREFIXES[kind] + " anonymous(";
 		var params = [for (i in 0...n - 1) Seed.text(a[i])].join(","), body = n > 0 ? Seed.text(a[n - 1]) : "";
+		Eval.ensure(PREFIXES[kind] + " anonymous(" + params + "\n) {\n" + body + "\n}");
 		// (each alone first: neither may close its part and go on)
 		Eval.compile(prefix + "\n) {\n" + body + "\n})", Parser.EVAL);
 		Eval.compile(prefix + params + "\n) {\n})", Parser.EVAL);

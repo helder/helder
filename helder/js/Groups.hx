@@ -29,6 +29,10 @@ class Groups {
 		}
 		// (an iframe's scripts: the interpreter is there)
 		calls.push(macro helder.js.dom.FrameScripts.install());
+		// (CSP's violations: the console's)
+		calls.push(macro helder.js.dom.Violations.install());
+		calls.push(macro helder.js.eval.Scripts.policies());
+		calls.push(macro helder.js.dom.Csps.install());
 		return macro $b{calls};
 	}
 

@@ -5,6 +5,5 @@ true
 false true
 close done
 close done
-toggle open
 toggle closed
 after

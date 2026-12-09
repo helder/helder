@@ -8,6 +8,7 @@ import helder.engine.dom.TransitionEvent;
 import helder.engine.ui.Clock;
 import helder.engine.ui.HtmlOpen;
 import helder.engine.ui.Page;
+import helder.engine.ui.PageHost;
 import helder.engine.ui.ScreenContext;
 import helder.tools.test.Test;
 
@@ -39,6 +40,9 @@ function tests() {
 			// (its end: the layer an opacity's own, not composited)
 			at(1.1);
 			equals(v.update(), DocumentView.ORDER);
+			// (its event at the next tick)
+			equals(ends, []);
+			at(1.11);
 			equals(ends, ["opacity"]);
 			equals(composited(v, a), false);
 			near(v.order.alphas[layer(v, a)], 0.5);
@@ -50,10 +54,45 @@ function tests() {
 			near(v.order.alphas[layer(v, a)], 0.75);
 			at(2.3);
 			v.update();
+			at(2.31);
 			// (at rest at 1: no layer)
 			equals(layer(v, a), -1);
 			equals(ends, ["opacity", "opacity"]);
 			equals(v.composited, 3);
+		}));
+		test("translate3d eases from none and ends", () -> on(() -> {
+			var v = live('<style>.p.h .q { transition: transform .3s } .p.g .q { transform: translate3d(-100%, 0, 0) }</style><div id=p class=p><div id=a class=q></div></div>');
+			var ends = [];
+			el(v, "a").addEventListener("transitionend", e -> ends.push((cast e : TransitionEvent).propertyName));
+			el(v, "p").className = "p h g";
+			v.update();
+			at(0.5);
+			v.update();
+			at(0.51);
+			equals(ends, ["transform"]);
+		}));
+		test("what a transitionend listener changes is laid out (Google's sign-in: the view slid from removed)", () -> on(() -> {
+			var p = new Page(100, 50, null, null, @:privateAccess HtmlOpen.cascade);
+			p.document.body.innerHTML = '<style>body { margin: 0 } .p { width: 50px } .p.h .q { transition: transform .3s linear }'
+				+ ' .p.g .q { transform: translateX(-100%) } .q { display: flex } .x { flex-shrink: 0; width: 100%; height: 20px }</style>'
+				+ '<div id=p class="p h"><div id=q class=q><div id=a class=x></div><div id=b class=x></div></div></div>';
+			shown(p);
+			var d = p.document, host:PageHost = cast d.host;
+			var box = d.getElementById("p"), q = d.getElementById("q"), b = d.getElementById("b"), ends = 0;
+			box.addEventListener("transitionend", _ -> {
+				ends++;
+				box.className = "p";
+				d.getElementById("a").remove();
+			});
+			box.className = "p h g";
+			shown(p);
+			at(0.4);
+			shown(p);
+			at(0.45);
+			shown(p);
+			equals(ends, 1);
+			equals(host.rects(q)[0][0], 0.0);
+			equals(host.rects(b)[0][0], 0.0);
 		}));
 		test("a ::before changes as its element's own transition starts, there and back", () -> on(() -> {
 			var p = page('#a { transition: all 1s linear; color: #111 } #a.f { color: #f00 }' +
@@ -232,6 +271,7 @@ function tests() {
 			equals(composited(v, a), true);
 			a.className = "g";
 			equals(v.update(), DocumentView.ORDER);
+			at(0.51);
 			equals(cancels, 1);
 			equals(composited(v, a), false);
 			equals(layer(v, a), -1);

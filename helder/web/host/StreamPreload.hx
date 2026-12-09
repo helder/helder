@@ -29,6 +29,7 @@ class StreamPreload {
 	final docUrl:String;
 	final js:Bool;
 	final onResource:StreamPreloadCallback;
+	var held = false;
 	final seen = new Map<String, Bool>();
 
 	var baseExplicit = false;
@@ -233,6 +234,11 @@ class StreamPreload {
 					var href = Scan.extractAttrCI(tag, nameEnd, n, "href");
 					if (rel == null || href == null || href.trim() == "") return;
 					handleLink(rel, href, tag, nameEnd, n);
+				} else if (Scan.startsWithAsciiCI(tag, 0, "meta")) {
+					// (a meta element's Content Security Policy: what follows it not fetched ahead, its checks then the
+					// document's, as it loads)
+					var equiv = Scan.extractAttrCI(tag, nameEnd, n, "http-equiv");
+					if (equiv != null && equiv.trim().toLowerCase() == "content-security-policy") held = true;
 				} else if (Scan.startsWithAsciiCI(tag, 0, "base")) {
 					if (baseExplicit) return;
 					var href = Scan.extractAttrCI(tag, nameEnd, n, "href");
@@ -302,6 +308,7 @@ class StreamPreload {
 	}
 
 	function emit(rawUrl:String, kind:String, isModule:Bool):Bool {
+		if (held) return false;
 		var clean = rawUrl.htmlUnescape().trim();
 		if (clean == "") return false;
 		var low = clean.substr(0, 11).toLowerCase();

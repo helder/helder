@@ -106,8 +106,9 @@ class FrameScripts {
 				if (w.closed) return 0.0;
 				var f = arg(a, 0), args = a.slice(rest), scope = scopeOf(w), id:Dynamic = null;
 				if (frame && !isCallable(f)) return error("TypeError", "The callback provided as parameter 1 is not a function.");
+				if (!frame && rest == 2 && !isCallable(f) && !Eval.allows(Seed.text(f))) return 0.0;
 				return id = call(host, undef(), [Builtins.native("", 0, (_, given, _) -> {
-					if (!w.closed && w.scope == scope) Dom.within(w, () -> if (isCallable(f)) call(f, g, frame ? given : args) else Eval.run(Seed.text(f)));
+					if (!w.closed && w.scope == scope) Dom.within(w, () -> if (isCallable(f)) call(f, g, frame ? given : args) else Eval.timer(Seed.text(f)));
 					else if (name == "setInterval") call(Builtins.globals.get("clearInterval"), undef(), [id]);
 					return undef();
 				})].concat(rest == 2 && !frame ? [arg(a, 1)] : []));
@@ -147,9 +148,13 @@ class FrameScripts {
 				each(deferred, el -> Scripts.run(el, url, fetch));
 				each(modules, el -> Scripts.guard(() -> Modules.withRegistry(scope.modules, null, () -> {
 					var src = el.getAttribute("src");
-					var m = src != null ? Modules.load(Scripts.resolve(src, url)) : Modules.compile(url + "#module" + elements.indexOf(el), el.textContent ?? "");
-					Modules.link(m);
-					var p = Modules.evaluate(m);
+					var at = src != null ? Scripts.resolve(src, url) : null;
+					if (!Scripts.runs(el, at, true)) return;
+					var p = Scripts.withOptions(el, true, () -> {
+						var m = at != null ? Modules.load(at) : Modules.compile(url + "#module" + elements.indexOf(el), el.textContent ?? "");
+						Modules.link(m);
+						Modules.evaluate(m);
+					});
 					if (p != null) callNamed(p, "catch", [Builtins.native("", 1, (_, a, _) -> {
 						Dom.within(w, () -> throw arg(a, 0));
 						return undef();

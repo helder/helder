@@ -164,6 +164,8 @@ class Fetches {
 			} catch (e:Dynamic) {
 				return rejected(e);
 			}
+			// (connect-src and the rest: main fetch's request check, a network error where blocked)
+			if (Csps.blocks(req.destination, req.url)) return rejected(Builtins.makeError("TypeError", "Failed to fetch"));
 			if (req.bodyStream != null) {
 				var out = new Promises.JsPromise(Promises.PromiseProto);
 				var bytesP = Streams.readAllBytes(req.bodyStream, req.signal);

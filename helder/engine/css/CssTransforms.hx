@@ -8,9 +8,10 @@ import helder.engine.css.CssTerm;
 // primitive (translate, scale, rotate, skew), argument by argument; two
 // matrices, and the rest of the lists from where they differ, as
 // matrices decomposed (translation, scale, skew, a quaternion, as
-// browsers decompose 2D ones too), interpolated and composed again. 3D
-// functions and percentages in a matrix's part (the box's size) don't
-// interpolate here.
+// browsers decompose 2D ones too), interpolated and composed again. Of 3D
+// functions, translate3d's and scale3d's primitives (a 2D one beside one
+// of them as it); the rest, and percentages in a matrix's part (the box's
+// size), don't interpolate here.
 class CssTransforms {
 	public static function interpolate(a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Null<Array<CssTerm>> {
 		var none = (v:Array<CssTerm>) -> v.length == 1 && v[0].match(Keyword("none"));
@@ -24,8 +25,12 @@ class CssTransforms {
 		if (fa.contains(null) || fb.contains(null)) return null;
 		var out:Array<CssTerm> = [];
 		var k = 0;
-		while (k < fa.length && fa[k].primitive == fb[k].primitive) {
+		while (k < fa.length && (fa[k].primitive == fb[k].primitive || lift(fa[k]).primitive == lift(fb[k]).primitive)) {
 			var x = fa[k], y = fb[k];
+			if (x.primitive != y.primitive) {
+				x = lift(x);
+				y = lift(y);
+			}
 			// (two matrices: as one, decomposed)
 			if (x.primitive == "matrix") {
 				var m = blended([x], [y], t);
@@ -79,9 +84,13 @@ class CssTransforms {
 			case "translate": {name: name, primitive: "translate", args: [px(0), px(1)], n: 0};
 			case "translatex": {name: name, primitive: "translate", args: [px(0), Dimension(0, "px")], n: 0};
 			case "translatey": {name: name, primitive: "translate", args: [Dimension(0, "px"), px(0)], n: 0};
+			case "translate3d": {name: name, primitive: "translate3d", args: [px(0), px(1), px(2)], n: 0};
+			case "translatez": {name: name, primitive: "translate3d", args: [Dimension(0, "px"), Dimension(0, "px"), px(0)], n: 0};
 			case "scale": {name: name, primitive: "scale", args: [num(0, 1), args.length > 1 ? args[1] : num(0, 1)], n: 0};
 			case "scalex": {name: name, primitive: "scale", args: [num(0, 1), Number(1, false)], n: 0};
 			case "scaley": {name: name, primitive: "scale", args: [Number(1, false), num(0, 1)], n: 0};
+			case "scale3d": {name: name, primitive: "scale3d", args: [num(0, 1), num(1, 1), num(2, 1)], n: 0};
+			case "scalez": {name: name, primitive: "scale3d", args: [Number(1, false), Number(1, false), num(0, 1)], n: 0};
 			case "rotate": {name: name, primitive: "rotate", args: [deg(0)], n: 0};
 			case "skew": {name: name, primitive: "skew", args: [deg(0), deg(1)], n: 0};
 			case "skewx": {name: name, primitive: "skew", args: [deg(0), Dimension(0, "deg")], n: 0};
@@ -99,9 +108,18 @@ class CssTransforms {
 			case "translate" | "skew" if (n == 1): [args[0]];
 			case "translatex" | "scalex" | "skewx": [args[0]];
 			case "translatey" | "scaley" | "skewy": [args[1]];
+			case "translatez" | "scalez": [args[2]];
 			case "rotate": [args[0]];
 			case "scale" if (CssText.term(args[0]) == CssText.term(args[1])): [args[0]];
 			case _: args;
+		}
+
+	// (a 2D translate or scale as its 3D primitive, beside a 3D one: Transforms 2 §10)
+	static function lift(f:Fn):Fn
+		return switch f.primitive {
+			case "translate": {name: f.name, primitive: "translate3d", args: f.args.concat([Dimension(0, "px")]), n: f.n};
+			case "scale": {name: f.name, primitive: "scale3d", args: f.args.concat([Number(1, false)]), n: f.n};
+			case _: f;
 		}
 
 	static function identity(f:CssTerm):Null<Fn> {
@@ -109,7 +127,9 @@ class CssTransforms {
 		if (r == null) return null;
 		return switch r.primitive {
 			case "translate": {name: r.name, primitive: r.primitive, args: [Dimension(0, "px"), Dimension(0, "px")], n: r.n};
+			case "translate3d": {name: r.name, primitive: r.primitive, args: [Dimension(0, "px"), Dimension(0, "px"), Dimension(0, "px")], n: r.n};
 			case "scale": {name: r.name, primitive: r.primitive, args: [Number(1, false), Number(1, false)], n: r.n};
+			case "scale3d": {name: r.name, primitive: r.primitive, args: [Number(1, false), Number(1, false), Number(1, false)], n: r.n};
 			case "rotate": {name: r.name, primitive: r.primitive, args: [Dimension(0, "deg")], n: r.n};
 			case "skew": {name: r.name, primitive: r.primitive, args: [Dimension(0, "deg"), Dimension(0, "deg")], n: r.n};
 			case _: {name: "matrix", primitive: "matrix", args: [for (x in [1.0, 0, 0, 1, 0, 0]) Number(x, false)], n: r.n};
@@ -135,6 +155,10 @@ class CssTransforms {
 			var g = switch f.primitive {
 				case "translate": [1.0, 0, 0, 1, n[0], n[1]];
 				case "scale": [n[0], 0, 0, n[1], 0, 0];
+				// (a matrix here is 2D: a 3D one's z the identity's, else none)
+				case "translate3d" if (n[2] == 0): [1.0, 0, 0, 1, n[0], n[1]];
+				case "scale3d" if (n[2] == 1): [n[0], 0, 0, n[1], 0, 0];
+				case "translate3d" | "scale3d": return null;
 				case "rotate":
 					var r = n[0] * Math.PI / 180;
 					[Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0];

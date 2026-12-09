@@ -521,6 +521,9 @@ class Dom {
 	// (how many exceptions listeners threw: an IndexedDB transaction aborts by one of its own)
 	public static var reported(default, null) = 0;
 
+	// told of each one, as a line: its message and where it was thrown (a host's log of a page's errors)
+	public static var uncaught:Null<String->Void> = null;
+
 	public static function report(e:Dynamic) {
 		reported++;
 		if (reporting) return;
@@ -528,6 +531,7 @@ class Dom {
 		try {
 			helder.js.Inspect.report(e, false);
 			var message = try Seed.text(isObject(e) ? getNamed(e, "message") : e) catch (_:Dynamic) "an exception";
+			if (uncaught != null) uncaught(described(e, message));
 			var ev = new ScriptError("Uncaught " + message, e);
 			ev.isTrusted = true;
 			var window = view();
@@ -537,6 +541,18 @@ class Dom {
 			throw nested;
 		}
 		reporting = false;
+	}
+
+	// (what it is, as its stack begins (its type: a TypeError's), and the stack's first frame of the page's own)
+	static function described(e:Dynamic, message:String):String {
+		var stack = try isObject(e) ? Seed.text(getNamed(e, "stack")) : "" catch (_:Dynamic) "";
+		var lines = stack.split("\n");
+		var what = lines.length > 1 && !StringTools.startsWith(StringTools.trim(lines[0]), "at ") ? lines[0] : message;
+		for (line in lines) {
+			var at = StringTools.trim(line);
+			if (StringTools.startsWith(at, "at ") && at.indexOf("<helder>") < 0) return 'Uncaught $what ($at)';
+		}
+		return 'Uncaught $what';
 	}
 
 	static final globalHandlers = new Map<String, Handler>();
