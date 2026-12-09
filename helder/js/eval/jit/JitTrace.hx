@@ -94,7 +94,16 @@ class JitTrace {
 		roots.push(b);
 	}
 
-	public static function name(b:Code):String return b.name == null || b.name == "" ? "(anonymous)" : b.name;
+	public static function name(b:Code):String {
+		if (b.name != null && b.name != "") return b.name;
+		// (a method's name is set when its class is made, not compiled: its source starts with it)
+		var t = b.text;
+		if (t != null) {
+			var r = ~/^(?:static\s+)?(?:async\s+)?\*?\s*(?:get\s+|set\s+)?([A-Za-z_$#][\w$]*)\s*\(/;
+			if (r.match(t.src.substr(b.sourceStart, 80)) && r.matched(1) != "function") return r.matched(1);
+		}
+		return "(anonymous)";
+	}
 
 	// where it is: its URL's file, line and column (1-based)
 	public static function loc(b:Code):String {
