@@ -163,7 +163,11 @@ class MirJit {
 	static inline var CTX_MATH_ABS = 160;
 	static inline var CTX_YOUNG_TLS = 168;
 	static inline var CTX_BARRIER = 176;
-	static inline var CTX_STRIDE = 184;
+	// (the addresses of rt_young_start and rt_young_end: a leaf's ctx, which no refreshCtx fills, reads the
+	// nursery through them, as it moves when it grows)
+	static inline var CTX_YOUNG_START_AT = 184;
+	static inline var CTX_YOUNG_END_AT = 192;
+	static inline var CTX_STRIDE = 200;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
 	static inline var MAX_MIR_DEPTH = 16;
 
@@ -233,6 +237,8 @@ class MirJit {
 				Mem.setPtr(c, CTX_MIR_SET_NUM, mirSetNumAddr);
 				Mem.setPtr(c, CTX_YOUNG_TLS, SlotsJit.youngTlsPtr);
 				Mem.setPtr(c, CTX_BARRIER, barrierAddr);
+				Mem.setPtr(c, CTX_YOUNG_START_AT, symYoungStart);
+				Mem.setPtr(c, CTX_YOUNG_END_AT, symYoungEnd);
 			}
 		}
 		Mem.setPtr(SlotsJit.rtTable, SlotsJit.RT_MIR_LEAF_CTX * 8, mirLeafCtxBase);
@@ -696,6 +702,9 @@ class MirJit {
 		var locTy = new Vector<Int>(lc);
 		for (i in 0...lc) locTy[i] = TY_UNK;
 		var hasSideEffect = false;
+		// (the first op that writes or may run code: in a function without a loop, a bail before it can start
+		// over at pc 0)
+		var firstEffect = len;
 		var hasGcCall = false;
 		// (calls through mir_call)
 		var bridged = 0;
@@ -811,7 +820,7 @@ class MirJit {
 				case JsOp.set_loc_uninitialized | JsOp.nop:
 					if (!enq(next, sp)) return null;
 				case JsOp.push_num | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined | JsOp.null_ | JsOp.push_this | JsOp.get_var:
-					if (op == JsOp.get_var) hasSideEffect = true;
+					if (op == JsOp.get_var) { hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.get_loc | JsOp.get_loc_check | JsOp.get_var_ref | JsOp.get_var_ref_check:
 					if (!enq(next, sp + 1)) return null;
@@ -823,29 +832,29 @@ class MirJit {
 					if (!enq(next, sp - 1)) return null;
 				case JsOp.put_cell | JsOp.put_cell_check | JsOp.put_cell_check_init:
 					if (sp < 1 || !setLocTy(code[p + 1], TY_REF)) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - 1)) return null;
 				case JsOp.set_cell:
 					if (sp < 1 || !setLocTy(code[p + 1], TY_REF)) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp)) return null;
 				case JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc:
 					if (code[p + 1] < b.argCount || !setLocTy(code[p + 1], TY_REF)) return rej('${b.name}:cell_arg');
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp)) return null;
 				case JsOp.put_var_ref | JsOp.put_var_ref_check:
 					if (sp < 1) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - 1)) return null;
 				case JsOp.set_loc:
 					if (sp < 1) return null;
 					if (!enq(next, sp)) return null;
 				case JsOp.set_var_ref:
 					if (sp < 1) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp)) return null;
 				case JsOp.inc_var_ref:
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp)) return null;
 				case JsOp.drop | JsOp.nip:
 					if (sp < (op == JsOp.nip ? 2 : 1)) return null;
@@ -877,41 +886,41 @@ class MirJit {
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.get_field:
 					if (sp < 1) return null;
-					if (!analyzeSite(code[p + 1], false)) hasSideEffect = true;
+					if (!analyzeSite(code[p + 1], false)) { hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp)) return null;
 				case JsOp.get_field2:
 					if (sp < 1) return null;
-					if (!analyzeProtoSite(code[p + 1])) hasSideEffect = true;
+					if (!analyzeProtoSite(code[p + 1])) { hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.call:
 					var n = code[p + 1];
 					if (sp < n + 1) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - n)) return null;
 				case JsOp.call_method | JsOp.call_constructor:
 					var n = code[p + 1];
 					if (sp < n + 2) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - n - 1)) return null;
 				case JsOp.array_from:
 					var n = code[p + 1];
 					if (sp < n) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - n + 1)) return null;
 				case JsOp.get_array_el2:
 					if (sp < 2) return null;
 					if (!enq(next, sp)) return null;
 				case JsOp.get_loc_field:
 					if (!setLocTy(code[p + 1], TY_REF)) return null;
-					if (!analyzeSite(code[p + 2], false)) hasSideEffect = true;
+					if (!analyzeSite(code[p + 2], false)) { hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.get_this_field:
-					if (!analyzeSite(code[p + 1], false)) hasSideEffect = true;
+					if (!analyzeSite(code[p + 1], false)) { hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.put_field:
 					if (sp < 2) return null;
 					analyzeSite(code[p + 1], true);
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - 2)) return null;
 				case JsOp.get_length:
 					if (sp < 1) return null;
@@ -927,11 +936,11 @@ class MirJit {
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.put_array_el:
 					if (sp < 3) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - 3)) return null;
 				case JsOp.put_array_el_loc_num:
 					if (sp < 1 || !setLocTy(code[p + 1], TY_REF)) return null;
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp - 1)) return null;
 				case JsOp.goto_:
 					var t = code[p + 1];
@@ -962,7 +971,7 @@ class MirJit {
 					if (next < len) isHeader[next] = true;
 					if (!enq(t, sp) || !enq(next, sp)) return null;
 				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties:
-					hasSideEffect = true;
+					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					var eff = SlotsJit.stackEffect(code, p, op);
 					if (!enq(next, sp + eff)) return null;
 				case JsOp.return_:
@@ -975,7 +984,7 @@ class MirJit {
 
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: the rest would never run)
 		var loop = SlotsJit.codeHasLoop(b);
-		if (hasSideEffect && !loop) return rej('${b.name}:fx');
+		var lateBail = false;
 		var live = Liveness.of(code, len, lc, spAt);
 		// (the ops in the deepest loops: between jumps back and their targets, inside the most of them; a loop
 		// around them runs once for many of their turns, as a setup loop before them does)
@@ -1460,8 +1469,8 @@ class MirJit {
 			function setRef(blk:MBlock, obj:Int, base:Int, off:Int, val:Int, cls:Int):MBlock {
 				var prev = load(blk, I64, base, off, 8, cls);
 				store(blk, base, val, off, 8, cls);
-				var ys = load(blk, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-				var ysz = load(blk, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+				var ys = load(blk, I64, load(blk, I64, pCtx.id, CTX_YOUNG_START_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly);
+				var ysz = bin(blk, Sub, I64, load(blk, I64, load(blk, I64, pCtx.id, CTX_YOUNG_END_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly), ys);
 				var done = mf.newBlock(), chkObj = mf.newBlock(), chkPrev = mf.newBlock(), call = mf.newBlock();
 				chkPrev.cold = true;
 				call.cold = true;
@@ -1491,6 +1500,10 @@ class MirJit {
 
 			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1):MBlock {
 				if (!hasSideEffect || (bailPc == 0 && bailSp == 0 && resumeSp <= 0)) return entryBailBlk;
+				var effectOp = firstEffect < len ? code[firstEffect] : -1;
+				var call = effectOp == JsOp.call || effectOp == JsOp.call_method || effectOp == JsOp.call_constructor;
+				if (!loop && resumeSp < 0 && (bailPc < firstEffect || bailPc == firstEffect && !call)) return entryBailBlk;
+				lateBail = true;
 				var bb = mf.newBlock();
 				bb.cold = true;
 				var bRefsPtr = load(bb, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
@@ -2697,8 +2710,8 @@ class MirJit {
 												var cYTls = load(cFltBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
 												var cHasTls = mf.newBlock();
 												br(cFltBlk, cmp(cFltBlk, CNe, cYTls, i64Const(cFltBlk, 0)), cHasTls, bail);
-												var cYs = load(cHasTls, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-												var cYsz = load(cHasTls, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+												var cYs = load(cHasTls, I64, load(cHasTls, I64, pCtx.id, CTX_YOUNG_START_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly);
+												var cYsz = bin(cHasTls, Sub, I64, load(cHasTls, I64, load(cHasTls, I64, pCtx.id, CTX_YOUNG_END_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly), cYs);
 												var cObjY = mf.newBlock();
 												br(cHasTls, cmp(cHasTls, CULt, bin(cHasTls, Sub, I64, cObjV, cYs), cYsz), cObjY, bail);
 												var cYCur = load(cObjY, I64, cYTls, 0, 8, Opt.MFrame);
@@ -2725,8 +2738,8 @@ class MirJit {
 												var cOi = bin(cArrNn, Sub, I32, cSlVal, i32Const(cArrNn, JsObject.INLINE));
 												br(cArrNn, cmp(cArrNn, CULt, cOi, load(cArrNn, I32, cArr, 0, 4, Opt.MHdr)), cInB, bail);
 												var cData = load(cInB, I64, cArr, 8, 8, Opt.MHdr);
-												var cYs2 = load(cInB, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-												var cYsz2 = load(cInB, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+												var cYs2 = load(cInB, I64, load(cInB, I64, pCtx.id, CTX_YOUNG_START_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly);
+												var cYsz2 = bin(cInB, Sub, I64, load(cInB, I64, load(cInB, I64, pCtx.id, CTX_YOUNG_END_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly), cYs2);
 												br(cInB, cmp(cInB, CUGe, bin(cInB, Sub, I64, cBox, cYs2), cYsz2), cWbOk, cChkDY);
 												br(cChkDY, cmp(cChkDY, CULt, bin(cChkDY, Sub, I64, cData, cYs2), cYsz2), cWbOk, bail);
 												store(cWbOk, cData, cBox, 0, 8, Opt.MElem, un(cWbOk, ZExt, I64, cOi), 8);
@@ -3065,6 +3078,11 @@ class MirJit {
 							jmp(setRef(inBnd, data, elem, 0, boxRef, Opt.MElem), ovfWbOk);
 							jmp(ovfWbOk, putJoin);
 
+							// (without a loop: a full nursery is rare, a bail, so the function stays a leaf)
+							if (!loop) {
+								jmp(floatBlk, makeBail(p, sp));
+								curB = putJoin;
+							} else {
 							// Float path: mir_set_num(objSlot, slVal, liveTotal, valV) — ONLY roots/reloads live I64 refs!
 							hasGcCall = true;
 							var bRefsP = load(floatBlk, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
@@ -3097,6 +3115,7 @@ class MirJit {
 								var ph = emit(curB, Phi, I64);
 								ph.args = Vector.fromArrayCopy([pr.fastV, pr.fastV, pr.slowV]);
 								writeVar(pr.s, ph.id, true);
+							}
 							}
 							sp -= 2;
 						}
@@ -3350,11 +3369,14 @@ class MirJit {
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		if (hasGcCall && !loop) return rej('${b.name}:gc');
+		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
+		// bails all come before its first write)
+		if (hasSideEffect && !loop && lateBail) return rej('${b.name}:fx');
 		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
 		if (bridged * 32 > code.length) return rej('${b.name}:calls');
-		return new MirJob(mf, abi, nums, lc, lc + ms, !hasGcCall && !hasSideEffect);
+		return new MirJob(mf, abi, nums, lc, lc + ms, !hasGcCall && (!hasSideEffect || !loop));
 	}
 
 	// Execute a MirCompiled function on Frame `f`!

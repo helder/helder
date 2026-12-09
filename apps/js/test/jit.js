@@ -31,3 +31,28 @@ const odd = nums.slice()
 odd[150] = '5'
 odd[151] = {valueOf: () => 7}
 console.log(m, mixed(odd, out), Array.from(out).join())
+
+// a function that writes, without a loop, whose bails all come before its
+// write: a leaf compiled callers enter, which starts over on another shape
+function P(x) { this.x = x; this.y = 0 }
+P.prototype.set = function (v) { this.y = v }
+function both(o, v) { o.x = v; o.y = v * 1.5 }
+const ps = []
+for (let i = 0; i < 8; i++) ps.push(new P(i))
+function drive(n) {
+  let ty = 0
+  for (let r = 0; r < n; r++)
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i]
+      p.set(r & 1 ? r + 0.25 : r)
+      both(p, r)
+      ty += p.y
+    }
+  return ty
+}
+const ty = drive(400)
+const odd2 = {z: 1, y: 2}
+P.prototype.set.call(odd2, 3.5)
+const odd3 = Object.create({set y(v) { this.w = v }})
+P.prototype.set.call(odd3, 4)
+console.log(ty, odd2.y, odd3.w, JSON.stringify(odd3), ps[3].y)
