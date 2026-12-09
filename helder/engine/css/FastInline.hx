@@ -451,10 +451,12 @@ class FastInline {
 		return (a << 24) | (clamp255((r + m) * 255.0) << 16) | (clamp255((g + m) * 255.0) << 8) | clamp255((b + m) * 255.0);
 	}
 
-	static inline function clamp255(v:Float):Int {
-		var n = Math.round(v);
-		return n < 0 ? 0 : n > 255 ? 255 : n;
-	}
+	// (clamped before rounding: a huge value overflows Int)
+	static inline function clamp255(v:Float):Int
+		return v > 0 ? (v < 255 ? Math.round(v) : 255) : 0;
+
+	static inline function isDigit(c:Int):Bool
+		return c >= 48 && c <= 57;
 
 	static inline function hex1(c:Int):Int
 		return c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1;
@@ -485,6 +487,8 @@ class FastInline {
 			} else break;
 		}
 		if (p < e && StringTools.fastCodeAt(s, p) == ".".code) {
+			// (CSS has no "1.": the full parser decides)
+			if (p + 1 >= e || !isDigit(StringTools.fastCodeAt(s, p + 1))) return null;
 			p++;
 			var scale = 0.1;
 			while (p < e) {

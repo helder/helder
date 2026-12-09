@@ -345,7 +345,8 @@ class Shapes {
 	// its keys or its prototype: the sites' records of what they found
 	// beyond the receiver hold while it is the same)
 	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-	@:hxmc.export("helder_shapes_epoch")
+	// (kept: SlotsJit finds it by its symbol, which no DCE sees)
+	@:keep @:hxmc.export("helder_shapes_epoch")
 	#end
 	public static var epoch = 0;
 
