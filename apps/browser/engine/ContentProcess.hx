@@ -302,7 +302,8 @@ class ContentProcess {
 		}
 		Async.suspendCancellable(cont -> {
 			wakeCont = cont;
-			wakeTimer = Loop.current().at(haxe.Timer.stamp() + seconds, cont);
+			// (a headless build's loop keeps the run's clock, Time)
+			wakeTimer = Loop.current().at(#if helder.headless helder.core.async.Time.now #else haxe.Timer.stamp() #end + seconds, cont);
 			return _ -> {
 				if (wakeTimer != null) {
 					wakeTimer.close();
