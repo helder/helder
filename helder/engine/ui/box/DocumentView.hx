@@ -1102,6 +1102,8 @@ class DocumentView {
 			if (styles.extend(c.restyle)) tracked = styles.rules();
 		}
 		if (c.hosts.length > 0) styles.shadowed();
+		// (what was inserted and never styled: styled as its boxes are made, not again in the restyle)
+		var made = c.structure && c.added != null && !c.sheetsChanged && c.hosts.length == 0 ? unstyledIn(c.added) : null;
 		// (children inserted and removed: their boxes put in and taken out where they can be, only unspliceable parents rebuilt)
 		var structure = !c.structure ? NOTHING : c.added != null && c.taken != null && c.added.length + c.taken.length == 0 ? NOTHING : spliceOrRemake(c);
 		// (an attribute boxes are made from: the element's made again, but one of no box: a <script>'s src)
@@ -1120,7 +1122,7 @@ class DocumentView {
 			&& (sheetMarked == null || sheetMarked.length == 0) && styles.fastReady(c.restyle)) {
 			fastChanges = c;
 		}
-		var redo = restyle(marked, structure, c.svgDirty, fastChanges);
+		var redo = restyle(marked, structure, c.svgDirty, fastChanges, made);
 		// (inline <svg> mutations: refresh b.svg in place without rebuilding the document box tree)
 		if (redo < TREE && c.svgDirty.length > 0) redo = refreshSvgs(c.svgDirty, c.added, redo);
 		// (a text changed in place: its run's text, its blocks laid out again; empty/new text rebuilds only its parent)
@@ -1165,6 +1167,23 @@ class DocumentView {
 			}
 		}
 		return redo;
+	}
+
+	// (the elements of the inserted subtrees, but for shadow trees, that have no style yet; null: none)
+	function unstyledIn(added:Array<Node>):Null<ObjectMap<Element, Bool>> {
+		var out:Null<ObjectMap<Element, Bool>> = null;
+		for (n in added) {
+			if (n.nodeType != Node.ELEMENT_NODE || !n.isConnected || out != null && out.exists(cast n)) continue;
+			var m:Null<Node> = n;
+			while (m != null) {
+				if (m.nodeType == Node.ELEMENT_NODE && styles.cached(cast m) == null) (out ??= new ObjectMap()).set(cast m, true);
+				if (m.firstChild != null) m = m.firstChild else {
+					while (m != n && m.nextSibling == null) m = m.parentNode;
+					m = m == n ? null : m.nextSibling;
+				}
+			}
+		}
+		return out;
 	}
 
 	// (the hosts whose shadow trees changed, but for those in what was inserted: made with it)
@@ -1762,17 +1781,26 @@ class DocumentView {
 
 	// (the elements marked styled again, those their changes reach too, their
 	// boxes' styles swapped: what it takes, the most of it and redo)
-	function restyle(marked:Array<Element>, redo:Int, ?svgDirty:Array<Element>, ?fastChanges:DocumentChanges):Int {
+	// (made: elements styled for the first time as this update made their boxes, under their parents as they are now:
+	// styled again only where a parent's style changes; an animation's start as before)
+	function restyle(marked:Array<Element>, redo:Int, ?svgDirty:Array<Element>, ?fastChanges:DocumentChanges, ?made:ObjectMap<Element, Bool>):Int {
 		var olds = new ObjectMap<Element, BoxStyle>(), queued = new ObjectMap<Element, Bool>();
-		var toForget:Null<Array<Element>> = fastChanges != null ? [] : null;
+		if (redo >= TREE) made = null;
+		var toForget:Null<Array<Element>> = fastChanges != null || made != null ? [] : null;
 		for (el in marked) {
 			var o = styles.cached(el);
-			if (o != null) olds.set(el, o);
 			queued.set(el, true);
-			if (toForget != null && (!fastChanges.styleOld.exists(el) || fastChanges.otherDirty.exists(el))) toForget.push(el);
+			if (made != null && made.exists(el)) {
+				if (o == null || o.css == null || o.css.keyword(AnimationName) == "none") continue;
+				made.remove(el);
+			}
+			if (o != null) olds.set(el, o);
+			if (toForget != null && (fastChanges == null || !fastChanges.styleOld.exists(el) || fastChanges.otherDirty.exists(el))) toForget.push(el);
 		}
 		if (toForget == null) styles.forget(marked)
-		else if (toForget.length > 0) styles.forget(toForget);
+		else if (toForget.length > 0 || made != null) styles.forget(toForget);
+		// (the elements whose style changed: what was made under them styled again)
+		var changed = made == null ? null : new ObjectMap<Element, Bool>();
 		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), quiet = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
 		var levels = new ObjectMap<BoxStyle, ObjectMap<BoxStyle, Int>>();
 		var patched:Array<Box> = [];
@@ -1786,8 +1814,14 @@ class DocumentView {
 			}
 			if (depth >= rows.length) break;
 			var el = rows[depth][k++], old = olds.get(el);
-			// (an element never styled is under display: none, or new: an insertion's tree)
-			if (old == null) continue;
+			// (an element never styled is under display: none, or new: an insertion's tree, styled as it was made but
+			// where what it inherits changed since)
+			if (old == null) {
+				if (made == null || !made.exists(el) || !changed.exists(Slots.flatParentElement(el) ?? el)) continue;
+				old = styles.cached(el);
+				if (old == null) continue;
+				styles.drop(el);
+			}
 			var now:Null<BoxStyle> = null;
 			var fastMask = 0;
 			if (fastChanges != null && fastChanges.styleOld.exists(el) && !fastChanges.otherDirty.exists(el)) {
@@ -1824,6 +1858,7 @@ class DocumentView {
 				redo = regenerated(el, now, swaps, remade, redo);
 				continue;
 			}
+			if (changed != null) changed.set(el, true);
 			// (what paints other boxes' text or the canvas: the runs of the last paint not copied)
 			if (old.decorates() || now.decorates() || el == document.documentElement || el == document.body) spans.stale = true;
 			var level:Int;
