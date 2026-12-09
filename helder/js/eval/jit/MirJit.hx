@@ -977,6 +977,24 @@ class MirJit {
 		var loop = SlotsJit.codeHasLoop(b);
 		if (hasSideEffect && !loop) return rej('${b.name}:fx');
 		var live = Liveness.of(code, len, lc, spAt);
+		// (the ops in the deepest loops: between jumps back and their targets, inside the most of them; a loop
+		// around them runs once for many of their turns, as a setup loop before them does)
+		var depth = new Vector<Int>(len);
+		for (i in 0...len) depth[i] = 0;
+		for (q in 0...len) {
+			if (spAt[q] < 0) continue;
+			var t = switch code[q] {
+				case JsOp.goto_ | JsOp.if_false | JsOp.if_true: code[q + 1];
+				case JsOp.cmp_jump: code[q + 3];
+				case JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump: code[q + 5];
+				case _: len;
+			}
+			for (i in t...q + 1) depth[i]++;
+		}
+		var deepest = 0;
+		for (d in depth) if (d > deepest) deepest = d;
+		var inLoop = new Vector<Bool>(len);
+		for (i in 0...len) inLoop[i] = deepest > 0 && depth[i] == deepest;
 
 		// (the op that pushed the value at stack position pos as op p sees it, in p's block: -1 when unknown)
 		var order = [for (p in 0...len) if (spAt[p] >= 0) p];
@@ -1876,6 +1894,7 @@ class MirJit {
 			// invokes mir_call(op, liveTotal, p + 1, 5, liveTotal), checks throw, and reloads live refs.
 			function emitMirStep(stepOp:Int, stepPc:Int, liveTotal:Int, reloadEnd:Int):Int {
 				hasGcCall = true;
+				if (inLoop[stepPc]) bridged++;
 				var bRefsP = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
 				var cOne = i32Const(curB, 1), cZero = i32Const(curB, 0);
 				var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0, maskHi1 = 0;
@@ -3331,7 +3350,8 @@ class MirJit {
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		if (hasGcCall && !loop) return rej('${b.name}:gc');
-		// (a call through mir_call costs ~45 ns more than SlotsJit's: MirJit pays where each has 32 words of the
+		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
+		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
 		if (bridged * 32 > code.length) return rej('${b.name}:calls');
 		return new MirJob(mf, abi, nums, lc, lc + ms, !hasGcCall && !hasSideEffect);
