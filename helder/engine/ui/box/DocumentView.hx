@@ -1062,6 +1062,8 @@ class DocumentView {
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
 		recount();
+		// (what was inserted and never styled: styled as its controls and boxes are made, not again in the restyle)
+		var made = c.structure && c.added != null && !c.sheetsChanged && c.hosts.length == 0 ? unstyledIn(c.added) : null;
 		if (controls != null && (c.controlsAll || c.controlNodes.length > 0)) {
 			if (c.controlsAll) {
 				quietly(document);
@@ -1102,8 +1104,6 @@ class DocumentView {
 			if (styles.extend(c.restyle)) tracked = styles.rules();
 		}
 		if (c.hosts.length > 0) styles.shadowed();
-		// (what was inserted and never styled: styled as its boxes are made, not again in the restyle)
-		var made = c.structure && c.added != null && !c.sheetsChanged && c.hosts.length == 0 ? unstyledIn(c.added) : null;
 		// (children inserted and removed: their boxes put in and taken out where they can be, only unspliceable parents rebuilt)
 		var structure = !c.structure ? NOTHING : c.added != null && c.taken != null && c.added.length + c.taken.length == 0 ? NOTHING : spliceOrRemake(c);
 		// (an attribute boxes are made from: the element's made again, but one of no box: a <script>'s src)
