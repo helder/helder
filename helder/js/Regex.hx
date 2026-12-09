@@ -642,10 +642,38 @@ class Regex {
 	public static function pristine(r:Dynamic):Bool
 		return Std.isOfType(r, JsRegExp) && (r : JsRegExp).shape == plain && (r : JsRegExp).proto == RegExpProto && untouched();
 
-	static function untouched():Bool return same(RegExpProto.getOwn("exec"), execFn) && same(RegExpProto.getOwn("flags"), flagsOf);
+	static function untouched():Bool {
+		var p = RegExpProto;
+		if (!slotsKnown(p)) return same(p.getOwn("exec"), execFn) && same(p.getOwn("flags"), flagsOf);
+		return execSlot >= 0 && flagsSlot >= 0 && same(p.getSlot(execSlot), execFn) && same(p.getSlot(flagsSlot), flagsOf);
+	}
 
 	// (its Symbol.replace the built-in one: String's replace goes straight to it)
-	public static function replaces():Bool return same(RegExpProto.getOwn(Symbols.replace), replaceFn);
+	public static function replaces():Bool {
+		var p = RegExpProto;
+		if (!slotsKnown(p)) return same(p.getOwn(Symbols.replace), replaceFn);
+		return replaceSlot >= 0 && same(p.getSlot(replaceSlot), replaceFn);
+	}
+
+	// (the prototype's slots of exec, flags and Symbol.replace, found again
+	// when its shape or a dictionary's version changes: each call one read)
+	static var protoShape:Shape = null;
+	static var protoVersion = -1;
+	static var execSlot = -1;
+	static var flagsSlot = -1;
+	static var replaceSlot = -1;
+
+	static function slotsKnown(p:JsObject):Bool {
+		if (p.layout != null) return false;
+		var sh = p.shape;
+		if (sh == protoShape && sh.version == protoVersion) return true;
+		protoShape = sh;
+		protoVersion = sh.version;
+		execSlot = sh.slotOf("exec");
+		flagsSlot = sh.slotOf("flags");
+		replaceSlot = sh.slotOf(Symbols.replace);
+		return true;
+	}
 
 	static function captures(r:JsRegExp, s:String, caps:Array<Int>):Array<Dynamic>
 		return [for (g in 0...r.compiled.groups + 1) caps[2 * g] < 0 ? undef() : s.substring(caps[2 * g], caps[2 * g + 1])];

@@ -125,6 +125,14 @@ class Proxies {
 
 	static function accessor(d:Dynamic):Bool return has(d, "get") || has(d, "set");
 
+	// (the target's own k configurable, or none: nothing for a trap's result
+	// to be checked against, and no descriptor made to find so)
+	static function loose(t:JsObject, k:String):Bool {
+		if (t.bits & JsObject.PROXY != 0) return false;
+		if (t.hasOwn(k)) return t.attr(k) & Attr.LOCKED == 0;
+		return !hasOwnKey(t, k);
+	}
+
 	static function frozenData(d:Dynamic):Bool return !absent(d) && !flag(d, "configurable") && !accessor(d) && !flag(d, "writable");
 
 	// ---- the internal methods
@@ -265,7 +273,8 @@ class Proxies {
 	public static function read(p:JsObject, k:String, receiver:Dynamic):Dynamic {
 		var h = trap(p, "get");
 		if (h.trap == null) return getKey(h.target, k, receiver);
-		var r = call(h.trap, h.handler, [h.target, jsKey(k), receiver]);
+		var r = call3(h.trap, h.handler, h.target, jsKey(k), receiver);
+		if (loose(h.target, k)) return r;
 		var t = own(h.target, k);
 		if (!absent(t) && !flag(t, "configurable")) {
 			if (frozenData(t) && !sameValue(r, field(t, "value")))
@@ -280,6 +289,7 @@ class Proxies {
 		var h = trap(p, "set");
 		if (h.trap == null) return Lib.setResult(h.target, k, v, receiver);
 		if (!Seed.truth(call(h.trap, h.handler, [h.target, jsKey(k), v, receiver]))) return false;
+		if (loose(h.target, k)) return true;
 		var t = own(h.target, k);
 		if (!absent(t) && !flag(t, "configurable")) {
 			if (frozenData(t) && !sameValue(v, field(t, "value")))
