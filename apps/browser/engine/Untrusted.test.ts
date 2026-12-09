@@ -68,3 +68,16 @@ describe("LocalStores", () => {
 		SiteStore.deleteDirRecursive(root);
 	});
 });
+
+describe("Untrusted.cdp", () => {
+	test("a Fix this link reaches its page's domains alone", () => {
+		equals(Untrusted.cdp('{"id":1,"method":"Runtime.evaluate","params":{"expression":"1"}}'), null);
+		equals(Untrusted.cdp('{"id":2,"method":"DOM.getDocument"}'), null);
+		const refused = (text: string) => JSON.parse(Untrusted.cdp(text) ?? "{}");
+		equals(refused('{"id":3,"method":"Target.attachToTarget","params":{"targetId":"2"}}').error.code, -32601);
+		equals(refused('{"id":4,"method":"Browser.close"}').id, 4);
+		equals(refused('{"id":5,"method":"Runtime.evaluate","sessionId":"s1"}').id, 5);
+		equals(refused('{"id":6,"method":"Runtimes.evaluate"}').id, 6);
+		equals(refused("[").id, 0);
+	});
+});

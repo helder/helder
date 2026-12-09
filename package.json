@@ -66,7 +66,8 @@
     "bench:browser": "node tests/bench/browser.mjs",
     "bench:headless": "node tests/bench/headless.mjs --vs-chrome",
     "helder": "node helder/tools/cli/run.mjs",
-    "browser": "HXMC_SYMBOLS=1 bun run helder run apps/browser"
+    "browser": "HXMC_SYMBOLS=1 bun run helder run apps/browser",
+    "browser:fix": "node apps/browser/fix.mjs"
   },
   "dependencies": {
     "@hxmc/cli": "0.1.0-nightly.20261208.206487e"

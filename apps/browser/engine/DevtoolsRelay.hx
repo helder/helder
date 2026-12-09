@@ -19,12 +19,6 @@ class DevtoolsRelay {
 
 	static var nextId = 1;
 
-	// (what a scoped relay passes on: the page's own domains)
-	static final PAGE_DOMAINS = [
-		"Accessibility", "Animation", "CSS", "Console", "DOM", "DOMDebugger", "DOMSnapshot", "Debugger", "Emulation", "HeapProfiler", "Input",
-		"Inspector", "LayerTree", "Log", "Memory", "Network", "Overlay", "Page", "Performance", "Profiler", "Runtime", "Schema"
-	];
-
 	final server:Server;
 	final path:String;
 	final proc:SiteProcess;
@@ -82,19 +76,9 @@ class DevtoolsRelay {
 		clients.set(id, send);
 		var text;
 		while ((text = try ws.receive() catch (_:haxe.Exception) null) != null && clients.exists(id)) {
-			var refused = scoped ? refuse(text) : null;
+			var refused = scoped ? Untrusted.cdp(text) : null;
 			if (refused != null) send(refused) else proc.send({t: "cdp", pid: pageId, cid: id, text: text});
 		}
 		if (clients.remove(id)) proc.send({t: "cdp_end", cid: id});
-	}
-
-	// a scoped relay's answer to what it doesn't pass on, null for what it does
-	public static function refuse(text:String):Null<String> {
-		var msg:Dynamic = try haxe.Json.parse(text) catch (_:Dynamic) null;
-		var method:Null<String> = msg == null ? null : Std.isOfType(msg.method, String) ? msg.method : null;
-		var domain = method == null ? "" : method.split(".")[0];
-		if (method != null && msg.sessionId == null && PAGE_DOMAINS.contains(domain)) return null;
-		var id:Dynamic = msg == null || !Std.isOfType(msg.id, Int) ? 0 : msg.id;
-		return haxe.Json.stringify({id: id, error: {code: -32601, message: '${method ?? "message"}: not available on this tab\'s link'}});
 	}
 }

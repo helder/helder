@@ -72,4 +72,17 @@ class Untrusted {
 			case _: true;
 		}
 	}
+
+	// (what a scoped DevtoolsRelay passes on: the page's own domains)
+	static final PAGE_DOMAINS = words("Accessibility Animation CSS Console DOM DOMDebugger DOMSnapshot Debugger Emulation HeapProfiler Input Inspector LayerTree Log Memory Network Overlay Page Performance Profiler Runtime Schema");
+
+	// A message to a scoped DevtoolsRelay (Change Helder's agent): null, passed on to its page; else the answer
+	// refusing it (a session's: another target's; Target, Browser and the rest: beyond the page)
+	@:typescript public static function cdp(text:String):Null<String> {
+		var msg:Dynamic = try Json.parse(text) catch (_:Dynamic) null;
+		var method:Null<String> = msg != null && Std.isOfType(msg.method, String) ? msg.method : null;
+		if (method != null && msg.sessionId == null && PAGE_DOMAINS.exists(method.split(".")[0])) return null;
+		var id:Int = msg != null && Std.isOfType(msg.id, Int) ? msg.id : 0;
+		return Json.stringify({id: id, error: {code: -32601, message: '${method ?? "message"}: not on this tab\'s link'}});
+	}
 }
