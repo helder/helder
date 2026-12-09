@@ -344,8 +344,10 @@ class Shapes {
 	// (changed whenever an object a site read through, a prototype, changes
 	// its keys or its prototype: the sites' records of what they found
 	// beyond the receiver hold while it is the same)
-	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-	// (kept: SlotsJit finds it by its symbol, which no DCE sees)
+	// (kept: SlotsJit finds it by its symbol, which no DCE sees; on every
+	// native target, since a module typed for the host (SlotsJit's) can link
+	// into a build that names its target)
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	@:keep @:hxmc.export("helder_shapes_epoch")
 	#end
 	public static var epoch = 0;

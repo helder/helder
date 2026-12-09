@@ -26,8 +26,9 @@ class SiteProcessTrial {
 		}, 100, 100, 1, true, false, true);
 	}
 
-	@:typescript public function say(line:String):Void
-		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi") @:privateAccess proc.handleMessage(line) #end;
+	@:typescript public function say(line:String):Void {
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi") @:privateAccess proc.handleMessage(line); #end
+	}
 
 	// what got through to the tab
 	@:typescript public function heard():String
