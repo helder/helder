@@ -67,8 +67,8 @@ class SiteProcess {
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	var databases:Null<IdbServer> = null;
 	#end
-	// what the tab's devtools is sent
-	public var onCdp:Null<(pageId:Int, client:Int, text:String) -> Void> = null;
+	// what the tabs' devtools are sent (each relay its own clients')
+	public final onCdp:Array<(pageId:Int, client:Int, text:String) -> Void> = [];
 	final frameDir:String;
 	final reportsDir:String;
 	final writeQueue:Array<Outgoing> = [];
@@ -422,7 +422,7 @@ class SiteProcess {
 				if (url != "" && SiteKey.ofUrl(url) != siteKey && url != navigations.get(pageId)?.url) Reflect.deleteField(msg, "url");
 				cb.onState(msg);
 			case "cdp":
-				if (onCdp != null && msg.text != null) onCdp(pageId, msg.cid ?? 0, msg.text);
+				if (msg.text != null) for (f in onCdp.copy()) f(pageId, msg.cid ?? 0, msg.text);
 			case "link":
 				if (Untrusted.opens(url, siteKey)) cb.onLink(url, msg.newTab == true, submitted(msg, pageId));
 			case "frame_nav":
