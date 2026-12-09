@@ -37,6 +37,12 @@ into what you build there.
 - `bun run browser:fix <build folder>` builds the browser for this machine,
   opens it once on a test page, and only then puts the app and
   `build.json` in the folder. That is what the browser picks up.
+- `bun run browser:probe <url> [steps...]` runs a page in this checkout's
+  browser as a tab's content process does: `--eval`, `--click`, `--key`,
+  `--type`, `--wait` and `--shot` steps, the page's errors, uncaught
+  exceptions (with their stack) and console errors printed as they come
+  (`apps/browser/probe.mjs`). Use it to see the bug before changing
+  anything, and the fix after, on the page or a small copy of what it does.
 - `bun run test` runs the unit tests. Sharing a change upstream is a pull
   request to helder/helder.
 
