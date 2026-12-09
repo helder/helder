@@ -21,6 +21,13 @@ function tests() {
 			t.doc.getElementById("r1").setState(ElementState.HOVER, true);
 			equals(ids(t.r), ["r1", "c1"]);
 		});
+		test("a class over a subject of a state alone: what is in that state in its subtree, not all of it", () -> {
+			var t = tracked("<ul><li id=a><div id=d><input id=i><label id=l></label></div></li></ul>", ".done > div > :focus, .done label");
+			t.doc.getElementById("i").setState(ElementState.FOCUS, true);
+			t.r.clear();
+			t.doc.getElementById("a").className = "done";
+			equals(ids(t.r), ["a", "i", "l"]);
+		});
 		test("a class in the subject: the element alone", () -> {
 			var t = tracked("<p id=a></p><p id=b></p>", ".x");
 			t.doc.getElementById("a").className = "x";

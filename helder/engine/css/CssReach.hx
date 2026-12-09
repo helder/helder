@@ -6,8 +6,10 @@ import helder.engine.dom.Element;
 
 // The elements some selectors' subjects may be, by what each subject
 // compound asks of one: an id, else a class, a tag or an attribute (one is
-// enough: without it the selector matches neither before nor after); all,
-// where one asks none (`*`, a pseudo-class alone). CssInvalidation's, for
+// enough: without it the selector matches neither before nor after), else
+// a state (`:focus`: the elements in it now; one that left it is restyled by
+// that change); all, where one asks none (`*`, another pseudo-class
+// alone). CssInvalidation's, for
 // what a change restyles past its element: a bit a name, numbered by its
 // CssKeys, so that joining many is cheap.
 class CssReach {
@@ -23,9 +25,12 @@ class CssReach {
 	// what a compound asks of its element, the rarest first: one of these (:is()'s selectors one each; null: nothing
 	// that is)
 	public static function subject(c:CssCompound):Null<Array<CssSimple>> {
-		var best:Null<Array<CssSimple>> = null, rank = 0;
+		var best:Null<Array<CssSimple>> = null, rank = 0, state:Null<CssSimple> = null;
 		for (x in c) {
 			switch x {
+				case Pseudo(State(_, _)):
+					state = x;
+					continue;
 				case Pseudo(Is(l) | Where(l)) if (rank < 2):
 					var any:Null<Array<CssSimple>> = [];
 					for (s in l) {
@@ -51,7 +56,7 @@ class CssReach {
 				rank = r;
 			}
 		}
-		return best;
+		return best == null && state != null ? [state] : best;
 	}
 
 	// (the subjects' numbers; null: any element)
@@ -105,6 +110,7 @@ class CssReach {
 		for (c in CssReads.tokens(el)) if (at(keys.classes.get(c))) return true;
 		if (keys.attributes.length > 0 && el.hasAttributes())
 			for (i in 0...keys.attributes.length) if (at(keys.numbers[i]) && el.hasAttribute(keys.attributes[i])) return true;
+		if (el.state != 0) for (i in 0...keys.states.length) if (el.state & keys.states[i] != 0 && at(keys.stateNumbers[i])) return true;
 		return false;
 	}
 }
@@ -117,6 +123,9 @@ class CssKeys {
 	public final tags = new Map<String, Int>();
 	public final attributes:Array<String> = [];
 	public final numbers:Array<Int> = [];
+	// (the state bits a subject asks, each a number)
+	public final states:Array<Int> = [];
+	public final stateNumbers:Array<Int> = [];
 
 	var count = 0;
 
@@ -137,6 +146,13 @@ class CssKeys {
 					numbers.push(count++);
 				}
 				out.push(numbers[i]);
+			case Pseudo(State(bits, _)):
+				var i = states.indexOf(bits);
+				if (i < 0) {
+					i = states.push(bits) - 1;
+					stateNumbers.push(count++);
+				}
+				out.push(stateNumbers[i]);
 			case _: return null;
 		}
 		return out;

@@ -148,6 +148,33 @@ function tests() {
 			equals(v.boxesOf(li).length > 0, true);
 			equals(v.boxesOf(el(v, "p"))[0] == p, true);
 		});
+		test("children inserted under a parent restyled with them inherit its new style", () -> {
+			for (first in [true, false]) {
+				var v = live('<style>#d { color: #111 } #d.on { color: #eee } #d.on b { color: #0f0 }</style><div id=d><p>a</p></div>');
+				var d = el(v, "d"), p = v.document.createElement("p"), s = v.document.createElement("span"), b = v.document.createElement("b");
+				s.append(v.document.createTextNode("x"));
+				b.append(v.document.createTextNode("y"));
+				p.append(s, b);
+				if (first) d.className = "on";
+				d.append(p);
+				if (!first) d.className = "on";
+				v.update();
+				equals(v.boxesOf(s.firstChild)[0].style.text.colour & 0xFFFFFF, 0xEEEEEE);
+				equals(v.boxesOf(b.firstChild)[0].style.text.colour & 0xFFFFFF, 0x00FF00);
+			}
+		});
+		test("children inserted restyle the siblings they change, and are styled as a fresh document is", () -> {
+			var v = live('<style>li { color: #111 } li:last-child { color: #eee } li + li > i { color: #0f0 }</style><ul id=u><li id=a>a</li></ul>');
+			var li = v.document.createElement("li"), i = v.document.createElement("i");
+			i.append(v.document.createTextNode("b"));
+			li.append(i);
+			el(v, "u").append(li);
+			v.update();
+			equals(v.boxesOf(el(v, "a").firstChild)[0].style.text.colour & 0xFFFFFF, 0x111111);
+			equals(v.boxesOf(i.firstChild)[0].style.text.colour & 0xFFFFFF, 0x00FF00);
+			var fresh = live('<style>li { color: #111 } li:last-child { color: #eee } li + li > i { color: #0f0 }</style><ul id=u><li id=a>a</li><li><i>b</i></li></ul>');
+			equals(styles(v), styles(fresh));
+		});
 		test("a tree made again keeps nothing of the one before: its styles' inline styles made again with it", () -> {
 			var v = live('<style>body { font: 10px/1 Ahem }</style><p id=p>a <b id=b>b</b> c</p>');
 			// (made again as a change it can't splice makes it, its elements' styles kept)
@@ -462,6 +489,22 @@ private function live(body:String):DocumentView {
 
 private function el(v:DocumentView, id:String):Element
 	return v.document.getElementById(id);
+
+// (every box's node and colour, in the tree's order)
+private function styles(v:DocumentView):String {
+	var out = [];
+	function walk(b:Box) {
+		var n = BoxTree.nodeOf(b);
+		out.push((n == null ? "-" : n.nodeName) + " " + StringTools.hex(b.style.text.colour, 8));
+		var c = b.first;
+		while (c != null) {
+			walk(c);
+			c = c.next;
+		}
+	}
+	walk(v.tree.root);
+	return out.join("\n");
+}
 
 // (every box fragment's place and size, in the tree's order of its fragments)
 private function geometry(v:DocumentView):String {
