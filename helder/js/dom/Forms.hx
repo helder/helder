@@ -839,7 +839,8 @@ class Forms {
 			enumerated(h, "enterKeyHint", "enterkeyhint", ["enter", "done", "go", "next", "previous", "search", "send"], "");
 			enumerated(h, "inputMode", "inputmode", ["none", "text", "tel", "url", "email", "numeric", "decimal", "search"], "");
 			string(h, "accessKey", "accesskey");
-			string(h, "nonce", "nonce");
+			// (its [[CryptographicNonce]]: the attribute's until CSP hides it)
+			attr(h, "nonce", t -> element(t).nonce, (t, v) -> element(t).nonce = str(v));
 			boolean(h, "autofocus", "autofocus");
 			Events.handler(h, "oninvalid", "invalid");
 		}

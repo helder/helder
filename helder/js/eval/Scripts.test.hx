@@ -2,6 +2,10 @@ package helder.js.eval;
 
 import helder.tools.test.Test;
 
+// (a page with policies left as the scripts' document would hold them over later tests)
+function clean()
+	helder.js.dom.Dom.adopt(helder.engine.dom.Dom.parse(""));
+
 function tests() {
 	describe("Scripts", () -> {
 		test("a page's scripts, handlers and modules run", () -> {
@@ -25,6 +29,147 @@ function tests() {
 			equals(a.textContent, "start inline src module util 2 load dynamic 2");
 			helder.js.dom.Dom.click(cast b);
 			equals(b.textContent, "clicked click src number");
+		});
+
+		test("a page's content security policy and integrity", () -> {
+			var files = [
+				"https://a.test/ok.js" => "out('src');",
+				"https://b.test/no.js" => "out('foreign');",
+				"https://a.test/sri.js" => "out('tampered');",
+				"https://a.test/m.mjs" => "out('module');"
+			];
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' https://a.test/ok.js https://a.test/sri.js https://a.test/m.mjs">
+				<script nonce="n">var log = []; function out(s) { log.push(s); document.getElementById("a").textContent = log.join(" ") }</script>
+				</head><body><p id="a"></p>
+				<script>out("inline")</script>
+				<script src="ok.js"></script>
+				<script src="https://b.test/no.js"></script>
+				<script src="sri.js" integrity="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="></script>
+				<script type="module" src="m.mjs"></script>
+				<script nonce="n">out(document.scripts[0].getAttribute("nonce") === "" ? "hidden" : "shown")</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/index.html", url -> files.get(url));
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "src shown module");
+			clean();
+		});
+
+		test("a violation's securitypolicyviolation event", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'report-sample\'">
+				<script nonce="n">
+					var seen = [];
+					document.addEventListener("securitypolicyviolation", e => document.getElementById("a").textContent = [e.target.id, e.blockedURI,
+						e.effectiveDirective, e.violatedDirective, e.disposition, e.sample, e.bubbles, e.composed, e.isTrusted,
+						e instanceof SecurityPolicyViolationEvent].join());
+				</script>
+				</head><body><p id="a"></p>
+				<script id="s">out("inline")</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/index.html", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "s,inline,script-src-elem,script-src-elem,enforce,out(\"inline\"),true,true,true,true");
+			clean();
+		});
+
+		test("eval, Function and string timers wait on 'unsafe-eval'", () -> {
+			var page = csp -> '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="$csp">
+				</head><body><p id="a"></p>
+				<script nonce="n">
+					var out = [];
+					function attempt(f) { try { out.push(f()) } catch (e) { out.push(e.name) } }
+					attempt(() => eval("1 + 1"));
+					attempt(() => (0, eval)("2 + 2"));
+					attempt(() => new Function("return 3")());
+					setTimeout("out.push(4)");
+					setTimeout(() => document.getElementById("a").textContent = out.join());
+				</script>
+			</body></html>';
+			var blocked = Scripts.load(page("script-src \'nonce-n\'"), "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(blocked.getElementById("a").textContent, "EvalError,EvalError,EvalError");
+			var allowed = Scripts.load(page("script-src \'nonce-n\' \'unsafe-eval\'"), "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(allowed.getElementById("a").textContent, "2,4,3,4");
+			clean();
+		});
+
+		test("style-src: a style element's nonce", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="style-src \'nonce-n\'">
+				<style>#a { color: rgb(255, 0, 0) }</style>
+				<style nonce="n">#b { color: rgb(0, 128, 0) }</style>
+				</head><body><p id="a"></p><p id="b"></p>
+				<script>
+					var a = document.getElementById("a"), b = document.getElementById("b");
+					a.textContent = getComputedStyle(a).color + " " + getComputedStyle(b).color;
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "rgb(0, 0, 0) rgb(0, 128, 0)");
+			clean();
+		});
+
+		test("connect-src: fetch and XMLHttpRequest", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="connect-src \'none\'">
+				</head><body><p id="a"></p>
+				<script>
+					var out = document.getElementById("a"), x = new XMLHttpRequest();
+					x.open("GET", "data:text/plain,x", false);
+					try { x.send() } catch (e) { out.textContent += e.name + " " }
+					fetch("data:text/plain,x").then(() => out.textContent += "fetched", e => out.textContent += e.name);
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "NetworkError TypeError");
+			clean();
+		});
+
+		test("script-src-attr and style-src-attr: handlers and style attributes", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="script-src \'nonce-n\'; style-src \'self\'">
+				</head><body><p id="a" style="color: rgb(255, 0, 0)" onclick="this.title = \'clicked\'"></p><p id="b"></p>
+				<script nonce="n">
+					var a = document.getElementById("a"), b = document.getElementById("b");
+					a.click();
+					b.style.color = "rgb(0, 128, 0)";
+					a.textContent = [a.title, a.onclick, getComputedStyle(a).color, a.style.color, getComputedStyle(b).color].join();
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, ",,rgb(0, 0, 0),,rgb(0, 128, 0)");
+			clean();
+		});
+
+		test("base-uri and form-action", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="base-uri \'self\'; form-action \'none\'">
+				<base href="https://b.test/">
+				</head><body><p id="a"></p><form action="/go"><button>go</button></form>
+				<script>
+					var seen = [];
+					document.addEventListener("securitypolicyviolation", e => {
+						seen.push(e.effectiveDirective);
+						document.getElementById("a").textContent = document.baseURI + " " + seen.join();
+					});
+					document.baseURI;
+					document.querySelector("button").click();
+				</script>
+			</body></html>';
+			var submitted = false, was = helder.engine.dom.Forms.onSubmit;
+			helder.engine.dom.Forms.onSubmit = (_, _) -> submitted = true;
+			var doc = Scripts.load(html, "https://a.test/page", _ -> null);
+			helder.js.Promises.runEventLoop();
+			helder.engine.dom.Forms.onSubmit = was;
+			equals(doc.getElementById("a").textContent, "https://a.test/page base-uri,form-action");
+			equals(submitted, false);
+			clean();
 		});
 
 		test("a page's scripts can use fetch, Headers, Request, and Response", () -> {
@@ -204,6 +349,84 @@ function tests() {
 			var doc = Scripts.load(html, "https://site.example/", url -> files.get(url));
 			helder.js.Promises.runEventLoop();
 			equals(doc.getElementById("out").textContent, "inline|ext:s2|s2-load|s3-err|mod|s4-load|data|sup:true,true,true,false");
+		});
+		test("inserted scripts with async false run in insertion order, fetched in any", () -> {
+			var files = [for (n in ["a", "b", "c"]) 'https://site.example/$n.js' => 'document.getElementById("out").textContent += "$n"'];
+			var waiting = new Map<String, Void->Void>(), was = Scripts.prefetch;
+			Scripts.prefetch = (url, run, _) -> {
+				waiting.set(url, run);
+				return true;
+			};
+			try {
+				var html = '<!doctype html><html><body><p id="out"></p><p id="async"></p><script>
+					const flags = [];
+					for (const [n, async] of [["a", false], ["b", false], ["c", true]]) {
+						const s = document.createElement("script");
+						flags.push(s.async);
+						s.async = async;
+						flags.push(s.async);
+						s.src = n + ".js";
+						document.head.appendChild(s);
+					}
+					document.getElementById("async").textContent = flags.join();
+				</script></body></html>';
+				var doc = Scripts.load(html, "https://site.example/", url -> files.get(url));
+				var out = doc.getElementById("out");
+				waiting["https://site.example/b.js"]();
+				waiting["https://site.example/c.js"]();
+				equals(out.textContent, "c");
+				waiting["https://site.example/a.js"]();
+				equals(out.textContent, "cab");
+				equals(doc.getElementById("async").textContent, "true,false,true,false,true,true");
+				Scripts.prefetch = was;
+			} catch (e:Dynamic) {
+				Scripts.prefetch = was;
+				throw e;
+			}
+		});
+		test("inserted scripts with async false keep their order when one's fetch lets the next ones in", () -> {
+			var files = [for (n in ["a", "b", "c"]) 'https://site.example/$n.js' => 'document.getElementById("out").textContent += "$n"'];
+			var waiting = new Map<String, Void->Void>(), was = Scripts.prefetch;
+			Scripts.prefetch = (url, run, _) -> {
+				waiting.set(url, run);
+				return true;
+			};
+			// (a's source waited for in a nested loop, as Resources.sync does, where c comes)
+			function fetch(url:String) {
+				if (StringTools.endsWith(url, "a.js")) waiting["https://site.example/c.js"]();
+				return files.get(url);
+			}
+			try {
+				var html = '<!doctype html><html><head></head><body><p id="out"></p><script>
+					for (const n of ["a", "b", "c"]) {
+						const s = document.createElement("script");
+						s.src = n + ".js";
+						s.async = false;
+						document.head.insertBefore(s, document.head.firstChild);
+					}
+				</script></body></html>';
+				var doc = Scripts.load(html, "https://site.example/", fetch);
+				var out = doc.getElementById("out");
+				waiting["https://site.example/b.js"]();
+				waiting["https://site.example/a.js"]();
+				equals(out.textContent, "abc");
+				Scripts.prefetch = was;
+			} catch (e:Dynamic) {
+				Scripts.prefetch = was;
+				throw e;
+			}
+		});
+		test("an exception a script threw, told as a line: what it is and where", () -> {
+			var lines = [], was = helder.js.dom.Dom.uncaught;
+			helder.js.dom.Dom.uncaught = line -> lines.push(line);
+			try {
+				Scripts.load('<!doctype html><script>\nfunction f() { null.x }\nf()</script>', "https://site.example/", _ -> null);
+				helder.js.dom.Dom.uncaught = was;
+			} catch (e:Dynamic) {
+				helder.js.dom.Dom.uncaught = was;
+				throw e;
+			}
+			equals(lines, ["Uncaught TypeError: Cannot read properties of null (reading 'x') (at f (https://site.example/:2:16))"]);
 		});
 		test("WPT Document collections (scripts, images, links, embeds, plugins, anchors) and attributes (referrer, visibilityState, hidden)", () -> {
 			var html = '<!doctype html><html><body>

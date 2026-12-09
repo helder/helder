@@ -100,6 +100,23 @@ class Desktop {
 		return 0;
 	}
 
+	// `--target windows-* --bundle`: the .exe a package holds, unsigned, unzipped (-o: its path; else bin/<target>/<Label>.exe)
+	@:coroutine public static function windowsApp(e:Entry, target:String, ?out:String):Int {
+		var o = App.ios(e.name, e.config);
+		e.target = target;
+		var exe = e.out(target);
+		try {
+			if (!BuildCommand.build(e, exe, Release).ok) return 1;
+			var file = Entry.clean(out ?? '${e.root}/bin/$target/${o.label}.exe');
+			File.saveBytes(file, windowsExe(e, File.getBytes(exe)));
+			Term.out(Style.status("made", Ok, Style.path(file) + Style.dim(Style.sep() + BuildCommand.size(file))));
+		} catch (err:Dynamic) {
+			Term.err(Style.status("error", Fail, Std.string(err)));
+			return 1;
+		}
+		return 0;
+	}
+
 	// a directory's files as zip entries under prefix (executables 0755, the rest 0644; deflated)
 	public static function tree(dir:String, prefix:String):Array<ZipEntry> {
 		var out:Array<ZipEntry> = [];

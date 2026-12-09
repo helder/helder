@@ -123,6 +123,17 @@ function tests() {
 			equals(doc.getElementById("x").innerHTML, "1");
 			equals(d.innerHTML, "<p><b id=\"x\">1</b></p><p><b id=\"x\">2</b>3</p>");
 		});
+		test("an element's interface and kind by its tag's number, else by its name", () -> {
+			var doc = Dom.parse("<div id=d></div>"), d = doc.getElementById("d");
+			d.innerHTML = "<form><input type=RADIO name=r checked><input type=Radio name=r checked><input type=radios name=r checked></form><textarea></textarea><canvas></canvas><progress></progress><svg><style></style><input></svg>";
+			var inputs = d.getElementsByTagName("input");
+			equals([for (i in 0...3) (cast inputs.item(i) : HTMLInputElement).checked], [false, true, true]);
+			equals(Std.isOfType(d.getElementsByTagName("textarea").item(0), HTMLTextAreaElement), true);
+			equals(Std.isOfType(d.getElementsByTagName("canvas").item(0), HTMLCanvasElement), true);
+			equals(Std.isOfType(doc.createElement("CANVAS"), HTMLCanvasElement), true);
+			var flags = [for (n in ["progress", "style", "input"]) d.getElementsByTagName(n).item(n == "input" ? 3 : 0).nodeFlags];
+			equals([flags[0] & Node.FLAG_CONTROL != 0, flags[1] & Node.FLAG_SHEET != 0, flags[2] & Node.FLAG_CONTROL != 0], [true, true, false]);
+		});
 		test("a template patches its markers' range", () -> {
 			var doc = Dom.parse("<div id=d><?start name='a'?>old<?end?></div><template for=a><b>new</b></template>");
 			equals(doc.getElementById("d").innerHTML, "<b>new</b>");

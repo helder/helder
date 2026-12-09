@@ -174,8 +174,9 @@ class Borders {
 			r:Null<Array<Float>>, ends = true) {
 		var t = widths[0], rt = widths[1], b = widths[2], l = widths[3];
 		var visible = [for (k in 0...4) widths[k] > 0 && styles[k] != "none" && styles[k] != "hidden" && colors[k] >>> 24 != 0];
-		// (one solid colour: a side without a width leaves nothing between the two curves)
-		var first = visible.indexOf(true), same = first >= 0;
+		// (one solid colour: a side without a width leaves nothing between the two curves; square, a ring with a
+		// side missing is drawn by its sides instead: its edges met there, a PDF's rasteriser drew a hairline)
+		var first = visible.indexOf(true), same = first >= 0 && (r != null || visible.indexOf(false) < 0);
 		if (same) for (k in 0...4) if (visible[k] ? styles[k] != "solid" || colors[k] != colors[first] : widths[k] > 0) same = false;
 		var ring = new Path();
 		rect(ring, x, y, w, h, r);

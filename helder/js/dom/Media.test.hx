@@ -79,6 +79,8 @@ function tests() {
 			equals(res, "https://example.com/page/thumb.jpg|thumb.jpg|true|true|true|true|true|true|IndexSizeError|vol:0.5:false,vol:0.5:true,rate:1.5");
 		});
 
+		// (video plays natively only: wasm has no video decoders)
+		#if (hxmc.target != "wasm32-wasi")
 		test("canPlayType reports supported video and audio containers/codecs", () -> {
 			boot();
 			var res:String = Eval.run('
@@ -133,6 +135,7 @@ function tests() {
 			equals(res, "loadstart:https://cdn.example.com/app/clip-av1.mp4|loadstart:https://cdn.example.com/app/clip-h264.mp4|error:3:4");
 			MediaController.disposeDocument(doc);
 		});
+		#end
 
 		test("play() returns Promise, rejects with NotSupportedError when empty, and pause() aborts pending play", () -> {
 			var doc = boot("https://example.com/");

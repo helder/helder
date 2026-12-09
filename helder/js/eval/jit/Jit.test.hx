@@ -1638,6 +1638,147 @@ function tests() {
 				return s + ',' + t;
 			})()");
 		});
+		test("SlotsJit: strings added (empty, short, wide, ropes, numbers), typeof of each kind and to_string, through collections", () -> {
+			Eval.install();
+			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
+				hxmc.NativeGc.collect(true);
+				return null;
+			}), 0);
+			slotsParity("(() => {
+				const parts = ['', 'a', 'bc', 'defghijklmnopqrstuvwxyz0123', '\u00e9\u20ac', 'x'.repeat(30), '\u00e9t\u00e9'];
+				const vals = [1, -0, NaN, 'a', '', null, undefined, true, false, {}, [], () => 1, function f() {}, Symbol('s'), new Map(), 'a' + 'b'.repeat(40)];
+				function add(a, b) { return a + b; }
+				function addLoc(a, b) { let c = a; return b + c; }
+				function kind(v) { return typeof v; }
+				function isObj(v) { return typeof v === 'object'; }
+				function isStr(v) { return typeof v == 'string'; }
+				function str(v) { return `${v}`; }
+				function build(n) { let s = ''; for (let i = 0; i < n; i++) s += parts[i % parts.length]; return s; }
+				const keep = [], out = [];
+				for (let i = 0; i < 400; i++) {
+					const a = parts[i % parts.length], b = parts[(i * 5) % parts.length];
+					const r = add(a, b), r2 = add(add(a, b), add(b, a));
+					keep.push(r2, addLoc(r, a));
+					out.push(r.length, r2.length, r === a + b, r2.charCodeAt(r2.length - 1) || 0, addLoc(a, b), add(a, i), add(i, b), add(a, null));
+					const v = vals[i % vals.length];
+					out.push(kind(v), isObj(v), isStr(v), kind(r2), isObj(r2), isStr(addLoc(a, b)));
+					if (typeof v !== 'symbol') out.push(str(add(a, b)) + str(v) + str(r2).length);
+					out.push(kind(Object.create(null)), isObj(Object.create(null)));
+					if (i % 70 == 0) __gc();
+				}
+				const big = build(6000);
+				out.push(big.length, big.slice(-12), build(37), keep.map(s => s.length).join(':'), keep[123] + keep[7]);
+				return out.join(',');
+			})()");
+		});
+		test("SlotsJit: keyed puts of new keys, of keys a prototype has, on objects that take none, and pushes, through collections", () -> {
+			Eval.install();
+			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
+				hxmc.NativeGc.collect(true);
+				return null;
+			}), 0);
+			slotsParity("(() => {
+				const keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'toString', 'h' + 1, 'constructor'];
+				function put(o, k, v) { o[k] = v; return o; }
+				function fill(n, seed) {
+					const o = {};
+					for (let i = 0; i < n; i++) put(o, keys[(i + seed) % keys.length] + (i > 9 ? 'k' + i : ''), i % 3 ? i * 1.5 : { i });
+					return o;
+				}
+				function push(a, v) { a[a.length] = v; return a.length; }
+				const frozen = Object.freeze({}), sealed = Object.preventExtensions({ x: 1 });
+				const proto = { p: 1 };
+				Object.defineProperty(proto, 'ro', { value: 1, writable: false });
+				const setters = { set s(v) { this._s = v * 2; } };
+				const keep = [], out = [];
+				for (let i = 0; i < 400; i++) {
+					const o = fill(i % 15, i);
+					keep.push(o);
+					out.push(Object.keys(o).join('') + Object.values(o).map(v => typeof v == 'object' ? v.i : v).join('/'));
+					const c = put(put(Object.create(proto), 'ro', 5), 'q' + (i % 3), i);
+					out.push(c.ro, Object.keys(c).join(''));
+					const d = put(Object.create(setters), 's', i);
+					out.push(d._s, Object.keys(d).join(''));
+					put(frozen, 'z', i);
+					put(sealed, 'y', i);
+					out.push(frozen.z, sealed.y, Object.keys(sealed).join(''));
+					const n = put(Object.create(null), 'toString', i);
+					out.push(n.toString, put({}, 'toString', 'own').toString);
+					const arr = [];
+					for (let j = 0; j < i % 20; j++) push(arr, j % 2 ? 'v' + j : j * 0.5 + i);
+					const nums = [1, 2];
+					for (let j = 0; j < i % 9; j++) push(nums, j + 0.25);
+					const holes = [1, , 3];
+					push(holes, 4);
+					out.push(arr.length, arr.join('|'), nums.join(), holes.length, 1 in holes);
+					if (i % 90 == 0) __gc();
+				}
+				out.push(keep.map(o => Object.keys(o).length).join(''));
+				Object.defineProperty(Array.prototype, 3, { set(v) { out.push('setter' + v); }, configurable: true });
+				const via = [1, 2, 3];
+				push(via, 'x');
+				out.push(via.length);
+				delete Array.prototype[3];
+				function at(o, i) { return o[i]; }
+				function args() {
+					let r = '';
+					for (let i = -1; i <= arguments.length; i++) r += String(at(arguments, i)) + at(arguments, i + 0.5);
+					return r;
+				}
+				function strict(a, b) { 'use strict'; a = 'changed'; return at(arguments, 0) + at(arguments, 1); }
+				function mapped(a) { arguments[0] = 'set'; return at(arguments, 0) + a; }
+				function shaped() { arguments.extra = 1; delete arguments[1]; return at(arguments, 0) + at(arguments, 1); }
+				const chars = [];
+				for (let i = 0; i < 300; i++) {
+					const s = 'abc' + i, w = 'ŵide' + i;
+					for (let j = -1; j <= s.length; j++) chars.push(at(s, j), at(w, j));
+					chars.push(at(s, 1.5), at(s, NaN), at(s, -0));
+					out.push(args(i, 'x', { i }, i * 0.5), strict(i, 'y'), mapped(i), shaped(i, 2));
+					if (i % 100 == 0) __gc();
+				}
+				out.push(chars.join(','));
+				return out.join(';');
+			})()");
+		});
+		test("SlotsJit: closures of slots and of a closure's variables, named ones, array literals and for-of over arrays, through collections", () -> {
+			Eval.install();
+			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
+				hxmc.NativeGc.collect(true);
+				return null;
+			}), 0);
+			slotsParity("(() => {
+				function outer(a, b) {
+					let x = a * 2, y = 'y' + b;
+					const f0 = () => 1;
+					const f1 = () => x + a;
+					const f2 = function named() { return y + b + x; };
+					const g = () => { const h = () => x + y + a; return h; };
+					x++;
+					return [f0(), f1(), f2(), g()(), f2.name, f1.name, g.name, f1.length, typeof f2.prototype, typeof f1.prototype];
+				}
+				function lit(a, b) { return [[], [a], [a, b], [a, b, a], [1.5, 2], [a, 'x'], ['', null, undefined], [b + b]]; }
+				function sum(arr) { let s = 0; for (const v of arr) s += v; return s; }
+				function cat(arr) { let s = ''; for (const v of arr) s += v + ','; return s; }
+				const keep = [], fns = [], out = [];
+				for (let i = 0; i < 400; i++) {
+					out.push(outer(i, 'b' + i).join());
+					const l = lit(i, 's' + i);
+					keep.push(l);
+					fns.push(outer.bind(null, i));
+					out.push(l.map(x => x.length).join(), l[3].join('/'), l[0].push(i), l[4].push(i), cat(l[6]));
+					out.push(cat([1, 2, , 4, 'x', { k: i }]), sum([i, 1, 2.5]), sum([]), cat(new Array(3)));
+					const grow = [1, 2, 3];
+					let n = 0;
+					for (const v of grow) { if (grow.length < 7) grow.push(v); n++; }
+					const shrink = [1, 2, 3, 4];
+					for (const v of shrink) { shrink.length = 2; out.push(v); }
+					out.push(n, cat(shrink));
+					if (i % 80 == 0) __gc();
+				}
+				out.push(keep.map(l => l[2][1] + l[7][0]).join(''), fns.map(f => f()[2]).join(''));
+				return out.join(';');
+			})()");
+		});
 		test("SlotsJit: the interpreter goes on in a function called without a frame", () -> {
 			slotsParity("(() => {
 				const o = { k: 2 };

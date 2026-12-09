@@ -10,7 +10,6 @@
 		"test/built-ins/AsyncGeneratorPrototype/throw": ["this-val-not-object.js"],
 		"test/built-ins/DataView/prototype/byteLength": ["detached-buffer.js","resizable-array-buffer-auto.js","resizable-array-buffer-fixed.js"],
 		"test/built-ins/DataView/prototype/byteOffset": ["detached-buffer.js","resizable-array-buffer-auto.js","resizable-array-buffer-fixed.js"],
-		"test/built-ins/Date/prototype/toISOString": ["15.9.5.43-0-10.js","15.9.5.43-0-9.js"],
 		"test/built-ins/Function/internals/Construct": ["base-ctor-revoked-proxy.js"],
 		"test/built-ins/Function/prototype/toString": ["built-in-function-object.js"],
 		"test/built-ins/Math/sumPrecise": ["throws-on-non-number.js"],

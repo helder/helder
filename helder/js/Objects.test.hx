@@ -79,4 +79,13 @@ function tests() {
 			equals(js('var r = []; JSON.parse(\'[{"a":1,"b":2.0},{"a":3,"b":4.0}]\', (k, v, c) => { if (c.source) r.push(k + c.source); return v }); return r.join()'), 'a1,b2.0,a3,b4.0');
 		});
 	});
+
+	describe("Proxy", () -> {
+		test("a trap's result checked only against a fixed target property", () -> {
+			Seed.libInstallProxy();
+			equals(js('var t = {a: 1}; Object.defineProperty(t, "b", {value: 2}); var p = new Proxy(t, {get: (o, k) => 9, set: () => true});
+				var r = [p.a, p.z]; try { p.b } catch (e) { r.push(e.name) } p.a = 3; try { p.b = 3; r.push("set") } catch (e) { r.push(e.name) } return r.join()'), '9,9,TypeError,TypeError');
+			equals(js('var p = new Proxy([1], {get: () => 7}); return [p[0], p.length].join()'), '7,7');
+		});
+	});
 }

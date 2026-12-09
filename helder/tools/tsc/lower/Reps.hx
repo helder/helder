@@ -571,11 +571,12 @@ class Reps {
 			b.out.push(SSet(number, EArrGet(TF64, nums, EConv(F2I, i))));
 		}));
 		when(b, ENot(ELocal(present)), () -> {
+			// (no items while the elements are numbers: nums alone)
 			var items = b.temp(EField(arrayClass, arrayClass.fieldIndex("items"), arr));
-			when(b, EBin(FLt, i, EConv(I2F, EArrLen(items))), () -> {
+			when(b, EBin(RefNe, items, ENull(Ir.typeOf(items))), () -> when(b, EBin(FLt, i, EConv(I2F, EArrLen(items))), () -> {
 				b.out.push(SSet(value, EArrGet(TRef(RAny), items, EConv(F2I, i))));
 				when(b, ENot(EInstOf(holeClass, ELocal(value))), () -> b.out.push(SSet(present, ECast(TBool, EInt(1)))));
-			});
+			}));
 		});
 		when(b, ENot(ELocal(present)), () -> {
 			b.out.push(SSet(value, b.runtime("libElement", [b.coerce(o, TRef(RAny)), i])));
@@ -599,7 +600,7 @@ class Reps {
 		function inside() {
 			var items = b.local("items", TRef(RArr(TRef(RAny))));
 			b.out.push(SSet(items, EField(arrayClass, arrayClass.fieldIndex("items"), ECast(TRef(RObj(arrayClass)), o))));
-			when(b, EBin(FGe, k, EF64(0)), () -> when(b, EBin(FLt, k, EConv(I2F, EArrLen(ELocal(items)))), () -> {
+			when(b, EBin(RefNe, ELocal(items), ENull(TRef(RArr(TRef(RAny))))), () -> when(b, EBin(FGe, k, EF64(0)), () -> when(b, EBin(FLt, k, EConv(I2F, EArrLen(ELocal(items)))), () -> {
 				var i = b.temp(EConv(F2I, k));
 				when(b, EBin(FEq, EConv(I2F, i), k), () -> {
 					var v = b.temp(EArrGet(TRef(RAny), ELocal(items), i));
@@ -608,7 +609,7 @@ class Reps {
 						hit(items, i);
 					});
 				});
-			}));
+			})));
 		}
 		if (exact(o, arrayClass)) inside(); else when(b, EInstOf(arrayClass, o), inside);
 		when(b, ENot(ELocal(found)), miss);
@@ -696,13 +697,13 @@ class Reps {
 		b.out.push(SSet(found, ECast(TBool, EInt(0))));
 		function inside() {
 			var items = b.temp(EField(arrayClass, arrayClass.fieldIndex("items"), ECast(TRef(RObj(arrayClass)), o)));
-			inRange(b, items, k, i -> {
+			when(b, EBin(RefNe, items, ENull(Ir.typeOf(items))), () -> inRange(b, items, k, i -> {
 				var v = b.temp(EArrGet(TRef(RAny), items, i));
 				when(b, EInstOf(c, v), () -> {
 					b.out.push(SSet(l, ECast(t, v)));
 					yes(b, found);
 				});
-			}, natural);
+			}, natural));
 		}
 		if (exact(o, arrayClass)) inside(); else when(b, EInstOf(arrayClass, o), inside);
 		when(b, ENot(ELocal(found)), () -> b.out.push(SSet(l, miss(b.runtime("libGet", [b.coerce(o, TRef(RAny)), b.coerce(index(b, k), TRef(RAny))])))));

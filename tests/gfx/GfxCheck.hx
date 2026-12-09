@@ -135,8 +135,8 @@ class GfxCheck {
 			if (e.kind == TextInput)
 				for (c in new haxe.iterators.StringIteratorUnicode(e.text))
 					text.push(c);
-			// (in notches up: a notch is 40 pixels at the window's scale)
-			if (e.kind == Scroll) wheel -= e.deltaY / (40 * w.scale);
+			// (in notches up: a notch is 40 pixels at the window's scale; Windows' 100, as Edge's at 3 lines)
+			if (e.kind == Scroll) wheel -= e.deltaY / ((Platform.os() == 2 ? 100 : 40) * w.scale);
 			if (e.kind == Close && e.window == w) {
 				closed = true;
 				App.quit();
@@ -148,7 +148,7 @@ class GfxCheck {
 		var size = device.width == WIDTH && device.height == HEIGHT;
 		if (!size) Sys.println('GfxCheck: FAIL: not ${WIDTH}x${HEIGHT}');
 		var want = Platform.os() == 1 ? [0x61] : Platform.os() == 2 ? [0xE9, 0x1F600] : [0x61], wantWheel = Platform.os() == 1 ? 0 : 1;
-		var input = text.join(",") == want.join(",") && wheel == wantWheel;
+		var input = text.join(",") == want.join(",") && Math.abs(wheel - wantWheel) < 0.001;
 		Sys.println('GfxCheck: input: characters [' + [for (c in text) StringTools.hex(c)].join(", ") + '], wheel $wheel' + (input ? "" : ', FAIL: not [' + [for (c in want) StringTools.hex(c)].join(", ") + '], $wantWheel'));
 		device.dispose();
 		w.close();

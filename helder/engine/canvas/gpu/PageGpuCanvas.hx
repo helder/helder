@@ -65,7 +65,7 @@ import hxmc.simd.F32x4;
 	var clip:Vec4;
 }
 
-private final FastCanvasShader = shader({
+final FastCanvasShader = shader({
 	vertex: function(v:FastVert, p:{view:FastView}):FastVaryings
 		return {
 			pos: position(vec4(v.pos.x / p.view.size.x * 2 - 1, 1 - v.pos.y / p.view.size.y * 2, 0, 1)),
@@ -83,7 +83,7 @@ private final FastCanvasShader = shader({
 	}
 });
 
-private final FastBlitShader = shader({
+final FastBlitShader = shader({
 	vertex: function(v:BlitVert, p:{view:BlitView}):BlitVaryings
 		return {
 			pos: position(vec4(v.pos.x / p.view.size.x * 2 - 1, 1 - v.pos.y / p.view.size.y * 2, 0, 1)),

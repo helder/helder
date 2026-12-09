@@ -139,7 +139,7 @@ class CssCascade {
 					switch el.localName {
 						case "style":
 							var type = el.getAttribute("type");
-							if (type == null || type == "" || Css.lower(type) == "text/css") {
+							if ((type == null || type == "" || Css.lower(type) == "text/css") && !blockedSheet(el, null)) {
 								var data = styleOverride != null ? styleOverride(el) : null;
 								if (data != null) {
 									if (!data.disabled) {
@@ -187,6 +187,10 @@ class CssCascade {
 							if (rel.indexOf(" stylesheet ") >= 0 && rel.indexOf(" alternate ") < 0 && href != null && href != "" && !el.hasAttribute("disabled")
 								&& (o.load != null || o.loadBytes != null)) {
 								var url = CssUrl.resolve(base, href);
+								if (blockedSheet(el, url)) {
+									n = next(n, root);
+									continue;
+								}
 								var charset = el.getAttribute("charset");
 								var encoding = (charset == null ? null : Encoding.get(charset)) ?? doc.characterSet;
 								var sheet = CssSheet.fromUrl(url, Author, {load: o.load, loadBytes: o.loadBytes, encoding: encoding});
@@ -199,6 +203,10 @@ class CssCascade {
 			n = next(n, root);
 		}
 	}
+
+	// (Content Security Policy's style-src, where the document has one)
+	static inline function blockedSheet(el:Element, url:Null<String>):Bool
+		return el.ownerDocument.csp != null && helder.engine.dom.Policies.sheet != null && helder.engine.dom.Policies.sheet(el, url);
 
 	static function adoptedSheets(list:Array<Dynamic>, sheetOptions:CssSheetOptions):Array<CssTreeSheet> {
 		var out:Array<CssTreeSheet> = [];

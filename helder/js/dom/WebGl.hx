@@ -1615,7 +1615,6 @@ class WebGl {
 			if (d != null && !shared) d.dispose();
 			return null;
 		}
-		helder.engine.ui.box.CanvasGpu.enable();
 		var c = new WebGlContext(el, offscreen, d, shared, driver, version, attrs);
 		contexts.push(c);
 		// (as browsers do: the one longest unused is lost)

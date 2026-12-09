@@ -146,5 +146,14 @@ class Forms {
 			var d:Null<Element> = form;
 			while (d != null && !Std.isOfType(d, HTMLDialogElement)) d = d.parentElement;
 			if (d != null) TopLayer.close(d, submitter?.getAttribute("value"), submitter);
-		} else if (form.isConnected && onSubmit != null) onSubmit(form, submitter);
+		} else if (form.isConnected && onSubmit != null && !refused(form, submitter)) onSubmit(form, submitter);
+
+	// (form-action: §4.2.4's check of a form submission's navigation, the action's URL; blocked, no navigation)
+	static function refused(form:Element, submitter:Null<Element>):Bool {
+		var doc = form.ownerDocument, check = Policies.navigating;
+		if (doc.csp == null || check == null) return false;
+		var action = (submitter != null && submitter.hasAttribute("formaction") ? submitter.getAttribute("formaction") : form.getAttribute("action")) ?? "";
+		var url = action == "" ? doc.url : helder.core.url.Url.parse(action, helder.core.url.Url.parse(doc.baseUrl()))?.href();
+		return url != null && check(doc, form, url, "form-submission");
+	}
 }

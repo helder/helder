@@ -3597,10 +3597,10 @@ class Animations {
 			var interp = if (p == Opacity) {
 				switch [fromVal, toVal] {
 					case [[Number(u, _)], [Number(v, _)]]: [Number(u + (v - u) * eased, false)];
-					case _: CssInterpolate.values(p, fromVal, toVal, eased) ?? CssInterpolate.discrete(p, fromVal, toVal, eased);
+					case _: CssInterpolate.values(p, fromVal, toVal, eased) ?? CssInterpolate.discrete(p, fromVal, toVal, eased, true);
 				}
 			} else {
-				CssInterpolate.values(p, fromVal, toVal, eased) ?? CssInterpolate.discrete(p, fromVal, toVal, eased);
+				CssInterpolate.values(p, fromVal, toVal, eased) ?? CssInterpolate.discrete(p, fromVal, toVal, eased, true);
 			};
 			values.set(id, interp);
 		}

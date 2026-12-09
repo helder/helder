@@ -734,6 +734,10 @@ class Wgsl {
 
 		// Globals / bindings
 		var storageIdx = 0;
+		glslStructs = structMap;
+		var globalScope = new Map<String, String>();
+		for (gv in globals)
+			globalScope.set(gv.name, gv.type.name == "array" ? (gv.type.args.length > 0 ? glslType(gv.type.args[0]) : "float") + "[]" : glslType(gv.type));
 		for (gv in globals) {
 			if (gv.isConst) {
 				sb.add("const " + glslType(gv.type) + " " + gv.name + " = " + (gv.init != null ? glslExpr(gv.init) : "0") + ";\n");
@@ -792,6 +796,8 @@ class Wgsl {
 		for (f in funcs) {
 			if (hasAttr(f.attrs, "vertex") || hasAttr(f.attrs, "fragment") || hasAttr(f.attrs, "compute")) continue;
 			var ret = f.retType == null ? "void" : glslType(f.retType);
+			glslScope = globalScope.copy();
+			for (p in f.params) glslScope.set(p.name, glslType(p.type));
 			sb.add(ret + " " + f.name + "(");
 			for (i in 0...f.params.length) {
 				if (i > 0) sb.add(", ");
@@ -803,6 +809,8 @@ class Wgsl {
 		}
 
 		// main()
+		glslScope = globalScope.copy();
+		for (p in entry.params) glslScope.set(p.name, glslType(p.type));
 		sb.add("void main() {\n");
 		for (p in entry.params) {
 			var bi = getAttr(p.attrs, "builtin");
@@ -841,6 +849,7 @@ class Wgsl {
 				sb.add(indent + "}\n");
 			case SVar(name, type, init, _):
 				var t = type != null ? glslType(type) : inferGlslType(init);
+				glslScope.set(name, t);
 				if (type != null && type.name == "array" && type.size > 0) {
 					var et = type.args.length > 0 ? glslType(type.args[0]) : "float";
 					sb.add(indent + et + " " + name + "[" + type.size + "]" + (init != null ? " = " + glslExpr(init) : "") + ";\n");
@@ -932,6 +941,7 @@ class Wgsl {
 		switch st {
 			case SVar(name, type, init, _):
 				var t = type != null ? glslType(type) : inferGlslType(init);
+				glslScope.set(name, t);
 				sb.add(t + " " + name + (init != null ? " = " + glslExpr(init) : ""));
 			case SAssign(lhs, op, rhs): sb.add(glslExpr(lhs) + " " + op + " " + glslExpr(rhs));
 			case SExpr(e): sb.add(glslExpr(e));
@@ -942,13 +952,52 @@ class Wgsl {
 	static function isArrayCall(e:WExpr):Bool
 		return switch e { case ECall("array", _, _, _): true; case _: false; };
 
+	// (a let's type as GLSL needs it written, from what is in scope: GLSL has no auto, as MSL has)
+	static var glslScope = new Map<String, String>();
+	static var glslStructs = new Map<String, WStruct>();
+
 	static function inferGlslType(e:Null<WExpr>):String {
 		if (e == null) return "float";
 		return switch e {
 			case EInt(v): StringTools.endsWith(v, "u") ? "uint" : "int";
 			case EFloat(_): "float";
 			case EBool(_): "bool";
-			case ECall(callee, ta, _, _): glslCtor(callee, ta);
+			case EIdent(name): glslScope.get(name) ?? "float";
+			case EParen(inner): inferGlslType(inner);
+			case EUnary(op, inner): op == "!" ? "bool" : inferGlslType(inner);
+			case EBinary(op, a, b):
+				switch op {
+					case "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||": "bool";
+					case _:
+						var ta = inferGlslType(a), tb = inferGlslType(b);
+						var literal = a.match(EInt(_) | EFloat(_));
+						if (ta.indexOf("vec") >= 0 || StringTools.startsWith(ta, "mat")) ta else if (tb.indexOf("vec") >= 0 || StringTools.startsWith(tb, "mat") || literal) tb else ta;
+				}
+			case EMember(obj, field):
+				var t = inferGlslType(obj);
+				var s = glslStructs.get(t);
+				if (s != null) {
+					var f = Lambda.find(s.fields, f -> f.name == field);
+					f == null ? "float" : glslType(f.type);
+				} else if (~/^[iub]?vec[234]$/.match(t) && ~/^[xyzwrgba]{1,4}$/.match(field)) {
+					var scalar = switch t.charAt(0) { case "i": "int"; case "u": "uint"; case "b": "bool"; case _: "float"; };
+					field.length == 1 ? scalar : t.substr(0, t.length - 1) + field.length;
+				} else "float";
+			case EIndex(obj, _):
+				var t = inferGlslType(obj);
+				if (StringTools.endsWith(t, "[]")) t.substr(0, t.length - 2) else if (~/^[iub]?vec[234]$/.match(t)) switch t.charAt(0) {
+					case "i": "int";
+					case "u": "uint";
+					case "b": "bool";
+					case _: "float";
+				} else if (StringTools.startsWith(t, "mat")) "vec" + t.charAt(3) else "float";
+			case ECall(callee, ta, _, args):
+				switch callee {
+					case "length" | "distance" | "dot" | "determinant": "float";
+					case "abs" | "min" | "max" | "clamp" | "floor" | "ceil" | "round" | "fract" | "sqrt" | "inverseSqrt" | "sin" | "cos" | "tan" | "exp" | "exp2" | "log" | "log2" | "pow" | "normalize" | "mix" | "sign" | "step" | "smoothstep" | "select" | "saturate" | "trunc":
+						args.length > 0 ? inferGlslType(args[callee == "select" ? 1 : 0]) : "float";
+					case _: glslCtor(callee, ta);
+				}
 			case _: "float";
 		};
 	}

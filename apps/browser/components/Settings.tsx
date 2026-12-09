@@ -1,6 +1,7 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
 import { BuildInfo } from "../engine/BuildInfo.hx";
+import type { LocalBuild, LocalState } from "../engine/LocalBuilds.hx";
 import type { UpdateState } from "../engine/UpdateChecker.hx";
 import {
 	formatBytes,
@@ -26,6 +27,9 @@ export interface SettingsProps {
 	trustedSites: () => Array<{ host: string; bytes: number }>;
 	faviconRev: () => number;
 	updateState: () => UpdateState;
+	developerMode: () => boolean;
+	localState: LocalState;
+	pendingBuild: () => LocalBuild | null;
 	onSection: (s: SettingsSection) => void;
 	onStartup: (s: StartupPref) => void;
 	onCycleEngine: () => void;
@@ -39,30 +43,31 @@ export interface SettingsProps {
 	onCheckUpdates: () => void;
 	onDownloadUpdate: () => void;
 	onRestartToUpdate: () => void;
+	onToggleDeveloperMode: () => void;
+	onAskAgent: () => void;
+	onShowBuild: () => void;
+	onBackToOfficial: () => void;
 }
 
 export function Settings(props: SettingsProps) {
 	const mod = props.hasMacControls ? "⌘" : "Ctrl";
 	const engineName = () => SEARCH_ENGINES[props.engineIndex() % SEARCH_ENGINES.length]?.name ?? "DuckDuckGo";
-	const updateSummary = () => {
+	const updateStatus = () => {
 		const s = props.updateState();
-		const base = `${BuildInfo.version()} (${BuildInfo.sha()}) · ${BuildInfo.platform()}`;
-		if (s.status === "checking") return `${base} · Checking…`;
-		if (s.status === "up-to-date" || s.status === "up_to_date" || s.status === "current") {
-			return `${base} · Up to date`;
-		}
+		if (s.status === "checking") return "Checking…";
+		if (s.status === "up-to-date" || s.status === "up_to_date" || s.status === "current") return "Up to date";
 		if (s.status === "available") {
 			const ver = s.latestSha ? `${s.latestVersion} (${s.latestSha})` : s.latestVersion;
-			return `${base} · Update available: ${ver}`;
+			return `Update available: ${ver}`;
 		}
 		if (s.status === "manual") {
 			const how = props.hasMacControls ? " (from Applications, Helder updates itself)" : "";
-			return `${base} · ${s.latestVersion} is at helder.io${how}`;
+			return `${s.latestVersion} is at helder.io${how}`;
 		}
-		if (s.status === "downloading") return `${base} · Downloading update…`;
-		if (s.status === "ready") return `${base} · Update ready`;
-		if (s.status === "error") return `${base} · ${s.error || "Update check failed"}`;
-		return base;
+		if (s.status === "downloading") return "Downloading update…";
+		if (s.status === "ready") return "Update ready";
+		if (s.status === "error") return s.error || "Update check failed";
+		return BuildInfo.released() ? "Not checked yet" : "A development build: checks find no releases";
 	};
 
 	return (
@@ -91,6 +96,18 @@ export function Settings(props: SettingsProps) {
 					onClick={() => props.onSection("shortcuts")}
 				>
 					Shortcuts
+				</button>
+				<button
+					class={props.section() === "developer" ? `${styles.snavBtn} ${styles.snavBtnOn}` : styles.snavBtn}
+					onClick={() => props.onSection("developer")}
+				>
+					Developer
+				</button>
+				<button
+					class={props.section() === "about" ? `${styles.snavBtn} ${styles.snavBtnOn}` : styles.snavBtn}
+					onClick={() => props.onSection("about")}
+				>
+					About
 				</button>
 			</div>
 
@@ -188,10 +205,103 @@ export function Settings(props: SettingsProps) {
 							</button>
 						</div>
 
+					</div>
+				</Show>
+
+				<Show when={props.section() === "developer"}>
+					<div>
+						<h2 class={styles.sHeading}>Developer</h2>
+
+						<div class={styles.row}>
+							<div class={styles.rowText}>
+								<div class={styles.rowLabel}>Developer mode</div>
+								<div class={styles.rowSub}>
+									Have your own coding agent work on Helder, then restart into what it builds.
+								</div>
+							</div>
+							<button
+								id="settings-developer-toggle"
+								class={props.developerMode() ? `${styles.sw} ${styles.swOn}` : styles.sw}
+								role="switch"
+								aria-label="Developer mode"
+								onClick={props.onToggleDeveloperMode}
+							>
+								<span class={styles.swKnob} />
+							</button>
+						</div>
+
+						<Show when={props.developerMode()}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>Ask an agent</div>
+									<div class={styles.rowSub}>
+										Copies a prompt for your agent: the source, where to build, and your request. Helder offers to
+										restart when the build is ready.
+									</div>
+								</div>
+								<button class={styles.btn} onClick={props.onAskAgent}>
+									Ask an agent…
+								</button>
+							</div>
+						</Show>
+
+						<Show when={props.developerMode() && props.pendingBuild() != null}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>Local build ready</div>
+									<div class={styles.rowSub}>{props.pendingBuild()?.folder ?? ""}</div>
+								</div>
+								<button class={`${styles.btn} ${styles.btnPrimary}`} onClick={props.onShowBuild}>
+									Restart…
+								</button>
+							</div>
+						</Show>
+
+						<Show when={props.localState.running}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>{`Local build · ${props.localState.head.slice(0, 7)}`}</div>
+									<div class={styles.rowSub}>{localSummary(props.localState)}</div>
+								</div>
+								<Show when={props.localState.canGoBack}>
+									<button class={styles.btn} onClick={props.onBackToOfficial}>
+										Back to official
+									</button>
+								</Show>
+							</div>
+						</Show>
+					</div>
+				</Show>
+
+				<Show when={props.section() === "about"}>
+					<div>
+						<h2 class={styles.sHeading}>About</h2>
+
 						<div class={styles.row}>
 							<div class={styles.rowText}>
 								<div class={styles.rowLabel}>Helder Browser</div>
-								<div class={styles.rowSub}>{updateSummary()}</div>
+								<div class={styles.rowSub}>{`Version ${BuildInfo.version()} (${BuildInfo.sha()}) · ${BuildInfo.platform()}`}</div>
+							</div>
+						</div>
+
+						<Show when={props.localState.running}>
+							<div class={styles.row}>
+								<div class={styles.rowText}>
+									<div class={styles.rowLabel}>{`Local build · ${props.localState.head.slice(0, 7)}`}</div>
+									<div class={styles.rowSub}>{localSummary(props.localState)}</div>
+								</div>
+								<Show when={props.localState.canGoBack}>
+									<button class={styles.btn} onClick={props.onBackToOfficial}>
+										Back to official
+									</button>
+								</Show>
+							</div>
+						</Show>
+
+						<div class={styles.row}>
+							<div class={styles.rowText}>
+								<div class={styles.rowLabel}>Updates</div>
+								<div class={styles.rowSub}>{updateStatus()}</div>
 							</div>
 							<div class={styles.rowActions}>
 								<button
@@ -430,4 +540,10 @@ export function Settings(props: SettingsProps) {
 			</div>
 		</div>
 	);
+}
+
+function localSummary(local: LocalState): string {
+	const n = local.changes.length;
+	const on = local.branch ? `branch ${local.branch}, ` : "";
+	return `${on}${n} ${n === 1 ? "change" : "changes"} on top of ${local.base.slice(0, 7)}`;
 }

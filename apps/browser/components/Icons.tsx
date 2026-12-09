@@ -207,6 +207,15 @@ export function DevToolsIcon(props: { size?: number }) {
 	);
 }
 
+export function WrenchIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M10.5 2.25a3.25 3.25 0 00-3.1 4.25L2.5 11.4l2.1 2.1 4.9-4.9a3.25 3.25 0 004.25-3.1l-1.9 1.9-1.85-.45-.45-1.85 1.95-1.85z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
 export function ScriptIcon(props: { size?: number }) {
 	const sz = String(props.size ?? 15);
 	return (

@@ -24,7 +24,7 @@ class HTMLTextAreaElement extends Element {
 	var selEnd = 0;
 
 	function new(doc:Document, prefix:Null<String>)
-		super(doc, "textarea", Namespaces.HTML, prefix);
+		super(doc, "textarea", Namespaces.HTML, prefix, Tags.TEXTAREA);
 
 	static function normalizeNewlines(s:String):String
 		return StringTools.replace(StringTools.replace(s, "\r\n", "\n"), "\r", "\n");

@@ -1257,11 +1257,16 @@ class Run {
 	}
 
 	static function defineMethod(f:Frame, obj:Dynamic, k:Dynamic, fn:Dynamic, flags:Int) {
-		if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) {
-			var c:Closure = (fn : JsFunction).code;
-			if (c.code.needHomeObject) c.home = obj;
-		}
+		if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null && ((fn : JsFunction).code : Closure).code.needHomeObject) setHome(fn, obj);
 		Lib.defineMethod(obj, k, fn, flags & 3, flags & 4 != 0);
+	}
+
+	// (a function of no captures shares its code's closure: one evaluation's
+	// home, a private method's brand, is not another's)
+	static function setHome(fn:JsFunction, home:Dynamic) {
+		var c:Closure = fn.code;
+		if (c == c.code.emptyClosure) fn.code = c = new Closure(c.code, EMPTY_REFS);
+		c.home = home;
 	}
 
 	static function append(arr:Dynamic, idx:Dynamic, source:Dynamic):Float {
@@ -2676,7 +2681,7 @@ class Run {
 				case Op.set_home_object:
 					if (!tags[sp - 1]) {
 						var fn:Dynamic = stack[sp - 1];
-						if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) ((fn : JsFunction).code : Closure).home = stack[sp - 2];
+						if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) setHome(fn, stack[sp - 2]);
 					}
 				case Op.define_array_el:
 					f.pc = pc;
@@ -3044,7 +3049,7 @@ class Run {
 					if (!tags[sp - 1] && !Kind.string(stack[sp - 1])) {
 						f.pc = pc;
 						f.sp = sp;
-						var k = Lib.key(stack[sp - 1]);
+						var k = Lib.key(StrRope.flattenIf(stack[sp - 1]));
 						tags[sp - 1] = false;
 						stack[sp - 1] = k;
 					}
@@ -4041,7 +4046,7 @@ class Run {
 				storeVal(S, N, T, i - 2, v);
 			case Op.set_home_object:
 				var fn:Dynamic = at_(0);
-				if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) ((fn : JsFunction).code : Closure).home = S[i - 1];
+				if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) setHome(fn, S[i - 1]);
 			case Op.define_class | Op.define_class_computed:
 				// (a0: the name's constant, and whether it has a parent)
 				var name:String = op == Op.define_class_computed ? Symbols.functionName(Lib.key(at_(2))) : f.c.code.consts[a0 >> 1];

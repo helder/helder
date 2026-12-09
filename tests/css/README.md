@@ -149,23 +149,23 @@ pass):
 
 
 <!-- values -->
-25623 of 25986 required (98.6%): checkpoint 1's progress; 363 pending, our gaps; 5468 skipped, not checkpoint 1's.
+25641 of 25989 required (98.7%): checkpoint 1's progress; 348 pending, our gaps; 5465 skipped, not checkpoint 1's.
 
 | Pending, by the stage that clears them | Cases |
 | --- | --- |
-| layout | 258 |
-| cascade | 67 |
-| values | 38 |
+| layout | 250 |
+| cascade | 65 |
+| values | 33 |
 
 | Pending because | Cases |
 | --- | --- |
 | layout: grid tracks' sizes | 183 |
-| cascade: the test's own sizes (font size, container) | 47 |
+| cascade: the test's own sizes (font size, container) | 45 |
 | layout: getComputedStyle's resolved value (the used one) | 42 |
-| layout: percentages of the containing block | 27 |
+| layout: percentages of the containing block | 19 |
 | cascade: the test sets the element's color from a script (target.style.color), which a static read doesn't see | 18 |
-| values: rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed) | 13 |
 | values: box-shadow's longhands (Borders 4): WPT has a draft's expectations, no browser the longhands | 9 |
+| values: rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed) | 8 |
 | layout: the font's own metrics | 6 |
 | values: Align 3's `[ first | last ]? && baseline` takes `baseline last` | 5 |
 | values: Images 3's grammar still has `<angle> || flip`, which browsers dropped and WPT rejects | 5 |
@@ -196,7 +196,6 @@ pass):
 | out of scope: writing modes (deferred): the test's page is vertical | 9 |
 | out of scope: Masking 1's mask-border-* (planned) | 8 |
 | out of scope: anchor positioning (container-type: anchored) | 8 |
-| out of scope: Animations 2 (animation-timeline, animation-range) | 3 |
 
 | Module | Required | Pending | Skipped |
 | --- | --- | --- | --- |
@@ -204,12 +203,12 @@ pass):
 | compositing-2 | 43 | 0 | 0 |
 | css-align-3 | 738 | 5 | 18 |
 | css-anchor-position-1 | 27 | 0 | 4 |
-| css-animations-1 | 290 | 5 | 22 |
+| css-animations-1 | 293 | 5 | 19 |
 | css-backgrounds-3 | 1506 | 31 | 241 |
 | css-box-3 | 202 | 6 | 6 |
 | css-break-3 | 96 | 0 | 0 |
 | css-cascade-4 | 10 | 0 | 0 |
-| css-color-4 | 10396 | 23 | 438 |
+| css-color-4 | 10403 | 16 | 438 |
 | css-conditional-5 | 147 | 0 | 12 |
 | css-contain-2 | 55 | 0 | 0 |
 | css-content-3 | 235 | 0 | 12 |
@@ -230,7 +229,7 @@ pass):
 | css-page-floats-3 | 31 | 0 | 0 |
 | css-position-3 | 125 | 0 | 131 |
 | css-scrollbars-1 | 30 | 0 | 0 |
-| css-sizing-3 | 369 | 13 | 218 |
+| css-sizing-3 | 377 | 5 | 218 |
 | css-sizing-4 | 121 | 0 | 0 |
 | css-tables-3 | 45 | 0 | 0 |
 | css-text-3 | 427 | 2 | 53 |
@@ -314,15 +313,14 @@ logical properties are left out (#321 had none).
   that reason, one that passes is required.
 
 <!-- cascade -->
-71 of 71 cases pass; skipped (their page is past checkpoint 1):
+91 of 91 cases pass; skipped (their page is past checkpoint 1):
 
 | Skipped because | Cases |
 | --- | --- |
-| out of scope: Cascade 6's revert-rule | 23 |
-| out of scope: @scope (deferred) | 10 |
+| out of scope: @scope (deferred) | 9 |
+| out of scope: Cascade 6's revert-rule | 5 |
 | out of scope: Values 5's ident() | 2 |
 | out of scope: animation (a page is still) | 1 |
-| out of scope: registered custom properties (@property) | 1 |
 
 The tests, by what became of them:
 
@@ -621,12 +619,12 @@ doesn't pass):
   interpolation-manifest.json's `pending` says why.
 
 <!-- interpolation -->
-4429 of 5219 cases pass.
+4500 of 5219 cases pass.
 
 | Pending because | Cases |
 | --- | --- |
 | sizes: calc-size() and interpolate-size not yet (Values 5) | 380 |
-| transforms: 3D functions, axes and perspective not yet (2D only) | 262 |
+| transforms: 3D functions, axes and perspective not yet (2D only) | 191 |
 | images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does | 48 |
 | resolved values: getComputedStyle's px are layout's, and this check has none | 37 |
 | columns: Gaps 1's lists of rules and Multicol 2's column-height not yet | 20 |

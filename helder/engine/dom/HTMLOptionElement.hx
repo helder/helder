@@ -53,7 +53,7 @@ class HTMLOptionElement extends Element {
 	var cachedSelect:Null<HTMLSelectElement> = null;
 
 	function new(doc:Document, prefix:Null<String>) {
-		super(doc, "option", Namespaces.HTML, prefix);
+		super(doc, "option", Namespaces.HTML, prefix, Tags.OPTION);
 		doc.selects++;
 	}
 

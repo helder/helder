@@ -95,6 +95,9 @@ class EsGl implements GlDriver {
 		});
 		if (context.isNull()) throw "no GL ES context for WebGL";
 		use();
+		// (Mesa's llvmpipe has its shaders call the C library's maths, sinf and the like, found by name in the
+		// program's global scope, which has no libm of its own: a shader of sin() called address 0)
+		if (hxmc.Platform.target() == 7 || hxmc.Platform.target() == 8) Posix.dlopen(Mem.cstr("libm.so.6"), 2 | 0x100);
 		var gles = hxmc.Platform.target() >= 9 ? Posix.dlopen(Mem.cstr("libGLESv3.so"), 2) : Ptr.nil();
 		var missing = Es.load(name -> {
 			var f = Ptr.nil();

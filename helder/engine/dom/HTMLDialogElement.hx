@@ -11,7 +11,7 @@ class HTMLDialogElement extends Element {
 	var previous:Null<Element> = null;
 
 	function new(doc:Document, prefix:Null<String>) {
-		super(doc, "dialog", Namespaces.HTML, prefix);
+		super(doc, "dialog", Namespaces.HTML, prefix, Tags.DIALOG);
 		// (its removing steps run: a modal one leaves the top layer)
 		doc.selects++;
 	}

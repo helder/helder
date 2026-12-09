@@ -22,7 +22,7 @@ class HTMLCanvasElement extends Element {
 	@:noCompletion public var drawn = false;
 
 	function new(doc:Document, prefix:Null<String>)
-		super(doc, "canvas", Namespaces.HTML, prefix);
+		super(doc, "canvas", Namespaces.HTML, prefix, Tags.OTHER);
 
 	function get_width():Int
 		return size("width", 300);
@@ -51,7 +51,6 @@ class HTMLCanvasElement extends Element {
 	public function getContext(kind:String, ?options:Dynamic):Null<CanvasRenderingContext2D> {
 		if (kind != "2d") return null;
 		if (canvas == null) {
-			helder.engine.ui.box.CanvasGpu.enable();
 			final c = new helder.engine.dom.canvas.Canvas.PixelCanvas(width, height);
 			c.onDraw = draw;
 			c.element = this;

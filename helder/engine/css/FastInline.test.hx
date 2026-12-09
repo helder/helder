@@ -75,5 +75,11 @@ function tests() {
 			v.update();
 			equals(v.boxesOf(a)[0].style.backgroundColor, 0xFF00FF00);
 		});
+
+		test("colours: a trailing dot is the full parser's, huge values clamp", () -> {
+			equals(FastInline.fastColorArgb("rgba(255, 0, 0, 1.)"), null);
+			equals(FastInline.fastColorArgb("hsl(0, 100.%, 50%)"), null);
+			equals(FastInline.fastColorArgb("rgb(-2147483649, 4294967298, -18446744073709551619)"), 0xFF00FF00);
+		});
 	});
 }

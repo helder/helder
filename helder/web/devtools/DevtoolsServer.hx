@@ -17,6 +17,7 @@ import helder.web.async.http.WebSocket;
 class DevtoolsServer {
 	public static var port(default, null) = -1;
 	static var server:Null<Server> = null;
+	static var serving:Null<helder.core.async.Task<Void>> = null;
 
 	// the port asked for, null for none
 	public static function asked():Null<Int> {
@@ -37,14 +38,17 @@ class DevtoolsServer {
 		var server = DevtoolsServer.server = Server.listen(host, at);
 		port = server.port;
 		Sys.stderr().writeString('\nDevTools listening on ws://$host:$port${Endpoints.BROWSER}\n');
-		Async.launch(_ -> Http.serve(server, serve));
+		serving = Async.launch(_ -> Http.serve(server, serve));
 		return port;
 	}
 
-	// the endpoint closed (its connections end with their clients)
+	// the endpoint closed, its connections too: a client that keeps one for
+	// its next request (libcurl's cache) would hold the loop open
 	public static function close() {
 		server?.close();
+		serving?.cancel();
 		server = null;
+		serving = null;
 		port = -1;
 	}
 

@@ -111,7 +111,11 @@ class Options {
 			common: ["target", "device", "out"],
 			own: [
 				{key: "release", names: ["--release"], about: "a release build (what build makes anyway)"},
-				{key: "bundle", names: ["--bundle"], about: "android: an App Bundle (.aab) for Google Play, signed by the release key"},
+				{
+					key: "bundle",
+					names: ["--bundle"],
+					about: "android: an App Bundle (.aab) for Google Play, signed by the release key; macos-arm64/macos-x86_64: that slice's .app alone; windows-*: the .exe with its icon and version"
+				},
 				{
 					key: "package",
 					names: ["--package"],

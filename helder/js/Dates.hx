@@ -379,7 +379,8 @@ class Dates {
 		method(p, "valueOf", 0, (t, _, _) -> thisTime(t));
 		method(p, "getTimezoneOffset", 0, (t, _, _) -> {
 			var v = thisTime(t);
-			return Math.isNaN(v) ? Math.NaN : -offsetAt(v) / 60000;});
+			// (t - LocalTime(t), as the spec has it: +0 in UTC, where a negation is -0)
+			return Math.isNaN(v) ? Math.NaN : (0 - offsetAt(v)) / 60000;});
 		var parts:Array<{name:String, fn:Float->Float}> = [
 			     {name: "FullYear", fn: yearFromTime}, {name: "Month", fn: t -> monthFromTime(t)},           {name: "Date", fn: dateFromTime},           {name: "Day", fn: t -> weekDay(t)},
 			{name: "Hours", fn: t -> hourFromTime(t)}, {name: "Minutes", fn: t -> minFromTime(t)}, {name: "Seconds", fn: t -> secFromTime(t)}, {name: "Milliseconds", fn: t -> msFromTime(t)}

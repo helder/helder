@@ -128,7 +128,7 @@ every supported one held by the closed world (helder.engine.ui's CompiledStyles)
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `animation` | supported | 33/37 |  |  |
+| `animation` | supported | 36/37 |  |  |
 | `animation-delay` | supported | 14/25 |  |  |
 | `animation-direction` | supported | 11/11 |  |  |
 | `animation-duration` | supported | 17/25 |  |  |
@@ -327,7 +327,7 @@ Reftests in css/css-break: 53/62 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `color` | supported | 10109/10530 | 16/16 |  |
+| `color` | supported | 10116/10530 | 16/16 |  |
 | `opacity` | supported | 280/320 |  |  |
 
 ### css-color-adjust-1
@@ -922,7 +922,7 @@ Reftests in css/css-page: 178/203 pass.
 | `max-width` | supported | 54/64 | 82/82 |  |
 | `min-height` | supported | 45/49 | 81/81 |  |
 | `min-width` | supported | 45/49 | 81/81 |  |
-| `width` | supported | 91/287 | 84/84 |  |
+| `width` | supported | 99/287 | 84/84 |  |
 
 ### css-sizing-4
 

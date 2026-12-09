@@ -9,10 +9,10 @@ using StringTools;
 // as a String is memory read at the attacker's choice), the rest left out
 @:typescript
 class Untrusted {
-	static final STRINGS = words("t stage cursor handle file url title script icon from body ct key prev filename mime raw msg text kind method origin db op reason how");
+	static final STRINGS = words("t stage cursor handle file url title script icon from body ct key prev filename mime raw msg text kind method origin db op reason how tag eid cls path name link src sel");
 	static final INTS = words("pid seq rid nav bg res miss scripts errs els loadMs active total cid code id n fid sy dh");
 	static final FLOATS = words("w h s x y progress heapMb");
-	static final BOOLS = words("newTab nocache loading js cred");
+	static final BOOLS = words("newTab nocache loading js cred edit");
 
 	static function words(s:String):Map<String, Bool>
 		return [for (w in s.split(" ")) w => true];
@@ -71,5 +71,47 @@ class Untrusted {
 			case "view-source" | "javascript": false;
 			case _: true;
 		}
+	}
+
+	// What a right-click was at (a "menu" message's fields, of their types already): each cut short, the
+	// addresses the page may open, the rest ""
+	@:typescript public static function target(msg:Dynamic, siteKey:String):MenuTarget {
+		function text(v:Dynamic, max:Int):String {
+			var line = ~/[\x00-\x1f\x7f]+/g.replace(Std.isOfType(v, String) ? v : "", " ");
+			return line.length > max ? line.substr(0, max) : line;
+		}
+		function url(v:Dynamic):String
+			return Std.isOfType(v, String) && v.length <= 2000 && opens(v, siteKey) ? v : "";
+		function num(v:Dynamic):Float
+			return Std.isOfType(v, Float) && Math.isFinite(v) ? v : 0.0;
+		var path = text(msg.path, 1000);
+		return {
+			tag: Std.isOfType(msg.tag, String) && ~/^[a-z][a-z0-9-]{0,39}$/.match(msg.tag) ? msg.tag : "",
+			eid: text(msg.eid, 100),
+			cls: text(msg.cls, 200),
+			path: path.length > 400 ? "… " + path.substr(path.length - 400) : path,
+			name: text(msg.name, 120),
+			x: num(msg.x),
+			y: num(msg.y),
+			w: num(msg.w),
+			h: num(msg.h),
+			link: url(msg.link),
+			src: url(msg.src),
+			sel: text(msg.sel, 1000),
+			edit: msg.edit == true
+		};
+	}
+
+	// (what a scoped DevtoolsRelay passes on: the page's own domains)
+	static final PAGE_DOMAINS = words("Accessibility Animation CSS Console DOM DOMDebugger DOMSnapshot Debugger Emulation HeapProfiler Input Inspector LayerTree Log Memory Network Overlay Page Performance Profiler Runtime Schema");
+
+	// A message to a scoped DevtoolsRelay (Ask an agent's): null, passed on to its page; else the answer
+	// refusing it (a session's: another target's; Target, Browser and the rest: beyond the page)
+	@:typescript public static function cdp(text:String):Null<String> {
+		var msg:Dynamic = try Json.parse(text) catch (_:Dynamic) null;
+		var method:Null<String> = msg != null && Std.isOfType(msg.method, String) ? msg.method : null;
+		if (method != null && msg.sessionId == null && PAGE_DOMAINS.exists(method.split(".")[0])) return null;
+		var id:Int = msg != null && Std.isOfType(msg.id, Int) ? msg.id : 0;
+		return Json.stringify({id: id, error: {code: -32601, message: '${method ?? "message"}: not on this tab\'s link'}});
 	}
 }

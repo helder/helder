@@ -1,0 +1,56 @@
+name: Daily Alpha
+
+# Once a day, releases the newest main commit that passed the full ci as the
+# next browser-0.1.0-alpha.N, unless nothing new passed since the last one.
+# A docs-only run skips every test job, so a run counts only when its
+# headless jobs ran and passed. The repository variable DAILY_ALPHA turns it
+# on ('on'); off, the manual tags still release.
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: daily-alpha
+
+jobs:
+  tag:
+    if: vars.DAILY_ALPHA == 'on' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last="$(git tag -l 'browser-0.1.0-alpha.*' --sort=-v:refname | head -1)"
+          n="${last##*.}"
+          tested() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name | startswith("headless")) | .conclusion] | length > 0 and all(. == "success")'
+          }
+          sha=""
+          while read -r id head; do
+            if [ "$(tested "$id")" = true ]; then sha="$head"; break; fi
+          done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=50" \
+            --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
+          if [ -n "$last" ] && [ -z "$(git diff --name-only "$last" main -- . ':!*.md')" ]; then
+            echo "Nothing new since $last"; exit 0
+          fi
+          if [ -z "$sha" ] || { [ -n "$last" ] && git merge-base --is-ancestor "$sha" "$last"; }; then
+            echo "::error::main has commits since $last, but none passed the full ci"; exit 1
+          fi
+          tag="browser-0.1.0-alpha.$((n + 1))"
+          git tag "$tag" "$sha"
+          git push origin "$tag"
+          # (a tag pushed with this token starts no workflow: the release is dispatched)
+          gh workflow run release-browser.yml --ref "$tag" -f tag="$tag" -f version="${tag#browser-}" -f prerelease=true
+          echo "Released $tag at $sha"

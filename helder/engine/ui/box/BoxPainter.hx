@@ -693,11 +693,15 @@ class BoxPainter {
 		var noTop = f.start(id) == Box.NO_START, noBottom = f.end(id) == Box.NO_END;
 		if (s.hasBackdrop && s.rare.backdropFilter != null) {
 			var radii = Borders.radii(s, w, h);
+			// (a static musl Linux build links no GPU: GL needs glibc's libEGL)
+			#if !(helder.os == "linux" && hxmc.libc != "glibc")
 			if (Std.isOfType(p, UiPainter)) {
 				var ui:UiPainter = cast p;
 				var corners = radii != null ? new helder.engine.ui.Corners(radii[0], radii[2], radii[4], radii[6]) : null;
 				helder.engine.ui.draw.BackdropFilterPass.of(b).draw(ui.canvas, s.rare.backdropFilter, x, y, w, h, 0, corners);
-			} else {
+			} else
+			#end
+			{
 				helder.engine.ui.draw.BackdropFilterPass.paintCpu(p, s.rare.backdropFilter, x, y, w, h, radii);
 			}
 		}

@@ -9,6 +9,7 @@ import helder.engine.dom.Element;
 import helder.engine.dom.Event;
 import helder.engine.dom.MutationObserver;
 import helder.engine.dom.Node;
+import helder.engine.dom.Policies;
 import helder.engine.dom.Tags;
 import helder.engine.dom.TreeBuilder;
 import helder.engine.dom.Window;
@@ -16,6 +17,7 @@ import helder.js.Lib.*;
 import helder.js.Values;
 import helder.js.dom.Bind.*;
 import helder.js.dom.Bind.JsDom;
+import helder.web.csp.Csp.HeaderList;
 import helder.web.encoding.TextDecoder;
 import helder.web.file.ObjectUrl;
 
@@ -34,8 +36,8 @@ import helder.web.file.ObjectUrl;
 @:access(helder.engine.dom.Element)
 @:access(helder.engine.dom.Node)
 class Iframes {
-	// a same-origin page's source by its URL, given when it is there (never: it stays unloaded)
-	public static var fetch:Null<(String, String->Void) -> Void> = null;
+	// a same-origin page's source and response headers by its URL, given when it is there (never: it stays unloaded)
+	public static var fetch:Null<(String, (String, HeaderList) -> Void) -> Void> = null;
 	// (a frame's document shown or written: its scripts, then its load; its global made: FrameScripts)
 	public static var run:Null<(FrameWindow, Bool) -> Void> = null;
 	public static var made:Null<(FrameWindow, JsDom) -> Void> = null;
@@ -59,9 +61,9 @@ class Iframes {
 	public static function windowOf(doc:Document):Null<FrameWindow>
 		return Std.isOfType(doc.defaultView, FrameWindow) ? cast doc.defaultView : null;
 
-	public static function loadHtml(el:Element, url:String, html:String):Void {
+	public static function loadHtml(el:Element, url:String, html:String, headers:HeaderList):Void {
 		var w = windows.get(el);
-		if (w != null && !w.closed) show(w, url, html);
+		if (w != null && !w.closed) show(w, url, html, headers);
 	}
 
 	// a link followed in el's document
@@ -264,7 +266,7 @@ class Iframes {
 	// what the element's attributes say it shows
 	static function process(w:FrameWindow) {
 		var srcdoc = w.element.isHTML(Tags.IFRAME) ? w.element.getAttribute("srcdoc") : null;
-		if (srcdoc != null) return load(w, "about:srcdoc", false, done -> done(srcdoc));
+		if (srcdoc != null) return load(w, "about:srcdoc", false, done -> done(srcdoc, []));
 		var src = StringTools.trim(w.element.getAttribute("src") ?? "");
 		var url = src == "" ? null : Url.parse(src, Url.parse(w.element.ownerDocument.baseUrl()));
 		navigate(w, url == null ? "about:blank" : url.href());
@@ -273,14 +275,18 @@ class Iframes {
 	static function navigate(w:FrameWindow, href:String) {
 		if (w.closed) return;
 		var url = Url.parse(href), own = Messages.originOf(w.parent);
-		switch url == null ? "about" : url.scheme {
-			case "about": load(w, href, false, done -> done(""));
+		// (frame-src, the parent's policies: blocked, a network error's document, opaque to the parent)
+		var scheme = url == null ? "about" : url.scheme;
+		if (scheme != "about" && scheme != "javascript" && Policies.request(w.element.ownerDocument, w.element, w.element.localName == "frame" ? "frame" : "iframe", href))
+			return load(w, href, true, done -> done("", []));
+		switch scheme {
+			case "about": load(w, href, false, done -> done("", []));
 			case "javascript": load(w, w.document.url, false, null);
-			case "data": load(w, href, true, done -> done(""));
+			case "data": load(w, href, true, done -> done("", []));
 			case "blob":
 				// (read now: a page revokes its URL right after)
 				var blob = ObjectUrl.resolve(href);
-				load(w, href, Messages.originOfUrl(href) != own, done -> done(blob == null ? "" : new TextDecoder().decode(blob.data)));
+				load(w, href, Messages.originOfUrl(href) != own, done -> done(blob == null ? "" : new TextDecoder().decode(blob.data), []));
 			case _:
 				var foreign = url.origin() != own || own == "null";
 				load(w, href, foreign, done -> if (!foreign && fetch != null && !nested(w, href)) fetch(href, done));
@@ -299,7 +305,7 @@ class Iframes {
 	}
 
 	// (content null: the document stays; else it gives the document's source, at once or later)
-	static function load(w:FrameWindow, url:String, foreign:Bool, content:Null<(String->Void) -> Void>) {
+	static function load(w:FrameWindow, url:String, foreign:Bool, content:Null<((String, HeaderList) -> Void) -> Void>) {
 		var tokens = w.element.getAttribute("sandbox")?.toLowerCase().split(" ");
 		var opaque = tokens != null && !tokens.contains("allow-same-origin");
 		w.scripted = tokens == null || tokens.contains("allow-scripts");
@@ -315,9 +321,9 @@ class Iframes {
 		w.origin = opaque ? "null" : Messages.originOfUrl(url);
 		w.pending = true;
 		var epoch = ++w.epoch;
-		function loaded(html:String) {
+		function loaded(html:String, headers:HeaderList) {
 			if (w.closed || w.epoch != epoch) return;
-			if (!w.foreign && content != null && !(w.initial && html == "")) show(w, url, html) else if (!w.foreign && run != null) run(w, true);
+			if (!w.foreign && content != null && !(w.initial && html == "")) show(w, url, html, headers) else if (!w.foreign && run != null) run(w, true);
 			if (w.closed || w.epoch != epoch) return;
 			var e = new Event("load");
 			e.isTrusted = true;
@@ -328,7 +334,7 @@ class Iframes {
 		w.loading = () -> {
 			w.pending = false;
 			if (w.closed || w.epoch != epoch) return;
-			if (content == null) loaded("") else content(loaded);
+			if (content == null) loaded("", []) else content(loaded);
 		};
 		later(() -> if (w.pending && w.epoch == epoch) w.loading());
 	}
@@ -346,11 +352,32 @@ class Iframes {
 			for (w in waiting) if (w.pending) w.loading();
 		}
 
-	static function show(w:FrameWindow, url:String, html:String) {
+	static function show(w:FrameWindow, url:String, html:String, headers:HeaderList) {
 		for (c in [for (c in windows) if (c.parent == w) c]) discard(c);
 		var doc = html == "" ? blank(w.element.ownerDocument) : helder.engine.dom.Dom.parse(html, null, true, w.element.ownerDocument.scripting);
 		var was = w.document;
 		doc.url = url;
+		// (a local document's policies its parent's, HTML's policy container inherited; else its response's)
+		if (local(url)) Policies.inherit(doc, w.element.ownerDocument) else {
+			Policies.deliver(doc, url, headers);
+			// (frame-ancestors, the response's own: blocked, the navigation's result an error document, opaque)
+			if (Policies.ancestors(doc, url, ancestors(w))) {
+				w.foreign = true;
+				w.origin = "null";
+				doc = blank(w.element.ownerDocument);
+				doc.url = url;
+			}
+			// (sandbox: HTML's CSP-derived sandboxing flags, with the element's: no scripts, an opaque origin)
+			var flags = doc.csp?.sandbox();
+			if (flags != null) {
+				if (!flags.contains("allow-scripts")) w.scripted = false;
+				if (!flags.contains("allow-same-origin")) {
+					w.foreign = true;
+					w.origin = "null";
+				}
+			}
+		}
+		Policies.parsed(doc);
 		if (StringTools.startsWith(url, "about:")) doc.fallbackBaseUrl = w.element.ownerDocument.baseUrl();
 		w.show(doc);
 		locate(w);
@@ -361,6 +388,19 @@ class Iframes {
 		w.initial = false;
 		Node.eachShadowIncluding(doc, e -> if (isFrame(e)) connected(e));
 		if (run != null) run(w, true);
+	}
+
+	// (the origins of the documents a frame is in, nearest first: CSP's frame-ancestors)
+	static function ancestors(w:FrameWindow):Array<String> {
+		var frames = [], doc = w.element.ownerDocument, f = windowOf(doc);
+		while (f != null) {
+			frames.push(f);
+			doc = f.element.ownerDocument;
+			f = windowOf(doc);
+		}
+		// (the top's, doc now; a frame's its own where it is foreign, else the top's: only same-origin frames load)
+		var top = Messages.originOfUrl(doc.url);
+		return [for (f in frames) f.foreign ? f.origin : top].concat([top]);
 	}
 
 	// (a document's program over: its listeners, globals and timers gone)
@@ -380,7 +420,14 @@ class Iframes {
 		var doc = Document.html();
 		for (name in ["head", "body"]) (doc.documentElement ?? doc.appendChild(doc.createElement("html"))).appendChild(doc.createElement(name));
 		doc.fallbackBaseUrl = owner.baseUrl();
+		Policies.inherit(doc, owner);
 		return doc;
+	}
+
+	// (Fetch's local schemes)
+	static function local(url:String):Bool {
+		var scheme = Url.parse(url)?.scheme;
+		return scheme == null || scheme == "about" || scheme == "blob" || scheme == "data";
 	}
 
 	static function locate(w:FrameWindow)

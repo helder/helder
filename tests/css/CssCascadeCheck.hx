@@ -138,7 +138,7 @@ class CssCascadeCheck {
 				return wrong.length == 0 ? null : wrong.join(", ");
 			case kind:
 				var p = page(c.page);
-				logical = LOGICAL.match(pages[c.page]) || REGISTERED.match(pages[c.page]);
+				logical = LOGICAL.match(pages[c.page]) || REGISTERED.match(pages[c.page]) || LATER.match(pages[c.page]);
 				var as = values(p, c.a), bs:Array<String> = c.b.value != null ? [c.b.value] : values(p, c.b);
 				if (as.length == 0) return 'no element ${c.a.el}';
 				for (k in 0...as.length) {
@@ -169,6 +169,8 @@ class CssCascadeCheck {
 
 	// (#321 registered no custom properties: a page with @property is WPT's alone, its cases checked as they say)
 	static final REGISTERED = ~/@property\b/;
+	// (nor revert-rule or @scope: Cascade 6's, read since)
+	static final LATER = ~/revert-rule|@scope\b/;
 	static final LOGICAL = ~/(margin|padding|inset|border)-(block|inline)|(min-|max-|\b)(inline|block)-size|border-(start|end)-(start|end)-radius/;
 	static var logical = false;
 	static final parity:Array<String> = [];
