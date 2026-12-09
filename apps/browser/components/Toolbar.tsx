@@ -3,7 +3,6 @@ import styles from "../browser.module.css";
 import { hostOf, pathOf, type BrowserView, type TabState } from "../types";
 import {
 	BackIcon,
-	BookmarkIcon,
 	SaveIcon,
 	ForwardIcon,
 	InfoIcon,
@@ -11,7 +10,6 @@ import {
 	LockIcon,
 	ReloadIcon,
 	SearchIcon,
-	SlidersIcon,
 	SpinnerIcon,
 	StopIcon,
 	UpdateAvailableIcon,
@@ -38,7 +36,6 @@ export interface ToolbarProps {
 	updateStatus: () => string;
 	// saves the site, or says what saving keeps where it is saved
 	onSave: () => void;
-	onToggleView: (target: "bookmarks" | "settings") => void;
 	onUpdateClick: () => void;
 }
 
@@ -215,24 +212,6 @@ export function Toolbar(props: ToolbarProps) {
 						</Show>
 					</button>
 				</Show>
-				<button
-					id="bookmarks-btn"
-					class={props.shownView() === "bookmarks" ? `${styles.fb} ${styles.fbOn}` : styles.fb}
-					title="Bookmarks"
-					aria-label="Bookmarks"
-					onClick={() => props.onToggleView("bookmarks")}
-				>
-					<BookmarkIcon size={20} />
-				</button>
-				<button
-					id="settings-btn"
-					class={props.shownView() === "settings" ? `${styles.fb} ${styles.fbOn}` : styles.fb}
-					title="Settings"
-					aria-label="Settings"
-					onClick={() => props.onToggleView("settings")}
-				>
-					<SlidersIcon size={20} />
-				</button>
 			</div>
 		</div>
 	);

@@ -1,13 +1,15 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
-import { hostOf, isBlankUrl, type Tab } from "../types";
+import { hostOf, isBlankUrl, type BrowserView, type Tab } from "../types";
 import { Favicon } from "./Favicon";
 import {
 	AlertIcon,
+	BookmarkIcon,
 	CloseIcon,
 	MaximizeIcon,
 	MinimizeIcon,
 	PlusIcon,
+	SlidersIcon,
 	SpinnerIcon,
 	WinCloseIcon
 } from "./Icons";
@@ -16,6 +18,7 @@ export interface TabBarProps {
 	hasMacControls: boolean;
 	tabs: () => Tab[];
 	activeId: () => number;
+	view: () => BrowserView;
 	tabWidth: () => number;
 	maximized: () => boolean;
 	spinFrame: () => number;
@@ -23,6 +26,7 @@ export interface TabBarProps {
 	onSelect: (tab: Tab) => void;
 	onClose: (id: number) => void;
 	onNewTab: () => void;
+	onView: (view: "bookmarks" | "settings") => void;
 	onStripLeave: () => void;
 	onMinimize: () => void;
 	onToggleMaximize: () => void;
@@ -30,6 +34,19 @@ export interface TabBarProps {
 }
 
 export function TabBar(props: TabBarProps) {
+	const viewTab = (target: "bookmarks" | "settings", label: string) => (
+		<div
+			id={`${target}-tab`}
+			class={props.view() === target ? `${styles.tab} ${styles.viewTab} ${styles.tabOn}` : `${styles.tab} ${styles.viewTab}`}
+			role="tab"
+			title={label}
+			aria-label={label}
+			onClick={() => props.onView(target)}
+		>
+			{target === "bookmarks" ? <BookmarkIcon size={17} /> : <SlidersIcon size={17} />}
+		</div>
+	);
+
 	return (
 		<div class={props.hasMacControls ? styles.row1 : `${styles.row1} ${styles.row1NoMac}`}>
 			<Show when={props.hasMacControls}>
@@ -40,7 +57,7 @@ export function TabBar(props: TabBarProps) {
 				<div id="tabs-list" class={styles.tabs} role="tablist">
 					<For each={props.tabs}>
 						{tab => {
-							const isActive = () => props.activeId() === tab().id;
+							const isActive = () => props.view() === "page" && props.activeId() === tab().id;
 							const isLoading = () => tab().state().loading;
 							const isCrashed = () => tab().crash() != null;
 							const url = () => tab().state().url;
@@ -122,6 +139,11 @@ export function TabBar(props: TabBarProps) {
 				</button>
 
 				<div class={styles.dragSpace} id="drag-space" />
+			</div>
+
+			<div class={styles.viewTabs} role="tablist">
+				{viewTab("bookmarks", "Bookmarks")}
+				{viewTab("settings", "Settings")}
 			</div>
 
 			<Show when={!props.hasMacControls}>

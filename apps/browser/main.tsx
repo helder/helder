@@ -1099,12 +1099,17 @@ function startBrowser() {
 						hasMacControls={hasMacControls}
 						tabs={tabs}
 						activeId={activeId}
+						view={view}
 						tabWidth={tabWidth}
 						maximized={maximized}
 						spinFrame={spinFrame}
 						faviconRev={faviconRev}
 						onSelect={activateTab}
 						onClose={closeTab}
+						onView={target => {
+							setViewMode(target);
+							if (target === "bookmarks" && urlInputEl) urlInputEl.focus();
+						}}
 						onNewTab={() => {
 							openTab("about:blank");
 							if (urlInputEl) urlInputEl.focus();
@@ -1130,11 +1135,6 @@ function startBrowser() {
 						spinFrame={spinFrame}
 						updateStatus={() => updateState().status}
 						onSave={saveActiveSite}
-						onToggleView={target => {
-							const next: BrowserView = view() === target ? "page" : target;
-							setViewMode(next);
-							if (next === "bookmarks" && urlInputEl) urlInputEl.focus();
-						}}
 						onUpdateClick={handleUpdateClick}
 						onBack={() => activeTab()?.view.back()}
 						onForward={() => activeTab()?.view.forward()}

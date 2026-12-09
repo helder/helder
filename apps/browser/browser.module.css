@@ -399,6 +399,25 @@
 	min-width: 16px;
 }
 
+.viewTabs {
+	flex: none;
+	height: 100%;
+	display: flex;
+	align-items: flex-end;
+	padding: 6px 8px 0 0;
+}
+
+.viewTab {
+	width: 38px;
+	padding: 0;
+	justify-content: center;
+	color: var(--ink-2);
+}
+
+.viewTab.tabOn {
+	padding: 0 0 4px 0;
+}
+
 .side {
 	display: flex;
 	gap: 6px;
