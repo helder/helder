@@ -20,7 +20,11 @@ class IntForm {
 		this.f = f;
 		vals = f.vals;
 		bits = new Vector<Int>(vals.length);
-		for (i in 0...bits.length) bits[i] = -1;
+		for (i in 0...bits.length) bits[i] = NONE;
+		// (only the doubles of live blocks start unknown: an operand outside them has no form)
+		for (b in f.blocks)
+			for (i in b.ins)
+				if (!i.dead && i.ty == F64 && i.op != Copy) bits[i.id] = -1;
 	}
 
 	public static function run(f:MFunc) {
