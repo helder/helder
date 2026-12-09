@@ -45,6 +45,39 @@ function tests() {
 			equals([s.computed(cast ps.item(0)).text("color"), s.computed(cast ps.item(1)).text("color")], ["rgb(255, 0, 0)", "rgb(0, 0, 0)"]);
 		});
 	});
+	describe("svg geometry", () -> {
+		test("a shape's style shared but for its geometry", () -> {
+			var doc = Dom.parse('<!doctype html><svg>' + [for (k in 0...20) '<rect x=$k y=${k * 2} width=${k + 1} height=5 fill=red></rect>'].join("") + '</svg>');
+			var s = CssCascade.styles(doc), rects = doc.getElementsByTagName("rect");
+			for (el in all(doc))
+				s.computed(el);
+			equals(s.hits >= 19, true);
+			var r:Element = cast rects.item(3);
+			equals([s.computed(r).text("x"), s.computed(r).text("y"), s.computed(r).text("width"), s.computed(r).text("fill")], ["3px", "6px", "4px", "rgb(255, 0, 0)"]);
+			equals(s.computed(r) == s.computed(cast rects.item(4)), false);
+		});
+		test("every value the cascade's, where rules declare geometry too", () -> {
+			var svg = '<svg width=200 height=100><style>.w { width: 7px } .l { inline-size: 9px } .t { transform: none } .h { all: unset }</style>'
+				+ '<g transform="translate(10, 20)" fill=blue><rect x=1 y=2 width=3 height=4 class=w></rect><rect x=1 y=2 width=3 height=4 class=l></rect>'
+				+ '<rect x=5% y=2 width=50% height=4 rx=1 ry=2></rect><rect x=1 y=2 width=3 height=4 style="x: 8px"></rect>'
+				+ '<rect x=1em y=2 width=3 height=4></rect><rect x=1 width=3 height=4 class=h></rect></g>'
+				+ '<g transform="rotate(30) scale(2, 3)" class=t><circle cx=1 cy=2 r=3 fill=red stroke-width=2></circle></g>'
+				+ '<g transform="matrix(1, 0, 0, 1, 4, 5) skewX(10)"><circle cx=1 cy=2 r=3></circle><ellipse cx=1 cy=2 rx=3 ry=4></ellipse></g></svg>';
+			var a = Dom.parse('<!doctype html>$svg'), b = Dom.parse('<!doctype html>$svg');
+			var shared = CssCascade.styles(a), plain = CssCascade.styles(b, {share: false});
+			var ea = all(a), eb = all(b);
+			for (k in 0...ea.length) {
+				var x = shared.computed(ea[k]), y = plain.computed(eb[k]);
+				for (p in 0...CssProperties.COUNT) {
+					if (CssProperties.logical(cast p)) continue;
+					var n = CssProperties.name(cast p);
+					if (x.text(n) != y.text(n)) fail('<${ea[k].localName} class=${ea[k].getAttribute("class")}> $n: ${x.text(n)} shared, ${y.text(n)} not');
+				}
+			}
+			equals(shared.computed(cast a.getElementsByTagName("rect").item(0)).text("width"), "7px");
+			equals(shared.computed(cast a.getElementsByTagName("rect").item(3)).text("x"), "8px");
+		});
+	});
 	slow("every value the same with the cache and without it (random documents and sheets)", () -> property(CASE, c -> {
 		var a = Dom.parse(c), b = Dom.parse(c);
 		var shared = CssCascade.styles(a), plain = CssCascade.styles(b, {share: false});

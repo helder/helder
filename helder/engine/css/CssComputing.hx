@@ -158,6 +158,26 @@ class CssComputing {
 		return s;
 	}
 
+	// (base with these declarations' terms over it as its computed values: CssStyles' SVG geometry hints, the rest
+	// of the style shared; the style the cascade would make of them all)
+	function over(base:CssStyle, ds:Array<CssDeclared>):CssStyle {
+		var groupOf = groupsOf(), groups = [for (g in 0...CssGroups.COUNT) @:privateAccess base.group(g)];
+		for (d in ds) {
+			var g = groupOf[d.id];
+			if (g < 0) continue;
+			if (groups[g] == @:privateAccess base.group(g)) groups[g] = @:privateAccess groups[g].copy();
+			switch d.value {
+				case Terms(t): @:privateAccess groups[g].set(cast d.id, t, intern);
+				case _:
+			}
+		}
+		for (g in 0...CssGroups.COUNT) if (groups[g] != @:privateAccess base.group(g)) groups[g] = intern.group(g, groups[g]);
+		var s = made(groups, base.customs);
+		s.readVars(base.vars);
+		if (base.reads != null) s.read(base.reads);
+		return s;
+	}
+
 	// (each property's group, -1: none)
 	static function groupsOf():haxe.ds.Vector<Int> {
 		if (groupOf != null) return groupOf;

@@ -15,6 +15,9 @@ class CssIntern {
 	final displays = new Map<String, CssDisplay>();
 	final lists = new Map<String, Array<CssTerm>>();
 	final listIds = new ObjectMap<Array<CssTerm>, Int>();
+	// (the simple ones by their hash: CssTermHash)
+	final simpleLengths = new Map<Int, Array<CssLength>>();
+	final simpleLists = new Map<Int, Array<Array<CssTerm>>>();
 	final groups:Array<Map<Int, Array<CssGroup>>> = [for (_ in 0...CssGroups.COUNT) new Map()];
 	// (distinct groups, per group)
 	public final counts:Array<Int> = [for (_ in 0...CssGroups.COUNT) 0];
@@ -122,6 +125,17 @@ class CssIntern {
 		}
 
 	public function length(t:Array<CssTerm>):Null<CssLength> {
+		if (t.length == 1 && CssTermHash.simple(t)) {
+			// (by value, not a key written out: an SVG shape's every x and width its own)
+			var h = CssTermHash.list(t), bucket = simpleLengths.get(h);
+			if (bucket == null) simpleLengths.set(h, bucket = []);
+			for (v in bucket) if (CssTermHash.same(v.terms, t)) return v;
+			var v = CssLength.of(t);
+			if (v == null) return null;
+			v.id = values++;
+			bucket.push(v);
+			return v;
+		}
 		var k = key(t);
 		var v = lengths.get(k);
 		if (v != null) return v;
@@ -158,6 +172,14 @@ class CssIntern {
 
 	public function terms(t:Array<CssTerm>):Array<CssTerm> {
 		if (listIds.exists(t)) return t;
+		if (CssTermHash.simple(t)) {
+			var h = CssTermHash.list(t), bucket = simpleLists.get(h);
+			if (bucket == null) simpleLists.set(h, bucket = []);
+			for (v in bucket) if (CssTermHash.same(v, t)) return v;
+			bucket.push(t);
+			listIds.set(t, values++);
+			return t;
+		}
 		var k = key(t);
 		var v = lists.get(k);
 		if (v != null) return v;

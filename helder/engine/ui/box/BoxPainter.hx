@@ -89,7 +89,7 @@ class BoxPainter {
 		if (list != null) {
 			var sum = 0.0;
 			if (shifted) for (v in shifts) sum = sum * 31 + v;
-			spans.begin(order, list, area, sum);
+			spans.begin(order, list, area, sum, f);
 			starts.resize(order.count);
 			for (k in 0...order.count) starts[k] = -1;
 			var r = order.contexts;
@@ -128,7 +128,14 @@ class BoxPainter {
 				count = order.contextEnd(r);
 			}
 		}
+		// (runs of steps copied from the paint before where they paint the same: PaintSpans; one painted, open to end)
+		var caching = list != null && held == null && scope == 0 && to < 0 && !f.hasFirstLine;
+		var runStart = -1, runEnd = -1, runI0 = 0, runF0 = 0, runR0 = 0, runWhole = true, runEntered = false;
 		while (k < count) {
+			if (k == runEnd) {
+				spans.keepRun(order, runStart, runEnd, runI0, runF0, runR0, runWhole, runEntered);
+				runEnd = -1;
+			}
 			if (held != null) {
 				var c = inner(order.stateOf[k]);
 				if (c != scope) {
@@ -183,9 +190,34 @@ class BoxPainter {
 				}
 				continue;
 			}
+			if (caching && runEnd < 0 && copied(k)) {
+				var e = runFrom(k, count), q = spans.match(order, k, e);
+				// (its state entered where the paint before entered it: a run all culled enters none)
+				if (q >= 0 && spans.entered(q)) enter(p, order.stateOf[k]);
+				if (q >= 0 && spans.copyRun(q, order, k, e)) {
+					k = e;
+					continue;
+				}
+				spans.markRun();
+				runStart = k;
+				runEnd = e;
+				runI0 = list.markInts();
+				runF0 = list.markFloats();
+				runR0 = list.markResources();
+				runWhole = true;
+				runEntered = false;
+			}
 			if (runs != null && k % PaintOrder.CHUNK == 0) {
 				var r = Std.int(k / PaintOrder.CHUNK) * 4;
 				if (runs[r] > ax1 || runs[r + 1] > ay1 || runs[r + 2] < ax0 || runs[r + 3] < ay0) {
+					// (an open run's steps passed over culled, it ended where the chunk goes past it)
+					if (runEnd >= 0) {
+						runWhole = false;
+						if (k + PaintOrder.CHUNK >= runEnd) {
+							spans.keepRun(order, runStart, runEnd, runI0, runF0, runR0, false, runEntered);
+							runEnd = -1;
+						}
+					}
 					k += PaintOrder.CHUNK;
 					continue;
 				}
@@ -202,6 +234,7 @@ class BoxPainter {
 				if (r != r) r = st.reach = reach(st);
 				if (r == 0 || y - r > ay1 || x - r > ax1 || y + f.height(id) + r < ay0 || x + f.width(id) + r < ax0) {
 					if (list != null) culled();
+					runWhole = false;
 					continue;
 				}
 			}
@@ -209,6 +242,7 @@ class BoxPainter {
 				x = order.xs[k - 1];
 				y = order.ys[k - 1];
 			}
+			runEntered = true;
 			enter(p, order.stateOf[k - 1]);
 			var b = f.box(id), s = b.style;
 			switch order.steps[k - 1] {
@@ -228,6 +262,7 @@ class BoxPainter {
 					}
 			}
 		}
+		if (runEnd >= 0) spans.keepRun(order, runStart, runEnd, runI0, runF0, runR0, runWhole, runEntered);
 		if (list != null) while (open.length > 0) close();
 		if (spans != null) spans.fresh = false;
 		enter(p, scope);
@@ -429,6 +464,28 @@ class BoxPainter {
 	// no step was culled, end)
 	final starts:Array<Int> = [];
 	final open:Array<Int> = [];
+
+	// (whether step k's paint may be copied: not replaced content, whose pixels change with no style changed, nor a
+	// table's collapsed borders or a track's background, its cells' places', nor what a clip mask cuts)
+	inline function copied(k:Int):Bool {
+		var s = order.steps[k], part = f.box(order.fragments[k]).style.part;
+		return s != PaintOrder.REPLACED && s != PaintOrder.BORDERS && !(cut && roots[order.stateOf[k]] != 0)
+			&& part != BoxStyle.ROW && part != BoxStyle.ROW_GROUP && part != BoxStyle.COLUMN && part != BoxStyle.COLUMN_GROUP;
+	}
+
+	// (where the run from k ends: at another state, a flat context's start or end, a step never copied, or after a
+	// fragment whose id says so, one in sixteen: the same cuts where a part before them changed)
+	function runFrom(k:Int, count:Int):Int {
+		var st = order.stateOf[k], stop = open.length > 0 ? open[open.length - 1] : count, e = k + 1;
+		if (stop > count) stop = count;
+		while (e < stop && e - k < 256 && order.stateOf[e] == st && starts[e] < 0 && copied(e)) {
+			var id = order.fragments[e - 1];
+			// (Fibonacci hashing's top four bits: ids a step's kind apart cut as often as any)
+			if ((id * -1640531535) >>> 28 == 0) break;
+			e++;
+		}
+		return e;
+	}
 
 	// (the innermost open span kept)
 	function close() {
