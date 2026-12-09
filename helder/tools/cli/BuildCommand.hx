@@ -12,7 +12,9 @@ using StringTools;
 // web the page and its modules beside the module (bin/web/<name>.html);
 // for android an APK (Android: bin/android/<name>.apk), for ios an .ipa
 // and for ios-sim an .app (Ios: bin/ios/<name>.ipa, bin/ios-sim/<name>.app);
-// for macos a universal app bundle (Mac: bin/macos/<Label>.app); with
+// for macos a universal app bundle (Mac: bin/macos/<Label>.app; one slice
+// with --target macos-arm64 --bundle; windows-* --bundle the .exe as --package
+// makes it, its icon and version, unzipped); with
 // --package a desktop's release in bin/dist (Desktop: a zip, a .tar.gz).
 // `helder run [entry] [-o <path>] [-- args...]`: the same for this machine,
 // then run; with --target android or ios on a device (-d, else the one
@@ -44,6 +46,22 @@ class BuildCommand {
 			}
 			Term.out(Style.header("build", [t, "package", e.label()]));
 			return Desktop.pack(e, t, o.out);
+		}
+		if (o.has("bundle") && (e.target == "macos-arm64" || e.target == "macos-x86_64")) {
+			if (andRun) {
+				Term.err(Style.usage('helder run: --bundle is a build: helder build --target ${e.target} --bundle, then open it'));
+				return 2;
+			}
+			Term.out(Style.header("build", [e.target, "bundle", e.label()]));
+			var r = try Mac.build(e, o.out ?? Mac.outFor(e, e.target), Release, null, [e.target]) catch (err:Dynamic) {
+				Term.err(Style.status("error", Fail, Std.string(err)));
+				return 1;
+			}
+			return r.ok ? 0 : 1;
+		}
+		if (o.has("bundle") && e.target.startsWith("windows-")) {
+			Term.out(Style.header("build", [e.target, "bundle", e.label()]));
+			return Desktop.windowsApp(e, e.target, o.out);
 		}
 		if (e.target == "macos") {
 			if (andRun) {

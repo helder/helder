@@ -29,6 +29,7 @@ helder build --target android --bundle        # bin/android/<name>.aab for Googl
 helder publish --play [--track beta] [--dry-run]   # the .aab to Google Play's track (internal by default)
 helder publish --testflight [--dry-run]       # the signed .ipa to App Store Connect, for TestFlight
 helder build --target macos --package         # a desktop's release in bin/dist: macOS's .app in a zip (windows-x86_64: the .exe; linux-x86_64: a .tar.gz, a Flatpak manifest)
+helder build --target macos-arm64 --bundle    # this Mac's slice alone: bin/macos-arm64/<Label>.app (windows-x86_64 --bundle: bin/windows-x86_64/<Label>.exe)
 helder publish --notarize [--dry-run]         # on a Mac: the macOS release notarised by notarytool, stapled
 helder build --target ios                     # bin/ios/<name>.ipa (an iPhone's; signed for the App Store with HELDER_IOS_*); --target ios-sim: bin/ios-sim/<name>.app
 helder run --target android -d emulator-5554  # built for the device's ABI, installed, started, its logcat here
