@@ -13,7 +13,7 @@ export interface Tab {
 }
 
 export type BrowserView = "page" | "bookmarks" | "settings";
-export type SettingsSection = "general" | "privacy" | "appearance" | "shortcuts";
+export type SettingsSection = "general" | "privacy" | "appearance" | "shortcuts" | "about";
 export type ThemePref = "system" | "light" | "dark";
 export type StartupPref = "bookmarks" | "last";
 

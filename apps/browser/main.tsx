@@ -292,11 +292,18 @@ function startBrowser() {
 		if (updating) console.log(`update: ${s.status} ${s.error}`);
 		if (updating && (s.status === "available" || s.status === "ready")) setTimeout(handleUpdateClick, 0);
 	});
+	// (the macOS app menu's Check for Updates…: the About section, where the result shows)
 	AppMenu.installUpdateMenu(() => {
+		openAbout();
 		UpdateChecker.checkNow();
 	});
 	UpdateChecker.checkOnBoot();
 	const updateTimer = setInterval(() => UpdateChecker.checkAgain(), 3600000);
+
+	function openAbout() {
+		settingsSection("about");
+		setViewMode("settings");
+	}
 
 	function handleUpdateClick() {
 		const s = updateState();
@@ -818,6 +825,13 @@ function startBrowser() {
 				name: "Settings",
 				meta: `${mod},`,
 				run: () => setViewMode("settings")
+			},
+			{
+				id: "act-about",
+				group: "Actions",
+				icon: "info",
+				name: "About Helder Browser",
+				run: openAbout
 			},
 			{
 				id: "act-theme",

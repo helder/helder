@@ -34,7 +34,7 @@ class BuildInfo {
 		return macro $v{StringTools.trim(Context.definedValue("helder.build.sha") ?? "") != ""};
 
 	// a release (release-browser.yml names its commit), not a checkout's build
-	public static function released():Bool
+	@:typescript public static function released():Bool
 		return resolveReleased();
 
 	static macro function resolvePlatform():haxe.macro.Expr.ExprOf<String> {
