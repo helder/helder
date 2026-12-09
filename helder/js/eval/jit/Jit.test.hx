@@ -1570,6 +1570,74 @@ function tests() {
 				return out.join();
 			})()");
 		});
+		test("SlotsJit: built-ins, closures, for-of and keyed reads without a frame, and their ways that run code or throw", () -> {
+			Builtins.installRegExp();
+			Builtins.installJson();
+			slotsParity("(() => {
+				const m = new Map([['a', 1], [2, 'two']]), key = {}, re = /b+/g, set = new Set([1, 2]);
+				m.set(key, 'obj');
+				const getter = Object.create(Array.prototype, { 5: { get() { return 'proto' + this.length; } } });
+				const tagged = { get boom() { throw new Error('getter'); }, set put(v) { this.seen = v * 2; } };
+				const own = [1, 2, 3];
+				own[Symbol.iterator] = function* () { yield 'own'; };
+				function leaf(i, s) {
+					const name = () => i, arr = [i, s, name.name];
+					let r = s.slice(1, 3) + s.indexOf('c') + Math.log10(100) + m.get('a') + m.get(2) + m.get(key) + re.test(s) + typeof s;
+					r += Object.keys({ x: 1, y: 2 }).join('') + JSON.stringify(Object.assign({}, { a: i }, null));
+					arr.push(i * 2);
+					for (const v of [1, , 3]) r += v;
+					for (const v of set) r += v;
+					for (const [k, v] of m) r += typeof k + v;
+					for (const v of own) r += v;
+					const holes = Object.setPrototypeOf(new Array(6), getter);
+					holes[0] = 1;
+					for (const v of holes) if (v !== undefined) r += v;
+					const acc = [1, 2, 3];
+					Object.defineProperty(acc, 1, { get() { throw new Error('element' + i); } });
+					try { for (const v of acc) r += v; } catch (e) { r += e.message + e.stack.split('\\n').length; }
+					try { s.slice({ valueOf() { throw new Error('valueOf' + i); } }); } catch (e) { r += e.message + e.stack.split('\\n').length; }
+					try { r += tagged['bo' + 'om']; } catch (e) { r += e.message + e.stack.split('\\n').length; }
+					tagged['p' + 'ut'] = i;
+					r += tagged.seen + ('a' + i) + (i + { valueOf() { return 1; } }) + -'3' + typeof i;
+					try { Object.assign(Object.freeze({}), { a: 1 }); } catch (e) { r += e.constructor.name; }
+					try { null + Symbol(); } catch (e) { r += e.constructor.name + e.stack.split('\\n').length; }
+					return r + arr.length + name.name;
+				}
+				function mid(i) { return leaf(i, 'abcbb' + i); }
+				let out = '';
+				for (let i = 0; i < 30; i++) out += mid(i) + '|';
+				return out;
+			})()");
+		});
+		test("SlotsJit: a collection while built-ins and closures without a frame make what they keep", () -> {
+			Eval.install();
+			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
+				hxmc.NativeGc.collect(true);
+				return null;
+			}), 0);
+			slotsParity("(() => {
+				const m = new Map();
+				function make(i) {
+					const f = () => i, g = function named() { return f() + 1; };
+					const arr = [f, g, i, 'x' + i, { i }];
+					m.set('k' + (i % 50), arr);
+					return Object.keys({ a: arr, b: g }).length + arr.length + m.get('k' + (i % 50))[1]();
+				}
+				function loop(n) {
+					let s = 0;
+					for (let i = 0; i < n; i++) {
+						s += make(i);
+						if (i % 97 == 0) __gc();
+					}
+					return s;
+				}
+				let s = 0;
+				for (let j = 0; j < 4; j++) s += loop(500);
+				let t = 0;
+				for (const [k, v] of m) t += v[0]() + v[1]() + v[4].i;
+				return s + ',' + t;
+			})()");
+		});
 		test("SlotsJit: the interpreter goes on in a function called without a frame", () -> {
 			slotsParity("(() => {
 				const o = { k: 2 };

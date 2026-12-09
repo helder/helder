@@ -2,11 +2,13 @@ package helder.js.eval.jit;
 
 using StringTools;
 
-// What the JITs did, where HELDER_JIT_STATS=1 (read once): the tiers' functions, their rejects by reason, bailouts,
+// What the JITs did, where HELDER_JIT_STATS=1 or 2 (read once): the tiers' functions, their rejects by reason, bailouts,
 // the slow helpers compiled code reached and the natives their calls went to, on stderr when the process ends
 // (Sys.exit: hxmc's exit hook) or by report(). Off, a helper's count is a load and a branch; compiled code has none.
 class JitStats {
-	public static final on = Sys.getEnv("HELDER_JIT_STATS") == "1";
+	public static final on = Sys.getEnv("HELDER_JIT_STATS") == "1" || Sys.getEnv("HELDER_JIT_STATS") == "2";
+	// (2: also the kinds of the values each slow operation had, which costs a string a call)
+	public static final detail = Sys.getEnv("HELDER_JIT_STATS") == "2";
 
 	public static inline var GET_FIELD = 0;
 	public static inline var PUT_FIELD = 1;
@@ -60,15 +62,22 @@ class JitStats {
 		if (!on) return;
 		var c:Null<helder.js.eval.Run.Closure> = fn.code;
 		if (c == null) {
-			count("natives sj_call reached", (method ? kind(self) + "." : "") + (fn.name ?? "?"));
+			count("natives sj_call reached", calleeName(self, fn, method));
 			return;
 		}
+		count("functions sj_call reached (why compiled code did not call them)", calleeName(self, fn, method));
+	}
+
+	// a native by its receiver's kind and its name, an interpreted function by why compiled code did not call it itself
+	public static function calleeName(self:Dynamic, fn:helder.js.Values.JsFunction, method:Bool):String {
+		var c:Null<helder.js.eval.Run.Closure> = fn.code;
+		if (c == null) return (method ? kind(self) + "." : "") + (fn.name ?? "?");
 		var b = c.code;
-		count("functions sj_call reached (why compiled code did not call them)", b.funcKind != helder.js.eval.Def.FuncKind.NORMAL ? "not a plain function"
+		return b.funcKind != helder.js.eval.Def.FuncKind.NORMAL ? "not a plain function"
 			: b.jitState != 5 ? "not compiled"
 			: b.needArgs ? "uses arguments"
 			: b.isClassConstructor ? "a class"
-			: #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64")) SlotsJit.hasMir(b) ? "has MirJit code" : #end "no room, a primitive this, a bound function's arguments");
+			: #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64")) SlotsJit.hasMir(b) ? "has MirJit code" : #end "no room, a primitive this, a bound function's arguments";
 	}
 
 	// a MirJit reject's reason without its function ("f:op79" an op's, "f:len=1200" a length's)
@@ -82,6 +91,18 @@ class JitStats {
 	// (Op's names are kept only in dumps: tests/bench/speedometer.mjs names the numbers)
 	public static function op(op:Int):String
 		return "op " + op;
+
+	// (the kind of the value in Slots at i)
+	public static function slot(i:Int):String {
+		if (helder.js.eval.Slots.tags[i]) return "num";
+		var v:Dynamic = helder.js.eval.Slots.refs[i];
+		if (Std.isOfType(v, helder.js.eval.StrRope)) return "Rope";
+		if (Std.isOfType(v, helder.js.Values.JsObject)) {
+			var o:helder.js.Values.JsObject = v;
+			return kind(v) + (o.shape.dict ? "(dict)" : "") + (o.shape.layout != null ? "(layout)" : "") + (o.shape.keys.length > 32 ? "(big)" : "");
+		}
+		return kind(v);
+	}
 
 	static function kind(v:Dynamic):String {
 		if (v == null) return "null";
@@ -104,6 +125,7 @@ class JitStats {
 		out.push('calls in compiled code: ${SlotsJit.calls(0)} to SlotsJit, ${SlotsJit.calls(1)} to MirJit leaves; '
 			+ 'Frames made for ${SlotsJit.calls(2) + framesMade} of them when a helper needed one (${SlotsJit.calls(3)} times, '
 			+ '$framesMade by sj_frame)');
+		out.push('stubs: ${SlotsJit.stubsAt}');
 		#end
 		var total = 0;
 		for (n in hits) total += n;
