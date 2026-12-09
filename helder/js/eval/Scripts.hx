@@ -32,6 +32,7 @@ class Scripts {
 	// (the list of scripts that will execute in order as soon as possible: those inserted with async
 	// false, each run once it and those before it are fetched)
 	static var ordered:Array<{go:Null<Void->Void>}> = [];
+	static var draining = false;
 
 	public static function installDynamic():Void {
 		policies();
@@ -44,6 +45,7 @@ class Scripts {
 	public static function resetDynamic():Void {
 		nextDynId = 0;
 		ordered = [];
+		draining = false;
 	}
 
 	// run when fetched (fetch: whether there is a fetch to wait for), or failed: in insertion order where
@@ -54,7 +56,17 @@ class Scripts {
 		function done(go:Void->Void) {
 			if (slot == null) return go();
 			slot.go = go;
-			while (ordered.length > 0 && ordered[0].go != null) ordered.shift().go();
+			// (a script run can wait for its source in a nested event loop (Resources.sync), where the
+			// next ones come: they are this loop's to run, after it, not that one's)
+			if (draining) return;
+			draining = true;
+			try {
+				while (ordered.length > 0 && ordered[0].go != null) ordered.shift().go();
+			} catch (e:Dynamic) {
+				draining = false;
+				throw e;
+			}
+			draining = false;
 		}
 		if (!fetch || prefetch == null || !prefetch(url, () -> done(run), _ -> done(fail))) done(run);
 	}

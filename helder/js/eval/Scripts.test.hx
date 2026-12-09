@@ -384,6 +384,38 @@ function tests() {
 				throw e;
 			}
 		});
+		test("inserted scripts with async false keep their order when one's fetch lets the next ones in", () -> {
+			var files = [for (n in ["a", "b", "c"]) 'https://site.example/$n.js' => 'document.getElementById("out").textContent += "$n"'];
+			var waiting = new Map<String, Void->Void>(), was = Scripts.prefetch;
+			Scripts.prefetch = (url, run, _) -> {
+				waiting.set(url, run);
+				return true;
+			};
+			// (a's source waited for in a nested loop, as Resources.sync does, where c comes)
+			function fetch(url:String) {
+				if (StringTools.endsWith(url, "a.js")) waiting["https://site.example/c.js"]();
+				return files.get(url);
+			}
+			try {
+				var html = '<!doctype html><html><head></head><body><p id="out"></p><script>
+					for (const n of ["a", "b", "c"]) {
+						const s = document.createElement("script");
+						s.src = n + ".js";
+						s.async = false;
+						document.head.insertBefore(s, document.head.firstChild);
+					}
+				</script></body></html>';
+				var doc = Scripts.load(html, "https://site.example/", fetch);
+				var out = doc.getElementById("out");
+				waiting["https://site.example/b.js"]();
+				waiting["https://site.example/a.js"]();
+				equals(out.textContent, "abc");
+				Scripts.prefetch = was;
+			} catch (e:Dynamic) {
+				Scripts.prefetch = was;
+				throw e;
+			}
+		});
 		test("WPT Document collections (scripts, images, links, embeds, plugins, anchors) and attributes (referrer, visibilityState, hidden)", () -> {
 			var html = '<!doctype html><html><body>
 				<img id="i1" src="a.png">
