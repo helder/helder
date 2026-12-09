@@ -423,6 +423,8 @@ class Code {
 	public var origin:Null<Code> = null;
 	// Cached immutable Closure for zero-capture functions (closureVars.length == 0).
 	public var emptyClosure:Dynamic = null;
+	// (SlotsJit's: what compiled code copies to make a function of it)
+	public var jitFn:Dynamic = null;
 	public function new() {}
 
 	public function sourceText():Null<String>
