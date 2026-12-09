@@ -209,7 +209,10 @@ class X11Window {
 			if (!display.isNull() && helder.core.dev.Hosted.hosted()) helder.core.dev.Hosted.set(helder.core.dev.Hosted.X11_DISPLAY, display);
 			#end
 		}
-		if (display.isNull()) throw "helder.app.os: cannot open the X display (DISPLAY=" + Sys.getEnv("DISPLAY") + ")";
+		if (display.isNull()) {
+			var d = Sys.getEnv("DISPLAY");
+			throw d == null ? "helder.app.os: no display: no Wayland compositor, and DISPLAY is not set" : 'helder.app.os: cannot open the X display $d';
+		}
 		wmDelete = Xlib.XInternAtom(display, Mem.cstr("WM_DELETE_WINDOW"), 0);
 		CLIPBOARD = Xlib.XInternAtom(display, Mem.cstr("CLIPBOARD"), 0);
 		UTF8_STRING = Xlib.XInternAtom(display, Mem.cstr("UTF8_STRING"), 0);

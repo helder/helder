@@ -112,6 +112,10 @@ jobs:
             target: linux-x86_64
             rt_packages: ''
             asset: Helder-Browser-linux-x64.tar.gz
+          - id: linux-arm64
+            target: linux-arm64
+            rt_packages: linux-arm64
+            asset: Helder-Browser-linux-arm64.tar.gz
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -160,7 +164,7 @@ jobs:
           node helder/tools/cli/run.mjs build apps/browser --target ${{ matrix.target }} --package -o bin/dist-release
           ls -lh bin/dist-release
 
-          ext="${{ matrix.target == 'linux-x86_64' && 'tar.gz' || 'zip' }}"
+          ext="${{ startsWith(matrix.target, 'linux-') && 'tar.gz' || 'zip' }}"
           pkg="$(find bin/dist-release -maxdepth 1 -type f -name "*.${ext}" | head -n 1)"
           if [ -z "$pkg" ]; then
             echo "::error::Expected packaged .${ext} in bin/dist-release"
@@ -236,7 +240,8 @@ jobs:
             sha256sum \
               Helder-Browser-macos-universal.zip \
               Helder-Browser-win32-x64.exe \
-              Helder-Browser-linux-x64.tar.gz > SHA256SUMS.txt
+              Helder-Browser-linux-x64.tar.gz \
+              Helder-Browser-linux-arm64.tar.gz > SHA256SUMS.txt
           )
           cat dist/SHA256SUMS.txt
 
@@ -271,6 +276,7 @@ jobs:
                 "darwin-x64": macos,
                 "win32-x64": meta("Helder-Browser-win32-x64.exe"),
                 "linux-x64": meta("Helder-Browser-linux-x64.tar.gz"),
+                "linux-arm64": meta("Helder-Browser-linux-arm64.tar.gz"),
               },
             };
 
@@ -296,6 +302,7 @@ jobs:
           - **macOS (Universal arm64 + x86_64)**: \`Helder-Browser-macos-universal.zip\`
           - **Windows (x64)**: \`Helder-Browser-win32-x64.exe\`
           - **Linux (x64)**: \`Helder-Browser-linux-x64.tar.gz\`
+          - **Linux (arm64)**: \`Helder-Browser-linux-arm64.tar.gz\`
 
           The Windows build has no signature yet. To start it: More info, Run anyway.
 
@@ -307,6 +314,7 @@ jobs:
             dist/Helder-Browser-macos-universal.zip
             dist/Helder-Browser-win32-x64.exe
             dist/Helder-Browser-linux-x64.tar.gz
+            dist/Helder-Browser-linux-arm64.tar.gz
             dist/SHA256SUMS.txt
             dist/latest.json
           )
