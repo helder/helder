@@ -351,6 +351,7 @@ class Run {
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		Arrays.fastSortNums = helder.js.eval.jit.SlotsJit.sortNums;
 		Arrays.fastSortItems = helder.js.eval.jit.SlotsJit.sortItems;
+		Collections.fastEach = helder.js.eval.jit.SlotsJit.mapEach;
 		#end
 	}
 

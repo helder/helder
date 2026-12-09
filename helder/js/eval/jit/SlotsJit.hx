@@ -206,6 +206,170 @@ class FnTemplate {
 	}
 }
 
+// A function's compiled code called over and over from Haxe (a built-in's callback): its Frame, meta entry and
+// arguments made once, each call only its arguments and the entry; close puts Run's state back. args: 64 bytes of
+// the caller's stack
+@:access(helder.js.eval.Run)
+@:access(helder.js.eval.jit.SlotsJit)
+@:hxmc.unsafe(gc)
+class Callback {
+	var nf:Frame;
+	var cbase = 0;
+	var ac = 0;
+	var lc = 0;
+	var frameSize = 0;
+	var d = 0;
+	var prevActive = 0;
+	var oldTop = 0;
+	var oldDepth = 0;
+	var meta:Ptr;
+	var args:Ptr;
+	var refsPtr:Ptr;
+	var u:Dynamic;
+
+	function new() {}
+
+	// (null where fn's code is not compiled, or there is no room: the caller calls it as before. Inline: the meta
+	// entries it takes from rt_sp, the shadow stack, are the caller's frame's, which a function of its own would give
+	// back as it returns)
+	public static inline function open(rawFn:JsFunction, rawSelf:Dynamic, n:Int, args:Ptr):Null<Callback> {
+		if (!Jit.enabled || !SlotsJit.enabled || !SlotsJit.available) return null;
+		var jfn = rawFn;
+		if (jfn.boundFn != null && jfn.boundArgs == null && jfn.bits & JsObject.PROXY == 0) {
+			rawSelf = jfn.boundSelf;
+			jfn = jfn.boundFn;
+		}
+		var cc:Run.Closure = jfn.code;
+		if (cc == null || jfn.kind >= JsFunction.BASE || jfn.bits & JsObject.PROXY != 0 || cc.realm != Run.currentRealm) return null;
+		var cb = cc.code;
+		if (cb.funcKind != FuncKind.NORMAL || cb.needArgs) return null;
+		if (cb.code == null) Resolve.ensureCompiled(cb);
+		if ((cb.jitState == 0 || cb.jitState == 6) && n >= 4) {
+			var sj = SlotsJit.compile(cb);
+			if (sj != null) {
+				cb.jitEntry = sj;
+				cb.jitState = 5;
+			}
+		}
+		if (cb.jitState != 5) return null;
+		var comp:SlotsCompiled = cast cb.jitEntry;
+		if (comp == null) return null;
+		var lc = cb.localCount;
+		var frameSize = lc + cb.maxStack;
+		var cbase = Run.top;
+		if (cbase + frameSize > Slots.end || Run.depth >= SlotsJit.FAST_FRAMES) return null;
+		var frames = Run.jitFrames();
+		var d = Run.depth;
+		var nf = frames[d];
+		if (nf == null) return null;
+
+		var c = new Callback();
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		var u = Lib.undef();
+		var info = comp.info;
+		var cself:Dynamic = Run.thisOf(cb, rawSelf);
+		nf.fn = jfn;
+		nf.c = cc;
+		nf.self = cself;
+		nf.newTarget = u;
+		nf.args = null;
+		nf.caller = d > 0 ? frames[d - 1] : null;
+		nf.S = S;
+		nf.base = cbase;
+		nf.stackBase = cbase + lc;
+		nf.sp = cbase + lc;
+		nf.pc = 0;
+		nf.savedTop = cbase;
+
+		var meta = Mem.tlsGet("rt_sp");
+		var sharedMeta = meta.add(SlotsJit.slab(d));
+		var nextMeta = sharedMeta.add(SlotsJit.SHARED);
+		Mem.tlsSet("rt_sp", nextMeta);
+		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
+		Mem.setRef(meta, 0, nf);
+		Mem.setRef(meta, 8, cb.consts);
+		Mem.setRef(meta, 16, cc.refs);
+		Mem.setRef(meta, 24, cself);
+		SlotsJit.share(sharedMeta, u, frames);
+
+		Mem.setPtr(args, 8, N.ptr(cbase));
+		Mem.setPtr(args, 16, T.ptr(cbase));
+		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
+		Mem.setPtr(args, 32, meta);
+		Mem.setPtr(args, 40, SlotsJit.rtTable);
+		Mem.setPtr(args, 48, sharedMeta);
+		Mem.setPtr(args, 56, Mem.getPtr(info, 0));
+
+		c.nf = nf;
+		c.cbase = cbase;
+		c.ac = cb.argCount;
+		c.lc = lc;
+		c.frameSize = frameSize;
+		c.d = d;
+		c.prevActive = Run.activeDepth;
+		c.oldTop = Run.top;
+		c.oldDepth = Run.depth;
+		c.meta = meta;
+		c.args = args;
+		c.refsPtr = S.ptr(cbase);
+		c.u = u;
+		Run.top = cbase + frameSize;
+		Run.depth = d + 1;
+		if (d + 1 > Run.highDepth) Run.highDepth = d + 1;
+		Run.activeDepth = d;
+		return c;
+	}
+
+	public function call3(x:Dynamic, y:Dynamic, z:Dynamic):Dynamic {
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		if (ac > 0) Run.storeVal(S, N, T, cbase, x);
+		if (ac > 1) Run.storeVal(S, N, T, cbase + 1, y);
+		if (ac > 2) Run.storeVal(S, N, T, cbase + 2, z);
+		var li = ac < 3 ? ac : 3;
+		while (li < lc) {
+			T[cbase + li] = false;
+			S[cbase + li] = u;
+			li++;
+		}
+		nf.pc = 0;
+		nf.sp = cbase + lc;
+		Mem.setPtr(args, 0, refsPtr);
+		var status = 0;
+		try {
+			Mem.callRef2(SlotsJit.stubEnter, nf, args);
+			status = Mem.getI32(args, 0);
+			if (status == -2) {
+				var je:Dynamic = SlotsJit.thrownError;
+				SlotsJit.thrownError = null;
+				return resume(je);
+			}
+		} catch (je:Dynamic) {
+			return resume(je);
+		}
+		if (status == 1) return u;
+		var ri = cbase + (status >> 2);
+		return T[ri] ? (N[ri] : Dynamic) : S[ri];
+	}
+
+	// (a throw in it: where it catches, the interpreter runs the rest; else it leaves for the caller's close)
+	function resume(je:Dynamic):Dynamic {
+		var at = Run.activeDepth;
+		Run.activeDepth = prevActive;
+		var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+		Run.top = cbase + frameSize;
+		Run.depth = d + 1;
+		Run.activeDepth = d;
+		return rv;
+	}
+
+	public function close():Void {
+		Mem.tlsSet("rt_sp", meta);
+		Run.top = oldTop;
+		Run.depth = oldDepth;
+		Run.activeDepth = prevActive;
+	}
+}
+
 @:access(helder.js.eval.Run)
 @:hxmc.unsafe(gc)
 class SlotsJit {
@@ -8829,6 +8993,25 @@ class SlotsJit {
 	}
 
 	// Stable TimSort for Array.prototype.sort / toSorted on boxed/object arrays with a SlotsJit comparator.
+	// Map and Set's forEach with a compiled callback: entered from here, no call through Lib.call3 per entry
+	public static function mapEach(m:JsMap, fn:JsFunction, self:Dynamic):Bool {
+		// (the caller's stack: open's would not outlive it)
+		var c = Callback.open(fn, self, m.count, Mem.stack(64));
+		if (c == null) return false;
+		try {
+			var i = 0;
+			while (i < m.keys.length) {
+				if (m.active[i]) c.call3(m.values[i], m.keys[i], m);
+				i++;
+			}
+		} catch (e:Dynamic) {
+			c.close();
+			throw e;
+		}
+		c.close();
+		return true;
+	}
+
 	public static function sortItems(a:Array<Dynamic>, rawFn:JsFunction):Bool {
 		var n = a.length;
 		if (n < 2) return true;
