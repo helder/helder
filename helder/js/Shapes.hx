@@ -32,6 +32,8 @@ class Shape {
 	// (every property an enumerable, writable, configurable data property of a
 	// string key: what a spread copies as it is)
 	public final plain:Bool;
+	// (1 where slot 0 is a data property `prototype`: a constructor's, where compiled `new` finds its prototype)
+	public final ctorProto:Int;
 	// (its keys the program does not see: Attr.PRIVATE's)
 	var secret:Int;
 	// (a lookup table: a shape of many keys, a dictionary's)
@@ -76,6 +78,7 @@ class Shape {
 		this.attrs = attrs;
 		this.dict = dict;
 		this.plain = plain;
+		ctorProto = !dict && keys.length > 0 && keys[0] == "prototype" && attrs[0] & Attr.ACCESSOR == 0 ? 1 : 0;
 		secret = parent == null ? 0 : parent.secret;
 		if (!dict && attrs.length > 0 && attrs[attrs.length - 1] & Attr.PRIVATE != 0) secret++;
 	}
