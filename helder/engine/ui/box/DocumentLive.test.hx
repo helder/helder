@@ -251,6 +251,69 @@ function tests() {
 			PaintSpans.off = false;
 			@:privateAccess equals([for (i in 0...list.nf) list.floats[i]], [for (i in 0...whole.nf) whole.floats[i]]);
 		});
+		test("a paint copies its runs of steps that paint the same, in a context not flat too", () -> {
+			// (a layer in it: the root's context not flat, its spans not copied whole)
+			var rows = [for (i in 0...60) '<div id=r$i class=r><span id=t$i>row $i</span></div>'].join("") + '<div style="opacity: 0.5">z</div>';
+			var v = live('<style>body { margin: 0; font: 10px/1 Ahem } .r { background: #eee; border: 1px solid #999; color: #123 }</style>' + rows);
+			var list = new helder.engine.ui.draw.DisplayList(), painter = new UiPainter(null, 0, 0);
+			function record(l:helder.engine.ui.draw.DisplayList) {
+				l.begin();
+				painter.begin(l, 300, 200, 1, 0, 0, 300, 200);
+				v.paint(painter, [0, 0, 300, 200]);
+				painter.end();
+			}
+			// (what the paint copied the same calls and numbers as a paint of it all; that one keeps none, the next
+			// paint into the list recording what the one after it copies)
+			function same() {
+				var whole = new helder.engine.ui.draw.DisplayList();
+				PaintSpans.off = true;
+				record(whole);
+				PaintSpans.off = false;
+				@:privateAccess {
+					equals([list.ni, list.nf], [whole.ni, whole.nf]);
+					equals([for (i in 0...list.ni) list.ints[i]], [for (i in 0...whole.ni) whole.ints[i]]);
+					equals([for (i in 0...list.nf) list.floats[i]], [for (i in 0...whole.nf) whole.floats[i]]);
+				}
+				record(list);
+			}
+			function copied():Int
+				return @:privateAccess v.spans.runsCopied;
+			record(list);
+			record(list);
+			equals(copied() > 0, true);
+			equals(@:privateAccess v.spans.runsRecorded, 0);
+			same();
+			// (a row's text laid out again: the runs around it copied)
+			(cast el(v, "t3").firstChild : Text).data = "row three";
+			equals(v.update(), DocumentView.LAYOUT);
+			record(list);
+			equals(copied() > 0, true);
+			equals(@:privateAccess v.spans.runsRecorded > 0, true);
+			same();
+			// (a colour restyled: its box's run painted again, in the colour)
+			el(v, "r5").setAttribute("style", "background: #f00; color: #0f0");
+			equals(v.update(), DocumentView.PAINT);
+			record(list);
+			equals(copied() > 0, true);
+			same();
+			// (a decoration restyled: what it paints is other boxes' text, nothing copied)
+			v.document.body.setAttribute("style", "text-decoration: underline");
+			v.update();
+			record(list);
+			equals(copied(), 0);
+			same();
+		});
+		test("a window's paint order made from the last one of the same window is the one made afresh", () -> {
+			var rows = [for (i in 0...40) '<div class=r style="z-index: ${i % 3}"><span id=t$i>row $i</span></div>'].join("");
+			var v = live('<style>body { margin: 0; font: 10px/1 Ahem } .r { position: relative }</style>' + rows);
+			var window = [50.0, 150.0], last = new PaintOrder(v.fragments, v.root, null, 0, window);
+			var made = new PaintOrder(v.fragments, v.root, null, 0, [50.0, 150.0], last), fresh = new PaintOrder(v.fragments, v.root, null, 0, window);
+			equals(made.reused > 0, true);
+			equals([for (k in 0...made.count) '${made.steps[k]} ${made.fragments[k]} ${made.xs[k]},${made.ys[k]}'].join("\n"),
+				[for (k in 0...fresh.count) '${fresh.steps[k]} ${fresh.fragments[k]} ${fresh.xs[k]},${fresh.ys[k]}'].join("\n"));
+			// (another window: nothing of the last one's)
+			equals(new PaintOrder(v.fragments, v.root, null, 0, [0.0, 100.0], last).reused, 0);
+		});
 		slow("a long document laid out to a cut, exactly, then on to its end as a fresh layout", () -> {
 			var html = '<style>body { margin: 0; font: 10px/1 Ahem } section { margin: 4px 0 } @media (max-width: 110px) { p { margin: 2px 0 } em { display: block } }</style>'
 				+ [for (i in 0...3000) '<section id=s$i><p>a$i bb <em>cc</em></p><p>dd ee ff gg hh</p><p>ii</p><p>jj kk</p><p>ll</p><p>mm nn oo</p><p>pp</p><p>qq rr</p></section>'].join("");

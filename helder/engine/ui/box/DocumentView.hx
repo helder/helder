@@ -126,7 +126,7 @@ class DocumentView {
 	function get_order():Null<PaintOrder> {
 		if (orderDue) {
 			orderDue = false;
-			var last = orderFresh || long() || sticky ? null : order;
+			var last = orderFresh || sticky ? null : order;
 			orderFresh = false;
 			// (two orders, one made again in turn from the other: a frame's order allocates nothing once they are
 			// as long as it)
@@ -320,6 +320,7 @@ class DocumentView {
 	}
 
 	// (a replaced content drawn again: nothing of the last paint copied)
+	// (runs never hold replaced content: theirs kept)
 	function shown(b:Box) {
 		spans.fresh = true;
 		// (its fragment alone: what the layer's tiles hold elsewhere kept, an image decoded as a scroll nears it)
@@ -330,7 +331,7 @@ class DocumentView {
 	// (a replaced content of another size: it and its ancestors laid out again)
 	function sized(b:Box) {
 		stale(b);
-		spans.fresh = true;
+		spans.fresh = spans.stale = true;
 		relayout = true;
 		if (onChange != null) onChange(false);
 	}
@@ -394,7 +395,7 @@ class DocumentView {
 		order = null;
 		orderDue = false;
 		spareOrder = null;
-		spans.fresh = true;
+		spans.fresh = spans.stale = true;
 		owners = null;
 		placed = null;
 		tailOf = null;
@@ -549,11 +550,14 @@ class DocumentView {
 		if (w != null && w[0] > Math.NEGATIVE_INFINITY && w[0] <= top - m / 2 && w[1] >= bottom + m / 2) return;
 		window = [top - m, bottom + m];
 		orderDue = false;
+		// (the last one's contexts copied where its window is this one, as get_order's)
+		var from = orderFresh || sticky ? null : last;
+		orderFresh = false;
 		// (two orders, one made again in turn from the other, as get_order's: a window's order allocates nothing
 		// once they are as long as it, where a new one each time a scroll went past its window was 12 to 15 MB of
 		// the HTML Standard's, garbage the next time)
-		var made = spareOrder != null ? spareOrder.again(root, window) : new PaintOrder(fragments, root, null, last != null ? last.count : 0, window, null, null,
-			moverOf != null);
+		var made = spareOrder != null ? spareOrder.again(root, window, from) : new PaintOrder(fragments, root, null, last != null ? last.count : 0, window,
+			from, null, moverOf != null);
 		spareOrder = last;
 		order = made;
 	}
@@ -1443,6 +1447,7 @@ class DocumentView {
 			if (styles.same(was, next)) continue;
 			orderFresh = true;
 			spans.fresh = true;
+			if (b.pseudo == "first-line" || was.decorates() || next.decorates()) spans.stale = true;
 			damage = null;
 			var l = styles.level(was, next);
 			if (l == TREE) return TREE;
@@ -1735,7 +1740,7 @@ class DocumentView {
 				var newSvg = styles.svg(svgEl);
 				if (oldSvg != null) SvgImages.drop(oldSvg);
 				b.svg = newSvg;
-				spans.fresh = true;
+				spans.fresh = spans.stale = true;
 				var sameSize = oldSvg != null && newSvg != null
 					&& sameDim(oldSvg.width, newSvg.width)
 					&& sameDim(oldSvg.height, newSvg.height)
@@ -1819,6 +1824,8 @@ class DocumentView {
 				redo = regenerated(el, now, swaps, remade, redo);
 				continue;
 			}
+			// (what paints other boxes' text or the canvas: the runs of the last paint not copied)
+			if (old.decorates() || now.decorates() || el == document.documentElement || el == document.body) spans.stale = true;
 			var level:Int;
 			var passes = false;
 			var compOnly = false;
@@ -2211,7 +2218,7 @@ class DocumentView {
 		order = null;
 		orderDue = false;
 		spareOrder = null;
-		spans.fresh = true;
+		spans.fresh = spans.stale = true;
 		placed = null;
 		boxTexts = null;
 		tailOf = null;
@@ -2367,7 +2374,7 @@ class DocumentView {
 			bp.area = area;
 			bp.propagate = scope == 0;
 			if (scope == 0 && area != null) bp.canvasArea = [area[0], area[1], area[2] - area[0], area[3] - area[1]];
-			spans.fresh = true;
+			spans.fresh = spans.stale = true;
 			bp.paint(p);
 			return;
 		}
@@ -2635,7 +2642,7 @@ class DocumentView {
 				if (b != null) k.image = b;
 				damaged(k);
 			}
-		spans.fresh = true;
+		spans.fresh = spans.stale = true;
 		if (onChange != null) onChange(true);
 	}
 
@@ -2676,7 +2683,7 @@ class DocumentView {
 		}
 		// (laid out at the next layout: many come at once)
 		if (moved) relayout = true;
-		spans.fresh = true;
+		spans.fresh = spans.stale = true;
 		if (onChange != null) onChange(!moved);
 	}
 
@@ -2711,7 +2718,7 @@ class DocumentView {
 				}
 			}
 		}
-		spans.fresh = true;
+		spans.fresh = spans.stale = true;
 		if (onChange != null) onChange(!any);
 	}
 

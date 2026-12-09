@@ -1110,7 +1110,7 @@ class CssStyles extends CssComputing {
 	}
 
 	static function hintText(hinted:Array<CssDeclared>):String
-		return [for (d in hinted) d.property + ":" + CssIntern.specified(d.value)].join(";");
+		return CssHintKeys.text(hinted);
 
 	static final hintKeys = new ObjectMap<Array<CssDeclared>, String>();
 	static var hintKeyCount = 0;
@@ -1131,17 +1131,30 @@ class CssStyles extends CssComputing {
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;
 		if (lists != null) hinted = hinted == null ? lists : hinted.concat(lists);
-		var isSvgUnique = false;
-		if (hinted != null && hinted.length > 0 && el.namespaceURI == "http://www.w3.org/2000/svg") {
-			for (d in hinted) switch d.id {
-				case CssProperty.X | CssProperty.Y | CssProperty.Width | CssProperty.Height
-					| CssProperty.Cx | CssProperty.Cy | CssProperty.R | CssProperty.Transform:
-					isSvgUnique = true;
+		// (an SVG element's geometry (x, width, cx, a transform...): each its own, so the rest of its style shared
+		// and the geometry put over it, where no rule nor its style attribute declares any; else never shared)
+		var isSvgUnique = false, svg = hinted != null && hinted.length > 0 && el.namespaceURI == "http://www.w3.org/2000/svg";
+		var full = hinted, geo:Null<Array<CssDeclared>> = null;
+		if (svg) {
+			for (d in hinted) if (geometric(d.id)) {
+				isSvgUnique = true;
+				break;
+			}
+			if (isSvgUnique && sharing && pseudo == null && again == null && !foreign && !attrUses
+				&& (attribute == null || declarations == null || !declaresGeometry(declarations(attribute)))) {
+				var rest = [];
+				geo = [];
+				for (d in hinted) if (!geometric(d.id)) rest.push(d) else if (plain(d)) geo.push(d) else {
+					geo = null;
 					break;
-				case _:
+				}
+				if (geo != null) {
+					hinted = rest;
+					isSvgUnique = false;
+				}
 			}
 		}
-		var hintKey = hinted == null || hinted.length == 0 || isSvgUnique ? "" : lists == null ? keyOf(hinted) : hintText(hinted);
+		var hintKey = hinted == null || hinted.length == 0 || isSvgUnique ? "" : lists != null ? hintText(hinted) : svg ? CssHintKeys.key(hinted) : keyOf(hinted);
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		var hasShadows = Node.shadows != null;
@@ -1157,7 +1170,7 @@ class CssStyles extends CssComputing {
 		var activeSharer = elScope == null ? sharer : elScope.sharer;
 		// (under a query container: its rules and units read that container, no style shared with another's)
 		var inside = isSvgUnique || ((containerRules || containerUnits) && insideContainer(el, pseudo != null));
-		var canShare = pre == null && sharing && pseudo == null && !isRoot && !foreign && !inside
+		var canShare = pre == null && sharing && pseudo == null && !isRoot && !foreign && !inside && geo == null
 			&& scopings.length == 0 && shadowScopings == null
 			&& (!hasShadows || (ownShadow == null && slot == null && (partAttr == null || partAttr == "")));
 		// (a sibling's or cousin's style, before matching)
@@ -1243,9 +1256,13 @@ class CssStyles extends CssComputing {
 		if ((scopings.length > 0 || shadowScopings != null) && matchScoped(el, pseudo, found)) inside = true;
 		if (containerRules) found = queried(el, pseudo != null, found);
 		if (foreign && again == null && parent != null && origins.get(parent)?.values != null) inside = true;
+		if (geo != null) for (m in found) if (m.value.geometric()) {
+			inside = true;
+			break;
+		}
 		if (inside || again != null) {
 			misses++;
-			var s = resolve(el, pseudo, parent, isRoot, item, [for (m in found) m.value], attribute, hinted, elContext, again);
+			var s = resolve(el, pseudo, parent, isRoot, item, [for (m in found) m.value], attribute, full, elContext, again);
 			if (foreign && again == null) keep({style: s, el: el, pseudo: pseudo, parent: parent});
 			return s;
 		}
@@ -1265,7 +1282,7 @@ class CssStyles extends CssComputing {
 				if (foreign) keep({style: x.style, el: el, pseudo: pseudo, parent: parent});
 				if (x.viewport) viewported.set(el, true);
 				if (sig != null && local) activeSharer.remember(el, parent, attribute, hintKey, sig, x.style, reval, results, x.viewport);
-				return x.style;
+				return geo == null ? x.style : over(x.style, geo);
 			}
 		misses++;
 		var matched = [for (m in found) m.value];
@@ -1288,7 +1305,38 @@ class CssStyles extends CssComputing {
 			rules: [for (r in matched) r.index],
 			style: s
 		});
-		return s;
+		return geo == null ? s : over(s, geo);
+	}
+
+	// (the properties an SVG element's geometry attributes are hints of)
+	static function geometric(id:Int):Bool
+		return switch id {
+			case CssProperty.X | CssProperty.Y | CssProperty.Width | CssProperty.Height | CssProperty.Cx | CssProperty.Cy | CssProperty.R
+				| CssProperty.Rx | CssProperty.Ry | CssProperty.Transform: true;
+			case _: false;
+		}
+
+	// (whether declarations may set one: a logical property mapping to one, or a shorthand kept whole)
+	@:allow(helder.engine.css) static function declaresGeometry(ds:Array<CssDeclared>):Bool {
+		for (d in ds) if (d.id < -1 || d.id >= 0 && (geometric(d.id) || geometric(CssProperties.physical(cast d.id, false))
+			|| geometric(CssProperties.physical(cast d.id, true)))) return true;
+		return false;
+	}
+
+	// (a hint computed as it is declared: px, a percentage, a transform of numbers, px and degrees)
+	static function plain(d:CssDeclared):Bool
+		return switch d.value {
+			case Terms(t): plainTerms(t);
+			case _: false;
+		}
+
+	static function plainTerms(t:Array<CssTerm>):Bool {
+		for (x in t) if (!switch x {
+			case Dimension(_, "px" | "deg") | Number(_, _) | Percentage(_) | Delim(","): true;
+			case Func("translate" | "scale" | "rotate" | "matrix" | "skewX" | "skewY", args): plainTerms(args);
+			case _: false;
+		}) return false;
+		return true;
 	}
 
 	static function same(a:Array<Int>, b:Array<CssIndexed<Rule>>):Bool {
@@ -2534,6 +2582,13 @@ private class Rule {
 	public var context:Int;
 	public var container:Null<Array<CssMedia>>;
 	public var proximity:Null<Int> = null;
+	// (whether it declares an SVG geometry property: -1 not yet known)
+	var geometry = -1;
+
+	public function geometric():Bool {
+		if (geometry < 0) geometry = @:privateAccess CssStyles.declaresGeometry(declarations) ? 1 : 0;
+		return geometry == 1;
+	}
 
 	public function at(proximity:Int):Rule
 		return {

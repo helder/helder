@@ -204,12 +204,14 @@ class HTMLInputElement extends Element {
 	}
 
 	function set_checked(v:Bool):Bool {
+		var was = get_checked();
 		ownChecked = v;
 		setState(ElementState.CHECKED_DIRTY, true);
 		setState(ElementState.CHECKED, v);
 		// (a radio checked: the others of its group in its form or tree unchecked)
 		if (v && type == "radio") uncheckRadioSiblings();
-		changed();
+		// (a framework sets it again at each render: drawn again where it changed alone)
+		if (v != was) changed();
 		return v;
 	}
 

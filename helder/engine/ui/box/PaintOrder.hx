@@ -198,8 +198,9 @@ class PaintOrder {
 		stamp = ++stamps;
 		ctxOf.clear();
 		basis = -1;
-		this.last = last != null && last != this && last.f == f && last.epoch == epoch && area == null && window == null && last.area == null
-			&& last.window == null ? last : null;
+		// (a window's order from one of the same window: what is left out of each the same)
+		this.last = last != null && last != this && last.f == f && last.epoch == epoch && area == null && last.area == null
+			&& (window == null ? last.window == null : last.window != null && last.window[0] == window[0] && last.window[1] == window[1]) ? last : null;
 		if (this.last != null) basis = this.last.stamp;
 		if (root >= 0) {
 			canvas = canvasBox(f.box(root));
