@@ -153,7 +153,8 @@ function described(el: MenuTarget): string[] {
 	return lines;
 }
 
-export function agentPrompt(folder: string, local: LocalState, page?: PageContext): string {
+// (the request is the person's own, typed in the browser: the last lines, outside the page's fence)
+export function agentPrompt(folder: string, local: LocalState, page?: PageContext, request = ""): string {
 	const source = local.running
 		? `Source: github.com/helder/helder at ${local.base}; this browser is a local build of branch ${local.branch || "(none)"} at ${local.head} on top of it (use that checkout; work on a branch).`
 		: `Source: github.com/helder/helder at ${BuildInfo.commit()} (use a checkout you have, or clone it; work on a branch).`;
@@ -179,7 +180,8 @@ export function agentPrompt(folder: string, local: LocalState, page?: PageContex
 			lines.push(
 				`DevTools of that tab alone (Chrome DevTools Protocol; closes in 30 minutes, or when a local build arrives): ${page.devtools}`
 			);
-		lines.push(page.element ? "Request: " : "Request: Fix this. ");
-	} else lines.push("Request: ");
+	}
+	const asked = request.trim() || (page && !page.element ? "Fix this." : "");
+	lines.push(`Request: ${asked}`);
 	return lines.join("\n");
 }

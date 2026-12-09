@@ -6,11 +6,12 @@ import { agentPrompt } from "./types";
 const official: LocalState = { running: false, head: "", branch: "", base: "", changes: [], canGoBack: false, failed: false };
 
 describe("agentPrompt", () => {
-	test("names the commit, the folder and a request to fill in", () => {
+	test("names the commit, the folder and the request", () => {
 		const lines = agentPrompt("/tmp/helder-build-x", official).split("\n");
 		equals(lines[0].includes(`github.com/helder/helder at ${BuildInfo.commit()}`), true);
 		equals(lines[2], "Build into: /tmp/helder-build-x");
 		equals(lines[lines.length - 1], "Request: ");
+		equals(agentPrompt("/f", official, undefined, "  vertical tabs ").split("\n").pop(), "Request: vertical tabs");
 	});
 
 	test("keeps the page's text on lines of its own, inside the fence", () => {

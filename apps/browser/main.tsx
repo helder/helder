@@ -189,6 +189,9 @@ function startBrowser() {
 	const notice = signal<{ text: string; error: boolean } | null>(null);
 	const pendingBuild = signal<LocalBuild | null>(null);
 	const buildDialog = signal(false);
+	const asking = signal<{ tab?: Tab; element?: MenuTarget } | null>(null);
+	const askText = signal("");
+	const askCopied = signal(false);
 	const showChanges = signal(false);
 	const localBar = signal(localState.running);
 
@@ -340,9 +343,42 @@ function startBrowser() {
 		tab.view.closeFixRelay();
 	}
 
-	// (from a tab: its page's context, with what was right-clicked in it)
+	// (from a tab: its page's context, with what was right-clicked in it; asked first what should change, nothing
+	// made or opened until the prompt is copied)
 	function askAgent(tab?: Tab, element?: MenuTarget | null) {
 		if (!developerMode()) return;
+		asking({ tab, element: element ?? undefined });
+		askText("");
+		askCopied(false);
+		setTimeout(() => (document.querySelector("#ask-text") as HTMLTextAreaElement | null)?.focus(), 0);
+	}
+
+	function askContext(tab?: Tab, element?: MenuTarget, devtools = ""): PageContext | undefined {
+		if (!tab) return undefined;
+		const st = tab.state();
+		const c = tab.crash();
+		return {
+			url: c?.url || st.url,
+			crash: c ? `${c.title}: ${c.reason}` : undefined,
+			errors: tab.view.recentErrors(),
+			devtools,
+			element
+		};
+	}
+
+	// (the prompt as it will be, but for the request typed above it; what is made at the copy shown as such)
+	function askPreview(): string {
+		const ask = asking();
+		if (!ask) return "";
+		const live = ask.tab != null && ask.tab.state().pid > 0 && ask.tab.crash() == null;
+		const lines = agentPrompt("(a new folder, made as you copy)", localState, askContext(ask.tab, ask.element, live ? "(opened as you copy)" : "")).split("\n");
+		return lines.slice(0, -1).join("\n");
+	}
+
+	function copyAsk() {
+		const ask = asking();
+		if (!ask || askText().trim() === "") return;
+		const tab = ask.tab;
 		let folder = "";
 		try {
 			folder = LocalBuilds.begin();
@@ -350,22 +386,13 @@ function startBrowser() {
 			showNotice(`Could not make a build folder: ${e}`, true);
 			return;
 		}
-		let page: PageContext | undefined;
+		let devtools = "";
 		if (tab) {
-			const st = tab.state();
-			const c = tab.crash();
 			closeFixRelay(tab);
-			const devtools = st.pid > 0 && c == null ? tab.view.openFixRelay() : "";
+			devtools = tab.state().pid > 0 && tab.crash() == null ? tab.view.openFixRelay() : "";
 			if (devtools) fixRelays.set(tab, setTimeout(() => closeFixRelay(tab), 30 * 60 * 1000));
-			page = {
-				url: c?.url || st.url,
-				crash: c ? `${c.title}: ${c.reason}` : undefined,
-				errors: tab.view.recentErrors(),
-				devtools,
-				element: element ?? undefined
-			};
 		}
-		if (LocalBuilds.copy(agentPrompt(folder, localState, page))) showNotice("Prompt copied — paste it into your agent");
+		if (LocalBuilds.copy(agentPrompt(folder, localState, askContext(tab, ask.element, devtools), askText()))) askCopied(true);
 		else showNotice("Could not copy the prompt", true);
 	}
 
@@ -1529,6 +1556,57 @@ function startBrowser() {
 							<button class={styles.pillClose} aria-label="Dismiss" onClick={() => notice(null)}>
 								<CloseIcon size={12} />
 							</button>
+						</div>
+					</Show>
+
+					<Show when={asking() != null}>
+						<div id="ask-agent-dialog" class={styles.overlay} onClick={e => e.target === e.currentTarget && asking(null)}>
+							<div class={`${styles.alertSheet} ${styles.askSheet}`}>
+								<h3 class={styles.alertTitle}>Ask an agent</h3>
+								<Show
+									when={askCopied()}
+									fallback={
+										<>
+											<textarea
+												class={styles.askText}
+												placeholder="What should change?"
+												value={askText()}
+												id="ask-text"
+												onInput={e => askText(e.currentTarget.value)}
+												onKeyDown={e => {
+													if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+														e.preventDefault();
+														copyAsk();
+													} else if (e.key === "Escape") {
+														e.preventDefault();
+														asking(null);
+													}
+												}}
+											/>
+											<pre class={styles.askPreview}>{askPreview()}</pre>
+											<div class={styles.alertActions}>
+												<button
+													class={`${styles.sheetBtn} ${styles.sheetBtnPrimary}`}
+													disabled={askText().trim() === ""}
+													onClick={copyAsk}
+												>
+													Copy prompt
+												</button>
+												<button class={styles.sheetBtn} onClick={() => asking(null)}>
+													Cancel
+												</button>
+											</div>
+										</>
+									}
+								>
+									<p class={styles.alertMessage}>Copied. Paste it into your coding agent; when it has built your change, Helder offers to restart into it.</p>
+									<div class={styles.alertActions}>
+										<button class={`${styles.sheetBtn} ${styles.sheetBtnPrimary}`} onClick={() => asking(null)}>
+											Done
+										</button>
+									</div>
+								</Show>
+							</div>
 						</div>
 					</Show>
 
