@@ -3127,11 +3127,7 @@ class SlotsJit {
 		a.addXShift(Arm64.X10, Arm64.X15, Arm64.X12, 2);
 		a.cmpX(Arm64.X10, Arm64.X14);
 		a.bCond(Arm64.COND_HI, slowLbl);
-		a.fcvtzsX(Arm64.X12, Arm64.D0);
-		a.asrXImm(Arm64.X14, Arm64.X12, 52);
-		a.addXImm(Arm64.X14, Arm64.X14, 1);
-		a.cmpXImm(Arm64.X14, 1);
-		a.bCond(Arm64.COND_HI, slowLbl);
+		a.fjcvtzs(Arm64.X12, Arm64.D0);
 		a.addX(Arm64.X13, Arm64.X13, Arm64.X15);
 		a.strWIdx(Arm64.X12, Arm64.X13, Arm64.X11);
 		a.ret();
@@ -7426,17 +7422,8 @@ class SlotsJit {
 					var contLbl = a.newLabel();
 					var slowLbl = slowHelper(contLbl, RT_H_BINOP, op, sa, curPc);
 					emitTwoNums(sa, sb, slowLbl);
-					// Exact JS ToInt32 for all finite doubles in [-2^52, 2^52-1] + NaN (handles Uint32 >= 2^31!)
-					a.fcvtzsX(Arm64.X9, Arm64.D0);
-					a.asrXImm(Arm64.X11, Arm64.X9, 52);
-					a.addXImm(Arm64.X11, Arm64.X11, 1);
-					a.cmpXImm(Arm64.X11, 1);
-					a.bCond(Arm64.COND_HI, slowLbl);
-					a.fcvtzsX(Arm64.X10, Arm64.D1);
-					a.asrXImm(Arm64.X11, Arm64.X10, 52);
-					a.addXImm(Arm64.X11, Arm64.X11, 1);
-					a.cmpXImm(Arm64.X11, 1);
-					a.bCond(Arm64.COND_HI, slowLbl);
+					a.fjcvtzs(Arm64.X9, Arm64.D0);
+					a.fjcvtzs(Arm64.X10, Arm64.D1);
 					switch op {
 						case Op.and: a.andW(Arm64.X9, Arm64.X9, Arm64.X10); a.scvtfW(Arm64.D0, Arm64.X9);
 						case Op.or: a.orrW(Arm64.X9, Arm64.X9, Arm64.X10); a.scvtfW(Arm64.D0, Arm64.X9);
@@ -7532,11 +7519,7 @@ class SlotsJit {
 					a.ldrb(Arm64.X9, Arm64.X21, s);
 					a.cbzW(Arm64.X9, slowLbl);
 					a.ldrD(Arm64.D0, Arm64.X20, s);
-					a.fcvtzsX(Arm64.X9, Arm64.D0);
-					a.asrXImm(Arm64.X11, Arm64.X9, 52);
-					a.addXImm(Arm64.X11, Arm64.X11, 1);
-					a.cmpXImm(Arm64.X11, 1);
-					a.bCond(Arm64.COND_HI, slowLbl);
+					a.fjcvtzs(Arm64.X9, Arm64.D0);
 					a.mvnW(Arm64.X9, Arm64.X9);
 					a.scvtfW(Arm64.D0, Arm64.X9);
 					a.strD(Arm64.D0, Arm64.X20, s);

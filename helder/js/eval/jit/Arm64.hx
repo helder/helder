@@ -762,6 +762,11 @@ class Arm64 {
 		emit(0x1E780000 | ((dn & 31) << 5) | (rd & 31));
 	}
 
+	// FJCVTZS Wd, Dn (ARMv8.3 JSCVT, every Apple core: JavaScript's ToInt32 of any double)
+	public function fjcvtzs(rd:Int, dn:Int):Void {
+		emit(0x1E7E0000 | ((dn & 31) << 5) | (rd & 31));
+	}
+
 	// FCVTZS Xd, Dn (truncate double to signed 64-bit int; low 32 bits are exact ToInt32 for |d| < 2^53)
 	public function fcvtzsX(rd:Int, dn:Int):Void {
 		emit(0x9E780000 | ((dn & 31) << 5) | (rd & 31));
