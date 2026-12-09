@@ -146,10 +146,12 @@ class UpdateChecker {
 		var app = bundle();
 		if (app == null || !replaceable() || sys.FileSystem.exists(keep)) return false;
 		var swap = 'mv "$$1" "$$3" && { mv "$$2" "$$1" || { mv "$$3" "$$1"; false; }; }';
+		// (a run's own stores, HELDER_HOME: kept by the app opened again, which the system starts afresh)
+		var open = 'open -n $${HELDER_HOME:+--env "HELDER_HOME=$$HELDER_HOME"} "$$1"';
 		var wait = 'i=0; while [ ! -e "$$2" ] && [ $$i -lt 60 ]; do sleep 1; i=$$((i+1)); done; [ -e "$$2" ] && exit 0';
 		var end = 'ps -axo pid=,comm= | while read -r p e; do case "$$e" in "$$1"/Contents/MacOS/*) kill "$$p";; esac; done; sleep 1';
-		var back = 'touch "$$2.failed"; rm -rf "$$3.failed"; mv "$$1" "$$3.failed" && mv "$$3" "$$1" && open -n "$$1"';
-		var later = started == null ? 'sleep 1; open -n "$$1"' : 'sleep 1; open -n "$$1"; $wait; $end; $back';
+		var back = 'touch "$$2.failed"; rm -rf "$$3.failed"; mv "$$1" "$$3.failed" && mv "$$3" "$$1" && $open';
+		var later = started == null ? 'sleep 1; $open' : 'sleep 1; $open; $wait; $end; $back';
 		return try {
 			var p = new sys.io.Process("/bin/sh", ["-c", swap, "_", app, next, keep]);
 			var ok = p.exitCode() == 0;
