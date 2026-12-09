@@ -30,7 +30,7 @@ private function runAsync(js:String):String {
 }
 
 private function makeTempDir(tag:String):String {
-	var base = "/tmp/helder-sw-cache-test-" + tag + "-" + Std.int(haxe.Timer.stamp() * 1000000);
+	var base = "bin/test/helder-sw-cache-test-" + tag + "-" + Std.int(haxe.Timer.stamp() * 1000000);
 	#if sys
 	if (!sys.FileSystem.exists(base)) sys.FileSystem.createDirectory(base);
 	#end

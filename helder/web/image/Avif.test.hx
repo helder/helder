@@ -49,6 +49,8 @@ function tests() {
 			equals(s.height, 4);
 		});
 
+		// (decoded by the OS's codecs: none on wasm)
+		#if (hxmc.target != "wasm32-wasi")
 		test("Image.decode and Image.decodeBitmap decode opaque 4x4 AVIF accurately", () -> {
 			var img = Image.decode(opaqueAvif);
 			equals(img.width, 4);
@@ -95,5 +97,6 @@ function tests() {
 			assert(Math.abs(px.get(2) - 50) <= 4, 'straightB=${px.get(2)}');
 			assert(Math.abs(px.get(3) - 128) <= 2, 'straightA=${px.get(3)}');
 		});
+		#end
 	});
 }

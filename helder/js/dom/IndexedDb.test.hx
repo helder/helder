@@ -33,7 +33,7 @@ private function runAsync(js:String):String {
 }
 
 private function makeTempDir(tag:String):String {
-	var base = "/tmp/helder-idb-test-" + tag + "-" + Std.int(haxe.Timer.stamp() * 1000000);
+	var base = "bin/test/helder-idb-test-" + tag + "-" + Std.int(haxe.Timer.stamp() * 1000000);
 	#if sys
 	if (!sys.FileSystem.exists(base)) sys.FileSystem.createDirectory(base);
 	#end
@@ -137,6 +137,8 @@ function tests() {
 		});
 	});
 
+	// (no SQLite on wasm: its IndexedDB is the memory backend, tested below)
+	#if (hxmc.target != "wasm32-wasi")
 	describe("IndexedDB (SQLite backend)", () -> {
 		test("persists across close + reopen on disk and lists databases()", () -> {
 			#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
@@ -457,6 +459,7 @@ function tests() {
 			removeDir(dir);
 		});
 	});
+	#end
 
 	describe("IndexedDB (MemoryIdbBackend parity)", () -> {
 		test("supports upgrade rollback, indexes, ranges, cursors, and deleteDatabase", () -> {
