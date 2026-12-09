@@ -114,6 +114,8 @@ private class PageSlot {
 	public var missing = 0;
 	public var scriptsRun = 0;
 	public var scriptErrors = 0;
+	// (the exceptions its scripts threw, each told the browser once a load, the first 20)
+	public final uncaught = new Map<String, Bool>();
 
 	public final resources:Resources;
 	public final inflight = new Map<String, Bool>();
@@ -1475,6 +1477,7 @@ class ContentProcess {
 		if (activeJsPage == ps) Realm.reset(false);
 		#end
 		var gen = ++ps.loadGen;
+		ps.uncaught.clear();
 		ps.resources.age();
 		ps.iframeIds.clear();
 		ps.cachedIframes.resize(0);
@@ -1909,6 +1912,12 @@ class ContentProcess {
 				if (activeJsPage != null && activeJsPage.page.document == doc) emit(Protocol.evtCookieSet(activeJsPage.id, activeJsPage.currentUrl, cookie));
 			});
 			Realm.imports(importLater);
+			helder.js.dom.Dom.uncaught = line -> {
+				var ps = activeJsPage;
+				if (ps == null || ps.uncaught.exists(line) || Lambda.count(ps.uncaught) >= 20) return;
+				ps.uncaught.set(line, true);
+				emit(Protocol.evtErr(ps.id, line));
+			};
 			helder.js.eval.Scripts.linked = linkLater;
 			helder.js.dom.Images.later = imageLater;
 			WindowScript.install(url -> if (activeJsPage != null) emit(Protocol.evtLink(activeJsPage.id, url, true)));

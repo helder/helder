@@ -416,6 +416,18 @@ function tests() {
 				throw e;
 			}
 		});
+		test("an exception a script threw, told as a line: what it is and where", () -> {
+			var lines = [], was = helder.js.dom.Dom.uncaught;
+			helder.js.dom.Dom.uncaught = line -> lines.push(line);
+			try {
+				Scripts.load('<!doctype html><script>\nfunction f() { null.x }\nf()</script>', "https://site.example/", _ -> null);
+				helder.js.dom.Dom.uncaught = was;
+			} catch (e:Dynamic) {
+				helder.js.dom.Dom.uncaught = was;
+				throw e;
+			}
+			equals(lines, ["Uncaught TypeError: Cannot read properties of null (reading 'x') (at f (https://site.example/:2:16))"]);
+		});
 		test("WPT Document collections (scripts, images, links, embeds, plugins, anchors) and attributes (referrer, visibilityState, hidden)", () -> {
 			var html = '<!doctype html><html><body>
 				<img id="i1" src="a.png">
