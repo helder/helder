@@ -50,6 +50,23 @@ function tests() {
 			equals(doc.getElementById("a").textContent, "src shown module");
 		});
 
+		test("a violation's securitypolicyviolation event", () -> {
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'report-sample\'">
+				<script nonce="n">
+					var seen = [];
+					document.addEventListener("securitypolicyviolation", e => seen.push([e.target.id, e.blockedURI, e.effectiveDirective,
+						e.violatedDirective, e.disposition, e.sample, e.bubbles, e.composed, e.isTrusted, e instanceof SecurityPolicyViolationEvent].join()));
+				</script>
+				</head><body><p id="a"></p>
+				<script id="s">out("inline")</script>
+				<script nonce="n">setTimeout(() => document.getElementById("a").textContent = seen.join(" | "))</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/index.html", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "s,inline,script-src-elem,script-src-elem,enforce,out(\"inline\"),true,true,true,true");
+		});
+
 		test("a page's scripts can use fetch, Headers, Request, and Response", () -> {
 			var html = '<!doctype html><html><body>
 				<p id="out"></p>

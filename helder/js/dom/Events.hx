@@ -966,6 +966,7 @@ class Events {
 			else if (Std.isOfType(e, BeforeUnloadEvent)) "BeforeUnloadEvent"
 			else if (Std.isOfType(e, PopStateEvent)) "PopStateEvent"
 			else if (Std.isOfType(e, PageTransitionEvent)) "PageTransitionEvent"
+			else if (Std.isOfType(e, Violations.SecurityPolicyViolationEvent)) "SecurityPolicyViolationEvent"
 			else if (Std.isOfType(e, StorageEvent)) "StorageEvent"
 			else if (Std.isOfType(e, DeviceMotionEvent)) "DeviceMotionEvent"
 			else if (Std.isOfType(e, DeviceOrientationEvent)) "DeviceOrientationEvent"
