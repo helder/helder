@@ -1,11 +1,6 @@
 {
 	"schema": 2,
 	"skip": {
-		"out of scope: Animations 2 (animation-timeline, animation-range)": [
-			"shorthand animation: 4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse",
-			"shorthand animation: anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)",
-			"shorthand animation: anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)"
-		],
 		"out of scope: Backgrounds 4's border-area": [
 			"computed background-clip: border-area",
 			"computed background-clip: border-area text",
@@ -5545,8 +5540,6 @@
 			"computed border-image-slice: calc(10 + (sign(2cqw - 10px) * 5))",
 			"computed border-image-slice: calc(10 + (sign(2cqw - 10px) * 5)) calc(20% + (sign(2cqw - 10px) * 5%))",
 			"computed color: color(srgb calc(0.5 + (sign(2cqw - 10px) * 0.1)) 0 0 / 0.52)",
-			"computed color: color-mix(in hsl, lch(100% 0 0), blue)",
-			"computed color: color-mix(in hsl, white 10%, blue)",
 			"computed color: hsla(calc(50deg + (sign(2cqw - 10px) * 10deg)), 100%, 37.5%, 52%)",
 			"computed color: hwb(calc(110deg + (sign(2cqw - 10px) * 10deg)) 30 50 / 52%)",
 			"computed color: lab(calc(50 + (sign(2cqw - 10px) * 10)) 30 50 / 0.52)",
@@ -5832,15 +5825,7 @@
 			"computed padding: 20%",
 			"computed width: calc(NaN * 1%)",
 			"computed width: calc(infinity * 1px - infinity * 1%)",
-			"computed width: calc(infinity * 1px - max(infinity * 1%, 0%))",
-			"computed width: calc(min(50%, NaN * 1px) + 10px)",
-			"computed width: clamp(10px, 50%, NaN * 1px)",
-			"computed width: clamp(50%, NaN * 1px, 100px)",
-			"computed width: clamp(NaN * 1px, 50%, 100px)",
-			"computed width: max(50%, NaN * 1px)",
-			"computed width: max(NaN * 1px, 50%)",
-			"computed width: min(50%, NaN * 1px)",
-			"computed width: min(NaN * 1px, 50%)"
+			"computed width: calc(infinity * 1px - max(infinity * 1%, 0%))"
 		],
 		"layout: the font's own metrics": [
 			"computed font-size-adjust: cap-height from-font",
@@ -5890,11 +5875,6 @@
 			"inherits text-emphasis-position"
 		],
 		"values: rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed)": [
-			"computed color: color-mix(in hsl decreasing hue, red, white)",
-			"computed color: color-mix(in hsl increasing hue, red, white)",
-			"computed color: color-mix(in hsl longer hue, red, white)",
-			"computed color: color-mix(in hsl shorter hue, red, white)",
-			"computed color: color-mix(in hsl, white, blue)",
 			"computed color: color-mix(in oklab, oklch(0.1 none none), oklab(0.3 0.2 0.4))",
 			"valid color: color-mix(in srgb, red 100%)",
 			"valid color: color-mix(in srgb, red 50%, green, blue)",
