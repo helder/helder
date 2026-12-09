@@ -72,4 +72,14 @@ function tests() {
 		m.ui.pointerUp(10, 5, 2);
 		equals(seen, ["pointerdown:1", "mousedown:1", "pointerup:1", "mouseup:1", "auxclick:1"]);
 	});
+	test("a key's code, keyCode and which, as pages test them (Google's sign-in: Enter by 13)", () -> {
+		var m = mount("<div></div>"), seen = [];
+		m.doc.addEventListener("keydown", e -> {
+			var k:helder.engine.dom.KeyboardEvent = cast e;
+			seen.push('${k.key} ${k.code} ${k.keyCode} ${k.which}');
+		});
+		for (k in [Key.ENTER, "a".code, "A".code, "7".code, Key.SPACE, Key.LEFT, ",".code, Key.F1, 0xE9]) m.ui.keyDown(k, 0);
+		equals(seen, ["Enter Enter 13 13", "a KeyA 65 65", "A KeyA 65 65", "7 Digit7 55 55", "  Space 32 32", "ArrowLeft ArrowLeft 37 37",
+			", Comma 188 188", "F1 F1 112 112", "\u00E9  0 0"]);
+	});
 }
