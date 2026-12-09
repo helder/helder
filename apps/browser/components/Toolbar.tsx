@@ -38,6 +38,9 @@ export interface ToolbarProps {
 	// saves the site, or says what saving keeps where it is saved
 	onSave: () => void;
 	onUpdateClick: () => void;
+	// a local build waits to be switched to (Ask an agent): shown until it is
+	buildReady: () => boolean;
+	onBuildClick: () => void;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -165,6 +168,17 @@ export function Toolbar(props: ToolbarProps) {
 			</div>
 
 			<div class={styles.side}>
+				<Show when={props.buildReady()}>
+					<button
+						id="build-btn"
+						class={`${styles.fb} ${styles.fbUpdateReady}`}
+						title="Local build ready — click to restart into it"
+						aria-label="Local build ready — click to restart into it"
+						onClick={props.onBuildClick}
+					>
+						<UpdateRestartIcon size={20} />
+					</button>
+				</Show>
 				<Show
 					when={
 						props.updateStatus() === "available" ||

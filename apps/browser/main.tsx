@@ -1345,6 +1345,11 @@ function startBrowser() {
 						updateStatus={() => updateState().status}
 						onSave={saveActiveSite}
 						onUpdateClick={handleUpdateClick}
+						buildReady={() => developerMode() && pendingBuild() != null}
+						onBuildClick={() => {
+							showChanges(false);
+							buildDialog(true);
+						}}
 						onBack={() => activeTab()?.view.back()}
 						onForward={() => activeTab()?.view.forward()}
 						onReloadOrStop={() => {
