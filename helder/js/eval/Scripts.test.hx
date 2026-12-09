@@ -27,6 +27,29 @@ function tests() {
 			equals(b.textContent, "clicked click src number");
 		});
 
+		test("a page's content security policy and integrity", () -> {
+			var files = [
+				"https://a.test/ok.js" => "out('src');",
+				"https://b.test/no.js" => "out('foreign');",
+				"https://a.test/sri.js" => "out('tampered');",
+				"https://a.test/m.mjs" => "out('module');"
+			];
+			var html = '<!doctype html><html><head>
+				<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' https://a.test/ok.js https://a.test/sri.js https://a.test/m.mjs">
+				<script nonce="n">var log = []; function out(s) { log.push(s); document.getElementById("a").textContent = log.join(" ") }</script>
+				</head><body><p id="a"></p>
+				<script>out("inline")</script>
+				<script src="ok.js"></script>
+				<script src="https://b.test/no.js"></script>
+				<script src="sri.js" integrity="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="></script>
+				<script type="module" src="m.mjs"></script>
+				<script nonce="n">out(document.scripts[0].getAttribute("nonce") === "" ? "hidden" : "shown")</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://a.test/index.html", url -> files.get(url));
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent, "src shown module");
+		});
+
 		test("a page's scripts can use fetch, Headers, Request, and Response", () -> {
 			var html = '<!doctype html><html><body>
 				<p id="out"></p>

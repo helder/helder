@@ -54,9 +54,17 @@ class Module {
 	public function new(url:String) this.url = url;
 }
 
+// (HTML's script fetch options, what CSP and SRI ask of a module's request: the nonce and parser
+// metadata its graph's root had, the integrity metadata of the module itself; null: the import map's)
+typedef FetchOptions = {nonce:String, parserInserted:Bool, ?integrity:Null<String>};
+
 class Modules {
 	// a module's source by its URL (null: none); a page's loader sets it
 	public static var fetch:String->Null<String> = null;
+	// (a module's request checked before it is fetched, Content Security Policy's: true where it is blocked)
+	public static var blocked:Null<(url:String, options:FetchOptions) -> Bool> = null;
+	// (the options of what is fetched now: those of the script that runs or of its graph's root)
+	public static var options:FetchOptions = {nonce: "", parserInserted: false};
 	static var registry = new Map<String, Module>();
 
 	// (a fresh module map: a test's, a new page's)
@@ -123,13 +131,33 @@ class Modules {
 		return mapState.resolve(spec, referrer, map);
 	}
 
-	// a module and those it requests, each parsed once by its URL
+	public static function withOptions<T>(o:FetchOptions, f:() -> T):T {
+		var was = options;
+		options = o;
+		try {
+			var r = f();
+			options = was;
+			return r;
+		} catch (e:Dynamic) {
+			options = was;
+			throw e;
+		}
+	}
+
+	// a module and those it requests, each parsed once by its URL (its request
+	// checked by the page's policies, its source by its integrity metadata)
 	public static function load(url:String):Module {
 		var m = registry.get(url);
 		if (m != null) return m;
+		var o = options;
+		var meta = o.integrity ?? integrity(url);
+		var request = {nonce: o.nonce, parserInserted: o.parserInserted, integrity: meta};
+		if (blocked != null && blocked(url, request)) return Lib.error("TypeError", "Failed to fetch module " + url);
 		var src = fetch == null ? null : fetch(url);
-		if (src == null) return Lib.error("TypeError", "Failed to fetch module " + url);
-		return compile(url, src);
+		if (src == null || meta != null && !helder.web.fetch.Integrity.matches(haxe.io.Bytes.ofString(src), meta))
+			return Lib.error("TypeError", "Failed to fetch module " + url);
+		// (what it imports: the root's nonce and parser metadata, the import map's integrity)
+		return withOptions({nonce: o.nonce, parserInserted: o.parserInserted}, () -> compile(url, src));
 	}
 
 	// a module from source (an inline module script's: its URL the page's),

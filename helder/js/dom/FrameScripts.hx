@@ -147,9 +147,13 @@ class FrameScripts {
 				each(deferred, el -> Scripts.run(el, url, fetch));
 				each(modules, el -> Scripts.guard(() -> Modules.withRegistry(scope.modules, null, () -> {
 					var src = el.getAttribute("src");
-					var m = src != null ? Modules.load(Scripts.resolve(src, url)) : Modules.compile(url + "#module" + elements.indexOf(el), el.textContent ?? "");
-					Modules.link(m);
-					var p = Modules.evaluate(m);
+					var at = src != null ? Scripts.resolve(src, url) : null;
+					if (!Scripts.runs(el, at, true)) return;
+					var p = Scripts.withOptions(el, true, () -> {
+						var m = at != null ? Modules.load(at) : Modules.compile(url + "#module" + elements.indexOf(el), el.textContent ?? "");
+						Modules.link(m);
+						Modules.evaluate(m);
+					});
 					if (p != null) callNamed(p, "catch", [Builtins.native("", 1, (_, a, _) -> {
 						Dom.within(w, () -> throw arg(a, 0));
 						return undef();

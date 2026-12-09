@@ -1,5 +1,6 @@
 package helder.js.eval;
 
+import haxe.io.Bytes;
 import helder.engine.css.CssCascade;
 import helder.engine.css.CssUrl;
 import helder.engine.dom.CustomHooks;
@@ -8,7 +9,9 @@ import helder.engine.dom.Element;
 import helder.engine.dom.Event;
 import helder.engine.dom.Namespaces;
 import helder.engine.dom.Node;
+import helder.engine.dom.Policies;
 import helder.js.Values;
+import helder.web.fetch.Integrity;
 
 // A page's scripts run as a browser runs them, through the same bindings
 // compiled TypeScript sees the DOM by (helder.js.dom): its classic scripts
@@ -28,6 +31,7 @@ class Scripts {
 	static var nextDynId = 0;
 
 	public static function installDynamic():Void {
+		policies();
 		if (dynamicInstalled) return;
 		dynamicInstalled = true;
 		Element.custom = new ScriptHooks(Element.custom);
@@ -55,6 +59,8 @@ class Scripts {
 		Modules.fetch = fetch;
 		var doc = helder.engine.dom.Dom.parse(html);
 		doc.url = url;
+		Policies.deliver(doc, url, []);
+		Policies.parsed(doc);
 		helder.js.dom.Dom.adopt(doc);
 		var elements = [];
 		walk(doc, elements);
@@ -79,7 +85,9 @@ class Scripts {
 		var n = 0;
 		for (el in modules) guard(() -> {
 			var src = el.getAttribute("src");
-			var m = src != null ? Modules.load(resolve(src, url)) : Modules.compile(url + "#module" + n++, el.textContent ?? "");
+			var index = n++;
+			if (!runs(el, src == null ? null : resolve(src, url), true)) return;
+			var m = withOptions(el, true, () -> src != null ? Modules.load(resolve(src, url)) : Modules.compile(url + "#module" + index, el.textContent ?? ""));
 			Modules.link(m);
 			var p = Modules.evaluate(m);
 			if (p != null) Lib.callNamed(p, "catch", [Builtins.nativeFunction("", 1, (_, a, _) -> {
@@ -116,15 +124,16 @@ class Scripts {
 
 	static function run(el:Element, url:String, fetch:String->Null<String>) {
 		var src = el.getAttribute("src");
+		if (!runs(el, src == null ? null : resolve(src, url), true)) return;
 		var code = src == null ? el.textContent ?? "" : fetch(resolve(src, url));
-		if (code == null) {
+		if (code == null || src != null && !intact(el, code)) {
 			el.dispatchEvent(new Event("error"));
 			return;
 		}
 		// (document.currentScript: this one while it runs; a module's null)
 		var was = helder.js.dom.Dom.currentScript;
 		helder.js.dom.Dom.currentScript = el;
-		guard(() -> Eval.script(code, src == null ? url : resolve(src, url)));
+		withOptions(el, true, () -> guard(() -> Eval.script(code, src == null ? url : resolve(src, url))));
 		helder.js.dom.Dom.currentScript = was;
 		if (src != null) el.dispatchEvent(new Event("load"));
 	}
@@ -151,6 +160,34 @@ class Scripts {
 		}
 	}
 
+	// HTML's prepare the script element, its Content Security Policy steps: an inline script's
+	// source checked as inline behavior (blocked: it is not run), an external one's request
+	// (blocked: its error event); url null for inline. False: it doesn't run.
+	public static function runs(el:Element, url:Null<String>, parserInserted:Bool):Bool {
+		var doc = el.ownerDocument;
+		if (url == null) return !Policies.behavior(el, "script", el.textContent ?? "", parserInserted);
+		if (!Policies.request(doc, el, "script", url, el.nonce, el.getAttribute("integrity") ?? "", parserInserted)) return true;
+		el.dispatchEvent(new Event("error"));
+		return false;
+	}
+
+	// (a module's request, the document's policies')
+	public static function policies()
+		Modules.blocked = (url, o) -> {
+			var doc = helder.js.dom.Dom.here();
+			doc != null && Policies.request(doc, null, "script", url, o.nonce, o.integrity ?? "", o.parserInserted);
+		};
+
+	// (Subresource Integrity: an external script's source against its integrity attribute)
+	public static function intact(el:Element, code:String):Bool {
+		var integrity = el.getAttribute("integrity");
+		return integrity == null || Integrity.matches(Bytes.ofString(code), integrity);
+	}
+
+	// (a module script's graph fetched with its element's options: its nonce and parser metadata, Modules.options)
+	public static function withOptions<T>(el:Element, parserInserted:Bool, f:() -> T):T
+		return Modules.withOptions({nonce: el.nonce, parserInserted: parserInserted, integrity: el.getAttribute("integrity")}, f);
+
 	static function docBase():String {
 		var d = helder.js.dom.Dom.document;
 		return d != null && d.url != null && d.url != "" ? d.url : "about:blank";
@@ -169,13 +206,13 @@ class Scripts {
 
 	static function evalDynamicClassic(el:Element, url:String, ?inlineCode:String):Void {
 		var code = inlineCode != null ? inlineCode : (Modules.fetch != null ? Modules.fetch(url) : null);
-		if (code == null) {
+		if (code == null || !intact(el, code)) {
 			el.dispatchEvent(new Event("error"));
 			return;
 		}
 		var was = helder.js.dom.Dom.currentScript;
 		helder.js.dom.Dom.currentScript = el;
-		guard(() -> Eval.script(code, url));
+		withOptions(el, false, () -> guard(() -> Eval.script(code, url)));
 		helder.js.dom.Dom.currentScript = was;
 		el.dispatchEvent(new Event("load"));
 	}
@@ -183,7 +220,7 @@ class Scripts {
 	static function evalDynamicModule(el:Element, url:String):Void {
 		var m:Dynamic = null;
 		try {
-			m = Modules.load(url);
+			m = withOptions(el, false, () -> Modules.load(url));
 		} catch (e:Dynamic) {
 			helder.js.dom.Dom.report(e);
 			el.dispatchEvent(new Event("error"));
@@ -239,6 +276,7 @@ class Scripts {
 					el.dispatchEvent(new Event("error"));
 					return;
 				}
+				if (!runs(el, url, false)) return;
 				if (prefetch != null && !Modules.registry.exists(url)) {
 					if (prefetch(url, () -> evalDynamicModule(el, url), _ -> el.dispatchEvent(new Event("error")))) return;
 				}
@@ -247,9 +285,10 @@ class Scripts {
 				var code = el.textContent ?? "";
 				if (code == "") return;
 				el.started = true;
+				if (!runs(el, null, false)) return;
 				var mUrl = base + "#dyn-module" + (nextDynId++);
 				guard(() -> {
-					var m = Modules.compile(mUrl, code);
+					var m = withOptions(el, false, () -> Modules.compile(mUrl, code));
 					Modules.link(m);
 					var p = Modules.evaluate(m);
 					if (p != null) Lib.callNamed(p, "catch", [Builtins.nativeFunction("", 1, (_, a, _) -> {
@@ -266,6 +305,7 @@ class Scripts {
 			if (src == null || src == "") return;
 			el.started = true;
 			if (StringTools.startsWith(src.toLowerCase(), "data:")) {
+				if (!runs(el, src, false)) return;
 				var decoded = decodeDataScript(src);
 				if (decoded == null) el.dispatchEvent(new Event("error"))
 				else evalDynamicClassic(el, src, decoded);
@@ -276,6 +316,7 @@ class Scripts {
 				el.dispatchEvent(new Event("error"));
 				return;
 			}
+			if (!runs(el, url, false)) return;
 			if (prefetch != null) {
 				if (prefetch(url, () -> evalDynamicClassic(el, url), _ -> el.dispatchEvent(new Event("error")))) return;
 			}
@@ -284,9 +325,10 @@ class Scripts {
 			var code = el.textContent ?? "";
 			if (code == "") return;
 			el.started = true;
+			if (!runs(el, null, false)) return;
 			var was = helder.js.dom.Dom.currentScript;
 			helder.js.dom.Dom.currentScript = el;
-			guard(() -> Eval.script(code, base + "#inline"));
+			withOptions(el, false, () -> guard(() -> Eval.script(code, base + "#inline")));
 			helder.js.dom.Dom.currentScript = was;
 		}
 	}

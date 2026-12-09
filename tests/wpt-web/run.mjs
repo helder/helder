@@ -30,6 +30,7 @@ const SPARSE = [
   '/WebCryptoAPI/', '/workers/', '/xhr/', '/import-maps/',
   '/streams/', '/compression/', '/FileAPI/', '/console/', '/mimesniff/', '/wasm/',
   '/IndexedDB/', '/webstorage/', '/html/dom/', '/html/syntax/', '/html/resources/', '/html/semantics/popovers/', '/html/semantics/tabular-data/',
+  '/content-security-policy/', '/subresource-integrity/',
 ]
 const DOM_SUITES = [
   'dom', 'custom-elements', 'shadow-dom', 'html/semantics/forms', 'html/dom', 'html/canvas',
@@ -119,6 +120,7 @@ let SUITES = [
   'workers', 'xhr', 'import-maps',
   'streams', 'compression', 'FileAPI', 'console', 'mimesniff', 'wasm',
   'IndexedDB', 'webstorage', 'html/dom', 'html/syntax', 'html/semantics/popovers', 'html/semantics/tabular-data',
+  'content-security-policy', 'subresource-integrity',
 ]
 let useDomSuites = false
 for (const a of args) {
@@ -344,6 +346,7 @@ async function runBatchInterp(runner, list, name) {
         charset: f.charset,
         xml: f.xml || undefined,
         scripts: f.scripts,
+        headers: f.headers?.length ? f.headers : undefined,
         limit: f.long ? LIMIT * 4 : LIMIT,
       })),
     }
@@ -622,7 +625,7 @@ function collect(suites, port, port2) {
       const id = path.relative(wpt, file).split(path.sep).join('/')
       const base = path.basename(file)
       if (/\.(html?|xht|xhtml)$/.test(base)) {
-        const text = fs.readFileSync(file, 'utf8')
+        const text = decodePage(file)
         if (!/testharness\.js/.test(text)) continue
         out.push(...variants(text, {id, suite, ...parseHtml(file, text, port, port2)}))
       } else if (/\.(any|window|worker)\.js$/.test(base)) {
@@ -677,6 +680,22 @@ function resolveScriptUrl(file, src, port) {
   try { return new URL(src, pageUrl).href } catch (_) { return pageUrl }
 }
 
+// (a page served with a legacy charset in its headers: its text as that charset decodes it)
+function decodePage(file) {
+  const bytes = fs.readFileSync(file)
+  const label = ['.headers', '.sub.headers']
+    .map(ext => file + ext)
+    .filter(f => fs.existsSync(f))
+    .map(f => /^content-type\s*:[^\r\n]*charset\s*=\s*["']?([^"'\s;\r\n]+)/im.exec(fs.readFileSync(f, 'utf8'))?.[1])
+    .find(Boolean)
+  if (!label || bytes[0] === 0xEF) return bytes.toString('utf8')
+  try {
+    return new TextDecoder(label).decode(bytes)
+  } catch {
+    return bytes.toString('utf8')
+  }
+}
+
 function parseHtml(file, rawText, port, port2) {
   if (/-manual\./.test(file)) return {skip: 'manual'}
   const xml = /\.(xht|xhtml)$/.test(file)
@@ -716,8 +735,8 @@ function parseHtml(file, rawText, port, port2) {
   if (rawText.charCodeAt(0) === 0xFEFF) {
     charset = 'utf-8'
   }
-  const hdrPath = file + '.headers'
-  if (!charset && fs.existsSync(hdrPath)) {
+  for (const hdrPath of [file + '.headers', file + '.sub.headers']) {
+    if (charset || !fs.existsSync(hdrPath)) continue
     const hdr = fs.readFileSync(hdrPath, 'utf8')
     const cm = /^content-type\s*:[^\r\n]*charset\s*=\s*["']?([^"'\s;\r\n]+)/im.exec(hdr)
     if (cm) charset = cm[1]
@@ -730,7 +749,12 @@ function parseHtml(file, rawText, port, port2) {
       if (hm) charset = hm[1]
     }
   }
-  return {page: text, charset, xml, scripts, long: LONG.test(text)}
+  // (the page's own response headers: its policies)
+  const headers = []
+  applyHeadersSidecar(path.join(path.dirname(file), '__dir__.headers'), headers)
+  applyHeadersSidecar(file + '.headers', headers)
+  applyHeadersSidecar(file + '.sub.headers', headers, t => substitute(t, port, port2))
+  return {page: text, charset, xml, scripts, headers, long: LONG.test(text)}
 }
 
 function attribute(attrs, name) {
@@ -1129,6 +1153,7 @@ async function dispatchRequest(req, res, body, rootDir, stash, port, port1 = por
   if (MIME_TYPES[ext]) hdrs.push(['Content-Type', MIME_TYPES[ext]])
   applyHeadersSidecar(path.join(path.dirname(fullPath), '__dir__.headers'), hdrs)
   applyHeadersSidecar(fullPath + '.headers', hdrs)
+  applyHeadersSidecar(fullPath + '.sub.headers', hdrs, text => substitute(text, port1, port2))
 
   const dataRef = {data: fs.readFileSync(fullPath)}
   const statusRef = {code: 200}
@@ -1145,9 +1170,9 @@ async function dispatchRequest(req, res, body, rootDir, stash, port, port1 = por
   res.send(statusRef.code, STATUS_REASONS[statusRef.code] ?? 'OK', hdrs, dataRef.data, isHead)
 }
 
-function applyHeadersSidecar(filePath, hdrs) {
+function applyHeadersSidecar(filePath, hdrs, sub = text => text) {
   if (!fs.existsSync(filePath)) return
-  const text = fs.readFileSync(filePath, 'utf8')
+  const text = sub(fs.readFileSync(filePath, 'utf8'))
   for (const line of text.split(/\r?\n/)) {
     const idx = line.indexOf(':')
     if (idx <= 0) continue

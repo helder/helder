@@ -23,6 +23,8 @@ class NetResponse {
 	public var bytes:Null<Bytes>;
 	public var err:String;
 	public var cd:Null<String> = null;
+	// (its Content-Security-Policy and Content-Security-Policy-Report-Only headers, [name, value] each)
+	public var csp:Null<Array<Array<String>>> = null;
 }
 
 private typedef CookieEntry = {
@@ -72,7 +74,8 @@ private typedef DiskCacheMeta = {
 	etag:String,
 	savedAt:Float,
 	?maxAge:Float,
-	?cd:String
+	?cd:String,
+	?csp:Array<Array<String>>
 }
 
 // Centralized browser-process network, LRU + persistent disk cache, cookie store,
@@ -728,7 +731,8 @@ class NetworkService {
 					// (a site's own error page is shown)
 					bytes: ok || document && bytes != null && bytes.length > 0 ? bytes : null,
 					err: ok ? "" : 'HTTP ${r.status}',
-					cd: cd
+					cd: cd,
+					csp: [for (h in r.headerList) if (policy(h[0])) [h[0], h[1]]]
 				},
 				noStore: cc.noStore,
 				maxAge: cc.maxAge,
@@ -1020,6 +1024,12 @@ class NetworkService {
 
 	@:typescript public function setCookieFromScript(url:String, raw:String, ?topSite:String):Void {
 		storeCookie(url, raw, true, topSite);
+	}
+
+	// (a Content Security Policy header: what a document's policies come from)
+	static function policy(name:String):Bool {
+		var n = name.toLowerCase();
+		return n == "content-security-policy" || n == "content-security-policy-report-only";
 	}
 
 	@:typescript public function storeResponseCookies(requestUrl:String, headerList:Array<Array<String>>, ?topSite:String):Void {
@@ -1442,7 +1452,8 @@ class NetworkService {
 				finalUrl: (meta.finalUrl != null && meta.finalUrl != "") ? meta.finalUrl : key,
 				bytes: bytes,
 				err: "",
-				cd: meta.cd != null ? meta.cd : ""
+				cd: meta.cd != null ? meta.cd : "",
+				csp: meta.csp
 			};
 		} catch (_:Dynamic) {
 			return null;
@@ -1469,7 +1480,8 @@ class NetworkService {
 				etag: etag,
 				savedAt: nowSecs(),
 				maxAge: maxAge,
-				cd: res.cd != null ? res.cd : ""
+				cd: res.cd != null ? res.cd : "",
+				csp: res.csp
 			};
 			sys.io.File.saveBytes(bodyPath, res.bytes);
 			sys.io.File.saveContent(metaPath, Json.stringify(meta));

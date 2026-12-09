@@ -76,7 +76,7 @@ typedef CmdKey = {t:String, pid:Int, key:String, code:String, m:Int, ?clip:Strin
 typedef CmdText = {t:String, pid:Int, text:String}
 typedef CmdAck = {t:String, pid:Int, seq:Int}
 typedef CmdFind = {t:String, pid:Int, q:String, dir:Int, clear:Bool}
-typedef CmdNetRes = {t:String, rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>, ?cd:Null<String>}
+typedef CmdNetRes = {t:String, rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>, ?cd:Null<String>, ?csp:Null<Array<Array<String>>>}
 typedef CmdQuit = {t:String}
 
 // ---- Child -> Parent event typedefs ----

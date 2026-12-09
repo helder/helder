@@ -28,6 +28,7 @@ import helder.js.dom.Xhrs;
 import helder.web.xhr.FormData;
 import helder.js.eval.Eval;
 import helder.js.eval.Modules;
+import helder.js.eval.Scripts;
 import helder.js.eval.Run;
 import helder.web.encoding.Encodings;
 import helder.web.encoding.LegacyEncoder;
@@ -49,6 +50,7 @@ private typedef TestItem = {
 	var ?charset:String;
 	var ?xml:Bool;
 	var scripts:Array<ScriptItem>;
+	var ?headers:Array<Array<String>>;
 	var ?limit:Int;
 }
 
@@ -99,7 +101,7 @@ class WptWeb {
 		for (fn in cancels) try fn() catch (_:Dynamic) {}
 	}
 
-	static function fetchHttpLocal(initialUrl:String):Null<String> {
+	static function fetchHttpLocal(initialUrl:String, ?headers:helder.web.csp.Csp.HeaderList):Null<String> {
 		if (httpPort <= 0) return null;
 		var curUrl = initialUrl;
 		var redirects = 0;
@@ -154,6 +156,10 @@ class WptWeb {
 					continue;
 				}
 				if (code < 200 || code >= 300) return null;
+				if (headers != null) for (i in 1...lines.length) {
+					var line = StringTools.trim(lines[i]), col = line.indexOf(":");
+					if (col > 0) headers.push({name: StringTools.trim(line.substr(0, col)), value: StringTools.trim(line.substr(col + 1))});
+				}
 				return raw.substr(sep + bodyOff);
 			} catch (_:Dynamic) {
 				if (sock != null) try sock.close() catch (_:Dynamic) {}
@@ -820,8 +826,10 @@ class WptWeb {
 
 		Modules.fetch = fetchResource;
 		helder.js.dom.Iframes.fetch = (url, done) -> {
-			var html = fetchResource(url);
-			if (html != null) done(html);
+			// (a page from the server, its headers its policies')
+			var headers = [];
+			var html = StringTools.startsWith(url, "http") ? fetchHttpLocal(url, headers) : fetchResource(url);
+			if (html != null) done(html, headers);
 		};
 		#if helder.worker
 		Workers.fetchHttp = fetchWorkerHttp;
@@ -904,6 +912,8 @@ class WptWeb {
 					doc.charset = Encodings.canonicalName(enc);
 				}
 			}
+			helder.engine.dom.Policies.deliver(doc, t.url, [for (h in t.headers ?? []) {name: h[0], value: h[1]}]);
+			helder.engine.dom.Policies.parsed(doc);
 			Dom.adopt(doc);
 
 			var limitMs = t.limit != null ? t.limit : batch.limit;
@@ -912,6 +922,26 @@ class WptWeb {
 			var modIdx = 0;
 			// (the page's own script elements: document.currentScript, by their text)
 			var elements = [for (el in doc.getElementsByTagName("script")) el];
+			var base = Url.parse(t.url);
+			function element(s:ScriptItem):Null<Element> {
+				var found = Lambda.find(elements, el -> {
+					var src = el.getAttribute("src");
+					s.url == null ? src == null && el.textContent == s.code : src != null && Url.parse(src, base)?.href() == s.url;
+				});
+				elements.remove(found);
+				return found;
+			}
+			// (the page's Content Security Policy and Subresource Integrity, as Scripts applies them)
+			function allowed(el:Element, s:ScriptItem):Bool
+				return Scripts.runs(el, s.url, true) && (s.url == null || Scripts.intact(el, s.code) || {
+					el.dispatchEvent(new helder.engine.dom.Event("error"));
+					false;
+				});
+			function evaluate(url:String, code:String) {
+				var m = Modules.compile(url, code);
+				Modules.link(m);
+				return Modules.evaluate(m);
+			}
 			for (s in t.scripts) {
 				var kind = s.kind ?? "classic";
 				if (kind == "importmap") {
@@ -921,11 +951,11 @@ class WptWeb {
 						Lib.call(wptScriptError, Lib.undef(), [e]);
 					}
 				} else if (kind == "module") {
+					var modUrl = s.url != null ? s.url : t.url + "#module" + (modIdx++);
+					var el = element(s);
+					if (el != null && !allowed(el, s)) continue;
 					try {
-						var modUrl = s.url != null ? s.url : t.url + "#module" + (modIdx++);
-						var m = Modules.compile(modUrl, s.code);
-						Modules.link(m);
-						var p = Modules.evaluate(m);
+						var p = el == null ? evaluate(modUrl, s.code) : Scripts.withOptions(el, true, () -> evaluate(modUrl, s.code));
 						if (p != null) {
 							Lib.callNamed(p, "catch", [Builtins.nativeFunction("", 1, (_, a, _) -> {
 								Lib.call(wptScriptError, Lib.undef(), [Lib.arg(a, 0)]);
@@ -936,12 +966,11 @@ class WptWeb {
 						Lib.call(wptScriptError, Lib.undef(), [e]);
 					}
 				} else {
-					var base = Url.parse(t.url);
-					Dom.currentScript = Lambda.find(elements, el -> {
-						var src = el.getAttribute("src");
-						s.url == null ? src == null && el.textContent == s.code : src != null && Url.parse(src, base)?.href() == s.url;
-					});
-					elements.remove(Dom.currentScript);
+					Dom.currentScript = element(s);
+					if (Dom.currentScript != null && !allowed(Dom.currentScript, s)) {
+						Dom.currentScript = null;
+						continue;
+					}
 					try {
 						Eval.script(s.code, s.url != null ? s.url : t.url);
 					} catch (e:Dynamic) {

@@ -124,8 +124,8 @@ function tests() {
 
 		test("a navigation: the same window, a clean one; same-origin pages by fetch", () -> {
 			Iframes.fetch = (u, done) -> switch u {
-				case "https://site.test/dir/a": done("<p>a</p><script>var page = 'a'; let l = 1; setInterval(() => parent.log.push('old'), 1)</script>");
-				case "https://site.test/b": done("<p>b</p><iframe src='/b'></iframe><script>let l = 2; parent.log.push(typeof page, location.pathname, length)</script>");
+				case "https://site.test/dir/a": done("<p>a</p><script>var page = 'a'; let l = 1; setInterval(() => parent.log.push('old'), 1)</script>", []);
+				case "https://site.test/b": done("<p>b</p><iframe src='/b'></iframe><script>let l = 2; parent.log.push(typeof page, location.pathname, length)</script>", []);
 				case _:
 			};
 			equals(page("<iframe src=a></iframe><script>
@@ -140,7 +140,7 @@ function tests() {
 		});
 
 		test("history and fragments are the frame's: its entries, popstate, hashchange", () -> {
-			Iframes.fetch = (u, done) -> done("<p>a</p>");
+			Iframes.fetch = (u, done) -> done("<p>a</p>", []);
 			equals(page("<iframe src=a></iframe><script>
 				document.querySelector('iframe').onload = () => {
 					const w = frames[0], h = w.history;
@@ -185,13 +185,13 @@ function tests() {
 		test("frameset frames: nested browsing contexts, named targets, base target, relative urls", () -> {
 			Iframes.fetch = (u, done) -> switch u {
 				case "https://site.test/sub/nav.html":
-					done('<base target="main"><a id=b href="b.html">b</a><a id=top href="/fs.html#sec" target="_top">t</a>');
+					done('<base target="main"><a id=b href="b.html">b</a><a id=top href="/fs.html#sec" target="_top">t</a>', []);
 				case "https://site.test/sub/a.html":
-					done('<a id=c href="c.html">c</a>');
+					done('<a id=c href="c.html">c</a>', []);
 				case "https://site.test/sub/b.html":
-					done('<p>B</p><a id=c href="c.html">c</a>');
+					done('<p>B</p><a id=c href="c.html">c</a>', []);
 				case "https://site.test/sub/c.html":
-					done('<p>C</p>');
+					done('<p>C</p>', []);
 				case _:
 			};
 			Promises.eventHost = null;

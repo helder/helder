@@ -534,7 +534,8 @@ class SiteProcess {
 				ct: res.ct,
 				url: res.finalUrl,
 				err: res.err != "" ? res.err : null,
-				cd: res.cd != null && res.cd != "" ? res.cd : null
+				cd: res.cd != null && res.cd != "" ? res.cd : null,
+				csp: res.csp != null && res.csp.length > 0 ? res.csp : null
 			};
 			sendBinary(header, res.bytes);
 		});

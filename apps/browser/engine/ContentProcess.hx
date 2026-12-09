@@ -28,6 +28,8 @@ import helder.engine.ui.ScreenContext;
 import helder.engine.ui.box.DocumentView;
 import helder.engine.ui.box.ReplacedContent;
 import helder.engine.ui.draw.soft.SoftCanvas;
+import helder.engine.dom.Policies;
+import helder.web.csp.Csp.HeaderList;
 import helder.web.host.FontUrl;
 import helder.web.host.FrameView;
 import helder.web.host.ModuleGraph;
@@ -75,6 +77,8 @@ private typedef NetProxyReply = {
 	url:String,
 	bytes:Null<Bytes>,
 	err:String,
+	// (its Content Security Policy headers)
+	?csp:HeaderList,
 	?reply:Dynamic
 }
 
@@ -125,6 +129,8 @@ private class PageSlot {
 	public final frames:Array<Task<Void>> = [];
 	public var pendingModules = 0;
 	public var syncedCookies:String = "";
+	// (the Content Security Policy headers of the documents its cache holds: a page shown again keeps its policies)
+	public final policies = new Map<String, HeaderList>();
 	// (whose storage it has, as the browser says: "", in memory)
 	public var origin:String = "";
 	public final storageScope = new Map<String, Storage>();
@@ -1492,6 +1498,8 @@ class ContentProcess {
 
 		var html:String;
 		var docBase = fetchUrl;
+		// (the document's Content Security Policy headers)
+		var csp:HeaderList = [];
 		var speculative = new Map<String, Bool>();
 		if (isViewSource) {
 			var raw = try {
@@ -1533,6 +1541,8 @@ class ContentProcess {
 				if (r != null) {
 					ps.resources.put(pageUrl, r.bytes);
 					docBase = r.url.split("#")[0];
+					csp = r.csp;
+					ps.policies.set(pageUrl, csp);
 					return Remote.decode(r.bytes, r.charset);
 				}
 				return null;
@@ -1551,6 +1561,7 @@ class ContentProcess {
 				} catch (_:Dynamic) null;
 				docReply = r;
 				if (r == null || r.bytes == null || r.ok && isDownloadResponse(r.cd, r.ct)) return null;
+				csp = r.csp ?? [];
 				ps.resources.put(pageUrl, r.bytes);
 				if (r.url != "") {
 					var at = r.url.split("#");
@@ -1583,6 +1594,7 @@ class ContentProcess {
 			if (ps.jsEnabled) ensureJsBooted();
 			#end
 			html = htmlTask.await() ?? errorHtml(pageUrl, ps.dark);
+			csp = ps.policies.get(pageUrl) ?? [];
 		}
 		if (gen != ps.loadGen) return;
 
@@ -1668,7 +1680,10 @@ class ContentProcess {
 		html = "";
 		if (gen != ps.loadGen) return;
 		if (ps.page.prefs?.scripting != ps.jsEnabled) ps.page.prefs = platformPrefs(ps.jsEnabled);
-		Mount.swap(ps.page, parsed, url);
+		// (its policies before its content is there; its meta elements' as checks reach them)
+		Policies.deliver(ps.page.document, docBase, isViewSource ? [] : csp);
+		Policies.mount(ps.page.document, () -> Mount.swap(ps.page, parsed, url));
+		Policies.parsed(ps.page.document);
 		ps.findQuery = "";
 		ps.findIndex = -1;
 		seedCookies(ps);
@@ -1876,7 +1891,8 @@ class ContentProcess {
 		var task:Task<Void> = null;
 		task = Async.launch(_ -> {
 			try {
-				prefetchModulesAsync(ps, new ModuleGraph([url]), gen);
+				var doc = helder.js.dom.Dom.here() ?? ps.page.document;
+				prefetchModulesAsync(ps, new ModuleGraph([url], u -> helder.engine.dom.Policies.quiet(doc, "script", u)), gen);
 				if (gen != ps.loadGen) return;
 				run();
 				ps.dirty = true;
@@ -1935,18 +1951,19 @@ class ContentProcess {
 
 	// An iframe's page, then its sheets and scripts, all there when its document is made (blank where it
 	// isn't there, or led to another origin)
-	function frameLater(url:String, done:String->Void):Void {
+	function frameLater(url:String, done:(String, HeaderList) -> Void):Void {
 		var ps = activeJsPage;
 		if (ps == null) return;
 		var gen = ps.loadGen;
 		ps.pendingModules++;
 		var task:Task<Void> = null;
 		task = Async.launch(_ -> {
-			var html = "";
+			var html = "", csp:HeaderList = [];
 			try {
 				var at = url.split("#")[0], page = frameSource(ps, at);
 				if (gen == ps.loadGen && page != null && Url.parse(page.url)?.origin() == Url.parse(at)?.origin()) {
 					html = page.html;
+					csp = page.csp;
 					var preload = new Preload(ps.fontFallbackOf);
 					var scripts = prefetchCriticalAsync(ps, html, Preload.base(html, at), gen, false, preload);
 					if (scripts != null) {
@@ -1960,7 +1977,7 @@ class ContentProcess {
 			} catch (_:Dynamic) {}
 			ps.frames.remove(task);
 			if (gen != ps.loadGen) return;
-			try done(html) catch (e:Dynamic) helder.js.dom.Dom.report(e);
+			try done(html, csp) catch (e:Dynamic) helder.js.dom.Dom.report(e);
 			if (ps.pendingModules > 0) ps.pendingModules--;
 			if (ps.pendingModules == 0 && ps.stage == "idle") pruneCache(ps);
 			ps.dirty = true;
@@ -1969,13 +1986,13 @@ class ContentProcess {
 		ps.frames.push(task);
 	}
 
-	@:coroutine function frameSource(ps:PageSlot, url:String):Null<{html:String, url:String}> {
+	@:coroutine function frameSource(ps:PageSlot, url:String):Null<{html:String, url:String, csp:HeaderList}> {
 		if (useNetProxy) {
 			var r = Async.timeout(20.0, _ -> fetchProxy(ps.id, url, "Document", false));
-			return r.ok && r.bytes != null && !isDownloadResponse(r.cd, r.ct) ? {html: Resources.decodeText(r.bytes, "Document"), url: r.url == "" ? url : r.url} : null;
+			return r.ok && r.bytes != null && !isDownloadResponse(r.cd, r.ct) ? {html: Resources.decodeText(r.bytes, "Document"), url: r.url == "" ? url : r.url, csp: r.csp ?? []} : null;
 		}
 		var r = Async.timeout(20.0, _ -> Remote.load(url, "Document", true));
-		return r == null ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url};
+		return r == null ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url, csp: r.csp};
 	}
 
 	@:coroutine function scriptsAsync(ps:PageSlot, base:String, gen:Int):Void {
@@ -1997,8 +2014,13 @@ class ContentProcess {
 			if (gen != ps.loadGen) return;
 			var src = el.getAttribute("src");
 			var url = src == null ? base + "#inline" : @:privateAccess helder.js.eval.Scripts.resolve(src, base);
+			if (!helder.js.eval.Scripts.runs(el, src == null ? null : url, true)) return;
 			var code = src == null ? el.textContent ?? "" : (try ps.resources.text(url, "Script") catch (_:Dynamic) null);
 			if (gen != ps.loadGen) return;
+			if (src != null && code != null && !helder.js.eval.Scripts.intact(el, code)) {
+				el.dispatchEvent(new helder.engine.dom.Event("error"));
+				return;
+			}
 			if (code == null || code.trim() == "") {
 				if (src != null) el.dispatchEvent(new helder.engine.dom.Event(code == null ? "error" : "load"));
 				return;
@@ -2038,7 +2060,7 @@ class ContentProcess {
 		Realm.links(els);
 		doc.ready("interactive");
 		if (modules.length > 0) {
-			var graph = new ModuleGraph();
+			var graph = new ModuleGraph(null, u -> helder.engine.dom.Policies.quiet(doc, "script", u));
 			graph.scripts(modules, base);
 			prefetchModulesAsync(ps, graph, gen);
 			if (gen != ps.loadGen) return;
@@ -2058,7 +2080,7 @@ class ContentProcess {
 			ps.activeScript = mUrl;
 			emitState(ps);
 			try {
-				if (el.hasAttribute("src")) ps.resources.get(mUrl, "Script");
+				if (el.hasAttribute("src") && helder.engine.dom.Policies.quiet(doc, "script", mUrl)) ps.resources.get(mUrl, "Script");
 				if (gen != ps.loadGen) return;
 				Realm.module(el, mUrl);
 			} catch (e:Dynamic) {
@@ -2204,9 +2226,19 @@ class ContentProcess {
 			url: cmd.url ?? "",
 			bytes: bytes,
 			err: cmd.err ?? "",
+			csp: policy(cmd.csp),
 			reply: cmd
 		};
 		Async.resumeLater(cont, reply, null);
+	}
+
+	static function policy(list:Null<Array<Dynamic>>):HeaderList {
+		var out:HeaderList = [];
+		if (list != null) for (h in list) {
+			var pair:Array<Dynamic> = h;
+			out.push({name: Std.string(pair[0]), value: Std.string(pair[1])});
+		}
+		return out;
 	}
 
 	// Non-blocking cache lookup used by layout/paint callbacks (o.load / o.font):
@@ -2375,7 +2407,7 @@ class ContentProcess {
 		Async.launch(_ -> {
 			var page = try frameAnswer(ps, sent, from) catch (_:Dynamic) null;
 			if (page == null || !targetView.element.isConnected) return;
-			targetView.loadHtml(page.url, page.html);
+			targetView.loadHtml(page.url, page.html, page.csp);
 			ps.dirty = true;
 			wake();
 		});
@@ -2383,7 +2415,7 @@ class ContentProcess {
 
 	// What a form in a frame is answered: with the site's cookies where it is the page's own origin's, whose
 	// scripts read it
-	@:coroutine function frameAnswer(ps:PageSlot, sent:Submission, from:String):Null<{html:String, url:String}> {
+	@:coroutine function frameAnswer(ps:PageSlot, sent:Submission, from:String):Null<{html:String, url:String, csp:HeaderList}> {
 		var own = SiteStore.originOf(ps.currentUrl);
 		if (useNetProxy && SiteStore.originOf(sent.url) == own) {
 			if (sent.body == null) {
@@ -2393,14 +2425,15 @@ class ContentProcess {
 			var rid = nextRid++;
 			emit({t: "net_req", rid: rid, pid: ps.id, url: sent.url, kind: "Document", nocache: true, from: from, body: Base64.encode(sent.body), ct: sent.contentType});
 			var r = reply(rid);
-			return r.bytes != null && SiteStore.originOf(r.url) == own ? {html: Resources.decodeText(r.bytes, "Document"), url: r.url} : null;
+			return r.bytes != null && SiteStore.originOf(r.url) == own ? {html: Resources.decodeText(r.bytes, "Document"), url: r.url, csp: r.csp ?? []} : null;
 		}
 		if (sent.body == null) {
 			var r = Remote.load(sent.url, "Document", true);
-			return r == null || useNetProxy && r.bytes.length == 0 ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url};
+			return r == null || useNetProxy && r.bytes.length == 0 ? null : {html: Remote.decode(r.bytes, r.charset), url: r.url, csp: r.csp};
 		}
 		var r = helder.web.async.http.Client.request(sent.url, {method: "POST", body: sent.body, contentType: sent.contentType, kind: "Document", followRedirects: true});
-		return useNetProxy && r.body.length == 0 ? null : {html: Remote.decode(r.body, null), url: sent.url};
+		var csp:HeaderList = [for (h in r.headerList) if (~/^content-security-policy(-report-only)?$/i.match(h[0])) {name: h[0], value: h[1]}];
+		return useNetProxy && r.body.length == 0 ? null : {html: Remote.decode(r.body, null), url: sent.url, csp: csp};
 	}
 
 	function fetchMediaAsync(doc:Null<Document>, url:String, done:Null<Bytes>->Void):Void {

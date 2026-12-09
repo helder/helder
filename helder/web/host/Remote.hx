@@ -5,6 +5,7 @@ import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
 import helder.engine.css.CssUrl;
 import helder.web.async.http.Client;
+import helder.web.csp.Csp.HeaderList;
 import helder.web.encoding.TextDecoder;
 import helder.web.streams.Compression.Decompressor;
 
@@ -15,6 +16,8 @@ class Loaded {
 	public var bytes:Bytes;
 	public var charset:Null<String>;
 	public var url:String;
+	// (its Content Security Policy headers)
+	public var csp:HeaderList = [];
 }
 
 // What a page names by URL, over HTTP or from a file
@@ -52,7 +55,7 @@ class Remote {
 				continue;
 			}
 			if (r.status >= 400 && (!errors || r.body.length == 0)) return null;
-			return {bytes: r.body, charset: parseCharset(r.header("content-type")), url: at};
+			return {bytes: r.body, charset: parseCharset(r.header("content-type")), url: at, csp: [for (h in r.headerList) if (policy(h[0])) {name: h[0], value: h[1]}]};
 		}
 		return null;
 	}
@@ -92,12 +95,13 @@ class Remote {
 			var unsupportedEncoding = false;
 			var decomp:Null<Decompressor> = null;
 			var charset:Null<String> = null;
+			var csp:HeaderList = [];
 			var decoder:Null<TextDecoder> = null;
 			var out = new BytesBuffer();
 			var emitted = false;
 
 			try {
-				Client.stream(at, {kind: kind, followRedirects: false, headerList: reqHeaders}, (st, headers, _, _) -> {
+				Client.stream(at, {kind: kind, followRedirects: false, headerList: reqHeaders}, (st, headers, list, _) -> {
 					status = st;
 					location = headers.get("location");
 					if (st >= 300 && st < 400 && location != null) {
@@ -120,6 +124,7 @@ class Remote {
 							null;
 					};
 					charset = parseCharset(headers.get("content-type"));
+					csp = [for (h in list) if (policy(h[0])) {name: h[0], value: h[1]}];
 					decoder = onChunk != null ? makeDecoder(charset) : null;
 				}, chunk -> {
 					if (skipBody || chunk.length == 0) return;
@@ -173,9 +178,14 @@ class Remote {
 
 			var bytes = out.getBytes();
 			if (status >= 400 && (!errors || bytes.length == 0)) return null;
-			return {bytes: bytes, charset: charset, url: at};
+			return {bytes: bytes, charset: charset, url: at, csp: csp};
 		}
 		return null;
+	}
+
+	static function policy(name:String):Bool {
+		var n = name.toLowerCase();
+		return n == "content-security-policy" || n == "content-security-policy-report-only";
 	}
 
 	public static function path(url:String):String {

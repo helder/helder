@@ -7,10 +7,12 @@ import helder.engine.canvas.Path;
 import helder.engine.dom.Document;
 import helder.engine.dom.Dom;
 import helder.engine.dom.Element;
+import helder.engine.dom.Policies;
 import helder.engine.ui.Page;
 import helder.engine.ui.box.DocumentView;
 import helder.engine.ui.box.ReplacedContent;
 import helder.engine.ui.box.UiPainter;
+import helder.web.csp.Csp.HeaderList;
 
 // Paints and routes input for a same-origin <iframe> (about:blank, srcdoc,
 // document.write, blob:, or same-origin URL) via a child Page hosted inside
@@ -106,15 +108,18 @@ class FrameView extends ReplacedContent {
 		if (onWake != null) onWake();
 	}
 
-	public function loadHtml(url:String, html:String):Void {
+	// (csp: the response's Content Security Policy headers)
+	public function loadHtml(url:String, html:String, csp:HeaderList):Void {
 		#if helder.eval
 		if (helder.js.dom.Iframes.documentOf(element) != null) {
-			helder.js.dom.Iframes.loadHtml(element, url, html);
+			helder.js.dom.Iframes.loadHtml(element, url, html, csp);
 			return;
 		}
 		#end
 		var parsed = Dom.parse(html, null, true, element.ownerDocument.scripting);
 		parsed.url = url;
+		Policies.deliver(parsed, url, csp);
+		Policies.parsed(parsed);
 		setDocument(parsed);
 	}
 

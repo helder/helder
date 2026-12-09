@@ -136,9 +136,12 @@ class Realm {
 
 	// a module script run: the promise of its end where it awaits
 	public static function module(el:Element, url:String):Dynamic {
-		var m = el.hasAttribute("src") ? Modules.load(url) : Modules.compile(url, el.textContent ?? "");
-		Modules.link(m);
-		return Modules.evaluate(m);
+		if (!Scripts.runs(el, el.hasAttribute("src") ? url : null, true)) return null;
+		return Scripts.withOptions(el, true, () -> {
+			var m = el.hasAttribute("src") ? Modules.load(url) : Modules.compile(url, el.textContent ?? "");
+			Modules.link(m);
+			Modules.evaluate(m);
+		});
 	}
 
 	// import() not waiting on the network: prefetch brings a module and what

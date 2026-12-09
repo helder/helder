@@ -352,6 +352,10 @@ class EventTarget {
 	public var content:Dynamic = null;
 	// (a script element's: its script run, or never to be)
 	public var started = false;
+	// (an element's [[CryptographicNonce]] once its nonce attribute was hidden: Policies.hide)
+	public var nonce:Null<String> = null;
+	// (a meta element whose policy its document has: Policies.meta)
+	public var policy = false;
 
 	public function new() {}
 }
