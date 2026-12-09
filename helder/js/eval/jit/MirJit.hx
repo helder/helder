@@ -162,7 +162,8 @@ class MirJit {
 	static inline var CTX_MATH_SQRT = 152;
 	static inline var CTX_MATH_ABS = 160;
 	static inline var CTX_YOUNG_TLS = 168;
-	static inline var CTX_STRIDE = 176;
+	static inline var CTX_BARRIER = 176;
+	static inline var CTX_STRIDE = 184;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
 	static inline var MAX_MIR_DEPTH = 16;
 
@@ -210,6 +211,7 @@ class MirJit {
 		if (mirCtxBase.isNull() || mirLeafCtxBase.isNull() || bailRefsBase.isNull()) return false;
 		var mirCallAddr = Mem.sym("mir_call");
 		var mirSetNumAddr = Mem.sym("mir_set_num");
+		var barrierAddr = Mem.sym("hxmc_barrier_slow");
 		symYoungStart = Mem.sym("rt_young_start");
 		symYoungEnd = Mem.sym("rt_young_end");
 		var rt:Ptr<Ptr> = SlotsJit.rtTable.raw();
@@ -230,6 +232,7 @@ class MirJit {
 				Mem.setPtr(c, CTX_MIR_CALL, mirCallAddr);
 				Mem.setPtr(c, CTX_MIR_SET_NUM, mirSetNumAddr);
 				Mem.setPtr(c, CTX_YOUNG_TLS, SlotsJit.youngTlsPtr);
+				Mem.setPtr(c, CTX_BARRIER, barrierAddr);
 			}
 		}
 		Mem.setPtr(SlotsJit.rtTable, SlotsJit.RT_MIR_LEAF_CTX * 8, mirLeafCtxBase);
@@ -694,6 +697,8 @@ class MirJit {
 		for (i in 0...lc) locTy[i] = TY_UNK;
 		var hasSideEffect = false;
 		var hasGcCall = false;
+		// (calls through mir_call)
+		var bridged = 0;
 
 		// Feedback metadata for get_field / put_field / inline DOM getters
 		var siteShapes = new Map<Int, Array<Int>>();
@@ -1345,6 +1350,40 @@ class MirJit {
 			// - If `!hasSideEffect`: returns shared `entryBailBlk` (zero flushes, atomic rollback!).
 			// - If `hasSideEffect`: flushes all live locals 0..lc-1 & stack 0..sp-1 to Slots.nums/tags + off-heap bailRefs,
 			//   records ref bitmask in ctx, and returns `-(0x40000000 | (pc << 8) | sp)` for Run.jitResume(f)!
+			// base[off] = val, a ref field of obj, with hxmc's write barrier (MemLower.setPtr's): hxmc_barrier_slow,
+			// which never collects, where val is young, obj old and the field held no young pointer
+			function setRef(blk:MBlock, obj:Int, base:Int, off:Int, val:Int, cls:Int):MBlock {
+				var prev = load(blk, I64, base, off, 8, cls);
+				store(blk, base, val, off, 8, cls);
+				var ys = load(blk, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
+				var ysz = load(blk, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
+				var done = mf.newBlock(), chkObj = mf.newBlock(), chkPrev = mf.newBlock(), call = mf.newBlock();
+				chkPrev.cold = true;
+				call.cold = true;
+				br(blk, cmp(blk, CULt, bin(blk, Sub, I64, val, ys), ysz), chkObj, done);
+				br(chkObj, cmp(chkObj, CULt, bin(chkObj, Sub, I64, obj, ys), ysz), done, chkPrev);
+				br(chkPrev, cmp(chkPrev, CULt, bin(chkPrev, Sub, I64, prev, ys), ysz), done, call);
+				var fn = load(call, I64, pCtx.id, CTX_BARRIER, 8, Opt.MConst);
+				var slot = bin(call, Add, I64, base, i64Const(call, off));
+				var c = emit(call, Call, Void);
+				c.a = fn;
+				c.args = Vector.fromArrayCopy([obj, slot, val, prev]);
+				c.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
+				jmp(call, done);
+				return done;
+			}
+
+			// (a fused === or !== with a ref operand)
+			function refCmp(op:Int, p:Int, sp:Int):Bool {
+				var kind = code[p + (op == JsOp.cmp_jump ? 1 : 3)];
+				if (kind != 4 && kind != 5) return false;
+				return switch op {
+					case JsOp.cmp_jump: curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1];
+					case JsOp.cmp_loc_loc_jump: curIsRef[code[p + 1]] || curIsRef[code[p + 2]];
+					case _: curIsRef[code[p + 1]];
+				}
+			}
+
 			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1):MBlock {
 				if (!hasSideEffect || (bailPc == 0 && bailSp == 0 && resumeSp <= 0)) return entryBailBlk;
 				var bb = mf.newBlock();
@@ -1870,14 +1909,7 @@ class MirJit {
 							refObj = load(curB, I64, ccRefs, code[p + 1] * 8, 8, Opt.MCallOnly);
 						}
 						if (curIsRef[valSlot]) {
-							// Guard write barrier (!isYoung(v) || isYoung(refObj))
-							var ys = load(curB, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-							var ysz = load(curB, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
-							var okW = mf.newBlock(), chkObj = mf.newBlock();
-							br(curB, cmp(curB, CUGe, bin(curB, Sub, I64, v, ys), ysz), okW, chkObj);
-							br(chkObj, cmp(chkObj, CULt, bin(chkObj, Sub, I64, refObj, ys), ysz), okW, bail);
-							curB = okW;
-							store(curB, refObj, v, SlotsJit.offRefV, 8, Opt.MFieldAt + 2);
+							curB = setRef(curB, refObj, refObj, SlotsJit.offRefV, v, Opt.MFieldAt + 2);
 							store(curB, refObj, i32Const(curB, 0), SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
 						} else {
 							store(curB, refObj, v, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
@@ -2684,6 +2716,7 @@ class MirJit {
 						}
 						if (!inlined) {
 						hasGcCall = true;
+						bridged++;
 						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
 						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
 						var dstSlot = callKind == 0 ? argStartSlot - 1 : (callKind >= 3 ? argStartSlot : argStartSlot - 2);
@@ -2795,16 +2828,11 @@ class MirJit {
 						var sls = siteSlots.get(ci);
 
 						if (curIsRef[valSlot]) {
-							// Guard not StrRope + write-barrier skip (!isYoung(val) || isYoung(obj))
-							var chkRope = mf.newBlock(), wbOk = mf.newBlock(), chkObjY = mf.newBlock();
+							// Guard not StrRope; the store's write barrier is setRef's
+							var chkRope = mf.newBlock(), wbOk = mf.newBlock();
 							br(curB, cmp(curB, CEq, valV, i64Const(curB, 0)), wbOk, chkRope);
 							var vti = load(chkRope, I32, valV, -8, 2, Opt.MConst);
-							var notRope = mf.newBlock();
-							br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, SlotsJit.tStrRope)), notRope, bail);
-							var ys = load(notRope, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-							var ysz = load(notRope, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
-							br(notRope, cmp(notRope, CUGe, bin(notRope, Sub, I64, valV, ys), ysz), wbOk, chkObjY);
-							br(chkObjY, cmp(chkObjY, CULt, bin(chkObjY, Sub, I64, objV, ys), ysz), wbOk, bail);
+							br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, SlotsJit.tStrRope)), wbOk, bail);
 							curB = wbOk;
 							var putJoin = mf.newBlock();
 							for (k in 0...sids.length) {
@@ -2813,8 +2841,7 @@ class MirJit {
 								br(curB, cmp(curB, CEq, sid, i32Const(curB, sids[k])), hitBlk, nextBlk);
 								var sl = sls[k];
 								if (sl < JsObject.INLINE) {
-									store(hitBlk, objV, valV, SlotsJit.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
-									jmp(hitBlk, putJoin);
+									jmp(setRef(hitBlk, objV, objV, SlotsJit.offObjS0 + sl * 8, valV, Opt.MFieldAt + (sl & 7)), putJoin);
 								} else {
 									var oi = sl - JsObject.INLINE;
 									var arr = load(hitBlk, I64, objV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
@@ -2823,13 +2850,7 @@ class MirJit {
 									var alen = load(arrNn, I32, arr, 0, 4, Opt.MHdr);
 									br(arrNn, cmp(arrNn, CULt, i32Const(arrNn, oi), alen), inBnd, bail);
 									var data = load(inBnd, I64, arr, 8, 8, Opt.MHdr);
-									var ys2 = load(inBnd, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-									var ysz2 = load(inBnd, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
-									var okOvf = mf.newBlock(), chkDY = mf.newBlock();
-									br(inBnd, cmp(inBnd, CUGe, bin(inBnd, Sub, I64, valV, ys2), ysz2), okOvf, chkDY);
-									br(chkDY, cmp(chkDY, CULt, bin(chkDY, Sub, I64, data, ys2), ysz2), okOvf, bail);
-									store(okOvf, data, valV, oi * 8, 8, Opt.MElem);
-									jmp(okOvf, putJoin);
+									jmp(setRef(inBnd, data, data, oi * 8, valV, Opt.MElem), putJoin);
 								}
 								curB = nextBlk;
 							}
@@ -2884,10 +2905,8 @@ class MirJit {
 							var hasTls = mf.newBlock();
 							br(floatFastBlk, cmp(floatFastBlk, CNe, yTls, i64Const(floatFastBlk, 0)), hasTls, floatBlk);
 							// Check target (objV for inline, or check young for objV first; overflow checks data below)
-							var ysF = load(hasTls, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-							var yszF = load(hasTls, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
 							var objYOk = mf.newBlock();
-							br(hasTls, cmp(hasTls, CULt, bin(hasTls, Sub, I64, objV, ysF), yszF), objYOk, floatBlk);
+							jmp(hasTls, objYOk);
 							var yCur = load(objYOk, I64, yTls, 0, 8, Opt.MFrame);
 							var yLim = load(objYOk, I64, yTls, 8, 8, Opt.MFrame);
 							var yNxt = bin(objYOk, Add, I64, yCur, i64Const(objYOk, 16));
@@ -2906,8 +2925,7 @@ class MirJit {
 							var inlBlk = mf.newBlock(), ovfBlk = mf.newBlock();
 							br(storeRefBlk, cmp(storeRefBlk, CULt, slVal, i32Const(storeRefBlk, JsObject.INLINE)), inlBlk, ovfBlk);
 							var inlPtr = bin(inlBlk, Add, I64, objV, bin(inlBlk, Shl, I64, un(inlBlk, ZExt, I64, slVal), i64Const(inlBlk, 3)));
-							store(inlBlk, inlPtr, boxRef, SlotsJit.offObjS0, 8, Opt.MFieldAt + 1);
-							jmp(inlBlk, putJoin);
+							jmp(setRef(inlBlk, objV, inlPtr, SlotsJit.offObjS0, boxRef, Opt.MFieldAt + 1), putJoin);
 							var arr = load(ovfBlk, I64, objV, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
 							var arrNn = mf.newBlock(), inBnd = mf.newBlock(), ovfWbOk = mf.newBlock();
 							br(ovfBlk, cmp(ovfBlk, CNe, arr, i64Const(ovfBlk, 0)), arrNn, floatBlk);
@@ -2915,13 +2933,8 @@ class MirJit {
 							var alen = load(arrNn, I32, arr, 0, 4, Opt.MHdr);
 							br(arrNn, cmp(arrNn, CULt, oi, alen), inBnd, floatBlk);
 							var data = load(inBnd, I64, arr, 8, 8, Opt.MHdr);
-							// Guard write barrier on overflow array data (!isYoung(boxRef) || isYoung(data))
-							var ysO = load(inBnd, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly);
-							var yszO = load(inBnd, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly);
-							var chkDataY = mf.newBlock();
-							br(inBnd, cmp(inBnd, CUGe, bin(inBnd, Sub, I64, boxRef, ysO), yszO), ovfWbOk, chkDataY);
-							br(chkDataY, cmp(chkDataY, CULt, bin(chkDataY, Sub, I64, data, ysO), yszO), ovfWbOk, floatBlk);
-							store(ovfWbOk, data, boxRef, 0, 8, Opt.MElem, un(ovfWbOk, ZExt, I64, oi), 8);
+							var elem = bin(inBnd, Add, I64, data, bin(inBnd, Shl, I64, un(inBnd, ZExt, I64, oi), i64Const(inBnd, 3)));
+							jmp(setRef(inBnd, data, elem, 0, boxRef, Opt.MElem), ovfWbOk);
 							jmp(ovfWbOk, putJoin);
 
 							// Float path: mir_set_num(objSlot, slVal, liveTotal, valV) — ONLY roots/reloads live I64 refs!
@@ -3053,6 +3066,42 @@ class MirJit {
 							br(curB, truthy, trueDst, falseDst);
 						}
 						terminated = true;
+					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump if (refCmp(op, p, sp)):
+						// === and !== with a ref: identity is exact where either side is null, undefined, a boolean or an
+						// object; strings and boxed numbers bail
+						var sa = op == JsOp.cmp_jump ? lc + sp - 2 : code[p + 1];
+						var sb = op == JsOp.cmp_jump ? lc + sp - 1 : op == JsOp.cmp_loc_loc_jump ? code[p + 2] : -1;
+						var kind = code[p + (op == JsOp.cmp_jump ? 1 : 3)], jt = code[p + (op == JsOp.cmp_jump ? 2 : 4)] != 0;
+						var target = code[p + (op == JsOp.cmp_jump ? 3 : 5)];
+						var bail = makeBail(p, sp);
+						var refA = curIsRef[sa], refB = sb >= 0 && curIsRef[sb];
+						var va = readVar(sa), vb = sb >= 0 ? readVar(sb) : -1;
+						if (op == JsOp.cmp_jump) sp -= 2;
+						var tBlk = pcToBlk.get(target), fBlk = pcToBlk.get(next);
+						var eqDst = (kind == 4) == jt ? tBlk : fBlk, neDst = (kind == 4) == jt ? fBlk : tBlk;
+						var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+						var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+						var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+						function simple(blk:MBlock, v:Int, yes:MBlock, no:MBlock) {
+							var single = bin(blk, Or, I32, bin(blk, Or, I32, cmp(blk, CEq, v, i64Const(blk, 0)), cmp(blk, CEq, v, uPtr)),
+								bin(blk, Or, I32, cmp(blk, CEq, v, bTrue), cmp(blk, CEq, v, bFalse)));
+							var chk = mf.newBlock();
+							br(blk, cmp(blk, CNe, single, i32Const(blk, 0)), yes, chk);
+							var ti = un(chk, ZExt, I64, load(chk, I32, v, -8, 2, Opt.MConst));
+							var tf = load(chk, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
+							br(chk, cmp(chk, CNe, bin(chk, And, I32, tf, i32Const(chk, 1)), i32Const(chk, 0)), yes, no);
+						}
+						if (refA && refB) {
+							var same = cmp(curB, CEq, va, vb);
+							var decide = mf.newBlock(), other = mf.newBlock();
+							simple(curB, va, decide, other);
+							simple(other, vb, decide, bail);
+							br(decide, same, eqDst, neDst);
+						} else {
+							// (a number and a ref: equal only where the ref is a boxed number)
+							simple(curB, refA ? va : vb, neDst, bail);
+						}
+						terminated = true;
 					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 						var a:Int, bv:Int, kind:Int, jt:Bool, target:Int;
 						if (op == JsOp.cmp_jump) {
@@ -3167,6 +3216,9 @@ class MirJit {
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		if (hasGcCall && !loop) return rej('${b.name}:gc');
+		// (a call through mir_call costs ~45 ns more than SlotsJit's: MirJit pays where each has 32 words of the
+		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
+		if (bridged * 32 > code.length) return rej('${b.name}:calls');
 		return new MirJob(mf, abi, nums, lc, lc + ms, !hasGcCall && !hasSideEffect);
 	}
 

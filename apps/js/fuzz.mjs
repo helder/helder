@@ -46,6 +46,7 @@ function generate(seed) {
       case 7: return `(${num(d + 1)} ${pick(['<', '<=', '===', '!=='])} ${num(d + 1)} ? ${num(d + 1)} : ${num(d + 1)})`
       case 8: return `h(${num(d + 1)}, ${num(d + 1)})`
       case 9: return 'str.length'
+      case 10: return `(${pick(['q', 'o', 'o.n', 'str'])} ${pick(['===', '!=='])} ${pick(['q', 'o', 'null', 'undefined', '"ab"', 'a', 'o.n', '1'])} ? ${num(d + 1)} : ${num(d + 1)})`
       default: return pick(['s', 't', 'i'])
     }
   }
@@ -57,7 +58,7 @@ function generate(seed) {
       case 3: return `a[i & 7] = ${num(0)};`
       case 4: return `if (i % ${r(5) + 2} == 0) o = ${pick(shapes)};`
       case 5: return `str ${pick(['+=', '='])} ${pick(['i', '"ab"', 's', 'str.slice(1)', 'String(t)'])};`
-      case 6: return `s = (s ${pick(['|', '&', '^'])} 0) + ${num(1)};`
+      case 6: return pick([`s = (s ${pick(['|', '&', '^'])} 0) + ${num(1)};`, `q = ${pick(['o', 'null', 'undefined', '{x: i}', 'a', 'str', 'i'])};`, `o.n = ${pick(['q', '{x: i}', '[i]', 'null', 'str', 'o'])};`])
       case 7: return {head: `if (${num(1)} ${pick(['<', '>', '==='])} ${num(1)})`, body: block(d + 1)}
       case 8: return {head: `for (let j = 0; j < ${r(4) + 1}; j++)`, body: block(d + 1)}
       default: return {head: 'try', body: block(d + 1), tail: ' catch (e) { s = -s; }'}
@@ -82,7 +83,7 @@ function text(p) {
     : [ind + s.head + ' {', ...body(s.body, ind + '  '), ind + '}' + (s.tail ?? '')])
   p.fns.forEach((f, n) => {
     lines.push(`function f${n}(a, o) {`)
-    lines.push('  let s = 0, t = 1, str = "";')
+    lines.push('  let s = 0, t = 1, str = "", q = null;')
     lines.push(`  for (let i = 0; i < a.length * ${f.loop}; i++) {`)
     lines.push(...body(f.body, '    '))
     lines.push('  }')
