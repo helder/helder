@@ -98,6 +98,7 @@ class MirJit {
 
 	static inline function rej(reason:String):Dynamic {
 		if (rejectLog.length < 30) rejectLog.push(reason);
+		if (JitStats.on) JitStats.count("mir rejects (attempts)", JitStats.why(reason));
 		return null;
 	}
 
@@ -258,6 +259,7 @@ class MirJit {
 	// Fast GC-safe float-boxing slot setter (ONLY roots/reloads live I64 refs; keeps all FP locals in registers!).
 	@:keep @:hxmc.export("mir_set_num")
 	static function mirSetNum(objSlot:Int, slotIdx:Int, liveTotal:Int, val:Float):Void {
+		JitStats.hit(JitStats.MIR_SET_NUM);
 		var f = curFrame;
 		var ctx = curCtx;
 		var bRefs = curBailRefs;
@@ -289,6 +291,7 @@ class MirJit {
 	// copies post-GC ref addresses back to bailRefs, refreshes mirCtx, and returns 0 (or -2 on throw).
 	@:keep @:hxmc.export("mir_call")
 	static function mirCall(argc:Int, argStart:Int, pc:Int, kind:Int, liveTotal:Int):Int {
+		JitStats.hit(JitStats.MIR_CALL);
 		var f = curFrame;
 		var ctx = curCtx;
 		var bRefs = curBailRefs;
@@ -3229,6 +3232,7 @@ class MirJit {
 
 	static inline function rej(reason:String):Dynamic {
 		if (rejectLog.length < 30) rejectLog.push(reason);
+		if (JitStats.on) JitStats.count("mir rejects (attempts)", JitStats.why(reason));
 		return null;
 	}
 	public static var outIsNum = false;

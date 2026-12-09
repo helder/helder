@@ -2,7 +2,10 @@
 // Speedometer 3.1 benchmark harness for Helder's content process (bin/browser-probe).
 //
 // Usage:
-//   node tests/bench/speedometer.mjs [--iterations=5] [--suites=...] [--skip-build] [--bin=path] [--dir=path] [--timeout=300] [--json=path]
+//   node tests/bench/speedometer.mjs [--iterations=5] [--suites=...] [--skip-build] [--bin=path] [--dir=path] [--timeout=300] [--json=path] [--profile]
+//
+// --profile runs the probe with HELDER_JIT_STATS=1 and prints its JIT stats (tiers, rejects, bailouts, slow helpers,
+// natives) after the results: the probe ends on its input's end and reports as it exits.
 
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -85,6 +88,7 @@ function parseArgs(argv) {
 		timeoutSec: Math.max(10, parseInt(opt("timeout", "300"), 10) || 300),
 		jsonOut: opt("json", ""),
 		quiet: argv.includes("--quiet"),
+		profile: argv.includes("--profile"),
 	};
 }
 
@@ -289,7 +293,7 @@ const POLL_EXPR = `(() => {
 	});
 })()`;
 
-async function runHelder(probePath, url, timeoutMs, quiet) {
+async function runHelder(probePath, url, timeoutMs, quiet, profile) {
 	const frameDir = fs.mkdtempSync(path.join(os.tmpdir(), "helder-sp3-"));
 	const proc = spawn(probePath, [
 		"--helder-web-content",
@@ -297,7 +301,7 @@ async function runHelder(probePath, url, timeoutMs, quiet) {
 		"--remote-debugging-port=0",
 		`--frame-dir=${frameDir}`,
 		`--site=${url}`,
-	], { stdio: ["pipe", "pipe", "pipe"] });
+	], { stdio: ["pipe", "pipe", "pipe"], env: profile ? { ...process.env, HELDER_JIT_STATS: "1" } : process.env });
 
 	let stdoutBuf = "";
 	let stderrBuf = "";
@@ -314,7 +318,23 @@ async function runHelder(probePath, url, timeoutMs, quiet) {
 
 	proc.stdin.on("error", () => {});
 	proc.on("exit", (code, sig) => { exited = true; exitCode = code; exitSignal = sig; });
-	proc.stderr.on("data", c => { stderrBuf = (stderrBuf + c.toString("utf8")).slice(-4000); });
+	// (the JIT stats, whole: from their heading on)
+	let statsBuf = "";
+	proc.stderr.on("data", c => {
+		const text = c.toString("utf8");
+		stderrBuf = (stderrBuf + text).slice(-4000);
+		if (!profile) return;
+		statsBuf += text;
+		const at = statsBuf.indexOf(STATS_HEADING);
+		statsBuf = at >= 0 ? statsBuf.slice(at) : statsBuf.slice(-STATS_HEADING.length);
+	});
+	// the probe ended on its input's end (its JIT stats written as it exits), or killed after `ms`
+	const finish = async ms => {
+		try { proc.stdin.end(); } catch {}
+		const t = performance.now();
+		while (!exited && performance.now() - t < ms) await sleep(50);
+		return statsBuf.startsWith(STATS_HEADING) ? statsBuf.trimEnd() : null;
+	};
 	proc.stdout.on("data", c => {
 		stdoutBuf += c.toString("utf8");
 		let nl;
@@ -372,7 +392,8 @@ async function runHelder(probePath, url, timeoutMs, quiet) {
 				if (st.state === "done") {
 					if (!quiet && lastProgressLog) process.stderr.write("\r" + " ".repeat(70) + "\r");
 					const ok = st.resultNum !== "Error" && st.metrics && Object.keys(st.metrics).length > 0;
-					return { ok, ...st, consoleErrors, stderr: stderrBuf };
+					const jitStats = profile ? await finish(15000) : null;
+					return { ok, ...st, consoleErrors, stderr: stderrBuf, jitStats };
 				}
 			} catch {
 				// transient CDP timeout while main thread is busy
@@ -387,6 +408,16 @@ async function runHelder(probePath, url, timeoutMs, quiet) {
 		try { proc.kill("SIGKILL"); } catch {}
 		try { fs.rmSync(frameDir, { recursive: true, force: true }); } catch {}
 	}
+}
+
+const STATS_HEADING = "== JIT stats";
+
+// the stats' "op N" by Op.hx's names (the probe keeps none)
+function nameOps(text) {
+	const names = new Map();
+	const src = fs.readFileSync(path.join(ROOT, "helder/js/eval/Op.hx"), "utf8");
+	for (const m of src.matchAll(/public static inline var (\w+) = (\d+);/g)) if (m[1] !== "COUNT") names.set(m[2], m[1]);
+	return text.replace(/\bop (\d+)\b/g, (all, n) => names.has(n) ? names.get(n) : all);
 }
 
 function summarizeSuites(res, suiteList) {
@@ -428,7 +459,7 @@ function summarizeSuites(res, suiteList) {
 async function main() {
 	const cfg = parseArgs(process.argv.slice(2));
 	if (cfg.help) {
-		console.log("Usage: node tests/bench/speedometer.mjs [--iterations=5] [--suites=A,B] [--skip-build] [--symbols] [--bin=path] [--dir=path] [--timeout=300] [--json=path]");
+		console.log("Usage: node tests/bench/speedometer.mjs [--iterations=5] [--suites=A,B] [--skip-build] [--symbols] [--bin=path] [--dir=path] [--timeout=300] [--json=path] [--profile]");
 		process.exit(0);
 	}
 
@@ -446,7 +477,7 @@ async function main() {
 		const url = `${baseUrl}/index.html?${query}`;
 		console.log(`Speedometer 3.1 (${selectedSuites.length} suites, ${cfg.iterations} iterations)...`);
 		const t0 = performance.now();
-		const res = await runHelder(cfg.probe, url, cfg.timeoutSec * 1000, cfg.quiet);
+		const res = await runHelder(cfg.probe, url, cfg.timeoutSec * 1000, cfg.quiet, cfg.profile);
 		const wallSec = (performance.now() - t0) / 1000;
 
 		if (!res.ok) {
@@ -499,6 +530,10 @@ async function main() {
 		const geomean = res.metrics?.Geomean?.mean;
 		console.log("");
 		console.log(`Score:   ${score != null ? score.toFixed(2) : "N/A"}  (Geomean: ${geomean != null ? geomean.toFixed(2) + " ms" : "N/A"}, wall: ${wallSec.toFixed(1)}s, errors: ${res.consoleErrors?.length || 0})`);
+		if (cfg.profile) {
+			console.log("");
+			console.log(res.jitStats ? nameOps(res.jitStats) : "JIT stats: none reported (the probe did not exit on its input's end)");
+		}
 
 		if (cfg.jsonOut) {
 			fs.mkdirSync(path.dirname(path.resolve(cfg.jsonOut)), { recursive: true });
@@ -512,6 +547,7 @@ async function main() {
 				metrics: res.metrics,
 				measuredValuesList: res.measuredValuesList,
 				consoleErrors: res.consoleErrors,
+				jitStats: res.jitStats ?? undefined,
 			}, null, 2));
 		}
 	} finally {

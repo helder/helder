@@ -159,9 +159,13 @@ private class Template {
 //      Slots.nums (off-heap double*), and Slots.tags (off-heap uint8*).
 //   2. Thread stays in RUNNING state (entered via Mem.callRef2, helpers via @:hxmc.export):
 //      no rt_blocking_enter/leave atomic barriers; no other thread can collect between helpers.
-//   3. Zero GC pointers in callee-saved registers (X19..X25 hold only shadow-stack or malloc'd
-//      addresses). Per-frame GC roots [f, consts, refs, self, undef, UNINIT] live in a 48-byte
-//      shadow-stack meta block (X23) that hxmc's collector scans and updates in place.
+//   3. Zero GC pointers in callee-saved registers (X19..X25, X28 hold only shadow-stack or malloc'd
+//      addresses, or numbers: X28 the running function's base). Per-call GC roots [frame, consts,
+//      refs, self, fn] live in a shadow-stack meta entry (X23, META bytes) that hxmc's collector
+//      scans and updates in place; shared ones [undef, UNINIT, globalObject, frames, ...] at X26.
+//   3b. A call made in compiled code makes no Frame and leaves Run.top/depth/activeDepth as they are:
+//      its entry's frame is null until a helper needs one (stubFrame makes it, and its callers', as
+//      Run.enter would have), and a call whose Frame was made puts Run's state back on return.
 //   4. Static operand-stack height (spAt[pc]) eliminates runtime SP tracking and uses constant
 //      ARM64 immediate offsets for every slot access.
 //   5. All slow paths live out-of-line at the end of each function for tight hot-loop I-cache.
@@ -188,6 +192,10 @@ class SlotsJit {
 	static inline var NONE = -0x7FFFFFFF;
 	static inline var MAX_BC_LEN = 4096;
 	static inline var META_SLAB = 128;
+	// A meta entry: [frame, consts, refs, self, fn, at]. A call made in compiled code makes none of its Frame: its entry's
+	// frame is null, fn and `at` (argStart | dst << 10 | pc << 20, the caller's: below 2^32, never a heap address) keep
+	// what sj_frame makes it from when a helper needs one
+	static inline var META = 48;
 	static inline var FAST_FRAMES = 256;
 
 	// Reusable compiler scratch buffers (avoid per-compile Map/Array churn)
@@ -264,7 +272,11 @@ class SlotsJit {
 	static inline var RT_DOM_INFO = 54;
 	public static inline var RT_MIR_LEAF_CTX = 55;
 	static inline var RT_MIR_LEAF_BAILS = 56;
-	static inline var RT_COUNT = 57;
+	static inline var RT_STUB_FRAME = 57;
+	static inline var RT_H_FRAME = 58;
+	// (JitStats': calls made in compiled code, to SlotsJit and to MirJit leaves; counted only where it is on)
+	static inline var RT_STATS = 59;
+	static inline var RT_COUNT = 60;
 
 	static var initialized = false;
 	static var available = false;
@@ -352,6 +364,8 @@ class SlotsJit {
 	static final offClosureRefs:Int = Struct.fieldOffset((null : Run.Closure), "refs");
 	static final offClosureRealm:Int = Struct.fieldOffset((null : Run.Closure), "realm");
 	static final offCodeConsts:Int = Struct.fieldOffset((null : Code), "consts");
+	static final offCodeLocalCount:Int = small(Struct.fieldOffset((null : Code), "localCount"));
+	static final offCodeMaxStack:Int = small(Struct.fieldOffset((null : Code), "maxStack"));
 	static final offCodeJitState:Int = small(Struct.fieldOffset((null : Code), "jitState"));
 	static final offCodeMirId:Int = small(Struct.fieldOffset((null : Code), "mirId"));
 	static final offCodeJitEntry:Int = Struct.fieldOffset((null : Code), "jitEntry");
@@ -368,6 +382,7 @@ class SlotsJit {
 	static final offFrameArgs:Int = Struct.fieldOffset((null : Frame), "args");
 	static final offFrameSavedTop:Int = small(Struct.fieldOffset((null : Frame), "savedTop"));
 	static final offFrameCaller:Int = Struct.fieldOffset((null : Frame), "caller");
+	static final offFrameDepth:Int = small(Struct.fieldOffset((null : Frame), "depth"));
 	static final offTaBuffer:Int = Struct.fieldOffset((null : JsTypedArray), "buffer");
 	static final offTaOffset:Int = small(Struct.fieldOffset((null : JsTypedArray), "offset"));
 	static final offTaCount:Int = small(Struct.fieldOffset((null : JsTypedArray), "count"));
@@ -440,6 +455,7 @@ class SlotsJit {
 		var df:Ptr<UInt8> = domNodeFlags.raw();
 		for (t in 0...nt) df[t] = 0;
 		Run.jitEnsureFrames(FAST_FRAMES);
+		JitStats.hook();
 
 		var rt:Ptr<Ptr> = rtTable.raw();
 		rt[RT_TLS_BASE] = Mem.sym("hxmc_tls_base");
@@ -447,6 +463,7 @@ class SlotsJit {
 		rt[RT_H_NEW_CELL] = Mem.sym("sj_new_cell");
 		findYoung();
 		stubEnter = emitStubEnter();
+		var stubFrame = emitStubFrame();
 		var stubCell = emitStubNewCell(), stubObject = emitStubObject(), stubTruth = emitStubTruth(), stubForIn = emitStubForInNext();
 		var stubWB = emitStubSetRefWB();
 		var stubGet = emitStubGetField();
@@ -458,7 +475,7 @@ class SlotsJit {
 		var stubEq = emitStubEq(), stubPrim = emitStubGetFieldPrim();
 		var stubCall = emitStubCall(false);
 		var stubCallMethod = emitStubCall(true);
-		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull())
+		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull() || stubFrame.isNull())
 			return false;
 
 		rt[RT_STUB_NEW_CELL] = stubCell;
@@ -512,6 +529,11 @@ class SlotsJit {
 		rt[RT_RUN_CLEAN_ARRAY_EPOCH] = Mem.sym("helder_run_clean_array_epoch");
 		rt[RT_DOM_INFO] = domInfo;
 		rt[RT_MIR_LEAF_CTX] = Ptr.nil();
+		rt[RT_STUB_FRAME] = stubFrame;
+		rt[RT_H_FRAME] = Mem.sym("sj_frame");
+		rt[RT_STATS] = JitMem.allocOffHeap(32);
+		if (rt[RT_STATS].isNull()) return false;
+		for (i in 0...4) Mem.setI64(rt[RT_STATS], i * 8, 0);
 
 		available = true;
 		return true;
@@ -615,6 +637,7 @@ class SlotsJit {
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
 		a.ret();
 		a.bind(slowLbl);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_NEW_CELL);
 		a.br(Arm64.X15);
 		var words = a.finish();
@@ -636,6 +659,7 @@ class SlotsJit {
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X4);
 		a.ret();
 		a.bind(slowLbl);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
 		a.br(Arm64.X15);
 		var words = a.finish();
@@ -673,7 +697,7 @@ class SlotsJit {
 		a.movzX(Arm64.X0, 0);
 		a.ret();
 		a.bind(slowLbl);
-		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_TRUTH);
 		a.br(Arm64.X15);
 		var words = a.finish();
@@ -715,6 +739,7 @@ class SlotsJit {
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X9);
 		a.ret();
 		a.bind(slowLbl);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
 		a.br(Arm64.X15);
 		var words = a.finish();
@@ -732,6 +757,7 @@ class SlotsJit {
 		a.stpOff(Arm64.X25, Arm64.X26, 64);
 		a.stpOff(Arm64.X27, Arm64.X28, 96);
 		a.strX(Arm64.X1, Arm64.SP, 10); // save argsPtr at [SP, #80]
+		a.ldrWByte(Arm64.X28, Arm64.X0, offFrameBase); // X28: the running function's base (its Frame may not be made)
 		a.ldrX(Arm64.X9, Arm64.X1, 5);
 		a.ldrX(Arm64.X15, Arm64.X9, RT_TLS_BASE);
 		a.blr(Arm64.X15);
@@ -759,6 +785,175 @@ class SlotsJit {
 		a.ret();
 		var words = a.finish();
 		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// stubFrame() -> X0: the running function's Frame (X23's entry), made with its callers' not yet made, as sj_frame
+	// makes them (which it calls where Run.frames has none pooled). Keeps X1..X17 and D0..D7: a stub's slow path calls it
+	// with a helper's arguments set up.
+	static function emitStubFrame():Ptr {
+		var a = new Arm64();
+		a.stpPre(Arm64.X29, Arm64.X30, -208);
+		a.stpOff(Arm64.X1, Arm64.X2, 16);
+		a.stpOff(Arm64.X3, Arm64.X4, 32);
+		a.stpOff(Arm64.X5, Arm64.X6, 48);
+		a.stpOff(Arm64.X7, Arm64.X8, 64);
+		a.stpOff(Arm64.X9, Arm64.X10, 80);
+		a.stpOff(Arm64.X11, Arm64.X12, 96);
+		a.stpOff(Arm64.X13, Arm64.X14, 112);
+		a.stpOff(Arm64.X16, Arm64.X17, 128);
+		a.stpDOff(Arm64.D0, Arm64.D1, 144);
+		a.stpDOff(Arm64.D2, Arm64.D3, 160);
+		a.stpDOff(Arm64.D4, Arm64.D5, 176);
+		a.stpDOff(Arm64.D6, Arm64.D7, 192);
+		if (JitStats.on) emitCount(a, 3, Arm64.X15, Arm64.X16);
+
+		// X9 = the nearest entry with a Frame (X10), down from X23 (the slab's first has one)
+		var findLbl = a.newLabel(), foundLbl = a.newLabel(), upLbl = a.newLabel(), doneLbl = a.newLabel(), haxeLbl = a.newLabel();
+		a.movX(Arm64.X9, Arm64.X23);
+		a.bind(findLbl);
+		a.ldrX(Arm64.X10, Arm64.X9, 0);
+		a.cbnzX(Arm64.X10, foundLbl);
+		a.subXImm(Arm64.X9, Arm64.X9, META);
+		a.b(findLbl);
+		a.bind(foundLbl);
+		a.movImm32(Arm64.X14, 1023);
+
+		// Up to X23, an entry's Frame from its caller's (X10): Frame.set's, Run.enter's
+		a.bind(upLbl);
+		a.cmpX(Arm64.X9, Arm64.X23);
+		a.bCond(Arm64.COND_EQ, doneLbl);
+		a.ldrX(Arm64.X16, Arm64.X24, RT_RUN_DEPTH);
+		a.ldrW(Arm64.X16, Arm64.X16, 0);          // W16 = d
+		a.ldrX(Arm64.X8, Arm64.X26, 3);
+		a.ldrXIdx(Arm64.X8, Arm64.X8, Arm64.X16); // X8 = nf = Run.frames[d]
+		a.cbzX(Arm64.X8, haxeLbl);
+		a.addXImm(Arm64.X9, Arm64.X9, META);
+		a.ldrW(Arm64.X11, Arm64.X9, 10);           // W11 = at
+		// the caller's pc and sp at the call
+		a.lsrWImm(Arm64.X12, Arm64.X11, 20);
+		a.strWByte(Arm64.X12, Arm64.X10, offFramePc);
+		a.ldrWByte(Arm64.X13, Arm64.X10, offFrameBase);
+		a.lsrWImm(Arm64.X12, Arm64.X11, 10);
+		a.andW(Arm64.X12, Arm64.X12, Arm64.X14);
+		a.addW(Arm64.X12, Arm64.X13, Arm64.X12);
+		a.strWByte(Arm64.X12, Arm64.X10, offFrameSp);
+		a.andW(Arm64.X12, Arm64.X11, Arm64.X14);
+		a.addW(Arm64.X13, Arm64.X13, Arm64.X12);  // W13 = base
+		a.ldrX(Arm64.X4, Arm64.X9, 4);            // fn
+		a.ldrXByte(Arm64.X5, Arm64.X4, offFnCode); // c
+		a.ldrXByte(Arm64.X6, Arm64.X5, offClosureCode);
+		a.ldrWByte(Arm64.X11, Arm64.X6, offCodeLocalCount);
+		a.ldrWByte(Arm64.X12, Arm64.X6, offCodeMaxStack);
+		a.strWByte(Arm64.XZR, Arm64.X8, offFramePc);
+		a.strWByte(Arm64.X13, Arm64.X8, offFrameBase);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_TOP);
+		a.ldrW(Arm64.X17, Arm64.X15, 0);
+		a.strWByte(Arm64.X17, Arm64.X8, offFrameSavedTop);
+		a.addW(Arm64.X17, Arm64.X13, Arm64.X11);
+		a.strWByte(Arm64.X17, Arm64.X8, offFrameStackBase);
+		a.strWByte(Arm64.X17, Arm64.X8, offFrameSp);
+		a.addW(Arm64.X17, Arm64.X17, Arm64.X12);
+		a.strW(Arm64.X17, Arm64.X15, 0);          // Run.top = base + localCount + maxStack
+		a.ldrXByte(Arm64.X17, Arm64.X10, offFrameS);
+		a.strXByte(Arm64.X17, Arm64.X8, offFrameS);
+		a.ldrX(Arm64.X17, Arm64.X26, 0);          // undef (static old -> no barrier!)
+		a.strXByte(Arm64.X17, Arm64.X8, offFrameNewTarget);
+		a.strXByte(Arm64.XZR, Arm64.X8, offFrameArgs);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_ACTIVE_DEPTH);
+		a.strW(Arm64.X16, Arm64.X15, 0);          // Run.activeDepth = d
+		a.addWImm(Arm64.X16, Arm64.X16, 1);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_DEPTH);
+		a.strW(Arm64.X16, Arm64.X15, 0);          // Run.depth = d + 1
+		a.ldrX(Arm64.X12, Arm64.X9, 3);           // self
+		// nf.fn, c, self, caller: no barrier where the value is old or the slot's was young (remembered)
+		a.ldrX(Arm64.X3, Arm64.X24, RT_YOUNG_START);
+		a.ldrX(Arm64.X3, Arm64.X3, 0);
+		a.ldrX(Arm64.X7, Arm64.X24, RT_YOUNG_END);
+		a.ldrX(Arm64.X7, Arm64.X7, 0);
+		a.subX(Arm64.X7, Arm64.X7, Arm64.X3);     // X7 = youngSize
+		emitSetRef(a, offFrameFn, Arm64.X4);
+		emitSetRef(a, offFrameC, Arm64.X5);
+		emitSetRef(a, offFrameSelf, Arm64.X12);
+		emitSetRef(a, offFrameCaller, Arm64.X10);
+		a.strX(Arm64.X8, Arm64.X9, 0);            // the entry's Frame (shadow stack: no barrier)
+		if (JitStats.on) emitCount(a, 2, Arm64.X15, Arm64.X16);
+		a.movX(Arm64.X10, Arm64.X8);
+		a.b(upLbl);
+
+		// (no frame pooled for d: sj_frame makes it and the rest)
+		a.bind(haxeLbl);
+		a.movX(Arm64.X0, Arm64.X23);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_FRAME);
+		a.blr(Arm64.X15);
+		a.movX(Arm64.X10, Arm64.X0);
+
+		a.bind(doneLbl);
+		a.movX(Arm64.X0, Arm64.X10);
+		a.ldpDOff(Arm64.D6, Arm64.D7, 192);
+		a.ldpDOff(Arm64.D4, Arm64.D5, 176);
+		a.ldpDOff(Arm64.D2, Arm64.D3, 160);
+		a.ldpDOff(Arm64.D0, Arm64.D1, 144);
+		a.ldpOff(Arm64.X16, Arm64.X17, 128);
+		a.ldpOff(Arm64.X13, Arm64.X14, 112);
+		a.ldpOff(Arm64.X11, Arm64.X12, 96);
+		a.ldpOff(Arm64.X9, Arm64.X10, 80);
+		a.ldpOff(Arm64.X7, Arm64.X8, 64);
+		a.ldpOff(Arm64.X5, Arm64.X6, 48);
+		a.ldpOff(Arm64.X3, Arm64.X4, 32);
+		a.ldpOff(Arm64.X1, Arm64.X2, 16);
+		a.ldpPost(Arm64.X29, Arm64.X30, 208);
+		a.ret();
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
+	// X8's ref field at `off` = `val`: no barrier where it is the same, where `val` is old, or where the slot's was young
+	// (remembered). X3 the young space's start, X7 its size; clobbers X0..X2, X15..X17 (stubSetRefWB)
+	static function emitSetRef(a:Arm64, off:Int, val:Int):Void {
+		var skipLbl = a.newLabel(), storeLbl = a.newLabel();
+		a.ldrXByte(Arm64.X16, Arm64.X8, off);
+		a.cmpX(Arm64.X16, val);
+		a.bCond(Arm64.COND_EQ, skipLbl);
+		a.subX(Arm64.X15, val, Arm64.X3);
+		a.cmpX(Arm64.X15, Arm64.X7);
+		a.bCond(Arm64.COND_CS, storeLbl);
+		a.subX(Arm64.X15, Arm64.X16, Arm64.X3);
+		a.cmpX(Arm64.X15, Arm64.X7);
+		a.bCond(Arm64.COND_CC, storeLbl);
+		a.movX(Arm64.X0, Arm64.X8);
+		a.movImm32(Arm64.X1, off);
+		a.movX(Arm64.X2, val);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_SET_REF_WB);
+		a.blr(Arm64.X15);
+		a.b(skipLbl);
+		a.bind(storeLbl);
+		a.strXByte(val, Arm64.X8, off);
+		a.bind(skipLbl);
+	}
+
+	// one more of RT_STATS' `i`th count, with two registers free
+	static function emitCount(a:Arm64, i:Int, r:Int, t:Int):Void {
+		a.ldrX(r, Arm64.X24, RT_STATS);
+		a.ldrX(t, r, i);
+		a.addXImm(t, t, 1);
+		a.strX(t, r, i);
+	}
+
+	// calls made in compiled code (JitStats): to SlotsJit (0), to MirJit leaves (1); Frames stubFrame made for them (2),
+	// asked for (3)
+	public static function calls(i:Int):Int
+		return available ? Mem.getI64(Mem.getPtr(rtTable, RT_STATS * 8), i * 8).toInt() : 0;
+
+	// X0 = the running function's Frame, made if not yet: in a stub (X30 its caller's, kept)
+	static function emitFrame(a:Arm64):Void {
+		var haveLbl = a.newLabel();
+		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		a.cbnzX(Arm64.X0, haveLbl);
+		a.stpPre(Arm64.X29, Arm64.X30, -16);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_FRAME);
+		a.blr(Arm64.X15);
+		a.ldpPost(Arm64.X29, Arm64.X30, 16);
+		a.bind(haveLbl);
 	}
 
 	// Write-barrier helper for ref fields: stubSetRefWB(X0 = obj, X1 = byteOff, X2 = val).
@@ -1173,7 +1368,7 @@ class SlotsJit {
 
 		// 6. Slow path: tail-call sj_get_field(f, objSlot, ci, dstSlot, pc)
 		a.bind(slowLbl);
-		a.ldrX(Arm64.X0, Arm64.X23, 0); // f
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_GET_FIELD);
 		a.br(Arm64.X15);
 
@@ -1217,7 +1412,7 @@ class SlotsJit {
 		emitReadObjSlot(a, Arm64.X13, Arm64.X14);
 		emitStoreDynAndRet(a, Arm64.X10, Arm64.X3);
 		a.bind(slowLbl);
-		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_GET_FIELD);
 		a.br(Arm64.X15);
 		var words = a.finish();
@@ -1331,6 +1526,7 @@ class SlotsJit {
 		a.tbnzX(Arm64.X13, 6, neLbl); // TF_BOXBOOL
 
 		a.bind(slowLbl);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_CMP);
 		a.br(Arm64.X15);
 		a.bind(eqLbl);
@@ -1454,6 +1650,7 @@ class SlotsJit {
 		a.bind(backLbl);
 		a.subXImm(Arm64.X1, Arm64.X1, 1);
 		a.bind(slowLbl);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_DEFINE_FIELD);
 		a.br(Arm64.X15);
 		var words = a.finish();
@@ -1657,7 +1854,7 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_PUT_FIELD);
 		a.br(Arm64.X15);
 
@@ -1911,7 +2108,7 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_GET_ARRAY_EL);
 		a.br(Arm64.X15);
 
@@ -2211,7 +2408,7 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_PUT_ARRAY_EL);
 		a.br(Arm64.X15);
 
@@ -2278,7 +2475,7 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_VAR_OP);
 		a.br(Arm64.X15);
 
@@ -2493,16 +2690,16 @@ class SlotsJit {
 		a.cbzX(Arm64.X16, notMirLeafLbl);
 		a.ldrX(Arm64.X9, Arm64.X14, 5);      // mirEntry at +40
 		a.cbzX(Arm64.X9, notMirLeafLbl);
-		// Ensure callerF.base + argStartSlot + frameSize <= Slots.end
-		a.ldrX(Arm64.X6, Arm64.X23, 0);
-		a.ldrWByte(Arm64.X13, Arm64.X6, offFrameBase);
-		a.addW(Arm64.X7, Arm64.X13, Arm64.X1);
+		// Ensure base (X28) + argStartSlot + frameSize <= Slots.end
+		a.addW(Arm64.X7, Arm64.X28, Arm64.X1);
 		a.ldrW(Arm64.X3, Arm64.X14, 6);      // frameSize at +24
 		a.addW(Arm64.X3, Arm64.X7, Arm64.X3);
 		a.ldrX(Arm64.X6, Arm64.X24, RT_SLOTS_END);
 		a.ldrW(Arm64.X6, Arm64.X6, 0);
 		a.cmpW(Arm64.X3, Arm64.X6);
 		a.bCond(Arm64.COND_HI, notMirLeafLbl);
+
+		if (JitStats.on) emitCount(a, 1, Arm64.X6, Arm64.X7);
 
 		// Populate per-call leaf ctx fields: CTX_SELF(+0), CTX_CC_REFS(+48), CTX_CONSTS(+136)
 		a.strX(Arm64.X4, Arm64.X16, 0);
@@ -2590,15 +2787,13 @@ class SlotsJit {
 		a.strW(Arm64.X13, Arm64.X14, 7);
 		a.bind(notMirLeafLbl);
 
-		// 5. Check meta slab room (X5 = X23 + 32 < X26)
-		a.addXImm(Arm64.X5, Arm64.X23, 32);
+		// 5. Check meta slab room (X5 = X23 + META < X26: the slab is no deeper than Run.frames pools frames for)
+		a.addXImm(Arm64.X5, Arm64.X23, META);
 		a.cmpX(Arm64.X5, Arm64.X26);
 		a.bCond(Arm64.COND_CS, slowLbl);
 
-		// 6. Check Slots.end room: newTop = callerF.base + argStartSlot + frameSize <= Slots.end
-		a.ldrX(Arm64.X6, Arm64.X23, 0); // X6 = callerF
-		a.ldrWByte(Arm64.X13, Arm64.X6, offFrameBase);
-		a.addW(Arm64.X7, Arm64.X13, Arm64.X1); // W7 = cbase
+		// 6. Check Slots.end room: newTop = base (X28) + argStartSlot + frameSize <= Slots.end
+		a.addW(Arm64.X7, Arm64.X28, Arm64.X1); // W7 = cbase
 		a.ldrW(Arm64.X3, Arm64.X14, 6);        // frameSize at +24
 		a.addW(Arm64.X3, Arm64.X7, Arm64.X3);  // W3 = newTop
 		a.ldrX(Arm64.X9, Arm64.X24, RT_SLOTS_END);
@@ -2606,74 +2801,38 @@ class SlotsJit {
 		a.cmpW(Arm64.X3, Arm64.X9);
 		a.bCond(Arm64.COND_HI, slowLbl);
 
-		// 7. Check Run.depth < FAST_FRAMES && frames[depth] != null
-		a.ldrX(Arm64.X9, Arm64.X24, RT_RUN_DEPTH);
-		a.ldrW(Arm64.X9, Arm64.X9, 0); // W9 = oldDepth = d
-		a.cmpWImm(Arm64.X9, FAST_FRAMES);
-		a.bCond(Arm64.COND_CS, slowLbl);
-		a.ldrX(Arm64.X8, Arm64.X26, 3); // Run.frames
-		a.ldrXIdx(Arm64.X8, Arm64.X8, Arm64.X9); // X8 = nf
-		a.cbzX(Arm64.X8, slowLbl);
+		if (JitStats.on) emitCount(a, 0, Arm64.X9, Arm64.X13);
 
-		// ---- Point of no return: commit frame & call fastEntry! ----
-		// (callerF.pc and sp as the interpreter has them at a call: a callee that catches goes on in it, and returns there)
-		a.strWByte(Arm64.X2, Arm64.X6, offFramePc);
-		a.addW(Arm64.X13, Arm64.X13, Arm64.X17); // callerF.base + dstSlot
-		a.strWByte(Arm64.X13, Arm64.X6, offFrameSp);
-
-		// Save caller registers + state on ARM64 stack (ZERO GC pointers!)
-		a.stpPre(Arm64.X29, Arm64.X30, -80);
-		a.stpOff(Arm64.X19, Arm64.X20, 16);
-		a.stpOff(Arm64.X21, Arm64.X22, 32);
-		a.stpOff(Arm64.X23, Arm64.X17, 48); // [SP,#48] = caller X23, [SP,#56] = dstSlot
-
-		// Read oldTop, prevActive; save oldTop/oldDepth/prevActive; update Run.top/depth/highDepth/activeDepth
-		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_TOP);
-		a.ldrW(Arm64.X13, Arm64.X15, 0); // W13 = oldTop
-		a.strW(Arm64.X3, Arm64.X15, 0);  // Run.top = newTop
-		a.strW(Arm64.X13, Arm64.SP, 16); // [SP,#64] = oldTop
-		a.strW(Arm64.X9, Arm64.SP, 17);  // [SP,#68] = oldDepth
-
-		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_ACTIVE_DEPTH);
-		a.ldrW(Arm64.X16, Arm64.X15, 0); // W16 = prevActive
-		a.strW(Arm64.X16, Arm64.SP, 18); // [SP,#72] = prevActive
-		a.strW(Arm64.X9, Arm64.X15, 0);  // Run.activeDepth = oldDepth (nf.depth)
-
-		a.addWImm(Arm64.X16, Arm64.X9, 1); // W16 = oldDepth + 1
-		a.ldrX(Arm64.X15, Arm64.X24, RT_RUN_DEPTH);
-		a.strW(Arm64.X16, Arm64.X15, 0);   // Run.depth = oldDepth + 1
-
-		// Populate nf non-GC fields (W13 = oldTop, W7 = cbase, X8 = nf, X6 = callerF, X14 = info)
-		a.strWByte(Arm64.XZR, Arm64.X8, offFramePc);
-		a.strWByte(Arm64.X7, Arm64.X8, offFrameBase);
-		a.strWByte(Arm64.X13, Arm64.X8, offFrameSavedTop);
-		a.ldrW(Arm64.X15, Arm64.X14, 5); // localCount at +20
-		a.addW(Arm64.X13, Arm64.X7, Arm64.X15);
-		a.strWByte(Arm64.X13, Arm64.X8, offFrameStackBase);
-		a.strWByte(Arm64.X13, Arm64.X8, offFrameSp);
-		a.ldrXByte(Arm64.X13, Arm64.X6, offFrameS);
-		a.strXByte(Arm64.X13, Arm64.X8, offFrameS);
-		a.ldrX(Arm64.X13, Arm64.X26, 0); // undef (static old -> no barrier!)
-		a.strXByte(Arm64.X13, Arm64.X8, offFrameNewTarget);
-		a.strXByte(Arm64.XZR, Arm64.X8, offFrameArgs);
-
-		// Populate calleeMeta (X5) — ONLY 4 slots [nf, cb.consts, cc.refs, cself]!
-		a.strX(Arm64.X8, Arm64.X5, 0);  // nf
+		// ---- Point of no return: the callee's meta entry, no Frame (sj_frame makes it, and its callers', for a helper) ----
+		a.strX(Arm64.XZR, Arm64.X5, 0);
 		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeConsts);
 		a.strX(Arm64.X13, Arm64.X5, 1); // cb.consts
 		a.ldrXByte(Arm64.X13, Arm64.X11, offClosureRefs);
 		a.strX(Arm64.X13, Arm64.X5, 2); // cc.refs
 		a.strX(Arm64.X4, Arm64.X5, 3);  // cself
+		a.strX(Arm64.X10, Arm64.X5, 4); // fn
+		a.orrXShift(Arm64.X13, Arm64.X1, Arm64.X17, 10);
+		a.orrXShift(Arm64.X13, Arm64.X13, Arm64.X2, 20);
+		a.strX(Arm64.X13, Arm64.X5, 5); // at: argStartSlot | dstSlot << 10 | pc << 20
 
-		// Shift X19..X23 to callee's view (X1 = argStartSlot)
+		// Save caller registers on the ARM64 stack (ZERO GC pointers!)
+		a.stpPre(Arm64.X29, Arm64.X30, -80);
+		a.stpOff(Arm64.X19, Arm64.X20, 16);
+		a.stpOff(Arm64.X21, Arm64.X22, 32);
+		a.stpOff(Arm64.X23, Arm64.X28, 48);
+		a.strX(Arm64.X17, Arm64.SP, 8); // [SP,#64] = dstSlot
+
+		// Shift X19..X23, X28 to callee's view (X1 = argStartSlot)
 		a.addXShift(Arm64.X19, Arm64.X19, Arm64.X1, 3);
 		a.addXShift(Arm64.X20, Arm64.X20, Arm64.X1, 3);
 		a.addX(Arm64.X21, Arm64.X21, Arm64.X1);
 		a.ldrX(Arm64.X22, Arm64.X14, 1); // info.numConsts
 		a.movX(Arm64.X23, Arm64.X5);     // calleeMeta
+		a.movW(Arm64.X28, Arm64.X7);     // cbase
 
 		// Initialize missing locals [min(argc, argCount) .. localCount) to undef
 		// (W0 = argc, W15 = localCount)
+		a.ldrW(Arm64.X15, Arm64.X14, 5); // localCount at +20
 		a.ldrW(Arm64.X13, Arm64.X14, 4); // argCount at +16
 		var haveGivenLbl = a.newLabel();
 		a.cmpW(Arm64.X0, Arm64.X13);
@@ -2693,48 +2852,21 @@ class SlotsJit {
 		a.bCond(Arm64.COND_CC, initLoopLbl);
 		a.bind(doneInitLbl);
 
-		// Update nf.fn, nf.c, nf.self, nf.caller: skip barrier when val is old OR prev was already young!
-		a.ldrX(Arm64.X3, Arm64.X24, RT_YOUNG_START);
-		a.ldrX(Arm64.X3, Arm64.X3, 0);
-		a.ldrX(Arm64.X7, Arm64.X24, RT_YOUNG_END);
-		a.ldrX(Arm64.X7, Arm64.X7, 0);
-		a.subX(Arm64.X7, Arm64.X7, Arm64.X3); // X7 = youngSize
-		inline function setFrameField(off:Int, valReg:Int):Void {
-			var skipLbl = a.newLabel(), storeLbl = a.newLabel();
-			a.ldrXByte(Arm64.X16, Arm64.X8, off); // prev
-			a.cmpX(Arm64.X16, valReg);
-			a.bCond(Arm64.COND_EQ, skipLbl);
-			a.subX(Arm64.X15, valReg, Arm64.X3);
-			a.cmpX(Arm64.X15, Arm64.X7);
-			a.bCond(Arm64.COND_CS, storeLbl); // val not young -> plain store
-			a.subX(Arm64.X15, Arm64.X16, Arm64.X3);
-			a.cmpX(Arm64.X15, Arm64.X7);
-			a.bCond(Arm64.COND_CC, storeLbl); // prev already young -> slot already remembered!
-			a.movX(Arm64.X0, Arm64.X8);
-			a.movImm32(Arm64.X1, off);
-			a.movX(Arm64.X2, valReg);
-			a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_SET_REF_WB);
-			a.blr(Arm64.X15);
-			a.b(skipLbl);
-			a.bind(storeLbl);
-			a.strXByte(valReg, Arm64.X8, off);
-			a.bind(skipLbl);
-		}
-		setFrameField(offFrameFn, Arm64.X10);
-		setFrameField(offFrameC, Arm64.X11);
-		setFrameField(offFrameSelf, Arm64.X4);
-		setFrameField(offFrameCaller, Arm64.X6);
-
 		// Direct native call to callee's fastEntry!
 		a.ldrX(Arm64.X15, Arm64.X14, 0);
 		a.blr(Arm64.X15);
 
-		// Copy return value into caller's dstSlot and restore caller registers + Run state
+		// Copy return value into caller's dstSlot and restore caller registers (+ Run's state, where a Frame was made)
 		var retUndefLbl = a.newLabel();
 		var retRefLbl = a.newLabel();
 		var finishLbl = a.newLabel();
+		var madeLbl = a.newLabel();
+		var retLbl = a.newLabel();
 
-		a.ldrX(Arm64.X1, Arm64.SP, 7); // dstSlot at [SP, #56]
+		a.ldrX(Arm64.X16, Arm64.X23, 0); // the callee's Frame, if sj_frame made one
+		a.cbnzX(Arm64.X16, madeLbl);
+		a.bind(retLbl);
+		a.ldrX(Arm64.X1, Arm64.SP, 8); // dstSlot at [SP, #64]
 
 		a.cmpWImm(Arm64.X0, 1);
 		a.bCond(Arm64.COND_EQ, retUndefLbl);
@@ -2746,7 +2878,6 @@ class SlotsJit {
 		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
 		a.ldpOff(Arm64.X19, Arm64.X20, 16);
 		a.ldpOff(Arm64.X21, Arm64.X22, 32);
-		a.ldrX(Arm64.X23, Arm64.SP, 6);
 		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
 		a.strbIdx(Arm64.X10, Arm64.X21, Arm64.X1);
 		a.b(finishLbl);
@@ -2756,7 +2887,6 @@ class SlotsJit {
 		a.ldrXIdx(Arm64.X11, Arm64.X19, Arm64.X9);
 		a.ldpOff(Arm64.X19, Arm64.X20, 16);
 		a.ldpOff(Arm64.X21, Arm64.X22, 32);
-		a.ldrX(Arm64.X23, Arm64.SP, 6);
 		a.strXIdx(Arm64.X11, Arm64.X19, Arm64.X1);
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
 		a.b(finishLbl);
@@ -2765,24 +2895,27 @@ class SlotsJit {
 		a.bind(retUndefLbl);
 		a.ldpOff(Arm64.X19, Arm64.X20, 16);
 		a.ldpOff(Arm64.X21, Arm64.X22, 32);
-		a.ldrX(Arm64.X23, Arm64.SP, 6);
 		a.ldrX(Arm64.X11, Arm64.X26, 0); // undef
 		a.strXIdx(Arm64.X11, Arm64.X19, Arm64.X1);
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
 
-		// Restore Run.top, Run.depth, Run.activeDepth
 		a.bind(finishLbl);
-		a.ldrW(Arm64.X9, Arm64.SP, 16);  // oldTop
-		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_TOP);
-		a.strW(Arm64.X9, Arm64.X10, 0);
-		a.ldrW(Arm64.X9, Arm64.SP, 17);  // oldDepth
-		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_DEPTH);
-		a.strW(Arm64.X9, Arm64.X10, 0);
-		a.ldrW(Arm64.X9, Arm64.SP, 18);  // prevActive
-		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_ACTIVE_DEPTH);
-		a.strW(Arm64.X9, Arm64.X10, 0);
+		a.ldpOff(Arm64.X23, Arm64.X28, 48);
 		a.ldpPost(Arm64.X29, Arm64.X30, 80);
 		a.ret();
+
+		// The callee's Frame was made (and so its caller's): Run's state is the caller's again, as Run.exec leaves it
+		a.bind(madeLbl);
+		a.ldrWByte(Arm64.X9, Arm64.X16, offFrameDepth);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_DEPTH);
+		a.strW(Arm64.X9, Arm64.X10, 0);
+		a.subXImm(Arm64.X9, Arm64.X9, 1);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_ACTIVE_DEPTH);
+		a.strW(Arm64.X9, Arm64.X10, 0);
+		a.ldrWByte(Arm64.X9, Arm64.X16, offFrameSavedTop);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_RUN_TOP);
+		a.strW(Arm64.X9, Arm64.X10, 0);
+		a.b(retLbl);
 
 		// Native fast paths: direct JIT-to-JIT bound functions, Array.isArray(x), s.charCodeAt(i), and fn.call/apply!
 		a.bind(nativeLbl);
@@ -3016,17 +3149,10 @@ class SlotsJit {
 			a.ldrX(Arm64.X4, Arm64.X26, 2);
 			a.cbzX(Arm64.X4, slowLbl);
 			a.bind(faSelfDoneLbl);
-			// Pre-check meta slab, depth, and frames[depth] != null BEFORE mutating X0/X1!
-			a.addXImm(Arm64.X5, Arm64.X23, 32);
+			// Pre-check meta slab BEFORE mutating X0/X1!
+			a.addXImm(Arm64.X5, Arm64.X23, META);
 			a.cmpX(Arm64.X5, Arm64.X26);
 			a.bCond(Arm64.COND_CS, slowLbl);
-			a.ldrX(Arm64.X9, Arm64.X24, RT_RUN_DEPTH);
-			a.ldrW(Arm64.X9, Arm64.X9, 0);
-			a.cmpWImm(Arm64.X9, FAST_FRAMES);
-			a.bCond(Arm64.COND_CS, slowLbl);
-			a.ldrX(Arm64.X8, Arm64.X26, 3);
-			a.ldrXIdx(Arm64.X8, Arm64.X8, Arm64.X9);
-			a.cbzX(Arm64.X8, slowLbl);
 			// Check arg1 (at X1 + 1) is null/undef or dense JsArray (len <= 8)
 			var faZeroLbl = a.newLabel(), faItemsLbl = a.newLabel(), faGoLbl = a.newLabel();
 			a.addXImm(Arm64.X6, Arm64.X1, 1);
@@ -3048,10 +3174,8 @@ class SlotsJit {
 			a.cmpW(Arm64.X7, Arm64.X6);
 			a.bCond(Arm64.COND_NE, slowLbl);
 			// Check Slots.end room for cbase = X1 + 2 with max(frameSize, 8)
-			a.ldrX(Arm64.X6, Arm64.X23, 0); // callerF
-			a.ldrWByte(Arm64.X7, Arm64.X6, offFrameBase);
-			a.addW(Arm64.X7, Arm64.X7, Arm64.X1);
-			a.addWImm(Arm64.X7, Arm64.X7, 2); // cbase = callerF.base + X1 + 2
+			a.addW(Arm64.X7, Arm64.X28, Arm64.X1);
+			a.addWImm(Arm64.X7, Arm64.X7, 2); // cbase = base + X1 + 2
 			a.ldrW(Arm64.X3, Arm64.X14, 6);   // frameSize
 			a.addWImm(Arm64.X3, Arm64.X3, 8); // conservative room for up to 8 spread args
 			a.addW(Arm64.X3, Arm64.X7, Arm64.X3);
@@ -3132,9 +3256,7 @@ class SlotsJit {
 
 			a.bind(faZeroLbl);
 			// Pre-check Slots.end for 0 args at X1 + 2
-			a.ldrX(Arm64.X6, Arm64.X23, 0);
-			a.ldrWByte(Arm64.X7, Arm64.X6, offFrameBase);
-			a.addW(Arm64.X7, Arm64.X7, Arm64.X1);
+			a.addW(Arm64.X7, Arm64.X28, Arm64.X1);
 			a.addWImm(Arm64.X7, Arm64.X7, 2);
 			a.ldrW(Arm64.X3, Arm64.X14, 6);
 			a.addW(Arm64.X3, Arm64.X7, Arm64.X3);
@@ -3409,7 +3531,7 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		a.ldrX(Arm64.X0, Arm64.X23, 0);
+		emitFrame(a);
 		a.ldrX(Arm64.X15, Arm64.X24, isMethod ? RT_H_CALL_METHOD : RT_H_CALL);
 		a.br(Arm64.X15);
 
@@ -3467,6 +3589,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_get_field")
 	static function hjGetField(f:Frame, objSlot:Int, ci:Int, dstSlot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.GET_FIELD);
 		f.pc = pc;
 		f.sp = f.base + dstSlot;
 		var o:Dynamic = objSlot < 0 ? StrRope.flattenIf(f.self) : boxSlot(f, objSlot);
@@ -3476,6 +3599,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_put_field")
 	static function hjPutField(f:Frame, objSlot:Int, valSlot:Int, ci:Int, pc:Int):Void {
+		JitStats.hit(JitStats.PUT_FIELD);
 		f.pc = pc;
 		f.sp = f.base + objSlot;
 		var b = f.c.code;
@@ -3515,6 +3639,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_get_array_el")
 	public static function hjGetArrayEl(f:Frame, objSlot:Int, keySlot:Int, dstSlot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.GET_ARRAY_EL);
 		f.pc = pc;
 		f.sp = f.base + dstSlot;
 		var oi = f.base + objSlot, ki = f.base + keySlot;
@@ -3622,6 +3747,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_put_array_el")
 	public static function hjPutArrayEl(f:Frame, objSlot:Int, keySlot:Int, valSlot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.PUT_ARRAY_EL);
 		f.pc = pc;
 		f.sp = f.base + (objSlot < f.c.code.localCount ? valSlot : objSlot);
 		var oi = f.base + objSlot, ki = f.base + keySlot, vi = f.base + valSlot;
@@ -3721,6 +3847,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_get_length")
 	static function hjGetLength(f:Frame, objSlot:Int, ci:Int, dstSlot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.GET_LENGTH);
 		f.pc = pc;
 		f.sp = f.base + dstSlot;
 		var oi = f.base + objSlot;
@@ -3742,8 +3869,55 @@ class SlotsJit {
 		storeSlot(f, dstSlot, lv);
 	}
 
+	// The Frame of the function running at `meta` (the entry X23 points to), made with its callers' not yet made, as
+	// the calls would have made them: Run.frames' next, Run.top, depth and activeDepth as the interpreter has them in it
+	@:keep @:hxmc.export("sj_frame")
+	static function hjFrame(meta:Ptr):Frame {
+		JitStats.hit(JitStats.FRAME);
+		var at = meta, n = 0;
+		while (Mem.getPtr(at, 0).isNull()) {
+			at = at.add(-META);
+			n++;
+		}
+		var f:Frame = Mem.getRef(at, 0);
+		var frames = Run.jitFrames(), d = Run.depth, u = Lib.undef();
+		while (n-- > 0) {
+			at = at.add(META);
+			var w = Mem.getI32(at, 40);
+			f.pc = w >>> 20;
+			f.sp = f.base + ((w >> 10) & 1023);
+			var fn:JsFunction = Mem.getRef(at, 32);
+			var c = fn.code, b = c.code, base = f.base + (w & 1023);
+			var nf = frames[d];
+			if (nf == null) {
+				frames[d] = nf = new Frame();
+				nf.depth = d;
+			}
+			nf.set(fn, c, base, Mem.getRef(at, 24), u, null);
+			nf.S = f.S;
+			nf.savedTop = Run.top;
+			if (nf.caller != f) nf.caller = f;
+			Run.top = base + b.localCount + b.maxStack;
+			Run.activeDepth = d++;
+			Run.depth = d;
+			Mem.setRef(at, 0, nf);
+			if (JitStats.on) JitStats.framesMade++;
+			f = nf;
+		}
+		return f;
+	}
+
+	static function calleeStats(f:Frame, argStartSlot:Int, method:Bool):Void {
+		var i = f.base + argStartSlot - 1;
+		if (Slots.tags[i] || !Std.isOfType(f.S[i], JsFunction)) return;
+		var fn:JsFunction = f.S[i];
+		JitStats.callee(method ? boxSlot(f, argStartSlot - 2) : null, fn.boundFn ?? fn, method);
+	}
+
 	@:keep @:hxmc.export("sj_call")
 	static function hjCall(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.CALL);
+		if (JitStats.on) calleeStats(f, argStartSlot, false);
 		f.pc = pc;
 		f.sp = f.base + argStartSlot - 1;
 		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, false);
@@ -3751,6 +3925,8 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_call_method")
 	static function hjCallMethod(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.CALL_METHOD);
+		if (JitStats.on) calleeStats(f, argStartSlot, true);
 		f.pc = pc;
 		f.sp = f.base + argStartSlot - 2;
 		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, true);
@@ -3758,6 +3934,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_call_ctor")
 	static function hjCallCtor(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.CALL_CTOR);
 		f.pc = pc;
 		f.sp = f.base + argStartSlot - 2;
 		Run.jitSlotsCallCtor(f, argc, f.base + argStartSlot, pc);
@@ -3765,6 +3942,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_binop")
 	public static function hjBinOp(f:Frame, op:Int, sa:Int, pc:Int):Void {
+		JitStats.hit(JitStats.BINOP);
 		var sb = sa + 1;
 		f.pc = pc;
 		f.sp = f.base + sb + 1;
@@ -3826,6 +4004,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_unop")
 	static function hjUnOp(f:Frame, op:Int, s:Int, pc:Int):Void {
+		JitStats.hit(JitStats.UNOP);
 		f.pc = pc;
 		f.sp = f.base + s + 1;
 		var is = f.base + s;
@@ -3864,6 +4043,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_cmp")
 	static function hjCmp(f:Frame, kind:Int, sa:Int, sb:Int, pc:Int, sp:Int):Int {
+		JitStats.hit(JitStats.CMP);
 		f.sp = f.base + sp;
 		f.pc = pc;
 		var ia = f.base + sa, ib = f.base + sb;
@@ -3886,6 +4066,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_cmp_loc_num")
 	static function hjCmpLocNum(f:Frame, loc:Int, ci:Int, kind:Int, pc:Int, sp:Int):Int {
+		JitStats.hit(JitStats.CMP_LOC_NUM);
 		f.sp = f.base + sp;
 		f.pc = pc;
 		var nv = f.c.code.numConsts[ci];
@@ -3909,6 +4090,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_truth")
 	static function hjTruth(f:Frame, slot:Int):Int {
+		JitStats.hit(JitStats.TRUTH);
 		var i = f.base + slot;
 		if (Slots.tags[i]) {
 			var x = Slots.nums[i];
@@ -3921,6 +4103,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_loc_slow")
 	static function hjLocSlow(f:Frame, kind:Int, a:Int, b:Int, dstOrPc:Int, pc:Int, sp:Int):Void {
+		JitStats.hit(JitStats.LOC_SLOW);
 		f.sp = f.base + sp;
 		f.pc = pc;
 		switch kind {
@@ -3952,6 +4135,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_var_op")
 	static function hjVarOp(f:Frame, op:Int, arg:Int, slot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.VAR_OP);
 		f.pc = pc;
 		f.sp = f.base + slot;
 		var b = f.c.code;
@@ -3981,6 +4165,8 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_misc")
 	static function hjMisc(f:Frame, op:Int, a0:Int, a1:Int, slot:Int, pc:Int):Void {
+		JitStats.hit(JitStats.MISC);
+		if (JitStats.on) JitStats.count("sj_misc ops", JitStats.op(op));
 		f.pc = pc;
 		f.sp = f.base + slot;
 		var b = f.c.code;
@@ -4114,6 +4300,7 @@ class SlotsJit {
 	// o.name = v in an object literal or a class's fields, after o the value; `ci` its site: the shape before (ownShape) and after (protoShape)
 	@:keep @:hxmc.export("sj_define_field")
 	static function hjDefineField(f:Frame, objSlot:Int, ci:Int, pc:Int):Void {
+		JitStats.hit(JitStats.DEFINE_FIELD);
 		f.pc = pc;
 		f.sp = f.base + objSlot + 2;
 		var site:Sites.Site = cast f.c.code.consts[ci];
@@ -4151,6 +4338,7 @@ class SlotsJit {
 
 	@:keep @:hxmc.export("sj_new_cell")
 	static function hjNewCell(f:Frame, slot:Int):Void {
+		JitStats.hit(JitStats.NEW_CELL);
 		var i = f.base + slot;
 		var r = Slots.tags[i] ? new Ref(null, Slots.nums[i], true) : new Ref(f.S[i], 0, false);
 		Slots.tags[i] = false;
@@ -4192,6 +4380,8 @@ class SlotsJit {
 	// not entered from the interpreter again: each turn would be a native frame deeper.)
 	@:keep @:hxmc.export("sj_exit")
 	static function hjExit(f:Frame, pc:Int, slot:Int, looped:Int):Void {
+		JitStats.hit(JitStats.EXIT);
+		if (JitStats.on) JitStats.count("sj_exit ops (the interpreter goes on)", JitStats.op(f.c.code.code[pc]));
 		f.pc = pc;
 		f.sp = f.base + slot;
 		if (looped != 0) f.c.code.osrState = -1;
@@ -4311,16 +4501,18 @@ class SlotsJit {
 
 	public static function compile(b:Code):Null<SlotsCompiled> {
 		if (!Jit.enabled || !enabled || !init()) return null;
-		if (b.funcKind != FuncKind.NORMAL) return null;
+		if (b.funcKind != FuncKind.NORMAL) return reject("not a plain function");
 		var code = b.code;
-		if (code == null || code.length == 0 || code.length > MAX_BC_LEN) return null;
+		if (code == null || code.length == 0) return null;
+		if (code.length > MAX_BC_LEN) return reject("code too long");
 		var lc = b.localCount;
-		if (lc + b.maxStack >= MAX_SLOTS) return null;
+		if (lc + b.maxStack >= MAX_SLOTS) return reject("too many slots");
 
 		var t = find(b);
 		if (t == null) {
 			t = build(b);
-			if (t == null) return null;
+			if (t == null) return reject(rejected ?? "no code");
+			rejected = null;
 			var h = hash(b.code);
 			if (templates.exists(h)) templates.get(h).push(t) else templates.set(h, [t]);
 			compiledCount++;
@@ -4329,6 +4521,13 @@ class SlotsJit {
 	}
 
 	static final templates = new Map<Int, Array<Template>>();
+	// (why build made none: JitStats)
+	static var rejected:Null<String> = null;
+
+	static function reject(why:String):Null<SlotsCompiled> {
+		if (JitStats.on) JitStats.count("slots rejects (attempts)", why);
+		return null;
+	}
 
 	static function hash(code:Vector<Int>):Int {
 		var h = code.length;
@@ -4515,7 +4714,10 @@ class SlotsJit {
 		}
 
 		var hasCalls = false;
-		if (!isSupported(code[0])) return null;
+		if (!isSupported(code[0])) {
+			rejected = "starts with " + JitStats.op(code[0]);
+			return null;
+		}
 		while (work.length > 0) {
 			var p = work.pop();
 			var d = spAt[p];
@@ -4534,7 +4736,10 @@ class SlotsJit {
 			var after = d + stackEffect(code, p, op);
 			mark = markAt.exists(p) ? markAt.get(p) : 0;
 			if (op == Op.nip_catch) {
-				if (mark == 0) return null;
+				if (mark == 0) {
+					rejected = "nip_catch out of a catch";
+					return null;
+				}
 				after = markPos[mark] + 1;
 				nipTo.set(p, after - 1);
 			}
@@ -4557,6 +4762,7 @@ class SlotsJit {
 				case _: next >= len || edge(next, after);
 			}
 			if (!ok) {
+				rejected = "stack heights differ at a join";
 				return null;
 			}
 		}
@@ -4648,8 +4854,22 @@ class SlotsJit {
 			if (a6 != NONE) a.movImm32(first + 5, a6);
 			callRt(rtIdx);
 		}
-		function helper(rtIdx:Int, a1:Int, a2 = NONE, a3 = NONE, a4 = NONE, a5 = NONE, a6 = NONE):Void {
+		// X0 = the Frame, made out of line if not yet (a stub given it makes it on its own slow path)
+		function frame(stub:Bool):Void {
 			a.ldrX(Arm64.X0, Arm64.X23, 0);
+			if (stub) return;
+			var back = a.newLabel();
+			a.cbzX(Arm64.X0, addSlow(() -> {
+				callRt(RT_STUB_FRAME);
+				a.b(back);
+			}));
+			a.bind(back);
+		}
+		function helper(rtIdx:Int, a1:Int, a2 = NONE, a3 = NONE, a4 = NONE, a5 = NONE, a6 = NONE):Void {
+			frame(switch rtIdx {
+				case RT_STUB_DEFINE_FIELD | RT_STUB_EQ | RT_STUB_FOR_IN_NEXT | RT_STUB_NEW_CELL | RT_STUB_OBJECT | RT_STUB_TRUTH: true;
+				case _: false;
+			});
 			call(Arm64.X1, rtIdx, a1, a2, a3, a4, a5, a6);
 		}
 		function slowHelper(after:Int, rtIdx:Int, a1:Int, a2 = NONE, a3 = NONE, a4 = NONE, a5 = NONE, a6 = NONE):Int
@@ -5298,7 +5518,7 @@ class SlotsJit {
 
 			var op = code[pc++];
 			if (!isSupported(op)) {
-				a.ldrX(Arm64.X0, Arm64.X23, 0);
+				frame(false);
 				a.movImm32(Arm64.X1, pc - 1);
 				a.movImm32(Arm64.X2, lc + sp);
 				var looped = 0;
@@ -6262,6 +6482,7 @@ class SlotsJit {
 					helper(op == Op.object ? RT_STUB_OBJECT : op == Op.for_in_next ? RT_STUB_FOR_IN_NEXT : RT_H_MISC, op, arg0, arg1, slotArg, pc);
 
 				case _:
+					rejected = JitStats.op(op);
 					return null;
 			}
 		}
@@ -6308,9 +6529,16 @@ class SlotsJit {
 		}
 
 		var words = a.finish();
-		if (words == null) return a.far ? null : build(b, true, spec);
+		if (words == null) {
+			if (!a.far) return build(b, true, spec);
+			rejected = "branches too far";
+			return null;
+		}
 		t.entry = JitMem.emitWords(words);
-		if (t.entry.isNull()) return null;
+		if (t.entry.isNull()) {
+			rejected = "no executable memory";
+			return null;
+		}
 		t.osrPcs = osrPcs;
 		t.osrHeights = osrHeights;
 		if (osrPcs != null) t.osrAddrs = [for (off in osrWordOffs) t.entry.add(off << 2)];
@@ -6352,6 +6580,11 @@ class SlotsJit {
 	}
 
 	// Whether compiled callers enter `b`'s MIR directly (tests).
+	public static function hasMir(b:Code):Bool {
+		var comp:SlotsCompiled = cast b.jitEntry;
+		return comp != null && comp.mir != null;
+	}
+
 	public static function isMirLeaf(b:Code):Bool {
 		var comp:SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
 		return comp != null && (Mem.getI32(comp.info, 28) & 16) != 0;
@@ -6396,6 +6629,13 @@ class SlotsJit {
 		if (wait) MirJit.flush(landMir) else MirJit.poll(landMir);
 	}
 
+	// a slab's bytes for a function `depth` deep: an entry for each call deeper, as far as Run.frames pools frames
+	// (FAST_FRAMES: sj_frame finds a frame for every entry)
+	static inline function slab(depth:Int):Int {
+		var n = FAST_FRAMES - depth;
+		return (n < 1 ? 1 : n > META_SLAB ? META_SLAB : n) * META;
+	}
+
 	// Execute a SlotsJit-compiled function at `entryPtr` (or fastEntry when entryPtr is null).
 	public static function runAt(f:Frame, entryPtr:Ptr):Bool {
 		if (!Jit.enabled || !enabled) return false;
@@ -6426,9 +6666,9 @@ class SlotsJit {
 
 		var base = f.base;
 		var info = comp.info;
-		// Reserve a slab of META_SLAB shadow-stack meta frames (32 bytes each) + 96-byte shared root tail at X26.
+		// Reserve a slab of shadow-stack meta entries (META bytes each) + 104-byte shared root tail at X26.
 		var meta = Mem.tlsGet("rt_sp");
-		var sharedMeta = meta.add(META_SLAB * 32);
+		var sharedMeta = meta.add(slab(Run.depth - 1));
 		var nextMeta = sharedMeta.add(104);
 		Mem.tlsSet("rt_sp", nextMeta);
 		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
@@ -6581,7 +6821,7 @@ class SlotsJit {
 		nf.savedTop = oldTop;
 
 		var meta = Mem.tlsGet("rt_sp");
-		var sharedMeta = meta.add(META_SLAB * 32);
+		var sharedMeta = meta.add(slab(d));
 		var nextMeta = sharedMeta.add(104);
 		Mem.tlsSet("rt_sp", nextMeta);
 		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
@@ -7098,7 +7338,7 @@ class SlotsJit {
 		nf.savedTop = oldTop;
 
 		var meta = Mem.tlsGet("rt_sp");
-		var sharedMeta = meta.add(META_SLAB * 32);
+		var sharedMeta = meta.add(slab(d));
 		var nextMeta = sharedMeta.add(104);
 		Mem.tlsSet("rt_sp", nextMeta);
 		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
@@ -7267,7 +7507,7 @@ class SlotsJit {
 		nf.savedTop = oldTop;
 
 		var meta = Mem.tlsGet("rt_sp");
-		var sharedMeta = meta.add(META_SLAB * 32);
+		var sharedMeta = meta.add(slab(d));
 		var nextMeta = sharedMeta.add(104);
 		Mem.tlsSet("rt_sp", nextMeta);
 		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);

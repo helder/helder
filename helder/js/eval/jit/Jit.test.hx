@@ -1521,6 +1521,66 @@ function tests() {
 				return out.join();
 			})()");
 		});
+		test("SlotsJit: a throw deep in calls made without frames, caught by a caller: its stack and where the callers go on", () -> {
+			slotsParity("(() => {
+				const out = [];
+				function d(i) { if (i % 5 == 0) throw new Error('d' + i); return i * 2; }
+				function c(i) { return d(i) + 1; }
+				const bound = c.bind(null);
+				function b(i) {
+					try { return c(i); } catch (e) { return e.stack; }
+				}
+				function a(i) {
+					let r = b(i);
+					try { r += ',' + bound(i + 1) + ',' + c.call(null, i + 2) + ',' + c.apply(null, [i + 3]); } catch (e) { r += ',' + e.message; }
+					return r + ',' + c(i * 5 + 1);
+				}
+				for (let i = 0; i < 40; i++) out.push(a(i));
+				return out.join('|');
+			})()");
+		});
+		test("SlotsJit: a collection in a call deep in calls made without frames keeps their this, functions and closures", () -> {
+			Eval.install();
+			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
+				hxmc.NativeGc.collect(true);
+				return null;
+			}), 0);
+			slotsParity("(() => {
+				class P {
+					constructor(x) { this.x = x; this.tag = 'p' + x; }
+					leaf(k) { if (k % 7 == 0) __gc(); return { v: this.x + k, s: this.tag + k }; }
+					mid(k) { const f = () => this.leaf(k); const r = f(); return r.v + r.s.length; }
+					top(k) { const keep = [this.tag, { k }]; return this.mid(k) + keep[1].k + keep[0].length; }
+				}
+				let s = 0;
+				for (let i = 0; i < 60; i++) s += new P(i).top(i);
+				return s;
+			})()");
+		});
+		test("SlotsJit: calls deeper than the frames pooled for compiled code, a throw from the bottom and too deep a stack", () -> {
+			slotsParity("(() => {
+				function sum(n) { return n == 0 ? 0 : n + sum(n - 1); }
+				function down(n) { if (n == 0) throw new Error('bottom'); return down(n - 1) + 1; }
+				function inf(n) { return inf(n + 1) + 1; }
+				const out = [];
+				for (let i = 0; i < 3; i++) out.push(sum(300), sum(1000));
+				for (let i = 0; i < 3; i++) try { down(600); } catch (e) { out.push(e.message); }
+				try { inf(0); } catch (e) { out.push(e instanceof RangeError); }
+				out.push(sum(20));
+				return out.join();
+			})()");
+		});
+		test("SlotsJit: the interpreter goes on in a function called without a frame", () -> {
+			slotsParity("(() => {
+				const o = { k: 2 };
+				function inner(x) { with (o) { if (x == 33) throw new Error('w' + k); return x * k; } }
+				function outer(i) { try { return inner(i) + 1; } catch (e) { return e.message; } }
+				function count() { return arguments.length; }
+				let s = '';
+				for (let i = 0; i < 50; i++) s += outer(i) + count(i, i) + ';';
+				return s;
+			})()");
+		});
 		test("MirJit (hxmc MIR Tier-2): numeric loops, poly-IC object loads, dense arrays, and @cold guard bailout", () -> {
 			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
 			if (!JitMem.isAvailable()) return;
