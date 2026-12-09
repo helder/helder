@@ -52,6 +52,7 @@ class GLBackend {
 	var window = Ptr.nil();
 	var web = 0; // the WebGL2 context
 	// native memory for out-parameters, and the pixels of readPixels
+	final native = new GLDevice();
 	final scratch:Ptr<Int32>;
 	var pixels = Ptr.nil();
 	var pixelsSize = 0;
@@ -425,25 +426,13 @@ class GLBackend {
 		var info = TextureInfo.of(d);
 		if (info.samples > 1) {
 			// (multisampled: a renderbuffer, drawn into and resolved by a blit, never sampled)
-			GL.glGenRenderbuffers(1, scratch);
-			var r = scratch.value;
-			textures.push(r);
+			textures.push(native.renderbuffer(info.samples, internalFormat(info.format), info.width, info.height));
 			infos.push(info);
-			GL.glBindRenderbuffer(GL.RENDERBUFFER, r);
-			GL.glRenderbufferStorageMultisample(GL.RENDERBUFFER, info.samples, internalFormat(info.format), info.width, info.height);
-			GL.glBindRenderbuffer(GL.RENDERBUFFER, 0);
 			return textures.length;
 		}
-		GL.glGenTextures(1, scratch);
-		var t = scratch.value;
-		textures.push(t);
-		infos.push(info);
-		GL.glActiveTexture(GL.TEXTURE0);
 		var target = targetOf(info);
-		GL.glBindTexture(target, t);
-		// (immutable storage: every level, complete with any sampler)
-		if (info.array) GL.glTexStorage3D(target, info.levels, internalFormat(info.format), info.width, info.height, info.layers)
-		else GL.glTexStorage2D(target, info.levels, internalFormat(info.format), info.width, info.height);
+		textures.push(native.texture(target, info.levels, internalFormat(info.format), info.width, info.height, info.array ? info.layers : 0));
+		infos.push(info);
 		rebind(target);
 		if (d.data != null) {
 			var n = info.format.levelBytes(info.width, info.height);
@@ -585,8 +574,6 @@ class GLBackend {
 
 	public function createSampler(d:SamplerDesc):Int {
 		use();
-		GL.glGenSamplers(1, scratch);
-		var s = scratch.value;
 		var nearest = d.filter == Nearest, mip = d.mipFilter;
 		var f = nearest ? GL.NEAREST : GL.LINEAR;
 		var min = mip == null ? f : GL.NEAREST_MIPMAP_NEAREST + (nearest ? 0 : 1) + (mip == Nearest ? 0 : 2);
@@ -595,11 +582,7 @@ class GLBackend {
 			case Clamp: GL.CLAMP_TO_EDGE;
 			case Mirror: GL.MIRRORED_REPEAT;
 		}
-		GL.glSamplerParameteri(s, GL.TEXTURE_MIN_FILTER, min);
-		GL.glSamplerParameteri(s, GL.TEXTURE_MAG_FILTER, f);
-		GL.glSamplerParameteri(s, GL.TEXTURE_WRAP_S, w);
-		GL.glSamplerParameteri(s, GL.TEXTURE_WRAP_T, w);
-		samplers.push(s);
+		samplers.push(native.sampler(min, f, w, w));
 		return samplers.length;
 	}
 
@@ -607,20 +590,8 @@ class GLBackend {
 		use();
 		if (d.code.glsl == null) throw "helder.gfx: createShader: no GLSL source for the GL back end";
 		if (d.stage == Compute && !compute) throw "helder.gfx: createShader: compute shaders need GL ES 3.1";
-		var s = GL.glCreateShader(d.stage == Vertex ? GL.VERTEX_SHADER : d.stage == Compute ? GL.COMPUTE_SHADER : GL.FRAGMENT_SHADER);
-		Arena.scoped(a -> {
-			var src:Ptr<Ptr> = a.alloc(8);
-			src.value = a.cstring(d.code.glsl);
-			GL.glShaderSource(s, 1, src, Ptr.nil());
-		});
-		GL.glCompileShader(s);
-		GL.glGetShaderiv(s, GL.COMPILE_STATUS, scratch);
-		if (scratch.value == 0) {
-			var log = infoLog(s, false);
-			GL.glDeleteShader(s);
-			throw "helder.gfx: the shader does not compile:\n" + log;
-		}
-		shaders.push(s);
+		var stage = d.stage == Vertex ? GL.VERTEX_SHADER : d.stage == Compute ? GL.COMPUTE_SHADER : GL.FRAGMENT_SHADER;
+		shaders.push(try native.compile(stage, d.code.glsl) catch (e:String) throw "helder.gfx: the shader does not compile:\n" + e);
 		bindings.push(d.code.bindings == null ? [] : d.code.bindings);
 		if (d.stage == Compute) computeShaders.set(shaders.length, true);
 		return shaders.length;
@@ -639,13 +610,7 @@ class GLBackend {
 		if (!computeShaders.exists(shader)) throw "helder.gfx: createComputePipeline: not a compute shader";
 		var p = GL.glCreateProgram();
 		GL.glAttachShader(p, shaders[shader - 1]);
-		GL.glLinkProgram(p);
-		GL.glGetProgramiv(p, GL.LINK_STATUS, scratch);
-		if (scratch.value == 0) {
-			var log = infoLog(p, true);
-			GL.glDeleteProgram(p);
-			throw "helder.gfx: the compute pipeline does not link:\n" + log;
-		}
+		try native.link(p) catch (e:String) throw "helder.gfx: the compute pipeline does not link:\n" + e;
 		computes.push(new GLCompute(p, bindings[shader - 1]));
 		return computes.length;
 	}
@@ -740,28 +705,12 @@ class GLBackend {
 		GL.glUnmapBuffer(GL.COPY_READ_BUFFER);
 	}
 
-	function infoLog(o:Int, program:Bool):String {
-		program ? GL.glGetProgramiv(o, GL.INFO_LOG_LENGTH, scratch) : GL.glGetShaderiv(o, GL.INFO_LOG_LENGTH, scratch);
-		var n = scratch.value + 1;
-		return Arena.scopedValue(a -> {
-			var buf:Ptr<UInt8> = a.alloc(n);
-			program ? GL.glGetProgramInfoLog(o, n, Ptr.nil(), buf) : GL.glGetShaderInfoLog(o, n, Ptr.nil(), buf);
-			(buf : CString).toString();
-		});
-	}
-
 	public function createPipeline(d:PipelineDesc):Int {
 		use();
 		var p = GL.glCreateProgram();
 		GL.glAttachShader(p, shaders[d.vertex.id() - 1]);
 		GL.glAttachShader(p, shaders[d.fragment.id() - 1]);
-		GL.glLinkProgram(p);
-		GL.glGetProgramiv(p, GL.LINK_STATUS, scratch);
-		if (scratch.value == 0) {
-			var log = infoLog(p, true);
-			GL.glDeleteProgram(p);
-			throw "helder.gfx: the pipeline does not link:\n" + log;
-		}
+		try native.link(p) catch (e:String) throw "helder.gfx: the pipeline does not link:\n" + e;
 		// the shaders' uniform blocks and samplers at their slots, by name
 		GL.glUseProgram(p);
 		for (b in bindings[d.vertex.id() - 1].concat(bindings[d.fragment.id() - 1]))
@@ -1514,6 +1463,7 @@ class GLBackend {
 				Egl.eglMakeCurrent(display, Ptr.nil(), Ptr.nil(), Ptr.nil());
 				LibC.free(pixels);
 				LibC.free(scratch);
+				native.dispose();
 				return;
 			}
 			helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_CONTEXT, Ptr.nil());
@@ -1530,6 +1480,7 @@ class GLBackend {
 		}
 		LibC.free(pixels);
 		LibC.free(scratch);
+		native.dispose();
 	}
 }
 

@@ -61,6 +61,7 @@ class D3D11Backend {
 	final surface:Surface;
 	final device:Ptr; // ID3D11Device
 	final context:Ptr; // ID3D11DeviceContext
+	final native:D3DDevice;
 	final shaderModel:String;
 	var swapChain = Ptr.nil(); // IDXGISwapChain1 (a window)
 	var target = Ptr.nil(); // ID3D11Texture2D: the back buffer, or the headless target
@@ -271,6 +272,7 @@ class D3D11Backend {
 		var keptDevice = surface.kind == Win32 && helder.core.dev.Hosted.hosted() ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_DEVICE) : Ptr.nil();
 		if (!keptDevice.isNull()) {
 			device = keptDevice;
+			native = new D3DDevice(device);
 			context = helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_CONTEXT);
 			swapChain = helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_SWAP_CHAIN);
 			paced();
@@ -290,6 +292,7 @@ class D3D11Backend {
 		if (hr < 0) hr = createDevice(D3D.DRIVER_TYPE_WARP, level, flags);
 		check(hr, "D3D11CreateDevice");
 		device = scratch.value;
+		native = new D3DDevice(device);
 		if (video) decoding = device;
 		context = scratch.offset(1).value;
 		shaderModel = level.value >= D3D.FEATURE_LEVEL_11_0 ? "_5_0" : "_4_0";
@@ -720,35 +723,24 @@ class D3D11Backend {
 		if (data != null && data.length < size) throw "helder.gfx: createBuffer: data has fewer than size bytes";
 		var storage = d.usage == Storage || d.usage == Indirect;
 		if (storage && !has(Compute)) throw "helder.gfx: createBuffer: storage buffers need feature level 11_0";
-		var hr = Arena.scopedValue(a -> {
-			var desc = a.make(D3D11_BUFFER_DESC);
-			// (constant buffers: a multiple of 16 bytes; raw ones of 4)
-			desc.value.ByteWidth = d.usage == Uniform ? (size + 15) & ~15 : storage ? (size + 3) & ~3 : size;
-			desc.value.Usage = D3D.USAGE_DEFAULT;
-			desc.value.BindFlags = switch d.usage {
-				case Index: D3D.BIND_INDEX_BUFFER;
-				case Uniform: D3D.BIND_CONSTANT_BUFFER;
-				case Storage: D3D.BIND_UNORDERED_ACCESS | D3D.BIND_SHADER_RESOURCE | D3D.BIND_VERTEX_BUFFER | D3D.BIND_INDEX_BUFFER;
-				case Indirect: D3D.BIND_UNORDERED_ACCESS | D3D.BIND_SHADER_RESOURCE;
-				case _: D3D.BIND_VERTEX_BUFFER;
-			}
-			desc.value.MiscFlags = d.usage == Indirect ? D3D.RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D.RESOURCE_MISC_DRAWINDIRECT_ARGS : storage ? D3D.RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS : 0;
-			var init:Ptr<D3D11_SUBRESOURCE_DATA> = Ptr.nil();
-			if (data != null) {
-				init = a.make(D3D11_SUBRESOURCE_DATA);
-				init.value.pSysMem = a.copyBytes(data, 0, size);
-			}
-			ID3D11Device.CreateBuffer(device, desc, init, scratch);
-		});
-		check(hr, "CreateBuffer (" + size + " bytes)");
-		var b = scratch.value;
+		// (constant buffers: a multiple of 16 bytes; raw ones of 4)
+		var bytes = d.usage == Uniform ? (size + 15) & ~15 : storage ? (size + 3) & ~3 : size;
+		var bind = switch d.usage {
+			case Index: D3D.BIND_INDEX_BUFFER;
+			case Uniform: D3D.BIND_CONSTANT_BUFFER;
+			case Storage: D3D.BIND_UNORDERED_ACCESS | D3D.BIND_SHADER_RESOURCE | D3D.BIND_VERTEX_BUFFER | D3D.BIND_INDEX_BUFFER;
+			case Indirect: D3D.BIND_UNORDERED_ACCESS | D3D.BIND_SHADER_RESOURCE;
+			case _: D3D.BIND_VERTEX_BUFFER;
+		}
+		var misc = d.usage == Indirect ? D3D.RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D.RESOURCE_MISC_DRAWINDIRECT_ARGS : storage ? D3D.RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS : 0;
+		var b = Arena.scopedValue(a -> native.buffer(bytes, D3D.USAGE_DEFAULT, bind, misc, data == null ? Ptr.nil() : a.copyBytes(data, 0, size)));
 		buffers.push(b);
 		bufferViews.push(Ptr.nil());
 		bufferUavs.push(Ptr.nil());
 		if (storage) {
 			// (raw views of all of it: R32_TYPELESS, a 4-byte element each)
 			var n = ((size + 3) & ~3) >> 2;
-			hr = Arena.scopedValue(a -> {
+			var hr = Arena.scopedValue(a -> {
 				var v:Ptr<Int32> = a.alloc(32);
 				LibC.memset(v, 0, 32);
 				v[0] = D3D.FORMAT_R32_TYPELESS;
@@ -949,31 +941,14 @@ class D3D11Backend {
 	}
 
 	public function createSampler(d:SamplerDesc):Int {
-		var hr = Arena.scopedValue(a -> {
-			var s = a.make(D3D11_SAMPLER_DESC);
-			s.value.Filter = (d.filter == Nearest ? D3D.FILTER_MIN_MAG_MIP_POINT : 0x14) | (d.mipFilter == Linear ? 1 : 0);
-			var w = switch d.wrap {
-				case null | Repeat: D3D.TEXTURE_ADDRESS_WRAP;
-				case Clamp: D3D.TEXTURE_ADDRESS_CLAMP;
-				case Mirror: D3D.TEXTURE_ADDRESS_MIRROR;
-			}
-			s.value.AddressU = w;
-			s.value.AddressV = w;
-			s.value.AddressW = w;
-			s.value.MipLODBias = 0;
-			s.value.MaxAnisotropy = 1;
-			s.value.ComparisonFunc = D3D.COMPARISON_NEVER;
-			s.value.BorderColor0 = 0;
-			s.value.BorderColor1 = 0;
-			s.value.BorderColor2 = 0;
-			s.value.BorderColor3 = 0;
-			s.value.MinLOD = 0;
-			// (no mip filter: the first level only)
-			s.value.MaxLOD = d.mipFilter == null ? 0 : 3.402823466e38;
-			ID3D11Device.CreateSamplerState(device, s, scratch);
-		});
-		check(hr, "CreateSamplerState");
-		samplers.push(scratch.value);
+		var w = switch d.wrap {
+			case null | Repeat: D3D.TEXTURE_ADDRESS_WRAP;
+			case Clamp: D3D.TEXTURE_ADDRESS_CLAMP;
+			case Mirror: D3D.TEXTURE_ADDRESS_MIRROR;
+		}
+		// (no mip filter: the first level only)
+		samplers.push(native.sampler((d.filter == Nearest ? D3D.FILTER_MIN_MAG_MIP_POINT : 0x14) | (d.mipFilter == Linear ? 1 : 0), w, w, w, 1, D3D.COMPARISON_NEVER, 0,
+			d.mipFilter == null ? 0 : 3.402823466e38));
 		return samplers.length;
 	}
 
@@ -1012,29 +987,20 @@ class D3D11Backend {
 		if (d.code.hlsl == null) throw "helder.gfx: createShader: no HLSL source for the D3D11 back end";
 		if (d.stage == Compute) return createComputeShader(d);
 		var vertex = d.stage == Vertex;
-		scratch.offset(1).value = Ptr.nil();
+		var model = (vertex ? "vs" : "ps") + shaderModel;
 		#if helder.eval
 		// (the browser's: compiled once a machine, D3DCompile's 10 to 100 ms a pipeline else in a scroll's frame)
-		var kept = shaderFile(d.code.hlsl, (vertex ? "vs" : "ps") + shaderModel);
+		var kept = shaderFile(d.code.hlsl, model);
 		var loaded = kept != null && readBlob(kept);
-		var hr = loaded ? 0 : Arena.scopedValue(a -> {
+		var blob = loaded ? scratch.value : compile(d.code.hlsl, model);
 		#else
-		var hr = Arena.scopedValue(a -> {
+		var blob = compile(d.code.hlsl, model);
 		#end
-			var src = a.cstring(d.code.hlsl), target = a.cstring((vertex ? "vs" : "ps") + shaderModel);
-			D3DCompiler.D3DCompile(src, LibC.strlen(src), Ptr.nil(), Ptr.nil(), Ptr.nil(), Mem.cstr("main"), target, 0, 0, scratch, scratch.offset(1));
-		});
-		var errors = scratch.offset(1).value;
-		var text:Ptr<UInt8> = errors.isNull() ? Ptr.nil() : ID3DBlob.GetBufferPointer(errors);
-		var log = errors.isNull() ? "" : (text : CString).toString();
-		Com.release(errors);
-		if (hr < 0) throw "helder.gfx: the shader does not compile (HRESULT 0x" + StringTools.hex(hr, 8) + "):\n" + log;
-		var blob = scratch.value;
 		var code = ID3DBlob.GetBufferPointer(blob), size = ID3DBlob.GetBufferSize(blob);
 		#if helder.eval
 		if (kept != null && !loaded) writeBlob(kept, code, size.toInt());
 		#end
-		hr = vertex ? ID3D11Device.CreateVertexShader(device, code, size, Ptr.nil(), scratch) : ID3D11Device.CreatePixelShader(device, code, size,
+		var hr = vertex ? ID3D11Device.CreateVertexShader(device, code, size, Ptr.nil(), scratch) : ID3D11Device.CreatePixelShader(device, code, size,
 			Ptr.nil(), scratch);
 		if (hr < 0) Com.release(blob);
 		check(hr, vertex ? "CreateVertexShader" : "CreatePixelShader");
@@ -1047,21 +1013,14 @@ class D3D11Backend {
 		return shaders.length;
 	}
 
+	function compile(hlsl:String, model:String):Ptr
+		return try native.compile(hlsl, model) catch (e:String) throw "helder.gfx: the shader does not compile: " + e;
+
 	// a compute shader (cs_5_0), its bindings kept for its pipelines
 	function createComputeShader(d:ShaderDesc):Int {
 		if (!has(Compute)) throw "helder.gfx: createShader: compute shaders need feature level 11_0";
-		scratch.offset(1).value = Ptr.nil();
-		var hr = Arena.scopedValue(a -> {
-			var src = a.cstring(d.code.hlsl);
-			D3DCompiler.D3DCompile(src, LibC.strlen(src), Ptr.nil(), Ptr.nil(), Ptr.nil(), Mem.cstr("main"), Mem.cstr("cs_5_0"), 0, 0, scratch, scratch.offset(1));
-		});
-		var errors = scratch.offset(1).value;
-		var text:Ptr<UInt8> = errors.isNull() ? Ptr.nil() : ID3DBlob.GetBufferPointer(errors);
-		var log = errors.isNull() ? "" : (text : CString).toString();
-		Com.release(errors);
-		if (hr < 0) throw "helder.gfx: the shader does not compile (HRESULT 0x" + StringTools.hex(hr, 8) + "):\n" + log;
-		var blob = scratch.value;
-		hr = ID3D11Device.CreateComputeShader(device, ID3DBlob.GetBufferPointer(blob), ID3DBlob.GetBufferSize(blob), Ptr.nil(), scratch);
+		var blob = compile(d.code.hlsl, "cs_5_0");
+		var hr = ID3D11Device.CreateComputeShader(device, ID3DBlob.GetBufferPointer(blob), ID3DBlob.GetBufferSize(blob), Ptr.nil(), scratch);
 		Com.release(blob);
 		check(hr, "CreateComputeShader");
 		var s = new D3DShader(scratch.value, Ptr.nil());
@@ -1172,16 +1131,9 @@ class D3D11Backend {
 		if (size == 0) return;
 		if (readbackSize < size) {
 			Com.release(readback);
-			var hr = Arena.scopedValue(a -> {
-				var desc = a.make(D3D11_BUFFER_DESC);
-				desc.value.ByteWidth = size;
-				desc.value.Usage = D3D.USAGE_STAGING;
-				desc.value.BindFlags = 0;
-				desc.value.CPUAccessFlags = D3D.CPU_ACCESS_READ;
-				ID3D11Device.CreateBuffer(device, desc, Ptr.nil(), scratch);
-			});
-			check(hr, "CreateBuffer (staging, " + size + " bytes)");
-			readback = scratch.value;
+			readback = Ptr.nil();
+			readbackSize = 0;
+			readback = native.buffer(size, D3D.USAGE_STAGING, 0, 0, Ptr.nil());
 			readbackSize = size;
 		}
 		box.value.left = offset;
@@ -1228,23 +1180,12 @@ class D3D11Backend {
 		});
 		check(hr, "CreateInputLayout");
 		var layout = scratch.value;
-		hr = Arena.scopedValue(a -> {
-			var r = a.make(D3D11_RASTERIZER_DESC);
-			r.value.FillMode = D3D.FILL_SOLID;
-			r.value.CullMode = switch d.cull {
-				case null | None: D3D.CULL_NONE;
-				case Front: D3D.CULL_FRONT;
-				case Back: D3D.CULL_BACK;
-			}
-			// (GL's front faces)
-			r.value.FrontCounterClockwise = 1;
-			r.value.DepthClipEnable = 1;
-			r.value.MultisampleEnable = samples > 1 && d.colorFormat == null ? 1 : 0;
-			ID3D11Device.CreateRasterizerState(device, r, scratch);
-		});
-		if (hr < 0) Com.release(layout);
-		check(hr, "CreateRasterizerState");
-		var rasterizer = scratch.value;
+		// (GL's front faces)
+		var rasterizer = native.rasterizer(switch d.cull {
+			case null | None: D3D.CULL_NONE;
+			case Front: D3D.CULL_FRONT;
+			case Back: D3D.CULL_BACK;
+		}, true, 0, 0, false, samples > 1 && d.colorFormat == null);
 		hr = Arena.scopedValue(a -> {
 			var s = a.make(D3D11_DEPTH_STENCIL_DESC);
 			var c:Compare = d.depthCompare == null ? Always : d.depthCompare, write = d.depthWrite == true;
@@ -1440,18 +1381,8 @@ class D3D11Backend {
 	}
 
 	// a constant buffer the CPU writes (Map)
-	function dynamicBuffer(size:Int):Ptr {
-		var hr = Arena.scopedValue(a -> {
-			var desc = a.make(D3D11_BUFFER_DESC);
-			desc.value.ByteWidth = size;
-			desc.value.Usage = D3D.USAGE_DYNAMIC;
-			desc.value.BindFlags = D3D.BIND_CONSTANT_BUFFER;
-			desc.value.CPUAccessFlags = D3D.CPU_ACCESS_WRITE;
-			ID3D11Device.CreateBuffer(device, desc, Ptr.nil(), scratch);
-		});
-		check(hr, "CreateBuffer (uniforms, " + size + " bytes)");
-		return scratch.value;
-	}
+	function dynamicBuffer(size:Int):Ptr
+		return native.buffer(size, D3D.USAGE_DYNAMIC, D3D.BIND_CONSTANT_BUFFER, 0, Ptr.nil());
 
 	public function draw(vertices:Int, instances:Int, first:Int) {
 		vertexBuffers();
@@ -1715,6 +1646,7 @@ class D3D11Backend {
 		Com.release(context);
 		Com.release(device);
 		#end
+		native.dispose();
 		LibC.free(scratch);
 		LibC.free(clear);
 		LibC.free(viewport);

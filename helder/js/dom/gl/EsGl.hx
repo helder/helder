@@ -161,17 +161,10 @@ class EsGl implements GlDriver {
 			case Layers: GL.TEXTURE_2D_ARRAY;
 			case Volume: 0x806F;
 		}
-		samples > 1 ? GL.glGenRenderbuffers(1, scratch) : GL.glGenTextures(1, scratch);
-		textures.push(new EsTexture(scratch.value, target, format));
+		var name = samples > 1 ? page.native.renderbuffer(samples, format.id, w, h) : page.native.texture(target, levels, format.id, w, h, kind == Layers || kind == Volume ? depth : 0);
+		textures.push(new EsTexture(name, target, format));
 		var id = textures.length - 1;
-		if (samples > 1) {
-			GL.glBindRenderbuffer(target, textures[id].name);
-			GL.glRenderbufferStorageMultisample(target, samples, format.id, w, h);
-		} else {
-			edit(id);
-			if (kind == Layers || kind == Volume) GL.glTexStorage3D(target, levels, format.id, w, h, depth);
-			else GL.glTexStorage2D(target, levels, format.id, w, h);
-		}
+		if (samples == 1) units[0] = id;
 		var e = GL.glGetError();
 		if (e == 0) return id;
 		deleteTexture(id);
@@ -327,15 +320,10 @@ class EsGl implements GlDriver {
 		GL.glAttachShader(p, v);
 		GL.glAttachShader(p, f);
 		Arena.scoped(a -> for (t in l.layout.attribs) Es.glBindAttribLocation(p, t.location, a.cstring(t.name)));
-		GL.glLinkProgram(p);
+		// (deleted with the program)
 		GL.glDeleteShader(v);
 		GL.glDeleteShader(f);
-		GL.glGetProgramiv(p, GL.LINK_STATUS, scratch);
-		if (scratch.value == 0) {
-			var log = page.infoLog(p, true);
-			GL.glDeleteProgram(p);
-			throw log;
-		}
+		page.native.link(p);
 		GL.glUseProgram(p);
 		var locations:Array<Int> = [];
 		Arena.scoped(a -> {
@@ -362,18 +350,8 @@ class EsGl implements GlDriver {
 		// (the blocks' places are std140's, whatever the script says)
 		if (unit.es3) header.add("layout(std140) uniform;\n");
 		header.add(unit.text);
-		var text = header.toString(), s = GL.glCreateShader(stage);
-		Arena.scoped(a -> {
-			var src:Ptr<Ptr> = a.alloc(8);
-			src.value = a.cstring(text);
-			GL.glShaderSource(s, 1, src, Ptr.nil());
-		});
-		GL.glCompileShader(s);
-		GL.glGetShaderiv(s, GL.COMPILE_STATUS, scratch);
-		if (scratch.value != 0) return s;
-		var log = page.infoLog(s, false);
-		GL.glDeleteShader(s);
-		throw debug ? log + "\n" + text : log;
+		var text = header.toString();
+		return try page.native.compile(stage, text) catch (e:String) throw debug ? e + "\n" + text : e;
 	}
 
 	public function deleteProgram(id:Int) {
@@ -517,10 +495,10 @@ class EsGl implements GlDriver {
 	function samplerOf(s:GlSampler):Int {
 		var key = s.key(), made = samplers.get(key);
 		if (made != null) return made;
-		GL.glGenSamplers(1, scratch);
-		var n = scratch.value;
-		for (k => v in [0x2801 => s.min, 0x2800 => s.mag, 0x2802 => s.wrapS, 0x2803 => s.wrapT, 0x8072 => s.wrapR, 0x884C => s.compare ? 0x884E : 0, 0x884D => s.compareFunc])
-			GL.glSamplerParameteri(n, k, v);
+		var n = page.native.sampler(s.min, s.mag, s.wrapS, s.wrapT);
+		GL.glSamplerParameteri(n, 0x8072, s.wrapR);
+		GL.glSamplerParameteri(n, 0x884C, s.compare ? 0x884E : 0);
+		GL.glSamplerParameteri(n, 0x884D, s.compareFunc);
 		Es.glSamplerParameterf(n, 0x813A, s.minLod);
 		Es.glSamplerParameterf(n, 0x813B, s.lodEnd);
 		if (s.anisotropy > 1) Es.glSamplerParameterf(n, 0x84FE, s.anisotropy);

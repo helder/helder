@@ -423,21 +423,8 @@ class D3dGl implements GlDriver {
 	// vertices or indices
 	function native(id:Int):Ptr {
 		var b = buffers[id];
-		if (b.ptr.isNull()) b.ptr = buffer(b.size, D3D.USAGE_DEFAULT, D3D.BIND_VERTEX_BUFFER | D3D.BIND_INDEX_BUFFER, copied(b.data, 0, b.size));
+		if (b.ptr.isNull()) b.ptr = page.native.buffer(b.size, D3D.USAGE_DEFAULT, D3D.BIND_VERTEX_BUFFER | D3D.BIND_INDEX_BUFFER, 0, copied(b.data, 0, b.size));
 		return b.ptr;
-	}
-
-	function buffer(size:Int, usage:Int, bind:Int, data:Ptr):Ptr {
-		check(Arena.scopedValue(a -> {
-			var d = a.make(D3D11_BUFFER_DESC), s = a.make(D3D11_SUBRESOURCE_DATA);
-			d.value.ByteWidth = size;
-			d.value.Usage = usage;
-			d.value.BindFlags = bind;
-			d.value.CPUAccessFlags = usage == D3D.USAGE_DYNAMIC ? D3D.CPU_ACCESS_WRITE : 0;
-			s.value.pSysMem = data;
-			ID3D11Device.CreateBuffer(device, d, data.isNull() ? Ptr.nil() : s, scratch);
-		}), 'a buffer of $size bytes');
-		return scratch.value;
 	}
 
 	function fill(to:Ptr, data:Bytes, from:Int, n:Int) {
@@ -451,7 +438,7 @@ class D3dGl implements GlDriver {
 			Com.release(c.ptr);
 			c.size = 256;
 			while (c.size < n) c.size *= 2;
-			c.ptr = buffer(c.size, D3D.USAGE_DYNAMIC, D3D.BIND_CONSTANT_BUFFER, Ptr.nil());
+			c.ptr = page.native.buffer(c.size, D3D.USAGE_DYNAMIC, D3D.BIND_CONSTANT_BUFFER, 0, Ptr.nil());
 		}
 		fill(c.ptr, data, from, n);
 	}
@@ -463,18 +450,8 @@ class D3dGl implements GlDriver {
 
 	// ---- programs
 
-	function compile(source:String, model:String):Ptr {
-		scratch[1] = Ptr.nil();
-		var hr = Arena.scopedValue(a -> {
-			var src = a.cstring(source);
-			D3DCompiler.D3DCompile(src, LibC.strlen(src), Ptr.nil(), Ptr.nil(), Ptr.nil(), Mem.cstr("main"), a.cstring(model), 0, 0, scratch, scratch.offset(1));
-		});
-		var errors = scratch[1], text:Ptr<UInt8> = errors.isNull() ? Ptr.nil() : ID3DBlob.GetBufferPointer(errors);
-		var log = errors.isNull() ? "" : (text : CString).toString();
-		Com.release(errors);
-		if (hr < 0) throw debug ? log + "\n" + source : log;
-		return scratch.value;
-	}
+	function compile(source:String, model:String):Ptr
+		return try page.native.compile(source, model) catch (e:String) throw debug ? e + "\n" + source : e;
 
 	public function createProgram(d:GlProgramDesc):Int {
 		var v = compile(GlslEmit.emit(d.vertex, d.link, false), "vs_5_0");
@@ -554,11 +531,14 @@ class D3dGl implements GlDriver {
 	// ---- draws
 
 	// a state object, made once
-	function kept(key:String, make:Arena->Int):Ptr {
+	function kept(key:String, make:Void->Ptr):Ptr {
 		var o = objects.get(key);
-		if (o != null) return o;
-		check(Arena.scopedValue(make), key);
-		objects.set(key, scratch.value);
+		if (o == null) objects.set(key, o = make());
+		return o;
+	}
+
+	function made(make:Arena->Int):Ptr {
+		check(Arena.scopedValue(make), "a state");
 		return scratch.value;
 	}
 
@@ -601,7 +581,7 @@ class D3dGl implements GlDriver {
 		}
 
 	function blendOf(s:GlState, t:GlTarget):Ptr
-		return kept('blend ${t.formats} ${s.colorMask} ${s.alphaToCoverage} ' + (s.blend ? '${s.srcRgb},${s.dstRgb},${s.srcAlpha},${s.dstAlpha},${s.eqRgb},${s.eqAlpha}' : ""), a -> {
+		return kept('blend ${t.formats} ${s.colorMask} ${s.alphaToCoverage} ' + (s.blend ? '${s.srcRgb},${s.dstRgb},${s.srcAlpha},${s.dstAlpha},${s.eqRgb},${s.eqAlpha}' : ""), () -> made(a -> {
 			var d = zeros(a, 264);
 			d[0] = s.alphaToCoverage ? 1 : 0;
 			d[1] = 1;
@@ -614,13 +594,13 @@ class D3dGl implements GlDriver {
 				for (k in 0...8) d[2 + i * 8 + k] = list[k];
 			}
 			ID3D11Device.CreateBlendState(device, cast d, scratch);
-		});
+		}));
 
 	function depthOf(s:GlState, t:GlTarget):Ptr {
 		var depth = s.depthTest && t.depth != null, stencil = s.stencilTest && t.depth != null && t.depth.format.stencil;
 		function part(f:GlStencil)
 			return '${f.func},${f.mask},${f.write},${f.fail},${f.depthFail},${f.pass}';
-		return kept("depth " + (depth ? '${s.depthFunc},${s.depthMask}' : "-") + (stencil ? ";" + part(s.front) + ";" + part(s.back) : ""), a -> {
+		return kept("depth " + (depth ? '${s.depthFunc},${s.depthMask}' : "-") + (stencil ? ";" + part(s.front) + ";" + part(s.back) : ""), () -> made(a -> {
 			var d = a.make(D3D11_DEPTH_STENCIL_DESC), f = s.front, b = s.back;
 			d.value.DepthEnable = depth ? 1 : 0;
 			d.value.DepthWriteMask = depth && s.depthMask ? 1 : 0;
@@ -637,45 +617,23 @@ class D3dGl implements GlDriver {
 			d.value.BackStencilPassOp = stencilOp(b.pass);
 			d.value.BackStencilFunc = (b.func & 7) + 1;
 			ID3D11Device.CreateDepthStencilState(device, d, scratch);
-		});
+		}));
 	}
 
 	function rasterOf(s:GlState, t:GlTarget):Ptr {
 		var cull = !s.cull ? D3D.CULL_NONE : s.cullMode == 0x0404 ? D3D.CULL_FRONT : D3D.CULL_BACK, ccw = s.frontFace == 0x0900;
 		var units = s.polygonOffset ? Math.round(s.offsetUnits) : 0, slope = s.polygonOffset ? s.offsetFactor : 0.0;
-		return kept('raster $cull $ccw $units $slope ${t.samples}', a -> {
-			var d = a.make(D3D11_RASTERIZER_DESC);
-			d.value.FillMode = D3D.FILL_SOLID;
-			d.value.CullMode = cull;
-			// (drawn upside down)
-			d.value.FrontCounterClockwise = ccw ? 1 : 0;
-			d.value.DepthBias = units;
-			d.value.DepthBiasClamp = 0;
-			d.value.SlopeScaledDepthBias = slope;
-			d.value.DepthClipEnable = 1;
-			d.value.ScissorEnable = 1;
-			d.value.MultisampleEnable = t.samples > 1 ? 1 : 0;
-			d.value.AntialiasedLineEnable = 0;
-			ID3D11Device.CreateRasterizerState(device, d, scratch);
-		});
+		return kept('raster $cull $ccw $units $slope ${t.samples}', () -> page.native.rasterizer(cull, ccw, units, slope, true, t.samples > 1));
 	}
 
 	function samplerOf(s:GlSampler, shadow:Bool):Ptr
-		return kept('sampler $shadow ${s.key()}', a -> {
+		return kept('sampler $shadow ${s.key()}', () -> {
 			function wrap(w:Int)
 				return w == 0x2901 ? D3D.TEXTURE_ADDRESS_WRAP : w == 0x8370 ? D3D.TEXTURE_ADDRESS_MIRROR : D3D.TEXTURE_ADDRESS_CLAMP;
-			var d = a.make(D3D11_SAMPLER_DESC), smooth = s.min & 1 == 1, filter = (smooth ? 0x10 : 0) | (s.mag & 1 == 1 ? 4 : 0) | (s.mipmapped && s.min >= 0x2702 ? 1 : 0);
-			d.value.Filter = (s.anisotropy > 1 && smooth ? 0x55 : filter) | (shadow ? 0x80 : 0);
-			d.value.AddressU = wrap(s.wrapS);
-			d.value.AddressV = wrap(s.wrapT);
-			d.value.AddressW = wrap(s.wrapR);
-			d.value.MipLODBias = 0;
-			d.value.MaxAnisotropy = s.anisotropy > 1 ? Std.int(Math.min(s.anisotropy, 16)) : 1;
-			d.value.ComparisonFunc = shadow && s.compare ? (s.compareFunc & 7) + 1 : D3D.COMPARISON_ALWAYS;
-			d.value.BorderColor0 = d.value.BorderColor1 = d.value.BorderColor2 = d.value.BorderColor3 = 0;
-			d.value.MinLOD = s.mipmapped ? s.minLod : 0;
-			d.value.MaxLOD = s.mipmapped ? s.lodEnd : 0;
-			ID3D11Device.CreateSamplerState(device, d, scratch);
+			var smooth = s.min & 1 == 1, filter = (smooth ? 0x10 : 0) | (s.mag & 1 == 1 ? 4 : 0) | (s.mipmapped && s.min >= 0x2702 ? 1 : 0);
+			return page.native.sampler((s.anisotropy > 1 && smooth ? 0x55 : filter) | (shadow ? 0x80 : 0), wrap(s.wrapS), wrap(s.wrapT), wrap(s.wrapR),
+				s.anisotropy > 1 ? Std.int(Math.min(s.anisotropy, 16)) : 1, shadow && s.compare ? (s.compareFunc & 7) + 1 : D3D.COMPARISON_ALWAYS,
+				s.mipmapped ? s.minLod : 0, s.mipmapped ? s.lodEnd : 0);
 		});
 
 	// (three components of 8 or 16 bits: four read, the last unused)
@@ -814,7 +772,7 @@ class D3dGl implements GlDriver {
 			values.setInt32(at, v);
 			changed = true;
 		}
-		if (valueBuffer.isNull()) valueBuffer = buffer(256, D3D.USAGE_DYNAMIC, D3D.BIND_VERTEX_BUFFER, Ptr.nil());
+		if (valueBuffer.isNull()) valueBuffer = page.native.buffer(256, D3D.USAGE_DYNAMIC, D3D.BIND_VERTEX_BUFFER, 0, Ptr.nil());
 		if (changed) fill(valueBuffer, values, 0, 256);
 		for (a in list) {
 			var b = a.buffer == 0 ? valueBuffer : native(a.buffer);
