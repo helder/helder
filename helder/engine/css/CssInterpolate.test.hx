@@ -108,6 +108,8 @@ function tests() {
 			equals(at("counter-reset", "a 1", "a 3", 0.5), null);
 			equals(at("width", "auto", "10px", 0.5), null);
 			equals(discrete("display", "none", "block", 0.1), "block");
+			equals(discrete("display", "none", "block", 0), "block");
+			equals(discrete("display", "none", "block", 0, true), "none");
 			equals(discrete("display", "block", "none", 0.9), "block");
 			equals(discrete("display", "block", "none", 1), "none");
 			equals(discrete("content-visibility", "hidden", "auto", 0.1), "auto");
@@ -128,10 +130,10 @@ private function at(property:String, from:String, to:String, t:Float, ?extra:Str
 	return v == null ? null : CssValues.written(property, v, @:privateAccess a.context());
 }
 
-private function discrete(property:String, from:String, to:String, t:Float):String {
+private function discrete(property:String, from:String, to:String, t:Float, animation = false):String {
 	var p = CssProperties.of(property);
 	var a = style('$property: $from'), b = style('$property: $to');
-	return CssValues.written(property, CssInterpolate.discrete(p, a.terms(p), b.terms(p), t), @:privateAccess a.context());
+	return CssValues.written(property, CssInterpolate.discrete(p, a.terms(p), b.terms(p), t, animation), @:privateAccess a.context());
 }
 
 private function style(declarations:String):CssStyle {
