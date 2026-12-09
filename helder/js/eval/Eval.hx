@@ -23,7 +23,7 @@ class Eval {
 			ensure(x);
 			return run(x);
 		});
-		Promises.strings = timer;
+		Promises.strings = {allows: allows, run: run};
 		Builtins.globals.set("eval", eval);
 		var g = global();
 		g.setOwn("eval", eval, Attr.HIDDEN);
@@ -46,14 +46,15 @@ class Eval {
 	// eval, the Function constructors and string timers ask it, not a page's own handlers or devtools)
 	public static var allowed:(source:String) -> Bool = _ -> true;
 
-	public static function ensure(source:String)
-		if (Builtins.markup == 0 && !Builtins.navigated.remove(source) && !allowed(source)) Lib.error("EvalError", "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the Content Security Policy.");
+	public static function allows(source:String):Bool
+		return Builtins.markup > 0 || Builtins.navigated.remove(source) || allowed(source);
 
-	// (a timer's string handler: HTML's timer initialization steps)
-	public static function timer(source:String):Dynamic {
-		ensure(source);
+	public static function ensure(source:String)
+		if (!allows(source)) Lib.error("EvalError", "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the Content Security Policy.");
+
+	// (a timer's string handler, allowed as it was set: HTML's timer initialization steps)
+	public static function timer(source:String):Dynamic
 		return run(source);
-	}
 
 	// source to a function of no arguments that runs it (a SyntaxError where it does not parse)
 	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String, ?etag:String):JsFunction

@@ -805,7 +805,11 @@ function parseJsTest(file, rawText, port, port2) {
     scripts.push({kind: 'classic', code: s, url: resolveScriptUrl(file, src, port)})
   }
   scripts.push({kind: 'classic', code: text})
-  return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts, long: LONG.test(text)}
+  const headers = []
+  applyHeadersSidecar(path.join(path.dirname(file), '__dir__.headers'), headers)
+  applyHeadersSidecar(file + '.headers', headers)
+  applyHeadersSidecar(file + '.sub.headers', headers, t => substitute(t, port, port2))
+  return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts, headers, long: LONG.test(text)}
 }
 
 function includeScript(file, src, port, port2) {

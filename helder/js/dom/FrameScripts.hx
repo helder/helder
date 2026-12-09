@@ -106,6 +106,7 @@ class FrameScripts {
 				if (w.closed) return 0.0;
 				var f = arg(a, 0), args = a.slice(rest), scope = scopeOf(w), id:Dynamic = null;
 				if (frame && !isCallable(f)) return error("TypeError", "The callback provided as parameter 1 is not a function.");
+				if (!frame && rest == 2 && !isCallable(f) && !Eval.allows(Seed.text(f))) return 0.0;
 				return id = call(host, undef(), [Builtins.native("", 0, (_, given, _) -> {
 					if (!w.closed && w.scope == scope) Dom.within(w, () -> if (isCallable(f)) call(f, g, frame ? given : args) else Eval.timer(Seed.text(f)));
 					else if (name == "setInterval") call(Builtins.globals.get("clearInterval"), undef(), [id]);
