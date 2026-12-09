@@ -55,6 +55,16 @@ function tests() {
 			equals(ends, ["opacity", "opacity"]);
 			equals(v.composited, 3);
 		}));
+		test("translate3d eases from none and ends", () -> on(() -> {
+			var v = live('<style>.p.h .q { transition: transform .3s } .p.g .q { transform: translate3d(-100%, 0, 0) }</style><div id=p class=p><div id=a class=q></div></div>');
+			var ends = [];
+			el(v, "a").addEventListener("transitionend", e -> ends.push((cast e : TransitionEvent).propertyName));
+			el(v, "p").className = "p h g";
+			v.update();
+			at(0.5);
+			v.update();
+			equals(ends, ["transform"]);
+		}));
 		test("a ::before changes as its element's own transition starts, there and back", () -> on(() -> {
 			var p = page('#a { transition: all 1s linear; color: #111 } #a.f { color: #f00 }' +
 				' #a::before { content: ""; position: absolute; left: 0; top: 0; width: 8px; height: 8px; background: #00f; transform: scaleX(0) } #a.f::before { transform: scaleX(1) }');

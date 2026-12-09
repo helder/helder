@@ -40,6 +40,14 @@ function tests() {
 			equals(near(at("transform", "rotate(90deg)", "translate(10px) scale(2)", 0.5)), "matrix(1.06066, 1.06066, -1.06066, 1.06066, 5, 0)");
 			equals(at("transform", "perspective(10px)", "none", 0.5), null);
 		});
+		test("transforms: translate3d and scale3d, their 2D ones as them", () -> {
+			equals(at("transform", "none", "translate3d(-100%, 0, 0)", 0.5), "translate3d(-50%, 0px, 0px)");
+			equals(at("transform", "none", "translateZ(10px)", 0.5), "translatez(5px)");
+			equals(at("transform", "translateX(10px)", "translate3d(20px, 10px, 4px)", 0.5), "translate3d(15px, 5px, 2px)");
+			equals(at("transform", "scale(2)", "scale3d(4, 4, 3)", 0.5), "scale3d(3, 3, 2)");
+			equals(near(at("transform", "translate3d(10px, 0, 0)", "rotate(90deg)", 0.5)), "matrix(0.70711, 0.70711, -0.70711, 0.70711, 5, 0)");
+			equals(at("transform", "translate3d(10px, 0, 5px)", "rotate(90deg)", 0.5), null);
+		});
 		test("translate, scale, rotate: none as the identity", () -> {
 			equals(at("translate", "none", "10px 20px", 0.5), "5px 10px");
 			equals(at("scale", "none", "3", 0.5), "2");
