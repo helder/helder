@@ -1482,9 +1482,6 @@ class MirJit {
 				slotKey[v] = null;
 				curI32[v] = -1;
 			}
-			inline function readI32(v:Int):Int {
-				return curI32[v] >= 0 ? curI32[v] : un(curB, Trunc, I32, un(curB, F2I, I64, readVar(v)));
-			}
 
 			// Create a @cold bailout block at `(pc, sp)`:
 			// - If `!hasSideEffect`: returns shared `entryBailBlk` (zero flushes, atomic rollback!).
@@ -1849,6 +1846,16 @@ class MirJit {
 			}
 
 			// Array / TypedArray numeric element write (zero GC barriers!)
+			// (ToInt32 by way of a 64-bit conversion, exact below 2^63: the rare |x| >= 2^62, infinities and x86's NaN
+			// bail, where it would saturate)
+			function i32Of(blk:MBlock, x:Int, bail:MBlock):{blk:MBlock, val:Int} {
+				var r = un(blk, F2I, I64, x);
+				var t = bin(blk, Xor, I64, r, bin(blk, Sar, I64, r, i64Const(blk, 63)));
+				var ok = mf.newBlock();
+				br(blk, cmp(blk, CEq, bin(blk, Shr, I64, t, i64Const(blk, 62)), i64Const(blk, 0)), ok, bail);
+				return {blk: ok, val: un(ok, Trunc, I32, r)};
+			}
+
 			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock, kind = 0):MBlock {
 				var nnBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, arrV, i64Const(blk, 0)), nnBlk, bail);
@@ -1895,25 +1902,25 @@ class MirJit {
 					br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, kind)), one, bail);
 					if (kind == TypedArrays.FLOAT64) store(one, basePtr, valF, 0, 8, Opt.MElem, idx64T, 8);
 					else {
-						var w = un(one, Trunc, I32, un(one, F2I, I64, valF));
+						var w = i32Of(one, valF, bail);
 						var size = kind == TypedArrays.UINT8 ? 1 : 4;
-						store(one, basePtr, w, 0, size, Opt.MElem, idx64T, size);
+						store(w.blk, basePtr, w.val, 0, size, Opt.MElem, idx64T, size);
+						return w.blk;
 					}
 					return one;
 				}
 
 				var u32Blk = mf.newBlock(), notU32 = mf.newBlock();
 				br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, TypedArrays.UINT32)), u32Blk, notU32);
-				// Truncate F64 -> I64 -> low 32 bits (exact JS ToUint32 for values in [0, 2^32))
-				var u32w = un(u32Blk, Trunc, I32, un(u32Blk, F2I, I64, valF));
-				store(u32Blk, basePtr, u32w, 0, 4, Opt.MElem, idx64T, 4);
-				jmp(u32Blk, joinBlk);
+				var u32w = i32Of(u32Blk, valF, bail);
+				store(u32w.blk, basePtr, u32w.val, 0, 4, Opt.MElem, idx64T, 4);
+				jmp(u32w.blk, joinBlk);
 
 				var i32Blk = mf.newBlock(), notI32 = mf.newBlock();
 				br(notU32, cmp(notU32, CEq, taKind, i32Const(notU32, TypedArrays.INT32)), i32Blk, notI32);
-				var i32w = un(i32Blk, Trunc, I32, un(i32Blk, F2I, I64, valF));
-				store(i32Blk, basePtr, i32w, 0, 4, Opt.MElem, idx64T, 4);
-				jmp(i32Blk, joinBlk);
+				var i32w = i32Of(i32Blk, valF, bail);
+				store(i32w.blk, basePtr, i32w.val, 0, 4, Opt.MElem, idx64T, 4);
+				jmp(i32w.blk, joinBlk);
 
 				var f64Blk = mf.newBlock(), notF64 = mf.newBlock();
 				br(notI32, cmp(notI32, CEq, taKind, i32Const(notI32, TypedArrays.FLOAT64)), f64Blk, notF64);
@@ -1922,9 +1929,9 @@ class MirJit {
 
 				var u8Blk = mf.newBlock();
 				br(notF64, cmp(notF64, CEq, taKind, i32Const(notF64, TypedArrays.UINT8)), u8Blk, bail);
-				var u8w = un(u8Blk, Trunc, I32, un(u8Blk, F2I, I64, valF));
-				store(u8Blk, basePtr, u8w, 0, 1, Opt.MElem, idx64T, 1);
-				jmp(u8Blk, joinBlk);
+				var u8w = i32Of(u8Blk, valF, bail);
+				store(u8w.blk, basePtr, u8w.val, 0, 1, Opt.MElem, idx64T, 1);
+				jmp(u8w.blk, joinBlk);
 
 				return joinBlk;
 			}
@@ -1970,6 +1977,14 @@ class MirJit {
 
 			var p = startPc;
 			var sp = spAt[p];
+			function toI32(x:Int, bail:MBlock):Int {
+				var r = i32Of(curB, x, bail);
+				curB = r.blk;
+				return r.val;
+			}
+			function readI32(v:Int):Int {
+				return curI32[v] >= 0 ? curI32[v] : toI32(readVar(v), makeBail(p, sp));
+			}
 			var terminated = false;
 			while (p < len && !terminated) {
 				if (p != startPc && isHeader[p]) {
@@ -2638,15 +2653,15 @@ class MirJit {
 											case JsOp.get_loc_add_num: cStk[csp] = bin(curB, FAdd, F64, cLoc[ccode[cp + 1]], f64Const(curB, callee.numConsts[ccode[cp + 2]])); cStkRef[csp] = false; csp++;
 											case JsOp.get_loc_sub_num: cStk[csp] = bin(curB, FSub, F64, cLoc[ccode[cp + 1]], f64Const(curB, callee.numConsts[ccode[cp + 2]])); cStkRef[csp] = false; csp++;
 											case JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr:
-												var ca = un(curB, Trunc, I32, un(curB, F2I, I64, cStk[csp - 2]));
-												var cb = un(curB, Trunc, I32, un(curB, F2I, I64, cStk[csp - 1]));
+												var ca = toI32(cStk[csp - 2], bail);
+												var cb = toI32(cStk[csp - 1], bail);
 												csp--;
 												var mop:Op = cop == JsOp.and ? And : (cop == JsOp.or ? Or : (cop == JsOp.xor ? Xor : (cop == JsOp.shl ? Shl : (cop == JsOp.sar ? Sar : Shr))));
 												var ir = bin(curB, mop, I32, ca, cb);
 												cStk[csp - 1] = cop == JsOp.shr ? un(curB, I2F, F64, un(curB, ZExt, I64, ir)) : un(curB, I2F, F64, ir);
 												cStkRef[csp - 1] = false;
 											case JsOp.not:
-												cStk[csp - 1] = un(curB, I2F, F64, un(curB, Not, I32, un(curB, Trunc, I32, un(curB, F2I, I64, cStk[csp - 1]))));
+												cStk[csp - 1] = un(curB, I2F, F64, un(curB, Not, I32, toI32(cStk[csp - 1], bail)));
 												cStkRef[csp - 1] = false;
 											case JsOp.get_field | JsOp.get_loc_field | JsOp.get_this_field:
 												var cObjV = cop == JsOp.get_this_field ? cSelf : (cop == JsOp.get_loc_field ? cLoc[ccode[cp + 1]] : cStk[csp - 1]);

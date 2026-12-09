@@ -151,6 +151,8 @@ class IntForm {
 		var any = false;
 		// (an F2I to I32 of a value that fits: the test `v == I2F(F2I(v))` that it is an integer always holds)
 		var exact = new Map<Int, Int>();
+		// (an F2I to I64 of a value with a form: at most 52 bits, so MirJit's test that it did not saturate holds)
+		var small = new Map<Int, Bool>();
 		var conv = [for (b in f.blocks) for (i in b.ins) if (!i.dead && i.op == F2I) i];
 		for (i in conv) {
 			var v = root(i.a), b = bits[v];
@@ -159,6 +161,7 @@ class IntForm {
 				var x = form(v);
 				i.op = Copy;
 				i.a = x;
+				small.set(i.id, true);
 			} else if (b <= 31) {
 				var x = form(v);
 				i.op = Trunc;
@@ -184,7 +187,18 @@ class IntForm {
 		}
 		for (b in f.blocks)
 			for (i in b.ins) {
-				if (i.dead || i.op != Cmp || (i.imm != FEq && i.imm != FNe)) continue;
+				if (i.dead || i.op != Cmp) continue;
+				// ((r ^ (r >> 63)) >>> 62 == 0: i32Of's test)
+				if (i.imm == CEq && vals[i.a].op == Shr && vals[i.b].op == Const && vals[i.b].imm == 0) {
+					var x = vals[vals[i.a].a];
+					if (x.op == Xor && small.exists(x.a)) {
+						i.imm = 1;
+						i.op = Const;
+						i.a = i.b = -1;
+					}
+					continue;
+				}
+				if (i.imm != FEq && i.imm != FNe) continue;
 				function same(x:Int, y:Int):Bool {
 					var c = vals[root(y)];
 					return c.op == I2F && exact.get(root(c.a)) == root(x);

@@ -14,3 +14,9 @@ console.log(out.join('\n'))
 let s = 1234567
 for (let k = 0; k < 2000; k++) s = (s * 1103515245 + 12345) & 0x7fffffff
 console.log(s)
+
+// in a loop MirJit compiles, of doubles a 64-bit conversion saturates
+function big(a, n) { let t = 0; for (let i = 0; i < n; i++) t += (a[i % a.length] | 0) + (a[i % a.length] >>> 3); return t }
+const huge = [1e20, -1e20, 2 ** 63, 2 ** 64 + 4096, 1.8e308, NaN, Infinity, 3.7]
+for (let k = 0; k < 300; k++) big(huge, 16)
+console.log(big(huge, 8))
