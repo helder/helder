@@ -78,6 +78,9 @@ typedef CmdAck = {t:String, pid:Int, seq:Int}
 typedef CmdFind = {t:String, pid:Int, q:String, dir:Int, clear:Bool}
 typedef CmdNetRes = {t:String, rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>, ?cd:Null<String>, ?csp:Null<Array<Array<String>>>}
 typedef CmdQuit = {t:String}
+// (a right-click at (x, y); op: "cut", "copy", "paste" or "selectAll", clip the clipboard's text with "paste")
+typedef CmdMenu = {t:String, pid:Int, x:Float, y:Float}
+typedef CmdEdit = {t:String, pid:Int, op:String, ?clip:String}
 
 // ---- Child -> Parent event typedefs ----
 
@@ -228,6 +231,14 @@ class Protocol {
 
 	public static inline function cmdKeyUp(pid:Int, key:String, code:String, m:Int):CmdKey {
 		return {t: "kup", pid: pid, key: key, code: code, m: m};
+	}
+
+	public static inline function cmdMenu(pid:Int, x:Float, y:Float):CmdMenu {
+		return {t: "menu", pid: pid, x: x, y: y};
+	}
+
+	public static inline function cmdEdit(pid:Int, op:String, ?clip:String):CmdEdit {
+		return clip == null ? {t: "edit", pid: pid, op: op} : {t: "edit", pid: pid, op: op, clip: clip};
 	}
 
 	public static inline function cmdText(pid:Int, text:String):CmdText {

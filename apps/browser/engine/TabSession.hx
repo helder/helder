@@ -70,7 +70,7 @@ class TabSession {
 	final surface:SurfaceView;
 	final devtools:DevtoolsLauncher;
 	var relay:Null<DevtoolsRelay> = null;
-	// (Change Helder's "Fix this": the agent's link to this tab, DevtoolsRelay's scoped one)
+	// (Ask an agent's link to this tab, DevtoolsRelay's scoped one)
 	var fixRelay:Null<DevtoolsRelay> = null;
 	// (the page's last uncaught errors, as it reported them: untrusted text)
 	final errors:Array<String> = [];
@@ -535,23 +535,77 @@ class TabSession {
 		return activeProc == null || activePageId <= 0 ? null : {proc: activeProc, page: activePageId};
 	}
 
-	function openPageContextMenu():Void {
+	// (Developer mode and the search engine's name: the page menu's Ask an agent… and Search …)
+	var developer = false;
+	var searchName = "";
+
+	@:typescript public var onAskAgent:Null<Null<MenuTarget>->Void> = null;
+	@:typescript public var onSearch:Null<String->Void> = null;
+
+	@:typescript public function setMenu(developer:Bool, search:String):Void {
+		this.developer = developer;
+		searchName = search;
+	}
+
+	// (the right-click the browser saw, asked of the page it was in: that page's answer alone opens the menu)
+	var menuAsk:Null<{proc:SiteProcess, page:Int, at:Float}> = null;
+
+	static inline var MENU_WITHIN_S = 3.0;
+
+	function askMenu(lx:Float, ly:Float):Void {
+		menuAsk = null;
+		var hit = surface.hitSubSurface(lx, ly);
+		var f = hit == null ? null : iframes.get(hit.fid);
+		if (hit != null && f != null && !f.proc.dead) {
+			menuAsk = {proc: f.proc, page: f.pageId, at: haxe.Timer.stamp()};
+			f.proc.send(Protocol.cmdMenu(f.pageId, hit.x / zoom, hit.y / zoom));
+		} else if (activeProc != null && !activeProc.dead && activePageId > 0) {
+			menuAsk = {proc: activeProc, page: activePageId, at: haxe.Timer.stamp()};
+			activeProc.send(Protocol.cmdMenu(activePageId, lx / zoom, ly / zoom));
+		} else {
+			openPageContextMenu(null, null, 0);
+		}
+	}
+
+	function answered(proc:SiteProcess, page:Int, target:MenuTarget):Void {
+		var ask = menuAsk;
+		if (destroying || ask == null || ask.proc != proc || ask.page != page || haxe.Timer.stamp() - ask.at > MENU_WITHIN_S) return;
+		menuAsk = null;
+		openPageContextMenu(target, proc, page);
+	}
+
+	function openPageContextMenu(target:Null<MenuTarget>, proc:Null<SiteProcess>, page:Int):Void {
 		var ui = resolveUiWindow();
 		if (ui == null) return;
 		var win = ui.window;
 		var urlSnap = curUrl;
 		var hasSource = urlSnap != "" && urlSnap != "about:blank";
+		var items = PageMenu.of(target, historyAt > 0, historyAt >= 0 && historyAt < history.length - 1, hasSource, developer, searchName);
 		Async.launch(_ -> {
 			Async.yield();
 			if (destroying) return;
-			var items = hasSource ? ["Inspect", "View Page Source"] : ["Inspect"];
-			var pick = ContextMenu.popup(win, items);
-			if (destroying) return;
-			if (pick == 0) {
-				openDevtools();
-			} else if (pick == 1 && hasSource && onNewTab != null) {
-				var target = urlSnap.toLowerCase().startsWith("view-source:") ? urlSnap : "view-source:" + urlSnap;
-				onNewTab(target);
+			var pick = ContextMenu.popup(win, [for (i in items) i.label]);
+			if (destroying || pick < 0) return;
+			// (what the user chose: a copy it makes is theirs)
+			lastActAt = haxe.Timer.stamp();
+			var live = proc != null && !proc.dead && page > 0;
+			switch items[pick].action {
+				case "openLink" if (onNewTab != null): onNewTab(target.link);
+				case "copyLink": helder.app.os.Clipboard.write(win, target.link);
+				case "openImage" if (onNewTab != null): onNewTab(target.src);
+				case "copyImage": helder.app.os.Clipboard.write(win, target.src);
+				case "saveImage": DownloadManager.start(target.src, null);
+				case "search" if (onSearch != null): onSearch(~/\s+/g.replace(target.sel, " ").trim());
+				case "cut" | "copy" | "selectAll" if (live): proc.send(Protocol.cmdEdit(page, items[pick].action));
+				case "paste" if (live): helder.app.os.Clipboard.read(win, text -> if (!proc.dead) proc.send(Protocol.cmdEdit(page, "paste", text ?? "")));
+				case "back": back();
+				case "forward": forward();
+				case "reload": reload();
+				case "source" if (onNewTab != null):
+					onNewTab(urlSnap.toLowerCase().startsWith("view-source:") ? urlSnap : "view-source:" + urlSnap);
+				case "inspect": openDevtools();
+				case "ask" if (developer && onAskAgent != null): onAskAgent(target);
+				case _:
 			}
 		});
 	}
@@ -671,6 +725,7 @@ class TabSession {
 				}
 			},
 			onCopy: text -> if (activeProc == proc && activePageId == pageId) copied(text),
+			onMenu: target -> answered(proc, pageId, target),
 			onCursor: cursor -> {
 				if (destroying) return;
 				if (activeProc == proc && activePageId == pageId) {
@@ -885,6 +940,7 @@ class TabSession {
 				}
 			},
 			onCopy: copied,
+			onMenu: target -> answered(fProc, fPageId, target),
 			onCursor: cursor -> {
 				if (destroying) return;
 				if (focusedIframe == fid) applyCursor(cursor);
@@ -1195,7 +1251,7 @@ class TabSession {
 			lastActAt = haxe.Timer.stamp();
 			releasePressedButtons(1 << btn, lx, ly);
 			if (btn == 3 && wasRightDown && lastCrash == null && lx >= 0 && ly >= 0 && lx <= viewW && ly <= viewH) {
-				openPageContextMenu();
+				askMenu(lx, ly);
 			}
 		};
 		onCancel = e -> {

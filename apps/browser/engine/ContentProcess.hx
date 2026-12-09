@@ -851,6 +851,35 @@ class ContentProcess {
 					ps.auxPressedLink = null;
 					ps.lastDownMods = 0;
 				}
+			// (a right-click the browser saw: the page's contextmenu, then, unless it prevented it, what it was at)
+			case "menu":
+				inputPending = true;
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					bindPageStorage(ps);
+					var el = ps.page.contextMenu(cmd.x ?? 0.0, cmd.y ?? 0.0);
+					if (el != null) {
+						var base:String = @:privateAccess ps.page.view.options.url ?? ps.currentUrl;
+						var docBase = el.ownerDocument?.baseUrl() ?? "";
+						var target:Dynamic = MenuTarget.MenuTargets.of(el, docBase != "" && docBase != "about:blank" ? docBase : base, ps.page.selectedText());
+						target.t = "menu";
+						target.pid = ps.id;
+						emit(target);
+					}
+					wake();
+				}
+			// (the menu's Cut, Copy, Paste and Select All: clip, the clipboard's text with Paste)
+			case "edit":
+				inputPending = true;
+				var ps = pages.get(cmd.pid ?? 0);
+				var op:String = cmd.op ?? "";
+				if (ps != null && (op == "cut" || op == "copy" || op == "paste" || op == "selectAll")) {
+					bindPageStorage(ps);
+					ps.clip.text = cmd.clip;
+					ps.page.edit(op);
+					ps.clip.text = null;
+					wake();
+				}
 			case "wheel":
 				inputPending = true;
 				lastInputAt = haxe.Timer.stamp();

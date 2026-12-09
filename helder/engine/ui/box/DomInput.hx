@@ -25,7 +25,7 @@ class DomInput {
 	public static function pointerAt(type:String, x:Float, y:Float, b:Int, mods:helder.core.input.Mods, id:Int, pointerType:helder.core.input.PointerType, pressure:Float,
 			?related:EventTarget):MouseEvent {
 		var edge = StringTools.endsWith(type, "enter") || StringTools.endsWith(type, "leave");
-		var clicking = type == "click" || type == "auxclick";
+		var clicking = type == "click" || type == "auxclick" || type == "contextmenu";
 		var pressing = StringTools.endsWith(type, "down") || StringTools.endsWith(type, "up") || clicking;
 		var init:helder.engine.dom.PointerEvent.PointerEventInit = {
 			bubbles: !edge,
@@ -46,7 +46,7 @@ class DomInput {
 			pressure: pressure,
 			pointerType: cast pointerType,
 			isPrimary: id == 0,
-			detail: clicking ? 1 : 0
+			detail: clicking && type != "contextmenu" ? 1 : 0
 		};
 		return StringTools.startsWith(type, "mouse") ? new MouseEvent(type, init) : new PointerEvent(type, init);
 	}

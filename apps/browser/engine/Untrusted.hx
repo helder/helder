@@ -9,10 +9,10 @@ using StringTools;
 // as a String is memory read at the attacker's choice), the rest left out
 @:typescript
 class Untrusted {
-	static final STRINGS = words("t stage cursor handle file url title script icon from body ct key prev filename mime raw msg text kind method origin db op reason how");
+	static final STRINGS = words("t stage cursor handle file url title script icon from body ct key prev filename mime raw msg text kind method origin db op reason how tag eid cls path name link src sel");
 	static final INTS = words("pid seq rid nav bg res miss scripts errs els loadMs active total cid code id n fid sy dh");
 	static final FLOATS = words("w h s x y progress heapMb");
-	static final BOOLS = words("newTab nocache loading js cred");
+	static final BOOLS = words("newTab nocache loading js cred edit");
 
 	static function words(s:String):Map<String, Bool>
 		return [for (w in s.split(" ")) w => true];
@@ -73,10 +73,37 @@ class Untrusted {
 		}
 	}
 
+	// What a right-click was at (a "menu" message's fields, of their types already): each cut short, the
+	// addresses the page may open, the rest ""
+	@:typescript public static function target(msg:Dynamic, siteKey:String):MenuTarget {
+		function text(v:Null<String>, max:Int):String {
+			var line = ~/[\x00-\x1f\x7f]+/g.replace(v ?? "", " ");
+			return line.length > max ? line.substr(0, max) : line;
+		}
+		function url(v:Null<String>):String
+			return v != null && v.length <= 2000 && opens(v, siteKey) ? v : "";
+		var path = text(msg.path, 1000);
+		return {
+			tag: ~/^[a-z][a-z0-9-]{0,39}$/.match(msg.tag ?? "") ? msg.tag : "",
+			eid: text(msg.eid, 100),
+			cls: text(msg.cls, 200),
+			path: path.length > 400 ? "… " + path.substr(path.length - 400) : path,
+			name: text(msg.name, 120),
+			x: msg.x ?? 0.0,
+			y: msg.y ?? 0.0,
+			w: msg.w ?? 0.0,
+			h: msg.h ?? 0.0,
+			link: url(msg.link),
+			src: url(msg.src),
+			sel: text(msg.sel, 1000),
+			edit: msg.edit == true
+		};
+	}
+
 	// (what a scoped DevtoolsRelay passes on: the page's own domains)
 	static final PAGE_DOMAINS = words("Accessibility Animation CSS Console DOM DOMDebugger DOMSnapshot Debugger Emulation HeapProfiler Input Inspector LayerTree Log Memory Network Overlay Page Performance Profiler Runtime Schema");
 
-	// A message to a scoped DevtoolsRelay (Change Helder's agent): null, passed on to its page; else the answer
+	// A message to a scoped DevtoolsRelay (Ask an agent's): null, passed on to its page; else the answer
 	// refusing it (a session's: another target's; Target, Browser and the rest: beyond the page)
 	@:typescript public static function cdp(text:String):Null<String> {
 		var msg:Dynamic = try Json.parse(text) catch (_:Dynamic) null;

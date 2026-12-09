@@ -639,6 +639,15 @@ function startBrowser() {
 		saveSessionTabs();
 	}
 
+	function searchEngine() {
+		return SEARCH_ENGINES[engineIndex() % SEARCH_ENGINES.length] ?? SEARCH_ENGINES[0];
+	}
+
+	// (each tab's page menu: Search with the engine)
+	function syncMenus() {
+		for (const t of tabs()) t.view.setMenu(false, searchEngine().name);
+	}
+
 	function openTab(url?: string, js = initialJs) {
 		const vp = viewportBounds();
 		const session = new TabSession({
@@ -686,6 +695,8 @@ function startBrowser() {
 		session.onNewTab = linkUrl => {
 			openTab(linkUrl, initialJs);
 		};
+		session.onSearch = text => openTab(searchEngine().template + encodeURIComponent(text), initialJs);
+		session.setMenu(false, searchEngine().name);
 
 		holdTabWidth = false;
 		tabs([...tabs(), tab]);
@@ -757,8 +768,7 @@ function startBrowser() {
 					return;
 				}
 			}
-			const engine = SEARCH_ENGINES[engineIndex() % SEARCH_ENGINES.length] ?? SEARCH_ENGINES[0];
-			targetUrl = engine.template + encodeURIComponent(v);
+			targetUrl = searchEngine().template + encodeURIComponent(v);
 		}
 		const cur = activeTab();
 		if (!cur) {
@@ -1401,6 +1411,7 @@ function startBrowser() {
 								const next = (engineIndex() + 1) % SEARCH_ENGINES.length;
 								engineIndex(next);
 								BrowserStore.setItem("engine", String(next));
+								syncMenus();
 							}}
 							onTheme={t => {
 								themePref(t);

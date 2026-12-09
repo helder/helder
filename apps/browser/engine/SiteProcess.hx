@@ -23,6 +23,8 @@ typedef PageCallbacks = {
 	var onLink:(url:String, newTab:Bool, nav:Navigation) -> Void;
 	@:optional var onFrameNav:(key:String, url:String, prev:String) -> Void;
 	var onFind:(active:Int, total:Int) -> Void;
+	// what a right-click the browser asked about was at (none: the page prevented its menu)
+	@:optional var onMenu:(target:MenuTarget) -> Void;
 	var onDownload:(url:String, filename:String, mime:String) -> Void;
 	var onIframes:(frames:Array<IframeInfo>) -> Void;
 	var onErr:(msg:String) -> Void;
@@ -429,6 +431,8 @@ class SiteProcess {
 				if (cb.onFrameNav != null) cb.onFrameNav(msg.key ?? "", url, msg.prev ?? "");
 			case "find":
 				cb.onFind(msg.active ?? 0, msg.total ?? 0);
+			case "menu":
+				if (cb.onMenu != null) cb.onMenu(Untrusted.target(msg, siteKey));
 			case "download":
 				if (Untrusted.opens(url, siteKey)) cb.onDownload(url, msg.filename ?? "", msg.mime ?? "");
 			case "iframes":
