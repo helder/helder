@@ -10,6 +10,7 @@ follow V8's flags.
     bin/helder-js script.js             # .mjs, or a top-level import/export: a module
     node apps/js/test.mjs               # apps/js/test at every tier, against node
     node apps/js/compare.mjs [--ladder] # apps/js/bench against node, tier by tier
+    node apps/js/fuzz.mjs [--seed=N]    # seeded programs against node, differences shrunk
 
 ## Tiers
 
