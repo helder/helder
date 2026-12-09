@@ -978,26 +978,91 @@ class MirJit {
 		if (hasSideEffect && !loop) return rej('${b.name}:fx');
 		var live = Liveness.of(code, len, lc, spAt);
 
+		// (the op that pushed the value at stack position pos as op p sees it, in p's block: -1 when unknown)
+		var order = [for (p in 0...len) if (spAt[p] >= 0) p];
+		var orderAt = new Vector<Int>(len);
+		for (j in 0...order.length) orderAt[order[j]] = j;
+		function producer(p:Int, pos:Int):Int {
+			var k = orderAt[p];
+			while (!isHeader[order[k]] && --k >= 0) {
+				var q = order[k], op = code[q];
+				var pops = switch op {
+					case JsOp.push_num | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined | JsOp.null_
+						| JsOp.push_this | JsOp.get_var | JsOp.get_loc | JsOp.get_loc_check | JsOp.get_var_ref
+						| JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.get_loc_add_num
+						| JsOp.get_loc_sub_num | JsOp.get_loc_length | JsOp.get_loc_field | JsOp.get_this_field
+						| JsOp.get_loc_array_el | JsOp.fclosure | JsOp.object | JsOp.dup:
+						0;
+					case JsOp.array_from: code[q + 1];
+					case JsOp.define_field: 2;
+					case JsOp.neg | JsOp.plus | JsOp.inc | JsOp.dec | JsOp.not | JsOp.lnot | JsOp.get_field
+						| JsOp.get_field2 | JsOp.get_length:
+						1;
+					case JsOp.add | JsOp.sub | JsOp.mul | JsOp.div | JsOp.mod | JsOp.and | JsOp.or | JsOp.xor | JsOp.shl
+						| JsOp.sar | JsOp.shr | JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.eq | JsOp.neq | JsOp.strict_eq
+						| JsOp.strict_neq | JsOp.get_array_el | JsOp.get_array_el2:
+						2;
+					case JsOp.call: code[q + 1] + 1;
+					case JsOp.call_method | JsOp.call_constructor: code[q + 1] + 2;
+					case _: -1;
+				}
+				if (pops < 0) return -1;
+				if (spAt[q] - pops <= pos) return q;
+			}
+			return -1;
+		}
+		function fromLoc(p:Int, pos:Int):Int {
+			var q = producer(p, pos);
+			return q >= 0 && (code[q] == JsOp.get_loc || code[q] == JsOp.get_loc_check) ? code[q + 1] : -1;
+		}
 		// (a local read only as the object of an element or field access, `out[i] = s`: a ref, where the peek at
 		// the op after its get_loc sees only the index)
-		var order = [for (p in 0...len) if (spAt[p] >= 0) p];
-		for (j in 0...order.length) {
-			var p = order[j], sp = spAt[p];
+		for (p in order) {
+			var sp = spAt[p];
 			var pos = switch code[p] {
 				case JsOp.put_array_el: sp - 3;
 				case JsOp.get_array_el | JsOp.get_array_el2 | JsOp.put_field: sp - 2;
 				case JsOp.get_field | JsOp.get_field2 | JsOp.get_length: sp - 1;
 				case _: -1;
 			}
-			var k = j;
-			while (pos >= 0 && !isHeader[order[k]] && --k >= 0) {
-				var q = order[k], next = q + 1 + JsOp.SIZE[code[q]];
-				if (spAt[q] > pos || next >= len || spAt[next] <= pos) continue;
-				if ((code[q] == JsOp.get_loc || code[q] == JsOp.get_loc_check) && spAt[q] == pos)
-					setLocTy(code[q + 1], TY_REF);
-				break;
+			var s = pos >= 0 ? fromLoc(p, pos) : -1;
+			if (s >= 0) setLocTy(s, TY_REF);
+		}
+		// (a local written once, with `new Uint32Array(...)`: its element accesses check that kind alone, not
+		// dispatch on every kind, and read its elements as integers; a hint from the code, so still checked)
+		var taKindOf = new Vector<Int>(lc);
+		for (i in 0...lc) taKindOf[i] = i < b.argCount ? -1 : 0;
+		for (p in order) {
+			var op = code[p];
+			switch op {
+				case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
+					var s = code[p + 1];
+					if (s >= lc || taKindOf[s] != 0) { if (s < lc) taKindOf[s] = -1; continue; }
+					var q = producer(p, spAt[p] - 1), kind = -1;
+					if (q >= 0 && code[q] == JsOp.call_constructor) {
+						var c = producer(q, spAt[q] - code[q + 1] - 2);
+						if (c >= 0 && code[c] == JsOp.get_var) {
+							var gc:Dynamic = b.consts[code[c + 1]];
+							kind = switch Std.isOfType(gc, helder.js.eval.Resolve.GlobalCache) ? (gc : helder.js.eval.Resolve.GlobalCache).name : '' {
+								case 'Uint32Array': TypedArrays.UINT32;
+								case 'Int32Array': TypedArrays.INT32;
+								case 'Float64Array': TypedArrays.FLOAT64;
+								case 'Uint8Array': TypedArrays.UINT8;
+								case _: -1;
+							}
+						}
+					}
+					taKindOf[s] = kind;
+				case JsOp.inc_loc | JsOp.dec_loc | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.put_cell
+					| JsOp.put_cell_check | JsOp.put_cell_check_init | JsOp.set_cell:
+					if (code[p + 1] < lc) taKindOf[code[p + 1]] = -1;
+				case JsOp.add_loc_loc:
+					taKindOf[code[p + 1]] = -1;
+				case _:
 			}
 		}
+		function kindAt(s:Int):Int
+			return s >= 0 && s < lc && taKindOf[s] > 0 ? taKindOf[s] : 0;
 
 		// Per-block forward type inference for locals (never pollutes stkTy[sp] across unrelated PCs!)
 		var curStk = new Vector<Int>(ms + 4);
@@ -1627,7 +1692,7 @@ class MirJit {
 			}
 
 			// Array / TypedArray element read (handles JsArray.nums, JsArray.items, and JsTypedArray UINT32/INT32/FLOAT64/UINT8!)
-			function emitGetArrayElMir(blk:MBlock, arrV:Int, idxF:Int, wantRef:Bool, bail:MBlock):{blk:MBlock, val:Int, isRef:Bool} {
+			function emitGetArrayElMir(blk:MBlock, arrV:Int, idxF:Int, wantRef:Bool, bail:MBlock, kind = 0):{blk:MBlock, val:Int, isRef:Bool} {
 				var nnBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, arrV, i64Const(blk, 0)), nnBlk, bail);
 				var ti = load(nnBlk, I32, arrV, -8, 2, Opt.MConst);
@@ -1661,7 +1726,7 @@ class MirJit {
 
 				// Numeric read: JsArray.nums OR JsTypedArray (UINT32 / INT32 / FLOAT64 / UINT8)
 				var jsArrBlk = mf.newBlock(), taCheckBlk = mf.newBlock(), joinBlk = mf.newBlock();
-				br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), jsArrBlk, taCheckBlk);
+				br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), kind > 0 ? bail : jsArrBlk, taCheckBlk);
 
 				// JsArray.nums
 				var numsArr = load(jsArrBlk, I64, arrV, SlotsJit.offArrNums, 8, Opt.MHdr);
@@ -1690,8 +1755,17 @@ class MirJit {
 				var basePtr = bin(taDataOk, Add, I64, rawPtr, taOff);
 				var taKind = load(taDataOk, I32, arrV, SlotsJit.offTaKind, 4, Opt.MConst);
 				var idx64T = un(taDataOk, ZExt, I64, idxI);
+				if (kind > 0) {
+					var one = mf.newBlock();
+					br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, kind)), one, bail);
+					var v = kind == TypedArrays.UINT32 ? un(one, I2F, F64, un(one, ZExt, I64, load(one, I32, basePtr, 0, 4, Opt.MElem, false, idx64T, 4)))
+						: kind == TypedArrays.INT32 ? un(one, I2F, F64, load(one, I32, basePtr, 0, 4, Opt.MElem, false, idx64T, 4))
+						: kind == TypedArrays.FLOAT64 ? load(one, F64, basePtr, 0, 8, Opt.MElem, false, idx64T, 8)
+						: un(one, I2F, F64, load(one, I32, basePtr, 0, 1, Opt.MElem, false, idx64T, 1));
+					return {blk: one, val: v, isRef: false};
+				}
 
-				// UINT32 (5) | INT32 (4) | FLOAT64 (8) | UINT8 (1)
+				// UINT32 | INT32 | FLOAT64 | UINT8
 				var u32Blk = mf.newBlock(), notU32 = mf.newBlock();
 				br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, TypedArrays.UINT32)), u32Blk, notU32);
 				var u32v = un(u32Blk, I2F, F64, un(u32Blk, ZExt, I64, load(u32Blk, I32, basePtr, 0, 4, Opt.MElem, false, idx64T, 4)));
@@ -1718,7 +1792,7 @@ class MirJit {
 			}
 
 			// Array / TypedArray numeric element write (zero GC barriers!)
-			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock):MBlock {
+			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock, kind = 0):MBlock {
 				var nnBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, arrV, i64Const(blk, 0)), nnBlk, bail);
 				var ti = load(nnBlk, I32, arrV, -8, 2, Opt.MConst);
@@ -1730,7 +1804,7 @@ class MirJit {
 				br(nnBlk, cmp(nnBlk, FEq, idxF, idxBack), exactBlk, bail);
 
 				var jsArrBlk = mf.newBlock(), taCheckBlk = mf.newBlock(), joinBlk = mf.newBlock();
-				br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), jsArrBlk, taCheckBlk);
+				br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), kind > 0 ? bail : jsArrBlk, taCheckBlk);
 
 				// JsArray.nums write (guard !NOT_EXTENSIBLE && arrayShapeId)
 				var numsArr = load(jsArrBlk, I64, arrV, SlotsJit.offArrNums, 8, Opt.MHdr);
@@ -1759,6 +1833,17 @@ class MirJit {
 				var basePtr = bin(taDataOk, Add, I64, rawPtr, taOff);
 				var taKind = load(taDataOk, I32, arrV, SlotsJit.offTaKind, 4, Opt.MConst);
 				var idx64T = un(taDataOk, ZExt, I64, idxI);
+				if (kind > 0) {
+					var one = mf.newBlock();
+					br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, kind)), one, bail);
+					if (kind == TypedArrays.FLOAT64) store(one, basePtr, valF, 0, 8, Opt.MElem, idx64T, 8);
+					else {
+						var w = un(one, Trunc, I32, un(one, F2I, I64, valF));
+						var size = kind == TypedArrays.UINT8 ? 1 : 4;
+						store(one, basePtr, w, 0, size, Opt.MElem, idx64T, size);
+					}
+					return one;
+				}
 
 				var u32Blk = mf.newBlock(), notU32 = mf.newBlock();
 				br(taDataOk, cmp(taDataOk, CEq, taKind, i32Const(taDataOk, TypedArrays.UINT32)), u32Blk, notU32);
@@ -3033,7 +3118,8 @@ class MirJit {
 							idxF = readVar(lc + sp - 1);
 							wantRef = wantRefArrayEl(next, sp - 1);
 						}
-						var r = emitGetArrayElMir(curB, arrV, idxF, wantRef, bail);
+						var kind = kindAt(op == JsOp.get_loc_array_el ? code[p + 1] : fromLoc(p, sp - 2));
+						var r = emitGetArrayElMir(curB, arrV, idxF, wantRef, bail, kind);
 						curB = r.blk;
 						if (op == JsOp.get_loc_array_el) { writeVar(lc + sp, r.val, r.isRef); sp++; }
 						else if (op == JsOp.get_array_el2) { writeVar(lc + sp - 1, r.val, r.isRef); }
@@ -3047,7 +3133,7 @@ class MirJit {
 							var arrV = readVar(lc + sp - 3);
 							var idxF = readVar(lc + sp - 2);
 							var valF = readVar(lc + sp - 1);
-							curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail);
+							curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail, kindAt(fromLoc(p, sp - 3)));
 							sp -= 3;
 						}
 					case JsOp.put_array_el_loc_num:
@@ -3056,7 +3142,7 @@ class MirJit {
 						var arrV = readVar(code[p + 1]);
 						var idxF = f64Const(curB, b.numConsts[code[p + 2]]);
 						var valF = readVar(lc + sp - 1);
-						curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail);
+						curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail, kindAt(code[p + 1]));
 						sp--;
 					case JsOp.goto_:
 						jmp(curB, pcToBlk.get(code[p + 1]));
@@ -3241,6 +3327,7 @@ class MirJit {
 		}
 		// (a join whose ways all bring one value: that value, not a phi the register allocator moves on each way)
 		hxmc.Ssa.trivialPhis(mf.vals, made);
+		IntForm.run(mf);
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		if (hasGcCall && !loop) return rej('${b.name}:gc');
