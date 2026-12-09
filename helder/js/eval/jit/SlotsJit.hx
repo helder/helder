@@ -332,7 +332,9 @@ class SlotsJit {
 	static inline var RT_HEAD_JS_ARRAY = 71;
 	static inline var RT_HEAD_NUMS = 72;
 	static inline var RT_EMPTY_NUMS = 73;
-	static inline var RT_COUNT = 74;
+	static inline var RT_STUB_CALL_CTOR = 74;
+	static inline var RT_H_CALL_CTOR_NF = 75;
+	static inline var RT_COUNT = 76;
 
 	// The shared roots at X26: [undef, UNINIT, globalObject, frames, currentRealm, Shapes.string, StringProto, lookupMeta,
 	// lookupKeys, ArrayProto, ObjectProto, Shapes.object, "", typeof's answers from SH_TYPEOF, an array iterator's next]
@@ -340,7 +342,9 @@ class SlotsJit {
 	static inline var SH_ARRAY_NEXT = 20;
 	static inline var SH_ADDS = 21;
 	static inline var SH_ARRAY = 22;
-	static inline var SHARED = 184;
+	// (the shape of a function whose first key is its data `prototype`: stubCallCtor's `this` takes s0's)
+	static inline var SH_CTOR_SHAPE = 23;
+	static inline var SHARED = 192;
 	static final typeofNames = ["undefined", "object", "boolean", "number", "string", "function", "symbol"];
 	// (the transitions keyed puts took: [shape, key, the shape after, -] by the key's hash and the shape's id)
 	static inline var ADDS = 4096;
@@ -439,6 +443,9 @@ class SlotsJit {
 	static final offFnDomKind:Int = small(Struct.fieldOffset((null : JsFunction), "domKind"));
 	static final offFnDomOff:Int = small(Struct.fieldOffset((null : JsFunction), "domOff"));
 	static final offFnCode:Int = Struct.fieldOffset((null : JsFunction), "code");
+	static final offFnKind:Int = small(Struct.fieldOffset((null : JsFunction), "kind"));
+	static final offFnAlloc:Int = Struct.fieldOffset((null : JsFunction), "alloc");
+	static final offFnParent:Int = Struct.fieldOffset((null : JsFunction), "parent");
 	static final offFnBoundFn:Int = Struct.fieldOffset((null : JsFunction), "boundFn");
 	static final offFnBoundSelf:Int = Struct.fieldOffset((null : JsFunction), "boundSelf");
 	static final offFnBoundArgs:Int = Struct.fieldOffset((null : JsFunction), "boundArgs");
@@ -577,14 +584,15 @@ class SlotsJit {
 		var stubEq = emitStubEq(), stubPrim = emitStubGetFieldPrim();
 		var stubCall = emitStubCall(false);
 		var stubCallMethod = emitStubCall(true);
+		var stubCallCtor = emitStubCall(true, true);
 		var stubTypeof = emitStubTypeof(), stubAdd = emitStubAdd(), stubForOf = emitStubForOfNext(), stubClosure = emitStubClosure();
 		var stubArray = emitStubArray();
 		if (JitStats.on) {
-			var all = [stubEnter, stubFrame, stubCell, stubObject, stubTruth, stubForIn, stubWB, stubGet, stubPut, stubGetArr, stubPutArr, stubGetVar, stubDefine, stubEq, stubPrim, stubCall, stubCallMethod, stubTypeof, stubAdd, stubForOf, stubClosure, stubArray];
+			var all = [stubEnter, stubFrame, stubCell, stubObject, stubTruth, stubForIn, stubWB, stubGet, stubPut, stubGetArr, stubPutArr, stubGetVar, stubDefine, stubEq, stubPrim, stubCall, stubCallMethod, stubCallCtor, stubTypeof, stubAdd, stubForOf, stubClosure, stubArray];
 			var names = "enter frame cell object truth forIn wb get put getArr putArr getVar define eq prim call callMethod typeof add forOf closure array".split(" ");
 			stubsAt = [for (i in 0...all.length) names[i] + "@" + StringTools.hex(all[i].diff(stubEnter).toInt())].join(" ");
 		}
-		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull() || stubFrame.isNull() || stubTypeof.isNull() || stubAdd.isNull() || stubForOf.isNull() || stubClosure.isNull() || stubArray.isNull())
+		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull() || stubCallCtor.isNull() || stubFrame.isNull() || stubTypeof.isNull() || stubAdd.isNull() || stubForOf.isNull() || stubClosure.isNull() || stubArray.isNull())
 			return false;
 		rt[RT_STUB_TYPEOF] = stubTypeof;
 		rt[RT_STUB_ADD] = stubAdd;
@@ -620,6 +628,8 @@ class SlotsJit {
 		rt[RT_STUB_GET_VAR] = stubGetVar;
 		rt[RT_STUB_CALL] = stubCall;
 		rt[RT_STUB_CALL_METHOD] = stubCallMethod;
+		rt[RT_STUB_CALL_CTOR] = stubCallCtor;
+		rt[RT_H_CALL_CTOR_NF] = Mem.sym("sj_call_ctor_nf");
 		rt[RT_H_GET_FIELD] = Mem.sym("sj_get_field");
 		rt[RT_H_PUT_FIELD] = Mem.sym("sj_put_field");
 		rt[RT_H_GET_ARRAY_EL] = Mem.sym("sj_get_array_el");
@@ -3503,7 +3513,9 @@ class SlotsJit {
 		a.ret();
 	}
 
-	static function emitStubCall(isMethod:Bool):Ptr {
+	// isCtor: `new fn(args)`, [fn, newTarget, args] (a plain function as its own newTarget, `this` a new object of
+	// its prototype, what it returns where that is an object)
+	static function emitStubCall(isMethod:Bool, isCtor = false):Ptr {
 		var a = new Arm64();
 		var slowLbl = a.newLabel();
 		var haveSelfLbl = a.newLabel();
@@ -3522,11 +3534,31 @@ class SlotsJit {
 		a.tbzX(Arm64.X11, 2, slowLbl); // TF_JSFN
 		a.ldrWByte(Arm64.X11, Arm64.X10, offObjBits);
 		a.tbnzX(Arm64.X11, proxyBit, slowLbl);
+		if (isCtor) {
+			// (fn is its own newTarget, a plain function)
+			a.subXImm(Arm64.X9, Arm64.X1, 2);
+			a.ldrbIdx(Arm64.X11, Arm64.X21, Arm64.X9);
+			a.cbnzW(Arm64.X11, slowLbl);
+			a.ldrXIdx(Arm64.X11, Arm64.X19, Arm64.X9);
+			a.cmpX(Arm64.X11, Arm64.X10);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			// (a plain function, or a class without a parent whose instances are plain objects)
+			var plainLbl = a.newLabel();
+			a.ldrWByte(Arm64.X11, Arm64.X10, offFnKind);
+			a.cbzW(Arm64.X11, plainLbl);
+			a.cmpWImm(Arm64.X11, JsFunction.BASE);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrXByte(Arm64.X11, Arm64.X10, offFnAlloc);
+			a.cbnzX(Arm64.X11, slowLbl);
+			a.ldrXByte(Arm64.X11, Arm64.X10, offFnParent);
+			a.cbnzX(Arm64.X11, slowLbl);
+			a.bind(plainLbl);
+		}
 
 		// 2. X11 = cc = jfn.code (non-null -> interpreted), same realm as caller (works in main realm AND iframes!)
 		var nativeLbl = a.newLabel();
 		a.ldrXByte(Arm64.X11, Arm64.X10, offFnCode);
-		a.cbzX(Arm64.X11, nativeLbl);
+		a.cbzX(Arm64.X11, isCtor ? slowLbl : nativeLbl);
 		a.ldrXByte(Arm64.X12, Arm64.X11, offClosureRealm);
 		a.ldrX(Arm64.X13, Arm64.X26, 4); // currentRealm from sharedMeta
 		a.cmpX(Arm64.X12, Arm64.X13);
@@ -3542,7 +3574,7 @@ class SlotsJit {
 		a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo); // X14 = off-heap info
 		a.ldrW(Arm64.X15, Arm64.X14, 7); // flags at +28
 		a.tbnzX(Arm64.X15, 0, slowLbl);  // needArgs != 0 -> slow
-		a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor != 0 -> slow (must throw without new)
+		if (!isCtor) a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor != 0 -> slow (must throw without new)
 		a.tbnzX(Arm64.X15, 3, slowLbl);  // hasMir != 0 -> dispatch via runAt -> MirJit.run
 
 		// 3b. Feedback-baked specialization countdown (before haveSelfLbl so fn.call/apply never bail with mutated X0/X1)
@@ -3555,7 +3587,25 @@ class SlotsJit {
 		a.bind(budgetOkLbl);
 
 		// 4. Compute cself in X4
-		if (!isMethod) {
+		if (isCtor) {
+			// (its prototype: s0 where fn has the shape seen with `prototype` first; an object, else the slow path)
+			a.ldrXByte(Arm64.X13, Arm64.X10, offObjShape);
+			a.ldrX(Arm64.X9, Arm64.X26, SH_CTOR_SHAPE);
+			a.cmpX(Arm64.X13, Arm64.X9);
+			a.bCond(Arm64.COND_NE, slowLbl);
+			a.ldrXByte(Arm64.X13, Arm64.X10, offObjS0);
+			a.cbzX(Arm64.X13, slowLbl);
+			a.ldurH(Arm64.X9, Arm64.X13, -8);
+			a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X9);
+			a.tbzX(Arm64.X9, 0, slowLbl); // TF_JSOBJ
+			emitAlloc(a, Arm64.X4, Arm64.X9, 72, slowLbl);
+			a.ldrX(Arm64.X9, Arm64.X24, RT_HEAD_OBJECT);
+			a.subXImm(Arm64.X6, Arm64.X4, 8);
+			a.strX(Arm64.X9, Arm64.X6, 0);
+			a.strXByte(Arm64.X13, Arm64.X4, offObjProto);
+			a.ldrX(Arm64.X9, Arm64.X26, 11); // Shapes.object
+			a.strXByte(Arm64.X9, Arm64.X4, offObjShape);
+		} else if (!isMethod) {
 			var useUndefLbl = a.newLabel();
 			a.tbnzX(Arm64.X15, 1, useUndefLbl); // strict || isArrow -> undef
 			a.ldrX(Arm64.X4, Arm64.X26, 2);     // globalObject
@@ -3588,6 +3638,7 @@ class SlotsJit {
 		//     Zero Frame, zero Run.depth/top, zero Haxe bridge (~4 ns/call).
 		//     Atomic bailout (status < 0) restores regs and falls through to SlotsJit fast path.
 		var notMirLeafLbl = a.newLabel();
+		if (isCtor) a.b(notMirLeafLbl);
 		a.tbzX(Arm64.X15, 4, notMirLeafLbl);
 		a.ldrW(Arm64.X9, Arm64.X14, 4);      // argCount at +16
 		a.cmpW(Arm64.X0, Arm64.X9);          // exact argc == argCount
@@ -3719,6 +3770,11 @@ class SlotsJit {
 		a.strX(Arm64.X10, Arm64.X5, 4); // fn
 		a.orrXShift(Arm64.X13, Arm64.X1, Arm64.X17, 10);
 		a.orrXShift(Arm64.X13, Arm64.X13, Arm64.X2, 20);
+		// (bit 32: a construction, its new.target the function)
+		if (isCtor) {
+			a.movzX(Arm64.X9, 1, 2);
+			a.orrXShift(Arm64.X13, Arm64.X13, Arm64.X9, 0);
+		}
 		a.strX(Arm64.X13, Arm64.X5, 5); // at: argStartSlot | dstSlot << 10 | pc << 20
 
 		// Save caller registers on the ARM64 stack (ZERO GC pointers!)
@@ -3773,6 +3829,28 @@ class SlotsJit {
 		a.cbnzX(Arm64.X16, madeLbl);
 		a.bind(retLbl);
 		a.ldrX(Arm64.X1, Arm64.SP, 8); // dstSlot at [SP, #64]
+		if (isCtor) {
+			// (what it returns where that is an object, else `this`, from its meta entry, which the GC keeps)
+			var selfLbl = a.newLabel(), objLbl = a.newLabel();
+			a.cmpWImm(Arm64.X0, 1);
+			a.bCond(Arm64.COND_EQ, selfLbl);
+			a.lsrWImm(Arm64.X9, Arm64.X0, 2);
+			a.ldrbIdx(Arm64.X10, Arm64.X21, Arm64.X9);
+			a.cbnzW(Arm64.X10, selfLbl);
+			a.ldrXIdx(Arm64.X11, Arm64.X19, Arm64.X9);
+			a.cbzX(Arm64.X11, selfLbl);
+			a.ldurH(Arm64.X12, Arm64.X11, -8);
+			a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X12);
+			a.tbnzX(Arm64.X12, 0, objLbl); // TF_JSOBJ
+			a.bind(selfLbl);
+			a.ldrX(Arm64.X11, Arm64.X23, 3);
+			a.bind(objLbl);
+			a.ldpOff(Arm64.X19, Arm64.X20, 16);
+			a.ldpOff(Arm64.X21, Arm64.X22, 32);
+			a.strXIdx(Arm64.X11, Arm64.X19, Arm64.X1);
+			a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X1);
+			a.b(finishLbl);
+		}
 
 		a.cmpWImm(Arm64.X0, 1);
 		a.bCond(Arm64.COND_EQ, retUndefLbl);
@@ -4422,9 +4500,9 @@ class SlotsJit {
 			a.ret();
 		}
 
-		// Slow path: tail-call sj_call / sj_call_method(f, argc, argStartSlot, pc)
+		// Slow path: tail-call sj_call / sj_call_method / sj_call_ctor_nf(f, argc, argStartSlot, pc)
 		a.bind(slowLbl);
-		if (isMethod) {
+		if (isMethod && !isCtor) {
 			// If fn.call adjusted X0/X1 before a meta/Slots/depth bailout, restore them!
 			var normalSlowLbl = a.newLabel();
 			a.subX(Arm64.X9, Arm64.X1, Arm64.X17);
@@ -4439,7 +4517,7 @@ class SlotsJit {
 		a.movX(Arm64.X1, Arm64.X0);
 		a.movX(Arm64.X0, Arm64.X23);
 		a.movW(Arm64.X4, Arm64.X28);
-		a.ldrX(Arm64.X15, Arm64.X24, isMethod ? RT_H_CALL_METHOD : RT_H_CALL);
+		a.ldrX(Arm64.X15, Arm64.X24, isCtor ? RT_H_CALL_CTOR_NF : isMethod ? RT_H_CALL_METHOD : RT_H_CALL);
 		a.br(Arm64.X15);
 
 		var words = a.finish();
@@ -4851,7 +4929,7 @@ class SlotsJit {
 				frames[d] = nf = new Frame();
 				nf.depth = d;
 			}
-			nf.set(fn, c, base, Mem.getRef(at, 24), u, null);
+			nf.set(fn, c, base, Mem.getRef(at, 24), newTargetAt(at), null);
 			nf.S = f.S;
 			nf.savedTop = Run.top;
 			if (nf.caller != f) nf.caller = f;
@@ -4864,6 +4942,10 @@ class SlotsJit {
 		}
 		return f;
 	}
+
+	// (a call run without a Frame: the function where stubCallCtor marked a construction, else undefined)
+	static inline function newTargetAt(meta:Ptr):Dynamic
+		return Mem.getI32(meta, 44) & 1 != 0 ? Mem.getRef(meta, 32) : Lib.undef();
 
 	// (a call's Frame made: its meta entry's)
 	static inline function made(meta:Ptr):Bool
@@ -4926,6 +5008,18 @@ class SlotsJit {
 		f.pc = pc;
 		f.sp = f.base + argStartSlot - 2;
 		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, true);
+	}
+
+	// (stubCallCtor's slow path: the shape of a plain function whose first key is its data `prototype` for its fast
+	// path, then sj_call_ctor's)
+	@:keep @:hxmc.export("sj_call_ctor_nf")
+	static function hjCallCtorNf(meta:Ptr, argc:Int, argStartSlot:Int, pc:Int, base:Int):Void {
+		var fn:Dynamic = Slots.tags[base + argStartSlot - 2] ? null : Slots.refs[base + argStartSlot - 2];
+		if (Std.isOfType(fn, JsFunction)) {
+			var s = (fn : JsFunction).shape;
+			if (s != ctorShape && s.keys.length > 0 && s.keys[0] == "prototype" && s.attrs[0] & Attr.ACCESSOR == 0) ctorShape = s;
+		}
+		hjCallCtor(frameAt(meta), argc, argStartSlot, pc);
 	}
 
 	@:keep @:hxmc.export("sj_call_ctor")
@@ -5254,11 +5348,10 @@ class SlotsJit {
 				}
 			case Op.special_object:
 				if (a0 == Special.ARGUMENTS || a0 == Special.MAPPED_ARGUMENTS || a0 == Special.GIVEN_ARGUMENTS) return false;
-				// (a call made in compiled code is no construction: its new.target is undefined)
 				var f:Frame = Mem.getRef(meta, 0);
 				var v:Dynamic = a0 == Special.VAR_OBJECT ? new JsObject(null)
 					: a0 == Special.THIS_FUNC ? (f != null ? f.fn : Mem.getRef(meta, 32))
-					: a0 == Special.NEW_TARGET ? (f != null ? f.newTarget : Lib.undef())
+					: a0 == Special.NEW_TARGET ? (f != null ? f.newTarget : newTargetAt(meta))
 					: closureAt(meta).home;
 				T[i] = false;
 				S[i] = v;
@@ -5279,7 +5372,7 @@ class SlotsJit {
 				return !T[i - 3] && Run.jitClosesNothing(S[i - 3]);
 			case Op.check_ctor:
 				var f:Frame = Mem.getRef(meta, 0);
-				return f != null && !Lib.same(f.newTarget, Lib.undef());
+				return !Lib.same(f != null ? f.newTarget : newTargetAt(meta), Lib.undef());
 			case _:
 				return false;
 		}
@@ -7264,7 +7357,7 @@ class SlotsJit {
 
 				case Op.call_constructor:
 					var argc = code[pc++];
-					helper(RT_H_CALL_CTOR, argc, lc + sp - argc, pc);
+					stub0(RT_STUB_CALL_CTOR, argc, lc + sp - argc, pc);
 
 				case Op.add | Op.sub | Op.mul | Op.div:
 					var sa = lc + sp - 2, sb = lc + sp - 1;
@@ -7857,7 +7950,10 @@ class SlotsJit {
 		Mem.setRef(at, SH_ARRAY_NEXT * 8, Builtins.stepping.length > 0 ? Builtins.stepping[0] : null);
 		Mem.setRef(at, SH_ADDS * 8, adds);
 		Mem.setRef(at, SH_ARRAY * 8, arrayTemplate);
+		Mem.setRef(at, SH_CTOR_SHAPE * 8, ctorShape);
 	}
+
+	static var ctorShape:Dynamic = null;
 
 	// Execute a SlotsJit-compiled function at `entryPtr` (or fastEntry when entryPtr is null).
 	public static function runAt(f:Frame, entryPtr:Ptr):Bool {

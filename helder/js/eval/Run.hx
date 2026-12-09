@@ -1995,7 +1995,7 @@ class Run {
 						var jfn:JsFunction = cast stack[argStart - 2];
 						var target:Dynamic = stack[argStart - 1];
 						var cc:Closure = jfn.code;
-						if (cc != null && jfn == target && jfn.kind >= JsFunction.PLAIN && jfn.bits & JsObject.PROXY == 0 && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
+						if (cc != null && jfn == target && jfn.kind != JsFunction.METHOD && jfn.bits & JsObject.PROXY == 0 && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
 							if (depth >= MAX_DEPTH) {
 								f.pc = pc;
 								f.sp = sp;
@@ -2049,7 +2049,7 @@ class Run {
 					f.pc = pc;
 					f.sp = sp;
 					var fn:Dynamic = boxAt(stack, nums, tags, argStart - 2), target:Dynamic = boxAt(stack, nums, tags, argStart - 1);
-					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind >= JsFunction.PLAIN && (fn : JsFunction).bits & JsObject.PROXY == 0 ? invoke(fn, u, stack, nums, tags, argStart, n, target)
+					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind != JsFunction.METHOD && (fn : JsFunction).bits & JsObject.PROXY == 0 ? invoke(fn, u, stack, nums, tags, argStart, n, target)
 						: Lib.construct(fn, slice(stack, nums, tags, argStart, n), target);
 					sp = pushVal(stack, nums, tags, argStart - 2, r);
 				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
@@ -4330,7 +4330,7 @@ class Run {
 			var jfn:JsFunction = cast stack[argStart - 2];
 			var target:Dynamic = stack[argStart - 1];
 			var cc:Closure = jfn.code;
-			if (cc != null && jfn == target && jfn.kind >= JsFunction.PLAIN && jfn.bits & JsObject.PROXY == 0 && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
+			if (cc != null && jfn == target && jfn.kind != JsFunction.METHOD && jfn.bits & JsObject.PROXY == 0 && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
 				if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 				var cb = cc.code;
 				if (cb.code == null) Resolve.ensureCompiled(cb);
@@ -4356,7 +4356,7 @@ class Run {
 			}
 		}
 		var fn:Dynamic = boxAt(stack, nums, tags, argStart - 2), target:Dynamic = boxAt(stack, nums, tags, argStart - 1);
-		var r:Dynamic = interpreted(fn) && fn == target && (fn : JsFunction).kind >= JsFunction.PLAIN && (fn : JsFunction).bits & JsObject.PROXY == 0
+		var r:Dynamic = interpreted(fn) && fn == target && (fn : JsFunction).kind != JsFunction.METHOD && (fn : JsFunction).bits & JsObject.PROXY == 0
 			? invoke(fn, u, stack, nums, tags, argStart, argc, target)
 			: Lib.construct(fn, slice(stack, nums, tags, argStart, argc), target);
 		storeVal(stack, nums, tags, dst, r);
