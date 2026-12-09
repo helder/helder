@@ -17,6 +17,8 @@ typedef LocalBuild = {
 	var builtAt:String;
 	// (its base is older than the build that runs)
 	var older:Bool;
+	// the page it was asked from ("": none), to try again on
+	var url:String;
 }
 
 typedef LocalState = {
@@ -30,6 +32,8 @@ typedef LocalState = {
 	var canGoBack:Bool;
 	// the last switch didn't start: this is the build from before it
 	var failed:Bool;
+	// the page the build was asked from ("": none)
+	var url:String;
 }
 
 // Ask an agent (Settings' Developer mode): the folders this browser hands a
@@ -47,12 +51,12 @@ class LocalBuilds {
 
 	static var bootState:Null<LocalState> = null;
 
-	// a new folder to build into, remembered
-	@:typescript public static function begin():String {
+	// a new folder to build into, remembered with the page it is asked from
+	@:typescript public static function begin(url:String):String {
 		var dir = Path.join([UpdateChecker.stagingDir(), 'helder-build-${BuildInfo.sha()}-${Entropy.bytes(16).toHex()}']);
 		FileSystem.createDirectory(dir);
 		var list = folders();
-		list.push({path: dir, at: Date.now().getTime(), seen: ""});
+		list.push({path: dir, at: Date.now().getTime(), seen: "", url: url});
 		save(list);
 		return dir;
 	}
@@ -75,6 +79,7 @@ class LocalBuilds {
 			if (key == f.seen) continue;
 			f.seen = key;
 			found = b;
+			found.url = f.url;
 			break;
 		}
 		save(list);
@@ -86,6 +91,7 @@ class LocalBuilds {
 		if (Sys.systemName() != "Mac") return "Switching to a local build works on macOS for now";
 		if (!Lambda.exists(folders(), f -> f.path == folder)) return "Not a folder this browser handed out";
 		var b = read(folder), app = appIn(folder);
+		if (b != null) for (f in folders()) if (f.path == folder) b.url = f.url;
 		if (b == null || app == null) return "The build is incomplete";
 		if (UpdateChecker.bundle() == null || !UpdateChecker.replaceable()) return "Only an installed Helder Browser.app can switch builds";
 		var dir = buildsDir(), incoming = '$dir/incoming.app';
@@ -125,7 +131,8 @@ class LocalBuilds {
 			base: running ? local.base ?? "" : "",
 			changes: running && Std.isOfType(local.changes, Array) ? [for (c in (local.changes : Array<Dynamic>)) Std.string(c)] : [],
 			canGoBack: running && FileSystem.exists('${buildsDir()}/official.app'),
-			failed: failed
+			failed: failed,
+			url: running && Std.isOfType(local.url, String) ? local.url : ""
 		};
 	}
 
@@ -169,7 +176,8 @@ class LocalBuilds {
 			changes: changes,
 			dirty: j.dirty == true,
 			builtAt: Std.isOfType(j.builtAt, String) ? j.builtAt : "",
-			older: baseTime > 0 && BuildInfo.commitTime() > 0 && baseTime < BuildInfo.commitTime()
+			older: baseTime > 0 && BuildInfo.commitTime() > 0 && baseTime < BuildInfo.commitTime(),
+			url: ""
 		};
 	}
 
@@ -180,17 +188,17 @@ class LocalBuilds {
 	}
 
 	// the remembered folders, those older than two days forgotten
-	static function folders():Array<{path:String, at:Float, seen:String}> {
+	static function folders():Array<{path:String, at:Float, seen:String, url:String}> {
 		var list:Array<Dynamic> = parse(BrowserStore.getItem("buildFolders")) ?? [];
 		var now = Date.now().getTime();
 		return [
 			for (f in list)
 				if (Std.isOfType(f.path, String) && Std.isOfType(f.at, Float) && now - f.at < KEEP_MS)
-					{path: f.path, at: f.at, seen: Std.isOfType(f.seen, String) ? f.seen : ""}
+					{path: f.path, at: f.at, seen: Std.isOfType(f.seen, String) ? f.seen : "", url: Std.isOfType(f.url, String) ? f.url : ""}
 		];
 	}
 
-	static function save(list:Array<{path:String, at:Float, seen:String}>)
+	static function save(list:Array<{path:String, at:Float, seen:String, url:String}>)
 		BrowserStore.setItem("buildFolders", Json.stringify(list));
 
 	static function buildsDir():String {

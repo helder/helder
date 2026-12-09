@@ -3,7 +3,7 @@ import { BuildInfo } from "./engine/BuildInfo.hx";
 import type { LocalState } from "./engine/LocalBuilds.hx";
 import { agentPrompt } from "./types";
 
-const official: LocalState = { running: false, head: "", branch: "", base: "", changes: [], canGoBack: false, failed: false };
+const official: LocalState = { running: false, head: "", branch: "", base: "", changes: [], canGoBack: false, failed: false, url: "" };
 
 describe("agentPrompt", () => {
 	test("names the commit, the folder and the request", () => {

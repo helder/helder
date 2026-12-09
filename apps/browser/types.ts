@@ -178,7 +178,7 @@ export function agentPrompt(folder: string, local: LocalState, page?: PageContex
 		lines.push(`"""`);
 		if (page.devtools)
 			lines.push(
-				`DevTools of that tab alone (Chrome DevTools Protocol; closes in 30 minutes, or when a local build arrives): ${page.devtools}`
+				`DevTools of that tab alone (Chrome DevTools Protocol; open until a local build arrives or the tab closes): ${page.devtools}`
 			);
 	}
 	const asked = request.trim() || (page && !page.element ? "Fix this." : "");

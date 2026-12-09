@@ -194,6 +194,8 @@ function startBrowser() {
 	const askCopied = signal(false);
 	const showChanges = signal(false);
 	const localBar = signal(localState.running);
+	// (just switched to a build asked from a page: the bar says to try it again there)
+	const retrying = localState.running && localState.url !== "" && BrowserStore.getItem("restoreOnce") === "1";
 
 	let holdTabWidth = false;
 	let widenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -334,11 +336,10 @@ function startBrowser() {
 		}, 6000);
 	}
 
-	// (the tabs whose agent link is open, each closed after 30 minutes or when a local build arrives)
-	const fixRelays = new Map<Tab, ReturnType<typeof setTimeout>>();
+	// (the tabs whose agent link is open, each until a local build arrives or the tab closes: an agent's look
+	// at the page can outlast any fixed time)
+	const fixRelays = new Set<Tab>();
 	function closeFixRelay(tab: Tab) {
-		const timer = fixRelays.get(tab);
-		if (timer != null) clearTimeout(timer);
 		fixRelays.delete(tab);
 		tab.view.closeFixRelay();
 	}
@@ -381,7 +382,7 @@ function startBrowser() {
 		const tab = ask.tab;
 		let folder = "";
 		try {
-			folder = LocalBuilds.begin();
+			folder = LocalBuilds.begin(tab ? tab.crash()?.url || tab.state().url : "");
 		} catch (e) {
 			showNotice(`Could not make a build folder: ${e}`, true);
 			return;
@@ -390,7 +391,7 @@ function startBrowser() {
 		if (tab) {
 			closeFixRelay(tab);
 			devtools = tab.state().pid > 0 && tab.crash() == null ? tab.view.openFixRelay() : "";
-			if (devtools) fixRelays.set(tab, setTimeout(() => closeFixRelay(tab), 30 * 60 * 1000));
+			if (devtools) fixRelays.add(tab);
 		}
 		if (LocalBuilds.copy(agentPrompt(folder, localState, askContext(tab, ask.element, devtools), askText()))) askCopied(true);
 		else showNotice("Could not copy the prompt", true);
@@ -1386,7 +1387,7 @@ function startBrowser() {
 					<Show when={localBar()}>
 						<div id="local-build-bar" class={styles.localBar}>
 							<span class={styles.localBarText}>
-								{`Local build · ${localState.head.slice(0, 7)}${localState.branch ? ` · ${localState.branch}` : ""}`}
+								{`Local build · ${localState.head.slice(0, 7)}${localState.branch ? ` · ${localState.branch}` : ""}${retrying ? " · try it again" : ""}`}
 							</span>
 							<Show when={localState.canGoBack}>
 								<button class={styles.localBarBtn} onClick={backToOfficial}>
@@ -1742,12 +1743,15 @@ function startBrowser() {
 		for (const u of savedSession.urls) {
 			opened.push(openTab(u, initialJs));
 		}
-		const targetTab = opened[savedSession.active] ?? opened[0];
+		// (a switch to a build asked from a page: that page, to try again on)
+		const retry = restoreOnce && localState.url !== "" ? savedSession.urls.indexOf(localState.url) : -1;
+		const targetTab = opened[retry >= 0 ? retry : savedSession.active] ?? opened[0];
 		if (targetTab) activateTab(targetTab);
+		if (restoreOnce && localState.url !== "" && retry < 0) activateTab(openTab(localState.url, initialJs));
 		restoringSession = false;
 		saveSessionTabs();
 	} else {
-		openTab(initialUrl || "about:blank", initialJs);
+		openTab(initialUrl || (restoreOnce && localState.url) || "about:blank", initialJs);
 	}
 	TabSession.warmSpare();
 	if (localState.failed) showNotice("The local build didn't start: this is the build from before it", true);
