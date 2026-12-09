@@ -91,6 +91,15 @@ class Objects {
 		return true;
 	}
 
+	// (Object.assign(target, ...sources) of `n` arguments runs no code and throws nothing: an ordinary object that takes
+	// any key, whose own properties are data ones, and plain objects of data properties without __proto__, or nothing)
+	public static function assignsQuietly(target:Dynamic, a:Dynamic, b:Dynamic, n:Int):Bool {
+		if (n < 1 || !Std.isOfType(target, JsObject) || !(target : JsObject).shape.plain || !takesKeys(target)) return false;
+		inline function quiet(s:Dynamic):Bool
+			return s == null || same(s, undef()) || Std.isOfType(s, JsObject) && isPlainFast(s) && (s : JsObject).shape.slotOf("__proto__") < 0;
+		return (n < 2 || quiet(a)) && (n < 3 || quiet(b));
+	}
+
 	// Object.assign's one source
 	static function assign(target:JsObject, s:JsObject):Void {
 		if (!isPlainFast(s)) {

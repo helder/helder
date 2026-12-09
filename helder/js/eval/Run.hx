@@ -337,6 +337,17 @@ class Run {
 			if (Std.isOfType(f, JsFunction)) (f : JsFunction).fast = id;
 		}
 		add(Builtins.ArrayProto, "forEach map filter some every reduce find findIndex");
+		function leaf(o:Dynamic, id:Int, names:String) for (name in names.split(" ")) {
+			var f:Dynamic = Std.isOfType(o, JsObject) ? (o : JsObject).lookup(name, null) : null;
+			if (Std.isOfType(f, JsFunction) && (f : JsFunction).fast == 0) (f : JsFunction).fast = id;
+		}
+		leaf(g.get("Math"), PRIMS, "log10 log2 log1p exp expm1 trunc sign atan atan2 tan asin acos sinh cosh tanh asinh acosh atanh cbrt hypot fround clz32 imul random");
+		leaf(g.get("Number"), PRIMS, "isNaN isInteger isFinite isSafeInteger parseFloat parseInt");
+		leaf(g, PRIMS, "parseFloat parseInt");
+		leaf(Builtins.StringProto, STR_PRIMS, "slice substring substr charAt at codePointAt indexOf lastIndexOf includes startsWith endsWith toLowerCase toUpperCase trim trimStart trimEnd");
+		leaf(g.get("Object"), KEYS, "keys");
+		leaf(g.get("Object"), ASSIGN, "assign");
+		leaf(Regex.RegExpProto, TEST, "test");
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		Arrays.fastSortNums = helder.js.eval.jit.SlotsJit.sortNums;
 		Arrays.fastSortItems = helder.js.eval.jit.SlotsJit.sortItems;
@@ -377,10 +388,17 @@ class Run {
 	public static inline var REDUCE = 32;
 	public static inline var FIND = 33;
 	public static inline var FIND_INDEX = 34;
+	// (built-ins that neither throw nor run code where their arguments are primitives, and their receiver a string for
+	// STR_PRIMS; and Object.keys, Object.assign and RegExp's test on what they only read and write: runLeaf)
+	static inline var PRIMS = 40;
+	static inline var STR_PRIMS = 41;
+	static inline var KEYS = 42;
+	static inline var ASSIGN = 43;
+	static inline var TEST = 44;
 
 	// one of them called, its arguments from argStart on and its value put at dst: false where it is not for these
 	static function runFast(f:Frame, id:Int, argc:Int, argStart:Int, pc:Int, dst:Int, isMethod:Bool):Bool {
-		var stack = f.S, nums = Slots.nums, tags = Slots.tags;
+		var stack = f == null ? Slots.refs : f.S, nums = Slots.nums, tags = Slots.tags;
 		var isNum = argc > 0 && tags[argStart], n = isNum ? nums[argStart] : 0.0;
 		inline function num(v:Float):Bool {
 			tags[dst] = true;
@@ -392,6 +410,7 @@ class Run {
 			stack[dst] = v;
 			return true;
 		}
+		if (id > FIND_INDEX) return false;
 		if (id >= FOR_EACH) {
 			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 			if (!isMethod || tags[argStart - 2]) return false;
@@ -511,6 +530,54 @@ class Run {
 			case _:
 				return false;
 		}
+	}
+
+	// a call compiled code makes without a Frame of one of them that neither throws nor runs code (not call, apply and
+	// the arrays' with a callback): false where it is not one, or where it might
+	public static function jitCallFrameless(argc:Int, argStart:Int, isMethod:Bool):Bool {
+		var S = Slots.refs;
+		if (Slots.tags[argStart - 1] || fastFor != Builtins.ArrayProto) return false;
+		var fn:Dynamic = S[argStart - 1];
+		if (!Std.isOfType(fn, JsFunction)) return false;
+		var jfn:JsFunction = fn, id = jfn.fast;
+		if (id <= APPLY || id >= FOR_EACH && id <= FIND_INDEX || jfn.code != null || jfn.boundFn != null || jfn.bits & JsObject.PROXY != 0) return false;
+		var dst = isMethod ? argStart - 2 : argStart - 1;
+		if (id >= MAP_GET && id <= SET_ADD) return runMap(id, S, argc, argStart, dst, isMethod);
+		if (id < FOR_EACH && runFast(null, id, argc, argStart, 0, dst, isMethod)) return true;
+		return runLeaf(jfn, id >= MAX && id <= IS_FINITE ? PRIMS : id == CHAR_CODE_AT ? STR_PRIMS : id, argc, argStart, dst, isMethod);
+	}
+
+	// (a value ToNumber and ToString take without running code or throwing)
+	static inline function primitive(v:Dynamic):Bool
+		return v == null || Kind.string(v) || Kind.number(v) || Kind.bool(v) || Std.isOfType(v, StrRope) || Lib.same(v, Lib.undef());
+
+	// one of the built-ins of PRIMS and on, called with what it takes without running code or throwing: false where not
+	static function runLeaf(jfn:JsFunction, id:Int, argc:Int, argStart:Int, dst:Int, isMethod:Bool):Bool {
+		if (id < PRIMS || argc > 3) return false;
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags, u = Lib.undef();
+		var self:Dynamic = isMethod ? boxAt(S, N, T, argStart - 2) : u;
+		inline function arg(i:Int):Dynamic return i < argc ? boxAt(S, N, T, argStart + i) : u;
+		switch id {
+			case PRIMS | STR_PRIMS:
+				if (id == STR_PRIMS && !Kind.string(self)) return false;
+				for (i in 0...argc) if (!T[argStart + i] && !primitive(S[argStart + i])) return false;
+			case KEYS:
+				var o:Dynamic = arg(0);
+				if (!Std.isOfType(o, JsObject)) return false;
+				var obj:JsObject = o;
+				if (obj.bits & JsObject.PROXY != 0 || obj.form != Form.PLAIN && obj.form != Form.ARRAY || obj.layout != null) return false;
+			case ASSIGN:
+				if (!Objects.assignsQuietly(arg(0), arg(1), arg(2), argc)) return false;
+			case TEST:
+				if (!Regex.pristine(self) || !Kind.number((self : JsObject).s0) || argc > 0 && !T[argStart] && !primitive(S[argStart])) return false;
+			case _:
+				return false;
+		}
+		inline function call():Dynamic return jfn.fixed != null ? jfn.fixed(self, arg(0), arg(1), arg(2)) : jfn.native(self, [for (i in 0...argc) arg(i)], u);
+		// (test's backtracking RangeError: a match that throws changes nothing, so the frame path runs it again and throws)
+		var r:Dynamic = if (id == TEST) try call() catch (_:Dynamic) return false else call();
+		storeVal(S, N, T, dst, r);
+		return true;
 	}
 
 	// (a Map's or a Set's, by a string or an integer)
@@ -4076,25 +4143,65 @@ class Run {
 
 	public static function jitForInStart(f:Frame, slot:Int):Void {
 		var i = f.base + slot, u = Lib.undef();
-		if (!Slots.tags[i]) {
-			var raw:Dynamic = f.S[i];
-			if (Std.isOfType(raw, JsObject)) {
-				var obj:JsObject = cast raw;
-				var s = obj.shape;
-				if (obj.form == Form.PLAIN && obj.bits & JsObject.PROXY == 0 && s.layout == null && !s.dict && s.plain && !s.indexed()) {
-					var p = obj.proto;
-					if (p == null || (p == Builtins.ObjectProto && (Shapes.epoch == cleanForInEpoch || checkCleanObjProtoForIn()))) {
-						f.S[i] = new ForIn(obj, cast s.keys);
-						return;
-					}
-				}
-			}
-		}
+		if (forInPlain(f.S, i)) return;
 		var o:Dynamic = boxAt(f.S, Slots.nums, Slots.tags, i);
 		var keys:JsArray = Lib.forInKeys(o);
 		Slots.tags[i] = false;
 		f.S[i] = new ForIn(o == null || Lib.same(o, u) ? o : Lib.toObject(o), keys.nums == null ? keys.items : Lib.toList(keys));
 	}
+
+	// for_in_start's over a plain object (whose prototype has no keys to list) at i: false where it is not one
+	static function forInPlain(S:Refs, i:Int):Bool {
+		if (Slots.tags[i]) return false;
+		var raw:Dynamic = S[i];
+		if (!Std.isOfType(raw, JsObject)) return false;
+		var obj:JsObject = cast raw;
+		var s = obj.shape;
+		if (obj.form != Form.PLAIN || obj.bits & JsObject.PROXY != 0 || s.layout != null || s.dict || !s.plain || s.indexed()) return false;
+		var p = obj.proto;
+		if (p != null && (p != Builtins.ObjectProto || Shapes.epoch != cleanForInEpoch && !checkCleanObjProtoForIn())) return false;
+		S[i] = new ForIn(obj, cast s.keys);
+		return true;
+	}
+
+	public static inline function jitForInPlain(i:Int):Bool
+		return forInPlain(Slots.refs, i);
+
+	// for_of_next's (`i` the top value's slot) of an array's, a Map's, a Set's or a string's own iterator, where it runs
+	// no code: false where it might
+	public static function jitForOfNext(i:Int, a0:Int):Bool {
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags, at = i - 2 - a0;
+		if (T[at] || T[at + 1] || !Std.isOfType(S[at], JsIterator) || !steps(S[at + 1])) return false;
+		var it:JsIterator = cast S[at];
+		var t:Dynamic = it.target;
+		if (it.finished) return false;
+		if (Std.isOfType(t, JsArray)) {
+			// (an element past the array's own: its prototype's, which may be a getter)
+			var a:JsArray = cast t, k = it.index;
+			if (a.bits & JsObject.PROXY != 0) return false;
+			if (k < a.length) {
+				var n = Std.int(k);
+				if (n != k || (a.nums != null ? n >= a.nums.length : n >= a.items.length || Lib.same(a.items[n], Lib.hole))) return false;
+			}
+		} else if (!Std.isOfType(t, JsMap) && !Kind.string(t)) return false;
+		var v:Dynamic = Builtins.iteratorStep(it);
+		var done = Lib.same(v, Lib.finished);
+		if (done) {
+			it.finished = true;
+			S[at] = Lib.undef();
+		}
+		storeVal(S, N, T, i + 1, done ? Lib.undef() : v);
+		T[i + 2] = false;
+		S[i + 2] = done;
+		return true;
+	}
+
+	// (an iterator Lib.close does nothing for)
+	public static function jitClosesNothing(it:Dynamic):Bool
+		return it == null || Lib.same(it, Lib.undef()) || Std.isOfType(it, JsIterator) && !(it : JsObject).hasOwn("return");
+
+	public static inline function jitClosureOf(b:Code, c:Closure, S:Refs, base:Int):JsFunction
+		return closureOf(b, c, S, base);
 
 	public static function jitForInNext(f:Frame, slot:Int):Void {
 		var i = f.base + slot, u = Lib.undef();

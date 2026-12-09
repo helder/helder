@@ -4,7 +4,8 @@
 // Usage:
 //   node tests/bench/speedometer.mjs [--iterations=5] [--suites=...] [--skip-build] [--bin=path] [--dir=path] [--timeout=300] [--json=path] [--profile]
 //
-// --profile runs the probe with HELDER_JIT_STATS=1 and prints its JIT stats (tiers, rejects, bailouts, slow helpers,
+// --profile runs the probe with HELDER_JIT_STATS=1 (2 where set so: the kinds of values each slow operation had too)
+// and prints its JIT stats (tiers, rejects, bailouts, slow helpers,
 // natives) after the results: the probe ends on its input's end and reports as it exits.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -301,7 +302,7 @@ async function runHelder(probePath, url, timeoutMs, quiet, profile) {
 		"--remote-debugging-port=0",
 		`--frame-dir=${frameDir}`,
 		`--site=${url}`,
-	], { stdio: ["pipe", "pipe", "pipe"], env: profile ? { ...process.env, HELDER_JIT_STATS: "1" } : process.env });
+	], { stdio: ["pipe", "pipe", "pipe"], env: profile ? { ...process.env, HELDER_JIT_STATS: process.env.HELDER_JIT_STATS || "1" } : process.env });
 
 	let stdoutBuf = "";
 	let stderrBuf = "";

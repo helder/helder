@@ -276,7 +276,8 @@ class SlotsJit {
 	static inline var RT_H_FRAME = 58;
 	// (JitStats': calls made in compiled code, to SlotsJit and to MirJit leaves; counted only where it is on)
 	static inline var RT_STATS = 59;
-	static inline var RT_COUNT = 60;
+	static inline var RT_H_MISC_NF = 60;
+	static inline var RT_COUNT = 61;
 
 	static var initialized = false;
 	static var available = false;
@@ -391,6 +392,8 @@ class SlotsJit {
 	static final offBytesB:Int = Struct.fieldOffset((null : haxe.io.Bytes), "b");
 
 	public static var thrownError:Dynamic = null;
+	// (JitStats: where the stubs start, from the first: a profile's addresses)
+	public static var stubsAt = "";
 	public static var outIsNum:Bool = false;
 	public static var outNum:Float = 0.0;
 	public static var outVal:Dynamic = null;
@@ -460,6 +463,7 @@ class SlotsJit {
 		var rt:Ptr<Ptr> = rtTable.raw();
 		rt[RT_TLS_BASE] = Mem.sym("hxmc_tls_base");
 		rt[RT_H_MISC] = Mem.sym("sj_misc");
+		rt[RT_H_MISC_NF] = Mem.sym("sj_misc_nf");
 		rt[RT_H_NEW_CELL] = Mem.sym("sj_new_cell");
 		findYoung();
 		stubEnter = emitStubEnter();
@@ -475,6 +479,11 @@ class SlotsJit {
 		var stubEq = emitStubEq(), stubPrim = emitStubGetFieldPrim();
 		var stubCall = emitStubCall(false);
 		var stubCallMethod = emitStubCall(true);
+		if (JitStats.on) {
+			var all = [stubEnter, stubFrame, stubCell, stubObject, stubTruth, stubForIn, stubWB, stubGet, stubPut, stubGetArr, stubPutArr, stubGetVar, stubDefine, stubEq, stubPrim, stubCall, stubCallMethod];
+			var names = "enter frame cell object truth forIn wb get put getArr putArr getVar define eq prim call callMethod".split(" ");
+			stubsAt = [for (i in 0...all.length) names[i] + "@" + StringTools.hex(all[i].diff(stubEnter).toInt())].join(" ");
+		}
 		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull() || stubFrame.isNull())
 			return false;
 
@@ -659,8 +668,8 @@ class SlotsJit {
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X4);
 		a.ret();
 		a.bind(slowLbl);
-		emitFrame(a);
-		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
+		emitFrameless(a);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC_NF);
 		a.br(Arm64.X15);
 		var words = a.finish();
 		return words == null ? Ptr.nil() : JitMem.emitWords(words);
@@ -739,8 +748,8 @@ class SlotsJit {
 		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X9);
 		a.ret();
 		a.bind(slowLbl);
-		emitFrame(a);
-		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC);
+		emitFrameless(a);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MISC_NF);
 		a.br(Arm64.X15);
 		var words = a.finish();
 		return words == null ? Ptr.nil() : JitMem.emitWords(words);
@@ -943,6 +952,12 @@ class SlotsJit {
 	// asked for (3)
 	public static function calls(i:Int):Int
 		return available ? Mem.getI64(Mem.getPtr(rtTable, RT_STATS * 8), i * 8).toInt() : 0;
+
+	// sj_misc_nf's first and last arguments: X0 the running function's meta entry, W6 its base (its Frame may not be made)
+	static function emitFrameless(a:Arm64):Void {
+		a.movX(Arm64.X0, Arm64.X23);
+		a.movW(Arm64.X6, Arm64.X28);
+	}
 
 	// X0 = the running function's Frame, made if not yet: in a stub (X30 its caller's, kept)
 	static function emitFrame(a:Arm64):Void {
@@ -2108,7 +2123,8 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		emitFrame(a);
+		a.movX(Arm64.X0, Arm64.X23);
+		a.movW(Arm64.X5, Arm64.X28);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_GET_ARRAY_EL);
 		a.br(Arm64.X15);
 
@@ -2408,7 +2424,8 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		emitFrame(a);
+		a.movX(Arm64.X0, Arm64.X23);
+		a.movW(Arm64.X5, Arm64.X28);
 		a.ldrX(Arm64.X15, Arm64.X24, RT_H_PUT_ARRAY_EL);
 		a.br(Arm64.X15);
 
@@ -3531,7 +3548,8 @@ class SlotsJit {
 		a.movX(Arm64.X3, Arm64.X2);
 		a.movX(Arm64.X2, Arm64.X1);
 		a.movX(Arm64.X1, Arm64.X0);
-		emitFrame(a);
+		a.movX(Arm64.X0, Arm64.X23);
+		a.movW(Arm64.X4, Arm64.X28);
 		a.ldrX(Arm64.X15, Arm64.X24, isMethod ? RT_H_CALL_METHOD : RT_H_CALL);
 		a.br(Arm64.X15);
 
@@ -3569,6 +3587,19 @@ class SlotsJit {
 		Slots.tags[i] = true;
 		Slots.nums[i] = n;
 	}
+
+	static inline function storeNumAt(i:Int, n:Float):Void {
+		Slots.tags[i] = true;
+		Slots.nums[i] = n;
+	}
+
+	static inline function storeRefAt(S:Refs, i:Int, v:Dynamic):Void {
+		Slots.tags[i] = false;
+		S[i] = v;
+	}
+
+	static inline function storeSlotAt(S:Refs, i:Int, v:Dynamic):Void
+		Run.storeVal(S, Slots.nums, Slots.tags, i, v);
 
 	static inline function storeRef(f:Frame, relSlot:Int, v:Dynamic):Void {
 		var i = f.base + relSlot;
@@ -3637,40 +3668,59 @@ class SlotsJit {
 		Sites.put(boxSlot(f, objSlot), Run.jitEnsureSite(b.consts, ci), boxSlot(f, valSlot), !b.strict);
 	}
 
+	// (compiled code's: the running function's meta entry for its Frame and `base` its base: what needs none needs none)
 	@:keep @:hxmc.export("sj_get_array_el")
+	static function hjGetArrayElNf(meta:Ptr, objSlot:Int, keySlot:Int, dstSlot:Int, pc:Int, base:Int):Void {
+		JitStats.hit(JitStats.GET_ARRAY_EL);
+		if (JitStats.detail) JitStats.count("sj_get_array_el of", JitStats.slot(base + objSlot) + "[" + JitStats.slot(base + keySlot) + "]");
+		if (getQuick(Slots.refs, base, objSlot, keySlot, dstSlot)) return;
+		if (JitStats.on && !made(meta)) JitStats.count("Frames made for", "sj_get_array_el");
+		getSlow(frameAt(meta), objSlot, keySlot, dstSlot, pc);
+	}
+
 	public static function hjGetArrayEl(f:Frame, objSlot:Int, keySlot:Int, dstSlot:Int, pc:Int):Void {
 		JitStats.hit(JitStats.GET_ARRAY_EL);
+		if (!getQuick(f.S, f.base, objSlot, keySlot, dstSlot)) getSlow(f, objSlot, keySlot, dstSlot, pc);
+	}
+
+	static function getSlow(f:Frame, objSlot:Int, keySlot:Int, dstSlot:Int, pc:Int):Void {
 		f.pc = pc;
 		f.sp = f.base + dstSlot;
-		var oi = f.base + objSlot, ki = f.base + keySlot;
+		var av:Dynamic = Lib.get(boxSlot(f, objSlot), boxSlot(f, keySlot));
+		storeSlot(f, dstSlot, av);
+	}
+
+	// o[k] of what it reads without running code or throwing (a getter's is not): false where not
+	static function getQuick(S:Refs, base:Int, objSlot:Int, keySlot:Int, dstSlot:Int):Bool {
+		var oi = base + objSlot, ki = base + keySlot;
 		if (!Slots.tags[oi]) {
-			var o:Dynamic = f.S[oi];
+			var o:Dynamic = S[oi];
 			if (Slots.tags[ki]) {
 				// (the interpreter's: compiled code's stub has looked)
 				if (Std.isOfType(o, JsArray)) {
 					var a:JsArray = cast o, fi = Slots.nums[ki], idx = Std.int(fi);
 					if (idx == fi && idx >= 0) {
 						if (a.nums != null && idx < a.nums.length) {
-							storeNum(f, dstSlot, a.nums[idx]);
-							return;
+							storeNumAt(base + dstSlot, a.nums[idx]);
+							return true;
 						}
 						// (Array.prototype[1] = x is an element of its own)
 						if (idx >= a.length && a.shape == Shapes.array && a.proto == Builtins.ArrayProto && (cast a.proto : JsArray).length == 0 && Run.jitCleanArrayProto()) {
-							storeRef(f, dstSlot, Lib.undef());
-							return;
+							storeRefAt(S, base + dstSlot, Lib.undef());
+							return true;
 						}
 					}
 				} else if (Std.isOfType(o, Run.JsArguments)) {
 					var a:Run.JsArguments = cast o, fi = Slots.nums[ki], idx = Std.int(fi);
 					if (idx == fi && idx >= 0 && idx < a.count && a.shape == a.made) {
-						storeSlot(f, dstSlot, a.getSlot(idx));
-						return;
+						storeSlotAt(S, base + dstSlot, a.getSlot(idx));
+						return true;
 					}
 				} else if (Kind.string(o)) {
 					var s:String = cast o, fi = Slots.nums[ki], idx = Std.int(fi);
 					if (idx == fi && idx >= 0 && idx < s.length) {
-						storeRef(f, dstSlot, s.charAt(idx));
-						return;
+						storeRefAt(S, base + dstSlot, s.charAt(idx));
+						return true;
 					}
 				} else if (Std.isOfType(o, JsTypedArray)) {
 					var ta:JsTypedArray = cast o;
@@ -3680,8 +3730,8 @@ class SlotsJit {
 						var data = ta.buffer.data;
 						var len = ta.count;
 						if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
-							storeNum(f, dstSlot, TypedArrays.read(ta, idx));
-							return;
+							storeNumAt(base + dstSlot, TypedArrays.read(ta, idx));
+							return true;
 						}
 					}
 				} else if (Std.isOfType(o, JsObject)) {
@@ -3690,8 +3740,8 @@ class SlotsJit {
 					if (idx >= 0 && fi == idx && obj.bits & JsObject.PROXY == 0) {
 						if (obj.form == Form.INDEXED) {
 							if (idx < Indexed.length(obj)) {
-								storeSlot(f, dstSlot, Indexed.item(obj, idx));
-								return;
+								storeSlotAt(S, base + dstSlot, Indexed.item(obj, idx));
+								return true;
 							}
 						} else if (obj.form == Form.PLAIN && idx < 1024) {
 							var key = Lib.intKey(idx);
@@ -3700,59 +3750,70 @@ class SlotsJit {
 								var s = p.shape, slot = s.slotOf(key);
 								if (slot >= 0) {
 									var v:Dynamic = p.getSlot(slot);
-									if (s.attrs[slot] & Attr.ACCESSOR != 0) {
-										var g:Dynamic = (v : Accessor).getter;
-										v = g == null ? Lib.undef() : Lib.call0(g, o);
-									}
-									storeSlot(f, dstSlot, v);
-									return;
+									if (s.attrs[slot] & Attr.ACCESSOR != 0) return false;
+									storeSlotAt(S, base + dstSlot, v);
+									return true;
 								}
 								if (p.form != Form.PLAIN || s.layout != null) break;
 								p = p.proto;
 								if (p == null) {
-									storeRef(f, dstSlot, Lib.undef());
-									return;
+									storeRefAt(S, base + dstSlot, Lib.undef());
+									return true;
 								}
 							}
 						}
 					}
 				}
 			} else if (Std.isOfType(o, JsObject)) {
-				var k:Dynamic = f.S[ki], key:String = Kind.string(k) ? k : Std.isOfType(k, JsSymbol) ? (k : JsSymbol).key : null;
+				var k:Dynamic = S[ki], key:String = Kind.string(k) ? k : Std.isOfType(k, JsSymbol) ? (k : JsSymbol).key : null;
 				var p:JsObject = key == null ? null : cast o;
 				while (p != null && p.bits & JsObject.PROXY == 0) {
 					var s = p.shape, slot = s.slotOf(key);
 					if (slot >= 0) {
 						var v:Dynamic = p.getSlot(slot);
-						if (s.attrs[slot] & Attr.ACCESSOR != 0) {
-							var g:Dynamic = (v : Accessor).getter;
-							v = g == null ? Lib.undef() : Lib.call0(g, o);
-						}
-						storeSlot(f, dstSlot, v);
-						return;
+						if (s.attrs[slot] & Attr.ACCESSOR != 0) return false;
+						storeSlotAt(S, base + dstSlot, v);
+						return true;
 					}
 					// (an element, a host's property, a function's own: Lib's way)
 					if (p.form != Form.PLAIN || s.layout != null) break;
 					p = p.proto;
 					if (p == null) {
-						storeRef(f, dstSlot, Lib.undef());
-						return;
+						storeRefAt(S, base + dstSlot, Lib.undef());
+						return true;
 					}
 				}
 			}
 		}
-		var av:Dynamic = Lib.get(boxSlot(f, objSlot), boxSlot(f, keySlot));
-		storeSlot(f, dstSlot, av);
+		return false;
 	}
 
 	@:keep @:hxmc.export("sj_put_array_el")
+	static function hjPutArrayElNf(meta:Ptr, objSlot:Int, keySlot:Int, valSlot:Int, pc:Int, base:Int):Void {
+		JitStats.hit(JitStats.PUT_ARRAY_EL);
+		if (JitStats.detail) JitStats.count("sj_put_array_el of", JitStats.slot(base + objSlot) + "[" + JitStats.slot(base + keySlot) + "] = " + JitStats.slot(base + valSlot));
+		if (putQuick(Slots.refs, base, objSlot, keySlot, valSlot)) return;
+		if (JitStats.on && !made(meta)) JitStats.count("Frames made for", "sj_put_array_el");
+		putSlow(frameAt(meta), objSlot, keySlot, valSlot, pc);
+	}
+
 	public static function hjPutArrayEl(f:Frame, objSlot:Int, keySlot:Int, valSlot:Int, pc:Int):Void {
 		JitStats.hit(JitStats.PUT_ARRAY_EL);
+		if (!putQuick(f.S, f.base, objSlot, keySlot, valSlot)) putSlow(f, objSlot, keySlot, valSlot, pc);
+	}
+
+	static function putSlow(f:Frame, objSlot:Int, keySlot:Int, valSlot:Int, pc:Int):Void {
 		f.pc = pc;
 		f.sp = f.base + (objSlot < f.c.code.localCount ? valSlot : objSlot);
-		var oi = f.base + objSlot, ki = f.base + keySlot, vi = f.base + valSlot;
+		var ov:Dynamic = boxSlot(f, objSlot), kv:Dynamic = boxSlot(f, keySlot), vv:Dynamic = boxSlot(f, valSlot);
+		if (f.c.code.strict) Lib.put(ov, kv, vv) else Run.jitSloppyPut(ov, kv, vv);
+	}
+
+	// o[k] = v that runs no code and throws nothing (a new key where nothing above takes it): false where not
+	static function putQuick(S:Refs, base:Int, objSlot:Int, keySlot:Int, valSlot:Int):Bool {
+		var oi = base + objSlot, ki = base + keySlot, vi = base + valSlot;
 		if (!Slots.tags[oi]) {
-			var o:Dynamic = f.S[oi];
+			var o:Dynamic = S[oi];
 			if (Slots.tags[ki]) {
 				if (Std.isOfType(o, JsArray)) {
 					var a:JsArray = cast o;
@@ -3764,27 +3825,27 @@ class SlotsJit {
 								var nv = Slots.nums[vi];
 								if (idx < a.nums.length) {
 									a.nums[idx] = nv;
-									return;
+									return true;
 								}
 								if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto()) {
 									a.nums.push(nv);
 									a.length = a.nums.length;
-									return;
+									return true;
 								}
 							} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto()) {
-								a.items = [boxSlot(f, valSlot)];
+								a.items = [Run.boxAt(S, Slots.nums, Slots.tags, vi)];
 								a.length = 1;
-								return;
+								return true;
 							}
 						} else {
 							if (idx < a.items.length && (!Lib.same(a.items[idx], Lib.hole) || a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto())) {
-								a.items[idx] = boxSlot(f, valSlot);
-								return;
+								a.items[idx] = Run.boxAt(S, Slots.nums, Slots.tags, vi);
+								return true;
 							}
 							if (idx == a.items.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Run.jitCleanArrayProto()) {
-								a.items.push(boxSlot(f, valSlot));
+								a.items.push(Run.boxAt(S, Slots.nums, Slots.tags, vi));
 								if (idx >= a.length) a.length = idx + 1;
-								return;
+								return true;
 							}
 						}
 					}
@@ -3797,7 +3858,7 @@ class SlotsJit {
 						var len = ta.count;
 						if (data != null && len >= 0 && idx < len && ta.offset + len * TypedArrays.WIDTHS[ta.kind] <= data.length) {
 							TypedArrays.write(ta, idx, Slots.nums[vi]);
-							return;
+							return true;
 						}
 					}
 				} else if (Std.isOfType(o, JsObject)) {
@@ -3808,41 +3869,40 @@ class SlotsJit {
 						var s = obj.shape, slot = s.slotOf(key);
 						if (slot >= 0) {
 							if (s.attrs[slot] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) {
-								obj.setSlot(slot, boxSlot(f, valSlot));
-								return;
+								obj.setSlot(slot, Run.boxAt(S, Slots.nums, Slots.tags, vi));
+								return true;
 							}
 						} else if (obj.extensible && s.layout == null) {
 							var p = obj.proto;
 							if (p == null || p == Builtins.ObjectProto && p.proto == null && p.shape.slotOf(key) < 0) {
-								obj.add(key, boxSlot(f, valSlot), 0, Shapes.KEYED, true);
-								return;
+								obj.add(key, Run.boxAt(S, Slots.nums, Slots.tags, vi), 0, Shapes.KEYED, true);
+								return true;
 							}
 						}
 					}
 				}
-			} else if (Std.isOfType(o, JsObject) && Kind.string(f.S[ki])) {
+			} else if (Std.isOfType(o, JsObject) && Kind.string(S[ki])) {
 				var obj:JsObject = cast o;
 				if (obj.form == Form.PLAIN && obj.bits & (JsObject.PROXY | JsObject.LOCKED) == 0) {
 					var s = obj.shape;
-					var slot = s.slotOf(cast f.S[ki]);
+					var slot = s.slotOf(cast S[ki]);
 					if (slot >= 0) {
 						if (s.attrs[slot] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) {
-							obj.setSlot(slot, boxSlot(f, valSlot));
-							return;
+							obj.setSlot(slot, Run.boxAt(S, Slots.nums, Slots.tags, vi));
+							return true;
 						}
 					} else if (obj.extensible && s.layout == null) {
 						// (a new one: none above it takes the write)
 						var p = obj.proto;
-						if (p == null || p == Builtins.ObjectProto && p.proto == null && p.shape.slotOf(cast f.S[ki]) < 0) {
-							obj.add(cast f.S[ki], boxSlot(f, valSlot), 0, Shapes.KEYED, true);
-							return;
+						if (p == null || p == Builtins.ObjectProto && p.proto == null && p.shape.slotOf(cast S[ki]) < 0) {
+							obj.add(cast S[ki], Run.boxAt(S, Slots.nums, Slots.tags, vi), 0, Shapes.KEYED, true);
+							return true;
 						}
 					}
 				}
 			}
 		}
-		var ov:Dynamic = boxSlot(f, objSlot), kv:Dynamic = boxSlot(f, keySlot), vv:Dynamic = boxSlot(f, valSlot);
-		if (f.c.code.strict) Lib.put(ov, kv, vv) else Run.jitSloppyPut(ov, kv, vv);
+		return false;
 	}
 
 	@:keep @:hxmc.export("sj_get_length")
@@ -3907,26 +3967,64 @@ class SlotsJit {
 		return f;
 	}
 
-	static function calleeStats(f:Frame, argStartSlot:Int, method:Bool):Void {
-		var i = f.base + argStartSlot - 1;
-		if (Slots.tags[i] || !Std.isOfType(f.S[i], JsFunction)) return;
-		var fn:JsFunction = f.S[i];
-		JitStats.callee(method ? boxSlot(f, argStartSlot - 2) : null, fn.boundFn ?? fn, method);
+	// (a call's Frame made: its meta entry's)
+	static inline function made(meta:Ptr):Bool
+		return !Mem.getPtr(meta, 0).isNull();
+
+	// the Frame of the function running at `meta`, made (and its callers') where it is not yet
+	static inline function frameAt(meta:Ptr):Frame
+		return made(meta) ? Mem.getRef(meta, 0) : hjFrame(meta);
+
+	// the running function's closure, its Frame made or not
+	static inline function closureAt(meta:Ptr):Closure {
+		var f:Frame = Mem.getRef(meta, 0);
+		return f != null ? f.c : (Mem.getRef(meta, 32) : JsFunction).code;
 	}
 
+	// (JitStats: the callee at argStart - 1 counted, and its name, before the call puts its value there)
+	static function callee(argStart:Int, method:Bool):Null<String> {
+		var S = Slots.refs, i = argStart - 1;
+		if (Slots.tags[i] || !Std.isOfType(S[i], JsFunction)) return null;
+		var fn:JsFunction = S[i], self:Dynamic = method ? Run.boxAt(S, Slots.nums, Slots.tags, argStart - 2) : null;
+		fn = fn.boundFn ?? fn;
+		JitStats.callee(self, fn, method);
+		var name = JitStats.calleeName(self, fn, method);
+		// (fn.call's: the function it calls)
+		if (method && fn.fast == Run.CALL && Std.isOfType(self, JsFunction)) {
+			var target:JsFunction = self;
+			name += " of " + JitStats.calleeName(Slots.tags[argStart] ? null : S[argStart], target.boundFn ?? target, true);
+		}
+		return name;
+	}
+
+	static function calleeStats(meta:Ptr, name:Null<String>, frameless:Bool):Void {
+		if (name == null) return;
+		if (frameless) JitStats.count("calls run without a Frame", name);
+		else if (!made(meta)) JitStats.count("Frames made for calls to", name);
+	}
+
+	// (a call's slow path: a native that needs no Frame runs without one)
 	@:keep @:hxmc.export("sj_call")
-	static function hjCall(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+	static function hjCall(meta:Ptr, argc:Int, argStartSlot:Int, pc:Int, base:Int):Void {
 		JitStats.hit(JitStats.CALL);
-		if (JitStats.on) calleeStats(f, argStartSlot, false);
+		var name = JitStats.on ? callee(base + argStartSlot, false) : null;
+		var frameless = Run.jitCallFrameless(argc, base + argStartSlot, false);
+		if (JitStats.on) calleeStats(meta, name, frameless);
+		if (frameless) return;
+		var f = frameAt(meta);
 		f.pc = pc;
 		f.sp = f.base + argStartSlot - 1;
 		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, false);
 	}
 
 	@:keep @:hxmc.export("sj_call_method")
-	static function hjCallMethod(f:Frame, argc:Int, argStartSlot:Int, pc:Int):Void {
+	static function hjCallMethod(meta:Ptr, argc:Int, argStartSlot:Int, pc:Int, base:Int):Void {
 		JitStats.hit(JitStats.CALL_METHOD);
-		if (JitStats.on) calleeStats(f, argStartSlot, true);
+		var name = JitStats.on ? callee(base + argStartSlot, true) : null;
+		var frameless = Run.jitCallFrameless(argc, base + argStartSlot, true);
+		if (JitStats.on) calleeStats(meta, name, frameless);
+		if (frameless) return;
+		var f = frameAt(meta);
 		f.pc = pc;
 		f.sp = f.base + argStartSlot - 2;
 		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, true);
@@ -3941,102 +4039,148 @@ class SlotsJit {
 	}
 
 	@:keep @:hxmc.export("sj_binop")
+	static function hjBinOpNf(meta:Ptr, op:Int, sa:Int, pc:Int, base:Int):Void {
+		JitStats.hit(JitStats.BINOP);
+		if (JitStats.detail) JitStats.count("sj_binop of", JitStats.op(op) + " " + JitStats.slot(base + sa) + ", " + JitStats.slot(base + sa + 1));
+		if (quietBinop(op, base + sa)) {
+			binop(Slots.refs, base + sa, op, false);
+			return;
+		}
+		if (JitStats.on && !made(meta)) JitStats.count("Frames made for", "sj_binop");
+		var f = frameAt(meta);
+		f.pc = pc;
+		f.sp = f.base + sa + 2;
+		binop(f.S, f.base + sa, op, f.c.code.strict);
+	}
+
 	public static function hjBinOp(f:Frame, op:Int, sa:Int, pc:Int):Void {
 		JitStats.hit(JitStats.BINOP);
-		var sb = sa + 1;
 		f.pc = pc;
-		f.sp = f.base + sb + 1;
-		var ia = f.base + sa, ib = f.base + sb;
+		f.sp = f.base + sa + 2;
+		binop(f.S, f.base + sa, op, f.c.code.strict);
+	}
+
+	// (a value an operator converts without running code or throwing, a string's length, -1 another)
+	static function quietLength(i:Int):Int {
+		if (Slots.tags[i]) return 32;
+		var v:Dynamic = Slots.refs[i];
+		return Kind.string(v) ? (v : String).length : Std.isOfType(v, StrRope) ? (v : StrRope).len
+			: v == null || Kind.bool(v) || Kind.number(v) || Lib.same(v, Lib.undef()) ? 32 : -1;
+	}
+
+	// an operator of the two values at i that runs no code and throws nothing: === of any, others of primitives (a
+	// string no longer than one may be)
+	static function quietBinop(op:Int, i:Int):Bool {
+		if (op == Op.strict_eq || op == Op.strict_neq) return true;
+		if (op == Op.instanceof_ || op == Op.in_ || op == Op.delete_) return false;
+		var a = quietLength(i), b = quietLength(i + 1);
+		return a >= 0 && b >= 0 && a + b < 1 << 28;
+	}
+
+	static function binop(S:Refs, ia:Int, op:Int, strict:Bool):Void {
+		var N = Slots.nums, T = Slots.tags, ib = ia + 1;
 		switch op {
 			case Op.add:
-				var rv:Dynamic = StrRope.addSlots(f.S[ia], Slots.tags[ia], Slots.nums[ia], f.S[ib], Slots.tags[ib], Slots.nums[ib]);
+				var rv:Dynamic = StrRope.addSlots(S[ia], T[ia], N[ia], S[ib], T[ib], N[ib]);
 				if (rv != null) {
-					storeRef(f, sa, rv);
+					storeRefAt(S, ia, rv);
 				} else {
-					rv = Seed.add(boxSlot(f, sa), boxSlot(f, sb));
-					storeSlot(f, sa, rv);
+					rv = Seed.add(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib));
+					storeSlotAt(S, ia, rv);
 				}
 			case Op.mod:
-				if (Slots.tags[ia] && Slots.tags[ib]) {
-					storeNum(f, sa, Slots.nums[ia] % Slots.nums[ib]);
+				if (T[ia] && T[ib]) {
+					storeNumAt(ia, N[ia] % N[ib]);
 				} else {
-					var rv:Dynamic = Operators.binary(op, boxSlot(f, sa), boxSlot(f, sb));
-					storeSlot(f, sa, rv);
+					var rv:Dynamic = Operators.binary(op, Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib));
+					storeSlotAt(S, ia, rv);
 				}
 			case Op.sub | Op.mul | Op.div | Op.pow | Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
-				var rv:Dynamic = Operators.binary(op, boxSlot(f, sa), boxSlot(f, sb));
-				storeSlot(f, sa, rv);
+				var rv:Dynamic = Operators.binary(op, Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib));
+				storeSlotAt(S, ia, rv);
 			case Op.lt:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] < Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), "<");
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] < N[ib] : Lib.relation(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib), "<");
+				storeRefAt(S, ia, r);
 			case Op.lte:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] <= Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), "<=");
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] <= N[ib] : Lib.relation(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib), "<=");
+				storeRefAt(S, ia, r);
 			case Op.gt:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] > Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), ">");
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] > N[ib] : Lib.relation(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib), ">");
+				storeRefAt(S, ia, r);
 			case Op.gte:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] >= Slots.nums[ib] : Lib.relation(boxSlot(f, sa), boxSlot(f, sb), ">=");
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] >= N[ib] : Lib.relation(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib), ">=");
+				storeRefAt(S, ia, r);
 			case Op.eq:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] == Slots.nums[ib] : Seed.looseEq(boxSlot(f, sa), boxSlot(f, sb));
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] == N[ib] : Seed.looseEq(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib));
+				storeRefAt(S, ia, r);
 			case Op.neq:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] != Slots.nums[ib] : !Seed.looseEq(boxSlot(f, sa), boxSlot(f, sb));
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] != N[ib] : !Seed.looseEq(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib));
+				storeRefAt(S, ia, r);
 			case Op.strict_eq:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] == Slots.nums[ib] : (Slots.tags[ia] != Slots.tags[ib] ? false : Seed.strictEq(boxSlot(f, sa), boxSlot(f, sb)));
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] == N[ib] : (T[ia] != T[ib] ? false : Seed.strictEq(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib)));
+				storeRefAt(S, ia, r);
 			case Op.strict_neq:
-				var r = Slots.tags[ia] && Slots.tags[ib] ? Slots.nums[ia] != Slots.nums[ib] : (Slots.tags[ia] != Slots.tags[ib] ? true : !Seed.strictEq(boxSlot(f, sa), boxSlot(f, sb)));
-				storeRef(f, sa, r);
+				var r = T[ia] && T[ib] ? N[ia] != N[ib] : (T[ia] != T[ib] ? true : !Seed.strictEq(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib)));
+				storeRefAt(S, ia, r);
 			case Op.instanceof_:
-				storeRef(f, sa, Lib.instanceOf(boxSlot(f, sa), boxSlot(f, sb)));
+				storeRefAt(S, ia, Lib.instanceOf(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib)));
 			case Op.in_:
-				var obj:Dynamic = boxSlot(f, sb);
-				if (!Lib.isObject(obj)) Lib.error("TypeError", "Cannot use 'in' operator to search for '" + Seed.text(boxSlot(f, sa)) + "' in " + Seed.text(obj));
-				storeRef(f, sa, Lib.has(obj, Lib.key(boxSlot(f, sa))));
+				var obj:Dynamic = Run.boxAt(S, N, T, ib);
+				if (!Lib.isObject(obj)) Lib.error("TypeError", "Cannot use 'in' operator to search for '" + Seed.text(Run.boxAt(S, N, T, ia)) + "' in " + Seed.text(obj));
+				storeRefAt(S, ia, Lib.has(obj, Lib.key(Run.boxAt(S, N, T, ia))));
 			case Op.delete_:
-				storeRef(f, sa, Run.jitDeleteProperty(boxSlot(f, sa), boxSlot(f, sb), f.c.code.strict));
+				storeRefAt(S, ia, Run.jitDeleteProperty(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib), strict));
 			case _:
 		}
 	}
 
 	@:keep @:hxmc.export("sj_unop")
-	static function hjUnOp(f:Frame, op:Int, s:Int, pc:Int):Void {
+	static function hjUnOpNf(meta:Ptr, op:Int, s:Int, pc:Int, base:Int):Void {
 		JitStats.hit(JitStats.UNOP);
+		if (JitStats.detail) JitStats.count("sj_unop of", JitStats.op(op) + " " + JitStats.slot(base + s));
+		var i = base + s;
+		if (op == Op.typeof_ || op == Op.lnot || op != Op.to_object && quietLength(i) >= 0) {
+			unop(Slots.refs, i, op);
+			return;
+		}
+		if (JitStats.on && !made(meta)) JitStats.count("Frames made for", "sj_unop");
+		var f = frameAt(meta);
 		f.pc = pc;
-		f.sp = f.base + s + 1;
-		var is = f.base + s;
+		f.sp = i + 1;
+		unop(f.S, i, op);
+	}
+
+	static function unop(S:Refs, is:Int, op:Int):Void {
+		var N = Slots.nums, T = Slots.tags;
 		switch op {
 			case Op.neg | Op.plus | Op.inc | Op.dec | Op.not:
-				var rv:Dynamic = Operators.unary(op, boxSlot(f, s));
-				storeSlot(f, s, rv);
+				var rv:Dynamic = Operators.unary(op, Run.boxAt(S, N, T, is));
+				storeSlotAt(S, is, rv);
 			case Op.post_inc | Op.post_dec:
-				var v:Dynamic = Operators.toNumeric(boxSlot(f, s));
-				storeSlot(f, s, v);
+				var v:Dynamic = Operators.toNumeric(Run.boxAt(S, N, T, is));
+				storeSlotAt(S, is, v);
 				var r2:Dynamic = Operators.unary(op == Op.post_inc ? Op.inc : Op.dec, v);
-				storeSlot(f, s + 1, r2);
+				storeSlotAt(S, is + 1, r2);
 			case Op.lnot:
-				var truth = if (Slots.tags[is]) {
-					var x = Slots.nums[is];
+				var truth = if (T[is]) {
+					var x = N[is];
 					x != 0 && x == x;
 				} else {
-					var v:Dynamic = f.S[is];
+					var v:Dynamic = S[is];
 					Std.isOfType(v, StrRope) ? (cast v : StrRope).len > 0 : Seed.truth(v);
 				}
-				storeRef(f, s, !truth);
+				storeRefAt(S, is, !truth);
 			case Op.typeof_:
-				storeRef(f, s, Slots.tags[is] ? "number" : (Std.isOfType(f.S[is], StrRope) ? "string" : Seed.typeOf(f.S[is])));
+				storeRefAt(S, is, T[is] ? "number" : (Std.isOfType(S[is], StrRope) ? "string" : Seed.typeOf(S[is])));
 			case Op.to_string:
-				if (!Slots.tags[is] && Std.isOfType(f.S[is], StrRope)) return;
-				var v:Dynamic = boxSlot(f, s);
+				if (!T[is] && Std.isOfType(S[is], StrRope)) return;
+				var v:Dynamic = Run.boxAt(S, N, T, is);
 				if (Std.isOfType(v, helder.js.Symbols.JsSymbol)) Lib.error("TypeError", "Cannot convert a Symbol value to a string");
-				storeRef(f, s, Seed.text(v));
+				storeRefAt(S, is, Seed.text(v));
 			case Op.to_object:
-				storeRef(f, s, Lib.toObject(boxSlot(f, s)));
+				storeRefAt(S, is, Lib.toObject(Run.boxAt(S, N, T, is)));
 			case Op.to_propkey:
-				storeSlot(f, s, Run.jitPropKey(boxSlot(f, s)));
+				storeSlotAt(S, is, Run.jitPropKey(Run.boxAt(S, N, T, is)));
 			case _:
 		}
 	}
@@ -4163,10 +4307,91 @@ class SlotsJit {
 		}
 	}
 
+	// sj_misc's, the running function's meta entry for its Frame and `base` its base: an op that needs no Frame runs
+	// without one
+	@:keep @:hxmc.export("sj_misc_nf")
+	static function hjMiscNf(meta:Ptr, op:Int, a0:Int, a1:Int, slot:Int, pc:Int, base:Int):Void {
+		JitStats.hit(JitStats.MISC);
+		if (JitStats.on) JitStats.count("sj_misc ops", JitStats.op(op));
+		if (frameless(meta, op, a0, a1, base, slot)) return;
+		if (JitStats.on && !made(meta)) JitStats.count("Frames made for sj_misc ops", JitStats.op(op));
+		misc(frameAt(meta), op, a0, a1, slot, pc);
+	}
+
+	// an op of sj_misc's that neither throws nor runs code, its operands from `slot` on: false where it might
+	static function frameless(meta:Ptr, op:Int, a0:Int, a1:Int, base:Int, slot:Int):Bool {
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags, i = base + slot;
+		switch op {
+			case Op.fclosure:
+				var c = closureAt(meta);
+				var fn = Run.jitClosureOf(c.code.consts[a0], c, S, base);
+				if (a1 > 0) Run.jitSetName(fn, c.code.consts[a1 - 1]);
+				T[i] = false;
+				S[i] = fn;
+			case Op.set_name:
+				if (!T[i - 1]) Run.jitSetName(S[i - 1], closureAt(meta).code.consts[a0]);
+			case Op.array_from:
+				var n = a0, allNum = true;
+				for (k in 0...n) if (!T[i + k]) {
+					allNum = false;
+					break;
+				}
+				var arr = if (n == 0) new JsArray(Builtins.ArrayProto, null, []) else if (allNum) {
+					var an = new Array<Float>();
+					an.resize(n);
+					for (k in 0...n) an[k] = N[i + k];
+					new JsArray(Builtins.ArrayProto, null, an);
+				} else {
+					var items = new Array<Dynamic>();
+					items.resize(n);
+					for (k in 0...n) items[k] = T[i + k] ? (N[i + k] : Dynamic) : StrRope.flattenIf(S[i + k]);
+					new JsArray(Builtins.ArrayProto, items);
+				}
+				arr.length = n;
+				T[i] = false;
+				S[i] = arr;
+			case Op.special_object:
+				if (a0 == Special.ARGUMENTS || a0 == Special.MAPPED_ARGUMENTS || a0 == Special.GIVEN_ARGUMENTS) return false;
+				// (a call made in compiled code is no construction: its new.target is undefined)
+				var f:Frame = Mem.getRef(meta, 0);
+				var v:Dynamic = a0 == Special.VAR_OBJECT ? new JsObject(null)
+					: a0 == Special.THIS_FUNC ? (f != null ? f.fn : Mem.getRef(meta, 32))
+					: a0 == Special.NEW_TARGET ? (f != null ? f.newTarget : Lib.undef())
+					: closureAt(meta).home;
+				T[i] = false;
+				S[i] = v;
+			case Op.close_loc:
+				var r:Ref = cast S[base + a0];
+				S[base + a0] = new Ref(r.v, r.n, r.isNum);
+			case Op.get_super:
+				var o:Dynamic = T[i - 1] ? null : S[i - 1];
+				var obj = Std.isOfType(o, JsObject);
+				if (obj && (o : JsObject).bits & JsObject.PROXY != 0) return false;
+				T[i - 1] = false;
+				S[i - 1] = obj ? (o : JsObject).proto : null;
+			case Op.for_in_start:
+				return Run.jitForInPlain(i - 1);
+			case Op.for_of_next:
+				return Run.jitForOfNext(i - 1, a0);
+			case Op.iterator_close:
+				return !T[i - 3] && Run.jitClosesNothing(S[i - 3]);
+			case Op.check_ctor:
+				var f:Frame = Mem.getRef(meta, 0);
+				return f != null && !Lib.same(f.newTarget, Lib.undef());
+			case _:
+				return false;
+		}
+		return true;
+	}
+
 	@:keep @:hxmc.export("sj_misc")
 	static function hjMisc(f:Frame, op:Int, a0:Int, a1:Int, slot:Int, pc:Int):Void {
 		JitStats.hit(JitStats.MISC);
 		if (JitStats.on) JitStats.count("sj_misc ops", JitStats.op(op));
+		misc(f, op, a0, a1, slot, pc);
+	}
+
+	static function misc(f:Frame, op:Int, a0:Int, a1:Int, slot:Int, pc:Int):Void {
 		f.pc = pc;
 		f.sp = f.base + slot;
 		var b = f.c.code;
@@ -4174,7 +4399,9 @@ class SlotsJit {
 			case Op.object:
 				storeRef(f, slot, new JsObject(Builtins.ObjectProto));
 			case Op.fclosure:
-				storeRef(f, slot, Run.jitClosure(b.consts[a0], f));
+				var fn = Run.jitClosure(b.consts[a0], f);
+				if (a1 > 0) Run.jitSetName(fn, b.consts[a1 - 1]);
+				storeRef(f, slot, fn);
 			case Op.array_from:
 				var n = a0;
 				var base = f.base + slot;
@@ -4372,7 +4599,7 @@ class SlotsJit {
 	// one of them run for the interpreter, at pc, `top` its first free slot: the next
 	public static function step(f:Frame, op:Int, pc:Int, top:Int):Int {
 		var code = f.c.code.code, slot = decode(op, code, pc, top);
-		hjMisc(f, op, arg0, arg1, slot, pc + Op.SIZE[op]);
+		misc(f, op, arg0, arg1, slot, pc + Op.SIZE[op]);
 		return top + stackEffect(code, pc - 1, op);
 	}
 
@@ -4866,6 +5093,15 @@ class SlotsJit {
 			a.bind(back);
 		}
 		function helper(rtIdx:Int, a1:Int, a2 = NONE, a3 = NONE, a4 = NONE, a5 = NONE, a6 = NONE):Void {
+			// (helpers that make the Frame only where they need it: X0 the meta entry, the running function's base after
+			// the numbers)
+			if (rtIdx == RT_H_MISC_NF || rtIdx == RT_H_BINOP || rtIdx == RT_H_UNOP) {
+				var n = a6 != NONE ? 6 : a5 != NONE ? 5 : a4 != NONE ? 4 : a3 != NONE ? 3 : a2 != NONE ? 2 : 1;
+				a.movX(Arm64.X0, Arm64.X23);
+				a.movW(Arm64.X1 + n, Arm64.X28);
+				call(Arm64.X1, rtIdx, a1, a2, a3, a4, a5, a6);
+				return;
+			}
 			frame(switch rtIdx {
 				case RT_STUB_DEFINE_FIELD | RT_STUB_EQ | RT_STUB_FOR_IN_NEXT | RT_STUB_NEW_CELL | RT_STUB_OBJECT | RT_STUB_TRUTH: true;
 				case _: false;
@@ -6479,7 +6715,13 @@ class SlotsJit {
 					| Op.add_brand | Op.check_brand | Op.define_class | Op.define_class_computed | Op.private_symbol:
 					var slotArg = decode(op, code, pc, lc + sp);
 					pc += Op.SIZE[op];
-					helper(op == Op.object ? RT_STUB_OBJECT : op == Op.for_in_next ? RT_STUB_FOR_IN_NEXT : RT_H_MISC, op, arg0, arg1, slotArg, pc);
+					// (a function's name right after it is made: one call, its constant's index + 1 its second number)
+					if (op == Op.fclosure && pc < len && labelAt[pc] < 0 && code[pc] == Op.set_name) {
+						arg1 = code[pc + 1] + 1;
+						pc += 1 + Op.SIZE[Op.set_name];
+					}
+					if (op == Op.object || op == Op.for_in_next) helper(op == Op.object ? RT_STUB_OBJECT : RT_STUB_FOR_IN_NEXT, op, arg0, arg1, slotArg, pc);
+					else helper(RT_H_MISC_NF, op, arg0, arg1, slotArg, pc);
 
 				case _:
 					rejected = JitStats.op(op);
