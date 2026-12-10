@@ -341,8 +341,8 @@ class Globals {
 		Named.only("sumPrecise", fixed(math, "sumPrecise", 1, (_, a0:Dynamic, _, _) -> sumPrecise(a0)));
 		Named.only("random", fixed(math, "random", 0, (_, _, _, _) -> Math.random()));
 		Named.only(["min", "max", "hypot"], for (name in ["min", "max", "hypot"]) method(math, name, 2, (_, a, _) -> {
-			var values = [for (v in a) Seed.numeric(v)];
 			if (name == "hypot") {
+				var values = [for (v in a) Seed.numeric(v)];
 				var sum = 0.0;
 				var inf = false;
 				var nan = false;
@@ -353,11 +353,14 @@ class Globals {
 				}
 				return inf ? Math.POSITIVE_INFINITY : nan ? Math.NaN : Math.sqrt(sum);
 			}
-			var min = name == "min", result = min ? Math.POSITIVE_INFINITY : Math.NEGATIVE_INFINITY;
-			for (n in values) {
-				if (Math.isNaN(n)) return Math.NaN;
-				if (min ? (n < result || n == 0 && result == 0 && 1 / n < 0) : (n > result || n == 0 && result == 0 && 1 / n > 0)) result = n;
+			// (every argument converted, in order, before a NaN decides the result)
+			var min = name == "min", result = min ? Math.POSITIVE_INFINITY : Math.NEGATIVE_INFINITY, nan = false;
+			for (v in a) {
+				var n = Seed.numeric(v);
+				if (Math.isNaN(n)) nan = true;
+				else if (min ? (n < result || n == 0 && result == 0 && 1 / n < 0) : (n > result || n == 0 && result == 0 && 1 / n > 0)) result = n;
 			}
+			if (nan) return Math.NaN;
 			return result;
 		}));
 		// (frozen: compiled code calls Math's functions itself, so replacing

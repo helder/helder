@@ -70,6 +70,13 @@ class Arrays {
 
 	static var ArrayCtor:JsFunction;
 
+	// (a plain object with no element of its own or on its prototype: each one undefined, checked as it is read)
+	static function bare(o:JsObject):Bool {
+		var p = ObjectProto;
+		return o.form == Form.PLAIN && o.bits & JsObject.PROXY == 0 && o.layout == null && !o.shape.dict && !o.shape.indexed()
+			&& o.proto == p && p.proto == null && !p.shape.dict && !p.shape.indexed();
+	}
+
 	static function resultArray(length:Float):JsArray {
 		if (length > 4294967295.0) return error("RangeError", "Invalid array length");
 		var a = new JsArray(ArrayProto);
@@ -166,12 +173,13 @@ class Arrays {
 				n++;
 			}
 			if (!same(method, undef())) {
-				out = plain ? resultArray(0) : construct(t, [], t);
+				out = plain ? new JsArray(ArrayProto, null, []) : construct(t, [], t);
 				Steps.of(source, method).each(store);
 			} else {
 				var o = toObject(source), count = lengthOf(o);
-				out = plain ? resultArray(0) : construct(t, [count], t);
-				while (n < count) store(get(o, n));
+				// (numbers kept as numbers, as they come)
+				out = plain ? new JsArray(ArrayProto, null, []) : construct(t, [count], t);
+				while (n < count) store(bare(o) ? undef() : get(o, n));
 			}
 			resultLength(out, plain, n);
 			return out;

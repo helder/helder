@@ -449,6 +449,16 @@ class Run {
 				if (Std.isOfType(v, JsObject) && (v : JsObject).bits & JsObject.PROXY != 0) return false;
 				return ref(Std.isOfType(v, JsArray));
 			}
+			if ((id == MAX || id == MIN) && argc != 2) {
+				var r = id == MAX ? Math.NEGATIVE_INFINITY : Math.POSITIVE_INFINITY, nan = false;
+				for (i in argStart...argStart + argc) {
+					if (!tags[i]) return false;
+					var m = nums[i];
+					if (m != m) nan = true;
+					else if (m == r ? m == 0 && (id == MAX) == (1 / m > 0) : (m > r) == (id == MAX)) r = m;
+				}
+				return num(nan ? Math.NaN : r);
+			}
 			if (argc != 2) return false;
 			var bothNum = isNum && tags[argStart + 1], m = bothNum ? nums[argStart + 1] : 0.0;
 			if (id == IS) {
@@ -4173,9 +4183,37 @@ class Run {
 		return true;
 	}
 
+	// Math.max or min applied to a plain array of numbers (fn, self, list at base): its result at base, false where it
+	// is not one
+	static function fold(stack:Refs, tags:Tags, base:Int):Bool {
+		if (tags[base] || tags[base + 2] || fastFor != Builtins.ArrayProto) return false;
+		var fn:Dynamic = stack[base], list:Dynamic = stack[base + 2];
+		if (!Std.isOfType(fn, JsFunction) || !Std.isOfType(list, JsArray)) return false;
+		var id = (fn : JsFunction).fast, a:JsArray = list, ns = a.nums;
+		if (id != MAX && id != MIN || a.bits & JsObject.PROXY != 0 || !Lib.arrayIteration(a)) return false;
+		var max = id == MAX, r = max ? Math.NEGATIVE_INFINITY : Math.POSITIVE_INFINITY, nan = false;
+		inline function see(m:Float) {
+			if (m != m) nan = true;
+			else if (m == r ? m == 0 && max == (1 / m > 0) : (m > r) == max) r = m;
+		}
+		if (ns != null) {
+			if (ns.length != a.length) return false;
+			for (m in ns) see(m);
+		} else {
+			var items = a.items;
+			if (items.length != a.length) return false;
+			for (x in items) if (!Kind.number(x)) return false;
+			for (x in items) see(x);
+		}
+		tags[base] = true;
+		Slots.nums[base] = nan ? Math.NaN : r;
+		return true;
+	}
+
 	public static function jitApply(f:Frame, slot:Int, pc:Int):Bool {
 		var stack = f.S, nums = Slots.nums, tags = Slots.tags;
 		var base = f.base + slot;
+		if (fold(stack, tags, base)) return true;
 		var count = spread(stack, nums, tags, base + 2, false);
 		if (count < 0) return false;
 		// Swap [fn, self] at [base, base + 1] to [self, fn] for jitSlotsCall(..., isMethod=true)
