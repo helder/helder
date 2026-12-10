@@ -1028,6 +1028,11 @@ class Lib {
 
 	public static function instanceOf(v:Dynamic, c:Dynamic):Bool {
 		if (!isObject(c)) return error("TypeError", "Right-hand side of 'instanceof' is not " + (isObject(c) ? "callable" : "an object"));
+		// (Function.prototype's @@hasInstance can't change: non-writable, non-configurable)
+		if (Std.isOfType(c, JsFunction)) {
+			var f:JsFunction = c;
+			if (f.proto == Builtins.FunctionProto && f.native == null && f.shape.slotOf(Symbols.hasInstance) < 0) return ordinaryInstance(v, f);
+		}
 		var custom = getKey(c, Symbols.hasInstance, c);
 		if (!same(custom, undef()) && custom != null) return Seed.truth(call(custom, c, [v]));
 		if (!Std.isOfType(c, JsFunction)) return error("TypeError", "Right-hand side of 'instanceof' is not callable");
@@ -1038,7 +1043,8 @@ class Lib {
 	public static function ordinaryInstance(v:Dynamic, f:JsFunction):Bool {
 		if (f.native != null && f.hasOwn(Builtins.boundTarget)) return instanceOf(v, f.getOwn(Builtins.boundTarget));
 		if (!isObject(v)) return false;
-		var p = get(f, "prototype");
+		var p:Dynamic = f.layout == null ? f.getOwn("prototype") : null;
+		if (p == null || Std.isOfType(p, Accessor)) p = get(f, "prototype");
 		if (!isObject(p)) return error("TypeError", "Function has non-object prototype '" + describe(p) + "' in instanceof check");
 		var o:JsObject = prototypeOf(v);
 		while (o != null) {

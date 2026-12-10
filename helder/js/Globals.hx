@@ -315,14 +315,12 @@ class Globals {
 		globals.set("Infinity", Math.POSITIVE_INFINITY);
 		var number:JsObject = globals.get("Number");
 		Named.only("parseInt", {
-			var parseIntFn = native("parseInt", 2, (_, a, _) -> Numbers.parseInteger(Seed.text(arg(a, 0)), arg(a, 1)));
-			globals.set("parseInt", parseIntFn);
-			number.setOwn("parseInt", parseIntFn, Attr.HIDDEN);
+			fixed(number, "parseInt", 2, (_, a0:Dynamic, a1:Dynamic, _) -> Numbers.parseInteger(Seed.text(a0), a1));
+			globals.set("parseInt", number.getOwn("parseInt"));
 		});
 		Named.only("parseFloat", {
-			var parseFloatFn = native("parseFloat", 1, (_, a, _) -> Numbers.parseDecimalPrefix(Seed.text(arg(a, 0))));
-			globals.set("parseFloat", parseFloatFn);
-			number.setOwn("parseFloat", parseFloatFn, Attr.HIDDEN);
+			fixed(number, "parseFloat", 1, (_, a0:Dynamic, _, _) -> Numbers.parseDecimalPrefix(Seed.text(a0)));
+			globals.set("parseFloat", number.getOwn("parseFloat"));
 		});
 		globals.set("isNaN", native("isNaN", 1, (_, a, _) -> Math.isNaN(Seed.numeric(arg(a, 0)))));
 		globals.set("isFinite", native("isFinite", 1, (_, a, _) -> Math.isFinite(Seed.numeric(arg(a, 0)))));

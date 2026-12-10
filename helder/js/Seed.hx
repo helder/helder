@@ -154,7 +154,29 @@ class Seed {
 		return c >= 9 && c <= 13 || c == 32 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
 	}
 
+	static final tens = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15];
+
 	static function numberFromString(value:String):Float {
+		// (plain decimals, "42" or "-3.5": no trimming, no copy; up to 15 digits an integer is exact)
+		var n = value.length, i = 0, k = 0.0, dot = -1;
+		if (n > 0 && value.charCodeAt(0) == 45) i++;
+		var from = i;
+		while (i < n) {
+			var c = value.charCodeAt(i);
+			if (c >= 48 && c <= 57) k = k * 10 + (c - 48);
+			else if (c == 46 && dot < 0) dot = i;
+			else break;
+			i++;
+		}
+		if (i == n && i > from && (dot < 0 || i - from > 1)) {
+			// (both exact below 2^53 and 10^22, one division rounds right: Clinger's fast path)
+			var digits = dot < 0 ? n - from : n - from - 1;
+			if (digits <= 15) {
+				if (dot >= 0) k /= tens[n - dot - 1];
+				return from > 0 ? -k : k;
+			}
+			return Std.parseFloat(value);
+		}
 		var start = 0;
 		var end = value.length;
 		while (start < end && whitespace(value.charCodeAt(start))) start++;

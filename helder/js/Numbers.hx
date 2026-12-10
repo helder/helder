@@ -383,35 +383,34 @@ class Numbers {
 	}
 
 	public static function parseInteger(s:String, radixValue:Dynamic):Float {
-		var start = 0;
-		while (start < s.length && Seed.whitespace(s.charCodeAt(start))) start++;
+		var start = 0, n = s.length;
+		while (start < n && Seed.whitespace(s.charCodeAt(start))) start++;
 		var sign:Float = 1;
-		if (s.charAt(start) == "-" || s.charAt(start) == "+") {
-			if (s.charAt(start) == "-") sign = -1;
+		var c = start < n ? s.charCodeAt(start) : 0;
+		if (c == 45 || c == 43) {
+			if (c == 45) sign = -1;
 			start++;
 		}
 		var radix = radixValue == undef() ? 0 : toInt32(radixValue);
 		if (radix != 0 && (radix < 2 || radix > 36)) return Math.NaN;
 		var strip = radix == 0 || radix == 16;
 		if (radix == 0) radix = 10;
-		if (strip && s.substr(start, 2).toLowerCase() == "0x") {
+		if (strip && start + 1 < n && s.charCodeAt(start) == 48 && (s.charCodeAt(start + 1) | 32) == 120) {
 			radix = 16;
 			start += 2;
 		}
 		var result:Float = 0;
-		var count = 0;
-		var digits = new StringBuf();
-		while (start < s.length) {
-			var c = s.charCodeAt(start++);
+		var from = start;
+		while (start < n) {
+			var c = s.charCodeAt(start);
 			var d = c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 90 ? c - 55 : c >= 97 && c <= 122 ? c - 87 : -1;
 			if (d < 0 || d >= radix) break;
 			result = result * radix + d;
-			digits.addChar(c);
-			count++;
+			start++;
 		}
-		if (count == 0) return Math.NaN;
+		if (start == from) return Math.NaN;
 		// (decimal digits beyond double precision are parsed exactly)
-		if (radix == 10 && result >= 9007199254740992.0) result = Std.parseFloat(digits.toString());
+		if (radix == 10 && result >= 9007199254740992.0) result = Std.parseFloat(s.substring(from, start));
 		return sign * result;
 	}
 
