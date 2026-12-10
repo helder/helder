@@ -409,9 +409,32 @@ class Code {
 	// (each call's callee span in text.src: [pc, start, end, ...] triples in pc order, for TypeError messages)
 	public var callees:haxe.ds.Vector<Int> = null;
 	// Baseline JIT state: 0 = uncompiled, 1 = numeric Tier 1A, 5 = SlotsJit, 6 = needs recompile, -1 = ineligible
-	public var jitState = 0;
+	public var jitState(default, set) = 0;
 	public var jitHits = 0;
-	public var jitEntry:Dynamic = null;
+	public var jitEntry(default, set):Dynamic = null;
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	// (jitEntry's SlotsJit info while jitState is 5, else nil: a call stub's one load for the three)
+	public var jitInfo = hxmc.unsafe.Ptr.nil();
+	public static var infoOf:Null<Dynamic->hxmc.unsafe.Ptr> = null;
+	#end
+
+	function set_jitState(v:Int):Int {
+		jitState = v;
+		sync();
+		return v;
+	}
+
+	function set_jitEntry(v:Dynamic):Dynamic {
+		jitEntry = v;
+		sync();
+		return v;
+	}
+
+	inline function sync():Void {
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		jitInfo = jitState == 5 && jitEntry != null && infoOf != null ? infoOf(jitEntry) : hxmc.unsafe.Ptr.nil();
+		#end
+	}
 	// Monomorphic callee feedback (call pc -> callee Code, or POLY_CALLEE) + GC-safe numeric ID for MIR inlining
 	public static final POLY_CALLEE = new Code();
 	static var nextMirId = 1;

@@ -676,10 +676,9 @@ class SlotsJit {
 	static final offCodeConsts:Int = Struct.fieldOffset((null : Code), "consts");
 	static final offCodeLocalCount:Int = small(Struct.fieldOffset((null : Code), "localCount"));
 	static final offCodeMaxStack:Int = small(Struct.fieldOffset((null : Code), "maxStack"));
-	static final offCodeJitState:Int = small(Struct.fieldOffset((null : Code), "jitState"));
 	static final offCodeMirId:Int = small(Struct.fieldOffset((null : Code), "mirId"));
-	static final offCodeJitEntry:Int = Struct.fieldOffset((null : Code), "jitEntry");
 	static final offCompInfo:Int = Struct.fieldOffset((null : SlotsCompiled), "info");
+	static final offCodeJitInfo:Int = Struct.fieldOffset((null : Code), "jitInfo");
 	static final offFrameFn:Int = Struct.fieldOffset((null : Frame), "fn");
 	static final offFrameC:Int = Struct.fieldOffset((null : Frame), "c");
 	static final offFrameSelf:Int = Struct.fieldOffset((null : Frame), "self");
@@ -732,6 +731,7 @@ class SlotsJit {
 		initialized = true;
 		if (Sys.getEnv("HELDER_NO_SLOTS_JIT") == "1") return false;
 		if (!JitMem.isAvailable() || !JitMem.isArm64()) return false;
+		Code.infoOf = e -> Std.isOfType(e, SlotsCompiled) ? (e : SlotsCompiled).info : Ptr.nil();
 		tHole = Mem.typeIndexOf(Values.Hole);
 		tStrRope = Mem.typeIndexOf(StrRope);
 		tJsIterator = Mem.typeIndexOf(JsIterator);
@@ -3859,12 +3859,8 @@ class SlotsJit {
 
 		// 3. X12 = cb = cc.code, check cb.jitState == 5, X14 = comp.info (off-heap!)
 		a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode);
-		a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
-		a.cmpWImm(Arm64.X13, 5);
-		a.bCond(Arm64.COND_NE, slowLbl);
-		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
-		a.cbzX(Arm64.X13, slowLbl);
-		a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo); // X14 = off-heap info
+		a.ldrXByte(Arm64.X14, Arm64.X12, offCodeJitInfo); // X14 = off-heap info, nil where not jitState 5
+		a.cbzX(Arm64.X14, slowLbl);
 		a.ldrW(Arm64.X15, Arm64.X14, 7); // flags at +28
 		if (!isCtor) a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor != 0 -> slow (must throw without new)
 		a.tbnzX(Arm64.X15, 3, slowLbl);  // hasMir != 0 -> dispatch via runAt -> MirJit.run
@@ -4250,12 +4246,8 @@ class SlotsJit {
 		a.cmpX(Arm64.X12, Arm64.X13);
 		a.bCond(Arm64.COND_NE, slowLbl);
 		a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode);
-		a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
-		a.cmpWImm(Arm64.X13, 5);
-		a.bCond(Arm64.COND_NE, slowLbl);
-		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
-		a.cbzX(Arm64.X13, slowLbl);
-		a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo);
+		a.ldrXByte(Arm64.X14, Arm64.X12, offCodeJitInfo); // X14 = off-heap info, nil where not jitState 5
+		a.cbzX(Arm64.X14, slowLbl);
 		a.ldrW(Arm64.X15, Arm64.X14, 7);
 		a.tbnzX(Arm64.X15, 0, slowLbl); // needArgs
 		a.tbnzX(Arm64.X15, 2, slowLbl); // isClassConstructor
@@ -4335,12 +4327,8 @@ class SlotsJit {
 			a.cmpX(Arm64.X12, Arm64.X13);
 			a.bCond(Arm64.COND_NE, slowLbl);
 			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode); // X12 = cb
-			a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
-			a.cmpWImm(Arm64.X13, 5);
-			a.bCond(Arm64.COND_NE, slowLbl);
-			a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
-			a.cbzX(Arm64.X13, slowLbl);
-			a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo);
+			a.ldrXByte(Arm64.X14, Arm64.X12, offCodeJitInfo); // X14 = off-heap info, nil where not jitState 5
+			a.cbzX(Arm64.X14, slowLbl);
 			a.ldrW(Arm64.X15, Arm64.X14, 7); // flags
 			a.tbnzX(Arm64.X15, 0, slowLbl);  // needArgs
 			a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor
@@ -4437,12 +4425,8 @@ class SlotsJit {
 			a.cmpX(Arm64.X12, Arm64.X13);
 			a.bCond(Arm64.COND_NE, slowLbl);
 			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode);
-			a.ldrWByte(Arm64.X13, Arm64.X12, offCodeJitState);
-			a.cmpWImm(Arm64.X13, 5);
-			a.bCond(Arm64.COND_NE, slowLbl);
-			a.ldrXByte(Arm64.X13, Arm64.X12, offCodeJitEntry);
-			a.cbzX(Arm64.X13, slowLbl);
-			a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo);
+			a.ldrXByte(Arm64.X14, Arm64.X12, offCodeJitInfo); // X14 = off-heap info, nil where not jitState 5
+			a.cbzX(Arm64.X14, slowLbl);
 			a.ldrW(Arm64.X15, Arm64.X14, 7);
 			a.tbnzX(Arm64.X15, 0, slowLbl); // needArgs
 			a.tbnzX(Arm64.X15, 2, slowLbl); // isClassConstructor
