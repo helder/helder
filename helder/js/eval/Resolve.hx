@@ -49,6 +49,8 @@ class GlobalCache {
 	public var epoch = -1;
 	public var lex:Null<helder.js.eval.Run.LexRef> = null;
 	public var shape:Null<helder.js.Shapes.Shape> = null;
+	// (the global object shape is its: MirJit's inline read takes it from here)
+	public var obj:Null<helder.js.Values.JsObject> = null;
 	public var slot = 0;
 	public var attr = 0;
 	public var version = 0;

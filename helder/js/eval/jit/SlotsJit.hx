@@ -601,6 +601,7 @@ class SlotsJit {
 	static final offGcEpoch:Int = small(Struct.fieldOffset((null : GlobalCache), "epoch"));
 	static final offGcLex:Int = Struct.fieldOffset((null : GlobalCache), "lex");
 	static final offGcShape:Int = Struct.fieldOffset((null : GlobalCache), "shape");
+	static final offGcObj:Int = Struct.fieldOffset((null : GlobalCache), "obj");
 	static final offGcSlot:Int = small(Struct.fieldOffset((null : GlobalCache), "slot"));
 	static final offGcVersion:Int = small(Struct.fieldOffset((null : GlobalCache), "version"));
 	static final offFnFast:Int = small(Struct.fieldOffset((null : JsFunction), "fast"));

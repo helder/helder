@@ -626,6 +626,24 @@ class MirJit {
 		return b.mirFlips != null && b.mirFlips.indexOf(pc) >= 0;
 	}
 
+	// a global name read inline where it is cached now: 1 a let, const or class, 2 the global object's data property;
+	// 2 more where it holds a number (0: read through Haxe)
+	static function globalRead(b:Code, ci:Int):Int {
+		var gc:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+		if (!Std.isOfType(gc, helder.js.eval.Resolve.GlobalCache)) return 0;
+		var g:helder.js.eval.Resolve.GlobalCache = gc;
+		if (!Run.jitGlobalCached(g)) return 0;
+		var r = g.lex;
+		if (r != null) return r.isNum ? 3 : Lib.same(r.v, Run.UNINIT) ? 0 : 1;
+		return Std.isOfType(Run.global().getSlot(g.slot), Float) ? 4 : 2;
+	}
+
+	// a global let's write inline: where it is made (cached now, past its declaration)
+	static function globalWrite(b:Code, ci:Int):Bool {
+		var k = globalRead(b, ci);
+		return k & 1 == 1 && !(b.consts[ci] : helder.js.eval.Resolve.GlobalCache).lex.isConst;
+	}
+
 	public static function compile(b:Code):Null<MirCompiled> {
 		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
 		var job = prepare(b);
@@ -1154,7 +1172,9 @@ class MirJit {
 						curStk[sp] = (next < len && (code[next] == JsOp.get_field || code[next] == JsOp.get_field2 || code[next] == JsOp.put_field || code[next] == JsOp.get_length || code[next] == JsOp.get_array_el || code[next] == JsOp.put_array_el)) ? TY_REF : TY_UNK;
 					case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check:
 						curStk[sp] = TY_UNK;
-					case JsOp.push_this | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined | JsOp.null_ | JsOp.get_var | JsOp.object | JsOp.fclosure:
+					case JsOp.get_var:
+						curStk[sp] = globalRead(b, code[p + 1]) > 2 ? TY_UNK : TY_REF;
+					case JsOp.push_this | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined | JsOp.null_ | JsOp.object | JsOp.fclosure:
 						curStk[sp] = TY_REF;
 					case JsOp.to_string | JsOp.lnot | JsOp.is_undefined_or_null | JsOp.is_undefined | JsOp.is_null:
 						curStk[sp - 1] = TY_REF;
@@ -2429,6 +2449,50 @@ class MirJit {
 						if (b.consts != null && ci >= 0 && ci < b.consts.length && Std.isOfType(b.consts[ci], Sites.Site)) {
 							slotKey[lc + sp - 1] = (cast b.consts[ci] : Sites.Site).key;
 						}
+					case JsOp.get_var if (globalRead(b, code[p + 1]) != 0):
+						// (checked against the epoch it was cached in: a binding made since, or another realm, moves it)
+						var gk = globalRead(b, code[p + 1]), isNum = gk > 2;
+						var bail = makeBail(p, sp);
+						var rtP = load(curB, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst);
+						var epP = load(curB, I64, rtP, SlotsJit.RT_RUN_LEX_EPOCH * 8, 8, Opt.MConst);
+						var epOk = mf.newBlock();
+						br(curB, cmp(curB, CEq, load(curB, I32, epP, 0, 4, Opt.MCallOnly), i32Const(curB, Run.lexEpoch)), epOk, bail);
+						curB = epOk;
+						var constsP = load(curB, I64, pCtx.id, CTX_CONSTS, 8, Opt.MCallOnly);
+						var gcP = load(curB, I64, constsP, code[p + 1] * 8, 8, Opt.MCallOnly);
+						if (gk & 1 == 1) {
+							var refObj = load(curB, I64, gcP, SlotsJit.offGcLex, 8, Opt.MCallOnly);
+							var isN = load(curB, I32, refObj, SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+							var okBlk = mf.newBlock();
+							br(curB, cmp(curB, isNum ? CNe : CEq, isN, i32Const(curB, 0)), okBlk, bail);
+							curB = okBlk;
+							writeVar(lc + sp, isNum ? load(curB, F64, refObj, SlotsJit.offRefN, 8, Opt.MFieldAt + 3) : load(curB, I64, refObj, SlotsJit.offRefV, 8, Opt.MFieldAt + 2), !isNum);
+						} else {
+							var g = load(curB, I64, gcP, SlotsJit.offGcObj, 8, Opt.MCallOnly);
+							var nnBlk = mf.newBlock(), shapeOk = mf.newBlock(), verOk = mf.newBlock(), slotOk = mf.newBlock();
+							br(curB, cmp(curB, CNe, g, i64Const(curB, 0)), nnBlk, bail);
+							var shape = load(nnBlk, I64, g, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+							br(nnBlk, cmp(nnBlk, CEq, shape, load(nnBlk, I64, gcP, SlotsJit.offGcShape, 8, Opt.MCallOnly)), shapeOk, bail);
+							var ver = load(shapeOk, I32, shape, SlotsJit.offShapeVersion, 4, Opt.MCallOnly);
+							br(shapeOk, cmp(shapeOk, CEq, ver, load(shapeOk, I32, gcP, SlotsJit.offGcVersion, 4, Opt.MCallOnly)), verOk, bail);
+							var sl = (b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot;
+							br(verOk, cmp(verOk, CEq, load(verOk, I32, gcP, SlotsJit.offGcSlot, 4, Opt.MCallOnly), i32Const(verOk, sl)), slotOk, bail);
+							curB = slotOk;
+							var v = if (sl < JsObject.INLINE) {
+								load(curB, I64, g, SlotsJit.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
+							} else {
+								var arr = load(curB, I64, g, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
+								var data = load(curB, I64, arr, 8, 8, Opt.MHdr);
+								load(curB, I64, data, (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
+							}
+							if (isNum) {
+								var ub = unboxNum(curB, v, bail);
+								curB = ub.blk;
+								v = ub.val;
+							}
+							writeVar(lc + sp, v, !isNum);
+						}
+						sp++;
 					case JsOp.call | JsOp.call_method | JsOp.call_constructor | JsOp.array_from | JsOp.get_var:
 						var argcCall = code[p + 1];
 						var inlined = false;
@@ -3333,6 +3397,24 @@ class MirJit {
 						var fBlk = pcToBlk.get(next);
 						if (jt) br(curB, c, tBlk, fBlk) else br(curB, c, fBlk, tBlk);
 						terminated = true;
+					case JsOp.put_var if (globalWrite(b, code[p + 1])):
+						var bail = makeBail(p, sp);
+						var rtP = load(curB, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst);
+						var epP = load(curB, I64, rtP, SlotsJit.RT_RUN_LEX_EPOCH * 8, 8, Opt.MConst);
+						var epOk = mf.newBlock();
+						br(curB, cmp(curB, CEq, load(curB, I32, epP, 0, 4, Opt.MCallOnly), i32Const(curB, Run.lexEpoch)), epOk, bail);
+						curB = epOk;
+						var constsP = load(curB, I64, pCtx.id, CTX_CONSTS, 8, Opt.MCallOnly);
+						var refObj = load(curB, I64, load(curB, I64, constsP, code[p + 1] * 8, 8, Opt.MCallOnly), SlotsJit.offGcLex, 8, Opt.MCallOnly);
+						var valSlot = lc + sp - 1, v = readVar(valSlot);
+						if (curIsRef[valSlot]) {
+							curB = setRef(curB, refObj, refObj, SlotsJit.offRefV, v, Opt.MFieldAt + 2);
+							store(curB, refObj, i32Const(curB, 0), SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+						} else {
+							store(curB, refObj, v, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
+							store(curB, refObj, i32Const(curB, 1), SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
+						}
+						sp--;
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties:
 						var eff = SlotsJit.stackEffect(code, p, op);
 						var oldTotal = lc + sp;

@@ -1110,6 +1110,7 @@ class Run {
 		var g = global(), s = g.shape, i = s.slotOf(gc.name);
 		if (i < 0 || g.layout != null || s.attrs[i] & Attr.ACCESSOR != 0) return;
 		gc.shape = s;
+		gc.obj = g;
 		gc.slot = i;
 		gc.attr = s.attrs[i];
 		gc.version = s.version;
