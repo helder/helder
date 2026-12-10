@@ -604,6 +604,7 @@ class SlotsJit {
 	static final offRefIsNum:Int = small(Struct.fieldOffset((null : Ref), "isNum"));
 	static final offGcEpoch:Int = small(Struct.fieldOffset((null : GlobalCache), "epoch"));
 	static final offGcLex:Int = Struct.fieldOffset((null : GlobalCache), "lex");
+	static final offLexConst:Int = small(Struct.fieldOffset((null : Run.LexRef), "isConst"));
 	static final offGcShape:Int = Struct.fieldOffset((null : GlobalCache), "shape");
 	static final offGcObj:Int = Struct.fieldOffset((null : GlobalCache), "obj");
 	static final offGcSlot:Int = small(Struct.fieldOffset((null : GlobalCache), "slot"));
@@ -5374,8 +5375,15 @@ class SlotsJit {
 					storeSlotAt(S, ia, rv);
 				}
 			case Op.sub | Op.mul | Op.div | Op.pow | Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
-				var rv:Dynamic = Operators.binary(op, Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib));
-				storeSlotAt(S, ia, rv);
+				// (a boolean as the number it is: `found | 0`)
+				inline function plain(i:Int):Bool return T[i] || Kind.bool(S[i]);
+				inline function num(i:Int):Float {
+					if (T[i]) return N[i];
+					var b:Bool = S[i];
+					return b ? 1 : 0;
+				}
+				if (plain(ia) && plain(ib)) storeNumAt(ia, Operators.number(op, num(ia), num(ib)));
+				else storeSlotAt(S, ia, Operators.binary(op, Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib)));
 			case Op.lt:
 				var r = T[ia] && T[ib] ? N[ia] < N[ib] : Lib.relation(Run.boxAt(S, N, T, ia), Run.boxAt(S, N, T, ib), "<");
 				storeRefAt(S, ia, r);
@@ -7508,6 +7516,34 @@ class SlotsJit {
 					var ci = code[pc++];
 					helper(RT_H_VAR_OP, op, ci, lc + sp, pc);
 
+				case Op.put_var if (code[pc] < 4096):
+					// (a script's let or class, cached: its cell written, not looked up by name)
+					var ci = code[pc++];
+					var src = lc + sp - 1;
+					var contLbl = a.newLabel();
+					var slowLbl = slowHelper(contLbl, RT_H_VAR_OP, op, ci, src, pc);
+					var okLbl = a.newLabel();
+					a.ldrX(Arm64.X9, Arm64.X23, 1);
+					a.ldrX(Arm64.X9, Arm64.X9, ci);
+					a.ldrWByte(Arm64.X10, Arm64.X9, offGcEpoch);
+					a.ldrX(Arm64.X11, Arm64.X24, RT_RUN_LEX_EPOCH);
+					a.ldrW(Arm64.X11, Arm64.X11, 0);
+					a.cmpW(Arm64.X10, Arm64.X11);
+					a.bCond(Arm64.COND_NE, slowLbl);
+					a.ldrXByte(Arm64.X10, Arm64.X9, offGcLex);
+					a.cbzX(Arm64.X10, slowLbl);
+					a.ldrb(Arm64.X11, Arm64.X10, offLexConst);
+					a.cbnzW(Arm64.X11, slowLbl);
+					a.ldrb(Arm64.X11, Arm64.X10, offRefIsNum);
+					a.cbnzW(Arm64.X11, okLbl);
+					a.ldrXByte(Arm64.X11, Arm64.X10, offRefV);
+					a.ldrX(Arm64.X12, Arm64.X26, 1); // UNINIT
+					a.cmpX(Arm64.X11, Arm64.X12);
+					a.bCond(Arm64.COND_EQ, slowLbl);
+					a.bind(okLbl);
+					emitPutRef(src);
+					a.bind(contLbl);
+
 				case Op.put_var | Op.put_var_init:
 					var ci = code[pc++];
 					helper(RT_H_VAR_OP, op, ci, lc + sp - 1, pc);
@@ -7665,9 +7701,35 @@ class SlotsJit {
 				case Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
 					var sa = lc + sp - 2, sb = lc + sp - 1;
 					var curPc = pc;
-					var contLbl = a.newLabel();
+					var contLbl = a.newLabel(), retryLbl = a.newLabel();
 					var slowLbl = slowHelper(contLbl, RT_H_BINOP, op, sa, curPc);
-					emitTwoNums(sa, sb, slowLbl);
+					// (a boolean taken as its number in its slot, and the numbers tried again: `found | 0`)
+					var boolLbl = addSlow(() -> {
+						for (s in [sa, sb]) {
+							var nextLbl = a.newLabel(), trueLbl = a.newLabel(), storeLbl = a.newLabel();
+							a.ldrb(Arm64.X9, Arm64.X21, s);
+							a.cbnzW(Arm64.X9, nextLbl);
+							a.ldrX(Arm64.X9, Arm64.X19, s);
+							a.ldrX(Arm64.X10, Arm64.X24, RT_BOOL_TRUE);
+							a.cmpX(Arm64.X9, Arm64.X10);
+							a.bCond(Arm64.COND_EQ, trueLbl);
+							a.ldrX(Arm64.X10, Arm64.X24, RT_BOOL_FALSE);
+							a.cmpX(Arm64.X9, Arm64.X10);
+							a.bCond(Arm64.COND_NE, slowLbl);
+							a.fmovZero(Arm64.D0);
+							a.b(storeLbl);
+							a.bind(trueLbl);
+							a.fmovOne(Arm64.D0);
+							a.bind(storeLbl);
+							a.strD(Arm64.D0, Arm64.X20, s);
+							a.movzX(Arm64.X9, 1);
+							a.strb(Arm64.X9, Arm64.X21, s);
+							a.bind(nextLbl);
+						}
+						a.b(retryLbl);
+					});
+					a.bind(retryLbl);
+					emitTwoNums(sa, sb, boolLbl);
 					a.fjcvtzs(Arm64.X9, Arm64.D0);
 					a.fjcvtzs(Arm64.X10, Arm64.D1);
 					switch op {

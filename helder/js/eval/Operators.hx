@@ -22,7 +22,7 @@ class Operators {
 		return number(op, a, b);
 	}
 
-	static function number(op:Int, a:Float, b:Float):Float return switch op {
+	public static function number(op:Int, a:Float, b:Float):Float return switch op {
 		case Op.sub: a - b;
 		case Op.mul: a * b;
 		case Op.div: a / b;

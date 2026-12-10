@@ -1106,6 +1106,11 @@ class Run {
 	}
 
 	static function globalPut(gc:GlobalCache, v:Dynamic, strict:Bool, init:Bool) {
+		var r = gc.lex;
+		if (gc.epoch == lexEpoch && r != null && !init && !r.isConst && (r.isNum || !Lib.same(r.v, UNINIT))) {
+			r.setBoxed(v);
+			return;
+		}
 		if (gc.epoch == lexEpoch && gc.lex == null && !init) {
 			var g = global(), s = g.shape;
 			if (s == gc.shape && s.version == gc.version && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0) {
