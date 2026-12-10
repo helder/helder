@@ -35,7 +35,7 @@ class MirCompiled {
 	public final totalSlots:Int;
 	public final isLeaf:Bool;
 	// (a function that calls, without a loop, run in its slots code's place: SlotsJit's call stub enters it as it
-	// enters slots code, its calls and the ops it leaves to Haxe through SlotsJit.stubMirCall)
+	// enters slots code, its calls and the ops it leaves to Haxe straight to SlotsJit's stubs, the rest through stubMirStep)
 	public var body = false;
 	public var bails = 0;
 	// (a bail that taught it another guess: recompile rather than bail again)
@@ -427,7 +427,7 @@ class MirJit {
 		return 0;
 	}
 
-	// The op behind a mir_call or a body's stubMirCall, on f's slots (their references in f.S).
+	// The op behind a mir_call or a body's stubMirStep, on f's slots (their references in f.S).
 	static function bridgeOp(f:Frame, argc:Int, argStart:Int, pc:Int, kind:Int):Void {
 		var base = f.base;
 		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
@@ -530,7 +530,7 @@ class MirJit {
 		} else Run.jitSlotsCall(f, argc, base + argStart, pc, kind == 1);
 	}
 
-	// A MirJit body's op left to Haxe (stubMirCall, kind 5 and what stubCall can't take), its references in f.S
+	// A MirJit body's op left to Haxe (stubMirStep: kind 5 and what stubCall can't take), its references in f.S
 	// where the body put them.
 	@:keep @:hxmc.export("mir_slots_step")
 	static function slotsStep(f:Frame, argc:Int, argStart:Int, pc:Int, kind:Int):Void {
@@ -770,7 +770,7 @@ class MirJit {
 
 	// (an atomic bail's status: -(ATOMIC + its pc))
 	public static inline var ATOMIC:I64 = (1 : I64) << 40;
-	// (a body's stubMirCall modes besides a stub's RT index: its X0 the object in slot a1; mir_slots_step's)
+	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
 	static inline var BODY_OBJ = 0x100;
 	static inline var BODY_STEP = 0x200;
 	// (a leaf's bail where the young space has no room for what it makes: no speculation failed, so not one its
@@ -1534,7 +1534,8 @@ class MirJit {
 
 		// Build MFunc: fn(refs:I64, nums:I64, tags:I64, numConsts:I64, ctx:I64) -> I64
 		var mf = new MFunc("js_mir_" + compiledCount);
-		// (a body's sixth: its pins, SlotsJit's registers at its entry, X19..X28, its meta entry at +32)
+		// (a body's sixth to eighth: its meta entry, the shared roots and type flags, which BodyIsel reads from X23, X26
+		// and X25 as it reads its first four from X19..X22)
 		mf.params = Vector.fromArrayCopy(body ? [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64] : [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
 		mf.ret = MTy.I64;
 		var entry = mf.newBlock();
@@ -2270,7 +2271,7 @@ class MirJit {
 
 			// Shared GC-safe mir_call(kind=5) helper: flushes live locals + stack (up to 128 slots),
 			// invokes mir_call(op, liveTotal, p + 1, 5, liveTotal), checks throw, and reloads live refs.
-			// (a body's `via`: stubMirCall's argc, argStart, pc and kind instead, a SlotsJit stub's)
+			// (a body's `via`: the SlotsJit stub and its arguments, stubMirStep's by default)
 			function emitMirStep(stepOp:Int, stepPc:Int, liveTotal:Int, reloadEnd:Int, ?via:Array<Int>):Int {
 				hasGcCall = true;
 				if (gcOp < 0) gcOp = stepOp;
