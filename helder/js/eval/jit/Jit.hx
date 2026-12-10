@@ -121,8 +121,10 @@ class Jit {
 	public static var enableTier1A = JitMem.isX64();
 	// Number of calls before attempting tier-up compilation.
 	public static var threshold = 8;
-	// Number of backward-branch iterations before attempting OSR compilation/entry.
-	public static var osrThreshold = 32;
+	// Backward branches before a loop is compiled and entered (OSR): a cold loop's few hundred turns cost less in the
+	// interpreter than its compile does. Once its code is there, osrAgain more turns enter it again.
+	public static var osrThreshold = 300;
+	static inline var osrAgain = 32;
 	public static var compiledCount(default, null) = 0;
 	public static var bailoutCount(default, null) = 0;
 	public static var osrCompiledCount(default, null) = 0;
@@ -3032,7 +3034,7 @@ class Jit {
 		#if (!hxmc.target || hxmc.target == "macos-arm64")
 		if (slot.tier == 5) {
 			if (sp != f.stackBase + slot.height || !SlotsJit.enabled) {
-				b.osrHits = 0;
+				b.osrHits = osrThreshold - osrAgain;
 				return 0;
 			}
 			osrEntryCount++;
@@ -3042,7 +3044,7 @@ class Jit {
 				outVal = SlotsJit.outVal;
 				return 1;
 			}
-			b.osrHits = 0;
+			b.osrHits = osrThreshold - osrAgain;
 			return 0;
 		}
 		#end
