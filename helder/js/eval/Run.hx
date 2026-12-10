@@ -350,6 +350,8 @@ class Run {
 		leaf(g.get("Math"), PRIMS, "log10 log2 log1p exp expm1 trunc sign atan atan2 tan asin acos sinh cosh tanh asinh acosh atanh cbrt hypot fround clz32 imul random");
 		leaf(g.get("Number"), PRIMS, "isNaN isInteger isFinite isSafeInteger parseFloat parseInt");
 		leaf(g, PRIMS, "parseFloat parseInt");
+		leaf(Builtins.StringProto, STR_SLICE, "slice");
+		leaf(Builtins.StringProto, STR_SUBSTRING, "substring");
 		leaf(Builtins.StringProto, STR_PRIMS, "slice substring substr charAt at codePointAt indexOf lastIndexOf includes startsWith endsWith toLowerCase toUpperCase trim trimStart trimEnd");
 		leaf(g.get("Object"), KEYS, "keys");
 		leaf(g.get("Object"), ASSIGN, "assign");
@@ -406,6 +408,37 @@ class Run {
 	static inline var TEST = 44;
 	public static inline var MAP_DELETE = 45;
 	static inline var SET_DELETE = 46;
+	static inline var STR_SLICE = 47;
+	static inline var STR_SUBSTRING = 48;
+
+	static inline function strOp(id:Int):Bool
+		return id == STR_SLICE || id == STR_SUBSTRING;
+
+	// (slice and substring of a flat string by numbers: no boxes and no list of arguments, which cost them more than
+	// the copy)
+	static function runSlice(id:Int, stack:Refs, argc:Int, argStart:Int, dst:Int, isMethod:Bool):Bool {
+		var nums = Slots.nums, tags = Slots.tags;
+		if (!isMethod || tags[argStart - 2] || argc < 1 || argc > 2 || !tags[argStart] || argc == 2 && !tags[argStart + 1]) return false;
+		var self:Dynamic = stack[argStart - 2];
+		if (!Std.isOfType(self, String)) return false;
+		var s:String = self, n:Float = s.length;
+		inline function int(v:Float):Float return v != v ? 0 : v < 0 ? Math.fceil(v) : Math.ffloor(v);
+		var a = int(nums[argStart]), b = argc == 2 ? int(nums[argStart + 1]) : n;
+		var from = 0.0, to = 0.0;
+		if (id == STR_SLICE) {
+			from = a < 0 ? Math.max(n + a, 0) : Math.min(a, n);
+			to = b < 0 ? Math.max(n + b, 0) : Math.min(b, n);
+			if (to < from) to = from;
+		} else {
+			a = Math.max(0, Math.min(a, n));
+			b = Math.max(0, Math.min(b, n));
+			from = Math.min(a, b);
+			to = Math.max(a, b);
+		}
+		tags[dst] = false;
+		stack[dst] = s.substring(Std.int(from), Std.int(to));
+		return true;
+	}
 
 	static inline function mapOp(id:Int):Bool
 		return id >= MAP_GET && id <= SET_ADD || id == MAP_DELETE || id == SET_DELETE;
@@ -580,6 +613,10 @@ class Run {
 		if (id <= APPLY || id >= FOR_EACH && id <= FIND_INDEX || jfn.code != null || jfn.boundFn != null || jfn.bits & JsObject.PROXY != 0) return false;
 		var dst = isMethod ? argStart - 2 : argStart - 1;
 		if (mapOp(id)) return runMap(id, S, argc, argStart, dst, isMethod);
+		if (strOp(id)) {
+			if (runSlice(id, S, argc, argStart, dst, isMethod)) return true;
+			id = STR_PRIMS;
+		}
 		if (id < FOR_EACH && runFast(null, id, argc, argStart, 0, dst, isMethod)) return true;
 		return runLeaf(jfn, id >= MAX && id <= IS_FINITE ? PRIMS : id == CHAR_CODE_AT ? STR_PRIMS : id, argc, argStart, dst, isMethod);
 	}
@@ -4429,7 +4466,7 @@ class Run {
 				if (!hasBoundSelf) {
 					if (fastFor != Builtins.ArrayProto) initFast();
 					var fast = jfn.fast;
-					if (fast != 0 && (mapOp(fast) ? runMap(fast, stack, argc, argStart, dst, isMethod) : runFast(f, fast, argc, argStart, pc, dst, isMethod))) return;
+					if (fast != 0 && (mapOp(fast) ? runMap(fast, stack, argc, argStart, dst, isMethod) : strOp(fast) ? runSlice(fast, stack, argc, argStart, dst, isMethod) : runFast(f, fast, argc, argStart, pc, dst, isMethod))) return;
 				}
 				var mself:Dynamic = hasBoundSelf ? boundSelfVal : (isMethod ? boxAt(stack, nums, tags, argStart - 2) : u);
 				inline function arg(i:Int):Dynamic return i < argc ? boxAt(stack, nums, tags, argStart + i) : u;
