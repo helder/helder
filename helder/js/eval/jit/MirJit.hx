@@ -1396,7 +1396,8 @@ class MirJit {
 			var p = 0;
 			while (p < len) {
 				if (spAt[p] < 0) { p++; continue; }
-				if (isHeader[p]) for (i in 0...curStk.length) curStk[i] = TY_UNK;
+				// (a join's slot a try before found a reference in: one, as a local it is put in, isCommonValidRange's ||)
+				if (isHeader[p]) for (i in 0...curStk.length) curStk[i] = refStk != null && refStk.indexOf(i) >= 0 ? TY_REF : TY_UNK;
 				var op = code[p];
 				var sp = spAt[p];
 				var next = p + 1 + JsOp.SIZE[op];
@@ -2890,7 +2891,10 @@ class MirJit {
 						} else {
 							// (a body's: stubGetField, a number it finds a bail after)
 							var stub = body && curIsRef[lc + sp - 1];
-							var bRefsP2 = emitMirStep(JsOp.get_field2, p, lc + sp, lc + sp, stub ? [BODY_OBJ | SlotsJit.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp, next] : null);
+							// (a string's method, as the site last found it: stubGetFieldPrim, from the slot it is flushed to)
+							var site:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+							var prim = stub && Std.isOfType(site, Sites.Site) && (site : Sites.Site).protoObj == Builtins.StringProto;
+							var bRefsP2 = emitMirStep(JsOp.get_field2, p, lc + sp, lc + sp, prim ? [SlotsJit.RT_STUB_GET_FIELD_PRIM, 0, lc + sp - 1, ci, lc + sp, next] : stub ? [BODY_OBJ | SlotsJit.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp, next] : null);
 							if (stub) {
 								var refOk = mf.newBlock();
 								br(curB, cmp(curB, CEq, load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame), i32Const(curB, 0)), refOk, makeBail(next, sp, sp + 1));
@@ -3515,7 +3519,7 @@ class MirJit {
 						}
 					case JsOp.get_loc_field | JsOp.get_this_field:
 						var ci = op == JsOp.get_loc_field ? code[p + 2] : code[p + 1];
-						if (!loop && unseen(b, ci)) {
+						if (!loop && !body && unseen(b, ci)) {
 							// (a read that never ran, without a loop: a bail where it runs, so the function can stay a leaf;
 							// its leaf dropped after its bails and compiled again with what the read saw)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);

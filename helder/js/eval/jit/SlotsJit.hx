@@ -509,7 +509,7 @@ class SlotsJit {
 	static inline var RT_H_MISC = 39;
 	static inline var RT_H_EXIT = 40;
 	static inline var RT_STUB_EQ = 41;
-	static inline var RT_STUB_GET_FIELD_PRIM = 42;
+	public static inline var RT_STUB_GET_FIELD_PRIM = 42;
 	static inline var RT_H_DEFINE_FIELD = 43;
 	static inline var RT_H_NEW_CELL = 44;
 	static inline var RT_STUB_DEFINE_FIELD = 45;
