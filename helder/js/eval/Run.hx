@@ -513,9 +513,21 @@ class Run {
 				if (!Std.isOfType(self, JsArray)) return false;
 				var a:JsArray = cast self, push = id == PUSH;
 				if (argc != (push ? 1 : 0) || a.bits != 0 || a.shape != Shapes.array || !a.lengthWritable || a.proto != Builtins.ArrayProto || !jitCleanArrayProto()) return false;
+				// (a small array's storage made room for 8 at once, not 2, then 4, then 8: compiled code pushes into the
+				// room without leaving, this path taken once a growth, not once a doubling)
+				inline function room<T>(xs:Array<T>):Void {
+					var k = xs.length;
+					if (k < 8) {
+						xs.resize(8);
+						xs.resize(k);
+					}
+				}
 				if (a.nums != null) {
 					if (push) {
-						if (isNum) a.nums.push(n);
+						if (isNum) {
+							room(a.nums);
+							a.nums.push(n);
+						}
 						else if (a.nums.length == 0 && a.length == 0) {
 							a.items = [boxAt(stack, nums, tags, argStart)];
 							a.length = 1;
@@ -531,6 +543,7 @@ class Run {
 				} else {
 					if (a.items.length != a.length) return false;
 					if (push) {
+						room(a.items);
 						a.items.push(boxAt(stack, nums, tags, argStart));
 						return num(a.length = a.items.length);
 					}
