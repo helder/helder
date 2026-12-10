@@ -8479,7 +8479,94 @@ class SlotsJit {
 
 	// Unboxed direct-SlotsJit loop for Array.prototype.{forEach, map, filter, some, every, reduce}.
 	// Reuses a single Frame + META_SLAB + args buffer across all elements with zero boxing of numbers or indices.
+	// an array built-in's callback (Run's FOR_EACH to FIND_INDEX) run over arr compiled, its result put at dst: false
+	// where it is not for this
 	public static function runArrayHof(callerF:Frame, id:Int, arr:JsArray, argc:Int, argStart:Int, dst:Int):Bool {
+		if (!Jit.enabled || !enabled || !available || argc < 1 || argc > 2) return false;
+		var S = callerF.S, N = Slots.nums, T = Slots.tags;
+		var rawFn:Dynamic = T[argStart] ? null : S[argStart];
+		var jfn:JsFunction = Std.isOfType(rawFn, JsFunction) ? cast rawFn : null;
+		var cc:Run.Closure = jfn != null && jfn.boundFn == null ? jfn.code : null;
+		var cb = cc != null ? cc.code : null;
+		var comp:SlotsCompiled = cb != null && cb.jitState == 5 ? cast cb.jitEntry : null;
+		if (comp == null || arr.length == 0) return hofLoop(callerF, id, arr, argc, argStart, dst, 0);
+		var len = Std.int(arr.length);
+		// (each element a call toward MirJit, as the call stub counts them: compiled once this loop's calls have left
+		// their feedback)
+		var tierUp = false;
+		if (!comp.specialized) {
+			var bud = Mem.getI32(comp.info, 32);
+			if (bud > len * CALL_UNITS) Mem.setI32(comp.info, 32, bud - len * CALL_UNITS) else tierUp = bud != 0;
+		}
+		if (MirJit.finished != MirJit.installed) MirJit.poll(landMir);
+		var isReduce = id == Run.REDUCE, ac = cb.argCount;
+		var cbase = Run.top;
+		if (cbase < argStart + argc) cbase = argStart + argc;
+		// (a callback MirJit made a leaf: entered as compiled callers enter it, no frame, a bail its element's slots call)
+		var leaf = comp.mir != null && Mem.getI32(comp.info, 28) & 16 != 0 && ac <= (isReduce ? 4 : 3) && (!isReduce || argc >= 2)
+			&& arr.bits == 0 && arr.shape == Shapes.array && arr.proto == Builtins.ArrayProto && arr.length <= 2147483647.0
+			&& jfn.kind < JsFunction.BASE && jfn.bits & JsObject.PROXY == 0 && cc.realm == Run.currentRealm
+			&& cb.funcKind == FuncKind.NORMAL && !cb.needArgs && cbase + cb.localCount + cb.maxStack <= Slots.end && Run.jitCleanArrayProto();
+		var ok = if (!leaf) hofLoop(callerF, id, arr, argc, argStart, dst, 0) else {
+			var u = Lib.undef();
+			var cself:Dynamic = Run.thisOf(cb, !isReduce && argc >= 2 ? Run.boxAt(S, N, T, argStart + 1) : u);
+			leafNums = id == Run.MAP || id == Run.FILTER && arr.nums != null ? [] : null;
+			leafItems = id == Run.FILTER && arr.nums == null ? [] : null;
+			leafAccIsNum = isReduce && T[argStart + 1];
+			leafAccNum = leafAccIsNum ? N[argStart + 1] : 0.0;
+			leafAccRef = isReduce && !leafAccIsNum ? S[argStart + 1] : u;
+			var r = leafLoop(comp.mir, id, arr, len, cbase, ac, cself, cc.refs, cb.consts);
+			if (r < 0) {
+				// (an element not plain, or a bail: that element's call and the rest the loop's)
+				if (leafBailed) {
+					var bails = Mem.getI32(comp.info, 36) + 1;
+					Mem.setI32(comp.info, 36, bails);
+					if (bails >= 8) Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
+				}
+				hofLoop(callerF, id, arr, argc, argStart, dst, -1 - r);
+			} else {
+				var nums = leafNums, items = leafItems;
+				leafNums = null;
+				leafItems = null;
+				switch id {
+					case Run.REDUCE:
+						T[dst] = leafAccIsNum;
+						if (leafAccIsNum) N[dst] = leafAccNum else S[dst] = leafAccRef;
+					case Run.FIND_INDEX:
+						T[dst] = true;
+						N[dst] = r < len ? r : -1;
+					case Run.FIND:
+						var an = arr.nums;
+						if (r >= len) {
+							T[dst] = false;
+							S[dst] = u;
+						} else if (an != null) {
+							T[dst] = true;
+							N[dst] = an[r];
+						} else Run.storeVal(S, N, T, dst, arr.items[r]);
+					case Run.MAP | Run.FILTER:
+						var out = new JsArray(Builtins.ArrayProto, items, nums);
+						out.length = id == Run.MAP ? len : nums != null ? nums.length : items.length;
+						T[dst] = false;
+						S[dst] = out;
+					case _:
+						T[dst] = false;
+						S[dst] = id == Run.FOR_EACH ? u : id == Run.SOME ? r < len : r >= len;
+				}
+				leafAccRef = null;
+				true;
+			}
+		}
+		if (tierUp && !comp.specialized) {
+			Mem.setI32(comp.info, 32, CALL_UNITS);
+			maybeSpecialize(cb);
+		}
+		return ok;
+	}
+
+	// (runArrayHof's loop through SlotsJit: from 0, or from where a leaf left off, what it made so far in leafNums, leafItems
+	// and leafAcc*)
+	static function hofLoop(callerF:Frame, id:Int, arr:JsArray, argc:Int, argStart:Int, dst:Int, from:Int):Bool {
 		if (!Jit.enabled || !enabled || !available) return false;
 		if (argc < 1 || argc > 2) return false;
 		if (arr.bits != 0 || arr.shape != Shapes.array || arr.proto != Builtins.ArrayProto || arr.length > 2147483647.0 || !Run.jitCleanArrayProto()) return false;
@@ -8514,14 +8601,6 @@ class SlotsJit {
 		if (cb.jitState != 5) return false;
 		var comp:SlotsCompiled = cast cb.jitEntry;
 		if (comp == null) return false;
-		// (each element a call toward MirJit, as the call stub counts them: compiled once this loop's calls have left
-		// their feedback)
-		var tierUp = false;
-		if (!comp.specialized) {
-			var bud = Mem.getI32(comp.info, 32);
-			if (bud > len * CALL_UNITS) Mem.setI32(comp.info, 32, bud - len * CALL_UNITS) else tierUp = bud != 0;
-		}
-		if (MirJit.finished != MirJit.installed) MirJit.poll(landMir);
 
 		var lc = cb.localCount, ac = cb.argCount;
 		var frameSize = lc + cb.maxStack;
@@ -8561,51 +8640,6 @@ class SlotsJit {
 			return true;
 		}
 
-		// Set up Frame & META_SLAB ONCE for the entire array loop!
-		var oldTop = Run.top, oldDepth = Run.depth, prevActive = Run.activeDepth;
-		var info = comp.info;
-		var fastEntry = Mem.getPtr(info, 0);
-		var refsPtr = S.ptr(cbase);
-
-		nf.fn = jfn;
-		nf.c = cc;
-		nf.self = cself;
-		nf.newTarget = u;
-		nf.args = null;
-		nf.caller = callerF;
-		nf.S = S;
-		nf.base = cbase;
-		nf.stackBase = cbase + lc;
-		nf.sp = cbase + lc;
-		nf.pc = 0;
-		nf.savedTop = oldTop;
-
-		var meta = Mem.tlsGet("rt_sp");
-		var sharedMeta = meta.add(slab(d));
-		var nextMeta = sharedMeta.add(SHARED);
-		Mem.tlsSet("rt_sp", nextMeta);
-		if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
-		Mem.setRef(meta, 0, nf);
-		Mem.setRef(meta, 8, cb.consts);
-		Mem.setRef(meta, 16, cc.refs);
-		Mem.setRef(meta, 24, cself);
-		share(sharedMeta, u, frames);
-
-		var args = Mem.stack(72);
-		Mem.setPtr(args, 64, Ptr.nil());
-		Mem.setPtr(args, 8, N.ptr(cbase));
-		Mem.setPtr(args, 16, T.ptr(cbase));
-		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
-		Mem.setPtr(args, 32, meta);
-		Mem.setPtr(args, 40, rtTable);
-		Mem.setPtr(args, 48, sharedMeta);
-		Mem.setPtr(args, 56, fastEntry);
-
-		Run.top = cbase + frameSize;
-		Run.depth = d + 1;
-		if (d + 1 > Run.highDepth) Run.highDepth = d + 1;
-		Run.activeDepth = d;
-
 		var err:Dynamic = null;
 		var thrown = false;
 		var outNums:Null<Array<Float>> = null;
@@ -8640,82 +8674,85 @@ class SlotsJit {
 
 		var present = false, elIsNum = false, elNum = 0.0;
 		var elRef:Dynamic = null;
-		// (a callback MirJit made a leaf: entered as compiled callers enter it, a bail its element's slots call)
-		var leaf:Dynamic = comp.mir != null && Mem.getI32(comp.info, 28) & 16 != 0 && ac <= (isReduce ? 4 : 3) ? comp.mir : null;
 		// (one try for the loop, not one an element: a throw out of the callback's call resumes there, its element's
 		// value then taken as the call's; one elsewhere leaves)
 		var calling = false, resumed = false;
-		if (leaf != null && (!isReduce || accSet)) {
-			leafNums = outNums;
-			leafItems = outItems;
-			leafAccIsNum = accIsNum;
-			leafAccNum = accNum;
-			leafAccRef = accRef;
-			var r = leafLoop(leaf, id, arr, len, cbase, ac, cself, cc.refs, cb.consts);
+		if (from > 0) {
+			k = from;
 			outNums = leafNums;
 			outItems = leafItems;
 			accIsNum = leafAccIsNum;
 			accNum = leafAccNum;
 			accRef = leafAccRef;
+			accSet = isReduce;
 			leafNums = null;
 			leafItems = null;
 			leafAccRef = null;
-			if (r < 0) {
-				// (an element not plain, or a bail: that element's call and the rest the loop's)
-				k = -1 - r;
-				if (leafBailed) {
-					var bails = Mem.getI32(comp.info, 36) + 1;
-					Mem.setI32(comp.info, 36, bails);
-					if (bails >= 8) Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
-				}
-				leaf = null;
-			} else {
-				k = len;
-				if (r < len) switch id {
-					case Run.SOME: boolRes = true;
-					case Run.EVERY: boolRes = false;
-					case _:
-						foundIdx = r;
-						var an = arr.nums;
-						if (an != null) {
-							foundIsNum = true;
-							foundNum = an[r];
-						} else foundRef = arr.items[r];
-				}
-			}
 		}
-		try {
-			while (true) {
-				try {
-					while (k < len) {
-						var status = 0;
-						if (resumed) resumed = false;
-						else {
-							present = false;
-							elIsNum = false;
-							elNum = 0.0;
-							elRef = null;
+		{
+			// Set up Frame & META_SLAB ONCE for the entire array loop!
+			var oldTop = Run.top, oldDepth = Run.depth, prevActive = Run.activeDepth;
+			var info = comp.info;
+			var fastEntry = Mem.getPtr(info, 0);
+			var refsPtr = S.ptr(cbase);
 
-							if (arr.shape == Shapes.array && arr.bits == 0) {
-								var an = arr.nums;
-								if (an != null) {
-									if (k < an.length) {
-										elIsNum = true;
-										elNum = an[k];
-										present = true;
-									} else {
-										var ks = Seed.numberText(k);
-										if (Lib.has(arr, ks)) {
-											elRef = Lib.get(arr, k);
-											present = true;
-										}
-									}
-								} else {
-									var ai = arr.items;
-									if (ai != null && k < ai.length) {
-										var raw:Dynamic = ai[k];
-										if (!Lib.same(raw, hole)) {
-											elRef = raw;
+			nf.fn = jfn;
+			nf.c = cc;
+			nf.self = cself;
+			nf.newTarget = u;
+			nf.args = null;
+			nf.caller = callerF;
+			nf.S = S;
+			nf.base = cbase;
+			nf.stackBase = cbase + lc;
+			nf.sp = cbase + lc;
+			nf.pc = 0;
+			nf.savedTop = oldTop;
+
+			var meta = Mem.tlsGet("rt_sp");
+			var sharedMeta = meta.add(slab(d));
+			var nextMeta = sharedMeta.add(SHARED);
+			Mem.tlsSet("rt_sp", nextMeta);
+			if (Mem.tlsGet("rt_sp_hw").ult(nextMeta)) Mem.tlsSet("rt_sp_hw", nextMeta);
+			Mem.setRef(meta, 0, nf);
+			Mem.setRef(meta, 8, cb.consts);
+			Mem.setRef(meta, 16, cc.refs);
+			Mem.setRef(meta, 24, cself);
+			share(sharedMeta, u, frames);
+
+			var args = Mem.stack(72);
+			Mem.setPtr(args, 64, Ptr.nil());
+			Mem.setPtr(args, 8, N.ptr(cbase));
+			Mem.setPtr(args, 16, T.ptr(cbase));
+			Mem.setPtr(args, 24, Mem.getPtr(info, 8));
+			Mem.setPtr(args, 32, meta);
+			Mem.setPtr(args, 40, rtTable);
+			Mem.setPtr(args, 48, sharedMeta);
+			Mem.setPtr(args, 56, fastEntry);
+
+			Run.top = cbase + frameSize;
+			Run.depth = d + 1;
+			if (d + 1 > Run.highDepth) Run.highDepth = d + 1;
+			Run.activeDepth = d;
+
+			try {
+				while (true) {
+					try {
+						while (k < len) {
+							var status = 0;
+							if (resumed) resumed = false;
+							else {
+								present = false;
+								elIsNum = false;
+								elNum = 0.0;
+								elRef = null;
+
+								if (arr.shape == Shapes.array && arr.bits == 0) {
+									var an = arr.nums;
+									if (an != null) {
+										if (k < an.length) {
+											elIsNum = true;
+											elNum = an[k];
 											present = true;
 										} else {
 											var ks = Seed.numberText(k);
@@ -8725,113 +8762,108 @@ class SlotsJit {
 											}
 										}
 									} else {
-										var ks = Seed.numberText(k);
-										if (Lib.has(arr, ks)) {
-											elRef = Lib.get(arr, k);
-											present = true;
+										var ai = arr.items;
+										if (ai != null && k < ai.length) {
+											var raw:Dynamic = ai[k];
+											if (!Lib.same(raw, hole)) {
+												elRef = raw;
+												present = true;
+											} else {
+												var ks = Seed.numberText(k);
+												if (Lib.has(arr, ks)) {
+													elRef = Lib.get(arr, k);
+													present = true;
+												}
+											}
+										} else {
+											var ks = Seed.numberText(k);
+											if (Lib.has(arr, ks)) {
+												elRef = Lib.get(arr, k);
+												present = true;
+											}
 										}
 									}
-								}
-							} else {
-								var ks = Seed.numberText(k);
-								if (Lib.has(arr, ks)) {
-									elRef = Lib.get(arr, k);
-									present = true;
-								}
-							}
-
-							if (!present) {
-								if (isFind) {
-									elIsNum = false;
-									elRef = u;
 								} else {
+									var ks = Seed.numberText(k);
+									if (Lib.has(arr, ks)) {
+										elRef = Lib.get(arr, k);
+										present = true;
+									}
+								}
+
+								if (!present) {
+									if (isFind) {
+										elIsNum = false;
+										elRef = u;
+									} else {
+										k++;
+										continue;
+									}
+								}
+
+								if (isReduce && !accSet) {
+									if (elIsNum) {
+										accIsNum = true;
+										accNum = elNum;
+									} else if (Std.isOfType(elRef, Float)) {
+										accIsNum = true;
+										accNum = (elRef : Float);
+									} else {
+										accIsNum = false;
+										accRef = elRef;
+									}
+									accSet = true;
 									k++;
 									continue;
 								}
-							}
 
-							if (isReduce && !accSet) {
-								if (elIsNum) {
-									accIsNum = true;
-									accNum = elNum;
-								} else if (Std.isOfType(elRef, Float)) {
-									accIsNum = true;
-									accNum = (elRef : Float);
+								// Populate callback arguments in Slots[cbase..]
+								if (isReduce) {
+									if (ac > 0) {
+										T[cbase] = accIsNum;
+										if (accIsNum) N[cbase] = accNum else S[cbase] = accRef;
+									}
+									if (ac > 1) {
+										if (elIsNum) {
+											T[cbase + 1] = true;
+											N[cbase + 1] = elNum;
+										} else {
+											Run.storeVal(S, N, T, cbase + 1, elRef);
+										}
+									}
+									if (needIdx) {
+										T[cbase + 2] = true;
+										N[cbase + 2] = k;
+									}
+									if (needArr) {
+										T[cbase + 3] = false;
+										S[cbase + 3] = arr;
+									}
 								} else {
-									accIsNum = false;
-									accRef = elRef;
-								}
-								accSet = true;
-								k++;
-								continue;
-							}
-
-							// Populate callback arguments in Slots[cbase..]
-							if (isReduce) {
-								if (ac > 0) {
-									T[cbase] = accIsNum;
-									if (accIsNum) N[cbase] = accNum else S[cbase] = accRef;
-								}
-								if (ac > 1) {
-									if (elIsNum) {
+									if (ac > 0) {
+										if (elIsNum) {
+											T[cbase] = true;
+											N[cbase] = elNum;
+										} else {
+											Run.storeVal(S, N, T, cbase, elRef);
+										}
+									}
+									if (needIdx) {
 										T[cbase + 1] = true;
-										N[cbase + 1] = elNum;
-									} else {
-										Run.storeVal(S, N, T, cbase + 1, elRef);
+										N[cbase + 1] = k;
+									}
+									if (needArr) {
+										T[cbase + 2] = false;
+										S[cbase + 2] = arr;
 									}
 								}
-								if (needIdx) {
-									T[cbase + 2] = true;
-									N[cbase + 2] = k;
+								var li = initFrom;
+								while (li < lc) {
+									T[cbase + li] = false;
+									S[cbase + li] = u;
+									li++;
 								}
-								if (needArr) {
-									T[cbase + 3] = false;
-									S[cbase + 3] = arr;
-								}
-							} else {
-								if (ac > 0) {
-									if (elIsNum) {
-										T[cbase] = true;
-										N[cbase] = elNum;
-									} else {
-										Run.storeVal(S, N, T, cbase, elRef);
-									}
-								}
-								if (needIdx) {
-									T[cbase + 1] = true;
-									N[cbase + 1] = k;
-								}
-								if (needArr) {
-									T[cbase + 2] = false;
-									S[cbase + 2] = arr;
-								}
-							}
-							var li = initFrom;
-							while (li < lc) {
-								T[cbase + li] = false;
-								S[cbase + li] = u;
-								li++;
-							}
 
-							var st:I64 = leaf != null ? MirJit.callLeaf(leaf, refsPtr, N.ptr(cbase), T.ptr(cbase), cself, cc.refs, cb.consts) : (-1 : I64);
-							if (st == (0 : I64)) {
-								T[cbase] = true;
-								status = 0;
-							} else if (st == (1 : I64)) {
-								status = 1;
-							} else if (st > (1 : I64)) {
-								T[cbase] = false;
-								S[cbase] = st == (2 : I64) ? null : Mem.obj(Ptr.ofI64(st));
-								status = 0;
-							} else {
-								if (leaf != null) {
-									var bails = Mem.getI32(comp.info, 36) + 1;
-									Mem.setI32(comp.info, 36, bails);
-									if (bails >= 8) {
-										Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
-										leaf = null;
-									}
-								}
 								nf.pc = 0;
 								nf.sp = cbase + lc;
 								Mem.setPtr(args, 0, refsPtr);
@@ -8852,125 +8884,121 @@ class SlotsJit {
 									status = 0;
 								}
 							}
-						}
 
-						switch id {
-							case Run.FOR_EACH:
-							case Run.MAP:
-								var retIsNum = false;
-								var retNum = 0.0;
-								var retRef:Dynamic = u;
-								if (status != 1) {
-									var ri = cbase + (status >> 2);
-									if (T[ri]) {
-										retIsNum = true;
-										retNum = N[ri];
-									} else {
-										retRef = StrRope.flattenIf(S[ri]);
+							switch id {
+								case Run.FOR_EACH:
+								case Run.MAP:
+									var retIsNum = false;
+									var retNum = 0.0;
+									var retRef:Dynamic = u;
+									if (status != 1) {
+										var ri = cbase + (status >> 2);
+										if (T[ri]) {
+											retIsNum = true;
+											retNum = N[ri];
+										} else {
+											retRef = StrRope.flattenIf(S[ri]);
+										}
 									}
-								}
-								if (outNums != null) {
-									if (retIsNum && outNums.length == k) {
-										outNums.push(retNum);
+									if (outNums != null) {
+										if (retIsNum && outNums.length == k) {
+											outNums.push(retNum);
+										} else {
+											outItems = [for (x in outNums) (x : Dynamic)];
+											outNums = null;
+											while (outItems.length < k) outItems.push(hole);
+											outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
+										}
 									} else {
-										outItems = [for (x in outNums) (x : Dynamic)];
-										outNums = null;
 										while (outItems.length < k) outItems.push(hole);
 										outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
 									}
-								} else {
-									while (outItems.length < k) outItems.push(hole);
-									outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
-								}
-							case Run.FILTER:
-								var truthy = false;
-								if (status != 1) {
-									var ri = cbase + (status >> 2);
-									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-								}
-								if (truthy) {
-									if (outNums != null) {
-										if (elIsNum) outNums.push(elNum)
-										else {
-											outItems = [for (x in outNums) (x : Dynamic)];
-											outNums = null;
-											outItems.push(elRef);
-										}
-									} else {
-										outItems.push(elIsNum ? (elNum : Dynamic) : elRef);
+								case Run.FILTER:
+									var truthy = false;
+									if (status != 1) {
+										var ri = cbase + (status >> 2);
+										truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
 									}
-								}
-							case Run.SOME:
-								var truthy = false;
-								if (status != 1) {
-									var ri = cbase + (status >> 2);
-									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-								}
-								if (truthy) {
-									boolRes = true;
-									break;
-								}
-							case Run.EVERY:
-								var truthy = false;
-								if (status != 1) {
-									var ri = cbase + (status >> 2);
-									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-								}
-								if (!truthy) {
-									boolRes = false;
-									break;
-								}
-							case Run.FIND | Run.FIND_INDEX:
-								var truthy = false;
-								if (status != 1) {
-									var ri = cbase + (status >> 2);
-									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-								}
-								if (truthy) {
-									foundIdx = k;
-									foundIsNum = elIsNum;
-									foundNum = elNum;
-									foundRef = elRef;
-									break;
-								}
-							case _: // REDUCE
-								if (status == 1) {
-									accIsNum = false;
-									accRef = u;
-								} else {
-									var ri = cbase + (status >> 2);
-									accIsNum = T[ri];
-									if (accIsNum) accNum = N[ri] else accRef = StrRope.flattenIf(S[ri]);
-								}
+									if (truthy) {
+										if (outNums != null) {
+											if (elIsNum) outNums.push(elNum)
+											else {
+												outItems = [for (x in outNums) (x : Dynamic)];
+												outNums = null;
+												outItems.push(elRef);
+											}
+										} else {
+											outItems.push(elIsNum ? (elNum : Dynamic) : elRef);
+										}
+									}
+								case Run.SOME:
+									var truthy = false;
+									if (status != 1) {
+										var ri = cbase + (status >> 2);
+										truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+									}
+									if (truthy) {
+										boolRes = true;
+										break;
+									}
+								case Run.EVERY:
+									var truthy = false;
+									if (status != 1) {
+										var ri = cbase + (status >> 2);
+										truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+									}
+									if (!truthy) {
+										boolRes = false;
+										break;
+									}
+								case Run.FIND | Run.FIND_INDEX:
+									var truthy = false;
+									if (status != 1) {
+										var ri = cbase + (status >> 2);
+										truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+									}
+									if (truthy) {
+										foundIdx = k;
+										foundIsNum = elIsNum;
+										foundNum = elNum;
+										foundRef = elRef;
+										break;
+									}
+								case _: // REDUCE
+									if (status == 1) {
+										accIsNum = false;
+										accRef = u;
+									} else {
+										var ri = cbase + (status >> 2);
+										accIsNum = T[ri];
+										if (accIsNum) accNum = N[ri] else accRef = StrRope.flattenIf(S[ri]);
+									}
+							}
+							k++;
 						}
-						k++;
+						break;
+					} catch (je:Dynamic) {
+						if (!calling) throw je;
+						calling = false;
+						var at = Run.activeDepth;
+						Run.activeDepth = prevActive;
+						var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+						Run.top = cbase + frameSize;
+						Run.depth = d + 1;
+						Run.activeDepth = d;
+						Run.storeVal(S, N, T, cbase, rv);
+						resumed = true;
 					}
-					break;
-				} catch (je:Dynamic) {
-					if (!calling) throw je;
-					calling = false;
-					var at = Run.activeDepth;
-					Run.activeDepth = prevActive;
-					var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
-					Run.top = cbase + frameSize;
-					Run.depth = d + 1;
-					Run.activeDepth = d;
-					Run.storeVal(S, N, T, cbase, rv);
-					resumed = true;
 				}
+			} catch (e:Dynamic) {
+				err = e;
+				thrown = true;
 			}
-		} catch (e:Dynamic) {
-			err = e;
-			thrown = true;
-		}
 
-		Mem.tlsSet("rt_sp", meta);
-		Run.top = oldTop;
-		Run.depth = oldDepth;
-		Run.activeDepth = prevActive;
-		if (tierUp && !comp.specialized) {
-			Mem.setI32(comp.info, 32, CALL_UNITS);
-			maybeSpecialize(cb);
+			Mem.tlsSet("rt_sp", meta);
+			Run.top = oldTop;
+			Run.depth = oldDepth;
+			Run.activeDepth = prevActive;
 		}
 
 		if (thrown) throw err;
