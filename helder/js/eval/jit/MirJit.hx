@@ -760,6 +760,12 @@ class MirJit {
 		comp.flipped = true;
 	}
 
+	// (a field site that found the field on the object itself)
+	static function ownSeen(b:Code, ci:Int):Bool {
+		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+		return Std.isOfType(c, Sites.Site) && (c : Sites.Site).ownShape != Shapes.none;
+	}
+
 	// (a field site no read has reached yet)
 	static function unseen(b:Code, ci:Int):Bool {
 		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
@@ -2692,7 +2698,7 @@ class MirJit {
 						sp++;
 					case JsOp.get_field:
 						var ci = code[p + 1];
-						if (!loop && unseen(b, ci)) {
+						if (!loop && !body && unseen(b, ci)) {
 							// (as get_loc_field's: a read that never ran, a bail)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							var cont = mf.newBlock();
@@ -2705,12 +2711,16 @@ class MirJit {
 							var outSlot = lc + sp - 1;
 							var wantR = wantRefNext(next, sp, curIsRef);
 							// (a body's ref read: the site's own shape first, as stubGetField does, a dictionary's too; a
-							// number boxed there, another shape or a getter through the stub, its refs merged after)
-							var fastEnd:MBlock = null, fastV = -1, pre:Array<Int> = null;
+							// number boxed there, another shape or a getter a bail, or the stub where one flipped it, its
+							// refs merged after)
+							var fastEnd:MBlock = null, fastV = -1, pre:Array<Int> = null, spec = false;
 							if (body && via != null) {
 								pre = [for (s in 0...outSlot) curIsRef[s] ? readVar(s) : -1];
 								var objV = readVar(outSlot);
-								var slow = mf.newBlock();
+								// (a site whose own reads never missed: a miss a bail, flipped to the stub after, so the reads around it
+								// share their loads and guards)
+								spec = !flipped(b, p) && ownSeen(b, ci);
+								var slow = spec ? makeBail(p, sp) : mf.newBlock();
 								var okObj = guardJsObj(curB, objV, slow);
 								var siteP = load(okObj, I64, ctxLoad(okObj, CTX_CONSTS), ci * 8, 8, Opt.MCallOnly);
 								var shOk = mf.newBlock();
@@ -2741,36 +2751,41 @@ class MirJit {
 									jmp(u.blk, fastEnd);
 									fastV = u.val;
 								}
-								curB = slow;
+								if (spec) {
+									curB = fastEnd;
+									writeVar(outSlot, fastV, wantR);
+								} else curB = slow;
 							}
-							var bRefsP2 = emitMirStep(JsOp.get_field, p, lc + sp, lc + sp - 1, via);
-							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
-							var outOk = mf.newBlock();
-							var bailAfter = makeBail(next, sp - 1, sp);
-							if (wantR) {
-								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
-								curB = outOk;
-								writeVar(outSlot, load(curB, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame), true);
-							} else {
-								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
-								curB = outOk;
-								writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
-							}
-							if (fastEnd != null) {
-								var join = mf.newBlock();
-								jmp(fastEnd, join);
-								var slowVals = [for (s in 0...outSlot + 1) s == outSlot || curIsRef[s] ? readVar(s) : -1];
-								jmp(curB, join);
-								curB = join;
-								for (s in 0...outSlot) if (pre[s] >= 0 && curIsRef[s]) {
-									var ph = emit(join, Phi, I64);
-									ph.args = Vector.fromArrayCopy([pre[s], slowVals[s]]);
-									writeVar(s, ph.id, true);
+							if (!spec) {
+								var bRefsP2 = emitMirStep(JsOp.get_field, p, lc + sp, lc + sp - 1, via);
+								var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
+								var outOk = mf.newBlock();
+								var bailAfter = makeBail(next, sp - 1, sp);
+								if (wantR) {
+									br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
+									curB = outOk;
+									writeVar(outSlot, load(curB, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame), true);
+								} else {
+									br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
+									curB = outOk;
+									writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
 								}
-								var ph = emit(join, Phi, wantR ? I64 : F64);
-								ph.args = Vector.fromArrayCopy([fastV, slowVals[outSlot]]);
-								writeVar(outSlot, ph.id, wantR);
-							}
+								if (fastEnd != null) {
+									var join = mf.newBlock();
+									jmp(fastEnd, join);
+									var slowVals = [for (s in 0...outSlot + 1) s == outSlot || curIsRef[s] ? readVar(s) : -1];
+									jmp(curB, join);
+									curB = join;
+									for (s in 0...outSlot) if (pre[s] >= 0 && curIsRef[s]) {
+										var ph = emit(join, Phi, I64);
+										ph.args = Vector.fromArrayCopy([pre[s], slowVals[s]]);
+										writeVar(s, ph.id, true);
+									}
+									var ph = emit(join, Phi, wantR ? I64 : F64);
+									ph.args = Vector.fromArrayCopy([fastV, slowVals[outSlot]]);
+									writeVar(outSlot, ph.id, wantR);
+								}
+								}
 						} else {
 							var bail = makeBail(p, sp);
 							var objV = readVar(lc + sp - 1);
@@ -3473,7 +3488,7 @@ class MirJit {
 						}
 					case JsOp.put_field:
 						var ci = code[p + 1];
-						if (!loop && unseen(b, ci)) {
+						if (!loop && !body && unseen(b, ci)) {
 							// (as get_loc_field's: a write that never ran, a bail before it)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							var cont = mf.newBlock();
@@ -3607,7 +3622,19 @@ class MirJit {
 							jmp(ovfWbOk, putJoin);
 
 							// (without a loop: a full nursery is rare, a bail, so the function stays a leaf)
-							if (!loop) {
+							// (a body's: stubPutField boxes it, its refs merged after)
+							if (body) {
+								curB = floatBlk;
+								emitMirStep(JsOp.put_field, p, lc + sp, lc + sp - 2, [SlotsJit.RT_STUB_PUT_FIELD, objSlot, valSlot, ci, next]);
+								var slowRefs = [for (s in 0...lc + sp - 2) curIsRef[s] ? readVar(s) : -1];
+								jmp(curB, putJoin);
+								curB = putJoin;
+								for (s in 0...lc + sp - 2) if (curIsRef[s]) {
+									var ph = emit(curB, Phi, I64);
+									ph.args = Vector.fromArrayCopy([liveRefIds[s], liveRefIds[s], slowRefs[s]]);
+									writeVar(s, ph.id, true);
+								}
+							} else if (!loop) {
 								jmp(floatBlk, makeBail(p, sp));
 								curB = putJoin;
 							} else {
