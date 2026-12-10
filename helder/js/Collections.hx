@@ -30,8 +30,8 @@ class Collections {
 	// and symbols by identity)
 	static function mapIndex(m:JsMap, k:Dynamic):Int {
 		var i:Null<Int>;
-		if (Std.isOfType(k, String)) i = m.stringIndex == null ? null : m.stringIndex.get(k);
-		else if (integer(k)) i = m.intIndex == null ? null : m.intIndex.get(Std.int((k : Float)));
+		if (Std.isOfType(k, String)) return MapIndex.findStr(m, k);
+		else if (integer(k)) return MapIndex.findInt(m, Std.int((k : Float)));
 		else {
 			var id = mapKey(k);
 			if (id != null) i = m.primitiveIndex == null ? null : m.primitiveIndex.get(id);
@@ -59,12 +59,8 @@ class Collections {
 	}
 
 	static function mapIndexSet(m:JsMap, k:Dynamic, slot:Null<Int>):Void {
-		if (Std.isOfType(k, String)) {
-			if (slot == null) m.stringIndex.remove(k) else MapIndex.strings(m).set(k, slot);
-			return;
-		}
-		if (integer(k)) {
-			if (slot == null) m.intIndex.remove(Std.int((k : Float))) else MapIndex.ints(m).set(Std.int((k : Float)), slot);
+		if (Std.isOfType(k, String) || integer(k)) {
+			if (slot == null) MapIndex.remove(m, k) else throw "MapIndex.add";
 			return;
 		}
 		var id = mapKey(k);
@@ -75,55 +71,45 @@ class Collections {
 	}
 
 	public static function mapGetInt(m:JsMap, k:Int):Dynamic {
-		if (m.intIndex == null) return undef();
-		var i = m.intIndex.get(k);
-		return i == null ? undef() : m.values[i];
+		var i = MapIndex.findInt(m, k);
+		return i < 0 ? undef() : m.values[i];
 	}
 
-	public static inline function mapHasInt(m:JsMap, k:Int):Bool {
-		return m.intIndex != null && m.intIndex.exists(k);
-	}
+	public static inline function mapHasInt(m:JsMap, k:Int):Bool
+		return MapIndex.findInt(m, k) >= 0;
 
 	public static function mapPutInt(m:JsMap, k:Int, v:Dynamic):JsMap {
-		var idx = MapIndex.ints(m);
-		var i = idx.get(k);
-		if (i != null) {
+		var i = MapIndex.putInt(m, k);
+		if (i >= 0) {
 			if (!m.isSet) m.values[i] = v;
 			return m;
 		}
-		var slot = m.keys.length;
 		var fk:Dynamic = (k : Float);
 		m.keys.push(fk);
 		m.values.push(m.isSet ? fk : v);
 		m.active.push(true);
 		m.count++;
-		idx.set(k, slot);
 		return m;
 	}
 
 	public static function mapGetStr(m:JsMap, k:String):Dynamic {
-		if (m.stringIndex == null) return undef();
-		var i = m.stringIndex.get(k);
-		return i == null ? undef() : m.values[i];
+		var i = MapIndex.findStr(m, k);
+		return i < 0 ? undef() : m.values[i];
 	}
 
-	public static inline function mapHasStr(m:JsMap, k:String):Bool {
-		return m.stringIndex != null && m.stringIndex.exists(k);
-	}
+	public static inline function mapHasStr(m:JsMap, k:String):Bool
+		return MapIndex.findStr(m, k) >= 0;
 
 	public static function mapPutStr(m:JsMap, k:String, v:Dynamic):JsMap {
-		var idx = MapIndex.strings(m);
-		var i = idx.get(k);
-		if (i != null) {
+		var i = MapIndex.putStr(m, k);
+		if (i >= 0) {
 			if (!m.isSet) m.values[i] = v;
 			return m;
 		}
-		var slot = m.keys.length;
 		m.keys.push(k);
 		m.values.push(m.isSet ? (k : Dynamic) : v);
 		m.active.push(true);
 		m.count++;
-		idx.set(k, slot);
 		return m;
 	}
 
@@ -146,7 +132,7 @@ class Collections {
 		return m;
 	}
 
-	static function mapDelete(m:JsMap, k:Dynamic):Bool {
+	public static function mapDelete(m:JsMap, k:Dynamic):Bool {
 		var i = mapIndex(m, k);
 		if (i < 0) return false;
 		m.active[i] = false;
@@ -281,20 +267,131 @@ class Collections {
 }
 
 // (Map and Set lookup indexes, created on first use)
+// (strings and 32-bit integers: an index open-addressed by linear probing, pairs of the key's hash and its slot + 1, 0
+// an empty pair and -1 a removed one's, grown and rebuilt from the entries when half its pairs are taken)
+@:access(helder.js.Collections)
 class MapIndex {
-	public static function strings(m:JsMap):Map<String, Int> {
-		if (m.stringIndex == null) m.stringIndex = [];
-		return m.stringIndex;
+	static inline function mix(h:Int):Int {
+		h *= 0x9E3779B1;
+		return h ^ (h >>> 16);
+	}
+
+	static inline function strHash(k:String):Int
+		return mix(hxmc.rt.Str.strHash(k));
+
+	static inline function intHash(k:Int):Int
+		return mix(k ^ 0x7F4A7C15);
+
+	public static function findStr(m:JsMap, k:String):Int {
+		var ix = m.index;
+		if (ix == null) return -1;
+		var h = strHash(k), mask = (ix.length >> 1) - 1, i = h & mask;
+		while (true) {
+			var e = ix[2 * i + 1];
+			if (e == 0) return -1;
+			if (e > 0 && ix[2 * i] == h) {
+				var x:Dynamic = m.keys[e - 1];
+				if (Kind.string(x) && (x : String) == k) return e - 1;
+			}
+			i = (i + 1) & mask;
+		}
+	}
+
+	public static function findInt(m:JsMap, k:Int):Int {
+		var ix = m.index;
+		if (ix == null) return -1;
+		var h = intHash(k), mask = (ix.length >> 1) - 1, i = h & mask;
+		while (true) {
+			var e = ix[2 * i + 1];
+			if (e == 0) return -1;
+			if (e > 0 && ix[2 * i] == h) {
+				var x:Dynamic = m.keys[e - 1];
+				if (Kind.number(x) && (x : Float) == k) return e - 1;
+			}
+			i = (i + 1) & mask;
+		}
+	}
+
+	// (the key's slot, else -1 and the index names the slot it is appended at, m.keys.length)
+	public static function putStr(m:JsMap, k:String):Int {
+		if (m.index == null || 2 * (m.filled + 1) > m.index.length >> 1) grow(m);
+		var ix = m.index, h = strHash(k), mask = (ix.length >> 1) - 1, i = h & mask;
+		while (true) {
+			var e = ix[2 * i + 1];
+			if (e == 0) break;
+			if (e > 0 && ix[2 * i] == h) {
+				var x:Dynamic = m.keys[e - 1];
+				if (Kind.string(x) && (x : String) == k) return e - 1;
+			}
+			i = (i + 1) & mask;
+		}
+		ix[2 * i] = h;
+		ix[2 * i + 1] = m.keys.length + 1;
+		m.filled++;
+		return -1;
+	}
+
+	public static function putInt(m:JsMap, k:Int):Int {
+		if (m.index == null || 2 * (m.filled + 1) > m.index.length >> 1) grow(m);
+		var ix = m.index, h = intHash(k), mask = (ix.length >> 1) - 1, i = h & mask;
+		while (true) {
+			var e = ix[2 * i + 1];
+			if (e == 0) break;
+			if (e > 0 && ix[2 * i] == h) {
+				var x:Dynamic = m.keys[e - 1];
+				if (Kind.number(x) && (x : Float) == k) return e - 1;
+			}
+			i = (i + 1) & mask;
+		}
+		ix[2 * i] = h;
+		ix[2 * i + 1] = m.keys.length + 1;
+		m.filled++;
+		return -1;
+	}
+
+	public static function remove(m:JsMap, k:Dynamic):Void {
+		var ix = m.index;
+		if (ix == null) return;
+		var isStr = Kind.string(k);
+		var h = isStr ? strHash(k) : intHash(Std.int((k : Float))), mask = (ix.length >> 1) - 1, i = h & mask;
+		while (true) {
+			var e = ix[2 * i + 1];
+			if (e == 0) return;
+			if (e > 0 && ix[2 * i] == h) {
+				var x:Dynamic = m.keys[e - 1];
+				if (isStr ? Kind.string(x) && (x : String) == (k : String) : Kind.number(x) && (x : Float) == (k : Float)) {
+					ix[2 * i + 1] = -1;
+					return;
+				}
+			}
+			i = (i + 1) & mask;
+		}
+	}
+
+	// (room for twice the live keys this index has, removed ones dropped)
+	static function grow(m:JsMap):Void {
+		var live = 0;
+		var old = m.index;
+		if (old != null) for (j in 0...old.length >> 1) if (old[2 * j + 1] > 0) live++;
+		var cap = 8;
+		while (cap < 4 * (live + 1)) cap <<= 1;
+		var ix = new haxe.ds.Vector<Int>(2 * cap, 0);
+		var mask = cap - 1;
+		if (old != null) for (j in 0...old.length >> 1) {
+			var e = old[2 * j + 1];
+			if (e <= 0) continue;
+			var h = old[2 * j], i = h & mask;
+			while (ix[2 * i + 1] != 0) i = (i + 1) & mask;
+			ix[2 * i] = h;
+			ix[2 * i + 1] = e;
+		}
+		m.index = ix;
+		m.filled = live;
 	}
 
 	public static function primitives(m:JsMap):Map<String, Int> {
 		if (m.primitiveIndex == null) m.primitiveIndex = [];
 		return m.primitiveIndex;
-	}
-
-	public static function ints(m:JsMap):haxe.ds.IntMap<Int> {
-		if (m.intIndex == null) m.intIndex = new haxe.ds.IntMap();
-		return m.intIndex;
 	}
 
 	public static function objects(m:JsMap):haxe.ds.ObjectMap<Dynamic, Int> {
@@ -303,9 +400,9 @@ class MapIndex {
 	}
 
 	public static function clear(m:JsMap):Void {
-		m.stringIndex = null;
+		m.index = null;
+		m.filled = 0;
 		m.primitiveIndex = null;
-		m.intIndex = null;
 		m.objectIndex = null;
 	}
 }

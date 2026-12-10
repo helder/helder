@@ -226,6 +226,14 @@ class Callback {
 	var args:Ptr;
 	var refsPtr:Ptr;
 	var u:Dynamic;
+	// (fn where MirJit made it a leaf, entered as the call stub enters it; what tiering it up waits for close)
+	var leaf:Dynamic = null;
+	var self:Dynamic = null;
+	var ccRefs:Dynamic = null;
+	var consts:Dynamic = null;
+	var comp:SlotsCompiled;
+	var code:Code;
+	var tierUp = false;
 
 	function new() {}
 
@@ -254,6 +262,12 @@ class Callback {
 		if (cb.jitState != 5) return null;
 		var comp:SlotsCompiled = cast cb.jitEntry;
 		if (comp == null) return null;
+		var tierUp = false;
+		if (!comp.specialized) {
+			var bud = Mem.getI32(comp.info, 32);
+			if (bud > n * SlotsJit.CALL_UNITS) Mem.setI32(comp.info, 32, bud - n * SlotsJit.CALL_UNITS) else tierUp = bud != 0;
+		}
+		if (MirJit.finished != MirJit.installed) MirJit.poll(SlotsJit.landMir);
 		var lc = cb.localCount;
 		var frameSize = lc + cb.maxStack;
 		var cbase = Run.top;
@@ -314,6 +328,15 @@ class Callback {
 		c.args = args;
 		c.refsPtr = S.ptr(cbase);
 		c.u = u;
+		c.comp = comp;
+		c.code = cb;
+		c.tierUp = tierUp;
+		if (comp.mir != null && Mem.getI32(info, 28) & 16 != 0 && cb.argCount <= 3) {
+			c.leaf = comp.mir;
+			c.self = cself;
+			c.ccRefs = cc.refs;
+			c.consts = cb.consts;
+		}
 		Run.top = cbase + frameSize;
 		Run.depth = d + 1;
 		if (d + 1 > Run.highDepth) Run.highDepth = d + 1;
@@ -326,6 +349,19 @@ class Callback {
 		if (ac > 0) Run.storeVal(S, N, T, cbase, x);
 		if (ac > 1) Run.storeVal(S, N, T, cbase + 1, y);
 		if (ac > 2) Run.storeVal(S, N, T, cbase + 2, z);
+		if (leaf != null) {
+			var st:I64 = MirJit.callLeaf(leaf, refsPtr, N.ptr(cbase), T.ptr(cbase), self, ccRefs, consts);
+			if (st == (0 : I64)) return (N[cbase] : Dynamic);
+			if (st == (1 : I64)) return u;
+			if (st == (2 : I64)) return null;
+			if (st > (2 : I64)) return Mem.obj(Ptr.ofI64(st));
+			var bails = Mem.getI32(comp.info, 36) + 1;
+			Mem.setI32(comp.info, 36, bails);
+			if (bails >= 8) {
+				Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
+				leaf = null;
+			}
+		}
 		var li = ac < 3 ? ac : 3;
 		while (li < lc) {
 			T[cbase + li] = false;
@@ -369,6 +405,12 @@ class Callback {
 		Run.top = oldTop;
 		Run.depth = oldDepth;
 		Run.activeDepth = prevActive;
+		leaf = null;
+		if (tierUp && !comp.specialized) {
+			tierUp = false;
+			Mem.setI32(comp.info, 32, SlotsJit.CALL_UNITS);
+			SlotsJit.maybeSpecialize(code);
+		}
 	}
 }
 

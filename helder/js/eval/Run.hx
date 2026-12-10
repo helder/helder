@@ -354,6 +354,8 @@ class Run {
 		leaf(g.get("Object"), KEYS, "keys");
 		leaf(g.get("Object"), ASSIGN, "assign");
 		leaf(Regex.RegExpProto, TEST, "test");
+		leaf(Builtins.MapProto, MAP_DELETE, "delete");
+		leaf(Builtins.SetProto, SET_DELETE, "delete");
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		Arrays.fastSortNums = helder.js.eval.jit.SlotsJit.sortNums;
 		Arrays.fastSortItems = helder.js.eval.jit.SlotsJit.sortItems;
@@ -402,6 +404,11 @@ class Run {
 	static inline var KEYS = 42;
 	static inline var ASSIGN = 43;
 	static inline var TEST = 44;
+	static inline var MAP_DELETE = 45;
+	static inline var SET_DELETE = 46;
+
+	static inline function mapOp(id:Int):Bool
+		return id >= MAP_GET && id <= SET_ADD || id == MAP_DELETE || id == SET_DELETE;
 
 	// one of them called, its arguments from argStart on and its value put at dst: false where it is not for these
 	static function runFast(f:Frame, id:Int, argc:Int, argStart:Int, pc:Int, dst:Int, isMethod:Bool):Bool {
@@ -572,7 +579,7 @@ class Run {
 		var jfn:JsFunction = fn, id = jfn.fast;
 		if (id <= APPLY || id >= FOR_EACH && id <= FIND_INDEX || jfn.code != null || jfn.boundFn != null || jfn.bits & JsObject.PROXY != 0) return false;
 		var dst = isMethod ? argStart - 2 : argStart - 1;
-		if (id >= MAP_GET && id <= SET_ADD) return runMap(id, S, argc, argStart, dst, isMethod);
+		if (mapOp(id)) return runMap(id, S, argc, argStart, dst, isMethod);
 		if (id < FOR_EACH && runFast(null, id, argc, argStart, 0, dst, isMethod)) return true;
 		return runLeaf(jfn, id >= MAX && id <= IS_FINITE ? PRIMS : id == CHAR_CODE_AT ? STR_PRIMS : id, argc, argStart, dst, isMethod);
 	}
@@ -615,7 +622,7 @@ class Run {
 		var nums = Slots.nums, tags = Slots.tags;
 		if (!isMethod || tags[argStart - 2] || !Std.isOfType(stack[argStart - 2], JsMap)) return false;
 		var m:JsMap = cast stack[argStart - 2], isInt = argc > 0 && tags[argStart], n = isInt ? nums[argStart] : 0.0, i = Std.int(n);
-		if (m.weak || m.isSet != (id >= SET_HAS) || argc != (id == MAP_SET ? 2 : 1) || (isInt ? n < -2147483648.0 || n > 2147483647.0 || i != n : !Kind.string(stack[argStart]))) return false;
+		if (m.weak || m.isSet != (id == SET_HAS || id == SET_ADD || id == SET_DELETE) || argc != (id == MAP_SET ? 2 : 1) || (isInt ? n < -2147483648.0 || n > 2147483647.0 || i != n : !Kind.string(stack[argStart]))) return false;
 		var s:String = isInt ? null : cast stack[argStart];
 		if (id == MAP_GET) {
 			var v:Dynamic = isInt ? Collections.mapGetInt(m, i) : Collections.mapGetStr(m, s);
@@ -623,6 +630,10 @@ class Run {
 			return true;
 		}
 		tags[dst] = false;
+		if (id == MAP_DELETE || id == SET_DELETE) {
+			stack[dst] = Collections.mapDelete(m, isInt ? (i : Float) : (s : Dynamic));
+			return true;
+		}
 		if (id == MAP_HAS || id == SET_HAS) {
 			stack[dst] = isInt ? Collections.mapHasInt(m, i) : Collections.mapHasStr(m, s);
 			return true;
@@ -4411,7 +4422,7 @@ class Run {
 				if (!hasBoundSelf) {
 					if (fastFor != Builtins.ArrayProto) initFast();
 					var fast = jfn.fast;
-					if (fast != 0 && (fast >= MAP_GET && fast <= SET_ADD ? runMap(fast, stack, argc, argStart, dst, isMethod) : runFast(f, fast, argc, argStart, pc, dst, isMethod))) return;
+					if (fast != 0 && (mapOp(fast) ? runMap(fast, stack, argc, argStart, dst, isMethod) : runFast(f, fast, argc, argStart, pc, dst, isMethod))) return;
 				}
 				var mself:Dynamic = hasBoundSelf ? boundSelfVal : (isMethod ? boxAt(stack, nums, tags, argStart - 2) : u);
 				inline function arg(i:Int):Dynamic return i < argc ? boxAt(stack, nums, tags, argStart + i) : u;

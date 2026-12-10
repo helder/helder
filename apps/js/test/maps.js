@@ -15,3 +15,11 @@ const m2 = new Map([[keyStr, 1]])
 console.log(m2.get(other), m2.has(other), new Set(['a', 'a', 1, 1.0, '1']).size)
 m.clear(); console.log(m.size, m.get(1), m.has('k1'))
 m.set('x', 1); console.log(m.get('x'), m.size)
+const d = new Map(), ds = new Set(), got = []
+for (let r = 0; r < 200; r++) {
+  d.set(r, r); d.set('d' + r, r); ds.add(r & 15); ds.add('e' + (r & 7))
+  got.push(d.delete(r - 3), d.delete('d' + (r - 5)), ds.delete(r & 31), ds.delete('e' + (r & 3)), d.delete(1.5))
+}
+console.log(got.filter(Boolean).length, d.size, ds.size, [...d.keys()].join(), [...ds].join())
+try { Map.prototype.delete.call(ds, 1) } catch (e) { console.log(e.constructor.name) }
+try { const del = ds.delete; for (let i = 0; i < 50; i++) del.call(i < 40 ? ds : d, i) } catch (e) { console.log(e.constructor.name) }

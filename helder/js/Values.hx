@@ -600,10 +600,10 @@ class JsMap extends JsObject {
 	// (the live entries)
 	public var count = 0;
 	// (lookup indexes: strings, other primitive keys by encoding, objects and symbols by identity)
-	public var stringIndex:Map<String, Int> = null;
 	public var primitiveIndex:Map<String, Int> = null;
-	// (numbers that are 32-bit integers: no encoding made for them)
-	public var intIndex:haxe.ds.IntMap<Int> = null;
+	// (strings and numbers that are 32-bit integers, most maps' keys: MapIndex's, pairs of a hash and a slot + 1)
+	public var index:haxe.ds.Vector<Int> = null;
+	public var filled = 0;
 	public var objectIndex:haxe.ds.ObjectMap<Dynamic, Int> = null;
 	public function new(proto:JsObject, isSet:Bool) {
 		super(proto);
