@@ -9552,6 +9552,78 @@ class SlotsJit {
 		return true;
 	}
 
+	// (a comparator a.k - b.k or b.k - a.k over objects whose k is their own
+	// data property, a finite number: it has no effect, so each key read once
+	// and the keys sorted stand in for its n log n calls)
+	static function byKey(a:Array<Dynamic>, cb:Code):Bool {
+		var c = cb.code;
+		if (c.length != 8 || cb.argCount != 2 || c[0] != Op.get_loc_field || c[3] != Op.get_loc_field || c[6] != Op.sub || c[7] != Op.return_) return false;
+		var l0 = c[1], l1 = c[4];
+		if (l0 + l1 != 1 || l0 == l1) return false;
+		var key = keyOf(cb.consts[c[2]]);
+		if (key == null || key != keyOf(cb.consts[c[5]])) return false;
+		var n = a.length;
+		var keys = new Vector<Float>(n);
+		for (i in 0...n) {
+			var o:Dynamic = a[i];
+			if (!Std.isOfType(o, JsObject)) return false;
+			var obj:JsObject = cast o;
+			if (obj.form != Form.PLAIN || obj.bits & JsObject.PROXY != 0 || obj.layout != null) return false;
+			var s = obj.shape.slotOf(key);
+			if (s < 0 || obj.shape.attrs[s] & Attr.ACCESSOR != 0) return false;
+			var v:Dynamic = obj.getSlot(s);
+			if (!Kind.number(v)) return false;
+			var k = Kind.float(v);
+			if (k - k != 0) return false;
+			keys[i] = l0 == 0 ? k : -k;
+		}
+		keyMerge(keys, a, new Vector<Float>(n), [], 0, n);
+		return true;
+	}
+
+	static function keyOf(raw:Dynamic):Null<String>
+		return Std.isOfType(raw, Site) ? (raw : Site).key : Std.isOfType(raw, String) ? raw : null;
+
+	// (stable: of equal keys the left one first)
+	static function keyMerge(k:Vector<Float>, v:Array<Dynamic>, tk:Vector<Float>, tv:Array<Dynamic>, lo:Int, hi:Int):Void {
+		if (hi - lo <= 16) {
+			for (i in lo + 1...hi) {
+				var x = k[i], y:Dynamic = v[i];
+				var j = i;
+				while (j > lo && k[j - 1] > x) {
+					k[j] = k[j - 1];
+					v[j] = v[j - 1];
+					j--;
+				}
+				k[j] = x;
+				v[j] = y;
+			}
+			return;
+		}
+		var mid = (lo + hi) >> 1;
+		keyMerge(k, v, tk, tv, lo, mid);
+		keyMerge(k, v, tk, tv, mid, hi);
+		if (k[mid - 1] <= k[mid]) return;
+		for (i in lo...mid) {
+			tk[i] = k[i];
+			tv[i] = v[i];
+		}
+		var i = lo, j = mid, w = lo;
+		while (i < mid && j < hi) {
+			if (tk[i] <= k[j]) {
+				k[w] = tk[i];
+				v[w++] = tv[i++];
+			} else {
+				k[w] = k[j];
+				v[w++] = v[j++];
+			}
+		}
+		while (i < mid) {
+			k[w] = tk[i];
+			v[w++] = tv[i++];
+		}
+	}
+
 	public static function sortItems(a:Array<Dynamic>, rawFn:JsFunction):Bool {
 		var n = a.length;
 		if (n < 2) return true;
@@ -9568,6 +9640,7 @@ class SlotsJit {
 		var cb = cc.code;
 		if (cb.funcKind != FuncKind.NORMAL || cb.needArgs) return false;
 		if (cb.code == null) Resolve.ensureCompiled(cb);
+		if (byKey(a, cb)) return true;
 		if ((cb.jitState == 0 || cb.jitState == 6) && n >= 4) {
 			var sj = compile(cb);
 			if (sj != null) {
