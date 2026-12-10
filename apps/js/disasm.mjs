@@ -16,16 +16,17 @@ try {
   for (const line of input.split('\n')) {
     if (!line.startsWith('{"ev":"code"')) continue
     const e = JSON.parse(line)
-    if (e.what != 'machine' && e.what != 'slots') continue
+    if (e.what != 'machine' && !e.what.startsWith('slots')) continue
     const bytes = e.text.match(/../g).map(b => '0x' + b)
     const asm = path.join(dir, 'code.s'), obj = path.join(dir, 'code.o')
     const rows = []
     for (let i = 0; i < bytes.length; i += 16) rows.push('.byte ' + bytes.slice(i, i + 16).join(','))
-    fs.writeFileSync(asm, `.text\n.globl _${e.fn}\n_${e.fn}:\n${rows.join('\n')}\n`)
+    fs.writeFileSync(asm, `.text\n.globl _f\n_f:\n${rows.join("\n")}\n`)
     const cc = spawnSync('clang', ['-c', '-arch', arch, '-o', obj, asm], {encoding: 'utf8'})
     if (cc.status !== 0) throw new Error(cc.stderr)
     const od = spawnSync('objdump', ['-d', '--no-show-raw-insn', obj], {encoding: 'utf8'})
-    console.log(`; ${e.fn} (${e.loc}), ${e.what}, ${bytes.length} bytes`)
+    const at = e.what.split('@')[1]
+    console.log(`; ${e.fn} (${e.loc}), ${e.what.split('@')[0]}${at ? ' at 0x' + BigInt(at).toString(16) : ''}, ${bytes.length} bytes`)
     console.log(od.stdout.split('\n').slice(6).join('\n'))
   }
 } finally {

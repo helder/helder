@@ -207,20 +207,14 @@ class Objects {
 			var o = toObject(a0);
 			if (isPlainFast(o)) {
 				var ks = o.shape.keys;
-				var n = ks.length;
-				var out:Array<Dynamic> = [];
-				for (i in 0...n) out.push(ks[i]);
-				return array(out);
+				return array([for (i in 0...ks.length) (ks[i] : Dynamic)]);
 			}
 			return array([for (k in keys(o)) k]);
 		}));
 		Named.only("values", fixed(c, "values", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			if (isPlainFast(o)) {
-				var n = o.shape.keys.length;
-				var out:Array<Dynamic> = [];
-				for (i in 0...n) out.push(o.getSlot(i));
-				return array(out);
+				return array([for (i in 0...o.shape.keys.length) o.getSlot(i)]);
 			}
 			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) get(o, k)]);
 		}));
@@ -228,10 +222,7 @@ class Objects {
 			var o = toObject(a0);
 			if (isPlainFast(o)) {
 				var ks = o.shape.keys;
-				var n = ks.length;
-				var out:Array<Dynamic> = [];
-				for (i in 0...n) out.push(array([ks[i], o.getSlot(i)]));
-				return array(out);
+				return array([for (i in 0...ks.length) array([ks[i], o.getSlot(i)])]);
 			}
 			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) array([k, get(o, k)])]);
 		}));

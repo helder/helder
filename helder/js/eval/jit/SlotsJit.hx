@@ -299,6 +299,7 @@ class Callback {
 		Mem.setPtr(args, 40, SlotsJit.rtTable);
 		Mem.setPtr(args, 48, sharedMeta);
 		Mem.setPtr(args, 56, Mem.getPtr(info, 0));
+		Mem.setPtr(args, 64, Ptr.nil());
 
 		c.nf = nf;
 		c.cbase = cbase;
@@ -334,16 +335,13 @@ class Callback {
 		nf.pc = 0;
 		nf.sp = cbase + lc;
 		Mem.setPtr(args, 0, refsPtr);
-		var status = 0;
-		try {
-			Mem.callRef2(SlotsJit.stubEnter, nf, args);
-			status = Mem.getI32(args, 0);
-			if (status == -2) {
-				var je:Dynamic = SlotsJit.thrownError;
-				SlotsJit.thrownError = null;
-				return resume(je);
-			}
-		} catch (je:Dynamic) {
+		calling = true;
+		Mem.callRef2(SlotsJit.stubEnter, nf, args);
+		calling = false;
+		var status = Mem.getI32(args, 0);
+		if (status == -2) {
+			var je:Dynamic = SlotsJit.thrownError;
+			SlotsJit.thrownError = null;
 			return resume(je);
 		}
 		if (status == 1) return u;
@@ -351,8 +349,12 @@ class Callback {
 		return T[ri] ? (N[ri] : Dynamic) : S[ri];
 	}
 
+	// (call3 has no try of its own: its caller's catches what call3 threw, and resumes it here, calling)
+	public var calling = false;
+
 	// (a throw in it: where it catches, the interpreter runs the rest; else it leaves for the caller's close)
-	function resume(je:Dynamic):Dynamic {
+	public function resume(je:Dynamic):Dynamic {
+		calling = false;
 		var at = Run.activeDepth;
 		Run.activeDepth = prevActive;
 		var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
@@ -1561,7 +1563,7 @@ class SlotsJit {
 	}
 
 	// Shared top-level entry trampoline called via Mem.callRef2(stubEnter, f, argsPtr).
-	// argsPtr[0..56]: [refs, nums, tags, numConsts, meta, rtTable, metaLimit, fastEntry]
+	// argsPtr[0..64]: [refs, nums, tags, numConsts, meta, rtTable, metaLimit, fastEntry, the thread block or null]
 	static function emitStubEnter():Ptr {
 		var a = new Arm64();
 		a.stpPre(Arm64.X29, Arm64.X30, -112);
@@ -1572,11 +1574,17 @@ class SlotsJit {
 		a.stpOff(Arm64.X27, Arm64.X28, 96);
 		a.strX(Arm64.X1, Arm64.SP, 10); // save argsPtr at [SP, #80]
 		a.ldrWByte(Arm64.X28, Arm64.X0, offFrameBase); // X28: the running function's base (its Frame may not be made)
+		// (the thread's block, hxmc's TLS: looked up once for the args that enter many times, args[64])
+		var tlsLbl = a.newLabel();
+		a.ldrX(Arm64.X27, Arm64.X1, 8);
+		a.cbnzX(Arm64.X27, tlsLbl);
 		a.ldrX(Arm64.X9, Arm64.X1, 5);
 		a.ldrX(Arm64.X15, Arm64.X9, RT_TLS_BASE);
 		a.blr(Arm64.X15);
-		a.movX(Arm64.X27, Arm64.X0); // the thread's block (hxmc's TLS)
+		a.movX(Arm64.X27, Arm64.X0);
 		a.ldrX(Arm64.X1, Arm64.SP, 10);
+		a.strX(Arm64.X27, Arm64.X1, 8);
+		a.bind(tlsLbl);
 		a.ldrX(Arm64.X19, Arm64.X1, 0); // refs
 		a.ldrX(Arm64.X20, Arm64.X1, 1); // nums
 		a.ldrX(Arm64.X21, Arm64.X1, 2); // tags
@@ -8076,7 +8084,7 @@ class SlotsJit {
 		if (JitTrace.wants(b)) {
 			var hex = new StringBuf();
 			for (w in words) for (k in 0...4) hex.add(StringTools.hex((w >>> (k * 8)) & 255, 2).toLowerCase());
-			JitTrace.code(b, "slots", hex.toString());
+			JitTrace.code(b, 'slots@${t.entry.toI64()}', hex.toString());
 		}
 		if (t.entry.isNull()) {
 			rejected = "no executable memory";
@@ -8263,7 +8271,8 @@ class SlotsJit {
 		Mem.setRef(meta, 24, f.self);
 		share(sharedMeta, Lib.undef(), Run.jitFrames());
 
-		var args = Mem.stack(64);
+		var args = Mem.stack(72);
+		Mem.setPtr(args, 64, Ptr.nil());
 		Mem.setPtr(args, 0, f.S.ptr(base));
 		Mem.setPtr(args, 8, Slots.nums.ptr(base));
 		Mem.setPtr(args, 16, Slots.tags.ptr(base));
@@ -8404,7 +8413,8 @@ class SlotsJit {
 		Mem.setRef(meta, 24, cself);
 		share(sharedMeta, u, frames);
 
-		var args = Mem.stack(64);
+		var args = Mem.stack(72);
+		Mem.setPtr(args, 64, Ptr.nil());
 		Mem.setPtr(args, 8, N.ptr(cbase));
 		Mem.setPtr(args, 16, T.ptr(cbase));
 		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
@@ -8449,34 +8459,59 @@ class SlotsJit {
 		var initFrom = isReduce ? (ac < 4 ? ac : 4) : (ac < 3 ? ac : 3);
 		if (initFrom > lc) initFrom = lc;
 
+		var present = false, elIsNum = false, elNum = 0.0;
+		var elRef:Dynamic = null;
+		// (one try for the loop, not one an element: a throw out of the callback's call resumes there, its element's
+		// value then taken as the call's; one elsewhere leaves)
+		var calling = false, resumed = false;
 		try {
-			while (k < len) {
-				var present = false;
-				var elIsNum = false;
-				var elNum = 0.0;
-				var elRef:Dynamic = null;
+			while (true) {
+				try {
+					while (k < len) {
+						var status = 0;
+						if (resumed) resumed = false;
+						else {
+							present = false;
+							elIsNum = false;
+							elNum = 0.0;
+							elRef = null;
 
-				if (arr.shape == Shapes.array && arr.bits == 0) {
-					var an = arr.nums;
-					if (an != null) {
-						if (k < an.length) {
-							elIsNum = true;
-							elNum = an[k];
-							present = true;
-						} else {
-							var ks = Seed.numberText(k);
-							if (Lib.has(arr, ks)) {
-								elRef = Lib.get(arr, k);
-								present = true;
-							}
-						}
-					} else {
-						var ai = arr.items;
-						if (ai != null && k < ai.length) {
-							var raw:Dynamic = ai[k];
-							if (!Lib.same(raw, hole)) {
-								elRef = raw;
-								present = true;
+							if (arr.shape == Shapes.array && arr.bits == 0) {
+								var an = arr.nums;
+								if (an != null) {
+									if (k < an.length) {
+										elIsNum = true;
+										elNum = an[k];
+										present = true;
+									} else {
+										var ks = Seed.numberText(k);
+										if (Lib.has(arr, ks)) {
+											elRef = Lib.get(arr, k);
+											present = true;
+										}
+									}
+								} else {
+									var ai = arr.items;
+									if (ai != null && k < ai.length) {
+										var raw:Dynamic = ai[k];
+										if (!Lib.same(raw, hole)) {
+											elRef = raw;
+											present = true;
+										} else {
+											var ks = Seed.numberText(k);
+											if (Lib.has(arr, ks)) {
+												elRef = Lib.get(arr, k);
+												present = true;
+											}
+										}
+									} else {
+										var ks = Seed.numberText(k);
+										if (Lib.has(arr, ks)) {
+											elRef = Lib.get(arr, k);
+											present = true;
+										}
+									}
+								}
 							} else {
 								var ks = Seed.numberText(k);
 								if (Lib.has(arr, ks)) {
@@ -8484,115 +8519,196 @@ class SlotsJit {
 									present = true;
 								}
 							}
-						} else {
-							var ks = Seed.numberText(k);
-							if (Lib.has(arr, ks)) {
-								elRef = Lib.get(arr, k);
-								present = true;
+
+							if (!present) {
+								if (isFind) {
+									elIsNum = false;
+									elRef = u;
+								} else {
+									k++;
+									continue;
+								}
+							}
+
+							if (isReduce && !accSet) {
+								if (elIsNum) {
+									accIsNum = true;
+									accNum = elNum;
+								} else if (Std.isOfType(elRef, Float)) {
+									accIsNum = true;
+									accNum = (elRef : Float);
+								} else {
+									accIsNum = false;
+									accRef = elRef;
+								}
+								accSet = true;
+								k++;
+								continue;
+							}
+
+							// Populate callback arguments in Slots[cbase..]
+							if (isReduce) {
+								if (ac > 0) {
+									T[cbase] = accIsNum;
+									if (accIsNum) N[cbase] = accNum else S[cbase] = accRef;
+								}
+								if (ac > 1) {
+									if (elIsNum) {
+										T[cbase + 1] = true;
+										N[cbase + 1] = elNum;
+									} else {
+										Run.storeVal(S, N, T, cbase + 1, elRef);
+									}
+								}
+								if (needIdx) {
+									T[cbase + 2] = true;
+									N[cbase + 2] = k;
+								}
+								if (needArr) {
+									T[cbase + 3] = false;
+									S[cbase + 3] = arr;
+								}
+							} else {
+								if (ac > 0) {
+									if (elIsNum) {
+										T[cbase] = true;
+										N[cbase] = elNum;
+									} else {
+										Run.storeVal(S, N, T, cbase, elRef);
+									}
+								}
+								if (needIdx) {
+									T[cbase + 1] = true;
+									N[cbase + 1] = k;
+								}
+								if (needArr) {
+									T[cbase + 2] = false;
+									S[cbase + 2] = arr;
+								}
+							}
+							var li = initFrom;
+							while (li < lc) {
+								T[cbase + li] = false;
+								S[cbase + li] = u;
+								li++;
+							}
+
+							nf.pc = 0;
+							nf.sp = cbase + lc;
+							Mem.setPtr(args, 0, refsPtr);
+							calling = true;
+							Mem.callRef2(stubEnter, nf, args);
+							calling = false;
+							status = Mem.getI32(args, 0);
+							if (status == -2) {
+								var je:Dynamic = thrownError;
+								thrownError = null;
+								var at = Run.activeDepth;
+								Run.activeDepth = prevActive;
+								var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+								Run.top = cbase + frameSize;
+								Run.depth = d + 1;
+								Run.activeDepth = d;
+								Run.storeVal(S, N, T, cbase, rv);
+								status = 0;
 							}
 						}
-					}
-				} else {
-					var ks = Seed.numberText(k);
-					if (Lib.has(arr, ks)) {
-						elRef = Lib.get(arr, k);
-						present = true;
-					}
-				}
 
-				if (!present) {
-					if (isFind) {
-						elIsNum = false;
-						elRef = u;
-					} else {
+						switch id {
+							case Run.FOR_EACH:
+							case Run.MAP:
+								var retIsNum = false;
+								var retNum = 0.0;
+								var retRef:Dynamic = u;
+								if (status != 1) {
+									var ri = cbase + (status >> 2);
+									if (T[ri]) {
+										retIsNum = true;
+										retNum = N[ri];
+									} else {
+										retRef = StrRope.flattenIf(S[ri]);
+									}
+								}
+								if (outNums != null) {
+									if (retIsNum && outNums.length == k) {
+										outNums.push(retNum);
+									} else {
+										outItems = [for (x in outNums) (x : Dynamic)];
+										outNums = null;
+										while (outItems.length < k) outItems.push(hole);
+										outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
+									}
+								} else {
+									while (outItems.length < k) outItems.push(hole);
+									outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
+								}
+							case Run.FILTER:
+								var truthy = false;
+								if (status != 1) {
+									var ri = cbase + (status >> 2);
+									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+								}
+								if (truthy) {
+									if (outNums != null) {
+										if (elIsNum) outNums.push(elNum)
+										else {
+											outItems = [for (x in outNums) (x : Dynamic)];
+											outNums = null;
+											outItems.push(elRef);
+										}
+									} else {
+										outItems.push(elIsNum ? (elNum : Dynamic) : elRef);
+									}
+								}
+							case Run.SOME:
+								var truthy = false;
+								if (status != 1) {
+									var ri = cbase + (status >> 2);
+									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+								}
+								if (truthy) {
+									boolRes = true;
+									break;
+								}
+							case Run.EVERY:
+								var truthy = false;
+								if (status != 1) {
+									var ri = cbase + (status >> 2);
+									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+								}
+								if (!truthy) {
+									boolRes = false;
+									break;
+								}
+							case Run.FIND | Run.FIND_INDEX:
+								var truthy = false;
+								if (status != 1) {
+									var ri = cbase + (status >> 2);
+									truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
+								}
+								if (truthy) {
+									foundIdx = k;
+									foundIsNum = elIsNum;
+									foundNum = elNum;
+									foundRef = elRef;
+									break;
+								}
+							case _: // REDUCE
+								if (status == 1) {
+									accIsNum = false;
+									accRef = u;
+								} else {
+									var ri = cbase + (status >> 2);
+									accIsNum = T[ri];
+									if (accIsNum) accNum = N[ri] else accRef = StrRope.flattenIf(S[ri]);
+								}
+						}
 						k++;
-						continue;
 					}
-				}
-
-				if (isReduce && !accSet) {
-					if (elIsNum) {
-						accIsNum = true;
-						accNum = elNum;
-					} else if (Std.isOfType(elRef, Float)) {
-						accIsNum = true;
-						accNum = (elRef : Float);
-					} else {
-						accIsNum = false;
-						accRef = elRef;
-					}
-					accSet = true;
-					k++;
-					continue;
-				}
-
-				// Populate callback arguments in Slots[cbase..]
-				if (isReduce) {
-					if (ac > 0) {
-						T[cbase] = accIsNum;
-						if (accIsNum) N[cbase] = accNum else S[cbase] = accRef;
-					}
-					if (ac > 1) {
-						if (elIsNum) {
-							T[cbase + 1] = true;
-							N[cbase + 1] = elNum;
-						} else {
-							Run.storeVal(S, N, T, cbase + 1, elRef);
-						}
-					}
-					if (needIdx) {
-						T[cbase + 2] = true;
-						N[cbase + 2] = k;
-					}
-					if (needArr) {
-						T[cbase + 3] = false;
-						S[cbase + 3] = arr;
-					}
-				} else {
-					if (ac > 0) {
-						if (elIsNum) {
-							T[cbase] = true;
-							N[cbase] = elNum;
-						} else {
-							Run.storeVal(S, N, T, cbase, elRef);
-						}
-					}
-					if (needIdx) {
-						T[cbase + 1] = true;
-						N[cbase + 1] = k;
-					}
-					if (needArr) {
-						T[cbase + 2] = false;
-						S[cbase + 2] = arr;
-					}
-				}
-				var li = initFrom;
-				while (li < lc) {
-					T[cbase + li] = false;
-					S[cbase + li] = u;
-					li++;
-				}
-
-				nf.pc = 0;
-				nf.sp = cbase + lc;
-				Mem.setPtr(args, 0, refsPtr);
-				var status = 0;
-				try {
-					Mem.callRef2(stubEnter, nf, args);
-					status = Mem.getI32(args, 0);
-					if (status == -2) {
-						var je:Dynamic = thrownError;
-						thrownError = null;
-						var at = Run.activeDepth;
-						Run.activeDepth = prevActive;
-						var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
-						Run.top = cbase + frameSize;
-						Run.depth = d + 1;
-						Run.activeDepth = d;
-						Run.storeVal(S, N, T, cbase, rv);
-						status = 0;
-					}
+					break;
 				} catch (je:Dynamic) {
+					if (!calling) throw je;
+					calling = false;
 					var at = Run.activeDepth;
 					Run.activeDepth = prevActive;
 					var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
@@ -8600,99 +8716,8 @@ class SlotsJit {
 					Run.depth = d + 1;
 					Run.activeDepth = d;
 					Run.storeVal(S, N, T, cbase, rv);
-					status = 0;
+					resumed = true;
 				}
-
-				switch id {
-					case Run.FOR_EACH:
-					case Run.MAP:
-						var retIsNum = false;
-						var retNum = 0.0;
-						var retRef:Dynamic = u;
-						if (status != 1) {
-							var ri = cbase + (status >> 2);
-							if (T[ri]) {
-								retIsNum = true;
-								retNum = N[ri];
-							} else {
-								retRef = StrRope.flattenIf(S[ri]);
-							}
-						}
-						if (outNums != null) {
-							if (retIsNum && outNums.length == k) {
-								outNums.push(retNum);
-							} else {
-								outItems = [for (x in outNums) (x : Dynamic)];
-								outNums = null;
-								while (outItems.length < k) outItems.push(hole);
-								outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
-							}
-						} else {
-							while (outItems.length < k) outItems.push(hole);
-							outItems.push(retIsNum ? (retNum : Dynamic) : retRef);
-						}
-					case Run.FILTER:
-						var truthy = false;
-						if (status != 1) {
-							var ri = cbase + (status >> 2);
-							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-						}
-						if (truthy) {
-							if (outNums != null) {
-								if (elIsNum) outNums.push(elNum)
-								else {
-									outItems = [for (x in outNums) (x : Dynamic)];
-									outNums = null;
-									outItems.push(elRef);
-								}
-							} else {
-								outItems.push(elIsNum ? (elNum : Dynamic) : elRef);
-							}
-						}
-					case Run.SOME:
-						var truthy = false;
-						if (status != 1) {
-							var ri = cbase + (status >> 2);
-							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-						}
-						if (truthy) {
-							boolRes = true;
-							break;
-						}
-					case Run.EVERY:
-						var truthy = false;
-						if (status != 1) {
-							var ri = cbase + (status >> 2);
-							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-						}
-						if (!truthy) {
-							boolRes = false;
-							break;
-						}
-					case Run.FIND | Run.FIND_INDEX:
-						var truthy = false;
-						if (status != 1) {
-							var ri = cbase + (status >> 2);
-							truthy = T[ri] ? { var dv = N[ri]; dv != 0.0 && dv == dv; } : Seed.truth(S[ri]);
-						}
-						if (truthy) {
-							foundIdx = k;
-							foundIsNum = elIsNum;
-							foundNum = elNum;
-							foundRef = elRef;
-							break;
-						}
-					case _: // REDUCE
-						if (status == 1) {
-							accIsNum = false;
-							accRef = u;
-						} else {
-							var ri = cbase + (status >> 2);
-							accIsNum = T[ri];
-							if (accIsNum) accNum = N[ri] else accRef = StrRope.flattenIf(S[ri]);
-						}
-				}
-				k++;
 			}
 		} catch (e:Dynamic) {
 			err = e;
@@ -8909,7 +8934,8 @@ class SlotsJit {
 		Mem.setRef(meta, 24, cself);
 		share(sharedMeta, u, frames);
 
-		var args = Mem.stack(64);
+		var args = Mem.stack(72);
+		Mem.setPtr(args, 64, Ptr.nil());
 		Mem.setPtr(args, 8, N.ptr(cbase));
 		Mem.setPtr(args, 16, T.ptr(cbase));
 		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
@@ -9002,13 +9028,22 @@ class SlotsJit {
 	// Map and Set's forEach with a compiled callback: entered from here, no call through Lib.call3 per entry
 	public static function mapEach(m:JsMap, fn:JsFunction, self:Dynamic):Bool {
 		// (the caller's stack: open's would not outlive it)
-		var c = Callback.open(fn, self, m.count, Mem.stack(64));
+		var c = Callback.open(fn, self, m.count, Mem.stack(72));
 		if (c == null) return false;
+		var i = 0;
 		try {
-			var i = 0;
-			while (i < m.keys.length) {
-				if (m.active[i]) c.call3(m.values[i], m.keys[i], m);
-				i++;
+			while (true) {
+				try {
+					while (i < m.keys.length) {
+						if (m.active[i]) c.call3(m.values[i], m.keys[i], m);
+						i++;
+					}
+					break;
+				} catch (e:Dynamic) {
+					if (!c.calling) throw e;
+					c.resume(e);
+					i++;
+				}
 			}
 		} catch (e:Dynamic) {
 			c.close();
@@ -9085,7 +9120,8 @@ class SlotsJit {
 		Mem.setRef(meta, 24, cself);
 		share(sharedMeta, u, frames);
 
-		var args = Mem.stack(64);
+		var args = Mem.stack(72);
+		Mem.setPtr(args, 64, Ptr.nil());
 		Mem.setPtr(args, 8, N.ptr(cbase));
 		Mem.setPtr(args, 16, T.ptr(cbase));
 		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
