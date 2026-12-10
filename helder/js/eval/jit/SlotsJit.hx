@@ -9349,6 +9349,7 @@ class SlotsJit {
 		var cb = cc.code;
 		if (cb.funcKind != FuncKind.NORMAL || cb.needArgs) return false;
 		if (cb.code == null) Resolve.ensureCompiled(cb);
+		if (byNum(a, cb)) return true;
 		if ((cb.jitState == 0 || cb.jitState == 6) && n >= 4) {
 			var sj = compile(cb);
 			if (sj != null) {
@@ -9567,18 +9568,37 @@ class SlotsJit {
 			if (k - k != 0) return false;
 			keys[i] = l0 == 0 ? k : -k;
 		}
-		keyMerge(keys, a, new Vector<Float>(n), [], 0, n);
+		keyMerge(keys, a, n);
 		return true;
 	}
 
 	static function keyOf(raw:Dynamic):Null<String>
 		return Std.isOfType(raw, Site) ? (raw : Site).key : Std.isOfType(raw, String) ? raw : null;
 
-	// (stable: of equal keys the left one first)
-	static function keyMerge(k:Vector<Float>, v:Array<Dynamic>, tk:Vector<Float>, tv:Array<Dynamic>, lo:Int, hi:Int):Void {
-		if (hi - lo <= 16) {
+	// (a comparator a - b or b - a over numbers, none NaN: the numbers sorted as they are)
+	static function byNum(a:Array<Float>, cb:Code):Bool {
+		var c = cb.code;
+		if (c.length != 6 || cb.argCount != 2 || c[0] != Op.get_loc || c[2] != Op.get_loc || c[4] != Op.sub || c[5] != Op.return_) return false;
+		var l0 = c[1], l1 = c[3];
+		if (l0 + l1 != 1 || l0 == l1) return false;
+		var n = a.length;
+		var keys = new Vector<Float>(n);
+		for (i in 0...n) {
+			var x = a[i];
+			if (x != x) return false;
+			keys[i] = l0 == 0 ? x : -x;
+		}
+		keyMerge(keys, a, n);
+		return true;
+	}
+
+	// (stable: of equal keys the left one first; runs of 16 sorted, then merged in pairs)
+	@:generic static function keyMerge<T>(k:Vector<Float>, v:Array<T>, n:Int):Void {
+		var lo = 0;
+		while (lo < n) {
+			var hi = lo + 16 < n ? lo + 16 : n;
 			for (i in lo + 1...hi) {
-				var x = k[i], y:Dynamic = v[i];
+				var x = k[i], y = v[i];
 				var j = i;
 				while (j > lo && k[j - 1] > x) {
 					k[j] = k[j - 1];
@@ -9588,29 +9608,37 @@ class SlotsJit {
 				k[j] = x;
 				v[j] = y;
 			}
-			return;
+			lo = hi;
 		}
-		var mid = (lo + hi) >> 1;
-		keyMerge(k, v, tk, tv, lo, mid);
-		keyMerge(k, v, tk, tv, mid, hi);
-		if (k[mid - 1] <= k[mid]) return;
-		for (i in lo...mid) {
-			tk[i] = k[i];
-			tv[i] = v[i];
-		}
-		var i = lo, j = mid, w = lo;
-		while (i < mid && j < hi) {
-			if (tk[i] <= k[j]) {
-				k[w] = tk[i];
-				v[w++] = tv[i++];
-			} else {
-				k[w] = k[j];
-				v[w++] = v[j++];
+		var tk = new Vector<Float>(n), tv = v.copy();
+		var width = 16;
+		while (width < n) {
+			var lo = 0;
+			while (lo + width < n) {
+				var mid = lo + width, hi = mid + width < n ? mid + width : n;
+				if (k[mid - 1] > k[mid]) {
+					for (i in lo...mid) {
+						tk[i] = k[i];
+						tv[i] = v[i];
+					}
+					var i = lo, j = mid, w = lo;
+					while (i < mid && j < hi) {
+						if (tk[i] <= k[j]) {
+							k[w] = tk[i];
+							v[w++] = tv[i++];
+						} else {
+							k[w] = k[j];
+							v[w++] = v[j++];
+						}
+					}
+					while (i < mid) {
+						k[w] = tk[i];
+						v[w++] = tv[i++];
+					}
+				}
+				lo = hi;
 			}
-		}
-		while (i < mid) {
-			k[w] = tk[i];
-			v[w++] = tv[i++];
+			width <<= 1;
 		}
 	}
 
