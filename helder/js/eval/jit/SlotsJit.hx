@@ -500,7 +500,8 @@ class SlotsJit {
 	static inline var RT_EMPTY_NUMS = 73;
 	static inline var RT_STUB_CALL_CTOR = 74;
 	static inline var RT_H_CALL_CTOR_NF = 75;
-	static inline var RT_COUNT = 76;
+	static inline var RT_H_ENTER_ARGS = 76;
+	static inline var RT_COUNT = 77;
 
 	// The shared roots at X26: [undef, UNINIT, globalObject, frames, currentRealm, Shapes.string, StringProto, lookupMeta,
 	// lookupKeys, ArrayProto, ObjectProto, Shapes.object, "", typeof's answers from SH_TYPEOF, an array iterator's next]
@@ -823,6 +824,7 @@ class SlotsJit {
 		rt[RT_MIR_LEAF_CTX] = Ptr.nil();
 		rt[RT_STUB_FRAME] = stubFrame;
 		rt[RT_H_FRAME] = Mem.sym("sj_frame");
+		rt[RT_H_ENTER_ARGS] = Mem.sym("sj_enter_args");
 		rt[RT_STATS] = JitMem.allocOffHeap(32);
 		if (rt[RT_STATS].isNull()) return false;
 		for (i in 0...4) Mem.setI64(rt[RT_STATS], i * 8, 0);
@@ -3804,7 +3806,6 @@ class SlotsJit {
 		a.cbzX(Arm64.X13, slowLbl);
 		a.ldrXByte(Arm64.X14, Arm64.X13, offCompInfo); // X14 = off-heap info
 		a.ldrW(Arm64.X15, Arm64.X14, 7); // flags at +28
-		a.tbnzX(Arm64.X15, 0, slowLbl);  // needArgs != 0 -> slow
 		if (!isCtor) a.tbnzX(Arm64.X15, 2, slowLbl);  // isClassConstructor != 0 -> slow (must throw without new)
 		a.tbnzX(Arm64.X15, 3, slowLbl);  // hasMir != 0 -> dispatch via runAt -> MirJit.run
 		if (isCtor) {
@@ -4042,6 +4043,19 @@ class SlotsJit {
 		a.ldrX(Arm64.X22, Arm64.X14, 1); // info.numConsts
 		a.movX(Arm64.X23, Arm64.X5);     // calleeMeta
 		a.movW(Arm64.X28, Arm64.X7);     // cbase
+
+		// (a function that keeps its arguments, `arguments` or a rest parameter: its Frame made now, with them, while
+		// those past its parameters are not yet its locals)
+		var keepsLbl = a.newLabel();
+		a.ldrW(Arm64.X15, Arm64.X14, 7);
+		a.tbzX(Arm64.X15, 0, keepsLbl);
+		a.stpPre(Arm64.X0, Arm64.X14, -16);
+		a.movX(Arm64.X1, Arm64.X0);
+		a.movX(Arm64.X0, Arm64.X23);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_ENTER_ARGS);
+		a.blr(Arm64.X15);
+		a.ldpPost(Arm64.X0, Arm64.X14, 16);
+		a.bind(keepsLbl);
 
 		// Initialize missing locals [min(argc, argCount) .. localCount) to undef
 		// (W0 = argc, W15 = localCount)
@@ -5192,6 +5206,13 @@ class SlotsJit {
 			f = nf;
 		}
 		return f;
+	}
+
+	// (stubCall's for a function that keeps its arguments: its Frame, with them as given)
+	@:keep @:hxmc.export("sj_enter_args")
+	static function enterArgs(meta:Ptr, argc:Int):Void {
+		var f = hjFrame(meta);
+		f.args = Run.slice(Slots.refs, Slots.nums, Slots.tags, f.base, argc);
 	}
 
 	// (a call run without a Frame: the function where stubCallCtor marked a construction, else undefined)

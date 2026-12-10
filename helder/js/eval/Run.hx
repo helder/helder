@@ -139,11 +139,17 @@ class JsArguments extends JsObject {
 			if (n < 16) shapes[id] = s;
 		}
 		made = shape = s;
-		for (i in 0...n) pushSlot(i, args[i]);
-		pushSlot(n, (n : Float));
-		pushSlot(n + 1, Lib.getNamed(Builtins.ArrayProto, "values"));
-		pushSlot(n + 2, callee);
+		if (n + 3 > JsObject.INLINE) {
+			var rest:Array<Dynamic> = [];
+			rest.resize(n + 3 - JsObject.INLINE);
+			slots = rest;
+		}
+		for (i in 0...n) setSlot(i, args[i]);
+		setSlot(n, (n : Float));
+		setSlot(n + 1, Arrays.arrayValues);
+		setSlot(n + 2, callee);
 	}
+
 
 	override public function tag():String return "Arguments";
 

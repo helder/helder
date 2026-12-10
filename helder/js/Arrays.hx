@@ -18,6 +18,8 @@ import helder.core.async.Errors;
 @:access(helder.js.Globals)
 class Arrays {
 	// Direct SlotsJit sort hooks registered by eval.Run when SlotsJit is active
+	// (%Array.prototype.values%: an arguments object's @@iterator)
+	public static var arrayValues:JsFunction = null;
 	public static var fastSortNums:Null<(Array<Float>, JsFunction) -> Bool> = null;
 	public static var fastSortItems:Null<(Array<Dynamic>, JsFunction) -> Bool> = null;
 
@@ -709,7 +711,7 @@ class Arrays {
 		}));
 		Named.only("keys", fixed(p, "keys", 0, (t, _, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "keys")));
 		Named.only("entries", fixed(p, "entries", 0, (t, _, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "entries")));
-		var values = native("values", 0, (t, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "values"));
+		var values = arrayValues = native("values", 0, (t, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "values"));
 		p.setOwn("values", values, Attr.HIDDEN);
 		p.setOwn(Symbols.iterator, values, Attr.HIDDEN);
 		Named.only(["splice", "toSpliced"], for (name in ["splice", "toSpliced"]) method(p, name, 2, (t, a, _) -> {
