@@ -74,7 +74,7 @@ try {
   for (const line of input.split('\n')) {
     if (!line.startsWith('{"ev":"code"')) continue
     const e = JSON.parse(line)
-    if (e.what != 'machine') continue
+    if (!e.what.startsWith('machine')) continue
     const ins = disasm(e.text)
     const back = new Map()
     for (const i of ins) {

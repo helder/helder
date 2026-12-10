@@ -171,6 +171,26 @@ class Arm64 {
 		emit(0xA9400000 | (imm7 << 15) | ((rt2 & 31) << 10) | (SP << 5) | (rt1 & 31));
 	}
 
+	// STP Xt1, Xt2, [Xn, #imm] (signed offset)
+	public function stpX(rt1:Int, rt2:Int, rn:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0xA9000000 | (imm7 << 15) | ((rt2 & 31) << 10) | ((rn & 31) << 5) | (rt1 & 31));
+	}
+
+	// LDP Xt1, Xt2, [Xn, #imm] (signed offset)
+	public function ldpX(rt1:Int, rt2:Int, rn:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0xA9400000 | (imm7 << 15) | ((rt2 & 31) << 10) | ((rn & 31) << 5) | (rt1 & 31));
+	}
+
 	// LDP Xt1, Xt2, [SP], #imm (post-index)
 	public function ldpPost(rt1:Int, rt2:Int, imm:Int):Void {
 		if ((imm & 7) != 0 || imm < -512 || imm > 504) {

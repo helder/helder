@@ -549,7 +549,13 @@ class SlotsJit {
 	static inline var RT_LEAF_BAIL_ST = 77;
 	static inline var RT_LEAF_BAIL_INFO = 78;
 	static inline var RT_H_MAP = 79;
-	static inline var RT_COUNT = 80;
+	// (a MirJit body's: the context its code shares, and the Haxe its bridged ops and its bails go to)
+	public static inline var RT_MIR_BODY_CTX = 80;
+	static inline var RT_STUB_MIR_STEP = 81;
+	// (MirJit's, where it is built: MirJit.ensureCtx)
+	public static inline var RT_H_MIR_BAIL = 82;
+	public static inline var RT_H_MIR_STEP = 83;
+	static inline var RT_COUNT = 84;
 
 	// The shared roots at X26: [undef, UNINIT, globalObject, frames, currentRealm, Shapes.string, StringProto, lookupMeta,
 	// lookupKeys, ArrayProto, ObjectProto, Shapes.object, "", typeof's answers from SH_TYPEOF, an array iterator's next]
@@ -571,6 +577,7 @@ class SlotsJit {
 	static var domInfo:Ptr = Ptr.nil();
 	static var domNodeFlags:Ptr = Ptr.nil();
 	static var stubEnter:Ptr = Ptr.nil();
+
 	static var stubGetFieldMissOff = 0;
 
 	// (where the thread's block, X27, keeps hxmc's young space: rt_young_ptr, and rt_young_limit after it; -1: not found, nothing
@@ -805,6 +812,7 @@ class SlotsJit {
 		var stubCallCtor = emitStubCall(true, true);
 		var stubTypeof = emitStubTypeof(), stubAdd = emitStubAdd(), stubForOf = emitStubForOfNext(), stubClosure = emitStubClosure();
 		var stubArray = emitStubArray();
+		var stubMirStep = emitStubMirStep();
 		if (JitStats.on) {
 			var all = [stubEnter, stubFrame, stubCell, stubObject, stubTruth, stubForIn, stubWB, stubGet, stubPut, stubGetArr, stubPutArr, stubGetVar, stubDefine, stubEq, stubPrim, stubCall, stubCallMethod, stubCallCtor, stubTypeof, stubAdd, stubForOf, stubClosure, stubArray];
 			var names = "enter frame cell object truth forIn wb get put getArr putArr getVar define eq prim call callMethod callCtor typeof add forOf closure array".split(" ");
@@ -822,7 +830,7 @@ class SlotsJit {
 				JitTrace.line('{"ev":"code","fn":"stub ${names[i]}","loc":"stub","what":"stub@${at.toI64()}","text":"${hex.toString()}"}');
 			}
 		}
-		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull() || stubCallCtor.isNull() || stubFrame.isNull() || stubTypeof.isNull() || stubAdd.isNull() || stubForOf.isNull() || stubClosure.isNull() || stubArray.isNull())
+		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull() || stubCallCtor.isNull() || stubFrame.isNull() || stubTypeof.isNull() || stubAdd.isNull() || stubForOf.isNull() || stubClosure.isNull() || stubArray.isNull() || stubMirStep.isNull())
 			return false;
 		rt[RT_STUB_TYPEOF] = stubTypeof;
 		rt[RT_STUB_ADD] = stubAdd;
@@ -868,6 +876,7 @@ class SlotsJit {
 		rt[RT_H_CALL] = Mem.sym("sj_call");
 		rt[RT_H_CALL_METHOD] = Mem.sym("sj_call_method");
 		rt[RT_H_MAP] = Mem.sym("sj_map");
+		rt[RT_STUB_MIR_STEP] = stubMirStep;
 		rt[RT_H_CALL_CTOR] = Mem.sym("sj_call_ctor");
 		rt[RT_H_BINOP] = Mem.sym("sj_binop");
 		rt[RT_H_UNOP] = Mem.sym("sj_unop");
@@ -3680,6 +3689,21 @@ class SlotsJit {
 		return words == null ? Ptr.nil() : JitMem.emitWords(words);
 	}
 
+	// stubMirStep(W1..W4 = mir_slots_step's): a MirJit body's op with no stub of its own, through Haxe with its
+	// Frame, made as a helper's (the body leaves X19..X28 as SlotsJit's)
+	static function emitStubMirStep():Ptr {
+		var a = new Arm64();
+		a.stpPre(Arm64.X29, Arm64.X30, -16);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_FRAME);
+		a.blr(Arm64.X15);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_H_MIR_STEP);
+		a.blr(Arm64.X15);
+		a.ldpPost(Arm64.X29, Arm64.X30, 16);
+		a.ret();
+		var words = a.finish();
+		return words == null ? Ptr.nil() : JitMem.emitWords(words);
+	}
+
 	// Direct native ARM64 JIT-to-JIT call stub!
 	// stubCall / stubCallMethod(X0 = argc, X1 = argStartSlot, X2 = pc).
 	// Executes another SlotsJit-compiled function directly in-place on Slots with ZERO Haxe roundtrip!
@@ -4154,9 +4178,82 @@ class SlotsJit {
 		a.bCond(Arm64.COND_CC, initLoopLbl);
 		a.bind(doneInitLbl);
 
+		// (a MirJit body, bit 6: a C function on the slots set up here that leaves X19..X28 as they are, its calls
+		// the stubs' as the slots code's; its status made a slots function's; a bail to mir_slots_bail, which runs the
+		// rest or asks for the slots code from the start)
+		var plainLbl = a.newLabel(), enteredLbl = a.newLabel();
+		a.ldrW(Arm64.X15, Arm64.X14, 7);
+		a.tbzX(Arm64.X15, 6, plainLbl);
+		{
+			var bailLbl = a.newLabel(), notNumLbl = a.newLabel(), refLbl = a.newLabel(), f64Lbl = a.newLabel(), i32Lbl = a.newLabel();
+			a.stpPre(Arm64.X14, Arm64.X15, -16);
+			a.movX(Arm64.X0, Arm64.X19);
+			a.movX(Arm64.X1, Arm64.X20);
+			a.movX(Arm64.X2, Arm64.X21);
+			a.ldrX(Arm64.X3, Arm64.X14, 6);      // mirNumConsts at +48
+			a.ldrX(Arm64.X4, Arm64.X24, RT_MIR_BODY_CTX);
+			a.movX(Arm64.X5, Arm64.X23);
+			a.movX(Arm64.X6, Arm64.X26);
+			a.ldrX(Arm64.X9, Arm64.X14, 5);      // mirEntry at +40
+			a.blr(Arm64.X9);
+			a.ldpPost(Arm64.X14, Arm64.X15, 16);
+			a.tbnzX(Arm64.X0, 63, bailLbl);
+			a.cbnzX(Arm64.X0, notNumLbl);
+			// (0: its number at slot 0)
+			a.movzX(Arm64.X9, 1);
+			a.strb(Arm64.X9, Arm64.X21, 0);
+			a.b(enteredLbl);
+			a.bind(notNumLbl);
+			a.cmpXImm(Arm64.X0, 1);
+			a.bCond(Arm64.COND_EQ, enteredLbl);
+			a.cmpXImm(Arm64.X0, 2);
+			a.bCond(Arm64.COND_NE, refLbl);
+			a.movzX(Arm64.X0, 0);
+			a.bind(refLbl);
+			// (a reference, null at 2 made 0, at slot 0: a boxed number its number)
+			var storeLbl = a.newLabel();
+			a.movX(Arm64.X9, Arm64.X0);
+			a.movzX(Arm64.X0, 0);
+			a.cbzX(Arm64.X9, storeLbl);
+			a.ldurH(Arm64.X12, Arm64.X9, -8);
+			a.cmpWImm(Arm64.X12, Types.T_BOXFLOAT);
+			a.bCond(Arm64.COND_EQ, f64Lbl);
+			a.cmpWImm(Arm64.X12, Types.T_BOXINT);
+			a.bCond(Arm64.COND_EQ, i32Lbl);
+			a.bind(storeLbl);
+			a.strX(Arm64.X9, Arm64.X19, 0);
+			a.strb(Arm64.XZR, Arm64.X21, 0);
+			a.b(enteredLbl);
+			a.bind(f64Lbl);
+			a.ldrD(Arm64.D0, Arm64.X9, 0);
+			a.strD(Arm64.D0, Arm64.X20, 0);
+			a.movzX(Arm64.X12, 1);
+			a.strb(Arm64.X12, Arm64.X21, 0);
+			a.b(enteredLbl);
+			a.bind(i32Lbl);
+			a.ldrW(Arm64.X12, Arm64.X9, 0);
+			a.scvtfW(Arm64.D0, Arm64.X12);
+			a.strD(Arm64.D0, Arm64.X20, 0);
+			a.movzX(Arm64.X12, 1);
+			a.strb(Arm64.X12, Arm64.X21, 0);
+			a.b(enteredLbl);
+			a.bind(bailLbl);
+			// (X0 the Frame, its callers' made as a helper's: mir_slots_bail(f, status, info))
+			a.movX(Arm64.X1, Arm64.X0);
+			a.movX(Arm64.X2, Arm64.X14);
+			a.stpPre(Arm64.X14, Arm64.X15, -16);
+			a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_FRAME);
+			a.blr(Arm64.X15);
+			a.ldrX(Arm64.X15, Arm64.X24, RT_H_MIR_BAIL);
+			a.blr(Arm64.X15);
+			a.ldpPost(Arm64.X14, Arm64.X15, 16);
+			a.tbzX(Arm64.X0, 63, enteredLbl);
+		}
+		a.bind(plainLbl);
 		// Direct native call to callee's fastEntry!
 		a.ldrX(Arm64.X15, Arm64.X14, 0);
 		a.blr(Arm64.X15);
+		a.bind(enteredLbl);
 
 		// Copy return value into caller's dstSlot and restore caller registers (+ Run's state, where a Frame was made)
 		var retUndefLbl = a.newLabel();
@@ -6192,7 +6289,7 @@ class SlotsJit {
 		Mem.setPtr(info, 48, Ptr.nil());
 		var hasLoop = codeHasLoop(b);
 		var e = MirJit.enabled ? t.mirFor(b) : null;
-		var wantMir = e != null && (!e.tried || e.pending) && (hasLoop || (MirJit.async && !specializeEnabled && b.code.length >= 6 && b.code.length <= 256));
+		var wantMir = e != null && (!e.tried || e.pending) && (hasLoop || (MirJit.async && !specializeEnabled && b.code.length >= 6 && b.code.length <= (MirJit.bodies ? 2048 : 256)));
 		var wantSpec = specializeEnabled && t.sites.length > 0;
 		Mem.setI32(info, 32, wantMir ? (hasLoop ? mirLoopBudget : mirCallBudget) : (wantSpec ? specializeThreshold * CALL_UNITS : 0));
 		var sc = new SlotsCompiled(info, t.enterFromHaxe, t.osrPcs, t.osrAddrs, t.osrHeights);
@@ -8344,10 +8441,12 @@ class SlotsJit {
 		var entry = MirJit.entryPtr(m);
 		Mem.setPtr(comp.info, 40, entry);
 		Mem.setPtr(comp.info, 48, MirJit.numConstsPtr(m));
-		var flags = Mem.getI32(comp.info, 28) & ~24;
+		var flags = Mem.getI32(comp.info, 28) & ~(24 | 64);
 		if (!entry.isNull() && MirJit.isLeafComp(m)) {
 			MirJit.leafCtxPtr();
 			flags |= 16;
+		} else if (!entry.isNull() && MirJit.isBodyComp(m)) {
+			flags |= 64;
 		} else if (isLoop) {
 			flags |= 8;
 		}
@@ -8472,6 +8571,26 @@ class SlotsJit {
 	}
 
 
+	// (MIR code after 8 bails, or one that taught it another guess: dropped, its slots code run instead)
+	static function dropMir(b:Code, comp:SlotsCompiled, mir:Dynamic):Void {
+		var m:Dynamic = mir;
+		if (m.bails < 8 && !m.flipped || comp.mir != mir) return;
+		if (JitTrace.on()) JitTrace.drop(b, "mir", m.flipped ? "feedback" : "8 bails");
+		comp.mir = null;
+		Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~(24 | 64));
+		Mem.setPtr(comp.info, 40, Ptr.nil());
+		var e:Null<MirEntry> = comp.mirEntry;
+		// (what the bails taught it, the feedback the slots code gathered meanwhile: compile again, a few times at most;
+		// a body only when a bail flipped something, its bails resumed in Haxe)
+		if (e != null && e.mir == mir && b.mirRecompiles < 3 && (m.flipped || !MirJit.isBodyComp(m))) {
+			b.mirRecompiles++;
+			e.tried = false;
+			e.mir = null;
+			comp.specialized = false;
+			Mem.setI32(comp.info, 32, 16 * CALL_UNITS);
+		}
+	}
+
 	// Execute a SlotsJit-compiled function at `entryPtr` (or fastEntry when entryPtr is null).
 	public static function runAt(f:Frame, entryPtr:Ptr):Bool {
 		if (!Jit.enabled || !enabled) return false;
@@ -8482,21 +8601,7 @@ class SlotsJit {
 		var mir = comp.mir;
 		if (mir != null && entryPtr.isNull() && (Mem.getI32(comp.info, 28) & 24) != 0) {
 			var ok = MirJit.run(mir, f);
-			if ((mir.bails >= 8 || mir.flipped) && comp.mir == mir) {
-				if (JitTrace.on()) JitTrace.drop(b, "mir", mir.flipped ? "feedback" : "8 bails");
-				comp.mir = null;
-				Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~24);
-				Mem.setPtr(comp.info, 40, Ptr.nil());
-				var e:Null<MirEntry> = comp.mirEntry;
-				// (what the bails taught it, the feedback the slots code gathered meanwhile: compile again, a few times at most)
-				if (e != null && e.mir == mir && b.mirRecompiles < 3) {
-					b.mirRecompiles++;
-					e.tried = false;
-					e.mir = null;
-					comp.specialized = false;
-					Mem.setI32(comp.info, 32, 16 * CALL_UNITS);
-				}
-			}
+			dropMir(b, comp, mir);
 			if (ok) {
 				outIsNum = MirJit.outIsNum;
 				outNum = MirJit.outNum;

@@ -158,7 +158,7 @@ class JitTrace {
 
 	// MirJit's code for b (or none: ok false, lowering failed): on the worker or not, how long it waited for it,
 	// its phases' ms, its machine code's bytes; with --print-code its MIR before and after Opt and its machine code
-	public static function mir(b:Code, ok:Bool, sync:Bool, waitMs:Float, times:Array<Float>, bytes:Int, before:Null<String>, after:Null<String>, hex:Null<String>) {
+	public static function mir(b:Code, ok:Bool, sync:Bool, waitMs:Float, times:Array<Float>, bytes:Int, before:Null<String>, after:Null<String>, hex:Null<String>, at = "") {
 		var total = 0.0;
 		for (t in times) total += t;
 		var names = MIR_PHASES.slice(0, times.length);
@@ -170,7 +170,7 @@ class JitTrace {
 		}
 		if (before != null) code(b, "mir", before);
 		if (after != null) code(b, "mir-opt", after);
-		if (hex != null) code(b, "machine", hex);
+		if (hex != null) code(b, "machine" + at, hex);
 	}
 
 	// a compile's time: ms by phase, then the total

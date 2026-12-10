@@ -16,7 +16,7 @@ try {
   for (const line of input.split('\n')) {
     if (!line.startsWith('{"ev":"code"')) continue
     const e = JSON.parse(line)
-    if (e.what != 'machine' && !e.what.startsWith('slots')) continue
+    if (!e.what.startsWith('machine') && !e.what.startsWith('slots')) continue
     const bytes = e.text.match(/../g).map(b => '0x' + b)
     const asm = path.join(dir, 'code.s'), obj = path.join(dir, 'code.o')
     const rows = []

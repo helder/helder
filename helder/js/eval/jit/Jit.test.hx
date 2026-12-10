@@ -1906,7 +1906,7 @@ function tests() {
 				// (the same bytecode as num and ref: MIR bakes slots and numbers)
 				function num2(a, b) { return a * b + 7; }
 				function ref2(o) { return o.f; }
-				// (no loop and a write: its MIR would never run)
+				// (no loop and a write: a body, not a leaf)
 				function fx(o) { o.k = 1; return o.k; }
 				const inner = { k: 1 };
 				const o = { p: inner, f: 1.25 };
@@ -1929,7 +1929,7 @@ function tests() {
 				return out.join('|');
 			})()");
 			for (name in ['num', 'ref', 'undef', 'nul', 'boxed', 'bail', 'num2', 'ref2']) equals(name + '=' + leaves.get(name), name + '=true/true');
-			equals(leaves.get('fx'), 'false/false');
+			equals(leaves.get('fx'), MirJit.bodies ? 'true/false' : 'false/false');
 			equals(SlotsJit.mirLeafBails() >= beforeBails + 8, true);
 			equals(MirJit.runCount - beforeRuns < 100, true);
 			#end
