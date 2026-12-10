@@ -1360,6 +1360,15 @@ class MirJit {
 		var inLoop = new Vector<Bool>(len);
 		for (i in 0...len) inLoop[i] = deepest > 0 && depth[i] == deepest;
 
+		// (an op whose value is never a number)
+		function notNumber(op:Int):Bool
+			return switch op {
+				case JsOp.strict_eq | JsOp.strict_neq | JsOp.eq | JsOp.neq | JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.lnot
+					| JsOp.push_true | JsOp.push_false | JsOp.null_ | JsOp.undefined | JsOp.object | JsOp.fclosure | JsOp.array_from
+					| JsOp.push_this: true;
+				case _: false;
+			}
+		var mixedJoin = false;
 		// (the op that pushed the value at stack position pos as op p sees it, in p's block: -1 when unknown)
 		var order = [for (p in 0...len) if (spAt[p] >= 0) p];
 		var orderAt = new Vector<Int>(len);
@@ -2052,6 +2061,12 @@ class MirJit {
 			function unboxEnds(bailPc:Int, bailSp:Int, upto:Int):Void {
 				if (numStk == null) return;
 				for (s in lc...upto) if (curVals[s] >= 0 && curIsRef[s] && varTy[s] == MTy.F64 && numStk.indexOf(s - lc) >= 0) {
+					// (a boolean or an object there, the slot another join's too: not a number, ever)
+					var q = producer(bailPc, s - lc);
+					if (q >= 0 && notNumber(code[q])) {
+						mixedJoin = true;
+						return;
+					}
 					var r = unboxNum(curB, curVals[s], makeBail(bailPc, bailSp));
 					curB = r.blk;
 					writeVar(s, r.val, false);
@@ -4209,6 +4224,7 @@ class MirJit {
 				}
 				p = next;
 			}
+			if (mixedJoin) return rej('${JitTrace.name(b)}:blk_ty');
 			var endV = new Vector<Int>(numVars);
 			var liveEnd = lc + sp;
 			for (i in 0...numVars) {
