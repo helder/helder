@@ -724,7 +724,9 @@ class MirJit {
 	}
 
 	// Lower Def.Code + warm Site feedback to speculative SSA MIR, on the main thread.
-	static function prepare(b:Code):Null<MirJob> {
+	// (refStk: operand stack slots a block ends holding a reference in, found by a try before: their variables
+	// references, ternary results under an object being built or called)
+	static function prepare(b:Code, ?refStk:Array<Int>):Null<MirJob> {
 		if (!enabled || !JitMem.isAvailable()) return null;
 		var abi = hostAbi();
 		if (abi == null) return null;
@@ -1443,7 +1445,7 @@ class MirJit {
 		var numVars = lc + ms;
 		var varTy = new Vector<MTy>(numVars);
 		for (i in 0...lc) varTy[i] = locTy[i] == TY_REF ? MTy.I64 : MTy.F64;
-		for (i in 0...ms) varTy[lc + i] = stkTy[i] == TY_REF ? MTy.I64 : MTy.F64;
+		for (i in 0...ms) varTy[lc + i] = stkTy[i] == TY_REF || refStk != null && refStk.indexOf(i) >= 0 ? MTy.I64 : MTy.F64;
 
 		// Entry block: load parameters with type guards, initialize remaining locals
 		var cur = entry;
@@ -1487,7 +1489,7 @@ class MirJit {
 			for (i in 0...numVars) curVals[i] = -1;
 			var curIsRef = new Vector<Bool>(numVars);
 			for (i in 0...lc) curIsRef[i] = locTy[i] == TY_REF;
-			for (i in 0...ms) curIsRef[lc + i] = stkTy[i] == TY_REF;
+			for (i in 0...ms) curIsRef[lc + i] = varTy[lc + i] == MTy.I64;
 			var slotKey = new Vector<Null<String>>(numVars);
 			// Optional cached I32 SSA value for intra-block bitwise chaining (eliminates I2F->F2I round-trips; Opt DCE drops dead I2F!)
 			var curI32 = new Vector<Int>(numVars);
@@ -3454,7 +3456,10 @@ class MirJit {
 			var liveEnd = lc + sp;
 			for (i in 0...numVars) {
 				if (i < liveEnd) {
-					if (curVals[i] >= 0 && curIsRef[i] != (varTy[i] == MTy.I64)) return rej('${b.name}:blk_ty');
+					if (curVals[i] >= 0 && curIsRef[i] != (varTy[i] == MTy.I64)) {
+						if (curIsRef[i] && i >= lc && (refStk == null || refStk.indexOf(i - lc) < 0)) return prepare(b, (refStk ?? []).concat([i - lc]));
+						return rej('${b.name}:blk_ty');
+					}
 					endV[i] = curVals[i];
 				} else {
 					endV[i] = -1;
