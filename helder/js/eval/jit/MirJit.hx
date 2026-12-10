@@ -624,7 +624,7 @@ class MirJit {
 	static function flip(comp:MirCompiled, f:Frame, b:Code, pc:Int, sp:Int):Void {
 		var op = b.code[pc];
 		switch op {
-			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check:
+			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add:
 			case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
 				var arr:Dynamic = f.S[f.base + (op == JsOp.get_loc_array_el ? b.code[pc + 1] : b.localCount + sp - 2)];
 				if (!Std.isOfType(arr, JsArray)) return;
@@ -2206,7 +2206,15 @@ class MirJit {
 						writeVar(lc + sp - 2, a, ar);
 						writeVar(lc + sp - 1, bv, brr);
 					case JsOp.add:
-						if (curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1]) {
+						// (without a loop, a number and what holds one, a cell's or a field's: added as numbers, a bail where
+						// it is not one, so the function can stay a leaf)
+						if (!loop && curIsRef[lc + sp - 2] != curIsRef[lc + sp - 1] && !flipped(b, p)) {
+							var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+							if (curIsRef[lc + sp - 2]) { var ub = unboxNum(curB, a, makeBail(p, sp)); curB = ub.blk; a = ub.val; }
+							else { var ub = unboxNum(curB, bv, makeBail(p, sp)); curB = ub.blk; bv = ub.val; }
+							sp--;
+							writeVar(lc + sp - 1, bin(curB, FAdd, F64, a, bv), false);
+						} else if (curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1]) {
 							var bRefsP2 = emitMirStep(JsOp.add, p, lc + sp, lc + sp - 2);
 							sp--;
 							var outSlot = lc + sp - 1;
