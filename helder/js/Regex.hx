@@ -75,6 +75,8 @@ class Compiled {
 	// (and \b, its set the word characters and its max BOUNDARY, and literal alternatives, optional where their min is 0:
 	// the one step tried each way, the steps after it from there; null where linear has neither)
 	final linearAlts:Null<Array<Array<String>>>;
+	// (linear's first steps where each is one character: compared as a string, not stepped through)
+	final linearLead:String;
 	static inline var BOUNDARY = -2;
 	// (linear's pattern starts with ^ or ends with $, not multiline)
 	final linearStart:Bool;
@@ -177,7 +179,11 @@ class Compiled {
 			? linearSteps(parsed.program, edges) : null;
 		linearStart = edges[0];
 		linearEnd = edges[1];
+		var lead = new StringBuf();
 		if (steps != null && (steps.length > 1 || edges[0] || edges[1])) {
+			while (steps.length > 0 && steps[0].alts == null && steps[0].min == 1 && steps[0].max == 1 && steps[0].ranges.length == 2
+				&& steps[0].ranges[0] == steps[0].ranges[1])
+				lead.addChar(steps.shift().ranges[0]);
 			linear = [for (st in steps) new helder.js.RegexMatcher.CharSet(st.ranges)];
 			linearMin = [for (st in steps) st.min];
 			linearMax = [for (st in steps) st.max];
@@ -188,6 +194,7 @@ class Compiled {
 			linearMax = null;
 			linearAlts = null;
 		}
+		linearLead = lead.toString();
 		#if (target.name == "hxmc")
 		fastLut = fastSet != null ? nibbles(fastSet) : null;
 		linearLuts = linear != null ? [for (set in linear) nibbles(set)] : null;
@@ -616,10 +623,10 @@ class Compiled {
 			#end
 			return j - k >= fastMin ? j : -1;
 		}
-		if (linearAlts != null) return linearStart && k != 0 ? -1 : linearFrom(s, 0, k);
+		if (linear != null && (linearStart && k != 0 || !Strings.at(s, linearLead, k))) return -1;
+		if (linearAlts != null) return linearFrom(s, 0, k + linearLead.length);
 		if (linear != null) {
-			var n = s.length, j = k;
-			if (linearStart && k != 0) return -1;
+			var n = s.length, j = k + linearLead.length;
 			for (i in 0...linear.length) {
 				var set = linear[i], min = linearMin[i], max = linearMax[i];
 				var end = max < 0 || j + max > n ? n : j + max, from = j;

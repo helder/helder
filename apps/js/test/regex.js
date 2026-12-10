@@ -23,3 +23,6 @@ const lin = 'a1px 22em 3% 4pxa 5p 6pt -7px- #1a2b 88 x9 _10px 11ex 12pxx 13 p x'
 for (const re of [/\b\d+(?:px|em|%)?\b/g, /\d+(?:p|px)?\b/g, /\b\d+(?:px|p)\b/g, /\d+(?:px|em)/g, /[a-z-]+\b/g,
   /[0-9a-z]+\b/g, /\b[a-z]\b/g, /-\d+(?:px)?-/g, /\d+\B/g, /^\d+(?:px)?$/, /x\b/g, /\b(?:pt|ex)\b/g, /\d(?:p|px)x/g])
   console.log(String(re), JSON.stringify(lin.match(re)), JSON.stringify(re.exec('12px')), re.test('5p'))
+// a literal lead before the linear steps
+for (const re of [/^item-\d+$/, /ab\d+/g, /^abc$/, /x-y[a-z]*\b/g, /^q(?:r|rs)t$/])
+  console.log(String(re), JSON.stringify('item-12 ab3 abc ab x-yz x-y q qrst qrt'.match(re)), re.test('item-7'), re.test('abc'), re.test('qrst'))
