@@ -3121,8 +3121,12 @@ class Run {
 				case Op.for_of_start:
 					f.pc = pc;
 					f.sp = sp;
-					var it = Lib.iterator(boxAt(stack, nums, tags, sp - 1));
-					var nextFn = Lib.getNamed(it, "next");
+					var o:Dynamic = boxAt(stack, nums, tags, sp - 1);
+					var it:Dynamic = Lib.arrayIterator(o), nextFn:Dynamic = it == null ? null : Lib.arrayIteratorNext();
+					if (nextFn == null) {
+						it = Lib.iterator(o);
+						nextFn = Lib.getNamed(it, "next");
+					}
 					tags[sp - 1] = false;
 					stack[sp - 1] = it;
 					tags[sp] = false;
@@ -4050,8 +4054,11 @@ class Run {
 		f.sp = i + 1;
 		switch op {
 			case Op.for_of_start:
-				var it:Dynamic = Lib.iterator(at_(0));
-				var next:Dynamic = Lib.getNamed(it, "next");
+				var it:Dynamic = Lib.arrayIterator(at_(0)), next:Dynamic = it == null ? null : Lib.arrayIteratorNext();
+				if (next == null) {
+					it = Lib.iterator(at_(0));
+					next = Lib.getNamed(it, "next");
+				}
 				T[i] = T[i + 1] = T[i + 2] = false;
 				S[i] = it;
 				S[i + 1] = next;

@@ -1105,6 +1105,8 @@ class Lib {
 	}
 
 	public static function iterator(o:Dynamic):Dynamic {
+		var it = arrayIterator(o);
+		if (it != null) return it;
 		var method = o == null || same(o, undef()) ? undef() : getKey(o, Symbols.iterator, o);
 		if (!isCallable(method)) return error("TypeError", (isObject(o) ? "object" : Seed.text(o)) + " is not iterable");
 		var it = call(method, o, []);
@@ -1173,6 +1175,28 @@ class Lib {
 	// prototype's, frozen, and no iterator of its own)
 	public static function arrayIteration(a:JsArray):Bool
 		return a.proto == Builtins.ArrayProto && !Builtins.arrayIterationChanged && (a.shape == Shapes.array || !a.hasOwn(Symbols.iterator));
+
+	// (for-of's and destructuring's iterator of a plain array, as its @@iterator, the built-in one, makes it: null
+	// where that is not so)
+	public static function arrayIterator(o:Dynamic):Null<JsIterator>
+		return Std.isOfType(o, JsArray) && arrayIteration(o) ? new JsIterator(Builtins.ArrayIteratorProto, o, "values") : null;
+
+	// (%ArrayIteratorPrototype%.next as it is now, a data property: its slot found again when its shape changes)
+	public static function arrayIteratorNext():Dynamic {
+		var p = Builtins.ArrayIteratorProto, sh = p.shape;
+		if (sh != nextShape || sh.version != nextVersion) {
+			nextShape = sh;
+			nextVersion = sh.version;
+			nextSlot = p.layout == null ? sh.slotOf("next") : -1;
+		}
+		if (nextSlot < 0) return null;
+		var v:Dynamic = p.getSlot(nextSlot);
+		return v == null || Std.isOfType(v, Accessor) ? null : v;
+	}
+
+	static var nextShape:Shape = null;
+	static var nextVersion = -1;
+	static var nextSlot = -1;
 
 	public static function toList(o:Dynamic):Array<Dynamic> {
 		if (Std.isOfType(o, JsArray) && arrayIteration(o)) {
