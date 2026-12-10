@@ -78,6 +78,13 @@ class Objects {
 		return true;
 	}
 
+	// (an array of n to fill: no pushes growing it)
+	static function sized(n:Int):Array<Dynamic> {
+		var out:Array<Dynamic> = [];
+		out.resize(n);
+		return out;
+	}
+
 	// an ordinary object that takes any new key but __proto__ as its own: no
 	// setter nor read-only property above it (Object.create(x), a class's instance)
 	static function takesKeys(o:JsObject):Bool {
@@ -206,23 +213,27 @@ class Objects {
 		Named.only("keys", fixed(c, "keys", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			if (isPlainFast(o)) {
-				var ks = o.shape.keys;
-				return array([for (i in 0...ks.length) (ks[i] : Dynamic)]);
+				var ks = o.shape.keys, out = sized(ks.length);
+				for (i in 0...ks.length) out[i] = ks[i];
+				return array(out);
 			}
 			return array([for (k in keys(o)) k]);
 		}));
 		Named.only("values", fixed(c, "values", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			if (isPlainFast(o)) {
-				return array([for (i in 0...o.shape.keys.length) o.getSlot(i)]);
+				var out = sized(o.shape.keys.length);
+				for (i in 0...out.length) out[i] = o.getSlot(i);
+				return array(out);
 			}
 			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) get(o, k)]);
 		}));
 		Named.only("entries", fixed(c, "entries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			if (isPlainFast(o)) {
-				var ks = o.shape.keys;
-				return array([for (i in 0...ks.length) array([ks[i], o.getSlot(i)])]);
+				var ks = o.shape.keys, out = sized(ks.length);
+				for (i in 0...ks.length) out[i] = array([ks[i], o.getSlot(i)]);
+				return array(out);
 			}
 			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) array([k, get(o, k)])]);
 		}));
