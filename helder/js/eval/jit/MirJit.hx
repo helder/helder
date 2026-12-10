@@ -1520,6 +1520,8 @@ class MirJit {
 		}
 		inline function wantRefNext(nextPc:Int, spAfter:Int, curIsRefVec:Vector<Bool>):Bool {
 			if (nextPc >= len) return true;
+			// (a join: as its slot is, a ref or a number, whichever way comes to it)
+			if (isHeader[nextPc] && spAfter >= 1) return stkTy[spAfter - 1] == TY_REF || refStk != null && refStk.indexOf(spAfter - 1) >= 0;
 			return switch code[nextPc] {
 				case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
 					locTy[code[nextPc + 1]] == TY_REF;
@@ -1533,6 +1535,9 @@ class MirJit {
 					spAfter < 2 || curIsRefVec[lc + spAfter - 2];
 				case JsOp.return_:
 					false;
+				// (a ternary's arm into a join that holds a number: a call's result there read as one)
+				case JsOp.goto_ if (spAfter >= 1):
+					stkTy[spAfter - 1] == TY_REF || refStk != null && refStk.indexOf(spAfter - 1) >= 0;
 				case _:
 					true;
 			};
