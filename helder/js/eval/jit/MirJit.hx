@@ -959,7 +959,9 @@ class MirJit {
 		// pc, where its feedback names the shapes before and after and an inline slot)
 		var allocs = SlotsJit.offYoung >= 0 && !SlotsJit.codeHasLoop(b) && b.consts != null;
 		var defineAt = new Map<Int, Int>();
-		if (allocs) {
+		// (a body's define_field without its own: SlotsJit's stub on its site)
+		var defineSite = new Map<Int, Int>();
+		if ((allocs || body) && b.consts != null) {
 			var defines:Array<Int> = [], q = 0;
 			while (q < len) {
 				if (code[q] == JsOp.define_field) defines.push(q);
@@ -970,7 +972,8 @@ class MirJit {
 				var at = defines[k], raw:Dynamic = base + k >= 0 ? b.consts[base + k] : null, key:Dynamic = b.consts[code[at + 1]];
 				if (!Std.isOfType(raw, Sites.Site)) continue;
 				var site:Sites.Site = raw;
-				if (site.key != key || site.ownShape == Shapes.none || site.protoShape == Shapes.none || site.ownSlot >= JsObject.INLINE) continue;
+				if (body) defineSite.set(at, base + k);
+				if (!allocs || site.key != key || site.ownShape == Shapes.none || site.protoShape == Shapes.none || site.ownSlot >= JsObject.INLINE) continue;
 				defineAt.set(at, base + k);
 			}
 		}
@@ -4173,7 +4176,8 @@ class MirJit {
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties:
 						var eff = SlotsJit.stackEffect(code, p, op);
 						var oldTotal = lc + sp;
-						var bRefsP2 = emitMirStep(op, p, oldTotal, 0);
+						var via = op == JsOp.define_field && defineSite.exists(p) ? [SlotsJit.RT_STUB_DEFINE_FIELD, 0, lc + sp - 2, defineSite.get(p), next] : null;
+						var bRefsP2 = emitMirStep(op, p, oldTotal, 0, via);
 						sp += eff;
 						var newTotal = lc + sp;
 						for (s in 0...newTotal) {

@@ -512,7 +512,7 @@ class SlotsJit {
 	public static inline var RT_STUB_GET_FIELD_PRIM = 42;
 	static inline var RT_H_DEFINE_FIELD = 43;
 	static inline var RT_H_NEW_CELL = 44;
-	static inline var RT_STUB_DEFINE_FIELD = 45;
+	public static inline var RT_STUB_DEFINE_FIELD = 45;
 	static inline var RT_RUN_CLEAN_ARRAY_EPOCH = 46;
 	static inline var RT_TLS_BASE = 47;
 	static inline var RT_HEAD_REF = 48;
