@@ -423,7 +423,7 @@ class SlotsJit {
 	public static var specializeThreshold = 64;
 	// (a function's budget before MirJit compiles it, in bytecode words run: what V8's interrupt budget is
 	// for Maglev. A loop's turns spend their body's length, a call CALL_UNITS)
-	public static var mirLoopBudget = 1 << 14;
+	public static var mirLoopBudget = 1 << 16;
 	public static var mirCallBudget = 64 * CALL_UNITS;
 	static inline var CALL_UNITS = 16;
 	public static var compiledCount(default, null) = 0;
