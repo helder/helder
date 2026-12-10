@@ -49,6 +49,8 @@ class Compiled {
 	// (the code units at offsets 1, 2, ... of every match, while they are
 	// known: a place first allows is passed over when one of them differs)
 	public final lead:Null<Array<helder.js.RegexMatcher.CharSet>>;
+	// (a pattern that starts with \b, its first code units all word ones: a match starts after none, these)
+	public final boundary:Null<helder.js.RegexMatcher.CharSet>;
 	// (first's ASCII code units, by code unit + SIMD nibble/256-byte LUT for Latin1 scan)
 	public final ascii:Null<haxe.ds.Vector<Bool>>;
 	#if (target.name == "hxmc")
@@ -70,6 +72,11 @@ class Compiled {
 	public final linear:Null<Array<helder.js.RegexMatcher.CharSet>>;
 	public final linearMin:Null<Array<Int>>;
 	public final linearMax:Null<Array<Int>>;
+	#if (target.name == "hxmc")
+	// (fastSet's and linear's tables for spanKernel)
+	final fastLut:Null<haxe.io.Bytes>;
+	final linearLuts:Null<Array<haxe.io.Bytes>>;
+	#end
 	// (a match starts where the subject does, or a line if ANCHOR_LINE)
 	public final anchor:Int;
 	// (a group has a name: a match has groups)
@@ -133,6 +140,8 @@ class Compiled {
 			leads.push(new helder.js.RegexMatcher.CharSet(UnicodeProperties.normalize(r)));
 		}
 		lead = leads.length == 0 ? null : leads;
+		var word = anchor == ANCHOR_NONE && first != null ? leadWord(parsed.program) : null;
+		boundary = word != null && covers(word, first) ? new helder.js.RegexMatcher.CharSet(word) : null;
 		#if (target.name == "hxmc")
 		pairLut = lead != null && highMode == 0 && lead[0].ranges[lead[0].ranges.length - 1] < 128 ? nibbles(lead[0]) : null;
 		#end
@@ -167,6 +176,10 @@ class Compiled {
 			linearMin = null;
 			linearMax = null;
 		}
+		#if (target.name == "hxmc")
+		fastLut = fastSet != null ? nibbles(fastSet) : null;
+		linearLuts = linear != null ? [for (set in linear) nibbles(set)] : null;
+		#end
 		var own = [for (n in names) if (n != null) n];
 		named = own.length > 0;
 		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
@@ -207,6 +220,25 @@ class Compiled {
 				for (j in i + 1...steps.length)
 					if (meets(steps[i].ranges, steps[j].ranges)) return null;
 		return steps;
+	}
+
+	// (the word characters of a \b a match of n starts with)
+	static function leadWord(n:RxNode):Null<Array<Int>> return switch n {
+		case RWord(false, word): word;
+		case RGroup(_, x): leadWord(x);
+		case RSeq(items) if (items.length > 0): leadWord(items[0]);
+		case _: null;
+	}
+
+	// (every code unit of b's pairs in a's)
+	static function covers(a:Array<Int>, b:Array<Int>):Bool {
+		var set = new helder.js.RegexMatcher.CharSet(a), i = 0;
+		while (i < b.length) {
+			if (b[i + 1] - b[i] > 256) return false;
+			for (c in b[i]...b[i + 1] + 1) if (!set.has(c)) return false;
+			i += 2;
+		}
+		return true;
 	}
 
 	static function meets(a:Array<Int>, b:Array<Int>):Bool {
@@ -377,6 +409,30 @@ class Compiled {
 		return k;
 	}
 
+	// (the first place from k before n whose code unit is not lut's: n where there is none)
+	@:hxmc.kernel static function spanKernel(s:String, k:Int, n:Int, lut:ReadOnlySpan<UInt8>):Int {
+		var u = StrView.units1(s);
+		var i = k;
+		if (i + 16 <= n) {
+			var tLo = U8x16.loadSpan(lut, 0);
+			var tHi = U8x16.loadSpan(lut, 16);
+			var m0f = U8x16.splat(0x0F);
+			var zero = U8x16.zero();
+			while (i + 16 <= n) {
+				var v = U8x16.loadSpan(u, i);
+				var m = (tLo.swizzle(v & m0f) & tHi.swizzle(v >>> 4)).eq(zero).bitmask();
+				if (m != 0) return i + lowBit(m);
+				i += 16;
+			}
+		}
+		while (i < n) {
+			var c:Int = u[i];
+			if (lut[32 + c] == 0) return i;
+			i++;
+		}
+		return n;
+	}
+
 	@:hxmc.kernel static function scanOneKernel(s:String, k:Int, n:Int, lut:ReadOnlySpan<UInt8>, highMode:Int):Int {
 		var u = StrView.units1(s);
 		var i = k;
@@ -438,7 +494,8 @@ class Compiled {
 		if (first == null) return k;
 		while (true) {
 			k = scanFirst(s, k, n);
-			if (k < 0 || lead == null || leads(s, k, n)) return k;
+			if (k < 0) return k;
+			if ((boundary == null || k == 0 || !boundary.has(StringTools.fastCodeAt(s, k - 1))) && (lead == null || leads(s, k, n))) return k;
 			k++;
 		}
 	}
@@ -462,6 +519,29 @@ class Compiled {
 		return true;
 	}
 
+	// (the first place from j before end whose code unit is not set's; lut its table, ASCII alone)
+	static inline function span(s:String, j:Int, end:Int, set:helder.js.RegexMatcher.CharSet, lut:Null<haxe.io.Bytes>):Int {
+		#if (target.name == "hxmc")
+		if (lut != null && StrView.isOne(s)) {
+			while (j < end) {
+				j = spanKernel(s, j, end, ReadOnlySpan.ofBytes(lut));
+				if (j >= end) break;
+				var c = StringTools.fastCodeAt(s, j);
+				if (c < 128 || !RegexCase.has(set.ranges, c)) break;
+				j++;
+			}
+			return j;
+		}
+		#end
+		var asc = set.ascii, rng = set.ranges;
+		while (j < end) {
+			var c = StringTools.fastCodeAt(s, j);
+			if (!(c < 128 ? asc[c] : RegexCase.has(rng, c))) break;
+			j++;
+		}
+		return j;
+	}
+
 	// Returns match end index (>= k) if matched at exactly k, else -1 (zero allocation!).
 	public function matchEndAt(s:String, k:Int):Int {
 		if (literalOnly) {
@@ -482,23 +562,23 @@ class Compiled {
 				return (c < 128 ? asc[c] : RegexCase.has(rng, c)) ? j + 1 : -1;
 			}
 			var endLim = lim < 0 ? n : (k + lim < n ? k + lim : n);
-			while (j < endLim) {
-				var c = StringTools.fastCodeAt(s, j);
-				if (!(c < 128 ? asc[c] : RegexCase.has(rng, c))) break;
-				j++;
-			}
+			#if (target.name == "hxmc")
+			j = span(s, j, endLim, fs, fastLut);
+			#else
+			j = span(s, j, endLim, fs, null);
+			#end
 			return j - k >= fastMin ? j : -1;
 		}
 		if (linear != null) {
 			var n = s.length, j = k;
 			for (i in 0...linear.length) {
-				var set = linear[i], asc = set.ascii, rng = set.ranges, min = linearMin[i], max = linearMax[i];
+				var set = linear[i], min = linearMin[i], max = linearMax[i];
 				var end = max < 0 || j + max > n ? n : j + max, from = j;
-				while (j < end) {
-					var c = StringTools.fastCodeAt(s, j);
-					if (!(c < 128 ? asc[c] : RegexCase.has(rng, c))) break;
-					j++;
-				}
+				#if (target.name == "hxmc")
+				j = max == 1 ? span(s, j, end, set, null) : span(s, j, end, set, linearLuts[i]);
+				#else
+				j = span(s, j, end, set, null);
+				#end
 				if (j - from < min) return -1;
 			}
 			return j;
