@@ -355,6 +355,7 @@ class Callback {
 			if (st == (1 : I64)) return u;
 			if (st == (2 : I64)) return null;
 			if (st > (2 : I64)) return Mem.obj(Ptr.ofI64(st));
+			SlotsJit.leafBail(comp.info, st);
 			var bails = Mem.getI32(comp.info, 36) + 1;
 			Mem.setI32(comp.info, 36, bails);
 			if (bails >= 8) {
@@ -406,6 +407,7 @@ class Callback {
 		Run.depth = oldDepth;
 		Run.activeDepth = prevActive;
 		leaf = null;
+		SlotsJit.leafFailed(code, comp);
 		if (tierUp && !comp.specialized) {
 			tierUp = false;
 			Mem.setI32(comp.info, 32, SlotsJit.CALL_UNITS);
@@ -543,7 +545,10 @@ class SlotsJit {
 	static inline var RT_STUB_CALL_CTOR = 74;
 	static inline var RT_H_CALL_CTOR_NF = 75;
 	static inline var RT_H_ENTER_ARGS = 76;
-	static inline var RT_COUNT = 77;
+	// (the last bail of a leaf entered directly: its status and its function's info, for dropLeaf's flip)
+	static inline var RT_LEAF_BAIL_ST = 77;
+	static inline var RT_LEAF_BAIL_INFO = 78;
+	static inline var RT_COUNT = 79;
 
 	// The shared roots at X26: [undef, UNINIT, globalObject, frames, currentRealm, Shapes.string, StringProto, lookupMeta,
 	// lookupKeys, ArrayProto, ObjectProto, Shapes.object, "", typeof's answers from SH_TYPEOF, an array iterator's next]
@@ -4030,12 +4035,15 @@ class SlotsJit {
 		emitStoreDynAndRet(a, Arm64.X0, Arm64.X17);
 
 		a.bind(mirBailLbl);
+		a.movX(Arm64.X9, Arm64.X0);
 		a.ldpOff(Arm64.X14, Arm64.X15, 80);
 		a.ldpOff(Arm64.X11, Arm64.X12, 64);
 		a.ldpOff(Arm64.X4, Arm64.X10, 48);
 		a.ldpOff(Arm64.X2, Arm64.X17, 32);
 		a.ldpOff(Arm64.X0, Arm64.X1, 16);
 		a.ldpPost(Arm64.X29, Arm64.X30, 96);
+		a.strX(Arm64.X9, Arm64.X24, RT_LEAF_BAIL_ST);
+		a.strX(Arm64.X14, Arm64.X24, RT_LEAF_BAIL_INFO);
 		// Bails never reach MirJit.run here, so count them and drop the leaf after 8
 		a.ldrX(Arm64.X9, Arm64.X24, RT_MIR_LEAF_BAILS);
 		a.addXImm(Arm64.X9, Arm64.X9, 1);
@@ -8351,9 +8359,18 @@ class SlotsJit {
 
 	// (a MIR leaf its compiled callers stopped entering, its bails at 8: compiled again where it may be, a few times
 	// at most, its caches by now seeing what made it bail, a second shape)
+	// (a leaf its Haxe callers stopped entering after 8 bails: dropped, and compiled again once its calls have
+	// counted down a budget anew, flipped where its last bail says)
+	static function leafFailed(b:Code, comp:SlotsCompiled):Void {
+		if (comp.mir == null || Mem.getI32(comp.info, 28) & 24 != 0 || Mem.getI32(comp.info, 36) < 8) return;
+		dropLeaf(b, comp);
+		Mem.setI32(comp.info, 32, 64 * CALL_UNITS);
+	}
+
 	static function dropLeaf(b:Code, comp:SlotsCompiled):Void {
 		var e:Null<MirEntry> = comp.mirEntry;
 		if (e == null || e.mir != comp.mir) return;
+		if (Mem.getPtr(rtTable, RT_LEAF_BAIL_INFO * 8) == comp.info) MirJit.noteBail(null, b, Mem.getI64(rtTable, RT_LEAF_BAIL_ST * 8));
 		comp.mir = null;
 		Mem.setPtr(comp.info, 40, Ptr.nil());
 		Mem.setI32(comp.info, 36, 0);
@@ -8561,6 +8578,7 @@ class SlotsJit {
 			if (r < 0) {
 				// (an element not plain, or a bail: that element's call and the rest the loop's)
 				if (leafBailed) {
+					leafBail(comp.info, leafBailSt);
 					var bails = Mem.getI32(comp.info, 36) + 1;
 					Mem.setI32(comp.info, 36, bails);
 					if (bails >= 8) Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
@@ -8599,6 +8617,7 @@ class SlotsJit {
 				true;
 			}
 		}
+		leafFailed(cb, comp);
 		if (tierUp && !comp.specialized) {
 			Mem.setI32(comp.info, 32, CALL_UNITS);
 			maybeSpecialize(cb);
@@ -9091,6 +9110,13 @@ class SlotsJit {
 	static var leafNums:Null<Array<Float>> = null;
 	static var leafItems:Null<Array<Dynamic>> = null;
 	static var leafBailed = false;
+	static var leafBailSt:I64 = (0 : I64);
+
+	// (a leaf's bail from Haxe, recorded as the call stub records its own)
+	static inline function leafBail(info:Ptr, st:I64):Void {
+		Mem.setI64(rtTable, RT_LEAF_BAIL_ST * 8, st);
+		Mem.setPtr(rtTable, RT_LEAF_BAIL_INFO * 8, info);
+	}
 
 	// (a leaf callback over arr's elements, plain ones, from 0, as runArrayHof's loop: for find, findIndex and some
 	// the first whose result is truthy, for every the first falsy, else len; -1 - k where element k is not plain or
@@ -9132,6 +9158,7 @@ class SlotsJit {
 			}
 			var st:I64 = MirJit.callLeaf(leaf, refsPtr, numsPtr, tagsPtr, self, refs, consts);
 			if (st < (0 : I64)) {
+				leafBailSt = st;
 				leafBailed = true;
 				return -1 - k;
 			}
@@ -9188,6 +9215,7 @@ class SlotsJit {
 			var r = st == (0 : I64) ? N[cbase] : st <= (2 : I64) ? 0.0 : Seed.numeric(StrRope.flattenIf(Mem.obj(Ptr.ofI64(st))));
 			return r > 0 ? 1 : r < 0 ? -1 : 0;
 		}
+		leafBail(sortComp.info, st);
 		var bails = Mem.getI32(sortComp.info, 36) + 1;
 		Mem.setI32(sortComp.info, 36, bails);
 		if (bails >= 8) {
@@ -9485,6 +9513,7 @@ class SlotsJit {
 		sortRefs = prevRefs;
 		sortConsts = prevConsts;
 		sortComp = prevComp;
+		leafFailed(cb, comp);
 		if (tierUp && !comp.specialized) {
 			Mem.setI32(comp.info, 32, CALL_UNITS);
 			maybeSpecialize(cb);
@@ -9693,6 +9722,7 @@ class SlotsJit {
 		sortRefs = prevRefs;
 		sortConsts = prevConsts;
 		sortComp = prevComp;
+		leafFailed(cb, comp);
 		if (tierUp && !comp.specialized) {
 			Mem.setI32(comp.info, 32, CALL_UNITS);
 			maybeSpecialize(cb);

@@ -649,6 +649,25 @@ class MirJit {
 		return s.found.length == 0 && s.ownShape == Shapes.none;
 	}
 
+	// (an atomic bail's status: -(ATOMIC + its pc))
+	public static inline var ATOMIC:I64 = (1 : I64) << 40;
+
+	// an atomic bail at a speculation flip can take: the next compile speculates the other way
+	public static function noteBail(comp:Null<MirCompiled>, b:Code, st:I64):Void {
+		if (st > -ATOMIC) return;
+		var pc = (-st - ATOMIC).toInt();
+		if (pc < 0 || pc >= b.code.length) return;
+		switch b.code[pc] {
+			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add:
+			case _:
+				return;
+		}
+		var flips = b.mirFlips;
+		if (flips != null && flips.indexOf(pc) >= 0) return;
+		b.mirFlips = flips == null ? [pc] : flips.concat([pc]);
+		if (comp != null) comp.flipped = true;
+	}
+
 	static inline function flipped(b:Code, pc:Int):Bool {
 		return b.mirFlips != null && b.mirFlips.indexOf(pc) >= 0;
 	}
@@ -1463,6 +1482,19 @@ class MirJit {
 		var entryBailBlk = mf.newBlock();
 		entryBailBlk.cold = true;
 		ret(entryBailBlk, i64Const(entryBailBlk, -1));
+		// (a bail before any effect at a pc a speculation made: -(ATOMIC + pc), its pc for the next compile's flip)
+		var atomicBails = new Map<Int, MBlock>();
+		function atomicBail(pc:Int):MBlock {
+			if (pc < 0 || pc >= len) return entryBailBlk;
+			var known = atomicBails.get(pc);
+			if (known != null) return known;
+			var bb = mf.newBlock();
+			bb.cold = true;
+			var v:I64 = -(ATOMIC + (pc : I64));
+			ret(bb, i64Const2(bb, v.toInt(), (v >>> 32).toInt()));
+			atomicBails.set(pc, bb);
+			return bb;
+		}
 
 		// Create MIR blocks for each JS bytecode basic block header
 		var pcToBlk = new Map<Int, MBlock>();
@@ -1580,10 +1612,10 @@ class MirJit {
 			}
 
 			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1):MBlock {
-				if (!hasSideEffect || (bailPc == 0 && bailSp == 0 && resumeSp <= 0)) return entryBailBlk;
+				if (bailPc == 0 && bailSp == 0 && resumeSp <= 0 || !hasSideEffect) return atomicBail(bailPc);
 				var effectOp = firstEffect < len ? code[firstEffect] : -1;
 				var call = effectOp == JsOp.call || effectOp == JsOp.call_method || effectOp == JsOp.call_constructor;
-				if (!loop && resumeSp < 0 && (bailPc < firstEffect || bailPc == firstEffect && !call)) return entryBailBlk;
+				if (!loop && resumeSp < 0 && (bailPc < firstEffect || bailPc == firstEffect && !call)) return atomicBail(bailPc);
 				lateBail = true;
 				var bb = mf.newBlock();
 				bb.cold = true;
@@ -3639,9 +3671,10 @@ class MirJit {
 			outVal = null;
 			return true;
 		}
-		if (status == (-1 : I64)) {
+		if (status == (-1 : I64) || status <= -ATOMIC) {
 			bailoutCount++;
 			comp.bails++;
+			noteBail(comp, f.c.code, status);
 			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", -1, "entry", comp.bails);
 			return false;
 		}
@@ -3714,6 +3747,7 @@ class MirJit {
 	public static inline function run(comp:Dynamic, f:Frame):Bool return false;
 	public static inline function leafCtxPtr():hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function callLeaf(comp:Dynamic, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.I64 return (-1 : hxmc.I64);
+	public static inline function noteBail(comp:Dynamic, b:Code, st:hxmc.I64):Void {}
 	public static inline function entryPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function numConstsPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function isLeafComp(comp:Dynamic):Bool return false;
