@@ -356,7 +356,7 @@ class Callback {
 			if (st == (2 : I64)) return null;
 			if (st > (2 : I64)) return Mem.obj(Ptr.ofI64(st));
 			SlotsJit.leafBail(comp.info, st);
-			var bails = Mem.getI32(comp.info, 36) + 1;
+			var bails = Mem.getI32(comp.info, 36) + (st == MirJit.YOUNG_FULL ? 0 : 1);
 			Mem.setI32(comp.info, 36, bails);
 			if (bails >= 8) {
 				Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
@@ -3974,6 +3974,11 @@ class SlotsJit {
 		a.strX(Arm64.X13, Arm64.X16, 6);
 		a.ldrXByte(Arm64.X13, Arm64.X12, offCodeConsts);
 		a.strX(Arm64.X13, Arm64.X16, 17);
+		// (CTX_OBJECT_PROTO, CTX_SHAPE_OBJECT: what a leaf's object literal starts from, as stubObject's)
+		a.ldrX(Arm64.X13, Arm64.X26, 10);
+		a.strX(Arm64.X13, Arm64.X16, 25);
+		a.ldrX(Arm64.X13, Arm64.X26, 11);
+		a.strX(Arm64.X13, Arm64.X16, 26);
 
 		// Save caller state (96 bytes, 16-byte aligned; restored only on rare bailout)
 		a.stpPre(Arm64.X29, Arm64.X30, -96);
@@ -4042,6 +4047,12 @@ class SlotsJit {
 		a.ldpPost(Arm64.X29, Arm64.X30, 96);
 		a.strX(Arm64.X9, Arm64.X24, RT_LEAF_BAIL_ST);
 		a.strX(Arm64.X14, Arm64.X24, RT_LEAF_BAIL_INFO);
+		// (a full young space, MirJit.YOUNG_FULL: no speculation failed, not counted)
+		a.movnX(Arm64.X13, 0x0100, 2);
+		a.movkX(Arm64.X13, 0xC000, 1);
+		a.movkX(Arm64.X13, 0, 0);
+		a.cmpX(Arm64.X9, Arm64.X13);
+		a.bCond(Arm64.COND_EQ, notMirLeafLbl);
 		// Bails never reach MirJit.run here, so count them and drop the leaf after 8
 		a.ldrX(Arm64.X9, Arm64.X24, RT_MIR_LEAF_BAILS);
 		a.addXImm(Arm64.X9, Arm64.X9, 1);
@@ -8592,7 +8603,7 @@ class SlotsJit {
 				// (an element not plain, or a bail: that element's call and the rest the loop's)
 				if (leafBailed) {
 					leafBail(comp.info, leafBailSt);
-					var bails = Mem.getI32(comp.info, 36) + 1;
+					var bails = Mem.getI32(comp.info, 36) + (leafBailSt == MirJit.YOUNG_FULL ? 0 : 1);
 					Mem.setI32(comp.info, 36, bails);
 					if (bails >= 8) Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
 				}
@@ -9236,7 +9247,7 @@ class SlotsJit {
 			return (r > 0 ? 1 : 0) - (r < 0 ? 1 : 0);
 		}
 		leafBail(sortComp.info, st);
-		var bails = Mem.getI32(sortComp.info, 36) + 1;
+		var bails = Mem.getI32(sortComp.info, 36) + (st == MirJit.YOUNG_FULL ? 0 : 1);
 		Mem.setI32(sortComp.info, 36, bails);
 		if (bails >= 8) {
 			Mem.setI32(sortComp.info, 28, Mem.getI32(sortComp.info, 28) & ~16);

@@ -169,7 +169,10 @@ class MirJit {
 	// nursery through them, as it moves when it grows)
 	static inline var CTX_YOUNG_START_AT = 184;
 	static inline var CTX_YOUNG_END_AT = 192;
-	static inline var CTX_STRIDE = 200;
+	// (the realm's Object.prototype and the shape of its {}: what a leaf's object literal starts from)
+	static inline var CTX_OBJECT_PROTO = 200;
+	static inline var CTX_SHAPE_OBJECT = 208;
+	static inline var CTX_STRIDE = 216;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
 	static inline var MAX_MIR_DEPTH = 16;
 
@@ -197,6 +200,7 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CC_REFS, ccRefs != null ? Mem.addr(ccRefs) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CONSTS, consts != null ? Mem.addr(consts) : Ptr.nil());
+		realmCtx(ctx);
 		var st:I64 = JitCall.call6Fast(c.entry, refs, nums, tags, c.numConsts, ctx.toI64(), (0 : I64));
 		if (st == (-2 : I64)) {
 			var err:Dynamic = thrownError;
@@ -213,7 +217,13 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CC_REFS, ccRefs != null ? Mem.addr(ccRefs) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CONSTS, consts != null ? Mem.addr(consts) : Ptr.nil());
+		realmCtx(ctx);
 		return ctx;
+	}
+
+	static inline function realmCtx(ctx:Ptr):Void {
+		Mem.setPtr(ctx, CTX_OBJECT_PROTO, Mem.addr(helder.js.Builtins.ObjectProto));
+		Mem.setPtr(ctx, CTX_SHAPE_OBJECT, Mem.addr(Shapes.object));
 	}
 
 	public static inline function leafAt(comp:Dynamic, ctx:Ptr, refs:Ptr, nums:Ptr, tags:Ptr):I64 {
@@ -316,6 +326,7 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_DOM_INFO, SlotsJit.domInfo);
 		Mem.setPtr(ctx, CTX_SHAPES_EPOCH, rt[SlotsJit.RT_SHAPES_EPOCH]);
 		Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
+		realmCtx(ctx);
 		Mem.setPtr(ctx, CTX_MATH_SQRT, mathSqrtFn != null ? Mem.addr(mathSqrtFn) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_MATH_ABS, mathAbsFn != null ? Mem.addr(mathAbsFn) : Ptr.nil());
 	}
@@ -674,6 +685,9 @@ class MirJit {
 
 	// (an atomic bail's status: -(ATOMIC + its pc))
 	public static inline var ATOMIC:I64 = (1 : I64) << 40;
+	// (a leaf's bail where the young space has no room for what it makes: no speculation failed, so not one its
+	// callers count toward dropping it)
+	public static inline var YOUNG_FULL:I64 = -(((1 : I64) << 40) + ((1 : I64) << 30));
 
 	// an atomic bail at a speculation flip can take: the next compile speculates the other way
 	public static function noteBail(comp:Null<MirCompiled>, b:Code, st:I64):Void {
@@ -808,6 +822,25 @@ class MirJit {
 
 		var len = code.length;
 		var refEls:Array<Int> = [];
+		// (a leaf makes its object literals in the young space itself: each define_field's site, SlotsJit's, by its
+		// pc, where its feedback names the shapes before and after and an inline slot)
+		var allocs = SlotsJit.offYoung >= 0 && !SlotsJit.codeHasLoop(b) && b.consts != null;
+		var defineAt = new Map<Int, Int>();
+		if (allocs) {
+			var defines:Array<Int> = [], q = 0;
+			while (q < len) {
+				if (code[q] == JsOp.define_field) defines.push(q);
+				q += 1 + JsOp.SIZE[code[q]];
+			}
+			var base = b.consts.length - defines.length;
+			for (k in 0...defines.length) {
+				var at = defines[k], raw:Dynamic = base + k >= 0 ? b.consts[base + k] : null, key:Dynamic = b.consts[code[at + 1]];
+				if (!Std.isOfType(raw, Sites.Site)) continue;
+				var site:Sites.Site = raw;
+				if (site.key != key || site.ownShape == Shapes.none || site.protoShape == Shapes.none || site.ownSlot >= JsObject.INLINE) continue;
+				defineAt.set(at, base + k);
+			}
+		}
 		// Pass 1: Verify supported ops, compute static spAt[pc], block headers, and slot types.
 		var spAt = new Vector<Int>(len);
 		for (i in 0...len) spAt[i] = -1;
@@ -1087,6 +1120,10 @@ class MirJit {
 					isHeader[t] = true;
 					if (next < len) isHeader[next] = true;
 					if (!enq(t, sp) || !enq(next, sp)) return null;
+				case JsOp.object if (allocs):
+					if (!enq(next, sp + 1)) return null;
+				case JsOp.define_field if (defineAt.exists(p)):
+					if (sp < 2 || !enq(next, sp - 1)) return null;
 				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties:
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					var eff = SlotsJit.stackEffect(code, p, op);
@@ -1517,6 +1554,14 @@ class MirJit {
 			ret(bb, i64Const2(bb, v.toInt(), (v >>> 32).toInt()));
 			atomicBails.set(pc, bb);
 			return bb;
+		}
+		var youngFull:Null<MBlock> = null;
+		function youngFullBail():MBlock {
+			if (youngFull != null) return youngFull;
+			youngFull = mf.newBlock();
+			youngFull.cold = true;
+			ret(youngFull, i64Const2(youngFull, YOUNG_FULL.toInt(), (YOUNG_FULL >>> 32).toInt()));
+			return youngFull;
 		}
 
 		// Create MIR blocks for each JS bytecode basic block header
@@ -3036,6 +3081,8 @@ class MirJit {
 								store(curB, childCtx, load(curB, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly), CTX_YOUNG_START, 8, Opt.MFrame);
 								store(curB, childCtx, load(curB, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly), CTX_YOUNG_SIZE, 8, Opt.MFrame);
 								store(curB, childCtx, load(curB, I64, cbP, SlotsJit.offCodeConsts, 8, Opt.MCallOnly), CTX_CONSTS, 8, Opt.MFrame);
+								store(curB, childCtx, load(curB, I64, pCtx.id, CTX_OBJECT_PROTO, 8, Opt.MCallOnly), CTX_OBJECT_PROTO, 8, Opt.MFrame);
+								store(curB, childCtx, load(curB, I64, pCtx.id, CTX_SHAPE_OBJECT, 8, Opt.MCallOnly), CTX_SHAPE_OBJECT, 8, Opt.MFrame);
 								var entryI64 = calleeMir.entry.toI64();
 								var ncI64 = calleeMir.numConsts.toI64();
 								var entryPtrV = i64Const2(curB, entryI64.toInt(), (entryI64 >>> 32).toInt());
@@ -3543,6 +3590,87 @@ class MirJit {
 							store(curB, refObj, i32Const(curB, 1), SlotsJit.offRefIsNum, 1, Opt.MFieldAt + 1);
 						}
 						sp--;
+					case JsOp.object if (allocs):
+						// (made as SlotsJit's stubObject makes one: its header, the realm's Object.prototype and {}'s
+						// shape, its slots the young space's zeros)
+						var bl = makeBail(p, sp);
+						var full = bl == atomicBail(p) ? youngFullBail() : bl;
+						var yTls = load(curB, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+						var yCur = load(curB, I64, yTls, 0, 8, Opt.MFrame);
+						var yLim = load(curB, I64, yTls, 8, 8, Opt.MFrame);
+						var yNxt = bin(curB, Add, I64, yCur, i64Const(curB, 72));
+						var room = mf.newBlock();
+						br(curB, cmp(curB, CULe, yNxt, yLim), room, full);
+						curB = room;
+						store(curB, yTls, yNxt, 0, 8, Opt.MFrame);
+						var rtP = load(curB, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst);
+						store(curB, yCur, load(curB, I64, rtP, SlotsJit.RT_HEAD_OBJECT * 8, 8, Opt.MConst), 0, 8, Opt.MFrame);
+						var objV = bin(curB, Add, I64, yCur, i64Const(curB, 8));
+						store(curB, objV, load(curB, I64, pCtx.id, CTX_OBJECT_PROTO, 8, Opt.MCallOnly), SlotsJit.offObjProto, 8, Opt.MFieldAt + 0);
+						store(curB, objV, load(curB, I64, pCtx.id, CTX_SHAPE_OBJECT, 8, Opt.MCallOnly), SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+						writeVar(lc + sp, objV, true);
+						sp++;
+					case JsOp.define_field if (defineAt.exists(p)):
+						// (SlotsJit's stubDefineField: the site's shape before, its slot, the shape after)
+						var at = defineAt.get(p);
+						var slot = (b.consts[at] : Sites.Site).ownSlot;
+						var objV = readVar(lc + sp - 2), valSlot = lc + sp - 1, valV = readVar(valSlot);
+						var bl = makeBail(p, sp);
+						var full = bl == atomicBail(p) ? youngFullBail() : bl;
+						if (!curIsRef[lc + sp - 2]) {
+							jmp(curB, bl);
+							curB = mf.newBlock();
+						}
+						curB = guardJsObj(curB, objV, bl);
+						var plain = mf.newBlock(), shapeOk = mf.newBlock(), slotOk = mf.newBlock();
+						var flags = bin(curB, Or, I32, load(curB, I32, objV, SlotsJit.offObjBits, 4, Opt.MFieldAt + 6), load(curB, I32, objV, SlotsJit.offObjForm, 4, Opt.MFieldAt + 6));
+						br(curB, cmp(curB, CEq, flags, i32Const(curB, 0)), plain, bl);
+						var constsP = load(plain, I64, pCtx.id, CTX_CONSTS, 8, Opt.MCallOnly);
+						var siteV = load(plain, I64, constsP, at * 8, 8, Opt.MCallOnly);
+						var shapeNow = load(plain, I64, objV, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+						br(plain, cmp(plain, CEq, shapeNow, load(plain, I64, siteV, SlotsJit.offSiteOwnShape, 8, Opt.MCallOnly)), shapeOk, bl);
+						br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, siteV, SlotsJit.offSiteOwnSlot, 4, Opt.MCallOnly), i32Const(shapeOk, slot)), slotOk, bl);
+						curB = slotOk;
+						var after = load(curB, I64, siteV, SlotsJit.offSiteProtoShape, 8, Opt.MCallOnly);
+						var stored:Int;
+						if (curIsRef[valSlot]) {
+							// (a rope is flattened first, by Haxe)
+							var chkRope = mf.newBlock(), notRope = mf.newBlock();
+							br(curB, cmp(curB, CEq, valV, i64Const(curB, 0)), notRope, chkRope);
+							var vti = load(chkRope, I32, valV, -8, 2, Opt.MConst);
+							br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, SlotsJit.tStrRope)), notRope, bl);
+							curB = notRope;
+							stored = valV;
+						} else {
+							// (-128 to 1023 the small ints' boxes, -0 not one; else a box of its own)
+							var exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock(), inRange = mf.newBlock();
+							var boxBlk = mf.newBlock(), boxed = mf.newBlock(), join = mf.newBlock();
+							var vi = un(curB, F2I, I32, valV);
+							br(curB, cmp(curB, FEq, valV, un(curB, I2F, F64, vi)), exactI, boxBlk);
+							br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
+							br(checkZ, cmp(checkZ, CEq, un(checkZ, FToBits, I64, valV), i64Const(checkZ, 0)), notNegZero, boxBlk);
+							var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
+							br(notNegZero, cmp(notNegZero, CULt, shifted, i32Const(notNegZero, 1152)), inRange, boxBlk);
+							var smBase = load(inRange, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
+							var smRef = bin(inRange, Add, I64, smBase, bin(inRange, Add, I64, bin(inRange, Shl, I64, un(inRange, ZExt, I64, shifted), i64Const(inRange, 4)), i64Const(inRange, 8)));
+							jmp(inRange, join);
+							var yTls = load(boxBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+							var yCur = load(boxBlk, I64, yTls, 0, 8, Opt.MFrame);
+							var yNxt = bin(boxBlk, Add, I64, yCur, i64Const(boxBlk, 16));
+							br(boxBlk, cmp(boxBlk, CULe, yNxt, load(boxBlk, I64, yTls, 8, 8, Opt.MFrame)), boxed, full);
+							store(boxed, yTls, yNxt, 0, 8, Opt.MFrame);
+							store(boxed, yCur, i64Const(boxed, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
+							var fltRef = bin(boxed, Add, I64, yCur, i64Const(boxed, 8));
+							store(boxed, fltRef, valV, 0, 8, Opt.MFrame);
+							jmp(boxed, join);
+							var phi = emit(join, Phi, I64);
+							phi.args = Vector.fromArrayCopy([smRef, fltRef]);
+							curB = join;
+							stored = phi.id;
+						}
+						curB = setRef(curB, objV, objV, SlotsJit.offObjS0 + slot * 8, stored, Opt.MFieldAt + (slot & 7));
+						curB = setRef(curB, objV, objV, SlotsJit.offObjShape, after, Opt.MFieldAt + 1);
+						sp--;
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties:
 						var eff = SlotsJit.stackEffect(code, p, op);
 						var oldTotal = lc + sp;
@@ -3773,6 +3901,7 @@ class MirJit {
 	public static inline function leafCtx(comp:Dynamic, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function leafAt(comp:Dynamic, ctx:hxmc.unsafe.Ptr, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr):hxmc.I64 return (-1 : hxmc.I64);
 	public static inline function noteBail(comp:Dynamic, b:Code, st:hxmc.I64):Void {}
+	public static inline var YOUNG_FULL:hxmc.I64 = -(((1 : hxmc.I64) << 40) + ((1 : hxmc.I64) << 30));
 	public static inline function entryPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function numConstsPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function isLeafComp(comp:Dynamic):Bool return false;
