@@ -318,6 +318,7 @@ class Run {
 
 	// the built-ins called most, run without a list of arguments or boxes (runFast): JsFunction.fast their number
 	static var fastFor:JsObject = null;
+	public static var numberFn:Dynamic = null;
 
 	static function initFast():Void {
 		fastFor = Builtins.ArrayProto;
@@ -328,6 +329,7 @@ class Run {
 			if (Std.isOfType(f, JsFunction)) (f : JsFunction).fast = id;
 		}
 		var g = Builtins.globals;
+		numberFn = g.get("Number");
 		add(Builtins.FunctionProto, "call apply");
 		add(Builtins.ArrayProto, "push pop");
 		add(Builtins.StringProto, "charCodeAt");
@@ -344,12 +346,12 @@ class Run {
 		}
 		add(Builtins.ArrayProto, "forEach map filter some every reduce find findIndex");
 		function leaf(o:Dynamic, id:Int, names:String) for (name in names.split(" ")) {
-			var f:Dynamic = Std.isOfType(o, JsObject) ? (o : JsObject).lookup(name, null) : null;
+			var f:Dynamic = o == g ? g.get(name) : Std.isOfType(o, JsObject) ? (o : JsObject).lookup(name, null) : null;
 			if (Std.isOfType(f, JsFunction) && (f : JsFunction).fast == 0) (f : JsFunction).fast = id;
 		}
 		leaf(g.get("Math"), PRIMS, "log10 log2 log1p exp expm1 trunc sign atan atan2 tan asin acos sinh cosh tanh asinh acosh atanh cbrt hypot fround clz32 imul random");
 		leaf(g.get("Number"), PRIMS, "isNaN isInteger isFinite isSafeInteger parseFloat parseInt");
-		leaf(g, PRIMS, "parseFloat parseInt");
+		leaf(g, PRIMS, "parseFloat parseInt Number String Boolean");
 		leaf(Builtins.StringProto, STR_SLICE, "slice");
 		leaf(Builtins.StringProto, STR_SUBSTRING, "substring");
 		leaf(Builtins.StringProto, STR_PRIMS, "slice substring substr charAt at codePointAt indexOf lastIndexOf includes startsWith endsWith toLowerCase toUpperCase trim trimStart trimEnd");
@@ -635,6 +637,13 @@ class Run {
 			case PRIMS | STR_PRIMS:
 				if (id == STR_PRIMS && !Kind.string(self)) return false;
 				for (i in 0...argc) if (!T[argStart + i] && !primitive(S[argStart + i])) return false;
+				// (Number(x), parse5's Number(cp > 0xffff): no list of its arguments, no box)
+				if (argc == 1 && jfn == numberFn) {
+					var x = T[argStart] ? N[argStart] : Seed.numeric(S[argStart]);
+					T[dst] = true;
+					N[dst] = x;
+					return true;
+				}
 			case KEYS:
 				var o:Dynamic = arg(0);
 				if (!Std.isOfType(o, JsObject)) return false;

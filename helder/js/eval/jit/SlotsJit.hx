@@ -563,6 +563,8 @@ class SlotsJit {
 	static inline var SH_ARRAY_NEXT = 20;
 	static inline var SH_ADDS = 21;
 	static inline var SH_ARRAY = 22;
+	// (the global Number at the start: MirJit's Number(x) inline)
+	public static inline var SH_NUMBER = 23;
 	// (the shape of a function whose first key is its data `prototype`: stubCallCtor's `this` takes s0's)
 	static inline var SHARED = 192;
 	static final typeofNames = ["undefined", "object", "boolean", "number", "string", "function", "symbol"];
@@ -6304,13 +6306,54 @@ class SlotsJit {
 	}
 
 	public static function codeHasLoop(b:Code):Bool {
-		var p = 0, code = b.code;
+		var p = 0, code = b.code, back = false;
 		while (p < code.length) {
 			var op = code[p];
-			if ((op == Op.goto_ || op == Op.if_false || op == Op.if_true) && code[p + 1] <= p) return true;
-			if (op == Op.cmp_jump && code[p + 3] <= p) return true;
-			if ((op == Op.cmp_loc_num_jump || op == Op.cmp_loc_loc_jump) && code[p + 5] <= p) return true;
+			if (op == Op.catch_ || op == Op.gosub || op == Op.ret || op >= Op.with_get_var && op <= Op.with_get_ref) return true;
+			var t = jumpTarget(code, p);
+			if (t >= 0 && t <= p) back = true;
 			p += 1 + Op.SIZE[op];
+		}
+		return back && cycles(code);
+	}
+
+	static function jumpTarget(code:haxe.ds.Vector<Int>, p:Int):Int
+		return switch code[p] {
+			case Op.goto_ | Op.if_false | Op.if_true: code[p + 1];
+			case Op.cmp_jump: code[p + 3];
+			case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump: code[p + 5];
+			case _: -1;
+		}
+
+	// (a jump back is no loop where nothing after its target leads to it again: destructuring's `const {a} = b`
+	// parses the pattern before b and jumps back to it)
+	static function cycles(code:haxe.ds.Vector<Int>):Bool {
+		var len = code.length;
+		// (0 unseen, 1 on the path, 2 done)
+		var state = new haxe.ds.Vector<Int>(len + 1), stack:Array<Int> = [0], next:Array<Int> = [0];
+		for (i in 0...len + 1) state[i] = 0;
+		state[0] = 1;
+		while (stack.length > 0) {
+			var p = stack[stack.length - 1], k = next[next.length - 1]++;
+			var op = code[p], after = p + 1 + Op.SIZE[op], t = jumpTarget(code, p);
+			var to = switch op {
+				case Op.return_ | Op.return_undef | Op.return_async | Op.throw_ | Op.throw_error: -1;
+				case Op.goto_: k == 0 ? t : -1;
+				case _: k == 0 ? after : k == 1 && t >= 0 ? t : -1;
+			}
+			if (to < 0) {
+				state[p] = 2;
+				stack.pop();
+				next.pop();
+				continue;
+			}
+			if (to >= len) continue;
+			if (state[to] == 1) return true;
+			if (state[to] == 0) {
+				state[to] = 1;
+				stack.push(to);
+				next.push(0);
+			}
 		}
 		return false;
 	}
@@ -8568,6 +8611,7 @@ class SlotsJit {
 		Mem.setRef(at, SH_ARRAY_NEXT * 8, Builtins.stepping.length > 0 ? Builtins.stepping[0] : null);
 		Mem.setRef(at, SH_ADDS * 8, adds);
 		Mem.setRef(at, SH_ARRAY * 8, arrayTemplate);
+		Mem.setRef(at, SH_NUMBER * 8, Builtins.globals.get("Number"));
 	}
 
 

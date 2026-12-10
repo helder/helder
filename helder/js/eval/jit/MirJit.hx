@@ -433,7 +433,8 @@ class MirJit {
 		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
 		f.pc = pc;
 		f.sp = base + dstSlot;
-		if (kind == 2) Run.jitSlotsCallCtor(f, argc, base + argStart, pc)
+		if (kind <= 1 && Run.jitCallFrameless(argc, base + argStart, kind == 1)) {}
+		else if (kind == 2) Run.jitSlotsCallCtor(f, argc, base + argStart, pc)
 		else if (kind == 3) {
 			var arr:JsArray;
 			if (argc > 0) {
@@ -546,7 +547,7 @@ class MirJit {
 		var sc:Null<SlotsJit.SlotsCompiled> = cast b.jitEntry;
 		var comp:Null<MirCompiled> = sc != null ? cast sc.mir : null;
 		var enc = status > -ATOMIC ? (-(status)).toInt() : 0;
-		var pc = (enc >>> 8) & 0x3fffff, sp = enc & 0xff;
+		var pc = (enc >>> 8) & 0xfffff, sp = enc & 0xff;
 		if (status == YOUNG_FULL) return (-1 : I64);
 		bailoutCount++;
 		if (comp != null) comp.bails++;
@@ -558,7 +559,7 @@ class MirJit {
 		}
 		midBailoutCount++;
 		if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp != null ? comp.bails : 0);
-		if (comp != null) flip(comp, f, b, pc, sp);
+		if (comp != null) flip(comp, f, b, pc, sp, enc & AFTER != 0);
 		if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
 		var base = f.base;
 		f.pc = pc;
@@ -741,10 +742,14 @@ class MirJit {
 
 	// Compile on the main thread, waited for.
 	// (an element read bails out of bounds too: it flips only when the array holds the other kind)
-	static function flip(comp:MirCompiled, f:Frame, b:Code, pc:Int, sp:Int):Void {
+	static function flip(comp:MirCompiled, f:Frame, b:Code, pc:Int, sp:Int, after:Bool):Void {
+		if (after) {
+			flipAfter(comp, b, pc);
+			return;
+		}
 		var op = b.code[pc];
 		switch op {
-			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add:
+			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			case JsOp.get_field | JsOp.get_field2:
 			// (a put of a number a read before it took for a ref: -1 - pc, the read's value a number the next time)
 			case JsOp.put_field:
@@ -780,6 +785,8 @@ class MirJit {
 
 	// (an atomic bail's status: -(ATOMIC + its pc))
 	public static inline var ATOMIC:I64 = (1 : I64) << 40;
+	// (a late bail's: after the op before its pc)
+	static inline var AFTER = 1 << 28;
 	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
 	static inline var BODY_OBJ = 0x100;
 	static inline var BODY_STEP = 0x200;
@@ -791,9 +798,14 @@ class MirJit {
 	public static function noteBail(comp:Null<MirCompiled>, b:Code, st:I64):Void {
 		if (st > -ATOMIC) return;
 		var pc = (-st - ATOMIC).toInt();
-		if (pc < 0 || pc >= b.code.length + 2 * b.argCount) return;
+		var past = b.code.length + 2 * b.argCount;
+		if (pc >= past && pc < past + b.code.length) {
+			flipAfter(comp, b, pc - past);
+			return;
+		}
+		if (pc < 0 || pc >= past) return;
 		if (pc < b.code.length) switch b.code[pc] {
-			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add:
+			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
 			case _:
 				return;
@@ -801,6 +813,15 @@ class MirJit {
 		var flips = b.mirFlips;
 		if (flips != null && flips.indexOf(pc) >= 0) return;
 		b.mirFlips = flips == null ? [pc] : flips.concat([pc]);
+		if (comp != null) comp.flipped = true;
+	}
+
+	// (a value the op before pc left of the other kind than the compile took it for: -1 - pc, the other kind the
+	// next time; a put_field's value a number)
+	static function flipAfter(comp:Null<MirCompiled>, b:Code, pc:Int):Void {
+		var flips = b.mirFlips ?? [];
+		if (flips.indexOf(-1 - pc) >= 0) return;
+		b.mirFlips = flips.concat([-1 - pc]);
 		if (comp != null) comp.flipped = true;
 	}
 
@@ -916,13 +937,13 @@ class MirJit {
 		var abi = hostAbi();
 		if (abi == null) return null;
 		if (!SlotsJit.init() || !ensureCtx()) return null;
-		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return rej('${b.name}:kind');
+		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return rej('${JitTrace.name(b)}:kind');
 		var code = b.code;
 		// (a function without a loop runs once a call: a body may be larger)
 		var most = bodies && !SlotsJit.codeHasLoop(b) ? 2048 : 1024;
-		if (code == null || code.length == 0 || code.length > most) return rej('${b.name}:len=${code == null ? 0 : code.length}');
+		if (code == null || code.length == 0 || code.length > most) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
 		var lc = b.localCount, ms = b.maxStack;
-		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${b.name}:slots=$lc+$ms');
+		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${JitTrace.name(b)}:slots=$lc+$ms');
 
 		var len = code.length;
 		var refEls:Array<Int> = [];
@@ -1103,7 +1124,7 @@ class MirJit {
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp)) return null;
 				case JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc:
-					if (code[p + 1] < b.argCount || !setLocTy(code[p + 1], TY_REF)) return rej('${b.name}:cell_arg');
+					if (code[p + 1] < b.argCount || !setLocTy(code[p + 1], TY_REF)) return rej('${JitTrace.name(b)}:cell_arg');
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					if (!enq(next, sp)) return null;
 				case JsOp.put_var_ref | JsOp.put_var_ref_check:
@@ -1252,7 +1273,7 @@ class MirJit {
 					if (sp < 1) return null;
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 				case _:
-					return rej('${b.name}:op$op');
+					return rej('${JitTrace.name(b)}:op$op');
 			}
 		}
 
@@ -1727,15 +1748,17 @@ class MirJit {
 		ret(entryBailBlk, i64Const(entryBailBlk, -1));
 		// (a bail before any effect at a pc a speculation made: -(ATOMIC + pc), its pc for the next compile's flip)
 		var atomicBails = new Map<Int, MBlock>();
-		function atomicBail(pc:Int):MBlock {
+		// (after: the op before pc left a value of the other kind, its key past the arguments')
+		function atomicBail(pc:Int, after = false):MBlock {
 			if (pc < 0 || pc >= len) return entryBailBlk;
-			var known = atomicBails.get(pc);
+			var key = after ? len + 2 * b.argCount + pc : pc;
+			var known = atomicBails.get(key);
 			if (known != null) return known;
 			var bb = mf.newBlock();
 			bb.cold = true;
-			var v:I64 = -(ATOMIC + (pc : I64));
+			var v:I64 = -(ATOMIC + (key : I64));
 			ret(bb, i64Const2(bb, v.toInt(), (v >>> 32).toInt()));
-			atomicBails.set(pc, bb);
+			atomicBails.set(key, bb);
 			return bb;
 		}
 		var youngFull:Null<MBlock> = null;
@@ -1877,7 +1900,7 @@ class MirJit {
 			}
 
 			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1):MBlock {
-				if (bailPc == 0 && bailSp == 0 && resumeSp <= 0 || !hasSideEffect) return atomicBail(bailPc);
+				if (bailPc == 0 && bailSp == 0 && resumeSp <= 0 || !hasSideEffect) return atomicBail(bailPc, resumeSp >= 0);
 				var effectOp = firstEffect < len ? code[firstEffect] : -1;
 				var call = effectOp == JsOp.call || effectOp == JsOp.call_method || effectOp == JsOp.call_constructor;
 				if (!loop && resumeSp < 0 && (bailPc < firstEffect || bailPc == firstEffect && !call)) return atomicBail(bailPc);
@@ -1917,7 +1940,7 @@ class MirJit {
 				store(bb, pCtx.id, i64Const2(bb, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
 				store(bb, pCtx.id, i64Const2(bb, maskHi0, maskHi1), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
 				var encSp = resumeSp >= 0 ? resumeSp : bailSp;
-				var enc = -(0x40000000 | (bailPc << 8) | encSp);
+				var enc = -(0x40000000 | (resumeSp >= 0 ? AFTER : 0) | (bailPc << 8) | encSp);
 				ret(bb, i64Const(bb, enc));
 				return bb;
 			}
@@ -2397,7 +2420,7 @@ class MirJit {
 							v = ub.val;
 							ci32 = -1;
 						} else if (!curIsRef[lc + sp] && locTy[s] == TY_REF) {
-							return rej('${b.name}:put_loc_ty');
+							return rej('${JitTrace.name(b)}:put_loc_ty');
 						}
 						writeVar(s, v, locTy[s] == TY_REF);
 						curI32[s] = ci32;
@@ -2411,7 +2434,7 @@ class MirJit {
 							v = ub.val;
 							ci32 = -1;
 						} else if (!curIsRef[lc + sp - 1] && locTy[s] == TY_REF) {
-							return rej('${b.name}:set_loc_ty');
+							return rej('${JitTrace.name(b)}:set_loc_ty');
 						}
 						writeVar(s, v, locTy[s] == TY_REF);
 						curI32[s] = ci32;
@@ -2472,7 +2495,7 @@ class MirJit {
 					case JsOp.to_object:
 						// (an object is itself: what destructuring reads from; anything else a bail, Lib.toObject's to box
 						// or throw)
-						if (!curIsRef[lc + sp - 1]) return rej('${b.name}:to_object');
+						if (!curIsRef[lc + sp - 1]) return rej('${JitTrace.name(b)}:to_object');
 						curB = guardJsObj(curB, readVar(lc + sp - 1), makeBail(p, sp));
 					case JsOp.nip:
 						var v = readVar(lc + sp - 1);
@@ -2922,7 +2945,26 @@ class MirJit {
 							}
 							writeVar(lc + sp, v, !isNum);
 						}
+						if (body && !isNum && gk == 2 && Lib.same(Run.global().getSlot((b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot), Builtins.globals.get("Number")))
+							slotKey[lc + sp] = "Number";
 						sp++;
+					case JsOp.call if (body && code[p + 1] == 1 && slotKey[lc + sp - 2] == "Number" && !flipped(b, p)):
+						// (Number(x) of a number or a boolean, the function the global Number was at the start)
+						var bail = makeBail(p, sp);
+						var fnOk = mf.newBlock();
+						br(curB, cmp(curB, CEq, readVar(lc + sp - 2), load(curB, I64, pRoots, SlotsJit.SH_NUMBER * 8, 8, Opt.MCallOnly)), fnOk, bail);
+						curB = fnOk;
+						var x = readVar(lc + sp - 1);
+						if (curIsRef[lc + sp - 1]) {
+							var isT = cmp(curB, CEq, x, load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst));
+							var isF = cmp(curB, CEq, x, load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst));
+							var boolOk = mf.newBlock();
+							br(curB, bin(curB, Or, I32, isT, isF), boolOk, bail);
+							curB = boolOk;
+							x = un(curB, I2F, F64, isT);
+						}
+						sp--;
+						writeVar(lc + sp - 1, x, false);
 					case JsOp.call | JsOp.call_method | JsOp.call_constructor | JsOp.array_from | JsOp.get_var:
 						var argcCall = code[p + 1];
 						var inlined = false;
@@ -3457,7 +3499,7 @@ class MirJit {
 						var retSp = dstSlot - lc;
 						sp = retSp + 1;
 						var retTag = load(curB, I32, pTags.id, dstSlot, 1, Opt.MFrame);
-						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef);
+						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 						var retOk = mf.newBlock();
 						// On tag mismatch after call, resume cleanly at `next` (result is ALREADY in Slots[dstSlot]!)
 						var bailAfter = makeBail(next, retSp, retSp + 1);
@@ -3762,7 +3804,7 @@ class MirJit {
 							sp -= 3;
 						}
 					case JsOp.put_array_el_loc_num:
-						if (curIsRef[lc + sp - 1]) return rej('${b.name}:put_arr_loc_ref');
+						if (curIsRef[lc + sp - 1]) return rej('${JitTrace.name(b)}:put_arr_loc_ref');
 						var bail = makeBail(p, sp);
 						var arrV = readVar(code[p + 1]);
 						var idxF = f64Const(curB, b.numConsts[code[p + 2]]);
@@ -3840,7 +3882,7 @@ class MirJit {
 					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 						var a:Int, bv:Int, kind:Int, jt:Bool, target:Int;
 						if (op == JsOp.cmp_jump) {
-							if (curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1]) return rej('${b.name}:cmp_ref');
+							if (curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1]) return rej('${JitTrace.name(b)}:cmp_ref');
 							a = readVar(lc + sp - 2);
 							bv = readVar(lc + sp - 1);
 							sp -= 2;
@@ -3848,14 +3890,14 @@ class MirJit {
 							jt = code[p + 2] != 0;
 							target = code[p + 3];
 						} else if (op == JsOp.cmp_loc_num_jump) {
-							if (curIsRef[code[p + 1]]) return rej('${b.name}:cmp_ref');
+							if (curIsRef[code[p + 1]]) return rej('${JitTrace.name(b)}:cmp_ref');
 							a = readVar(code[p + 1]);
 							bv = f64Const(curB, b.numConsts[code[p + 2]]);
 							kind = code[p + 3];
 							jt = code[p + 4] != 0;
 							target = code[p + 5];
 						} else {
-							if (curIsRef[code[p + 1]] || curIsRef[code[p + 2]]) return rej('${b.name}:cmp_ref');
+							if (curIsRef[code[p + 1]] || curIsRef[code[p + 2]]) return rej('${JitTrace.name(b)}:cmp_ref');
 							a = readVar(code[p + 1]);
 							bv = readVar(code[p + 2]);
 							kind = code[p + 3];
@@ -4015,7 +4057,7 @@ class MirJit {
 				if (i < liveEnd) {
 					if (curVals[i] >= 0 && curIsRef[i] != (varTy[i] == MTy.I64)) {
 						if (curIsRef[i] && i >= lc && (refStk == null || refStk.indexOf(i - lc) < 0)) return prepare(b, (refStk ?? []).concat([i - lc]), body);
-						return rej('${b.name}:blk_ty');
+						return rej('${JitTrace.name(b)}:blk_ty');
 					}
 					endV[i] = curVals[i];
 				} else {
@@ -4062,14 +4104,14 @@ class MirJit {
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		// (a function that calls, without a loop: a body where it may be one, its calls as cheap as slots code's)
 		var bodyAt = !body && bodies && !loop;
-		if (hasGcCall && !loop && !body) return bodyAt ? prepare(b, refStk, true) : rej('${b.name}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
+		if (hasGcCall && !loop && !body) return bodyAt ? prepare(b, refStk, true) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
 		// bails all come before its first write)
-		if (hasSideEffect && !loop && lateBail && !body) return bodyAt ? prepare(b, refStk, true) : rej('${b.name}:fx');
+		if (hasSideEffect && !loop && lateBail && !body) return bodyAt ? prepare(b, refStk, true) : rej('${JitTrace.name(b)}:fx');
 		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
-		if (bridged * 32 > code.length && !body) return rej('${b.name}:calls');
+		if (bridged * 32 > code.length && !body) return rej('${JitTrace.name(b)}:calls');
 		b.mirRefEls = refEls;
 		var job = new MirJob(mf, abi, nums, lc, lc + ms, !body && !hasGcCall && (!hasSideEffect || !loop));
 		job.body = body;
@@ -4146,7 +4188,7 @@ class MirJit {
 			midBailoutCount++;
 			comp.bails++;
 			var enc = (-(status)).toInt();
-			var pc = (enc >>> 8) & 0x3fffff;
+			var pc = (enc >>> 8) & 0xfffff;
 			var sp = enc & 0xff;
 			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", pc, "guard", comp.bails);
 			if (pc == 0) return false;
@@ -4160,7 +4202,7 @@ class MirJit {
 					f.S[base + s] = p.isNull() ? null : Mem.obj(p);
 				}
 			}
-			flip(comp, f, f.c.code, pc, sp);
+			flip(comp, f, f.c.code, pc, sp, enc & AFTER != 0);
 			f.pc = pc;
 			f.sp = base + total;
 			var r:Dynamic = Run.jitResume(f);
