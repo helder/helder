@@ -558,6 +558,8 @@ class MirJit {
 		if (times != null) job.started = JitTrace.now();
 		if (job.dump) job.before = mf.dump();
 		var t = times != null ? JitTrace.now() : 0.0;
+		// (on this thread, not the main one: a pure rewrite of the MIR)
+		IntForm.run(mf);
 		optimizeJit(mf, abi.arm);
 		if (times != null) t = lap(times, t);
 		if (job.dump) job.after = mf.dump();
@@ -3566,7 +3568,6 @@ class MirJit {
 		}
 		// (a join whose ways all bring one value: that value, not a phi the register allocator moves on each way)
 		hxmc.Ssa.trivialPhis(mf.vals, made);
-		IntForm.run(mf);
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		if (hasGcCall && !loop) return rej('${b.name}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');

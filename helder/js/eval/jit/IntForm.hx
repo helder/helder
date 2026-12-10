@@ -45,8 +45,11 @@ class IntForm {
 
 	static function constBits(c:Float):Int {
 		if (Math.isNaN(c) || Math.ffloor(c) != c || Math.abs(c) > 4503599627370496.0) return NONE;
-		var b = 0;
-		while (c < -Math.pow(2, b) || c > Math.pow(2, b) - 1) b++;
+		var b = 0, p = 1.0;
+		while (c < -p || c > p - 1) {
+			b++;
+			p *= 2;
+		}
 		return b;
 	}
 
@@ -74,17 +77,19 @@ class IntForm {
 	static inline function max(a:Int, b:Int):Int
 		return a > b ? a : b;
 
-	// (bits only grow, to NONE at most: a fixed point in at most 53 rounds)
+	// (bits only grow, to NONE at most. A value still growing after a few rounds is one a loop adds to, which grows a
+	// bit a round to NONE in 53: it is NONE at once, as are the values made of it)
 	function analyze() {
-		var changed = true;
+		var changed = true, round = 0;
 		while (changed) {
 			changed = false;
+			round++;
 			for (b in f.blocks)
 				for (i in b.ins) {
 					if (i.dead || i.ty != F64 || i.op == Copy) continue;
 					var n = rule(i);
 					if (n > bits[i.id]) {
-						bits[i.id] = n;
+						bits[i.id] = round > 8 ? NONE : n;
 						changed = true;
 					}
 				}
