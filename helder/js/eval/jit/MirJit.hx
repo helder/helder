@@ -769,6 +769,14 @@ class MirJit {
 		comp.flipped = true;
 	}
 
+	// (a site that found a method on String.prototype itself, while its shape is not a dictionary's)
+	static function stringMethod(b:Code, ci:Int):Bool {
+		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+		if (!Std.isOfType(c, Sites.Site)) return false;
+		var s:Sites.Site = c, p = Builtins.StringProto;
+		return s.protoObj == p && s.protoHolder == p && !p.shape.dict && Std.isOfType(p.getSlot(s.protoSlot), JsFunction);
+	}
+
 	// (a field site that found the field on the object itself)
 	static function ownSeen(b:Code, ci:Int):Bool {
 		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
@@ -1946,6 +1954,16 @@ class MirJit {
 				return bb;
 			}
 
+			// (a flat string: T_STRING1's bytes or T_STRING's units, its length at +0 and its units at +4)
+			function guardStr(blk:MBlock, v:Int, bail:MBlock):MBlock {
+				var nn = mf.newBlock(), ok = mf.newBlock();
+				br(blk, cmp(blk, CNe, v, i64Const(blk, 0)), nn, bail);
+				var ti = un(nn, ZExt, I64, load(nn, I32, v, -8, 2, Opt.MConst));
+				var tf = load(nn, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
+				br(nn, cmp(nn, CNe, bin(nn, And, I32, tf, i32Const(nn, 8)), i32Const(nn, 0)), ok, bail); // TF_STR
+				return ok;
+			}
+
 			// Guard helpers (branch to `bail` on failure)
 			function guardJsObj(blk:MBlock, objV:Int, bail:MBlock):MBlock {
 				var notNullBlk = mf.newBlock();
@@ -2840,7 +2858,28 @@ class MirJit {
 						}
 					case JsOp.get_field2:
 						var ci = code[p + 1];
-						if (siteProto.exists(ci)) {
+						if (body && curIsRef[lc + sp - 1] && !flipped(b, p) && stringMethod(b, ci)) {
+							// (a string's method: String.prototype's slot the site found it in, its shape as it was)
+							var bail = makeBail(p, sp);
+							var str = readVar(lc + sp - 1);
+							curB = guardStr(curB, str, bail);
+							var proto = load(curB, I64, pRoots, 48, 8, Opt.MCallOnly);
+							var shape = load(curB, I64, proto, SlotsJit.offObjShape, 8, Opt.MFieldAt + 1);
+							var protoShape = Builtins.StringProto.shape, idOk = mf.newBlock(), verOk = mf.newBlock();
+							br(curB, cmp(curB, CEq, load(curB, I32, shape, SlotsJit.offShapeId, 4, Opt.MConst), i32Const(curB, protoShape.id)), idOk, bail);
+							br(idOk, cmp(idOk, CEq, load(idOk, I32, shape, SlotsJit.offShapeVersion, 4, Opt.MCallOnly), i32Const(idOk, protoShape.version)), verOk, bail);
+							curB = verOk;
+							var sl = (b.consts[ci] : Sites.Site).protoSlot;
+							var v = if (sl < JsObject.INLINE) {
+								load(curB, I64, proto, SlotsJit.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
+							} else {
+								var arr = load(curB, I64, proto, SlotsJit.offObjSlots, 8, Opt.MFieldAt + 6);
+								var data = load(curB, I64, arr, 8, 8, Opt.MHdr);
+								load(curB, I64, data, (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
+							}
+							writeVar(lc + sp, v, true);
+							sp++;
+						} else if (siteProto.exists(ci)) {
 							var bail = makeBail(p, sp);
 							var objV = readVar(lc + sp - 1);
 							// Prototype method lookup: guard JsObject + site.protoShape + obj.proto + Shapes.epoch -> load protoHolder[protoSlot]!
@@ -2952,7 +2991,35 @@ class MirJit {
 						if (body && !isNum && gk == 2 && Lib.same(Run.global().getSlot((b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot), Builtins.globals.get("Number")))
 							slotKey[lc + sp] = "Number";
 						sp++;
-					case JsOp.call if (body && code[p + 1] == 1 && slotKey[lc + sp - 2] == "Number" && !flipped(b, p)):
+					case JsOp.call_method if (body && code[p + 1] == 1 && slotKey[lc + sp - 2] == "charCodeAt" && curIsRef[lc + sp - 3] && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1] && !flipped(b, p) && !wantRefNext(next, sp - 2, curIsRef)):
+						// (s.charCodeAt(i): the function charCodeAt by its fast number, i an index in a flat string s)
+						var bail = makeBail(p, sp);
+						var fnV = readVar(lc + sp - 2), fnNn = mf.newBlock(), isFn = mf.newBlock(), fastOk = mf.newBlock();
+						br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), fnNn, bail);
+						var fti = un(fnNn, ZExt, I64, load(fnNn, I32, fnV, -8, 2, Opt.MConst));
+						var ftf = load(fnNn, I32, pTypeFlags, 0, 1, Opt.MConst, false, fti, 1);
+						br(fnNn, cmp(fnNn, CNe, bin(fnNn, And, I32, ftf, i32Const(fnNn, 4)), i32Const(fnNn, 0)), isFn, bail);
+						br(isFn, cmp(isFn, CEq, load(isFn, I32, fnV, SlotsJit.offFnFast, 4, Opt.MConst), i32Const(isFn, Run.CHAR_CODE_AT)), fastOk, bail);
+						curB = fastOk;
+						var str = readVar(lc + sp - 3);
+						curB = guardStr(curB, str, bail);
+						var idxF = readVar(lc + sp - 1);
+						var idxI = un(curB, F2I, I32, idxF), exact = mf.newBlock(), inside = mf.newBlock();
+						br(curB, cmp(curB, FEq, idxF, un(curB, I2F, F64, idxI)), exact, bail);
+						br(exact, cmp(exact, CULt, idxI, load(exact, I32, str, 0, 4, Opt.MConst)), inside, bail);
+						var one = mf.newBlock(), two = mf.newBlock(), join = mf.newBlock();
+						var idx64 = un(inside, ZExt, I64, idxI);
+						br(inside, cmp(inside, CEq, load(inside, I32, str, -8, 2, Opt.MConst), i32Const(inside, Types.T_STRING1)), one, two);
+						var c1 = load(one, I32, str, 4, 1, Opt.MConst, false, idx64, 1);
+						jmp(one, join);
+						var c2 = load(two, I32, str, 4, 2, Opt.MConst, false, idx64, 2);
+						jmp(two, join);
+						var phi = emit(join, Phi, I32);
+						phi.args = Vector.fromArrayCopy([c1, c2]);
+						curB = join;
+						sp -= 2;
+						writeVar(lc + sp - 1, un(curB, I2F, F64, phi.id), false);
+					case JsOp.call if (body && code[p + 1] == 1 && slotKey[lc + sp - 2] == "Number" && !flipped(b, p) && !wantRefNext(next, sp - 1, curIsRef)):
 						// (Number(x) of a number or a boolean, the function the global Number was at the start)
 						var bail = makeBail(p, sp);
 						var fnOk = mf.newBlock();
