@@ -998,6 +998,8 @@ class MirJit {
 		var siteShapes = new Map<Int, Array<Int>>();
 		var siteSlots = new Map<Int, Array<Int>>();
 		var siteIsNum = new Map<Int, Bool>();
+		var siteVer = new Map<Int, Int>();
+		var siteInferred = new Map<Int, Bool>();
 		// Inline DOM getter metadata per ci: {domKind, domOff, shapes, epoch}
 		var siteDom = new Map<Int, {kind:Int, off:Int, shapes:Array<Int>, epoch:Int}>();
 
@@ -1083,6 +1085,53 @@ class MirJit {
 				return true;
 			}
 			return analyzeSite(ci, false);
+		}
+		// (reads off one variable, a site no run has reached among them: its key in the shape another of them found,
+		// State.DATA ... State.CDATA_SECTION in parse5's switch, one shape check where GVN finds them alike)
+		{
+			var groups = new Map<String, Array<Int>>(), q = 0;
+			while (q < len) {
+				var op = code[q], at = q + 1 + JsOp.SIZE[op];
+				var key = switch op {
+					case JsOp.get_var_ref | JsOp.get_var_ref_check: 'r' + code[q + 1];
+					case JsOp.get_loc | JsOp.get_loc_check: 'l' + code[q + 1];
+					case JsOp.push_this: 't';
+					case _: null;
+				}
+				inline function put(k:String, ci:Int) {
+					if (!groups.exists(k)) groups.set(k, []);
+					groups.get(k).push(ci);
+				}
+				if (key != null && at < len && code[at] == JsOp.get_field) put(key, code[at + 1]);
+				if (op == JsOp.get_loc_field) put('l' + code[q + 1], code[q + 2]);
+				if (op == JsOp.get_this_field) put('t', code[q + 1]);
+				q = at;
+			}
+			inline function siteAt(ci:Int):Null<Sites.Site> {
+				var c:Dynamic = b.consts != null && ci >= 0 && ci < b.consts.length ? b.consts[ci] : null;
+				return Std.isOfType(c, Sites.Site) ? c : null;
+			}
+			for (cis in groups) {
+				var shape:Null<Shape> = null;
+				for (ci in cis) {
+					var st = siteAt(ci);
+					if (st != null && st.ownShape != Shapes.none && st.found.length <= 1) shape = st.ownShape;
+				}
+				if (shape == null) continue;
+				// (a dictionary's, an enum's of many members: its slots as they are, checked by its version, all of the reads)
+				for (ci in cis) {
+					var st = siteAt(ci);
+					if (st == null || generic.exists(ci) || siteShapes.exists(ci) || st.key == null) continue;
+					if (!shape.dict && (st.found.length > 0 || st.ownShape != Shapes.none)) continue;
+					var sl = shape.slotOf(st.key);
+					if (sl < 0 || shape.attrs[sl] & Attr.ACCESSOR != 0) continue;
+					siteShapes.set(ci, [shape.id]);
+					siteSlots.set(ci, [sl]);
+					siteIsNum.set(ci, false);
+					if (shape.dict) siteVer.set(ci, shape.version);
+					siteInferred.set(ci, true);
+				}
+			}
 		}
 		var wl = [0];
 		spAt[0] = 0;
@@ -1996,7 +2045,7 @@ class MirJit {
 				return {blk: joinBlk, val: phi.id};
 			}
 
-			function emitGetFieldMir(blk:MBlock, objV:Int, ci:Int, bail:MBlock):{blk:MBlock, val:Int, isNum:Bool} {
+			function emitGetFieldMir(blk:MBlock, objV:Int, ci:Int, bail:MBlock, numNext = false):{blk:MBlock, val:Int, isNum:Bool} {
 				var dom = siteDom.get(ci);
 				if (dom != null) {
 					// Direct inline DOM getter in MIR (hoistable & CSE-able by hxmc.Opt!)
@@ -2099,7 +2148,9 @@ class MirJit {
 				var sids = siteShapes.get(ci);
 				var sls = siteSlots.get(ci);
 				var bn = sids.length;
-				var wantNum = siteIsNum.get(ci) == true;
+				// (a read a sibling's shape found the slot of: the kind the next op wants, a bail where it holds the other)
+				var inferred = siteInferred.exists(ci);
+				var wantNum = inferred ? numNext : siteIsNum.get(ci) == true;
 
 				inline function loadSlot(b0:MBlock, sl:Int):Int {
 					if (sl < JsObject.INLINE) {
@@ -2117,6 +2168,11 @@ class MirJit {
 					var hitBlk = mf.newBlock();
 					br(curB, cmp(curB, CEq, sid, i32Const(curB, sids[0])), hitBlk, bail);
 					curB = hitBlk;
+					if (siteVer.exists(ci)) {
+						var verOk = mf.newBlock();
+						br(curB, cmp(curB, CEq, load(curB, I32, shape, SlotsJit.offShapeVersion, 4, Opt.MCallOnly), i32Const(curB, siteVer.get(ci))), verOk, bail);
+						curB = verOk;
+					}
 					rawRef = loadSlot(curB, sls[0]);
 				} else {
 					var joinBlk = mf.newBlock();
@@ -2138,6 +2194,14 @@ class MirJit {
 				if (wantNum) {
 					var ub = unboxNum(curB, rawRef, bail);
 					return {blk: ub.blk, val: ub.val, isNum: true};
+				}
+				if (inferred) {
+					var nn = mf.newBlock(), notF = mf.newBlock(), ok = mf.newBlock();
+					br(curB, cmp(curB, CNe, rawRef, i64Const(curB, 0)), nn, ok);
+					var ti = load(nn, I32, rawRef, -8, 2, Opt.MConst);
+					br(nn, cmp(nn, CEq, ti, i32Const(nn, Types.T_BOXFLOAT)), bail, notF);
+					br(notF, cmp(notF, CEq, ti, i32Const(notF, Types.T_BOXINT)), bail, ok);
+					curB = ok;
 				}
 				return {blk: curB, val: rawRef, isNum: false};
 			}
@@ -2852,7 +2916,7 @@ class MirJit {
 						} else {
 							var bail = makeBail(p, sp);
 							var objV = readVar(lc + sp - 1);
-							var r = emitGetFieldMir(curB, objV, ci, bail);
+							var r = emitGetFieldMir(curB, objV, ci, bail, !wantRefNext(next, sp, curIsRef));
 							curB = r.blk;
 							writeVar(lc + sp - 1, r.val, !r.isNum);
 						}
@@ -2923,7 +2987,7 @@ class MirJit {
 						} else if (siteShapes.exists(ci) || siteDom.exists(ci)) {
 							var bail = makeBail(p, sp);
 							var objV = readVar(lc + sp - 1);
-							var r = emitGetFieldMir(curB, objV, ci, bail);
+							var r = emitGetFieldMir(curB, objV, ci, bail, !wantRefNext(next, sp + 1, curIsRef));
 							curB = r.blk;
 							writeVar(lc + sp, r.val, !r.isNum);
 							sp++;
@@ -3615,7 +3679,7 @@ class MirJit {
 						} else {
 							var bail = makeBail(p, sp);
 							var objV = op == JsOp.get_loc_field ? readVar(code[p + 1]) : ctxLoad(curB, CTX_SELF);
-							var r = emitGetFieldMir(curB, objV, ci, bail);
+							var r = emitGetFieldMir(curB, objV, ci, bail, !wantRefNext(next, sp + 1, curIsRef));
 							curB = r.blk;
 							writeVar(lc + sp, r.val, !r.isNum);
 							sp++;
