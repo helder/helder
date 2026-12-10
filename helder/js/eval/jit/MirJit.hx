@@ -992,7 +992,7 @@ class MirJit {
 		// (the first op that calls out where a GC may run: what a :gc reject names)
 		var gcOp = -1;
 		// (calls through mir_call)
-		var bridged = 0;
+		var bridged = 0, loopCalls = 0;
 
 		// Feedback metadata for get_field / put_field / inline DOM getters
 		var siteShapes = new Map<Int, Array<Int>>();
@@ -3593,6 +3593,7 @@ class MirJit {
 						if (gcOp < 0) gcOp = op;
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
+						if (inLoop[p]) loopCalls++;
 						bridged += inLoop[p] && b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p)) ? 2 : 1;
 						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
 						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
@@ -4267,6 +4268,8 @@ class MirJit {
 		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
+		// (a loop's calls as a body's: through SlotsJit's stubs, not mir_call)
+		if (loopCalls > 0 && !body && bodies) return prepare(b, refStk, true, numStk);
 		if (bridged * 32 > code.length && !body) return rej('${JitTrace.name(b)}:calls');
 		b.mirRefEls = refEls;
 		var job = new MirJob(mf, abi, nums, lc, lc + ms, !body && !hasGcCall && (!hasSideEffect || !loop));
