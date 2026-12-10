@@ -9131,7 +9131,53 @@ class SlotsJit {
 
 	static inline var SORT_RUN = 32;
 
-	static function cmpNumPair(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Float, y:Float):Int {
+	// (the running sort's comparator where MirJit made it a leaf, and what entering it takes)
+	static var sortLeaf:Dynamic = null;
+	static var sortSelf:Dynamic = null;
+	static var sortRefs:Dynamic = null;
+	static var sortConsts:Dynamic = null;
+	static var sortComp:Null<SlotsCompiled> = null;
+
+	// (a comparison by the sort's leaf comparator: its sign, 2 where it bailed or there is none)
+	static function leafCmp(refsPtr:Ptr, cbase:Int):Int {
+		var N = Slots.nums;
+		var st:I64 = MirJit.callLeaf(sortLeaf, refsPtr, N.ptr(cbase), Slots.tags.ptr(cbase), sortSelf, sortRefs, sortConsts);
+		if (st >= (0 : I64)) {
+			var r = st == (0 : I64) ? N[cbase] : st <= (2 : I64) ? 0.0 : Seed.numeric(StrRope.flattenIf(Mem.obj(Ptr.ofI64(st))));
+			return r > 0 ? 1 : r < 0 ? -1 : 0;
+		}
+		var bails = Mem.getI32(sortComp.info, 36) + 1;
+		Mem.setI32(sortComp.info, 36, bails);
+		if (bails >= 8) {
+			Mem.setI32(sortComp.info, 28, Mem.getI32(sortComp.info, 28) & ~16);
+			sortLeaf = null;
+		}
+		return 2;
+	}
+
+	static inline function cmpNumPair(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Float, y:Float):Int {
+		var r = 2;
+		if (sortLeaf != null) {
+			T[cbase] = true;
+			N[cbase] = x;
+			T[cbase + 1] = true;
+			N[cbase + 1] = y;
+			r = leafCmp(refsPtr, cbase);
+		}
+		return r != 2 ? r : cmpNumSlots(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, x, y);
+	}
+
+	static inline function cmpItemPair(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Dynamic, y:Dynamic):Int {
+		var r = 2;
+		if (sortLeaf != null) {
+			Run.storeVal(S, N, T, cbase, x);
+			Run.storeVal(S, N, T, cbase + 1, y);
+			r = leafCmp(refsPtr, cbase);
+		}
+		return r != 2 ? r : cmpItemSlots(nf, args, refsPtr, S, N, T, cbase, ac, lc, frameSize, d, prevActive, u, x, y);
+	}
+
+	static function cmpNumSlots(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Float, y:Float):Int {
 		if (ac > 0) {
 			T[cbase] = true;
 			N[cbase] = x;
@@ -9181,7 +9227,7 @@ class SlotsJit {
 		return r > 0 ? 1 : r < 0 ? -1 : 0;
 	}
 
-	static function cmpItemPair(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Dynamic, y:Dynamic):Int {
+	static function cmpItemSlots(nf:Frame, args:Ptr, refsPtr:Ptr, S:Refs, N:Nums, T:Tags, cbase:Int, ac:Int, lc:Int, frameSize:Int, d:Int, prevActive:Int, u:Dynamic, x:Dynamic, y:Dynamic):Int {
 		if (ac > 0) Run.storeVal(S, N, T, cbase, x);
 		if (ac > 1) Run.storeVal(S, N, T, cbase + 1, y);
 		var li = ac < 2 ? ac : 2;
@@ -9252,6 +9298,13 @@ class SlotsJit {
 		if (cb.jitState != 5) return false;
 		var comp:SlotsCompiled = cast cb.jitEntry;
 		if (comp == null) return false;
+		// (each comparison a call toward MirJit, as the call stub counts them; n of them, the fewest a sort makes)
+		var tierUp = false;
+		if (!comp.specialized) {
+			var bud = Mem.getI32(comp.info, 32);
+			if (bud > n * CALL_UNITS) Mem.setI32(comp.info, 32, bud - n * CALL_UNITS) else tierUp = bud != 0;
+		}
+		if (MirJit.finished != MirJit.installed) MirJit.poll(landMir);
 
 		var lc = cb.localCount, ac = cb.argCount;
 		var frameSize = lc + cb.maxStack;
@@ -9268,6 +9321,12 @@ class SlotsJit {
 		var fastEntry = Mem.getPtr(info, 0);
 		var refsPtr = S.ptr(cbase);
 		var cself:Dynamic = Run.thisOf(cb, rawSelf);
+		var prevLeaf = sortLeaf, prevSelf:Dynamic = sortSelf, prevRefs:Dynamic = sortRefs, prevConsts:Dynamic = sortConsts, prevComp = sortComp;
+		sortLeaf = comp.mir != null && Mem.getI32(comp.info, 28) & 16 != 0 && cb.argCount <= 2 ? comp.mir : null;
+		sortSelf = cself;
+		sortRefs = cc.refs;
+		sortConsts = cb.consts;
+		sortComp = comp;
 
 		nf.fn = jfn;
 		nf.c = cc;
@@ -9379,6 +9438,15 @@ class SlotsJit {
 		Run.top = oldTop;
 		Run.depth = oldDepth;
 		Run.activeDepth = prevActive;
+		sortLeaf = prevLeaf;
+		sortSelf = prevSelf;
+		sortRefs = prevRefs;
+		sortConsts = prevConsts;
+		sortComp = prevComp;
+		if (tierUp && !comp.specialized) {
+			Mem.setI32(comp.info, 32, CALL_UNITS);
+			maybeSpecialize(cb);
+		}
 		if (thrown) throw err;
 		return true;
 	}
@@ -9438,6 +9506,13 @@ class SlotsJit {
 		if (cb.jitState != 5) return false;
 		var comp:SlotsCompiled = cast cb.jitEntry;
 		if (comp == null) return false;
+		// (each comparison a call toward MirJit, as the call stub counts them; n of them, the fewest a sort makes)
+		var tierUp = false;
+		if (!comp.specialized) {
+			var bud = Mem.getI32(comp.info, 32);
+			if (bud > n * CALL_UNITS) Mem.setI32(comp.info, 32, bud - n * CALL_UNITS) else tierUp = bud != 0;
+		}
+		if (MirJit.finished != MirJit.installed) MirJit.poll(landMir);
 
 		var lc = cb.localCount, ac = cb.argCount;
 		var frameSize = lc + cb.maxStack;
@@ -9454,6 +9529,12 @@ class SlotsJit {
 		var fastEntry = Mem.getPtr(info, 0);
 		var refsPtr = S.ptr(cbase);
 		var cself:Dynamic = Run.thisOf(cb, rawSelf);
+		var prevLeaf = sortLeaf, prevSelf:Dynamic = sortSelf, prevRefs:Dynamic = sortRefs, prevConsts:Dynamic = sortConsts, prevComp = sortComp;
+		sortLeaf = comp.mir != null && Mem.getI32(comp.info, 28) & 16 != 0 && cb.argCount <= 2 ? comp.mir : null;
+		sortSelf = cself;
+		sortRefs = cc.refs;
+		sortConsts = cb.consts;
+		sortComp = comp;
 
 		nf.fn = jfn;
 		nf.c = cc;
@@ -9565,6 +9646,15 @@ class SlotsJit {
 		Run.top = oldTop;
 		Run.depth = oldDepth;
 		Run.activeDepth = prevActive;
+		sortLeaf = prevLeaf;
+		sortSelf = prevSelf;
+		sortRefs = prevRefs;
+		sortConsts = prevConsts;
+		sortComp = prevComp;
+		if (tierUp && !comp.specialized) {
+			Mem.setI32(comp.info, 32, CALL_UNITS);
+			maybeSpecialize(cb);
+		}
 		if (thrown) throw err;
 		return true;
 	}
