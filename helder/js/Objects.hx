@@ -159,9 +159,43 @@ class Objects {
 		return true;
 	}
 
+	// (the last prototype chains found with nothing for-in gives, their objects watched: good while Shapes.epoch
+	// is; an array among them, Array.prototype's, looked at each time: an element is no shape change)
+	static final bareFrom = new haxe.ds.Vector<JsObject>(4);
+	static final bareArray = new haxe.ds.Vector<JsArray>(4);
+	static var bareEpoch = -1;
+	static var bareNext = 0;
+
+	// a prototype chain from p with nothing for-in gives (an instance's of a constructor or a class whose
+	// prototype's methods are hidden, an array's): no enumerable string key, no element, no proxy
+	public static function bareChain(p:Null<JsObject>):Bool {
+		if (p == null) return true;
+		if (Shapes.epoch != bareEpoch) {
+			for (i in 0...4) bareFrom[i] = null;
+			bareEpoch = Shapes.epoch;
+		}
+		for (i in 0...4) if (bareFrom[i] == p) return bareArray[i] == null || bareArray[i].length == 0;
+		if (p == ObjectProto) return hiddenProto();
+		var q = p, arr:Null<JsArray> = null;
+		while (q != null) {
+			if (q.bits & JsObject.PROXY != 0 || q.layout != null) return false;
+			if (q.form == Form.ARRAY && arr == null && (cast q : JsArray).length == 0) arr = cast q;
+			else if (q.form != Form.PLAIN) return false;
+			var keys = q.shape.keys, attrs = q.shape.attrs;
+			for (i in 0...keys.length) if (keys[i] != null && attrs[i] & (Attr.HIDDEN | Attr.PRIVATE) == 0 && !Symbols.isSymbolKey(keys[i])) return false;
+			q = q.proto;
+		}
+		Shapes.watch(p, null);
+		if (Shapes.epoch != bareEpoch) return true;
+		var i = bareNext++ & 3;
+		bareFrom[i] = p;
+		bareArray[i] = arr;
+		return true;
+	}
+
 	// an object whose for-in keys are its shape's
 	public static function forInPlain(o:JsObject):Bool
-		return isPlainFast(o) && (o.proto == null || o.proto == ObjectProto && hiddenProto());
+		return isPlainFast(o) && bareChain(o.proto);
 
 	// Object
 	static function setupObject():Void {

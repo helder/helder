@@ -4367,7 +4367,7 @@ class Run {
 		var s = obj.shape;
 		if (obj.form != Form.PLAIN || obj.bits & JsObject.PROXY != 0 || s.layout != null || s.dict || !s.plain || s.indexed()) return false;
 		var p = obj.proto;
-		if (p != null && (p != Builtins.ObjectProto || Shapes.epoch != cleanForInEpoch && !checkCleanObjProtoForIn())) return false;
+		if (p != null && (p != Builtins.ObjectProto || Shapes.epoch != cleanForInEpoch && !checkCleanObjProtoForIn()) && !Objects.bareChain(p)) return false;
 		S[i] = new ForIn(obj, cast s.keys);
 		return true;
 	}

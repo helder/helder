@@ -1231,6 +1231,8 @@ class Lib {
 		if (o == null || same(o, undef())) return array([]);
 		var obj = toObject(o);
 		if (Objects.forInPlain(obj)) return array([for (k in obj.shape.keys) k]);
+		// (nothing for-in gives up its prototypes, an array's or a constructor's instance: Object.keys')
+		if ((obj.form == Form.PLAIN || obj.form == Form.ARRAY) && obj.bits & JsObject.PROXY == 0 && Objects.bareChain(obj.proto)) return array(cast keys(obj));
 		var seen:Map<String, Bool> = [];
 		var out:Array<Dynamic> = [];
 		while (obj != null) {
