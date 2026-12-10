@@ -3994,6 +3994,9 @@ class SlotsJit {
 		a.movzX(Arm64.X9, 16);
 		a.bicW(Arm64.X13, Arm64.X13, Arm64.X9);
 		a.strW(Arm64.X13, Arm64.X14, 7);
+		// (counted down again: maybeSpecialize compiles it anew from what the bails' calls taught its caches)
+		a.movzX(Arm64.X9, 64 * CALL_UNITS);
+		a.strW(Arm64.X9, Arm64.X14, 8);
 		a.bind(notMirLeafLbl);
 
 		// 5. Check meta slab room (X5 = X23 + META < X26: the slab is no deeper than Run.frames pools frames for)
@@ -6125,6 +6128,7 @@ class SlotsJit {
 	public static function maybeSpecialize(b:Code):Void {
 		if (!enabled || !available) return;
 		var comp:SlotsCompiled = cast b.jitEntry;
+		if (comp != null && comp.mir != null && Mem.getI32(comp.info, 28) & 24 == 0 && Mem.getI32(comp.info, 36) >= 8) dropLeaf(b, comp);
 		if (comp == null || comp.specialized) return;
 		var bud = Mem.getI32(comp.info, 32);
 		if (bud > CALL_UNITS) return;
@@ -8220,6 +8224,21 @@ class SlotsJit {
 	public static function isMirLeaf(b:Code):Bool {
 		var comp:SlotsCompiled = b.jitState == 5 ? cast b.jitEntry : null;
 		return comp != null && (Mem.getI32(comp.info, 28) & 16) != 0;
+	}
+
+	// (a MIR leaf its compiled callers stopped entering, its bails at 8: compiled again where it may be, a few times
+	// at most, its caches by now seeing what made it bail, a second shape)
+	static function dropLeaf(b:Code, comp:SlotsCompiled):Void {
+		var e:Null<MirEntry> = comp.mirEntry;
+		if (e == null || e.mir != comp.mir) return;
+		comp.mir = null;
+		Mem.setPtr(comp.info, 40, Ptr.nil());
+		Mem.setI32(comp.info, 36, 0);
+		if (b.mirRecompiles >= 3) return;
+		b.mirRecompiles++;
+		e.tried = false;
+		e.mir = null;
+		comp.specialized = false;
 	}
 
 	public static function tryTierUpMir(b:Code):Bool {

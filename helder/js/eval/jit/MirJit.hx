@@ -1306,6 +1306,9 @@ class MirJit {
 					false;
 				case JsOp.add:
 					spAfter >= 2 && curIsRefVec[lc + spAfter - 2];
+				// (as the other side is: a number against a number, state === SUSPENDED, compares as numbers)
+				case JsOp.strict_eq | JsOp.strict_neq | JsOp.eq | JsOp.neq:
+					spAfter < 2 || curIsRefVec[lc + spAfter - 2];
 				case JsOp.return_:
 					false;
 				case _:
