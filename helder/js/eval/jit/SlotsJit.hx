@@ -9128,6 +9128,12 @@ class SlotsJit {
 		var isReduce = id == Run.REDUCE, at = isReduce ? cbase + 1 : cbase, extra = isReduce ? 1 : 0;
 		var stop = id == Run.EVERY ? -1 : id == Run.FIND || id == Run.FIND_INDEX || id == Run.SOME ? 1 : 0;
 		leafBailed = false;
+		var ctx = MirJit.leafCtx(leaf, self, refs, consts);
+		if (ctx.isNull()) {
+			leafBailSt = -1;
+			leafBailed = true;
+			return -1;
+		}
 		var k = 0;
 		while (k < len) {
 			if (arr.shape != Shapes.array || arr.bits != 0) return -1 - k;
@@ -9156,7 +9162,7 @@ class SlotsJit {
 				T[at + 2] = false;
 				S[at + 2] = arr;
 			}
-			var st:I64 = MirJit.callLeaf(leaf, refsPtr, numsPtr, tagsPtr, self, refs, consts);
+			var st:I64 = MirJit.leafAt(leaf, ctx, refsPtr, numsPtr, tagsPtr);
 			if (st < (0 : I64)) {
 				leafBailSt = st;
 				leafBailed = true;

@@ -206,6 +206,29 @@ class MirJit {
 		return st;
 	}
 
+	// (a leaf's context once for many calls of it: leafAt, with nothing between them that enters another leaf)
+	public static function leafCtx(comp:Dynamic, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):Ptr {
+		var c:MirCompiled = cast comp, ctx = mirLeafCtxBase;
+		if (ctx.isNull() || c.entry.isNull()) return Ptr.nil();
+		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CC_REFS, ccRefs != null ? Mem.addr(ccRefs) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CONSTS, consts != null ? Mem.addr(consts) : Ptr.nil());
+		return ctx;
+	}
+
+	public static inline function leafAt(comp:Dynamic, ctx:Ptr, refs:Ptr, nums:Ptr, tags:Ptr):I64 {
+		var c:MirCompiled = cast comp;
+		var st:I64 = JitCall.call6Fast(c.entry, refs, nums, tags, c.numConsts, ctx.toI64(), (0 : I64));
+		if (st == (-2 : I64)) leafThrow();
+		return st;
+	}
+
+	static function leafThrow():Void {
+		var err:Dynamic = thrownError;
+		thrownError = null;
+		throw err;
+	}
+
 	public static function leafCtxPtr():Ptr {
 		if (!ensureCtx()) return Ptr.nil();
 		return mirLeafCtxBase;
@@ -3747,6 +3770,8 @@ class MirJit {
 	public static inline function run(comp:Dynamic, f:Frame):Bool return false;
 	public static inline function leafCtxPtr():hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function callLeaf(comp:Dynamic, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.I64 return (-1 : hxmc.I64);
+	public static inline function leafCtx(comp:Dynamic, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
+	public static inline function leafAt(comp:Dynamic, ctx:hxmc.unsafe.Ptr, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr):hxmc.I64 return (-1 : hxmc.I64);
 	public static inline function noteBail(comp:Dynamic, b:Code, st:hxmc.I64):Void {}
 	public static inline function entryPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function numConstsPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
