@@ -1,6 +1,7 @@
 package helder.js.eval.jit;
 
 import haxe.ds.Vector;
+import hxmc.Cfg;
 import hxmc.Mir;
 
 // MirJit keeps every number an F64, so `(x >>> 7) ^ (x << 25)` on a Uint32Array's elements goes double -> int ->
@@ -15,6 +16,9 @@ class IntForm {
 	// x in [-2^bits, 2^bits - 1]; -1 not yet known (a phi's optimistic start); NONE not an integer form
 	final bits:Vector<Int>;
 	final forms:Map<Int, Int> = [];
+	// a block entered only where its one predecessor's branch found x < bound (or x <= bound): x's root -> its guards
+	final below:Map<Int, Array<{b:MBlock, bound:Int}>> = [];
+	var cfg:Null<Cfg<MBlock>>;
 
 	function new(f:MFunc) {
 		this.f = f;
@@ -29,6 +33,7 @@ class IntForm {
 
 	public static function run(f:MFunc) {
 		var p = new IntForm(f);
+		p.guards();
 		p.analyze();
 		if (p.rewrite()) p.sweep();
 	}
@@ -59,6 +64,9 @@ class IntForm {
 				var a = vals[root(i.a)];
 				a.ty == I32 ? 31 : a.op == ZExt ? 32 : NONE;
 			case ConstF: constBits(i.f);
+			case FAdd if (vals[root(i.b)].op == ConstF && vals[root(i.b)].f > 0 && guarded(i.a, i.block) >= 0):
+				// x + c where x < bound: below bound + c, and above x's own lower end
+				max(at(i.a), max(at(guarded(i.a, i.block)), constBits(vals[root(i.b)].f)) + 1);
 			case FAdd | FSub: max(at(i.a), at(i.b)) + 1;
 			case FMul: at(i.a) + at(i.b) + 1;
 			case FNeg: at(i.a) + 1;
@@ -72,6 +80,57 @@ class IntForm {
 			case _: NONE;
 		}
 		return r > 52 ? NONE : r;
+	}
+
+	// (the counter of `for (i = 0; i < n; i++)`: i + 1 only where i < n held, so no wider than n, where the plain rule
+	// widens it a bit a round to NONE)
+	function guards() {
+		for (b in f.blocks) {
+			if (b.preds.length != 1) continue;
+			var t = b.preds[0].term();
+			if (t == null || t.op != Br || t.a < 0 || t.targets[0] == t.targets[1]) continue;
+			var yes = t.targets[0] == b;
+			var c = vals[t.a];
+			while (c.op == Cmp && (c.imm == (CEq : Int) || c.imm == (CNe : Int)) && c.b >= 0 && vals[c.b].op == Const
+				&& vals[c.b].sym == null && vals[c.b].imm == 0 && c.a >= 0 && vals[c.a].op == Cmp) {
+				if (c.imm == (CEq : Int)) yes = !yes;
+				c = vals[c.a];
+			}
+			if (c.op != Cmp || c.a < 0 || c.b < 0) continue;
+			// (only the true side: false holds for NaN too)
+			if (!yes) continue;
+			var cond:Cond = c.imm;
+			var x = -1, bound = -1;
+			switch cond {
+				case FLt | FLe:
+					x = c.a;
+					bound = c.b;
+				case FGt | FGe:
+					x = c.b;
+					bound = c.a;
+				case _:
+			}
+			if (x < 0) continue;
+			var l = below.get(root(x));
+			if (l == null) below.set(root(x), l = []);
+			l.push({b: b, bound: bound});
+		}
+	}
+
+	// the bound of a guard on x that dominates block b (-1: none)
+	function guarded(x:Int, b:MBlock):Int {
+		var l = below.get(root(x));
+		if (l == null) return -1;
+		if (cfg == null) {
+			cfg = f.cfg();
+			cfg.dom();
+		}
+		var bi = cfg.index(b);
+		for (g in l) {
+			var gi = cfg.index(g.b);
+			if (gi >= 0 && bi >= 0 && cfg.dominates(gi, bi) && bits[root(g.bound)] != NONE) return g.bound;
+		}
+		return -1;
 	}
 
 	static inline function max(a:Int, b:Int):Int
