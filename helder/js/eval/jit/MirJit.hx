@@ -639,6 +639,14 @@ class MirJit {
 		comp.flipped = true;
 	}
 
+	// (a field site no read has reached yet)
+	static function unseen(b:Code, ci:Int):Bool {
+		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+		if (!Std.isOfType(c, Sites.Site)) return false;
+		var s:Sites.Site = c;
+		return s.found.length == 0 && s.ownShape == Shapes.none;
+	}
+
 	static inline function flipped(b:Code, pc:Int):Bool {
 		return b.mirFlips != null && b.mirFlips.indexOf(pc) >= 0;
 	}
@@ -2405,7 +2413,14 @@ class MirJit {
 						sp++;
 					case JsOp.get_field:
 						var ci = code[p + 1];
-						if (!curIsRef[lc + sp - 1] || (!siteShapes.exists(ci) && !siteDom.exists(ci))) {
+						if (!loop && unseen(b, ci)) {
+							// (as get_loc_field's: a read that never ran, a bail)
+							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							var cont = mf.newBlock();
+							br(curB, cmp(curB, CNe, undefP, i64Const(curB, 0)), makeBail(p, sp), cont);
+							curB = cont;
+							writeVar(lc + sp - 1, undefP, true);
+						} else if (!curIsRef[lc + sp - 1] || (!siteShapes.exists(ci) && !siteDom.exists(ci))) {
 							var bRefsP2 = emitMirStep(JsOp.get_field, p, lc + sp, lc + sp - 1);
 							var outSlot = lc + sp - 1;
 							var wantR = wantRefNext(next, sp, curIsRef);
@@ -3072,7 +3087,16 @@ class MirJit {
 						}
 					case JsOp.get_loc_field | JsOp.get_this_field:
 						var ci = op == JsOp.get_loc_field ? code[p + 2] : code[p + 1];
-						if (!siteShapes.exists(ci) && !siteDom.exists(ci)) {
+						if (!loop && unseen(b, ci)) {
+							// (a read that never ran, without a loop: a bail where it runs, so the function can stay a leaf;
+							// its leaf dropped after its bails and compiled again with what the read saw)
+							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							var cont = mf.newBlock();
+							br(curB, cmp(curB, CNe, undefP, i64Const(curB, 0)), makeBail(p, sp), cont);
+							curB = cont;
+							writeVar(lc + sp, undefP, true);
+							sp++;
+						} else if (!siteShapes.exists(ci) && !siteDom.exists(ci)) {
 							var liveTotal = lc + sp;
 							var bRefsP2 = emitMirStep(op, p, liveTotal, liveTotal);
 							var wantR = wantRefNext(next, sp + 1, curIsRef);
@@ -3099,7 +3123,14 @@ class MirJit {
 						}
 					case JsOp.put_field:
 						var ci = code[p + 1];
-						if (!curIsRef[lc + sp - 2] || !siteShapes.exists(ci)) {
+						if (!loop && unseen(b, ci)) {
+							// (as get_loc_field's: a write that never ran, a bail before it)
+							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							var cont = mf.newBlock();
+							br(curB, cmp(curB, CNe, undefP, i64Const(curB, 0)), makeBail(p, sp), cont);
+							curB = cont;
+							sp -= 2;
+						} else if (!curIsRef[lc + sp - 2] || !siteShapes.exists(ci)) {
 							emitMirStep(JsOp.put_field, p, lc + sp, lc + sp - 2);
 							sp -= 2;
 						} else {
