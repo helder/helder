@@ -81,6 +81,13 @@ once('compile-cost', () => {
   return file
 }
 
+// (the median, not the least: a tier that lands during the last sample alone
+// shows in the least as if it ran the whole time)
+function median(xs) {
+  const s = [...xs].sort((a, b) => a - b)
+  return s[s.length >> 1]
+}
+
 function run(cmd, args) {
   const t0 = performance.now()
   const res = spawnSync(cmd, args, {encoding: 'utf8', maxBuffer: 1 << 26})
@@ -89,7 +96,7 @@ function run(cmd, args) {
   for (const line of (res.stderr ?? '').split('\n')) {
     if (!line.startsWith('__TIME__ ')) continue
     const {warmup, times: t} = JSON.parse(line.slice(9))
-    times.push(Math.min(...t.slice(warmup)))
+    times.push(median(t.slice(warmup)))
   }
   const err = (res.stderr ?? '').split('\n')
     .filter(l => l && !l.startsWith('__TIME__ ')).join('\n')
