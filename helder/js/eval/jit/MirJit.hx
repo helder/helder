@@ -2474,8 +2474,16 @@ class MirJit {
 				curB = r.blk;
 				return r.val;
 			}
+			// (a reference there, a read of a site only some of whose shapes hold numbers: unboxed, a bail where it is none)
+			function readNum(v:Int):Int {
+				var x = readVar(v);
+				if (!curIsRef[v]) return x;
+				var ub = unboxNum(curB, x, makeBail(p, sp));
+				curB = ub.blk;
+				return ub.val;
+			}
 			function readI32(v:Int):Int {
-				return curI32[v] >= 0 ? curI32[v] : toI32(readVar(v), makeBail(p, sp));
+				return curI32[v] >= 0 ? curI32[v] : toI32(readNum(v), makeBail(p, sp));
 			}
 			var terminated = false;
 			while (p < len && !terminated) {
@@ -2712,7 +2720,7 @@ class MirJit {
 						writeVar(lc + sp - 1, bin(curB, FDiv, F64, a, bv), false);
 					case JsOp.mod:
 						var bail = makeBail(p, sp);
-						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						var a = readNum(lc + sp - 2), bv = readNum(lc + sp - 1);
 						sp--;
 						// Fast exact integer/small-quotient mod: q = trunc(a / b), res = a - q * b (bail on b == 0 or |q| >= 2^31)
 						var nzBlk = mf.newBlock();
@@ -2727,15 +2735,15 @@ class MirJit {
 						curB = okQ;
 						writeVar(lc + sp - 1, bin(curB, FSub, F64, a, bin(curB, FMul, F64, qf, bv)), false);
 					case JsOp.neg:
-						writeVar(lc + sp - 1, un(curB, FNeg, F64, readVar(lc + sp - 1)), false);
+						writeVar(lc + sp - 1, un(curB, FNeg, F64, readNum(lc + sp - 1)), false);
 					case JsOp.plus:
-						// already F64
+						if (curIsRef[lc + sp - 1]) writeVar(lc + sp - 1, readNum(lc + sp - 1), false);
 					case JsOp.inc:
-						writeVar(lc + sp - 1, bin(curB, FAdd, F64, readVar(lc + sp - 1), f64Const(curB, 1.0)), false);
+						writeVar(lc + sp - 1, bin(curB, FAdd, F64, readNum(lc + sp - 1), f64Const(curB, 1.0)), false);
 					case JsOp.dec:
-						writeVar(lc + sp - 1, bin(curB, FSub, F64, readVar(lc + sp - 1), f64Const(curB, 1.0)), false);
+						writeVar(lc + sp - 1, bin(curB, FSub, F64, readNum(lc + sp - 1), f64Const(curB, 1.0)), false);
 					case JsOp.post_inc | JsOp.post_dec:
-						var oldV = readVar(lc + sp - 1);
+						var oldV = readNum(lc + sp - 1);
 						var newV = bin(curB, op == JsOp.post_inc ? FAdd : FSub, F64, oldV, f64Const(curB, 1.0));
 						writeVar(lc + sp - 1, oldV, false);
 						writeVar(lc + sp, newV, false);
