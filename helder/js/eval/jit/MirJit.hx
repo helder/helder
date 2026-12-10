@@ -1276,14 +1276,18 @@ class MirJit {
 				case JsOp.get_field | JsOp.get_field2 | JsOp.put_field | JsOp.get_length | JsOp.get_array_el | JsOp.put_array_el | JsOp.call | JsOp.call_method:
 					return true;
 				case _:
-					// Check if this element is used as the callee of a subsequent JsOp.call (e.g. subs[i](value)!)
+					// Check if this element is used as the callee of a subsequent JsOp.call (e.g. subs[i](value)!), or the
+					// object a later field or element op reads or writes (bodies[0].vx = -px / m)
 					var scan = nextPc;
-					var steps = 0;
-					while (scan < len && steps++ < 6) {
+					var steps = 0, at = spAfter - 1;
+					while (scan < len && steps++ < 10) {
 						var sop = code[scan];
 						var ssp = spAt[scan];
 						if (ssp < spAfter) break;
-						if ((sop == JsOp.call || sop == JsOp.call_method || sop == JsOp.call_constructor) && ssp - code[scan + 1] - 1 == spAfter - 1) return true;
+						if ((sop == JsOp.call || sop == JsOp.call_method || sop == JsOp.call_constructor) && ssp - code[scan + 1] - 1 == at) return true;
+						if ((sop == JsOp.get_field || sop == JsOp.get_field2 || sop == JsOp.get_length) && ssp - 1 == at) return true;
+						if ((sop == JsOp.put_field || sop == JsOp.get_array_el || sop == JsOp.get_array_el2) && ssp - 2 == at) return true;
+						if (sop == JsOp.put_array_el && ssp - 3 == at) return true;
 						if (sop == JsOp.goto_ || sop == JsOp.if_false || sop == JsOp.if_true || sop == JsOp.cmp_jump || sop == JsOp.return_ || sop == JsOp.return_undef) break;
 						scan += 1 + JsOp.SIZE[sop];
 					}

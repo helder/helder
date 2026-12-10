@@ -8151,6 +8151,7 @@ class SlotsJit {
 		}
 		t.entry = JitMem.emitWords(words);
 		if (JitTrace.wants(b)) {
+			JitTrace.code(b, 'bytecode', JitTrace.bytecode(b));
 			var hex = new StringBuf();
 			for (w in words) for (k in 0...4) hex.add(StringTools.hex((w >>> (k * 8)) & 255, 2).toLowerCase());
 			JitTrace.code(b, 'slots@${t.entry.toI64()}', hex.toString());
