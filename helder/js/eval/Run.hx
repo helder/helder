@@ -368,11 +368,11 @@ class Run {
 	public static inline var PUSH = 3;
 	public static inline var POP = 4;
 	public static inline var CHAR_CODE_AT = 5;
-	static inline var MAP_GET = 6;
+	public static inline var MAP_GET = 6;
 	static inline var MAP_HAS = 7;
 	static inline var MAP_SET = 8;
 	static inline var SET_HAS = 9;
-	static inline var SET_ADD = 10;
+	public static inline var SET_ADD = 10;
 	public static inline var HAS_OWN = 11;
 	public static inline var IS = 12;
 	public static inline var IS_ARRAY = 13;
@@ -404,7 +404,7 @@ class Run {
 	static inline var KEYS = 42;
 	static inline var ASSIGN = 43;
 	static inline var TEST = 44;
-	static inline var MAP_DELETE = 45;
+	public static inline var MAP_DELETE = 45;
 	static inline var SET_DELETE = 46;
 
 	static inline function mapOp(id:Int):Bool
@@ -615,6 +615,13 @@ class Run {
 		var r:Dynamic = if (id == TEST) try call() catch (_:Dynamic) return false else call();
 		storeVal(S, N, T, dst, r);
 		return true;
+	}
+
+	// (SlotsJit's call stub's for a method whose fast number is a Map's or a Set's)
+	public static function jitMap(argc:Int, argStart:Int):Bool {
+		if (fastFor != Builtins.ArrayProto) return false;
+		var jfn:JsFunction = cast Slots.refs[argStart - 1];
+		return runMap(jfn.fast, Slots.refs, argc, argStart, argStart - 2, true);
 	}
 
 	// (a Map's or a Set's, by a string or an integer)

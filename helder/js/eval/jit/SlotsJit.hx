@@ -548,7 +548,8 @@ class SlotsJit {
 	// (the last bail of a leaf entered directly: its status and its function's info, for dropLeaf's flip)
 	static inline var RT_LEAF_BAIL_ST = 77;
 	static inline var RT_LEAF_BAIL_INFO = 78;
-	static inline var RT_COUNT = 79;
+	static inline var RT_H_MAP = 79;
+	static inline var RT_COUNT = 80;
 
 	// The shared roots at X26: [undef, UNINIT, globalObject, frames, currentRealm, Shapes.string, StringProto, lookupMeta,
 	// lookupKeys, ArrayProto, ObjectProto, Shapes.object, "", typeof's answers from SH_TYPEOF, an array iterator's next]
@@ -866,6 +867,7 @@ class SlotsJit {
 		rt[RT_H_GET_LENGTH] = Mem.sym("sj_get_length");
 		rt[RT_H_CALL] = Mem.sym("sj_call");
 		rt[RT_H_CALL_METHOD] = Mem.sym("sj_call_method");
+		rt[RT_H_MAP] = Mem.sym("sj_map");
 		rt[RT_H_CALL_CTOR] = Mem.sym("sj_call_ctor");
 		rt[RT_H_BINOP] = Mem.sym("sj_binop");
 		rt[RT_H_UNOP] = Mem.sym("sj_unop");
@@ -4268,6 +4270,16 @@ class SlotsJit {
 
 		a.bind(notBoundLbl);
 		a.ldrWByte(Arm64.X11, Arm64.X10, offFnFast);
+		var mapLbl = a.newLabel();
+		if (isMethod && !isCtor) {
+			// (a Map's or a Set's get, has, set, add and delete: Run.runMap at once, not through sj_call_method)
+			a.subXImm(Arm64.X12, Arm64.X11, Run.MAP_GET);
+			a.cmpWImm(Arm64.X12, Run.SET_ADD - Run.MAP_GET + 1);
+			a.bCond(Arm64.COND_CC, mapLbl);
+			a.subXImm(Arm64.X12, Arm64.X11, Run.MAP_DELETE);
+			a.cmpWImm(Arm64.X12, 2);
+			a.bCond(Arm64.COND_CC, mapLbl);
+		}
 		var notIsArrayLbl = a.newLabel(), boolLbl = a.newLabel(), pureLbl = a.newLabel();
 		a.cmpWImm(Arm64.X11, Run.IS);
 		a.bCond(Arm64.COND_CC, notIsArrayLbl);
@@ -4815,6 +4827,17 @@ class SlotsJit {
 			a.ret();
 		}
 
+		if (isMethod && !isCtor) {
+			a.bind(mapLbl);
+			a.movX(Arm64.X3, Arm64.X2);
+			a.movX(Arm64.X2, Arm64.X1);
+			a.movX(Arm64.X1, Arm64.X0);
+			a.movX(Arm64.X0, Arm64.X23);
+			a.movW(Arm64.X4, Arm64.X28);
+			a.ldrX(Arm64.X15, Arm64.X24, RT_H_MAP);
+			a.br(Arm64.X15);
+		}
+
 		// Slow path: tail-call sj_call / sj_call_method / sj_call_ctor_nf(f, argc, argStartSlot, pc)
 		a.bind(slowLbl);
 		if (isMethod && !isCtor) {
@@ -5334,6 +5357,12 @@ class SlotsJit {
 		f.pc = pc;
 		f.sp = f.base + argStartSlot - 1;
 		Run.jitSlotsCall(f, argc, f.base + argStartSlot, pc, false);
+	}
+
+	@:keep @:hxmc.export("sj_map")
+	static function hjMap(meta:Ptr, argc:Int, argStartSlot:Int, pc:Int, base:Int):Void {
+		if (Run.jitMap(argc, base + argStartSlot)) return;
+		hjCallMethod(meta, argc, argStartSlot, pc, base);
 	}
 
 	@:keep @:hxmc.export("sj_call_method")
