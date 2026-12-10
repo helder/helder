@@ -745,7 +745,11 @@ class MirJit {
 		var op = b.code[pc];
 		switch op {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add:
-			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
+			case JsOp.get_field | JsOp.get_field2:
+			// (a put of a number a read before it took for a ref: -1 - pc, the read's value a number the next time)
+			case JsOp.put_field:
+				var flips = b.mirFlips ?? [];
+				if (sp >= 1 && Slots.tags[f.base + b.localCount + sp - 1] && flips.indexOf(-1 - pc) < 0) b.mirFlips = flips.concat([-1 - pc]);
 			case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
 				var arr:Dynamic = f.S[f.base + (op == JsOp.get_loc_array_el ? b.code[pc + 1] : b.localCount + sp - 2)];
 				if (!Std.isOfType(arr, JsArray)) return;
@@ -1119,6 +1123,8 @@ class MirJit {
 				case JsOp.drop | JsOp.nip:
 					if (sp < (op == JsOp.nip ? 2 : 1)) return null;
 					if (!enq(next, sp - 1)) return null;
+				case JsOp.to_object:
+					if (sp < 1 || !enq(next, sp)) return null;
 				case JsOp.dup | JsOp.dup1:
 					if (sp < (op == JsOp.dup1 ? 2 : 1)) return null;
 					if (!enq(next, sp + 1)) return null;
@@ -1380,7 +1386,10 @@ class MirJit {
 						// Peek consumer if locTy[s] is still unknown
 						if (locTy[s] == TY_UNK && next < len) {
 							switch code[next] {
-								case JsOp.get_field | JsOp.get_field2 | JsOp.get_length | JsOp.call:
+								// (before a call only its callee where it takes no arguments, else its last argument)
+								case JsOp.get_field | JsOp.get_field2 | JsOp.get_length:
+									locTy[s] = TY_REF; curStk[sp] = TY_REF; changed = true;
+								case JsOp.call if (code[next + 1] == 0):
 									locTy[s] = TY_REF; curStk[sp] = TY_REF; changed = true;
 								case JsOp.sub | JsOp.mul | JsOp.div | JsOp.mod | JsOp.and | JsOp.or | JsOp.xor | JsOp.shl | JsOp.sar | JsOp.shr | JsOp.neg | JsOp.inc | JsOp.dec | JsOp.post_inc | JsOp.post_dec | JsOp.not | JsOp.lt | JsOp.lte | JsOp.gt | JsOp.gte | JsOp.cmp_jump:
 									locTy[s] = TY_NUM; curStk[sp] = TY_NUM; changed = true;
@@ -1473,6 +1482,8 @@ class MirJit {
 						curStk[sp] = curStk[sp - 1];
 					case JsOp.swap:
 						var t = curStk[sp - 2]; curStk[sp - 2] = curStk[sp - 1]; curStk[sp - 1] = t;
+					case JsOp.to_object:
+						curStk[sp - 1] = TY_REF;
 					case JsOp.nip:
 						curStk[sp - 2] = curStk[sp - 1];
 					case JsOp.dup1:
@@ -2458,6 +2469,11 @@ class MirJit {
 						store(curB, refObj, nv, SlotsJit.offRefN, 8, Opt.MFieldAt + 3);
 					case JsOp.drop:
 						sp--;
+					case JsOp.to_object:
+						// (an object is itself: what destructuring reads from; anything else a bail, Lib.toObject's to box
+						// or throw)
+						if (!curIsRef[lc + sp - 1]) return rej('${b.name}:to_object');
+						curB = guardJsObj(curB, readVar(lc + sp - 1), makeBail(p, sp));
 					case JsOp.nip:
 						var v = readVar(lc + sp - 1);
 						var r = curIsRef[lc + sp - 1];
@@ -2714,7 +2730,7 @@ class MirJit {
 							// (a body's object: SlotsJit's stubGetField, a dictionary's or many shapes' as the slots code reads them)
 							var via = curIsRef[lc + sp - 1] ? [BODY_OBJ | SlotsJit.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp - 1, next] : null;
 							var outSlot = lc + sp - 1;
-							var wantR = wantRefNext(next, sp, curIsRef);
+							var wantR = wantRefNext(next, sp, curIsRef) && !(next < len && code[next] == JsOp.put_field && flipped(b, -1 - next));
 							// (a body's ref read: the site's own shape first, as stubGetField does, a dictionary's too; a
 							// number boxed there, another shape or a getter a bail, or the stub where one flipped it, its
 							// refs merged after)
