@@ -8488,8 +8488,8 @@ class SlotsJit {
 				Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~24);
 				Mem.setPtr(comp.info, 40, Ptr.nil());
 				var e:Null<MirEntry> = comp.mirEntry;
-				// (what the bails taught it: compile again, a few times at most)
-				if (mir.flipped && e != null && e.mir == mir && b.mirRecompiles < 3) {
+				// (what the bails taught it, the feedback the slots code gathered meanwhile: compile again, a few times at most)
+				if (e != null && e.mir == mir && b.mirRecompiles < 3) {
 					b.mirRecompiles++;
 					e.tried = false;
 					e.mir = null;
