@@ -9213,7 +9213,8 @@ class SlotsJit {
 		var st:I64 = MirJit.callLeaf(sortLeaf, refsPtr, N.ptr(cbase), Slots.tags.ptr(cbase), sortSelf, sortRefs, sortConsts);
 		if (st >= (0 : I64)) {
 			var r = st == (0 : I64) ? N[cbase] : st <= (2 : I64) ? 0.0 : Seed.numeric(StrRope.flattenIf(Mem.obj(Ptr.ofI64(st))));
-			return r > 0 ? 1 : r < 0 ? -1 : 0;
+			// (no branch on the sign: a sort's comparisons go either way at random)
+			return (r > 0 ? 1 : 0) - (r < 0 ? 1 : 0);
 		}
 		leafBail(sortComp.info, st);
 		var bails = Mem.getI32(sortComp.info, 36) + 1;
