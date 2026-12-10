@@ -72,6 +72,10 @@ class Compiled {
 	public final linear:Null<Array<helder.js.RegexMatcher.CharSet>>;
 	public final linearMin:Null<Array<Int>>;
 	public final linearMax:Null<Array<Int>>;
+	// (and \b, its set the word characters and its max BOUNDARY, and literal alternatives, optional where their min is 0:
+	// the one step tried each way, the steps after it from there; null where linear has neither)
+	final linearAlts:Null<Array<Array<String>>>;
+	static inline var BOUNDARY = -2;
 	// (linear's pattern starts with ^ or ends with $, not multiline)
 	final linearStart:Bool;
 	final linearEnd:Bool;
@@ -177,10 +181,12 @@ class Compiled {
 			linear = [for (st in steps) new helder.js.RegexMatcher.CharSet(st.ranges)];
 			linearMin = [for (st in steps) st.min];
 			linearMax = [for (st in steps) st.max];
+			linearAlts = Lambda.exists(steps, st -> st.alts != null || st.max == BOUNDARY) ? [for (st in steps) st.alts] : null;
 		} else {
 			linear = null;
 			linearMin = null;
 			linearMax = null;
+			linearAlts = null;
 		}
 		#if (target.name == "hxmc")
 		fastLut = fastSet != null ? nibbles(fastSet) : null;
@@ -202,7 +208,27 @@ class Compiled {
 		case _: false;
 	}
 
-	static function linearSteps(n:RxNode, edges:Array<Bool>):Null<Array<{ranges:Array<Int>, min:Int, max:Int}>> {
+	// (an alternation's options where each is a string of characters, its first characters as pairs in firsts)
+	static function literals(n:RxNode, firsts:Array<Int>):Null<Array<String>> {
+		var options = switch n {
+			case RGroup(-1, RAlt(options)): options;
+			case RGroup(-1, x): [x];
+			case _: return null;
+		}
+		var out = [];
+		for (o in options) {
+			var buf = new StringBuf();
+			if (!literalPrefix(o, buf)) return null;
+			var t = buf.toString();
+			if (t.length == 0) return null;
+			out.push(t);
+			firsts.push(t.charCodeAt(0));
+			firsts.push(t.charCodeAt(0));
+		}
+		return out;
+	}
+
+	static function linearSteps(n:RxNode, edges:Array<Bool>):Null<Array<{ranges:Array<Int>, min:Int, max:Int, alts:Array<String>}>> {
 		var items = switch n {
 			case RSeq(items): items;
 			case RGroup(-1, RSeq(items)): items;
@@ -217,20 +243,29 @@ class Compiled {
 				case REnd(false) if (i == items.length - 1):
 					edges[1] = true;
 					continue;
-				case RChar(c) if (c < 0xd800): {ranges: [c, c], min: 1, max: 1};
-				case RSet(ranges) if (ranges.length > 0 && ranges[ranges.length - 1] < 0xd800): {ranges: ranges, min: 1, max: 1};
-				case RRepeat(RChar(c), min, max, greedy, _, _) if (c < 0xd800 && (greedy || min == max)): {ranges: [c, c], min: min, max: max};
+				case RChar(c) if (c < 0xd800): {ranges: [c, c], min: 1, max: 1, alts: null};
+				case RSet(ranges) if (ranges.length > 0 && ranges[ranges.length - 1] < 0xd800): {ranges: ranges, min: 1, max: 1, alts: null};
+				case RRepeat(RChar(c), min, max, greedy, _, _) if (c < 0xd800 && (greedy || min == max)): {ranges: [c, c], min: min, max: max, alts: null};
 				case RRepeat(RSet(ranges), min, max, greedy, _, _) if (ranges.length > 0 && ranges[ranges.length - 1] < 0xd800
-					&& (greedy || min == max)): {ranges: ranges, min: min, max: max};
+					&& (greedy || min == max)): {ranges: ranges, min: min, max: max, alts: null};
+				case RWord(false, word) if (word.length > 0 && word[word.length - 1] < 0xd800): {ranges: word, min: 0, max: BOUNDARY, alts: null};
+				case RRepeat(x, 0, 1, true, _, _):
+					var firsts = [], alts = literals(x, firsts);
+					alts == null ? null : {ranges: firsts, min: 0, max: 1, alts: alts};
+				case RGroup(-1, _):
+					var firsts = [], alts = literals(items[i], firsts);
+					alts == null ? null : {ranges: firsts, min: 1, max: 1, alts: alts};
 				case _: null;
 			};
 			if (st == null) return null;
 			steps.push(st);
 		}
+		// (a \b after a repeat whose set's characters are all word ones or none: never between two of them)
 		for (i in 0...steps.length)
-			if (steps[i].min != steps[i].max)
+			if (steps[i].min != steps[i].max && steps[i].alts == null && steps[i].max != BOUNDARY)
 				for (j in i + 1...steps.length)
-					if (meets(steps[i].ranges, steps[j].ranges)) return null;
+					if (steps[j].max == BOUNDARY ? meets(steps[i].ranges, steps[j].ranges) && !covers(steps[j].ranges, steps[i].ranges)
+						: meets(steps[i].ranges, steps[j].ranges)) return null;
 		return steps;
 	}
 
@@ -581,6 +616,7 @@ class Compiled {
 			#end
 			return j - k >= fastMin ? j : -1;
 		}
+		if (linearAlts != null) return linearStart && k != 0 ? -1 : linearFrom(s, 0, k);
 		if (linear != null) {
 			var n = s.length, j = k;
 			if (linearStart && k != 0) return -1;
@@ -597,6 +633,34 @@ class Compiled {
 			return linearEnd && j != n ? -1 : j;
 		}
 		return matcher.matchInPlace(s, k) ? matcher.capEnd() : -1;
+	}
+
+	// (linear's steps from i on at j: where they end, -1 where they fail)
+	function linearFrom(s:String, i:Int, j:Int):Int {
+		var n = s.length;
+		while (i < linear.length) {
+			var set = linear[i], min = linearMin[i], max = linearMax[i], alts = linearAlts[i];
+			if (alts != null) {
+				for (a in alts) if (Strings.at(s, a, j)) {
+					var end = linearFrom(s, i + 1, j + a.length);
+					if (end >= 0) return end;
+				}
+				if (min > 0) return -1;
+			} else if (max == BOUNDARY) {
+				var before = j > 0 && set.has(StringTools.fastCodeAt(s, j - 1)), after = j < n && set.has(StringTools.fastCodeAt(s, j));
+				if (before == after) return -1;
+			} else {
+				var end = max < 0 || j + max > n ? n : j + max, from = j;
+				#if (target.name == "hxmc")
+				j = max == 1 ? span(s, j, end, set, null) : span(s, j, end, set, linearLuts[i]);
+				#else
+				j = span(s, j, end, set, null);
+				#end
+				if (j - from < min) return -1;
+			}
+			i++;
+		}
+		return linearEnd && j != n ? -1 : j;
 	}
 
 	public function attempt(s:String, k:Int):Null<Array<Int>> {
@@ -706,6 +770,8 @@ class Regex {
 
 	// RegExpBuiltinExec: the match object (array with index, input, groups), or null.
 	public static function exec(r:JsRegExp, s:String):Dynamic {
+		// (no groups: the match's ends alone, no captures made)
+		if (r.compiled.groups == 0 && r.compiled.bits & INDICES == 0) return execFast(r, s) ? whole(r, s) : null;
 		var caps = execCaps(r, s);
 		return caps == null ? null : result(r, s, caps);
 	}
@@ -851,6 +917,17 @@ class Regex {
 		return g;
 	}
 
+	static function whole(r:JsRegExp, s:String):Dynamic {
+		var a = new JsArray(Builtins.ArrayProto, [s.substring(lastStart, lastEnd)]);
+		a.length = 1;
+		if (matched == null) matched = Shapes.array.with("index", 0, Shapes.KEYS, false).with("input", 0, Shapes.KEYS, false).with("groups", 0, Shapes.KEYS, false);
+		a.shape = matched;
+		a.s0 = lastStart;
+		a.s1 = s;
+		a.s2 = undef();
+		return a;
+	}
+
 	static function result(r:JsRegExp, s:String, caps:Array<Int>):Dynamic {
 		var items = captures(r, s, caps);
 		var a = new JsArray(Builtins.ArrayProto, items);
@@ -931,7 +1008,7 @@ class Regex {
 			return from(allocate(protoFrom(nt, p)), pattern, flags);
 		});
 		function method(name:String, arity:Int, fn:(Dynamic, Array<Dynamic>) -> Dynamic) Builtins.method(p, name, arity, (t, a, _) -> fn(t, a));
-		method("exec", 1, (t, a) -> exec(thisRegExp(t, "exec"), Seed.text(arg(a, 0))));
+		Builtins.fixed(p, "exec", 1, (t, a0:Dynamic, _, _) -> exec(thisRegExp(t, "exec"), Seed.text(a0)));
 		execFn = p.getOwn("exec");
 		var flags = [["hasIndices", "d"], ["global", "g"], ["ignoreCase", "i"], ["multiline", "m"], ["dotAll", "s"], ["unicode", "u"], ["unicodeSets", "v"], ["sticky", "y"]];
 		Builtins.getter(p, "source", t -> same(t, p) ? "(?:)" : escapeSource(thisRegExp(t, "source").source));

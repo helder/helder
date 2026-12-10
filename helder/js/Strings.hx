@@ -178,7 +178,7 @@ class Strings {
 	static function from(s:String, v:Dynamic):Int return Std.int(Math.max(0, Math.min(toIntegerOrInfinity(v), s.length)));
 
 	// (needle's code units at k of s: no substring made to compare)
-	static function at(s:String, needle:String, k:Int):Bool {
+	public static function at(s:String, needle:String, k:Int):Bool {
 		var m = needle.length;
 		if (k + m > s.length) return false;
 		for (i in 0...m) if (StringTools.fastCodeAt(s, k + i) != StringTools.fastCodeAt(needle, i)) return false;

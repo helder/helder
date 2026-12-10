@@ -18,3 +18,8 @@ console.log('a1b22c'.split(/^\d/), 'x$y'.replace(/y$/, 'z'), /^ab/y.test('ab'), 
 const prefixes = []
 for (const [s, n, k] of [['abc', 'ab'], ['abc', 'bc', 1], ['abc', '', 3], ['abc', 'c', 9], ['abc', 'abcd'], ['aéb', 'éb', 1], ['ab', 'b', -1]]) prefixes.push(s.startsWith(n, k), s.endsWith(n, k))
 console.log(prefixes.join())
+// \b and literal alternatives in the linear matcher: each way tried, in order
+const lin = 'a1px 22em 3% 4pxa 5p 6pt -7px- #1a2b 88 x9 _10px 11ex 12pxx 13 p x'
+for (const re of [/\b\d+(?:px|em|%)?\b/g, /\d+(?:p|px)?\b/g, /\b\d+(?:px|p)\b/g, /\d+(?:px|em)/g, /[a-z-]+\b/g,
+  /[0-9a-z]+\b/g, /\b[a-z]\b/g, /-\d+(?:px)?-/g, /\d+\B/g, /^\d+(?:px)?$/, /x\b/g, /\b(?:pt|ex)\b/g, /\d(?:p|px)x/g])
+  console.log(String(re), JSON.stringify(lin.match(re)), JSON.stringify(re.exec('12px')), re.test('5p'))
