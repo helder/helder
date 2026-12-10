@@ -29,3 +29,9 @@ for (let r = 0; r < 5; r++) {
 }
 delete Array.prototype[3]
 console.log(holes.map(x => x * 2).length, [1, 2, 3].map(x => { if (x == 2) throw 7; return x }).length)
+// map's results as numbers whatever its array holds, and back to references
+const objs = [{v: 1}, {v: 2.5}, {v: 3}]
+function sumOf(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s }
+let mapped = 0
+for (let i = 0; i < 300; i++) mapped += sumOf(objs.map(x => x.v)) + objs.map((x, k) => k == 1 ? 'k' : x.v).length
+console.log(mapped, objs.map(x => x.v), objs.map((x, k) => k == 2 ? {} : x.v), [1, , 3].map(x => x * 2))

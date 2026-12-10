@@ -481,6 +481,25 @@ class Arrays {
 					}
 					k++;
 				}
+				// (numbers kept as numbers: compiled code reads them so)
+				if (outItems.length == len) {
+					var ns = new Array<Float>();
+					ns.resize(len);
+					var all = true;
+					for (i in 0...len) {
+						var x:Dynamic = outItems[i];
+						if (!Kind.number(x)) {
+							all = false;
+							break;
+						}
+						ns[i] = x;
+					}
+					if (all) {
+						var r = new JsArray(ArrayProto, null, ns);
+						r.length = len;
+						return (r : JsObject);
+					}
+				}
 				return (out : JsObject);
 			}
 			var out = plain ? resultArray(n) : custom;

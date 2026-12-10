@@ -8594,8 +8594,9 @@ class SlotsJit {
 		var accSet = false;
 		var k = 0;
 
+		// (a map's results kept as numbers while they are, whatever its array's elements)
 		if (id == Run.MAP) {
-			if (arr.nums != null) outNums = [] else outItems = [];
+			outNums = [];
 		} else if (id == Run.FILTER) {
 			if (arr.nums != null) outNums = [] else outItems = [];
 		} else if (isReduce && argc >= 2) {
