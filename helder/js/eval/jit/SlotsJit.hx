@@ -555,7 +555,9 @@ class SlotsJit {
 	// (MirJit's, where it is built: MirJit.ensureCtx)
 	public static inline var RT_H_MIR_BAIL = 82;
 	public static inline var RT_H_MIR_STEP = 83;
-	static inline var RT_COUNT = 84;
+	public static inline var RT_STUB_BODY_CALL = 84;
+	public static inline var RT_STUB_BODY_CALL_METHOD = 85;
+	static inline var RT_COUNT = 86;
 
 	// The shared roots at X26: [undef, UNINIT, globalObject, frames, currentRealm, Shapes.string, StringProto, lookupMeta,
 	// lookupKeys, ArrayProto, ObjectProto, Shapes.object, "", typeof's answers from SH_TYPEOF, an array iterator's next]
@@ -868,6 +870,8 @@ class SlotsJit {
 		rt[RT_STUB_GET_VAR] = stubGetVar;
 		rt[RT_STUB_CALL] = stubCall;
 		rt[RT_STUB_CALL_METHOD] = stubCallMethod;
+		rt[RT_STUB_BODY_CALL] = stubCall.add(bodyCallAt[0]);
+		rt[RT_STUB_BODY_CALL_METHOD] = stubCallMethod.add(bodyCallAt[1]);
 		rt[RT_STUB_CALL_CTOR] = stubCallCtor;
 		rt[RT_H_CALL_CTOR_NF] = Mem.sym("sj_call_ctor_nf");
 		rt[RT_H_GET_FIELD] = Mem.sym("sj_get_field");
@@ -3822,6 +3826,9 @@ class SlotsJit {
 
 	// isCtor: `new fn(args)`, [fn, newTarget, args] (a plain function as its own newTarget, `this` a new object of
 	// its prototype, what it returns where that is an object)
+	// (the byte offsets of stubCall's and stubCallMethod's entries for a MirJit body's call to a body it knows)
+	static final bodyCallAt = [0, 0];
+
 	static function emitStubCall(isMethod:Bool, isCtor = false):Ptr {
 		var a = new Arm64();
 		var slowLbl = a.newLabel();
@@ -4967,6 +4974,34 @@ class SlotsJit {
 		a.movW(Arm64.X4, Arm64.X28);
 		a.ldrX(Arm64.X15, Arm64.X24, isCtor ? RT_H_CALL_CTOR_NF : isMethod ? RT_H_CALL_METHOD : RT_H_CALL);
 		a.br(Arm64.X15);
+
+		// (a MirJit body's call to a strict function with as many arguments as it has, its function's checked there:
+		// X0 = dstSlot, X1 = argStartSlot, X2 = pc, X3 = its info, X4 = the function)
+		if (!isCtor) {
+			var directLbl = a.newLabel();
+			a.bind(directLbl);
+			a.movX(Arm64.X17, Arm64.X0);
+			a.movX(Arm64.X14, Arm64.X3);
+			a.movX(Arm64.X10, Arm64.X4);
+			a.ldrXByte(Arm64.X11, Arm64.X10, offFnCode);
+			a.ldrXByte(Arm64.X12, Arm64.X11, offClosureCode);
+			a.ldrW(Arm64.X0, Arm64.X14, 4); // argCount at +16
+			a.ldrW(Arm64.X15, Arm64.X14, 7); // flags at +28
+			// (its countdown to MirJit, as the checks' path counts it)
+			var budgetOkLbl = a.newLabel();
+			a.ldrW(Arm64.X6, Arm64.X14, 8);
+			a.cbzW(Arm64.X6, budgetOkLbl);
+			a.subsWImm(Arm64.X6, Arm64.X6, CALL_UNITS);
+			a.strW(Arm64.X6, Arm64.X14, 8);
+			a.bCond(Arm64.COND_LE, slowLbl);
+			a.bind(budgetOkLbl);
+			if (isMethod) {
+				a.subXImm(Arm64.X6, Arm64.X1, 2);
+				a.ldrXIdx(Arm64.X4, Arm64.X19, Arm64.X6);
+			} else a.ldrX(Arm64.X4, Arm64.X26, 0);
+			a.b(haveSelfLbl);
+			bodyCallAt[isMethod ? 1 : 0] = a.offsetOf(directLbl);
+		}
 
 		var words = a.finish();
 		return words == null ? Ptr.nil() : JitMem.emitWords(words);

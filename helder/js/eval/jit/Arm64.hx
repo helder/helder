@@ -102,6 +102,11 @@ class Arm64 {
 		labelPos[label] = code.length;
 	}
 
+	// (a bound label's byte offset from the start)
+	public function offsetOf(label:Int):Int {
+		return labelPos[label] * 4;
+	}
+
 	public function finish():Null<Array<Int>> {
 		if (failed) return null;
 		var i = 0, n = fixups.length;

@@ -3637,6 +3637,36 @@ class MirJit {
 						}
 						store(curB, pCtx.id, i64Const2(curB, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
 						store(curB, pCtx.id, i64Const2(curB, maskHi0, 0), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
+						// (a body's call to the strict function it has called with as many arguments as it takes: the stub
+						// entered past its checks where the function's code is that one's, in this realm)
+						var directJoin:Null<MBlock> = null;
+						var known:Null<Code> = body && callKind <= 1 && b.callTargets != null ? b.callTargets.get(p) : null;
+						var knownSc:Null<SlotsJit.SlotsCompiled> = known != null && known != Code.POLY_CALLEE && known.jitState == 5 ? cast known.jitEntry : null;
+						if (knownSc != null && Mem.getI32(knownSc.info, 28) & 3 == 2 && known.argCount == argcCall && !known.isClassConstructor
+							&& curIsRef[argStartSlot - 1] && (callKind == 0 || curIsRef[argStartSlot - 2])) {
+							var fnV = readVar(argStartSlot - 1);
+							var fast = mf.newBlock(), slow = mf.newBlock(), isFn = mf.newBlock(), hasCode = mf.newBlock();
+							directJoin = mf.newBlock();
+							br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), isFn, slow);
+							var tf = load(isFn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(isFn, ZExt, I64, load(isFn, I32, fnV, -8, 2, Opt.MConst)), 1);
+							var cl = mf.newBlock();
+							br(isFn, cmp(isFn, CNe, bin(isFn, And, I32, tf, i32Const(isFn, 4)), i32Const(isFn, 0)), cl, slow); // TF_FN
+							var clV = load(cl, I64, fnV, SlotsJit.offFnCode, 8, Opt.MConst);
+							br(cl, cmp(cl, CNe, clV, i64Const(cl, 0)), hasCode, slow);
+							var infoV = load(hasCode, I64, load(hasCode, I64, clV, SlotsJit.offClosureCode, 8, Opt.MConst), SlotsJit.offCodeJitInfo, 8, Opt.MCallOnly);
+							var info:I64 = knownSc.info.toI64();
+							var sameInfo = cmp(hasCode, CEq, infoV, i64Const2(hasCode, info.toInt(), (info >>> 32).toInt()));
+							var sameRealm = cmp(hasCode, CEq, load(hasCode, I64, clV, SlotsJit.offClosureRealm, 8, Opt.MConst), load(hasCode, I64, pRoots, 32, 8, Opt.MCallOnly));
+							var notProxy = cmp(hasCode, CEq, bin(hasCode, And, I32, load(hasCode, I32, fnV, SlotsJit.offObjBits, 4, Opt.MFieldAt + 6), i32Const(hasCode, 1 << SlotsJit.proxyBit)), i32Const(hasCode, 0));
+							br(hasCode, cmp(hasCode, CNe, bin(hasCode, And, I32, bin(hasCode, And, I32, sameInfo, sameRealm), notProxy), i32Const(hasCode, 0)), fast, slow);
+							var stubAt:I64 = Mem.getPtr(SlotsJit.rtTable, (callKind == 1 ? SlotsJit.RT_STUB_BODY_CALL_METHOD : SlotsJit.RT_STUB_BODY_CALL) * 8).toI64();
+							var fc = emit(fast, Call, Void);
+							fc.a = i64Const2(fast, stubAt.toInt(), (stubAt >>> 32).toInt());
+							fc.args = Vector.fromArrayCopy([i32Const(fast, dstSlot), i32Const(fast, argStartSlot), i32Const(fast, next), i64Const2(fast, info.toInt(), (info >>> 32).toInt()), fnV]);
+							fc.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.I64, MTy.I64]);
+							jmp(fast, directJoin);
+							curB = slow;
+						}
 						// Indirect call to mir_call(argc, argStartSlot, pc, kind, liveTotal)
 						var fnPtr = load(curB, I64, pCtx.id, CTX_MIR_CALL, 8, Opt.MConst);
 						var callIns = emit(curB, Call, I32);
@@ -3655,6 +3685,10 @@ class MirJit {
 							case 2: [SlotsJit.RT_STUB_CALL_CTOR, argcCall, argStartSlot, next];
 							case _: [BODY_STEP, 0, argcCall, argStartSlot, next, callKind];
 						});
+						if (directJoin != null) {
+							jmp(curB, directJoin);
+							curB = directJoin;
+						}
 						var okCall = mf.newBlock(), throwBlk = mf.newBlock();
 						throwBlk.cold = true;
 						ret(throwBlk, i64Const(throwBlk, -2));
