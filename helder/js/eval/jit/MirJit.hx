@@ -189,6 +189,23 @@ class MirJit {
 	static var mathAbsFn:Dynamic = null;
 	static var mathLookedUp = false;
 
+	// a leaf entered as compiled callers enter it (SlotsJit's call stub): its arguments in place from refs, nums and
+	// tags on, its status as the stub sees it (< 0 a bail before any write)
+	public static function callLeaf(comp:Dynamic, refs:Ptr, nums:Ptr, tags:Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):I64 {
+		var c:MirCompiled = cast comp, ctx = mirLeafCtxBase;
+		if (ctx.isNull() || c.entry.isNull()) return (-1 : I64);
+		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CC_REFS, ccRefs != null ? Mem.addr(ccRefs) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CONSTS, consts != null ? Mem.addr(consts) : Ptr.nil());
+		var st:I64 = JitCall.call6Fast(c.entry, refs, nums, tags, c.numConsts, ctx.toI64(), (0 : I64));
+		if (st == (-2 : I64)) {
+			var err:Dynamic = thrownError;
+			thrownError = null;
+			throw err;
+		}
+		return st;
+	}
+
 	public static function leafCtxPtr():Ptr {
 		if (!ensureCtx()) return Ptr.nil();
 		return mirLeafCtxBase;
@@ -3650,6 +3667,7 @@ class MirJit {
 	public static inline function compile(b:Code):Dynamic return null;
 	public static inline function run(comp:Dynamic, f:Frame):Bool return false;
 	public static inline function leafCtxPtr():hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
+	public static inline function callLeaf(comp:Dynamic, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.I64 return (-1 : hxmc.I64);
 	public static inline function entryPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function numConstsPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function isLeafComp(comp:Dynamic):Bool return false;

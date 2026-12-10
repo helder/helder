@@ -35,3 +35,13 @@ function sumOf(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; ret
 let mapped = 0
 for (let i = 0; i < 300; i++) mapped += sumOf(objs.map(x => x.v)) + objs.map((x, k) => k == 1 ? 'k' : x.v).length
 console.log(mapped, objs.map(x => x.v), objs.map((x, k) => k == 2 ? {} : x.v), [1, , 3].map(x => x * 2))
+// leaf callbacks (MirJit's, entered without a frame): a bail on an element runs that element's call in the slots loop
+const leafy = []
+for (let r = 0; r < 400; r++) {
+  const n = r & 31, mixed = r % 97 == 0 ? [1, 'x', 3, , 5] : [1, 2, 3, 4, 5]
+  leafy.push(mixed.some(x => x > n), mixed.every(x => x < n + 4), mixed.find(x => x == (n & 7)), mixed.findIndex(x => x == (n & 3)))
+  let count = 0
+  mixed.forEach(x => { count += x > 2 ? 1 : 0 })
+  leafy.push(count)
+}
+console.log(leafy.join())

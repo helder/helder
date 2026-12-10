@@ -759,8 +759,20 @@ class SlotsJit {
 		var stubArray = emitStubArray();
 		if (JitStats.on) {
 			var all = [stubEnter, stubFrame, stubCell, stubObject, stubTruth, stubForIn, stubWB, stubGet, stubPut, stubGetArr, stubPutArr, stubGetVar, stubDefine, stubEq, stubPrim, stubCall, stubCallMethod, stubCallCtor, stubTypeof, stubAdd, stubForOf, stubClosure, stubArray];
-			var names = "enter frame cell object truth forIn wb get put getArr putArr getVar define eq prim call callMethod typeof add forOf closure array".split(" ");
+			var names = "enter frame cell object truth forIn wb get put getArr putArr getVar define eq prim call callMethod callCtor typeof add forOf closure array".split(" ");
 			stubsAt = [for (i in 0...all.length) names[i] + "@" + StringTools.hex(all[i].diff(stubEnter).toInt())].join(" ");
+		}
+		// (--print-code: each stub's address and bytes, up to the next's, for a profile's addresses)
+		if (JitTrace.on() && JitTrace.printCode != null) {
+			var all = [stubEnter, stubFrame, stubCell, stubObject, stubTruth, stubForIn, stubWB, stubGet, stubPut, stubGetArr, stubPutArr, stubGetVar, stubDefine, stubEq, stubPrim, stubCall, stubCallMethod, stubCallCtor, stubTypeof, stubAdd, stubForOf, stubClosure, stubArray];
+			var names = "enter frame cell object truth forIn wb get put getArr putArr getVar define eq prim call callMethod callCtor typeof add forOf closure array".split(" ");
+			for (i in 0...all.length) {
+				var at = all[i], end = 4096;
+				for (o in all) if (o.diff(at).toInt() > 0 && o.diff(at).toInt() < end) end = o.diff(at).toInt();
+				var hex = new StringBuf(), bytes:Ptr<UInt8> = at.raw();
+				for (k in 0...end) hex.add(StringTools.hex(bytes[k], 2).toLowerCase());
+				JitTrace.line('{"ev":"code","fn":"stub ${names[i]}","loc":"stub","what":"stub@${at.toI64()}","text":"${hex.toString()}"}');
+			}
 		}
 		if (stubForIn.isNull() || stubTruth.isNull() || stubCell.isNull() || stubObject.isNull() || stubDefine.isNull() || stubEq.isNull() || stubPrim.isNull() || stubEnter.isNull() || stubWB.isNull() || stubGet.isNull() || stubPut.isNull() || stubGetArr.isNull() || stubPutArr.isNull() || stubGetVar.isNull() || stubCall.isNull() || stubCallMethod.isNull() || stubCallCtor.isNull() || stubFrame.isNull() || stubTypeof.isNull() || stubAdd.isNull() || stubForOf.isNull() || stubClosure.isNull() || stubArray.isNull())
 			return false;
@@ -8502,6 +8514,18 @@ class SlotsJit {
 		if (cb.jitState != 5) return false;
 		var comp:SlotsCompiled = cast cb.jitEntry;
 		if (comp == null) return false;
+		// (each element a call toward MirJit, as the call stub counts them)
+		if (!comp.specialized) {
+			var bud = Mem.getI32(comp.info, 32);
+			if (bud > len * CALL_UNITS) Mem.setI32(comp.info, 32, bud - len * CALL_UNITS)
+			else if (bud != 0) {
+				Mem.setI32(comp.info, 32, CALL_UNITS);
+				maybeSpecialize(cb);
+				comp = cast cb.jitEntry;
+				if (comp == null || cb.jitState != 5) return false;
+			}
+		}
+		if (MirJit.finished != MirJit.installed) MirJit.poll(landMir);
 
 		var lc = cb.localCount, ac = cb.argCount;
 		var frameSize = lc + cb.maxStack;
@@ -8620,9 +8644,35 @@ class SlotsJit {
 
 		var present = false, elIsNum = false, elNum = 0.0;
 		var elRef:Dynamic = null;
+		// (a callback MirJit made a leaf: entered as compiled callers enter it, a bail its element's slots call)
+		var leaf:Dynamic = comp.mir != null && Mem.getI32(comp.info, 28) & 16 != 0 && ac <= (isReduce ? 4 : 3) ? comp.mir : null;
 		// (one try for the loop, not one an element: a throw out of the callback's call resumes there, its element's
 		// value then taken as the call's; one elsewhere leaves)
 		var calling = false, resumed = false;
+		if (leaf != null && (isFind || id == Run.SOME || id == Run.EVERY || id == Run.FOR_EACH)) {
+			var r = leafScan(leaf, arr, len, id == Run.FOR_EACH ? 0 : id == Run.EVERY ? -1 : 1, cbase, ac, cself, cc.refs, cb.consts);
+			if (r < 0) {
+				// (its bail: that element's call and the rest the loop's)
+				k = -1 - r;
+				var bails = Mem.getI32(comp.info, 36) + 1;
+				Mem.setI32(comp.info, 36, bails);
+				if (bails >= 8) Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
+				leaf = null;
+			} else {
+				k = len;
+				if (r < len) switch id {
+					case Run.SOME: boolRes = true;
+					case Run.EVERY: boolRes = false;
+					case _:
+						foundIdx = r;
+						var an = arr.nums;
+						if (an != null) {
+							foundIsNum = true;
+							foundNum = an[r];
+						} else foundRef = arr.items[r];
+				}
+			}
+		}
 		try {
 			while (true) {
 				try {
@@ -8752,24 +8802,44 @@ class SlotsJit {
 								li++;
 							}
 
-							nf.pc = 0;
-							nf.sp = cbase + lc;
-							Mem.setPtr(args, 0, refsPtr);
-							calling = true;
-							Mem.callRef2(stubEnter, nf, args);
-							calling = false;
-							status = Mem.getI32(args, 0);
-							if (status == -2) {
-								var je:Dynamic = thrownError;
-								thrownError = null;
-								var at = Run.activeDepth;
-								Run.activeDepth = prevActive;
-								var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
-								Run.top = cbase + frameSize;
-								Run.depth = d + 1;
-								Run.activeDepth = d;
-								Run.storeVal(S, N, T, cbase, rv);
+							var st:I64 = leaf != null ? MirJit.callLeaf(leaf, refsPtr, N.ptr(cbase), T.ptr(cbase), cself, cc.refs, cb.consts) : (-1 : I64);
+							if (st == (0 : I64)) {
+								T[cbase] = true;
 								status = 0;
+							} else if (st == (1 : I64)) {
+								status = 1;
+							} else if (st > (1 : I64)) {
+								T[cbase] = false;
+								S[cbase] = st == (2 : I64) ? null : Mem.obj(Ptr.ofI64(st));
+								status = 0;
+							} else {
+								if (leaf != null) {
+									var bails = Mem.getI32(comp.info, 36) + 1;
+									Mem.setI32(comp.info, 36, bails);
+									if (bails >= 8) {
+										Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
+										leaf = null;
+									}
+								}
+								nf.pc = 0;
+								nf.sp = cbase + lc;
+								Mem.setPtr(args, 0, refsPtr);
+								calling = true;
+								Mem.callRef2(stubEnter, nf, args);
+								calling = false;
+								status = Mem.getI32(args, 0);
+								if (status == -2) {
+									var je:Dynamic = thrownError;
+									thrownError = null;
+									var at = Run.activeDepth;
+									Run.activeDepth = prevActive;
+									var rv:Dynamic = Run.jitResumeThrow(nf, je, at);
+									Run.top = cbase + frameSize;
+									Run.depth = d + 1;
+									Run.activeDepth = d;
+									Run.storeVal(S, N, T, cbase, rv);
+									status = 0;
+								}
 							}
 						}
 
@@ -8927,6 +8997,46 @@ class SlotsJit {
 		};
 		S[dst] = hofRes;
 		return true;
+	}
+
+	// (a leaf callback over arr's elements, plain ones, from 0: the first whose result's truth is stop's (1 true, -1
+	// false), else len; -1 - k where element k is not plain or the call bailed, nothing of that call done)
+	static function leafScan(leaf:Dynamic, arr:JsArray, len:Int, stop:Int, cbase:Int, ac:Int, self:Dynamic, refs:Dynamic, consts:Dynamic):Int {
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags, hole = Lib.hole;
+		var refsPtr = S.ptr(cbase), numsPtr = N.ptr(cbase), tagsPtr = T.ptr(cbase);
+		var yes = Mem.getPtr(rtTable, RT_BOOL_TRUE * 8).toI64(), no = Mem.getPtr(rtTable, RT_BOOL_FALSE * 8).toI64();
+		var k = 0;
+		while (k < len) {
+			if (arr.shape != Shapes.array || arr.bits != 0) return -1 - k;
+			var an = arr.nums;
+			if (an != null) {
+				if (k >= an.length) return -1 - k;
+				T[cbase] = true;
+				N[cbase] = an[k];
+			} else {
+				var ai = arr.items;
+				if (ai == null || k >= ai.length) return -1 - k;
+				var raw:Dynamic = ai[k];
+				if (Lib.same(raw, hole)) return -1 - k;
+				Run.storeVal(S, N, T, cbase, raw);
+			}
+			if (ac > 1) {
+				T[cbase + 1] = true;
+				N[cbase + 1] = k;
+			}
+			if (ac > 2) {
+				T[cbase + 2] = false;
+				S[cbase + 2] = arr;
+			}
+			var st:I64 = MirJit.callLeaf(leaf, refsPtr, numsPtr, tagsPtr, self, refs, consts);
+			if (st < (0 : I64)) return -1 - k;
+			if (stop != 0) {
+				var truthy = st == (0 : I64) ? { var dv = N[cbase]; dv != 0.0 && dv == dv; } : st == yes ? true : st == no || st <= (2 : I64) ? false : Seed.truth(Mem.obj(Ptr.ofI64(st)));
+				if (truthy == (stop > 0)) return k;
+			}
+			k++;
+		}
+		return len;
 	}
 
 	static inline var SORT_RUN = 32;
