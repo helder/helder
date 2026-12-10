@@ -110,7 +110,7 @@ class Strings {
 		Named.only("includes", m3("includes", 1, (s, a0:Dynamic, a1:Dynamic, _) -> s.indexOf(needle(a0, "includes"), from(s, a1)) >= 0));
 		Named.only("startsWith", m3("startsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var needle = needle(a0, "startsWith");
-			return s.substr(from(s, a1), needle.length) == needle;}));
+			return at(s, needle, same(a1, undef()) ? 0 : from(s, a1));}));
 		Named.only("lastIndexOf", m3("lastIndexOf", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var n = s.length, needle = Seed.text(a0), num = Seed.numeric(a1);
 			var pos = Math.isNaN(num) ? n : Std.int(Math.max(0, Math.min(toIntegerOrInfinity(num), n)));
@@ -118,7 +118,7 @@ class Strings {
 		Named.only("endsWith", m3("endsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var needle = needle(a0, "endsWith"), second = a1;
 			var end = same(second, undef()) ? s.length : from(s, second);
-			return end >= needle.length && s.substr(end - needle.length, needle.length) == needle;}));
+			return end >= needle.length && at(s, needle, end - needle.length);}));
 		Named.only("toLowerCase", m3("toLowerCase", 0, (s, _, _, _) -> Cases.lower(s)));
 		Named.only("toUpperCase", m3("toUpperCase", 0, (s, _, _, _) -> Cases.upper(s)));
 		Named.only("toLocaleLowerCase", m3("toLocaleLowerCase", 0, (s, _, _, _) -> Cases.lower(s)));
@@ -176,6 +176,14 @@ class Strings {
 
 	// (a search's start: an integer from 0 to the length)
 	static function from(s:String, v:Dynamic):Int return Std.int(Math.max(0, Math.min(toIntegerOrInfinity(v), s.length)));
+
+	// (needle's code units at k of s: no substring made to compare)
+	static function at(s:String, needle:String, k:Int):Bool {
+		var m = needle.length;
+		if (k + m > s.length) return false;
+		for (i in 0...m) if (StringTools.fastCodeAt(s, k + i) != StringTools.fastCodeAt(needle, i)) return false;
+		return true;
+	}
 
 	static function needle(v:Dynamic, name:String):String {
 		if (Regex.regExpLike(v)) error("TypeError", "First argument to String.prototype." + name + " must not be a regular expression");

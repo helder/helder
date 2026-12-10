@@ -72,6 +72,9 @@ class Compiled {
 	public final linear:Null<Array<helder.js.RegexMatcher.CharSet>>;
 	public final linearMin:Null<Array<Int>>;
 	public final linearMax:Null<Array<Int>>;
+	// (linear's pattern starts with ^ or ends with $, not multiline)
+	final linearStart:Bool;
+	final linearEnd:Bool;
 	#if (target.name == "hxmc")
 	// (fastSet's and linear's tables for spanKernel)
 	final fastLut:Null<haxe.io.Bytes>;
@@ -165,9 +168,12 @@ class Compiled {
 			fastMin = 0;
 			fastMax = 0;
 		}
-		var steps = fastSet == null && !literalOnly && !unicode && groups == 0 && anchor == ANCHOR_NONE && flags.indexOf("i") < 0
-			? linearSteps(parsed.program) : null;
-		if (steps != null && steps.length > 1) {
+		var edges = [false, false];
+		var steps = fastSet == null && !literalOnly && !unicode && groups == 0 && anchor != ANCHOR_LINE && flags.indexOf("i") < 0
+			? linearSteps(parsed.program, edges) : null;
+		linearStart = edges[0];
+		linearEnd = edges[1];
+		if (steps != null && (steps.length > 1 || edges[0] || edges[1])) {
 			linear = [for (st in steps) new helder.js.RegexMatcher.CharSet(st.ranges)];
 			linearMin = [for (st in steps) st.min];
 			linearMax = [for (st in steps) st.max];
@@ -196,15 +202,21 @@ class Compiled {
 		case _: false;
 	}
 
-	static function linearSteps(n:RxNode):Null<Array<{ranges:Array<Int>, min:Int, max:Int}>> {
+	static function linearSteps(n:RxNode, edges:Array<Bool>):Null<Array<{ranges:Array<Int>, min:Int, max:Int}>> {
 		var items = switch n {
 			case RSeq(items): items;
 			case RGroup(-1, RSeq(items)): items;
 			case _: return null;
 		};
 		var steps = [];
-		for (it in items) {
-			var st = switch it {
+		for (i in 0...items.length) {
+			var st = switch items[i] {
+				case RStart(false) if (i == 0):
+					edges[0] = true;
+					continue;
+				case REnd(false) if (i == items.length - 1):
+					edges[1] = true;
+					continue;
 				case RChar(c) if (c < 0xd800): {ranges: [c, c], min: 1, max: 1};
 				case RSet(ranges) if (ranges.length > 0 && ranges[ranges.length - 1] < 0xd800): {ranges: ranges, min: 1, max: 1};
 				case RRepeat(RChar(c), min, max, greedy, _, _) if (c < 0xd800 && (greedy || min == max)): {ranges: [c, c], min: min, max: max};
@@ -571,6 +583,7 @@ class Compiled {
 		}
 		if (linear != null) {
 			var n = s.length, j = k;
+			if (linearStart && k != 0) return -1;
 			for (i in 0...linear.length) {
 				var set = linear[i], min = linearMin[i], max = linearMax[i];
 				var end = max < 0 || j + max > n ? n : j + max, from = j;
@@ -581,7 +594,7 @@ class Compiled {
 				#end
 				if (j - from < min) return -1;
 			}
-			return j;
+			return linearEnd && j != n ? -1 : j;
 		}
 		return matcher.matchInPlace(s, k) ? matcher.capEnd() : -1;
 	}

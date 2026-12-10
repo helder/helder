@@ -9,3 +9,12 @@ const words = 'alpha_beta-gamma déjà vu naïve ' + 'x'.repeat(40) + ' Ωmega 1
 const got = []
 for (let i = 0; i < 50; i++) got.push(words.match(/[a-zA-Z_][a-zA-Z0-9_-]*/g).join(), words.match(/[a-zé-ï]+/g).join(), words.match(/\d{3,5}/g).join(), words.match(/[\w-]+/g).length, words.match(/x{10}/g).length, words.match(/[^ ]+/g).join('|'))
 console.log(got.slice(0, 6).join(' / '), got.length)
+// ^ and $ around a linear pattern: a match at 0 alone, one that ends where the subject does
+const anchored = [[/^item-\d+$/, ['item-1', 'item-12x', 'xitem-1', 'item-', '']], [/^$/, ['', 'a']], [/\d+$/, ['ab12', '12a', '1']], [/^\d{1,3}$/, ['123', '1234', '']], [/^a/, ['ab', 'ba']], [/b$/, ['ab', 'ba']]]
+for (const [re, ss] of anchored) console.log(String(re), ss.map(s => re.test(s) + ':' + JSON.stringify(s.match(re)) + ':' + s.search(re)).join(' '))
+const sticky = /^a/y
+sticky.lastIndex = 1
+console.log('a1b22c'.split(/^\d/), 'x$y'.replace(/y$/, 'z'), /^ab/y.test('ab'), sticky.test('aa'))
+const prefixes = []
+for (const [s, n, k] of [['abc', 'ab'], ['abc', 'bc', 1], ['abc', '', 3], ['abc', 'c', 9], ['abc', 'abcd'], ['aéb', 'éb', 1], ['ab', 'b', -1]]) prefixes.push(s.startsWith(n, k), s.endsWith(n, k))
+console.log(prefixes.join())
