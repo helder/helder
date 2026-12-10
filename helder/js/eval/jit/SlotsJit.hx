@@ -597,6 +597,7 @@ class SlotsJit {
 	static final offForInShape:Int = Struct.fieldOffset((null : ForIn), "shape");
 	static final offForInI:Int = small(Struct.fieldOffset((null : ForIn), "i"));
 	static final offAccGetter:Int = Struct.fieldOffset((null : Accessor), "getter");
+	static final offAccSetter:Int = Struct.fieldOffset((null : Accessor), "setter");
 	static final offRefV:Int = Struct.fieldOffset((null : Ref), "v");
 	static final offRefN:Int = Struct.fieldOffset((null : Ref), "n");
 	static final offRefIsNum:Int = small(Struct.fieldOffset((null : Ref), "isNum"));
@@ -2589,8 +2590,55 @@ class SlotsJit {
 		a.bCond(Arm64.COND_NE, notSetLbl);
 		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundSlot);
 		a.b(haveSlotLbl);
-		// (a new property: nothing above the object has changed, nothing is found through it)
+		// (an accessor's setter, as Sites.put calls it: a method call of it with obj and the value, in the slots above
+		// both, its value dropped)
 		a.bind(notSetLbl);
+		var notSetterLbl = a.newLabel();
+		a.cmpWImm(Arm64.X14, Sites.Found.SETTER);
+		a.bCond(Arm64.COND_NE, notSetterLbl);
+		a.ldrX(Arm64.X10, Arm64.X24, RT_SHAPES_EPOCH);
+		a.ldrW(Arm64.X10, Arm64.X10, 0);
+		a.ldrWByte(Arm64.X14, Arm64.X13, offFoundEpoch);
+		a.cmpW(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X9, offObjProto);
+		a.ldrXByte(Arm64.X14, Arm64.X13, offFoundProto);
+		a.cmpX(Arm64.X10, Arm64.X14);
+		a.bCond(Arm64.COND_NE, foundNextLbl);
+		a.ldrXByte(Arm64.X10, Arm64.X13, offFoundHolder);
+		a.ldrWByte(Arm64.X11, Arm64.X13, offFoundSlot);
+		emitReadObjSlot(a, Arm64.X10, Arm64.X11);
+		a.ldrXByte(Arm64.X10, Arm64.X10, offAccSetter);
+		a.cbzX(Arm64.X10, slowLbl);
+		// X15 = T, past objSlot and valSlot; T + 3 within Slots.end
+		a.cmpX(Arm64.X0, Arm64.X1);
+		a.cselX(Arm64.X15, Arm64.X0, Arm64.X1, Arm64.COND_HI);
+		a.addXImm(Arm64.X15, Arm64.X15, 1);
+		a.addW(Arm64.X11, Arm64.X28, Arm64.X15);
+		a.addWImm(Arm64.X11, Arm64.X11, 3);
+		a.ldrX(Arm64.X12, Arm64.X24, RT_SLOTS_END);
+		a.ldrW(Arm64.X12, Arm64.X12, 0);
+		a.cmpW(Arm64.X11, Arm64.X12);
+		a.bCond(Arm64.COND_HI, slowLbl);
+		a.addXImm(Arm64.X12, Arm64.X15, 2);
+		a.ldrbIdx(Arm64.X11, Arm64.X21, Arm64.X1);
+		a.strbIdx(Arm64.X11, Arm64.X21, Arm64.X12);
+		a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X1);
+		a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X12);
+		a.ldrXIdx(Arm64.X11, Arm64.X19, Arm64.X1);
+		a.strXIdx(Arm64.X11, Arm64.X19, Arm64.X12);
+		a.strXIdx(Arm64.X9, Arm64.X19, Arm64.X15);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X15);
+		a.addXImm(Arm64.X11, Arm64.X15, 1);
+		a.strXIdx(Arm64.X10, Arm64.X19, Arm64.X11);
+		a.strbIdx(Arm64.XZR, Arm64.X21, Arm64.X11);
+		a.movzX(Arm64.X0, 1);
+		a.movX(Arm64.X1, Arm64.X12);
+		a.movX(Arm64.X2, Arm64.X3);
+		a.ldrX(Arm64.X15, Arm64.X24, RT_STUB_CALL_METHOD);
+		a.br(Arm64.X15);
+		// (a new property: nothing above the object has changed, nothing is found through it)
+		a.bind(notSetterLbl);
 		a.cmpWImm(Arm64.X14, Sites.Found.ADD);
 		a.bCond(Arm64.COND_NE, foundNextLbl);
 		a.ldrX(Arm64.X10, Arm64.X24, RT_SHAPES_EPOCH);

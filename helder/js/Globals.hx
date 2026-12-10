@@ -355,10 +355,10 @@ class Globals {
 				}
 				return inf ? Math.POSITIVE_INFINITY : nan ? Math.NaN : Math.sqrt(sum);
 			}
-			var result = name == "min" ? Math.POSITIVE_INFINITY : Math.NEGATIVE_INFINITY;
+			var min = name == "min", result = min ? Math.POSITIVE_INFINITY : Math.NEGATIVE_INFINITY;
 			for (n in values) {
 				if (Math.isNaN(n)) return Math.NaN;
-				if (name == "min" ? (n < result || n == 0 && result == 0 && 1 / n < 0) : (n > result || n == 0 && result == 0 && 1 / n > 0)) result = n;
+				if (min ? (n < result || n == 0 && result == 0 && 1 / n < 0) : (n > result || n == 0 && result == 0 && 1 / n > 0)) result = n;
 			}
 			return result;
 		}));

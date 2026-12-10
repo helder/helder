@@ -1273,7 +1273,41 @@ class Run {
 
 	static function append(arr:Dynamic, idx:Dynamic, source:Dynamic):Float {
 		var i:Float = idx;
-		for (v in Lib.toList(source)) {
+		// (a plain array's elements, iterated as they are, onto an array literal's plain ones without holes up to i:
+		// its storage copied)
+		if (Std.isOfType(arr, JsArray) && Std.isOfType(source, JsArray) && Lib.arrayIteration(source)) {
+			var a:JsArray = arr, from:JsArray = source;
+			if (a.shape == Shapes.array && a.bits == 0 && a.extensible && a.length == i) {
+				var an = a.nums, fn = from.nums;
+				if (fn != null && fn.length == from.length && an != null && an.length == i) {
+					a.nums = an.length == 0 ? fn.copy() : an.concat(fn);
+					a.length = a.nums.length;
+					return a.length;
+				}
+				if (fn == null && from.items.length == from.length && (an != null ? an.length == 0 && i == 0 : a.items.length == i)) {
+					var fi = from.items, dense = true;
+					for (x in fi) if (Lib.same(x, Lib.hole)) {
+						dense = false;
+						break;
+					}
+					if (dense) {
+						a.items = an != null ? fi.copy() : a.items.concat(fi);
+						a.length = a.items.length;
+						return a.length;
+					}
+				}
+			}
+		}
+		var list = Lib.toList(source);
+		if (Std.isOfType(arr, JsArray)) {
+			var a:JsArray = arr;
+			if (a.shape == Shapes.array && a.bits == 0 && a.extensible && a.length == i && a.nums == null && a.items.length == i) {
+				for (v in list) a.items.push(v);
+				a.length = a.items.length;
+				return a.length;
+			}
+		}
+		for (v in list) {
 			Lib.defineOwn(arr, Seed.numberText(i), v);
 			i++;
 		}
