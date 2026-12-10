@@ -45,3 +45,10 @@ for (let r = 0; r < 400; r++) {
   leafy.push(count)
 }
 console.log(leafy.join())
+const folded = []
+for (let r = 0; r < 400; r++) {
+  const n = r & 15, xs = r % 89 == 0 ? [1, 'y', 3, , 5, {v: 1}] : r % 53 == 0 ? [{v: 2}, {v: 3}] : [1, 2, 3, 4, 5, 6]
+  folded.push(xs.map(x => x > n ? 'big' : x * 2).join(), xs.filter(x => x > 2).length, xs.reduce((a, x) => a + x, 0), xs.reduce((a, x) => a + x))
+  folded.push(xs.map((x, i) => i * n).join(), xs.filter((x, i) => i & 1).join(), xs.reduce((a, x, i) => a * 2 + i, n))
+}
+console.log(folded.join(' '))

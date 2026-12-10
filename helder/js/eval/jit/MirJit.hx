@@ -769,6 +769,8 @@ class MirJit {
 		// over at pc 0)
 		var firstEffect = len;
 		var hasGcCall = false;
+		// (the first op that calls out where a GC may run: what a :gc reject names)
+		var gcOp = -1;
 		// (calls through mir_call)
 		var bridged = 0;
 
@@ -1986,6 +1988,7 @@ class MirJit {
 			// invokes mir_call(op, liveTotal, p + 1, 5, liveTotal), checks throw, and reloads live refs.
 			function emitMirStep(stepOp:Int, stepPc:Int, liveTotal:Int, reloadEnd:Int):Int {
 				hasGcCall = true;
+				if (gcOp < 0) gcOp = stepOp;
 				if (inLoop[stepPc]) bridged++;
 				var bRefsP = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
 				var cOne = i32Const(curB, 1), cZero = i32Const(curB, 0);
@@ -2526,6 +2529,7 @@ class MirJit {
 						if (op == JsOp.call_method && argcCall == 1 && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1]) {
 							var fk = slotKey[lc + sp - 2];
 							if (fk == "sqrt" || fk == "abs") {
+								if (gcOp < 0) gcOp = op;
 								hasGcCall = true; // CTX_MATH_SQRT/ABS refreshed by MirJit.run (not in static mirLeafCtx)
 								var bail = makeBail(p, sp);
 								var fnV = readVar(lc + sp - 2);
@@ -2988,6 +2992,7 @@ class MirJit {
 						}
 						if (!inlined) {
 						hasGcCall = true;
+						if (gcOp < 0) gcOp = op;
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
 						bridged += inLoop[p] && b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p)) ? 2 : 1;
@@ -3218,6 +3223,7 @@ class MirJit {
 							} else {
 							// Float path: mir_set_num(objSlot, slVal, liveTotal, valV) — ONLY roots/reloads live I64 refs!
 							hasGcCall = true;
+							if (gcOp < 0) gcOp = op;
 							var bRefsP = load(floatBlk, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
 							var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0;
 							for (s in 0...liveTotal) {
@@ -3524,7 +3530,7 @@ class MirJit {
 		IntForm.run(mf);
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
-		if (hasGcCall && !loop) return rej('${b.name}:gc');
+		if (hasGcCall && !loop) return rej('${b.name}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
 		// bails all come before its first write)
 		if (hasSideEffect && !loop && lateBail) return rej('${b.name}:fx');

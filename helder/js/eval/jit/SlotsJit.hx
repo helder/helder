@@ -8514,16 +8514,12 @@ class SlotsJit {
 		if (cb.jitState != 5) return false;
 		var comp:SlotsCompiled = cast cb.jitEntry;
 		if (comp == null) return false;
-		// (each element a call toward MirJit, as the call stub counts them)
+		// (each element a call toward MirJit, as the call stub counts them: compiled once this loop's calls have left
+		// their feedback)
+		var tierUp = false;
 		if (!comp.specialized) {
 			var bud = Mem.getI32(comp.info, 32);
-			if (bud > len * CALL_UNITS) Mem.setI32(comp.info, 32, bud - len * CALL_UNITS)
-			else if (bud != 0) {
-				Mem.setI32(comp.info, 32, CALL_UNITS);
-				maybeSpecialize(cb);
-				comp = cast cb.jitEntry;
-				if (comp == null || cb.jitState != 5) return false;
-			}
+			if (bud > len * CALL_UNITS) Mem.setI32(comp.info, 32, bud - len * CALL_UNITS) else tierUp = bud != 0;
 		}
 		if (MirJit.finished != MirJit.installed) MirJit.poll(landMir);
 
@@ -8649,14 +8645,29 @@ class SlotsJit {
 		// (one try for the loop, not one an element: a throw out of the callback's call resumes there, its element's
 		// value then taken as the call's; one elsewhere leaves)
 		var calling = false, resumed = false;
-		if (leaf != null && (isFind || id == Run.SOME || id == Run.EVERY || id == Run.FOR_EACH)) {
-			var r = leafScan(leaf, arr, len, id == Run.FOR_EACH ? 0 : id == Run.EVERY ? -1 : 1, cbase, ac, cself, cc.refs, cb.consts);
+		if (leaf != null && (!isReduce || accSet)) {
+			leafNums = outNums;
+			leafItems = outItems;
+			leafAccIsNum = accIsNum;
+			leafAccNum = accNum;
+			leafAccRef = accRef;
+			var r = leafLoop(leaf, id, arr, len, cbase, ac, cself, cc.refs, cb.consts);
+			outNums = leafNums;
+			outItems = leafItems;
+			accIsNum = leafAccIsNum;
+			accNum = leafAccNum;
+			accRef = leafAccRef;
+			leafNums = null;
+			leafItems = null;
+			leafAccRef = null;
 			if (r < 0) {
-				// (its bail: that element's call and the rest the loop's)
+				// (an element not plain, or a bail: that element's call and the rest the loop's)
 				k = -1 - r;
-				var bails = Mem.getI32(comp.info, 36) + 1;
-				Mem.setI32(comp.info, 36, bails);
-				if (bails >= 8) Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
+				if (leafBailed) {
+					var bails = Mem.getI32(comp.info, 36) + 1;
+					Mem.setI32(comp.info, 36, bails);
+					if (bails >= 8) Mem.setI32(comp.info, 28, Mem.getI32(comp.info, 28) & ~16);
+				}
 				leaf = null;
 			} else {
 				k = len;
@@ -8957,6 +8968,10 @@ class SlotsJit {
 		Run.top = oldTop;
 		Run.depth = oldDepth;
 		Run.activeDepth = prevActive;
+		if (tierUp && !comp.specialized) {
+			Mem.setI32(comp.info, 32, CALL_UNITS);
+			maybeSpecialize(cb);
+		}
 
 		if (thrown) throw err;
 		if (isReduce) {
@@ -8999,40 +9014,87 @@ class SlotsJit {
 		return true;
 	}
 
-	// (a leaf callback over arr's elements, plain ones, from 0: the first whose result's truth is stop's (1 true, -1
-	// false), else len; -1 - k where element k is not plain or the call bailed, nothing of that call done)
-	static function leafScan(leaf:Dynamic, arr:JsArray, len:Int, stop:Int, cbase:Int, ac:Int, self:Dynamic, refs:Dynamic, consts:Dynamic):Int {
-		var S = Slots.refs, N = Slots.nums, T = Slots.tags, hole = Lib.hole;
+	// (leafLoop's: a reduce's accumulator, a map's or a filter's results so far, whether it stopped for a bail)
+	static var leafAccIsNum = false;
+	static var leafAccNum = 0.0;
+	static var leafAccRef:Dynamic = null;
+	static var leafNums:Null<Array<Float>> = null;
+	static var leafItems:Null<Array<Dynamic>> = null;
+	static var leafBailed = false;
+
+	// (a leaf callback over arr's elements, plain ones, from 0, as runArrayHof's loop: for find, findIndex and some
+	// the first whose result is truthy, for every the first falsy, else len; -1 - k where element k is not plain or
+	// its call bailed, nothing of that call done)
+	static function leafLoop(leaf:Dynamic, id:Int, arr:JsArray, len:Int, cbase:Int, ac:Int, self:Dynamic, refs:Dynamic, consts:Dynamic):Int {
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags, hole = Lib.hole, u = Lib.undef();
 		var refsPtr = S.ptr(cbase), numsPtr = N.ptr(cbase), tagsPtr = T.ptr(cbase);
 		var yes = Mem.getPtr(rtTable, RT_BOOL_TRUE * 8).toI64(), no = Mem.getPtr(rtTable, RT_BOOL_FALSE * 8).toI64();
+		var isReduce = id == Run.REDUCE, at = isReduce ? cbase + 1 : cbase, extra = isReduce ? 1 : 0;
+		var stop = id == Run.EVERY ? -1 : id == Run.FIND || id == Run.FIND_INDEX || id == Run.SOME ? 1 : 0;
+		leafBailed = false;
 		var k = 0;
 		while (k < len) {
 			if (arr.shape != Shapes.array || arr.bits != 0) return -1 - k;
-			var an = arr.nums;
-			if (an != null) {
+			var an = arr.nums, elIsNum = an != null, elNum = 0.0, elRef:Dynamic = null;
+			if (elIsNum) {
 				if (k >= an.length) return -1 - k;
-				T[cbase] = true;
-				N[cbase] = an[k];
+				elNum = an[k];
+				T[at] = true;
+				N[at] = elNum;
 			} else {
 				var ai = arr.items;
 				if (ai == null || k >= ai.length) return -1 - k;
-				var raw:Dynamic = ai[k];
-				if (Lib.same(raw, hole)) return -1 - k;
-				Run.storeVal(S, N, T, cbase, raw);
+				elRef = ai[k];
+				if (Lib.same(elRef, hole)) return -1 - k;
+				Run.storeVal(S, N, T, at, elRef);
 			}
-			if (ac > 1) {
-				T[cbase + 1] = true;
-				N[cbase + 1] = k;
+			if (isReduce) {
+				T[cbase] = leafAccIsNum;
+				if (leafAccIsNum) N[cbase] = leafAccNum else S[cbase] = leafAccRef;
 			}
-			if (ac > 2) {
-				T[cbase + 2] = false;
-				S[cbase + 2] = arr;
+			if (ac > 1 + extra) {
+				T[at + 1] = true;
+				N[at + 1] = k;
+			}
+			if (ac > 2 + extra) {
+				T[at + 2] = false;
+				S[at + 2] = arr;
 			}
 			var st:I64 = MirJit.callLeaf(leaf, refsPtr, numsPtr, tagsPtr, self, refs, consts);
-			if (st < (0 : I64)) return -1 - k;
-			if (stop != 0) {
-				var truthy = st == (0 : I64) ? { var dv = N[cbase]; dv != 0.0 && dv == dv; } : st == yes ? true : st == no || st <= (2 : I64) ? false : Seed.truth(Mem.obj(Ptr.ofI64(st)));
-				if (truthy == (stop > 0)) return k;
+			if (st < (0 : I64)) {
+				leafBailed = true;
+				return -1 - k;
+			}
+			switch id {
+				case Run.MAP | Run.REDUCE:
+					var isNum = st == (0 : I64), n = isNum ? N[cbase] : 0.0;
+					var v:Dynamic = isNum ? null : st == (1 : I64) ? u : st == (2 : I64) ? null : StrRope.flattenIf(Mem.obj(Ptr.ofI64(st)));
+					if (isReduce) {
+						leafAccIsNum = isNum;
+						if (isNum) leafAccNum = n else leafAccRef = v;
+					} else if (leafNums != null && isNum) leafNums.push(n);
+					else {
+						if (leafNums != null) {
+							leafItems = [for (x in leafNums) (x : Dynamic)];
+							leafNums = null;
+						}
+						leafItems.push(isNum ? (n : Dynamic) : v);
+					}
+				case Run.FOR_EACH:
+				case _:
+					var truthy = st == (0 : I64) ? { var dv = N[cbase]; dv != 0.0 && dv == dv; } : st == yes ? true : st == no || st <= (2 : I64) ? false : Seed.truth(Mem.obj(Ptr.ofI64(st)));
+					if (id == Run.FILTER) {
+						if (truthy) {
+							if (leafNums != null && elIsNum) leafNums.push(elNum);
+							else {
+								if (leafNums != null) {
+									leafItems = [for (x in leafNums) (x : Dynamic)];
+									leafNums = null;
+								}
+								leafItems.push(elIsNum ? (elNum : Dynamic) : elRef);
+							}
+						}
+					} else if (truthy == (stop > 0)) return k;
 			}
 			k++;
 		}
