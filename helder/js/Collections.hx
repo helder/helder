@@ -28,7 +28,7 @@ class Collections {
 	// (keys are compared with SameValueZero; an index maps each key to its
 	// slot: strings by themselves, other primitives by an encoding, objects
 	// and symbols by identity)
-	static function mapIndex(m:JsMap, k:Dynamic):Int {
+	public static function mapIndex(m:JsMap, k:Dynamic):Int {
 		var i:Null<Int>;
 		if (Std.isOfType(k, String)) return MapIndex.findStr(m, k);
 		else if (integer(k)) return MapIndex.findInt(m, Std.int((k : Float)));

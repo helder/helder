@@ -248,7 +248,7 @@ class Run {
 	public static final UNINIT:Dynamic = new Uninit();
 	static final OSR_CODE = Vector.fromArrayCopy([Op.invalid]);
 	public static final EMPTY_REFS = new Vector<Ref>(0);
-	static final ITER_MARK:Dynamic = new CatchMark(0);
+	public static final ITER_MARK:Dynamic = new CatchMark(0);
 	// (what exec returns where a generator stops before its body)
 	static final INITIAL:Dynamic = new Uninit();
 	static inline var MAX_DEPTH = 4096;
@@ -319,6 +319,7 @@ class Run {
 	// the built-ins called most, run without a list of arguments or boxes (runFast): JsFunction.fast their number
 	static var fastFor:JsObject = null;
 	public static var numberFn:Dynamic = null;
+	static var fromCodePointFn:Dynamic = null;
 
 	static function initFast():Void {
 		fastFor = Builtins.ArrayProto;
@@ -352,10 +353,13 @@ class Run {
 		leaf(g.get("Math"), PRIMS, "log10 log2 log1p exp expm1 trunc sign atan atan2 tan asin acos sinh cosh tanh asinh acosh atanh cbrt hypot fround clz32 imul random");
 		leaf(g.get("Number"), PRIMS, "isNaN isInteger isFinite isSafeInteger parseFloat parseInt");
 		leaf(g, PRIMS, "parseFloat parseInt Number String Boolean");
+		leaf(g.get("String"), PRIMS, "fromCharCode fromCodePoint");
+		fromCodePointFn = (g.get("String") : JsObject).lookup("fromCodePoint", null);
 		leaf(Builtins.StringProto, STR_SLICE, "slice");
 		leaf(Builtins.StringProto, STR_SUBSTRING, "substring");
 		leaf(Builtins.StringProto, STR_PRIMS, "slice substring substr charAt at codePointAt indexOf lastIndexOf includes startsWith endsWith toLowerCase toUpperCase trim trimStart trimEnd");
 		leaf(g.get("Object"), KEYS, "keys");
+		leaf(Builtins.ArrayProto, ARR_SEARCH, "indexOf lastIndexOf includes");
 		leaf(g.get("Object"), ASSIGN, "assign");
 		leaf(Regex.RegExpProto, TEST, "test");
 		leaf(Builtins.MapProto, MAP_DELETE, "delete");
@@ -412,6 +416,7 @@ class Run {
 	static inline var SET_DELETE = 46;
 	static inline var STR_SLICE = 47;
 	static inline var STR_SUBSTRING = 48;
+	static inline var ARR_SEARCH = 49;
 
 	static inline function strOp(id:Int):Bool
 		return id == STR_SLICE || id == STR_SUBSTRING;
@@ -637,6 +642,11 @@ class Run {
 			case PRIMS | STR_PRIMS:
 				if (id == STR_PRIMS && !Kind.string(self)) return false;
 				for (i in 0...argc) if (!T[argStart + i] && !primitive(S[argStart + i])) return false;
+				// (String.fromCodePoint's RangeError: its code points whole numbers up to 0x10ffff, or the Frame's way)
+				if (jfn == fromCodePointFn) for (k in 0...argc) {
+					var x = N[argStart + k];
+					if (!T[argStart + k] || x != Math.ffloor(x) || !(x >= 0 && x <= 0x10ffff)) return false;
+				}
 				// (Number(x), parse5's Number(cp > 0xffff): no list of its arguments, no box)
 				if (argc == 1 && jfn == numberFn) {
 					var x = T[argStart] ? N[argStart] : Seed.numeric(S[argStart]);
@@ -644,6 +654,10 @@ class Run {
 					N[dst] = x;
 					return true;
 				}
+			// (an array's search by === or SameValueZero: no code of its runs where Array.prototype and Object.prototype
+			// have no elements for its holes and its start is a number)
+			case ARR_SEARCH:
+				if (!isMethod || !Std.isOfType(self, JsArray) || (self : JsObject).bits & JsObject.PROXY != 0 || argc > 2 || argc == 2 && !T[argStart + 1] || !jitCleanArrayProto()) return false;
 			case KEYS:
 				var o:Dynamic = arg(0);
 				if (!Std.isOfType(o, JsObject)) return false;
@@ -675,7 +689,25 @@ class Run {
 		var nums = Slots.nums, tags = Slots.tags;
 		if (!isMethod || tags[argStart - 2] || !Std.isOfType(stack[argStart - 2], JsMap)) return false;
 		var m:JsMap = cast stack[argStart - 2], isInt = argc > 0 && tags[argStart], n = isInt ? nums[argStart] : 0.0, i = Std.int(n);
-		if (m.weak || m.isSet != (id == SET_HAS || id == SET_ADD || id == SET_DELETE) || argc != (id == MAP_SET ? 2 : 1) || (isInt ? n < -2147483648.0 || n > 2147483647.0 || i != n : !Kind.string(stack[argStart]))) return false;
+		// (an object its own key: parse5's formattingSlots and its elements)
+		var obj = argc > 0 && !isInt && Std.isOfType(stack[argStart], JsObject);
+		if (m.weak || m.isSet != (id == SET_HAS || id == SET_ADD || id == SET_DELETE) || argc != (id == MAP_SET ? 2 : 1) || (isInt ? n < -2147483648.0 || n > 2147483647.0 || i != n : !obj && !Kind.string(stack[argStart]))) return false;
+		if (obj) {
+			var k:Dynamic = stack[argStart];
+			if (id == MAP_GET) {
+				var at = Collections.mapIndex(m, k);
+				storeVal(stack, nums, tags, dst, at < 0 ? Lib.undef() : m.values[at]);
+				return true;
+			}
+			tags[dst] = false;
+			var r:Dynamic = switch id {
+				case MAP_DELETE | SET_DELETE: (Collections.mapDelete(m, k) : Dynamic);
+				case MAP_HAS | SET_HAS: (Collections.mapIndex(m, k) >= 0 : Dynamic);
+				case _: (Collections.mapPut(m, k, id == SET_ADD ? k : boxAt(stack, nums, tags, argStart + 1)) : Dynamic);
+			}
+			stack[dst] = r;
+			return true;
+		}
 		var s:String = isInt ? null : cast stack[argStart];
 		if (id == MAP_GET) {
 			var v:Dynamic = isInt ? Collections.mapGetInt(m, i) : Collections.mapGetStr(m, s);

@@ -5845,6 +5845,15 @@ class SlotsJit {
 				S[i - 1] = obj ? (o : JsObject).proto : null;
 			case Op.for_in_start:
 				return Run.jitForInPlain(i - 1);
+			// (an array's own iterator while %ArrayIteratorPrototype%.next is a data property: no code of its runs)
+			case Op.for_of_start:
+				var j = i - 1;
+				var it:Dynamic = T[j] ? null : Lib.arrayIterator(S[j]), next:Dynamic = it == null ? null : Lib.arrayIteratorNext();
+				if (next == null) return false;
+				T[j] = T[j + 1] = T[j + 2] = false;
+				S[j] = it;
+				S[j + 1] = next;
+				S[j + 2] = Run.ITER_MARK;
 			case Op.for_of_next:
 				return Run.jitForOfNext(i - 1, a0);
 			case Op.iterator_close:
