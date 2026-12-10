@@ -445,8 +445,9 @@ class JsonWriter {
 	public function write(v:Dynamic, indent:String):Bool {
 		if (Std.isOfType(v, String)) Json.quoted(b, v);
 		else if (isNumber(v)) {
-			var n:Float = v;
-			b.add(Math.isFinite(n) ? Seed.numberText(n) : "null");
+			var n:Float = v, k = Std.int(n);
+			if (k == n && k > -2147483648) digits(k);
+			else if (!(n > -2000000 && n < 2000000 && decimals(n))) b.add(Math.isFinite(n) ? Seed.numberText(n) : "null");
 		}
 		else if (v == null) b.add("null");
 		else if (Std.isOfType(v, Bool)) b.add(v ? "true" : "false");
@@ -461,6 +462,49 @@ class JsonWriter {
 			stack.pop();
 		}
 		return true;
+	}
+
+	// (a number of at most 3 decimals, below 2e6, written as its digits: the integer m nearest n * 10^d that
+	// m / 10^d gives back, at the fewest d, is the shortest text that does, the only one at d, n's ulp below 10^-3)
+	function decimals(n:Float):Bool {
+		var p = 1;
+		for (d in 1...4) {
+			p *= 10;
+			var k = Math.round(n * p);
+			if (k / p != n) continue;
+			if (k < 0) {
+				b.addChar("-".code);
+				k = -k;
+			}
+			var whole = Std.int(k / p);
+			digits(whole);
+			b.addChar(".".code);
+			k -= whole * p;
+			while (d-- > 0) {
+				p = Std.int(p / 10);
+				var q = Std.int(k / p);
+				b.addChar(48 + q);
+				k -= q * p;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	// (an integer's text written as it is made, not made first)
+	function digits(k:Int):Void {
+		if (k < 0) {
+			b.addChar("-".code);
+			k = -k;
+		}
+		var d = 1;
+		while (d <= 100000000 && d * 10 <= k) d *= 10;
+		while (d > 0) {
+			var q = Std.int(k / d);
+			b.addChar(48 + q);
+			k -= q * d;
+			d = Std.int(d / 10);
+		}
 	}
 
 	inline function line(indent:String):Void if (gap != "") {
@@ -492,15 +536,30 @@ class JsonWriter {
 	}
 
 	// (a property written unless it is not JSON: whether none was before the next)
-	function field(o:JsObject, key:String, e:Dynamic, first:Bool, inner:String):Bool {
+	function field(o:JsObject, key:String, e:Dynamic, first:Bool, inner:String, ?quotedKey:String):Bool {
 		var item = prepare(o, key, 0, e);
 		if (!writable(item)) return first;
 		b.addChar(first ? "{".code : ",".code);
 		line(inner);
-		Json.quoted(b, key);
-		b.add(gap == "" ? ":" : ": ");
+		if (quotedKey != null) b.add(quotedKey);
+		else {
+			Json.quoted(b, key);
+			b.add(gap == "" ? ":" : ": ");
+		}
 		write(item, inner);
 		return false;
+	}
+
+	static function quotedKeys(shape:Shape):Array<String> {
+		if (shape.json != null) return shape.json;
+		var q = [];
+		for (j in 0...shape.size()) {
+			var t = new StringBuf();
+			Json.quoted(t, shape.keys[j]);
+			t.addChar(":".code);
+			q.push(t.toString());
+		}
+		return shape.json = q;
 	}
 
 	function fields(v:Dynamic, indent:String, inner:String):Void {
@@ -510,7 +569,8 @@ class JsonWriter {
 		if (allowed != null || o.bits & JsObject.PROXY != 0 || o.form != Form.PLAIN) for (k in (allowed != null ? allowed : keys(o))) first = field(o, k, get(o, k), first, inner);
 		// (a plain object's properties by its shape's slots while it has that shape; its keys in their order, no index among them)
 		else if (layout == null && !shape.dict && shape.plain && !shape.indexed()) {
-			for (j in 0...shape.size()) first = field(o, shape.keys[j], o.shape == shape ? o.getSlot(j) : get(o, shape.keys[j]), first, inner);
+			var q = gap == "" ? quotedKeys(shape) : null;
+			for (j in 0...shape.size()) first = field(o, shape.keys[j], o.shape == shape ? o.getSlot(j) : get(o, shape.keys[j]), first, inner, q != null ? q[j] : null);
 		}
 		// (an object type's or typed class's fields by its layout, without own properties of its own)
 		else if (layout != null && shape == layout.root && !layout.indexed()) {

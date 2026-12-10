@@ -16,7 +16,7 @@ try {
   for (const line of input.split('\n')) {
     if (!line.startsWith('{"ev":"code"')) continue
     const e = JSON.parse(line)
-    if (e.what != 'machine') continue
+    if (e.what != 'machine' && e.what != 'slots') continue
     const bytes = e.text.match(/../g).map(b => '0x' + b)
     const asm = path.join(dir, 'code.s'), obj = path.join(dir, 'code.o')
     const rows = []
@@ -25,7 +25,7 @@ try {
     const cc = spawnSync('clang', ['-c', '-arch', arch, '-o', obj, asm], {encoding: 'utf8'})
     if (cc.status !== 0) throw new Error(cc.stderr)
     const od = spawnSync('objdump', ['-d', '--no-show-raw-insn', obj], {encoding: 'utf8'})
-    console.log(`; ${e.fn} (${e.loc}), ${bytes.length} bytes`)
+    console.log(`; ${e.fn} (${e.loc}), ${e.what}, ${bytes.length} bytes`)
     console.log(od.stdout.split('\n').slice(6).join('\n'))
   }
 } finally {

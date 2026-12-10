@@ -50,6 +50,8 @@ class Shape {
 	public var lookup:Int;
 	var quiet = 0;
 	#end
+	// (its keys quoted for JSON.stringify, with the colon: made at its first)
+	public var json:Null<Array<String>> = null;
 	// (an index among its keys, so its keys' order is not OwnPropertyKeys': 0 not known yet, 1 no, 2 yes)
 	var indexes = 0;
 	// (its children: the first inline, up to TRANS_ARRAY in flat arrays before a Map)

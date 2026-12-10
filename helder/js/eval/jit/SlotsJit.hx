@@ -8073,6 +8073,11 @@ class SlotsJit {
 			return null;
 		}
 		t.entry = JitMem.emitWords(words);
+		if (JitTrace.wants(b)) {
+			var hex = new StringBuf();
+			for (w in words) for (k in 0...4) hex.add(StringTools.hex((w >>> (k * 8)) & 255, 2).toLowerCase());
+			JitTrace.code(b, "slots", hex.toString());
+		}
 		if (t.entry.isNull()) {
 			rejected = "no executable memory";
 			return null;
