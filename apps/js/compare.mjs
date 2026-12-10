@@ -42,7 +42,7 @@ function scripts(filters) {
   const all = fs.readdirSync(BENCH)
     .filter(f => f.endsWith('.mjs') && f !== 'bench.mjs')
     .map(f => path.join(BENCH, f))
-  all.push(compileCost())
+  all.push(compileCost(), parse5())
   const named = all.map(file => ({file, name: path.basename(file, '.mjs')}))
   return filters.length == 0
     ? named
@@ -76,6 +76,38 @@ once('compile-cost', () => {
 })
 `
   fs.mkdirSync(dir, {recursive: true})
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') != src)
+    fs.writeFileSync(file, src)
+  return file
+}
+
+// a real program, not a kernel: parse5 (8.5k lines once bundled, its
+// node_modules imports resolved) parsing and serializing a 280 KB page
+function parse5() {
+  const dir = path.join(ROOT, 'bin/js-bench')
+  const lib = path.join(dir, 'parse5.lib.mjs')
+  const file = path.join(dir, 'parse5.mjs')
+  const entry = path.join(ROOT, 'node_modules/parse5/dist/index.js')
+  fs.mkdirSync(dir, {recursive: true})
+  if (!fs.existsSync(lib) || fs.statSync(lib).mtimeMs < fs.statSync(entry).mtimeMs) {
+    const res = spawnSync('bun', ['build', entry, '--format=esm', `--outfile=${lib}`],
+      {encoding: 'utf8'})
+    if (res.status !== 0) throw new Error(`bun build parse5:\n${res.stderr}`)
+  }
+  const page = fs.readFileSync(path.join(ROOT, 'tests/pages/mdn-grid/index.html'), 'utf8')
+  const src = `import {bench} from ${JSON.stringify(path.join(BENCH, 'bench.mjs'))}
+import {parse, serialize} from './parse5.lib.mjs'
+const page = ${JSON.stringify(page)}
+function count(node) {
+  let n = 1
+  for (const child of node.childNodes ?? []) n += count(child)
+  return n
+}
+bench('parse5', () => {
+  const doc = parse(page)
+  return count(doc) + ' ' + serialize(doc).length
+})
+`
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') != src)
     fs.writeFileSync(file, src)
   return file
