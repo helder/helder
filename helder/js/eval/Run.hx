@@ -1005,7 +1005,9 @@ class Run {
 		if (kind == Special.ARGUMENTS) return new JsArguments(args, null, new Accessor(Builtins.thrower, Builtins.thrower));
 		// (the parameters given: those not passed are not mapped)
 		var n = f.c.code.argCount;
-		var refs:Array<Ref> = [for (i in 0...(args.length < n ? args.length : n)) cast f.S[f.base + i]];
+		var m = args.length < n ? args.length : n, refs = new Array<Ref>();
+		refs.resize(m);
+		for (i in 0...m) refs[i] = cast f.S[f.base + i];
 		if (kind == Special.GIVEN_ARGUMENTS) return new JsArguments(args, refs, f.fn);
 		MappedArguments.install();
 		return new MappedArguments(new JsArguments(args, null, f.fn), refs);

@@ -7635,8 +7635,15 @@ class SlotsJit {
 					a.movzX(Arm64.X9, 1);
 					a.strb(Arm64.X9, Arm64.X21, dst);
 					a.b(contLbl);
+					// (another object's, not a typed array's: its length as a field's, by the site's cache: an arguments')
+					var fieldLbl = addSlow(() -> {
+						a.tbnzX(Arm64.X10, 7, slowLbl); // TF_TYPED
+						a.tbzX(Arm64.X10, 0, slowLbl); // TF_JSOBJ
+						emitGetField(objSlot, ci, dst, curPc);
+						a.b(contLbl);
+					});
 					a.bind(checkStrLbl);
-					a.tbzX(Arm64.X10, 3, slowLbl); // TF_STR
+					a.tbzX(Arm64.X10, 3, fieldLbl); // TF_STR
 					a.ldrW(Arm64.X9, Arm64.X9, 0);
 					a.scvtfW(Arm64.D0, Arm64.X9);
 					a.strD(Arm64.D0, Arm64.X20, dst);

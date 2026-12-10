@@ -26,3 +26,11 @@ function thrower(...xs) { if (xs.length > 2) throw new Error('x' + arguments.len
 let caught = 0
 for (let i = 0; i < 3000; i++) try { caught += thrower(...Array(i % 5).fill(0)) } catch (e) { caught += e.message.length }
 console.log(caught)
+// length read from compiled code: arguments, a plain object's, a typed array's, a getter's, a function's
+function lens(o) { return o.length }
+function count() { return arguments.length }
+let lsum = 0
+const lobjs = [{length: 3}, new Uint8Array(5), {get length() { return 7 }}, function (a, b) {}, 'abc', [1, 2], {}, {length: 'x'}]
+for (let i = 0; i < 400; i++) for (const o of lobjs) { const v = lens(o); lsum += typeof v == 'number' ? v : 0 }
+for (let i = 0; i < 400; i++) lsum += count(1, 2, 3) + count() + count(...[1, 2, 3, 4, 5])
+console.log(lsum, lens({}), lens({length: 'x'}))
