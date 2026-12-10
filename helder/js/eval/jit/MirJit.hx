@@ -940,7 +940,7 @@ class MirJit {
 	// Lower Def.Code + warm Site feedback to speculative SSA MIR, on the main thread.
 	// (refStk: operand stack slots a block ends holding a reference in, found by a try before: their variables
 	// references, ternary results under an object being built or called)
-	static function prepare(b:Code, ?refStk:Array<Int>, body = false):Null<MirJob> {
+	static function prepare(b:Code, ?refStk:Array<Int>, body = false, ?numStk:Array<Int>):Null<MirJob> {
 		if (!enabled || !JitMem.isAvailable()) return null;
 		var abi = hostAbi();
 		if (abi == null) return null;
@@ -2045,6 +2045,16 @@ class MirJit {
 				return {blk: joinBlk, val: phi.id};
 			}
 
+			// (a block's stack values below `upto` that a join takes as numbers, numStk's: a reference unboxed, else a bail)
+			function unboxEnds(bailPc:Int, bailSp:Int, upto:Int):Void {
+				if (numStk == null) return;
+				for (s in lc...upto) if (curVals[s] >= 0 && curIsRef[s] && varTy[s] == MTy.F64 && numStk.indexOf(s - lc) >= 0) {
+					var r = unboxNum(curB, curVals[s], makeBail(bailPc, bailSp));
+					curB = r.blk;
+					writeVar(s, r.val, false);
+				}
+			}
+
 			function emitGetFieldMir(blk:MBlock, objV:Int, ci:Int, bail:MBlock, numNext = false):{blk:MBlock, val:Int, isNum:Bool} {
 				var dom = siteDom.get(ci);
 				if (dom != null) {
@@ -2452,12 +2462,20 @@ class MirJit {
 			var terminated = false;
 			while (p < len && !terminated) {
 				if (p != startPc && isHeader[p]) {
+					unboxEnds(p, sp, lc + sp);
 					jmp(curB, pcToBlk.get(p));
 					terminated = true;
 					break;
 				}
 				var op = code[p];
 				var next = p + 1 + JsOp.SIZE[op];
+				var kept = switch op {
+					case JsOp.goto_ | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump: sp;
+					case JsOp.if_false | JsOp.if_true: sp - 1;
+					case JsOp.cmp_jump: sp - 2;
+					case _: -1;
+				}
+				if (kept >= 0) unboxEnds(p, sp, lc + kept);
 				switch op {
 					case JsOp.set_loc_uninitialized | JsOp.nop:
 						// no-op
@@ -4191,7 +4209,10 @@ class MirJit {
 			for (i in 0...numVars) {
 				if (i < liveEnd) {
 					if (curVals[i] >= 0 && curIsRef[i] != (varTy[i] == MTy.I64)) {
-						if (curIsRef[i] && i >= lc && (refStk == null || refStk.indexOf(i - lc) < 0)) return prepare(b, (refStk ?? []).concat([i - lc]), body);
+						var k = i - lc, forced = numStk != null && numStk.indexOf(k) >= 0;
+						if (curIsRef[i] && k >= 0 && !forced && (refStk == null || refStk.indexOf(k) < 0)) return prepare(b, (refStk ?? []).concat([k]), body, numStk);
+						// (a number one way and a reference another, a try before: a number, the reference unboxed where it ends)
+						if (!curIsRef[i] && k >= 0 && !forced) return prepare(b, (refStk ?? []).filter(x -> x != k), body, (numStk ?? []).concat([k]));
 						return rej('${JitTrace.name(b)}:blk_ty');
 					}
 					endV[i] = curVals[i];
@@ -4239,10 +4260,10 @@ class MirJit {
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		// (a function that calls, without a loop: a body where it may be one, its calls as cheap as slots code's)
 		var bodyAt = !body && bodies && !loop;
-		if (hasGcCall && !loop && !body) return bodyAt ? prepare(b, refStk, true) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
+		if (hasGcCall && !loop && !body) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
 		// bails all come before its first write)
-		if (hasSideEffect && !loop && lateBail && !body) return bodyAt ? prepare(b, refStk, true) : rej('${JitTrace.name(b)}:fx');
+		if (hasSideEffect && !loop && lateBail && !body) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:fx');
 		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
