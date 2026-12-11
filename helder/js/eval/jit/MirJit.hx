@@ -1021,7 +1021,7 @@ class MirJit {
 		// (the first op that calls out where a GC may run: what a :gc reject names)
 		var gcOp = -1;
 		// (calls through mir_call)
-		var bridged = 0, loopCalls = 0;
+		var bridged = 0, loopCalls = 0, outCalls = 0;
 
 		// Feedback metadata for get_field / put_field / inline DOM getters
 		var siteShapes = new Map<Int, Array<Int>>();
@@ -3657,6 +3657,7 @@ class MirJit {
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
 						if (inLoop[p]) loopCalls++;
+						if (op == JsOp.call || op == JsOp.call_method || op == JsOp.call_constructor) outCalls++;
 						bridged += inLoop[p] && b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p)) ? 2 : 1;
 						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
 						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
@@ -4361,10 +4362,14 @@ class MirJit {
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
 		// (a function that calls, without a loop: a body where it may be one, its calls as cheap as slots code's)
 		var bodyAt = !body && bodies && !loop;
-		if (hasGcCall && !loop && !body) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
+		// (where no slots code runs (MirTier), a function without a loop that allocates or leaves an op to Haxe runs
+		// in run mode as a loop's does, through mir_call; not one that calls out: entering run mode and a mir_call
+		// for each call cost more than interpreting it, apps/js/bench's richards and parse5)
+		var whole = !JitMem.isArm64() && outCalls == 0;
+		if (hasGcCall && !loop && !body && !whole) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
 		// bails all come before its first write)
-		if (hasSideEffect && !loop && lateBail && !body) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:fx');
+		if (hasSideEffect && !loop && lateBail && !body && !whole) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:fx');
 		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
