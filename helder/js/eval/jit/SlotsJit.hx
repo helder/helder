@@ -4745,6 +4745,14 @@ class SlotsJit {
 							storeNumAt(base + dstSlot, a.nums[idx]);
 							return true;
 						}
+						if (a.nums == null && idx < a.items.length) {
+							var el:Dynamic = a.items[idx];
+							// (a hole: the prototypes')
+							if (!Lib.same(el, Lib.hole)) {
+								storeSlotAt(S, base + dstSlot, el);
+								return true;
+							}
+						}
 						// (Array.prototype[1] = x is an element of its own)
 						if (idx >= a.length && a.shape == Shapes.array && a.proto == Builtins.ArrayProto && (cast a.proto : JsArray).length == 0 && Run.jitCleanArrayProto()) {
 							storeRefAt(S, base + dstSlot, Lib.undef());
