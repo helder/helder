@@ -1050,6 +1050,8 @@ class MirJit {
 	static inline var YOUNG = 1 << 29;
 	// (flip's mark of a local a put found a ref in: LOCAL_REF - its index, below any -1 - pc)
 	static inline var LOCAL_REF = -(1 << 24);
+	// (a value before pc of both kinds: BOTH - pc)
+	static inline var BOTH = -(2 << 24);
 	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
 	static inline var BODY_OBJ = 0x100;
 	static inline var BODY_STEP = 0x200;
@@ -1093,7 +1095,12 @@ class MirJit {
 	// next time; a put_field's value a number)
 	static function flipAfter(comp:Null<MirCompiled>, b:Code, pc:Int):Void {
 		var flips = b.mirFlips ?? [];
-		if (flips.indexOf(-1 - pc) >= 0) return;
+		if (flips.indexOf(-1 - pc) >= 0) {
+			// (the other kind again: both seen, a reference the next time, a number boxed (bothKinds); compiled again
+			// at the bails' limit, as where the site has no such way)
+			if (flips.indexOf(BOTH - pc) < 0) b.mirFlips = flips.concat([BOTH - pc]);
+			return;
+		}
 		b.mirFlips = flips.concat([-1 - pc]);
 		if (comp != null) comp.flipped = true;
 	}
@@ -2373,22 +2380,13 @@ class MirJit {
 				return ok;
 			}
 
-			// Guard helpers (branch to `bail` on failure)
-			// (a value as a slot holds it, from curB on: a reference not a rope (Haxe flattens one), a number -128 to
-			// 1023 the small ints' box (-0 not one), else a box of its own in the young space, `full` where it has no room)
-			function storable(valSlot:Int, valV:Int, bl:MBlock, full:MBlock):Int {
-				if (curIsRef[valSlot]) {
-					var chkRope = mf.newBlock(), notRope = mf.newBlock();
-					br(curB, cmp(curB, CEq, valV, i64Const(curB, 0)), notRope, chkRope);
-					var vti = load(chkRope, I32, valV, -8, 2, Opt.MConst);
-					br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, JitRt.tStrRope)), notRope, bl);
-					curB = notRope;
-					return valV;
-				}
+			// (a number as a reference from blk on: -128 to 1023 the small ints' box (-0 not one), else a box of its own in
+			// the young space, `full` where it has no room)
+			function boxF64(blk:MBlock, valV:Int, full:MBlock):{blk:MBlock, val:Int} {
 				var exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock(), inRange = mf.newBlock();
 				var boxBlk = mf.newBlock(), boxed = mf.newBlock(), join = mf.newBlock();
-				var vi = un(curB, F2I, I32, valV);
-				br(curB, cmp(curB, FEq, valV, un(curB, I2F, F64, vi)), exactI, boxBlk);
+				var vi = un(blk, F2I, I32, valV);
+				br(blk, cmp(blk, FEq, valV, un(blk, I2F, F64, vi)), exactI, boxBlk);
 				br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
 				br(checkZ, cmp(checkZ, CEq, un(checkZ, FToBits, I64, valV), i64Const(checkZ, 0)), notNegZero, boxBlk);
 				var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
@@ -2407,10 +2405,66 @@ class MirJit {
 				jmp(boxed, join);
 				var phi = emit(join, Phi, I64);
 				phi.args = Vector.fromArrayCopy([smRef, fltRef]);
+				return {blk: join, val: phi.id};
+			}
+
+			// (a site's value, of both kinds before (BOTH), as a reference from curB on: its tag's number boxed, a young bail
+			// after it where it has no room)
+			function bothKinds(at:Int):Bool return flipped(b, BOTH - at);
+			function refOrBoxed(tag:Int, refAt:MBlock->Int, numAt:MBlock->Int, full:MBlock):Int {
+				var isRef = mf.newBlock(), isNum = mf.newBlock(), join = mf.newBlock();
+				br(curB, cmp(curB, CEq, tag, i32Const(curB, 0)), isRef, isNum);
+				var rv = refAt(isRef);
+				jmp(isRef, join);
+				var bx = boxF64(isNum, numAt(isNum), full);
+				jmp(bx.blk, join);
+				var phi = emit(join, Phi, I64);
+				phi.args = Vector.fromArrayCopy([rv, bx.val]);
 				curB = join;
 				return phi.id;
 			}
 
+			// (a reference's truth, from blk to yes or no: null, undefined, false false, true and an object true, a flat string
+			// by its length, a boxed number by its value (NaN false); else (a rope) a bail)
+			function refTruth(blk:MBlock, v:Int, yes:MBlock, no:MBlock, bail:MBlock):Void {
+				var bFalse = load(blk, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+				var bTrue = load(blk, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+				var uPtr = load(blk, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+				var isFalsy = bin(blk, Or, I32, bin(blk, Or, I32, cmp(blk, CEq, v, i64Const(blk, 0)), cmp(blk, CEq, v, bFalse)),
+					cmp(blk, CEq, v, uPtr));
+				var notFalsy = mf.newBlock(), chkObj = mf.newBlock(), chkStr = mf.newBlock(), strB = mf.newBlock();
+				var chkFlt = mf.newBlock(), fltB = mf.newBlock(), chkInt = mf.newBlock(), intB = mf.newBlock();
+				br(blk, cmp(blk, CNe, isFalsy, i32Const(blk, 0)), no, notFalsy);
+				br(notFalsy, cmp(notFalsy, CEq, v, bTrue), yes, chkObj);
+				var ti = load(chkObj, I32, v, -8, 2, Opt.MConst);
+				var tf = load(chkObj, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(chkObj, ZExt, I64, ti), 1);
+				br(chkObj, cmp(chkObj, CNe, bin(chkObj, And, I32, tf, i32Const(chkObj, 1)), i32Const(chkObj, 0)), yes, chkStr);
+				br(chkStr, cmp(chkStr, CNe, bin(chkStr, And, I32, tf, i32Const(chkStr, 8)), i32Const(chkStr, 0)), strB, chkFlt);
+				br(strB, cmp(strB, CNe, load(strB, I32, v, 0, 4, Opt.MConst), i32Const(strB, 0)), yes, no);
+				br(chkFlt, cmp(chkFlt, CEq, ti, i32Const(chkFlt, Types.T_BOXFLOAT)), fltB, chkInt);
+				var fv = load(fltB, F64, v, 0, 8, Opt.MConst);
+				br(fltB, bin(fltB, Or, I32, cmp(fltB, FEq, fv, f64Const(fltB, 0.0)), cmp(fltB, FNe, fv, fv)), no, yes);
+				br(chkInt, cmp(chkInt, CEq, ti, i32Const(chkInt, Types.T_BOXINT)), intB, bail);
+				br(intB, cmp(intB, CNe, load(intB, I32, v, 0, 4, Opt.MConst), i32Const(intB, 0)), yes, no);
+			}
+
+			// (a value as a slot holds it, from curB on: a reference not a rope (Haxe flattens one), a number -128 to
+			// 1023 the small ints' box (-0 not one), else a box of its own in the young space, `full` where it has no room)
+			function storable(valSlot:Int, valV:Int, bl:MBlock, full:MBlock):Int {
+				if (curIsRef[valSlot]) {
+					var chkRope = mf.newBlock(), notRope = mf.newBlock();
+					br(curB, cmp(curB, CEq, valV, i64Const(curB, 0)), notRope, chkRope);
+					var vti = load(chkRope, I32, valV, -8, 2, Opt.MConst);
+					br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, JitRt.tStrRope)), notRope, bl);
+					curB = notRope;
+					return valV;
+				}
+				var r = boxF64(curB, valV, full);
+				curB = r.blk;
+				return r.val;
+			}
+
+			// Guard helpers (branch to `bail` on failure)
 			function guardJsObj(blk:MBlock, objV:Int, bail:MBlock):MBlock {
 				var notNullBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, objV, i64Const(blk, 0)), notNullBlk, bail);
@@ -3067,9 +3121,13 @@ class MirJit {
 							var bRefsP2 = emitMirStep(JsOp.add, p, lc + sp, lc + sp - 2);
 							sp--;
 							var outSlot = lc + sp - 1;
-							var wantR = wantRefNext(next, sp, curIsRef);
+							var wantR = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
 							var outOk = mf.newBlock();
+							if (bothKinds(next)) {
+								writeVar(outSlot, refOrBoxed(outTag, blk -> load(blk, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame),
+									blk -> load(blk, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), makeBail(next, sp - 1, sp, true)), true);
+							} else {
 							var bailAfter = makeBail(next, sp - 1, sp);
 							if (wantR) {
 								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
@@ -3079,6 +3137,7 @@ class MirJit {
 								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
 								curB = outOk;
 								writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
+							}
 							}
 						} else {
 							var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
@@ -3163,12 +3222,18 @@ class MirJit {
 						var v = readVar(slot);
 						var isFalse:Int;
 						if (curIsRef[slot]) {
-							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
-							var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
-							isFalse = bin(curB, Or, I32, cmp(curB, CEq, v, i64Const(curB, 0)),
-								bin(curB, Or, I32, cmp(curB, CEq, v, bFalse), cmp(curB, CEq, v, uPtr)));
+							var yes = mf.newBlock(), no = mf.newBlock(), join = mf.newBlock();
+							refTruth(curB, v, yes, no, makeBail(p, sp));
+							var y = i32Const(yes, 0), n = i32Const(no, 1);
+							jmp(yes, join);
+							jmp(no, join);
+							var phi = emit(join, Phi, I32);
+							phi.args = Vector.fromArrayCopy([y, n]);
+							curB = join;
+							isFalse = phi.id;
 						} else {
-							isFalse = cmp(curB, FEq, v, f64Const(curB, 0.0));
+							// (0, -0 and NaN, which != tells by itself)
+							isFalse = bin(curB, Or, I32, cmp(curB, FEq, v, f64Const(curB, 0.0)), cmp(curB, FNe, v, v));
 						}
 						var bT = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
 						var bF = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
@@ -3213,7 +3278,10 @@ class MirJit {
 							br(curB, cmp(curB, CNe, special(curB, a), i32Const(curB, 0)), same, loadA);
 							var tfA = flags(loadA, a);
 							br(loadA, cmp(loadA, CNe, bin(loadA, And, I32, tfA, i32Const(loadA, JitRt.TF_JSOBJ)), i32Const(loadA, 0)), same, strA);
-							br(strA, cmp(strA, CNe, bin(strA, And, I32, tfA, i32Const(strA, JitRt.TF_STR)), i32Const(strA, 0)), loadB, bail);
+							// (else a boxed number or a rope: against null, undefined or a boolean not the same, else a bail)
+							var otherA = mf.newBlock();
+							br(strA, cmp(strA, CNe, bin(strA, And, I32, tfA, i32Const(strA, JitRt.TF_STR)), i32Const(strA, 0)), loadB, otherA);
+							br(otherA, cmp(otherA, CNe, special(otherA, bv), i32Const(otherA, 0)), notSame, bail);
 							// (a string's against null, undefined, a boolean or an object: not the same)
 							br(loadB, cmp(loadB, CNe, special(loadB, bv), i32Const(loadB, 0)), notSame, strB);
 							var tfB = flags(strB, bv);
@@ -3261,6 +3329,19 @@ class MirJit {
 							} else {
 								resC = cmp(curB, op == JsOp.strict_eq ? CEq : CNe, a, bv);
 							}
+						} else if (r0 != r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq)) {
+							// (a number against a reference: that reference's number, where it boxes one; else not the same)
+							var refV = r0 ? a : bv, numV = r0 ? bv : a;
+							var notNum = mf.newBlock(), join = mf.newBlock();
+							var ub = unboxNum(curB, refV, notNum);
+							var numRes = cmp(ub.blk, op == JsOp.strict_eq ? FEq : FNe, numV, ub.val);
+							jmp(ub.blk, join);
+							var other = i32Const(notNum, op == JsOp.strict_eq ? 0 : 1);
+							jmp(notNum, join);
+							var phi = emit(join, Phi, I32);
+							phi.args = Vector.fromArrayCopy([numRes, other]);
+							curB = join;
+							resC = phi.id;
 						} else {
 							if (r0) { var ub = unboxNum(curB, a, bail); curB = ub.blk; a = ub.val; }
 							if (r1) { var ub = unboxNum(curB, bv, bail); curB = ub.blk; bv = ub.val; }
@@ -3313,7 +3394,7 @@ class MirJit {
 							// (a body's object: SlotsJit's stubGetField, a dictionary's or many shapes' as the slots code reads them)
 							var via = curIsRef[lc + sp - 1] ? [BODY_OBJ | JitRt.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp - 1, next] : null;
 							var outSlot = lc + sp - 1;
-							var wantR = wantRefNext(next, sp, curIsRef) && !(next < len && code[next] == JsOp.put_field && flipped(b, -1 - next));
+							var wantR = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 							// (a body's ref read: the site's own shape first, as stubGetField does, a dictionary's too; a
 							// number boxed there, another shape or a getter a bail, or the stub where one flipped it, its
 							// refs merged after)
@@ -3478,11 +3559,16 @@ class MirJit {
 							// (its value of the kind its tag says, a bail after it where it is the other: a number's reference
 							// slot holds whatever was there before)
 							var wantR = stub || wantRefNext(next, sp + 1, curIsRef) != flipped(b, -1 - next);
-							var outOk = mf.newBlock(), outTag = load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame);
+							var outOk = mf.newBlock(), outTag = load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame), at = (lc + sp) * 8;
+							if (bothKinds(next)) {
+								writeVar(lc + sp, refOrBoxed(outTag, blk -> load(blk, I64, bRefsP2, at, 8, Opt.MFrame),
+									blk -> load(blk, F64, pNums.id, at, 8, Opt.MFrame), makeBail(next, sp, sp + 1, true)), true);
+							} else {
 							br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp, sp + 1));
 							curB = outOk;
-							if (wantR) writeVar(lc + sp, load(curB, I64, bRefsP2, (lc + sp) * 8, 8, Opt.MFrame), true);
-							else writeVar(lc + sp, load(curB, F64, pNums.id, (lc + sp) * 8, 8, Opt.MFrame), false);
+							if (wantR) writeVar(lc + sp, load(curB, I64, bRefsP2, at, 8, Opt.MFrame), true);
+							else writeVar(lc + sp, load(curB, F64, pNums.id, at, 8, Opt.MFrame), false);
+							}
 							sp++;
 						}
 						if (b.consts != null && ci >= 0 && ci < b.consts.length && Std.isOfType(b.consts[ci], Sites.Site)) {
@@ -4060,6 +4146,17 @@ class MirJit {
 								} else {
 									// (the other kind: put where a call's result goes, a bail after the call, which teaches it)
 									var wantRetRef = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
+									if (bothKinds(next)) {
+										// (both kinds seen: a reference, a number boxed, a young bail where it has no room, the
+										// result where a call's goes)
+										var isNum = cmp(curB, CEq, st, i64Const(curB, 0)), full = mf.newBlock();
+										full.cold = true;
+										store(full, pNums.id, load(full, F64, subNums, 0, 8, Opt.MFrame), dstSlot * 8, 8, Opt.MFrame);
+										store(full, pTags.id, i32Const(full, 1), dstSlot, 1, Opt.MFrame);
+										jmp(full, makeBail(next, retSp, retSp + 1, true));
+										writeVar(dstSlot, refOrBoxed(isNum, refOf,
+											blk -> load(blk, F64, subNums, 0, 8, Opt.MFrame), full), true);
+									} else {
 									var okRet = mf.newBlock(), other = mf.newBlock();
 									other.cold = true;
 									var isNum = cmp(curB, CEq, st, i64Const(curB, 0));
@@ -4075,6 +4172,7 @@ class MirJit {
 									curB = okRet;
 									if (wantRetRef) writeVar(dstSlot, refOf(curB), true)
 									else writeVar(dstSlot, load(curB, F64, subNums, 0, 8, Opt.MFrame), false);
+									}
 								}
 								directCallCount++;
 								if (calleeMir.depth + 1 > callDepth) callDepth = calleeMir.depth + 1;
@@ -4290,6 +4388,10 @@ class MirJit {
 						} else {
 						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 						var retOk = mf.newBlock();
+						if (bothKinds(next)) {
+							writeVar(dstSlot, refOrBoxed(retTag, blk -> load(blk, I64, bRefsP2, dstSlot * 8, 8, Opt.MFrame),
+								blk -> load(blk, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), makeBail(next, retSp, retSp + 1, true)), true);
+						} else {
 						// On tag mismatch after call, resume cleanly at `next` (result is ALREADY in Slots[dstSlot]!)
 						var bailAfter = makeBail(next, retSp, retSp + 1);
 						if (wantRetRef) {
@@ -4300,6 +4402,7 @@ class MirJit {
 							br(curB, cmp(curB, CNe, retTag, i32Const(curB, 0)), retOk, bailAfter);
 							curB = retOk;
 							writeVar(dstSlot, load(curB, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), false);
+						}
 						}
 						}
 						}
@@ -4317,7 +4420,7 @@ class MirJit {
 						} else if (!siteShapes.exists(ci) && !siteDom.exists(ci)) {
 							var liveTotal = lc + sp;
 							var bRefsP2 = emitMirStep(op, p, liveTotal, liveTotal);
-							var wantR = wantRefNext(next, sp + 1, curIsRef);
+							var wantR = wantRefNext(next, sp + 1, curIsRef) != flipped(b, -1 - next);
 							var outTag = load(curB, I32, pTags.id, liveTotal, 1, Opt.MFrame);
 							var outOk = mf.newBlock();
 							var bailAfter = makeBail(next, sp, sp + 1);
@@ -4656,23 +4759,11 @@ class MirJit {
 						var trueDst = op == JsOp.if_true ? tBlk : fBlk;
 						var falseDst = op == JsOp.if_true ? fBlk : tBlk;
 						if (curIsRef[slot]) {
-							// Exact JS truthiness for refs: null / false / undefined / "" -> false; true / JsObject -> true; other (boxed num / non-empty str) -> bail!
-							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
-							var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
-							var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
-							var ePtr = load(curB, I64, pCtx.id, CTX_EMPTY_STR, 8, Opt.MConst);
-							var isFalsy = bin(curB, Or, I32, bin(curB, Or, I32, cmp(curB, CEq, v, i64Const(curB, 0)), cmp(curB, CEq, v, bFalse)),
-								bin(curB, Or, I32, cmp(curB, CEq, v, uPtr), cmp(curB, CEq, v, ePtr)));
-							var notFalsy = mf.newBlock();
-							br(curB, cmp(curB, CNe, isFalsy, i32Const(curB, 0)), falseDst, notFalsy);
-							var chkObj = mf.newBlock();
-							br(notFalsy, cmp(notFalsy, CEq, v, bTrue), trueDst, chkObj);
-							var ti = un(chkObj, ZExt, I64, load(chkObj, I32, v, -8, 2, Opt.MConst));
-							var tf = load(chkObj, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
-							br(chkObj, cmp(chkObj, CNe, bin(chkObj, And, I32, tf, i32Const(chkObj, 1)), i32Const(chkObj, 0)), trueDst, bail);
+							refTruth(curB, v, trueDst, falseDst, bail);
 						} else {
-							var truthy = cmp(curB, FNe, v, f64Const(curB, 0.0));
-							br(curB, truthy, trueDst, falseDst);
+							// (0, -0 and NaN false, which != tells by itself)
+							var falsy = bin(curB, Or, I32, cmp(curB, FEq, v, f64Const(curB, 0.0)), cmp(curB, FNe, v, v));
+							br(curB, falsy, falseDst, trueDst);
 						}
 						terminated = true;
 					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump if (refCmp(op, p, sp)):
