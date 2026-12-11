@@ -37,6 +37,8 @@ class MirCompiled {
 	// (a function that calls, without a loop, run in its slots code's place: SlotsJit's call stub enters it as it
 	// enters slots code, its calls and the ops it leaves to Haxe straight to SlotsJit's stubs, the rest through stubMirStep)
 	public var body = false;
+	// (how deep the leaves it calls directly call others directly: each a context and a window of slots past its own)
+	public var depth = 0;
 	public var bails = 0;
 	// (a bail that taught it another guess: recompile rather than bail again)
 	public var flipped = false;
@@ -61,6 +63,7 @@ class MirJob {
 	public final slots:Int;
 	public final leaf:Bool;
 	public var body = false;
+	public var depth = 0;
 	public var owner:Dynamic = null;
 	public var text:Null<haxe.io.Bytes> = null;
 	public var len = 0;
@@ -179,6 +182,8 @@ class MirJit {
 	static inline var CTX_STRIDE = 216;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
 	static inline var MAX_MIR_DEPTH = 16;
+	// (the deepest chain of leaves a function calls directly: MirCompiled.depth below it)
+	static inline var MAX_LEAF_DEPTH = 4;
 
 	static var mirCtxBase:Ptr = Ptr.nil();
 	static var mirLeafCtxBase:Ptr = Ptr.nil();
@@ -766,6 +771,7 @@ class MirJit {
 		ensureCtx();
 		var comp = new MirCompiled(ptr, numBuf, job.len, job.lc, job.slots, job.leaf);
 		comp.body = job.body;
+		comp.depth = job.depth;
 		return comp;
 	}
 
@@ -1035,6 +1041,8 @@ class MirJit {
 		var gcOp = -1;
 		// (calls through mir_call)
 		var bridged = 0, loopCalls = 0, outCalls = 0;
+		// (the deepest chain of leaves called directly from here: MirCompiled.depth)
+		var callDepth = 0;
 
 		// Feedback metadata for get_field / put_field / inline DOM getters
 		var siteShapes = new Map<Int, Array<Int>>();
@@ -3580,9 +3588,12 @@ class MirJit {
 						if (!inlined && (op == JsOp.call || op == JsOp.call_method) && b.callTargets != null) {
 							var callee = b.callTargets.get(p);
 							var fnSlot = lc + sp - argcCall - 1;
-							var calleeComp:Null<SlotsJit.SlotsCompiled> = (callee != null && callee != Code.POLY_CALLEE && callee != b && callee.jitState == 5) ? cast callee.jitEntry : null;
-							var calleeMir:Null<MirCompiled> = calleeComp != null ? calleeComp.mir : null;
-							if (calleeMir != null && calleeMir.isLeaf && callee.argCount == argcCall
+							var known = callee != null && callee != Code.POLY_CALLEE && callee != b;
+							// (a leaf's MIR, slots code's or MirTier's; its code kept as long as the process, so a caller holding its
+							// entry calls correct code after the callee dropped it)
+							var calleeMir:Null<MirCompiled> = !known ? null : callee.jitState == 5 ? (cast callee.jitEntry : SlotsJit.SlotsCompiled).mir : callee.jitState == 7 || callee.jitState == -2 ? MirTier.mirOf(callee) : null;
+							// (a body has two contexts: its own and one for a leaf that calls none)
+							if (calleeMir != null && calleeMir.isLeaf && calleeMir.depth < (body ? 0 : MAX_LEAF_DEPTH) && callee.argCount == argcCall
 								&& lc + sp + calleeMir.totalSlots <= 128 && curIsRef[fnSlot]
 								&& (op == JsOp.call || curIsRef[lc + sp - argcCall - 2])) {
 								// Direct MIR->MIR call to a GC-free leaf MirCompiled callee (ZERO Frame, ZERO mir_call!)
@@ -3661,6 +3672,7 @@ class MirJit {
 									writeVar(dstSlot, r2, true);
 								}
 								directCallCount++;
+								if (calleeMir.depth + 1 > callDepth) callDepth = calleeMir.depth + 1;
 								inlined = true;
 							}
 						}
@@ -4391,8 +4403,11 @@ class MirJit {
 		if (loopCalls > 0 && !body && bodies) return prepare(b, refStk, true, numStk);
 		if (bridged * 32 > code.length && !body) return rej('${JitTrace.name(b)}:calls');
 		b.mirRefEls = refEls;
-		var job = new MirJob(mf, abi, nums, lc, lc + ms, !body && !hasGcCall && (!hasSideEffect || !loop));
+		// (a leaf: what a compiled caller enters and, where it bails, runs the call again from the interpreter: none that
+		// writes and then may bail)
+		var job = new MirJob(mf, abi, nums, lc, lc + ms, !body && !hasGcCall && (!hasSideEffect || !loop && !lateBail));
 		job.body = body;
+		job.depth = callDepth;
 		return job;
 	}
 
@@ -4405,7 +4420,8 @@ class MirJit {
 	//   - status == -1: atomic entry bailout (returns false -> SlotsJit runs from pc=0)
 	//   - status < -1: @cold mid-function deopt -> restores flushed refs with GC barriers & calls Run.jitResume(f)!
 	public static function run(comp:MirCompiled, f:Frame):Bool {
-		if (!enabled || comp == null || mirDepth >= MAX_MIR_DEPTH - 1) return false;
+		// (its direct calls' contexts past its own, their slots past its 128)
+		if (!enabled || comp == null || mirDepth + comp.depth >= MAX_MIR_DEPTH - 1 || f.base + (comp.depth + 1) * 128 > Slots.LIMIT) return false;
 		var d = mirDepth++;
 		var ctx = mirCtxBase.add(d * CTX_STRIDE);
 		var bRefs = bailRefsBase.add(d * BAIL_REFS_STRIDE);

@@ -63,6 +63,8 @@ class Slots {
 	static inline var NEXT = 8192;
 	// (all segments': memory is only used where it is reached)
 	static inline var MAX = 1 << 20;
+	// (the slots past any frame's: compiled code's own windows end before it)
+	public static inline var LIMIT = MAX;
 
 	public static var refs:Refs = new Refs(Ptr.nil());
 	public static final nums:Nums = new Nums(LibC.malloc(MAX * 8));
@@ -109,6 +111,7 @@ typedef Tags = Vector<Bool>;
 
 class Slots {
 	static inline var MAX = 1 << 17;
+	public static inline var LIMIT = MAX;
 
 	public static final refs:Refs = new Vector<Dynamic>(MAX);
 	public static final nums:Nums = new Vector<Float>(MAX);
