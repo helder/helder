@@ -709,6 +709,12 @@ class MirJit {
 		return dnlBailAt;
 	}
 
+	// (a callee as HELDER_JIT_STATS=2 names it: a built-in's id and name, or a function's source offset and tier state)
+	static function callLabel(callee:JsFunction):String {
+		var c:Code = Std.isOfType(callee.code, Closure) ? (callee.code : Closure).code : null;
+		return c != null ? 'js @${c.sourceStart} state ${c.jitState}' : 'call ${callee.fast} ${Std.string(helder.js.Lib.getNamed(callee, "name"))}';
+	}
+
 	// The op behind a mir_call or a body's stubMirStep, on f's slots (their references in f.S).
 	static function bridgeOp(f:Frame, argc:Int, argStart:Int, pc:Int, kind:Int):Void {
 		var base = f.base;
@@ -718,7 +724,7 @@ class MirJit {
 		// (HELDER_JIT_STATS=2: what the calls and ops through Haxe are, by name)
 		if (JitStats.detail) {
 			var callee:Dynamic = kind <= 2 ? Slots.refs[base + argStart - 1] : null;
-			JitStats.count("mir_call", kind <= 2 ? (Std.isOfType(callee, JsFunction) ? 'call ${(callee : JsFunction).fast} ${Std.string(helder.js.Lib.getNamed(callee, "name"))}' : "call ?")
+			JitStats.count("mir_call", kind <= 2 ? (Std.isOfType(callee, JsFunction) ? callLabel(callee) : "call ?")
 				: kind == 5 ? JitTrace.opName(f.c.code.code[pc - 1]) : 'kind $kind');
 		}
 		if (kind <= 1 && Run.jitCallFrameless(argc, base + argStart, kind == 1)) {}
@@ -812,6 +818,11 @@ class MirJit {
 					Sites.put(o, site, v, !f.c.code.strict);
 				case JsOp.put_array_el:
 					SlotsJit.hjPutArrayEl(f, argStart - 3, argStart - 2, argStart - 1, pc);
+				// (an element read of an object that is no array: its value either kind, as the slot's tag says)
+				case JsOp.get_array_el:
+					SlotsJit.hjGetArrayEl(f, argStart - 2, argStart - 1, argStart - 2, pc);
+				case JsOp.get_loc_array_el:
+					SlotsJit.hjGetArrayEl(f, bc[pc], bc[pc + 1], argStart, pc);
 				// (an array's destructuring, a for-of loop: its value a reference, as MirJit takes what such an op
 				// pushes)
 				case JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close:
@@ -1090,8 +1101,12 @@ class MirJit {
 				var flips = b.mirFlips ?? [];
 				if (sp >= 1 && Slots.tags[f.base + b.localCount + sp - 1] && flips.indexOf(-1 - pc) < 0) b.mirFlips = flips.concat([-1 - pc]);
 			case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
-				var arr:Dynamic = f.S[f.base + (op == JsOp.get_loc_array_el ? b.code[pc + 1] : b.localCount + sp - 2)];
-				if (!Std.isOfType(arr, JsArray)) return;
+				var at = f.base + (op == JsOp.get_loc_array_el ? b.code[pc + 1] : b.localCount + sp - 2);
+				var arr:Dynamic = Slots.tags[at] ? null : f.S[at];
+				if (!Std.isOfType(arr, JsArray) && !Std.isOfType(arr, helder.js.TypedArrays.JsTypedArray)) {
+					if (op != JsOp.get_array_el2) learn(comp, b, ELEM_SLOW - pc);
+					return;
+				}
 				var asRef = b.mirRefEls != null && b.mirRefEls.indexOf(pc) >= 0;
 				if (asRef != ((arr : JsArray).nums != null)) return;
 			case _:
@@ -1148,6 +1163,8 @@ class MirJit {
 	static inline var YOUNG = 1 << 29;
 	// (flip's mark of a local a put found a ref in: LOCAL_REF - its index, below any -1 - pc)
 	static inline var LOCAL_REF = -(1 << 24);
+	// (an element read that found no array or typed array, a key on an object: ELEM_SLOW - pc, through Haxe the next time)
+	static inline var ELEM_SLOW = -(1 << 26);
 	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
 	static inline var BODY_OBJ = 0x100;
 	static inline var BODY_STEP = 0x200;
@@ -1812,6 +1829,28 @@ class MirJit {
 				if (spAt[q] - pops <= pos) return q;
 			}
 			return -1;
+		}
+		// (whether each block op p ends in (fall: the block falls into p) takes stack position pos to its truth alone, first
+		// thing: an if_false, if_true, lnot or drop of it, or a dup of it an if_false or if_true tests, whose ways do the same)
+		function testedOnly(p:Int, pos:Int, fall:Bool, depth = 0):Bool {
+			var op = code[p];
+			var to = fall ? [p] : switch op {
+				case JsOp.goto_: [SlotsJit.jumpTarget(code, p)];
+				case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
+					[SlotsJit.jumpTarget(code, p), p + 1 + JsOp.SIZE[op]];
+				case _: [];
+			}
+			if (to.length == 0) return false;
+			for (t in to) {
+				if (t < 0 || t >= len || spAt[t] - 1 != pos) return false;
+				switch code[t] {
+					case JsOp.if_false | JsOp.if_true | JsOp.lnot | JsOp.drop:
+					case JsOp.dup if (depth < 4 && t + 1 < len && (code[t + 1] == JsOp.if_false || code[t + 1] == JsOp.if_true)):
+						if (!testedOnly(t + 1, pos, false, depth + 1)) return false;
+					case _: return false;
+				}
+			}
+			return true;
 		}
 		function fromLoc(p:Int, pos:Int):Int {
 			var q = producer(p, pos);
@@ -2546,14 +2585,28 @@ class MirJit {
 			}
 
 			// (a block's stack values below `upto` that a join takes as numbers, numStk's: a reference unboxed, else a bail)
-			function unboxEnds(bailPc:Int, bailSp:Int, upto:Int):Void {
+			function unboxEnds(bailPc:Int, bailSp:Int, upto:Int, fall = false):Void {
 				if (numStk == null) return;
 				for (s in lc...upto) if (curVals[s] >= 0 && curIsRef[s] && varTy[s] == MTy.F64 && numStk.indexOf(s - lc) >= 0) {
 					// (a boolean or an object there, the slot another join's too: not a number, ever)
 					var q = producer(bailPc, s - lc);
 					if (q >= 0 && notNumber(code[q])) {
-						mixedJoin = true;
-						return;
+						// (one the join only tests, as if_false or if_true first thing: its truth as 1 or 0, which the test
+						// and a bail before it take as they would the reference)
+						if (!testedOnly(bailPc, s - lc, fall)) {
+							mixedJoin = true;
+							return;
+						}
+						var yes = mf.newBlock(), no = mf.newBlock(), join = mf.newBlock();
+						refTruth(curB, curVals[s], yes, no, makeBail(bailPc, bailSp));
+						var one = f64Const(yes, 1.0), zero = f64Const(no, 0.0);
+						jmp(yes, join);
+						jmp(no, join);
+						var phi = emit(join, Phi, F64);
+						phi.args = Vector.fromArrayCopy([one, zero]);
+						curB = join;
+						writeVar(s, phi.id, false);
+						continue;
 					}
 					var r = unboxNum(curB, curVals[s], makeBail(bailPc, bailSp));
 					curB = r.blk;
@@ -2977,7 +3030,7 @@ class MirJit {
 			var terminated = false;
 			while (p < len && !terminated) {
 				if (p != startPc && isHeader[p]) {
-					unboxEnds(p, sp, lc + sp);
+					unboxEnds(p, sp, lc + sp, true);
 					jmp(curB, pcToBlk.get(p));
 					terminated = true;
 					break;
@@ -4776,6 +4829,24 @@ class MirJit {
 						curB = joinL;
 						if (op == JsOp.get_loc_length) { writeVar(lc + sp, phiL.id, false); sp++; }
 						else writeVar(lc + sp - 1, phiL.id, false);
+					case JsOp.get_array_el | JsOp.get_loc_array_el if (flipped(b, ELEM_SLOW - p)):
+						// (an object's element, a key not an index: through Haxe, its value taken as a ref, or as a number
+						// where it was one before, a bail after it where it is the other)
+						var oldTotal = lc + sp;
+						var bRefsP2 = emitMirStep(op, p, oldTotal, 0);
+						sp += op == JsOp.get_loc_array_el ? 1 : -1;
+						var valAt = lc + sp - 1;
+						for (s in 0...valAt) {
+							var wantR = s < lc ? (locTy[s] == TY_REF) : curIsRef[s];
+							if (wantR) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true)
+							else writeVar(s, load(curB, F64, pNums.id, s * 8, 8, Opt.MFrame), false);
+						}
+						var wantR = !flipped(b, -1 - next), outOk = mf.newBlock();
+						var outTag = load(curB, I32, pTags.id, valAt, 1, Opt.MFrame);
+						br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp - 1, sp));
+						curB = outOk;
+						if (wantR) writeVar(valAt, load(curB, I64, bRefsP2, valAt * 8, 8, Opt.MFrame), true);
+						else writeVar(valAt, load(curB, F64, pNums.id, valAt * 8, 8, Opt.MFrame), false);
 					case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
 						var bail = makeBail(p, sp);
 						var arrV:Int, idxF:Int, wantRef:Bool;
@@ -4794,8 +4865,27 @@ class MirJit {
 							wantRef = wantRefArrayEl(next, sp - 1);
 						}
 						if (flipped(b, p)) wantRef = !wantRef;
-						if (wantRef) refEls.push(p);
 						var kind = kindAt(op == JsOp.get_loc_array_el ? code[p + 1] : fromLoc(p, sp - 2));
+						// (an element returned as it is read: either kind, as the array holds it)
+						if (next < len && code[next] == JsOp.return_ && !isHeader[next] && op != JsOp.get_array_el2) {
+							var asArr = mf.newBlock(), refAt = mf.newBlock(), numAt = mf.newBlock();
+							br(curB, cmp(curB, CNe, arrV, i64Const(curB, 0)), asArr, bail);
+							var ti = un(asArr, ZExt, I64, load(asArr, I32, arrV, -8, 2, Opt.MConst));
+							var tf = load(asArr, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
+							var chkItems = mf.newBlock();
+							br(asArr, cmp(asArr, CNe, bin(asArr, And, I32, tf, i32Const(asArr, 2)), i32Const(asArr, 0)), chkItems, numAt);
+							br(chkItems, cmp(chkItems, CNe, load(chkItems, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr), i64Const(chkItems, 0)), refAt, numAt);
+							var r = emitGetArrayElMir(refAt, arrV, idxF, true, bail, 0);
+							ret(r.blk, select(r.blk, I64, cmp(r.blk, CEq, r.val, i64Const(r.blk, 0)), i64Const(r.blk, 2), r.val));
+							var n = emitGetArrayElMir(numAt, arrV, idxF, false, bail, kind);
+							store(n.blk, pNums.id, n.val, 0, 8, Opt.MFrame);
+							ret(n.blk, i64Const(n.blk, 0));
+							// (the stack as the return leaves it)
+							if (op == JsOp.get_array_el) sp -= 2;
+							terminated = true;
+							continue;
+						}
+						if (wantRef) refEls.push(p);
 						var r = emitGetArrayElMir(curB, arrV, idxF, wantRef, bail, kind);
 						curB = r.blk;
 						if (op == JsOp.get_loc_array_el) { writeVar(lc + sp, r.val, r.isRef); sp++; }
