@@ -469,9 +469,7 @@ class MirJit {
 				case JsOp.fclosure:
 					SlotsJit.storeRef(f, argStart, Run.jitClosure(f.c.code.consts[bc[pc]], f));
 				case JsOp.define_field:
-					var dk:Dynamic = f.c.code.consts[bc[pc]];
-					var key:String = Std.isOfType(dk, Sites.Site) ? (cast dk : Sites.Site).key : dk;
-					Lib.defineOwn(SlotsJit.boxSlot(f, argStart - 2), key, SlotsJit.boxSlot(f, argStart - 1));
+					Run.jitDefineField(f.c.code.consts, bc[pc], base + argStart - 1);
 				case JsOp.to_string:
 					SlotsJit.storeRef(f, argStart - 1, helder.js.Seed.text(SlotsJit.boxSlot(f, argStart - 1)));
 				case JsOp.put_var | JsOp.put_var_init:
@@ -993,14 +991,20 @@ class MirJit {
 				if (code[q] == JsOp.define_field) defines.push(q);
 				q += 1 + JsOp.SIZE[code[q]];
 			}
+			// (SlotsJit's sites past the function's constants, in the order of its define_fields; where no slots code
+			// runs (MirTier) the op's own, the interpreter's)
+			var own = !JitMem.isArm64();
 			var base = b.consts.length - defines.length;
 			for (k in 0...defines.length) {
-				var at = defines[k], raw:Dynamic = base + k >= 0 ? b.consts[base + k] : null, key:Dynamic = b.consts[code[at + 1]];
+				var at = defines[k], key:Dynamic = b.consts[code[at + 1]];
+				var si = own ? code[at + 1] : base + k;
+				var raw:Dynamic = si >= 0 ? b.consts[si] : null;
 				if (!Std.isOfType(raw, Sites.Site)) continue;
 				var site:Sites.Site = raw;
-				if (body) defineSite.set(at, base + k);
+				if (Std.isOfType(key, Sites.Site)) key = (key : Sites.Site).key;
+				if (body) defineSite.set(at, si);
 				if (!allocs || site.key != key || site.ownShape == Shapes.none || site.protoShape == Shapes.none || site.ownSlot >= JsObject.INLINE) continue;
-				defineAt.set(at, base + k);
+				defineAt.set(at, si);
 			}
 		}
 		// Pass 1: Verify supported ops, compute static spAt[pc], block headers, and slot types.

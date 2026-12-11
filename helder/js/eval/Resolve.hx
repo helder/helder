@@ -1210,7 +1210,13 @@ class Resolve {
 						out.push(Op.push_const);
 						out.push(keepConst(code[pos + 1]));
 					}
-				case Op.fclosure | Op.apply_eval | Op.delete_var | Op.define_field | Op.set_name | Op.private_symbol:
+				case Op.define_field:
+					// (each its own, as a field read's: made a Sites.Site where it first runs, the shapes an object literal
+					// goes through recorded on it)
+					newConsts.push(oldConsts[code[pos + 1]]);
+					out.push(op);
+					out.push(newConsts.length - 1);
+				case Op.fclosure | Op.apply_eval | Op.delete_var | Op.set_name | Op.private_symbol:
 					out.push(op);
 					out.push(keepConst(code[pos + 1]));
 				case Op.throw_error | Op.define_method | Op.define_class:

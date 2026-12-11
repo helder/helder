@@ -5910,7 +5910,10 @@ class SlotsJit {
 		if (t.defines.length > 0) {
 			var all = new Vector<Dynamic>(t.consts + t.defines.length);
 			Vector.blit(b.consts, 0, all, 0, t.consts);
-			for (i in 0...t.defines.length) all[t.consts + i] = new Sites.Site(b.consts[t.defines[i]]);
+			for (i in 0...t.defines.length) {
+				var k:Dynamic = b.consts[t.defines[i]];
+				all[t.consts + i] = new Sites.Site(Std.isOfType(k, Sites.Site) ? (cast k : Sites.Site).key : k);
+			}
 			b.consts = all;
 		}
 		if (b.origin != null) b.origin.jitEntry = t;

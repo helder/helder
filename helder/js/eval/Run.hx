@@ -1722,6 +1722,49 @@ class Run {
 	static inline function sited(raw:Dynamic):Bool
 		return !Kind.string(raw);
 
+	// define_field from compiled code (MirJit's bridge): the value at slot `at` defined on the object below it, as the
+	// interpreter defines it, its site fed alike
+	public static function jitDefineField(consts:Vector<Dynamic>, ci:Int, at:Int):Void {
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		var raw:Dynamic = consts[ci];
+		var name:String = sited(raw) ? (cast raw : Sites.Site).key : raw;
+		if (!T[at - 1] && Std.isOfType(S[at - 1], JsObject)) {
+			var obj:JsObject = cast S[at - 1];
+			if (obj.form == Form.PLAIN && obj.bits == 0 && !obj.shape.dict && obj.layout == null) {
+				var s = obj.shape;
+				var slot = s.keys.length == 0 ? -1 : s.slotOf(name);
+				if (slot < 0) {
+					if (addField(consts, ci, obj, boxAt(S, N, T, at))) return;
+				} else if (s.attrs[slot] == 0) {
+					obj.setSlot(slot, boxAt(S, N, T, at));
+					return;
+				}
+			}
+		}
+		Lib.defineOwn(boxAt(S, N, T, at - 1), name, boxAt(S, N, T, at));
+	}
+
+	// define_field's new key on a plain object (out of execLoop, whose code it would make worse): false where its shape
+	// takes none; the shapes before and after kept on the op's site, as SlotsJit's stub keeps them, for compiled code
+	static function addField(consts:Vector<Dynamic>, ci:Int, obj:JsObject, v:Dynamic):Bool {
+		var raw:Dynamic = consts[ci], s = obj.shape;
+		if (sited(raw) && s == (cast raw : Sites.Site).ownShape) {
+			var site:Sites.Site = cast raw;
+			obj.pushSlot(site.ownSlot, v);
+			obj.shape = site.protoShape;
+			return true;
+		}
+		var site = ensureSite(consts, ci);
+		var next = s.with(site.key, 0, Shapes.KEYS, false);
+		if (next == null) return false;
+		site.ownShape = s;
+		site.ownSlot = s.keys.length;
+		site.protoShape = next;
+		obj.pushSlot(s.keys.length, v);
+		obj.shape = next;
+		return true;
+	}
+
 	public static inline function ensureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site {
 		var raw:Dynamic = consts[ci];
 		if (sited(raw)) return cast raw;
@@ -2810,7 +2853,9 @@ class Run {
 					var selfVal = boxAt(stack, nums, tags, sp);
 					if (!Lib.setResult(p == null ? selfVal : p, k, boxAt(stack, nums, tags, sp + 3), selfVal)) Lib.error("TypeError", "Cannot assign to read only property '" + k + "'");
 				case Op.define_field:
-					var name:String = consts[code[pc++]];
+					var ci = code[pc++];
+					var raw:Dynamic = consts[ci];
+					var name:String = sited(raw) ? (cast raw : Sites.Site).key : raw;
 					sp--;
 					if (!tags[sp - 1] && Std.isOfType(stack[sp - 1], JsObject)) {
 						var obj:JsObject = cast stack[sp - 1];
@@ -2818,12 +2863,7 @@ class Run {
 							var s = obj.shape;
 							var slot = s.keys.length == 0 ? -1 : s.slotOf(name);
 							if (slot < 0) {
-								var next = s.with(name, 0, Shapes.KEYS, false);
-								if (next != null) {
-									obj.pushSlot(s.keys.length, boxAt(stack, nums, tags, sp));
-									obj.shape = next;
-									continue;
-								}
+								if (addField(b.consts, ci, obj, boxAt(stack, nums, tags, sp))) continue;
 							} else if (s.attrs[slot] == 0) {
 								obj.setSlot(slot, boxAt(stack, nums, tags, sp));
 								continue;
