@@ -2735,13 +2735,17 @@ class MirJit {
 						curB = okQ;
 						writeVar(lc + sp - 1, bin(curB, FSub, F64, a, bin(curB, FMul, F64, qf, bv)), false);
 					case JsOp.neg:
-						writeVar(lc + sp - 1, un(curB, FNeg, F64, readNum(lc + sp - 1)), false);
+						// (the read first: an unboxing moves curB)
+						var x = readNum(lc + sp - 1);
+						writeVar(lc + sp - 1, un(curB, FNeg, F64, x), false);
 					case JsOp.plus:
 						if (curIsRef[lc + sp - 1]) writeVar(lc + sp - 1, readNum(lc + sp - 1), false);
 					case JsOp.inc:
-						writeVar(lc + sp - 1, bin(curB, FAdd, F64, readNum(lc + sp - 1), f64Const(curB, 1.0)), false);
+						var x = readNum(lc + sp - 1);
+						writeVar(lc + sp - 1, bin(curB, FAdd, F64, x, f64Const(curB, 1.0)), false);
 					case JsOp.dec:
-						writeVar(lc + sp - 1, bin(curB, FSub, F64, readNum(lc + sp - 1), f64Const(curB, 1.0)), false);
+						var x = readNum(lc + sp - 1);
+						writeVar(lc + sp - 1, bin(curB, FSub, F64, x, f64Const(curB, 1.0)), false);
 					case JsOp.post_inc | JsOp.post_dec:
 						var oldV = readNum(lc + sp - 1);
 						var newV = bin(curB, op == JsOp.post_inc ? FAdd : FSub, F64, oldV, f64Const(curB, 1.0));
@@ -3377,7 +3381,8 @@ class MirJit {
 												cStk[csp - 1] = cop == JsOp.shr ? un(curB, I2F, F64, un(curB, ZExt, I64, ir)) : un(curB, I2F, F64, ir);
 												cStkRef[csp - 1] = false;
 											case JsOp.not:
-												cStk[csp - 1] = un(curB, I2F, F64, un(curB, Not, I32, toI32(cStk[csp - 1], bail)));
+												var ci32 = toI32(cStk[csp - 1], bail);
+												cStk[csp - 1] = un(curB, I2F, F64, un(curB, Not, I32, ci32));
 												cStkRef[csp - 1] = false;
 											case JsOp.get_field | JsOp.get_loc_field | JsOp.get_this_field:
 												var cObjV = cop == JsOp.get_this_field ? cSelf : (cop == JsOp.get_loc_field ? cLoc[ccode[cp + 1]] : cStk[csp - 1]);
