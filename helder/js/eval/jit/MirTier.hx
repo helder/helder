@@ -34,6 +34,8 @@ class MirTier {
 	// own)
 	var waits = 0;
 	var waiters:Null<Array<Code>> = null;
+	// (compiled code that calls this one through Haxe, as it had no code then: flipped when it has)
+	var awaiting:Null<Array<MirCompiled>> = null;
 	// (whether the interpreter enters its code: not a short one's, which only compiled callers call directly)
 	final entered:Bool;
 
@@ -69,7 +71,8 @@ class MirTier {
 		}
 		if (!t.entered) return false;
 		var ok = MirJit.run(m, f);
-		if (m.bails >= MAX_BAILS || m.flipped) drop(b, t);
+		// (dropped meanwhile, by a call in it: not again)
+		if (t.mir == m && (m.bails >= MAX_BAILS || m.flipped)) drop(b, t);
 		return ok;
 	}
 
@@ -104,6 +107,13 @@ class MirTier {
 	}
 
 	static function landed(b:Code, t:MirTier, m:Null<MirCompiled>):Void {
+		if (m != null && t.awaiting != null) {
+			for (w in t.awaiting) {
+				w.flipped = true;
+				w.forCallee = true;
+			}
+			t.awaiting = null;
+		}
 		if (m == null) rejected(b, t);
 		// (a short one no compiled caller can call directly: nothing to keep)
 		else if (!t.entered && !m.isLeaf) giveUp(b);
@@ -121,6 +131,13 @@ class MirTier {
 		if (t.waits < MAX_WAITS && waitFor(b)) {
 			t.waits++;
 			t.budget = 1 << 30;
+			return;
+		}
+		// (rejected for its calls out, which may be a loop's that had not run yet: its callees unseen, taken for Haxe's;
+		// once more after more calls, the interpreter's by then)
+		if (b.mirRecompiles == 0 && MirJit.lastReject.indexOf(":calls=") >= 0) {
+			b.mirRecompiles++;
+			t.budget = calls * 8;
 			return;
 		}
 		if (b.mirRecompiles >= MAX_RECOMPILES || !awaitsCallee(b)) {
@@ -199,8 +216,10 @@ class MirTier {
 	}
 
 	static function retire(o:MirOsr):Void {
+		var own = o.mir == null || !o.mir.forCallee || o.mir.bails > 0;
 		o.mir = null;
-		if (o.recompiles++ >= MAX_RECOMPILES) o.dead = true;
+		if (!own) compileOsr(o);
+		else if (o.recompiles++ >= MAX_RECOMPILES) o.dead = true;
 		else compileOsr(o);
 	}
 
@@ -232,8 +251,14 @@ class MirTier {
 	}
 
 	static function drop(b:Code, t:MirTier):Void {
-		if (JitTrace.on()) JitTrace.drop(b, "mir", t.mir.flipped ? "feedback" : "8 bails");
+		if (t.mir == null) return;
+		if (JitTrace.on()) JitTrace.drop(b, "mir", t.mir.forCallee && t.mir.bails == 0 ? "callee" : t.mir.flipped ? "feedback" : "8 bails");
+		var own = !t.mir.forCallee || t.mir.bails > 0;
 		t.mir = null;
+		if (!own) {
+			t.budget = AGAIN;
+			return;
+		}
 		if (b.mirRecompiles >= MAX_RECOMPILES) {
 			giveUp(b);
 			return;
@@ -262,6 +287,21 @@ class MirTier {
 		}
 		var map:Map<Int, MirOsr> = caller.mirOsr;
 		if (map != null) for (o in map) if (o.mir != null) o.mir.flipped = true;
+	}
+
+	// (comp, compiled code that calls these through Haxe as they had no code yet: flipped once one of them has, to
+	// call it directly; at once where one already has)
+	public static function awaitCallees(comp:MirCompiled, callees:Array<Code>):Void {
+		for (c in callees) if (c.jitState == 7) {
+			var t:MirTier = cast c.jitEntry;
+			if (t.mir != null) {
+				comp.flipped = true;
+				comp.forCallee = true;
+				return;
+			}
+			if (t.awaiting == null) t.awaiting = [];
+			t.awaiting.push(comp);
+		}
 	}
 
 	public static function tierUp(b:Code):Bool {

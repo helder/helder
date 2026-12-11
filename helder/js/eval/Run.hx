@@ -643,12 +643,12 @@ class Run {
 				if (id == STR_PRIMS && !Kind.string(self)) return false;
 				for (i in 0...argc) if (!T[argStart + i] && !primitive(S[argStart + i])) return false;
 				// (String.fromCodePoint's RangeError: its code points whole numbers up to 0x10ffff, or the Frame's way)
-				if (jfn == fromCodePointFn) for (k in 0...argc) {
+				if (Lib.same(jfn, fromCodePointFn)) for (k in 0...argc) {
 					var x = N[argStart + k];
 					if (!T[argStart + k] || x != Math.ffloor(x) || !(x >= 0 && x <= 0x10ffff)) return false;
 				}
 				// (Number(x), parse5's Number(cp > 0xffff): no list of its arguments, no box)
-				if (argc == 1 && jfn == numberFn) {
+				if (argc == 1 && Lib.same(jfn, numberFn)) {
 					var x = T[argStart] ? N[argStart] : Seed.numeric(S[argStart]);
 					T[dst] = true;
 					N[dst] = x;
