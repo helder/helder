@@ -42,8 +42,12 @@ class MirTier {
 	// f run at pc 0 by its code (MirJit.outIsNum/outNum/outVal its result), or false: the interpreter runs it.
 	// Throws what the code threw.
 	public static function run(f:Frame):Bool {
-		if (MirJit.finished != MirJit.installed) MirJit.poll(land);
 		var b = f.c.code;
+		// (what landed may be f's own: MirJit said no, and it is interpreted from now on)
+		if (MirJit.finished != MirJit.installed) {
+			MirJit.poll(land);
+			if (b.jitState != 7) return false;
+		}
 		var t:MirTier = cast b.jitEntry;
 		var m = t.mir;
 		if (m == null) {

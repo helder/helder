@@ -4443,6 +4443,9 @@ class MirJit {
 			outVal = null;
 			return true;
 		}
+		// (the young space full where it allocated: this call interpreted, whose allocation takes the next, not a guess
+		// that failed)
+		if (status == YOUNG_FULL) return false;
 		if (status == (-1 : I64) || status <= -ATOMIC) {
 			bailoutCount++;
 			comp.bails++;
