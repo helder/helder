@@ -1050,8 +1050,6 @@ class MirJit {
 	static inline var YOUNG = 1 << 29;
 	// (flip's mark of a local a put found a ref in: LOCAL_REF - its index, below any -1 - pc)
 	static inline var LOCAL_REF = -(1 << 24);
-	// (a value before pc of both kinds: BOTH - pc)
-	static inline var BOTH = -(2 << 24);
 	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
 	static inline var BODY_OBJ = 0x100;
 	static inline var BODY_STEP = 0x200;
@@ -1095,12 +1093,7 @@ class MirJit {
 	// next time; a put_field's value a number)
 	static function flipAfter(comp:Null<MirCompiled>, b:Code, pc:Int):Void {
 		var flips = b.mirFlips ?? [];
-		if (flips.indexOf(-1 - pc) >= 0) {
-			// (the other kind again: both seen, a reference the next time, a number boxed (bothKinds); compiled again
-			// at the bails' limit, as where the site has no such way)
-			if (flips.indexOf(BOTH - pc) < 0) b.mirFlips = flips.concat([BOTH - pc]);
-			return;
-		}
+		if (flips.indexOf(-1 - pc) >= 0) return;
 		b.mirFlips = flips.concat([-1 - pc]);
 		if (comp != null) comp.flipped = true;
 	}
@@ -2408,22 +2401,6 @@ class MirJit {
 				return {blk: join, val: phi.id};
 			}
 
-			// (a site's value, of both kinds before (BOTH), as a reference from curB on: its tag's number boxed, a young bail
-			// after it where it has no room)
-			function bothKinds(at:Int):Bool return flipped(b, BOTH - at);
-			function refOrBoxed(tag:Int, refAt:MBlock->Int, numAt:MBlock->Int, full:MBlock):Int {
-				var isRef = mf.newBlock(), isNum = mf.newBlock(), join = mf.newBlock();
-				br(curB, cmp(curB, CEq, tag, i32Const(curB, 0)), isRef, isNum);
-				var rv = refAt(isRef);
-				jmp(isRef, join);
-				var bx = boxF64(isNum, numAt(isNum), full);
-				jmp(bx.blk, join);
-				var phi = emit(join, Phi, I64);
-				phi.args = Vector.fromArrayCopy([rv, bx.val]);
-				curB = join;
-				return phi.id;
-			}
-
 			// (a reference's truth, from blk to yes or no: null, undefined, false false, true and an object true, a flat string
 			// by its length, a boxed number by its value (NaN false); else (a rope) a bail)
 			function refTruth(blk:MBlock, v:Int, yes:MBlock, no:MBlock, bail:MBlock):Void {
@@ -3124,10 +3101,6 @@ class MirJit {
 							var wantR = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
 							var outOk = mf.newBlock();
-							if (bothKinds(next)) {
-								writeVar(outSlot, refOrBoxed(outTag, blk -> load(blk, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame),
-									blk -> load(blk, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), makeBail(next, sp - 1, sp, true)), true);
-							} else {
 							var bailAfter = makeBail(next, sp - 1, sp);
 							if (wantR) {
 								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
@@ -3137,7 +3110,6 @@ class MirJit {
 								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
 								curB = outOk;
 								writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
-							}
 							}
 						} else {
 							var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
@@ -3560,15 +3532,10 @@ class MirJit {
 							// slot holds whatever was there before)
 							var wantR = stub || wantRefNext(next, sp + 1, curIsRef) != flipped(b, -1 - next);
 							var outOk = mf.newBlock(), outTag = load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame), at = (lc + sp) * 8;
-							if (bothKinds(next)) {
-								writeVar(lc + sp, refOrBoxed(outTag, blk -> load(blk, I64, bRefsP2, at, 8, Opt.MFrame),
-									blk -> load(blk, F64, pNums.id, at, 8, Opt.MFrame), makeBail(next, sp, sp + 1, true)), true);
-							} else {
 							br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp, sp + 1));
 							curB = outOk;
 							if (wantR) writeVar(lc + sp, load(curB, I64, bRefsP2, at, 8, Opt.MFrame), true);
 							else writeVar(lc + sp, load(curB, F64, pNums.id, at, 8, Opt.MFrame), false);
-							}
 							sp++;
 						}
 						if (b.consts != null && ci >= 0 && ci < b.consts.length && Std.isOfType(b.consts[ci], Sites.Site)) {
@@ -4146,17 +4113,6 @@ class MirJit {
 								} else {
 									// (the other kind: put where a call's result goes, a bail after the call, which teaches it)
 									var wantRetRef = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
-									if (bothKinds(next)) {
-										// (both kinds seen: a reference, a number boxed, a young bail where it has no room, the
-										// result where a call's goes)
-										var isNum = cmp(curB, CEq, st, i64Const(curB, 0)), full = mf.newBlock();
-										full.cold = true;
-										store(full, pNums.id, load(full, F64, subNums, 0, 8, Opt.MFrame), dstSlot * 8, 8, Opt.MFrame);
-										store(full, pTags.id, i32Const(full, 1), dstSlot, 1, Opt.MFrame);
-										jmp(full, makeBail(next, retSp, retSp + 1, true));
-										writeVar(dstSlot, refOrBoxed(isNum, refOf,
-											blk -> load(blk, F64, subNums, 0, 8, Opt.MFrame), full), true);
-									} else {
 									var okRet = mf.newBlock(), other = mf.newBlock();
 									other.cold = true;
 									var isNum = cmp(curB, CEq, st, i64Const(curB, 0));
@@ -4172,7 +4128,6 @@ class MirJit {
 									curB = okRet;
 									if (wantRetRef) writeVar(dstSlot, refOf(curB), true)
 									else writeVar(dstSlot, load(curB, F64, subNums, 0, 8, Opt.MFrame), false);
-									}
 								}
 								directCallCount++;
 								if (calleeMir.depth + 1 > callDepth) callDepth = calleeMir.depth + 1;
@@ -4388,10 +4343,6 @@ class MirJit {
 						} else {
 						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 						var retOk = mf.newBlock();
-						if (bothKinds(next)) {
-							writeVar(dstSlot, refOrBoxed(retTag, blk -> load(blk, I64, bRefsP2, dstSlot * 8, 8, Opt.MFrame),
-								blk -> load(blk, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), makeBail(next, retSp, retSp + 1, true)), true);
-						} else {
 						// On tag mismatch after call, resume cleanly at `next` (result is ALREADY in Slots[dstSlot]!)
 						var bailAfter = makeBail(next, retSp, retSp + 1);
 						if (wantRetRef) {
@@ -4402,7 +4353,6 @@ class MirJit {
 							br(curB, cmp(curB, CNe, retTag, i32Const(curB, 0)), retOk, bailAfter);
 							curB = retOk;
 							writeVar(dstSlot, load(curB, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), false);
-						}
 						}
 						}
 						}
