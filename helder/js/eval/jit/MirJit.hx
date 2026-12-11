@@ -187,6 +187,7 @@ class MirJit {
 	static var mirBodyCtxBase:Ptr = Ptr.nil();
 	static var bailRefsBase:Ptr = Ptr.nil();
 	static var symYoungStart:Ptr = Ptr.nil();
+	static var symGcCount:Ptr = Ptr.nil();
 	static var symYoungEnd:Ptr = Ptr.nil();
 	static var mirDepth = 0;
 	static var curFrame:Null<Frame> = null;
@@ -278,6 +279,9 @@ class MirJit {
 		var barrierAddr = Mem.sym("hxmc_barrier_slow");
 		symYoungStart = Mem.sym("rt_young_start");
 		symYoungEnd = Mem.sym("rt_young_end");
+		symGcCount = Mem.sym("hxmc_gc_count");
+		ctxGc = new Vector<Int>(MAX_MIR_DEPTH);
+		for (d in 0...MAX_MIR_DEPTH) ctxGc[d] = -1;
 		var rt:Ptr<Ptr> = JitRt.rtTable.raw();
 		for (d in 0...MAX_MIR_DEPTH) {
 			var br = bailRefsBase.add(d * BAIL_REFS_STRIDE);
@@ -310,7 +314,18 @@ class MirJit {
 		return true;
 	}
 
+	// (each run context's collection count when its values that a collection moves were written: -1 none yet)
+	static var ctxGc:Null<Vector<Int>> = null;
+
 	static function refreshCtx(ctx:Ptr, f:Frame):Void {
+		Mem.setPtr(ctx, CTX_SELF, f.self != null ? Mem.addr(f.self) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
+		realmCtx(ctx);
+		// (the rest moves only in a collection: written again where one ran since)
+		var d = mirDepth - 1;
+		var gc = Mem.getI32(symGcCount, 0);
+		if (ctxGc[d] == gc) return;
 		if (!mathLookedUp) {
 			var g = Run.currentGlobal();
 			if (g != null) {
@@ -322,13 +337,11 @@ class MirJit {
 				}
 			}
 		}
+		// (Math looked up only once there is a global: until then, every entry)
+		if (mathLookedUp) ctxGc[d] = gc;
 		var ys = Mem.getPtr(symYoungStart, 0);
 		var ye = Mem.getPtr(symYoungEnd, 0);
 		var rt:Ptr<Ptr> = JitRt.rtTable.raw();
-		Mem.setPtr(ctx, CTX_SELF, f.self != null ? Mem.addr(f.self) : Ptr.nil());
-		Mem.setPtr(ctx, CTX_TYPE_FLAGS, JitRt.typeFlags);
-		Mem.setPtr(ctx, CTX_RT_TABLE, JitRt.rtTable);
-		Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_YOUNG_START, ys);
 		Mem.setI64(ctx, CTX_YOUNG_SIZE, ye.toI64() - ys.toI64());
 		Mem.setPtr(ctx, CTX_SMALL_INTS, rt[JitRt.RT_SMALL_INTS]);
@@ -336,10 +349,6 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_BOOL_FALSE, rt[JitRt.RT_BOOL_FALSE]);
 		Mem.setPtr(ctx, CTX_BOOL_TRUE, rt[JitRt.RT_BOOL_TRUE]);
 		Mem.setPtr(ctx, CTX_EMPTY_STR, Mem.addr(""));
-		Mem.setPtr(ctx, CTX_DOM_INFO, JitRt.domInfo);
-		Mem.setPtr(ctx, CTX_SHAPES_EPOCH, rt[JitRt.RT_SHAPES_EPOCH]);
-		Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
-		realmCtx(ctx);
 		Mem.setPtr(ctx, CTX_MATH_SQRT, mathSqrtFn != null ? Mem.addr(mathSqrtFn) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_MATH_ABS, mathAbsFn != null ? Mem.addr(mathAbsFn) : Ptr.nil());
 	}
@@ -3662,7 +3671,8 @@ class MirJit {
 						// there: SlotsJit calls it directly)
 						if (inLoop[p]) loopCalls++;
 						if (op == JsOp.call || op == JsOp.call_method || op == JsOp.call_constructor) outCalls++;
-						bridged += inLoop[p] && b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p)) ? 2 : 1;
+						// (where no slots code runs, any call out of a loop goes through Haxe as a non-leaf's does there)
+						bridged += inLoop[p] && (!bodies || b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p))) ? 2 : 1;
 						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
 						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
 						var dstSlot = callKind == 0 ? argStartSlot - 1 : (callKind >= 3 ? argStartSlot : argStartSlot - 2);

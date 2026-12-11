@@ -4173,6 +4173,8 @@ class Run {
 	// a compiled function's call in a frame made for it, its value put at dst: false where its code is not entered from
 	// here (`always`: from compiled code)
 	static inline function recordCallee(caller:Code, callPc:Int, callee:Code):Void {
+		// (none for a caller no tier compiles again: what it calls is read only when it is compiled)
+		if (caller.jitState < 0) return;
 		var m = caller.callTargets;
 		if (m == null) {
 			m = new Map<Int, Code>();
@@ -4538,6 +4540,8 @@ class Run {
 					helder.js.eval.jit.SlotsJit.maybeSpecialize(cb);
 					if (ranSlots(nf, dst, true)) return;
 				}
+				// (MirTier's code entered here as at a call the interpreter makes, not through another exec)
+				if (cb.jitState == 7 && ranSlots(nf, dst, true)) return;
 				#end
 				var r:Dynamic = run(nf);
 				storeVal(stack, nums, tags, dst, r);
