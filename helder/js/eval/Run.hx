@@ -4240,7 +4240,12 @@ class Run {
 		var active = activeDepth, cur = current, caller = f.caller;
 		activeDepth = caller == null ? -1 : caller.depth;
 		if (activeDepth < 0) current = caller;
-		var r:Dynamic = exec(f, false, null);
+		// (thrown out of f: put back as well, or the catch that takes it would look for a handler in f's caller)
+		var r:Dynamic = try exec(f, false, null) catch (e:Dynamic) {
+			activeDepth = active;
+			current = cur;
+			throw e;
+		}
 		activeDepth = active;
 		current = cur;
 		return r;
