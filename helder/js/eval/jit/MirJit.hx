@@ -201,9 +201,11 @@ class MirJit {
 	static var CALL_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_CALL_WORDS") ?? "") ?? 32;
 	// (HELDER_MIR_DNL=0: no direct calls to code that calls out, to measure them)
 	static final DNL = Sys.getEnv("HELDER_MIR_DNL") != "0";
-	// (HELDER_MIR_MOST=1: a function without a loop up to 2048 words, as a body may be, to measure it)
-	static final MOST = Sys.getEnv("HELDER_MIR_MOST") == "1";
-	static var WHOLE_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_WHOLE_WORDS") ?? "") ?? 1 << 20;
+	// (a function without a loop up to 2048 words, as a body may be: parse5's _callState, 1618, its tokenizer's
+	// dispatch; HELDER_MIR_MOST=0 1024, to measure it)
+	static final MOST = Sys.getEnv("HELDER_MIR_MOST") != "0";
+	// (a function without a loop that calls out compiled where it has this many bytecode words a call; see whole)
+	static var WHOLE_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_WHOLE_WORDS") ?? "") ?? 16;
 
 	static var mirCtxBase:Ptr = Ptr.nil();
 	static var mirLeafCtxBase:Ptr = Ptr.nil();
@@ -4247,6 +4249,15 @@ class MirJit {
 						if (next < len && code[next] == JsOp.drop && !isHeader[next]) {
 							// (a result dropped unread: either kind, no guard)
 							writeVar(dstSlot, i64Const(curB, 0), true);
+						} else if (next < len && code[next] == JsOp.return_ && !isHeader[next] && !body) {
+							// (a result returned at once: returned as it is, either kind, no guard; return_'s own way)
+							var refRet = mf.newBlock(), numRet = mf.newBlock();
+							br(curB, cmp(curB, CEq, retTag, i32Const(curB, 0)), refRet, numRet);
+							var rv = load(refRet, I64, bRefsP2, dstSlot * 8, 8, Opt.MFrame);
+							ret(refRet, select(refRet, I64, cmp(refRet, CEq, rv, i64Const(refRet, 0)), i64Const(refRet, 2), rv));
+							store(numRet, pNums.id, load(numRet, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), 0, 8, Opt.MFrame);
+							ret(numRet, i64Const(numRet, 0));
+							terminated = true;
 						} else {
 						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 						var retOk = mf.newBlock();
@@ -4868,8 +4879,9 @@ class MirJit {
 		// (a function that calls, without a loop: a body where it may be one, its calls as cheap as slots code's)
 		var bodyAt = !body && bodies && !loop;
 		// (where no slots code runs (MirTier), a function without a loop that allocates or leaves an op to Haxe runs
-		// in run mode as a loop's does, through mir_call; not one that calls out: entering run mode and a mir_call
-		// for each call cost more than interpreting it, apps/js/bench's richards and parse5)
+		// in run mode as a loop's does, through mir_call; one that calls out where it has WHOLE_WORDS of bytecode a
+		// call: its calls to compiled code direct (DNL), the rest a mir_call each. With 16, parse5 runs 17% faster than
+		// with none (its tokenizer's states compiled, called from _callState's), apps/js/bench and acorn as before)
 		var whole = !JitMem.isArm64() && (outCalls == 0 || code.length >= WHOLE_WORDS * outCalls);
 		if (hasGcCall && !loop && !body && !whole) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
