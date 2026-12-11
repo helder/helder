@@ -541,6 +541,15 @@ class MirJit {
 					Sites.put(o, site, v, !f.c.code.strict);
 				case JsOp.put_array_el:
 					SlotsJit.hjPutArrayEl(f, argStart - 3, argStart - 2, argStart - 1, pc);
+				// (an array's destructuring, a for-of loop: its value a reference, as MirJit takes what such an op
+				// pushes)
+				case JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close:
+					Run.jitRareOp(f, argc, argc == JsOp.for_of_next ? bc[pc] : 0, argStart - 1);
+					var i = base + argStart;
+					if (argc == JsOp.for_of_next && Slots.tags[i]) {
+						Slots.tags[i] = false;
+						f.S[i] = (Slots.nums[i] : Dynamic);
+					}
 				case _:
 			}
 		} else Run.jitSlotsCall(f, argc, base + argStart, pc, kind == 1);
@@ -1379,7 +1388,8 @@ class MirJit {
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.define_field if (defineAt.exists(p)):
 					if (sp < 2 || !enq(next, sp - 1)) return null;
-				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties:
+				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties
+					| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close:
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					var eff = SlotsJit.stackEffect(code, p, op);
 					if (!enq(next, sp + eff)) return null;
@@ -4319,7 +4329,8 @@ class MirJit {
 						curB = setRef(curB, objV, objV, JitRt.offObjS0 + slot * 8, stored, Opt.MFieldAt + (slot & 7));
 						curB = setRef(curB, objV, objV, JitRt.offObjShape, after, Opt.MFieldAt + 1);
 						sp--;
-					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties:
+					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties
+						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close:
 						var eff = SlotsJit.stackEffect(code, p, op);
 						var oldTotal = lc + sp;
 						var via = op == JsOp.define_field && defineSite.exists(p) ? [JitRt.RT_STUB_DEFINE_FIELD, 0, lc + sp - 2, defineSite.get(p), next] : null;
