@@ -666,6 +666,8 @@ class MirJit {
 	// (word 28: the arguments it takes, and how it may be called: as a function (strict, or an arrow), as a method (strict))
 	static inline var DNL_CALLABLE = 1 << 16;
 	static inline var DNL_METHOD = 1 << 17;
+	// (the arguments a direct call may leave out, given undefined)
+	static inline var DNL_PAD = 3;
 	static var dnlTable:Ptr = Ptr.nil();
 	static var dnlSlots = 0;
 
@@ -4328,7 +4330,8 @@ class MirJit {
 							&& curIsRef[argStartSlot - 1] && (callKind == 0 || curIsRef[argStartSlot - 2]);
 						// (one of a target that will not have code of its own: as a call through Haxe, for the gate)
 						var dnlKnown = dnlAt && dnlCallee != null && dnlCallee != Code.POLY_CALLEE && (dnlCallee.jitState == 7 || dnlCallee.jitState == 0)
-							&& dnlCallee.argCount == argcCall && (dnlCallee.strict || callKind == 0 && dnlCallee.isArrow);
+							&& dnlCallee.argCount >= argcCall && dnlCallee.argCount <= argcCall + (argStartSlot + argcCall + DNL_PAD <= 128 ? DNL_PAD : 0)
+							&& (dnlCallee.strict || callKind == 0 && dnlCallee.isArrow);
 						if (!dnlKnown) {
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
@@ -4417,9 +4420,14 @@ class MirJit {
 								bin(hasSlot, Shl, I64, un(hasSlot, ZExt, I64, dslot), i64Const(hasSlot, DNL_SHIFT)));
 							// (its code now, taking as many arguments, a this as given, where its contexts and slots have room as
 							// MirJit.run has them)
-							var want = argcCall | (callKind == 0 ? DNL_CALLABLE : DNL_METHOD);
+							// (or up to DNL_PAD more, given undefined)
+							var how = callKind == 0 ? DNL_CALLABLE : DNL_METHOD;
+							var pad = argStartSlot + argcCall + DNL_PAD <= 128 ? DNL_PAD : 0;
 							var keyV = load(hasSlot, I32, slotV, 28, 4, Opt.MCallOnly);
-							br(hasSlot, cmp(hasSlot, CEq, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, 0xffff | (callKind == 0 ? DNL_CALLABLE : DNL_METHOD))), i32Const(hasSlot, want)), published, slow);
+							var keyHow = mf.newBlock();
+							br(hasSlot, cmp(hasSlot, CNe, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, how)), i32Const(hasSlot, 0)), keyHow, slow);
+							var more = bin(keyHow, Sub, I32, bin(keyHow, And, I32, keyV, i32Const(keyHow, 0xffff)), i32Const(keyHow, argcCall));
+							br(keyHow, cmp(keyHow, CULe, more, i32Const(keyHow, pad)), published, slow);
 							var entryV = load(published, I64, slotV, 0, 8, Opt.MCallOnly);
 							var room = mf.newBlock();
 							br(published, cmp(published, CNe, entryV, i64Const(published, 0)), room, slow);
@@ -4439,6 +4447,14 @@ class MirJit {
 							var subNums = bin(fast, Add, I64, pNums.id, i64Const(fast, argStartSlot * 8));
 							var subTags = bin(fast, Add, I64, pTags.id, i64Const(fast, argStartSlot));
 							var childCtx = bin(fast, Add, I64, pCtx.id, i64Const(fast, CTX_STRIDE));
+							if (pad > 0) {
+								// (the arguments it takes past those given: undefined; slots past them its own, as it starts)
+								var undefV = load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+								for (j in 0...pad) {
+									store(fast, subRefs, undefV, (argcCall + j) * 8, 8, Opt.MFrame);
+									store(fast, subTags, i32Const(fast, 0), argcCall + j, 1, Opt.MFrame);
+								}
+							}
 							var selfV = callKind == 1 ? readVar(argStartSlot - 2) : load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							store(fast, childCtx, selfV, CTX_SELF, 8, Opt.MFrame);
 							store(fast, childCtx, load(fast, I64, clV, JitRt.offClosureRefs, 8, Opt.MCallOnly), CTX_CC_REFS, 8, Opt.MFrame);
