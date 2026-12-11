@@ -201,6 +201,8 @@ class MirJit {
 	// (a power of two: a context's depth its offset shifted)
 	// (the realm the code runs in, Run.currentRealm: a direct call's callee in it)
 	static inline var CTX_REALM = 256;
+	// (the global Number at the start, Number(x)'s)
+	static inline var CTX_NUMBER_FN = 264;
 	static inline var CTX_STRIDE = 512;
 	static inline var CTX_SHIFT = 9;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
@@ -286,6 +288,7 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_SHAPE_OBJECT, Mem.addr(Shapes.object));
 		Mem.setPtr(ctx, CTX_STRING_PROTO, Mem.addr(helder.js.Builtins.StringProto));
 		Mem.setPtr(ctx, CTX_REALM, Run.currentRealm != null ? Mem.addr(Run.currentRealm) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_NUMBER_FN, Run.numberFn != null ? Mem.addr(Run.numberFn) : Ptr.nil());
 	}
 
 	public static inline function leafAt(comp:Dynamic, ctx:Ptr, refs:Ptr, nums:Ptr, tags:Ptr):I64 {
@@ -432,6 +435,19 @@ class MirJit {
 	static function strEqAddr():Ptr {
 		if (strEqAt.isNull()) strEqAt = Mem.sym("mir_str_eq");
 		return strEqAt;
+	}
+
+	// (a % b of numbers at p and p + 8, put at p: Haxe's %, fmod's)
+	@:keep @:hxmc.export("mir_fmod")
+	static function mirFmod(p:Ptr):Void {
+		Mem.setF64(p, 0, Mem.getF64(p, 0) % Mem.getF64(p, 8));
+	}
+
+	static var fmodAt:Ptr = Ptr.nil();
+
+	static function fmodScratch():Ptr {
+		if (fmodAt.isNull()) fmodAt = JitMem.allocOffHeap(16);
+		return fmodAt;
 	}
 
 	// Fast GC-safe float-boxing slot setter (ONLY roots/reloads live I64 refs; keeps all FP locals in registers!).
@@ -1081,10 +1097,15 @@ class MirJit {
 			case _:
 				return;
 		}
+		learn(comp, b, pc);
+	}
+
+	// (a bail at pc learned: the other guess there the next time)
+	static function learn(comp:Null<MirCompiled>, b:Code, pc:Int):Void {
 		var flips = b.mirFlips;
 		if (flips != null && flips.indexOf(pc) >= 0) return;
 		b.mirFlips = flips == null ? [pc] : flips.concat([pc]);
-		comp.flipped = true;
+		if (comp != null) comp.flipped = true;
 	}
 
 	// (a site that found a method on String.prototype itself, while its shape is not a dictionary's)
@@ -1101,19 +1122,19 @@ class MirJit {
 		return Std.isOfType(c, Sites.Site) && (c : Sites.Site).ownShape != Shapes.none;
 	}
 
-	// (a field site that saw more shapes than its code checks, or a dictionary's, whose shape is no guard)
+	// (a field site that saw more shapes than its code checks)
 	static function manyShapes(b:Code, ci:Int):Bool {
 		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
 		if (!Std.isOfType(c, Sites.Site)) return false;
 		var s:Sites.Site = c;
-		if (s.found.length >= 6 || s.polyEvictions > 0 || s.ownShape.dict) return true;
-		for (f in s.found) if (f.shape.dict) return true;
-		return false;
+		return s.found.length >= 6 || s.polyEvictions > 0;
 	}
 
 	// (a field site no read has reached yet)
 	static function unseen(b:Code, ci:Int):Bool {
 		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+		// (its key, not yet a site: the interpreter makes it one the first time it runs)
+		if (helder.js.Kind.string(c)) return true;
 		if (!Std.isOfType(c, Sites.Site)) return false;
 		var s:Sites.Site = c;
 		return s.found.length == 0 && s.ownShape == Shapes.none;
@@ -1160,10 +1181,7 @@ class MirJit {
 			case _:
 				return;
 		}
-		var flips = b.mirFlips;
-		if (flips != null && flips.indexOf(pc) >= 0) return;
-		b.mirFlips = flips == null ? [pc] : flips.concat([pc]);
-		if (comp != null) comp.flipped = true;
+		learn(comp, b, pc);
 	}
 
 	// (a value the op before pc left of the other kind than the compile took it for: -1 - pc, the other kind the
@@ -1380,6 +1398,7 @@ class MirJit {
 				if (body || JitMem.isArm64() || manyShapes(b, code[fp + 1])) generic.set(code[fp + 1], true);
 			case _:
 		}
+		var dictOk = !body && !JitMem.isArm64();
 		function analyzeSite(ci:Int, forPut:Bool):Bool {
 			if (generic.exists(ci)) return false;
 			if (forPut) {
@@ -1400,7 +1419,9 @@ class MirJit {
 			while (--fi >= 0) {
 				var fd = s.found[fi];
 				var okKind = forPut ? (fd.kind == Sites.Found.SET) : (fd.kind == Sites.Found.OWN || fd.kind == Sites.Found.SET);
-				if (okKind && !fd.shape.dict) {
+				// (x86-64: a dictionary's too, which Sites recorded settled: one a site saw moves to another shape before a
+				// slot it saw changes meaning, as the interpreter's own check of it has it)
+				if (okKind && (!fd.shape.dict || dictOk)) {
 					var sid = fd.shape.id;
 					if (sids.length < 6 && sids.indexOf(sid) < 0) {
 						sids.push(sid);
@@ -1420,7 +1441,7 @@ class MirJit {
 					}
 				}
 			}
-			if (!forPut && s.ownShape != Shapes.none && !s.ownShape.dict) {
+			if (!forPut && s.ownShape != Shapes.none && (!s.ownShape.dict || dictOk)) {
 				var sid = s.ownShape.id;
 				if (sids.length < 6 && sids.indexOf(sid) < 0) {
 					sids.push(sid);
@@ -1487,9 +1508,10 @@ class MirJit {
 					if (!groups.exists(k)) groups.set(k, []);
 					groups.get(k).push(ci);
 				}
-				if (key != null && at < len && code[at] == JsOp.get_field) put(key, code[at + 1]);
-				if (op == JsOp.get_loc_field) put('l' + code[q + 1], code[q + 2]);
-				if (op == JsOp.get_this_field) put('t', code[q + 1]);
+				// (not one whose bail taught it: its own feedback by then)
+				if (key != null && at < len && code[at] == JsOp.get_field && !flipped(b, at)) put(key, code[at + 1]);
+				if (op == JsOp.get_loc_field && !flipped(b, q)) put('l' + code[q + 1], code[q + 2]);
+				if (op == JsOp.get_this_field && !flipped(b, q)) put('t', code[q + 1]);
 				q = at;
 			}
 			inline function siteAt(ci:Int):Null<Sites.Site> {
@@ -1497,10 +1519,14 @@ class MirJit {
 				return Std.isOfType(c, Sites.Site) ? c : null;
 			}
 			for (cis in groups) {
-				var shape:Null<Shape> = null;
+				var shape:Null<Shape> = null, num = false;
 				for (ci in cis) {
 					var st = siteAt(ci);
-					if (st != null && st.ownShape != Shapes.none && st.found.length <= 1) shape = st.ownShape;
+					if (st != null && st.ownShape != Shapes.none && st.found.length <= 1) {
+						shape = st.ownShape;
+						// (x86-64: of the kind the read it is taken from found, an enum's numbers numbers)
+						num = !body && !JitMem.isArm64() && st.found.length == 1 && st.found[0].shape == shape && st.found[0].hasNum;
+					}
 				}
 				if (shape == null) continue;
 				// (a dictionary's, an enum's of many members: its slots as they are, checked by its version, all of the reads)
@@ -1512,7 +1538,7 @@ class MirJit {
 					if (sl < 0 || shape.attrs[sl] & Attr.ACCESSOR != 0) continue;
 					siteShapes.set(ci, [shape.id]);
 					siteSlots.set(ci, [sl]);
-					siteIsNum.set(ci, false);
+					siteIsNum.set(ci, num);
 					if (shape.dict) siteVer.set(ci, shape.version);
 					siteInferred.set(ci, true);
 				}
@@ -2640,7 +2666,8 @@ class MirJit {
 				var bn = sids.length;
 				// (a read a sibling's shape found the slot of: the kind the next op wants, a bail where it holds the other)
 				var inferred = siteInferred.exists(ci);
-				var wantNum = inferred ? numNext : siteIsNum.get(ci) == true;
+				// (x86-64: or the kind the read it is taken from found)
+				var wantNum = inferred ? numNext || siteIsNum.get(ci) == true : siteIsNum.get(ci) == true;
 
 				inline function loadSlot(b0:MBlock, sl:Int):Int {
 					if (sl < JsObject.INLINE) {
@@ -3181,21 +3208,37 @@ class MirJit {
 						sp--;
 						writeVar(lc + sp - 1, bin(curB, FDiv, F64, a, bv), false);
 					case JsOp.mod:
-						var bail = makeBail(p, sp);
 						var a = readNum(lc + sp - 2), bv = readNum(lc + sp - 1);
 						sp--;
-						// Fast exact integer/small-quotient mod: q = trunc(a / b), res = a - q * b (bail on b == 0 or |q| >= 2^31)
-						var nzBlk = mf.newBlock();
-						br(curB, cmp(curB, FNe, bv, f64Const(curB, 0.0)), nzBlk, bail);
-						curB = nzBlk;
-						var q = bin(curB, FDiv, F64, a, bv);
-						var qi = un(curB, F2I, I32, q);
-						var qf = un(curB, I2F, F64, qi);
-						var absQ = un(curB, FAbs, F64, q);
-						var okQ = mf.newBlock();
-						br(curB, cmp(curB, FLt, absQ, f64Const(curB, 2147483647.0)), okQ, bail);
-						curB = okQ;
-						writeVar(lc + sp - 1, bin(curB, FSub, F64, a, bin(curB, FMul, F64, qf, bv)), false);
+						// (int32s: a - trunc(a / b) * b, exact, a zero of a's sign; else fmod, as Haxe's % is, through memory)
+						var ai = un(curB, F2I, I32, a), bi = un(curB, F2I, I32, bv);
+						var ints = bin(curB, And, I32, bin(curB, And, I32, cmp(curB, FEq, a, un(curB, I2F, F64, ai)), cmp(curB, FEq, bv, un(curB, I2F, F64, bi))),
+							cmp(curB, CNe, bi, i32Const(curB, 0)));
+						var intB = mf.newBlock(), qOk = mf.newBlock(), slowB = mf.newBlock(), join = mf.newBlock();
+						br(curB, ints, intB, slowB);
+						var q = bin(intB, FDiv, F64, a, bv);
+						br(intB, cmp(intB, FLt, un(intB, FAbs, F64, q), f64Const(intB, 2147483647.0)), qOk, slowB);
+						var r = bin(qOk, FSub, F64, a, bin(qOk, FMul, F64, un(qOk, I2F, F64, un(qOk, F2I, I32, q)), bv));
+						// (a zero of a negative a's sign, -0: fmod's, which no constant folding makes +0)
+						var negA = cmp(qOk, CLt, un(qOk, FToBits, I64, a), i64Const(qOk, 0));
+						var rOk = mf.newBlock();
+						br(qOk, bin(qOk, Or, I32, cmp(qOk, FNe, r, f64Const(qOk, 0.0)), cmp(qOk, CEq, negA, i32Const(qOk, 0))), rOk, slowB);
+						var rI = r;
+						jmp(rOk, join);
+						var scr = fmodScratch().toI64(), scrV = i64Const2(slowB, scr.toInt(), (scr >>> 32).toInt());
+						store(slowB, scrV, a, 0, 8, Opt.MFrame);
+						store(slowB, scrV, bv, 8, 8, Opt.MFrame);
+						var fm = Mem.sym("mir_fmod").toI64();
+						var fc = emit(slowB, Call, Void);
+						fc.a = i64Const2(slowB, fm.toInt(), (fm >>> 32).toInt());
+						fc.args = Vector.fromArrayCopy([scrV]);
+						fc.argTys = Vector.fromArrayCopy([MTy.I64]);
+						var rS = load(slowB, F64, scrV, 0, 8, Opt.MFrame);
+						jmp(slowB, join);
+						var phi = emit(join, Phi, F64);
+						phi.args = Vector.fromArrayCopy([rI, rS]);
+						curB = join;
+						writeVar(lc + sp - 1, phi.id, false);
 					case JsOp.neg:
 						// (the read first: an unboxing moves curB)
 						var x = readNum(lc + sp - 1);
@@ -3630,7 +3673,7 @@ class MirJit {
 							}
 							writeVar(lc + sp, v, !isNum);
 						}
-						if (body && !isNum && gk == 2 && Lib.same(Run.global().getSlot((b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot), Builtins.globals.get("Number")))
+						if ((body || !JitMem.isArm64()) && !isNum && gk == 2 && Lib.same(Run.global().getSlot((b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot), Builtins.globals.get("Number")))
 							slotKey[lc + sp] = "Number";
 						sp++;
 					case JsOp.call_method if ((body || !JitMem.isArm64()) && code[p + 1] == 1 && slotKey[lc + sp - 2] == "charCodeAt" && curIsRef[lc + sp - 3] && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1] && !flipped(b, p) && !wantRefNext(next, sp - 2, curIsRef)):
@@ -3661,11 +3704,12 @@ class MirJit {
 						curB = join;
 						sp -= 2;
 						writeVar(lc + sp - 1, un(curB, I2F, F64, phi.id), false);
-					case JsOp.call if (body && code[p + 1] == 1 && slotKey[lc + sp - 2] == "Number" && !flipped(b, p) && !wantRefNext(next, sp - 1, curIsRef)):
+					case JsOp.call if ((body || !JitMem.isArm64()) && code[p + 1] == 1 && slotKey[lc + sp - 2] == "Number" && !flipped(b, p) && !wantRefNext(next, sp - 1, curIsRef)):
 						// (Number(x) of a number or a boolean, the function the global Number was at the start)
 						var bail = makeBail(p, sp);
 						var fnOk = mf.newBlock();
-						br(curB, cmp(curB, CEq, readVar(lc + sp - 2), load(curB, I64, pRoots, SlotsJit.SH_NUMBER * 8, 8, Opt.MCallOnly)), fnOk, bail);
+						var numberFnV = body ? load(curB, I64, pRoots, SlotsJit.SH_NUMBER * 8, 8, Opt.MCallOnly) : load(curB, I64, pCtx.id, CTX_NUMBER_FN, 8, Opt.MCallOnly);
+						br(curB, cmp(curB, CEq, readVar(lc + sp - 2), numberFnV), fnOk, bail);
 						curB = fnOk;
 						var x = readVar(lc + sp - 1);
 						if (curIsRef[lc + sp - 1]) {
@@ -4128,6 +4172,7 @@ class MirJit {
 								store(curB, childCtx, ctxLoad(curB, CTX_SHAPE_OBJECT), CTX_SHAPE_OBJECT, 8, Opt.MFrame);
 								store(curB, childCtx, ctxLoad(curB, CTX_STRING_PROTO), CTX_STRING_PROTO, 8, Opt.MFrame);
 								store(curB, childCtx, ctxLoad(curB, CTX_REALM), CTX_REALM, 8, Opt.MFrame);
+								store(curB, childCtx, ctxLoad(curB, CTX_NUMBER_FN), CTX_NUMBER_FN, 8, Opt.MFrame);
 								var entryI64 = calleeMir.entry.toI64();
 								var ncI64 = calleeMir.numConsts.toI64();
 								var entryPtrV = i64Const2(curB, entryI64.toInt(), (entryI64 >>> 32).toInt());
@@ -4318,6 +4363,7 @@ class MirJit {
 							store(fast, childCtx, ctxLoad(fast, CTX_SHAPE_OBJECT), CTX_SHAPE_OBJECT, 8, Opt.MFrame);
 							store(fast, childCtx, ctxLoad(fast, CTX_STRING_PROTO), CTX_STRING_PROTO, 8, Opt.MFrame);
 							store(fast, childCtx, ctxLoad(fast, CTX_REALM), CTX_REALM, 8, Opt.MFrame);
+							store(fast, childCtx, ctxLoad(fast, CTX_NUMBER_FN), CTX_NUMBER_FN, 8, Opt.MFrame);
 							store(fast, childCtx, fnV, CTX_FN, 8, Opt.MFrame);
 							store(fast, childCtx, i64Const(fast, 1), CTX_STATE, 8, Opt.MFrame);
 							store(fast, childCtx, subRefs, CTX_REFS_AT, 8, Opt.MFrame);
