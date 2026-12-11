@@ -498,31 +498,31 @@ class MirJit {
 					Run.copyDataProperties(SlotsJit.boxSlot(f, argStart - 1 - (mask & 3)), SlotsJit.boxSlot(f, argStart - 1 - ((mask >> 2) & 7)), SlotsJit.boxSlot(f, argStart - 1 - ((mask >> 5) & 7)));
 				case JsOp.get_field:
 					var o:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
-					var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					var v:Dynamic = Sites.get(o, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart - 1] = true; Slots.nums[base + argStart - 1] = (v : Float); }
 					else SlotsJit.storeRef(f, argStart - 1, v);
 				case JsOp.get_loc_field:
 					var o:Dynamic = SlotsJit.boxSlot(f, bc[pc]);
-					var site:Sites.Site = cast f.c.code.consts[bc[pc + 1]];
+					var site = Run.ensureSite(f.c.code.consts, bc[pc + 1]);
 					var v:Dynamic = Sites.get(o, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
 					else SlotsJit.storeRef(f, argStart, v);
 				case JsOp.get_this_field:
-					var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					var v:Dynamic = Sites.get(f.self, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
 					else SlotsJit.storeRef(f, argStart, v);
 				case JsOp.get_field2:
 					var o:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
-					var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					var v:Dynamic = Sites.get(o, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
 					else SlotsJit.storeRef(f, argStart, v);
 				case JsOp.put_field:
 					var o:Dynamic = SlotsJit.boxSlot(f, argStart - 2);
 					var v:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
-					var site:Sites.Site = cast f.c.code.consts[bc[pc]];
+					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					Sites.put(o, site, v, !f.c.code.strict);
 				case JsOp.put_array_el:
 					SlotsJit.hjPutArrayEl(f, argStart - 3, argStart - 2, argStart - 1, pc);
@@ -592,6 +592,9 @@ class MirJit {
 			case 1 | 8: Abi.get("linux-arm64");
 			case _: null;
 		};
+		// (as hxmc's driver makes the program's: every function keeps a frame record, x86-64's too, so a walk of the
+		// stack through compiled code (the collector's, a stack trace's) finds the frames under it)
+		if (cachedAbi != null) cachedAbi.framePointers = true;
 		if (cachedAbi != null) cachedScratch = new Scratch(Target.selector(cachedAbi));
 		return cachedAbi;
 	}
@@ -882,7 +885,11 @@ class MirJit {
 			return null;
 		}
 		if (JitTrace.on()) traced(job, b, t0, true);
-		lower(job, cachedScratch);
+		// (as the worker: a function its lowering fails on is rejected, not thrown at the script)
+		try lower(job, cachedScratch) catch (e:Dynamic) {
+			job.text = null;
+			cachedScratch = new Scratch(Target.selector(job.abi));
+		}
 		return install(job);
 	}
 
@@ -2875,20 +2882,26 @@ class MirJit {
 						writeVar(lc + sp - 1, select(curB, I64, resC, bT, bF), true);
 					case JsOp.inc_loc:
 						var s = code[p + 1];
-						writeVar(s, bin(curB, FAdd, F64, readVar(s), f64Const(curB, 1.0)), false);
+						// (a local a call or a field left a reference: unboxed, a bail where it is no number, a string's +)
+						var x = readNum(s);
+						writeVar(s, bin(curB, FAdd, F64, x, f64Const(curB, 1.0)), false);
 					case JsOp.dec_loc:
 						var s = code[p + 1];
-						writeVar(s, bin(curB, FSub, F64, readVar(s), f64Const(curB, 1.0)), false);
+						var x = readNum(s);
+						writeVar(s, bin(curB, FSub, F64, x, f64Const(curB, 1.0)), false);
 					case JsOp.add_loc_loc:
 						var d = code[p + 1], s = code[p + 2];
-						writeVar(d, bin(curB, FAdd, F64, readVar(d), readVar(s)), false);
+						var x = readNum(d), y = readNum(s);
+						writeVar(d, bin(curB, FAdd, F64, x, y), false);
 					case JsOp.get_loc_add_num:
 						var s = code[p + 1], ci = code[p + 2];
-						writeVar(lc + sp, bin(curB, FAdd, F64, readVar(s), f64Const(curB, b.numConsts[ci])), false);
+						var x = readNum(s);
+						writeVar(lc + sp, bin(curB, FAdd, F64, x, f64Const(curB, b.numConsts[ci])), false);
 						sp++;
 					case JsOp.get_loc_sub_num:
 						var s = code[p + 1], ci = code[p + 2];
-						writeVar(lc + sp, bin(curB, FSub, F64, readVar(s), f64Const(curB, b.numConsts[ci])), false);
+						var x = readNum(s);
+						writeVar(lc + sp, bin(curB, FSub, F64, x, f64Const(curB, b.numConsts[ci])), false);
 						sp++;
 					case JsOp.get_field:
 						var ci = code[p + 1];
@@ -4008,17 +4021,18 @@ class MirJit {
 					case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
 						var bail = makeBail(p, sp);
 						var arrV:Int, idxF:Int, wantRef:Bool;
+						// (the index a number: unboxed where a call or a field left it a reference, a bail where it is none)
 						if (op == JsOp.get_loc_array_el) {
 							arrV = readVar(code[p + 1]);
-							idxF = readVar(code[p + 2]);
+							idxF = readNum(code[p + 2]);
 							wantRef = wantRefArrayEl(next, sp + 1);
 						} else if (op == JsOp.get_array_el2) {
 							arrV = readVar(lc + sp - 2);
-							idxF = readVar(lc + sp - 1);
+							idxF = readNum(lc + sp - 1);
 							wantRef = wantRefArrayEl(next, sp);
 						} else {
 							arrV = readVar(lc + sp - 2);
-							idxF = readVar(lc + sp - 1);
+							idxF = readNum(lc + sp - 1);
 							wantRef = wantRefArrayEl(next, sp - 1);
 						}
 						if (flipped(b, p)) wantRef = !wantRef;

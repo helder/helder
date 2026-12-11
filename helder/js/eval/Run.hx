@@ -1722,7 +1722,7 @@ class Run {
 	static inline function sited(raw:Dynamic):Bool
 		return !Kind.string(raw);
 
-	static inline function ensureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site {
+	public static inline function ensureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site {
 		var raw:Dynamic = consts[ci];
 		if (sited(raw)) return cast raw;
 		var site = new Sites.Site(cast raw);
