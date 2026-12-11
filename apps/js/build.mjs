@@ -5,6 +5,7 @@
 //
 //   node apps/js/build.mjs [--force] [--symbols] [--out=<path>]
 //
+// --define=NAME: -D NAME (e.g. helder_op_counts, jitdb's interpreter counts)
 // --symbols (or HXMC_SYMBOLS=1): a symbolicated build for macOS `sample` and
 // Instruments, as bin/helder-js-sym.
 import {spawnSync} from 'node:child_process'
@@ -40,7 +41,8 @@ export function build({
   force = false,
   symbols = !!process.env.HXMC_SYMBOLS,
   out = null,
-  quiet = false
+  quiet = false,
+  defines = []
 } = {}) {
   const os = {darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'
   const base = out
@@ -73,6 +75,7 @@ export function build({
     '-D', 'helder.jit_trace',
     '-D', `helder.os=${os}`,
     ...(os == 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
+    ...defines.flatMap(d => ['-D', d]),
     '--custom-target', `hxmc=${base}`
   ]
   const t0 = Date.now()
@@ -97,7 +100,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(build({
       force: argv.includes('--force'),
       symbols: argv.includes('--symbols') || !!process.env.HXMC_SYMBOLS,
-      out
+      out,
+      defines: argv.filter(a => a.startsWith('--define=')).map(a => a.slice(9))
     }))
   } catch (e) {
     console.error(e.message)

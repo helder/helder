@@ -122,7 +122,7 @@ class JitTrace {
 		return file + ":" + line + ":" + col;
 	}
 
-	static function fnFields(b:Code):String
+	public static function fnFields(b:Code):String
 		return '"fn":${q(name(b))},"id":${id(b)},"loc":${q(loc(b))},"bc":${b.code == null ? 0 : b.code.length}';
 
 	// whether --print-code wants b

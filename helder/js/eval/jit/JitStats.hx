@@ -157,7 +157,7 @@ class JitStats {
 
 	// (the report on stderr when the program ends: Sys.exit, main returning)
 	public static function hook():Void {
-		if (hooked || !on) return;
+		if (hooked || !on #if helder_op_counts && counts.length == 0 #end) return;
 		hooked = true;
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		install();
@@ -171,7 +171,23 @@ class JitStats {
 		if (hxmc.rt.Os.exitHook.isNull()) hxmc.rt.Os.exitHook = hxmc.unsafe.Mem.sym("helder_jit_stats_exit");
 
 	@:keep @:hxmc.export("helder_jit_stats_exit")
-	static function exiting(code:Int):Void
-		Sys.stderr().writeString(report() + "\n");
+	static function exiting(code:Int):Void {
+		if (on) Sys.stderr().writeString(report() + "\n");
+		#if helder_op_counts
+		// (one line a function: what jitdb reads)
+		var out = new StringBuf();
+		for (b in counts) out.add('{"ev":"ops",${JitTrace.fnFields(b)},"ops":${b.opCount}}\n');
+		Sys.stderr().writeString(out.toString());
+		#end
+	}
+
+	#end
+	#if helder_op_counts
+	static var counts:Array<helder.js.eval.Def.Code> = [];
+
+	public static function counted(b:helder.js.eval.Def.Code):Void {
+		counts.push(b);
+		if (counts.length == 1) hook();
+	}
 	#end
 }

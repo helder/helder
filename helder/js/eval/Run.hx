@@ -1867,6 +1867,9 @@ class Run {
 		var pc = f.pc, sp = f.sp;
 		var u:Dynamic = Lib.undef();
 		while (true) {
+			#if helder_op_counts
+			if (b.opCount++ == 0) helder.js.eval.jit.JitStats.counted(b);
+			#end
 			switch code[pc++] {
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				// (OSR_CODE's: a hot loop's next turn, at f.pc, in compiled code)

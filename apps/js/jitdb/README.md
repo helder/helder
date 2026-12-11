@@ -1,0 +1,64 @@
+# jitdb
+
+What other engines' JITs do with real programs, function by function, next to
+what helder-js does: a database to decide what to build from, and to measure it
+by once built.
+
+The unit is instructions executed (Ir, from valgrind's callgrind), in thousands
+(ki): the same for every engine, with no timing noise. It misses what the
+hardware does with them (caches, branch prediction), so a change still needs a
+wall-clock check.
+
+    node apps/js/jitdb/collect.mjs [--engines=v8,helder] [--programs=acorn,react] [--jobs=3]
+    node apps/js/jitdb/report.mjs [--top=25] [--json]
+
+`collect` builds the corpus, runs each program on each engine under callgrind
+and writes `bin/jitdb/jit.db` (SQLite); `report` prints, per program, each
+engine's steady state by kind and the functions ranked by how many more
+instructions helder-js spends on them than V8, with why.
+
+## The corpus
+
+`corpus.mjs`: acorn parsing parse5's bundle, parse5 parsing and serializing a
+saved page, React 19 rendering a table to a string, at pinned versions. Each is
+one file bundled by bun and put through bun's transpiler, which bun applies
+again when it runs a file and which gives the same text back, so every engine
+sees the same source, position for position. Its last line, `__jitdb(N)`, runs
+the workload N times.
+
+## How a run is measured
+
+Each program runs twice, 5 and 15 times its workload; the difference over 10 is
+the steady state, once what compiles has (every engine compiles in the
+background, which valgrind slows). Only the main thread counts; compile
+threads are recorded apart.
+
+- Code a JIT wrote is mapped to functions by the engine's own record: node's
+  `--perf-basic-prof` map (V8 names a function by its parameters' "(",
+  line:col), helder-js's `--print-code=*` (its start, line:col), bun's
+  `BUN_JSC_useJITDump` jitdump (JavaScriptCore's `name#hash`, its
+  CodeBlockHash, which `functions.mjs` computes for every function).
+- Natives are sorted by name into the interpreter, builtins, the collector,
+  the compilers and the rest (`nativeKind` in `engines.mjs`).
+- A function's cost is its JIT code's own instructions plus the natives it
+  calls (inline caches, string operations, helpers). A native's inclusive cost
+  is counted at its share that is not JIT code it calls back into, as gprof
+  shares a callee's cost (`nativeShares`).
+- helder-js's interpreter is one loop for every function: its instructions are
+  shared out by the bytecodes each function ran there, counted by a build with
+  `-D helder_op_counts`. An estimate: it takes every bytecode to cost the same.
+- Why: helder-js's `--trace-tier --trace-deopt` (rejects, bails) and node's
+  `--trace-opt --trace-deopt --trace-turbo-inlining`, from native runs.
+
+## Limits
+
+- Inlining: V8 counts a function it inlined in its caller, so a function can
+  show little or even a negative steady cost (its own code dropped between the
+  runs). Compare the callers too.
+- helder-js runs with one collector thread (`RT_GC_THREADS=1`): under valgrind
+  parallel marking spins.
+- JavaScriptCore: bun compiles under callgrind far later than natively (its
+  Baseline JIT only compiles on worker threads), so its rows are not collected
+  yet.
+- SpiderMonkey: its release shell is built without `JS_ION_PERF`, so it writes
+  no map of its code; a build with `--enable-perf` is needed.

@@ -374,6 +374,10 @@ class Code {
 	// (MirJit's deopt feedback: reads whose guess of number or ref bailed, guessed the other way when it recompiles)
 	public var mirFlips:Null<Array<Int>> = null;
 	public var mirRecompiles = 0;
+	#if helder_op_counts
+	// (-D helder_op_counts: the bytecodes the interpreter ran of it, for jitdb)
+	public var opCount = 0.0;
+	#end
 	// (the element reads its last compile guessed refs)
 	public var mirRefEls:Null<Array<Int>> = null;
 	public var consts:haxe.ds.Vector<Dynamic>;
