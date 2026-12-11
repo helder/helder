@@ -827,14 +827,25 @@ class MirJit {
 	// Compile on the main thread, waited for.
 	// (an element read bails out of bounds too: it flips only when the array holds the other kind)
 	static function flip(comp:MirCompiled, f:Frame, b:Code, pc:Int, sp:Int, after:Bool):Void {
-		if (after) {
-			flipAfter(comp, b, pc);
-			return;
-		}
 		var op = b.code[pc];
+		if (after) {
+			// (a ref put in a local taken for a number: the local a ref the next time, as put_loc's own bail's)
+			if (!(op == JsOp.put_loc || op == JsOp.put_loc_check || op == JsOp.put_loc_check_init || op == JsOp.set_loc)
+				|| sp < 1 || Slots.tags[f.base + b.localCount + sp - 1]) {
+				flipAfter(comp, b, pc);
+				return;
+			}
+		}
 		switch op {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			case JsOp.get_field | JsOp.get_field2:
+			// (a local taken for a number that is put a ref: one the next time)
+			case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
+				var s = b.code[pc + 1], flips = b.mirFlips ?? [];
+				if (sp < 1 || Slots.tags[f.base + b.localCount + sp - 1] || flips.indexOf(LOCAL_REF - s) >= 0) return;
+				b.mirFlips = flips.concat([LOCAL_REF - s]);
+				comp.flipped = true;
+				return;
 			// (a put of a number a read before it took for a ref: -1 - pc, the read's value a number the next time)
 			case JsOp.put_field:
 				var flips = b.mirFlips ?? [];
@@ -879,6 +890,8 @@ class MirJit {
 	public static inline var ATOMIC:I64 = (1 : I64) << 40;
 	// (a late bail's: after the op before its pc)
 	static inline var AFTER = 1 << 28;
+	// (flip's mark of a local a put found a ref in: LOCAL_REF - its index, below any -1 - pc)
+	static inline var LOCAL_REF = -(1 << 24);
 	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
 	static inline var BODY_OBJ = 0x100;
 	static inline var BODY_STEP = 0x200;
@@ -899,6 +912,9 @@ class MirJit {
 		if (pc < b.code.length) switch b.code[pc] {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
+			// (a put's one bail: a local taken for a number put a ref, as flip's)
+			case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
+				pc = LOCAL_REF - b.code[pc + 1];
 			case _:
 				return;
 		}
@@ -940,6 +956,7 @@ class MirJit {
 	}
 
 	public static function compile(b:Code, osr = -1):Null<MirCompiled> {
+		JitStats.hook();
 		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
 		osrAt = osr;
 		var job = prepare(b);
@@ -974,6 +991,7 @@ class MirJit {
 	// b's MIR built here (it reads b's live feedback), lowered on the worker; `owner` comes back with it
 	// from poll. False when b is rejected.
 	public static function submit(b:Code, owner:Dynamic, osr = -1):Bool {
+		JitStats.hook();
 		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
 		osrAt = osr;
 		var job = prepare(b);
@@ -1087,7 +1105,8 @@ class MirJit {
 		var locTy = new Vector<Int>(lc);
 		// (an argument an earlier compile took for a number and was passed a ref: noteBail's flip at len + i)
 		// (len + argCount + i: one it took for a ref and was passed a number)
-		for (i in 0...lc) locTy[i] = i >= b.argCount ? TY_UNK : flipped(b, len + i) ? TY_REF : flipped(b, len + b.argCount + i) ? TY_NUM : TY_UNK;
+		// (a local a put found a ref for where the compile took it for a number: LOCAL_REF - i, see flip)
+		for (i in 0...lc) locTy[i] = flipped(b, LOCAL_REF - i) ? TY_REF : i >= b.argCount ? TY_UNK : flipped(b, len + i) ? TY_REF : flipped(b, len + b.argCount + i) ? TY_NUM : TY_UNK;
 		var hasSideEffect = false;
 		// (the first op that writes or may run code: in a function without a loop, a bail before it can start
 		// over at pc 0)
@@ -1111,7 +1130,7 @@ class MirJit {
 
 		// (a field site whose guards a body's code failed: the stub's or Haxe's, as the slots code reads it)
 		var generic = new Map<Int, Bool>();
-		if (b.mirFlips != null) for (fp in b.mirFlips) if (fp < len) switch code[fp] {
+		if (b.mirFlips != null) for (fp in b.mirFlips) if (fp >= 0 && fp < len) switch code[fp] {
 			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field: generic.set(code[fp + 1], true);
 			case _:
 		}
@@ -3887,6 +3906,10 @@ class MirJit {
 						var retSp = dstSlot - lc;
 						sp = retSp + 1;
 						var retTag = load(curB, I32, pTags.id, dstSlot, 1, Opt.MFrame);
+						if (next < len && code[next] == JsOp.drop && !isHeader[next]) {
+							// (a result dropped unread: either kind, no guard)
+							writeVar(dstSlot, i64Const(curB, 0), true);
+						} else {
 						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
 						var retOk = mf.newBlock();
 						// On tag mismatch after call, resume cleanly at `next` (result is ALREADY in Slots[dstSlot]!)
@@ -3899,6 +3922,7 @@ class MirJit {
 							br(curB, cmp(curB, CNe, retTag, i32Const(curB, 0)), retOk, bailAfter);
 							curB = retOk;
 							writeVar(dstSlot, load(curB, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), false);
+						}
 						}
 						}
 					case JsOp.get_loc_field | JsOp.get_this_field:
