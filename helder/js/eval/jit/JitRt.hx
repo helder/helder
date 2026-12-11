@@ -248,6 +248,7 @@ class JitRt {
 	public static final offCodeLocalCount:Int = small(Struct.fieldOffset((null : Code), "localCount"));
 	public static final offCodeMaxStack:Int = small(Struct.fieldOffset((null : Code), "maxStack"));
 	public static final offCodeMirId:Int = small(Struct.fieldOffset((null : Code), "mirId"));
+	public static final offCodeDnlSlot:Int = small(Struct.fieldOffset((null : Code), "dnlSlot"));
 
 	public static final offCodeJitInfo:Int = Struct.fieldOffset((null : Code), "jitInfo");
 	public static final offFrameFn:Int = Struct.fieldOffset((null : Frame), "fn");

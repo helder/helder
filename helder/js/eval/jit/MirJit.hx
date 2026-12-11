@@ -199,8 +199,10 @@ class MirJit {
 	// (String.prototype, a body's in its shared roots)
 	static inline var CTX_STRING_PROTO = 248;
 	// (a power of two: a context's depth its offset shifted)
-	static inline var CTX_STRIDE = 256;
-	static inline var CTX_SHIFT = 8;
+	// (the realm the code runs in, Run.currentRealm: a direct call's callee in it)
+	static inline var CTX_REALM = 256;
+	static inline var CTX_STRIDE = 512;
+	static inline var CTX_SHIFT = 9;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
 	static inline var MAX_MIR_DEPTH = 16;
 	// (the deepest chain of leaves a function calls directly: MirCompiled.depth below it)
@@ -283,6 +285,7 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_OBJECT_PROTO, Mem.addr(helder.js.Builtins.ObjectProto));
 		Mem.setPtr(ctx, CTX_SHAPE_OBJECT, Mem.addr(Shapes.object));
 		Mem.setPtr(ctx, CTX_STRING_PROTO, Mem.addr(helder.js.Builtins.StringProto));
+		Mem.setPtr(ctx, CTX_REALM, Run.currentRealm != null ? Mem.addr(Run.currentRealm) : Ptr.nil());
 	}
 
 	public static inline function leafAt(comp:Dynamic, ctx:Ptr, refs:Ptr, nums:Ptr, tags:Ptr):I64 {
@@ -634,9 +637,53 @@ class MirJit {
 		}
 		mirDepth = md;
 		Run.jitLeave(rd, rt);
-		MirTier.calleeBailed(b, comp, f.caller.c.code);
+		MirTier.calleeBailed(b, comp);
 		refreshChain(ctx.add(-CTX_STRIDE), d - 1);
 		return kind == 3 ? Mem.addr(res).toI64() : (kind : I64);
+	}
+
+	// A function's code that compiled code calls directly, read at each call: its entry (0 none), constants, index in
+	// dnlCallees, depth and slots. Published as MirTier installs it, cleared as it drops it, so its callers call what it
+	// has now (not the code it had when they compiled) and need no compile of their own when it changes.
+	static inline var DNL_SHIFT = 5;
+	static inline var DNL_MAX = 1 << 16;
+	// (word 28: the arguments it takes, and how it may be called: as a function (strict, or an arrow), as a method (strict))
+	static inline var DNL_CALLABLE = 1 << 16;
+	static inline var DNL_METHOD = 1 << 17;
+	static var dnlTable:Ptr = Ptr.nil();
+	static var dnlSlots = 0;
+
+	static function ensureDnl():Bool {
+		if (!dnlTable.isNull()) return true;
+		if (!ensureCtx()) return false;
+		dnlTable = JitMem.allocOffHeap(DNL_MAX << DNL_SHIFT);
+		return !dnlTable.isNull();
+	}
+
+	// (m b's code now, null none: what its direct callers call; only code entered at pc 0)
+	public static function publish(b:Code, m:Null<MirCompiled>):Void {
+		if (b.dnlSlot < 0 && m == null) return;
+		if (b.dnlSlot < 0) {
+			if (!ensureDnl() || dnlSlots >= DNL_MAX) return;
+			b.dnlSlot = dnlSlots++;
+		}
+		var p = dnlTable.add(b.dnlSlot << DNL_SHIFT);
+		if (m == null || m.body || m.osr >= 0) {
+			Mem.setI64(p, 0, (0 : I64));
+			Mem.setI32(p, 28, 0);
+			return;
+		}
+		if (m.dnlIdx < 0) {
+			m.dnlIdx = dnlCallees.length;
+			dnlCallees.push(m);
+		}
+		Mem.setI64(p, 8, m.numConsts.toI64());
+		Mem.setI32(p, 16, m.dnlIdx);
+		Mem.setI32(p, 20, m.depth);
+		Mem.setI32(p, 24, m.totalSlots);
+		var plain = b.funcKind == FuncKind.NORMAL && !b.needArgs && !b.isClassConstructor;
+		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (b.strict || b.isArrow ? DNL_CALLABLE : 0) | (b.strict ? DNL_METHOD : 0));
+		Mem.setI64(p, 0, m.entry.toI64());
 	}
 
 	static var dnlBailAt:Ptr = Ptr.nil();
@@ -1054,6 +1101,16 @@ class MirJit {
 		return Std.isOfType(c, Sites.Site) && (c : Sites.Site).ownShape != Shapes.none;
 	}
 
+	// (a field site that saw more shapes than its code checks, or a dictionary's, whose shape is no guard)
+	static function manyShapes(b:Code, ci:Int):Bool {
+		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+		if (!Std.isOfType(c, Sites.Site)) return false;
+		var s:Sites.Site = c;
+		if (s.found.length >= 6 || s.polyEvictions > 0 || s.ownShape.dict) return true;
+		for (f in s.found) if (f.shape.dict) return true;
+		return false;
+	}
+
 	// (a field site no read has reached yet)
 	static function unseen(b:Code, ci:Int):Bool {
 		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
@@ -1317,8 +1374,10 @@ class MirJit {
 
 		// (a field site whose guards a body's code failed: the stub's or Haxe's, as the slots code reads it)
 		var generic = new Map<Int, Bool>();
+		// (x86-64: compiled again with the site's shapes as they are now, unless it has more than the code checks)
 		if (b.mirFlips != null) for (fp in b.mirFlips) if (fp >= 0 && fp < len) switch code[fp] {
-			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field: generic.set(code[fp + 1], true);
+			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
+				if (body || JitMem.isArm64() || manyShapes(b, code[fp + 1])) generic.set(code[fp + 1], true);
 			case _:
 		}
 		function analyzeSite(ci:Int, forPut:Bool):Bool {
@@ -3342,7 +3401,7 @@ class MirJit {
 						sp++;
 					case JsOp.get_field:
 						var ci = code[p + 1];
-						if (!loop && !body && unseen(b, ci)) {
+						if (!loop && !body && unseen(b, ci) && !flipped(b, p)) {
 							// (as get_loc_field's: a read that never ran, a bail)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							var cont = mf.newBlock();
@@ -4068,6 +4127,7 @@ class MirJit {
 								store(curB, childCtx, ctxLoad(curB, CTX_OBJECT_PROTO), CTX_OBJECT_PROTO, 8, Opt.MFrame);
 								store(curB, childCtx, ctxLoad(curB, CTX_SHAPE_OBJECT), CTX_SHAPE_OBJECT, 8, Opt.MFrame);
 								store(curB, childCtx, ctxLoad(curB, CTX_STRING_PROTO), CTX_STRING_PROTO, 8, Opt.MFrame);
+								store(curB, childCtx, ctxLoad(curB, CTX_REALM), CTX_REALM, 8, Opt.MFrame);
 								var entryI64 = calleeMir.entry.toI64();
 								var ncI64 = calleeMir.numConsts.toI64();
 								var entryPtrV = i64Const2(curB, entryI64.toInt(), (entryI64 >>> 32).toInt());
@@ -4131,13 +4191,14 @@ class MirJit {
 						// in place, its Frame made only where it calls out or bails (mir_call, mir_dnl_bail); strict, or an
 						// arrow called as a function, for the this it has)
 						var dnlCallee:Null<Code> = DNL && !body && slotRefs && callKind <= 1 && b.callTargets != null ? b.callTargets.get(p) : null;
-						var dnlMir:Null<MirCompiled> = dnlCallee != null && dnlCallee != Code.POLY_CALLEE && dnlCallee != b && dnlCallee.jitState == 7
-							? MirTier.mirOf(dnlCallee) : null;
-						if (dnlMir != null && (dnlMir.isLeaf || dnlMir.body || dnlMir.osr >= 0 || dnlMir.depth >= MAX_MIR_DEPTH - 4
-							|| dnlCallee.argCount != argcCall || !(dnlCallee.strict || callKind == 0 && dnlCallee.isArrow)
-							|| argStartSlot + dnlMir.totalSlots > 128 || !curIsRef[argStartSlot - 1] || callKind == 1 && !curIsRef[argStartSlot - 2]))
-							dnlMir = null;
-						if (dnlMir == null) {
+						// (its code read at the call from the slot MirTier publishes it in, whatever function it is: none there,
+						// or no room for it, through Haxe)
+						var dnlAt = DNL && !body && slotRefs && callKind <= 1 && !JitMem.isArm64() && ensureDnl()
+							&& curIsRef[argStartSlot - 1] && (callKind == 0 || curIsRef[argStartSlot - 2]);
+						// (one of a target that will not have code of its own: as a call through Haxe, for the gate)
+						var dnlKnown = dnlAt && dnlCallee != null && dnlCallee != Code.POLY_CALLEE && (dnlCallee.jitState == 7 || dnlCallee.jitState == 0)
+							&& dnlCallee.argCount == argcCall && (dnlCallee.strict || callKind == 0 && dnlCallee.isArrow);
+						if (!dnlKnown) {
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
 						if (inLoop[p]) loopCalls++;
@@ -4204,23 +4265,45 @@ class MirJit {
 							curB = slow;
 						}
 						var dnlJoin:Null<MBlock> = null, dnlThrown = -1, dnlOk = -1;
-						if (dnlMir != null) {
+						if (dnlAt) {
 							dnlThrown = i32Const(curB, -2);
 							dnlOk = i32Const(curB, 0);
-							if (dnlMir.dnlIdx < 0) {
-								dnlMir.dnlIdx = dnlCallees.length;
-								dnlCallees.push(dnlMir);
-							}
 							var fnV = readVar(argStartSlot - 1);
-							var isFn = mf.newBlock(), cl = mf.newBlock(), hasCode = mf.newBlock(), fast = mf.newBlock(), slow = mf.newBlock();
+							var isFn = mf.newBlock(), cl = mf.newBlock(), hasCode = mf.newBlock(), published = mf.newBlock(), fits = mf.newBlock(), fast = mf.newBlock(), slow = mf.newBlock();
 							br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), isFn, slow);
 							var tf = load(isFn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(isFn, ZExt, I64, load(isFn, I32, fnV, -8, 2, Opt.MConst)), 1);
 							br(isFn, cmp(isFn, CNe, bin(isFn, And, I32, tf, i32Const(isFn, 4)), i32Const(isFn, 0)), cl, slow); // TF_FN
 							var clV = load(cl, I64, fnV, JitRt.offFnCode, 8, Opt.MConst);
 							br(cl, cmp(cl, CNe, clV, i64Const(cl, 0)), hasCode, slow);
 							var cbP = load(hasCode, I64, clV, JitRt.offClosureCode, 8, Opt.MConst);
-							var mid = load(hasCode, I32, cbP, JitRt.offCodeMirId, 4, Opt.MConst);
-							br(hasCode, cmp(hasCode, CEq, mid, i32Const(hasCode, dnlCallee.ensureMirId())), fast, slow);
+							var realmOk = mf.newBlock(), hasSlot = mf.newBlock();
+							var realmV = load(hasCode, I64, clV, JitRt.offClosureRealm, 8, Opt.MConst);
+							br(hasCode, cmp(hasCode, CEq, realmV, ctxLoad(hasCode, CTX_REALM)), realmOk, slow);
+							var dslot = load(realmOk, I32, cbP, JitRt.offCodeDnlSlot, 4, Opt.MCallOnly);
+							br(realmOk, cmp(realmOk, CGe, dslot, i32Const(realmOk, 0)), hasSlot, slow);
+							var tI64 = dnlTable.toI64();
+							var slotV = bin(hasSlot, Add, I64, i64Const2(hasSlot, tI64.toInt(), (tI64 >>> 32).toInt()),
+								bin(hasSlot, Shl, I64, un(hasSlot, ZExt, I64, dslot), i64Const(hasSlot, DNL_SHIFT)));
+							// (its code now, taking as many arguments, a this as given, where its contexts and slots have room as
+							// MirJit.run has them)
+							var want = argcCall | (callKind == 0 ? DNL_CALLABLE : DNL_METHOD);
+							var keyV = load(hasSlot, I32, slotV, 28, 4, Opt.MCallOnly);
+							br(hasSlot, cmp(hasSlot, CEq, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, 0xffff | (callKind == 0 ? DNL_CALLABLE : DNL_METHOD))), i32Const(hasSlot, want)), published, slow);
+							var entryV = load(published, I64, slotV, 0, 8, Opt.MCallOnly);
+							var room = mf.newBlock();
+							br(published, cmp(published, CNe, entryV, i64Const(published, 0)), room, slow);
+							var depthV = un(room, ZExt, I64, load(room, I32, slotV, 20, 4, Opt.MCallOnly));
+							var slotsV = load(room, I32, slotV, 24, 4, Opt.MCallOnly);
+							var ctxEnd = mirCtxBase.add((MAX_MIR_DEPTH - 1) * CTX_STRIDE).toI64();
+							var childEnd = bin(room, Add, I64, pCtx.id, bin(room, Shl, I64, bin(room, Add, I64, depthV, i64Const(room, 1)), i64Const(room, CTX_SHIFT)));
+							var ctxOk = cmp(room, CULt, childEnd, i64Const2(room, ctxEnd.toInt(), (ctxEnd >>> 32).toInt()));
+							var slotsOk = cmp(room, CLe, slotsV, i32Const(room, 128 - argStartSlot));
+							var numsEnd = Slots.nums.ptr(0).add(Slots.LIMIT * 8).toI64();
+							var childNums = bin(room, Add, I64, pNums.id, i64Const(room, argStartSlot * 8));
+							var numsOk = cmp(room, CULe, bin(room, Add, I64, childNums, bin(room, Shl, I64, bin(room, Add, I64, depthV, i64Const(room, 1)), i64Const(room, 10))),
+								i64Const2(room, numsEnd.toInt(), (numsEnd >>> 32).toInt()));
+							br(room, bin(room, And, I32, bin(room, And, I32, ctxOk, slotsOk), numsOk), fits, slow);
+							jmp(fits, fast);
 							var subRefs = bin(fast, Add, I64, bRefsP, i64Const(fast, argStartSlot * 8));
 							var subNums = bin(fast, Add, I64, pNums.id, i64Const(fast, argStartSlot * 8));
 							var subTags = bin(fast, Add, I64, pTags.id, i64Const(fast, argStartSlot));
@@ -4234,13 +4317,13 @@ class MirJit {
 							store(fast, childCtx, ctxLoad(fast, CTX_OBJECT_PROTO), CTX_OBJECT_PROTO, 8, Opt.MFrame);
 							store(fast, childCtx, ctxLoad(fast, CTX_SHAPE_OBJECT), CTX_SHAPE_OBJECT, 8, Opt.MFrame);
 							store(fast, childCtx, ctxLoad(fast, CTX_STRING_PROTO), CTX_STRING_PROTO, 8, Opt.MFrame);
+							store(fast, childCtx, ctxLoad(fast, CTX_REALM), CTX_REALM, 8, Opt.MFrame);
 							store(fast, childCtx, fnV, CTX_FN, 8, Opt.MFrame);
 							store(fast, childCtx, i64Const(fast, 1), CTX_STATE, 8, Opt.MFrame);
 							store(fast, childCtx, subRefs, CTX_REFS_AT, 8, Opt.MFrame);
-							// (its constants made before the call that reads them)
-							var entryI64 = dnlMir.entry.toI64(), ncI64 = dnlMir.numConsts.toI64();
-							var entryV = i64Const2(fast, entryI64.toInt(), (entryI64 >>> 32).toInt());
-							var ncV = i64Const2(fast, ncI64.toInt(), (ncI64 >>> 32).toInt());
+							var ncV = load(fast, I64, slotV, 8, 8, Opt.MCallOnly);
+							// (its index as of the call: the code that bails is the code called)
+							var idxV = load(fast, I32, slotV, 16, 4, Opt.MCallOnly);
 							var dCall = emit(fast, Call, I64);
 							dCall.a = entryV;
 							dCall.args = Vector.fromArrayCopy([subRefs, subNums, subTags, ncV, childCtx]);
@@ -4255,7 +4338,7 @@ class MirJit {
 							br(fast, cmp(fast, CLt, st, i64Const(fast, 0)), neg, res);
 							br(neg, cmp(neg, CEq, st, i64Const(neg, -2)), dnlJoin, bailB);
 							var bAt:I64 = dnlBailAddr().toI64();
-							var bAtV = i64Const2(bailB, bAt.toInt(), (bAt >>> 32).toInt()), idxV = i32Const(bailB, dnlMir.dnlIdx);
+							var bAtV = i64Const2(bailB, bAt.toInt(), (bAt >>> 32).toInt());
 							var bCall = emit(bailB, Call, I64);
 							bCall.a = bAtV;
 							bCall.args = Vector.fromArrayCopy([childCtx, st, idxV]);
@@ -4272,7 +4355,6 @@ class MirJit {
 							store(res, pTags.id, isNum, dstSlot, 1, Opt.MFrame);
 							jmp(res, dnlJoin);
 							directCallCount++;
-							if (dnlMir.depth + 1 > callDepth) callDepth = dnlMir.depth + 1;
 							curB = slow;
 						}
 						// Indirect call to mir_call(argc, argStartSlot, pc, kind, liveTotal)
@@ -4353,7 +4435,7 @@ class MirJit {
 						}
 					case JsOp.get_loc_field | JsOp.get_this_field:
 						var ci = op == JsOp.get_loc_field ? code[p + 2] : code[p + 1];
-						if (!loop && !body && unseen(b, ci)) {
+						if (!loop && !body && unseen(b, ci) && !flipped(b, p)) {
 							// (a read that never ran, without a loop: a bail where it runs, so the function can stay a leaf;
 							// its leaf dropped after its bails and compiled again with what the read saw)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
@@ -4389,7 +4471,7 @@ class MirJit {
 						}
 					case JsOp.put_field:
 						var ci = code[p + 1];
-						if (!loop && !body && unseen(b, ci)) {
+						if (!loop && !body && unseen(b, ci) && !flipped(b, p)) {
 							// (as get_loc_field's: a write that never ran, a bail before it)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							var cont = mf.newBlock();
@@ -4577,7 +4659,9 @@ class MirJit {
 									writeVar(s, ph.id, true);
 								}
 							} else if (!loop) {
-								jmp(floatBlk, makeBail(p, sp));
+								// (the young space full: no guess that failed, not counted)
+								var bl = makeBail(p, sp);
+								jmp(floatBlk, bl == atomicBail(p) ? youngFullBail() : makeBail(p, sp, -1, true));
 								curB = putJoin;
 							} else {
 							// Float path: mir_set_num(objSlot, slVal, liveTotal, valV) — ONLY roots/reloads live I64 refs!

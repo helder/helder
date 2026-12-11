@@ -25,6 +25,7 @@ class MirTier {
 	public static var minLength = Std.parseInt(Sys.getEnv("HELDER_MIR_MIN") ?? "") ?? 12;
 	static inline var MAX_BAILS = 8;
 	static inline var MAX_RECOMPILES = 3;
+	static inline var MAX_LEARNS = 8;
 	static final MAX_WAITS = Std.parseInt(Sys.getEnv("HELDER_MIR_WAITS") ?? "") ?? 8;
 
 	var mir:Null<MirCompiled> = null;
@@ -33,6 +34,7 @@ class MirTier {
 	// (the times it waited for a callee's compile on its way, to call its code directly; the callers that wait for its
 	// own)
 	var waits = 0;
+	var learns = 0;
 	var waiters:Null<Array<Code>> = null;
 	// (compiled code that calls this one through Haxe, as it had no code then: flipped when it has)
 	var awaiting:Null<Array<MirCompiled>> = null;
@@ -119,6 +121,7 @@ class MirTier {
 		else if (!t.entered && !m.isLeaf) giveUp(b);
 		else {
 			t.mir = m;
+			MirJit.publish(b, m);
 			// (a short one's code only for compiled callers: the interpreter's calls without this tier's checks)
 			if (!t.entered) b.jitState = -2;
 		}
@@ -181,6 +184,7 @@ class MirTier {
 
 	// (MirJit said no, or gave up on it: interpreted from now on, its calls without this tier's checks)
 	static function giveUp(b:Code):Void {
+		MirJit.publish(b, null);
 		b.jitEntry = null;
 		b.jitState = -1;
 	}
@@ -254,8 +258,12 @@ class MirTier {
 		if (t.mir == null) return;
 		if (JitTrace.on()) JitTrace.drop(b, "mir", t.mir.forCallee && t.mir.bails == 0 ? "callee" : t.mir.flipped ? "feedback" : "8 bails");
 		var own = !t.mir.forCallee || t.mir.bails > 0;
+		// (a drop that taught it another guess: one of MAX_LEARNS, as each makes the next code bail less)
+		var learned = t.mir.flipped && t.learns < MAX_LEARNS;
 		t.mir = null;
-		if (!own) {
+		MirJit.publish(b, null);
+		if (!own || learned) {
+			if (own) t.learns++;
 			t.budget = AGAIN;
 			return;
 		}
@@ -276,17 +284,15 @@ class MirTier {
 	// b's MIR, where it has some (a caller's direct call to it)
 	public static inline function mirOf(b:Code):Null<MirCompiled> return (cast b.jitEntry : MirTier).mir;
 
-	// (m, b's code that compiled code of caller's calls directly, bailed: at its limit, or taught another guess, dropped as
-	// run drops it, and caller's code compiled again, to call what b has next)
-	public static function calleeBailed(b:Code, m:MirCompiled, caller:Code):Void {
+	// (m, b's code that compiled code calls directly, bailed: at its limit, or taught another guess, dropped as run drops
+	// it; its callers call what b has next)
+	public static function calleeBailed(b:Code, m:MirCompiled):Void {
 		if (m.bails < MAX_BAILS && !m.flipped) return;
-		if (b.jitState == 7 && mirOf(b) == m) drop(b, cast b.jitEntry);
-		if (caller.jitState == 7) {
-			var cm = mirOf(caller);
-			if (cm != null) cm.flipped = true;
+		if ((b.jitState == 7 || b.jitState == -2) && mirOf(b) == m) {
+			// (a short one's code counted again by run, compiled again for its compiled callers)
+			b.jitState = 7;
+			drop(b, cast b.jitEntry);
 		}
-		var map:Map<Int, MirOsr> = caller.mirOsr;
-		if (map != null) for (o in map) if (o.mir != null) o.mir.flipped = true;
 	}
 
 	// (comp, compiled code that calls these through Haxe as they had no code yet: flipped once one of them has, to
@@ -308,7 +314,10 @@ class MirTier {
 		if (b.jitState != 7 && !adopt(b)) return false;
 		var t:MirTier = cast b.jitEntry;
 		landAll();
-		if (t.mir == null) t.mir = MirJit.compile(b);
+		if (t.mir == null) {
+			t.mir = MirJit.compile(b);
+			MirJit.publish(b, t.mir);
+		}
 		return t.mir != null;
 	}
 }
@@ -345,7 +354,7 @@ class MirTier {
 	public static inline function landAll():Void {}
 	public static inline function tierUp(b:Code):Bool return false;
 	public static inline function mirOf(b:Code):Dynamic return null;
-	public static inline function calleeBailed(b:Code, m:Dynamic, caller:Code):Void {}
+	public static inline function calleeBailed(b:Code, m:Dynamic):Void {}
 	public static inline function osr(f:Frame, pc:Int, sp:Int):Int return -1;
 	#if (target.name == "hxmc")
 	public static inline function callLeaf(b:Code, c:Dynamic, self:Dynamic, at:Int, argc:Int):hxmc.I64 return -1;

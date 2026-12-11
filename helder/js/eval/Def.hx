@@ -440,6 +440,8 @@ class Code {
 	public static final POLY_CALLEE = new Code();
 	static var nextMirId = 1;
 	@:keep public var mirId = 0;
+	// (its slot in MirJit's table of the code its direct callers call: -1 none)
+	@:keep public var dnlSlot = -1;
 	public var callTargets:Null<Map<Int, Code>> = null;
 	public inline function ensureMirId():Int return mirId != 0 ? mirId : (mirId = nextMirId++);
 	// OSR (On-Stack Replacement) state: 0 = active, -1 = ineligible
