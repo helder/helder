@@ -187,6 +187,7 @@ class MirJit {
 	static inline var MAX_MIR_DEPTH = 16;
 	// (the deepest chain of leaves a function calls directly: MirCompiled.depth below it)
 	static inline var MAX_LEAF_DEPTH = 4;
+	static var CALL_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_CALL_WORDS") ?? "") ?? 32;
 
 	static var mirCtxBase:Ptr = Ptr.nil();
 	static var mirLeafCtxBase:Ptr = Ptr.nil();
@@ -213,6 +214,7 @@ class MirJit {
 	public static function callLeaf(comp:Dynamic, refs:Ptr, nums:Ptr, tags:Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):I64 {
 		var c:MirCompiled = cast comp, ctx = mirLeafCtxBase;
 		if (ctx.isNull() || c.entry.isNull()) return (-1 : I64);
+		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
 		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CC_REFS, ccRefs != null ? Mem.addr(ccRefs) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CONSTS, consts != null ? Mem.addr(consts) : Ptr.nil());
@@ -223,6 +225,7 @@ class MirJit {
 			thrownError = null;
 			throw err;
 		}
+		if (st < (0 : I64) && st != YOUNG_FULL) bailoutCount++;
 		return st;
 	}
 
@@ -230,6 +233,7 @@ class MirJit {
 	public static function leafCtx(comp:Dynamic, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):Ptr {
 		var c:MirCompiled = cast comp, ctx = mirLeafCtxBase;
 		if (ctx.isNull() || c.entry.isNull()) return Ptr.nil();
+		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
 		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CC_REFS, ccRefs != null ? Mem.addr(ccRefs) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CONSTS, consts != null ? Mem.addr(consts) : Ptr.nil());
@@ -288,8 +292,6 @@ class MirJit {
 		symYoungStart = Mem.sym("rt_young_start");
 		symYoungEnd = Mem.sym("rt_young_end");
 		symGcCount = Mem.sym("hxmc_gc_count");
-		ctxGc = new Vector<Int>(MAX_MIR_DEPTH);
-		for (d in 0...MAX_MIR_DEPTH) ctxGc[d] = -1;
 		var rt:Ptr<Ptr> = JitRt.rtTable.raw();
 		for (d in 0...MAX_MIR_DEPTH) {
 			var br = bailRefsBase.add(d * BAIL_REFS_STRIDE);
@@ -322,18 +324,21 @@ class MirJit {
 		return true;
 	}
 
-	// (each run context's collection count when its values that a collection moves were written: -1 none yet)
-	static var ctxGc:Null<Vector<Int>> = null;
+	// (the collection count when the values a collection moves were last written in every context: -1 none yet)
+	static var movedGc = -1;
 
 	static function refreshCtx(ctx:Ptr, f:Frame):Void {
 		Mem.setPtr(ctx, CTX_SELF, f.self != null ? Mem.addr(f.self) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
 		realmCtx(ctx);
-		// (the rest moves only in a collection: written again where one ran since)
-		var d = mirDepth - 1;
+		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
+	}
+
+	// The values a collection moves written in every context (run, leaf, body: a direct call's takes its caller's
+	// young space only)
+	static function ctxMoved():Void {
 		var gc = Mem.getI32(symGcCount, 0);
-		if (ctxGc[d] == gc) return;
 		if (!mathLookedUp) {
 			var g = Run.currentGlobal();
 			if (g != null) {
@@ -346,19 +351,25 @@ class MirJit {
 			}
 		}
 		// (Math looked up only once there is a global: until then, every entry)
-		if (mathLookedUp) ctxGc[d] = gc;
+		if (mathLookedUp) movedGc = gc;
 		var ys = Mem.getPtr(symYoungStart, 0);
 		var ye = Mem.getPtr(symYoungEnd, 0);
 		var rt:Ptr<Ptr> = JitRt.rtTable.raw();
-		Mem.setPtr(ctx, CTX_YOUNG_START, ys);
-		Mem.setI64(ctx, CTX_YOUNG_SIZE, ye.toI64() - ys.toI64());
-		Mem.setPtr(ctx, CTX_SMALL_INTS, rt[JitRt.RT_SMALL_INTS]);
-		Mem.setPtr(ctx, CTX_UNDEF, Mem.addr(Lib.undef()));
-		Mem.setPtr(ctx, CTX_BOOL_FALSE, rt[JitRt.RT_BOOL_FALSE]);
-		Mem.setPtr(ctx, CTX_BOOL_TRUE, rt[JitRt.RT_BOOL_TRUE]);
-		Mem.setPtr(ctx, CTX_EMPTY_STR, Mem.addr(""));
-		Mem.setPtr(ctx, CTX_MATH_SQRT, mathSqrtFn != null ? Mem.addr(mathSqrtFn) : Ptr.nil());
-		Mem.setPtr(ctx, CTX_MATH_ABS, mathAbsFn != null ? Mem.addr(mathAbsFn) : Ptr.nil());
+		var undef = Mem.addr(Lib.undef()), empty = Mem.addr("");
+		var sqrt = mathSqrtFn != null ? Mem.addr(mathSqrtFn) : Ptr.nil(), abs = mathAbsFn != null ? Mem.addr(mathAbsFn) : Ptr.nil();
+		for (k in 0...2 * MAX_MIR_DEPTH + 2) {
+			var ctx = k < MAX_MIR_DEPTH ? mirCtxBase.add(k * CTX_STRIDE) : k < 2 * MAX_MIR_DEPTH ? mirLeafCtxBase.add((k - MAX_MIR_DEPTH) * CTX_STRIDE)
+				: mirBodyCtxBase.add((k - 2 * MAX_MIR_DEPTH) * CTX_STRIDE);
+			Mem.setPtr(ctx, CTX_YOUNG_START, ys);
+			Mem.setI64(ctx, CTX_YOUNG_SIZE, ye.toI64() - ys.toI64());
+			Mem.setPtr(ctx, CTX_SMALL_INTS, rt[JitRt.RT_SMALL_INTS]);
+			Mem.setPtr(ctx, CTX_UNDEF, undef);
+			Mem.setPtr(ctx, CTX_BOOL_FALSE, rt[JitRt.RT_BOOL_FALSE]);
+			Mem.setPtr(ctx, CTX_BOOL_TRUE, rt[JitRt.RT_BOOL_TRUE]);
+			Mem.setPtr(ctx, CTX_EMPTY_STR, empty);
+			Mem.setPtr(ctx, CTX_MATH_SQRT, sqrt);
+			Mem.setPtr(ctx, CTX_MATH_ABS, abs);
+		}
 	}
 
 	// Fast GC-safe float-boxing slot setter (ONLY roots/reloads live I64 refs; keeps all FP locals in registers!).
@@ -4436,7 +4447,7 @@ class MirJit {
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
 		// (a loop's calls as a body's: through SlotsJit's stubs, not mir_call)
 		if (loopCalls > 0 && !body && bodies) return prepare(b, refStk, true, numStk);
-		if (bridged * 32 > code.length && !body) return rej('${JitTrace.name(b)}:calls');
+		if (bridged * CALL_WORDS > code.length && !body) return rej('${JitTrace.name(b)}:calls');
 		b.mirRefEls = refEls;
 		// (a leaf: what a compiled caller enters and, where it bails, runs the call again from the interpreter: none that
 		// writes and then may bail)

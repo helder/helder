@@ -5,6 +5,8 @@ import helder.js.eval.Run.Frame;
 
 #if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
 import helder.js.eval.jit.MirJit.MirCompiled;
+import helder.js.eval.Run.Closure;
+import hxmc.I64;
 
 // A function's MirJit code where no baseline tier runs under it (x86-64: jitState 7, this its jitEntry). The
 // interpreter gathers the feedback (its sites) for `calls` calls, then MirJit compiles it on the worker and its
@@ -64,6 +66,27 @@ class MirTier {
 		var ok = MirJit.run(m, f);
 		if (m.bails >= MAX_BAILS || m.flipped) drop(b, t);
 		return ok;
+	}
+
+	// b's leaf code run in place of a call to it, without a Frame: its arguments (argc, at least as many as it takes)
+	// from slot `at` on, self its this. MirJit.callLeaf's status (0 its number at `at`, 1 undefined, 2 null, more a
+	// reference), or -1 where it has no leaf code or bailed: the call is then made as before.
+	public static function callLeaf(b:Code, c:Closure, self:Dynamic, at:Int, argc:Int):I64 {
+		var t:MirTier = cast b.jitEntry;
+		var m = t.mir;
+		if (m == null || !m.isLeaf || argc < b.argCount || at + (m.depth + 1) * 128 > Slots.LIMIT) return -1;
+		var st = MirJit.callLeaf(m, Slots.refs.ptr(at), Slots.nums.ptr(at), Slots.tags.ptr(at), self, c.refs, b.consts);
+		if (st >= 0) return st;
+		// (the young space full where it allocated: the call made as before, the next taking the next)
+		if (st == MirJit.YOUNG_FULL) return -1;
+		m.bails++;
+		MirJit.noteBail(m, b, st);
+		if (m.bails >= MAX_BAILS || m.flipped) {
+			// (a short one's code counted again by run, compiled again for its compiled callers)
+			if (!t.entered) b.jitState = 7;
+			drop(b, t);
+		}
+		return -1;
 	}
 
 	static function compile(b:Code, t:MirTier):Void {
@@ -226,5 +249,8 @@ class MirTier {
 	public static inline function tierUp(b:Code):Bool return false;
 	public static inline function mirOf(b:Code):Dynamic return null;
 	public static inline function osr(f:Frame, pc:Int, sp:Int):Int return -1;
+	#if (target.name == "hxmc")
+	public static inline function callLeaf(b:Code, c:Dynamic, self:Dynamic, at:Int, argc:Int):hxmc.I64 return -1;
+	#end
 }
 #end

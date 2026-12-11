@@ -444,13 +444,16 @@ function tests() {
 
 			try {
 				var interpRes = runSuite(false);
-				var beforeCompiled = Jit.compiledCount;
+				// (Tier 1A's, or MirJit's where it runs alone (x86-64))
+				var beforeTier1A = Jit.compiledCount, beforeCompiled = Jit.compiledCount + MirJit.compiledCount;
 				var jitRes = runSuite(true);
+				MirTier.landAll();
 				equals(jitRes, interpRes);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
-					equals(Jit.compiledCount > beforeCompiled, true);
-					equals(Jit.bailoutCount > 0, true); // overflow/NaN bitwise must have triggered clean deopt
+					equals(Jit.compiledCount + MirJit.compiledCount > beforeCompiled, true);
+					// (Tier 1A's int32 guesses: overflow/NaN bitwise must have triggered clean deopt; MirJit's are doubles)
+					if (Jit.compiledCount > beforeTier1A) equals(Jit.bailoutCount > 0, true);
 				}
 				#end
 			} catch (e:Dynamic) {

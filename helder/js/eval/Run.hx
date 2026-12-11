@@ -825,6 +825,8 @@ class Run {
 		if (b.jitState == 1 && helder.js.eval.jit.Jit.tryRun(b, N, T, base, argc, c.refs)) {
 			return helder.js.eval.jit.Jit.outUndef ? Lib.undef() : (helder.js.eval.jit.Jit.outNum : Dynamic);
 		}
+		// (its value at base, past the caller's)
+		if (ranLeaf(b, c, self, base, argc, base)) return T[base] ? (N[base] : Dynamic) : S[base];
 		#end
 		var nf = enter(fn, c, b, base, argc, self, Lib.undef(), null);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
@@ -2092,6 +2094,10 @@ class Run {
 								sp = argStart;
 								continue;
 							}
+							if (ranLeaf(cb, cc, cb.strict || cb.isArrow ? u : global(), argStart, n, argStart - 1)) {
+								sp = argStart;
+								continue;
+							}
 							#end
 							f.pc = pc;
 							f.sp = argStart - 1;
@@ -2167,6 +2173,12 @@ class Run {
 							f.sp = argStart - 2;
 							var rawSelf = boxAt(stack, nums, tags, argStart - 2);
 							var cself = thisOf(cb, rawSelf);
+							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							if (ranLeaf(cb, cc, cself, argStart, n, argStart - 2)) {
+								sp = argStart - 1;
+								continue;
+							}
+							#end
 							var cn = cb.localCount, cbase = argStart;
 							if (cbase + cn + cb.maxStack > Slots.end) {
 								f.sp = sp;
@@ -4204,6 +4216,25 @@ class Run {
 		return true;
 	}
 
+	// (a call of cb run by its leaf code, where it has some (MirTier's, jitState 7 or -2), its arguments from `at` on, its
+	// value put at dst: false where the call is made as before)
+	static inline function ranLeaf(cb:Code, cc:Closure, self:Dynamic, at:Int, argc:Int, dst:Int):Bool {
+		return (cb.jitState == 7 || cb.jitState == -2) && leafAt(cb, cc, self, at, argc, dst);
+	}
+
+	static function leafAt(cb:Code, cc:Closure, self:Dynamic, at:Int, argc:Int, dst:Int):Bool {
+		var st = helder.js.eval.jit.MirTier.callLeaf(cb, cc, self, at, argc);
+		if (st < 0) return false;
+		if (st == 0) {
+			Slots.nums[dst] = Slots.nums[at];
+			Slots.tags[dst] = true;
+		} else {
+			Slots.tags[dst] = false;
+			Slots.refs[dst] = st == 1 ? Lib.undef() : st == 2 ? null : hxmc.unsafe.Mem.obj(hxmc.unsafe.Ptr.ofI64(st));
+		}
+		return true;
+	}
+
 	// the rest of a function compiled code came to an operation of it does not have, from f.pc on
 	public static function jitResume(f:Frame):Dynamic {
 		var active = activeDepth, cur = current, caller = f.caller;
@@ -4528,6 +4559,9 @@ class Run {
 				#end
 				var rawSelf:Dynamic = hasBoundSelf ? boundSelfVal : (isMethod ? boxAt(stack, nums, tags, argStart - 2) : u);
 				var cself:Dynamic = hasBoundSelf || isMethod ? thisOf(cb, rawSelf) : (cb.strict || cb.isArrow ? u : global());
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (ranLeaf(cb, cc, cself, argStart, argc, dst)) return;
+				#end
 				var cn = cb.localCount, cbase = argStart;
 				if (cbase + cn + cb.maxStack > Slots.end) {
 					storeVal(stack, nums, tags, dst, invoke(jfn, rawSelf, stack, nums, tags, argStart, argc, u));

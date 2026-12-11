@@ -288,6 +288,8 @@ class Jit {
 			}
 			#end
 			if (b.jitHits < threshold) return false;
+			// (MirJit's where it runs alone (x86-64), not Tier 1A's)
+			if (MirTier.adopt(b)) return false;
 			var comp = compile(b, refs);
 			if (comp != null) {
 				b.jitEntry = comp;
