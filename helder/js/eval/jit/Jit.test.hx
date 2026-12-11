@@ -1804,6 +1804,7 @@ function tests() {
 					var jf:helder.js.Values.JsFunction = cast args[0];
 					if (jf.code != null) {
 						var cb:helder.js.eval.Def.Code = jf.code.code;
+						if (!JitMem.isArm64()) return MirTier.tierUp(cb);
 						if (cb.jitState != 5) {
 							var sj = SlotsJit.compile(cb);
 							if (sj != null) { cb.jitEntry = sj; cb.jitState = 5; }

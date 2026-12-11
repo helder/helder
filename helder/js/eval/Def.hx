@@ -408,7 +408,8 @@ class Code {
 	public var text:Source = null;
 	// (each call's callee span in text.src: [pc, start, end, ...] triples in pc order, for TypeError messages)
 	public var callees:haxe.ds.Vector<Int> = null;
-	// Baseline JIT state: 0 = uncompiled, 1 = numeric Tier 1A, 5 = SlotsJit, 6 = needs recompile, -1 = ineligible
+	// Baseline JIT state: 0 = uncompiled, 1 = numeric Tier 1A, 5 = SlotsJit, 6 = needs recompile, 7 = MirTier (MirJit
+	// alone, x86-64), -1 = ineligible
 	public var jitState(default, set) = 0;
 	public var jitHits = 0;
 	public var jitEntry(default, set):Dynamic = null;

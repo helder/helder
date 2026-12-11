@@ -226,6 +226,7 @@ class Jit {
 				}
 			}
 			#end
+			if (MirTier.adopt(b)) return;
 			b.jitState = -1;
 		} else if (state == 6) {
 			#if (!hxmc.target || hxmc.target == "macos-arm64")
@@ -251,7 +252,7 @@ class Jit {
 	public static function tryRun(b:Code, fromN:Nums, fromT:Tags, at:Int, argc:Int, ?refs:Vector<Ref>):Bool {
 		if (!enabled || inUse) return false;
 		var state = b.jitState;
-		if (state < 0 || state == 5) return false;
+		if (state < 0 || state == 5 || state == 7) return false;
 		if (state == 6) {
 			#if (!hxmc.target || hxmc.target == "macos-arm64")
 			if (!SlotsJit.enabled) {
@@ -306,7 +307,7 @@ class Jit {
 					}
 				}
 				#end
-				b.jitState = -1;
+				if (!MirTier.adopt(b)) b.jitState = -1;
 				return false;
 			}
 		}
@@ -393,7 +394,7 @@ class Jit {
 	public static function tryRunArgs(b:Code, args:Array<Dynamic>):Bool {
 		if (!enabled || inUse) return false;
 		var state = b.jitState;
-		if (state < 0 || state == 2 || state == 5) return false;
+		if (state < 0 || state == 2 || state == 5 || state == 7) return false;
 		if (state == 6) {
 			#if (!hxmc.target || hxmc.target == "macos-arm64")
 			if (!SlotsJit.enabled) {
@@ -437,7 +438,7 @@ class Jit {
 					}
 				}
 				#end
-				b.jitState = -1;
+				if (!MirTier.adopt(b)) b.jitState = -1;
 				return false;
 			}
 		}

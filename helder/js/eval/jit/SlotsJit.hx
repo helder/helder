@@ -27,6 +27,7 @@ import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 import hxmc.unsafe.Struct;
 import hxmc.unsafe.UInt8;
+import helder.js.eval.jit.JitRt.*;
 
 @:hxmc.unsafe(gc)
 class SlotsCompiled {
@@ -310,7 +311,7 @@ class Callback {
 		Mem.setPtr(args, 16, T.ptr(cbase));
 		Mem.setPtr(args, 24, Mem.getPtr(info, 8));
 		Mem.setPtr(args, 32, meta);
-		Mem.setPtr(args, 40, SlotsJit.rtTable);
+		Mem.setPtr(args, 40, JitRt.rtTable);
 		Mem.setPtr(args, 48, sharedMeta);
 		Mem.setPtr(args, 56, Mem.getPtr(info, 0));
 		Mem.setPtr(args, 64, Ptr.nil());
@@ -419,7 +420,7 @@ class Callback {
 @:access(helder.js.eval.Run)
 @:hxmc.unsafe(gc)
 class SlotsJit {
-	public static var enabled = true;
+	public static var enabled = JitMem.isArm64();
 	public static var threshold = 8;
 	public static var specializeEnabled = false;
 	public static var specializeThreshold = 64;
@@ -431,13 +432,6 @@ class SlotsJit {
 	public static var compiledCount(default, null) = 0;
 	public static var specializedCount(default, null) = 0;
 	public static var polyIcCount(default, null) = 0;
-
-	public static inline var DOM_INT = 1;
-	public static inline var DOM_NODE = 2;
-	public static inline var DOM_OWNER_DOC = 3;
-	public static inline var DOM_PARENT_EL = 4;
-	public static inline var DOM_EL_STR = 5;
-	public static inline var DOM_EL_CACHED_STR = 6;
 
 	static inline var MAX_SLOTS = 512;
 	// (no argument)
@@ -456,108 +450,6 @@ class SlotsJit {
 	static final workBuf:Array<Int> = [];
 	static final backBuf:Array<Int> = [];
 
-	// typeFlags bitmask
-	static inline var TF_JSOBJ = 1;
-	static inline var TF_JSARR = 2;
-	static inline var TF_JSFN = 4;
-	static inline var TF_STR = 8;
-	static inline var TF_BOXFLOAT = 16;
-	static inline var TF_BOXINT = 32;
-	static inline var TF_BOXBOOL = 64;
-	static inline var TF_TYPED = 128;
-
-	// rtTable indices (X24)
-	static inline var RT_TYPE_FLAGS = 0;
-	static inline var RT_BOOL_FALSE = 1;
-	static inline var RT_BOOL_TRUE = 2;
-	static inline var RT_SMALL_INTS = 3;
-	static inline var RT_SHAPES_EPOCH = 4;
-	static inline var RT_YOUNG_START = 5;
-	static inline var RT_YOUNG_END = 6;
-	static inline var RT_WRITE_BARRIER = 7;
-	static inline var RT_HX_BOX_FLOAT = 8;
-	static inline var RT_RUN_TOP = 9;
-	static inline var RT_RUN_DEPTH = 10;
-	static inline var RT_RUN_HIGH_DEPTH = 11;
-	static inline var RT_RUN_ACTIVE_DEPTH = 12;
-	static inline var RT_RUN_LEX_EPOCH = 13;
-	static inline var RT_SLOTS_END = 14;
-	static inline var RT_STUB_SET_REF_WB = 15;
-	static inline var RT_STUB_GET_FIELD = 16;
-	static inline var RT_STUB_GET_FIELD_MISS = 17;
-	static inline var RT_STUB_PUT_FIELD = 18;
-	static inline var RT_STUB_GET_ARRAY_EL = 19;
-	static inline var RT_STUB_PUT_ARRAY_EL = 20;
-	static inline var RT_STUB_GET_VAR = 21;
-	static inline var RT_STUB_CALL = 22;
-	static inline var RT_STUB_CALL_METHOD = 23;
-	static inline var RT_H_GET_FIELD = 24;
-	static inline var RT_H_PUT_FIELD = 25;
-	static inline var RT_H_GET_ARRAY_EL = 26;
-	static inline var RT_H_PUT_ARRAY_EL = 27;
-	static inline var RT_H_GET_LENGTH = 28;
-	static inline var RT_H_CALL = 29;
-	static inline var RT_H_CALL_METHOD = 30;
-	static inline var RT_H_CALL_CTOR = 31;
-	static inline var RT_H_BINOP = 32;
-	static inline var RT_H_UNOP = 33;
-	static inline var RT_H_CMP = 34;
-	static inline var RT_H_CMP_LOC_NUM = 35;
-	static inline var RT_H_TRUTH = 36;
-	static inline var RT_H_LOC_SLOW = 37;
-	static inline var RT_H_VAR_OP = 38;
-	static inline var RT_H_MISC = 39;
-	static inline var RT_H_EXIT = 40;
-	static inline var RT_STUB_EQ = 41;
-	public static inline var RT_STUB_GET_FIELD_PRIM = 42;
-	static inline var RT_H_DEFINE_FIELD = 43;
-	static inline var RT_H_NEW_CELL = 44;
-	public static inline var RT_STUB_DEFINE_FIELD = 45;
-	static inline var RT_RUN_CLEAN_ARRAY_EPOCH = 46;
-	static inline var RT_TLS_BASE = 47;
-	static inline var RT_HEAD_REF = 48;
-	static inline var RT_HEAD_OBJECT = 49;
-	static inline var RT_STUB_NEW_CELL = 50;
-	static inline var RT_STUB_OBJECT = 51;
-	static inline var RT_STUB_TRUTH = 52;
-	static inline var RT_STUB_FOR_IN_NEXT = 53;
-	static inline var RT_DOM_INFO = 54;
-	public static inline var RT_MIR_LEAF_CTX = 55;
-	static inline var RT_MIR_LEAF_BAILS = 56;
-	static inline var RT_STUB_FRAME = 57;
-	static inline var RT_H_FRAME = 58;
-	// (JitStats': calls made in compiled code, to SlotsJit and to MirJit leaves; counted only where it is on)
-	static inline var RT_STATS = 59;
-	static inline var RT_H_MISC_NF = 60;
-	static inline var RT_STUB_TYPEOF = 61;
-	static inline var RT_STUB_ADD = 62;
-	static inline var RT_STUB_FOR_OF_NEXT = 63;
-	static inline var RT_HEAD_ROPE = 64;
-	static inline var RT_STUB_CLOSURE = 65;
-	static inline var RT_HEAD_FN = 66;
-	static inline var RT_HEAD_CLOSURE = 67;
-	static inline var RT_HEAD_REFS = 68;
-	static inline var RT_STUB_ARRAY = 69;
-	static inline var RT_HEAD_ARRAY = 70;
-	static inline var RT_HEAD_JS_ARRAY = 71;
-	static inline var RT_HEAD_NUMS = 72;
-	static inline var RT_EMPTY_NUMS = 73;
-	static inline var RT_STUB_CALL_CTOR = 74;
-	static inline var RT_H_CALL_CTOR_NF = 75;
-	static inline var RT_H_ENTER_ARGS = 76;
-	// (the last bail of a leaf entered directly: its status and its function's info, for dropLeaf's flip)
-	static inline var RT_LEAF_BAIL_ST = 77;
-	static inline var RT_LEAF_BAIL_INFO = 78;
-	static inline var RT_H_MAP = 79;
-	// (a MirJit body's: the context its code shares, and the Haxe its bridged ops and its bails go to)
-	public static inline var RT_MIR_BODY_CTX = 80;
-	static inline var RT_STUB_MIR_STEP = 81;
-	// (MirJit's, where it is built: MirJit.ensureCtx)
-	public static inline var RT_H_MIR_BAIL = 82;
-	public static inline var RT_H_MIR_STEP = 83;
-	public static inline var RT_STUB_BODY_CALL = 84;
-	public static inline var RT_STUB_BODY_CALL_METHOD = 85;
-	static inline var RT_COUNT = 86;
 
 	// The shared roots at X26: [undef, UNINIT, globalObject, frames, currentRealm, Shapes.string, StringProto, lookupMeta,
 	// lookupKeys, ArrayProto, ObjectProto, Shapes.object, "", typeof's answers from SH_TYPEOF, an array iterator's next]
@@ -576,150 +468,13 @@ class SlotsJit {
 
 	static var initialized = false;
 	static var available = false;
-	static var rtTable:Ptr = Ptr.nil();
-	static var typeFlags:Ptr = Ptr.nil();
-	static var domInfo:Ptr = Ptr.nil();
-	static var domNodeFlags:Ptr = Ptr.nil();
 	static var stubEnter:Ptr = Ptr.nil();
 
 	static var stubGetFieldMissOff = 0;
-
-	// (where the thread's block, X27, keeps hxmc's young space: rt_young_ptr, and rt_young_limit after it; -1: not found, nothing
-	// allocated by compiled code itself)
-	public static var offYoung = -1;
-	public static var youngTlsPtr:Ptr = Ptr.nil();
-
-	static var tHole = -1;
-	static var tStrRope = -1;
-	static var tJsIterator = -1;
-	static var tJsArguments = -1;
-	static var tSymbol = -1;
-	// (a rope's words, 0 where its header is not what it is taken to be; whether a string of bytes' is)
-	static var ropeWords = 0;
-	static var flatHeads = false;
-	// (a function's and a closure's words, 0 where their headers or a Vector<Ref>'s are not what they are taken to be)
-	static var fnWords = 0;
-	static var closureWords = 0;
-	// (a JsArray's words, 0 where its, an Array's or its storages' headers are not what they are taken to be; what
-	// stubArray copies, a JsArray of nothing made as array_from makes one)
-	static var jsArrayWords = 0;
 	static var arrayTemplate:Null<JsArray> = null;
-	static var arrayShapeId = 0;
-	// (JsObject.PROXY's)
-	static inline var proxyBit = 3;
-
-	// The fields compiled code reads, where hxmc laid them out. (Its nightly of 2026-11-27 gives an Int's or a Bool's place
-	// twice as far as it is: asked of an object.)
-	static final smallShift:Int = shift();
-
-	static function shift():Int {
-		var o = new JsObject(null);
-		o.bits = 0x13572468;
-		return Mem.getI32(Mem.addr(o), Struct.fieldOffset((null : JsObject), "bits")) == 0x13572468 ? 0 : 1;
-	}
-
-	static inline function small(off:Int):Int return off >> smallShift;
-
-	static final offObjProto:Int = Struct.fieldOffset((null : JsObject), "proto");
-	static final offObjShape:Int = Struct.fieldOffset((null : JsObject), "shape");
-	static final offObjS0:Int = Struct.fieldOffset((null : JsObject), "s0");
-	static final offObjSlots:Int = Struct.fieldOffset((null : JsObject), "slots");
-	static final offObjForm:Int = small(Struct.fieldOffset((null : JsObject), "form"));
-	static final offObjBits:Int = small(Struct.fieldOffset((null : JsObject), "bits"));
-	static final offArrNums:Int = Struct.fieldOffset((null : JsArray), "nums");
-	static final offArrItems:Int = Struct.fieldOffset((null : JsArray), "items");
-	static final offArrLen:Int = Struct.fieldOffset((null : JsArray), "length");
-	static final offShapeId:Int = small(Struct.fieldOffset((null : Shape), "id"));
-	static final offShapeCtorProto:Int = small(Struct.fieldOffset((null : Shape), "ctorProto"));
-	static final offShapeVersion:Int = small(Struct.fieldOffset((null : Shape), "version"));
-	static final offShapeLookup:Int = small(Struct.fieldOffset((null : Shape), "lookup"));
-	static final offShapeKeys:Int = Struct.fieldOffset((null : Shape), "keys");
-	static final offShapeAttrs:Int = Struct.fieldOffset((null : Shape), "attrs");
-	static final offShapeLayout:Int = Struct.fieldOffset((null : Shape), "layout");
-	static final offShapeDict:Int = small(Struct.fieldOffset((null : Shape), "dict"));
-	static final offSiteOwnShape:Int = Struct.fieldOffset((null : Sites.Site), "ownShape");
-	static final offSiteOwnSlot:Int = small(Struct.fieldOffset((null : Sites.Site), "ownSlot"));
-	static final offSiteProtoShape:Int = Struct.fieldOffset((null : Sites.Site), "protoShape");
-	static final offSiteProtoObj:Int = Struct.fieldOffset((null : Sites.Site), "protoObj");
-	static final offSiteProtoHolder:Int = Struct.fieldOffset((null : Sites.Site), "protoHolder");
-	static final offSiteProtoSlot:Int = small(Struct.fieldOffset((null : Sites.Site), "protoSlot"));
-	static final offSiteProtoEpoch:Int = small(Struct.fieldOffset((null : Sites.Site), "protoEpoch"));
-	static final offSiteFound:Int = Struct.fieldOffset((null : Sites.Site), "found");
-	static final offFoundKind:Int = small(Struct.fieldOffset((null : Sites.Found), "kind"));
-	static final offFoundShape:Int = Struct.fieldOffset((null : Sites.Found), "shape");
-	static final offFoundSlot:Int = small(Struct.fieldOffset((null : Sites.Found), "slot"));
-	static final offFoundNext:Int = Struct.fieldOffset((null : Sites.Found), "next");
-	static final offFoundProto:Int = Struct.fieldOffset((null : Sites.Found), "proto");
-	static final offFoundHolder:Int = Struct.fieldOffset((null : Sites.Found), "holder");
-	static final offFoundEpoch:Int = small(Struct.fieldOffset((null : Sites.Found), "epoch"));
-	static final offForInObj:Int = Struct.fieldOffset((null : ForIn), "obj");
-	static final offForInKeys:Int = Struct.fieldOffset((null : ForIn), "keys");
-	static final offForInShape:Int = Struct.fieldOffset((null : ForIn), "shape");
-	static final offForInI:Int = small(Struct.fieldOffset((null : ForIn), "i"));
-	static final offAccGetter:Int = Struct.fieldOffset((null : Accessor), "getter");
-	static final offAccSetter:Int = Struct.fieldOffset((null : Accessor), "setter");
-	static final offRefV:Int = Struct.fieldOffset((null : Ref), "v");
-	static final offRefN:Int = Struct.fieldOffset((null : Ref), "n");
-	static final offRefIsNum:Int = small(Struct.fieldOffset((null : Ref), "isNum"));
-	static final offGcEpoch:Int = small(Struct.fieldOffset((null : GlobalCache), "epoch"));
-	static final offGcLex:Int = Struct.fieldOffset((null : GlobalCache), "lex");
-	static final offLexConst:Int = small(Struct.fieldOffset((null : Run.LexRef), "isConst"));
-	static final offGcShape:Int = Struct.fieldOffset((null : GlobalCache), "shape");
-	static final offGcObj:Int = Struct.fieldOffset((null : GlobalCache), "obj");
-	static final offGcSlot:Int = small(Struct.fieldOffset((null : GlobalCache), "slot"));
-	static final offGcVersion:Int = small(Struct.fieldOffset((null : GlobalCache), "version"));
-	static final offFnFast:Int = small(Struct.fieldOffset((null : JsFunction), "fast"));
-	static final offFnDomKind:Int = small(Struct.fieldOffset((null : JsFunction), "domKind"));
-	static final offFnDomOff:Int = small(Struct.fieldOffset((null : JsFunction), "domOff"));
-	static final offFnCode:Int = Struct.fieldOffset((null : JsFunction), "code");
-	static final offFnKind:Int = small(Struct.fieldOffset((null : JsFunction), "kind"));
-	static final offFnAlloc:Int = Struct.fieldOffset((null : JsFunction), "alloc");
-	static final offFnParent:Int = Struct.fieldOffset((null : JsFunction), "parent");
-	static final offFnBoundFn:Int = Struct.fieldOffset((null : JsFunction), "boundFn");
-	static final offFnBoundSelf:Int = Struct.fieldOffset((null : JsFunction), "boundSelf");
-	static final offFnBoundArgs:Int = Struct.fieldOffset((null : JsFunction), "boundArgs");
-	static final offFnName:Int = Struct.fieldOffset((null : JsFunction), "name");
-	static final offCodeJitFn:Int = Struct.fieldOffset((null : Code), "jitFn");
 	static final offTplFn:Int = Struct.fieldOffset((null : FnTemplate), "fn");
 	static final offTplVars:Int = Struct.fieldOffset((null : FnTemplate), "vars");
-	static final offClosureCode:Int = Struct.fieldOffset((null : Run.Closure), "code");
-	static final offClosureRefs:Int = Struct.fieldOffset((null : Run.Closure), "refs");
-	static final offClosureRealm:Int = Struct.fieldOffset((null : Run.Closure), "realm");
-	static final offCodeConsts:Int = Struct.fieldOffset((null : Code), "consts");
-	static final offCodeLocalCount:Int = small(Struct.fieldOffset((null : Code), "localCount"));
-	static final offCodeMaxStack:Int = small(Struct.fieldOffset((null : Code), "maxStack"));
-	static final offCodeMirId:Int = small(Struct.fieldOffset((null : Code), "mirId"));
 	static final offCompInfo:Int = Struct.fieldOffset((null : SlotsCompiled), "info");
-	static final offCodeJitInfo:Int = Struct.fieldOffset((null : Code), "jitInfo");
-	static final offFrameFn:Int = Struct.fieldOffset((null : Frame), "fn");
-	static final offFrameC:Int = Struct.fieldOffset((null : Frame), "c");
-	static final offFrameSelf:Int = Struct.fieldOffset((null : Frame), "self");
-	static final offFrameS:Int = Struct.fieldOffset((null : Frame), "S");
-	static final offFrameBase:Int = small(Struct.fieldOffset((null : Frame), "base"));
-	static final offFrameStackBase:Int = small(Struct.fieldOffset((null : Frame), "stackBase"));
-	static final offFrameSp:Int = small(Struct.fieldOffset((null : Frame), "sp"));
-	static final offFramePc:Int = small(Struct.fieldOffset((null : Frame), "pc"));
-	static final offFrameNewTarget:Int = Struct.fieldOffset((null : Frame), "newTarget");
-	static final offFrameArgs:Int = Struct.fieldOffset((null : Frame), "args");
-	static final offFrameSavedTop:Int = small(Struct.fieldOffset((null : Frame), "savedTop"));
-	static final offFrameCaller:Int = Struct.fieldOffset((null : Frame), "caller");
-	static final offFrameDepth:Int = small(Struct.fieldOffset((null : Frame), "depth"));
-	static final offTaBuffer:Int = Struct.fieldOffset((null : JsTypedArray), "buffer");
-	static final offTaOffset:Int = small(Struct.fieldOffset((null : JsTypedArray), "offset"));
-	static final offTaCount:Int = small(Struct.fieldOffset((null : JsTypedArray), "count"));
-	static final offTaKind:Int = small(Struct.fieldOffset((null : JsTypedArray), "kind"));
-	static final offBufData:Int = Struct.fieldOffset((null : helder.js.Buffers.JsBuffer), "data");
-	static final offBytesB:Int = Struct.fieldOffset((null : haxe.io.Bytes), "b");
-	static final offRopeLeft:Int = Struct.fieldOffset((null : StrRope), "left");
-	static final offRopeRight:Int = Struct.fieldOffset((null : StrRope), "right");
-	static final offRopeLen:Int = small(Struct.fieldOffset((null : StrRope), "len"));
-	static final offRopeWide:Int = small(Struct.fieldOffset((null : StrRope), "wide"));
-	static final offItTarget:Int = Struct.fieldOffset((null : JsIterator), "target");
-	static final offItIndex:Int = Struct.fieldOffset((null : JsIterator), "index");
-	static final offItKind:Int = Struct.fieldOffset((null : JsIterator), "kind");
-	static final offArgsCount:Int = small(Struct.fieldOffset((null : Run.JsArguments), "count"));
-	static final offArgsMade:Int = Struct.fieldOffset((null : Run.JsArguments), "made");
-	static final offItFinished:Int = small(Struct.fieldOffset((null : JsIterator), "finished"));
 
 	public static var thrownError:Dynamic = null;
 	// (JitStats: where the stubs start, from the first: a profile's addresses)
@@ -728,78 +483,20 @@ class SlotsJit {
 	public static var outNum:Float = 0.0;
 	public static var outVal:Dynamic = null;
 
-	static function isSubType(t:Int, target:Int):Bool {
-		var cur = t;
-		var guard = 0;
-		while (cur >= Types.T_FIRST && guard++ < 64) {
-			if (cur == target) return true;
-			cur = Types.sup(Types.ty(cur));
-		}
-		return false;
-	}
-
 	static function init():Bool {
 		if (initialized) return available;
 		initialized = true;
 		if (Sys.getEnv("HELDER_NO_SLOTS_JIT") == "1") return false;
 		if (!JitMem.isAvailable() || !JitMem.isArm64()) return false;
 		Code.infoOf = e -> Std.isOfType(e, SlotsCompiled) ? (e : SlotsCompiled).info : Ptr.nil();
-		tHole = Mem.typeIndexOf(Values.Hole);
-		tStrRope = Mem.typeIndexOf(StrRope);
-		tJsIterator = Mem.typeIndexOf(JsIterator);
-		tJsArguments = Mem.typeIndexOf(Run.JsArguments);
-		tSymbol = Mem.typeIndexOf(JsSymbol);
-		arrayShapeId = Shapes.array.id;
-
-		var nt = Mem.getI32(Mem.sym("rt_ntypes"), 0);
-		if (nt <= 0 || nt > 65536) return false;
-		typeFlags = JitMem.allocOffHeap(nt);
-		if (typeFlags.isNull()) return false;
-		var tf:Ptr<UInt8> = typeFlags.raw();
-		var tJsObj = Mem.typeIndexOf(Values.JsObject);
-		var tJsArr = Mem.typeIndexOf(Values.JsArray);
-		var tJsFn = Mem.typeIndexOf(Values.JsFunction);
-		var tJsTyped = Mem.typeIndexOf(TypedArrays.JsTypedArray);
-		for (t in 0...nt) {
-			var f = 0;
-			if (t == Types.T_STRING || t == Types.T_STRING1) f |= TF_STR;
-			else if (t == Types.T_BOXFLOAT) f |= TF_BOXFLOAT;
-			else if (t == Types.T_BOXINT) f |= TF_BOXINT;
-			else if (t == Types.T_BOXBOOL) f |= TF_BOXBOOL;
-			else if (t >= Types.T_FIRST) {
-				if (isSubType(t, tJsObj)) {
-					f |= TF_JSOBJ;
-					if (isSubType(t, tJsArr)) f |= TF_JSARR;
-					if (isSubType(t, tJsFn)) f |= TF_JSFN;
-					if (isSubType(t, tJsTyped)) f |= TF_TYPED;
-				}
-			}
-			tf[t] = f;
-		}
-
-		rtTable = JitMem.allocOffHeap(RT_COUNT * 8);
-		domInfo = JitMem.allocOffHeap(40);
-		domNodeFlags = JitMem.allocOffHeap(nt);
-		if (rtTable.isNull() || domInfo.isNull() || domNodeFlags.isNull()) return false;
-		Mem.setI64(rtTable, RT_MIR_LEAF_BAILS * 8, 0);
-		Mem.setI32(domInfo, 0, 0);
-		Mem.setI32(domInfo, 4, 0);
-		Mem.setI32(domInfo, 8, 0);
-		Mem.setI32(domInfo, 12, 0);
-		Mem.setI32(domInfo, 16, 0);
-		Mem.setI32(domInfo, 20, 0);
-		Mem.setPtr(domInfo, 24, domNodeFlags);
-		var df:Ptr<UInt8> = domNodeFlags.raw();
-		for (t in 0...nt) df[t] = 0;
+		if (!JitRt.init()) return false;
 		Run.jitEnsureFrames(FAST_FRAMES);
 		JitStats.hook();
 
 		var rt:Ptr<Ptr> = rtTable.raw();
-		rt[RT_TLS_BASE] = Mem.sym("hxmc_tls_base");
 		rt[RT_H_MISC] = Mem.sym("sj_misc");
 		rt[RT_H_MISC_NF] = Mem.sym("sj_misc_nf");
 		rt[RT_H_NEW_CELL] = Mem.sym("sj_new_cell");
-		findYoung();
 		stubEnter = emitStubEnter();
 		var stubFrame = emitStubFrame();
 		var stubCell = emitStubNewCell(), stubObject = emitStubObject(), stubTruth = emitStubTruth(), stubForIn = emitStubForInNext();
@@ -846,21 +543,6 @@ class SlotsJit {
 		rt[RT_STUB_OBJECT] = stubObject;
 		rt[RT_STUB_TRUTH] = stubTruth;
 		rt[RT_STUB_FOR_IN_NEXT] = stubForIn;
-		rt[RT_TYPE_FLAGS] = typeFlags;
-		rt[RT_BOOL_FALSE] = Mem.sym("rt_bool_boxes").add(8);
-		rt[RT_BOOL_TRUE] = Mem.sym("rt_bool_boxes").add(24);
-		rt[RT_SMALL_INTS] = Mem.sym("rt_small_ints");
-		rt[RT_SHAPES_EPOCH] = Mem.sym("helder_shapes_epoch");
-		rt[RT_YOUNG_START] = Mem.sym("rt_young_start");
-		rt[RT_YOUNG_END] = Mem.sym("rt_young_end");
-		rt[RT_WRITE_BARRIER] = Mem.sym("hxmc_barrier_slow");
-		rt[RT_HX_BOX_FLOAT] = Mem.sym("hx_box_float");
-		rt[RT_RUN_TOP] = Mem.sym("helder_run_top");
-		rt[RT_RUN_DEPTH] = Mem.sym("helder_run_depth");
-		rt[RT_RUN_HIGH_DEPTH] = Mem.sym("helder_run_high_depth");
-		rt[RT_RUN_ACTIVE_DEPTH] = Mem.sym("helder_run_active_depth");
-		rt[RT_RUN_LEX_EPOCH] = Mem.sym("helder_run_lex_epoch");
-		rt[RT_SLOTS_END] = Mem.sym("helder_slots_end");
 		rt[RT_STUB_SET_REF_WB] = stubWB;
 		rt[RT_STUB_GET_FIELD] = stubGet;
 		rt[RT_STUB_GET_FIELD_MISS] = stubGet.add(stubGetFieldMissOff << 2);
@@ -896,107 +578,16 @@ class SlotsJit {
 		rt[RT_STUB_DEFINE_FIELD] = stubDefine;
 		rt[RT_STUB_GET_FIELD_PRIM] = stubPrim;
 		rt[RT_H_DEFINE_FIELD] = Mem.sym("sj_define_field");
-		rt[RT_RUN_CLEAN_ARRAY_EPOCH] = Mem.sym("helder_run_clean_array_epoch");
-		rt[RT_DOM_INFO] = domInfo;
-		rt[RT_MIR_LEAF_CTX] = Ptr.nil();
 		rt[RT_STUB_FRAME] = stubFrame;
 		rt[RT_H_FRAME] = Mem.sym("sj_frame");
 		rt[RT_H_ENTER_ARGS] = Mem.sym("sj_enter_args");
-		rt[RT_STATS] = JitMem.allocOffHeap(32);
-		if (rt[RT_STATS].isNull()) return false;
-		for (i in 0...4) Mem.setI64(rt[RT_STATS], i * 8, 0);
 
 		available = true;
 		return true;
 	}
 
-	public static inline function domIntOffset(off:Int):Int return off >> smallShift;
-
-	// Register JsDom / Node / Element field offsets and type indices at startup from Nodes.setup()
-	// (keeps helder.js.eval.jit completely decoupled from helder.engine.dom for standalone JS builds).
-	public static function registerDomLayout(tJsDom:Int, tNode:Int, tElement:Int, offDomTarget:Int, offTargetRare:Int, offRareScript:Int, offNodeType:Int, offElIcState:Int):Void {
-		if (!init()) return;
-		var nt = Mem.getI32(Mem.sym("rt_ntypes"), 0);
-		if (nt <= 0 || nt > 65536) return;
-		var df:Ptr<UInt8> = domNodeFlags.raw();
-		for (t in Types.T_FIRST...nt) {
-			if (isSubType(t, tNode)) df[t] = isSubType(t, tElement) ? 3 : 1;
-		}
-		Mem.setI32(domInfo, 0, tJsDom);
-		Mem.setI32(domInfo, 4, offDomTarget);
-		Mem.setI32(domInfo, 8, offTargetRare);
-		Mem.setI32(domInfo, 12, offNodeType >> smallShift);
-		Mem.setI32(domInfo, 16, offElIcState >> smallShift);
-		Mem.setI32(domInfo, 20, offRareScript);
-	}
 
 	// ---- Shared ARM64 Entry, Write-Barrier, Call, and IC Stubs ----
-
-	// What a new Ref's and a new object's headers are, and where the thread's young space is, looked for in its block.
-	static function findYoung():Void {
-		var a = new Arm64();
-		a.stpPre(Arm64.X29, Arm64.X30, -32);
-		a.strX(Arm64.X1, Arm64.SP, 2);
-		a.ldrX(Arm64.X15, Arm64.X1, RT_TLS_BASE);
-		a.blr(Arm64.X15);
-		a.ldrX(Arm64.X1, Arm64.SP, 2);
-		a.strX(Arm64.X0, Arm64.X1, RT_HEAD_REF);
-		a.movzX(Arm64.X0, 0);
-		a.ldpPost(Arm64.X29, Arm64.X30, 32);
-		a.ret();
-		var words = a.finish(), stub = words == null ? Ptr.nil() : JitMem.emitWords(words);
-		if (stub.isNull()) return;
-		Mem.callRef2(stub, null, rtTable);
-		var block = Mem.getPtr(rtTable, RT_HEAD_REF * 8);
-		var ref = new Ref(null), object = new JsObject(null);
-		var refHead = Mem.getI64(Mem.addr(ref), -8), objectHead = Mem.getI64(Mem.addr(object), -8);
-		Mem.setI64(rtTable, RT_HEAD_REF * 8, refHead);
-		Mem.setI64(rtTable, RT_HEAD_OBJECT * 8, objectHead);
-		if (refHead != ((3 << 16 | Mem.typeIndexOf(Ref)) : I64) || objectHead != ((8 << 16 | Mem.typeIndexOf(JsObject)) : I64)) return;
-		var ropeHead = Mem.getI64(Mem.addr(new StrRope("", "", 0, false)), -8);
-		for (w in 1...16) if (ropeHead == ((w << 16 | tStrRope) : I64)) {
-			ropeWords = w;
-			Mem.setI64(rtTable, RT_HEAD_ROPE * 8, ropeHead);
-		}
-		flatHeads = true;
-		for (n in [1, 4, 5, 12, 13, 23]) {
-			var str = Str.make1(n);
-			if (Mem.getI64(Mem.addr(str), -8) != (((n + 11) >> 3) << 16 | Types.T_STRING1 : I64) || Mem.getI32(Mem.addr(str), 0) != n) flatHeads = false;
-		}
-		var fnHead = Mem.getI64(Mem.addr(new JsFunction(null, 0, null, 0)), -8);
-		var closureHead = Mem.getI64(Mem.addr(new Closure(null, null)), -8);
-		var refs1 = Mem.getI64(Mem.addr(new Vector<Ref>(1)), -8), refs3 = Mem.getI64(Mem.addr(new Vector<Ref>(3)), -8);
-		// (an array's: its length in the high half, its words beside its type)
-		var refsHead = refs1 - ((1 : I64) << 32) - ((1 : I64) << 16);
-		if (refs3 == refsHead + ((3 : I64) << 32) + ((3 : I64) << 16) && (refsHead >>> 16) == (0 : I64)) {
-			for (w in 1...64) if (fnHead == ((w << 16 | Mem.typeIndexOf(JsFunction)) : I64)) fnWords = w;
-			for (w in 1...16) if (closureHead == ((w << 16 | Mem.typeIndexOf(Closure)) : I64)) closureWords = w;
-			Mem.setI64(rtTable, RT_HEAD_FN * 8, fnHead);
-			Mem.setI64(rtTable, RT_HEAD_CLOSURE * 8, closureHead);
-			Mem.setI64(rtTable, RT_HEAD_REFS * 8, refsHead);
-		}
-		var nums0:Array<Float> = [], nums1:Array<Float> = [1.5], items1:Array<Dynamic> = [null], items3:Array<Dynamic> = [null, null, null];
-		var arrHead = Mem.getI64(Mem.addr(nums0), -8), jsArrHead = Mem.getI64(Mem.addr(new JsArray(null, null, [])), -8);
-		var store = (a:Dynamic) -> Mem.getPtr(Mem.addr(a), 8), head = (a:Dynamic) -> Mem.getI64(store(a), -8);
-		var numsHead = head(nums1) - ((1 : I64) << 32) - ((1 : I64) << 16);
-		var itemsHead = head(items1) - ((1 : I64) << 32) - ((1 : I64) << 16);
-		if (arrHead == ((2 << 16 | Types.T_ARRAY) : I64) && head(items3) == itemsHead + ((3 : I64) << 32) + ((3 : I64) << 16) && itemsHead == refsHead
-			&& (numsHead >>> 16) == (0 : I64) && store(nums0) == store(([] : Array<Float>)) && Mem.getI32(Mem.addr(nums1), 4) == Types.AK_F64
-			&& Mem.getI32(Mem.addr(items1), 4) == Types.AK_PTR) {
-			for (w in 1...32) if (jsArrHead == ((w << 16 | Mem.typeIndexOf(JsArray)) : I64)) jsArrayWords = w;
-			Mem.setI64(rtTable, RT_HEAD_ARRAY * 8, arrHead);
-			Mem.setI64(rtTable, RT_HEAD_JS_ARRAY * 8, jsArrHead);
-			Mem.setI64(rtTable, RT_HEAD_NUMS * 8, numsHead);
-			Mem.setPtr(rtTable, RT_EMPTY_NUMS * 8, store(nums0));
-		}
-		var ptr = Mem.tlsGet("rt_young_ptr"), limit = Mem.tlsGet("rt_young_limit");
-		if (ptr.isNull() || limit.isNull()) return;
-		for (i in 0...48) if (Mem.getPtr(block, i * 8) == ptr && Mem.getPtr(block, i * 8 + 8) == limit) {
-			offYoung = i * 8;
-			youngTlsPtr = block.add(offYoung);
-			return;
-		}
-	}
 
 	// Emits: `to` = room for an object of `bytes` with its header, in the young space (zeros), or to slowLbl. Clobbers `tmp`.
 	static function emitAlloc(a:Arm64, to:Int, tmp:Int, bytes:Int, slowLbl:Int):Void {
@@ -8513,6 +8104,7 @@ class SlotsJit {
 	// Execute a SlotsJit-compiled function directly in-place on `f`'s Slots segment.
 	// Returns true when handled (result in outIsNum / outNum / outVal); throws on JS exception.
 	public static inline function run(f:Frame):Bool {
+		if (f.c.code.jitState == 7) return runMir(f);
 		var comp:SlotsCompiled = cast f.c.code.jitEntry;
 		if (comp == null || !comp.enterFromHaxe) return false;
 		return runAt(f, Ptr.nil());
@@ -8520,7 +8112,16 @@ class SlotsJit {
 
 	// Execute a SlotsJit-compiled function unconditionally (used from jitSlotsCall / jitSlotsCallCtor).
 	public static inline function runAlways(f:Frame):Bool {
-		return runAt(f, Ptr.nil());
+		return f.c.code.jitState == 7 ? runMir(f) : runAt(f, Ptr.nil());
+	}
+
+	// (a function of MirTier's, x86-64: its MIR code where it has it, its result where SlotsJit's callers read it)
+	static function runMir(f:Frame):Bool {
+		if (!MirTier.run(f)) return false;
+		outIsNum = MirJit.outIsNum;
+		outNum = MirJit.outNum;
+		outVal = MirJit.outVal;
+		return true;
 	}
 
 	static function attachMir(comp:SlotsCompiled, m:Dynamic, isLoop:Bool):Void {
@@ -10065,15 +9666,6 @@ class SlotsJit {
 	public static var outNum:Float = 0.0;
 	public static var outVal:Dynamic = null;
 
-	public static inline var DOM_INT = 1;
-	public static inline var DOM_NODE = 2;
-	public static inline var DOM_OWNER_DOC = 3;
-	public static inline var DOM_PARENT_EL = 4;
-	public static inline var DOM_EL_STR = 5;
-	public static inline var DOM_EL_CACHED_STR = 6;
-
-	public static inline function domIntOffset(off:Int):Int return off;
-	public static inline function registerDomLayout(tJsDom:Int, tNode:Int, tElement:Int, offDomTarget:Int, offTargetRare:Int, offRareScript:Int, offNodeType:Int, offElIcState:Int):Void {}
 	public static inline function compile(b:Code):Dynamic return null;
 	public static inline function run(f:Frame):Bool return false;
 	public static inline function runAlways(f:Frame):Bool return false;

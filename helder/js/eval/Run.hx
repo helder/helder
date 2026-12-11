@@ -828,7 +828,7 @@ class Run {
 		#end
 		var nf = enter(fn, c, b, base, argc, self, Lib.undef(), null);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (b.jitState == 5) {
+		if (b.jitState == 5 || b.jitState == 7) {
 			var prevActive = activeDepth;
 			var caller = prevActive >= 0 ? frames[prevActive] : current;
 			if (nf.caller != caller) nf.caller = caller;
@@ -1754,7 +1754,7 @@ class Run {
 					throw error;
 				}
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (f == root && f.pc == 0 && f.c.code.jitState == 5 && helder.js.eval.jit.SlotsJit.run(f)) {
+				if (f == root && f.pc == 0 && (f.c.code.jitState == 5 || f.c.code.jitState == 7) && helder.js.eval.jit.SlotsJit.run(f)) {
 					current = prevCurrent;
 					activeDepth = prevActive;
 					return helder.js.eval.jit.SlotsJit.outIsNum ? (helder.js.eval.jit.SlotsJit.outNum : Dynamic) : helder.js.eval.jit.SlotsJit.outVal;
@@ -2061,7 +2061,7 @@ class Run {
 							var nf = enter(jfn, cc, cb, cbase, n, cb.strict || cb.isArrow ? u : global(), u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState == 5 && ranSlots(nf, argStart - 1, false)) {
+							if ((cb.jitState == 5 || cb.jitState == 7) && ranSlots(nf, argStart - 1, false)) {
 								sp = argStart;
 								continue;
 							}
@@ -2133,7 +2133,7 @@ class Run {
 							var nf = enter(jfn, cc, cb, cbase, n, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState == 5 && ranSlots(nf, argStart - 2, false)) {
+							if ((cb.jitState == 5 || cb.jitState == 7) && ranSlots(nf, argStart - 2, false)) {
 								sp = argStart - 1;
 								continue;
 							}
