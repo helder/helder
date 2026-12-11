@@ -1191,7 +1191,14 @@ class MirJit {
 			return;
 		}
 		if (pc < 0 || pc >= past) return;
-		if (pc < b.code.length) switch b.code[pc] {
+		// (a number passed for an argument already taken for a ref the other way: no other guess to learn, as prepare
+		// keeps it a ref; a bail like any)
+		var len = b.code.length;
+		if (pc >= len + b.argCount) {
+			var i = pc - len - b.argCount;
+			if (flipped(b, len + i) || flipped(b, LOCAL_REF - i)) return;
+		}
+		if (pc < len) switch b.code[pc] {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
 			// (a put's one bail: a local taken for a number put a ref, as flip's)
