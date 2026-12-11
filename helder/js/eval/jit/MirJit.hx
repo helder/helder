@@ -3611,7 +3611,9 @@ class MirJit {
 								&& !callee.isClassConstructor && !callee.isDerivedClassConstructor
 								&& callee.argCount == argcCall && callee.localCount <= 12 && callee.maxStack <= 12
 								&& curIsRef[fnSlot]) {
-								// Verify straight-line callee body (pure, or <= 2 numeric put_field / put_var_ref writes with upfront guards!)
+								// Verify straight-line callee body (pure, or <= 2 numeric put_field writes and one put_var_ref, guards upfront)
+								// (its bails the call's, made again by the interpreter: none after a write that is made where it is, a put_var_ref's;
+								// a put_field's made at its return, after all of them, and no field of its key read after it)
 								var ccode = callee.code;
 								var canInl = true;
 								var cp = 0;
@@ -3621,10 +3623,15 @@ class MirJit {
 								var cPutShapes = new Map<Int, Array<Int>>();
 								var cPutSlots = new Map<Int, Array<Int>>();
 								var cHasVarRef = false;
-								var cWriteCount = 0;
+								var cWriteCount = 0, cPutKeys:Array<String> = [];
 								var lastCop = -1;
 								while (cp < ccode.length) {
 									var cop = ccode[cp];
+									if (cWriteCount > 0 && !(cop == JsOp.nop || cop == JsOp.push_num || cop == JsOp.push_this || cop == JsOp.get_loc || cop == JsOp.put_loc
+										|| cop == JsOp.set_loc || cop == JsOp.drop || cop == JsOp.dup || cop == JsOp.swap || cop == JsOp.return_ || cop == JsOp.return_undef)) {
+										canInl = false;
+										break;
+									}
 									switch cop {
 										case JsOp.set_loc_uninitialized | JsOp.nop | JsOp.push_num | JsOp.push_this
 											| JsOp.get_loc | JsOp.get_loc_check | JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init
@@ -3638,9 +3645,10 @@ class MirJit {
 										case JsOp.put_var_ref | JsOp.put_var_ref_check | JsOp.set_var_ref | JsOp.inc_var_ref:
 											cHasVarRef = true;
 											cWriteCount++;
-											if (cWriteCount > 1) { canInl = false; break; }
 										case JsOp.get_field | JsOp.get_loc_field | JsOp.get_this_field:
 											var cci = cop == JsOp.get_loc_field ? ccode[cp + 2] : ccode[cp + 1];
+											if (cPutKeys.length > 0 && (callee.consts == null || cci < 0 || cci >= callee.consts.length || !Std.isOfType(callee.consts[cci], Sites.Site)
+												|| cPutKeys.indexOf((cast callee.consts[cci] : Sites.Site).key) >= 0)) { canInl = false; break; }
 											if (!cSiteShapes.exists(cci)) {
 												if (callee.consts == null || cci < 0 || cci >= callee.consts.length || !Std.isOfType(callee.consts[cci], Sites.Site)) {
 													canInl = false; break;
@@ -3668,17 +3676,17 @@ class MirJit {
 												cSiteShapes.set(cci, csids); cSiteSlots.set(cci, csls); cSiteIsNum.set(cci, cAllNum);
 											}
 										case JsOp.put_field:
-											cWriteCount++;
-											if (cWriteCount > 2) { canInl = false; break; }
+											if (cPutKeys.length >= 2) { canInl = false; break; }
 											// Only inline put_field when preceded by a numeric op (add/sub/mul/div/inc/dec/push_num) so ref puts never bail mid-callee!
 											if (cp < 1 || !(lastCop == JsOp.add || lastCop == JsOp.sub || lastCop == JsOp.mul || lastCop == JsOp.div || lastCop == JsOp.inc || lastCop == JsOp.dec || lastCop == JsOp.push_num)) {
 												canInl = false; break;
 											}
 											var cci = ccode[cp + 1];
+											if (callee.consts == null || cci < 0 || cci >= callee.consts.length || !Std.isOfType(callee.consts[cci], Sites.Site)) {
+												canInl = false; break;
+											}
+											cPutKeys.push((cast callee.consts[cci] : Sites.Site).key);
 											if (!cPutShapes.exists(cci)) {
-												if (callee.consts == null || cci < 0 || cci >= callee.consts.length || !Std.isOfType(callee.consts[cci], Sites.Site)) {
-													canInl = false; break;
-												}
 												var cs:Sites.Site = cast callee.consts[cci];
 												var csids:Array<Int> = [], csls:Array<Int> = [];
 												var cfi = cs.found.length;
@@ -3718,13 +3726,8 @@ class MirJit {
 									br(ccOk, cmp(ccOk, CEq, mid, i32Const(ccOk, callee.ensureMirId())), idOk, bail);
 									curB = idOk;
 									var cRefsP = cHasVarRef ? load(curB, I64, ccP, JitRt.offClosureRefs, 8, Opt.MCallOnly) : -1;
-									// If callee has put_field, pre-compute live caller ref IDs before any write for mir_set_num fallback!
-									var inlLiveTotal = lc + sp;
-									var inlLiveRefIds:Null<Vector<Int>> = null;
-									if (cWriteCount > 0) {
-										inlLiveRefIds = new Vector<Int>(inlLiveTotal);
-										for (s in 0...inlLiveTotal) inlLiveRefIds[s] = curIsRef[s] ? readVar(s) : -1;
-									}
+									// (its field writes' addresses and values, stored at its return)
+									var cPending:Array<{at:Int, v:Int}> = [];
 
 									// Inline straight-line callee body directly into curB!
 									var cLoc = new Vector<Int>(callee.localCount);
@@ -3923,7 +3926,7 @@ class MirJit {
 												var cInl = mf.newBlock(), cOvf = mf.newBlock();
 												br(cStoreBlk, cmp(cStoreBlk, CULt, cSlVal, i32Const(cStoreBlk, JsObject.INLINE)), cInl, cOvf);
 												var cInlP = bin(cInl, Add, I64, cObjV, bin(cInl, Shl, I64, un(cInl, ZExt, I64, cSlVal), i64Const(cInl, 3)));
-												store(cInl, cInlP, cBox, JitRt.offObjS0, 8, Opt.MFieldAt + 1);
+												var cInlAt = bin(cInl, Add, I64, cInlP, i64Const(cInl, JitRt.offObjS0));
 												jmp(cInl, cPutJoin);
 												var cArr = load(cOvf, I64, cObjV, JitRt.offObjSlots, 8, Opt.MFieldAt + 6);
 												var cArrNn = mf.newBlock(), cInB = mf.newBlock(), cWbOk = mf.newBlock(), cChkDY = mf.newBlock();
@@ -3935,9 +3938,12 @@ class MirJit {
 												var cYsz2 = bin(cInB, Sub, I64, load(cInB, I64, load(cInB, I64, pCtx.id, CTX_YOUNG_END_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly), cYs2);
 												br(cInB, cmp(cInB, CUGe, bin(cInB, Sub, I64, cBox, cYs2), cYsz2), cWbOk, cChkDY);
 												br(cChkDY, cmp(cChkDY, CULt, bin(cChkDY, Sub, I64, cData, cYs2), cYsz2), cWbOk, bail);
-												store(cWbOk, cData, cBox, 0, 8, Opt.MElem, un(cWbOk, ZExt, I64, cOi), 8);
+												var cOvfAt = bin(cWbOk, Add, I64, cData, bin(cWbOk, Shl, I64, un(cWbOk, ZExt, I64, cOi), i64Const(cWbOk, 3)));
 												jmp(cWbOk, cPutJoin);
 												curB = cPutJoin;
+												var cAt = emit(curB, Phi, I64);
+												cAt.args = Vector.fromArrayCopy([cInlAt, cOvfAt]);
+												cPending.push({at: cAt.id, v: cBox});
 											case JsOp.get_length | JsOp.get_loc_length:
 												var cArrV = cop == JsOp.get_loc_length ? cLoc[ccode[cp + 1]] : cStk[csp - 1];
 												var cnn = mf.newBlock();
@@ -3954,6 +3960,8 @@ class MirJit {
 										}
 										cp = cnext;
 									}
+									// (no bail past here: the writes made once; any field's, as their slots are known only now)
+									for (w in cPending) store(curB, w.at, w.v, 0, 8, Opt.MOther);
 									var dstSlot = op == JsOp.call ? argBase - 1 : argBase - 2;
 									var retSp = dstSlot - lc;
 									writeVar(dstSlot, retVal, retIsRef);
@@ -4031,23 +4039,42 @@ class MirJit {
 								var dstSlot = op == JsOp.call ? argBase - 1 : argBase - 2;
 								var retSp = dstSlot - lc;
 								sp = retSp + 1;
-								var wantRetRef = wantRefNext(next, sp, curIsRef);
-								var okRet = mf.newBlock();
-								if (!wantRetRef) {
-									br(curB, cmp(curB, CEq, st, i64Const(curB, 0)), okRet, bail);
-									curB = okRet;
-									writeVar(dstSlot, load(curB, F64, subNums, 0, 8, Opt.MFrame), false);
+								// (st < 0: the leaf bailed before any effect, the call made again by the interpreter; else it ran, st 0 its
+								// number in its slot 0, 1 undefined, 2 null, more a reference: never made again)
+								var ran = mf.newBlock();
+								br(curB, cmp(curB, CLt, st, i64Const(curB, 0)), bail, ran);
+								curB = ran;
+								function refOf(blk:MBlock):Int {
+									var r1 = select(blk, I64, cmp(blk, CEq, st, i64Const(blk, 2)), i64Const(blk, 0), st);
+									return select(blk, I64, cmp(blk, CEq, st, i64Const(blk, 1)), load(blk, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst), r1);
+								}
+								if (next < len && code[next] == JsOp.return_ && !isHeader[next] && !body) {
+									// (returned at once: as the leaf returned it, either kind)
+									var numRet = mf.newBlock(), refRet = mf.newBlock();
+									br(curB, cmp(curB, CEq, st, i64Const(curB, 0)), numRet, refRet);
+									store(numRet, pNums.id, load(numRet, F64, subNums, 0, 8, Opt.MFrame), 0, 8, Opt.MFrame);
+									ret(numRet, i64Const(numRet, 0));
+									ret(refRet, st);
+									sp = retSp;
+									terminated = true;
 								} else {
-									// st == 1 (undef), st == 2 (null), st > 2 (ref), st <= 0 (num or bail)
-									br(curB, cmp(curB, CGt, st, i64Const(curB, 0)), okRet, bail);
+									// (the other kind: put where a call's result goes, a bail after the call, which teaches it)
+									var wantRetRef = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
+									var okRet = mf.newBlock(), other = mf.newBlock();
+									other.cold = true;
+									var isNum = cmp(curB, CEq, st, i64Const(curB, 0));
+									if (wantRetRef) br(curB, isNum, other, okRet) else br(curB, isNum, okRet, other);
+									if (wantRetRef) {
+										store(other, pNums.id, load(other, F64, subNums, 0, 8, Opt.MFrame), dstSlot * 8, 8, Opt.MFrame);
+										store(other, pTags.id, i32Const(other, 1), dstSlot, 1, Opt.MFrame);
+									} else {
+										store(other, bRefsP, refOf(other), dstSlot * 8, 8, Opt.MFrame);
+										store(other, pTags.id, i32Const(other, 0), dstSlot, 1, Opt.MFrame);
+									}
+									jmp(other, makeBail(next, retSp, retSp + 1));
 									curB = okRet;
-									var isU = cmp(curB, CEq, st, i64Const(curB, 1));
-									var isN = cmp(curB, CEq, st, i64Const(curB, 2));
-									var uP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
-									var zP = i64Const(curB, 0);
-									var r1 = select(curB, I64, isN, zP, st);
-									var r2 = select(curB, I64, isU, uP, r1);
-									writeVar(dstSlot, r2, true);
+									if (wantRetRef) writeVar(dstSlot, refOf(curB), true)
+									else writeVar(dstSlot, load(curB, F64, subNums, 0, 8, Opt.MFrame), false);
 								}
 								directCallCount++;
 								if (calleeMir.depth + 1 > callDepth) callDepth = calleeMir.depth + 1;
