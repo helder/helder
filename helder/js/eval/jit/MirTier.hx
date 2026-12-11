@@ -152,13 +152,14 @@ class MirTier {
 		if (o.dead) return -1;
 		var m = o.mir;
 		if (m == null || sp != f.stackBase) return 0;
-		if (MirJit.run(m, f)) return 1;
+		var ran = MirJit.run(m, f);
+		// (a bail mid-way ran the rest in the interpreter: counted all the same)
 		if (m.bails >= MAX_BAILS || m.flipped) {
 			o.mir = null;
 			if (o.recompiles++ >= MAX_RECOMPILES) o.dead = true;
 			else compileOsr(o);
 		}
-		return 2;
+		return ran ? 1 : 2;
 	}
 
 	static function compileOsr(o:MirOsr):Void {
