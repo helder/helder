@@ -201,6 +201,8 @@ class MirJit {
 	static var CALL_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_CALL_WORDS") ?? "") ?? 32;
 	// (HELDER_MIR_DNL=0: no direct calls to code that calls out, to measure them)
 	static final DNL = Sys.getEnv("HELDER_MIR_DNL") != "0";
+	// (HELDER_MIR_MOST=1: a function without a loop up to 2048 words, as a body may be, to measure it)
+	static final MOST = Sys.getEnv("HELDER_MIR_MOST") == "1";
 	static var WHOLE_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_WHOLE_WORDS") ?? "") ?? 1 << 20;
 
 	static var mirCtxBase:Ptr = Ptr.nil();
@@ -585,7 +587,7 @@ class MirJit {
 					bailoutCount++;
 					comp.bails++;
 					noteBail(comp, b, status);
-					if (JitTrace.on()) JitTrace.bail(b, "mir", -1, "entry", comp.bails);
+					if (JitTrace.on()) JitTrace.bail(b, "mir", atomicPc(b, status), "entry", comp.bails);
 				}
 				Run.jitResetLocals(f);
 			} else {
@@ -1054,6 +1056,13 @@ class MirJit {
 	public static inline var YOUNG_FULL:I64 = -(((1 : I64) << 40) + ((1 : I64) << 30));
 
 	// an atomic bail at a speculation flip can take: the next compile speculates the other way
+	// (an atomic bail's pc, for the trace: -1 where it names none (an argument's, a value's after an op))
+	static function atomicPc(b:Code, st:I64):Int {
+		if (st > -ATOMIC) return -1;
+		var pc = (-st - ATOMIC).toInt();
+		return pc < b.code.length ? pc : -1;
+	}
+
 	public static function noteBail(comp:Null<MirCompiled>, b:Code, st:I64):Void {
 		if (st > -ATOMIC) return;
 		var pc = (-st - ATOMIC).toInt();
@@ -1215,7 +1224,7 @@ class MirJit {
 		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return rej('${JitTrace.name(b)}:kind');
 		var code = b.code;
 		// (a function without a loop runs once a call: a body may be larger)
-		var most = bodies && !SlotsJit.codeHasLoop(b) ? 2048 : 1024;
+		var most = (bodies || MOST) && !SlotsJit.codeHasLoop(b) ? 2048 : 1024;
 		if (code == null || code.length == 0 || code.length > most) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
 		var lc = b.localCount, ms = b.maxStack;
 		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${JitTrace.name(b)}:slots=$lc+$ms');
@@ -1275,6 +1284,7 @@ class MirJit {
 
 		// Feedback metadata for get_field / put_field / inline DOM getters
 		var siteShapes = new Map<Int, Array<Int>>();
+		var siteAdds = new Map<Int, Array<{k:Int, sid:Int, slot:Int}>>();
 		var siteSlots = new Map<Int, Array<Int>>();
 		var siteIsNum = new Map<Int, Bool>();
 		var siteVer = new Map<Int, Int>();
@@ -1341,6 +1351,20 @@ class MirJit {
 				siteSlots.set(ci, sls);
 				siteIsNum.set(ci, allNum);
 				return true;
+			}
+			// (a put that only ever added the property: each new property's found, by its index, its shape's id and
+			// an inline slot)
+			if (forPut && allocs) {
+				var adds:Array<{k:Int, sid:Int, slot:Int}> = [];
+				for (k in 0...s.found.length) {
+					var fd = s.found[k];
+					if (fd.kind != Sites.Found.ADD || fd.shape.dict || fd.next == null || fd.next.dict || fd.slot >= JsObject.INLINE) continue;
+					if (adds.length < 4) adds.push({k: k, sid: fd.shape.id, slot: fd.slot});
+				}
+				if (adds.length > 0) {
+					siteAdds.set(ci, adds);
+					return true;
+				}
 			}
 			if (!forPut && domKind > 0 && domSids.length > 0) {
 				siteDom.set(ci, {kind: domKind, off: domOff, shapes: domSids, epoch: domEpoch});
@@ -2155,25 +2179,55 @@ class MirJit {
 		for (i in 0...argc) {
 			var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
 			var okBlk = mf.newBlock();
+			// (an argument of the other kind: its own status, whose flip the next compile takes it for that kind)
 			if (locTy[i] == TY_REF) {
-				var bail = entryBailBlk;
-				if (body) {
-					bail = mf.newBlock();
-					bail.cold = true;
-					var v:I64 = -(ATOMIC + ((len + argc + i) : I64));
-					ret(bail, i64Const2(bail, v.toInt(), (v >>> 32).toInt()));
+				var bail = mf.newBlock();
+				bail.cold = true;
+				var v:I64 = -(ATOMIC + ((len + argc + i) : I64));
+				ret(bail, i64Const2(bail, v.toInt(), (v >>> 32).toInt()));
+				if (!body && flipped(b, len + i) && flipped(b, len + argc + i)) {
+					// (passed both kinds: a number boxed as a slot holds it, -128 to 1023 the small ints' box (-0 not
+					// one), else a box of its own in the young space, the bail where it has no room)
+					var refB = mf.newBlock(), numB = mf.newBlock(), exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock();
+					var inRange = mf.newBlock(), boxBlk = mf.newBlock(), boxed = mf.newBlock();
+					br(cur, cmp(cur, CEq, tag, cZeroI32), refB, numB);
+					var rv = load(refB, I64, pRefs.id, i * 8, 8, Opt.MConst);
+					jmp(refB, okBlk);
+					var x = load(numB, F64, pNums.id, i * 8, 8, Opt.MConst);
+					var vi = un(numB, F2I, I32, x);
+					br(numB, cmp(numB, FEq, x, un(numB, I2F, F64, vi)), exactI, boxBlk);
+					br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
+					br(checkZ, cmp(checkZ, CEq, un(checkZ, FToBits, I64, x), i64Const(checkZ, 0)), notNegZero, boxBlk);
+					var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
+					br(notNegZero, cmp(notNegZero, CULt, shifted, i32Const(notNegZero, 1152)), inRange, boxBlk);
+					var smBase = load(inRange, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
+					var smRef = bin(inRange, Add, I64, smBase, bin(inRange, Add, I64, bin(inRange, Shl, I64, un(inRange, ZExt, I64, shifted), i64Const(inRange, 4)), i64Const(inRange, 8)));
+					jmp(inRange, okBlk);
+					var yTls = load(boxBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+					var hasTls = mf.newBlock();
+					br(boxBlk, cmp(boxBlk, CNe, yTls, i64Const(boxBlk, 0)), hasTls, bail);
+					var yCur = load(hasTls, I64, yTls, 0, 8, Opt.MFrame);
+					var yNxt = bin(hasTls, Add, I64, yCur, i64Const(hasTls, 16));
+					br(hasTls, cmp(hasTls, CULe, yNxt, load(hasTls, I64, yTls, 8, 8, Opt.MFrame)), boxed, bail);
+					store(boxed, yTls, yNxt, 0, 8, Opt.MFrame);
+					store(boxed, yCur, i64Const(boxed, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
+					var fltRef = bin(boxed, Add, I64, yCur, i64Const(boxed, 8));
+					store(boxed, fltRef, x, 0, 8, Opt.MFrame);
+					jmp(boxed, okBlk);
+					var phi = emit(okBlk, Phi, I64);
+					phi.args = Vector.fromArrayCopy([rv, smRef, fltRef]);
+					cur = okBlk;
+					entryVals[i] = phi.id;
+					continue;
 				}
 				br(cur, cmp(cur, CEq, tag, cZeroI32), okBlk, bail);
 				cur = okBlk;
 				entryVals[i] = load(cur, I64, pRefs.id, i * 8, 8, Opt.MConst);
 			} else {
-				var bail = entryBailBlk;
-				if (body) {
-					bail = mf.newBlock();
-					bail.cold = true;
-					var v:I64 = -(ATOMIC + ((len + i) : I64));
-					ret(bail, i64Const2(bail, v.toInt(), (v >>> 32).toInt()));
-				}
+				var bail = mf.newBlock();
+				bail.cold = true;
+				var v:I64 = -(ATOMIC + ((len + i) : I64));
+				ret(bail, i64Const2(bail, v.toInt(), (v >>> 32).toInt()));
 				br(cur, cmp(cur, CNe, tag, cZeroI32), okBlk, bail);
 				cur = okBlk;
 				entryVals[i] = load(cur, F64, pNums.id, i * 8, 8, Opt.MConst);
@@ -2318,6 +2372,43 @@ class MirJit {
 			}
 
 			// Guard helpers (branch to `bail` on failure)
+			// (a value as a slot holds it, from curB on: a reference not a rope (Haxe flattens one), a number -128 to
+			// 1023 the small ints' box (-0 not one), else a box of its own in the young space, `full` where it has no room)
+			function storable(valSlot:Int, valV:Int, bl:MBlock, full:MBlock):Int {
+				if (curIsRef[valSlot]) {
+					var chkRope = mf.newBlock(), notRope = mf.newBlock();
+					br(curB, cmp(curB, CEq, valV, i64Const(curB, 0)), notRope, chkRope);
+					var vti = load(chkRope, I32, valV, -8, 2, Opt.MConst);
+					br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, JitRt.tStrRope)), notRope, bl);
+					curB = notRope;
+					return valV;
+				}
+				var exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock(), inRange = mf.newBlock();
+				var boxBlk = mf.newBlock(), boxed = mf.newBlock(), join = mf.newBlock();
+				var vi = un(curB, F2I, I32, valV);
+				br(curB, cmp(curB, FEq, valV, un(curB, I2F, F64, vi)), exactI, boxBlk);
+				br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
+				br(checkZ, cmp(checkZ, CEq, un(checkZ, FToBits, I64, valV), i64Const(checkZ, 0)), notNegZero, boxBlk);
+				var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
+				br(notNegZero, cmp(notNegZero, CULt, shifted, i32Const(notNegZero, 1152)), inRange, boxBlk);
+				var smBase = load(inRange, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
+				var smRef = bin(inRange, Add, I64, smBase, bin(inRange, Add, I64, bin(inRange, Shl, I64, un(inRange, ZExt, I64, shifted), i64Const(inRange, 4)), i64Const(inRange, 8)));
+				jmp(inRange, join);
+				var yTls = load(boxBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+				var yCur = load(boxBlk, I64, yTls, 0, 8, Opt.MFrame);
+				var yNxt = bin(boxBlk, Add, I64, yCur, i64Const(boxBlk, 16));
+				br(boxBlk, cmp(boxBlk, CULe, yNxt, load(boxBlk, I64, yTls, 8, 8, Opt.MFrame)), boxed, full);
+				store(boxed, yTls, yNxt, 0, 8, Opt.MFrame);
+				store(boxed, yCur, i64Const(boxed, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
+				var fltRef = bin(boxed, Add, I64, yCur, i64Const(boxed, 8));
+				store(boxed, fltRef, valV, 0, 8, Opt.MFrame);
+				jmp(boxed, join);
+				var phi = emit(join, Phi, I64);
+				phi.args = Vector.fromArrayCopy([smRef, fltRef]);
+				curB = join;
+				return phi.id;
+			}
+
 			function guardJsObj(blk:MBlock, objV:Int, bail:MBlock):MBlock {
 				var notNullBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, objV, i64Const(blk, 0)), notNullBlk, bail);
@@ -4217,6 +4308,47 @@ class MirJit {
 							br(curB, cmp(curB, CNe, undefP, i64Const(curB, 0)), makeBail(p, sp), cont);
 							curB = cont;
 							sp -= 2;
+						} else if (curIsRef[lc + sp - 2] && !siteShapes.exists(ci) && siteAdds.exists(ci)) {
+							// (Sites.put's Found.ADD: the shape it was added to, the prototype and the shapes' epoch then, an
+							// object with no bits (extensible, not watched); its value in the inline slot, the next shape its own)
+							var bl = makeBail(p, sp);
+							var full = bl == atomicBail(p) ? youngFullBail() : makeBail(p, sp, -1, true);
+							var objV = readVar(lc + sp - 2), valSlot = lc + sp - 1, valV = readVar(valSlot);
+							curB = guardJsObj(curB, objV, bl);
+							var plain = mf.newBlock();
+							br(curB, cmp(curB, CEq, load(curB, I32, objV, JitRt.offObjBits, 4, Opt.MFieldAt + 6), i32Const(curB, 0)), plain, bl);
+							curB = plain;
+							var shape = load(curB, I64, objV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+							var sid = load(curB, I32, shape, JitRt.offShapeId, 4, Opt.MConst);
+							var stored = storable(valSlot, valV, bl, full);
+							var epochNow = load(curB, I32, load(curB, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst), 0, 4, Opt.MCallOnly);
+							var protoNow = load(curB, I64, objV, JitRt.offObjProto, 8, Opt.MFieldAt + 0);
+							var siteV = load(curB, I64, ctxLoad(curB, CTX_CONSTS), ci * 8, 8, Opt.MCallOnly);
+							var fArr = load(curB, I64, siteV, JitRt.offSiteFound, 8, Opt.MCallOnly);
+							var fLen = load(curB, I32, fArr, 0, 4, Opt.MCallOnly);
+							var fData = load(curB, I64, fArr, 8, 8, Opt.MCallOnly);
+							var done = mf.newBlock();
+							var adds = siteAdds.get(ci);
+							for (n in 0...adds.length) {
+								var a = adds[n];
+								var hit = mf.newBlock(), miss = n < adds.length - 1 ? mf.newBlock() : bl;
+								br(curB, cmp(curB, CEq, sid, i32Const(curB, a.sid)), hit, miss);
+								var inB = mf.newBlock(), shapeOk = mf.newBlock(), kindOk = mf.newBlock(), epochOk = mf.newBlock(), protoOk = mf.newBlock(), slotOk = mf.newBlock();
+								br(hit, cmp(hit, CULt, i32Const(hit, a.k), fLen), inB, bl);
+								var fnd = load(inB, I64, fData, a.k * 8, 8, Opt.MCallOnly);
+								br(inB, cmp(inB, CEq, load(inB, I64, fnd, JitRt.offFoundShape, 8, Opt.MCallOnly), shape), shapeOk, bl);
+								br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, fnd, JitRt.offFoundKind, 4, Opt.MCallOnly), i32Const(shapeOk, Sites.Found.ADD)), kindOk, bl);
+								br(kindOk, cmp(kindOk, CEq, load(kindOk, I32, fnd, JitRt.offFoundEpoch, 4, Opt.MCallOnly), epochNow), epochOk, bl);
+								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, bl);
+								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, bl);
+								var nextShape = load(slotOk, I64, fnd, JitRt.offFoundNext, 8, Opt.MCallOnly);
+								var st = setRef(slotOk, objV, objV, JitRt.offObjS0 + a.slot * 8, stored, Opt.MFieldAt + (a.slot & 7));
+								st = setRef(st, objV, objV, JitRt.offObjShape, nextShape, Opt.MFieldAt + 1);
+								jmp(st, done);
+								curB = miss;
+							}
+							curB = done;
+							sp -= 2;
 						} else if (!curIsRef[lc + sp - 2] || !siteShapes.exists(ci)) {
 							var via = curIsRef[lc + sp - 2] ? [JitRt.RT_STUB_PUT_FIELD, lc + sp - 2, lc + sp - 1, ci, next] : null;
 							emitMirStep(JsOp.put_field, p, lc + sp, lc + sp - 2, via);
@@ -4637,42 +4769,7 @@ class MirJit {
 						br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, siteV, JitRt.offSiteOwnSlot, 4, Opt.MCallOnly), i32Const(shapeOk, slot)), slotOk, bl);
 						curB = slotOk;
 						var after = load(curB, I64, siteV, JitRt.offSiteProtoShape, 8, Opt.MCallOnly);
-						var stored:Int;
-						if (curIsRef[valSlot]) {
-							// (a rope is flattened first, by Haxe)
-							var chkRope = mf.newBlock(), notRope = mf.newBlock();
-							br(curB, cmp(curB, CEq, valV, i64Const(curB, 0)), notRope, chkRope);
-							var vti = load(chkRope, I32, valV, -8, 2, Opt.MConst);
-							br(chkRope, cmp(chkRope, CNe, vti, i32Const(chkRope, JitRt.tStrRope)), notRope, bl);
-							curB = notRope;
-							stored = valV;
-						} else {
-							// (-128 to 1023 the small ints' boxes, -0 not one; else a box of its own)
-							var exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock(), inRange = mf.newBlock();
-							var boxBlk = mf.newBlock(), boxed = mf.newBlock(), join = mf.newBlock();
-							var vi = un(curB, F2I, I32, valV);
-							br(curB, cmp(curB, FEq, valV, un(curB, I2F, F64, vi)), exactI, boxBlk);
-							br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
-							br(checkZ, cmp(checkZ, CEq, un(checkZ, FToBits, I64, valV), i64Const(checkZ, 0)), notNegZero, boxBlk);
-							var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
-							br(notNegZero, cmp(notNegZero, CULt, shifted, i32Const(notNegZero, 1152)), inRange, boxBlk);
-							var smBase = load(inRange, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
-							var smRef = bin(inRange, Add, I64, smBase, bin(inRange, Add, I64, bin(inRange, Shl, I64, un(inRange, ZExt, I64, shifted), i64Const(inRange, 4)), i64Const(inRange, 8)));
-							jmp(inRange, join);
-							var yTls = load(boxBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
-							var yCur = load(boxBlk, I64, yTls, 0, 8, Opt.MFrame);
-							var yNxt = bin(boxBlk, Add, I64, yCur, i64Const(boxBlk, 16));
-							br(boxBlk, cmp(boxBlk, CULe, yNxt, load(boxBlk, I64, yTls, 8, 8, Opt.MFrame)), boxed, full);
-							store(boxed, yTls, yNxt, 0, 8, Opt.MFrame);
-							store(boxed, yCur, i64Const(boxed, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
-							var fltRef = bin(boxed, Add, I64, yCur, i64Const(boxed, 8));
-							store(boxed, fltRef, valV, 0, 8, Opt.MFrame);
-							jmp(boxed, join);
-							var phi = emit(join, Phi, I64);
-							phi.args = Vector.fromArrayCopy([smRef, fltRef]);
-							curB = join;
-							stored = phi.id;
-						}
+						var stored = storable(valSlot, valV, bl, full);
 						curB = setRef(curB, objV, objV, JitRt.offObjS0 + slot * 8, stored, Opt.MFieldAt + (slot & 7));
 						curB = setRef(curB, objV, objV, JitRt.offObjShape, after, Opt.MFieldAt + 1);
 						sp--;
@@ -4862,7 +4959,7 @@ class MirJit {
 			bailoutCount++;
 			comp.bails++;
 			noteBail(comp, f.c.code, status);
-			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", -1, "entry", comp.bails);
+			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", atomicPc(f.c.code, status), "entry", comp.bails);
 			return false;
 		}
 		if (status < (-2 : I64)) {
