@@ -2990,6 +2990,18 @@ class Jit {
 			b.osrState = -1;
 			return 0;
 		}
+		// (MirJit's where it runs alone (x86-64); while its code is compiled, or bailed, osrAgain more turns)
+		var mir = MirTier.osr(f, entryPc, sp);
+		if (mir >= 0) {
+			if (mir > 0) osrEntryCount++;
+			if (mir != 1) b.osrHits = osrThreshold - osrAgain;
+			else {
+				outIsNum = MirJit.outIsNum;
+				outNum = MirJit.outNum;
+				outVal = MirJit.outVal;
+			}
+			return mir;
+		}
 		var map:Map<Int, JitOsrSlot> = cast b.osrEntries;
 		if (map == null) {
 			map = new Map<Int, JitOsrSlot>();

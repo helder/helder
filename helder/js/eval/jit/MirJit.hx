@@ -39,6 +39,8 @@ class MirCompiled {
 	public var body = false;
 	// (how deep the leaves it calls directly call others directly: each a context and a window of slots past its own)
 	public var depth = 0;
+	// (the loop header it enters at, its locals read from the frame: -1 where it enters at pc 0)
+	public var osr = -1;
 	public var bails = 0;
 	// (a bail that taught it another guess: recompile rather than bail again)
 	public var flipped = false;
@@ -64,6 +66,7 @@ class MirJob {
 	public final leaf:Bool;
 	public var body = false;
 	public var depth = 0;
+	public var osr = -1;
 	public var owner:Dynamic = null;
 	public var text:Null<haxe.io.Bytes> = null;
 	public var len = 0;
@@ -772,6 +775,7 @@ class MirJit {
 		var comp = new MirCompiled(ptr, numBuf, job.len, job.lc, job.slots, job.leaf);
 		comp.body = job.body;
 		comp.depth = job.depth;
+		comp.osr = job.osr;
 		return comp;
 	}
 
@@ -890,9 +894,11 @@ class MirJit {
 		return k & 1 == 1 && !(b.consts[ci] : helder.js.eval.Resolve.GlobalCache).lex.isConst;
 	}
 
-	public static function compile(b:Code):Null<MirCompiled> {
+	public static function compile(b:Code, osr = -1):Null<MirCompiled> {
 		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
+		osrAt = osr;
 		var job = prepare(b);
+		osrAt = -1;
 		if (job == null) {
 			if (JitTrace.on()) JitTrace.reject(b, "mir", lastReject);
 			return null;
@@ -922,9 +928,11 @@ class MirJit {
 
 	// b's MIR built here (it reads b's live feedback), lowered on the worker; `owner` comes back with it
 	// from poll. False when b is rejected.
-	public static function submit(b:Code, owner:Dynamic):Bool {
+	public static function submit(b:Code, owner:Dynamic, osr = -1):Bool {
 		var t0 = JitTrace.on() ? JitTrace.now() : 0.0;
+		osrAt = osr;
 		var job = prepare(b);
+		osrAt = -1;
 		if (job == null) {
 			if (JitTrace.on()) JitTrace.reject(b, "mir", lastReject);
 			return false;
@@ -975,6 +983,9 @@ class MirJit {
 			f(job.owner, install(job));
 		}
 	}
+
+	// (prepare's loop entry: the header pc its code enters at, -1 for pc 0)
+	static var osrAt = -1;
 
 	// Lower Def.Code + warm Site feedback to speculative SSA MIR, on the main thread.
 	// (refStk: operand stack slots a block ends holding a reference in, found by a try before: their variables
@@ -1388,6 +1399,8 @@ class MirJit {
 		var loop = SlotsJit.codeHasLoop(b);
 		var lateBail = false;
 		var live = Liveness.of(code, len, lc, spAt);
+		var osr = osrAt;
+		if (osr >= 0 && (!loop || osr >= len || spAt[osr] != 0 || !isHeader[osr])) return rej('${JitTrace.name(b)}:osr@$osr');
 		// (the ops in the deepest loops: between jumps back and their targets, inside the most of them; a loop
 		// around them runs once for many of their turns, as a setup loop before them does)
 		var depth = new Vector<Int>(len);
@@ -1906,8 +1919,18 @@ class MirJit {
 		var cur = entry;
 		var entryVals = new Vector<Int>(numVars);
 		for (i in 0...numVars) entryVals[i] = -1;
-		var argc = b.argCount;
+		// (a loop's entry (osr): the locals live at its header read from the frame, each of the kind the compile took it
+		// for, else the interpreter goes on; the rest as at pc 0)
+		var argc = osr < 0 ? b.argCount : 0;
 		var cZeroI32 = i32Const(entry, 0);
+		if (osr >= 0) for (i in 0...lc) {
+			if (live != null && !live.live(osr, i)) continue;
+			var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
+			var okBlk = mf.newBlock();
+			br(cur, cmp(cur, locTy[i] == TY_REF ? CEq : CNe, tag, cZeroI32), okBlk, entryBailBlk);
+			cur = okBlk;
+			entryVals[i] = locTy[i] == TY_REF ? load(cur, I64, pRefs.id, i * 8, 8, Opt.MConst) : load(cur, F64, pNums.id, i * 8, 8, Opt.MConst);
+		}
 		for (i in 0...argc) {
 			var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
 			var okBlk = mf.newBlock();
@@ -1937,9 +1960,9 @@ class MirJit {
 		}
 		var zeroF = f64Const(cur, 0.0);
 		var zeroP = i64Const(cur, 0);
-		for (i in argc...lc) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
+		for (i in argc...lc) if (entryVals[i] < 0) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
 		for (i in 0...ms) entryVals[lc + i] = varTy[lc + i] == MTy.I64 ? zeroP : zeroF;
-		jmp(cur, pcToBlk.get(0));
+		jmp(cur, pcToBlk.get(osr < 0 ? 0 : osr));
 
 		// Track cross-block variable reads for SsaReader
 		var blkEnds = new Map<Int, Vector<Int>>();
@@ -2017,7 +2040,8 @@ class MirJit {
 			}
 
 			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1):MBlock {
-				if (bailPc == 0 && bailSp == 0 && resumeSp <= 0 || !hasSideEffect) return atomicBail(bailPc, resumeSp >= 0);
+				// (pc 0 a loop's header where code entered at another: what ran before it written)
+				if (bailPc == 0 && bailSp == 0 && resumeSp <= 0 && osr < 0 || !hasSideEffect) return atomicBail(bailPc, resumeSp >= 0);
 				var effectOp = firstEffect < len ? code[firstEffect] : -1;
 				var call = effectOp == JsOp.call || effectOp == JsOp.call_method || effectOp == JsOp.call_constructor;
 				if (!loop && resumeSp < 0 && (bailPc < firstEffect || bailPc == firstEffect && !call)) return atomicBail(bailPc);
@@ -4405,8 +4429,9 @@ class MirJit {
 		b.mirRefEls = refEls;
 		// (a leaf: what a compiled caller enters and, where it bails, runs the call again from the interpreter: none that
 		// writes and then may bail)
-		var job = new MirJob(mf, abi, nums, lc, lc + ms, !body && !hasGcCall && (!hasSideEffect || !loop && !lateBail));
+		var job = new MirJob(mf, abi, nums, lc, lc + ms, osr < 0 && !body && !hasGcCall && (!hasSideEffect || !loop && !lateBail));
 		job.body = body;
+		job.osr = osr;
 		job.depth = callDepth;
 		return job;
 	}
@@ -4488,7 +4513,7 @@ class MirJit {
 			var pc = (enc >>> 8) & 0xfffff;
 			var sp = enc & 0xff;
 			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", pc, "guard", comp.bails);
-			if (pc == 0) return false;
+			if (pc == 0 && comp.osr < 0) return false;
 			var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
 			var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
 			var total = comp.localCount + sp;

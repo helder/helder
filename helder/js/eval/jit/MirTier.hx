@@ -110,7 +110,52 @@ class MirTier {
 		b.jitState = -1;
 	}
 
+	// f at the header of a loop the interpreter turned Jit.osrThreshold times, sp its stack: 1 where MirJit's code
+	// for the loop ran f to its end (MirJit.outIsNum/outNum/outVal its result), 0 where the interpreter goes on at
+	// f.pc (2 where the code bailed before any effect), -1 where MirJit is not for the loop (Jit's tiers then). Compiled on the worker while the interpreter
+	// goes on; code that bailed 8 times, or taught another guess, compiled again, three times at most.
+	public static function osr(f:Frame, pc:Int, sp:Int):Int {
+		if (!MirJit.enabled || JitMem.isArm64() || !JitMem.isAvailable()) return -1;
+		var b = f.c.code;
+		if (MirJit.finished != MirJit.installed) MirJit.poll(land);
+		var map:Map<Int, MirOsr> = b.mirOsr;
+		if (map == null) b.mirOsr = map = new Map();
+		var o = map.get(pc);
+		if (o == null) {
+			map.set(pc, o = new MirOsr(b, pc));
+			if (sp != f.stackBase) o.dead = true;
+			else compileOsr(o);
+		}
+		if (o.dead) return -1;
+		var m = o.mir;
+		if (m == null || sp != f.stackBase) return 0;
+		if (MirJit.run(m, f)) return 1;
+		if (m.bails >= MAX_BAILS || m.flipped) {
+			o.mir = null;
+			if (o.recompiles++ >= MAX_RECOMPILES) o.dead = true;
+			else compileOsr(o);
+		}
+		return 2;
+	}
+
+	static function compileOsr(o:MirOsr):Void {
+		if (MirJit.async) {
+			o.pending = MirJit.submit(o.code, o, o.pc);
+			if (!o.pending) o.dead = true;
+			return;
+		}
+		o.mir = MirJit.compile(o.code, o.pc);
+		if (o.mir == null) o.dead = true;
+	}
+
 	static function land(owner:Dynamic, m:Null<MirCompiled>):Void {
+		if (Std.isOfType(owner, MirOsr)) {
+			var o:MirOsr = owner;
+			o.pending = false;
+			o.mir = m;
+			if (m == null) o.dead = true;
+			return;
+		}
 		var job:MirTierJob = owner;
 		var t = job.tier;
 		t.pending = false;
@@ -148,6 +193,22 @@ class MirTier {
 	}
 }
 
+// A loop's entry into MirJit's code (Code.mirOsr's)
+private class MirOsr {
+	public final code:Code;
+	public final pc:Int;
+	public var mir:Null<MirCompiled> = null;
+	public var pending = false;
+	// (MirJit rejected it, or gave up: Jit's tiers then)
+	public var dead = false;
+	public var recompiles = 0;
+
+	public function new(code:Code, pc:Int) {
+		this.code = code;
+		this.pc = pc;
+	}
+}
+
 private class MirTierJob {
 	public final code:Code;
 	public final tier:MirTier;
@@ -164,5 +225,6 @@ class MirTier {
 	public static inline function landAll():Void {}
 	public static inline function tierUp(b:Code):Bool return false;
 	public static inline function mirOf(b:Code):Dynamic return null;
+	public static inline function osr(f:Frame, pc:Int, sp:Int):Int return -1;
 }
 #end
