@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // The programs jitdb measures: real libraries at pinned versions, each
 // bundled by bun into one file, then put through bun's transpiler (which
-// bun applies again when it runs a file: it gives the same text back), so
-// that node, bun's JavaScriptCore and helder-js all see the same source,
-// position for position. A program's last line is __jitdb(N): N runs of its
+// gives the same text back), so that node and helder-js see the same source,
+// position for position. (bun transforms a file again as it runs it, not
+// quite as its transpiler API does: false as !1.) A program's last line is __jitdb(N): N runs of its
 // workload, the only difference between a short and a long run.
 //
 //   node apps/js/jitdb/corpus.mjs            # bin/jitdb/corpus/<name>.mjs
