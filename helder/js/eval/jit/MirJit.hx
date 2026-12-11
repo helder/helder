@@ -1631,8 +1631,8 @@ class MirJit {
 					if (!enq(next, sp - 1)) return null;
 				case JsOp.to_object:
 					if (sp < 1 || !enq(next, sp)) return null;
-				case JsOp.dup | JsOp.dup1:
-					if (sp < (op == JsOp.dup1 ? 2 : 1)) return null;
+				case JsOp.dup | JsOp.dup1 | JsOp.insert2:
+					if (sp < (op == JsOp.dup ? 1 : 2)) return null;
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.dup2:
 					if (sp < 2) return null;
@@ -2027,7 +2027,11 @@ class MirJit {
 						curStk[sp - 1] = TY_REF;
 					case JsOp.nip:
 						curStk[sp - 2] = curStk[sp - 1];
+					// (a b -> a a b)
 					case JsOp.dup1:
+						curStk[sp] = curStk[sp - 1]; curStk[sp - 1] = curStk[sp - 2];
+					// (a b -> b a b)
+					case JsOp.insert2:
 						var a = curStk[sp - 2], bv = curStk[sp - 1];
 						curStk[sp - 2] = bv; curStk[sp - 1] = a; curStk[sp] = bv;
 					case JsOp.dup2:
@@ -2417,6 +2421,50 @@ class MirJit {
 			}
 
 			// (a fused === or !== with a ref operand)
+			// (=== of two references, from curB on: 1 where they are the same, else 0. An object, null, undefined or a
+			// boolean on either side: the same reference; two flat strings: the same units (mir_str_eq, which neither
+			// allocates nor throws); else (a boxed number, a rope) a bail)
+			function refSame(a:Int, bv:Int, bail:MBlock):Int {
+				var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+				var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+				var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+				function special(blk:MBlock, v:Int):Int
+					return bin(blk, Or, I32, bin(blk, Or, I32, cmp(blk, CEq, v, i64Const(blk, 0)), cmp(blk, CEq, v, uPtr)),
+						bin(blk, Or, I32, cmp(blk, CEq, v, bFalse), cmp(blk, CEq, v, bTrue)));
+				function flags(blk:MBlock, v:Int):Int
+					return load(blk, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(blk, ZExt, I64, load(blk, I32, v, -8, 2, Opt.MConst)), 1);
+				var join = mf.newBlock(), same = mf.newBlock(), notSame = mf.newBlock(), loadA = mf.newBlock(), strA = mf.newBlock();
+				var loadB = mf.newBlock(), strB = mf.newBlock(), strs = mf.newBlock();
+				br(curB, cmp(curB, CNe, special(curB, a), i32Const(curB, 0)), same, loadA);
+				var tfA = flags(loadA, a);
+				br(loadA, cmp(loadA, CNe, bin(loadA, And, I32, tfA, i32Const(loadA, JitRt.TF_JSOBJ)), i32Const(loadA, 0)), same, strA);
+				// (else a boxed number or a rope: against null, undefined or a boolean not the same, else a bail)
+				var otherA = mf.newBlock();
+				br(strA, cmp(strA, CNe, bin(strA, And, I32, tfA, i32Const(strA, JitRt.TF_STR)), i32Const(strA, 0)), loadB, otherA);
+				br(otherA, cmp(otherA, CNe, special(otherA, bv), i32Const(otherA, 0)), notSame, bail);
+				// (a string's against null, undefined, a boolean or an object: not the same)
+				br(loadB, cmp(loadB, CNe, special(loadB, bv), i32Const(loadB, 0)), notSame, strB);
+				var tfB = flags(strB, bv);
+				var strB2 = mf.newBlock();
+				br(strB, cmp(strB, CNe, bin(strB, And, I32, tfB, i32Const(strB, JitRt.TF_JSOBJ)), i32Const(strB, 0)), notSame, strB2);
+				br(strB2, cmp(strB2, CNe, bin(strB2, And, I32, tfB, i32Const(strB2, JitRt.TF_STR)), i32Const(strB2, 0)), strs, bail);
+				var eqAt:I64 = strEqAddr().toI64();
+				var call = emit(strs, Call, I32);
+				call.a = i64Const2(strs, eqAt.toInt(), (eqAt >>> 32).toInt());
+				call.args = Vector.fromArrayCopy([a, bv]);
+				call.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64]);
+				var strRes = cmp(strs, CNe, call.id, i32Const(strs, 0));
+				var sameRes = cmp(same, CEq, a, bv);
+				var zero = i32Const(notSame, 0);
+				jmp(same, join);
+				jmp(notSame, join);
+				jmp(strs, join);
+				var phi = emit(join, Phi, I32);
+				phi.args = Vector.fromArrayCopy([sameRes, zero, strRes]);
+				curB = join;
+				return phi.id;
+			}
+
 			function refCmp(op:Int, p:Int, sp:Int):Bool {
 				var kind = code[p + (op == JsOp.cmp_jump ? 1 : 3)];
 				if (kind != 4 && kind != 5) return false;
@@ -3175,7 +3223,15 @@ class MirJit {
 						var v = readVar(lc + sp - 1);
 						writeVar(lc + sp, v, curIsRef[lc + sp - 1]);
 						sp++;
+					// (a b -> a a b, as the interpreter's)
 					case JsOp.dup1:
+						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
+						var ar = curIsRef[lc + sp - 2], brr = curIsRef[lc + sp - 1];
+						writeVar(lc + sp, bv, brr);
+						writeVar(lc + sp - 1, a, ar);
+						sp++;
+					// (obj a -> a obj a: an assignment's value kept past its put_field)
+					case JsOp.insert2:
 						var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
 						var ar = curIsRef[lc + sp - 2], brr = curIsRef[lc + sp - 1];
 						writeVar(lc + sp - 2, bv, brr);
@@ -3377,46 +3433,8 @@ class MirJit {
 						sp--;
 						var resC:Int;
 						if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq)) {
-							// (an object, null, undefined or a boolean on either side: the same reference; two flat strings: the
-							// same units (mir_str_eq, which neither allocates nor throws); else (a boxed number, a rope) a bail)
-							var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
-							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
-							var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
-							function special(blk:MBlock, v:Int):Int
-								return bin(blk, Or, I32, bin(blk, Or, I32, cmp(blk, CEq, v, i64Const(blk, 0)), cmp(blk, CEq, v, uPtr)),
-									bin(blk, Or, I32, cmp(blk, CEq, v, bFalse), cmp(blk, CEq, v, bTrue)));
-							function flags(blk:MBlock, v:Int):Int
-								return load(blk, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(blk, ZExt, I64, load(blk, I32, v, -8, 2, Opt.MConst)), 1);
-							var join = mf.newBlock(), same = mf.newBlock(), notSame = mf.newBlock(), loadA = mf.newBlock(), strA = mf.newBlock();
-							var loadB = mf.newBlock(), strB = mf.newBlock(), strs = mf.newBlock();
-							br(curB, cmp(curB, CNe, special(curB, a), i32Const(curB, 0)), same, loadA);
-							var tfA = flags(loadA, a);
-							br(loadA, cmp(loadA, CNe, bin(loadA, And, I32, tfA, i32Const(loadA, JitRt.TF_JSOBJ)), i32Const(loadA, 0)), same, strA);
-							// (else a boxed number or a rope: against null, undefined or a boolean not the same, else a bail)
-							var otherA = mf.newBlock();
-							br(strA, cmp(strA, CNe, bin(strA, And, I32, tfA, i32Const(strA, JitRt.TF_STR)), i32Const(strA, 0)), loadB, otherA);
-							br(otherA, cmp(otherA, CNe, special(otherA, bv), i32Const(otherA, 0)), notSame, bail);
-							// (a string's against null, undefined, a boolean or an object: not the same)
-							br(loadB, cmp(loadB, CNe, special(loadB, bv), i32Const(loadB, 0)), notSame, strB);
-							var tfB = flags(strB, bv);
-							var strB2 = mf.newBlock();
-							br(strB, cmp(strB, CNe, bin(strB, And, I32, tfB, i32Const(strB, JitRt.TF_JSOBJ)), i32Const(strB, 0)), notSame, strB2);
-							br(strB2, cmp(strB2, CNe, bin(strB2, And, I32, tfB, i32Const(strB2, JitRt.TF_STR)), i32Const(strB2, 0)), strs, bail);
-							var eqAt:I64 = strEqAddr().toI64();
-							var call = emit(strs, Call, I32);
-							call.a = i64Const2(strs, eqAt.toInt(), (eqAt >>> 32).toInt());
-							call.args = Vector.fromArrayCopy([a, bv]);
-							call.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64]);
-							var strRes = cmp(strs, CNe, call.id, i32Const(strs, 0));
-							var sameRes = cmp(same, CEq, a, bv);
-							var zero = i32Const(notSame, 0);
-							jmp(same, join);
-							jmp(notSame, join);
-							jmp(strs, join);
-							var phi = emit(join, Phi, I32);
-							phi.args = Vector.fromArrayCopy([sameRes, zero, strRes]);
-							curB = join;
-							resC = op == JsOp.strict_eq ? phi.id : cmp(curB, CEq, phi.id, i32Const(curB, 0));
+							var same = refSame(a, bv, bail);
+							resC = op == JsOp.strict_eq ? same : cmp(curB, CEq, same, i32Const(curB, 0));
 						} else if (r0 && r1 && (op == JsOp.eq || op == JsOp.neq)) {
 							// Safe pointer equality ONLY for JsObjects / null / undefined / bools; bail on Strings & boxed numbers!
 							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
@@ -3625,7 +3643,22 @@ class MirJit {
 							var objShape = load(curB, I64, objV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
 							var pShape = load(curB, I64, siteP, JitRt.offSiteProtoShape, 8, Opt.MCallOnly);
 							var shOk = mf.newBlock();
-							br(curB, cmp(curB, CEq, objShape, pShape), shOk, bail);
+							// (or another shape the site found the key on a prototype for, not a dictionary's: one without it
+							// as its own, as the cached one; the prototype and the epoch checked as for that)
+							var alt:Array<Int> = [];
+							for (fd in (b.consts[ci] : Sites.Site).found)
+								if (fd.kind == Sites.Found.PROTO && !fd.shape.dict && alt.length < 4 && alt.indexOf(fd.shape.id) < 0) alt.push(fd.shape.id);
+							if (alt.length < 2) br(curB, cmp(curB, CEq, objShape, pShape), shOk, bail)
+							else {
+								var other = mf.newBlock();
+								br(curB, cmp(curB, CEq, objShape, pShape), shOk, other);
+								var sid = load(other, I32, objShape, JitRt.offShapeId, 4, Opt.MConst);
+								for (k in 0...alt.length) {
+									var nextChk = k < alt.length - 1 ? mf.newBlock() : bail;
+									br(other, cmp(other, CEq, sid, i32Const(other, alt[k])), shOk, nextChk);
+									other = nextChk;
+								}
+							}
 							curB = shOk;
 							var objProto = load(curB, I64, objV, JitRt.offObjProto, 8, Opt.MFieldAt + 2);
 							var pObj = load(curB, I64, siteP, JitRt.offSiteProtoObj, 8, Opt.MCallOnly);
@@ -4932,8 +4965,7 @@ class MirJit {
 						}
 						terminated = true;
 					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump if (refCmp(op, p, sp)):
-						// === and !== with a ref: identity is exact where either side is null, undefined, a boolean or an
-						// object; strings and boxed numbers bail
+						// === and !== with a ref: as refSame has it of two, a boxed number's against a number
 						var sa = op == JsOp.cmp_jump ? lc + sp - 2 : code[p + 1];
 						var sb = op == JsOp.cmp_jump ? lc + sp - 1 : op == JsOp.cmp_loc_loc_jump ? code[p + 2] : -1;
 						var kind = code[p + (op == JsOp.cmp_jump ? 1 : 3)], jt = code[p + (op == JsOp.cmp_jump ? 2 : 4)] != 0;
@@ -4944,27 +4976,14 @@ class MirJit {
 						if (op == JsOp.cmp_jump) sp -= 2;
 						var tBlk = pcToBlk.get(target), fBlk = pcToBlk.get(next);
 						var eqDst = (kind == 4) == jt ? tBlk : fBlk, neDst = (kind == 4) == jt ? fBlk : tBlk;
-						var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
-						var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
-						var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
-						function simple(blk:MBlock, v:Int, yes:MBlock, no:MBlock) {
-							var single = bin(blk, Or, I32, bin(blk, Or, I32, cmp(blk, CEq, v, i64Const(blk, 0)), cmp(blk, CEq, v, uPtr)),
-								bin(blk, Or, I32, cmp(blk, CEq, v, bTrue), cmp(blk, CEq, v, bFalse)));
-							var chk = mf.newBlock();
-							br(blk, cmp(blk, CNe, single, i32Const(blk, 0)), yes, chk);
-							var ti = un(chk, ZExt, I64, load(chk, I32, v, -8, 2, Opt.MConst));
-							var tf = load(chk, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
-							br(chk, cmp(chk, CNe, bin(chk, And, I32, tf, i32Const(chk, 1)), i32Const(chk, 0)), yes, no);
-						}
 						if (refA && refB) {
-							var same = cmp(curB, CEq, va, vb);
-							var decide = mf.newBlock(), other = mf.newBlock();
-							simple(curB, va, decide, other);
-							simple(other, vb, decide, bail);
-							br(decide, same, eqDst, neDst);
+							var same = refSame(va, vb, bail);
+							br(curB, cmp(curB, CNe, same, i32Const(curB, 0)), eqDst, neDst);
 						} else {
-							// (a number and a ref: equal only where the ref is a boxed number)
-							simple(curB, refA ? va : vb, neDst, bail);
+							// (a number and a ref: equal only where the ref is a boxed number of it)
+							var numV = sb < 0 ? f64Const(curB, b.numConsts[code[p + 2]]) : refA ? vb : va;
+							var ub = unboxNum(curB, refA ? va : vb, neDst);
+							br(ub.blk, cmp(ub.blk, FEq, numV, ub.val), eqDst, neDst);
 						}
 						terminated = true;
 					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
