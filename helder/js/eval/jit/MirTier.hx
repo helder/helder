@@ -25,10 +25,15 @@ class MirTier {
 	public static var minLength = Std.parseInt(Sys.getEnv("HELDER_MIR_MIN") ?? "") ?? 12;
 	static inline var MAX_BAILS = 8;
 	static inline var MAX_RECOMPILES = 3;
+	static final MAX_WAITS = Std.parseInt(Sys.getEnv("HELDER_MIR_WAITS") ?? "") ?? 8;
 
 	var mir:Null<MirCompiled> = null;
 	var budget:Int;
 	var pending = false;
+	// (the times it waited for a callee's compile on its way, to call its code directly; the callers that wait for its
+	// own)
+	var waits = 0;
+	var waiters:Null<Array<Code>> = null;
 	// (whether the interpreter enters its code: not a short one's, which only compiled callers call directly)
 	final entered:Bool;
 
@@ -112,12 +117,42 @@ class MirTier {
 	// (MirJit said no: again after more calls where a callee it calls may yet be compiled, a leaf it then calls
 	// directly instead of through Haxe, three times at most; else interpreted)
 	static function rejected(b:Code, t:MirTier):Void {
+		// (a callee still compiling: tried again at the next call after it lands, not a try of its own)
+		if (t.waits < MAX_WAITS && waitFor(b)) {
+			t.waits++;
+			t.budget = 1 << 30;
+			return;
+		}
 		if (b.mirRecompiles >= MAX_RECOMPILES || !awaitsCallee(b)) {
 			giveUp(b);
 			return;
 		}
 		b.mirRecompiles++;
 		t.budget = calls;
+	}
+
+	static function waitFor(b:Code):Bool {
+		if (b.callTargets == null) return false;
+		var any = false;
+		for (c in b.callTargets) if (c != null && c != Code.POLY_CALLEE && c != b && c.jitState == 7) {
+			var ct:MirTier = cast c.jitEntry;
+			if (!ct.pending) continue;
+			if (ct.waiters == null) ct.waiters = [];
+			if (ct.waiters.indexOf(b) < 0) ct.waiters.push(b);
+			any = true;
+		}
+		return any;
+	}
+
+	// (t's compile landed: those that wait for it compiled at their next call)
+	static function wake(t:MirTier):Void {
+		var ws = t.waiters;
+		if (ws == null) return;
+		t.waiters = null;
+		for (w in ws) if (w.jitState == 7) {
+			var wt:MirTier = cast w.jitEntry;
+			if (wt.mir == null && !wt.pending) wt.budget = 1;
+		}
 	}
 
 	static function awaitsCallee(b:Code):Bool {
@@ -190,6 +225,7 @@ class MirTier {
 		var job:MirTierJob = owner;
 		var t = job.tier;
 		t.pending = false;
+		wake(t);
 		// (a function dropped meanwhile: no longer this one's)
 		if (job.code.jitEntry != t) return;
 		landed(job.code, t, m);
@@ -214,6 +250,19 @@ class MirTier {
 	// b's MIR code, compiled now where it has none (tests): whether it has it.
 	// b's MIR, where it has some (a caller's direct call to it)
 	public static inline function mirOf(b:Code):Null<MirCompiled> return (cast b.jitEntry : MirTier).mir;
+
+	// (m, b's code that compiled code of caller's calls directly, bailed: at its limit, or taught another guess, dropped as
+	// run drops it, and caller's code compiled again, to call what b has next)
+	public static function calleeBailed(b:Code, m:MirCompiled, caller:Code):Void {
+		if (m.bails < MAX_BAILS && !m.flipped) return;
+		if (b.jitState == 7 && mirOf(b) == m) drop(b, cast b.jitEntry);
+		if (caller.jitState == 7) {
+			var cm = mirOf(caller);
+			if (cm != null) cm.flipped = true;
+		}
+		var map:Map<Int, MirOsr> = caller.mirOsr;
+		if (map != null) for (o in map) if (o.mir != null) o.mir.flipped = true;
+	}
 
 	public static function tierUp(b:Code):Bool {
 		if (b.jitState != 7 && !adopt(b)) return false;
@@ -256,6 +305,7 @@ class MirTier {
 	public static inline function landAll():Void {}
 	public static inline function tierUp(b:Code):Bool return false;
 	public static inline function mirOf(b:Code):Dynamic return null;
+	public static inline function calleeBailed(b:Code, m:Dynamic, caller:Code):Void {}
 	public static inline function osr(f:Frame, pc:Int, sp:Int):Int return -1;
 	#if (target.name == "hxmc")
 	public static inline function callLeaf(b:Code, c:Dynamic, self:Dynamic, at:Int, argc:Int):hxmc.I64 return -1;

@@ -42,6 +42,8 @@ class MirCompiled {
 	// (the loop header it enters at, its locals read from the frame: -1 where it enters at pc 0)
 	public var osr = -1;
 	public var bails = 0;
+	// (its index in MirJit.dnlCallees, once code calls it directly: -1 none)
+	public var dnlIdx = -1;
 	// (a bail that taught it another guess: recompile rather than bail again)
 	public var flipped = false;
 
@@ -182,12 +184,19 @@ class MirJit {
 	// (the realm's Object.prototype and the shape of its {}: what a leaf's object literal starts from)
 	static inline var CTX_OBJECT_PROTO = 200;
 	static inline var CTX_SHAPE_OBJECT = 208;
-	static inline var CTX_STRIDE = 216;
+	// (a direct call's callee without a Frame: its function, 1 while it has none (0 run's, whose Frame is ctxFrames'),
+	// and where its slots start)
+	static inline var CTX_FN = 216;
+	static inline var CTX_STATE = 224;
+	static inline var CTX_REFS_AT = 232;
+	static inline var CTX_STRIDE = 240;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
 	static inline var MAX_MIR_DEPTH = 16;
 	// (the deepest chain of leaves a function calls directly: MirCompiled.depth below it)
 	static inline var MAX_LEAF_DEPTH = 4;
 	static var CALL_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_CALL_WORDS") ?? "") ?? 32;
+	// (HELDER_MIR_DNL=0: no direct calls to code that calls out, to measure them)
+	static final DNL = Sys.getEnv("HELDER_MIR_DNL") != "0";
 	static var WHOLE_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_WHOLE_WORDS") ?? "") ?? 1 << 20;
 
 	static var mirCtxBase:Ptr = Ptr.nil();
@@ -201,6 +210,10 @@ class MirJit {
 	static var symYoungEnd:Ptr = Ptr.nil();
 	static var mirDepth = 0;
 	static var curFrame:Null<Frame> = null;
+	// (each run context's Frame: run's own, or the one last made for a direct call's code that has none)
+	static final ctxFrames = new haxe.ds.Vector<Frame>(MAX_MIR_DEPTH);
+	// (the code direct calls call that has a Frame made where it bails: mir_dnl_bail's index into it)
+	static final dnlCallees:Array<MirCompiled> = [];
 	static var curCtx:Ptr = Ptr.nil();
 	static var curBailRefs:Ptr = Ptr.nil();
 	// Whether run mode's code puts the references it flushes (a call's, a bail's) in its frame's slots, as a body's:
@@ -394,10 +407,17 @@ class MirJit {
 
 	// Fast GC-safe float-boxing slot setter (ONLY roots/reloads live I64 refs; keeps all FP locals in registers!).
 	@:keep @:hxmc.export("mir_set_num")
-	static function mirSetNum(objSlot:Int, slotIdx:Int, liveTotal:Int, val:Float):Void {
+	static function mirSetNum(ctx:Ptr, objSlot:Int, slotIdx:Int, liveTotal:Int, val:Float):Void {
 		JitStats.hit(JitStats.MIR_SET_NUM);
-		var f = curFrame;
-		var ctx = curCtx;
+		var d = ctxDepth(ctx);
+		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) {
+			// (a direct call's code without a Frame: its slots where its context says)
+			var o:JsObject = cast Slots.refs[refsAt(ctx) + objSlot];
+			o.setSlot(slotIdx, val);
+			refreshChain(ctx, d);
+			return;
+		}
+		var f = d >= 0 ? ctxFrames[d] : curFrame;
 		var bRefs = curBailRefs;
 		var base = f.base;
 		var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
@@ -426,10 +446,11 @@ class MirJit {
 	// Roots live I64 refs into f.S (with Haxe write barriers), executes the call,
 	// copies post-GC ref addresses back to bailRefs, refreshes mirCtx, and returns 0 (or -2 on throw).
 	@:keep @:hxmc.export("mir_call")
-	static function mirCall(argc:Int, argStart:Int, pc:Int, kind:Int, liveTotal:Int):Int {
+	static function mirCall(ctx:Ptr, argc:Int, argStart:Int, pc:Int, kind:Int, liveTotal:Int):Int {
 		JitStats.hit(JitStats.MIR_CALL);
-		var f = curFrame;
-		var ctx = curCtx;
+		var d = ctxDepth(ctx);
+		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) return framelessCall(ctx, d, argc, argStart, pc, kind);
+		var f = d >= 0 ? ctxFrames[d] : curFrame;
 		var bRefs = curBailRefs;
 		var base = f.base;
 		var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
@@ -478,6 +499,119 @@ class MirJit {
 		}
 		refreshCtx(ctx, f);
 		return 0;
+	}
+
+	// (a run context's depth: -1 where ctx is no run context)
+	static inline function ctxDepth(ctx:Ptr):Int {
+		var off = (ctx.toI64() - mirCtxBase.toI64()).toInt();
+		return off >= 0 && off < MAX_MIR_DEPTH * CTX_STRIDE ? Std.int(off / CTX_STRIDE) : -1;
+	}
+
+	static inline function refsAt(ctx:Ptr):Int
+		return ((Mem.getPtr(ctx, CTX_REFS_AT).toI64() - Slots.refs.ptr(0).toI64()) >> 3).toInt();
+
+	// The Frame of the code at context d, made for a direct call's code that has none (and for its callers', that have
+	// none either), on top of Run's: what a call out of it or its bail takes. Each made reads its context before any is
+	// made, which allocates.
+	static function chainFrame(ctx:Ptr, d:Int):Frame {
+		if (d <= 0 || Mem.getI64(ctx, CTX_STATE) == (0 : I64)) return ctxFrames[d];
+		var fn:JsFunction = Mem.obj(Mem.getPtr(ctx, CTX_FN));
+		var self:Dynamic = Mem.obj(Mem.getPtr(ctx, CTX_SELF));
+		var base = refsAt(ctx);
+		var caller = chainFrame(ctx.add(-CTX_STRIDE), d - 1);
+		var f = Run.jitFrameAt(fn, fn.code, base, self, caller);
+		ctxFrames[d] = f;
+		return f;
+	}
+
+	// (after a call out of code at context d: the values a collection moved, in its context and its callers' up to
+	// run's, from their Frames)
+	static function refreshChain(ctx:Ptr, d:Int):Void {
+		while (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) {
+			var f = ctxFrames[d];
+			refreshCtx(ctx, f);
+			Mem.setPtr(ctx, CTX_FN, Mem.addr(f.fn));
+			ctx = ctx.add(-CTX_STRIDE);
+			d--;
+		}
+		if (d >= 0) refreshCtx(ctx, ctxFrames[d]);
+	}
+
+	// mir_call from a direct call's code without a Frame: the op on one made for it, taken off again after
+	static function framelessCall(ctx:Ptr, d:Int, argc:Int, argStart:Int, pc:Int, kind:Int):Int {
+		var rd = Run.jitDepth(), rt = Run.jitTop(), md = mirDepth;
+		var f = chainFrame(ctx, d);
+		var act = Run.jitActive(f.depth);
+		mirDepth = d + 1;
+		var st = 0;
+		try bridgeOp(f, argc, argStart, pc, kind) catch (e:Dynamic) {
+			thrownError = e;
+			st = -2;
+		}
+		mirDepth = md;
+		Run.jitActive(act);
+		Run.jitLeave(rd, rt);
+		refreshChain(ctx, d);
+		return st;
+	}
+
+	// A direct call's callee (dnlCallees[idx], at context ctx) that bailed: the rest of it, or all of it where it bailed
+	// before any effect, run by the interpreter on a Frame made for it. Its status as the callee's own: 0 its number
+	// in its slot 0, 1 undefined, 2 null, more a reference, -2 thrown.
+	@:keep @:hxmc.export("mir_dnl_bail")
+	static function dnlBail(ctx:Ptr, status:I64, idx:Int):I64 {
+		var comp = dnlCallees[idx], d = ctxDepth(ctx);
+		var rd = Run.jitDepth(), rt = Run.jitTop(), md = mirDepth;
+		var f = chainFrame(ctx, d), b = f.c.code;
+		mirDepth = d;
+		// (its value's kind as the status has it, 3 a reference: its address taken last, past what may allocate)
+		var kind = 0, res:Dynamic = null;
+		try {
+			if (status == YOUNG_FULL || status == (-1 : I64) || status <= -ATOMIC) {
+				if (status != YOUNG_FULL) {
+					bailoutCount++;
+					comp.bails++;
+					noteBail(comp, b, status);
+					if (JitTrace.on()) JitTrace.bail(b, "mir", -1, "entry", comp.bails);
+				}
+				Run.jitResetLocals(f);
+			} else {
+				bailoutCount++;
+				midBailoutCount++;
+				comp.bails++;
+				var enc = (-(status)).toInt();
+				var pc = (enc >>> 8) & 0xfffff, sp = enc & 0xff;
+				if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp.bails);
+				flip(comp, f, b, pc, sp, enc & AFTER != 0);
+				f.pc = pc;
+				f.sp = f.base + comp.localCount + sp;
+			}
+			var r:Dynamic = Run.jitResume(f);
+			if (helder.js.Kind.number(r)) {
+				Slots.nums[f.base] = (r : Float);
+				Slots.tags[f.base] = true;
+			} else if (Lib.same(r, Lib.undef())) kind = 1;
+			else if (r == null) kind = 2;
+			else {
+				kind = 3;
+				res = r;
+			}
+		} catch (e:Dynamic) {
+			thrownError = e;
+			kind = -2;
+		}
+		mirDepth = md;
+		Run.jitLeave(rd, rt);
+		MirTier.calleeBailed(b, comp, f.caller.c.code);
+		refreshChain(ctx.add(-CTX_STRIDE), d - 1);
+		return kind == 3 ? Mem.addr(res).toI64() : (kind : I64);
+	}
+
+	static var dnlBailAt:Ptr = Ptr.nil();
+
+	static function dnlBailAddr():Ptr {
+		if (dnlBailAt.isNull()) dnlBailAt = Mem.sym("mir_dnl_bail");
+		return dnlBailAt;
 	}
 
 	// The op behind a mir_call or a body's stubMirStep, on f's slots (their references in f.S).
@@ -2592,8 +2726,8 @@ class MirJit {
 				var fnPtr = load(curB, I64, pCtx.id, CTX_MIR_CALL, 8, Opt.MConst);
 				var callIns = emit(curB, Call, I32);
 				callIns.a = fnPtr;
-				callIns.args = Vector.fromArrayCopy([i32Const(curB, stepOp), i32Const(curB, liveTotal), i32Const(curB, stepPc + 1), i32Const(curB, 5), i32Const(curB, liveTotal)]);
-				callIns.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
+				callIns.args = Vector.fromArrayCopy([pCtx.id, i32Const(curB, stepOp), i32Const(curB, liveTotal), i32Const(curB, stepPc + 1), i32Const(curB, 5), i32Const(curB, liveTotal)]);
+				callIns.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
 				if (body) bodyCall(callIns, curB, via ?? [BODY_STEP, 0, stepOp, liveTotal, stepPc + 1, 5], via != null && via[0] & BODY_OBJ != 0 ? readVar(via[2]) : -1);
 				var okStep = mf.newBlock(), throwStep = mf.newBlock();
 				throwStep.cold = true;
@@ -3808,14 +3942,26 @@ class MirJit {
 						if (!inlined) {
 						hasGcCall = true;
 						if (gcOp < 0) gcOp = op;
+						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
+						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
+						// (run's call to code MirJit compiled that calls out, called as compiled: entered directly, the arguments
+						// in place, its Frame made only where it calls out or bails (mir_call, mir_dnl_bail); strict, or an
+						// arrow called as a function, for the this it has)
+						var dnlCallee:Null<Code> = DNL && !body && slotRefs && callKind <= 1 && b.callTargets != null ? b.callTargets.get(p) : null;
+						var dnlMir:Null<MirCompiled> = dnlCallee != null && dnlCallee != Code.POLY_CALLEE && dnlCallee != b && dnlCallee.jitState == 7
+							? MirTier.mirOf(dnlCallee) : null;
+						if (dnlMir != null && (dnlMir.isLeaf || dnlMir.body || dnlMir.osr >= 0 || dnlMir.depth >= MAX_MIR_DEPTH - 4
+							|| dnlCallee.argCount != argcCall || !(dnlCallee.strict || callKind == 0 && dnlCallee.isArrow)
+							|| argStartSlot + dnlMir.totalSlots > 128 || !curIsRef[argStartSlot - 1] || callKind == 1 && !curIsRef[argStartSlot - 2]))
+							dnlMir = null;
+						if (dnlMir == null) {
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
 						if (inLoop[p]) loopCalls++;
 						if (op == JsOp.call || op == JsOp.call_method || op == JsOp.call_constructor) outCalls++;
 						// (where no slots code runs, any call out of a loop goes through Haxe as a non-leaf's does there)
 						bridged += inLoop[p] && (!bodies || b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p))) ? 2 : 1;
-						var callKind = op == JsOp.call ? 0 : (op == JsOp.call_method ? 1 : (op == JsOp.call_constructor ? 2 : (op == JsOp.array_from ? 3 : 4)));
-						var argStartSlot = op == JsOp.get_var ? lc + sp : lc + sp - argcCall;
+						}
 						var dstSlot = callKind == 0 ? argStartSlot - 1 : (callKind >= 3 ? argStartSlot : argStartSlot - 2);
 						var liveTotal = lc + sp;
 						// Flush all live locals + stack + call args to Slots.nums/tags + off-heap bailRefs
@@ -3868,18 +4014,90 @@ class MirJit {
 							jmp(fast, directJoin);
 							curB = slow;
 						}
+						var dnlJoin:Null<MBlock> = null, dnlThrown = -1, dnlOk = -1;
+						if (dnlMir != null) {
+							dnlThrown = i32Const(curB, -2);
+							dnlOk = i32Const(curB, 0);
+							if (dnlMir.dnlIdx < 0) {
+								dnlMir.dnlIdx = dnlCallees.length;
+								dnlCallees.push(dnlMir);
+							}
+							var fnV = readVar(argStartSlot - 1);
+							var isFn = mf.newBlock(), cl = mf.newBlock(), hasCode = mf.newBlock(), fast = mf.newBlock(), slow = mf.newBlock();
+							br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), isFn, slow);
+							var tf = load(isFn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(isFn, ZExt, I64, load(isFn, I32, fnV, -8, 2, Opt.MConst)), 1);
+							br(isFn, cmp(isFn, CNe, bin(isFn, And, I32, tf, i32Const(isFn, 4)), i32Const(isFn, 0)), cl, slow); // TF_FN
+							var clV = load(cl, I64, fnV, JitRt.offFnCode, 8, Opt.MConst);
+							br(cl, cmp(cl, CNe, clV, i64Const(cl, 0)), hasCode, slow);
+							var cbP = load(hasCode, I64, clV, JitRt.offClosureCode, 8, Opt.MConst);
+							var mid = load(hasCode, I32, cbP, JitRt.offCodeMirId, 4, Opt.MConst);
+							br(hasCode, cmp(hasCode, CEq, mid, i32Const(hasCode, dnlCallee.ensureMirId())), fast, slow);
+							var subRefs = bin(fast, Add, I64, bRefsP, i64Const(fast, argStartSlot * 8));
+							var subNums = bin(fast, Add, I64, pNums.id, i64Const(fast, argStartSlot * 8));
+							var subTags = bin(fast, Add, I64, pTags.id, i64Const(fast, argStartSlot));
+							var childCtx = bin(fast, Add, I64, pCtx.id, i64Const(fast, CTX_STRIDE));
+							var selfV = callKind == 1 ? readVar(argStartSlot - 2) : load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							store(fast, childCtx, selfV, CTX_SELF, 8, Opt.MFrame);
+							store(fast, childCtx, load(fast, I64, clV, JitRt.offClosureRefs, 8, Opt.MCallOnly), CTX_CC_REFS, 8, Opt.MFrame);
+							store(fast, childCtx, load(fast, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly), CTX_YOUNG_START, 8, Opt.MFrame);
+							store(fast, childCtx, load(fast, I64, pCtx.id, CTX_YOUNG_SIZE, 8, Opt.MCallOnly), CTX_YOUNG_SIZE, 8, Opt.MFrame);
+							store(fast, childCtx, load(fast, I64, cbP, JitRt.offCodeConsts, 8, Opt.MCallOnly), CTX_CONSTS, 8, Opt.MFrame);
+							store(fast, childCtx, ctxLoad(fast, CTX_OBJECT_PROTO), CTX_OBJECT_PROTO, 8, Opt.MFrame);
+							store(fast, childCtx, ctxLoad(fast, CTX_SHAPE_OBJECT), CTX_SHAPE_OBJECT, 8, Opt.MFrame);
+							store(fast, childCtx, fnV, CTX_FN, 8, Opt.MFrame);
+							store(fast, childCtx, i64Const(fast, 1), CTX_STATE, 8, Opt.MFrame);
+							store(fast, childCtx, subRefs, CTX_REFS_AT, 8, Opt.MFrame);
+							// (its constants made before the call that reads them)
+							var entryI64 = dnlMir.entry.toI64(), ncI64 = dnlMir.numConsts.toI64();
+							var entryV = i64Const2(fast, entryI64.toInt(), (entryI64 >>> 32).toInt());
+							var ncV = i64Const2(fast, ncI64.toInt(), (ncI64 >>> 32).toInt());
+							var dCall = emit(fast, Call, I64);
+							dCall.a = entryV;
+							dCall.args = Vector.fromArrayCopy([subRefs, subNums, subTags, ncV, childCtx]);
+							dCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
+							var st = dCall.id;
+							// (0 its number in its slot 0, 1 undefined, 2 null, more a reference; -2 thrown; less a bail, which
+							// mir_dnl_bail finishes as the interpreter)
+							dnlJoin = mf.newBlock();
+							var res = mf.newBlock(), neg = mf.newBlock(), bailB = mf.newBlock();
+							neg.cold = true;
+							bailB.cold = true;
+							br(fast, cmp(fast, CLt, st, i64Const(fast, 0)), neg, res);
+							br(neg, cmp(neg, CEq, st, i64Const(neg, -2)), dnlJoin, bailB);
+							var bAt:I64 = dnlBailAddr().toI64();
+							var bAtV = i64Const2(bailB, bAt.toInt(), (bAt >>> 32).toInt()), idxV = i32Const(bailB, dnlMir.dnlIdx);
+							var bCall = emit(bailB, Call, I64);
+							bCall.a = bAtV;
+							bCall.args = Vector.fromArrayCopy([childCtx, st, idxV]);
+							bCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I32]);
+							br(bailB, cmp(bailB, CLt, bCall.id, i64Const(bailB, 0)), dnlJoin, res);
+							// (its value put where mir_call puts a call's, read as after mir_call)
+							var stV = emit(res, Phi, I64);
+							stV.args = Vector.fromArrayCopy([st, bCall.id]);
+							var isNum = cmp(res, CEq, stV.id, i64Const(res, 0));
+							store(res, pNums.id, load(res, F64, subNums, 0, 8, Opt.MFrame), dstSlot * 8, 8, Opt.MFrame);
+							var r1 = select(res, I64, cmp(res, CEq, stV.id, i64Const(res, 2)), i64Const(res, 0), stV.id);
+							var r2 = select(res, I64, cmp(res, CEq, stV.id, i64Const(res, 1)), load(res, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst), r1);
+							store(res, bRefsP, select(res, I64, isNum, i64Const(res, 0), r2), dstSlot * 8, 8, Opt.MFrame);
+							store(res, pTags.id, isNum, dstSlot, 1, Opt.MFrame);
+							jmp(res, dnlJoin);
+							directCallCount++;
+							if (dnlMir.depth + 1 > callDepth) callDepth = dnlMir.depth + 1;
+							curB = slow;
+						}
 						// Indirect call to mir_call(argc, argStartSlot, pc, kind, liveTotal)
 						var fnPtr = load(curB, I64, pCtx.id, CTX_MIR_CALL, 8, Opt.MConst);
 						var callIns = emit(curB, Call, I32);
 						callIns.a = fnPtr;
 						callIns.args = Vector.fromArrayCopy([
+							pCtx.id,
 							i32Const(curB, argcCall),
 							i32Const(curB, argStartSlot),
 							i32Const(curB, next),
 							i32Const(curB, callKind),
 							i32Const(curB, liveTotal)
 						]);
-						callIns.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
+						callIns.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
 						if (body) bodyCall(callIns, curB, switch callKind {
 							case 0: [JitRt.RT_STUB_CALL, argcCall, argStartSlot, next];
 							case 1: [JitRt.RT_STUB_CALL_METHOD, argcCall, argStartSlot, next];
@@ -3890,10 +4108,19 @@ class MirJit {
 							jmp(curB, directJoin);
 							curB = directJoin;
 						}
+						var callSt = callIns.id;
+						if (dnlJoin != null) {
+							// (its preds: neg's -2, bailB's -2, res's 0, mir_call's)
+							jmp(curB, dnlJoin);
+							var stPhi = emit(dnlJoin, Phi, I32);
+							stPhi.args = Vector.fromArrayCopy([dnlThrown, dnlThrown, dnlOk, callIns.id]);
+							curB = dnlJoin;
+							callSt = stPhi.id;
+						}
 						var okCall = mf.newBlock(), throwBlk = mf.newBlock();
 						throwBlk.cold = true;
 						ret(throwBlk, i64Const(throwBlk, -2));
-						if (body) jmp(curB, okCall) else br(curB, cmp(curB, CEq, callIns.id, i32Const(curB, 0)), okCall, throwBlk);
+						if (body) jmp(curB, okCall) else br(curB, cmp(curB, CEq, callSt, i32Const(curB, 0)), okCall, throwBlk);
 						curB = okCall;
 						// Reload all live I64 refs from post-GC bailRefs!
 						var bRefsP2 = ctxLoad(curB, CTX_BAIL_REFS);
@@ -4129,8 +4356,8 @@ class MirJit {
 							var snPtr = load(floatBlk, I64, pCtx.id, CTX_MIR_SET_NUM, 8, Opt.MConst);
 							var snCall = emit(floatBlk, Call, Void);
 							snCall.a = snPtr;
-							snCall.args = Vector.fromArrayCopy([i32Const(floatBlk, objSlot), slVal, i32Const(floatBlk, liveTotal), valV]);
-							snCall.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.F64]);
+							snCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(floatBlk, objSlot), slVal, i32Const(floatBlk, liveTotal), valV]);
+							snCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32, MTy.I32, MTy.I32, MTy.F64]);
 							var bRefsP2 = ctxLoad(floatBlk, CTX_BAIL_REFS);
 							// Reload live I64 refs via Phi at putJoin so fast path keeps original register values!
 							var preRefs = new Array<{s:Int, fastV:Int, slowV:Int}>();
@@ -4566,6 +4793,8 @@ class MirJit {
 		curCtx = ctx;
 		curBailRefs = bRefs;
 		var base = f.base;
+		ctxFrames[d] = f;
+		Mem.setI64(ctx, CTX_STATE, (0 : I64));
 		refreshCtx(ctx, f);
 
 		var status:I64 = JitCall.call6Fast(

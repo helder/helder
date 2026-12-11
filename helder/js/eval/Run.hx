@@ -4235,6 +4235,50 @@ class Run {
 		return true;
 	}
 
+	// (a Frame for code compiled code called without one, made where it calls out or bails: its slots from base on as
+	// that code left them, on top of Run's frames as the interpreter's call would make it; jitLeave takes it off again)
+	public static function jitFrameAt(fn:JsFunction, c:Closure, base:Int, self:Dynamic, caller:Frame):Frame {
+		var b = c.code, d = depth++;
+		if (depth > highDepth) highDepth = depth;
+		var f = frames[d];
+		if (f == null) {
+			frames[d] = f = new Frame();
+			f.depth = d;
+		}
+		f.set(fn, c, base, self, Lib.undef(), null);
+		f.savedTop = top;
+		top = base + b.localCount + b.maxStack;
+		if (f.caller != caller) f.caller = caller;
+		return f;
+	}
+
+	public static inline function jitDepth():Int return depth;
+
+	public static inline function jitTop():Int return top;
+
+	public static inline function jitLeave(d:Int, t:Int):Void {
+		depth = d;
+		top = t;
+	}
+
+	public static inline function jitActive(d:Int):Int {
+		var a = activeDepth;
+		activeDepth = d;
+		return a;
+	}
+
+	// (its locals past its arguments undefined, as a call's frame has them: code that bailed before any effect
+	// run again from the start)
+	public static function jitResetLocals(f:Frame):Void {
+		var b = f.c.code, u = Lib.undef();
+		for (i in b.argCount...b.localCount) {
+			Slots.tags[f.base + i] = false;
+			Slots.refs[f.base + i] = u;
+		}
+		f.pc = 0;
+		f.sp = f.stackBase;
+	}
+
 	// the rest of a function compiled code came to an operation of it does not have, from f.pc on
 	public static function jitResume(f:Frame):Dynamic {
 		var active = activeDepth, cur = current, caller = f.caller;
