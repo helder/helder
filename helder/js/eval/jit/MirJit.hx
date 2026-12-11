@@ -188,6 +188,7 @@ class MirJit {
 	// (the deepest chain of leaves a function calls directly: MirCompiled.depth below it)
 	static inline var MAX_LEAF_DEPTH = 4;
 	static var CALL_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_CALL_WORDS") ?? "") ?? 32;
+	static var WHOLE_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_WHOLE_WORDS") ?? "") ?? 1 << 20;
 
 	static var mirCtxBase:Ptr = Ptr.nil();
 	static var mirLeafCtxBase:Ptr = Ptr.nil();
@@ -374,6 +375,21 @@ class MirJit {
 			Mem.setPtr(ctx, CTX_MATH_SQRT, sqrt);
 			Mem.setPtr(ctx, CTX_MATH_ABS, abs);
 		}
+	}
+
+	// (two flat strings' units the same: 1, else 0; compiled code's ===, which calls it without a Frame: it neither
+	// allocates nor throws)
+	@:keep @:hxmc.export("mir_str_eq")
+	static function mirStrEq(a:Ptr, b:Ptr):Int {
+		var x:String = Mem.obj(a), y:String = Mem.obj(b);
+		return x == y ? 1 : 0;
+	}
+
+	static var strEqAt:Ptr = Ptr.nil();
+
+	static function strEqAddr():Ptr {
+		if (strEqAt.isNull()) strEqAt = Mem.sym("mir_str_eq");
+		return strEqAt;
 	}
 
 	// Fast GC-safe float-boxing slot setter (ONLY roots/reloads live I64 refs; keeps all FP locals in registers!).
@@ -2915,7 +2931,45 @@ class MirJit {
 						var r0 = curIsRef[s0], r1 = curIsRef[s1];
 						sp--;
 						var resC:Int;
-						if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq || op == JsOp.eq || op == JsOp.neq)) {
+						if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq)) {
+							// (an object, null, undefined or a boolean on either side: the same reference; two flat strings: the
+							// same units (mir_str_eq, which neither allocates nor throws); else (a boxed number, a rope) a bail)
+							var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+							var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+							function special(blk:MBlock, v:Int):Int
+								return bin(blk, Or, I32, bin(blk, Or, I32, cmp(blk, CEq, v, i64Const(blk, 0)), cmp(blk, CEq, v, uPtr)),
+									bin(blk, Or, I32, cmp(blk, CEq, v, bFalse), cmp(blk, CEq, v, bTrue)));
+							function flags(blk:MBlock, v:Int):Int
+								return load(blk, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(blk, ZExt, I64, load(blk, I32, v, -8, 2, Opt.MConst)), 1);
+							var join = mf.newBlock(), same = mf.newBlock(), notSame = mf.newBlock(), loadA = mf.newBlock(), strA = mf.newBlock();
+							var loadB = mf.newBlock(), strB = mf.newBlock(), strs = mf.newBlock();
+							br(curB, cmp(curB, CNe, special(curB, a), i32Const(curB, 0)), same, loadA);
+							var tfA = flags(loadA, a);
+							br(loadA, cmp(loadA, CNe, bin(loadA, And, I32, tfA, i32Const(loadA, JitRt.TF_JSOBJ)), i32Const(loadA, 0)), same, strA);
+							br(strA, cmp(strA, CNe, bin(strA, And, I32, tfA, i32Const(strA, JitRt.TF_STR)), i32Const(strA, 0)), loadB, bail);
+							// (a string's against null, undefined, a boolean or an object: not the same)
+							br(loadB, cmp(loadB, CNe, special(loadB, bv), i32Const(loadB, 0)), notSame, strB);
+							var tfB = flags(strB, bv);
+							var strB2 = mf.newBlock();
+							br(strB, cmp(strB, CNe, bin(strB, And, I32, tfB, i32Const(strB, JitRt.TF_JSOBJ)), i32Const(strB, 0)), notSame, strB2);
+							br(strB2, cmp(strB2, CNe, bin(strB2, And, I32, tfB, i32Const(strB2, JitRt.TF_STR)), i32Const(strB2, 0)), strs, bail);
+							var eqAt:I64 = strEqAddr().toI64();
+							var call = emit(strs, Call, I32);
+							call.a = i64Const2(strs, eqAt.toInt(), (eqAt >>> 32).toInt());
+							call.args = Vector.fromArrayCopy([a, bv]);
+							call.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64]);
+							var strRes = cmp(strs, CNe, call.id, i32Const(strs, 0));
+							var sameRes = cmp(same, CEq, a, bv);
+							var zero = i32Const(notSame, 0);
+							jmp(same, join);
+							jmp(notSame, join);
+							jmp(strs, join);
+							var phi = emit(join, Phi, I32);
+							phi.args = Vector.fromArrayCopy([sameRes, zero, strRes]);
+							curB = join;
+							resC = op == JsOp.strict_eq ? phi.id : cmp(curB, CEq, phi.id, i32Const(curB, 0));
+						} else if (r0 && r1 && (op == JsOp.eq || op == JsOp.neq)) {
 							// Safe pointer equality ONLY for JsObjects / null / undefined / bools; bail on Strings & boxed numbers!
 							var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
 							var bTrue = load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
@@ -4448,7 +4502,7 @@ class MirJit {
 		// (where no slots code runs (MirTier), a function without a loop that allocates or leaves an op to Haxe runs
 		// in run mode as a loop's does, through mir_call; not one that calls out: entering run mode and a mir_call
 		// for each call cost more than interpreting it, apps/js/bench's richards and parse5)
-		var whole = !JitMem.isArm64() && outCalls == 0;
+		var whole = !JitMem.isArm64() && (outCalls == 0 || code.length >= WHOLE_WORDS * outCalls);
 		if (hasGcCall && !loop && !body && !whole) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
 		// bails all come before its first write)
