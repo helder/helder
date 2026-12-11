@@ -1,6 +1,6 @@
 // How each engine is run under callgrind, and how its JIT code's addresses
 // are read back: node's --perf-basic-prof map, JavaScriptCore's jitdump
-// (bun, BUN_JSC_useJITDump), helder-js's --print-code=* trace. Each gives code
+// (bun, BUN_JSC_dumpDisassembly), helder-js's --print-code=* trace. Each gives code
 // regions {start, size, tier, key}: key a function's line:col (1-based) or
 // JavaScriptCore's name#hash, or null for code of no one function (builtins,
 // stubs, inline caches, regular expressions).
