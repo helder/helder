@@ -189,7 +189,11 @@ class MirJit {
 	static inline var CTX_FN = 216;
 	static inline var CTX_STATE = 224;
 	static inline var CTX_REFS_AT = 232;
-	static inline var CTX_STRIDE = 240;
+	// (the collection count when refreshCtx last wrote its references: none moved since, none written again)
+	static inline var CTX_GC = 240;
+	// (a power of two: a context's depth its offset shifted)
+	static inline var CTX_STRIDE = 256;
+	static inline var CTX_SHIFT = 8;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
 	static inline var MAX_MIR_DEPTH = 16;
 	// (the deepest chain of leaves a function calls directly: MirCompiled.depth below it)
@@ -346,11 +350,16 @@ class MirJit {
 	static var movedGc = -1;
 
 	static function refreshCtx(ctx:Ptr, f:Frame):Void {
-		Mem.setPtr(ctx, CTX_SELF, f.self != null ? Mem.addr(f.self) : Ptr.nil());
-		Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
-		Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
+		var gc = Mem.getI32(symGcCount, 0);
+		// (a run context's own: a leaf's and a body's are shared by the functions they run)
+		if (Mem.getI32(ctx, CTX_GC) != gc || ctxDepth(ctx) < 0) {
+			Mem.setPtr(ctx, CTX_SELF, f.self != null ? Mem.addr(f.self) : Ptr.nil());
+			Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
+			Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
+			Mem.setI32(ctx, CTX_GC, gc);
+		}
 		realmCtx(ctx);
-		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
+		if (gc != movedGc) ctxMoved();
 	}
 
 	// The values a collection moves written in every context (run, leaf, body: a direct call's takes its caller's
@@ -451,26 +460,30 @@ class MirJit {
 		var d = ctxDepth(ctx);
 		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) return framelessCall(ctx, d, argc, argStart, pc, kind);
 		var f = d >= 0 ? ctxFrames[d] : curFrame;
+		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
+		if (slotRefs) {
+			try bridgeOp(f, argc, argStart, pc, kind) catch (e:Dynamic) {
+				thrownError = e;
+				return -2;
+			}
+			// (its references in the frame's slots, where the code reads them again)
+			refreshCtx(ctx, f);
+			return 0;
+		}
 		var bRefs = curBailRefs;
 		var base = f.base;
 		var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
 		var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
-		if (!slotRefs) for (s in 0...liveTotal) {
+		for (s in 0...liveTotal) {
 			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
 			if (hasRef) {
 				var p = Mem.getPtr(bRefs, s * 8);
 				f.S[base + s] = p.isNull() ? null : Mem.obj(p);
 			}
 		}
-		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
 		try bridgeOp(f, argc, argStart, pc, kind) catch (e:Dynamic) {
 			thrownError = e;
 			return -2;
-		}
-		// (its references in the frame's slots, where the code reads them again)
-		if (slotRefs) {
-			refreshCtx(ctx, f);
-			return 0;
 		}
 		if (kind == 5) {
 			var eff = SlotsJit.stackEffect(f.c.code.code, pc - 1, argc);
@@ -504,7 +517,7 @@ class MirJit {
 	// (a run context's depth: -1 where ctx is no run context)
 	static inline function ctxDepth(ctx:Ptr):Int {
 		var off = (ctx.toI64() - mirCtxBase.toI64()).toInt();
-		return off >= 0 && off < MAX_MIR_DEPTH * CTX_STRIDE ? Std.int(off / CTX_STRIDE) : -1;
+		return off >= 0 && off < MAX_MIR_DEPTH * CTX_STRIDE ? off >> CTX_SHIFT : -1;
 	}
 
 	static inline function refsAt(ctx:Ptr):Int
@@ -576,13 +589,15 @@ class MirJit {
 				}
 				Run.jitResetLocals(f);
 			} else {
-				bailoutCount++;
-				midBailoutCount++;
-				comp.bails++;
 				var enc = (-(status)).toInt();
 				var pc = (enc >>> 8) & 0xfffff, sp = enc & 0xff;
-				if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp.bails);
-				flip(comp, f, b, pc, sp, enc & AFTER != 0);
+				if (enc & YOUNG == 0) {
+					bailoutCount++;
+					midBailoutCount++;
+					comp.bails++;
+					if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp.bails);
+					flip(comp, f, b, pc, sp, enc & AFTER != 0);
+				}
 				f.pc = pc;
 				f.sp = f.base + comp.localCount + sp;
 			}
@@ -743,18 +758,21 @@ class MirJit {
 		var enc = status > -ATOMIC ? (-(status)).toInt() : 0;
 		var pc = (enc >>> 8) & 0xfffff, sp = enc & 0xff;
 		if (status == YOUNG_FULL) return (-1 : I64);
-		bailoutCount++;
-		if (comp != null) comp.bails++;
+		var young = status > -ATOMIC && enc & YOUNG != 0;
+		if (!young) bailoutCount++;
+		if (comp != null && !young) comp.bails++;
 		if (status == (-1 : I64) || status <= -ATOMIC || pc == 0) {
 			noteBail(comp, b, status);
 			if (JitTrace.on()) JitTrace.bail(b, "mir", status <= -ATOMIC ? (-(status + ATOMIC)).toInt() : -1, "entry", comp != null ? comp.bails : 0);
 			if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
 			return (-1 : I64);
 		}
-		midBailoutCount++;
-		if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp != null ? comp.bails : 0);
-		if (comp != null) flip(comp, f, b, pc, sp, enc & AFTER != 0);
-		if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
+		if (!young) {
+			midBailoutCount++;
+			if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp != null ? comp.bails : 0);
+			if (comp != null) flip(comp, f, b, pc, sp, enc & AFTER != 0);
+			if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
+		}
 		var base = f.base;
 		f.pc = pc;
 		f.sp = base + b.localCount + sp;
@@ -1024,6 +1042,8 @@ class MirJit {
 	public static inline var ATOMIC:I64 = (1 : I64) << 40;
 	// (a late bail's: after the op before its pc)
 	static inline var AFTER = 1 << 28;
+	// (a mid-way bail where the young space was full: no guess that failed, not counted)
+	static inline var YOUNG = 1 << 29;
 	// (flip's mark of a local a put found a ref in: LOCAL_REF - its index, below any -1 - pc)
 	static inline var LOCAL_REF = -(1 << 24);
 	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
@@ -1204,7 +1224,7 @@ class MirJit {
 		var refEls:Array<Int> = [];
 		// (a leaf makes its object literals in the young space itself: each define_field's site, SlotsJit's, by its
 		// pc, where its feedback names the shapes before and after and an inline slot)
-		var allocs = !JitRt.youngTlsPtr.isNull() && !SlotsJit.codeHasLoop(b) && b.consts != null;
+		var allocs = !JitRt.youngTlsPtr.isNull() && b.consts != null;
 		var defineAt = new Map<Int, Int>();
 		// (a body's define_field without its own: SlotsJit's stub on its site)
 		var defineSite = new Map<Int, Int>();
@@ -2240,7 +2260,7 @@ class MirJit {
 				}
 			}
 
-			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1):MBlock {
+			function makeBail(bailPc:Int, bailSp:Int, resumeSp = -1, young = false):MBlock {
 				// (pc 0 a loop's header where code entered at another: what ran before it written)
 				if (bailPc == 0 && bailSp == 0 && resumeSp <= 0 && osr < 0 || !hasSideEffect) return atomicBail(bailPc, resumeSp >= 0);
 				var effectOp = firstEffect < len ? code[firstEffect] : -1;
@@ -2282,7 +2302,7 @@ class MirJit {
 				store(bb, pCtx.id, i64Const2(bb, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
 				store(bb, pCtx.id, i64Const2(bb, maskHi0, maskHi1), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
 				var encSp = resumeSp >= 0 ? resumeSp : bailSp;
-				var enc = -(0x40000000 | (resumeSp >= 0 ? AFTER : 0) | (bailPc << 8) | encSp);
+				var enc = -(0x40000000 | (resumeSp >= 0 ? AFTER : 0) | (young ? YOUNG : 0) | (bailPc << 8) | encSp);
 				ret(bb, i64Const(bb, enc));
 				return bb;
 			}
@@ -4579,7 +4599,7 @@ class MirJit {
 						// (made as SlotsJit's stubObject makes one: its header, the realm's Object.prototype and {}'s
 						// shape, its slots the young space's zeros)
 						var bl = makeBail(p, sp);
-						var full = bl == atomicBail(p) ? youngFullBail() : bl;
+						var full = bl == atomicBail(p) ? youngFullBail() : makeBail(p, sp, -1, true);
 						var yTls = load(curB, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
 						var yCur = load(curB, I64, yTls, 0, 8, Opt.MFrame);
 						var yLim = load(curB, I64, yTls, 8, 8, Opt.MFrame);
@@ -4601,7 +4621,7 @@ class MirJit {
 						var slot = (b.consts[at] : Sites.Site).ownSlot;
 						var objV = readVar(lc + sp - 2), valSlot = lc + sp - 1, valV = readVar(valSlot);
 						var bl = makeBail(p, sp);
-						var full = bl == atomicBail(p) ? youngFullBail() : bl;
+						var full = bl == atomicBail(p) ? youngFullBail() : makeBail(p, sp, -1, true);
 						if (!curIsRef[lc + sp - 2]) {
 							jmp(curB, bl);
 							curB = mf.newBlock();
@@ -4795,6 +4815,7 @@ class MirJit {
 		var base = f.base;
 		ctxFrames[d] = f;
 		Mem.setI64(ctx, CTX_STATE, (0 : I64));
+		Mem.setI32(ctx, CTX_GC, -1);
 		refreshCtx(ctx, f);
 
 		var status:I64 = JitCall.call6Fast(
@@ -4846,13 +4867,16 @@ class MirJit {
 		}
 		if (status < (-2 : I64)) {
 			// @cold mid-function deopt: restore flushed I64 refs with GC write barriers and resume in Run.hx!
-			bailoutCount++;
-			midBailoutCount++;
-			comp.bails++;
 			var enc = (-(status)).toInt();
 			var pc = (enc >>> 8) & 0xfffff;
 			var sp = enc & 0xff;
-			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", pc, "guard", comp.bails);
+			var young = enc & YOUNG != 0;
+			if (!young) {
+				bailoutCount++;
+				midBailoutCount++;
+				comp.bails++;
+				if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", pc, "guard", comp.bails);
+			}
 			if (pc == 0 && comp.osr < 0) return false;
 			var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
 			var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
@@ -4864,7 +4888,7 @@ class MirJit {
 					f.S[base + s] = p.isNull() ? null : Mem.obj(p);
 				}
 			}
-			flip(comp, f, f.c.code, pc, sp, enc & AFTER != 0);
+			if (!young) flip(comp, f, f.c.code, pc, sp, enc & AFTER != 0);
 			f.pc = pc;
 			f.sp = base + total;
 			var r:Dynamic = Run.jitResume(f);
