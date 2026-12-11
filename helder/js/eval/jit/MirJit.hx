@@ -202,6 +202,10 @@ class MirJit {
 	static var curFrame:Null<Frame> = null;
 	static var curCtx:Ptr = Ptr.nil();
 	static var curBailRefs:Ptr = Ptr.nil();
+	// Whether run mode's code puts the references it flushes (a call's, a bail's) in its frame's slots, as a body's:
+	// hxmc's shadow stack, which each collection scans and moves, where no write barrier is wanted (Slots.Refs). Where
+	// MirJit runs alone (x86-64): no copy of them to and from bailRefs around each call. (On arm64 as before.)
+	static final slotRefs = !JitMem.isArm64();
 	static var thrownError:Dynamic = null;
 	static var cachedAbi:Null<Abi> = null;
 	static var cachedScratch:Null<Scratch> = null;
@@ -382,7 +386,7 @@ class MirJit {
 		var base = f.base;
 		var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
 		var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
-		for (s in 0...liveTotal) {
+		if (!slotRefs) for (s in 0...liveTotal) {
 			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
 			if (hasRef) {
 				var p = Mem.getPtr(bRefs, s * 8);
@@ -391,7 +395,7 @@ class MirJit {
 		}
 		var o:JsObject = cast f.S[base + objSlot];
 		o.setSlot(slotIdx, val);
-		for (s in 0...liveTotal) {
+		if (!slotRefs) for (s in 0...liveTotal) {
 			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
 			if (hasRef) {
 				var v:Dynamic = f.S[base + s];
@@ -414,7 +418,7 @@ class MirJit {
 		var base = f.base;
 		var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
 		var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
-		for (s in 0...liveTotal) {
+		if (!slotRefs) for (s in 0...liveTotal) {
 			var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
 			if (hasRef) {
 				var p = Mem.getPtr(bRefs, s * 8);
@@ -425,6 +429,11 @@ class MirJit {
 		try bridgeOp(f, argc, argStart, pc, kind) catch (e:Dynamic) {
 			thrownError = e;
 			return -2;
+		}
+		// (its references in the frame's slots, where the code reads them again)
+		if (slotRefs) {
+			refreshCtx(ctx, f);
+			return 0;
 		}
 		if (kind == 5) {
 			var eff = SlotsJit.stackEffect(f.c.code.code, pc - 1, argc);
@@ -1850,6 +1859,8 @@ class MirJit {
 		// A context field: a body's own from its meta entry (consts, closure refs, self, which a GC moves as it moves
 		// them), Object.prototype and {}'s shape from the shared roots (X26), its flushes straight to its slots
 		function ctxLoad(blk:MBlock, field:Int):Int {
+			// (run mode's flushes straight to its frame's slots where MirJit runs alone: slotRefs)
+			if (!body && field == CTX_BAIL_REFS && slotRefs) return pRefs.id;
 			if (!body) return load(blk, I64, pCtx.id, field, 8, field == CTX_BAIL_REFS ? Opt.MConst : Opt.MCallOnly);
 			return switch field {
 				case CTX_SELF: load(blk, I64, pMeta, 24, 8, Opt.MCallOnly);
@@ -4539,7 +4550,7 @@ class MirJit {
 			var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
 			var maskHi = Mem.getI64(ctx, CTX_BAIL_MASK_HI);
 			var total = comp.localCount + sp;
-			for (s in 0...total) {
+			if (!slotRefs) for (s in 0...total) {
 				var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
 				if (hasRef) {
 					var p = Mem.getPtr(bRefs, s * 8);
