@@ -1048,7 +1048,7 @@ class Run {
 		if (top + size(b) > Slots.end) return room(size(b), () -> invoke(fn, self, from, fromN, fromT, at, argc, target));
 		var constructing = !Lib.same(target, u);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (!constructing && b.jitState >= 0 && b.jitState != 2 && b.jitState != 5 && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc, c.refs)) {
+		if (!constructing && b.jitState >= 0 && b.jitState != 2 && b.jitState != 5 && b.jitState != 7 && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc, c.refs)) {
 			return helder.js.eval.jit.Jit.outUndef ? u : (helder.js.eval.jit.Jit.outNum : Dynamic);
 		}
 		#end
@@ -2038,7 +2038,7 @@ class Run {
 							recordCallee(b, pc - 2, cb);
 							#end
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && cb.jitState != 5 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
+							if (cb.jitState >= 0 && cb.jitState != 5 && cb.jitState != 7 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 1] = false;
 									stack[argStart - 1] = u;
@@ -2108,7 +2108,7 @@ class Run {
 							recordCallee(b, pc - 2, cb);
 							#end
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && cb.jitState != 5 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
+							if (cb.jitState >= 0 && cb.jitState != 5 && cb.jitState != 7 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 2] = false;
 									stack[argStart - 2] = u;
@@ -4473,7 +4473,7 @@ class Run {
 				recordCallee(f.c.code, pc - 2, cb);
 				#end
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (cb.jitState >= 0 && cb.jitState != 2 && cb.jitState != 5 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, argc, cc.refs)) {
+				if (cb.jitState >= 0 && cb.jitState != 2 && cb.jitState != 5 && cb.jitState != 7 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, argc, cc.refs)) {
 					if (helder.js.eval.jit.Jit.outUndef) {
 						tags[dst] = false;
 						stack[dst] = u;
