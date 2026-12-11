@@ -3475,12 +3475,14 @@ class MirJit {
 							var site:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
 							var prim = stub && Std.isOfType(site, Sites.Site) && (site : Sites.Site).protoObj == Builtins.StringProto;
 							var bRefsP2 = emitMirStep(JsOp.get_field2, p, lc + sp, lc + sp, prim ? [JitRt.RT_STUB_GET_FIELD_PRIM, 0, lc + sp - 1, ci, lc + sp, next] : stub ? [BODY_OBJ | JitRt.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp, next] : null);
-							if (stub) {
-								var refOk = mf.newBlock();
-								br(curB, cmp(curB, CEq, load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame), i32Const(curB, 0)), refOk, makeBail(next, sp, sp + 1));
-								curB = refOk;
-							}
-							writeVar(lc + sp, load(curB, I64, bRefsP2, (lc + sp) * 8, 8, Opt.MFrame), true);
+							// (its value of the kind its tag says, a bail after it where it is the other: a number's reference
+							// slot holds whatever was there before)
+							var wantR = stub || wantRefNext(next, sp + 1, curIsRef) != flipped(b, -1 - next);
+							var outOk = mf.newBlock(), outTag = load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame);
+							br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp, sp + 1));
+							curB = outOk;
+							if (wantR) writeVar(lc + sp, load(curB, I64, bRefsP2, (lc + sp) * 8, 8, Opt.MFrame), true);
+							else writeVar(lc + sp, load(curB, F64, pNums.id, (lc + sp) * 8, 8, Opt.MFrame), false);
 							sp++;
 						}
 						if (b.consts != null && ci >= 0 && ci < b.consts.length && Std.isOfType(b.consts[ci], Sites.Site)) {
@@ -4792,10 +4794,21 @@ class MirJit {
 						var bRefsP2 = emitMirStep(op, p, oldTotal, 0, via);
 						sp += eff;
 						var newTotal = lc + sp;
+						// (for_of_next's value either kind: as its tag says, a bail after it where it is the other)
+						var valAt = op == JsOp.for_of_next ? newTotal - 2 : -1;
 						for (s in 0...newTotal) {
+							if (s == valAt) continue;
 							var wantR = s < lc ? (locTy[s] == TY_REF) : (s < oldTotal ? curIsRef[s] : true);
 							if (wantR) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true)
 							else writeVar(s, load(curB, F64, pNums.id, s * 8, 8, Opt.MFrame), false);
+						}
+						if (valAt >= 0) {
+							var wantR = !flipped(b, -1 - next), outOk = mf.newBlock();
+							var outTag = load(curB, I32, pTags.id, valAt, 1, Opt.MFrame);
+							br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp - 2, sp));
+							curB = outOk;
+							if (wantR) writeVar(valAt, load(curB, I64, bRefsP2, valAt * 8, 8, Opt.MFrame), true);
+							else writeVar(valAt, load(curB, F64, pNums.id, valAt * 8, 8, Opt.MFrame), false);
 						}
 				case JsOp.return_:
 						sp--;
