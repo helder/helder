@@ -80,9 +80,11 @@ class Obj {
 
 	// (a word of the roots area: a count, changed where a prototype gains a property)
 	public static var epochAddr:Ptr;
+	public static var epochRoot:Int;
 
 	public static function init() {
-		epochAddr = rootAddr(root(W.of(1)));
+		epochRoot = root(W.of(1));
+		epochAddr = rootAddr(epochRoot);
 		objectProto = alloc(new Shape(OBJECT, special(NULL), [], 2, 6));
 		makeProto(objectProto);
 		plainRoot = new Shape(OBJECT, objectProto, [], 2, 6);

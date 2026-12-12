@@ -24,9 +24,17 @@ class Main {
 		var file = null, stats = false, bytecode = false;
 		for (a in args) {
 			if (a == "--dump") Jit.dump = true;
+			else if (a == "--versions") Jit.traceVers = true;
+			else if (a == "--syms") {
+				// (the helpers' addresses: to read profiles of the stripped binary)
+				Lib.symbols();
+				for (k in Lib.syms.keys()) Sys.println(StringTools.hex(Lib.syms.get(k).toI64().toInt()) + " " + k);
+				return 0;
+			}
 			else if (a == "--bytecode") bytecode = true;
 			else if (a == "--stats") stats = true;
 			else if (StringTools.startsWith(a, "--ver-cap=")) Jit.verCap = Std.parseInt(a.substr(10));
+			else if (StringTools.startsWith(a, "--policy=")) Jit.policy = Std.parseInt(a.substr(9));
 			else if (StringTools.startsWith(a, "--ver-budget=")) Jit.verBudget = Std.parseInt(a.substr(13));
 			else file = a;
 		}
@@ -65,6 +73,7 @@ class Main {
 				compiled: Jit.compiled,
 				compileMs: Jit.totalMs,
 				codeBytes: Jit.totalBytes,
+				versions: Jit.totalVers,
 				totalMs: total
 			}) + "\n");
 		}

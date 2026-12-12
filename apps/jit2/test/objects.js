@@ -64,3 +64,5 @@ for (var i = 0; i < 20; i++) big["k" + i] = i;
 var bs = 0;
 for (var i = 0; i < 20; i++) bs += big["k" + i];
 console.log(bs, big.k19, big.k3);
+function lens() { var t = "abc", a = [1, 2]; return t.length + a.length; }
+console.log(lens());

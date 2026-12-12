@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // apps/jit2/test/*.js on jit2 against node: the same stdout and exit status.
-// Each runs twice: as is, and with a 16 KB nursery (a collection every few
-// allocations: GC stress). node apps/jit2/test.mjs [filter]
+// Each runs three times: as is, with a 16 KB nursery (a collection every few
+// allocations: GC stress), and with one specialization per loop header (the
+// widened and generic versions' code). node apps/jit2/test.mjs [filter]
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -14,8 +15,8 @@ let pass = 0, fail = 0
 for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js') && f.includes(filter)).sort()) {
   const file = path.join(dir, f)
   const want = spawnSync('node', [file], {encoding: 'utf8'})
-  for (const [lane, env] of [['', {}], ['gc', {RT_MINOR_KB: '16'}]]) {
-    const got = spawnSync(exe, [file], {encoding: 'utf8', env: {...process.env, ...env}})
+  for (const [lane, env, flags] of [['', {}, []], ['gc', {RT_MINOR_KB: '16'}, []], ['cap1', {}, ['--ver-cap=1']]]) {
+    const got = spawnSync(exe, [...flags, file], {encoding: 'utf8', env: {...process.env, ...env}})
     const ok = got.stdout === want.stdout && (got.status === 0) === (want.status === 0)
     if (ok) pass++
     else {

@@ -54,6 +54,7 @@ class Lib {
 		syms.set("jit2_not_defined", Mem.sym("jit2_not_defined"));
 		syms.set("jit2_object", Mem.sym("jit2_object"));
 		syms.set("jit2_perf_now", Mem.sym("jit2_perf_now"));
+		syms.set("jit2_pow", Mem.sym("jit2_pow"));
 		syms.set("jit2_put_elem", Mem.sym("jit2_put_elem"));
 		syms.set("jit2_put_ic", Mem.sym("jit2_put_ic"));
 		syms.set("jit2_sp_now", Mem.sym("jit2_sp_now"));
@@ -425,7 +426,16 @@ class Lib {
 	@:keep @:hxmc.export("jit2_math_log") static function mLog(fp:Ptr, n:Int):I64 return ofNumB(Math.log(n0(fp, n)));
 	@:keep @:hxmc.export("jit2_math_exp") static function mExp(fp:Ptr, n:Int):I64 return ofNumB(Math.exp(n0(fp, n)));
 	@:keep @:hxmc.export("jit2_math_random") static function mRandom(fp:Ptr, n:Int):I64 return ofNumB(Math.random());
-	@:keep @:hxmc.export("jit2_math_pow") static function mPow(fp:Ptr, n:Int):I64 return ofNumB(Math.pow(n0(fp, n), toNumber(arg(fp, n, 1))));
+	@:keep @:hxmc.export("jit2_math_pow") static function mPow(fp:Ptr, n:Int):I64 return ofNumB(pow(n0(fp, n), toNumber(arg(fp, n, 1))));
+
+	// Number::exponentiate (6.1.6.1.3): C's pow but for a base of +-1 to an
+	// infinite exponent (NaN, not 1) and a NaN exponent (NaN, also for base 1)
+	@:keep @:hxmc.export("jit2_pow")
+	static function pow(b:Float, e:Float):Float {
+		if (e != e) return Math.NaN;
+		if ((b == 1 || b == -1) && (e == Math.POSITIVE_INFINITY || e == Math.NEGATIVE_INFINITY)) return Math.NaN;
+		return Math.pow(b, e);
+	}
 	@:keep @:hxmc.export("jit2_math_atan2") static function mAtan2(fp:Ptr, n:Int):I64 return ofNumB(Math.atan2(n0(fp, n), toNumber(arg(fp, n, 1))));
 	@:keep @:hxmc.export("jit2_math_min") static function mMin(fp:Ptr, n:Int):I64 {
 		var r = Math.POSITIVE_INFINITY;

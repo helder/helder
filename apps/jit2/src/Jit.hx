@@ -36,12 +36,23 @@ class K {
 	public static inline var BOOL = 3; // I32, 0 or 1
 	public static inline var WORD = 4; // I64, any value
 	public static inline var REF = 5; // I64, a value that is no number
+	// (only in versions' kinds: an INT known below 2^31 - 1, so that adding 1
+	// cannot overflow; in the state an INT with idx set)
+	public static inline var IDX = 6;
 
-	public static inline function ty(k:Int):MTy return k == INT || k == BOOL ? I32 : k == NUM ? F64 : I64;
+	public static inline function ty(k:Int):MTy return k == INT || k == BOOL || k == IDX ? I32 : k == NUM ? F64 : I64;
+
+	// (the least kind both a and b fit)
+	public static inline function join(a:Int, b:Int):Int {
+		if (a == IDX && b == IDX) return IDX;
+		if (a == IDX) a = INT;
+		if (b == IDX) b = INT;
+		return a == b ? a : (a == INT && b == NUM) || (a == NUM && b == INT) ? NUM : a == DEAD || b == DEAD ? DEAD : WORD;
+	}
 
 	// (a value of kind a can go where b is expected)
 	public static inline function fits(a:Int, b:Int):Bool
-		return a == b || b == DEAD || (b == WORD && a != DEAD) || (a == INT && b == NUM);
+		return a == b || b == DEAD || (b == WORD && a != DEAD) || ((a == INT || a == IDX) && b == NUM) || (a == IDX && b == INT);
 }
 
 // A version of the code from a pc on, for one assignment of kinds to the live
@@ -51,6 +62,7 @@ class Ver {
 	public var kinds:Array<Int>;
 	public var block:MBlock;
 	public var phis:Array<Int>;
+	public var widened = false; // (made by widening another: not counted in the cap)
 
 	public function new(pc, kinds, block) {
 		this.pc = pc;
@@ -69,9 +81,12 @@ class Ver {
 @:access(hxmc.Opt)
 @:hxmc.unsafe(gc)
 class Jit {
-	public static var verCap = 4; // versions per pc
+	public static var verCap = 8; // specializations per loop header (EXPERIMENTS.md, E1)
 	public static var verBudget = 4; // versions per function: this many per bytecode op, at most
 	public static var dump = false;
+	public static var traceVers = false;
+	public static var policy = 1;
+	public static var totalVers = 0;
 	public static var totalBytes = 0;
 	public static var totalMs = 0.0;
 	public static var compiled = 0;
@@ -98,6 +113,9 @@ class Jit {
 	var val:Array<Int>;
 	var homed:Array<Bool>;
 	var consts:Map<Int, Int> = new Map(); // const index -> roots word
+	var idx:Array<Bool>; // (by slot: an INT below 2^31 - 1, as K.IDX)
+	var pcold = false; // (the code is on a cold path, for version())
+	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 
 	function new(fn:Fn) {
 		this.fn = fn;
@@ -230,6 +248,8 @@ class Jit {
 	}
 
 	function select(ty:MTy, c:Int, a:Int, b:Int):Int {
+		// (not of doubles: hxmc's x64 selection lowers those to an integer cmov, wrongly)
+		if (ty == F64) throw "jit2: a Select of doubles";
 		var i = ins(Select, ty);
 		i.a = c;
 		i.b = a;
@@ -263,7 +283,26 @@ class Jit {
 		return i.id;
 	}
 
-	inline function addr(p:Ptr):Int return i64(p.toI64());
+	// ---- references to the runtime: by name and index, never by a process
+	// address chosen elsewhere. These three are the only way compiled code
+	// reaches runtime state or code; the JIT resolves them to immediates here, an
+	// AOT backend would emit a relocation for each (DESIGN.md, "AOT").
+	// (word i of the roots area: constants, global cells, inline caches, the epoch)
+	inline function rtRoot(i:Int):Int return i64(rootAddr(i).toI64());
+
+	// (a helper's or built-in's entry)
+	inline function rtHelper(name:String):Int return i64(Lib.sym(name).toI64());
+
+	// (a runtime variable: the thread's shadow stack pointer cell, its limit,
+	// the nursery's bounds)
+	function rtVar(name:String):Int
+		return i64(switch name {
+			case "sp": spAddr.toI64();
+			case "stack_limit": stackLimit.toI64();
+			case "young_start": youngStart.toI64();
+			case "young_end": youngEnd.toI64();
+			case _: throw "no runtime variable " + name;
+		});
 
 	function edge(from:MBlock, to:MBlock) {
 		from.succs.push(to);
@@ -310,7 +349,7 @@ class Jit {
 	// the value of slot s as kind k (one it fits)
 	function coerce(s:Int, k:Int):Int {
 		var have = kind[s];
-		if (have == k) return val[s];
+		if (have == k || k == K.IDX) return val[s];
 		if (k == K.NUM) return toF(have, val[s]);
 		return box(have, val[s]);
 	}
@@ -329,28 +368,103 @@ class Jit {
 		kind[s] = k;
 		val[s] = v;
 		homed[s] = false;
+		idx[s] = false;
 	}
 
-	function save():{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, sp:Int}
-		return {kind: kind.copy(), val: val.copy(), homed: homed.copy(), sp: sp};
+	function save():{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int}
+		return {kind: kind.copy(), val: val.copy(), homed: homed.copy(), idx: idx.copy(), sp: sp};
 
-	function restore(st:{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, sp:Int}) {
+	function restore(st:{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int}) {
 		kind = st.kind.copy();
 		val = st.val.copy();
 		homed = st.homed.copy();
+		idx = st.idx.copy();
 		sp = st.sp;
 	}
 
-	// the version for pc of the state's kinds (dead locals dropped): an existing
-	// one it fits, a new one while under the caps, else the generic one (WORD)
+	// the version for pc of the state's kinds (dead locals dropped). New
+	// incomparable versions (specializations) are made only at loop headers,
+	// from hot edges, up to verCap a header; any other state goes to the join of
+	// its kinds and an existing version's (widening: i+f = f, else w), made where
+	// missing. Widening chains are bounded by the kinds' height (two steps a
+	// slot), so they need no cap; the budget still bounds the whole.
+	// (policy 0 is the earlier one: verCap at every pc, then the all-WORD version)
 	function version(at:Int, cold:Bool, exact = false):Ver {
-		var n = nloc + sp, want = [for (s in 0...n) s < nloc && !live[at][s] ? K.DEAD : kind[s]];
+		var n = nloc + sp, want = [for (s in 0...n) s < nloc && !live[at][s] ? K.DEAD : kind[s] == K.INT && idx[s] && policy != 0 ? K.IDX : kind[s]];
 		var list = vers.get(at);
 		if (list == null) vers.set(at, list = []);
 		for (v in list) if (v.kinds.length == n && same(want, v.kinds)) return hot(v, cold);
-		if (exact || list.length < verCap && nvers < budget) return made(at, want, list, cold);
-		for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) return hot(v, cold);
-		return made(at, [for (k in want) k == K.DEAD ? K.DEAD : K.WORD], list, cold);
+		if (policy == 0) {
+			if (exact || list.length < verCap && nvers < budget) return made(at, want, list, cold);
+			for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) return hot(v, cold);
+			return made(at, [for (k in want) k == K.DEAD ? K.DEAD : K.WORD], list, cold);
+		}
+		if (exact || list.length == 0) return made(at, want, list, cold);
+		if (!cold && headers[at] && specs(list) < verCap && nvers < budget) return made(at, want, list, cold);
+		if (policy == 1) {
+			// (the version it fits; else the join changing that version's kinds least)
+			var best:Array<Int> = null, cost = 1 << 30;
+			for (v in list) if (v.kinds.length == n) {
+				if (fitsAll(want, v.kinds)) return hot(v, cold);
+				var j = [for (s in 0...n) K.join(want[s], v.kinds[s])];
+				var c = loss(v.kinds, j);
+				if (c < cost) {
+					cost = c;
+					best = j;
+				}
+			}
+			if (best == null) best = want;
+			if (nvers >= 2 * budget) best = [for (k in want) k == K.DEAD ? K.DEAD : K.WORD];
+			for (v in list) if (v.kinds.length == n && same(best, v.kinds)) return hot(v, cold);
+			var v = made(at, best, list, cold);
+			v.widened = true;
+			return v;
+		}
+		// policies 2 and 3 (2 with pcold): the join with the version losing least of the state's precision
+		var best:Array<Int> = null, cost = 1 << 30;
+		for (v in list) if (v.kinds.length == n) {
+			var j = [for (s in 0...n) K.join(want[s], v.kinds[s])];
+			var c = loss(want, j) * 2 + (v.block.cold ? 1 : 0);
+			if (c < cost) {
+				cost = c;
+				best = j;
+			}
+		}
+		if (best == null) best = want;
+		for (v in list) if (v.kinds.length == n && same(best, v.kinds)) return hot(v, cold);
+		if (list.length - specs(list) < verCap && nvers < 2 * budget) {
+			var v = made(at, best, list, cold);
+			v.widened = true;
+			return v;
+		}
+		// (past the caps: the existing version it fits losing least, else the generic one)
+		var fit:Ver = null, fc = 1 << 30;
+		for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) {
+			var c = loss(want, v.kinds);
+			if (c < fc) {
+				fc = c;
+				fit = v;
+			}
+		}
+		if (fit != null) return hot(fit, cold);
+		var g = [for (k in want) k == K.DEAD ? K.DEAD : K.WORD];
+		for (v in list) if (v.kinds.length == n && same(g, v.kinds)) return hot(v, cold);
+		var v = made(at, g, list, cold);
+		v.widened = true;
+		return v;
+	}
+
+	// (the precision lost from kinds a to b, b a widening of a)
+	static function loss(a:Array<Int>, b:Array<Int>):Int {
+		var c = 0;
+		for (s in 0...a.length) if (a[s] != b[s]) c += b[s] == K.WORD ? 4 : 1;
+		return c;
+	}
+
+	static function specs(list:Array<Ver>):Int {
+		var c = 0;
+		for (v in list) if (!v.widened) c++;
+		return c;
 	}
 
 	static function same(a:Array<Int>, b:Array<Int>):Bool {
@@ -382,7 +496,7 @@ class Jit {
 
 	// jump to the version of the state at pc `at`, coercing the values to its kinds
 	function goto(at:Int, exact = false) {
-		var v = version(at, cur.cold, exact);
+		var v = version(at, policy == 2 ? pcold : cur.cold, exact);
 		var args = [for (s in 0...v.kinds.length) v.kinds[s] == K.DEAD ? -1 : coerce(s, v.kinds[s])];
 		var from = cur;
 		jmp(v.block);
@@ -393,20 +507,29 @@ class Jit {
 	// two ways on, each from a copy of the state: f(true) on c != 0, f(false) else;
 	// each ends with a goto (or a return)
 	function split(c:Int, f:Bool->Void, coldT = false, coldF = false) {
-		var st = save();
+		var st = save(), pc0 = pcold;
 		var t = block(cur.cold || coldT), e = block(cur.cold || coldF);
 		br(c, t, e);
 		cur = t;
+		pcold = pc0 || coldT;
 		f(true);
 		restore(st);
 		cur = e;
+		pcold = pc0 || coldF;
 		f(false);
+		pcold = pc0;
 	}
 
 	// ---- build
 	function build():MFunc {
 		budget = verBudget * code.length + 16;
 		liveness();
+		headers = [for (_ in 0...code.length + 1) false];
+		var p = 0;
+		while (p < code.length) {
+			for (t in succs(p)) if (t <= p) headers[t] = true;
+			p += 1 + B.SIZE[code[p]];
+		}
 		mf = new MFunc("js_" + fn.id + "_" + fn.code.name);
 		mf.params = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
 		mf.ret = I64;
@@ -421,9 +544,10 @@ class Jit {
 		kind = [for (_ in 0...n) K.DEAD];
 		val = [for (_ in 0...n) -1];
 		homed = [for (_ in 0...n) false];
+		idx = [for (_ in 0...n) false];
 		// (frames past the limit: RangeError)
 		var over = block(true), ok = block();
-		br(cmp(CUGt, op2(Add, I64, fp, i64((frameWords + 64) * 8)), addr(stackLimit)), over, ok);
+		br(cmp(CUGt, op2(Add, I64, fp, i64((frameWords + 64) * 8)), rtVar("stack_limit")), over, ok);
 		cur = over;
 		helper("jit2_stack_overflow", [], [], I64, false);
 		ret(i64(HOLE));
@@ -437,18 +561,36 @@ class Jit {
 		}
 		goto(0);
 		while (work.length > 0) {
-			var v = work.shift();
+			// (hot versions first: they claim the loop headers' specializations)
+			var k = 0;
+			if (policy != 0) while (k < work.length && work[k].block.cold) k++;
+			if (k == work.length) k = 0;
+			var v = work.splice(k, 1)[0];
 			enter(v);
 		}
 		for (b in mf.blocks) if (b.ins.length > 0 && b.ins[0].op == Phi && b.ins[0].args.length != b.preds.length) throw "phi arity";
+		totalVers += nvers;
+		if (traceVers) {
+			var pcs = [for (k in vers.keys()) k];
+			pcs.sort((a, b) -> a - b);
+			var e = Sys.stderr();
+			e.writeString('versions of ${fn.code.name}: $nvers (budget $budget)\n');
+			for (at in pcs) for (v in vers.get(at))
+				e.writeString('  ${at}: ${B.NAMES[code[at]]} ${[for (k in v.kinds) "-ifbwrx".charAt(k)].join("")}${v.block.cold ? " cold" : ""}\n');
+		}
 		return mf;
 	}
 
 	function enter(v:Ver) {
 		cur = v.block;
+		// (cold for the versions' policy: not past a loop header, which a loop
+		// entered once through a cold edge then reaches hot)
+		pcold = v.block.cold && !headers[v.pc];
 		sp = v.kinds.length - nloc;
 		for (s in 0...kind.length) {
 			kind[s] = s < v.kinds.length ? v.kinds[s] : K.DEAD;
+			idx[s] = kind[s] == K.IDX;
+			if (idx[s]) kind[s] = K.INT;
 			val[s] = s < v.kinds.length ? v.phis[s] : -1;
 			homed[s] = false;
 		}
@@ -511,8 +653,8 @@ class Jit {
 	// values that may be references home first and reads them back after.
 	function helper(name:String, args:Array<Int>, tys:Array<MTy>, ret:MTy, gc:Bool, keep = 0):Int {
 		if (gc) spill(keep);
-		store(addr(spAddr), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
-		var r = call(addr(Lib.sym(name)), args, tys, ret);
+		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
+		var r = call(rtHelper(name), args, tys, ret);
 		if (gc) reload(keep);
 		return r;
 	}
@@ -548,7 +690,7 @@ class Jit {
 		return r;
 	}
 
-	inline function constWord(ci:Int):Int return load(addr(rootAddr(rootConst(ci))), 0, Opt.MCallOnly);
+	inline function constWord(ci:Int):Int return load(rtRoot(rootConst(ci)), 0, Opt.MCallOnly);
 
 	function key(ci:Int):String {
 		var c:Dynamic = fn.code.consts[ci];
@@ -567,7 +709,15 @@ class Jit {
 	// in the version of each outcome. False where the budget is spent.
 	function refine(s:Int):Bool {
 		if (kind[s] != K.WORD || nvers + 3 > budget) return false;
+		// (not where this pc has its specializations already: the generic path)
+		if (policy != 0) {
+			var list = vers.get(pc);
+			if (list != null && specs(list) >= verCap) return false;
+		}
 		var w = val[s];
+		// (an int the likely outcome: the others cold, so that at loop headers they
+		// widen the int version rather than take specializations of their own)
+		var c = policy != 0;
 		split(cmp(CUGe, w, i64(INT_TAG)), isInt -> {
 			if (isInt) {
 				set(s, K.INT, op1(Trunc, I32, w));
@@ -579,7 +729,7 @@ class Jit {
 					goto(pc, true);
 				});
 			}
-		});
+		}, false, c);
 		return true;
 	}
 
@@ -637,6 +787,11 @@ class Jit {
 				if (cb == null || cb <= 0) ok = op2(And, I32, ok, op2(Or, I32, cmp(CNe, t, i32(0)), cmp(CGe, op2(Or, I32, va, vb), i32(0))));
 			} else {
 				t = op2(op == ADD ? Add : Sub, I32, va, vb);
+				if (truncated(next)) {
+					// (only ever ToInt32'd: the wrapped 32-bit result is that already)
+					push(K.INT, t);
+					return true;
+				}
 				if (cb != null && cb != 0x80000000) {
 					// (a constant: one comparison of the other operand)
 					var c = op == ADD ? cb : -cb;
@@ -670,6 +825,12 @@ class Jit {
 					case SAR: push(K.INT, op2(Sar, I32, ia, ib));
 					case _:
 						var r = op2(Shr, I32, ia, ib);
+						var cs = constOf(ib);
+						if (cs != null && cs & 31 != 0) {
+							// (a shift of at least 1: below 2^31)
+							push(K.INT, r);
+							return true;
+						}
 						two(cmp(CGe, r, i32(0)), small -> if (small) push(K.INT, r) else push(K.NUM, op1(I2F, F64, op1(ZExt, I64, r))));
 						return false;
 				}
@@ -692,11 +853,20 @@ class Jit {
 		var r = helper("jit2_binary", [i32(op), wa, wb], [I32, I64, I64], I64, true, pop);
 		sp -= pop;
 		check(r);
-		push(K.WORD, r);
+		// (whatever the operands: bitwise results are int32s, comparisons booleans)
+		if (policy != 0 && op >= AND && op <= SAR) push(K.INT, op1(Trunc, I32, r));
+		else if (policy != 0 && op >= LT && op != SHR) push(K.BOOL, cmp(CEq, r, i64(TRUE)));
+		else push(K.WORD, r);
 		return true;
 	}
 
 	// (an I32 constant's value, else null)
+	// the result at next is only ToInt32'd: `| 0` follows (push_num 0, or). An
+	// int32 sum or difference is exact in a double, so ToInt32 of the double is
+	// the 32-bit wrapped result.
+	function truncated(next:Int):Bool
+		return next + 2 < code.length && code[next] == B.push_num && fn.code.numConsts[code[next + 1]] == 0 && code[next + 2] == B.or;
+
 	function constOf(v:Int):Null<Int> {
 		var i = mf.vals[v];
 		return i.op == Const && i.ty == I32 ? i.imm : null;
@@ -713,7 +883,28 @@ class Jit {
 
 	function fop(op:Int, a:Int, b:Int):Int return op2(op == ADD ? FAdd : op == SUB ? FSub : op == MUL ? FMul : FDiv, F64, a, b);
 
-	function fmod(a:Int, b:Int):Int return helper("jit2_fmod", [a, b], [F64, F64], F64, false);
+	// a % b of doubles. Integers below 2^63 both (b neither 0 nor -1): their
+	// 64-bit remainder, exact, the sign the dividend's (a zero: the
+	// dividend's sign bit, so -0 for -0 and negatives); else the runtime's fmod
+	function fmod(a:Int, b:Int):Int {
+		var ia = op1(F2I, I64, a), ib = op1(F2I, I64, b);
+		var ok = op2(And, I32, cmp(FEq, op1(I2F, F64, ia), a), cmp(FEq, op1(I2F, F64, ib), b));
+		ok = op2(And, I32, ok, cmp(CUGt, op2(Add, I64, ib, i64(1)), i64(1)));
+		ok = op2(And, I32, ok, cmp(CNe, ia, i64((1 : I64) << 63)));
+		var fast = block(), slow = block(true), done = block();
+		br(ok, fast, slow);
+		cur = fast;
+		var r = op2(Rem, I64, ia, ib);
+		// (chosen as bits: hxmc's x64 selection lowers a double's Select to a GPR cmov)
+		var z = op2(And, I64, op1(FToBits, I64, a), i64((1 : I64) << 63)); // (0 of a's sign: -0 for -0 too)
+		var v1 = op1(BitsToF, F64, select(I64, cmp(CEq, r, i64(0)), z, op1(FToBits, I64, op1(I2F, F64, r))));
+		jmp(done);
+		cur = slow;
+		var v2 = helper("jit2_fmod", [a, b], [F64, F64], F64, false);
+		jmp(done);
+		cur = done;
+		return phi(F64, [v1, v2]);
+	}
 
 	// ToInt32 of a double: truncated to 64 bits, its low half (exact below 2^63;
 	// NaN, the infinities and the rest give 2^63's pattern: the runtime's)
@@ -772,7 +963,7 @@ class Jit {
 		ret(i64(HOLE));
 		cur = isFn;
 		var entry = load(f, Obj.W_ENTRY * 8, Opt.MField);
-		store(addr(spAddr), 0, op2(Add, I64, out, i64((2 + argcN) * 8)), Opt.MOther);
+		store(rtVar("sp"), 0, op2(Add, I64, out, i64((2 + argcN) * 8)), Opt.MOther);
 		var r = call(entry, [out, i32(argcN)], [I64, I32], I64);
 		check(r);
 		sp -= consumed;
@@ -825,6 +1016,11 @@ class Jit {
 			case B.set_loc_uninitialized:
 				set(a, K.WORD, i64(HOLE));
 			case B.inc_loc | B.dec_loc:
+				if (op == B.inc_loc && kind[a] == K.INT && idx[a]) {
+					set(a, K.INT, op2(Add, I32, val[a], i32(1)));
+					pc = next;
+					return true;
+				}
 				if (refine(a)) return false;
 				if (!isNumK(kind[a])) set(a, K.NUM, helper("jit2_to_number", [word(a)], [I64], F64, true));
 				push(kind[a], val[a]);
@@ -866,6 +1062,13 @@ class Jit {
 				}
 				if (o != EQ && o != NE && needNums(top(1), top(), o)) return false;
 				if (!arith(o, top(1), top(), 2, next, () -> {})) return false;
+			case B.pow:
+				// (Number::exponentiate, 6.1.6.1.3: operands made numbers first)
+				if (needNums(top(1), top(), MUL)) return false;
+				for (t in [top(1), top()]) if (!isNumK(kind[t])) set(t, K.NUM, helper("jit2_to_number", [word(t)], [I64], F64, true));
+				var r = helper("jit2_pow", [toF(kind[top(1)], val[top(1)]), toF(kind[top()], val[top()])], [F64, F64], F64, false);
+				sp -= 2;
+				push(K.NUM, r);
 			case B.neg | B.plus:
 				var t = top();
 				if (refine(t)) return false;
@@ -939,7 +1142,7 @@ class Jit {
 					set(s, kind[t], val[t]);
 				}
 			case B.get_var | B.get_var_undef:
-				var cell = addr(rootAddr(global(key(a))));
+				var cell = rtRoot(global(key(a)));
 				var v = load(cell, 0, Opt.MGlobal);
 				if (op == B.get_var) {
 					var bad = block(true), ok = block();
@@ -951,7 +1154,7 @@ class Jit {
 				} else v = select(I64, cmp(CEq, v, i64(HOLE)), i64(UNDEF), v);
 				push(K.WORD, v);
 			case B.put_var | B.put_var_init:
-				store(addr(rootAddr(global(key(a)))), 0, word(top()), Opt.MGlobal);
+				store(rtRoot(global(key(a))), 0, word(top()), Opt.MGlobal);
 				sp--;
 			case B.global_decl:
 				declare(fn.code.consts[a]);
@@ -1072,7 +1275,7 @@ class Jit {
 					case _: top();
 				};
 				var ov = o < 0 ? load(fp, 8, Opt.MFrame) : word(o);
-				getField(ov, ci, op == B.get_field || op == B.get_length, next);
+				getField(ov, op == B.get_loc_length ? "length" : key(ci), op == B.get_field || op == B.get_length, next);
 				return false;
 			case B.put_field | B.define_field:
 				putField(top(1), top(), a, op == B.define_field, next);
@@ -1162,8 +1365,8 @@ class Jit {
 		var prev = numeric ? -1 : load(o, off, Opt.MField);
 		store(o, off, v, Opt.MField);
 		if (numeric) return;
-		var ys = load(addr(youngStart), 0, Opt.MCallOnly);
-		var size = op2(Sub, I64, load(addr(youngEnd), 0, Opt.MCallOnly), ys);
+		var ys = load(rtVar("young_start"), 0, Opt.MCallOnly);
+		var size = op2(Sub, I64, load(rtVar("young_end"), 0, Opt.MCallOnly), ys);
 		var b1 = block(true), b2 = block(true), b3 = block(true), done = block();
 		br(cmp(CULt, op2(Sub, I64, v, ys), size), b1, done);
 		cur = b1;
@@ -1171,7 +1374,7 @@ class Jit {
 		cur = b2;
 		br(cmp(CULt, op2(Sub, I64, prev, ys), size), done, b3);
 		cur = b3;
-		call(addr(Lib.sym("hxmc_barrier_slow")), [o, op2(Add, I64, o, i64(off)), v, prev], [I64, I64, I64, I64], Void);
+		call(rtHelper("hxmc_barrier_slow"), [o, op2(Add, I64, o, i64(off)), v, prev], [I64, I64, I64, I64], Void);
 		jmp(done);
 		cur = done;
 	}
@@ -1194,7 +1397,7 @@ class Jit {
 	function str(name:String):Int {
 		var r = strRoots.get(name);
 		if (r == null) strRoots.set(name, r = root(W.str(name)));
-		return load(addr(rootAddr(r)), 0, Opt.MCallOnly);
+		return load(rtRoot(r), 0, Opt.MCallOnly);
 	}
 
 	// an inline cache: words in the roots area (index), filled by the runtime on a miss
@@ -1207,9 +1410,8 @@ class Jit {
 	// o.key: an own property or one of a prototype's where the cache has o's
 	// shape; else the runtime's, which fills the cache. The object popped where
 	// replace, the value pushed, then on to next.
-	function getField(ov:Int, ci:Int, replace:Bool, next:Int) {
-		var at = ic(4), icp = addr(rootAddr(at));
-		var name = key(ci);
+	function getField(ov:Int, name:String, replace:Bool, next:Int) {
+		var at = ic(4), icp = rtRoot(at);
 		var slow = block(true), hit = block(), own = block(), proto = block(), proto2 = block(), isObj = block(), same = block();
 		var st = save();
 		ifObject(ov, isObj, slow);
@@ -1223,7 +1425,7 @@ class Jit {
 		var v1 = load(op2(Add, I64, ov, off), 0, Opt.MField);
 		jmp(hit);
 		cur = proto;
-		br(cmp(CEq, load(icp, 24, Opt.MCallOnly), load(addr(Obj.epochAddr), 0, Opt.MCallOnly)), proto2, slow);
+		br(cmp(CEq, load(icp, 24, Opt.MCallOnly), load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
 		cur = proto2;
 		var v2 = load(op2(Add, I64, holder, off), 0, Opt.MField);
 		jmp(hit);
@@ -1244,7 +1446,7 @@ class Jit {
 	// o.key = v (define: o kept, a literal's field): where the cache has o's shape,
 	// stored at the offset it has (after the new shape where it adds the property)
 	function putField(oS:Int, vS:Int, ci:Int, define:Bool, next:Int) {
-		var at = ic(4), icp = addr(rootAddr(at));
+		var at = ic(4), icp = rtRoot(at);
 		var name = key(ci);
 		var ov = word(oS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
 		var slow = block(true), isObj = block(), same = block(), add = block(), put = block();
@@ -1378,10 +1580,21 @@ class Jit {
 	// a comparison of slots a and b, the operands popped (pop), then a branch
 	function compare(kindOp:Int, a:Int, b:Int, pop:Int, jumpIf:Bool, target:Int, next:Int) {
 		var o = [LT, LE, GT, GE, SEQ, SNE][kindOp];
+		// (a local below an int32 where it holds: it can take 1 more. a < b, a <= c
+		// for a constant c below the maximum, b > a)
+		var lo = -1;
+		if (policy != 0 && pop < 2 && kind[a] == K.INT && kind[b] == K.INT) {
+			var cb = constOf(val[b]);
+			if (o == LT || (o == LE && cb != null && cb < 0x7FFFFFFF)) lo = a;
+			else if (o == GT && pop == 0) lo = b;
+		}
 		var k = () -> {
 			var c = truth(top());
 			sp--;
-			branch(c, jumpIf, target, next);
+			split(c, t -> {
+				if (t && lo >= 0) idx[lo] = true;
+				goto(t == jumpIf ? target : next);
+			});
 		};
 		arith(o, a, b, pop, next, k);
 	}
