@@ -37,3 +37,16 @@ var counter = 0;
 class Counted { constructor() { counter++; } }
 for (var j = 0; j < 100; j++) new Counted();
 console.log(counter);
+
+// new.target, and class constructors called without new
+function NT() { return new.target === NT; }
+console.log(new NT() instanceof NT, NT());
+class K { constructor() { this.nt = new.target === K; } }
+class K2 extends K { }
+console.log(new K().nt, new K2().nt);
+try { Counted(); } catch (e) { console.log(e instanceof TypeError, counter); }
+try { D1(1, 2); } catch (e) { console.log(e instanceof TypeError); }
+class Nul extends null { }
+console.log(typeof Nul);
+function defaults(a = 1, ...r) { return a + r.length; }
+console.log(defaults(), defaults(5, 6, 7));

@@ -125,8 +125,11 @@ class Obj {
 	// a plain object of prototype proto (an object or null)
 	public static function newWithProto(proto:W):W {
 		if (Obj.isObj(proto)) return alloc(rootFor(proto));
-		return alloc(new Shape(OBJECT, special(NULL), [], 2, 6));
+		if (nullRoot == null) nullRoot = new Shape(OBJECT, special(NULL), [], 2, 6);
+		return alloc(nullRoot);
 	}
+
+	static var nullRoot:Null<Shape>;
 
 	// the shape of a plain object whose prototype is proto (an object)
 	public static function rootFor(proto:W):Shape {

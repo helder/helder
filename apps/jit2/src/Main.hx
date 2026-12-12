@@ -99,6 +99,8 @@ class Main {
 		var fp = Mem.tlsGet("rt_sp");
 		Mem.setI64(fp, 0, f.bits());
 		Mem.setI64(fp, 8, UNDEF);
+		Mem.setI64(fp, 16, UNDEF); // (new.target)
+		Mem.tlsSet("rt_sp", fp.add(24));
 		var r = CCall.c2(Ptr.ofI64(Mem.getI64(f.ptr(), Obj.W_ENTRY * 8)), fp, 0);
 		Mem.tlsSet("rt_sp", fp);
 		return r;

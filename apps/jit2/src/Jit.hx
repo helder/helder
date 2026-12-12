@@ -126,6 +126,7 @@ class Jit {
 	var pcold = false; // (the code is on a cold path, for version())
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
+	var ntSlot = -1; // (a local holding new.target, or -1)
 
 	function new(fn:Fn) {
 		this.fn = fn;
@@ -136,9 +137,12 @@ class Jit {
 		var at = 0;
 		while (at < code.length) {
 			if (code[at] == B.init_ctor || code[at] == B.rest) argsSlot = nloc;
+			if (code[at] == B.check_ctor || code[at] == B.init_ctor || (code[at] == B.special_object && code[at + 1] == 2)) ntSlot = 1;
 			at += 1 + B.SIZE[code[at]];
 		}
 		if (argsSlot >= 0) nloc++;
+		// (new.target, from the word after the call's arguments: a hidden local)
+		if (ntSlot >= 0) ntSlot = nloc++;
 		frameWords = 2 + nloc + fn.code.maxStack;
 	}
 
@@ -585,6 +589,8 @@ class Jit {
 			check(args);
 			set(argsSlot, K.REF, args);
 		}
+		if (ntSlot >= 0)
+			set(ntSlot, K.WORD, load(op2(Add, I64, fp, op2(Shl, I64, op1(ZExt, I64, argc), i64(3))), 16, Opt.MFrame));
 		goto(0);
 		while (work.length > 0) {
 			// (hot versions first: they claim the loop headers' specializations)
@@ -649,6 +655,8 @@ class Jit {
 				var at = pcs[k], op = code[at], out = new Vector<Bool>(nloc);
 				for (i in 0...nloc) out[i] = false;
 				for (s in succs(at)) for (i in 0...nloc) if (live[s][i]) out[i] = true;
+				if (argsSlot >= 0) out[argsSlot] = true;
+				if (ntSlot >= 0) out[ntSlot] = true;
 				var a = code[at + 1], b = code[at + 2];
 				switch op {
 					case B.put_loc | B.set_loc | B.put_loc_check_init | B.set_loc_uninitialized | B.new_cell_uninit:
@@ -718,6 +726,15 @@ class Jit {
 	// mark on the stack, its handler given the stack below the mark and the
 	// exception in the mark's place (the pending one cleared); else returned
 	// to the caller as HOLE. The state is kept for the code after.
+	// a helper that sets the pending exception (and may collect), then the
+	// throw; the state after it unchanged (the throw path's spills its own)
+	function throwing(name:String, args:Array<Int>, tys:Array<MTy>) {
+		var st = save();
+		helper(name, args, tys, I64, true);
+		raise();
+		restore(st);
+	}
+
 	function raise() {
 		var m = -1;
 		for (s in nloc...nloc + sp) if (K.isMark(kind[s])) m = s;
@@ -999,7 +1016,7 @@ class Jit {
 	}
 
 	// ---- calls: the callee's frame after this one's
-	function callJs(argcN:Int, fnSlot:Int, thisV:Int) {
+	function callJs(argcN:Int, fnSlot:Int, thisV:Int, nt = -1) {
 		var out = op2(Add, I64, fp, i64(frameWords * 8));
 		var f = word(fnSlot);
 		var args = [for (i in 0...argcN) word(top(argcN - 1 - i))];
@@ -1008,6 +1025,8 @@ class Jit {
 		store(out, 0, f, Opt.MFrame);
 		store(out, 8, thisV, Opt.MFrame);
 		for (i in 0...argcN) store(out, (2 + i) * 8, args[i], Opt.MFrame);
+		// (new.target after the arguments: undefined but for [[Construct]])
+		store(out, (2 + argcN) * 8, nt < 0 ? i64(UNDEF) : nt, Opt.MFrame);
 		// (a function object: a reference to slots whose shape's class is FUNCTION)
 		var notFn = block(true), isRef = block(), isObj = block(), isFn = block();
 		br(cmp(CULt, op2(Sub, I64, f, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), isRef, notFn);
@@ -1016,11 +1035,10 @@ class Jit {
 		cur = isObj;
 		br(cmp(CEq, op2(And, I32, op2(Shr, I32, load(f, 0, Opt.MField, I32, 4), i32(24)), i32(0xFF)), i32(Obj.FUNCTION)), isFn, notFn);
 		cur = notFn;
-		helper("jit2_not_callable", [f], [I64], I64, false);
-		raise();
+		throwing("jit2_not_callable", [f], [I64]);
 		cur = isFn;
 		var entry = load(f, Obj.W_ENTRY * 8, Opt.MField);
-		store(rtVar("sp"), 0, op2(Add, I64, out, i64((2 + argcN) * 8)), Opt.MOther);
+		store(rtVar("sp"), 0, op2(Add, I64, out, i64((3 + argcN) * 8)), Opt.MOther);
 		var r = call(entry, [out, i32(argcN)], [I64, I32], I64);
 		check(r);
 		sp -= consumed;
@@ -1205,8 +1223,7 @@ class Jit {
 					var bad = block(true), ok = block();
 					br(cmp(CEq, v, i64(HOLE)), bad, ok);
 					cur = bad;
-					helper("jit2_not_defined", [str(key(a))], [I64], I64, false);
-					raise();
+					throwing("jit2_not_defined", [str(key(a))], [I64]);
 					cur = ok;
 				} else v = select(I64, cmp(CEq, v, i64(HOLE)), i64(UNDEF), v);
 				push(K.WORD, v);
@@ -1224,6 +1241,7 @@ class Jit {
 			case B.define_class:
 				// [parent, code] -> [constructor, prototype]; the code a constant
 				if (code[pc - 2] != B.push_const) throw "unsupported: a class whose code is not a constant";
+				if (!Std.isOfType(fn.code.consts[code[pc - 1]], Code)) throw "unsupported: a class whose code is not a constant";
 				var c:Code = fn.code.consts[code[pc - 1]];
 				var f = new Fn(c);
 				push(K.WORD, envFor(c));
@@ -1235,15 +1253,14 @@ class Jit {
 				set(top(), K.REF, p);
 			case B.define_method:
 				// [obj, fn] -> [obj]
+				if (code[pc + 2] & 3 != 0) throw "unsupported: getters and setters";
 				var r = helper("jit2_define_method", [word(top(1)), str(key(a)), word(top()), i32(code[pc + 2])], [I64, I64, I64, I32], I64, true, 1);
 				check(r);
 				sp--;
 			case B.special_object:
 				switch a {
 					case 1: push(K.REF, load(fp, 0, Opt.MFrame));
-					case 2:
-						if (!fn.code.isDerivedClassConstructor) throw "unsupported: new.target outside derived constructors";
-						push(K.WORD, load(fp, 8, Opt.MFrame));
+					case 2: push(K.WORD, word(ntSlot));
 					case 3: push(K.WORD, load(load(fp, 0, Opt.MFrame), Obj.W_HOME * 8, Opt.MField));
 					case _: throw "unsupported: arguments";
 				}
@@ -1254,7 +1271,7 @@ class Jit {
 				var t = top();
 				set(t, K.WORD, helper("jit2_get_super", [word(t)], [I64], I64, false));
 			case B.init_ctor:
-				var r = helper("jit2_init_ctor", [fp, word(argsSlot)], [I64, I64], I64, true);
+				var r = helper("jit2_init_ctor", [fp, word(argsSlot), word(ntSlot)], [I64, I64, I64], I64, true);
 				check(r);
 				push(K.REF, r);
 			case B.set_name:
@@ -1383,7 +1400,7 @@ class Jit {
 				var fnSlot = top(a + 1);
 				var thisV = helper("jit2_new_this", [word(fnSlot), word(fnSlot + 1)], [I64, I64], I64, true);
 				check(thisV);
-				callJs(a, fnSlot, thisV);
+				callJs(a, fnSlot, thisV, word(fnSlot + 1));
 				// (an object the constructor returned, else the new one: in its frame, where collections updated it)
 				var r = val[top()];
 				var obj = load(op2(Add, I64, fp, i64(frameWords * 8)), 8, Opt.MFrame);
@@ -1392,8 +1409,7 @@ class Jit {
 				var t = top();
 				set(t, K.WORD, helper("jit2_typeof", [word(t)], [I64], I64, false));
 			case B.throw_:
-				helper("jit2_throw", [word(top())], [I64], I64, false);
-				raise();
+				throwing("jit2_throw", [word(top())], [I64]);
 				return false;
 			case B.is_undefined_or_null:
 				var t = top(), w = word(t);
@@ -1435,6 +1451,12 @@ class Jit {
 				goto(k - K.RET);
 				return false;
 			case B.check_ctor:
+				// (a class constructor called without new: TypeError)
+				var bad = block(true), ok = block();
+				br(cmp(CEq, word(ntSlot), i64(UNDEF)), bad, ok);
+				cur = bad;
+				throwing("jit2_not_ctor", [load(fp, 0, Opt.MFrame)], [I64]);
+				cur = ok;
 
 			default:
 				throw "unsupported op " + B.NAMES[op] + " in " + fn.code.name;
@@ -1474,8 +1496,7 @@ class Jit {
 		var bad = block(true), ok = block();
 		br(cmp(CEq, v, i64(HOLE)), bad, ok);
 		cur = bad;
-		helper("jit2_uninit", [], [], I64, false);
-		raise();
+		throwing("jit2_uninit", [], []);
 		cur = ok;
 	}
 
@@ -1681,8 +1702,7 @@ class Jit {
 		var bad = block(true), ok = block();
 		br(cmp(CEq, val[l], i64(HOLE)), bad, ok);
 		cur = bad;
-		helper("jit2_uninit", [], [], I64, false);
-		raise();
+		throwing("jit2_uninit", [], []);
 		cur = ok;
 		return true;
 	}

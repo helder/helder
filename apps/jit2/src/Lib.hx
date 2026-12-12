@@ -60,6 +60,7 @@ class Lib {
 		syms.set("jit2_define_class", Mem.sym("jit2_define_class"));
 		syms.set("jit2_init_ctor", Mem.sym("jit2_init_ctor"));
 		syms.set("jit2_args", Mem.sym("jit2_args"));
+		syms.set("jit2_not_ctor", Mem.sym("jit2_not_ctor"));
 		syms.set("jit2_rest", Mem.sym("jit2_rest"));
 		syms.set("jit2_error", Mem.sym("jit2_error"));
 		syms.set("jit2_to_string", Mem.sym("jit2_to_string"));
@@ -234,7 +235,9 @@ class Lib {
 	static function newThisW(fw:W, ntw:W):I64 {
 		if (!Obj.isFn(fw)) return error("TypeError", toStr(fw) + " is not a constructor");
 		var fi = Mem.getI32(fw.ptr(), Obj.W_FN * 8);
-		if (fi >= 0 && Jit.Fn.all[fi].code.isDerivedClassConstructor) return ntw.bits();
+		// (a derived constructor's this: none until super() returns)
+		if (fi >= 0 && Jit.Fn.all[fi].code.isDerivedClassConstructor) return UNDEF;
+		if (!Obj.isObj(ntw)) return error("TypeError", toStr(ntw) + " is not a constructor");
 		var p = Obj.getProp(ntw, "prototype");
 		if (!Obj.isObj(p)) p = Obj.objectProto;
 		return Obj.alloc(Obj.rootFor(p)).bits();
@@ -243,14 +246,16 @@ class Lib {
 	// ---- calls into compiled code from the runtime: a frame at the shadow
 	// stack's top (the callee publishes its own top before anything collects)
 
-	public static function callFn(f:W, self:W, args:Array<W>):I64 {
+	public static function callFn(f:W, self:W, args:Array<W>, ?nt:W):I64 {
 		if (!Obj.isFn(f)) return error("TypeError", toStr(f) + " is not a function");
 		var fp = Mem.tlsGet("rt_sp");
 		Mem.setI64(fp, 0, f.bits());
 		Mem.setI64(fp, 8, self.bits());
 		for (i in 0...args.length) Mem.setI64(fp, (2 + i) * 8, args[i].bits());
+		// (new.target after the arguments: undefined but for [[Construct]])
+		Mem.setI64(fp, (2 + args.length) * 8, nt == null ? UNDEF : nt.bits());
 		// (the frame below the top, where collections find and update it)
-		Mem.tlsSet("rt_sp", fp.add((2 + args.length) * 8));
+		Mem.tlsSet("rt_sp", fp.add((3 + args.length) * 8));
 		var r = CCall.c2(Ptr.ofI64(Mem.getI64(f.ptr(), Obj.W_ENTRY * 8)), fp, args.length);
 		Mem.tlsSet("rt_sp", fp);
 		return r;
@@ -260,21 +265,21 @@ class Lib {
 	public static function construct(f:W, args:Array<W>, nt:W):I64 {
 		var t = W.of(newThisW(f, nt));
 		if (is(t, HOLE)) return HOLE;
-		var r = W.of(callFn(f, t, args));
+		var r = W.of(callFn(f, t, args, nt));
 		if (is(r, HOLE)) return HOLE;
 		return (Obj.isObj(r) ? r : t).bits();
 	}
 
 	// a derived class's implicit constructor (init_ctor): its parent constructed
-	// with the call's arguments and new.target (fp[1] in a derived constructor)
+	// with the call's arguments and new.target
 	@:keep @:hxmc.export("jit2_init_ctor")
-	static function initCtor(fp:I64, argv:I64):I64 {
+	static function initCtor(fp:I64, argv:I64, newTarget:I64):I64 {
 		var p = Ptr.ofI64(fp);
 		var callee = W.of(Mem.getI64(p, 0));
 		var av = W.of(argv);
 		var parent = Obj.shapeOf(callee).proto;
 		if (!Obj.isFn(parent)) return error("TypeError", "Super constructor " + toStr(parent) + " of anonymous class is not a constructor");
-		var nt = W.of(Mem.getI64(p, 8));
+		var nt = W.of(newTarget);
 		var args = [for (i in 0...Obj.arrayLength(av)) Obj.elem(av, i)];
 		return construct(parent, args, nt);
 	}
@@ -320,6 +325,9 @@ class Lib {
 		Obj.setProp(ow, k, fw);
 		return TRUE;
 	}
+
+	@:keep @:hxmc.export("jit2_not_ctor")
+	static function notCtor(f:I64):I64 return error("TypeError", "Class constructor cannot be invoked without 'new'");
 
 	@:keep @:hxmc.export("jit2_get_super")
 	static function getSuper(o:I64):I64 {
