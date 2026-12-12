@@ -1420,6 +1420,9 @@ class MirJit {
 	static function atomicPc(b:Code, st:I64):Int {
 		if (st > -ATOMIC) return -1;
 		var pc = (-st - ATOMIC).toInt();
+		// (one after an op: that op's pc)
+		var past = b.code.length + 2 * b.argCount;
+		if (pc >= past && pc < past + b.code.length) return pc - past;
 		return pc < b.code.length ? pc : -1;
 	}
 
@@ -2399,7 +2402,13 @@ class MirJit {
 				p = next;
 			}
 		}
-		for (i in 0...lc) if (locTy[i] == TY_UNK) locTy[i] = TY_NUM;
+		// (an argument nothing the code compiles takes a kind for (one only code left out reads): a ref, as passed, a number
+		// boxed, no guard at entry to bail at)
+		var anyArg = new Vector<Bool>(lc);
+		for (i in 0...lc) if (locTy[i] == TY_UNK) {
+			anyArg[i] = i < b.argCount;
+			locTy[i] = anyArg[i] ? TY_REF : TY_NUM;
+		}
 		function wantRefArrayEl(nextPc:Int, spAfter:Int):Bool {
 			if (nextPc >= len) return false;
 			switch code[nextPc] {
@@ -2763,7 +2772,7 @@ class MirJit {
 			else for (i in 0...argc) {
 				var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
 				var isRef = locTy[i] == TY_REF;
-				entryVals[i] = isRef && flipped(b, len + argc + i) ? refOrBoxed(tag, i, mf.newBlock()) : guarded(tag, i, mf.newBlock(), isRef ? len + argc + i : len + i);
+				entryVals[i] = isRef && (anyArg[i] || flipped(b, len + argc + i)) ? refOrBoxed(tag, i, mf.newBlock()) : guarded(tag, i, mf.newBlock(), isRef ? len + argc + i : len + i);
 			}
 			for (i in 0...lc) if (entryVals[i] < 0) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
 			for (i in 0...ms) {
