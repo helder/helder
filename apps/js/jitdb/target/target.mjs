@@ -3,7 +3,8 @@
 // would emit for a hot part of a corpus program, written by hand, next to
 // what V8 (at each tier) and helder-js execute for the same work on the same
 // input. Steady instructions per unit of work (a token, ...), from callgrind,
-// main thread only: (Ir at LONG rounds - Ir at SHORT) / (LONG - SHORT) / units.
+// main thread only: (Ir at LONG rounds - Ir at SHORT) / (LONG - SHORT) / units (a kernel's own rounds where
+// its engines tier up later).
 //
 //   node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=c-baseline,c-opt,hxmc-opt,v8-sparkplug,...,helder]
 import {spawnSync} from 'node:child_process'
@@ -101,6 +102,8 @@ export function work(input) {
   return n + ':' + s.length + ':' + s.charCodeAt(s.length >> 1)
 }`
     },
+    // (V8 tiers its larger functions up later than acorn's)
+    rounds: [20, 40],
     c: 'react-cells.c',
     hx: 'ReactCells.hx'
   }
@@ -117,7 +120,7 @@ function reactDom(names) {
   }).join('\n')
 }
 
-async function prepare(name) {
+async function prepare(name, engines) {
   const k = KERNELS[name]
   fs.mkdirSync(DIR, {recursive: true})
   const input = path.join(DIR, `${name}.txt`)
@@ -137,7 +140,8 @@ globalThis.__jitdb = n => {
   run('bun', ['build', path.join(src, `target-${name}.mjs`), '--format=esm', '--target=browser', `--outfile=${bundled}`,
     // (as a site ships it: React and the rest pick their production builds)
     "--define", "process.env.NODE_ENV=\"production\""], {cwd: NPM})
-  for (const n of [SHORT, LONG]) fs.writeFileSync(path.join(DIR, `${name}.${n}.mjs`), fs.readFileSync(bundled, 'utf8') + `__jitdb(${n});\n`)
+  const rounds = k.rounds ?? [SHORT, LONG]
+  for (const n of rounds) fs.writeFileSync(path.join(DIR, `${name}.${n}.mjs`), fs.readFileSync(bundled, 'utf8') + `__jitdb(${n});\n`)
   // (the C side, as each tier would emit it: TIER 1 baseline, every access through its side-table inline
   // cache; TIER 2 optimizing, feedback's shapes and slots as constants. -O2 with no vectorizing a JIT wouldn't do.)
   const exe = {}
@@ -146,7 +150,7 @@ globalThis.__jitdb = n => {
     run('cc', ['-O2', '-fno-tree-vectorize', `-DTIER=${tier}`, '-o', exe[e], path.join(HERE, k.c)])
   }
   // (the optimizing tier again, in Haxe on raw memory, compiled by hxmc: what hxmc's back end makes of it)
-  if (k.hx && fs.existsSync(path.join(HERE, k.hx))) {
+  if (k.hx && engines.includes('hxmc-opt') && fs.existsSync(path.join(HERE, k.hx))) {
     exe['hxmc-opt'] = path.join(DIR, `${name}-hxmc-opt`)
     // HXMC_BIN: a compiler built from the hxmc submodule (hxmc/bin/hxmc/hxmc), else npm's
     let cmd = [process.execPath, path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')], env = process.env
@@ -160,7 +164,7 @@ globalThis.__jitdb = n => {
     run(cmd[0], [...cmd.slice(1), '-cp', HERE, '-main', path.basename(k.hx, '.hx'),
       '-dce', 'full', '-D', 'hxmc.libc=glibc', '--custom-target', `hxmc=${exe['hxmc-opt']}`], {cwd: ROOT, env})
   }
-  return {input, exe}
+  return {input, exe, rounds}
 }
 
 // main thread's instructions
@@ -177,8 +181,8 @@ function mainIr(outBase, pid) {
 }
 
 function measure(engine, name, files, work) {
-  const res = {}
-  for (const n of [SHORT, LONG]) {
+  const res = {}, [short, long] = files.rounds
+  for (const n of [short, long]) {
     const base = path.join(work, `${engine}-${name}-${n}`)
     const js = path.join(DIR, `${name}.${n}.mjs`)
     let r
@@ -188,12 +192,15 @@ function measure(engine, name, files, work) {
     const line = r.stdout.trim().split('\n').pop()
     res[n] = {ir: mainIr(base, r.pid), line}
   }
-  const [, , , out] = res[LONG].line.split(' ')
+  const [, , , out] = res[long].line.split(' ')
   const units = Number(out.split(':')[0])
-  return {engine, line: res[LONG].line, units, perUnit: (res[LONG].ir - res[SHORT].ir) / (LONG - SHORT) / units}
+  return {engine, line: res[long].line, units, perUnit: (res[long].ir - res[short].ir) / (long - short) / units}
 }
 
-const V8_FLAGS = {v8: [], 'v8-sparkplug': ['--max-opt=1'], 'v8-maglev': ['--max-opt=2']}
+// (compiles on the main thread: under valgrind the compile threads hardly run, and a tier's code would land
+// inside the rounds measured, or not at all; done this way they come in the warm-up rounds)
+const V8_SYNC = ['--no-concurrent-recompilation', '--no-concurrent-sparkplug']
+const V8_FLAGS = {v8: V8_SYNC, 'v8-sparkplug': [...V8_SYNC, '--max-opt=1'], 'v8-maglev': [...V8_SYNC, '--max-opt=2']}
 
 if (import.meta.main ?? process.argv[1] == import.meta.filename) {
   const arg = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.split('=')[1] ?? d
@@ -204,7 +211,7 @@ if (import.meta.main ?? process.argv[1] == import.meta.filename) {
   installNode()
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'jitdb-target-'))
   for (const name of kernels) {
-    const files = await prepare(name)
+    const files = await prepare(name, engines)
     console.log(`\n## ${name}: steady instructions per unit\n\n| engine | per unit | vs v8 | output |\n|---|---:|---:|---|`)
     const rows = engines.map(e => { const r = measure(e, name, files, work); console.error(`${e}: ${r.perUnit.toFixed(1)}`); return r })
     const v8 = rows.find(r => r.engine == 'v8')?.perUnit
