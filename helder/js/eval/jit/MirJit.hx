@@ -141,6 +141,10 @@ class MirJit {
 	static inline var TY_UNK = 0;
 	static inline var TY_NUM = 1;
 	static inline var TY_REF = 2;
+	// (a join's operand stack slot, as prepare's stkAt has it)
+	static inline var STK_REF = 1;
+	static inline var STK_NUM = 2;
+	static inline var STK_BOX = 3;
 
 	// Off-heap execution context (128 bytes) passed as param 4 (`ctx`) to every compiled MIR function:
 	//   [+0]  selfPtr:Ptr
@@ -1123,6 +1127,7 @@ class MirJit {
 	// (an element read bails out of bounds too: it flips only when the array holds the other kind)
 	static function flip(comp:MirCompiled, f:Frame, b:Code, pc:Int, sp:Int, after:Bool):Void {
 		var op = b.code[pc];
+		if (!after && b.mirUnboxAt != null && b.mirUnboxAt.indexOf(pc) >= 0) joinBoxes(comp, f, b, pc, sp);
 		if (after) {
 			// (a ref put in a local taken for a number: the local a ref the next time, as put_loc's own bail's)
 			if (!(op == JsOp.put_loc || op == JsOp.put_loc_check || op == JsOp.put_loc_check_init || op == JsOp.set_loc)
@@ -1158,6 +1163,29 @@ class MirJit {
 				return;
 		}
 		learn(comp, b, pc);
+	}
+
+	// (a bail where the block ends, at the jump or the join it falls into, that unboxed what its joins take: those
+	// a reference holds the next time, references, their numbers boxed)
+	static function joinBoxes(comp:MirCompiled, f:Frame, b:Code, pc:Int, sp:Int):Void {
+		var code = b.code, op = code[pc], next = pc + 1 + JsOp.SIZE[op];
+		var to = switch op {
+			case JsOp.goto_: [code[pc + 1]];
+			case JsOp.if_false | JsOp.if_true: [code[pc + 1], next];
+			case JsOp.cmp_jump: [code[pc + 3], next];
+			case JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump: [code[pc + 5], next];
+			case _: [pc];
+		}
+		var kept = switch op {
+			case JsOp.if_false | JsOp.if_true: sp - 1;
+			case JsOp.cmp_jump: sp - 2;
+			case _: sp;
+		}
+		for (k in 0...kept) {
+			var i = f.base + b.localCount + k;
+			if (Slots.tags[i] || helder.js.Kind.number(f.S[i])) continue;
+			for (t in to) learn(comp, b, JOIN_BOX - (t * 128 + k));
+		}
 	}
 
 	// (a bail at pc learned: the other guess there the next time)
@@ -1210,6 +1238,9 @@ class MirJit {
 	static inline var LOCAL_REF = -(1 << 24);
 	// (an element read that found no array or typed array, a key on an object: ELEM_SLOW - pc, through Haxe the next time)
 	static inline var ELEM_SLOW = -(1 << 26);
+	// (a join's stack slot k at pc that a bail found a reference that is no number going to, where the compile unboxed it:
+	// JOIN_BOX - (pc * 128 + k), a reference its numbers are boxed into the next time)
+	static inline var JOIN_BOX = -(1 << 28);
 	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
 	static inline var BODY_OBJ = 0x100;
 	static inline var BODY_STEP = 0x200;
@@ -1380,15 +1411,35 @@ class MirJit {
 	static var osrAt = -1;
 
 	// Lower Def.Code + warm Site feedback to speculative SSA MIR, on the main thread.
-	// (refStk: operand stack slots a block ends holding a reference in, found by a try before: their variables
-	// references, ternary results under an object being built or called)
-	static function prepare(b:Code, ?refStk:Array<Int>, body = false, ?numStk:Array<Int>):Null<MirJob> {
+	// (stkAt: what a try before found a join's operand stack slot to hold, by `pc * 128 + slot`: STK_REF a reference
+	// (a ternary's result under an object being built or called), STK_NUM a number its references are unboxed into,
+	// STK_BOX a reference its numbers are boxed into; none a number)
+	static function prepare(b:Code, ?stkAt:Map<Int, Int>, body = false, tries = 0):Null<MirJob> {
 		if (!enabled || !JitMem.isAvailable()) return null;
 		var abi = hostAbi();
 		if (abi == null) return null;
 		if (!(JitMem.isArm64() ? SlotsJit.init() : JitRt.init()) || !ensureCtx()) return null;
 		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return rej('${JitTrace.name(b)}:kind');
 		var code = b.code;
+		// (the joins bails found references that are no numbers going to: references)
+		if (tries == 0 && b.mirFlips != null) for (x in b.mirFlips) if (x <= JOIN_BOX && x > JOIN_BOX - (1 << 27)) {
+			if (stkAt == null) stkAt = new Map();
+			stkAt.set(JOIN_BOX - x, STK_BOX);
+		}
+		// (where this compile unboxes a join's references: the jump, or the join a block falls into)
+		// (what this try found the joins to need: for the next, and for the joins this one lowers after)
+		var fixAt:Map<Int, Int> = null;
+		var unboxAt:Null<Array<Int>> = null;
+		function stkKind(pc:Int, k:Int):Int {
+			var m = fixAt ?? stkAt;
+			if (m == null) return 0;
+			var c = m.get(pc * 128 + k);
+			return c == null ? 0 : c;
+		}
+		function stkRef(pc:Int, k:Int):Bool {
+			var c = stkKind(pc, k);
+			return c == STK_REF || c == STK_BOX;
+		}
 		// (a function without a loop runs once a call: a body may be larger)
 		var most = (bodies || MOST) && !SlotsJit.codeHasLoop(b) ? MAX_BODY_LEN : MAX_LEN;
 		if (code == null || code.length == 0 || code.length > most) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
@@ -1615,8 +1666,6 @@ class MirJit {
 		}
 		var wl = [0];
 		spAt[0] = 0;
-		var stkTy = new Vector<Int>(ms + 4);
-		for (i in 0...stkTy.length) stkTy[i] = TY_UNK;
 
 		function setLocTy(s:Int, ty:Int):Bool {
 			if (s < 0 || s >= lc) return false;
@@ -1865,7 +1914,6 @@ class MirJit {
 					| JsOp.push_this: true;
 				case _: false;
 			}
-		var mixedJoin = false;
 		// (the op that pushed the value at stack position pos as op p sees it, in p's block: -1 when unknown)
 		var order = [for (p in 0...len) if (spAt[p] >= 0) p];
 		var orderAt = new Vector<Int>(len);
@@ -1974,7 +2022,7 @@ class MirJit {
 		function kindAt(s:Int):Int
 			return s >= 0 && s < lc && taKindOf[s] > 0 ? taKindOf[s] : 0;
 
-		// Per-block forward type inference for locals (never pollutes stkTy[sp] across unrelated PCs!)
+		// Per-block forward type inference for locals (a stack slot reset at each join)
 		var curStk = new Vector<Int>(ms + 4);
 		var changed = true;
 		var rounds = 0;
@@ -1985,7 +2033,7 @@ class MirJit {
 			while (p < len) {
 				if (spAt[p] < 0) { p++; continue; }
 				// (a join's slot a try before found a reference in: one, as a local it is put in, isCommonValidRange's ||)
-				if (isHeader[p]) for (i in 0...curStk.length) curStk[i] = refStk != null && refStk.indexOf(i) >= 0 ? TY_REF : TY_UNK;
+				if (isHeader[p]) for (i in 0...curStk.length) curStk[i] = stkRef(p, i) ? TY_REF : TY_UNK;
 				var op = code[p];
 				var sp = spAt[p];
 				var next = p + 1 + JsOp.SIZE[op];
@@ -2151,7 +2199,7 @@ class MirJit {
 		inline function wantRefNext(nextPc:Int, spAfter:Int, curIsRefVec:Vector<Bool>):Bool {
 			if (nextPc >= len) return true;
 			// (a join: as its slot is, a ref or a number, whichever way comes to it)
-			if (isHeader[nextPc] && spAfter >= 1) return stkTy[spAfter - 1] == TY_REF || refStk != null && refStk.indexOf(spAfter - 1) >= 0;
+			if (isHeader[nextPc] && spAfter >= 1) return stkRef(nextPc, spAfter - 1);
 			return switch code[nextPc] {
 				case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
 					locTy[code[nextPc + 1]] == TY_REF;
@@ -2167,7 +2215,7 @@ class MirJit {
 					false;
 				// (a ternary's arm into a join that holds a number: a call's result there read as one)
 				case JsOp.goto_ if (spAfter >= 1):
-					stkTy[spAfter - 1] == TY_REF || refStk != null && refStk.indexOf(spAfter - 1) >= 0;
+					stkRef(code[nextPc + 1], spAfter - 1);
 				case _:
 					true;
 			};
@@ -2381,10 +2429,25 @@ class MirJit {
 			}
 		}
 
-		var numVars = lc + ms;
+		// (a local's variable its slot's; an operand stack slot's two, lc + i its references and lc + ms + i its numbers,
+		// each join taking the one stkAt says)
+		var numVars = lc + 2 * ms;
 		var varTy = new Vector<MTy>(numVars);
 		for (i in 0...lc) varTy[i] = locTy[i] == TY_REF ? MTy.I64 : MTy.F64;
-		for (i in 0...ms) varTy[lc + i] = stkTy[i] == TY_REF || refStk != null && refStk.indexOf(i) >= 0 ? MTy.I64 : MTy.F64;
+		for (i in 0...ms) {
+			varTy[lc + i] = MTy.I64;
+			varTy[lc + ms + i] = MTy.F64;
+		}
+		inline function vv(s:Int, isRef:Bool):Int
+			return s < lc || isRef ? s : s + ms;
+		// (a reject that may come of a join's slot taken for the wrong kind: again with what this try found so far)
+		function refused(reason:String):Null<MirJob>
+			return fixAt != null && tries < 12 ? prepare(b, fixAt, body, tries + 1) : rej(reason);
+		function fix(pc:Int, k:Int, kind:Int):Void {
+			if (fixAt == null) fixAt = stkAt == null ? new Map() : stkAt.copy();
+			var key = pc * 128 + k, was = fixAt.get(key);
+			if (was == null || was < kind) fixAt.set(key, kind);
+		}
 
 		// Entry block: load parameters with type guards, initialize remaining locals
 		var cur = entry;
@@ -2427,7 +2490,10 @@ class MirJit {
 		var zeroF = f64Const(cur, 0.0);
 		var zeroP = i64Const(cur, 0);
 		for (i in argc...lc) if (entryVals[i] < 0) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
-		for (i in 0...ms) entryVals[lc + i] = varTy[lc + i] == MTy.I64 ? zeroP : zeroF;
+		for (i in 0...ms) {
+			entryVals[lc + i] = zeroP;
+			entryVals[lc + ms + i] = zeroF;
+		}
 		jmp(cur, pcToBlk.get(osr < 0 ? 0 : osr));
 
 		// Track cross-block variable reads for SsaReader
@@ -2447,7 +2513,12 @@ class MirJit {
 			for (i in 0...numVars) curVals[i] = -1;
 			var curIsRef = new Vector<Bool>(numVars);
 			for (i in 0...lc) curIsRef[i] = locTy[i] == TY_REF;
-			for (i in 0...ms) curIsRef[lc + i] = varTy[lc + i] == MTy.I64;
+			for (i in 0...ms) curIsRef[lc + i] = stkRef(startPc, i);
+			// (a stack value converted for a join that takes the other kind: that one, -1 none)
+			var altVals = new Vector<Int>(lc + ms);
+			for (i in 0...lc + ms) altVals[i] = -1;
+			// (the joins the block ends going to)
+			var succPcs:Array<Int> = [];
 			var slotKey = new Vector<Null<String>>(numVars);
 			// Optional cached I32 SSA value for intra-block bitwise chaining (eliminates I2F->F2I round-trips; Opt DCE drops dead I2F!)
 			var curI32 = new Vector<Int>(numVars);
@@ -2455,14 +2526,16 @@ class MirJit {
 
 			function readVar(v:Int):Int {
 				if (curVals[v] >= 0) return curVals[v];
-				var ph = emit(curB, Copy, varTy[v]);
-				blkReads.push({blk: startBlk, v: v, placeholder: ph});
+				var x = vv(v, curIsRef[v]);
+				var ph = emit(curB, Copy, varTy[x]);
+				blkReads.push({blk: startBlk, v: x, placeholder: ph});
 				curVals[v] = ph.id;
 				return ph.id;
 			}
 			inline function writeVar(v:Int, id:Int, isRef:Bool):Void {
 				curVals[v] = id;
 				curIsRef[v] = isRef;
+				if (v >= lc) altVals[v] = -1;
 				slotKey[v] = null;
 				curI32[v] = -1;
 			}
@@ -2571,10 +2644,10 @@ class MirJit {
 					if (curVals[s] >= 0) {
 						valId = curVals[s];
 					} else {
-						var ph = emit(bb, Copy, varTy[s]);
-						blkReads.push({blk: startBlk, v: s, placeholder: ph});
+						var x = vv(s, isR);
+						var ph = emit(bb, Copy, varTy[x]);
+						blkReads.push({blk: startBlk, v: x, placeholder: ph});
 						valId = ph.id;
-						isR = varTy[s] == MTy.I64;
 					}
 					if (isR) {
 						store(bb, bRefsPtr, valId, s * 8, 8, Opt.MFrame);
@@ -2714,33 +2787,47 @@ class MirJit {
 				return {blk: joinBlk, val: phi.id};
 			}
 
-			// (a block's stack values below `upto` that a join takes as numbers, numStk's: a reference unboxed, else a bail)
-			function unboxEnds(bailPc:Int, bailSp:Int, upto:Int, fall = false):Void {
-				if (numStk == null) return;
-				for (s in lc...upto) if (curVals[s] >= 0 && curIsRef[s] && varTy[s] == MTy.F64 && numStk.indexOf(s - lc) >= 0) {
-					// (a boolean or an object there, the slot another join's too: not a number, ever)
-					var q = producer(bailPc, s - lc);
-					if (q >= 0 && notNumber(code[q])) {
-						// (one the join only tests, as if_false or if_true first thing: its truth as 1 or 0, which the test
-						// and a bail before it take as they would the reference)
-						if (!testedOnly(bailPc, s - lc, fall)) {
-							mixedJoin = true;
-							return;
+			// (a block's stack values below `upto`, for the joins `to` it goes to that take the other kind: STK_NUM's a
+			// reference unboxed, else a bail; STK_BOX's a number boxed. What can't be is left for the block's end to
+			// find, and the next try to take)
+			function convertEnds(bailPc:Int, bailSp:Int, upto:Int, to:Array<Int>, fall = false):Void {
+				for (t in to) succPcs.push(t);
+				if (stkAt == null) return;
+				for (s in lc...upto) for (t in to) {
+					var c = stkKind(t, s - lc), wantR = c == STK_REF || c == STK_BOX;
+					if (wantR == curIsRef[s] || altVals[s] >= 0) continue;
+					if (c == STK_BOX) {
+						if (JitRt.youngTlsPtr.isNull()) continue;
+						var v = readVar(s);
+						// (no room in the young space: the jump again in the interpreter, as put_loc's box)
+						var young = makeBail(bailPc, bailSp, -1, true);
+						var bx = boxF64(curB, v, young == atomicBail(bailPc) ? youngFullBail() : young);
+						curB = bx.blk;
+						altVals[s] = bx.val;
+					} else if (c == STK_NUM) {
+						var v = readVar(s);
+						// (a boolean or an object there: not a number, ever)
+						var q = producer(bailPc, s - lc);
+						if (q >= 0 && notNumber(code[q])) {
+							// (one the join only tests, as if_false or if_true first thing: its truth as 1 or 0, which the test
+							// and a bail before it take as they would the reference)
+							if (!testedOnly(bailPc, s - lc, fall)) continue;
+							var yes = mf.newBlock(), no = mf.newBlock(), join = mf.newBlock();
+							refTruth(curB, v, yes, no, makeBail(bailPc, bailSp));
+							var one = f64Const(yes, 1.0), zero = f64Const(no, 0.0);
+							jmp(yes, join);
+							jmp(no, join);
+							var phi = emit(join, Phi, F64);
+							phi.args = Vector.fromArrayCopy([one, zero]);
+							curB = join;
+							altVals[s] = phi.id;
+							continue;
 						}
-						var yes = mf.newBlock(), no = mf.newBlock(), join = mf.newBlock();
-						refTruth(curB, curVals[s], yes, no, makeBail(bailPc, bailSp));
-						var one = f64Const(yes, 1.0), zero = f64Const(no, 0.0);
-						jmp(yes, join);
-						jmp(no, join);
-						var phi = emit(join, Phi, F64);
-						phi.args = Vector.fromArrayCopy([one, zero]);
-						curB = join;
-						writeVar(s, phi.id, false);
-						continue;
+						var r = unboxNum(curB, v, makeBail(bailPc, bailSp));
+						curB = r.blk;
+						altVals[s] = r.val;
+						if (unboxAt == null) unboxAt = [bailPc] else if (unboxAt.indexOf(bailPc) < 0) unboxAt.push(bailPc);
 					}
-					var r = unboxNum(curB, curVals[s], makeBail(bailPc, bailSp));
-					curB = r.blk;
-					writeVar(s, r.val, false);
 				}
 			}
 
@@ -3162,7 +3249,7 @@ class MirJit {
 			var exits = false;
 			while (p < len && !terminated) {
 				if (p != startPc && isHeader[p]) {
-					unboxEnds(p, sp, lc + sp, true);
+					convertEnds(p, sp, lc + sp, [p], true);
 					jmp(curB, pcToBlk.get(p));
 					terminated = true;
 					break;
@@ -3175,7 +3262,12 @@ class MirJit {
 					case JsOp.cmp_jump: sp - 2;
 					case _: -1;
 				}
-				if (kept >= 0) unboxEnds(p, sp, lc + kept);
+				if (kept >= 0) convertEnds(p, sp, lc + kept, switch op {
+					case JsOp.goto_: [code[p + 1]];
+					case JsOp.if_false | JsOp.if_true: [code[p + 1], next];
+					case JsOp.cmp_jump: [code[p + 3], next];
+					case _: [code[p + 5], next];
+				});
 				switch op {
 					case JsOp.set_loc_uninitialized | JsOp.nop:
 						// no-op
@@ -3312,7 +3404,7 @@ class MirJit {
 					case JsOp.to_object:
 						// (an object is itself: what destructuring reads from; anything else a bail, Lib.toObject's to box
 						// or throw)
-						if (!curIsRef[lc + sp - 1]) return rej('${JitTrace.name(b)}:to_object@$p');
+						if (!curIsRef[lc + sp - 1]) return refused('${JitTrace.name(b)}:to_object@$p');
 						curB = guardJsObj(curB, readVar(lc + sp - 1), makeBail(p, sp));
 					case JsOp.nip:
 						var v = readVar(lc + sp - 1);
@@ -5282,25 +5374,30 @@ class MirJit {
 				}
 				p = next;
 			}
-			if (mixedJoin) return rej('${JitTrace.name(b)}:blk_ty');
 			var endV = new Vector<Int>(numVars);
+			for (i in 0...numVars) endV[i] = -1;
 			var liveEnd = lc + sp;
-			for (i in 0...numVars) {
-				if (i < liveEnd && !exits) {
-					if (curVals[i] >= 0 && curIsRef[i] != (varTy[i] == MTy.I64)) {
-						var k = i - lc, forced = numStk != null && numStk.indexOf(k) >= 0;
-						if (curIsRef[i] && k >= 0 && !forced && (refStk == null || refStk.indexOf(k) < 0)) return prepare(b, (refStk ?? []).concat([k]), body, numStk);
-						// (a number one way and a reference another, a try before: a number, the reference unboxed where it ends)
-						if (!curIsRef[i] && k >= 0 && !forced) return prepare(b, (refStk ?? []).filter(x -> x != k), body, (numStk ?? []).concat([k]));
-						return rej('${JitTrace.name(b)}:blk_ty ' + i + (curIsRef[i] ? " ref" : " num") + " pc " + p);
-					}
-					endV[i] = curVals[i];
-				} else {
-					endV[i] = -1;
+			for (i in 0...lc) endV[i] = curVals[i];
+			if (!exits) for (i in lc...liveEnd) {
+				// (each join's slot of the kind it takes: a reference where it holds a number, STK_REF, a number where
+				// that holds a reference, STK_NUM, and a reference where it isn't one, STK_BOX)
+				var k = i - lc;
+				for (t in succPcs) {
+					var c = stkKind(t, k), wantR = c == STK_REF || c == STK_BOX;
+					if (wantR == curIsRef[i] || altVals[i] >= 0) continue;
+					if (c == STK_BOX) return rej('${JitTrace.name(b)}:blk_ty ' + k + " at " + t);
+					fix(t, k, c == 0 ? STK_REF : c == STK_REF ? STK_NUM : STK_BOX);
+				}
+				if (curVals[i] >= 0) {
+					endV[vv(i, curIsRef[i])] = curVals[i];
+					endV[vv(i, !curIsRef[i])] = altVals[i] >= 0 ? altVals[i] : curIsRef[i] ? zeroF : zeroP;
 				}
 			}
 			blkEnds.set(curB.id, endV);
 		}
+
+		// (joins that took the other kind of a slot than a block brought them: again, as found)
+		if (fixAt != null) return tries < 12 ? prepare(b, fixAt, body, tries + 1) : rej('${JitTrace.name(b)}:blk_ty');
 
 		// Pass 3: Resolve all cross-block variable reads using hxmc.Ssa.SsaReader (Braun et al.)!
 		var nb = mf.blocks.length;
@@ -5344,18 +5441,19 @@ class MirJit {
 		// call: its calls to compiled code direct (DNL), the rest a mir_call each. With 16, parse5 runs 17% faster than
 		// with none (its tokenizer's states compiled, called from _callState's), apps/js/bench and acorn as before)
 		var whole = !JitMem.isArm64() && (outCalls == 0 || code.length >= WHOLE_WORDS * outCalls);
-		if (hasGcCall && !loop && !body && !whole) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
+		if (hasGcCall && !loop && !body && !whole) return bodyAt ? prepare(b, stkAt, true) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
 		// bails all come before its first write)
-		if (hasSideEffect && !loop && lateBail && !body && !whole) return bodyAt ? prepare(b, refStk, true, numStk) : rej('${JitTrace.name(b)}:fx');
+		if (hasSideEffect && !loop && lateBail && !body && !whole) return bodyAt ? prepare(b, stkAt, true) : rej('${JitTrace.name(b)}:fx');
 		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
 		// (a loop's calls as a body's: through SlotsJit's stubs, not mir_call)
-		if (loopCalls > 0 && !body && bodies) return prepare(b, refStk, true, numStk);
+		if (loopCalls > 0 && !body && bodies) return prepare(b, stkAt, true);
 		if (bridged * CALL_WORDS + bridgedJs * JS_CALL_WORDS + steps * STEP_WORDS > code.length && !body)
 			return rej('${JitTrace.name(b)}:calls=${bridged}+${bridgedJs}js+${steps}steps');
 		b.mirRefEls = refEls;
+		b.mirUnboxAt = unboxAt;
 		// (a leaf: what a compiled caller enters and, where it bails, runs the call again from the interpreter: none that
 		// writes and then may bail)
 		var job = new MirJob(mf, abi, nums, lc, lc + ms, osr < 0 && !body && !hasGcCall && (!hasSideEffect || !loop && !lateBail));

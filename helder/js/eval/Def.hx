@@ -380,6 +380,8 @@ class Code {
 	#end
 	// (the element reads its last compile guessed refs)
 	public var mirRefEls:Null<Array<Int>> = null;
+	// (the jumps and joins its last compile unboxed a join's references at)
+	public var mirUnboxAt:Null<Array<Int>> = null;
 	public var consts:haxe.ds.Vector<Dynamic>;
 	public var numConsts:haxe.ds.Vector<Float>;
 	public var argCount = 0;
