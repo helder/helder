@@ -110,13 +110,16 @@ class Sites {
 		var s = shapeOf(o);
 		if (s == null) return false;
 		for (f in site.found) if (f.shape == s) {
-			// (another prototype's record of the shape: the next one)
-			if (byProto(f.kind) && (f.epoch != Shapes.epoch || f.proto != protoOf(o, s))) continue;
-			var v:Dynamic = switch f.kind {
-				case Found.OWN | Found.SET: (o : JsObject).getSlot(f.slot);
-				case Found.PROTO if (f.epoch == Shapes.epoch && f.proto == protoOf(o, s)): f.holder.getSlot(f.slot);
-				case Found.ABSENT if (f.epoch == Shapes.epoch && f.proto == protoOf(o, s)): Lib.undef();
-				case _: return false;
+			var v:Dynamic;
+			switch f.kind {
+				case Found.OWN | Found.SET: v = (o : JsObject).getSlot(f.slot);
+				case Found.PROTO | Found.ABSENT:
+					// (another prototype's record of the shape: the next one)
+					if (f.epoch != Shapes.epoch || f.proto != protoOf(o, s)) continue;
+					v = f.kind == Found.PROTO ? f.holder.getSlot(f.slot) : Lib.undef();
+				case _:
+					if (byProto(f.kind) && (f.epoch != Shapes.epoch || f.proto != protoOf(o, s))) continue;
+					return false;
 			}
 			if (helder.js.Kind.number(v)) {
 				helder.js.eval.Slots.tags[dst] = true;
