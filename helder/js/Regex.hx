@@ -48,6 +48,12 @@ class Compiled {
 	public final first:Null<Array<Int>>;
 	// (a string of code units every match holds, starting reqMin to reqMax (-1: any number) code units after the
 	// match's start: no match starts where it cannot be found that far on; null where there is none to rely on)
+	// (where first is null: the code units a match can start with after all, its parts that can match nothing passed
+	// over to the ones after them, and whether one can also start at 0 (a ^ first) or at the end (a $ after those
+	// parts); null where a match can be empty anywhere)
+	final edge:Null<helder.js.RegexMatcher.CharSet>;
+	final edgeZero:Bool;
+	final edgeEnd:Bool;
 	final reqLit:Null<String>;
 	final reqMin:Int;
 	final reqMax:Int;
@@ -154,6 +160,10 @@ class Compiled {
 			ascii = av;
 		}
 		anchor = anchored(parsed.program);
+		var e = first == null && anchor == ANCHOR_NONE ? starters(parsed.program, unicode) : null;
+		edge = e == null || e.nullable ? null : new helder.js.RegexMatcher.CharSet(UnicodeProperties.normalize(e.set));
+		edgeZero = edge != null && e.zero;
+		edgeEnd = edge != null && e.end;
 		var req = flags.indexOf("i") < 0 ? required(parsed.program, unicode) : null;
 		reqLit = req == null ? null : req.lit;
 		reqMin = req == null ? 0 : req.min;
@@ -220,6 +230,48 @@ class Compiled {
 		var own = [for (n in names) if (n != null) n];
 		named = own.length > 0;
 		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
+	}
+
+	// (what a match of n can start with: the code units of its first part that takes one, where the parts before it can
+	// take nothing (nullable: all can), and whether it can start only at 0 (zero, a ^ that is not multiline) or only at
+	// the end (end, such a $); null where unknown: a multiline anchor, a backreference, a code unit past the BMP's
+	// surrogates in unicode mode)
+	static function starters(n:RxNode, unicode:Bool):Null<{set:Array<Int>, zero:Bool, end:Bool, nullable:Bool}> return switch n {
+		case RChar(c): c >= 0xd800 ? null : {set: [c, c], zero: false, end: false, nullable: false};
+		case RSet(ranges):
+			ranges.length == 0 || ranges[ranges.length - 1] >= 0xd800 && unicode ? null : {set: ranges, zero: false, end: false, nullable: false};
+		case RGroup(_, x): starters(x, unicode);
+		case RStart(false): {set: [], zero: true, end: false, nullable: false};
+		case REnd(false): {set: [], zero: false, end: true, nullable: false};
+		case RWord(_, _) | RLook(_, _, _): {set: [], zero: false, end: false, nullable: true};
+		case RRepeat(x, min, max, _, _, _):
+			if (max == 0) {set: [], zero: false, end: false, nullable: true} else {
+				var r = starters(x, unicode);
+				r == null ? null : {set: r.set, zero: r.zero, end: r.end, nullable: min == 0 || r.nullable};
+			}
+		case RSeq(items):
+			var set = [], zero = false, end = false;
+			for (it in items) {
+				var r = starters(it, unicode);
+				if (r == null) return null;
+				set = set.concat(r.set);
+				zero = zero || r.zero;
+				end = end || r.end;
+				if (!r.nullable) return {set: set, zero: zero, end: end, nullable: false};
+			}
+			{set: set, zero: zero, end: end, nullable: true};
+		case RAlt(options):
+			var set = [], zero = false, end = false, nullable = false;
+			for (o in options) {
+				var r = starters(o, unicode);
+				if (r == null) return null;
+				set = set.concat(r.set);
+				zero = zero || r.zero;
+				end = end || r.end;
+				nullable = nullable || r.nullable;
+			}
+			{set: set, zero: zero, end: end, nullable: nullable};
+		case _: null;
 	}
 
 	// (the fewest and most code units a match of n takes, -1 for no most)
@@ -648,7 +700,17 @@ class Compiled {
 			while (k <= n && !RegexMatcher.line(StringTools.fastCodeAt(s, k - 1))) k++;
 			return k <= n ? k : -1;
 		}
-		if (first == null) return k;
+		if (first == null) {
+			if (edge == null) return k;
+			if (k == 0 && edgeZero) return 0;
+			var asc = edge.ascii;
+			while (k < n) {
+				var c = StringTools.fastCodeAt(s, k);
+				if (c < 128 ? asc[c] : edge.has(c)) return k;
+				k++;
+			}
+			return edgeEnd ? n : -1;
+		}
 		while (true) {
 			k = scanFirst(s, k, n);
 			if (k < 0) return k;
