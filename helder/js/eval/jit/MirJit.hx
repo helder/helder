@@ -1445,6 +1445,8 @@ class MirJit {
 		}
 		switch op {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
+			// (an element write the inline one does not take (no number storage, past the end): Haxe's the next time)
+			case JsOp.put_array_el:
 			// (a branch's way the compile left out, taken: compiled the next time)
 			case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 			case JsOp.get_field | JsOp.get_field2:
@@ -3717,8 +3719,20 @@ class MirJit {
 
 				// JsArray.nums
 				var numsArr = load(jsArrBlk, I64, arrV, JitRt.offArrNums, 8, Opt.MHdr);
-				var hasNums = mf.newBlock();
-				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, bail);
+				var hasNums = mf.newBlock(), itemsBlk = mf.newBlock();
+				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, itemsBlk);
+				// (or its items, an array that holds some reference besides its numbers: a number of them unboxed, else a
+				// bail; arrays of both storages at one read no longer bail it until the function is dropped)
+				var itemsArr = load(itemsBlk, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr);
+				var hasItems = mf.newBlock();
+				br(itemsBlk, cmp(itemsBlk, CNe, itemsArr, i64Const(itemsBlk, 0)), hasItems, bail);
+				var ilen = load(hasItems, I32, itemsArr, 0, 4, Opt.MHdr);
+				var iInBnd = mf.newBlock();
+				br(hasItems, cmp(hasItems, CULt, idxI, ilen), iInBnd, bail);
+				var idata = load(iInBnd, I64, itemsArr, 8, 8, Opt.MHdr);
+				var iel = load(iInBnd, I64, idata, 0, 8, Opt.MElem, false, un(iInBnd, ZExt, I64, idxI), 8);
+				var iub = unboxNum(iInBnd, iel, bail);
+				jmp(iub.blk, joinBlk);
 				var nlen = load(hasNums, I32, numsArr, 0, 4, Opt.MHdr);
 				var nInBnd = mf.newBlock();
 				br(hasNums, cmp(hasNums, CULt, idxI, nlen), nInBnd, bail);
@@ -3774,7 +3788,7 @@ class MirJit {
 				jmp(u8Blk, joinBlk);
 
 				var phi = emit(joinBlk, Phi, F64);
-				phi.args = Vector.fromArrayCopy([elA, u32v, i32v, f64v, u8v]);
+				phi.args = Vector.fromArrayCopy([iub.val, elA, u32v, i32v, f64v, u8v]);
 				return {blk: joinBlk, val: phi.id, isRef: false};
 			}
 
@@ -3789,7 +3803,50 @@ class MirJit {
 				return {blk: ok, val: un(ok, Trunc, I32, r)};
 			}
 
-			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock, kind = 0):MBlock {
+			// (arr[i] = v of a JsArray's items, v a reference not a rope (an array keeps a flat string), from blk on: an
+			// element there replaced; a hole there or the one past the end (with room for it) written where it is a plain
+			// array (Shapes.array's, extensible, nothing in its bits) with Array.prototype as it was, as Lib.setIndex
+			// would; else bail. Returns the block after the store)
+			function emitPutItemsMir(blk:MBlock, arrV:Int, idxI:Int, valV:Int, bail:MBlock):MBlock {
+				var plain = mf.newBlock(), shapeOk = mf.newBlock(), hasItems = mf.newBlock(), notRope = mf.newBlock(), chkRope = mf.newBlock();
+				br(blk, cmp(blk, CEq, valV, i64Const(blk, 0)), notRope, chkRope);
+				br(chkRope, cmp(chkRope, CNe, load(chkRope, I32, valV, -8, 2, Opt.MConst), i32Const(chkRope, JitRt.tStrRope)), notRope, bail);
+				br(notRope, cmp(notRope, CEq, load(notRope, I32, arrV, JitRt.offObjBits, 4, Opt.MFieldAt + 6), i32Const(notRope, 0)), plain, bail);
+				var shape = load(plain, I64, arrV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+				br(plain, cmp(plain, CEq, load(plain, I32, shape, JitRt.offShapeId, 4, Opt.MConst), i32Const(plain, JitRt.arrayShapeId)), shapeOk, bail);
+				var items = load(shapeOk, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr);
+				br(shapeOk, cmp(shapeOk, CNe, items, i64Const(shapeOk, 0)), hasItems, bail);
+				var n = load(hasItems, I32, items, 0, 4, Opt.MHdr);
+				var data = load(hasItems, I64, items, 8, 8, Opt.MHdr);
+				var inBnd = mf.newBlock(), past = mf.newBlock(), atEnd = mf.newBlock(), chkHole = mf.newBlock(), put = mf.newBlock();
+				var hole = mf.newBlock(), protoOk = mf.newBlock(), clean = mf.newBlock(), whole = mf.newBlock(), fits = mf.newBlock();
+				var done = mf.newBlock();
+				br(hasItems, cmp(hasItems, CULt, idxI, n), inBnd, past);
+				var at = bin(inBnd, Add, I64, data, bin(inBnd, Shl, I64, un(inBnd, ZExt, I64, idxI), i64Const(inBnd, 3)));
+				var el = load(inBnd, I64, at, 0, 8, Opt.MElem);
+				br(inBnd, cmp(inBnd, CEq, el, i64Const(inBnd, 0)), put, chkHole);
+				br(chkHole, cmp(chkHole, CNe, load(chkHole, I32, el, -8, 2, Opt.MConst), i32Const(chkHole, JitRt.tHole)), put, hole);
+				// (a hole filled, or the end grown: Array.prototype as it was, no element it or Object.prototype holds)
+				br(past, cmp(past, CEq, idxI, n), hole, bail);
+				br(hole, cmp(hole, CEq, load(hole, I64, arrV, JitRt.offObjProto, 8, Opt.MFieldAt + 0), ctxLoad(hole, CTX_ARRAY_PROTO)), protoOk, bail);
+				var epochNow = load(protoOk, I32, load(protoOk, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst), 0, 4, Opt.MCallOnly);
+				var cleanAt = load(protoOk, I64, load(protoOk, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst), JitRt.RT_RUN_CLEAN_ARRAY_EPOCH * 8, 8, Opt.MConst);
+				br(protoOk, cmp(protoOk, CEq, epochNow, load(protoOk, I32, cleanAt, 0, 4, Opt.MCallOnly)), clean, bail);
+				br(clean, cmp(clean, CULt, idxI, n), put, atEnd);
+				// (past the end: no holes past its list's end, its length the list's, and room for one more)
+				br(atEnd, cmp(atEnd, FEq, load(atEnd, F64, arrV, JitRt.offArrLen, 8, Opt.MHdr), un(atEnd, I2F, F64, n)), whole, bail);
+				br(whole, cmp(whole, CULt, n, load(whole, I32, data, -4, 4, Opt.MHdr)), fits, bail);
+				var n1 = bin(fits, Add, I32, n, i32Const(fits, 1));
+				store(fits, items, n1, 0, 4, Opt.MHdr);
+				store(fits, arrV, un(fits, I2F, F64, n1), JitRt.offArrLen, 8, Opt.MHdr);
+				jmp(fits, put);
+				var at2 = bin(put, Add, I64, data, bin(put, Shl, I64, un(put, ZExt, I64, idxI), i64Const(put, 3)));
+				var st = setRef(put, data, at2, 0, valV, Opt.MElem);
+				jmp(st, done);
+				return done;
+			}
+
+			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock, kind = 0, ?full:MBlock):MBlock {
 				var nnBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, arrV, i64Const(blk, 0)), nnBlk, bail);
 				var ti = load(nnBlk, I32, arrV, -8, 2, Opt.MConst);
@@ -3805,8 +3862,8 @@ class MirJit {
 
 				// JsArray.nums write (guard !NOT_EXTENSIBLE && arrayShapeId)
 				var numsArr = load(jsArrBlk, I64, arrV, JitRt.offArrNums, 8, Opt.MHdr);
-				var hasNums = mf.newBlock();
-				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, bail);
+				var hasNums = mf.newBlock(), itemsBlk = mf.newBlock();
+				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, itemsBlk);
 				var nlen = load(hasNums, I32, numsArr, 0, 4, Opt.MHdr);
 				var nInBnd = mf.newBlock();
 				br(hasNums, cmp(hasNums, CULt, idxI, nlen), nInBnd, bail);
@@ -3814,6 +3871,10 @@ class MirJit {
 				var idx64A = un(nInBnd, ZExt, I64, idxI);
 				store(nInBnd, ndata, valF, 0, 8, Opt.MElem, idx64A, 8);
 				jmp(nInBnd, joinBlk);
+				// (or its items, the number boxed: an array that isn't a number array, every one the plain code makes)
+				// (no room in the young space: a bail that isn't a failed guess, the interpreter allocating it)
+				var bx = boxF64(itemsBlk, valF, full != null ? full : bail);
+				jmp(emitPutItemsMir(bx.blk, arrV, idxI, bx.val, bail), joinBlk);
 
 				// JsTypedArray write (UINT32 / INT32 / FLOAT64 / UINT8)
 				var taBlk = mf.newBlock();
@@ -6075,15 +6136,32 @@ class MirJit {
 						else if (op == JsOp.get_array_el2) { writeVar(lc + sp - 1, r.val, r.isRef); }
 						else { sp--; writeVar(lc + sp - 1, r.val, r.isRef); }
 					case JsOp.put_array_el:
-						if (curIsRef[lc + sp - 1] || !curIsRef[lc + sp - 3] || curIsRef[lc + sp - 2]) {
+						// (or one whose inline write bailed: an array without number storage (new Array(n)'s holes), through
+						// Haxe the next time, not the same bail until the function is dropped)
+						if (!curIsRef[lc + sp - 3] || curIsRef[lc + sp - 2] || flipped(b, p)) {
 							emitMirStep(JsOp.put_array_el, p, lc + sp, lc + sp - 3);
+							sp -= 3;
+						} else if (curIsRef[lc + sp - 1]) {
+							// (a reference into a plain array's items)
+							var bail = makeBail(p, sp);
+							var arrV = readVar(lc + sp - 3);
+							var idxF = readVar(lc + sp - 2);
+							var valV = readVar(lc + sp - 1);
+							var nn = mf.newBlock(), isArr = mf.newBlock(), exact = mf.newBlock();
+							br(curB, cmp(curB, CNe, arrV, i64Const(curB, 0)), nn, bail);
+							var tf = load(nn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(nn, ZExt, I64, load(nn, I32, arrV, -8, 2, Opt.MConst)), 1);
+							br(nn, cmp(nn, CNe, bin(nn, And, I32, tf, i32Const(nn, 2)), i32Const(nn, 0)), isArr, bail);
+							var idxI = un(isArr, F2I, I32, idxF);
+							br(isArr, cmp(isArr, FEq, idxF, un(isArr, I2F, F64, idxI)), exact, bail);
+							curB = emitPutItemsMir(exact, arrV, idxI, valV, bail);
 							sp -= 3;
 						} else {
 							var bail = makeBail(p, sp);
 							var arrV = readVar(lc + sp - 3);
 							var idxF = readVar(lc + sp - 2);
 							var valF = readVar(lc + sp - 1);
-							curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail, kindAt(fromLoc(p, sp - 3)));
+							var young = makeBail(p, sp, -1, true);
+							curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail, kindAt(fromLoc(p, sp - 3)), young == atomicBail(p) ? youngFullBail() : young);
 							sp -= 3;
 						}
 					case JsOp.put_array_el_loc_num:
