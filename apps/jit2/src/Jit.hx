@@ -125,11 +125,20 @@ class Jit {
 	var idx:Array<Bool>; // (by slot: an INT below 2^31 - 1, as K.IDX)
 	var pcold = false; // (the code is on a cold path, for version())
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
+	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 
 	function new(fn:Fn) {
 		this.fn = fn;
 		code = fn.code.code;
 		nloc = fn.code.localCount;
+		// (the call's arguments as an array, for init_ctor and rest: a hidden
+		// local, made before the locals' homes overwrite arguments past argCount)
+		var at = 0;
+		while (at < code.length) {
+			if (code[at] == B.init_ctor || code[at] == B.rest) argsSlot = nloc;
+			at += 1 + B.SIZE[code[at]];
+		}
+		if (argsSlot >= 0) nloc++;
 		frameWords = 2 + nloc + fn.code.maxStack;
 	}
 
@@ -563,12 +572,17 @@ class Jit {
 		helper("jit2_stack_overflow", [], [], I64, false);
 		ret(i64(HOLE));
 		cur = ok;
+		var args = argsSlot < 0 ? -1 : helper("jit2_args", [fp, argc], [I64, I32], I64, true);
 		var undef = i64(UNDEF);
 		for (s in 0...nloc) {
 			if (s < fn.code.argCount)
 				set(s, K.WORD, select(I64, cmp(CGt, argc, i32(s)), load(fp, (2 + s) * 8, Opt.MFrame), undef));
 			else set(s, K.WORD, undef);
 			homed[s] = s < fn.code.argCount;
+		}
+		if (argsSlot >= 0) {
+			check(args);
+			set(argsSlot, K.REF, args);
 		}
 		goto(0);
 		while (work.length > 0) {
@@ -1203,20 +1217,45 @@ class Jit {
 			case B.fclosure:
 				var c:Code = fn.code.consts[a];
 				var f = new Fn(c);
-				var vars = c.closureVars == null ? [] : c.closureVars;
-				// (the captured cells: this function's locals, or its own captured ones)
-				var env = i64(NULL);
-				if (vars.length > 0) {
-					for (i in 0...vars.length) {
-						var cv = vars[i];
-						push(K.WORD, cv.isLocal ? val[cv.isArg ? cv.varIdx : fn.code.argCount + cv.varIdx] : load(envOf(), cv.varIdx * 8, Opt.MField));
-					}
-					env = helper("jit2_array_of", [homes(vars.length), i32(vars.length)], [I64, I32], I64, true, vars.length);
-					sp -= vars.length;
-				}
-				push(K.WORD, env);
+				push(K.WORD, envFor(c));
 				var r = helper("jit2_new_fn", [i32(f.id), word(top())], [I32, I64], I64, true, 1);
 				set(top(), K.WORD, r);
+			case B.define_class:
+				// [parent, code] -> [constructor, prototype]; the code a constant
+				if (code[pc - 2] != B.push_const) throw "unsupported: a class whose code is not a constant";
+				var c:Code = fn.code.consts[code[pc - 1]];
+				var f = new Fn(c);
+				push(K.WORD, envFor(c));
+				var r = helper("jit2_define_class", [word(top(2)), i32(f.id), i32(code[pc + 2] & 1), word(top())], [I64, I32, I32, I64], I64, true, 1);
+				check(r);
+				sp--;
+				set(top(1), K.REF, r);
+				var p = helper("jit2_get_ic", [r, str("prototype"), i32(ic(4))], [I64, I64, I32], I64, true);
+				set(top(), K.REF, p);
+			case B.define_method:
+				// [obj, fn] -> [obj]
+				var r = helper("jit2_define_method", [word(top(1)), str(key(a)), word(top()), i32(code[pc + 2])], [I64, I64, I64, I32], I64, true, 1);
+				check(r);
+				sp--;
+			case B.special_object:
+				switch a {
+					case 1: push(K.REF, load(fp, 0, Opt.MFrame));
+					case 2:
+						if (!fn.code.isDerivedClassConstructor) throw "unsupported: new.target outside derived constructors";
+						push(K.WORD, load(fp, 8, Opt.MFrame));
+					case 3: push(K.WORD, load(load(fp, 0, Opt.MFrame), Obj.W_HOME * 8, Opt.MField));
+					case _: throw "unsupported: arguments";
+				}
+			case B.rest:
+				var r = helper("jit2_rest", [word(argsSlot), i32(a)], [I64, I32], I64, true);
+				push(K.REF, r);
+			case B.get_super:
+				var t = top();
+				set(t, K.WORD, helper("jit2_get_super", [word(t)], [I64], I64, false));
+			case B.init_ctor:
+				var r = helper("jit2_init_ctor", [fp, word(argsSlot)], [I64, I64], I64, true);
+				check(r);
+				push(K.REF, r);
 			case B.set_name:
 			case B.new_cell:
 				var r = helper("jit2_cell", [word(a)], [I64], I64, true);
@@ -1341,7 +1380,7 @@ class Jit {
 				return false;
 			case B.call_constructor:
 				var fnSlot = top(a + 1);
-				var thisV = helper("jit2_new_this", [word(fnSlot)], [I64], I64, true);
+				var thisV = helper("jit2_new_this", [word(fnSlot), word(fnSlot + 1)], [I64, I64], I64, true);
 				check(thisV);
 				callJs(a, fnSlot, thisV);
 				// (an object the constructor returned, else the new one: in its frame, where collections updated it)
@@ -1395,8 +1434,7 @@ class Jit {
 				goto(k - K.RET);
 				return false;
 			case B.check_ctor:
-			case B.special_object:
-				throw "unsupported: arguments and new.target";
+
 			default:
 				throw "unsupported op " + B.NAMES[op] + " in " + fn.code.name;
 		}
@@ -1405,6 +1443,18 @@ class Jit {
 	}
 
 	// ---- objects
+
+	// the captured cells of a closure of c (its own locals' cells, or its
+	// captured ones), as an array of words; null where none
+	function envFor(c:Code):Int {
+		var vars = c.closureVars == null ? [] : c.closureVars;
+		if (vars.length == 0) return i64(NULL);
+		for (cv in vars)
+			push(K.WORD, cv.isLocal ? val[cv.isArg ? cv.varIdx : fn.code.argCount + cv.varIdx] : load(envOf(), cv.varIdx * 8, Opt.MField));
+		var env = helper("jit2_array_of", [homes(vars.length), i32(vars.length)], [I64, I32], I64, true, vars.length);
+		sp -= vars.length;
+		return env;
+	}
 
 	// (the callee's captured cells)
 	function envOf():Int return load(load(fp, 0, Opt.MFrame), Obj.W_ENV * 8, Opt.MField);

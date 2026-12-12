@@ -55,6 +55,12 @@ class Lib {
 		syms.set("jit2_object", Mem.sym("jit2_object"));
 		syms.set("jit2_perf_now", Mem.sym("jit2_perf_now"));
 		syms.set("jit2_pow", Mem.sym("jit2_pow"));
+		syms.set("jit2_get_super", Mem.sym("jit2_get_super"));
+		syms.set("jit2_define_method", Mem.sym("jit2_define_method"));
+		syms.set("jit2_define_class", Mem.sym("jit2_define_class"));
+		syms.set("jit2_init_ctor", Mem.sym("jit2_init_ctor"));
+		syms.set("jit2_args", Mem.sym("jit2_args"));
+		syms.set("jit2_rest", Mem.sym("jit2_rest"));
 		syms.set("jit2_error", Mem.sym("jit2_error"));
 		syms.set("jit2_to_string", Mem.sym("jit2_to_string"));
 		syms.set("jit2_in", Mem.sym("jit2_in"));
@@ -179,6 +185,25 @@ class Lib {
 		return a.bits();
 	}
 
+	// a call's arguments as an array (at entry, before its locals' homes)
+	@:keep @:hxmc.export("jit2_args")
+	static function args(fp:I64, argc:Int):I64 {
+		var el = Obj.words(argc);
+		for (i in 0...argc) setWord(el, i * 8, W.of(Mem.getI64(Ptr.ofI64(fp), (2 + i) * 8)));
+		return Obj.newArray(el, argc).bits();
+	}
+
+	// a rest parameter: the arguments from the index from
+	@:keep @:hxmc.export("jit2_rest")
+	static function rest(argv:I64, from:Int):I64 {
+		var av = W.of(argv);
+		var n = Obj.arrayLength(av);
+		var m = n > from ? n - from : 0;
+		var el = Obj.words(m);
+		for (i in 0...m) setWord(el, i * 8, Obj.elem(av, from + i));
+		return Obj.newArray(el, m).bits();
+	}
+
 	@:keep @:hxmc.export("jit2_cell")
 	static function cell(v:I64):I64 {
 		var w = W.of(v);
@@ -199,14 +224,107 @@ class Lib {
 	@:keep @:hxmc.export("jit2_is_object")
 	static function isObject(w:I64):Int return Obj.isObj(W.of(w)) ? 1 : 0;
 
-	// the object a constructor call makes (10.1.13 OrdinaryCreateFromConstructor)
+	// the this a constructor call passes (10.1.13 OrdinaryCreateFromConstructor):
+	// an object of newTarget's prototype; for a derived class's constructor,
+	// whose this is unbound until super(), newTarget itself (it reads it there
+	// as new.target)
 	@:keep @:hxmc.export("jit2_new_this")
-	static function newThis(f:I64):I64 {
-		var fw = W.of(f);
+	static function newThis(f:I64, nt:I64):I64 return newThisW(W.of(f), W.of(nt));
+
+	static function newThisW(fw:W, ntw:W):I64 {
 		if (!Obj.isFn(fw)) return error("TypeError", toStr(fw) + " is not a constructor");
-		var p = Obj.getProp(fw, "prototype");
+		var fi = Mem.getI32(fw.ptr(), Obj.W_FN * 8);
+		if (fi >= 0 && Jit.Fn.all[fi].code.isDerivedClassConstructor) return ntw.bits();
+		var p = Obj.getProp(ntw, "prototype");
 		if (!Obj.isObj(p)) p = Obj.objectProto;
 		return Obj.alloc(Obj.rootFor(p)).bits();
+	}
+
+	// ---- calls into compiled code from the runtime: a frame at the shadow
+	// stack's top (the callee publishes its own top before anything collects)
+
+	public static function callFn(f:W, self:W, args:Array<W>):I64 {
+		if (!Obj.isFn(f)) return error("TypeError", toStr(f) + " is not a function");
+		var fp = Mem.tlsGet("rt_sp");
+		Mem.setI64(fp, 0, f.bits());
+		Mem.setI64(fp, 8, self.bits());
+		for (i in 0...args.length) Mem.setI64(fp, (2 + i) * 8, args[i].bits());
+		// (the frame below the top, where collections find and update it)
+		Mem.tlsSet("rt_sp", fp.add((2 + args.length) * 8));
+		var r = CCall.c2(Ptr.ofI64(Mem.getI64(f.ptr(), Obj.W_ENTRY * 8)), fp, args.length);
+		Mem.tlsSet("rt_sp", fp);
+		return r;
+	}
+
+	// [[Construct]] of f with newTarget nt (7.3.15): HOLE where it threw
+	public static function construct(f:W, args:Array<W>, nt:W):I64 {
+		var t = W.of(newThisW(f, nt));
+		if (is(t, HOLE)) return HOLE;
+		var r = W.of(callFn(f, t, args));
+		if (is(r, HOLE)) return HOLE;
+		return (Obj.isObj(r) ? r : t).bits();
+	}
+
+	// a derived class's implicit constructor (init_ctor): its parent constructed
+	// with the call's arguments and new.target (fp[1] in a derived constructor)
+	@:keep @:hxmc.export("jit2_init_ctor")
+	static function initCtor(fp:I64, argv:I64):I64 {
+		var p = Ptr.ofI64(fp);
+		var callee = W.of(Mem.getI64(p, 0));
+		var av = W.of(argv);
+		var parent = Obj.shapeOf(callee).proto;
+		if (!Obj.isFn(parent)) return error("TypeError", "Super constructor " + toStr(parent) + " of anonymous class is not a constructor");
+		var nt = W.of(Mem.getI64(p, 8));
+		var args = [for (i in 0...Obj.arrayLength(av)) Obj.elem(av, i)];
+		return construct(parent, args, nt);
+	}
+
+	// a class's constructor and prototype (15.7.14 ClassDefinitionEvaluation's
+	// start): the prototype's prototype the parent's prototype, the
+	// constructor's the parent (heritage); returns the constructor
+	@:keep @:hxmc.export("jit2_define_class")
+	static function defineClass(parent:I64, fn:Int, heritage:Int, env:I64):I64 {
+		var pw = W.of(parent), ew = W.of(env);
+		var protoParent = Obj.objectProto, ctorParent = Obj.functionProto;
+		if (heritage != 0) {
+			if (is(pw, NULL)) protoParent = special(NULL);
+			else {
+				if (!Obj.isFn(pw)) return error("TypeError", "Class extends value " + toStr(pw) + " is not a constructor or null");
+				var pp = Obj.getProp(pw, "prototype");
+				if (!Obj.isObj(pp) && !is(pp, NULL)) return error("TypeError", "Class extends value does not have valid prototype property " + toStr(pp));
+				protoParent = pp;
+				ctorParent = pw;
+			}
+		}
+		var lazy = sym("jit2_lazy").toI64();
+		var root = ctorParent.bits() == Obj.functionProto.bits() ? Obj.fnRoot : Obj.fnRootFor(ctorParent);
+		var ctor = Obj.alloc(root);
+		Mem.setI64(ctor.ptr(), Obj.W_ENTRY * 8, lazy);
+		Mem.setI64(ctor.ptr(), Obj.W_FN * 8, ofInt(fn).bits());
+		setWord(ctor, Obj.W_ENV * 8, ew);
+		var proto = Obj.newWithProto(protoParent);
+		Obj.setProp(proto, "constructor", ctor);
+		Obj.setProp(ctor, "prototype", proto);
+		setWord(ctor, Obj.W_HOME * 8, proto);
+		return ctor.bits();
+	}
+
+	// a method obj[key] = f (define_method: flags 0, no getters or setters
+	// yet), f's home obj
+	@:keep @:hxmc.export("jit2_define_method")
+	static function defineMethod(o:I64, key:I64, f:I64, flags:Int):I64 {
+		var ow = W.of(o), fw = W.of(f);
+		var k:String = W.of(key).dyn();
+		if (flags & 3 != 0) return error("SyntaxError", "jit2: unsupported: getters and setters");
+		if (Obj.isFn(fw)) setWord(fw, Obj.W_HOME * 8, ow);
+		Obj.setProp(ow, k, fw);
+		return TRUE;
+	}
+
+	@:keep @:hxmc.export("jit2_get_super")
+	static function getSuper(o:I64):I64 {
+		var ow = W.of(o);
+		return Obj.isObj(ow) ? Obj.shapeOf(ow).proto.bits() : NULL;
 	}
 
 	@:keep @:hxmc.export("jit2_typeof")

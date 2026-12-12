@@ -23,6 +23,8 @@ class Shape {
 	public var isProto = false;
 	// (the shape of objects constructed with this one, a prototype, as theirs)
 	public var instRoot:Shape;
+	// (the shape of functions with this one as their prototype: derived classes)
+	public var fnRoot:Shape;
 
 	public function new(cls:Int, proto:W, keys:Array<String>, base:Int, cap:Int) {
 		this.cls = cls;
@@ -44,6 +46,7 @@ class Shape {
 			s = new Shape(cls, proto, keys.concat([key]), base, cap);
 			s.isProto = isProto;
 			s.instRoot = instRoot;
+			s.fnRoot = fnRoot;
 			next.set(key, s);
 		}
 		return s;
@@ -65,6 +68,7 @@ class Obj {
 	public static inline var W_ENTRY = 2;
 	public static inline var W_FN = 3;
 	public static inline var W_ENV = 4;
+	public static inline var W_HOME = 5; // (the object a method's super refers from, or null)
 	// arrays: 2 the elements (an array of words), 3 the length (an int)
 	public static inline var W_ELEMS = 2;
 	public static inline var W_LEN = 3;
@@ -91,7 +95,7 @@ class Obj {
 		shapeOf(objectProto).instRoot = plainRoot;
 		functionProto = alloc(plainRoot);
 		makeProto(functionProto);
-		fnRoot = new Shape(FUNCTION, functionProto, [], 5, 3);
+		fnRoot = new Shape(FUNCTION, functionProto, [], 6, 3);
 		arrayProto = alloc(plainRoot);
 		makeProto(arrayProto);
 		arrayRoot = new Shape(ARRAY, arrayProto, [], 4, 2);
@@ -108,6 +112,21 @@ class Obj {
 	}
 
 	public static inline function bumpEpoch() Mem.setI64(epochAddr, 0, Mem.getI64(epochAddr, 0) + 1);
+
+	// the shape of a function whose prototype is proto (an object: a derived
+	// class's constructor, its parent class)
+	public static function fnRootFor(proto:W):Shape {
+		makeProto(proto);
+		var ps = shapeOf(proto);
+		if (ps.fnRoot == null) ps.fnRoot = new Shape(FUNCTION, proto, [], 6, 3);
+		return ps.fnRoot;
+	}
+
+	// a plain object of prototype proto (an object or null)
+	public static function newWithProto(proto:W):W {
+		if (Obj.isObj(proto)) return alloc(rootFor(proto));
+		return alloc(new Shape(OBJECT, special(NULL), [], 2, 6));
+	}
 
 	// the shape of a plain object whose prototype is proto (an object)
 	public static function rootFor(proto:W):Shape {
@@ -141,6 +160,7 @@ class Obj {
 		Mem.setI64(o.ptr(), W_ENTRY * 8, entry.toI64());
 		Mem.setI64(o.ptr(), W_FN * 8, ofInt(fn).bits());
 		setWord(o, W_ENV * 8, env);
+		Mem.setI64(o.ptr(), W_HOME * 8, NULL);
 		return o;
 	}
 
