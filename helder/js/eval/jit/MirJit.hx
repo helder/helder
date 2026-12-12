@@ -571,6 +571,18 @@ class MirJit {
 			// (ops and built-ins that run no code: in the slots, no Frame made)
 			var gc = Mem.getI32(symGcCount, 0);
 			var fn:JsFunction = Mem.obj(Mem.getPtr(ctx, CTX_FN));
+			// (an exactArgs function's arguments object, at its start: its slots what the direct call passed)
+			if (kind == 5 && argc == JsOp.special_object && Mem.getI64(ctx, CTX_STATE) == (1 : I64)) {
+				var cb = (fn.code : Closure).code, base = refsAt(ctx);
+				// (a function that keeps its arguments is called directly only where exactArgs, DNL_EXACT, has it)
+				if (pc == 1 && cb.needArgs && cb.code[1] == Special.ARGUMENTS) {
+					var a = Run.jitArgumentsAt(base, cb.argCount);
+					Slots.refs[base + argStart] = a;
+					Slots.tags[base + argStart] = false;
+					if (Mem.getI32(symGcCount, 0) != gc) refreshChain(ctx, d);
+					return 0;
+				}
+			}
 			if (quietStep((fn.code : Closure).code, refsAt(ctx), argc, argStart, pc, kind)) {
 				if (Mem.getI32(symGcCount, 0) != gc) refreshChain(ctx, d);
 				return 0;
@@ -883,6 +895,8 @@ class MirJit {
 	static inline var DNL_METHOD = 1 << 17;
 	// (and as a constructor: a function that does not read new.target)
 	static inline var DNL_CTOR = 1 << 18;
+	// (and only with as many arguments as it takes: its arguments object made from its slots, exactArgs)
+	static inline var DNL_EXACT = 1 << 19;
 	// (the arguments a direct call may leave out, given undefined)
 	static inline var DNL_PAD = 3;
 	static var dnlTable:Ptr = Ptr.nil();
@@ -916,10 +930,26 @@ class MirJit {
 		Mem.setI32(p, 16, m.dnlIdx);
 		Mem.setI32(p, 20, m.depth);
 		Mem.setI32(p, 24, m.totalSlots);
-		var plain = b.funcKind == FuncKind.NORMAL && !b.needArgs && !b.isClassConstructor;
+		var exact = b.needArgs && exactArgs(b);
+		var plain = b.funcKind == FuncKind.NORMAL && (!b.needArgs || exact) && !b.isClassConstructor;
 		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (b.strict || b.isArrow ? DNL_CALLABLE : 0) | (b.strict ? DNL_METHOD : 0)
-			| (!b.isArrow && !SlotsJit.readsNewTarget(b) ? DNL_CTOR : 0));
+			| (!b.isArrow && !SlotsJit.readsNewTarget(b) ? DNL_CTOR : 0) | (exact ? DNL_EXACT : 0));
 		Mem.setI64(p, 0, m.entry.toI64());
+	}
+
+	// (b's arguments: a strict one made at its start, and nothing else of them read (no rest, no other arguments object), so a
+	// direct call that passes as many as it takes makes it from its slots: DNL_EXACT)
+	static function exactArgs(b:Code):Bool {
+		var code = b.code;
+		if (!b.strict || code.length < 2 || code[0] != JsOp.special_object || code[1] != Special.ARGUMENTS) return false;
+		var p = 2;
+		while (p < code.length) {
+			var op = code[p];
+			if (op == JsOp.rest || op == JsOp.special_object && (code[p + 1] == Special.ARGUMENTS || code[p + 1] == Special.MAPPED_ARGUMENTS
+				|| code[p + 1] == Special.GIVEN_ARGUMENTS)) return false;
+			p += 1 + JsOp.SIZE[op];
+		}
+		return true;
 	}
 
 	// (b makes a mapped arguments object: its parameters and its elements one)
@@ -5181,7 +5211,8 @@ class MirJit {
 							var keyHow = mf.newBlock();
 							br(hasSlot, cmp(hasSlot, CNe, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, how)), i32Const(hasSlot, 0)), keyHow, slow);
 							var more = bin(keyHow, Sub, I32, bin(keyHow, And, I32, keyV, i32Const(keyHow, 0xffff)), i32Const(keyHow, cArgc));
-							br(keyHow, cmp(keyHow, CULe, more, i32Const(keyHow, pad)), published, slow);
+							var padV = select(keyHow, I32, cmp(keyHow, CNe, bin(keyHow, And, I32, keyV, i32Const(keyHow, DNL_EXACT)), i32Const(keyHow, 0)), i32Const(keyHow, 0), i32Const(keyHow, pad));
+							br(keyHow, cmp(keyHow, CULe, more, padV), published, slow);
 							var entryV = load(published, I64, slotV, 0, 8, Opt.MCallOnly);
 							var room = mf.newBlock();
 							br(published, cmp(published, CNe, entryV, i64Const(published, 0)), room, slow);
