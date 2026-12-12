@@ -253,7 +253,8 @@ function readLibjsMap(file) {
 
 // LibJS (Ladybird's, built by build-engines.mjs): its `js` tool, a script as a module (-m), with its optimizing JIT
 // compiling on the script's thread (LIBJS_JIT=sync, as node runs here without concurrent recompilation), or off
-// (LIBJS_JIT=off: its interpreter alone, which then collects no feedback)
+// (LIBJS_JIT=off: its interpreter alone, which then collects no feedback). It does not start under valgrind: LibGC's
+// 2 × 32 GiB address-space reservation fails there (ENGINES.md)
 export const LIBJS_BIN = path.join(ROOT, 'bin/jitdb/libjs/js')
 export const LIBJS_MODES = {libjs: 'sync,perf-map', 'libjs-interp': 'off'}
 function libjs(mode) {

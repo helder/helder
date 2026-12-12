@@ -73,6 +73,8 @@ input, in steady instructions per unit of work:
 
     node apps/js/jitdb/target/target.mjs [--kernels=acorn-words,react-cells] [--engines=...]
 
+Two other engines, ant and Ladybird's LibJS, are built by `build-engines.mjs` and measured there too: see [ENGINES.md](ENGINES.md).
+
 HXMC_BIN=hxmc/bin/hxmc/hxmc builds `hxmc-opt` with a compiler built from the
 hxmc submodule instead of npm's.
 
