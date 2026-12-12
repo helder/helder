@@ -8,7 +8,7 @@ import helder.js.Async.JsGenerator;
 
 // Only the semantics/runtime is Haxe. No TypeScript source passes through the Haxe typer.
 class Undefined {
-	// (document.all: another value of it, with a collection's properties; SlotsJit's code has it != null)
+	// (document.all: another value of it, with a collection's properties; compiled code has it != null)
 	public final like:Null<JsObject>;
 
 	public function new(?like:JsObject) this.like = like;
