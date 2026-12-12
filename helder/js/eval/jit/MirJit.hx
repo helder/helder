@@ -467,6 +467,9 @@ class MirJit {
 		var d = ctxDepth(ctx);
 		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) {
 			// (a direct call's code without a Frame: its slots where its context says)
+			// (its Frames and its callers' made first, as framelessCall's: what refreshChain reads the moved values from,
+			// not the Frames of code that ran at those depths before)
+			chainFrame(ctx, d);
 			var o:JsObject = cast Slots.refs[refsAt(ctx) + objSlot];
 			o.setSlot(slotIdx, val);
 			refreshChain(ctx, d);
