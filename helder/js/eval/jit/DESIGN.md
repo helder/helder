@@ -8,15 +8,16 @@ Match or beat V8: in steady state and at start-up, on every program in the
 corpus. Every step is judged by jitdb's instruction counts first and
 wall-clock time second.
 
-## Where we stand (jitdb, instructions per workload run)
+## Where we stand (jitdb, instructions per workload run, V8 of node 24)
 
-| | steady vs V8 | start-up vs V8 |
-|---|---:|---:|
-| acorn | 14× | 9× |
-| parse5 | 10× | 12× |
-| React render | 21× | 1.4× |
+| | steady vs V8 | vs Maglev only | vs Sparkplug only | start-up vs V8 |
+|---|---:|---:|---:|---:|
+| acorn | 14× | 8.3× | 2.3× | 16× |
+| parse5 | 14× | 8.5× | 1.0× | 12× |
+| React render | 15× | 6.7× | 4.0× | 1.9× |
 
-(V8's steady React run varies about 25% between collections.)
+(V8's steady React run varies about 25% between collections; start-up is
+the short run minus five steady runs.)
 
 Helder's extra instructions, by cause: functions not compiled because
 calls out of compiled code are slow (largest), slower compiled code, values
