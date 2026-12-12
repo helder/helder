@@ -7,6 +7,7 @@
 //   node apps/js/jitdb/mix.mjs --kernel=react-cells --units=1600 [--short=20 --long=40] [--bin=bin/jitdb/helder-js]
 //   node apps/js/jitdb/mix.mjs --kernel=acorn-words --units=21048 --short=5 --long=15 [--top=30] [--json]
 //   ... --keep=DIR    keep the runs (callgrind files, traces) in DIR; --from=DIR reads them again without running
+//   ... --fn=TEXT     the functions whose name and line hold TEXT (e.g. 341:21): their own count by op, their calls
 //
 // The map's op names carry a tag for stretches that are one thing: op#box (a number boxed: the small ints' table
 // or a young bump allocation), op#unbox, op#bail (a bail's flush and status), op#step (an op given to Haxe through
@@ -26,7 +27,7 @@ const KERNEL = arg('kernel', 'react-cells'), UNITS = +arg('units', 1600)
 const SHORT = +arg('short', 20), LONG = +arg('long', 40), TOP = +arg('top', 25)
 const BIN = path.resolve(ROOT, arg('bin', 'bin/jitdb/helder-js'))
 const JSON_OUT = process.argv.includes('--json')
-const FROM = arg('from', ''), KEEP = arg('keep', '')
+const FROM = arg('from', ''), KEEP = arg('keep', ''), FN = arg('fn', '')
 const DIR = FROM || KEEP || fs.mkdtempSync(path.join(os.tmpdir(), 'mix-'))
 fs.mkdirSync(DIR, {recursive: true})
 
@@ -225,6 +226,7 @@ function measure(rounds) {
     add(`tag\t${tag}`, n)
     add(`tagkind\t${tag}\t${what}`, n)
     if (i.first) add(`opn\t${i.op}`, n)
+    add(`fnop\t${b.fn} ${b.loc}\t${i.op}`, n)
     // (a box made in the young space: the store of its header)
     if (tag === 'box' && /^mov QWORD PTR \[[a-z0-9]+\],0x10003$/.test(i.text)) add('alloc\tbox float (MirJit, inline)', n)
   }
@@ -237,6 +239,9 @@ function measure(rounds) {
     add(`callopN\t${i.op}${i.tag ? '#' + i.tag : ''}\t${callee}`, x.n)
     // (a function's natives: the calls its code makes into what is not compiled code)
     if (callee !== 'compiled code') add(`fnhelp\t${i.blob.fn} ${i.blob.loc}`, x.ir)
+    const fop = `${i.blob.fn} ${i.blob.loc}\t${i.op}${i.tag ? '#' + i.tag : ''}\t${callee}`
+    add(`fncall\t${fop}`, x.ir)
+    add(`fncallN\t${fop}`, x.n)
     // (its calls from callers: the entry's calls, the first instruction's)
   }
   // (natives' self counts by bucket; JIT code outside what MirJit printed, its own)
@@ -339,6 +344,15 @@ else {
   for (const [k, n, c] of result.alloc) console.log(`${n.toFixed(3).padStart(9)} ${c.toFixed(0).padStart(7)}  ${k}`)
   console.log('\nMirJit code\'s calls by op and callee (inclusive a unit; calls a unit; a call)')
   for (const [k, v, n] of result.callop.slice(0, 30)) console.log(`${v.toFixed(1).padStart(9)} ${pct(v)}  ${n.toFixed(2).padStart(8)} ${(n ? v / n : 0).toFixed(0).padStart(7)}  ${k}`)
+  if (FN) {
+    // (--fn=TEXT: the functions whose name and line hold TEXT: their own count by op, their calls by op and callee)
+    show(`own count by op of ${FN}`, table('fnop').filter(([k]) => k.includes(FN)), TOP * 2)
+    console.log(`\ncalls by op and callee of ${FN} (inclusive a unit; calls a unit; a call)`)
+    for (const [k, v] of table('fncall').filter(([k]) => k.includes(FN)).slice(0, TOP * 2)) {
+      const n = get(`fncallN\t${k}`)
+      console.log(`${v.toFixed(1).padStart(9)} ${pct(v)}  ${n.toFixed(2).padStart(8)} ${(n ? v / n : 0).toFixed(0).padStart(7)}  ${k}`)
+    }
+  }
   console.log(`\nyoung bytes a unit (hxmc_zero's count): ${result.youngBytes.toFixed(0)}`)
   console.log(`\nbetween the runs: ${result.window.compiles.reduce((s, [, v]) => s + v, 0)} compiles (${result.window.compileMs.toFixed(0)} ms under valgrind), bails:`)
   for (const [k, v] of result.window.compiles) console.log(`${String(v).padStart(5)}  compile ${k}`)

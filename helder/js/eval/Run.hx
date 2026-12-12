@@ -1706,23 +1706,27 @@ class Run {
 	// define_field from compiled code (MirJit's bridge): the value at slot `at` defined on the object below it, as the
 	// interpreter defines it, its site fed alike
 	public static function jitDefineField(consts:Vector<Dynamic>, ci:Int, at:Int):Void {
-		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		if (jitDefineFieldQuiet(consts, ci, at)) return;
 		var raw:Dynamic = consts[ci];
 		var name:String = sited(raw) ? (cast raw : Sites.Site).key : raw;
-		if (!T[at - 1] && Std.isOfType(S[at - 1], JsObject)) {
-			var obj:JsObject = cast S[at - 1];
-			if (obj.form == Form.PLAIN && obj.bits == 0 && !obj.shape.dict && obj.layout == null) {
-				var s = obj.shape;
-				var slot = s.keys.length == 0 ? -1 : s.slotOf(name);
-				if (slot < 0) {
-					if (addField(consts, ci, obj, boxAt(S, N, T, at))) return;
-				} else if (s.attrs[slot] == 0) {
-					obj.setSlot(slot, boxAt(S, N, T, at));
-					return;
-				}
-			}
-		}
-		Lib.defineOwn(boxAt(S, N, T, at - 1), name, boxAt(S, N, T, at));
+		Lib.defineOwn(boxAt(Slots.refs, Slots.nums, Slots.tags, at - 1), name, boxAt(Slots.refs, Slots.nums, Slots.tags, at));
+	}
+
+	// (define_field on a plain object, its own key's plain data property or a new one: false where it is another, which
+	// Lib.defineOwn takes)
+	public static function jitDefineFieldQuiet(consts:Vector<Dynamic>, ci:Int, at:Int):Bool {
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		if (T[at - 1] || !Std.isOfType(S[at - 1], JsObject)) return false;
+		var obj:JsObject = cast S[at - 1];
+		if (obj.form != Form.PLAIN || obj.bits != 0 || obj.shape.dict || obj.layout != null) return false;
+		var raw:Dynamic = consts[ci];
+		var name:String = sited(raw) ? (cast raw : Sites.Site).key : raw;
+		var s = obj.shape;
+		var slot = s.keys.length == 0 ? -1 : s.slotOf(name);
+		if (slot < 0) return addField(consts, ci, obj, boxAt(S, N, T, at));
+		if (s.attrs[slot] != 0) return false;
+		obj.setSlot(slot, boxAt(S, N, T, at));
+		return true;
 	}
 
 	// define_field's new key on a plain object (out of execLoop, whose code it would make worse): false where its shape

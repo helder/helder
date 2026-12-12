@@ -666,6 +666,10 @@ class MirJit {
 				case JsOp.for_in_start: Run.jitForInPlain(at - 1);
 				case JsOp.for_in_next: Run.jitForInNextQuiet(at);
 				case JsOp.get_loc_array_el: quietGetEl(cb, base, pc, at);
+				// (o[k] = v that runs no code and throws nothing: an array's element, a plain object's own or new key)
+				case JsOp.put_array_el: helder.js.eval.SlowOps.putQuick(Slots.refs, base, argStart - 3, argStart - 2, argStart - 1);
+				// (an object literal's key: a plain data property, its own or a new one)
+				case JsOp.define_field: Run.jitDefineFieldQuiet(cb.consts, cb.code[pc], at - 1);
 				// (a field read a site's record answers: an own or inherited data property, or none)
 				case JsOp.get_field: quietGetField(cb, cb.code[pc], at - 1, at - 1);
 				case JsOp.get_loc_field: quietGetField(cb, cb.code[pc + 1], base + cb.code[pc], at);
