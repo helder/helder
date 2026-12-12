@@ -1911,7 +1911,7 @@ class Run {
 					Op.get_super | Op.get_super_value | Op.set_home_object | Op.get_private_field | Op.put_private_field | Op.define_private_field |
 					Op.add_brand | Op.check_brand | Op.define_class | Op.define_class_computed | Op.private_symbol:
 					var op = code[pc - 1];
-					sp = L + helder.js.eval.jit.SlotsJit.step(f, op, pc, sp - L);
+					sp = L + helder.js.eval.SlowOps.step(f, op, pc, sp - L);
 					pc += Op.SIZE[op];
 				#end
 				case Op.push_num:
@@ -2681,7 +2681,7 @@ class Run {
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.get_array_el:
 					sp--;
-					helder.js.eval.jit.SlotsJit.hjGetArrayEl(f, sp - 1 - L, sp - L, sp - 1 - L, pc);
+					helder.js.eval.SlowOps.hjGetArrayEl(f, sp - 1 - L, sp - L, sp - 1 - L, pc);
 				#else
 				case Op.get_array_el:
 					sp--;
@@ -2793,7 +2793,7 @@ class Run {
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.put_array_el:
 					sp -= 3;
-					helder.js.eval.jit.SlotsJit.hjPutArrayEl(f, sp - L, sp + 1 - L, sp + 2 - L, pc);
+					helder.js.eval.SlowOps.hjPutArrayEl(f, sp - L, sp + 1 - L, sp + 2 - L, pc);
 				#else
 				case Op.put_array_el:
 					sp -= 3;
@@ -3579,7 +3579,7 @@ class Run {
 					stack[sp - 1] = tstr;
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.delete_:
-					helder.js.eval.jit.SlotsJit.hjBinOp(f, Op.delete_, sp - 2 - L, pc);
+					helder.js.eval.SlowOps.hjBinOp(f, Op.delete_, sp - 2 - L, pc);
 					sp--;
 				#else
 				case Op.delete_:
@@ -3652,7 +3652,7 @@ class Run {
 					}
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.pow:
-					helder.js.eval.jit.SlotsJit.hjBinOp(f, Op.pow, sp - 2 - L, pc);
+					helder.js.eval.SlowOps.hjBinOp(f, Op.pow, sp - 2 - L, pc);
 					sp--;
 				#else
 				case Op.pow:
@@ -3743,7 +3743,7 @@ class Run {
 					stack[sp - 1] = res;
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.instanceof_:
-					helder.js.eval.jit.SlotsJit.hjBinOp(f, Op.instanceof_, sp - 2 - L, pc);
+					helder.js.eval.SlowOps.hjBinOp(f, Op.instanceof_, sp - 2 - L, pc);
 					sp--;
 				#else
 				case Op.instanceof_:
@@ -3756,7 +3756,7 @@ class Run {
 				#end
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.in_:
-					helder.js.eval.jit.SlotsJit.hjBinOp(f, Op.in_, sp - 2 - L, pc);
+					helder.js.eval.SlowOps.hjBinOp(f, Op.in_, sp - 2 - L, pc);
 					sp--;
 				#else
 				case Op.in_:
