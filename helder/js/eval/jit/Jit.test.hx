@@ -443,13 +443,13 @@ function tests() {
 
 			try {
 				var interpRes = runSuite(false);
-				var beforeCompiled = MirJit.compiledCount + SlotsJit.compiledCount;
+				var beforeCompiled = MirJit.compiledCount;
 				var jitRes = runSuite(true);
 				MirTier.landAll();
 				equals(jitRes, interpRes);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
-					equals(MirJit.compiledCount + SlotsJit.compiledCount > beforeCompiled, true);
+					equals(MirJit.compiledCount > beforeCompiled, true);
 				}
 				#end
 			} catch (e:Dynamic) {
@@ -955,12 +955,11 @@ function tests() {
 			equals(Std.string(Eval.script(script)), expected);
 		});
 
-		test("SlotsJit differential parity: objects, overflow, poly ICs, proto methods, direct calls, OSR, TypedArrays, class ctors, exceptions", () -> {
+		test("JIT differential parity: objects, overflow, poly ICs, proto methods, direct calls, OSR, TypedArrays, class ctors, exceptions", () -> {
 			Eval.install();
 			helder.js.TypedArrays.install();
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
-			var prevSlotsThreshold = SlotsJit.threshold;
 			var prevOsr = Jit.osrThreshold;
 			var script = "
 				(function() {
@@ -1037,37 +1036,27 @@ function tests() {
 
 				Jit.enabled = true;
 				Jit.threshold = 4;
-				SlotsJit.threshold = 6;
 				Jit.osrThreshold = 16;
-				var beforeSj = SlotsJit.compiledCount;
 				var actual = Std.string(Eval.script(script));
 
 				equals(actual, expected);
-				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (JitMem.isAvailable() && JitMem.isArm64()) {
-					equals(SlotsJit.compiledCount > beforeSj, true);
-				}
-				#end
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
 				Jit.threshold = prevThreshold;
-				SlotsJit.threshold = prevSlotsThreshold;
 				Jit.osrThreshold = prevOsr;
 				throw e;
 			}
 			Jit.enabled = prevEnabled;
 			Jit.threshold = prevThreshold;
-			SlotsJit.threshold = prevSlotsThreshold;
 			Jit.osrThreshold = prevOsr;
 		});
 
-		test("SlotsJit GC safety: forced NativeGc.collect during nested direct calls and old->young field/array writes", () -> {
+		test("JIT GC safety: forced NativeGc.collect during nested direct calls and old->young field/array writes", () -> {
 			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
+			if (!JitMem.isAvailable()) return;
 			Eval.install();
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
-			var prevSlotsThreshold = SlotsJit.threshold;
 			try {
 				var gcCalls = 0;
 				var forceGcFn = Builtins.nativeFunction("__sjForceGc", 1, (_, args, _) -> {
@@ -1080,8 +1069,6 @@ function tests() {
 
 				Jit.enabled = true;
 				Jit.threshold = 4;
-				SlotsJit.threshold = 4;
-				var beforeSj = SlotsJit.compiledCount;
 				var res = Std.string(Eval.script("
 					(function() {
 						let oldHolder = { a: 0, b: 0, c: 0, d: 0, ovf: null, numOvf: 0 };
@@ -1108,63 +1095,20 @@ function tests() {
 						return r;
 					})()
 				"));
-				equals(SlotsJit.compiledCount > beforeSj, true);
 				equals(gcCalls, 50);
 				// sum(1..5) = 15 per driver * 10 = 150; + 50 * 0.25 = 12.5 => 162.5
 				equals(res, "k4:5|5|5|162.5");
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
 				Jit.threshold = prevThreshold;
-				SlotsJit.threshold = prevSlotsThreshold;
 				throw e;
 			}
 			Jit.enabled = prevEnabled;
 			Jit.threshold = prevThreshold;
-			SlotsJit.threshold = prevSlotsThreshold;
 			#end
 		});
 
-		test("SlotsJit feedback-baked specialization: 2-4 shape poly-IC, inline + overflow slots, miss fallback", () -> {
-			Eval.install();
-			var prevSpec = SlotsJit.specializeEnabled;
-			SlotsJit.specializeEnabled = true;
-			var beforeSpec = SlotsJit.specializedCount;
-			var beforePoly = SlotsJit.polyIcCount;
-			try {
-				slotsParity("(function() {
-					function readX(o) { return o.x; }
-					function bumpX(o, d) { o.x = o.x + d; return o.x; }
-					const a = { x: 1, a: 0 };
-					const b = { b: 0, x: 2 };
-					const c = { c1: 0, c2: 0, c3: 0, c4: 0, x: 3 };
-					const d = { d1: 0, d2: 0, d3: 0, x: 4 };
-					const e = { e1: 0, e2: 0, e3: 0, e4: 0, e5: 0, x: 5 };
-					const objs = [a, b, c, d];
-					let sum = 0;
-					for (let i = 0; i < 200; i++) {
-						const o = objs[i & 3];
-						sum += readX(o) + bumpX(o, 1);
-					}
-					// 5th shape misses the 4-entry inline poly-IC and falls back cleanly
-					sum += readX(e) + bumpX(e, 10);
-					// String value in previously numeric slot
-					a.x = 'hi';
-					return sum + '|' + readX(a) + '|' + e.x;
-				})()");
-			} catch (e:Dynamic) {
-				SlotsJit.specializeEnabled = prevSpec;
-				throw e;
-			}
-			SlotsJit.specializeEnabled = prevSpec;
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (JitMem.isAvailable() && JitMem.isArm64()) {
-				equals(SlotsJit.specializedCount > beforeSpec, true);
-				equals(SlotsJit.polyIcCount > beforePoly, true);
-			}
-			#end
-		});
-
-		test("SlotsJit: try, catch, finally and for-of, their functions going on in the interpreter", () -> slotsParity("(function() {
+		test("JIT: try, catch, finally and for-of, their functions going on in the interpreter", () -> jitParity("(function() {
 			const log = [];
 			function thrower(n) { if (n % 3 == 0) throw n; return n; }
 			function caught(n) { let r = 'a'; try { r += thrower(n); } catch (e) { r += 'c' + e; } return r + n; }
@@ -1196,7 +1140,7 @@ function tests() {
 			return out.concat(inLoop(), log).join();
 		})()"));
 
-		test("SlotsJit: class constructors, super, private members, accessors", () -> slotsParity("(function() {
+		test("JIT: class constructors, super, private members, accessors", () -> jitParity("(function() {
 			class A { #x = 1; static made = 0; constructor(a) { this.a = a; A.made++; } get x() { return this.#x; } set x(v) { this.#x = v; } #m(n) { return n + this.#x; } call(n) { return this.#m(n); } who() { return 'A' + this.a; } }
 			class B extends A { #y = 2; constructor(a, b) { super(a); this.b = b; this.#y += b; } who() { return 'B' + super.who() + this.#y; } get z() { return super.x + 1; } }
 			class C extends B {}
@@ -1214,7 +1158,7 @@ function tests() {
 			return out.concat(A.made).join();
 		})()"));
 
-		test("SlotsJit: equality, typeof, getters and setters, strings' methods, fn.call, captured variables, literals", () -> slotsParity("(function() {
+		test("JIT: equality, typeof, getters and setters, strings' methods, fn.call, captured variables, literals", () -> jitParity("(function() {
 			const sym = Symbol('s'), fn = () => 1, ob = {}, big = 10n;
 			const vals = [undefined, null, 0, -0, NaN, 1, '', '1', 'ab', 'a' + 'b', 'abc'.slice(0, 2), 'ba', true, false, sym, fn, ob, [], [1], big, 5n + 5n, {valueOf: () => 1}, new String('ab')];
 			function eqs(a, b) { return (a === b ? 1 : 0) + (a !== b ? 2 : 0) + (a == b ? 4 : 0) + (a != b ? 8 : 0); }
@@ -1247,7 +1191,7 @@ function tests() {
 			return out.join();
 		})()"));
 
-		test("SlotsJit: typed arrays, and the same functions made again", () -> {
+		test("JIT: typed arrays, and the same functions made again", () -> {
 			helder.js.TypedArrays.install();
 			var script = "(function() {
 				function kinds(T, n) { const a = new T(8); let s = 0; for (let i = 0; i < 10; i++) a[i] = (i - 3) * n; for (let i = 0; i < 10; i++) s += i + ':' + a[i] + ','; return s; }
@@ -1256,19 +1200,11 @@ function tests() {
 				for (let i = 0; i < 12; i++) for (const T of [Float32Array, Float64Array, Uint16Array, Int16Array, Uint8Array, Int8Array, Uint8ClampedArray, Int32Array, Uint32Array]) out += kinds(T, i * 1.3) + Object.keys(named(i % 2 ? i : 'i'));
 				return out;
 			})()";
-			slotsParity(script);
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
-			// (the worker's MIR of the first run lands first)
-			SlotsJit.landMirs(true);
-			var bytes = JitMem.bytesUsed, answer = Std.string(Eval.script(script));
-			equals(JitMem.bytesUsed, bytes);
-			equals(Std.string(Eval.script(StringTools.replace(script, "'string' ==", "'number' =="))) == answer, false);
-			#end
+			jitParity(script);
 		});
 
-		test("SlotsJit: an operation it does not have, and a function longer than TBZ reaches", () -> {
-			slotsParity("(function() {
+		test("JIT: an operation it does not have, and a function longer than TBZ reaches", () -> {
+			jitParity("(function() {
 				function tagged(n) { let s = 0; for (let i = 0; i < 100; i++) { s += i; if (i % 10 == n) s += ((t, v) => t.length + v)`a${i}b`; } return s; }
 				function evals(n) { try { if (n % 3) return eval('n + 1'); eval('throw n'); } catch (e) { return 'e' + e; } }
 				const out = [];
@@ -1277,12 +1213,12 @@ function tests() {
 				for (let i = 0; i < 40; i++) out.push(tagged(i % 10), evals(i), classes(i), late(i));
 				return out.join();
 			})()");
-			slotsParity("(function(o) { function long(a) { let s = 0; " + [for (i in 0...300) 'if (o.p$i) s += o.q; else if (a === "$i") s = -s; else s += a.length;'].join(" ") + " return s; }
+			jitParity("(function(o) { function long(a) { let s = 0; " + [for (i in 0...300) 'if (o.p$i) s += o.q; else if (a === "$i") s = -s; else s += a.length;'].join(" ") + " return s; }
 				const out = []; for (let i = 0; i < 40; i++) out.push(long('' + i)); return out.join(); })({q: 1, p5: true})");
 		});
 
-		test("SlotsJit: ropes, TDZ elimination, string-keyed ICs, overflow define_field, fn.apply, array push/pop", () -> {
-			slotsParity("(function() {
+		test("JIT: ropes, TDZ elimination, string-keyed ICs, overflow define_field, fn.apply, array push/pop", () -> {
+			jitParity("(function() {
 				function ropeLoop(n, wide) {
 					let s = '';
 					const unit = wide ? 'héllo-' : 'abcdef-';
@@ -1352,8 +1288,8 @@ function tests() {
 			})()");
 		});
 
-		test("slots jit: built-ins that only compute, own and inherited keys", () -> {
-			slotsParity("(() => {
+		test("JIT: built-ins that only compute, own and inherited keys", () -> {
+			jitParity("(() => {
 				const show = v => Object.is(v, -0) ? '-0' : String(v);
 				const ns = [0, -0, 0.5, -0.5, 1.5, 2.5, -2.5, 0.49999999999999994, 4503599627370497, 1e300, NaN, Infinity, -Infinity, 7];
 				const vs = [...ns, null, undefined, true, false, 'a', 'b', 'a' + '', {}, Symbol.iterator, 1n];
@@ -1382,8 +1318,8 @@ function tests() {
 			})()");
 		});
 
-		test("slots jit: tests of tests, their values kept or not", () -> {
-			slotsParity("(() => {
+		test("JIT: tests of tests, their values kept or not", () -> {
+			jitParity("(() => {
 				const vs = [0, -0, NaN, 1, 0.5, 2000, '', 'a', 'long text ' + 'and ' + 'a rope', null, undefined, true, false, {}, [], 0n, 1n, Symbol.iterator, () => 1];
 				const show = v => typeof v === 'object' ? v ? 'o' : 'null' : typeof v === 'function' ? 'f' : Object.is(v, -0) ? '-0' : String(v);
 				function locals(a, b, c) {
@@ -1417,8 +1353,8 @@ function tests() {
 			})()");
 		});
 
-		test("slots jit: strings by their units, a number and null, for-in of a changing object", () -> {
-			slotsParity("(() => {
+		test("JIT: strings by their units, a number and null, for-in of a changing object", () -> {
+			jitParity("(() => {
 				const base = 'abcdefghijklmnopqrstuvwxyz';
 				const ss = ['', 'a', '\u0142', 'a\u0142'];
 				for (let n = 1; n < 22; n++) ss.push(base.slice(0, n), base.slice(0, n - 1) + '!', '!' + base.slice(1, n), [...base.slice(0, n)].join(''));
@@ -1450,8 +1386,8 @@ function tests() {
 			Eval.install();
 			equals(Std.string(Eval.script("(function (w) { const d = new Uint8Array(50); for (let j = 0; j < 3; j++) for (let i = 0; i < 50; i++) { const y = i % w; d[i] += y } return d[9] + d[48] })(7)")), "24");
 		});
-		test("SlotsJit: a throw is caught by the function a native's callback called", () -> {
-			slotsParity("(() => {
+		test("JIT: a throw is caught by the function a native's callback called", () -> {
+			jitParity("(() => {
 				const out = [];
 				const fail = i => { if (i % 3) throw new Error('e' + i); return i; };
 				const step = i => { try { return fail(i); } catch (e) { return e.message; } };
@@ -1460,8 +1396,8 @@ function tests() {
 				return out.join();
 			})()");
 		});
-		test("SlotsJit: a throw deep in calls made without frames, caught by a caller: its stack and where the callers go on", () -> {
-			slotsParity("(() => {
+		test("JIT: a throw deep in calls made without frames, caught by a caller: its stack and where the callers go on", () -> {
+			jitParity("(() => {
 				const out = [];
 				function d(i) { if (i % 5 == 0) throw new Error('d' + i); return i * 2; }
 				function c(i) { return d(i) + 1; }
@@ -1478,13 +1414,13 @@ function tests() {
 				return out.join('|');
 			})()");
 		});
-		test("SlotsJit: a collection in a call deep in calls made without frames keeps their this, functions and closures", () -> {
+		test("JIT: a collection in a call deep in calls made without frames keeps their this, functions and closures", () -> {
 			Eval.install();
 			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
 				hxmc.NativeGc.collect(true);
 				return null;
 			}), 0);
-			slotsParity("(() => {
+			jitParity("(() => {
 				class P {
 					constructor(x) { this.x = x; this.tag = 'p' + x; }
 					leaf(k) { if (k % 7 == 0) __gc(); return { v: this.x + k, s: this.tag + k }; }
@@ -1496,8 +1432,8 @@ function tests() {
 				return s;
 			})()");
 		});
-		test("SlotsJit: calls deeper than the frames pooled for compiled code, a throw from the bottom and too deep a stack", () -> {
-			slotsParity("(() => {
+		test("JIT: calls deeper than the frames pooled for compiled code, a throw from the bottom and too deep a stack", () -> {
+			jitParity("(() => {
 				function sum(n) { return n == 0 ? 0 : n + sum(n - 1); }
 				function down(n) { if (n == 0) throw new Error('bottom'); return down(n - 1) + 1; }
 				function inf(n) { return inf(n + 1) + 1; }
@@ -1509,10 +1445,10 @@ function tests() {
 				return out.join();
 			})()");
 		});
-		test("SlotsJit: built-ins, closures, for-of and keyed reads without a frame, and their ways that run code or throw", () -> {
+		test("JIT: built-ins, closures, for-of and keyed reads without a frame, and their ways that run code or throw", () -> {
 			Builtins.installRegExp();
 			Builtins.installJson();
-			slotsParity("(() => {
+			jitParity("(() => {
 				const m = new Map([['a', 1], [2, 'two']]), key = {}, re = /b+/g, set = new Set([1, 2]);
 				m.set(key, 'obj');
 				const getter = Object.create(Array.prototype, { 5: { get() { return 'proto' + this.length; } } });
@@ -1548,13 +1484,13 @@ function tests() {
 				return out;
 			})()");
 		});
-		test("SlotsJit: a collection while built-ins and closures without a frame make what they keep", () -> {
+		test("JIT: a collection while built-ins and closures without a frame make what they keep", () -> {
 			Eval.install();
 			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
 				hxmc.NativeGc.collect(true);
 				return null;
 			}), 0);
-			slotsParity("(() => {
+			jitParity("(() => {
 				const m = new Map();
 				function make(i) {
 					const f = () => i, g = function named() { return f() + 1; };
@@ -1577,13 +1513,13 @@ function tests() {
 				return s + ',' + t;
 			})()");
 		});
-		test("SlotsJit: strings added (empty, short, wide, ropes, numbers), typeof of each kind and to_string, through collections", () -> {
+		test("JIT: strings added (empty, short, wide, ropes, numbers), typeof of each kind and to_string, through collections", () -> {
 			Eval.install();
 			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
 				hxmc.NativeGc.collect(true);
 				return null;
 			}), 0);
-			slotsParity("(() => {
+			jitParity("(() => {
 				const parts = ['', 'a', 'bc', 'defghijklmnopqrstuvwxyz0123', '\u00e9\u20ac', 'x'.repeat(30), '\u00e9t\u00e9'];
 				const vals = [1, -0, NaN, 'a', '', null, undefined, true, false, {}, [], () => 1, function f() {}, Symbol('s'), new Map(), 'a' + 'b'.repeat(40)];
 				function add(a, b) { return a + b; }
@@ -1610,13 +1546,13 @@ function tests() {
 				return out.join(',');
 			})()");
 		});
-		test("SlotsJit: keyed puts of new keys, of keys a prototype has, on objects that take none, and pushes, through collections", () -> {
+		test("JIT: keyed puts of new keys, of keys a prototype has, on objects that take none, and pushes, through collections", () -> {
 			Eval.install();
 			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
 				hxmc.NativeGc.collect(true);
 				return null;
 			}), 0);
-			slotsParity("(() => {
+			jitParity("(() => {
 				const keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'toString', 'h' + 1, 'constructor'];
 				function put(o, k, v) { o[k] = v; return o; }
 				function fill(n, seed) {
@@ -1679,13 +1615,13 @@ function tests() {
 				return out.join(';');
 			})()");
 		});
-		test("SlotsJit: closures of slots and of a closure's variables, named ones, array literals and for-of over arrays, through collections", () -> {
+		test("JIT: closures of slots and of a closure's variables, named ones, array literals and for-of over arrays, through collections", () -> {
 			Eval.install();
 			Run.currentGlobal().setOwn("__gc", Builtins.nativeFunction("__gc", 0, (_, _, _) -> {
 				hxmc.NativeGc.collect(true);
 				return null;
 			}), 0);
-			slotsParity("(() => {
+			jitParity("(() => {
 				function outer(a, b) {
 					let x = a * 2, y = 'y' + b;
 					const f0 = () => 1;
@@ -1718,8 +1654,8 @@ function tests() {
 				return out.join(';');
 			})()");
 		});
-		test("SlotsJit: the interpreter goes on in a function called without a frame", () -> {
-			slotsParity("(() => {
+		test("JIT: the interpreter goes on in a function called without a frame", () -> {
+			jitParity("(() => {
 				const o = { k: 2 };
 				function inner(x) { with (o) { if (x == 33) throw new Error('w' + k); return x * k; } }
 				function outer(i) { try { return inner(i) + 1; } catch (e) { return e.message; } }
@@ -1736,21 +1672,14 @@ function tests() {
 			Builtins.installDate();
 			var beforeComp = MirJit.compiledCount;
 			var beforeRuns = MirJit.runCount;
-			var beforeBails = MirJit.bailoutCount + SlotsJit.mirLeafBails();
+			var beforeBails = MirJit.bailoutCount;
 			// Expose a tiny test helper to explicitly tier up a JS function to MirJit after warming its ICs
 			var tierFn = Builtins.nativeFunction("__mirTierUp", 1, (_, args, _) -> {
 				if (args.length > 0 && Std.isOfType(args[0], helder.js.Values.JsFunction)) {
 					var jf:helder.js.Values.JsFunction = cast args[0];
 					if (jf.code != null) {
 						var cb:helder.js.eval.Def.Code = jf.code.code;
-						if (!JitMem.isArm64()) return MirTier.tierUp(cb);
-						if (cb.jitState != 5) {
-							var sj = SlotsJit.compile(cb);
-							if (sj != null) { cb.jitEntry = sj; cb.jitState = 5; }
-						}
-						SlotsJit.tryTierUpMir(cb);
-						SlotsJit.landMirs(true);
-						return SlotsJit.tryTierUpMir(cb);
+						return MirTier.tierUp(cb);
 					}
 				}
 				return false;
@@ -1778,7 +1707,7 @@ function tests() {
 					const arr = [];
 					for (let i = 0; i < 1000; i++) arr.push(i * 0.5);
 
-					// Warm ICs + benchmark SlotsJit baseline
+					// Warm ICs
 					const e1 = sumLoop(100);
 					const e2 = propDot(p1, 10) + propDot(p2, 10);
 					const e3 = arrSum(arr);
@@ -1806,101 +1735,8 @@ function tests() {
 			equals(parts.slice(0, 8).join("|"), "true|true|true|true|true|true|35|46");
 			equals(MirJit.compiledCount >= beforeComp + 3, true);
 			// Leaf calls from compiled callers enter the MIR directly and skip runCount
-			equals(MirJit.bailoutCount + SlotsJit.mirLeafBails() >= beforeBails + 2, true);
-			Sys.println('  [MirJit] compiled=+${MirJit.compiledCount - beforeComp} (${MirJit.totalBytes} bytes), runs=+${MirJit.runCount - beforeRuns}, bails=+${MirJit.bailoutCount + SlotsJit.mirLeafBails() - beforeBails} | SlotsJit=${parts[8]}ms vs MirJit=${parts[9]}ms');
-			#end
-		});
-
-		test("MirJit: compiled callers enter leaves directly, numbers, refs, undefined, null and boxed floats, and leave after 8 bails; alike functions keep their own keys and numbers", () -> {
-			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (!JitMem.isAvailable() || !JitMem.isArm64() || !MirJit.enabled) return;
-			Eval.install();
-			var leaves = new Map<String, String>();
-			var tier = Builtins.nativeFunction("__leaf", 2, (_, args, _) -> {
-				if (!Jit.enabled) return helder.js.Lib.undef();
-				var jf:helder.js.Values.JsFunction = cast args[0];
-				var cb:helder.js.eval.Def.Code = jf.code.code;
-				if (cb.jitState != 5) {
-					var sj = SlotsJit.compile(cb);
-					if (sj != null) {
-						cb.jitEntry = sj;
-						cb.jitState = 5;
-					}
-				}
-				SlotsJit.tryTierUpMir(cb);
-				SlotsJit.landMirs(true);
-				var mir = SlotsJit.tryTierUpMir(cb);
-				leaves.set(Std.string(args[1]), mir + '/' + SlotsJit.isMirLeaf(cb));
-				return helder.js.Lib.undef();
-			});
-			helder.js.eval.Run.currentGlobal().setOwn("__leaf", tier, 0);
-			var beforeBails = SlotsJit.mirLeafBails();
-			var beforeRuns = MirJit.runCount;
-			slotsParity("(function() {
-				function num(a, b) { return a * b + 5; }
-				function ref(o) { return o.p; }
-				function undef(a) { if (a > 2) return; return a; }
-				function nul(a) { return a > 2 ? null : a; }
-				function boxed(o) { return o.f; }
-				function bail(a) { return a + 1; }
-				// (the same bytecode as num and ref: MIR bakes slots and numbers)
-				function num2(a, b) { return a * b + 7; }
-				function ref2(o) { return o.f; }
-				// (no loop and a write: a body, not a leaf)
-				function fx(o) { o.k = 1; return o.k; }
-				const inner = { k: 1 };
-				const o = { p: inner, f: 1.25 };
-				function drive(i) {
-					return [num(i, 2), ref(o) === inner, undef(i & 3), nul(i & 3), boxed(o), bail(i), num2(i, 3), ref2(o), fx(inner)].join();
-				}
-				const out = [];
-				for (let i = 0; i < 40; i++) drive(i);
-				__leaf(num, 'num'); __leaf(ref, 'ref'); __leaf(undef, 'undef');
-				__leaf(nul, 'nul'); __leaf(boxed, 'boxed'); __leaf(bail, 'bail');
-				__leaf(num2, 'num2'); __leaf(ref2, 'ref2'); __leaf(fx, 'fx');
-				for (let i = 0; i < 400; i++) {
-					const r = drive(i);
-					if (i % 50 == 0) out.push(r);
-				}
-				// strings miss the leaves' number guards, bail back into SlotsJit
-				for (let i = 0; i < 12; i++) out.push(bail('s' + i));
-				o.f = 2.5;
-				out.push(drive(7));
-				return out.join('|');
-			})()");
-			for (name in ['num', 'ref', 'undef', 'nul', 'boxed', 'bail', 'num2', 'ref2']) equals(name + '=' + leaves.get(name), name + '=true/true');
-			equals(leaves.get('fx'), MirJit.bodies ? 'true/false' : 'false/false');
-			equals(SlotsJit.mirLeafBails() >= beforeBails + 8, true);
-			equals(MirJit.runCount - beforeRuns < 100, true);
-			#end
-		});
-
-		test("MirJit waits for a loop function's budget: a few short runs stay in SlotsJit, many reach MirJit", () -> {
-			#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (!JitMem.isAvailable() || !JitMem.isArm64() || !MirJit.enabled || !Jit.enabled) return;
-			Eval.install();
-			var mir = Builtins.nativeFunction("__mir", 1, (_, args, _) -> {
-				var jf:helder.js.Values.JsFunction = cast args[0];
-				return SlotsJit.hasMir(jf.code.code);
-			});
-			helder.js.eval.Run.currentGlobal().setOwn("__mir", mir, 0);
-			var async = MirJit.async;
-			MirJit.async = false;
-			try {
-				equals(Std.string(Eval.script("(function() {
-					const a = [];
-					for (let i = 0; i < 64; i++) a.push(i);
-					function short(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 3; return s; }
-					function hot(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * 5; return s; }
-					for (let k = 0; k < 4; k++) short(a);
-					for (let k = 0; k < 400; k++) hot(a);
-					return [__mir(short), __mir(hot)].join();
-				})()")), "false,true");
-			} catch (e:Dynamic) {
-				MirJit.async = async;
-				throw e;
-			}
-			MirJit.async = async;
+			equals(MirJit.bailoutCount >= beforeBails + 2, true);
+			Sys.println('  [MirJit] compiled=+${MirJit.compiledCount - beforeComp} (${MirJit.totalBytes} bytes), runs=+${MirJit.runCount - beforeRuns}, bails=+${MirJit.bailoutCount - beforeBails} | before MirJit ${parts[8]}ms vs MirJit ${parts[9]}ms');
 			#end
 		});
 
@@ -1915,8 +1751,8 @@ function tests() {
 				for (let r = 0; r < 400; r++) for (const f of fs) out = (out + f(50)) % 1000003;
 				return out;
 			})()";
-			slotsParity(script);
-			SlotsJit.landMirs(true);
+			jitParity(script);
+			MirTier.landAll();
 			equals(MirJit.installed > before, true);
 			equals(MirJit.finished, MirJit.installed);
 			#end
@@ -1970,7 +1806,7 @@ function tests() {
 				for (let k = 0; k < 40; k++) { p = polyWork(); m = mathAndBits(k); f = floatOvf(h); }
 				return p + '|' + m + '|' + f;
 			})()";
-			slotsParity(script);
+			jitParity(script);
 			equals(MirJit.inlinedCount > beforeInl, true);
 			#end
 		});
@@ -1978,13 +1814,12 @@ function tests() {
 }
 
 // (the script's answer, and that of the interpreter alone; compiled after a few calls)
-private function slotsParity(script:String):Void {
+private function jitParity(script:String):Void {
 	Eval.install();
-	var was = [Jit.threshold, SlotsJit.threshold, Jit.osrThreshold], enabled = Jit.enabled;
+	var was = [Jit.threshold, Jit.osrThreshold], enabled = Jit.enabled;
 	function reset() {
 		Jit.threshold = was[0];
-		SlotsJit.threshold = was[1];
-		Jit.osrThreshold = was[2];
+		Jit.osrThreshold = was[1];
 		Jit.enabled = enabled;
 	}
 	try {
@@ -1992,13 +1827,8 @@ private function slotsParity(script:String):Void {
 		var expected = Std.string(Eval.script(script));
 		Jit.enabled = true;
 		Jit.threshold = 2;
-		SlotsJit.threshold = 4;
 		Jit.osrThreshold = 8;
-		var compiled = SlotsJit.compiledCount;
 		equals(Std.string(Eval.script(script)), expected);
-		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (JitMem.isAvailable() && JitMem.isArm64()) equals(SlotsJit.compiledCount > compiled, true);
-		#end
 	} catch (e:Dynamic) {
 		reset();
 		throw e;

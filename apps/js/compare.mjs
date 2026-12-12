@@ -4,7 +4,7 @@
 //
 //   node apps/js/compare.mjs [--ladder] [--json] [--helder=<flag>] [name ...]
 //
-// --ladder       every tier: helder --max-tier=0|1|2 against node --jitless,
+// --ladder       every tier: helder --max-tier=0|2 against node --jitless,
 //                --max-opt=1 (Sparkplug), --max-opt=2 (Maglev) and full
 // --helder=FLAG  a flag for every helder-js run (e.g. --helder=--mir-sync)
 // --json         one JSON object on stdout
@@ -21,7 +21,6 @@ const BENCH = path.join(HERE, 'bench')
 
 const HELDER = {
   'helder-0': ['--max-tier=0'],
-  'helder-1': ['--max-tier=1'],
   'helder-2': []
 }
 const NODE = {
@@ -33,7 +32,7 @@ const NODE = {
 // (each helder tier beside its V8 counterpart)
 const PAIRS = [
   ['helder-0', 'node-jitless'],
-  ['helder-1', 'node-sparkplug'],
+  ['helder-0', 'node-sparkplug'],
   ['helder-2', 'node-maglev'],
   ['helder-2', 'node']
 ]

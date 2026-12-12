@@ -364,11 +364,6 @@ class Run {
 		leaf(Regex.RegExpProto, TEST, "test");
 		leaf(Builtins.MapProto, MAP_DELETE, "delete");
 		leaf(Builtins.SetProto, SET_DELETE, "delete");
-		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		Arrays.fastSortNums = helder.js.eval.jit.SlotsJit.sortNums;
-		Arrays.fastSortItems = helder.js.eval.jit.SlotsJit.sortItems;
-		Collections.fastEach = helder.js.eval.jit.SlotsJit.mapEach;
-		#end
 	}
 
 	public static inline var CALL = 1;
@@ -466,14 +461,7 @@ class Run {
 		}
 		if (id > FIND_INDEX) return false;
 		if (id >= FOR_EACH) {
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (!isMethod || tags[argStart - 2]) return false;
-			var arrObj:Dynamic = stack[argStart - 2];
-			if (!Std.isOfType(arrObj, JsArray)) return false;
-			return helder.js.eval.jit.SlotsJit.runArrayHof(f, id, cast arrObj, argc, argStart, dst);
-			#else
 			return false;
-			#end
 		}
 		if (id >= IS) {
 			if (id >= SQRT) {
@@ -677,13 +665,6 @@ class Run {
 		return true;
 	}
 
-	// (SlotsJit's call stub's for a method whose fast number is a Map's or a Set's)
-	public static function jitMap(argc:Int, argStart:Int):Bool {
-		if (fastFor != Builtins.ArrayProto) return false;
-		var jfn:JsFunction = cast Slots.refs[argStart - 1];
-		return runMap(jfn.fast, Slots.refs, argc, argStart, argStart - 2, true);
-	}
-
 	// (a Map's or a Set's, by a string or an integer)
 	static function runMap(id:Int, stack:Refs, argc:Int, argStart:Int, dst:Int, isMethod:Bool):Bool {
 		var nums = Slots.nums, tags = Slots.tags;
@@ -808,7 +789,7 @@ class Run {
 		var b = c.code;
 		if (b.code == null) Resolve.ensureCompiled(b);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (b.jitState == 0 || b.jitState == 6) helder.js.eval.jit.Jit.tryCompile(b);
+		if (b.jitState == 0) helder.js.eval.jit.Jit.hit(b);
 		#end
 		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs || top + size(b) > Slots.end) {
 			var args = [a0, a1, a2, a3];
@@ -829,17 +810,17 @@ class Run {
 		#end
 		var nf = enter(fn, c, b, base, argc, self, Lib.undef(), null);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (b.jitState == 5 || b.jitState == 7) {
+		if (b.jitState == 7) {
 			var prevActive = activeDepth;
 			var caller = prevActive >= 0 ? frames[prevActive] : current;
 			if (nf.caller != caller) nf.caller = caller;
 			activeDepth = nf.depth;
 			try {
-				if (helder.js.eval.jit.SlotsJit.runAlways(nf)) {
+				if (helder.js.eval.jit.MirTier.run(nf)) {
 					activeDepth = prevActive;
 					top = nf.savedTop;
 					depth = nf.depth;
-					return helder.js.eval.jit.SlotsJit.outIsNum ? (helder.js.eval.jit.SlotsJit.outNum : Dynamic) : helder.js.eval.jit.SlotsJit.outVal;
+					return helder.js.eval.jit.MirJit.outIsNum ? (helder.js.eval.jit.MirJit.outNum : Dynamic) : helder.js.eval.jit.MirJit.outVal;
 				}
 			} catch (e:Dynamic) {
 				// (what threw may be in a function it called, whose catches come first)
@@ -952,18 +933,6 @@ class Run {
 	#end
 	static var highDepth = 0;
 
-	public static inline function jitFrames():Vector<Frame> return frames;
-
-	public static function jitEnsureFrames(n:Int):Void {
-		for (i in 0...n) {
-			if (frames[i] == null) {
-				var fr = new Frame();
-				fr.depth = i;
-				frames[i] = fr;
-			}
-		}
-	}
-
 	// a call's frame from `base`, where its `argc` arguments are
 	static inline function enter(fn:JsFunction, c:Closure, b:Code, base:Int, argc:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
 		var n = b.localCount, S = Slots.refs, T = Slots.tags, u = Lib.undef();
@@ -1012,7 +981,7 @@ class Run {
 		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
 		if (b.funcKind == FuncKind.NORMAL) {
 			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (b.jitState == 0 || b.jitState == 6) helder.js.eval.jit.Jit.tryCompile(b);
+			if (b.jitState == 0) helder.js.eval.jit.Jit.hit(b);
 			#end
 			if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 			var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
@@ -1049,7 +1018,7 @@ class Run {
 		if (top + size(b) > Slots.end) return room(size(b), () -> invoke(fn, self, from, fromN, fromT, at, argc, target));
 		var constructing = !Lib.same(target, u);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (!constructing && (b.jitState == 0 || b.jitState == 6)) helder.js.eval.jit.Jit.hit(b);
+		if (!constructing && b.jitState == 0) helder.js.eval.jit.Jit.hit(b);
 		#end
 		self = receiver(b, self, target, constructing);
 		var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
@@ -1757,7 +1726,7 @@ class Run {
 	}
 
 	// define_field's new key on a plain object (out of execLoop, whose code it would make worse): false where its shape
-	// takes none; the shapes before and after kept on the op's site, as SlotsJit's stub keeps them, for compiled code
+	// takes none; the shapes before and after kept on the op's site, for compiled code
 	static function addField(consts:Vector<Dynamic>, ci:Int, obj:JsObject, v:Dynamic):Bool {
 		var raw:Dynamic = consts[ci], s = obj.shape;
 		if (sited(raw) && s == (cast raw : Sites.Site).ownShape) {
@@ -1809,10 +1778,10 @@ class Run {
 					throw error;
 				}
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (f == root && f.pc == 0 && (f.c.code.jitState == 5 || f.c.code.jitState == 7) && helder.js.eval.jit.SlotsJit.run(f)) {
+				if (f == root && f.pc == 0 && f.c.code.jitState == 7 && helder.js.eval.jit.MirTier.run(f)) {
 					current = prevCurrent;
 					activeDepth = prevActive;
-					return helder.js.eval.jit.SlotsJit.outIsNum ? (helder.js.eval.jit.SlotsJit.outNum : Dynamic) : helder.js.eval.jit.SlotsJit.outVal;
+					return helder.js.eval.jit.MirJit.outIsNum ? (helder.js.eval.jit.MirJit.outNum : Dynamic) : helder.js.eval.jit.MirJit.outVal;
 				}
 				#end
 				var r = execLoop(root, f);
@@ -2096,7 +2065,7 @@ class Run {
 							recordCallee(b, pc - 2, cb);
 							#end
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.hit(cb);
+							if (cb.jitState == 0) helder.js.eval.jit.Jit.hit(cb);
 							if (ranLeaf(cb, cc, cb.strict || cb.isArrow ? u : global(), argStart, n, argStart - 1)) {
 								sp = argStart;
 								continue;
@@ -2113,7 +2082,7 @@ class Run {
 							var nf = enter(jfn, cc, cb, cbase, n, cb.strict || cb.isArrow ? u : global(), u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if ((cb.jitState == 5 || cb.jitState == 7) && ranSlots(nf, argStart - 1, false)) {
+							if (cb.jitState == 7 && ranMir(nf, argStart - 1)) {
 								sp = argStart;
 								continue;
 							}
@@ -2160,7 +2129,7 @@ class Run {
 							recordCallee(b, pc - 2, cb);
 							#end
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.hit(cb);
+							if (cb.jitState == 0) helder.js.eval.jit.Jit.hit(cb);
 							#end
 							f.pc = pc;
 							f.sp = argStart - 2;
@@ -2181,7 +2150,7 @@ class Run {
 							var nf = enter(jfn, cc, cb, cbase, n, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if ((cb.jitState == 5 || cb.jitState == 7) && ranSlots(nf, argStart - 2, false)) {
+							if (cb.jitState == 7 && ranMir(nf, argStart - 2)) {
 								sp = argStart - 1;
 								continue;
 							}
@@ -2227,7 +2196,7 @@ class Run {
 							recordCallee(b, pc - 2, cb);
 							#end
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.tryCompile(cb);
+							if (cb.jitState == 0) helder.js.eval.jit.Jit.hit(cb);
 							#end
 							f.pc = pc;
 							f.sp = argStart - 2;
@@ -2242,12 +2211,6 @@ class Run {
 							}
 							var nf = enter(jfn, cc, cb, cbase, n, cself, target, cb.needArgs ? slice(stack, nums, tags, argStart, n) : null);
 							if (nf.caller != f) nf.caller = f;
-							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState == 5 && ranSlots(nf, argStart - 2, false)) {
-								sp = argStart - 1;
-								continue;
-							}
-							#end
 							f = nf;
 							activeDepth = f.depth;
 							c = cc;
@@ -4159,9 +4122,6 @@ class Run {
 	static function more(f:Frame, op:Int):Dynamic return Lib.error("SyntaxError", "eval: an operation not supported yet (" + op + ")");
 
 	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-	public static inline function jitEnsureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site
-		return ensureSite(consts, ci);
-
 	public static inline function jitSloppyPut(o:Dynamic, k:Dynamic, v:Dynamic):Void
 		sloppyPut(o, k, v);
 
@@ -4200,21 +4160,22 @@ class Run {
 		else if (prev != callee && prev != Code.POLY_CALLEE) m.set(callPc, Code.POLY_CALLEE);
 	}
 
-	static function ranSlots(nf:Frame, dst:Int, always:Bool):Bool {
+	// (a call of nf's run by its MirTier code (jitState 7), its value put at dst: false where the interpreter runs it)
+	static function ranMir(nf:Frame, dst:Int):Bool {
 		var prevActive = activeDepth;
 		activeDepth = nf.depth;
-		var ran = always ? helder.js.eval.jit.SlotsJit.runAlways(nf) : helder.js.eval.jit.SlotsJit.run(nf);
+		var ran = helder.js.eval.jit.MirTier.run(nf);
 		activeDepth = prevActive;
 		if (!ran) return false;
 		top = nf.savedTop;
 		depth = nf.depth;
-		var isNum = helder.js.eval.jit.SlotsJit.outIsNum, v:Dynamic = isNum ? null : helder.js.eval.jit.SlotsJit.outVal;
+		var isNum = helder.js.eval.jit.MirJit.outIsNum, v:Dynamic = isNum ? null : helder.js.eval.jit.MirJit.outVal;
 		if (!Lib.same(nf.newTarget, Lib.undef()) && !nf.c.code.isDerivedClassConstructor && (isNum || !Lib.isObject(v))) {
 			isNum = false;
 			v = nf.self;
 		}
 		Slots.tags[dst] = isNum;
-		if (isNum) Slots.nums[dst] = helder.js.eval.jit.SlotsJit.outNum;
+		if (isNum) Slots.nums[dst] = helder.js.eval.jit.MirJit.outNum;
 		else Slots.refs[dst] = v;
 		return true;
 	}
@@ -4384,9 +4345,6 @@ class Run {
 	public static inline function jitClosure(b:Code, f:Frame):JsFunction
 		return closure(b, f);
 
-	public static inline function jitResumeThrow(nf:Frame, e:Dynamic, at:Int):Dynamic
-		return exec(nf, true, e, at);
-
 	public static inline function jitArguments(f:Frame, kind:Int):Dynamic
 		return arguments(f, kind);
 
@@ -4544,42 +4502,6 @@ class Run {
 		return runFast(null, id, argc, argStart, -1, isMethod ? argStart - 2 : argStart - 1, isMethod);
 	}
 
-	// for_of_next's (`i` the top value's slot) of an array's, a Map's, a Set's or a string's own iterator, where it runs
-	// no code: false where it might
-	public static function jitForOfNext(i:Int, a0:Int):Bool {
-		var S = Slots.refs, N = Slots.nums, T = Slots.tags, at = i - 2 - a0;
-		if (T[at] || T[at + 1] || !Std.isOfType(S[at], JsIterator) || !steps(S[at + 1])) return false;
-		var it:JsIterator = cast S[at];
-		var t:Dynamic = it.target;
-		if (it.finished) return false;
-		if (Std.isOfType(t, JsArray)) {
-			// (an element past the array's own: its prototype's, which may be a getter)
-			var a:JsArray = cast t, k = it.index;
-			if (a.bits & JsObject.PROXY != 0) return false;
-			if (k < a.length) {
-				var n = Std.int(k);
-				if (n != k || (a.nums != null ? n >= a.nums.length : n >= a.items.length || Lib.same(a.items[n], Lib.hole))) return false;
-			}
-		} else if (!Std.isOfType(t, JsMap) && !Kind.string(t)) return false;
-		var v:Dynamic = Builtins.iteratorStep(it);
-		var done = Lib.same(v, Lib.finished);
-		if (done) {
-			it.finished = true;
-			S[at] = Lib.undef();
-		}
-		storeVal(S, N, T, i + 1, done ? Lib.undef() : v);
-		T[i + 2] = false;
-		S[i + 2] = done;
-		return true;
-	}
-
-	// (an iterator Lib.close does nothing for)
-	public static function jitClosesNothing(it:Dynamic):Bool
-		return it == null || Lib.same(it, Lib.undef()) || Std.isOfType(it, JsIterator) && !(it : JsObject).hasOwn("return");
-
-	public static inline function jitClosureOf(b:Code, c:Closure, S:Refs, base:Int):JsFunction
-		return closureOf(b, c, S, base);
-
 	public static function jitForInNext(f:Frame, slot:Int):Void {
 		var i = f.base + slot, u = Lib.undef();
 		var k:Dynamic = forInNext(f.S[i - 1]);
@@ -4600,7 +4522,7 @@ class Run {
 	public static inline function jitCleanArrayProto():Bool
 		return Arrays.cleanProto();
 
-	// Zero-copy call bridge for SlotsJit and the interpreter: arguments are already at Slots[argStart .. argStart + argc - 1].
+	// Zero-copy call bridge for MirJit (mir_call) and the interpreter: arguments are already at Slots[argStart .. argStart + argc - 1].
 	// Writes result directly into Slots[isMethod ? argStart - 2 : argStart - 1].
 	public static function jitSlotsCall(f:Frame, argc:Int, argStart:Int, pc:Int, isMethod:Bool):Void {
 		var u = Lib.undef();
@@ -4642,7 +4564,7 @@ class Run {
 				recordCallee(f.c.code, pc - 2, cb);
 				#end
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.hit(cb);
+				if (cb.jitState == 0) helder.js.eval.jit.Jit.hit(cb);
 				#end
 				var rawSelf:Dynamic = hasBoundSelf ? boundSelfVal : (isMethod ? boxAt(stack, nums, tags, argStart - 2) : u);
 				var cself:Dynamic = hasBoundSelf || isMethod ? thisOf(cb, rawSelf) : (cb.strict || cb.isArrow ? u : global());
@@ -4657,12 +4579,8 @@ class Run {
 				var nf = enter(jfn, cc, cb, cbase, argc, cself, u, cb.needArgs ? slice(stack, nums, tags, argStart, argc) : null);
 				if (nf.caller != f) nf.caller = f;
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (cb.jitState == 5) {
-					helder.js.eval.jit.SlotsJit.maybeSpecialize(cb);
-					if (ranSlots(nf, dst, true)) return;
-				}
 				// (MirTier's code entered here as at a call the interpreter makes, not through another exec)
-				if (cb.jitState == 7 && ranSlots(nf, dst, true)) return;
+				if (cb.jitState == 7 && ranMir(nf, dst)) return;
 				#end
 				var r:Dynamic = run(nf);
 				storeVal(stack, nums, tags, dst, r);
@@ -4705,7 +4623,7 @@ class Run {
 				#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
 				recordCallee(f.c.code, pc - 2, cb);
 				#end
-				if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.tryCompile(cb);
+				if (cb.jitState == 0) helder.js.eval.jit.Jit.hit(cb);
 				var cself:Dynamic = !cb.isDerivedClassConstructor
 					? (cb.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto)))
 					: thisOf(cb, u);
@@ -4716,7 +4634,6 @@ class Run {
 				}
 				var nf = enter(jfn, cc, cb, cbase, argc, cself, target, cb.needArgs ? slice(stack, nums, tags, argStart, argc) : null);
 				if (nf.caller != f) nf.caller = f;
-				if (cb.jitState == 5 && ranSlots(nf, dst, true)) return;
 				var r:Dynamic = run(nf);
 				var res:Dynamic = !cb.isDerivedClassConstructor && !Lib.isObject(r) ? nf.self : r;
 				storeVal(stack, nums, tags, dst, res);
