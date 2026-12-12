@@ -101,16 +101,22 @@ class Seed {
 		return !Std.isOfType(v, Undefined);
 	}
 
+	// (typeof's answers, these strings and no others: compiled code tells one from another by its address)
+	public static final TYPEOF = ["undefined", "object", "boolean", "number", "string", "function", "symbol", "bigint"];
+	public static inline var NUMBER = 3;
+	public static inline var STRING = 4;
+
 	public static function typeOf(v:Dynamic):String {
-		if (Lib.same(v, undefinedValue)) return "undefined";
-		if (v == null) return "object";
-		if (Kind.bool(v)) return "boolean";
-		if (Kind.number(v)) return "number";
-		if (Kind.string(v)) return "string";
-		if (Std.isOfType(v, Symbols.JsSymbol)) return "symbol";
-		if (Std.isOfType(v, JsFunction)) return "function";
-		if (isBigInt(v)) return "bigint";
-		return Std.isOfType(v, Undefined) ? "undefined" : "object";
+		var t = TYPEOF;
+		if (Lib.same(v, undefinedValue)) return t[0];
+		if (v == null) return t[1];
+		if (Kind.bool(v)) return t[2];
+		if (Kind.number(v)) return t[NUMBER];
+		if (Kind.string(v)) return t[STRING];
+		if (Std.isOfType(v, Symbols.JsSymbol)) return t[6];
+		if (Std.isOfType(v, JsFunction)) return t[5];
+		if (isBigInt(v)) return t[7];
+		return Std.isOfType(v, Undefined) ? t[0] : t[1];
 	}
 
 	public static function strictEq(a:Dynamic, b:Dynamic):Bool {

@@ -3574,7 +3574,7 @@ class Run {
 					tags[sp - 1] = false;
 					stack[sp - 1] = res;
 				case Op.typeof_:
-					var tstr = tags[sp - 1] ? "number" : (Std.isOfType(stack[sp - 1], StrRope) ? "string" : Seed.typeOf(stack[sp - 1]));
+					var tstr = tags[sp - 1] ? Seed.TYPEOF[Seed.NUMBER] : (Std.isOfType(stack[sp - 1], StrRope) ? Seed.TYPEOF[Seed.STRING] : Seed.typeOf(stack[sp - 1]));
 					tags[sp - 1] = false;
 					stack[sp - 1] = tstr;
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))

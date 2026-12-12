@@ -461,7 +461,7 @@ class SlotsJit {
 	public static inline var SH_NUMBER = 23;
 	// (the shape of a function whose first key is its data `prototype`: stubCallCtor's `this` takes s0's)
 	static inline var SHARED = 192;
-	static final typeofNames = ["undefined", "object", "boolean", "number", "string", "function", "symbol"];
+	static final typeofNames = helder.js.Seed.TYPEOF.slice(0, 7);
 	// (the transitions keyed puts took: [shape, key, the shape after, -] by the key's hash and the shape's id)
 	static inline var ADDS = 4096;
 	static final adds = new Vector<Dynamic>(ADDS * 4);
@@ -5283,7 +5283,7 @@ class SlotsJit {
 				}
 				storeRefAt(S, is, !truth);
 			case Op.typeof_:
-				storeRefAt(S, is, T[is] ? "number" : (Std.isOfType(S[is], StrRope) ? "string" : Seed.typeOf(S[is])));
+				storeRefAt(S, is, T[is] ? Seed.TYPEOF[Seed.NUMBER] : (Std.isOfType(S[is], StrRope) ? Seed.TYPEOF[Seed.STRING] : Seed.typeOf(S[is])));
 			case Op.to_string:
 				if (!T[is] && Std.isOfType(S[is], StrRope)) return;
 				var v:Dynamic = Run.boxAt(S, N, T, is);

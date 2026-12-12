@@ -1118,7 +1118,7 @@ class MirJit {
 					SlotsJit.storeRef(f, argStart, Lib.array(first < f.args.length ? f.args.slice(first) : []));
 				case JsOp.typeof_:
 					var i = base + argStart - 1;
-					var t = Slots.tags[i] ? "number" : (Std.isOfType(f.S[i], helder.js.eval.StrRope) ? "string" : helder.js.Seed.typeOf(f.S[i]));
+					var t = Slots.tags[i] ? helder.js.Seed.TYPEOF[helder.js.Seed.NUMBER] : (Std.isOfType(f.S[i], helder.js.eval.StrRope) ? helder.js.Seed.TYPEOF[helder.js.Seed.STRING] : helder.js.Seed.typeOf(f.S[i]));
 					SlotsJit.storeRef(f, argStart - 1, t);
 				// (`key in obj`: its boolean in the key's slot)
 				case JsOp.in_:
@@ -2836,7 +2836,9 @@ class MirJit {
 		var blkEnds = new Map<Int, Vector<Int>>();
 		var blkReads:Array<{blk:MBlock, v:Int, placeholder:MIns}> = [];
 		// (the values push_const loaded a flat string constant as: strConstSame's)
-		var constStrs = new Map<Int, Bool>();
+		var constStrs = new Map<Int, String>();
+		// (typeof's answers: one of Seed.TYPEOF, told by its address)
+		var typeofVals = new Map<Int, Bool>();
 		// (from cur on: the locals live at loop header at, or the arguments where at is -1; then to its block)
 		function enter(cur:MBlock, at:Int):Void {
 			var entryVals = new Vector<Int>(numVars);
@@ -3773,7 +3775,7 @@ class MirJit {
 					case JsOp.push_const:
 						var constsP = ctxLoad(curB, CTX_CONSTS);
 						var cv = load(curB, I64, constsP, code[p + 1] * 8, 8, Opt.MCallOnly);
-						if (Std.isOfType(b.consts[code[p + 1]], String)) constStrs.set(cv, true);
+						if (Std.isOfType(b.consts[code[p + 1]], String)) constStrs.set(cv, b.consts[code[p + 1]]);
 						writeVar(lc + sp, cv, true);
 						sp++;
 					case JsOp.push_this:
@@ -5887,7 +5889,15 @@ class MirJit {
 						var cw = coldAt.exists(p) ? coldAt.get(p) : 0;
 						var tBlk = cw == 1 ? bail : pcToBlk.get(target), fBlk = cw == 2 ? bail : pcToBlk.get(next);
 						var eqDst = (kind == 4) == jt ? tBlk : fBlk, neDst = (kind == 4) == jt ? fBlk : tBlk;
-						if (refA && refB && (constStrs.exists(vb) || constStrs.exists(va))) {
+						if (refA && refB && (typeofVals.exists(va) && constStrs.exists(vb) || typeofVals.exists(vb) && constStrs.exists(va))) {
+							// (typeof x === "name": its answer the name's string of Seed.TYPEOF, or not; a name none is never)
+							var t = typeofVals.exists(va) ? va : vb, k = helder.js.Seed.TYPEOF.indexOf(constStrs.get(t == va ? vb : va));
+							if (k < 0) jmp(curB, neDst)
+							else {
+								var a = litAddr(helder.js.Seed.TYPEOF[k]);
+								br(curB, cmp(curB, CEq, t, i64Const2(curB, a.toInt(), (a >>> 32).toInt())), eqDst, neDst);
+							}
+						} else if (refA && refB && (constStrs.exists(vb) || constStrs.exists(va))) {
 							if (constStrs.exists(vb)) strConstSame(va, vb, eqDst, neDst, bail) else strConstSame(vb, va, eqDst, neDst, bail);
 						} else if (refA && refB) {
 							var same = refSame(va, vb, bail);
@@ -6007,10 +6017,13 @@ class MirJit {
 					case JsOp.typeof_ if (!body && slotRefs):
 						var top = lc + sp - 1;
 						function str(blk:MBlock, s:String):Int {
-							var a = litAddr(s);
+							var a = litAddr(helder.js.Seed.TYPEOF[helder.js.Seed.TYPEOF.indexOf(s)]);
 							return i64Const2(blk, a.toInt(), (a >>> 32).toInt());
 						}
-						if (!curIsRef[top]) writeVar(top, str(curB, "number"), true);
+						if (!curIsRef[top]) {
+							writeVar(top, str(curB, "number"), true);
+							typeofVals.set(readVar(top), true);
+						}
 						else {
 							var v = readVar(top);
 							var pre = [for (s in 0...top) curIsRef[s] ? readVar(s) : -1];
@@ -6059,6 +6072,7 @@ class MirJit {
 							var ph = emit(join, Phi, I64);
 							ph.args = Vector.fromArrayCopy([fastV.id, slowV]);
 							writeVar(top, ph.id, true);
+							typeofVals.set(ph.id, true);
 							// (the slots the frame held as they are before: the fast way flushed none)
 							for (s in 0...lc + ms) clean[s] = cleanPre[s] && s != top;
 						}
