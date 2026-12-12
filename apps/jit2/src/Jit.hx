@@ -702,6 +702,24 @@ class Jit {
 		pcold = pc0;
 	}
 
+	// whether the call_method at p is s.charCodeAt(x) by its bytecode: the
+	// method read by name just before an argument pushed by one op (where
+	// the inline built-in is worth its guard: other one-argument calls would
+	// pay its versions for nothing)
+	function charCodeAtAt(p:Int):Bool {
+		var q = 0, prev = -1, prev2 = -1;
+		while (q < p) {
+			prev2 = prev;
+			prev = q;
+			q += 1 + B.SIZE[code[q]];
+		}
+		if (q != p || prev2 < 0) return false;
+		var arg = code[prev];
+		if (arg != B.get_loc && arg != B.get_loc_check && arg != B.push_num && arg != B.push_const) return false;
+		var g = code[prev2];
+		return (g == B.get_field2 || g == B.get_field) && key(code[prev2 + 1]) == "charCodeAt";
+	}
+
 	// ---- build
 	function build():MFunc {
 		budget = verBudget * code.length + 16;
@@ -1438,7 +1456,7 @@ class Jit {
 			case B.return_undef:
 				ret(i64(UNDEF));
 				return false;
-			case B.call_method if (a == 1 && kind[top()] == K.INT && Lib.charCodeAtRoot >= 0):
+			case B.call_method if (a == 1 && kind[top()] == K.INT && charCodeAtAt(pc) && Lib.charCodeAtRoot >= 0):
 				// (s.charCodeAt(i): the built-in's, of a string and an index in it, inline)
 				var idx = val[top()], f = word(top(1)), recv = word(top(2));
 				var st = save();
