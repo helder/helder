@@ -89,6 +89,9 @@ class MirJob {
 	public var dump = false;
 	public var before:Null<String> = null;
 	public var after:Null<String> = null;
+	// (--print-code: the machine code's offsets with the bytecode op, its pc and a load's or store's memory class each
+	// instruction came from, "offset:op@class:pc,...", which apps/js/jitdb/mix.mjs joins with callgrind's counts)
+	public var map:Null<String> = null;
 
 	public function new(mf:MFunc, abi:Abi, nums:Vector<Float>, lc:Int, slots:Int, leaf:Bool) {
 		this.mf = mf;
@@ -1323,7 +1326,17 @@ class MirJit {
 		if (times != null) t = lap(times, t);
 		var obj = new Obj();
 		var emit = Target.emitter(abi, obj);
+		if (job.dump) lf.display = "js";
 		emit.func(lf, ra.usedRegs, true);
+		if (job.dump && obj.funcs.length > 0 && obj.funcs[obj.funcs.length - 1].lines != null) {
+			var rows = obj.funcs[obj.funcs.length - 1].lines, out = [];
+			var k = 0;
+			while (k + 2 < rows.length) {
+				out.push(rows[k] + ":" + obj.files[rows[k + 1]] + ":" + rows[k + 2]);
+				k += 3;
+			}
+			job.map = out.join(",");
+		}
 		var text = obj.section(".text", Text, 16);
 		if (times != null) lap(times, t);
 		if (text.buf.len == 0) return;
@@ -1372,7 +1385,7 @@ class MirJit {
 		if (comp != null && job.awaits != null) MirTier.awaitCallees(comp, job.awaits);
 		if (job.times != null) {
 			job.times.push(JitTrace.now() - t);
-			JitTrace.mir(job.code, comp != null, job.sync, job.started - job.queued, job.times, comp == null ? 0 : comp.codeLen, job.before, job.after, hex, comp == null ? "" : '@${comp.entry.toI64()}');
+			JitTrace.mir(job.code, comp != null, job.sync, job.started - job.queued, job.times, comp == null ? 0 : comp.codeLen, job.before, job.after, hex, comp == null ? "" : '@${comp.entry.toI64()}', job.map);
 		}
 		return comp;
 	}
@@ -1449,6 +1462,23 @@ class MirJit {
 				return;
 		}
 		learn(comp, b, pc);
+	}
+
+	// (a memory class's name in MirJob.map: frame the slots, field an object's, elem and hdr an array's, const never
+	// written, callonly changed by calls)
+	static function memName(m:Int):String {
+		return if (m == Opt.MFrame || m >= Opt.MFrameAt && m < Opt.MScalar) "frame"
+			else if (m == Opt.MField || m >= Opt.MFieldAt && m < Opt.MFieldAt + 8) "field"
+			else switch m {
+				case Opt.MElem: "elem";
+				case Opt.MHdr: "hdr";
+				case Opt.MConst: "const";
+				case Opt.MCallOnly: "callonly";
+				case Opt.MGlobal: "global";
+				case Opt.MInit: "init";
+				case Opt.MTls: "tls";
+				case _: "other";
+			}
 	}
 
 	// (a field read compiled for a number, as its site found the slot the first time it saw the shape, that holds no
@@ -2630,6 +2660,24 @@ class MirJit {
 			return nextPc < len && isHeader[nextPc] && spAfter >= 1 ? stkRef(nextPc, spAfter - 1)
 				: flipped(b, AFTER_BOX - nextPc) || wantRefNext(nextPc, spAfter, curIsRefVec) != flipped(b, -1 - nextPc);
 
+		// (--print-code: each instruction's source position its bytecode op and pc, MirJob.map)
+		var posMap = JitTrace.wants(b), curPos = posMap ? hxmc.Mir.SrcPos.id("entry", 0) : 0, curOp = "entry", curPc = 0;
+		function memPos(mem:Int):Int return hxmc.Mir.SrcPos.id(curOp + "@" + memName(mem), curPc);
+		// (a stretch of an op's code that is one thing, as a number's box or a bail's flush: "op#what" in the map, until
+		// tagOff puts back what tagOn returned)
+		function tagOn(what:String):Null<String> {
+			if (!posMap) return null;
+			var was = curOp, cut = was.indexOf("#");
+			curOp = (cut < 0 ? was : was.substr(0, cut)) + "#" + what;
+			curPos = hxmc.Mir.SrcPos.id(curOp, curPc);
+			return was;
+		}
+		function tagOff(was:Null<String>):Void {
+			if (!posMap) return;
+			curOp = was;
+			curPos = hxmc.Mir.SrcPos.id(curOp, curPc);
+		}
+
 		// Build MFunc: fn(refs:I64, nums:I64, tags:I64, numConsts:I64, ctx:I64) -> I64
 		var mf = new MFunc("js_mir_" + compiledCount);
 		// (OSR_ALL's sixth: the loop header it enters at)
@@ -2642,6 +2690,7 @@ class MirJit {
 
 		function emit(blk:MBlock, op:Op, ty:MTy):MIns {
 			var ins = new MIns(op, ty);
+			ins.pos = curPos;
 			ins.id = mf.vals.length;
 			ins.block = blk;
 			mf.vals.push(ins);
@@ -2697,6 +2746,7 @@ class MirJit {
 			ins.size = size;
 			ins.signed = signed;
 			ins.mem = mem;
+			if (posMap) ins.pos = memPos(mem);
 			return ins.id;
 		}
 		function store(blk:MBlock, base:Int, val:Int, disp:Int, size:Int, mem:Int, idx = -1, scale = 0):Void {
@@ -2708,6 +2758,7 @@ class MirJit {
 			ins.imm2 = scale;
 			ins.size = size;
 			ins.mem = mem;
+			if (posMap) ins.pos = memPos(mem);
 		}
 		function addEdge(from:MBlock, to:MBlock):Void {
 			from.succs.push(to);
@@ -2813,19 +2864,23 @@ class MirJit {
 			var key = after ? len + 2 * b.argCount + pc : pc;
 			var known = atomicBails.get(key);
 			if (known != null) return known;
+			var tg = tagOn("bail");
 			var bb = mf.newBlock();
 			bb.cold = true;
 			var v:I64 = -(ATOMIC + (key : I64));
 			ret(bb, i64Const2(bb, v.toInt(), (v >>> 32).toInt()));
 			atomicBails.set(key, bb);
+			tagOff(tg);
 			return bb;
 		}
 		var youngFull:Null<MBlock> = null;
 		function youngFullBail():MBlock {
 			if (youngFull != null) return youngFull;
+			var tg = tagOn("bail");
 			youngFull = mf.newBlock();
 			youngFull.cold = true;
 			ret(youngFull, i64Const2(youngFull, YOUNG_FULL.toInt(), (YOUNG_FULL >>> 32).toInt()));
+			tagOff(tg);
 			return youngFull;
 		}
 
@@ -2862,6 +2917,7 @@ class MirJit {
 		// (a number as a reference from blk on: -128 to 1023 the small ints' box (-0 not one), else a box of its own in
 		// the young space, `full` where it has no room)
 		function boxF64(blk:MBlock, valV:Int, full:MBlock):{blk:MBlock, val:Int} {
+			var tg = tagOn("box");
 			var exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock(), inRange = mf.newBlock();
 			var boxBlk = mf.newBlock(), boxed = mf.newBlock(), join = mf.newBlock();
 			var vi = un(blk, F2I, I32, valV);
@@ -2884,6 +2940,7 @@ class MirJit {
 			jmp(boxed, join);
 			var phi = emit(join, Phi, I64);
 			phi.args = Vector.fromArrayCopy([smRef, fltRef]);
+			tagOff(tg);
 			return {blk: join, val: phi.id};
 		}
 
@@ -3014,6 +3071,7 @@ class MirJit {
 			// base[off] = val, a ref field of obj, with hxmc's write barrier (MemLower.setPtr's): hxmc_barrier_slow,
 			// which never collects, where val is young, obj old and the field held no young pointer
 			function setRef(blk:MBlock, obj:Int, base:Int, off:Int, val:Int, cls:Int):MBlock {
+				var tg = tagOn("wb");
 				var prev = load(blk, I64, base, off, 8, cls);
 				store(blk, base, val, off, 8, cls);
 				var ys = load(blk, I64, load(blk, I64, pCtx.id, CTX_YOUNG_START_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly);
@@ -3031,6 +3089,7 @@ class MirJit {
 				c.args = Vector.fromArrayCopy([obj, slot, val, prev]);
 				c.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
 				jmp(call, done);
+				tagOff(tg);
 				return done;
 			}
 
@@ -3130,6 +3189,7 @@ class MirJit {
 				var call = effectOp == JsOp.call || effectOp == JsOp.call_method || effectOp == JsOp.call_constructor;
 				if (!loop && resumeSp < 0 && (bailPc < firstEffect || bailPc == firstEffect && !call)) return atomicBail(bailPc);
 				lateBail = true;
+				var tg = tagOn("bail");
 				var bb = mf.newBlock();
 				bb.cold = true;
 				var bRefsPtr = ctxLoad(bb, CTX_BAIL_REFS);
@@ -3185,6 +3245,7 @@ class MirJit {
 				var encSp = resumeSp >= 0 ? resumeSp : bailSp;
 				var enc = -(0x40000000 | (resumeSp >= 0 ? AFTER : 0) | (young ? YOUNG : 0) | (bailPc << 8) | encSp);
 				ret(bb, i64Const(bb, enc));
+				tagOff(tg);
 				return bb;
 			}
 
@@ -3351,6 +3412,7 @@ class MirJit {
 			}
 
 			function unboxNum(blk:MBlock, refV:Int, bail:MBlock):{blk:MBlock, val:Int} {
+				var tg = tagOn("unbox");
 				var notNullBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, refV, i64Const(blk, 0)), notNullBlk, bail);
 				var ti = load(notNullBlk, I32, refV, -8, 2, Opt.MConst);
@@ -3366,6 +3428,7 @@ class MirJit {
 				jmp(intBlk, joinBlk);
 				var phi = emit(joinBlk, Phi, F64);
 				phi.args = Vector.fromArrayCopy([fv, ifv]);
+				tagOff(tg);
 				return {blk: joinBlk, val: phi.id};
 			}
 
@@ -3773,6 +3836,7 @@ class MirJit {
 				hasGcCall = true;
 				if (gcOp < 0) gcOp = stepOp;
 				if (inLoop[stepPc]) steps++;
+				var tg = tagOn("step");
 				var bRefsP = ctxLoad(curB, CTX_BAIL_REFS);
 				var cOne = i32Const(curB, 1), cZero = i32Const(curB, 0);
 				var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0, maskHi1 = 0;
@@ -3816,6 +3880,7 @@ class MirJit {
 				}
 				// (the step writes only its own results, which its caller loads)
 				if (slotRefs) for (s in 0...liveTotal) clean[s] = true;
+				tagOff(tg);
 				return bRefsP2;
 			}
 
@@ -3848,6 +3913,11 @@ class MirJit {
 					break;
 				}
 				var op = code[p];
+				if (posMap) {
+					curOp = JitTrace.opName(op);
+					curPc = p;
+					curPos = hxmc.Mir.SrcPos.id(curOp, p);
+				}
 				var next = p + 1 + JsOp.SIZE[op];
 				var kept = switch op {
 					case JsOp.goto_ | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump: sp;
@@ -4939,6 +5009,7 @@ class MirJit {
 												}
 												curB = cSlBlk;
 												var cFltBlk = mf.newBlock(), cStoreBlk = mf.newBlock(), cPutJoin = mf.newBlock();
+												var cBoxTg = tagOn("box");
 												var cvi = un(curB, F2I, I32, cValV);
 												var cvback = un(curB, I2F, F64, cvi);
 												var cExact = mf.newBlock();
@@ -4974,6 +5045,7 @@ class MirJit {
 												var cPhiB = emit(cStoreBlk, Phi, I64);
 												cPhiB.args = Vector.fromArrayCopy([cSmBox, cFltBox]);
 												var cBox = cPhiB.id;
+												tagOff(cBoxTg);
 												var cInl = mf.newBlock(), cOvf = mf.newBlock();
 												br(cStoreBlk, cmp(cStoreBlk, CULt, cSlVal, i32Const(cStoreBlk, JsObject.INLINE)), cInl, cOvf);
 												var cInlP = bin(cInl, Add, I64, cObjV, bin(cInl, Shl, I64, un(cInl, ZExt, I64, cSlVal), i64Const(cInl, 3)));
@@ -5698,6 +5770,7 @@ class MirJit {
 							for (s in 0...liveTotal) liveRefIds[s] = curIsRef[s] ? readVar(s) : -1;
 							var floatFastBlk = mf.newBlock(), floatBlk = mf.newBlock(), putJoin = mf.newBlock();
 							// Small-int fast path (-128..1023 -> smallInts table, immortal / zero GC barrier!)
+							var boxTg = tagOn("box");
 							var vi = un(curB, F2I, I32, valV);
 							var vback = un(curB, I2F, F64, vi);
 							var exactI = mf.newBlock();
@@ -5736,6 +5809,7 @@ class MirJit {
 							var phiBox = emit(storeRefBlk, Phi, I64);
 							phiBox.args = Vector.fromArrayCopy([smBoxRef, fltBoxRef]);
 							var boxRef = phiBox.id;
+							tagOff(boxTg);
 							// Store boxRef into inline or overflow slot
 							var inlBlk = mf.newBlock(), ovfBlk = mf.newBlock();
 							br(storeRefBlk, cmp(storeRefBlk, CULt, slVal, i32Const(storeRefBlk, JsObject.INLINE)), inlBlk, ovfBlk);

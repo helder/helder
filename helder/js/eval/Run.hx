@@ -4273,10 +4273,8 @@ class Run {
 			frames[d] = f = new Frame();
 			f.depth = d;
 		}
-		// (one that keeps its arguments is called directly only with as many as it takes (MirJit's DNL_EXACT), and makes
-		// its arguments object first: they are its first slots, which the interpreter takes where it bails before that)
-		var args:Null<Array<Dynamic>> = b.needArgs ? [for (i in 0...b.argCount) boxAt(Slots.refs, Slots.nums, Slots.tags, base + i)] : null;
-		f.set(fn, c, base, self, Lib.undef(), args);
+		// (its arguments, which only a run from its start reads: jitResetLocals)
+		f.set(fn, c, base, self, Lib.undef(), null);
 		f.savedTop = top;
 		top = base + b.localCount + b.maxStack;
 		if (f.caller != caller) f.caller = caller;
@@ -4299,9 +4297,12 @@ class Run {
 	}
 
 	// (its locals past its arguments undefined, as a call's frame has them: code that bailed before any effect
-	// run again from the start)
+	// run again from the start. One that keeps its arguments is called directly only with as many as it takes
+	// (MirJit's DNL_EXACT) and makes its arguments object first, from the Frame's: they are its first slots, as the
+	// call left them)
 	public static function jitResetLocals(f:Frame):Void {
 		var b = f.c.code, u = Lib.undef();
+		if (b.needArgs && f.args == null) f.args = [for (i in 0...b.argCount) boxAt(Slots.refs, Slots.nums, Slots.tags, f.base + i)];
 		for (i in b.argCount...b.localCount) {
 			Slots.tags[f.base + i] = false;
 			Slots.refs[f.base + i] = u;

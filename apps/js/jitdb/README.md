@@ -98,7 +98,7 @@ of parse5's bundle (21,048 tokens):
 | v8-sparkplug | 23,048 | |
 | v8-maglev | 3,840 | |
 | v8 | 2,928 | |
-| helder-js | 18,984 | 6.5× v8 |
+| helder-js | 19,133 | 6.5× v8 |
 
 About 840 of V8's instructions a token are dictionary lookups. acorn's
 `options` object is in dictionary mode in V8 because getOptions adds
@@ -138,15 +138,51 @@ endChunkForTag, taken verbatim from its production build), 200 rows of 8:
 | c-opt | 1,682 | 0.35× v8 |
 | v8-sparkplug | 12,779 | |
 | v8-maglev | 5,541 | |
-| v8 | 4,866 | |
-| helder-js | 43,453 | 8.9× v8 |
+| v8 | 4,776 | |
+| helder-js | 22,835 | 4.8× v8 |
+
+(helder-js and v8 from `target.mjs`, 20 and 40 rounds; V8's own count moved
+by 7% between runs on one day (4,437 to 4,776), so read a ratio to ±7%. The
+20→40 window has one compile of `work` in it, about 2,600 a cell; at 40→80
+helder-js is 20,256. `MEASURE.md` says where these go.)
 
 The bundle defines `process.env.NODE_ENV` as a site's does: with React's
 development build V8 spends most of its time in defineProperty and stack
 traces. pushStartInstance (6,040 bytecode words, a switch of ~50 tag names, its
 147 locals sharing 20 slots) compiles because MirJit leaves out each branch's
-side the interpreter never took (about 14 ms and 29 KB of code; TurboFan's is
-11.5 ms and 5.4 KB). `react-cells.c` is its C model.
+side the interpreter never took (about 14 ms and 29 KB of code at first, 18 KB now,
+half of it bail stubs; TurboFan's is 11.5 ms and 5.4 KB). `react-cells.c` is its C model.
+
+## Where helder-js's steady state goes: `mix.mjs`
+
+    node apps/js/jitdb/mix.mjs --kernel=react-cells --units=1600 --short=20 --long=40
+    node apps/js/jitdb/mix.mjs --kernel=acorn-words --units=21048 --short=5 --long=15 [--json] [--keep=DIR | --from=DIR]
+
+One kernel from `bin/jitdb/target` (`target.mjs` writes them), at a short and
+a long round count under callgrind (`--dump-instr`), per unit of work between
+the two. It joins callgrind's count of each machine instruction MirJit wrote
+with the bytecode op and pc it came from and the memory class MirJit gave it
+(MirJit's map, printed with `--print-code` beside the code), and with what the
+instruction is (objdump). It prints:
+
+- the natives by bucket (MirJit's code, bridges, inline caches, allocation,
+  strings, built-ins, the collector, the compiler, the interpreter...);
+- MirJit's code by function (its own and the natives it calls), by kind of
+  instruction (compare, branch, spill, reload, a load or store by memory
+  class: `frame` the slots, `frame-tag` their kind byte, `field`, `elem`,
+  `hdr`, `const`, `callonly`), by bytecode op (with about how often it ran)
+  and by tag: `#box` and `#unbox` a number boxed or unboxed, `#wb` a
+  reference store and its write barrier, `#step` an op given to Haxe
+  (the slots flushed, the call, read back), `#bail` a bail's flush;
+- the string machinery by kind, allocations by source (with the cost of one),
+  the calls out of MirJit's code by op and callee, the young bytes a unit
+  (`hxmc_zero`'s count: valgrind counts a `rep stos` once a byte);
+- the compiles and bails between the runs and before them, and the size of the
+  hottest functions' code by what it is (bail stubs, steps, guards, spills...).
+
+The map does not change the code: with and without it MirJit writes the same
+bytes on both kernels (addresses masked). `--print-code` costs a run time
+(the diagnostics bucket) but not in the steady state once nothing compiles.
 
 ## Limits
 
