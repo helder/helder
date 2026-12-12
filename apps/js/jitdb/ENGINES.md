@@ -130,7 +130,29 @@ compiles on its own thread.
 engines.mjs's `nativeKind`; compiled code is bucketed by tier from the perf
 map.
 
-BUCKETS
+| bucket | ant acorn | ant-interp acorn | ant react | ant-interp react |
+|---|---:|---:|---:|---:|
+| jit opt (opt-tier code) | 3,684.6 (61%) | – | 2,711.5 (12%) | – |
+| jit ? (code outside the map) | 239.7 | 251.0 | 178.3 | 179.3 |
+| interp (`sv_*`) | 157.8 | 79,691.2 (81%) | 1,872.7 (8%) | 33,163.1 (57%) |
+| runtime (everything else native) | 1,356.4 (22%) | 17,456.9 (18%) | **15,751.6 (68%)** | 21,911.7 (38%) |
+| builtin (`builtin_*`) | 289.2 | 321.3 | 1,306.1 | 2,061.7 |
+| gc | 303.6 (5%) | 1,073.8 | 212.1 | 608.4 |
+| compile | 30.2 | – | 981.0 (4%) | – |
+| **total** | **6,061.5** | **98,794.3** | **23,013.4** | **57,924.1** |
+
+What the buckets show:
+
+- **ant on React** spends 68% in native runtime and only 12% in compiled
+  code. Its opt code calls out to generic property paths: the `for…in` over
+  props and generic GET_FIELD described below.
+- **ant on acorn** spends 61% in its own code.
+- **Compiling on React.** React still spends 4% compiling between rounds 20
+  and 40, so the opt tier recompiles after exits. The `compile` bucket's
+  name patterns may also catch some runtime functions **[estimate]**.
+- **"jit ?"** stays at about 180–250 per unit even with `--jitless`, so it
+  is generated code outside the perf map, presumably regexp code (pcre2's
+  sljit) **[estimate]**.
 
 ## Native wall time and memory [measured]
 
@@ -363,11 +385,12 @@ in 3.38 s and Helder's in 3.82 s. On react 40 the times are 0.25, 0.63 and
 
 See "Where ant's instructions go" above **[measured]**.
 
-- **ant on acorn:** 61% is opt-tier code. 22% is runtime, mostly string
-  slicing, regexp and string builders (`builtin_string_slice`,
-  `regexp_exec_internal`, `vstr`). 5% is the collector, mostly
-  `gc_objects_run_minor`. Compiling is 0.5%.
-- **ant-interp on react:** `sv_execute_frame` dominates, followed by `vstr`,
+- **ant on acorn:** 61% is opt-tier code, 22% native runtime, 5% the
+  collector. Before the split, the top natives were `gc_objects_run_minor`,
+  `builtin_string_slice`, `regexp_exec_internal` and `vstr`.
+- **ant on React:** 68% is native runtime and only 12% compiled code.
+- **ant-interp:** 81% (acorn) and 57% (React) is `sv_execute_frame` and its
+  inline caches. The rest of its react profile is `vstr`,
   `strict_eq_values`, the GET_FIELD inline cache and `js_obj_ptr` (cage
   decode).
 - **LibJS:** no buckets, because it won't run under valgrind.
