@@ -4,9 +4,9 @@ Status: proposal. Measured against V8 with `apps/js/jitdb`.
 
 ## Goal
 
-Beat V8 on what pages run (short-lived scripts: start-up plus a few runs),
-and be within 1.5× of it in steady state elsewhere. Every step is judged by
-jitdb's instruction counts first and wall-clock time second.
+Match or beat V8: in steady state and at start-up, on every program in the
+corpus. Every step is judged by jitdb's instruction counts first and
+wall-clock time second.
 
 ## Where we stand (jitdb, instructions per workload run)
 
@@ -66,10 +66,44 @@ for many-shaped objects, string building, built-ins).
    allocation site (a many-shaped read is one slot check); native fast paths
    for string building, allocation and common built-ins; doubles unboxed in
    object fields.
-3. **Peak parity.** Inlining, escape analysis, loop optimizations, guided by
+3. **Peak: match TurboFan.** Inlining, escape analysis, loop optimizations, guided by
    jitdb's "compiled, but slower code" rows.
 4. **Cache.** Per-site bytecode and baseline code, as other browsers cache
    bytecode.
+
+## Proving it early
+
+Before the compilers exist:
+
+1. **Hand-written target code.** For a few of jitdb's hottest functions
+   (acorn's `skipSpace` and `readWord1`, React's `pushStartInstance` and
+   `escapeTextForBrowser`), write by hand in hxmc's IR what this design
+   would emit: NaN-boxed values, native frames, side-table inline caches.
+   It must match or beat V8's instructions per call; if it can't, the
+   design is wrong, and we find out before building it.
+2. **A target per tier.** jitdb runs V8 limited to each tier (`--max-opt=1`
+   Sparkplug, `--max-opt=2` Maglev, then full), so each tier we build has a
+   per-function target:
+
+   | we build | measured against | gate |
+   |---|---|---|
+   | calling convention | V8's JS-to-JS call | ≤ 1.0× |
+   | baseline tier | Sparkplug | ≤ 1.0× |
+   | optimizing tier | Maglev, then TurboFan | ≤ 1.0× |
+   | compile cost | V8's instructions per bytecode compiled | ≤ 1.0× |
+
+3. **A vertical slice first:** frames, calling convention and a baseline
+   tier for just the ops the slice's functions use, inside the real
+   programs, so their jitdb rows move from "rejected" or "interpreted" to a
+   number next to V8's.
+4. **Coverage on every commit:** the share of steady-state instructions in
+   functions the new tiers handle, and the gap per function. A fast slice
+   proves the design can reach V8; coverage shows whether the engine does.
+
+If a gate is missed, change the design part it measures (the value
+representation or the inline caches for 1, the frame layout for calls, how
+the baseline generates code), not the gate. If instruction counts improve but
+wall-clock time doesn't, check how efficiently the hardware runs our code.
 
 ## Open decisions (the user's, per AGENTS.md)
 
