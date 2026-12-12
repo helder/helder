@@ -4903,16 +4903,48 @@ class MirJit {
 							br(room, bin(room, And, I32, bin(room, And, I32, ctxOk, slotsOk), numsOk), fits, slow);
 							var thisV = -1;
 							if (callKind == 2) {
-								// (a construct: its this made first, then what a collection moved read again; the construct through Haxe where
-								// the function is not an ordinary one)
+								// (a construct: its this made first, as {} is with the function's prototype where it has one in its
+								// first slot, else by mir_new_this; then what a collection moved read again; the construct through
+								// Haxe where the function is not an ordinary one)
+								var helperB = mf.newBlock(), made = mf.newBlock(), c1 = mf.newBlock(), c2 = mf.newBlock(), c3 = mf.newBlock(), c4 = mf.newBlock(), alloc = mf.newBlock();
+								br(fits, cmp(fits, CEq, readVar(argStartSlot - 2), fnV), c1, helperB);
+								var fnSh = load(c1, I64, fnV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+								var plainFn = cmp(c1, CEq, load(c1, I32, fnV, JitRt.offFnKind, 4, Opt.MConst), i32Const(c1, JsFunction.PLAIN));
+								var hasProto = cmp(c1, CNe, load(c1, I32, fnSh, JitRt.offShapeCtorProto, 4, Opt.MConst), i32Const(c1, 0));
+								var notProxy = cmp(c1, CEq, bin(c1, And, I32, load(c1, I32, fnV, JitRt.offObjBits, 4, Opt.MFieldAt + 6), i32Const(c1, 1 << JitRt.proxyBit)), i32Const(c1, 0));
+								br(c1, bin(c1, And, I32, bin(c1, And, I32, plainFn, hasProto), notProxy), c2, helperB);
+								var protoV = load(c2, I64, fnV, JitRt.offObjS0, 8, Opt.MFieldAt + 0);
+								br(c2, cmp(c2, CNe, protoV, i64Const(c2, 0)), c3, helperB);
+								var ptf = load(c3, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(c3, ZExt, I64, load(c3, I32, protoV, -8, 2, Opt.MConst)), 1);
+								br(c3, cmp(c3, CNe, bin(c3, And, I32, ptf, i32Const(c3, JitRt.TF_JSOBJ)), i32Const(c3, 0)), c4, helperB);
+								var yTls = -1, yCur = -1;
+								if (!JitRt.youngTlsPtr.isNull()) {
+									yTls = load(c4, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+									yCur = load(c4, I64, yTls, 0, 8, Opt.MFrame);
+									var yNxt = bin(c4, Add, I64, yCur, i64Const(c4, 72));
+									br(c4, cmp(c4, CULe, yNxt, load(c4, I64, yTls, 8, 8, Opt.MFrame)), alloc, helperB);
+									store(alloc, yTls, yNxt, 0, 8, Opt.MFrame);
+								} else {
+									// (no young space to take from: mir_new_this's)
+									jmp(c4, helperB);
+									yCur = i64Const(alloc, 0);
+								}
+								var rtP = load(alloc, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst);
+								store(alloc, yCur, load(alloc, I64, rtP, JitRt.RT_HEAD_OBJECT * 8, 8, Opt.MConst), 0, 8, Opt.MFrame);
+								var objV = bin(alloc, Add, I64, yCur, i64Const(alloc, 8));
+								store(alloc, objV, protoV, JitRt.offObjProto, 8, Opt.MFieldAt + 0);
+								store(alloc, objV, ctxLoad(alloc, CTX_SHAPE_OBJECT), JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+								jmp(alloc, made);
 								var tAt:I64 = newThisAddr().toI64();
-								var tCall = emit(fits, Call, I64);
-								tCall.a = i64Const2(fits, tAt.toInt(), (tAt >>> 32).toInt());
-								tCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(fits, cBase - 2)]);
+								var tCall = emit(helperB, Call, I64);
+								tCall.a = i64Const2(helperB, tAt.toInt(), (tAt >>> 32).toInt());
+								tCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(helperB, cBase - 2)]);
 								tCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
-								var made = mf.newBlock();
-								br(fits, cmp(fits, CNe, tCall.id, i64Const(fits, 0)), made, slow);
-								thisV = tCall.id;
+								br(helperB, cmp(helperB, CNe, tCall.id, i64Const(helperB, 0)), made, slow);
+								// (its preds: alloc's, helperB's)
+								var tPhi = emit(made, Phi, I64);
+								tPhi.args = Vector.fromArrayCopy([objV, tCall.id]);
+								thisV = tPhi.id;
 								fnV = load(made, I64, bRefsP, (cBase - 1) * 8, 8, Opt.MFrame);
 								clV = load(made, I64, fnV, JitRt.offFnCode, 8, Opt.MConst);
 								cbP = load(made, I64, clV, JitRt.offClosureCode, 8, Opt.MConst);

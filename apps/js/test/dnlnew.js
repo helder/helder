@@ -26,3 +26,21 @@ function make(n) {
 var res;
 for (var k = 0; k < 30; k++) res = make(1000);
 console.log(res.join(" "));
+// (a prototype replaced, made no object, the function given more properties: this from what it has at each new)
+function Q(v) { this.v = v; }
+function protos(n) {
+  var c = 0;
+  for (var i = 0; i < n; i++) {
+    if (i === 300) Q.prototype = { tag: "two" };
+    if (i === 600) Q.prototype = 5;
+    if (i === 700) Q.extra = i;
+    if (i === 800) Q.prototype = Array.prototype;
+    var q = new Q(i);
+    var pr = Object.getPrototypeOf(q);
+    c += pr === Object.prototype ? 1 : pr === Array.prototype ? 2 : pr.tag === "two" ? 3 : 4;
+  }
+  return c;
+}
+var pc;
+for (var k = 0; k < 20; k++) { Q.prototype = { tag: "one" }; pc = protos(1000); }
+console.log(pc);
