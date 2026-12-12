@@ -215,6 +215,8 @@ class MirJit {
 	// (a direct call's callee: 1 where its this is in its caller's slot before its function's, 0 undefined; its function in the
 	// slot before its own: what a collection moved read back from them while it has no Frame)
 	static inline var CTX_SELF_SLOT = 272;
+	// (the realm's Array.prototype: a push made in compiled code)
+	static inline var CTX_ARRAY_PROTO = 280;
 	static inline var CTX_STRIDE = 512;
 	static inline var CTX_SHIFT = 9;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
@@ -303,6 +305,7 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_OBJECT_PROTO, Mem.addr(helder.js.Builtins.ObjectProto));
 		Mem.setPtr(ctx, CTX_SHAPE_OBJECT, Mem.addr(Shapes.object));
 		Mem.setPtr(ctx, CTX_STRING_PROTO, Mem.addr(helder.js.Builtins.StringProto));
+		Mem.setPtr(ctx, CTX_ARRAY_PROTO, Mem.addr(helder.js.Builtins.ArrayProto));
 		Mem.setPtr(ctx, CTX_REALM, Run.currentRealm != null ? Mem.addr(Run.currentRealm) : Ptr.nil());
 		Mem.setPtr(ctx, CTX_NUMBER_FN, Run.numberFn != null ? Mem.addr(Run.numberFn) : Ptr.nil());
 	}
@@ -533,8 +536,10 @@ class MirJit {
 				T[i] = true;
 			}
 		}
+		if (JitStats.on) { var fv:Dynamic = S[base + argStart - 1]; JitStats.count("mir_native", Std.isOfType(fv, JsFunction) ? callLabel(fv) : "?"); }
 		var gc = Mem.getI32(symGcCount, 0);
-		if (!Run.jitCallFrameless(argc, base + argStart, kind == 1)) return 1;
+		// (or one mir_call does without a Frame: hasOwnProperty.call, a RegExp's exec)
+		if (!Run.jitCallFrameless(argc, base + argStart, kind == 1) && !Run.jitQuietFast(argc, base + argStart, kind == 1)) return 1;
 		// (one that allocated, where a collection moved what the contexts hold)
 		if (Mem.getI32(symGcCount, 0) != gc) {
 			if (st == (0 : I64)) refreshCtx(ctx, f) else refreshChain(ctx, d);
@@ -3131,6 +3136,78 @@ class MirJit {
 
 			// (a value as a slot holds it, from curB on: a reference not a rope (Haxe flattens one), a number -128 to
 			// 1023 the small ints' box (-0 not one), else a box of its own in the young space, `full` where it has no room)
+			// (arr.push(v, ...) of a plain array, Array.prototype as it was, room in its storage: the values, all numbers or
+			// all references, stored, its length as many more in arr and as the call's value at dstSlot, then to done; from
+			// the block returned, the call as it is: numbers into a list of references (boxes) or references into one of
+			// numbers, no room, another function)
+			function inlinePush(blk:MBlock, arrV:Int, fnV:Int, valSlot:Int, argc:Int, dstSlot:Int, done:MBlock):MBlock {
+				var slow = mf.newBlock();
+				var fnNn = mf.newBlock(), isFn = mf.newBlock(), fastOk = mf.newBlock();
+				br(blk, cmp(blk, CNe, fnV, i64Const(blk, 0)), fnNn, slow);
+				var ftf = load(fnNn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(fnNn, ZExt, I64, load(fnNn, I32, fnV, -8, 2, Opt.MConst)), 1);
+				br(fnNn, cmp(fnNn, CNe, bin(fnNn, And, I32, ftf, i32Const(fnNn, 4)), i32Const(fnNn, 0)), isFn, slow);
+				br(isFn, cmp(isFn, CEq, load(isFn, I32, fnV, JitRt.offFnFast, 4, Opt.MConst), i32Const(isFn, Run.PUSH)), fastOk, slow);
+				var arrNn = mf.newBlock(), isArr = mf.newBlock(), plain = mf.newBlock(), shapeOk = mf.newBlock(), protoOk = mf.newBlock(), clean = mf.newBlock();
+				br(fastOk, cmp(fastOk, CNe, arrV, i64Const(fastOk, 0)), arrNn, slow);
+				var atf = load(arrNn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(arrNn, ZExt, I64, load(arrNn, I32, arrV, -8, 2, Opt.MConst)), 1);
+				br(arrNn, cmp(arrNn, CNe, bin(arrNn, And, I32, atf, i32Const(arrNn, 2)), i32Const(arrNn, 0)), isArr, slow);
+				br(isArr, cmp(isArr, CEq, load(isArr, I32, arrV, JitRt.offObjBits, 4, Opt.MFieldAt + 6), i32Const(isArr, 0)), plain, slow);
+				// (Shapes.array's: a length lockLength left writable, no own keys)
+				var shape = load(plain, I64, arrV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+				br(plain, cmp(plain, CEq, load(plain, I32, shape, JitRt.offShapeId, 4, Opt.MConst), i32Const(plain, JitRt.arrayShapeId)), shapeOk, slow);
+				br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I64, arrV, JitRt.offObjProto, 8, Opt.MFieldAt + 0), ctxLoad(shapeOk, CTX_ARRAY_PROTO)), protoOk, slow);
+				var epochNow = load(protoOk, I32, load(protoOk, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst), 0, 4, Opt.MCallOnly);
+				var cleanAt = load(protoOk, I64, load(protoOk, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst), JitRt.RT_RUN_CLEAN_ARRAY_EPOCH * 8, 8, Opt.MConst);
+				br(protoOk, cmp(protoOk, CEq, epochNow, load(protoOk, I32, cleanAt, 0, 4, Opt.MCallOnly)), clean, slow);
+				// (its storage, a list: its length at 0, its data at 8 with room for as many as the word before it says)
+				function room(list:Int, ok:MBlock):{blk:MBlock, n:Int, data:Int} {
+					var n = load(ok, I32, list, 0, 4, Opt.MHdr), data = load(ok, I64, list, 8, 8, Opt.MHdr), fits = mf.newBlock();
+					br(ok, cmp(ok, CULe, bin(ok, Add, I32, n, i32Const(ok, argc)), load(ok, I32, data, -4, 4, Opt.MHdr)), fits, slow);
+					return {blk: fits, n: n, data: data};
+				}
+				function grown(r:{blk:MBlock, n:Int, data:Int}, list:Int, at:MBlock):Int {
+					var n1 = bin(at, Add, I32, r.n, i32Const(at, argc));
+					store(at, list, n1, 0, 4, Opt.MHdr);
+					var lenF = un(at, I2F, F64, n1);
+					store(at, arrV, lenF, JitRt.offArrLen, 8, Opt.MHdr);
+					store(at, pNums.id, lenF, dstSlot * 8, 8, Opt.MFrame);
+					store(at, pTags.id, i32Const(at, 1), dstSlot, 1, Opt.MFrame);
+					jmp(at, done);
+					return lenF;
+				}
+				var nums = load(clean, I64, arrV, JitRt.offArrNums, 8, Opt.MHdr);
+				var vals = [for (i in 0...argc) readVar(valSlot + i)];
+				if (!curIsRef[valSlot]) {
+					var hasNums = mf.newBlock();
+					br(clean, cmp(clean, CNe, nums, i64Const(clean, 0)), hasNums, slow);
+					var r = room(nums, hasNums), n64 = un(r.blk, ZExt, I64, r.n);
+					for (i in 0...argc) store(r.blk, r.data, vals[i], i * 8, 8, Opt.MElem, n64, 8);
+					grown(r, nums, r.blk);
+					return slow;
+				}
+				var noNums = mf.newBlock(), hasItems = mf.newBlock(), whole = mf.newBlock();
+				br(clean, cmp(clean, CEq, nums, i64Const(clean, 0)), noNums, slow);
+				var items = load(noNums, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr);
+				br(noNums, cmp(noNums, CNe, items, i64Const(noNums, 0)), hasItems, slow);
+				// (no holes past its list's end: its length the list's)
+				var n0 = load(hasItems, I32, items, 0, 4, Opt.MHdr);
+				br(hasItems, cmp(hasItems, FEq, load(hasItems, F64, arrV, JitRt.offArrLen, 8, Opt.MHdr), un(hasItems, I2F, F64, n0)), whole, slow);
+				// (no rope among them: an array keeps a flat string)
+				var cur = whole;
+				for (v in vals) {
+					var notRope = mf.newBlock(), chkRope = mf.newBlock();
+					br(cur, cmp(cur, CEq, v, i64Const(cur, 0)), notRope, chkRope);
+					br(chkRope, cmp(chkRope, CNe, load(chkRope, I32, v, -8, 2, Opt.MConst), i32Const(chkRope, JitRt.tStrRope)), notRope, slow);
+					cur = notRope;
+				}
+				var r = room(items, cur);
+				var at = bin(r.blk, Add, I64, r.data, bin(r.blk, Shl, I64, un(r.blk, ZExt, I64, r.n), i64Const(r.blk, 3)));
+				var st = r.blk;
+				for (i in 0...argc) st = setRef(st, r.data, at, i * 8, vals[i], Opt.MElem);
+				grown(r, items, st);
+				return slow;
+			}
+
 			function storable(valSlot:Int, valV:Int, bl:MBlock, full:MBlock):Int {
 				if (curIsRef[valSlot]) {
 					var chkRope = mf.newBlock(), notRope = mf.newBlock();
@@ -3616,7 +3693,12 @@ class MirJit {
 				if (body) jmp(curB, okStep) else br(curB, cmp(curB, CEq, callIns.id, i32Const(curB, 0)), okStep, throwStep);
 				curB = okStep;
 				var bRefsP2 = ctxLoad(curB, CTX_BAIL_REFS);
-				for (s in 0...reloadEnd) if (curIsRef[s]) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true);
+				for (s in 0...reloadEnd) if (curIsRef[s]) {
+					// (the key it was read by kept: a collection moves it, it is the same value)
+					var k = slotKey[s];
+					writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true);
+					slotKey[s] = k;
+				}
 				// (the step writes only its own results, which its caller loads)
 				if (slotRefs) for (s in 0...liveTotal) clean[s] = true;
 				return bRefsP2;
@@ -5225,12 +5307,15 @@ class MirJit {
 						// mir_native, mir_call where it is not one)
 						var natDone:Null<MBlock> = null;
 						if (!body && slotRefs && callKind <= 1 && (b.callTargets == null || !b.callTargets.exists(p))) {
+							natDone = mf.newBlock();
+							if (callKind == 1 && argcCall >= 1 && argcCall <= 8 && slotKey[argStartSlot - 1] == "push" && curIsRef[argStartSlot - 1] && curIsRef[argStartSlot - 2]
+								&& [for (i in 1...argcCall) curIsRef[argStartSlot + i]].indexOf(!curIsRef[argStartSlot]) < 0)
+								curB = inlinePush(curB, readVar(argStartSlot - 2), readVar(argStartSlot - 1), argStartSlot, argcCall, dstSlot, natDone);
 							var nAt:I64 = nativeAddr().toI64();
 							var nCall = emit(curB, Call, I32);
 							nCall.a = i64Const2(curB, nAt.toInt(), (nAt >>> 32).toInt());
 							nCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(curB, argcCall), i32Const(curB, argStartSlot), i32Const(curB, next), i32Const(curB, callKind)]);
 							nCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
-							natDone = mf.newBlock();
 							var callB = mf.newBlock();
 							br(curB, cmp(curB, CEq, nCall.id, i32Const(curB, 0)), natDone, callB);
 							curB = callB;
@@ -5287,7 +5372,9 @@ class MirJit {
 						var bRefsP2 = ctxLoad(curB, CTX_BAIL_REFS);
 						for (s in 0...dstSlot) {
 							if (curIsRef[s]) {
+								var k = slotKey[s];
 								writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true);
+								slotKey[s] = k;
 							}
 						}
 						if (slotRefs) for (s in 0...dstSlot) clean[s] = true;
