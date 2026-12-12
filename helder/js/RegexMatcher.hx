@@ -40,6 +40,8 @@ class RegexMatcher {
 	static inline var KEEP = 1 << 14;
 
 	final code:Array<Int> = [];
+	// (code as run reads it: one array, its length fixed)
+	final prog:haxe.ds.Vector<Int>;
 	final sets:Array<CharSet> = [];
 	final lists:Array<Array<Int>> = [];
 	final unicode:Bool;
@@ -52,6 +54,7 @@ class RegexMatcher {
 		code.push(SAVE);
 		code.push(1);
 		code.push(MATCH);
+		prog = haxe.ds.Vector.fromArrayCopy(code);
 		caps.resize(registers);
 	}
 
@@ -148,6 +151,8 @@ class RegexMatcher {
 	var log:Array<Int> = [];
 	var sp = 0;
 	var lp = 0;
+	// (lookarounds being run: their registers are put back when one fails or is negative)
+	var looking = 0;
 	var steps = 0;
 
 	// a match starting exactly at k: its captures (start and end, group 0 first), or null
@@ -165,6 +170,7 @@ class RegexMatcher {
 		while (i < reg) c[i++] = -1;
 		lp = 0;
 		sp = 0;
+		looking = 0;
 		// (what one long match grew them to, not kept for the pattern's life)
 		if (stack.length > KEEP) stack.resize(0);
 		if (log.length > KEEP) log.resize(0);
@@ -176,14 +182,18 @@ class RegexMatcher {
 	public inline function capEnd():Int return caps[1];
 	public inline function copyCaps(groups:Int):Array<Int> return caps.slice(0, 2 * groups + 2);
 
+	// (logged where something may put it back: a choice taken, a lookaround that fails; with neither, a failure ends
+	// the attempt and matchInPlace sets every register again)
 	inline function write(r:Int, v:Int):Void {
-		if (lp + 2 > log.length) {
-			log.push(0);
-			log.push(0);
+		if (sp > 0 || looking > 0) {
+			if (lp + 2 > log.length) {
+				log.push(0);
+				log.push(0);
+			}
+			log[lp] = r;
+			log[lp + 1] = caps[r];
+			lp += 2;
 		}
-		log[lp] = r;
-		log[lp + 1] = caps[r];
-		lp += 2;
 		caps[r] = v;
 	}
 
@@ -260,7 +270,7 @@ class RegexMatcher {
 	}
 
 	function run(pc:Int, k:Int):Bool {
-		var base = sp, code = code, n = s.length, uni = unicode;
+		var base = sp, code = prog, n = s.length, uni = unicode;
 		while (true) {
 			var ok = true;
 			switch code[pc] {
@@ -322,7 +332,10 @@ class RegexMatcher {
 					ok = k >= 0;
 				case LOOK:
 					// (what it captured stays, its choices do not; nothing of a negative one's)
-					var negated = code[pc + 1] != 0, was = lp, found = run(pc + 3, k);
+					var negated = code[pc + 1] != 0, was = lp;
+					looking++;
+					var found = run(pc + 3, k);
+					looking--;
 					if (negated || !found) undo(was);
 					ok = found != negated;
 					pc = code[pc + 2];
