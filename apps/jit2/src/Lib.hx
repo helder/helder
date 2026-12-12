@@ -241,9 +241,18 @@ class Lib {
 		// (a derived constructor's this: none until super() returns)
 		if (fi >= 0 && Jit.Fn.all[fi].code.isDerivedClassConstructor) return UNDEF;
 		if (!Obj.isObj(ntw)) return error("TypeError", toStr(ntw) + " is not a constructor");
-		var p = Obj.getProp(ntw, "prototype");
+		var s = Obj.shapeOf(ntw);
+		if (s.ctorIdx < 0) {
+			Obj.ensurePrototype(ntw);
+			s = Obj.shapeOf(ntw);
+			var i = s.index.get("prototype");
+			if (i == null) return Obj.alloc(Obj.rootFor(Obj.objectProto)).bits();
+			s.ctorIdx = i;
+		}
+		var p = Obj.getOwn(ntw, s, s.ctorIdx);
 		if (!Obj.isObj(p)) p = Obj.objectProto;
-		return Obj.alloc(Obj.rootFor(p)).bits();
+		var ps = Obj.shapeOf(p);
+		return Obj.alloc(ps.isProto && ps.instRoot != null ? ps.instRoot : Obj.rootFor(p)).bits();
 	}
 
 	// ---- calls into compiled code from the runtime: a frame at the shadow
@@ -372,6 +381,20 @@ class Lib {
 		var ow = W.of(o), k:String = W.of(key).dyn();
 		if (!Obj.isObj(ow)) {
 			if (is(ow, UNDEF) || is(ow, NULL)) return readError(ow, k);
+			var i = Std.parseInt(k);
+			if (isStr(ow) && k != "length" && (i == null || Std.string(i) != k)) {
+				// (String.prototype's, cached as a prototype hit for every string)
+				var h = stringProto;
+				while (Obj.isObj(h)) {
+					var s = Obj.shapeOf(h);
+					var j = s.index.get(k);
+					if (j != null) {
+						if (j < s.cap) fillEntry(ic, kid, Obj.strShape.word(), (s.base + j) * 8, h.bits());
+						return Obj.getOwn(h, s, j).bits();
+					}
+					h = s.proto;
+				}
+			}
 			return primitiveGet(ow, k).bits();
 		}
 		if (k == "length" && Obj.clsOf(ow) == Obj.ARRAY) return ofInt(Obj.arrayLength(ow)).bits();

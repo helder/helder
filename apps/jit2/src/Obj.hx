@@ -25,6 +25,9 @@ class Shape {
 	public var instRoot:Shape;
 	// (the shape of functions with this one as their prototype: derived classes)
 	public var fnRoot:Shape;
+	// (a function shape's own "prototype" property index, -1 until looked up:
+	// [[Construct]] reads it without a key lookup)
+	public var ctorIdx = -1;
 
 	public function new(cls:Int, proto:W, keys:Array<String>, base:Int, cap:Int) {
 		this.cls = cls;
@@ -109,6 +112,10 @@ class Obj {
 
 	public static inline function megaIndex(sw:Int, key:Int):Int return (sw * 0x9E3779B1 + key * 0x85EBCA77) >>> 22;
 
+	// (no object's: the shape word inline caches key a string receiver by,
+	// whose properties are String.prototype's)
+	public static var strShape:Shape;
+
 	public static function init() {
 		// (a tagged int: the collector scans the roots and every cache entry's copy)
 		epochRoot = root(W.of(INT_TAG | 1));
@@ -121,6 +128,7 @@ class Obj {
 		Mem.setI64(rootAddr(absentRoot), 0, absent.bits());
 		objectProto = alloc(new Shape(OBJECT, special(NULL), [], 2, 6));
 		makeProto(objectProto);
+		strShape = new Shape(OBJECT, special(NULL), [], 2, 0);
 		plainRoot = new Shape(OBJECT, objectProto, [], 2, 6);
 		shapeOf(objectProto).instRoot = plainRoot;
 		functionProto = alloc(plainRoot);

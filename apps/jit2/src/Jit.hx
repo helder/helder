@@ -1065,8 +1065,10 @@ class Jit {
 			return false;
 		}
 		if (isNumK(ka) && isNumK(kb)) {
-			var fa = toF(ka, va), fb = toF(kb, vb);
-			if (op <= DIV) push(K.NUM, fop(op, fa, fb));
+			// (as doubles where used: not on an int path that does not need them)
+			inline function fa():Int return toF(ka, va);
+			inline function fb():Int return toF(kb, vb);
+			if (op <= DIV) push(K.NUM, fop(op, fa(), fb()));
 			else if (op == MOD) {
 				if (ka == K.INT && kb == K.INT) {
 					// (a non-negative int modulo a positive one: an int; by a power
@@ -1074,12 +1076,12 @@ class Jit {
 					var cb = constOf(vb);
 					inline function rem():Int return cb != null && cb > 0 && cb & (cb - 1) == 0 ? op2(And, I32, va, i32(cb - 1)) : op2(Rem, I32, va, vb);
 					var ok = cb != null && cb > 0 ? cmp(CGe, va, i32(0)) : op2(And, I32, cmp(CGe, va, i32(0)), cmp(CGt, vb, i32(0)));
-					two(ok, ints -> if (ints) push(K.INT, rem()) else push(K.NUM, fmod(fa, fb)));
+					two(ok, ints -> if (ints) push(K.INT, rem()) else push(K.NUM, fmod(fa(), fb())));
 					return false;
 				}
-				push(K.NUM, fmod(fa, fb));
+				push(K.NUM, fmod(fa(), fb()));
 			} else if (op <= SHR) {
-				var ia = ka == K.INT ? va : int32(fa), ib = kb == K.INT ? vb : int32(fb);
+				var ia = ka == K.INT ? va : int32(fa()), ib = kb == K.INT ? vb : int32(fb());
 				switch op {
 					case AND: push(K.INT, op2(And, I32, ia, ib));
 					case OR: push(K.INT, op2(Or, I32, ia, ib));
@@ -1098,7 +1100,7 @@ class Jit {
 						return false;
 				}
 			} else if (ka == K.INT && kb == K.INT) push(K.BOOL, cmp(icond(op), va, vb));
-			else push(K.BOOL, cmp(fcond(op), fa, fb));
+			else push(K.BOOL, cmp(fcond(op), fa(), fb()));
 			return true;
 		}
 		if ((op == SEQ || op == SNE) && ka == K.BOOL && kb == K.BOOL) {
@@ -1111,16 +1113,52 @@ class Jit {
 			push(K.BOOL, op == SEQ ? r : op2(Xor, I32, r, i32(1)));
 			return true;
 		}
-		// (the operands are the call's: not stored home)
-		sp += pop;
-		var r = helper("jit2_binary", [i32(op), wa, wb], [I32, I64, I64], I64, true, pop);
-		sp -= pop;
-		check(r);
-		// (whatever the operands: bitwise results are int32s, comparisons booleans)
-		if (policy != 0 && op >= AND && op <= SAR) push(K.INT, op1(Trunc, I32, r));
-		else if (policy != 0 && op >= LT && op != SHR) push(K.BOOL, cmp(CEq, r, i64(TRUE)));
-		else push(K.WORD, r);
-		return true;
+		// (numbers of unknown kind, where refining could not tell them apart:
+		// tested here, the runtime called for anything else)
+		var numeric = (ka == K.WORD || isNumK(ka)) && (kb == K.WORD || isNumK(kb)) && op != MOD && op != SHR && op <= GE
+			&& (policy != 0 || op <= DIV);
+		function generic() {
+			// (the operands are the call's: not stored home)
+			sp += pop;
+			var r = helper("jit2_binary", [i32(op), wa, wb], [I32, I64, I64], I64, true, pop);
+			sp -= pop;
+			check(r);
+			// (whatever the operands: bitwise results are int32s, comparisons booleans)
+			if (policy != 0 && op >= AND && op <= SAR) push(K.INT, op1(Trunc, I32, r));
+			else if (policy != 0 && op >= LT && op != SHR) push(K.BOOL, cmp(CEq, r, i64(TRUE)));
+			else push(K.WORD, r);
+		}
+		if (!numeric) {
+			generic();
+			return true;
+		}
+		var ok = -1;
+		for (kv in [[ka, va], [kb, vb]])
+			if (kv[0] == K.WORD) {
+				var c = cmp(CUGe, kv[1], i64(DBL_OFF));
+				ok = ok < 0 ? c : op2(And, I32, ok, c);
+			}
+		inline function num(k:Int, v:Int):Int {
+			if (k != K.WORD) return toF(k, v);
+			var asInt = op1(FToBits, I64, op1(I2F, F64, op1(Trunc, I32, v)));
+			return op1(BitsToF, F64, select(I64, cmp(CUGe, v, i64(INT_TAG)), asInt, op2(Sub, I64, v, i64(DBL_OFF))));
+		}
+		two(ok, nums -> {
+			if (!nums) return generic();
+			var x = num(ka, va), y = num(kb, vb);
+			if (op <= DIV) push(K.NUM, fop(op, x, y));
+			else if (op <= SAR) {
+				var ix = int32(x), iy = int32(y);
+				push(K.INT, op2(switch op {
+					case AND: And;
+					case OR: Or;
+					case XOR: Xor;
+					case SHL: Shl;
+					case _: Sar;
+				}, I32, ix, iy));
+			} else push(K.BOOL, cmp(fcond(op), x, y));
+		}, true);
+		return false;
 	}
 
 	// (an I32 constant's value, else null)
@@ -1596,7 +1634,14 @@ class Jit {
 				// (an object the constructor returned, else the new one: in its frame, where collections updated it)
 				var r = val[top()];
 				var obj = load(op2(Add, I64, fp, i64(frameWords * 8)), 8, Opt.MFrame);
-				set(top(), K.WORD, select(I64, isObject(r), r, obj));
+				var yes = block(), no = block(), done = block();
+				ifObject(r, yes, no);
+				cur = yes;
+				jmp(done);
+				cur = no;
+				jmp(done);
+				cur = done;
+				set(top(), K.WORD, phi(I64, [r, obj]));
 			case B.typeof_:
 				var t = top();
 				set(t, K.WORD, helper("jit2_typeof", [word(t)], [I64], I64, false));
@@ -1728,7 +1773,6 @@ class Jit {
 		br(cmp(CEq, load(w, -8, Opt.MConst, I32, 2), i32(Obj.T_WORDS)), obj, no);
 	}
 
-	function isObject(w:Int):Int return helper("jit2_is_object", [w], [I64], I32, false);
 
 	static var strRoots:Map<String, Int> = new Map();
 
@@ -1755,14 +1799,54 @@ class Jit {
 	// shape; else the runtime's, which fills the cache. The object popped where
 	// replace, the value pushed, then on to next.
 	function getField(ov:Int, name:String, replace:Bool, next:Int) {
+		if (name == "length") {
+			// (an array's and a string's length inline: no cache, which never holds them)
+			var st = save();
+			var ref = block(), words = block(), arr = block(), notWords = block(), isStr = block(), other = block(), done = block();
+			br(cmp(CULt, op2(Sub, I64, ov, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, other);
+			cur = ref;
+			var t = load(ov, -8, Opt.MConst, I32, 2);
+			br(cmp(CEq, t, i32(Obj.T_WORDS)), words, notWords);
+			cur = words;
+			br(cmp(CEq, op2(And, I32, op2(Shr, I32, load(ov, 0, Opt.MField, I32, 4), i32(24)), i32(0xFF)), i32(Obj.ARRAY)), arr, other);
+			cur = arr;
+			var la = load(ov, Obj.W_LEN * 8, Opt.MField, I32, 4);
+			jmp(done);
+			cur = notWords;
+			// (hxmc's strings: type 16 or 17, the length the first int32)
+			br(cmp(CEq, op2(Or, I32, t, i32(1)), i32(17)), isStr, other);
+			cur = isStr;
+			var ls = load(ov, 0, Opt.MConst, I32, 4);
+			jmp(done);
+			cur = done;
+			var len = phi(I32, [la, ls]);
+			if (replace) sp--;
+			push(K.INT, len);
+			goto(next);
+			restore(st);
+			cur = other;
+		}
 		var at = ic(4 * ways), icp = rtRoot(at);
 		readSites++;
 		var slow = block(true), hit = block(), own = block(), proto = block(), proto2 = block(), isObj = block(), same = block();
 		var st = save();
-		ifObject(ov, isObj, slow);
+		// (an object's shape word; a string's, String.prototype's sentinel)
+		var ref = block(), notWords = block(), strRecv = block(), lookup = block();
+		br(cmp(CULt, op2(Sub, I64, ov, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, slow);
+		cur = ref;
+		var t = load(ov, -8, Opt.MConst, I32, 2);
+		br(cmp(CEq, t, i32(Obj.T_WORDS)), isObj, notWords);
+		cur = notWords;
+		br(cmp(CEq, op2(Or, I32, t, i32(1)), i32(17)), strRecv, slow);
 		cur = isObj;
+		var sw1 = load(ov, 0, Opt.MField);
+		jmp(lookup);
+		cur = strRecv;
+		var sw2 = i64(Obj.strShape.word());
+		jmp(lookup);
+		cur = lookup;
 		// (the entries in order: a hit's entry where they meet)
-		var sw = load(ov, 0, Opt.MField), entries = [];
+		var sw = phi(I64, [sw1, sw2]), entries = [];
 		var inl = probe < ways ? probe : ways, kid = mega ? Obj.megaKey(name) : 0;
 		if (inl > 0) {
 			// (probe entries inline; the others and the megamorphic cache by a

@@ -17,8 +17,11 @@ import {kernel} from './gen/kernels.mjs'
 
 const args = process.argv.slice(2)
 const holdout = args.includes('--holdout'), verbose = args.includes('-v')
+// --ir: instructions (callgrind, millions, compilation included) for the time:
+// deterministic, where a shared machine's time is not
+const useIr = args.includes('--ir')
 const n = +(args.find(a => a.startsWith('--n='))?.slice(4) ?? 24)
-const reps = +(args.find(a => a.startsWith('--reps='))?.slice(7) ?? 1)
+const reps = args.includes('--ir') ? 1 : +(args.find(a => a.startsWith('--reps='))?.slice(7) ?? 1)
 let configs = args.filter(a => /^\d+:\d+(\+[\w=-]+)*$/.test(a))
 if (!configs.length) configs = ['0:4', '0:8', '1:2', '1:4', '1:8']
 const exe = build({quiet: true})
@@ -37,8 +40,13 @@ for (let i = 0; i < n; i++) {
     let r, st
     for (let k = 0; k < reps; k++) {
       // (the fastest of reps runs: the least disturbed by the machine)
-      const rk = spawnSync(exe, [`--policy=${p}`, `--ver-cap=${cap}`, ...flags.map(f => '--' + f), '--stats', file], {encoding: 'utf8'})
+      const jargs = [`--policy=${p}`, `--ver-cap=${cap}`, ...flags.map(f => '--' + f), '--stats', file]
+      const log = path.join(dir, 'vg.log')
+      const rk = useIr
+        ? spawnSync('valgrind', ['--tool=callgrind', '--smc-check=all', '--callgrind-out-file=/dev/null', `--log-file=${log}`, exe, ...jargs], {encoding: 'utf8'})
+        : spawnSync(exe, jargs, {encoding: 'utf8'})
       const sk = JSON.parse(rk.stderr.trim().split('\n').pop())
+      if (useIr) sk.totalMs = +/Collected : (\d+)/.exec(fs.readFileSync(log, 'utf8'))[1] / 1e6
       if (!st || sk.totalMs < st.totalMs) [r, st] = [rk, sk]
     }
     if (r.stdout !== want) {
@@ -52,7 +60,7 @@ for (let i = 0; i < n; i++) {
 }
 const geo = xs => Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length)
 console.log(`${n} kernels (${holdout ? 'held out' : 'development'}), ${wrong} wrong`)
-console.log('config   geomean ms  worst/best  code bytes  versions  compile ms')
+console.log(`config   geomean ${useIr ? 'Mi' : 'ms'}  worst/best  code bytes  versions  compile ms`)
 for (const c of configs) {
   const t = rows.map(r => r[c].totalMs)
   const worst = Math.max(...rows.map(r => r[c].totalMs / Math.min(...configs.map(d => r[d].totalMs))))
