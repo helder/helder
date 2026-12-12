@@ -95,10 +95,10 @@ of parse5's bundle (21,048 tokens):
 | c-baseline | 2,686 | 0.12× v8-sparkplug |
 | c-opt | 1,222 | 0.41× v8, 0.31× v8-maglev |
 | hxmc-opt | 1,235 | 0.41× v8, 1.01× c-opt |
-| v8-sparkplug | 23,166 | |
-| v8-maglev | 3,885 | |
-| v8 | 2,999 | |
-| helder-js | 48,730 | 16× v8 |
+| v8-sparkplug | 23,048 | |
+| v8-maglev | 3,840 | |
+| v8 | 2,928 | |
+| helder-js | 52,010 | 18× v8 |
 
 About 840 of V8's instructions a token are dictionary lookups. acorn's
 `options` object is in dictionary mode in V8 because getOptions adds
@@ -134,17 +134,19 @@ endChunkForTag, taken verbatim from its production build), 200 rows of 8:
 
 | engine | instructions a cell | |
 |---|---:|---|
-| v8-sparkplug | 13,081 | |
-| v8-maglev | 5,618 | |
-| v8 | 5,328 | |
-| helder-js | 51,626 | 9.7× v8 |
+| c-baseline | 4,176 | 0.33× v8-sparkplug |
+| c-opt | 1,682 | 0.35× v8 |
+| v8-sparkplug | 12,779 | |
+| v8-maglev | 5,541 | |
+| v8 | 4,866 | |
+| helder-js | 54,770 | 11× v8 |
 
 The bundle defines `process.env.NODE_ENV` as a site's does: with React's
 development build V8 spends most of its time in defineProperty and stack
 traces. Most of helder-js's time is its interpreter: pushStartInstance
-(6,040 bytecode words, 147 locals, a switch of ~50 tag names) is past
-MirJit's limits, and a function without a loop runs compiled only when its
-caller does. No C model of it yet.
+(6,040 bytecode words, a switch of ~50 tag names, its 147 locals sharing 20
+slots) is past MirJit's length limit, and a function without a loop runs compiled only when its
+caller does. `react-cells.c` is its C model.
 
 ## Limits
 
@@ -156,6 +158,10 @@ caller does. No C model of it yet.
   own; it is in the program's `interp` kind.
 - helder-js runs with one collector thread (`RT_GC_THREADS=1`): under valgrind
   parallel marking spins.
+- Both engines compile on the main thread (V8 with
+  `--no-concurrent-recompilation --no-concurrent-sparkplug`, helder-js with
+  `HELDER_MIR_ASYNC=0`): under valgrind a background compile lands at a
+  different point each run, and the numbers with it.
 - JavaScriptCore (`--engines=jsc`, not in the default set): its code is mapped
   from `BUN_JSC_dumpDisassembly` (under valgrind its jitdump loses what the
   compile threads write), but two things keep its rows from meaning much yet.
