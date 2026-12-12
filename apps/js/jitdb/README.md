@@ -98,7 +98,7 @@ of parse5's bundle (21,048 tokens):
 | v8-sparkplug | 23,048 | |
 | v8-maglev | 3,840 | |
 | v8 | 2,928 | |
-| helder-js | 52,010 | 18× v8 |
+| helder-js | 18,984 | 6.5× v8 |
 
 About 840 of V8's instructions a token are dictionary lookups. acorn's
 `options` object is in dictionary mode in V8 because getOptions adds
@@ -139,14 +139,14 @@ endChunkForTag, taken verbatim from its production build), 200 rows of 8:
 | v8-sparkplug | 12,779 | |
 | v8-maglev | 5,541 | |
 | v8 | 4,866 | |
-| helder-js | 54,770 | 11× v8 |
+| helder-js | 43,453 | 8.9× v8 |
 
 The bundle defines `process.env.NODE_ENV` as a site's does: with React's
 development build V8 spends most of its time in defineProperty and stack
-traces. Most of helder-js's time is its interpreter: pushStartInstance
-(6,040 bytecode words, a switch of ~50 tag names, its 147 locals sharing 20
-slots) is past MirJit's length limit, and a function without a loop runs compiled only when its
-caller does. `react-cells.c` is its C model.
+traces. pushStartInstance (6,040 bytecode words, a switch of ~50 tag names, its
+147 locals sharing 20 slots) compiles because MirJit leaves out each branch's
+side the interpreter never took (about 14 ms and 29 KB of code; TurboFan's is
+11.5 ms and 5.4 KB). `react-cells.c` is its C model.
 
 ## Limits
 
