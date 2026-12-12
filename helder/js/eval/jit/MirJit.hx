@@ -2529,6 +2529,10 @@ class MirJit {
 			for (i in 0...lc) curIsRef[i] = locTy[i] == TY_REF;
 			for (i in 0...ms) curIsRef[lc + i] = stkRef(startPc, i);
 			// (a stack value converted for a join that takes the other kind: that one, -1 none)
+			// (a slot the frame holds as it is, where compiled code writes references in it (slotRefs): written since a call
+			// or a step flushed all, or loaded from it then; a bail leaves it)
+			var clean = new Vector<Bool>(lc + ms);
+			for (i in 0...lc + ms) clean[i] = false;
 			var altVals = new Vector<Int>(lc + ms);
 			for (i in 0...lc + ms) altVals[i] = -1;
 			// (the joins the block ends going to)
@@ -2549,6 +2553,7 @@ class MirJit {
 			inline function writeVar(v:Int, id:Int, isRef:Bool):Void {
 				curVals[v] = id;
 				curIsRef[v] = isRef;
+				clean[v] = false;
 				if (v >= lc) altVals[v] = -1;
 				slotKey[v] = null;
 				curI32[v] = -1;
@@ -2655,6 +2660,16 @@ class MirJit {
 					if (s < lc && live != null && !live.live(bailPc, s)) continue;
 					var valId:Int;
 					var isR = curIsRef[s];
+					// (one the frame holds as it is since a call or a step flushed it: only its kind said)
+					if (clean[s]) {
+						if (!isR) continue;
+						if (s < 32) maskLo0 |= (1 << s)
+						else if (s < 64) maskLo1 |= (1 << (s - 32))
+						else if (s < 96) maskHi0 |= (1 << (s - 64))
+						else if (s < 128) maskHi1 |= (1 << (s - 96));
+						continue;
+					}
+					if (JitStats.on) JitStats.count("mir bail stores", JitTrace.name(b));
 					if (curVals[s] >= 0) {
 						valId = curVals[s];
 					} else {
@@ -3208,16 +3223,20 @@ class MirJit {
 				var bRefsP = ctxLoad(curB, CTX_BAIL_REFS);
 				var cOne = i32Const(curB, 1), cZero = i32Const(curB, 0);
 				var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0, maskHi1 = 0;
+				// (a slot the frame holds as it is: only its kind said)
 				for (s in 0...liveTotal) {
-					var valId = readVar(s);
+					var dirty = !clean[s];
+					var valId = dirty ? readVar(s) : -1;
 					if (curIsRef[s]) {
-						store(curB, bRefsP, valId, s * 8, 8, Opt.MFrame);
-						store(curB, pTags.id, cZero, s, 1, Opt.MFrame);
+						if (dirty) {
+							store(curB, bRefsP, valId, s * 8, 8, Opt.MFrame);
+							store(curB, pTags.id, cZero, s, 1, Opt.MFrame);
+						}
 						if (s < 32) maskLo0 |= (1 << s)
 						else if (s < 64) maskLo1 |= (1 << (s - 32))
 						else if (s < 96) maskHi0 |= (1 << (s - 64))
 						else if (s < 128) maskHi1 |= (1 << (s - 96));
-					} else {
+					} else if (dirty) {
 						store(curB, pNums.id, valId, s * 8, 8, Opt.MFrame);
 						store(curB, pTags.id, cOne, s, 1, Opt.MFrame);
 					}
@@ -3237,6 +3256,8 @@ class MirJit {
 				curB = okStep;
 				var bRefsP2 = ctxLoad(curB, CTX_BAIL_REFS);
 				for (s in 0...reloadEnd) if (curIsRef[s]) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true);
+				// (the step writes only its own results, which its caller loads)
+				if (slotRefs) for (s in 0...liveTotal) clean[s] = true;
 				return bRefsP2;
 			}
 
@@ -4580,15 +4601,19 @@ class MirJit {
 						var cOne = i32Const(curB, 1);
 						var cZero = i32Const(curB, 0);
 						var maskLo0 = 0, maskLo1 = 0, maskHi0 = 0;
+						// (a slot the frame holds as it is: only its kind said)
 						for (s in 0...liveTotal) {
-							var valId = readVar(s);
+							var dirty = !clean[s];
+							var valId = dirty ? readVar(s) : -1;
 							if (curIsRef[s]) {
-								store(curB, bRefsP, valId, s * 8, 8, Opt.MFrame);
-								store(curB, pTags.id, cZero, s, 1, Opt.MFrame);
+								if (dirty) {
+									store(curB, bRefsP, valId, s * 8, 8, Opt.MFrame);
+									store(curB, pTags.id, cZero, s, 1, Opt.MFrame);
+								}
 								if (s < 32) maskLo0 |= (1 << s)
 								else if (s < 64) maskLo1 |= (1 << (s - 32))
 								else if (s < 96) maskHi0 |= (1 << (s - 64));
-							} else {
+							} else if (dirty) {
 								store(curB, pNums.id, valId, s * 8, 8, Opt.MFrame);
 								store(curB, pTags.id, cOne, s, 1, Opt.MFrame);
 							}
@@ -4776,6 +4801,7 @@ class MirJit {
 								writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true);
 							}
 						}
+						if (slotRefs) for (s in 0...dstSlot) clean[s] = true;
 						// Read return value at dstSlot into the expected SSA type (bail if mismatched!)
 						var retSp = dstSlot - lc;
 						sp = retSp + 1;
