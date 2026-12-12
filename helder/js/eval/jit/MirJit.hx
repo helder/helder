@@ -547,6 +547,18 @@ class MirJit {
 		return 0;
 	}
 
+	// (Run.jitHasOwn and Run.jitMapGet for compiled code: they neither allocate nor run code, so take its references as
+	// they are; mir_map_get's 1 is the call's way)
+	@:keep @:hxmc.export("mir_has_own")
+	static function mirHasOwn(fn:Ptr, self:Ptr, a0:Ptr, a1:Ptr, argc:Int):Int
+		return Run.jitHasOwn(Mem.obj(fn), Mem.obj(self), Mem.obj(a0), Mem.obj(a1), argc);
+
+	@:keep @:hxmc.export("mir_map_get")
+	static function mirMapGet(fn:Ptr, m:Ptr, k:Ptr):Ptr {
+		var v:Dynamic = Run.jitMapGet(Mem.obj(fn), Mem.obj(m), Mem.obj(k));
+		return Lib.same(v, Lib.hole) ? Ptr.ofI64((1 : I64)) : v == null ? Ptr.nil() : Mem.addr(v);
+	}
+
 	// GC-safe runtime call bridge invoked from MirJit via indirect Op.Call:
 	//   kind 0 = call, 1 = call_method, 2 = call_constructor
 	// Roots live I64 refs into f.S (with Haxe write barriers), executes the call,
@@ -944,6 +956,9 @@ class MirJit {
 		if (nativeAt.isNull()) nativeAt = Mem.sym("mir_native");
 		return nativeAt;
 	}
+
+	static var hasOwnAt:Ptr = Ptr.nil();
+	static var mapGetAt:Ptr = Ptr.nil();
 
 	// (a callee as HELDER_JIT_STATS=2 names it: a built-in's id and name, or a function's source offset and tier state)
 	static function callLabel(callee:JsFunction):String {
@@ -5308,9 +5323,41 @@ class MirJit {
 						var natDone:Null<MBlock> = null;
 						if (!body && slotRefs && callKind <= 1 && (b.callTargets == null || !b.callTargets.exists(p))) {
 							natDone = mf.newBlock();
-							if (callKind == 1 && argcCall >= 1 && argcCall <= 8 && slotKey[argStartSlot - 1] == "push" && curIsRef[argStartSlot - 1] && curIsRef[argStartSlot - 2]
+							var key = slotKey[argStartSlot - 1];
+							var allRefs = callKind == 1 && curIsRef[argStartSlot - 1] && curIsRef[argStartSlot - 2] && [for (i in 0...argcCall) curIsRef[argStartSlot + i]].indexOf(false) < 0;
+							if (callKind == 1 && argcCall >= 1 && argcCall <= 8 && key == "push" && curIsRef[argStartSlot - 1] && curIsRef[argStartSlot - 2]
 								&& [for (i in 1...argcCall) curIsRef[argStartSlot + i]].indexOf(!curIsRef[argStartSlot]) < 0)
 								curB = inlinePush(curB, readVar(argStartSlot - 2), readVar(argStartSlot - 1), argStartSlot, argcCall, dstSlot, natDone);
+							else if (allRefs && (key == "call" && argcCall == 2 || key == "hasOwnProperty" && argcCall == 1)) {
+								// (hasOwnProperty, or its .call: true or false straight from mir_has_own)
+								if (hasOwnAt.isNull()) hasOwnAt = Mem.sym("mir_has_own");
+								var at:I64 = hasOwnAt.toI64();
+								var c = emit(curB, Call, I32);
+								c.a = i64Const2(curB, at.toInt(), (at >>> 32).toInt());
+								c.args = Vector.fromArrayCopy([readVar(argStartSlot - 1), readVar(argStartSlot - 2), readVar(argStartSlot), argcCall == 2 ? readVar(argStartSlot + 1) : i64Const(curB, 0), i32Const(curB, argcCall)]);
+								c.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I32]);
+								var got = mf.newBlock(), slow = mf.newBlock();
+								br(curB, cmp(curB, CGe, c.id, i32Const(curB, 0)), got, slow);
+								var v = select(got, I64, cmp(got, CEq, c.id, i32Const(got, 1)), load(got, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst), load(got, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst));
+								store(got, ctxLoad(got, CTX_BAIL_REFS), v, dstSlot * 8, 8, Opt.MFrame);
+								store(got, pTags.id, i32Const(got, 0), dstSlot, 1, Opt.MFrame);
+								jmp(got, natDone);
+								curB = slow;
+							} else if (allRefs && key == "get" && argcCall == 1) {
+								// (a Map's get of a string: its value straight from mir_map_get)
+								if (mapGetAt.isNull()) mapGetAt = Mem.sym("mir_map_get");
+								var at:I64 = mapGetAt.toI64();
+								var c = emit(curB, Call, I64);
+								c.a = i64Const2(curB, at.toInt(), (at >>> 32).toInt());
+								c.args = Vector.fromArrayCopy([readVar(argStartSlot - 1), readVar(argStartSlot - 2), readVar(argStartSlot)]);
+								c.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64]);
+								var got = mf.newBlock(), slow = mf.newBlock();
+								br(curB, cmp(curB, CNe, c.id, i64Const(curB, 1)), got, slow);
+								store(got, ctxLoad(got, CTX_BAIL_REFS), c.id, dstSlot * 8, 8, Opt.MFrame);
+								store(got, pTags.id, i32Const(got, 0), dstSlot, 1, Opt.MFrame);
+								jmp(got, natDone);
+								curB = slow;
+							}
 							var nAt:I64 = nativeAddr().toI64();
 							var nCall = emit(curB, Call, I32);
 							nCall.a = i64Const2(curB, nAt.toInt(), (nAt >>> 32).toInt());

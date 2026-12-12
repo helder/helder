@@ -730,6 +730,32 @@ class Run {
 	}
 
 	// (-1: not an ordinary object and a string)
+	// (a built-in compiled code calls straight, its values as they are: its fast number, -1 where it is not one or is
+	// bound, a proxy, another realm's)
+	static inline function pureFast(fn:Dynamic):Int {
+		if (fastFor != Builtins.ArrayProto || !Std.isOfType(fn, JsFunction)) return -1;
+		var j:JsFunction = fn;
+		return j.code != null || j.boundFn != null || j.bits & JsObject.PROXY != 0 ? -1 : j.fast;
+	}
+
+	// o.hasOwnProperty(k) (argc 1: fn the function, self o) or hasOwnProperty.call(o, k) (argc 2: self the function):
+	// 0 or 1, -1 where it is another call or might run code
+	public static function jitHasOwn(fn:Dynamic, self:Dynamic, a0:Dynamic, a1:Dynamic, argc:Int):Int {
+		var id = pureFast(fn);
+		if (argc == 2 && id == CALL) return pureFast(self) == HAS_OWN ? hasOwn(a0, a1) : -1;
+		return argc == 1 && id == HAS_OWN ? hasOwn(self, a0) : -1;
+	}
+
+	// m.get(k) of a Map and a string: the value (a number Lib.hole, the call's way, which keeps it a number), Lib.hole
+	// where it is another call
+	public static function jitMapGet(fn:Dynamic, m:Dynamic, k:Dynamic):Dynamic {
+		if (pureFast(fn) != MAP_GET || !Std.isOfType(m, JsMap) || !Kind.string(k)) return Lib.hole;
+		var map:JsMap = m;
+		if (map.weak || map.isSet) return Lib.hole;
+		var v:Dynamic = Collections.mapGetStr(map, k);
+		return Kind.number(v) ? Lib.hole : v;
+	}
+
 	static function hasOwn(self:Dynamic, k:Dynamic):Int {
 		if (!Std.isOfType(self, JsObject) || !Kind.string(k)) return -1;
 		var o:JsObject = cast self;
