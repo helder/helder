@@ -4523,6 +4523,37 @@ class Run {
 	public static inline function jitForInPlain(i:Int):Bool
 		return forInPlain(Slots.refs, i);
 
+	// for_in_next's (i its key's slot, the ForIn below it) where it runs no code: the object's shape as the list was
+	// made, or the list over; false where a key might be gone (a has, which a proxy in its chain answers)
+	public static function jitForInNextQuiet(i:Int):Bool {
+		if (Slots.tags[i - 1] || !Std.isOfType(Slots.refs[i - 1], ForIn)) return false;
+		var e:ForIn = cast Slots.refs[i - 1];
+		var over = e.i >= e.keys.length;
+		if (!over && (e.shape == null || (e.obj : JsObject).shape != e.shape)) return false;
+		Slots.tags[i] = false;
+		Slots.refs[i] = over ? Lib.undef() : e.keys[e.i++];
+		Slots.tags[i + 1] = false;
+		Slots.refs[i + 1] = over;
+		return true;
+	}
+
+	// a call of a built-in at argStart (its function below its arguments, its this below that for a method) that runs no
+	// code: Function.prototype.call of hasOwnProperty, hasOwnProperty, charCodeAt, push; false where it is none or might
+	public static function jitQuietFast(argc:Int, argStart:Int, isMethod:Bool):Bool {
+		var tags = Slots.tags, stack = Slots.refs;
+		if (tags[argStart - 1] || !Std.isOfType(stack[argStart - 1], JsFunction)) return false;
+		var id = (stack[argStart - 1] : JsFunction).fast;
+		switch id {
+			case CALL:
+				if (!isMethod || argc != 2 || tags[argStart - 2] || !Std.isOfType(stack[argStart - 2], JsFunction)
+					|| (stack[argStart - 2] : JsFunction).fast != HAS_OWN) return false;
+			case HAS_OWN | CHAR_CODE_AT | PUSH:
+			case _:
+				return false;
+		}
+		return runFast(null, id, argc, argStart, -1, isMethod ? argStart - 2 : argStart - 1, isMethod);
+	}
+
 	// for_of_next's (`i` the top value's slot) of an array's, a Map's, a Set's or a string's own iterator, where it runs
 	// no code: false where it might
 	public static function jitForOfNext(i:Int, a0:Int):Bool {

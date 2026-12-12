@@ -551,26 +551,24 @@ class MirJit {
 		JitStats.hit(JitStats.MIR_CALL);
 		var d = ctxDepth(ctx);
 		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) {
-			// (an operator that runs no code: in the slots, no Frame made)
-			if (kind == 5 && argc == JsOp.add) {
-				var gc = Mem.getI32(symGcCount, 0);
-				if (SlotsJit.quietOp(JsOp.add, refsAt(ctx) + argStart - 2)) {
-					if (Mem.getI32(symGcCount, 0) != gc) refreshChain(ctx, d);
-					return 0;
-				}
-			}
-			if (kind == 5 && argc == JsOp.put_field) {
-				var gc = Mem.getI32(symGcCount, 0);
-				if (quietPutField(ctx, argStart, pc)) {
-					if (Mem.getI32(symGcCount, 0) != gc) refreshChain(ctx, d);
-					return 0;
-				}
+			// (ops and built-ins that run no code: in the slots, no Frame made)
+			var gc = Mem.getI32(symGcCount, 0);
+			var fn:JsFunction = Mem.obj(Mem.getPtr(ctx, CTX_FN));
+			if (quietStep((fn.code : Closure).code, refsAt(ctx), argc, argStart, pc, kind)) {
+				if (Mem.getI32(symGcCount, 0) != gc) refreshChain(ctx, d);
+				return 0;
 			}
 			return framelessCall(ctx, d, argc, argStart, pc, kind);
 		}
 		var f = d >= 0 ? ctxFrames[d] : curFrame;
 		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
 		if (slotRefs) {
+			// (as from a direct call's: what runs no code done in the frame's slots, the code's references there)
+			var gc = Mem.getI32(symGcCount, 0);
+			if (quietStep(f.c.code, f.base, argc, argStart, pc, kind)) {
+				if (Mem.getI32(symGcCount, 0) != gc) refreshCtx(ctx, f);
+				return 0;
+			}
 			try bridgeOp(f, argc, argStart, pc, kind) catch (e:Dynamic) {
 				thrownError = e;
 				return -2;
@@ -685,16 +683,52 @@ class MirJit {
 
 	// (a direct call's put_field, at top, of a write its site saw that runs no code (Sites.quietPut): made in the
 	// slots, no Frame made; false where it is not one)
-	static function quietPutField(ctx:Ptr, top:Int, pc:Int):Bool {
-		var fn:JsFunction = Mem.obj(Mem.getPtr(ctx, CTX_FN));
-		var cb = (fn.code : Closure).code;
+	// (mir_call's op or call of code cb, its slots from base, where it runs no code: done there, or false)
+	static function quietStep(cb:Code, base:Int, argc:Int, argStart:Int, pc:Int, kind:Int):Bool {
+		var at = base + argStart;
+		return switch kind {
+			case 0 | 1: Run.jitQuietFast(argc, at, kind == 1);
+			case 5: switch argc {
+				case JsOp.add: SlotsJit.quietOp(JsOp.add, at - 2);
+				case JsOp.put_field: quietPutField(cb, at, pc);
+				case JsOp.for_in_start: Run.jitForInPlain(at - 1);
+				case JsOp.for_in_next: Run.jitForInNextQuiet(at);
+				case JsOp.get_loc_array_el: quietGetEl(cb, base, pc, at);
+				case _: false;
+			}
+			case _: false;
+		}
+	}
+
+	static function quietPutField(cb:Code, i:Int, pc:Int):Bool {
 		var site:Dynamic = cb.consts[cb.code[pc]];
-		var i = refsAt(ctx) + top;
 		if (!Std.isOfType(site, Sites.Site) || Slots.tags[i - 2]) return false;
 		var o:Dynamic = Slots.refs[i - 2];
 		var v:Dynamic = Slots.tags[i - 1] ? (Slots.nums[i - 1] : Dynamic) : Slots.refs[i - 1];
 		if (Std.isOfType(v, helder.js.eval.StrRope)) return false;
 		return Sites.quietPut(o, site, v);
+	}
+
+	// (get_loc_array_el's own data property of a plain object by a string key, at its destination dst: false where it
+	// may run code or is no such one)
+	static function quietGetEl(cb:Code, base:Int, pc:Int, dst:Int):Bool {
+		var oi = base + cb.code[pc], ki = base + cb.code[pc + 1];
+		if (Slots.tags[oi] || Slots.tags[ki]) return false;
+		var o:Dynamic = Slots.refs[oi], k:Dynamic = Slots.refs[ki];
+		if (!Std.isOfType(o, JsObject) || !helder.js.Kind.string(k)) return false;
+		var obj:JsObject = o;
+		if (obj.form != Form.PLAIN || obj.bits & JsObject.PROXY != 0 || obj.layout != null) return false;
+		var s = obj.shape, i = s.slotOf(k);
+		if (i < 0 || s.attrs[i] & Attr.ACCESSOR != 0) return false;
+		var v:Dynamic = obj.getSlot(i);
+		if (helder.js.Kind.number(v)) {
+			Slots.tags[dst] = true;
+			Slots.nums[dst] = helder.js.Kind.float(v);
+		} else {
+			Slots.tags[dst] = false;
+			Slots.refs[dst] = v;
+		}
+		return true;
 	}
 
 	// mir_call from a direct call's code: the op on the Frame made for it (or made before), kept after
