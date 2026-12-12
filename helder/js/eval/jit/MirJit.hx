@@ -210,6 +210,9 @@ class MirJit {
 	static inline var CTX_REALM = 256;
 	// (the global Number at the start, Number(x)'s)
 	static inline var CTX_NUMBER_FN = 264;
+	// (a direct call's callee: 1 where its this is in its caller's slot before its function's, 0 undefined; its function in the
+	// slot before its own: what a collection moved read back from them while it has no Frame)
+	static inline var CTX_SELF_SLOT = 272;
 	static inline var CTX_STRIDE = 512;
 	static inline var CTX_SHIFT = 9;
 	static inline var BAIL_REFS_STRIDE = 128 * 8;
@@ -511,14 +514,23 @@ class MirJit {
 	@:keep @:hxmc.export("mir_native")
 	static function mirNative(ctx:Ptr, argc:Int, argStart:Int, pc:Int, kind:Int):Int {
 		var d = ctxDepth(ctx);
-		// (a direct call's code with no Frame: mir_call, which makes them, as what a collection moves is read back from them)
+		// (a direct call's code with no Frame: its slots where its context says, what a collection moves read back
+		// from its caller's)
 		var st = d > 0 ? Mem.getI64(ctx, CTX_STATE) : (0 : I64);
-		if (st == (1 : I64)) return 1;
-		var f = d >= 0 ? ctxFrames[d] : curFrame;
-		var base = f.base;
-		f.pc = pc;
-		f.sp = base + argStart - 1 - kind;
-		untagNums(f, base + argStart, base + argStart + argc);
+		var f = st == (1 : I64) ? null : d >= 0 ? ctxFrames[d] : curFrame;
+		var base = f == null ? refsAt(ctx) : f.base;
+		if (f != null) {
+			f.pc = pc;
+			f.sp = base + argStart - 1 - kind;
+		}
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
+		for (i in base + argStart...base + argStart + argc) if (!T[i]) {
+			var v:Dynamic = S[i];
+			if (helder.js.Kind.number(v)) {
+				N[i] = helder.js.Kind.float(v);
+				T[i] = true;
+			}
+		}
 		var gc = Mem.getI32(symGcCount, 0);
 		if (!Run.jitCallFrameless(argc, base + argStart, kind == 1)) return 1;
 		// (one that allocated, where a collection moved what the contexts hold)
@@ -536,7 +548,17 @@ class MirJit {
 	static function mirCall(ctx:Ptr, argc:Int, argStart:Int, pc:Int, kind:Int, liveTotal:Int):Int {
 		JitStats.hit(JitStats.MIR_CALL);
 		var d = ctxDepth(ctx);
-		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) return framelessCall(ctx, d, argc, argStart, pc, kind);
+		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) {
+			// (an operator that runs no code: in the slots, no Frame made)
+			if (kind == 5 && argc == JsOp.add) {
+				var gc = Mem.getI32(symGcCount, 0);
+				if (SlotsJit.quietOp(JsOp.add, refsAt(ctx) + argStart - 2)) {
+					if (Mem.getI32(symGcCount, 0) != gc) refreshChain(ctx, d);
+					return 0;
+				}
+			}
+			return framelessCall(ctx, d, argc, argStart, pc, kind);
+		}
 		var f = d >= 0 ? ctxFrames[d] : curFrame;
 		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
 		if (slotRefs) {
@@ -625,14 +647,31 @@ class MirJit {
 		while (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) {
 			// (one no collection ran since it was written: as it is, unless the realm changed)
 			if (Mem.getI32(ctx, CTX_GC) != gc) {
-				var f = ctxFrames[d];
-				refreshCtx(ctx, f);
-				Mem.setPtr(ctx, CTX_FN, Mem.addr(f.fn));
+				if (Mem.getI64(ctx, CTX_STATE) == (1 : I64)) refreshFrameless(ctx, gc) else {
+					var f = ctxFrames[d];
+					refreshCtx(ctx, f);
+					Mem.setPtr(ctx, CTX_FN, Mem.addr(f.fn));
+				}
 			} else if (realmMoved(ctx)) realmCtx(ctx);
 			ctx = ctx.add(-CTX_STRIDE);
 			d--;
 		}
 		if (d >= 0) refreshCtx(ctx, ctxFrames[d]);
+	}
+
+	// (a direct call's context with no Frame (state 1), after a collection: its function and this from its caller's
+	// slots, which the collection moved)
+	static function refreshFrameless(ctx:Ptr, gc:Int):Void {
+		var base = refsAt(ctx), S = Slots.refs;
+		var fn:JsFunction = S[base - 1];
+		var self:Dynamic = Mem.getI64(ctx, CTX_SELF_SLOT) != (0 : I64) ? S[base - 2] : Lib.undef();
+		var c:Closure = fn.code;
+		Mem.setPtr(ctx, CTX_FN, Mem.addr(fn));
+		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CC_REFS, c.refs != null ? Mem.addr(c.refs) : Ptr.nil());
+		Mem.setPtr(ctx, CTX_CONSTS, c.code.consts != null ? Mem.addr(c.code.consts) : Ptr.nil());
+		Mem.setI32(ctx, CTX_GC, gc);
+		realmCtx(ctx);
 	}
 
 	// mir_call from a direct call's code: the op on the Frame made for it (or made before), kept after
@@ -664,15 +703,16 @@ class MirJit {
 	}
 
 	// A direct construct's this: a new object of the function's prototype, for a function in slot at that is its own
-	// new.target and an ordinary one (0 where it is not: the construct made through Haxe). Its caller's Frames made
-	// first, which a collection reads its slots from; the contexts read again after one.
+	// new.target and an ordinary one (0 where it is not: the construct made through Haxe); the contexts read again
+	// after a collection, as after mir_native.
 	@:keep @:hxmc.export("mir_new_this")
 	static function mirNewThis(ctx:Ptr, at:Int):I64 {
 		var d = ctxDepth(ctx);
 		var st = d > 0 ? Mem.getI64(ctx, CTX_STATE) : (0 : I64);
-		var f = d >= 0 ? chainFrame(ctx, d) : curFrame;
-		var fn:Dynamic = f.S[f.base + at];
-		if (!Std.isOfType(fn, JsFunction) || f.S[f.base + at + 1] != fn) return 0;
+		var f = st == (1 : I64) ? null : d >= 0 ? ctxFrames[d] : curFrame;
+		var base = f == null ? refsAt(ctx) : f.base;
+		var fn:Dynamic = Slots.refs[base + at];
+		if (!Std.isOfType(fn, JsFunction) || Slots.refs[base + at + 1] != fn) return 0;
 		var jfn:JsFunction = fn;
 		var cc:Closure = Std.isOfType(jfn.code, Closure) ? jfn.code : null;
 		if (cc == null || jfn.kind == JsFunction.METHOD || jfn.bits & JsObject.PROXY != 0
@@ -4870,6 +4910,7 @@ class MirJit {
 							store(fast, childCtx, ctxLoad(fast, CTX_STRING_PROTO), CTX_STRING_PROTO, 8, Opt.MFrame);
 							store(fast, childCtx, ctxLoad(fast, CTX_REALM), CTX_REALM, 8, Opt.MFrame);
 							store(fast, childCtx, ctxLoad(fast, CTX_NUMBER_FN), CTX_NUMBER_FN, 8, Opt.MFrame);
+							store(fast, childCtx, i64Const(fast, callKind >= 1 ? 1 : 0), CTX_SELF_SLOT, 8, Opt.MFrame);
 							store(fast, childCtx, fnV, CTX_FN, 8, Opt.MFrame);
 							store(fast, childCtx, i64Const(fast, 1), CTX_STATE, 8, Opt.MFrame);
 							store(fast, childCtx, subRefs, CTX_REFS_AT, 8, Opt.MFrame);

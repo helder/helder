@@ -5158,6 +5158,13 @@ class SlotsJit {
 		binop(f.S, f.base + sa, op, f.c.code.strict);
 	}
 
+	// (an operator of the two values at i made in the slots where it runs no code and throws nothing: false where not)
+	public static function quietOp(op:Int, i:Int):Bool {
+		if (!quietBinop(op, i)) return false;
+		binop(Slots.refs, i, op, false);
+		return true;
+	}
+
 	// (a value an operator converts without running code or throwing, a string's length, -1 another)
 	static function quietLength(i:Int):Int {
 		if (Slots.tags[i]) return 32;
