@@ -140,9 +140,13 @@ class JsArguments extends JsObject {
 		}
 		made = shape = s;
 		if (n + 3 > JsObject.INLINE) {
+			#if helder_word_fields
+			slots = new helder.js.Word.WordSlots(n + 3 - JsObject.INLINE);
+			#else
 			var rest:Array<Dynamic> = [];
 			rest.resize(n + 3 - JsObject.INLINE);
 			slots = rest;
+			#end
 		}
 		for (i in 0...n) setSlot(i, args[i]);
 		setSlot(n, (n : Float));

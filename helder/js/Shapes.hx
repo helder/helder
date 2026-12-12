@@ -314,8 +314,7 @@ class Shape {
 		for (k in j...clearEnd) obj.setSlot(k, null);
 		keys.resize(j);
 		attrs.resize(j);
-		if (j <= JsObject.INLINE) obj.slots = null;
-		else obj.slots.resize(j - JsObject.INLINE);
+		obj.truncateSlots(j);
 		deleted = 0;
 		index = null;
 		return true;

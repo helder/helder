@@ -1,6 +1,7 @@
 package helder.js;
 
 import helder.js.Shapes;
+import helder.js.Word;
 
 // JavaScript values: undefined is Seed.undefinedValue, null is null, numbers
 // are Float, strings String, booleans Bool; everything else is a JsObject.
@@ -53,11 +54,12 @@ class JsObject {
 	// INLINE slots live directly on the object, overflowing to `slots` (null
 	// while shape.size() <= INLINE)
 	public var shape:Shape;
-	public var s0:Dynamic = null;
-	public var s1:Dynamic = null;
-	public var s2:Dynamic = null;
-	public var s3:Dynamic = null;
-	public var slots:Array<Dynamic> = null;
+	// (words where hxmc has hxmc.Value: helder.js.Word)
+	public var s0:Word = null;
+	public var s1:Word = null;
+	public var s2:Word = null;
+	public var s3:Word = null;
+	public var slots:WordSlots = null;
 	// an instance of a typed class (helder.tools.tsc.lower): its declared
 	// fields in slots of its own, before the others (its shapes' root's)
 	public var layout(get, never):Layout;
@@ -127,11 +129,20 @@ class JsObject {
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	// (s0 to s3 are one after the other, behind proto and shape: Shapes.test)
 	public inline function getSlot(i:Int):Dynamic
-		return i < INLINE ? inlineSlot(i) : slots[i - INLINE];
+		return #if helder_word_fields (getWord(i) : Dynamic) #else i < INLINE ? inlineSlot(i) : slots[i - INLINE] #end;
 
+	#if helder_word_fields
+	// a slot's word (a number without a box)
+	public inline function getWord(i:Int):Word
+		return i < INLINE ? inlineWord(i) : slots[i - INLINE];
+
+	@:hxmc.unsafe inline function inlineWord(i:Int):Word
+		return Word.ofBits(hxmc.unsafe.Mem.getI64At(hxmc.unsafe.Mem.addr(this), 16, i));
+	#else
 	// (unsafe alone: slots' read may box, a GC point)
 	@:hxmc.unsafe inline function inlineSlot(i:Int):Dynamic
 		return hxmc.unsafe.Mem.getRefAt(hxmc.unsafe.Mem.addr(this), 16, i);
+	#end
 	#else
 	public inline function getSlot(i:Int):Dynamic {
 		return switch (i) {
@@ -154,12 +165,56 @@ class JsObject {
 		}
 	}
 
+	#if helder_word_fields
+	// (room for four: a literal's are added one by one; more, doubled)
+	static function firstSlots(v:Dynamic):WordSlots {
+		var out = new WordSlots(4);
+		out[0] = v;
+		return out;
+	}
+
+	static inline function copyWords(a:WordSlots):WordSlots {
+		var out = new WordSlots(a.length);
+		for (i in 0...a.length) out[i] = a[i];
+		return out;
+	}
+
+	static inline function grown(a:WordSlots):WordSlots {
+		var out = new WordSlots(a.length * 2);
+		for (i in 0...a.length) out[i] = a[i];
+		return out;
+	}
+
+	// slots past INLINE from values[from...]
+	public static function slotsOf(values:Array<Dynamic>, from:Int):WordSlots {
+		var n = values.length - from;
+		if (n <= 0) return null;
+		var out = new WordSlots(n < 4 ? 4 : n);
+		for (i in 0...n) out[i] = values[from + i];
+		return out;
+	}
+
+	// (a dictionary's slots compacted to n: the rest cleared)
+	public function truncateSlots(n:Int):Void {
+		if (n <= INLINE) slots = null;
+		else for (i in n - INLINE...slots.length) slots[i] = null;
+	}
+	#else
 	// (room for four: a literal's are added one by one)
 	static function firstSlots(v:Dynamic):Array<Dynamic> {
 		var out:Array<Dynamic> = [v, null, null, null];
 		out.resize(1);
 		return out;
 	}
+
+	public static function slotsOf(values:Array<Dynamic>, from:Int):Array<Dynamic>
+		return values.length > from ? values.slice(from) : null;
+
+	public function truncateSlots(n:Int):Void {
+		if (n <= INLINE) slots = null;
+		else slots.resize(n - INLINE);
+	}
+	#end
 
 	public inline function pushSlot(index:Int, v:Dynamic):Void {
 		switch (index) {
@@ -169,7 +224,10 @@ class JsObject {
 			case 3: s3 = v;
 			default:
 				if (slots == null) slots = firstSlots(v);
-				else slots.push(v);
+				else #if helder_word_fields {
+					if (index - INLINE >= slots.length) slots = grown(slots);
+					slots[index - INLINE] = v;
+				} #else slots.push(v); #end
 		}
 	}
 
@@ -180,8 +238,13 @@ class JsObject {
 			case 2: s2 = null;
 			case 3: s3 = null;
 			default:
+				#if helder_word_fields
+				slots[index - INLINE] = null;
+				if (index == INLINE) slots = null;
+				#else
 				slots.pop();
 				if (slots.length == 0) slots = null;
+				#end
 		}
 	}
 
@@ -191,7 +254,7 @@ class JsObject {
 		s1 = n > 1 ? values[1] : null;
 		s2 = n > 2 ? values[2] : null;
 		s3 = n > 3 ? values[3] : null;
-		slots = n > INLINE ? values.slice(INLINE) : null;
+		slots = slotsOf(values, INLINE);
 	}
 
 	public inline function copySlotsFrom(src:JsObject):Void {
@@ -199,7 +262,7 @@ class JsObject {
 		s1 = src.s1;
 		s2 = src.s2;
 		s3 = src.s3;
-		slots = src.slots != null ? src.slots.copy() : null;
+		slots = src.slots != null ? #if helder_word_fields copyWords(src.slots) #else src.slots.copy() #end : null;
 	}
 
 	// an own property's value (an Accessor for an accessor property); hasOwn(k) first

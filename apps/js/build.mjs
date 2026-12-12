@@ -85,8 +85,17 @@ export function build({
   const t0 = Date.now()
   if (!quiet) process.stderr.write(`helder-js: building ${path.relative(ROOT, exe)}${mir ? '' : ' (no MirJit: no hxmc sources)'}\n`)
   const env = {...process.env, ...(symbols ? {HXMC_SYMBOLS: '1'} : {})}
-  const haxe = path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')
-  const res = spawnSync(process.execPath, [haxe, ...args], {
+  // (HXMC_TOOL: the compiler a checkout built, bin/hxmc/hxmc, with that checkout's std and runtime: a
+  // branch's compiler before a nightly has it; else the npm package's)
+  const tool = process.env.HXMC_TOOL ? path.resolve(process.env.HXMC_TOOL) : null
+  let cmd = [process.execPath, path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')]
+  if (tool) {
+    const src = path.resolve(path.dirname(tool), '../..')
+    cmd = [tool]
+    Object.assign(env, {HAXE_STD_PATH: path.join(src, 'haxe/upstream/std'), HXMC_STD: path.join(src, 'bin/hxmc/std'),
+      HXMC_RT_DIR: path.join(src, 'bin/hxmc/rt')})
+  }
+  const res = spawnSync(cmd[0], [...cmd.slice(1), ...args], {
     cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26
   })
   if (res.status !== 0) {
