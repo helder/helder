@@ -14,3 +14,12 @@ for (let i = 0; i < 20000; i++) {
   if (i % 997 === 0) s += kind(["t", "a", "ble"].join("").slice(1) === "able" ? "table" : "x");
 }
 console.log(s);
+// against a constant: null, undefined, booleans, numbers, objects, ropes, symbols
+function isTd(v) { return v === "td" ? 1 : v !== "tr" ? 2 : 3; }
+const odd = [null, undefined, true, false, 0, 2.5, {}, [], "t" + "d".repeat(1), "tr", Symbol("td"), "x".repeat(40) + "td"];
+let z = 0;
+for (let i = 0; i < 30000; i++) {
+  z += isTd(odd[i % odd.length]);
+  if (i % 5000 === 0) { let r = "t"; for (let j = 0; j < 3; j++) r = r + ""; z += isTd(r + "d") * 7; }
+}
+console.log(z);

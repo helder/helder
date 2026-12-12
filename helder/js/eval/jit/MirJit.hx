@@ -2815,6 +2815,8 @@ class MirJit {
 		// Track cross-block variable reads for SsaReader
 		var blkEnds = new Map<Int, Vector<Int>>();
 		var blkReads:Array<{blk:MBlock, v:Int, placeholder:MIns}> = [];
+		// (the values push_const loaded a flat string constant as: strConstSame's)
+		var constStrs = new Map<Int, Bool>();
 		// (from cur on: the locals live at loop header at, or the arguments where at is -1; then to its block)
 		function enter(cur:MBlock, at:Int):Void {
 			var entryVals = new Vector<Int>(numVars);
@@ -2952,6 +2954,25 @@ class MirJit {
 			// (=== of two references, from curB on: 1 where they are the same, else 0. An object, null, undefined or a
 			// boolean on either side: the same reference; two flat strings: the same units (mir_str_eq, which neither
 			// allocates nor throws); else (a boxed number, a rope) a bail)
+			// (=== of a and c, a flat string constant, from curB to eq or ne: the same string; else null, any other kind
+			// but a rope, or a string of another length not; a rope a bail; else as mir_str_eq has it)
+			function strConstSame(a:Int, c:Int, eq:MBlock, ne:MBlock, bail:MBlock):Void {
+				var notPtr = mf.newBlock(), notNull = mf.newBlock(), flat = mf.newBlock(), notFlat = mf.newBlock(), units = mf.newBlock();
+				br(curB, cmp(curB, CEq, a, c), eq, notPtr);
+				br(notPtr, cmp(notPtr, CEq, a, i64Const(notPtr, 0)), ne, notNull);
+				var ti = load(notNull, I32, a, -8, 2, Opt.MConst);
+				var tf = load(notNull, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(notNull, ZExt, I64, ti), 1);
+				br(notNull, cmp(notNull, CNe, bin(notNull, And, I32, tf, i32Const(notNull, JitRt.TF_STR)), i32Const(notNull, 0)), flat, notFlat);
+				br(notFlat, cmp(notFlat, CEq, ti, i32Const(notFlat, JitRt.tStrRope)), bail, ne);
+				br(flat, cmp(flat, CEq, load(flat, I32, a, 0, 4, Opt.MConst), load(flat, I32, c, 0, 4, Opt.MConst)), units, ne);
+				var eqAt:I64 = strEqAddr().toI64();
+				var call = emit(units, Call, I32);
+				call.a = i64Const2(units, eqAt.toInt(), (eqAt >>> 32).toInt());
+				call.args = Vector.fromArrayCopy([a, c]);
+				call.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64]);
+				br(units, cmp(units, CNe, call.id, i32Const(units, 0)), eq, ne);
+			}
+
 			function refSame(a:Int, bv:Int, bail:MBlock):Int {
 				var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 				var bFalse = load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
@@ -3654,7 +3675,9 @@ class MirJit {
 						sp++;
 					case JsOp.push_const:
 						var constsP = ctxLoad(curB, CTX_CONSTS);
-						writeVar(lc + sp, load(curB, I64, constsP, code[p + 1] * 8, 8, Opt.MCallOnly), true);
+						var cv = load(curB, I64, constsP, code[p + 1] * 8, 8, Opt.MCallOnly);
+						if (Std.isOfType(b.consts[code[p + 1]], String)) constStrs.set(cv, true);
+						writeVar(lc + sp, cv, true);
 						sp++;
 					case JsOp.push_this:
 						writeVar(lc + sp, ctxLoad(curB, CTX_SELF), true);
@@ -5730,7 +5753,9 @@ class MirJit {
 						var cw = coldAt.exists(p) ? coldAt.get(p) : 0;
 						var tBlk = cw == 1 ? bail : pcToBlk.get(target), fBlk = cw == 2 ? bail : pcToBlk.get(next);
 						var eqDst = (kind == 4) == jt ? tBlk : fBlk, neDst = (kind == 4) == jt ? fBlk : tBlk;
-						if (refA && refB) {
+						if (refA && refB && (constStrs.exists(vb) || constStrs.exists(va))) {
+							if (constStrs.exists(vb)) strConstSame(va, vb, eqDst, neDst, bail) else strConstSame(vb, va, eqDst, neDst, bail);
+						} else if (refA && refB) {
 							var same = refSame(va, vb, bail);
 							br(curB, cmp(curB, CNe, same, i32Const(curB, 0)), eqDst, neDst);
 						} else {
