@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// apps/jit2/test/*.js on jit2 against node: the same stdout and exit status.
+// Each runs twice: as is, and with a 16 KB nursery (a collection every few
+// allocations: GC stress). node apps/jit2/test.mjs [filter]
+import {spawnSync} from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import {build} from './build.mjs'
+
+const exe = build({quiet: true})
+const dir = path.join(import.meta.dirname, 'test')
+const filter = process.argv[2] ?? ''
+let pass = 0, fail = 0
+for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js') && f.includes(filter)).sort()) {
+  const file = path.join(dir, f)
+  const want = spawnSync('node', [file], {encoding: 'utf8'})
+  for (const [lane, env] of [['', {}], ['gc', {RT_MINOR_KB: '16'}]]) {
+    const got = spawnSync(exe, [file], {encoding: 'utf8', env: {...process.env, ...env}})
+    const ok = got.stdout === want.stdout && (got.status === 0) === (want.status === 0)
+    if (ok) pass++
+    else {
+      fail++
+      console.log(`FAIL ${f}${lane ? ' [' + lane + ']' : ''} (status ${got.status}, node ${want.status})`)
+      const g = got.stdout.split('\n'), w = want.stdout.split('\n')
+      for (let i = 0; i < Math.max(g.length, w.length); i++)
+        if (g[i] !== w[i]) {
+          console.log(`  line ${i + 1}: got ${JSON.stringify(g[i])} want ${JSON.stringify(w[i])}`)
+          break
+        }
+      if (got.stderr) console.log('  ' + got.stderr.trim().split('\n').slice(0, 3).join('\n  '))
+    }
+  }
+}
+console.log(`${pass} passed, ${fail} failed`)
+process.exit(fail ? 1 : 0)

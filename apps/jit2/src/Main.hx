@@ -1,0 +1,78 @@
+import Rt.*;
+import Rt.CCall;
+import Rt.W;
+import Jit.Fn;
+import helder.js.eval.Def;
+import helder.js.eval.Parser;
+import helder.js.eval.Resolve;
+import hxmc.I64;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+
+// helder-jit2 [--dump] [--stats] script.js: runs a script on jit2.
+@:hxmc.unsafe(gc)
+class Main {
+	static function main() {
+		// (the roots area: below every frame for as long as main runs)
+		var base = Mem.tlsGet("rt_sp");
+		Mem.tlsSet("rt_sp", base.add(ROOT_WORDS * 8));
+		var code = run(base, Sys.args());
+		Sys.exit(code);
+	}
+
+	static function run(base:Ptr, args:Array<String>):Int {
+		var file = null, stats = false;
+		for (a in args) {
+			if (a == "--dump") Jit.dump = true;
+			else if (a == "--stats") stats = true;
+			else if (StringTools.startsWith(a, "--ver-cap=")) Jit.verCap = Std.parseInt(a.substr(10));
+			else if (StringTools.startsWith(a, "--ver-budget=")) Jit.verBudget = Std.parseInt(a.substr(13));
+			else file = a;
+		}
+		if (file == null) {
+			Sys.stderr().writeString("usage: helder-jit2 [--dump] [--stats] script.js\n");
+			return 2;
+		}
+		Lib.symbols();
+		Rt.init(base);
+		Obj.init();
+		Lib.init();
+		var src = sys.io.File.getContent(file);
+		var t0 = haxe.Timer.stamp();
+		var c = try Resolve.create(Parser.program(src, Parser.SCRIPT), src) catch (e:Dynamic) {
+			Sys.stderr().writeString("SyntaxError: " + Std.string(e) + "\n");
+			return 1;
+		}
+		var parseMs = (haxe.Timer.stamp() - t0) * 1000;
+		var f = new Fn(c);
+		var r = callTop(Obj.newFn(Lib.sym("jit2_lazy"), f.id, special(NULL)));
+		var status = 0;
+		if (r == (HOLE : I64)) {
+			var e = pending();
+			var msg = Obj.isObj(e) ? "Uncaught " + toStr(Obj.getProp(e, "name")) + ": " + toStr(Obj.getProp(e, "message")) : "Uncaught " + Lib.show(e, false);
+			Sys.stderr().writeString(msg + "\n");
+			status = 1;
+		}
+		if (stats) {
+			var total = (haxe.Timer.stamp() - t0) * 1000;
+			Sys.stderr().writeString(haxe.Json.stringify({
+				parseMs: parseMs,
+				compiled: Jit.compiled,
+				compileMs: Jit.totalMs,
+				codeBytes: Jit.totalBytes,
+				totalMs: total
+			}) + "\n");
+		}
+		return status;
+	}
+
+	// a function of no arguments called from Haxe: its frame at the shadow stack's top
+	public static function callTop(f:W):I64 {
+		var fp = Mem.tlsGet("rt_sp");
+		Mem.setI64(fp, 0, f.bits());
+		Mem.setI64(fp, 8, UNDEF);
+		var r = CCall.c2(Ptr.ofI64(Mem.getI64(f.ptr(), Obj.W_ENTRY * 8)), fp, 0);
+		Mem.tlsSet("rt_sp", fp);
+		return r;
+	}
+}
