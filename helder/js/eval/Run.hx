@@ -4356,9 +4356,16 @@ class Run {
 	// (a strict function's arguments object, made at its start from its n slots at base: what a direct call, which passes
 	// as many as it takes, gave it)
 	public static function jitArgumentsAt(base:Int, n:Int):Dynamic {
-		var S = Slots.refs, N = Slots.nums, T = Slots.tags;
-		return new JsArguments([for (i in 0...n) boxAt(S, N, T, base + i)], null, new Accessor(Builtins.thrower, Builtins.thrower));
+		var S = Slots.refs, N = Slots.nums, T = Slots.tags, a = argsAt;
+		// (the values passed in a list kept for this, emptied after: JsArguments copies them into its own slots)
+		a.resize(n);
+		for (i in 0...n) a[i] = boxAt(S, N, T, base + i);
+		var r = new JsArguments(a, null, new Accessor(Builtins.thrower, Builtins.thrower));
+		for (i in 0...n) a[i] = null;
+		return r;
 	}
+
+	static var argsAt:Array<Dynamic> = [];
 
 	public static inline function jitThrowError(name:String, type:Int):Dynamic
 		return throwError(name, type);
