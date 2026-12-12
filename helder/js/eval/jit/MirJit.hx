@@ -723,7 +723,6 @@ class MirJit {
 		return c != null ? 'js @${c.sourceStart} state ${c.jitState}' : 'call ${callee.fast} ${Std.string(helder.js.Lib.getNamed(callee, "name"))}';
 	}
 
-	// The op behind a mir_call or a body's stubMirStep, on f's slots (their references in f.S).
 	// (slots from..to the interpreter takes over from compiled code: a reference that boxes a number, as a get_array_el's
 	// that may be a hole leaves one, put back as Run keeps a number, in nums and tagged; Run's ops take a slot tagged a
 	// reference for one that holds no number, a === of it against a number false)
@@ -738,6 +737,7 @@ class MirJit {
 		}
 	}
 
+	// The op behind a mir_call or a body's stubMirStep, on f's slots (their references in f.S).
 	static function bridgeOp(f:Frame, argc:Int, argStart:Int, pc:Int, kind:Int):Void {
 		var base = f.base;
 		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
