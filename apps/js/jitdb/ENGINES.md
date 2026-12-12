@@ -119,10 +119,18 @@ compiles on its own thread.
 |---|---:|---:|
 | v8 (node 24, all tiers) | 2,808.5 | 4,795.2 |
 | **ant** (opt tier + MIR fallback) | **6,061.5** | **23,013.4** |
-| helder (as of a225ded1e) | HELDER_ACORN | HELDER_REACT |
-| v8-ignition (`--jitless`) | V8I_ACORN | V8I_REACT |
+| helder (the main tree's bin/jitdb/helder-js, same day) | 19,133.0 | 22,834.7 |
+| v8-ignition (`--jitless`) | 33,629.4 | 20,139.6 |
 | **ant-interp** (Silver) | **98,794.3** | **57,924.1** |
-| helder-interp | HI_ACORN | HI_REACT |
+| helder-interp (`--jitless`) | 72,392.2 | 48,912.1 |
+
+How the interpreters compare:
+
+- **Ir.** Helder's interpreter runs fewer instructions than ant's (0.73× on
+  acorn, 0.84× on React). It runs 2.2–2.4× more than V8's Ignition.
+- **Wall time.** Helder's interpreter is no faster than ant's natively (see
+  below), so Ir alone flatters it. LibJS's interpreter can't be counted
+  here, but natively it is about 3× faster than either.
 
 ## Where ant's instructions go [measured]
 
