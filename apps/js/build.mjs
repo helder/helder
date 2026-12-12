@@ -30,10 +30,13 @@ function newest(dirs) {
   return max
 }
 
+// hxmc's sources: HXMC_SRC, else the hxmc submodule where it is checked out
+// (the JIT's work on hxmc, before upstream has it), else the npm package's
 export function hxmcSource() {
-  return process.env.HXMC_SRC
-    ? path.resolve(process.env.HXMC_SRC)
-    : path.join(ROOT, 'node_modules/@hxmc/source')
+  if (process.env.HXMC_SRC) return path.resolve(process.env.HXMC_SRC)
+  const sub = path.join(ROOT, 'hxmc')
+  if (fs.existsSync(path.join(sub, 'hxmc/src/hxmc/Mir.hx'))) return sub
+  return path.join(ROOT, 'node_modules/@hxmc/source')
 }
 
 // the binary's path, built first if it is older than its sources
@@ -53,7 +56,8 @@ export function build({
   const mir = fs.existsSync(path.join(hxmc, 'hxmc/src/hxmc/Mir.hx'))
   const sources = ['apps/js/src', 'helder/js', 'helder/web', 'helder/core']
     .map(p => path.join(ROOT, p))
-  if (process.env.HXMC_SRC && mir) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
+  // (a checkout's compiler sources, edited between builds)
+  if (mir && !hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources))
     return exe
   fs.mkdirSync(path.dirname(base), {recursive: true})

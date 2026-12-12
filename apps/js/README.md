@@ -6,7 +6,7 @@ API's (WinterCG) that helder has, and none of node's. It is the lab for the
 engine's speed: what it prints compares with node's, and its diagnostics
 follow V8's flags.
 
-    node apps/js/build.mjs              # bin/helder-js (HXMC_SRC: an hxmc checkout)
+    node apps/js/build.mjs              # bin/helder-js (hxmc: HXMC_SRC, else the hxmc submodule, else npm's)
     bin/helder-js script.js             # .mjs, or a top-level import/export: a module
     node apps/js/test.mjs               # apps/js/test at every tier, against node
     node apps/js/compare.mjs [--ladder] # apps/js/bench, compile-cost and parse5

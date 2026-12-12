@@ -1,0 +1,4 @@
+[submodule "hxmc"]
+	path = hxmc
+	url = https://github.com/hxmc-project/hxmc.git
+	branch = claude/jit-codegen
