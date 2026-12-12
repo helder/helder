@@ -21,9 +21,10 @@ class Main {
 	}
 
 	static function run(base:Ptr, args:Array<String>):Int {
-		var file = null, stats = false;
+		var file = null, stats = false, bytecode = false;
 		for (a in args) {
 			if (a == "--dump") Jit.dump = true;
+			else if (a == "--bytecode") bytecode = true;
 			else if (a == "--stats") stats = true;
 			else if (StringTools.startsWith(a, "--ver-cap=")) Jit.verCap = Std.parseInt(a.substr(10));
 			else if (StringTools.startsWith(a, "--ver-budget=")) Jit.verBudget = Std.parseInt(a.substr(13));
@@ -44,6 +45,10 @@ class Main {
 			return 1;
 		}
 		var parseMs = (haxe.Timer.stamp() - t0) * 1000;
+		if (bytecode) {
+			dumpCode(c, "");
+			return 0;
+		}
 		var f = new Fn(c);
 		var r = callTop(Obj.newFn(Lib.sym("jit2_lazy"), f.id, special(NULL)));
 		var status = 0;
@@ -64,6 +69,20 @@ class Main {
 			}) + "\n");
 		}
 		return status;
+	}
+
+	static function dumpCode(c:Code, indent:String) {
+		helder.js.eval.Resolve.ensureCompiled(c);
+		Sys.println(indent + "function " + c.name + " args=" + c.argCount + " locals=" + c.localCount + " stack=" + c.maxStack);
+		var pc = 0, code = c.code;
+		while (pc < code.length) {
+			var op = code[pc];
+			var s = indent + "  " + pc + ": " + helder.js.eval.Op.NAMES[op];
+			for (k in 1...helder.js.eval.Op.SIZE[op] + 1) s += " " + code[pc + k];
+			Sys.println(s);
+			pc += 1 + helder.js.eval.Op.SIZE[op];
+		}
+		for (k in c.consts) if (Std.isOfType(k, Code)) dumpCode(k, indent + "  ");
 	}
 
 	// a function of no arguments called from Haxe: its frame at the shadow stack's top

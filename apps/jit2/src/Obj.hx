@@ -18,6 +18,11 @@ class Shape {
 	public var next:Map<String, Shape> = new Map();
 	public var base:Int; // the first property's word
 	public var cap:Int; // inline property words
+	// (a prototype's own: no other object has it, and adding to it changes the
+	// epoch, which prototype hits in inline caches check)
+	public var isProto = false;
+	// (the shape of objects constructed with this one, a prototype, as theirs)
+	public var instRoot:Shape;
 
 	public function new(cls:Int, proto:W, keys:Array<String>, base:Int, cap:Int) {
 		this.cls = cls;
@@ -37,6 +42,8 @@ class Shape {
 		var s = next.get(key);
 		if (s == null) {
 			s = new Shape(cls, proto, keys.concat([key]), base, cap);
+			s.isProto = isProto;
+			s.instRoot = instRoot;
 			next.set(key, s);
 		}
 		return s;
@@ -53,7 +60,8 @@ class Obj {
 	// words: 0 the shape, 1 the overflow properties (an array of words, or 0)
 	public static inline var W_SHAPE = 0;
 	public static inline var W_OVF = 1;
-	// functions: 2 the entry (a code address), 3 the Fn's index (an int), 4 the captured variables
+	// functions: 2 the entry (a code address), 3 the Fn's index (an int), 4 the
+	// captured variables (an array of cells)
 	public static inline var W_ENTRY = 2;
 	public static inline var W_FN = 3;
 	public static inline var W_ENV = 4;
@@ -70,13 +78,41 @@ class Obj {
 	public static var fnRoot:Shape;
 	public static var arrayRoot:Shape;
 
+	// (a word of the roots area: a count, changed where a prototype gains a property)
+	public static var epochAddr:Ptr;
+
 	public static function init() {
+		epochAddr = rootAddr(root(W.of(1)));
 		objectProto = alloc(new Shape(OBJECT, special(NULL), [], 2, 6));
+		makeProto(objectProto);
 		plainRoot = new Shape(OBJECT, objectProto, [], 2, 6);
+		shapeOf(objectProto).instRoot = plainRoot;
 		functionProto = alloc(plainRoot);
-		fnRoot = new Shape(FUNCTION, functionProto, [], 5, 2);
+		makeProto(functionProto);
+		fnRoot = new Shape(FUNCTION, functionProto, [], 5, 3);
 		arrayProto = alloc(plainRoot);
+		makeProto(arrayProto);
 		arrayRoot = new Shape(ARRAY, arrayProto, [], 4, 2);
+	}
+
+	// o, used as a prototype, given a shape of its own (the same layout)
+	public static function makeProto(o:W) {
+		var s = shapeOf(o);
+		if (s.isProto) return;
+		var n = new Shape(s.cls, s.proto, s.keys, s.base, s.cap);
+		n.isProto = true;
+		Mem.setI64(o.ptr(), 0, n.word());
+		bumpEpoch();
+	}
+
+	public static inline function bumpEpoch() Mem.setI64(epochAddr, 0, Mem.getI64(epochAddr, 0) + 1);
+
+	// the shape of a plain object whose prototype is proto (an object)
+	public static function rootFor(proto:W):Shape {
+		makeProto(proto);
+		var ps = shapeOf(proto);
+		if (ps.instRoot == null) ps.instRoot = new Shape(OBJECT, proto, [], 2, 6);
+		return ps.instRoot;
 	}
 
 	public static inline function words(n:Int):W return W.obj(Mem.alloc(n, T_WORDS, 1));
@@ -121,7 +157,7 @@ class Obj {
 		var ovf = W.of(Mem.getI64(o.ptr(), 8));
 		if (ovf.bits() == (0 : I64) || k >= length(ovf)) {
 			var na = words(ovf.bits() == (0 : I64) ? 4 : length(ovf) * 2);
-			if (ovf.bits() != (0 : I64)) for (j in 0...length(ovf)) Mem.setI64(na.ptr(), j * 8, Mem.getI64(ovf.ptr(), j * 8));
+			if (ovf.bits() != (0 : I64)) for (j in 0...length(ovf)) setWord(na, j * 8, W.of(Mem.getI64(ovf.ptr(), j * 8)));
 			setWord(o, 8, na);
 			ovf = na;
 		}
@@ -130,6 +166,7 @@ class Obj {
 
 	// [[Get]] of a string key (no accessors yet): the value, or undefined
 	public static function getProp(w:W, key:String):W {
+		if (key == "prototype") ensurePrototype(w);
 		while (true) {
 			if (!isObj(w)) return special(UNDEF);
 			var s = shapeOf(w);
@@ -139,11 +176,22 @@ class Obj {
 		}
 	}
 
+	// a function's prototype property, made where it is read first (10.2.5 MakeConstructor)
+	public static function ensurePrototype(f:W) {
+		if (!isFn(f) || shapeOf(f).index.exists("prototype")) return;
+		var fi = Mem.getI32(f.ptr(), W_FN * 8);
+		if (fi < 0 || !Jit.Fn.all[fi].code.hasPrototype) return;
+		var p = newPlain();
+		setProp(p, "constructor", f);
+		setProp(f, "prototype", p);
+	}
+
 	// the own property key of o set to v (added where it has none)
 	public static function setProp(o:W, key:String, v:W) {
 		var s = shapeOf(o);
 		var i = s.index.get(key);
 		if (i == null) {
+			if (s.isProto) bumpEpoch();
 			s = s.add(key);
 			i = s.keys.length - 1;
 			Mem.setI64(o.ptr(), 0, s.word());
@@ -153,7 +201,60 @@ class Obj {
 
 	public static function toStr(w:W):String {
 		if (isFn(w)) return "function () { [native code] }";
-		if (isObj(w) && clsOf(w) == ARRAY) return "[array]";
+		if (isObj(w) && clsOf(w) == ARRAY) {
+			var n = arrayLength(w), parts = [];
+			for (i in 0...n) {
+				var e = elem(w, i);
+				parts.push(is(e, UNDEF) || is(e, NULL) ? "" : Rt.toStr(e));
+			}
+			return parts.join(",");
+		}
 		return "[object Object]";
+	}
+
+	// ---- arrays: the elements (an array of words, its length the capacity; the
+	// hole where none) and the length (an int32 in word 3's low half)
+	public static function newArray(elems:W, n:Int):W {
+		var a = alloc(arrayRoot);
+		setWord(a, W_ELEMS * 8, elems);
+		Mem.setI64(a.ptr(), W_LEN * 8, n);
+		return a;
+	}
+
+	public static inline function arrayLength(a:W):Int return Mem.getI32(a.ptr(), W_LEN * 8);
+
+	public static inline function elems(a:W):W return W.of(Mem.getI64(a.ptr(), W_ELEMS * 8));
+
+	// element i (in the length): undefined for a hole
+	public static function elem(a:W, i:Int):W {
+		var e = W.of(Mem.getI64(elems(a).ptr(), i * 8));
+		return is(e, HOLE) ? special(UNDEF) : e;
+	}
+
+	public static function setElem(a:W, i:Int, v:W) {
+		var n = arrayLength(a), el = elems(a), cap = length(el);
+		if (i >= cap) {
+			var nc = cap * 2;
+			if (nc < 4) nc = 4;
+			if (nc <= i) nc = i + 1;
+			var na = words(nc);
+			el = elems(a);
+			for (j in 0...n) setWord(na, j * 8, W.of(Mem.getI64(el.ptr(), j * 8)));
+			setWord(a, W_ELEMS * 8, na);
+			el = na;
+		}
+		setWord(el, i * 8, v);
+		if (i >= n) Mem.setI64(a.ptr(), W_LEN * 8, i + 1);
+	}
+
+	public static function setLength(a:W, n:Int) {
+		var old = arrayLength(a);
+		if (n < old) {
+			var el = elems(a);
+			for (j in n...old) Mem.setI64(el.ptr(), j * 8, HOLE);
+			Mem.setI64(a.ptr(), W_LEN * 8, n);
+		} else if (n > old) {
+			setElem(a, n - 1, special(HOLE));
+		}
 	}
 }

@@ -109,8 +109,7 @@ class Jit {
 	// ---- the lazy entry: what a function object's entry is until compiled
 	@:keep @:hxmc.export("jit2_lazy")
 	static function lazy(fp:Ptr, n:Int):I64 {
-		var callee = Mem.getI64(fp, 0);
-		var f = Fn.all[Mem.getI64(Ptr.ofI64(callee), Obj.W_FN * 8).toInt()];
+		var f = Fn.all[Mem.getI64(Ptr.ofI64(Mem.getI64(fp, 0)), Obj.W_FN * 8).toInt()];
 		if (f.entry.isNull()) {
 			var msg = try {
 				compile(f);
@@ -118,7 +117,9 @@ class Jit {
 			} catch (e:Dynamic) Std.string(e);
 			if (msg != null) return error("SyntaxError", "jit2: " + msg);
 		}
-		Mem.setI64(Ptr.ofI64(callee), Obj.W_ENTRY * 8, f.entry.toI64());
+		// (compiling allocates: the callee may have moved. fp[0] is in the scanned
+		// shadow stack, so read it again rather than hold its address)
+		Mem.setI64(Ptr.ofI64(Mem.getI64(fp, 0)), Obj.W_ENTRY * 8, f.entry.toI64());
 		return CCall.c2(f.entry, fp, n);
 	}
 
@@ -475,10 +476,11 @@ class Jit {
 				for (s in succs(at)) for (i in 0...nloc) if (live[s][i]) out[i] = true;
 				var a = code[at + 1], b = code[at + 2];
 				switch op {
-					case B.put_loc | B.set_loc | B.put_loc_check_init | B.set_loc_uninitialized:
+					case B.put_loc | B.set_loc | B.put_loc_check_init | B.set_loc_uninitialized | B.new_cell_uninit:
 						out[a] = false;
 					case B.get_loc | B.get_loc_check | B.put_loc_check | B.inc_loc | B.dec_loc | B.cmp_loc_num_jump
-						| B.get_loc_sub_num | B.get_loc_add_num | B.get_loc_field | B.get_loc_length:
+						| B.get_loc_sub_num | B.get_loc_add_num | B.get_loc_field | B.get_loc_length | B.new_cell | B.close_loc
+						| B.get_cell | B.get_cell_check | B.put_cell | B.set_cell | B.put_cell_check:
 						out[a] = true;
 					case B.add_loc_loc | B.cmp_loc_loc_jump | B.get_loc_array_el | B.put_array_el_loc_num:
 						out[a] = true;
@@ -955,20 +957,388 @@ class Jit {
 				declare(fn.code.consts[a]);
 			case B.fclosure:
 				var c:Code = fn.code.consts[a];
-				if (c.closureVars != null && c.closureVars.length > 0) throw "unsupported: closures";
 				var f = new Fn(c);
-				var r = helper("jit2_new_fn", [i32(f.id)], [I32], I64, true);
-				push(K.WORD, r);
-			case B.get_field | B.get_field2:
-				var o = word(top());
-				var r = helper("jit2_get_field", [o, constWord(a)], [I64, I64], I64, false);
-				check(r);
-				if (op == B.get_field) set(top(), K.WORD, r) else push(K.WORD, r);
+				var vars = c.closureVars == null ? [] : c.closureVars;
+				// (the captured cells: this function's locals, or its own captured ones)
+				var env = i64(NULL);
+				if (vars.length > 0) {
+					for (i in 0...vars.length) {
+						var cv = vars[i];
+						push(K.WORD, cv.isLocal ? val[cv.isArg ? cv.varIdx : fn.code.argCount + cv.varIdx] : load(envOf(), cv.varIdx * 8, Opt.MField));
+					}
+					env = helper("jit2_array_of", [homes(vars.length), i32(vars.length)], [I64, I32], I64, true, vars.length);
+					sp -= vars.length;
+				}
+				push(K.WORD, env);
+				var r = helper("jit2_new_fn", [i32(f.id), word(top())], [I32, I64], I64, true, 1);
+				set(top(), K.WORD, r);
+			case B.set_name:
+			case B.new_cell:
+				var r = helper("jit2_cell", [word(a)], [I64], I64, true);
+				set(a, K.REF, r);
+			case B.new_cell_uninit:
+				set(a, K.REF, helper("jit2_cell", [i64(HOLE)], [I64], I64, true));
+			case B.close_loc:
+				var r = helper("jit2_cell", [load(val[a], 0, Opt.MField)], [I64], I64, true);
+				set(a, K.REF, r);
+			case B.get_cell | B.get_cell_check:
+				var v = load(val[a], 0, Opt.MField);
+				if (op == B.get_cell_check) holeCheck(v);
+				push(K.WORD, v);
+			case B.put_cell_check_init | B.put_var_ref_check_init:
+				throw "unsupported: derived class constructors";
+			case B.put_cell | B.set_cell | B.put_cell_check:
+				if (op == B.put_cell_check) holeCheck(load(val[a], 0, Opt.MField));
+				storeWord(val[a], 0, top());
+				if (op != B.set_cell) sp--;
+			case B.get_var_ref | B.get_var_ref_check:
+				var v = load(load(envOf(), a * 8, Opt.MField), 0, Opt.MField);
+				if (op == B.get_var_ref_check) holeCheck(v);
+				push(K.WORD, v);
+			case B.put_var_ref | B.set_var_ref | B.put_var_ref_check:
+				var cell = load(envOf(), a * 8, Opt.MField);
+				if (op == B.put_var_ref_check) holeCheck(load(cell, 0, Opt.MField));
+				storeWord(cell, 0, top());
+				if (op != B.set_var_ref) sp--;
+			case B.inc_var_ref:
+				var cell = load(envOf(), a * 8, Opt.MField);
+				push(K.WORD, load(cell, 0, Opt.MField));
+				num(1);
+				var t = top(1);
+				set(t, K.NUM, helper("jit2_to_number", [word(t)], [I64], F64, true));
+				arith(ADD, top(1), top(), 2, next, () -> {
+					storeWord(load(envOf(), a * 8, Opt.MField), 0, top());
+					sp--;
+				});
+				if (ended()) return false;
+			case B.object:
+				push(K.REF, helper("jit2_new_object", [], [], I64, true));
+			case B.array_from:
+				var r = helper("jit2_array_of", [homes(a), i32(a)], [I64, I32], I64, true, a);
+				r = helper("jit2_new_array", [r], [I64], I64, true, a);
+				sp -= a;
+				push(K.REF, r);
+			case B.insert2:
+				// obj a -> a obj a
+				var x = top(), y = top(1), kx = kind[x], vx = val[x];
+				push(kx, vx);
+				set(x, kind[y], val[y]);
+				set(y, kx, vx);
+			case B.insert3:
+				// obj prop a -> a obj prop a
+				var x = top(), y = top(1), z = top(2), kx = kind[x], vx = val[x];
+				push(kx, vx);
+				set(x, kind[y], val[y]);
+				set(y, kind[z], val[z]);
+				set(z, kx, vx);
+			case B.dup1:
+				// a b -> a a b
+				var x = top(), y = top(1);
+				push(kind[x], val[x]);
+				set(x, kind[y], val[y]);
+			case B.dup2:
+				// a b -> a b a b
+				var x = top(1), y = top();
+				push(kind[x], val[x]);
+				push(kind[y], val[y]);
+			case B.nip1:
+				// a b c -> b c
+				var x = top(1), y = top();
+				set(top(2), kind[x], val[x]);
+				set(x, kind[y], val[y]);
+				sp--;
+			case B.rot3l:
+				// x a b -> a b x
+				var x = top(2), y = top(1), z = top(), kx = kind[x], vx = val[x];
+				set(x, kind[y], val[y]);
+				set(y, kind[z], val[z]);
+				set(z, kx, vx);
+			case B.rot3r:
+				// a b x -> x a b
+				var x = top(2), y = top(1), z = top(), kz = kind[z], vz = val[z];
+				set(z, kind[y], val[y]);
+				set(y, kind[x], val[x]);
+				set(x, kz, vz);
+			case B.perm3:
+				// obj a b -> a obj b
+				var x = top(2), y = top(1), kx = kind[x], vx = val[x];
+				set(x, kind[y], val[y]);
+				set(y, kx, vx);
+			case B.get_field | B.get_field2 | B.get_loc_field | B.get_this_field | B.get_length | B.get_loc_length:
+				var ci = op == B.get_loc_field ? code[pc + 2] : a;
+				var o = switch op {
+					case B.get_loc_field | B.get_loc_length: a;
+					case B.get_this_field: -1;
+					case _: top();
+				};
+				var ov = o < 0 ? load(fp, 8, Opt.MFrame) : word(o);
+				getField(ov, ci, op == B.get_field || op == B.get_length, next);
+				return false;
+			case B.put_field | B.define_field:
+				putField(top(1), top(), a, op == B.define_field, next);
+				return false;
+			case B.get_array_el | B.get_array_el2 | B.get_loc_array_el:
+				var arr = op == B.get_loc_array_el ? a : top(1), idx = op == B.get_loc_array_el ? code[pc + 2] : top();
+				if (refine(idx)) return false;
+				getElem(arr, idx, op == B.get_array_el ? 2 : op == B.get_array_el2 ? 1 : 0, next);
+				return false;
+			case B.put_array_el | B.put_array_el_loc_num:
+				if (op == B.put_array_el_loc_num) {
+					push(kind[a], val[a]);
+					push(kind[code[pc + 2]], val[code[pc + 2]]);
+					num(fn.code.numConsts[code[pc + 3]]);
+					if (refine(top(1))) {
+						sp -= 3;
+						return false;
+					}
+				} else if (refine(top(1))) return false;
+				putElem(top(2), top(1), top(), next);
+				return false;
+			case B.call_constructor:
+				var fnSlot = top(a + 1);
+				var thisV = helper("jit2_new_this", [word(fnSlot)], [I64], I64, true);
+				check(thisV);
+				callJs(a, fnSlot, thisV);
+				// (an object the constructor returned, else the new one: in its frame, where collections updated it)
+				var r = val[top()];
+				var obj = load(op2(Add, I64, fp, i64(frameWords * 8)), 8, Opt.MFrame);
+				set(top(), K.WORD, select(I64, isObject(r), r, obj));
+			case B.typeof_:
+				var t = top();
+				set(t, K.WORD, helper("jit2_typeof", [word(t)], [I64], I64, false));
+			case B.throw_:
+				helper("jit2_throw", [word(top())], [I64], I64, false);
+				ret(i64(HOLE));
+				return false;
+			case B.is_undefined_or_null:
+				var t = top(), w = word(t);
+				set(t, K.BOOL, op2(Or, I32, cmp(CEq, w, i64(UNDEF)), cmp(CEq, w, i64(NULL))));
+			case B.is_undefined | B.is_null:
+				var t = top();
+				set(t, K.BOOL, cmp(CEq, word(t), i64(op == B.is_undefined ? UNDEF : NULL)));
+			case B.check_ctor:
+			case B.special_object:
+				throw "unsupported: arguments and new.target";
 			default:
 				throw "unsupported op " + B.NAMES[op] + " in " + fn.code.name;
 		}
 		pc = next;
 		return true;
+	}
+
+	// ---- objects
+
+	// (the callee's captured cells)
+	function envOf():Int return load(load(fp, 0, Opt.MFrame), Obj.W_ENV * 8, Opt.MField);
+
+	// the stack's top n values stored home as words: the address of the first
+	function homes(n:Int):Int {
+		for (i in 0...n) {
+			var s = top(n - 1 - i);
+			store(fp, (2 + s) * 8, word(s), Opt.MFrame);
+			homed[s] = kind[s] == K.WORD || kind[s] == K.REF;
+		}
+		return op2(Add, I64, fp, i64((2 + top(n - 1)) * 8));
+	}
+
+	function holeCheck(v:Int) {
+		var bad = block(true), ok = block();
+		br(cmp(CEq, v, i64(HOLE)), bad, ok);
+		cur = bad;
+		helper("jit2_uninit", [], [], I64, false);
+		ret(i64(HOLE));
+		cur = ok;
+	}
+
+	function phi(ty:MTy, args:Array<Int>):Int {
+		var i = ins(Phi, ty);
+		i.args = Vector.fromArrayCopy(args);
+		return i.id;
+	}
+
+	// a word stored in a heap object, with the write barrier: a young reference
+	// into an object that is not young, over a value that was not young either
+	function storeRaw(o:Int, off:Int, v:Int, numeric:Bool) {
+		var prev = numeric ? -1 : load(o, off, Opt.MField);
+		store(o, off, v, Opt.MField);
+		if (numeric) return;
+		var ys = load(addr(youngStart), 0, Opt.MCallOnly);
+		var size = op2(Sub, I64, load(addr(youngEnd), 0, Opt.MCallOnly), ys);
+		var b1 = block(true), b2 = block(true), b3 = block(true), done = block();
+		br(cmp(CULt, op2(Sub, I64, v, ys), size), b1, done);
+		cur = b1;
+		br(cmp(CULt, op2(Sub, I64, o, ys), size), done, b2);
+		cur = b2;
+		br(cmp(CULt, op2(Sub, I64, prev, ys), size), done, b3);
+		cur = b3;
+		call(addr(Lib.sym("hxmc_barrier_slow")), [o, op2(Add, I64, o, i64(off)), v, prev], [I64, I64, I64, I64], Void);
+		jmp(done);
+		cur = done;
+	}
+
+	function storeWord(o:Int, off:Int, s:Int) storeRaw(o, off, word(s), isNumK(kind[s]) || kind[s] == K.BOOL);
+
+	// to `obj` where w is a reference to an object (an array of words), else to `no`
+	function ifObject(w:Int, obj:MBlock, no:MBlock) {
+		var ref = block();
+		br(cmp(CULt, op2(Sub, I64, w, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, no);
+		cur = ref;
+		br(cmp(CEq, load(w, -8, Opt.MConst, I32, 2), i32(Obj.T_WORDS)), obj, no);
+	}
+
+	function isObject(w:Int):Int return helper("jit2_is_object", [w], [I64], I32, false);
+
+	static var strRoots:Map<String, Int> = new Map();
+
+	// a string constant's word, from its root
+	function str(name:String):Int {
+		var r = strRoots.get(name);
+		if (r == null) strRoots.set(name, r = root(W.str(name)));
+		return load(addr(rootAddr(r)), 0, Opt.MCallOnly);
+	}
+
+	// an inline cache: words in the roots area (index), filled by the runtime on a miss
+	function ic(words:Int):Int {
+		var at = root(W.of(HOLE));
+		for (_ in 1...words) root(W.of(HOLE));
+		return at;
+	}
+
+	// o.key: an own property or one of a prototype's where the cache has o's
+	// shape; else the runtime's, which fills the cache. The object popped where
+	// replace, the value pushed, then on to next.
+	function getField(ov:Int, ci:Int, replace:Bool, next:Int) {
+		var at = ic(4), icp = addr(rootAddr(at));
+		var name = key(ci);
+		var slow = block(true), hit = block(), own = block(), proto = block(), proto2 = block(), isObj = block(), same = block();
+		var st = save();
+		ifObject(ov, isObj, slow);
+		cur = isObj;
+		br(cmp(CEq, load(ov, 0, Opt.MField), load(icp, 0, Opt.MCallOnly)), same, slow);
+		cur = same;
+		var holder = load(icp, 16, Opt.MCallOnly);
+		var off = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
+		br(cmp(CEq, holder, i64(0)), own, proto);
+		cur = own;
+		var v1 = load(op2(Add, I64, ov, off), 0, Opt.MField);
+		jmp(hit);
+		cur = proto;
+		br(cmp(CEq, load(icp, 24, Opt.MCallOnly), load(addr(Obj.epochAddr), 0, Opt.MCallOnly)), proto2, slow);
+		cur = proto2;
+		var v2 = load(op2(Add, I64, holder, off), 0, Opt.MField);
+		jmp(hit);
+		cur = hit;
+		var v = phi(I64, [v1, v2]);
+		if (replace) sp--;
+		push(K.WORD, v);
+		goto(next);
+		restore(st);
+		cur = slow;
+		var r = helper("jit2_get_ic", [ov, str(name), i32(at)], [I64, I64, I32], I64, true, replace ? 1 : 0);
+		check(r);
+		if (replace) sp--;
+		push(K.WORD, r);
+		goto(next);
+	}
+
+	// o.key = v (define: o kept, a literal's field): where the cache has o's shape,
+	// stored at the offset it has (after the new shape where it adds the property)
+	function putField(oS:Int, vS:Int, ci:Int, define:Bool, next:Int) {
+		var at = ic(4), icp = addr(rootAddr(at));
+		var name = key(ci);
+		var ov = word(oS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
+		var slow = block(true), isObj = block(), same = block(), add = block(), put = block();
+		var st = save();
+		ifObject(ov, isObj, slow);
+		cur = isObj;
+		br(cmp(CEq, load(ov, 0, Opt.MField), load(icp, 0, Opt.MCallOnly)), same, slow);
+		cur = same;
+		var ns = load(icp, 16, Opt.MCallOnly);
+		br(cmp(CEq, ns, i64(0)), put, add);
+		cur = add;
+		store(ov, 0, ns, Opt.MField);
+		jmp(put);
+		cur = put;
+		var off = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
+		storeRaw(op2(Add, I64, ov, off), 0, vv, numeric);
+		sp -= define ? 1 : 2;
+		goto(next);
+		restore(st);
+		cur = slow;
+		var r = helper("jit2_put_ic", [ov, str(name), vv, i32(at), i32(define ? 1 : 0)], [I64, I64, I64, I32, I32], I64, true, define ? 1 : 2);
+		check(r);
+		sp -= define ? 1 : 2;
+		goto(next);
+	}
+
+	// arr[idx] (mode 2: both popped; 1: idx popped; 0: neither, locals): an
+	// array's element in its length and no hole, else the runtime's
+	function getElem(arrS:Int, idxS:Int, mode:Int, next:Int) {
+		var av = word(arrS), slow = block(true), st = save();
+		if (kind[idxS] == K.INT) {
+			var isObj = block(), isArr = block(), inLen = block(), hit = block();
+			var iv = val[idxS];
+			ifObject(av, isObj, slow);
+			cur = isObj;
+			br(cmp(CEq, load(av, 0, Opt.MField), i64(Obj.arrayRoot.word())), isArr, slow);
+			cur = isArr;
+			br(cmp(CULt, iv, load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, slow);
+			cur = inLen;
+			var base = load(av, Obj.W_ELEMS * 8, Opt.MField), ix = op1(ZExt, I64, iv);
+			var el = ins(Load, I64);
+			el.a = base;
+			el.b = ix;
+			el.imm2 = 8;
+			el.size = 8;
+			el.mem = Opt.MElem;
+			br(cmp(CNe, el.id, i64(HOLE)), hit, slow);
+			cur = hit;
+			sp -= mode;
+			push(K.WORD, el.id);
+			goto(next);
+			restore(st);
+		} else jmp(slow);
+		cur = slow;
+		var r = helper("jit2_get_elem", [av, word(idxS)], [I64, I64], I64, true, mode);
+		check(r);
+		sp -= mode;
+		push(K.WORD, r);
+		goto(next);
+	}
+
+	// arr[idx] = v, the three popped: in an array's length, or at its end where its
+	// storage has room; else the runtime's
+	function putElem(arrS:Int, idxS:Int, vS:Int, next:Int) {
+		var av = word(arrS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
+		var slow = block(true), st = save();
+		if (kind[idxS] == K.INT) {
+			var isObj = block(), isArr = block(), inLen = block(), atEnd = block(), room = block(), put = block();
+			var iv = val[idxS];
+			ifObject(av, isObj, slow);
+			cur = isObj;
+			br(cmp(CEq, load(av, 0, Opt.MField), i64(Obj.arrayRoot.word())), isArr, slow);
+			cur = isArr;
+			var len = load(av, Obj.W_LEN * 8, Opt.MField, I32, 4);
+			var elems = load(av, Obj.W_ELEMS * 8, Opt.MField);
+			br(cmp(CULt, iv, len), put, atEnd);
+			cur = atEnd;
+			br(cmp(CEq, iv, len), room, slow);
+			cur = room;
+			br(cmp(CULt, iv, load(elems, -4, Opt.MHdr, I32, 4)), inLen, slow);
+			cur = inLen;
+			store(av, Obj.W_LEN * 8, op2(Add, I32, len, i32(1)), Opt.MField, 4);
+			jmp(put);
+			cur = put;
+			storeRaw(op2(Add, I64, elems, op2(Shl, I64, op1(ZExt, I64, iv), i64(3))), 0, vv, numeric);
+			sp -= 3;
+			goto(next);
+			restore(st);
+		} else jmp(slow);
+		cur = slow;
+		var r = helper("jit2_put_elem", [av, word(idxS), vv], [I64, I64, I64], I64, true, 3);
+		check(r);
+		sp -= 3;
+		goto(next);
 	}
 
 	// (the top of the stack put in local l)
