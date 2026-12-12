@@ -1645,6 +1645,9 @@ class Run {
 		var stack = f.S, nums = f.N, tags = f.T;
 		if (kind >= 4) {
 			if (tags[la] != tags[lb]) return kind != 4;
+			// (two strings, a switch's cases: by value at once)
+			var sx:Dynamic = stack[la], sy:Dynamic = stack[lb];
+			if (!tags[la] && Kind.string(sx) && Kind.string(sy)) return (kind == 4) == ((sx : String) == (sy : String));
 			var x:Dynamic = boxAt(stack, nums, tags, la), y:Dynamic = boxAt(stack, nums, tags, lb);
 			if (x == null || y == null) return (kind == 4) == (x == null && y == null);
 			return kind == 4 ? Seed.strictEq(x, y) : !Seed.strictEq(x, y);
