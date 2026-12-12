@@ -34,6 +34,9 @@ class Main {
 			else if (a == "--bytecode") bytecode = true;
 			else if (a == "--stats") stats = true;
 			else if (StringTools.startsWith(a, "--ver-cap=")) Jit.verCap = Std.parseInt(a.substr(10));
+			else if (a == "--no-mega") Jit.mega = false;
+			else if (StringTools.startsWith(a, "--probe=")) Jit.probe = Std.parseInt(a.substr(8));
+			else if (StringTools.startsWith(a, "--ways=")) Jit.ways = Std.parseInt(a.substr(7));
 			else if (StringTools.startsWith(a, "--policy=")) Jit.policy = Std.parseInt(a.substr(9));
 			else if (StringTools.startsWith(a, "--ver-budget=")) Jit.verBudget = Std.parseInt(a.substr(13));
 			else file = a;

@@ -163,3 +163,117 @@ overflow of a bounded `i++`); removing those at the source (change 6) fixed
   have avoided, so it is deferred until a workload needs it.
 - Induction facts through `cmp_jump` (bounds that are expressions, such as
   `a.length`), and for `i--` against a lower bound.
+
+## E2. Polymorphic property reads
+
+`bench/poly.mjs` runs N reads of `o.x`, with `o` cycling through 4 objects in
+a pattern of shapes:
+- **AAAA:** one shape.
+- **AABB, ABAB:** two shapes.
+- **ACAC:** two shapes, x at the same offset.
+- **ABCD:** four shapes.
+- **MEGA8:** eight shapes.
+
+The program measures itself with `performance.now()` around the loop, after a
+1000-iteration warm-up. The machine is noisy, so take each number as the best
+of 5–7 runs and expect ±15%.
+
+Baseline: a read site's inline cache held one entry `[shape word, offset,
+holder or 0, epoch]` in the roots area. Every shape change missed into the
+runtime (`jit2_get_ic`, a spilling call that refilled the entry). The cost
+was about 23 ns per miss.
+
+### Strategies compared
+
+All keep the entries as data in the roots area, not as patched code, so
+the code stays position-independent and AOT-compatible (DESIGN.md).
+
+- **mono** (`--ways=1 --no-mega`): the baseline.
+- **inline poly** (`--ways=4`): four entries, compared in order. A hit's
+  entry address meets in a phi, so one shared tail reads the holder, offset
+  and epoch. The runtime fills the first free entry, entries keep the order
+  shapes came in, and the last is replaced when all are full.
+- **megamorphic cache** (on unless `--no-mega`): a global table of 1024
+  entries in the read cache's layout, plus the key's id in the offset word's
+  high half. It is indexed by
+  `(shape word * 0x9E3779B1 + key id * 0x85EBCA77) >>> 22`.
+  - Inline, it is probed after the entries.
+  - The runtime fills it instead of a full site's entries, so a site's first
+    shapes keep their entries.
+  - Key ids are numbered in compile order. That order is deterministic, but an
+    AOT image must number keys at link time.
+- **probe** (`--probe=N`): N entries inline, then `jit2_ic_probe`. It is a
+  runtime function that neither allocates nor throws, so the call spills
+  nothing. It checks the remaining entries and the megamorphic table and
+  returns the entry's address or 0; the hit path is the same shared tail.
+
+### Results
+
+3M reads, ms (node 24 for reference):
+
+| pattern | mono | inline 4 + mega | probe=1 | probe=2 | node |
+|---|---|---|---|---|---|
+| AAAA | 9.9 | 6.7–10 | 8.6 | 6.4 | 6.1 |
+| AABB | 32.7 | 11.5 | 15.7 | 9.8 | 5.1 |
+| ABAB | 69.4 | 10.3 | 14.5 | 11.9 | 6.5 |
+| ACAC | 72.4 | 11.8 | 12.6 | 11.2 | 7.1 |
+| ABCD | 73.7 | 11.7 | 20.2 | 16.5 | 7.4 |
+| MEGA8 | 73.7 | 11.3–16.5 | 19.9 | 19.3 | 13.6 |
+
+What the strategies cost on the generated kernels (24 development kernels,
+best of 5, in-process time including compilation). These kernels are
+mostly monomorphic:
+
+| config | geomean ms | code bytes | compile ms |
+|---|---|---|---|
+| mono | 29.2–30.4 | 509,427 | 319–334 |
+| inline 4, no mega | 30.5 | 521,719 (+2.4%) | 349 |
+| inline 1 + mega | 31.2 | 527,429 (+3.5%) | 350 |
+| inline 4 + mega | 30.9–31.8 | 549,332 (+7.8%) | 353–356 (+8%) |
+| probe=1 | 30.7 | 537,861 (+5.6%) | 339 |
+| probe=2 | 30.6 | 541,878 (+6.4%) | 345 (+4%) |
+
+Held out, mono / inline 4 no mega / inline 4 + mega: 31.2 / 31.7 / 32.7 ms;
+code 526,129 / 540,155 / 571,498 bytes.
+
+Memory:
+- **Per read site:** 4 words per entry (32 bytes) in the roots area, so 64
+  bytes at probe=2 with ways=4 total, against 32 bytes for mono. Entries
+  past the inline ones are still allocated, because the probe searches them.
+- **Megamorphic table:** a fixed 32 KB.
+
+### Findings
+
+- **Polymorphism needed data, not code.** Inline entries took the
+  two-to-four-shape patterns from 33–74 ms to 10–12 ms. The monomorphic hit
+  path is unchanged: still one compare of the entry's shape word.
+- **The megamorphic table fixes the cliff.** MEGA8 went from 74 to 11–16 ms
+  inline (node 13.6), and to 19–20 ms through the probe.
+- **Inline code costs compile time and size, not hit speed.** Every site
+  pays for entries and probes it may never use: +8% code and +8% compile time
+  on monomorphic kernels. Compile time is part of the in-process number,
+  which is where the 3–6% slower kernel geomeans come from.
+- **Default: probe=2** (two entries inline, the rest and the megamorphic
+  table through the runtime probe). It roughly halves the inline design's
+  code and compile cost on the kernels, and it is as fast as inline 4 for
+  two shapes. It is 30–40% slower than inline 4 for 4 to 8 shapes, still
+  4–5× faster than mono there.
+- **The modulo, not the reads, dominated the monomorphic loop.** At 30M
+  reads AAAA was 96 ms against node's 38. The loop's `i % 4` compiled to
+  `idiv`; a non-negative int modulo a power-of-two constant is now an And
+  (96 → 79 ms). The sign test stays, because the IDX fact is an upper bound
+  only.
+  - The rest of the gap: block layout (jumps between scattered blocks, phi
+    moves at edges), `objs` checked as a WORD every iteration (its array
+    checks not hoisted), and the entry's shape, holder and offset loaded from
+    memory where V8 compares an immediate shape and uses a constant offset.
+- **Shape-check elimination and constant offsets need the shapes at compile
+  time.** With data-driven entries a second read of the same object checks
+  its own site's entries again (cheap, but not free). With shapes known when
+  the code is made, a read becomes a compare against an immediate and a load
+  at a constant offset. Two following reads of the same object then need no
+  check, and a loop-invariant object's checks hoist. Getting the shapes then
+  means compiling after the site has run: lazy specialization (E3) or
+  feedback-driven recompilation.
+- **Also found:** -0 printed as "-0" by `String(-0)` and `join` (a new
+  modulo test caught it). Number::toString gives "0" for both zeros.

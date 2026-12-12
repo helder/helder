@@ -128,7 +128,8 @@ class Rt {
 	// ---- conversions (ECMAScript 7.1)
 	public static function toStr(w:W):String {
 		if (isInt(w)) return Std.string(w.bits().toInt());
-		if (isNum(w)) return helder.js.Numbers.text(toNum(w));
+		// (Number::toString: +0 and -0 are both "0")
+		if (isNum(w)) return toNum(w) == 0 ? "0" : helder.js.Numbers.text(toNum(w));
 		if (is(w, UNDEF)) return "undefined";
 		if (is(w, NULL)) return "null";
 		if (is(w, TRUE)) return "true";

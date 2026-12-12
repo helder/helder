@@ -22,3 +22,11 @@ for (var j = 2147483640; j < 2147483650; j++) c = c + j;
 console.log(c);
 console.log(7 + "x", "x" + 7, 1 + 2 + "3", "3" * "4", "10" / 4, true + 1, null + 1, undefined + 1);
 console.log(1 == "1", null == undefined, null == 0, "" == 0, "a" < "b", "b" < "a", 0.1 + 0.2);
+
+// int modulo by constants (powers of two: low bits), negative dividends included
+var mods = [];
+for (var i = -9; i < 10; i++) mods.push(i % 4, i % 8, i % 3, i % 1);
+console.log(mods.join(" "));
+var ms = 0;
+for (var i = -1000; i < 1000; i++) ms += i % 16 + (i % 7) * 3;
+console.log(ms);

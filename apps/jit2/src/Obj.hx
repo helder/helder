@@ -86,9 +86,27 @@ class Obj {
 	public static var epochAddr:Ptr;
 	public static var epochRoot:Int;
 
+	// the megamorphic cache: MEGA entries of [shape word, offset | key id << 32,
+	// holder or 0, epoch] (a read cache's entry layout) by hash of shape and key,
+	// for reads whose sites saw more shapes than their entries
+	public static inline var MEGA = 1024;
+	public static var megaRoot:Int;
+	static var keyIds:Map<String, Int> = new Map();
+
+	// a property name's number (1, 2, ...: in the order compiled code first names them)
+	public static function keyId(k:String):Int {
+		var id = keyIds.get(k);
+		if (id == null) keyIds.set(k, id = Lambda.count(keyIds) + 1);
+		return id;
+	}
+
+	public static inline function megaIndex(sw:Int, key:Int):Int return (sw * 0x9E3779B1 + key * 0x85EBCA77) >>> 22;
+
 	public static function init() {
 		epochRoot = root(W.of(1));
 		epochAddr = rootAddr(epochRoot);
+		megaRoot = root(W.of(HOLE));
+		for (_ in 1...MEGA * 4) root(W.of(HOLE));
 		objectProto = alloc(new Shape(OBJECT, special(NULL), [], 2, 6));
 		makeProto(objectProto);
 		plainRoot = new Shape(OBJECT, objectProto, [], 2, 6);

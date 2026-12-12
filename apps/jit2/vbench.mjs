@@ -6,7 +6,8 @@
 // each kernel, and total code bytes, versions and compile time.
 //
 //   node apps/jit2/vbench.mjs [--holdout] [--n=24] [--reps=1] [-v] [config ...]
-// a config: policy:cap, e.g. 0:4 1:4 (the default set when none given)
+// a config: policy:cap, e.g. 0:4 1:4 (the default set when none given), then
+// +flag for more of jit2's flags, e.g. 1:8+ways=1+no-mega
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -18,7 +19,7 @@ const args = process.argv.slice(2)
 const holdout = args.includes('--holdout'), verbose = args.includes('-v')
 const n = +(args.find(a => a.startsWith('--n='))?.slice(4) ?? 24)
 const reps = +(args.find(a => a.startsWith('--reps='))?.slice(7) ?? 1)
-let configs = args.filter(a => /^\d+:\d+$/.test(a))
+let configs = args.filter(a => /^\d+:\d+(\+[\w=-]+)*$/.test(a))
 if (!configs.length) configs = ['0:4', '0:8', '1:2', '1:4', '1:8']
 const exe = build({quiet: true})
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jit2-kernels-'))
@@ -31,11 +32,12 @@ for (let i = 0; i < n; i++) {
   const want = spawnSync('node', [file], {encoding: 'utf8'}).stdout
   const row = {seed}
   for (const c of configs) {
-    const [p, cap] = c.split(':')
+    const [pc, ...flags] = c.split('+')
+    const [p, cap] = pc.split(':')
     let r, st
     for (let k = 0; k < reps; k++) {
       // (the fastest of reps runs: the least disturbed by the machine)
-      const rk = spawnSync(exe, [`--policy=${p}`, `--ver-cap=${cap}`, '--stats', file], {encoding: 'utf8'})
+      const rk = spawnSync(exe, [`--policy=${p}`, `--ver-cap=${cap}`, ...flags.map(f => '--' + f), '--stats', file], {encoding: 'utf8'})
       const sk = JSON.parse(rk.stderr.trim().split('\n').pop())
       if (!st || sk.totalMs < st.totalMs) [r, st] = [rk, sk]
     }

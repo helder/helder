@@ -90,7 +90,14 @@ class Ver {
 @:access(hxmc.Opt)
 @:hxmc.unsafe(gc)
 class Jit {
-	public static var verCap = 8; // specializations per loop header (EXPERIMENTS.md, E1)
+	public static var verCap = 8;
+	// entries of a property read's inline cache (polymorphic up to this many shapes)
+	public static var ways = 4;
+	// past them, the megamorphic cache (probed inline before the runtime)
+	public static var mega = true;
+	// where above 0: that many entries inline, the others (and the megamorphic
+	// cache) probed by the runtime
+	public static var probe = 2; // specializations per loop header (EXPERIMENTS.md, E1)
 	public static var verBudget = 4; // versions per function: this many per bytecode op, at most
 	public static var dump = false;
 	public static var traceVers = false;
@@ -884,8 +891,12 @@ class Jit {
 			if (op <= DIV) push(K.NUM, fop(op, fa, fb));
 			else if (op == MOD) {
 				if (ka == K.INT && kb == K.INT) {
-					// (a non-negative int modulo a positive one: an int)
-					two(op2(And, I32, cmp(CGe, va, i32(0)), cmp(CGt, vb, i32(0))), ints -> if (ints) push(K.INT, op2(Rem, I32, va, vb)) else push(K.NUM, fmod(fa, fb)));
+					// (a non-negative int modulo a positive one: an int; by a power
+					// of two its low bits)
+					var cb = constOf(vb);
+					inline function rem():Int return cb != null && cb > 0 && cb & (cb - 1) == 0 ? op2(And, I32, va, i32(cb - 1)) : op2(Rem, I32, va, vb);
+					var ok = cb != null && cb > 0 ? cmp(CGe, va, i32(0)) : op2(And, I32, cmp(CGe, va, i32(0)), cmp(CGt, vb, i32(0)));
+					two(ok, ints -> if (ints) push(K.INT, rem()) else push(K.NUM, fmod(fa, fb)));
 					return false;
 				}
 				push(K.NUM, fmod(fa, fb));
@@ -1558,21 +1569,55 @@ class Jit {
 	// shape; else the runtime's, which fills the cache. The object popped where
 	// replace, the value pushed, then on to next.
 	function getField(ov:Int, name:String, replace:Bool, next:Int) {
-		var at = ic(4), icp = rtRoot(at);
+		var at = ic(4 * ways), icp = rtRoot(at);
 		var slow = block(true), hit = block(), own = block(), proto = block(), proto2 = block(), isObj = block(), same = block();
 		var st = save();
 		ifObject(ov, isObj, slow);
 		cur = isObj;
-		br(cmp(CEq, load(ov, 0, Opt.MField), load(icp, 0, Opt.MCallOnly)), same, slow);
+		// (the entries in order: a hit's entry where they meet)
+		var sw = load(ov, 0, Opt.MField), entries = [];
+		if (probe > 0) {
+			// (probe entries inline; the others and the megamorphic cache by a
+			// runtime probe that neither allocates nor throws: an entry or 0)
+			for (k in 0...probe) {
+				entries.push(k == 0 ? icp : rtRoot(at + 4 * k));
+				var miss = block(k == probe - 1);
+				br(cmp(CEq, sw, load(entries[k], 0, Opt.MCallOnly)), same, miss);
+				cur = miss;
+			}
+			var found = block();
+			store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
+			var pe = call(rtHelper("jit2_ic_probe"), [i32(at), sw, i32(Obj.keyId(name)), i32(probe)], [I32, I64, I32, I32], I64);
+			br(cmp(CNe, pe, i64(0)), found, slow);
+			cur = found;
+			jmp(same);
+			entries.push(pe);
+		} else for (k in 0...ways) {
+			var miss = k == ways - 1 && !mega ? slow : block();
+			entries.push(k == 0 ? icp : rtRoot(at + 4 * k));
+			br(cmp(CEq, sw, load(entries[k], 0, Opt.MCallOnly)), same, miss);
+			cur = miss;
+		}
+		if (mega && probe == 0) {
+			// (the megamorphic cache's entry for the shape and key)
+			var kid = Obj.keyId(name), keyOk = block();
+			var h = op2(Shr, I32, op2(Add, I32, op2(Mul, I32, op1(Trunc, I32, sw), i32(0x9E3779B1)), i32(kid * 0x85EBCA77)), i32(22));
+			var me = op2(Add, I64, rtRoot(Obj.megaRoot), op2(Shl, I64, op1(ZExt, I64, h), i64(5)));
+			br(cmp(CEq, load(me, 12, Opt.MCallOnly, I32, 4), i32(kid)), keyOk, slow);
+			cur = keyOk;
+			entries.push(me);
+			br(cmp(CEq, sw, load(me, 0, Opt.MCallOnly)), same, slow);
+		}
 		cur = same;
-		var holder = load(icp, 16, Opt.MCallOnly);
-		var off = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
+		var e = entries.length == 1 ? icp : phi(I64, entries);
+		var holder = load(e, 16, Opt.MCallOnly);
+		var off = op1(SExt, I64, load(e, 8, Opt.MCallOnly, I32, 4));
 		br(cmp(CEq, holder, i64(0)), own, proto);
 		cur = own;
 		var v1 = load(op2(Add, I64, ov, off), 0, Opt.MField);
 		jmp(hit);
 		cur = proto;
-		br(cmp(CEq, load(icp, 24, Opt.MCallOnly), load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
+		br(cmp(CEq, load(e, 24, Opt.MCallOnly), load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
 		cur = proto2;
 		var v2 = load(op2(Add, I64, holder, off), 0, Opt.MField);
 		jmp(hit);
@@ -1583,7 +1628,7 @@ class Jit {
 		goto(next);
 		restore(st);
 		cur = slow;
-		var r = helper("jit2_get_ic", [ov, str(name), i32(at)], [I64, I64, I32], I64, true, replace ? 1 : 0);
+		var r = helper("jit2_get_ic", [ov, str(name), i32(at), i32(mega || probe > 0 ? Obj.keyId(name) : 0)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
 		check(r);
 		if (replace) sp--;
 		push(K.WORD, r);

@@ -60,6 +60,7 @@ class Lib {
 		syms.set("jit2_define_class", Mem.sym("jit2_define_class"));
 		syms.set("jit2_init_ctor", Mem.sym("jit2_init_ctor"));
 		syms.set("jit2_args", Mem.sym("jit2_args"));
+		syms.set("jit2_ic_probe", Mem.sym("jit2_ic_probe"));
 		syms.set("jit2_not_ctor", Mem.sym("jit2_not_ctor"));
 		syms.set("jit2_rest", Mem.sym("jit2_rest"));
 		syms.set("jit2_error", Mem.sym("jit2_error"));
@@ -365,7 +366,7 @@ class Lib {
 	public static var stringProto:W;
 
 	@:keep @:hxmc.export("jit2_get_ic")
-	static function getIc(o:I64, key:I64, ic:Int):I64 {
+	static function getIc(o:I64, key:I64, ic:Int, kid:Int):I64 {
 		var ow = W.of(o), k:String = W.of(key).dyn();
 		if (!Obj.isObj(ow)) {
 			if (is(ow, UNDEF) || is(ow, NULL)) return readError(ow, k);
@@ -379,9 +380,19 @@ class Lib {
 			var i = s.index.get(k);
 			if (i != null) {
 				if (i < s.cap) {
-					var at = rootAddr(ic);
-					Mem.setI64(at, 0, s0.word());
-					Mem.setI64(at, 8, (s.base + i) * 8);
+					// (the entry of this shape, else the first free one, else
+					// the last: entries in the order shapes came)
+					var sw = s0.word(), k = 0, ways = Jit.ways;
+					while (k < ways) {
+						var w = Mem.getI64(rootAddr(ic + 4 * k), 0);
+						if (w == sw || w == 0) break;
+						k++;
+					}
+					// (the entries full: the megamorphic cache's, where there is one, else the last)
+					var at = k < ways ? rootAddr(ic + 4 * k) : kid == 0 ? rootAddr(ic + 4 * (ways - 1)) : rootAddr(Obj.megaRoot + 4 * Obj.megaIndex(sw.toInt(), kid));
+					Mem.setI64(at, 0, sw);
+					Mem.setI32(at, 8, (s.base + i) * 8);
+					Mem.setI32(at, 12, kid);
 					Mem.setI64(at, 16, h.bits() == ow.bits() ? (0 : I64) : h.bits());
 					Mem.setI64(at, 24, Mem.getI64(Obj.epochAddr, 0));
 				}
@@ -390,6 +401,19 @@ class Lib {
 			h = s.proto;
 			if (!Obj.isObj(h)) return UNDEF;
 		}
+	}
+
+	// a read cache's entry for shape word sw past its first, else the
+	// megamorphic cache's for sw and the key, else 0 (no allocation, no throw)
+	@:keep @:hxmc.export("jit2_ic_probe")
+	static function icProbe(ic:Int, sw:I64, kid:Int, from:Int):I64 {
+		for (k in from...Jit.ways) {
+			var at = rootAddr(ic + 4 * k);
+			if (Mem.getI64(at, 0) == sw) return at.toI64();
+		}
+		var at = rootAddr(Obj.megaRoot + 4 * Obj.megaIndex(sw.toInt(), kid));
+		if (Mem.getI64(at, 0) == sw && Mem.getI32(at, 12) == kid) return at.toI64();
+		return 0;
 	}
 
 	@:keep @:hxmc.export("jit2_put_ic")
