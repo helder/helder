@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+// Hand-written target code: what the design in helder/js/eval/jit/DESIGN.md
+// would emit for a hot part of a corpus program, written by hand, next to
+// what V8 (at each tier) and helder-js execute for the same work on the same
+// input. Steady instructions per unit of work (a token, ...), from callgrind,
+// main thread only: (Ir at LONG rounds - Ir at SHORT) / (LONG - SHORT) / units.
+//
+//   node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=c-baseline,c-opt,v8-sparkplug,...,helder]
+import {spawnSync} from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {build as buildCorpus, installNode, OUT, V8_NODE} from '../corpus.mjs'
+import {valgrind, threadFiles, ENGINES} from '../engines.mjs'
+
+const HERE = import.meta.dirname
+const DIR = path.join(OUT, 'target')
+const NPM = path.join(OUT, 'npm')
+const SHORT = 5, LONG = 15
+
+function run(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, {encoding: 'utf8', maxBuffer: 1 << 28, ...opts})
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')}:\n${r.stdout}\n${r.stderr}`)
+  return r.stdout
+}
+
+// each kernel: its input (a file of text both sides read), its JS workload
+// (one round: returns "units:checksum"), its hand-written C (one file, reads
+// the input, takes the rounds as argv[2], prints the same line)
+export const KERNELS = {
+  // acorn's tokenizer on identifiers and keywords: skipSpace, readWord1,
+  // readWord (its keyword regexp, getKeyword), finishToken with locations,
+  // updateContext, new Token. The input: the words of parse5's bundle, in
+  // order, one space or newline apart (no function/class: they push token
+  // contexts that nothing here pops).
+  'acorn-words': {
+    async input() {
+      const {tokenizer, tokTypes} = await import(path.join(NPM, 'node_modules/acorn/dist/acorn.mjs'))
+      const src = fs.readFileSync(path.join(NPM, 'src/parse5.bundle.js'), 'utf8')
+      let out = '', last = 0
+      for (const t of tokenizer(src, {ecmaVersion: 'latest', sourceType: 'module'})) {
+        const word = t.type === tokTypes.name || (t.type.keyword && t.type !== tokTypes._function && t.type !== tokTypes._class)
+        if (word && /^[\x21-\x7e]+$/.test(t.value) && src.slice(t.start, t.end) == t.value) {
+          if (out) out += src.slice(last, t.start).includes('\n') ? '\n' : ' '
+          out += t.value
+        }
+        last = t.end
+      }
+      return out + '\n'
+    },
+    js: `import {tokenizer, tokTypes} from 'acorn'
+export function work(input) {
+  const t = tokenizer(input, {ecmaVersion: 'latest', locations: true})
+  let n = 0, sum = 0
+  for (;;) {
+    const tok = t.getToken()
+    if (tok.type === tokTypes.eof) break
+    n++
+    sum = (sum + tok.end + tok.loc.start.line + tok.loc.end.column + tok.value.length + (tok.type.keyword ? 7 : 0)) | 0
+  }
+  return n + ':' + sum
+}`,
+    c: 'acorn-words.c'
+  }
+}
+
+async function prepare(name) {
+  const k = KERNELS[name]
+  fs.mkdirSync(DIR, {recursive: true})
+  const input = path.join(DIR, `${name}.txt`)
+  fs.writeFileSync(input, await k.input())
+  // (the JS side: one bundle, the input inline as a string, rounds at its end)
+  const src = path.join(NPM, 'src')
+  fs.writeFileSync(path.join(src, `target-${name}-input.js`), `export default ${JSON.stringify(fs.readFileSync(input, 'utf8'))}\n`)
+  fs.writeFileSync(path.join(src, `target-${name}.mjs`), k.js + `
+import input from './target-${name}-input.js'
+globalThis.__jitdb = n => {
+  let r
+  for (let i = 0; i < n; i++) r = work(input)
+  console.log('target ${name} ' + n + ' ' + r)
+}
+`)
+  const bundled = path.join(DIR, `${name}.base.js`)
+  run('bun', ['build', path.join(src, `target-${name}.mjs`), '--format=esm', '--target=browser', `--outfile=${bundled}`], {cwd: NPM})
+  for (const n of [SHORT, LONG]) fs.writeFileSync(path.join(DIR, `${name}.${n}.mjs`), fs.readFileSync(bundled, 'utf8') + `__jitdb(${n});\n`)
+  // (the C side, as each tier would emit it: TIER 1 baseline, every access through its side-table inline
+  // cache; TIER 2 optimizing, feedback's shapes and slots as constants. -O2 with no vectorizing a JIT wouldn't do.)
+  const exe = {}
+  for (const [tier, e] of [[1, 'c-baseline'], [2, 'c-opt']]) {
+    exe[e] = path.join(DIR, `${name}-${e}`)
+    run('cc', ['-O2', '-fno-tree-vectorize', `-DTIER=${tier}`, '-o', exe[e], path.join(HERE, k.c)])
+  }
+  return {input, exe}
+}
+
+// main thread's instructions
+function mainIr(outBase, pid) {
+  const t = threadFiles(outBase, pid)
+  let ir = 0
+  for (const f of t) {
+    // (callgrind also leaves a file with no thread's data in it)
+    const m = f.thread == 1 && fs.readFileSync(f.file, 'utf8').match(/^(?:summary|totals): (\d+)/m)
+    if (m) ir = Number(m[1])
+    fs.rmSync(f.file, {force: true})
+  }
+  return ir
+}
+
+function measure(engine, name, files, work) {
+  const res = {}
+  for (const n of [SHORT, LONG]) {
+    const base = path.join(work, `${engine}-${name}-${n}`)
+    const js = path.join(DIR, `${name}.${n}.mjs`)
+    let r
+    if (files.exe[engine]) r = valgrind(base, files.exe[engine], [files.input, String(n)])
+    else if (engine == 'helder') r = valgrind(base, ENGINES.helder.bin, [js], {RT_GC_THREADS: '1'})
+    else r = valgrind(base, V8_NODE, [...V8_FLAGS[engine], js])
+    const line = r.stdout.trim().split('\n').pop()
+    res[n] = {ir: mainIr(base, r.pid), line}
+  }
+  const [, , , out] = res[LONG].line.split(' ')
+  const units = Number(out.split(':')[0])
+  return {engine, line: res[LONG].line, units, perUnit: (res[LONG].ir - res[SHORT].ir) / (LONG - SHORT) / units}
+}
+
+const V8_FLAGS = {v8: [], 'v8-sparkplug': ['--max-opt=1'], 'v8-maglev': ['--max-opt=2']}
+
+if (import.meta.main ?? process.argv[1] == import.meta.filename) {
+  const arg = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.split('=')[1] ?? d
+  const kernels = arg('kernels', Object.keys(KERNELS).join(',')).split(',')
+  const engines = arg('engines', 'c-baseline,c-opt,v8-sparkplug,v8-maglev,v8,helder').split(',')
+  // (the corpus's npm packages and parse5's bundle: built once, not while a collection reads them)
+  if (!fs.existsSync(path.join(NPM, 'src/parse5.bundle.js'))) buildCorpus()
+  installNode()
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'jitdb-target-'))
+  for (const name of kernels) {
+    const files = await prepare(name)
+    console.log(`\n## ${name}: steady instructions per unit\n\n| engine | per unit | vs v8 | output |\n|---|---:|---:|---|`)
+    const rows = engines.map(e => { const r = measure(e, name, files, work); console.error(`${e}: ${r.perUnit.toFixed(1)}`); return r })
+    const v8 = rows.find(r => r.engine == 'v8')?.perUnit
+    for (const r of rows) console.log(`| ${r.engine} | ${r.perUnit.toFixed(1)} | ${v8 ? (r.perUnit / v8).toFixed(2) + '×' : '-'} | ${r.line} |`)
+    const outs = new Set(rows.map(r => r.line.split(' ').slice(2).join(' ')))
+    if (outs.size > 1) console.log(`\n**outputs differ**`)
+  }
+  fs.rmSync(work, {recursive: true, force: true})
+}

@@ -18,6 +18,12 @@ const NPM = path.join(OUT, 'npm')
 const SRC = path.join(NPM, 'src')
 export const CORPUS = path.join(OUT, 'corpus')
 
+// the node whose V8 is measured: pinned, and one built with Maglev (node 22's V8 is built without it), so its
+// tiers are the ones Chrome runs. (Its own npm folder: the package installs the binary in a script.)
+export const NODE_VERSION = '24.24.0'
+const NODE_DIR = path.join(OUT, 'node')
+export const V8_NODE = path.join(NODE_DIR, 'node_modules/node/bin/node')
+
 // (exact versions: a corpus that changes changes every number)
 const PACKAGES = {acorn: '8.19.2', 'acorn-walk': '8.3.5', react: '19.3.1', 'react-dom': '19.3.1', parse5: '8.1.1'}
 
@@ -90,6 +96,15 @@ function install() {
   run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts'], {cwd: NPM})
 }
 
+export function installNode() {
+  const pkg = path.join(NODE_DIR, 'package.json')
+  const want = JSON.stringify({private: true, dependencies: {node: NODE_VERSION}}, null, 2)
+  if (fs.existsSync(pkg) && fs.readFileSync(pkg, 'utf8') == want && fs.existsSync(V8_NODE)) return
+  fs.mkdirSync(NODE_DIR, {recursive: true})
+  fs.writeFileSync(pkg, want)
+  run('npm', ['install', '--no-audit', '--no-fund'], {cwd: NODE_DIR})
+}
+
 // a file bundled with bun: one ESM file, production React
 function bundle(entry, out) {
   run('bun', ['build', entry, '--format=esm', '--target=browser', `--outfile=${out}`,
@@ -98,6 +113,7 @@ function bundle(entry, out) {
 
 export function build() {
   install()
+  installNode()
   fs.mkdirSync(SRC, {recursive: true})
   fs.mkdirSync(CORPUS, {recursive: true})
   // (acorn's input: parse5's own bundle, a real module of 8k lines)

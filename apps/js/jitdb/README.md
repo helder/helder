@@ -19,16 +19,16 @@ instructions helder-js spends on them than V8, with why.
 
 ## V8 by tier
 
-Each tier we build has a target: V8 held to that tier (`--max-opt`), function
-by function. `--engines=` takes any of them; `report --vs=` measures against
-one.
+V8 is node 24.24.0's, pinned and installed in `bin/jitdb/node` (node 22's V8
+is built without Maglev). Each tier we build has a target: V8 held to that
+tier (`--max-opt`), function by function. `--engines=` takes any of them;
+`report --vs=` measures against one.
 
 | engine | node flags | V8's tiers | target of |
 |---|---|---|---|
-| `v8` | (none) | Ignition, Sparkplug, TurboFan | (node as it ships: Maglev off) |
+| `v8` | (none) | Ignition, Sparkplug, Maglev, TurboFan | the optimizing tier, at peak |
+| `v8-maglev` | `--max-opt=2` | Ignition, Sparkplug, Maglev | the optimizing tier, first |
 | `v8-sparkplug` | `--max-opt=1` | Ignition, Sparkplug | the baseline tier |
-| `v8-maglev` | `--maglev --max-opt=2` | Ignition, Sparkplug, Maglev | the optimizing tier, first |
-| `v8-full` | `--maglev` | all four | the optimizing tier, at peak |
 
 ## The corpus
 

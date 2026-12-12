@@ -7,9 +7,8 @@
 // out by the bytecodes it ran there (an estimate: every bytecode costing the
 // same).
 //
-// --vs names the V8 run to measure against: v8 (node as it ships), or one held
-// to a tier, the target of the tier we build (v8-sparkplug, v8-maglev,
-// v8-full).
+// --vs names the V8 run to measure against: v8 (all its tiers), or one held
+// to a tier, the target of the tier we build (v8-sparkplug, v8-maglev).
 //
 //   node apps/js/jitdb/report.mjs [--top=25] [--vs=v8] [--json]
 import fs from 'node:fs'
@@ -119,7 +118,7 @@ export function report() {
 }
 
 // (each V8 run's steady total, per tier it was held to, next to helder-js's)
-const V8S = ['v8-sparkplug', 'v8-maglev', 'v8', 'v8-full']
+const V8S = ['v8-sparkplug', 'v8-maglev', 'v8']
 
 const tierOf = x => x ? Object.entries(x.tiers).sort((a, b) => b[1] - a[1]).map(t => t[0]).slice(0, 2).join('+') || (x.interp ? 'interp' : '-') : '-'
 
