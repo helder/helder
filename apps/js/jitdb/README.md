@@ -95,8 +95,8 @@ of parse5's bundle (21,048 tokens):
 | helder-js | 48,730 | 16× v8 |
 
 About 840 of V8's instructions a token are dictionary lookups. acorn's
-`options` object is in dictionary mode in V8, probably because getOptions adds
-its ~20 properties by keyed stores, more than V8 keeps fast. Every
+`options` object is in dictionary mode in V8 because getOptions adds
+its ~20 properties by keyed stores, more than V8 keeps fast (on node 24, 12 such properties stay fast and 20 do not). Every
 `this.options.x` (about 12 a token) then goes through the generic LoadIC.
 `c-opt` keeps the object shaped. Without those lookups, V8 would be about
 2,160 and `c-opt` 0.57× of it.
