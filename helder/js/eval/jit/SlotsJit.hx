@@ -5043,7 +5043,7 @@ class SlotsJit {
 	static function selfAt(meta:Ptr):Dynamic
 		return Mem.getI32(meta, 44) & 1 != 0 && (Mem.getRef(meta, 32) : JsFunction).kind == JsFunction.DERIVED ? Lib.undef() : Mem.getRef(meta, 24);
 
-	static function readsNewTarget(b:Code):Bool {
+	public static function readsNewTarget(b:Code):Bool {
 		var code = b.code, pc = 0;
 		while (pc < code.length) {
 			var op = code[pc];

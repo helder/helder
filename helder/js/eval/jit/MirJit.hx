@@ -663,6 +663,35 @@ class MirJit {
 		Mem.setI64(ctx, CTX_STATE, (1 : I64));
 	}
 
+	// A direct construct's this: a new object of the function's prototype, for a function in slot at that is its own
+	// new.target and an ordinary one (0 where it is not: the construct made through Haxe). Its caller's Frames made
+	// first, which a collection reads its slots from; the contexts read again after one.
+	@:keep @:hxmc.export("mir_new_this")
+	static function mirNewThis(ctx:Ptr, at:Int):I64 {
+		var d = ctxDepth(ctx);
+		var st = d > 0 ? Mem.getI64(ctx, CTX_STATE) : (0 : I64);
+		var f = d >= 0 ? chainFrame(ctx, d) : curFrame;
+		var fn:Dynamic = f.S[f.base + at];
+		if (!Std.isOfType(fn, JsFunction) || f.S[f.base + at + 1] != fn) return 0;
+		var jfn:JsFunction = fn;
+		var cc:Closure = Std.isOfType(jfn.code, Closure) ? jfn.code : null;
+		if (cc == null || jfn.kind == JsFunction.METHOD || jfn.bits & JsObject.PROXY != 0
+			|| cc.code.funcKind != FuncKind.NORMAL || cc.code.isClassConstructor || cc.realm != Run.currentRealm) return 0;
+		var gc = Mem.getI32(symGcCount, 0);
+		var self = new JsObject(helder.js.Lib.protoFrom(jfn, helder.js.Builtins.ObjectProto));
+		if (Mem.getI32(symGcCount, 0) != gc) {
+			if (st == (0 : I64)) refreshCtx(ctx, f) else refreshChain(ctx, d);
+		}
+		return Mem.addr(self).toI64();
+	}
+
+	static var newThisAt:Ptr = Ptr.nil();
+
+	static function newThisAddr():Ptr {
+		if (newThisAt.isNull()) newThisAt = Mem.sym("mir_new_this");
+		return newThisAt;
+	}
+
 	// A direct call's callee (dnlCallees[idx], at context ctx) that bailed: the rest of it, or all of it where it bailed
 	// before any effect, run by the interpreter on a Frame made for it. Its status as the callee's own: 0 its number
 	// in its slot 0, 1 undefined, 2 null, more a reference, -2 thrown.
@@ -729,6 +758,8 @@ class MirJit {
 	// (word 28: the arguments it takes, and how it may be called: as a function (strict, or an arrow), as a method (strict))
 	static inline var DNL_CALLABLE = 1 << 16;
 	static inline var DNL_METHOD = 1 << 17;
+	// (and as a constructor: a function that does not read new.target)
+	static inline var DNL_CTOR = 1 << 18;
 	// (the arguments a direct call may leave out, given undefined)
 	static inline var DNL_PAD = 3;
 	static var dnlTable:Ptr = Ptr.nil();
@@ -763,7 +794,8 @@ class MirJit {
 		Mem.setI32(p, 20, m.depth);
 		Mem.setI32(p, 24, m.totalSlots);
 		var plain = b.funcKind == FuncKind.NORMAL && !b.needArgs && !b.isClassConstructor;
-		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (b.strict || b.isArrow ? DNL_CALLABLE : 0) | (b.strict ? DNL_METHOD : 0));
+		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (b.strict || b.isArrow ? DNL_CALLABLE : 0) | (b.strict ? DNL_METHOD : 0)
+			| (!b.isArrow && !SlotsJit.readsNewTarget(b) ? DNL_CTOR : 0));
 		Mem.setI64(p, 0, m.entry.toI64());
 	}
 
@@ -4671,15 +4703,16 @@ class MirJit {
 						// (run's call to code MirJit compiled that calls out, called as compiled: entered directly, the arguments
 						// in place, its Frame made only where it calls out or bails (mir_call, mir_dnl_bail); strict, or an
 						// arrow called as a function, for the this it has)
-						var dnlCallee:Null<Code> = DNL && !body && slotRefs && callKind <= 1 && b.callTargets != null ? b.callTargets.get(p) : null;
+						var dnlCallee:Null<Code> = DNL && !body && slotRefs && callKind <= 2 && b.callTargets != null ? b.callTargets.get(p) : null;
 						// (its code read at the call from the slot MirTier publishes it in, whatever function it is: none there,
 						// or no room for it, through Haxe)
-						var dnlAt = DNL && !body && slotRefs && callKind <= 1 && !JitMem.isArm64() && ensureDnl()
+						var dnlAt = DNL && !body && slotRefs && callKind <= 2 && !JitMem.isArm64() && ensureDnl()
 							&& curIsRef[argStartSlot - 1] && (callKind == 0 || curIsRef[argStartSlot - 2]);
 						// (one of a target that will not have code of its own: as a call through Haxe, for the gate)
 						var dnlKnown = dnlAt && dnlCallee != null && dnlCallee != Code.POLY_CALLEE && (dnlCallee.jitState == 7 || dnlCallee.jitState == 0)
 							&& dnlCallee.argCount >= argcCall && dnlCallee.argCount <= argcCall + (argStartSlot + argcCall + DNL_PAD <= 128 ? DNL_PAD : 0)
-							&& (dnlCallee.strict || callKind == 0 && dnlCallee.isArrow);
+							&& (callKind == 2 ? !dnlCallee.isArrow && !dnlCallee.isClassConstructor && dnlCallee.funcKind == FuncKind.NORMAL
+								: dnlCallee.strict || callKind == 0 && dnlCallee.isArrow);
 						if (!dnlKnown) {
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
@@ -4773,7 +4806,7 @@ class MirJit {
 							// (its code now, taking as many arguments, a this as given, where its contexts and slots have room as
 							// MirJit.run has them)
 							// (or up to DNL_PAD more, given undefined)
-							var how = callKind == 0 ? DNL_CALLABLE : DNL_METHOD;
+							var how = callKind == 0 ? DNL_CALLABLE : callKind == 1 ? DNL_METHOD : DNL_CTOR;
 							var pad = argStartSlot + argcCall + DNL_PAD <= 128 ? DNL_PAD : 0;
 							var keyV = load(hasSlot, I32, slotV, 28, 4, Opt.MCallOnly);
 							var keyHow = mf.newBlock();
@@ -4794,7 +4827,26 @@ class MirJit {
 							var numsOk = cmp(room, CULe, bin(room, Add, I64, childNums, bin(room, Shl, I64, bin(room, Add, I64, depthV, i64Const(room, 1)), i64Const(room, 10))),
 								i64Const2(room, numsEnd.toInt(), (numsEnd >>> 32).toInt()));
 							br(room, bin(room, And, I32, bin(room, And, I32, ctxOk, slotsOk), numsOk), fits, slow);
-							jmp(fits, fast);
+							var thisV = -1;
+							if (callKind == 2) {
+								// (a construct: its this made first, then what a collection moved read again; the construct through Haxe where
+								// the function is not an ordinary one)
+								var tAt:I64 = newThisAddr().toI64();
+								var tCall = emit(fits, Call, I64);
+								tCall.a = i64Const2(fits, tAt.toInt(), (tAt >>> 32).toInt());
+								tCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(fits, argStartSlot - 2)]);
+								tCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
+								var made = mf.newBlock();
+								br(fits, cmp(fits, CNe, tCall.id, i64Const(fits, 0)), made, slow);
+								thisV = tCall.id;
+								fnV = load(made, I64, bRefsP, (argStartSlot - 1) * 8, 8, Opt.MFrame);
+								clV = load(made, I64, fnV, JitRt.offFnCode, 8, Opt.MConst);
+								cbP = load(made, I64, clV, JitRt.offClosureCode, 8, Opt.MConst);
+								entryV = load(made, I64, slotV, 0, 8, Opt.MCallOnly);
+								br(made, cmp(made, CNe, entryV, i64Const(made, 0)), fast, slow);
+								// (in the function's slot, where a collection in the call finds it)
+								store(fast, bRefsP, thisV, dstSlot * 8, 8, Opt.MFrame);
+							} else jmp(fits, fast);
 							var subRefs = bin(fast, Add, I64, bRefsP, i64Const(fast, argStartSlot * 8));
 							var subNums = bin(fast, Add, I64, pNums.id, i64Const(fast, argStartSlot * 8));
 							var subTags = bin(fast, Add, I64, pTags.id, i64Const(fast, argStartSlot));
@@ -4807,7 +4859,7 @@ class MirJit {
 									store(fast, subTags, i32Const(fast, 0), argcCall + j, 1, Opt.MFrame);
 								}
 							}
-							var selfV = callKind == 1 ? readVar(argStartSlot - 2) : load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							var selfV = callKind == 1 ? readVar(argStartSlot - 2) : callKind == 2 ? thisV : load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							store(fast, childCtx, selfV, CTX_SELF, 8, Opt.MFrame);
 							store(fast, childCtx, load(fast, I64, clV, JitRt.offClosureRefs, 8, Opt.MCallOnly), CTX_CC_REFS, 8, Opt.MFrame);
 							store(fast, childCtx, load(fast, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly), CTX_YOUNG_START, 8, Opt.MFrame);
@@ -4857,6 +4909,18 @@ class MirJit {
 							// (its value put where mir_call puts a call's, read as after mir_call)
 							var stV = emit(res, Phi, I64);
 							stV.args = Vector.fromArrayCopy([st, bCall.id]);
+							if (callKind == 2) {
+								// (a construct's value: an object it returned, else its this, in its slot)
+								var big = mf.newBlock(), isObj = mf.newBlock(), done = mf.newBlock();
+								br(res, cmp(res, CUGt, stV.id, i64Const(res, 2)), big, done);
+								var otf = load(big, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(big, ZExt, I64, load(big, I32, stV.id, -8, 2, Opt.MConst)), 1);
+								br(big, cmp(big, CNe, bin(big, And, I32, otf, i32Const(big, JitRt.TF_JSOBJ)), i32Const(big, 0)), isObj, done);
+								store(isObj, bRefsP, stV.id, dstSlot * 8, 8, Opt.MFrame);
+								jmp(isObj, done);
+								jmp(done, dnlJoin);
+								directCallCount++;
+								curB = slow;
+							} else {
 							var isNum = cmp(res, CEq, stV.id, i64Const(res, 0));
 							store(res, pNums.id, load(res, F64, subNums, 0, 8, Opt.MFrame), dstSlot * 8, 8, Opt.MFrame);
 							var r1 = select(res, I64, cmp(res, CEq, stV.id, i64Const(res, 2)), i64Const(res, 0), stV.id);
@@ -4866,6 +4930,7 @@ class MirJit {
 							jmp(res, dnlJoin);
 							directCallCount++;
 							curB = slow;
+							}
 						}
 						// (a call no function of the script's was seen at: a built-in that runs without a Frame first, through
 						// mir_native, mir_call where it is not one)
