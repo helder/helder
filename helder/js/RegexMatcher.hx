@@ -36,6 +36,8 @@ class RegexMatcher {
 	static inline var FRAME = 5;
 
 	static inline var LIMIT = 100000000;
+	// (the longest the choices' stack and the log stay between matches)
+	static inline var KEEP = 1 << 14;
 
 	final code:Array<Int> = [];
 	final sets:Array<CharSet> = [];
@@ -140,9 +142,12 @@ class RegexMatcher {
 
 	var s:String;
 	var caps:Array<Int> = [];
-	// (choices: kind, pc, position, limit, the log's length)
+	// (choices: kind, pc, position, limit, the log's length; their tops sp and lp, the arrays kept at their longest so
+	// a match neither cuts nor grows them)
 	var stack:Array<Int> = [];
 	var log:Array<Int> = [];
+	var sp = 0;
+	var lp = 0;
 	var steps = 0;
 
 	// a match starting exactly at k: its captures (start and end, group 0 first), or null
@@ -158,8 +163,11 @@ class RegexMatcher {
 		c[0] = k;
 		var i = 1;
 		while (i < reg) c[i++] = -1;
-		log.resize(0);
-		stack.resize(0);
+		lp = 0;
+		sp = 0;
+		// (what one long match grew them to, not kept for the pattern's life)
+		if (stack.length > KEEP) stack.resize(0);
+		if (log.length > KEEP) log.resize(0);
 		steps = 0;
 		return run(0, k);
 	}
@@ -169,26 +177,33 @@ class RegexMatcher {
 	public inline function copyCaps(groups:Int):Array<Int> return caps.slice(0, 2 * groups + 2);
 
 	inline function write(r:Int, v:Int):Void {
-		log.push(r);
-		log.push(caps[r]);
+		if (lp + 2 > log.length) {
+			log.push(0);
+			log.push(0);
+		}
+		log[lp] = r;
+		log[lp + 1] = caps[r];
+		lp += 2;
 		caps[r] = v;
 	}
 
 	function undo(to:Int):Void {
-		var n = log.length;
+		var n = lp;
 		while (n > to) {
 			n -= 2;
 			caps[log[n]] = log[n + 1];
 		}
-		log.resize(to);
+		lp = to;
 	}
 
 	function choose(kind:Int, pc:Int, at:Int, limit:Int):Void {
-		stack.push(kind);
-		stack.push(pc);
-		stack.push(at);
-		stack.push(limit);
-		stack.push(log.length);
+		if (sp + FRAME > stack.length) for (_ in 0...FRAME) stack.push(0);
+		stack[sp] = kind;
+		stack[sp + 1] = pc;
+		stack[sp + 2] = at;
+		stack[sp + 3] = limit;
+		stack[sp + 4] = lp;
+		sp += FRAME;
 	}
 
 	static inline function high(c:Int):Bool return c >= 0xd800 && c <= 0xdbff;
@@ -245,7 +260,7 @@ class RegexMatcher {
 	}
 
 	function run(pc:Int, k:Int):Bool {
-		var base = stack.length, code = code, n = s.length, uni = unicode;
+		var base = sp, code = code, n = s.length, uni = unicode;
 		while (true) {
 			var ok = true;
 			switch code[pc] {
@@ -307,12 +322,12 @@ class RegexMatcher {
 					ok = k >= 0;
 				case LOOK:
 					// (what it captured stays, its choices do not; nothing of a negative one's)
-					var negated = code[pc + 1] != 0, was = log.length, found = run(pc + 3, k);
+					var negated = code[pc + 1] != 0, was = lp, found = run(pc + 3, k);
 					if (negated || !found) undo(was);
 					ok = found != negated;
 					pc = code[pc + 2];
 				case MATCH:
-					stack.resize(base);
+					sp = base;
 					return true;
 				case ZERO:
 					write(code[pc + 1], 0);
@@ -366,7 +381,7 @@ class RegexMatcher {
 					} else if (count != max) choose(LAZY + (back ? 2 : 0), pc, k, max < 0 ? -1 : max - count);
 			}
 			while (!ok) {
-				var top = stack.length - FRAME;
+				var top = sp - FRAME;
 				if (top < base) return false;
 				if (++steps > LIMIT) Lib.error("RangeError", "Maximum regular expression backtracking exceeded");
 				undo(stack[top + 4]);
@@ -374,7 +389,7 @@ class RegexMatcher {
 				k = stack[top + 2];
 				var kind = stack[top];
 				if (kind == CHOICE) {
-					stack.resize(top);
+					sp = top;
 					break;
 				}
 				var limit = stack[top + 3], back = kind > LAZY;
@@ -383,13 +398,13 @@ class RegexMatcher {
 					// (one character given up; a literal next: to where it is)
 					var c = !back && code[pc] == CHAR && code[pc + 1] < 0xd800 ? code[pc + 1] : -1;
 					do k += back ? width(ahead(k)) : -width(before(k)) while (c >= 0 && k > limit && StringTools.fastCodeAt(s, k) != c);
-					if (k == limit) stack.resize(top);
+					if (k == limit) sp = top;
 					else stack[top + 2] = k;
 					break;
 				}
 				// (one more taken)
 				k = step(sets[code[pc - 1]], k, back);
-				if (k < 0 || limit == 1) stack.resize(top);
+				if (k < 0 || limit == 1) sp = top;
 				else {
 					stack[top + 2] = k;
 					if (limit > 0) stack[top + 3] = limit - 1;
