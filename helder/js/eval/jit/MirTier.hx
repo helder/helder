@@ -137,10 +137,12 @@ class MirTier {
 			return;
 		}
 		// (rejected for its calls out, which may be a loop's that had not run yet: its callees unseen, taken for Haxe's;
-		// once more after more calls, the interpreter's by then)
+		// once more after more calls, as many more as its calls cost, whatever they cost then: the interpreter, which
+		// runs it meanwhile, costs more than its calls do)
 		if (b.mirRecompiles == 0 && MirJit.lastReject.indexOf(":calls=") >= 0) {
 			b.mirRecompiles++;
-			t.budget = calls * 8;
+			b.mirUngated = true;
+			t.budget = calls * 8 * (MirJit.lastExcess < 16 ? MirJit.lastExcess : 16);
 			return;
 		}
 		if (b.mirRecompiles >= MAX_RECOMPILES || !awaitsCallee(b)) {

@@ -129,6 +129,8 @@ class MirJit {
 
 	// (why the last prepare made no job: JitTrace)
 	public static var lastReject = "";
+	// (a calls reject's: how many times its bytecode its calls out cost, rounded up)
+	public static var lastExcess = 0;
 
 	static inline function rej(reason:String):Dynamic {
 		if (rejectLog.length < 30) rejectLog.push(reason);
@@ -5827,10 +5829,15 @@ class MirJit {
 		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
 		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
+		// (where MirTier runs it, a no only for now: compiled whatever they cost once it ran as often again as they cost,
+		// b.mirUngated, the interpreter costing more than they do; acorn 42k instructions a word to 21k)
 		// (a loop's calls as a body's: through SlotsJit's stubs, not mir_call)
 		if (loopCalls > 0 && !body && bodies) return prepare(b, stkAt, true);
-		if (bridged * CALL_WORDS + bridgedJs * JS_CALL_WORDS + steps * STEP_WORDS > code.length && !body)
+		var callCost = bridged * CALL_WORDS + bridgedJs * JS_CALL_WORDS + steps * STEP_WORDS;
+		if (callCost > code.length && !body && !b.mirUngated) {
+			lastExcess = Std.int((callCost + code.length - 1) / code.length);
 			return rej('${JitTrace.name(b)}:calls=${bridged}+${bridgedJs}js+${steps}steps');
+		}
 		b.mirRefEls = refEls;
 		b.mirUnboxAt = unboxAt;
 		// (a leaf: what a compiled caller enters and, where it bails, runs the call again from the interpreter: none that

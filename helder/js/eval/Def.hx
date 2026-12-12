@@ -374,6 +374,8 @@ class Code {
 	// (MirJit's deopt feedback: reads whose guess of number or ref bailed, guessed the other way when it recompiles)
 	public var mirFlips:Null<Array<Int>> = null;
 	public var mirRecompiles = 0;
+	// (MirTier's: compiled whatever its calls out cost, once it ran as often as the cost said)
+	public var mirUngated = false;
 	#if helder_op_counts
 	// (-D helder_op_counts: the bytecodes the interpreter ran of it, for jitdb)
 	public var opCount = 0.0;
