@@ -186,10 +186,11 @@ class ForIn {
 	public var i = 0;
 	// (an ordinary object's: no key is gone while it has this shape)
 	public var shape:Null<Shapes.Shape>;
-	public function new(obj:Dynamic, keys:Array<Dynamic>) {
+	public function new(obj:Dynamic, keys:Array<Dynamic>, ?plain:Shapes.Shape) {
 		this.obj = obj;
 		this.keys = keys;
-		shape = Std.isOfType(obj, JsObject) && Objects.forInPlain(obj) ? (obj : JsObject).shape : null;
+		// (a plain one's, checked by its maker: Run.forInPlain)
+		shape = plain != null ? plain : Std.isOfType(obj, JsObject) && Objects.forInPlain(obj) ? (obj : JsObject).shape : null;
 	}
 }
 
@@ -4466,7 +4467,8 @@ class Run {
 		if (obj.form != Form.PLAIN || obj.bits & JsObject.PROXY != 0 || s.layout != null || s.dict || !s.plain || s.indexed()) return false;
 		var p = obj.proto;
 		if (p != null && (p != Builtins.ObjectProto || Shapes.epoch != cleanForInEpoch && !checkCleanObjProtoForIn()) && !Objects.bareChain(p)) return false;
-		S[i] = new ForIn(obj, cast s.keys);
+		// (no key of a non-dictionary shape's object is gone while it keeps that shape: a delete makes another)
+		S[i] = new ForIn(obj, cast s.keys, s);
 		return true;
 	}
 
