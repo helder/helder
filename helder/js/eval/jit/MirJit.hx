@@ -1479,8 +1479,15 @@ class MirJit {
 					if (op != JsOp.get_array_el2) learn(comp, b, ELEM_SLOW - pc);
 					return;
 				}
+				// (read as a reference where the array holds unboxed numbers, or as a number where it holds references:
+				// ELEM_NUM - pc or pc, the read of that kind the next time; both seen, through Haxe where it may be)
 				var asRef = b.mirRefEls != null && b.mirRefEls.indexOf(pc) >= 0;
-				if (asRef != ((arr : JsArray).nums != null)) return;
+				var unboxed = Std.isOfType(arr, helder.js.TypedArrays.JsTypedArray) || (arr : JsArray).nums != null;
+				if (asRef != unboxed) return;
+				var want = asRef ? ELEM_NUM - pc : pc, other = asRef ? pc : ELEM_NUM - pc;
+				if (flipped(b, other) && op != JsOp.get_array_el2) want = ELEM_SLOW - pc;
+				learn(comp, b, want);
+				return;
 			case _:
 				return;
 		}
@@ -1601,6 +1608,9 @@ class MirJit {
 	static inline var AFTER_BOX = -(1 << 25);
 	// (an element read that found no array or typed array, a key on an object: ELEM_SLOW - pc, through Haxe the next time)
 	static inline var ELEM_SLOW = -(1 << 26);
+	// (an element read that found unboxed numbers where it was compiled for a reference: ELEM_NUM - pc, for a number
+	// the next time; pc itself the other way)
+	static inline var ELEM_NUM = -(1 << 27);
 	// (a join's stack slot k at pc that a bail found a reference that is no number going to, where the compile unboxed it:
 	// JOIN_BOX - (pc * 128 + k), a reference its numbers are boxed into the next time)
 	static inline var JOIN_BOX = -(1 << 28);
@@ -6108,7 +6118,8 @@ class MirJit {
 							idxF = readNum(lc + sp - 1);
 							wantRef = wantRefArrayEl(next, sp - 1);
 						}
-						if (flipped(b, p)) wantRef = !wantRef;
+						if (flipped(b, p)) wantRef = true;
+						else if (flipped(b, ELEM_NUM - p)) wantRef = false;
 						var kind = kindAt(op == JsOp.get_loc_array_el ? code[p + 1] : fromLoc(p, sp - 2));
 						// (an element returned as it is read: either kind, as the array holds it)
 						if (next < len && code[next] == JsOp.return_ && !isHeader[next] && op != JsOp.get_array_el2) {

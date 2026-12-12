@@ -101,3 +101,22 @@ var sp = new Array(10);
 for (var r = 0; r < 300; r++) put(sp, 7, o1);
 console.log("proto setter", seen, sp[7], 7 in sp);
 delete Array.prototype[7];
+
+// an element read first of numbers then of objects, its local taken for a number before: settles on references
+function OC() { this.elms = new Array(); }
+OC.prototype.remove = function (elm) {
+  var index = 0, skipped = 0;
+  for (var i = 0; i < this.elms.length; i++) {
+    var value = this.elms[i];
+    if (value != elm) { this.elms[index] = value; index++; } else { skipped++; }
+  }
+  for (var i = 0; i < skipped; i++) this.elms.pop();
+};
+var oct = 0;
+for (var r = 0; r < 3000; r++) {
+  var c = new OC(), objs = [];
+  for (var k = 0; k < 6; k++) { var o = r < 50 ? k * 1.5 : {k: k}; objs.push(o); c.elms.push(o); }
+  c.remove(objs[r % 6]);
+  oct += c.elms.length + (r < 50 ? c.elms[0] : c.elms[0].k);
+}
+console.log("settled", oct);
