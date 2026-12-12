@@ -161,7 +161,7 @@ class Json {
 			if (n > 1) o.s1 = open[base + 1];
 			if (n > 2) o.s2 = open[base + 2];
 			if (n > 3) o.s3 = open[base + 3];
-			if (n > JsObject.INLINE) o.slots = open.slice(base + JsObject.INLINE);
+			if (n > JsObject.INLINE) o.slots = JsObject.slotsOf(open, base + JsObject.INLINE);
 			if (shape != guess) {
 				if (recent.length >= RECENT) recent.pop();
 				recent.unshift(shape);
