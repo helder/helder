@@ -104,6 +104,30 @@ class Sites {
 		return fill(o, s, site);
 	}
 
+	// get's where a record of site's answers it without code (an own or inherited data property, or none): its value
+	// in Slots at dst, either kind; false where it has none or a getter would run
+	public static function quietGet(o:Dynamic, site:Site, dst:Int):Bool {
+		var s = shapeOf(o);
+		if (s == null) return false;
+		for (f in site.found) if (f.shape == s) {
+			var v:Dynamic = switch f.kind {
+				case Found.OWN | Found.SET: (o : JsObject).getSlot(f.slot);
+				case Found.PROTO if (f.epoch == Shapes.epoch && f.proto == protoOf(o, s)): f.holder.getSlot(f.slot);
+				case Found.ABSENT if (f.epoch == Shapes.epoch && f.proto == protoOf(o, s)): Lib.undef();
+				case _: return false;
+			}
+			if (helder.js.Kind.number(v)) {
+				helder.js.eval.Slots.tags[dst] = true;
+				helder.js.eval.Slots.nums[dst] = helder.js.Kind.float(v);
+			} else {
+				helder.js.eval.Slots.tags[dst] = false;
+				helder.js.eval.Slots.refs[dst] = v;
+			}
+			return true;
+		}
+		return false;
+	}
+
 	static function getter(acc:Accessor, receiver:Dynamic):Dynamic return acc.getter == null ? Lib.undef() : Lib.call0(acc.getter, receiver);
 
 	// (a site's reads and writes by shape; elements of different tags have one, without keys: theirs by prototype too.

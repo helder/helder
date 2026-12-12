@@ -25,3 +25,21 @@ for (let i = 0; i < 3000; i++) {
   }
 }
 console.log(out, str);
+// field reads that miss or hit the prototype, then a getter put on it; regexp exec, plain and not
+function refOf(p) { return p.ref; }
+function tagDefaults(t) { return t.defaultProps; }
+function firstMatch(re, s) { const m = re.exec(s); return m ? m.index + ":" + m[0] : "-"; }
+function viaDirect(re, s, p) { return firstMatch(re, s) + refOf(p) + tagDefaults("td"); }
+const plainRe = /["'&<>]/, globalRe = /a/g, stickyRe = /b/y;
+let acc = "";
+for (let i = 0; i < 4000; i++) {
+  const p = i & 1 ? { ref: i } : { key: 1 };
+  acc += viaDirect(plainRe, i % 3 ? "td" : "a<b", p).length;
+  if (i === 1500) Object.defineProperty(Object.prototype, "ref", { get() { return "G"; }, configurable: true });
+  if (i === 2000) String.prototype.defaultProps = "D";
+  if (i === 2500) { const odd = /x/; odd.lastIndex = { valueOf() { acc += "V"; return 0; } }; acc += firstMatch(odd, "xx"); }
+  if (i === 3000) acc += firstMatch(globalRe, "aaa") + firstMatch(globalRe, "aaa") + firstMatch(stickyRe, "ab") + globalRe.lastIndex;
+  if (i === 3500) { const own = /q/; own.exec = () => ({ index: 9, 0: "Z" }); acc += firstMatch(own, "q"); }
+}
+delete Object.prototype.ref; delete String.prototype.defaultProps;
+console.log(acc.length, acc.slice(-200));

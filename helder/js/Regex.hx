@@ -865,6 +865,17 @@ class Regex {
 	// (lastIndex as a RegExp of lastIndex alone has it, its slot, else read and written as a property)
 	static inline function getLastIndex(r:JsRegExp):Dynamic return r.shape == plain ? r.s0 : get(r, "lastIndex");
 
+	// a call of fn on t with a0 that is the built-in exec of a RegExp whose lastIndex is a number, of a flat string: its
+	// match (or null) in Slots at dst, as it runs no code; false where it is not one
+	public static function quietExec(fn:Dynamic, t:Dynamic, a0:Dynamic, dst:Int):Bool {
+		if (fn != execFn || !Std.isOfType(t, JsRegExp) || !Std.isOfType(a0, String)) return false;
+		var r:JsRegExp = t;
+		if (r.shape != plain || !Kind.number(r.s0)) return false;
+		helder.js.eval.Slots.tags[dst] = false;
+		helder.js.eval.Slots.refs[dst] = exec(r, a0);
+		return true;
+	}
+
 	static inline function setLastIndex(r:JsRegExp, v:Int):Void if (r.shape == plain) r.s0 = v; else put(r, "lastIndex", v);
 
 	// (r a RegExp of RegExp.prototype's, its own properties lastIndex alone,

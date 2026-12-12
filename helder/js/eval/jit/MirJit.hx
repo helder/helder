@@ -694,10 +694,19 @@ class MirJit {
 				case JsOp.for_in_start: Run.jitForInPlain(at - 1);
 				case JsOp.for_in_next: Run.jitForInNextQuiet(at);
 				case JsOp.get_loc_array_el: quietGetEl(cb, base, pc, at);
+				// (a field read a site's record answers: an own or inherited data property, or none)
+				case JsOp.get_field: quietGetField(cb, cb.code[pc], at - 1, at - 1);
+				case JsOp.get_loc_field: quietGetField(cb, cb.code[pc + 1], base + cb.code[pc], at);
 				case _: false;
 			}
 			case _: false;
 		}
+	}
+
+	static function quietGetField(cb:Code, ci:Int, from:Int, dst:Int):Bool {
+		var site:Dynamic = cb.consts[ci];
+		if (!Std.isOfType(site, Sites.Site) || Slots.tags[from]) return false;
+		return Sites.quietGet(Slots.refs[from], site, dst);
 	}
 
 	static function quietPutField(cb:Code, i:Int, pc:Int):Bool {
@@ -963,7 +972,7 @@ class MirJit {
 		if (JitStats.detail) {
 			var callee:Dynamic = kind <= 2 ? Slots.refs[base + argStart - 1] : null;
 			JitStats.count("mir_call", kind <= 2 ? (Std.isOfType(callee, JsFunction) ? callLabel(callee) : "call ?")
-				: kind == 5 ? JitTrace.opName(f.c.code.code[pc - 1]) + (argc == JsOp.put_field && Std.isOfType(f.c.code.consts[f.c.code.code[pc]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc]] : Sites.Site).key : "") : 'kind $kind');
+				: kind == 5 ? JitTrace.opName(f.c.code.code[pc - 1]) + ((argc == JsOp.put_field || argc == JsOp.get_field) && Std.isOfType(f.c.code.consts[f.c.code.code[pc]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc]] : Sites.Site).key : argc == JsOp.get_loc_field && Std.isOfType(f.c.code.consts[f.c.code.code[pc + 1]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc + 1]] : Sites.Site).key + " in " + JitTrace.name(f.c.code) : "") : 'kind $kind');
 		}
 		if (kind <= 1 && Run.jitCallFrameless(argc, base + argStart, kind == 1)) {}
 		else if (kind == 2) Run.jitSlotsCallCtor(f, argc, base + argStart, pc)

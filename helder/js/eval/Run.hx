@@ -4543,6 +4543,8 @@ class Run {
 		var tags = Slots.tags, stack = Slots.refs;
 		if (tags[argStart - 1] || !Std.isOfType(stack[argStart - 1], JsFunction)) return false;
 		var id = (stack[argStart - 1] : JsFunction).fast;
+		if (id == 0 && isMethod && argc >= 1 && !tags[argStart - 2] && !tags[argStart])
+			return helder.js.Regex.quietExec(stack[argStart - 1], stack[argStart - 2], stack[argStart], argStart - 2);
 		switch id {
 			case CALL:
 				if (!isMethod || argc != 2 || tags[argStart - 2] || !Std.isOfType(stack[argStart - 2], JsFunction)
