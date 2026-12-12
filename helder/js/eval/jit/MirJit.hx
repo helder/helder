@@ -3195,7 +3195,15 @@ class MirJit {
 							v = ub.val;
 							ci32 = -1;
 						} else if (!curIsRef[lc + sp] && locTy[s] == TY_REF) {
-							return rej('${JitTrace.name(b)}:put_loc_ty');
+							// (a number into a local that holds references: boxed, as the interpreter's slot would hold it)
+							if (JitRt.youngTlsPtr.isNull()) return rej('${JitTrace.name(b)}:put_loc_ty');
+							// (no room in the young space: the op again in the interpreter, which allocates it; before any effect, an
+							// atomic bail, its status YOUNG_FULL not a failed guess)
+							var young = makeBail(p, sp + 1, -1, true);
+							var bx = boxF64(curB, v, young == atomicBail(p) ? youngFullBail() : young);
+							curB = bx.blk;
+							v = bx.val;
+							ci32 = -1;
 						}
 						writeVar(s, v, locTy[s] == TY_REF);
 						curI32[s] = ci32;
@@ -3209,7 +3217,15 @@ class MirJit {
 							v = ub.val;
 							ci32 = -1;
 						} else if (!curIsRef[lc + sp - 1] && locTy[s] == TY_REF) {
-							return rej('${JitTrace.name(b)}:set_loc_ty');
+							// (a number into a local that holds references: boxed, as the interpreter's slot would hold it)
+							if (JitRt.youngTlsPtr.isNull()) return rej('${JitTrace.name(b)}:set_loc_ty');
+							// (no room in the young space: the op again in the interpreter, which allocates it; before any effect, an
+							// atomic bail, its status YOUNG_FULL not a failed guess)
+							var young = makeBail(p, sp, -1, true);
+							var bx = boxF64(curB, v, young == atomicBail(p) ? youngFullBail() : young);
+							curB = bx.blk;
+							v = bx.val;
+							ci32 = -1;
 						}
 						writeVar(s, v, locTy[s] == TY_REF);
 						curI32[s] = ci32;
@@ -4311,7 +4327,7 @@ class MirJit {
 								curB = idOk;
 
 								var subOff = lc + sp;
-								var bRefsP = load(curB, I64, pCtx.id, CTX_BAIL_REFS, 8, Opt.MConst);
+								var bRefsP = ctxLoad(curB, CTX_BAIL_REFS);
 								var subRefs = bin(curB, Add, I64, bRefsP, i64Const(curB, subOff * 8));
 								var subNums = bin(curB, Add, I64, pNums.id, i64Const(curB, subOff * 8));
 								var subTags = bin(curB, Add, I64, pTags.id, i64Const(curB, subOff));
