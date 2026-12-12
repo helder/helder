@@ -1414,6 +1414,10 @@ class MirJit {
 			// (a branch's way the compile left out, taken: compiled the next time)
 			case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 			case JsOp.get_field | JsOp.get_field2:
+				numGone(f, b, pc, sp, op);
+			case JsOp.get_loc_field | JsOp.get_this_field:
+				if (numGone(f, b, pc, sp, op)) comp.flipped = true;
+				return;
 			// (a local taken for a number that is put a ref: one the next time)
 			case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
 				var s = b.code[pc + 1], flips = b.mirFlips ?? [];
@@ -1445,6 +1449,27 @@ class MirJit {
 				return;
 		}
 		learn(comp, b, pc);
+	}
+
+	// (a field read compiled for a number, as its site found the slot the first time it saw the shape, that holds no
+	// number now: the site's record of it says so, a ref's read the next time; true when that changed it)
+	static function numGone(f:Frame, b:Code, pc:Int, sp:Int, op:Int):Bool {
+		var code = b.code, ci = op == JsOp.get_loc_field ? code[pc + 2] : code[pc + 1];
+		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
+		if (!Std.isOfType(c, Sites.Site)) return false;
+		var o:Dynamic = switch op {
+			case JsOp.get_loc_field: SlotsJit.boxSlot(f, code[pc + 1]);
+			case JsOp.get_this_field: f.self;
+			case _: sp >= 1 && !Slots.tags[f.base + b.localCount + sp - 1] ? f.S[f.base + b.localCount + sp - 1] : null;
+		}
+		if (!Std.isOfType(o, JsObject)) return false;
+		var obj:JsObject = o, changed = false;
+		for (fd in (c : Sites.Site).found)
+			if (fd.hasNum && fd.shape == obj.shape && fd.slot < obj.shape.size() && !helder.js.Kind.number(obj.getSlot(fd.slot))) {
+				fd.hasNum = false;
+				changed = true;
+			}
+		return changed;
 	}
 
 	// (a bail where the block ends, at the jump or the join it falls into, that unboxed what its joins take: those
@@ -1518,6 +1543,9 @@ class MirJit {
 	static inline var YOUNG = 1 << 29;
 	// (flip's mark of a local a put found a ref in: LOCAL_REF - its index, below any -1 - pc)
 	static inline var LOCAL_REF = -(1 << 24);
+	// (a value after an op that bailed both ways, a number where the compile took a ref and a ref where the next took a
+	// number: AFTER_BOX - the pc after it, a reference with its numbers boxed the next time)
+	static inline var AFTER_BOX = -(1 << 25);
 	// (an element read that found no array or typed array, a key on an object: ELEM_SLOW - pc, through Haxe the next time)
 	static inline var ELEM_SLOW = -(1 << 26);
 	// (a join's stack slot k at pc that a bail found a reference that is no number going to, where the compile unboxed it:
@@ -1583,7 +1611,10 @@ class MirJit {
 	// next time; a put_field's value a number)
 	static function flipAfter(comp:Null<MirCompiled>, b:Code, pc:Int):Void {
 		var flips = b.mirFlips ?? [];
-		if (flips.indexOf(-1 - pc) >= 0) return;
+		if (flips.indexOf(-1 - pc) >= 0) {
+			learn(comp, b, AFTER_BOX - pc);
+			return;
+		}
 		b.mirFlips = flips.concat([-1 - pc]);
 		if (comp != null) comp.flipped = true;
 	}
@@ -2596,7 +2627,8 @@ class MirJit {
 		// (an op's result as a reference, as what comes next takes it, the other where a bail found it the other: a join's
 		// as the join holds it, which such a bail made a reference)
 		function wantRefAfter(nextPc:Int, spAfter:Int, curIsRefVec:Vector<Bool>):Bool
-			return nextPc < len && isHeader[nextPc] && spAfter >= 1 ? stkRef(nextPc, spAfter - 1) : wantRefNext(nextPc, spAfter, curIsRefVec) != flipped(b, -1 - nextPc);
+			return nextPc < len && isHeader[nextPc] && spAfter >= 1 ? stkRef(nextPc, spAfter - 1)
+				: flipped(b, AFTER_BOX - nextPc) || wantRefNext(nextPc, spAfter, curIsRefVec) != flipped(b, -1 - nextPc);
 
 		// Build MFunc: fn(refs:I64, nums:I64, tags:I64, numConsts:I64, ctx:I64) -> I64
 		var mf = new MFunc("js_mir_" + compiledCount);
@@ -3039,16 +3071,24 @@ class MirJit {
 				br(curB, cmp(curB, CNe, special(curB, a), i32Const(curB, 0)), same, loadA);
 				var tfA = flags(loadA, a);
 				br(loadA, cmp(loadA, CNe, bin(loadA, And, I32, tfA, i32Const(loadA, JitRt.TF_JSOBJ)), i32Const(loadA, 0)), same, strA);
-				// (else a boxed number or a rope: against null, undefined or a boolean not the same, else a bail)
-				var otherA = mf.newBlock();
+				// (else a boxed number or a rope: against null, undefined or a boolean not the same; a boxed number against
+				// another its value, against a string or an object not the same; else a bail)
+				var otherA = mf.newBlock(), fltA = mf.newBlock(), fltB = mf.newBlock(), fltAB = mf.newBlock(), fltObj = mf.newBlock(), ropeA = mf.newBlock();
 				br(strA, cmp(strA, CNe, bin(strA, And, I32, tfA, i32Const(strA, JitRt.TF_STR)), i32Const(strA, 0)), loadB, otherA);
-				br(otherA, cmp(otherA, CNe, special(otherA, bv), i32Const(otherA, 0)), notSame, bail);
+				br(otherA, cmp(otherA, CEq, load(otherA, I32, a, -8, 2, Opt.MConst), i32Const(otherA, Types.T_BOXFLOAT)), fltA, ropeA);
+				br(ropeA, cmp(ropeA, CNe, special(ropeA, bv), i32Const(ropeA, 0)), notSame, bail);
+				br(fltA, cmp(fltA, CNe, special(fltA, bv), i32Const(fltA, 0)), notSame, fltB);
+				br(fltB, cmp(fltB, CEq, load(fltB, I32, bv, -8, 2, Opt.MConst), i32Const(fltB, Types.T_BOXFLOAT)), fltAB, fltObj);
+				br(fltObj, cmp(fltObj, CNe, bin(fltObj, And, I32, flags(fltObj, bv), i32Const(fltObj, JitRt.TF_JSOBJ | JitRt.TF_STR)), i32Const(fltObj, 0)), notSame, bail);
+				var fltRes = cmp(fltAB, FEq, load(fltAB, F64, a, 0, 8, Opt.MConst), load(fltAB, F64, bv, 0, 8, Opt.MConst));
 				// (a string's against null, undefined, a boolean or an object: not the same)
 				br(loadB, cmp(loadB, CNe, special(loadB, bv), i32Const(loadB, 0)), notSame, strB);
 				var tfB = flags(strB, bv);
 				var strB2 = mf.newBlock();
 				br(strB, cmp(strB, CNe, bin(strB, And, I32, tfB, i32Const(strB, JitRt.TF_JSOBJ)), i32Const(strB, 0)), notSame, strB2);
-				br(strB2, cmp(strB2, CNe, bin(strB2, And, I32, tfB, i32Const(strB2, JitRt.TF_STR)), i32Const(strB2, 0)), strs, bail);
+				var strFlt = mf.newBlock();
+				br(strB2, cmp(strB2, CNe, bin(strB2, And, I32, tfB, i32Const(strB2, JitRt.TF_STR)), i32Const(strB2, 0)), strs, strFlt);
+				br(strFlt, cmp(strFlt, CEq, load(strFlt, I32, bv, -8, 2, Opt.MConst), i32Const(strFlt, Types.T_BOXFLOAT)), notSame, bail);
 				// (two flat strings: the same one, or of other lengths, known here; a switch's cases mostly are)
 				var lenChk = mf.newBlock(), units = mf.newBlock(), samePtr = mf.newBlock();
 				br(strs, cmp(strs, CEq, a, bv), samePtr, lenChk);
@@ -3066,8 +3106,9 @@ class MirJit {
 				jmp(notSame, join);
 				jmp(units, join);
 				jmp(samePtr, join);
+				jmp(fltAB, join);
 				var phi = emit(join, Phi, I32);
-				phi.args = Vector.fromArrayCopy([sameRes, zero, strRes, one]);
+				phi.args = Vector.fromArrayCopy([sameRes, zero, strRes, one, fltRes]);
 				curB = join;
 				return phi.id;
 			}
@@ -3145,6 +3186,33 @@ class MirJit {
 				var enc = -(0x40000000 | (resumeSp >= 0 ? AFTER : 0) | (young ? YOUNG : 0) | (bailPc << 8) | encSp);
 				ret(bb, i64Const(bb, enc));
 				return bb;
+			}
+
+			// (a step's value in its slot, its tag saying its kind: the kind wanted, a bail after the op (to nextPc, the
+			// stack from bailSp to resumeSp) where it is the other; one that bailed both ways there (AFTER_BOX), a
+			// reference, a number boxed into one)
+			function takeOut(slot:Int, refsP:Int, wantR:Bool, nextPc:Int, bailSp:Int, resumeSp:Int):Void {
+				var tag = load(curB, I32, pTags.id, slot, 1, Opt.MFrame);
+				if (flipped(b, AFTER_BOX - nextPc) && !JitRt.youngTlsPtr.isNull()) {
+					var refB = mf.newBlock(), numB = mf.newBlock(), join = mf.newBlock();
+					br(curB, cmp(curB, CEq, tag, i32Const(curB, 0)), refB, numB);
+					var r = load(refB, I64, refsP, slot * 8, 8, Opt.MFrame);
+					jmp(refB, join);
+					// (no room in the young space: on in the interpreter after the op, its value in the slot)
+					var young = makeBail(nextPc, bailSp, resumeSp, true);
+					var bx = boxF64(numB, load(numB, F64, pNums.id, slot * 8, 8, Opt.MFrame), young == atomicBail(nextPc, true) ? youngFullBail() : young);
+					jmp(bx.blk, join);
+					var phi = emit(join, Phi, I64);
+					phi.args = Vector.fromArrayCopy([r, bx.val]);
+					curB = join;
+					writeVar(slot, phi.id, true);
+					return;
+				}
+				var ok = mf.newBlock();
+				br(curB, cmp(curB, wantR ? CEq : CNe, tag, i32Const(curB, 0)), ok, makeBail(nextPc, bailSp, resumeSp));
+				curB = ok;
+				if (wantR) writeVar(slot, load(curB, I64, refsP, slot * 8, 8, Opt.MFrame), true);
+				else writeVar(slot, load(curB, F64, pNums.id, slot * 8, 8, Opt.MFrame), false);
 			}
 
 			// (a flat string: T_STRING1's bytes or T_STRING's units, its length at +0 and its units at +4)
@@ -4008,19 +4076,7 @@ class MirJit {
 							var bRefsP2 = emitMirStep(JsOp.add, p, lc + sp, lc + sp - 2);
 							sp--;
 							var outSlot = lc + sp - 1;
-							var wantR = wantRefAfter(next, sp, curIsRef);
-							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
-							var outOk = mf.newBlock();
-							var bailAfter = makeBail(next, sp - 1, sp);
-							if (wantR) {
-								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
-								curB = outOk;
-								writeVar(outSlot, load(curB, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame), true);
-							} else {
-								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
-								curB = outOk;
-								writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
-							}
+							takeOut(outSlot, bRefsP2, wantRefAfter(next, sp, curIsRef), next, sp - 1, sp);
 						} else {
 							var a = readVar(lc + sp - 2), bv = readVar(lc + sp - 1);
 							sp--;
@@ -4476,11 +4532,7 @@ class MirJit {
 							// (its value of the kind its tag says, a bail after it where it is the other: a number's reference
 							// slot holds whatever was there before)
 							var wantR = stub || wantRefAfter(next, sp + 1, curIsRef);
-							var outOk = mf.newBlock(), outTag = load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame), at = (lc + sp) * 8;
-							br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp, sp + 1));
-							curB = outOk;
-							if (wantR) writeVar(lc + sp, load(curB, I64, bRefsP2, at, 8, Opt.MFrame), true);
-							else writeVar(lc + sp, load(curB, F64, pNums.id, at, 8, Opt.MFrame), false);
+							takeOut(lc + sp, bRefsP2, wantR, next, sp, sp + 1);
 							sp++;
 						}
 						if (b.consts != null && ci >= 0 && ci < b.consts.length && Std.isOfType(b.consts[ci], Sites.Site)) {
@@ -5496,18 +5548,8 @@ class MirJit {
 							terminated = true;
 						} else {
 						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefAfter(next, sp, curIsRef);
-						var retOk = mf.newBlock();
-						// On tag mismatch after call, resume cleanly at `next` (result is ALREADY in Slots[dstSlot]!)
-						var bailAfter = makeBail(next, retSp, retSp + 1);
-						if (wantRetRef) {
-							br(curB, cmp(curB, CEq, retTag, i32Const(curB, 0)), retOk, bailAfter);
-							curB = retOk;
-							writeVar(dstSlot, load(curB, I64, bRefsP2, dstSlot * 8, 8, Opt.MFrame), true);
-						} else {
-							br(curB, cmp(curB, CNe, retTag, i32Const(curB, 0)), retOk, bailAfter);
-							curB = retOk;
-							writeVar(dstSlot, load(curB, F64, pNums.id, dstSlot * 8, 8, Opt.MFrame), false);
-						}
+						// (the result already in its slot: a bail after the call where it is the other kind)
+						takeOut(dstSlot, bRefsP2, wantRetRef, next, retSp, retSp + 1);
 						}
 						}
 					case JsOp.get_loc_field | JsOp.get_this_field:
@@ -5524,19 +5566,7 @@ class MirJit {
 						} else if (!siteShapes.exists(ci) && !siteDom.exists(ci)) {
 							var liveTotal = lc + sp;
 							var bRefsP2 = emitMirStep(op, p, liveTotal, liveTotal);
-							var wantR = wantRefAfter(next, sp + 1, curIsRef);
-							var outTag = load(curB, I32, pTags.id, liveTotal, 1, Opt.MFrame);
-							var outOk = mf.newBlock();
-							var bailAfter = makeBail(next, sp, sp + 1);
-							if (wantR) {
-								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
-								curB = outOk;
-								writeVar(liveTotal, load(curB, I64, bRefsP2, liveTotal * 8, 8, Opt.MFrame), true);
-							} else {
-								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
-								curB = outOk;
-								writeVar(liveTotal, load(curB, F64, pNums.id, liveTotal * 8, 8, Opt.MFrame), false);
-							}
+							takeOut(liveTotal, bRefsP2, wantRefAfter(next, sp + 1, curIsRef), next, sp, sp + 1);
 							sp++;
 						} else {
 							var bail = makeBail(p, sp);
@@ -5789,12 +5819,7 @@ class MirJit {
 							if (wantR) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true)
 							else writeVar(s, load(curB, F64, pNums.id, s * 8, 8, Opt.MFrame), false);
 						}
-						var wantR = flipped(b, -1 - next), outOk = mf.newBlock();
-						var outTag = load(curB, I32, pTags.id, valAt, 1, Opt.MFrame);
-						br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp - 1, sp));
-						curB = outOk;
-						if (wantR) writeVar(valAt, load(curB, I64, bRefsP2, valAt * 8, 8, Opt.MFrame), true);
-						else writeVar(valAt, load(curB, F64, pNums.id, valAt * 8, 8, Opt.MFrame), false);
+						takeOut(valAt, bRefsP2, flipped(b, -1 - next), next, sp - 1, sp);
 					case JsOp.get_length | JsOp.get_loc_length:
 						var bail = makeBail(p, sp);
 						var arrV = op == JsOp.get_loc_length ? readVar(code[p + 1]) : readVar(lc + sp - 1);
@@ -5835,12 +5860,7 @@ class MirJit {
 							if (wantR) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true)
 							else writeVar(s, load(curB, F64, pNums.id, s * 8, 8, Opt.MFrame), false);
 						}
-						var wantR = !flipped(b, -1 - next), outOk = mf.newBlock();
-						var outTag = load(curB, I32, pTags.id, valAt, 1, Opt.MFrame);
-						br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp - 1, sp));
-						curB = outOk;
-						if (wantR) writeVar(valAt, load(curB, I64, bRefsP2, valAt * 8, 8, Opt.MFrame), true);
-						else writeVar(valAt, load(curB, F64, pNums.id, valAt * 8, 8, Opt.MFrame), false);
+						takeOut(valAt, bRefsP2, !flipped(b, -1 - next), next, sp - 1, sp);
 					case JsOp.get_array_el | JsOp.get_loc_array_el | JsOp.get_array_el2:
 						var bail = makeBail(p, sp);
 						var arrV:Int, idxF:Int, wantRef:Bool;
