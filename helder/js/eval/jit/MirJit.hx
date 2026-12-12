@@ -4153,6 +4153,25 @@ class MirJit {
 								curB = join;
 								resC = phi.id;
 							}
+						} else if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq) && (typeofVals.exists(a) && constStrs.exists(bv) || typeofVals.exists(bv) && constStrs.exists(a))) {
+							// (typeof x === "name", as cmp_jump's: by the answer's address)
+							var t = typeofVals.exists(a) ? a : bv, k = helder.js.Seed.TYPEOF.indexOf(constStrs.get(t == a ? bv : a));
+							if (k < 0) resC = i32Const(curB, op == JsOp.strict_eq ? 0 : 1)
+							else {
+								var at = litAddr(helder.js.Seed.TYPEOF[k]);
+								resC = cmp(curB, op == JsOp.strict_eq ? CEq : CNe, t, i64Const2(curB, at.toInt(), (at >>> 32).toInt()));
+							}
+						} else if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq) && (constStrs.exists(a) || constStrs.exists(bv))) {
+							// (=== against a string constant, as cmp_jump's: strConstSame's ways joined)
+							var eq = mf.newBlock(), ne = mf.newBlock(), join = mf.newBlock();
+							if (constStrs.exists(bv)) strConstSame(a, bv, eq, ne, bail) else strConstSame(bv, a, eq, ne, bail);
+							var one = i32Const(eq, op == JsOp.strict_eq ? 1 : 0), zero = i32Const(ne, op == JsOp.strict_eq ? 0 : 1);
+							jmp(eq, join);
+							jmp(ne, join);
+							var phi = emit(join, Phi, I32);
+							phi.args = Vector.fromArrayCopy([one, zero]);
+							curB = join;
+							resC = phi.id;
 						} else if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq)) {
 							var same = refSame(a, bv, bail);
 							resC = op == JsOp.strict_eq ? same : cmp(curB, CEq, same, i32Const(curB, 0));
