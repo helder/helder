@@ -9,6 +9,11 @@ import helder.js.Strings.*;
 import helder.js.Collections.*;
 import helder.js.Globals.*;
 import helder.core.async.Errors;
+#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+import hxmc.I64;
+import hxmc.rt.Str;
+import hxmc.unsafe.LibC;
+#end
 
 // Array's built-ins: Array and its prototype, and the array-likes its generic methods take.
 @:access(helder.js.Builtins)
@@ -984,10 +989,17 @@ class Arrays {
 		var b = new StringBuf();
 		var i:Float = 0;
 		if (cycle.indexOf(o) >= 0) return "";
-		cycle.push(o);
 		// (an array without own properties' elements read as they are, a hole
 		// or one past them by get: a property of its shape is an accessor's)
 		var a:JsArray = Std.isOfType(o, JsArray) && (o : JsArray).shape == Shapes.array ? o : null;
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		// (one of strings, undefined and null: no code runs, none of it joined again)
+		if (a != null && !locale && a.nums == null && n == a.items.length) {
+			var s = joinFlat(a.items, a.items.length, sep);
+			if (s != null) return s;
+		}
+		#end
+		cycle.push(o);
 		try {
 			while (i < n) {
 				if (i > 0) b.add(sep);
@@ -1006,6 +1018,47 @@ class Arrays {
 		return b.toString();
 	}
 	static var cycle:Array<Dynamic> = [];
+
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	// (a list of strings, undefined and null joined by sep: their length summed, the string made that long once and each
+	// copied in; null where one is anything else, which runs code or is a hole)
+	static function joinFlat(items:Array<Dynamic>, n:Int, sep:String):Null<String> {
+		var total = 0.0, wide = !Str.isOne(sep);
+		for (i in 0...n) {
+			var v:Dynamic = items[i];
+			if (Kind.string(v)) {
+				var s:String = v;
+				total += s.length;
+				if (!Str.isOne(s)) wide = true;
+			} else if (v != null && !same(v, undef())) return null;
+		}
+		if (n > 1) total += (n - 1) * sep.length;
+		if (total > Strings.MAX_LENGTH) error("RangeError", "Invalid string length");
+		var out = wide ? Str.make2(Std.int(total)) : Str.make1(Std.int(total));
+		var off = 0, sl = sep.length;
+		for (i in 0...n) {
+			if (i > 0 && sl > 0) off = copyAt(out, off, sep, wide);
+			var v:Dynamic = items[i];
+			if (Kind.string(v)) off = copyAt(out, off, v, wide);
+		}
+		return out;
+	}
+
+	// (s written into out at off, out two bytes a unit where wide; no allocation, the units' addresses taken here: the
+	// offset after it)
+	@:hxmc.unsafe(gc) static function copyAt(out:String, off:Int, s:String, wide:Bool):Int {
+		var k = s.length;
+		if (k == 0) return off;
+		var dst = Str.unitsAddr(out), src = Str.unitsAddr(s);
+		if (!wide) LibC.memcpy(dst.add(off), src, (k : I64));
+		else if (!Str.isOne(s)) LibC.memcpy(dst.add(off << 1), src, ((k << 1) : I64));
+		else {
+			var d = dst.add(off << 1);
+			for (j in 0...k) hxmc.unsafe.Mem.setU16At(d, 0, j, hxmc.unsafe.Mem.getU8At(src, 0, j));
+		}
+		return off + k;
+	}
+	#end
 	static function flatten(out:JsObject, plain:Bool, to:Float, v:Dynamic, depth:Float):Float {
 		if (depth > 0 && Exotics.isArray(v)) {
 			var n = lengthOf(v);

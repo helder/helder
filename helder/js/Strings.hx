@@ -16,6 +16,9 @@ import helder.js.Globals.*;
 @:access(helder.js.Collections)
 @:access(helder.js.Globals)
 class Strings {
+	// (the longest string: a longer one a RangeError)
+	public static inline var MAX_LENGTH = 536870888;
+
 	// String
 	static function thisString(t:Dynamic):String {
 		if (Std.isOfType(t, String)) return t;
@@ -133,7 +136,7 @@ class Strings {
 			var first = a0;
 			var count = toIntegerOrInfinity(first);
 			if (count < 0 || !Math.isFinite(count)) error("RangeError", "Invalid count value: " + Seed.text(first));
-			if (count * s.length > 536870888) error("RangeError", "Invalid string length");
+			if (count * s.length > MAX_LENGTH) error("RangeError", "Invalid string length");
 			// (nothing to repeat: not 2^31 empty appends)
 			if (s.length == 0 || count == 0) return "";
 			var b = new StringBuf();
@@ -202,7 +205,7 @@ class Strings {
 		var target = toIntegerOrInfinity(first);
 		var fill = Lib.same(second, undef()) ? " " : Seed.text(second);
 		if (target <= n || fill == "") return s;
-		if (target > 536870888) error("RangeError", "Invalid string length");
+		if (target > MAX_LENGTH) error("RangeError", "Invalid string length");
 		var needed = Std.int(target - n);
 		var padding = new StringBuf();
 		if (fill.length == 1) for (_ in 0...needed) padding.addChar(StringTools.fastCodeAt(fill, 0));
