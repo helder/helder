@@ -815,7 +815,9 @@ class Regex {
 	public static function execCaps(r:JsRegExp, s:String):Null<Array<Int>> {
 		var c = r.compiled, bits = c.bits;
 		var moves = bits & (GLOBAL | STICKY) != 0, sticky = bits & STICKY != 0, unicode = bits & UNICODE != 0;
-		var lastIndex = toLength(getLastIndex(r));
+		// (lastIndex read as the spec reads it, and ToLength'd where it may run code: a number's is only needed where it moves)
+		var li:Dynamic = getLastIndex(r);
+		var lastIndex = moves || !Kind.number(li) ? toLength(li) : 0.0;
 		if (!moves) lastIndex = 0;
 		var caps:Array<Int> = null;
 		if (lastIndex <= s.length) {
@@ -847,7 +849,9 @@ class Regex {
 	static function execFast(r:JsRegExp, s:String):Bool {
 		var c = r.compiled, bits = c.bits;
 		var moves = bits & (GLOBAL | STICKY) != 0, sticky = bits & STICKY != 0, unicode = bits & UNICODE != 0;
-		var lastIndex = toLength(getLastIndex(r));
+		// (lastIndex read as the spec reads it, and ToLength'd where it may run code: a number's is only needed where it moves)
+		var li:Dynamic = getLastIndex(r);
+		var lastIndex = moves || !Kind.number(li) ? toLength(li) : 0.0;
 		if (!moves) lastIndex = 0;
 		var ms = -1, me = -1;
 		if (lastIndex <= s.length) {
@@ -1061,9 +1065,9 @@ class Regex {
 		for (f in flags) Builtins.getter(p, f[0], t -> same(t, p) ? undef() : (thisRegExp(t, f[0]).flags.indexOf(f[1]) >= 0 : Dynamic));
 		Builtins.getter(p, "flags", t -> [for (f in flags) if (Seed.truth(get(thisObject(t, "flags"), f[0]))) f[1]].join(""));
 		flagsOf = p.getOwn("flags");
-		method("test", 1, (t, a) -> {
+		Builtins.fixed(p, "test", 1, (t, a0:Dynamic, _, _) -> {
 			thisObject(t, "test");
-			var s = Seed.text(arg(a, 0));
+			var s = Seed.text(a0);
 			return pristine(t) ? execFast(t, s) : regExpExec(t, s) != null;
 		});
 		method("toString", 0, (t, _) -> "/" + Seed.text(get(thisObject(t, "toString"), "source")) + "/" + Seed.text(get(t, "flags")));
