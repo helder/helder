@@ -196,8 +196,8 @@ class MirJit {
 	// (the realm's Object.prototype and the shape of its {}: what a leaf's object literal starts from)
 	static inline var CTX_OBJECT_PROTO = 200;
 	static inline var CTX_SHAPE_OBJECT = 208;
-	// (a direct call's callee without a Frame: its function, 1 while it has none (0 run's, whose Frame is ctxFrames'),
-	// and where its slots start)
+	// (a direct call's callee: its function, 1 while it has no Frame, 2 once a call out made it one (ctxFrames', kept
+	// until it returns, its caller taking it off: mir_dnl_leave), 0 run's; and where its slots start)
 	static inline var CTX_FN = 216;
 	static inline var CTX_STATE = 224;
 	static inline var CTX_REFS_AT = 232;
@@ -511,15 +511,20 @@ class MirJit {
 	@:keep @:hxmc.export("mir_native")
 	static function mirNative(ctx:Ptr, argc:Int, argStart:Int, pc:Int, kind:Int):Int {
 		var d = ctxDepth(ctx);
-		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) return 1;
+		// (a direct call's code with no Frame: mir_call, which makes them, as what a collection moves is read back from them)
+		var st = d > 0 ? Mem.getI64(ctx, CTX_STATE) : (0 : I64);
+		if (st == (1 : I64)) return 1;
 		var f = d >= 0 ? ctxFrames[d] : curFrame;
 		var base = f.base;
 		f.pc = pc;
 		f.sp = base + argStart - 1 - kind;
 		untagNums(f, base + argStart, base + argStart + argc);
+		var gc = Mem.getI32(symGcCount, 0);
 		if (!Run.jitCallFrameless(argc, base + argStart, kind == 1)) return 1;
-		// (one that allocated, where a collection moved what the context holds)
-		if (Mem.getI32(symGcCount, 0) != Mem.getI32(ctx, CTX_GC)) refreshCtx(ctx, f);
+		// (one that allocated, where a collection moved what the contexts hold)
+		if (Mem.getI32(symGcCount, 0) != gc) {
+			if (st == (0 : I64)) refreshCtx(ctx, f) else refreshChain(ctx, d);
+		}
 		return 0;
 	}
 
@@ -598,15 +603,17 @@ class MirJit {
 
 	// The Frame of the code at context d, made for a direct call's code that has none (and for its callers', that have
 	// none either), on top of Run's: what a call out of it or its bail takes. Each made reads its context before any is
-	// made, which allocates.
+	// made, which allocates. Each is kept (state 2) for the call outs after, until its caller takes it off as it returns.
 	static function chainFrame(ctx:Ptr, d:Int):Frame {
-		if (d <= 0 || Mem.getI64(ctx, CTX_STATE) == (0 : I64)) return ctxFrames[d];
+		var st = Mem.getI64(ctx, CTX_STATE);
+		if (d <= 0 || st != (1 : I64)) return ctxFrames[d];
 		var fn:JsFunction = Mem.obj(Mem.getPtr(ctx, CTX_FN));
 		var self:Dynamic = Mem.obj(Mem.getPtr(ctx, CTX_SELF));
 		var base = refsAt(ctx);
 		var caller = chainFrame(ctx.add(-CTX_STRIDE), d - 1);
 		var f = Run.jitFrameAt(fn, fn.code, base, self, caller);
 		ctxFrames[d] = f;
+		Mem.setI64(ctx, CTX_STATE, (2 : I64));
 		return f;
 	}
 
@@ -628,10 +635,12 @@ class MirJit {
 		if (d >= 0) refreshCtx(ctx, ctxFrames[d]);
 	}
 
-	// mir_call from a direct call's code without a Frame: the op on one made for it, taken off again after
+	// mir_call from a direct call's code: the op on the Frame made for it (or made before), kept after
 	static function framelessCall(ctx:Ptr, d:Int, argc:Int, argStart:Int, pc:Int, kind:Int):Int {
-		var rd = Run.jitDepth(), rt = Run.jitTop(), md = mirDepth;
+		var md = mirDepth;
 		var f = chainFrame(ctx, d);
+		// (its Frames kept: the op's own taken off)
+		var rd = Run.jitDepth(), rt = Run.jitTop();
 		var act = Run.jitActive(f.depth);
 		mirDepth = d + 1;
 		var st = 0;
@@ -646,13 +655,21 @@ class MirJit {
 		return st;
 	}
 
+	// A direct call's callee that a call out made a Frame for (state 2), returned: its Frame taken off
+	@:keep @:hxmc.export("mir_dnl_leave")
+	static function dnlLeave(ctx:Ptr):Void {
+		var f = ctxFrames[ctxDepth(ctx)];
+		Run.jitLeave(f.depth, f.savedTop);
+		Mem.setI64(ctx, CTX_STATE, (1 : I64));
+	}
+
 	// A direct call's callee (dnlCallees[idx], at context ctx) that bailed: the rest of it, or all of it where it bailed
 	// before any effect, run by the interpreter on a Frame made for it. Its status as the callee's own: 0 its number
 	// in its slot 0, 1 undefined, 2 null, more a reference, -2 thrown.
 	@:keep @:hxmc.export("mir_dnl_bail")
 	static function dnlBail(ctx:Ptr, status:I64, idx:Int):I64 {
 		var comp = dnlCallees[idx], d = ctxDepth(ctx);
-		var rd = Run.jitDepth(), rt = Run.jitTop(), md = mirDepth;
+		var md = mirDepth;
 		var f = chainFrame(ctx, d), b = f.c.code;
 		mirDepth = d;
 		// (its value's kind as the status has it, 3 a reference: its address taken last, past what may allocate)
@@ -696,7 +713,9 @@ class MirJit {
 			kind = -2;
 		}
 		mirDepth = md;
-		Run.jitLeave(rd, rt);
+		// (its Frame taken off as it returned, its callers' kept)
+		Run.jitLeave(f.depth, f.savedTop);
+		Mem.setI64(ctx, CTX_STATE, (1 : I64));
 		MirTier.calleeBailed(b, comp);
 		refreshChain(ctx.add(-CTX_STRIDE), d - 1);
 		return kind == 3 ? Mem.addr(res).toI64() : (kind : I64);
@@ -758,6 +777,13 @@ class MirJit {
 	// (a string literal's address: static, never moved)
 	static function litAddr(s:String):I64
 		return Mem.addr(s).toI64();
+
+	static var dnlLeaveAt:Ptr = Ptr.nil();
+
+	static function dnlLeaveAddr():Ptr {
+		if (dnlLeaveAt.isNull()) dnlLeaveAt = Mem.sym("mir_dnl_leave");
+		return dnlLeaveAt;
+	}
 
 	static var nativeAt:Ptr = Ptr.nil();
 
@@ -4803,6 +4829,16 @@ class MirJit {
 							dCall.args = Vector.fromArrayCopy([subRefs, subNums, subTags, ncV, childCtx]);
 							dCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
 							var st = dCall.id;
+							// (a callee a call out made a Frame for: taken off)
+							var framed = mf.newBlock(), back = mf.newBlock();
+							br(fast, cmp(fast, CEq, load(fast, I64, childCtx, CTX_STATE, 8, Opt.MFrame), i64Const(fast, 2)), framed, back);
+							var lAt:I64 = dnlLeaveAddr().toI64();
+							var lCall = emit(framed, Call, Void);
+							lCall.a = i64Const2(framed, lAt.toInt(), (lAt >>> 32).toInt());
+							lCall.args = Vector.fromArrayCopy([childCtx]);
+							lCall.argTys = Vector.fromArrayCopy([MTy.I64]);
+							jmp(framed, back);
+							fast = back;
 							// (0 its number in its slot 0, 1 undefined, 2 null, more a reference; -2 thrown; less a bail, which
 							// mir_dnl_bail finishes as the interpreter)
 							dnlJoin = mf.newBlock();
