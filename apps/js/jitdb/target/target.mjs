@@ -198,7 +198,8 @@ function measure(engine, name, files, work) {
     else if (ENGINES[engine]?.args) r = valgrind(base, ENGINES[engine].bin, [...ENGINES[engine].args, js], ENGINES[engine].env)
     else r = valgrind(base, V8_NODE, [...V8_FLAGS[engine], js])
     if (ENGINES[engine]?.args) fs.rmSync(`/tmp/perf-${r.pid}.map`, {force: true})
-    const line = r.stdout.trim().split('\n').pop()
+    // (LibJS's js prints a string as its REPL would, quoted)
+    const line = r.stdout.trim().split('\n').pop().replace(/^"(.*)"$/, '$1')
     res[n] = {ir: mainIr(base, r.pid, !!ENGINES[engine]?.args), line}
   }
   const [, , , out] = res[long].line.split(' ')

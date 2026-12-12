@@ -203,6 +203,10 @@ add_subdirectory(\${LADYBIRD_SOURCE_DIR}/Libraries/LibJS/Rust Libraries/LibJS/Ru
 
 add_executable(js \${LADYBIRD_SOURCE_DIR}/Utilities/js.cpp \${LADYBIRD_SOURCE_DIR}/Libraries/LibJS/ToolEntryPoints.cpp)
 target_link_libraries(js PRIVATE libjs_rust LibMain AK PkgConfig::LIBEDIT)
+# (LibJS/Export.h, which LibJS's CMakeLists generates for LibJSObjects, that ToolEntryPoints.h includes for JS_API)
+include(GenerateExportHeader)
+add_library(LibJSExport OBJECT \${LADYBIRD_SOURCE_DIR}/Libraries/LibJS/ToolEntryPoints.cpp)
+generate_export_header(LibJSExport BASE_NAME LibJS EXPORT_MACRO_NAME JS_API EXPORT_FILE_NAME "\${CMAKE_BINARY_DIR}/Libraries/LibJS/Export.h")
 `
 
 export function buildLibjs() {
