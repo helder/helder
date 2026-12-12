@@ -1,5 +1,12 @@
 # Tier study: retiring SlotsJit and tier1 in favour of interpreter → MirJit
 
+> **Status:** done, with the user's approval. tier1 (Tier 1A, `JitX64.hx`) and SlotsJit (`SlotsJit.hx`, MirJit's
+> body mode, `BodyIsel`) are deleted on every platform, arm64 included. Every platform now runs interpreter →
+> MirTier → MirJit, and `Jit.hx` only counts calls and loop turns for MirTier. The shared helpers moved to
+> `SlowOps.hx`. On arm64, MirJit keeps the conservative choices it made with SlotsJit under it: no `slotRefs`, no
+> direct non-leaf calls (DNL), no `whole` gate, and `JS_CALL_WORDS` 32. Those are the follow-ups to measure on a Mac
+> (G6). What follows is the study as it was written, before the deletion.
+
 Read-only study of Helder at **1d61908f9**. No source was changed and nothing was built into `bin/`.
 
 - **Measurements:** a copy of the old-js build (1d61908f9, no symbols).

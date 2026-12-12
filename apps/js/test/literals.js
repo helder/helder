@@ -1,4 +1,4 @@
-// object literals made in a loop that calls (a MirJit body): their fields defined by SlotsJit's stub, the
+// object literals made in a loop that calls: their fields defined as the interpreter defines them, the
 // literal's shape changing as its values do, a duplicate key among them, a getter's made by a call
 function key(s) { return s % 97 }
 function extra(o, i) { return {...o, extra: {deep: i, get twice() { return this.deep * 2 }}} }

@@ -38,9 +38,8 @@ class JitStats {
 		"sj_define_field", "sj_new_cell", "sj_exit", "sj_frame", "mir_call", "mir_set_num"
 	];
 
-	// (by helper; the Frames sj_frame made)
+	// (by helper)
 	static final hits = [for (_ in NAMES) 0];
-	public static var framesMade = 0;
 	static final by = new Map<String, Map<String, Int>>();
 	static var hooked = false;
 
@@ -54,30 +53,6 @@ class JitStats {
 		var m = by.get(group);
 		if (m == null) by.set(group, m = new Map());
 		m.set(what, (m.get(what) ?? 0) + 1);
-	}
-
-	// a call sj_call or sj_call_method made to a native (its receiver's kind and its name), or to an interpreted function
-	// compiled code did not call itself (why not)
-	public static function callee(self:Dynamic, fn:helder.js.Values.JsFunction, method:Bool):Void {
-		if (!on) return;
-		var c:Null<helder.js.eval.Run.Closure> = fn.code;
-		if (c == null) {
-			count("natives sj_call reached", calleeName(self, fn, method));
-			return;
-		}
-		count("functions sj_call reached (why compiled code did not call them)", calleeName(self, fn, method));
-	}
-
-	// a native by its receiver's kind and its name, an interpreted function by why compiled code did not call it itself
-	public static function calleeName(self:Dynamic, fn:helder.js.Values.JsFunction, method:Bool):String {
-		var c:Null<helder.js.eval.Run.Closure> = fn.code;
-		if (c == null) return (method ? kind(self) + "." : "") + (fn.name ?? "?");
-		var b = c.code;
-		return b.funcKind != helder.js.eval.Def.FuncKind.NORMAL ? "not a plain function"
-			: b.jitState != 5 ? "not compiled"
-			: b.needArgs ? "uses arguments"
-			: b.isClassConstructor ? "a class"
-			: #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64")) SlotsJit.hasMir(b) ? "has MirJit code" : #end "no room, a primitive this, a bound function's arguments";
 	}
 
 	// a MirJit reject's reason without its function ("f:op79" an op's, "f:len=1200" a length's)
@@ -117,15 +92,9 @@ class JitStats {
 	public static function report():String {
 		var out = ["== JIT stats (HELDER_JIT_STATS) =="];
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		out.push('tiers: slots ${SlotsJit.compiledCount} compiled (${SlotsJit.specializedCount} specialized, ${SlotsJit.polyIcCount} poly ICs), '
-			+ 'mir ${MirJit.compiledCount} compiled (${MirJit.inlinedCount} inlined, ${MirJit.runCount} runs), '
-			+ 'tier1 ${Jit.compiledCount} compiled, osr ${Jit.osrCompiledCount} compiled / ${Jit.osrEntryCount} entries');
-		out.push('bailouts: mir entry ${MirJit.bailoutCount - MirJit.midBailoutCount}, mid ${MirJit.midBailoutCount}, '
-			+ 'leaf ${SlotsJit.mirLeafBails()}; osr ${Jit.osrBailoutCount}; tier1 ${Jit.bailoutCount}');
-		out.push('calls in compiled code: ${SlotsJit.calls(0)} to SlotsJit, ${SlotsJit.calls(1)} to MirJit leaves; '
-			+ 'Frames made for ${SlotsJit.calls(2) + framesMade} of them when a helper needed one (${SlotsJit.calls(3)} times, '
-			+ '$framesMade by sj_frame)');
-		out.push('stubs: ${SlotsJit.stubsAt}');
+		out.push('tiers: mir ${MirJit.compiledCount} compiled (${MirJit.inlinedCount} inlined, ${MirJit.runCount} runs), '
+			+ 'osr ${Jit.osrCompiledCount} compiled / ${Jit.osrEntryCount} entries');
+		out.push('bailouts: mir entry ${MirJit.bailoutCount - MirJit.midBailoutCount}, mid ${MirJit.midBailoutCount}');
 		#end
 		var total = 0;
 		for (n in hits) total += n;

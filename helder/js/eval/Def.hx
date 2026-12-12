@@ -418,34 +418,11 @@ class Code {
 	public var text:Source = null;
 	// (each call's callee span in text.src: [pc, start, end, ...] triples in pc order, for TypeError messages)
 	public var callees:haxe.ds.Vector<Int> = null;
-	// Baseline JIT state: 0 = uncompiled, 1 = numeric Tier 1A, 5 = SlotsJit, 6 = needs recompile, 7 = MirTier (MirJit
-	// alone, x86-64), -1 = ineligible, -2 = interpreted, its MirTier leaf for compiled callers only
-	public var jitState(default, set) = 0;
+	// JIT state: 0 = counted, 7 = MirTier (MirJit), -1 = interpreted, -2 = interpreted, its MirTier leaf for
+	// compiled callers only
+	public var jitState = 0;
 	public var jitHits = 0;
-	public var jitEntry(default, set):Dynamic = null;
-	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-	// (jitEntry's SlotsJit info while jitState is 5, else nil: a call stub's one load for the three)
-	public var jitInfo = hxmc.unsafe.Ptr.nil();
-	public static var infoOf:Null<Dynamic->hxmc.unsafe.Ptr> = null;
-	#end
-
-	function set_jitState(v:Int):Int {
-		jitState = v;
-		sync();
-		return v;
-	}
-
-	function set_jitEntry(v:Dynamic):Dynamic {
-		jitEntry = v;
-		sync();
-		return v;
-	}
-
-	inline function sync():Void {
-		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		jitInfo = jitState == 5 && jitEntry != null && infoOf != null ? infoOf(jitEntry) : hxmc.unsafe.Ptr.nil();
-		#end
-	}
+	public var jitEntry:Dynamic = null;
 	// Monomorphic callee feedback (call pc -> callee Code, or POLY_CALLEE) + GC-safe numeric ID for MIR inlining
 	public static final POLY_CALLEE = new Code();
 	static var nextMirId = 1;
@@ -457,17 +434,14 @@ class Code {
 	// OSR (On-Stack Replacement) state: 0 = active, -1 = ineligible
 	public var osrState = 0;
 	public var osrHits = 0;
-	public var osrEntries:Dynamic = null;
 	// (MirTier's entry into its loops)
 	public var mirOsr:Dynamic = null;
 	// Deferred compilation metadata; non-null iff code == null
 	public var lazy:Null<LazyFunc> = null;
-	// (what it is a copy of, never run itself: CodeCache. Its jitEntry is the copies' machine code, SlotsJit's template)
+	// (what it is a copy of, never run itself: CodeCache)
 	public var origin:Null<Code> = null;
 	// Cached immutable Closure for zero-capture functions (closureVars.length == 0).
 	public var emptyClosure:Dynamic = null;
-	// (SlotsJit's: what compiled code copies to make a function of it)
-	public var jitFn:Dynamic = null;
 	public function new() {}
 
 	public function sourceText():Null<String>

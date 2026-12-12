@@ -8,25 +8,22 @@ import helder.js.eval.Modules;
 import helder.js.eval.jit.Jit;
 import helder.js.eval.jit.JitTrace;
 import helder.js.eval.jit.MirJit;
-import helder.js.eval.jit.SlotsJit;
 
 using StringTools;
 
 // helder-js: a script or a module run on helder's JS engine (helder.js.eval:
-// the interpreter, SlotsJit and MirJit), with the web's minimum common API
+// the interpreter and MirJit), with the web's minimum common API
 // as its globals (WinterCG) and none of node's. Diagnostics go to stderr or
 // --trace-out, never to stdout, so a script's output compares with node's.
 class Js {
 	static final USAGE = "usage: helder-js [options] <script.js | module.mjs> [args...]
 
 Tiers (as node's --max-opt and --jitless):
-  --max-tier=N          0 the interpreter alone, 1 up to SlotsJit (baseline), 2 up to MirJit (default)
+  --max-tier=N          0 or 1 the interpreter alone (there is no baseline tier), 2 up to MirJit (default)
   --jitless             --max-tier=0
-  --no-slots-jit        no SlotsJit (nor MirJit, which SlotsJit enters)
   --no-mir-jit          no MirJit
   --no-osr              no on-stack replacement into compiled loops
   --mir-sync            MirJit compiles on the main thread (as HELDER_MIR_ASYNC=0)
-  --mir-budget=N        bytecode words a loop function runs in SlotsJit before MirJit compiles it
 
 Diagnostics (JSON lines on stderr, or --trace-out):
   --trace-tier          each function's tier changes: counts, bytecode size, compile time by phase
@@ -68,18 +65,12 @@ Diagnostics (JSON lines on stderr, or --trace-out):
 					maxTier = n > 2 ? 2 : n;
 				case "--jitless":
 					maxTier = 0;
-				case "--no-slots-jit":
-					SlotsJit.enabled = false;
 				case "--no-mir-jit":
 					MirJit.enabled = false;
 				case "--no-osr":
 					Jit.osrThreshold = 1 << 30;
 				case "--mir-sync":
 					MirJit.async = false;
-				case "--mir-budget":
-					var n = Std.parseInt(value ?? "");
-					if (n == null || n < 1) fail("--mir-budget: bytecode words a loop function runs before MirJit");
-					SlotsJit.mirLoopBudget = n;
 				case "--trace-tier":
 					JitTrace.tier = true;
 				case "--trace-deopt":
