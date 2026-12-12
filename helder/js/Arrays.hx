@@ -17,6 +17,35 @@ import helder.core.async.Errors;
 @:access(helder.js.Collections)
 @:access(helder.js.Globals)
 class Arrays {
+	// (no element above an array's own, as of this epoch; the shapes and sizes it was seen with: most epochs change neither)
+	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+	@:hxmc.export("helder_run_clean_array_epoch")
+	#end
+	public static var cleanArrayEpoch = -1;
+	static var cleanArray:Shapes.Shape = null;
+	static var cleanObject:Shapes.Shape = null;
+	static var cleanSize = 0;
+
+	// (as of now, by the epoch it was last seen in)
+	public static inline function cleanProto():Bool
+		return Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto();
+
+	static function checkCleanArrayProto():Bool {
+		var ap = ArrayProto, op = ObjectProto;
+		if (ap == null || op == null || ap.proto != op || op.proto != null) return false;
+		var a = ap.shape, o = op.shape, size = a.size() + o.size();
+		if (a != cleanArray || o != cleanObject || size != cleanSize) {
+			for (k in a.keys) if (k != null && Lib.index(k) >= 0) return false;
+			for (k in o.keys) if (k != null && Lib.index(k) >= 0) return false;
+			cleanArray = a;
+			cleanObject = o;
+			cleanSize = size;
+		}
+		Shapes.watch(ap, null);
+		cleanArrayEpoch = Shapes.epoch;
+		return true;
+	}
+
 	// Direct SlotsJit sort hooks registered by eval.Run when SlotsJit is active
 	// (%Array.prototype.values%: an arguments object's @@iterator)
 	public static var arrayValues:JsFunction = null;
@@ -185,7 +214,8 @@ class Arrays {
 			return out;
 		}));
 		Named.only("push", method(p, "push", 1, (t, a, _) -> {
-			if (Std.isOfType(t, JsArray)) {
+			// (the list's own: no element above it where Set would find one, a setter of Array.prototype's)
+			if (Std.isOfType(t, JsArray) && (t : JsArray).proto == ArrayProto && cleanProto()) {
 				var arr:JsArray = cast t;
 				if (arr.nums != null && arr.extensible && arr.lengthWritable && Lambda.foreach(a, isNumber)) {
 					for (v in a) arr.nums.push(v);

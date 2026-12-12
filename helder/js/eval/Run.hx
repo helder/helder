@@ -767,30 +767,6 @@ class Run {
 		return n;
 	}
 
-	// (no element above an array's own, as of this epoch; the shapes and sizes it was seen with: most epochs change neither)
-	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-	@:hxmc.export("helder_run_clean_array_epoch")
-	#end
-	static var cleanArrayEpoch = -1;
-	static var cleanArray:Shapes.Shape = null;
-	static var cleanObject:Shapes.Shape = null;
-	static var cleanSize = 0;
-
-	static function checkCleanArrayProto():Bool {
-		var ap = Builtins.ArrayProto, op = Builtins.ObjectProto;
-		if (ap == null || op == null || ap.proto != op || op.proto != null) return false;
-		var a = ap.shape, o = op.shape, size = a.size() + o.size();
-		if (a != cleanArray || o != cleanObject || size != cleanSize) {
-			for (k in a.keys) if (k != null && Lib.index(k) >= 0) return false;
-			for (k in o.keys) if (k != null && Lib.index(k) >= 0) return false;
-			cleanArray = a;
-			cleanObject = o;
-			cleanSize = size;
-		}
-		Shapes.watch(ap, null);
-		cleanArrayEpoch = Shapes.epoch;
-		return true;
-	}
 
 	static function callFromLib(fn:JsFunction, self:Dynamic, args:Array<Dynamic>, target:Dynamic):Dynamic
 		return call(fn, fn.code, self, args, target);
@@ -2598,7 +2574,7 @@ class Run {
 						}
 						if (Std.isOfType(o, JsTypedArray)) {
 							var ta:JsTypedArray = cast o;
-							if (ta.shape == Shapes.typed && ta.proto != null && Shapes.epoch == cleanArrayEpoch) {
+							if (ta.shape == Shapes.typed && ta.proto != null && Shapes.epoch == Arrays.cleanArrayEpoch) {
 								pc++;
 								tags[sp - 1] = true;
 								nums[sp - 1] = ta.length();
@@ -2810,12 +2786,12 @@ class Run {
 												a.nums[idx] = nv;
 												continue;
 											}
-											if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+											if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Arrays.cleanProto()) {
 												a.nums.push(nv);
 												a.length = a.nums.length;
 												continue;
 											}
-										} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+										} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && Arrays.cleanProto()) {
 											a.items = [boxAt(stack, nums, tags, sp + 2)];
 											a.length = 1;
 											continue;
@@ -2825,7 +2801,7 @@ class Run {
 											a.items[idx] = boxAt(stack, nums, tags, sp + 2);
 											continue;
 										}
-										if (idx == a.items.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+										if (idx == a.items.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Arrays.cleanProto()) {
 											a.items.push(boxAt(stack, nums, tags, sp + 2));
 											if (idx >= a.length) a.length = idx + 1;
 											continue;
@@ -4054,7 +4030,7 @@ class Run {
 										a.nums[idx] = nv;
 										continue;
 									}
-									if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+									if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && Arrays.cleanProto()) {
 										a.nums.push(nv);
 										a.length = a.nums.length;
 										continue;
@@ -4610,7 +4586,7 @@ class Run {
 	#end
 
 	public static inline function jitCleanArrayProto():Bool
-		return Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto();
+		return Arrays.cleanProto();
 
 	// Zero-copy call bridge for SlotsJit and the interpreter: arguments are already at Slots[argStart .. argStart + argc - 1].
 	// Writes result directly into Slots[isMethod ? argStart - 2 : argStart - 1].
