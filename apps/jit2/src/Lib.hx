@@ -60,6 +60,8 @@ class Lib {
 		syms.set("jit2_define_class", Mem.sym("jit2_define_class"));
 		syms.set("jit2_init_ctor", Mem.sym("jit2_init_ctor"));
 		syms.set("jit2_args", Mem.sym("jit2_args"));
+		syms.set("jit2_exit", Mem.sym("jit2_exit"));
+		syms.set("jit2_redirect", Mem.sym("jit2_redirect"));
 		syms.set("jit2_ic_probe", Mem.sym("jit2_ic_probe"));
 		syms.set("jit2_not_ctor", Mem.sym("jit2_not_ctor"));
 		syms.set("jit2_rest", Mem.sym("jit2_rest"));
@@ -379,28 +381,36 @@ class Lib {
 			var s = Obj.shapeOf(h);
 			var i = s.index.get(k);
 			if (i != null) {
-				if (i < s.cap) {
-					// (the entry of this shape, else the first free one, else
-					// the last: entries in the order shapes came)
-					var sw = s0.word(), k = 0, ways = Jit.ways;
-					while (k < ways) {
-						var w = Mem.getI64(rootAddr(ic + 4 * k), 0);
-						if (w == sw || w == 0) break;
-						k++;
-					}
-					// (the entries full: the megamorphic cache's, where there is one, else the last)
-					var at = k < ways ? rootAddr(ic + 4 * k) : kid == 0 ? rootAddr(ic + 4 * (ways - 1)) : rootAddr(Obj.megaRoot + 4 * Obj.megaIndex(sw.toInt(), kid));
-					Mem.setI64(at, 0, sw);
-					Mem.setI32(at, 8, (s.base + i) * 8);
-					Mem.setI32(at, 12, kid);
-					Mem.setI64(at, 16, h.bits() == ow.bits() ? (0 : I64) : h.bits());
-					Mem.setI64(at, 24, Mem.getI64(Obj.epochAddr, 0));
-				}
+				if (i < s.cap) fillEntry(ic, kid, s0.word(), (s.base + i) * 8, h.bits() == ow.bits() ? (0 : I64) : h.bits());
 				return Obj.getOwn(h, s, i).bits();
 			}
 			h = s.proto;
-			if (!Obj.isObj(h)) return UNDEF;
+			if (!Obj.isObj(h)) {
+				// (absent: a prototype hit on a word holding undefined, which a
+				// property added to a prototype invalidates by the epoch, and
+				// one added to the object by its shape)
+				fillEntry(ic, kid, s0.word(), 0, Mem.getI64(rootAddr(Obj.absentRoot), 0));
+				return UNDEF;
+			}
 		}
+	}
+
+	// a read cache's entry for shape word sw: the shape's own, else the first
+	// free one, else (all full) the megamorphic table's where the key has one,
+	// else the last. Entries keep the order shapes came in.
+	static function fillEntry(ic:Int, kid:Int, sw:I64, off:Int, holder:I64) {
+		var k = 0, ways = Jit.ways;
+		while (k < ways) {
+			var w = Mem.getI64(rootAddr(ic + 4 * k), 0);
+			if (w == sw || w == 0) break;
+			k++;
+		}
+		var at = k < ways ? rootAddr(ic + 4 * k) : kid == 0 ? rootAddr(ic + 4 * (ways - 1)) : rootAddr(Obj.megaRoot + 4 * Obj.megaIndex(sw.toInt(), kid));
+		Mem.setI64(at, 0, sw);
+		Mem.setI32(at, 8, off);
+		Mem.setI32(at, 12, Obj.KEY_TAG | kid);
+		Mem.setI64(at, 16, holder);
+		Mem.setI64(at, 24, Mem.getI64(Obj.epochAddr, 0));
 	}
 
 	// a read cache's entry for shape word sw past its first, else the
@@ -411,8 +421,9 @@ class Lib {
 			var at = rootAddr(ic + 4 * k);
 			if (Mem.getI64(at, 0) == sw) return at.toI64();
 		}
+		if (kid == 0) return 0;
 		var at = rootAddr(Obj.megaRoot + 4 * Obj.megaIndex(sw.toInt(), kid));
-		if (Mem.getI64(at, 0) == sw && Mem.getI32(at, 12) == kid) return at.toI64();
+		if (Mem.getI64(at, 0) == sw && Mem.getI32(at, 12) == (Obj.KEY_TAG | kid)) return at.toI64();
 		return 0;
 	}
 

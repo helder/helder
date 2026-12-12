@@ -188,7 +188,13 @@ was about 23 ns per miss.
 All keep the entries as data in the roots area, not as patched code, so
 the code stays position-independent and AOT-compatible (DESIGN.md).
 
-- **mono** (`--ways=1 --no-mega`): the baseline.
+- **mono** (`--probe=0 --ways=1 --no-mega`): the baseline. The measurements
+  ran before probe=2 became the default, so the probe was 0 in them. With
+  the probe on, `--ways=1` gave wrong reads (two inline entries over a
+  one-entry site; found in review), and `--no-mega` did not stop the probe
+  from searching the table. Both are fixed: inline entries are
+  min(probe, ways), and `--no-mega` stops the probe and the fill from using
+  the table.
 - **inline poly** (`--ways=4`): four entries, compared in order. A hit's
   entry address meets in a phi, so one shared tail reads the holder, offset
   and epoch. The runtime fills the first free entry, entries keep the order
@@ -254,10 +260,17 @@ Memory:
   on monomorphic kernels. Compile time is part of the in-process number,
   which is where the 3–6% slower kernel geomeans come from.
 - **Default: probe=2** (two entries inline, the rest and the megamorphic
-  table through the runtime probe). It roughly halves the inline design's
-  code and compile cost on the kernels, and it is as fast as inline 4 for
-  two shapes. It is 30–40% slower than inline 4 for 4 to 8 shapes, still
-  4–5× faster than mono there.
+  table through the runtime probe). Only code size is a solid difference
+  between the variants. probe=2 adds 6.4% over mono against 7.8% for inline
+  4 + megamorphic, about a fifth less (not half, as an earlier version of
+  this record said). Inline 4 without the megamorphic table is smaller still
+  (+2.4%), but it has the 74 ms MEGA8 cliff. The kernel geomeans (29–32 ms)
+  differ by less than the noise, so the compile-time attribution above is a
+  hypothesis, not a measurement.
+  - probe=2 is as fast as inline 4 for two shapes, 30–40% slower than
+    inline 4 for 4 to 8 shapes, and 4–5× faster than mono there.
+  - The probe's call sequence is what costs the bytes, so a shared
+    out-of-line probe stub is the next thing to try for size.
 - **The modulo, not the reads, dominated the monomorphic loop.** At 30M
   reads AAAA was 96 ms against node's 38. The loop's `i % 4` compiled to
   `idiv`; a non-negative int modulo a power-of-two constant is now an And
@@ -275,5 +288,107 @@ Memory:
   check, and a loop-invariant object's checks hoist. Getting the shapes then
   means compiling after the site has run: lazy specialization (E3) or
   feedback-driven recompilation.
+- **Reads that are never cached** (review): absent properties, properties
+  past a shape's inline slots, `length` of arrays, and primitive receivers
+  did two compares, the probe and the runtime on every read.
+  - Absent properties are now cached: their entry is a prototype hit on a
+    one-word object holding undefined. A property added to a prototype
+    invalidates it through the epoch, and one added to the object through
+    its shape.
+  - The others remain.
+- **Roots hygiene** (review): every word of a cache entry now reads as a
+  non-reference to the collector, which scans the roots area by address
+  range. The shape word and the epoch are tagged ints, and the offset word's
+  high half is 0xFFFF then the key's number, under 2^16; keys past that have
+  no megamorphic entries.
 - **Also found:** -0 printed as "-0" by `String(-0)` and `join` (a new
   modulo test caught it). Number::toString gives "0" for both zeros.
+
+## E3. Lazy versioning: versions compiled once run
+
+`--lazy[=mode]`: a jump to a version (pc, kinds) not yet run is an exit.
+The exit boxes the state into the frame's slot homes and calls `jit2_exit`.
+The runtime marks the version run, compiles, and runs the new code from the
+exit's state (argc -1 selects that entry). Past `verCap` run versions at a
+pc, versions are made eagerly as before. Function objects holding replaced
+code are redirected by a generation word checked in the prologue.
+
+Two things the prototype exposed that eager compilation had hidden:
+- **Global function declarations ran at compile time.** A recompilation
+  replaced `Point` with a fresh function object, losing
+  `Point.prototype.norm2`. Declarations now run once per function.
+- **Every compilation made new `Fn` records for its closures, and new caches
+  and constants in the roots area.** A recompilation lost its closures'
+  code, and the roots ran out. A bytecode function now has one `Fn`
+  (`Fn.of`), and caches and constants are kept per site, by pc, order in
+  the op and size. That makes a site's versions share one cache: one
+  feedback record per bytecode site, which feedback-driven specialization
+  wants. In eager mode it also uses fewer root words.
+
+### Results so far
+
+`--stats`. No runtime facts are used yet beyond which versions ran.
+
+| | compiles | compile ms | code bytes |
+|---|---|---|---|
+| test/objects.js, eager | 15 | 150–182 | 88,282 |
+| objects.js, mode 0 (recompile the function with an entry at the exit) | 252 (237 exits) | 8,329 | 6,323,791 |
+| objects.js, mode 1 (compile a region from the exit; the function again at its next call) | 256 (237 regions) | 730 | 133,954 |
+
+24 dev kernels, best of 3:
+
+| config | geomean ms | code bytes | compile ms |
+|---|---|---|---|
+| eager 1:8 | 33.2 | 541,878 | 393 |
+| lazy=1 | 32.3 | 603,027 (+11%) | 418 (+6%) |
+| lazy=0 | 59.8 | 2,548,032 | 1,248 |
+
+- **Mode 0 is quadratic and dead.** Every exit compiles the whole function
+  again; a script's top level exits hundreds of times.
+- **Mode 1 runs as fast as eager on the kernels, at a little more code and
+  compile time.** That is expected while it knows nothing eager does not:
+  the reached set alone saves little, because the kernels run most of
+  their code.
+- **Compile cost per region (~3 ms) is mostly fixed cost** (optimizer,
+  allocator and emitter set-up per function). Many small regions pay it
+  each time.
+- **What lazy compilation is for: facts only a run gives**, namely object
+  shapes, argument kinds and call targets at the point a version is first
+  reached. That is the next stage, and its value has to come from those
+  facts, not from compiling less.
+
+## E2b. Root area: cache memory and scan cost
+
+The roots area is the bottom 64K words of the shadow stack. Caches, constants
+and globals live there at fixed addresses, and the collector scans all of it
+on every collection, used or not (`Gc.scanStack` from the stack's base).
+
+- **Use.** A read site takes 4 words per entry: 16 at ways=4, 8 at ways=2.
+  A write site takes 4. The megamorphic table takes 4,096 words, absent
+  properties' holder 1. test/objects.js uses 5,223 words for 76 read sites,
+  most of it the table.
+  - At 8 words a site, about 7,500 read sites fit before "out of root
+    words". That is a medium-sized program, not a large one.
+- **Scan cost is the reserved size, not the used size.** gcheavy (3M small
+  objects, 256 KB nursery):
+
+  | root words | ms |
+  |---|---|
+  | 64K | 61 |
+  | 1M | 615 |
+
+  With the default nursery the difference is within noise (41–140 vs
+  73–88 ms). So the area cannot simply grow.
+- **Its base cannot move either.** main's own frames sit below it on the same
+  shadow stack.
+- **Done:** ways=2 by default, so a site's 3rd and later shapes go to the
+  megamorphic table. That is 8 words a site, and poly.mjs is within noise of
+  ways=4.
+- **Open options**, to decide with the specialization stage, which changes
+  what caches hold:
+  1. Caches in heap arrays per function, reached through one root word. That
+     costs a load of the base, which hoists in loops, plus write barriers on
+     the runtime's fills.
+  2. The megamorphic table in the heap, saving 4,096 root words.
+  3. A non-moving, scanned region for caches, if hxmc's allocator can
+     provide one.

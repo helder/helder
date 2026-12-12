@@ -45,3 +45,20 @@ for (var k = 0; k < 40; k++) big["key" + k] = k;
 var t = 0;
 for (var r = 0; r < 50; r++) t += big.key0 + big.key7 + big.key13 + big.key21 + big.key39;
 console.log(t);
+
+// two read sites next to each other (a site's entries must not reach the next's)
+function pick(o, c) { if (c) return o.x; return o.y; }
+var po = {x: 1, y: 2};
+console.log(pick(po, false), pick(po, true), pick({y: 3, x: 4}, true));
+// absent properties: cached as undefined until a prototype gains them
+function Q() {}
+var qs = [new Q(), new Q()];
+qs[1].other = 1;
+function readZ(n) { var c = 0; for (var i = 0; i < n; i++) if (qs[i & 1].z === undefined) c++; return c; }
+console.log(readZ(100));
+Q.prototype.z = 1;
+console.log(readZ(100));
+Object.prototype.w = 1;
+var plain = {a: 1};
+function readW(o) { return o.w; }
+console.log(readW(plain), readW(qs[0]));

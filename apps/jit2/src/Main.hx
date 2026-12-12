@@ -35,6 +35,11 @@ class Main {
 			else if (a == "--stats") stats = true;
 			else if (StringTools.startsWith(a, "--ver-cap=")) Jit.verCap = Std.parseInt(a.substr(10));
 			else if (a == "--no-mega") Jit.mega = false;
+			else if (a == "--lazy") Jit.lazyVers = true;
+			else if (StringTools.startsWith(a, "--lazy=")) {
+				Jit.lazyVers = true;
+				Jit.lazyMode = Std.parseInt(a.substr(7));
+			}
 			else if (StringTools.startsWith(a, "--probe=")) Jit.probe = Std.parseInt(a.substr(8));
 			else if (StringTools.startsWith(a, "--ways=")) Jit.ways = Std.parseInt(a.substr(7));
 			else if (StringTools.startsWith(a, "--policy=")) Jit.policy = Std.parseInt(a.substr(9));
@@ -60,7 +65,7 @@ class Main {
 			dumpCode(c, "");
 			return 0;
 		}
-		var f = new Fn(c);
+		var f = Fn.of(c);
 		var r = callTop(Obj.newFn(Lib.sym("jit2_lazy"), f.id, special(NULL)));
 		var status = 0;
 		if (r == (HOLE : I64)) {
@@ -77,6 +82,10 @@ class Main {
 				compileMs: Jit.totalMs,
 				codeBytes: Jit.totalBytes,
 				versions: Jit.totalVers,
+				rootWords: Rt.rootsUsed,
+				readSites: Jit.readSites,
+				lazyExits: Jit.lazyExits,
+				regions: Jit.regions,
 				totalMs: total
 			}) + "\n");
 		}

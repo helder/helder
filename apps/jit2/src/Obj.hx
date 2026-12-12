@@ -91,22 +91,34 @@ class Obj {
 	// for reads whose sites saw more shapes than their entries
 	public static inline var MEGA = 1024;
 	public static var megaRoot:Int;
+	// (a roots word holding a one-word object, undefined: absent properties' holder)
+	public static var absentRoot:Int;
 	static var keyIds:Map<String, Int> = new Map();
+	static var nKeys = 0;
+	// (an entry's offset word's high half: 0xFFFF then the key's number, so
+	// the word reads as a tagged int to the collector, which scans the roots)
+	public static inline var KEY_TAG = 0xFFFF0000;
 
-	// a property name's number (1, 2, ...: in the order compiled code first names them)
-	public static function keyId(k:String):Int {
+	// a property name's number (1, 2, ...: in the order compiled code first
+	// names them) where below 2^16, its key in the megamorphic table; else 0, none
+	public static function megaKey(k:String):Int {
 		var id = keyIds.get(k);
-		if (id == null) keyIds.set(k, id = Lambda.count(keyIds) + 1);
-		return id;
+		if (id == null) keyIds.set(k, id = ++nKeys);
+		return id < 0x10000 ? id : 0;
 	}
 
 	public static inline function megaIndex(sw:Int, key:Int):Int return (sw * 0x9E3779B1 + key * 0x85EBCA77) >>> 22;
 
 	public static function init() {
-		epochRoot = root(W.of(1));
+		// (a tagged int: the collector scans the roots and every cache entry's copy)
+		epochRoot = root(W.of(INT_TAG | 1));
 		epochAddr = rootAddr(epochRoot);
+		absentRoot = root(W.of(HOLE));
 		megaRoot = root(W.of(HOLE));
 		for (_ in 1...MEGA * 4) root(W.of(HOLE));
+		var absent = words(1);
+		Mem.setI64(absent.ptr(), 0, UNDEF);
+		Mem.setI64(rootAddr(absentRoot), 0, absent.bits());
 		objectProto = alloc(new Shape(OBJECT, special(NULL), [], 2, 6));
 		makeProto(objectProto);
 		plainRoot = new Shape(OBJECT, objectProto, [], 2, 6);

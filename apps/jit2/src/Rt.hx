@@ -51,7 +51,7 @@ class Rt {
 	// code reads constants, global variables and the pending exception there)
 	public static inline var ROOT_WORDS = 1 << 16;
 	public static var roots:Ptr;
-	static var rootsUsed = 1; // (word 0: the pending exception)
+	public static var rootsUsed = 1; // (word 0: the pending exception)
 
 	public static function root(w:W):Int {
 		if (rootsUsed == ROOT_WORDS) throw "jit2: out of root words";

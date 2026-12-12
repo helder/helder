@@ -19,8 +19,30 @@ class Fn {
 	public var id:Int;
 	public var entry:Ptr = Ptr.nil();
 	public var bytes = 0;
+	// (lazy versioning: the versions run so far, by key; the code's generation,
+	// also in a roots word that stale code checks on entry)
+	public var reached:Map<String, Bool> = new Map();
+	public var gen = 0;
+	public var genRoot = -1;
+	public var compiles = 0;
+	// (roots words of its caches and constants, by site: kept across
+	// recompilations, and shared by a site's versions)
+	public var sites:Map<Int, Int> = new Map();
+	public var constRoots:Map<Int, Int> = new Map();
 
-	public function new(code:Code) {
+	public var declared = false;
+	public var dirty = false; // (lazy versioning: versions run that its code lacks) // (its global declarations made)
+	static var byCode = new haxe.ds.ObjectMap<Code, Fn>();
+
+	// the function of a bytecode function: one, whatever compiles name it
+	// (a recompilation's closures are the same functions)
+	public static function of(code:Code):Fn {
+		var f = byCode.get(code);
+		if (f == null) byCode.set(code, f = new Fn(code));
+		return f;
+	}
+
+	function new(code:Code) {
 		this.code = code;
 		id = all.length;
 		all.push(this);
@@ -64,6 +86,21 @@ class K {
 		return a == b || (a < MARK && b < MARK && (b == DEAD || (b == WORD && a != DEAD) || ((a == INT || a == IDX) && b == NUM) || (a == IDX && b == INT)));
 }
 
+// A jump to a version not yet run (lazy versioning): its function, pc, kinds
+class Exit {
+	public static var all:Array<Exit> = [];
+
+	public var fn:Int;
+	public var pc:Int;
+	public var kinds:Array<Int>;
+
+	public function new(fn, pc, kinds) {
+		this.fn = fn;
+		this.pc = pc;
+		this.kinds = kinds;
+	}
+}
+
 // A version of the code from a pc on, for one assignment of kinds to the live
 // locals and the stack (basic block versioning): its block, a phi per value.
 class Ver {
@@ -91,8 +128,17 @@ class Ver {
 @:hxmc.unsafe(gc)
 class Jit {
 	public static var verCap = 8;
+	// lazy versioning: versions compiled once run (exits to the runtime where
+	// not yet), the function recompiled with an entry at the exit's state
+	public static var lazyVers = false;
+	public static var lazyExits = 0;
+	public static var readSites = 0;
+	public static var regions = 0;
+	// lazy versioning's exits: 0 recompile the function with an entry at the
+	// exit, 1 compile the code from the exit on (the function again at its next call)
+	public static var lazyMode = 1;
 	// entries of a property read's inline cache (polymorphic up to this many shapes)
-	public static var ways = 4;
+	public static var ways = 2;
 	// past them, the megamorphic cache (probed inline before the runtime)
 	public static var mega = true;
 	// where above 0: that many entries inline, the others (and the megamorphic
@@ -128,12 +174,15 @@ class Jit {
 	var kind:Array<Int>;
 	var val:Array<Int>;
 	var homed:Array<Bool>;
-	var consts:Map<Int, Int> = new Map(); // const index -> roots word
 	var idx:Array<Bool>; // (by slot: an INT below 2^31 - 1, as K.IDX)
 	var pcold = false; // (the code is on a cold path, for version())
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
+	var osr:Null<Exit> = null; // (lazy versioning: the state an entry resumes)
+	var region = false; // (lazy versioning: only from osr's state on, no other entry)
+	var icOrd = 0; // (the op's caches so far)
+	var forced = false; // (lazy versioning: the next version made whether run or not)
 
 	function new(fn:Fn) {
 		this.fn = fn;
@@ -153,11 +202,49 @@ class Jit {
 		frameWords = 2 + nloc + fn.code.maxStack;
 	}
 
+	// ---- lazy versioning's runtime: an exit's version compiled, run from the exit
+	@:keep @:hxmc.export("jit2_exit")
+	static function exit(fp:Ptr, at:Int):I64 {
+		var e = Exit.all[at], f = Fn.all[e.fn];
+		lazyExits++;
+		f.reached.set(e.pc + ":" + e.kinds.join(","), true);
+		var code = Ptr.nil();
+		var msg = try {
+			code = compile(f, e, lazyMode == 1);
+			null;
+		} catch (x:Dynamic) Std.string(x);
+		if (msg != null) return error("SyntaxError", "jit2: " + msg);
+		if (lazyMode == 1) {
+			// (the function's code is behind what has run: compiled again at its
+			// next call, which its prologue sends to redirect)
+			f.dirty = true;
+			Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+		}
+		return CCall.c2(code, fp, -1);
+	}
+
+	// a call of replaced code: the function object given the current code
+	@:keep @:hxmc.export("jit2_redirect")
+	static function redirect(fp:Ptr, n:Int):I64 {
+		var f = Fn.all[Mem.getI64(Ptr.ofI64(Mem.getI64(fp, 0)), Obj.W_FN * 8).toInt()];
+		if (f.dirty) {
+			f.dirty = false;
+			var msg = try {
+				compile(f);
+				null;
+			} catch (x:Dynamic) Std.string(x);
+			if (msg != null) return error("SyntaxError", "jit2: " + msg);
+		}
+		Mem.setI64(Ptr.ofI64(Mem.getI64(fp, 0)), Obj.W_ENTRY * 8, f.entry.toI64());
+		return CCall.c2(f.entry, fp, n);
+	}
+
 	// ---- the lazy entry: what a function object's entry is until compiled
 	@:keep @:hxmc.export("jit2_lazy")
 	static function lazy(fp:Ptr, n:Int):I64 {
 		var f = Fn.all[Mem.getI64(Ptr.ofI64(Mem.getI64(fp, 0)), Obj.W_FN * 8).toInt()];
-		if (f.entry.isNull()) {
+		if (f.entry.isNull() || f.dirty) {
+			f.dirty = false;
 			var msg = try {
 				compile(f);
 				null;
@@ -170,14 +257,19 @@ class Jit {
 		return CCall.c2(f.entry, fp, n);
 	}
 
-	public static function compile(f:Fn) {
+	// (region: only the code from the exit osr's state on, its entry returned;
+	// the function's own code stays)
+	public static function compile(f:Fn, ?osr:Exit, region = false):Ptr {
 		var t0 = haxe.Timer.stamp();
 		if (abi == null) {
 			abi = hxmc.Abi.get("linux-x86_64");
 			abi.framePointers = true;
 			scratch = new Scratch(hxmc.Target.selector(abi));
 		}
+		if (lazyVers && !region) f.gen++;
 		var j = new Jit(f);
+		j.osr = osr;
+		j.region = region;
 		var mf = j.build();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);
@@ -210,12 +302,19 @@ class Jit {
 		}
 		var dir = Sys.getEnv("JIT2_CODE_DIR");
 		if (dir != null) sys.io.File.saveBytes(dir + "/" + f.id + "_" + f.code.name + ".bin", bytes.sub(0, len));
-		f.entry = helder.js.eval.jit.JitMem.emitRawBytes(bytes, len);
-		if (f.entry.isNull()) throw "out of code memory";
-		f.bytes = len;
+		var entry = helder.js.eval.jit.JitMem.emitRawBytes(bytes, len);
+		if (entry.isNull()) throw "out of code memory";
+		f.compiles++;
+		if (region) regions++;
+		else {
+			f.entry = entry;
+			if (lazyVers) Mem.setI64(rootAddr(f.genRoot), 0, f.gen);
+			f.bytes = len;
+		}
 		totalBytes += len;
 		compiled++;
 		totalMs += (haxe.Timer.stamp() - t0) * 1000;
+		return entry;
 	}
 
 	// blocks in reverse postorder, the cold ones last
@@ -528,12 +627,59 @@ class Jit {
 
 	// jump to the version of the state at pc `at`, coercing the values to its kinds
 	function goto(at:Int, exact = false) {
+		if (lazyVers) {
+			var want = wanted(at), key = at + ":" + want.join(",");
+			if (forced) fn.reached.set(key, true);
+			forced = false;
+			var list = vers.get(at);
+			var have = false;
+			if (list != null) for (v in list) if (v.kinds.length == want.length && same(want, v.kinds)) have = true;
+			// (past the cap a pc's versions widen as eagerly)
+			var n = 0;
+			for (k in fn.reached.keys()) if (StringTools.startsWith(k, at + ":")) n++;
+			if (!have && !fn.reached.exists(key) && n < verCap) {
+				exitTo(at, want);
+				return;
+			}
+			if (fn.reached.exists(key)) exact = true;
+		}
 		var v = version(at, policy == 2 ? pcold : cur.cold, exact);
 		var args = [for (s in 0...v.kinds.length) v.kinds[s] == K.DEAD ? -1 : coerce(s, v.kinds[s])];
 		var from = cur;
 		jmp(v.block);
 		for (s in 0...args.length) if (args[s] >= 0) mf.vals[v.phis[s]].addArg(args[s]);
 		cur = from;
+	}
+
+	// the kinds of the state at pc `at` as a version's (dead locals dropped)
+	function wanted(at:Int):Array<Int> {
+		var n = nloc + sp;
+		return [for (s in 0...n) s < nloc && !live[at][s] ? K.DEAD : kind[s] == K.INT && idx[s] && policy != 0 ? K.IDX : kind[s]];
+	}
+
+	// lazy versioning: a jump to a version not yet run. The state boxed home,
+	// the runtime compiles the function again with the version and an entry
+	// at this state, and runs it from here: its result is this code's
+	function exitTo(at:Int, want:Array<Int>) {
+		for (s in 0...want.length) {
+			var k = want[s];
+			if (k == K.DEAD) continue;
+			store(fp, (2 + s) * 8, box(k == K.IDX ? K.INT : k, coerce(s, k)), Opt.MFrame);
+		}
+		var e = new Exit(fn.id, at, want);
+		Exit.all.push(e);
+		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
+		ret(call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64));
+	}
+
+	// a boxed word as kind k (one the word is known to have)
+	function unbox(k:Int, w:Int):Int {
+		return switch k {
+			case K.INT | K.IDX: op1(Trunc, I32, w);
+			case K.NUM: op1(BitsToF, F64, op2(Sub, I64, w, i64(DBL_OFF)));
+			case K.BOOL: cmp(CEq, w, i64(TRUE));
+			case _: w;
+		}
 	}
 
 	// two ways on, each from a copy of the state: f(true) on c != 0, f(false) else;
@@ -584,6 +730,37 @@ class Jit {
 		helper("jit2_stack_overflow", [], [], I64, false);
 		ret(i64(HOLE));
 		cur = ok;
+		if (lazyVers && !region) {
+			// (code a newer compilation replaced, reached through a function
+			// object that still holds it: on to the newer)
+			if (fn.genRoot < 0) fn.genRoot = root(W.of(HOLE));
+			var stale = block(true), fresh = block();
+			br(cmp(CNe, load(rtRoot(fn.genRoot), 0, Opt.MCallOnly), i64(fn.gen)), stale, fresh);
+			cur = stale;
+			ret(helper("jit2_redirect", [fp, argc], [I64, I32], I64, false));
+			cur = fresh;
+		}
+		if (osr != null) {
+			// (argc -1: the exit's state, boxed in the slots' homes)
+			var resume = block(), normal = block();
+			if (region) jmp(resume) else br(cmp(CLt, argc, i32(0)), resume, normal);
+			cur = resume;
+			var ks = osr.kinds;
+			for (s in 0...ks.length) {
+				var k = ks[s];
+				if (k == K.DEAD) continue;
+				var w = load(fp, (2 + s) * 8, Opt.MFrame);
+				set(s, k == K.IDX ? K.INT : k, unbox(k, w));
+				idx[s] = k == K.IDX;
+				homed[s] = k == K.WORD || k == K.REF;
+			}
+			sp = ks.length - nloc;
+			forced = true;
+			goto(osr.pc, true);
+			sp = 0;
+			for (s in 0...kind.length) kind[s] = K.DEAD;
+			cur = normal;
+		}
 		var args = argsSlot < 0 ? -1 : helper("jit2_args", [fp, argc], [I64, I32], I64, true);
 		var undef = i64(UNDEF);
 		for (s in 0...nloc) {
@@ -598,6 +775,7 @@ class Jit {
 		}
 		if (ntSlot >= 0)
 			set(ntSlot, K.WORD, load(op2(Add, I64, fp, op2(Shl, I64, op1(ZExt, I64, argc), i64(3))), 16, Opt.MFrame));
+		forced = true;
 		goto(0);
 		while (work.length > 0) {
 			// (hot versions first: they claim the loop headers' specializations)
@@ -762,11 +940,11 @@ class Jit {
 	}
 
 	function rootConst(ci:Int):Int {
-		var r = consts.get(ci);
+		var r = fn.constRoots.get(ci);
 		if (r == null) {
 			var c:Dynamic = fn.code.consts[ci];
 			r = root(W.obj(c));
-			consts.set(ci, r);
+			fn.constRoots.set(ci, r);
 		}
 		return r;
 	}
@@ -1060,6 +1238,7 @@ class Jit {
 	// ---- one op; false at the end of the version
 	function step():Bool {
 		var op = code[pc], next = pc + 1 + B.SIZE[op];
+		icOrd = 0;
 		var a = code[pc + 1];
 		switch op {
 			case B.nop | B.line_num:
@@ -1242,10 +1421,12 @@ class Jit {
 				store(rtRoot(global(key(a))), 0, word(top()), Opt.MGlobal);
 				sp--;
 			case B.global_decl:
-				declare(fn.code.consts[a]);
+				// (once: at the function's first compilation, which runs it)
+				if (!fn.declared) declare(fn.code.consts[a]);
+				fn.declared = true;
 			case B.fclosure:
 				var c:Code = fn.code.consts[a];
-				var f = new Fn(c);
+				var f = Fn.of(c);
 				push(K.WORD, envFor(c));
 				var r = helper("jit2_new_fn", [i32(f.id), word(top())], [I32, I64], I64, true, 1);
 				set(top(), K.WORD, r);
@@ -1254,7 +1435,7 @@ class Jit {
 				if (code[pc - 2] != B.push_const) throw "unsupported: a class whose code is not a constant";
 				if (!Std.isOfType(fn.code.consts[code[pc - 1]], Code)) throw "unsupported: a class whose code is not a constant";
 				var c:Code = fn.code.consts[code[pc - 1]];
-				var f = new Fn(c);
+				var f = Fn.of(c);
 				push(K.WORD, envFor(c));
 				var r = helper("jit2_define_class", [word(top(2)), i32(f.id), i32(code[pc + 2] & 1), word(top())], [I64, I32, I32, I64], I64, true, 1);
 				check(r);
@@ -1560,8 +1741,13 @@ class Jit {
 
 	// an inline cache: words in the roots area (index), filled by the runtime on a miss
 	function ic(words:Int):Int {
-		var at = root(W.of(HOLE));
+		// (by pc, by order in the op and by size: the same at every version of the op)
+		var key = ((pc * 8 + icOrd++) << 7) + words;
+		var at = fn.sites.get(key);
+		if (at != null) return at;
+		at = root(W.of(HOLE));
 		for (_ in 1...words) root(W.of(HOLE));
+		fn.sites.set(key, at);
 		return at;
 	}
 
@@ -1570,24 +1756,26 @@ class Jit {
 	// replace, the value pushed, then on to next.
 	function getField(ov:Int, name:String, replace:Bool, next:Int) {
 		var at = ic(4 * ways), icp = rtRoot(at);
+		readSites++;
 		var slow = block(true), hit = block(), own = block(), proto = block(), proto2 = block(), isObj = block(), same = block();
 		var st = save();
 		ifObject(ov, isObj, slow);
 		cur = isObj;
 		// (the entries in order: a hit's entry where they meet)
 		var sw = load(ov, 0, Opt.MField), entries = [];
-		if (probe > 0) {
+		var inl = probe < ways ? probe : ways, kid = mega ? Obj.megaKey(name) : 0;
+		if (inl > 0) {
 			// (probe entries inline; the others and the megamorphic cache by a
 			// runtime probe that neither allocates nor throws: an entry or 0)
-			for (k in 0...probe) {
+			for (k in 0...inl) {
 				entries.push(k == 0 ? icp : rtRoot(at + 4 * k));
-				var miss = block(k == probe - 1);
+				var miss = block(k == inl - 1);
 				br(cmp(CEq, sw, load(entries[k], 0, Opt.MCallOnly)), same, miss);
 				cur = miss;
 			}
 			var found = block();
 			store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
-			var pe = call(rtHelper("jit2_ic_probe"), [i32(at), sw, i32(Obj.keyId(name)), i32(probe)], [I32, I64, I32, I32], I64);
+			var pe = call(rtHelper("jit2_ic_probe"), [i32(at), sw, i32(kid), i32(inl)], [I32, I64, I32, I32], I64);
 			br(cmp(CNe, pe, i64(0)), found, slow);
 			cur = found;
 			jmp(same);
@@ -1598,12 +1786,12 @@ class Jit {
 			br(cmp(CEq, sw, load(entries[k], 0, Opt.MCallOnly)), same, miss);
 			cur = miss;
 		}
-		if (mega && probe == 0) {
+		if (kid != 0 && inl == 0) {
 			// (the megamorphic cache's entry for the shape and key)
-			var kid = Obj.keyId(name), keyOk = block();
+			var keyOk = block();
 			var h = op2(Shr, I32, op2(Add, I32, op2(Mul, I32, op1(Trunc, I32, sw), i32(0x9E3779B1)), i32(kid * 0x85EBCA77)), i32(22));
 			var me = op2(Add, I64, rtRoot(Obj.megaRoot), op2(Shl, I64, op1(ZExt, I64, h), i64(5)));
-			br(cmp(CEq, load(me, 12, Opt.MCallOnly, I32, 4), i32(kid)), keyOk, slow);
+			br(cmp(CEq, load(me, 12, Opt.MCallOnly, I32, 4), i32(Obj.KEY_TAG | kid)), keyOk, slow);
 			cur = keyOk;
 			entries.push(me);
 			br(cmp(CEq, sw, load(me, 0, Opt.MCallOnly)), same, slow);
@@ -1628,7 +1816,7 @@ class Jit {
 		goto(next);
 		restore(st);
 		cur = slow;
-		var r = helper("jit2_get_ic", [ov, str(name), i32(at), i32(mega || probe > 0 ? Obj.keyId(name) : 0)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
+		var r = helper("jit2_get_ic", [ov, str(name), i32(at), i32(kid)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
 		check(r);
 		if (replace) sp--;
 		push(K.WORD, r);
@@ -1804,7 +1992,7 @@ class Jit {
 			var cell = global(d.names[i]);
 			switch d.kinds[i] {
 				case 1:
-					var f = new Fn(fn.code.consts[d.pool[i]]);
+					var f = Fn.of(fn.code.consts[d.pool[i]]);
 					Mem.setI64(rootAddr(cell), 0, Obj.newFn(Lib.sym("jit2_lazy"), f.id, special(NULL)).bits());
 				case 0:
 					if (Mem.getI64(rootAddr(cell), 0) == (HOLE : I64)) Mem.setI64(rootAddr(cell), 0, UNDEF);
