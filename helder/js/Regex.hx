@@ -46,6 +46,15 @@ class Compiled {
 	public final bits:Int;
 	public final flags:String;
 	public final first:Null<Array<Int>>;
+	// (a string of code units every match holds, starting reqMin to reqMax (-1: any number) code units after the
+	// match's start: no match starts where it cannot be found that far on; null where there is none to rely on)
+	final reqLit:Null<String>;
+	final reqMin:Int;
+	final reqMax:Int;
+	// (reqLit's last search: in what, from where, found where)
+	var reqText:Null<String> = null;
+	var reqFrom = 0;
+	var reqAt = -1;
 	// (the code units at offsets 1, 2, ... of every match, while they are
 	// known: a place first allows is passed over when one of them differs)
 	public final lead:Null<Array<helder.js.RegexMatcher.CharSet>>;
@@ -145,6 +154,10 @@ class Compiled {
 			ascii = av;
 		}
 		anchor = anchored(parsed.program);
+		var req = flags.indexOf("i") < 0 ? required(parsed.program, unicode) : null;
+		reqLit = req == null ? null : req.lit;
+		reqMin = req == null ? 0 : req.min;
+		reqMax = req == null ? 0 : req.max;
 		var leads = [];
 		if (!unicode && first != null && anchor == ANCHOR_NONE) while (leads.length < 4) {
 			var r = at(parsed.program, leads.length + 1);
@@ -207,6 +220,67 @@ class Compiled {
 		var own = [for (n in names) if (n != null) n];
 		named = own.length > 0;
 		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
+	}
+
+	// (the fewest and most code units a match of n takes, -1 for no most)
+	static function widths(n:RxNode, unicode:Bool):{min:Int, max:Int} return switch n {
+		case RChar(c): {min: c > 0xffff ? 2 : 1, max: c > 0xffff ? 2 : 1};
+		case RSet(ranges): {min: 1, max: unicode && ranges[ranges.length - 1] > 0xffff ? 2 : 1};
+		case RStart(_) | REnd(_) | RWord(_, _) | RLook(_, _, _): {min: 0, max: 0};
+		case RGroup(_, x): widths(x, unicode);
+		case RBackref(_, _) | RNamedBackref(_, _): {min: 0, max: -1};
+		case RRepeat(x, min, max, _, _, _):
+			var w = widths(x, unicode);
+			{min: w.min * min, max: max < 0 || w.max < 0 ? (w.max == 0 ? 0 : -1) : w.max * max};
+		case RSeq(items):
+			var lo = 0, hi = 0;
+			for (it in items) {
+				var w = widths(it, unicode);
+				lo += w.min;
+				hi = hi < 0 || w.max < 0 ? -1 : hi + w.max;
+			}
+			{min: lo, max: hi};
+		case RAlt(options):
+			var lo = -1, hi = 0;
+			for (o in options) {
+				var w = widths(o, unicode);
+				if (lo < 0 || w.min < lo) lo = w.min;
+				hi = hi < 0 || w.max < 0 ? -1 : (w.max > hi ? w.max : hi);
+			}
+			{min: lo < 0 ? 0 : lo, max: hi};
+	}
+
+	// (the longest run of characters every match of n holds, from its sequence and the groups in it, and how far after
+	// the match's start it can start; null where it has none)
+	static function required(n:RxNode, unicode:Bool):Null<{lit:String, min:Int, max:Int}> {
+		var best:Null<{lit:String, min:Int, max:Int}> = null;
+		var run = new StringBuf(), runMin = 0, runMax = 0, lo = 0, hi = 0;
+		function close() {
+			if (run.length > 0 && (best == null || run.length > best.lit.length)) best = {lit: run.toString(), min: runMin, max: runMax};
+			run = new StringBuf();
+		}
+		function walk(n:RxNode):Void switch n {
+			// (a code unit no surrogate: the same in every mode)
+			case RChar(c) if (c < 0xd800 || c > 0xdfff && c <= 0xffff):
+				if (run.length == 0) {
+					runMin = lo;
+					runMax = hi;
+				}
+				run.addChar(c);
+				lo++;
+				if (hi >= 0) hi++;
+			case RGroup(_, x): walk(x);
+			case RSeq(items): for (it in items) walk(it);
+			case _:
+				var w = widths(n, unicode);
+				// (one that takes nothing leaves the run whole: an anchor, a lookaround, \b)
+				if (w.max != 0) close();
+				lo += w.min;
+				hi = hi < 0 || w.max < 0 ? -1 : hi + w.max;
+		}
+		walk(n);
+		close();
+		return best;
 	}
 
 	static function literalPrefix(n:RxNode, buf:StringBuf):Bool return switch n {
@@ -556,6 +630,18 @@ class Compiled {
 	public function scan(s:String, k:Int):Int {
 		var n = s.length;
 		if (prefix != null) return k <= n ? s.indexOf(prefix, k) : -1;
+		if (reqLit != null) {
+			// (where reqLit is next found from as near as a match at k could hold it: none, no match; a match from k on
+			// holds it no more than reqMax on, so starts no sooner than reqMax before it)
+			var from = k + reqMin;
+			if (from > n) return -1;
+			var p = s == reqText && reqFrom <= from && (reqAt < 0 || from <= reqAt) ? reqAt : s.indexOf(reqLit, from);
+			reqText = s;
+			reqFrom = from;
+			reqAt = p;
+			if (p < 0) return -1;
+			if (reqMax >= 0 && p - reqMax > k) k = p - reqMax;
+		}
 		if (anchor != ANCHOR_NONE) {
 			if (k == 0) return 0;
 			if (anchor == ANCHOR_START) return -1;
