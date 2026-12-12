@@ -117,10 +117,13 @@ representation or the inline caches for 1, the frame layout for calls, how
 the baseline generates code), not the gate. If instruction counts improve but
 wall-clock time doesn't, check how efficiently the hardware runs our code.
 
+## Decided
+
+- NaN-boxing: agreed. Values are NaN-boxed 64-bit words everywhere, as in
+  principle 1.
+
 ## Open decisions (the user's, per AGENTS.md)
 
-- NaN-boxing (previously declined as "step 4"); proposed again because hxmc
-  can now change.
 - The cache: where it lives, how it is partitioned, when it is cleared, how
   entries are verified.
 
