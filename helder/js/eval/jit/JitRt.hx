@@ -326,10 +326,29 @@ class JitRt {
 	static var available = false;
 
 	// The tables above, made once: false where this machine runs no compiled code.
+	#if helder_word_fields
+	// (the word slots' offsets are derived, not asked of hxmc: check them on a real object; no JIT if wrong)
+	static function checkWordLayout():Bool {
+		var o = new JsObject(null);
+		var w = new helder.js.Word.WordSlots(7);
+		w[5] = (o : Dynamic);
+		o.s0 = (o : Dynamic);
+		o.s3 = (o : Dynamic);
+		o.slots = w;
+		var p = Mem.addr(o);
+		var ref = Mem.wordBits((o : Dynamic));
+		return Mem.getI64At(p, offObjS0, 0) == ref && Mem.getI64At(p, offObjS0 + 24, 0) == ref && Mem.getI64At(Ptr.ofI64(Mem.getI64At(p, offObjSlots, 0)), 0, 5) == ref
+			&& Mem.getI32(Ptr.ofI64(Mem.getI64At(p, offObjSlots, 0)), -4) == 7
+			&& Mem.getI64At(p, offObjS0 + 8, 0) == 0 && offObjS0 == 16;
+	}
+	#end
 	public static function init():Bool {
 		if (initialized) return available;
 		initialized = true;
 		if (!JitMem.isAvailable()) return false;
+		#if helder_word_fields
+		if (!checkWordLayout()) return false;
+		#end
 		tHole = Mem.typeIndexOf(Values.Hole);
 		tStrRope = Mem.typeIndexOf(StrRope);
 		tUndefined = Mem.typeIndexOf(helder.js.Seed.Undefined);

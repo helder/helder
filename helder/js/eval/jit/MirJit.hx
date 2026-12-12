@@ -3289,6 +3289,76 @@ class MirJit {
 				return {blk: joinBlk, val: phi.id};
 			}
 
+			// An object's slot (helder.js.Word): the one place compiled code knows the word's layout. Where slots are
+			// words (-D helder_word_fields, hxmc's hxmc.Value): null 0, a reference below 2^49, a Float its bits plus
+			// 2^49, an Int under the prefix 0xFFFF. Elsewhere a reference, a number boxed.
+			// (the slot's word: s0..s3 inline, the rest in `slots`, a Vector's elements from its address on, an Array's
+			// behind its data pointer)
+			function slotWord(b0:MBlock, objV:Int, sl:Int, memInl:Int = -1, memOvf:Int = -1):Int {
+				if (sl < JsObject.INLINE)
+					return load(b0, I64, objV, JitRt.offObjS0 + sl * 8, 8, memInl < 0 ? Opt.MFieldAt + (sl & 7) : memInl);
+				var oi = sl - JsObject.INLINE;
+				var arr = load(b0, I64, objV, JitRt.offObjSlots, 8, memOvf < 0 ? Opt.MFieldAt + 6 : memOvf);
+				#if helder_word_fields
+				return load(b0, I64, arr, oi * 8, 8, memOvf < 0 ? Opt.MElem : memOvf);
+				#else
+				var data = load(b0, I64, arr, 8, 8, memOvf < 0 ? Opt.MHdr : memOvf);
+				return load(b0, I64, data, oi * 8, 8, memOvf < 0 ? Opt.MElem : memOvf);
+				#end
+			}
+			// (the address of the overflow slots' first: a Vector's own, an Array's data)
+			function slotsData(b0:MBlock, arr:Int, mem:Int):Int {
+				#if helder_word_fields
+				return arr;
+				#else
+				return load(b0, I64, arr, 8, 8, mem);
+				#end
+			}
+			// (the overflow slots' count: a Vector's before its first, an Array's length)
+			function slotsLen(b0:MBlock, arr:Int):Int {
+				#if helder_word_fields
+				return load(b0, I32, arr, -4, 4, Opt.MHdr);
+				#else
+				return load(b0, I32, arr, 0, 4, Opt.MHdr);
+				#end
+			}
+			// (a slot's word as a reference: `onNum` where it is a number's)
+			function wordRef(blk:MBlock, w:Int, onNum:MBlock):MBlock {
+				#if helder_word_fields
+				var ok = mf.newBlock();
+				br(blk, cmp(blk, CULt, w, i64Const2(blk, 0, 1 << 17)), ok, onNum);
+				return ok;
+				#else
+				return blk;
+				#end
+			}
+			// (a slot's word as a number: a number's word decoded, a reference's box unboxed, else `bail`)
+			function wordNum(blk:MBlock, w:Int, bail:MBlock):{blk:MBlock, val:Int} {
+				#if helder_word_fields
+				var isNum = mf.newBlock(), isRef = mf.newBlock(), isInt = mf.newBlock(), isFlt = mf.newBlock(), join = mf.newBlock();
+				br(blk, cmp(blk, CUGe, w, i64Const2(blk, 0, 1 << 17)), isNum, isRef);
+				br(isNum, cmp(isNum, CUGe, w, i64Const2(isNum, 0, 0xFFFF << 16)), isInt, isFlt);
+				var iv = un(isInt, I2F, F64, un(isInt, Trunc, I32, w));
+				jmp(isInt, join);
+				var fv = un(isFlt, BitsToF, F64, bin(isFlt, Sub, I64, w, i64Const2(isFlt, 0, 1 << 17)));
+				jmp(isFlt, join);
+				var ub = unboxNum(isRef, w, bail);
+				jmp(ub.blk, join);
+				var phi = emit(join, Phi, F64);
+				phi.args = Vector.fromArrayCopy([iv, fv, ub.val]);
+				return {blk: join, val: phi.id};
+				#else
+				return unboxNum(blk, w, bail);
+				#end
+			}
+			#if helder_word_fields
+			// (a number's word: a Float's bits plus 2^49, a NaN the canonical one's)
+			function numWord(blk:MBlock, v:Int):Int {
+				var bits = select(blk, I64, cmp(blk, FNe, v, v), i64Const2(blk, 0, 0x7FF80000), un(blk, FToBits, I64, v));
+				return bin(blk, Add, I64, bits, i64Const2(blk, 0, 1 << 17));
+			}
+			#end
+
 			// (a block's stack values below `upto`, for the joins `to` it goes to that take the other kind: STK_NUM's a
 			// reference unboxed, else a bail; STK_BOX's a number boxed. What can't be is left for the block's end to
 			// find, and the next try to take)
@@ -3441,16 +3511,8 @@ class MirJit {
 				// (x86-64: or the kind the read it is taken from found)
 				var wantNum = inferred ? numNext || siteIsNum.get(ci) == true : siteIsNum.get(ci) == true;
 
-				inline function loadSlot(b0:MBlock, sl:Int):Int {
-					if (sl < JsObject.INLINE) {
-						return load(b0, I64, objV, JitRt.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
-					} else {
-						var oi = sl - JsObject.INLINE;
-						var arr = load(b0, I64, objV, JitRt.offObjSlots, 8, Opt.MFieldAt + 6);
-						var data = load(b0, I64, arr, 8, 8, Opt.MHdr);
-						return load(b0, I64, data, oi * 8, 8, Opt.MElem);
-					}
-				}
+				inline function loadSlot(b0:MBlock, sl:Int):Int
+					return slotWord(b0, objV, sl);
 
 				var rawRef:Int;
 				if (bn == 1) {
@@ -3481,9 +3543,10 @@ class MirJit {
 					rawRef = phi.id;
 				}
 				if (wantNum) {
-					var ub = unboxNum(curB, rawRef, bail);
+					var ub = wordNum(curB, rawRef, bail);
 					return {blk: ub.blk, val: ub.val, isNum: true};
 				}
+				curB = wordRef(curB, rawRef, bail);
 				if (inferred) {
 					var nn = mf.newBlock(), notF = mf.newBlock(), ok = mf.newBlock();
 					br(curB, cmp(curB, CNe, rawRef, i64Const(curB, 0)), nn, ok);
@@ -4369,13 +4432,8 @@ class MirJit {
 							br(idOk, cmp(idOk, CEq, load(idOk, I32, shape, JitRt.offShapeVersion, 4, Opt.MCallOnly), i32Const(idOk, protoShape.version)), verOk, bail);
 							curB = verOk;
 							var sl = (b.consts[ci] : Sites.Site).protoSlot;
-							var v = if (sl < JsObject.INLINE) {
-								load(curB, I64, proto, JitRt.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
-							} else {
-								var arr = load(curB, I64, proto, JitRt.offObjSlots, 8, Opt.MFieldAt + 6);
-								var data = load(curB, I64, arr, 8, 8, Opt.MHdr);
-								load(curB, I64, data, (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
-							}
+							var v = slotWord(curB, proto, sl);
+							curB = wordRef(curB, v, bail);
 							writeVar(lc + sp, v, true);
 							sp++;
 						} else if (sitePolyProto.exists(ci)) {
@@ -4407,15 +4465,10 @@ class MirJit {
 								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, miss);
 								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, miss);
 								var holder = load(slotOk, I64, fnd, JitRt.offFoundHolder, 8, Opt.MCallOnly);
-								var v = if (a.slot < JsObject.INLINE) {
-									load(slotOk, I64, holder, JitRt.offObjS0 + a.slot * 8, 8, Opt.MCallOnly);
-								} else {
-									var arr = load(slotOk, I64, holder, JitRt.offObjSlots, 8, Opt.MCallOnly);
-									var data = load(slotOk, I64, arr, 8, 8, Opt.MHdr);
-									load(slotOk, I64, data, (a.slot - JsObject.INLINE) * 8, 8, Opt.MCallOnly);
-								}
+								var v = slotWord(slotOk, holder, a.slot, Opt.MCallOnly, Opt.MCallOnly);
+								var refOk = wordRef(slotOk, v, miss);
 								vals.push(v);
-								jmp(slotOk, done);
+								jmp(refOk, done);
 								curB = miss;
 							}
 							var phiM = emit(done, Phi, I64);
@@ -4470,13 +4523,13 @@ class MirJit {
 							var vInl = load(inlBlk, I64, hSlotPtr, JitRt.offObjS0, 8, Opt.MCallOnly);
 							jmp(inlBlk, joinP);
 							var ovfArr = load(ovfBlk, I64, holder, JitRt.offObjSlots, 8, Opt.MCallOnly);
-							var ovfData = load(ovfBlk, I64, ovfArr, 8, 8, Opt.MHdr);
+							var ovfData = slotsData(ovfBlk, ovfArr, Opt.MHdr);
 							var oi64 = un(ovfBlk, ZExt, I64, bin(ovfBlk, Sub, I32, pSlot, i32Const(ovfBlk, JsObject.INLINE)));
 							var vOvf = load(ovfBlk, I64, ovfData, 0, 8, Opt.MCallOnly, false, oi64, 8);
 							jmp(ovfBlk, joinP);
 							var phiM = emit(joinP, Phi, I64);
 							phiM.args = Vector.fromArrayCopy([vInl, vOvf]);
-							curB = joinP;
+							curB = wordRef(joinP, phiM.id, bail);
 							writeVar(lc + sp, phiM.id, true);
 							sp++;
 						} else if (siteShapes.exists(ci) || siteDom.exists(ci)) {
@@ -4526,18 +4579,12 @@ class MirJit {
 							var sl = (b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot;
 							br(verOk, cmp(verOk, CEq, load(verOk, I32, gcP, JitRt.offGcSlot, 4, Opt.MCallOnly), i32Const(verOk, sl)), slotOk, bail);
 							curB = slotOk;
-							var v = if (sl < JsObject.INLINE) {
-								load(curB, I64, g, JitRt.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7));
-							} else {
-								var arr = load(curB, I64, g, JitRt.offObjSlots, 8, Opt.MFieldAt + 6);
-								var data = load(curB, I64, arr, 8, 8, Opt.MHdr);
-								load(curB, I64, data, (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
-							}
+							var v = slotWord(curB, g, sl);
 							if (isNum) {
-								var ub = unboxNum(curB, v, bail);
+								var ub = wordNum(curB, v, bail);
 								curB = ub.blk;
 								v = ub.val;
-							}
+							} else curB = wordRef(curB, v, bail);
 							writeVar(lc + sp, v, !isNum);
 						}
 						if (!JitMem.isArm64() && !isNum && gk == 2 && Lib.same(Run.global().getSlot((b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot), Builtins.globals.get("Number")))
@@ -4841,8 +4888,7 @@ class MirJit {
 													br(curB, cmp(curB, CEq, csid, i32Const(curB, csids[0])), ch, bail);
 													curB = ch;
 													var sl = csls[0];
-													cRaw = sl < JsObject.INLINE ? load(curB, I64, cObjV, JitRt.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7))
-														: load(curB, I64, load(curB, I64, load(curB, I64, cObjV, JitRt.offObjSlots, 8, Opt.MFieldAt + 6), 8, 8, Opt.MHdr), (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
+													cRaw = slotWord(curB, cObjV, sl);
 												} else {
 													var cj = mf.newBlock();
 													var cpa:Array<Int> = [];
@@ -4851,8 +4897,7 @@ class MirJit {
 														var cn = k < csids.length - 1 ? mf.newBlock() : bail;
 														br(curB, cmp(curB, CEq, csid, i32Const(curB, csids[k])), ch, cn);
 														var sl = csls[k];
-														var rv = sl < JsObject.INLINE ? load(ch, I64, cObjV, JitRt.offObjS0 + sl * 8, 8, Opt.MFieldAt + (sl & 7))
-															: load(ch, I64, load(ch, I64, load(ch, I64, cObjV, JitRt.offObjSlots, 8, Opt.MFieldAt + 6), 8, 8, Opt.MHdr), (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
+														var rv = slotWord(ch, cObjV, sl);
 														jmp(ch, cj);
 														cpa.push(rv);
 														curB = cn;
@@ -4864,9 +4909,9 @@ class MirJit {
 												}
 												var cOutV = cRaw, cOutRef = true;
 												if (cSiteIsNum.get(cci) == true) {
-													var ub = unboxNum(curB, cRaw, bail);
+													var ub = wordNum(curB, cRaw, bail);
 													curB = ub.blk; cOutV = ub.val; cOutRef = false;
-												}
+												} else curB = wordRef(curB, cRaw, bail);
 												if (cop == JsOp.get_field) { cStk[csp - 1] = cOutV; cStkRef[csp - 1] = cOutRef; }
 												else { cStk[csp] = cOutV; cStkRef[csp] = cOutRef; csp++; }
 											case JsOp.put_field:
@@ -4944,8 +4989,8 @@ class MirJit {
 												var cArrNn = mf.newBlock(), cInB = mf.newBlock(), cWbOk = mf.newBlock(), cChkDY = mf.newBlock();
 												br(cOvf, cmp(cOvf, CNe, cArr, i64Const(cOvf, 0)), cArrNn, bail);
 												var cOi = bin(cArrNn, Sub, I32, cSlVal, i32Const(cArrNn, JsObject.INLINE));
-												br(cArrNn, cmp(cArrNn, CULt, cOi, load(cArrNn, I32, cArr, 0, 4, Opt.MHdr)), cInB, bail);
-												var cData = load(cInB, I64, cArr, 8, 8, Opt.MHdr);
+												br(cArrNn, cmp(cArrNn, CULt, cOi, slotsLen(cArrNn, cArr)), cInB, bail);
+												var cData = slotsData(cInB, cArr, Opt.MHdr);
 												var cYs2 = load(cInB, I64, load(cInB, I64, pCtx.id, CTX_YOUNG_START_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly);
 												var cYsz2 = bin(cInB, Sub, I64, load(cInB, I64, load(cInB, I64, pCtx.id, CTX_YOUNG_END_AT, 8, Opt.MConst), 0, 8, Opt.MCallOnly), cYs2);
 												br(cInB, cmp(cInB, CUGe, bin(cInB, Sub, I64, cBox, cYs2), cYsz2), cWbOk, cChkDY);
@@ -5230,6 +5275,7 @@ class MirJit {
 								br(c1, bin(c1, And, I32, bin(c1, And, I32, plainFn, hasProto), notProxy), c2, helperB);
 								var protoV = load(c2, I64, fnV, JitRt.offObjS0, 8, Opt.MFieldAt + 0);
 								br(c2, cmp(c2, CNe, protoV, i64Const(c2, 0)), c3, helperB);
+								c3 = wordRef(c3, protoV, helperB);
 								var ptf = load(c3, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(c3, ZExt, I64, load(c3, I32, protoV, -8, 2, Opt.MConst)), 1);
 								br(c3, cmp(c3, CNe, bin(c3, And, I32, ptf, i32Const(c3, JitRt.TF_JSOBJ)), i32Const(c3, 0)), c4, helperB);
 								var yTls = -1, yCur = -1;
@@ -5588,9 +5634,9 @@ class MirJit {
 									var arr = load(hitBlk, I64, objV, JitRt.offObjSlots, 8, Opt.MFieldAt + 6);
 									var arrNn = mf.newBlock(), inBnd = mf.newBlock();
 									br(hitBlk, cmp(hitBlk, CNe, arr, i64Const(hitBlk, 0)), arrNn, bail);
-									var alen = load(arrNn, I32, arr, 0, 4, Opt.MHdr);
+									var alen = slotsLen(arrNn, arr);
 									br(arrNn, cmp(arrNn, CULt, i32Const(arrNn, oi), alen), inBnd, bail);
-									var data = load(inBnd, I64, arr, 8, 8, Opt.MHdr);
+									var data = slotsData(inBnd, arr, Opt.MHdr);
 									jmp(setRef(inBnd, data, data, oi * 8, valV, Opt.MElem), putJoin);
 								}
 								curB = nextBlk;
@@ -5622,6 +5668,23 @@ class MirJit {
 							var liveTotal = lc + sp - 1; // up to and including objSlot
 							var liveRefIds = new Vector<Int>(liveTotal);
 							for (s in 0...liveTotal) liveRefIds[s] = curIsRef[s] ? readVar(s) : -1;
+							#if helder_word_fields
+							// (a number's word, no box, no write barrier: a number is never young)
+							var wv = numWord(curB, valV);
+							var wInl = mf.newBlock(), wOvf = mf.newBlock(), wNn = mf.newBlock(), wIn = mf.newBlock(), wDone = mf.newBlock();
+							br(curB, cmp(curB, CULt, slVal, i32Const(curB, JsObject.INLINE)), wInl, wOvf);
+							var wAt = bin(wInl, Add, I64, objV, bin(wInl, Shl, I64, un(wInl, ZExt, I64, slVal), i64Const(wInl, 3)));
+							// (Opt.MOther: the slot is not a constant, and no call follows to end what earlier loads of it knew, as setRef's barrier call did)
+							store(wInl, wAt, wv, JitRt.offObjS0, 8, Opt.MOther);
+							jmp(wInl, wDone);
+							var wArr = load(wOvf, I64, objV, JitRt.offObjSlots, 8, Opt.MFieldAt + 6);
+							br(wOvf, cmp(wOvf, CNe, wArr, i64Const(wOvf, 0)), wNn, bail);
+							var wOi = bin(wNn, Sub, I32, slVal, i32Const(wNn, JsObject.INLINE));
+							br(wNn, cmp(wNn, CULt, wOi, slotsLen(wNn, wArr)), wIn, bail);
+							store(wIn, wArr, wv, 0, 8, Opt.MOther, un(wIn, ZExt, I64, wOi), 8);
+							jmp(wIn, wDone);
+							curB = wDone;
+							#else
 							var floatFastBlk = mf.newBlock(), floatBlk = mf.newBlock(), putJoin = mf.newBlock();
 							// Small-int fast path (-128..1023 -> smallInts table, immortal / zero GC barrier!)
 							var boxTg = tagOn("box");
@@ -5722,6 +5785,7 @@ class MirJit {
 								writeVar(pr.s, ph.id, true);
 							}
 							}
+							#end
 							sp -= 2;
 						}
 						}
