@@ -51,7 +51,7 @@ class MirTier {
 		if (!MirJit.enabled || JitMem.isArm64() || !JitMem.isAvailable()) return false;
 		if (b.code == null) return false;
 		// (a few ops without a loop cost less interpreted than run mode's entry: compiled for compiled callers only)
-		b.jitEntry = new MirTier(calls, b.code.length >= minLength || SlotsJit.codeHasLoop(b));
+		b.jitEntry = new MirTier(calls, b.code.length >= minLength || helder.js.eval.SlowOps.codeHasLoop(b));
 		b.jitState = 7;
 		return true;
 	}

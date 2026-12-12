@@ -625,7 +625,7 @@ class MirJit {
 			return -2;
 		}
 		if (kind == 5) {
-			var eff = SlotsJit.stackEffect(f.c.code.code, pc - 1, argc);
+			var eff = helder.js.eval.SlowOps.stackEffect(f.c.code.code, pc - 1, argc);
 			var newTop = argStart + eff;
 			var refreshEnd = newTop > argStart ? newTop : argStart;
 			for (s in 0...refreshEnd) {
@@ -721,7 +721,7 @@ class MirJit {
 		return switch kind {
 			case 0 | 1: Run.jitQuietFast(argc, at, kind == 1);
 			case 5: switch argc {
-				case JsOp.add: SlotsJit.quietOp(JsOp.add, at - 2);
+				case JsOp.add: helder.js.eval.SlowOps.quietOp(JsOp.add, at - 2);
 				case JsOp.put_field: quietPutField(cb, at, pc);
 				case JsOp.for_in_start: Run.jitForInPlain(at - 1);
 				case JsOp.for_in_next: Run.jitForInNextQuiet(at);
@@ -936,7 +936,7 @@ class MirJit {
 		var exact = b.needArgs && exactArgs(b);
 		var plain = b.funcKind == FuncKind.NORMAL && (!b.needArgs || exact) && !b.isClassConstructor;
 		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (b.strict || b.isArrow ? DNL_CALLABLE : 0) | (b.strict ? DNL_METHOD : 0)
-			| (!b.isArrow && !SlotsJit.readsNewTarget(b) ? DNL_CTOR : 0) | (exact ? DNL_EXACT : 0));
+			| (!b.isArrow && !helder.js.eval.SlowOps.readsNewTarget(b) ? DNL_CTOR : 0) | (exact ? DNL_EXACT : 0));
 		Mem.setI64(p, 0, m.entry.toI64());
 	}
 
@@ -1050,26 +1050,26 @@ class MirJit {
 			f.S[base + argStart] = arr;
 			Slots.tags[base + argStart] = false;
 		} else if (kind == 4) {
-			SlotsJit.hjVarOp(f, JsOp.get_var, argc, argStart, pc);
+			helder.js.eval.SlowOps.hjVarOp(f, JsOp.get_var, argc, argStart, pc);
 		} else if (kind == 5) {
 			// Explicit rare/setup op bridge (argc = op, argStart = top = lc + sp, pc = p + 1)
 			var bc = f.c.code.code;
 			switch argc {
 				case JsOp.object:
-					SlotsJit.storeRef(f, argStart, new JsObject(helder.js.Builtins.ObjectProto));
+					helder.js.eval.SlowOps.storeRef(f, argStart, new JsObject(helder.js.Builtins.ObjectProto));
 				case JsOp.throw_:
 					f.sp = base + argStart - 1;
-					throw helder.js.Frames.throwing(SlotsJit.boxSlot(f, argStart - 1));
+					throw helder.js.Frames.throwing(helder.js.eval.SlowOps.boxSlot(f, argStart - 1));
 				case JsOp.fclosure:
-					SlotsJit.storeRef(f, argStart, Run.jitClosure(f.c.code.consts[bc[pc]], f));
+					helder.js.eval.SlowOps.storeRef(f, argStart, Run.jitClosure(f.c.code.consts[bc[pc]], f));
 				case JsOp.define_field:
 					Run.jitDefineField(f.c.code.consts, bc[pc], base + argStart - 1);
 				case JsOp.to_string:
-					SlotsJit.storeRef(f, argStart - 1, helder.js.Seed.text(SlotsJit.boxSlot(f, argStart - 1)));
+					helder.js.eval.SlowOps.storeRef(f, argStart - 1, helder.js.Seed.text(helder.js.eval.SlowOps.boxSlot(f, argStart - 1)));
 				case JsOp.put_var | JsOp.put_var_init:
-					SlotsJit.hjVarOp(f, argc, bc[pc], argStart - 1, pc);
+					helder.js.eval.SlowOps.hjVarOp(f, argc, bc[pc], argStart - 1, pc);
 				case JsOp.add:
-					SlotsJit.hjBinOp(f, JsOp.add, argStart - 2, pc);
+					helder.js.eval.SlowOps.hjBinOp(f, JsOp.add, argStart - 2, pc);
 				case JsOp.new_cell:
 					var i = base + bc[pc];
 					var isN = Slots.tags[i];
@@ -1084,45 +1084,45 @@ class MirJit {
 					var r:helder.js.eval.Run.Ref = cast f.S[i];
 					f.S[i] = new helder.js.eval.Run.Ref(r.v, r.n, r.isNum);
 				case JsOp.set_name:
-					Run.setName(SlotsJit.boxSlot(f, argStart - 1), f.c.code.consts[bc[pc]]);
+					Run.setName(helder.js.eval.SlowOps.boxSlot(f, argStart - 1), f.c.code.consts[bc[pc]]);
 				case JsOp.copy_data_properties:
 					var mask = bc[pc];
-					Run.copyDataProperties(SlotsJit.boxSlot(f, argStart - 1 - (mask & 3)), SlotsJit.boxSlot(f, argStart - 1 - ((mask >> 2) & 7)), SlotsJit.boxSlot(f, argStart - 1 - ((mask >> 5) & 7)));
+					Run.copyDataProperties(helder.js.eval.SlowOps.boxSlot(f, argStart - 1 - (mask & 3)), helder.js.eval.SlowOps.boxSlot(f, argStart - 1 - ((mask >> 2) & 7)), helder.js.eval.SlowOps.boxSlot(f, argStart - 1 - ((mask >> 5) & 7)));
 				case JsOp.get_field:
-					var o:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
+					var o:Dynamic = helder.js.eval.SlowOps.boxSlot(f, argStart - 1);
 					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					var v:Dynamic = Sites.get(o, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart - 1] = true; Slots.nums[base + argStart - 1] = (v : Float); }
-					else SlotsJit.storeRef(f, argStart - 1, v);
+					else helder.js.eval.SlowOps.storeRef(f, argStart - 1, v);
 				case JsOp.get_loc_field:
-					var o:Dynamic = SlotsJit.boxSlot(f, bc[pc]);
+					var o:Dynamic = helder.js.eval.SlowOps.boxSlot(f, bc[pc]);
 					var site = Run.ensureSite(f.c.code.consts, bc[pc + 1]);
 					var v:Dynamic = Sites.get(o, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
-					else SlotsJit.storeRef(f, argStart, v);
+					else helder.js.eval.SlowOps.storeRef(f, argStart, v);
 				case JsOp.get_this_field:
 					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					var v:Dynamic = Sites.get(f.self, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
-					else SlotsJit.storeRef(f, argStart, v);
+					else helder.js.eval.SlowOps.storeRef(f, argStart, v);
 				case JsOp.get_field2:
-					var o:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
+					var o:Dynamic = helder.js.eval.SlowOps.boxSlot(f, argStart - 1);
 					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					var v:Dynamic = Sites.get(o, site);
 					if (helder.js.Kind.number(v)) { Slots.tags[base + argStart] = true; Slots.nums[base + argStart] = (v : Float); }
-					else SlotsJit.storeRef(f, argStart, v);
+					else helder.js.eval.SlowOps.storeRef(f, argStart, v);
 				case JsOp.put_field:
-					var o:Dynamic = SlotsJit.boxSlot(f, argStart - 2);
-					var v:Dynamic = SlotsJit.boxSlot(f, argStart - 1);
+					var o:Dynamic = helder.js.eval.SlowOps.boxSlot(f, argStart - 2);
+					var v:Dynamic = helder.js.eval.SlowOps.boxSlot(f, argStart - 1);
 					var site = Run.ensureSite(f.c.code.consts, bc[pc]);
 					Sites.put(o, site, v, !f.c.code.strict);
 				case JsOp.put_array_el:
-					SlotsJit.hjPutArrayEl(f, argStart - 3, argStart - 2, argStart - 1, pc);
+					helder.js.eval.SlowOps.hjPutArrayEl(f, argStart - 3, argStart - 2, argStart - 1, pc);
 				// (an element read of an object that is no array: its value either kind, as the slot's tag says)
 				case JsOp.get_array_el:
-					SlotsJit.hjGetArrayEl(f, argStart - 2, argStart - 1, argStart - 2, pc);
+					helder.js.eval.SlowOps.hjGetArrayEl(f, argStart - 2, argStart - 1, argStart - 2, pc);
 				case JsOp.get_loc_array_el:
-					SlotsJit.hjGetArrayEl(f, bc[pc], bc[pc + 1], argStart, pc);
+					helder.js.eval.SlowOps.hjGetArrayEl(f, bc[pc], bc[pc + 1], argStart, pc);
 				// (an array's destructuring, a for-of loop: its value a reference, as MirJit takes what such an op
 				// pushes)
 				case JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close:
@@ -1145,17 +1145,17 @@ class MirJit {
 						f.S[i] = (Slots.nums[i] : Dynamic);
 					}
 				case JsOp.special_object:
-					SlotsJit.storeRef(f, argStart, Run.jitArguments(f, bc[pc]));
+					helder.js.eval.SlowOps.storeRef(f, argStart, Run.jitArguments(f, bc[pc]));
 				case JsOp.rest:
 					var first = bc[pc];
-					SlotsJit.storeRef(f, argStart, Lib.array(first < f.args.length ? f.args.slice(first) : []));
+					helder.js.eval.SlowOps.storeRef(f, argStart, Lib.array(first < f.args.length ? f.args.slice(first) : []));
 				case JsOp.typeof_:
 					var i = base + argStart - 1;
 					var t = Slots.tags[i] ? helder.js.Seed.TYPEOF[helder.js.Seed.NUMBER] : (Std.isOfType(f.S[i], helder.js.eval.StrRope) ? helder.js.Seed.TYPEOF[helder.js.Seed.STRING] : helder.js.Seed.typeOf(f.S[i]));
-					SlotsJit.storeRef(f, argStart - 1, t);
+					helder.js.eval.SlowOps.storeRef(f, argStart - 1, t);
 				// (`key in obj`: its boolean in the key's slot)
 				case JsOp.in_:
-					SlotsJit.hjBinOp(f, JsOp.in_, argStart - 2, pc);
+					helder.js.eval.SlowOps.hjBinOp(f, JsOp.in_, argStart - 2, pc);
 				case _:
 			}
 		} else Run.jitSlotsCall(f, argc, base + argStart, pc, kind == 1);
@@ -1488,7 +1488,7 @@ class MirJit {
 		var c:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
 		if (!Std.isOfType(c, Sites.Site)) return false;
 		var o:Dynamic = switch op {
-			case JsOp.get_loc_field: SlotsJit.boxSlot(f, code[pc + 1]);
+			case JsOp.get_loc_field: helder.js.eval.SlowOps.boxSlot(f, code[pc + 1]);
 			case JsOp.get_this_field: f.self;
 			case _: sp >= 1 && !Slots.tags[f.base + b.localCount + sp - 1] ? f.S[f.base + b.localCount + sp - 1] : null;
 		}
@@ -1802,7 +1802,7 @@ class MirJit {
 			return c == STK_REF || c == STK_BOX;
 		}
 		// (a function without a loop runs once a call: a body may be larger)
-		var most = (bodies || MOST) && !SlotsJit.codeHasLoop(b) ? MAX_BODY_LEN : MAX_LEN;
+		var most = (bodies || MOST) && !helder.js.eval.SlowOps.codeHasLoop(b) ? MAX_BODY_LEN : MAX_LEN;
 		if (code == null || code.length == 0 || code.length > (b.branchSeen != null && !JitMem.isArm64() ? 8 * most : most)) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
 		var lc = b.localCount, ms = b.maxStack;
 		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${JitTrace.name(b)}:slots=$lc+$ms');
@@ -2274,7 +2274,7 @@ class MirJit {
 				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties
 					| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.in_:
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
-					var eff = SlotsJit.stackEffect(code, p, op);
+					var eff = helder.js.eval.SlowOps.stackEffect(code, p, op);
 					if (!enq(next, sp + eff)) return null;
 				case JsOp.return_:
 					if (sp < 1) return null;
@@ -2289,7 +2289,7 @@ class MirJit {
 		}
 
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: the rest would never run)
-		var loop = SlotsJit.codeHasLoop(b);
+		var loop = helder.js.eval.SlowOps.codeHasLoop(b);
 		var lateBail = false;
 		// (a branch's cold side left out: what a bail must keep is what the whole function goes on to read)
 		var live = Liveness.of(code, len, lc, coldAt.keys().hasNext() ? Liveness.reachAll(code, len) : spAt, b);
@@ -2371,9 +2371,9 @@ class MirJit {
 		function testedOnly(p:Int, pos:Int, fall:Bool, depth = 0):Bool {
 			var op = code[p];
 			var to = fall ? [p] : switch op {
-				case JsOp.goto_: [SlotsJit.jumpTarget(code, p)];
+				case JsOp.goto_: [helder.js.eval.SlowOps.jumpTarget(code, p)];
 				case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
-					[SlotsJit.jumpTarget(code, p), p + 1 + JsOp.SIZE[op]];
+					[helder.js.eval.SlowOps.jumpTarget(code, p), p + 1 + JsOp.SIZE[op]];
 				case _: [];
 			}
 			if (to.length == 0) return false;
@@ -6278,7 +6278,7 @@ class MirJit {
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties
 						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.in_
 						| JsOp.special_object | JsOp.rest:
-						var eff = SlotsJit.stackEffect(code, p, op);
+						var eff = helder.js.eval.SlowOps.stackEffect(code, p, op);
 						var oldTotal = lc + sp;
 						var via = op == JsOp.define_field && defineSite.exists(p) ? [JitRt.RT_STUB_DEFINE_FIELD, 0, lc + sp - 2, defineSite.get(p), next] : null;
 						var bRefsP2 = emitMirStep(op, p, oldTotal, 0, via);

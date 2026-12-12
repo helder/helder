@@ -18,6 +18,23 @@ export function nativeKind(engine, obj, fn) {
     if (/Scavenger|MarkCompact|Heap::|Sweeper|Marking|Evacuat|MinorMS|ConcurrentMarking|GCTracer/.test(fn)) return 'gc'
     return 'runtime'
   }
+  if (engine.startsWith('ant')) {
+    // (its interpreter is Silver's sv_execute_frame and the inline caches it reaches; its compilers are the MIR JIT's
+    // emitters and MIR, and the optimizing tier's IR, passes and assembler)
+    if (/^(gc_|Ant_Gc|ant_gc)/.test(fn)) return 'gc'
+    if (/^(MIR_|_MIR|mir_|opt_|ir_|pass_|masm_|asm_|emit_|compile_|vstack_|jit_(emit|compile|setup|label|analy|load_externals|is_eligible))/.test(fn)) return 'compile'
+    if (/^sv_/.test(fn) && !/^sv_jit/.test(fn)) return 'interp'
+    if (/^builtin_/.test(fn)) return 'builtin'
+    return 'runtime'
+  }
+  if (engine.startsWith('libjs')) {
+    // (its interpreter is assembled from interpreter.flap by flapc, its runtime is Rust (libjs_rust), its collector
+    // LibGC's C++ and Rust)
+    if (/GC::|^gc_|libgc_rust|LibGC/.test(fn)) return 'gc'
+    if (/libjs_jit|libjs_rust::jit::(tier_up|snapshot)|flapc/.test(fn)) return 'compile'
+    if (/^(interpreter_|flap_|libjs_interpreter|op_)|libjs_rust::interpreter::/.test(fn)) return 'interp'
+    return 'runtime'
+  }
   if (engine == 'jsc') {
     if (/^(llint_|op_|wide16_|wide32_|_llint)/.test(fn) || /LLInt/.test(fn)) return 'interp'
     if (/JSC::(DFG|FTL|B3|Air|Wasm)::|JSC::JIT::|JSC::Baseline/.test(fn)) return 'compile'
@@ -177,7 +194,94 @@ function v8(flags) {
   }
 }
 
+// ant's perf map (ANT_DEBUG=jit:perf-map): "addr size opt:name@line" (its optimizing tier) or "jit:name@line" (its MIR
+// JIT); a function by its first line only, so it matches a corpus function by name and line
+function readAntMap(file) {
+  if (!fs.existsSync(file)) return []
+  const out = []
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = line.match(/^([0-9a-f]+) ([0-9a-f]+) (opt|jit):(.*)@(\d+)$/)
+    if (m) out.push({start: BigInt('0x' + m[1]), size: parseInt(m[2], 16), name: `${m[4]}@${m[5]}`, tier: m[3] == 'opt' ? 'opt' : 'mir', key: null, line: Number(m[5])})
+  }
+  return out
+}
+
+// the run's threads with its JavaScript thread as thread 1: the one that ran the most (ant runs a script on a thread
+// of its own; its first thread only starts it)
+export function jsThreadFirst(threads) {
+  const ir = t => Number(fs.readFileSync(t.file, 'utf8').match(/^(?:summary|totals): (\d+)/m)?.[1] ?? 0)
+  const withData = threads.map(t => ({...t, ir: ir(t)}))
+  const js = withData.reduce((a, b) => (b.ir > a.ir ? b : a))
+  return withData.map(t => ({file: t.file, thread: t === js ? 1 : t.thread == 1 ? js.thread : t.thread}))
+}
+
+// ant (github.com/theMackabu/ant, built by build-engines.mjs) as it ships (its optimizing tier first, its MIR JIT where
+// that declines), with its MIR JIT alone (ANT_DEBUG=opt:off), or interpreting only (--jitless). Its collector marks on
+// the script's thread (--gc-threads=0), so its whole cost is the one thread's.
+export const ANT_BIN = path.join(ROOT, 'bin/jitdb/ant/ant')
+export const ANT_MODES = {ant: {args: [], debug: []}, 'ant-mir': {args: [], debug: ['opt:off']}, 'ant-interp': {args: ['--jitless'], debug: []}}
+function ant(mode) {
+  const {args, debug} = ANT_MODES[mode]
+  return {
+    bin: ANT_BIN,
+    args: ['--gc-threads=0', ...args],
+    env: {ANT_DEBUG: ['jit:perf-map', ...debug].join(' ')},
+    version() {
+      const c = fs.existsSync(path.join(path.dirname(ANT_BIN), 'COMMIT')) ? fs.readFileSync(path.join(path.dirname(ANT_BIN), 'COMMIT'), 'utf8').trim().slice(0, 9) : '?'
+      return [`ant ${c}`, ...args, ...debug].join(' ')
+    },
+    run(file, outBase) {
+      const r = valgrind(outBase, ANT_BIN, [...this.args, file], this.env)
+      const map = `/tmp/perf-${r.pid}.map`
+      const regions = readAntMap(map)
+      fs.rmSync(map, {force: true})
+      return {...r, regions, threads: jsThreadFirst(threadFiles(outBase, r.pid))}
+    }
+  }
+}
+
+// LibJS's perf map (LIBJS_JIT=perf-map): "addr size JIT name", both in hex, for each code its optimizing JIT installs
+function readLibjsMap(file) {
+  if (!fs.existsSync(file)) return []
+  const out = []
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = line.match(/^([0-9a-f]+) ([0-9a-f]+) JIT (.*)$/)
+    if (m) out.push({start: BigInt('0x' + m[1]), size: parseInt(m[2], 16), name: m[3], tier: 'opt', key: null})
+  }
+  return out
+}
+
+// LibJS (Ladybird's, built by build-engines.mjs): its `js` tool, a script as a module (-m), with its optimizing JIT
+// compiling on the script's thread (LIBJS_JIT=sync, as node runs here without concurrent recompilation), or off
+// (LIBJS_JIT=off: its interpreter alone, which then collects no feedback). It does not start under valgrind: LibGC's
+// 2 × 32 GiB address-space reservation fails there (ENGINES.md)
+export const LIBJS_BIN = path.join(ROOT, 'bin/jitdb/libjs/js')
+export const LIBJS_MODES = {libjs: 'sync,perf-map', 'libjs-interp': 'off'}
+function libjs(mode) {
+  return {
+    bin: LIBJS_BIN,
+    args: ['-m'],
+    env: {LIBJS_JIT: LIBJS_MODES[mode]},
+    version() {
+      const c = fs.existsSync(path.join(path.dirname(LIBJS_BIN), 'COMMIT')) ? fs.readFileSync(path.join(path.dirname(LIBJS_BIN), 'COMMIT'), 'utf8').trim().slice(0, 9) : '?'
+      return `libjs ${c} LIBJS_JIT=${LIBJS_MODES[mode]}`
+    },
+    run(file, outBase) {
+      const r = valgrind(outBase, LIBJS_BIN, [...this.args, file], this.env)
+      const map = `/tmp/perf-${r.pid}.map`
+      const regions = readLibjsMap(map)
+      fs.rmSync(map, {force: true})
+      return {...r, regions, threads: jsThreadFirst(threadFiles(outBase, r.pid))}
+    }
+  }
+}
+
 export const ENGINES = {
+  ant: ant('ant'),
+  'ant-mir': ant('ant-mir'),
+  'ant-interp': ant('ant-interp'),
+  libjs: libjs('libjs'),
+  'libjs-interp': libjs('libjs-interp'),
   v8: v8([]),
   'v8-sparkplug': v8(['--max-opt=1']),
   'v8-maglev': v8(['--max-opt=2']),
