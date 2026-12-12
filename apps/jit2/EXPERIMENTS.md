@@ -405,3 +405,47 @@ on every collection, used or not (`Gc.scanStack` from the stack's base).
   2. The megamorphic table in the heap, saving 4,096 root words.
   3. A non-moving, scanned region for caches, if hxmc's allocator can
      provide one.
+
+## E4. Stage A: cliffs found by the micro kernels
+
+The micro kernels are in `bench/micro`. The metric is instructions per
+iteration, measured with callgrind (`bench/ir.mjs`, deterministic). The
+node 24 column comes from the architect's run of the same kernels.
+
+| kernel | before | after | node 24 | change |
+|---|---|---|---|---|
+| arr | 207 | 74 | 23 | array/string `.length` inline |
+| farr | 565 | 61 | 16 | WORD operands: number test inline (lazy=1: 44) |
+| field | 302 | 137 | 23 | same |
+| str | 961 | 112 | 36 | string receivers in caches; `charCodeAt` inline |
+| alloc | 774 | 430 | 81 | [[Construct]]: "prototype" index on the shape; isObject inline |
+| call | 73 | 73 | 18 | (next: inlining and direct calls) |
+| method | 91 | 91 | 15 | (same) |
+| num | 29 | 29 | 33 | |
+
+The 24 development kernels, measured in Ir (`vbench --ir`; Mi per run, so
+compilation is included):
+
+| config | geomean before | geomean after | worst/best before | worst/best after |
+|---|---|---|---|---|
+| eager 1:8 | 305.7 | 304.3 | 3.65 | 2.50 |
+| lazy=1 | 265.1 | 270.7 | 1.62 | 1.49 |
+
+Eager code grew 532 KB → 570 KB (+7%). This is the inline number test's
+cold paths.
+
+**Findings**
+- **The farr cliff came from the static guess, not from arithmetic.**
+  Refining assumes ints are likely, so a hot double lands in a cold
+  version. The accumulator then widens to WORD at the loop header, and the
+  version cap blocks any further refinement. The inline test makes the
+  generic path cheap. Lazy versioning removes the guess, because it
+  compiles the kinds that actually arrive. Runtime facts are worth more
+  here than another static rule.
+- **The kernels barely move on geomean but lose their worst case.** Their
+  time is dominated by compile cost and by calls, which is the next stage.
+- **What is left in alloc:** ~112 Ir in `newThisW`, which chains through
+  `Fn.all` and `Shape.all`; ~48 in `Mem.alloc`; and `hxmc_zero`, a
+  `rep stosb` that callgrind counts per byte. Inline nursery allocation
+  would remove these, at the price of coupling to hxmc's TLAB
+  (`rt_young_ptr`, `rt_young_rlimit`) and header format.
