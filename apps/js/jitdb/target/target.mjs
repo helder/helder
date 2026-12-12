@@ -5,12 +5,12 @@
 // input. Steady instructions per unit of work (a token, ...), from callgrind,
 // main thread only: (Ir at LONG rounds - Ir at SHORT) / (LONG - SHORT) / units.
 //
-//   node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=c-baseline,c-opt,v8-sparkplug,...,helder]
+//   node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=c-baseline,c-opt,hxmc-opt,v8-sparkplug,...,helder]
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {build as buildCorpus, installNode, OUT, V8_NODE} from '../corpus.mjs'
+import {build as buildCorpus, installNode, OUT, ROOT, V8_NODE} from '../corpus.mjs'
 import {valgrind, threadFiles, ENGINES} from '../engines.mjs'
 
 const HERE = import.meta.dirname
@@ -60,7 +60,8 @@ export function work(input) {
   }
   return n + ':' + sum
 }`,
-    c: 'acorn-words.c'
+    c: 'acorn-words.c',
+    hx: 'AcornWords.hx'
   }
 }
 
@@ -89,6 +90,12 @@ globalThis.__jitdb = n => {
   for (const [tier, e] of [[1, 'c-baseline'], [2, 'c-opt']]) {
     exe[e] = path.join(DIR, `${name}-${e}`)
     run('cc', ['-O2', '-fno-tree-vectorize', `-DTIER=${tier}`, '-o', exe[e], path.join(HERE, k.c)])
+  }
+  // (the optimizing tier again, in Haxe on raw memory, compiled by hxmc: what hxmc's back end makes of it)
+  if (k.hx) {
+    exe['hxmc-opt'] = path.join(DIR, `${name}-hxmc-opt`)
+    run(process.execPath, [path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs'), '-cp', HERE, '-main', path.basename(k.hx, '.hx'),
+      '-dce', 'full', '-D', 'hxmc.libc=glibc', '--custom-target', `hxmc=${exe['hxmc-opt']}`], {cwd: ROOT})
   }
   return {input, exe}
 }
@@ -128,7 +135,7 @@ const V8_FLAGS = {v8: [], 'v8-sparkplug': ['--max-opt=1'], 'v8-maglev': ['--max-
 if (import.meta.main ?? process.argv[1] == import.meta.filename) {
   const arg = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.split('=')[1] ?? d
   const kernels = arg('kernels', Object.keys(KERNELS).join(',')).split(',')
-  const engines = arg('engines', 'c-baseline,c-opt,v8-sparkplug,v8-maglev,v8,helder').split(',')
+  const engines = arg('engines', 'c-baseline,c-opt,hxmc-opt,v8-sparkplug,v8-maglev,v8,helder').split(',')
   // (the corpus's npm packages and parse5's bundle: built once, not while a collection reads them)
   if (!fs.existsSync(path.join(NPM, 'src/parse5.bundle.js'))) buildCorpus()
   installNode()

@@ -73,14 +73,16 @@ input, in steady instructions per unit of work:
 
     node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=...]
 
-Each kernel is written twice. `c-baseline` is a baseline tier: every property
+Each kernel is written three times. `c-baseline` is a baseline tier: every property
 access goes through its site's side-table inline cache, and every JS function
 is a call. `c-opt` is an optimizing tier: feedback's shapes and slots are
 constants, and calls may be inlined. Both use NaN-boxed values, a nursery with a
 write barrier, and checked int32 arithmetic. cc -O2 stands in for the back end.
 It still allocates registers within a function, which a baseline tier does
-not, so `c-baseline` is a lower bound. The next step is the same code in
-hxmc's IR. The output line must match acorn's on node.
+not, so `c-baseline` is a lower bound. `hxmc-opt` is `c-opt` line for line in
+Haxe on raw memory (`AcornWords.hx`), compiled by hxmc. It is what hxmc's back
+end (MirBuild, Opt, Regalloc, x64) makes of the same operations. The output
+line must match acorn's on node.
 
 First kernel, `acorn-words`: acorn's tokenizer on the identifiers and keywords
 of parse5's bundle (21,048 tokens):
@@ -89,6 +91,7 @@ of parse5's bundle (21,048 tokens):
 |---|---:|---|
 | c-baseline | 2,686 | 0.12× v8-sparkplug |
 | c-opt | 1,222 | 0.41× v8, 0.31× v8-maglev |
+| hxmc-opt | 1,562 | 0.52× v8, 1.28× c-opt |
 | v8-sparkplug | 23,166 | |
 | v8-maglev | 3,885 | |
 | v8 | 2,999 | |
@@ -100,6 +103,21 @@ its ~20 properties by keyed stores, more than V8 keeps fast (on node 24, 12 such
 `this.options.x` (about 12 a token) then goes through the generic LoadIC.
 `c-opt` keeps the object shaped. Without those lookups, V8 would be about
 2,160 and `c-opt` 0.57× of it.
+
+What hxmc loses against cc on `hxmc-opt`, from its machine code:
+
+- A deopt has to be an exit. Written as a call that returns, it rejoins the
+  code after every check, and the optimizer forgets what the check proved
+  and which loads are still valid. A first version was 2,468 instructions a
+  token. Written as a throw, it is 1,562.
+- Raw memory is any memory to Opt (`MOther`), so every store kills every
+  load, the shape word's included. Taken as object fields (`MField`: base and
+  offset), which a JIT's own MIR can say of its slots, it was 1,463. That was
+  an experiment with a patched MirBuild, reverted.
+- A field stored at the bottom of a loop is loaded and checked again at the
+  top (`this.pos` in readWord1). cc forwards the store.
+- Loop invariants are spilled to the stack, and `8 * i` is a 32-bit multiply
+  and a sign extension, not part of the address.
 
 ## Limits
 

@@ -106,8 +106,11 @@ keywords, instructions per token): the design's optimizing tier written by
 hand runs 1,222 against V8's 2,999 (0.41×); its baseline tier runs 2,686
 against Sparkplug's 23,166. Part of V8's cost is generic: it keeps acorn's
 options object in dictionary mode (about 840 instructions a token). Without
-that, it is still 0.57×. The C is a model; the gate holds once hxmc emits the
-same code.
+that, it is still 0.57×. The same code compiled by hxmc runs 1,562 (0.52× V8,
+1.28× cc). hxmc's gaps are specific: deopts must be exits, loads and stores
+need memory classes (shape word, slots), loop-carried store forwarding,
+register pressure in loops, scaled-index addressing. Fixing them is phase 1's
+first work in hxmc.
 
 If a gate is missed, change the design part it measures (the value
 representation or the inline caches for 1, the frame layout for calls, how
