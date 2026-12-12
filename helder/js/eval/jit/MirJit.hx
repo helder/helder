@@ -856,6 +856,9 @@ class MirJit {
 					var i = base + argStart - 1;
 					var t = Slots.tags[i] ? "number" : (Std.isOfType(f.S[i], helder.js.eval.StrRope) ? "string" : helder.js.Seed.typeOf(f.S[i]));
 					SlotsJit.storeRef(f, argStart - 1, t);
+				// (`key in obj`: its boolean in the key's slot)
+				case JsOp.in_:
+					SlotsJit.hjBinOp(f, JsOp.in_, argStart - 2, pc);
 				case _:
 			}
 		} else Run.jitSlotsCall(f, argc, base + argStart, pc, kind == 1);
@@ -1600,6 +1603,7 @@ class MirJit {
 		function setLocTy(s:Int, ty:Int):Bool {
 			if (s < 0 || s >= lc) return false;
 			if (locTy[s] == TY_UNK) { locTy[s] = ty; return true; }
+			if (locTy[s] != ty) rej('${JitTrace.name(b)}:loc_ty ' + s);
 			return locTy[s] == ty;
 		}
 
@@ -1794,7 +1798,7 @@ class MirJit {
 				case JsOp.define_field if (defineAt.exists(p)):
 					if (sp < 2 || !enq(next, sp - 1)) return null;
 				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties
-					| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next:
+					| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.in_:
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					var eff = SlotsJit.stackEffect(code, p, op);
 					if (!enq(next, sp + eff)) return null;
@@ -1999,6 +2003,8 @@ class MirJit {
 						curStk[sp] = TY_REF;
 					case JsOp.to_string | JsOp.lnot | JsOp.is_undefined_or_null | JsOp.is_undefined | JsOp.is_null | JsOp.typeof_ | JsOp.for_in_start:
 						curStk[sp - 1] = TY_REF;
+					case JsOp.in_:
+						curStk[sp - 2] = TY_REF;
 					case JsOp.for_in_next:
 						curStk[sp] = TY_REF;
 						curStk[sp + 1] = TY_REF;
@@ -3134,6 +3140,8 @@ class MirJit {
 				return curI32[v] >= 0 ? curI32[v] : toI32(readNum(v), makeBail(p, sp));
 			}
 			var terminated = false;
+			// (a block that leaves the function: no successor takes its values)
+			var exits = false;
 			while (p < len && !terminated) {
 				if (p != startPc && isHeader[p]) {
 					unboxEnds(p, sp, lc + sp, true);
@@ -5200,7 +5208,7 @@ class MirJit {
 						curB = setRef(curB, objV, objV, JitRt.offObjShape, after, Opt.MFieldAt + 1);
 						sp--;
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties
-						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next:
+						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.in_:
 						var eff = SlotsJit.stackEffect(code, p, op);
 						var oldTotal = lc + sp;
 						var via = op == JsOp.define_field && defineSite.exists(p) ? [JitRt.RT_STUB_DEFINE_FIELD, 0, lc + sp - 2, defineSite.get(p), next] : null;
@@ -5212,6 +5220,7 @@ class MirJit {
 						// (what the op leaves a reference from: an op that puts its value in its operand's slot, from that one)
 						var outFrom = switch op {
 							case JsOp.typeof_ | JsOp.to_string | JsOp.for_in_start | JsOp.for_of_start: oldTotal - 1;
+							case JsOp.in_: oldTotal - 2;
 							case _: oldTotal;
 						}
 						for (s in 0...newTotal) {
@@ -5240,13 +5249,16 @@ class MirJit {
 							ret(curB, i64Const(curB, 0));
 						}
 						terminated = true;
+						exits = true;
 					case JsOp.return_undef:
 						ret(curB, i64Const(curB, 1));
 						terminated = true;
+						exits = true;
 					case JsOp.throw_:
 						emitMirStep(JsOp.throw_, p, lc + sp, 0);
 						ret(curB, i64Const(curB, 1));
 						terminated = true;
+						exits = true;
 					case _:
 						return null;
 				}
@@ -5256,13 +5268,13 @@ class MirJit {
 			var endV = new Vector<Int>(numVars);
 			var liveEnd = lc + sp;
 			for (i in 0...numVars) {
-				if (i < liveEnd) {
+				if (i < liveEnd && !exits) {
 					if (curVals[i] >= 0 && curIsRef[i] != (varTy[i] == MTy.I64)) {
 						var k = i - lc, forced = numStk != null && numStk.indexOf(k) >= 0;
 						if (curIsRef[i] && k >= 0 && !forced && (refStk == null || refStk.indexOf(k) < 0)) return prepare(b, (refStk ?? []).concat([k]), body, numStk);
 						// (a number one way and a reference another, a try before: a number, the reference unboxed where it ends)
 						if (!curIsRef[i] && k >= 0 && !forced) return prepare(b, (refStk ?? []).filter(x -> x != k), body, (numStk ?? []).concat([k]));
-						return rej('${JitTrace.name(b)}:blk_ty');
+						return rej('${JitTrace.name(b)}:blk_ty ' + i + (curIsRef[i] ? " ref" : " num") + " pc " + p);
 					}
 					endV[i] = curVals[i];
 				} else {
