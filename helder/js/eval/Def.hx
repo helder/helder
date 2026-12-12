@@ -454,7 +454,7 @@ class Code {
 	public var osrState = 0;
 	public var osrHits = 0;
 	public var osrEntries:Dynamic = null;
-	// (MirTier's loop entries, by header pc)
+	// (MirTier's entry into its loops)
 	public var mirOsr:Dynamic = null;
 	// Deferred compilation metadata; non-null iff code == null
 	public var lazy:Null<LazyFunc> = null;

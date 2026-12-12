@@ -197,24 +197,24 @@ class MirTier {
 		if (!MirJit.enabled || JitMem.isArm64() || !JitMem.isAvailable()) return -1;
 		var b = f.c.code;
 		if (MirJit.finished != MirJit.installed) MirJit.poll(land);
-		var map:Map<Int, MirOsr> = b.mirOsr;
-		if (map == null) b.mirOsr = map = new Map();
-		var o = map.get(pc);
+		// (one code for all its loops, entered at the header the interpreter is at: a guess one learns the next compile
+		// takes for every loop)
+		var o:MirOsr = b.mirOsr;
 		if (o == null) {
-			map.set(pc, o = new MirOsr(b, pc));
-			if (sp != f.stackBase) o.dead = true;
-			else compileOsr(o);
+			b.mirOsr = o = new MirOsr(b, MirJit.OSR_ALL);
+			compileOsr(o);
 		}
 		if (o.dead) return -1;
 		var m = o.mir;
-		if (m == null || sp != f.stackBase) return 0;
+		if (m == null) return 0;
+		if (sp != f.stackBase || m.osrPcs.indexOf(pc) < 0) return -1;
 		// (a bail mid-way runs the rest in the interpreter, which comes back here at the loop's next turn: not into
 		// the code that bailed, once it is to be compiled again)
 		if (m.bails >= MAX_BAILS || m.flipped) {
 			retire(o);
 			return 0;
 		}
-		var ran = MirJit.run(m, f);
+		var ran = MirJit.run(m, f, pc);
 		if (o.mir == m && (m.bails >= MAX_BAILS || m.flipped)) retire(o);
 		return ran ? 1 : 2;
 	}
@@ -327,7 +327,7 @@ class MirTier {
 	}
 }
 
-// A loop's entry into MirJit's code (Code.mirOsr's)
+// A function's loops' entry into MirJit's code (Code.mirOsr)
 private class MirOsr {
 	public final code:Code;
 	public final pc:Int;

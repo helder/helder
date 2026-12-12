@@ -39,8 +39,10 @@ class MirCompiled {
 	public var body = false;
 	// (how deep the leaves it calls directly call others directly: each a context and a window of slots past its own)
 	public var depth = 0;
-	// (the loop header it enters at, its locals read from the frame: -1 where it enters at pc 0)
+	// (the loop header it enters at, its locals read from the frame: -1 where it enters at pc 0, OSR_ALL any of osrPcs,
+	// the one run is given)
 	public var osr = -1;
+	public var osrPcs:Null<Array<Int>> = null;
 	public var bails = 0;
 	// (its index in MirJit.dnlCallees, once code calls it directly: -1 none)
 	public var dnlIdx = -1;
@@ -72,6 +74,7 @@ class MirJob {
 	public var body = false;
 	public var depth = 0;
 	public var osr = -1;
+	public var osrPcs:Null<Array<Int>> = null;
 	// (the functions it calls through Haxe that MirTier compiles yet: its code compiled again once theirs lands)
 	public var awaits:Null<Array<Code>> = null;
 	public var owner:Dynamic = null;
@@ -1123,6 +1126,7 @@ class MirJit {
 		comp.body = job.body;
 		comp.depth = job.depth;
 		comp.osr = job.osr;
+		comp.osrPcs = job.osrPcs;
 		return comp;
 	}
 
@@ -1267,14 +1271,16 @@ class MirJit {
 			flipAfter(comp, b, pc - past);
 			return;
 		}
-		if (pc < 0 || pc >= past) return;
-		// (a number passed for an argument already taken for a ref the other way: no other guess to learn, as prepare
-		// keeps it a ref; a bail like any)
-		var len = b.code.length;
-		if (pc >= len + b.argCount) {
-			var i = pc - len - b.argCount;
-			if (flipped(b, len + i) || flipped(b, LOCAL_REF - i)) return;
+		// (a loop's entry that found a local of the other kind)
+		if (pc >= past + b.code.length) {
+			var i = pc - past - b.code.length;
+			if (i < b.localCount) learn(comp, b, LOCAL_REF - i);
+			return;
 		}
+		if (pc < 0 || pc >= past) return;
+		// (a number passed for an argument already taken for a ref the other way: its flip as any, whose next compile
+		// keeps it a ref and boxes a number passed)
+		var len = b.code.length;
 		if (pc < len) switch b.code[pc] {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
@@ -1412,6 +1418,8 @@ class MirJit {
 
 	// (prepare's loop entry: the header pc its code enters at, -1 for pc 0)
 	static var osrAt = -1;
+	// (osrAt for code entered at any loop header with nothing on the stack)
+	public static inline var OSR_ALL = 0x7fffffff;
 
 	// Lower Def.Code + warm Site feedback to speculative SSA MIR, on the main thread.
 	// (stkAt: what a try before found a join's operand stack slot to hold, by `pc * 128 + slot`: STK_REF a reference
@@ -1887,9 +1895,12 @@ class MirJit {
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: the rest would never run)
 		var loop = SlotsJit.codeHasLoop(b);
 		var lateBail = false;
-		var live = Liveness.of(code, len, lc, spAt);
+		var live = Liveness.of(code, len, lc, spAt, b);
 		var osr = osrAt;
-		if (osr >= 0 && (!loop || osr >= len || spAt[osr] != 0 || !isHeader[osr])) return rej('${JitTrace.name(b)}:osr@$osr');
+		if (osr == OSR_ALL ? !loop : osr >= 0 && (!loop || osr >= len || spAt[osr] != 0 || !isHeader[osr]))
+			return rej('${JitTrace.name(b)}:osr@$osr');
+		// (OSR_ALL's entries: the targets of jumps back with nothing on the stack)
+		var osrPcs:Array<Int> = [];
 		// (the ops in the deepest loops: between jumps back and their targets, inside the most of them; a loop
 		// around them runs once for many of their turns, as a setup loop before them does)
 		var depth = new Vector<Int>(len);
@@ -1903,7 +1914,9 @@ class MirJit {
 				case _: len;
 			}
 			for (i in t...q + 1) depth[i]++;
+			if (osr == OSR_ALL && t <= q && spAt[t] == 0 && isHeader[t] && osrPcs.indexOf(t) < 0) osrPcs.push(t);
 		}
+		if (osr == OSR_ALL && osrPcs.length == 0) return rej('${JitTrace.name(b)}:osr');
 		var deepest = 0;
 		for (d in depth) if (d > deepest) deepest = d;
 		var inLoop = new Vector<Bool>(len);
@@ -2240,9 +2253,10 @@ class MirJit {
 
 		// Build MFunc: fn(refs:I64, nums:I64, tags:I64, numConsts:I64, ctx:I64) -> I64
 		var mf = new MFunc("js_mir_" + compiledCount);
+		// (OSR_ALL's sixth: the loop header it enters at)
 		// (a body's sixth to eighth: its meta entry, the shared roots and type flags, which BodyIsel reads from X23, X26
 		// and X25 as it reads its first four from X19..X22)
-		mf.params = Vector.fromArrayCopy(body ? [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64] : [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
+		mf.params = Vector.fromArrayCopy(body ? [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64] : osr == OSR_ALL ? [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64] : [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
 		mf.ret = MTy.I64;
 		var entry = mf.newBlock();
 		mf.entry = entry;
@@ -2466,60 +2480,108 @@ class MirJit {
 			if (was == null || was < kind) fixAt.set(key, kind);
 		}
 
-		// Entry block: load parameters with type guards, initialize remaining locals
-		var cur = entry;
-		var entryVals = new Vector<Int>(numVars);
-		for (i in 0...numVars) entryVals[i] = -1;
+		// (a number as a reference from blk on: -128 to 1023 the small ints' box (-0 not one), else a box of its own in
+		// the young space, `full` where it has no room)
+		function boxF64(blk:MBlock, valV:Int, full:MBlock):{blk:MBlock, val:Int} {
+			var exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock(), inRange = mf.newBlock();
+			var boxBlk = mf.newBlock(), boxed = mf.newBlock(), join = mf.newBlock();
+			var vi = un(blk, F2I, I32, valV);
+			br(blk, cmp(blk, FEq, valV, un(blk, I2F, F64, vi)), exactI, boxBlk);
+			br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
+			br(checkZ, cmp(checkZ, CEq, un(checkZ, FToBits, I64, valV), i64Const(checkZ, 0)), notNegZero, boxBlk);
+			var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
+			br(notNegZero, cmp(notNegZero, CULt, shifted, i32Const(notNegZero, 1152)), inRange, boxBlk);
+			var smBase = load(inRange, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
+			var smRef = bin(inRange, Add, I64, smBase, bin(inRange, Add, I64, bin(inRange, Shl, I64, un(inRange, ZExt, I64, shifted), i64Const(inRange, 4)), i64Const(inRange, 8)));
+			jmp(inRange, join);
+			var yTls = load(boxBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
+			var yCur = load(boxBlk, I64, yTls, 0, 8, Opt.MFrame);
+			var yNxt = bin(boxBlk, Add, I64, yCur, i64Const(boxBlk, 16));
+			br(boxBlk, cmp(boxBlk, CULe, yNxt, load(boxBlk, I64, yTls, 8, 8, Opt.MFrame)), boxed, full);
+			store(boxed, yTls, yNxt, 0, 8, Opt.MFrame);
+			store(boxed, yCur, i64Const(boxed, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
+			var fltRef = bin(boxed, Add, I64, yCur, i64Const(boxed, 8));
+			store(boxed, fltRef, valV, 0, 8, Opt.MFrame);
+			jmp(boxed, join);
+			var phi = emit(join, Phi, I64);
+			phi.args = Vector.fromArrayCopy([smRef, fltRef]);
+			return {blk: join, val: phi.id};
+		}
+
+		// Entry block: the arguments or a loop header's live locals with type guards, the remaining locals zero
 		// (a loop's entry (osr): the locals live at its header read from the frame, each of the kind the compile took it
 		// for, else the interpreter goes on; the rest as at pc 0)
 		var argc = osr < 0 ? b.argCount : 0;
 		var cZeroI32 = i32Const(entry, 0);
-		if (osr >= 0) for (i in 0...lc) {
-			if (live != null && !live.live(osr, i)) continue;
-			var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
-			var okBlk = mf.newBlock();
-			br(cur, cmp(cur, locTy[i] == TY_REF ? CEq : CNe, tag, cZeroI32), okBlk, entryBailBlk);
-			cur = okBlk;
-			entryVals[i] = locTy[i] == TY_REF ? load(cur, I64, pRefs.id, i * 8, 8, Opt.MConst) : load(cur, F64, pNums.id, i * 8, 8, Opt.MConst);
-		}
-		for (i in 0...argc) {
-			var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
-			var okBlk = mf.newBlock();
-			// (an argument of the other kind: its own status, whose flip the next compile takes it for that kind)
-			if (locTy[i] == TY_REF) {
-				var bail = mf.newBlock();
-				bail.cold = true;
-				var v:I64 = -(ATOMIC + ((len + argc + i) : I64));
-				ret(bail, i64Const2(bail, v.toInt(), (v >>> 32).toInt()));
-				br(cur, cmp(cur, CEq, tag, cZeroI32), okBlk, bail);
-				cur = okBlk;
-				entryVals[i] = load(cur, I64, pRefs.id, i * 8, 8, Opt.MConst);
-			} else {
-				var bail = mf.newBlock();
-				bail.cold = true;
-				var v:I64 = -(ATOMIC + ((len + i) : I64));
-				ret(bail, i64Const2(bail, v.toInt(), (v >>> 32).toInt()));
-				br(cur, cmp(cur, CNe, tag, cZeroI32), okBlk, bail);
-				cur = okBlk;
-				entryVals[i] = load(cur, F64, pNums.id, i * 8, 8, Opt.MConst);
-			}
-		}
-		var zeroF = f64Const(cur, 0.0);
-		var zeroP = i64Const(cur, 0);
-		for (i in argc...lc) if (entryVals[i] < 0) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
-		for (i in 0...ms) {
-			entryVals[lc + i] = zeroP;
-			entryVals[lc + ms + i] = zeroF;
-		}
-		jmp(cur, pcToBlk.get(osr < 0 ? 0 : osr));
-
+		var zeroF = f64Const(entry, 0.0);
+		var zeroP = i64Const(entry, 0);
 		// Track cross-block variable reads for SsaReader
 		var blkEnds = new Map<Int, Vector<Int>>();
 		var blkReads:Array<{blk:MBlock, v:Int, placeholder:MIns}> = [];
-
-		var entryEnd = new Vector<Int>(numVars);
-		for (i in 0...numVars) entryEnd[i] = entryVals[i];
-		blkEnds.set(cur.id, entryEnd);
+		// (from cur on: the locals live at loop header at, or the arguments where at is -1; then to its block)
+		function enter(cur:MBlock, at:Int):Void {
+			var entryVals = new Vector<Int>(numVars);
+			for (i in 0...numVars) entryVals[i] = -1;
+			// (local i as a ref from cur to ok: a number boxed, as the code would have it)
+			function refOrBoxed(tag:Int, i:Int, ok:MBlock):Int {
+				var numBlk = mf.newBlock(), refBlk = mf.newBlock();
+				br(cur, cmp(cur, CEq, tag, cZeroI32), refBlk, numBlk);
+				var r = load(refBlk, I64, pRefs.id, i * 8, 8, Opt.MConst);
+				jmp(refBlk, ok);
+				var bx = boxF64(numBlk, load(numBlk, F64, pNums.id, i * 8, 8, Opt.MConst), entryBailBlk);
+				jmp(bx.blk, ok);
+				var phi = emit(ok, Phi, I64);
+				phi.args = Vector.fromArrayCopy([r, bx.val]);
+				cur = ok;
+				return phi.id;
+			}
+			// (local i of the kind the compile took it for from cur to ok, else status key: noteBail's flip of it)
+			function guarded(tag:Int, i:Int, ok:MBlock, key:Int):Int {
+				var isRef = locTy[i] == TY_REF;
+				var bail = mf.newBlock();
+				bail.cold = true;
+				var v:I64 = -(ATOMIC + (key : I64));
+				ret(bail, i64Const2(bail, v.toInt(), (v >>> 32).toInt()));
+				br(cur, cmp(cur, isRef ? CEq : CNe, tag, cZeroI32), ok, bail);
+				cur = ok;
+				return isRef ? load(cur, I64, pRefs.id, i * 8, 8, Opt.MConst) : load(cur, F64, pNums.id, i * 8, 8, Opt.MConst);
+			}
+			// (at a loop: a ref where the compile took a number its own status past the after bails', whose flip the next
+			// compile takes the local for a ref)
+			if (at >= 0) for (i in 0...lc) {
+				if (live != null && !live.live(at, i)) continue;
+				var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
+				entryVals[i] = locTy[i] == TY_REF ? refOrBoxed(tag, i, mf.newBlock()) : guarded(tag, i, mf.newBlock(), 2 * len + 2 * b.argCount + i);
+			}
+			// (an argument of the other kind: its own status, whose flip the next compile takes it for that kind; a ref
+			// one that was passed numbers too, a flip each way, a number boxed)
+			else for (i in 0...argc) {
+				var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
+				var isRef = locTy[i] == TY_REF;
+				entryVals[i] = isRef && flipped(b, len + argc + i) ? refOrBoxed(tag, i, mf.newBlock()) : guarded(tag, i, mf.newBlock(), isRef ? len + argc + i : len + i);
+			}
+			for (i in 0...lc) if (entryVals[i] < 0) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
+			for (i in 0...ms) {
+				entryVals[lc + i] = zeroP;
+				entryVals[lc + ms + i] = zeroF;
+			}
+			jmp(cur, pcToBlk.get(at < 0 ? 0 : at));
+			blkEnds.set(cur.id, entryVals);
+		}
+		if (osr != OSR_ALL) enter(entry, osr);
+		else {
+			// (the header the interpreter is at, run's sixth argument)
+			var pPc = emit(entry, Param, I64);
+			pPc.imm = 5;
+			var cur = entry;
+			for (at in osrPcs) {
+				var yes = mf.newBlock(), no = mf.newBlock();
+				br(cur, cmp(cur, CEq, pPc.id, i64Const(cur, at)), yes, no);
+				enter(yes, at);
+				cur = no;
+			}
+			jmp(cur, entryBailBlk);
+		}
 
 		// Pass 2: Lower each JS basic block
 		for (hi in 0...headerPcs.length) {
@@ -2717,34 +2779,6 @@ class MirJit {
 				var tf = load(nn, I32, pTypeFlags, 0, 1, Opt.MConst, false, ti, 1);
 				br(nn, cmp(nn, CNe, bin(nn, And, I32, tf, i32Const(nn, 8)), i32Const(nn, 0)), ok, bail); // TF_STR
 				return ok;
-			}
-
-			// (a number as a reference from blk on: -128 to 1023 the small ints' box (-0 not one), else a box of its own in
-			// the young space, `full` where it has no room)
-			function boxF64(blk:MBlock, valV:Int, full:MBlock):{blk:MBlock, val:Int} {
-				var exactI = mf.newBlock(), checkZ = mf.newBlock(), notNegZero = mf.newBlock(), inRange = mf.newBlock();
-				var boxBlk = mf.newBlock(), boxed = mf.newBlock(), join = mf.newBlock();
-				var vi = un(blk, F2I, I32, valV);
-				br(blk, cmp(blk, FEq, valV, un(blk, I2F, F64, vi)), exactI, boxBlk);
-				br(exactI, cmp(exactI, CNe, vi, i32Const(exactI, 0)), notNegZero, checkZ);
-				br(checkZ, cmp(checkZ, CEq, un(checkZ, FToBits, I64, valV), i64Const(checkZ, 0)), notNegZero, boxBlk);
-				var shifted = bin(notNegZero, Add, I32, vi, i32Const(notNegZero, 128));
-				br(notNegZero, cmp(notNegZero, CULt, shifted, i32Const(notNegZero, 1152)), inRange, boxBlk);
-				var smBase = load(inRange, I64, pCtx.id, CTX_SMALL_INTS, 8, Opt.MConst);
-				var smRef = bin(inRange, Add, I64, smBase, bin(inRange, Add, I64, bin(inRange, Shl, I64, un(inRange, ZExt, I64, shifted), i64Const(inRange, 4)), i64Const(inRange, 8)));
-				jmp(inRange, join);
-				var yTls = load(boxBlk, I64, pCtx.id, CTX_YOUNG_TLS, 8, Opt.MConst);
-				var yCur = load(boxBlk, I64, yTls, 0, 8, Opt.MFrame);
-				var yNxt = bin(boxBlk, Add, I64, yCur, i64Const(boxBlk, 16));
-				br(boxBlk, cmp(boxBlk, CULe, yNxt, load(boxBlk, I64, yTls, 8, 8, Opt.MFrame)), boxed, full);
-				store(boxed, yTls, yNxt, 0, 8, Opt.MFrame);
-				store(boxed, yCur, i64Const(boxed, (1 << 16) | Types.T_BOXFLOAT), 0, 8, Opt.MFrame);
-				var fltRef = bin(boxed, Add, I64, yCur, i64Const(boxed, 8));
-				store(boxed, fltRef, valV, 0, 8, Opt.MFrame);
-				jmp(boxed, join);
-				var phi = emit(join, Phi, I64);
-				phi.args = Vector.fromArrayCopy([smRef, fltRef]);
-				return {blk: join, val: phi.id};
 			}
 
 			// (a reference's truth, from blk to yes or no: null, undefined, false false, true and an object true, a flat string
@@ -5504,6 +5538,7 @@ class MirJit {
 		if (awaits.length > 0) job.awaits = awaits;
 		job.body = body;
 		job.osr = osr;
+		if (osr == OSR_ALL) job.osrPcs = osrPcs;
 		job.depth = callDepth;
 		return job;
 	}
@@ -5516,7 +5551,8 @@ class MirJit {
 	//   - status > 2:  ref return (unboxes boxed numbers!)
 	//   - status == -1: atomic entry bailout (returns false -> SlotsJit runs from pc=0)
 	//   - status < -1: @cold mid-function deopt -> restores flushed refs with GC barriers & calls Run.jitResume(f)!
-	public static function run(comp:MirCompiled, f:Frame):Bool {
+	//   (entryPc: the loop header the interpreter is at, for code compiled with OSR_ALL)
+	public static function run(comp:MirCompiled, f:Frame, entryPc = 0):Bool {
 		// (its direct calls' contexts past its own, their slots past its 128)
 		if (!enabled || comp == null || mirDepth + comp.depth >= MAX_MIR_DEPTH - 1 || f.base + (comp.depth + 1) * 128 > Slots.LIMIT) return false;
 		var d = mirDepth++;
@@ -5539,7 +5575,7 @@ class MirJit {
 			Slots.tags.ptr(base),
 			comp.numConsts,
 			ctx.toI64(),
-			(0 : I64)
+			(entryPc : I64)
 		);
 		mirDepth = d;
 		curFrame = prevFrame;

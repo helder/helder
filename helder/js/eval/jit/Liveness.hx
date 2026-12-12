@@ -21,7 +21,7 @@ class Liveness {
 		return bits[pc * words + (s >> 5)] & (1 << (s & 31)) != 0;
 
 	// null where the function has an op it does not know: every local is then live
-	public static function of(code:Vector<Int>, len:Int, lc:Int, reach:Vector<Int>):Null<Liveness> {
+	public static function of(code:Vector<Int>, len:Int, lc:Int, reach:Vector<Int>, ?b:helder.js.eval.Def.Code):Null<Liveness> {
 		var l = new Liveness(len, lc), w = l.words;
 		var gen = new Vector<Int>(w), kill = new Vector<Int>(w), out = new Vector<Int>(w);
 		function use(s:Int) if (s < lc) gen[s >> 5] |= 1 << (s & 31);
@@ -55,9 +55,13 @@ class Liveness {
 						use(code[p + 2]);
 					case JsOp.put_loc | JsOp.put_loc_check_init | JsOp.set_loc | JsOp.set_loc_uninitialized | JsOp.new_cell_uninit:
 						def(code[p + 1]);
-					// (a closure takes its captured cells from the frame's locals)
+					// (a closure takes its captured cells from the frame's locals: those its closure vars name, given b, else all)
 					case JsOp.fclosure:
-						for (s in 0...lc) use(s);
+						var c:Dynamic = b != null ? b.consts[code[p + 1]] : null;
+						if (Std.isOfType(c, helder.js.eval.Def.Code)) {
+							for (cv in (c : helder.js.eval.Def.Code).closureVars)
+								if (cv.isLocal) use(cv.isArg ? cv.varIdx : b.argCount + cv.varIdx);
+						} else for (s in 0...lc) use(s);
 					case JsOp.nop | JsOp.push_num | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined
 						| JsOp.null_ | JsOp.push_this | JsOp.get_var | JsOp.get_var_ref | JsOp.get_var_ref_check
 						| JsOp.put_var_ref | JsOp.put_var_ref_check | JsOp.set_var_ref | JsOp.inc_var_ref | JsOp.drop | JsOp.nip
