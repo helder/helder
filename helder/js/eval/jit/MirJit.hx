@@ -2976,19 +2976,25 @@ class MirJit {
 				var strB2 = mf.newBlock();
 				br(strB, cmp(strB, CNe, bin(strB, And, I32, tfB, i32Const(strB, JitRt.TF_JSOBJ)), i32Const(strB, 0)), notSame, strB2);
 				br(strB2, cmp(strB2, CNe, bin(strB2, And, I32, tfB, i32Const(strB2, JitRt.TF_STR)), i32Const(strB2, 0)), strs, bail);
+				// (two flat strings: the same one, or of other lengths, known here; a switch's cases mostly are)
+				var lenChk = mf.newBlock(), units = mf.newBlock(), samePtr = mf.newBlock();
+				br(strs, cmp(strs, CEq, a, bv), samePtr, lenChk);
+				br(lenChk, cmp(lenChk, CNe, load(lenChk, I32, a, 0, 4, Opt.MConst), load(lenChk, I32, bv, 0, 4, Opt.MConst)), notSame, units);
 				var eqAt:I64 = strEqAddr().toI64();
-				var call = emit(strs, Call, I32);
-				call.a = i64Const2(strs, eqAt.toInt(), (eqAt >>> 32).toInt());
+				var call = emit(units, Call, I32);
+				call.a = i64Const2(units, eqAt.toInt(), (eqAt >>> 32).toInt());
 				call.args = Vector.fromArrayCopy([a, bv]);
 				call.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I64]);
-				var strRes = cmp(strs, CNe, call.id, i32Const(strs, 0));
+				var strRes = cmp(units, CNe, call.id, i32Const(units, 0));
 				var sameRes = cmp(same, CEq, a, bv);
 				var zero = i32Const(notSame, 0);
+				var one = i32Const(samePtr, 1);
 				jmp(same, join);
 				jmp(notSame, join);
-				jmp(strs, join);
+				jmp(units, join);
+				jmp(samePtr, join);
 				var phi = emit(join, Phi, I32);
-				phi.args = Vector.fromArrayCopy([sameRes, zero, strRes]);
+				phi.args = Vector.fromArrayCopy([sameRes, zero, strRes, one]);
 				curB = join;
 				return phi.id;
 			}
