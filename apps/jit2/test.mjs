@@ -17,7 +17,7 @@ let pass = 0, fail = 0
 for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js') && f.includes(filter)).sort()) {
   const file = path.join(dir, f)
   const want = spawnSync(NODE, [file], {encoding: 'utf8'})
-  for (const [lane, env, flags] of [['', {}, []], ['gc', {RT_MINOR_KB: '16'}, []], ['cap1', {}, ['--ver-cap=1']], ['lazy', {}, ['--lazy=1']]]) {
+  for (const [lane, env, flags] of [['', {}, []], ['gc', {RT_MINOR_KB: '16'}, []], ['cap1', {}, ['--ver-cap=1']], ['lazy', {}, ['--lazy=1']], ['opt', {}, ['--opt']]]) {
     const got = spawnSync(exe, [...flags, file], {encoding: 'utf8', env: {...process.env, ...env}})
     const ok = got.stdout === want.stdout && (got.status === 0) === (want.status === 0)
     if (ok) pass++

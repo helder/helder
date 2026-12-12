@@ -128,6 +128,7 @@ class Ver {
 @:hxmc.unsafe(gc)
 class Jit {
 	public static var verCap = 8;
+	public static var optimize = false;
 	// lazy versioning: versions compiled once run (exits to the runtime where
 	// not yet), the function recompiled with an entry at the exit's state
 	public static var lazyVers = false;
@@ -273,7 +274,10 @@ class Jit {
 		var mf = j.build();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);
-		o.run();
+		// (tier 0: hxmc's optimizer off by default. It halves compile cost,
+		// mostly fewer allocation rounds, for under 2% more instructions:
+		// EXPERIMENTS E5)
+		if (optimize) o.run();
 		Opt.lowered(mf, false);
 		mf.compact();
 		if (dump) Sys.stderr().writeString("--- opt\n" + mf.dump() + "\n");

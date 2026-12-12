@@ -13,9 +13,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {build, NODE, nodeVersion} from './build.mjs'
-import {kernel} from './gen/kernels.mjs'
+import {kernel as numKernel} from './gen/kernels.mjs'
+import {kernel as objKernel} from './gen/okernels.mjs'
 
 const args = process.argv.slice(2)
+// (--gen=objects: gen/okernels.mjs's programs, the same seeds)
+const kernel = args.includes('--gen=objects') ? objKernel : numKernel
 const holdout = args.includes('--holdout'), verbose = args.includes('-v')
 // --ir: instructions (callgrind, millions, compilation included) for the time:
 // deterministic, where a shared machine's time is not
