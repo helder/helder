@@ -1943,7 +1943,8 @@ class MirJit {
 				for (k in 0...s.found.length) {
 					var fd = s.found[k];
 					if (fd.kind != Sites.Found.ADD || fd.shape.dict || fd.next == null || fd.next.dict || fd.slot >= JsObject.INLINE) continue;
-					if (adds.length < 4) adds.push({k: k, sid: fd.shape.id, slot: fd.slot});
+					// (one shape's for each prototype it was added to with: the next where the prototype is another)
+					if (adds.length < 6) adds.push({k: k, sid: fd.shape.id, slot: fd.slot});
 				}
 				if (adds.length > 0) {
 					siteAdds.set(ci, adds);
@@ -1960,13 +1961,31 @@ class MirJit {
 		// Prototype method cache for Op.get_field2: ci -> {shapeId, epoch}
 		var siteProto = new Map<Int, Bool>();
 
+		// (a method site that found its key on more than one prototype: the Found records it read it by, each its index
+		// in site.found, its receiver's shape and its holder's slot, checked again as the code runs; one shape may have
+		// one for each prototype)
+		var sitePolyProto = new Map<Int, Array<{k:Int, sid:Int, slot:Int}>>();
 		function analyzeProtoSite(ci:Int):Bool {
 			if (generic.exists(ci)) return false;
-			if (siteProto.exists(ci)) return true;
+			if (siteProto.exists(ci) || sitePolyProto.exists(ci)) return true;
 			if (b.consts == null || ci < 0 || ci >= b.consts.length) return false;
 			var c:Dynamic = b.consts[ci];
 			if (!Std.isOfType(c, Sites.Site)) return false;
 			var s:Sites.Site = cast c;
+			if (!body && !JitMem.isArm64()) {
+				var poly:Array<{k:Int, sid:Int, slot:Int}> = [], protos:Array<JsObject> = [], own = false;
+				for (k in 0...s.found.length) {
+					var fd = s.found[k];
+					if (fd.kind != Sites.Found.PROTO) { own = true; continue; }
+					if (fd.shape.dict || fd.epoch != Shapes.epoch || fd.holder == null || poly.length >= 6) continue;
+					poly.push({k: k, sid: fd.shape.id, slot: fd.slot});
+					if (protos.indexOf(fd.proto) < 0) protos.push(fd.proto);
+				}
+				if (!own && protos.length >= 2) {
+					sitePolyProto.set(ci, poly);
+					return true;
+				}
+			}
 			if (s.protoShape != Shapes.none && !s.protoShape.dict && s.protoHolder != null && s.protoEpoch == Shapes.epoch) {
 				siteProto.set(ci, true);
 				return true;
@@ -4529,6 +4548,51 @@ class MirJit {
 							}
 							writeVar(lc + sp, v, true);
 							sp++;
+						} else if (sitePolyProto.exists(ci)) {
+							// (the receiver's shape picks the Found record, which says its prototype, the shapes' epoch and the
+							// holder whose slot holds the method)
+							var bail = makeBail(p, sp);
+							var objV = readVar(lc + sp - 1);
+							curB = guardJsObj(curB, objV, bail);
+							var shape = load(curB, I64, objV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+							var sid = load(curB, I32, shape, JitRt.offShapeId, 4, Opt.MConst);
+							var epochNow = load(curB, I32, load(curB, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst), 0, 4, Opt.MCallOnly);
+							var protoNow = load(curB, I64, objV, JitRt.offObjProto, 8, Opt.MFieldAt + 2);
+							var siteV = load(curB, I64, ctxLoad(curB, CTX_CONSTS), ci * 8, 8, Opt.MCallOnly);
+							var fArr = load(curB, I64, siteV, JitRt.offSiteFound, 8, Opt.MCallOnly);
+							var fLen = load(curB, I32, fArr, 0, 4, Opt.MCallOnly);
+							var fData = load(curB, I64, fArr, 8, 8, Opt.MCallOnly);
+							var done = mf.newBlock(), vals:Array<Int> = [];
+							var poly = sitePolyProto.get(ci);
+							for (n in 0...poly.length) {
+								var a = poly[n];
+								var hit = mf.newBlock(), miss = n < poly.length - 1 ? mf.newBlock() : bail;
+								br(curB, cmp(curB, CEq, sid, i32Const(curB, a.sid)), hit, miss);
+								var inB = mf.newBlock(), shapeOk = mf.newBlock(), kindOk = mf.newBlock(), epochOk = mf.newBlock(), protoOk = mf.newBlock(), slotOk = mf.newBlock();
+								br(hit, cmp(hit, CULt, i32Const(hit, a.k), fLen), inB, miss);
+								var fnd = load(inB, I64, fData, a.k * 8, 8, Opt.MCallOnly);
+								br(inB, cmp(inB, CEq, load(inB, I64, fnd, JitRt.offFoundShape, 8, Opt.MCallOnly), shape), shapeOk, miss);
+								br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, fnd, JitRt.offFoundKind, 4, Opt.MCallOnly), i32Const(shapeOk, Sites.Found.PROTO)), kindOk, miss);
+								br(kindOk, cmp(kindOk, CEq, load(kindOk, I32, fnd, JitRt.offFoundEpoch, 4, Opt.MCallOnly), epochNow), epochOk, miss);
+								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, miss);
+								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, miss);
+								var holder = load(slotOk, I64, fnd, JitRt.offFoundHolder, 8, Opt.MCallOnly);
+								var v = if (a.slot < JsObject.INLINE) {
+									load(slotOk, I64, holder, JitRt.offObjS0 + a.slot * 8, 8, Opt.MCallOnly);
+								} else {
+									var arr = load(slotOk, I64, holder, JitRt.offObjSlots, 8, Opt.MCallOnly);
+									var data = load(slotOk, I64, arr, 8, 8, Opt.MHdr);
+									load(slotOk, I64, data, (a.slot - JsObject.INLINE) * 8, 8, Opt.MCallOnly);
+								}
+								vals.push(v);
+								jmp(slotOk, done);
+								curB = miss;
+							}
+							var phiM = emit(done, Phi, I64);
+							phiM.args = Vector.fromArrayCopy(vals);
+							curB = done;
+							writeVar(lc + sp, phiM.id, true);
+							sp++;
 						} else if (siteProto.exists(ci)) {
 							var bail = makeBail(p, sp);
 							var objV = readVar(lc + sp - 1);
@@ -5683,13 +5747,13 @@ class MirJit {
 								var hit = mf.newBlock(), miss = n < adds.length - 1 ? mf.newBlock() : bl;
 								br(curB, cmp(curB, CEq, sid, i32Const(curB, a.sid)), hit, miss);
 								var inB = mf.newBlock(), shapeOk = mf.newBlock(), kindOk = mf.newBlock(), epochOk = mf.newBlock(), protoOk = mf.newBlock(), slotOk = mf.newBlock();
-								br(hit, cmp(hit, CULt, i32Const(hit, a.k), fLen), inB, bl);
+								br(hit, cmp(hit, CULt, i32Const(hit, a.k), fLen), inB, miss);
 								var fnd = load(inB, I64, fData, a.k * 8, 8, Opt.MCallOnly);
-								br(inB, cmp(inB, CEq, load(inB, I64, fnd, JitRt.offFoundShape, 8, Opt.MCallOnly), shape), shapeOk, bl);
-								br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, fnd, JitRt.offFoundKind, 4, Opt.MCallOnly), i32Const(shapeOk, Sites.Found.ADD)), kindOk, bl);
-								br(kindOk, cmp(kindOk, CEq, load(kindOk, I32, fnd, JitRt.offFoundEpoch, 4, Opt.MCallOnly), epochNow), epochOk, bl);
-								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, bl);
-								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, bl);
+								br(inB, cmp(inB, CEq, load(inB, I64, fnd, JitRt.offFoundShape, 8, Opt.MCallOnly), shape), shapeOk, miss);
+								br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, fnd, JitRt.offFoundKind, 4, Opt.MCallOnly), i32Const(shapeOk, Sites.Found.ADD)), kindOk, miss);
+								br(kindOk, cmp(kindOk, CEq, load(kindOk, I32, fnd, JitRt.offFoundEpoch, 4, Opt.MCallOnly), epochNow), epochOk, miss);
+								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, miss);
+								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, miss);
 								var nextShape = load(slotOk, I64, fnd, JitRt.offFoundNext, 8, Opt.MCallOnly);
 								var st = setRef(slotOk, objV, objV, JitRt.offObjS0 + a.slot * 8, stored, Opt.MFieldAt + (a.slot & 7));
 								st = setRef(st, objV, objV, JitRt.offObjShape, nextShape, Opt.MFieldAt + 1);

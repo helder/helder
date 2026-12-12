@@ -110,6 +110,8 @@ class Sites {
 		var s = shapeOf(o);
 		if (s == null) return false;
 		for (f in site.found) if (f.shape == s) {
+			// (another prototype's record of the shape: the next one)
+			if (byProto(f.kind) && (f.epoch != Shapes.epoch || f.proto != protoOf(o, s))) continue;
 			var v:Dynamic = switch f.kind {
 				case Found.OWN | Found.SET: (o : JsObject).getSlot(f.slot);
 				case Found.PROTO if (f.epoch == Shapes.epoch && f.proto == protoOf(o, s)): f.holder.getSlot(f.slot);
@@ -132,11 +134,14 @@ class Sites {
 
 	// (a site's reads and writes by shape; elements of different tags have one, without keys: theirs by prototype too.
 	// Not any object's: a class made again and again would leave its records before the last one's)
+	// (a read found on a prototype, or found on none, and a write that adds or calls a setter, is a record of the shape
+	// and that prototype: objects of one shape made by different constructors (a method called on each, a superclass's
+	// constructor adding to each) keep one each)
 	static function record(site:Site, f:Found):Void {
-		var found = site.found, i = found.length, all = f.shape.size() > 0 || f.kind == Found.ADD;
+		var found = site.found, i = found.length, all = (f.shape.size() > 0 || f.kind == Found.ADD) && !byProto(f.kind);
 		while (i-- > 0) {
 			var g = found[i];
-			if (g.shape == f.shape && (g.kind < Found.SET) == (f.kind < Found.SET) && (all || g.proto == f.proto)) {
+			if (g.shape == f.shape && (g.kind < Found.SET) == (f.kind < Found.SET) && (all || !byProto(g.kind) || g.proto == f.proto)) {
 				found[i] = f;
 				return;
 			}
@@ -148,6 +153,9 @@ class Sites {
 		}
 		found.push(f);
 	}
+
+	static inline function byProto(kind:Int):Bool
+		return kind == Found.PROTO || kind == Found.INHERITED_GETTER || kind == Found.ABSENT || kind == Found.ADD || kind == Found.SETTER;
 
 	static inline function see(s:Shape, what:Int):Void if (s.dict) s.seen |= what;
 
