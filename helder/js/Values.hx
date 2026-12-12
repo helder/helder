@@ -129,9 +129,9 @@ class JsObject {
 	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 	// (s0 to s3 are one after the other, behind proto and shape: Shapes.test)
 	public inline function getSlot(i:Int):Dynamic
-		return #if helder_value (getWord(i) : Dynamic) #else i < INLINE ? inlineSlot(i) : slots[i - INLINE] #end;
+		return #if helder_word_fields (getWord(i) : Dynamic) #else i < INLINE ? inlineSlot(i) : slots[i - INLINE] #end;
 
-	#if helder_value
+	#if helder_word_fields
 	// a slot's word (a number without a box)
 	public inline function getWord(i:Int):Word
 		return i < INLINE ? inlineWord(i) : slots[i - INLINE];
@@ -165,7 +165,7 @@ class JsObject {
 		}
 	}
 
-	#if helder_value
+	#if helder_word_fields
 	// (room for four: a literal's are added one by one; more, doubled)
 	static function firstSlots(v:Dynamic):WordSlots {
 		var out = new WordSlots(4);
@@ -173,7 +173,13 @@ class JsObject {
 		return out;
 	}
 
-	static function grown(a:WordSlots):WordSlots {
+	static inline function copyWords(a:WordSlots):WordSlots {
+		var out = new WordSlots(a.length);
+		for (i in 0...a.length) out[i] = a[i];
+		return out;
+	}
+
+	static inline function grown(a:WordSlots):WordSlots {
 		var out = new WordSlots(a.length * 2);
 		for (i in 0...a.length) out[i] = a[i];
 		return out;
@@ -218,7 +224,7 @@ class JsObject {
 			case 3: s3 = v;
 			default:
 				if (slots == null) slots = firstSlots(v);
-				else #if helder_value {
+				else #if helder_word_fields {
 					if (index - INLINE >= slots.length) slots = grown(slots);
 					slots[index - INLINE] = v;
 				} #else slots.push(v); #end
@@ -232,7 +238,7 @@ class JsObject {
 			case 2: s2 = null;
 			case 3: s3 = null;
 			default:
-				#if helder_value
+				#if helder_word_fields
 				slots[index - INLINE] = null;
 				if (index == INLINE) slots = null;
 				#else
@@ -256,7 +262,7 @@ class JsObject {
 		s1 = src.s1;
 		s2 = src.s2;
 		s3 = src.s3;
-		slots = src.slots != null ? #if helder_value src.slots.copy() #else src.slots.copy() #end : null;
+		slots = src.slots != null ? #if helder_word_fields copyWords(src.slots) #else src.slots.copy() #end : null;
 	}
 
 	// an own property's value (an Accessor for an accessor property); hasOwn(k) first

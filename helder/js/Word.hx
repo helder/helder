@@ -1,6 +1,6 @@
 package helder.js;
 
-// A JS value as one word where hxmc has hxmc.Value (-D helder_value, a build against hxmc's
+// A JS value as one word where hxmc has hxmc.Value (-D helder_word_fields, a build against hxmc's
 // claude/hxmc-value): a reference, an Int or a Float without a box, so an object's slots hold numbers
 // without allocating. Elsewhere Dynamic, as before. Converts to and from Dynamic implicitly (a number
 // boxed on the way out, a box decoded on the way in), so code written for Dynamic slots reads the same.
@@ -8,7 +8,7 @@ package helder.js;
 // bits plus 2^49, an Int under the prefix 0xFFFF; undefined and the booleans are references (their
 // objects). Code generated at run time reads it through MirJit's word helpers, the one place there that
 // knows the layout.
-#if helder_value
+#if helder_word_fields
 abstract Word(hxmc.Value) {
 	inline function new(v:hxmc.Value) this = v;
 

@@ -184,8 +184,18 @@ class JitRt {
 
 	public static final offObjProto:Int = Struct.fieldOffset((null : JsObject), "proto");
 	public static final offObjShape:Int = Struct.fieldOffset((null : JsObject), "shape");
+	#if helder_word_fields
+	// (s0 right after shape, as Shapes.test checks: hxmc's fieldOffset of a Value field stops its TagCheck)
+	public static final offObjS0:Int = Struct.fieldOffset((null : JsObject), "shape") + 8;
+	#else
 	public static final offObjS0:Int = Struct.fieldOffset((null : JsObject), "s0");
+	#end
+	#if helder_word_fields
+	// (slots right after s3: checked against the object at start-up, JitRt.checkWordLayout)
+	public static final offObjSlots:Int = offObjS0 + 32;
+	#else
 	public static final offObjSlots:Int = Struct.fieldOffset((null : JsObject), "slots");
+	#end
 	public static final offObjForm:Int = small(Struct.fieldOffset((null : JsObject), "form"));
 	public static final offObjBits:Int = small(Struct.fieldOffset((null : JsObject), "bits"));
 	public static final offArrNums:Int = Struct.fieldOffset((null : JsArray), "nums");
