@@ -8226,7 +8226,15 @@ class SlotsJit {
 		return true;
 	}
 
+	public static inline function landMirOf(owner:Dynamic, m:Dynamic):Void
+		landMir(owner, m);
+
 	static function landMir(owner:Dynamic, m:Dynamic):Void {
+		// (one queue for both: MirTier's jobs to MirTier)
+		if (!Std.isOfType(owner, MirOwner)) {
+			MirTier.land(owner, m);
+			return;
+		}
 		var o:MirOwner = owner;
 		var comp:SlotsCompiled = o.comp;
 		o.entry.pending = false;
@@ -9684,5 +9692,6 @@ class SlotsJit {
 	public static inline function hjGetArrayEl(f:Frame, objSlot:Int, keySlot:Int, dstSlot:Int, pc:Int):Void {}
 	public static inline function hjPutArrayEl(f:Frame, objSlot:Int, keySlot:Int, valSlot:Int, pc:Int):Void {}
 	public static inline function hjBinOp(f:Frame, op:Int, sa:Int, pc:Int):Void {}
+	public static inline function landMirOf(owner:Dynamic, m:Dynamic):Void {}
 }
 #end

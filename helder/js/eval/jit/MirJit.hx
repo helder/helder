@@ -220,6 +220,10 @@ class MirJit {
 	// (a function without a loop up to 2048 words, as a body may be: parse5's _callState, 1618, its tokenizer's
 	// dispatch; HELDER_MIR_MOST=0 1024, to measure it)
 	static final MOST = Sys.getEnv("HELDER_MIR_MOST") != "0";
+	// (the most bytecode words of a function without a loop)
+	static var MAX_BODY_LEN = Std.parseInt(Sys.getEnv("HELDER_MIR_MAX_BODY_LEN") ?? "") ?? 2048;
+	// (and of one with a loop)
+	static var MAX_LEN = Std.parseInt(Sys.getEnv("HELDER_MIR_MAX_LEN") ?? "") ?? 1024;
 	// (a function without a loop that calls out compiled where it has this many bytecode words a call; see whole)
 	static var WHOLE_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_WHOLE_WORDS") ?? "") ?? 16;
 
@@ -834,6 +838,22 @@ class MirJit {
 						Slots.tags[i] = false;
 						f.S[i] = (Slots.nums[i] : Dynamic);
 					}
+				// (a for-in loop: its ForIn a reference; its key and done a value and a boolean, as for_of_next's)
+				case JsOp.for_in_start:
+					f.sp = base + argStart;
+					Run.jitForInStart(f, argStart - 1);
+				case JsOp.for_in_next:
+					f.sp = base + argStart;
+					Run.jitForInNext(f, argStart);
+					var i = base + argStart;
+					if (Slots.tags[i]) {
+						Slots.tags[i] = false;
+						f.S[i] = (Slots.nums[i] : Dynamic);
+					}
+				case JsOp.typeof_:
+					var i = base + argStart - 1;
+					var t = Slots.tags[i] ? "number" : (Std.isOfType(f.S[i], helder.js.eval.StrRope) ? "string" : helder.js.Seed.typeOf(f.S[i]));
+					SlotsJit.storeRef(f, argStart - 1, t);
 				case _:
 			}
 		} else Run.jitSlotsCall(f, argc, base + argStart, pc, kind == 1);
@@ -1347,7 +1367,7 @@ class MirJit {
 		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return rej('${JitTrace.name(b)}:kind');
 		var code = b.code;
 		// (a function without a loop runs once a call: a body may be larger)
-		var most = (bodies || MOST) && !SlotsJit.codeHasLoop(b) ? 2048 : 1024;
+		var most = (bodies || MOST) && !SlotsJit.codeHasLoop(b) ? MAX_BODY_LEN : MAX_LEN;
 		if (code == null || code.length == 0 || code.length > most) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
 		var lc = b.localCount, ms = b.maxStack;
 		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${JitTrace.name(b)}:slots=$lc+$ms');
@@ -1590,6 +1610,20 @@ class MirJit {
 			return true;
 		}
 
+		// (a for-in loop's key, put in a local where the loop's body starts: a string, a reference; an element access
+		// by it an object's, by key, through Haxe)
+		var keyEls = new Map<Int, Bool>();
+		{
+			var q = 0;
+			while (q < len) {
+				var qn = q + 1 + JsOp.SIZE[code[q]];
+				if (code[q] == JsOp.for_in_next && qn < len && (code[qn] == JsOp.if_false || code[qn] == JsOp.if_true)) {
+					var t = code[qn] == JsOp.if_false ? code[qn + 1] : qn + 1 + JsOp.SIZE[code[qn]];
+					if (t >= 0 && t < len && (code[t] == JsOp.put_loc || code[t] == JsOp.put_loc_check)) setLocTy(code[t + 1], TY_REF);
+				}
+				q = qn;
+			}
+		}
 		while (wl.length > 0) {
 			var p = wl.pop();
 			var sp = spAt[p];
@@ -1713,7 +1747,9 @@ class MirJit {
 					if (sp < 2) return null;
 					if (!enq(next, sp - 1)) return null;
 				case JsOp.get_loc_array_el:
-					if (!setLocTy(code[p + 1], TY_REF) || !setLocTy(code[p + 2], TY_NUM)) return null;
+					if (code[p + 2] < lc && locTy[code[p + 2]] == TY_REF) keyEls.set(p, true)
+					else if (!setLocTy(code[p + 2], TY_NUM)) return null;
+					if (!setLocTy(code[p + 1], TY_REF)) return null;
 					if (!enq(next, sp + 1)) return null;
 				case JsOp.put_array_el:
 					if (sp < 3) return null;
@@ -1756,7 +1792,7 @@ class MirJit {
 				case JsOp.define_field if (defineAt.exists(p)):
 					if (sp < 2 || !enq(next, sp - 1)) return null;
 				case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties
-					| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close:
+					| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next:
 					{ hasSideEffect = true; if (p < firstEffect) firstEffect = p; }
 					var eff = SlotsJit.stackEffect(code, p, op);
 					if (!enq(next, sp + eff)) return null;
@@ -1872,7 +1908,7 @@ class MirJit {
 			var pos = switch code[p] {
 				case JsOp.put_array_el: sp - 3;
 				case JsOp.get_array_el | JsOp.get_array_el2 | JsOp.put_field: sp - 2;
-				case JsOp.get_field | JsOp.get_field2 | JsOp.get_length: sp - 1;
+				case JsOp.get_field | JsOp.get_field2 | JsOp.get_length | JsOp.to_object: sp - 1;
 				case _: -1;
 			}
 			var s = pos >= 0 ? fromLoc(p, pos) : -1;
@@ -1959,8 +1995,11 @@ class MirJit {
 						curStk[sp] = globalRead(b, code[p + 1]) > 2 ? TY_UNK : TY_REF;
 					case JsOp.push_this | JsOp.push_const | JsOp.push_true | JsOp.push_false | JsOp.undefined | JsOp.null_ | JsOp.object | JsOp.fclosure:
 						curStk[sp] = TY_REF;
-					case JsOp.to_string | JsOp.lnot | JsOp.is_undefined_or_null | JsOp.is_undefined | JsOp.is_null:
+					case JsOp.to_string | JsOp.lnot | JsOp.is_undefined_or_null | JsOp.is_undefined | JsOp.is_null | JsOp.typeof_ | JsOp.for_in_start:
 						curStk[sp - 1] = TY_REF;
+					case JsOp.for_in_next:
+						curStk[sp] = TY_REF;
+						curStk[sp + 1] = TY_REF;
 					case JsOp.define_field:
 						curStk[sp - 2] = TY_REF;
 					case JsOp.array_from:
@@ -2522,6 +2561,14 @@ class MirJit {
 						store(bb, pNums.id, valId, s * 8, 8, Opt.MFrame);
 						store(bb, pTags.id, cOne, s, 1, Opt.MFrame);
 					}
+				}
+				// (a bail after an op: its value, in the slots from bailSp to resumeSp, put there by the code that jumps
+				// here, either kind, its tag saying which; copied back where it says a reference)
+				for (s in totalSlots...lc + resumeSp) {
+					if (s < 32) maskLo0 |= (1 << s)
+					else if (s < 64) maskLo1 |= (1 << (s - 32))
+					else if (s < 96) maskHi0 |= (1 << (s - 64))
+					else if (s < 128) maskHi1 |= (1 << (s - 96));
 				}
 				store(bb, pCtx.id, i64Const2(bb, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
 				store(bb, pCtx.id, i64Const2(bb, maskHi0, maskHi1), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
@@ -3221,7 +3268,7 @@ class MirJit {
 					case JsOp.to_object:
 						// (an object is itself: what destructuring reads from; anything else a bail, Lib.toObject's to box
 						// or throw)
-						if (!curIsRef[lc + sp - 1]) return rej('${JitTrace.name(b)}:to_object');
+						if (!curIsRef[lc + sp - 1]) return rej('${JitTrace.name(b)}:to_object@$p');
 						curB = guardJsObj(curB, readVar(lc + sp - 1), makeBail(p, sp));
 					case JsOp.nip:
 						var v = readVar(lc + sp - 1);
@@ -3439,9 +3486,32 @@ class MirJit {
 						var s0 = lc + sp - 2, s1 = lc + sp - 1;
 						var a = readVar(s0), bv = readVar(s1);
 						var r0 = curIsRef[s0], r1 = curIsRef[s1];
+						// (== null, == undefined: whether the other is null or undefined, document.all's a bail)
+						inline function nullConst(pos:Int):Bool {
+							var q = producer(p, pos);
+							return q >= 0 && (code[q] == JsOp.null_ || code[q] == JsOp.undefined);
+						}
+						var nul = op == JsOp.eq || op == JsOp.neq ? (r1 && nullConst(sp - 1) ? 1 : r0 && nullConst(sp - 2) ? 0 : -1) : -1;
 						sp--;
 						var resC:Int;
-						if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq)) {
+						if (nul >= 0) {
+							var v = nul == 1 ? a : bv;
+							if (!(nul == 1 ? r0 : r1)) resC = i32Const(curB, op == JsOp.eq ? 0 : 1)
+							else {
+								var uPtr = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+								var isN = bin(curB, Or, I32, cmp(curB, CEq, v, i64Const(curB, 0)), cmp(curB, CEq, v, uPtr));
+								var chkT = mf.newBlock(), join = mf.newBlock();
+								var yes = i32Const(curB, op == JsOp.eq ? 1 : 0);
+								br(curB, cmp(curB, CNe, isN, i32Const(curB, 0)), join, chkT);
+								var ti = load(chkT, I32, v, -8, 2, Opt.MConst);
+								var no = i32Const(chkT, op == JsOp.eq ? 0 : 1);
+								br(chkT, cmp(chkT, CEq, ti, i32Const(chkT, JitRt.tUndefined)), bail, join);
+								var phi = emit(join, Phi, I32);
+								phi.args = Vector.fromArrayCopy([yes, no]);
+								curB = join;
+								resC = phi.id;
+							}
+						} else if (r0 && r1 && (op == JsOp.strict_eq || op == JsOp.strict_neq)) {
 							var same = refSame(a, bv, bail);
 							resC = op == JsOp.strict_eq ? same : cmp(curB, CEq, same, i32Const(curB, 0));
 						} else if (r0 && r1 && (op == JsOp.eq || op == JsOp.neq)) {
@@ -4885,7 +4955,7 @@ class MirJit {
 						curB = joinL;
 						if (op == JsOp.get_loc_length) { writeVar(lc + sp, phiL.id, false); sp++; }
 						else writeVar(lc + sp - 1, phiL.id, false);
-					case JsOp.get_array_el | JsOp.get_loc_array_el if (flipped(b, ELEM_SLOW - p)):
+					case JsOp.get_array_el | JsOp.get_loc_array_el if (flipped(b, ELEM_SLOW - p) || keyEls.exists(p)):
 						// (an object's element, a key not an index: through Haxe, its value taken as a ref, or as a number
 						// where it was one before, a bail after it where it is the other)
 						var oldTotal = lc + sp;
@@ -5112,7 +5182,7 @@ class MirJit {
 						curB = setRef(curB, objV, objV, JitRt.offObjShape, after, Opt.MFieldAt + 1);
 						sp--;
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties
-						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close:
+						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next:
 						var eff = SlotsJit.stackEffect(code, p, op);
 						var oldTotal = lc + sp;
 						var via = op == JsOp.define_field && defineSite.exists(p) ? [JitRt.RT_STUB_DEFINE_FIELD, 0, lc + sp - 2, defineSite.get(p), next] : null;
@@ -5120,10 +5190,15 @@ class MirJit {
 						sp += eff;
 						var newTotal = lc + sp;
 						// (for_of_next's value either kind: as its tag says, a bail after it where it is the other)
-						var valAt = op == JsOp.for_of_next ? newTotal - 2 : -1;
+						var valAt = op == JsOp.for_of_next || op == JsOp.for_in_next ? newTotal - 2 : -1;
+						// (what the op leaves a reference from: an op that puts its value in its operand's slot, from that one)
+						var outFrom = switch op {
+							case JsOp.typeof_ | JsOp.to_string | JsOp.for_in_start | JsOp.for_of_start: oldTotal - 1;
+							case _: oldTotal;
+						}
 						for (s in 0...newTotal) {
 							if (s == valAt) continue;
-							var wantR = s < lc ? (locTy[s] == TY_REF) : (s < oldTotal ? curIsRef[s] : true);
+							var wantR = s < lc ? (locTy[s] == TY_REF) : (s < outFrom ? curIsRef[s] : true);
 							if (wantR) writeVar(s, load(curB, I64, bRefsP2, s * 8, 8, Opt.MFrame), true)
 							else writeVar(s, load(curB, F64, pNums.id, s * 8, 8, Opt.MFrame), false);
 						}
@@ -5332,7 +5407,7 @@ class MirJit {
 			var total = comp.localCount + sp;
 			if (!slotRefs) for (s in 0...total) {
 				var hasRef = s < 64 ? ((maskLo >> s) & (1 : I64)) != (0 : I64) : ((maskHi >> (s - 64)) & (1 : I64)) != (0 : I64);
-				if (hasRef) {
+				if (hasRef && !Slots.tags[base + s]) {
 					var p = Mem.getPtr(bRefs, s * 8);
 					f.S[base + s] = p.isNull() ? null : Mem.obj(p);
 				}

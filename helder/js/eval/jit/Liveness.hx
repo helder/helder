@@ -69,7 +69,8 @@ class Liveness {
 						| JsOp.get_this_field | JsOp.put_field | JsOp.get_length | JsOp.get_array_el | JsOp.put_array_el
 						| JsOp.goto_ | JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.object | JsOp.define_field
 						| JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties
-						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.return_ | JsOp.return_undef:
+						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.return_ | JsOp.return_undef
+						| JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.to_object:
 					case _:
 						return null;
 				}

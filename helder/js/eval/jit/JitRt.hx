@@ -150,6 +150,8 @@ class JitRt {
 
 	public static var tHole = -1;
 	public static var tStrRope = -1;
+	// (document.all's: an undefined that is not the undefined)
+	public static var tUndefined = -1;
 	public static var tJsIterator = -1;
 	public static var tJsArguments = -1;
 	public static var tSymbol = -1;
@@ -322,6 +324,7 @@ class JitRt {
 		if (!JitMem.isAvailable()) return false;
 		tHole = Mem.typeIndexOf(Values.Hole);
 		tStrRope = Mem.typeIndexOf(StrRope);
+		tUndefined = Mem.typeIndexOf(helder.js.Seed.Undefined);
 		tJsIterator = Mem.typeIndexOf(JsIterator);
 		tJsArguments = Mem.typeIndexOf(Run.JsArguments);
 		tSymbol = Mem.typeIndexOf(JsSymbol);

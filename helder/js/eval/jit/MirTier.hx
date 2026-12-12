@@ -237,7 +237,12 @@ class MirTier {
 		if (o.mir == null) o.dead = true;
 	}
 
-	static function land(owner:Dynamic, m:Null<MirCompiled>):Void {
+	// (MirJit's one queue of finished jobs: SlotsJit's to SlotsJit)
+	public static function land(owner:Dynamic, m:Null<MirCompiled>):Void {
+		if (!Std.isOfType(owner, MirOsr) && !Std.isOfType(owner, MirTierJob)) {
+			SlotsJit.landMirOf(owner, m);
+			return;
+		}
 		if (Std.isOfType(owner, MirOsr)) {
 			var o:MirOsr = owner;
 			o.pending = false;
@@ -356,6 +361,7 @@ class MirTier {
 	public static inline function mirOf(b:Code):Dynamic return null;
 	public static inline function calleeBailed(b:Code, m:Dynamic):Void {}
 	public static inline function osr(f:Frame, pc:Int, sp:Int):Int return -1;
+	public static inline function land(owner:Dynamic, m:Dynamic):Void {}
 	#if (target.name == "hxmc")
 	public static inline function callLeaf(b:Code, c:Dynamic, self:Dynamic, at:Int, argc:Int):hxmc.I64 return -1;
 	#end
