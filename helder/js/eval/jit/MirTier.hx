@@ -221,8 +221,11 @@ class MirTier {
 
 	static function retire(o:MirOsr):Void {
 		var own = o.mir == null || !o.mir.forCallee || o.mir.bails > 0;
+		// (code that taught another guess: one of MAX_LEARNS, as a drop's)
+		var learned = o.mir != null && o.mir.flipped && o.learns < MAX_LEARNS;
 		o.mir = null;
-		if (!own) compileOsr(o);
+		if (learned) o.learns++;
+		if (!own || learned) compileOsr(o);
 		else if (o.recompiles++ >= MAX_RECOMPILES) o.dead = true;
 		else compileOsr(o);
 	}
@@ -336,6 +339,7 @@ private class MirOsr {
 	// (MirJit rejected it, or gave up: Jit's tiers then)
 	public var dead = false;
 	public var recompiles = 0;
+	public var learns = 0;
 
 	public function new(code:Code, pc:Int) {
 		this.code = code;

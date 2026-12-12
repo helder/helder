@@ -393,9 +393,13 @@ class MirJit {
 			Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
 			Mem.setPtr(ctx, CTX_CONSTS, f.c.code.consts != null ? Mem.addr(f.c.code.consts) : Ptr.nil());
 			Mem.setI32(ctx, CTX_GC, gc);
-		}
-		realmCtx(ctx);
+			realmCtx(ctx);
+		} else if (realmMoved(ctx)) realmCtx(ctx);
 	}
+
+	// (the realm's values in ctx another's than the one running: what a collection did not move changes with it only)
+	static inline function realmMoved(ctx:Ptr):Bool
+		return Mem.getPtr(ctx, CTX_REALM) != (Run.currentRealm != null ? Mem.addr(Run.currentRealm) : Ptr.nil());
 
 	// The values a collection moves written in every context (run, leaf, body: a direct call's takes its caller's
 	// young space only)
@@ -502,6 +506,23 @@ class MirJit {
 		refreshCtx(ctx, f);
 	}
 
+	// A call that may be to a built-in that runs without a Frame and without throwing (Run.jitCallFrameless's, which
+	// slots code calls as it is): 0 where it ran, its value at its slot, 1 where the code calls mir_call instead.
+	@:keep @:hxmc.export("mir_native")
+	static function mirNative(ctx:Ptr, argc:Int, argStart:Int, pc:Int, kind:Int):Int {
+		var d = ctxDepth(ctx);
+		if (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) return 1;
+		var f = d >= 0 ? ctxFrames[d] : curFrame;
+		var base = f.base;
+		f.pc = pc;
+		f.sp = base + argStart - 1 - kind;
+		untagNums(f, base + argStart, base + argStart + argc);
+		if (!Run.jitCallFrameless(argc, base + argStart, kind == 1)) return 1;
+		// (one that allocated, where a collection moved what the context holds)
+		if (Mem.getI32(symGcCount, 0) != Mem.getI32(ctx, CTX_GC)) refreshCtx(ctx, f);
+		return 0;
+	}
+
 	// GC-safe runtime call bridge invoked from MirJit via indirect Op.Call:
 	//   kind 0 = call, 1 = call_method, 2 = call_constructor
 	// Roots live I64 refs into f.S (with Haxe write barriers), executes the call,
@@ -592,10 +613,15 @@ class MirJit {
 	// (after a call out of code at context d: the values a collection moved, in its context and its callers' up to
 	// run's, from their Frames)
 	static function refreshChain(ctx:Ptr, d:Int):Void {
+		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
+		var gc = Mem.getI32(symGcCount, 0);
 		while (d > 0 && Mem.getI64(ctx, CTX_STATE) != (0 : I64)) {
-			var f = ctxFrames[d];
-			refreshCtx(ctx, f);
-			Mem.setPtr(ctx, CTX_FN, Mem.addr(f.fn));
+			// (one no collection ran since it was written: as it is, unless the realm changed)
+			if (Mem.getI32(ctx, CTX_GC) != gc) {
+				var f = ctxFrames[d];
+				refreshCtx(ctx, f);
+				Mem.setPtr(ctx, CTX_FN, Mem.addr(f.fn));
+			} else if (realmMoved(ctx)) realmCtx(ctx);
 			ctx = ctx.add(-CTX_STRIDE);
 			d--;
 		}
@@ -727,6 +753,17 @@ class MirJit {
 	static function dnlBailAddr():Ptr {
 		if (dnlBailAt.isNull()) dnlBailAt = Mem.sym("mir_dnl_bail");
 		return dnlBailAt;
+	}
+
+	// (a string literal's address: static, never moved)
+	static function litAddr(s:String):I64
+		return Mem.addr(s).toI64();
+
+	static var nativeAt:Ptr = Ptr.nil();
+
+	static function nativeAddr():Ptr {
+		if (nativeAt.isNull()) nativeAt = Mem.sym("mir_native");
+		return nativeAt;
 	}
 
 	// (a callee as HELDER_JIT_STATS=2 names it: a built-in's id and name, or a function's source offset and tier state)
@@ -4794,6 +4831,20 @@ class MirJit {
 							directCallCount++;
 							curB = slow;
 						}
+						// (a call no function of the script's was seen at: a built-in that runs without a Frame first, through
+						// mir_native, mir_call where it is not one)
+						var natDone:Null<MBlock> = null;
+						if (!body && slotRefs && callKind <= 1 && (b.callTargets == null || !b.callTargets.exists(p))) {
+							var nAt:I64 = nativeAddr().toI64();
+							var nCall = emit(curB, Call, I32);
+							nCall.a = i64Const2(curB, nAt.toInt(), (nAt >>> 32).toInt());
+							nCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(curB, argcCall), i32Const(curB, argStartSlot), i32Const(curB, next), i32Const(curB, callKind)]);
+							nCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
+							natDone = mf.newBlock();
+							var callB = mf.newBlock();
+							br(curB, cmp(curB, CEq, nCall.id, i32Const(curB, 0)), natDone, callB);
+							curB = callB;
+						}
 						// Indirect call to mir_call(argc, argStartSlot, pc, kind, liveTotal)
 						var fnPtr = load(curB, I64, pCtx.id, CTX_MIR_CALL, 8, Opt.MConst);
 						var callIns = emit(curB, Call, I32);
@@ -4813,16 +4864,27 @@ class MirJit {
 							case 2: [JitRt.RT_STUB_CALL_CTOR, argcCall, argStartSlot, next];
 							case _: [BODY_STEP, 0, argcCall, argStartSlot, next, callKind];
 						});
+						var callRes = callIns.id;
+						if (natDone != null) {
+							// (its preds: natDone's 0, mir_call's)
+							var natJoin = mf.newBlock(), natZero = i32Const(natDone, 0);
+							jmp(natDone, natJoin);
+							jmp(curB, natJoin);
+							var nPhi = emit(natJoin, Phi, I32);
+							nPhi.args = Vector.fromArrayCopy([natZero, callIns.id]);
+							curB = natJoin;
+							callRes = nPhi.id;
+						}
 						if (directJoin != null) {
 							jmp(curB, directJoin);
 							curB = directJoin;
 						}
-						var callSt = callIns.id;
+						var callSt = callRes;
 						if (dnlJoin != null) {
 							// (its preds: neg's -2, bailB's -2, res's 0, mir_call's)
 							jmp(curB, dnlJoin);
 							var stPhi = emit(dnlJoin, Phi, I32);
-							stPhi.args = Vector.fromArrayCopy([dnlThrown, dnlThrown, dnlOk, callIns.id]);
+							stPhi.args = Vector.fromArrayCopy([dnlThrown, dnlThrown, dnlOk, callRes]);
 							curB = dnlJoin;
 							callSt = stPhi.id;
 						}
@@ -5395,6 +5457,66 @@ class MirJit {
 						curB = setRef(curB, objV, objV, JitRt.offObjS0 + slot * 8, stored, Opt.MFieldAt + (slot & 7));
 						curB = setRef(curB, objV, objV, JitRt.offObjShape, after, Opt.MFieldAt + 1);
 						sp--;
+					// (typeof inline, its string a constant: a number, null, undefined, a boolean, a string, a boxed number, a
+					// function or an object; else (a symbol, a bigint) through Haxe, the refs it may move merged after)
+					case JsOp.typeof_ if (!body && slotRefs):
+						var top = lc + sp - 1;
+						function str(blk:MBlock, s:String):Int {
+							var a = litAddr(s);
+							return i64Const2(blk, a.toInt(), (a >>> 32).toInt());
+						}
+						if (!curIsRef[top]) writeVar(top, str(curB, "number"), true);
+						else {
+							var v = readVar(top);
+							var pre = [for (s in 0...top) curIsRef[s] ? readVar(s) : -1];
+							var cleanPre = [for (s in 0...lc + ms) clean[s]];
+							var fastJoin = mf.newBlock(), slow = mf.newBlock();
+							var outs:Array<Int> = [];
+							function to(blk:MBlock, s:String):Void {
+								outs.push(str(blk, s));
+								jmp(blk, fastJoin);
+							}
+							function test(c:Int, s:String):Void {
+								var yes = mf.newBlock(), no = mf.newBlock();
+								br(curB, c, yes, no);
+								to(yes, s);
+								curB = no;
+							}
+							test(cmp(curB, CEq, v, i64Const(curB, 0)), "object");
+							test(cmp(curB, CEq, v, load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst)), "undefined");
+							test(bin(curB, Or, I32, cmp(curB, CEq, v, load(curB, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst)),
+								cmp(curB, CEq, v, load(curB, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst))), "boolean");
+							var ti = load(curB, I32, v, -8, 2, Opt.MConst);
+							var tf = load(curB, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(curB, ZExt, I64, ti), 1);
+							inline function has(bits:Int):Int
+								return cmp(curB, CNe, bin(curB, And, I32, tf, i32Const(curB, bits)), i32Const(curB, 0));
+							test(has(JitRt.TF_STR), "string");
+							test(cmp(curB, CEq, ti, i32Const(curB, JitRt.tStrRope)), "string");
+							test(has(JitRt.TF_BOXFLOAT | JitRt.TF_BOXINT), "number");
+							test(has(JitRt.TF_JSFN), "function");
+							test(has(JitRt.TF_JSOBJ), "object");
+							jmp(curB, slow);
+							var fastV = emit(fastJoin, Phi, I64);
+							fastV.args = Vector.fromArrayCopy(outs);
+							curB = slow;
+							var bRefsP2 = emitMirStep(op, p, lc + sp, top);
+							var slowV = load(curB, I64, bRefsP2, top * 8, 8, Opt.MFrame);
+							var slowVals = [for (s in 0...top) curIsRef[s] ? readVar(s) : -1];
+							var join = mf.newBlock();
+							jmp(fastJoin, join);
+							jmp(curB, join);
+							curB = join;
+							for (s in 0...top) if (pre[s] >= 0 && slowVals[s] >= 0) {
+								var ph = emit(join, Phi, I64);
+								ph.args = Vector.fromArrayCopy([pre[s], slowVals[s]]);
+								writeVar(s, ph.id, true);
+							}
+							var ph = emit(join, Phi, I64);
+							ph.args = Vector.fromArrayCopy([fastV.id, slowV]);
+							writeVar(top, ph.id, true);
+							// (the slots the frame held as they are before: the fast way flushed none)
+							for (s in 0...lc + ms) clean[s] = cleanPre[s] && s != top;
+						}
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties
 						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.in_:
 						var eff = SlotsJit.stackEffect(code, p, op);
