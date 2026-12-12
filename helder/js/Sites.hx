@@ -229,6 +229,28 @@ class Sites {
 		return fillPut(obj, s, site, v, sloppy);
 	}
 
+	// put's write where the site saw it, of a writable data property or a new one appended, which runs no code and
+	// throws nothing: false where it is not one
+	public static function quietPut(o:Dynamic, site:Site, v:Dynamic):Bool {
+		if (!Std.isOfType(o, JsObject) || (o : JsObject).bits & JsObject.PROXY != 0) return false;
+		var obj:JsObject = o;
+		var s = obj.shape;
+		for (f in site.found) if (f.shape == s) {
+			switch f.kind {
+				case Found.SET:
+					obj.setSlot(f.slot, v);
+					return true;
+				case Found.ADD if (f.epoch == Shapes.epoch && f.proto == obj.proto && obj.extensible):
+					obj.pushSlot(f.slot, v);
+					obj.shape = f.next;
+					if (obj.watched) Shapes.epoch++;
+					return true;
+				case _:
+			}
+		}
+		return false;
+	}
+
 	static function fillPut(obj:JsObject, s:Shape, site:Site, v:Dynamic, sloppy:Bool):Dynamic {
 		var key = site.key;
 		if (!s.settled() || obj.locked || obj.form == Form.INDEXED || exotic(obj, key) || Lib.index(key) >= 0) return write(obj, key, v, sloppy);

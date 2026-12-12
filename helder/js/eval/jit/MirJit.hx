@@ -557,6 +557,13 @@ class MirJit {
 					return 0;
 				}
 			}
+			if (kind == 5 && argc == JsOp.put_field) {
+				var gc = Mem.getI32(symGcCount, 0);
+				if (quietPutField(ctx, argStart, pc)) {
+					if (Mem.getI32(symGcCount, 0) != gc) refreshChain(ctx, d);
+					return 0;
+				}
+			}
 			return framelessCall(ctx, d, argc, argStart, pc, kind);
 		}
 		var f = d >= 0 ? ctxFrames[d] : curFrame;
@@ -672,6 +679,20 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_CONSTS, c.code.consts != null ? Mem.addr(c.code.consts) : Ptr.nil());
 		Mem.setI32(ctx, CTX_GC, gc);
 		realmCtx(ctx);
+	}
+
+	// (a direct call's put_field, at top, of a write its site saw that runs no code (Sites.quietPut): made in the
+	// slots, no Frame made; false where it is not one)
+	static function quietPutField(ctx:Ptr, top:Int, pc:Int):Bool {
+		var fn:JsFunction = Mem.obj(Mem.getPtr(ctx, CTX_FN));
+		var cb = (fn.code : Closure).code;
+		var site:Dynamic = cb.consts[cb.code[pc]];
+		var i = refsAt(ctx) + top;
+		if (!Std.isOfType(site, Sites.Site) || Slots.tags[i - 2]) return false;
+		var o:Dynamic = Slots.refs[i - 2];
+		var v:Dynamic = Slots.tags[i - 1] ? (Slots.nums[i - 1] : Dynamic) : Slots.refs[i - 1];
+		if (Std.isOfType(v, helder.js.eval.StrRope)) return false;
+		return Sites.quietPut(o, site, v);
 	}
 
 	// mir_call from a direct call's code: the op on the Frame made for it (or made before), kept after
@@ -896,7 +917,7 @@ class MirJit {
 		if (JitStats.detail) {
 			var callee:Dynamic = kind <= 2 ? Slots.refs[base + argStart - 1] : null;
 			JitStats.count("mir_call", kind <= 2 ? (Std.isOfType(callee, JsFunction) ? callLabel(callee) : "call ?")
-				: kind == 5 ? JitTrace.opName(f.c.code.code[pc - 1]) : 'kind $kind');
+				: kind == 5 ? JitTrace.opName(f.c.code.code[pc - 1]) + (argc == JsOp.put_field && Std.isOfType(f.c.code.consts[f.c.code.code[pc]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc]] : Sites.Site).key : "") : 'kind $kind');
 		}
 		if (kind <= 1 && Run.jitCallFrameless(argc, base + argStart, kind == 1)) {}
 		else if (kind == 2) Run.jitSlotsCallCtor(f, argc, base + argStart, pc)
@@ -4746,6 +4767,9 @@ class MirJit {
 						var dnlCallee:Null<Code> = DNL && !body && slotRefs && callKind <= 2 && b.callTargets != null ? b.callTargets.get(p) : null;
 						// (its code read at the call from the slot MirTier publishes it in, whatever function it is: none there,
 						// or no room for it, through Haxe)
+						// (f.call(t, ...): f called with t its this, the arguments after it its own, where the method is Function.prototype.call)
+						var viaCall = callKind == 1 && argcCall >= 1 && slotKey[argStartSlot - 1] == "call" && curIsRef[argStartSlot];
+						var cBase = viaCall ? argStartSlot + 1 : argStartSlot, cArgc = viaCall ? argcCall - 1 : argcCall;
 						var dnlAt = DNL && !body && slotRefs && callKind <= 2 && !JitMem.isArm64() && ensureDnl()
 							&& curIsRef[argStartSlot - 1] && (callKind == 0 || curIsRef[argStartSlot - 2]);
 						// (one of a target that will not have code of its own: as a call through Haxe, for the gate)
@@ -4827,8 +4851,16 @@ class MirJit {
 						if (dnlAt) {
 							dnlThrown = i32Const(curB, -2);
 							dnlOk = i32Const(curB, 0);
-							var fnV = readVar(argStartSlot - 1);
+							var fnV = readVar(viaCall ? argStartSlot - 2 : argStartSlot - 1);
 							var isFn = mf.newBlock(), cl = mf.newBlock(), hasCode = mf.newBlock(), published = mf.newBlock(), fits = mf.newBlock(), fast = mf.newBlock(), slow = mf.newBlock();
+							if (viaCall) {
+								var mV = readVar(argStartSlot - 1), mNn = mf.newBlock(), mFn = mf.newBlock(), mOk = mf.newBlock();
+								br(curB, cmp(curB, CNe, mV, i64Const(curB, 0)), mNn, slow);
+								var mTf = load(mNn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(mNn, ZExt, I64, load(mNn, I32, mV, -8, 2, Opt.MConst)), 1);
+								br(mNn, cmp(mNn, CNe, bin(mNn, And, I32, mTf, i32Const(mNn, JitRt.TF_JSFN)), i32Const(mNn, 0)), mFn, slow);
+								br(mFn, cmp(mFn, CEq, load(mFn, I32, mV, JitRt.offFnFast, 4, Opt.MConst), i32Const(mFn, Run.CALL)), mOk, slow);
+								curB = mOk;
+							}
 							br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), isFn, slow);
 							var tf = load(isFn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(isFn, ZExt, I64, load(isFn, I32, fnV, -8, 2, Opt.MConst)), 1);
 							br(isFn, cmp(isFn, CNe, bin(isFn, And, I32, tf, i32Const(isFn, 4)), i32Const(isFn, 0)), cl, slow); // TF_FN
@@ -4847,11 +4879,11 @@ class MirJit {
 							// MirJit.run has them)
 							// (or up to DNL_PAD more, given undefined)
 							var how = callKind == 0 ? DNL_CALLABLE : callKind == 1 ? DNL_METHOD : DNL_CTOR;
-							var pad = argStartSlot + argcCall + DNL_PAD <= 128 ? DNL_PAD : 0;
+							var pad = cBase + cArgc + DNL_PAD <= 128 ? DNL_PAD : 0;
 							var keyV = load(hasSlot, I32, slotV, 28, 4, Opt.MCallOnly);
 							var keyHow = mf.newBlock();
 							br(hasSlot, cmp(hasSlot, CNe, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, how)), i32Const(hasSlot, 0)), keyHow, slow);
-							var more = bin(keyHow, Sub, I32, bin(keyHow, And, I32, keyV, i32Const(keyHow, 0xffff)), i32Const(keyHow, argcCall));
+							var more = bin(keyHow, Sub, I32, bin(keyHow, And, I32, keyV, i32Const(keyHow, 0xffff)), i32Const(keyHow, cArgc));
 							br(keyHow, cmp(keyHow, CULe, more, i32Const(keyHow, pad)), published, slow);
 							var entryV = load(published, I64, slotV, 0, 8, Opt.MCallOnly);
 							var room = mf.newBlock();
@@ -4861,9 +4893,9 @@ class MirJit {
 							var ctxEnd = mirCtxBase.add((MAX_MIR_DEPTH - 1) * CTX_STRIDE).toI64();
 							var childEnd = bin(room, Add, I64, pCtx.id, bin(room, Shl, I64, bin(room, Add, I64, depthV, i64Const(room, 1)), i64Const(room, CTX_SHIFT)));
 							var ctxOk = cmp(room, CULt, childEnd, i64Const2(room, ctxEnd.toInt(), (ctxEnd >>> 32).toInt()));
-							var slotsOk = cmp(room, CLe, slotsV, i32Const(room, 128 - argStartSlot));
+							var slotsOk = cmp(room, CLe, slotsV, i32Const(room, 128 - cBase));
 							var numsEnd = Slots.nums.ptr(0).add(Slots.LIMIT * 8).toI64();
-							var childNums = bin(room, Add, I64, pNums.id, i64Const(room, argStartSlot * 8));
+							var childNums = bin(room, Add, I64, pNums.id, i64Const(room, cBase * 8));
 							var numsOk = cmp(room, CULe, bin(room, Add, I64, childNums, bin(room, Shl, I64, bin(room, Add, I64, depthV, i64Const(room, 1)), i64Const(room, 10))),
 								i64Const2(room, numsEnd.toInt(), (numsEnd >>> 32).toInt()));
 							br(room, bin(room, And, I32, bin(room, And, I32, ctxOk, slotsOk), numsOk), fits, slow);
@@ -4874,12 +4906,12 @@ class MirJit {
 								var tAt:I64 = newThisAddr().toI64();
 								var tCall = emit(fits, Call, I64);
 								tCall.a = i64Const2(fits, tAt.toInt(), (tAt >>> 32).toInt());
-								tCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(fits, argStartSlot - 2)]);
+								tCall.args = Vector.fromArrayCopy([pCtx.id, i32Const(fits, cBase - 2)]);
 								tCall.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
 								var made = mf.newBlock();
 								br(fits, cmp(fits, CNe, tCall.id, i64Const(fits, 0)), made, slow);
 								thisV = tCall.id;
-								fnV = load(made, I64, bRefsP, (argStartSlot - 1) * 8, 8, Opt.MFrame);
+								fnV = load(made, I64, bRefsP, (cBase - 1) * 8, 8, Opt.MFrame);
 								clV = load(made, I64, fnV, JitRt.offFnCode, 8, Opt.MConst);
 								cbP = load(made, I64, clV, JitRt.offClosureCode, 8, Opt.MConst);
 								entryV = load(made, I64, slotV, 0, 8, Opt.MCallOnly);
@@ -4887,19 +4919,24 @@ class MirJit {
 								// (in the function's slot, where a collection in the call finds it)
 								store(fast, bRefsP, thisV, dstSlot * 8, 8, Opt.MFrame);
 							} else jmp(fits, fast);
-							var subRefs = bin(fast, Add, I64, bRefsP, i64Const(fast, argStartSlot * 8));
-							var subNums = bin(fast, Add, I64, pNums.id, i64Const(fast, argStartSlot * 8));
-							var subTags = bin(fast, Add, I64, pTags.id, i64Const(fast, argStartSlot));
+							var subRefs = bin(fast, Add, I64, bRefsP, i64Const(fast, cBase * 8));
+							var subNums = bin(fast, Add, I64, pNums.id, i64Const(fast, cBase * 8));
+							var subTags = bin(fast, Add, I64, pTags.id, i64Const(fast, cBase));
+							if (viaCall) {
+								// (its function and this where a direct call's are, in the two slots before its own)
+								store(fast, bRefsP, fnV, (cBase - 1) * 8, 8, Opt.MFrame);
+								store(fast, bRefsP, readVar(argStartSlot), (cBase - 2) * 8, 8, Opt.MFrame);
+							}
 							var childCtx = bin(fast, Add, I64, pCtx.id, i64Const(fast, CTX_STRIDE));
 							if (pad > 0) {
 								// (the arguments it takes past those given: undefined; slots past them its own, as it starts)
 								var undefV = load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 								for (j in 0...pad) {
-									store(fast, subRefs, undefV, (argcCall + j) * 8, 8, Opt.MFrame);
-									store(fast, subTags, i32Const(fast, 0), argcCall + j, 1, Opt.MFrame);
+									store(fast, subRefs, undefV, (cArgc + j) * 8, 8, Opt.MFrame);
+									store(fast, subTags, i32Const(fast, 0), cArgc + j, 1, Opt.MFrame);
 								}
 							}
-							var selfV = callKind == 1 ? readVar(argStartSlot - 2) : callKind == 2 ? thisV : load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+							var selfV = viaCall ? readVar(argStartSlot) : callKind == 1 ? readVar(argStartSlot - 2) : callKind == 2 ? thisV : load(fast, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							store(fast, childCtx, selfV, CTX_SELF, 8, Opt.MFrame);
 							store(fast, childCtx, load(fast, I64, clV, JitRt.offClosureRefs, 8, Opt.MCallOnly), CTX_CC_REFS, 8, Opt.MFrame);
 							store(fast, childCtx, load(fast, I64, pCtx.id, CTX_YOUNG_START, 8, Opt.MCallOnly), CTX_YOUNG_START, 8, Opt.MFrame);
