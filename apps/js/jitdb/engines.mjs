@@ -11,7 +11,7 @@ import {ROOT} from './corpus.mjs'
 
 // (natives by what they do: the interpreter, the collector, the compiler, the rest)
 export function nativeKind(engine, obj, fn) {
-  if (engine == 'v8') {
+  if (engine.startsWith('v8')) {
     if (/Handler$|^Builtins_(InterpreterEntryTrampoline|Lda|Sta|Call.*Handler)/.test(fn) || /^Builtins_.*Handler(_|$)/.test(fn)) return 'interp'
     if (/^Builtins_/.test(fn)) return 'builtin'
     if (/v8::internal::(compiler|maglev|baseline)::|Turboshaft|turboshaft/.test(fn)) return 'compile'
@@ -128,8 +128,8 @@ function readHelderCode(stderr, file) {
 }
 
 // a function's events, from a native run's traces: [{key, name, kind, detail}], key a line:col or null (then name)
-function v8Events(file) {
-  const r = spawnSync('node', ['--trace-opt', '--trace-deopt', '--trace-turbo-inlining', file], {encoding: 'utf8', maxBuffer: 1 << 28})
+function v8Events(file, flags) {
+  const r = spawnSync('node', [...flags, '--trace-opt', '--trace-deopt', '--trace-turbo-inlining', file], {encoding: 'utf8', maxBuffer: 1 << 28})
   const out = []
   const sfi = s => s.replace(/^.*\./, '')
   for (const line of (r.stdout + r.stderr).split('\n')) {
@@ -161,18 +161,27 @@ function helderEvents(stderr, file) {
   return out
 }
 
-export const ENGINES = {
-  v8: {
-    version: () => spawnSync('node', ['--version'], {encoding: 'utf8'}).stdout.trim(),
+// V8 as node runs it, or held to fewer tiers (--max-opt): what each tier we build is measured against. (Node 22
+// ships with Maglev off; v8-full turns it on, as Chrome has it.)
+function v8(flags) {
+  return {
+    version: () => [spawnSync('node', ['--version'], {encoding: 'utf8'}).stdout.trim(), ...flags].join(' '),
     run(file, outBase) {
-      const r = valgrind(outBase, 'node', ['--perf-basic-prof', file])
-      r.events = v8Events(file)
+      const r = valgrind(outBase, 'node', [...flags, '--perf-basic-prof', file])
+      r.events = v8Events(file, flags)
       const map = `/tmp/perf-${r.pid}.map`
       const regions = readPerfMap(map)
       fs.rmSync(map, {force: true})
       return {...r, regions, threads: threadFiles(outBase, r.pid)}
     }
-  },
+  }
+}
+
+export const ENGINES = {
+  v8: v8([]),
+  'v8-sparkplug': v8(['--max-opt=1']),
+  'v8-maglev': v8(['--maglev', '--max-opt=2']),
+  'v8-full': v8(['--maglev']),
   jsc: {
     version: () => 'bun ' + spawnSync('bun', ['--version'], {encoding: 'utf8'}).stdout.trim(),
     run(file, outBase) {

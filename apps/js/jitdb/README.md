@@ -10,12 +10,25 @@ hardware does with them (caches, branch prediction), so a change still needs a
 wall-clock check.
 
     node apps/js/jitdb/collect.mjs [--engines=v8,helder] [--programs=acorn,react] [--jobs=3]
-    node apps/js/jitdb/report.mjs [--top=25] [--json]
+    node apps/js/jitdb/report.mjs [--top=25] [--vs=v8] [--json]
 
 `collect` builds the corpus, runs each program on each engine under callgrind
 and writes `bin/jitdb/jit.db` (SQLite); `report` prints, per program, each
 engine's steady state by kind and the functions ranked by how many more
 instructions helder-js spends on them than V8, with why.
+
+## V8 by tier
+
+Each tier we build has a target: V8 held to that tier (`--max-opt`), function
+by function. `--engines=` takes any of them; `report --vs=` measures against
+one.
+
+| engine | node flags | V8's tiers | target of |
+|---|---|---|---|
+| `v8` | (none) | Ignition, Sparkplug, TurboFan | (node as it ships: Maglev off) |
+| `v8-sparkplug` | `--max-opt=1` | Ignition, Sparkplug | the baseline tier |
+| `v8-maglev` | `--maglev --max-opt=2` | Ignition, Sparkplug, Maglev | the optimizing tier, first |
+| `v8-full` | `--maglev` | all four | the optimizing tier, at peak |
 
 ## The corpus
 
@@ -56,6 +69,9 @@ threads are recorded apart.
 - Inlining: V8 counts a function it inlined in its caller, so a function can
   show little or even a negative steady cost (its own code dropped between the
   runs). Compare the callers too.
+- V8's interpreter is not shared out by function as helder-js's is (no
+  bytecode counts), so a function V8 still interprets shows no cost of its
+  own; it is in the program's `interp` kind.
 - helder-js runs with one collector thread (`RT_GC_THREADS=1`): under valgrind
   parallel marking spins.
 - JavaScriptCore (`--engines=jsc`, not in the default set): its code is mapped
