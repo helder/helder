@@ -356,6 +356,8 @@ class Resolve {
 		c.name = fd.funcName;
 		c.funcKind = fd.funcKind;
 		c.maxStack = depth(bufB, constsBuf);
+		// (a large function's locals in fewer slots, where two are never live at once)
+		var at = fd.vars.length > Coalesce.MIN && !hasWith && !fd.hasEvalCall ? coalesce(fd, c) : null;
 		// (an arguments object, a rest parameter, a derived default constructor: the arguments as given)
 		c.needArgs = fd.argumentsVarIdx >= 0 || hasRestOrInit;
 		c.strict = fd.strict;
@@ -377,9 +379,14 @@ class Resolve {
 		}
 		if (hasLex) {
 			var names = new Array<String>();
-			names.resize(fd.args.length + fd.vars.length);
+			names.resize(c.localCount);
 			for (i in 0...fd.args.length) names[i] = fd.args[i].name;
-			for (i in 0...fd.vars.length) names[fd.args.length + i] = fd.vars[i].name;
+			for (i in 0...fd.vars.length) {
+				var j = fd.args.length + i;
+				// (a lexical one has its slot to itself: its name where an access before its initialization reads it)
+				if (at == null) names[j] = fd.vars[i].name
+				else if (fd.vars[i].isLexical || names[at[j]] == null) names[at[j]] = fd.vars[i].name;
+			}
 			c.names = names;
 		}
 		if (!fd.isEval) {
@@ -388,6 +395,28 @@ class Resolve {
 		}
 		activeScopes[--activeDepth] = null;
 		return c;
+	}
+
+	// (c's locals coalesced, where it can be: each local's new index, null none)
+	static function coalesce(fd:FunctionDef, c:Code):Null<Array<Int>> {
+		var na = fd.args.length, lc = na + fd.vars.length;
+		var keep = new haxe.ds.Vector<Bool>(lc), alone = new haxe.ds.Vector<Bool>(lc);
+		for (i in 0...lc) {
+			keep[i] = i < na;
+			alone[i] = false;
+		}
+		for (i in 0...fd.vars.length) {
+			var vd = fd.vars[i];
+			if (vd.isCaptured || vd.kind != VarKind.NORMAL || vd.funcPoolIdx >= 0 || vd.isStaticPrivate) keep[na + i] = true;
+			if (vd.isLexical) alone[na + i] = true;
+		}
+		for (idx in [fd.argumentsVarIdx, fd.funcVarIdx, fd.thisVarIdx, fd.newTargetVarIdx, fd.thisActiveFuncVarIdx, fd.homeObjectVarIdx])
+			if (idx >= 0 && idx < fd.vars.length) keep[na + idx] = true;
+		var at = Coalesce.plan(c.code, na, lc, keep, alone);
+		if (at == null) return null;
+		Coalesce.apply(c.code, at);
+		c.localCount = at[lc];
+		return at;
 	}
 
 	// ---- variables

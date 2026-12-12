@@ -40,7 +40,8 @@ class Liveness {
 					case JsOp.if_false | JsOp.if_true: succ(code[p + 1]); succ(next);
 					case JsOp.cmp_jump: succ(code[p + 3]); succ(next);
 					case JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump: succ(code[p + 5]); succ(next);
-					case JsOp.return_ | JsOp.return_undef:
+					// (a throw's handler none: a function with a try is not one this knows)
+					case JsOp.return_ | JsOp.return_undef | JsOp.throw_:
 					case _: succ(next);
 				}
 				switch op {
@@ -70,7 +71,7 @@ class Liveness {
 						| JsOp.goto_ | JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.object | JsOp.define_field
 						| JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.set_name | JsOp.copy_data_properties
 						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.return_ | JsOp.return_undef
-						| JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.to_object:
+						| JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.to_object | JsOp.throw_ | JsOp.insert2 | JsOp.in_:
 					case _:
 						return null;
 				}
