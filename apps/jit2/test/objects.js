@@ -66,3 +66,6 @@ for (var i = 0; i < 20; i++) bs += big["k" + i];
 console.log(bs, big.k19, big.k3);
 function lens() { var t = "abc", a = [1, 2]; return t.length + a.length; }
 console.log(lens());
+function A2() {}
+var a2 = new A2();
+console.log(a2 instanceof A2, {} instanceof A2, [] instanceof Array, "x" in { x: 1 }, 0 in [5], 1 in [5], `t${1 + 1}s`);

@@ -123,12 +123,7 @@ class Rt {
 		return HOLE;
 	}
 
-	public static function error(kind:String, msg:String):I64 {
-		var o = Obj.newPlain();
-		Obj.setProp(o, "name", W.str(kind));
-		Obj.setProp(o, "message", W.str(msg));
-		return throwWord(o);
-	}
+	public static function error(kind:String, msg:String):I64 return throwWord(Lib.makeError(kind, msg));
 
 	// ---- conversions (ECMAScript 7.1)
 	public static function toStr(w:W):String {

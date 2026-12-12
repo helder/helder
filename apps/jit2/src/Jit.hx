@@ -39,12 +39,21 @@ class K {
 	// (only in versions' kinds: an INT known below 2^31 - 1, so that adding 1
 	// cannot overflow; in the state an INT with idx set)
 	public static inline var IDX = 6;
+	// (stack slots of try and finally, their value 0: a catch mark, MARK + the
+	// handler's pc; a finally's return address, RET + the pc to return to)
+	public static inline var MARK = 64;
+	public static inline var RET = 1 << 20;
+
+	public static inline function isMark(k:Int):Bool return k >= MARK && k < RET;
 
 	public static inline function ty(k:Int):MTy return k == INT || k == BOOL || k == IDX ? I32 : k == NUM ? F64 : I64;
 
 	// (the least kind both a and b fit)
 	public static inline function join(a:Int, b:Int):Int {
 		if (a == IDX && b == IDX) return IDX;
+		// (marks and return addresses: structure, never widened; a version with
+		// another there is no candidate: see version())
+		if (a >= MARK || b >= MARK) return a == b ? a : -1;
 		if (a == IDX) a = INT;
 		if (b == IDX) b = INT;
 		return a == b ? a : (a == INT && b == NUM) || (a == NUM && b == INT) ? NUM : a == DEAD || b == DEAD ? DEAD : WORD;
@@ -52,7 +61,7 @@ class K {
 
 	// (a value of kind a can go where b is expected)
 	public static inline function fits(a:Int, b:Int):Bool
-		return a == b || b == DEAD || (b == WORD && a != DEAD) || ((a == INT || a == IDX) && b == NUM) || (a == IDX && b == INT);
+		return a == b || (a < MARK && b < MARK && (b == DEAD || (b == WORD && a != DEAD) || ((a == INT || a == IDX) && b == NUM) || (a == IDX && b == INT)));
 }
 
 // A version of the code from a pc on, for one assignment of kinds to the live
@@ -397,7 +406,7 @@ class Jit {
 		if (policy == 0) {
 			if (exact || list.length < verCap && nvers < budget) return made(at, want, list, cold);
 			for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) return hot(v, cold);
-			return made(at, [for (k in want) k == K.DEAD ? K.DEAD : K.WORD], list, cold);
+			return made(at, [for (k in want) k == K.DEAD || k >= K.MARK ? k : K.WORD], list, cold);
 		}
 		if (exact || list.length == 0) return made(at, want, list, cold);
 		if (!cold && headers[at] && specs(list) < verCap && nvers < budget) return made(at, want, list, cold);
@@ -407,6 +416,7 @@ class Jit {
 			for (v in list) if (v.kinds.length == n) {
 				if (fitsAll(want, v.kinds)) return hot(v, cold);
 				var j = [for (s in 0...n) K.join(want[s], v.kinds[s])];
+				if (j.indexOf(-1) >= 0) continue;
 				var c = loss(v.kinds, j);
 				if (c < cost) {
 					cost = c;
@@ -414,7 +424,7 @@ class Jit {
 				}
 			}
 			if (best == null) best = want;
-			if (nvers >= 2 * budget) best = [for (k in want) k == K.DEAD ? K.DEAD : K.WORD];
+			if (nvers >= 2 * budget) best = [for (k in want) k == K.DEAD || k >= K.MARK ? k : K.WORD];
 			for (v in list) if (v.kinds.length == n && same(best, v.kinds)) return hot(v, cold);
 			var v = made(at, best, list, cold);
 			v.widened = true;
@@ -424,6 +434,7 @@ class Jit {
 		var best:Array<Int> = null, cost = 1 << 30;
 		for (v in list) if (v.kinds.length == n) {
 			var j = [for (s in 0...n) K.join(want[s], v.kinds[s])];
+			if (j.indexOf(-1) >= 0) continue;
 			var c = loss(want, j) * 2 + (v.block.cold ? 1 : 0);
 			if (c < cost) {
 				cost = c;
@@ -447,7 +458,7 @@ class Jit {
 			}
 		}
 		if (fit != null) return hot(fit, cold);
-		var g = [for (k in want) k == K.DEAD ? K.DEAD : K.WORD];
+		var g = [for (k in want) k == K.DEAD || k >= K.MARK ? k : K.WORD];
 		for (v in list) if (v.kinds.length == n && same(g, v.kinds)) return hot(v, cold);
 		var v = made(at, g, list, cold);
 		v.widened = true;
@@ -602,7 +613,14 @@ class Jit {
 	function liveness() {
 		var n = code.length;
 		live = [for (_ in 0...n + 1) new Vector<Bool>(nloc)];
-		for (v in live) for (i in 0...nloc) v[i] = false;
+		// (with a try every local stays live: a throw reaches the handler from anywhere in it)
+		var p = 0, hasTry = false;
+		while (p < n) {
+			if (code[p] == B.catch_) hasTry = true;
+			p += 1 + B.SIZE[code[p]];
+		}
+		for (v in live) for (i in 0...nloc) v[i] = hasTry;
+		if (hasTry) return;
 		var pcs = [], p = 0;
 		while (p < n) {
 			pcs.push(p);
@@ -640,7 +658,8 @@ class Jit {
 	function succs(at:Int):Array<Int> {
 		var op = code[at], next = at + 1 + B.SIZE[op];
 		return switch op {
-			case B.goto_: [code[at + 1]];
+			case B.goto_ | B.gosub: [code[at + 1]];
+			case B.ret: [];
 			case B.if_false | B.if_true: [next, code[at + 1]];
 			case B.cmp_jump: [next, code[at + 3]];
 			case B.cmp_loc_num_jump | B.cmp_loc_loc_jump: [next, code[at + 5]];
@@ -676,8 +695,31 @@ class Jit {
 		var t = block(true), ok = block();
 		br(cmp(CEq, r, i64(HOLE)), t, ok);
 		cur = t;
-		ret(i64(HOLE));
+		raise();
 		cur = ok;
+	}
+
+	// the pending exception (roots word 0) thrown here: to the innermost catch
+	// mark on the stack, its handler given the stack below the mark and the
+	// exception in the mark's place (the pending one cleared); else returned
+	// to the caller as HOLE. The state is kept for the code after.
+	function raise() {
+		var m = -1;
+		for (s in nloc...nloc + sp) if (K.isMark(kind[s])) m = s;
+		if (m < 0) {
+			ret(i64(HOLE));
+			return;
+		}
+		var st = save();
+		// (values a collection may have moved: read again where stored home)
+		for (s in 0...m) if (homed[s] && (kind[s] == K.WORD || kind[s] == K.REF)) val[s] = load(fp, (2 + s) * 8, Opt.MFrame);
+		var e = load(rtRoot(0), 0, Opt.MOther);
+		store(rtRoot(0), 0, i64(HOLE), Opt.MOther);
+		var h = kind[m] - K.MARK;
+		sp = m - nloc;
+		push(K.WORD, e);
+		goto(h);
+		restore(st);
 	}
 
 	function rootConst(ci:Int):Int {
@@ -960,7 +1002,7 @@ class Jit {
 		br(cmp(CEq, op2(And, I32, op2(Shr, I32, load(f, 0, Opt.MField, I32, 4), i32(24)), i32(0xFF)), i32(Obj.FUNCTION)), isFn, notFn);
 		cur = notFn;
 		helper("jit2_not_callable", [f], [I64], I64, false);
-		ret(i64(HOLE));
+		raise();
 		cur = isFn;
 		var entry = load(f, Obj.W_ENTRY * 8, Opt.MField);
 		store(rtVar("sp"), 0, op2(Add, I64, out, i64((2 + argcN) * 8)), Opt.MOther);
@@ -1148,8 +1190,8 @@ class Jit {
 					var bad = block(true), ok = block();
 					br(cmp(CEq, v, i64(HOLE)), bad, ok);
 					cur = bad;
-					helper("jit2_not_defined", [constWord(a)], [I64], I64, false);
-					ret(i64(HOLE));
+					helper("jit2_not_defined", [str(key(a))], [I64], I64, false);
+					raise();
 					cur = ok;
 				} else v = select(I64, cmp(CEq, v, i64(HOLE)), i64(UNDEF), v);
 				push(K.WORD, v);
@@ -1311,7 +1353,7 @@ class Jit {
 				set(t, K.WORD, helper("jit2_typeof", [word(t)], [I64], I64, false));
 			case B.throw_:
 				helper("jit2_throw", [word(top())], [I64], I64, false);
-				ret(i64(HOLE));
+				raise();
 				return false;
 			case B.is_undefined_or_null:
 				var t = top(), w = word(t);
@@ -1319,6 +1361,39 @@ class Jit {
 			case B.is_undefined | B.is_null:
 				var t = top();
 				set(t, K.BOOL, cmp(CEq, word(t), i64(op == B.is_undefined ? UNDEF : NULL)));
+			case B.instanceof_ | B.in_:
+				// (a boolean, or HOLE: an exception)
+				var r = helper(op == B.in_ ? "jit2_in" : "jit2_instanceof", [word(top(1)), word(top())], [I64, I64], I64, true, 2);
+				check(r);
+				sp -= 2;
+				push(K.BOOL, cmp(CEq, r, i64(TRUE)));
+			case B.to_string:
+				var t = top();
+				{
+					var r = helper("jit2_to_string", [word(t)], [I64], I64, true, 1);
+					check(r);
+					set(t, K.REF, r);
+				}
+			case B.catch_:
+				var mark:helder.js.eval.Resolve.CatchMark = fn.code.consts[a];
+				if (mark.pos == 0) throw "unsupported: iterator marks";
+				push(K.MARK + mark.pos, i64(0));
+			case B.nip_catch:
+				// (the top kept in the innermost mark's place, the rest above it dropped)
+				var m = -1;
+				for (s in nloc...nloc + sp) if (K.isMark(kind[s])) m = s;
+				set(m, kind[top()], val[top()]);
+				sp = m + 1 - nloc;
+			case B.gosub:
+				push(K.RET + next, i64(0));
+				goto(a);
+				return false;
+			case B.ret:
+				var k = kind[top()];
+				if (k < K.RET) throw "jit2: ret without a return address";
+				sp--;
+				goto(k - K.RET);
+				return false;
 			case B.check_ctor:
 			case B.special_object:
 				throw "unsupported: arguments and new.target";
@@ -1349,7 +1424,7 @@ class Jit {
 		br(cmp(CEq, v, i64(HOLE)), bad, ok);
 		cur = bad;
 		helper("jit2_uninit", [], [], I64, false);
-		ret(i64(HOLE));
+		raise();
 		cur = ok;
 	}
 
@@ -1556,7 +1631,7 @@ class Jit {
 		br(cmp(CEq, val[l], i64(HOLE)), bad, ok);
 		cur = bad;
 		helper("jit2_uninit", [], [], I64, false);
-		ret(i64(HOLE));
+		raise();
 		cur = ok;
 		return true;
 	}

@@ -55,6 +55,10 @@ class Lib {
 		syms.set("jit2_object", Mem.sym("jit2_object"));
 		syms.set("jit2_perf_now", Mem.sym("jit2_perf_now"));
 		syms.set("jit2_pow", Mem.sym("jit2_pow"));
+		syms.set("jit2_error", Mem.sym("jit2_error"));
+		syms.set("jit2_to_string", Mem.sym("jit2_to_string"));
+		syms.set("jit2_in", Mem.sym("jit2_in"));
+		syms.set("jit2_instanceof", Mem.sym("jit2_instanceof"));
 		syms.set("jit2_put_elem", Mem.sym("jit2_put_elem"));
 		syms.set("jit2_put_ic", Mem.sym("jit2_put_ic"));
 		syms.set("jit2_sp_now", Mem.sym("jit2_sp_now"));
@@ -109,6 +113,24 @@ class Lib {
 		var object = native("jit2_object");
 		Obj.setProp(object, "prototype", Obj.objectProto);
 		Mem.setI64(rootAddr(Jit.global("Object")), 0, object.bits());
+		// (the error constructors: 20.5; each prototype with its name and an empty message)
+		var errorProto = W.of(HOLE);
+		for (name in ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError"]) {
+			var p = Obj.newPlain();
+			if (name != "Error") Obj.makeProto(errorProto);
+			if (name != "Error") {
+				var sw = Obj.rootFor(errorProto).word();
+				Mem.setI64(p.ptr(), 0, sw);
+			}
+			Obj.setProp(p, "name", W.str(name));
+			Obj.setProp(p, "message", W.str(""));
+			var f = native("jit2_error");
+			Obj.setProp(f, "prototype", p);
+			Obj.setProp(p, "constructor", f);
+			errorProtos.set(name, p);
+			if (name == "Error") errorProto = p;
+			Mem.setI64(rootAddr(Jit.global(name)), 0, f.bits());
+		}
 		Mem.setI64(rootAddr(Jit.global("undefined")), 0, UNDEF);
 		Mem.setI64(rootAddr(Jit.global("NaN")), 0, NAN_WORD);
 		Mem.setI64(rootAddr(Jit.global("Infinity")), 0, ofNum(Math.POSITIVE_INFINITY).bits());
@@ -566,5 +588,72 @@ class Lib {
 		var b = new StringBuf();
 		for (i in 0...n) b.addChar(toInt32(toNumber(arg(fp, n, i))) & 0xFFFF);
 		return W.str(b.toString()).bits();
+	}
+
+	// ---- operators
+
+	// v instanceof f (13.10.2 InstanceofOperator: no Symbol.hasInstance, no bound functions yet)
+	@:keep @:hxmc.export("jit2_instanceof")
+	static function instanceofW(v:I64, f:I64):I64 {
+		var vw = W.of(v), fw = W.of(f);
+		if (!Obj.isFn(fw)) return error("TypeError", "Right-hand side of 'instanceof' is not callable");
+		if (!Obj.isObj(vw)) return FALSE;
+		var p = Obj.getProp(fw, "prototype");
+		if (!Obj.isObj(p)) return error("TypeError", "Function has non-object prototype in instanceof check");
+		var o = Obj.shapeOf(vw).proto;
+		while (Obj.isObj(o)) {
+			if (o.bits() == p.bits()) return TRUE;
+			o = Obj.shapeOf(o).proto;
+		}
+		return FALSE;
+	}
+
+	// key in o (13.10.1: HasProperty)
+	@:keep @:hxmc.export("jit2_in")
+	static function inW(key:I64, o:I64):I64 {
+		var kw = W.of(key), ow = W.of(o);
+		if (!Obj.isObj(ow)) return error("TypeError", "Cannot use 'in' operator to search for '" + toStr(kw) + "' in " + toStr(ow));
+		var i = index(kw);
+		if (i >= 0 && Obj.clsOf(ow) == Obj.ARRAY && i < Obj.arrayLength(ow) && !is(W.of(Mem.getI64(Obj.elems(ow).ptr(), i * 8)), HOLE)) return TRUE;
+		var k = toStr(kw);
+		if (k == "length" && Obj.clsOf(ow) == Obj.ARRAY) return TRUE;
+		if (k == "prototype") Obj.ensurePrototype(ow);
+		var h = ow;
+		while (Obj.isObj(h)) {
+			if (Obj.shapeOf(h).index.exists(k)) return TRUE;
+			h = Obj.shapeOf(h).proto;
+		}
+		return FALSE;
+	}
+
+	// ToString for template literals (7.1.17: no Symbol.toPrimitive yet)
+	@:keep @:hxmc.export("jit2_to_string")
+	static function toStringW(v:I64):I64 {
+		var w = W.of(v);
+		return isStr(w) ? v : W.str(toStr(w)).bits();
+	}
+
+	// ---- errors
+	public static var errorProtos:Map<String, W> = new Map();
+
+	// a new error of the constructor's kind (name) with message msg
+	public static function makeError(kind:String, msg:String):W {
+		var p = errorProtos.get(kind);
+		var o = p == null ? Obj.newPlain() : Obj.alloc(Obj.rootFor(p));
+		if (p == null) Obj.setProp(o, "name", W.str(kind));
+		Obj.setProp(o, "message", W.str(msg));
+		return o;
+	}
+
+	// Error(message) and the others, with or without new (20.5.1.1): the
+	// callee's prototype for the new object's
+	@:keep @:hxmc.export("jit2_error")
+	static function errorCtor(fp:Ptr, n:Int):I64 {
+		var f = W.of(Mem.getI64(fp, 0));
+		var p = Obj.getProp(f, "prototype");
+		var o = Obj.alloc(Obj.rootFor(Obj.isObj(p) ? p : Obj.objectProto));
+		var m = arg(fp, n, 0);
+		if (!is(m, UNDEF)) Obj.setProp(o, "message", W.str(toStr(m)));
+		return o.bits();
 	}
 }
