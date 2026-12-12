@@ -68,3 +68,20 @@ for (let j = 0; j < kept.length; j += 2) {
 log.push(kept.length + ":" + k + ":" + Object.prototype.toString.call(kept[4]) + ":" + describe(kept[5]));
 try { kept[0].callee; } catch (e) { log.push("callee " + e.constructor.name); }
 console.log(total, log.join("|"));
+
+// (a directly called one that bails before any effect, so from its start, after the call made its arguments object:
+// a field read of another shape, the arguments the interpreter makes again from what the call passed)
+function pick(a, b, c) {
+  const args = arguments;
+  return b.key.length + args.length + a + c + args[1].key.length;
+}
+function picks(n, b) {
+  let t = 0;
+  for (let i = 0; i < n; i++) t += pick(i, b, 2);
+  return t;
+}
+let pt = 0;
+const shapes = [{ key: "k" }, { other: 1, key: "kk" }, { a: 1, b: 2, key: "kkk" }, { key: 7 + "" }];
+for (let r = 0; r < 40; r++) pt += picks(300, shapes[0]);
+for (let r = 0; r < 40; r++) pt += picks(300, shapes[r & 3]);
+console.log("pick", pt);

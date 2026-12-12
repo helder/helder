@@ -4273,7 +4273,10 @@ class Run {
 			frames[d] = f = new Frame();
 			f.depth = d;
 		}
-		f.set(fn, c, base, self, Lib.undef(), null);
+		// (one that keeps its arguments is called directly only with as many as it takes (MirJit's DNL_EXACT), and makes
+		// its arguments object first: they are its first slots, which the interpreter takes where it bails before that)
+		var args:Null<Array<Dynamic>> = b.needArgs ? [for (i in 0...b.argCount) boxAt(Slots.refs, Slots.nums, Slots.tags, base + i)] : null;
+		f.set(fn, c, base, self, Lib.undef(), args);
 		f.savedTop = top;
 		top = base + b.localCount + b.maxStack;
 		if (f.caller != caller) f.caller = caller;

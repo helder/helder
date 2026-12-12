@@ -6418,13 +6418,21 @@ class MirJit {
 			return true;
 		}
 		// (the young space full where it allocated: this call interpreted, whose allocation takes the next, not a guess
-		// that failed)
-		if (status == YOUNG_FULL) return false;
+		// that failed; one before any effect likewise, from where it was entered. An op it gave Haxe before it, as the
+		// arguments object a function makes first, moved the Frame's pc and sp: put back, or the interpreter would go on
+		// from the middle of that op)
+		if (status == YOUNG_FULL) {
+			f.pc = entryPc;
+			f.sp = f.stackBase;
+			return false;
+		}
 		if (status == (-1 : I64) || status <= -ATOMIC) {
 			bailoutCount++;
 			comp.bails++;
 			noteBail(comp, f.c.code, status, f.base);
 			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", atomicPc(f.c.code, status), "entry", comp.bails);
+			f.pc = entryPc;
+			f.sp = f.stackBase;
 			return false;
 		}
 		if (status < (-2 : I64)) {
