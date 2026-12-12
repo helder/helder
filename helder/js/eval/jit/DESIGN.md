@@ -113,10 +113,18 @@ forwarding, register pressure in loops, scaled-index addressing. With memory
 classes, folded symbol offsets, value ranges and index addressing it runs
 1,235 (0.41× V8, 1.01× cc).
 
-Second kernel, React's server renderer on table cells: V8 5,328 instructions
-a cell, helder-js 51,626, mostly interpreted. Its hot function is 6,040
-bytecode words with 147 locals, past MirJit's 128-slot frame: the new tiers
-must take functions that size.
+Second kernel, React's server renderer on table cells (both engines compiling
+on the main thread): V8 4,866 instructions a cell, its C model 4,176 as a
+baseline tier and 1,682 as an optimizing one (0.35× V8), helder-js 54,770,
+mostly interpreted. Its hot function, pushStartInstance, is 6,040 bytecode
+words. Its 147 locals now share 20 slots (Coalesce), and with each join's
+stack slots typed on their own MirJit compiles it (past its default length
+limit, HELDER_MIR_MAX_LEN=8000): about 15% fewer instructions a cell, but no
+faster on the clock. Its code is 0.9 MB (150 bytes a bytecode word, most of
+it on the hot path: guards, inline string compares, the slots a call writes
+back) and takes about a second to compile, four times as feedback
+settles. The new tiers must take functions that size at a code size and
+compile cost per bytecode near V8's, not only fewer instructions.
 
 If a gate is missed, change the design part it measures (the value
 representation or the inline caches for 1, the frame layout for calls, how
