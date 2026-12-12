@@ -900,6 +900,8 @@ class MirJit {
 	static inline var DNL_CTOR = 1 << 18;
 	// (and only with as many arguments as it takes: its arguments object made from its slots, exactArgs)
 	static inline var DNL_EXACT = 1 << 19;
+	// (and as a method only where its this is an object: a sloppy function that reads it)
+	static inline var DNL_OBJ_METHOD = 1 << 20;
 	// (the arguments a direct call may leave out, given undefined)
 	static inline var DNL_PAD = 3;
 	static var dnlTable:Ptr = Ptr.nil();
@@ -935,7 +937,10 @@ class MirJit {
 		Mem.setI32(p, 24, m.totalSlots);
 		var exact = b.needArgs && exactArgs(b);
 		var plain = b.funcKind == FuncKind.NORMAL && (!b.needArgs || exact) && !b.isClassConstructor;
-		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (b.strict || b.isArrow ? DNL_CALLABLE : 0) | (b.strict ? DNL_METHOD : 0)
+		// (a sloppy function's this is its caller's made an object, the global one for none: one that never reads it takes
+		// any, one that does is called directly as a method only on an object, DNL_OBJ_METHOD)
+		var anyThis = b.strict || !readsThis(b);
+		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (anyThis || b.isArrow ? DNL_CALLABLE : 0) | (anyThis ? DNL_METHOD : DNL_OBJ_METHOD)
 			| (!b.isArrow && !helder.js.eval.SlowOps.readsNewTarget(b) ? DNL_CTOR : 0) | (exact ? DNL_EXACT : 0));
 		Mem.setI64(p, 0, m.entry.toI64());
 	}
@@ -953,6 +958,22 @@ class MirJit {
 			p += 1 + JsOp.SIZE[op];
 		}
 		return true;
+	}
+
+	// (b reads its this: as a value, a field of it, or where a direct eval or a with may)
+	public static function readsThis(b:Code):Bool {
+		var code = b.code, p = 0;
+		while (p < code.length) {
+			switch (code[p]) {
+				case JsOp.push_this | JsOp.get_this_field | JsOp.eval | JsOp.apply_eval | JsOp.with_get_var | JsOp.with_put_var
+					| JsOp.with_delete_var | JsOp.with_get_ref | JsOp.scope_get_var_checkthis | JsOp.get_super | JsOp.get_super_value
+					| JsOp.put_super_value:
+					return true;
+				default:
+			}
+			p += 1 + JsOp.SIZE[code[p]];
+		}
+		return false;
 	}
 
 	// (b makes a mapped arguments object: its parameters and its elements one)
@@ -5291,7 +5312,7 @@ class MirJit {
 						var dnlKnown = dnlAt && dnlCallee != null && dnlCallee != Code.POLY_CALLEE && (dnlCallee.jitState == 7 || dnlCallee.jitState == 0)
 							&& dnlCallee.argCount >= argcCall && dnlCallee.argCount <= argcCall + (argStartSlot + argcCall + DNL_PAD <= 128 ? DNL_PAD : 0)
 							&& (callKind == 2 ? !dnlCallee.isArrow && !dnlCallee.isClassConstructor && dnlCallee.funcKind == FuncKind.NORMAL
-								: dnlCallee.strict || callKind == 0 && dnlCallee.isArrow);
+								: dnlCallee.strict || callKind == 0 && dnlCallee.isArrow || callKind == 1 && !viaCall || !readsThis(dnlCallee));
 						if (!dnlKnown) {
 						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
 						// there: SlotsJit calls it directly)
@@ -5397,6 +5418,16 @@ class MirJit {
 							var pad = cBase + cArgc + DNL_PAD <= 128 ? DNL_PAD : 0;
 							var keyV = load(hasSlot, I32, slotV, 28, 4, Opt.MCallOnly);
 							var keyHow = mf.newBlock();
+							if (callKind == 1 && !viaCall) {
+								// (a sloppy one that reads its this, on an object: as given)
+								var objM = mf.newBlock(), recvNn = mf.newBlock();
+								br(hasSlot, cmp(hasSlot, CNe, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, how)), i32Const(hasSlot, 0)), keyHow, objM);
+								br(objM, cmp(objM, CNe, bin(objM, And, I32, keyV, i32Const(objM, DNL_OBJ_METHOD)), i32Const(objM, 0)), recvNn, slow);
+								var recvV = readVar(argStartSlot - 2), recvObj = mf.newBlock();
+								br(recvNn, cmp(recvNn, CNe, recvV, i64Const(recvNn, 0)), recvObj, slow);
+								var rtf = load(recvObj, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(recvObj, ZExt, I64, load(recvObj, I32, recvV, -8, 2, Opt.MConst)), 1);
+								br(recvObj, cmp(recvObj, CNe, bin(recvObj, And, I32, rtf, i32Const(recvObj, JitRt.TF_JSOBJ)), i32Const(recvObj, 0)), keyHow, slow);
+							} else
 							br(hasSlot, cmp(hasSlot, CNe, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, how)), i32Const(hasSlot, 0)), keyHow, slow);
 							var more = bin(keyHow, Sub, I32, bin(keyHow, And, I32, keyV, i32Const(keyHow, 0xffff)), i32Const(keyHow, cArgc));
 							var padV = select(keyHow, I32, cmp(keyHow, CNe, bin(keyHow, And, I32, keyV, i32Const(keyHow, DNL_EXACT)), i32Const(keyHow, 0)), i32Const(keyHow, 0), i32Const(keyHow, pad));
