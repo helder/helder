@@ -144,7 +144,14 @@ overflow of a bounded `i++`); removing those at the source (change 6) fixed
   integer `cmov` on registers that do not hold the doubles (seen
   disassembling `select F64 c (constf -0) (constf 0)`: the -0 is loaded into
   xmm1, then `cmovne %rcx,%rax`). jit2 never emits a double Select (it
-  selects bits); not fixed in hxmc here.
+  selects bits). Fixed in hxmc (x64 and a64, whose csel had the same flaw):
+  `hxmc-patches/0001-select-f64.patch` moves the doubles' bits through two
+  general registers, selects there, and moves the result back. Verified by
+  making fmod's zero case a double Select again: test/fmod.js fails in all
+  lanes without the patch and passes with it. hxmc itself never made such a
+  Select (its if-conversion converts only integer phis), so nothing else
+  depended on it. The patch is not in the submodule's upstream yet, so jit2
+  keeps selecting bits until it is.
 
 ### Not done yet (candidates)
 

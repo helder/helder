@@ -1,0 +1,87 @@
+x64/a64: a Select of doubles (cmov/csel move general registers: the bits through them).
+Found by jit2 (fmod: -0 came out +0). Apply in the hxmc submodule: git -C hxmc apply ../apps/jit2/hxmc-patches/0001-select-f64.patch
+
+diff --git a/hxmc/src/hxmc/a64/Isel.hx b/hxmc/src/hxmc/a64/Isel.hx
+index 2e04c8d..5445aac 100644
+--- a/hxmc/src/hxmc/a64/Isel.hx
++++ b/hxmc/src/hxmc/a64/Isel.hx
+@@ -551,12 +551,32 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 					x.size = 4;
+ 					cc = Asm.NE;
+ 				}
+-				var x = emit(CSEL);
+-				x.d = reg(i.id);
+-				x.s1 = useZ(i.b);
+-				x.s2 = useZ(i.c);
+-				x.cond = cc;
+-				x.size = sz(i.ty);
++				if (i.ty == F64) {
++					// (csel selects general registers: the floats' bits there)
++					var tb = f.newReg(false), tc = f.newReg(false), td = f.newReg(false);
++					var x = emit(FMOVTOG);
++					x.d = tb;
++					x.s1 = use(i.b);
++					var x = emit(FMOVTOG);
++					x.d = tc;
++					x.s1 = use(i.c);
++					var x = emit(CSEL);
++					x.d = td;
++					x.s1 = tb;
++					x.s2 = tc;
++					x.cond = cc;
++					x.size = 8;
++					var x = emit(FMOVFROMG);
++					x.d = reg(i.id);
++					x.s1 = td;
++				} else {
++					var x = emit(CSEL);
++					x.d = reg(i.id);
++					x.s1 = useZ(i.b);
++					x.s2 = useZ(i.c);
++					x.cond = cc;
++					x.size = sz(i.ty);
++				}
+ 			case SExt if (folded[i.id]):
+ 			case SExt | ZExt if (zeroExtended(i.a, i.op == SExt)):
+ 				mov(reg(i.id), use(i.a), 8);
+diff --git a/hxmc/src/hxmc/x64/Isel.hx b/hxmc/src/hxmc/x64/Isel.hx
+index 1275aaa..e5c0c46 100644
+--- a/hxmc/src/hxmc/x64/Isel.hx
++++ b/hxmc/src/hxmc/x64/Isel.hx
+@@ -885,6 +885,36 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 					var t = b.term();
+ 					if (t != null && t.op == Br && t.a == i.id && b.ins.length >= 2 && b.ins[b.ins.length - 2] == i) flagsOf.set(i.id, cc);
+ 				}
++			case Select if (i.ty == F64):
++				// (cmov moves general registers: the floats' bits through two,
++				// chosen there, then back)
++				var tc = f.newReg(false), tb = f.newReg(false);
++				var x = emit(MOVQRX);
++				x.d = tc;
++				x.s1 = use(i.c);
++				var x = emit(MOVQRX);
++				x.d = tb;
++				x.s1 = use(i.b);
++				var cond = m.vals[i.a];
++				var cc:Int;
++				if (selCond[cond.id]) {
++					cc = compare(cond.imm, cond.a, cond.b);
++					folded[cond.id] = true;
++				} else {
++					var x = emit(TEST);
++					x.s1 = use(i.a);
++					x.s2 = x.s1;
++					x.size = 4;
++					cc = NE;
++				}
++				var x = emit(CMOV);
++				x.d = tc;
++				x.s1 = tb;
++				x.cond = cc;
++				x.size = 8;
++				var x = emit(MOVQXR);
++				x.d = reg(i.id);
++				x.s1 = tc;
+ 			case Select:
+ 				var d = reg(i.id);
+ 				var cond = m.vals[i.a];

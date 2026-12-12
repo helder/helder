@@ -266,7 +266,8 @@ class Jit {
 	}
 
 	function select(ty:MTy, c:Int, a:Int, b:Int):Int {
-		// (not of doubles: hxmc's x64 selection lowers those to an integer cmov, wrongly)
+		// (not of doubles until hxmc has apps/jit2/hxmc-patches/0001-select-f64.patch:
+		// its x64 and a64 selection lower those to an integer cmov/csel, wrongly)
 		if (ty == F64) throw "jit2: a Select of doubles";
 		var i = ins(Select, ty);
 		i.a = c;
@@ -951,7 +952,7 @@ class Jit {
 		br(ok, fast, slow);
 		cur = fast;
 		var r = op2(Rem, I64, ia, ib);
-		// (chosen as bits: hxmc's x64 selection lowers a double's Select to a GPR cmov)
+		// (chosen as bits: see select)
 		var z = op2(And, I64, op1(FToBits, I64, a), i64((1 : I64) << 63)); // (0 of a's sign: -0 for -0 too)
 		var v1 = op1(BitsToF, F64, select(I64, cmp(CEq, r, i64(0)), z, op1(FToBits, I64, op1(I2F, F64, r))));
 		jmp(done);
