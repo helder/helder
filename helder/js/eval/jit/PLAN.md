@@ -11,9 +11,9 @@ compiler with budgets.
 
 | | Helder | V8 | ratio |
 |---|---:|---:|---:|
-| react-cells, per cell | 22,835 | 4,776 | 4.8× |
-| acorn-words, per token | 19,133 | 2,928 | 6.5× |
-| V8 v7 suite (score, geomean) | 1,286 | 26,997 (node) | 21× |
+| react-cells, per cell | 21,019 (was 22,835) | 4,776 | 4.4× |
+| acorn-words, per token | 17,505 (was 19,133) | 2,928 | 6.0× |
+| V8 v7 suite (geomean vs node) | | | ~15× (was ~36×) |
 
 V8's own count moves ~7% between runs: read ratios to that. The suite was ~36× behind before the call
 work in `V8V7.md`. SlotsJit and tier1 are gone (user-approved): interpreter → MirJit everywhere.
@@ -46,8 +46,10 @@ createElement, ReactElement; `pushAttribute` ← escapeTextForBrowser, pushStrin
    vectors, arguments and returns; field kernel 7.95 → 4.64 ns, GC stress 128.7 → 35.3 ns.
    M (Helder): kind bytes cost ~420–460 Ir per unit; every speculation bail is a number-or-object
    guess; recompiles are 57–64% of compile time. E: ~1,200 per acorn token from boxing, ~570
-   from argument kind checks, most bails become local slow paths. The integration experiment
-   (frames first) decides the migration; see `apps/js/jitdb/VALUE.md` when it lands. Layout:
+   from argument kind checks, most bails become local slow paths. First experiment (`apps/js/jitdb/VALUE.md`, object field
+   slots behind `helder_word_fields`): acorn −1.1%, React +0.9%, V8 v7 +1.7%, nursery allocation −21%,
+   17% of the estimate, because most writers still box and readers outside MirJit rebox. Next: every
+   writer stores words, readers stop reboxing, then frames. Layout:
    option A (hxmc's own: Int prefix 0xFFFF, null 0, undefined/true/false static objects)
    recommended; the user's call.
 3. **Allocation.** M: V8 without inline allocation is +82% / +173%; Helder's young-full bail costs
