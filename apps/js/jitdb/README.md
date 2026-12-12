@@ -71,7 +71,10 @@ corpus program, the code `helder/js/eval/jit/DESIGN.md` would emit, written
 by hand in C, run against V8 at each tier and helder-js on the same work and
 input, in steady instructions per unit of work:
 
-    node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=...]
+    node apps/js/jitdb/target/target.mjs [--kernels=acorn-words,react-cells] [--engines=...]
+
+HXMC_BIN=hxmc/bin/hxmc/hxmc builds `hxmc-opt` with a compiler built from the
+hxmc submodule instead of npm's.
 
 Each kernel is written three times. `c-baseline` is a baseline tier: every property
 access goes through its site's side-table inline cache, and every JS function
@@ -91,7 +94,7 @@ of parse5's bundle (21,048 tokens):
 |---|---:|---|
 | c-baseline | 2,686 | 0.12× v8-sparkplug |
 | c-opt | 1,222 | 0.41× v8, 0.31× v8-maglev |
-| hxmc-opt | 1,562 | 0.52× v8, 1.28× c-opt |
+| hxmc-opt | 1,235 | 0.41× v8, 1.01× c-opt |
 | v8-sparkplug | 23,166 | |
 | v8-maglev | 3,885 | |
 | v8 | 2,999 | |
@@ -104,20 +107,44 @@ its ~20 properties by keyed stores, more than V8 keeps fast (on node 24, 12 such
 `c-opt` keeps the object shaped. Without those lookups, V8 would be about
 2,160 and `c-opt` 0.57× of it.
 
-What hxmc loses against cc on `hxmc-opt`, from its machine code:
+What hxmc lost against cc on `hxmc-opt`, from its machine code, and what
+closed it (1,562 to 1,235):
 
 - A deopt has to be an exit. Written as a call that returns, it rejoins the
   code after every check, and the optimizer forgets what the check proved
   and which loads are still valid. A first version was 2,468 instructions a
   token. Written as a throw, it is 1,562.
-- Raw memory is any memory to Opt (`MOther`), so every store kills every
-  load, the shape word's included. Taken as object fields (`MField`: base and
-  offset), which a JIT's own MIR can say of its slots, it was 1,463. That was
-  an experiment with a patched MirBuild, reverted.
-- A field stored at the bottom of a loop is loaded and checked again at the
-  top (`this.pos` in readWord1). cc forwards the store.
-- Loop invariants are spilled to the stack, and `8 * i` is a 32-bit multiply
-  and a sign extension, not part of the address.
+- Raw memory was any memory to Opt (`MOther`), so every store killed every
+  load, the shape word's included. hxmc's `Mem.field*`, `Mem.elem*` and
+  `Mem.const*` now say a field's class (by its literal offset), an
+  element's and a constant's, as a JIT's own MIR says of its slots: 1,490.
+- Shapes at fixed (bss) addresses with their offsets folded into the symbol,
+  byte loads' ranges deciding compares, `spanUlt` and indexed loads, a
+  repeated test dropped after a jump, 64-bit constants hoisted, and an index's
+  extension folded into the address: 1,235.
+- Still open: `finishToken` (139 instructions a token against cc's 97), from
+  threading jumps across merges and shape checks repeated after the
+  allocation's slow path; a field stored at the bottom of a loop and loaded at
+  the top (`this.pos`); loop invariants spilled to the stack.
+
+Second kernel, `react-cells`: React's server renderer on table cells (Cell
+with React's createElement, then react-dom's own pushStartInstance,
+pushStartGenericElement, pushAttribute, escapeTextForBrowser and
+endChunkForTag, taken verbatim from its production build), 200 rows of 8:
+
+| engine | instructions a cell | |
+|---|---:|---|
+| v8-sparkplug | 13,081 | |
+| v8-maglev | 5,618 | |
+| v8 | 5,328 | |
+| helder-js | 51,626 | 9.7× v8 |
+
+The bundle defines `process.env.NODE_ENV` as a site's does: with React's
+development build V8 spends most of its time in defineProperty and stack
+traces. Most of helder-js's time is its interpreter: pushStartInstance
+(6,040 bytecode words, 147 locals, a switch of ~50 tag names) is past
+MirJit's limits, and a function without a loop runs compiled only when its
+caller does. No C model of it yet.
 
 ## Limits
 

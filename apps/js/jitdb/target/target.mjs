@@ -62,7 +62,59 @@ export function work(input) {
 }`,
     c: 'acorn-words.c',
     hx: 'AcornWords.hx'
+  },
+  // React's server renderer on the corpus program's table cells: Cell with
+  // React's own createElement, then pushStartInstance (its switch on the
+  // tag), pushStartGenericElement (startChunkForTag, the props' for-in,
+  // pushAttribute, pushStringAttribute, escapeTextForBrowser), endChunkForTag,
+  // the chunks joined. The renderer's functions are taken verbatim from
+  // react-dom's build when the kernel is prepared (reactDom). The input:
+  // rows and columns.
+  'react-cells': {
+    async input() {
+      return '200 8\n'
+    },
+    get js() {
+      return `import React from 'react'
+var hasOwnProperty = Object.prototype.hasOwnProperty,
+  matchHtmlRegExp = /["'&<>]/,
+  VALID_TAG_REGEX = /^[a-zA-Z][a-zA-Z:_\\.\\-\\d]*$/,
+  validatedTagCache = new Map(),
+  endTagCache = new Map()
+${reactDom(['escapeTextForBrowser', 'pushStringAttribute', 'pushAttribute', 'pushViewTransitionAttributes', 'pushInnerHTML',
+  'startChunkForTag', 'pushStartGenericElement', 'pushStartInstance', 'endChunkForTag'])}
+const h = React.createElement
+function Cell({v}) { return h('td', {className: v % 2 ? 'odd' : 'even'}, String(v)) }
+const formatContext = {insertionMode: 0, selectedValue: null, tagScope: 0, viewTransition: null}
+export function work(input) {
+  const [rows, cols] = input.split(' ').map(Number)
+  const target = []
+  let n = 0
+  for (let i = 0; i < rows; i++)
+    for (let c = 0; c < cols; c++) {
+      const el = Cell({v: i * cols + c})
+      pushStartInstance(target, el.type, el.props, null, null, null, null, formatContext, false)
+      target.push(endChunkForTag(el.type))
+      n++
+    }
+  const s = target.join('')
+  return n + ':' + s.length + ':' + s.charCodeAt(s.length >> 1)
+}`
+    },
+    c: 'react-cells.c',
+    hx: 'ReactCells.hx'
   }
+}
+
+// functions of react-dom's server build, verbatim (function name(...) {...}, to
+// its closing brace at the start of a line)
+function reactDom(names) {
+  const src = fs.readFileSync(path.join(NPM, 'node_modules/react-dom/cjs/react-dom-server-legacy.browser.production.js'), 'utf8')
+  return names.map(n => {
+    const at = src.indexOf(`\nfunction ${n}(`)
+    if (at < 0) throw new Error(`react-dom: no function ${n}`)
+    return src.slice(at + 1, src.indexOf('\n}\n', at) + 2)
+  }).join('\n')
 }
 
 async function prepare(name) {
@@ -82,20 +134,31 @@ globalThis.__jitdb = n => {
 }
 `)
   const bundled = path.join(DIR, `${name}.base.js`)
-  run('bun', ['build', path.join(src, `target-${name}.mjs`), '--format=esm', '--target=browser', `--outfile=${bundled}`], {cwd: NPM})
+  run('bun', ['build', path.join(src, `target-${name}.mjs`), '--format=esm', '--target=browser', `--outfile=${bundled}`,
+    // (as a site ships it: React and the rest pick their production builds)
+    "--define", "process.env.NODE_ENV=\"production\""], {cwd: NPM})
   for (const n of [SHORT, LONG]) fs.writeFileSync(path.join(DIR, `${name}.${n}.mjs`), fs.readFileSync(bundled, 'utf8') + `__jitdb(${n});\n`)
   // (the C side, as each tier would emit it: TIER 1 baseline, every access through its side-table inline
   // cache; TIER 2 optimizing, feedback's shapes and slots as constants. -O2 with no vectorizing a JIT wouldn't do.)
   const exe = {}
-  for (const [tier, e] of [[1, 'c-baseline'], [2, 'c-opt']]) {
+  for (const [tier, e] of fs.existsSync(path.join(HERE, k.c)) ? [[1, 'c-baseline'], [2, 'c-opt']] : []) {
     exe[e] = path.join(DIR, `${name}-${e}`)
     run('cc', ['-O2', '-fno-tree-vectorize', `-DTIER=${tier}`, '-o', exe[e], path.join(HERE, k.c)])
   }
   // (the optimizing tier again, in Haxe on raw memory, compiled by hxmc: what hxmc's back end makes of it)
-  if (k.hx) {
+  if (k.hx && fs.existsSync(path.join(HERE, k.hx))) {
     exe['hxmc-opt'] = path.join(DIR, `${name}-hxmc-opt`)
-    run(process.execPath, [path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs'), '-cp', HERE, '-main', path.basename(k.hx, '.hx'),
-      '-dce', 'full', '-D', 'hxmc.libc=glibc', '--custom-target', `hxmc=${exe['hxmc-opt']}`], {cwd: ROOT})
+    // HXMC_BIN: a compiler built from the hxmc submodule (hxmc/bin/hxmc/hxmc), else npm's
+    let cmd = [process.execPath, path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')], env = process.env
+    if (process.env.HXMC_BIN) {
+      const bin = path.resolve(process.env.HXMC_BIN)
+      let src = path.dirname(bin)
+      while (!fs.existsSync(path.join(src, 'haxe/upstream/std'))) src = path.dirname(src)
+      cmd = [bin]
+      env = {...env, HAXE_STD_PATH: path.join(src, 'haxe/upstream/std'), HXMC_STD: path.join(src, 'bin/hxmc/std'), HXMC_RT_DIR: path.join(src, 'bin/hxmc/rt')}
+    }
+    run(cmd[0], [...cmd.slice(1), '-cp', HERE, '-main', path.basename(k.hx, '.hx'),
+      '-dce', 'full', '-D', 'hxmc.libc=glibc', '--custom-target', `hxmc=${exe['hxmc-opt']}`], {cwd: ROOT, env})
   }
   return {input, exe}
 }

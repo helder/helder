@@ -42,18 +42,32 @@ class AcornWords {
 	static inline function slot(i:Int):Int return 16 + 8 * i;
 	static inline var F_REMEMBERED = 1;
 
-	static var STR_SHAPE:Ptr;
-	static var TOKTYPE:Ptr;
-	static var TOKTYPE_U:Ptr;
-	static var TOKCTX:Ptr;
-	static var OPTIONS:Ptr;
-	static var ARRAY:Ptr;
-	static var PARSER:Ptr;
-	static var POSITION:Ptr;
-	static var SOURCELOC:Ptr;
-	static var TOKEN:Ptr;
-	static var REGEXP:Ptr;
-	static var MAP:Ptr;
+	// the shapes, at fixed addresses: what a JIT's code holds as constants
+	@:hxmc.bss(96) static var SHAPES:Ptr;
+	static var STR_SHAPE(get, never):Ptr;
+	static inline function get_STR_SHAPE():Ptr return SHAPES.add(0);
+	static var TOKTYPE(get, never):Ptr;
+	static inline function get_TOKTYPE():Ptr return SHAPES.add(8);
+	static var TOKTYPE_U(get, never):Ptr;
+	static inline function get_TOKTYPE_U():Ptr return SHAPES.add(16);
+	static var TOKCTX(get, never):Ptr;
+	static inline function get_TOKCTX():Ptr return SHAPES.add(24);
+	static var OPTIONS(get, never):Ptr;
+	static inline function get_OPTIONS():Ptr return SHAPES.add(32);
+	static var ARRAY(get, never):Ptr;
+	static inline function get_ARRAY():Ptr return SHAPES.add(40);
+	static var PARSER(get, never):Ptr;
+	static inline function get_PARSER():Ptr return SHAPES.add(48);
+	static var POSITION(get, never):Ptr;
+	static inline function get_POSITION():Ptr return SHAPES.add(56);
+	static var SOURCELOC(get, never):Ptr;
+	static inline function get_SOURCELOC():Ptr return SHAPES.add(64);
+	static var TOKEN(get, never):Ptr;
+	static inline function get_TOKEN():Ptr return SHAPES.add(72);
+	static var REGEXP(get, never):Ptr;
+	static inline function get_REGEXP():Ptr return SHAPES.add(80);
+	static var MAP(get, never):Ptr;
+	static inline function get_MAP():Ptr return SHAPES.add(88);
 
 	static inline var NURSERY = 8 << 20;
 	static var nursery:I64;
@@ -66,15 +80,13 @@ class AcornWords {
 	static var root:Ptr;
 
 	static inline function isYoung(p:I64):Bool return Mem.ult(p - nursery, NURSERY);
-	static inline function shapeOf(v:I64):Ptr return Mem.getPtr(new Ptr(v), 0);
-	static inline function kind(s:Ptr):Int return Mem.getI32(s, 0);
-	static inline function nslots(s:Ptr):Int return Mem.getI32(s, 4);
+	static inline function shapeOf(v:I64):Ptr return Mem.fieldPtr(new Ptr(v), 0);
+	static inline function kind(s:Ptr):Int return Mem.constI32(s, 0);
+	static inline function nslots(s:Ptr):Int return Mem.constI32(s, 4);
 
-	static function newShape(k:Int, n:Int):Ptr {
-		var s = LibC.malloc(8);
+	static function initShape(s:Ptr, k:Int, n:Int):Void {
 		Mem.setI32(s, 0, k);
 		Mem.setI32(s, 4, n);
-		return s;
 	}
 	static function oldAlloc(n:Int):I64 {
 		var p = oldTop;
@@ -127,12 +139,12 @@ class AcornWords {
 		return p;
 	}
 	static function remember(o:I64):Void {
-		Mem.setI64(remset, 8 * nremset, o);
+		Mem.setElemI64At(remset, 0, nremset, o);
 		nremset++;
-		Mem.setI64(new Ptr(o), 8, Mem.getI64(new Ptr(o), 8) | F_REMEMBERED);
+		Mem.setFieldI64(new Ptr(o), 8, Mem.fieldI64(new Ptr(o), 8) | F_REMEMBERED);
 	}
 	static inline function barrier(o:I64, v:I64):Void {
-		if (isCell(v) && isYoung(v) && !isYoung(o) && (Mem.getI64(new Ptr(o), 8) & F_REMEMBERED) == 0) remember(o);
+		if (isCell(v) && isYoung(v) && !isYoung(o) && (Mem.fieldI64(new Ptr(o), 8) & F_REMEMBERED) == 0) remember(o);
 	}
 
 	// ---- property access: feedback's shape and slot as constants ----
@@ -145,13 +157,13 @@ class AcornWords {
 		if (shapeOf(o) != s) deopt(3);
 		return o;
 	}
-	static inline function get(v:I64, s:Ptr, i:Int):I64 return Mem.getI64(new Ptr(check(v, s)), slot(i));
+	static inline function get(v:I64, s:Ptr, i:Int):I64 return Mem.fieldI64(new Ptr(check(v, s)), slot(i));
 	static inline function set(v:I64, s:Ptr, i:Int, x:I64):Void {
 		var o = check(v, s);
-		Mem.setI64(new Ptr(o), slot(i), x);
+		Mem.setFieldI64(new Ptr(o), slot(i), x);
 		barrier(o, x);
 	}
-	static inline function setN(v:I64, s:Ptr, i:Int, x:I64):Void Mem.setI64(new Ptr(check(v, s)), slot(i), x);
+	static inline function setN(v:I64, s:Ptr, i:Int, x:I64):Void Mem.setFieldI64(new Ptr(check(v, s)), slot(i), x);
 	// a token type: either of its two shapes, the same slot; its updateContext only on the one
 	static inline function checkTokType(v:I64):I64 {
 		var o = asObj(v);
@@ -159,16 +171,16 @@ class AcornWords {
 		if (s != TOKTYPE && s != TOKTYPE_U) deopt(3);
 		return o;
 	}
-	static inline function getTT(v:I64, i:Int):I64 return Mem.getI64(new Ptr(checkTokType(v)), slot(i));
+	static inline function getTT(v:I64, i:Int):I64 return Mem.fieldI64(new Ptr(checkTokType(v)), slot(i));
 	static inline function getTTUpdate(v:I64):I64 {
 		var o = checkTokType(v);
-		return shapeOf(o) == TOKTYPE_U ? Mem.getI64(new Ptr(o), slot(TT_updateContext)) : V_UNDEF;
+		return shapeOf(o) == TOKTYPE_U ? Mem.fieldI64(new Ptr(o), slot(TT_updateContext)) : V_UNDEF;
 	}
 	static inline function truthy(v:I64):Bool
 		return v == V_TRUE ? true
 			: (v == V_FALSE || v == V_UNDEF || v == V_NULL) ? false
 			: isInt(v) ? v.toInt() != 0
-			: isCell(v) ? (shapeOf(v) != STR_SHAPE || Mem.getI32(new Ptr(v), 8) != 0)
+			: isCell(v) ? (shapeOf(v) != STR_SHAPE || Mem.constI32(new Ptr(v), 8) != 0)
 			: deoptB(4);
 
 	// slots
@@ -210,17 +222,17 @@ class AcornWords {
 		if (!isCell(v) || shapeOf(v) != STR_SHAPE) deopt(5);
 		return v;
 	}
-	static inline function strLen(v:I64):Int return Mem.getI32(new Ptr(asStr(v)), 8);
+	static inline function strLen(v:I64):Int return Mem.constI32(new Ptr(asStr(v)), 8);
 	static inline function charCodeAt(s:I64, i:Int):Int {
 		var p = new Ptr(asStr(s));
-		return Mem.ult(i, Mem.getI32(p, 8)) ? Mem.getU8(p, 16 + i) : -1;
+		return Mem.spanUlt(i, Mem.constI32(p, 8)) ? Mem.constU8(p, 16 + i) : -1;
 	}
 	static function newStrOld(t:String):I64 {
 		var s = oldAlloc(16 + t.length);
 		var p = new Ptr(s);
-		Mem.setPtr(p, 0, STR_SHAPE);
+		Mem.setFieldPtr(p, 0, STR_SHAPE);
 		Mem.setI32(p, 8, t.length);
-		Mem.setI32(p, 12, 0);
+		Mem.setFieldI32(p, 12, 0);
 		for (i in 0...t.length) Mem.setI8(p, 16 + i, StringTools.fastCodeAt(t, i));
 		return s;
 	}
@@ -229,26 +241,26 @@ class AcornWords {
 		var n = b - a;
 		var r = alloc((16 + n + 7) & ~7);
 		var rp = new Ptr(r);
-		Mem.setPtr(rp, 0, STR_SHAPE);
+		Mem.setFieldPtr(rp, 0, STR_SHAPE);
 		Mem.setI32(rp, 8, n);
-		Mem.setI32(rp, 12, 0);
+		Mem.setFieldI32(rp, 12, 0);
 		LibC.memcpy(rp.add(16), src.add(16 + a), n);
 		return r;
 	}
 	static inline function eqBytes(a:Ptr, b:Ptr, n:Int):Bool {
 		var i = 0;
-		while (i < n && Mem.getU8(a, i) == Mem.getU8(b, i)) i++;
+		while (i < n && Mem.constU8(a, i) == Mem.constU8(b, i)) i++;
 		return i == n;
 	}
 	static inline function strEqConst(v:I64, c:Ptr, n:Int):Bool
-		return isCell(v) && shapeOf(v) == STR_SHAPE && Mem.getI32(new Ptr(v), 8) == n && eqBytes(new Ptr(v).add(16), c, n);
+		return isCell(v) && shapeOf(v) == STR_SHAPE && Mem.constI32(new Ptr(v), 8) == n && eqBytes(new Ptr(v).add(16), c, n);
 	static function strHash(s:I64):Int {
 		var p = new Ptr(s);
-		var h = Mem.getI32(p, 12);
+		var h = Mem.fieldI32(p, 12);
 		if (h != 0) return h;
-		var n = Mem.getI32(p, 8);
+		var n = Mem.constI32(p, 8);
 		for (i in 0...n) {
-			h += Mem.getU8(p, 16 + i);
+			h += Mem.constU8(p, 16 + i);
 			h += h << 10;
 			h ^= h >>> 6;
 		}
@@ -256,7 +268,7 @@ class AcornWords {
 		h ^= h >>> 11;
 		h += h << 15;
 		h |= 1;
-		Mem.setI32(p, 12, h);
+		Mem.setFieldI32(p, 12, h);
 		return h;
 	}
 
@@ -266,14 +278,14 @@ class AcornWords {
 	static inline function regexpTest(re:I64, s:I64):Bool {
 		var r = asObj(re);
 		if (shapeOf(r) != REGEXP) deopt(6);
-		toInt(Mem.getI64(new Ptr(r), slot(0)));
+		toInt(Mem.fieldI64(new Ptr(r), slot(0)));
 		var str = new Ptr(asStr(s));
-		var len = Mem.getI32(str, 8);
+		var len = Mem.constI32(str, 8);
 		var found = false;
 		var i = 0;
 		while (i < reN) {
-			var alt = Mem.getPtr(reAlts, 8 * i);
-			if (Mem.getI32(alt, 8) == len && eqBytes(str.add(16), alt.add(16), len)) {
+			var alt = new Ptr(Mem.getI64At(reAlts, 0, i));
+			if (Mem.constI32(alt, 8) == len && eqBytes(str.add(16), alt.add(16), len)) {
 				found = true;
 				break;
 			}
@@ -287,8 +299,8 @@ class AcornWords {
 	static inline function mapGet(m:I64, key:I64):I64 {
 		var mo = asObj(m);
 		if (shapeOf(mo) != MAP) deopt(7);
-		var buckets = Mem.getPtr(new Ptr(mo), 16);
-		var entries = Mem.getPtr(new Ptr(mo), 24);
+		var buckets = Mem.fieldPtr(new Ptr(mo), 16);
+		var entries = Mem.fieldPtr(new Ptr(mo), 24);
 		var k = new Ptr(asStr(key));
 		var h = strHash(key);
 		var e = Mem.getI32(buckets, 4 * (h & (MAP_BUCKETS - 1)));
@@ -300,8 +312,8 @@ class AcornWords {
 				break;
 			}
 			var es = new Ptr(ek);
-			var n = Mem.getI32(k, 8);
-			if (Mem.getI32(es, 8) == n && Mem.getI32(es, 12) == h && eqBytes(es.add(16), k.add(16), n)) {
+			var n = Mem.constI32(k, 8);
+			if (Mem.constI32(es, 8) == n && Mem.fieldI32(es, 12) == h && eqBytes(es.add(16), k.add(16), n)) {
 				r = Mem.getI64(entries, 24 * e + 8);
 				break;
 			}
@@ -348,10 +360,10 @@ class AcornWords {
 			if (((pos ^ ls) & (pos ^ col)) < 0) deopt(11);
 			var o = alloc(16 + 16);
 			var op = new Ptr(o);
-			Mem.setPtr(op, 0, POSITION);
-			Mem.setI64(op, 8, 0);
-			Mem.setI64(op, 16, fromInt(line));
-			Mem.setI64(op, 24, fromInt(col));
+			Mem.setFieldPtr(op, 0, POSITION);
+			Mem.setFieldI64(op, 8, 0);
+			Mem.setFieldI64(op, 16, fromInt(line));
+			Mem.setFieldI64(op, 24, fromInt(col));
 			r = o;
 		}
 		return r;
@@ -450,8 +462,8 @@ class AcornWords {
 	static inline function curContext(p:I64):I64 {
 		var ctx = get(p, PARSER, P_context);
 		var i = toInt(get(ctx, ARRAY, A_length)) - 1;
-		if (!Mem.ult(i, toInt(Mem.getI64(new Ptr(ctx), slot(A_length))))) deopt(18);
-		return Mem.getI64(Mem.getPtr(new Ptr(ctx), slot(A_elements)), 8 * i);
+		if (!Mem.spanUlt(i, toInt(Mem.fieldI64(new Ptr(ctx), slot(A_length))))) deopt(18);
+		return Mem.getI64At(Mem.fieldPtr(new Ptr(ctx), slot(A_elements)), 0, i);
 	}
 	static inline function nextToken(p:I64):Void {
 		var cc = curContext(p);
@@ -481,22 +493,22 @@ class AcornWords {
 		var t = alloc(16 + 40 + 16 + 16);
 		var tp = new Ptr(t);
 		var loc = t + 56;
-		Mem.setPtr(tp, 0, TOKEN);
-		Mem.setI64(tp, 8, 0);
-		Mem.setI64(tp, slot(0), get(p, PARSER, P_type));
-		Mem.setI64(tp, slot(1), get(p, PARSER, P_value));
-		Mem.setI64(tp, slot(2), get(p, PARSER, P_start));
-		Mem.setI64(tp, slot(3), get(p, PARSER, P_end));
+		Mem.setFieldPtr(tp, 0, TOKEN);
+		Mem.setFieldI64(tp, 8, 0);
+		Mem.setFieldI64(tp, slot(0), get(p, PARSER, P_type));
+		Mem.setFieldI64(tp, slot(1), get(p, PARSER, P_value));
+		Mem.setFieldI64(tp, slot(2), get(p, PARSER, P_start));
+		Mem.setFieldI64(tp, slot(3), get(p, PARSER, P_end));
 		if (truthy(get(get(p, PARSER, P_options), OPTIONS, O_locations))) {
 			var lp = new Ptr(loc);
-			Mem.setPtr(lp, 0, SOURCELOC);
-			Mem.setI64(lp, 8, 0);
-			Mem.setI64(lp, slot(0), get(p, PARSER, P_startLoc));
-			Mem.setI64(lp, slot(1), get(p, PARSER, P_endLoc));
+			Mem.setFieldPtr(lp, 0, SOURCELOC);
+			Mem.setFieldI64(lp, 8, 0);
+			Mem.setFieldI64(lp, slot(0), get(p, PARSER, P_startLoc));
+			Mem.setFieldI64(lp, slot(1), get(p, PARSER, P_endLoc));
 			if (get(p, PARSER, P_sourceFile) != V_NULL) deopt(22);
-			Mem.setI64(tp, slot(4), loc);
+			Mem.setFieldI64(tp, slot(4), loc);
 		} else
-			Mem.setI64(tp, slot(4), V_UNDEF);
+			Mem.setFieldI64(tp, slot(4), V_UNDEF);
 		if (truthy(get(get(p, PARSER, P_options), OPTIONS, O_ranges))) deopt(23);
 		return t;
 	}
@@ -510,9 +522,9 @@ class AcornWords {
 		var n = nslots(s);
 		var o = oldAlloc(16 + 8 * n);
 		var op = new Ptr(o);
-		Mem.setPtr(op, 0, s);
-		Mem.setI64(op, 8, 0);
-		for (i in 0...n) Mem.setI64(op, slot(i), V_UNDEF);
+		Mem.setFieldPtr(op, 0, s);
+		Mem.setFieldI64(op, 8, 0);
+		for (i in 0...n) Mem.setFieldI64(op, slot(i), V_UNDEF);
 		return o;
 	}
 	static function tokType(label:String, keyword:I64, beforeExpr:Bool, update:I64):I64 {
@@ -526,18 +538,18 @@ class AcornWords {
 		return t;
 	}
 	static function setup(input:haxe.io.Bytes):Void {
-		STR_SHAPE = newShape(K_STR, 0);
-		TOKTYPE = newShape(K_OBJ, 9);
-		TOKTYPE_U = newShape(K_OBJ, 10);
-		TOKCTX = newShape(K_OBJ, 5);
-		OPTIONS = newShape(K_OBJ, 7);
-		ARRAY = newShape(K_ARR, 2);
-		PARSER = newShape(K_OBJ, 20);
-		POSITION = newShape(K_OBJ, 2);
-		SOURCELOC = newShape(K_OBJ, 2);
-		TOKEN = newShape(K_OBJ, 5);
-		REGEXP = newShape(K_REGEXP, 1);
-		MAP = newShape(K_MAP, 0);
+		initShape(STR_SHAPE, K_STR, 0);
+		initShape(TOKTYPE, K_OBJ, 9);
+		initShape(TOKTYPE_U, K_OBJ, 10);
+		initShape(TOKCTX, K_OBJ, 5);
+		initShape(OPTIONS, K_OBJ, 7);
+		initShape(ARRAY, K_ARR, 2);
+		initShape(PARSER, K_OBJ, 20);
+		initShape(POSITION, K_OBJ, 2);
+		initShape(SOURCELOC, K_OBJ, 2);
+		initShape(TOKEN, K_OBJ, 5);
+		initShape(REGEXP, K_REGEXP, 1);
+		initShape(MAP, K_MAP, 0);
 		oldTop = LibC.malloc((1 : I64) << 30).toI64();
 		nursery = LibC.malloc(NURSERY).toI64();
 		top = nursery;
