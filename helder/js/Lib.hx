@@ -493,7 +493,9 @@ class Lib {
 		if (i < n) {
 			a.items[Std.int(i)] = v;
 		}
-		else if (i < n * 2 + 64 && i < 16777216) {
+		// (holes up to 1024 past the end rather than properties: an array filled from its last element down, a big
+		// number's digits, stays one of elements)
+		else if (i < n * 2 + 1024 && i < 16777216) {
 			// (an element kept as a property before: only with properties beyond the elements)
 			if (a.shape.size() > 0) {
 				var name = Seed.numberText(i);
