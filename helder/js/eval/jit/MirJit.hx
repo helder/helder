@@ -1320,6 +1320,11 @@ class MirJit {
 				return;
 			}
 		}
+		// (an element read or write that found a hole or the end, which compiled code takes where Array.prototype is as it
+		// was: the epoch it was last found so at brought up to date, which Arrays.cleanProto keeps only when asked; true
+		// where it is clean now and wasn't at the shapes' epoch, the bail that, not a guess to learn)
+		if ((op == JsOp.get_array_el || op == JsOp.get_loc_array_el || op == JsOp.get_array_el2 || op == JsOp.put_array_el)
+			&& helder.js.Arrays.cleanArrayEpoch != Shapes.epoch && helder.js.Arrays.cleanProto()) return;
 		switch op {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			// (an element write the inline one does not take (no number storage, past the end): Haxe's the next time)
@@ -1359,8 +1364,9 @@ class MirJit {
 				// (read as a reference where the array holds unboxed numbers, or as a number where it holds references:
 				// ELEM_NUM - pc or pc, the read of that kind the next time; both seen, through Haxe where it may be)
 				var asRef = b.mirRefEls != null && b.mirRefEls.indexOf(pc) >= 0;
-				var unboxed = Std.isOfType(arr, helder.js.TypedArrays.JsTypedArray) || (arr : JsArray).nums != null;
-				if (asRef != unboxed) return;
+				var typed = Std.isOfType(arr, helder.js.TypedArrays.JsTypedArray), unboxed = typed || (arr : JsArray).nums != null;
+				// (a number read of an array's unboxed numbers that bailed: past their end, undefined, a reference's read)
+				if (asRef != unboxed && !(!asRef && unboxed && !typed)) return;
 				var want = asRef ? ELEM_NUM - pc : pc, other = asRef ? pc : ELEM_NUM - pc;
 				if (flipped(b, other) && op != JsOp.get_array_el2) want = ELEM_SLOW - pc;
 				learn(comp, b, want);
@@ -3521,21 +3527,46 @@ class MirJit {
 					// Dense JsArray.items (object/ref array)
 					var arrOk = mf.newBlock();
 					br(exactBlk, cmp(exactBlk, CNe, bin(exactBlk, And, I32, tf, i32Const(exactBlk, 2)), i32Const(exactBlk, 0)), arrOk, bail);
-					var itemsArr = load(arrOk, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr);
+					// (or its unboxed numbers: one boxed (no room in the young space, a bail), past the end as past its items)
+					var numsArr = load(arrOk, I64, arrV, JitRt.offArrNums, 8, Opt.MHdr);
+					var noNums = mf.newBlock(), hasNums = mf.newBlock(), numIn = mf.newBlock();
+					br(arrOk, cmp(arrOk, CNe, numsArr, i64Const(arrOk, 0)), hasNums, noNums);
+					var itemsArr = load(noNums, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr);
 					var hasItems = mf.newBlock();
-					br(arrOk, cmp(arrOk, CNe, itemsArr, i64Const(arrOk, 0)), hasItems, bail);
+					br(noNums, cmp(noNums, CNe, itemsArr, i64Const(noNums, 0)), hasItems, bail);
 					var alen = load(hasItems, I32, itemsArr, 0, 4, Opt.MHdr);
-					var inBnd = mf.newBlock();
-					br(hasItems, cmp(hasItems, CULt, idxI, alen), inBnd, bail);
+					var inBnd = mf.newBlock(), past = mf.newBlock(), absent = mf.newBlock();
+					br(hasItems, cmp(hasItems, CULt, idxI, alen), inBnd, past);
 					var data = load(inBnd, I64, itemsArr, 8, 8, Opt.MHdr);
 					var idx64 = un(inBnd, ZExt, I64, idxI);
 					var el = load(inBnd, I64, data, 0, 8, Opt.MElem, false, idx64, 8);
 					// Check not hole (tHole)
-					var notHole = mf.newBlock(), checkHole = mf.newBlock();
+					var notHole = mf.newBlock(), checkHole = mf.newBlock(), join = mf.newBlock();
 					br(inBnd, cmp(inBnd, CEq, el, i64Const(inBnd, 0)), notHole, checkHole);
 					var elTi = load(checkHole, I32, el, -8, 2, Opt.MConst);
-					br(checkHole, cmp(checkHole, CNe, elTi, i32Const(checkHole, JitRt.tHole)), notHole, bail);
-					return {blk: notHole, val: el, isRef: true};
+					br(checkHole, cmp(checkHole, CNe, elTi, i32Const(checkHole, JitRt.tHole)), notHole, absent);
+					jmp(notHole, join);
+					br(hasNums, cmp(hasNums, CULt, idxI, load(hasNums, I32, numsArr, 0, 4, Opt.MHdr)), numIn, past);
+					var nv = load(numIn, F64, load(numIn, I64, numsArr, 8, 8, Opt.MHdr), 0, 8, Opt.MElem, false, un(numIn, ZExt, I64, idxI), 8);
+					var bx = boxF64(numIn, nv, bail);
+					jmp(bx.blk, join);
+					// (a hole, or an index past the end that isn't negative: undefined where the array has no other own keys
+					// (Shapes.array's: an element far past the end would be one) and Array.prototype is as it was, no element on
+					// it or Object.prototype (its clean-array epoch); else bail)
+					var shapeOk = mf.newBlock(), protoOk = mf.newBlock(), undef = mf.newBlock();
+					br(past, cmp(past, CGe, idxI, i32Const(past, 0)), absent, bail);
+					var shape = load(absent, I64, arrV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+					br(absent, cmp(absent, CEq, load(absent, I32, shape, JitRt.offShapeId, 4, Opt.MConst), i32Const(absent, JitRt.arrayShapeId)), shapeOk, bail);
+					br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I64, arrV, JitRt.offObjProto, 8, Opt.MFieldAt + 0), ctxLoad(shapeOk, CTX_ARRAY_PROTO)), protoOk, bail);
+					var epochNow = load(protoOk, I32, load(protoOk, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst), 0, 4, Opt.MCallOnly);
+					var cleanAt = load(protoOk, I64, load(protoOk, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst), JitRt.RT_RUN_CLEAN_ARRAY_EPOCH * 8, 8, Opt.MConst);
+					br(protoOk, cmp(protoOk, CEq, epochNow, load(protoOk, I32, cleanAt, 0, 4, Opt.MCallOnly)), undef, bail);
+					var u = load(undef, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+					jmp(undef, join);
+					var phi = emit(join, Phi, I64);
+					// (join's predecessors as their edges were added: an element, a boxed number, undefined)
+					phi.args = Vector.fromArrayCopy([el, bx.val, u]);
+					return {blk: join, val: phi.id, isRef: true};
 				}
 
 				// Numeric read: JsArray.nums OR JsTypedArray (UINT32 / INT32 / FLOAT64 / UINT8)
@@ -3618,14 +3649,30 @@ class MirJit {
 			}
 
 			// Array / TypedArray numeric element write (zero GC barriers!)
-			// (ToInt32 by way of a 64-bit conversion, exact below 2^63: the rare |x| >= 2^62, infinities and x86's NaN
-			// bail, where it would saturate)
+			// (ToInt32 by way of a 64-bit conversion, exact below 2^62; the rare |x| >= 2^62, the infinities and NaN, where
+			// it would saturate: 0 where the exponent leaves no bit below 2^32 (2^84 and up, NaN's and the infinities'),
+			// else x less its multiple of 2^32 toward zero, which is exact (x a multiple of 2^10 there, the difference below
+			// 2^32), as a 64-bit integer, its low 32 bits. `bail` is not taken)
 			function i32Of(blk:MBlock, x:Int, bail:MBlock):{blk:MBlock, val:Int} {
 				var r = un(blk, F2I, I64, x);
 				var t = bin(blk, Xor, I64, r, bin(blk, Sar, I64, r, i64Const(blk, 63)));
-				var ok = mf.newBlock();
-				br(blk, cmp(blk, CEq, bin(blk, Shr, I64, t, i64Const(blk, 62)), i64Const(blk, 0)), ok, bail);
-				return {blk: ok, val: un(ok, Trunc, I32, r)};
+				var ok = mf.newBlock(), big = mf.newBlock(), some = mf.newBlock(), join = mf.newBlock();
+				big.cold = true;
+				some.cold = true;
+				br(blk, cmp(blk, CEq, bin(blk, Shr, I64, t, i64Const(blk, 62)), i64Const(blk, 0)), ok, big);
+				var small = un(ok, Trunc, I32, r);
+				jmp(ok, join);
+				var exp = bin(big, And, I64, bin(big, Shr, I64, un(big, FToBits, I64, x), i64Const(big, 52)), i64Const(big, 0x7ff));
+				var zero = i32Const(big, 0);
+				br(big, cmp(big, CULt, exp, i64Const(big, 1023 + 84)), some, join);
+				var q = un(some, F2I, I64, bin(some, FMul, F64, x, f64Const(some, 1 / 4294967296.0)));
+				var rest = bin(some, FSub, F64, x, bin(some, FMul, F64, un(some, I2F, F64, q), f64Const(some, 4294967296.0)));
+				var low = un(some, Trunc, I32, un(some, F2I, I64, rest));
+				jmp(some, join);
+				var phi = emit(join, Phi, I32);
+				// (join's predecessors as their edges were added: ok, big, some)
+				phi.args = Vector.fromArrayCopy([small, zero, low]);
+				return {blk: join, val: phi.id};
 			}
 
 			// (arr[i] = v of a JsArray's items, v a reference not a rope (an array keeps a flat string), from blk on: an
