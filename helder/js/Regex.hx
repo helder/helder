@@ -46,6 +46,21 @@ class Compiled {
 	public final bits:Int;
 	public final flags:String;
 	public final first:Null<Array<Int>>;
+	// (a string of code units every match holds, starting reqMin to reqMax (-1: any number) code units after the
+	// match's start: no match starts where it cannot be found that far on; null where there is none to rely on)
+	// (where first is null: the code units a match can start with after all, its parts that can match nothing passed
+	// over to the ones after them, and whether one can also start at 0 (a ^ first) or at the end (a $ after those
+	// parts); null where a match can be empty anywhere)
+	final edge:Null<helder.js.RegexMatcher.CharSet>;
+	final edgeZero:Bool;
+	final edgeEnd:Bool;
+	final reqLit:Null<String>;
+	final reqMin:Int;
+	final reqMax:Int;
+	// (reqLit's last search: in what, from where, found where)
+	var reqText:Null<String> = null;
+	var reqFrom = 0;
+	var reqAt = -1;
 	// (the code units at offsets 1, 2, ... of every match, while they are
 	// known: a place first allows is passed over when one of them differs)
 	public final lead:Null<Array<helder.js.RegexMatcher.CharSet>>;
@@ -75,6 +90,9 @@ class Compiled {
 	// (and \b, its set the word characters and its max BOUNDARY, and literal alternatives, optional where their min is 0:
 	// the one step tried each way, the steps after it from there; null where linear has neither)
 	final linearAlts:Null<Array<Array<String>>>;
+	// (each alternatives' step's alternatives by the code unit a match of theirs starts with, in their order: [0, 128)
+	// an ASCII one's, 128 any other's, 129 the end's (the empty ones alone))
+	final linearBuckets:Null<Array<Null<Array<Array<String>>>>>;
 	// (linear's first steps where each is one character: compared as a string, not stepped through)
 	final linearLead:String;
 	static inline var BOUNDARY = -2;
@@ -142,6 +160,14 @@ class Compiled {
 			ascii = av;
 		}
 		anchor = anchored(parsed.program);
+		var e = first == null && anchor == ANCHOR_NONE ? starters(parsed.program, unicode) : null;
+		edge = e == null || e.nullable ? null : new helder.js.RegexMatcher.CharSet(UnicodeProperties.normalize(e.set));
+		edgeZero = edge != null && e.zero;
+		edgeEnd = edge != null && e.end;
+		var req = flags.indexOf("i") < 0 ? required(parsed.program, unicode) : null;
+		reqLit = req == null ? null : req.lit;
+		reqMin = req == null ? 0 : req.min;
+		reqMax = req == null ? 0 : req.max;
 		var leads = [];
 		if (!unicode && first != null && anchor == ANCHOR_NONE) while (leads.length < 4) {
 			var r = at(parsed.program, leads.length + 1);
@@ -188,11 +214,13 @@ class Compiled {
 			linearMin = [for (st in steps) st.min];
 			linearMax = [for (st in steps) st.max];
 			linearAlts = Lambda.exists(steps, st -> st.alts != null || st.max == BOUNDARY) ? [for (st in steps) st.alts] : null;
+			linearBuckets = linearAlts == null ? null : [for (alts in linearAlts) alts == null ? null : buckets(alts)];
 		} else {
 			linear = null;
 			linearMin = null;
 			linearMax = null;
 			linearAlts = null;
+			linearBuckets = null;
 		}
 		linearLead = lead.toString();
 		#if (target.name == "hxmc")
@@ -202,6 +230,109 @@ class Compiled {
 		var own = [for (n in names) if (n != null) n];
 		named = own.length > 0;
 		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
+	}
+
+	// (what a match of n can start with: the code units of its first part that takes one, where the parts before it can
+	// take nothing (nullable: all can), and whether it can start only at 0 (zero, a ^ that is not multiline) or only at
+	// the end (end, such a $); null where unknown: a multiline anchor, a backreference, a code unit past the BMP's
+	// surrogates in unicode mode)
+	static function starters(n:RxNode, unicode:Bool):Null<{set:Array<Int>, zero:Bool, end:Bool, nullable:Bool}> return switch n {
+		case RChar(c): c >= 0xd800 ? null : {set: [c, c], zero: false, end: false, nullable: false};
+		case RSet(ranges):
+			ranges.length == 0 || ranges[ranges.length - 1] >= 0xd800 && unicode ? null : {set: ranges, zero: false, end: false, nullable: false};
+		case RGroup(_, x): starters(x, unicode);
+		case RStart(false): {set: [], zero: true, end: false, nullable: false};
+		case REnd(false): {set: [], zero: false, end: true, nullable: false};
+		case RWord(_, _) | RLook(_, _, _): {set: [], zero: false, end: false, nullable: true};
+		case RRepeat(x, min, max, _, _, _):
+			if (max == 0) {set: [], zero: false, end: false, nullable: true} else {
+				var r = starters(x, unicode);
+				r == null ? null : {set: r.set, zero: r.zero, end: r.end, nullable: min == 0 || r.nullable};
+			}
+		case RSeq(items):
+			var set = [], zero = false, end = false;
+			for (it in items) {
+				var r = starters(it, unicode);
+				if (r == null) return null;
+				set = set.concat(r.set);
+				zero = zero || r.zero;
+				end = end || r.end;
+				if (!r.nullable) return {set: set, zero: zero, end: end, nullable: false};
+			}
+			{set: set, zero: zero, end: end, nullable: true};
+		case RAlt(options):
+			var set = [], zero = false, end = false, nullable = false;
+			for (o in options) {
+				var r = starters(o, unicode);
+				if (r == null) return null;
+				set = set.concat(r.set);
+				zero = zero || r.zero;
+				end = end || r.end;
+				nullable = nullable || r.nullable;
+			}
+			{set: set, zero: zero, end: end, nullable: nullable};
+		case _: null;
+	}
+
+	// (the fewest and most code units a match of n takes, -1 for no most)
+	static function widths(n:RxNode, unicode:Bool):{min:Int, max:Int} return switch n {
+		case RChar(c): {min: c > 0xffff ? 2 : 1, max: c > 0xffff ? 2 : 1};
+		case RSet(ranges): {min: 1, max: unicode && ranges[ranges.length - 1] > 0xffff ? 2 : 1};
+		case RStart(_) | REnd(_) | RWord(_, _) | RLook(_, _, _): {min: 0, max: 0};
+		case RGroup(_, x): widths(x, unicode);
+		case RBackref(_, _) | RNamedBackref(_, _): {min: 0, max: -1};
+		case RRepeat(x, min, max, _, _, _):
+			var w = widths(x, unicode);
+			{min: w.min * min, max: max < 0 || w.max < 0 ? (w.max == 0 ? 0 : -1) : w.max * max};
+		case RSeq(items):
+			var lo = 0, hi = 0;
+			for (it in items) {
+				var w = widths(it, unicode);
+				lo += w.min;
+				hi = hi < 0 || w.max < 0 ? -1 : hi + w.max;
+			}
+			{min: lo, max: hi};
+		case RAlt(options):
+			var lo = -1, hi = 0;
+			for (o in options) {
+				var w = widths(o, unicode);
+				if (lo < 0 || w.min < lo) lo = w.min;
+				hi = hi < 0 || w.max < 0 ? -1 : (w.max > hi ? w.max : hi);
+			}
+			{min: lo < 0 ? 0 : lo, max: hi};
+	}
+
+	// (the longest run of characters every match of n holds, from its sequence and the groups in it, and how far after
+	// the match's start it can start; null where it has none)
+	static function required(n:RxNode, unicode:Bool):Null<{lit:String, min:Int, max:Int}> {
+		var best:Null<{lit:String, min:Int, max:Int}> = null;
+		var run = new StringBuf(), runMin = 0, runMax = 0, lo = 0, hi = 0;
+		function close() {
+			if (run.length > 0 && (best == null || run.length > best.lit.length)) best = {lit: run.toString(), min: runMin, max: runMax};
+			run = new StringBuf();
+		}
+		function walk(n:RxNode):Void switch n {
+			// (a code unit no surrogate: the same in every mode)
+			case RChar(c) if (c < 0xd800 || c > 0xdfff && c <= 0xffff):
+				if (run.length == 0) {
+					runMin = lo;
+					runMax = hi;
+				}
+				run.addChar(c);
+				lo++;
+				if (hi >= 0) hi++;
+			case RGroup(_, x): walk(x);
+			case RSeq(items): for (it in items) walk(it);
+			case _:
+				var w = widths(n, unicode);
+				// (one that takes nothing leaves the run whole: an anchor, a lookaround, \b)
+				if (w.max != 0) close();
+				lo += w.min;
+				hi = hi < 0 || w.max < 0 ? -1 : hi + w.max;
+		}
+		walk(n);
+		close();
+		return best;
 	}
 
 	static function literalPrefix(n:RxNode, buf:StringBuf):Bool return switch n {
@@ -233,6 +364,18 @@ class Compiled {
 			firsts.push(t.charCodeAt(0));
 		}
 		return out;
+	}
+
+	// (alternatives by the code unit that starts them, each list in their order: an empty one is in every list, as it
+	// matches whatever follows; 128 holds those a code unit past ASCII can start, 129 those the end can)
+	static function buckets(alts:Array<String>):Array<Array<String>> {
+		// (the code units no alternative starts with share one list: the empty alternatives')
+		var none = [for (a in alts) if (a.length == 0) a];
+		return [for (c in 0...130) {
+			var list = [for (a in alts) if (a.length == 0 || c < 128 && StringTools.fastCodeAt(a, 0) == c
+				|| c == 128 && StringTools.fastCodeAt(a, 0) >= 128) a];
+			list.length == none.length ? none : list;
+		}];
 	}
 
 	static function linearSteps(n:RxNode, edges:Array<Bool>):Null<Array<{ranges:Array<Int>, min:Int, max:Int, alts:Array<String>}>> {
@@ -539,13 +682,35 @@ class Compiled {
 	public function scan(s:String, k:Int):Int {
 		var n = s.length;
 		if (prefix != null) return k <= n ? s.indexOf(prefix, k) : -1;
+		if (reqLit != null) {
+			// (where reqLit is next found from as near as a match at k could hold it: none, no match; a match from k on
+			// holds it no more than reqMax on, so starts no sooner than reqMax before it)
+			var from = k + reqMin;
+			if (from > n) return -1;
+			var p = s == reqText && reqFrom <= from && (reqAt < 0 || from <= reqAt) ? reqAt : s.indexOf(reqLit, from);
+			reqText = s;
+			reqFrom = from;
+			reqAt = p;
+			if (p < 0) return -1;
+			if (reqMax >= 0 && p - reqMax > k) k = p - reqMax;
+		}
 		if (anchor != ANCHOR_NONE) {
 			if (k == 0) return 0;
 			if (anchor == ANCHOR_START) return -1;
 			while (k <= n && !RegexMatcher.line(StringTools.fastCodeAt(s, k - 1))) k++;
 			return k <= n ? k : -1;
 		}
-		if (first == null) return k;
+		if (first == null) {
+			if (edge == null) return k;
+			if (k == 0 && edgeZero) return 0;
+			var asc = edge.ascii;
+			while (k < n) {
+				var c = StringTools.fastCodeAt(s, k);
+				if (c < 128 ? asc[c] : edge.has(c)) return k;
+				k++;
+			}
+			return edgeEnd ? n : -1;
+		}
 		while (true) {
 			k = scanFirst(s, k, n);
 			if (k < 0) return k;
@@ -648,8 +813,19 @@ class Compiled {
 		while (i < linear.length) {
 			var set = linear[i], min = linearMin[i], max = linearMax[i], alts = linearAlts[i];
 			if (alts != null) {
-				for (a in alts) if (Strings.at(s, a, j)) {
-					var end = linearFrom(s, i + 1, j + a.length);
+				// (only those the code unit at j can start; the last step before a $ only those that end at the end)
+				var c = j < n ? StringTools.fastCodeAt(s, j) : -1;
+				var bucket = linearBuckets[i][c < 0 ? 129 : c < 128 ? c : 128];
+				var exact = linearEnd && i == linear.length - 1;
+				for (a in bucket) {
+					var m = a.length;
+					if (exact ? j + m != n : j + m > n) continue;
+					var q = 1;
+					// (a's first code unit c where it has one: its bucket's)
+					if (c >= 128 && m > 0 && StringTools.fastCodeAt(a, 0) != c) continue;
+					while (q < m && StringTools.fastCodeAt(s, j + q) == StringTools.fastCodeAt(a, q)) q++;
+					if (q < m) continue;
+					var end = linearFrom(s, i + 1, j + m);
 					if (end >= 0) return end;
 				}
 				if (min > 0) return -1;
@@ -787,7 +963,9 @@ class Regex {
 	public static function execCaps(r:JsRegExp, s:String):Null<Array<Int>> {
 		var c = r.compiled, bits = c.bits;
 		var moves = bits & (GLOBAL | STICKY) != 0, sticky = bits & STICKY != 0, unicode = bits & UNICODE != 0;
-		var lastIndex = toLength(getLastIndex(r));
+		// (lastIndex read as the spec reads it, and ToLength'd where it may run code: a number's is only needed where it moves)
+		var li:Dynamic = getLastIndex(r);
+		var lastIndex = moves || !Kind.number(li) ? toLength(li) : 0.0;
 		if (!moves) lastIndex = 0;
 		var caps:Array<Int> = null;
 		if (lastIndex <= s.length) {
@@ -819,7 +997,9 @@ class Regex {
 	static function execFast(r:JsRegExp, s:String):Bool {
 		var c = r.compiled, bits = c.bits;
 		var moves = bits & (GLOBAL | STICKY) != 0, sticky = bits & STICKY != 0, unicode = bits & UNICODE != 0;
-		var lastIndex = toLength(getLastIndex(r));
+		// (lastIndex read as the spec reads it, and ToLength'd where it may run code: a number's is only needed where it moves)
+		var li:Dynamic = getLastIndex(r);
+		var lastIndex = moves || !Kind.number(li) ? toLength(li) : 0.0;
 		if (!moves) lastIndex = 0;
 		var ms = -1, me = -1;
 		if (lastIndex <= s.length) {
@@ -1033,9 +1213,9 @@ class Regex {
 		for (f in flags) Builtins.getter(p, f[0], t -> same(t, p) ? undef() : (thisRegExp(t, f[0]).flags.indexOf(f[1]) >= 0 : Dynamic));
 		Builtins.getter(p, "flags", t -> [for (f in flags) if (Seed.truth(get(thisObject(t, "flags"), f[0]))) f[1]].join(""));
 		flagsOf = p.getOwn("flags");
-		method("test", 1, (t, a) -> {
+		Builtins.fixed(p, "test", 1, (t, a0:Dynamic, _, _) -> {
 			thisObject(t, "test");
-			var s = Seed.text(arg(a, 0));
+			var s = Seed.text(a0);
 			return pristine(t) ? execFast(t, s) : regExpExec(t, s) != null;
 		});
 		method("toString", 0, (t, _) -> "/" + Seed.text(get(thisObject(t, "toString"), "source")) + "/" + Seed.text(get(t, "flags")));

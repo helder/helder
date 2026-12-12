@@ -359,3 +359,33 @@ noise.
 Tier shares, and the retired SlotsJit and tier1, are in `TIERS.md`. In these
 steady states the interpreter is 16 and 101 Ir a unit, and the step helpers
 (`SlowOps`, then in `SlotsJit.hx`) are 528 and 145.
+
+## Regular expressions (claude/regexp-perf, measured)
+
+Steady instructions under callgrind; "main" is claude/js-engine-perf at
+d9bb27890, the branch's base, built the same way.
+
+| workload | main | after | node |
+|---|---:|---:|---:|
+| acorn-words, Ir a token | 19,127 | 17,497 (-8.5%) | 2,928 |
+| V8 v7 RegExp (`apps/js/bench/v8v7.mjs --ir`), Ir an iteration | 2,588M | 506M (÷5.1) | 113M |
+| acorn's keyword test in a loop, Ir a test | 3,403 | ~2,080 | |
+
+What did it, in order of gain (one commit each):
+- a run of characters every match must hold, searched before any attempt
+  (RegExp benchmark -75%: its Date pattern made 5.3M attempts, none matching);
+- literal alternatives bucketed by their first code unit (acorn -7%);
+- scanning only where a pattern's first consuming part can start, past parts
+  that can match nothing (-10%);
+- the backtracking matcher's stack and log no longer cut and zeroed (-8%), its
+  program read from a Vector, and register writes logged only where a choice
+  or a lookaround can undo them (-3%);
+- RegExp.prototype.test as a fixed-entry built-in, no ToLength of a number
+  lastIndex that does not move.
+
+What remains (RegExp benchmark, after): the benchmark's own code runs mostly
+in the interpreter (execLoop self ~79M an iteration: a MirJit coverage
+question, not the regex engine's); the literal searches themselves
+(hxmc's Str_find, ~70M); the backtracking interpreter (~140M); match arrays
+and captures (~50M). Getting to node's 113M would take compiling patterns to
+machine code (a regex-to-MIR compiler) on top of the coverage fix.
