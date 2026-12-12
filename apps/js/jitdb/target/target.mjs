@@ -7,12 +7,15 @@
 // its engines tier up later).
 //
 //   node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=c-baseline,c-opt,hxmc-opt,v8-sparkplug,...,helder]
+//
+// Also helder-interp (helder-js --jitless) and v8-ignition (node --jitless), and the engines build-engines.mjs builds:
+// ant, ant-mir, ant-interp, libjs and libjs-interp (ENGINES.md)
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {build as buildCorpus, installNode, OUT, ROOT, V8_NODE} from '../corpus.mjs'
-import {valgrind, threadFiles, ENGINES} from '../engines.mjs'
+import {valgrind, threadFiles, jsThreadFirst, ENGINES} from '../engines.mjs'
 
 const HERE = import.meta.dirname
 const DIR = path.join(OUT, 'target')
@@ -167,9 +170,9 @@ globalThis.__jitdb = n => {
   return {input, exe, rounds}
 }
 
-// main thread's instructions
-function mainIr(outBase, pid) {
-  const t = threadFiles(outBase, pid)
+// main thread's instructions (ant's and LibJS's: the thread that ran the script)
+function mainIr(outBase, pid, jsFirst) {
+  const t = jsFirst ? jsThreadFirst(threadFiles(outBase, pid)) : threadFiles(outBase, pid)
   let ir = 0
   for (const f of t) {
     // (callgrind also leaves a file with no thread's data in it)
@@ -189,9 +192,14 @@ function measure(engine, name, files, work) {
     if (files.exe[engine]) r = valgrind(base, files.exe[engine], [files.input, String(n)])
     // (its compiles waited for, as V8's: on the worker, where one lands moved the count by a third between runs)
     else if (engine == 'helder') r = valgrind(base, ENGINES.helder.bin, [js], {RT_GC_THREADS: '1', HELDER_MIR_ASYNC: '0'})
+    // (the interpreters alone, to compare with ant's and LibJS's)
+    else if (engine == 'helder-interp') r = valgrind(base, ENGINES.helder.bin, ['--jitless', js], {RT_GC_THREADS: '1'})
+    // (ant, LibJS: as engines.mjs runs them)
+    else if (ENGINES[engine]?.args) r = valgrind(base, ENGINES[engine].bin, [...ENGINES[engine].args, js], ENGINES[engine].env)
     else r = valgrind(base, V8_NODE, [...V8_FLAGS[engine], js])
+    if (ENGINES[engine]?.args) fs.rmSync(`/tmp/perf-${r.pid}.map`, {force: true})
     const line = r.stdout.trim().split('\n').pop()
-    res[n] = {ir: mainIr(base, r.pid), line}
+    res[n] = {ir: mainIr(base, r.pid, !!ENGINES[engine]?.args), line}
   }
   const [, , , out] = res[long].line.split(' ')
   const units = Number(out.split(':')[0])
@@ -201,7 +209,7 @@ function measure(engine, name, files, work) {
 // (compiles on the main thread: under valgrind the compile threads hardly run, and a tier's code would land
 // inside the rounds measured, or not at all; done this way they come in the warm-up rounds)
 const V8_SYNC = ['--no-concurrent-recompilation', '--no-concurrent-sparkplug']
-const V8_FLAGS = {v8: V8_SYNC, 'v8-sparkplug': [...V8_SYNC, '--max-opt=1'], 'v8-maglev': [...V8_SYNC, '--max-opt=2']}
+const V8_FLAGS = {v8: V8_SYNC, 'v8-sparkplug': [...V8_SYNC, '--max-opt=1'], 'v8-maglev': [...V8_SYNC, '--max-opt=2'], 'v8-ignition': ['--jitless']}
 
 if (import.meta.main ?? process.argv[1] == import.meta.filename) {
   const arg = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.split('=')[1] ?? d
