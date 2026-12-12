@@ -12,7 +12,7 @@ import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {build} from './build.mjs'
+import {build, NODE, nodeVersion} from './build.mjs'
 import {kernel} from './gen/kernels.mjs'
 
 const args = process.argv.slice(2)
@@ -32,7 +32,7 @@ for (let i = 0; i < n; i++) {
   const seed = (holdout ? 1000 : 1) + i
   const file = path.join(dir, `k${seed}.js`)
   fs.writeFileSync(file, kernel(seed))
-  const want = spawnSync('node', [file], {encoding: 'utf8'}).stdout
+  const want = spawnSync(NODE, [file], {encoding: 'utf8'}).stdout
   const row = {seed}
   for (const c of configs) {
     const [pc, ...flags] = c.split('+')
@@ -59,7 +59,7 @@ for (let i = 0; i < n; i++) {
   if (verbose) console.log(`seed ${seed}: ` + configs.map(c => `${c} ${row[c].totalMs.toFixed(0)}ms/${row[c].compileMs.toFixed(0)}c/${row[c].versions}v`).join('  '))
 }
 const geo = xs => Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length)
-console.log(`${n} kernels (${holdout ? 'held out' : 'development'}), ${wrong} wrong`)
+console.log(`${n} kernels (${holdout ? "held out" : "development"}), ${wrong} wrong (reference: node ${nodeVersion()})`)
 console.log(`config   geomean ${useIr ? 'Mi' : 'ms'}  worst/best  code bytes  versions  compile ms`)
 for (const c of configs) {
   const t = rows.map(r => r[c].totalMs)

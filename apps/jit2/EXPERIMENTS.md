@@ -10,6 +10,11 @@ Reproduce: `node apps/jit2/vbench.mjs [--holdout] --reps=3 0:4 1:8` (generated
 kernels, policy:cap configurations), `helder-jit2 --stats --versions
 --policy=N --ver-cap=N file.js` (one program).
 
+> **Reference engine.** Comparisons labelled "node 22" were run with node
+> v22.23.5. Earlier copies said node 24 in error. Harnesses now use node 24
+> (`/opt/node24/bin/node`, v24.22.3; override with `NODE_BIN`) and print
+> its version.
+
 ## E1. Specialization budgets: from a per-pc cap to widening
 
 **Question.** At commit 2cb5195, raising `--ver-cap` from 4 to 8 sped `sum`
@@ -84,7 +89,7 @@ time over the 24 kernels:
 | policy 1, cap 8 | held out | 34.7 | 1.23 | 525,574 | 2640 | 410 |
 
 (Policy 0 here already has changes 1 and 6's kind but not the rest; the
-numeric facts help it too.) Wall clock against node 24 on the same kernels,
+numeric facts help it too.) Wall clock against node 22 on the same kernels,
 policy 1 cap 8: dev 0.76× node's time (worst 2.58×, best 0.15×), held out
 0.86× (worst 2.11×, best 0.24×).
 
@@ -96,12 +101,12 @@ The two programs, fastest of 3, wall clock:
 | sum, 2cb5195 cap 8 | 29 ms | 5212 B | 65 | 2.8 ms |
 | sum, policy 1 cap 4 | 24 ms | 1915 B | 27 | 1.6 ms |
 | sum, policy 1 cap 8 | 25 ms | 2209 B | 31 | 1.5 ms |
-| sum, node 24 | 55 ms | | | |
+| sum, node 22 | 55 ms | | | |
 | bitwise, 2cb5195 cap 4 | 76 ms | 8590 B | | 6.9 ms |
 | bitwise, 2cb5195 cap 8 | 69 ms | 15983 B | | 12.5 ms |
 | bitwise, policy 1 cap 4 | 33 ms | 1540 B | 15 | 0.9 ms |
 | bitwise, policy 1 cap 8 | 34 ms | 2168 B | 20 | 1.6 ms |
-| bitwise, node 24 | 210 ms | | | |
+| bitwise, node 22 | 210 ms | | | |
 
 **Decision.** Policy 1, cap 8 (dev set: best worst-case, 4% faster than cap
 4 for 14% more code; the held-out set agrees). The cap now barely matters:
@@ -215,7 +220,7 @@ the code stays position-independent and AOT-compatible (DESIGN.md).
 
 ### Results
 
-3M reads, ms (node 24 for reference):
+3M reads, ms (node 22 for reference):
 
 | pattern | mono | inline 4 + mega | probe=1 | probe=2 | node |
 |---|---|---|---|---|---|
@@ -345,10 +350,18 @@ Two things the prototype exposed that eager compilation had hidden:
 
 - **Mode 0 is quadratic and dead.** Every exit compiles the whole function
   again; a script's top level exits hundreds of times.
-- **Mode 1 runs as fast as eager on the kernels, at a little more code and
-  compile time.** That is expected while it knows nothing eager does not:
-  the reached set alone saves little, because the kernels run most of
-  their code.
+- **Mode 1 runs as fast as eager on the kernels by wall clock, at a little
+  more code and compile time.** *Corrected:* this first said the kernels
+  "run most of their code". They do not: only 21–29% of eager code executes,
+  per the architect's coverage count. Lazy mode still emits more, because a
+  region repeats its continuation's code.
+- **By instructions (callgrind Ir, `vbench --ir`, deterministic), mode 1 is
+  ahead:** 265.1 Mi geomean against eager's 305.7 (−13%), and the worst
+  kernel's ratio to the best falls from 3.65 to 1.62. The gain comes from
+  the versions it does compile: these are the kinds that actually arrive,
+  not eager's static guess that ints are likely and doubles are cold. The
+  farr kernel shows it: 61 Ir per element eager, 44 lazy. Wall clock was
+  too noisy on this machine to show it.
 - **Compile cost per region (~3 ms) is mostly fixed cost** (optimizer,
   allocator and emitter set-up per function). Many small regions pay it
   each time.

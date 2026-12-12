@@ -9,7 +9,7 @@ import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {build} from '../build.mjs'
+import {build, NODE, nodeVersion} from '../build.mjs'
 
 const args = process.argv.slice(2)
 const reps = +(args.find(a => a.startsWith('--reps='))?.slice(7) ?? 3)
@@ -46,7 +46,8 @@ console.log(s, Math.round((t1 - t0) * 10) / 10);
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   const exe = build({quiet: true})
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jit2-poly-'))
-  const engines = [['jit2', f => [exe, [...extra, f]]], ['node', f => ['node', [f]]]].filter(e => !only || e[0] == only)
+  const engines = [['jit2', f => [exe, [...extra, f]]], ['node', f => [NODE, [f]]]].filter(e => !only || e[0] == only)
+  console.log('node ' + nodeVersion())
   console.log('pattern ' + engines.map(e => e[0].padStart(8)).join(''))
   for (const p of Object.keys(PATTERNS)) {
     const file = path.join(dir, p + '.js')

@@ -25,6 +25,10 @@ function newest(dirs) {
   return max
 }
 
+// the reference engine: $NODE_BIN, else node 24 where installed, else node on the path
+export const NODE = process.env.NODE_BIN || (fs.existsSync('/opt/node24/bin/node') ? '/opt/node24/bin/node' : 'node')
+export const nodeVersion = () => spawnSync(NODE, ['--version'], {encoding: 'utf8'}).stdout.trim()
+
 export function build({force = false, defines = [], out = null, quiet = false} = {}) {
   const exe = out ? path.resolve(out) : path.join(ROOT, 'bin/helder-jit2')
   const hxmc = hxmcSource()

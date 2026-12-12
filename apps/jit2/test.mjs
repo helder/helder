@@ -6,15 +6,17 @@
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import {build} from './build.mjs'
+import {build, NODE} from './build.mjs'
 
-const exe = build({quiet: true})
+// (--exe=path: an existing build, not this checkout's)
+const exeArg = process.argv.find(a => a.startsWith('--exe='))?.slice(6)
+const exe = exeArg ?? build({quiet: true})
 const dir = path.join(import.meta.dirname, 'test')
-const filter = process.argv[2] ?? ''
+const filter = process.argv.slice(2).find(a => !a.startsWith('--')) ?? ''
 let pass = 0, fail = 0
 for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js') && f.includes(filter)).sort()) {
   const file = path.join(dir, f)
-  const want = spawnSync('node', [file], {encoding: 'utf8'})
+  const want = spawnSync(NODE, [file], {encoding: 'utf8'})
   for (const [lane, env, flags] of [['', {}, []], ['gc', {RT_MINOR_KB: '16'}, []], ['cap1', {}, ['--ver-cap=1']], ['lazy', {}, ['--lazy=1']]]) {
     const got = spawnSync(exe, [...flags, file], {encoding: 'utf8', env: {...process.env, ...env}})
     const ok = got.stdout === want.stdout && (got.status === 0) === (want.status === 0)

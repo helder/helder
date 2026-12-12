@@ -1434,6 +1434,42 @@ class Jit {
 			case B.return_undef:
 				ret(i64(UNDEF));
 				return false;
+			case B.call_method if (a == 1 && kind[top()] == K.INT && Lib.charCodeAtRoot >= 0):
+				// (s.charCodeAt(i): the built-in's, of a string and an index in it, inline)
+				var idx = val[top()], f = word(top(1)), recv = word(top(2));
+				var st = save();
+				var isRef = block(), ref = block(), isStr = block(), inRange = block(), one = block(), two = block(), done = block(),
+					slow = block(true);
+				br(cmp(CEq, f, load(rtRoot(Lib.charCodeAtRoot), 0, Opt.MCallOnly)), isRef, slow);
+				cur = isRef;
+				br(cmp(CULt, op2(Sub, I64, recv, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, slow);
+				cur = ref;
+				var t = load(recv, -8, Opt.MConst, I32, 2);
+				br(cmp(CEq, op2(Or, I32, t, i32(1)), i32(17)), isStr, slow);
+				cur = isStr;
+				br(cmp(CULt, idx, load(recv, 0, Opt.MConst, I32, 4)), inRange, slow);
+				cur = inRange;
+				var at = op2(Add, I64, recv, op1(ZExt, I64, idx));
+				br(cmp(CEq, t, i32(17)), one, two);
+				cur = one;
+				var u1 = load(at, 4, Opt.MConst, I32, 1);
+				jmp(done);
+				cur = two;
+				var u2 = load(op2(Add, I64, at, op1(ZExt, I64, idx)), 4, Opt.MConst, I32, 2);
+				jmp(done);
+				cur = done;
+				var u = phi(I32, [u1, u2]);
+				sp -= 3;
+				push(K.INT, u);
+				goto(next);
+				restore(st);
+				cur = slow;
+				callJs(1, top(1), recv);
+				var r = top();
+				sp--;
+				set(top(), kind[r], val[r]);
+				goto(next);
+				return false;
 			case B.call | B.call_method:
 				var fnSlot = op == B.call ? top(a) : top(a);
 				var thisV = op == B.call ? i64(UNDEF) : word(top(a + 1));
