@@ -75,6 +75,9 @@ class Compiled {
 	// (and \b, its set the word characters and its max BOUNDARY, and literal alternatives, optional where their min is 0:
 	// the one step tried each way, the steps after it from there; null where linear has neither)
 	final linearAlts:Null<Array<Array<String>>>;
+	// (each alternatives' step's alternatives by the code unit a match of theirs starts with, in their order: [0, 128)
+	// an ASCII one's, 128 any other's, 129 the end's (the empty ones alone))
+	final linearBuckets:Null<Array<Null<Array<Array<String>>>>>;
 	// (linear's first steps where each is one character: compared as a string, not stepped through)
 	final linearLead:String;
 	static inline var BOUNDARY = -2;
@@ -188,11 +191,13 @@ class Compiled {
 			linearMin = [for (st in steps) st.min];
 			linearMax = [for (st in steps) st.max];
 			linearAlts = Lambda.exists(steps, st -> st.alts != null || st.max == BOUNDARY) ? [for (st in steps) st.alts] : null;
+			linearBuckets = linearAlts == null ? null : [for (alts in linearAlts) alts == null ? null : buckets(alts)];
 		} else {
 			linear = null;
 			linearMin = null;
 			linearMax = null;
 			linearAlts = null;
+			linearBuckets = null;
 		}
 		linearLead = lead.toString();
 		#if (target.name == "hxmc")
@@ -233,6 +238,18 @@ class Compiled {
 			firsts.push(t.charCodeAt(0));
 		}
 		return out;
+	}
+
+	// (alternatives by the code unit that starts them, each list in their order: an empty one is in every list, as it
+	// matches whatever follows; 128 holds those a code unit past ASCII can start, 129 those the end can)
+	static function buckets(alts:Array<String>):Array<Array<String>> {
+		// (the code units no alternative starts with share one list: the empty alternatives')
+		var none = [for (a in alts) if (a.length == 0) a];
+		return [for (c in 0...130) {
+			var list = [for (a in alts) if (a.length == 0 || c < 128 && StringTools.fastCodeAt(a, 0) == c
+				|| c == 128 && StringTools.fastCodeAt(a, 0) >= 128) a];
+			list.length == none.length ? none : list;
+		}];
 	}
 
 	static function linearSteps(n:RxNode, edges:Array<Bool>):Null<Array<{ranges:Array<Int>, min:Int, max:Int, alts:Array<String>}>> {
@@ -648,8 +665,19 @@ class Compiled {
 		while (i < linear.length) {
 			var set = linear[i], min = linearMin[i], max = linearMax[i], alts = linearAlts[i];
 			if (alts != null) {
-				for (a in alts) if (Strings.at(s, a, j)) {
-					var end = linearFrom(s, i + 1, j + a.length);
+				// (only those the code unit at j can start; the last step before a $ only those that end at the end)
+				var c = j < n ? StringTools.fastCodeAt(s, j) : -1;
+				var bucket = linearBuckets[i][c < 0 ? 129 : c < 128 ? c : 128];
+				var exact = linearEnd && i == linear.length - 1;
+				for (a in bucket) {
+					var m = a.length;
+					if (exact ? j + m != n : j + m > n) continue;
+					var q = 1;
+					// (a's first code unit c where it has one: its bucket's)
+					if (c >= 128 && m > 0 && StringTools.fastCodeAt(a, 0) != c) continue;
+					while (q < m && StringTools.fastCodeAt(s, j + q) == StringTools.fastCodeAt(a, q)) q++;
+					if (q < m) continue;
+					var end = linearFrom(s, i + 1, j + m);
 					if (end >= 0) return end;
 				}
 				if (min > 0) return -1;
