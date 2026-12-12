@@ -630,6 +630,7 @@ class MirJit {
 					if (JitTrace.on()) JitTrace.bail(b, "mir", atomicPc(b, status), "entry", comp.bails);
 				}
 				Run.jitResetLocals(f);
+				untagNums(f, f.base, f.base + b.argCount);
 			} else {
 				var enc = (-(status)).toInt();
 				var pc = (enc >>> 8) & 0xfffff, sp = enc & 0xff;
@@ -642,6 +643,7 @@ class MirJit {
 				}
 				f.pc = pc;
 				f.sp = f.base + comp.localCount + sp;
+				untagNums(f, f.base, f.sp);
 			}
 			var r:Dynamic = Run.jitResume(f);
 			if (helder.js.Kind.number(r)) {
@@ -723,12 +725,28 @@ class MirJit {
 		return c != null ? 'js @${c.sourceStart} state ${c.jitState}' : 'call ${callee.fast} ${Std.string(helder.js.Lib.getNamed(callee, "name"))}';
 	}
 
+	// (slots from..to the interpreter takes over from compiled code: a reference that boxes a number, as a get_array_el's
+	// that may be a hole leaves one, put back as Run keeps a number, in nums and tagged; Run's ops take a slot tagged a
+	// reference for one that holds no number, a === of it against a number false)
+	static function untagNums(f:Frame, from:Int, to:Int):Void {
+		var refs = f.S, nums = f.N, tags = f.T;
+		for (i in from...to) if (!tags[i]) {
+			var v:Dynamic = refs[i];
+			if (helder.js.Kind.number(v)) {
+				nums[i] = helder.js.Kind.float(v);
+				tags[i] = true;
+			}
+		}
+	}
+
 	// The op behind a mir_call or a body's stubMirStep, on f's slots (their references in f.S).
 	static function bridgeOp(f:Frame, argc:Int, argStart:Int, pc:Int, kind:Int):Void {
 		var base = f.base;
 		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
 		f.pc = pc;
 		f.sp = base + dstSlot;
+		// (a call's arguments as its callee, the interpreter's or Haxe's, takes them)
+		if (kind <= 2) untagNums(f, base + argStart, base + argStart + argc);
 		// (HELDER_JIT_STATS=2: what the calls and ops through Haxe are, by name)
 		if (JitStats.detail) {
 			var callee:Dynamic = kind <= 2 ? Slots.refs[base + argStart - 1] : null;
@@ -5442,6 +5460,7 @@ class MirJit {
 					f.S[base + s] = p.isNull() ? null : Mem.obj(p);
 				}
 			}
+			untagNums(f, base, base + total);
 			if (!young) flip(comp, f, f.c.code, pc, sp, enc & AFTER != 0);
 			f.pc = pc;
 			f.sp = base + total;
