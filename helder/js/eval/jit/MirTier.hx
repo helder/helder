@@ -3,12 +3,12 @@ package helder.js.eval.jit;
 import helder.js.eval.Def;
 import helder.js.eval.Run.Frame;
 
-#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
+#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
 import helder.js.eval.jit.MirJit.MirCompiled;
 import helder.js.eval.Run.Closure;
 import hxmc.I64;
 
-// A function's MirJit code where no baseline tier runs under it (x86-64: jitState 7, this its jitEntry). The
+// A function's MirJit code (jitState 7, this its jitEntry). The
 // interpreter gathers the feedback (its sites) for `calls` calls, then MirJit compiles it on the worker and its
 // next calls enter that code at pc 0; a bail resumes in the interpreter. Code that bailed 8 times, or that a bail
 // taught another guess, is dropped and compiled again after more calls, three times at most; a function MirJit
@@ -48,7 +48,7 @@ class MirTier {
 
 	// b counted by the interpreter to Jit's threshold: false where MirJit is not for it, nor for this machine
 	public static function adopt(b:Code):Bool {
-		if (!MirJit.enabled || JitMem.isArm64() || !JitMem.isAvailable()) return false;
+		if (!MirJit.enabled || !JitMem.isAvailable()) return false;
 		if (b.code == null) return false;
 		// (a few ops without a loop cost less interpreted than run mode's entry: compiled for compiled callers only)
 		b.jitEntry = new MirTier(calls, b.code.length >= minLength || helder.js.eval.SlowOps.codeHasLoop(b));
@@ -193,10 +193,10 @@ class MirTier {
 
 	// f at the header of a loop the interpreter turned Jit.osrThreshold times, sp its stack: 1 where MirJit's code
 	// for the loop ran f to its end (MirJit.outIsNum/outNum/outVal its result), 0 where the interpreter goes on at
-	// f.pc (2 where the code bailed before any effect), -1 where MirJit is not for the loop (Jit's tiers then). Compiled on the worker while the interpreter
+	// f.pc (2 where the code bailed before any effect), -1 where MirJit is not for the loop. Compiled on the worker while the interpreter
 	// goes on; code that bailed 8 times, or taught another guess, compiled again, three times at most.
 	public static function osr(f:Frame, pc:Int, sp:Int):Int {
-		if (!MirJit.enabled || JitMem.isArm64() || !JitMem.isAvailable()) return -1;
+		if (!MirJit.enabled || !JitMem.isAvailable()) return -1;
 		var b = f.c.code;
 		if (MirJit.finished != MirJit.installed) MirJit.poll(land);
 		// (one code for all its loops, entered at the header the interpreter is at: a guess one learns the next compile
@@ -240,19 +240,17 @@ class MirTier {
 		}
 		o.mir = MirJit.compile(o.code, o.pc);
 		if (o.mir == null) o.dead = true;
+		else Jit.osrCompiledCount++;
 	}
 
-	// (MirJit's one queue of finished jobs: SlotsJit's to SlotsJit)
+	// (MirJit's one queue of finished jobs)
 	public static function land(owner:Dynamic, m:Null<MirCompiled>):Void {
-		if (!Std.isOfType(owner, MirOsr) && !Std.isOfType(owner, MirTierJob)) {
-			SlotsJit.landMirOf(owner, m);
-			return;
-		}
 		if (Std.isOfType(owner, MirOsr)) {
 			var o:MirOsr = owner;
 			o.pending = false;
 			o.mir = m;
 			if (m == null) o.dead = true;
+			else Jit.osrCompiledCount++;
 			return;
 		}
 		var job:MirTierJob = owner;
@@ -338,7 +336,7 @@ private class MirOsr {
 	public final pc:Int;
 	public var mir:Null<MirCompiled> = null;
 	public var pending = false;
-	// (MirJit rejected it, or gave up: Jit's tiers then)
+	// (MirJit rejected it, or gave up: interpreted)
 	public var dead = false;
 	public var recompiles = 0;
 	public var learns = 0;

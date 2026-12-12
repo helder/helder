@@ -10,7 +10,7 @@ import path from 'node:path'
 import {build} from './build.mjs'
 
 const DIR = path.join(import.meta.dirname, 'test')
-const TIERS = [['--max-tier=0'], ['--max-tier=1'], [], ['--mir-sync']]
+const TIERS = [['--max-tier=0'], [], ['--mir-sync']]
 
 // (the environments a script asks to be run in, from its first line)
 function envs(file) {

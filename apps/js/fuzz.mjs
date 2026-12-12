@@ -18,7 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {build, ROOT} from './build.mjs'
 
-const MODES = [['--max-tier=0'], ['--max-tier=1'], [], ['--mir-sync', '--mir-budget=64']]
+const MODES = [['--max-tier=0'], [], ['--mir-sync']]
 
 function rng(seed) {
   let s = seed >>> 0 || 1

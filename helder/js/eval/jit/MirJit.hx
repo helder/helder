@@ -34,9 +34,6 @@ class MirCompiled {
 	public final localCount:Int;
 	public final totalSlots:Int;
 	public final isLeaf:Bool;
-	// (a function that calls, without a loop, run in its slots code's place: SlotsJit's call stub enters it as it
-	// enters slots code, its calls and the ops it leaves to Haxe straight to SlotsJit's stubs, the rest through stubMirStep)
-	public var body = false;
 	// (how deep the leaves it calls directly call others directly: each a context and a window of slots past its own)
 	public var depth = 0;
 	// (the loop header it enters at, its locals read from the frame: -1 where it enters at pc 0, OSR_ALL any of osrPcs,
@@ -71,7 +68,6 @@ class MirJob {
 	public final lc:Int;
 	public final slots:Int;
 	public final leaf:Bool;
-	public var body = false;
 	public var depth = 0;
 	public var osr = -1;
 	public var osrPcs:Null<Array<Int>> = null;
@@ -116,7 +112,6 @@ class MirJob {
 //     automatically eliminate redundant checks and hoist loop-invariant guards & headers out of loops.
 //   - Compiles for both ARM64 and x86-64 via hxmc.Target.selector + Regalloc + Target.emitter.
 @:access(hxmc.Opt)
-@:access(helder.js.eval.jit.SlotsJit)
 @:access(helder.js.eval.Run)
 @:hxmc.unsafe(gc)
 class MirJit {
@@ -208,7 +203,7 @@ class MirJit {
 	static inline var CTX_REFS_AT = 232;
 	// (the collection count when refreshCtx last wrote its references: none moved since, none written again)
 	static inline var CTX_GC = 240;
-	// (String.prototype, a body's in its shared roots)
+	// (String.prototype)
 	static inline var CTX_STRING_PROTO = 248;
 	// (a power of two: a context's depth its offset shifted)
 	// (the realm the code runs in, Run.currentRealm: a direct call's callee in it)
@@ -227,14 +222,14 @@ class MirJit {
 	// (the deepest chain of leaves a function calls directly: MirCompiled.depth below it)
 	static inline var MAX_LEAF_DEPTH = 4;
 	static var CALL_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_CALL_WORDS") ?? "") ?? 32;
-	// (as CALL_WORDS, for a call in a loop to a JS function: where no slots code runs (x64) the interpreter, which runs
-	// what MirJit rejects, calls it through Haxe too)
+	// (as CALL_WORDS, for a call in a loop to a JS function: the interpreter, which runs what MirJit rejects, calls it
+	// through Haxe too; 32 on arm64 as when SlotsJit ran under MirJit there)
 	static var JS_CALL_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_JS_CALL_WORDS") ?? "") ?? (JitMem.isArm64() ? 32 : 0);
 	// (as CALL_WORDS, for an op in a loop left to Haxe (mir_call kind 5))
 	static var STEP_WORDS = Std.parseInt(Sys.getEnv("HELDER_MIR_STEP_WORDS") ?? "") ?? 32;
 	// (HELDER_MIR_DNL=0: no direct calls to code that calls out, to measure them)
 	static final DNL = Sys.getEnv("HELDER_MIR_DNL") != "0";
-	// (a function without a loop up to 2048 words, as a body may be: parse5's _callState, 1618, its tokenizer's
+	// (a function without a loop up to 2048 words: parse5's _callState, 1618, its tokenizer's
 	// dispatch; HELDER_MIR_MOST=0 1024, to measure it)
 	static final MOST = Sys.getEnv("HELDER_MIR_MOST") != "0";
 	// (the most bytecode words of a function without a loop)
@@ -246,9 +241,6 @@ class MirJit {
 
 	static var mirCtxBase:Ptr = Ptr.nil();
 	static var mirLeafCtxBase:Ptr = Ptr.nil();
-	// (the context every MirJit body shares: what refreshCtx fills is the same for all, the rest read from the
-	// running body's meta entry; a second after it for the leaves a body calls directly)
-	static var mirBodyCtxBase:Ptr = Ptr.nil();
 	static var bailRefsBase:Ptr = Ptr.nil();
 	static var symYoungStart:Ptr = Ptr.nil();
 	static var symGcCount:Ptr = Ptr.nil();
@@ -261,9 +253,9 @@ class MirJit {
 	static final dnlCallees:Array<MirCompiled> = [];
 	static var curCtx:Ptr = Ptr.nil();
 	static var curBailRefs:Ptr = Ptr.nil();
-	// Whether run mode's code puts the references it flushes (a call's, a bail's) in its frame's slots, as a body's:
-	// hxmc's shadow stack, which each collection scans and moves, where no write barrier is wanted (Slots.Refs). Where
-	// MirJit runs alone (x86-64): no copy of them to and from bailRefs around each call. (On arm64 as before.)
+	// Whether run mode's code puts the references it flushes (a call's, a bail's) in its frame's slots: hxmc's shadow
+	// stack, which each collection scans and moves, where no write barrier is wanted (Slots.Refs), so no copy of them
+	// to and from bailRefs around each call. x86-64; arm64 copies them as when SlotsJit ran under MirJit there.
 	static final slotRefs = !JitMem.isArm64();
 	static var thrownError:Dynamic = null;
 	static var cachedAbi:Null<Abi> = null;
@@ -272,7 +264,7 @@ class MirJit {
 	static var mathAbsFn:Dynamic = null;
 	static var mathLookedUp = false;
 
-	// a leaf entered as compiled callers enter it (SlotsJit's call stub): its arguments in place from refs, nums and
+	// a leaf entered as compiled callers enter it: its arguments in place from refs, nums and
 	// tags on, its status as the stub sees it (< 0 a bail before any write)
 	public static function callLeaf(comp:Dynamic, refs:Ptr, nums:Ptr, tags:Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):I64 {
 		var c:MirCompiled = cast comp, ctx = mirLeafCtxBase;
@@ -292,18 +284,6 @@ class MirJit {
 		return st;
 	}
 
-	// (a leaf's context once for many calls of it: leafAt, with nothing between them that enters another leaf)
-	public static function leafCtx(comp:Dynamic, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):Ptr {
-		var c:MirCompiled = cast comp, ctx = mirLeafCtxBase;
-		if (ctx.isNull() || c.entry.isNull()) return Ptr.nil();
-		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
-		Mem.setPtr(ctx, CTX_SELF, self != null ? Mem.addr(self) : Ptr.nil());
-		Mem.setPtr(ctx, CTX_CC_REFS, ccRefs != null ? Mem.addr(ccRefs) : Ptr.nil());
-		Mem.setPtr(ctx, CTX_CONSTS, consts != null ? Mem.addr(consts) : Ptr.nil());
-		realmCtx(ctx);
-		return ctx;
-	}
-
 	static inline function realmCtx(ctx:Ptr):Void {
 		Mem.setPtr(ctx, CTX_OBJECT_PROTO, Mem.addr(helder.js.Builtins.ObjectProto));
 		Mem.setPtr(ctx, CTX_SHAPE_OBJECT, Mem.addr(Shapes.object));
@@ -313,46 +293,12 @@ class MirJit {
 		Mem.setPtr(ctx, CTX_NUMBER_FN, Run.numberFn != null ? Mem.addr(Run.numberFn) : Ptr.nil());
 	}
 
-	public static inline function leafAt(comp:Dynamic, ctx:Ptr, refs:Ptr, nums:Ptr, tags:Ptr):I64 {
-		var c:MirCompiled = cast comp;
-		var st:I64 = JitCall.call6Fast(c.entry, refs, nums, tags, c.numConsts, ctx.toI64(), (0 : I64));
-		if (st == (-2 : I64)) leafThrow();
-		return st;
-	}
-
-	static function leafThrow():Void {
-		var err:Dynamic = thrownError;
-		thrownError = null;
-		throw err;
-	}
-
-	public static function leafCtxPtr():Ptr {
-		if (!ensureCtx()) return Ptr.nil();
-		return mirLeafCtxBase;
-	}
-
-	public static inline function entryPtr(comp:Dynamic):Ptr {
-		var c:MirCompiled = cast comp;
-		return c != null ? c.entry : Ptr.nil();
-	}
-
-	public static inline function numConstsPtr(comp:Dynamic):Ptr {
-		var c:MirCompiled = cast comp;
-		return c != null ? c.numConsts : Ptr.nil();
-	}
-
-	public static inline function isLeafComp(comp:Dynamic):Bool {
-		var c:MirCompiled = cast comp;
-		return c != null && c.isLeaf;
-	}
-
 	static function ensureCtx():Bool {
 		if (!mirCtxBase.isNull()) return true;
 		mirCtxBase = JitMem.allocOffHeap(MAX_MIR_DEPTH * CTX_STRIDE);
 		mirLeafCtxBase = JitMem.allocOffHeap(MAX_MIR_DEPTH * CTX_STRIDE);
-		mirBodyCtxBase = JitMem.allocOffHeap(2 * CTX_STRIDE);
-		bailRefsBase = JitMem.allocOffHeap((MAX_MIR_DEPTH + 1) * BAIL_REFS_STRIDE);
-		if (mirCtxBase.isNull() || mirLeafCtxBase.isNull() || mirBodyCtxBase.isNull() || bailRefsBase.isNull()) return false;
+		bailRefsBase = JitMem.allocOffHeap(MAX_MIR_DEPTH * BAIL_REFS_STRIDE);
+		if (mirCtxBase.isNull() || mirLeafCtxBase.isNull() || bailRefsBase.isNull()) return false;
 		var mirCallAddr = Mem.sym("mir_call");
 		var mirSetNumAddr = Mem.sym("mir_set_num");
 		var barrierAddr = Mem.sym("hxmc_barrier_slow");
@@ -362,10 +308,8 @@ class MirJit {
 		var rt:Ptr<Ptr> = JitRt.rtTable.raw();
 		for (d in 0...MAX_MIR_DEPTH) {
 			var br = bailRefsBase.add(d * BAIL_REFS_STRIDE);
-			var bodies = d < 2 ? [mirBodyCtxBase] : [];
-			for (baseP in [mirCtxBase, mirLeafCtxBase].concat(bodies)) {
+			for (baseP in [mirCtxBase, mirLeafCtxBase]) {
 				var c = baseP.add(d * CTX_STRIDE);
-				if (baseP == mirBodyCtxBase) br = bailRefsBase.add(MAX_MIR_DEPTH * BAIL_REFS_STRIDE);
 				Mem.setPtr(c, CTX_TYPE_FLAGS, JitRt.typeFlags);
 				Mem.setPtr(c, CTX_RT_TABLE, JitRt.rtTable);
 				Mem.setPtr(c, CTX_BAIL_REFS, br);
@@ -385,9 +329,6 @@ class MirJit {
 			}
 		}
 		Mem.setPtr(JitRt.rtTable, JitRt.RT_MIR_LEAF_CTX * 8, mirLeafCtxBase);
-		Mem.setPtr(JitRt.rtTable, JitRt.RT_MIR_BODY_CTX * 8, mirBodyCtxBase);
-		Mem.setPtr(JitRt.rtTable, JitRt.RT_H_MIR_STEP * 8, Mem.sym("mir_slots_step"));
-		Mem.setPtr(JitRt.rtTable, JitRt.RT_H_MIR_BAIL * 8, Mem.sym("mir_slots_bail"));
 		return true;
 	}
 
@@ -398,7 +339,7 @@ class MirJit {
 		// (first: its lookup of Math can allocate, and so collect, which would move what is written below)
 		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
 		var gc = Mem.getI32(symGcCount, 0);
-		// (a run context's own: a leaf's and a body's are shared by the functions they run)
+		// (a run context's own: a leaf's is shared by the functions it runs)
 		if (Mem.getI32(ctx, CTX_GC) != gc || ctxDepth(ctx) < 0) {
 			Mem.setPtr(ctx, CTX_SELF, f.self != null ? Mem.addr(f.self) : Ptr.nil());
 			Mem.setPtr(ctx, CTX_CC_REFS, f.c.refs != null ? Mem.addr(f.c.refs) : Ptr.nil());
@@ -412,7 +353,7 @@ class MirJit {
 	static inline function realmMoved(ctx:Ptr):Bool
 		return Mem.getPtr(ctx, CTX_REALM) != (Run.currentRealm != null ? Mem.addr(Run.currentRealm) : Ptr.nil());
 
-	// The values a collection moves written in every context (run, leaf, body: a direct call's takes its caller's
+	// The values a collection moves written in every context (run, leaf: a direct call's takes its caller's
 	// young space only)
 	static function ctxMoved():Void {
 		if (!mathLookedUp) {
@@ -435,9 +376,8 @@ class MirJit {
 		var rt:Ptr<Ptr> = JitRt.rtTable.raw();
 		var undef = Mem.addr(Lib.undef()), empty = Mem.addr("");
 		var sqrt = mathSqrtFn != null ? Mem.addr(mathSqrtFn) : Ptr.nil(), abs = mathAbsFn != null ? Mem.addr(mathAbsFn) : Ptr.nil();
-		for (k in 0...2 * MAX_MIR_DEPTH + 2) {
-			var ctx = k < MAX_MIR_DEPTH ? mirCtxBase.add(k * CTX_STRIDE) : k < 2 * MAX_MIR_DEPTH ? mirLeafCtxBase.add((k - MAX_MIR_DEPTH) * CTX_STRIDE)
-				: mirBodyCtxBase.add((k - 2 * MAX_MIR_DEPTH) * CTX_STRIDE);
+		for (k in 0...2 * MAX_MIR_DEPTH) {
+			var ctx = k < MAX_MIR_DEPTH ? mirCtxBase.add(k * CTX_STRIDE) : mirLeafCtxBase.add((k - MAX_MIR_DEPTH) * CTX_STRIDE);
 			Mem.setPtr(ctx, CTX_YOUNG_START, ys);
 			Mem.setI64(ctx, CTX_YOUNG_SIZE, ye.toI64() - ys.toI64());
 			Mem.setPtr(ctx, CTX_SMALL_INTS, rt[JitRt.RT_SMALL_INTS]);
@@ -900,6 +840,8 @@ class MirJit {
 	static inline var DNL_CTOR = 1 << 18;
 	// (and only with as many arguments as it takes: its arguments object made from its slots, exactArgs)
 	static inline var DNL_EXACT = 1 << 19;
+	// (and as a method only where its this is an object: a sloppy function that reads it)
+	static inline var DNL_OBJ_METHOD = 1 << 20;
 	// (the arguments a direct call may leave out, given undefined)
 	static inline var DNL_PAD = 3;
 	static var dnlTable:Ptr = Ptr.nil();
@@ -920,7 +862,7 @@ class MirJit {
 			b.dnlSlot = dnlSlots++;
 		}
 		var p = dnlTable.add(b.dnlSlot << DNL_SHIFT);
-		if (m == null || m.body || m.osr >= 0) {
+		if (m == null || m.osr >= 0) {
 			Mem.setI64(p, 0, (0 : I64));
 			Mem.setI32(p, 28, 0);
 			return;
@@ -935,7 +877,10 @@ class MirJit {
 		Mem.setI32(p, 24, m.totalSlots);
 		var exact = b.needArgs && exactArgs(b);
 		var plain = b.funcKind == FuncKind.NORMAL && (!b.needArgs || exact) && !b.isClassConstructor;
-		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (b.strict || b.isArrow ? DNL_CALLABLE : 0) | (b.strict ? DNL_METHOD : 0)
+		// (a sloppy function's this is its caller's made an object, the global one for none: one that never reads it takes
+		// any, one that does is called directly as a method only on an object, DNL_OBJ_METHOD)
+		var anyThis = b.strict || !readsThis(b);
+		Mem.setI32(p, 28, !plain ? 0 : b.argCount | (anyThis || b.isArrow ? DNL_CALLABLE : 0) | (anyThis ? DNL_METHOD : DNL_OBJ_METHOD)
 			| (!b.isArrow && !helder.js.eval.SlowOps.readsNewTarget(b) ? DNL_CTOR : 0) | (exact ? DNL_EXACT : 0));
 		Mem.setI64(p, 0, m.entry.toI64());
 	}
@@ -953,6 +898,22 @@ class MirJit {
 			p += 1 + JsOp.SIZE[op];
 		}
 		return true;
+	}
+
+	// (b reads its this: as a value, a field of it, or where a direct eval or a with may)
+	public static function readsThis(b:Code):Bool {
+		var code = b.code, p = 0;
+		while (p < code.length) {
+			switch (code[p]) {
+				case JsOp.push_this | JsOp.get_this_field | JsOp.eval | JsOp.apply_eval | JsOp.with_get_var | JsOp.with_put_var
+					| JsOp.with_delete_var | JsOp.with_get_ref | JsOp.scope_get_var_checkthis | JsOp.get_super | JsOp.get_super_value
+					| JsOp.put_super_value:
+					return true;
+				default:
+			}
+			p += 1 + JsOp.SIZE[code[p]];
+		}
+		return false;
 	}
 
 	// (b makes a mapped arguments object: its parameters and its elements one)
@@ -1013,7 +974,7 @@ class MirJit {
 		}
 	}
 
-	// The op behind a mir_call or a body's stubMirStep, on f's slots (their references in f.S).
+	// The op behind a mir_call, on f's slots (their references in f.S).
 	static function bridgeOp(f:Frame, argc:Int, argStart:Int, pc:Int, kind:Int):Void {
 		var base = f.base;
 		var dstSlot = kind == 0 ? argStart - 1 : (kind >= 3 ? argStart : argStart - 2);
@@ -1161,58 +1122,6 @@ class MirJit {
 		} else Run.jitSlotsCall(f, argc, base + argStart, pc, kind == 1);
 	}
 
-	// A MirJit body's op left to Haxe (stubMirStep: kind 5 and what stubCall can't take), its references in f.S
-	// where the body put them.
-	@:keep @:hxmc.export("mir_slots_step")
-	static function slotsStep(f:Frame, argc:Int, argStart:Int, pc:Int, kind:Int):Void {
-		JitStats.hit(JitStats.MIR_CALL);
-		bridgeOp(f, argc, argStart, pc, kind);
-	}
-
-	// A MirJit body's bail, from SlotsJit's call stub with its Frame made: one before any effect -1, the slots code
-	// runs the call from the start; elsewhere the rest runs here from where it bailed, its value put at slot 0, 0.
-	@:keep @:hxmc.export("mir_slots_bail")
-	static function slotsBail(f:Frame, status:I64, info:Ptr):I64 {
-		var b = f.c.code;
-		var sc:Null<SlotsJit.SlotsCompiled> = cast b.jitEntry;
-		var comp:Null<MirCompiled> = sc != null ? cast sc.mir : null;
-		var enc = status > -ATOMIC ? (-(status)).toInt() : 0;
-		var pc = (enc >>> 8) & 0xfffff, sp = enc & 0xff;
-		if (status == YOUNG_FULL) return (-1 : I64);
-		var young = status > -ATOMIC && enc & YOUNG != 0;
-		if (!young) bailoutCount++;
-		if (comp != null && !young) comp.bails++;
-		if (status == (-1 : I64) || status <= -ATOMIC || pc == 0) {
-			noteBail(comp, b, status, f.base);
-			if (JitTrace.on()) JitTrace.bail(b, "mir", status <= -ATOMIC ? (-(status + ATOMIC)).toInt() : -1, "entry", comp != null ? comp.bails : 0);
-			if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
-			return (-1 : I64);
-		}
-		if (!young) {
-			midBailoutCount++;
-			if (JitTrace.on()) JitTrace.bail(b, "mir", pc, enc & AFTER != 0 ? "after" : "guard", comp != null ? comp.bails : 0);
-			if (comp != null) flip(comp, f, b, pc, sp, enc & AFTER != 0);
-			if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
-		}
-		var base = f.base;
-		f.pc = pc;
-		f.sp = base + b.localCount + sp;
-		var r:Dynamic = Run.jitResume(f);
-		if (helder.js.Kind.number(r)) {
-			Slots.nums[base] = (r : Float);
-			Slots.tags[base] = true;
-		} else {
-			f.S[base] = r;
-			Slots.tags[base] = false;
-		}
-		return (0 : I64);
-	}
-
-	public static inline function isBodyComp(comp:Dynamic):Bool {
-		var c:MirCompiled = cast comp;
-		return c != null && c.body;
-	}
-
 	static function hostAbi():Null<Abi> {
 		if (cachedAbi != null) return cachedAbi;
 		var t = hxmc.Platform.target();
@@ -1308,21 +1217,11 @@ class MirJit {
 		if (times != null) t = lap(times, t);
 		if (job.dump) job.after = mf.dump();
 		var layout = orderBlocks(mf);
-		// (a body leaves X19..X28 to SlotsJit, whose stubs it calls as the slots code does; its frame's pointers are
-		// those registers, never a value's, not even by a hint)
-		var isel = job.body ? new BodyIsel(abi) : Target.selector(abi);
+		var isel = Target.selector(abi);
 		var lf = isel.select(mf, layout);
 		if (times != null) t = lap(times, t);
 		var ra = new Regalloc(lf, isel, scratch);
-		if (job.body) for (r in 19...29) scratch.isFpr[r] = 0;
-		try ra.run() catch (e:Dynamic) {
-			if (job.body) for (r in 19...29) scratch.isFpr[r] = 2;
-			throw e;
-		}
-		if (job.body) for (r in 19...29) {
-			scratch.isFpr[r] = 2;
-			ra.usedRegs[r] = false;
-		}
+		ra.run();
 		if (times != null) t = lap(times, t);
 		var obj = new Obj();
 		var emit = Target.emitter(abi, obj);
@@ -1402,7 +1301,6 @@ class MirJit {
 		totalBytes += job.len;
 		ensureCtx();
 		var comp = new MirCompiled(ptr, numBuf, job.len, job.lc, job.slots, job.leaf);
-		comp.body = job.body;
 		comp.depth = job.depth;
 		comp.osr = job.osr;
 		comp.osrPcs = job.osrPcs;
@@ -1424,6 +1322,8 @@ class MirJit {
 		}
 		switch op {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
+			// (an element write the inline one does not take (no number storage, past the end): Haxe's the next time)
+			case JsOp.put_array_el:
 			// (a branch's way the compile left out, taken: compiled the next time)
 			case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 			case JsOp.get_field | JsOp.get_field2:
@@ -1581,9 +1481,6 @@ class MirJit {
 	// (a join's stack slot k at pc that a bail found a reference that is no number going to, where the compile unboxed it:
 	// JOIN_BOX - (pc * 128 + k), a reference its numbers are boxed into the next time)
 	static inline var JOIN_BOX = -(1 << 28);
-	// (a body call's `via` modes besides a stub's RT index: X0 the object in slot via[2]; stubMirStep's)
-	static inline var BODY_OBJ = 0x100;
-	static inline var BODY_STEP = 0x200;
 	// (a leaf's bail where the young space has no room for what it makes: no speculation failed, so not one its
 	// callers count toward dropping it)
 	public static inline var YOUNG_FULL:I64 = -(((1 : I64) << 40) + ((1 : I64) << 30));
@@ -1692,9 +1589,6 @@ class MirJit {
 
 	// Whether hot functions compile on the worker; HELDER_MIR_ASYNC=0 waits for each as before.
 	public static var async = Sys.getEnv('HELDER_MIR_ASYNC') != '0';
-	// Whether a function that calls, without a loop, compiles as a body (MirCompiled.body); HELDER_MIR_BODY=0 rejects
-	// it as before.
-	public static var bodies = JitMem.isArm64() && Sys.getEnv('HELDER_MIR_BODY') != '0';
 
 	// Jobs the worker finished (written by it alone) and those the main thread installed: read without
 	// the lock, a late read only installs on a later poll.
@@ -1772,11 +1666,11 @@ class MirJit {
 	// (stkAt: what a try before found a join's operand stack slot to hold, by `pc * 128 + slot`: STK_REF a reference
 	// (a ternary's result under an object being built or called), STK_NUM a number its references are unboxed into,
 	// STK_BOX a reference its numbers are boxed into; none a number)
-	static function prepare(b:Code, ?stkAt:Map<Int, Int>, body = false, tries = 0):Null<MirJob> {
+	static function prepare(b:Code, ?stkAt:Map<Int, Int>, tries = 0):Null<MirJob> {
 		if (!enabled || !JitMem.isAvailable()) return null;
 		var abi = hostAbi();
 		if (abi == null) return null;
-		if (!(JitMem.isArm64() ? SlotsJit.init() : JitRt.init()) || !ensureCtx()) return null;
+		if (!JitRt.init() || !ensureCtx()) return null;
 		if (b.funcKind != FuncKind.NORMAL || b.isClassConstructor || b.isDerivedClassConstructor) return rej('${JitTrace.name(b)}:kind');
 		var code = b.code;
 		// (one that keeps its arguments: run with a Frame, which has them; not one whose arguments object is its parameters
@@ -1801,39 +1695,33 @@ class MirJit {
 			var c = stkKind(pc, k);
 			return c == STK_REF || c == STK_BOX;
 		}
-		// (a function without a loop runs once a call: a body may be larger)
-		var most = (bodies || MOST) && !helder.js.eval.SlowOps.codeHasLoop(b) ? MAX_BODY_LEN : MAX_LEN;
+		// (a function without a loop runs once a call: it may be larger)
+		var most = MOST && !helder.js.eval.SlowOps.codeHasLoop(b) ? MAX_BODY_LEN : MAX_LEN;
 		if (code == null || code.length == 0 || code.length > (b.branchSeen != null && !JitMem.isArm64() ? 8 * most : most)) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
 		var lc = b.localCount, ms = b.maxStack;
 		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${JitTrace.name(b)}:slots=$lc+$ms');
 
 		var len = code.length;
 		var refEls:Array<Int> = [];
-		// (a leaf makes its object literals in the young space itself: each define_field's site, SlotsJit's, by its
-		// pc, where its feedback names the shapes before and after and an inline slot)
+		// (a leaf makes its object literals in the young space itself: each define_field's site by its pc, where its
+		// feedback names the shapes before and after and an inline slot)
 		var allocs = !JitRt.youngTlsPtr.isNull() && b.consts != null;
 		var defineAt = new Map<Int, Int>();
-		// (a body's define_field without its own: SlotsJit's stub on its site)
-		var defineSite = new Map<Int, Int>();
-		if ((allocs || body) && b.consts != null) {
+		if (allocs) {
 			var defines:Array<Int> = [], q = 0;
 			while (q < len) {
 				if (code[q] == JsOp.define_field) defines.push(q);
 				q += 1 + JsOp.SIZE[code[q]];
 			}
-			// (SlotsJit's sites past the function's constants, in the order of its define_fields; where no slots code
-			// runs (MirTier) the op's own, the interpreter's)
-			var own = !JitMem.isArm64();
-			var base = b.consts.length - defines.length;
+			// (the op's own site, the interpreter's)
 			for (k in 0...defines.length) {
 				var at = defines[k], key:Dynamic = b.consts[code[at + 1]];
-				var si = own ? code[at + 1] : base + k;
+				var si = code[at + 1];
 				var raw:Dynamic = si >= 0 ? b.consts[si] : null;
 				if (!Std.isOfType(raw, Sites.Site)) continue;
 				var site:Sites.Site = raw;
 				if (Std.isOfType(key, Sites.Site)) key = (key : Sites.Site).key;
-				if (body) defineSite.set(at, si);
-				if (!allocs || site.key != key || site.ownShape == Shapes.none || site.protoShape == Shapes.none || site.ownSlot >= JsObject.INLINE) continue;
+				if (site.key != key || site.ownShape == Shapes.none || site.protoShape == Shapes.none || site.ownSlot >= JsObject.INLINE) continue;
 				defineAt.set(at, si);
 			}
 		}
@@ -1856,7 +1744,7 @@ class MirJit {
 		// (the first op that calls out where a GC may run: what a :gc reject names)
 		var gcOp = -1;
 		// (calls through mir_call)
-		var bridged = 0, bridgedJs = 0, steps = 0, loopCalls = 0, outCalls = 0;
+		var bridged = 0, bridgedJs = 0, steps = 0, outCalls = 0;
 		var awaits:Array<Code> = [];
 		// (the deepest chain of leaves called directly from here: MirCompiled.depth)
 		var callDepth = 0;
@@ -1871,15 +1759,15 @@ class MirJit {
 		// Inline DOM getter metadata per ci: {domKind, domOff, shapes, epoch}
 		var siteDom = new Map<Int, {kind:Int, off:Int, shapes:Array<Int>, epoch:Int}>();
 
-		// (a field site whose guards a body's code failed: the stub's or Haxe's, as the slots code reads it)
+		// (a field site whose guards the code failed: Haxe's (arm64, as when SlotsJit ran under MirJit there))
 		var generic = new Map<Int, Bool>();
 		// (x86-64: compiled again with the site's shapes as they are now, unless it has more than the code checks)
 		if (b.mirFlips != null) for (fp in b.mirFlips) if (fp >= 0 && fp < len) switch code[fp] {
 			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
-				if (body || JitMem.isArm64() || manyShapes(b, code[fp + 1])) generic.set(code[fp + 1], true);
+				if (JitMem.isArm64() || manyShapes(b, code[fp + 1])) generic.set(code[fp + 1], true);
 			case _:
 		}
-		var dictOk = !body && !JitMem.isArm64();
+		var dictOk = !JitMem.isArm64();
 		function analyzeSite(ci:Int, forPut:Bool):Bool {
 			if (generic.exists(ci)) return false;
 			if (forPut) {
@@ -1943,7 +1831,8 @@ class MirJit {
 				for (k in 0...s.found.length) {
 					var fd = s.found[k];
 					if (fd.kind != Sites.Found.ADD || fd.shape.dict || fd.next == null || fd.next.dict || fd.slot >= JsObject.INLINE) continue;
-					if (adds.length < 4) adds.push({k: k, sid: fd.shape.id, slot: fd.slot});
+					// (one shape's for each prototype it was added to with: the next where the prototype is another)
+					if (adds.length < 6) adds.push({k: k, sid: fd.shape.id, slot: fd.slot});
 				}
 				if (adds.length > 0) {
 					siteAdds.set(ci, adds);
@@ -1960,13 +1849,31 @@ class MirJit {
 		// Prototype method cache for Op.get_field2: ci -> {shapeId, epoch}
 		var siteProto = new Map<Int, Bool>();
 
+		// (a method site that found its key on more than one prototype: the Found records it read it by, each its index
+		// in site.found, its receiver's shape and its holder's slot, checked again as the code runs; one shape may have
+		// one for each prototype)
+		var sitePolyProto = new Map<Int, Array<{k:Int, sid:Int, slot:Int}>>();
 		function analyzeProtoSite(ci:Int):Bool {
 			if (generic.exists(ci)) return false;
-			if (siteProto.exists(ci)) return true;
+			if (siteProto.exists(ci) || sitePolyProto.exists(ci)) return true;
 			if (b.consts == null || ci < 0 || ci >= b.consts.length) return false;
 			var c:Dynamic = b.consts[ci];
 			if (!Std.isOfType(c, Sites.Site)) return false;
 			var s:Sites.Site = cast c;
+			if (!JitMem.isArm64()) {
+				var poly:Array<{k:Int, sid:Int, slot:Int}> = [], protos:Array<JsObject> = [], own = false;
+				for (k in 0...s.found.length) {
+					var fd = s.found[k];
+					if (fd.kind != Sites.Found.PROTO) { own = true; continue; }
+					if (fd.shape.dict || fd.epoch != Shapes.epoch || fd.holder == null || poly.length >= 6) continue;
+					poly.push({k: k, sid: fd.shape.id, slot: fd.slot});
+					if (protos.indexOf(fd.proto) < 0) protos.push(fd.proto);
+				}
+				if (!own && protos.length >= 2) {
+					sitePolyProto.set(ci, poly);
+					return true;
+				}
+			}
 			if (s.protoShape != Shapes.none && !s.protoShape.dict && s.protoHolder != null && s.protoEpoch == Shapes.epoch) {
 				siteProto.set(ci, true);
 				return true;
@@ -2006,7 +1913,7 @@ class MirJit {
 					if (st != null && st.ownShape != Shapes.none && st.found.length <= 1) {
 						shape = st.ownShape;
 						// (x86-64: of the kind the read it is taken from found, an enum's numbers numbers)
-						num = !body && !JitMem.isArm64() && st.found.length == 1 && st.found[0].shape == shape && st.found[0].hasNum;
+						num = !JitMem.isArm64() && st.found.length == 1 && st.found[0].shape == shape && st.found[0].hasNum;
 					}
 				}
 				if (shape == null) continue;
@@ -2053,7 +1960,7 @@ class MirJit {
 				inAnyLoop[i] = c > 0;
 			}
 		}
-		var seenWays = !body && !JitMem.isArm64() && b.branchSeen != null && b.branchSeen.length == len ? b.branchSeen : null;
+		var seenWays = !JitMem.isArm64() && b.branchSeen != null && b.branchSeen.length == len ? b.branchSeen : null;
 		var coldAt = new Map<Int, Int>();
 		function coldWay(p:Int, t:Int):Int {
 			if (seenWays == null || inAnyLoop[p] || t <= p || flipped(b, p)) return 0;
@@ -2681,9 +2588,7 @@ class MirJit {
 		// Build MFunc: fn(refs:I64, nums:I64, tags:I64, numConsts:I64, ctx:I64) -> I64
 		var mf = new MFunc("js_mir_" + compiledCount);
 		// (OSR_ALL's sixth: the loop header it enters at)
-		// (a body's sixth to eighth: its meta entry, the shared roots and type flags, which BodyIsel reads from X23, X26
-		// and X25 as it reads its first four from X19..X22)
-		mf.params = Vector.fromArrayCopy(body ? [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64] : osr == OSR_ALL ? [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64] : [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
+		mf.params = Vector.fromArrayCopy(osr == OSR_ALL ? [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64] : [MTy.I64, MTy.I64, MTy.I64, MTy.I64, MTy.I64]);
 		mf.ret = MTy.I64;
 		var entry = mf.newBlock();
 		mf.entry = entry;
@@ -2794,65 +2699,17 @@ class MirJit {
 		var pTags = emit(entry, Param, I64); pTags.imm = 2;
 		var pNConsts = emit(entry, Param, I64); pNConsts.imm = 3;
 		var pCtx = emit(entry, Param, I64); pCtx.imm = 4;
-		var pMeta = -1, pRoots = -1;
-		if (body) {
-			var pm = emit(entry, Param, I64);
-			pm.imm = 5;
-			pMeta = pm.id;
-			var pr = emit(entry, Param, I64);
-			pr.imm = 6;
-			pRoots = pr.id;
-		}
-		// A context field: a body's own from its meta entry (consts, closure refs, self, which a GC moves as it moves
-		// them), Object.prototype and {}'s shape from the shared roots (X26), its flushes straight to its slots
+		// A context field
 		function ctxLoad(blk:MBlock, field:Int):Int {
-			// (run mode's flushes straight to its frame's slots where MirJit runs alone: slotRefs)
-			if (!body && field == CTX_BAIL_REFS && slotRefs) return pRefs.id;
-			if (!body) return load(blk, I64, pCtx.id, field, 8, field == CTX_BAIL_REFS ? Opt.MConst : Opt.MCallOnly);
-			return switch field {
-				case CTX_SELF: load(blk, I64, pMeta, 24, 8, Opt.MCallOnly);
-				case CTX_CC_REFS: load(blk, I64, pMeta, 16, 8, Opt.MCallOnly);
-				case CTX_CONSTS: load(blk, I64, pMeta, 8, 8, Opt.MCallOnly);
-				case CTX_OBJECT_PROTO: load(blk, I64, pRoots, 80, 8, Opt.MCallOnly);
-				case CTX_SHAPE_OBJECT: load(blk, I64, pRoots, 88, 8, Opt.MCallOnly);
-				case CTX_STRING_PROTO: load(blk, I64, pRoots, 48, 8, Opt.MCallOnly);
-				case CTX_BAIL_REFS: pRefs.id;
-				case _: load(blk, I64, pCtx.id, field, 8, Opt.MCallOnly);
-			}
-		}
-
-		// (a body's call out: straight to the SlotsJit stub via[0] names, X0..X4 = via[1..5]; BODY_OBJ: X0 the
-		// object in slot via[2]; BODY_STEP: stubMirStep, mir_slots_step's X1..X4; the stub throws past it, so it
-		// always goes on)
-		function bodyCall(call:MIns, blk:MBlock, via:Array<Int>, obj = -1):Void {
-			var mode = via[0];
-			var idx = mode & BODY_STEP != 0 ? JitRt.RT_STUB_MIR_STEP : mode & 0xff;
-			var at:I64 = Mem.getPtr(JitRt.rtTable, idx * 8).toI64();
-			call.a = i64Const2(blk, at.toInt(), (at >>> 32).toInt());
-			call.ty = Void;
-			var args = [];
-			var tys = [];
-			for (k in 1...6) {
-				if (k == 1 && mode & BODY_OBJ != 0) {
-					args.push(obj);
-					tys.push(MTy.I64);
-				} else {
-					args.push(i32Const(blk, k < via.length ? via[k] : 0));
-					tys.push(MTy.I32);
-				}
-			}
-			call.args = Vector.fromArrayCopy(args);
-			call.argTys = Vector.fromArrayCopy(tys);
+			// (run mode's flushes straight to its frame's slots: slotRefs)
+			if (field == CTX_BAIL_REFS && slotRefs) return pRefs.id;
+			return load(blk, I64, pCtx.id, field, 8, field == CTX_BAIL_REFS ? Opt.MConst : Opt.MCallOnly);
 		}
 
 		var pSelf = ctxLoad(entry, CTX_SELF);
-		var pTypeFlags = if (body) {
-			var pt = emit(entry, Param, I64);
-			pt.imm = 7;
-			pt.id;
-		} else load(entry, I64, pCtx.id, CTX_TYPE_FLAGS, 8, Opt.MConst);
+		var pTypeFlags = load(entry, I64, pCtx.id, CTX_TYPE_FLAGS, 8, Opt.MConst);
 
-		// Shared @cold entry bailout block (returns -1 -> clean atomic fallback to SlotsJit at pc=0)
+		// Shared @cold entry bailout block (returns -1 -> clean atomic fallback to the interpreter at pc=0)
 		var entryBailBlk = mf.newBlock();
 		entryBailBlk.cold = true;
 		ret(entryBailBlk, i64Const(entryBailBlk, -1));
@@ -2907,7 +2764,7 @@ class MirJit {
 			return s < lc || isRef ? s : s + ms;
 		// (a reject that may come of a join's slot taken for the wrong kind: again with what this try found so far)
 		function refused(reason:String):Null<MirJob>
-			return fixAt != null && tries < 12 ? prepare(b, fixAt, body, tries + 1) : rej(reason);
+			return fixAt != null && tries < 12 ? prepare(b, fixAt, tries + 1) : rej(reason);
 		function fix(pc:Int, k:Int, kind:Int):Void {
 			if (fixAt == null) fixAt = stkAt == null ? new Map() : stkAt.copy();
 			var key = pc * 128 + k, was = fixAt.get(key);
@@ -3677,8 +3534,20 @@ class MirJit {
 
 				// JsArray.nums
 				var numsArr = load(jsArrBlk, I64, arrV, JitRt.offArrNums, 8, Opt.MHdr);
-				var hasNums = mf.newBlock();
-				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, bail);
+				var hasNums = mf.newBlock(), itemsBlk = mf.newBlock();
+				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, itemsBlk);
+				// (or its items, an array that holds some reference besides its numbers: a number of them unboxed, else a
+				// bail; arrays of both storages at one read no longer bail it until the function is dropped)
+				var itemsArr = load(itemsBlk, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr);
+				var hasItems = mf.newBlock();
+				br(itemsBlk, cmp(itemsBlk, CNe, itemsArr, i64Const(itemsBlk, 0)), hasItems, bail);
+				var ilen = load(hasItems, I32, itemsArr, 0, 4, Opt.MHdr);
+				var iInBnd = mf.newBlock();
+				br(hasItems, cmp(hasItems, CULt, idxI, ilen), iInBnd, bail);
+				var idata = load(iInBnd, I64, itemsArr, 8, 8, Opt.MHdr);
+				var iel = load(iInBnd, I64, idata, 0, 8, Opt.MElem, false, un(iInBnd, ZExt, I64, idxI), 8);
+				var iub = unboxNum(iInBnd, iel, bail);
+				jmp(iub.blk, joinBlk);
 				var nlen = load(hasNums, I32, numsArr, 0, 4, Opt.MHdr);
 				var nInBnd = mf.newBlock();
 				br(hasNums, cmp(hasNums, CULt, idxI, nlen), nInBnd, bail);
@@ -3734,7 +3603,7 @@ class MirJit {
 				jmp(u8Blk, joinBlk);
 
 				var phi = emit(joinBlk, Phi, F64);
-				phi.args = Vector.fromArrayCopy([elA, u32v, i32v, f64v, u8v]);
+				phi.args = Vector.fromArrayCopy([iub.val, elA, u32v, i32v, f64v, u8v]);
 				return {blk: joinBlk, val: phi.id, isRef: false};
 			}
 
@@ -3749,7 +3618,50 @@ class MirJit {
 				return {blk: ok, val: un(ok, Trunc, I32, r)};
 			}
 
-			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock, kind = 0):MBlock {
+			// (arr[i] = v of a JsArray's items, v a reference not a rope (an array keeps a flat string), from blk on: an
+			// element there replaced; a hole there or the one past the end (with room for it) written where it is a plain
+			// array (Shapes.array's, extensible, nothing in its bits) with Array.prototype as it was, as Lib.setIndex
+			// would; else bail. Returns the block after the store)
+			function emitPutItemsMir(blk:MBlock, arrV:Int, idxI:Int, valV:Int, bail:MBlock):MBlock {
+				var plain = mf.newBlock(), shapeOk = mf.newBlock(), hasItems = mf.newBlock(), notRope = mf.newBlock(), chkRope = mf.newBlock();
+				br(blk, cmp(blk, CEq, valV, i64Const(blk, 0)), notRope, chkRope);
+				br(chkRope, cmp(chkRope, CNe, load(chkRope, I32, valV, -8, 2, Opt.MConst), i32Const(chkRope, JitRt.tStrRope)), notRope, bail);
+				br(notRope, cmp(notRope, CEq, load(notRope, I32, arrV, JitRt.offObjBits, 4, Opt.MFieldAt + 6), i32Const(notRope, 0)), plain, bail);
+				var shape = load(plain, I64, arrV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+				br(plain, cmp(plain, CEq, load(plain, I32, shape, JitRt.offShapeId, 4, Opt.MConst), i32Const(plain, JitRt.arrayShapeId)), shapeOk, bail);
+				var items = load(shapeOk, I64, arrV, JitRt.offArrItems, 8, Opt.MHdr);
+				br(shapeOk, cmp(shapeOk, CNe, items, i64Const(shapeOk, 0)), hasItems, bail);
+				var n = load(hasItems, I32, items, 0, 4, Opt.MHdr);
+				var data = load(hasItems, I64, items, 8, 8, Opt.MHdr);
+				var inBnd = mf.newBlock(), past = mf.newBlock(), atEnd = mf.newBlock(), chkHole = mf.newBlock(), put = mf.newBlock();
+				var hole = mf.newBlock(), protoOk = mf.newBlock(), clean = mf.newBlock(), whole = mf.newBlock(), fits = mf.newBlock();
+				var done = mf.newBlock();
+				br(hasItems, cmp(hasItems, CULt, idxI, n), inBnd, past);
+				var at = bin(inBnd, Add, I64, data, bin(inBnd, Shl, I64, un(inBnd, ZExt, I64, idxI), i64Const(inBnd, 3)));
+				var el = load(inBnd, I64, at, 0, 8, Opt.MElem);
+				br(inBnd, cmp(inBnd, CEq, el, i64Const(inBnd, 0)), put, chkHole);
+				br(chkHole, cmp(chkHole, CNe, load(chkHole, I32, el, -8, 2, Opt.MConst), i32Const(chkHole, JitRt.tHole)), put, hole);
+				// (a hole filled, or the end grown: Array.prototype as it was, no element it or Object.prototype holds)
+				br(past, cmp(past, CEq, idxI, n), hole, bail);
+				br(hole, cmp(hole, CEq, load(hole, I64, arrV, JitRt.offObjProto, 8, Opt.MFieldAt + 0), ctxLoad(hole, CTX_ARRAY_PROTO)), protoOk, bail);
+				var epochNow = load(protoOk, I32, load(protoOk, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst), 0, 4, Opt.MCallOnly);
+				var cleanAt = load(protoOk, I64, load(protoOk, I64, pCtx.id, CTX_RT_TABLE, 8, Opt.MConst), JitRt.RT_RUN_CLEAN_ARRAY_EPOCH * 8, 8, Opt.MConst);
+				br(protoOk, cmp(protoOk, CEq, epochNow, load(protoOk, I32, cleanAt, 0, 4, Opt.MCallOnly)), clean, bail);
+				br(clean, cmp(clean, CULt, idxI, n), put, atEnd);
+				// (past the end: no holes past its list's end, its length the list's, and room for one more)
+				br(atEnd, cmp(atEnd, FEq, load(atEnd, F64, arrV, JitRt.offArrLen, 8, Opt.MHdr), un(atEnd, I2F, F64, n)), whole, bail);
+				br(whole, cmp(whole, CULt, n, load(whole, I32, data, -4, 4, Opt.MHdr)), fits, bail);
+				var n1 = bin(fits, Add, I32, n, i32Const(fits, 1));
+				store(fits, items, n1, 0, 4, Opt.MHdr);
+				store(fits, arrV, un(fits, I2F, F64, n1), JitRt.offArrLen, 8, Opt.MHdr);
+				jmp(fits, put);
+				var at2 = bin(put, Add, I64, data, bin(put, Shl, I64, un(put, ZExt, I64, idxI), i64Const(put, 3)));
+				var st = setRef(put, data, at2, 0, valV, Opt.MElem);
+				jmp(st, done);
+				return done;
+			}
+
+			function emitPutArrayElMir(blk:MBlock, arrV:Int, idxF:Int, valF:Int, bail:MBlock, kind = 0, ?full:MBlock):MBlock {
 				var nnBlk = mf.newBlock();
 				br(blk, cmp(blk, CNe, arrV, i64Const(blk, 0)), nnBlk, bail);
 				var ti = load(nnBlk, I32, arrV, -8, 2, Opt.MConst);
@@ -3765,8 +3677,8 @@ class MirJit {
 
 				// JsArray.nums write (guard !NOT_EXTENSIBLE && arrayShapeId)
 				var numsArr = load(jsArrBlk, I64, arrV, JitRt.offArrNums, 8, Opt.MHdr);
-				var hasNums = mf.newBlock();
-				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, bail);
+				var hasNums = mf.newBlock(), itemsBlk = mf.newBlock();
+				br(jsArrBlk, cmp(jsArrBlk, CNe, numsArr, i64Const(jsArrBlk, 0)), hasNums, itemsBlk);
 				var nlen = load(hasNums, I32, numsArr, 0, 4, Opt.MHdr);
 				var nInBnd = mf.newBlock();
 				br(hasNums, cmp(hasNums, CULt, idxI, nlen), nInBnd, bail);
@@ -3774,6 +3686,10 @@ class MirJit {
 				var idx64A = un(nInBnd, ZExt, I64, idxI);
 				store(nInBnd, ndata, valF, 0, 8, Opt.MElem, idx64A, 8);
 				jmp(nInBnd, joinBlk);
+				// (or its items, the number boxed: an array that isn't a number array, every one the plain code makes)
+				// (no room in the young space: a bail that isn't a failed guess, the interpreter allocating it)
+				var bx = boxF64(itemsBlk, valF, full != null ? full : bail);
+				jmp(emitPutItemsMir(bx.blk, arrV, idxI, bx.val, bail), joinBlk);
 
 				// JsTypedArray write (UINT32 / INT32 / FLOAT64 / UINT8)
 				var taBlk = mf.newBlock();
@@ -3831,8 +3747,7 @@ class MirJit {
 
 			// Shared GC-safe mir_call(kind=5) helper: flushes live locals + stack (up to 128 slots),
 			// invokes mir_call(op, liveTotal, p + 1, 5, liveTotal), checks throw, and reloads live refs.
-			// (a body's `via`: the SlotsJit stub and its arguments, stubMirStep's by default)
-			function emitMirStep(stepOp:Int, stepPc:Int, liveTotal:Int, reloadEnd:Int, ?via:Array<Int>):Int {
+			function emitMirStep(stepOp:Int, stepPc:Int, liveTotal:Int, reloadEnd:Int):Int {
 				hasGcCall = true;
 				if (gcOp < 0) gcOp = stepOp;
 				if (inLoop[stepPc]) steps++;
@@ -3865,11 +3780,10 @@ class MirJit {
 				callIns.a = fnPtr;
 				callIns.args = Vector.fromArrayCopy([pCtx.id, i32Const(curB, stepOp), i32Const(curB, liveTotal), i32Const(curB, stepPc + 1), i32Const(curB, 5), i32Const(curB, liveTotal)]);
 				callIns.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
-				if (body) bodyCall(callIns, curB, via ?? [BODY_STEP, 0, stepOp, liveTotal, stepPc + 1, 5], via != null && via[0] & BODY_OBJ != 0 ? readVar(via[2]) : -1);
 				var okStep = mf.newBlock(), throwStep = mf.newBlock();
 				throwStep.cold = true;
 				ret(throwStep, i64Const(throwStep, -2));
-				if (body) jmp(curB, okStep) else br(curB, cmp(curB, CEq, callIns.id, i32Const(curB, 0)), okStep, throwStep);
+				br(curB, cmp(curB, CEq, callIns.id, i32Const(curB, 0)), okStep, throwStep);
 				curB = okStep;
 				var bRefsP2 = ctxLoad(curB, CTX_BAIL_REFS);
 				for (s in 0...reloadEnd) if (curIsRef[s]) {
@@ -4411,7 +4325,7 @@ class MirJit {
 						sp++;
 					case JsOp.get_field:
 						var ci = code[p + 1];
-						if (!loop && !body && unseen(b, ci) && !flipped(b, p)) {
+						if (!loop && unseen(b, ci) && !flipped(b, p)) {
 							// (as get_loc_field's: a read that never ran, a bail)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							var cont = mf.newBlock();
@@ -4419,86 +4333,21 @@ class MirJit {
 							curB = cont;
 							writeVar(lc + sp - 1, undefP, true);
 						} else if (!curIsRef[lc + sp - 1] || (!siteShapes.exists(ci) && !siteDom.exists(ci))) {
-							// (a body's object: SlotsJit's stubGetField, a dictionary's or many shapes' as the slots code reads them)
-							var via = curIsRef[lc + sp - 1] ? [BODY_OBJ | JitRt.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp - 1, next] : null;
 							var outSlot = lc + sp - 1;
 							var wantR = wantRefAfter(next, sp, curIsRef);
-							// (a body's ref read: the site's own shape first, as stubGetField does, a dictionary's too; a
-							// number boxed there, another shape or a getter a bail, or the stub where one flipped it, its
-							// refs merged after)
-							var fastEnd:MBlock = null, fastV = -1, pre:Array<Int> = null, spec = false;
-							if (body && via != null) {
-								pre = [for (s in 0...outSlot) curIsRef[s] ? readVar(s) : -1];
-								var objV = readVar(outSlot);
-								// (a site whose own reads never missed: a miss a bail, flipped to the stub after, so the reads around it
-								// share their loads and guards)
-								spec = !flipped(b, p) && ownSeen(b, ci);
-								var slow = spec ? makeBail(p, sp) : mf.newBlock();
-								var okObj = guardJsObj(curB, objV, slow);
-								var siteP = load(okObj, I64, ctxLoad(okObj, CTX_CONSTS), ci * 8, 8, Opt.MCallOnly);
-								var shOk = mf.newBlock();
-								br(okObj, cmp(okObj, CEq, load(okObj, I64, objV, JitRt.offObjShape, 8, Opt.MFieldAt + 1), load(okObj, I64, siteP, JitRt.offSiteOwnShape, 8, Opt.MCallOnly)), shOk, slow);
-								var sl = load(shOk, I32, siteP, JitRt.offSiteOwnSlot, 4, Opt.MCallOnly);
-								var inl = mf.newBlock(), ovf = mf.newBlock(), got = mf.newBlock();
-								br(shOk, cmp(shOk, CULt, sl, i32Const(shOk, JsObject.INLINE)), inl, ovf);
-								var at = bin(inl, Add, I64, objV, bin(inl, Shl, I64, un(inl, ZExt, I64, sl), i64Const(inl, 3)));
-								var vInl = load(inl, I64, at, JitRt.offObjS0, 8, Opt.MCallOnly);
-								jmp(inl, got);
-								var arr = load(ovf, I64, objV, JitRt.offObjSlots, 8, Opt.MCallOnly);
-								var data = load(ovf, I64, arr, 8, 8, Opt.MHdr);
-								var oi = un(ovf, ZExt, I64, bin(ovf, Sub, I32, sl, i32Const(ovf, JsObject.INLINE)));
-								var vOvf = load(ovf, I64, data, 0, 8, Opt.MCallOnly, false, oi, 8);
-								jmp(ovf, got);
-								var v = emit(got, Phi, I64);
-								v.args = Vector.fromArrayCopy([vInl, vOvf]);
-								fastEnd = mf.newBlock();
-								if (wantR) {
-									var nn = mf.newBlock(), notF = mf.newBlock();
-									br(got, cmp(got, CEq, v.id, i64Const(got, 0)), fastEnd, nn);
-									var ti = load(nn, I32, v.id, -8, 2, Opt.MConst);
-									br(nn, cmp(nn, CEq, ti, i32Const(nn, Types.T_BOXFLOAT)), slow, notF);
-									br(notF, cmp(notF, CEq, ti, i32Const(notF, Types.T_BOXINT)), slow, fastEnd);
-									fastV = v.id;
-								} else {
-									var u = unboxNum(got, v.id, slow);
-									jmp(u.blk, fastEnd);
-									fastV = u.val;
-								}
-								if (spec) {
-									curB = fastEnd;
-									writeVar(outSlot, fastV, wantR);
-								} else curB = slow;
+							var bRefsP2 = emitMirStep(JsOp.get_field, p, lc + sp, lc + sp - 1);
+							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
+							var outOk = mf.newBlock();
+							var bailAfter = makeBail(next, sp - 1, sp);
+							if (wantR) {
+								br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(outSlot, load(curB, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame), true);
+							} else {
+								br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
+								curB = outOk;
+								writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
 							}
-							if (!spec) {
-								var bRefsP2 = emitMirStep(JsOp.get_field, p, lc + sp, lc + sp - 1, via);
-								var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
-								var outOk = mf.newBlock();
-								var bailAfter = makeBail(next, sp - 1, sp);
-								if (wantR) {
-									br(curB, cmp(curB, CEq, outTag, i32Const(curB, 0)), outOk, bailAfter);
-									curB = outOk;
-									writeVar(outSlot, load(curB, I64, bRefsP2, outSlot * 8, 8, Opt.MFrame), true);
-								} else {
-									br(curB, cmp(curB, CNe, outTag, i32Const(curB, 0)), outOk, bailAfter);
-									curB = outOk;
-									writeVar(outSlot, load(curB, F64, pNums.id, outSlot * 8, 8, Opt.MFrame), false);
-								}
-								if (fastEnd != null) {
-									var join = mf.newBlock();
-									jmp(fastEnd, join);
-									var slowVals = [for (s in 0...outSlot + 1) s == outSlot || curIsRef[s] ? readVar(s) : -1];
-									jmp(curB, join);
-									curB = join;
-									for (s in 0...outSlot) if (pre[s] >= 0 && curIsRef[s]) {
-										var ph = emit(join, Phi, I64);
-										ph.args = Vector.fromArrayCopy([pre[s], slowVals[s]]);
-										writeVar(s, ph.id, true);
-									}
-									var ph = emit(join, Phi, wantR ? I64 : F64);
-									ph.args = Vector.fromArrayCopy([fastV, slowVals[outSlot]]);
-									writeVar(outSlot, ph.id, wantR);
-								}
-								}
 						} else {
 							var bail = makeBail(p, sp);
 							var objV = readVar(lc + sp - 1);
@@ -4508,7 +4357,7 @@ class MirJit {
 						}
 					case JsOp.get_field2:
 						var ci = code[p + 1];
-						if ((body || !JitMem.isArm64()) && curIsRef[lc + sp - 1] && !flipped(b, p) && stringMethod(b, ci)) {
+						if (!JitMem.isArm64() && curIsRef[lc + sp - 1] && !flipped(b, p) && stringMethod(b, ci)) {
 							// (a string's method: String.prototype's slot the site found it in, its shape as it was)
 							var bail = makeBail(p, sp);
 							var str = readVar(lc + sp - 1);
@@ -4528,6 +4377,51 @@ class MirJit {
 								load(curB, I64, data, (sl - JsObject.INLINE) * 8, 8, Opt.MElem);
 							}
 							writeVar(lc + sp, v, true);
+							sp++;
+						} else if (sitePolyProto.exists(ci)) {
+							// (the receiver's shape picks the Found record, which says its prototype, the shapes' epoch and the
+							// holder whose slot holds the method)
+							var bail = makeBail(p, sp);
+							var objV = readVar(lc + sp - 1);
+							curB = guardJsObj(curB, objV, bail);
+							var shape = load(curB, I64, objV, JitRt.offObjShape, 8, Opt.MFieldAt + 1);
+							var sid = load(curB, I32, shape, JitRt.offShapeId, 4, Opt.MConst);
+							var epochNow = load(curB, I32, load(curB, I64, pCtx.id, CTX_SHAPES_EPOCH, 8, Opt.MConst), 0, 4, Opt.MCallOnly);
+							var protoNow = load(curB, I64, objV, JitRt.offObjProto, 8, Opt.MFieldAt + 2);
+							var siteV = load(curB, I64, ctxLoad(curB, CTX_CONSTS), ci * 8, 8, Opt.MCallOnly);
+							var fArr = load(curB, I64, siteV, JitRt.offSiteFound, 8, Opt.MCallOnly);
+							var fLen = load(curB, I32, fArr, 0, 4, Opt.MCallOnly);
+							var fData = load(curB, I64, fArr, 8, 8, Opt.MCallOnly);
+							var done = mf.newBlock(), vals:Array<Int> = [];
+							var poly = sitePolyProto.get(ci);
+							for (n in 0...poly.length) {
+								var a = poly[n];
+								var hit = mf.newBlock(), miss = n < poly.length - 1 ? mf.newBlock() : bail;
+								br(curB, cmp(curB, CEq, sid, i32Const(curB, a.sid)), hit, miss);
+								var inB = mf.newBlock(), shapeOk = mf.newBlock(), kindOk = mf.newBlock(), epochOk = mf.newBlock(), protoOk = mf.newBlock(), slotOk = mf.newBlock();
+								br(hit, cmp(hit, CULt, i32Const(hit, a.k), fLen), inB, miss);
+								var fnd = load(inB, I64, fData, a.k * 8, 8, Opt.MCallOnly);
+								br(inB, cmp(inB, CEq, load(inB, I64, fnd, JitRt.offFoundShape, 8, Opt.MCallOnly), shape), shapeOk, miss);
+								br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, fnd, JitRt.offFoundKind, 4, Opt.MCallOnly), i32Const(shapeOk, Sites.Found.PROTO)), kindOk, miss);
+								br(kindOk, cmp(kindOk, CEq, load(kindOk, I32, fnd, JitRt.offFoundEpoch, 4, Opt.MCallOnly), epochNow), epochOk, miss);
+								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, miss);
+								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, miss);
+								var holder = load(slotOk, I64, fnd, JitRt.offFoundHolder, 8, Opt.MCallOnly);
+								var v = if (a.slot < JsObject.INLINE) {
+									load(slotOk, I64, holder, JitRt.offObjS0 + a.slot * 8, 8, Opt.MCallOnly);
+								} else {
+									var arr = load(slotOk, I64, holder, JitRt.offObjSlots, 8, Opt.MCallOnly);
+									var data = load(slotOk, I64, arr, 8, 8, Opt.MHdr);
+									load(slotOk, I64, data, (a.slot - JsObject.INLINE) * 8, 8, Opt.MCallOnly);
+								}
+								vals.push(v);
+								jmp(slotOk, done);
+								curB = miss;
+							}
+							var phiM = emit(done, Phi, I64);
+							phiM.args = Vector.fromArrayCopy(vals);
+							curB = done;
+							writeVar(lc + sp, phiM.id, true);
 							sp++;
 						} else if (siteProto.exists(ci)) {
 							var bail = makeBail(p, sp);
@@ -4593,15 +4487,10 @@ class MirJit {
 							writeVar(lc + sp, r.val, !r.isNum);
 							sp++;
 						} else {
-							// (a body's: stubGetField, a number it finds a bail after)
-							var stub = body && curIsRef[lc + sp - 1];
-							// (a string's method, as the site last found it: stubGetFieldPrim, from the slot it is flushed to)
-							var site:Dynamic = b.consts != null && ci < b.consts.length ? b.consts[ci] : null;
-							var prim = stub && Std.isOfType(site, Sites.Site) && (site : Sites.Site).protoObj == Builtins.StringProto;
-							var bRefsP2 = emitMirStep(JsOp.get_field2, p, lc + sp, lc + sp, prim ? [JitRt.RT_STUB_GET_FIELD_PRIM, 0, lc + sp - 1, ci, lc + sp, next] : stub ? [BODY_OBJ | JitRt.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp, next] : null);
+							var bRefsP2 = emitMirStep(JsOp.get_field2, p, lc + sp, lc + sp);
 							// (its value of the kind its tag says, a bail after it where it is the other: a number's reference
 							// slot holds whatever was there before)
-							var wantR = stub || wantRefAfter(next, sp + 1, curIsRef);
+							var wantR = wantRefAfter(next, sp + 1, curIsRef);
 							takeOut(lc + sp, bRefsP2, wantR, next, sp, sp + 1);
 							sp++;
 						}
@@ -4651,10 +4540,10 @@ class MirJit {
 							}
 							writeVar(lc + sp, v, !isNum);
 						}
-						if ((body || !JitMem.isArm64()) && !isNum && gk == 2 && Lib.same(Run.global().getSlot((b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot), Builtins.globals.get("Number")))
+						if (!JitMem.isArm64() && !isNum && gk == 2 && Lib.same(Run.global().getSlot((b.consts[code[p + 1]] : helder.js.eval.Resolve.GlobalCache).slot), Builtins.globals.get("Number")))
 							slotKey[lc + sp] = "Number";
 						sp++;
-					case JsOp.call_method if ((body || !JitMem.isArm64()) && code[p + 1] == 1 && slotKey[lc + sp - 2] == "charCodeAt" && curIsRef[lc + sp - 3] && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1] && !flipped(b, p) && !wantRefNext(next, sp - 2, curIsRef)):
+					case JsOp.call_method if (!JitMem.isArm64() && code[p + 1] == 1 && slotKey[lc + sp - 2] == "charCodeAt" && curIsRef[lc + sp - 3] && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1] && !flipped(b, p) && !wantRefNext(next, sp - 2, curIsRef)):
 						// (s.charCodeAt(i): the function charCodeAt by its fast number, i an index in a flat string s)
 						var bail = makeBail(p, sp);
 						var fnV = readVar(lc + sp - 2), fnNn = mf.newBlock(), isFn = mf.newBlock(), fastOk = mf.newBlock();
@@ -4682,11 +4571,11 @@ class MirJit {
 						curB = join;
 						sp -= 2;
 						writeVar(lc + sp - 1, un(curB, I2F, F64, phi.id), false);
-					case JsOp.call if ((body || !JitMem.isArm64()) && code[p + 1] == 1 && slotKey[lc + sp - 2] == "Number" && !flipped(b, p) && !wantRefNext(next, sp - 1, curIsRef)):
+					case JsOp.call if (!JitMem.isArm64() && code[p + 1] == 1 && slotKey[lc + sp - 2] == "Number" && !flipped(b, p) && !wantRefNext(next, sp - 1, curIsRef)):
 						// (Number(x) of a number or a boolean, the function the global Number was at the start)
 						var bail = makeBail(p, sp);
 						var fnOk = mf.newBlock();
-						var numberFnV = body ? load(curB, I64, pRoots, SlotsJit.SH_NUMBER * 8, 8, Opt.MCallOnly) : load(curB, I64, pCtx.id, CTX_NUMBER_FN, 8, Opt.MCallOnly);
+						var numberFnV = load(curB, I64, pCtx.id, CTX_NUMBER_FN, 8, Opt.MCallOnly);
 						br(curB, cmp(curB, CEq, readVar(lc + sp - 2), numberFnV), fnOk, bail);
 						curB = fnOk;
 						var x = readVar(lc + sp - 1);
@@ -4704,7 +4593,7 @@ class MirJit {
 						var argcCall = code[p + 1];
 						var inlined = false;
 						// Hardware Math.sqrt / Math.abs intrinsic (1-arg numeric call_method!)
-						if (!body && op == JsOp.call_method && argcCall == 1 && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1]) {
+						if (op == JsOp.call_method && argcCall == 1 && curIsRef[lc + sp - 2] && !curIsRef[lc + sp - 1]) {
 							var fk = slotKey[lc + sp - 2];
 							if (fk == "sqrt" || fk == "abs") {
 								if (gcOp < 0) gcOp = op;
@@ -5098,11 +4987,10 @@ class MirJit {
 							var callee = b.callTargets.get(p);
 							var fnSlot = lc + sp - argcCall - 1;
 							var known = callee != null && callee != Code.POLY_CALLEE && callee != b;
-							// (a leaf's MIR, slots code's or MirTier's; its code kept as long as the process, so a caller holding its
-							// entry calls correct code after the callee dropped it)
-							var calleeMir:Null<MirCompiled> = !known ? null : callee.jitState == 5 ? (cast callee.jitEntry : SlotsJit.SlotsCompiled).mir : callee.jitState == 7 || callee.jitState == -2 ? MirTier.mirOf(callee) : null;
-							// (a body has two contexts: its own and one for a leaf that calls none)
-							if (calleeMir != null && calleeMir.isLeaf && calleeMir.depth < (body ? 0 : MAX_LEAF_DEPTH) && callee.argCount == argcCall
+							// (a leaf's MIR, MirTier's; its code kept as long as the process, so a caller holding its entry calls
+							// correct code after the callee dropped it)
+							var calleeMir:Null<MirCompiled> = !known ? null : callee.jitState == 7 || callee.jitState == -2 ? MirTier.mirOf(callee) : null;
+							if (calleeMir != null && calleeMir.isLeaf && calleeMir.depth < MAX_LEAF_DEPTH && callee.argCount == argcCall
 								&& lc + sp + calleeMir.totalSlots <= 128 && curIsRef[fnSlot]
 								&& (op == JsOp.call || curIsRef[lc + sp - argcCall - 2])) {
 								// Direct MIR->MIR call to a GC-free leaf MirCompiled callee (ZERO Frame, ZERO mir_call!)
@@ -5174,7 +5062,7 @@ class MirJit {
 									var r1 = select(blk, I64, cmp(blk, CEq, st, i64Const(blk, 2)), i64Const(blk, 0), st);
 									return select(blk, I64, cmp(blk, CEq, st, i64Const(blk, 1)), load(blk, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst), r1);
 								}
-								if (next < len && code[next] == JsOp.return_ && !isHeader[next] && !body) {
+								if (next < len && code[next] == JsOp.return_ && !isHeader[next]) {
 									// (returned at once: as the leaf returned it, either kind)
 									var numRet = mf.newBlock(), refRet = mf.newBlock();
 									br(curB, cmp(curB, CEq, st, i64Const(curB, 0)), numRet, refRet);
@@ -5215,27 +5103,24 @@ class MirJit {
 						// (run's call to code MirJit compiled that calls out, called as compiled: entered directly, the arguments
 						// in place, its Frame made only where it calls out or bails (mir_call, mir_dnl_bail); strict, or an
 						// arrow called as a function, for the this it has)
-						var dnlCallee:Null<Code> = DNL && !body && slotRefs && callKind <= 2 && b.callTargets != null ? b.callTargets.get(p) : null;
+						var dnlCallee:Null<Code> = DNL && slotRefs && callKind <= 2 && b.callTargets != null ? b.callTargets.get(p) : null;
 						// (its code read at the call from the slot MirTier publishes it in, whatever function it is: none there,
 						// or no room for it, through Haxe)
 						// (f.call(t, ...): f called with t its this, the arguments after it its own, where the method is Function.prototype.call)
 						var viaCall = callKind == 1 && argcCall >= 1 && slotKey[argStartSlot - 1] == "call" && curIsRef[argStartSlot];
 						var cBase = viaCall ? argStartSlot + 1 : argStartSlot, cArgc = viaCall ? argcCall - 1 : argcCall;
-						var dnlAt = DNL && !body && slotRefs && callKind <= 2 && !JitMem.isArm64() && ensureDnl()
+						var dnlAt = DNL && slotRefs && callKind <= 2 && !JitMem.isArm64() && ensureDnl()
 							&& curIsRef[argStartSlot - 1] && (callKind == 0 || curIsRef[argStartSlot - 2]);
 						// (one of a target that will not have code of its own: as a call through Haxe, for the gate)
 						var dnlKnown = dnlAt && dnlCallee != null && dnlCallee != Code.POLY_CALLEE && (dnlCallee.jitState == 7 || dnlCallee.jitState == 0)
 							&& dnlCallee.argCount >= argcCall && dnlCallee.argCount <= argcCall + (argStartSlot + argcCall + DNL_PAD <= 128 ? DNL_PAD : 0)
 							&& (callKind == 2 ? !dnlCallee.isArrow && !dnlCallee.isClassConstructor && dnlCallee.funcKind == FuncKind.NORMAL
-								: dnlCallee.strict || callKind == 0 && dnlCallee.isArrow);
+								: dnlCallee.strict || callKind == 0 && dnlCallee.isArrow || callKind == 1 && !viaCall || !readsThis(dnlCallee));
 						if (!dnlKnown) {
-						// (a call out through Haxe in the deepest loops, to what will not be a leaf, costs what MirJit saves
-						// there: SlotsJit calls it directly)
-						if (inLoop[p]) loopCalls++;
 						if (op == JsOp.call || op == JsOp.call_method || op == JsOp.call_constructor) outCalls++;
-						// (where no slots code runs, any call out of a loop goes through Haxe as a non-leaf's does there)
+						// (any call out of a loop goes through Haxe as a non-leaf's does there)
 						// (on x86-64 a call outside the loops costs what the interpreter's does, which runs what MirJit rejects)
-						var w = inLoop[p] && (!bodies || b.callTargets != null && SlotsJit.notLeaf(b.callTargets.get(p))) ? 2 : inLoop[p] || JitMem.isArm64() ? 1 : 0;
+						var w = inLoop[p] ? 2 : JitMem.isArm64() ? 1 : 0;
 						var target = b.callTargets != null ? b.callTargets.get(p) : null;
 						if (target != null) bridgedJs += w else bridged += w;
 						// (a callee MirTier has no code for yet, or again: this compiled again when it has)
@@ -5268,36 +5153,6 @@ class MirJit {
 						}
 						store(curB, pCtx.id, i64Const2(curB, maskLo0, maskLo1), CTX_BAIL_MASK_LO, 8, Opt.MFrame);
 						store(curB, pCtx.id, i64Const2(curB, maskHi0, 0), CTX_BAIL_MASK_HI, 8, Opt.MFrame);
-						// (a body's call to the strict function it has called with as many arguments as it takes: the stub
-						// entered past its checks where the function's code is that one's, in this realm)
-						var directJoin:Null<MBlock> = null;
-						var known:Null<Code> = body && callKind <= 1 && b.callTargets != null ? b.callTargets.get(p) : null;
-						var knownSc:Null<SlotsJit.SlotsCompiled> = known != null && known != Code.POLY_CALLEE && known.jitState == 5 ? cast known.jitEntry : null;
-						if (knownSc != null && Mem.getI32(knownSc.info, 28) & 3 == 2 && known.argCount == argcCall && !known.isClassConstructor
-							&& curIsRef[argStartSlot - 1] && (callKind == 0 || curIsRef[argStartSlot - 2])) {
-							var fnV = readVar(argStartSlot - 1);
-							var fast = mf.newBlock(), slow = mf.newBlock(), isFn = mf.newBlock(), hasCode = mf.newBlock();
-							directJoin = mf.newBlock();
-							br(curB, cmp(curB, CNe, fnV, i64Const(curB, 0)), isFn, slow);
-							var tf = load(isFn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(isFn, ZExt, I64, load(isFn, I32, fnV, -8, 2, Opt.MConst)), 1);
-							var cl = mf.newBlock();
-							br(isFn, cmp(isFn, CNe, bin(isFn, And, I32, tf, i32Const(isFn, 4)), i32Const(isFn, 0)), cl, slow); // TF_FN
-							var clV = load(cl, I64, fnV, JitRt.offFnCode, 8, Opt.MConst);
-							br(cl, cmp(cl, CNe, clV, i64Const(cl, 0)), hasCode, slow);
-							var infoV = load(hasCode, I64, load(hasCode, I64, clV, JitRt.offClosureCode, 8, Opt.MConst), JitRt.offCodeJitInfo, 8, Opt.MCallOnly);
-							var info:I64 = knownSc.info.toI64();
-							var sameInfo = cmp(hasCode, CEq, infoV, i64Const2(hasCode, info.toInt(), (info >>> 32).toInt()));
-							var sameRealm = cmp(hasCode, CEq, load(hasCode, I64, clV, JitRt.offClosureRealm, 8, Opt.MConst), load(hasCode, I64, pRoots, 32, 8, Opt.MCallOnly));
-							var notProxy = cmp(hasCode, CEq, bin(hasCode, And, I32, load(hasCode, I32, fnV, JitRt.offObjBits, 4, Opt.MFieldAt + 6), i32Const(hasCode, 1 << JitRt.proxyBit)), i32Const(hasCode, 0));
-							br(hasCode, cmp(hasCode, CNe, bin(hasCode, And, I32, bin(hasCode, And, I32, sameInfo, sameRealm), notProxy), i32Const(hasCode, 0)), fast, slow);
-							var stubAt:I64 = Mem.getPtr(JitRt.rtTable, (callKind == 1 ? JitRt.RT_STUB_BODY_CALL_METHOD : JitRt.RT_STUB_BODY_CALL) * 8).toI64();
-							var fc = emit(fast, Call, Void);
-							fc.a = i64Const2(fast, stubAt.toInt(), (stubAt >>> 32).toInt());
-							fc.args = Vector.fromArrayCopy([i32Const(fast, dstSlot), i32Const(fast, argStartSlot), i32Const(fast, next), i64Const2(fast, info.toInt(), (info >>> 32).toInt()), fnV]);
-							fc.argTys = Vector.fromArrayCopy([MTy.I32, MTy.I32, MTy.I32, MTy.I64, MTy.I64]);
-							jmp(fast, directJoin);
-							curB = slow;
-						}
 						var dnlJoin:Null<MBlock> = null, dnlThrown = -1, dnlOk = -1;
 						if (dnlAt) {
 							dnlThrown = i32Const(curB, -2);
@@ -5333,6 +5188,16 @@ class MirJit {
 							var pad = cBase + cArgc + DNL_PAD <= 128 ? DNL_PAD : 0;
 							var keyV = load(hasSlot, I32, slotV, 28, 4, Opt.MCallOnly);
 							var keyHow = mf.newBlock();
+							if (callKind == 1 && !viaCall) {
+								// (a sloppy one that reads its this, on an object: as given)
+								var objM = mf.newBlock(), recvNn = mf.newBlock();
+								br(hasSlot, cmp(hasSlot, CNe, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, how)), i32Const(hasSlot, 0)), keyHow, objM);
+								br(objM, cmp(objM, CNe, bin(objM, And, I32, keyV, i32Const(objM, DNL_OBJ_METHOD)), i32Const(objM, 0)), recvNn, slow);
+								var recvV = readVar(argStartSlot - 2), recvObj = mf.newBlock();
+								br(recvNn, cmp(recvNn, CNe, recvV, i64Const(recvNn, 0)), recvObj, slow);
+								var rtf = load(recvObj, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(recvObj, ZExt, I64, load(recvObj, I32, recvV, -8, 2, Opt.MConst)), 1);
+								br(recvObj, cmp(recvObj, CNe, bin(recvObj, And, I32, rtf, i32Const(recvObj, JitRt.TF_JSOBJ)), i32Const(recvObj, 0)), keyHow, slow);
+							} else
 							br(hasSlot, cmp(hasSlot, CNe, bin(hasSlot, And, I32, keyV, i32Const(hasSlot, how)), i32Const(hasSlot, 0)), keyHow, slow);
 							var more = bin(keyHow, Sub, I32, bin(keyHow, And, I32, keyV, i32Const(keyHow, 0xffff)), i32Const(keyHow, cArgc));
 							var padV = select(keyHow, I32, cmp(keyHow, CNe, bin(keyHow, And, I32, keyV, i32Const(keyHow, DNL_EXACT)), i32Const(keyHow, 0)), i32Const(keyHow, 0), i32Const(keyHow, pad));
@@ -5497,7 +5362,7 @@ class MirJit {
 						// (a call no function of the script's was seen at: a built-in that runs without a Frame first, through
 						// mir_native, mir_call where it is not one)
 						var natDone:Null<MBlock> = null;
-						if (!body && slotRefs && callKind <= 1 && (b.callTargets == null || !b.callTargets.exists(p))) {
+						if (slotRefs && callKind <= 1 && (b.callTargets == null || !b.callTargets.exists(p))) {
 							natDone = mf.newBlock();
 							var key = slotKey[argStartSlot - 1];
 							var allRefs = callKind == 1 && curIsRef[argStartSlot - 1] && curIsRef[argStartSlot - 2] && [for (i in 0...argcCall) curIsRef[argStartSlot + i]].indexOf(false) < 0;
@@ -5556,12 +5421,6 @@ class MirJit {
 							i32Const(curB, liveTotal)
 						]);
 						callIns.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32, MTy.I32, MTy.I32, MTy.I32, MTy.I32]);
-						if (body) bodyCall(callIns, curB, switch callKind {
-							case 0: [JitRt.RT_STUB_CALL, argcCall, argStartSlot, next];
-							case 1: [JitRt.RT_STUB_CALL_METHOD, argcCall, argStartSlot, next];
-							case 2: [JitRt.RT_STUB_CALL_CTOR, argcCall, argStartSlot, next];
-							case _: [BODY_STEP, 0, argcCall, argStartSlot, next, callKind];
-						});
 						var callRes = callIns.id;
 						if (natDone != null) {
 							// (its preds: natDone's 0, mir_call's)
@@ -5572,10 +5431,6 @@ class MirJit {
 							nPhi.args = Vector.fromArrayCopy([natZero, callIns.id]);
 							curB = natJoin;
 							callRes = nPhi.id;
-						}
-						if (directJoin != null) {
-							jmp(curB, directJoin);
-							curB = directJoin;
 						}
 						var callSt = callRes;
 						if (dnlJoin != null) {
@@ -5589,7 +5444,7 @@ class MirJit {
 						var okCall = mf.newBlock(), throwBlk = mf.newBlock();
 						throwBlk.cold = true;
 						ret(throwBlk, i64Const(throwBlk, -2));
-						if (body) jmp(curB, okCall) else br(curB, cmp(curB, CEq, callSt, i32Const(curB, 0)), okCall, throwBlk);
+						br(curB, cmp(curB, CEq, callSt, i32Const(curB, 0)), okCall, throwBlk);
 						curB = okCall;
 						// Reload all live I64 refs from post-GC bailRefs!
 						var bRefsP2 = ctxLoad(curB, CTX_BAIL_REFS);
@@ -5609,7 +5464,7 @@ class MirJit {
 							// (a result dropped unread: either kind, no guard; at a join, one of the kind the join holds)
 							var asRef = !isHeader[next] || stkRef(next, retSp);
 							writeVar(dstSlot, asRef ? i64Const(curB, 0) : f64Const(curB, 0.0), asRef);
-						} else if (next < len && code[next] == JsOp.return_ && !isHeader[next] && !body) {
+						} else if (next < len && code[next] == JsOp.return_ && !isHeader[next]) {
 							// (a result returned at once: returned as it is, either kind, no guard; return_'s own way)
 							var refRet = mf.newBlock(), numRet = mf.newBlock();
 							br(curB, cmp(curB, CEq, retTag, i32Const(curB, 0)), refRet, numRet);
@@ -5626,7 +5481,7 @@ class MirJit {
 						}
 					case JsOp.get_loc_field | JsOp.get_this_field:
 						var ci = op == JsOp.get_loc_field ? code[p + 2] : code[p + 1];
-						if (!loop && !body && unseen(b, ci) && !flipped(b, p)) {
+						if (!loop && unseen(b, ci) && !flipped(b, p)) {
 							// (a read that never ran, without a loop: a bail where it runs, so the function can stay a leaf;
 							// its leaf dropped after its bails and compiled again with what the read saw)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
@@ -5650,7 +5505,7 @@ class MirJit {
 						}
 					case JsOp.put_field:
 						var ci = code[p + 1];
-						if (!loop && !body && unseen(b, ci) && !flipped(b, p)) {
+						if (!loop && unseen(b, ci) && !flipped(b, p)) {
 							// (as get_loc_field's: a write that never ran, a bail before it)
 							var undefP = load(curB, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
 							var cont = mf.newBlock();
@@ -5683,13 +5538,13 @@ class MirJit {
 								var hit = mf.newBlock(), miss = n < adds.length - 1 ? mf.newBlock() : bl;
 								br(curB, cmp(curB, CEq, sid, i32Const(curB, a.sid)), hit, miss);
 								var inB = mf.newBlock(), shapeOk = mf.newBlock(), kindOk = mf.newBlock(), epochOk = mf.newBlock(), protoOk = mf.newBlock(), slotOk = mf.newBlock();
-								br(hit, cmp(hit, CULt, i32Const(hit, a.k), fLen), inB, bl);
+								br(hit, cmp(hit, CULt, i32Const(hit, a.k), fLen), inB, miss);
 								var fnd = load(inB, I64, fData, a.k * 8, 8, Opt.MCallOnly);
-								br(inB, cmp(inB, CEq, load(inB, I64, fnd, JitRt.offFoundShape, 8, Opt.MCallOnly), shape), shapeOk, bl);
-								br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, fnd, JitRt.offFoundKind, 4, Opt.MCallOnly), i32Const(shapeOk, Sites.Found.ADD)), kindOk, bl);
-								br(kindOk, cmp(kindOk, CEq, load(kindOk, I32, fnd, JitRt.offFoundEpoch, 4, Opt.MCallOnly), epochNow), epochOk, bl);
-								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, bl);
-								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, bl);
+								br(inB, cmp(inB, CEq, load(inB, I64, fnd, JitRt.offFoundShape, 8, Opt.MCallOnly), shape), shapeOk, miss);
+								br(shapeOk, cmp(shapeOk, CEq, load(shapeOk, I32, fnd, JitRt.offFoundKind, 4, Opt.MCallOnly), i32Const(shapeOk, Sites.Found.ADD)), kindOk, miss);
+								br(kindOk, cmp(kindOk, CEq, load(kindOk, I32, fnd, JitRt.offFoundEpoch, 4, Opt.MCallOnly), epochNow), epochOk, miss);
+								br(epochOk, cmp(epochOk, CEq, load(epochOk, I64, fnd, JitRt.offFoundProto, 8, Opt.MCallOnly), protoNow), protoOk, miss);
+								br(protoOk, cmp(protoOk, CEq, load(protoOk, I32, fnd, JitRt.offFoundSlot, 4, Opt.MCallOnly), i32Const(protoOk, a.slot)), slotOk, miss);
 								var nextShape = load(slotOk, I64, fnd, JitRt.offFoundNext, 8, Opt.MCallOnly);
 								var st = setRef(slotOk, objV, objV, JitRt.offObjS0 + a.slot * 8, stored, Opt.MFieldAt + (a.slot & 7));
 								st = setRef(st, objV, objV, JitRt.offObjShape, nextShape, Opt.MFieldAt + 1);
@@ -5699,8 +5554,7 @@ class MirJit {
 							curB = done;
 							sp -= 2;
 						} else if (!curIsRef[lc + sp - 2] || !siteShapes.exists(ci)) {
-							var via = curIsRef[lc + sp - 2] ? [JitRt.RT_STUB_PUT_FIELD, lc + sp - 2, lc + sp - 1, ci, next] : null;
-							emitMirStep(JsOp.put_field, p, lc + sp, lc + sp - 2, via);
+							emitMirStep(JsOp.put_field, p, lc + sp, lc + sp - 2);
 							sp -= 2;
 						} else {
 						var bail = makeBail(p, sp);
@@ -5827,19 +5681,7 @@ class MirJit {
 							jmp(ovfWbOk, putJoin);
 
 							// (without a loop: a full nursery is rare, a bail, so the function stays a leaf)
-							// (a body's: stubPutField boxes it, its refs merged after)
-							if (body) {
-								curB = floatBlk;
-								emitMirStep(JsOp.put_field, p, lc + sp, lc + sp - 2, [JitRt.RT_STUB_PUT_FIELD, objSlot, valSlot, ci, next]);
-								var slowRefs = [for (s in 0...lc + sp - 2) curIsRef[s] ? readVar(s) : -1];
-								jmp(curB, putJoin);
-								curB = putJoin;
-								for (s in 0...lc + sp - 2) if (curIsRef[s]) {
-									var ph = emit(curB, Phi, I64);
-									ph.args = Vector.fromArrayCopy([liveRefIds[s], liveRefIds[s], slowRefs[s]]);
-									writeVar(s, ph.id, true);
-								}
-							} else if (!loop) {
+							if (!loop) {
 								// (the young space full: no guess that failed, not counted)
 								var bl = makeBail(p, sp);
 								jmp(floatBlk, bl == atomicBail(p) ? youngFullBail() : makeBail(p, sp, -1, true));
@@ -5980,15 +5822,32 @@ class MirJit {
 						else if (op == JsOp.get_array_el2) { writeVar(lc + sp - 1, r.val, r.isRef); }
 						else { sp--; writeVar(lc + sp - 1, r.val, r.isRef); }
 					case JsOp.put_array_el:
-						if (curIsRef[lc + sp - 1] || !curIsRef[lc + sp - 3] || curIsRef[lc + sp - 2]) {
+						// (or one whose inline write bailed: an array without number storage (new Array(n)'s holes), through
+						// Haxe the next time, not the same bail until the function is dropped)
+						if (!curIsRef[lc + sp - 3] || curIsRef[lc + sp - 2] || flipped(b, p)) {
 							emitMirStep(JsOp.put_array_el, p, lc + sp, lc + sp - 3);
+							sp -= 3;
+						} else if (curIsRef[lc + sp - 1]) {
+							// (a reference into a plain array's items)
+							var bail = makeBail(p, sp);
+							var arrV = readVar(lc + sp - 3);
+							var idxF = readVar(lc + sp - 2);
+							var valV = readVar(lc + sp - 1);
+							var nn = mf.newBlock(), isArr = mf.newBlock(), exact = mf.newBlock();
+							br(curB, cmp(curB, CNe, arrV, i64Const(curB, 0)), nn, bail);
+							var tf = load(nn, I32, pTypeFlags, 0, 1, Opt.MConst, false, un(nn, ZExt, I64, load(nn, I32, arrV, -8, 2, Opt.MConst)), 1);
+							br(nn, cmp(nn, CNe, bin(nn, And, I32, tf, i32Const(nn, 2)), i32Const(nn, 0)), isArr, bail);
+							var idxI = un(isArr, F2I, I32, idxF);
+							br(isArr, cmp(isArr, FEq, idxF, un(isArr, I2F, F64, idxI)), exact, bail);
+							curB = emitPutItemsMir(exact, arrV, idxI, valV, bail);
 							sp -= 3;
 						} else {
 							var bail = makeBail(p, sp);
 							var arrV = readVar(lc + sp - 3);
 							var idxF = readVar(lc + sp - 2);
 							var valF = readVar(lc + sp - 1);
-							curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail, kindAt(fromLoc(p, sp - 3)));
+							var young = makeBail(p, sp, -1, true);
+							curB = emitPutArrayElMir(curB, arrV, idxF, valF, bail, kindAt(fromLoc(p, sp - 3)), young == atomicBail(p) ? youngFullBail() : young);
 							sp -= 3;
 						}
 					case JsOp.put_array_el_loc_num:
@@ -6111,7 +5970,7 @@ class MirJit {
 						}
 						sp--;
 					case JsOp.object if (allocs):
-						// (made as SlotsJit's stubObject makes one: its header, the realm's Object.prototype and {}'s
+						// (made as the interpreter's object op makes one: its header, the realm's Object.prototype and {}'s
 						// shape, its slots the young space's zeros)
 						var bl = makeBail(p, sp);
 						var full = bl == atomicBail(p) ? youngFullBail() : makeBail(p, sp, -1, true);
@@ -6131,7 +5990,7 @@ class MirJit {
 						writeVar(lc + sp, objV, true);
 						sp++;
 					case JsOp.define_field if (defineAt.exists(p)):
-						// (SlotsJit's stubDefineField: the site's shape before, its slot, the shape after)
+						// (as the interpreter's define_field: the site's shape before, its slot, the shape after)
 						var at = defineAt.get(p);
 						var slot = (b.consts[at] : Sites.Site).ownSlot;
 						var objV = readVar(lc + sp - 2), valSlot = lc + sp - 1, valV = readVar(valSlot);
@@ -6158,7 +6017,7 @@ class MirJit {
 						sp--;
 					// (typeof inline, its string a constant: a number, null, undefined, a boolean, a string, a boxed number, a
 					// function or an object; else (a symbol, a bigint) through Haxe, the refs it may move merged after)
-					case JsOp.typeof_ if (!body && slotRefs):
+					case JsOp.typeof_ if (slotRefs):
 						var top = lc + sp - 1;
 						function str(blk:MBlock, s:String):Int {
 							var a = litAddr(helder.js.Seed.TYPEOF[helder.js.Seed.TYPEOF.indexOf(s)]);
@@ -6222,7 +6081,7 @@ class MirJit {
 						}
 					// (for_in_next inline: the next key and false, of an object that still has the shape it had, or undefined and
 					// true at the end; else (a key gone, a proxy, a dictionary) through Haxe, the refs it may move merged after)
-					case JsOp.for_in_next if (!body && slotRefs && curIsRef[lc + sp - 1] && !flipped(b, -1 - next)):
+					case JsOp.for_in_next if (slotRefs && curIsRef[lc + sp - 1] && !flipped(b, -1 - next)):
 						var top = lc + sp - 1, oldTotal = lc + sp;
 						var pre = [for (s in 0...oldTotal) curIsRef[s] ? readVar(s) : -1];
 						var cleanPre = [for (s in 0...lc + ms) clean[s]];
@@ -6280,8 +6139,7 @@ class MirJit {
 						| JsOp.special_object | JsOp.rest:
 						var eff = helder.js.eval.SlowOps.stackEffect(code, p, op);
 						var oldTotal = lc + sp;
-						var via = op == JsOp.define_field && defineSite.exists(p) ? [JitRt.RT_STUB_DEFINE_FIELD, 0, lc + sp - 2, defineSite.get(p), next] : null;
-						var bRefsP2 = emitMirStep(op, p, oldTotal, 0, via);
+						var bRefsP2 = emitMirStep(op, p, oldTotal, 0);
 						sp += eff;
 						var newTotal = lc + sp;
 						// (for_of_next's value either kind: as its tag says, a bail after it where it is the other)
@@ -6356,7 +6214,7 @@ class MirJit {
 		}
 
 		// (joins that took the other kind of a slot than a block brought them: again, as found)
-		if (fixAt != null) return tries < 12 ? prepare(b, fixAt, body, tries + 1) : rej('${JitTrace.name(b)}:blk_ty');
+		if (fixAt != null) return tries < 12 ? prepare(b, fixAt, tries + 1) : rej('${JitTrace.name(b)}:blk_ty');
 
 		// Pass 3: Resolve all cross-block variable reads using hxmc.Ssa.SsaReader (Braun et al.)!
 		var nb = mf.blocks.length;
@@ -6393,26 +6251,23 @@ class MirJit {
 		hxmc.Ssa.trivialPhis(mf.vals, made);
 
 		var nums = b.numConsts == null ? new Vector<Float>(0) : b.numConsts.copy();
-		// (a function that calls, without a loop: a body where it may be one, its calls as cheap as slots code's)
-		var bodyAt = !body && bodies && !loop;
-		// (where no slots code runs (MirTier), a function without a loop that allocates or leaves an op to Haxe runs
+		// (a function without a loop that allocates or leaves an op to Haxe runs
 		// in run mode as a loop's does, through mir_call; one that calls out where it has WHOLE_WORDS of bytecode a
 		// call: its calls to compiled code direct (DNL), the rest a mir_call each. With 16, parse5 runs 17% faster than
 		// with none (its tokenizer's states compiled, called from _callState's), apps/js/bench and acorn as before)
+		// (not on arm64, as when SlotsJit ran under MirJit there)
 		var whole = !JitMem.isArm64() && (outCalls == 0 || code.length >= WHOLE_WORDS * outCalls);
-		if (hasGcCall && !loop && !body && !whole) return bodyAt ? prepare(b, stkAt, true) : rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
+		if (hasGcCall && !loop && !whole) return rej('${JitTrace.name(b)}:gc ${gcOp >= 0 ? JitTrace.opName(gcOp) : ""}');
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: one that writes, a leaf where its
 		// bails all come before its first write)
-		if (hasSideEffect && !loop && lateBail && !body && !whole) return bodyAt ? prepare(b, stkAt, true) : rej('${JitTrace.name(b)}:fx');
-		// (a call through mir_call costs ~45 ns more than SlotsJit's, and an op MirJit leaves to Haxe (an object,
-		// its fields) in a loop ~25 ns more than SlotsJit's stub: MirJit pays where each has 32 words of the
+		if (hasSideEffect && !loop && lateBail && !whole) return rej('${JitTrace.name(b)}:fx');
+		// (a call through mir_call costs ~45 ns more than a baseline JIT's, and an op MirJit leaves to Haxe (an object,
+		// its fields) in a loop ~25 ns more than a baseline's stub: MirJit pays where each has 32 words of the
 		// function's bytecode around it, apps/js/bench's richards and crypto-sha256)
 		// (where MirTier runs it, a no only for now: compiled whatever they cost once it ran as often again as they cost,
 		// b.mirUngated, the interpreter costing more than they do; acorn 42k instructions a word to 21k)
-		// (a loop's calls as a body's: through SlotsJit's stubs, not mir_call)
-		if (loopCalls > 0 && !body && bodies) return prepare(b, stkAt, true);
 		var callCost = bridged * CALL_WORDS + bridgedJs * JS_CALL_WORDS + steps * STEP_WORDS;
-		if (callCost > code.length && !body && !b.mirUngated) {
+		if (callCost > code.length && !b.mirUngated) {
 			lastExcess = Std.int((callCost + code.length - 1) / code.length);
 			return rej('${JitTrace.name(b)}:calls=${bridged}+${bridgedJs}js+${steps}steps');
 		}
@@ -6420,9 +6275,8 @@ class MirJit {
 		b.mirUnboxAt = unboxAt;
 		// (a leaf: what a compiled caller enters and, where it bails, runs the call again from the interpreter: none that
 		// writes and then may bail)
-		var job = new MirJob(mf, abi, nums, lc, lc + ms, osr < 0 && !body && !hasGcCall && (!hasSideEffect || !loop && !lateBail));
+		var job = new MirJob(mf, abi, nums, lc, lc + ms, osr < 0 && !hasGcCall && (!hasSideEffect || !loop && !lateBail));
 		if (awaits.length > 0) job.awaits = awaits;
-		job.body = body;
 		job.osr = osr;
 		if (osr == OSR_ALL) job.osrPcs = osrPcs;
 		job.depth = callDepth;
@@ -6435,7 +6289,7 @@ class MirJit {
 	//   - status == 1: undefined return
 	//   - status == 2: null return
 	//   - status > 2:  ref return (unboxes boxed numbers!)
-	//   - status == -1: atomic entry bailout (returns false -> SlotsJit runs from pc=0)
+	//   - status == -1: atomic entry bailout (returns false -> the interpreter runs from pc=0)
 	//   - status < -1: @cold mid-function deopt -> restores flushed refs with GC barriers & calls Run.jitResume(f)!
 	//   (entryPc: the loop header the interpreter is at, for code compiled with OSR_ALL)
 	public static function run(comp:MirCompiled, f:Frame, entryPc = 0):Bool {
@@ -6558,25 +6412,6 @@ class MirJit {
 		return true;
 	}
 }
-// A MirJit body's instruction selection: without X19..X28, its refs, nums, tags, numConsts, meta entry and shared
-// roots read from SlotsJit's registers where stubCall leaves them
-class BodyIsel extends hxmc.a64.Isel {
-	static final PINS = [19, 20, 21, 22, -1, 23, 26, 25];
-
-	public function new(abi:hxmc.Abi) {
-		super(abi);
-		gprs = haxe.ds.Vector.fromArrayCopy([9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
-	}
-
-	override function param(i:hxmc.Mir.MIns) {
-		if (i.imm >= 0 && i.imm < PINS.length && PINS[i.imm] >= 0) {
-			vreg[i.id] = PINS[i.imm];
-			return;
-		}
-		super.param(i);
-	}
-}
-
 #else
 class MirJit {
 	public static var enabled = false;
@@ -6599,17 +6434,9 @@ class MirJit {
 	public static var outVal:Dynamic = null;
 	public static inline function compile(b:Code):Dynamic return null;
 	public static inline function run(comp:Dynamic, f:Frame):Bool return false;
-	public static inline function leafCtxPtr():hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function callLeaf(comp:Dynamic, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.I64 return (-1 : hxmc.I64);
-	public static inline function leafCtx(comp:Dynamic, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
-	public static inline function leafAt(comp:Dynamic, ctx:hxmc.unsafe.Ptr, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr):hxmc.I64 return (-1 : hxmc.I64);
 	public static inline function noteBail(comp:Dynamic, b:Code, st:hxmc.I64, argsAt = -1):Void {}
 	public static inline var YOUNG_FULL:hxmc.I64 = -(((1 : hxmc.I64) << 40) + ((1 : hxmc.I64) << 30));
-	public static inline function entryPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
-	public static inline function numConstsPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
-	public static inline function isLeafComp(comp:Dynamic):Bool return false;
-	public static inline function isBodyComp(comp:Dynamic):Bool return false;
-	public static var bodies = false;
 	public static var async = false;
 	public static var finished(default, null) = 0;
 	public static var installed(default, null) = 0;

@@ -18,7 +18,7 @@ Sources:
 - V8 per function comes from node 24.24.0 under callgrind, with
   `--perf-basic-prof` and sync compiles, mapped as `collect.mjs` maps it.
 - The V8 reverse benchmark gives V8's flag sensitivity.
-- Tier shares, `--no-slots-jit` and compile cost per word are in `TIERS.md`.
+- Tier shares and compile cost per word are in `TIERS.md`.
 
 ## Totals (measured)
 
@@ -46,7 +46,7 @@ compile (about 2,600 a cell, measured by difference).
 | allocation (constructors, hx_arr/box, TLAB refill, hxmc_zero) | 1,749 | 934 |
 | built-ins | 1,551 | 347 |
 | inline caches (Shape_slotOf, Sites) | 1,408 | 133 |
-| SlotsJit's step helpers | 528 | 145 |
+| the step helpers (`SlowOps`, then in `SlotsJit.hx`) | 528 | 145 |
 | gc | 56 | 5 |
 | interpreter | 16 | 101 |
 
@@ -356,5 +356,6 @@ noise.
 
 ## Tiers
 
-Tier shares, SlotsJit and tier1 are in `TIERS.md`. In these steady states the
-interpreter is 16 and 101 Ir a unit, and SlotsJit's helpers are 528 and 145.
+Tier shares, and the retired SlotsJit and tier1, are in `TIERS.md`. In these
+steady states the interpreter is 16 and 101 Ir a unit, and the step helpers
+(`SlowOps`, then in `SlotsJit.hx`) are 528 and 145.
