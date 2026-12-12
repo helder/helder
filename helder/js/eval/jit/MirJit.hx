@@ -642,7 +642,7 @@ class MirJit {
 					bailoutCount++;
 					midBailoutCount++;
 					comp.bails++;
-					if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp.bails);
+					if (JitTrace.on()) JitTrace.bail(b, "mir", pc, enc & AFTER != 0 ? "after" : "guard", comp.bails);
 					flip(comp, f, b, pc, sp, enc & AFTER != 0);
 				}
 				f.pc = pc;
@@ -915,7 +915,7 @@ class MirJit {
 		}
 		if (!young) {
 			midBailoutCount++;
-			if (JitTrace.on()) JitTrace.bail(b, "mir", pc, "guard", comp != null ? comp.bails : 0);
+			if (JitTrace.on()) JitTrace.bail(b, "mir", pc, enc & AFTER != 0 ? "after" : "guard", comp != null ? comp.bails : 0);
 			if (comp != null) flip(comp, f, b, pc, sp, enc & AFTER != 0);
 			if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
 		}
@@ -2022,6 +2022,15 @@ class MirJit {
 		function kindAt(s:Int):Int
 			return s >= 0 && s < lc && taKindOf[s] > 0 ? taKindOf[s] : 0;
 
+		// (a value that came to a join as the other kind than its compile read it, an op's result there (-1 - pc): the join
+		// a reference, its numbers boxed)
+		if (tries == 0 && b.mirFlips != null) for (x in b.mirFlips) if (x < 0 && x > LOCAL_REF) {
+			var pc = -1 - x;
+			if (pc >= len || !isHeader[pc] || spAt[pc] < 1) continue;
+			if (stkAt == null) stkAt = new Map();
+			if (!stkAt.exists(pc * 128 + spAt[pc] - 1)) stkAt.set(pc * 128 + spAt[pc] - 1, STK_BOX);
+		}
+
 		// Per-block forward type inference for locals (a stack slot reset at each join)
 		var curStk = new Vector<Int>(ms + 4);
 		var changed = true;
@@ -2220,6 +2229,11 @@ class MirJit {
 					true;
 			};
 		}
+
+		// (an op's result as a reference, as what comes next takes it, the other where a bail found it the other: a join's
+		// as the join holds it, which such a bail made a reference)
+		function wantRefAfter(nextPc:Int, spAfter:Int, curIsRefVec:Vector<Bool>):Bool
+			return nextPc < len && isHeader[nextPc] && spAfter >= 1 ? stkRef(nextPc, spAfter - 1) : wantRefNext(nextPc, spAfter, curIsRefVec) != flipped(b, -1 - nextPc);
 
 		// Build MFunc: fn(refs:I64, nums:I64, tags:I64, numConsts:I64, ctx:I64) -> I64
 		var mf = new MFunc("js_mir_" + compiledCount);
@@ -3472,7 +3486,7 @@ class MirJit {
 							var bRefsP2 = emitMirStep(JsOp.add, p, lc + sp, lc + sp - 2);
 							sp--;
 							var outSlot = lc + sp - 1;
-							var wantR = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
+							var wantR = wantRefAfter(next, sp, curIsRef);
 							var outTag = load(curB, I32, pTags.id, outSlot, 1, Opt.MFrame);
 							var outOk = mf.newBlock();
 							var bailAfter = makeBail(next, sp - 1, sp);
@@ -3741,7 +3755,7 @@ class MirJit {
 							// (a body's object: SlotsJit's stubGetField, a dictionary's or many shapes' as the slots code reads them)
 							var via = curIsRef[lc + sp - 1] ? [BODY_OBJ | JitRt.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp - 1, next] : null;
 							var outSlot = lc + sp - 1;
-							var wantR = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
+							var wantR = wantRefAfter(next, sp, curIsRef);
 							// (a body's ref read: the site's own shape first, as stubGetField does, a dictionary's too; a
 							// number boxed there, another shape or a getter a bail, or the stub where one flipped it, its
 							// refs merged after)
@@ -3920,7 +3934,7 @@ class MirJit {
 							var bRefsP2 = emitMirStep(JsOp.get_field2, p, lc + sp, lc + sp, prim ? [JitRt.RT_STUB_GET_FIELD_PRIM, 0, lc + sp - 1, ci, lc + sp, next] : stub ? [BODY_OBJ | JitRt.RT_STUB_GET_FIELD, 0, lc + sp - 1, ci, lc + sp, next] : null);
 							// (its value of the kind its tag says, a bail after it where it is the other: a number's reference
 							// slot holds whatever was there before)
-							var wantR = stub || wantRefNext(next, sp + 1, curIsRef) != flipped(b, -1 - next);
+							var wantR = stub || wantRefAfter(next, sp + 1, curIsRef);
 							var outOk = mf.newBlock(), outTag = load(curB, I32, pTags.id, lc + sp, 1, Opt.MFrame), at = (lc + sp) * 8;
 							br(curB, cmp(curB, wantR ? CEq : CNe, outTag, i32Const(curB, 0)), outOk, makeBail(next, sp, sp + 1));
 							curB = outOk;
@@ -4506,7 +4520,7 @@ class MirJit {
 									terminated = true;
 								} else {
 									// (the other kind: put where a call's result goes, a bail after the call, which teaches it)
-									var wantRetRef = wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
+									var wantRetRef = wantRefAfter(next, sp, curIsRef);
 									var okRet = mf.newBlock(), other = mf.newBlock();
 									other.cold = true;
 									var isNum = cmp(curB, CEq, st, i64Const(curB, 0));
@@ -4766,9 +4780,10 @@ class MirJit {
 						var retSp = dstSlot - lc;
 						sp = retSp + 1;
 						var retTag = load(curB, I32, pTags.id, dstSlot, 1, Opt.MFrame);
-						if (next < len && code[next] == JsOp.drop && !isHeader[next]) {
-							// (a result dropped unread: either kind, no guard)
-							writeVar(dstSlot, i64Const(curB, 0), true);
+						if (next < len && code[next] == JsOp.drop) {
+							// (a result dropped unread: either kind, no guard; at a join, one of the kind the join holds)
+							var asRef = !isHeader[next] || stkRef(next, retSp);
+							writeVar(dstSlot, asRef ? i64Const(curB, 0) : f64Const(curB, 0.0), asRef);
 						} else if (next < len && code[next] == JsOp.return_ && !isHeader[next] && !body) {
 							// (a result returned at once: returned as it is, either kind, no guard; return_'s own way)
 							var refRet = mf.newBlock(), numRet = mf.newBlock();
@@ -4779,7 +4794,7 @@ class MirJit {
 							ret(numRet, i64Const(numRet, 0));
 							terminated = true;
 						} else {
-						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefNext(next, sp, curIsRef) != flipped(b, -1 - next);
+						var wantRetRef = (callKind == 2 || callKind == 3 || callKind == 4) ? true : wantRefAfter(next, sp, curIsRef);
 						var retOk = mf.newBlock();
 						// On tag mismatch after call, resume cleanly at `next` (result is ALREADY in Slots[dstSlot]!)
 						var bailAfter = makeBail(next, retSp, retSp + 1);
@@ -4808,7 +4823,7 @@ class MirJit {
 						} else if (!siteShapes.exists(ci) && !siteDom.exists(ci)) {
 							var liveTotal = lc + sp;
 							var bRefsP2 = emitMirStep(op, p, liveTotal, liveTotal);
-							var wantR = wantRefNext(next, sp + 1, curIsRef) != flipped(b, -1 - next);
+							var wantR = wantRefAfter(next, sp + 1, curIsRef);
 							var outTag = load(curB, I32, pTags.id, liveTotal, 1, Opt.MFrame);
 							var outOk = mf.newBlock();
 							var bailAfter = makeBail(next, sp, sp + 1);
@@ -5545,7 +5560,7 @@ class MirJit {
 				bailoutCount++;
 				midBailoutCount++;
 				comp.bails++;
-				if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", pc, "guard", comp.bails);
+				if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", pc, enc & AFTER != 0 ? "after" : "guard", comp.bails);
 			}
 			if (pc == 0 && comp.osr < 0) return false;
 			var maskLo = Mem.getI64(ctx, CTX_BAIL_MASK_LO);
