@@ -377,6 +377,8 @@ class MirJit {
 	static var movedGc = -1;
 
 	static function refreshCtx(ctx:Ptr, f:Frame):Void {
+		// (first: its lookup of Math can allocate, and so collect, which would move what is written below)
+		if (Mem.getI32(symGcCount, 0) != movedGc) ctxMoved();
 		var gc = Mem.getI32(symGcCount, 0);
 		// (a run context's own: a leaf's and a body's are shared by the functions they run)
 		if (Mem.getI32(ctx, CTX_GC) != gc || ctxDepth(ctx) < 0) {
@@ -386,13 +388,11 @@ class MirJit {
 			Mem.setI32(ctx, CTX_GC, gc);
 		}
 		realmCtx(ctx);
-		if (gc != movedGc) ctxMoved();
 	}
 
 	// The values a collection moves written in every context (run, leaf, body: a direct call's takes its caller's
 	// young space only)
 	static function ctxMoved():Void {
-		var gc = Mem.getI32(symGcCount, 0);
 		if (!mathLookedUp) {
 			var g = Run.currentGlobal();
 			if (g != null) {
@@ -404,7 +404,9 @@ class MirJit {
 				}
 			}
 		}
-		// (Math looked up only once there is a global: until then, every entry)
+		// (Math looked up only once there is a global: until then, every entry; the count read after, as the lookup
+		// can collect)
+		var gc = Mem.getI32(symGcCount, 0);
 		if (mathLookedUp) movedGc = gc;
 		var ys = Mem.getPtr(symYoungStart, 0);
 		var ye = Mem.getPtr(symYoungEnd, 0);
