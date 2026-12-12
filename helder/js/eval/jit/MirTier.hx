@@ -90,7 +90,7 @@ class MirTier {
 		// (the young space full where it allocated: the call made as before, the next taking the next)
 		if (st == MirJit.YOUNG_FULL) return -1;
 		m.bails++;
-		MirJit.noteBail(m, b, st);
+		MirJit.noteBail(m, b, st, at);
 		if (m.bails >= MAX_BAILS || m.flipped) {
 			// (a short one's code counted again by run, compiled again for its compiled callers)
 			if (!t.entered) b.jitState = 7;

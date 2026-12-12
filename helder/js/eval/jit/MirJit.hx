@@ -771,7 +771,7 @@ class MirJit {
 				if (status != YOUNG_FULL) {
 					bailoutCount++;
 					comp.bails++;
-					noteBail(comp, b, status);
+					noteBail(comp, b, status, f.base);
 					if (JitTrace.on()) JitTrace.bail(b, "mir", atomicPc(b, status), "entry", comp.bails);
 				}
 				Run.jitResetLocals(f);
@@ -1072,7 +1072,7 @@ class MirJit {
 		if (!young) bailoutCount++;
 		if (comp != null && !young) comp.bails++;
 		if (status == (-1 : I64) || status <= -ATOMIC || pc == 0) {
-			noteBail(comp, b, status);
+			noteBail(comp, b, status, f.base);
 			if (JitTrace.on()) JitTrace.bail(b, "mir", status <= -ATOMIC ? (-(status + ATOMIC)).toInt() : -1, "entry", comp != null ? comp.bails : 0);
 			if (sc != null && comp != null) SlotsJit.dropMir(b, sc, comp);
 			return (-1 : I64);
@@ -1426,10 +1426,15 @@ class MirJit {
 		return pc < b.code.length ? pc : -1;
 	}
 
-	public static function noteBail(comp:Null<MirCompiled>, b:Code, st:I64):Void {
+	public static function noteBail(comp:Null<MirCompiled>, b:Code, st:I64, argsAt = -1):Void {
 		if (st > -ATOMIC) return;
 		var pc = (-st - ATOMIC).toInt();
 		var past = b.code.length + 2 * b.argCount;
+		// (an argument taken for a number passed a ref, argsAt the call's arguments' slot: every one passed a ref taken for
+		// one at once, not one a compile)
+		var len = b.code.length;
+		if (argsAt >= 0 && pc >= len && pc < len + b.argCount)
+			for (i in 0...b.argCount) if (!Slots.tags[argsAt + i] && !helder.js.Kind.number(Slots.refs[argsAt + i])) learn(comp, b, len + i);
 		if (pc >= past && pc < past + b.code.length) {
 			flipAfter(comp, b, pc - past);
 			return;
@@ -1443,7 +1448,6 @@ class MirJit {
 		if (pc < 0 || pc >= past) return;
 		// (a number passed for an argument already taken for a ref the other way: its flip as any, whose next compile
 		// keeps it a ref and boxes a number passed)
-		var len = b.code.length;
 		if (pc < len) switch b.code[pc] {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
 			case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
@@ -2402,13 +2406,7 @@ class MirJit {
 				p = next;
 			}
 		}
-		// (an argument nothing the code compiles takes a kind for (one only code left out reads): a ref, as passed, a number
-		// boxed, no guard at entry to bail at)
-		var anyArg = new Vector<Bool>(lc);
-		for (i in 0...lc) if (locTy[i] == TY_UNK) {
-			anyArg[i] = i < b.argCount;
-			locTy[i] = anyArg[i] ? TY_REF : TY_NUM;
-		}
+		for (i in 0...lc) if (locTy[i] == TY_UNK) locTy[i] = TY_NUM;
 		function wantRefArrayEl(nextPc:Int, spAfter:Int):Bool {
 			if (nextPc >= len) return false;
 			switch code[nextPc] {
@@ -2772,7 +2770,7 @@ class MirJit {
 			else for (i in 0...argc) {
 				var tag = load(cur, I32, pTags.id, i, 1, Opt.MConst);
 				var isRef = locTy[i] == TY_REF;
-				entryVals[i] = isRef && (anyArg[i] || flipped(b, len + argc + i)) ? refOrBoxed(tag, i, mf.newBlock()) : guarded(tag, i, mf.newBlock(), isRef ? len + argc + i : len + i);
+				entryVals[i] = isRef && flipped(b, len + argc + i) ? refOrBoxed(tag, i, mf.newBlock()) : guarded(tag, i, mf.newBlock(), isRef ? len + argc + i : len + i);
 			}
 			for (i in 0...lc) if (entryVals[i] < 0) entryVals[i] = locTy[i] == TY_REF ? zeroP : zeroF;
 			for (i in 0...ms) {
@@ -6010,7 +6008,7 @@ class MirJit {
 		if (status == (-1 : I64) || status <= -ATOMIC) {
 			bailoutCount++;
 			comp.bails++;
-			noteBail(comp, f.c.code, status);
+			noteBail(comp, f.c.code, status, f.base);
 			if (JitTrace.on()) JitTrace.bail(f.c.code, "mir", atomicPc(f.c.code, status), "entry", comp.bails);
 			return false;
 		}
@@ -6108,7 +6106,7 @@ class MirJit {
 	public static inline function callLeaf(comp:Dynamic, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.I64 return (-1 : hxmc.I64);
 	public static inline function leafCtx(comp:Dynamic, self:Dynamic, ccRefs:Dynamic, consts:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function leafAt(comp:Dynamic, ctx:hxmc.unsafe.Ptr, refs:hxmc.unsafe.Ptr, nums:hxmc.unsafe.Ptr, tags:hxmc.unsafe.Ptr):hxmc.I64 return (-1 : hxmc.I64);
-	public static inline function noteBail(comp:Dynamic, b:Code, st:hxmc.I64):Void {}
+	public static inline function noteBail(comp:Dynamic, b:Code, st:hxmc.I64, argsAt = -1):Void {}
 	public static inline var YOUNG_FULL:hxmc.I64 = -(((1 : hxmc.I64) << 40) + ((1 : hxmc.I64) << 30));
 	public static inline function entryPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
 	public static inline function numConstsPtr(comp:Dynamic):hxmc.unsafe.Ptr return hxmc.unsafe.Ptr.nil();
