@@ -977,7 +977,7 @@ class MirJit {
 		if (JitStats.detail) {
 			var callee:Dynamic = kind <= 2 ? Slots.refs[base + argStart - 1] : null;
 			JitStats.count("mir_call", kind <= 2 ? (Std.isOfType(callee, JsFunction) ? callLabel(callee) : "call ?")
-				: kind == 5 ? JitTrace.opName(f.c.code.code[pc - 1]) + ((argc == JsOp.put_field || argc == JsOp.get_field) && Std.isOfType(f.c.code.consts[f.c.code.code[pc]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc]] : Sites.Site).key : argc == JsOp.get_loc_field && Std.isOfType(f.c.code.consts[f.c.code.code[pc + 1]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc + 1]] : Sites.Site).key + " in " + JitTrace.name(f.c.code) : "") : 'kind $kind');
+				: kind == 5 ? JitTrace.opName(f.c.code.code[pc - 1]) + ((argc == JsOp.put_field || argc == JsOp.get_field) && Std.isOfType(f.c.code.consts[f.c.code.code[pc]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc]] : Sites.Site).key : argc == JsOp.get_loc_field && Std.isOfType(f.c.code.consts[f.c.code.code[pc + 1]], Sites.Site) ? " " + (f.c.code.consts[f.c.code.code[pc + 1]] : Sites.Site).key + " in " + JitTrace.name(f.c.code) : " in " + JitTrace.name(f.c.code)) : 'kind $kind');
 		}
 		if (kind <= 1 && Run.jitCallFrameless(argc, base + argStart, kind == 1)) {}
 		else if (kind == 2) Run.jitSlotsCallCtor(f, argc, base + argStart, pc)
@@ -6015,6 +6015,61 @@ class MirJit {
 							// (the slots the frame held as they are before: the fast way flushed none)
 							for (s in 0...lc + ms) clean[s] = cleanPre[s] && s != top;
 						}
+					// (for_in_next inline: the next key and false, of an object that still has the shape it had, or undefined and
+					// true at the end; else (a key gone, a proxy, a dictionary) through Haxe, the refs it may move merged after)
+					case JsOp.for_in_next if (!body && slotRefs && curIsRef[lc + sp - 1] && !flipped(b, -1 - next)):
+						var top = lc + sp - 1, oldTotal = lc + sp;
+						var pre = [for (s in 0...oldTotal) curIsRef[s] ? readVar(s) : -1];
+						var cleanPre = [for (s in 0...lc + ms) clean[s]];
+						var e = pre[top];
+						var keys = load(curB, I64, e, JitRt.offForInKeys, 8, Opt.MHdr);
+						var i = load(curB, I32, e, JitRt.offForInI, 4, Opt.MHdr);
+						var more = mf.newBlock(), end = mf.newBlock(), same = mf.newBlock(), got = mf.newBlock(), slow = mf.newBlock();
+						var fastJoin = mf.newBlock();
+						br(curB, cmp(curB, CLt, i, load(curB, I32, keys, 0, 4, Opt.MHdr)), more, end);
+						var shape = load(more, I64, e, JitRt.offForInShape, 8, Opt.MHdr);
+						var hasShape = mf.newBlock();
+						br(more, cmp(more, CNe, shape, i64Const(more, 0)), hasShape, slow);
+						var obj = load(hasShape, I64, e, JitRt.offForInObj, 8, Opt.MHdr);
+						br(hasShape, cmp(hasShape, CEq, load(hasShape, I64, obj, JitRt.offObjShape, 8, Opt.MFieldAt + 1), shape), same, slow);
+						var key = load(same, I64, load(same, I64, keys, 8, 8, Opt.MHdr), 0, 8, Opt.MElem, false, un(same, ZExt, I64, i), 8);
+						br(same, cmp(same, CNe, key, i64Const(same, 0)), got, slow);
+						store(got, e, bin(got, Add, I32, i, i32Const(got, 1)), JitRt.offForInI, 4, Opt.MHdr);
+						var gotDone = load(got, I64, pCtx.id, CTX_BOOL_FALSE, 8, Opt.MConst);
+						jmp(got, fastJoin);
+						var endKey = load(end, I64, pCtx.id, CTX_UNDEF, 8, Opt.MConst);
+						var endDone = load(end, I64, pCtx.id, CTX_BOOL_TRUE, 8, Opt.MConst);
+						jmp(end, fastJoin);
+						var fastKey = emit(fastJoin, Phi, I64), fastDone = emit(fastJoin, Phi, I64);
+						fastKey.args = Vector.fromArrayCopy([key, endKey]);
+						fastDone.args = Vector.fromArrayCopy([gotDone, endDone]);
+						curB = slow;
+						var bRefsP2 = emitMirStep(op, p, oldTotal, oldTotal);
+						var slowVals = [for (s in 0...oldTotal) curIsRef[s] ? readVar(s) : -1];
+						var keyOk = mf.newBlock();
+						br(curB, cmp(curB, CEq, load(curB, I32, pTags.id, oldTotal, 1, Opt.MFrame), i32Const(curB, 0)), keyOk, makeBail(next, sp, sp + 2));
+						curB = keyOk;
+						var slowKey = load(curB, I64, bRefsP2, oldTotal * 8, 8, Opt.MFrame);
+						var slowDone = load(curB, I64, bRefsP2, (oldTotal + 1) * 8, 8, Opt.MFrame);
+						var join = mf.newBlock();
+						jmp(fastJoin, join);
+						jmp(curB, join);
+						curB = join;
+						for (s in 0...oldTotal) if (pre[s] >= 0 && slowVals[s] >= 0) {
+							var ph = emit(join, Phi, I64);
+							ph.args = Vector.fromArrayCopy([pre[s], slowVals[s]]);
+							var k = slotKey[s];
+							writeVar(s, ph.id, true);
+							slotKey[s] = k;
+						}
+						var kPh = emit(join, Phi, I64), dPh = emit(join, Phi, I64);
+						kPh.args = Vector.fromArrayCopy([fastKey.id, slowKey]);
+						dPh.args = Vector.fromArrayCopy([fastDone.id, slowDone]);
+						sp += 2;
+						writeVar(oldTotal, kPh.id, true);
+						writeVar(oldTotal + 1, dPh.id, true);
+						// (the slots the frame held as they are before: the fast way flushed none)
+						for (s in 0...lc + ms) clean[s] = cleanPre[s] && s < oldTotal;
 					case JsOp.fclosure | JsOp.object | JsOp.define_field | JsOp.put_var | JsOp.put_var_init | JsOp.to_string | JsOp.new_cell | JsOp.new_cell_uninit | JsOp.close_loc | JsOp.set_name | JsOp.copy_data_properties
 						| JsOp.for_of_start | JsOp.for_of_next | JsOp.iterator_close | JsOp.typeof_ | JsOp.for_in_start | JsOp.for_in_next | JsOp.in_
 						| JsOp.special_object | JsOp.rest:
