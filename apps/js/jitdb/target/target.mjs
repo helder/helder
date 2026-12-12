@@ -187,7 +187,8 @@ function measure(engine, name, files, work) {
     const js = path.join(DIR, `${name}.${n}.mjs`)
     let r
     if (files.exe[engine]) r = valgrind(base, files.exe[engine], [files.input, String(n)])
-    else if (engine == 'helder') r = valgrind(base, ENGINES.helder.bin, [js], {RT_GC_THREADS: '1'})
+    // (its compiles waited for, as V8's: on the worker, where one lands moved the count by a third between runs)
+    else if (engine == 'helder') r = valgrind(base, ENGINES.helder.bin, [js], {RT_GC_THREADS: '1', HELDER_MIR_ASYNC: '0'})
     else r = valgrind(base, V8_NODE, [...V8_FLAGS[engine], js])
     const line = r.stdout.trim().split('\n').pop()
     res[n] = {ir: mainIr(base, r.pid), line}
