@@ -146,7 +146,6 @@ private class JitGcCallbackFixture {
 // arguments or overflows.
 function tests() {
 	describe("JS Baseline JIT", () -> {
-		Jit.enableTier1A = true;
 		test("differential: arithmetic, loops, pow, switch, control flow, NaN, -0, Infinity, bitwise, and deopt match interpreter", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;
@@ -444,16 +443,13 @@ function tests() {
 
 			try {
 				var interpRes = runSuite(false);
-				// (Tier 1A's, or MirJit's where it runs alone (x86-64))
-				var beforeTier1A = Jit.compiledCount, beforeCompiled = Jit.compiledCount + MirJit.compiledCount;
+				var beforeCompiled = MirJit.compiledCount + SlotsJit.compiledCount;
 				var jitRes = runSuite(true);
 				MirTier.landAll();
 				equals(jitRes, interpRes);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
-					equals(Jit.compiledCount + MirJit.compiledCount > beforeCompiled, true);
-					// (Tier 1A's int32 guesses: overflow/NaN bitwise must have triggered clean deopt; MirJit's are doubles)
-					if (Jit.compiledCount > beforeTier1A) equals(Jit.bailoutCount > 0, true);
+					equals(MirJit.compiledCount + SlotsJit.compiledCount > beforeCompiled, true);
 				}
 				#end
 			} catch (e:Dynamic) {
@@ -464,69 +460,6 @@ function tests() {
 			Jit.enabled = prevEnabled;
 			Jit.threshold = prevThreshold;
 			equals(true, true);
-		});
-
-		test("stack permutations (nip, nip1, dup1, dup2, rot3l, rot3r) & tryRunArgs", () -> {
-			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
-			if (!JitMem.isAvailable()) return;
-			var prevEnabled = Jit.enabled;
-			var prevThreshold = Jit.threshold;
-			try {
-				Jit.enabled = true;
-				Jit.threshold = 1;
-
-				function makeCode(argCount:Int, numConsts:Array<Float>, bc:Array<Int>):Code {
-					var c = new Code();
-					c.argCount = argCount;
-					c.localCount = argCount;
-					c.maxStack = 16;
-					c.numConsts = Vector.fromArrayCopy(numConsts);
-					c.code = Vector.fromArrayCopy(bc);
-					return c;
-				}
-
-				// nip: [a, b] -> [b] => returns b (20)
-				var cNip = makeCode(2, [], [Op.get_loc, 0, Op.get_loc, 1, Op.nip, Op.return_]);
-				equals(Jit.tryRunArgs(cNip, [10.0, 20.0]), true);
-				equals(Jit.outUndef, false);
-				equals(Jit.outNum, 20.0);
-
-				// nip1: [a, b, c] -> [b, c] -> sub => b - c (20 - 7 = 13)
-				var cNip1 = makeCode(3, [], [Op.get_loc, 0, Op.get_loc, 1, Op.get_loc, 2, Op.nip1, Op.sub, Op.return_]);
-				equals(Jit.tryRunArgs(cNip1, [100.0, 20.0, 7.0]), true);
-				equals(Jit.outNum, 13.0);
-
-				// dup1: [a, b] -> [a, a, b] -> sub -> add => a + (a - b) = 10 + (10 - 3) = 17
-				var cDup1 = makeCode(2, [], [Op.get_loc, 0, Op.get_loc, 1, Op.dup1, Op.sub, Op.add, Op.return_]);
-				equals(Jit.tryRunArgs(cDup1, [10.0, 3.0]), true);
-				equals(Jit.outNum, 17.0);
-
-				// dup2: [a, b] -> [a, b, a, b] -> sub -> mul -> add => a + b * (a - b) = 10 + 3 * 7 = 31
-				var cDup2 = makeCode(2, [], [Op.get_loc, 0, Op.get_loc, 1, Op.dup2, Op.sub, Op.mul, Op.add, Op.return_]);
-				equals(Jit.tryRunArgs(cDup2, [10.0, 3.0]), true);
-				equals(Jit.outNum, 31.0);
-
-				// rot3l: [x, a, b] -> [a, b, x] -> sub -> mul => a * (b - x) = 5 * (9 - 2) = 35
-				var cRot3l = makeCode(3, [], [Op.get_loc, 0, Op.get_loc, 1, Op.get_loc, 2, Op.rot3l, Op.sub, Op.mul, Op.return_]);
-				equals(Jit.tryRunArgs(cRot3l, [2.0, 5.0, 9.0]), true);
-				equals(Jit.outNum, 35.0);
-
-				// rot3r: [a, b, x] -> [x, a, b] -> sub -> mul => x * (a - b) = 9 * (2 - 5) = -27
-				var cRot3r = makeCode(3, [], [Op.get_loc, 0, Op.get_loc, 1, Op.get_loc, 2, Op.rot3r, Op.sub, Op.mul, Op.return_]);
-				equals(Jit.tryRunArgs(cRot3r, [2.0, 5.0, 9.0]), true);
-				equals(Jit.outNum, -27.0);
-
-				// tryRunArgs must reject non-numeric args cleanly and bail on missing required arg
-				equals(Jit.tryRunArgs(cNip, ["str", 20.0]), false);
-				equals(Jit.tryRunArgs(cNip, [10.0]), false);
-			} catch (e:Dynamic) {
-				Jit.enabled = prevEnabled;
-				Jit.threshold = prevThreshold;
-				throw e;
-			}
-			Jit.enabled = prevEnabled;
-			Jit.threshold = prevThreshold;
-			#end
 		});
 
 		test("GC-safe @:hxmc.callback via JitCallSafe survives forced NativeGc.collect", () -> {
@@ -642,7 +575,7 @@ function tests() {
 				equals(pJ[2], "5133");
 				equals(pJ[4], pI[4]);
 				equals(pJ[6], pI[6]);
-				Sys.println('  [JIT bench] hotSum(5M): interp=${pI[1]}ms, jit=${pJ[1]}ms | primes(50k): interp=${pI[3]}ms, jit=${pJ[3]}ms | mandelbrot(160x160): interp=${pI[5]}ms, jit=${pJ[5]}ms | gcd(100k): interp=${pI[7]}ms, jit=${pJ[7]}ms (avail=${JitMem.isAvailable()}, compiled=${Jit.compiledCount}, bytes=${JitMem.bytesUsed})');
+				Sys.println('  [JIT bench] hotSum(5M): interp=${pI[1]}ms, jit=${pJ[1]}ms | primes(50k): interp=${pI[3]}ms, jit=${pJ[3]}ms | mandelbrot(160x160): interp=${pI[5]}ms, jit=${pJ[5]}ms | gcd(100k): interp=${pI[7]}ms, jit=${pJ[7]}ms (avail=${JitMem.isAvailable()}, compiled=${MirJit.compiledCount}, bytes=${JitMem.bytesUsed})');
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
 				Jit.threshold = prevThreshold;
@@ -653,7 +586,7 @@ function tests() {
 			equals(true, true);
 		});
 
-		test("Tier 1A Phase 5: direct native self-recursion (fib) & helper call loops with callee-rebind guard", () -> {
+		test("direct self-recursion (fib) and helper call loops, a callee rebound between calls", () -> {
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
 			try {
@@ -731,7 +664,7 @@ function tests() {
 			equals(true, true);
 		});
 
-		test("OSR Tier 1A: single-invocation numeric loops, nested loops, break/continue, clean deopt, try/catch, and bailout rollback", () -> {
+		test("OSR: single-invocation numeric loops, nested loops, break/continue, clean deopt, try/catch, and bailout rollback", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
@@ -830,11 +763,15 @@ function tests() {
 				"));
 			}
 
+			// (MirTier's OSR code compiled at once, not on the worker: these single calls end before it would land)
+			var prevAsync = MirJit.async;
 			try {
 				var interpRes = runOsr1A(false);
 				var beforeComp = Jit.osrCompiledCount;
 				var beforeEntries = Jit.osrEntryCount;
+				MirJit.async = false;
 				var jitRes = runOsr1A(true);
+				MirJit.async = prevAsync;
 				equals(jitRes, interpRes);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 				if (JitMem.isAvailable()) {
@@ -843,6 +780,7 @@ function tests() {
 				}
 				#end
 			} catch (e:Dynamic) {
+				MirJit.async = prevAsync;
 				Jit.enabled = prevEnabled;
 				Jit.threshold = prevThreshold;
 				Jit.osrThreshold = prevOsrThreshold;
@@ -911,7 +849,7 @@ function tests() {
 			Jit.osrThreshold = prevOsrThreshold;
 		});
 
-		test("Tier 1A numeric closure upvalues & OSR TypedArray loops match interpreter", () -> {
+		test("numeric closure upvalues and OSR TypedArray loops match the interpreter", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
@@ -975,7 +913,6 @@ function tests() {
 				Jit.enabled = false;
 				var expected = Std.string(Eval.script(script));
 
-				var beforeComp = Jit.compiledCount;
 				var beforeOsr = Jit.osrCompiledCount;
 				Jit.enabled = true;
 				Jit.threshold = 8;
@@ -985,7 +922,6 @@ function tests() {
 				equals(actual, expected);
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				if (JitMem.isAvailable() && JitMem.isArm64()) {
-					equals(Jit.compiledCount > beforeComp, true);
 					equals(Jit.osrCompiledCount > beforeOsr, true);
 				}
 				#end
@@ -2044,19 +1980,17 @@ function tests() {
 // (the script's answer, and that of the interpreter alone; compiled after a few calls)
 private function slotsParity(script:String):Void {
 	Eval.install();
-	var was = [Jit.threshold, SlotsJit.threshold, Jit.osrThreshold], tier1A = Jit.enableTier1A, enabled = Jit.enabled;
+	var was = [Jit.threshold, SlotsJit.threshold, Jit.osrThreshold], enabled = Jit.enabled;
 	function reset() {
 		Jit.threshold = was[0];
 		SlotsJit.threshold = was[1];
 		Jit.osrThreshold = was[2];
-		Jit.enableTier1A = tier1A;
 		Jit.enabled = enabled;
 	}
 	try {
 		Jit.enabled = false;
 		var expected = Std.string(Eval.script(script));
 		Jit.enabled = true;
-		Jit.enableTier1A = false;
 		Jit.threshold = 2;
 		SlotsJit.threshold = 4;
 		Jit.osrThreshold = 8;

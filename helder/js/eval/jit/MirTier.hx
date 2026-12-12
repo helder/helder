@@ -240,6 +240,7 @@ class MirTier {
 		}
 		o.mir = MirJit.compile(o.code, o.pc);
 		if (o.mir == null) o.dead = true;
+		else Jit.osrCompiledCount++;
 	}
 
 	// (MirJit's one queue of finished jobs: SlotsJit's to SlotsJit)
@@ -253,6 +254,7 @@ class MirTier {
 			o.pending = false;
 			o.mir = m;
 			if (m == null) o.dead = true;
+			else Jit.osrCompiledCount++;
 			return;
 		}
 		var job:MirTierJob = owner;

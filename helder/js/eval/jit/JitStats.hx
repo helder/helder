@@ -119,9 +119,9 @@ class JitStats {
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		out.push('tiers: slots ${SlotsJit.compiledCount} compiled (${SlotsJit.specializedCount} specialized, ${SlotsJit.polyIcCount} poly ICs), '
 			+ 'mir ${MirJit.compiledCount} compiled (${MirJit.inlinedCount} inlined, ${MirJit.runCount} runs), '
-			+ 'tier1 ${Jit.compiledCount} compiled, osr ${Jit.osrCompiledCount} compiled / ${Jit.osrEntryCount} entries');
+			+ 'osr ${Jit.osrCompiledCount} compiled / ${Jit.osrEntryCount} entries');
 		out.push('bailouts: mir entry ${MirJit.bailoutCount - MirJit.midBailoutCount}, mid ${MirJit.midBailoutCount}, '
-			+ 'leaf ${SlotsJit.mirLeafBails()}; osr ${Jit.osrBailoutCount}; tier1 ${Jit.bailoutCount}');
+			+ 'leaf ${SlotsJit.mirLeafBails()}');
 		out.push('calls in compiled code: ${SlotsJit.calls(0)} to SlotsJit, ${SlotsJit.calls(1)} to MirJit leaves; '
 			+ 'Frames made for ${SlotsJit.calls(2) + framesMade} of them when a helper needed one (${SlotsJit.calls(3)} times, '
 			+ '$framesMade by sj_frame)');

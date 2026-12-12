@@ -136,7 +136,7 @@ class JitTrace {
 		return p != null && (p == "*" || p == name(b));
 	}
 
-	// a tier change: `to` the tier entered ("slots", "mir", "osr", "tier1a"), with `extra` JSON fields
+	// a tier change: `to` the tier entered ("slots", "mir", "osr"), with `extra` JSON fields
 	public static function tierUp(b:Code, to:String, extra = "") {
 		count(compiles, to, 1);
 		if (!tier) return;
@@ -299,7 +299,6 @@ class JitTrace {
 		#end
 		return switch b.jitState {
 			case 5: "slots";
-			case 1: "tier1a";
 			case _: "interp";
 		}
 	}
@@ -315,8 +314,7 @@ class JitTrace {
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		s += ',"slots":{"compiled":${SlotsJit.compiledCount},"specialized":${SlotsJit.specializedCount},"polyIcs":${SlotsJit.polyIcCount}}';
 		s += ',"mir":{"compiled":${MirJit.compiledCount},"inlined":${MirJit.inlinedCount},"runs":${MirJit.runCount},"bails":${MirJit.bailoutCount},"midBails":${MirJit.midBailoutCount},"leafBails":${SlotsJit.mirLeafBails()},"bytes":${MirJit.totalBytes}}';
-		s += ',"osr":{"compiled":${Jit.osrCompiledCount},"entries":${Jit.osrEntryCount},"bails":${Jit.osrBailoutCount}}';
-		s += ',"tier1a":{"compiled":${Jit.compiledCount},"bails":${Jit.bailoutCount}}';
+		s += ',"osr":{"compiled":${Jit.osrCompiledCount},"entries":${Jit.osrEntryCount}}';
 		#end
 		return s;
 	}

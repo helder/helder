@@ -808,7 +808,7 @@ class Run {
 		var b = c.code;
 		if (b.code == null) Resolve.ensureCompiled(b);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (b.jitState == 0 || b.jitState == 4 || b.jitState == 6) helder.js.eval.jit.Jit.tryCompile(b);
+		if (b.jitState == 0 || b.jitState == 6) helder.js.eval.jit.Jit.tryCompile(b);
 		#end
 		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs || top + size(b) > Slots.end) {
 			var args = [a0, a1, a2, a3];
@@ -824,9 +824,6 @@ class Run {
 		if (given > 2) storeVal(S, N, T, base + 2, a2);
 		if (given > 3) storeVal(S, N, T, base + 3, a3);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (b.jitState == 1 && helder.js.eval.jit.Jit.tryRun(b, N, T, base, argc, c.refs)) {
-			return helder.js.eval.jit.Jit.outUndef ? Lib.undef() : (helder.js.eval.jit.Jit.outNum : Dynamic);
-		}
 		// (its value at base, past the caller's)
 		if (ranLeaf(b, c, self, base, argc, base)) return T[base] ? (N[base] : Dynamic) : S[base];
 		#end
@@ -1015,7 +1012,7 @@ class Run {
 		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
 		if (b.funcKind == FuncKind.NORMAL) {
 			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (b.jitState == 0 || b.jitState == 4 || b.jitState == 6) helder.js.eval.jit.Jit.tryCompile(b);
+			if (b.jitState == 0 || b.jitState == 6) helder.js.eval.jit.Jit.tryCompile(b);
 			#end
 			if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 			var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
@@ -1052,9 +1049,7 @@ class Run {
 		if (top + size(b) > Slots.end) return room(size(b), () -> invoke(fn, self, from, fromN, fromT, at, argc, target));
 		var constructing = !Lib.same(target, u);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (!constructing && b.jitState >= 0 && b.jitState != 2 && b.jitState != 5 && b.jitState != 7 && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc, c.refs)) {
-			return helder.js.eval.jit.Jit.outUndef ? u : (helder.js.eval.jit.Jit.outNum : Dynamic);
-		}
+		if (!constructing && (b.jitState == 0 || b.jitState == 6)) helder.js.eval.jit.Jit.hit(b);
 		#end
 		self = receiver(b, self, target, constructing);
 		var base = top, S = Slots.refs, N = Slots.nums, T = Slots.tags;
@@ -2101,17 +2096,7 @@ class Run {
 							recordCallee(b, pc - 2, cb);
 							#end
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && cb.jitState != 5 && cb.jitState != 7 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
-								if (helder.js.eval.jit.Jit.outUndef) {
-									tags[argStart - 1] = false;
-									stack[argStart - 1] = u;
-								} else {
-									tags[argStart - 1] = true;
-									nums[argStart - 1] = helder.js.eval.jit.Jit.outNum;
-								}
-								sp = argStart;
-								continue;
-							}
+							if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.hit(cb);
 							if (ranLeaf(cb, cc, cb.strict || cb.isArrow ? u : global(), argStart, n, argStart - 1)) {
 								sp = argStart;
 								continue;
@@ -2175,17 +2160,7 @@ class Run {
 							recordCallee(b, pc - 2, cb);
 							#end
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && cb.jitState != 5 && cb.jitState != 7 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
-								if (helder.js.eval.jit.Jit.outUndef) {
-									tags[argStart - 2] = false;
-									stack[argStart - 2] = u;
-								} else {
-									tags[argStart - 2] = true;
-									nums[argStart - 2] = helder.js.eval.jit.Jit.outNum;
-								}
-								sp = argStart - 1;
-								continue;
-							}
+							if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.hit(cb);
 							#end
 							f.pc = pc;
 							f.sp = argStart - 2;
@@ -4667,16 +4642,7 @@ class Run {
 				recordCallee(f.c.code, pc - 2, cb);
 				#end
 				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-				if (cb.jitState >= 0 && cb.jitState != 2 && cb.jitState != 5 && cb.jitState != 7 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, argc, cc.refs)) {
-					if (helder.js.eval.jit.Jit.outUndef) {
-						tags[dst] = false;
-						stack[dst] = u;
-					} else {
-						tags[dst] = true;
-						nums[dst] = helder.js.eval.jit.Jit.outNum;
-					}
-					return;
-				}
+				if (cb.jitState == 0 || cb.jitState == 6) helder.js.eval.jit.Jit.hit(cb);
 				#end
 				var rawSelf:Dynamic = hasBoundSelf ? boundSelfVal : (isMethod ? boxAt(stack, nums, tags, argStart - 2) : u);
 				var cself:Dynamic = hasBoundSelf || isMethod ? thisOf(cb, rawSelf) : (cb.strict || cb.isArrow ? u : global());
