@@ -41,12 +41,12 @@ export function nativeKind(engine, obj, fn) {
     if (/JSC::(Heap|SlotVisitor|MarkedBlock|MarkedSpace|BlockDirectory|IsoCellSet|PreciseAllocation)|bmalloc|libpas|pas_/.test(fn)) return 'gc'
     return 'runtime'
   }
-  // helder-js (built with symbols): the interpreter (Run), the code the JITs call (SlotsJit's helpers, MirJit's
+  // helder-js (built with symbols): the interpreter (Run), the code the JIT calls (SlowOps' helpers, MirJit's
   // runtime), the collector (hxmc's rt.Gc), the compilers (MirJit's lowering, hxmc's back end)
   if (/^F_helder_js_eval_Run_/.test(fn)) return 'interp'
   if (/^F_hxmc_rt_Gc_|^F_hxmc_rt_Young|^hxmc_gc/.test(fn)) return 'gc'
   if (/^F_hxmc_(Opt|Regalloc|IselBase|x64|a64|MFunc|LFunc|Cfg|SsaReader|Scratch|MIns|Buf|CallConv|Abi|SysV)_/.test(fn)
-    || /^F_helder_js_eval_jit_(MirJit|SlotsJit)_(compile|prepare|lower|emit|install|submit)/.test(fn)) return 'compile'
+    || /^F_helder_js_eval_jit_MirJit_(compile|prepare|lower|emit|install|submit)/.test(fn)) return 'compile'
   if (/^F_helder_js_eval_jit_/.test(fn)) return 'jit-helper'
   return 'runtime'
 }
@@ -128,18 +128,18 @@ function readJscDisassembly(text) {
   return out
 }
 
-// helder-js's --print-code=* code events: "machine@addr" (MirJit), "slots@addr" (SlotsJit)
+// helder-js's --print-code=* code events: "machine@addr" (MirJit)
 function readHelderCode(stderr, file) {
   const out = []
   const base = path.basename(file)
   for (const line of stderr.split('\n')) {
     if (!line.startsWith('{"ev":"code"')) continue
     const e = JSON.parse(line)
-    const m = e.what.match(/^(machine|slots)@(\d+)$/)
+    const m = e.what.match(/^(machine)@(\d+)$/)
     if (!m) continue
     const loc = e.loc.match(/^(.*):(\d+):(\d+)$/)
     out.push({start: BigInt(m[2]), size: e.text.length / 2, name: `${e.fn} ${e.loc}`,
-      tier: m[1] == 'machine' ? 'mir' : 'slots', key: loc && loc[1] == base ? `${loc[2]}:${loc[3]}` : null})
+      tier: 'mir', key: loc && loc[1] == base ? `${loc[2]}:${loc[3]}` : null})
   }
   return out
 }

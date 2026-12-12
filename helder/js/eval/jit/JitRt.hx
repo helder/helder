@@ -104,7 +104,7 @@ class JitRt {
 	public static inline var RT_MIR_LEAF_BAILS = 56;
 	public static inline var RT_STUB_FRAME = 57;
 	public static inline var RT_H_FRAME = 58;
-	// (JitStats': calls made in compiled code, to SlotsJit and to MirJit leaves; counted only where it is on)
+	// (JitStats': calls made in compiled code; counted only where it is on)
 	public static inline var RT_STATS = 59;
 	public static inline var RT_H_MISC_NF = 60;
 	public static inline var RT_STUB_TYPEOF = 61;
@@ -241,7 +241,6 @@ class JitRt {
 	public static final offFnBoundSelf:Int = Struct.fieldOffset((null : JsFunction), "boundSelf");
 	public static final offFnBoundArgs:Int = Struct.fieldOffset((null : JsFunction), "boundArgs");
 	public static final offFnName:Int = Struct.fieldOffset((null : JsFunction), "name");
-	public static final offCodeJitFn:Int = Struct.fieldOffset((null : Code), "jitFn");
 
 	public static final offClosureCode:Int = Struct.fieldOffset((null : Run.Closure), "code");
 	public static final offClosureRefs:Int = Struct.fieldOffset((null : Run.Closure), "refs");
@@ -252,7 +251,6 @@ class JitRt {
 	public static final offCodeMirId:Int = small(Struct.fieldOffset((null : Code), "mirId"));
 	public static final offCodeDnlSlot:Int = small(Struct.fieldOffset((null : Code), "dnlSlot"));
 
-	public static final offCodeJitInfo:Int = Struct.fieldOffset((null : Code), "jitInfo");
 	public static final offFrameFn:Int = Struct.fieldOffset((null : Frame), "fn");
 	public static final offFrameC:Int = Struct.fieldOffset((null : Frame), "c");
 	public static final offFrameSelf:Int = Struct.fieldOffset((null : Frame), "self");

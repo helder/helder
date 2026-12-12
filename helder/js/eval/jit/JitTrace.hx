@@ -136,22 +136,11 @@ class JitTrace {
 		return p != null && (p == "*" || p == name(b));
 	}
 
-	// a tier change: `to` the tier entered ("slots", "mir", "osr", "tier1a"), with `extra` JSON fields
+	// a tier change: `to` the tier entered ("mir"), with `extra` JSON fields
 	public static function tierUp(b:Code, to:String, extra = "") {
 		count(compiles, to, 1);
 		if (!tier) return;
 		line('{"ev":"tier","t":${num(now() - t0)},${fnFields(b)},"to":${q(to)},"calls":${b.jitHits},"loopIters":${b.osrHits}${extra == "" ? "" : "," + extra}}');
-	}
-
-	// SlotsJit's code for b: `reused` a template another function made (only b's constants made anew)
-	public static function slots(b:Code, reused:Bool, ms:Float) {
-		countF(compileMs, "slots", ms);
-		tierUp(b, "slots", '"reused":$reused,"ms":${num(ms)}');
-	}
-
-	// OSR into SlotsJit's code at a loop's pc
-	public static function osr(b:Code, pc:Int) {
-		tierUp(b, "osr", '"pc":$pc');
 	}
 
 	static final MIR_PHASES = ["prepare", "opt", "isel", "regalloc", "emit", "install"];
@@ -294,12 +283,8 @@ class JitTrace {
 	}
 
 	public static function tierOf(b:Code):String {
-		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (b.jitState == 5 && SlotsJit.hasMir(b)) return "mir";
-		#end
 		return switch b.jitState {
-			case 5: "slots";
-			case 1: "tier1a";
+			case 7 | -2 if (MirTier.mirOf(b) != null): "mir";
 			case _: "interp";
 		}
 	}
@@ -313,10 +298,8 @@ class JitTrace {
 	public static function summary():String {
 		var s = '"ms":${num(now() - t0)},"compiles":${obj(compiles)},"compileMs":${objF(compileMs)},"phaseMs":${objF(phaseMs)},"deopts":${obj(deopts)},"rejects":${obj(rejects)}';
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		s += ',"slots":{"compiled":${SlotsJit.compiledCount},"specialized":${SlotsJit.specializedCount},"polyIcs":${SlotsJit.polyIcCount}}';
-		s += ',"mir":{"compiled":${MirJit.compiledCount},"inlined":${MirJit.inlinedCount},"runs":${MirJit.runCount},"bails":${MirJit.bailoutCount},"midBails":${MirJit.midBailoutCount},"leafBails":${SlotsJit.mirLeafBails()},"bytes":${MirJit.totalBytes}}';
-		s += ',"osr":{"compiled":${Jit.osrCompiledCount},"entries":${Jit.osrEntryCount},"bails":${Jit.osrBailoutCount}}';
-		s += ',"tier1a":{"compiled":${Jit.compiledCount},"bails":${Jit.bailoutCount}}';
+		s += ',"mir":{"compiled":${MirJit.compiledCount},"inlined":${MirJit.inlinedCount},"runs":${MirJit.runCount},"bails":${MirJit.bailoutCount},"midBails":${MirJit.midBailoutCount},"bytes":${MirJit.totalBytes}}';
+		s += ',"osr":{"compiled":${Jit.osrCompiledCount},"entries":${Jit.osrEntryCount}}';
 		#end
 		return s;
 	}

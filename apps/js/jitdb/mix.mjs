@@ -173,9 +173,7 @@ const BUCKETS = [
   ['diagnostics', /JitTrace|_toString|haxe_Json|Printer|_dump|Mir_print|Disasm/],
   ['compiler', /^F_hxmc_(Regalloc|Opt|x64_|IselBase|Cfg|MIns|MFunc|MBlock|LIns|LFunc|SsaReader|Scratch|Emit|Asm|Obj|Lower|Target|Mir|Peephole|Dom|Loop|Sched|Abi|RegSet|Section)|^F_helder_js_eval_jit_(MirJit_(prepare|lower|compile|build|emit|install|submit|land|poll|learn|flip|noteBail|numGone|wantRef)|Liveness|MirBuild|MirTier_(compile|land|drop|retire))|^F_hxmc_ds_|IntMap|ObjectMap_(set|get|exists)|BitSet/],
   ['js-frontend', /^F_helder_js_eval_(Parser|Lexer|Compiler|Coalesce|Emitter|Scope|Eval_compile|Bytecode|Peephole|Hoist)/],
-  ['SlotsJit', /^F_helder_js_eval_jit_SlotsJit_/],
-  ['tier1', /^F_helder_js_eval_jit_Jit_(?!tryOsr)/],
-  ['interpreter', /^F_helder_js_eval_Run_(execLoop|exec|call|room|ranSlots|finishOsrReturn|truthAt|slowCmp|seenBranch)$|^F_helder_js_eval_Slots_with|^F_helder_js_eval_Run_call__lambda/],
+  ['interpreter', /^F_helder_js_eval_Run_(execLoop|exec|call|room|ranMir|finishOsrReturn|truthAt|slowCmp|seenBranch)$|^F_helder_js_eval_Slots_with|^F_helder_js_eval_Run_call__lambda/],
   ['bridges', /^mir_|^F_helder_js_eval_jit_(MirJit_|MirTier_|JitCall_|JitRt_|JitStats_)|^F_helder_js_eval_Run_(jit|runLeaf|arguments)|^F_helder_js_eval_jit_Jit_tryOsr/],
   ['inline caches', /^F_helder_js_(Shape_|Shapes_|Sites_|Found_|MapIndex_|Objects_bareChain|JsObject_(add|getOwn|slot|findSlot))/],
   ['allocation', /^hxmc_new\$|^hxmc_alloc|^hxmc_zero|^F_hxmc_rt_Gc_(tlab|alloc|nursery|grow|reserve)|^F_hxmc_rt_Boxes_|^hx_arr_new|^hx_narray_new|^hx_box_|^F_hxmc_rt_Arr_grow|^hx_apush_slow|memset/],
@@ -251,7 +249,7 @@ function measure(rounds) {
     if (b === 'strings') add(`string\t${stringKind(name)}`, n)
   }
   add('bucket\tMirJit code', keys.get('mir') ?? 0)
-  add('bucket\tother JIT code (SlotsJit, tier1, stubs)', total - nativeSelf - (keys.get('mir') ?? 0))
+  add('bucket\tother JIT code', total - nativeSelf - (keys.get('mir') ?? 0))
   for (const [name, c] of into) {
     if (/'\d+$/.test(name)) continue
     add(`incl\t${name}`, c.ir)

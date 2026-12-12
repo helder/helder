@@ -1,7 +1,7 @@
 # helder-js
 
-A script or module run on helder's JS engine (`helder/js`: the interpreter,
-SlotsJit and MirJit), with ECMAScript's globals and the Minimum Common Web
+A script or module run on helder's JS engine (`helder/js`: the interpreter
+and MirJit), with ECMAScript's globals and the Minimum Common Web
 API's (WinterCG) that helder has, and none of node's. It is the lab for the
 engine's speed: what it prints compares with node's, and its diagnostics
 follow V8's flags.
@@ -18,10 +18,10 @@ follow V8's flags.
 | helder-js | node | |
 | --- | --- | --- |
 | `--max-tier=0` (`--jitless`) | `--jitless` | the interpreter |
-| `--max-tier=1` | `--max-opt=1` | SlotsJit / Sparkplug |
 | `--max-tier=2` | `--max-opt=2`, full | MirJit / Maglev, TurboFan |
 
-`--no-slots-jit`, `--no-mir-jit` and `--no-osr` turn one off; `--mir-sync`
+There is no baseline tier: `--max-tier=1` is the interpreter, as 0 is.
+`--no-mir-jit` and `--no-osr` turn one off; `--mir-sync`
 compiles MirJit's code on the main thread instead of the worker.
 
 ## Diagnostics
