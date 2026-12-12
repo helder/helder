@@ -101,3 +101,38 @@ var sp = new Array(10);
 for (var r = 0; r < 300; r++) put(sp, 7, o1);
 console.log("proto setter", seen, sp[7], 7 in sp);
 delete Array.prototype[7];
+
+// an element read first of numbers then of objects, its local taken for a number before: settles on references
+function OC() { this.elms = new Array(); }
+OC.prototype.remove = function (elm) {
+  var index = 0, skipped = 0;
+  for (var i = 0; i < this.elms.length; i++) {
+    var value = this.elms[i];
+    if (value != elm) { this.elms[index] = value; index++; } else { skipped++; }
+  }
+  for (var i = 0; i < skipped; i++) this.elms.pop();
+};
+var oct = 0;
+for (var r = 0; r < 3000; r++) {
+  var c = new OC(), objs = [];
+  for (var k = 0; k < 6; k++) { var o = r < 50 ? k * 1.5 : {k: k}; objs.push(o); c.elms.push(o); }
+  c.remove(objs[r % 6]);
+  oct += c.elms.length + (r < 50 ? c.elms[0] : c.elms[0].k);
+}
+console.log("settled", oct);
+
+// reads of holes and past the end (undefined), an array filled from its last element down, ToInt32 of NaN, the
+// infinities and numbers past 2^62
+function digits(n) { var a = new Array(); for (var i = n - 1; i >= 0; --i) a[i] = (i * 7919) & 0x3ff; return a; }
+function sumTo(a, n) { var s = 0; for (var i = 0; i < n; i++) { var v = a[i]; s = (s + (v | 0) + (v === undefined ? 1000 : 0)) | 0; } return s; }
+var dd = 0;
+for (var r = 0; r < 400; r++) { var da = digits(80 + (r & 7)); if (r & 1) da[5] = undefined; dd = (dd + sumTo(da, 90)) | 0; }
+var hole3 = [1, , 3];
+console.log("holes", dd, sumTo(hole3, 5), Object.keys(digits(100)).length);
+var wide = [0, 2.7, -2.7, 2147483648, 4294967301, 1e10, 2 ** 53 + 2, 2 ** 62 + 2 ** 40, -(2 ** 62) - 4096, 2 ** 63, 2 ** 80 + 2 ** 30, 2 ** 84, 1e300, Infinity, -Infinity, NaN];
+function ints(a) { var s = 0; for (var i = 0; i < a.length; i++) { var x = a[i]; s = (s + (x | 0) + (x >> 3) + (x >>> 1) + (x << 2) + (~x)) | 0; } return s; }
+var it = 0;
+for (var r = 0; r < 2000; r++) it = (it + ints(wide)) | 0;
+var i32 = new Int32Array(wide.length);
+for (var r = 0; r < 300; r++) for (var i = 0; i < wide.length; i++) i32[i] = wide[i];
+console.log("toint32", it, Array.from(i32).join());
