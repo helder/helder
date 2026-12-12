@@ -21,6 +21,27 @@ class Liveness {
 		return bits[pc * words + (s >> 5)] & (1 << (s & 31)) != 0;
 
 	// null where the function has an op it does not know: every local is then live
+	// (the pcs any path from 0 reaches, by the jumps this knows: 0 each, -1 the rest; for a compile that left some out)
+	public static function reachAll(code:Vector<Int>, len:Int):Vector<Int> {
+		var r = new Vector<Int>(len), wl = [0];
+		for (i in 0...len) r[i] = -1;
+		while (wl.length > 0) {
+			var p = wl.pop();
+			if (p >= len || r[p] == 0) continue;
+			r[p] = 0;
+			var op = code[p], next = p + 1 + JsOp.SIZE[op];
+			switch op {
+				case JsOp.goto_: wl.push(code[p + 1]);
+				case JsOp.if_false | JsOp.if_true: wl.push(code[p + 1]); wl.push(next);
+				case JsOp.cmp_jump: wl.push(code[p + 3]); wl.push(next);
+				case JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump: wl.push(code[p + 5]); wl.push(next);
+				case JsOp.return_ | JsOp.return_undef | JsOp.throw_:
+				case _: wl.push(next);
+			}
+		}
+		return r;
+	}
+
 	public static function of(code:Vector<Int>, len:Int, lc:Int, reach:Vector<Int>, ?b:helder.js.eval.Def.Code):Null<Liveness> {
 		var l = new Liveness(len, lc), w = l.words;
 		var gen = new Vector<Int>(w), kill = new Vector<Int>(w), out = new Vector<Int>(w);

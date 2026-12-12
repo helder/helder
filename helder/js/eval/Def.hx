@@ -376,6 +376,8 @@ class Code {
 	public var mirRecompiles = 0;
 	// (MirTier's: compiled whatever its calls out cost, once it ran as often as the cost said)
 	public var mirUngated = false;
+	// (the ways each branch went in the interpreter, by its pc: 1 its jump, 2 on past it; Run.seenBranch)
+	public var branchSeen:Null<haxe.io.Bytes> = null;
 	#if helder_op_counts
 	// (-D helder_op_counts: the bytecodes the interpreter ran of it, for jitdb)
 	public var opCount = 0.0;

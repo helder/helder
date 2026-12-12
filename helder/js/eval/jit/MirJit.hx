@@ -1303,6 +1303,8 @@ class MirJit {
 		}
 		switch op {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
+			// (a branch's way the compile left out, taken: compiled the next time)
+			case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 			case JsOp.get_field | JsOp.get_field2:
 			// (a local taken for a number that is put a ref: one the next time)
 			case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
@@ -1441,6 +1443,7 @@ class MirJit {
 		var len = b.code.length;
 		if (pc < len) switch b.code[pc] {
 			case JsOp.get_var_ref | JsOp.get_var_ref_check | JsOp.get_cell | JsOp.get_cell_check | JsOp.add | JsOp.call:
+			case JsOp.if_false | JsOp.if_true | JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 			case JsOp.get_field | JsOp.get_field2 | JsOp.put_field:
 			// (a put's one bail: a local taken for a number put a ref, as flip's)
 			case JsOp.put_loc | JsOp.put_loc_check | JsOp.put_loc_check_init | JsOp.set_loc:
@@ -1611,7 +1614,7 @@ class MirJit {
 		}
 		// (a function without a loop runs once a call: a body may be larger)
 		var most = (bodies || MOST) && !SlotsJit.codeHasLoop(b) ? MAX_BODY_LEN : MAX_LEN;
-		if (code == null || code.length == 0 || code.length > most) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
+		if (code == null || code.length == 0 || code.length > (b.branchSeen != null && !JitMem.isArm64() ? 8 * most : most)) return rej('${JitTrace.name(b)}:len=${code == null ? 0 : code.length}');
 		var lc = b.localCount, ms = b.maxStack;
 		if (lc > 64 || ms > 80 || lc + ms > 128) return rej('${JitTrace.name(b)}:slots=$lc+$ms');
 
@@ -1833,6 +1836,43 @@ class MirJit {
 				}
 			}
 		}
+		// (a branch's way the interpreter never took, outside loops (whose exits a compile in their first run has not
+		// seen yet), forward: not compiled, a bail there, which teaches it (flip), its next compile having it: 1 its
+		// jump, 2 the way on past it)
+		var inAnyLoop = new Vector<Bool>(len);
+		{
+			var cover = new Vector<Int>(len + 1);
+			for (i in 0...len + 1) cover[i] = 0;
+			var q = 0;
+			while (q < len) {
+				var op = code[q];
+				var t = switch op {
+					case JsOp.goto_ | JsOp.if_false | JsOp.if_true: code[q + 1];
+					case JsOp.cmp_jump: code[q + 3];
+					case JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump: code[q + 5];
+					case _: len;
+				}
+				if (t <= q && t >= 0) {
+					cover[t]++;
+					cover[q + 1]--;
+				}
+				q += 1 + JsOp.SIZE[op];
+			}
+			var c = 0;
+			for (i in 0...len) {
+				c += cover[i];
+				inAnyLoop[i] = c > 0;
+			}
+		}
+		var seenWays = !body && !JitMem.isArm64() && b.branchSeen != null && b.branchSeen.length == len ? b.branchSeen : null;
+		var coldAt = new Map<Int, Int>();
+		function coldWay(p:Int, t:Int):Int {
+			if (seenWays == null || inAnyLoop[p] || t <= p || flipped(b, p)) return 0;
+			var s = seenWays.get(p);
+			var w = s == 1 ? 2 : s == 2 ? 1 : 0;
+			if (w != 0) coldAt.set(p, w);
+			return w;
+		}
 		var wl = [0];
 		spAt[0] = 0;
 
@@ -2007,22 +2047,22 @@ class MirJit {
 					if (!enq(t, sp)) return null;
 				case JsOp.if_false | JsOp.if_true:
 					if (sp < 1) return null;
-					var t = code[p + 1];
-					isHeader[t] = true;
-					if (next < len) isHeader[next] = true;
-					if (!enq(t, sp - 1) || !enq(next, sp - 1)) return null;
+					var t = code[p + 1], cw = coldWay(p, t);
+					if (cw != 1) isHeader[t] = true;
+					if (next < len && cw != 2) isHeader[next] = true;
+					if (cw != 1 && !enq(t, sp - 1) || cw != 2 && !enq(next, sp - 1)) return null;
 				case JsOp.cmp_jump:
 					if (sp < 2) return null;
-					var t = code[p + 3];
-					isHeader[t] = true;
-					if (next < len) isHeader[next] = true;
-					if (!enq(t, sp - 2) || !enq(next, sp - 2)) return null;
+					var t = code[p + 3], cw = coldWay(p, t);
+					if (cw != 1) isHeader[t] = true;
+					if (next < len && cw != 2) isHeader[next] = true;
+					if (cw != 1 && !enq(t, sp - 2) || cw != 2 && !enq(next, sp - 2)) return null;
 				case JsOp.cmp_loc_num_jump:
 					if (!setLocTy(code[p + 1], TY_NUM)) return null;
-					var t = code[p + 5];
-					isHeader[t] = true;
-					if (next < len) isHeader[next] = true;
-					if (!enq(t, sp) || !enq(next, sp)) return null;
+					var t = code[p + 5], cw = coldWay(p, t);
+					if (cw != 1) isHeader[t] = true;
+					if (next < len && cw != 2) isHeader[next] = true;
+					if (cw != 1 && !enq(t, sp) || cw != 2 && !enq(next, sp)) return null;
 				case JsOp.cmp_loc_loc_jump:
 					if (!setLocTy(code[p + 1], TY_NUM) || !setLocTy(code[p + 2], TY_NUM)) return null;
 					var t = code[p + 5];
@@ -2053,7 +2093,8 @@ class MirJit {
 		// (without a loop only a leaf's MIR runs, entered by compiled callers: the rest would never run)
 		var loop = SlotsJit.codeHasLoop(b);
 		var lateBail = false;
-		var live = Liveness.of(code, len, lc, spAt, b);
+		// (a branch's cold side left out: what a bail must keep is what the whole function goes on to read)
+		var live = Liveness.of(code, len, lc, coldAt.keys().hasNext() ? Liveness.reachAll(code, len) : spAt, b);
 		var osr = osrAt;
 		if (osr == OSR_ALL ? !loop : osr >= 0 && (!loop || osr >= len || spAt[osr] != 0 || !isHeader[osr]))
 			return rej('${JitTrace.name(b)}:osr@$osr');
@@ -2075,6 +2116,12 @@ class MirJit {
 			if (osr == OSR_ALL && t <= q && spAt[t] == 0 && isHeader[t] && osrPcs.indexOf(t) < 0) osrPcs.push(t);
 		}
 		if (osr == OSR_ALL && osrPcs.length == 0) return rej('${JitTrace.name(b)}:osr');
+		// (as many words as are compiled: what the branches never took left out, up to eight times as many in all)
+		if (code.length > most) {
+			var words = 0;
+			for (p in 0...len) if (spAt[p] >= 0) words += 1 + JsOp.SIZE[code[p]];
+			if (words > most) return rej('${JitTrace.name(b)}:len=${words}');
+		}
 		var deepest = 0;
 		for (d in depth) if (d > deepest) deepest = d;
 		var inLoop = new Vector<Bool>(len);
@@ -5534,8 +5581,9 @@ class MirJit {
 						sp--;
 						var slot = lc + sp;
 						var v = readVar(slot);
-						var tBlk = pcToBlk.get(code[p + 1]);
-						var fBlk = pcToBlk.get(next);
+						var cw = coldAt.exists(p) ? coldAt.get(p) : 0;
+						var tBlk = cw == 1 ? bail : pcToBlk.get(code[p + 1]);
+						var fBlk = cw == 2 ? bail : pcToBlk.get(next);
 						var trueDst = op == JsOp.if_true ? tBlk : fBlk;
 						var falseDst = op == JsOp.if_true ? fBlk : tBlk;
 						if (curIsRef[slot]) {
@@ -5556,7 +5604,8 @@ class MirJit {
 						var refA = curIsRef[sa], refB = sb >= 0 && curIsRef[sb];
 						var va = readVar(sa), vb = sb >= 0 ? readVar(sb) : -1;
 						if (op == JsOp.cmp_jump) sp -= 2;
-						var tBlk = pcToBlk.get(target), fBlk = pcToBlk.get(next);
+						var cw = coldAt.exists(p) ? coldAt.get(p) : 0;
+						var tBlk = cw == 1 ? bail : pcToBlk.get(target), fBlk = cw == 2 ? bail : pcToBlk.get(next);
 						var eqDst = (kind == 4) == jt ? tBlk : fBlk, neDst = (kind == 4) == jt ? fBlk : tBlk;
 						if (refA && refB) {
 							var same = refSame(va, vb, bail);
@@ -5570,6 +5619,7 @@ class MirJit {
 						terminated = true;
 					case JsOp.cmp_jump | JsOp.cmp_loc_num_jump | JsOp.cmp_loc_loc_jump:
 						var a:Int, bv:Int, kind:Int, jt:Bool, target:Int;
+						var cw = coldAt.exists(p) ? coldAt.get(p) : 0, coldB = cw != 0 ? makeBail(p, sp) : null;
 						if (op == JsOp.cmp_jump) {
 							if (curIsRef[lc + sp - 2] || curIsRef[lc + sp - 1]) return rej('${JitTrace.name(b)}:cmp_ref');
 							a = readVar(lc + sp - 2);
@@ -5602,8 +5652,8 @@ class MirJit {
 							case _: FNe;
 						};
 						var c = cmp(curB, cc, a, bv);
-						var tBlk = pcToBlk.get(target);
-						var fBlk = pcToBlk.get(next);
+						var tBlk = cw == 1 ? coldB : pcToBlk.get(target);
+						var fBlk = cw == 2 ? coldB : pcToBlk.get(next);
 						if (jt) br(curB, c, tBlk, fBlk) else br(curB, c, fBlk, tBlk);
 						terminated = true;
 					case JsOp.put_var if (globalWrite(b, code[p + 1])):
