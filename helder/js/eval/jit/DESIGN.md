@@ -76,14 +76,14 @@ for many-shaped objects, string building, built-ins).
 Before the compilers exist:
 
 1. **Hand-written target code.** For a few of jitdb's hottest functions
-   (acorn's `skipSpace` and `readWord1`, React's `pushStartInstance` and
-   `escapeTextForBrowser`), write by hand in hxmc's IR what this design
+   (acorn's tokenizer, React's `pushStartInstance` and
+   `escapeTextForBrowser`), write by hand, in C first, then in hxmc's IR, what this design
    would emit: NaN-boxed values, native frames, side-table inline caches.
    It must match or beat V8's instructions per call; if it can't, the
    design is wrong, and we find out before building it.
-2. **A target per tier.** jitdb runs V8 limited to each tier (`--max-opt=1`
-   Sparkplug, `--max-opt=2` Maglev, then full), so each tier we build has a
-   per-function target:
+2. **A target per tier.** jitdb runs V8 (node 24, with Maglev) limited to
+   each tier (`--max-opt=1` Sparkplug, `--max-opt=2` Maglev, then all), so
+   each tier we build has a per-function target:
 
    | we build | measured against | gate |
    |---|---|---|
@@ -99,6 +99,14 @@ Before the compilers exist:
 4. **Coverage on every commit:** the share of steady-state instructions in
    functions the new tiers handle, and the gap per function. A fast slice
    proves the design can reach V8; coverage shows whether the engine does.
+
+First result (`apps/js/jitdb/target`, acorn's tokenizer on identifiers and
+keywords, instructions per token): the design's optimizing tier written by
+hand runs 1,222 against V8's 2,999 (0.41×); its baseline tier runs 2,686
+against Sparkplug's 23,166. Part of V8's cost is generic: it keeps acorn's
+options object in dictionary mode (about 840 instructions a token). Without
+that, it is still 0.57×. The C is a model; the gate holds once hxmc emits the
+same code.
 
 If a gate is missed, change the design part it measures (the value
 representation or the inline caches for 1, the frame layout for calls, how

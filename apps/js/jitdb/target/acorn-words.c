@@ -117,41 +117,58 @@ static inline void barrier(Obj *o, Value v) {
 }
 
 // ---- inline caches: a side table entry per access site ----
-typedef struct IC { Shape *shape; uint32_t slot; const char *name; } IC;
+// (two entries: polymorphic up to two shapes. A slot of MISSING: not on the shape, undefined from the prototype
+// chain, which a validity cell says is unchanged)
+#define MISSING 0xffffffffu
+typedef struct IC { Shape *shape, *shape2; uint32_t slot, slot2; const char *name; } IC;
+static int proto_valid = 1;
 NOINLINE static uint32_t ic_miss(Obj *o, IC *ic) {
+  uint32_t slot = MISSING;
   for (int i = 0; i < o->shape->nslots; i++)
-    if (!strcmp(o->shape->names[i], ic->name)) { ic->shape = o->shape; ic->slot = i; return i; }
-  fprintf(stderr, "no property %s\n", ic->name);
-  exit(3);
+    if (!strcmp(o->shape->names[i], ic->name)) { slot = i; break; }
+  if (slot == MISSING && strcmp(ic->name, "updateContext")) { fprintf(stderr, "no property %s\n", ic->name); exit(3); }
+  if (!ic->shape) { ic->shape = o->shape; ic->slot = slot; }
+  else { ic->shape2 = o->shape; ic->slot2 = slot; }
+  return slot;
 }
 static inline Obj *as_obj(Value v) { if (unlikely(!is_cell(v))) deopt("not an object"); return (Obj *)v; }
+static inline uint32_t ic_slot(Obj *o, IC *ic) {
+  return likely(o->shape == ic->shape) ? ic->slot : o->shape == ic->shape2 ? ic->slot2 : ic_miss(o, ic);
+}
 static inline Value get_ic(Value v, IC *ic) {
   Obj *o = as_obj(v);
-  uint32_t slot = likely(o->shape == ic->shape) ? ic->slot : ic_miss(o, ic);
+  uint32_t slot = ic_slot(o, ic);
+  if (unlikely(slot == MISSING)) { if (unlikely(!proto_valid)) deopt("prototype"); return V_UNDEF; }
   return o->slots[slot];
 }
 static inline void set_ic(Value v, IC *ic, Value x) {
   Obj *o = as_obj(v);
-  uint32_t slot = likely(o->shape == ic->shape) ? ic->slot : ic_miss(o, ic);
-  o->slots[slot] = x;
+  o->slots[ic_slot(o, ic)] = x;
   barrier(o, x);
 }
 // (a store of a value the code knows is no pointer: an int32 or a boolean, no barrier)
 static inline void set_ic_nb(Value v, IC *ic, Value x) {
   Obj *o = as_obj(v);
-  uint32_t slot = likely(o->shape == ic->shape) ? ic->slot : ic_miss(o, ic);
-  o->slots[slot] = x;
+  o->slots[ic_slot(o, ic)] = x;
 }
 // TIER 1, baseline: every access reads its site's side-table entry. TIER 2, optimizing: the shape and slot
 // feedback saw are constants in the code (a check, then the load), so the compiler may merge checks and loads
 // it can prove the same.
 #if TIER == 1
-#define GET(o, S, n) ({ static IC ic_ = {0, 0, #n}; get_ic(o, &ic_); })
-#define SET(o, S, n, x) ({ static IC ic_ = {0, 0, #n}; set_ic(o, &ic_, x); })
-#define SETN(o, S, n, x) ({ static IC ic_ = {0, 0, #n}; set_ic_nb(o, &ic_, x); })
+#define GET_TOKTYPE(o, n) GET(o, TOKTYPE, n)
+#define GET_TOKTYPE_UPDATE(o) GET(o, TOKTYPE, updateContext)
+#define GET(o, S, n) ({ static IC ic_ = {0, 0, 0, 0, #n}; get_ic(o, &ic_); })
+#define SET(o, S, n, x) ({ static IC ic_ = {0, 0, 0, 0, #n}; set_ic(o, &ic_, x); })
+#define SETN(o, S, n, x) ({ static IC ic_ = {0, 0, 0, 0, #n}; set_ic_nb(o, &ic_, x); })
 #else
 static inline Obj *check_shape(Value v, Shape *s) { Obj *o = as_obj(v); if (unlikely(o->shape != s)) deopt("shape"); return o; }
 #define GET(o, S, n) (check_shape(o, &S)->slots[S##_##n])
+// a token type's field: either shape, the same slot; its updateContext: on one shape, missing (undefined, from
+// the prototype) on the other. (Macros: the shapes are declared below.)
+#define CHECK_TOKTYPE(v) ({ Obj *t_ = as_obj(v); if (unlikely(t_->shape != &TOKTYPE && t_->shape != &TOKTYPE_U)) deopt("shape"); t_; })
+#define GET_TOKTYPE(o, n) (CHECK_TOKTYPE(o)->slots[TOKTYPE_U_##n])
+#define GET_TOKTYPE_UPDATE(o) ({ Obj *u_ = CHECK_TOKTYPE(o); Value r_ = V_UNDEF; \
+  if (u_->shape == &TOKTYPE_U) r_ = u_->slots[TOKTYPE_U_updateContext]; else if (unlikely(!proto_valid)) deopt("prototype"); r_; })
 #define SET(o, S, n, x) ({ Obj *o_ = check_shape(o, &S); Value x_ = (x); o_->slots[S##_##n] = x_; barrier(o_, x_); })
 #define SETN(o, S, n, x) ({ Obj *o_ = check_shape(o, &S); o_->slots[S##_##n] = (x); })
 #endif
@@ -167,6 +184,10 @@ static inline int truthy(Value v) {
 }
 
 // ---- strings ----
+static inline int eq_bytes(const uint8_t *a, const uint8_t *b, uint32_t n) {
+  for (uint32_t i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+  return 1;
+}
 static inline Str *as_str(Value v) { if (unlikely(!is_cell(v) || ((Obj *)v)->shape != &STR_SHAPE)) deopt("not a string"); return (Str *)v; }
 // charCodeAt: -1 for NaN (out of range)
 static inline int32_t char_code_at(Value s, int32_t i) {
@@ -193,7 +214,7 @@ static inline Value str_slice(Value s, int32_t a, int32_t b) {
 static inline int str_eq_const(Value v, const char *c, uint32_t n) {
   if (!is_cell(v) || ((Obj *)v)->shape != &STR_SHAPE) return 0;
   Str *s = (Str *)v;
-  return s->len == n && !memcmp(s->data, c, n);
+  return s->len == n && eq_bytes(s->data, (const uint8_t *)c, n);
 }
 static inline uint32_t str_hash(Str *s) {
   if (s->hash) return s->hash;
@@ -216,7 +237,7 @@ static inline int regexp_test(Value re, Value s) {
   Str *str = as_str(s);
   RegExpData *d = &keywords_re;
   for (int i = 0; i < d->nalts; i++) // (each alternative in order, then $)
-    if (str->len == d->lens[i] && !memcmp(str->data, d->alts[i], d->lens[i])) return 1;
+    if (str->len == d->lens[i] && eq_bytes(str->data, (const uint8_t *)d->alts[i], d->lens[i])) return 1;
   return 0;
 }
 
@@ -234,18 +255,25 @@ static inline Value map_get(Value m, Value key) {
     Value ek = d->entries[e].key;
     if (ek == key) return d->entries[e].value;
     Str *es = (Str *)ek;
-    if (es->len == k->len && es->hash == k->hash && !memcmp(es->data, k->data, k->len)) return d->entries[e].value;
+    if (es->len == k->len && es->hash == k->hash && eq_bytes(es->data, k->data, k->len)) return d->entries[e].value;
   }
   return V_UNDEF;
 }
 
 // ---- acorn's objects: shapes as its constructors leave them ----
-static const char *TOKTYPE_NAMES[] = {"label", "keyword", "beforeExpr", "startsExpr", "isLoop", "isAssign", "prefix", "postfix", "binop", "updateContext"};
-static Shape TOKTYPE = {K_OBJ, 10, TOKTYPE_NAMES};
-enum { TOKTYPE_label, TOKTYPE_keyword, TOKTYPE_beforeExpr, TOKTYPE_startsExpr, TOKTYPE_isLoop, TOKTYPE_isAssign, TOKTYPE_prefix, TOKTYPE_postfix, TOKTYPE_binop, TOKTYPE_updateContext };
+// (a token type as TokenType's constructor leaves it, and with updateContext added after, as acorn does to
+// name and a few others: two shapes, so its sites are polymorphic, as they are in V8)
+static const char *TOKTYPE_NAMES[] = {"label", "keyword", "beforeExpr", "startsExpr", "isLoop", "isAssign", "prefix", "postfix", "binop"};
+static Shape TOKTYPE = {K_OBJ, 9, TOKTYPE_NAMES};
+static const char *TOKTYPE_U_NAMES[] = {"label", "keyword", "beforeExpr", "startsExpr", "isLoop", "isAssign", "prefix", "postfix", "binop", "updateContext"};
+static Shape TOKTYPE_U = {K_OBJ, 10, TOKTYPE_U_NAMES};
+enum { TOKTYPE_U_label, TOKTYPE_U_keyword, TOKTYPE_U_beforeExpr, TOKTYPE_U_startsExpr, TOKTYPE_U_isLoop, TOKTYPE_U_isAssign, TOKTYPE_U_prefix, TOKTYPE_U_postfix, TOKTYPE_U_binop, TOKTYPE_U_updateContext };
+
 static const char *TOKCTX_NAMES[] = {"token", "isExpr", "preserveSpace", "override", "generator"};
 static Shape TOKCTX = {K_OBJ, 5, TOKCTX_NAMES};
 enum { TOKCTX_token, TOKCTX_isExpr, TOKCTX_preserveSpace, TOKCTX_override, TOKCTX_generator };
+// (options stays a shaped object: V8 turns it into a dictionary, as getOptions adds its ~20 properties by keyed
+// stores, more than V8 keeps fast; an engine may keep such an object shaped)
 static const char *OPTIONS_NAMES[] = {"ecmaVersion", "sourceType", "onToken", "onComment", "locations", "ranges", "sourceFile"};
 static Shape OPTIONS = {K_OBJ, 7, OPTIONS_NAMES};
 enum { OPTIONS_ecmaVersion, OPTIONS_sourceType, OPTIONS_onToken, OPTIONS_onComment, OPTIONS_locations, OPTIONS_ranges, OPTIONS_sourceFile };
@@ -284,7 +312,13 @@ static inline Obj *new_young(Shape *s, size_t extra) {
 static struct { Value tt_name, tt_eof, tt_dot, tt_questionDot, tt_in, tt_instanceof, keywordMap, name_updateContext; } M;
 
 // ---- acorn, as compiled ----
-static inline int isIdentifierStart(int32_t code, int astral) {
+// (each JS function: a call of its own in the baseline tier, which inlines nothing; the optimizing tier may inline)
+#if TIER == 1
+#define JSFN static NOINLINE
+#else
+#define JSFN static inline
+#endif
+JSFN int isIdentifierStart(int32_t code, int astral) {
   (void)astral;
   if (code < 65) return code == 36;
   if (code < 91) return 1;
@@ -293,7 +327,7 @@ static inline int isIdentifierStart(int32_t code, int astral) {
   deopt("non-ASCII identifier start"); // (the input is ASCII: the code past here was never run)
   return 0;
 }
-static inline int isIdentifierChar(int32_t code, int astral) {
+JSFN int isIdentifierChar(int32_t code, int astral) {
   (void)astral;
   if (code < 48) return code == 36;
   if (code < 58) return 1;
@@ -304,13 +338,13 @@ static inline int isIdentifierChar(int32_t code, int astral) {
   deopt("non-ASCII identifier char");
   return 0;
 }
-static inline int32_t fullCharCodeAt(Value p, int32_t pos) {
+JSFN int32_t fullCharCodeAt(Value p, int32_t pos) {
   int32_t code = char_code_at(GET(p, PARSER, input), pos);
   if (code <= 0xd7ff || code >= 0xdc00) return code; // (-1, NaN: false both ways in JS; the input has no surrogates)
   deopt("surrogate");
   return 0;
 }
-static inline Value curPosition(Value p) {
+JSFN Value curPosition(Value p) {
   if (truthy(GET(GET(p, PARSER, options), OPTIONS, locations))) {
     int32_t line = to_int(GET(p, PARSER, curLine));
     int32_t pos = to_int(GET(p, PARSER, pos)), ls = to_int(GET(p, PARSER, lineStart));
@@ -322,14 +356,14 @@ static inline Value curPosition(Value p) {
   }
   return V_UNDEF;
 }
-static inline void inc_pos(Value p) {
+JSFN void inc_pos(Value p) {
   int32_t pos;
   if (__builtin_add_overflow(to_int(GET(p, PARSER, pos)), 1, &pos)) deopt("overflow");
   SETN(p, PARSER, pos, from_int(pos));
 }
-static void skipBlockComment(Value p) { (void)p; deopt("block comment"); }
-static void skipLineComment(Value p, int n) { (void)p; (void)n; deopt("line comment"); }
-static void skipSpace(Value p) {
+JSFN void skipBlockComment(Value p) { (void)p; deopt("block comment"); }
+JSFN void skipLineComment(Value p, int n) { (void)p; (void)n; deopt("line comment"); }
+JSFN void skipSpace(Value p) {
   while (to_int(GET(p, PARSER, pos)) < str_length(GET(p, PARSER, input))) {
     int32_t ch = char_code_at(GET(p, PARSER, input), to_int(GET(p, PARSER, pos)));
     switch (ch) {
@@ -361,12 +395,12 @@ static void skipSpace(Value p) {
     }
   }
 }
-static int inGeneratorContext(Value p) {
+JSFN int inGeneratorContext(Value p) {
   Value ctx = GET(p, PARSER, context);
   for (int32_t i = to_int(GET(ctx, ARRAY, length)) - 1; i >= 1; i--) deopt("generator context");
   return 0;
 }
-static void name_updateContext(Value p, Value prevType) {
+JSFN void name_updateContext(Value p, Value prevType) {
   int allowed = 0;
   if (to_int(GET(GET(p, PARSER, options), OPTIONS, ecmaVersion)) >= 6 && prevType != M.tt_dot && prevType != M.tt_questionDot) {
     Value v = GET(p, PARSER, value);
@@ -375,19 +409,19 @@ static void name_updateContext(Value p, Value prevType) {
   }
   SETN(p, PARSER, exprAllowed, from_bool(allowed));
 }
-static void updateContext(Value p, Value prevType) {
+JSFN void updateContext(Value p, Value prevType) {
   Value type = GET(p, PARSER, type), update;
-  if (truthy(GET(type, TOKTYPE, keyword)) && (prevType == M.tt_dot || prevType == M.tt_questionDot))
+  if (truthy(GET_TOKTYPE(type, keyword)) && (prevType == M.tt_dot || prevType == M.tt_questionDot))
     SETN(p, PARSER, exprAllowed, V_FALSE);
-  else if (truthy(update = GET(type, TOKTYPE, updateContext))) {
+  else if (truthy(update = GET_TOKTYPE_UPDATE(type))) {
     // (a call through a function value: the one target feedback saw, checked)
     if (unlikely(update != M.name_updateContext)) deopt("updateContext target");
     name_updateContext(p, prevType);
   } else
-    SET(p, PARSER, exprAllowed, GET(type, TOKTYPE, beforeExpr));
+    SET(p, PARSER, exprAllowed, GET_TOKTYPE(type, beforeExpr));
 }
 // (val by reference: a root, as the collector may move it at endLoc's allocation)
-static void finishToken(Value p, Value type, Value *val) {
+JSFN void finishToken(Value p, Value type, Value *val) {
   SETN(p, PARSER, end, GET(p, PARSER, pos));
   if (truthy(GET(GET(p, PARSER, options), OPTIONS, locations))) SET(p, PARSER, endLoc, curPosition(p));
   Value prevType = GET(p, PARSER, type);
@@ -395,7 +429,7 @@ static void finishToken(Value p, Value type, Value *val) {
   SET(p, PARSER, value, *val);
   updateContext(p, prevType);
 }
-static Value readWord1(Value p) {
+JSFN Value readWord1(Value p) {
   SETN(p, PARSER, containsEsc, V_FALSE);
   int32_t chunkStart = to_int(GET(p, PARSER, pos));
   int astral = to_int(GET(GET(p, PARSER, options), OPTIONS, ecmaVersion)) >= 6;
@@ -412,7 +446,7 @@ static Value readWord1(Value p) {
   // ("" + slice: adding to the empty string gives the slice back)
   return str_slice(GET(p, PARSER, input), chunkStart, to_int(GET(p, PARSER, pos)));
 }
-static void readWord(Value p) {
+JSFN void readWord(Value p) {
   Value word = readWord1(p);
   roots[nroots++] = &word; // (live across finishToken's allocation)
   Value type = M.tt_name;
@@ -423,19 +457,19 @@ static void readWord(Value p) {
   finishToken(p, type, &word);
   nroots--;
 }
-static void getTokenFromCode(Value p, int32_t code) { (void)p; (void)code; deopt("punctuation"); }
-static void readToken(Value p, int32_t code) {
+JSFN void getTokenFromCode(Value p, int32_t code) { (void)p; (void)code; deopt("punctuation"); }
+JSFN void readToken(Value p, int32_t code) {
   if (isIdentifierStart(code, to_int(GET(GET(p, PARSER, options), OPTIONS, ecmaVersion)) >= 6) || code == 92) { readWord(p); return; }
   getTokenFromCode(p, code);
 }
-static Value curContext(Value p) {
+JSFN Value curContext(Value p) {
   Value ctx = GET(p, PARSER, context);
   int32_t i = to_int(GET(ctx, ARRAY, length)) - 1;
   Obj *a = (Obj *)ctx;
   if (unlikely((uint32_t)i >= (uint32_t)to_int(a->slots[0]))) deopt("bounds");
   return ((Value *)a->slots[1])[i];
 }
-static void nextToken(Value p) {
+JSFN void nextToken(Value p) {
   Value cc = curContext(p);
   if (!truthy(cc) || !truthy(GET(cc, TOKCTX, preserveSpace))) skipSpace(p);
   SETN(p, PARSER, start, GET(p, PARSER, pos));
@@ -444,8 +478,8 @@ static void nextToken(Value p) {
   if (truthy(GET(cc, TOKCTX, override))) deopt("context override");
   readToken(p, fullCharCodeAt(p, to_int(GET(p, PARSER, pos))));
 }
-static void next(Value p, int ignoreEscapeSequenceInKeyword) {
-  if (!ignoreEscapeSequenceInKeyword && truthy(GET(GET(p, PARSER, type), TOKTYPE, keyword)) && truthy(GET(p, PARSER, containsEsc))) deopt("raise");
+JSFN void next(Value p, int ignoreEscapeSequenceInKeyword) {
+  if (!ignoreEscapeSequenceInKeyword && truthy(GET_TOKTYPE(GET(p, PARSER, type), keyword)) && truthy(GET(p, PARSER, containsEsc))) deopt("raise");
   if (truthy(GET(GET(p, PARSER, options), OPTIONS, onToken))) deopt("onToken");
   SETN(p, PARSER, lastTokEnd, GET(p, PARSER, end));
   SETN(p, PARSER, lastTokStart, GET(p, PARSER, start));
@@ -453,7 +487,7 @@ static void next(Value p, int ignoreEscapeSequenceInKeyword) {
   SET(p, PARSER, lastTokStartLoc, GET(p, PARSER, startLoc));
   nextToken(p);
 }
-static Value getToken(Value p) {
+JSFN Value getToken(Value p) {
   next(p, 0);
   // new Token(p), its new SourceLocation folded into the one allocation
   Obj *t = new_young(&TOKEN, sizeof(Obj) + 2 * sizeof(Value));
@@ -479,12 +513,12 @@ static const char *BEFORE_EXPR = "case default do else return throw instanceof t
 static Value OPTS, CTX_ARRAY, INPUT;
 
 static Value tok_type(const char *label, Value keyword, int beforeExpr, Value update) {
-  Obj *t = new_old(&TOKTYPE);
+  Obj *t = new_old(update != V_UNDEF ? &TOKTYPE_U : &TOKTYPE);
   t->slots[0] = from_ptr(new_str_old(label, strlen(label)));
   t->slots[1] = keyword;
   t->slots[2] = from_bool(beforeExpr);
   for (int i = 3; i < 9; i++) t->slots[i] = V_FALSE;
-  t->slots[9] = update;
+  if (update != V_UNDEF) t->slots[9] = update;
   return from_ptr(t);
 }
 static int has_word(const char *list, const char *w, size_t n) {
@@ -552,7 +586,7 @@ static Value new_parser(void) {
 }
 
 // the workload, as target.mjs's work() is written
-static const char *work(char *out) {
+JSFN const char *work(char *out) {
   Value t = new_parser();
   int32_t n = 0; uint32_t sum = 0;
   for (;;) {
@@ -562,7 +596,7 @@ static const char *work(char *out) {
     n++;
     Value loc = GET(tok, TOKEN, loc);
     sum = sum + to_int(GET(tok, TOKEN, end)) + to_int(GET(GET(loc, SOURCELOC, start), POSITION, line)) + to_int(GET(GET(loc, SOURCELOC, end), POSITION, column))
-      + str_length(GET(tok, TOKEN, value)) + (truthy(GET(type, TOKTYPE, keyword)) ? 7 : 0);
+      + str_length(GET(tok, TOKEN, value)) + (truthy(GET_TOKTYPE(type, keyword)) ? 7 : 0);
   }
   sprintf(out, "%d:%d", n, (int32_t)sum);
   return out;

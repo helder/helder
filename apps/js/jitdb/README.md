@@ -64,6 +64,43 @@ threads are recorded apart.
 - Why: helder-js's `--trace-tier --trace-deopt` (rejects, bails) and node's
   `--trace-opt --trace-deopt --trace-turbo-inlining`, from native runs.
 
+## Hand-written target code
+
+`target/` holds the design's "proving it early" step: for a hot part of a
+corpus program, the code `helder/js/eval/jit/DESIGN.md` would emit, written
+by hand in C, run against V8 at each tier and helder-js on the same work and
+input, in steady instructions per unit of work:
+
+    node apps/js/jitdb/target/target.mjs [--kernels=acorn-words] [--engines=...]
+
+Each kernel is written twice. `c-baseline` is a baseline tier: every property
+access goes through its site's side-table inline cache, and every JS function
+is a call. `c-opt` is an optimizing tier: feedback's shapes and slots are
+constants, and calls may be inlined. Both use NaN-boxed values, a nursery with a
+write barrier, and checked int32 arithmetic. cc -O2 stands in for the back end.
+It still allocates registers within a function, which a baseline tier does
+not, so `c-baseline` is a lower bound. The next step is the same code in
+hxmc's IR. The output line must match acorn's on node.
+
+First kernel, `acorn-words`: acorn's tokenizer on the identifiers and keywords
+of parse5's bundle (21,048 tokens):
+
+| engine | instructions a token | |
+|---|---:|---|
+| c-baseline | 2,686 | 0.12× v8-sparkplug |
+| c-opt | 1,222 | 0.41× v8, 0.31× v8-maglev |
+| v8-sparkplug | 23,166 | |
+| v8-maglev | 3,885 | |
+| v8 | 2,999 | |
+| helder-js | 48,730 | 16× v8 |
+
+About 840 of V8's instructions a token are dictionary lookups. acorn's
+`options` object is in dictionary mode in V8, probably because getOptions adds
+its ~20 properties by keyed stores, more than V8 keeps fast. Every
+`this.options.x` (about 12 a token) then goes through the generic LoadIC.
+`c-opt` keeps the object shaped. Without those lookups, V8 would be about
+2,160 and `c-opt` 0.57× of it.
+
 ## Limits
 
 - Inlining: V8 counts a function it inlined in its caller, so a function can
