@@ -4426,7 +4426,12 @@ class Jit {
 	}
 
 	function missed(st:Dynamic, generic:Void->Void) {
-		if (lz && inl == null && lazyMode == 2 && !tiers) {
+		// (--miss-exits under --graph: a specialized access's miss, which its
+		// monomorphic cache never saw, an exit that makes the op generic,
+		// rather than a generic path whose join loses what the hit knew)
+		var ex = tiers && graph && missExits && lz && !baseline && !cheap && !fn.top && !fn.noSpec.exists(pc)
+			&& (inl == null || inlExits && outer().lz);
+		if (ex || lz && inl == null && lazyMode == 2 && !tiers) {
 			restore(st);
 			exitTo(pc, wanted(pc), true);
 		} else generic();

@@ -317,9 +317,9 @@ class Base {
 		recordRax(cell);
 	}
 
-	// (Jit.needNums)
+	// (Jit.needNums; a strict compare's operands too, which the optimized
+	// code refines where the other is a number kind, E32)
 	function needNums(x:Int, y:Int, o:Int) {
-		if (o == Jit.SEQ || o == Jit.SNE) return;
 		refine(x);
 		refine(y);
 	}

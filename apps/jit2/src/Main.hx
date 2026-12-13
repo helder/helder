@@ -95,7 +95,11 @@ class Main {
 				Jit.graph = true;
 				Jit.singleVersion = true;
 				Jit.finalExits = true;
+				// (inlined bodies exit too, into their own baseline: else they
+				// split as BBV does, E32)
+				Jit.inlExits = true;
 			}
+			else if (a == "--no-inl-exits") Jit.inlExits = false;
 			else if (StringTools.startsWith(a, "--no-spec-after=")) Jit.noSpecAfter = Std.parseInt(a.substr(16));
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)

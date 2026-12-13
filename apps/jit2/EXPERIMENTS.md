@@ -2714,6 +2714,52 @@ Test lane `grg0` (G, `--deopt-limit=1`, 16 KB nursery) and test
 baseline, kinds changing after the budget, a push that starts missing
 late, -0/NaN/2^31 under strict compares): its exits 619 -> 21.
 
+### A1: layout guards on the hot path
+
+Step 1, instrumented (`JIT2_TRACE_FACTS=1`: every clear of facts that
+loses something, by site; every layout test, by pc and value). In nbody's
+last compile the pair body had a version (a join, new phis) after every
+`get_loc_field`: the specialized read's miss path ran the generic read
+and rejoined at the next pc, and the single version's facts are the meet
+of its arrivals, so every read re-tested both objects (5-6 layout tests a
+body access pair, 259 in all). The cold calls themselves were harmless
+(each is behind a save/restore); the join was not. A generic read can run
+code that changes any shape, so meeting there was right: the fix is to
+not rejoin.
+
+- `--miss-exits` under `--graph`: a specialized field read's or write's
+  miss (its cache monomorphic, so the baseline never saw it miss) is an
+  exit that marks the op generic for the next compile (`missed()`, the
+  path lazy=2 without tiers already had), not a generic path that rejoins.
+- `--graph` implies `--inl-exits` (`--no-inl-exits` to ablate): without it
+  inlined bodies split as BBV does, and with smaller callers more got
+  inlined, which made raytrace 17% worse.
+- The template baseline records a strict compare's operands (Base.needNums),
+  which the optimized code refines where the other operand is a number
+  kind: inlined `same()` in the harness's loop exited 22 times a run, each
+  from stale on-stack code that could not be replaced.
+
+nbody pair: 2 layout tests a pair (bi and bj), one more for `Math`
+(loop-invariant: A2); layoutTests 259 -> 55. Steady Ir per run (Mi), A0 ->
+A1: matmul 17.00 -> 17.00, nbody 33.74 -> 30.88 (515 Ir a pair, from
+567), raytrace 24.25 -> 21.77 (BBV 23.04), deltablue 129.7 -> 122.4,
+richards 101.2 -> 88.3. Code KB / compile ms (stats, one run): nbody 596 ->
+224 KB, 262 -> 56-61 ms; raytrace 488 -> 219 KB, 171 -> 54 ms; matmul 109
+-> 59 KB. BBV's F unchanged (raytrace 23.04, deltablue 179.4, richards
+96.6). lazyExits: matmul 9, nbody 13, raytrace 23, deltablue 33 (BBV
+13: the gate "at most 2x BBV" misses here by 7, of which 8 are one
+builtin push exit taken until the no-speculation rule fires).
+
+Gate: guards met (2 an object a pair); Ir a pair 515 against <= 400, and
+nbody wall 1.8-2.7 ms against <= 1.6 (the host is too noisy for wall
+gates tonight: deltablue ranged 10.4-19.4 ms in one series). What is left
+in the pair is not guards: of its ~427 hot instructions, 6 field loads
+decode int-or-double with a select pair (about 14 each), 6 stores
+NaN-canonicalize (about 10 each) and about 65 are movabs (Worker B's
+B1/B2). Step 2 (Guards.hx, dominator-based elimination) would remove
+nothing more on nbody, so it moves to A2, where the guards left are
+loop-invariant (`Math`, the arrays).
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger
