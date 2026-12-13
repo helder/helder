@@ -2521,3 +2521,58 @@ The survey is in notes/REUSE.md (read-only, file:line throughout).
 hand-picked subset of Unicode's Case_Ignorable (Cases.hx:105). jit2 will
 not adopt `Cases` for non-ASCII case mapping until that is settled: use
 the real UCD property, or accept it as is.
+
+## E29. Small programs: where the time goes, against node
+
+Each wall time is the best of 3 runs, in seconds. Startup: jit2 0.005,
+node 0.028. Columns: default tiers (`--tiers --base-emit --base-any-pc`),
+E24's one version per pc plus E27's checks (`--single-version
+--num-check --cap-num --budget-join`), and baseline only
+(`--tier-up=1000000000`).
+
+| program | node | tiers | one version + checks | baseline only |
+|---|---|---|---|---|
+| json_roundtrip | 0.044 | 0.050 | 0.053 | **0.028** |
+| expr_parser | 0.092 | 0.168 | 0.149 | 0.117 |
+| query_engine | 0.076 | 0.199 | 0.207 | 0.142 |
+| raytracer | 0.074 | 0.156 | 0.153 | 0.186 |
+| linalg_fft | 0.058 | 0.186 | 0.109 | 0.133 |
+| automata | 0.071 | 0.178 | 0.216 | 0.394 |
+| pathfind | 0.100 | 0.429 | 0.324 | 0.435 |
+| text_stats | 0.240 | 0.512 | 0.488 | 0.548 |
+
+- The baseline alone beats the tiered engine on json, expr and query. On
+  json it beats node.
+- Optimized compiles cost 30–150 ms per program: 250–800 versions and
+  150–330 KB of code. The optimized code is not much faster than the
+  templates (pathfind 0.32 vs 0.43, text_stats 0.45 vs 0.55).
+- The tier-up threshold is not the lever: 500 / 2000 / 5000 / 20000 gives
+  no consistent winner.
+
+Where a compile's time goes:
+- The `phases` stat: register allocation is 30–55% of compile time.
+- The new `exits`/`exitIns`/`mirIns` stats: exits are 4–28% of the MIR.
+  A program compiles 140–290 exits, each storing every live slot before
+  its call.
+- JIT2_MIR_OPS on query_engine:
+  - A `call_method` averages 176 MIR values, 23.5% of the program's MIR.
+    The collector moves objects, so after every call each reference slot
+    is reloaded from the frame. With the guards and argument stores, the
+    cost grows with the function's live slots, not with the call.
+  - Field and array accesses are 35–56 values each, since the generic
+    path is inline.
+- bytecode_vm compiles its dispatch loop's OSR entry 4 times (293 ms).
+
+Conclusions:
+- Small programs need a much cheaper optimizing compile, and an
+  optimized tier that is clearly faster than the templates where it is
+  used.
+- One version per pc (E24/E27) halves compile time on some programs
+  (automata 92 → 24 ms, pathfind 168 → 73) but does not change these
+  conclusions.
+- The levers, by the measurements:
+  1. calls that do not reload every reference: stack maps or lazy reload;
+  2. exits as metadata, not code;
+  3. compiling only the paths taken (a branch profile in the templates);
+  4. shared out-of-line slow paths for property and array accesses;
+  5. one compile per OSR entry, not four.

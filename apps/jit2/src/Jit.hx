@@ -283,6 +283,8 @@ class Jit {
 	public static var budgetJoin = false;
 	public static var numCheck = false;
 	public static var capNums = 0;
+	public static var exitIns = 0; // (MIR values made by exits)
+	public static var mirIns = 0; // (MIR values in optimized compiles)
 	var numOp = false;
 	public static var exitRecompiles = 0;
 	var lz = lazyVers; // (this compile's: lazy exits)
@@ -871,6 +873,7 @@ class Jit {
 		// (tier 0: hxmc's optimizer off by default. It halves compile cost,
 		// mostly fewer allocation rounds, for under 2% more instructions:
 		// EXPERIMENTS E5)
+		mirIns += mf.vals.length;
 		if (optimize) o.run();
 		Opt.lowered(mf, false);
 		mf.compact();
@@ -1820,6 +1823,7 @@ class Jit {
 	// the runtime compiles the function again with the version and an entry
 	// at this state, and runs it from here: its result is this code's
 	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0, cell = -1, bit = 1) {
+		var ins0 = mf.vals.length;
 		for (s in 0...want.length) {
 			var k = want[s];
 			if (k == K.DEAD) continue;
@@ -1845,6 +1849,7 @@ class Jit {
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
 		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);
 		if (inl != null) inlineReturn(K.WORD, r, true) else ret(r);
+		exitIns += mf.vals.length - ins0;
 	}
 
 	// a boxed word as kind k (one the word is known to have)
