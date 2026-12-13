@@ -1989,3 +1989,175 @@ compiling (the audit measured `--probe=0`, inline everywhere: deltablue
 -17.5% before E23). Gate open, steady ms, two alternating runs: raytrace
 2.82/3.20 -> 2.77/2.86, nbody 4.13/4.45 -> 3.98/4.13, deltablue 11.7/11.6
 -> 12.2/15.3, richards 12.5/12.5 -> 13.2/12.2. No gain; not kept.
+
+## E24. One version per pc in the optimized tier (`--single-version`, off: negative on steady state)
+
+The architect's hypothesis: the optimized tier would be cheaper to compile,
+smaller and simpler with one version per pc, its kinds chosen from the
+recorded feedback and checked where it is wrong (deopt), as V8's Maglev does,
+instead of versioning by the kinds that flow in (BBV).
+
+**What it is** (a policy inside `version()`/`goto()`, about 220 lines of code
+with the flags and ablations; nothing else of the compiler changes):
+- `singleVer`: at a pc, one version (refinement arms aside). An arrival
+  that fits it jumps to it. One that does not, before the version's code
+  has begun, replaces it by the join of both kinds; the old version becomes
+  a trampoline (`Ver.fwd`) that coerces its phis into the new one. `drain()`
+  takes versions in pc order, so every forward arrival comes before the
+  version is compiled.
+- Loop headers take their kinds from the back edges' header cells, not the
+  entry: int, number, or (non-numbers only) the arrival's bool/word. The
+  entry (a parameter, a field read, OSR's frame words) is *narrowed* to them
+  by checks in `narrowTo`: word to int, number or bool, number to int
+  (integral), int to IDX. A failing check records the slot's kind in the
+  header cell and exits to the baseline at the header; the recompile then
+  takes the wider kind.
+- Facts (shapes, layouts, function identities, the epoch, stack aliases)
+  are no longer version keys: a join gets those all its arrivals have (a
+  meet); an arrival after the version began must have them or is checked
+  (`factTest`, exit learned 3, so the next compile drops the header's
+  facts). A refinement's arm keeps the facts of the state it splits.
+- The generic baseline computes ints as doubles, so header cells said
+  "number" for every counter, and narrowing made counters doubles. Under the
+  flag, the baseline's back edges record an integral double as an int.
+- Where code cannot exit (the last, exit-free compile; inlined bodies) a
+  misfit falls back to the BBV policy, so those compiles keep some versions.
+- Ablations kept as flags: `--sv-arms` (an arm joins right after its op,
+  off), `--sv-no-hdr` (BBV at headers), `--sv-no-inline`,
+  `--sv-plain-feedback` (no integral-double recording).
+- Test lanes `sv` (gate open) and `sv0` (tier-up at once, deopt limit 1,
+  16 KB nursery). 735/735 in all lanes.
+
+Measured on 330db06 + this patch, one binary with and without the flag, on
+a shared 4-core host (load 8-9 during the runs: wall times are noisy to
+±15%, cachegrind counts are exact).
+
+**Tuned kernels by cachegrind** (Ir in millions, `--tiers --compile-share=0`,
+the kernel run 8 times, and per run over 32 more runs):
+
+| | first 8 runs: BBV → single | steady per run: BBV → single |
+|---|---|---|
+| raytrace | 1748 → 1681 (−4%) | 39.8 → 45.2 (+14%) |
+| nbody | 5774 → 2363 (−59%) | 53.4 → 58.0 (+9%) |
+| deltablue | 3020 → 2779 (−8%) | 184.4 → 267.3 (+45%) |
+| richards | 2040 → 2033 (0%) | 186.7 → 194.3 (+4%) |
+
+**`bench/js.mjs`** (9 workloads that run, minimum of 5 runs per cell,
+geomean; `node bench/js.mjs tiers tiers+single-version
+tiers+compile-share=0 tiers+compile-share=0+single-version`):
+
+| | tiers | +single | gate open | +single |
+|---|---|---|---|---|
+| steady ms | 8.60 | 8.91 (+4%) | 4.72 | 5.01 (+6%) |
+| wall ms | 171 | 182 | 188 | 155 (−18%) |
+| first run ms | 24.4 | 25.3 | 62.5 | 46.1 (−26%) |
+| compile ms | 42.5 | 39.4 (−7%) | 83.2 | 56.8 (−32%) |
+| code KB | 122 | 111 (−9%) | 214 | 172 (−20%) |
+
+Worst steady regressions per workload: gate open deltablue 11.2 → 15.1 ms
+(+35%), raytrace 2.29 → 2.59 (+13%), poly-ic +8%; budgeted deltablue +29%,
+poly-ic +18%, raytrace +15%. Gains: richards gate open 11.6 → 9.9, splay
+budgeted 4.35 → 4.17, nbody budgeted 31.5 → 28.4. Budgeted code grows where
+the baseline does most of the work (deltablue 166 → 197 KB, json 41 → 46):
+the integral-double recording at back edges is baseline code.
+
+**Held-out programs** (`wsweep.sh`, wall s, minimum of 5):
+
+| | tiers | +single | gate open | +single |
+|---|---|---|---|---|
+| json_roundtrip | 0.07 | 0.08 | 0.33 | 0.20 |
+| raytracer | 0.23 | 0.26 | 1.66 | 1.03 |
+| expr_parser | 0.17 | 0.20 | 0.47 | 0.34 |
+| linalg_fft | 0.26 | 0.31 | 2.63 | 0.79 |
+| pathfind | 0.74 | 0.57 | 1.18 | 0.86 |
+| automata | 0.44 | 0.47 | 0.40 | 0.41 |
+| text_stats | 0.67 | 0.61 | 0.44 | 0.45 |
+| query_engine | 0.19 | 0.21 | 0.67 | 0.40 |
+| bytecode_vm | 4.50 | 5.57 | 5.06 | 4.80 |
+| raytrace (tuned) | 0.16 | 0.21 | 0.28 | 0.30 |
+| nbody (tuned) | 0.24 | 0.29 | 0.66 | 0.27 |
+| deltablue (tuned) | 0.25 | 0.34 | 0.32 | 0.24 |
+| richards (tuned) | 0.34 | 0.31 | 0.22 | 0.19 |
+
+A second budgeted sweep (base / single / single with plain feedback):
+bytecode_vm 4.85 / 5.55 / 5.27, the others within the host's noise of
+each other. bytecode_vm budgeted is a real regression (+15-24%);
+`--sv-plain-feedback` recovers part of it.
+
+Gate open, per program (exits taken, deopt recompiles, code, compile ms),
+BBV → single: linalg_fft 35/19/3883 KB/2934 → 26/10/1539 KB/884;
+raytracer 15/9/2337/1714 → 15/9/1697/1038; json_roundtrip 34/20/1061/378 →
+22/13/621/240; bytecode_vm 9/3/1756/1458 → 41/3/765/683; query_engine
+37/10/834/638 → 38/11/625/331; pathfind 14/9/1158/836 → 18/10/716/528;
+automata 6/0/264/127 → 13/4/241/104; text_stats and expr_parser the same
+counts, less code. Exits are about as many: header narrowing adds some
+(bytecode_vm), fewer recompiles of smaller code remove others.
+
+**Long runs** (wall s, minimum of 2):
+
+| | tiers | +single | gate open | +single |
+|---|---|---|---|---|
+| deltablue × 600 | 9.65 | 10.93 | 6.82 | 9.00 (+32%) |
+| raytrace × 2500 | 12.40 | 12.34 | 7.43 | 9.28 (+25%) |
+| bytecode_vm (above) | 4.50 | 5.57 | 5.06 | 4.80 |
+
+Code for deltablue × 600 gate open 360 → 224 KB, compile 216 → 101 ms,
+exits 14 → 2: the single-version compile is final sooner, and slower.
+
+**Where the steady state goes** (cachegrind ablations, steady Ir per run,
+raytrace / nbody / deltablue / richards):
+- all on, arms joining after their op: 46.8 / 77.5 / 268.0 / 195.5. Arm
+  joins cost nbody most (a phi join and conversions after every refined
+  op, where BBV's arm ran on with exact kinds); off by default now: 45.2 /
+  58.0 / 267.3 / 194.3.
+- `--sv-no-hdr` (BBV at headers): 46.2 / 154.3 / 264.3 / 195.6. Headers
+  from feedback are not what loses deltablue, and without them nbody's
+  counters widen.
+- `--sv-no-inline`: no change. A first version that also joined at every
+  jump target fallen into turned out inert (the bytecode jumps at the end
+  of every branch) and was removed.
+- What remains on deltablue (+45%) and raytrace (+14%) is the join itself:
+  one version a pc, with the meet of its arrivals' facts, against BBV's
+  versions that keep each path's facts and kinds to the end of the block
+  and at headers (shape versions: deltablue's `benchDeltaBlue` had 74).
+  Splitting non-header joins on facts again did not change deltablue's
+  counts (tried, removed). Not resolved in the time box.
+
+**Bugs found on the way** (in the patch, fixed): arm versions given facts
+but compared against no arrival facts inserted a shape test at every
+refinement (nbody steady +30% until fixed); a Select of doubles is not
+supported by the backend (number narrowing uses a branch and a phi); OSR's
+frame words arrive as numbers where the header is int (narrowed by an
+integral check, not exited).
+
+**Code.** Net +256 lines (+217 non-comment) in Jit.hx and Main.hx for the
+flag, its ablations and its checks. If single-version replaced BBV in the
+optimized tier, by inspection these could go (lazy=2's own machinery,
+learning regions, regions and reached keys, about 400 more lines, stays
+while lazy=2 is the default):
+- `version()`'s widening policies (policy 1's join search, policies 0, 2
+  and 3, the specialization caps): about 70 lines; `loss`, `specs`,
+  `fitsAll` uses, `verCap`/`vcap`/`exactCap`/`verBudget` checks: about 20.
+- Shape and alias versions (`svers`, `shapeCap`, `shapeVersions`,
+  `aliasVers` keys): about 20 (`slotShapes` and `aliases` stay, as the
+  meet's inputs).
+- `--opt-join`/`--join-all`, `--hdr-num`, `--num-merge`: about 20.
+- `--outcome-counts` (count fields, `warmMask`, `coldRatio`, its tierExit
+  and hotFn paths): about 60, negative since E19 anyway.
+- refine's cap bail and the exit-free last compile's BBV fallback: about 15.
+That is about 200 lines out against 220 in: a wash in size. The single
+policy did not remove the need for facts as a lattice (it adds a meet and
+fact checks), nor the deopt plumbing it relies on.
+
+**Conclusion.** The hypothesis holds for compile cost and code size, not
+for speed. One version per pc compiles 30-70% less where the optimized
+tier is compile-bound (gate open: linalg_fft 3.3× faster, raytracer 1.6×,
+query_engine 1.7×, nbody 2.4× whole-run) and gives 20% less code on
+`bench/js.mjs`. But steady state is 4-45% slower on the object kernels
+(deltablue +35-45%, raytrace +13-25% on long runs), and budgeted runs gain
+nothing (bytecode_vm worse). It does not make the compiler smaller unless
+BBV is deleted outright, and then only by about what it adds. Kept as a
+flag, off. Worth revisiting only together with a fact meet that keeps
+loop-invariant facts at headers (Maglev's loop-effects pre-scan) — the
+likely remaining gap on deltablue — and with the cheaper compile used to
+lower the gate's cost estimate.

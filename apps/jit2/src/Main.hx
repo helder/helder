@@ -66,6 +66,11 @@ class Main {
 			else if (StringTools.startsWith(a, "--step-budget=")) Jit.stepBudget = Std.parseInt(a.substr(14));
 			else if (a == "--no-hdr-join") Jit.hdrJoin = false;
 			else if (a == "--no-hdr-num") Jit.hdrNum = false;
+			else if (a == "--single-version") Jit.singleVersion = true;
+			else if (a == "--sv-no-inline") Jit.svInline = false;
+			else if (a == "--sv-arms") Jit.svArms = true;
+			else if (a == "--sv-no-hdr") Jit.svHdr = false;
+			else if (a == "--sv-plain-feedback") Jit.svIntFeedback = false;
 			else if (a == "--no-ovf-exit") Jit.ovfExit = false;
 			else if (a == "--outcome-counts") Jit.outcomeCounts = true;
 			else if (a == "--no-outcome-counts") Jit.outcomeCounts = false;
@@ -184,6 +189,7 @@ class Main {
 				layoutTests: Jit.layoutTests,
 				numMerges: Jit.numMerges,
 				coldArms: Jit.coldArms,
+				narrowExits: Jit.narrowExits,
 				overSteps: Jit.overSteps,
 				unaffordable: Jit.unaffordable,
 				demotions: Jit.demotions,
