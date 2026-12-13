@@ -293,6 +293,8 @@ class Jit {
 	public static var budgetJoin = false;
 	public static var numCheck = false;
 	public static var graph = false;
+	public static var ideal = Sys.getEnv("JIT2_IDEAL");
+	public static var idealCompiles = 0;
 	public static var graphCold = true;
 	public static var coldExits = 0;
 	public static var capNums = 0;
@@ -916,6 +918,14 @@ class Jit {
 		} else {
 		var tb0 = haxe.Timer.stamp();
 		mf = j.build();
+		// (E34: hand-built MIR in place of this compile's, for the ceiling)
+		if (ideal != null && ideal == f.code.name && !j.baseline && j.osr == null && !region) {
+			var m = Ideal.build(j, ideal);
+			if (m != null) {
+				mf = m;
+				idealCompiles++;
+			}
+		}
 		var tb1 = haxe.Timer.stamp();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);

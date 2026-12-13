@@ -221,6 +221,7 @@ class Main {
 				layoutTests: Jit.layoutTests,
 				numMerges: Jit.numMerges,
 				capNums: Jit.capNums,
+				idealCompiles: Jit.idealCompiles,
 				coldExits: Jit.coldExits,
 				exits: Jit.Exit.all.length,
 				exitIns: Jit.exitIns,

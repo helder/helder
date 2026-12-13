@@ -2740,3 +2740,18 @@ pair**; 475 instructions in the pair body proper, counted from the hot asm
 | layout guards (layout table compares) | 5 | ~70 |
 
 mm2d 64.4 Ir per iteration, mmflat 123.7.
+
+## E34: the ceiling: ideal MIR for matmul and nbody against V8
+
+Hand-built MIR (Ideal.hx, `JIT2_IDEAL=multiply|advance`, variants js / dbl /
+rep / floor) through the same hxmc backend, the same loops in C on the same
+word layout (bench/ceiling), V8's asm. Full numbers and method:
+notes/CEILING-E34.md. Ir per matmul inner iteration: jit2 64.9, ideal 51.4,
+same semantics under gcc 34.3, with element representation 23.3, V8 ~21
+instructions. nbody per step: jit2 5568 Ir, ideal 4164, gcc 2966, with field
+representation 1748 (116 ns against V8's 64). Frontend overhead is 21-25% of
+loop instructions but ~35x code and compile time; the backend is 22-33%;
+int-or-double words 32-41%; DBL_OFF encoding 22-33%. Ceiling with today's
+representation and field reps: matmul at V8, nbody ~57%. Raw double fields
+(GC by layout) and canonicalizing NaN only where payloads enter would pass
+V8 on nbody: both are user decisions, not implemented.
