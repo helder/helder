@@ -56,17 +56,16 @@ class Base {
 	var code:haxe.ds.Vector<Int>;
 	var nloc:Int;
 	var fw:Int;
-	var depth:Array<Int>;
-	// (by pc: the catch marks on the stack, innermost last, as slot * 65536 + handler)
-	var marks:Array<Array<Int>>;
-	var lab:Array<Int>;
-	// (the pcs gosubs return to; by finally entry, its return address's slot)
+	// the states the code is in at its pcs (versions, by the stack's depth and
+	// catch marks: one per pc but in finally blocks, entered at several), each
+	// emitted once; the state at the op being emitted
+	var states:Array<St> = [];
+	var stateOf:Map<String, Int> = new Map();
+	var cur:St;
+	// (the states gosubs return to, by return address)
 	var rets:Array<Int> = [];
-	var retSlot:Map<Int, Int> = new Map();
-	// (by pc: return addresses on the stack; a loop there no resume entry, no OSR)
-	var nret:Array<Int>;
 	var cold:Array<Void->Void> = [];
-	var raiseL:Map<Int, Int> = new Map();
+	var raiseL:Map<String, Int> = new Map();
 	var epi:Int;
 	var pc = 0;
 	var top = false; // (fn.top: no counters, no outcome cells)
@@ -102,27 +101,35 @@ class Base {
 	function unsupported():Null<String> {
 		if (Jit.outcomeCounts || !Jit.baseGeneric || !Jit.baseResume || !Jit.lazyVers) return "flags";
 		var n = code.length;
-		depth = [for (_ in 0...n + 1) -1];
-		marks = [for (_ in 0...n + 1) null];
-		var work = [0];
-		depth[0] = 0;
-		marks[0] = [];
-		nret = [for (_ in 0...n + 1) 0];
-		var r = 0;
+		var work = [];
 		var bad:String = null;
-		function reach(p:Int, d:Int, m:Array<Int>) {
-			if (p > n) return;
-			if (depth[p] < 0) {
-				depth[p] = d;
-				marks[p] = m;
-				nret[p] = r;
-				work.push(p);
-			} else if (depth[p] != d || marks[p].join(",") != m.join(",")) bad = "depth";
+		var from:St = null;
+		// (r: return addresses on the stack)
+		function reach(p:Int, d:Int, m:Array<Int>, r:Int):Int {
+			if (p > n) return -1;
+			// (a mark popped as any value is: drop pops a try's at its end)
+			if (m.length > 0 && (m[m.length - 1] >> 16) >= nloc + d) m = [for (x in m) if ((x >> 16) < nloc + d) x];
+			var k = p + "|" + d + "|" + m.join(",");
+			var id = stateOf.get(k);
+			if (id == null) {
+				if (states.length > 4 * n + 64) {
+					bad = "states";
+					return -1;
+				}
+				id = states.length;
+				states.push(new St(p, d, m, r));
+				stateOf.set(k, id);
+				work.push(id);
+			} else if (states[id].r != r) bad = "finally";
+			if (from != null) from.succ.set(p, id);
+			return id;
 		}
+		reach(0, 0, [], 0);
 		while (work.length > 0 && bad == null) {
-			var p = work.pop(), d = depth[p], m = marks[p];
+			var st = states[work.pop()];
+			from = st;
+			var p = st.pc, d = st.d, m = st.m, r = st.r;
 			if (p >= n) continue;
-			r = nret[p];
 			var op = code[p], next = p + 1 + Bc.SIZE[op], x = code[p + 1];
 			if (!covered(op, p)) return #if helder_eval_dump Bc.NAMES[op] #else "op " + op #end;
 			var e = switch op {
@@ -135,38 +142,37 @@ class Base {
 				case Bc.return_ | Bc.return_undef | Bc.throw_ | Bc.ret:
 				case Bc.gosub:
 					// (a finally: entered with its return address on the stack, an int
-					// word; back at next by ret, which dispatches on it)
-					r++;
-					reach(x, d + 1, m);
-					r--;
-					reach(next, d, m);
-					rets.push(next);
-					retSlot.set(x, nloc + d);
+					// word, the index of the state to return to, which ret dispatches on)
+					reach(x, d + 1, m, r + 1);
+					st.ret = rets.length;
+					rets.push(reach(next, d, m, r));
 				case Bc.goto_:
-					reach(x, d + e, m);
+					reach(x, d + e, m, r);
 				case Bc.if_false | Bc.if_true:
-					reach(x, d + e, m);
-					reach(next, d + e, m);
+					reach(x, d + e, m, r);
+					reach(next, d + e, m, r);
 				case Bc.cmp_jump:
-					reach(code[p + 3], d + e, m);
-					reach(next, d + e, m);
+					reach(code[p + 3], d + e, m, r);
+					reach(next, d + e, m, r);
 				case Bc.cmp_loc_num_jump | Bc.cmp_loc_loc_jump:
-					reach(code[p + 5], d + e, m);
-					reach(next, d + e, m);
+					reach(code[p + 5], d + e, m, r);
+					reach(next, d + e, m, r);
 				case Bc.catch_:
 					var mark:helder.js.eval.Resolve.CatchMark = f.code.consts[x];
 					if (mark.pos == 0) return "iterator mark";
 					// (the handler: the mark's slot the exception's, the mark gone)
-					reach(mark.pos, d + 1, m);
-					reach(next, d + 1, m.concat([(nloc + d) * 65536 + mark.pos]));
+					reach(mark.pos, d + 1, m, r);
+					reach(next, d + 1, m.concat([(nloc + d) * 65536 + mark.pos]), r);
 				case Bc.nip_catch:
 					if (m.length == 0) return "nip_catch";
 					var ms = m[m.length - 1] >> 16;
-					reach(next, ms + 1 - nloc, m.slice(0, m.length - 1));
+					reach(next, ms + 1 - nloc, m.slice(0, m.length - 1), r);
 				case _:
-					reach(next, d + e, m);
+					reach(next, d + e, m, r);
 			}
 		}
+		from = null;
+		if (Sys.getEnv("JIT2_BASE_STATES") != null) for (st in states) Sys.stderr().writeString('${f.code.name} ${st.pc} op=${code[st.pc]} d=${st.d} m=${st.m} r=${st.r}\n');
 		return bad;
 	}
 
@@ -200,7 +206,7 @@ class Base {
 
 	inline function rootM(i:Int):M return new M(ROOTS, i * 8);
 
-	inline function topS(n = 0):Int return nloc + depth[pc] - 1 - n;
+	inline function topS(n = 0):Int return nloc + cur.d - 1 - n;
 
 	function imm64(r:Int, v:I64)
 		a.movRI64(r, v.toInt(), (v >> 32).toInt());
@@ -236,6 +242,9 @@ class Base {
 		return r;
 	}
 
+	// (the label of the state the current one goes to at pc t)
+	function L(t:Int):Int return states[cur.succ.get(t)].label;
+
 	// ---- calls of the runtime
 	function callH(name:String) {
 		a.store(8, new M(SPC, 0), END);
@@ -245,12 +254,15 @@ class Base {
 
 	// (the op's exception: to the innermost catch mark at pc, else HOLE returned)
 	function raiseLabel():Int {
-		var m = marks[pc];
+		var m = cur.m;
 		var key = m.length == 0 ? -1 : m[m.length - 1];
-		var l = raiseL.get(key);
+		var mk = m.join(",");
+		var l = raiseL.get(mk);
 		if (l != null) return l;
 		l = a.newLabel();
-		raiseL.set(key, l);
+		raiseL.set(mk, l);
+		// (the handler's state: the mark's slot the exception's, the marks below)
+		var hs = key < 0 ? null : states[stateOf.get((key & 0xFFFF) + "|" + ((key >> 16) + 1 - nloc) + "|" + m.slice(0, m.length - 1).join(","))];
 		cold.push(() -> {
 			a.bind(l);
 			if (key < 0) {
@@ -260,7 +272,7 @@ class Base {
 				a.load(8, RAX, rootM(0));
 				a.storeI(8, rootM(0), HOLE);
 				st(key >> 16, RAX);
-				a.jmp(lab[key & 0xFFFF]);
+				a.jmp(hs.label);
 			}
 		});
 		return l;
@@ -314,14 +326,14 @@ class Base {
 		a = new Asm();
 		a.reset();
 		var n = code.length;
-		lab = [for (_ in 0...n + 1) a.newLabel()];
+		for (st in states) st.label = a.newLabel();
 		epi = a.newLabel();
 		j.liveness();
 		var headers = [for (_ in 0...n + 1) false];
 		var extra = 4;
 		var p = 0;
 		while (p < n) {
-			if (depth[p] >= 0) for (t in j.succs(p)) if (t <= p && nret[t] == 0) headers[t] = true;
+			if (states.length > 0) for (t in j.succs(p)) if (t <= p) headers[t] = true;
 			var op = code[p];
 			if (op == Bc.call || op == Bc.call_method || op == Bc.call_constructor) extra = Std.int(Math.max(extra, code[p + 1] + 4));
 			if (op == Bc.fclosure) {
@@ -376,7 +388,7 @@ class Base {
 			callH("jit2_redirect");
 			a.jmp(epi);
 		});
-		if (!top) countHot(0, -1);
+		if (!top) countHot(0, null);
 		// the arguments' array and new.target, before the locals' homes
 		// overwrite the arguments past argCount
 		var argc = f.code.argCount;
@@ -385,6 +397,7 @@ class Base {
 			a.load(8, RSI, new M(Asm.RSP, 0));
 			callH("jit2_args");
 			pc = 0;
+			cur = states[0];
 			check();
 			a.store(8, new M(Asm.RSP, 8), RAX);
 		}
@@ -416,33 +429,43 @@ class Base {
 			a.load(8, RAX, new M(Asm.RSP, 16));
 			st(j.ntSlot, RAX);
 		}
-		// the ops
-		p = 0;
-		while (p < n) {
-			pc = p;
-			var op = code[p];
-			a.bind(lab[p]);
-			if (depth[p] >= 0) {
-				j.pc = p;
-				j.icOrd = 0;
-				step(op, headers);
+		// the ops, by pc; each state's op, then on to its next pc's state where
+		// that is not what follows
+		var order = [for (i in 0...states.length) i];
+		order.sort((x, y) -> states[x].pc != states[y].pc ? states[x].pc - states[y].pc : x - y);
+		a.jmp(states[0].label);
+		for (k in 0...order.length) {
+			cur = states[order[k]];
+			pc = cur.pc;
+			a.bind(cur.label);
+			if (pc >= n) {
+				a.movRI(4, RAX, UNDEF);
+				a.jmp(epi);
+				continue;
 			}
-			p += 1 + Bc.SIZE[op];
+			var op = code[pc];
+			j.pc = pc;
+			j.icOrd = 0;
+			step(op, headers);
+			var next = pc + 1 + Bc.SIZE[op];
+			if (falls(op)) {
+				var ns = cur.succ.get(next);
+				if (k + 1 >= order.length || order[k + 1] != ns) a.jmp(states[ns].label);
+			}
 		}
-		a.bind(lab[n]);
-		a.movRI(4, RAX, UNDEF);
-		a.jmp(epi);
 		// resume entries: one per loop header, its kinds the generic version's
 		if (resumeDisp >= 0) {
 			f.resumeOrder = [];
 			f.resumeKindsList = [];
 			a.bind(resumeDisp);
 			a.load(4, RCX, new M(Asm.RSP, 0));
-			for (h in 0...n) if (headers[h] && depth[h] >= 0) {
+			for (k in order) {
+				var st = states[k];
+				if (st.pc >= n || !headers[st.pc] || st.r > 0) continue;
 				a.aluRI(Asm.CMP, 4, RCX, -2 - f.resumeOrder.length);
-				a.jcc(CC.E, lab[h]);
-				f.resumeOrder.push(h);
-				f.resumeKindsList.push(want(h));
+				a.jcc(CC.E, st.label);
+				f.resumeOrder.push(st.pc);
+				f.resumeKindsList.push(want(st));
 			}
 			a.movRI(4, RAX, UNDEF);
 			a.jmp(epi);
@@ -460,18 +483,27 @@ class Base {
 	}
 
 	// (the kinds at header h: the live locals' words, the stack's, its marks)
-	function want(h:Int):Array<Int> {
-		var d = depth[h], ks = [];
+	function want(st:St):Array<Int> {
+		var h = st.pc, ks = [];
 		for (s in 0...nloc) ks.push(j.live[h][s] ? K.WORD : K.DEAD);
-		for (s in nloc...nloc + d) ks.push(K.WORD);
-		for (m in marks[h]) ks[m >> 16] = K.MARK + (m & 0xFFFF);
+		for (s in nloc...nloc + st.d) ks.push(K.WORD);
+		for (m in st.m) ks[m >> 16] = K.MARK + (m & 0xFFFF);
 		return ks;
 	}
+
+	// (an op that goes on to the next pc's)
+	static function falls(op:Int):Bool
+		return switch op {
+			case Bc.if_false | Bc.if_true | Bc.goto_ | Bc.cmp_jump | Bc.cmp_loc_num_jump | Bc.cmp_loc_loc_jump | Bc.return_ | Bc.return_undef
+				| Bc.throw_ | Bc.gosub | Bc.ret: false;
+			case _: true;
+		}
 
 	// (the baseline: count one more call (loop -1) or iteration of loop h, and
 	// past the threshold, hot: at a loop header, OSR where the runtime finds it
 	// worth it)
-	function countHot(n:Int, h:Int) {
+	function countHot(n:Int, hs:St) {
+		var h = hs == null ? -1 : hs.pc;
 		if (f.counterRoot < 0) f.counterRoot = root(W.of(INT_TAG));
 		a.load(8, RAX, rootM(f.counterRoot));
 		a.aluRI(Asm.ADD, 8, RAX, 1);
@@ -481,7 +513,7 @@ class Base {
 		var hot = a.newLabel(), back = a.newLabel();
 		a.jcc(CC.A, hot);
 		a.bind(back);
-		var ks = h < 0 ? null : want(h);
+		var ks = h < 0 ? null : want(hs);
 		cold.push(() -> {
 			a.bind(hot);
 			a.movRI(4, RDI, f.id);
@@ -507,32 +539,40 @@ class Base {
 
 	// (a jump from pc to t: through the back edge's counting where t is a loop header behind)
 	function target(t:Int, headers:Array<Bool>):Int {
-		if (top || t > pc || !headers[t]) return lab[t];
-		var l = a.newLabel();
+		var ts = states[cur.succ.get(t)];
+		if (top || t > pc || !headers[t] || ts.r > 0) return ts.label;
+		var l = a.newLabel(), p0 = pc, c0 = cur;
 		cold.push(() -> {
+			var save = pc, csave = cur;
+			pc = p0;
+			cur = c0;
 			a.bind(l);
-			backEdge(t);
-			a.jmp(lab[t]);
+			backEdge(ts);
+			a.jmp(ts.label);
+			pc = save;
+			cur = csave;
 		});
 		return l;
 	}
 
-	function backEdge(h:Int) {
+	function backEdge(hs:St) {
+		var h = hs.pc;
 		// (the kinds each slot had at the back edges: what OSR enters with)
 		if (Jit.headerKinds) {
-			var ks = want(h);
+			var ks = want(hs);
 			for (s in 0...ks.length) if (ks[s] == K.WORD) {
 				var c = j.headerCell(h, s);
 				ld(RAX, s);
 				recordRax(c);
 			}
 		}
-		countHot(1, h);
+		countHot(1, hs);
 	}
 
 	function jumpTo(t:Int, headers:Array<Bool>) {
-		if (!top && t <= pc && headers[t]) backEdge(t);
-		a.jmp(lab[t]);
+		var ts = states[cur.succ.get(t)];
+		if (!top && t <= pc && headers[t] && ts.r == 0) backEdge(ts);
+		a.jmp(ts.label);
 	}
 
 	// ---- arithmetic: x op y (a slot, or with xs/ys < 0 the word xw/yw) to slot dst
@@ -625,15 +665,17 @@ class Base {
 		}
 		if (fast) st(dst, RAX);
 		a.bind(done);
-		var p0 = pc;
+		var p0 = pc, c0 = cur;
 		cold.push(() -> {
-			var save = pc;
+			var save = pc, csave = cur;
 			pc = p0;
+			cur = c0;
 			a.bind(slow);
 			slowBinary(o, xs, xw, ys, yw);
 			st(dst, RAX);
 			a.jmp(done);
 			pc = save;
+			cur = csave;
 		});
 	}
 
@@ -685,17 +727,19 @@ class Base {
 			var c = icc(o);
 			a.jcc(jumpIf ? c : neg(c), tl);
 		}
-		a.jmp(lab[next]);
-		var p0 = pc;
+		a.jmp(L(next));
+		var p0 = pc, c0 = cur;
 		cold.push(() -> {
-			var save = pc;
+			var save = pc, csave = cur;
 			pc = p0;
+			cur = c0;
 			a.bind(slow);
 			slowBinary(o, xs, xw, ys, yw);
 			a.aluRI(Asm.CMP, 8, RAX, TRUE);
 			a.jcc(jumpIf ? CC.E : CC.NE, tl);
-			a.jmp(lab[next]);
+			a.jmp(L(next));
 			pc = save;
+			cur = csave;
 		});
 	}
 
@@ -732,10 +776,11 @@ class Base {
 		a.aluRR(Asm.OR, 8, RAX, TAG);
 		st(dst, RAX);
 		a.bind(done);
-		var p0 = pc;
+		var p0 = pc, c0 = cur;
 		cold.push(() -> {
-			var save = pc;
+			var save = pc, csave = cur;
 			pc = p0;
+			cur = c0;
 			a.bind(slow);
 			ld(RDI, x);
 			callH("jit2_to_number_w");
@@ -749,6 +794,7 @@ class Base {
 			st(dst, RAX);
 			a.jmp(done);
 			pc = save;
+			cur = csave;
 		});
 	}
 
@@ -797,13 +843,15 @@ class Base {
 		var bad = a.newLabel();
 		a.testRR(8, RAX, RAX);
 		a.jcc(CC.E, bad);
-		var p0 = pc;
+		var p0 = pc, c0 = cur;
 		cold.push(() -> {
-			var save = pc;
+			var save = pc, csave = cur;
 			pc = p0;
+			cur = c0;
 			a.bind(bad);
 			throwing("jit2_uninit");
 			pc = save;
+			cur = csave;
 		});
 	}
 
@@ -886,14 +934,16 @@ class Base {
 		a.movzx8(RCX, new M(RAX, 3));
 		a.aluRI(Asm.CMP, 4, RCX, Obj.FUNCTION);
 		a.jcc(CC.NE, notFn);
-		var p0 = pc;
+		var p0 = pc, c0 = cur;
 		cold.push(() -> {
-			var save = pc;
+			var save = pc, csave = cur;
 			pc = p0;
+			cur = c0;
 			a.bind(notFn);
 			a.movRR(8, RDI, RAX);
 			throwing("jit2_not_callable");
 			pc = save;
+			cur = csave;
 		});
 		if (site >= 0) {
 			a.load(8, RCX, new M(RAX, Obj.W_FN * 8));
@@ -1020,10 +1070,11 @@ class Base {
 				a.aluRR(Asm.OR, 8, RAX, TAG);
 				st(t, RAX);
 				a.bind(done);
-				var p0 = pc;
+				var p0 = pc, c0 = cur;
 				cold.push(() -> {
-					var save = pc;
+					var save = pc, csave = cur;
 					pc = p0;
+			cur = c0;
 					a.bind(slow);
 					a.movRI(4, RDI, Jit.MUL);
 					ld(RSI, t);
@@ -1033,6 +1084,7 @@ class Base {
 					st(t, RAX);
 					a.jmp(done);
 					pc = save;
+			cur = csave;
 				});
 			case Bc.not:
 				refine(t);
@@ -1066,7 +1118,7 @@ class Base {
 				truthy();
 				a.testRR(4, RAX, RAX);
 				a.jcc(op == Bc.if_true ? CC.NE : CC.E, target(x, headers));
-				a.jmp(lab[next]);
+				a.jmp(L(next));
 			case Bc.goto_:
 				jumpTo(x, headers);
 			case Bc.cmp_jump:
@@ -1116,16 +1168,18 @@ class Base {
 				var cell = Jit.global(j.key(x));
 				a.load(8, RAX, rootM(cell));
 				if (op == Bc.get_var) {
-					var bad = a.newLabel(), p0 = pc, name = j.key(x);
+					var bad = a.newLabel(), p0 = pc, c0 = cur, name = j.key(x);
 					a.testRR(8, RAX, RAX);
 					a.jcc(CC.E, bad);
 					cold.push(() -> {
-						var save = pc;
+						var save = pc, csave = cur;
 						pc = p0;
+			cur = c0;
 						a.bind(bad);
 						a.load(8, RDI, rootM(strRoot(name)));
 						throwing("jit2_not_defined");
 						pc = save;
+			cur = csave;
 					});
 				} else {
 					a.movRI(4, RCX, UNDEF);
@@ -1251,19 +1305,21 @@ class Base {
 			case Bc.catch_:
 				stI(t + 1, 0);
 			case Bc.nip_catch:
-				var m = marks[pc][marks[pc].length - 1] >> 16;
+				var m = cur.m[cur.m.length - 1] >> 16;
 				copy(m, t);
 			case Bc.check_ctor:
-				var bad = a.newLabel(), p0 = pc;
+				var bad = a.newLabel(), p0 = pc, c0 = cur;
 				a.aluMI(Asm.CMP, 8, slot(j.ntSlot), UNDEF);
 				a.jcc(CC.E, bad);
 				cold.push(() -> {
-					var save = pc;
+					var save = pc, csave = cur;
 					pc = p0;
+			cur = c0;
 					a.bind(bad);
 					ld(RDI, -2);
 					throwing("jit2_not_ctor");
 					pc = save;
+			cur = csave;
 				});
 			case Bc.special_object:
 				switch x {
@@ -1393,14 +1449,14 @@ class Base {
 				callH("jit2_put_elem");
 				check();
 			case Bc.gosub:
-				imm64(RAX, INT_TAG | next);
+				imm64(RAX, INT_TAG | cur.ret);
 				st(t + 1, RAX);
-				a.jmp(lab[x]);
+				a.jmp(L(x));
 			case Bc.ret:
 				ld(RAX, t);
-				for (r in rets) {
-					a.aluRI(Asm.CMP, 4, RAX, r);
-					a.jcc(CC.E, lab[r]);
+				for (i in 0...rets.length) if (states[rets[i]].d == cur.d - 1) {
+					a.aluRI(Asm.CMP, 4, RAX, i);
+					a.jcc(CC.E, states[rets[i]].label);
 				}
 				a.ud2();
 			case _:
@@ -1412,5 +1468,22 @@ class Base {
 				| Bc.throw_:
 			case _:
 		}
+	}
+}
+
+private class St {
+	public var pc:Int;
+	public var d:Int;
+	public var m:Array<Int>;
+	public var r:Int;
+	public var label = -1;
+	public var ret = -1; // (a gosub's: its return address)
+	public var succ:Map<Int, Int> = new Map();
+
+	public function new(pc, d, m, r) {
+		this.pc = pc;
+		this.d = d;
+		this.m = m;
+		this.r = r;
 	}
 }
