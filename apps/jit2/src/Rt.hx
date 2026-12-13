@@ -230,11 +230,11 @@ class Rt {
 		return c >= 9 && c <= 13 || c == 32 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
 
 	// (digits of 2^bits from i to n: their bits, the top 53 kept, rounded to even)
-	static function radixValue(s:String, i:Int, n:Int, bits:Int):Float {
+	public static function radixValue(s:String, i:Int, n:Int, bits:Int):Float {
 		var all = new StringBuf();
 		for (k in i...n) {
 			var c = s.charCodeAt(k);
-			var d = c >= 48 && c <= 57 ? c - 48 : (c | 32) >= 97 && (c | 32) <= 102 ? (c | 32) - 87 : 99;
+			var d = c >= 48 && c <= 57 ? c - 48 : (c | 32) >= 97 && (c | 32) <= 122 ? (c | 32) - 87 : 99;
 			if (d >= 1 << bits) return Math.NaN;
 			var b = bits;
 			while (b-- > 0) all.addChar((d >> b) & 1 == 1 ? 49 : 48);

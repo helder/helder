@@ -26,6 +26,18 @@ class Lib {
 		syms.set("jit2_cell", Mem.sym("jit2_cell"));
 		syms.set("jit2_console_log", Mem.sym("jit2_console_log"));
 		syms.set("jit2_console_error", Mem.sym("jit2_console_error"));
+		syms.set("jit2_number", Mem.sym("jit2_number"));
+		syms.set("jit2_number_toString", Mem.sym("jit2_number_toString"));
+		syms.set("jit2_number_toFixed", Mem.sym("jit2_number_toFixed"));
+		syms.set("jit2_math_tan", Mem.sym("jit2_math_tan"));
+		syms.set("jit2_object_create", Mem.sym("jit2_object_create"));
+		syms.set("jit2_object_keys", Mem.sym("jit2_object_keys"));
+		syms.set("jit2_string_replace", Mem.sym("jit2_string_replace"));
+		syms.set("jit2_string_replaceAll", Mem.sym("jit2_string_replaceAll"));
+		syms.set("jit2_string_toLowerCase", Mem.sym("jit2_string_toLowerCase"));
+		syms.set("jit2_string_toUpperCase", Mem.sym("jit2_string_toUpperCase"));
+		syms.set("jit2_parse_float", Mem.sym("jit2_parse_float"));
+		syms.set("jit2_parse_int", Mem.sym("jit2_parse_int"));
 		syms.set("jit2_array_isArray", Mem.sym("jit2_array_isArray"));
 		syms.set("jit2_array_slice", Mem.sym("jit2_array_slice"));
 		syms.set("jit2_array_concat", Mem.sym("jit2_array_concat"));
@@ -144,7 +156,7 @@ class Lib {
 		Obj.setProp(console, "error", native("jit2_console_error"));
 		Mem.setI64(rootAddr(Jit.global("console")), 0, console.bits());
 		var math = Obj.newPlain();
-		for (f in ["sqrt", "floor", "abs", "sin", "cos", "ceil", "round", "random", "min", "max", "pow", "log", "exp", "atan2", "trunc", "imul", "sign"])
+		for (f in ["sqrt", "floor", "abs", "sin", "cos", "ceil", "round", "random", "min", "max", "pow", "log", "exp", "atan2", "trunc", "imul", "sign", "tan"])
 			Obj.setProp(math, f, native("jit2_math_" + f));
 		Obj.setProp(math, "PI", ofNum(Math.PI));
 		Mem.setI64(rootAddr(Jit.global("Math")), 0, math.bits());
@@ -159,7 +171,7 @@ class Lib {
 		Mem.setI64(rootAddr(Jit.global("Array")), 0, array.bits());
 		stringProto = Obj.newPlain();
 		Obj.makeProto(stringProto);
-		for (f in ["charCodeAt", "charAt", "indexOf", "slice", "substring", "split", "substr", "trim", "trimStart", "trimEnd", "lastIndexOf", "includes", "startsWith", "endsWith", "repeat", "padStart", "padEnd", "concat"])
+		for (f in ["charCodeAt", "charAt", "indexOf", "slice", "substring", "split", "substr", "trim", "trimStart", "trimEnd", "lastIndexOf", "includes", "startsWith", "endsWith", "repeat", "padStart", "padEnd", "concat", "replace", "replaceAll", "toLowerCase", "toUpperCase"])
 			Obj.setProp(stringProto, f, native("jit2_string_" + f));
 		charCodeAtRoot = root(Obj.getProp(stringProto, "charCodeAt"));
 		charCodeAtFn = Mem.getI64(Obj.getProp(stringProto, "charCodeAt").ptr(), Obj.W_FN * 8);
@@ -170,6 +182,16 @@ class Lib {
 		var object = native("jit2_object");
 		Obj.setProp(object, "prototype", Obj.objectProto);
 		Mem.setI64(rootAddr(Jit.global("Object")), 0, object.bits());
+		Obj.setProp(object, "create", native("jit2_object_create"));
+		Obj.setProp(object, "keys", native("jit2_object_keys"));
+		numberProto = Obj.newPlain();
+		Obj.makeProto(numberProto);
+		Obj.setProp(numberProto, "toString", native("jit2_number_toString"));
+		Obj.setProp(numberProto, "toFixed", native("jit2_number_toFixed"));
+		var number = native("jit2_number");
+		Obj.setProp(number, "prototype", numberProto);
+		Obj.setProp(numberProto, "constructor", number);
+		Mem.setI64(rootAddr(Jit.global("Number")), 0, number.bits());
 		// (the error constructors: 20.5; each prototype with its name and an empty message)
 		var errorProto = W.of(HOLE);
 		for (name in ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError"]) {
@@ -190,6 +212,8 @@ class Lib {
 		}
 		Mem.setI64(rootAddr(Jit.global("undefined")), 0, UNDEF);
 		Mem.setI64(rootAddr(Jit.global("NaN")), 0, NAN_WORD);
+		Mem.setI64(rootAddr(Jit.global("parseFloat")), 0, native("jit2_parse_float").bits());
+		Mem.setI64(rootAddr(Jit.global("parseInt")), 0, native("jit2_parse_int").bits());
 		Mem.setI64(rootAddr(Jit.global("Infinity")), 0, ofNum(Math.POSITIVE_INFINITY).bits());
 	}
 
@@ -469,6 +493,7 @@ class Lib {
 			if (i != null && Std.string(i) == k) return i >= 0 && i < s.length ? W.str(s.charAt(i)) : special(UNDEF);
 			return Obj.getProp(stringProto, k);
 		}
+		if (isNum(o)) return Obj.getProp(numberProto, k);
 		return special(UNDEF);
 	}
 
@@ -1541,4 +1566,328 @@ class Lib {
 		var x = toNumber(arg(fp, n, 0));
 		return passOn((x != x || x == 0 ? ofNum(x) : ofInt(x > 0 ? 1 : -1)).bits());
 	}
+
+	// 19.2.4 parseFloat: the longest prefix that is a StrDecimalLiteral, as StringToNumber has it
+	@:keep @:hxmc.export("jit2_parse_float")
+	static function parseFloatW(fp:Ptr, n:Int):I64 {
+		var s = toStr(arg(fp, n, 0));
+		if (threw) return passOn(HOLE);
+		var i = 0, len = s.length;
+		while (i < len && strSpace(StringTools.fastCodeAt(s, i))) i++;
+		var j = i;
+		if (j < len && (StringTools.fastCodeAt(s, j) == 43 || StringTools.fastCodeAt(s, j) == 45)) j++;
+		if (s.substr(j, 8) == "Infinity") return ofNum(stringToNumber(s.substring(i, j + 8))).bits();
+		var digits = 0, k = j;
+		while (k < len && isDigitC(StringTools.fastCodeAt(s, k))) { k++; digits++; }
+		if (k < len && StringTools.fastCodeAt(s, k) == 46) {
+			var m = k + 1, frac = 0;
+			while (m < len && isDigitC(StringTools.fastCodeAt(s, m))) { m++; frac++; }
+			// (a point alone after digits belongs to the literal; without digits on either side it does not)
+			if (digits > 0 || frac > 0) { k = m; digits += frac; }
+		}
+		if (digits == 0) return NAN_WORD;
+		if (k < len && (StringTools.fastCodeAt(s, k) | 32) == 101) {
+			var m = k + 1;
+			if (m < len && (StringTools.fastCodeAt(s, m) == 43 || StringTools.fastCodeAt(s, m) == 45)) m++;
+			var e = m;
+			while (m < len && isDigitC(StringTools.fastCodeAt(s, m))) m++;
+			if (m > e) k = m;
+		}
+		return ofNum(stringToNumber(s.substring(i, k))).bits();
+	}
+
+	static inline function isDigitC(c:Int):Bool return c >= 48 && c <= 57;
+
+	// (a digit's value in radixes to 36, else 99)
+	static function digitValue(c:Int):Int
+		return c >= 48 && c <= 57 ? c - 48 : (c | 32) >= 97 && (c | 32) <= 122 ? (c | 32) - 87 : 99;
+
+	// 19.2.5 parseInt (radix 10 and powers of two exact; others, which the spec
+	// lets an implementation approximate, by doubles)
+	@:keep @:hxmc.export("jit2_parse_int")
+	static function parseIntW(fp:Ptr, n:Int):I64 {
+		var s = toStr(arg(fp, n, 0));
+		if (threw) return passOn(HOLE);
+		var r = toInt32(toNumber(arg(fp, n, 1)));
+		if (threw) return passOn(HOLE);
+		var i = 0, len = s.length;
+		while (i < len && strSpace(StringTools.fastCodeAt(s, i))) i++;
+		var neg = false;
+		if (i < len && (StringTools.fastCodeAt(s, i) == 43 || StringTools.fastCodeAt(s, i) == 45)) {
+			neg = StringTools.fastCodeAt(s, i) == 45;
+			i++;
+		}
+		var strip = true;
+		if (r != 0) {
+			if (r < 2 || r > 36) return NAN_WORD;
+			if (r != 16) strip = false;
+		} else r = 10;
+		if (strip && i + 1 < len && StringTools.fastCodeAt(s, i) == 48 && (StringTools.fastCodeAt(s, i + 1) | 32) == 120) {
+			i += 2;
+			r = 16;
+		}
+		var j = i;
+		while (j < len && digitValue(StringTools.fastCodeAt(s, j)) < r) j++;
+		if (j == i) return NAN_WORD;
+		var v:Float;
+		if (r == 10) v = stringToNumber(s.substring(i, j));
+		else if (r == 2 || r == 4 || r == 8 || r == 16 || r == 32) v = radixValue(s, i, j, r == 2 ? 1 : r == 4 ? 2 : r == 8 ? 3 : r == 16 ? 4 : 5);
+		else {
+			v = 0;
+			for (k in i...j) v = v * r + digitValue(StringTools.fastCodeAt(s, k));
+		}
+		return ofNum(neg ? -v : v).bits();
+	}
+
+	// ---- Number.prototype (21.1.3), Object.create and Object.keys (20.1.2), String
+	// replace, replaceAll and case mapping (22.1.3), Math.tan
+
+	public static var numberProto:W;
+
+	// thisNumberValue (21.1.3): a number, else a TypeError (NaN returned with threw set)
+	static function thisNumber(fp:Ptr, what:String):Float {
+		var t = thisW(fp);
+		if (isNum(t)) return toNum(t);
+		error("TypeError", "Number.prototype." + what + " requires that 'this' be a Number");
+		threw = true;
+		return 0;
+	}
+
+	@:keep @:hxmc.export("jit2_number")
+	static function numberCtor(fp:Ptr, n:Int):I64 return n == 0 ? ofInt(0).bits() : ofNumB(toNumber(arg(fp, n, 0)));
+
+	// 21.1.3.6 (a radix other than 10: integers below 2^53 only, exactly; the
+	// spec leaves the other cases' digits to the implementation)
+	@:keep @:hxmc.export("jit2_number_toString")
+	static function numberToString(fp:Ptr, n:Int):I64 {
+		var x = thisNumber(fp, "toString");
+		if (threw) return passOn(HOLE);
+		var rw = arg(fp, n, 0);
+		var r = is(rw, UNDEF) ? 10 : intArg(fp, n, 0, 10);
+		if (threw) return passOn(HOLE);
+		if (r < 2 || r > 36) return error("RangeError", "toString() radix must be between 2 and 36");
+		if (r == 10 || x != x || x == Math.POSITIVE_INFINITY || x == Math.NEGATIVE_INFINITY) return W.str(toStr(ofNum(x))).bits();
+		var neg = x < 0, a = neg ? -x : x;
+		if (a != Math.ffloor(a) || a >= 9007199254740992.0)
+			return error("TypeError", "jit2: Number.prototype.toString with a radix for a non-integer or one past 2^53 is not supported");
+		if (a == 0) return W.str("0").bits();
+		var ds = "0123456789abcdefghijklmnopqrstuvwxyz", out = "";
+		while (a > 0) {
+			var q = Math.ffloor(a / r);
+			var d = Std.int(a - q * r);
+			out = ds.charAt(d) + out;
+			a = q;
+		}
+		return W.str((neg ? "-" : "") + out).bits();
+	}
+
+	// the exact decimal digits of a finite double's magnitude: digits and the
+	// number of them after the point (a double is m * 2^e: m * 5^-e / 10^-e)
+	static function exactDecimal(x:Float):{digits:String, frac:Int} {
+		var bits = Mem.f64Bits(x < 0 ? -x : x);
+		var ex = ((bits >> 52) & (0x7FF : I64)).toInt();
+		var m:I64 = bits & (((1 : I64) << 52) - 1);
+		var e:Int;
+		if (ex == 0) e = -1074 else {
+			m = m | ((1 : I64) << 52);
+			e = ex - 1075;
+		}
+		// (base 10^4 limbs, least significant first)
+		var limbs:Array<Int> = [];
+		while (m > (0 : I64)) {
+			limbs.push((m % (10000 : I64)).toInt());
+			m = m / (10000 : I64);
+		}
+		if (limbs.length == 0) limbs.push(0);
+		var mul = (k:Int) -> {
+			var c = 0;
+			for (i in 0...limbs.length) {
+				var v = limbs[i] * k + c;
+				limbs[i] = v % 10000;
+				c = Std.int(v / 10000);
+			}
+			while (c > 0) {
+				limbs.push(c % 10000);
+				c = Std.int(c / 10000);
+			}
+		};
+		var frac = 0;
+		if (e >= 0) for (_ in 0...e) mul(2) else {
+			for (_ in 0...-e) mul(5);
+			frac = -e;
+		}
+		var b = new StringBuf();
+		var i = limbs.length - 1;
+		b.add(Std.string(limbs[i]));
+		while (--i >= 0) {
+			var t = Std.string(limbs[i]);
+			for (_ in t.length...4) b.add("0");
+			b.add(t);
+		}
+		return {digits: b.toString(), frac: frac};
+	}
+
+	// 21.1.3.3 toFixed: n with n / 10^f - x closest to zero, the larger of two
+	@:keep @:hxmc.export("jit2_number_toFixed")
+	static function numberToFixed(fp:Ptr, n:Int):I64 {
+		var x = thisNumber(fp, "toFixed");
+		if (threw) return passOn(HOLE);
+		var fw = toNumber(arg(fp, n, 0));
+		if (threw) return passOn(HOLE);
+		if (fw != fw) fw = 0;
+		if (fw == Math.POSITIVE_INFINITY || fw == Math.NEGATIVE_INFINITY || fw < 0 || fw >= 101) return error("RangeError", "toFixed() digits argument must be between 0 and 100");
+		var f = Std.int(fw);
+		if (x != x) return W.str("NaN").bits();
+		if (x >= 1e21 || x <= -1e21) return W.str(toStr(ofNum(x))).bits();
+		var d = exactDecimal(x);
+		var digits = d.digits, frac = d.frac;
+		// (the digits to f places after the point, the rest dropped and rounded up from half)
+		while (frac < f) {
+			digits += "0";
+			frac++;
+		}
+		var keep = digits.length - (frac - f);
+		var up = keep < digits.length && StringTools.fastCodeAt(digits, keep) >= 53;
+		var kept = keep > 0 ? digits.substring(0, keep) : "0";
+		if (up) {
+			var cs = [for (k in 0...kept.length) StringTools.fastCodeAt(kept, k) - 48], k = cs.length - 1;
+			while (k >= 0 && cs[k] == 9) cs[k--] = 0;
+			if (k >= 0) cs[k]++ else cs.unshift(1);
+			kept = [for (c in cs) String.fromCharCode(48 + c)].join("");
+		}
+		while (kept.length <= f) kept = "0" + kept;
+		var ip = kept.substring(0, kept.length - f), fp2 = kept.substring(kept.length - f);
+		while (ip.length > 1 && StringTools.fastCodeAt(ip, 0) == 48) ip = ip.substring(1);
+		return W.str((x < 0 ? "-" : "") + ip + (f > 0 ? "." + fp2 : "")).bits();
+	}
+
+	@:keep @:hxmc.export("jit2_math_tan") static function mTan(fp:Ptr, n:Int):I64 return ofNumB(Math.tan(n0(fp, n)));
+
+	// 20.1.2.2 (no property descriptors yet: a second argument is rejected)
+	@:keep @:hxmc.export("jit2_object_create")
+	static function objectCreate(fp:Ptr, n:Int):I64 {
+		var p = arg(fp, n, 0);
+		if (!Obj.isObj(p) && !is(p, NULL)) return error("TypeError", "Object prototype may only be an Object or null: " + toStr(p));
+		if (!is(arg(fp, n, 1), UNDEF)) return error("TypeError", "jit2: Object.create with property descriptors is not supported");
+		return Obj.newWithProto(p).bits();
+	}
+
+	// 20.1.2.18 Object.keys: own enumerable string keys, array indices ascending
+	// first, then the others in creation order. jit2 keeps no attributes, so the
+	// objects that may hold a non-enumerable own property (functions, prototypes,
+	// one with an own constructor, errors) are rejected, not guessed at
+	@:keep @:hxmc.export("jit2_object_keys")
+	static function objectKeys(fp:Ptr, n:Int):I64 {
+		var o = arg(fp, n, 0);
+		if (is(o, UNDEF) || is(o, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
+		var r = newArr(0), i = 0;
+		if (isStr(o)) {
+			var str:String = o.dyn();
+			for (k in 0...str.length) Obj.setElem(r, k, W.str(Std.string(k)));
+			return r.bits();
+		}
+		if (!Obj.isObj(o)) return r.bits();
+		var s = Obj.shapeOf(o);
+		if (Obj.isFn(o) || s.isProto || s.index.exists("constructor") || isError(o))
+			return error("TypeError", "jit2: Object.keys of a function, prototype or error is not supported");
+		if (isArray(o)) for (k in 0...Obj.arrayLength(o)) if (Mem.getI64(Obj.elems(o).ptr(), k * 8) != (HOLE : I64)) Obj.setElem(r, i++, W.str(Std.string(k)));
+		var idx:Array<Float> = [], names:Array<String> = [];
+		for (k in s.keys) {
+			var v = Std.parseFloat(k);
+			if (k.length > 0 && v == Math.ffloor(v) && v >= 0 && v < 4294967295.0 && toStr(ofNum(v)) == k) idx.push(v) else names.push(k);
+		}
+		idx.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+		for (v in idx) Obj.setElem(r, i++, W.str(toStr(ofNum(v))));
+		for (k in names) Obj.setElem(r, i++, W.str(k));
+		return r.bits();
+	}
+
+	static function isError(o:W):Bool {
+		var e = errorProtos.get("Error"), p = Obj.shapeOf(o).proto;
+		while (Obj.isObj(p)) {
+			if (p.bits() == e.bits()) return true;
+			p = Obj.shapeOf(p).proto;
+		}
+		return false;
+	}
+
+	// GetSubstitution (22.1.3.19.1) for a string pattern: no captures, so $n and $< stay as written
+	static function substitution(matched:String, str:String, pos:Int, rep:String):String {
+		var b = new StringBuf(), k = 0;
+		while (k < rep.length) {
+			var c = StringTools.fastCodeAt(rep, k);
+			if (c == 36 && k + 1 < rep.length) {
+				var d = StringTools.fastCodeAt(rep, k + 1);
+				if (d == 36) { b.add("$"); k += 2; continue; }
+				if (d == 38) { b.add(matched); k += 2; continue; }
+				if (d == 96) { b.add(str.substring(0, pos)); k += 2; continue; }
+				if (d == 39) { b.add(str.substring(pos + matched.length)); k += 2; continue; }
+			}
+			b.addChar(c);
+			k++;
+		}
+		return b.toString();
+	}
+
+	// replace 22.1.3.19, replaceAll 22.1.3.20 (a string pattern; no RegExp)
+	static function replaceW(fp:Ptr, n:Int, all:Bool):I64 {
+		var str = thisStr(fp);
+		if (threw) return passOn(HOLE);
+		var sv = arg(fp, n, 0);
+		if (Obj.isObj(sv)) return error("TypeError", "jit2: String.prototype.replace with an object pattern is not supported");
+		var search = toStr(sv);
+		if (threw) return passOn(HOLE);
+		var rv = arg(fp, n, 1), fn = Obj.isFn(rv);
+		var rep = fn ? "" : toStr(rv);
+		if (threw) return passOn(HOLE);
+		// (an empty pattern matches at every position, the end too)
+		var positions = [];
+		if (search.length == 0) positions = all ? [for (k in 0...str.length + 1) k] : [0] else {
+			var p = str.indexOf(search, 0);
+			while (p >= 0) {
+				positions.push(p);
+				if (!all) break;
+				p = str.indexOf(search, p + search.length);
+			}
+		}
+		var b = new StringBuf(), end = 0;
+		for (q in positions) {
+			b.add(str.substring(end, q));
+			if (fn) {
+				var r = W.of(callFn(rv, special(UNDEF), [W.str(search), ofInt(q), W.str(str)]));
+				if (is(r, HOLE)) return HOLE;
+				b.add(toStr(r));
+				if (threw) return passOn(HOLE);
+			} else b.add(substitution(search, str, q, rep));
+			end = q + search.length;
+		}
+		b.add(str.substring(end));
+		return W.str(b.toString()).bits();
+	}
+
+	@:keep @:hxmc.export("jit2_string_replace")
+	static function stringReplace(fp:Ptr, n:Int):I64 return replaceW(fp, n, false);
+
+	@:keep @:hxmc.export("jit2_string_replaceAll")
+	static function stringReplaceAll(fp:Ptr, n:Int):I64 return replaceW(fp, n, true);
+
+	// toLowerCase 22.1.3.28, toUpperCase 22.1.3.30: Unicode's mappings, which jit2
+	// does not carry: ASCII strings mapped (exactly), others rejected
+	static function caseW(fp:Ptr, upper:Bool):I64 {
+		var str = thisStr(fp);
+		if (threw) return passOn(HOLE);
+		var b = new StringBuf();
+		for (k in 0...str.length) {
+			var c = StringTools.fastCodeAt(str, k);
+			if (c >= 128) return error("TypeError", "jit2: case mapping of non-ASCII text is not supported");
+			b.addChar(upper ? (c >= 97 && c <= 122 ? c - 32 : c) : (c >= 65 && c <= 90 ? c + 32 : c));
+		}
+		return W.str(b.toString()).bits();
+	}
+
+	@:keep @:hxmc.export("jit2_string_toLowerCase")
+	static function stringToLowerCase(fp:Ptr, n:Int):I64 return caseW(fp, false);
+
+	@:keep @:hxmc.export("jit2_string_toUpperCase")
+	static function stringToUpperCase(fp:Ptr, n:Int):I64 return caseW(fp, true);
 }
