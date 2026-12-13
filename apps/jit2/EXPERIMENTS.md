@@ -3580,3 +3580,39 @@ Results:
   150 B that loads and refines 10 slots, the normal entry's argument
   defaults (76 B), and about 470 B of exit code. Reaching 1.5x needs
   OSR-only compiles or stack-map exits, noted for later.
+
+### C9: double arrays (--dbl-arrays)
+
+With --graph2 --dbl-arrays, matmul ran the runtime's element read on
+every access: the first shape miss had set the element-miss cell. Graph
+now follows the walker's rules from E33-B4..B4d:
+
+- Element read: where the site's cell (1019) met only double arrays, the
+  code tests the double-array shape and the length, then loads the raw
+  double as a number. Another array exits with bit 1. Both kinds met:
+  Graph returns null. Otherwise the code reads a words array, and a double
+  array there exits with bit 2 (where exits learn).
+- Element write (cell 1018): a number goes into a double array in its
+  length, or at its end where there is room, NaN normalized as the
+  walker's dblStore (no barrier: raw doubles). Otherwise it is a words
+  write, and a double array there exits with bit 2.
+- Loop entry proofs:
+  - unproved locals (met as double or new arrays) are left out, as the
+    walker's;
+  - when a double array fails the proof, the cells are told by one exit,
+    and a new empty array by its own exit;
+  - a local whose element ops met only double arrays is proved a double
+    array at the entry, as long as nothing in the loop can change it (no
+    kills).
+- New lanes g2da and gcg2da: G --graph2 --dbl-arrays --field-reps, with
+  JIT2_CHECK_DBL; the second with a 16 KB minor heap.
+
+Results (Ir per call, ceilw/ird.sh):
+
+| | walker G --dbl-arrays --field-reps | G --graph2 --dbl-arrays --field-reps |
+|---|---|---|
+| mmw (64^3 inner iterations) | 7.76M (29.6 per iteration) | 8.09M (30.9); C8: 169.7M |
+| dnbw | 2054 | 1966 |
+
+- All 76 perf-out/w programs and the kernels equal node with the three
+  flags.

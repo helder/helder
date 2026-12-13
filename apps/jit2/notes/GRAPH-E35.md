@@ -128,6 +128,10 @@ Compile time:
 
 Ir history:
 
+- C9 handles --dbl-arrays as the walker does (E33-B4..B4d), with a loop
+  entry proof for locals met only as double arrays. With
+  --dbl-arrays --field-reps, mmw is 8.09M per call, 30.9 per inner
+  iteration (walker 29.6; C8 647), and dnbw is 1966 (walker 2054).
 - C8 stores each stack slot once per stack prefix (a chain of stack tails
   before the locals' tail). multiply 389 / 1696 -> 375 / 1568; advance OSR
   221 -> 720 / 3568. Ir unchanged.

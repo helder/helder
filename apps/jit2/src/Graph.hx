@@ -616,11 +616,57 @@ class Graph {
 		// tested once here where nothing in the loop can change them)
 		if (!kill && !fn.noProof.exists(h)) for (a in j.arrLoops) if (a.head == h) for (l in a.inv) {
 			if (l >= n || hk[l] != K.WORD || !np[l] || j.facts.get(j.val[l]) == Obj.arrayRoot.word()) continue;
+			if (j.unproved(a, l)) {
+				// (--dbl-arrays: one only met as a double array, proved one here
+				// alike, nothing in the loop changing it; not one met new)
+				var c = fn.sites.get(-1 - (h * 1024 + 512 + (l & 511)));
+				if (c != null && j.cellBits(c) & 4 != 0 || !dblOnly(a.sites.get(l)) || j.facts.get(j.val[l]) == Obj.arrayDblRoot.word()) continue;
+				snap();
+				var t = exitTail(h, -1, 0, -1, false, 3);
+				var n0 = t.block.preds.length;
+				j.shapeTest(j.val[l], Obj.arrayDblRoot.word(), t.block);
+				tailEdges(t, n0);
+				continue;
+			}
 			snap();
 			var t = exitTail(h, -1, 0, -1, false, 3);
-			var n0 = t.block.preds.length;
-			j.shapeTest(j.val[l], Obj.arrayRoot.word(), t.block);
-			tailEdges(t, n0);
+			if (!j.dblLearns()) {
+				var n0 = t.block.preds.length;
+				j.shapeTest(j.val[l], Obj.arrayRoot.word(), t.block);
+				tailEdges(t, n0);
+				continue;
+			}
+			// (--dbl-arrays, as the walker's: a double array told to the loop's
+			// element ops' cells, by one exit; a new empty array by its own; the
+			// loop's proof kept for the others)
+			var v = j.val[l], fail = j.block(true), ok:MBlock;
+			j.shapeTest(v, Obj.arrayRoot.word(), fail);
+			ok = j.cur;
+			j.cur = fail;
+			var ss = a.sites.get(l);
+			if (ss != null && ss.length > 0) {
+				var obj = j.block(true), isD = j.block(true), notD = j.block(true);
+				j.ifObject(v, obj, notD);
+				j.cur = obj;
+				j.br(j.cmp(CEq, j.load(v, 0, Opt.MField), j.i64(Obj.arrayDblRoot.word())), isD, notD);
+				j.cur = isD;
+				var cells = [for (p in ss) for (k in [1018, 1019]) j.cellAt(p, k)];
+				for (c in cells.slice(1)) {
+					var r = j.rtRoot(c);
+					j.store(r, 0, j.op2(Or, I64, j.load(r, 0, Opt.MCallOnly), j.i64(INT_TAG | 2)), Opt.MOther);
+				}
+				exitNow2(exitTail(h, cells[0], 2, -1));
+				j.cur = notD;
+			}
+			var obj = j.block(true), isN = j.block(true), notN = j.block(true);
+			j.ifObject(v, obj, notN);
+			j.cur = obj;
+			j.br(j.cmp(CEq, j.load(v, 0, Opt.MField), j.i64(Obj.arrayNewRoot.word())), isN, notN);
+			j.cur = isN;
+			exitNow2(exitTail(h, j.cellAt(h, 512 + (l & 511)), 4, -1));
+			j.cur = notN;
+			exitNow2(t);
+			j.cur = ok;
 		}
 		var hb = j.block();
 		j.jmp(hb);
@@ -753,6 +799,27 @@ class Graph {
 	function guard(c:Int, ok:MBlock, t:Tail, at:Int) {
 		var n0 = t.block.preds.length;
 		j.br(c, ok, t.block);
+		tailEdges(t, n0);
+	}
+
+	// (element ops at these pcs that met double arrays and no other)
+	function dblOnly(pcs:Null<Array<Int>>):Bool {
+		if (pcs == null || pcs.length == 0) return false;
+		var any = false;
+		for (p in pcs) for (k in [1018, 1019]) {
+			var at = fn.sites.get(-1 - (p * 1024 + k));
+			if (at == null) continue;
+			var b = j.cellBits(at);
+			if (b & 1 != 0) return false;
+			if (b & 2 != 0) any = true;
+		}
+		return any;
+	}
+
+	// (a jump to tail t: ends the block)
+	function exitNow2(t:Tail) {
+		var n0 = t.block.preds.length;
+		j.jmp(t.block);
 		tailEdges(t, n0);
 	}
 
@@ -1544,10 +1611,25 @@ class Graph {
 		}
 		if (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF) return bail("an element of a non-object");
 		var av = j.val[arrS], iv = j.val[ixS];
+		// (--dbl-arrays, as the walker's: where only double arrays were met, the
+		// element a number, any other array an exit that tells the cell so)
+		var dc = j.dblCell(1019), dseen = dc >= 0 ? j.cellBits(dc) : 0;
+		if (dseen & 2 != 0 && dseen & 1 != 0) return bail("both kinds of array at an element read");
+		if (dseen & 2 != 0) {
+			var td = exitTail(pc, dc, 1, -1);
+			var n0 = td.block.preds.length;
+			j.shapeTest(av, Obj.arrayDblRoot.word(), td.block);
+			tailEdges(td, n0);
+			var inLen = j.block();
+			guard(j.cmp(CULt, iv, j.load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, td, pc);
+			j.cur = inLen;
+			var f = j.dblLoad(av, iv);
+			j.sp -= mode;
+			j.push(K.NUM, f);
+			return true;
+		}
 		var t = exitTail(pc, miss.cell, 1, -1);
-		var n0 = t.block.preds.length;
-		j.shapeTest(av, Obj.arrayRoot.word(), t.block);
-		tailEdges(t, n0);
+		dblShapeTest(av, t, dc);
 		var inLen = j.block(), hit = j.block();
 		guard(j.cmp(CULt, iv, j.load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, t, pc);
 		j.cur = inLen;
@@ -1563,6 +1645,30 @@ class Graph {
 		j.sp -= mode;
 		j.push(K.WORD, el.id);
 		return true;
+	}
+
+	// (av's shape arrayRoot's, else an exit to t; where double arrays are
+	// learned (cell dc), a double array's exit tells its cell)
+	function dblShapeTest(av:Int, t:Tail, dc:Int) {
+		if (dc < 0) {
+			var n0 = t.block.preds.length;
+			j.shapeTest(av, Obj.arrayRoot.word(), t.block);
+			tailEdges(t, n0);
+			return;
+		}
+		var fail = j.block(true);
+		j.shapeTest(av, Obj.arrayRoot.word(), fail);
+		var ok = j.cur;
+		j.cur = fail;
+		var obj = j.block(true), isD = j.block(true), notD = j.block(true);
+		j.ifObject(av, obj, notD);
+		j.cur = obj;
+		j.br(j.cmp(CEq, j.load(av, 0, Opt.MField), j.i64(Obj.arrayDblRoot.word())), isD, notD);
+		j.cur = isD;
+		exitNow2(exitTail(pc, dc, 2, -1));
+		j.cur = notD;
+		exitNow2(t);
+		j.cur = ok;
 	}
 
 	// fast's value where it gets one, else (its branches to the cold block it
@@ -1604,11 +1710,40 @@ class Graph {
 			return true;
 		}
 		if (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF) return bail("an element of a non-object");
-		var av = j.val[arrS], iv = j.val[ixS], vv = j.word(vS), numeric = isNum(j.kind[vS]) || j.kind[vS] == K.BOOL;
+		var av = j.val[arrS], iv = j.val[ixS], numeric = isNum(j.kind[vS]) || j.kind[vS] == K.BOOL;
+		var dc = isNum(j.kind[vS]) ? j.dblCell(1018) : -1, dseen = dc >= 0 ? j.cellBits(dc) : 0;
+		if (dseen & 2 != 0) {
+			// (--dbl-arrays: a number into a double array, as the walker's: in its
+			// length or at its end where there is room, NaN normalized; else exit)
+			var td = exitTail(pc, dc, 1, -1);
+			var n0 = td.block.preds.length;
+			j.shapeTest(av, Obj.arrayDblRoot.word(), td.block);
+			tailEdges(td, n0);
+			var atEnd = j.block(), room = j.block(), grow = j.block(), put = j.block();
+			var len = j.load(av, Obj.W_LEN * 8, Opt.MField, I32, 4);
+			var elems = j.load(av, Obj.W_ELEMS * 8, Opt.MField);
+			j.br(j.cmp(CULt, iv, len), put, atEnd);
+			j.cur = atEnd;
+			guard(j.cmp(CEq, iv, len), room, td, pc);
+			j.cur = room;
+			guard(j.cmp(CULt, iv, j.load(elems, -4, Opt.MHdr, I32, 4)), grow, td, pc);
+			j.cur = grow;
+			j.store(av, Obj.W_LEN * 8, j.op2(Add, I32, len, j.i32(1)), Opt.MField, 4);
+			j.jmp(put);
+			j.cur = put;
+			var v = j.val[vS];
+			var bits = j.kind[vS] == K.INT ? j.op1(FToBits, I64, j.op1(I2F, F64, v))
+				: j.select(I64, j.cmp(FNe, v, v), j.i64(NAN_WORD - DBL_OFF), j.op1(FToBits, I64, v));
+			pure(() -> {
+				j.store(j.op2(Add, I64, elems, j.op2(Shl, I64, j.op1(ZExt, I64, iv), j.i64(3))), 0, bits, Opt.MElem);
+				0;
+			});
+			j.sp -= 3;
+			return true;
+		}
+		var vv = j.word(vS);
 		var t = exitTail(pc, miss.cell, 1, -1);
-		var n0 = t.block.preds.length;
-		j.shapeTest(av, Obj.arrayRoot.word(), t.block);
-		tailEdges(t, n0);
+		dblShapeTest(av, t, dc);
 		var atEnd = j.block(), room = j.block(), grow = j.block(), put = j.block();
 		var len = j.load(av, Obj.W_LEN * 8, Opt.MField, I32, 4);
 		var elems = j.load(av, Obj.W_ELEMS * 8, Opt.MField);
