@@ -2760,6 +2760,55 @@ B1/B2). Step 2 (Guards.hx, dominator-based elimination) would remove
 nothing more on nbody, so it moves to A2, where the guards left are
 loop-invariant (`Math`, the arrays).
 
+### A2: preheaders, trivial phis, invariant guards, induction ranges
+
+New file `src/Guards.hx`, a pass over the built MIR of an optimized `--graph`
+compile, before `Opt.lowered`. Independent of the bytecode walker:
+`Guards.run(f, heads)`, where each `LoopHead` gives a header block, its
+state's values by slot, and a callback that builds an exit with that state
+(Jit: `loopHeads()`/`hoistExit()`, an exit at the header's pc, learned 3, so
+the next compile hoists nothing there). Graph.hx can call it unchanged.
+- Preheaders: every header version's non-back-edge entries (the loop's
+  entry, OSR's) go through one new block; the header's phis split into the
+  preheader's and the header's. Then `Ssa.trivialPhis`. mmflat's header
+  phis for `a`, `b`, `c`, `n`, `i`, `j` became copies of the preheader's
+  values: invariant. The walker's CFG can feed a loop optimizer once it has
+  preheaders; this is the evidence §6 asked for (A2's kill did not fire).
+- Guards hoisted: a branch to a cold exit on the loop's every round (its
+  block dominates the back edges), whose condition the loop computes only
+  from pure operations and loads it cannot change, of invariant values,
+  moves with its computation to the preheader. Loads: a class no store or
+  call in the loop writes (header words: only stores whose offset may be
+  bucket 0); only after the guards that tested the same values; in a loop
+  with any call, no value that may be a reference (I64 loads other than
+  header words, unless only compared): nothing derived lives across a
+  collection.
+- Ranges: an induction variable i = phi(start, i + 1) of a header that
+  leaves unless i < x: i >= 0 (a check in the preheader where the start is
+  not a known non-negative constant, e.g. OSR's frame word) and x >= 1 where
+  the test's true way dominates. A multiply's -0 test `(a | b) >= 0` of two
+  such values folds to true.
+
+Inner loop Ir per iteration (n = 120): mmflat 123.7 -> 84.1 (guards: i*n
+and both arrays' type and shape tests hoisted) -> 71.1 (ranges: k*n's -0
+test gone). mm2d 64.4 -> 64.5: nothing in its inner loop is invariant
+(`ai` is proved an array at the loop's entry already; `b[k]` changes), what
+remains is per-element length, hole and int-or-double decode.
+Kernels' steady Ir unchanged within 0.1% (matmul 17.02, nbody 30.88,
+raytrace 21.70, deltablue 119.9, richards 88.27): nbody hoists the
+`Math.sqrt` guard's 5 tests to the inner loop's preheader (the pair loop
+runs 1-4 rounds), the kernels' matmul is 2-D. Compile cost: first-runs Ir
++0.4%.
+
+Gate: mmflat <= 80 met (71.1); mm2d <= 55 not met (64.5); nbody <= 1.3 ms
+not met (unchanged by A2). Flags: `--no-guard-pass`, `--no-guard-hoist`,
+`--no-ranges`; stats `preheaders`, `guardsHoisted`, `rangeChecks`,
+`rangeFolds`; `JIT2_TRACE_GUARDS=1` prints each guard considered and why
+it stayed. Test `graphloop.js`: a hoisted guard failing on entry (a hole,
+not an array, an empty loop, k*n overflowing), OSR into a loop whose
+invariant changes later, a call changing an invariant local's layout,
+induction bounds at +-2^31, -0 from k * 0 with k negative.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger

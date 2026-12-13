@@ -1,0 +1,455 @@
+import hxmc.Mir;
+import hxmc.Opt;
+import haxe.ds.Vector;
+
+// A loop header Guards may work on: its block, the values its state has by
+// slot (phis of the block, or values from before it; -1: none), and how to
+// leave with that state from a new cold block, given the slots' values
+// entering from the preheader (an exit to the baseline at the header's pc
+// that tells the next compile not to hoist at this header).
+typedef LoopHead = {block:MBlock, slots:Array<Int>, exit:(MBlock, Array<Int>) -> Void, name:String};
+
+// A pass over an optimized --graph compile's MIR, after Jit.build (EXPERIMENTS
+// E32-A2): loop preheaders, trivial phis, and loop-invariant guards hoisted.
+//
+// - Each loop header version gets a dedicated preheader: every edge into the
+//   header that is not a back edge (the loop's entry, OSR's entry) goes
+//   through it, with the header's phis split into the preheader's (the
+//   entries) and the header's (the preheader and the back edges). A local the
+//   loop never writes is then a phi of itself and its entry value, which
+//   Ssa.trivialPhis makes that value: invariant.
+// - A guard is a branch to a cold exit block (a block that leaves the
+//   function: an exit to the baseline) on the loop's every round (its block
+//   dominates the back edges). One whose condition is computed, within the
+//   loop, only from pure operations and loads the loop cannot change, of
+//   values from before the loop, moves to the preheader with what computes
+//   it, and exits there with the header's state, at the header's pc (exit
+//   learned 3: the next compile hoists nothing at that header).
+// - Loads: of a memory class no store or call in the loop writes (a field
+//   store kills offset-0 loads unless its offset proves another bucket); and
+//   only where the guards before them on the loop's path that tested the
+//   same values were hoisted too (an object's type is tested before its
+//   header is read). In a loop with any call (one that may collect), no
+//   value that may be a reference is hoisted (it would live in a register
+//   across a collection: never derived pointers across collecting calls).
+// Every fact stays established by a guard that exits; nothing here is
+// specific to a program.
+//
+// API (independent of the bytecode walker, for any MIR builder):
+//   Guards.run(f, heads): f an MFunc as built (before Opt.lowered), heads its
+//   loop headers (LoopHead) that may get a preheader and hoisted guards.
+//   Headers not listed are left alone. f.edited() is called where it changes.
+class Guards {
+	public static var on = true;
+	public static var preheaders = 0;
+	public static var hoisted = 0;
+	public static var ranges = true;
+	public static var rangeChecks = 0;
+	public static var rangeFolds = 0;
+	static var trace = Sys.getEnv("JIT2_TRACE_GUARDS") != null;
+
+	public static function run(f:MFunc, heads:Array<LoopHead>) {
+		var hv = new Map<Int, LoopHead>();
+		for (x in heads) hv.set(x.block.id, x);
+		if (heads.length == 0) return;
+		var vals = f.vals;
+		inline function res(v:Int):Int {
+			while (v >= 0 && vals[v].op == Copy && vals[v].a >= 0)
+				v = vals[v].a;
+			return v;
+		}
+		// ---- preheaders
+		var cfg = f.cfg();
+		cfg.loops();
+		var made:Array<{h:MBlock, v:LoopHead, p:MBlock}> = [];
+		for (k in 0...cfg.size) {
+			var h = cfg.rpo[k];
+			if (cfg.loopHead[k] != k) continue;
+			var v = hv.get(h.id);
+			if (v == null) continue;
+			var outs = [], backs = [], ok = true;
+			for (pi in 0...h.preds.length) {
+				var p = h.preds[pi], pk = cfg.index(p);
+				if (h.preds.indexOf(p) != pi) ok = false; // (two edges from one block)
+				if (pk >= k && cfg.dominates(k, pk)) backs.push(pi) else outs.push(pi);
+			}
+			if (!ok || outs.length == 0 || backs.length == 0) continue;
+			var old = h.preds.copy();
+			var p = f.newBlock();
+			p.sealed = p.filled = true;
+			p.cold = true;
+			for (i in outs) if (!old[i].cold) p.cold = false;
+			var pins:Array<MIns> = [];
+			for (x in h.ins) {
+				if (x.op != Phi) continue;
+				var ea = [for (i in outs) x.args[i]];
+				var same = true;
+				for (a in ea) if (res(a) != res(ea[0])) same = false;
+				var ev = ea[0];
+				if (!same) {
+					var q = new MIns(Phi, x.ty);
+					q.id = vals.length;
+					vals.push(q);
+					q.block = p;
+					q.args = Vector.fromArrayCopy(ea);
+					pins.push(q);
+					ev = q.id;
+				}
+				var na = [ev];
+				for (i in backs) na.push(x.args[i]);
+				x.args = Vector.fromArrayCopy(na);
+			}
+			var jm = new MIns(Jmp, Void);
+			jm.id = vals.length;
+			vals.push(jm);
+			jm.block = p;
+			jm.targets = Vector.fromArrayCopy([h]);
+			pins.push(jm);
+			p.ins = pins;
+			p.succs = [h];
+			p.preds = [for (i in outs) old[i]];
+			for (q in p.preds) {
+				var t = q.ins[q.ins.length - 1];
+				for (x in 0...t.targets.length) if (t.targets[x] == h) t.targets[x] = p;
+				for (x in 0...q.succs.length) if (q.succs[x] == h) q.succs[x] = p;
+			}
+			var np = [p];
+			for (i in backs) np.push(old[i]);
+			h.preds = np;
+			preheaders++;
+			made.push({h: h, v: v, p: p});
+		}
+		if (made.length == 0) return;
+		f.edited();
+		var phis = [];
+		for (b in f.blocks) for (x in b.ins) if (x.op == Phi && !x.dead) phis.push(x);
+		hxmc.Ssa.trivialPhis(vals, phis);
+		if (!on) return;
+		// ---- invariant guards, inner loops first
+		cfg = f.cfg();
+		cfg.loops();
+		var bodies = cfg.loopBodies();
+		var loopsOf = new Map<Int, Array<Int>>(); // (block id: the headers' rpo indices of its loops)
+		for (k in 0...cfg.size) {
+			var l = [], x = cfg.loopHead[k];
+			while (x >= 0) {
+				l.push(x);
+				x = cfg.loopParent[x];
+			}
+			loopsOf.set(cfg.rpo[k].id, l);
+		}
+		// (uses: an I64 value used only by comparisons is no reference that lives)
+		var onlyCmp = new Map<Int, Bool>();
+		for (b in f.blocks) for (x in b.ins) {
+			if (x.dead) continue;
+			inline function use(v:Int) {
+				if (v >= 0) {
+					v = res(v);
+					if (x.op != Cmp) onlyCmp.set(v, false) else if (!onlyCmp.exists(v)) onlyCmp.set(v, true);
+				}
+			}
+			use(x.a);
+			use(x.b);
+			use(x.c);
+			for (a in x.args) use(a);
+		}
+		var tail = new Map<Int, MBlock>(); // (header block id: its preheader's last block)
+		for (m in made) tail.set(m.h.id, m.p);
+		// ---- int ranges: an induction variable i = phi(start, i + 1) of a
+		// header that leaves unless i < x (x an int): i >= 0 where its start
+		// is (else a check on the way in, in the preheader), and x >= 1 in
+		// what the test's true way dominates. A multiply's -0 test, (a | b)
+		// >= 0, of two such values is then true.
+		if (ranges) {
+			var nonneg = new Map<Int, Bool>();
+			var pos:Array<{v:Int, at:Int}> = [];
+			inline function constNN(v:Int):Bool {
+				var y = vals[res(v)];
+				return y.op == Const && y.ty == I32 && y.imm >= 0;
+			}
+			for (m in made) {
+				var h = m.h, k = cfg.index(h), v = m.v;
+				var t = h.ins[h.ins.length - 1];
+				if (k < 0 || t.op != Br || t.a < 0) continue;
+				var c = vals[res(t.a)];
+				if (c.op != Cmp || c.imm != (CLt : Int) || c.a < 0 || c.b < 0) continue;
+				var iv = vals[res(c.a)], x = res(c.b);
+				if (iv.op != Phi || iv.block != h || iv.ty != I32 || vals[x].ty != I32) continue;
+				var bt = t.targets[0], bk = cfg.index(bt);
+				var lb = bk >= 0 ? loopsOf.get(bt.id) : null;
+				if (lb == null || lb.indexOf(k) < 0) continue;
+				// (the false way leaves the loop: every round passes i < x)
+				var lf = loopsOf.get(t.targets[1].id);
+				if (lf != null && lf.indexOf(k) >= 0) continue;
+				var ok = true;
+				for (ai in 1...iv.args.length) {
+					var a = vals[res(iv.args[ai])];
+					if (!(a.op == Add && a.ty == I32 && res(a.a) == iv.id && a.b >= 0 && vals[res(a.b)].op == Const && vals[res(a.b)].imm == 1)) ok = false;
+				}
+				if (!ok) continue;
+				var start = res(iv.args[0]);
+				if (!constNN(start) && !nonneg.exists(start)) {
+					// (checked on the way in)
+					var tt = tail.get(h.id);
+					var z = mk(f, tt, Const, I32);
+					var cmp = mk(f, tt, Cmp, I32);
+					cmp.imm = (CLt : Int);
+					cmp.a = start;
+					cmp.b = z.id;
+					tail.set(h.id, guardAt(f, tt, h, v, cmp.id, true, loopsOf));
+					rangeChecks++;
+				}
+				nonneg.set(iv.id, true);
+				pos.push({v: x, at: bk});
+			}
+			if (pos.length > 0) {
+				inline function nn(v:Int, at:Int):Bool {
+					v = res(v);
+					if (constNN(v) || nonneg.exists(v)) return true;
+					var r = false;
+					for (p in pos) if (p.v == v && at >= 0 && cfg.dominates(p.at, at)) r = true;
+					return r;
+				}
+				var folded = new Map<Int, Bool>();
+				for (b in f.blocks) {
+					var at = cfg.index(b);
+					if (at < 0) continue;
+					for (y in b.ins) {
+						if (y.dead || y.op != Cmp || y.imm != (CGe : Int) || !constNN(y.b) || vals[res(y.b)].imm != 0) continue;
+						var o = vals[res(y.a)];
+						if (o.op == Or && o.ty == I32 && nn(o.a, at) && nn(o.b, at)) {
+							y.op = Const;
+							y.imm = 1;
+							y.a = y.b = -1;
+							folded.set(y.id, true);
+							rangeFolds++;
+						}
+					}
+				}
+				// (x | 1 of a 0/1 value: 1; x & 1 of one: x)
+				if (rangeFolds > 0) for (b in f.blocks) for (y in b.ins) {
+					if (y.dead || y.ty != I32 || y.a < 0 || y.b < 0) continue;
+					var ra = res(y.a), rb = res(y.b);
+					var one = folded.exists(ra) ? 0 : folded.exists(rb) ? 1 : -1;
+					if (one < 0) continue;
+					var other = vals[one == 0 ? rb : ra];
+					if (other.op != Cmp) continue;
+					if (y.op == Or) {
+						y.op = Const;
+						y.imm = 1;
+						y.a = y.b = -1;
+						folded.set(y.id, true);
+					}
+				}
+				for (b in f.blocks) for (y in b.ins) {
+					if (y.dead || y.op != And || y.ty != I32 || y.a < 0 || y.b < 0) continue;
+					var ra = res(y.a), rb = res(y.b);
+					if (folded.exists(rb) && vals[ra].op == Cmp) {
+						y.op = Copy;
+						y.a = ra;
+						y.b = -1;
+					} else if (folded.exists(ra) && vals[rb].op == Cmp) {
+						y.op = Copy;
+						y.a = rb;
+						y.b = -1;
+					}
+				}
+			}
+		}
+		var k = cfg.size;
+		while (k-- > 0) {
+			if (cfg.loopHead[k] != k || bodies[k] == null) continue;
+			var h = cfg.rpo[k];
+			var v = hv.get(h.id);
+			var t = tail.get(h.id);
+			if (v == null || t == null) continue;
+			inline function inBody(b:MBlock):Bool {
+				var l = loopsOf.get(b.id);
+				return l != null && l.indexOf(k) >= 0;
+			}
+			// what the loop writes
+			var calls = false, killAll = false, fieldAt0 = false, anyStore = false;
+			var kills = new Map<Int, Bool>();
+			var latches = [];
+			for (bk in bodies[k]) {
+				var b = cfg.rpo[bk];
+				if (b.succs.indexOf(h) >= 0) latches.push(bk);
+				for (x in b.ins) {
+					if (x.dead) continue;
+					if (x.op == Call) {
+						calls = true;
+						killAll = true;
+					} else if (x.op == Store) {
+						anyStore = true;
+						kills.set(x.mem, true);
+						if (x.mem == Opt.MField && (x.b >= 0 || vals[res(x.a)].op == Add || (x.imm >> 3) & 7 == 0)) fieldAt0 = true;
+					} else if (x.op != Load && x.op != Phi && x.op != Copy && x.op != Jmp && x.op != Br && x.op != Ret && x.op != Const
+						&& !pureOp(x.op)) killAll = true;
+				}
+			}
+			if (latches.length == 0) continue;
+			// the blocks on every round: those dominating the back edges, header first
+			var d = latches[0];
+			for (l in latches) {
+				var a = d, b = l;
+				while (a != b) {
+					while (a > b) a = cfg.idom[a];
+					while (b > a) b = cfg.idom[b];
+				}
+				d = a;
+			}
+			var chain = [];
+			while (true) {
+				chain.push(d);
+				if (d == k || d == 0) break;
+				d = cfg.idom[d];
+			}
+			if (chain[chain.length - 1] != k) continue;
+			chain.reverse();
+			var pos = new Map<Int, Int>();
+			for (ci in 0...chain.length) pos.set(cfg.rpo[chain[ci]].id, ci);
+			var blocked = new Map<Int, Bool>();
+			for (ci in 0...chain.length) {
+				var x = cfg.rpo[chain[ci]];
+				var br = x.ins[x.ins.length - 1];
+				if (br.op != Br || br.targets.length != 2) continue;
+				var t0 = br.targets[0], t1 = br.targets[1];
+				var e0 = isExit(t0, inBody(t0)), e1 = isExit(t1, inBody(t1));
+				if (e0 == e1 || !(e0 ? inBody(t1) : inBody(t0))) continue;
+				var exitBlock = e0 ? t0 : t1, okBlock = e0 ? t1 : t0;
+				// the condition's computation in the loop
+				var slice:Array<MIns> = [], seen = new Map<Int, Bool>(), ok = true;
+				var stack = [res(br.a)];
+				while (stack.length > 0) {
+					var id = stack.pop();
+					if (id < 0 || seen.exists(id)) continue;
+					seen.set(id, true);
+					var y = vals[id];
+					if (y.block == null || !inBody(y.block)) continue;
+					var can = switch y.op {
+						case Const: true;
+						case Load:
+							var base = res(y.a), ix = y.b >= 0 ? res(y.b) : -1;
+							// (the object's header word: written by transitions alone)
+							var hdr = y.mem == Opt.MField && y.imm == 0 && ix < 0 && vals[base].op != Add;
+							var mem = y.mem == Opt.MConst
+								|| !killAll && !kills.exists(Opt.MOther) && (y.mem == Opt.MOther ? !anyStore
+									: hdr ? !fieldAt0 : !kills.exists(y.mem));
+							mem && !blocked.exists(base) && (ix < 0 || !blocked.exists(ix))
+							&& (!calls || y.ty != I64 || hdr || onlyCmp.get(id) == true);
+						case op: pureOp(op) && (!calls || y.ty != I64 || onlyCmp.get(id) == true || op == Cmp);
+					};
+					if (!can || !pos.exists(y.block.id)) {
+						if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: no at v${id} ${y.op} mem ${y.mem} imm ${y.imm} can ${can} calls ${calls} killAll ${killAll} f0 ${fieldAt0}\n');
+						ok = false;
+						break;
+					}
+					slice.push(y);
+					if (y.a >= 0) stack.push(res(y.a));
+					if (y.b >= 0) stack.push(res(y.b));
+					if (y.c >= 0) stack.push(res(y.c));
+				}
+				if (!ok) {
+					// (what it tested: loads of those values not known safe after it)
+					var st = [res(br.a)], sn = new Map<Int, Bool>();
+					while (st.length > 0) {
+						var id = st.pop();
+						if (id < 0 || sn.exists(id)) continue;
+						sn.set(id, true);
+						blocked.set(id, true);
+						var y = vals[id];
+						if (y.block == null || !inBody(y.block)) continue;
+						if (y.a >= 0) st.push(res(y.a));
+						if (y.b >= 0) st.push(res(y.b));
+						if (y.c >= 0) st.push(res(y.c));
+					}
+					continue;
+				}
+				// moved to the preheader, in order, with the branch and an exit there
+				slice.sort((a, b) -> {
+					var pa = pos.get(a.block.id), pb = pos.get(b.block.id);
+					pa != pb ? pa - pb : a.block.ins.indexOf(a) - b.block.ins.indexOf(b);
+				});
+				for (y in slice) {
+					y.block.ins.remove(y);
+					y.block = t;
+					t.ins.insert(t.ins.length - 1, y);
+				}
+				var t2 = guardAt(f, t, h, v, br.a, e0, loopsOf);
+				if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: hoisted ${slice.length}\n');
+				// the guard in the loop: a jump
+				br.op = Jmp;
+				br.a = -1;
+				br.targets = Vector.fromArrayCopy([okBlock]);
+				x.succs.remove(exitBlock);
+				exitBlock.preds.remove(x);
+				t = t2;
+				hoisted++;
+			}
+			tail.set(h.id, t);
+		}
+		f.edited();
+	}
+
+	// (at the end of preheader block t of header h: a branch on c to an exit
+	// with h's state, taken where c is exitOn; the new end of the preheader)
+	static function guardAt(f:MFunc, t:MBlock, h:MBlock, v:LoopHead, c:Int, exitOn:Bool, loopsOf:Map<Int, Array<Int>>):MBlock {
+		var vals = f.vals;
+		inline function res(v:Int):Int {
+			while (v >= 0 && vals[v].op == Copy && vals[v].a >= 0)
+				v = vals[v].a;
+			return v;
+		}
+		var t2 = f.newBlock(), ex = f.newBlock();
+		t2.cold = t.cold;
+		ex.cold = true;
+		t2.sealed = t2.filled = ex.sealed = ex.filled = true;
+		loopsOf.set(t2.id, loopsOf.get(t.id));
+		var jm = t.ins[t.ins.length - 1];
+		jm.op = Br;
+		jm.a = c;
+		jm.targets = Vector.fromArrayCopy(exitOn ? [ex, t2] : [t2, ex]);
+		t.succs = exitOn ? [ex, t2] : [t2, ex];
+		t2.preds = [t];
+		ex.preds = [t];
+		var jj = new MIns(Jmp, Void);
+		jj.id = vals.length;
+		vals.push(jj);
+		jj.block = t2;
+		jj.targets = Vector.fromArrayCopy([h]);
+		t2.ins = [jj];
+		t2.succs = [h];
+		h.preds[h.preds.indexOf(t)] = t2;
+		// (the header's state from the preheader)
+		var pi = h.preds.indexOf(t2), hs = [];
+		for (ph in v.slots) {
+			var y = ph >= 0 ? vals[ph] : null;
+			hs.push(y == null ? -1 : y.op == Phi && y.block == h ? res(y.args[pi]) : res(ph));
+		}
+		v.exit(ex, hs);
+		return t2;
+	}
+
+	static function mk(f:MFunc, b:MBlock, op:Op, ty:MTy):MIns {
+		var i = new MIns(op, ty);
+		i.id = f.vals.length;
+		f.vals.push(i);
+		i.block = b;
+		b.ins.insert(b.ins.length - 1, i);
+		return i;
+	}
+
+	static inline function pureOp(op:Op):Bool
+		return switch op {
+			case Add | Sub | Mul | And | Or | Xor | Shl | Sar | Shr | Neg | Not | Cmp | SExt | ZExt | Trunc | I2F | F2I | BitsToF | FToBits
+				| Select | FAdd | FSub | FMul | FDiv | FNeg | FSqrt | FAbs: true;
+			case _: false;
+		};
+
+	// (a cold block that leaves the function: an exit, and nothing after it)
+	static function isExit(b:MBlock, inBody:Bool):Bool {
+		if (inBody || !b.cold || b.succs.length != 0) return false;
+		var t = b.ins[b.ins.length - 1];
+		return t.op == Ret;
+	}
+}

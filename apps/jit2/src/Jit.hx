@@ -926,6 +926,8 @@ class Jit {
 				idealCompiles++;
 			}
 		}
+		// (--graph: preheaders, trivial phis, invariant guards hoisted: Guards)
+		if (graph && guardPass && tiers && !j.baseline && !region && j.lz && !j.cheap && !f.top) Guards.run(mf, j.loopHeads());
 		var tb1 = haxe.Timer.stamp();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);
@@ -1884,6 +1886,37 @@ class Jit {
 	// lazy versioning: a jump to a version not yet run. The state boxed home,
 	// the runtime compiles the function again with the version and an entry
 	// at this state, and runs it from here: its result is this code's
+	// (Guards: an exit in block b with loop header version v's state, its
+	// slots' values hs: a hoisted guard's, at the header's pc, learned 3)
+	public static var guardPass = true;
+
+	function loopHeads():Array<Guards.LoopHead> {
+		var r:Array<Guards.LoopHead> = [];
+		for (pc => list in vers)
+			if (headers[pc] && !fn.noProof.exists(pc))
+				for (v in list)
+					if (v.fwd == null && v.started && !v.home && !v.exact)
+						r.push({
+							block: v.block,
+							slots: [for (s in 0...v.kinds.length) v.alias != null && v.alias[s] >= 0 ? v.phis[v.alias[s]] : v.phis[s]],
+							exit: (b, hs) -> hoistExit(v, b, hs),
+							name: fn.code.name + " hdr " + pc
+						});
+		return r;
+	}
+
+	function hoistExit(v:Ver, b:MBlock, hs:Array<Int>) {
+		cur = b;
+		sp = v.kinds.length - nloc;
+		for (s in 0...kind.length) {
+			kind[s] = s < v.kinds.length ? v.kinds[s] : K.DEAD;
+			if (kind[s] == K.IDX) kind[s] = K.INT;
+			val[s] = s < v.kinds.length ? hs[s] : -1;
+			if (kind[s] != K.DEAD && val[s] < 0) throw "Guards: a header slot without a value";
+		}
+		exitTo(v.pc, v.kinds.copy(), false, 3);
+	}
+
 	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0, cell = -1, bit = 1, slot = -1) {
 		var ins0 = mf.vals.length;
 		for (s in 0...want.length) {
