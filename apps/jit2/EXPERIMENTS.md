@@ -3330,3 +3330,33 @@ Results:
   string properties 10, fclosure 8, try/catch 6, cells and var refs 10.
 - Kernels unchanged (multiply 527 MIR, steady Ir 12.03M; advance 2924).
 - Test: new `graph2miss.js`.
+
+### C4: one last exit tail, constants once per function
+
+- The locals that the exit tails share (same kind) are stored once, in one
+  last tail, which also does the jit2_exit call. The values meet in phis
+  there. A local that is dead in a few of the tails is still stored by
+  this last tail where that pays: a constant of its kind is passed for it,
+  since a dead slot's word is never read.
+- Constants are made once per function, in its entry block. Isel folds
+  them into their uses as before, so code bytes and Ir are unchanged.
+  `JIT2_GRAPH_BCONST` keeps them per block.
+- A bug caught by the lanes while building this: the exit index of a tail
+  whose preds bring phis was taken as uniform because a phi's `imm` reads 0.
+  Now only constants count as uniform.
+
+| | C3 | C4 | ideal js |
+|---|---|---|---|
+| multiply MIR / bytes | 527 / 2016 | 391 / 1728 | 200 / 816 |
+| advance OSR 26 MIR / bytes | 1191 / 5136 | 776 / 4256 | 502 / 2160 |
+| advance OSR 221 MIR / bytes | 1329 / 5824 | 878 / 4896 | |
+
+Against the go criteria:
+
+- advance meets ≤2x on MIR for both compiles (1.55x and 1.75x), and on
+  bytes for OSR 26 (1.97x) but not for OSR 221 (2.27x).
+- multiply misses ≤1.5x: 2.0x MIR, 2.1x bytes.
+- All 58 graph2 compiles over the kernels and the hoist programs take
+  ≤3 ms.
+- Steady Ir is unchanged: 12.03M (ideal 11.87M) and 2924 (ideal 3176).
+- Outputs equal node on all 76 perf-out/w programs.

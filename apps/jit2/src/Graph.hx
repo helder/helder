@@ -741,12 +741,40 @@ class Graph {
 	// the tails' code, the stacks' first (they feed the locals')
 	function fillTails() {
 		for (t in tailList) if (t.next != null) fillTail(t);
-		for (t in tailList) if (t.next == null) fillTail(t);
+		// (the locals every locals' tail stores with the same kind: stored once,
+		// in one last tail that exits, the values met in phis there)
+		// (a local dead in some of them: stored there too, a constant of its
+		// kind, where that saves more than it costs; the slot's word is not
+		// read where it is dead)
+		var ls = [for (t in tailList) if (t.next == null && t.block.preds.length > 0) t];
+		var common = [for (s in 0...nloc) false], ck = [for (s in 0...nloc) K.DEAD];
+		if (ls.length >= 2) for (s in 0...nloc) {
+			var k = K.DEAD, live = 0, ok = true;
+			for (t in ls) if (t.kinds[s] != K.DEAD) {
+				var tk = t.vkinds[s] == K.REF ? K.WORD : t.vkinds[s];
+				if (k != K.DEAD && tk != k) ok = false;
+				k = tk;
+				live++;
+			}
+			var cost = k == K.NUM ? 6 : k == K.INT ? 3 : k == K.BOOL ? 4 : 1;
+			if (ok && live >= 2 && live * cost > (ls.length - live) + cost) {
+				common[s] = true;
+				ck[s] = k;
+			}
+		}
+		var last:Tail = null;
+		if (ls.length >= 2) {
+			last = newTail(0, nloc, [for (s in 0...nloc) common[s] ? K.WORD : K.DEAD]);
+			last.vkinds = ck;
+			last.predLocals = [];
+		}
+		for (t in ls) fillTail(t, last == null ? null : common, last);
+		if (last != null) fillTail(last);
 	}
 
 	// a tail's code: its slots boxed home, then on to the locals' tail, or
 	// jit2_exit with the exit taken
-	function fillTail(t:Tail) {
+	function fillTail(t:Tail, ?common:Array<Bool>, ?last:Tail) {
 		var b = t.block;
 		if (b.preds.length != t.predId.length) bail("tail preds");
 		if (b.preds.length == 0) return;
@@ -755,7 +783,10 @@ class Graph {
 		if (t.next != null) id = j.i32(t.cur);
 		else {
 			var uniform = true;
-			for (i in 0...t.predVal.length) if (j.mf.vals[t.predVal[i]].imm != j.mf.vals[t.predVal[0]].imm) uniform = false;
+			for (i in 0...t.predVal.length) {
+				var a = j.mf.vals[t.predVal[i]], a0 = j.mf.vals[t.predVal[0]];
+				if (a.op != Const || a0.op != Const || a.imm != a0.imm) uniform = false;
+			}
 			id = uniform ? j.i32(j.mf.vals[t.predVal[0]].imm) : j.phi(I32, t.predVal);
 		}
 		var vals = t.vals;
@@ -772,7 +803,7 @@ class Graph {
 		tconst = new Map();
 		var boxed = new Map<Int, Int>();
 		for (s in t.from...t.to) {
-			if (t.kinds[s] == K.DEAD) continue;
+			if (t.kinds[s] == K.DEAD || common != null && common[s]) continue;
 			var k = t.vkinds[s], v = vals[s];
 			var w = k == K.WORD || k == K.REF ? v : boxed.get(v);
 			if (w == null) boxed.set(v, w = tbox(k, v));
@@ -787,6 +818,20 @@ class Graph {
 			return;
 		}
 		if (!dry) exits++;
+		if (last != null) {
+			var pv = vals.copy();
+			for (s in 0...nloc) if (common[s] && t.kinds[s] == K.DEAD)
+				pv[s] = switch last.vkinds[s] {
+					case K.INT | K.BOOL: j.i32(0);
+					case K.NUM: j.f64(0);
+					case _: j.i64(UNDEF);
+				};
+			j.jmp(last.block);
+			last.predId.push(-1);
+			last.predVal.push(id);
+			last.predLocals.push(pv);
+			return;
+		}
 		j.store(j.rtVar("sp"), 0, j.op2(Add, I64, j.fp, j.i64(j.frameWords * 8)), Opt.MOther);
 		var fa = j.rtHelper("jit2_exit");
 		var r = j.ins(Call, I64);
@@ -816,12 +861,18 @@ class Graph {
 		}
 	}
 
-	// (pass 2: a constant made again in the same block, the block's first
-	// used instead, and the values numbered again without the copies)
+	// (pass 2: a constant made again, the first one used instead, and the
+	// values numbered again without the copies)
+	// (constants made once for the function, in its entry block: isel folds
+	// them into their uses as before, code and Ir unchanged; JIT2_GRAPH_BCONST
+	// keeps them per block)
+	static var gconst = Sys.getEnv("JIT2_GRAPH_BCONST") == null;
+
 	function shareConsts(mf:MFunc) {
 		var n = mf.vals.length, rep = [for (i in 0...n) i], any = false;
+		var gseen = new Map<String, Int>(), hoisted = [];
 		for (b in mf.blocks) {
-			var seen = new Map<String, Int>(), keep = [];
+			var seen = gconst ? gseen : new Map<String, Int>(), keep = [];
 			for (i in b.ins) {
 				var key = i.op == Const ? (i.ty == I32 ? "i" : "l") + i.imm + ":" + i.imm2
 					: i.op == ConstF ? "f" + haxe.Int64.toStr(haxe.io.FPHelper.doubleToI64(i.f)) : null;
@@ -833,10 +884,22 @@ class Graph {
 						continue;
 					}
 					seen.set(key, i.id);
+					if (gconst && b != mf.entry) {
+						hoisted.push(i);
+						any = true;
+						continue;
+					}
 				}
 				keep.push(i);
 			}
 			if (keep.length != b.ins.length) b.ins = keep;
+		}
+		if (hoisted.length > 0) {
+			// (after the entry block's parameters)
+			var e = mf.entry.ins, at = 0;
+			while (at < e.length && e[at].op == Param) at++;
+			for (i in hoisted) i.block = mf.entry;
+			mf.entry.ins = e.slice(0, at).concat(hoisted).concat(e.slice(at));
 		}
 		if (!any) return;
 		var ids = [for (_ in 0...n) -1], next = 0;
