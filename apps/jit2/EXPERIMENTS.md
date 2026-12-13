@@ -1768,3 +1768,45 @@ affords more; a hot loop in a long program still tiers up, later.
 - test.mjs's tiers lanes that exist to exercise optimized code and
   deopts run with `--compile-share=0`; a `tiersgate` lane runs the
   default.
+
+### The architect's re-review of the gate; JSON; the long-run table (8533ae0)
+
+The architect agreed a global time share is the right first-order model.
+At about 0.7 ms of compile per op, a 2× speedup repays a compile only
+after about 10^4 iterations per op compiled, so few functions in 0.1–1 s
+programs qualify on any per-function model. Its defects were elsewhere,
+and two of them are now fixed:
+- *The gate checked only the past.* One approved compile could overrun
+  the budget many times over: bytecode_vm's 600 ms compiles,
+  query_engine's 160 ms OSR into a run-once function. The gate now adds
+  the predicted cost (optimized ms per code word so far, times the
+  function's size).
+- *An unaffordable recompile left stale code* that exited on every run
+  (pathfind 685k exits). Such a function is now demoted to its
+  baseline, whose gen becomes current again, and may tier up later.
+- Min of 5 wall times vs 04cd611: query_engine 0.37 → 0.19 s, pathfind
+  0.80 → 0.73, bytecode_vm 5.22 → 4.69, automata 0.45 → 0.55.
+- Still open: bridges are not budgeted (pathfind's are 190–230 KB,
+  130–156 ms each); compile units are whole functions, mostly run-once
+  drivers around one loop; the allocator is 74% of compile time.
+
+JSON (c6e389e) makes all 9 held-out programs run.
+
+**Long run, with the gate open** (`--compile-share=0`), `bench/js.mjs`,
+9 workloads, against the better of eager and lazy=2 (default):
+
+| | default | eager | tiers, gate open | tiers |
+|---|---|---|---|---|
+| steady ms (geomean) | 12.44 | 7.85 | 6.16 | 10.07 |
+| wall ms | 610 | 293 | 229 | 207 |
+| first run ms | 198 | 64.6 | 84.2 | 27.6 |
+| code KB | 828 | 198 | 238 (1.20×) | 136 |
+| compile ms | 440 | 123 | 107 (0.87×) | 53 |
+| RSS MB | 78.6 | 37.6 | 41.6 (1.11×) | 28.7 |
+
+Per workload, the gate-open steady state is within 5% of the better of
+eager and lazy=2 except:
+- raytrace: 2.59 vs lazy=2's 2.33 ms (+11%), which costs lazy 15 MB of
+  code and a 6.7 s first run.
+- json-roundtrip: 11.7 vs eager's 10.9 ms (+7%), one run on a noisy
+  host.
