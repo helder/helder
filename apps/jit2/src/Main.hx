@@ -46,6 +46,7 @@ class Main {
 			else if (a == "--no-alias-vers") Jit.aliasVers = false;
 			else if (a == "--alias-vers") Jit.aliasVers = true;
 			else if (a == "--no-arr-alias") Jit.arrAlias = false;
+			else if (a == "--no-inline-alloc") Jit.inlineAlloc = false;
 			else if (a == "--arr-alias") Jit.arrAlias = true;
 			else if (StringTools.startsWith(a, "--learn-inner=")) Jit.learnInner = Std.parseInt(a.substr(14));
 			else if (StringTools.startsWith(a, "--learn-iters=")) Jit.learnIters = Std.parseInt(a.substr(14));
@@ -71,6 +72,7 @@ class Main {
 		Rt.init(base);
 		Obj.init();
 		Lib.init();
+		Jit.initAlloc();
 		var src = sys.io.File.getContent(file);
 		var t0 = haxe.Timer.stamp();
 		var c = try Resolve.create(Parser.program(src, Parser.SCRIPT), src) catch (e:Dynamic) {

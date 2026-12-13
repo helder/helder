@@ -75,6 +75,8 @@ class Lib {
 		syms.set("jit2_put_elem", Mem.sym("jit2_put_elem"));
 		syms.set("jit2_put_ic", Mem.sym("jit2_put_ic"));
 		syms.set("jit2_sp_now", Mem.sym("jit2_sp_now"));
+		syms.set("jit2_young_ptr_now", Mem.sym("jit2_young_ptr_now"));
+		syms.set("jit2_young_limit_now", Mem.sym("jit2_young_limit_now"));
 		syms.set("jit2_stack_overflow", Mem.sym("jit2_stack_overflow"));
 		syms.set("jit2_strict_eq", Mem.sym("jit2_strict_eq"));
 		syms.set("jit2_string", Mem.sym("jit2_string"));

@@ -171,6 +171,8 @@ class Jit {
 	public static var aliasVers = false;
 	public static var entryProofs = 0;
 	public static var arrAlias = true;
+	public static var inlineAlloc = true;
+	public static var allocs = 0;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
@@ -541,6 +543,8 @@ class Jit {
 			case "stack_limit": stackLimit.toI64();
 			case "young_start": youngStart.toI64();
 			case "young_end": youngEnd.toI64();
+			case "young_ptr": youngPtr.toI64();
+			case "young_limit": youngLimit.toI64();
 			case _: throw "no runtime variable " + name;
 		});
 
@@ -2509,9 +2513,48 @@ class Jit {
 		jmp(done);
 		cur = done;
 		var i = phi(I32, [idx, none]);
+		// (the instance shape the cache holds now: allocated here, from the
+		// nursery, where the cache still holds it and the nursery has room)
+		var cw = Mem.getI64(rootAddr(at), 24);
+		var s0 = inlineAlloc && !Mem.ult(cw, INT_TAG) ? Obj.Shape.all[(cw & 0xFFFFFF).toInt()] : null;
+		if (s0 != null && s0.base + s0.cap <= 64) {
+			var bytes = (s0.base + s0.cap + 1) * 8;
+			var fast = block(), slow = block(true), room = block(), join = block();
+			// (references homed before both ways, read back after them: the
+			// slow way collects, and what follows must not depend on the way)
+			spill(0);
+			br(cmp(CEq, i, i32((cw & 0xFFFFFF).toInt())), room, slow);
+			cur = room;
+			var yp = rtVar("young_ptr"), p = load(yp, 0, Opt.MOther);
+			br(cmp(CULt, op2(Sub, I64, load(rtVar("young_limit"), 0, Opt.MOther), p), i64(bytes)), slow, fast);
+			cur = fast;
+			store(yp, 0, op2(Add, I64, p, i64(bytes)), Opt.MOther);
+			store(p, 0, i64(allocHeaders[s0.base + s0.cap]), Opt.MOther);
+			var o = op2(Add, I64, p, i64(8));
+			store(o, 0, i64(s0.word()), Opt.MField);
+			jmp(join);
+			cur = slow;
+			var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, false);
+			check(r);
+			jmp(join);
+			cur = join;
+			allocs++;
+			var res = phi(I64, [o, r]);
+			reload(0);
+			return res;
+		}
 		var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, true);
 		check(r);
 		return r;
+	}
+
+	// (an object's header words as hxmc's allocation writes them, for its
+	// shape's size: read from one made now, young and unmarked)
+	// (made before anything compiles: a collection while compiling would move
+	// objects whose addresses the code being made holds)
+	static var allocHeaders:Array<I64> = null;
+	public static function initAlloc() {
+		allocHeaders = [for (n in 0...65) n == 0 ? (0 : I64) : Mem.getI64(Obj.words(n).ptr(), -8)];
 	}
 
 	// (an object the constructor returned, else the new one: in its frame,

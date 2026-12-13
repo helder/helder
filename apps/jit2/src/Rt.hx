@@ -77,6 +77,17 @@ class Rt {
 	@:keep @:hxmc.export("jit2_sp_now")
 	static function spNow():Ptr return Mem.tlsGet("rt_sp");
 
+	// (the nursery's bump pointer and its limit for zeroed objects, read by
+	// hxmc's own inline allocation: MemLower.alloc)
+	@:keep @:hxmc.export("jit2_young_ptr_now")
+	static function youngPtrNow():Ptr return Mem.tlsGet("rt_young_ptr");
+
+	@:keep @:hxmc.export("jit2_young_limit_now")
+	static function youngLimitNow():Ptr return Mem.tlsGet("rt_young_limit");
+
+	public static var youngPtr:Ptr;
+	public static var youngLimit:Ptr;
+
 	// the offset from the thread pointer of the thread-local read by the code at f
 	// (x86-64, local-exec: mov r64, fs:[disp32] is 64 REX.W 8B modrm(00 r 100) 25 disp32)
 	static function tlsOffset(f:Ptr):Int {
@@ -93,6 +104,10 @@ class Rt {
 		Mem.zero(base, ROOT_WORDS * 8);
 		var tp = threadPointer();
 		spAddr = tp.add(tlsOffset(Lib.sym("jit2_sp_now")));
+		youngPtr = tp.add(tlsOffset(Lib.sym("jit2_young_ptr_now")));
+		youngLimit = tp.add(tlsOffset(Lib.sym("jit2_young_limit_now")));
+		if (Mem.getI64(youngPtr, 0) != Mem.tlsGet("rt_young_ptr").toI64()) throw "jit2: rt_young_ptr not where its code reads it";
+		if (Mem.getI64(youngLimit, 0) != Mem.tlsGet("rt_young_limit").toI64()) throw "jit2: rt_young_limit not where its code reads it";
 		if (Mem.getI64(spAddr, 0) != Mem.tlsGet("rt_sp").toI64()) throw "jit2: rt_sp not where its code reads it";
 		// (frames beyond 64 MB of shadow stack: RangeError)
 		stackLimit = Mem.tlsGet("rt_sp").add(64 << 20);
