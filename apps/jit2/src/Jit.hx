@@ -812,8 +812,16 @@ class Jit {
 			j.bridge = region && baseResume && baseGeneric && !(osr != null && osr.learned == 5);
 			if (replace) f.dirty = false;
 		}
+		// (--base-emit: the baseline as templates, Base; null where it has an op not there)
+		var be = tiers && j.baseline && Base.on && osr == null && !region ? Base.emit(j) : null;
+		var mf:MFunc = null;
+		var bytes:haxe.io.Bytes = null, len = 0;
+		if (be != null) {
+			bytes = be.bytes;
+			len = be.len;
+		} else {
 		var tb0 = haxe.Timer.stamp();
-		var mf = j.build();
+		mf = j.build();
 		var tb1 = haxe.Timer.stamp();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);
@@ -837,7 +845,8 @@ class Jit {
 		var obj = new hxmc.Obj();
 		hxmc.Target.emitter(abi, obj).func(lf, ra.usedRegs, true);
 		var text = obj.section(".text", Text, 16);
-		var bytes = text.buf.b, len = text.buf.len;
+		bytes = text.buf.b;
+		len = text.buf.len;
 		if (text.relocs.length > 0) {
 			// (x86-64's constants in .rodata, RIP-relative: put after the code)
 			var ro:hxmc.Obj.Section = null;
@@ -852,6 +861,7 @@ class Jit {
 			}
 			bytes = out;
 			len = out.length;
+		}
 		}
 		var dir = Sys.getEnv("JIT2_CODE_DIR");
 		if (dir != null) sys.io.File.saveBytes(dir + "/" + f.id + "_" + f.code.name + ".bin", bytes.sub(0, len));
@@ -888,7 +898,7 @@ class Jit {
 				sv += l.length;
 				for (v in l) phis += v.phis.length;
 			}
-			clog.writeString('C ${f.id} ${f.code.name} ${region ? "region" : j.baseline ? "base" : tiers ? "opt" : "fn"} key=$key learn=${j.learn} steps=$cSteps inl=$cInl vers=${j.nvers} pcs=$pcs maxv=$maxv svers=$sv phis=$phis ops=${f.code.code.length} mir=${mf.vals.length} bytes=$len ms=${Std.int((haxe.Timer.stamp() - t0) * 1000)}\n');
+			clog.writeString('C ${f.id} ${f.code.name} ${region ? "region" : j.baseline ? "base" : tiers ? "opt" : "fn"} key=$key learn=${j.learn} steps=$cSteps inl=$cInl vers=${j.nvers} pcs=$pcs maxv=$maxv svers=$sv phis=$phis ops=${f.code.code.length} mir=${mf == null ? 0 : mf.vals.length} bytes=$len ms=${Std.int((haxe.Timer.stamp() - t0) * 1000)}\n');
 		}
 		if (Sys.getEnv("JIT2_VERS") == f.code.name) {
 			var ats = [for (k in j.vers.keys()) k];

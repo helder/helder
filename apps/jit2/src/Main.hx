@@ -76,6 +76,7 @@ class Main {
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; Jit.epochFacts = false; }
+			else if (a == "--base-emit") Base.on = true;
 			else if (a == "--epoch-facts") Jit.epochFacts = true;
 			else if (StringTools.startsWith(a, "--tier-up=")) Jit.tierUp = Std.parseInt(a.substr(10));
 			else if (StringTools.startsWith(a, "--tier-per-op=")) Jit.tierPerOp = Std.parseInt(a.substr(14));
@@ -173,6 +174,11 @@ class Main {
 			Sys.stderr().writeString(haxe.Json.stringify({
 				parseMs: parseMs,
 				compiled: Jit.compiled,
+				baseEmitted: Base.compiled,
+				baseFallbacks: Base.fallbacks,
+				baseEmitMs: Base.ms,
+				baseEmitBytes: Base.bytes,
+				baseWhy: [for (k in Base.why.keys()) k + ":" + Base.why.get(k)].join(" "),
 				compileMs: Jit.totalMs,
 				codeBytes: Jit.totalBytes,
 				versions: Jit.totalVers,
