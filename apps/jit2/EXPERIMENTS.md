@@ -3713,3 +3713,16 @@ iterations, three runs each):
   (12), catch (9), arguments objects (8), loops entered past their header
   (4), define_class (3), put_var (2).
 - Tests: new `graph2cells.js` and `graph2str.js`.
+
+### C12: --graph2-inline follows E32-A5
+
+- Since E32-A5, Jit.inlineBody returns the body's exits, its baseline's
+  result, as `outs` that are not joined. Graph's inlineCall now handles
+  them as the walker's inlineCall does: it pushes the result and exits at
+  the pc after the call (learned 5). Before this, those blocks were left
+  without a terminator.
+- graphexitsout.js equals node under --graph2 --graph2-inline. It was
+  also run 12 times with a 16 KB minor heap, with no crash.
+- All lanes: 3300 passed, 0 failed.
+- Timing at this point is too noisy to compare: three runs of the same
+  binary differ by up to 2x.

@@ -2032,7 +2032,7 @@ class Graph {
 	// baseline and come back with its result), a guard on the callee's code
 	// to the call otherwise; the two met as a slow path's (withSlow). The
 	// result pushed; false: not inlined, nothing emitted
-	function inlineCall(a:Int, fnSlot:Int, thisV:Int, site:Int):Bool {
+	function inlineCall(op:Int, a:Int, fnSlot:Int, thisV:Int, site:Int):Bool {
 		if (!Jit.inlining || j.inl != null || !j.inlineRoom()) return false;
 		var w = Mem.getI64(rootAddr(site), 0);
 		if (Mem.ult(w, INT_TAG)) return false;
@@ -2070,6 +2070,23 @@ class Graph {
 			if (res.exc != null) {
 				j.cur = res.exc;
 				j.raise();
+			}
+			// (E32-A5: the body's exits, its baseline's result, leave this code
+			// too, at the pc after the call, as the walker's: learned 5)
+			for (o in res.outs) {
+				var st = save();
+				j.cur = o.b;
+				j.sp -= consumed;
+				j.reload(0);
+				j.push(K.WORD, o.v);
+				if (op == B.call_method) {
+					var t = j.top();
+					j.sp--;
+					j.set(j.top(), j.kind[t], j.val[t]);
+				}
+				snap();
+				exitNow2(exitTail(pc + 1 + B.SIZE[op], -1, 0, -1, false, 5));
+				restore(st);
 			}
 			j.cur = res.join;
 			j.sp -= consumed;
@@ -2154,7 +2171,7 @@ class Graph {
 		// (the call; whatever it does to shapes)
 		var fnSlot = j.top(a);
 		var thisV = op == B.call ? j.i64(UNDEF) : j.word(j.top(a + 1));
-		if (inlines && inlineCall(a, fnSlot, thisV, site)) {
+		if (inlines && inlineCall(op, a, fnSlot, thisV, site)) {
 			// (done: the result pushed)
 		} else j.callJs(a, fnSlot, thisV, -1, site);
 		killed();
