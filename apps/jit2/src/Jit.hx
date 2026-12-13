@@ -1817,12 +1817,11 @@ class Jit {
 		}
 		// (3: into a loop, its array locals tested once, so that only its body
 		// knowing them is compiled; one not an array exits to the generic one.
-		// With --dbl-arrays, not those an element op of the loop met as a
-		// double array)
+		// With --dbl-arrays, not those met as double or new arrays: unproved)
 		if (arrayVers == 3 && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
 			for (a in arrLoops) if (a.head == at) for (l in a.locs)
 				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.arrayRoot.word()
-					&& !(Obj.dblArrays && metDbl(a.sites.get(l)))) {
+					&& !unproved(a, l)) {
 					var st = save(), fail = block(true);
 					var v = val[l];
 					shapeTest(v, Obj.arrayRoot.word(), fail);
@@ -1846,6 +1845,17 @@ class Jit {
 						}
 						exitTo(at, wanted(at), false, 0, cells[0], 2);
 						cur = notD;
+					}
+					if (dblLearns()) {
+						// (a new empty array: not proved, by an exit for it alone; the
+						// loop keeps its proof of the others)
+						var obj = block(true), isN = block(true), notN = block(true);
+						ifObject(v, obj, notN);
+						cur = obj;
+						br(cmp(CEq, load(v, 0, Opt.MField), i64(Obj.arrayNewRoot.word())), isN, notN);
+						cur = isN;
+						exitTo(at, wanted(at), false, 0, cellAt(at, 512 + (l & 511)), 4);
+						cur = notN;
 					}
 					exitTo(at, wanted(at), false, 3);
 					restore(st);
@@ -2687,15 +2697,16 @@ class Jit {
 			if (v.shapes[2 * n] != 0) facts.set(EPOCH, v.shapes[2 * n]);
 		}
 		// (--loop-facts: in a loop whose entry proves its array locals, those
-		// it does not assign are arrays in each of its versions. Not a loop an
-		// exit's state resumes inside, past its header: that path never ran its
-		// entry's proof (an object not an array was read as one there). Not
-		// with --dbl-arrays: an empty array's first element can make it a
-		// double array in a call in the loop, after the proof)
-		if (loopFacts && arrayVers == 3 && lz && inl == null && !learn && !fn.top && !Obj.dblArrays)
+		// it does not assign are arrays in each of its versions: an array of
+		// arrayRoot stays one, whatever a call does (--dbl-arrays: only a new
+		// array becomes double). Not a loop an exit's state resumes inside,
+		// past its header: that path never ran its entry's proof (an object not
+		// an array was read as one there). Not a local the entry did not prove)
+		if (loopFacts && arrayVers == 3 && lz && inl == null && !learn && !fn.top)
 			for (a in arrLoops) if (v.pc >= a.head && v.pc <= a.end && !fn.noProof.exists(a.head)
 				&& !(osr != null && osr.pc > a.head && osr.pc <= a.end))
-				for (l in a.inv) if (l < v.kinds.length && live[a.head][l] && (v.kinds[l] == K.WORD || v.kinds[l] == K.REF) && v.phis[l] >= 0)
+				for (l in a.inv) if (l < v.kinds.length && live[a.head][l] && (v.kinds[l] == K.WORD || v.kinds[l] == K.REF) && v.phis[l] >= 0
+					&& !unproved(a, l))
 					facts.set(v.phis[l], Obj.arrayRoot.word());
 		// (an inlined body's entry: this is the caller's receiver, with what is known
 		// of it, until a call; else this from the frame, where collections update it)
@@ -4906,6 +4917,14 @@ class Jit {
 	// would only exit again)
 	function dblLearns():Bool
 		return Obj.dblArrays && missExits && tiers && lz && !baseline && !cheap && !fn.top && !fn.noSpec.exists(pc) && !(inl != null && !(inlExits && outer().lz));
+
+	// (--dbl-arrays: an array local of loop a its entry does not prove: one
+	// its element ops met as a double array, or met there as a new one)
+	function unproved(a:{head:Int, sites:Map<Int, Array<Int>>}, l:Int):Bool {
+		if (!Obj.dblArrays) return false;
+		var c = fn.sites.get(-1 - (a.head * 1024 + 512 + (l & 511)));
+		return c != null && cellBits(c) & 4 != 0 || metDbl(a.sites.get(l));
+	}
 
 	// (whether an element op at one of these pcs met a double array)
 	function metDbl(pcs:Null<Array<Int>>):Bool {

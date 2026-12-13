@@ -57,8 +57,10 @@ class Shape {
 	public var parentKey:String = null;
 	public var deprecated = false;
 	var replacement:Shape = null;
-	// (Obj.arrayDblRoot's: its elements raw doubles, a layout of its own)
+	// (Obj.arrayDblRoot's: its elements raw doubles, a layout of its own;
+	// Obj.arrayNewRoot's: an empty array not yet of either kind)
 	public var dblElems(default, null) = false;
+	public var newElems(default, null) = false;
 
 	public inline function rep(i:Int):Int return reps == null || i >= reps.length ? TAGGED : reps[i];
 
@@ -79,6 +81,7 @@ class Shape {
 			var k = cls + "|" + base + "|" + cap + "|" + keys.join("\x00");
 			if (reps != null) k += "|" + reps.join(",");
 			if (dblElems) k += "|dbl";
+			if (newElems) k += "|new";
 			var l = layouts.get(k);
 			if (l == null) layouts.set(k, l = nLayouts++);
 			layout = l;
@@ -122,6 +125,15 @@ class Shape {
 		return s;
 	}
 
+	// the shape of a new empty array (words, none yet), until its first
+	// element or any other use (no keys, never a prototype: Obj.settle first)
+	public static function newArray(proto:W):Shape {
+		var s = new Shape(Obj.ARRAY, proto, [], 4, 2);
+		s.newElems = true;
+		s.setLayout();
+		return s;
+	}
+
 	public inline function word():I64 return INT_TAG | ((cls << 24 | id : I64) & 0xFFFFFFFF);
 
 	// (this shape's hidden flags with one more key's)
@@ -137,7 +149,7 @@ class Shape {
 	// (rep: the new property's, where this adds a shape for it; an existing
 	// transition's is whatever it has: the caller widens it if need be)
 	public function add(key:String, hide = false, rep = TAGGED):Shape {
-		if (dblElems) throw "jit2: internal: a property added to a double array's shape";
+		if (dblElems || newElems) throw "jit2: internal: a property added to a double or new array's shape";
 		if (dict) {
 			if (hide || hidden != null) {
 				if (hidden == null) hidden = [for (_ in keys) false];
@@ -262,6 +274,10 @@ class Obj {
 	// (--dbl-arrays: packed arrays of raw doubles, their elements hxmc's
 	// type 22, which the collector never scans; arrayRoot's otherwise)
 	public static var arrayDblRoot:Shape;
+	// (--dbl-arrays: an empty array made by a literal [] or a built-in, the
+	// only kind that becomes double, at its first element: an array of
+	// arrayRoot, which compiled code may have proved one, never does)
+	public static var arrayNewRoot:Shape;
 	public static var dblArrays = false;
 	public static inline var T_F64S = 22; // (hxmc.rt.Types.naType(AK_F64))
 
@@ -318,12 +334,14 @@ class Obj {
 		makeProto(arrayProto);
 		arrayRoot = new Shape(ARRAY, arrayProto, [], 4, 2);
 		arrayDblRoot = Shape.dblArray(arrayProto);
+		arrayNewRoot = Shape.newArray(arrayProto);
 		if (dblArrays) dblWord = arrayDblRoot.word();
+		if (dblArrays) newWord = arrayNewRoot.word();
 	}
 
 	// o, used as a prototype, given a shape of its own (the same layout)
 	public static function makeProto(o:W) {
-		if (isDbl(o)) generalize(o);
+		settle(o);
 		var s = shapeOf(o);
 		if (s.isProto) return;
 		var n = new Shape(s.cls, s.proto, s.keys, s.base, s.cap);
@@ -460,7 +478,7 @@ class Obj {
 	}
 
 	public static function setProp(o:W, key:String, v:W, hide = false) {
-		if (isDbl(o)) generalize(o);
+		settle(o);
 		var s = current(o);
 		var i = s.index.get(key);
 		if (i == null) {
@@ -550,6 +568,7 @@ class Obj {
 				return a;
 			}
 		}
+		if (n == 0 && newWord != (0 : I64)) return newEmpty(0);
 		return newArray(e, n);
 	}
 
@@ -559,8 +578,23 @@ class Obj {
 	// way the runtime reads an array's storage word but elem, setElem and
 	// setLength, which know both kinds)
 	public static inline function elems(a:W):W {
-		if (isDbl(a)) generalize(a);
+		settle(a);
 		return W.of(Mem.getI64(a.ptr(), W_ELEMS * 8));
+	}
+
+	// o of arrayRoot where it is a double or new array (any object: its
+	// shape word read): before a use that knows neither
+	public static inline function settle(o:W) {
+		var w = Mem.getI64(o.ptr(), 0);
+		if (w == dblWord) generalize(o) else if (w == newWord) Mem.setI64(o.ptr(), 0, arrayRoot.word());
+	}
+
+	// a new empty array of storage for cap words: of arrayNewRoot where
+	// --dbl-arrays
+	public static function newEmpty(cap:Int):W {
+		var a = newArray(words(cap < 4 ? 4 : cap), 0);
+		if (newWord != (0 : I64)) Mem.setI64(a.ptr(), 0, newWord);
+		return a;
 	}
 
 	// (a packed double array's: shape and storage agree, checked where
@@ -570,6 +604,7 @@ class Obj {
 	// (arrayDblRoot's word where --dbl-arrays, else 0, no shape's: no array is
 	// then ever double)
 	static var dblWord:I64 = 0;
+	static var newWord:I64 = 0;
 
 	static var checkDbl = Sys.getEnv("JIT2_CHECK_DBL") != null;
 
@@ -624,8 +659,8 @@ class Obj {
 				return;
 			}
 			generalize(a);
-		} else if (dblWord != (0 : I64) && n == 0 && i == 0 && isNum(v) && !isInt(v) && Mem.getI64(a.ptr(), 0) == arrayRoot.word()) {
-			// (an empty array's first element a double's word: a double array)
+		} else if (newWord != (0 : I64) && Mem.getI64(a.ptr(), 0) == newWord && n == 0 && i == 0 && isNum(v) && !isInt(v)) {
+			// (a new array's first element a double's word: a double array)
 			var cap = length(W.of(Mem.getI64(a.ptr(), W_ELEMS * 8)));
 			if (cap < 4) cap = 4;
 			var na = W.obj(Mem.allocArray(T_F64S, cap, cap));
@@ -653,6 +688,7 @@ class Obj {
 	}
 
 	public static function setLength(a:W, n:Int) {
+		if (Mem.getI64(a.ptr(), 0) == newWord) settle(a);
 		var old = arrayLength(a);
 		if (n < old && isDbl(a)) {
 			Mem.setI64(a.ptr(), W_LEN * 8, n);

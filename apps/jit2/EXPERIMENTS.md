@@ -3255,6 +3255,32 @@ a crash in exitBody). That exit is now used only where exits learn into
 cells (the same condition as the element sites'); elsewhere the proof fails
 as before (noProof).
 
+**B4d: the claim back, by a third array shape.** Turning off enter()'s
+claim cost nbody 4% (199.3 -> 207.8 Ir per pair with the flag). Its premise
+is restored instead: an empty array made by a literal `[]` or by a built-in
+gets `Obj.arrayNewRoot` (words storage, a layout of its own), and only such
+an array becomes double, at its first element; any other use makes it
+arrayRoot (`Obj.settle`, which `elems`, `setLength`, `setProp` and
+`makeProto` call). An arrayRoot array, which compiled code may have proved
+one, therefore never becomes double, and the claim holds again under the
+flag for every local the entry proved. Locals it does not prove are left out
+of both the proof and the claim: those whose element ops met a double array,
+and those the proof met as a new array (an exit for that local alone, by a
+cell at the loop header; the loop keeps the proof of the others). Cells only
+gain bits, so a later compile can only claim less. Compiled code never
+recognizes arrayNewRoot: an empty new array's first push goes to the runtime
+(as before: a literal `[]` has no room).
+
+| (b26, G --field-reps) | without | --dbl-arrays |
+|---|---|---|
+| nbody, Ir per pair | 199.3 | 199.3 |
+| mm2d / mmflat, Ir per iteration (G) | 53.6 / 43.2 | 28.8 / 14.4 |
+| matmul, val.py | 0.766 ms | 0.472 ms |
+| raytrace, total Ir | 336M | 366M (compile only: the JIT code's Ir is the same) |
+
+Times on this host were too noisy tonight (raytrace from 1.05 to 3.1 ms
+across runs of one binary) to say more than that matmul is 1.6x faster.
+
 Not done, next: double fields as raw storage (above: a separate raw
 buffer per object, or staying with B1's boxed DBL words); holey double
 arrays (a hole NaN pattern; today a hole makes words); hoisting the

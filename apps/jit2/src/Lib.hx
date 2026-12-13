@@ -1299,7 +1299,7 @@ class Lib {
 		return Obj.getProp(a, Std.string(k));
 	}
 
-	static function newArr(cap:Int):W return Obj.newArray(Obj.words(cap < 4 ? 4 : cap), 0);
+	static function newArr(cap:Int):W return Obj.newEmpty(cap);
 
 	public static function newArrayOf(cap:Int):W return newArr(cap);
 

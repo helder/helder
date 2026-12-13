@@ -193,3 +193,17 @@ function litsum(n) {
   return s;
 }
 console.log(litsum(50), litsum(300));
+// a words array proved at a loop's entry, doubles pushed in the loop: it
+// stays words; a new array built and read in a loop with other arrays
+function grow(n, src) {
+  var w = [1], r = [], s = 0;
+  for (var i = 0; i < n; i++) {
+    w.push(i * 0.5 + 0.25);
+    r.push(src[i % src.length] * 2);
+    s += w[i] + w[w.length - 1] + r[i] + src[i % src.length];
+  }
+  return s + w.length + r.length;
+}
+var gs = 0, gsrc = dbls(7, 0.5);
+for (var r = 0; r < 30; r++) gs += grow(60 + r, gsrc);
+console.log(gs);
