@@ -176,6 +176,8 @@ class Jit {
 	public static var stackScan = false;
 	public static var stringProofs = true;
 	public static var skipNormal = true;
+	public static var keepFacts = true;
+	public static var splitJoins = true;
 	public static var allocs = 0;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
@@ -521,6 +523,7 @@ class Jit {
 
 	function call(fnAddr:Int, args:Array<Int>, tys:Array<MTy>, ret:MTy):Int {
 		facts.clear();
+		calls = true;
 		thisLive = false;
 		var i = ins(Call, ret);
 		i.a = fnAddr;
@@ -1045,24 +1048,29 @@ class Jit {
 		j.inl = this;
 		j.thisVal = thisV;
 		j.thisFact = facts.get(thisV);
-		var r = j.inlineBody(mf, cur, out, args);
-		// (the callee's facts are not this caller's)
-		facts.clear();
+		var r = j.inlineBody(mf, cur, out, args, splitJoins);
+		// (the caller's facts kept where the body neither called anything nor
+		// changed a shape; its slots read back only where it called, which collects)
+		afterInline(j);
 		stackExtra = Std.int(Math.max(stackExtra, j.frameWords + j.stackExtra));
 		if (r.exc != null) {
 			cur = r.exc;
 			raise();
 		}
-		cur = r.join;
-		sp -= consumed;
-		reload(0);
-		push(r.k, r.v);
-		if (op == B.call_method) {
-			var t = top();
-			sp--;
-			set(top(), kind[t], val[t]);
+		var after = save();
+		for (g in r.joins) {
+			restore(after);
+			cur = g.join;
+			sp -= consumed;
+			if (j.calls || !keepFacts) reload(0);
+			push(g.k, g.v);
+			if (op == B.call_method) {
+				var t = top();
+				sp--;
+				set(top(), kind[t], val[t]);
+			}
+			goto(next);
 		}
-		goto(next);
 		restore(st);
 		if (known) return true;
 		cur = generic;
@@ -1079,7 +1087,8 @@ class Jit {
 	// (the callee's side: its code from `from` on, the arguments' kinds and
 	// values its parameters'; its result's join, kind and value, and the block
 	// of its throws, if any)
-	function inlineBody(m:MFunc, from:MBlock, fpV:Int, args:Array<{k:Int, v:Int}>):{join:MBlock, k:Int, v:Int, exc:MBlock} {
+	function inlineBody(m:MFunc, from:MBlock, fpV:Int, args:Array<{k:Int, v:Int}>, split = false):{join:MBlock, k:Int, v:Int, exc:MBlock,
+		joins:Array<{join:MBlock, k:Int, v:Int}>} {
 		mf = m;
 		cur = from;
 		fp = fpV;
@@ -1100,6 +1109,31 @@ class Jit {
 			cur = b;
 			jmp(exc);
 		}
+		// (a join for each kind returned, the caller's code after it a version
+		// for each: a result unboxed where the body knew its kind)
+		if (split && k == K.WORD && rets.length > 1) {
+			var joins:Array<{join:MBlock, k:Int, vals:Array<Int>}> = [];
+			for (r in rets) {
+				cur = r.b;
+				if (r.hole) {
+					var ok = block();
+					br(cmp(CEq, r.v, i64(HOLE)), exc, ok);
+					cur = ok;
+				}
+				var g = null;
+				for (x in joins) if (x.k == r.k) g = x;
+				if (g == null) {
+					g = {join: block(), k: r.k, vals: []};
+					joins.push(g);
+				}
+				g.vals.push(r.v);
+				jmp(g.join);
+			}
+			return {join: null, k: K.WORD, v: -1, exc: exc, joins: [for (g in joins) {
+				cur = g.join;
+				{join: g.join, k: g.k, v: phi(g.k == K.INT || g.k == K.BOOL ? I32 : g.k == K.NUM ? F64 : I64, g.vals)};
+			}]};
+		}
 		var join = block(), vals = [];
 		for (r in rets) {
 			cur = r.b;
@@ -1114,7 +1148,7 @@ class Jit {
 		}
 		cur = join;
 		var v = rets.length == 0 ? i64(UNDEF) : phi(k == K.INT || k == K.BOOL ? I32 : k == K.NUM ? F64 : I64, vals);
-		return {join: join, k: k, v: v, exc: exc};
+		return {join: join, k: k, v: v, exc: exc, joins: [{join: join, k: k, v: v}]};
 	}
 
 	function inlineReturn(k:Int, v:Int, hole:Bool) {
@@ -1484,6 +1518,9 @@ class Jit {
 			// (a function's code is its own wherever a collection moved it)
 			var w = fnFacts.get(old);
 			if (w != null) fnFacts.set(val[s], w);
+			// (and its shape: a collection moves objects, their shapes stay)
+			var f = facts.get(old);
+			if (f != null && keepFacts) facts.set(val[s], f);
 		}
 	}
 
@@ -2573,6 +2610,17 @@ class Jit {
 	var thisLive = false;
 	var entryVer:Ver = null;
 
+	// (what an inlined body did, as this code's: a call or a shape changed
+	// anything known of objects here)
+	var calls = false;
+	var transitions = false;
+
+	function afterInline(j:Jit) {
+		if (j.calls) calls = true;
+		if (j.transitions) transitions = true;
+		if (j.calls || j.transitions || !keepFacts) facts.clear();
+	}
+
 	inline function thisWord():Int return thisLive ? thisVal : load(fp, 8, Opt.MFrame);
 
 	function newThis(f:Int, nt:Int):Int {
@@ -2702,7 +2750,7 @@ class Jit {
 		j.thisVal = thisV;
 		j.thisFact = facts.get(thisV);
 		var r = j.inlineBody(mf, cur, out, args);
-		facts.clear();
+		afterInline(j);
 		stackExtra = Std.int(Math.max(stackExtra, j.frameWords + j.stackExtra));
 		if (r.exc != null) {
 			cur = r.exc;
@@ -2891,6 +2939,7 @@ class Jit {
 					// (a transition: whatever else was known of shapes, through other
 					// values that may be this object, no longer is)
 					store(ov, 0, i64(ns), Opt.MField);
+					transitions = true;
 					facts.clear();
 					facts.set(ov, ns);
 				}
@@ -2938,6 +2987,7 @@ class Jit {
 		br(cmp(CEq, ns, i64(0)), put, add);
 		cur = add;
 		store(ov, 0, ns, Opt.MField);
+		transitions = true;
 		facts.clear();
 		jmp(put);
 		cur = put;
