@@ -105,6 +105,7 @@ class Main {
 				feedbackRecompiles: Jit.feedbackRecompiles,
 				learning: Jit.learning,
 				shapeVers: Jit.shapeVers,
+				specCalls: Jit.specCalls,
 				learnBytes: Jit.learnBytes,
 				regions: Jit.regions,
 				totalMs: total

@@ -18,8 +18,9 @@ class Shape {
 	public var next:Map<String, Shape> = new Map();
 	public var base:Int; // the first property's word
 	public var cap:Int; // inline property words
-	// (a prototype's own: no other object has it, and adding to it changes the
-	// epoch, which prototype hits in inline caches check)
+	// (a prototype's own: no other object has it, and adding to it, or replacing
+	// a function in it, changes the epoch, which prototype hits in inline caches
+	// check; its writes all go by setProp)
 	public var isProto = false;
 	// (the shape of objects constructed with this one, a prototype, as theirs)
 	public var instRoot:Shape;
@@ -261,6 +262,10 @@ class Obj {
 			s = s.add(key);
 			i = s.keys.length - 1;
 			Mem.setI64(o.ptr(), 0, s.word());
+		} else if (s.isProto && isFn(getOwn(o, s, i))) {
+			// (a prototype's method replaced: code that read it, and compiled its
+			// call to that function, reads again; Jit.inlineCall)
+			bumpEpoch();
 		}
 		putOwn(o, s, i, v);
 	}

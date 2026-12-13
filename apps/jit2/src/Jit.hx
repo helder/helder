@@ -158,6 +158,7 @@ class Jit {
 	// (loop headers' versions by the objects' shapes known there)
 	public static var shapeVersions = true;
 	public static var shapeVers = 0;
+	public static var specCalls = 0;
 	// (an op's two refined operands: up to four states at its pc)
 	public static var shapeCap = 4;
 	// (sites compiled with nothing observed yet, and with more than one shape)
@@ -499,6 +500,7 @@ class Jit {
 
 	function call(fnAddr:Int, args:Array<Int>, tys:Array<MTy>, ret:MTy):Int {
 		facts.clear();
+		thisLive = false;
 		var i = ins(Call, ret);
 		i.a = fnAddr;
 		i.args = Vector.fromArrayCopy(args);
@@ -927,12 +929,20 @@ class Jit {
 		var fnSlot = top(a), f = word(fnSlot);
 		var thisV = op == B.call ? i64(UNDEF) : word(top(a + 1));
 		var st = save();
-		var g1 = block(), g2 = block(), body = block(), generic = block(true);
-		br(cmp(CULt, op2(Sub, I64, f, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), g1, generic);
-		cur = g1;
-		br(cmp(CEq, load(f, 3, Opt.MField, I32, 1), i32(Obj.FUNCTION)), g2, generic);
-		cur = g2;
-		br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), i64(w)), body, generic);
+		// (the callee known: a method read where the epoch held)
+		var known = fnFacts.get(f) == w;
+		var body = block(), generic = known ? null : block(true);
+		if (known) {
+			jmp(body);
+			specCalls++;
+		} else {
+			var g1 = block(), g2 = block();
+			br(cmp(CULt, op2(Sub, I64, f, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), g1, generic);
+			cur = g1;
+			br(cmp(CEq, load(f, 3, Opt.MField, I32, 1), i32(Obj.FUNCTION)), g2, generic);
+			cur = g2;
+			br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), i64(w)), body, generic);
+		}
 		cur = body;
 		var args = [for (i in 0...a) {k: kind[top(a - 1 - i)], v: val[top(a - 1 - i)]}];
 		var consumed = nloc + sp - fnSlot;
@@ -943,6 +953,8 @@ class Jit {
 		store(out, 0, f, Opt.MFrame);
 		store(out, 8, thisV, Opt.MFrame);
 		j.inl = this;
+		j.thisVal = thisV;
+		j.thisFact = facts.get(thisV);
 		var r = j.inlineBody(mf, cur, out, args);
 		// (the callee's facts are not this caller's)
 		facts.clear();
@@ -962,6 +974,7 @@ class Jit {
 		}
 		goto(next);
 		restore(st);
+		if (known) return true;
 		cur = generic;
 		callJs(a, fnSlot, thisV, -1, site);
 		if (op == B.call_method) {
@@ -987,6 +1000,8 @@ class Jit {
 			else set(s, K.WORD, i64(UNDEF));
 		forced = true;
 		goto(0);
+		// (its entry version, if no loop comes back to it: this the caller's value)
+		if (thisVal >= 0 && !headers[0]) entryVer = vers.get(0)[0];
 		drain();
 		var k = rets.length > 0 ? rets[0].k : K.WORD;
 		for (r in rets) if (r.k != k || r.hole) k = K.WORD;
@@ -1183,6 +1198,10 @@ class Jit {
 		cur = v.block;
 		facts.clear();
 		if (v.shapes != null) for (s in 0...v.shapes.length) if (v.shapes[s] != 0) facts.set(v.phis[s], v.shapes[s]);
+		// (an inlined body's entry: this is the caller's receiver, with what is known
+		// of it, until a call; else this from the frame, where collections update it)
+		thisLive = v == entryVer;
+		if (thisLive && thisFact != null) facts.set(thisVal, thisFact);
 		// (cold for the versions' policy: not past a loop header, which a loop
 		// entered once through a cold edge then reaches hot)
 		pcold = v.block.cold && !headers[v.pc];
@@ -1706,7 +1725,7 @@ class Jit {
 			case B.push_false:
 				push(K.BOOL, i32(0));
 			case B.push_this:
-				push(K.WORD, load(fp, 8, Opt.MFrame));
+				push(K.WORD, thisWord());
 			case B.drop:
 				sp--;
 			case B.dup:
@@ -2054,7 +2073,7 @@ class Jit {
 					case B.get_this_field: -1;
 					case _: top();
 				};
-				var ov = o < 0 ? load(fp, 8, Opt.MFrame) : word(o);
+				var ov = o < 0 ? thisWord() : word(o);
 				// (true: on from here, in this block)
 				if (!getField(ov, op == B.get_loc_length ? "length" : key(ci), op == B.get_field || op == B.get_length, next)) return false;
 			case B.put_field | B.define_field:
@@ -2283,7 +2302,12 @@ class Jit {
 					var ok = block();
 					br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
 					cur = ok;
-					load(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, Opt.MField);
+					var pv = load(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, Opt.MField);
+					// (a method: while the epoch holds, that function, whose code a
+					// call compiled to it needs not test)
+					var m = W.of(Mem.getI64(Ptr.ofI64(holder), off));
+					if (Obj.isFn(m)) fnFacts.set(pv, Mem.getI64(m.ptr(), Obj.W_FN * 8));
+					pv;
 				}
 				var fs = facts;
 				restore(st);
@@ -2321,6 +2345,18 @@ class Jit {
 	// [[Construct]]'s new object: by the site's cache where f is new.target, and
 	// its shape, prototype and code those cached (the instance shape known)
 	var newAt = -1;
+
+	// (values known to be a function of the code W_FN: a method read where the
+	// epoch held. A value's for good: a function's code does not change)
+	var fnFacts:Map<Int, I64> = new Map();
+
+	// (an inlined method's this: the caller's value while no call ran)
+	var thisVal = -1;
+	var thisFact:Null<I64> = null;
+	var thisLive = false;
+	var entryVer:Ver = null;
+
+	inline function thisWord():Int return thisLive ? thisVal : load(fp, 8, Opt.MFrame);
 
 	function newThis(f:Int, nt:Int):Int {
 		var at = newAt = ic(5), icp = rtRoot(at);

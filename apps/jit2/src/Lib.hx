@@ -495,7 +495,9 @@ class Lib {
 		var i = s.index.get(k);
 		var at = rootAddr(ic);
 		if (i != null) {
-			if (i < s.cap) {
+			// (not a prototype's: its writes go by setProp, which keeps the epoch,
+			// on which compiled calls of its methods rely)
+			if (i < s.cap && !s.isProto) {
 				Mem.setI64(at, 0, s.word());
 				Mem.setI64(at, 8, (s.base + i) * 8);
 				Mem.setI64(at, 16, 0);
