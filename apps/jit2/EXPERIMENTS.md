@@ -1967,3 +1967,18 @@ bench/js.mjs geomean (9 workloads), --no-miss-call -> default:
 | default (lazy) | 12.17 -> 11.85 | 833 -> 763 | 419 -> 360 |
 | tiers | 10.00 -> 9.97 | 143 -> 129 | 54 -> 48 |
 | tiers, gate open | 5.40 -> 4.97 | 264 -> 214 | 116 -> 86 |
+
+Re-measured after E23: inline capacity of constructed objects 6 vs 8
+(`--inst-cap=N`, kept for such measurements), gate open, steady ms, two
+alternating runs each:
+
+| | cap 6 | cap 8 |
+|---|---|---|
+| raytrace | 2.78, 2.82 | 2.29, 2.74 |
+| nbody | 4.34, 4.00 | 3.98, 3.98 |
+| deltablue | 11.97, 11.29 | 11.57, 11.82 |
+| richards | 12.15, 13.73 | 14.97, 11.92 |
+
+Within noise everywhere: with overflow slots cached, more inline words only
+save an indirection. Adaptive per-constructor sizing (the audit's 120-line
+plan, with slack tracking) is not worth building now.

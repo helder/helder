@@ -49,6 +49,7 @@ class Main {
 			else if (a == "--no-opt-join") Jit.optJoin = false;
 			else if (a == "--miss-call") Jit.missCall = true;
 			else if (a == "--no-miss-call") Jit.missCall = false;
+			else if (StringTools.startsWith(a, "--inst-cap=")) Obj.instCap = Std.parseInt(a.substr(11));
 			else if (a == "--no-num-merge") Jit.numMerge = false;
 			else if (a == "--base-generic") Jit.baseGeneric = true;
 			else if (a == "--no-base-generic") Jit.baseGeneric = false;

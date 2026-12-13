@@ -239,6 +239,7 @@ class Obj {
 	}
 
 	static var nullRoot:Null<Shape>;
+	public static var instCap = 6; // a plain object's inline words (--inst-cap)
 	// (a read cache entry's holder for an own property in the overflow array:
 	// no reference, the offset is into the object's word 1's array)
 	public static inline var OVF_OWN:I64 = 1;
@@ -247,7 +248,7 @@ class Obj {
 	public static function rootFor(proto:W):Shape {
 		makeProto(proto);
 		var ps = shapeOf(proto);
-		if (ps.instRoot == null) ps.instRoot = new Shape(OBJECT, proto, [], 2, 6);
+		if (ps.instRoot == null) ps.instRoot = new Shape(OBJECT, proto, [], 2, instCap);
 		return ps.instRoot;
 	}
 
