@@ -648,3 +648,108 @@ at about 4.9.
   compile cost falls. The regalloc work of E5 (rounds, the tier-0
   allocation mode) is now the lever for the object kernels, more than
   further speculation.
+
+## E9. Constructors, not-yet-run sites, and why regions dominate code
+
+Four experiments after E8. The architect's measurements drove the
+choices: callgrind Ir attributed to each code blob, tagged by how it was
+compiled.
+
+### Review fixes (5de57d9)
+- The caller's shape facts are cleared after an inlined body.
+- With one IC way, prototype hits are not specialized: entry 0, which
+  holds their holder, can be rewritten.
+- The prologue's stack margin includes what calls (argc + 3 words) and
+  inlined bodies write past the frame.
+- A `--ways=1 --no-mega` test lane runs every test.
+
+### Not-yet-run sites by the runtime (`--first`, off: negative)
+**What was tried.** At compile time 1,426 of the dev object kernels'
+property sites had an empty cache. With `--first`:
+- An empty site calls the runtime.
+- Its first run marks the function for recompilation at its next call
+  (`--first-after=N`).
+- A second run from the same code takes a lazy exit, so a hot loop in a
+  single-call function gets a region with the feedback.
+
+| config | objects dev Mi | worst/best | code |
+|---|---|---|---|
+| default | 394.8 | 1.04 | 1.53 MB |
+| first run only (no loop trigger) | 408.2 | 2.02 | 1.48 MB |
+| `--first` | 399.0 | 1.12 | 1.64 MB |
+| `--first --first-after=8` | 399.9 | 1.13 | 1.66 MB |
+
+**Why it lost.**
+- Code in first compiles that is never recompiled is only 8.7% of these
+  kernels' Ir, and nearly none of that is in the cache helpers.
+- The first-run-only variant made single-call loops slower: the worst
+  kernel ran at 2.02× its best config.
+- The loop trigger fixed that, but each extra trigger compiles one more
+  region (3.7 KB on average), so code grew.
+
+**Kept from it (always on).** An op whose specialized access missed (a
+generic exit) is not specialized again (`Fn.unspec`), and a memoized
+generic exit marks its function for recompilation. Before this, a one-way
+put site shared by `new A2` and a derived class's `super()` (kernel 6)
+was specialized to whichever shape came last and exited on every call:
+200,000 exits.
+
+### `new` by a per-site cache, then constructor inlining (c2b086f, 6e2ba4c)
+**Where the time went.** `jit2_new_this` was 23–35% of the constructor
+kernels, about 231 Ir per `new`:
+- 112 in the lookups: isFn, the derived-constructor flag, the prototype
+  slot, the prototype's instance shape.
+- 74 in the collector's allocation, mostly zeroing.
+- 48 in `Obj.alloc`.
+
+**The cache.** Five root words per site: the function's shape word, its
+prototype value, its `W_FN`, the instance shape id and the prototype
+slot's offset. An inline test passes the cached shape to one helper,
+which then only allocates.
+- Keying on the prototype value rather than the function keeps
+  `F.prototype = other` correct (test/ctorproto.js).
+- A class created per call still hits, because nothing depends on the
+  function object's identity.
+
+**Constructor inlining.** The cache's `W_FN` word is the feedback. A
+plain, small constructor is inlined behind a `W_FN` guard, and the
+result rule (an object returned, else `this` from the frame) is shared
+with the call path (test/ctorinline.js).
+
+| | Mi / Ir per iteration |
+|---|---|
+| objects, dev | 394.8 → 386.7 (cache) → **378.2** (inlining), −4.2%; code +3% |
+| objects, held out | 415.0 → **405.2** (−2.4%) |
+| numeric, dev / held out | 229.9 / 269.3 (unchanged) |
+| micro alloc | 410.7 → 346.5 → **274.7** (node 81) |
+
+The micro suite's geomean ratio to node 24 is now 2.34. The worst is
+field at 3.78; alloc is down to 3.42.
+
+### Short regions (negative, not committed)
+**What was tried.** A region entered inside a loop ended at the back
+edge with an exit to the header's state. One memoized region per header
+was recompiled up to 3 times as more outcomes were reached.
+(`scratchpad/short-regions.patch`.)
+
+**Result.** Regions went 294 → 441, code 1.63 → 1.72 MB and compiles
+524 → 674, worse on 20 of 24 kernels.
+
+**Why it lost.** The architect's per-blob data:
+- Regions are 69% of all code.
+- 217 of 294 regions (623 KB) run under 10,000 Ir in total; the median
+  non-hottest region runs 147 Ir before being superseded.
+- In 82 of 115 functions the hottest region is the last one compiled.
+
+So the waste is the *number* of compiles per discovered outcome, not
+their shape. Short regions still compiled something per outcome.
+
+**Rejected alongside.**
+- Eager refine arms: 2.17 MB against 1.63 MB.
+- A full recompile with an OSR entry per exit: E3's mode 0 again.
+- Version entries with state in frame homes: they box loop state on hot
+  back edges.
+
+**Next.** A one-iteration *learning* region: unknown refine sites in it
+record their outcome instead of exiting, and the real region is compiled
+once at the back edge.
