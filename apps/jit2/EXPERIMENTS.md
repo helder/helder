@@ -2840,6 +2840,50 @@ worse. Left off by default (making it the default is not tonight's call).
 The `mass` property is past nbody's 6 inline words: overflow properties have
 representations too, worth 6 decodes per pair.
 
+### B2: 64-bit constants from .rodata, an exact 4-instruction NaN box (hxmc patch 0004)
+
+hxmc's x64 isel (patch 0004, no jit2 change): a 64-bit constant no
+immediate holds, used by add/sub/and/or/xor or a comparison, is a
+RIP-relative memory operand from .rodata (`add r, [rip+K]`, `cmp r,
+[rip+K]`) and is not materialized where every use takes it; a select of
+such a constant is `cmovcc r, [rip+K]`. A double made from a word less a
+64-bit constant (jit2's unbox of a number, `BitsToF(w - DBL_OFF)`), the
+word's only use, is `movq`/`movsd` (the load straight into xmm) then
+`paddq xmm, [rip+K]`. `x != x` (and `x == x`) under a select is the parity
+flag alone. So `box(NUM)`, unchanged in jit2 (`select(v != v, NAN_WORD,
+bits + DBL_OFF)`), is now `movq r, x; add r, [rip+DBL_OFF]; ucomisd x, x;
+cmovp r, [rip+NAN]`: every NaN still becomes the canonical word, exactly as
+before (the parity flag is set iff the comparison is unordered, iff x is
+NaN). A double field's load is `movsd; paddq` (was `movabs; add [mem];
+movq`). One bug found on the way: Emit's flag-liveness peephole (a `mov r,
+0` turned into `xor`, an add into lea, where flags are dead) must count the
+new cmov-from-memory as a flags reader; without it tierfinally.js computed
+NaN in the be0/ba0/lf0 lanes.
+
+a64 not changed: its 64-bit constants are movz/movk sequences, and a literal
+pool is a separate piece of work.
+
+| | B1 (f24bf9c) | + patch 0004 |
+|---|---|---|
+| nbody G --field-reps, Ir per pair | 436.4 | 232.8 |
+| nbody G (no field reps), Ir per pair | 708.5 | 441.4 |
+| nbody pair body, hot instructions (--field-reps) | 255 | 193 |
+| movabs in the pair body | 12 | 0 |
+| NaN box, instructions | 10-11 | 4 (movq, add, ucomisd, cmovp) |
+| mm2d Ir per iteration | 64.4 | 59.3 |
+| mmflat Ir per iteration | 123.7 | 117.5 |
+
+Gates: movabs per pair -100% (gate -70%), NaN box 3 instructions besides the
+movq any box needs (gate 3), nbody -204 Ir (gate -40); mm2d 59.3 misses the
+58 gate: its loop keeps a 10-instruction int-or-double decode per element
+(the elements are boxed words, half of them ints), which is element kinds'
+work, not constants'. All jit2 lanes pass (1980), also with --field-reps on
+every lane; helder-js's tests (apps/js/test.mjs, every tier) pass with the
+patched hxmc (89/89). `bun run test` builds the unit binary with the
+prebuilt compiler and cannot run it here (libEGL.so.1 missing), the same
+failure as at the base commit; it does not build from HXMC_SRC, so it says
+nothing about this patch either way.
+
 ## E34: the ceiling: ideal MIR for matmul and nbody against V8
 
 Hand-built MIR (Ideal.hx, `JIT2_IDEAL=multiply|advance`, variants js / dbl /

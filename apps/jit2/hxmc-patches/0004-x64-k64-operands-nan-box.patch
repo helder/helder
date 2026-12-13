@@ -1,0 +1,260 @@
+x64: 64-bit constants as RIP-relative operands of add/sub/and/or/xor, cmp and cmov (no movabs);
+a double from a word less a 64-bit constant as movq + paddq/psubq [rip]; x != x as the parity flag in selects.
+Found by jit2 (E33-B2). Apply in hxmc's source: git apply apps/jit2/hxmc-patches/0004-x64-k64-operands-nan-box.patch
+
+diff --git a/hxmc/src/hxmc/x64/Asm.hx b/hxmc/src/hxmc/x64/Asm.hx
+index 76a2460..53b728a 100644
+--- a/hxmc/src/hxmc/x64/Asm.hx
++++ b/hxmc/src/hxmc/x64/Asm.hx
+@@ -507,6 +507,9 @@ class Asm {
+ 	public function cmovRR(c:CC, size:Int, dst:Int, src:Int)
+ 		op(0, size == 8, 0x0f40 + (c : Int), 2, dst, src, null);
+ 
++	public function cmovRM(c:CC, size:Int, dst:Int, m:Mem)
++		op(0, size == 8, 0x0f40 + (c : Int), 2, dst, 0, m);
++
+ 	public function push(r:Int) {
+ 		if ((r & 8) != 0) b.u8(0x41);
+ 		b.u8(0x50 + (r & 7));
+diff --git a/hxmc/src/hxmc/x64/Emit.hx b/hxmc/src/hxmc/x64/Emit.hx
+index d5b0641..9bc4af2 100644
+--- a/hxmc/src/hxmc/x64/Emit.hx
++++ b/hxmc/src/hxmc/x64/Emit.hx
+@@ -239,7 +239,7 @@ class Emit implements hxmc.Target.Emitter {
+ 					}
+ 				}
+ 				switch i.op {
+-					case JCC | SETCC | CMOV: live = true;
++					case JCC | SETCC | CMOV | CMOVM: live = true;
+ 					case CMP | CMPI | TEST | TESTI | UCOMI | ALU | ALUI | NEG | CALL: live = false;
+ 					case MOVI if (i.flag && !live && i.isym == null): i.flag = false;
+ 					case _:
+@@ -393,6 +393,11 @@ class Emit implements hxmc.Target.Emitter {
+ 			m.dispKind = RAbs32S;
+ 			return m;
+ 		}
++		if (i.sym != null && StringTools.startsWith(i.sym, Isel.K64)) {
++			// (Isel.k64Mem: a 64-bit constant, its halves in the name)
++			var h = i.sym.substr(Isel.K64.length).split("_");
++			return Mem.rip(constant(Std.parseInt(h[0]), Std.parseInt(h[1]), 0, 0), i.disp);
++		}
+ 		if (i.sym != null) return Mem.rip(obj.sym(i.sym), i.disp);
+ 		if (i.base == LIns.FRAME) return new Mem(Asm.RSP, slotOff[i.slot] + i.disp);
+ 		if (i.base == -3) return new Mem(Asm.RSP, frameSize + 8 * pushed() + 8 + i.disp);
+@@ -525,6 +530,10 @@ class Emit implements hxmc.Target.Emitter {
+ 				a.sdRM(i.cond, i.d, Mem.rip(floatConst(i.f)));
+ 			case FOPM:
+ 				a.sdRM(i.cond, i.d, mem(i));
++			case CMOVM:
++				a.cmovRM(i.cond, 8, i.d, mem(i));
++			case PDM:
++				a.pdRM(i.cond, i.d, mem(i));
+ 			case FSQRT:
+ 				a.sdRR(0x51, i.d, i.s1);
+ 			case FMASK:
+diff --git a/hxmc/src/hxmc/x64/Isel.hx b/hxmc/src/hxmc/x64/Isel.hx
+index 6ab3dd8..ea69115 100644
+--- a/hxmc/src/hxmc/x64/Isel.hx
++++ b/hxmc/src/hxmc/x64/Isel.hx
+@@ -76,6 +76,8 @@ enum abstract XOp(Int) to Int from Int {
+ 	var VCONST; // d <- the constant of uses
+ 	var PTEST; // flags <- s1 & s1 (ptest)
+ 	var FOPM; // d <- d (cond: as FOP) [mem] (a double)
++	var CMOVM; // d <- cond ? [mem] : d (size)
++	var PDM; // d (xmm) <- d (66 0F cond: paddq 0xD4, psubq 0xFB) [mem]
+ }
+ 
+ // Mir -> LIR for x86-64 (System V and Win64: CallConv); the walk, the
+@@ -202,7 +204,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				mem();
+ 			case CMPMI:
+ 				mem();
+-			case ALUM | FOPM:
++			case ALUM | FOPM | CMOVM | PDM:
+ 				defs.push(i.d);
+ 				uses.push(i.d);
+ 				mem();
+@@ -234,6 +236,24 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 	inline function isF(v:Int):Bool
+ 		return m.vals[v].ty == F64;
+ 
++	// a 64-bit constant no immediate holds (no symbol): a RIP-relative memory
++	// operand of the arithmetic and comparisons that use it, in .rodata
++	// (Emit.mem), rather than a movabs into a register at every use
++	function k64(v:Int):Bool {
++		var i = m.vals[v];
++		return i.op == Const && i.ty == I64 && i.sym == null && immOf(v) == null;
++	}
++
++	function k64Mem(x:LIns, v:Int) {
++		var i = m.vals[v];
++		x.sym = K64 + i.imm + "_" + i.imm2;
++		x.disp = 0;
++	}
++
++	public static inline var K64 = ".hxmc_k64_";
++	var selfNaN = false;
++	var bitsFolds:Map<Int, Bool> = new Map();
++
+ 	// a constant without a symbol
+ 	function plainImm(v:Int):Null<Int>
+ 		return isymOf(v) == null ? immOf(v) : null;
+@@ -379,6 +399,52 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				if (i.op == Cmp && i.a >= 0 && mf.vals[i.a].ty == F64)
+ 					for (x in [i.a, i.b])
+ 						if (mf.vals[x].op == ConstF) folded[x] = false;
++		// (a double from a word less a 64-bit constant, the word's only use:
++		// movq then psubq/paddq from .rodata, in the xmm register)
++		// (no store or call between the word's computation and its use: its
++		// load, if folded, then reads memory where it did)
++		bitsFolds = new Map();
++		for (b in mf.blocks)
++			for (k in 0...b.ins.length) {
++				var i = b.ins[k];
++				if (i.op != BitsToF) continue;
++				var x = mf.vals[i.a];
++				if ((x.op == Add || x.op == Sub) && x.ty == I64 && useCount[x.id] == 1 && !folded[x.id] && x.block == b
++					&& (k64(x.b) && !k64(x.a) || x.op == Add && k64(x.a) && !k64(x.b))) {
++					var j = k, ok = false;
++					while (j-- > 0) {
++						var y = b.ins[j];
++						if (y == x) {
++							ok = true;
++							break;
++						}
++						if (y.op == Store || y.op == Call || y.op == TlsStore) break;
++					}
++					if (!ok) continue;
++					folded[x.id] = true;
++					bitsFolds.set(i.id, true);
++				}
++			}
++		// 64-bit constants whose every use is an operand k64Mem can be: not
++		// computed on their own
++		var k64Uses = hxmc.Lir.Arrays.filled(mf.vals.length, 0);
++		for (b in mf.blocks)
++			for (i in b.ins)
++				switch i.op {
++					case Add | Sub | And | Or | Xor if (i.ty == I64 && !folded[i.id]):
++						if (k64(i.b) && !k64(i.a)) k64Uses[i.b]++ else if (i.op != Sub && k64(i.a) && !k64(i.b)) k64Uses[i.a]++;
++					case BitsToF if (bitsFolds.exists(i.id)):
++						var x = mf.vals[i.a];
++						k64Uses[k64(x.b) ? x.b : x.a]++;
++					case Select if (i.ty == I64 && k64(i.b) && selCond[i.a]):
++						k64Uses[i.b]++;
++					case Cmp if (mf.vals[i.a].ty == I64):
++						if (k64(i.b) && !k64(i.a)) k64Uses[i.b]++ else if (k64(i.a) && !k64(i.b)) k64Uses[i.a]++;
++					case _:
++				}
++		for (b in mf.blocks)
++			for (i in b.ins)
++				if (i.op == Const && k64(i.id) && k64Uses[i.id] > 0 && k64Uses[i.id] == useCount[i.id]) folded[i.id] = true;
+ 		// vector constants: made where used (pxor, pcmpeqd, a load from
+ 		// .rodata), or the memory operand of their user (vbk), never a
+ 		// register of their own across the code
+@@ -489,6 +555,13 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 	// FEq/FNe need the parity flag too: returns -1/-2 for them)
+ 	function compare(c:Int, a:Int, b:Int):Int {
+ 		var t = m.vals[a].ty;
++		if (t == F64 && a == b && (c == (FNe : Int) || c == (FEq : Int)) && selfNaN) {
++			// (x != x: unordered, the parity flag alone)
++			var x = emit(UCOMI);
++			x.s1 = use(a);
++			x.s2 = x.s1;
++			return c == (FNe : Int) ? P : NP;
++		}
+ 		if (t == F64) {
+ 			var x = emit(UCOMI);
+ 			switch (c : Cond) {
+@@ -537,6 +610,14 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 			x.size = sz(t);
+ 			return intCond(swapCond(c));
+ 		}
++		// (a 64-bit constant: from .rodata)
++		if (imm == null && t == I64 && !memFold(a) && !memFold(b) && (k64(b) && !k64(a) || k64(a) && !k64(b))) {
++			var x = emit(CMPM);
++			x.s1 = use(k64(b) ? a : b);
++			k64Mem(x, k64(b) ? b : a);
++			x.size = 8;
++			return intCond(k64(b) ? c : swapCond(c));
++		}
+ 		if (imm != null) {
+ 			if (imm == 0 && isymOf(b) == null && (c == CEq || c == CNe) && testFolds.exists(a)) {
+ 				var y = m.vals[a];
+@@ -683,6 +764,17 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 					x.size = size;
+ 					return;
+ 				}
++				// (a 64-bit constant: from .rodata)
++				if (imm == null && size == 8 && (k64(i.b) && !k64(i.a) || i.op != Sub && k64(i.a) && !k64(i.b))) {
++					var k = k64(i.b) ? i.b : i.a;
++					mov(d, use(k == i.b ? i.a : i.b), size);
++					var x = emit(ALUM);
++					x.d = d;
++					k64Mem(x, k);
++					x.cond = o;
++					x.size = size;
++					return;
++				}
+ 				// commutative: the operand that dies here as the destination
+ 				var a = i.a, c = i.b;
+ 				if (imm == null && i.op != Sub && immOf(a) != null) {
+@@ -874,8 +966,19 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				var cc:Int;
+ 				if (selCond[cond.id]) {
+ 					mov(d, use(i.c), 8);
++					selfNaN = true;
+ 					cc = compare(cond.imm, cond.a, cond.b);
++					selfNaN = false;
+ 					folded[cond.id] = true;
++					if (k64(i.b) && sz(i.ty) == 8) {
++						// (a 64-bit constant: from .rodata)
++						var x = emit(CMOVM);
++						x.d = d;
++						k64Mem(x, i.b);
++						x.cond = cc;
++						x.size = 8;
++						return;
++					}
+ 				} else {
+ 					mov(d, use(i.c), 8);
+ 					var x = emit(TEST);
+@@ -925,6 +1028,27 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				x.d = reg(i.id);
+ 				x.s1 = use(i.a);
+ 				x.size = sz(i.ty);
++			case BitsToF if (bitsFolds.exists(i.id)):
++				var w = m.vals[i.a];
++				var k = k64(w.b) ? w.b : w.a, y = k == w.b ? w.a : w.b;
++				var d = reg(i.id);
++				if (memFold(y)) {
++					// (the word's load straight into the xmm register)
++					var l = m.vals[y];
++					var x = emit(LOAD);
++					x.d = d;
++					x.size = 8;
++					memOf(x, l.a, l.b, l.imm2, l.imm);
++					x.mem = l.mem;
++				} else {
++					var x = emit(MOVQXR);
++					x.d = d;
++					x.s1 = use(y);
++				}
++				var x = emit(PDM);
++				x.d = d;
++				k64Mem(x, k);
++				x.cond = w.op == Add ? 0xD4 : 0xFB;
+ 			case BitsToF:
+ 				var x = emit(MOVQXR);
+ 				x.d = reg(i.id);
+@@ -1771,8 +1895,9 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 	}
+ 
+ 	// (a float comparison is a value: cmov reads its flags as a parity test too)
++	// (a double's: only NaN's test, x != x or x == x, the parity flag)
+ 	override function selectFolds(c:MIns):Bool
+-		return m.vals[c.a].ty != F64;
++		return m.vals[c.a].ty != F64 || c.a == c.b && (c.imm == (FNe : Int) || c.imm == (FEq : Int));
+ 
+ 	override function f32FromBits(d:Int, s:Int) {
+ 		var x = emit(MOVDXR);
