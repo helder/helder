@@ -1,0 +1,3 @@
+// ToNumber of strings and objects (ECMA-262 7.1.4): the whole string, not a prefix
+console.log(+"5a", "5a" * 1, "5a" | 0, " 12 " * 1, "" * 1, "0x10" * 1, "1e3" * 1, "12px" - 2, "." * 1, "-" * 1, "1 2" * 1, "Infinity" * 1, "-Infinity" * 1, "infinity" * 1, "1_0" * 1, "+5" * 1, "5." * 1, ".5" * 1, "0b11" * 1, "0o17" * 1, "\n7\t" * 1, "1e" * 1, "abc" * 1, "5a" == 5, "5" == 5, "5a" < 6);
+console.log([5] * 1, [] * 1, [1, 2] * 1, ({valueOf: function () { return 3; }}) * 2, ({toString: function () { return "4"; }}) * 2, ({}) * 1, [7] == 7, (function () {}) * 1, "-0x10" * 1, "+Infinity" * 1, "1e1000" * 1, "0x" * 1, "١" * 1);

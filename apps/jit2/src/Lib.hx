@@ -87,6 +87,7 @@ class Lib {
 		syms.set("jit2_throw", Mem.sym("jit2_throw"));
 		syms.set("jit2_to_int32", Mem.sym("jit2_to_int32"));
 		syms.set("jit2_to_number", Mem.sym("jit2_to_number"));
+		syms.set("jit2_to_number_w", Mem.sym("jit2_to_number_w"));
 		syms.set("jit2_truthy", Mem.sym("jit2_truthy"));
 		syms.set("jit2_typeof", Mem.sym("jit2_typeof"));
 		syms.set("jit2_uninit", Mem.sym("jit2_uninit"));
@@ -173,6 +174,34 @@ class Lib {
 
 	@:keep @:hxmc.export("jit2_to_number")
 	static function toNumberW(w:I64):Float return toNumber(W.of(w));
+
+	// (ToNumber as a double's word, HOLE where it threw)
+	@:keep @:hxmc.export("jit2_to_number_w")
+	static function toNumberWord(w:I64):I64 {
+		var f = toNumber(W.of(w));
+		return passOn(Mem.f64Bits(f) + DBL_OFF);
+	}
+
+	// OrdinaryToPrimitive (7.1.1.1; there are no symbols, so no @@toPrimitive):
+	// valueOf then toString (toString first for the hint string). A built-in
+	// toString jit2 has no property for is Obj.toStr's. HOLE where it threw
+	public static function toPrimitive(w:W, hint:String):W {
+		if (!Obj.isObj(w)) return w;
+		var builtin = true;
+		var names = hint == "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+		for (name in names) {
+			var f = Obj.getProp(w, name);
+			if (!Obj.isFn(f)) {
+				if (!is(f, UNDEF)) builtin = false;
+				continue;
+			}
+			builtin = false;
+			var r = W.of(callFn(f, w, []));
+			if (is(r, HOLE) || !Obj.isObj(r)) return r;
+		}
+		if (builtin) return W.str(Obj.toStr(w));
+		return W.of(error("TypeError", "Cannot convert object to primitive value"));
+	}
 
 	@:keep @:hxmc.export("jit2_to_int32")
 	static function toInt32W(f:Float):Int return toInt32(f);
@@ -491,7 +520,7 @@ class Lib {
 		}
 		if (k == "length" && Obj.clsOf(ow) == Obj.ARRAY) {
 			Obj.setLength(ow, Std.int(toNumber(vw)));
-			return TRUE;
+			return passOn(TRUE);
 		}
 		// (an array's element by a name: an array literal's after a hole)
 		if (Obj.clsOf(ow) == Obj.ARRAY) {
@@ -572,7 +601,7 @@ class Lib {
 		}
 		if (k == "length" && Obj.clsOf(ow) == Obj.ARRAY) {
 			Obj.setLength(ow, Std.int(toNumber(vw)));
-			return TRUE;
+			return passOn(TRUE);
 		}
 		Obj.setProp(ow, k, vw);
 		return TRUE;
@@ -590,7 +619,19 @@ class Lib {
 	static function binaryW(op:Int, a:I64, b:I64):I64 return binary(op, W.of(a), W.of(b)).bits();
 
 	static function binary(op:Int, a:W, b:W):W {
-		if (op == 0 && (isStr(a) || isStr(b) || Obj.isObj(a) || Obj.isObj(b))) return W.str(toStr(a) + toStr(b));
+		// (objects their primitives first, left then right: 13.15.3 for +, else
+		// ToNumeric (7.1.3); relational comparison 7.2.13; == in looseEq)
+		if (op != 17 && op != 18) {
+			if (Obj.isObj(a)) {
+				a = toPrimitive(a, op == 0 ? "default" : "number");
+				if (is(a, HOLE)) return a;
+			}
+			if (Obj.isObj(b)) {
+				b = toPrimitive(b, op == 0 ? "default" : "number");
+				if (is(b, HOLE)) return b;
+			}
+		}
+		if (op == 0 && (isStr(a) || isStr(b))) return W.of(passOn(W.str(toStr(a) + toStr(b)).bits()));
 		if (op >= 11 && op <= 14 && isStr(a) && isStr(b)) {
 			var x:String = a.dyn(), y:String = b.dyn();
 			return ofBool(switch op {
@@ -602,6 +643,7 @@ class Lib {
 		}
 		if (op == 17 || op == 18) {
 			var eq = looseEq(a, b);
+			if (threw) return W.of(passOn(TRUE));
 			return ofBool(op == 17 ? eq : !eq);
 		}
 		var x = toNumber(a), y = toNumber(b);
@@ -631,6 +673,15 @@ class Lib {
 		var na = is(a, UNDEF) || is(a, NULL), nb = is(b, UNDEF) || is(b, NULL);
 		if (na || nb) return na && nb;
 		if (Obj.isObj(a) && Obj.isObj(b)) return false;
+		// (7.2.14 step 11-12: an object against a primitive, by its primitive)
+		if (Obj.isObj(a) || Obj.isObj(b)) {
+			var p = toPrimitive(Obj.isObj(a) ? a : b, "default");
+			if (is(p, HOLE)) {
+				threw = true;
+				return false;
+			}
+			return Obj.isObj(a) ? looseEq(p, b) : looseEq(a, p);
+		}
 		if (isStr(a) && isStr(b)) return (a.dyn() : String) == (b.dyn() : String);
 		return toNumber(a) == toNumber(b);
 	}
@@ -655,7 +706,7 @@ class Lib {
 		return toStr(w);
 	}
 
-	static inline function ofNumB(f:Float):I64 return ofNum(f).bits();
+	static inline function ofNumB(f:Float):I64 return passOn(ofNum(f).bits());
 
 	static inline function n0(fp:Ptr, n:Int):Float return toNumber(arg(fp, n, 0));
 
@@ -812,7 +863,7 @@ class Lib {
 	static function fromCharCode(fp:Ptr, n:Int):I64 {
 		var b = new StringBuf();
 		for (i in 0...n) b.addChar(toInt32(toNumber(arg(fp, n, i))) & 0xFFFF);
-		return W.str(b.toString()).bits();
+		return passOn(W.str(b.toString()).bits());
 	}
 
 	// ---- operators
@@ -851,11 +902,11 @@ class Lib {
 		return FALSE;
 	}
 
-	// ToString for template literals (7.1.17: no Symbol.toPrimitive yet)
+	// ToString for template literals (7.1.17; there are no symbols)
 	@:keep @:hxmc.export("jit2_to_string")
 	static function toStringW(v:I64):I64 {
 		var w = W.of(v);
-		return isStr(w) ? v : W.str(toStr(w)).bits();
+		return isStr(w) ? v : passOn(W.str(toStr(w)).bits());
 	}
 
 	// ---- errors

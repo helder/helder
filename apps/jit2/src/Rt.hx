@@ -135,7 +135,13 @@ class Rt {
 		if (is(w, TRUE)) return "true";
 		if (is(w, FALSE)) return "false";
 		if (isStr(w)) return w.dyn();
-		return Obj.toStr(w);
+		// (an object's primitive, hint string; where that threw, `threw` set)
+		var p = Lib.toPrimitive(w, "string");
+		if (is(p, HOLE)) {
+			threw = true;
+			return "";
+		}
+		return toStr(p);
 	}
 
 	public static function toNumber(w:W):Float {
@@ -143,12 +149,101 @@ class Rt {
 		if (is(w, UNDEF)) return Math.NaN;
 		if (is(w, NULL) || is(w, FALSE)) return 0;
 		if (is(w, TRUE)) return 1;
-		if (isStr(w)) {
-			var s = StringTools.trim(w.dyn());
-			if (s == "") return 0;
-			return Std.parseFloat(s);
+		// (StringToNumber, 7.1.4.1.1: helder's, the whole string)
+		if (isStr(w)) return stringToNumber(w.dyn());
+		// (an object's primitive, 7.1.1; where that threw, `threw` set: the
+		// caller passes the pending exception on)
+		var p = Lib.toPrimitive(w, "number");
+		if (is(p, HOLE)) {
+			threw = true;
+			return Math.NaN;
 		}
-		return Math.NaN;
+		return toNumber(p);
+	}
+
+	// StringToNumber (7.1.4.1.1): the whole string a StringNumericLiteral,
+	// else NaN. Decimals by the platform's correctly rounded parse; 0b, 0o and
+	// 0x literals' values rounded to nearest, ties to even (RoundMVResult)
+	public static function stringToNumber(s:String):Float {
+		var i = 0, n = s.length;
+		while (i < n && strSpace(s.charCodeAt(i))) i++;
+		while (n > i && strSpace(s.charCodeAt(n - 1))) n--;
+		if (i == n) return 0;
+		var c = s.charCodeAt(i);
+		if (c == 48 && n - i > 2) {
+			var p = s.charCodeAt(i + 1) | 32;
+			var bits = p == 120 ? 4 : p == 111 ? 3 : p == 98 ? 1 : 0;
+			if (bits > 0) return radixValue(s, i + 2, n, bits);
+		}
+		if (c == 48 && n - i == 2) {
+			var p = s.charCodeAt(i + 1) | 32;
+			if (p == 120 || p == 111 || p == 98) return Math.NaN;
+		}
+		var j = i;
+		if (c == 43 || c == 45) j++;
+		if (s.substring(j, n) == "Infinity") return c == 45 ? Math.NEGATIVE_INFINITY : Math.POSITIVE_INFINITY;
+		var digits = 0;
+		while (j < n && isDigit(s.charCodeAt(j))) { j++; digits++; }
+		if (j < n && s.charCodeAt(j) == 46) {
+			j++;
+			while (j < n && isDigit(s.charCodeAt(j))) { j++; digits++; }
+		}
+		if (digits == 0) return Math.NaN;
+		if (j < n && (s.charCodeAt(j) | 32) == 101) {
+			j++;
+			if (j < n && (s.charCodeAt(j) == 43 || s.charCodeAt(j) == 45)) j++;
+			var e = j;
+			while (j < n && isDigit(s.charCodeAt(j))) j++;
+			if (j == e) return Math.NaN;
+		}
+		if (j != n) return Math.NaN;
+		var t = s.substring(i, n);
+		// (the parse's own grammar: a digit on each side of the point)
+		var d = t.indexOf(".");
+		if (d >= 0) {
+			if (d == 0 || !isDigit(t.charCodeAt(d - 1))) t = t.substr(0, d) + "0" + t.substr(d);
+			d = t.indexOf(".");
+			if (d + 1 >= t.length || !isDigit(t.charCodeAt(d + 1))) t = t.substr(0, d + 1) + "0" + t.substr(d + 1);
+		}
+		return Std.parseFloat(t);
+	}
+
+	static inline function isDigit(c:Int):Bool return c >= 48 && c <= 57;
+
+	// (WhiteSpace and LineTerminator: TAB VT FF ZWNBSP, Zs, LF CR LS PS)
+	static function strSpace(c:Int):Bool
+		return c >= 9 && c <= 13 || c == 32 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+
+	// (digits of 2^bits from i to n: their bits, the top 53 kept, rounded to even)
+	static function radixValue(s:String, i:Int, n:Int, bits:Int):Float {
+		var all = new StringBuf();
+		for (k in i...n) {
+			var c = s.charCodeAt(k);
+			var d = c >= 48 && c <= 57 ? c - 48 : (c | 32) >= 97 && (c | 32) <= 102 ? (c | 32) - 87 : 99;
+			if (d >= 1 << bits) return Math.NaN;
+			var b = bits;
+			while (b-- > 0) all.addChar((d >> b) & 1 == 1 ? 49 : 48);
+		}
+		var t = all.toString(), f = t.indexOf("1");
+		if (f < 0) return 0;
+		t = t.substr(f);
+		var m = 0.0, len = t.length, top = len < 53 ? len : 53;
+		for (k in 0...top) m = m * 2 + (t.charCodeAt(k) - 48);
+		if (len > 53) {
+			var half = t.charCodeAt(53) == 49, sticky = t.indexOf("1", 54) >= 0;
+			if (half && (sticky || m % 2 == 1)) m += 1;
+			m *= Math.pow(2, len - 53);
+		}
+		return m;
+	}
+
+	// (an exception pending from a conversion in a helper returning no word)
+	public static var threw = false;
+
+	public static inline function passOn(r:I64):I64 {
+		if (!threw) return r;
+		threw = false;
+		return HOLE;
 	}
 
 	public static function truthy(w:W):Bool {

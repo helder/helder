@@ -171,7 +171,6 @@ class Jit {
 	public static var aliasVers = false;
 	public static var entryProofs = 0;
 	public static var arrAlias = false;
-	public static var entryGeneric = false;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
@@ -864,7 +863,7 @@ class Jit {
 					var ok = cur, fs = facts;
 					restore(st);
 					cur = fail;
-					exitTo(at, wanted(at), entryGeneric, entryGeneric ? 0 : 3);
+					exitTo(at, wanted(at), false, 3);
 					restore(st);
 					facts = fs;
 					cur = ok;
@@ -1416,6 +1415,13 @@ class Jit {
 		}
 	}
 
+	// ToNumber of a slot's word, an exception passed on
+	function toNumberChecked(t:Int, keep = 0):Int {
+		var r = helper("jit2_to_number_w", [word(t)], [I64], I64, true, keep);
+		check(r);
+		return unbox(K.NUM, r);
+	}
+
 	// a helper's result HOLE: an exception, passed on to the caller
 	function check(r:Int) {
 		var t = block(true), ok = block();
@@ -1873,7 +1879,7 @@ class Jit {
 					return true;
 				}
 				if (refine(a)) return false;
-				if (!isNumK(kind[a])) set(a, K.NUM, helper("jit2_to_number", [word(a)], [I64], F64, true));
+				if (!isNumK(kind[a])) set(a, K.NUM, toNumberChecked(a));
 				push(kind[a], val[a]);
 				num(op == B.inc_loc ? 1 : -1);
 				if (!arith(ADD, top(1), top(), 2, next, () -> putLoc(a))) return false;
@@ -1916,14 +1922,14 @@ class Jit {
 			case B.pow:
 				// (Number::exponentiate, 6.1.6.1.3: operands made numbers first)
 				if (needNums(top(1), top(), MUL)) return false;
-				for (t in [top(1), top()]) if (!isNumK(kind[t])) set(t, K.NUM, helper("jit2_to_number", [word(t)], [I64], F64, true));
+				for (t in [top(1), top()]) if (!isNumK(kind[t])) set(t, K.NUM, toNumberChecked(t));
 				var r = helper("jit2_pow", [toF(kind[top(1)], val[top(1)]), toF(kind[top()], val[top()])], [F64, F64], F64, false);
 				sp -= 2;
 				push(K.NUM, r);
 			case B.neg | B.plus:
 				var t = top();
 				if (refine(t)) return false;
-				if (!isNumK(kind[t])) set(t, K.NUM, helper("jit2_to_number", [word(t)], [I64], F64, true, 1));
+				if (!isNumK(kind[t])) set(t, K.NUM, toNumberChecked(t, 1));
 				if (op == B.neg) {
 					if (kind[t] == K.INT) {
 						// (-0 and -(-2^31) are no ints)
@@ -1940,7 +1946,7 @@ class Jit {
 			case B.not:
 				var t = top();
 				if (refine(t)) return false;
-				if (!isNumK(kind[t])) set(t, K.NUM, helper("jit2_to_number", [word(t)], [I64], F64, true, 1));
+				if (!isNumK(kind[t])) set(t, K.NUM, toNumberChecked(t, 1));
 				set(t, K.INT, op2(Xor, I32, kind[t] == K.INT ? val[t] : int32(val[t]), i32(-1)));
 			case B.lnot:
 				var t = top();
@@ -1948,7 +1954,7 @@ class Jit {
 			case B.inc | B.dec | B.post_inc | B.post_dec:
 				var t = top();
 				if (refine(t)) return false;
-				if (!isNumK(kind[t])) set(t, K.NUM, helper("jit2_to_number", [word(t)], [I64], F64, true, 1));
+				if (!isNumK(kind[t])) set(t, K.NUM, toNumberChecked(t, 1));
 				if (op == B.post_inc || op == B.post_dec) push(kind[t], val[t]);
 				num(op == B.inc || op == B.post_inc ? 1 : -1);
 				if (!arith(ADD, top(1), top(), 2, next, () -> {})) return false;
@@ -2123,7 +2129,7 @@ class Jit {
 				push(K.WORD, load(cell, 0, Opt.MField));
 				num(1);
 				var t = top(1);
-				set(t, K.NUM, helper("jit2_to_number", [word(t)], [I64], F64, true));
+				set(t, K.NUM, toNumberChecked(t));
 				arith(ADD, top(1), top(), 2, next, () -> {
 					storeWord(load(envOf(), a * 8, Opt.MField), 0, top());
 					sp--;
