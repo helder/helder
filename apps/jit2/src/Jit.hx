@@ -210,7 +210,7 @@ class Jit {
 	var vcap = verCap;
 	public static var baseVerCap = 2;
 	public static var baseBudget = 1;
-	public static var tierInline = 4; // (inlined steps per compile: this many times the function's ops)
+	public static var tierInline = 1; // (inlined steps per compile: this many times the function's ops)
 
 	function inlineRoom():Bool {
 		if ((regionNoInline || tiers) && outer().region) return false;
@@ -2904,7 +2904,7 @@ class Jit {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
 				var st = save(), slow = block(true);
-				shapeTest(ov, e, slow);
+				if (holder == 0) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
 				var v = if (holder == 0) load(ov, off, Opt.MField) else {
 					var ok = block();
 					if (facts.get(EPOCH) == epoch) jmp(ok) else
@@ -3192,6 +3192,31 @@ class Jit {
 		} else generic();
 	}
 
+	// (own properties by layout, not shape: objects whose shapes differ only by
+	// prototype, a class declared again, take the same specialized code)
+	public static var layoutGuards = true;
+	public static var layoutTests = 0;
+
+	static inline function layoutFact(l:Int):I64 return ((0x4C4159 : I64) << 32) | l;
+
+	// to `fail` unless ov is an object whose shape has the layout of shape word
+	// sw's (a prototype's layout is its own: then its shape)
+	function layoutTest(ov:Int, sw:I64, fail:MBlock) {
+		var sh = Obj.Shape.all[(sw & 0xFFFFFF).toInt()];
+		if (!layoutGuards || sh.isProto) return shapeTest(ov, sw, fail);
+		var lf = layoutFact(sh.layout);
+		if (facts.get(ov) == sw || facts.get(ov) == lf) return;
+		var isObj = block(), ok = block();
+		ifObject(ov, isObj, fail);
+		cur = isObj;
+		var id = op1(ZExt, I64, op2(And, I32, load(ov, 0, Opt.MField, I32, 4), i32(0xFFFFFF)));
+		var l = load(op2(Add, I64, i64(Obj.Shape.layoutTable.toI64()), op2(Shl, I64, id, i64(2))), 0, Opt.MConst, I32, 4);
+		br(cmp(CEq, l, i32(sh.layout)), ok, fail);
+		cur = ok;
+		layoutTests++;
+		facts.set(ov, lf);
+	}
+
 	// to `fail` unless ov is an object of shape word sw (nothing where known to be)
 	function shapeTest(ov:Int, sw:I64, fail:MBlock) {
 		if (facts.get(ov) == sw) return;
@@ -3297,7 +3322,7 @@ class Jit {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
 				var st = save(), slow = block(true);
-				shapeTest(ov, e, slow);
+				if (ns == 0) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
 				if (ns != 0) {
 					// (a transition: whatever else was known of shapes, through other
 					// values that may be this object, no longer is)

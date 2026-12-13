@@ -40,6 +40,8 @@ class Main {
 			else if (StringTools.startsWith(a, "--exact-cap=")) Jit.exactCap = Std.parseInt(a.substr(12));
 			else if (a == "--region-loop") Jit.regionLoop = true;
 			else if (a == "--region-no-inline") Jit.regionNoInline = true;
+			else if (a == "--layout-guards") Jit.layoutGuards = true;
+			else if (a == "--no-layout-guards") Jit.layoutGuards = false;
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; }
 			else if (StringTools.startsWith(a, "--tier-up=")) Jit.tierUp = Std.parseInt(a.substr(10));
 			else if (StringTools.startsWith(a, "--tier-per-op=")) Jit.tierPerOp = Std.parseInt(a.substr(14));
@@ -140,6 +142,7 @@ class Main {
 				readSites: Jit.readSites,
 				lazyExits: Jit.lazyExits,
 				tierUps: Jit.tierUps,
+				layoutTests: Jit.layoutTests,
 				waited: Jit.waited,
 				osrs: Jit.osrs,
 				deoptRecompiles: Jit.deoptRecompiles,

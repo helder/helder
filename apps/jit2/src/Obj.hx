@@ -21,7 +21,33 @@ class Shape {
 	// (a prototype's own: no other object has it, and adding to it, or replacing
 	// a function in it, changes the epoch, which prototype hits in inline caches
 	// check; its writes all go by setProp)
-	public var isProto = false;
+	public var isProto(default, set):Bool = false;
+	// (its layout: shapes of the same class, keys, base and capacity share one,
+	// whatever their prototype, so an own property is at the same offset in
+	// all of them; a prototype's is its own. Also in layoutTable, by id)
+	public var layout = -1;
+
+	public static var layoutTable:Ptr = Ptr.nil();
+	static var layouts:Map<String, Int> = new Map();
+	static var nLayouts = 0;
+	public static inline var MAX_SHAPES = 1 << 24;
+
+	function set_isProto(v:Bool):Bool {
+		isProto = v;
+		setLayout();
+		return v;
+	}
+
+	function setLayout() {
+		if (layoutTable.isNull()) layoutTable = helder.js.eval.jit.JitMem.allocOffHeap(4 * MAX_SHAPES);
+		if (isProto) layout = nLayouts++ else {
+			var k = cls + "|" + base + "|" + cap + "|" + keys.join("\x00");
+			var l = layouts.get(k);
+			if (l == null) layouts.set(k, l = nLayouts++);
+			layout = l;
+		}
+		Mem.setI32(layoutTable, id * 4, layout);
+	}
 	// (the shape of objects constructed with this one, a prototype, as theirs)
 	public var instRoot:Shape;
 	// (the shape of functions with this one as their prototype: derived classes)
@@ -40,6 +66,8 @@ class Shape {
 		for (i in 0...keys.length) index.set(keys[i], i);
 		id = all.length;
 		all.push(this);
+		if (id >= MAX_SHAPES) throw "jit2: too many shapes";
+		setLayout();
 	}
 
 	public inline function word():I64 return INT_TAG | ((cls << 24 | id : I64) & 0xFFFFFFFF);
