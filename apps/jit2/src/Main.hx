@@ -13,9 +13,9 @@ import hxmc.unsafe.Ptr;
 @:hxmc.unsafe(gc)
 class Main {
 	static function main() {
-		// (the roots area: below every frame for as long as main runs)
+		// (without addRootRange: the roots area below every frame for as long as main runs)
 		var base = Mem.tlsGet("rt_sp");
-		Mem.tlsSet("rt_sp", base.add(ROOT_WORDS * 8));
+		#if !jit2_root_range Mem.tlsSet("rt_sp", base.add(ROOT_WORDS * 8)); #end
 		var code = run(base, Sys.args());
 		Sys.exit(code);
 	}

@@ -49,14 +49,21 @@ class Rt {
 	// ---- the roots area: words at the bottom of the shadow stack, reserved by
 	// main, scanned and updated by every collection, at fixed addresses (compiled
 	// code reads constants, global variables and the pending exception there)
-	public static inline var ROOT_WORDS = 1 << 16;
+	// (reserved, not committed: pages are taken as roots are; the collector
+	// scans the words in use only, hxmc.rt.Gc.addRootRange)
+	// (without hxmc's addRootRange (patch 0003): 2^16 words below every frame,
+	// all scanned by every collection)
+	public static inline var ROOT_WORDS = #if jit2_root_range 1 << 24 #else 1 << 16 #end;
 	public static var roots:Ptr;
+	static var rootsCount:Ptr; // (rootsUsed, in memory: the collector reads it)
 	public static var rootsUsed = 1; // (word 0: the pending exception)
 
 	public static function root(w:W):Int {
 		if (rootsUsed == ROOT_WORDS) throw "jit2: out of root words";
 		Mem.setI64(roots, rootsUsed * 8, w.bits());
-		return rootsUsed++;
+		rootsUsed++;
+		#if jit2_root_range Mem.setI64(rootsCount, 0, (rootsUsed : I64)); #end
+		return rootsUsed - 1;
 	}
 
 	public static inline function rootAddr(i:Int):Ptr return roots.add(i * 8);
@@ -100,8 +107,18 @@ class Rt {
 	}
 
 	public static function init(base:Ptr) {
+		#if jit2_root_range
+		// (zeroed: fresh anonymous pages)
+		var area = hxmc.rt.Os.reserve(((ROOT_WORDS + 1) : I64) * 8);
+		if (area.isNull()) throw "jit2: cannot reserve the roots area";
+		rootsCount = area;
+		roots = area.add(8);
+		Mem.setI64(rootsCount, 0, (rootsUsed : I64));
+		hxmc.rt.Gc.addRootRange(roots, rootsCount);
+		#else
 		roots = base;
 		Mem.zero(base, ROOT_WORDS * 8);
+		#end
 		var tp = threadPointer();
 		spAddr = tp.add(tlsOffset(Lib.sym("jit2_sp_now")));
 		youngPtr = tp.add(tlsOffset(Lib.sym("jit2_young_ptr_now")));

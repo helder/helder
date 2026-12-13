@@ -36,7 +36,13 @@ export function build({force = false, defines = [], out = null, quiet = false} =
   if (!hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources)) return exe
   fs.mkdirSync(path.dirname(exe), {recursive: true})
+  // (hxmc's Gc.addRootRange, apps/jit2/hxmc-patches/0003: a roots area that
+  // grows, scanned as far as used; else the fixed one on the shadow stack)
+  const gc = [path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/hxmc-std/hxmc/rt/Gc.hx'), path.join(hxmc, 'hxmc/std/hxmc/rt/Gc.hx')]
+  const present = gc.filter(f => fs.existsSync(f))
+  const rootRange = present.length > 0 && present.every(f => fs.readFileSync(f, 'utf8').includes('function addRootRange'))
   const args = [
+    ...(rootRange ? ['-D', 'jit2_root_range'] : []),
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,
     '-cp', path.join(HERE, 'src'),
