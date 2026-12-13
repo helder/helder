@@ -134,6 +134,9 @@ class Ver {
 class Jit {
 	public static var verCap = 8;
 	public static var optimize = false;
+	// small callees compiled into their callers, from the target a call site saw
+	public static var inlining = true;
+	public static var inlined = 0;
 	// lazy versioning: versions compiled once run (exits to the runtime where
 	// not yet), the function recompiled with an entry at the exit's state
 	// (by default a refined value's outcomes compile when first run: E6)
@@ -190,6 +193,11 @@ class Jit {
 	var region = false; // (lazy versioning: only from osr's state on, no other entry)
 	var icOrd = 0; // (the op's caches so far)
 	var forced = false; // (lazy versioning: the next version made whether run or not)
+	// inlining: the caller where this compiles a callee into it, its returns
+	// (blocks to the caller's join, each with its value) and its throws
+	var inl:Jit = null;
+	var rets:Array<{b:MBlock, k:Int, v:Int, hole:Bool}> = [];
+	var excs:Array<MBlock> = [];
 
 	function new(fn:Fn) {
 		this.fn = fn;
@@ -683,7 +691,8 @@ class Jit {
 		var e = new Exit(fn.id, at, want);
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
-		ret(call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64));
+		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);
+		if (inl != null) inlineReturn(K.WORD, r, true) else ret(r);
 	}
 
 	// a boxed word as kind k (one the word is known to have)
@@ -730,8 +739,127 @@ class Jit {
 		return (g == B.get_field2 || g == B.get_field) && key(code[prev2 + 1]) == "charCodeAt";
 	}
 
+	// ---- inlining. A call whose site last saw a small function's code: that
+	// code compiled here, behind a test that the callee has it (its Fn index,
+	// so closures of one function share it); the call as before where not,
+	// its continuation compiled when first run.
+	static var denied = [for (o in [B.fclosure, B.special_object, B.rest, B.check_ctor, B.check_ctor_return, B.init_ctor,
+		B.return_async, B.catch_, B.gosub, B.ret, B.nip_catch, B.initial_yield, B.yield_, B.yield_star, B.async_yield_star,
+		B.await_, B.eval, B.apply_eval, B.define_class, B.define_class_computed, B.define_method, B.define_method_computed,
+		B.global_decl, B.define_func, B.define_var, B.get_super, B.get_super_value, B.put_super_value, B.for_in_start,
+		B.for_of_start, B.for_await_of_start, B.close_loc]) o => true];
+
+	static function inlinable(cf:Fn, j:Jit):Bool {
+		if (cf.entry.isNull() || cf.code.code.length > 48 || j.frameWords > 48 || j.argsSlot >= 0 || j.ntSlot >= 0) return false;
+		var c = cf.code.code, p = 0;
+		while (p < c.length) {
+			if (denied.exists(c[p])) return false;
+			p += 1 + B.SIZE[c[p]];
+		}
+		return true;
+	}
+
+	function inlineCall(op:Int, a:Int, site:Int, next:Int):Bool {
+		var w = Mem.getI64(rootAddr(site), 0);
+		if (Mem.ult(w, INT_TAG)) return false;
+		var fi = (w & 0xFFFFFFFF).toInt();
+		if (fi < 0 || fi >= Fn.all.length || fi == fn.id) return false;
+		var cf = Fn.all[fi], j = new Jit(cf);
+		if (!inlinable(cf, j)) return false;
+		inlined++;
+		var fnSlot = top(a), f = word(fnSlot);
+		var thisV = op == B.call ? i64(UNDEF) : word(top(a + 1));
+		var st = save();
+		var g1 = block(), g2 = block(), body = block(), generic = block(true);
+		br(cmp(CULt, op2(Sub, I64, f, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), g1, generic);
+		cur = g1;
+		br(cmp(CEq, load(f, 3, Opt.MField, I32, 1), i32(Obj.FUNCTION)), g2, generic);
+		cur = g2;
+		br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), i64(w)), body, generic);
+		cur = body;
+		var args = [for (i in 0...a) {k: kind[top(a - 1 - i)], v: val[top(a - 1 - i)]}];
+		var consumed = nloc + sp - fnSlot;
+		spill(consumed);
+		// (the callee's frame where a call's would be: its homes, and the callee
+		// and this, which its code and its exits' regions read there)
+		var out = op2(Add, I64, fp, i64(frameWords * 8));
+		store(out, 0, f, Opt.MFrame);
+		store(out, 8, thisV, Opt.MFrame);
+		j.inl = this;
+		var r = j.inlineBody(mf, cur, out, args);
+		if (r.exc != null) {
+			cur = r.exc;
+			raise();
+		}
+		cur = r.join;
+		sp -= consumed;
+		reload(0);
+		push(r.k, r.v);
+		if (op == B.call_method) {
+			var t = top();
+			sp--;
+			set(top(), kind[t], val[t]);
+		}
+		goto(next);
+		restore(st);
+		cur = generic;
+		callJs(a, fnSlot, thisV, -1, site);
+		if (op == B.call_method) {
+			var t = top();
+			sp--;
+			set(top(), kind[t], val[t]);
+		}
+		armGoto(next);
+		return true;
+	}
+
+	// (the callee's side: its code from `from` on, the arguments' kinds and
+	// values its parameters'; its result's join, kind and value, and the block
+	// of its throws, if any)
+	function inlineBody(m:MFunc, from:MBlock, fpV:Int, args:Array<{k:Int, v:Int}>):{join:MBlock, k:Int, v:Int, exc:MBlock} {
+		mf = m;
+		cur = from;
+		fp = fpV;
+		argc = i32(args.length);
+		prepare();
+		for (s in 0...nloc)
+			if (s < fn.code.argCount && s < args.length) set(s, args[s].k, args[s].v);
+			else set(s, K.WORD, i64(UNDEF));
+		forced = true;
+		goto(0);
+		drain();
+		var k = rets.length > 0 ? rets[0].k : K.WORD;
+		for (r in rets) if (r.k != k || r.hole) k = K.WORD;
+		var exc = excs.length > 0 || Lambda.exists(rets, r -> r.hole) ? block(true) : null;
+		for (b in excs) {
+			cur = b;
+			jmp(exc);
+		}
+		var join = block(), vals = [];
+		for (r in rets) {
+			cur = r.b;
+			var v = k == K.WORD ? box(r.k, r.v) : r.v;
+			if (r.hole) {
+				var ok = block();
+				br(cmp(CEq, v, i64(HOLE)), exc, ok);
+				cur = ok;
+			}
+			vals.push(v);
+			jmp(join);
+		}
+		cur = join;
+		var v = rets.length == 0 ? i64(UNDEF) : phi(k == K.INT || k == K.BOOL ? I32 : k == K.NUM ? F64 : I64, vals);
+		return {join: join, k: k, v: v, exc: exc};
+	}
+
+	function inlineReturn(k:Int, v:Int, hole:Bool) {
+		var b = block();
+		jmp(b);
+		rets.push({b: b, k: k, v: v, hole: hole});
+	}
+
 	// ---- build
-	function build():MFunc {
+	function prepare() {
 		budget = verBudget * code.length + 16;
 		liveness();
 		headers = [for (_ in 0...code.length + 1) false];
@@ -740,6 +868,26 @@ class Jit {
 			for (t in succs(p)) if (t <= p) headers[t] = true;
 			p += 1 + B.SIZE[code[p]];
 		}
+		var n = nloc + fn.code.maxStack;
+		kind = [for (_ in 0...n) K.DEAD];
+		val = [for (_ in 0...n) -1];
+		homed = [for (_ in 0...n) false];
+		idx = [for (_ in 0...n) false];
+	}
+
+	function drain() {
+		while (work.length > 0) {
+			// (hot versions first: they claim the loop headers' specializations)
+			var k = 0;
+			if (policy != 0) while (k < work.length && work[k].block.cold) k++;
+			if (k == work.length) k = 0;
+			var v = work.splice(k, 1)[0];
+			enter(v);
+		}
+	}
+
+	function build():MFunc {
+		prepare();
 		mf = new MFunc("js_" + fn.id + "_" + fn.code.name);
 		mf.params = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
 		mf.ret = I64;
@@ -750,11 +898,6 @@ class Jit {
 		var p1 = ins(Param, I32);
 		p1.imm = 1;
 		argc = p1.id;
-		var n = nloc + fn.code.maxStack;
-		kind = [for (_ in 0...n) K.DEAD];
-		val = [for (_ in 0...n) -1];
-		homed = [for (_ in 0...n) false];
-		idx = [for (_ in 0...n) false];
 		// (frames past the limit: RangeError)
 		var over = block(true), ok = block();
 		br(cmp(CUGt, op2(Add, I64, fp, i64((frameWords + 64) * 8)), rtVar("stack_limit")), over, ok);
@@ -823,14 +966,7 @@ class Jit {
 			set(ntSlot, K.WORD, load(op2(Add, I64, fp, op2(Shl, I64, op1(ZExt, I64, argc), i64(3))), 16, Opt.MFrame));
 		forced = true;
 		goto(0);
-		while (work.length > 0) {
-			// (hot versions first: they claim the loop headers' specializations)
-			var k = 0;
-			if (policy != 0) while (k < work.length && work[k].block.cold) k++;
-			if (k == work.length) k = 0;
-			var v = work.splice(k, 1)[0];
-			enter(v);
-		}
+		drain();
 		for (b in mf.blocks) if (b.ins.length > 0 && b.ins[0].op == Phi && b.ins[0].args.length != b.preds.length) throw "phi arity";
 		totalVers += nvers;
 		if (traceVers) {
@@ -970,7 +1106,12 @@ class Jit {
 		var m = -1;
 		for (s in nloc...nloc + sp) if (K.isMark(kind[s])) m = s;
 		if (m < 0) {
-			ret(i64(HOLE));
+			if (inl != null) {
+				// (to the caller's handling, past the inlined code)
+				var b = block(true);
+				jmp(b);
+				excs.push(b);
+			} else ret(i64(HOLE));
 			return;
 		}
 		var st = save();
@@ -1297,7 +1438,7 @@ class Jit {
 	}
 
 	// ---- calls: the callee's frame after this one's
-	function callJs(argcN:Int, fnSlot:Int, thisV:Int, nt = -1) {
+	function callJs(argcN:Int, fnSlot:Int, thisV:Int, nt = -1, site = -1) {
 		var out = op2(Add, I64, fp, i64(frameWords * 8));
 		var f = word(fnSlot);
 		var args = [for (i in 0...argcN) word(top(argcN - 1 - i))];
@@ -1317,6 +1458,8 @@ class Jit {
 		cur = notFn;
 		throwing("jit2_not_callable", [f], [I64]);
 		cur = isFn;
+		// (the callee's code, for compilations to come: Jit.inlineCall)
+		if (site >= 0) store(rtRoot(site), 0, load(f, Obj.W_FN * 8, Opt.MField), Opt.MOther);
 		var entry = load(f, Obj.W_ENTRY * 8, Opt.MField);
 		store(rtVar("sp"), 0, op2(Add, I64, out, i64((3 + argcN) * 8)), Opt.MOther);
 		var r = call(entry, [out, i32(argcN)], [I64, I32], I64);
@@ -1482,10 +1625,10 @@ class Jit {
 				compare(code[pc + 3], a, b, 0, code[pc + 4] != 0, code[pc + 5], next);
 				return false;
 			case B.return_:
-				ret(word(top()));
+				if (inl != null) inlineReturn(kind[top()], val[top()], false) else ret(word(top()));
 				return false;
 			case B.return_undef:
-				ret(i64(UNDEF));
+				if (inl != null) inlineReturn(K.WORD, i64(UNDEF), false) else ret(i64(UNDEF));
 				return false;
 			case B.call_method if (a == 1 && kind[top()] == K.INT && charCodeAtAt(pc) && Lib.charCodeAtRoot >= 0):
 				// (s.charCodeAt(i): the built-in's, of a string and an index in it, inline)
@@ -1524,9 +1667,11 @@ class Jit {
 				goto(next);
 				return false;
 			case B.call | B.call_method:
-				var fnSlot = op == B.call ? top(a) : top(a);
+				var site = inlining && inl == null ? ic(1) : -1;
+				if (site >= 0 && inlineCall(op, a, site, next)) return false;
+				var fnSlot = top(a);
 				var thisV = op == B.call ? i64(UNDEF) : word(top(a + 1));
-				callJs(a, fnSlot, thisV);
+				callJs(a, fnSlot, thisV, -1, site);
 				if (op == B.call_method) {
 					var t = top();
 					sp--;

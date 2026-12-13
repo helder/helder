@@ -88,6 +88,7 @@ class Main {
 				rootWords: Rt.rootsUsed,
 				readSites: Jit.readSites,
 				lazyExits: Jit.lazyExits,
+				inlined: Jit.inlined,
 				regions: Jit.regions,
 				totalMs: total
 			}) + "\n");
