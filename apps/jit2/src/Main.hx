@@ -45,6 +45,12 @@ class Main {
 			else if (a == "--no-recompile-at-exit") Jit.recompileAtExit = false;
 			else if (a == "--no-osr-kinds") Jit.osrKinds = false;
 			else if (a == "--no-ref-word") Jit.refWord = false;
+			else if (a == "--opt-join") Jit.optJoin = true;
+			else if (a == "--no-num-merge") Jit.numMerge = false;
+			else if (a == "--base-generic") Jit.baseGeneric = true;
+			else if (a == "--no-base-generic") Jit.baseGeneric = false;
+			else if (a == "--no-header-kinds") Jit.headerKinds = false;
+			else if (a == "--num-merge") Jit.numMerge = true;
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; Jit.epochFacts = false; }
@@ -150,6 +156,7 @@ class Main {
 				tierUps: Jit.tierUps,
 				exitRecompiles: Jit.exitRecompiles,
 				layoutTests: Jit.layoutTests,
+				numMerges: Jit.numMerges,
 				waited: Jit.waited,
 				osrs: Jit.osrs,
 				deoptRecompiles: Jit.deoptRecompiles,

@@ -40,6 +40,8 @@ class Fn {
 	public var sites:Map<Int, Int> = new Map();
 	// (the same cells as a list: read by jit2_hot, which must not allocate)
 	public var siteCells:Array<Int> = [];
+	// (tiers: header * 1024 + slot -> its kinds cell)
+	public var headerCells:Map<Int, Int> = new Map();
 	public var constRoots:Map<Int, Int> = new Map();
 
 	public var declared = false;
@@ -211,6 +213,13 @@ class Jit {
 	public static var recompileAtExit = true;
 	public static var osrKinds = true;
 	public static var refWord = true;
+	// (tiers: optimized code joins at every pc but loop headers, splitting only there)
+	public static var optJoin = false;
+	public static var numMerge = false;
+	public static var baseGeneric = true;
+	public static var headerKinds = true;
+	public static var numMerges = 0;
+	var numOp = false;
 	public static var exitRecompiles = 0;
 	var lz = lazyVers; // (this compile's: lazy exits)
 	var baseline = false;
@@ -433,6 +442,20 @@ class Jit {
 					var w = Mem.getI64(fp, (2 + s) * 8);
 					var hi = Std.int(haxe.Int64.getHigh(w) >>> 16);
 					var nk = hi == 0xFFFF ? K.INT : k == K.NUM ? K.NUM : hi == 0 ? K.REF : K.NUM;
+					// (what the back edges saw, where recorded: more than this one value)
+					var hc = f.headerCells.get(e.pc * 1024 + s);
+					if (hc != null) {
+						var bits = Mem.getI64(rootAddr(hc), 0).toInt() & 7;
+						var ck = bits == 0 ? -1 : bits == 1 ? K.INT : bits & 4 == 0 ? K.NUM : bits == 4 ? K.REF : K.WORD;
+						// (the value here must fit: else what it is)
+						var fits = ck == K.WORD || ck == K.INT && hi == 0xFFFF || ck == K.NUM && hi != 0 || ck == K.REF && hi == 0;
+						if (ck >= 0 && fits) nk = ck;
+					}
+					// (an int entered as a number: its frame word made the number's)
+					if (nk == K.NUM && hi == 0xFFFF) {
+						var d:Float = haxe.Int64.getLow(w);
+						Mem.setI64(fp, (2 + s) * 8, Mem.f64Bits(d) + DBL_OFF);
+					}
 					if (nk != k) {
 						ks[s] = nk;
 						sharper = true;
@@ -903,6 +926,11 @@ class Jit {
 		// (tiers: a value known no number is versioned as any value: both are
 		// the same word, and what REF saves is small next to the copies)
 		if (tiers && refWord && !exact) for (s in 0...n) if (want[s] == K.REF) want[s] = K.WORD;
+		// (a generic baseline: one version a pc, every value a word)
+		if (baseline && baseGeneric) {
+			for (s in 0...n) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
+			exact = false;
+		}
 		var list = vers.get(at);
 		if (list == null) vers.set(at, list = []);
 		// (at a loop header, the objects' shapes known: a version that has
@@ -949,7 +977,7 @@ class Jit {
 			if (best == null) best = want;
 			// (cheap: past the cap, the join with all of them, so that a pc's
 			// versions are bounded by the cap and the kinds' height)
-			if (cheap && list.length >= vcap) {
+			if (cheap && list.length >= vcap || optJoin && tiers && !cheap && !headers[at]) {
 				best = want.copy();
 				for (v in list) if (v.kinds.length == n) {
 					var j = [for (s in 0...n) K.join(best[s], v.kinds[s])];
@@ -1116,6 +1144,18 @@ class Jit {
 	function goto(at:Int, exact = false) {
 		if (baseline && inl == null && headers[at] && at <= pc && !fn.top) {
 			var want = wanted(at);
+			// (the kinds each slot had at the back edges: what OSR enters with)
+			if (headerKinds) for (s in 0...want.length) if (want[s] == K.WORD || want[s] == K.NUM) {
+				var cell = headerCell(at, s);
+				if (want[s] == K.NUM) {
+					record(cell, 2);
+					continue;
+				}
+				var w = coerce(s, K.WORD);
+				var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), i64(INT_TAG | 2), i64(INT_TAG | 4)));
+				var c = rtRoot(cell);
+				store(c, 0, op2(Or, I64, load(c, 0, Opt.MCallOnly), bit), Opt.MOther);
+			}
 			countHot(1, no -> {
 				// (OSR only where the runtime finds it worth it now)
 				var r = helper("jit2_hot", [i32(fn.id), i32(1)], [I32, I32], I64, false);
@@ -1966,7 +2006,7 @@ class Jit {
 		// other: allocated first, so that an op's caches are the same in its versions)
 		var seen = (learnRegions && lz || tiers) && inl == null && !fn.top ? (tiers ? outcomeCell(s) : ic(1)) : -1;
 		if (kind[s] != K.WORD) return false;
-		var bail = nvers + 3 > budget;
+		var bail = nvers + 3 > budget || baseline && baseGeneric;
 		if (!bail && policy != 0) {
 			var list = vers.get(pc);
 			bail = list != null && (cheap ? list.length : specs(list)) >= vcap;
@@ -1983,12 +2023,18 @@ class Jit {
 		if (bail) return false;
 		var mask = seen >= 0 ? Mem.getI64(rootAddr(seen), 0).toInt() : 0;
 		var rec = baseline && seen >= 0 ? seen : -1;
+		var merge = numMerge && numOp && tiers && !cheap && (mask & 3) == 3;
+		if (merge) numMerges++;
 		var w = val[s];
 		// (an int the likely outcome: the others cold, so that at loop headers they
 		// widen the int version rather than take specializations of their own)
 		var c = policy != 0;
 		split(cmp(CUGe, w, i64(INT_TAG)), isInt -> {
 			if (isInt) {
+				// (tiers: where ints and numbers both reached an arithmetic op,
+				// the int as a number, so that both continue in one version
+				// rather than one for each mix of the operands)
+				if (merge) set(s, K.NUM, op1(I2F, F64, op1(Trunc, I32, w))) else
 				set(s, K.INT, op1(Trunc, I32, w));
 				if (rec >= 0) record(rec, 1);
 				if ((mask & 1) != 0) forced = true;
@@ -2022,6 +2068,18 @@ class Jit {
 			fn.siteCells.push(at);
 		}
 		return at;
+	}
+
+	// (tiers: the kinds a slot had at a loop header's back edges, by header and slot)
+	function headerCell(at:Int, s:Int):Int {
+		var key = -1 - ((code.length + at) * 1024 + s);
+		var c = fn.sites.get(key);
+		if (c == null) {
+			fn.sites.set(key, c = root(W.of(HOLE)));
+			fn.siteCells.push(c);
+			fn.headerCells.set(at * 1024 + s, c);
+		}
+		return c;
 	}
 
 	// (the baseline: an outcome of a refinement, recorded in its cell)
@@ -2083,7 +2141,10 @@ class Jit {
 	// the op compiled again in each outcome's version
 	function needNums(a:Int, b:Int, op:Int):Bool {
 		if ((op == SEQ || op == SNE) && !isNumK(kind[a]) && !isNumK(kind[b])) return false;
-		return refine(a) || refine(b);
+		numOp = op <= DIV || op >= LT && op <= GE;
+		var r = refine(a) || refine(b);
+		numOp = false;
+		return r;
 	}
 
 	// a op b (slots); the operands popped (pop), the result pushed, then k() in
@@ -3552,7 +3613,7 @@ class Jit {
 
 	// a WORD tested as a condition: true, false, else as a number (refine) or by the runtime
 	function refineBool(s:Int):Bool {
-		if (nvers + 2 > budget) return false;
+		if (nvers + 2 > budget || baseline && baseGeneric) return false;
 		if (cheap) {
 			var list = vers.get(pc);
 			if (list != null && list.length >= vcap) return false;
