@@ -282,6 +282,9 @@ class Jit {
 	public static var capNum = false;
 	public static var budgetJoin = false;
 	public static var numCheck = false;
+	public static var graph = false;
+	public static var graphCold = true;
+	public static var coldExits = 0;
 	public static var capNums = 0;
 	public static var exitIns = 0; // (MIR values made by exits)
 	public static var mirIns = 0; // (MIR values in optimized compiles)
@@ -2805,6 +2808,31 @@ class Jit {
 		// (--num-check: where the profile saw numbers and nothing but numbers, one
 		// check to a number rather than an int arm and a number arm: one version)
 		var numOnly = numCheck && canCheck && ((Mem.getI64(rootAddr(seen), 0) & (7 : I64)).toInt() & 6) == 2;
+		// (--graph: one representation for the value, the one its feedback saw,
+		// checked here and an exit otherwise: never arms of versions)
+		if (graph && canCheck) {
+			var m = (Mem.getI64(rootAddr(seen), 0) & (7 : I64)).toInt();
+			// (never reached in the baseline: an exit to it, which records)
+			if (m == 0 && graphCold) {
+				exitTo(pc, wanted(pc), false, 0);
+				coldExits++;
+				return true;
+			}
+			if (m != 0 && (m == 4 || (m & 4) == 0)) {
+				var w = val[s], ok = block(), ex = block(true), st = save();
+				if (m == 4) br(cmp(CULt, w, i64(DBL_OFF)), ok, ex);
+				else br(cmp(CUGe, w, i64(m == 1 ? INT_TAG : DBL_OFF)), ok, ex);
+				cur = ex;
+				exitTo(pc, wanted(pc), false, 0, seen, m == 1 ? 2 : m == 4 ? 3 : 4);
+				restore(st);
+				cur = ok;
+				capNums++;
+				if (m == 4) set(s, K.REF, w);
+				else if (m == 1) set(s, K.INT, op1(Trunc, I32, w));
+				else set(s, K.NUM, op1(BitsToF, F64, select(I64, cmp(CUGe, w, i64(INT_TAG)), op1(FToBits, I64, op1(I2F, F64, op1(Trunc, I32, w))), op2(Sub, I64, w, i64(DBL_OFF)))));
+				return false;
+			}
+		}
 		if (bail || numOnly) {
 			if ((capNum || numOnly) && canCheck) {
 				var m = (Mem.getI64(rootAddr(seen), 0) & (7 : I64)).toInt();

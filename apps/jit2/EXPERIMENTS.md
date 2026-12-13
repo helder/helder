@@ -2621,3 +2621,40 @@ Instructions (callgrind, millions), baseline only:
 
 Totals fell 9–35% per program. Output matches node on every held-out
 program. Tests: 1643/1643.
+
+## E31: --graph, one representation per value (step 1)
+
+Question: does replacing BBV's per-use splitting with feedback-chosen
+representations, guarded at the use with an exit, remove the combinatorial
+versions? Architect review: notes/ARCH-REVIEW-E31.md (recommends a two-pass
+graph builder over hxmc MIR; this step tests its core premise inside Jit.hx).
+
+`--graph` (implies --single-version and --final-exits): refine() no longer
+splits a WORD into INT/NUM/REF arms where an exit is possible. Its outcome
+cell decides: ints only -> int check; numbers (ints or doubles) -> number
+check, ints converted; others only -> not-a-number check; never reached in
+the baseline (empty cell) -> an exit, since the baseline then records it.
+Mixed with others: the old split. --final-exits keeps exits in the last
+compile, so the final tier is not full BBV.
+
+Hoisted kernels, flags `--tiers --base-emit --base-any-pc --compile-share=0
+--tier-up=2 --tier-per-op=0 --loop-facts --miss-exits --builtins --num-check`,
+steady ms / compile ms / versions (one run, noisy machine):
+
+| kernel | BBV | --single-version | --graph |
+|---|---|---|---|
+| matmul | 0.88 / 82 / - | 0.89 / 41 / 125 | 0.72 / 38 / 114 |
+| nbody | 18.9 / 1259 / 1354 | 9.4 / 496 / 1354 | 2.85 / 264 / 324 |
+| raytrace | 1.47 / 270 | 1.49 / 151 | 2.1 / 205 |
+| deltablue | 8.2 / 122 | 10.5 / 99 | 14.3 / 61 |
+
+Why nbody had 1102 versions in one compile even with --single-version:
+OSR at the first loop compiled the rest of the function, whose ops the
+baseline never ran, so their cells were empty and each use split; the final
+compile (no lazy exits) was full BBV. Now one version per pc; the nbody
+inner pair costs ~567 instructions (V8 ~75-90). What remains, from the hot
+code: every field access re-tests the layout (~14 instructions; facts are
+cleared at stores), every int-or-double field load decodes with a select
+(~12; body 0's fields began as int 0), every double store canonicalizes NaN
+(~9), and constants are rematerialized. DeltaBlue and raytrace regress:
+to be explained (exits ending in the baseline?).

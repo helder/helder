@@ -89,6 +89,12 @@ class Main {
 			else if (a == "--no-base-ic") Base.inlineIc = false;
 			else if (a == "--budget-join") Jit.budgetJoin = true;
 			else if (a == "--num-check") Jit.numCheck = true;
+			else if (a == "--no-graph-cold") Jit.graphCold = false;
+			else if (a == "--graph") {
+				Jit.graph = true;
+				Jit.singleVersion = true;
+				Jit.finalExits = true;
+			}
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; Jit.epochFacts = false; }
@@ -212,6 +218,7 @@ class Main {
 				layoutTests: Jit.layoutTests,
 				numMerges: Jit.numMerges,
 				capNums: Jit.capNums,
+				coldExits: Jit.coldExits,
 				exits: Jit.Exit.all.length,
 				exitIns: Jit.exitIns,
 				mirIns: Jit.mirIns,
