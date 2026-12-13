@@ -50,6 +50,9 @@ class Main {
 			else if (a == "--base-generic") Jit.baseGeneric = true;
 			else if (a == "--no-base-generic") Jit.baseGeneric = false;
 			else if (a == "--no-header-kinds") Jit.headerKinds = false;
+			else if (a == "--no-canon-num") Jit.canonNum = false;
+			else if (a == "--canon-num") Jit.canonNum = true;
+			else if (a == "--no-base-resume") Jit.baseResume = false;
 			else if (a == "--num-merge") Jit.numMerge = true;
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
@@ -157,6 +160,8 @@ class Main {
 				exitRecompiles: Jit.exitRecompiles,
 				layoutTests: Jit.layoutTests,
 				numMerges: Jit.numMerges,
+				baseRecompiles: Jit.baseRecompiles,
+				baseResumes: Jit.baseResumes,
 				waited: Jit.waited,
 				osrs: Jit.osrs,
 				deoptRecompiles: Jit.deoptRecompiles,

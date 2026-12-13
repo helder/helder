@@ -50,6 +50,13 @@ class Fn {
 	public var dirty = false; // (lazy versioning: versions run that its code lacks) // (its global declarations made)
 	// (reached keys per pc, so that goto need not scan them)
 	public var reachedAt:Map<Int, Int> = new Map();
+	// (tiers, --base-resume: the baseline's code, the pcs it can be resumed
+	// at (an index each, argc -2 - index) with their exits' kinds, and how
+	// many of them the current baseline code has)
+	public var baseCode:Ptr = Ptr.nil();
+	public var resumeOrder:Array<Int> = [];
+	public var resumeKinds:Map<Int, Array<Int>> = new Map();
+	public var baseResumeN = 0;
 	// (Jit.tiers: 0 none yet, 1 the baseline, 2 optimized; the counter's roots
 	// word; exits taken from optimized code; optimizing compiles so far)
 	public var tier = 0;
@@ -135,6 +142,7 @@ class Exit {
 	public var learned = 0;
 	// (tiers: the continuation a deopt here runs, once compiled)
 	public var target:Ptr = Ptr.nil();
+	public var targetArg = -1; // (the argc target is called with)
 	// (tiers: the refinement outcome this exit is, recorded when taken: its
 	// cell's roots word, or -1, and bit)
 	public var cell = -1;
@@ -218,19 +226,27 @@ class Jit {
 	public static var numMerge = false;
 	public static var baseGeneric = true;
 	public static var headerKinds = true;
+	public static var canonNum = false;
+	public static var baseResume = true;
+	public static var baseRecompiles = 0;
+	public static var baseResumes = 0;
 	public static var numMerges = 0;
 	var numOp = false;
 	public static var exitRecompiles = 0;
 	var lz = lazyVers; // (this compile's: lazy exits)
 	var baseline = false;
 	var cheap = false; // (tiers: the baseline or a continuation, with fewer versions)
+	// (tiers, --base-resume: a continuation only to the next loop header, where
+	// the baseline is resumed; armed once its own entry is compiled)
+	var bridge = false;
+	var bridgeArmed = false;
 	var vcap = verCap;
 	public static var baseVerCap = 2;
 	public static var baseBudget = 1;
 	public static var tierInline = 1; // (inlined steps per compile: this many times the function's ops)
 
 	function inlineRoom():Bool {
-		if ((regionNoInline || tiers) && outer().region) return false;
+		if ((regionNoInline || tiers) && (outer().region || outer().baseline)) return false;
 		var b = inlineBudget > 0 ? inlineBudget : tiers ? tierInline : 0;
 		// (steps inlined so far, counted where logging or not)
 		if (b > 0 && inlSteps > b * outer().code.length) return false;
@@ -390,8 +406,8 @@ class Jit {
 		lazyExits++;
 		if (!e.target.isNull()) {
 			if (traceExits) Sys.stderr().writeString('exit f${f.id} ${f.code.name} ${e.pc}:${e.kinds.join(",")}${e.generic ? ":g" : ""}${e.learned > 0 ? ":l" + e.learned : ""} target\n');
-			deopted(f);
-			return CCall.c2(e.target, fp, -1);
+			if (e.learned != 5) deopted(f);
+			return CCall.c2(e.target, fp, e.targetArg);
 		}
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
 		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)}\n');
@@ -428,6 +444,7 @@ class Jit {
 	// tiers: an exit of the baseline (4: hot at a loop header, OSR) or of
 	// optimized code (a deopt: an outcome or shape not recorded)
 	static function tierExit(fp:Ptr, e:Exit, f:Fn, key:String):I64 {
+		if (baseResume && baseGeneric && e.learned == 4) key += "@" + f.gen;
 		var memo = f.regionOf.get(key);
 		if (e.learned == 4) {
 			Mem.setI64(rootAddr(f.counterRoot), 0, INT_TAG);
@@ -485,7 +502,30 @@ class Jit {
 			return CCall.c2(code, fp, -1);
 		}
 		f.deopts++;
-		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, Mem.getI64(rootAddr(e.cell), 0) | (INT_TAG | e.bit));
+		var had = e.cell >= 0 ? Mem.getI64(rootAddr(e.cell), 0) : 0;
+		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, had | (INT_TAG | e.bit));
+		if (baseResume && baseGeneric) {
+			// (what the exit learned is new: the function compiled again, at its
+			// next call or by OSR from the baseline, while the budget allows)
+			var learnedNew = e.learned != 5 && (e.cell < 0 || (had & e.bit) == 0);
+			if (learnedNew && !f.dirty && f.optCompiles < tierCap && f.genRoot >= 0 && e.gen == f.gen) {
+				deoptRecompiles++;
+				f.dirty = true;
+				Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+			}
+			// (at a loop header: the baseline resumed there; else a bridge to the
+			// next header, compiled once per exit)
+			var i = resumeAt(f, e.pc);
+			if (e.learned == 5 && i < 0) return error("SyntaxError", "jit2: no resume entry at " + e.pc);
+			if (i >= 0) {
+				f.deopts--;
+				if (e.learned != 5) deopted(f);
+				baseResumes++;
+				e.target = f.baseCode;
+				e.targetArg = -2 - i;
+				return CCall.c2(f.baseCode, fp, -2 - i);
+			}
+		}
 		// (an exit of the current optimized code: that code compiled again, with
 		// what the exit learned and an entry here, while the budget allows)
 		// (where a continuation, from here to the end, would cost about as much:
@@ -520,6 +560,16 @@ class Jit {
 		return CCall.c2(memo, fp, -1);
 	}
 
+	// (the index of e's pc among f's baseline's resume entries, the baseline
+	// compiled again where it has no entry there yet: with every pc the
+	// current optimized code can exit at, so that once per optimized compile)
+	static var resumeMsg = "";
+
+	static function resumeAt(f:Fn, pc:Int):Int {
+		var i = f.resumeOrder.indexOf(pc);
+		return i < f.baseResumeN && !f.baseCode.isNull() ? i : -1;
+	}
+
 	// (exits taken often: compiled again with them, a bounded number of times)
 	static function deopted(f:Fn) {
 		if (++f.deopts >= deoptLimit && !f.dirty && f.genRoot >= 0 && f.optCompiles < tierCap) {
@@ -542,7 +592,11 @@ class Jit {
 	static function hotFn(fid:Int, loop:Int):I64 {
 		var f = Fn.all[fid];
 		Mem.setI64(rootAddr(f.counterRoot), 0, INT_TAG);
-		if (f.tier != 1 || f.dirty || f.genRoot < 0) return 0;
+		if (f.genRoot < 0) return 0;
+		// (run back in the baseline after a deopt: into optimized code again, by
+		// OSR, while the recompiles allow)
+		if (f.tier == 2) return baseResume && baseGeneric && loop != 0 && f.dirty && f.optCompiles < tierCap ? 1 : 0;
+		if (f.tier != 1 || f.dirty) return 0;
 		// (no allocation here: its callers keep references in registers, not
 		// homed, so a collection would leave them stale)
 		var sig:I64 = 0, sites = f.siteCells;
@@ -613,7 +667,7 @@ class Jit {
 	public static var clogOps:Map<String, Int> = new Map();
 	public static var clogKinds:Map<String, Bool> = new Map();
 
-	public static function compile(f:Fn, ?osr:Exit, region = false):Ptr {
+	public static function compile(f:Fn, ?osr:Exit, region = false, asBaseline = false):Ptr {
 		var t0 = haxe.Timer.stamp();
 		cSteps = 0;
 		cInl = 0;
@@ -623,16 +677,19 @@ class Jit {
 			abi.framePointers = true;
 			scratch = new Scratch(hxmc.Target.selector(abi));
 		}
-		if (lazyVers && !region) f.gen++;
+		// (a baseline compiled again for its resume entries replaces nothing)
+		var replace = !region && !(asBaseline && f.tier == 2);
+		if (lazyVers && replace) f.gen++;
 		var j = new Jit(f);
 		j.osr = osr;
 		j.region = region;
 		if (tiers) {
-			j.baseline = f.tier == 0 && !region;
+			j.baseline = (f.tier == 0 || asBaseline) && !region;
 			// (the last optimized compile the budget allows: no exits, settled)
 			j.lz = lazyVers && !j.baseline && !region && f.optCompiles < tierCap - 1;
 			j.cheap = j.baseline || region;
-			if (!region) f.dirty = false;
+			j.bridge = region && baseResume && baseGeneric;
+			if (replace) f.dirty = false;
 		}
 		var mf = j.build();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
@@ -672,7 +729,12 @@ class Jit {
 		var entry = helder.js.eval.jit.JitMem.emitRawBytes(bytes, len);
 		if (entry.isNull()) throw "out of code memory";
 		f.compiles++;
+		if (tiers && j.baseline) {
+			f.baseCode = entry;
+			f.baseResumeN = f.resumeOrder.length;
+		}
 		if (region) regions++;
+		else if (!replace) baseRecompiles++;
 		else {
 			f.entry = entry;
 			if (lazyVers) Mem.setI64(rootAddr(f.genRoot), 0, f.gen);
@@ -868,6 +930,14 @@ class Jit {
 			case K.INT: op2(Or, I64, op1(ZExt, I64, v), i64(INT_TAG));
 			// (a branch to a cold NaN block instead: 3% more Ir on the object kernels,
 			// in compile cost: EXPERIMENTS E11)
+			case K.NUM if (baseline && baseGeneric && canonNum):
+				// (the generic baseline computes in numbers: an integral one boxed as
+				// an int, as the runtime does, so that ints stay ints in what it
+				// records and in the words it passes on)
+				var bits = op1(FToBits, I64, v), t = op1(Trunc, I32, op1(F2I, I64, v));
+				var isInt = cmp(CEq, op1(FToBits, I64, op1(I2F, F64, t)), bits);
+				select(I64, isInt, op2(Or, I64, op1(ZExt, I64, t), i64(INT_TAG)),
+					select(I64, cmp(FNe, v, v), i64(NAN_WORD), op2(Add, I64, bits, i64(DBL_OFF))));
 			case K.NUM: select(I64, cmp(FNe, v, v), i64(NAN_WORD), op2(Add, I64, op1(FToBits, I64, v), i64(DBL_OFF)));
 			case K.BOOL: select(I64, v, i64(TRUE), i64(FALSE));
 			case _: v;
@@ -1142,8 +1212,16 @@ class Jit {
 	}
 
 	function goto(at:Int, exact = false) {
+		if (bridgeArmed && inl == null && headers[at]) {
+			var want = wanted(at);
+			for (s in 0...want.length) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
+			exitTo(at, want, false, 5);
+			return;
+		}
 		if (baseline && inl == null && headers[at] && at <= pc && !fn.top) {
 			var want = wanted(at);
+			// (the generic baseline: the words its version has, ints boxed as ints)
+			if (baseGeneric) for (s in 0...want.length) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
 			// (the kinds each slot had at the back edges: what OSR enters with)
 			if (headerKinds) for (s in 0...want.length) if (want[s] == K.WORD || want[s] == K.NUM) {
 				var cell = headerCell(at, s);
@@ -1705,6 +1783,16 @@ class Jit {
 			ret(helper("jit2_redirect", [fp, argc], [I64, I32], I64, false));
 			cur = fresh;
 		};
+		// (argc -2 - i: resumed at the i-th loop header, the frame holding the
+		// words of its generic version; before the generation check, which is
+		// the normal entry's. Filled once the code is compiled)
+		var resumeDisp:MBlock = null;
+		if (baseline && baseGeneric && baseResume && osr == null && !fn.top) {
+			var normal = block();
+			resumeDisp = block(true);
+			br(cmp(CLt, argc, i32(0)), resumeDisp, normal);
+			cur = normal;
+		}
 		if (osr == null) genCheck();
 		if (baseline && !fn.top) countHot(1, no -> {
 			helper("jit2_hot", [i32(fn.id), i32(0)], [I32, I32], I64, false);
@@ -1729,6 +1817,7 @@ class Jit {
 			forced = true;
 			goto(osr.pc, true);
 			learnArmed = true;
+			bridgeArmed = bridge;
 			sp = 0;
 			for (s in 0...kind.length) kind[s] = K.DEAD;
 			// (nothing the resume path learned holds on the normal one)
@@ -1772,6 +1861,35 @@ class Jit {
 			goto(0);
 		}
 		drain();
+		if (resumeDisp != null) {
+			fn.resumeOrder = [];
+			fn.resumeKinds = new Map();
+			cur = resumeDisp;
+			var hs = [for (at in vers.keys()) if (headers[at]) at];
+			hs.sort((a, b) -> a - b);
+			for (at in hs) {
+				var v = vers.get(at)[0];
+				var here = block(true), next = block(true);
+				br(cmp(CEq, argc, i32(-2 - fn.resumeOrder.length)), here, next);
+				fn.resumeOrder.push(at);
+				fn.resumeKinds.set(at, v.kinds);
+				cur = here;
+				for (s in 0...v.kinds.length) {
+					var k = v.kinds[s];
+					if (k == K.DEAD) continue;
+					set(s, k, unbox(k, load(fp, (2 + s) * 8, Opt.MFrame)));
+					idx[s] = false;
+					homed[s] = k == K.WORD || k == K.REF;
+				}
+				sp = v.kinds.length - nloc;
+				goto(at);
+				sp = 0;
+				for (s in 0...kind.length) kind[s] = K.DEAD;
+				cur = next;
+			}
+			ret(i64(UNDEF));
+			drain();
+		}
 		// (the margin: also what calls and inlined bodies write past the frame)
 		mf.vals[lim].imm = (frameWords + 64 + stackExtra) * 8;
 		for (b in mf.blocks) if (b.ins.length > 0 && b.ins[0].op == Phi && b.ins[0].args.length != b.preds.length) throw "phi arity";

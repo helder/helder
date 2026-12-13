@@ -178,6 +178,27 @@ the current default on `bench/js.mjs`, `bench/programs.mjs`, the kernels
 - **Stage 3: unified facts.** The same results with fewer concepts: the
   fact kinds listed above and their flags removed, and Jit.hx smaller.
 
+**Stage 1 as built** (`--tiers`, E19). Differences from the target above:
+- The baseline is *generic*, not today's eager mode: one version per pc,
+  every value a word. Refinements only record outcomes, and back edges
+  record each slot's kinds for OSR. That makes it a third of eager's
+  size, and resuming it at any pc only needs the frame's words.
+- Shapes are guarded by *layout* (class, base, capacity, keys), not
+  exact shape, where the access only needs the layout. Repeated class
+  declarations then share optimized code; prototypes keep exact
+  identity.
+- Exits resume in the baseline: directly at a loop header, else through
+  a bridge to the next header (E19). A bridge is one native call deep
+  per deopt, not per iteration, so it needs no trampoline. That
+  trampoline is what the `--region-loop` crash showed bounded regions
+  would need.
+- OSR enters whole-function optimized code at the kinds the back edges
+  recorded.
+- Lazy=2 stays the default and is kept for comparison until `--tiers`
+  meets the criteria. On `bench/js.mjs`, compile is met (1.50× eager).
+  Code (1.69×), RSS (1.27×), four steady-state workloads and the kernels
+  are not.
+
 ## Objects
 
 Shapes (class, prototype, keys, layout) live on the Haxe side. An object's

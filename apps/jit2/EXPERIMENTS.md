@@ -1347,3 +1347,181 @@ for completeness):
 **Decision.** Stop extending the region scheme. DESIGN.md
 ("Compilation scalability: review") gives the target and its acceptance
 criteria.
+
+## E19. Stage 1: tiers (`--tiers`), layout guards, and what still fails
+
+Branch `jit2`, commits 27967ae (tiers), 1cf2f2e and b09be24 (layout
+guards, allocation by layout), dc638eb, d5ef220 and 37d92ba (fixes,
+generic baseline). Measured on the four extracted programs (raytrace,
+nbody, deltablue, richards from apps/js/bench), `bench/js.mjs`, the
+generated kernels (`vbench --ir`, 1:8) and single kernels by callgrind.
+Steady times are the minimum of 3 runs, noisy to about ±10% on this
+machine. Kernel numbers are instructions, compilation included.
+
+**What `--tiers` is.**
+- Baseline: compiled at first call, never exits. Since 37d92ba it is
+  *generic*: one version per pc, every value a word. Its refinements
+  record their outcome in a per-(pc, slot) cell and take the generic
+  path. Back edges record each live slot's kinds in a per-(header, slot)
+  cell.
+- Calls and back edges count. Past `500 + 2 × ops`, and once the
+  feedback cells have stopped changing (at most 3 waits), the function is
+  recompiled optimized: at its next call, or right away by OSR at the
+  back edge.
+- Optimized code: unrecorded refinement outcomes exit, and everything
+  else is compiled. A frequent exit recompiles the function, at most 4
+  times; the last compile has no exits.
+- An exit is resumed by a continuation (a region from the exit to the
+  function's end, cheap, no inlining), compiled once per exit and cached
+  in the exit. An exit in the first half of the current code instead
+  recompiles the function with an entry there.
+
+**Layout guards** (1cf2f2e, default on). apps/js/bench declares its
+classes inside the benchmarked function, so every run makes new
+constructors and prototypes and new shapes. A shape now has a *layout*
+id: (class, base, capacity, keys), and a prototype's layout is unique.
+Specialized own reads, non-transition stores and inline allocation test
+the layout instead of the exact shape. With tiers:
+- raytrace 3.59 → 2.60 ms, then 2.02 with allocation by layout;
+- nbody 18.9 → 14.2 ms; deltablue 19.6 → 14.2 ms; richards 27.3 → 18.5 ms.
+
+The architect's review of 27967ae found the optimized tier *slower* than
+its own baseline on richards, deltablue and splay. `--no-shapes`
+recovered it: shape guards specialized to one call's classes missed in
+every later call. With layout guards, shapes pay again: richards 18.5 vs
+23.2 ms with `--no-shapes`, raytrace 2.4 vs 4.1.
+
+The prototype epoch is still one global counter, and each class
+declaration bumps it. Epoch facts are off under `--tiers`
+(`--epoch-facts` restores them). Per-prototype validity is the proper
+fix and is not done.
+
+**Fixes found on the way.**
+- OSR resumed at the baseline's joined kinds, so the loop ran in its
+  widened version. It now enters at the kinds of the live values: kernel
+  k2 295 → 247 ms (lazy 241), k4 39 → 33 ms. Since 37d92ba it uses the
+  back-edge cells (what every iteration saw, not one sample). An int
+  entered as a number gets its frame word rewritten.
+- `noProof` was set after the tiers exit returned: an arrproof segfault,
+  and an `:l3` exit taken forever.
+- A stale target's generation check redirected with argc −1 and resumed
+  the newest code at a different exit's state (infinite recursion on
+  fib). The check now runs only on the normal entry.
+- The OSR resume path leaked the epoch fact into the normal entry
+  (protoreplace, rv_fold1, poly and shapes failed).
+- **GC**: `jit2_hot` is called from a back edge without spilling
+  references, but it iterated a Map, which allocates. A minor collection
+  moved objects that were held in registers, and the OSR'd code read
+  stale pointers: wrong results and segfaults under `RT_MINOR_KB=1`.
+  `test.mjs` now has a `gctiers0` lane.
+- **The `--region-loop` crash** (E18): a bounded region's exit *calls*
+  the next unit through `CCall.c2`, so a loop that crosses a region bound
+  nests native frames until the stack overflows (349,529 memoized exits
+  before the segfault on nbody). Bounded continuations need a tail
+  transfer or a trampoline, or none at all (below).
+
+**Failed or rejected experiments (flags kept, default off).**
+- Lowering `--ver-cap` under tiers gives *more* code: past the cap,
+  widened versions are added to the existing ones. `--tier-cap` 2 or 3
+  makes the last, exit-free compile bigger (nbody 2.7 MB at 2).
+- `--opt-join`: optimized code joins at every pc but loop headers. About
+  1% less code. Most versions come from refine arms' exact versions, not
+  from that path.
+- `--num-merge`: where a site saw ints and numbers, the int converted
+  to a number in one arm. raytrace 974 → 1318 KB with more exits.
+- REF folded into WORD in version keys (default on): −4 to −9% code.
+- A generic baseline whose refinements split locally (exact versions at
+  the refined pc, the next pc joining): worse on every kernel (o1 203 →
+  390 Mi).
+
+**The generic baseline** (37d92ba). Baseline only, against eager:
+
+| program | code | compile ms | steady ms |
+|---|---|---|---|
+| raytrace | 88 vs 280 KB | 51 vs 151 | 6.1 vs 4.5 |
+| nbody | 126 vs 1022 KB | 77 vs 949 | 27.2 vs 18.2 |
+| deltablue | 121 vs 259 KB | 66 vs 177 | 18.9 vs 15.4 |
+| richards | 137 vs 272 KB | 54 vs 159 | 26.5 vs 28.2 |
+
+The capped-versions baseline it replaces was as big as eager
+(richards 255 vs 272 KB), so "code ≤ 1.5× eager" could not be met with
+it. Generated object kernels: tiers 636 → 445 Mi (lazy 333).
+
+**`bench/js.mjs`, geomean of the 8 programs that run** (37d92ba):
+
+| config | steady ms | code KB | compile ms | RSS MB |
+|---|---|---|---|---|
+| default (lazy=2) | 13.10 | 1034 | 603 | 90.0 |
+| eager | 8.01 | 216 | 140 | 38.2 |
+| tiers | 6.10 | 366 | 211 | 48.4 |
+| tiers, capped baseline | 6.34 | 474 | 290 | 55.9 |
+
+At 27967ae, tiers had 2.70× eager's code, 2.59× its compile and 1.73×
+its RSS, with steady 8.26 ms.
+
+**Stage 1 acceptance, now.**
+- Compile ≤ 2× eager: **met** (1.50×).
+- Code ≤ 1.5× eager: not met (1.69×). deltablue is 3.5×: deopt
+  continuations of the large run-once `benchDeltaBlue` are 317 KB.
+- RSS ≤ 1.2× eager: not met (1.27×).
+- Steady state no worse than the better of eager and lazy=2 (±5%): not
+  met on array-hof (+17%), splay (+17%), array-sort (+14%) and raytrace
+  (+8% against lazy=2's 2.38 ms, which costs 15 MB of code). Met on
+  nbody, deltablue, richards and poly-ic.
+- Kernels within 3% of lazy=2: not met. numeric 308 vs 216 Mi; objects
+  445 vs 333.
+
+**Where the kernels lose.** The tier-up threshold is not it: o3 is 282
+Mi with tiers and 275 with immediate tier-up (lazy 174). The optimized
+loop itself is about 19% slower per iteration than lazy's region, and the
+two compiles cost about 60 Mi.
+- One cause: the generic baseline does arithmetic in doubles
+  (`toNumberChecked`) and boxes the result as a double word. So the
+  back-edge cells record NUM for int counters, and OSR enters with them
+  as numbers.
+- Boxing integral numbers as ints in the generic baseline
+  (`--canon-num`, off) fixes o3 (282 → 241 Mi) and k2 (572 → 559). But it
+  loses on k4 (90 → 115) and o1 (205 → 237). There a variable is int for
+  the baseline's iterations and a double afterwards, and the profile now
+  says so.
+  - Kernel sets: objects 448 → 421 Mi, numeric 308 → 314.
+  - Programs: raytrace 851 → 1310 KB, from more int/number versions.
+  - Off.
+- Lazy versions adapt to the phase change; a one-shot profile does not.
+
+**Deopt resumes in the baseline** (`--no-base-resume` off).
+- The generic baseline has a resume entry at each loop header
+  (argc −2 − i): loads of the frame's words, then a jump into the
+  header's version. The entries are built after the code, from the
+  versions there.
+- An exit at a header resumes the baseline there. An exit elsewhere runs
+  a *bridge*: a cheap continuation that ends at the next loop header,
+  where it resumes the baseline (exit kind 5). The bridge is compiled once
+  per exit and cached in it.
+- An exit that records new feedback (a new outcome bit, or an exit with
+  no cell) marks the function for recompilation. The baseline's back
+  edges then OSR into the new code while the cap allows.
+
+Two first attempts failed:
+- Entries for arbitrary exit pcs, made by recompiling the baseline with
+  them. That makes a second whole baseline (nbody 185 KB against
+  102 KB), about what the continuations cost. It also showed that
+  baselines inlined once their callees existed; they no longer do.
+- Re-entering optimized code by OSR without a pending recompile: the
+  same stale code deopted again and again (32,830 exits on raytrace) until
+  the cap left the function in the baseline.
+
+Against continuations, on the same binary: code raytrace 814 → 808 KB,
+nbody 1072 → 1047, deltablue 904 → 802, richards 482 → 462. Exits
+45 → 9 on raytrace. deltablue steady 13.7 → 9.1 ms (node 14.9).
+
+**Next** (agreed with the architect's independent review; DESIGN.md has
+the plan):
+1. The optimized tier's own size: versions from refine arms' exact
+   versions, multiplied by inlined bodies (raytrace's `intersect` 180–
+   225 KB per compile, 4 compiles). The architect's proposal: one version
+   per pc away from loop headers, kinds from the recorded outcomes.
+2. Generic ops out of line in the baseline (an int fast path inline, the
+   rest a call), to shrink the baseline further.
+3. Sticky per-site feedback for shape misses, then per-prototype epoch
+   validity.
