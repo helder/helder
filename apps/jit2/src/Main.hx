@@ -41,6 +41,7 @@ class Main {
 			else if (a == "--learn") Jit.learnRegions = true;
 			else if (a == "--no-learn") Jit.learnRegions = false;
 			else if (a == "--no-shape-vers") Jit.shapeVersions = false;
+			else if (StringTools.startsWith(a, "--shape-cap=")) Jit.shapeCap = Std.parseInt(a.substr(12));
 			else if (StringTools.startsWith(a, "--learn-inner=")) Jit.learnInner = Std.parseInt(a.substr(14));
 			else if (StringTools.startsWith(a, "--learn-iters=")) Jit.learnIters = Std.parseInt(a.substr(14));
 			else if (StringTools.startsWith(a, "--first-after=")) Jit.firstAfter = Std.parseInt(a.substr(14));

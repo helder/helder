@@ -158,6 +158,8 @@ class Jit {
 	// (loop headers' versions by the objects' shapes known there)
 	public static var shapeVersions = true;
 	public static var shapeVers = 0;
+	// (an op's two refined operands: up to four states at its pc)
+	public static var shapeCap = 4;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
 	public static var polySites = 0;
@@ -620,12 +622,13 @@ class Jit {
 		// (at a loop header, the objects' shapes known: a version that has
 		// no more of them; a specialization with them where hot, a back edge's
 		// that kept them, so that the loop's accesses test none)
-		var ws = shapeVersions && !cold && inl == null ? slotShapes(want) : null;
+		// (cold edges too: refine's non-int arms are cold, and doubles' code would lose them)
+		var ws = shapeVersions && inl == null ? slotShapes(want) : null;
 		if (ws != null) {
 			var sl = svers.get(at);
 			if (sl == null) svers.set(at, sl = []);
 			for (v in sl) if (v.kinds.length == n && same(want, v.kinds) && sameShapes(v.shapes, ws)) return hot(v, cold);
-			if (sl.length < (headers[at] ? verCap : 2) && nvers < budget) {
+			if (sl.length < (headers[at] ? verCap : shapeCap) && nvers < budget) {
 				var v = made(at, want, sl, cold);
 				v.shapes = ws;
 				shapeVers++;
@@ -711,13 +714,6 @@ class Jit {
 	static function sameShapes(a:Array<I64>, b:Array<I64>):Bool {
 		if (a == null || b == null) return a == b;
 		for (s in 0...a.length) if (a[s] != b[s]) return false;
-		return true;
-	}
-
-	// (a's shapes all among b's)
-	static function subShapes(a:Array<I64>, b:Array<I64>):Bool {
-		if (a == null) return true;
-		for (s in 0...a.length) if (a[s] != 0 && (b == null || b[s] != a[s])) return false;
 		return true;
 	}
 
