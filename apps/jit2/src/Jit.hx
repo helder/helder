@@ -29,6 +29,8 @@ class Fn {
 	public var regionOf:Map<String, Ptr> = new Map();
 	public var gen = 0;
 	public var genRoot = -1;
+	// (tiers: the gen of its baseline code, which demotion makes current again)
+	public var baseGen = -1;
 	public var compiles = 0;
 	// (runs of its code's not-yet-run sites, since its last compilation)
 	public var firstRuns = 0;
@@ -558,10 +560,12 @@ class Jit {
 		if (baseResume && baseGeneric) {
 			// (what the exit learned is new: the function compiled again, at its
 			// next call or by OSR from the baseline, while the budget allows)
-			if (learnedNew && !f.dirty && f.optCompiles < tierCap && f.genRoot >= 0 && e.gen == f.gen && affordable()) {
-				deoptRecompiles++;
-				f.dirty = true;
-				Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+			if (learnedNew && !f.dirty && f.optCompiles < tierCap && f.genRoot >= 0 && e.gen == f.gen) {
+				if (affordable(f)) {
+					deoptRecompiles++;
+					f.dirty = true;
+					Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+				} else demote(f);
 			}
 			// (at a loop header: the baseline resumed there; else a bridge to the
 			// next header, compiled once per exit)
@@ -582,7 +586,7 @@ class Jit {
 		// (--outcome-counts: not for a cold arm's exit, which a compile now would
 		// leave cold again)
 		if (memo == null && recompileAtExit && f.tier == 2 && e.gen == f.gen && f.optCompiles < tierCap && !f.top
-			&& (learnedNew || !outcomeCounts) && affordable()
+			&& (learnedNew || !outcomeCounts) && affordable(f)
 			&& 2 * (f.code.code.length - e.pc) >= f.code.code.length) {
 			f.reach(key, e.pc);
 			var code = Ptr.nil();
@@ -636,7 +640,10 @@ class Jit {
 
 	// (exits taken often: compiled again with them, a bounded number of times)
 	static function deopted(f:Fn) {
-		if (++f.deopts >= deoptLimit && !f.dirty && f.genRoot >= 0 && f.optCompiles < tierCap && affordable()) {
+		if (++f.deopts >= deoptLimit && !f.dirty && f.genRoot >= 0 && f.optCompiles < tierCap && (affordable(f) || {
+			demote(f);
+			false;
+		})) {
 			deoptRecompiles++;
 			f.allWarm = true;
 			f.dirty = true;
@@ -661,11 +668,31 @@ class Jit {
 	public static var startStamp = 0.0;
 	public static var unaffordable = 0;
 
-	static function affordable():Bool {
+	// (and the compile asked for, by its predicted cost: the optimized
+	// compiles' ms per code word so far, times f's size)
+	static var optMs = 0.0;
+	static var optWords = 0;
+
+	static function affordable(f:Fn):Bool {
 		if (compileShare <= 0) return true;
-		if (totalMs <= compileShare * (haxe.Timer.stamp() - startStamp) * 1000 + compileGrace) return true;
+		var perWord = optWords > 0 ? optMs / optWords : 0.5;
+		if (totalMs + perWord * f.code.code.length <= compileShare * (haxe.Timer.stamp() - startStamp) * 1000 + compileGrace) return true;
 		unaffordable++;
 		return false;
+	}
+
+	// (optimized code that must be compiled again, which is not affordable now:
+	// the function back in its baseline, which may tier up again later, rather
+	// than its stale code exiting at every run)
+	public static var demotions = 0;
+
+	static function demote(f:Fn) {
+		if (f.tier != 2 || f.baseCode.isNull() || f.baseGen < 0 || f.genRoot < 0) return;
+		demotions++;
+		f.tier = 1;
+		f.entry = f.baseCode;
+		f.dirty = false;
+		Mem.setI64(rootAddr(f.genRoot), 0, f.baseGen);
 	}
 	public static var waited = 0;
 
@@ -678,9 +705,9 @@ class Jit {
 		// OSR, while the recompiles allow)
 		// (--outcome-counts: also into the same code, after a cold arm's exit:
 		// bounded by deoptLimit, past which the function is compiled again)
-		if (f.tier == 2) return baseResume && baseGeneric && loop != 0 && (f.dirty || outcomeCounts) && f.optCompiles < tierCap && affordable() ? 1 : 0;
+		if (f.tier == 2) return baseResume && baseGeneric && loop != 0 && (f.dirty || outcomeCounts) && f.optCompiles < tierCap && affordable(f) ? 1 : 0;
 		if (f.tier != 1 || f.dirty) return 0;
-		if (!affordable()) return 0;
+		if (!affordable(f)) return 0;
 		// (no allocation here: its callers keep references in registers, not
 		// homed, so a collection would leave them stale)
 		var sig:I64 = 0, sites = f.siteCells;
@@ -828,6 +855,7 @@ class Jit {
 		if (entry.isNull()) throw "out of code memory";
 		f.compiles++;
 		if (tiers && j.baseline) {
+			f.baseGen = f.gen;
 			f.baseCode = entry;
 			f.baseResumeN = f.resumeOrder.length;
 		}
@@ -866,7 +894,12 @@ class Jit {
 		}
 		if (j.learn) learnBytes += len;
 		compiled++;
-		totalMs += (haxe.Timer.stamp() - t0) * 1000;
+		var ms = (haxe.Timer.stamp() - t0) * 1000;
+		totalMs += ms;
+		if (tiers && !j.baseline && !region) {
+			optMs += ms;
+			optWords += f.code.code.length;
+		}
 		return entry;
 	}
 

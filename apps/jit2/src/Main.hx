@@ -183,6 +183,7 @@ class Main {
 				coldArms: Jit.coldArms,
 				overSteps: Jit.overSteps,
 				unaffordable: Jit.unaffordable,
+				demotions: Jit.demotions,
 				baseRecompiles: Jit.baseRecompiles,
 				baseResumes: Jit.baseResumes,
 				phases: [for (x in Jit.phase) Math.round(x * 10000) / 10],
