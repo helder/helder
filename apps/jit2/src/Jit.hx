@@ -2258,6 +2258,12 @@ class Jit {
 	// shape; else the runtime's, which fills the cache. The object popped where
 	// replace, the value pushed, then on to next.
 	function getField(ov:Int, name:String, replace:Bool, next:Int):Bool {
+		if (name == "length" && facts.get(ov) == Obj.arrayRoot.word()) {
+			// (a known array's)
+			if (replace) sp--;
+			push(K.INT, load(ov, Obj.W_LEN * 8, Opt.MField, I32, 4));
+			return true;
+		}
 		if (name == "length") {
 			// (an array's and a string's length inline: no cache, which never holds them)
 			var st = save();
@@ -2685,12 +2691,10 @@ class Jit {
 	function getElem(arrS:Int, idxS:Int, mode:Int, next:Int) {
 		var av = word(arrS), slow = block(true), st = save();
 		if (kind[idxS] == K.INT) {
-			var isObj = block(), isArr = block(), inLen = block(), hit = block();
+			var inLen = block(), hit = block();
 			var iv = val[idxS];
-			ifObject(av, isObj, slow);
-			cur = isObj;
-			br(cmp(CEq, load(av, 0, Opt.MField), i64(Obj.arrayRoot.word())), isArr, slow);
-			cur = isArr;
+			// (an array: its shape, a fact once tested)
+			shapeTest(av, Obj.arrayRoot.word(), slow);
 			br(cmp(CULt, iv, load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, slow);
 			cur = inLen;
 			var base = load(av, Obj.W_ELEMS * 8, Opt.MField), ix = op1(ZExt, I64, iv);
@@ -2721,12 +2725,9 @@ class Jit {
 		var av = word(arrS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
 		var slow = block(true), st = save();
 		if (kind[idxS] == K.INT) {
-			var isObj = block(), isArr = block(), inLen = block(), atEnd = block(), room = block(), put = block();
+			var inLen = block(), atEnd = block(), room = block(), put = block();
 			var iv = val[idxS];
-			ifObject(av, isObj, slow);
-			cur = isObj;
-			br(cmp(CEq, load(av, 0, Opt.MField), i64(Obj.arrayRoot.word())), isArr, slow);
-			cur = isArr;
+			shapeTest(av, Obj.arrayRoot.word(), slow);
 			var len = load(av, Obj.W_LEN * 8, Opt.MField, I32, 4);
 			var elems = load(av, Obj.W_ELEMS * 8, Opt.MField);
 			br(cmp(CULt, iv, len), put, atEnd);
