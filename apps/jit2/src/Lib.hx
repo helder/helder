@@ -50,6 +50,7 @@ class Lib {
 		syms.set("jit2_new_fn", Mem.sym("jit2_new_fn"));
 		syms.set("jit2_new_object", Mem.sym("jit2_new_object"));
 		syms.set("jit2_new_this", Mem.sym("jit2_new_this"));
+		syms.set("jit2_new_this_ic", Mem.sym("jit2_new_this_ic"));
 		syms.set("jit2_not_callable", Mem.sym("jit2_not_callable"));
 		syms.set("jit2_not_defined", Mem.sym("jit2_not_defined"));
 		syms.set("jit2_object", Mem.sym("jit2_object"));
@@ -256,6 +257,29 @@ class Lib {
 		if (!Obj.isObj(p)) p = Obj.objectProto;
 		var ps = Obj.shapeOf(p);
 		return Obj.alloc(ps.isProto && ps.instRoot != null ? ps.instRoot : Obj.rootFor(p)).bits();
+	}
+
+	// [[Construct]]'s this by a call site's cache (idx: the instance shape its
+	// inline test found, else -1): words [the function's shape word, its
+	// prototype, its W_FN, INT_TAG | the instance shape id, INT_TAG | the
+	// prototype slot's offset], filled here for a plain function's new F
+	@:keep @:hxmc.export("jit2_new_this_ic")
+	static function newThisIc(f:I64, nt:I64, at:Int, idx:Int):I64 {
+		if (idx >= 0) return Obj.alloc(Obj.Shape.all[idx]).bits();
+		var r = newThisW(W.of(f), W.of(nt));
+		if (r == HOLE || r == UNDEF || f != nt) return r;
+		var fw = W.of(f), s = Obj.shapeOf(fw);
+		var fi = Mem.getI32(fw.ptr(), Obj.W_FN * 8);
+		if (fi < 0 || s.ctorIdx < 0 || s.ctorIdx >= s.cap) return r;
+		var p = Obj.getOwn(fw, s, s.ctorIdx);
+		if (!Obj.isObj(p)) return r;
+		var a = rootAddr(at);
+		Mem.setI64(a, 0, Mem.getI64(fw.ptr(), 0));
+		Mem.setI64(a, 8, p.bits());
+		Mem.setI64(a, 16, Mem.getI64(fw.ptr(), Obj.W_FN * 8));
+		Mem.setI64(a, 24, INT_TAG | (Obj.shapeOf(W.of(r)).id : I64));
+		Mem.setI64(a, 32, INT_TAG | ((s.base + s.ctorIdx) * 8 : I64));
+		return r;
 	}
 
 	// ---- calls into compiled code from the runtime: a frame at the shadow

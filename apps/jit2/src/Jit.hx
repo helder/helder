@@ -1908,8 +1908,7 @@ class Jit {
 				return false;
 			case B.call_constructor:
 				var fnSlot = top(a + 1);
-				var thisV = helper("jit2_new_this", [word(fnSlot), word(fnSlot + 1)], [I64, I64], I64, true);
-				check(thisV);
+				var thisV = newThis(word(fnSlot), word(fnSlot + 1));
 				callJs(a, fnSlot, thisV, word(fnSlot + 1));
 				// (an object the constructor returned, else the new one: in its frame, where collections updated it)
 				var r = val[top()];
@@ -2156,6 +2155,35 @@ class Jit {
 		}
 		genericRead(ov, name, replace, next, at, icp, false);
 		return false;
+	}
+
+	// [[Construct]]'s new object: by the site's cache where f is new.target, and
+	// its shape, prototype and code those cached (the instance shape known)
+	function newThis(f:Int, nt:Int):Int {
+		var at = ic(5), icp = rtRoot(at);
+		var isObj = block(), s1 = block(), s2 = block(), s3 = block(), miss = block(), done = block();
+		br(cmp(CEq, f, nt), s1, miss);
+		cur = s1;
+		ifObject(f, isObj, miss);
+		cur = isObj;
+		br(cmp(CEq, load(f, 0, Opt.MField), load(icp, 0, Opt.MCallOnly)), s2, miss);
+		cur = s2;
+		br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), load(icp, 16, Opt.MCallOnly)), s3, miss);
+		cur = s3;
+		var off = op1(ZExt, I64, load(icp, 32, Opt.MCallOnly, I32, 4));
+		var hit = block();
+		br(cmp(CEq, load(op2(Add, I64, f, off), 0, Opt.MField), load(icp, 8, Opt.MCallOnly)), hit, miss);
+		cur = hit;
+		var idx = load(icp, 24, Opt.MCallOnly, I32, 4);
+		jmp(done);
+		cur = miss;
+		var none = i32(-1);
+		jmp(done);
+		cur = done;
+		var i = phi(I32, [idx, none]);
+		var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, true);
+		check(r);
+		return r;
 	}
 
 	// (a site not yet run, in code compiled again once it has)
