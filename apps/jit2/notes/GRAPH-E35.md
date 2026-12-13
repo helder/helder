@@ -87,7 +87,7 @@ frontend and hxmc are unchanged.
 
 ## Measurements
 
-At E35-C4 (origin/jit2 d2334be66 plus E35-C1..C4), with hxmc patches
+At E35-C5 (origin/jit2 27825215d plus E35-C1..C5), with hxmc patches
 0002-0005 via HXMC_SRC, on AVX. The flags are the brief's G, plus
 `--graph2`. Ir is callgrind's, per call in the steady state (ceilw/ird.sh;
 mmw and dnbw). "Ideal" is E34's Ideal.hx, js variant; its compile is a
@@ -98,11 +98,11 @@ a warm-up with `n = 2`.
 | | graph2 | G (walker) | ideal js | criterion |
 |---|---|---|---|---|
 | multiply MIR / bytes (steady compile, OSR 50) | 391 / 1728 | 1075 / 3824 | 200 / 816 | ≤1.5x: **no** (2.0x / 2.1x) |
-| advance MIR / bytes, OSR 26 | 776 / 4256 | 2617 / 9920 | 502 / 2160 | ≤2x: **yes** (1.55x / 1.97x) |
-| advance MIR / bytes, OSR 221 (the last compile, the steady code) | 878 / 4896 | 2852 / 10720 | 502 / 2160 | ≤2x: MIR **yes** (1.75x), bytes **no** (2.27x) |
-| compile ms, each | 0-3 | 0-4 | 0 | ≤3: **yes** |
+| advance MIR / bytes, OSR 26 | 702 / 3792 | 2617 / 9920 | 502 / 2160 | ≤2x: **yes** (1.40x / 1.76x) |
+| advance MIR / bytes, OSR 221 (the last compile, the steady code) | 805 / 4432 | 2852 / 10720 | 502 / 2160 | ≤2x: MIR **yes** (1.60x), bytes **no, by 2.6%** (2.05x) |
+| compile ms, each | 0-3 | 0-4 | 0 | ≤3: **yes**, one outlier (see below) |
 | steady Ir per multiply call | 12.03M | 14.22M | 11.87M | ≤+15%: **yes** (+1.3%) |
-| steady Ir per advance call | 2924 | 4158 | 3176 | ≤+15%: **yes** (-8%) |
+| steady Ir per advance call | 2644 | 4158 | 3176 | ≤+15%: **yes** (-17%) |
 | outputs equal to node | | | | **yes** |
 
 Outputs were checked on:
@@ -114,13 +114,21 @@ Outputs were checked on:
 
 Compile time:
 
-- Graph's own two passes take 0.2-1.7 ms. The largest are matmul_hoist's
-  `bench` OSR compile (1579 MIR) and the advance OSR compiles.
-- Over the kernels and the hoist programs there are 58 graph2 compiles. All
-  took ≤3 ms, whole compile with the backend included (matched to the
-  compile log by MIR count). At C3, two of them took 4 ms.
+- Graph's own two passes take 0.2-1.9 ms. The largest are matmul_hoist's
+  `bench` OSR compile (1173 MIR after C4) and the advance OSR compiles.
+- Over the kernels and the hoist programs there are 59 graph2 compiles,
+  matched to the compile log by MIR count; the times are whole compiles,
+  backend included.
+  - All took ≤3 ms in most runs.
+  - That `bench` compile measured 4-5 ms in one run of three.
+  - One dnb run showed 16 ms on three compiles; reruns gave ≤3 ms (host
+    noise).
 
 Ir history:
+
+- C5 reuses a field read within a block, until a store to that offset
+  through any object, a call or a transition, and a word's refinement
+  within a block. Advance: 2924 -> 2644 Ir, OSR 221 878 -> 805 MIR.
 
 - Before the double-only refinement and header sharpening, graph2 was at
   16.85M and 5406, which were G's numbers at the time.
@@ -177,7 +185,7 @@ does not specialize that case either.
 ## Next steps
 
 1. MIR and bytes. multiply still misses ≤1.5x (2.0x MIR, 2.1x bytes), and
-   advance's last compile misses ≤2x on bytes (2.27x). What is left of the
+   advance's last compile misses ≤2x on bytes by 2.6% (2.05x). What is left of the
    cold code is structural: storing and boxing every live local per
    state.
    - Exits that name where each value lives (a stack map, which needs

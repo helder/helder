@@ -3360,3 +3360,21 @@ Against the go criteria:
   ≤3 ms.
 - Steady Ir is unchanged: 12.03M (ideal 11.87M) and 2924 (ideal 3176).
 - Outputs equal node on all 76 perf-out/w programs.
+
+### C5: reads reused within a block
+
+- An own-field read that was already made in the same block reuses the
+  first value. It stops doing so after a store to that offset through any
+  object (so two names for the same object are safe), after a call (the
+  facts lose a marker), or after a transition.
+- A word that the block has already refined to a number or an object keeps
+  that refinement.
+- Both caches are cleared at every block and loop header.
+
+Results:
+
+- advance: 2924 -> 2644 Ir per call (ideal js 3176). OSR 26 is 702 MIR /
+  3792 B; OSR 221 is 805 / 4432 (2.05x the ideal's bytes, against ≤2x).
+- multiply is unchanged.
+- Test: new `graph2alias.js` (one object under two names, another layout's
+  field at the same offset, a call and a transition between reads).

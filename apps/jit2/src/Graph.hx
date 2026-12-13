@@ -119,6 +119,12 @@ class Graph {
 	// slot the entry brings as a word and no back edge of the baseline saw
 	// is made what the loop's own back edges bring, checked once on the way in)
 	var sharp:Map<Int, Array<Int>> = new Map();
+	// (this block's: words proved numbers or objects, by value; own fields
+	// read, by object value, offset and overflow, valid while the facts keep
+	// FC: a call clears them)
+	var rcache:Map<Int, {k:Int, v:Int}> = new Map();
+	var fcache:Map<String, {k:Int, v:Int}> = new Map();
+	static inline var FC = -77;
 	var noPhi:Map<Int, Array<Bool>> = new Map();
 	var kills:Map<Int, Bool> = new Map(); // (loops with a call or a transition: no facts across their back edges)
 	var killsSeen:Map<Int, Bool> = new Map();
@@ -491,6 +497,8 @@ class Graph {
 		var list = arrivals.get(key);
 		if (list == null) return; // (unreachable)
 		j.cur = entryOf.get(key);
+		rcache = new Map();
+		fcache = new Map();
 		join(key, start, list);
 		pc = start;
 		if (isHdr) header(start);
@@ -617,6 +625,8 @@ class Graph {
 		j.jmp(hb);
 		hdrBlock.set(h, hb);
 		j.cur = hb;
+		rcache = new Map();
+		fcache = new Map();
 		var hv = [], hp = [];
 		var facts = new Map<Int, I64>(), lts = new Map<Int, Bool>();
 		for (s in 0...n) {
@@ -978,6 +988,12 @@ class Graph {
 		if (k != K.WORD) return true;
 		// (no speculation here: left a word, for the runtime's operators)
 		if (fn.noSpec.exists(pc)) return true;
+		// (a word this block already proved a number or an object: that)
+		var c = rcache.get(j.val[s]);
+		if (c != null) {
+			j.set(s, c.k, c.v);
+			return true;
+		}
 		var m = (Mem.getI64(rootAddr(cell), 0) & (7 : I64)).toInt();
 		if (m == 0) {
 			exitNow(cell, 0, s);
@@ -989,6 +1005,7 @@ class Graph {
 			guard(j.cmp(CULt, w, j.i64(DBL_OFF)), ok, t, pc);
 			j.cur = ok;
 			j.set(s, K.REF, w);
+			rcache.set(w, {k: K.REF, v: w});
 			return true;
 		}
 		// (numbers and others: left a word, for the runtime's operators)
@@ -1001,12 +1018,14 @@ class Graph {
 			guard(j.cmp(CULt, d, j.i64(INT_TAG - DBL_OFF)), ok, t, pc);
 			j.cur = ok;
 			j.set(s, K.NUM, j.op1(BitsToF, F64, d));
+			rcache.set(w, {k: K.NUM, v: j.val[s]});
 			return true;
 		}
 		guard(j.cmp(CUGe, w, j.i64(m == 1 ? INT_TAG : DBL_OFF)), ok, t, pc);
 		j.cur = ok;
 		if (m == 1) j.set(s, K.INT, j.op1(Trunc, I32, w));
 		else j.set(s, K.NUM, decode(w));
+		rcache.set(w, {k: j.kind[s], v: j.val[s]});
 		return true;
 	}
 
@@ -1639,6 +1658,16 @@ class Graph {
 			j.push(K.WORD, pv);
 			return true;
 		}
+		// (read before in this block, no store to the field's offset since, no
+		// call: that value)
+		var fk = ov + ":" + off + ":" + (holder != 0);
+		if (!j.facts.exists(FC)) fcache = new Map();
+		var c = fcache.get(fk);
+		if (c != null) {
+			if (replace) j.sp--;
+			j.push(c.k, c.v);
+			return true;
+		}
 		var t = exitTail(pc, -1, 0, -1, true);
 		var n0 = t.block.preds.length;
 		j.layoutTest(ov, e, t.block);
@@ -1646,6 +1675,8 @@ class Graph {
 		var v = holder == 0 ? j.fieldLoad(ov, off, e) : j.fieldLoad(j.load(ov, 8, Opt.MField), off, e, true);
 		if (replace) j.sp--;
 		j.push(j.fieldKind(e, off, holder != 0), v);
+		j.facts.set(FC, 1);
+		fcache.set(fk, {k: j.fieldKind(e, off, holder != 0), v: v});
 		return true;
 	}
 
@@ -1711,6 +1742,9 @@ class Graph {
 		}
 		var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
 		var ovfOwn = ns == Obj.OVF_OWN;
+		// (what was read at this offset, of any object, no longer known)
+		var suffix = ":" + off + ":" + ovfOwn;
+		for (key in [for (key in fcache.keys()) key]) if (StringTools.endsWith(key, suffix)) fcache.remove(key);
 		var t = exitTail(pc, -1, 0, -1, true);
 		var n0 = t.block.preds.length;
 		if (ns == 0 || ovfOwn) j.layoutTest(ov, e, t.block) else j.shapeTest(ov, e, t.block);
