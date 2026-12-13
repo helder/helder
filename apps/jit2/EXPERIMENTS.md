@@ -3035,6 +3035,130 @@ with AVX and with `--no-avx`); helder-js's tests pass with the patch
 the shared ModRM encoder). The VEX path cannot be run on a processor
 without AVX here; on one, `hasAvx` returns false and nothing changes.
 
+### B4: raw doubles, the design (packed double arrays first, then double fields)
+
+The rules this keeps, unchanged: the collector never sees a raw double where
+it scans words, and no runtime path reads a raw slot as a tagged word; a raw
+double becomes a word only through the canonicalizing box (`box(NUM)`, or
+`ofNum` in the runtime), so every NaN word stays NAN_WORD; stores into raw
+storage keep normalizing NaN (a NaN is stored as the canonical NaN's bits);
+no barrier elision (a store of a word still takes the barrier; a raw store
+has no reference to record); no derived pointer (an elements or overflow
+array's address) held across a call that can collect.
+
+**Where raw doubles live.** Packed double arrays: the elements are a separate
+array of hxmc's type 22 (NativeArray storage of AK_F64: `naType(AK_F64)`,
+allocated by `Mem.allocArray(22, n, n)`, zeroed). Types 16 to 23 are raw
+arrays to the collector by their type alone (`Types.kindOfWord`: K_RAW, never
+scanned, copied as bytes), the same storage a `haxe.ds.Vector<Float>` has,
+so the collector learns nothing new: nothing in hxmc changes. The array
+object itself stays a words object (type 25): its word 2 points to the
+storage, a reference like any other. Its header's element count (-4) is the
+capacity, as for a words array, so compiled code's room check is unchanged.
+Double fields (later): not in-object raw words (the collector scans type 25
+objects' every slot, and a per-layout pointer map would be an hxmc change);
+the candidate is the same separate raw storage for a layout's double
+fields, or keeping DBL fields as boxed double words as now (B1), whose only
+remaining cost is the 2-instruction unbox and the 4-instruction box.
+
+**How the kind is known.** Two array shapes: `Obj.arrayRoot` (words
+elements, as now) and `Obj.arrayDblRoot` (raw double elements, packed: no
+holes). Invariant, checked in the stress lanes: an array's shape is
+arrayDblRoot iff its elements are type 22, and such an array has no named
+properties and is no prototype. Every compiled fast path on elements is
+guarded by `shapeTest(arrayRoot)` (Jit getElem/putElem/push/pop, the loop
+versions, Ideal), so existing code never reads a double array's storage:
+it takes the helpers.
+
+**Transitions.** Into doubles, only in the runtime (`Obj.setElem`): an array
+of shape arrayRoot and length 0 whose first element stored is a double's word
+(a number not held as an int) gets type-22 storage and arrayDblRoot (V8's
+first store, without its SMI kind: an array of ints stays words, so int
+arrays and indices are untouched). A literal `[]`'s storage has room 0, so its
+first push always reaches the runtime. Out of doubles (`Obj.generalize`, one
+way, never back): storing a non-number, making a hole (a store past the
+length, `length` grown, delete), adding a named property (`setProp`), use as a
+prototype (`makeProto`), and every runtime reader that does not know the kind:
+`Obj.elems` (the only way the runtime reads the storage word) generalizes
+first, so slice, sort, join, indexOf, apply, spread, JSON, for-in and the rest
+stay exactly as they are and see words. Generalizing boxes each element with
+`ofNum` (canonical NaN) into a new words storage and sets the shape to
+arrayRoot; it allocates, so it runs only in the runtime, where the array is a
+held `W`, and compiled code's facts are already cleared by any helper call.
+`Shape.add` refuses arrayDblRoot outright (an internal error, not a silent
+corruption) should a path ever reach it.
+
+**Readers.** Runtime: `Obj.elem` (get_elem, pop, rest, ...) reads the double
+and returns `ofNum` of it; `Obj.setElem` (put_elem, push) stores
+`toNum(v)` with NaN normalized; `setLength` shrinking only changes the
+length. Compiled (`--dbl-arrays`, optimized tier with miss exits): an
+element site has a cell; until it meets a double array the code is as
+before, and meeting one is an exit that sets the cell's bit 2. Compiled
+again, a site that met only double arrays tests arrayDblRoot and pushes the
+element unboxed (K.NUM, `movsd`); any other array there exits (bit 1) and
+the site is compiled for both kinds, a double array's element then boxed
+(canonical NaN). A store of a number into a site that met a double array
+tests arrayDblRoot first and stores the double (ints converted, NaN
+normalized: `ucomisd; cmovp` of the canonical NaN's bits), in the length or
+at its end where the storage has room, without a barrier (no reference is
+stored, and the collector never scans the storage). The flag also gates the
+runtime transition: without it `isDbl` compares with 0, no shape's word,
+and no double array is ever made.
+
+**Two premises of --loop-facts the flag breaks, and a bug found on the way.**
+A loop's entry proof (arrayVers 3) tests its array locals for arrayRoot and
+exits if one is not; with double arrays an array local may be of either
+kind, and each such loop would exit once and lose its proof, so the flag
+turns the proof off (the body's own shape tests remain, hoisted by Guards
+where the loop has no call). And enter()'s claim that a proved array local
+the loop does not assign stays arrayRoot in all the loop's versions, across
+calls, no longer holds: the first element pushed into an empty proved array,
+in a call in the loop, can make it double. The flag turns the claim off.
+The bug: the claim also covered a loop that an exit's state resumes inside
+(an OSR entry at an inner loop's header), whose entry proof that path never
+ran, so an object that is no array was read as one: word 2 as an elements
+pointer, word 3 as a length (test/loopfacts_osr.js: a segmentation fault at
+b0 and at 8afbb53 under the lead's flags). Fixed for every configuration: no
+claim for a loop the resumed state's pc is inside past its header. Found
+because double arrays made it visible: raw doubles read as words, each
+element off by 2^49 in its bits (0.5 read as 0.46875).
+
+**Measured** (8afbb53 + this, G = the lead's flags; callgrind, Ir per inner
+iteration; times val.py, 3 runs pinned, noise about 15%):
+
+| | G | G --dbl-arrays |
+|---|---|---|
+| mm2d, Ir per iteration | 57.6 | 39.5 (-31%) |
+| mmflat, Ir per iteration | 64.8 | 35.8 (-45%) |
+| nbody, G --field-reps, Ir per pair | 199.3 | 197.9 |
+| matmul (val.py, --field-reps) | 0.792 ms, 41% of V8 | 0.605 ms, 54% |
+| nbody / raytrace / deltablue ms | 0.735 / 1.245 / 10.89 | 0.864 / 1.040 / 11.09 |
+| compile ms matmul / deltablue | 12 / 61 | 25 / 92 |
+
+mm2d now passes B2's 58 gate. The inner loop's element read is `movsd
+xmm, [elems + k*8]` and the product a mulsd/addsd pair, no decode. The cost
+is compile time: each element site that meets a double array exits once and
+the function compiles again (3 more compiles in matmul), and nbody's and
+deltablue's times are within noise (nbody's steady Ir is the same). Without
+the flag nothing changes: MIR, Ir and code identical (nbody 409.5 and 199.3 Ir
+per pair at b14 and with this).
+
+Tests: dblarr.js (every way into and out of the kind: NaN, -0, infinities,
+ints, non-numbers, holes, named properties, prototypes, the array builtins,
+JSON, for-in, apply, rest, GC stress across 40 rounds of growing arrays, two
+matrix kernels, a kernel whose array turns to words mid-loop, an empty
+proved array made double in its loop) and loopfacts_osr.js. Lanes `da` (the
+baseline), `da0` (G, deopt limit 1) and `gcda` (16 KB nursery, G,
+--field-reps), all with JIT2_CHECK_DBL, which checks the invariant (shape
+iff storage type) after every runtime change of an array. 2301 of 2301
+pass; with --dbl-arrays added to every lane, 2301 of 2301.
+
+Not done, next: double fields as raw storage (above: a separate raw
+buffer per object, or staying with B1's boxed DBL words); holey double
+arrays (a hole NaN pattern; today a hole makes words); a loop entry proof
+that knows both kinds; a double array literal (`[0.5, 1.5]` is words today).
+The flag stays off by default: turning it on is the user's call.
+
 ## E34: the ceiling: ideal MIR for matmul and nbody against V8
 
 Hand-built MIR (Ideal.hx, `JIT2_IDEAL=multiply|advance`, variants js / dbl /

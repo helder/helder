@@ -57,6 +57,8 @@ class Shape {
 	public var parentKey:String = null;
 	public var deprecated = false;
 	var replacement:Shape = null;
+	// (Obj.arrayDblRoot's: its elements raw doubles, a layout of its own)
+	public var dblElems(default, null) = false;
 
 	public inline function rep(i:Int):Int return reps == null || i >= reps.length ? TAGGED : reps[i];
 
@@ -76,6 +78,7 @@ class Shape {
 		if (isProto || dict) layout = nLayouts++ else {
 			var k = cls + "|" + base + "|" + cap + "|" + keys.join("\x00");
 			if (reps != null) k += "|" + reps.join(",");
+			if (dblElems) k += "|dbl";
 			var l = layouts.get(k);
 			if (l == null) layouts.set(k, l = nLayouts++);
 			layout = l;
@@ -110,6 +113,15 @@ class Shape {
 		setLayout();
 	}
 
+	// the shape of packed double arrays of prototype proto (no keys, never a
+	// prototype, never added to: Obj.generalize first)
+	public static function dblArray(proto:W):Shape {
+		var s = new Shape(Obj.ARRAY, proto, [], 4, 2);
+		s.dblElems = true;
+		s.setLayout();
+		return s;
+	}
+
 	public inline function word():I64 return INT_TAG | ((cls << 24 | id : I64) & 0xFFFFFFFF);
 
 	// (this shape's hidden flags with one more key's)
@@ -125,6 +137,7 @@ class Shape {
 	// (rep: the new property's, where this adds a shape for it; an existing
 	// transition's is whatever it has: the caller widens it if need be)
 	public function add(key:String, hide = false, rep = TAGGED):Shape {
+		if (dblElems) throw "jit2: internal: a property added to a double array's shape";
 		if (dict) {
 			if (hide || hidden != null) {
 				if (hidden == null) hidden = [for (_ in keys) false];
@@ -246,6 +259,11 @@ class Obj {
 	public static var plainRoot:Shape;
 	public static var fnRoot:Shape;
 	public static var arrayRoot:Shape;
+	// (--dbl-arrays: packed arrays of raw doubles, their elements hxmc's
+	// type 22, which the collector never scans; arrayRoot's otherwise)
+	public static var arrayDblRoot:Shape;
+	public static var dblArrays = false;
+	public static inline var T_F64S = 22; // (hxmc.rt.Types.naType(AK_F64))
 
 	// (a word of the roots area: a count, changed where a prototype gains a property)
 	public static var epochAddr:Ptr;
@@ -299,10 +317,13 @@ class Obj {
 		arrayProto = alloc(plainRoot);
 		makeProto(arrayProto);
 		arrayRoot = new Shape(ARRAY, arrayProto, [], 4, 2);
+		arrayDblRoot = Shape.dblArray(arrayProto);
+		if (dblArrays) dblWord = arrayDblRoot.word();
 	}
 
 	// o, used as a prototype, given a shape of its own (the same layout)
 	public static function makeProto(o:W) {
+		if (isDbl(o)) generalize(o);
 		var s = shapeOf(o);
 		if (s.isProto) return;
 		var n = new Shape(s.cls, s.proto, s.keys, s.base, s.cap);
@@ -439,6 +460,7 @@ class Obj {
 	}
 
 	public static function setProp(o:W, key:String, v:W, hide = false) {
+		if (isDbl(o)) generalize(o);
 		var s = current(o);
 		var i = s.index.get(key);
 		if (i == null) {
@@ -512,16 +534,88 @@ class Obj {
 
 	public static inline function arrayLength(a:W):Int return Mem.getI32(a.ptr(), W_LEN * 8);
 
-	public static inline function elems(a:W):W return W.of(Mem.getI64(a.ptr(), W_ELEMS * 8));
+	// the elements, as words: a double array's generalized first (the only
+	// way the runtime reads an array's storage word but elem, setElem and
+	// setLength, which know both kinds)
+	public static inline function elems(a:W):W {
+		if (isDbl(a)) generalize(a);
+		return W.of(Mem.getI64(a.ptr(), W_ELEMS * 8));
+	}
+
+	// (a packed double array's: shape and storage agree, checked where
+	// JIT2_CHECK_DBL is set)
+	public static inline function isDbl(a:W):Bool return Mem.getI64(a.ptr(), 0) == dblWord;
+
+	// (arrayDblRoot's word where --dbl-arrays, else 0, no shape's: no array is
+	// then ever double)
+	static var dblWord:I64 = 0;
+
+	static var checkDbl = Sys.getEnv("JIT2_CHECK_DBL") != null;
+
+	static function check(a:W) {
+		var d = isDbl(a), t = typeOf(W.of(Mem.getI64(a.ptr(), W_ELEMS * 8)));
+		if (d != (t == T_F64S) || !d && t != T_WORDS) throw "jit2: internal: array storage " + t + " under shape " + shapeOf(a).id;
+	}
+
+	// (the raw double a word, a number, is held as: NaN normalized)
+	static inline function rawOf(v:W):Float {
+		var f = toNum(v);
+		return f != f ? Mem.bitsF64(NAN_WORD - DBL_OFF) : f;
+	}
+
+	// a double array made one of words (each element boxed, NaN canonical): one
+	// way, never back
+	public static function generalize(a:W) {
+		var n = arrayLength(a), cap = length(W.of(Mem.getI64(a.ptr(), W_ELEMS * 8)));
+		var na = words(cap < 4 ? 4 : cap);
+		var el = W.of(Mem.getI64(a.ptr(), W_ELEMS * 8));
+		for (j in 0...n) setWord(na, j * 8, ofNum(Mem.getF64(el.ptr(), j * 8)));
+		setWord(a, W_ELEMS * 8, na);
+		Mem.setI64(a.ptr(), 0, arrayRoot.word());
+		if (checkDbl) check(a);
+	}
 
 	// element i (in the length): undefined for a hole
 	public static function elem(a:W, i:Int):W {
+		if (isDbl(a)) return ofNum(Mem.getF64(Ptr.ofI64(Mem.getI64(a.ptr(), W_ELEMS * 8)), i * 8));
 		var e = W.of(Mem.getI64(elems(a).ptr(), i * 8));
 		return is(e, HOLE) ? special(UNDEF) : e;
 	}
 
 	public static function setElem(a:W, i:Int, v:W) {
-		var n = arrayLength(a), el = elems(a), cap = length(el);
+		var n = arrayLength(a);
+		if (isDbl(a)) {
+			// (a number in the length or at its end: stays double; else words)
+			if (isNum(v) && i <= n) {
+				var el = W.of(Mem.getI64(a.ptr(), W_ELEMS * 8)), cap = length(el);
+				if (i >= cap) {
+					var nc = cap * 2;
+					if (nc < 4) nc = 4;
+					var na = W.obj(Mem.allocArray(T_F64S, nc, nc));
+					el = W.of(Mem.getI64(a.ptr(), W_ELEMS * 8));
+					for (j in 0...n) Mem.setF64(na.ptr(), j * 8, Mem.getF64(el.ptr(), j * 8));
+					setWord(a, W_ELEMS * 8, na);
+					el = na;
+				}
+				Mem.setF64(el.ptr(), i * 8, rawOf(v));
+				if (i >= n) Mem.setI64(a.ptr(), W_LEN * 8, i + 1);
+				if (checkDbl) check(a);
+				return;
+			}
+			generalize(a);
+		} else if (dblWord != (0 : I64) && n == 0 && i == 0 && isNum(v) && !isInt(v) && Mem.getI64(a.ptr(), 0) == arrayRoot.word()) {
+			// (an empty array's first element a double's word: a double array)
+			var cap = length(W.of(Mem.getI64(a.ptr(), W_ELEMS * 8)));
+			if (cap < 4) cap = 4;
+			var na = W.obj(Mem.allocArray(T_F64S, cap, cap));
+			Mem.setF64(na.ptr(), 0, rawOf(v));
+			setWord(a, W_ELEMS * 8, na);
+			Mem.setI64(a.ptr(), W_LEN * 8, 1);
+			Mem.setI64(a.ptr(), 0, arrayDblRoot.word());
+			if (checkDbl) check(a);
+			return;
+		}
+		var el = elems(a), cap = length(el);
 		if (i >= cap) {
 			var nc = cap * 2;
 			if (nc < 4) nc = 4;
@@ -534,11 +628,14 @@ class Obj {
 		}
 		setWord(el, i * 8, v);
 		if (i >= n) Mem.setI64(a.ptr(), W_LEN * 8, i + 1);
+		if (checkDbl) check(a);
 	}
 
 	public static function setLength(a:W, n:Int) {
 		var old = arrayLength(a);
-		if (n < old) {
+		if (n < old && isDbl(a)) {
+			Mem.setI64(a.ptr(), W_LEN * 8, n);
+		} else if (n < old) {
 			var el = elems(a);
 			for (j in n...old) Mem.setI64(el.ptr(), j * 8, HOLE);
 			Mem.setI64(a.ptr(), W_LEN * 8, n);

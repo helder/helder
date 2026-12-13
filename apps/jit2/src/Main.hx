@@ -93,6 +93,7 @@ class Main {
 			else if (a == "--num-check") Jit.numCheck = true;
 			else if (a == "--field-reps") Obj.Shape.fieldReps = true;
 			else if (a == "--no-avx") avx = false;
+			else if (a == "--dbl-arrays") Obj.dblArrays = true;
 			else if (a == "--no-graph-cold") Jit.graphCold = false;
 			else if (a == "--graph") {
 				Jit.graph = true;

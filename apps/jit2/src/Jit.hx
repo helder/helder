@@ -1614,10 +1614,12 @@ class Jit {
 		for (s in 0...n) if (want[s] == K.WORD || want[s] == K.REF) {
 			var f = facts.get(val[s]), w = fnFacts.get(val[s]);
 			// (3: a loop's array locals, inside it)
-			if (f == Obj.arrayRoot.word() && arrayVers == 3 && !(s < nloc && arrayLoopAt(at, s))) f = null;
-			if (f == Obj.arrayRoot.word() && arrayVers == 0) f = null;
+			// (a double array's shape as an array's)
+			var arr = f == Obj.arrayRoot.word() || Obj.dblArrays && f == Obj.arrayDblRoot.word();
+			if (arr && arrayVers == 3 && !(s < nloc && arrayLoopAt(at, s))) f = null;
+			if (arr && arrayVers == 0) f = null;
 			// (arrays, everywhere, only at loop headers: a version each elsewhere cost more than it saved)
-			if (f == Obj.arrayRoot.word() && !header && arrayVers < 2) f = null;
+			if (arr && !header && arrayVers < 2) f = null;
 			if (f != null || w != null) {
 				if (r == null) r = [for (_ in 0...2 * n + 1) (0 : I64)];
 				if (f != null) r[s] = f;
@@ -1797,8 +1799,9 @@ class Jit {
 			}
 		}
 		// (3: into a loop, its array locals tested once, so that only its body
-		// knowing them is compiled; one not an array exits to the generic one)
-		if (arrayVers == 3 && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
+		// knowing them is compiled; one not an array exits to the generic one.
+		// Not with --dbl-arrays, where an array local may be of either kind)
+		if (arrayVers == 3 && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top && !Obj.dblArrays)
 			for (a in arrLoops) if (a.head == at) for (l in a.locs)
 				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.arrayRoot.word()) {
 					var st = save(), fail = block(true);
@@ -2640,9 +2643,14 @@ class Jit {
 			if (v.shapes[2 * n] != 0) facts.set(EPOCH, v.shapes[2 * n]);
 		}
 		// (--loop-facts: in a loop whose entry proves its array locals, those
-		// it does not assign are arrays in each of its versions)
-		if (loopFacts && arrayVers == 3 && lz && inl == null && !learn && !fn.top)
-			for (a in arrLoops) if (v.pc >= a.head && v.pc <= a.end && !fn.noProof.exists(a.head))
+		// it does not assign are arrays in each of its versions. Not a loop an
+		// exit's state resumes inside, past its header: that path never ran its
+		// entry's proof (an object not an array was read as one there). Not
+		// with --dbl-arrays: an empty array's first element can make it a
+		// double array in a call in the loop, after the proof)
+		if (loopFacts && arrayVers == 3 && lz && inl == null && !learn && !fn.top && !Obj.dblArrays)
+			for (a in arrLoops) if (v.pc >= a.head && v.pc <= a.end && !fn.noProof.exists(a.head)
+				&& !(osr != null && osr.pc > a.head && osr.pc <= a.end))
 				for (l in a.inv) if (l < v.kinds.length && live[a.head][l] && (v.kinds[l] == K.WORD || v.kinds[l] == K.REF) && v.phis[l] >= 0)
 					facts.set(v.phis[l], Obj.arrayRoot.word());
 		// (an inlined body's entry: this is the caller's receiver, with what is known
@@ -4765,14 +4773,56 @@ class Jit {
 		return Mem.getI64(rootAddr(c), 0) == (HOLE : I64) ? c : -1;
 	}
 
+	// (--dbl-arrays: an element site's cell, where exits are possible: bit 2
+	// it met a double array, bit 1 a double-only compile met another; the
+	// cell's bits as compiled with, -1 none)
+	function dblCell(k:Int):Int {
+		if (!Obj.dblArrays || !missExits || !tiers || !lz || baseline || cheap || fn.top || fn.noSpec.exists(pc) || inl != null && !(inlExits && outer().lz)) return -1;
+		return outcomeCell(k);
+	}
+
+	inline function cellBits(c:Int):Int return Mem.getI64(rootAddr(c), 0).toInt() & 7;
+
+	// (a double array's element i, in its length (packed: no hole); the
+	// storage hxmc's type 22, never read as words)
+	function dblLoad(av:Int, iv:Int):Int {
+		// (the operands first: an instruction goes where it is made)
+		var base = load(av, Obj.W_ELEMS * 8, Opt.MField), ix = op1(ZExt, I64, iv);
+		var el = ins(Load, F64);
+		el.a = base;
+		el.b = ix;
+		el.imm2 = 8;
+		el.size = 8;
+		el.mem = Opt.MElem;
+		return el.id;
+	}
+
 	function getElem(arrS:Int, idxS:Int, mode:Int, next:Int) {
 		var av = word(arrS), slow = block(true), st = save();
 		var mc = kind[idxS] == K.INT ? missCell(1021) : -1;
+		var dc = kind[idxS] == K.INT ? dblCell(1019) : -1, seen = dc >= 0 ? cellBits(dc) : 0;
+		if (seen & 2 != 0 && seen & 1 == 0) {
+			// (only double arrays met: the element as a number; any other array
+			// exits, and the site is compiled for both)
+			var iv = val[idxS], inLen = block(), miss = slow;
+			shapeTest(av, Obj.arrayDblRoot.word(), miss);
+			br(cmp(CULt, iv, load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, miss);
+			cur = inLen;
+			var f = dblLoad(av, iv);
+			sp -= mode;
+			push(K.NUM, f);
+			goto(next);
+			restore(st);
+			cur = miss;
+			exitTo(pc, wanted(pc), false, 0, dc, 1);
+			return;
+		}
 		if (kind[idxS] == K.INT) {
 			var inLen = block(), hit = block();
 			var iv = val[idxS];
 			// (an array: its shape, a fact once tested)
-			shapeTest(av, Obj.arrayRoot.word(), slow);
+			var notWords = seen & 2 != 0 ? block(true) : slow;
+			shapeTest(av, Obj.arrayRoot.word(), notWords);
 			br(cmp(CULt, iv, load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, slow);
 			cur = inLen;
 			var base = load(av, Obj.W_ELEMS * 8, Opt.MField), ix = op1(ZExt, I64, iv);
@@ -4788,8 +4838,31 @@ class Jit {
 			push(K.WORD, el.id);
 			goto(next);
 			restore(st);
+			if (seen & 2 != 0) {
+				// (both kinds met: a double array's element boxed, NaN canonical)
+				cur = notWords;
+				var dIn = block();
+				shapeTest(av, Obj.arrayDblRoot.word(), slow);
+				br(cmp(CULt, iv, load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), dIn, slow);
+				cur = dIn;
+				var w = box(K.NUM, dblLoad(av, iv));
+				sp -= mode;
+				push(K.WORD, w);
+				goto(next);
+				restore(st);
+			}
 		} else jmp(slow);
 		cur = slow;
+		if (dc >= 0 && seen & 2 == 0) {
+			// (a double array not met yet: learned by an exit)
+			var obj = block(true), isD = block(true), notD = block(true);
+			ifObject(av, obj, notD);
+			cur = obj;
+			br(cmp(CEq, load(av, 0, Opt.MField), i64(Obj.arrayDblRoot.word())), isD, notD);
+			cur = isD;
+			exitTo(pc, wanted(pc), false, 0, dc, 2);
+			cur = notD;
+		}
 		if (mc >= 0) {
 			exitTo(pc, wanted(pc), false, 0, mc);
 			return;
@@ -4804,9 +4877,22 @@ class Jit {
 	// arr[idx] = v, the three popped: in an array's length, or at its end where its
 	// storage has room; else the runtime's
 	function putElem(arrS:Int, idxS:Int, vS:Int, next:Int) {
-		var av = word(arrS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
+		var av = word(arrS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
 		var slow = block(true), st = save();
+		// (--dbl-arrays: a number into a double array, where the site met one,
+		// tested first; met by an exit otherwise)
+		var dc = kind[idxS] == K.INT && isNumK(kind[vS]) ? dblCell(1018) : -1, seen = dc >= 0 ? cellBits(dc) : 0;
+		// (the value's word: boxed on the paths that store one)
+		var vv0 = seen & 2 == 0 ? word(vS) : -1;
+		var notDbl = slow;
+		if (seen & 2 != 0) {
+			notDbl = block();
+			dblStore(av, val[idxS], kind[vS], val[vS], notDbl, slow, next);
+			restore(st);
+			cur = notDbl;
+		}
 		if (kind[idxS] == K.INT) {
+			var vv = vv0 >= 0 ? vv0 : word(vS);
 			var inLen = block(), atEnd = block(), room = block(), put = block();
 			var iv = val[idxS];
 			shapeTest(av, Obj.arrayRoot.word(), slow);
@@ -4827,8 +4913,42 @@ class Jit {
 			restore(st);
 		} else jmp(slow);
 		cur = slow;
-		var r = helper("jit2_put_elem", [av, word(idxS), vv], [I64, I64, I64], I64, true, 3);
+		if (dc >= 0 && seen & 2 == 0) {
+			// (a double array not met yet: learned by an exit)
+			var obj = block(true), isD = block(true), notD = block(true);
+			ifObject(av, obj, notD);
+			cur = obj;
+			br(cmp(CEq, load(av, 0, Opt.MField), i64(Obj.arrayDblRoot.word())), isD, notD);
+			cur = isD;
+			exitTo(pc, wanted(pc), false, 0, dc, 2);
+			cur = notD;
+		}
+		var r = helper("jit2_put_elem", [av, word(idxS), vv0 >= 0 ? vv0 : word(vS)], [I64, I64, I64], I64, true, 3);
 		check(r);
+		sp -= 3;
+		goto(next);
+	}
+
+	// (a number of kind vk, value v, stored in a double array's element iv: in
+	// its length, or at its end where the storage has room; NaN normalized,
+	// as every store into raw storage; no barrier: no reference stored)
+	function dblStore(av:Int, iv:Int, vk:Int, v:Int, notDbl:MBlock, slow:MBlock, next:Int) {
+		var inLen = block(), atEnd = block(), room = block(), put = block();
+		shapeTest(av, Obj.arrayDblRoot.word(), notDbl);
+		var len = load(av, Obj.W_LEN * 8, Opt.MField, I32, 4);
+		var elems = load(av, Obj.W_ELEMS * 8, Opt.MField);
+		br(cmp(CULt, iv, len), put, atEnd);
+		cur = atEnd;
+		br(cmp(CEq, iv, len), room, slow);
+		cur = room;
+		br(cmp(CULt, iv, load(elems, -4, Opt.MHdr, I32, 4)), inLen, slow);
+		cur = inLen;
+		store(av, Obj.W_LEN * 8, op2(Add, I32, len, i32(1)), Opt.MField, 4);
+		jmp(put);
+		cur = put;
+		var bits = vk == K.INT ? op1(FToBits, I64, op1(I2F, F64, v))
+			: select(I64, cmp(FNe, v, v), i64(NAN_WORD - DBL_OFF), op1(FToBits, I64, v));
+		store(op2(Add, I64, elems, op2(Shl, I64, op1(ZExt, I64, iv), i64(3))), 0, bits, Opt.MElem);
 		sp -= 3;
 		goto(next);
 	}
