@@ -4253,6 +4253,7 @@ class Jit {
 				cur = cont;
 				return true;
 			}
+			if (polyRead(ov, name, replace, next, at, icp)) return true;
 		}
 		if (firstSite(at)) {
 			var top = outer();
@@ -4559,6 +4560,70 @@ class Jit {
 	public static var polyLayouts = true;
 	var missShape:I64 = 0; // (the shape word the access missed() is called for was specialized on)
 	public static var oneLayouts = 0;
+
+	// (--graph: a read whose cache has own inline properties of 2 or more live
+	// layouts: their layouts tested in turn, each read at its offset, the
+	// word where their representations differ; a miss as a specialized
+	// read's. Nothing is known of the object's layout after it)
+	public static var polyReads = 0;
+
+	function polyRead(ov:Int, name:String, replace:Bool, next:Int, at:Int, icp:Int):Bool {
+		if (!polyLayouts || !graph || !layoutGuards || ways < 2) return false;
+		var es:Array<I64> = [], offs = [], ls = [];
+		for (k in 0...ways) {
+			var ek = Mem.getI64(rootAddr(at + 4 * k), 0);
+			if (ek == (HOLE : I64)) break;
+			if (ek == Obj.strShape.word() || Mem.getI64(rootAddr(at + 4 * k), 16) != 0) return false;
+			var sk = Obj.Shape.all[(ek & 0xFFFFFF).toInt()];
+			if (sk.deprecated) continue;
+			if (sk.isProto) return false;
+			var off = Mem.getI32(rootAddr(at + 4 * k), 8), i = ls.indexOf(sk.layout);
+			if (i >= 0) {
+				if (offs[i] != off) return false;
+				continue;
+			}
+			es.push(ek);
+			offs.push(off);
+			ls.push(sk.layout);
+		}
+		if (es.length < 2) return false;
+		var kd = fieldKind(es[0], offs[0]);
+		for (j in 1...es.length) if (fieldKind(es[j], offs[j]) != kd) kd = K.WORD;
+		polyReads++;
+		var st = save(), slow = block(true), done = block(), isObj = block();
+		ifObject(ov, isObj, slow);
+		cur = isObj;
+		var id = op1(ZExt, I64, op2(And, I32, load(ov, 0, Opt.MField, I32, 4), i32(0xFFFFFF)));
+		var l = load(op2(Add, I64, i64(Obj.Shape.layoutTable.toI64()), op2(Shl, I64, id, i64(2))), 0, Opt.MConst, I32, 4);
+		var ws = [];
+		for (j in 0...es.length) {
+			var hit = block(), no = block();
+			br(cmp(CEq, l, i32(ls[j])), hit, no);
+			cur = hit;
+			// (a field's word holds its value whatever its representation)
+			ws.push(load(ov, offs[j], Opt.MField));
+			jmp(done);
+			cur = no;
+		}
+		jmp(slow);
+		cur = done;
+		var w = phi(I64, ws);
+		var v = kd == K.WORD ? w : unbox(kd, w);
+		restore(st);
+		if (replace) sp--;
+		push(kd, v);
+		var cont = cur, st2 = save();
+		restore(st);
+		cur = slow;
+		var pc0 = pc, cold0 = pcold;
+		missShape = 0;
+		missed(st, () -> missCall ? slowRead(ov, name, replace, next, at) : genericRead(ov, name, replace, next, at, icp, true));
+		restore(st2);
+		pc = pc0;
+		pcold = cold0;
+		cur = cont;
+		return true;
+	}
 
 	// (--graph: not a deprecated shape's word: code specialized on one would
 	// miss on every object, migrated; the generic op refills the cache)

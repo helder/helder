@@ -236,6 +236,7 @@ class Main {
 				guardsHoisted: Guards.hoisted,
 				rangeFolds: Guards.rangeFolds,
 				oneLayouts: Jit.oneLayouts,
+				polyReads: Jit.polyReads,
 				boundsHoisted: Guards.boundsHoisted,
 				boundsFolded: Guards.boundsFolded,
 				overflowFolded: Guards.overflowFolded,

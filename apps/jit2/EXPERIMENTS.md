@@ -2892,6 +2892,31 @@ compile. richards lazyExits 41 -> 16, code 223 -> 201 KB, first-runs Ir
 1145 -> 1098 Mi (4 runs), steady 70.3 -> 70.5; raytrace first-runs 451 ->
 381, steady 14.44 -> 14.16; others unchanged. All lanes 2706/0.
 
+### A3 (small): reads of 2 or more layouts
+
+The plan's A3 (shape facts at joins) was not needed for its gates: steady
+Ir per run under G is already below BBV's (deltablue 117.8 against 208.9 Mi
+with `--field-reps`, raytrace 14.2 against 17.4, richards 70.5 against
+74.8; measured on the harness form too: `bench`'s calling the benchmark
+through a parameter gives the same numbers as a top-level loop). One small
+part of it: a read whose cache holds own inline properties of 2 or more
+live layouts (`polyRead`) tests the layouts in turn and reads each at its
+offset (the word where the representations differ, else unboxed), instead
+of the generic inline cache that reads entries from memory; a miss as a
+specialized read's. Nothing is known of the object after it (no set
+facts). Stat `polyReads` (deltablue 6, raytrace and richards 0: their
+polymorphic sites are prototype methods). deltablue 117.8 -> 116.7 Mi;
+others unchanged. Test `graphpoly.js` (an error object's `constructor.name`
+reads undefined under jit2, every lane: not tested there). All lanes
+2788/0.
+
+Wall time is another matter: deltablue G 10.3-10.8 ms against F 8.5-10.0
+ms (q.py, 7 runs), with 44% fewer instructions. cachegrind's branch model
+gives G about 0.2M more conditional mispredictions a run, at the
+polymorphic dispatch (`plan[j].execute()`'s 2-way cache) and the branch
+after that indirect call; BBV's per-shape versions avoid part of it.
+Polymorphic inlining of method calls would be the next step (Graph.hx).
+
 Noted: with B1's `--field-reps`, richards takes 39 lazy
 exits against 9 without (two `get_field2` miss exits, A1's, each taken 8
 times in the last compile before the no-speculation rule ends them; the
