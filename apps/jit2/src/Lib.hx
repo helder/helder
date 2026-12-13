@@ -34,11 +34,14 @@ class Lib {
 		syms.set("jit2_math_tan", Mem.sym("jit2_math_tan"));
 		syms.set("jit2_object_create", Mem.sym("jit2_object_create"));
 		syms.set("jit2_object_keys", Mem.sym("jit2_object_keys"));
+		syms.set("jit2_object_hasOwnProperty", Mem.sym("jit2_object_hasOwnProperty"));
 		syms.set("jit2_string_replace", Mem.sym("jit2_string_replace"));
 		syms.set("jit2_string_replaceAll", Mem.sym("jit2_string_replaceAll"));
 		syms.set("jit2_string_toLowerCase", Mem.sym("jit2_string_toLowerCase"));
 		syms.set("jit2_string_toUpperCase", Mem.sym("jit2_string_toUpperCase"));
 		syms.set("jit2_parse_float", Mem.sym("jit2_parse_float"));
+		syms.set("jit2_is_finite", Mem.sym("jit2_is_finite"));
+		syms.set("jit2_is_nan", Mem.sym("jit2_is_nan"));
 		syms.set("jit2_parse_int", Mem.sym("jit2_parse_int"));
 		syms.set("jit2_array_isArray", Mem.sym("jit2_array_isArray"));
 		syms.set("jit2_array_slice", Mem.sym("jit2_array_slice"));
@@ -191,6 +194,7 @@ class Lib {
 		Obj.setProp(Obj.functionProto, "apply", native("jit2_function_apply"));
 		Obj.setProp(object, "create", native("jit2_object_create"));
 		Obj.setProp(object, "keys", native("jit2_object_keys"));
+		Obj.setProp(Obj.objectProto, "hasOwnProperty", native("jit2_object_hasOwnProperty"));
 		numberProto = Obj.newPlain();
 		Obj.makeProto(numberProto);
 		Obj.setProp(numberProto, "toString", native("jit2_number_toString"));
@@ -220,6 +224,8 @@ class Lib {
 		Mem.setI64(rootAddr(Jit.global("undefined")), 0, UNDEF);
 		Mem.setI64(rootAddr(Jit.global("NaN")), 0, NAN_WORD);
 		Mem.setI64(rootAddr(Jit.global("parseFloat")), 0, native("jit2_parse_float").bits());
+		Mem.setI64(rootAddr(Jit.global("isFinite")), 0, native("jit2_is_finite").bits());
+		Mem.setI64(rootAddr(Jit.global("isNaN")), 0, native("jit2_is_nan").bits());
 		Mem.setI64(rootAddr(Jit.global("parseInt")), 0, native("jit2_parse_int").bits());
 		Mem.setI64(rootAddr(Jit.global("Infinity")), 0, ofNum(Math.POSITIVE_INFINITY).bits());
 	}
@@ -1652,6 +1658,21 @@ class Lib {
 		return passOn((x != x || x == 0 ? ofNum(x) : ofInt(x > 0 ? 1 : -1)).bits());
 	}
 
+	// 19.2.2 isFinite(number), 19.2.3 isNaN(number): of ToNumber(number)
+	@:keep @:hxmc.export("jit2_is_finite")
+	static function isFiniteW(fp:Ptr, n:Int):I64 {
+		var v = toNumber(arg(fp, n, 0));
+		if (threw) return passOn(HOLE);
+		return Math.isFinite(v) ? TRUE : FALSE;
+	}
+
+	@:keep @:hxmc.export("jit2_is_nan")
+	static function isNaNW(fp:Ptr, n:Int):I64 {
+		var v = toNumber(arg(fp, n, 0));
+		if (threw) return passOn(HOLE);
+		return Math.isNaN(v) ? TRUE : FALSE;
+	}
+
 	// 19.2.4 parseFloat: the longest prefix that is a StrDecimalLiteral, as StringToNumber has it
 	@:keep @:hxmc.export("jit2_parse_float")
 	static function parseFloatW(fp:Ptr, n:Int):I64 {
@@ -1861,6 +1882,30 @@ class Lib {
 	// first, then the others in creation order. jit2 keeps no attributes, so the
 	// objects that may hold a non-enumerable own property (functions, prototypes,
 	// one with an own constructor, errors) are rejected, not guessed at
+	// 20.1.3.2 Object.prototype.hasOwnProperty(V)
+	@:keep @:hxmc.export("jit2_object_hasOwnProperty")
+	static function hasOwnProperty(fp:Ptr, n:Int):I64 {
+		var o = thisW(fp), k = toStr(arg(fp, n, 0));
+		if (is(o, UNDEF) || is(o, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
+		if (isStr(o)) {
+			var str:String = o.dyn();
+			var i = keyIndex(k);
+			return k == "length" || i >= 0 && i < str.length ? TRUE : FALSE;
+		}
+		if (!Obj.isObj(o)) return FALSE;
+		if (Obj.isFn(o)) {
+			// (a function's name and length are no slots here)
+			if (k == "name" || k == "length") return error("TypeError", "jit2: hasOwnProperty of a function's name or length is not supported");
+			if (k == "prototype") Obj.ensurePrototype(o);
+		}
+		if (isArray(o)) {
+			if (k == "length") return TRUE;
+			var i = keyIndex(k);
+			if (i >= 0) return i < Obj.arrayLength(o) && Mem.getI64(Obj.elems(o).ptr(), Std.int(i) * 8) != (HOLE : I64) ? TRUE : FALSE;
+		}
+		return Obj.shapeOf(o).index.exists(k) ? TRUE : FALSE;
+	}
+
 	@:keep @:hxmc.export("jit2_object_keys")
 	static function objectKeys(fp:Ptr, n:Int):I64 {
 		var o = arg(fp, n, 0);
@@ -1872,12 +1917,13 @@ class Lib {
 			return r.bits();
 		}
 		if (!Obj.isObj(o)) return r.bits();
+		if (Obj.isFn(o)) Obj.ensurePrototype(o);
 		var s = Obj.shapeOf(o);
-		if (Obj.isFn(o) || s.isProto || s.index.exists("constructor") || isError(o))
-			return error("TypeError", "jit2: Object.keys of a function, prototype or error is not supported");
 		if (isArray(o)) for (k in 0...Obj.arrayLength(o)) if (Mem.getI64(Obj.elems(o).ptr(), k * 8) != (HOLE : I64)) Obj.setElem(r, i++, W.str(Std.string(k)));
 		var idx:Array<Float> = [], names:Array<String> = [];
-		for (k in s.keys) {
+		for (j in 0...s.keys.length) {
+			var k = s.keys[j];
+			if (!s.enumerable(j)) continue;
 			var v = Std.parseFloat(k);
 			if (k.length > 0 && v == Math.ffloor(v) && v >= 0 && v < 4294967295.0 && toStr(ofNum(v)) == k) idx.push(v) else names.push(k);
 		}
