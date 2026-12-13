@@ -41,6 +41,8 @@ class Lib {
 		syms.set("jit2_string_toUpperCase", Mem.sym("jit2_string_toUpperCase"));
 		syms.set("jit2_parse_float", Mem.sym("jit2_parse_float"));
 		syms.set("jit2_is_finite", Mem.sym("jit2_is_finite"));
+		syms.set("jit2_json_parse", Mem.sym("jit2_json_parse"));
+		syms.set("jit2_json_stringify", Mem.sym("jit2_json_stringify"));
 		syms.set("jit2_is_nan", Mem.sym("jit2_is_nan"));
 		syms.set("jit2_parse_int", Mem.sym("jit2_parse_int"));
 		syms.set("jit2_array_isArray", Mem.sym("jit2_array_isArray"));
@@ -168,6 +170,10 @@ class Lib {
 			Obj.setProp(math, f, native("jit2_math_" + f));
 		Obj.setProp(math, "PI", ofNum(Math.PI));
 		Mem.setI64(rootAddr(Jit.global("Math")), 0, math.bits());
+		var json = Obj.newPlain();
+		Obj.setProp(json, "parse", native("jit2_json_parse"));
+		Obj.setProp(json, "stringify", native("jit2_json_stringify"));
+		Mem.setI64(rootAddr(Jit.global("JSON")), 0, json.bits());
 		var perf = Obj.newPlain();
 		Obj.setProp(perf, "now", native("jit2_perf_now"));
 		Mem.setI64(rootAddr(Jit.global("performance")), 0, perf.bits());
@@ -1133,6 +1139,8 @@ class Lib {
 
 	static function newArr(cap:Int):W return Obj.newArray(Obj.words(cap < 4 ? 4 : cap), 0);
 
+	public static function newArrayOf(cap:Int):W return newArr(cap);
+
 	// (a callback argument, callable; null where not, the TypeError then pending)
 	static function callbackArg(fp:Ptr, n:Int):W {
 		var f = arg(fp, n, 0);
@@ -1658,6 +1666,193 @@ class Lib {
 		return passOn((x != x || x == 0 ? ofNum(x) : ofInt(x > 0 ? 1 : -1)).bits());
 	}
 
+	// ---- JSON (25.5)
+
+	// EnumerableOwnProperties(o, key): Object.keys's order
+	static function enumerableOwnKeys(o:W):Array<String> {
+		var r:Array<String> = [];
+		if (isArray(o)) for (k in 0...Obj.arrayLength(o)) if (Mem.getI64(Obj.elems(o).ptr(), k * 8) != (HOLE : I64)) r.push(Std.string(k));
+		if (Obj.isFn(o)) Obj.ensurePrototype(o);
+		var s = Obj.shapeOf(o), ints:Array<Int> = [], strs:Array<Int> = [];
+		for (j in 0...s.keys.length) if (s.enumerable(j)) (arrayIndex(s.keys[j]) >= 0 ? ints : strs).push(j);
+		ints.sort((a, b) -> arrayIndex(s.keys[a]) < arrayIndex(s.keys[b]) ? -1 : 1);
+		for (j in ints) r.push(s.keys[j]);
+		for (j in strs) r.push(s.keys[j]);
+		return r;
+	}
+
+	// Get(o, key) of a string key, an array's elements by index
+	static function getKey(o:W, key:String):W {
+		if (isArray(o)) {
+			var i = arrayIndex(key);
+			if (i >= 0 && i < 2147483647) return getIdx(o, Std.int(i));
+		}
+		return Obj.getProp(o, key);
+	}
+
+	// 25.5.1 JSON.parse(text [, reviver])
+	@:keep @:hxmc.export("jit2_json_parse")
+	static function jsonParse(fp:Ptr, n:Int):I64 {
+		var text = toStr(arg(fp, n, 0));
+		if (threw) return passOn(HOLE);
+		var reviver = arg(fp, n, 1);
+		var p = new JsonParser(text);
+		var v = p.value();
+		if (v == null) return HOLE;
+		p.space();
+		if (p.at < text.length) return p.fail();
+		if (!Obj.isFn(reviver)) return v.bits();
+		var root = Obj.newPlain();
+		Obj.setProp(root, "", v);
+		return internalize(root, "", reviver);
+	}
+
+	// 25.5.1.1 InternalizeJSONProperty(holder, name, reviver): HOLE where it threw
+	static function internalize(holder:W, name:String, reviver:W):I64 {
+		var v = getKey(holder, name);
+		if (Obj.isObj(v)) {
+			if (isArray(v)) {
+				for (i in 0...Obj.arrayLength(v)) {
+					var e = W.of(internalize(v, Std.string(i), reviver));
+					if (is(e, HOLE)) return HOLE;
+					// (undefined: the element deleted, a hole)
+					Obj.setElem(v, i, is(e, UNDEF) ? special(HOLE) : e);
+				}
+			} else for (k in enumerableOwnKeys(v)) {
+				var e = W.of(internalize(v, k, reviver));
+				if (is(e, HOLE)) return HOLE;
+				if (is(e, UNDEF)) return error("TypeError", "jit2: a JSON.parse reviver deleting a property is not supported");
+				Obj.setProp(v, k, e);
+			}
+		}
+		return callFn(reviver, holder, [W.str(name), v]);
+	}
+
+	// 25.5.2 JSON.stringify(value [, replacer [, space]])
+	@:keep @:hxmc.export("jit2_json_stringify")
+	static function jsonStringify(fp:Ptr, n:Int):I64 {
+		var value = arg(fp, n, 0), replacer = arg(fp, n, 1), space = arg(fp, n, 2);
+		var st = new JsonState();
+		if (Obj.isFn(replacer)) st.replacer = replacer;
+		else if (isArray(replacer)) {
+			var list:Array<String> = [], seen = new Map<String, Bool>();
+			for (i in 0...Obj.arrayLength(replacer)) {
+				var v = getIdx(replacer, i);
+				var item:String = isStr(v) ? v.dyn() : isNum(v) ? toStr(v) : null;
+				if (item != null && !seen.exists(item)) {
+					seen.set(item, true);
+					list.push(item);
+				}
+			}
+			st.props = list;
+		}
+		if (isNum(space)) {
+			var k = Math.min(10, Math.ffloor(toNum(space)));
+			st.gap = "";
+			for (_ in 0...(k >= 1 ? Std.int(k) : 0)) st.gap += " ";
+		} else if (isStr(space)) {
+			var g:String = space.dyn();
+			st.gap = g.length > 10 ? g.substr(0, 10) : g;
+		}
+		var wrapper = Obj.newPlain();
+		Obj.setProp(wrapper, "", value);
+		var r = serializeProperty(st, "", wrapper);
+		if (st.threw) return HOLE;
+		return r == null ? UNDEF : W.str(r).bits();
+	}
+
+	// 25.5.2.2 SerializeJSONProperty: null for undefined; st.threw where it threw
+	static function serializeProperty(st:JsonState, key:String, holder:W):Null<String> {
+		var v = getKey(holder, key);
+		if (Obj.isObj(v)) {
+			var tj = Obj.getProp(v, "toJSON");
+			if (Obj.isFn(tj)) {
+				v = W.of(callFn(tj, v, [W.str(key)]));
+				if (is(v, HOLE)) return st.fail();
+			}
+		}
+		if (st.replacer != null) {
+			v = W.of(callFn(st.replacer, holder, [W.str(key), v]));
+			if (is(v, HOLE)) return st.fail();
+		}
+		if (is(v, NULL)) return "null";
+		if (is(v, TRUE)) return "true";
+		if (is(v, FALSE)) return "false";
+		if (isStr(v)) return quoteJson(v.dyn());
+		if (isNum(v)) return Math.isFinite(toNum(v)) ? toStr(v) : "null";
+		if (Obj.isObj(v) && !Obj.isFn(v)) return isArray(v) ? serializeArray(st, v) : serializeObject(st, v);
+		return null;
+	}
+
+	// 25.5.2.3 QuoteJSONString
+	static function quoteJson(s:String):String {
+		var b = new StringBuf();
+		b.addChar(34);
+		var i = 0, n = s.length;
+		while (i < n) {
+			var c = StringTools.fastCodeAt(s, i);
+			switch c {
+				case 8: b.add("\\b");
+				case 9: b.add("\\t");
+				case 10: b.add("\\n");
+				case 12: b.add("\\f");
+				case 13: b.add("\\r");
+				case 34: b.add("\\\"");
+				case 92: b.add("\\\\");
+				default:
+					var lead = c >= 0xD800 && c <= 0xDBFF, trail = c >= 0xDC00 && c <= 0xDFFF;
+					if (lead && i + 1 < n) {
+						var d = StringTools.fastCodeAt(s, i + 1);
+						if (d >= 0xDC00 && d <= 0xDFFF) {
+							b.add(s.substr(i, 2));
+							i += 2;
+							continue;
+						}
+					}
+					if (c < 0x20 || lead || trail) b.add("\\u" + StringTools.hex(c, 4).toLowerCase());
+					else b.add(s.charAt(i));
+			}
+			i++;
+		}
+		b.addChar(34);
+		return b.toString();
+	}
+
+	// 25.5.2.5 SerializeJSONObject
+	static function serializeObject(st:JsonState, v:W):Null<String> {
+		if (!st.enter(v)) return null;
+		var stepback = st.indent;
+		st.indent += st.gap;
+		var keys = st.props != null ? st.props : enumerableOwnKeys(v);
+		var parts:Array<String> = [];
+		for (k in keys) {
+			var sp = serializeProperty(st, k, v);
+			if (st.threw) return null;
+			if (sp != null) parts.push(quoteJson(k) + ":" + (st.gap != "" ? " " : "") + sp);
+		}
+		var r = parts.length == 0 ? "{}" : st.gap == "" ? "{" + parts.join(",") + "}"
+			: "{\n" + st.indent + parts.join(",\n" + st.indent) + "\n" + stepback + "}";
+		st.leave(stepback);
+		return r;
+	}
+
+	// 25.5.2.6 SerializeJSONArray
+	static function serializeArray(st:JsonState, v:W):Null<String> {
+		if (!st.enter(v)) return null;
+		var stepback = st.indent;
+		st.indent += st.gap;
+		var parts:Array<String> = [];
+		for (i in 0...Obj.arrayLength(v)) {
+			var sp = serializeProperty(st, Std.string(i), v);
+			if (st.threw) return null;
+			parts.push(sp == null ? "null" : sp);
+		}
+		var r = parts.length == 0 ? "[]" : st.gap == "" ? "[" + parts.join(",") + "]"
+			: "[\n" + st.indent + parts.join(",\n" + st.indent) + "\n" + stepback + "]";
+		st.leave(stepback);
+		return r;
+	}
+
 	// 19.2.2 isFinite(number), 19.2.3 isNaN(number): of ToNumber(number)
 	@:keep @:hxmc.export("jit2_is_finite")
 	static function isFiniteW(fp:Ptr, n:Int):I64 {
@@ -2040,5 +2235,230 @@ class Lib {
 		if (!Obj.isObj(a)) return error("TypeError", "CreateListFromArrayLike called on non-object");
 		if (!isArray(a)) return error("TypeError", "jit2: Function.prototype.apply with an array-like that is no array is not supported");
 		return callFn(f, arg(fp, n, 0), [for (k in 0...Obj.arrayLength(a)) getIdx(a, k)]);
+	}
+}
+
+// JSON.stringify's state (25.5.2: the stack, indent, gap, property list, replacer)
+@:hxmc.unsafe(gc)
+class JsonState {
+	public var stack:Array<W> = [];
+	public var indent = "";
+	public var gap = "";
+	public var props:Array<String> = null;
+	public var replacer:W = null;
+	public var threw = false;
+
+	public function new() {}
+
+	public function fail():Null<String> {
+		threw = true;
+		return null;
+	}
+
+	// (v pushed on the stack; false, a TypeError pending, where already on it)
+	public function enter(v:W):Bool {
+		for (o in stack) if (o.bits() == v.bits()) {
+			Rt.error("TypeError", "Converting circular structure to JSON");
+			threw = true;
+			return false;
+		}
+		stack.push(v);
+		return true;
+	}
+
+	public function leave(stepback:String) {
+		stack.pop();
+		indent = stepback;
+	}
+}
+
+// JSON.parse's text (25.5.1: ECMA-404's grammar, whitespace tab, LF, CR, space)
+@:hxmc.unsafe(gc)
+class JsonParser {
+	var s:String;
+	public var at = 0;
+
+	public function new(s:String) this.s = s;
+
+	inline function code():Int return at < s.length ? StringTools.fastCodeAt(s, at) : -1;
+
+	public function space() {
+		while (true) {
+			var c = code();
+			if (c == 9 || c == 10 || c == 13 || c == 32) at++ else break;
+		}
+	}
+
+	// (a SyntaxError pending; HOLE)
+	public function fail():I64 {
+		var c = code();
+		return Rt.error("SyntaxError", c < 0 ? "Unexpected end of JSON input" : "Unexpected token '" + s.charAt(at) + "' in JSON at position " + at);
+	}
+
+	// a value; null where it failed, the SyntaxError pending
+	public function value():Null<W> {
+		space();
+		var c = code();
+		if (c == 123) return object();
+		if (c == 91) return array();
+		if (c == 34) {
+			var t = string();
+			return t == null ? null : W.str(t);
+		}
+		if (c == 45 || c >= 48 && c <= 57) return number();
+		if (word("true")) return special(TRUE);
+		if (word("false")) return special(FALSE);
+		if (word("null")) return special(NULL);
+		fail();
+		return null;
+	}
+
+	function word(w:String):Bool {
+		if (s.substr(at, w.length) != w) return false;
+		at += w.length;
+		return true;
+	}
+
+	function digits():Int {
+		var n = 0;
+		while (code() >= 48 && code() <= 57) {
+			at++;
+			n++;
+		}
+		return n;
+	}
+
+	function number():Null<W> {
+		var start = at;
+		if (code() == 45) at++;
+		if (code() == 48) at++;
+		else if (digits() == 0) {
+			fail();
+			return null;
+		}
+		if (code() == 46) {
+			at++;
+			if (digits() == 0) {
+				fail();
+				return null;
+			}
+		}
+		if (code() == 101 || code() == 69) {
+			at++;
+			if (code() == 43 || code() == 45) at++;
+			if (digits() == 0) {
+				fail();
+				return null;
+			}
+		}
+		return ofNum(stringToNumber(s.substring(start, at)));
+	}
+
+	function string():Null<String> {
+		at++;
+		var b = new StringBuf();
+		while (true) {
+			var c = code();
+			if (c < 0 || c < 0x20) {
+				fail();
+				return null;
+			}
+			at++;
+			if (c == 34) return b.toString();
+			if (c != 92) {
+				b.addChar(c);
+				continue;
+			}
+			var e = code();
+			at++;
+			switch e {
+				case 34: b.addChar(34);
+				case 92: b.addChar(92);
+				case 47: b.addChar(47);
+				case 98: b.addChar(8);
+				case 102: b.addChar(12);
+				case 110: b.addChar(10);
+				case 114: b.addChar(13);
+				case 116: b.addChar(9);
+				case 117:
+					var v = 0;
+					for (_ in 0...4) {
+						var h = code(), d = h >= 48 && h <= 57 ? h - 48 : h >= 97 && h <= 102 ? h - 87 : h >= 65 && h <= 70 ? h - 55 : -1;
+						if (d < 0) {
+							fail();
+							return null;
+						}
+						v = v * 16 + d;
+						at++;
+					}
+					b.addChar(v);
+				default:
+					at--;
+					fail();
+					return null;
+			}
+		}
+	}
+
+	function object():Null<W> {
+		at++;
+		var o = Obj.newPlain();
+		space();
+		if (code() == 125) {
+			at++;
+			return o;
+		}
+		while (true) {
+			space();
+			if (code() != 34) {
+				fail();
+				return null;
+			}
+			var k = string();
+			if (k == null) return null;
+			space();
+			if (code() != 58) {
+				fail();
+				return null;
+			}
+			at++;
+			var v = value();
+			if (v == null) return null;
+			Obj.setProp(o, k, v);
+			space();
+			var c = code();
+			at++;
+			if (c == 125) return o;
+			if (c != 44) {
+				at--;
+				fail();
+				return null;
+			}
+		}
+	}
+
+	function array():Null<W> {
+		at++;
+		var a = Lib.newArrayOf(0);
+		space();
+		if (code() == 93) {
+			at++;
+			return a;
+		}
+		var i = 0;
+		while (true) {
+			var v = value();
+			if (v == null) return null;
+			Obj.setElem(a, i++, v);
+			space();
+			var c = code();
+			at++;
+			if (c == 93) return a;
+			if (c != 44) {
+				at--;
+				fail();
+				return null;
+			}
+		}
 	}
 }
