@@ -36,6 +36,30 @@ class Shape {
 	public var hidden:Array<Bool> = null;
 	public static var DICT_AT = 32;
 
+	// Field representations (--field-reps): per inline property, what its word
+	// may hold, part of the layout. SMI: an int32 as an int word only; DBL: a
+	// number, always as a double's word (ints converted); TAGGED: any value.
+	// A representation only ever widens, and never in place: a store that does
+	// not fit makes a replacement shape (and layout) for the shape that added
+	// the property, the old one and its descendants deprecated, the parent's
+	// transition redirected; the storing object migrates now, others when the
+	// runtime next touches them (update, migrate). An object of a deprecated
+	// shape still holds what its reps say, so code compiled against it stays
+	// right (V8's map deprecation). Prototypes and dictionaries: all TAGGED.
+	public static var fieldReps = false;
+	public static inline var SMI = 1;
+	public static inline var DBL = 2;
+	public static inline var TAGGED = 3;
+	// (by key index, inline or in the overflow array; null: all TAGGED)
+	public var reps:Array<Int> = null;
+	// (the shape this one was added from, and its key in that one's next)
+	public var parent:Shape = null;
+	public var parentKey:String = null;
+	public var deprecated = false;
+	var replacement:Shape = null;
+
+	public inline function rep(i:Int):Int return reps == null || i >= reps.length ? TAGGED : reps[i];
+
 	public static var layoutTable:Ptr = Ptr.nil();
 	static var layouts:Map<String, Int> = new Map();
 	static var nLayouts = 1; // (0: no shape's, as the table's unwritten words read)
@@ -51,6 +75,7 @@ class Shape {
 		if (layoutTable.isNull()) layoutTable = helder.js.eval.jit.JitMem.allocOffHeap(4 * MAX_SHAPES);
 		if (isProto || dict) layout = nLayouts++ else {
 			var k = cls + "|" + base + "|" + cap + "|" + keys.join("\x00");
+			if (reps != null) k += "|" + reps.join(",");
 			var l = layouts.get(k);
 			if (l == null) layouts.set(k, l = nLayouts++);
 			layout = l;
@@ -65,8 +90,13 @@ class Shape {
 	// [[Construct]] reads it without a key lookup)
 	public var ctorIdx = -1;
 
-	public function new(cls:Int, proto:W, keys:Array<String>, base:Int, cap:Int, dict = false) {
+	public function new(cls:Int, proto:W, keys:Array<String>, base:Int, cap:Int, dict = false, reps:Array<Int> = null) {
 		this.dict = dict;
+		if (reps != null && !dict) {
+			var typed = false;
+			for (r in reps) if (r != TAGGED) typed = true;
+			if (typed) this.reps = reps;
+		}
 		this.cls = cls;
 		this.proto = proto;
 		this.keys = keys;
@@ -92,7 +122,9 @@ class Shape {
 
 	public inline function enumerable(i:Int):Bool return hidden == null || !hidden[i];
 
-	public function add(key:String, hide = false):Shape {
+	// (rep: the new property's, where this adds a shape for it; an existing
+	// transition's is whatever it has: the caller widens it if need be)
+	public function add(key:String, hide = false, rep = TAGGED):Shape {
 		if (dict) {
 			if (hide || hidden != null) {
 				if (hidden == null) hidden = [for (_ in keys) false];
@@ -112,14 +144,74 @@ class Shape {
 		var nk = hide ? "\x01" + key : key;
 		var s = next.get(nk);
 		if (s == null) {
-			s = new Shape(cls, proto, keys.concat([key]), base, cap);
+			var r = null;
+			if (fieldReps && !isProto && (reps != null || rep != TAGGED)) {
+				r = [for (i in 0...keys.length) this.rep(i)];
+				r.push(rep);
+			}
+			s = new Shape(cls, proto, keys.concat([key]), base, cap, false, r);
 			s.hidden = hiddenWith(hide);
 			s.isProto = isProto;
 			s.instRoot = instRoot;
 			s.fnRoot = fnRoot;
+			s.parent = this;
+			s.parentKey = nk;
 			next.set(nk, s);
 		}
 		return s;
+	}
+
+	// (the representation a value needs, the narrowest; and two's join)
+	public static function repOf(w:W):Int return isInt(w) ? SMI : isNum(w) ? DBL : TAGGED;
+
+	public static inline function join(a:Int, b:Int):Int return a == b ? a : a == TAGGED || b == TAGGED ? TAGGED : DBL;
+
+	public static inline function fits(r:Int, w:W):Bool return r == TAGGED || (r == DBL ? isNum(w) : isInt(w));
+
+	// (w as a field of representation r holds it, w fitting r)
+	public static inline function encode(r:Int, w:W):W
+		return r == DBL && isInt(w) ? W.of(Mem.f64Bits((w.bits().toInt() : Float)) + DBL_OFF) : w;
+
+	// the shape that replaces this one with property i at least of rep r (this
+	// one's own where it already is): the shape that added i replaced, its
+	// descendants (this one among them) deprecated
+	public function widen(i:Int, r:Int):Shape {
+		if (join(rep(i), r) == rep(i)) return this;
+		var o = this;
+		while (o.keys.length > i + 1) o = o.parent;
+		var p = o.parent;
+		var nr = [for (j in 0...o.keys.length) o.rep(j)];
+		nr[i] = join(nr[i], r);
+		var o2 = new Shape(o.cls, o.proto, o.keys, o.base, o.cap, false, nr);
+		o2.hidden = o.hidden;
+		o2.instRoot = o.instRoot;
+		o2.fnRoot = o.fnRoot;
+		o2.parent = p;
+		o2.parentKey = o.parentKey;
+		p.next.set(o.parentKey, o2);
+		o.deprecate();
+		return update();
+	}
+
+	function deprecate() {
+		deprecated = true;
+		for (c in next) c.deprecate();
+	}
+
+	// the shape an object of this one migrates to: this one where current,
+	// else its keys, in order, from the nearest current ancestor, each at least
+	// of the rep it has here
+	public function update():Shape {
+		if (!deprecated) return this;
+		if (replacement != null && !replacement.deprecated) return replacement;
+		var a = parent;
+		while (a.deprecated) a = a.parent;
+		var t = a;
+		for (j in a.keys.length...keys.length) {
+			var hide = !enumerable(j);
+			t = t.add(keys[j], hide, rep(j)).widen(j, rep(j));
+		}
+		return replacement = t;
 	}
 }
 
@@ -330,20 +422,41 @@ class Obj {
 	// (hide: added not enumerable, as built-ins' are while hideAll)
 	public static var hideAll = false;
 
-	public static function setProp(o:W, key:String, v:W, hide = false) {
+	// o's shape where current; else o migrated to its replacement (every
+	// property the replacement holds as a double converted) and that
+	public static function current(o:W):Shape {
 		var s = shapeOf(o);
+		if (!s.deprecated) return s;
+		var t = s.update();
+		if (s.reps != null) for (j in 0...s.reps.length)
+			if (s.reps[j] == Shape.SMI && t.rep(j) == Shape.DBL) {
+				var p = j < s.cap ? o.ptr() : Ptr.ofI64(Mem.getI64(o.ptr(), 8));
+				var off = j < s.cap ? (s.base + j) * 8 : (j - s.cap) * 8;
+				Mem.setI64(p, off, Shape.encode(Shape.DBL, W.of(Mem.getI64(p, off))).bits());
+			}
+		Mem.setI64(o.ptr(), 0, t.word());
+		return t;
+	}
+
+	public static function setProp(o:W, key:String, v:W, hide = false) {
+		var s = current(o);
 		var i = s.index.get(key);
 		if (i == null) {
 			if (s.isProto) bumpEpoch();
-			s = s.add(key, hide || hideAll);
+			s = s.add(key, hide || hideAll, Shape.fieldReps ? Shape.repOf(v) : Shape.TAGGED);
 			i = s.keys.length - 1;
+			if (!Shape.fits(s.rep(i), v)) s = s.widen(i, Shape.repOf(v));
 			Mem.setI64(o.ptr(), 0, s.word());
+		} else if (!Shape.fits(s.rep(i), v)) {
+			// (the property widened: o's shape now deprecated, o migrated)
+			s.widen(i, Shape.repOf(v));
+			s = current(o);
 		} else if (s.isProto && isFn(getOwn(o, s, i))) {
 			// (a prototype's method replaced: code that read it, and compiled its
 			// call to that function, reads again; Jit.inlineCall)
 			bumpEpoch();
 		}
-		putOwn(o, s, i, v);
+		putOwn(o, s, i, Shape.encode(s.rep(i), v));
 	}
 
 	// (for-in: the enumeration's next key that o still has, else null; no allocation)

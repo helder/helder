@@ -2741,6 +2741,59 @@ pair**; 475 instructions in the pair body proper, counted from the hot asm
 
 mm2d 64.4 Ir per iteration, mmflat 123.7.
 
+### B1: field representations (`--field-reps`, off by default)
+
+Per shape, per property (inline or in the overflow array), a representation
+in Obj.Shape: SMI (int words only), DBL (numbers, always as double words,
+ints converted), TAGGED (anything); part of the layout's key. Prototypes and
+dictionaries are TAGGED. A property's first value chooses it; a store that
+does not fit widens it, never in place: the shape that added the property is
+replaced (`widen`), it and its descendants deprecated, the parent's
+transition redirected; the storing object migrates at once (`Obj.current`,
+SMI fields converted to doubles), the others when the runtime next touches
+them (setProp, putIc, a read miss, and `jit2_ic_write`/`jit2_ic_read` hits on
+a deprecated shape, which now go to the lookup). Writers: `Obj.setProp`,
+`jit2_put_ic` (its entry filled after the write, word 24 set where the
+field has a representation), `jit2_ic_write` (checks and converts by word
+24), compiled code's `fieldValue` (under the layout guard: an INT or NUM
+converted to a double word for DBL, a WORD tested and converted, else the
+miss path, before anything is stored) and generic compiled code
+(`fieldEntryCheck`: an entry with word 24 set goes to the runtime). Under a
+layout guard a DBL load is `sub; movq` (pushed as NUM), a SMI load a
+truncate (INT); a number field's store skips the write barrier.
+
+Not testable in jit2 (unsupported there): delete, defineProperty,
+accessors, Map/Set. test/fieldrep.js covers the rest against node (printing,
+JSON, ===/==, switch, array index and key use, Object.keys and for-in after
+migration, prototypes and shadowing, -0 and NaN written by the runtime and
+by compiled code, widening to strings/objects/undefined, 200 objects
+migrating while compiled code runs, overflow properties). Lanes fr0 and
+gcfr added; all lanes also pass with `--field-reps` added to every lane
+(1980/1980 each, at 15f97cb + this).
+
+Measured at 15f97cb (A0) + B1, G = E31's flags plus `--graph`:
+
+| | G | G --field-reps |
+|---|---|---|
+| nbody Ir per pair (callgrind difference) | 708.5 | 436.4 (-272) |
+| nbody pair body, hot asm instructions | 475 | 255 |
+| int-or-double decodes per pair | 18 | 0 |
+| movabs per pair (body) | 67 | 12 |
+| NaN boxes per pair | 6 | 6 |
+| nbody steady ms (two pinned runs) | 1.81 / 1.80 | 1.44 / 1.16 |
+| raytrace | 1.49 / 1.65 | 1.12 / 1.56 |
+| deltablue | 12.5 / 12.5 | 12.4 / 12.3 |
+| matmul | 0.75 / 0.68 | 0.94 / 0.69 (no fields: noise) |
+
+Before A0, DeltaBlue under --field-reps was 14% slower: SMI fields made
+`this.direction === FORWARD` an INT against a WORD, whose empty cell exited
+1.7M times per run into a memoized baseline; A0's exits that learn removed
+it (lazyExits 26). nbody's gate (no select on field loads, at least 60 Ir
+per pair less, steady at most 1.7 ms) holds; raytrace and DeltaBlue are not
+worse. Left off by default (making it the default is not tonight's call).
+The `mass` property is past nbody's 6 inline words: overflow properties have
+representations too, worth 6 decodes per pair.
+
 ## E34: the ceiling: ideal MIR for matmul and nbody against V8
 
 Hand-built MIR (Ideal.hx, `JIT2_IDEAL=multiply|advance`, variants js / dbl /
@@ -2755,3 +2808,4 @@ int-or-double words 32-41%; DBL_OFF encoding 22-33%. Ceiling with today's
 representation and field reps: matmul at V8, nbody ~57%. Raw double fields
 (GC by layout) and canonicalizing NaN only where payloads enter would pass
 V8 on nbody: both are user decisions, not implemented.
+

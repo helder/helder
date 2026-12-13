@@ -3959,20 +3959,74 @@ class Jit {
 	// code is guarded on where o is the object and it is known (null: not known,
 	// as in generic code and overflow arrays). Every inline field access of
 	// compiled code goes through these two, the representation's one place.
-	function fieldLoad(o:Int, off:Int, sw:Null<I64>):Int return load(o, off, Opt.MField);
+	// (the value as fieldKind(sw, off): a double field's as a number, an int
+	// field's as an int32, under the guard on sw's layout, of which the
+	// representation is part: Obj.Shape)
+	// (ovf: o the overflow array of an object of shape word sw)
+	function fieldLoad(o:Int, off:Int, sw:Null<I64>, ovf = false):Int {
+		var w = load(o, off, Opt.MField);
+		return switch fieldRep(sw, off, ovf) {
+			case Obj.Shape.DBL: unbox(K.NUM, w);
+			case Obj.Shape.SMI: unbox(K.INT, w);
+			case _: w;
+		}
+	}
+
+	function fieldKind(sw:Null<I64>, off:Int, ovf = false):Int
+		return switch fieldRep(sw, off, ovf) {
+			case Obj.Shape.DBL: K.NUM;
+			case Obj.Shape.SMI: K.INT;
+			case _: K.WORD;
+		}
+
+	// (the representation of the field at off of shape word sw's objects, or
+	// of their overflow arrays)
+	static function fieldRep(sw:Null<I64>, off:Int, ovf:Bool):Int {
+		if (!Obj.Shape.fieldReps || sw == null) return Obj.Shape.TAGGED;
+		var sh = Obj.Shape.all[(sw & 0xFFFFFF).toInt()];
+		var j = ovf ? (off >> 3) + sh.cap : (off >> 3) - sh.base;
+		return j >= 0 && (ovf || j < sh.cap) ? sh.rep(j) : Obj.Shape.TAGGED;
+	}
 
 	// (v the word to store, of a value of kind k on the stack: the barrier
-	// skipped for numbers and booleans)
-	function fieldStore(o:Int, off:Int, v:Int, k:Int, sw:Null<I64>) storeRaw(o, off, v, isNumK(k) || k == K.BOOL);
+	// skipped for numbers and booleans, and for a number field's)
+	function fieldStore(o:Int, off:Int, v:Int, k:Int, sw:Null<I64>, ovf = false)
+		storeRaw(o, off, v, isNumK(k) || k == K.BOOL || fieldRep(sw, off, ovf) != Obj.Shape.TAGGED);
 
 	// the word to store in the field at off of an object of shape word sw (null:
 	// not known) for a value of kind k, raw as that kind and v as a word; where
 	// it does not fit the field, to slow (emitted before anything is stored)
-	function fieldValue(v:Int, k:Int, raw:Int, sw:Null<I64>, off:Int, slow:MBlock):Int return v;
+	function fieldValue(v:Int, k:Int, raw:Int, sw:Null<I64>, off:Int, slow:MBlock, ovf = false):Int {
+		switch fieldRep(sw, off, ovf) {
+			case Obj.Shape.DBL:
+				// (a double's word, an int's converted; the canonical NaN's for any NaN)
+				if (k == K.NUM) return select(I64, cmp(FNe, raw, raw), i64(NAN_WORD), op2(Add, I64, op1(FToBits, I64, raw), i64(DBL_OFF)));
+				if (k == K.INT) return op2(Add, I64, op1(FToBits, I64, op1(I2F, F64, raw)), i64(DBL_OFF));
+				var ok = block();
+				br(cmp(CULt, v, i64(DBL_OFF)), slow, ok);
+				cur = ok;
+				var d = op2(Add, I64, op1(FToBits, I64, op1(I2F, F64, op1(Trunc, I32, v))), i64(DBL_OFF));
+				return select(I64, cmp(CULt, v, i64(INT_TAG)), v, d);
+			case Obj.Shape.SMI:
+				if (k == K.INT) return v;
+				var ok = block();
+				br(cmp(CULt, v, i64(INT_TAG)), slow, ok);
+				cur = ok;
+				return v;
+			case _:
+				return v;
+		}
+	}
 
 	// (generic code's write by a cache entry icp, which it has found o's: to
-	// slow where the entry's field needs a check this code does not make)
-	function fieldEntryCheck(icp:Int, slow:MBlock) {}
+	// slow where the entry's field has a representation, whose check the
+	// runtime makes)
+	function fieldEntryCheck(icp:Int, slow:MBlock) {
+		if (!Obj.Shape.fieldReps) return;
+		var ok = block();
+		br(cmp(CEq, load(icp, 24, Opt.MCallOnly), i64(0)), ok, slow);
+		cur = ok;
+	}
 
 	// to `obj` where w is a reference to an object (an array of words), else to `no`
 	function ifObject(w:Int, obj:MBlock, no:MBlock) {
@@ -4066,7 +4120,7 @@ class Jit {
 				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
 				var st = save(), slow = block(true);
 				if (own) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
-				var v = if (holder == 0) fieldLoad(ov, off, e) else if (own) fieldLoad(load(ov, 8, Opt.MField), off, null) else {
+				var v = if (holder == 0) fieldLoad(ov, off, e) else if (own) fieldLoad(load(ov, 8, Opt.MField), off, e, true) else {
 					var ok = block();
 					if (facts.get(EPOCH) == epoch) jmp(ok) else
 						br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
@@ -4088,7 +4142,7 @@ class Jit {
 				facts = fs;
 				fnFacts = ffs;
 				if (replace) sp--;
-				push(K.WORD, v);
+				push(own ? fieldKind(e, off, holder != 0) : K.WORD, v);
 				var cont = cur, st2 = save();
 				restore(st);
 				cur = slow;
@@ -4520,7 +4574,7 @@ class Jit {
 				var st = save(), slow = block(true);
 				var ovfOwn = ns == Obj.OVF_OWN;
 				if (ns == 0 || ovfOwn) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
-				if (ovfOwn) fieldStore(load(ov, 8, Opt.MField), off, fieldValue(vv, vk, vr, null, off, slow), vk, null) else {
+				if (ovfOwn) fieldStore(load(ov, 8, Opt.MField), off, fieldValue(vv, vk, vr, e, off, slow, true), vk, e, true) else {
 				// (the value as the field holds it, in the shape the object has after)
 				var fv = fieldValue(vv, vk, vr, ns != 0 ? ns : e, off, slow);
 				if (ns != 0) {

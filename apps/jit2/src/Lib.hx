@@ -565,7 +565,8 @@ class Lib {
 		}
 		if (k == "length" && Obj.clsOf(ow) == Obj.ARRAY) return ofInt(Obj.arrayLength(ow)).bits();
 		if (k == "prototype") Obj.ensurePrototype(ow);
-		var s0 = Obj.shapeOf(ow), h = ow;
+		// (an object of a deprecated shape migrated here: a miss)
+		var s0 = Obj.current(ow), h = ow;
 		while (true) {
 			var s = Obj.shapeOf(h);
 			var i = s.index.get(k);
@@ -622,7 +623,8 @@ class Lib {
 		var ow = W.of(o);
 		// (a string's reads are String.prototype's, cached under strShape's word)
 		var str = !Obj.isObj(ow) && isStr(ow);
-		if (Obj.isObj(ow) || str) {
+		// (an object of a deprecated shape: to getIc, which migrates it)
+		if (Obj.isObj(ow) && !Obj.shapeOf(ow).deprecated || str) {
 			var sw = str ? Obj.strShape.word() : Mem.getI64(ow.ptr(), 0);
 			var k = 0, ways = Jit.ways;
 			var at = rootAddr(ic);
@@ -665,11 +667,20 @@ class Lib {
 	static function icWrite(o:I64, key:I64, v:I64, ic:Int, define:Int):I64 {
 		var ow = W.of(o);
 		var at = rootAddr(ic);
-		if (Obj.isObj(ow) && Mem.getI64(ow.ptr(), 0) == Mem.getI64(at, 0)) {
+		// (an object of a deprecated shape: to putIc, which migrates it)
+		if (Obj.isObj(ow) && Mem.getI64(ow.ptr(), 0) == Mem.getI64(at, 0) && !Obj.shapeOf(ow).deprecated) {
 			var ns = Mem.getI64(at, 16), off = Mem.getI32(at, 8);
-			if (ns == Obj.OVF_OWN) setWord(W.of(Mem.getI64(ow.ptr(), 8)), off, W.of(v)) else {
+			var vw = W.of(v), ovf = ns == Obj.OVF_OWN;
+			if (Mem.getI64(at, 24) != (0 : I64)) {
+				// (a field of a representation: the value as it holds it, if it fits)
+				var t = Obj.Shape.all[((ns != (0 : I64) && !ovf ? ns : Mem.getI64(at, 0)) & 0xFFFFFF).toInt()];
+				var r = t.rep(ovf ? (off >> 3) + t.cap : (off >> 3) - t.base);
+				if (!Obj.Shape.fits(r, vw)) return putIc(o, key, v, ic, define);
+				vw = Obj.Shape.encode(r, vw);
+			}
+			if (ovf) setWord(W.of(Mem.getI64(ow.ptr(), 8)), off, vw) else {
 				if (ns != (0 : I64)) Mem.setI64(ow.ptr(), 0, ns);
-				setWord(ow, off, W.of(v));
+				setWord(ow, off, vw);
 			}
 			return TRUE;
 		}
@@ -696,29 +707,34 @@ class Lib {
 				return TRUE;
 			}
 		}
-		var s = Obj.shapeOf(ow);
+		var s = Obj.current(ow);
 		var i = s.index.get(k);
 		var at = rootAddr(ic);
+		Obj.setProp(ow, k, vw);
+		// (the entry filled for the shape after the write: where the write
+		// widened a field's representation, the object's new one, in place)
+		var t = Obj.shapeOf(ow);
 		if (i != null) {
 			// (not a prototype's: its writes go by setProp, which keeps the epoch,
 			// on which compiled calls of its methods rely)
-			if (i < s.cap && !s.isProto) {
-				Mem.setI64(at, 0, s.word());
-				Mem.setI64(at, 8, (s.base + i) * 8);
+			if (i < t.cap && !t.isProto) {
+				Mem.setI64(at, 0, t.word());
+				Mem.setI64(at, 8, (t.base + i) * 8);
 				Mem.setI64(at, 16, 0);
-			} else if (!s.isProto && !s.dict) {
+				Mem.setI64(at, 24, t.rep(i) != Obj.Shape.TAGGED ? 1 : 0);
+			} else if (!t.isProto && !t.dict) {
 				// (in the overflow array, there already: OVF_OWN)
-				Mem.setI64(at, 0, s.word());
-				Mem.setI64(at, 8, (i - s.cap) * 8);
+				Mem.setI64(at, 0, t.word());
+				Mem.setI64(at, 8, (i - t.cap) * 8);
 				Mem.setI64(at, 16, Obj.OVF_OWN);
+				Mem.setI64(at, 24, t.rep(i) != Obj.Shape.TAGGED ? 1 : 0);
 			}
-		} else if (!s.isProto && s.keys.length < s.cap) {
-			var ns = s.add(k);
+		} else if (!s.isProto && s.keys.length < s.cap && t.parent == s && t.keys.length == s.keys.length + 1) {
 			Mem.setI64(at, 0, s.word());
 			Mem.setI64(at, 8, (s.base + s.keys.length) * 8);
-			Mem.setI64(at, 16, ns.word());
+			Mem.setI64(at, 16, t.word());
+			Mem.setI64(at, 24, t.rep(s.keys.length) != Obj.Shape.TAGGED ? 1 : 0);
 		}
-		Obj.setProp(ow, k, vw);
 		return TRUE;
 	}
 
