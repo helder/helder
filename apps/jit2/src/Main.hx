@@ -38,6 +38,8 @@ class Main {
 			else if (a == "--no-inline") Jit.inlining = false;
 			else if (a == "--no-shapes") Jit.shapes = false;
 			else if (a == "--first") Jit.firstCall = true;
+			else if (a == "--learn") Jit.learnRegions = true;
+			else if (StringTools.startsWith(a, "--learn-iters=")) Jit.learnIters = Std.parseInt(a.substr(14));
 			else if (StringTools.startsWith(a, "--first-after=")) Jit.firstAfter = Std.parseInt(a.substr(14));
 			else if (a == "--no-mega") Jit.mega = false;
 			else if (a == "--lazy") Jit.lazyVers = true;
@@ -97,6 +99,8 @@ class Main {
 				emptySites: Jit.emptySites,
 				polySites: Jit.polySites,
 				feedbackRecompiles: Jit.feedbackRecompiles,
+				learning: Jit.learning,
+				learnBytes: Jit.learnBytes,
 				regions: Jit.regions,
 				totalMs: total
 			}) + "\n");

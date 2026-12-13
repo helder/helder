@@ -22,6 +22,8 @@ class Fn {
 	// (lazy versioning: the versions run so far, by key; the code's generation,
 	// also in a roots word that stale code checks on entry)
 	public var reached:Map<String, Bool> = new Map();
+	// (loop headers whose learning region was compiled: Jit.learnRegions)
+	public var learned:Map<Int, Bool> = new Map();
 	// (the region compiled for each exit key: stale activations, as recursion
 	// leaves, taking an exit already compiled go there, compiling nothing)
 	public var regionOf:Map<String, Ptr> = new Map();
@@ -104,6 +106,9 @@ class Exit {
 	public var kinds:Array<Int>;
 	// (the op at pc as its generic code: a shape-specialized access that missed)
 	public var generic = false;
+	// (a learning region's way out: its region compiled with what it learned)
+	// (1: from the iteration's end, to learn over more; 2: what was learned compiled)
+	public var learned = 0;
 
 	public function new(fn, pc, kinds, generic = false) {
 		this.fn = fn;
@@ -167,6 +172,16 @@ class Jit {
 	// lazy versioning's exits: 0 recompile the function with an entry at the
 	// exit, 1 compile the code from the exit on (the function again at its next call)
 	public static var lazyMode = 2;
+	// the first exit inside a loop compiles a learning region: the loop's
+	// code from the exit, its refined values' outcomes recorded (not split),
+	// to an exit at the back edge (or out of the loop), whose region then has
+	// the iteration's outcomes as its versions. Outcomes recorded are
+	// compiled eagerly wherever compiled (EXPERIMENTS E10)
+	public static var learnRegions = false;
+	public static var learning = 0;
+	public static var learnIters = 8;
+	public static var learnBytes = 0;
+	static var traceExits = Sys.getEnv("JIT2_TRACE_EXITS") != null;
 	// entries of a property read's inline cache (polymorphic up to this many shapes)
 	public static var ways = 2;
 	// past them, the megamorphic cache (probed inline before the runtime)
@@ -208,6 +223,13 @@ class Jit {
 	var homed:Array<Bool>;
 	var idx:Array<Bool>; // (by slot: an INT below 2^31 - 1, as K.IDX)
 	var pcold = false; // (the code is on a cold path, for version())
+	var learn = false;
+	var learnArmed = false;
+	var learnLoop = false;
+	var learnCount = -1;
+	var learnBypass = false;
+	var learnHead = -1;
+	var learnEnd = -1;
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
@@ -248,7 +270,8 @@ class Jit {
 	static function exit(fp:Ptr, at:Int):I64 {
 		var e = Exit.all[at], f = Fn.all[e.fn];
 		lazyExits++;
-		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "");
+		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
+		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)}\n');
 		if (e.generic) f.unspec.set(e.pc, true);
 		if (lazyMode >= 1 && f.regionOf.exists(key)) {
 			// (a specialized access that keeps missing: its function, compiled
@@ -368,6 +391,7 @@ class Jit {
 			f.bytes = len;
 		}
 		totalBytes += len;
+		if (j.learn) learnBytes += len;
 		compiled++;
 		totalMs += (haxe.Timer.stamp() - t0) * 1000;
 		return entry;
@@ -688,6 +712,33 @@ class Jit {
 		// (mode 2: only a refined value's outcomes wait until they run; the rest eagerly)
 		// (not in inlined code: its exits would be the callee's, compiled for the
 		// callee, and the caller's copy would take them every time)
+		// (a learning region: back to its loop's header or out of the loop by an exit)
+		if (learn && learnArmed && !learnBypass && inl == null) {
+			if (at == learnHead && pc >= at) {
+				if (!learnLoop) {
+					exitTo(at, wanted(at), false, learnIters > 0 ? 1 : 2);
+					return;
+				}
+				// (learnIters iterations, then what they learned compiled)
+				var cnt = rtRoot(learnCount < 0 ? learnCount = root(W.of(INT_TAG)) : learnCount);
+				var n = op2(Add, I64, load(cnt, 0, Opt.MCallOnly), i64(1));
+				store(cnt, 0, n, Opt.MOther);
+				var st = save(), more = block(), done = block(true);
+				br(cmp(CULt, n, i64(INT_TAG | learnIters)), more, done);
+				cur = done;
+				exitTo(at, wanted(at), false, 2);
+				restore(st);
+				cur = more;
+				learnBypass = true;
+				goto(at, exact);
+				learnBypass = false;
+				return;
+			}
+			if (at < learnHead || at > learnEnd) {
+				exitTo(at, wanted(at), false, 2);
+				return;
+			}
+		}
 		if (lazyVers && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reached.set(key, true);
@@ -721,13 +772,14 @@ class Jit {
 	// lazy versioning: a jump to a version not yet run. The state boxed home,
 	// the runtime compiles the function again with the version and an entry
 	// at this state, and runs it from here: its result is this code's
-	function exitTo(at:Int, want:Array<Int>, generic = false) {
+	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0) {
 		for (s in 0...want.length) {
 			var k = want[s];
 			if (k == K.DEAD) continue;
 			store(fp, (2 + s) * 8, box(k == K.IDX ? K.INT : k, coerce(s, k)), Opt.MFrame);
 		}
 		var e = new Exit(fn.id, at, want, generic);
+		e.learned = learned;
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
 		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);
@@ -910,6 +962,41 @@ class Jit {
 			for (t in succs(p)) if (t <= p) headers[t] = true;
 			p += 1 + B.SIZE[code[p]];
 		}
+		// (a learning region: the innermost loop around the exit, not yet learned)
+		if (learnRegions && lazyVers && region && osr != null && osr.learned == 1) {
+			// (the loop from its header, generic, iterations counted)
+			learn = true;
+			learnLoop = true;
+			learnHead = osr.pc;
+			learnEnd = osr.pc;
+			var q = 0;
+			while (q < code.length) {
+				for (t in succs(q)) if (t == learnHead && q > learnEnd) learnEnd = q;
+				q += 1 + B.SIZE[code[q]];
+			}
+		} else if (learnRegions && lazyVers && region && osr != null && !osr.generic && osr.learned == 0 && !fn.top) {
+			var q = 0;
+			while (q < code.length) {
+				for (t in succs(q)) if (t <= osr.pc && q >= osr.pc && t > learnHead) {
+					learnHead = t;
+					learnEnd = q;
+				}
+				q += 1 + B.SIZE[code[q]];
+			}
+			if (learnHead >= 0) {
+				// (the loop's end: its last back edge to the header)
+				q = 0;
+				while (q < code.length) {
+					for (t in succs(q)) if (t == learnHead && q > learnEnd) learnEnd = q;
+					q += 1 + B.SIZE[code[q]];
+				}
+			}
+			if (learnHead >= 0 && !fn.learned.exists(learnHead)) {
+				learn = true;
+				fn.learned.set(learnHead, true);
+				learning++;
+			}
+		}
 		var n = nloc + fn.code.maxStack;
 		kind = [for (_ in 0...n) K.DEAD];
 		val = [for (_ in 0...n) -1];
@@ -975,6 +1062,7 @@ class Jit {
 			sp = ks.length - nloc;
 			forced = true;
 			goto(osr.pc, true);
+			learnArmed = true;
 			sp = 0;
 			for (s in 0...kind.length) kind[s] = K.DEAD;
 			cur = normal;
@@ -1201,6 +1289,16 @@ class Jit {
 	// in the version of each outcome. False where the budget is spent.
 	function refine(s:Int):Bool {
 		if (kind[s] != K.WORD || nvers + 3 > budget) return false;
+		// (the outcomes recorded at this refinement, INT_TAG | 1 int, 2 number, 4 other)
+		var seen = learnRegions && lazyVers && inl == null && !fn.top ? ic(1) : -1;
+		if (learn) {
+			var w = val[s];
+			var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), i64(INT_TAG | 2), i64(INT_TAG | 4)));
+			var cell = rtRoot(seen);
+			store(cell, 0, op2(Or, I64, load(cell, 0, Opt.MCallOnly), bit), Opt.MOther);
+			return false;
+		}
+		var mask = seen >= 0 ? Mem.getI64(rootAddr(seen), 0).toInt() : 0;
 		// (not where this pc has its specializations already: the generic path)
 		if (policy != 0) {
 			var list = vers.get(pc);
@@ -1213,11 +1311,13 @@ class Jit {
 		split(cmp(CUGe, w, i64(INT_TAG)), isInt -> {
 			if (isInt) {
 				set(s, K.INT, op1(Trunc, I32, w));
+				if ((mask & 1) != 0) forced = true;
 				armGoto(pc);
 			} else {
 				split(cmp(CUGe, w, i64(DBL_OFF)), isNum -> {
 					if (isNum) set(s, K.NUM, op1(BitsToF, F64, op2(Sub, I64, w, i64(DBL_OFF))));
 					else set(s, K.REF, w);
+					if ((mask & (isNum ? 2 : 4)) != 0) forced = true;
 					armGoto(pc);
 				});
 			}
@@ -1369,7 +1469,8 @@ class Jit {
 			else if (policy != 0 && op >= LT && op != SHR) push(K.BOOL, cmp(CEq, r, i64(TRUE)));
 			else push(K.WORD, r);
 		}
-		if (!numeric) {
+		// (in a learning region: the runtime's, not a version per outcome)
+		if (!numeric || learnLoop) {
 			generic();
 			return true;
 		}
