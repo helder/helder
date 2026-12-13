@@ -3679,7 +3679,7 @@ class Jit {
 	// as its generic code, compiled when first run (else here, now)
 	// (a specialized access's miss: the runtime's lookup, which fills the
 	// cache, rather than the generic code inline)
-	public static var missCall = false;
+	public static var missCall = true;
 
 	function slowRead(ov:Int, name:String, replace:Bool, next:Int, at:Int) {
 		var r = helper("jit2_ic_read", [ov, str(name), i32(at), i32(mega ? Obj.megaKey(name) : 0)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);

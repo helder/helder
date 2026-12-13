@@ -1898,3 +1898,72 @@ Caution from the same audit: on the compile-bound held-out programs, the
 prototypes that add code to every generic read regressed (linalg_fft +27%,
 raytracer +24%..+58% whole-run instructions). Such changes go only into
 specialized reads and feedback-flagged sites.
+
+## E23. Overflow inline caches; specialized accesses' misses by call
+
+From the CPU audit (E21): a property past an object's 6 inline words never
+hit an inline cache.
+
+- A prototype's property in its overflow array: cached with that array as
+  the holder. Safe: only adding a key replaces the array, and adding a key
+  to a prototype bumps the epoch prototype hits test.
+- An object's own one: holder OVF_OWN (1, no reference). Specialized reads
+  and writes load through word 1 (`load(load(o, 8), off)`). The audit's
+  version added a branchless select to every generic read (6 MIR ops; +14%
+  code on linalg_fft). Here the entry's epoch is 0, never current, so
+  generic reads take it down their prototype path's epoch test to the
+  runtime: no generic code at all. Generic writes branch on it on their
+  transition path (they would store the sentinel as a shape otherwise).
+
+Steady ms (clog kernels, median of 3 runs' medians), before -> after:
+
+| | budgeted | gate open |
+|---|---|---|
+| raytrace | 6.32 -> 6.43 | 2.54 -> 2.63 |
+| nbody | 29.5 -> 21.6 | 14.3 -> 4.19 |
+| deltablue | 27.3 -> 26.3 | 10.8 -> 10.1 |
+| richards | 37.4 -> 27.9 | 18.6 -> 12.3 |
+
+nbody's gain is the audit's capacity-8 result without changing capacity:
+adaptive constructor sizing now mostly saves the indirection, to be
+re-measured before building it.
+
+But code grew with the gate open (raytracer 3137 -> 3574 KB, linalg_fft
+4243 -> 4773, nbody 788 -> 1155): reads that were a helper call (never
+cached) became specialized, and each specialized access carried the
+whole generic access inline as its miss arm (about 1 KB). The clog
+kernels' whole-run wall time measures nothing here: their harness repeats
+for a fixed time.
+
+`--miss-call`: a specialized access's miss calls the runtime instead.
+- First with the full lookup (getIc/putIc): code -20..-34%, but steady
+  raytrace 2.5 -> 6.6 ms, richards 12.8 -> 28 ms. Specialized writes
+  compare with the shape seen when compiled; the generic code with the
+  cache's current entry, which the runtime refills.
+- Then with jit2_ic_read / jit2_ic_write, which probe the cache entries
+  (and the megamorphic table) as the generic code does, then fall back
+  to the lookup: steady even (raytrace 2.64 -> 2.79, nbody 4.24 -> 3.94,
+  deltablue 11.6 -> 11.2, richards 14.6 -> 12.0).
+
+Now the default (`--no-miss-call` for the old). Held-out whole-run wall s,
+min of 5, base (before E23) -> E23 with --miss-call:
+
+| | budgeted | gate open |
+|---|---|---|
+| json_roundtrip | 0.07 -> 0.06 | 0.46 -> 0.35 |
+| raytracer | 0.26 -> 0.26 | 1.99 -> 1.53 |
+| expr_parser | 0.20 -> 0.18 | 0.58 -> 0.47 |
+| linalg_fft | 0.28 -> 0.29 | 2.74 -> 2.74 |
+| pathfind | 0.68 -> 0.70 | 1.29 -> 1.06 |
+| automata | 0.53 -> 0.57 | 0.39 -> 0.41 |
+| text_stats | 0.63 -> 0.63 | 0.53 -> 0.55 |
+| query_engine | 0.22 -> 0.19 | 0.69 -> 0.64 |
+| bytecode_vm | 4.98 -> 4.64 | 5.48 -> 4.93 |
+
+bench/js.mjs geomean (9 workloads), --no-miss-call -> default:
+
+| config | steady ms | code KB | compile ms |
+|---|---|---|---|
+| default (lazy) | 12.17 -> 11.85 | 833 -> 763 | 419 -> 360 |
+| tiers | 10.00 -> 9.97 | 143 -> 129 | 54 -> 48 |
+| tiers, gate open | 5.40 -> 4.97 | 264 -> 214 | 116 -> 86 |

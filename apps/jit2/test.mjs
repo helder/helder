@@ -17,7 +17,7 @@ let pass = 0, fail = 0
 for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js') && f.includes(filter)).sort()) {
   const file = path.join(dir, f)
   const want = spawnSync(NODE, [file], {encoding: 'utf8'})
-  for (const [lane, env, flags] of [['', {}, []], ['gc', {RT_MINOR_KB: '16'}, []], ['cap1', {}, ['--ver-cap=1']], ['lazy', {}, ['--lazy=1']], ['opt', {}, ['--opt']], ['eager', {}, ['--eager']], ['ways1', {}, ['--ways=1', '--no-mega']], ['nolearn', {}, ['--no-learn']], ['tiers', {}, ['--tiers', '--compile-share=0']], ['tiersgate', {}, ['--tiers']], ['nolayout', {}, ['--no-layout-guards']], ['tiers0', {}, ['--tiers', '--compile-share=0', '--tier-up=2', '--tier-per-op=0', '--deopt-limit=1']], ['gctiers0', {RT_MINOR_KB: '16'}, ['--tiers', '--compile-share=0', '--tier-up=2', '--tier-per-op=0', '--deopt-limit=1']]]) {
+  for (const [lane, env, flags] of [['', {}, []], ['gc', {RT_MINOR_KB: '16'}, []], ['cap1', {}, ['--ver-cap=1', '--no-miss-call']], ['lazy', {}, ['--lazy=1']], ['opt', {}, ['--opt']], ['eager', {}, ['--eager']], ['ways1', {}, ['--ways=1', '--no-mega']], ['nolearn', {}, ['--no-learn']], ['tiers', {}, ['--tiers', '--compile-share=0']], ['tiersgate', {}, ['--tiers']], ['nolayout', {}, ['--no-layout-guards']], ['tiers0', {}, ['--tiers', '--compile-share=0', '--tier-up=2', '--tier-per-op=0', '--deopt-limit=1']], ['gctiers0', {RT_MINOR_KB: '16'}, ['--tiers', '--compile-share=0', '--tier-up=2', '--tier-per-op=0', '--deopt-limit=1']]]) {
     const got = spawnSync(exe, [...flags, file], {encoding: 'utf8', env: {...process.env, ...env}})
     const ok = got.stdout === want.stdout && (got.status === 0) === (want.status === 0)
     if (ok) pass++
