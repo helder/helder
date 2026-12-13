@@ -4035,7 +4035,12 @@ class Jit {
 				goto(k - K.RET);
 				return false;
 			case B.check_ctor:
-				// (a class constructor called without new: TypeError)
+				// (a class constructor called without new: TypeError; inlined at
+				// a new, new.target the function: nothing to check)
+				if (ntVal >= 0) {
+					pc = next;
+					return true;
+				}
 				var bad = block(true), ok = block();
 				br(cmp(CEq, word(ntSlot), i64(UNDEF)), bad, ok);
 				cur = bad;

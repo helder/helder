@@ -3011,6 +3011,14 @@ that word (`--no-frame-stores`, stat `storesRemoved`, raytrace 449).
 steady Ir (G, `--field-reps`): raytrace 11.97 -> 11.51 Mi, richards 69.45
 -> 69.35, others unchanged. All lanes 3139/0.
 
+Also: an inlined class constructor's check_ctor compiles to nothing (its
+new.target is the function). Tried and dropped: under `--graph`, the new
+object known by its shape (`--new-facts`' exit on a cache miss) with the
+allocation's slow way a call that keeps facts (it only allocates). raytrace
+11.51 -> 11.40 Mi, others unchanged, more compile: the constructor's own
+transitions (`this.x = ...`) clear every fact anyway; keeping them needs
+to know the new object has not escaped.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger
