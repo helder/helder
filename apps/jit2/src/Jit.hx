@@ -28,6 +28,10 @@ class Fn {
 	public var gen = 0;
 	public var genRoot = -1;
 	public var compiles = 0;
+	// (runs of its code's not-yet-run sites, since its last compilation)
+	public var firstRuns = 0;
+	// (ops whose specialized access missed: generic in later compilations)
+	public var unspec:Map<Int, Bool> = new Map();
 	// (roots words of its caches and constants, by site: kept across
 	// recompilations, and shared by a site's versions)
 	public var sites:Map<Int, Int> = new Map();
@@ -143,6 +147,16 @@ class Jit {
 	// property reads and writes of a site that saw one shape: specialized to it
 	public static var shapes = true;
 	public static var specialized = 0;
+	// (sites compiled with nothing observed yet, and with more than one shape)
+	public static var emptySites = 0;
+	public static var polySites = 0;
+	// a site nothing has run through yet: a call of the runtime's cache, whose
+	// first run has the function compiled again at its next call (selective
+	// recompilation, with what the run observed), at most recompileCap times
+	public static var firstCall = false;
+	public static var recompileCap = 8;
+	public static var firstAfter = 1;
+	public static var feedbackRecompiles = 0;
 	// lazy versioning: versions compiled once run (exits to the runtime where
 	// not yet), the function recompiled with an entry at the exit's state
 	// (by default a refined value's outcomes compile when first run: E6)
@@ -235,7 +249,16 @@ class Jit {
 		var e = Exit.all[at], f = Fn.all[e.fn];
 		lazyExits++;
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "");
-		if (lazyMode >= 1 && f.regionOf.exists(key)) return CCall.c2(f.regionOf.get(key), fp, -1);
+		if (e.generic) f.unspec.set(e.pc, true);
+		if (lazyMode >= 1 && f.regionOf.exists(key)) {
+			// (a specialized access that keeps missing: its function, compiled
+			// again, has the op generic)
+			if (e.generic && !f.dirty && f.genRoot >= 0 && f.compiles < recompileCap) {
+				f.dirty = true;
+				Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+			}
+			return CCall.c2(f.regionOf.get(key), fp, -1);
+		}
 		f.reached.set(key, true);
 		var code = Ptr.nil();
 		var msg = try {
@@ -2085,6 +2108,8 @@ class Jit {
 		}
 		var at = ic(4 * ways), icp = rtRoot(at);
 		readSites++;
+		var e0 = Mem.getI64(rootAddr(at), 0);
+		if (e0 == HOLE) emptySites++ else if (ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != HOLE) polySites++;
 		if (specializable()) {
 			var e = Mem.getI64(rootAddr(at), 0);
 			var holder = Mem.getI64(rootAddr(at), 16);
@@ -2118,12 +2143,70 @@ class Jit {
 				return true;
 			}
 		}
+		if (firstSite(at)) {
+			var top = outer();
+			secondRun(icp);
+			var r = helper("jit2_get_first", [ov, str(name), i32(at), i32(mega ? Obj.megaKey(name) : 0), i32(top.fn.id), i32(top.fn.gen)],
+				[I64, I64, I32, I32, I32, I32], I64, true, replace ? 1 : 0);
+			check(r);
+			if (replace) sp--;
+			push(K.WORD, r);
+			goto(next);
+			return false;
+		}
 		genericRead(ov, name, replace, next, at, icp, false);
 		return false;
 	}
 
+	// (a site not yet run, in code compiled again once it has)
+	function firstSite(at:Int):Bool
+		return firstCall && lazyVers && shapes && !outer().fn.top && !outer().region && Mem.getI64(rootAddr(at), 0) == HOLE;
+
+	// (a run once more: the cache filled by the first, so the code from here on
+	// compiled with it, as a region, when lazy exits are taken here)
+	function secondRun(icp:Int) {
+		if (!(lazyVers && inl == null && lazyMode == 2)) return;
+		var st = save(), again = block(true), first = block();
+		br(cmp(CNe, load(icp, 0, Opt.MCallOnly), i64(HOLE)), again, first);
+		cur = again;
+		exitTo(pc, wanted(pc));
+		restore(st);
+		cur = first;
+	}
+
+	function outer():Jit {
+		var j = this;
+		while (j.inl != null) j = j.inl;
+		return j;
+	}
+
+	// a first run's cache miss: the function, if this code is its current, due again
+	static function feedback(fid:Int, gen:Int) {
+		var f = Fn.all[fid];
+		if (f.gen == gen && ++f.firstRuns >= firstAfter && !f.dirty && f.genRoot >= 0 && f.compiles < recompileCap) {
+			feedbackRecompiles++;
+			f.firstRuns = 0;
+			f.dirty = true;
+			Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+		}
+	}
+
+	@:keep @:hxmc.export("jit2_get_first")
+	static function getFirst(o:I64, key:I64, ic:Int, kid:Int, fid:Int, gen:Int):I64 {
+		var r = @:privateAccess Lib.getIc(o, key, ic, kid);
+		feedback(fid, gen);
+		return r;
+	}
+
+	@:keep @:hxmc.export("jit2_put_first")
+	static function putFirst(o:I64, key:I64, v:I64, ic:Int, define:Int, fid:Int, gen:Int):I64 {
+		var r = @:privateAccess Lib.putIc(o, key, v, ic, define);
+		feedback(fid, gen);
+		return r;
+	}
+
 	// (not where a run once learns nothing, nor where the cache is empty)
-	inline function specializable():Bool return shapes && !fn.top && !(osr != null && osr.generic && pc == osr.pc);
+	inline function specializable():Bool return shapes && !fn.top && !fn.unspec.exists(pc) && !(osr != null && osr.generic && pc == osr.pc);
 
 	// where a specialized access's test fails: the op again from its own state,
 	// as its generic code, compiled when first run (else here, now)
@@ -2232,6 +2315,7 @@ class Jit {
 		var at = ic(4), icp = rtRoot(at);
 		var name = key(ci);
 		var ov = word(oS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
+		if (Mem.getI64(rootAddr(at), 0) == HOLE) emptySites++;
 		if (specializable()) {
 			var e = Mem.getI64(rootAddr(at), 0);
 			if (e != HOLE) {
@@ -2263,6 +2347,16 @@ class Jit {
 				cur = cont;
 				return true;
 			}
+		}
+		if (firstSite(at)) {
+			var top = outer();
+			secondRun(icp);
+			var r = helper("jit2_put_first", [ov, str(name), vv, i32(at), i32(define ? 1 : 0), i32(top.fn.id), i32(top.fn.gen)],
+				[I64, I64, I64, I32, I32, I32, I32], I64, true, define ? 1 : 2);
+			check(r);
+			sp -= define ? 1 : 2;
+			goto(next);
+			return false;
 		}
 		genericWrite(ov, vv, numeric, name, define, next, at, icp, false);
 		return false;
