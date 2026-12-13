@@ -105,17 +105,16 @@ On multiply's OSR compile, 273 instructions are hot and 278 cold.
 
 ### Fallback
 
-Over apps/jit2/test/*.js (63 files, C2), graph2 built 346 compiles. In 148
-cases it returned null and the walker compiled instead (30%; it was 43% at
-C1). Top reasons:
+Over apps/jit2/test/*.js (66 files, C3), graph2 built 461 compiles. In 74
+cases it returned null and the walker compiled instead: 14%. It was 43% at
+C1 and 30% at C2. Top reasons:
 
-- generic `length`: 24
-- define_field: 17
-- element accesses that had missed: 17
-- polymorphic reads of prototype or string properties: 15
-- string properties: 10
+- polymorphic reads of prototype or string properties: 18
 - constructors: 10
-- typeof, closures, try/catch, cells, var refs: about 35
+- string properties: 10
+- closures: 8
+- try/catch: 6
+- cells and var refs: 10
 
 On the five `*_hoist.js` programs, Graph built:
 

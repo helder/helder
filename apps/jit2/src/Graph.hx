@@ -55,7 +55,7 @@ class Graph {
 		if (j.fn.top) return fail("top level");
 		if (only != null && only != j.fn.code.name) return fail("JIT2_GRAPH_ONLY");
 		var g = new Graph(j);
-		var mf:MFunc = null;
+		var mf:MFunc = null, t0 = haxe.Timer.stamp();
 		var extra0 = j.stackExtra, calls0 = j.calls, trans0 = j.transitions, this0 = j.thisLive;
 		var msg = try {
 			mf = g.run();
@@ -77,7 +77,7 @@ class Graph {
 			return fail(msg);
 		}
 		built++;
-		if (trace) Sys.stderr().writeString('graph2 built ${j.fn.code.name}${j.osr != null ? " osr " + j.osr.pc : ""}: ${mf.vals.length} MIR\n');
+		if (trace) Sys.stderr().writeString('graph2 built ${j.fn.code.name}${j.osr != null ? " osr " + j.osr.pc : ""}: ${mf.vals.length} MIR, ${g.rounds} rounds, ${Math.round((haxe.Timer.stamp() - t0) * 1e4) / 10} ms\n');
 		return mf;
 	}
 
@@ -124,6 +124,7 @@ class Graph {
 	var killsSeen:Map<Int, Bool> = new Map();
 	var nontriv:Map<Int, Array<Bool>> = new Map(); // (pass 1: header phis a back edge fed with another value)
 	var changed = false;
+	var rounds = 0;
 	// the op: its pc, its state on entry (exits leave from there)
 	var pc = 0;
 	var snapKinds:Array<Int>;
@@ -156,6 +157,7 @@ class Graph {
 			emit(true);
 			if (++round > 8) bail("no fixpoint");
 		} while (changed);
+		rounds = round;
 		// pass 2
 		var mf = emit(false);
 		return mf;
@@ -1341,8 +1343,12 @@ class Graph {
 				r = j.helper("jit2_new_array", [r], [I64], I64, true, a);
 				j.sp -= a;
 				j.push(K.REF, r);
-			case B.put_field:
-				if (!putField(j.top(1), j.top(), a)) return false;
+			case B.typeof_:
+				var t = j.top();
+				j.set(t, K.WORD, pure(() -> j.helper("jit2_typeof", [j.word(t)], [I64], I64, false)));
+			case B.put_field | B.define_field:
+				// (define_field: an object literal's, the object left on the stack)
+				if (!putField(j.top(1), j.top(), a, op == B.define_field)) return false;
 			case B.call | B.call_method:
 				if (!call(op, a)) return false;
 			default:
@@ -1356,9 +1362,37 @@ class Graph {
 	// arr[ix] (mode 2: both popped; 0: locals): an array's element in its length,
 	// no hole; else an exit, which records it (and the next compile bails)
 	function getElem(arrS:Int, ixS:Int, mode:Int):Bool {
-		if (j.kind[ixS] != K.INT) return bail("an element index not an int");
 		var miss = seen(1021);
-		if (miss.set) return bail("an element access that missed");
+		if (miss.set || j.kind[ixS] != K.INT) {
+			// (it missed before, or the index is no int: the array's element
+			// inline where it can be, else the runtime's read)
+			var av = j.word(arrS), iv = j.val[ixS];
+			function slowRead():Int {
+				var r = j.helper("jit2_get_elem", [av, j.word(ixS)], [I64, I64], I64, true, mode);
+				killed();
+				j.check(r);
+				return r;
+			}
+			var r = j.kind[ixS] != K.INT || (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF) ? slowRead() : withSlow(slow -> {
+				j.shapeTest(av, Obj.arrayRoot.word(), slow);
+				var inLen = j.block(), hit = j.block();
+				j.br(j.cmp(CULt, iv, j.load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, slow);
+				j.cur = inLen;
+				var base = j.load(av, Obj.W_ELEMS * 8, Opt.MField), ix = j.op1(ZExt, I64, iv);
+				var el = j.ins(Load, I64);
+				el.a = base;
+				el.b = ix;
+				el.imm2 = 8;
+				el.size = 8;
+				el.mem = Opt.MElem;
+				j.br(j.cmp(CNe, el.id, j.i64(HOLE)), hit, slow);
+				j.cur = hit;
+				return el.id;
+			}, slowRead);
+			j.sp -= mode;
+			j.push(K.WORD, r);
+			return true;
+		}
 		if (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF) return bail("an element of a non-object");
 		var av = j.val[arrS], iv = j.val[ixS];
 		var t = exitTail(pc, miss.cell, 1, -1);
@@ -1382,12 +1416,44 @@ class Graph {
 		return true;
 	}
 
+	// fast's value where it gets one, else (its branches to the cold block it
+	// is given) slow's, the runtime's: the two ways met in phis, the slots the
+	// call reloaded included; no facts after (the call may run code)
+	function withSlow(fast:MBlock->Int, slow:Void->Int):Int {
+		var st0 = save(), slowB = j.block(true);
+		var rF = fast(slowB);
+		var stF = save(), bF = j.cur;
+		var done = j.block();
+		j.jmp(done);
+		j.cur = slowB;
+		restore(st0);
+		var rS = slow();
+		var stS = save();
+		j.jmp(done);
+		j.cur = done;
+		restore(stF);
+		for (s in 0...stF.kind.length) {
+			if (stF.val[s] == stS.val[s] || stF.kind[s] == K.DEAD) continue;
+			if (stF.kind[s] != stS.kind[s]) bail("kinds that differ after a slow path");
+			j.set(s, stF.kind[s], j.phi(K.ty(stF.kind[s]), [stF.val[s], stS.val[s]]));
+		}
+		j.facts = new Map();
+		lt = st0.lt.copy();
+		return j.phi(I64, [rF, rS]);
+	}
+
 	// arr[ix] = v, the three popped: in an array's length, or at its end where its
 	// storage has room; else an exit
 	function putElem(arrS:Int, ixS:Int, vS:Int):Bool {
-		if (j.kind[ixS] != K.INT) return bail("an element index not an int");
 		var miss = seen(1021);
-		if (miss.set) return bail("an element store that missed");
+		if (miss.set || j.kind[ixS] != K.INT || (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF)) {
+			// (it missed before, or the index is no int: the runtime's write)
+			var r = j.helper("jit2_put_elem", [j.word(arrS), j.word(ixS), j.word(vS)], [I64, I64, I64], I64, true, 3);
+			killed();
+			j.check(r);
+			j.sp -= 3;
+			return true;
+		}
 		if (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF) return bail("an element of a non-object");
 		var av = j.val[arrS], iv = j.val[ixS], vv = j.word(vS), numeric = isNum(j.kind[vS]) || j.kind[vS] == K.BOOL;
 		var t = exitTail(pc, miss.cell, 1, -1);
@@ -1427,7 +1493,39 @@ class Graph {
 				j.push(K.INT, j.load(ov, Obj.W_LEN * 8, Opt.MField, I32, 4));
 				return true;
 			}
-			if (fn.unspec.exists(pc)) return bail("a generic length");
+			if (j.facts.get(ov) == Obj.strShape.word()) {
+				if (replace) j.sp--;
+				j.push(K.INT, j.load(ov, 0, Opt.MConst, I32, 4));
+				return true;
+			}
+			if (fn.noSpec.exists(pc)) return bail("a generic length");
+			if (fn.unspec.exists(pc)) {
+				// (an array's or a string's, inline as the walker's: anything
+				// else an exit)
+				var t = exitTail(pc, -1, 0, -1, true);
+				var n0 = t.block.preds.length;
+				var ref = j.block(), words = j.block(), arr = j.block(), notWords = j.block(), isStr = j.block(), done = j.block();
+				j.br(j.cmp(CULt, j.op2(Sub, I64, ov, j.i64(UNDEF + 1)), j.i64(((1 : I64) << 48) - UNDEF - 1)), ref, t.block);
+				j.cur = ref;
+				var ty = j.load(ov, -8, Opt.MConst, I32, 2);
+				j.br(j.cmp(CEq, ty, j.i32(Obj.T_WORDS)), words, notWords);
+				j.cur = words;
+				j.br(j.cmp(CEq, j.op2(And, I32, j.op2(Shr, I32, j.load(ov, 0, Opt.MField, I32, 4), j.i32(24)), j.i32(0xFF)), j.i32(Obj.ARRAY)), arr, t.block);
+				j.cur = arr;
+				var la = j.load(ov, Obj.W_LEN * 8, Opt.MField, I32, 4);
+				j.jmp(done);
+				j.cur = notWords;
+				// (hxmc's strings: type 16 or 17, the length the first int32)
+				j.br(j.cmp(CEq, j.op2(Or, I32, ty, j.i32(1)), j.i32(17)), isStr, t.block);
+				tailEdges(t, n0);
+				j.cur = isStr;
+				var ls = j.load(ov, 0, Opt.MConst, I32, 4);
+				j.jmp(done);
+				j.cur = done;
+				if (replace) j.sp--;
+				j.push(K.INT, j.phi(I32, [la, ls]));
+				return true;
+			}
 			var t = exitTail(pc, -1, 0, -1, true);
 			var n0 = t.block.preds.length;
 			j.shapeTest(ov, Obj.arrayRoot.word(), t.block);
@@ -1531,16 +1629,16 @@ class Graph {
 	}
 
 	// o.name = v (slots), both popped
-	function putField(oS:Int, vS:Int, ci:Int):Bool {
+	function putField(oS:Int, vS:Int, ci:Int, define = false):Bool {
 		var at = j.ic(4);
 		var name = j.key(ci);
 		if (j.kind[oS] != K.WORD && j.kind[oS] != K.REF) return bail("a property of a non-object");
 		var ov = j.val[oS], vv = j.word(vS), vk = j.kind[vS], vr = j.val[vS];
 		if (fn.unspec.exists(pc)) {
-			var r = j.helper("jit2_ic_write", [ov, j.str(name), vv, j.i32(at), j.i32(0)], [I64, I64, I64, I32, I32], I64, true, 2);
+			var r = j.helper("jit2_ic_write", [ov, j.str(name), vv, j.i32(at), j.i32(define ? 1 : 0)], [I64, I64, I64, I32, I32], I64, true, define ? 1 : 2);
 			killed();
 			j.check(r);
-			j.sp -= 2;
+			j.sp -= define ? 1 : 2;
 			return true;
 		}
 		var e = Mem.getI64(rootAddr(at), 0);
@@ -1578,7 +1676,7 @@ class Graph {
 				0;
 			});
 		}
-		j.sp -= 2;
+		j.sp -= define ? 1 : 2;
 		return true;
 	}
 

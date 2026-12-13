@@ -3279,3 +3279,21 @@ Results:
   (call_constructor 4); richards 18. Outputs equal node.
 - multiply 527 MIR / 2016 B; advance 1191 / 5136. Ir unchanged.
 - Tests: new `graph2poly.js` and `graph2generic.js`.
+
+### C3: element misses, define_field, typeof, generic length
+
+- An element read whose miss cell is set (or whose index is no int) is
+  inline where it can be (packed array, in bounds, no hole). Otherwise it
+  calls the runtime's `jit2_get_elem`. The two ways meet in phis, including
+  the slots the call reloaded, and no facts survive the merge (`withSlow`).
+  Writes in that case go to `jit2_put_elem`.
+- Also handled now:
+  - define_field (object literals) through the write cache;
+  - typeof through `jit2_typeof`;
+  - a generic `length` inline for arrays and strings, any other receiver an
+    exit.
+- Fallback over apps/jit2/test: 461 built, 74 null (14%, from 30%). Top
+  reasons: polymorphic prototype/string reads 18, call_constructor 10,
+  string properties 10, fclosure 8, try/catch 6, cells and var refs 10.
+- Kernels unchanged (multiply 527 MIR, steady Ir 12.03M; advance 2924).
+- Test: new `graph2miss.js`.
