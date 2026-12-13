@@ -37,6 +37,7 @@ class Main {
 			else if (a == "--opt") Jit.optimize = true;
 			else if (a == "--no-mega") Jit.mega = false;
 			else if (a == "--lazy") Jit.lazyVers = true;
+			else if (a == "--eager") Jit.lazyVers = false;
 			else if (StringTools.startsWith(a, "--lazy=")) {
 				Jit.lazyVers = true;
 				Jit.lazyMode = Std.parseInt(a.substr(7));
@@ -67,6 +68,7 @@ class Main {
 			return 0;
 		}
 		var f = Fn.of(c);
+		f.top = true;
 		var r = callTop(Obj.newFn(Lib.sym("jit2_lazy"), f.id, special(NULL)));
 		var status = 0;
 		if (r == (HOLE : I64)) {

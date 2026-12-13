@@ -31,6 +31,8 @@ class Fn {
 	public var constRoots:Map<Int, Int> = new Map();
 
 	public var declared = false;
+	// (a script's top level: run once, so nothing is learned by waiting)
+	public var top = false;
 	public var dirty = false; // (lazy versioning: versions run that its code lacks) // (its global declarations made)
 	static var byCode = new haxe.ds.ObjectMap<Code, Fn>();
 
@@ -131,13 +133,14 @@ class Jit {
 	public static var optimize = false;
 	// lazy versioning: versions compiled once run (exits to the runtime where
 	// not yet), the function recompiled with an entry at the exit's state
-	public static var lazyVers = false;
+	// (by default a refined value's outcomes compile when first run: E6)
+	public static var lazyVers = true;
 	public static var lazyExits = 0;
 	public static var readSites = 0;
 	public static var regions = 0;
 	// lazy versioning's exits: 0 recompile the function with an entry at the
 	// exit, 1 compile the code from the exit on (the function again at its next call)
-	public static var lazyMode = 1;
+	public static var lazyMode = 2;
 	// entries of a property read's inline cache (polymorphic up to this many shapes)
 	public static var ways = 2;
 	// past them, the megamorphic cache (probed inline before the runtime)
@@ -632,7 +635,7 @@ class Jit {
 	// jump to the version of the state at pc `at`, coercing the values to its kinds
 	function goto(at:Int, exact = false) {
 		// (mode 2: only a refined value's outcomes wait until they run; the rest eagerly)
-		if (lazyVers && (lazyMode != 2 || refArm)) {
+		if (lazyVers && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reached.set(key, true);
 			forced = false;
