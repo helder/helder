@@ -25,6 +25,7 @@ class Lib {
 		syms.set("jit2_binary", Mem.sym("jit2_binary"));
 		syms.set("jit2_cell", Mem.sym("jit2_cell"));
 		syms.set("jit2_console_log", Mem.sym("jit2_console_log"));
+		syms.set("jit2_console_error", Mem.sym("jit2_console_error"));
 		syms.set("jit2_fmod", Mem.sym("jit2_fmod"));
 		syms.set("jit2_get_elem", Mem.sym("jit2_get_elem"));
 		syms.set("jit2_get_field", Mem.sym("jit2_get_field"));
@@ -104,6 +105,7 @@ class Lib {
 	public static function init() {
 		var console = Obj.newPlain();
 		Obj.setProp(console, "log", native("jit2_console_log"));
+		Obj.setProp(console, "error", native("jit2_console_error"));
 		Mem.setI64(rootAddr(Jit.global("console")), 0, console.bits());
 		var math = Obj.newPlain();
 		for (f in ["sqrt", "floor", "abs", "sin", "cos", "ceil", "round", "random", "min", "max", "pow", "log", "exp", "atan2", "trunc"])
@@ -695,6 +697,14 @@ class Lib {
 	static function consoleLog(fp:Ptr, n:Int):I64 {
 		var parts = [for (i in 0...n) show(arg(fp, n, i), true)];
 		Sys.println(parts.join(" "));
+		return (UNDEF : I64);
+	}
+
+	// (to stderr)
+	@:keep @:hxmc.export("jit2_console_error")
+	static function consoleError(fp:Ptr, n:Int):I64 {
+		var parts = [for (i in 0...n) show(arg(fp, n, i), true)];
+		Sys.stderr().writeString(parts.join(" ") + "\n");
 		return (UNDEF : I64);
 	}
 
