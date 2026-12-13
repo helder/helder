@@ -36,6 +36,7 @@ class Main {
 			else if (StringTools.startsWith(a, "--ver-cap=")) Jit.verCap = Std.parseInt(a.substr(10));
 			else if (a == "--opt") Jit.optimize = true;
 			else if (a == "--no-inline") Jit.inlining = false;
+			else if (a == "--no-shapes") Jit.shapes = false;
 			else if (a == "--no-mega") Jit.mega = false;
 			else if (a == "--lazy") Jit.lazyVers = true;
 			else if (a == "--eager") Jit.lazyVers = false;
@@ -90,6 +91,7 @@ class Main {
 				readSites: Jit.readSites,
 				lazyExits: Jit.lazyExits,
 				inlined: Jit.inlined,
+				specialized: Jit.specialized,
 				regions: Jit.regions,
 				totalMs: total
 			}) + "\n");

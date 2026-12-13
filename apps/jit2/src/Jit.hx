@@ -137,6 +137,9 @@ class Jit {
 	// small callees compiled into their callers, from the target a call site saw
 	public static var inlining = true;
 	public static var inlined = 0;
+	// property reads and writes of a site that saw one shape: specialized to it
+	public static var shapes = true;
+	public static var specialized = 0;
 	// lazy versioning: versions compiled once run (exits to the runtime where
 	// not yet), the function recompiled with an entry at the exit's state
 	// (by default a refined value's outcomes compile when first run: E6)
@@ -198,6 +201,10 @@ class Jit {
 	var inl:Jit = null;
 	var rets:Array<{b:MBlock, k:Int, v:Int, hole:Bool}> = [];
 	var excs:Array<MBlock> = [];
+	// shape facts: MIR values (references) whose object's shape word the code
+	// here has tested, by value; dropped by any call (which may change shapes),
+	// by a store that may change one, and where versions meet
+	var facts:Map<Int, I64> = new Map();
 
 	function new(fn:Fn) {
 		this.fn = fn;
@@ -426,6 +433,7 @@ class Jit {
 	}
 
 	function call(fnAddr:Int, args:Array<Int>, tys:Array<MTy>, ret:MTy):Int {
+		facts.clear();
 		var i = ins(Call, ret);
 		i.a = fnAddr;
 		i.args = Vector.fromArrayCopy(args);
@@ -521,10 +529,11 @@ class Jit {
 		idx[s] = false;
 	}
 
-	function save():{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int}
-		return {kind: kind.copy(), val: val.copy(), homed: homed.copy(), idx: idx.copy(), sp: sp};
+	function save():{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int, facts:Map<Int, I64>}
+		return {kind: kind.copy(), val: val.copy(), homed: homed.copy(), idx: idx.copy(), sp: sp, facts: facts.copy()};
 
-	function restore(st:{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int}) {
+	function restore(st:{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int, facts:Map<Int, I64>}) {
+		facts = st.facts.copy();
 		kind = st.kind.copy();
 		val = st.val.copy();
 		homed = st.homed.copy();
@@ -984,6 +993,7 @@ class Jit {
 
 	function enter(v:Ver) {
 		cur = v.block;
+		facts.clear();
 		// (cold for the versions' policy: not past a loop header, which a loop
 		// entered once through a cold edge then reaches hot)
 		pcold = v.block.cold && !headers[v.pc];
@@ -1840,11 +1850,10 @@ class Jit {
 					case _: top();
 				};
 				var ov = o < 0 ? load(fp, 8, Opt.MFrame) : word(o);
-				getField(ov, op == B.get_loc_length ? "length" : key(ci), op == B.get_field || op == B.get_length, next);
-				return false;
+				// (true: on from here, in this block)
+				if (!getField(ov, op == B.get_loc_length ? "length" : key(ci), op == B.get_field || op == B.get_length, next)) return false;
 			case B.put_field | B.define_field:
-				putField(top(1), top(), a, op == B.define_field, next);
-				return false;
+				if (!putField(top(1), top(), a, op == B.define_field, next)) return false;
 			case B.get_array_el | B.get_array_el2 | B.get_loc_array_el:
 				var arr = op == B.get_loc_array_el ? a : top(1), idx = op == B.get_loc_array_el ? code[pc + 2] : top();
 				if (refine(idx)) return false;
@@ -2034,7 +2043,7 @@ class Jit {
 	// o.key: an own property or one of a prototype's where the cache has o's
 	// shape; else the runtime's, which fills the cache. The object popped where
 	// replace, the value pushed, then on to next.
-	function getField(ov:Int, name:String, replace:Bool, next:Int) {
+	function getField(ov:Int, name:String, replace:Bool, next:Int):Bool {
 		if (name == "length") {
 			// (an array's and a string's length inline: no cache, which never holds them)
 			var st = save();
@@ -2064,6 +2073,57 @@ class Jit {
 		}
 		var at = ic(4 * ways), icp = rtRoot(at);
 		readSites++;
+		if (specializable()) {
+			var e = Mem.getI64(rootAddr(at), 0);
+			if (e != HOLE && e != Obj.strShape.word() && (ways < 2 || Mem.getI64(rootAddr(at + 4), 0) == HOLE)) {
+				specialized++;
+				var off = Mem.getI32(rootAddr(at), 8), holder = Mem.getI64(rootAddr(at), 16), epoch = Mem.getI64(rootAddr(at), 24);
+				var st = save(), slow = block(true);
+				shapeTest(ov, e, slow);
+				var v = if (holder == 0) load(ov, off, Opt.MField) else {
+					var ok = block();
+					br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
+					cur = ok;
+					load(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, Opt.MField);
+				}
+				var fs = facts;
+				restore(st);
+				facts = fs;
+				if (replace) sp--;
+				push(K.WORD, v);
+				var cont = cur, st2 = save();
+				restore(st);
+				cur = slow;
+				// (a version compiled now changes the op being compiled: kept)
+				var pc0 = pc, cold0 = pcold;
+				if (slow.preds.length > 0) genericRead(ov, name, replace, next, at, icp, true);
+				restore(st2);
+				pc = pc0;
+				pcold = cold0;
+				cur = cont;
+				return true;
+			}
+		}
+		genericRead(ov, name, replace, next, at, icp, false);
+		return false;
+	}
+
+	// (not where a run once learns nothing, nor where the cache is empty)
+	inline function specializable():Bool return shapes && !fn.top;
+
+	// to `fail` unless ov is an object of shape word sw (nothing where known to be)
+	function shapeTest(ov:Int, sw:I64, fail:MBlock) {
+		if (facts.get(ov) == sw) return;
+		var isObj = block(), ok = block();
+		ifObject(ov, isObj, fail);
+		cur = isObj;
+		br(cmp(CEq, load(ov, 0, Opt.MField), i64(sw)), ok, fail);
+		cur = ok;
+		facts.set(ov, sw);
+	}
+
+	// a property read by the cache (lazily: its continuation compiled when first run)
+	function genericRead(ov:Int, name:String, replace:Bool, next:Int, at:Int, icp:Int, lazily:Bool) {
 		var slow = block(true), hit = block(), own = block(), proto = block(), proto2 = block(), isObj = block(), same = block();
 		var st = save();
 		// (an object's shape word; a string's, String.prototype's sentinel)
@@ -2133,22 +2193,59 @@ class Jit {
 		var v = phi(I64, [v1, v2]);
 		if (replace) sp--;
 		push(K.WORD, v);
-		goto(next);
+		if (lazily) armGoto(next) else goto(next);
 		restore(st);
 		cur = slow;
 		var r = helper("jit2_get_ic", [ov, str(name), i32(at), i32(kid)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
 		check(r);
 		if (replace) sp--;
 		push(K.WORD, r);
-		goto(next);
+		if (lazily) armGoto(next) else goto(next);
 	}
 
 	// o.key = v (define: o kept, a literal's field): where the cache has o's shape,
 	// stored at the offset it has (after the new shape where it adds the property)
-	function putField(oS:Int, vS:Int, ci:Int, define:Bool, next:Int) {
+	function putField(oS:Int, vS:Int, ci:Int, define:Bool, next:Int):Bool {
 		var at = ic(4), icp = rtRoot(at);
 		var name = key(ci);
 		var ov = word(oS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
+		if (specializable()) {
+			var e = Mem.getI64(rootAddr(at), 0);
+			if (e != HOLE) {
+				specialized++;
+				var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
+				var st = save(), slow = block(true);
+				shapeTest(ov, e, slow);
+				if (ns != 0) {
+					// (a transition: whatever else was known of shapes, through other
+					// values that may be this object, no longer is)
+					store(ov, 0, i64(ns), Opt.MField);
+					facts.clear();
+					facts.set(ov, ns);
+				}
+				storeRaw(ov, off, vv, numeric);
+				var fs = facts;
+				restore(st);
+				facts = fs;
+				sp -= define ? 1 : 2;
+				var cont = cur, st2 = save();
+				restore(st);
+				cur = slow;
+				// (a version compiled now changes the op being compiled: kept)
+				var pc0 = pc, cold0 = pcold;
+				if (slow.preds.length > 0) genericWrite(ov, vv, numeric, name, define, next, at, icp, true);
+				restore(st2);
+				pc = pc0;
+				pcold = cold0;
+				cur = cont;
+				return true;
+			}
+		}
+		genericWrite(ov, vv, numeric, name, define, next, at, icp, false);
+		return false;
+	}
+
+	function genericWrite(ov:Int, vv:Int, numeric:Bool, name:String, define:Bool, next:Int, at:Int, icp:Int, lazily:Bool) {
 		var slow = block(true), isObj = block(), same = block(), add = block(), put = block();
 		var st = save();
 		ifObject(ov, isObj, slow);
@@ -2159,18 +2256,20 @@ class Jit {
 		br(cmp(CEq, ns, i64(0)), put, add);
 		cur = add;
 		store(ov, 0, ns, Opt.MField);
+		facts.clear();
 		jmp(put);
 		cur = put;
 		var off = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
 		storeRaw(op2(Add, I64, ov, off), 0, vv, numeric);
+		facts.clear();
 		sp -= define ? 1 : 2;
-		goto(next);
+		if (lazily) armGoto(next) else goto(next);
 		restore(st);
 		cur = slow;
 		var r = helper("jit2_put_ic", [ov, str(name), vv, i32(at), i32(define ? 1 : 0)], [I64, I64, I64, I32, I32], I64, true, define ? 1 : 2);
 		check(r);
 		sp -= define ? 1 : 2;
-		goto(next);
+		if (lazily) armGoto(next) else goto(next);
 	}
 
 	// arr[idx] (mode 2: both popped; 1: idx popped; 0: neither, locals): an
