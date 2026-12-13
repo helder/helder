@@ -84,6 +84,9 @@ class Main {
 			else if (a == "--final-exits") Jit.finalExits = true;
 			else if (a == "--no-final-exits") Jit.finalExits = false;
 			else if (a == "--num-merge") Jit.numMerge = true;
+			else if (a == "--cap-num") Jit.capNum = true;
+			else if (a == "--budget-join") Jit.budgetJoin = true;
+			else if (a == "--num-check") Jit.numCheck = true;
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; Jit.epochFacts = false; }
@@ -206,6 +209,7 @@ class Main {
 				exitRecompiles: Jit.exitRecompiles,
 				layoutTests: Jit.layoutTests,
 				numMerges: Jit.numMerges,
+				capNums: Jit.capNums,
 				coldArms: Jit.coldArms,
 				narrowExits: Jit.narrowExits,
 				overSteps: Jit.overSteps,

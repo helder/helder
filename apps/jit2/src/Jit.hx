@@ -279,6 +279,10 @@ class Jit {
 	public static var baseRecompiles = 0;
 	public static var baseResumes = 0;
 	public static var numMerges = 0;
+	public static var capNum = false;
+	public static var budgetJoin = false;
+	public static var numCheck = false;
+	public static var capNums = 0;
 	var numOp = false;
 	public static var exitRecompiles = 0;
 	var lz = lazyVers; // (this compile's: lazy exits)
@@ -1182,7 +1186,7 @@ class Jit {
 		// the same word, and what REF saves is small next to the copies)
 		if (tiers && refWord && !exact) for (s in 0...n) if (want[s] == K.REF) want[s] = K.WORD;
 		// (not a refinement's arm, exact: made generic, the op would refine again)
-		if (overBudget() && !exact) for (s in 0...n) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
+		if (overBudget() && !exact && !budgetJoin) for (s in 0...n) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
 		if (hdrNum && tiers && !baseline && !cheap && inl == null && headers[at]) for (s in 0...nloc) if (want[s] == K.INT && !idx[s]) {
 			var c = fn.headerCells.get(at * 1024 + s);
 			if (c != null && (Mem.getI64(rootAddr(c), 0) & (3 : I64)) == (3 : I64)) want[s] = K.NUM;
@@ -1195,6 +1199,28 @@ class Jit {
 		var list = vers.get(at);
 		if (list == null) vers.set(at, list = []);
 		arrShapes = null;
+		// (--budget-join: past the step budget, the existing version it fits
+		// losing least, else the join with all of them: bounded by the
+		// kinds' height, and ints and numbers join to numbers, not words)
+		if (budgetJoin && overBudget() && !exact && list.length > 0) {
+			var fit:Ver = null, fc = 1 << 30;
+			for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) {
+				var c = loss(want, v.kinds);
+				if (c < fc) {
+					fc = c;
+					fit = v;
+				}
+			}
+			if (fit != null) return hot(fit, cold);
+			var best = want.copy();
+			for (v in list) if (v.kinds.length == n) {
+				var j = [for (s in 0...n) K.join(best[s], v.kinds[s])];
+				if (j.indexOf(-1) < 0) best = j;
+			}
+			var v = made(at, best, list, cold);
+			v.widened = true;
+			return v;
+		}
 		if (single() && !(exact && at == pc) && (svHdr || !headers[at])) {
 			var v = singleVer(at, want, list, cold);
 			if (v != null) return v;
@@ -1793,7 +1819,7 @@ class Jit {
 	// lazy versioning: a jump to a version not yet run. The state boxed home,
 	// the runtime compiles the function again with the version and an entry
 	// at this state, and runs it from here: its result is this code's
-	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0, cell = -1) {
+	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0, cell = -1, bit = 1) {
 		for (s in 0...want.length) {
 			var k = want[s];
 			if (k == K.DEAD) continue;
@@ -1813,7 +1839,7 @@ class Jit {
 		}
 		if (cell >= 0) {
 			e.cell = cell;
-			e.bit = 1;
+			e.bit = bit;
 		}
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
@@ -2767,8 +2793,30 @@ class Jit {
 			}
 			return false;
 		}
-		// (not where this pc has its specializations already: the generic path)
-		if (bail) return false;
+		// (not where this pc has its specializations already: the generic path;
+		// --cap-num: where the profile saw only numbers, a check that leaves
+		// otherwise, so that the result is a number and adds no versions after)
+		var canCheck = seen >= 0 && tiers && lz && !baseline && !cheap && !learn && !fn.top && (inl == null || inlExits && outer().lz);
+		// (--num-check: where the profile saw numbers and nothing but numbers, one
+		// check to a number rather than an int arm and a number arm: one version)
+		var numOnly = numCheck && canCheck && ((Mem.getI64(rootAddr(seen), 0) & (7 : I64)).toInt() & 6) == 2;
+		if (bail || numOnly) {
+			if ((capNum || numOnly) && canCheck) {
+				var m = (Mem.getI64(rootAddr(seen), 0) & (7 : I64)).toInt();
+				if (m != 0 && (m & 4) == 0) {
+					var w = val[s], ok = block(), ex = block(true), st = save();
+					br(cmp(CUGe, w, i64(m == 1 ? INT_TAG : DBL_OFF)), ok, ex);
+					cur = ex;
+					exitTo(pc, wanted(pc), false, 0, seen, m == 1 ? 6 : 4);
+					restore(st);
+					cur = ok;
+					capNums++;
+					if (m == 1) set(s, K.INT, op1(Trunc, I32, w));
+					else set(s, K.NUM, op1(BitsToF, F64, select(I64, cmp(CUGe, w, i64(INT_TAG)), op1(FToBits, I64, op1(I2F, F64, op1(Trunc, I32, w))), op2(Sub, I64, w, i64(DBL_OFF)))));
+				}
+			}
+			return false;
+		}
 		var mask = seen >= 0 ? warmMask(Mem.getI64(rootAddr(seen), 0)) : 0;
 		var rec = baseline && seen >= 0 ? seen : -1;
 		var merge = numMerge && numOp && tiers && !cheap && (mask & 3) == 3;

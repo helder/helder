@@ -2407,3 +2407,64 @@ Tests: 1508/1508, including the new lanes bi0 and gcbi (16 KB nursery)
 and bi, and the new tests builtinspec.js and arrpushpop.js. The
 builtinspec test covers Math.floor replaced mid-run, a user `sqrt`
 method, −0, NaN, and ±2^31 edges.
+
+## E27. Feedback-driven number checks instead of versions (flags, off)
+
+E26 traced nbody's 1823-version OSR compile, whose hot loop runs on
+boxed words. The cause is a cascade:
+1. The compile passes `stepBudget` (5602 steps against a cap of 4948).
+2. From then on `version()` makes every new version all-WORD, and the
+   main loop is compiled after that point.
+3. Before that, refinements whose profile saw ints and doubles (the
+   sun's integer zeros, in the first step only) split into INT and NUM
+   arms, and the mixes multiply.
+
+Three flags test the fix:
+- `--num-check`: where a refinement's cell saw numbers (doubles, perhaps
+  ints) and nothing else, there is one check, "is a number, else exit",
+  and the value continues as NUM. There are no INT and NUM arms. This is
+  the architect's "facts enter by a deopting check": one version.
+- `--cap-num`: the same check where `refine` bails at the cap or budget,
+  in place of the generic op. It also covers int-only cells, which get
+  an INT check.
+- `--budget-join`: past the step budget, use the existing version that
+  fits (least loss), else the lattice join with all of a pc's versions
+  (ints ⊔ numbers = NUM), not all-WORD.
+
+The exit records the outcome it saw in the cell, so the next compile
+splits there.
+
+Hoisted kernels, steady ms, gate open (score.sh; node 0.38 / 0.23 /
+1.07 / 1.31):
+
+| | nbody | raytrace | richards | deltablue |
+|---|---|---|---|---|
+| E26 (lf, miss, builtins) | 11.56 | 1.52 | 6.43 | 9.72 |
+| + num-check | 10.79 | 1.37 | 5.48 | 9.54 |
+| + num-check, cap-num, budget-join | 7.18 | 1.71 | 6.22 | 9.87 |
+| + num-merge, cap-num, budget-join, ver-cap=1 (score3) | 2.88 | 1.76 | 6.37 | 11.60 |
+
+- `--ver-cap=1` with the checks makes nbody 4× faster: it is then within
+  7.5× of node. But a cap of 1 also limits shape and REF splits, so
+  richards and deltablue lose.
+- nbody still makes 2242 versions with all three flags. dx/dy/dz still
+  arrive as INT and WORD from paths that join before the checks.
+- The cap needs to apply to number splits only. In the target design,
+  number kinds come from the profile (one version), and versions stay
+  for shapes.
+
+Budgeted tiers, `--tiers --base-emit --base-any-pc` with E26's flags,
+against the same with all three (cmp.sh):
+- Steady: raytrace 2.89 → 2.61, nbody 22.9 → 23.6, deltablue 15.0 →
+  13.9, richards 9.4 → 13.7.
+- Held-out wall time: bytecode_vm 5.80 → 5.36 s, json 0.06 → 0.05.
+  automata and expr are level. pathfind 0.50 → 0.55, query 0.20 → 0.24
+  and raytracer 0.16 → 0.19 are worse. text_stats 0.52 → 0.56 and fft
+  0.19 → 0.21 are within noise.
+
+Not a default. The direction holds (numbers by profile, not by
+versions), but this is not yet the mechanism: the INT/WORD inflow and the
+budget order (cold code compiled first eats the steps) remain.
+
+Tests: 1612/1612, including the new lanes nc0 (all three, tier-up 2, deopt limit 1) and gcnc (16 KB
+nursery, with `--ver-cap=1`).
