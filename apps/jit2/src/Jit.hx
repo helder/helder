@@ -3002,7 +3002,8 @@ class Jit {
 				check(r);
 				sp--;
 				set(top(1), K.REF, r);
-				var p = helper("jit2_get_ic", [r, str("prototype"), i32(ic(4))], [I64, I64, I32], I64, true);
+				// (a cache of `ways` entries, as getIc fills: a second shape here overwrote the next site's)
+				var p = helper("jit2_get_ic", [r, str("prototype"), i32(ic(4 * ways)), i32(0)], [I64, I64, I32, I32], I64, true);
 				set(top(), K.REF, p);
 			case B.define_method:
 				// [obj, fn] -> [obj]

@@ -1875,3 +1875,26 @@ Tried after: each interval's register from the last round as its first
 choice (when still free). bytecode_vm SCALE 3, gate open: rounds 40 -> 39,
 code 2,576,676 -> 2,807,313 bytes (+9%): it overrides the hints that make
 copies disappear. Rejected.
+
+## E21. CPU and memory audit (x86-64 measured/simulated, ARM64 static)
+
+Full report: CPU-AUDIT.md (no hardware counters on this host: cachegrind,
+callgrind, llvm-mca; ARM64 code produced by hxmc's a64 backend, never run).
+The largest losses are in the object model and inline caches, not in
+instruction selection:
+
+- properties past the 6th inline slot never hit the IC (richards: 37% of
+  steady-state instructions; Math.imul/round/pow always miss);
+- fixed object capacity 6 (nbody: -73% instructions at capacity 8);
+- megamorphic reads call the runtime to hash (deltablue -17.5% inlined);
+- 64-bit immediates 8-14% of executed JIT instructions; guard successes
+  compile to taken branches; a64 27.7% of instructions build constants.
+
+Found a real bug: `define_class` reserved one IC entry (4 words) for
+`jit2_get_ic`, which fills `ways` entries: a second shape at the site
+overwrote the next site's cache. Fixed (test/icclass.js).
+
+Caution from the same audit: on the compile-bound held-out programs, the
+prototypes that add code to every generic read regressed (linalg_fft +27%,
+raytracer +24%..+58% whole-run instructions). Such changes go only into
+specialized reads and feedback-flagged sites.
