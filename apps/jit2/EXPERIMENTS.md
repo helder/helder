@@ -498,3 +498,47 @@ every Ir figure.
 **Lazy=1 on the object kernels** has 14% fewer Ir than eager, 33% less
 code, and worst/best 1.02, but twice the versions. This is more evidence
 that runtime facts pay most where objects are involved.
+
+## E6. Lazy versioning only at refine outcomes (lazy=2, now the default)
+
+The architect's experiment. A version waits to be compiled until it first
+runs only where `refine` splits a WORD into int, double or ref. Everything
+else compiles eagerly, and a script's top level (run once) is fully eager.
+The question was whether the facts that matter are the outcomes of these
+static guesses. The pass condition was lazy=1's Ir at no more than 1.3×
+eager's versions; the kill condition, under 10% gain.
+
+`vbench --ir`, 24 kernels per set, all matching node 24. Columns: eager,
+lazy=1, lazy=2.
+
+| kernels | geomean Mi | worst/best | code bytes | versions | compile ms |
+|---|---|---|---|---|---|
+| numeric, dev | 291.0 / 264.1 / **253.5** | 2.44 / 1.69 / **1.19** | 633K / 605K / **589K** | 2841 / 10713 / **2735** | 22.3K / 23.9K / **19.4K** |
+| numeric, held out | 321.6 / 306.0 / **282.0** | 1.48 / 2.20 / **1.02** | 685K / 600K / **565K** | 2695 / 10288 / **2317** | 23.9K / 23.4K / **18.9K** |
+| objects, dev | 545.2 / 467.7 / **407.1** | 1.71 / 1.31 / **1.00** | 2162K / 1456K / **1349K** | 10458 / 22434 / **8035** | 46.7K / 45.7K / **31.4K** |
+| objects, held out | 554.5 / 476.5 / **425.6** | 1.86 / 1.33 / **1.00** | 2000K / 1381K / **1252K** | 9740 / 18065 / **6838** | 48.8K / 44.2K / **34.4K** |
+
+On test/objects.js, compile time is 66 ms eager. Lazy=2 took 224 ms while
+its top level was lazy, and takes 72 ms with the top level eager.
+
+Micro suite at lazy=2 (Ir per iteration; node 24 in brackets): alloc 446
+(81), arr 63 (23), call 79 (18), closure 74 (15), farr 51 (16), fib 6
+(2.9), field 128 (23), method 94 (15), num 29 (33), read 52 (35),
+str 103 (35). The geomean ratio is 3.12, and the worst is method at 6.26.
+
+**Findings**
+- **lazy=2 beats both alternatives on every measure, and does so on both
+  held-out sets.** Against eager: −12% numeric and −23% objects, fewer
+  versions, ~20% less code, ~25% less compile time. It even beats lazy=1:
+  lazy=1's region exits elsewhere cost more than they teach.
+- **The facts worth waiting for are the outcomes of the static type
+  guess.** No shape or call-target feedback is used yet.
+- **Decision:** lazy=2 is the default, and `--eager` gives the old
+  behaviour. Both lazy=1 and eager stay covered by test lanes.
+- **Risk:** fib has 546 versions and 67 KB of code against 75 versions and
+  13 KB eager. Recursion keeps meeting new kind combinations at call
+  returns. That needs a cap or widening per refine site if it shows up
+  elsewhere.
+- **Next:** calls are now the worst ratio (method 6.3×, closure 4.9×,
+  call 4.4×). Call-target feedback with direct calls and inlining comes
+  next.
