@@ -428,6 +428,9 @@ class Jit {
 	var facts:Map<Int, I64> = new Map();
 
 	function new(fn:Fn) {
+		// (a function whose body the parser deferred, as it does past a size:
+		// parsed and compiled to bytecode now)
+		helder.js.eval.Resolve.ensureCompiled(fn.code);
 		this.fn = fn;
 		code = fn.code.code;
 		nloc = fn.code.localCount;
@@ -784,6 +787,7 @@ class Jit {
 
 	public static function compile(f:Fn, ?osr:Exit, region = false, asBaseline = false):Ptr {
 		var t0 = haxe.Timer.stamp();
+		helder.js.eval.Resolve.ensureCompiled(f.code); // (a deferred body: Jit.new)
 		cSteps = 0;
 		cInl = 0;
 		inlSteps = 0;
