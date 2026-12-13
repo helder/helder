@@ -846,3 +846,49 @@ MIR blocks.
 **Note.** These were found because the first combined commit (7c94fe2)
 measured objects 385.2 / numeric 233.3 against E10's 374.5 / 219.0. Each
 change was then isolated with `vbench --exe=` and flags.
+
+## E12. Shape versions: shape facts carried across version boundaries
+
+**The problem.** Shape facts were keyed by MIR value and cleared at every
+version entry. Under lazy=2 each refine outcome is a version, so a loop
+re-proved its invariant object at every access. In micro field
+(`o.x = o.x + o.y; o.y = o.y ^ i`), the architect counted 40 of 88
+Ir/iter in object guards: tag test, type halfword, shape word, four
+times. Object guards were about 10% of all dev-kernel Ir.
+
+**The change.** A version can carry, per object slot, the shape word
+known on entry:
+- These versions are stored apart (`svers`) and found only by kinds plus
+  exact shapes, so an edge without the facts never reaches one. That
+  keeps every other lookup by kinds sound.
+- `enter()` turns the carried shapes back into facts on the phis.
+- Bounds: verCap per loop header, 2 at other pcs, within the version
+  budget; none in cold code or inlined bodies.
+- A loop's back edge therefore reaches a header version whose accesses
+  to an invariant object test nothing.
+- Calls and transitions still clear facts.
+- `--no-shape-vers` turns it off.
+- test/shapevers.js covers a call, an alias transition and a kind change
+  inside the loop.
+
+A bug on the way: rewriting the version lookup dropped the exact-kinds
+match, so each lookup made a new version; test arith under `--lazy=1`
+then never finished. Found by the test lanes; fixed before measuring.
+
+**Results** (`vbench --ir`, `--no-shape-vers` → on):
+
+| kernels | Mi | worst/best | code |
+|---|---|---|---|
+| objects, dev | 373.9 → **369.2 (−1.3%)** | 1.11 → 1.04 | +0.3% |
+| objects, held out | 394.1 → **393.4 (−0.2%)** | 1.09 → 1.04 | +0.6% |
+| numeric, dev | 219.4 → 219.4 | | 0 |
+
+- Micro field 88 → 71 Ir/iter (node 23). The architect's gate was 55.
+  The rest is the double field's kind dispatch and unbox/box, which needs
+  field representation feedback.
+- Micro suite geomean ratio to node 24: 2.34 → 2.30. The worst is now
+  method at 3.66.
+- Kept: a small, regression-free gain, short of the −3% objects gate.
+
+**Noted.** farr rose 51 → 54 Ir/iter with E11's learning changes
+(52 with `--no-learn`). Not yet investigated.
