@@ -2845,7 +2845,27 @@ bound over two arrays, holes and short rows in a 2-D product, o + i below
 0, past the end and at 2^31, a column of a flat matrix with a negative or
 zero stride, products past 2^31). All lanes 2088/0.
 
-Noted, not changed: with B1's `--field-reps`, richards takes 39 lazy
+### A1b: read caches with deprecated shapes, under --graph
+
+With B1's `--field-reps`, richards had 99 polymorphic read sites against 2
+without: a widened field deprecates the shape (Scheduler's, TaskControlBlock's
+here), its one object migrates, but the caches keep the deprecated shape's
+entry before the replacement's (`JIT2_TRACE_FACTS=1` prints `poly` lines:
+`174D@48h0 200@48h0`). One version per pc then took the generic read (a
+two-way inline cache) at each, where BBV's versions did not.
+
+Now under `--graph` a read site specializes on its first entry whose shape is
+not deprecated (`liveEntry`), the deprecated ones ignored (their objects take
+the miss, which migrates them); and also where the other live entries are own
+properties at the same offset of shapes with the same layout (one layout test
+covers them). A prototype hit is not specialized on the last entry, the one a
+full cache rewrites. Stat `oneLayouts`; `--no-poly-layouts` turns it off.
+
+Steady Ir (Mi, patched hxmc, G --field-reps): richards 94.7 -> 82.9 (F 74.8;
+G without reps 83.8), raytrace 16.03 -> 14.43 (F 17.39); deltablue, nbody,
+matmul unchanged; F unchanged. Test `graphdeprecated.js`. All lanes 2124/0.
+
+Noted: with B1's `--field-reps`, richards takes 39 lazy
 exits against 9 without (two `get_field2` miss exits, A1's, each taken 8
 times in the last compile before the no-speculation rule ends them; the
 reps make more of its sites see a second layout), and its steady Ir is

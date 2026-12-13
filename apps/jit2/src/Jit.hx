@@ -4142,17 +4142,31 @@ class Jit {
 		readSites++;
 		var e0 = Mem.getI64(rootAddr(at), 0);
 		if (e0 == (HOLE : I64)) emptySites++ else if (ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) polySites++;
+		if (traceFacts && e0 != (HOLE : I64) && ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) {
+			var d = [];
+			for (k in 0...ways) {
+				var ek = Mem.getI64(rootAddr(at + 4 * k), 0);
+				if (ek == (HOLE : I64)) break;
+				var sk = Obj.Shape.all[(ek & 0xFFFFFF).toInt()];
+				d.push('${sk.layout}${sk.deprecated ? "D" : ""}@${Mem.getI32(rootAddr(at + 4 * k), 8)}h${Mem.getI64(rootAddr(at + 4 * k), 16) == 0 ? 0 : 1}');
+			}
+			Sys.stderr().writeString('poly ${fn.code.name} pc ${pc} ${name} ${d.join(" ")}\n');
+		}
 		if (specializable()) {
-			var e = Mem.getI64(rootAddr(at), 0);
-			var holder = Mem.getI64(rootAddr(at), 16);
+			// (the entry specialized on: the first, or under --graph the first
+			// whose shape is not deprecated, the others' objects migrating
+			// when they next miss)
+			var k0 = liveEntry(at), atk = at + 4 * k0;
+			var e = Mem.getI64(rootAddr(atk), 0);
+			var holder = Mem.getI64(rootAddr(atk), 16);
 			// (a prototype hit loads its holder from entry 0, which one way may rewrite: not specialized)
 			// (a string's method, String.prototype's, where the value is known a string)
 			// (an own property past the inline words: in the object's overflow array)
 			var own = holder == 0 || holder == Obj.OVF_OWN;
 			var strProto = e == Obj.strShape.word() && facts.get(ov) == e && !own;
-			if (e != (HOLE : I64) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? own : Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64))) {
+			if (e != (HOLE : I64) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? own : k0 == 0 && Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64) || oneLayout(at, k0, own))) {
 				specialized++;
-				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
+				var off = Mem.getI32(rootAddr(atk), 8), epoch = Mem.getI64(rootAddr(atk), 24);
 				var st = save(), slow = block(true);
 				if (own) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
 				var v = if (holder == 0) fieldLoad(ov, off, e) else if (own) fieldLoad(load(ov, 8, Opt.MField), off, e, true) else {
@@ -4162,13 +4176,13 @@ class Jit {
 					cur = ok;
 					// (the epoch holds until a call: only the runtime changes it)
 					if (epochFacts) facts.set(EPOCH, epoch);
-					var pv = fieldLoad(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, null);
+					var pv = fieldLoad(load(rtRoot(atk + 2), 0, Opt.MCallOnly), off, null);
 					// (a method: while the epoch holds, that function, whose code a
 					// call compiled to it needs not test)
 					// (the holder read again from its cache entry, which collections
 					// update: compiling allocates, and a raw address held across
 					// that may be stale)
-					var m = W.of(Mem.getI64(Ptr.ofI64(Mem.getI64(rootAddr(at), 16)), off));
+					var m = W.of(Mem.getI64(Ptr.ofI64(Mem.getI64(rootAddr(atk), 16)), off));
 					if (Obj.isFn(m)) fnFacts.set(pv, Mem.getI64(m.ptr(), Obj.W_FN * 8));
 					pv;
 				}
@@ -4486,6 +4500,48 @@ class Jit {
 	public static var layoutTests = 0;
 
 	static inline function layoutFact(l:Int):I64 return ((0x4C4159 : I64) << 32) | l;
+
+	// (--graph: a read cache's first entry whose shape is not deprecated, 0 if
+	// none; an entry's shape word is never rewritten but by the last's, when
+	// all are full)
+	public static var polyLayouts = true;
+	public static var oneLayouts = 0;
+
+	function liveEntry(at:Int):Int {
+		if (!polyLayouts || !graph || ways < 2) return 0;
+		for (k in 0...ways) {
+			var ek = Mem.getI64(rootAddr(at + 4 * k), 0);
+			if (ek == (HOLE : I64)) break;
+			if (ek == Obj.strShape.word() || !Obj.Shape.all[(ek & 0xFFFFFF).toInt()].deprecated) return k;
+		}
+		return 0;
+	}
+
+	// (entry k0 the only one of a read cache but for deprecated shapes' or own
+	// properties' at k0's offset of shapes with its layout: one test of k0's
+	// covers them (a layout's, for an own property); a prototype hit's holder
+	// is read from its entry, so not the last's, which others may rewrite)
+	function oneLayout(at:Int, k0:Int, own:Bool):Bool {
+		if (!polyLayouts || !graph) return false;
+		if (!own && k0 == ways - 1) return false;
+		var e = Mem.getI64(rootAddr(at + 4 * k0), 0);
+		var s0 = Obj.Shape.all[(e & 0xFFFFFF).toInt()];
+		var off = Mem.getI32(rootAddr(at + 4 * k0), 8), h0 = Mem.getI64(rootAddr(at + 4 * k0), 16);
+		var others = false;
+		for (k in 0...ways) {
+			if (k == k0) continue;
+			var ek = Mem.getI64(rootAddr(at + 4 * k), 0);
+			if (ek == (HOLE : I64)) break;
+			if (ek == Obj.strShape.word()) return false;
+			var sk = Obj.Shape.all[(ek & 0xFFFFFF).toInt()];
+			if (sk.deprecated) continue;
+			if (!own || !layoutGuards || s0.isProto || sk.isProto || sk.layout != s0.layout
+				|| Mem.getI32(rootAddr(at + 4 * k), 8) != off || Mem.getI64(rootAddr(at + 4 * k), 16) != h0) return false;
+			others = true;
+		}
+		if (k0 > 0 || others) oneLayouts++;
+		return true;
+	}
 
 	// to `fail` unless ov is an object whose shape has the layout of shape word
 	// sw's (a prototype's layout is its own: then its shape)
