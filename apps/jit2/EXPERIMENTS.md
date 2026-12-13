@@ -3693,3 +3693,23 @@ iterations, three runs each):
 - Code and compile time (opt compiles over the whole run):
   - raytrace: 132.1 / 132.9 / 135.5 KB; 42 / 44 / 50 ms.
   - deltablue: 161.3 / 140.2 / 143.7 KB; 54 / 54 / 48 ms.
+
+### C11: cells, closures and String.prototype reads
+
+- These ops now use the walker's code for each:
+  - cells: new_cell, new_cell_uninit, close_loc, get_cell(_check),
+    put_cell / set_cell / put_cell_check;
+  - var refs: get_var_ref(_check), put_var_ref / set_var_ref /
+    put_var_ref_check;
+  - closures: fclosure.
+  - The TDZ checks throw, and stores go through storeWord (with the
+    barrier).
+- A String.prototype read, where the cache saw a string receiver, tests
+  that the receiver is a string (a reference whose hxmc type is 16 or 17,
+  as the generic length's test), then the epoch, then loads from the
+  holder as a prototype read does. Any other receiver exits.
+- apps/jit2/test (72 files): 580 built, 72 null (11%); C7 was 505 / 76.
+  What is left: polymorphic prototype reads (27), inlinable constructors
+  (12), catch (9), arguments objects (8), loops entered past their header
+  (4), define_class (3), put_var (2).
+- Tests: new `graph2cells.js` and `graph2str.js`.

@@ -187,6 +187,11 @@ walker would inline is left to it on purpose (10 of the 76): Graph does not
 inline, and calling it instead cost alloc3 about 30% in one measurement.
 Ordinary calls are not inlined by Graph either.
 
+At C11 (72 files): 580 built, 72 null (11%). Cells, var refs, closures
+and String.prototype reads are now handled. What is left is mostly
+polymorphic prototype reads (27), inlinable constructors (12), try/catch
+(9) and arguments objects (8).
+
 On the five `*_hoist.js` programs:
 
 | program | built | null | main reasons |
@@ -200,6 +205,41 @@ On the five `*_hoist.js` programs:
 Polymorphic prototype reads are left to the walker on purpose. With two
 ways, a way's holder word may be rewritten by the runtime, and the walker
 does not specialize that case either.
+
+## Object-heavy code: --graph2 is slower than the walker
+
+Steady per-iteration ms (the programs' __TIME__) at C10:
+
+| program | walker G | G --graph2 | + --graph2-inline |
+|---|---|---|---|
+| raytrace_hoist | 1.05 | 1.03-1.07 | 1.05-1.07 |
+| deltablue_hoist | 5.6 | 13-15 | 12.1-12.4 |
+| richards_hoist | 4.0 | 5.6 | 5.6-5.7 |
+
+- By JIT2_GRAPH_NTH, the deltablue loss comes from benchDeltaBlue's OSR
+  loop (10.8 ms alone) and four small methods.
+- Few exits are taken. The likely cost is polymorphic method reads gone
+  generic: jit2_ic_read is a C call each time, where the walker's
+  genericRead probes the cache inline and its versions specialize.
+- Inlining (C10, `--graph2-inline`, off) reuses the walker's inlined-exit
+  machinery. It does not close the gap, so it stays off.
+
+## Double arrays (C9)
+
+With --dbl-arrays, Graph follows E33-B4..B4d. With --dbl-arrays
+--field-reps, mmw is 30.9 Ir per inner iteration (walker 29.6); before
+C9 it was 647. dnbw is 1966 (walker 2054). Lanes g2da and gcg2da.
+
+## `"toString" in {}` (found at C7)
+
+- jit2_in (Lib.hx) already is the spec's HasProperty: own properties,
+  then the prototype chain.
+- The cause is elsewhere: jit2's Object.prototype has no toString,
+  valueOf or constructor properties. `({}).toString` is undefined, and
+  Lib.toPrimitive falls back to Obj.toStr when it finds none.
+- The fix is to give Object.prototype those properties as the spec defines
+  them (20.1.3), in Lib.hx (Worker B's), not in the `in` path. Not done
+  here.
 
 ## Next steps
 
@@ -221,9 +261,8 @@ does not specialize that case either.
    - hoist array length and elements in loops with no kills and no growing
      stores;
    - hoist layout tests of loop-invariant objects.
-3. Coverage:
-   - constructors (`newThis` and `callJs`, as the walker's);
-   - closures and cells;
-   - arguments objects;
-   - try/catch;
-   - string methods.
+3. Object-heavy code: an inline probe for generic reads (as the walker's
+   genericRead), then inlining with constructors (inlineCtor), measured
+   against the walker on deltablue and richards.
+4. Coverage: polymorphic prototype reads (the holder entry can be
+   rewritten), arguments objects, try/catch.

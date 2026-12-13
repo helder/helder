@@ -4,6 +4,7 @@ import Jit.Fn;
 import Rt.*;
 import Rt.W;
 import haxe.ds.Vector;
+import helder.js.eval.Def;
 import helder.js.eval.Op as B;
 import hxmc.I64;
 import hxmc.Mir;
@@ -1574,6 +1575,35 @@ class Graph {
 			case B.throw_:
 				j.throwing("jit2_throw", [j.word(j.top())], [I64]);
 				return false;
+			// (cells and closures: the walker's code for each)
+			case B.new_cell:
+				j.set(a, K.REF, j.helper("jit2_cell", [j.word(a)], [I64], I64, true));
+			case B.new_cell_uninit:
+				j.set(a, K.REF, j.helper("jit2_cell", [j.i64(HOLE)], [I64], I64, true));
+			case B.close_loc:
+				j.set(a, K.REF, j.helper("jit2_cell", [j.load(j.val[a], 0, Opt.MField)], [I64], I64, true));
+			case B.get_cell | B.get_cell_check:
+				var v = j.load(j.val[a], 0, Opt.MField);
+				if (op == B.get_cell_check) j.holeCheck(v);
+				j.push(K.WORD, v);
+			case B.put_cell | B.set_cell | B.put_cell_check:
+				if (op == B.put_cell_check) j.holeCheck(j.load(j.val[a], 0, Opt.MField));
+				j.storeWord(j.val[a], 0, j.top());
+				if (op != B.set_cell) j.sp--;
+			case B.get_var_ref | B.get_var_ref_check:
+				var v = j.load(j.load(j.envOf(), a * 8, Opt.MField), 0, Opt.MField);
+				if (op == B.get_var_ref_check) j.holeCheck(v);
+				j.push(K.WORD, v);
+			case B.put_var_ref | B.set_var_ref | B.put_var_ref_check:
+				var cell = j.load(j.envOf(), a * 8, Opt.MField);
+				if (op == B.put_var_ref_check) j.holeCheck(j.load(cell, 0, Opt.MField));
+				j.storeWord(cell, 0, j.top());
+				if (op != B.set_var_ref) j.sp--;
+			case B.fclosure:
+				var c:Code = fn.code.consts[a];
+				var f = Fn.of(c);
+				j.push(K.WORD, j.envFor(c));
+				j.set(j.top(), K.WORD, j.helper("jit2_new_fn", [j.i32(f.id), j.word(j.top())], [I32, I64], I64, true, 1));
 			default:
 				return bail("op " + B.NAMES[op]);
 		}
@@ -1843,7 +1873,7 @@ class Graph {
 		if (Jit.ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) return polyRead(ov, at, replace);
 		var holder = Mem.getI64(rootAddr(at), 16);
 		var own = holder == 0 || holder == Obj.OVF_OWN;
-		if (e == Obj.strShape.word()) return bail("a string's property");
+		if (e == Obj.strShape.word() && own) return bail("a string's property");
 		var off = Mem.getI32(rootAddr(at), 8);
 		if (!own) {
 			// (a prototype's, as the walker: the receiver's shape, the epoch (held
@@ -1852,7 +1882,17 @@ class Graph {
 			var epoch = Mem.getI64(rootAddr(at), 24);
 			var t = exitTail(pc, -1, 0, -1, true);
 			var n0 = t.block.preds.length;
-			j.shapeTest(ov, e, t.block);
+			if (e != Obj.strShape.word()) j.shapeTest(ov, e, t.block);
+			else if (j.facts.get(ov) != e) {
+				// (a string's method, String.prototype's: the receiver a string,
+				// hxmc's type 16 or 17, as the generic length's test)
+				var ref = j.block(), isStr = j.block();
+				j.br(j.cmp(CULt, j.op2(Sub, I64, ov, j.i64(UNDEF + 1)), j.i64(((1 : I64) << 48) - UNDEF - 1)), ref, t.block);
+				j.cur = ref;
+				j.br(j.cmp(CEq, j.op2(Or, I32, j.load(ov, -8, Opt.MConst, I32, 2), j.i32(1)), j.i32(17)), isStr, t.block);
+				j.cur = isStr;
+				j.facts.set(ov, e);
+			}
 			if (j.facts.get(Jit.EPOCH) != epoch) {
 				var ok = j.block();
 				j.br(j.cmp(CEq, j.load(j.rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), j.i64(epoch)), ok, t.block);
