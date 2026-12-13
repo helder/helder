@@ -1610,3 +1610,49 @@ Steady state 6.28 ms against eager 7.76.
 2. Header versions keyed on slots the loop reads, with at most one
    numeric split per header; widen at headers instead of deopting.
 3. Then fast-int again, judged on the same table.
+
+### Outcome counts (`--outcome-counts`, off: negative)
+
+The architect's first lever. Outcome cells keep their sticky bits and add
+three saturating 15-bit counts. The baseline counts each outcome. An
+optimized compile takes only arms whose count is at least
+1/`--cold-ratio` of the cell's total; the rest exit.
+- A cold arm's exit is not new feedback: it does not mark the function
+  dirty or recompile at the exit. A bridge takes it to the next header and
+  the baseline goes on. The baseline's back edges may then re-enter the
+  same generation's code, but never compile a new OSR entry for it.
+- Past `deoptLimit` such exits, the function is compiled again with every
+  recorded arm (`allWarm`).
+- `hotFn`'s feedback-stability signature leaves the counts out.
+
+Programs, `--tiers` alone vs with counts (ratio 64 / 8 / 1000):
+
+| | code KB | steady ms |
+|---|---|---|
+| raytrace | 790 → 857 / 857 / 857 | 2.55 → 2.59 / 2.69 / 2.77 |
+| nbody | 1000 → 1824 / 1824 / 1030 | noisy, 12–19 either way |
+| deltablue | 749 → 763 / 866 / 763 | noisy, 9–13 either way |
+| richards | 437 → 499 / 499 / 471 | ~19 either way |
+
+- The arms that profile as rare do run, typically once per outer
+  iteration. Each exit costs a bridge and a baseline stretch, and past the
+  limit a recompile, which uses up the cap sooner. nbody reaches its
+  exit-free last compile (1.2 MB).
+- Cold arms made into exits do not shrink the first optimized compile.
+  nbody's grew 401 → 433 KB: an exit's frame stores cost about what the
+  arm's own version did. raytrace's `intersect` compiles are unchanged:
+  its arms' counts are not small.
+- The counting itself grows the baseline: nbody's `benchNbody` baseline
+  64 → 89 KB.
+- Before the bridge rule, a cold exit outside a loop header recompiled
+  the whole function at the exit, and re-entry compiled new OSR entries:
+  nbody 3 MB.
+
+**Where the optimized versions are**, from nbody's `benchNbody` (869
+versions, 401 KB, about 460 bytes each). Most versions at a pc differ
+only in operand-stack slots, from a binary op's refine arms: up to 9
+operand-kind pairs (II, IN, NI, NN, RI, ...) at one op, each continuing
+to the end of its block. The locals split about 3 ways per header (a
+slot IDX, number or word). Only values that have been both int and
+double multiply them; in nbody these come from int-initialized fields
+and counters.

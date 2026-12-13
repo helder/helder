@@ -40,6 +40,11 @@ class Fn {
 	public var sites:Map<Int, Int> = new Map();
 	// (the same cells as a list: read by jit2_hot, which must not allocate)
 	public var siteCells:Array<Int> = [];
+	// (which of them are outcome cells, whose counts jit2_hot leaves out)
+	public var siteOutcome:Array<Bool> = [];
+	// (tiers, --outcome-counts: cold arms' exits taken past the limit, so the
+	// next compile has every recorded arm)
+	public var allWarm = false;
 	// (tiers: header * 1024 + slot -> its kinds cell)
 	public var headerCells:Map<Int, Int> = new Map();
 	public var constRoots:Map<Int, Int> = new Map();
@@ -217,6 +222,11 @@ class Jit {
 	public static var tierPerOp = 2;
 	public static var tierCap = 4;
 	public static var deoptLimit = 8;
+	// (outcome cells count each outcome, 15 bits each from bit 3, besides the
+	// sticky bits 1 int, 2 number, 4 other; an optimized compile takes an arm
+	// whose count is at least 1/coldRatio of the cell's, the rest exit)
+	public static var outcomeCounts = false;
+	public static var coldRatio = 64;
 	public static var tierUps = 0;
 	public static var osrs = 0;
 	public static var deoptRecompiles = 0;
@@ -499,6 +509,12 @@ class Jit {
 				}
 			}
 			if (memo != null) return CCall.c2(memo, fp, -1);
+			// (--outcome-counts: back in the baseline after a cold arm's exit,
+			// nothing new learned: into the code there is, else the baseline on)
+			if (outcomeCounts && f.tier == 2 && !f.dirty) {
+				var i = resumeAt(f, e.pc, e.kinds);
+				if (i >= 0) return CCall.c2(f.baseCode, fp, -2 - i);
+			}
 			// (optimized code with an entry here, unless the budget is spent:
 			// then a continuation)
 			var asRegion = f.tier == 2 && f.optCompiles >= tierCap;
@@ -514,11 +530,11 @@ class Jit {
 		}
 		f.deopts++;
 		var had = e.cell >= 0 ? Mem.getI64(rootAddr(e.cell), 0) : 0;
-		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, had | (INT_TAG | e.bit));
+		var learnedNew = e.learned != 5 && (e.cell < 0 || (had & e.bit) == 0);
+		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, countOutcome(had, e.bit) | (INT_TAG | e.bit));
 		if (baseResume && baseGeneric) {
 			// (what the exit learned is new: the function compiled again, at its
 			// next call or by OSR from the baseline, while the budget allows)
-			var learnedNew = e.learned != 5 && (e.cell < 0 || (had & e.bit) == 0);
 			if (learnedNew && !f.dirty && f.optCompiles < tierCap && f.genRoot >= 0 && e.gen == f.gen) {
 				deoptRecompiles++;
 				f.dirty = true;
@@ -540,7 +556,10 @@ class Jit {
 		// what the exit learned and an entry here, while the budget allows)
 		// (where a continuation, from here to the end, would cost about as much:
 		// at least half the function)
+		// (--outcome-counts: not for a cold arm's exit, which a compile now would
+		// leave cold again)
 		if (memo == null && recompileAtExit && f.tier == 2 && e.gen == f.gen && f.optCompiles < tierCap && !f.top
+			&& (learnedNew || !outcomeCounts)
 			&& 2 * (f.code.code.length - e.pc) >= f.code.code.length) {
 			f.reach(key, e.pc);
 			var code = Ptr.nil();
@@ -596,6 +615,7 @@ class Jit {
 	static function deopted(f:Fn) {
 		if (++f.deopts >= deoptLimit && !f.dirty && f.genRoot >= 0 && f.optCompiles < tierCap) {
 			deoptRecompiles++;
+			f.allWarm = true;
 			f.dirty = true;
 			Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
 		}
@@ -617,12 +637,18 @@ class Jit {
 		if (f.genRoot < 0) return 0;
 		// (run back in the baseline after a deopt: into optimized code again, by
 		// OSR, while the recompiles allow)
-		if (f.tier == 2) return baseResume && baseGeneric && loop != 0 && f.dirty && f.optCompiles < tierCap ? 1 : 0;
+		// (--outcome-counts: also into the same code, after a cold arm's exit:
+		// bounded by deoptLimit, past which the function is compiled again)
+		if (f.tier == 2) return baseResume && baseGeneric && loop != 0 && (f.dirty || outcomeCounts) && f.optCompiles < tierCap ? 1 : 0;
 		if (f.tier != 1 || f.dirty) return 0;
 		// (no allocation here: its callers keep references in registers, not
 		// homed, so a collection would leave them stale)
 		var sig:I64 = 0, sites = f.siteCells;
-		for (i in 0...sites.length) sig = sig * 31 + Mem.getI64(rootAddr(sites[i]), 0);
+		for (i in 0...sites.length) {
+			var w = Mem.getI64(rootAddr(sites[i]), 0);
+			if (f.siteOutcome[i]) w = w & (INT_TAG | 7);
+			sig = sig * 31 + w;
+		}
 		if (sig != f.feedbackSig && f.waits < maxWaits) {
 			f.feedbackSig = sig;
 			f.waits++;
@@ -2172,9 +2198,16 @@ class Jit {
 		if (learn || baseline && bail && seen >= 0) {
 			if (seen < 0) throw "learning without a cell";
 			var w = val[s];
-			var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), i64(INT_TAG | 2), i64(INT_TAG | 4)));
+			var isI = cmp(CUGe, w, i64(INT_TAG)), isN = cmp(CUGe, w, i64(DBL_OFF));
+			var bit = select(I64, isI, i64(INT_TAG | 1), select(I64, isN, i64(INT_TAG | 2), i64(INT_TAG | 4)));
 			var cell = rtRoot(seen);
-			store(cell, 0, op2(Or, I64, load(cell, 0, Opt.MCallOnly), bit), Opt.MOther);
+			var old = load(cell, 0, Opt.MCallOnly);
+			if (outcomeCounts) {
+				var fm = select(I64, isI, i64(fieldMask(1)), select(I64, isN, i64(fieldMask(2)), i64(fieldMask(4))));
+				var one = select(I64, isI, i64(fieldOne(1)), select(I64, isN, i64(fieldOne(2)), i64(fieldOne(4))));
+				old = op2(Add, I64, old, select(I64, cmp(CNe, op2(And, I64, old, fm), fm), one, i64(0)));
+			}
+			store(cell, 0, op2(Or, I64, old, bit), Opt.MOther);
 			// (the generic baseline: an int the op's int code, anything else its
 			// generic code, both on to the next pc's version, where the frame
 			// homes join them)
@@ -2193,7 +2226,7 @@ class Jit {
 		}
 		// (not where this pc has its specializations already: the generic path)
 		if (bail) return false;
-		var mask = seen >= 0 ? Mem.getI64(rootAddr(seen), 0).toInt() : 0;
+		var mask = seen >= 0 ? warmMask(Mem.getI64(rootAddr(seen), 0)) : 0;
 		var rec = baseline && seen >= 0 ? seen : -1;
 		var merge = numMerge && numOp && tiers && !cheap && (mask & 3) == 3;
 		if (merge) numMerges++;
@@ -2208,7 +2241,7 @@ class Jit {
 				// rather than one for each mix of the operands)
 				if (merge) set(s, K.NUM, op1(I2F, F64, op1(Trunc, I32, w))) else
 				set(s, K.INT, op1(Trunc, I32, w));
-				if (rec >= 0) record(rec, 1);
+				if (rec >= 0) recordOutcome(rec, 1);
 				if ((mask & 1) != 0) forced = true;
 				armCell = seen;
 				armBit = 1;
@@ -2217,7 +2250,7 @@ class Jit {
 				split(cmp(CUGe, w, i64(DBL_OFF)), isNum -> {
 					if (isNum) set(s, K.NUM, op1(BitsToF, F64, op2(Sub, I64, w, i64(DBL_OFF))));
 					else set(s, K.REF, w);
-					if (rec >= 0) record(rec, isNum ? 2 : 4);
+					if (rec >= 0) recordOutcome(rec, isNum ? 2 : 4);
 					if ((mask & (isNum ? 2 : 4)) != 0) forced = true;
 					armCell = seen;
 					armBit = isNum ? 2 : 4;
@@ -2238,6 +2271,7 @@ class Jit {
 		if (at == null) {
 			fn.sites.set(key, at = root(W.of(HOLE)));
 			fn.siteCells.push(at);
+			fn.siteOutcome.push(true);
 		}
 		return at;
 	}
@@ -2249,9 +2283,55 @@ class Jit {
 		if (c == null) {
 			fn.sites.set(key, c = root(W.of(HOLE)));
 			fn.siteCells.push(c);
+			fn.siteOutcome.push(false);
 			fn.headerCells.set(at * 1024 + s, c);
 		}
 		return c;
+	}
+
+	// (--outcome-counts: an outcome's count field in its cell, and its 1)
+	static inline function fieldShift(bit:Int):Int
+		return bit == 1 ? 3 : bit == 2 ? 18 : 33;
+
+	static function fieldMask(bit:Int):I64
+		return (0x7FFF : I64) << fieldShift(bit);
+
+	static function fieldOne(bit:Int):I64
+		return (1 : I64) << fieldShift(bit);
+
+	// (a cell's word with the outcome counted once more, saturating)
+	static function countOutcome(w:I64, bit:Int):I64 {
+		if (!outcomeCounts) return w;
+		var fm = fieldMask(bit);
+		return (w & fm) == fm ? w : w + fieldOne(bit);
+	}
+
+	static function outcomeCount(w:I64, bit:Int):Int
+		return ((w >> fieldShift(bit)) & (0x7FFF : I64)).toInt();
+
+	// (the outcomes an optimized compile takes: those recorded, and with
+	// counts, those not rare next to the cell's others)
+	function warmMask(w:I64):Int {
+		var bits = (w & (7 : I64)).toInt();
+		if (!outcomeCounts || baseline || fn.allWarm || (w & (((1 : I64) << 48) - 8)) == 0) return bits;
+		var c1 = outcomeCount(w, 1), c2 = outcomeCount(w, 2), c4 = outcomeCount(w, 4), total = c1 + c2 + c4;
+		var m = 0;
+		if (bits & 1 != 0 && c1 * coldRatio >= total) m |= 1;
+		if (bits & 2 != 0 && c2 * coldRatio >= total) m |= 2;
+		if (bits & 4 != 0 && c4 * coldRatio >= total) m |= 4;
+		if (m != bits) coldArms++;
+		return m;
+	}
+
+	public static var coldArms = 0;
+
+	// (the baseline: an outcome of a refinement, recorded in its cell, counted)
+	function recordOutcome(cell:Int, bit:Int) {
+		if (!outcomeCounts) return record(cell, bit);
+		var c = rtRoot(cell), fm = i64(fieldMask(bit));
+		var old = load(c, 0, Opt.MCallOnly);
+		old = op2(Add, I64, old, select(I64, cmp(CNe, op2(And, I64, old, fm), fm), i64(fieldOne(bit)), i64(0)));
+		store(c, 0, op2(Or, I64, old, i64(INT_TAG | bit)), Opt.MOther);
 	}
 
 	// (the baseline: an outcome of a refinement, recorded in its cell)
@@ -3147,6 +3227,7 @@ class Jit {
 		for (_ in 1...words) root(W.of(HOLE));
 		fn.sites.set(key, at);
 		fn.siteCells.push(at);
+		fn.siteOutcome.push(false);
 		return at;
 	}
 

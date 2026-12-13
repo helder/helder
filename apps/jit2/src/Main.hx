@@ -56,6 +56,9 @@ class Main {
 			else if (a == "--no-frame-home") Jit.frameHome = false;
 			else if (a == "--no-fast-int") Jit.fastInt = false;
 			else if (a == "--fast-int") Jit.fastInt = true;
+			else if (a == "--outcome-counts") Jit.outcomeCounts = true;
+			else if (a == "--no-outcome-counts") Jit.outcomeCounts = false;
+			else if (StringTools.startsWith(a, "--cold-ratio=")) Jit.coldRatio = Std.parseInt(a.substr(13));
 			else if (a == "--final-exits") Jit.finalExits = true;
 			else if (a == "--no-final-exits") Jit.finalExits = false;
 			else if (a == "--num-merge") Jit.numMerge = true;
@@ -165,6 +168,7 @@ class Main {
 				exitRecompiles: Jit.exitRecompiles,
 				layoutTests: Jit.layoutTests,
 				numMerges: Jit.numMerges,
+				coldArms: Jit.coldArms,
 				baseRecompiles: Jit.baseRecompiles,
 				baseResumes: Jit.baseResumes,
 				phases: [for (x in Jit.phase) Math.round(x * 10000) / 10],
