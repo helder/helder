@@ -194,10 +194,23 @@ the current default on `bench/js.mjs`, `bench/programs.mjs`, the kernels
   would need.
 - OSR enters whole-function optimized code at the kinds the back edges
   recorded.
+- Optimization is gated by profitability (`--compile-share`, E19):
+  compile time so far at most a quarter of the time run. Count
+  thresholds alone were orders of magnitude too low for what an
+  optimized compile costs, and on the held-out programs the baseline
+  alone beat the optimized tier.
+- Versions are bounded where caps did not reach (the architect's
+  review, E19): overflow arms exit, falling into a header joins its
+  version, int/number headers are numbers, widened versions join with
+  every version at the pc, and a step budget counts inlined steps.
 - Lazy=2 stays the default and is kept for comparison until `--tiers`
-  meets the criteria. On `bench/js.mjs`, compile is met (1.50× eager).
-  Code (1.69×), RSS (1.27×), four steady-state workloads and the kernels
-  are not.
+  meets the criteria. On `bench/js.mjs` (04cd611) code is 0.81× eager,
+  compile 0.61×, RSS 0.92×, and wall time 0.62× eager and 0.83× ungated
+  tiers. Steady state in these short runs is 1.11× eager, because the
+  gate keeps hot code in the baseline. Held-out whole programs: 8 of 9
+  run, each near the better of baseline and optimized.
+- The criteria need restating for a gated tier: whole-run time, and
+  steady state only for runs long enough for the gate to open.
 
 ## Objects
 
