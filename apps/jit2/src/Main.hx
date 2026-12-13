@@ -53,6 +53,7 @@ class Main {
 			else if (a == "--no-canon-num") Jit.canonNum = false;
 			else if (a == "--canon-num") Jit.canonNum = true;
 			else if (a == "--no-base-resume") Jit.baseResume = false;
+			else if (a == "--no-frame-home") Jit.frameHome = false;
 			else if (a == "--final-exits") Jit.finalExits = true;
 			else if (a == "--no-final-exits") Jit.finalExits = false;
 			else if (a == "--num-merge") Jit.numMerge = true;
@@ -164,6 +165,9 @@ class Main {
 				numMerges: Jit.numMerges,
 				baseRecompiles: Jit.baseRecompiles,
 				baseResumes: Jit.baseResumes,
+				phases: [for (x in Jit.phase) Math.round(x * 10000) / 10],
+				raRounds: Jit.raRounds,
+				raInsns: Jit.raInsns,
 				waited: Jit.waited,
 				osrs: Jit.osrs,
 				deoptRecompiles: Jit.deoptRecompiles,

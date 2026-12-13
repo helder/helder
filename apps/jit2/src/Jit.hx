@@ -166,6 +166,8 @@ class Ver {
 	public var block:MBlock;
 	public var phis:Array<Int>;
 	public var widened = false; // (made by widening another: not counted in the cap)
+	// (the generic baseline's: its words in their frame homes, not phis)
+	public var home = false;
 	// (a loop header's: the shape word each slot's object is known to have, 0
 	// none; null none at all. Jit.shapeVersions)
 	public var shapes:Array<I64> = null;
@@ -227,7 +229,11 @@ class Jit {
 	public static var baseGeneric = true;
 	public static var headerKinds = true;
 	public static var canonNum = false;
+	public static var raRounds = 0;
+	public static var raInsns = 0;
+	public static var phase = [0.0, 0.0, 0.0, 0.0, 0.0];
 	public static var baseResume = true;
+	public static var frameHome = true;
 	// (the last optimized compile keeps its exits too: past the budget they
 	// resume the baseline, which keeps running)
 	public static var finalExits = false;
@@ -694,7 +700,9 @@ class Jit {
 			j.bridge = region && baseResume && baseGeneric;
 			if (replace) f.dirty = false;
 		}
+		var tb0 = haxe.Timer.stamp();
 		var mf = j.build();
+		var tb1 = haxe.Timer.stamp();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);
 		// (tier 0: hxmc's optimizer off by default. It halves compile cost,
@@ -705,9 +713,15 @@ class Jit {
 		mf.compact();
 		if (dump) Sys.stderr().writeString("--- opt\n" + mf.dump() + "\n");
 		var isel = hxmc.Target.selector(abi);
+		var tb2 = haxe.Timer.stamp();
 		var lf = isel.select(mf, order(mf));
+		var tb3 = haxe.Timer.stamp();
 		var ra = new Regalloc(lf, isel, scratch);
 		ra.run();
+		raRounds += ra.rounds;
+		raInsns += ra.insns;
+		var tb4 = haxe.Timer.stamp();
+		phase[0] += tb1 - tb0; phase[1] += tb2 - tb1; phase[2] += tb3 - tb2; phase[3] += tb4 - tb3;
 		var obj = new hxmc.Obj();
 		hxmc.Target.emitter(abi, obj).func(lf, ra.usedRegs, true);
 		var text = obj.section(".text", Text, 16);
@@ -1010,10 +1024,10 @@ class Jit {
 		// no more of them; a specialization with them where hot, a back edge's
 		// that kept them, so that the loop's accesses test none)
 		// (cold edges too: refine's non-int arms are cold, and doubles' code would lose them)
-		var ws = shapeVersions && inl == null ? slotShapes(want, headers[at], at) : null;
+		var ws = shapeVersions && inl == null && !(baseline && baseGeneric) ? slotShapes(want, headers[at], at) : null;
 		// (and a stack copy of a local kept the local's value, so that what a
 		// test on the copy learns is known of the local)
-		var wa = (aliasVers || arrayVers == 3 && arrAlias) && inl == null ? aliases(want, at) : null;
+		var wa = (aliasVers || arrayVers == 3 && arrAlias) && inl == null && !(baseline && baseGeneric) ? aliases(want, at) : null;
 		if (ws != null || wa != null) {
 			var sl = svers.get(at);
 			if (sl == null) svers.set(at, sl = []);
@@ -1180,7 +1194,8 @@ class Jit {
 		var save = cur;
 		var v = new Ver(at, kinds, block(cold));
 		cur = v.block;
-		v.phis = [for (k in kinds) if (k == K.DEAD) -1 else ins(Phi, K.ty(k)).id];
+		v.home = baseline && baseGeneric && frameHome;
+		v.phis = [for (k in kinds) if (k == K.DEAD || v.home && (k == K.WORD || k == K.REF)) -1 else ins(Phi, K.ty(k)).id];
 		cur = save;
 		list.push(v);
 		nvers++;
@@ -1363,7 +1378,9 @@ class Jit {
 			if (fn.reached.exists(key)) exact = true;
 		}
 		var v = version(at, policy == 2 ? pcold : cur.cold, exact);
-		var args = [for (s in 0...v.kinds.length) v.kinds[s] == K.DEAD ? -1 : coerce(s, v.kinds[s])];
+		if (v.home) for (s in 0...v.kinds.length) if ((v.kinds[s] == K.WORD || v.kinds[s] == K.REF) && !homed[s])
+			store(fp, (2 + s) * 8, coerce(s, K.WORD), Opt.MFrame);
+		var args = [for (s in 0...v.kinds.length) v.kinds[s] == K.DEAD || v.phis[s] < 0 ? -1 : coerce(s, v.kinds[s])];
 		var from = cur;
 		jmp(v.block);
 		for (s in 0...args.length) if (args[s] >= 0) mf.vals[v.phis[s]].addArg(args[s]);
@@ -1852,7 +1869,9 @@ class Jit {
 				if (s < fn.code.argCount)
 					set(s, K.WORD, params[s]);
 				else set(s, K.WORD, undef);
-				homed[s] = s < fn.code.argCount;
+				// (a parameter's home holds it only where it was passed: not so
+				// where homes are what versions read)
+				homed[s] = s < fn.code.argCount && !(baseline && baseGeneric && frameHome);
 			}
 			if (argsSlot >= 0) {
 				check(args);
@@ -1935,6 +1954,10 @@ class Jit {
 			if (idx[s]) kind[s] = K.INT;
 			val[s] = s < v.kinds.length ? v.phis[s] : -1;
 			homed[s] = false;
+			if (v.home && (kind[s] == K.WORD || kind[s] == K.REF)) {
+				val[s] = load(fp, (2 + s) * 8, Opt.MFrame);
+				homed[s] = true;
+			}
 		}
 		if (v.alias != null) for (s in 0...v.alias.length) if (v.alias[s] >= 0) val[s] = v.phis[v.alias[s]];
 		pc = v.pc;
