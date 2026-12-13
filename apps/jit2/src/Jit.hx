@@ -649,7 +649,9 @@ class Jit {
 	// jump to the version of the state at pc `at`, coercing the values to its kinds
 	function goto(at:Int, exact = false) {
 		// (mode 2: only a refined value's outcomes wait until they run; the rest eagerly)
-		if (lazyVers && (lazyMode != 2 || refArm && !fn.top)) {
+		// (not in inlined code: its exits would be the callee's, compiled for the
+		// callee, and the caller's copy would take them every time)
+		if (lazyVers && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reached.set(key, true);
 			forced = false;
