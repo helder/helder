@@ -3383,13 +3383,15 @@ class Jit {
 			var holder = Mem.getI64(rootAddr(at), 16);
 			// (a prototype hit loads its holder from entry 0, which one way may rewrite: not specialized)
 			// (a string's method, String.prototype's, where the value is known a string)
-			var strProto = e == Obj.strShape.word() && facts.get(ov) == e && holder != 0;
-			if (e != (HOLE : I64) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? holder == 0 : Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64))) {
+			// (an own property past the inline words: in the object's overflow array)
+			var own = holder == 0 || holder == Obj.OVF_OWN;
+			var strProto = e == Obj.strShape.word() && facts.get(ov) == e && !own;
+			if (e != (HOLE : I64) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? own : Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64))) {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
 				var st = save(), slow = block(true);
-				if (holder == 0) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
-				var v = if (holder == 0) load(ov, off, Opt.MField) else {
+				if (own) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
+				var v = if (holder == 0) load(ov, off, Opt.MField) else if (own) load(load(ov, 8, Opt.MField), off, Opt.MField) else {
 					var ok = block();
 					if (facts.get(EPOCH) == epoch) jmp(ok) else
 						br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
@@ -3417,7 +3419,7 @@ class Jit {
 				cur = slow;
 				// (a version compiled now changes the op being compiled: kept)
 				var pc0 = pc, cold0 = pcold;
-				if (slow.preds.length > 0) missed(st, () -> genericRead(ov, name, replace, next, at, icp, true));
+				if (slow.preds.length > 0) missed(st, () -> missCall ? slowRead(ov, name, replace, next, at) : genericRead(ov, name, replace, next, at, icp, true));
 				restore(st2);
 				pc = pc0;
 				pcold = cold0;
@@ -3675,6 +3677,25 @@ class Jit {
 
 	// where a specialized access's test fails: the op again from its own state,
 	// as its generic code, compiled when first run (else here, now)
+	// (a specialized access's miss: the runtime's lookup, which fills the
+	// cache, rather than the generic code inline)
+	public static var missCall = false;
+
+	function slowRead(ov:Int, name:String, replace:Bool, next:Int, at:Int) {
+		var r = helper("jit2_ic_read", [ov, str(name), i32(at), i32(mega ? Obj.megaKey(name) : 0)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
+		check(r);
+		if (replace) sp--;
+		push(K.WORD, r);
+		armGoto(next);
+	}
+
+	function slowWrite(ov:Int, vv:Int, name:String, define:Bool, next:Int, at:Int) {
+		var r = helper("jit2_ic_write", [ov, str(name), vv, i32(at), i32(define ? 1 : 0)], [I64, I64, I64, I32, I32], I64, true, define ? 1 : 2);
+		check(r);
+		sp -= define ? 1 : 2;
+		armGoto(next);
+	}
+
 	function missed(st:Dynamic, generic:Void->Void) {
 		if (lz && inl == null && lazyMode == 2 && !tiers) {
 			restore(st);
@@ -3783,6 +3804,7 @@ class Jit {
 		cur = proto;
 		br(cmp(CEq, load(e, 24, Opt.MCallOnly), load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
 		cur = proto2;
+		// (OVF_OWN's entries fail the epoch test: compiled only where specialized)
 		var v2 = load(op2(Add, I64, holder, off), 0, Opt.MField);
 		jmp(hit);
 		cur = hit;
@@ -3812,7 +3834,9 @@ class Jit {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
 				var st = save(), slow = block(true);
-				if (ns == 0) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
+				var ovfOwn = ns == Obj.OVF_OWN;
+				if (ns == 0 || ovfOwn) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
+				if (ovfOwn) storeRaw(load(ov, 8, Opt.MField), off, vv, numeric) else {
 				if (ns != 0) {
 					// (a transition: whatever else was known of shapes, through other
 					// values that may be this object, no longer is)
@@ -3822,6 +3846,7 @@ class Jit {
 					facts.set(ov, ns);
 				}
 				storeRaw(ov, off, vv, numeric);
+				}
 				var fs = facts, ffs = fnFacts;
 				restore(st);
 				facts = fs;
@@ -3832,7 +3857,7 @@ class Jit {
 				cur = slow;
 				// (a version compiled now changes the op being compiled: kept)
 				var pc0 = pc, cold0 = pcold;
-				if (slow.preds.length > 0) missed(st, () -> genericWrite(ov, vv, numeric, name, define, next, at, icp, true));
+				if (slow.preds.length > 0) missed(st, () -> missCall ? slowWrite(ov, vv, name, define, next, at) : genericWrite(ov, vv, numeric, name, define, next, at, icp, true));
 				restore(st2);
 				pc = pc0;
 				pcold = cold0;
@@ -3864,6 +3889,14 @@ class Jit {
 		var ns = load(icp, 16, Opt.MCallOnly);
 		br(cmp(CEq, ns, i64(0)), put, add);
 		cur = add;
+		// (OVF_OWN: a property there, in the object's overflow array)
+		var trans = block(), ovf = block(), done = block();
+		br(cmp(CEq, ns, i64(Obj.OVF_OWN)), ovf, trans);
+		cur = ovf;
+		var offO = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
+		storeRaw(op2(Add, I64, load(ov, 8, Opt.MField), offO), 0, vv, numeric);
+		jmp(done);
+		cur = trans;
 		store(ov, 0, ns, Opt.MField);
 		transitions = true;
 		facts.clear();
@@ -3871,6 +3904,8 @@ class Jit {
 		cur = put;
 		var off = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
 		storeRaw(op2(Add, I64, ov, off), 0, vv, numeric);
+		jmp(done);
+		cur = done;
 		facts.clear();
 		sp -= define ? 1 : 2;
 		if (lazily) armGoto(next) else goto(next);

@@ -239,6 +239,9 @@ class Obj {
 	}
 
 	static var nullRoot:Null<Shape>;
+	// (a read cache entry's holder for an own property in the overflow array:
+	// no reference, the offset is into the object's word 1's array)
+	public static inline var OVF_OWN:I64 = 1;
 
 	// the shape of a plain object whose prototype is proto (an object)
 	public static function rootFor(proto:W):Shape {

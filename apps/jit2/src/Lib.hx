@@ -85,6 +85,8 @@ class Lib {
 		syms.set("jit2_get_elem", Mem.sym("jit2_get_elem"));
 		syms.set("jit2_get_field", Mem.sym("jit2_get_field"));
 		syms.set("jit2_get_ic", Mem.sym("jit2_get_ic"));
+		syms.set("jit2_ic_read", Mem.sym("jit2_ic_read"));
+		syms.set("jit2_ic_write", Mem.sym("jit2_ic_write"));
 		syms.set("jit2_is_object", Mem.sym("jit2_is_object"));
 		syms.set("jit2_lazy", Mem.sym("jit2_lazy"));
 		syms.set("jit2_math_abs", Mem.sym("jit2_math_abs"));
@@ -536,6 +538,7 @@ class Lib {
 					var j = s.index.get(k);
 					if (j != null) {
 						if (j < s.cap) fillEntry(ic, kid, Obj.strShape.word(), (s.base + j) * 8, h.bits());
+						else if (s.isProto) fillEntry(ic, kid, Obj.strShape.word(), (j - s.cap) * 8, Mem.getI64(h.ptr(), 8));
 						return Obj.getOwn(h, s, j).bits();
 					}
 					h = s.proto;
@@ -551,6 +554,13 @@ class Lib {
 			var i = s.index.get(k);
 			if (i != null) {
 				if (i < s.cap) fillEntry(ic, kid, s0.word(), (s.base + i) * 8, h.bits() == ow.bits() ? (0 : I64) : h.bits());
+				// (past the inline words, in the overflow array: a prototype's is
+				// the holder (only adding a key replaces it, and that changes the
+				// epoch prototype hits test); the object's own, OVF_OWN, read
+				// through its word 1)
+				else if (h.bits() != ow.bits()) {
+					if (s.isProto) fillEntry(ic, kid, s0.word(), (i - s.cap) * 8, Mem.getI64(h.ptr(), 8));
+				} else if (!s.dict) fillEntry(ic, kid, s0.word(), (i - s.cap) * 8, Obj.OVF_OWN);
 				return Obj.getOwn(h, s, i).bits();
 			}
 			h = s.proto;
@@ -581,7 +591,38 @@ class Lib {
 		Mem.setI32(at, 8, off);
 		Mem.setI32(at, 12, Obj.KEY_TAG | kid);
 		Mem.setI64(at, 16, holder);
-		Mem.setI64(at, 24, Mem.getI64(Obj.epochAddr, 0));
+		// (an own property in the overflow array, OVF_OWN: an epoch never
+		// current, so generic reads take it to the runtime, and only reads
+		// specialized to it, by compiling, read it in place)
+		Mem.setI64(at, 24, holder == Obj.OVF_OWN ? (0 : I64) : Mem.getI64(Obj.epochAddr, 0));
+	}
+
+	// a specialized read's miss (Jit.missCall): the cache's entries and the
+	// megamorphic table's probed here, as generic code would inline, else the
+	// lookup (getIc), which fills them
+	@:keep @:hxmc.export("jit2_ic_read")
+	static function icRead(o:I64, key:I64, ic:Int, kid:Int):I64 {
+		var ow = W.of(o);
+		if (Obj.isObj(ow)) {
+			var sw = Mem.getI64(ow.ptr(), 0);
+			var k = 0, ways = Jit.ways;
+			var at = rootAddr(ic);
+			while (k < ways) {
+				at = rootAddr(ic + 4 * k);
+				if (Mem.getI64(at, 0) == sw) break;
+				k++;
+			}
+			if (k == ways && kid != 0) {
+				at = rootAddr(Obj.megaRoot + 4 * Obj.megaIndex(sw.toInt(), kid));
+				if (Mem.getI64(at, 0) == sw && Mem.getI32(at, 12) == (Obj.KEY_TAG | kid)) k = 0;
+			}
+			if (k < ways) {
+				var holder = Mem.getI64(at, 16), off = Mem.getI32(at, 8);
+				if (holder == (0 : I64)) return Mem.getI64(ow.ptr(), off);
+				if (Mem.getI64(at, 24) == Mem.getI64(Obj.epochAddr, 0)) return Mem.getI64(Ptr.ofI64(holder), off);
+			}
+		}
+		return getIc(o, key, ic, kid);
 	}
 
 	// a read cache's entry for shape word sw past its first, else the
@@ -596,6 +637,24 @@ class Lib {
 		var at = rootAddr(Obj.megaRoot + 4 * Obj.megaIndex(sw.toInt(), kid));
 		if (Mem.getI64(at, 0) == sw && Mem.getI32(at, 12) == (Obj.KEY_TAG | kid)) return at.toI64();
 		return 0;
+	}
+
+	// a specialized write's miss (Jit.missCall): what generic code does inline
+	// with the cache's entry (a store, a transition and a store, or a store in
+	// the overflow array), else the lookup (putIc), which fills it
+	@:keep @:hxmc.export("jit2_ic_write")
+	static function icWrite(o:I64, key:I64, v:I64, ic:Int, define:Int):I64 {
+		var ow = W.of(o);
+		var at = rootAddr(ic);
+		if (Obj.isObj(ow) && Mem.getI64(ow.ptr(), 0) == Mem.getI64(at, 0)) {
+			var ns = Mem.getI64(at, 16), off = Mem.getI32(at, 8);
+			if (ns == Obj.OVF_OWN) setWord(W.of(Mem.getI64(ow.ptr(), 8)), off, W.of(v)) else {
+				if (ns != (0 : I64)) Mem.setI64(ow.ptr(), 0, ns);
+				setWord(ow, off, W.of(v));
+			}
+			return TRUE;
+		}
+		return putIc(o, key, v, ic, define);
 	}
 
 	@:keep @:hxmc.export("jit2_put_ic")
@@ -628,6 +687,11 @@ class Lib {
 				Mem.setI64(at, 0, s.word());
 				Mem.setI64(at, 8, (s.base + i) * 8);
 				Mem.setI64(at, 16, 0);
+			} else if (!s.isProto && !s.dict) {
+				// (in the overflow array, there already: OVF_OWN)
+				Mem.setI64(at, 0, s.word());
+				Mem.setI64(at, 8, (i - s.cap) * 8);
+				Mem.setI64(at, 16, Obj.OVF_OWN);
 			}
 		} else if (!s.isProto && s.keys.length < s.cap) {
 			var ns = s.add(k);

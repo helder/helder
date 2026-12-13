@@ -47,6 +47,7 @@ class Main {
 			else if (a == "--no-ref-word") Jit.refWord = false;
 			else if (a == "--opt-join") Jit.optJoin = true;
 			else if (a == "--no-opt-join") Jit.optJoin = false;
+			else if (a == "--miss-call") Jit.missCall = true;
 			else if (a == "--no-num-merge") Jit.numMerge = false;
 			else if (a == "--base-generic") Jit.baseGeneric = true;
 			else if (a == "--no-base-generic") Jit.baseGeneric = false;
