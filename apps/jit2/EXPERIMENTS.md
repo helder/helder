@@ -1810,3 +1810,63 @@ eager and lazy=2 except:
   code and a 6.7 s first run.
 - json-roundtrip: 11.7 vs eager's 10.9 ms (+7%), one run on a noisy
   host.
+
+## E20. Register allocation of big compiles (hxmc patch 0002)
+
+The architect's third item: regalloc is about 74% of compile time on the big
+optimized compiles. Measured on bytecode_vm's interpreter loop (fn 12, one
+opt compile: about 60,000 virtual registers, 16,449 blocks, 342,000
+positions). A temporary trace in Regalloc printed per round:
+
+| round | spilled | liveness ms | linear scan ms |
+|---|---|---|---|
+| 0 | 1170 | 15 | 76 |
+| 1 | 194 | 20 | 83 |
+| 2 | 26 | 12 | 66 |
+| 3 | 0 | 13 | 66 |
+
+Four rounds, each about 100 ms; the scan, not liveness, dominates. Profiled
+with callgrind on bytecode_vm at SCALE 3 (`bin/raprof.sh`: instructions
+inside `Regalloc.run`, with a `HXMC_SYMBOLS=1` build):
+
+| build | Regalloc.run | overlaps | occupy | allocate (self) |
+|---|---|---|---|---|
+| before | 4.35G | 1.03G | 0.65G | 0.82G |
+| `overlaps` gallops | 4.35G | 1.03G | 0.65G | 0.82G |
+| PEND 8 / PEND 4 (merge batch) | 4.22G / 5.07G | | 1.17G / 2.31G | |
+| per-register active interval lists | (compile 0.8 s -> 6.9 s) | | | |
+| edge blocks after their source | 4.15G | 1.07G | 0.47G | 0.81G |
+| + cold zone per block | 3.57G | 0.59G | 0.26G | 0.88G |
+| + edges from cold blocks cold | 3.21G | 0.47G | | 0.92G |
+
+What it found:
+
+- The cost was not long range-by-range walks (galloping changed nothing)
+  but the number of pending checks and the merges of each physical
+  register's sorted range list: an insertion moved every range after it.
+- Active lists (classic linear scan: intervals expire at their end) blew up.
+  Nearly every value has a range in some slow path (a deoptimizing exit
+  reads it), so no interval ended before the end of the layout.
+- The slow paths were not last: about 900 critical-edge blocks (phi copies,
+  BBV joins) were appended after them by `IselBase.edgeTarget`, so every
+  phi input stayed live to the end of the function. Laying each edge block
+  out after the block it leaves (LIR blocks end in explicit jumps; the
+  emitters drop jumps to the next block) and marking edges from cold blocks
+  cold makes the slow paths one trailing zone (47% of the positions here).
+- Ranges in that zone are kept per block (small lists, exact tests),
+  the others in the register's list as before. A merged range reaching into
+  the zone from the last hot block is kept in both. The first version
+  missed that and miscompiled 64 of 598 tests; code bytes on bytecode_vm
+  had been identical, so equal code size is no proof of equal allocation.
+
+Result: -26% allocator instructions, allocation unchanged (code bytes equal
+to the edge-placement build on bytecode_vm, raytracer; pathfind 34 bytes
+less, from the cold edges). 598/598 tests in all lanes. Not measured: wall
+time (a concurrent research run made it noisy), and ARM64 (no machine; the
+change is in target-independent code).
+
+Left: rounds. Rounds 1-3 re-run everything for 194, 26 and 0 spills. Ideas,
+not tried: keep each interval's register from the last round as its first
+choice; allocate spill temporaries locally at their instruction when a
+register is free there and skip the round. `allocate`'s own scan (0.92G)
+is now the largest part.
