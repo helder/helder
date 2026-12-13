@@ -34,6 +34,7 @@ class Fn {
 	public var firstRuns = 0;
 	// (ops whose specialized access missed: generic in later compilations)
 	public var unspec:Map<Int, Bool> = new Map();
+	public var noProof:Map<Int, Bool> = new Map(); // (Jit.arrayVers 3)
 	// (roots words of its caches and constants, by site: kept across
 	// recompilations, and shared by a site's versions)
 	public var sites:Map<Int, Int> = new Map();
@@ -108,6 +109,7 @@ class Exit {
 	public var generic = false;
 	// (a learning region's way out: its region compiled with what it learned)
 	// (1: from the iteration's end, to learn over more; 2: what was learned compiled)
+	// (3: not a learning one: a loop's entry whose array locals were not all arrays)
 	public var learned = 0;
 
 	public function new(fn, pc, kinds, generic = false) {
@@ -167,6 +169,8 @@ class Jit {
 	// (array facts carried across versions: 2 everywhere, 1 at loop headers, 0
 	// never, the default: carried, they cost more versions than they saved, E14)
 	public static var aliasVers = false;
+	public static var entryProofs = 0;
+	public static var entryGeneric = false;
 	public static var arrayVers = 0;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
@@ -252,6 +256,8 @@ class Jit {
 	var learnHead = -1;
 	var learnEnd = -1;
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
+	// (arrayVers 3: by loop header, its end and the locals its body uses as arrays)
+	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>}> = [];
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
 	var osr:Null<Exit> = null; // (lazy versioning: the state an entry resumes)
@@ -294,6 +300,8 @@ class Jit {
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
 		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)}\n');
 		if (e.generic) f.unspec.set(e.pc, true);
+		// (a loop's array locals not all arrays: not tested there again)
+		if (e.learned == 3) f.noProof.set(e.pc, true);
 		if (lazyMode >= 1 && f.regionOf.exists(key)) {
 			// (a specialized access that keeps missing: its function, compiled
 			// again, has the op generic)
@@ -633,7 +641,7 @@ class Jit {
 		// no more of them; a specialization with them where hot, a back edge's
 		// that kept them, so that the loop's accesses test none)
 		// (cold edges too: refine's non-int arms are cold, and doubles' code would lose them)
-		var ws = shapeVersions && inl == null ? slotShapes(want, headers[at]) : null;
+		var ws = shapeVersions && inl == null ? slotShapes(want, headers[at], at) : null;
 		// (and a stack copy of a local kept the local's value, so that what a
 		// test on the copy learns is known of the local)
 		var wa = aliasVers && inl == null ? aliases(want) : null;
@@ -714,10 +722,12 @@ class Jit {
 
 	// (the shape words of the state's object slots known, then the W_FN words
 	// of its function slots known (fnFacts), null if neither)
-	function slotShapes(want:Array<Int>, header:Bool):Array<I64> {
+	function slotShapes(want:Array<Int>, header:Bool, at:Int):Array<I64> {
 		var r:Array<I64> = null, n = want.length;
 		for (s in 0...n) if (want[s] == K.WORD || want[s] == K.REF) {
 			var f = facts.get(val[s]), w = fnFacts.get(val[s]);
+			// (3: a loop's array locals, inside it)
+			if (f == Obj.arrayRoot.word() && arrayVers == 3 && !(s < nloc && arrayLoopAt(at, s))) f = null;
 			if (f == Obj.arrayRoot.word() && arrayVers == 0) f = null;
 			// (arrays, everywhere, only at loop headers: a version each elsewhere cost more than it saved)
 			if (f == Obj.arrayRoot.word() && !header && arrayVers < 2) f = null;
@@ -841,6 +851,23 @@ class Jit {
 				return;
 			}
 		}
+		// (3: into a loop, its array locals tested once, so that only its body
+		// knowing them is compiled; one not an array exits to the generic one)
+		if (arrayVers == 3 && headers[at] && lazyVers && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
+			for (a in arrLoops) if (a.head == at) for (l in a.locs)
+				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.arrayRoot.word()) {
+					var st = save(), fail = block(true);
+					var v = val[l];
+					shapeTest(v, Obj.arrayRoot.word(), fail);
+					var ok = cur, fs = facts;
+					restore(st);
+					cur = fail;
+					exitTo(at, wanted(at), entryGeneric, entryGeneric ? 0 : 3);
+					restore(st);
+					facts = fs;
+					cur = ok;
+					entryProofs++;
+				}
 		if (lazyVers && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reached.set(key, true);
@@ -1090,7 +1117,7 @@ class Jit {
 				for (t in succs(q)) if (t == learnHead && q > learnEnd) learnEnd = q;
 				q += 1 + B.SIZE[code[q]];
 			}
-		} else if (learnRegions && lazyVers && region && osr != null && !osr.generic && osr.learned == 0 && !fn.top) {
+		} else if (learnRegions && lazyVers && region && osr != null && !osr.generic && (osr.learned == 0 || osr.learned == 3) && !fn.top) {
 			var q = 0;
 			while (q < code.length) {
 				for (t in succs(q)) if (t <= osr.pc && q >= osr.pc && t > learnHead) {
@@ -1113,11 +1140,49 @@ class Jit {
 				learning++;
 			}
 		}
+		if (arrayVers == 3) arrayLoops();
 		var n = nloc + fn.code.maxStack;
 		kind = [for (_ in 0...n) K.DEAD];
 		val = [for (_ in 0...n) -1];
 		homed = [for (_ in 0...n) false];
 		idx = [for (_ in 0...n) false];
+	}
+
+	// (the locals each loop reads as arrays: length, elements by local)
+	function arrayLoops() {
+		arrLoops = [];
+		var ends = new Map<Int, Int>(), p = 0;
+		while (p < code.length) {
+			for (t in succs(p)) if (t <= p && (!ends.exists(t) || ends.get(t) < p)) ends.set(t, p);
+			p += 1 + B.SIZE[code[p]];
+		}
+		for (h => e in ends) {
+			// (a length alone, in a loop with no element access, is likely a string's)
+			var locs = [], lens = [], elems = false, q = h;
+			while (q <= e) {
+				var op = code[q], nx = q + 1 + B.SIZE[op];
+				switch op {
+					case B.get_loc_array_el | B.put_array_el_loc_num:
+						elems = true;
+						if (locs.indexOf(code[q + 1]) < 0) locs.push(code[q + 1]);
+					case B.get_array_el | B.get_array_el2 | B.put_array_el:
+						elems = true;
+					case B.get_loc_length:
+						lens.push(code[q + 1]);
+					case B.get_loc | B.get_loc_check if (nx < code.length && code[nx] == B.get_length):
+						lens.push(code[q + 1]);
+					case _:
+				}
+				q = nx;
+			}
+			if (elems) for (l in lens) if (locs.indexOf(l) < 0) locs.push(l);
+			if (locs.length > 0) arrLoops.push({head: h, end: e, locs: locs});
+		}
+	}
+
+	function arrayLoopAt(at:Int, l:Int):Bool {
+		for (a in arrLoops) if (at >= a.head && at <= a.end && a.locs.indexOf(l) >= 0) return true;
+		return false;
 	}
 
 	function drain() {

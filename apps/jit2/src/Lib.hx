@@ -493,6 +493,14 @@ class Lib {
 			Obj.setLength(ow, Std.int(toNumber(vw)));
 			return TRUE;
 		}
+		// (an array's element by a name: an array literal's after a hole)
+		if (Obj.clsOf(ow) == Obj.ARRAY) {
+			var e = index(W.str(k));
+			if (e >= 0) {
+				Obj.setElem(ow, e, vw);
+				return TRUE;
+			}
+		}
 		var s = Obj.shapeOf(ow);
 		var i = s.index.get(k);
 		var at = rootAddr(ic);
