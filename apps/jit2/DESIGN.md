@@ -94,6 +94,15 @@ at no cost to the JIT:
   nursery bounds). The JIT resolves them to immediates; an AOT backend would
   emit a relocation per use and lay out the roots area as a data section.
   Shape words in code are of built-in shapes, created in a fixed order.
+  **Known debt:** `young_ptr` and `young_limit`, the nursery's bump
+  pointer and zeroed limit used by inline allocation, and `sp` are
+  thread-local. The JIT bakes this thread's absolute addresses into code,
+  found as `Rt.tlsOffset` finds them. That is correct with one thread. A
+  second thread, or AOT code, needs a thread-pointer-relative load
+  (hxmc's MIR has `TlsLoad`) in place of the immediate.
+  Shapes taken from a site's cache (inline allocation's instance shape,
+  shape facts) are compile-time constants, which AOT code cannot have.
+  There they become loads from the cache, the generic path.
 - **Code separate from mutable state.** Inline caches, global cells and the
   prototype epoch are data in the roots area; code is never patched. The
   lazy entry writes a function object's entry word, not code.
