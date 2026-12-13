@@ -29,7 +29,7 @@ class Shape {
 
 	public static var layoutTable:Ptr = Ptr.nil();
 	static var layouts:Map<String, Int> = new Map();
-	static var nLayouts = 0;
+	static var nLayouts = 1; // (0: no shape's, as the table's unwritten words read)
 	public static inline var MAX_SHAPES = 1 << 24;
 
 	function set_isProto(v:Bool):Bool {

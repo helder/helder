@@ -3018,7 +3018,13 @@ class Jit {
 			var fast = block(), slow = block(true), room = block(), join = block(), other = block(true);
 			// (another shape, or the cache missed: the op generically, from a
 			// region; so the new object is known to have this one)
-			var same = cmp(CEq, i, i32((cw & 0xFFFFFF).toInt()));
+			// (by layout: a constructor declared again caches another instance
+			// shape of the same size, which this code allocates as well)
+			var byLayout = layoutGuards && !s0.isProto;
+			var iw = byLayout ? op2(And, I32, i, i32(0xFFFFFF)) : -1;
+			var same = byLayout
+				? cmp(CEq, load(op2(Add, I64, i64(Obj.Shape.layoutTable.toI64()), op2(Shl, I64, op1(ZExt, I64, iw), i64(2))), 0, Opt.MConst, I32, 4), i32(s0.layout))
+				: cmp(CEq, i, i32((cw & 0xFFFFFF).toInt()));
 			if (newFact) {
 				br(same, room, other);
 				cur = other;
@@ -3039,7 +3045,7 @@ class Jit {
 			store(yp, 0, op2(Add, I64, p, i64(bytes)), Opt.MOther);
 			store(p, 0, i64(allocHeaders[s0.base + s0.cap]), Opt.MOther);
 			var o = op2(Add, I64, p, i64(8));
-			store(o, 0, i64(s0.word()), Opt.MField);
+			store(o, 0, byLayout ? op2(Or, I64, i64(INT_TAG | ((s0.cls << 24 : I64) & 0xFFFFFFFF)), op1(ZExt, I64, iw)) : i64(s0.word()), Opt.MField);
 			jmp(join);
 			cur = slow;
 			var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, false);
@@ -3049,7 +3055,7 @@ class Jit {
 			allocs++;
 			var res = phi(I64, [o, r]);
 			reload(0);
-			if (newFact) facts.set(res, s0.word());
+			if (newFact) facts.set(res, byLayout ? layoutFact(s0.layout) : s0.word());
 			return res;
 		}
 		var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, true);
