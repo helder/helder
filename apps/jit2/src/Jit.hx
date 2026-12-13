@@ -129,6 +129,9 @@ class Ver {
 	// (a loop header's: the shape word each slot's object is known to have, 0
 	// none; null none at all. Jit.shapeVersions)
 	public var shapes:Array<I64> = null;
+	// (the local each stack slot holds the same value as, -1 none; null none
+	// at all. Jit.aliasVers)
+	public var alias:Array<Int> = null;
 
 	public function new(pc, kinds, block) {
 		this.pc = pc;
@@ -163,6 +166,7 @@ class Jit {
 	public static var shapeCap = 4;
 	// (array facts carried across versions: 2 everywhere, 1 at loop headers, 0
 	// never, the default: carried, they cost more versions than they saved, E14)
+	public static var aliasVers = false;
 	public static var arrayVers = 0;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
@@ -630,13 +634,17 @@ class Jit {
 		// that kept them, so that the loop's accesses test none)
 		// (cold edges too: refine's non-int arms are cold, and doubles' code would lose them)
 		var ws = shapeVersions && inl == null ? slotShapes(want, headers[at]) : null;
-		if (ws != null) {
+		// (and a stack copy of a local kept the local's value, so that what a
+		// test on the copy learns is known of the local)
+		var wa = aliasVers && inl == null ? aliases(want) : null;
+		if (ws != null || wa != null) {
 			var sl = svers.get(at);
 			if (sl == null) svers.set(at, sl = []);
-			for (v in sl) if (v.kinds.length == n && same(want, v.kinds) && sameShapes(v.shapes, ws)) return hot(v, cold);
+			for (v in sl) if (v.kinds.length == n && same(want, v.kinds) && sameShapes(v.shapes, ws) && sameAlias(v.alias, wa)) return hot(v, cold);
 			if (sl.length < (headers[at] ? verCap : shapeCap) && nvers < budget) {
 				var v = made(at, want, sl, cold);
 				v.shapes = ws;
+				v.alias = wa;
 				shapeVers++;
 				return v;
 			}
@@ -720,6 +728,23 @@ class Jit {
 			}
 		}
 		return r;
+	}
+
+	function aliases(want:Array<Int>):Array<Int> {
+		var r:Array<Int> = null, n = want.length;
+		for (s in nloc...n) if (want[s] == K.WORD || want[s] == K.REF)
+			for (l in 0...nloc) if (want[l] == want[s] && val[l] == val[s]) {
+				if (r == null) r = [for (_ in 0...n) -1];
+				r[s] = l;
+				break;
+			}
+		return r;
+	}
+
+	static function sameAlias(a:Array<Int>, b:Array<Int>):Bool {
+		if (a == null || b == null) return a == b;
+		for (s in 0...a.length) if (a[s] != b[s]) return false;
+		return true;
 	}
 
 	static function sameShapes(a:Array<I64>, b:Array<I64>):Bool {
@@ -1230,6 +1255,7 @@ class Jit {
 			val[s] = s < v.kinds.length ? v.phis[s] : -1;
 			homed[s] = false;
 		}
+		if (v.alias != null) for (s in 0...v.alias.length) if (v.alias[s] >= 0) val[s] = v.phis[v.alias[s]];
 		pc = v.pc;
 		while (step()) {}
 	}
