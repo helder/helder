@@ -2865,6 +2865,23 @@ Steady Ir (Mi, patched hxmc, G --field-reps): richards 94.7 -> 82.9 (F 74.8;
 G without reps 83.8), raytrace 16.03 -> 14.43 (F 17.39); deltablue, nbody,
 matmul unchanged; F unchanged. Test `graphdeprecated.js`. All lanes 2124/0.
 
+A second cause, the larger: a specialized access whose miss exits marks its
+pc generic for good (`unspec`), and in richards those misses were the
+deprecation itself: `this.holdCount++` (and others) specialized on
+Scheduler's first shape, a store's widening deprecated it, the next run of
+each site missed once while its object migrated, and from then on each was
+the runtime's write (jit2_put_ic, about 740 Ir a call, 278k calls in 20
+runs from one function). Now under `--graph` such an exit records the shape
+word the access was specialized on (`Exit.spec`, `Fn.unspecBy`), and the
+op stays generic only while that shape is not deprecated (checked when
+compiling again: at the exit the store that widens has not run yet). Each
+deprecation allows one more try; reps only widen, so that is bounded.
+
+Steady Ir (Mi), G --field-reps: richards 82.9 -> 70.3 (F 74.8: G now ahead),
+others unchanged (matmul 14.07, nbody 11.96, raytrace 14.43, deltablue
+117.3); G without reps and F unchanged. `graphdeprecated.js` gains a store
+widening its own field. All lanes 2356/0.
+
 Noted: with B1's `--field-reps`, richards takes 39 lazy
 exits against 9 without (two `get_field2` miss exits, A1's, each taken 8
 times in the last compile before the no-speculation rule ends them; the

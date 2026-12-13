@@ -36,6 +36,11 @@ class Fn {
 	public var firstRuns = 0;
 	// (ops whose specialized access missed: generic in later compilations)
 	public var unspec:Map<Int, Bool> = new Map();
+	// (pcs whose specialized access missed under --graph, by the shape word it
+	// was specialized on: generic while that shape lives; once deprecated, the
+	// miss was its objects' migration (a store's widening one, often), and
+	// the op specializes again)
+	public var unspecBy:Map<Int, I64> = new Map();
 	// (pcs where exits kept being taken with nothing learned: compiled
 	// without speculation there, Jit.noSpecAfter)
 	public var noSpec:Map<Int, Bool> = new Map();
@@ -170,6 +175,10 @@ class Exit {
 	public var slot = -1;
 	// (times taken)
 	public var taken = 0;
+	// (a specialized access's miss: the shape word it was specialized on; 0
+	// for others. A shape since deprecated: the miss of an object migrating,
+	// not of a second shape, so the op stays specializable)
+	public var spec:I64 = 0;
 
 	public function new(fn, pc, kinds, generic = false) {
 		this.fn = fn;
@@ -518,8 +527,8 @@ class Jit {
 			return CCall.c2(e.target, fp, e.targetArg);
 		}
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
-		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)} cell ${e.cell} bit ${e.bit} slot ${e.slot} gen ${e.gen}/${f.gen} opt ${f.optCompiles}\n');
-		if (e.generic) f.unspec.set(e.pc, true);
+		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)} cell ${e.cell} bit ${e.bit} slot ${e.slot} gen ${e.gen}/${f.gen} opt ${f.optCompiles}${e.spec != 0 ? " spec " + Obj.Shape.all[(e.spec & 0xFFFFFF).toInt()].layout + (Obj.Shape.all[(e.spec & 0xFFFFFF).toInt()].deprecated ? "D" : "") : ""}\n');
+		if (e.generic && e.spec != 0) f.unspecBy.set(e.pc, e.spec) else if (e.generic) f.unspec.set(e.pc, true);
 		// (a loop's array locals not all arrays: not tested there again)
 		if (e.learned == 3) f.noProof.set(e.pc, true);
 		if (tiers) return tierExit(fp, e, f, key);
@@ -4205,6 +4214,7 @@ class Jit {
 				cur = slow;
 				// (a version compiled now changes the op being compiled: kept)
 				var pc0 = pc, cold0 = pcold;
+				missShape = e;
 				if (slow.preds.length > 0) missed(st, () -> missCall ? slowRead(ov, name, replace, next, at) : genericRead(ov, name, replace, next, at, icp, true));
 				restore(st2);
 				pc = pc0;
@@ -4459,7 +4469,8 @@ class Jit {
 	}
 
 	// (not where a run once learns nothing, nor where the cache is empty)
-	inline function specializable():Bool return shapes && !fn.top && !fn.unspec.exists(pc) && !(osr != null && osr.generic && pc == osr.pc);
+	inline function specializable():Bool return shapes && !fn.top && !fn.unspec.exists(pc) && !(osr != null && osr.generic && pc == osr.pc)
+		&& !(fn.unspecBy.exists(pc) && !Obj.Shape.all[(fn.unspecBy.get(pc) & 0xFFFFFF).toInt()].deprecated);
 
 	// where a specialized access's test fails: the op again from its own state,
 	// as its generic code, compiled when first run (else here, now)
@@ -4491,7 +4502,9 @@ class Jit {
 		if (ex || lz && inl == null && lazyMode == 2 && !tiers) {
 			restore(st);
 			exitTo(pc, wanted(pc), true);
+			if (ex && polyLayouts) Exit.all[Exit.all.length - 1].spec = missShape;
 		} else generic();
+		missShape = 0;
 	}
 
 	static var traceFacts = Sys.getEnv("JIT2_TRACE_FACTS") != null;
@@ -4513,6 +4526,7 @@ class Jit {
 	// none; an entry's shape word is never rewritten but by the last's, when
 	// all are full)
 	public static var polyLayouts = true;
+	var missShape:I64 = 0; // (the shape word the access missed() is called for was specialized on)
 	public static var oneLayouts = 0;
 
 	function liveEntry(at:Int):Int {
@@ -4701,6 +4715,7 @@ class Jit {
 				cur = slow;
 				// (a version compiled now changes the op being compiled: kept)
 				var pc0 = pc, cold0 = pcold;
+				missShape = e;
 				if (slow.preds.length > 0) missed(st, () -> missCall ? slowWrite(ov, vv, name, define, next, at) : genericWrite(ov, vv, vk, vr, name, define, next, at, icp, true));
 				restore(st2);
 				pc = pc0;
