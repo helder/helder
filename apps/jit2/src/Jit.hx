@@ -171,7 +171,7 @@ class Jit {
 	public static var aliasVers = false;
 	public static var entryProofs = 0;
 	public static var entryGeneric = false;
-	public static var arrayVers = 0;
+	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
 	public static var polySites = 0;

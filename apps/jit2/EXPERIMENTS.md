@@ -996,3 +996,70 @@ on an object whose prototype is an array returned undefined, and
 `"length" in` such an object gave false. `Obj.getProp`, the get IC's
 prototype walk and `in` now read an array's length anywhere on the
 chain. The IC is not filled for it.
+
+## E15. Stack copies aliased to locals (rejected); loops' array locals proved on entry (now the default)
+
+The hole E14 left: arr at 63, farr at 54, because array facts are not
+carried across versions. Carrying them everywhere doubled every loop
+body over an array, and the kernels lost 1.3% to 2.5%.
+
+**Alias in the version key** (967c83c, `--alias-vers`).
+- What it does: a stack slot holding the same value as a local keeps the
+  local's phi at a version's entry. The alias is part of the shape
+  versions' exact key.
+- Micro, Ir/iter: arr 63 → 59, str 102.8 → 99.8.
+- Kernels, Mi: objects dev 351.9 → 349.3, objects held out 361.1 →
+  **366.7**, numeric dev flat.
+- Code: +4.3% on objects dev, +7.1% on objects held out.
+- Why it costs code: every state with such a copy leaves the widening
+  policy for exact versions. The architect measured the same, and found
+  arr at 51.5 with array facts everywhere: the cap of 4 shape versions
+  ran out, and iterations alternated between one with guards (68 Ir)
+  and one without (35 Ir).
+- Left off.
+
+**Proved on entry** (5634239, `--array-vers=3`; the architect's proposal).
+- Scan: in each loop, a local counts as an array if an element op names
+  it, or if the loop reads its length and accesses elements somewhere.
+  Without the second condition, a string's `s.length` loop failed the
+  test, and str's code went 43 → 80 KB.
+- Test: an edge into the loop's header tests each such local once. On
+  success, the header's version and the body's versions carry the
+  array fact, for those locals and inside that loop only.
+- Failure: a lazy exit (`learned` 3, its own memo key) compiles the
+  plain loop, and marks the header so it is not tested again
+  (`Fn.noProof`). The function is not made dirty. A generic exit, which
+  recompiles, cost code. An exit that kept the test in its own region
+  re-entered itself until the stack overflowed (str, a segfault).
+- The plain body is compiled only for a loop whose test failed.
+
+Micro, Ir/iter:
+
+| micro | E14 | proof | proof + alias | node |
+|---|---|---|---|---|
+| arr | 63 | 47 | **27** | 23 |
+| farr | 54 | **29** | 29 | 16.1 |
+| str | 102.8 | 102.8 | 99.8 (code 43 → 48 KB) | 35.3 |
+
+- Suite geomean ratio: 2.05 → **1.88**.
+- Suite code: 263 → 251 KB.
+
+Kernels (`vbench --ir`, Mi, code):
+
+| kernels | E14 | proof | proof + alias |
+|---|---|---|---|
+| objects, dev | 352.0, 1.48 MB | **347.4** (−1.3%), +3.0% | 343.3 (−2.5%), +6.6% |
+| objects, held out | 360.9, 1.45 MB | **354.8** (−1.7%), +1.0% | 360.2, +7.4% |
+| numeric, dev | 219.5 | 219.6, same code | 219.8 |
+| numeric, held out | 265.2 | 265.3, same code | 265.8 |
+
+- The default is the proof without the alias. Code stays within the 3%
+  gate, and the held-out set gains the most.
+- arr's remaining 20 Ir are the store through a stack copy. The alias
+  would remove them but costs code everywhere. The architect's static
+  copy relation, which needs no versions, is the next candidate.
+
+**Bug found by the new test** (test/arrproof.js): an array literal's
+elements after a hole (`[1, , 3]`) are emitted as `define_field "2"`, and
+jit2 stored them as named properties: the length was 1. The put IC now
+stores an index name on an array as its element.
