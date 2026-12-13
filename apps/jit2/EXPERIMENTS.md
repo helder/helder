@@ -949,3 +949,50 @@ The suite geomean ratio is 2.30 → **2.10**. The worst is now farr at
 across an inlined body that made no call needs path sensitivity: nearly
 every inlined body has a cold slow path that calls a helper and merges
 back before the return. A flag per body would almost always be set.
+
+## E14. Array facts across versions (rejected); function locals known by their code
+
+**Array facts in shape versions** (6f2971b). A slot known to hold an array
+carried that fact into the next version, so `a.length` and `a[i]` behind
+a version boundary skipped the array test.
+
+- farr goes from 54 to 27 Ir/iter.
+- The kernels got worse: objects dev 351.9 → 359.3 (+2.1%), objects held
+  out 363.4 → 368.4 (+1.4%), numeric dev 219.4 → 224.5 (+2.3%), and code
+  about +10%. The extra versions cost more than the tests they removed.
+- Kept behind `--array-vers=1` (headers only) and `=2` (everywhere). The
+  default is 0 (e5f4a6e).
+
+**Function facts made path-sensitive** (e5f4a6e). `fnFacts`, the W_FN
+word known for a value, is now saved and restored with the other
+per-path state and cleared at a version's entry. Shape versions carry it
+like the shapes. `reload()` passes it on to the reloaded value. A local
+holding a closure is then known at each call through it, and the call
+is direct or inlined without a callee test.
+
+- closure: 42 → **32** Ir/iter.
+- test/arrfacts.js and test/closurefacts.js cover both.
+
+**Results** (`vbench --ir`, Mi, e5f4a6e):
+
+| kernels | E13 | E14 |
+|---|---|---|
+| objects, dev | 351.9 | 351.8 |
+| objects, held out | 363.4 | 360.5 |
+| numeric, dev | 219.4 | 219.5 |
+| numeric, held out | 265.1 | 265.2 |
+
+The suite geomean ratio is 2.10 → **2.05**. The worst is farr at 3.35,
+then alloc 3.30 and arr 2.74.
+
+**Measured hole left for next stage (the architect's).** arr stays at 63:
+a fact learned through a stack copy of a local is lost when a version
+boundary falls between `get_loc` and the access. Each slot gets its own
+phi at a version's entry, so the copy and the local stop being the same
+value.
+
+**Bug fixed** (found by the architect, test/rv_fold1.js). `length` read
+on an object whose prototype is an array returned undefined, and
+`"length" in` such an object gave false. `Obj.getProp`, the get IC's
+prototype walk and `in` now read an array's length anywhere on the
+chain. The IC is not filled for it.

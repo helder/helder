@@ -437,6 +437,8 @@ class Lib {
 				return Obj.getOwn(h, s, i).bits();
 			}
 			h = s.proto;
+			// (an array as a prototype: its length is no slot, and not cached)
+			if (k == "length" && Obj.isObj(h) && Obj.clsOf(h) == Obj.ARRAY) return ofInt(Obj.arrayLength(h)).bits();
 			if (!Obj.isObj(h)) {
 				// (absent: a prototype hit on a word holding undefined, which a
 				// property added to a prototype invalidates by the epoch, and
@@ -835,7 +837,7 @@ class Lib {
 		if (k == "prototype") Obj.ensurePrototype(ow);
 		var h = ow;
 		while (Obj.isObj(h)) {
-			if (Obj.shapeOf(h).index.exists(k)) return TRUE;
+			if (Obj.shapeOf(h).index.exists(k) || k == "length" && Obj.clsOf(h) == Obj.ARRAY) return TRUE;
 			h = Obj.shapeOf(h).proto;
 		}
 		return FALSE;

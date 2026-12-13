@@ -236,6 +236,8 @@ class Obj {
 		if (key == "prototype") ensurePrototype(w);
 		while (true) {
 			if (!isObj(w)) return special(UNDEF);
+			// (an array's length is no slot, and an array may be a prototype)
+			if (key == "length" && clsOf(w) == ARRAY) return ofInt(arrayLength(w));
 			var s = shapeOf(w);
 			var i = s.index.get(key);
 			if (i != null) return getOwn(w, s, i);
