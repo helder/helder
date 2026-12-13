@@ -1870,3 +1870,8 @@ not tried: keep each interval's register from the last round as its first
 choice; allocate spill temporaries locally at their instruction when a
 register is free there and skip the round. `allocate`'s own scan (0.92G)
 is now the largest part.
+
+Tried after: each interval's register from the last round as its first
+choice (when still free). bytecode_vm SCALE 3, gate open: rounds 40 -> 39,
+code 2,576,676 -> 2,807,313 bytes (+9%): it overrides the hints that make
+copies disappear. Rejected.
