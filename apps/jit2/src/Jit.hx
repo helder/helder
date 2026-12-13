@@ -172,6 +172,8 @@ class Jit {
 	public static var entryProofs = 0;
 	public static var arrAlias = true;
 	public static var inlineAlloc = true;
+	public static var newFacts = true;
+	public static var stackScan = true;
 	public static var allocs = 0;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
@@ -1190,7 +1192,7 @@ class Jit {
 			// (and a local an element op's array operand was pushed by: the stack
 			// followed by the ops' effects, unknown again at a jump's target)
 			var prod = [for (_ in 0...fn.code.maxStack + 4) -1], d = 0;
-			q = h;
+			q = stackScan ? h : e + 1;
 			while (q <= e) {
 				var op = code[q], nx = q + 1 + B.SIZE[op];
 				if (q != h && targets.exists(q)) for (k in 0...prod.length) prod[k] = -1;
@@ -2552,18 +2554,27 @@ class Jit {
 		// nursery, where the cache still holds it and the nursery has room)
 		var cw = Mem.getI64(rootAddr(at), 24);
 		var s0 = inlineAlloc && !Mem.ult(cw, INT_TAG) ? Obj.Shape.all[(cw & 0xFFFFFF).toInt()] : null;
-		if (s0 != null && s0.base + s0.cap <= 64 && !fn.unspec.exists(pc) && lazyVers && inl == null) {
+		var newFact = newFacts && !fn.unspec.exists(pc) && lazyVers && inl == null;
+		if (s0 != null && s0.base + s0.cap <= 64) {
 			var bytes = (s0.base + s0.cap + 1) * 8;
 			var fast = block(), slow = block(true), room = block(), join = block(), other = block(true);
 			// (another shape, or the cache missed: the op generically, from a
 			// region; so the new object is known to have this one)
-			br(cmp(CEq, i, i32((cw & 0xFFFFFF).toInt())), room, other);
-			cur = other;
-			exitTo(pc, wanted(pc), true);
-			cur = room;
+			var same = cmp(CEq, i, i32((cw & 0xFFFFFF).toInt()));
+			if (newFact) {
+				br(same, room, other);
+				cur = other;
+				exitTo(pc, wanted(pc), true);
+				cur = room;
+			}
 			// (references homed before both ways, read back after them: the
 			// slow way collects, and what follows must not depend on the way)
 			spill(0);
+			if (!newFact) {
+				var r0 = block();
+				br(same, r0, slow);
+				cur = r0;
+			}
 			var yp = rtVar("young_ptr"), p = load(yp, 0, Opt.MOther);
 			br(cmp(CULt, op2(Sub, I64, load(rtVar("young_limit"), 0, Opt.MOther), p), i64(bytes)), slow, fast);
 			cur = fast;
@@ -2580,7 +2591,7 @@ class Jit {
 			allocs++;
 			var res = phi(I64, [o, r]);
 			reload(0);
-			facts.set(res, s0.word());
+			if (newFact) facts.set(res, s0.word());
 			return res;
 		}
 		var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, true);
