@@ -181,6 +181,8 @@ class Jit {
 	public static var learning = 0;
 	public static var learnIters = 0;
 	public static var learnBytes = 0;
+	// (an inner loop in a learning region: generic up to learnInner iterations, then an exit)
+	public static var learnInner = 256;
 	static var traceExits = Sys.getEnv("JIT2_TRACE_EXITS") != null;
 	// entries of a property read's inline cache (polymorphic up to this many shapes)
 	public static var ways = 2;
@@ -227,6 +229,7 @@ class Jit {
 	var learnArmed = false;
 	var learnLoop = false;
 	var learnCount = -1;
+	var innerCount = -1;
 	var learnBypass = false;
 	var learnHead = -1;
 	var learnEnd = -1;
@@ -548,18 +551,9 @@ class Jit {
 	function box(k:Int, v:Int):Int {
 		return switch k {
 			case K.INT: op2(Or, I64, op1(ZExt, I64, v), i64(INT_TAG));
-			case K.NUM:
-				// (NaN, rare, to the one NaN word by a cold branch)
-				var nan = block(true), num = block(), done = block();
-				br(cmp(FNe, v, v), nan, num);
-				cur = num;
-				var w = op2(Add, I64, op1(FToBits, I64, v), i64(DBL_OFF));
-				jmp(done);
-				cur = nan;
-				var n = i64(NAN_WORD);
-				jmp(done);
-				cur = done;
-				phi(I64, [w, n]);
+			// (a branch to a cold NaN block instead: 3% more Ir on the object kernels,
+			// in compile cost: EXPERIMENTS E11)
+			case K.NUM: select(I64, cmp(FNe, v, v), i64(NAN_WORD), op2(Add, I64, op1(FToBits, I64, v), i64(DBL_OFF)));
 			case K.BOOL: select(I64, v, i64(TRUE), i64(FALSE));
 			case _: v;
 		}
@@ -745,9 +739,24 @@ class Jit {
 				learnBypass = false;
 				return;
 			}
-			// (any back edge, an inner loop's too: not run generically to its end)
-			if (at < learnHead || at > learnEnd || at <= pc) {
+			if (at < learnHead || at > learnEnd) {
 				exitTo(at, wanted(at), false, 2);
+				return;
+			}
+			// (an inner loop's back edge: not run generically to its end)
+			if (at <= pc) {
+				var cnt = rtRoot(innerCount < 0 ? innerCount = root(W.of(INT_TAG)) : innerCount);
+				var n = op2(Add, I64, load(cnt, 0, Opt.MCallOnly), i64(1));
+				store(cnt, 0, n, Opt.MOther);
+				var st = save(), more = block(), done = block(true);
+				br(cmp(CULt, n, i64(INT_TAG | learnInner)), more, done);
+				cur = done;
+				exitTo(at, wanted(at), false, 2);
+				restore(st);
+				cur = more;
+				learnBypass = true;
+				goto(at, exact);
+				learnBypass = false;
 				return;
 			}
 		}

@@ -27,7 +27,8 @@ const n = +(args.find(a => a.startsWith('--n='))?.slice(4) ?? 24)
 const reps = args.includes('--ir') ? 1 : +(args.find(a => a.startsWith('--reps='))?.slice(7) ?? 1)
 let configs = args.filter(a => /^\d+:\d+(\+[\w=-]+)*$/.test(a))
 if (!configs.length) configs = ['0:4', '0:8', '1:2', '1:4', '1:8']
-const exe = build({quiet: true})
+// (--exe=path: an existing build, not this checkout's)
+const exe = args.find(a => a.startsWith('--exe='))?.slice(6) ?? build({quiet: true})
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jit2-kernels-'))
 const rows = []
 let wrong = 0

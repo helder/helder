@@ -812,3 +812,37 @@ below); the default is 0.
   iterations pays: an out-of-line generic op per bytecode op, not inline
   tests.
 - An arrival counter on late exits.
+
+## E11. Two small changes measured: the inner-loop learning cliff, NaN boxing
+
+**The inner-loop cliff in learning regions.** A learning region runs an
+inner loop generically. If the outer loop runs few iterations, that is
+nearly all of the run: the architect's test/rv_learn2.js ran 48.4 Ir/iter
+against 13.4 when fixed.
+
+| inner-loop rule | numeric dev Mi | rv_learn2 Ir/iter |
+|---|---|---|
+| none (E10) | 219.1 | 48.4 |
+| exit at every inner back edge | 232.3 (+6%) | 13.6 |
+| **generic up to 256 iterations, then exit (kept)** | **219.4** | **13.6** |
+| generic up to 4,096 iterations | 219.4 | — |
+
+Exiting at every inner back edge compiles one more region per inner
+loop. The counter keeps short inner loops learning, as before, and
+bounds the cliff. `--learn-inner=N` sets the limit.
+
+**NaN boxing by a cold branch (reverted).** Boxing a double tests for
+NaN with a branchless select, about 9 instructions after the operation.
+A branch to a cold block instead saved 5 Ir/iter on micro field
+(88 → 83), but:
+- objects dev: 373.9 → 385.2 Mi (+3.0%);
+- numeric dev: 219.1 → 220.7 Mi (+0.7%).
+
+The extra blocks per boxed double cost more compile time than they
+save, on kernels that are compile-bound. The select stays. A cheaper
+form would need the check fused into the backend's lowering, not more
+MIR blocks.
+
+**Note.** These were found because the first combined commit (7c94fe2)
+measured objects 385.2 / numeric 233.3 against E10's 374.5 / 219.0. Each
+change was then isolated with `vbench --exe=` and flags.
