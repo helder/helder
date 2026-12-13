@@ -1063,3 +1063,44 @@ Kernels (`vbench --ir`, Mi, code):
 elements after a hole (`[1, , 3]`) are emitted as `define_field "2"`, and
 jit2 stored them as named properties: the length was 1. The put IC now
 stores an index name on an array as its element.
+
+## E16. Stack copies aliased for loops' array locals only (now the default); ToNumber
+
+**`--arr-alias`** (6b27070; the default from this entry on).
+- What it does: the E15 alias, limited to stack copies of locals that a
+  loop proved are arrays, inside that loop. Only array loops get extra
+  versions, and those loops are the ones the alias helps.
+- Micro: arr 47 → **27** (node 23). Suite geomean 1.88 → **1.79**. Suite
+  code 251 → 250 KB.
+
+| kernels | E15 | E16 | code |
+|---|---|---|---|
+| objects, dev | 347.4 | **346.5** | +0.3% |
+| objects, held out | 354.8 | **354.2** | −0.05% |
+| numeric, dev | 219.6 | 219.6 | same |
+| numeric, held out | 265.3 | 265.3 | same |
+
+The worst micros are now alloc at 3.30× and str at 2.91×.
+
+**Review of E15 (the architect).**
+- Sound in every lane tried. test/rv_proof2.js covers: mixed callers,
+  a header at pc 0, a callee changing the array, a reassigned local,
+  recursion, exceptions out of the loop.
+- A failed proof costs code, about 2x for a string loop that writes
+  another local's elements, but no Ir.
+- Found the scan's other hole: an array indexed through `get_loc` +
+  `get_array_el`, in a loop that doesn't read its length, is not found.
+  Proposed fix: compiled element accesses record their local on the
+  function.
+- `--entry-generic` segfaulted. Removed.
+
+**ToNumber and ToPrimitive** (92f9454; found by the architect,
+test/rv_tonumber.js, test/toprim.js).
+- The bug: `Rt.toNumber` parsed a prefix (`"5a" * 1` was 5,
+  `"0b11" * 1` was 0), and gave NaN for every object.
+- StringToNumber now follows 7.1.4.1.1 exactly. Objects go through
+  OrdinaryToPrimitive, in ToNumber, ToString, the binary operators,
+  comparisons and `==`.
+- An exception thrown by valueOf/toString is passed on. Compiled code
+  checks `jit2_to_number_w`'s HOLE. The builtins check `Rt.threw`.
+- No micro or test moved in Ir.

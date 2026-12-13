@@ -170,7 +170,7 @@ class Jit {
 	// never, the default: carried, they cost more versions than they saved, E14)
 	public static var aliasVers = false;
 	public static var entryProofs = 0;
-	public static var arrAlias = false;
+	public static var arrAlias = true;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
