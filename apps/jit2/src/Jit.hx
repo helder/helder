@@ -548,7 +548,18 @@ class Jit {
 	function box(k:Int, v:Int):Int {
 		return switch k {
 			case K.INT: op2(Or, I64, op1(ZExt, I64, v), i64(INT_TAG));
-			case K.NUM: select(I64, cmp(FNe, v, v), i64(NAN_WORD), op2(Add, I64, op1(FToBits, I64, v), i64(DBL_OFF)));
+			case K.NUM:
+				// (NaN, rare, to the one NaN word by a cold branch)
+				var nan = block(true), num = block(), done = block();
+				br(cmp(FNe, v, v), nan, num);
+				cur = num;
+				var w = op2(Add, I64, op1(FToBits, I64, v), i64(DBL_OFF));
+				jmp(done);
+				cur = nan;
+				var n = i64(NAN_WORD);
+				jmp(done);
+				cur = done;
+				phi(I64, [w, n]);
 			case K.BOOL: select(I64, v, i64(TRUE), i64(FALSE));
 			case _: v;
 		}
@@ -734,7 +745,8 @@ class Jit {
 				learnBypass = false;
 				return;
 			}
-			if (at < learnHead || at > learnEnd) {
+			// (any back edge, an inner loop's too: not run generically to its end)
+			if (at < learnHead || at > learnEnd || at <= pc) {
 				exitTo(at, wanted(at), false, 2);
 				return;
 			}
@@ -1288,10 +1300,12 @@ class Jit {
 	// ---- refining: a WORD tested for an int, then a number; the op at pc again,
 	// in the version of each outcome. False where the budget is spent.
 	function refine(s:Int):Bool {
-		if (kind[s] != K.WORD || nvers + 3 > budget) return false;
-		// (the outcomes recorded at this refinement, INT_TAG | 1 int, 2 number, 4 other)
+		// (the outcomes recorded at this refinement, INT_TAG | 1 int, 2 number, 4
+		// other: allocated first, so that an op's caches are the same in its versions)
 		var seen = learnRegions && lazyVers && inl == null && !fn.top ? ic(1) : -1;
+		if (kind[s] != K.WORD || nvers + 3 > budget) return false;
 		if (learn) {
+			if (seen < 0) throw "learning without a cell";
 			var w = val[s];
 			var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), i64(INT_TAG | 2), i64(INT_TAG | 4)));
 			var cell = rtRoot(seen);
