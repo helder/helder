@@ -178,6 +178,7 @@ class Jit {
 	public static var skipNormal = true;
 	public static var keepFacts = true;
 	public static var splitJoins = true;
+	public static var epochFacts = true;
 	public static var allocs = 0;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
@@ -265,7 +266,7 @@ class Jit {
 	var learnEnd = -1;
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 	// (arrayVers 3: by loop header, its end and the locals its body uses as arrays)
-	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>}> = [];
+	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>, proto:Bool}> = [];
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
 	var osr:Null<Exit> = null; // (lazy versioning: the state an entry resumes)
@@ -743,10 +744,16 @@ class Jit {
 			// (arrays, everywhere, only at loop headers: a version each elsewhere cost more than it saved)
 			if (f == Obj.arrayRoot.word() && !header && arrayVers < 2) f = null;
 			if (f != null || w != null) {
-				if (r == null) r = [for (_ in 0...2 * n) (0 : I64)];
+				if (r == null) r = [for (_ in 0...2 * n + 1) (0 : I64)];
 				if (f != null) r[s] = f;
 				if (w != null) r[n + s] = w;
 			}
+		}
+		// (and the epoch, where tested since the last call)
+		var e = epochFacts ? facts.get(EPOCH) : null;
+		if (e != null) {
+			if (r == null) r = [for (_ in 0...2 * n + 1) (0 : I64)];
+			r[2 * n] = e;
 		}
 		return r;
 	}
@@ -899,6 +906,21 @@ class Jit {
 					cur = ok;
 					entryProofs++;
 				}
+		// (the epoch, in a loop that calls a method: tested once on the way in,
+		// which the loop's method reads then need not)
+		if (epochFacts && headers[at] && lazyVers && inl == null && !learn && !fn.noProof.exists(at) && !fn.top && facts.get(EPOCH) == null)
+			for (a in arrLoops) if (a.head == at && a.proto) {
+				var st = save(), fail = block(true), ok = block();
+				var e = Mem.getI64(Obj.epochAddr, 0);
+				br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(e)), ok, fail);
+				cur = fail;
+				exitTo(at, wanted(at), false, 3);
+				restore(st);
+				cur = ok;
+				facts.set(EPOCH, e);
+				entryProofs++;
+				break;
+			}
 		if (lazyVers && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reached.set(key, true);
@@ -1048,6 +1070,7 @@ class Jit {
 		j.inl = this;
 		j.thisVal = thisV;
 		j.thisFact = facts.get(thisV);
+		j.epochIn = facts.get(EPOCH);
 		var r = j.inlineBody(mf, cur, out, args, splitJoins);
 		// (the caller's facts kept where the body neither called anything nor
 		// changed a shape; its slots read back only where it called, which collects)
@@ -1226,7 +1249,7 @@ class Jit {
 		}
 		for (h => e in ends) {
 			// (a length alone, in a loop with no element access, is likely a string's)
-			var locs = [], lens = [], strCalls = [], elems = false, q = h;
+			var locs = [], lens = [], strCalls = [], elems = false, proto = false, q = h;
 			while (q <= e) {
 				var op = code[q], nx = q + 1 + B.SIZE[op];
 				switch op {
@@ -1237,6 +1260,8 @@ class Jit {
 						elems = true;
 					case B.get_loc_length:
 						lens.push(code[q + 1]);
+					case B.get_field2:
+						proto = true;
 					case B.get_loc | B.get_loc_check if (nx < code.length && code[nx] == B.get_length):
 						lens.push(code[q + 1]);
 					case B.get_loc | B.get_loc_check if (nx < code.length && (code[nx] == B.get_field2 || code[nx] == B.get_field)
@@ -1279,7 +1304,7 @@ class Jit {
 				if (!elems) for (l in lens) if (strs.indexOf(l) < 0) strs.push(l);
 				for (l in strCalls) if (strs.indexOf(l) < 0 && locs.indexOf(l) < 0) strs.push(l);
 			}
-			if (locs.length > 0 || strs.length > 0) arrLoops.push({head: h, end: e, locs: locs, strs: strs});
+			if (locs.length > 0 || strs.length > 0 || proto) arrLoops.push({head: h, end: e, locs: locs, strs: strs, proto: proto});
 		}
 	}
 
@@ -1411,11 +1436,13 @@ class Jit {
 				if (v.shapes[s] != 0) facts.set(v.phis[s], v.shapes[s]);
 				if (v.shapes[n + s] != 0) fnFacts.set(v.phis[s], v.shapes[n + s]);
 			}
+			if (v.shapes[2 * n] != 0) facts.set(EPOCH, v.shapes[2 * n]);
 		}
 		// (an inlined body's entry: this is the caller's receiver, with what is known
 		// of it, until a call; else this from the frame, where collections update it)
 		thisLive = v == entryVer;
 		if (thisLive && thisFact != null) facts.set(thisVal, thisFact);
+		if (thisLive && epochIn != null) facts.set(EPOCH, epochIn);
 		// (cold for the versions' policy: not past a loop header, which a loop
 		// entered once through a cold edge then reaches hot)
 		pcold = v.block.cold && !headers[v.pc];
@@ -2550,8 +2577,11 @@ class Jit {
 				shapeTest(ov, e, slow);
 				var v = if (holder == 0) load(ov, off, Opt.MField) else {
 					var ok = block();
-					br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
+					if (facts.get(EPOCH) == epoch) jmp(ok) else
+						br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
 					cur = ok;
+					// (the epoch holds until a call: only the runtime changes it)
+					if (epochFacts) facts.set(EPOCH, epoch);
 					var pv = load(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, Opt.MField);
 					// (a method: while the epoch holds, that function, whose code a
 					// call compiled to it needs not test)
@@ -2608,6 +2638,9 @@ class Jit {
 	var thisVal = -1;
 	var thisFact:Null<I64> = null;
 	var thisLive = false;
+	// (the epoch, as tested where it holds: facts' entry under no value)
+	static inline var EPOCH = -2;
+	var epochIn:Null<I64> = null;
 	var entryVer:Ver = null;
 
 	// (what an inlined body did, as this code's: a call or a shape changed

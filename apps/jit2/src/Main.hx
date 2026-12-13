@@ -54,6 +54,7 @@ class Main {
 			else if (a == "--no-skip-normal") Jit.skipNormal = false;
 			else if (a == "--no-keep-facts") Jit.keepFacts = false;
 			else if (a == "--no-split-joins") Jit.splitJoins = false;
+			else if (a == "--no-epoch-facts") Jit.epochFacts = false;
 			else if (a == "--no-stack-scan") Jit.stackScan = false;
 			else if (a == "--arr-alias") Jit.arrAlias = true;
 			else if (StringTools.startsWith(a, "--learn-inner=")) Jit.learnInner = Std.parseInt(a.substr(14));
