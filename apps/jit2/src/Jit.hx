@@ -211,11 +211,11 @@ class Jit {
 		f.reached.set(e.pc + ":" + e.kinds.join(","), true);
 		var code = Ptr.nil();
 		var msg = try {
-			code = compile(f, e, lazyMode == 1);
+			code = compile(f, e, lazyMode >= 1);
 			null;
 		} catch (x:Dynamic) Std.string(x);
 		if (msg != null) return error("SyntaxError", "jit2: " + msg);
-		if (lazyMode == 1) {
+		if (lazyMode >= 1) {
 			// (the function's code is behind what has run: compiled again at its
 			// next call, which its prologue sends to redirect)
 			f.dirty = true;
@@ -631,7 +631,8 @@ class Jit {
 
 	// jump to the version of the state at pc `at`, coercing the values to its kinds
 	function goto(at:Int, exact = false) {
-		if (lazyVers) {
+		// (mode 2: only a refined value's outcomes wait until they run; the rest eagerly)
+		if (lazyVers && (lazyMode != 2 || refArm)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reached.set(key, true);
 			forced = false;
@@ -1002,16 +1003,24 @@ class Jit {
 		split(cmp(CUGe, w, i64(INT_TAG)), isInt -> {
 			if (isInt) {
 				set(s, K.INT, op1(Trunc, I32, w));
-				goto(pc, true);
+				armGoto(pc);
 			} else {
 				split(cmp(CUGe, w, i64(DBL_OFF)), isNum -> {
 					if (isNum) set(s, K.NUM, op1(BitsToF, F64, op2(Sub, I64, w, i64(DBL_OFF))));
 					else set(s, K.REF, w);
-					goto(pc, true);
+					armGoto(pc);
 				});
 			}
 		}, false, c);
 		return true;
+	}
+
+	var refArm = false;
+
+	function armGoto(at:Int) {
+		refArm = true;
+		goto(at, true);
+		refArm = false;
 	}
 
 	inline function isNumK(k:Int):Bool return k == K.INT || k == K.NUM;
