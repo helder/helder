@@ -2939,6 +2939,30 @@ times in the last compile before the no-speculation rule ends them; the
 reps make more of its sites see a second layout), and its steady Ir is
 99.6 against 88.3 Mi.
 
+### A4 (small): constructors inlined inside inlined methods; class constructors
+
+raytrace's hot loop (`intersect`, 70% of its JIT instructions) calls
+`ro.sub(s.c)`, a prototype method returning `new Vec(...)`. The method was
+inlined but not the constructor in it (inlining went one level down), so the
+loop called the constructor at every sphere: a call that kills the loop's
+facts, so the captured `spheres` array's checks stayed in the loop and `ro`'s
+shape and the epoch were tested again after it. Now a `new` in an inlined
+body inlines its constructor too (one level more, constructors only; the
+same budget, `inlineRoom`; `--no-nested-ctors`). An exit in the
+constructor resumes its baseline and returns to the method's code, as an
+exit in any inlined body does. Stat `nestedInlined` (raytrace 9).
+
+Class constructors were never inlined (their `check_ctor` reads new.target,
+which an inlined body did not have). Inlined at a `new`, new.target is the
+function: the hidden local gets it, and check_ctor passes (`--no-class-ctors`);
+called without new they are still not inlined. None of the kernels'
+constructors are in a hot loop (deltablue and richards unchanged).
+
+raytrace steady Ir 14.15 -> 12.79 Mi (G with `--field-reps`; BBV 17.4); other
+kernels unchanged. Test `graphnestedctor.js` (an exit in the inlined
+constructor, one that throws, one returning another object, the class
+replaced while the loop runs).
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger

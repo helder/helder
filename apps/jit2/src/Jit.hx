@@ -360,6 +360,12 @@ class Jit {
 	public static var entryProofs = 0;
 	public static var arrAlias = true;
 	public static var inlineAlloc = true;
+	// (new F() inlined in an inlined body too, one level down: a method that
+	// returns a new object, its allocation and stores then in the caller's code)
+	public static var nestedCtors = true;
+	public static var nestedInlined = 0;
+	// (class constructors inlined at a new too)
+	public static var classCtors = true;
 	public static var newFacts = false;
 	public static var stackScan = false;
 	public static var stringProofs = true;
@@ -458,6 +464,7 @@ class Jit {
 	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>, proto:Bool, inv:Array<Int>, sites:Map<Int, Array<Int>>}> = [];
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
+	var ntVal = -1; // (inlined at a new: new.target, the function)
 	var osr:Null<Exit> = null; // (lazy versioning: the state an entry resumes)
 	var region = false; // (lazy versioning: only from osr's state on, no other entry)
 	var icOrd = 0; // (the op's caches so far)
@@ -2195,17 +2202,20 @@ class Jit {
 	// code compiled here, behind a test that the callee has it (its Fn index,
 	// so closures of one function share it); the call as before where not,
 	// its continuation compiled when first run.
-	static var denied = [for (o in [B.fclosure, B.special_object, B.rest, B.check_ctor, B.check_ctor_return, B.init_ctor,
+	static var denied = [for (o in [B.fclosure, B.special_object, B.rest, B.check_ctor_return, B.init_ctor,
 		B.return_async, B.catch_, B.gosub, B.ret, B.nip_catch, B.initial_yield, B.yield_, B.yield_star, B.async_yield_star,
 		B.await_, B.eval, B.apply_eval, B.define_class, B.define_class_computed, B.define_method, B.define_method_computed,
 		B.global_decl, B.define_func, B.define_var, B.get_super, B.get_super_value, B.put_super_value, B.for_in_start,
 		B.for_of_start, B.for_await_of_start, B.close_loc]) o => true];
 
-	static function inlinable(cf:Fn, j:Jit):Bool {
-		if (cf.entry.isNull() || cf.code.code.length > 48 || j.frameWords > 48 || j.argsSlot >= 0 || j.ntSlot >= 0) return false;
+	// (ctor: inlined at a new, new.target the function: a class constructor's
+	// check_ctor then passes, as in a call by new)
+	static function inlinable(cf:Fn, j:Jit, ctor = false):Bool {
+		if (cf.entry.isNull() || cf.code.code.length > 48 || j.frameWords > 48 || j.argsSlot >= 0 || j.ntSlot >= 0 && !ctor) return false;
 		var c = cf.code.code, p = 0;
 		while (p < c.length) {
 			if (denied.exists(c[p])) return false;
+			if (c[p] == B.check_ctor && !(ctor && classCtors)) return false;
 			p += 1 + B.SIZE[c[p]];
 		}
 		return true;
@@ -2299,6 +2309,7 @@ class Jit {
 		for (s in 0...nloc)
 			if (s < fn.code.argCount && s < args.length) set(s, args[s].k, args[s].v);
 			else set(s, K.WORD, i64(UNDEF));
+		if (ntSlot >= 0) set(ntSlot, K.WORD, ntVal >= 0 ? ntVal : i64(UNDEF));
 		forced = true;
 		goto(0);
 		// (its entry version, if no loop comes back to it: this the caller's value)
@@ -3921,7 +3932,7 @@ class Jit {
 			case B.call_constructor:
 				var fnSlot = top(a + 1);
 				var thisV = newThis(word(fnSlot), word(fnSlot + 1));
-				if (inlining && inl == null && inlineRoom() && inlineCtor(a, fnSlot, thisV, newAt, next)) return false;
+				if (inlining && (inl == null || nestedCtors && inl.inl == null) && inlineRoom() && inlineCtor(a, fnSlot, thisV, newAt, next)) return false;
 				callJs(a, fnSlot, thisV, word(fnSlot + 1));
 				ctorResult();
 			case B.typeof_:
@@ -4433,8 +4444,9 @@ class Jit {
 		var cf = Fn.all[fi];
 		if (cf.code.isDerivedClassConstructor) return false;
 		var j = new Jit(cf);
-		if (!inlinable(cf, j)) return false;
+		if (!inlinable(cf, j, true)) return false;
 		inlined++;
+		if (inl != null) nestedInlined++;
 		var f = word(fnSlot);
 		var st = save(), body = block(), generic = block(true);
 		// (f a function object: newThis threw otherwise)
@@ -4450,6 +4462,7 @@ class Jit {
 		// (this the new object, with what is known of it, as for an inlined method)
 		j.thisVal = thisV;
 		j.thisFact = facts.get(thisV);
+		j.ntVal = f;
 		var r = j.inlineBody(mf, cur, out, args);
 		afterInline(j);
 		stackExtra = Std.int(Math.max(stackExtra, j.frameWords + j.stackExtra));

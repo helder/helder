@@ -109,6 +109,8 @@ class Main {
 			else if (a == "--no-guard-hoist") Guards.on = false;
 			else if (a == "--no-ranges") Guards.ranges = false;
 			else if (a == "--no-poly-layouts") Jit.polyLayouts = false;
+			else if (a == "--no-nested-ctors") Jit.nestedCtors = false;
+			else if (a == "--no-class-ctors") Jit.classCtors = false;
 			else if (StringTools.startsWith(a, "--no-spec-after=")) Jit.noSpecAfter = Std.parseInt(a.substr(16));
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
@@ -237,6 +239,7 @@ class Main {
 				rangeFolds: Guards.rangeFolds,
 				oneLayouts: Jit.oneLayouts,
 				polyReads: Jit.polyReads,
+				nestedInlined: Jit.nestedInlined,
 				boundsHoisted: Guards.boundsHoisted,
 				boundsFolded: Guards.boundsFolded,
 				overflowFolded: Guards.overflowFolded,
