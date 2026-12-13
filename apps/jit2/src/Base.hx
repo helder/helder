@@ -31,6 +31,8 @@ import hxmc.x64.Asm.Mem as M;
 @:access(Jit)
 class Base {
 	public static var on = false;
+	// (resume entries at every pc, not only at loop headers: --base-any-pc)
+	public static var anyPc = false;
 	public static var compiled = 0;
 	public static var fallbacks = 0;
 	public static var ms = 0.0;
@@ -453,20 +455,33 @@ class Base {
 				if (k + 1 >= order.length || order[k + 1] != ns) a.jmp(states[ns].label);
 			}
 		}
-		// resume entries: one per loop header, its kinds the generic version's
+		// resume entries: one per state outside finally code (any pc an exit of
+		// optimized code can leave at: every value is in the frame already), its
+		// kinds the generic ones; argc -2 - i indexes a table of their offsets
+		var table = -1, entries:Array<Int> = [];
 		if (resumeDisp >= 0) {
 			f.resumeOrder = [];
 			f.resumeKindsList = [];
-			a.bind(resumeDisp);
-			a.load(4, RCX, new M(Asm.RSP, 0));
 			for (k in order) {
 				var st = states[k];
-				if (st.pc >= n || !headers[st.pc] || st.r > 0) continue;
-				a.aluRI(Asm.CMP, 4, RCX, -2 - f.resumeOrder.length);
-				a.jcc(CC.E, st.label);
+				if (st.pc >= n || st.r > 0 || st.label < 0 || !anyPc && !headers[st.pc]) continue;
+				entries.push(st.label);
 				f.resumeOrder.push(st.pc);
 				f.resumeKindsList.push(want(st));
 			}
+			a.bind(resumeDisp);
+			table = a.newLabel();
+			var bad = a.newLabel();
+			a.load(4, RCX, new M(Asm.RSP, 0));
+			a.neg(4, RCX);
+			a.aluRI(Asm.SUB, 4, RCX, 2);
+			a.aluRI(Asm.CMP, 4, RCX, entries.length);
+			a.jcc(CC.AE, bad);
+			a.leaLabel(RDX, table);
+			a.movsxd(RAX, new M(RDX, 0, RCX, 4));
+			a.aluRR(Asm.ADD, 8, RAX, RDX);
+			a.jmpR(RAX);
+			a.bind(bad);
 			a.movRI(4, RAX, UNDEF);
 			a.jmp(epi);
 		}
@@ -479,6 +494,13 @@ class Base {
 		a.pop(Asm.RBP);
 		a.ret();
 		a.finish(0);
+		if (table >= 0) {
+			a.b.align(4, 0);
+			a.bind(table);
+			var at = a.b.len;
+			for (l in entries) a.b.u32(a.labelPos(l) - at);
+		}
+		a.patchLabelRefs();
 		return {bytes: a.b.b, len: a.b.len};
 	}
 

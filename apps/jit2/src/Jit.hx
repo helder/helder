@@ -449,8 +449,22 @@ class Jit {
 	}
 
 	// ---- lazy versioning's runtime: an exit's version compiled, run from the exit
+	// (exits and OSR entries run their target as a nested native call, not in
+	// the frame's place: exits under way, and past maxNest of them, no OSR
+	// from the baseline they run, so that a loop that keeps leaving optimized
+	// code and coming back cannot grow the native stack without bound)
+	static var nest = 0;
+	static inline var maxNest = 8;
+
 	@:keep @:hxmc.export("jit2_exit")
 	static function exit(fp:Ptr, at:Int):I64 {
+		nest++;
+		var r = exitBody(fp, at);
+		nest--;
+		return r;
+	}
+
+	static function exitBody(fp:Ptr, at:Int):I64 {
 		var e = Exit.all[at], f = Fn.all[e.fn];
 		lazyExits++;
 		if (!e.target.isNull()) {
@@ -536,7 +550,8 @@ class Jit {
 					memo = f.regionOf.get(key);
 				}
 			}
-			if (memo != null) return CCall.c2(memo, fp, -1);
+			// (not the code a deopt since made stale: compiled again)
+			if (memo != null && !f.dirty) return CCall.c2(memo, fp, -1);
 			// (--outcome-counts: back in the baseline after a cold arm's exit,
 			// nothing new learned: into the code there is, else the baseline on)
 			if (outcomeCounts && f.tier == 2 && !f.dirty) {
@@ -703,7 +718,7 @@ class Jit {
 	static function hotFn(fid:Int, loop:Int):I64 {
 		var f = Fn.all[fid];
 		Mem.setI64(rootAddr(f.counterRoot), 0, INT_TAG);
-		if (f.genRoot < 0) return 0;
+		if (f.genRoot < 0 || loop != 0 && nest >= maxNest) return 0;
 		// (run back in the baseline after a deopt: into optimized code again, by
 		// OSR, while the recompiles allow)
 		// (--outcome-counts: also into the same code, after a cold arm's exit:
@@ -1530,7 +1545,7 @@ class Jit {
 	// lazy versioning: a jump to a version not yet run. The state boxed home,
 	// the runtime compiles the function again with the version and an entry
 	// at this state, and runs it from here: its result is this code's
-	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0) {
+	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0, cell = -1) {
 		for (s in 0...want.length) {
 			var k = want[s];
 			if (k == K.DEAD) continue;
@@ -1542,6 +1557,10 @@ class Jit {
 		if (refArm && armCell >= 0 && learned == 0 && !generic) {
 			e.cell = armCell;
 			e.bit = armBit;
+		}
+		if (cell >= 0) {
+			e.cell = cell;
+			e.bit = 1;
 		}
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
@@ -2500,12 +2519,16 @@ class Jit {
 	// goes on here, false where it split (each way then went on to next)
 	function binary(op:Int, a:Int, b:Int, pop:Int, next:Int, k:Void->Void):Bool {
 		var ka = kind[a], kb = kind[b], va = val[a], vb = val[b];
+		// (an overflow's exit: its cell, by pc, records that it was taken, so
+		// that the function compiled again has the double arm instead)
 		inline function two(c:Int, f:Bool->Void, coldF = false) {
+			var oc = coldF && ovfExit && tiers && lz && !baseline && !cheap && inl == null ? outcomeCell(1023) : -1;
+			if (oc >= 0 && Mem.getI64(rootAddr(oc), 0) != HOLE) oc = -1;
 			split(c, w -> {
 				f(w);
 				k();
 				if (!ended()) {
-					if (!w && coldF && ovfExit && tiers && lz && !baseline && !cheap && inl == null) exitTo(next, wanted(next));
+					if (!w && oc >= 0) exitTo(next, wanted(next), false, 0, oc);
 					else goto(next);
 				}
 			}, false, coldF);
