@@ -449,3 +449,52 @@ cold paths.
   `rep stosb` that callgrind counts per byte. Inline nursery allocation
   would remove these, at the price of coupling to hxmc's TLAB
   (`rt_young_ptr`, `rt_young_rlimit`) and header format.
+
+## E5. Tier 0 without hxmc's optimizer
+
+Proposed and first measured by the architect agent: skip `Opt.run()` and
+keep `Opt.lowered`. The rerun here is after the `charCodeAt` fix below.
+The figures are `vbench --ir`, in millions of instructions per run with
+compilation included, and every run matches node 24's output.
+
+| kernels | config | geomean Mi | worst/best | code bytes | compile ms (sum) |
+|---|---|---|---|---|---|
+| numeric, dev | Opt | 304.3 | 2.24 | 569,953 | 26,540 |
+| numeric, dev | no Opt | **291.0** (−4.4%) | 1.97 | 632,778 (+11%) | 21,067 (−21%) |
+| numeric, dev | no Opt, lazy=1 | 264.1 | 1.69 | 604,590 | 23,625 |
+| numeric, held out | Opt | 340.5 | 1.81 | 607,755 | 26,970 |
+| numeric, held out | no Opt | **321.6** (−5.6%) | 1.26 | 685,499 (+13%) | 22,553 |
+| objects (`--gen=objects`), dev | Opt | 706.1 | 2.33 | 2,276,890 | 68,411 |
+| objects, dev | no Opt | **545.2** (−23%) | 1.59 | 2,162,017 | 44,878 (−34%) |
+| objects, dev | no Opt, lazy=1 | 467.6 | 1.02 | 1,456,135 | 44,414 |
+
+On the micro suite (architect's figures): fixed cost (start-up and
+compilation) is −49%, and Ir per iteration is +1.8% (call and closure about
++5%).
+
+**Why it pays.** Opt is only ~15% of compile time itself. But its GVN
+lengthens live ranges, so the register allocator spills and reruns. On
+read.js that is 7 allocation rounds against 4, and `Regalloc.allocate`
+falls from 45.4M to 23.6M Ir.
+
+**Why Opt buys so little.** Slow paths rejoin the hot path with values
+reloaded after a collecting call, so every loop-carried reference is a
+real phi, and LICM and unswitch find nothing invariant. Guard hoisting has
+to come from kinds and runtime facts, not from LICM. Running only some of
+the passes is not viable: redundancy elimination is required by the later
+passes, and condProp, LICM and unswitch each save under 6%.
+
+**Decision.** Tier 0 runs without Opt. `--opt` turns it back on, and a test
+lane keeps that path covered. An AOT build, where compile time is free,
+would turn it on.
+
+**Found on the way: a code-growth regression of mine.** The inline
+`charCodeAt` was guarded only by "one int argument", so every
+`Math.floor(i)` split its continuation in two. That took code from 570 KB to
+890 KB and Ir up 35%, and the stage A geomean hid it. It now applies only
+where the bytecode reads `charCodeAt`. A code-bytes figure now sits next to
+every Ir figure.
+
+**Lazy=1 on the object kernels** has 14% fewer Ir than eager, 33% less
+code, and worst/best 1.02, but twice the versions. This is more evidence
+that runtime facts pay most where objects are involved.
