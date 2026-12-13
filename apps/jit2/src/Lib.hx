@@ -116,6 +116,7 @@ class Lib {
 		syms.set("jit2_get_first", Mem.sym("jit2_get_first"));
 		syms.set("jit2_put_first", Mem.sym("jit2_put_first"));
 		syms.set("jit2_redirect", Mem.sym("jit2_redirect"));
+		syms.set("jit2_hot", Mem.sym("jit2_hot"));
 		syms.set("jit2_ic_probe", Mem.sym("jit2_ic_probe"));
 		syms.set("jit2_not_ctor", Mem.sym("jit2_not_ctor"));
 		syms.set("jit2_rest", Mem.sym("jit2_rest"));

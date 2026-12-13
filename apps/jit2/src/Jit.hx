@@ -44,6 +44,24 @@ class Fn {
 	// (a script's top level: run once, so nothing is learned by waiting)
 	public var top = false;
 	public var dirty = false; // (lazy versioning: versions run that its code lacks) // (its global declarations made)
+	// (reached keys per pc, so that goto need not scan them)
+	public var reachedAt:Map<Int, Int> = new Map();
+	// (Jit.tiers: 0 none yet, 1 the baseline, 2 optimized; the counter's roots
+	// word; exits taken from optimized code; optimizing compiles so far)
+	public var tier = 0;
+	public var counterRoot = -1;
+	public var deopts = 0;
+	public var optCompiles = 0;
+	// (tiers: its feedback's signature at the last hot count, and the counts
+	// waited for it to settle)
+	public var feedbackSig:I64 = 0;
+	public var waits = 0;
+
+	public function reach(key:String, pc:Int) {
+		if (reached.exists(key)) return;
+		reached.set(key, true);
+		reachedAt.set(pc, (reachedAt.exists(pc) ? reachedAt.get(pc) : 0) + 1);
+	}
 	static var byCode = new haxe.ds.ObjectMap<Code, Fn>();
 
 	// the function of a bytecode function: one, whatever compiles name it
@@ -111,6 +129,12 @@ class Exit {
 	// (1: from the iteration's end, to learn over more; 2: what was learned compiled)
 	// (3: not a learning one: a loop's entry whose array locals were not all arrays)
 	public var learned = 0;
+	// (tiers: the continuation a deopt here runs, once compiled)
+	public var target:Ptr = Ptr.nil();
+	// (tiers: the refinement outcome this exit is, recorded when taken: its
+	// cell's roots word, or -1, and bit)
+	public var cell = -1;
+	public var bit = 0;
 
 	public function new(fn, pc, kinds, generic = false) {
 		this.fn = fn;
@@ -165,13 +189,34 @@ class Jit {
 	public static var regionLoop = false;
 
 	public static var regionNoInline = false;
+	// tiers (DESIGN.md, review E18): a function compiled first as a baseline
+	// (eager, no exits) that counts its calls and loop iterations and records
+	// its refinements' outcomes; hot, it is compiled again from what was
+	// recorded (optimized: unrecorded outcomes exit), entered at a loop header
+	// where hot inside a call (OSR). An exit from optimized code runs an eager
+	// continuation of the function from there, compiled once per exit; exits
+	// taken often have it compiled again with them, at most tierCap times.
+	public static var tiers = false;
+	public static var tierUp = 500; // the count that makes a function hot: tierUp + tierPerOp * its ops
+	public static var tierPerOp = 2;
+	public static var tierCap = 4;
+	public static var deoptLimit = 8;
+	public static var tierUps = 0;
+	public static var osrs = 0;
+	public static var deoptRecompiles = 0;
+	var lz = lazyVers; // (this compile's: lazy exits)
+	var baseline = false;
+	var cheap = false; // (tiers: the baseline or a continuation, with fewer versions)
+	var vcap = verCap;
+	public static var baseVerCap = 2;
+	public static var baseBudget = 1;
+	public static var tierInline = 4; // (inlined steps per compile: this many times the function's ops)
 
 	function inlineRoom():Bool {
-		if (regionNoInline && region) return false;
-		if (inlineBudget > 0) {
-			// (steps inlined so far, counted where logging or not)
-			if (inlSteps > inlineBudget * code.length) return false;
-		}
+		if ((regionNoInline || tiers) && outer().region) return false;
+		var b = inlineBudget > 0 ? inlineBudget : tiers ? tierInline : 0;
+		// (steps inlined so far, counted where logging or not)
+		if (b > 0 && inlSteps > b * outer().code.length) return false;
 		return true;
 	}
 
@@ -326,9 +371,15 @@ class Jit {
 	static function exit(fp:Ptr, at:Int):I64 {
 		var e = Exit.all[at], f = Fn.all[e.fn];
 		lazyExits++;
+		if (!e.target.isNull()) {
+			if (traceExits) Sys.stderr().writeString('exit f${f.id} ${f.code.name} ${e.pc}:${e.kinds.join(",")}${e.generic ? ":g" : ""}${e.learned > 0 ? ":l" + e.learned : ""} target\n');
+			deopted(f);
+			return CCall.c2(e.target, fp, -1);
+		}
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
 		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)}\n');
 		if (e.generic) f.unspec.set(e.pc, true);
+		if (tiers) return tierExit(fp, e, f, key);
 		// (a loop's array locals not all arrays: not tested there again)
 		if (e.learned == 3) f.noProof.set(e.pc, true);
 		if (lazyMode >= 1 && f.regionOf.exists(key)) {
@@ -340,7 +391,7 @@ class Jit {
 			}
 			return CCall.c2(f.regionOf.get(key), fp, -1);
 		}
-		f.reached.set(key, true);
+		f.reach(key, e.pc);
 		var code = Ptr.nil();
 		var msg = try {
 			code = compile(f, e, lazyMode >= 1);
@@ -355,6 +406,82 @@ class Jit {
 			Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
 		}
 		return CCall.c2(code, fp, -1);
+	}
+
+	// tiers: an exit of the baseline (4: hot at a loop header, OSR) or of
+	// optimized code (a deopt: an outcome or shape not recorded)
+	static function tierExit(fp:Ptr, e:Exit, f:Fn, key:String):I64 {
+		var memo = f.regionOf.get(key);
+		if (e.learned == 4) {
+			Mem.setI64(rootAddr(f.counterRoot), 0, INT_TAG);
+			if (memo != null) return CCall.c2(memo, fp, -1);
+			// (optimized code with an entry here, unless the budget is spent:
+			// then a continuation)
+			var asRegion = f.tier == 2 && f.optCompiles >= tierCap;
+			var code = Ptr.nil();
+			var msg = try {
+				code = compile(f, e, asRegion);
+				null;
+			} catch (x:Dynamic) failed(x);
+			if (msg != null) return error("SyntaxError", "jit2: " + msg);
+			if (!asRegion) osrs++;
+			f.regionOf.set(key, code);
+			return CCall.c2(code, fp, -1);
+		}
+		f.deopts++;
+		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, Mem.getI64(rootAddr(e.cell), 0) | (INT_TAG | e.bit));
+		if (memo == null) {
+			f.reach(key, e.pc);
+			var code = Ptr.nil();
+			var msg = try {
+				code = compile(f, e, true);
+				null;
+			} catch (x:Dynamic) failed(x);
+			if (msg != null) return error("SyntaxError", "jit2: " + msg);
+			f.regionOf.set(key, memo = code);
+		}
+		f.deopts--;
+		deopted(f);
+		e.target = memo;
+		return CCall.c2(memo, fp, -1);
+	}
+
+	// (exits taken often: compiled again with them, a bounded number of times)
+	static function deopted(f:Fn) {
+		if (++f.deopts >= deoptLimit && !f.dirty && f.genRoot >= 0 && f.optCompiles < tierCap) {
+			deoptRecompiles++;
+			f.dirty = true;
+			Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+		}
+	}
+
+	// the baseline's count past its threshold: optimized at the next call
+	// (profitability: hot by its count, which weighs runs against the
+	// function's size, the compile's cost; and only once its feedback, the
+	// words of its caches and outcome cells, held still over a count, at most
+	// maxWaits counts: compiled from feedback still changing, it would be
+	// compiled again)
+	public static var maxWaits = 3;
+	public static var waited = 0;
+
+	@:keep @:hxmc.export("jit2_hot")
+	static function hotFn(fid:Int, loop:Int):I64 {
+		var f = Fn.all[fid];
+		Mem.setI64(rootAddr(f.counterRoot), 0, INT_TAG);
+		if (f.tier != 1 || f.dirty || f.genRoot < 0) return 0;
+		var sig:I64 = 0;
+		for (at in f.sites) sig = sig * 31 + Mem.getI64(rootAddr(at), 0);
+		if (sig != f.feedbackSig && f.waits < maxWaits) {
+			f.feedbackSig = sig;
+			f.waits++;
+			waited++;
+			return 0;
+		}
+		tierUps++;
+		if (loop != 0) return 1;
+		f.dirty = true;
+		Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
+		return 0;
 	}
 
 	// (a compiler failure's message; with JIT2_RETHROW set, the failure itself,
@@ -424,6 +551,13 @@ class Jit {
 		var j = new Jit(f);
 		j.osr = osr;
 		j.region = region;
+		if (tiers) {
+			j.baseline = f.tier == 0 && !region;
+			// (the last optimized compile the budget allows: no exits, settled)
+			j.lz = lazyVers && !j.baseline && !region && f.optCompiles < tierCap - 1;
+			j.cheap = j.baseline || region;
+			if (!region) f.dirty = false;
+		}
 		var mf = j.build();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);
@@ -467,6 +601,11 @@ class Jit {
 			f.entry = entry;
 			if (lazyVers) Mem.setI64(rootAddr(f.genRoot), 0, f.gen);
 			f.bytes = len;
+			if (tiers) {
+				if (!j.baseline) f.optCompiles++;
+				f.tier = j.baseline ? 1 : 2;
+				f.deopts = 0;
+			}
 		}
 		totalBytes += len;
 		if (clog != null) {
@@ -481,7 +620,7 @@ class Jit {
 				sv += l.length;
 				for (v in l) phis += v.phis.length;
 			}
-			clog.writeString('C ${f.id} ${f.code.name} ${region ? "region" : "fn"} key=$key learn=${j.learn} steps=$cSteps inl=$cInl vers=${j.nvers} pcs=$pcs maxv=$maxv svers=$sv phis=$phis ops=${f.code.code.length} mir=${mf.vals.length} bytes=$len ms=${Std.int((haxe.Timer.stamp() - t0) * 1000)}\n');
+			clog.writeString('C ${f.id} ${f.code.name} ${region ? "region" : j.baseline ? "base" : tiers ? "opt" : "fn"} key=$key learn=${j.learn} steps=$cSteps inl=$cInl vers=${j.nvers} pcs=$pcs maxv=$maxv svers=$sv phis=$phis ops=${f.code.code.length} mir=${mf.vals.length} bytes=$len ms=${Std.int((haxe.Timer.stamp() - t0) * 1000)}\n');
 		}
 		if (j.learn) learnBytes += len;
 		compiled++;
@@ -716,7 +855,7 @@ class Jit {
 			var sl = svers.get(at);
 			if (sl == null) svers.set(at, sl = []);
 			for (v in sl) if (v.kinds.length == n && same(want, v.kinds) && sameShapes(v.shapes, ws) && sameAlias(v.alias, wa)) return hot(v, cold);
-			if (sl.length < (headers[at] ? verCap : shapeCap) && nvers < budget) {
+			if (sl.length < (headers[at] ? vcap : shapeCap) && nvers < budget) {
 				var v = made(at, want, sl, cold);
 				v.shapes = ws;
 				v.alias = wa;
@@ -726,12 +865,12 @@ class Jit {
 		}
 		for (v in list) if (v.kinds.length == n && same(want, v.kinds)) return hot(v, cold);
 		if (policy == 0) {
-			if (exact || list.length < verCap && nvers < budget) return made(at, want, list, cold);
+			if (exact || list.length < vcap && nvers < budget) return made(at, want, list, cold);
 			for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) return hot(v, cold);
 			return made(at, [for (k in want) k == K.DEAD || k >= K.MARK ? k : K.WORD], list, cold);
 		}
 		if (exact && (exactCap == 0 || list.length < exactCap) || list.length == 0) return made(at, want, list, cold);
-		if (!cold && headers[at] && specs(list) < verCap && nvers < budget) return made(at, want, list, cold);
+		if (!cold && headers[at] && specs(list) < vcap && nvers < budget) return made(at, want, list, cold);
 		if (policy == 1) {
 			// (the version it fits; else the join changing that version's kinds least)
 			var best:Array<Int> = null, cost = 1 << 30;
@@ -746,6 +885,15 @@ class Jit {
 				}
 			}
 			if (best == null) best = want;
+			// (cheap: past the cap, the join with all of them, so that a pc's
+			// versions are bounded by the cap and the kinds' height)
+			if (cheap && list.length >= vcap) {
+				best = want.copy();
+				for (v in list) if (v.kinds.length == n) {
+					var j = [for (s in 0...n) K.join(best[s], v.kinds[s])];
+					if (j.indexOf(-1) < 0) best = j;
+				}
+			}
 			if (nvers >= 2 * budget) best = [for (k in want) k == K.DEAD || k >= K.MARK ? k : K.WORD];
 			for (v in list) if (v.kinds.length == n && same(best, v.kinds)) return hot(v, cold);
 			var v = made(at, best, list, cold);
@@ -765,7 +913,7 @@ class Jit {
 		}
 		if (best == null) best = want;
 		for (v in list) if (v.kinds.length == n && same(best, v.kinds)) return hot(v, cold);
-		if (list.length - specs(list) < verCap && nvers < 2 * budget) {
+		if (list.length - specs(list) < vcap && nvers < 2 * budget) {
 			var v = made(at, best, list, cold);
 			v.widened = true;
 			return v;
@@ -904,6 +1052,17 @@ class Jit {
 	}
 
 	function goto(at:Int, exact = false) {
+		if (baseline && inl == null && headers[at] && at <= pc && !fn.top) {
+			var want = wanted(at);
+			countHot(1, no -> {
+				// (OSR only where the runtime finds it worth it now)
+				var r = helper("jit2_hot", [i32(fn.id), i32(1)], [I32, I32], I64, false);
+				var go = block(true);
+				br(cmp(CNe, r, i64(0)), go, no);
+				cur = go;
+				exitTo(at, want, false, 4);
+			});
+		}
 		if (regLo >= 0 && inl == null && !learn && (at < regLo || at > regHi) && at != osr.pc) {
 			exitTo(at, wanted(at));
 			return;
@@ -956,7 +1115,7 @@ class Jit {
 		}
 		// (3: into a loop, its array locals tested once, so that only its body
 		// knowing them is compiled; one not an array exits to the generic one)
-		if (arrayVers == 3 && headers[at] && lazyVers && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
+		if (arrayVers == 3 && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
 			for (a in arrLoops) if (a.head == at) for (l in a.locs)
 				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.arrayRoot.word()) {
 					var st = save(), fail = block(true);
@@ -971,7 +1130,7 @@ class Jit {
 					cur = ok;
 					entryProofs++;
 				}
-		if (stringProofs && headers[at] && lazyVers && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
+		if (stringProofs && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
 			for (a in arrLoops) if (a.head == at) for (l in a.strs)
 				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.strShape.word()) {
 					var st = save(), fail = block(true), ref = block(), ok = block();
@@ -992,7 +1151,7 @@ class Jit {
 				}
 		// (the epoch, in a loop that calls a method: tested once on the way in,
 		// which the loop's method reads then need not)
-		if (epochFacts && headers[at] && lazyVers && inl == null && !learn && !fn.noProof.exists(at) && !fn.top && facts.get(EPOCH) == null)
+		if (epochFacts && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top && facts.get(EPOCH) == null)
 			for (a in arrLoops) if (a.head == at && a.proto) {
 				var st = save(), fail = block(true), ok = block();
 				var e = Mem.getI64(Obj.epochAddr, 0);
@@ -1005,16 +1164,15 @@ class Jit {
 				entryProofs++;
 				break;
 			}
-		if (lazyVers && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
+		if (lz && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
-			if (forced) fn.reached.set(key, true);
+			if (forced) fn.reach(key, at);
 			forced = false;
 			var list = vers.get(at);
 			var have = false;
 			if (list != null) for (v in list) if (v.kinds.length == want.length && same(want, v.kinds)) have = true;
 			// (past the cap a pc's versions widen as eagerly)
-			var n = 0;
-			for (k in fn.reached.keys()) if (StringTools.startsWith(k, at + ":")) n++;
+			var n = fn.reachedAt.exists(at) ? fn.reachedAt.get(at) : 0;
 			if (!have && !fn.reached.exists(key) && n < verCap) {
 				exitTo(at, want);
 				return;
@@ -1046,6 +1204,10 @@ class Jit {
 		}
 		var e = new Exit(fn.id, at, want, generic);
 		e.learned = learned;
+		if (refArm && armCell >= 0 && learned == 0 && !generic) {
+			e.cell = armCell;
+			e.bit = armBit;
+		}
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
 		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);
@@ -1266,7 +1428,8 @@ class Jit {
 
 	// ---- build
 	function prepare() {
-		budget = verBudget * code.length + 16;
+		budget = (cheap ? baseBudget : verBudget) * code.length + 16;
+		if (cheap) vcap = baseVerCap;
 		liveness();
 		headers = [for (_ in 0...code.length + 1) false];
 		var p = 0;
@@ -1275,7 +1438,7 @@ class Jit {
 			p += 1 + B.SIZE[code[p]];
 		}
 		// (a learning region: the innermost loop around the exit, not yet learned)
-		if (learnRegions && lazyVers && region && osr != null && osr.learned == 1) {
+		if (learnRegions && lz && region && osr != null && osr.learned == 1) {
 			// (the loop from its header, generic, iterations counted)
 			learn = true;
 			learnLoop = true;
@@ -1286,7 +1449,7 @@ class Jit {
 				for (t in succs(q)) if (t == learnHead && q > learnEnd) learnEnd = q;
 				q += 1 + B.SIZE[code[q]];
 			}
-		} else if (learnRegions && lazyVers && region && osr != null && !osr.generic && (osr.learned == 0 || osr.learned == 3) && !fn.top) {
+		} else if (learnRegions && lz && region && osr != null && !osr.generic && (osr.learned == 0 || osr.learned == 3) && !fn.top) {
 			var q = 0;
 			while (q < code.length) {
 				for (t in succs(q)) if (t <= osr.pc && q >= osr.pc && t > learnHead) {
@@ -1438,6 +1601,10 @@ class Jit {
 			ret(helper("jit2_redirect", [fp, argc], [I64, I32], I64, false));
 			cur = fresh;
 		}
+		if (baseline && !fn.top) countHot(1, no -> {
+			helper("jit2_hot", [i32(fn.id), i32(0)], [I32, I32], I64, false);
+			jmp(no);
+		});
 		if (osr != null && region && regionLoop && !learn) regionBounds();
 		if (osr != null) {
 			// (argc -1: the exit's state, boxed in the slots' homes)
@@ -1459,6 +1626,9 @@ class Jit {
 			learnArmed = true;
 			sp = 0;
 			for (s in 0...kind.length) kind[s] = K.DEAD;
+			// (nothing the resume path learned holds on the normal one)
+			facts.clear();
+			fnFacts.clear();
 			cur = normal;
 		}
 		// (a region is entered only at its exit's state: the function's start
@@ -1728,9 +1898,14 @@ class Jit {
 	function refine(s:Int):Bool {
 		// (the outcomes recorded at this refinement, INT_TAG | 1 int, 2 number, 4
 		// other: allocated first, so that an op's caches are the same in its versions)
-		var seen = learnRegions && lazyVers && inl == null && !fn.top ? ic(1) : -1;
-		if (kind[s] != K.WORD || nvers + 3 > budget) return false;
-		if (learn) {
+		var seen = (learnRegions && lz || tiers) && inl == null && !fn.top ? (tiers ? outcomeCell(s) : ic(1)) : -1;
+		if (kind[s] != K.WORD) return false;
+		var bail = nvers + 3 > budget;
+		if (!bail && policy != 0) {
+			var list = vers.get(pc);
+			bail = list != null && (cheap ? list.length : specs(list)) >= vcap;
+		}
+		if (learn || baseline && bail && seen >= 0) {
 			if (seen < 0) throw "learning without a cell";
 			var w = val[s];
 			var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), i64(INT_TAG | 2), i64(INT_TAG | 4)));
@@ -1738,12 +1913,10 @@ class Jit {
 			store(cell, 0, op2(Or, I64, load(cell, 0, Opt.MCallOnly), bit), Opt.MOther);
 			return false;
 		}
-		var mask = seen >= 0 ? Mem.getI64(rootAddr(seen), 0).toInt() : 0;
 		// (not where this pc has its specializations already: the generic path)
-		if (policy != 0) {
-			var list = vers.get(pc);
-			if (list != null && specs(list) >= verCap) return false;
-		}
+		if (bail) return false;
+		var mask = seen >= 0 ? Mem.getI64(rootAddr(seen), 0).toInt() : 0;
+		var rec = baseline && seen >= 0 ? seen : -1;
 		var w = val[s];
 		// (an int the likely outcome: the others cold, so that at loop headers they
 		// widen the int version rather than take specializations of their own)
@@ -1751,14 +1924,20 @@ class Jit {
 		split(cmp(CUGe, w, i64(INT_TAG)), isInt -> {
 			if (isInt) {
 				set(s, K.INT, op1(Trunc, I32, w));
+				if (rec >= 0) record(rec, 1);
 				if ((mask & 1) != 0) forced = true;
-				armGoto(pc);
+				armCell = seen;
+				armBit = 1;
+				armGoto(pc, true);
 			} else {
 				split(cmp(CUGe, w, i64(DBL_OFF)), isNum -> {
 					if (isNum) set(s, K.NUM, op1(BitsToF, F64, op2(Sub, I64, w, i64(DBL_OFF))));
 					else set(s, K.REF, w);
+					if (rec >= 0) record(rec, isNum ? 2 : 4);
 					if ((mask & (isNum ? 2 : 4)) != 0) forced = true;
-					armGoto(pc);
+					armCell = seen;
+					armBit = isNum ? 2 : 4;
+					armGoto(pc, true);
 				});
 			}
 		}, false, c);
@@ -1767,10 +1946,45 @@ class Jit {
 
 	var refArm = false;
 
-	function armGoto(at:Int) {
-		refArm = true;
+	// (tiers: a refinement's outcomes cell, by pc and slot: the same in every
+	// version and compile of the op, whatever caches the op allocates first)
+	function outcomeCell(s:Int):Int {
+		var key = -1 - (pc * 1024 + s);
+		var at = fn.sites.get(key);
+		if (at == null) fn.sites.set(key, at = root(W.of(HOLE)));
+		return at;
+	}
+
+	// (the baseline: an outcome of a refinement, recorded in its cell)
+	function record(cell:Int, bit:Int) {
+		var c = rtRoot(cell);
+		store(c, 0, op2(Or, I64, load(c, 0, Opt.MCallOnly), i64(INT_TAG | bit)), Opt.MOther);
+	}
+
+	// (the baseline: count n more, and where past its threshold, hot)
+	function countHot(n:Int, hot:MBlock->Void) {
+		if (fn.counterRoot < 0) fn.counterRoot = root(W.of(INT_TAG));
+		var c = rtRoot(fn.counterRoot);
+		var v = op2(Add, I64, load(c, 0, Opt.MCallOnly), i64(n));
+		store(c, 0, v, Opt.MOther);
+		var st = save(), yes = block(true), no = block();
+		br(cmp(CUGt, v, i64(INT_TAG | (tierUp + tierPerOp * code.length))), yes, no);
+		cur = yes;
+		hot(no);
+		restore(st);
+		cur = no;
+	}
+
+	// (tiers: only a refinement's outcomes, which the baseline records, wait)
+	var armCell = -1;
+	var armBit = 0;
+
+	function armGoto(at:Int, outcome = false) {
+		refArm = outcome || !tiers;
+		if (!outcome) armCell = -1;
 		goto(at, true);
 		refArm = false;
+		armCell = -1;
 	}
 
 	inline function isNumK(k:Int):Bool return k == K.INT || k == K.NUM;
@@ -2798,7 +3012,7 @@ class Jit {
 		// nursery, where the cache still holds it and the nursery has room)
 		var cw = Mem.getI64(rootAddr(at), 24);
 		var s0 = inlineAlloc && !Mem.ult(cw, INT_TAG) ? Obj.Shape.all[(cw & 0xFFFFFF).toInt()] : null;
-		var newFact = newFacts && !fn.unspec.exists(pc) && lazyVers && inl == null;
+		var newFact = newFacts && !fn.unspec.exists(pc) && lz && inl == null;
 		if (s0 != null && s0.base + s0.cap <= 64) {
 			var bytes = (s0.base + s0.cap + 1) * 8;
 			var fast = block(), slow = block(true), room = block(), join = block(), other = block(true);
@@ -2921,12 +3135,12 @@ class Jit {
 
 	// (a site not yet run, in code compiled again once it has)
 	function firstSite(at:Int):Bool
-		return firstCall && lazyVers && shapes && !outer().fn.top && !outer().region && Mem.getI64(rootAddr(at), 0) == (HOLE : I64);
+		return firstCall && outer().lz && shapes && !outer().fn.top && !outer().region && Mem.getI64(rootAddr(at), 0) == (HOLE : I64);
 
 	// (a run once more: the cache filled by the first, so the code from here on
 	// compiled with it, as a region, when lazy exits are taken here)
 	function secondRun(icp:Int) {
-		if (!(lazyVers && inl == null && lazyMode == 2)) return;
+		if (!(lz && inl == null && lazyMode == 2) || tiers) return;
 		var st = save(), again = block(true), first = block();
 		br(cmp(CNe, load(icp, 0, Opt.MCallOnly), i64(HOLE)), again, first);
 		cur = again;
@@ -2972,7 +3186,7 @@ class Jit {
 	// where a specialized access's test fails: the op again from its own state,
 	// as its generic code, compiled when first run (else here, now)
 	function missed(st:Dynamic, generic:Void->Void) {
-		if (lazyVers && inl == null && lazyMode == 2) {
+		if (lz && inl == null && lazyMode == 2 && !tiers) {
 			restore(st);
 			exitTo(pc, wanted(pc), true);
 		} else generic();
@@ -3238,6 +3452,10 @@ class Jit {
 	// a WORD tested as a condition: true, false, else as a number (refine) or by the runtime
 	function refineBool(s:Int):Bool {
 		if (nvers + 2 > budget) return false;
+		if (cheap) {
+			var list = vers.get(pc);
+			if (list != null && list.length >= vcap) return false;
+		}
 		var w = val[s];
 		split(cmp(CEq, op2(Or, I64, w, i64(1)), i64(TRUE)), isBool -> {
 			if (isBool) set(s, K.BOOL, cmp(CEq, w, i64(TRUE)));

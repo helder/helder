@@ -40,6 +40,14 @@ class Main {
 			else if (StringTools.startsWith(a, "--exact-cap=")) Jit.exactCap = Std.parseInt(a.substr(12));
 			else if (a == "--region-loop") Jit.regionLoop = true;
 			else if (a == "--region-no-inline") Jit.regionNoInline = true;
+			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; }
+			else if (StringTools.startsWith(a, "--tier-up=")) Jit.tierUp = Std.parseInt(a.substr(10));
+			else if (StringTools.startsWith(a, "--tier-per-op=")) Jit.tierPerOp = Std.parseInt(a.substr(14));
+			else if (StringTools.startsWith(a, "--tier-cap=")) Jit.tierCap = Std.parseInt(a.substr(11));
+			else if (StringTools.startsWith(a, "--deopt-limit=")) Jit.deoptLimit = Std.parseInt(a.substr(14));
+			else if (StringTools.startsWith(a, "--base-ver-cap=")) Jit.baseVerCap = Std.parseInt(a.substr(15));
+			else if (StringTools.startsWith(a, "--base-budget=")) Jit.baseBudget = Std.parseInt(a.substr(14));
+			else if (StringTools.startsWith(a, "--tier-inline=")) Jit.tierInline = Std.parseInt(a.substr(14));
 			else if (a == "--no-shapes") Jit.shapes = false;
 			else if (a == "--first") Jit.firstCall = true;
 			else if (a == "--learn") Jit.learnRegions = true;
@@ -131,6 +139,10 @@ class Main {
 				rootWords: Rt.rootsUsed,
 				readSites: Jit.readSites,
 				lazyExits: Jit.lazyExits,
+				tierUps: Jit.tierUps,
+				waited: Jit.waited,
+				osrs: Jit.osrs,
+				deoptRecompiles: Jit.deoptRecompiles,
 				inlined: Jit.inlined,
 				specialized: Jit.specialized,
 				emptySites: Jit.emptySites,
