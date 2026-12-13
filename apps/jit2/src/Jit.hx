@@ -1077,10 +1077,8 @@ class Jit {
 		// (tiers: a value known no number is versioned as any value: both are
 		// the same word, and what REF saves is small next to the copies)
 		if (tiers && refWord && !exact) for (s in 0...n) if (want[s] == K.REF) want[s] = K.WORD;
-		if (overBudget()) {
-			for (s in 0...n) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
-			exact = false;
-		}
+		// (not a refinement's arm, exact: made generic, the op would refine again)
+		if (overBudget() && !exact) for (s in 0...n) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
 		if (hdrNum && tiers && !baseline && !cheap && inl == null && headers[at]) for (s in 0...nloc) if (want[s] == K.INT && !idx[s]) {
 			var c = fn.headerCells.get(at * 1024 + s);
 			if (c != null && (Mem.getI64(rootAddr(c), 0) & (3 : I64)) == (3 : I64)) want[s] = K.NUM;
