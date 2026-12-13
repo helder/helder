@@ -35,6 +35,7 @@ class Fn {
 	// (ops whose specialized access missed: generic in later compilations)
 	public var unspec:Map<Int, Bool> = new Map();
 	public var noProof:Map<Int, Bool> = new Map(); // (Jit.arrayVers 3)
+	public var arrUse:Map<Int, Bool> = new Map(); // (locals element accesses read: Jit.arrayUse)
 	// (roots words of its caches and constants, by site: kept across
 	// recompilations, and shared by a site's versions)
 	public var sites:Map<Int, Int> = new Map();
@@ -1174,7 +1175,7 @@ class Jit {
 						elems = true;
 					case B.get_loc_length:
 						lens.push(code[q + 1]);
-					case B.get_loc | B.get_loc_check if (nx < code.length && code[nx] == B.get_length):
+					case B.get_loc | B.get_loc_check if (nx < code.length && code[nx] == B.get_length || fn.arrUse.exists(code[q + 1])):
 						lens.push(code[q + 1]);
 					case _:
 				}
@@ -1182,6 +1183,7 @@ class Jit {
 			}
 			if (elems) for (l in lens) if (locs.indexOf(l) < 0) locs.push(l);
 			if (locs.length > 0) arrLoops.push({head: h, end: e, locs: locs});
+			if (Sys.getEnv("JIT2_AL") != null) Sys.stderr().writeString('arrayLoops ${fn.code.name} $h..$e elems=$elems lens=$lens locs=$locs use=${[for (k in fn.arrUse.keys()) k]} region=$region learn=$learn\n');
 		}
 	}
 
@@ -2206,6 +2208,7 @@ class Jit {
 				if (!putField(top(1), top(), a, op == B.define_field, next)) return false;
 			case B.get_array_el | B.get_array_el2 | B.get_loc_array_el:
 				var arr = op == B.get_loc_array_el ? a : top(1), idx = op == B.get_loc_array_el ? code[pc + 2] : top();
+				arrayUse(arr);
 				if (refine(idx)) return false;
 				getElem(arr, idx, op == B.get_array_el ? 2 : op == B.get_array_el2 ? 1 : 0, next);
 				return false;
@@ -2218,7 +2221,10 @@ class Jit {
 						sp -= 3;
 						return false;
 					}
-				} else if (refine(top(1))) return false;
+				} else {
+					arrayUse(top(2));
+					if (refine(top(1))) return false;
+				}
 				putElem(top(2), top(1), top(), next);
 				return false;
 			case B.call_constructor:
@@ -2437,7 +2443,10 @@ class Jit {
 					var pv = load(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, Opt.MField);
 					// (a method: while the epoch holds, that function, whose code a
 					// call compiled to it needs not test)
-					var m = W.of(Mem.getI64(Ptr.ofI64(holder), off));
+					// (the holder read again from its cache entry, which collections
+					// update: compiling allocates, and a raw address held across
+					// that may be stale)
+					var m = W.of(Mem.getI64(Ptr.ofI64(Mem.getI64(rootAddr(at), 16)), off));
 					if (Obj.isFn(m)) fnFacts.set(pv, Mem.getI64(m.ptr(), Obj.W_FN * 8));
 					pv;
 				}
@@ -2517,14 +2526,18 @@ class Jit {
 		// nursery, where the cache still holds it and the nursery has room)
 		var cw = Mem.getI64(rootAddr(at), 24);
 		var s0 = inlineAlloc && !Mem.ult(cw, INT_TAG) ? Obj.Shape.all[(cw & 0xFFFFFF).toInt()] : null;
-		if (s0 != null && s0.base + s0.cap <= 64) {
+		if (s0 != null && s0.base + s0.cap <= 64 && !fn.unspec.exists(pc) && lazyVers && inl == null) {
 			var bytes = (s0.base + s0.cap + 1) * 8;
-			var fast = block(), slow = block(true), room = block(), join = block();
+			var fast = block(), slow = block(true), room = block(), join = block(), other = block(true);
+			// (another shape, or the cache missed: the op generically, from a
+			// region; so the new object is known to have this one)
+			br(cmp(CEq, i, i32((cw & 0xFFFFFF).toInt())), room, other);
+			cur = other;
+			exitTo(pc, wanted(pc), true);
+			cur = room;
 			// (references homed before both ways, read back after them: the
 			// slow way collects, and what follows must not depend on the way)
 			spill(0);
-			br(cmp(CEq, i, i32((cw & 0xFFFFFF).toInt())), room, slow);
-			cur = room;
 			var yp = rtVar("young_ptr"), p = load(yp, 0, Opt.MOther);
 			br(cmp(CULt, op2(Sub, I64, load(rtVar("young_limit"), 0, Opt.MOther), p), i64(bytes)), slow, fast);
 			cur = fast;
@@ -2541,6 +2554,7 @@ class Jit {
 			allocs++;
 			var res = phi(I64, [o, r]);
 			reload(0);
+			facts.set(res, s0.word());
 			return res;
 		}
 		var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, true);
@@ -2888,6 +2902,16 @@ class Jit {
 
 	// arr[idx] = v, the three popped: in an array's length, or at its end where its
 	// storage has room; else the runtime's
+	// (a local whose value an element access reads: an array local, for the
+	// next compilation's loops, arrayLoops)
+	function arrayUse(s:Int) {
+		if (arrayVers != 3 || s < nloc) return;
+		for (l in 0...nloc) if (val[l] == val[s] && kind[l] == kind[s]) {
+			fn.arrUse.set(l, true);
+			return;
+		}
+	}
+
 	function putElem(arrS:Int, idxS:Int, vS:Int, next:Int) {
 		var av = word(arrS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
 		var slow = block(true), st = save();

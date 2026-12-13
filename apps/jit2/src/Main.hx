@@ -112,6 +112,7 @@ class Main {
 				feedbackRecompiles: Jit.feedbackRecompiles,
 				learning: Jit.learning,
 				shapeVers: Jit.shapeVers,
+				entryProofs: Jit.entryProofs, allocs: Jit.allocs,
 				specCalls: Jit.specCalls,
 				learnBytes: Jit.learnBytes,
 				regions: Jit.regions,
