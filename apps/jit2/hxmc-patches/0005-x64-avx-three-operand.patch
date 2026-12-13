@@ -1,0 +1,154 @@
+x64: AVX three-operand (VEX) forms of double add/sub/mul/div, with a memory or constant operand, and of
+negation and absolute value, behind Isel.avx (off by default; a JIT sets it after cpuid/xgetbv): no copy before each op.
+Needs 0004. Found by jit2 (E33). Apply in hxmc's source: git apply apps/jit2/hxmc-patches/0005-x64-avx-three-operand.patch
+
+diff --git a/hxmc/src/hxmc/x64/Asm.hx b/hxmc/src/hxmc/x64/Asm.hx
+index 53b728a..b6a2a19 100644
+--- a/hxmc/src/hxmc/x64/Asm.hx
++++ b/hxmc/src/hxmc/x64/Asm.hx
+@@ -181,6 +181,27 @@ class Asm {
+ 		if (nbytes == 3) b.u8((opcode >> 16) & 0xff);
+ 		if (nbytes >= 2) b.u8((opcode >> 8) & 0xff);
+ 		b.u8(opcode & 0xff);
++		modrm(reg, rm, m, immBytes);
++	}
++
++	// a VEX-encoded instruction (AVX: three operands, the destination not a
++	// source): the 3-byte prefix C4 (map 0F), pp (0: none, 1: 66, 2: F3, 3:
++	// F2), vvvv the second source (a register), then the opcode byte and the
++	// ModRM of reg and rm or m (registers: xmm or general)
++	public function vex(pp:Int, w:Bool, opcode:Int, reg:Int, vvvv:Int, rm:Int, m:Null<Mem>) {
++		var rx = (reg & 8) != 0, xx = false, bx = false;
++		if (m == null) bx = (rm & 8) != 0 else {
++			xx = m.index >= 0 && (m.index & 8) != 0;
++			bx = m.base >= 0 && (m.base & 8) != 0;
++		}
++		b.u8(0xc4);
++		b.u8((rx ? 0 : 0x80) | (xx ? 0 : 0x40) | (bx ? 0 : 0x20) | 1);
++		b.u8((w ? 0x80 : 0) | ((~vvvv & 15) << 3) | pp);
++		b.u8(opcode & 0xff);
++		modrm(reg, rm, m, 0);
++	}
++
++	function modrm(reg:Int, rm:Int, m:Null<Mem>, immBytes:Int) {
+ 		var r = reg & 7;
+ 		if (m == null) {
+ 			b.u8(0xc0 | (r << 3) | (rm & 7));
+diff --git a/hxmc/src/hxmc/x64/Emit.hx b/hxmc/src/hxmc/x64/Emit.hx
+index 9bc4af2..e430c4d 100644
+--- a/hxmc/src/hxmc/x64/Emit.hx
++++ b/hxmc/src/hxmc/x64/Emit.hx
+@@ -532,6 +532,15 @@ class Emit implements hxmc.Target.Emitter {
+ 				a.sdRM(i.cond, i.d, mem(i));
+ 			case CMOVM:
+ 				a.cmovRM(i.cond, 8, i.d, mem(i));
++			case FOP3:
++				a.vex(3, false, i.cond, i.d, i.s1, i.s2, null);
++			case FOPM3:
++				a.vex(3, false, i.cond, i.d, i.s1, 0, mem(i));
++			case FOPK3:
++				a.vex(3, false, i.cond, i.d, i.s1, 0, Mem.rip(floatConst(i.f)));
++			case FMASK3:
++				var k = i.imm == 0 ? constant(0, 0x80000000, 0, 0) : constant(-1, 0x7fffffff, 0, 0);
++				a.vex(1, false, i.cond, i.d, i.s1, 0, Mem.rip(k));
+ 			case PDM:
+ 				a.pdRM(i.cond, i.d, mem(i));
+ 			case FSQRT:
+diff --git a/hxmc/src/hxmc/x64/Isel.hx b/hxmc/src/hxmc/x64/Isel.hx
+index ea69115..5cbb7c5 100644
+--- a/hxmc/src/hxmc/x64/Isel.hx
++++ b/hxmc/src/hxmc/x64/Isel.hx
+@@ -77,6 +77,11 @@ enum abstract XOp(Int) to Int from Int {
+ 	var PTEST; // flags <- s1 & s1 (ptest)
+ 	var FOPM; // d <- d (cond: as FOP) [mem] (a double)
+ 	var CMOVM; // d <- cond ? [mem] : d (size)
++	// (AVX, Isel.avx: three operands, d not a source, so no copy before)
++	var FOP3; // d <- s1 (cond: as FOP) s2 (doubles, VEX)
++	var FOPM3; // d <- s1 (cond: as FOP) [mem] (VEX)
++	var FOPK3; // d <- s1 (cond: as FOP) f (constant pool, VEX)
++	var FMASK3; // d <- s1 xorpd/andpd (cond) the sign mask (imm: as FMASK, VEX)
+ 	var PDM; // d (xmm) <- d (66 0F cond: paddq 0xD4, psubq 0xFB) [mem]
+ }
+ 
+@@ -157,6 +162,17 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				mem();
+ 			case STOREI:
+ 				mem();
++			case FOP3:
++				defs.push(i.d);
++				uses.push(i.s1);
++				uses.push(i.s2);
++			case FOPK3 | FMASK3:
++				defs.push(i.d);
++				uses.push(i.s1);
++			case FOPM3:
++				defs.push(i.d);
++				uses.push(i.s1);
++				mem();
+ 			case ALU | IMUL | FOP | CMOV:
+ 				defs.push(i.d);
+ 				uses.push(i.d);
+@@ -251,6 +267,11 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 	}
+ 
+ 	public static inline var K64 = ".hxmc_k64_";
++	// AVX's three-operand forms of double arithmetic (VEX): only where the
++	// processor that runs the code has AVX and the OS saves its state (a JIT
++	// sets this after cpuid and xgetbv; off by default, so compiled files
++	// keep running on any x86-64)
++	public static var avx = false;
+ 	var selfNaN = false;
+ 	var bitsFolds:Map<Int, Bool> = new Map();
+ 
+@@ -900,6 +921,38 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 					c = t;
+ 				}
+ 				var d = reg(i.id);
++				if (avx) {
++					// (VEX: d <- a op c, no copy of a into d first)
++					var o = switch i.op {
++						case FAdd: 0x58;
++						case FMul: 0x59;
++						case FSub: 0x5c;
++						case _: 0x5e;
++					};
++					var s1 = use(a);
++					if (memFold(c)) {
++						var l = m.vals[c];
++						var x = emit(FOPM3);
++						x.d = d;
++						x.s1 = s1;
++						memOf(x, l.a, l.b, l.imm2, l.imm);
++						x.mem = l.mem;
++						x.cond = o;
++					} else if (k(c)) {
++						var x = emit(FOPK3);
++						x.d = d;
++						x.s1 = s1;
++						x.f = m.vals[c].f;
++						x.cond = o;
++					} else {
++						var x = emit(FOP3);
++						x.d = d;
++						x.s1 = s1;
++						x.s2 = use(c);
++						x.cond = o;
++					}
++					return;
++				}
+ 				mov(d, use(a));
+ 				if (memFold(c)) {
+ 					var l = m.vals[c];
+@@ -930,6 +983,12 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				var x = emit(FSQRT);
+ 				x.d = reg(i.id);
+ 				x.s1 = use(i.a);
++			case FNeg | FAbs if (avx):
++				var x = emit(FMASK3);
++				x.d = reg(i.id);
++				x.s1 = use(i.a);
++				x.cond = i.op == FNeg ? 0x57 : 0x54;
++				x.imm = i.op == FNeg ? 0 : 1;
+ 			case FNeg | FAbs:
+ 				var d = reg(i.id);
+ 				mov(d, use(i.a));

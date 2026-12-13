@@ -270,6 +270,39 @@ class Lib {
 	@:keep @:hxmc.export("jit2_uninit")
 	static function uninit():I64 return error("ReferenceError", "Cannot access a variable before initialization");
 
+	// whether this processor has AVX and the OS saves its registers (CPUID.1
+	// ECX bits 27 OSXSAVE and 28 AVX, then XGETBV(0) bits 1 and 2: XMM and YMM
+	// state): x86-64 code run once (rbx, which cpuid writes, saved)
+	public static function hasAvx():Bool {
+		if (hxmc.Platform.arm() || hxmc.Platform.os() == hxmc.Platform.WASI) return false;
+		var code = [
+			0x53, // push rbx
+			0xb8, 1, 0, 0, 0, // mov eax, 1
+			0x31, 0xc9, // xor ecx, ecx
+			0x0f, 0xa2, // cpuid
+			0x89, 0xc8, // mov eax, ecx
+			0x25, 0, 0, 0, 0x18, // and eax, 0x18000000
+			0x3d, 0, 0, 0, 0x18, // cmp eax, 0x18000000
+			0x75, 0x14, // jne no
+			0x31, 0xc9, // xor ecx, ecx
+			0x0f, 0x01, 0xd0, // xgetbv
+			0x83, 0xe0, 0x06, // and eax, 6
+			0x83, 0xf8, 0x06, // cmp eax, 6
+			0x75, 0x07, // jne no
+			0xb8, 1, 0, 0, 0, // mov eax, 1
+			0x5b, // pop rbx
+			0xc3, // ret
+			0x31, 0xc0, // no: xor eax, eax
+			0x5b, // pop rbx
+			0xc3 // ret
+		];
+		var b = haxe.io.Bytes.alloc(code.length);
+		for (i in 0...code.length) b.set(i, code[i]);
+		var entry = helder.js.eval.jit.JitMem.emitRawBytes(b, code.length);
+		if (entry.isNull()) return false;
+		return CCall.c0(entry).toInt() & 1 == 1;
+	}
+
 	@:keep @:hxmc.export("jit2_strict_eq")
 	static function strictEqW(a:I64, b:I64):Int return a == b && a != NAN_WORD || strictEq(W.of(a), W.of(b)) ? 1 : 0;
 

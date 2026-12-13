@@ -26,6 +26,8 @@ class Main {
 		Sys.exit(code);
 	}
 
+	static var avx = true;
+
 	static function run(base:Ptr, args:Array<String>):Int {
 		var file = null, stats = false, bytecode = false;
 		for (a in args) {
@@ -90,6 +92,7 @@ class Main {
 			else if (a == "--budget-join") Jit.budgetJoin = true;
 			else if (a == "--num-check") Jit.numCheck = true;
 			else if (a == "--field-reps") Obj.Shape.fieldReps = true;
+			else if (a == "--no-avx") avx = false;
 			else if (a == "--no-graph-cold") Jit.graphCold = false;
 			else if (a == "--graph") {
 				Jit.graph = true;
@@ -158,6 +161,9 @@ class Main {
 			else if (StringTools.startsWith(a, "--ver-budget=")) Jit.verBudget = Std.parseInt(a.substr(13));
 			else file = a;
 		}
+		// (AVX's three-operand double arithmetic where this processor has it
+		// and the OS saves its registers: cpuid and xgetbv, Lib.hasAvx)
+		hxmc.x64.Isel.avx = avx && Lib.hasAvx();
 		if (file == null) {
 			Sys.stderr().writeString("usage: helder-jit2 [--dump] [--stats] script.js\n");
 			return 2;

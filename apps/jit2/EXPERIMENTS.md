@@ -2928,10 +2928,50 @@ movq any box needs (gate 3), nbody -204 Ir (gate -40); mm2d 59.3 misses the
 (the elements are boxed words, half of them ints), which is element kinds'
 work, not constants'. All jit2 lanes pass (1980), also with --field-reps on
 every lane; helder-js's tests (apps/js/test.mjs, every tier) pass with the
-patched hxmc (89/89). `bun run test` builds the unit binary with the
+patched hxmc (89/89). The shared node_modules copy is not patched: this
+session may not edit node_modules (build with HXMC_SRC, or apply 0004 and
+0005 there by hand). `bun run test` builds the unit binary with the
 prebuilt compiler and cannot run it here (libEGL.so.1 missing), the same
 failure as at the base commit; it does not build from HXMC_SRC, so it says
 nothing about this patch either way.
+
+### B2b: AVX three-operand double arithmetic (hxmc patch 0005, on where the CPU has it)
+
+Patch 0005: x64 VEX encodings (`Asm.vex`, the 3-byte C4 prefix; ModRM shared
+with the legacy encoder) of addsd/subsd/mulsd/divsd with a register, memory
+or constant operand, and of xorpd/andpd for negation and absolute value.
+With `Isel.avx` set the isel emits `d <- a op c` with d not a source, so the
+register allocator no longer copies `a` into d first. `Isel.avx` is off by
+default (code hxmc compiles ahead of time keeps running on any x86-64);
+jit2 sets it at startup only where the processor that runs it reports AVX
+and OSXSAVE (CPUID.1:ECX bits 28, 27) and the OS saves XMM and YMM state
+(XGETBV(0) bits 1-2), by a 44-byte probe run once (`Lib.hasAvx`);
+`--no-avx` keeps SSE. Only 128-bit VEX forms are emitted, which zero the
+upper YMM halves and never dirty them, so mixing them with the remaining
+legacy SSE (loads, stores, conversions, ucomisd) costs no transition and
+needs no vzeroupper.
+
+Measured at e9359de + 0005 (callgrind; times two pinned runs, noise ±15%):
+
+| | SSE (`--no-avx`) | AVX |
+|---|---|---|
+| Ideal advance rep, Ir per call (10 pairs) | 1552 | 1472 (-5.2%) |
+| Ideal advance rep, pair instructions (hot asm) | 111, 8 movapd | 103, 0 movapd |
+| Ideal advance js, Ir per call | 3256 | 3176 (-2.5%) |
+| Ideal multiply rep / js, Ir per iteration | 26.3 / 46.3 | 25.3 / 45.3 |
+| nbody G --field-reps, Ir per pair | 203.8 | 199.6 (-2%) |
+| nbody G, Ir per pair | 413.7 | 409.7 |
+| mm2d / mmflat, Ir per iteration | 59.3 / 117.5 | 57.3 / 115.5 |
+| nbody G --field-reps ms | 0.76 / 0.73 | 0.83 / 0.74 |
+| raytrace G --field-reps ms | 1.15 / 1.03 | 0.94 / 1.02 |
+
+As gcc predicted (4-7% Ir there): the 8 copies per pair go, -5% Ir on the
+ideal pair, -2-3% on jit2's own code, and no time difference this host can
+see. Outputs identical (Ideal md5s against node; all jit2 lanes, 2016,
+with AVX and with `--no-avx`); helder-js's tests pass with the patch
+(89/89: helder-js leaves `Isel.avx` off, so this checks the SSE path and
+the shared ModRM encoder). The VEX path cannot be run on a processor
+without AVX here; on one, `hasAvx` returns false and nothing changes.
 
 ## E34: the ceiling: ideal MIR for matmul and nbody against V8
 
