@@ -179,6 +179,8 @@ class Jit {
 	var fp:Int;
 	var argc:Int;
 	var frameWords:Int;
+	// (words past the frame a call or an inlined body writes before its callee checks the stack)
+	var stackExtra = 0;
 	var live:Array<Vector<Bool>>;
 	var vers:Map<Int, Array<Ver>> = new Map();
 	var nvers = 0;
@@ -801,6 +803,9 @@ class Jit {
 		store(out, 8, thisV, Opt.MFrame);
 		j.inl = this;
 		var r = j.inlineBody(mf, cur, out, args);
+		// (the callee's facts are not this caller's)
+		facts.clear();
+		stackExtra = Std.int(Math.max(stackExtra, j.frameWords + j.stackExtra));
 		if (r.exc != null) {
 			cur = r.exc;
 			raise();
@@ -914,7 +919,8 @@ class Jit {
 		argc = p1.id;
 		// (frames past the limit: RangeError)
 		var over = block(true), ok = block();
-		br(cmp(CUGt, op2(Add, I64, fp, i64((frameWords + 64) * 8)), rtVar("stack_limit")), over, ok);
+		var lim = i64((frameWords + 64) * 8);
+		br(cmp(CUGt, op2(Add, I64, fp, lim), rtVar("stack_limit")), over, ok);
 		cur = over;
 		helper("jit2_stack_overflow", [], [], I64, false);
 		ret(i64(HOLE));
@@ -981,6 +987,8 @@ class Jit {
 		forced = true;
 		goto(0);
 		drain();
+		// (the margin: also what calls and inlined bodies write past the frame)
+		mf.vals[lim].imm = (frameWords + 64 + stackExtra) * 8;
 		for (b in mf.blocks) if (b.ins.length > 0 && b.ins[0].op == Phi && b.ins[0].args.length != b.preds.length) throw "phi arity";
 		totalVers += nvers;
 		if (traceVers) {
@@ -1455,6 +1463,7 @@ class Jit {
 	// ---- calls: the callee's frame after this one's
 	function callJs(argcN:Int, fnSlot:Int, thisV:Int, nt = -1, site = -1) {
 		var out = op2(Add, I64, fp, i64(frameWords * 8));
+		if (argcN + 3 > stackExtra) stackExtra = argcN + 3;
 		var f = word(fnSlot);
 		var args = [for (i in 0...argcN) word(top(argcN - 1 - i))];
 		var consumed = nloc + sp - fnSlot;
@@ -2078,9 +2087,11 @@ class Jit {
 		readSites++;
 		if (specializable()) {
 			var e = Mem.getI64(rootAddr(at), 0);
-			if (e != HOLE && e != Obj.strShape.word() && (ways < 2 || Mem.getI64(rootAddr(at + 4), 0) == HOLE)) {
+			var holder = Mem.getI64(rootAddr(at), 16);
+			// (a prototype hit loads its holder from entry 0, which one way may rewrite: not specialized)
+			if (e != HOLE && e != Obj.strShape.word() && (ways < 2 ? holder == 0 : Mem.getI64(rootAddr(at + 4), 0) == HOLE)) {
 				specialized++;
-				var off = Mem.getI32(rootAddr(at), 8), holder = Mem.getI64(rootAddr(at), 16), epoch = Mem.getI64(rootAddr(at), 24);
+				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
 				var st = save(), slow = block(true);
 				shapeTest(ov, e, slow);
 				var v = if (holder == 0) load(ov, off, Opt.MField) else {
