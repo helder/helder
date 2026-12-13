@@ -1266,7 +1266,7 @@ class Jit {
 					case B.get_loc_array_el | B.put_array_el_loc_num:
 						elems = true;
 						if (locs.indexOf(code[q + 1]) < 0) locs.push(code[q + 1]);
-					case B.get_array_el | B.get_array_el2 | B.put_array_el:
+					case B.get_array_el | B.get_array_el2 | B.get_array_el3 | B.put_array_el:
 						elems = true;
 					case B.get_loc_length:
 						lens.push(code[q + 1]);
@@ -2343,6 +2343,12 @@ class Jit {
 				set(z, kind[y], val[y]);
 				set(y, kind[x], val[x]);
 				set(x, kz, vz);
+			case B.perm4 | B.perm5:
+				// obj prop a b -> a obj prop b (perm5: one more below): the value under
+				// the top moved down past the others
+				var n = op == B.perm4 ? 3 : 4, y = top(1), ky = kind[y], vy = val[y];
+				for (k in 1...n) set(top(k), kind[top(k + 1)], val[top(k + 1)]);
+				set(top(n), ky, vy);
 			case B.perm3:
 				// obj a b -> a obj b
 				var x = top(2), y = top(1), kx = kind[x], vx = val[x];
@@ -2364,6 +2370,13 @@ class Jit {
 				var arr = op == B.get_loc_array_el ? a : top(1), idx = op == B.get_loc_array_el ? code[pc + 2] : top();
 				if (refine(idx)) return false;
 				getElem(arr, idx, op == B.get_array_el ? 2 : op == B.get_array_el2 ? 1 : 0, next);
+				return false;
+			case B.get_array_el3:
+				// [o, k] -> [o, k, o[k]] (a compound assignment's read): the key left
+				// as it is, converted by the read and again by the write (GetValue and
+				// PutValue each ToPropertyKey a Reference's value: ES2024 on)
+				if (refine(top())) return false;
+				getElem(top(1), top(), 0, next);
 				return false;
 			case B.put_array_el | B.put_array_el_loc_num:
 				if (op == B.put_array_el_loc_num) {
