@@ -542,3 +542,65 @@ str 103 (35). The geomean ratio is 3.12, and the worst is method at 6.26.
 - **Next:** calls are now the worst ratio (method 6.3×, closure 4.9×,
   call 4.4×). Call-target feedback with direct calls and inlining comes
   next.
+
+## E7. Inlining by observed call target
+
+A call site records its callee's Fn word, one store per generic call. A
+later compilation that finds a small callee recorded there compiles the
+callee's bytecode into the caller. That later compilation is lazy=2's
+region or the function's recompile; the first compile has no target, so
+nothing new is needed to trigger it.
+
+The rules:
+- **Guard:** the callee is a function of that Fn. This is code identity,
+  so the closures of one function share the guard.
+- **Arguments** are passed as their kinds.
+- **Returns** are joined, typed where they agree.
+- **Throws** go to the caller's handling.
+- **On guard failure:** the generic call, with its continuation compiled
+  when first run.
+- **Limits:** 48 bytecode units and a frame of 48 words. No closure
+  creation, try, `arguments`, rest, new.target, generators or class
+  definitions. Depth 1, and never the function itself.
+
+Before this landed, two fixes from the architect went in:
+- **A region memo per exit key** (fib: 44 compiles → 4, 69 KB → 15 KB).
+- **A cheaper callee test.** Byte 3 of word 0 is compared with FUNCTION,
+  which is now 0x81, so no string's int32 length matches it.
+
+**A bug found by the kernels.** At first, lazy exits inside inlined bodies
+were the callee's, so the caller's copy took them on every pass: a runtime
+call with a string key each time. Objects kernel 22 ran 9× slower than
+without inlining. Inlined bodies are now compiled whole. The aggregate
+hid this: 7 of 24 kernels regressed while the geomean moved only +33%.
+
+Results after the fix (`vbench --ir`; inlining / `--no-inline`; all match
+node 24):
+
+| kernels | geomean Mi | worst/best | code bytes |
+|---|---|---|---|
+| numeric, dev | **230.3** / 248.3 (−7.2%) | 1.03 / 1.52 | 606K / 583K (+4%) |
+| numeric, held out | **270.6** / 278.0 (−2.7%) | 1.02 / 1.20 | 621K / 560K (+11%) |
+| objects, dev | 401.1 / 400.0 (+0.3%) | 1.19 / 1.21 | 1443K / 1344K (+7%) |
+| objects, held out | 420.6 / 417.4 (+0.8%) | 1.17 / 1.10 | 1408K / 1247K (+13%) |
+
+Micro suite (Ir per iteration; before the call stage → now; node 24 in
+brackets): call 79 → 37 (18), closure 74 → 42 (15), method 94 → 68 (15),
+fib 6.0 → 4.0 (2.9). Geomean ratio 3.12 → 2.59, and the worst is now
+field at 5.50.
+
+**Verdict against the architect's gate:**
+- *Failed* on the object kernels: under the 15% kill line, with code
+  +7–13%.
+- *Passed* on the micro calls only partly: call/closure ≤ 25 Ir was the
+  gate; they are at 37 and 42.
+
+The object kernels' calls are mostly method calls. Inlining a method body
+leaves both the method's prototype IC read (~21 Ir) and the body's
+`this.x` IC, which repeats the shape tests the caller just made. That is
+the architect's point 2–3: the gain needs receiver-shape facts, not a
+callee guard. Inlining stays on, because it wins on numeric code and the
+micro calls, but its value depends on the next step: monomorphic reads
+specialized to the observed shape (constant shape word, constant offset)
+and shape facts that skip repeated tests on the same object. Those also
+address field (128 vs 23) and read.
