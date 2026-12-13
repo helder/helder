@@ -2917,6 +2917,22 @@ polymorphic dispatch (`plan[j].execute()`'s 2-way cache) and the branch
 after that indirect call; BBV's per-shape versions avoid part of it.
 Polymorphic inlining of method calls would be the next step (Graph.hx).
 
+That was not the cause. The harness's samples tell it: G's were 11.0, 11.2,
+11.0, 11.0, 8.5, 5.9 ms (F's 10.2 throughout): G's steady code runs a call
+in 5.9 ms, but reached it only in the last sample. The `srcs.push` exit
+(pc 300, a builtin's capacity miss) is first taken in the compile the budget
+allows last; with nothing to compile again, each take resumed in the
+baseline for the rest of that 10 ms call, once a call, until the
+no-speculation rule's 8 takes gave the one compile more. Now, under
+`--graph`, an exit past the budget that learned something new gets that one
+compile at once (`settled`, as futile() gives it, once a function).
+
+deltablue (harness samples) G: 11.3, 6.6, 6.1, 6.2, 6.1, 6.3 ms; steady
+6.0 ms, against BBV 9.2 (8.4-10.2 here) and with `--field-reps` 10.3: the A3
+gate (<= 8.6 ms, target 7.5) met. lazyExits 33 -> 24 (BBV 13; the 2x gate
+26 met). Other kernels unchanged (matmul 0.79, nbody 0.73, raytrace 0.86,
+richards 3.6 ms). All lanes 2829/0.
+
 Noted: with B1's `--field-reps`, richards takes 39 lazy
 exits against 9 without (two `get_field2` miss exits, A1's, each taken 8
 times in the last compile before the no-speculation rule ends them; the

@@ -642,6 +642,13 @@ class Jit {
 			// next call or by OSR from the baseline, while the budget allows)
 			// (in inlined code: the function it is inlined into)
 			var df = e.outer >= 0 ? Fn.all[e.outer] : f, dg = e.outer >= 0 ? e.outerGen : e.gen;
+			// (past the budget, something new learned: the one compile more
+			// futile() would give after noSpecAfter takes, now, rather than
+			// leaving the rest of a long call to the baseline that many times)
+			if (learnedNew && graph && !df.dirty && !df.settled && df.optCompiles >= tierCap && df.genRoot >= 0 && dg == df.gen) {
+				df.settled = true;
+				df.optCompiles = tierCap - 1;
+			}
 			if (learnedNew && !df.dirty && df.optCompiles < tierCap && df.genRoot >= 0 && dg == df.gen) {
 				if (affordable(df)) {
 					deoptRecompiles++;
