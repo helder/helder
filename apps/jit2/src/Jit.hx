@@ -38,6 +38,8 @@ class Fn {
 	// (roots words of its caches and constants, by site: kept across
 	// recompilations, and shared by a site's versions)
 	public var sites:Map<Int, Int> = new Map();
+	// (the same cells as a list: read by jit2_hot, which must not allocate)
+	public var siteCells:Array<Int> = [];
 	public var constRoots:Map<Int, Int> = new Map();
 
 	public var declared = false;
@@ -208,6 +210,7 @@ class Jit {
 	public static var deoptRecompiles = 0;
 	public static var recompileAtExit = true;
 	public static var osrKinds = true;
+	public static var refWord = true;
 	public static var exitRecompiles = 0;
 	var lz = lazyVers; // (this compile's: lazy exits)
 	var baseline = false;
@@ -517,8 +520,10 @@ class Jit {
 		var f = Fn.all[fid];
 		Mem.setI64(rootAddr(f.counterRoot), 0, INT_TAG);
 		if (f.tier != 1 || f.dirty || f.genRoot < 0) return 0;
-		var sig:I64 = 0;
-		for (at in f.sites) sig = sig * 31 + Mem.getI64(rootAddr(at), 0);
+		// (no allocation here: its callers keep references in registers, not
+		// homed, so a collection would leave them stale)
+		var sig:I64 = 0, sites = f.siteCells;
+		for (i in 0...sites.length) sig = sig * 31 + Mem.getI64(rootAddr(sites[i]), 0);
 		if (sig != f.feedbackSig && f.waits < maxWaits) {
 			f.feedbackSig = sig;
 			f.waits++;
@@ -669,6 +674,12 @@ class Jit {
 				for (v in l) phis += v.phis.length;
 			}
 			clog.writeString('C ${f.id} ${f.code.name} ${region ? "region" : j.baseline ? "base" : tiers ? "opt" : "fn"} key=$key learn=${j.learn} steps=$cSteps inl=$cInl vers=${j.nvers} pcs=$pcs maxv=$maxv svers=$sv phis=$phis ops=${f.code.code.length} mir=${mf.vals.length} bytes=$len ms=${Std.int((haxe.Timer.stamp() - t0) * 1000)}\n');
+		}
+		if (Sys.getEnv("JIT2_VERS") == f.code.name) {
+			var ats = [for (k in j.vers.keys()) k];
+			ats.sort((a, b) -> a - b);
+			for (at in ats) for (v in j.vers.get(at)) Sys.stderr().writeString('V ${region ? "R" : j.baseline ? "B" : "O"} $at ${v.kinds.join("")}${v.widened ? " w" : ""}${v.block.cold ? " c" : ""}\n');
+			for (at in j.svers.keys()) for (v in j.svers.get(at)) Sys.stderr().writeString('S $at ${v.kinds.join("")} ${v.shapes}\n');
 		}
 		if (j.learn) learnBytes += len;
 		compiled++;
@@ -889,6 +900,9 @@ class Jit {
 	// (policy 0 is the earlier one: verCap at every pc, then the all-WORD version)
 	function version(at:Int, cold:Bool, exact = false):Ver {
 		var n = nloc + sp, want = [for (s in 0...n) s < nloc && !live[at][s] ? K.DEAD : kind[s] == K.INT && idx[s] && policy != 0 ? K.IDX : kind[s]];
+		// (tiers: a value known no number is versioned as any value: both are
+		// the same word, and what REF saves is small next to the copies)
+		if (tiers && refWord && !exact) for (s in 0...n) if (want[s] == K.REF) want[s] = K.WORD;
 		var list = vers.get(at);
 		if (list == null) vers.set(at, list = []);
 		// (at a loop header, the objects' shapes known: a version that has
@@ -2003,7 +2017,10 @@ class Jit {
 	function outcomeCell(s:Int):Int {
 		var key = -1 - (pc * 1024 + s);
 		var at = fn.sites.get(key);
-		if (at == null) fn.sites.set(key, at = root(W.of(HOLE)));
+		if (at == null) {
+			fn.sites.set(key, at = root(W.of(HOLE)));
+			fn.siteCells.push(at);
+		}
 		return at;
 	}
 
@@ -2896,6 +2913,7 @@ class Jit {
 		at = root(W.of(HOLE));
 		for (_ in 1...words) root(W.of(HOLE));
 		fn.sites.set(key, at);
+		fn.siteCells.push(at);
 		return at;
 	}
 

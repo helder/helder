@@ -44,6 +44,7 @@ class Main {
 			else if (a == "--no-layout-guards") Jit.layoutGuards = false;
 			else if (a == "--no-recompile-at-exit") Jit.recompileAtExit = false;
 			else if (a == "--no-osr-kinds") Jit.osrKinds = false;
+			else if (a == "--no-ref-word") Jit.refWord = false;
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; Jit.epochFacts = false; }
