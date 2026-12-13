@@ -753,3 +753,62 @@ their shape. Short regions still compiled something per outcome.
 **Next.** A one-iteration *learning* region: unknown refine sites in it
 record their outcome instead of exiting, and the real region is compiled
 once at the back edge.
+
+## E10. Learning regions (now the default)
+
+**What changed.** The first lazy exit inside a loop, per loop header,
+compiles a *learning region*:
+- It covers the loop's code from the exit on.
+- Refined values are not split by kind. Each refine site ORs the outcome
+  it saw (int, number, other) into a root word, and the code goes on
+  generically.
+- An exit at the back edge, or out of the loop, then compiles the real
+  region (key suffix `:l2`). In it, and in every later compilation, a
+  refine arm whose outcome was recorded is compiled eagerly; the others
+  stay lazy exits.
+- Exits after a loop has learned compile full regions as before.
+
+Flags: `--no-learn` turns it off. `JIT2_TRACE_EXITS=1` traces exits.
+`--learn-iters=N` runs N whole iterations generically first (stage 2,
+below); the default is 0.
+
+**Results** (`vbench --ir`, Mi per run, all match node 24):
+
+| kernels | `--no-learn` | learning | code |
+|---|---|---|---|
+| objects, dev | 378.8 | **374.5 (−1.1%)** | 1.58 → 1.49 MB (−5.4%) |
+| objects, held out | 406.0 | **394.9 (−2.7%)** | 1.55 → 1.49 MB |
+| numeric, dev | 230.1 | **219.0 (−4.8%)** | 611 → 573 KB |
+| numeric, held out | 269.5 | **265.1 (−1.6%)** | 617 → 587 KB |
+
+- **Worst cases.** The worst kernel against its best config improves in
+  three sets: objects held out 1.34 → 1.12, numeric dev 1.70 → 1.21,
+  objects dev 1.36 → 1.19. On numeric held out it is 1.14 → 1.19.
+- **Losers.** Some kernels do worse, by up to 12–19% on objects, where
+  an outcome first seen after the learning iteration still costs a full
+  region.
+- **Micro suite.** Per-iteration Ir is unchanged. Fixed cost rises,
+  501 → 541 Mi in total, mostly str (+27 Mi): the learning regions' own
+  compile.
+
+**What did not work**
+- **One-iteration learning arrives too early for many loops.** An
+  accumulator that starts as an int becomes a double after the first
+  iteration, so the real region still takes late exits.
+- **Stage 2** (`--learn-iters=8`): after the first iteration, the whole
+  loop ran generically for N iterations, then the real region was
+  compiled. It removed the late exits in the traced kernels, but its
+  regions were large:
+  - 4.5 KB each with inline generic arithmetic (which splits into
+    versions), 2.8 KB with arithmetic by the runtime;
+  - 494–800 KB in total, against the 360 KB it saved in real regions.
+  - Code grew to 1.77–1.91 MB. Off.
+- **The architect's −30% code estimate was not reached.** Learning
+  regions cost about 1.6 KB each (142 KB for 88 loops). Late outcomes
+  remain the main source of throwaway regions.
+
+**Open.**
+- Make generic code compact enough that learning over several
+  iterations pays: an out-of-line generic op per bytecode op, not inline
+  tests.
+- An arrival counter on late exits.

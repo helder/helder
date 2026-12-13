@@ -177,9 +177,9 @@ class Jit {
 	// to an exit at the back edge (or out of the loop), whose region then has
 	// the iteration's outcomes as its versions. Outcomes recorded are
 	// compiled eagerly wherever compiled (EXPERIMENTS E10)
-	public static var learnRegions = false;
+	public static var learnRegions = true;
 	public static var learning = 0;
-	public static var learnIters = 8;
+	public static var learnIters = 0;
 	public static var learnBytes = 0;
 	static var traceExits = Sys.getEnv("JIT2_TRACE_EXITS") != null;
 	// entries of a property read's inline cache (polymorphic up to this many shapes)
