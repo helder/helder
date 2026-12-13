@@ -3740,3 +3740,32 @@ iterations, three runs each):
 - All lanes: 3300 passed, 0 failed.
 - Timing at this point is too noisy to compare: three runs of the same
   binary differ by up to 2x.
+
+### C13: generic reads probed inline
+
+- A read that went generic (fn.unspec) was a jit2_ic_read C call every
+  time. Profiled with callgrind, that helper was 22% of deltablue's
+  instructions under --graph2, against 1.8% under the walker.
+- It is now the walker's genericRead, emitted by Graph as a slow path
+  (withSlow):
+  - the receiver's shape word (a string's sentinel for strings);
+  - the site's entries probed inline, then jit2_ic_probe (no allocation,
+    no throw);
+  - a hit loads at the entry's offset, own or from the holder while the
+    epoch holds;
+  - otherwise jit2_get_ic.
+
+Whole-run instructions (callgrind, G):
+
+| program | walker | --graph2 C12 | --graph2 C13 | C13 + --graph2-inline |
+|---|---|---|---|---|
+| deltablue_hoist | 1409M | 2460M | 2137M | 2131M |
+| richards_hoist | 996M | 994M | 943M | 989M |
+| raytrace_hoist | 529M | 388M | 388M | 509M |
+| alloc3 | 614M | 614M | 614M | 614M |
+
+- deltablue is still 1.5x the walker. The cost is now in compiled code,
+  a recursive function among the hottest, and in jit2_get_ic for sites
+  with more shapes than entries, where the walker's versions specialize.
+- Inlining still fails the gate (raytrace +31%, richards +5% against
+  --graph2 alone), so it stays off.

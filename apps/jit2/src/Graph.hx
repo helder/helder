@@ -1684,6 +1684,89 @@ class Graph {
 		return true;
 	}
 
+	// a read gone generic, as the walker's genericRead: the receiver's shape
+	// word (a string's, String.prototype's sentinel) looked up in the site's
+	// entries inline, then by the runtime's probe (which neither allocates
+	// nor throws), or in the megamorphic cache; a hit's value loaded at its
+	// offset, own or from the holder while the epoch holds; else the
+	// runtime's read. The result pushed
+	function genericRead(ov:Int, name:String, at:Int, replace:Bool) {
+		var kid = Jit.mega ? Obj.megaKey(name) : 0;
+		var r = withSlow(slow -> {
+			var ref = j.block(), isObj = j.block(), notWords = j.block(), strRecv = j.block(), lookup = j.block();
+			var same = j.block(), own = j.block(), proto = j.block(), proto2 = j.block(), hit = j.block();
+			j.br(j.cmp(CULt, j.op2(Sub, I64, ov, j.i64(UNDEF + 1)), j.i64(((1 : I64) << 48) - UNDEF - 1)), ref, slow);
+			j.cur = ref;
+			var ty = j.load(ov, -8, Opt.MConst, I32, 2);
+			j.br(j.cmp(CEq, ty, j.i32(Obj.T_WORDS)), isObj, notWords);
+			j.cur = notWords;
+			j.br(j.cmp(CEq, j.op2(Or, I32, ty, j.i32(1)), j.i32(17)), strRecv, slow);
+			j.cur = isObj;
+			var sw1 = j.load(ov, 0, Opt.MField);
+			j.jmp(lookup);
+			j.cur = strRecv;
+			var sw2 = j.i64(Obj.strShape.word());
+			j.jmp(lookup);
+			j.cur = lookup;
+			var sw = j.phi(I64, [sw1, sw2]), entries = [];
+			var icp = j.rtRoot(at);
+			var inl = Jit.probe < Jit.ways ? Jit.probe : Jit.ways;
+			if (inl > 0) {
+				for (k in 0...inl) {
+					entries.push(k == 0 ? icp : j.rtRoot(at + 4 * k));
+					var miss = j.block(k == inl - 1);
+					j.br(j.cmp(CEq, sw, j.load(entries[k], 0, Opt.MCallOnly)), same, miss);
+					j.cur = miss;
+				}
+				var found = j.block();
+				j.store(j.rtVar("sp"), 0, j.op2(Add, I64, j.fp, j.i64(j.frameWords * 8)), Opt.MOther);
+				var pe = j.call(j.rtHelper("jit2_ic_probe"), [j.i32(at), sw, j.i32(kid), j.i32(inl)], [I32, I64, I32, I32], I64);
+				j.br(j.cmp(CNe, pe, j.i64(0)), found, slow);
+				j.cur = found;
+				j.jmp(same);
+				entries.push(pe);
+			} else {
+				for (k in 0...Jit.ways) {
+					var miss = k == Jit.ways - 1 && kid == 0 ? slow : j.block();
+					entries.push(k == 0 ? icp : j.rtRoot(at + 4 * k));
+					j.br(j.cmp(CEq, sw, j.load(entries[k], 0, Opt.MCallOnly)), same, miss);
+					if (miss != slow) j.cur = miss;
+				}
+				if (kid != 0) {
+					var keyOk = j.block();
+					var h = j.op2(Shr, I32, j.op2(Add, I32, j.op2(Mul, I32, j.op1(Trunc, I32, sw), j.i32(0x9E3779B1)), j.i32(kid * 0x85EBCA77)), j.i32(22));
+					var me = j.op2(Add, I64, j.rtRoot(Obj.megaRoot), j.op2(Shl, I64, j.op1(ZExt, I64, h), j.i64(5)));
+					j.br(j.cmp(CEq, j.load(me, 12, Opt.MCallOnly, I32, 4), j.i32(Obj.KEY_TAG | kid)), keyOk, slow);
+					j.cur = keyOk;
+					entries.push(me);
+					j.br(j.cmp(CEq, sw, j.load(me, 0, Opt.MCallOnly)), same, slow);
+				}
+			}
+			j.cur = same;
+			var e = entries.length == 1 ? icp : j.phi(I64, entries);
+			var holder = j.load(e, 16, Opt.MCallOnly);
+			var off = j.op1(SExt, I64, j.load(e, 8, Opt.MCallOnly, I32, 4));
+			j.br(j.cmp(CEq, holder, j.i64(0)), own, proto);
+			j.cur = own;
+			var v1 = j.fieldLoad(j.op2(Add, I64, ov, off), 0, null);
+			j.jmp(hit);
+			j.cur = proto;
+			j.br(j.cmp(CEq, j.load(e, 24, Opt.MCallOnly), j.load(j.rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
+			j.cur = proto2;
+			var v2 = j.fieldLoad(j.op2(Add, I64, holder, off), 0, null);
+			j.jmp(hit);
+			j.cur = hit;
+			return j.phi(I64, [v1, v2]);
+		}, () -> {
+			var r = j.helper("jit2_get_ic", [ov, j.str(name), j.i32(at), j.i32(kid)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
+			j.check(r);
+			return r;
+		});
+		killed();
+		if (replace) j.sp--;
+		j.push(K.WORD, r);
+	}
+
 	// (av's shape arrayRoot's, else an exit to t; where double arrays are
 	// learned (cell dc), a double array's exit tells its cell)
 	function dblShapeTest(av:Int, t:Tail, dc:Int) {
@@ -1857,11 +1940,7 @@ class Graph {
 		}
 		var at = j.ic(4 * Jit.ways);
 		if (fn.unspec.exists(pc)) {
-			var r = j.helper("jit2_ic_read", [ov, j.str(name), j.i32(at), j.i32(Jit.mega ? Obj.megaKey(name) : 0)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
-			killed();
-			j.check(r);
-			if (replace) j.sp--;
-			j.push(K.WORD, r);
+			genericRead(ov, name, at, replace);
 			return true;
 		}
 		var e = Mem.getI64(rootAddr(at), 0);

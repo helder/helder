@@ -216,6 +216,13 @@ Steady per-iteration ms (the programs' __TIME__) at C10:
 | deltablue_hoist | 5.6 | 13-15 | 12.1-12.4 |
 | richards_hoist | 4.0 | 5.6 | 5.6-5.7 |
 
+- C13 (generic reads probed inline, as the walker's genericRead). Whole-run
+  callgrind instructions, walker / --graph2 / with --graph2-inline:
+  - deltablue: 1409M / 2137M (2460M at C12) / 2131M;
+  - richards: 996M / 943M / 989M;
+  - raytrace: 529M / 388M / 509M.
+  Timing on this host varies by up to 2x between runs; Ir is the reliable
+  measure.
 - By JIT2_GRAPH_NTH, the deltablue loss comes from benchDeltaBlue's OSR
   loop (10.8 ms alone) and four small methods.
 - Few exits are taken. The likely cost is polymorphic method reads gone
