@@ -234,7 +234,19 @@ class Jit {
 	public static var osrKinds = true;
 	public static var refWord = true;
 	// (tiers: optimized code joins at every pc but loop headers, splitting only there)
-	public static var optJoin = false;
+	public static var optJoin = true;
+	// (--opt-join: at loop headers too)
+	public static var joinAll = false;
+	// (tiers, optimized code: falling into a loop header goes to its version,
+	// so the first iteration is not a copy of the loop at the entry's kinds)
+	public static var hdrJoin = true;
+	var fresh = false;
+	// (tiers: a header local wanted as an int whose back edges saw ints and
+	// numbers, versioned as a number)
+	public static var hdrNum = true;
+	// (tiers: an int op's overflow arm exits in optimized code that is not
+	// inlined and not the last compile, rather than continue as a number)
+	public static var ovfExit = true;
 	public static var numMerge = false;
 	public static var baseGeneric = true;
 	public static var headerKinds = true;
@@ -268,6 +280,7 @@ class Jit {
 
 	function inlineRoom():Bool {
 		if ((regionNoInline || tiers) && (outer().region || outer().baseline)) return false;
+		if (overBudget()) return false;
 		var b = inlineBudget > 0 ? inlineBudget : tiers ? tierInline : 0;
 		// (steps inlined so far, counted where logging or not)
 		if (b > 0 && inlSteps > b * outer().code.length) return false;
@@ -275,6 +288,16 @@ class Jit {
 	}
 
 	static var inlSteps = 0;
+	// (tiers, optimized code: the ops compiled, inlined ones too, against a
+	// budget of stepBudget per op of the function; past it, no more inlining,
+	// and new versions are generic: what bounds a compile whatever its versions)
+	public static var stepBudget = 6;
+	static var allSteps = 0;
+	static var stepCap = 0;
+	public static var overSteps = 0;
+
+	inline function overBudget():Bool
+		return tiers && !baseline && !cheap && stepBudget > 0 && allSteps > stepCap;
 	public static var inlined = 0;
 	// property reads and writes of a site that saw one shape: specialized to it
 	public static var shapes = true;
@@ -720,6 +743,8 @@ class Jit {
 		cSteps = 0;
 		cInl = 0;
 		inlSteps = 0;
+		allSteps = 0;
+		stepCap = stepBudget * f.code.code.length + 256;
 		if (abi == null) {
 			abi = hxmc.Abi.get("linux-x86_64");
 			abi.framePointers = true;
@@ -1052,6 +1077,14 @@ class Jit {
 		// (tiers: a value known no number is versioned as any value: both are
 		// the same word, and what REF saves is small next to the copies)
 		if (tiers && refWord && !exact) for (s in 0...n) if (want[s] == K.REF) want[s] = K.WORD;
+		if (overBudget()) {
+			for (s in 0...n) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
+			exact = false;
+		}
+		if (hdrNum && tiers && !baseline && !cheap && inl == null && headers[at]) for (s in 0...nloc) if (want[s] == K.INT && !idx[s]) {
+			var c = fn.headerCells.get(at * 1024 + s);
+			if (c != null && (Mem.getI64(rootAddr(c), 0) & (3 : I64)) == (3 : I64)) want[s] = K.NUM;
+		}
 		// (a generic baseline: one version a pc, every value a word)
 		if (baseline && baseGeneric) {
 			for (s in 0...n) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
@@ -1103,7 +1136,7 @@ class Jit {
 			if (best == null) best = want;
 			// (cheap: past the cap, the join with all of them, so that a pc's
 			// versions are bounded by the cap and the kinds' height)
-			if (cheap && list.length >= vcap || optJoin && tiers && !cheap && !headers[at]) {
+			if (cheap && list.length >= vcap || optJoin && tiers && !cheap && (joinAll || !headers[at])) {
 				best = want.copy();
 				for (v in list) if (v.kinds.length == n) {
 					var j = [for (s in 0...n) K.join(best[s], v.kinds[s])];
@@ -2001,6 +2034,7 @@ class Jit {
 		}
 		if (v.alias != null) for (s in 0...v.alias.length) if (v.alias[s] >= 0) val[s] = v.phis[v.alias[s]];
 		pc = v.pc;
+		fresh = true;
 		while (step()) {}
 	}
 
@@ -2190,7 +2224,7 @@ class Jit {
 		// other: allocated first, so that an op's caches are the same in its versions)
 		var seen = (learnRegions && lz || tiers) && inl == null && !fn.top ? (tiers ? outcomeCell(s) : ic(1)) : -1;
 		if (kind[s] != K.WORD) return false;
-		var bail = nvers + 3 > budget || baseline && baseGeneric;
+		var bail = nvers + 3 > budget || baseline && baseGeneric || overBudget();
 		if (!bail && policy != 0) {
 			var list = vers.get(pc);
 			bail = list != null && (cheap ? list.length : specs(list)) >= vcap;
@@ -2408,7 +2442,10 @@ class Jit {
 			split(c, w -> {
 				f(w);
 				k();
-				if (!ended()) goto(next);
+				if (!ended()) {
+					if (!w && coldF && ovfExit && tiers && lz && !baseline && !cheap && inl == null) exitTo(next, wanted(next));
+					else goto(next);
+				}
 			}, false, coldF);
 		}
 		sp -= pop;
@@ -2656,6 +2693,7 @@ class Jit {
 	// ---- one op; false at the end of the version
 	function step():Bool {
 		if (inl != null) inlSteps++;
+		if (++allSteps == stepCap + 1 && overBudget()) overSteps++;
 		if (clog != null) {
 			cSteps++;
 			if (inl != null) cInl++;
@@ -2664,6 +2702,11 @@ class Jit {
 			var kk = k + ":" + kind.slice(0, nloc + sp).join(",");
 			if (!clogKinds.exists(kk)) clogKinds.set(kk, true);
 		}
+		if (hdrJoin && !fresh && headers[pc] && tiers && !baseline && !region) {
+			goto(pc);
+			return false;
+		}
+		fresh = false;
 		var op = code[pc], next = pc + 1 + B.SIZE[op];
 		icOrd = 0;
 		var a = code[pc + 1];
@@ -3088,6 +3131,14 @@ class Jit {
 			case B.is_undefined | B.is_null:
 				var t = top();
 				set(t, K.BOOL, cmp(CEq, word(t), i64(op == B.is_undefined ? UNDEF : NULL)));
+			case B.for_in_start:
+				var t = top();
+				set(t, K.WORD, helper("jit2_forin_start", [word(t)], [I64], I64, true, 1));
+			case B.for_in_next:
+				var r = helper("jit2_forin_next", [word(top())], [I64], I64, true);
+				var done = cmp(CEq, r, i64(NULL));
+				push(K.WORD, select(I64, done, i64(UNDEF), r));
+				push(K.BOOL, done);
 			case B.instanceof_ | B.in_:
 				// (a boolean, or HOLE: an exception)
 				var r = helper(op == B.in_ ? "jit2_in" : "jit2_instanceof", [word(top(1)), word(top())], [I64, I64], I64, true, 2);

@@ -1656,3 +1656,62 @@ to the end of its block. The locals split about 3 ways per header (a
 slot IDX, number or word). Only values that have been both int and
 double multiply them; in nbody these come from int-initialized fields
 and counters.
+
+### Held-out programs, dictionaries, and three sources of versions no cap reached
+
+**The held-out programs** (`bench/programs.mjs`, 9 programs written apart
+from the engine) at 577c3f8 exposed what the four tuned programs hid:
+- text_stats ran out of memory (13.6 GB) in every mode. Each property
+  added to an object made a new shape copying all earlier keys (keys
+  array, index map, layout key): memory quadratic in the keys. Objects
+  used as maps now become *dictionary shapes* past 32 keys (f67c320): the
+  object's own shape, keys added in place, inline-slot caches still
+  valid, no absent-key or transition caches. 10,000 keys: 3.9 GB → 12 MB.
+- linalg_fft ran out of code memory (one compile over the 4 MB chunk)
+  under `--eager` and `--tiers`. `main`, a run-once function of 521 code
+  words with about 550 inlined steps, reached 48–60 versions at one pc.
+- raytracer: compile 12.0 s lazy, 2.9 s tiers, 0.86 s eager.
+- Four programs stop at `for-in`, which jit2 rejects explicitly.
+
+**The architect's review of 577c3f8** measured where versions come
+from. Operand-pair splits dominate only nbody. Elsewhere it is locals,
+from three sources:
+1. *Int overflow arms compiled, not exited.* A counter's overflow arm,
+   which never runs, makes the counter a number, and the number version
+   is copied through the whole loop. In `intersect` it doubled every pc's
+   versions. Now (`--no-ovf-exit` off) the arm exits in optimized code
+   that is not inlined and not the last compile. Its exit has no cell, so
+   when it does run the function is compiled again.
+2. *Falling into a loop header peeled the first iteration.* `step()`
+   never checked for headers, so the entry version ran on into the loop
+   at the entry's kinds (`bestT = 1e9` an int). Now (`--no-hdr-join`
+   off) falling into a header in optimized code jumps to its version.
+3. *Header slots whose back edges saw ints and numbers.* Versioned as
+   numbers (`--no-hdr-num` off). Counters stay ints: the baseline records
+   only ints for them.
+- Widened versions were unbounded: each miss joins with the *closest*
+  version, so different misses fill the product lattice. `vcap` counts
+  only specializations. `--opt-join` (join with every version at the pc,
+  off headers) is now the default: linalg_fft's maxv 60 → 18.
+- A per-compile step budget (`--step-budget=6`: 6 steps per code word
+  + 256, inlined steps included): past it no inlining, and new versions
+  are generic. It changes none of the four programs and bounds outliers.
+
+| | code KB before → after | compile ms |
+|---|---|---|
+| raytrace | 790 → 717 | 404 → 324 |
+| nbody | 1000 → 789 | 754 → 646 |
+| deltablue | 749 → 435 | 616 → 244 |
+| richards | 437 → 426 | 153 → 120 |
+
+Steady state is unchanged within noise, nbody about 16 → 13 ms.
+linalg_fft completes: 4.35 MB, 2.9 s compile; with the budget off it is
+6.4 MB and 5.5 s. Its `main` still compiles 4 times, the last exit-free
+compile at 1.8 MB. The budget bounds steps, but most of that code is
+made before the budget is reached.
+
+**RSS is not code** (the architect, `RT_STATS=1`). Code is about 0.3 MB
+of raytrace's 47–78 MB. The rest is garbage promoted from compiles: old
+space 55 MB, no major collection, 1–4 MB live after one. The compiler
+allocates 235 MB against eager's 123 MB. The RSS criterion measures
+compile allocation and the GC's timing.

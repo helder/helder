@@ -46,6 +46,7 @@ class Main {
 			else if (a == "--no-osr-kinds") Jit.osrKinds = false;
 			else if (a == "--no-ref-word") Jit.refWord = false;
 			else if (a == "--opt-join") Jit.optJoin = true;
+			else if (a == "--no-opt-join") Jit.optJoin = false;
 			else if (a == "--no-num-merge") Jit.numMerge = false;
 			else if (a == "--base-generic") Jit.baseGeneric = true;
 			else if (a == "--no-base-generic") Jit.baseGeneric = false;
@@ -56,6 +57,11 @@ class Main {
 			else if (a == "--no-frame-home") Jit.frameHome = false;
 			else if (a == "--no-fast-int") Jit.fastInt = false;
 			else if (a == "--fast-int") Jit.fastInt = true;
+			else if (a == "--join-all") Jit.joinAll = true;
+			else if (StringTools.startsWith(a, "--step-budget=")) Jit.stepBudget = Std.parseInt(a.substr(14));
+			else if (a == "--no-hdr-join") Jit.hdrJoin = false;
+			else if (a == "--no-hdr-num") Jit.hdrNum = false;
+			else if (a == "--no-ovf-exit") Jit.ovfExit = false;
 			else if (a == "--outcome-counts") Jit.outcomeCounts = true;
 			else if (a == "--no-outcome-counts") Jit.outcomeCounts = false;
 			else if (StringTools.startsWith(a, "--cold-ratio=")) Jit.coldRatio = Std.parseInt(a.substr(13));
@@ -116,8 +122,11 @@ class Main {
 		}
 		Lib.symbols();
 		Rt.init(base);
+		// (built-ins' properties: not enumerable)
+		Obj.hideAll = true;
 		Obj.init();
 		Lib.init();
+		Obj.hideAll = false;
 		Jit.initAlloc();
 		var src = sys.io.File.getContent(file);
 		var t0 = haxe.Timer.stamp();
@@ -169,6 +178,7 @@ class Main {
 				layoutTests: Jit.layoutTests,
 				numMerges: Jit.numMerges,
 				coldArms: Jit.coldArms,
+				overSteps: Jit.overSteps,
 				baseRecompiles: Jit.baseRecompiles,
 				baseResumes: Jit.baseResumes,
 				phases: [for (x in Jit.phase) Math.round(x * 10000) / 10],
