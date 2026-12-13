@@ -175,6 +175,7 @@ class Jit {
 	public static var newFacts = false;
 	public static var stackScan = false;
 	public static var stringProofs = true;
+	public static var skipNormal = true;
 	public static var allocs = 0;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
@@ -1316,36 +1317,40 @@ class Jit {
 			for (s in 0...kind.length) kind[s] = K.DEAD;
 			cur = normal;
 		}
-		var args = argsSlot < 0 ? -1 : helper("jit2_args", [fp, argc], [I64, I32], I64, true);
-		var undef = i64(UNDEF);
-		// (every parameter passed: plain loads; fewer, cold)
-		var params:Array<Int> = null;
-		if (fn.code.argCount > 0) {
-			var full = block(), part = block(true), join = block();
-			br(cmp(CGe, argc, i32(fn.code.argCount)), full, part);
-			cur = full;
-			var l1 = [for (s in 0...fn.code.argCount) load(fp, (2 + s) * 8, Opt.MFrame)];
-			jmp(join);
-			cur = part;
-			var l2 = [for (s in 0...fn.code.argCount) select(I64, cmp(CGt, argc, i32(s)), load(fp, (2 + s) * 8, Opt.MFrame), undef)];
-			jmp(join);
-			cur = join;
-			params = [for (s in 0...fn.code.argCount) phi(I64, [l1[s], l2[s]])];
+		// (a region is entered only at its exit's state: the function's start
+		// unreachable, not compiled)
+		if (osr != null && region && skipNormal) ret(i64(UNDEF)) else {
+			var args = argsSlot < 0 ? -1 : helper("jit2_args", [fp, argc], [I64, I32], I64, true);
+			var undef = i64(UNDEF);
+			// (every parameter passed: plain loads; fewer, cold)
+			var params:Array<Int> = null;
+			if (fn.code.argCount > 0) {
+				var full = block(), part = block(true), join = block();
+				br(cmp(CGe, argc, i32(fn.code.argCount)), full, part);
+				cur = full;
+				var l1 = [for (s in 0...fn.code.argCount) load(fp, (2 + s) * 8, Opt.MFrame)];
+				jmp(join);
+				cur = part;
+				var l2 = [for (s in 0...fn.code.argCount) select(I64, cmp(CGt, argc, i32(s)), load(fp, (2 + s) * 8, Opt.MFrame), undef)];
+				jmp(join);
+				cur = join;
+				params = [for (s in 0...fn.code.argCount) phi(I64, [l1[s], l2[s]])];
+			}
+			for (s in 0...nloc) {
+				if (s < fn.code.argCount)
+					set(s, K.WORD, params[s]);
+				else set(s, K.WORD, undef);
+				homed[s] = s < fn.code.argCount;
+			}
+			if (argsSlot >= 0) {
+				check(args);
+				set(argsSlot, K.REF, args);
+			}
+			if (ntSlot >= 0)
+				set(ntSlot, K.WORD, load(op2(Add, I64, fp, op2(Shl, I64, op1(ZExt, I64, argc), i64(3))), 16, Opt.MFrame));
+			forced = true;
+			goto(0);
 		}
-		for (s in 0...nloc) {
-			if (s < fn.code.argCount)
-				set(s, K.WORD, params[s]);
-			else set(s, K.WORD, undef);
-			homed[s] = s < fn.code.argCount;
-		}
-		if (argsSlot >= 0) {
-			check(args);
-			set(argsSlot, K.REF, args);
-		}
-		if (ntSlot >= 0)
-			set(ntSlot, K.WORD, load(op2(Add, I64, fp, op2(Shl, I64, op1(ZExt, I64, argc), i64(3))), 16, Opt.MFrame));
-		forced = true;
-		goto(0);
 		drain();
 		// (the margin: also what calls and inlined bodies write past the frame)
 		mf.vals[lim].imm = (frameWords + 64 + stackExtra) * 8;
@@ -2693,6 +2698,9 @@ class Jit {
 		store(out, 0, f, Opt.MFrame);
 		store(out, 8, thisV, Opt.MFrame);
 		j.inl = this;
+		// (this the new object, with what is known of it, as for an inlined method)
+		j.thisVal = thisV;
+		j.thisFact = facts.get(thisV);
 		var r = j.inlineBody(mf, cur, out, args);
 		facts.clear();
 		stackExtra = Std.int(Math.max(stackExtra, j.frameWords + j.stackExtra));
