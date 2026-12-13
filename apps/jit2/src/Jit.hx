@@ -917,7 +917,9 @@ class Jit {
 			len = be.len;
 		} else {
 		var tb0 = haxe.Timer.stamp();
-		mf = j.build();
+		// (E35, --graph2: Graph's MIR for an optimizing compile, where it can)
+		if (Graph.on && tiers && !j.baseline && !region) mf = Graph.build(j);
+		if (mf == null) mf = j.build();
 		// (E34: hand-built MIR in place of this compile's, for the ceiling)
 		if (ideal != null && ideal == f.code.name && !j.baseline && j.osr == null && !region) {
 			var m = Ideal.build(j, ideal);

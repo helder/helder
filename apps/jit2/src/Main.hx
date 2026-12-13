@@ -102,6 +102,7 @@ class Main {
 				// split as BBV does, E32)
 				Jit.inlExits = true;
 			}
+			else if (a == "--graph2") Graph.on = true;
 			else if (a == "--no-inl-exits") Jit.inlExits = false;
 			else if (a == "--no-guard-pass") Jit.guardPass = false;
 			else if (a == "--no-guard-hoist") Guards.on = false;
@@ -243,6 +244,7 @@ class Main {
 				numMerges: Jit.numMerges,
 				capNums: Jit.capNums,
 				idealCompiles: Jit.idealCompiles,
+				graph2: Graph.on ? Graph.summary() : null,
 				coldExits: Jit.coldExits,
 				exits: Jit.Exit.all.length,
 				exitIns: Jit.exitIns,

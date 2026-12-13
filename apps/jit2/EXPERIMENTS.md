@@ -3030,3 +3030,58 @@ representation and field reps: matmul at V8, nbody ~57%. Raw double fields
 (GC by layout) and canonicalizing NaN only where payloads enter would pass
 V8 on nbody: both are user decisions, not implemented.
 
+
+## E35: Graph.hx, a feedback-driven SSA optimizer (`--graph2`, worker C)
+
+### C1: phase 1, loops and numbers, elements, fields, calls
+
+Graph.hx compiles a function's optimizing compiles in two passes:
+
+1. Abstract interpretation over the bytecode, repeated until the loop
+   header kinds stop changing.
+2. One emit into hxmc MIR, with one value and one kind per slot.
+
+Guards come from Base's outcome cells, header cells and ICs. Exits use
+per-exit stubs and tails shared per locals state; the baseline resumes at
+the exiting pc. It returns null on anything it does not handle, and the
+walker compiles instead. Hook: two lines in `Jit.compile` next to the
+JIT2_IDEAL hook; `--graph2` in Main.hx. Design and full numbers:
+notes/GRAPH-E35.md.
+
+| G + `--graph2` vs G vs ideal js (E34) | graph2 | G | ideal js |
+|---|---|---|---|
+| multiply steady Ir per call (mmw) | 12.02M | 14.08M | 11.87M |
+| advance steady Ir per call (dnbw) | 2924 | 4158 | 3176 |
+| multiply MIR / bytes (steady compile) | 564 / 2080 | 1075 / 3824 | 200 / 816 |
+| advance MIR / bytes (OSR 26) | 1334 / 5360 | 2617 / 9920 | 502 / 2160 |
+| compile ms, each | 0-3 | 0-4 | 0 |
+
+Against the go criteria:
+
+- steady Ir: passes (+1.3% and -8% against ideal).
+- compile time: passes (≤3 ms).
+- outputs: equal to node on the ceilw kernels and on perf-out/w/*_hoist.js.
+- MIR and bytes: fail (multiply 2.8x / 2.5x against ≤1.5x; advance
+  2.7x / 2.5x against ≤2x). About half of each compile is exit tails and
+  the second (normal) entry.
+
+Two changes made most of the Ir difference:
+
+- A refinement whose cell saw only doubles tests the double range alone,
+  and the test's subtraction is the decode (multiply -19%).
+- A header slot that the entry brings as a word, and that no baseline back
+  edge recorded, is made what the loop's own back edges bring, checked once
+  in the preheader (advance -3%).
+
+Fallback over apps/jit2/test: 260 built, 199 returned null (43%; polymorphic
+reads, numbers mixed with others, element misses, generic length, and ops
+not yet handled).
+
+Tests:
+
+- New: `test/graph2loops.js`, `graph2elems.js`, `graph2fields.js`. They
+  cover loops, OSR entry, int overflow to double, holes and out-of-bounds,
+  layouts and kinds that change mid-loop, a replaced builtin, and exits at
+  each supported op kind.
+- New lanes `g2` and `gcg2` (RT_MINOR_KB=16, `--deopt-limit=1`).
+- All lanes pass.

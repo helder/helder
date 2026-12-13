@@ -1,0 +1,1478 @@
+import Jit.K;
+import Jit.Exit;
+import Rt.*;
+import Rt.W;
+import haxe.ds.Vector;
+import helder.js.eval.Op as B;
+import hxmc.I64;
+import hxmc.Mir;
+import hxmc.Opt;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+
+// Graph (E35, --graph2): the optimizing tier's MIR for one function in two
+// passes over its bytecode blocks, in place of the walker's versions where it
+// can (null otherwise, and Jit.build compiles it as before).
+//
+// Pass 1, the abstract interpretation: the emitter run dry, into a MIR
+// function thrown away, over the bytecode blocks in pc order (every forward
+// edge before its target; back edges only into loop headers). Its domain is
+// a kind per frame slot (K: INT, NUM, BOOL, WORD, REF; feedback from the
+// outcome cells chooses them where a WORD is used as a number) and, per loop
+// header, which slots the loop changes. A block's entry kinds are the join of
+// its arrivals; a header's are its entry's, sharpened by the header cell (the
+// kinds the baseline's back edges saw) and widened by what the back edges
+// bring, to a fixpoint (a few rounds). Header phis start on every live slot;
+// a phi every back edge feeds itself is dropped and the round run again.
+//
+// Pass 2, the emit: the same walk, once, with the entry kinds known, so that
+// every edge converts its values to its target's kinds before it jumps: one
+// MIR block (and its guards' blocks) per bytecode block, phis only where the
+// values differ, a dedicated preheader per loop (where loop-invariant checks
+// are made once: the number checks of the header cell, array proofs of the
+// locals the loop reads as arrays), guards to exit tails shared per frame
+// state (the boxed live slots stored home, jit2_exit with the Exit's index,
+// the baseline resumed at that pc: --base-any-pc).
+//
+// Values: one MIR value per slot, its kind's representation (Jit.K); facts
+// per value: a shape or layout word (Jit.facts, killed by calls and
+// transitions), and "below 2^31 - 1" (lt) for ints a compare bounded.
+// An op with no feedback (an empty outcome cell or cache) is an exit, an op
+// outside the subset or a feedback mix not handled is a bail: null.
+@:access(Jit)
+@:access(Jit.K)
+@:hxmc.unsafe(gc)
+class Graph {
+	public static var on = false;
+	public static var built = 0;
+	public static var bails = 0;
+	public static var exits = 0;
+	public static var reasons:Map<String, Int> = new Map();
+	static var trace = Sys.getEnv("JIT2_GRAPH_TRACE") != null;
+	static var only = Sys.getEnv("JIT2_GRAPH_ONLY");
+
+	public static function build(j:Jit):MFunc {
+		if (j.fn.top) return fail("top level");
+		if (only != null && only != j.fn.code.name) return fail("JIT2_GRAPH_ONLY");
+		var g = new Graph(j);
+		var mf:MFunc = null;
+		var extra0 = j.stackExtra, calls0 = j.calls, trans0 = j.transitions, this0 = j.thisLive;
+		var msg = try {
+			mf = g.run();
+			null;
+		} catch (x:Dynamic) Std.string(x);
+		if (msg != null) {
+			// (the walker's state as it was: it compiles from here)
+			j.sp = 0;
+			j.pc = 0;
+			j.icOrd = 0;
+			j.facts = new Map();
+			j.fnFacts = new Map();
+			j.stackExtra = extra0;
+			j.calls = calls0;
+			j.transitions = trans0;
+			j.thisLive = this0;
+			j.mf = null;
+			if (Jit.rethrow && !StringTools.startsWith(msg, "graph2: ")) throw msg;
+			return fail(msg);
+		}
+		built++;
+		if (trace) Sys.stderr().writeString('graph2 built ${j.fn.code.name}${j.osr != null ? " osr " + j.osr.pc : ""}: ${mf.vals.length} MIR\n');
+		return mf;
+	}
+
+	static function fail(msg:String):MFunc {
+		bails++;
+		if (StringTools.startsWith(msg, "graph2: ")) msg = msg.substr(8);
+		reasons.set(msg, (reasons.exists(msg) ? reasons.get(msg) : 0) + 1);
+		if (trace) Sys.stderr().writeString('graph2 bail: $msg\n');
+		return null;
+	}
+
+	public static function summary():String {
+		var rs = [for (k => v in reasons) '$k: $v'];
+		rs.sort(Reflect.compare);
+		return 'graph2 built $built bails $bails exits $exits' + (rs.length > 0 ? ' (' + rs.join("; ") + ')' : '');
+	}
+
+	var j:Jit;
+	var fn:Jit.Fn;
+	var code:Vector<Int>;
+	var nloc:Int;
+	// bytecode blocks: by start pc, in pc order; the block of each pc
+	var starts:Array<Int> = [];
+	var blockEnd:Map<Int, Int> = new Map(); // (start -> pc past its last op)
+	var loopEnd:Map<Int, Int> = new Map(); // (header -> its last back edge's pc)
+	// pass state
+	var dry = true;
+	var arrivals:Map<Int, Array<Arrival>> = new Map(); // (by target: start pc; a header's are its preheader's)
+	var entryOf:Map<Int, MBlock> = new Map();
+	var entryKinds:Map<Int, Array<Int>> = new Map(); // (pass 1's join at each block, preheaders under -1 - pc)
+	// headers: their phis (slot -> phi id, -1 none), the values the header has,
+	// what was learned of their kinds and phis
+	var hdrBlock:Map<Int, MBlock> = new Map();
+	var hdrKinds:Map<Int, Array<Int>> = new Map();
+	var hdrVals:Map<Int, Array<Int>> = new Map();
+	var hdrPhis:Map<Int, Array<Int>> = new Map();
+	var widen:Map<Int, Array<Int>> = new Map();
+	// (pass 1: the kinds the back edges brought, joined over rounds: a header
+	// slot the entry brings as a word and no back edge of the baseline saw
+	// is made what the loop's own back edges bring, checked once on the way in)
+	var sharp:Map<Int, Array<Int>> = new Map();
+	var noPhi:Map<Int, Array<Bool>> = new Map();
+	var kills:Map<Int, Bool> = new Map(); // (loops with a call or a transition: no facts across their back edges)
+	var killsSeen:Map<Int, Bool> = new Map();
+	var nontriv:Map<Int, Array<Bool>> = new Map(); // (pass 1: header phis a back edge fed with another value)
+	var changed = false;
+	// the op: its pc, its state on entry (exits leave from there)
+	var pc = 0;
+	var snapKinds:Array<Int>;
+	var snapVals:Array<Int>;
+	var snapSp = 0;
+	var lt:Map<Int, Bool> = new Map();
+	// exit tails, by frame state; their exits, by what they record
+	var tails:Map<String, Tail> = new Map();
+	var tailList:Array<Tail> = [];
+	var lim = -1;
+
+	function new(j:Jit) {
+		this.j = j;
+		fn = j.fn;
+		code = j.code;
+		nloc = j.nloc;
+	}
+
+	static inline function bail(why:String):Dynamic throw "graph2: " + why;
+
+	function run():MFunc {
+		j.prepare();
+		blocks();
+		var osr = j.osr;
+		if (osr != null && (!j.headers[osr.pc] || osr.generic)) bail("osr not at a header");
+		// pass 1 to a fixpoint
+		var round = 0;
+		do {
+			changed = false;
+			emit(true);
+			if (++round > 8) bail("no fixpoint");
+		} while (changed);
+		// pass 2
+		var mf = emit(false);
+		return mf;
+	}
+
+	// ---- the bytecode's blocks and loops
+	function blocks() {
+		var lead = new Map<Int, Bool>(), p = 0;
+		lead.set(0, true);
+		while (p < code.length) {
+			var op = code[p], next = p + 1 + B.SIZE[op];
+			var ss = j.succs(p);
+			if (ss.length != 1 || ss[0] != next) {
+				for (t in ss) lead.set(t, true);
+				if (next < code.length) lead.set(next, true);
+			}
+			for (t in ss) if (t <= p && (!loopEnd.exists(t) || loopEnd.get(t) < p)) loopEnd.set(t, p);
+			p = next;
+		}
+		starts = [for (s in lead.keys()) if (s < code.length) s];
+		starts.sort((a, b) -> a - b);
+		for (i in 0...starts.length) blockEnd.set(starts[i], i + 1 < starts.length ? starts[i + 1] : code.length);
+		// (a loop is entered at its header only: else not one this compiles)
+		for (h => e in loopEnd) {
+			var q = 0;
+			while (q < code.length) {
+				for (t in j.succs(q)) if (t > h && t <= e && (q < h || q > e)) bail("a loop entered past its header");
+				q += 1 + B.SIZE[code[q]];
+			}
+		}
+	}
+
+	function loopsAt(at:Int):Array<Int> return [for (h => e in loopEnd) if (at >= h && at <= e) h];
+
+	// ---- one pass
+	function emit(dryRun:Bool):MFunc {
+		dry = dryRun;
+		arrivals = new Map();
+		entryOf = new Map();
+		hdrBlock = new Map();
+		hdrVals = new Map();
+		hdrPhis = new Map();
+		killsSeen = new Map();
+		nontriv = new Map();
+		tails = new Map();
+		tailList = [];
+		lt = new Map();
+		var mf = j.mf = new MFunc("g2_" + fn.id + "_" + fn.code.name);
+		j.facts = new Map();
+		j.fnFacts = new Map();
+		j.stackExtra = 0;
+		mf.params = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
+		mf.ret = I64;
+		mf.entry = j.cur = j.block();
+		var p0 = j.ins(Param, I64);
+		p0.imm = 0;
+		j.fp = p0.id;
+		var p1 = j.ins(Param, I32);
+		p1.imm = 1;
+		j.argc = p1.id;
+		// (frames past the limit: RangeError)
+		var over = j.block(true), ok = j.block();
+		lim = j.i64((j.frameWords + 64) * 8);
+		j.br(j.cmp(CUGt, j.op2(Add, I64, j.fp, lim), j.rtVar("stack_limit")), over, ok);
+		j.cur = over;
+		j.helper("jit2_stack_overflow", [], [], I64, false);
+		j.ret(j.i64(HOLE));
+		j.cur = ok;
+		var osr = j.osr;
+		pc = -1;
+		if (osr != null) {
+			// (argc -1: the exit's state, boxed in the slots' homes)
+			var resume = j.block(), normal = j.block();
+			j.br(j.cmp(CLt, j.argc, j.i32(0)), resume, normal);
+			j.cur = resume;
+			var ks = osr.kinds;
+			clearState();
+			for (s in 0...ks.length) {
+				var k = ks[s];
+				if (k == K.DEAD) continue;
+				if (k >= K.MARK) bail("marks");
+				var w = j.load(j.fp, (2 + s) * 8, Opt.MFrame);
+				j.set(s, k == K.IDX ? K.INT : k, j.unbox(k, w));
+				j.homed[s] = k == K.WORD || k == K.REF;
+			}
+			j.sp = ks.length - nloc;
+			goto(osr.pc);
+			j.cur = normal;
+		}
+		genCheck();
+		// (every parameter passed: plain loads; fewer, cold)
+		clearState();
+		var undef = j.i64(UNDEF);
+		var params:Array<Int> = null;
+		if (j.argsSlot >= 0 || j.ntSlot >= 0) bail("arguments object or new.target");
+		if (fn.code.argCount > 0) {
+			var full = j.block(), part = j.block(true), join = j.block();
+			j.br(j.cmp(CGe, j.argc, j.i32(fn.code.argCount)), full, part);
+			j.cur = full;
+			var l1 = [for (s in 0...fn.code.argCount) j.load(j.fp, (2 + s) * 8, Opt.MFrame)];
+			j.jmp(join);
+			j.cur = part;
+			var l2 = [for (s in 0...fn.code.argCount) j.select(I64, j.cmp(CGt, j.argc, j.i32(s)), j.load(j.fp, (2 + s) * 8, Opt.MFrame), undef)];
+			j.jmp(join);
+			j.cur = join;
+			params = [for (s in 0...fn.code.argCount) j.phi(I64, [l1[s], l2[s]])];
+		}
+		for (s in 0...nloc) {
+			j.set(s, K.WORD, s < fn.code.argCount ? params[s] : undef);
+			j.homed[s] = false;
+		}
+		j.sp = 0;
+		goto(0);
+		// the blocks, in pc order
+		for (s in starts) block(s);
+		fillTails();
+		if (!dry) thread(mf);
+		mf.vals[lim].imm = (j.frameWords + 64 + j.stackExtra) * 8;
+		if (!dry) {
+			for (b in mf.blocks) if (b.ins.length > 0 && b.ins[0].op == Phi) for (i in b.ins) if (i.op == Phi && i.args.length != b.preds.length) bail("phi arity");
+		}
+		// (what pass 1 found about loops' kills and phis: the next round's)
+		if (dry) {
+			for (h => hp in hdrPhis) {
+				var nt = nontriv.get(h), np = noPhi.get(h);
+				for (s in 0...hp.length) if (hp[s] >= 0 && (nt == null || !nt[s])) {
+					np[s] = true;
+					changed = true;
+				}
+			}
+			for (h in loopEnd.keys()) {
+				var k = killsSeen.exists(h);
+				if (!kills.exists(h) || kills.get(h) != k) {
+					kills.set(h, k);
+					changed = true;
+				}
+			}
+		}
+		return mf;
+	}
+
+	function clearState() {
+		for (s in 0...j.kind.length) {
+			j.kind[s] = K.DEAD;
+			j.val[s] = -1;
+			j.homed[s] = false;
+			j.idx[s] = false;
+		}
+		j.sp = 0;
+	}
+
+	// (code a newer compilation replaced, reached through a function object
+	// that still holds it: on to the newer; Jit.build's)
+	function genCheck() {
+		if (!Jit.lazyVers) return;
+		if (fn.genRoot < 0) fn.genRoot = root(W.of(HOLE));
+		var stale = j.block(true), fresh = j.block();
+		j.br(j.cmp(CNe, j.load(j.rtRoot(fn.genRoot), 0, Opt.MCallOnly), j.i64(fn.gen)), stale, fresh);
+		j.cur = stale;
+		j.ret(j.helper("jit2_redirect", [j.fp, j.argc], [I64, I32], I64, false));
+		j.cur = fresh;
+	}
+
+	// ---- control flow
+	function save():State
+		return {kind: j.kind.copy(), val: j.val.copy(), sp: j.sp, facts: j.facts.copy(), lt: lt.copy()};
+
+	function restore(st:State) {
+		j.kind = st.kind.copy();
+		j.val = st.val.copy();
+		for (s in 0...j.homed.length) {
+			j.homed[s] = false;
+			j.idx[s] = false;
+		}
+		j.sp = st.sp;
+		j.facts = st.facts.copy();
+		lt = st.lt.copy();
+	}
+
+	// (the slots live at pc t: dead locals dropped)
+	function liveN():Int return nloc + j.sp;
+
+	inline function liveAt(t:Int, s:Int):Bool return s >= nloc || j.live[t][s];
+
+	// the state on to pc t; ends the block
+	function goto(t:Int, ?from:Int) {
+		if (j.headers[t] && (from == null ? pc : from) >= t) return backEdge(t);
+		var key = j.headers[t] ? -1 - t : t;
+		var n = liveN();
+		// (the target's kinds, known in pass 2: each value converted to its slot's)
+		var want = dry ? null : entryKinds.get(key);
+		if (!dry && want == null) bail("an edge pass 1 did not see");
+		if (!dry && want.length != n) bail("stack depth at a join");
+		var ks = [], vs = [];
+		for (s in 0...n) {
+			if (!liveAt(t, s) || j.kind[s] == K.DEAD) {
+				if (liveAt(t, s)) bail("a live slot without a value");
+				ks.push(K.DEAD);
+				vs.push(-1);
+				continue;
+			}
+			if (j.kind[s] >= K.MARK) bail("marks");
+			if (dry) {
+				ks.push(j.kind[s]);
+				vs.push(j.val[s]);
+			} else {
+				ks.push(want[s]);
+				vs.push(convert(s, want[s]));
+			}
+		}
+		var to = entryOf.get(key);
+		if (to == null) entryOf.set(key, to = j.block());
+		var list = arrivals.get(key);
+		if (list == null) arrivals.set(key, list = []);
+		list.push({from: j.cur, kinds: ks, vals: vs, facts: j.facts.copy(), lt: lt.copy()});
+		j.jmp(to);
+	}
+
+	// the value of slot s as kind k, which it fits (a join's)
+	function convert(s:Int, k:Int):Int {
+		var have = j.kind[s];
+		if (have == k || (have == K.REF && k == K.WORD)) return j.val[s];
+		if (k == K.NUM && have == K.INT) return j.op1(I2F, F64, j.val[s]);
+		if (k == K.WORD) return j.box(have, j.val[s]);
+		return bail('no conversion $have to $k');
+	}
+
+	// (a header's back edge: values converted to the header's kinds, a WORD by
+	// a check to an INT or NUM the header cell has, the phis fed)
+	function backEdge(h:Int) {
+		var hk = hdrKinds.get(h), hv = hdrVals.get(h), hp = hdrPhis.get(h);
+		if (hk == null) bail("a back edge before its header");
+		var n = liveN();
+		if (n != hk.length) bail("stack depth at a loop header");
+		var w = widen.get(h), np = noPhi.get(h);
+		var nt = nontriv.get(h);
+		if (nt == null) nontriv.set(h, nt = [for (_ in 0...n) false]);
+		var vs = [];
+		snap();
+		for (s in 0...n) {
+			if (hk[s] == K.DEAD) {
+				vs.push(-1);
+				continue;
+			}
+			var k = j.kind[s], want = hk[s];
+			if (k == K.DEAD) bail("a live slot without a value at a back edge");
+			if (dry) {
+				var sh = sharp.get(h);
+				if (sh == null) sharp.set(h, sh = [for (_ in 0...n) K.DEAD]);
+				var nk = sh[s] == K.DEAD ? k : K.join(sh[s], k);
+				if (nk == K.REF || nk < 0) nk = K.WORD;
+				if (nk != sh[s]) {
+					sh[s] = nk;
+					// (another round where the header could be sharpened by it)
+					if (want == K.WORD && s < nloc && (nk == K.INT || nk == K.NUM)) changed = true;
+				}
+			}
+			var v:Int;
+			if (k == want || k == K.REF && want == K.WORD) v = j.val[s];
+			else if (want == K.NUM && k == K.INT) v = j.op1(I2F, F64, j.val[s]);
+			else if (want == K.WORD) v = j.box(k, j.val[s]);
+			else if ((k == K.WORD || k == K.REF) && (want == K.INT || want == K.NUM)) {
+				numberCheck(s, want, h);
+				v = j.val[s];
+			} else {
+				// (pass 1: the header widened for the next round)
+				if (!dry) bail("a back edge misfit in pass 2");
+				var nk = K.join(want, k);
+				if (nk < 0) bail("marks at a header");
+				if (w[s] != nk) {
+					w[s] = nk;
+					changed = true;
+				}
+				v = -1;
+			}
+			vs.push(v);
+		}
+		var from = j.cur;
+		j.jmp(hdrBlock.get(h));
+		for (s in 0...n) {
+			if (hk[s] == K.DEAD) continue;
+			if (hp[s] >= 0) {
+				if (vs[s] >= 0) j.mf.vals[hp[s]].addArg(vs[s]);
+				else j.mf.vals[hp[s]].addArg(hv[s]);
+				if (vs[s] != hp[s]) nt[s] = true;
+			} else if (vs[s] != hv[s]) {
+				if (!dry) bail("a loop-invariant slot changed in pass 2");
+				// (not invariant: a phi next round)
+				if (np[s]) {
+					np[s] = false;
+					changed = true;
+				}
+			}
+		}
+	}
+
+	// slot s (a WORD) checked to be kind k (INT: an int word; NUM: either
+	// number encoding), and made that kind; else an exit at pc `at` (a loop
+	// header's, for a header's checks)
+	function numberCheck(s:Int, k:Int, at:Int):Bool {
+		var w = j.val[s], ok = j.block();
+		// (what the word was, recorded in the header cell: the next compile's kind)
+		var c = s < nloc ? j.headerCell(at, s) : null;
+		var t = c == null ? exitTail(at, -1, 0, -1) : exitTail(at, c, 0, s);
+		guard(j.cmp(CUGe, w, j.i64(k == K.INT ? INT_TAG : DBL_OFF)), ok, t, at);
+		j.cur = ok;
+		if (k == K.INT) j.set(s, K.INT, j.op1(Trunc, I32, w));
+		else j.set(s, K.NUM, decode(w));
+		return true;
+	}
+
+	// (a number word, either encoding, as a double)
+	function decode(w:Int):Int
+		return j.op1(BitsToF, F64, j.select(I64, j.cmp(CUGe, w, j.i64(INT_TAG)), j.op1(FToBits, I64, j.op1(I2F, F64, j.op1(Trunc, I32, w))), j.op2(Sub, I64, w, j.i64(DBL_OFF))));
+
+	// a bytecode block: its arrivals joined, its ops
+	function block(start:Int) {
+		var isHdr = j.headers[start];
+		var key = isHdr ? -1 - start : start;
+		var list = arrivals.get(key);
+		if (list == null) return; // (unreachable)
+		j.cur = entryOf.get(key);
+		join(key, start, list);
+		pc = start;
+		if (isHdr) header(start);
+		var end = blockEnd.get(start);
+		while (true) {
+			if (!step()) return;
+			if (pc >= end) {
+				goto(pc, pc - 1);
+				return;
+			}
+		}
+	}
+
+	// the state at a block's start, from its arrivals: a phi where they differ
+	function join(key:Int, at:Int, list:Array<Arrival>) {
+		var n = list[0].kinds.length;
+		for (a in list) if (a.kinds.length != n) bail("stack depth at a join");
+		clearState();
+		j.sp = n - nloc;
+		if (j.sp < 0) bail("a join below the locals");
+		var ks = [];
+		for (s in 0...n) {
+			var k = list[0].kinds[s];
+			for (a in list) {
+				k = K.join(k, a.kinds[s]);
+				if (k < 0) bail("marks at a join");
+			}
+			ks.push(k);
+		}
+		if (dry) entryKinds.set(key, ks);
+		else {
+			var want = entryKinds.get(key);
+			for (s in 0...n) if (want[s] != ks[s]) bail("a join's kinds changed in pass 2");
+		}
+		// (preds of the entry block in the arrivals' order)
+		var b = j.cur;
+		if (b.preds.length != list.length) bail("preds");
+		for (i in 0...list.length) if (b.preds[i] != list[i].from) bail("pred order");
+		var phis = [];
+		for (s in 0...n) {
+			if (ks[s] == K.DEAD) continue;
+			var v0 = list[0].vals[s], same = true;
+			for (a in list) if (a.vals[s] != v0 || a.kinds[s] != ks[s]) same = false;
+			if (same) j.set(s, ks[s], v0) else phis.push(s);
+		}
+		for (s in phis) {
+			// (pass 1: kinds differing; the phi's arguments any value, its type the join's)
+			j.set(s, ks[s], j.phi(K.ty(ks[s]), [for (a in list) a.vals[s] < 0 ? list[0].vals[s] : a.vals[s]]));
+		}
+		// facts: what every arrival knows of the value (of each of its phi's arguments)
+		var facts = new Map<Int, I64>(), lts = new Map<Int, Bool>();
+		for (s in 0...n) {
+			if (ks[s] == K.DEAD) continue;
+			var f:Null<I64> = null, l = true;
+			for (i in 0...list.length) {
+				var a = list[i], v = a.vals[s];
+				var af = a.facts.get(v);
+				if (i == 0) f = af else if (af == null || f == null || af != f) f = null;
+				if (!a.lt.exists(v)) l = false;
+			}
+			if (f != null) facts.set(j.val[s], f);
+			if (l && ks[s] == K.INT) lts.set(j.val[s], true);
+		}
+		j.facts = facts;
+		lt = lts;
+	}
+
+	// a loop header: its entry (the preheader, the block joined so far) made the
+	// header's kinds, its loop-invariant proofs made, then the header with a phi
+	// for each slot the loop changes
+	function header(h:Int) {
+		var n = liveN();
+		var w = widen.get(h);
+		if (w == null) {
+			widen.set(h, w = [for (_ in 0...n) K.DEAD]);
+			noPhi.set(h, [for (_ in 0...n) false]);
+		}
+		if (w.length != n) bail("stack depth at a loop header");
+		var np = noPhi.get(h);
+		var hk = [];
+		for (s in 0...n) {
+			var k = j.kind[s];
+			if (k == K.DEAD) {
+				hk.push(K.DEAD);
+				continue;
+			}
+			// (the header cell: what the baseline's back edges saw)
+			var c = s < nloc ? fn.headerCells.get(h * 1024 + s) : null;
+			var bits = c == null ? 0 : (Mem.getI64(rootAddr(c), 0) & (7 : I64)).toInt();
+			var ck = bits == 1 ? K.INT : bits == 2 || bits == 3 ? K.NUM : -1;
+			if ((k == K.WORD || k == K.REF) && ck >= 0 && !fn.noSpec.exists(h)) k = ck;
+			else if ((k == K.WORD || k == K.REF) && bits == 0 && s < nloc && !fn.noSpec.exists(h) && sharp.exists(h)) {
+				var sk = sharp.get(h)[s];
+				if (sk == K.INT || sk == K.NUM) k = sk;
+			}
+			else if (k == K.INT && ck == K.NUM) k = K.NUM;
+			if (w[s] != K.DEAD) k = K.join(k, w[s]);
+			if (k == K.REF) k = K.WORD;
+			hk.push(k);
+		}
+		if (trace && !dry) Sys.stderr().writeString('header $h: in ${j.kind.slice(0, n)} widen $w hk $hk\n');
+		// (the preheader: the entry's values made the header's kinds, checked)
+		var kill = !kills.exists(h) || kills.get(h);
+		pc = h;
+		snap();
+		for (s in 0...n) {
+			if (hk[s] == K.DEAD) continue;
+			var k = j.kind[s];
+			if (k == hk[s] || k == K.REF && hk[s] == K.WORD) continue;
+			if ((k == K.WORD || k == K.REF) && (hk[s] == K.INT || hk[s] == K.NUM)) numberCheck(s, hk[s], h);
+			else j.set(s, hk[s], convert(s, hk[s]));
+		}
+		// (array proofs: the locals the loop reads as arrays and never assigns,
+		// tested once here where nothing in the loop can change them)
+		if (!kill && !fn.noProof.exists(h)) for (a in j.arrLoops) if (a.head == h) for (l in a.inv) {
+			if (l >= n || hk[l] != K.WORD || !np[l] || j.facts.get(j.val[l]) == Obj.arrayRoot.word()) continue;
+			snap();
+			var t = exitTail(h, -1, 0, -1, false, 3);
+			var n0 = t.block.preds.length;
+			j.shapeTest(j.val[l], Obj.arrayRoot.word(), t.block);
+			tailEdges(t, n0);
+		}
+		var hb = j.block();
+		j.jmp(hb);
+		hdrBlock.set(h, hb);
+		j.cur = hb;
+		var hv = [], hp = [];
+		var facts = new Map<Int, I64>(), lts = new Map<Int, Bool>();
+		for (s in 0...n) {
+			if (hk[s] == K.DEAD) {
+				hv.push(-1);
+				hp.push(-1);
+				continue;
+			}
+			if (np[s]) {
+				hv.push(j.val[s]);
+				hp.push(-1);
+				var f = j.facts.get(j.val[s]);
+				if (f != null && !kill) facts.set(j.val[s], f);
+				if (lt.exists(j.val[s])) lts.set(j.val[s], true);
+			} else {
+				var p = j.phi(K.ty(hk[s]), [j.val[s]]);
+				hv.push(p);
+				hp.push(p);
+				j.set(s, hk[s], p);
+			}
+		}
+		j.facts = facts;
+		lt = lts;
+		hdrKinds.set(h, hk);
+		hdrVals.set(h, hv);
+		hdrPhis.set(h, hp);
+	}
+
+
+	// ---- exits
+	// the op's state on entry, where its exits leave from
+	function snap() {
+		snapKinds = j.kind.copy();
+		snapVals = j.val.copy();
+		snapSp = j.sp;
+	}
+
+	// the exit tail for the op's state at pc `at` (the snapshot's), and the
+	// exit recording (cell, bit, slot) that a guard about to branch to it takes.
+	// Two levels: the stack's slots stored by a tail per state, then on to the
+	// locals' tail, shared by every exit (at any pc) whose live locals hold the
+	// same values; it calls jit2_exit with the exit its arrival took
+	function exitTail(at:Int, cell:Int, bit:Int, slot:Int, generic = false, learned = 0):Tail {
+		var n = nloc + snapSp;
+		var lkey = new StringBuf(), skey = new StringBuf();
+		var ks = [];
+		for (s in 0...n) {
+			var live = liveAt(at, s) && snapKinds[s] != K.DEAD;
+			if (liveAt(at, s) && snapKinds[s] == K.DEAD) bail("an exit with a live slot without a value");
+			if (snapKinds[s] >= K.MARK) bail("marks");
+			ks.push(live ? K.WORD : K.DEAD);
+			(s < nloc ? lkey : skey).add(live ? "," + snapKinds[s] + ":" + snapVals[s] : ",-");
+		}
+		var lk = "L" + lkey.toString();
+		var l = tails.get(lk);
+		if (l == null) {
+			l = newTail(0, nloc, ks);
+			tails.set(lk, l);
+		}
+		// (the exit's own tail: its index, the stack's slots, then the locals')
+		var ek = at + ":" + cell + ":" + bit + ":" + slot + ":" + generic + ":" + learned + ":" + ks.join("");
+		var sk = "E" + lk + "|" + skey.toString() + "|" + ek;
+		var t = tails.get(sk);
+		if (t == null) {
+			t = newTail(nloc, n, ks);
+			t.next = l;
+			tails.set(sk, t);
+			var id = -1;
+			if (!dry) {
+				var e = new Exit(fn.id, at, ks, generic);
+				e.learned = learned;
+				e.gen = fn.gen;
+				if (cell >= 0) {
+					e.cell = cell;
+					e.bit = bit;
+					if (slot >= 0 && slot < ks.length && ks[slot] == K.WORD) e.slot = slot;
+					if (bit == 0 && e.slot < 0) e.cell = -1;
+				}
+				id = Exit.all.length;
+				Exit.all.push(e);
+			}
+			t.cur = id;
+		}
+		return t;
+	}
+
+	function newTail(from:Int, to:Int, ks:Array<Int>):Tail {
+		var t:Tail = {block: j.block(true), from: from, to: to, kinds: ks.copy(), vals: [for (s in 0...to) ks[s] == K.DEAD ? -1 : snapVals[s]],
+			vkinds: [for (s in 0...to) snapKinds[s]], idOf: new Map(), predId: [], predVal: [], next: null};
+		tailList.push(t);
+		return t;
+	}
+
+	// (a branch to a tail made since it had n0 preds: those edges take its current exit)
+	function tailEdges(t:Tail, n0:Int) {
+		for (i in n0...t.block.preds.length) {
+			t.predId.push(t.cur);
+			t.predVal.push(-1);
+		}
+	}
+
+	// to `ok` where c, else to the tail's current exit
+	function guard(c:Int, ok:MBlock, t:Tail, at:Int) {
+		var n0 = t.block.preds.length;
+		j.br(c, ok, t.block);
+		tailEdges(t, n0);
+	}
+
+	// an exit taken here, always: ends the block
+	function exitNow(cell:Int, bit:Int, slot:Int, generic = false) {
+		var t = exitTail(pc, cell, bit, slot, generic);
+		var n0 = t.block.preds.length;
+		j.jmp(t.block);
+		tailEdges(t, n0);
+	}
+
+	// the tails' code, the stacks' first (they feed the locals')
+	function fillTails() {
+		for (t in tailList) if (t.next != null) fillTail(t);
+		for (t in tailList) if (t.next == null) fillTail(t);
+	}
+
+	// a tail's code: its slots boxed home, then on to the locals' tail, or
+	// jit2_exit with the exit taken
+	function fillTail(t:Tail) {
+		var b = t.block;
+		if (b.preds.length != t.predId.length) bail("tail preds");
+		if (b.preds.length == 0) return;
+		j.cur = b;
+		var id:Int;
+		if (t.next != null) id = j.i32(t.cur);
+		else {
+			var uniform = true;
+			for (i in 0...t.predVal.length) if (j.mf.vals[t.predVal[i]].imm != j.mf.vals[t.predVal[0]].imm) uniform = false;
+			id = uniform ? j.i32(j.mf.vals[t.predVal[0]].imm) : j.phi(I32, t.predVal);
+		}
+		for (s in t.from...t.to) {
+			if (t.kinds[s] == K.DEAD) continue;
+			var k = t.vkinds[s];
+			j.store(j.fp, (2 + s) * 8, k == K.WORD || k == K.REF ? t.vals[s] : j.box(k, t.vals[s]), Opt.MFrame);
+		}
+		if (t.next != null) {
+			j.jmp(t.next.block);
+			t.next.predId.push(-1);
+			t.next.predVal.push(id);
+			return;
+		}
+		if (!dry) exits++;
+		j.store(j.rtVar("sp"), 0, j.op2(Add, I64, j.fp, j.i64(j.frameWords * 8)), Opt.MOther);
+		var fa = j.rtHelper("jit2_exit");
+		var r = j.ins(Call, I64);
+		r.a = fa;
+		r.args = Vector.fromArrayCopy([j.fp, id]);
+		r.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
+		j.ret(r.id);
+	}
+
+	// (pass 2's last step: a block that only jumps on, reached from one block,
+	// skipped: its pred goes straight to its target, in its place among the
+	// target's preds, so that phis keep their order)
+	function thread(mf:MFunc) {
+		var dead = new Map<Int, Bool>();
+		for (b in mf.blocks) {
+			if (b == mf.entry || b.ins.length != 1 || b.ins[0].op != Jmp || b.preds.length != 1) continue;
+			var p = b.preds[0], x = b.ins[0].targets[0];
+			if (x == b || p == b || x.preds.indexOf(p) >= 0) continue;
+			var term = p.term();
+			if (term == null) continue;
+			var ts = term.targets.copy();
+			for (i in 0...ts.length) if (ts[i] == b) ts[i] = x;
+			term.targets = ts;
+			p.succs[p.succs.indexOf(b)] = x;
+			x.preds[x.preds.indexOf(b)] = p;
+			b.preds = [];
+			b.succs = [];
+			dead.set(b.id, true);
+		}
+		if (dead.keys().hasNext()) {
+			mf.blocks = [for (b in mf.blocks) if (!dead.exists(b.id)) b];
+			for (i in 0...mf.blocks.length) mf.blocks[i].id = i;
+			mf.edited();
+		}
+	}
+
+	// ---- kills: a call or a transition in a loop
+	function killed() {
+		for (h in loopsAt(pc)) killsSeen.set(h, true);
+	}
+
+	// (a call that changes no shape and moves nothing, on a path that rejoins:
+	// the facts kept)
+	function pure<T>(f:Void->T):T {
+		var fs = j.facts.copy();
+		var r = f();
+		j.facts = fs;
+		return r;
+	}
+
+	// ---- refining: a WORD slot made the kind its outcome cell saw (a check, an
+	// exit otherwise); false where the code ends here (never reached: an exit)
+	function refine(s:Int):Bool {
+		var cell = j.outcomeCell(s);
+		var k = j.kind[s];
+		if (k != K.WORD) return true;
+		if (fn.noSpec.exists(pc)) bail("no speculation at a pc");
+		var m = (Mem.getI64(rootAddr(cell), 0) & (7 : I64)).toInt();
+		if (m == 0) {
+			exitNow(cell, 0, s);
+			return false;
+		}
+		var w = j.val[s], ok = j.block();
+		var t = exitTail(pc, cell, 0, s);
+		if (m == 4) {
+			guard(j.cmp(CULt, w, j.i64(DBL_OFF)), ok, t, pc);
+			j.cur = ok;
+			j.set(s, K.REF, w);
+			return true;
+		}
+		if ((m & 4) != 0) bail("numbers and others at a refinement");
+		if (m == 2) {
+			// (only doubles seen: the double encoding alone, [DBL_OFF, INT_TAG),
+			// decoded by the subtraction the test made; an int is an exit, which
+			// records it)
+			var d = j.op2(Sub, I64, w, j.i64(DBL_OFF));
+			guard(j.cmp(CULt, d, j.i64(INT_TAG - DBL_OFF)), ok, t, pc);
+			j.cur = ok;
+			j.set(s, K.NUM, j.op1(BitsToF, F64, d));
+			return true;
+		}
+		guard(j.cmp(CUGe, w, j.i64(m == 1 ? INT_TAG : DBL_OFF)), ok, t, pc);
+		j.cur = ok;
+		if (m == 1) j.set(s, K.INT, j.op1(Trunc, I32, w));
+		else j.set(s, K.NUM, decode(w));
+		return true;
+	}
+
+	inline function isNum(k:Int):Bool return k == K.INT || k == K.NUM;
+
+	function nums(a:Int, b:Int):Bool {
+		if (!refine(a)) return false;
+		if (!refine(b)) return false;
+		return true;
+	}
+
+	// (an op's pseudo-slot cell: set once the case it guards against happened)
+	function seen(slot:Int):{cell:Int, set:Bool} {
+		var c = j.outcomeCell(slot);
+		return {cell: c, set: Mem.getI64(rootAddr(c), 0) != (HOLE : I64)};
+	}
+
+	// a op b of slots a, b (numbers), both popped, the result pushed; false: ended
+	function binary(op:Int, a:Int, b:Int):Bool {
+		var ka = j.kind[a], kb = j.kind[b], va = j.val[a], vb = j.val[b];
+		if (!isNum(ka) || !isNum(kb)) {
+			if ((op == Jit.SEQ || op == Jit.SNE) && ka == K.BOOL && kb == K.BOOL) {
+				j.sp -= 2;
+				j.push(K.BOOL, j.cmp(op == Jit.SEQ ? CEq : CNe, va, vb));
+				return true;
+			}
+			return bail("an operand not a number (" + B.NAMES[code[pc]] + ")");
+		}
+		j.sp -= 2;
+		inline function fa():Int return j.toF(ka, va);
+		inline function fb():Int return j.toF(kb, vb);
+		if (ka == K.INT && kb == K.INT && op <= Jit.MUL) {
+			var o = seen(1023);
+			if (o.set) {
+				j.push(K.NUM, j.fop(op, fa(), fb()));
+				return true;
+			}
+			var cb = j.constOf(vb), t:Int, ok:Int;
+			if (op == Jit.MUL) {
+				var w = j.op2(Mul, I64, j.op1(SExt, I64, va), j.op1(SExt, I64, vb));
+				t = j.op1(Trunc, I32, w);
+				ok = j.cmp(CEq, j.op1(SExt, I64, t), w);
+				if (cb == null || cb <= 0) ok = j.op2(And, I32, ok, j.op2(Or, I32, j.cmp(CNe, t, j.i32(0)), j.cmp(CGe, j.op2(Or, I32, va, vb), j.i32(0))));
+			} else {
+				t = j.op2(op == Jit.ADD ? Add : Sub, I32, va, vb);
+				if (j.truncated(pc + 1 + B.SIZE[code[pc]])) {
+					j.push(K.INT, t);
+					return true;
+				}
+				if (op == Jit.ADD && cb != null && cb > 0 && cb <= 1 && lt.exists(va)) {
+					// (below 2^31 - 1 plus at most 1)
+					j.push(K.INT, t);
+					return true;
+				}
+				if (cb != null && cb != 0x80000000) {
+					var c = op == Jit.ADD ? cb : -cb;
+					ok = c > 0 ? j.cmp(CLe, va, j.i32(0x7FFFFFFF - c)) : j.cmp(CGe, va, j.i32(0x80000000 - c));
+				} else {
+					var x = op == Jit.ADD ? j.op2(And, I32, j.op2(Xor, I32, va, t), j.op2(Xor, I32, vb, t)) : j.op2(And, I32, j.op2(Xor, I32, va, vb), j.op2(Xor, I32, va, t));
+					ok = j.cmp(CGe, x, j.i32(0));
+				}
+			}
+			var okB = j.block();
+			guard(ok, okB, exitTail(pc, o.cell, 1, -1), pc);
+			j.cur = okB;
+			j.push(K.INT, t);
+			return true;
+		}
+		if (op <= Jit.DIV) {
+			j.push(K.NUM, j.fop(op, fa(), fb()));
+			return true;
+		}
+		if (op == Jit.MOD) {
+			if (ka == K.INT && kb == K.INT) {
+				var o = seen(1019);
+				if (!o.set) {
+					var cb = j.constOf(vb);
+					var ok = cb != null && cb > 0 ? j.cmp(CGe, va, j.i32(0)) : j.op2(And, I32, j.cmp(CGe, va, j.i32(0)), j.cmp(CGt, vb, j.i32(0)));
+					var okB = j.block();
+					guard(ok, okB, exitTail(pc, o.cell, 1, -1), pc);
+					j.cur = okB;
+					j.push(K.INT, cb != null && cb > 0 && cb & (cb - 1) == 0 ? j.op2(And, I32, va, j.i32(cb - 1)) : j.op2(Rem, I32, va, vb));
+					return true;
+				}
+			}
+			j.push(K.NUM, pure(() -> j.fmod(fa(), fb())));
+			return true;
+		}
+		if (op <= Jit.SHR) {
+			var ia = ka == K.INT ? va : pure(() -> j.int32(fa())), ib = kb == K.INT ? vb : pure(() -> j.int32(fb()));
+			switch op {
+				case Jit.AND: j.push(K.INT, j.op2(And, I32, ia, ib));
+				case Jit.OR: j.push(K.INT, j.op2(Or, I32, ia, ib));
+				case Jit.XOR: j.push(K.INT, j.op2(Xor, I32, ia, ib));
+				case Jit.SHL: j.push(K.INT, j.op2(Shl, I32, ia, ib));
+				case Jit.SAR: j.push(K.INT, j.op2(Sar, I32, ia, ib));
+				case _:
+					var r = j.op2(Shr, I32, ia, ib);
+					var cs = j.constOf(ib);
+					if (cs != null && cs & 31 != 0) j.push(K.INT, r);
+					else {
+						var o = seen(1019);
+						if (o.set) j.push(K.NUM, j.op1(I2F, F64, j.op1(ZExt, I64, r)));
+						else {
+							var okB = j.block();
+							guard(j.cmp(CGe, r, j.i32(0)), okB, exitTail(pc, o.cell, 1, -1), pc);
+							j.cur = okB;
+							j.push(K.INT, r);
+						}
+					}
+			}
+			return true;
+		}
+		if (ka == K.INT && kb == K.INT) j.push(K.BOOL, j.cmp(Jit.icond(op), va, vb));
+		else j.push(K.BOOL, j.cmp(Jit.fcond(op), fa(), fb()));
+		return true;
+	}
+
+	// a two-way branch on c (an I32) to target where it is jumpIf, else to next;
+	// lo: the value known below 2^31 - 1 where c holds (-1 none). Ends the block
+	function branch(c:Int, jumpIf:Bool, target:Int, next:Int, lo = -1) {
+		var st = save();
+		var t = j.block(), f = j.block();
+		j.br(c, t, f);
+		j.cur = t;
+		if (lo >= 0) lt.set(lo, true);
+		goto(jumpIf ? target : next);
+		restore(st);
+		j.cur = f;
+		goto(jumpIf ? next : target);
+	}
+
+	// a comparison of slots a and b then a branch; pop: the operands on the stack
+	function compare(kindOp:Int, a:Int, b:Int, pop:Int, jumpIf:Bool, target:Int, next:Int) {
+		var o = [Jit.LT, Jit.LE, Jit.GT, Jit.GE, Jit.SEQ, Jit.SNE][kindOp];
+		var lo = -1;
+		if (j.kind[a] == K.INT && j.kind[b] == K.INT) {
+			var cb = j.constOf(j.val[b]);
+			if (o == Jit.LT || (o == Jit.LE && cb != null && cb < 0x7FFFFFFF)) lo = j.val[a];
+			else if (o == Jit.GT) lo = j.val[b];
+		}
+		// (binary pops two: the operands put on top where locals)
+		var ka = j.kind[a], va = j.val[a], kb = j.kind[b], vb = j.val[b];
+		j.sp -= pop;
+		j.push(ka, va);
+		j.push(kb, vb);
+		if (!binary(o, j.top(1), j.top())) return;
+		var c = truth(j.top());
+		j.sp--;
+		branch(c, jumpIf, target, next, lo);
+	}
+
+	function truth(s:Int):Int {
+		var v = j.val[s];
+		return switch j.kind[s] {
+			case K.BOOL: v;
+			case K.INT: j.cmp(CNe, v, j.i32(0));
+			case K.NUM: j.op2(And, I32, j.cmp(FNe, v, j.f64(0)), j.cmp(FEq, v, v));
+			case _: pure(() -> j.helper("jit2_truthy", [v], [I64], I32, false));
+		}
+	}
+
+	// ---- one op; false where the block ended
+	function step():Bool {
+		var op = code[pc], next = pc + 1 + B.SIZE[op];
+		var a = code[pc + 1];
+		j.pc = pc;
+		j.icOrd = 0;
+		snap();
+		switch op {
+			case B.nop | B.line_num | B.set_name:
+			case B.push_num:
+				j.num(fn.code.numConsts[a]);
+			case B.push_const:
+				j.push(K.WORD, j.constWord(a));
+			case B.undefined:
+				j.push(K.WORD, j.i64(UNDEF));
+			case B.null_:
+				j.push(K.WORD, j.i64(NULL));
+			case B.push_true:
+				j.push(K.BOOL, j.i32(1));
+			case B.push_false:
+				j.push(K.BOOL, j.i32(0));
+			case B.drop:
+				j.sp--;
+			case B.dup:
+				j.push(j.kind[j.top()], j.val[j.top()]);
+			case B.nip:
+				var t = j.top();
+				j.set(t - 1, j.kind[t], j.val[t]);
+				j.sp--;
+			case B.swap:
+				var x = j.top(), y = j.top(1), k = j.kind[x], v = j.val[x];
+				j.set(x, j.kind[y], j.val[y]);
+				j.set(y, k, v);
+			case B.get_loc | B.get_loc_check:
+				if (op == B.get_loc_check && (j.kind[a] == K.WORD || j.kind[a] == K.REF)) {
+					var ok = j.block();
+					guard(j.cmp(CNe, j.val[a], j.i64(HOLE)), ok, exitTail(pc, -1, 0, -1), pc);
+					j.cur = ok;
+				}
+				j.push(j.kind[a], j.val[a]);
+			case B.put_loc | B.put_loc_check | B.put_loc_check_init:
+				if (op == B.put_loc_check && (j.kind[a] == K.WORD || j.kind[a] == K.REF)) {
+					var ok = j.block();
+					guard(j.cmp(CNe, j.val[a], j.i64(HOLE)), ok, exitTail(pc, -1, 0, -1), pc);
+					j.cur = ok;
+				}
+				var t = j.top();
+				j.set(a, j.kind[t], j.val[t]);
+				j.sp--;
+			case B.set_loc:
+				var t = j.top();
+				j.set(a, j.kind[t], j.val[t]);
+			case B.set_loc_uninitialized:
+				j.set(a, K.WORD, j.i64(HOLE));
+			case B.inc_loc | B.dec_loc:
+				if (!refine(a)) return false;
+				if (!isNum(j.kind[a])) bail("inc of a non-number");
+				j.push(j.kind[a], j.val[a]);
+				j.num(op == B.inc_loc ? 1 : -1);
+				if (!binary(Jit.ADD, j.top(1), j.top())) return false;
+				j.putLoc(a);
+			case B.add_loc_loc:
+				var b = code[pc + 2];
+				if (!nums(a, b)) return false;
+				j.push(j.kind[a], j.val[a]);
+				j.push(j.kind[b], j.val[b]);
+				if (!binary(Jit.ADD, j.top(1), j.top())) return false;
+				j.putLoc(a);
+			case B.get_loc_sub_num | B.get_loc_add_num:
+				if (!refine(a)) return false;
+				j.push(j.kind[a], j.val[a]);
+				j.num(fn.code.numConsts[code[pc + 2]]);
+				if (!binary(op == B.get_loc_sub_num ? Jit.SUB : Jit.ADD, j.top(1), j.top())) return false;
+			case B.add | B.sub | B.mul | B.div | B.mod | B.and | B.or | B.xor | B.shl | B.sar | B.shr | B.lt | B.lte | B.gt | B.gte
+				| B.strict_eq | B.strict_neq | B.eq | B.neq:
+				// (== of two numbers or two booleans is ===: IsLooselyEqual step 1;
+				// any other pair ends in binary's bail)
+				var o = switch op {
+					case B.add: Jit.ADD;
+					case B.sub: Jit.SUB;
+					case B.mul: Jit.MUL;
+					case B.div: Jit.DIV;
+					case B.mod: Jit.MOD;
+					case B.and: Jit.AND;
+					case B.or: Jit.OR;
+					case B.xor: Jit.XOR;
+					case B.shl: Jit.SHL;
+					case B.sar: Jit.SAR;
+					case B.shr: Jit.SHR;
+					case B.lt: Jit.LT;
+					case B.lte: Jit.LE;
+					case B.gt: Jit.GT;
+					case B.gte: Jit.GE;
+					case B.strict_eq | B.eq: Jit.SEQ;
+					case _: Jit.SNE;
+				}
+				if ((o == Jit.SEQ || o == Jit.SNE) && !isNum(j.kind[j.top(1)]) && !isNum(j.kind[j.top()])) {
+					if (j.kind[j.top()] == K.BOOL && j.kind[j.top(1)] == K.BOOL) {
+						if (!binary(o, j.top(1), j.top())) return false;
+						pc = next;
+						return true;
+					}
+					bail("strict compare of non-numbers");
+				}
+				if (!nums(j.top(1), j.top())) return false;
+				if (!binary(o, j.top(1), j.top())) return false;
+			case B.neg:
+				var t = j.top();
+				if (!refine(t)) return false;
+				if (j.kind[t] == K.INT) {
+					var o = seen(1019), v = j.val[t];
+					if (o.set) j.set(t, K.NUM, j.op1(FNeg, F64, j.op1(I2F, F64, v)));
+					else {
+						var okB = j.block();
+						guard(j.op2(And, I32, j.cmp(CNe, v, j.i32(0)), j.cmp(CNe, v, j.i32(0x80000000))), okB, exitTail(pc, o.cell, 1, -1), pc);
+						j.cur = okB;
+						j.set(t, K.INT, j.op2(Sub, I32, j.i32(0), v));
+					}
+				} else if (j.kind[t] == K.NUM) j.set(t, K.NUM, j.op1(FNeg, F64, j.val[t]));
+				else bail("neg of a non-number");
+			case B.lnot:
+				var t = j.top();
+				j.set(t, K.BOOL, j.op2(Xor, I32, truth(t), j.i32(1)));
+			case B.if_false | B.if_true:
+				var t = j.top();
+				var c = truth(t);
+				j.sp--;
+				branch(c, op == B.if_true, a, next);
+				return false;
+			case B.goto_:
+				goto(a);
+				return false;
+			case B.cmp_jump:
+				if (!nums(j.top(1), j.top())) return false;
+				compare(a, j.top(1), j.top(), 2, code[pc + 2] != 0, code[pc + 3], next);
+				return false;
+			case B.cmp_loc_num_jump:
+				if (!refine(a)) return false;
+				j.num(fn.code.numConsts[code[pc + 2]]);
+				var t = j.top(), kt = j.kind[t], vt = j.val[t];
+				j.sp--;
+				// (the constant as the right operand, on the stack after the local)
+				var ka = j.kind[a], va = j.val[a];
+				j.push(ka, va);
+				j.push(kt, vt);
+				var ct:Null<Int> = kt == K.INT ? j.constOf(vt) : null;
+				var lo = ka == K.INT && kt == K.INT && (code[pc + 3] == 0 || code[pc + 3] == 1 && ct != null && ct < 0x7FFFFFFF) ? va : -1;
+				if (!binary([Jit.LT, Jit.LE, Jit.GT, Jit.GE, Jit.SEQ, Jit.SNE][code[pc + 3]], j.top(1), j.top())) return false;
+				var c = truth(j.top());
+				j.sp--;
+				branch(c, code[pc + 4] != 0, code[pc + 5], next, lo);
+				return false;
+			case B.cmp_loc_loc_jump:
+				var b = code[pc + 2];
+				if (!nums(a, b)) return false;
+				compare(code[pc + 3], a, b, 0, code[pc + 4] != 0, code[pc + 5], next);
+				return false;
+			case B.return_:
+				j.ret(j.word(j.top()));
+				return false;
+			case B.return_undef:
+				j.ret(j.i64(UNDEF));
+				return false;
+			case B.get_var | B.get_var_undef:
+				var cell = j.rtRoot(Jit.global(j.key(a)));
+				var v = j.load(cell, 0, Opt.MGlobal);
+				if (op == B.get_var) {
+					var ok = j.block();
+					guard(j.cmp(CNe, v, j.i64(HOLE)), ok, exitTail(pc, -1, 0, -1), pc);
+					j.cur = ok;
+				} else v = j.select(I64, j.cmp(CEq, v, j.i64(HOLE)), j.i64(UNDEF), v);
+				j.push(K.WORD, v);
+			case B.get_loc_array_el | B.get_array_el:
+				var arr = op == B.get_loc_array_el ? a : j.top(1), ix = op == B.get_loc_array_el ? code[pc + 2] : j.top();
+				if (!refine(ix)) return false;
+				if (!getElem(arr, ix, op == B.get_array_el ? 2 : 0)) return false;
+			case B.put_array_el:
+				if (!refine(j.top(1))) return false;
+				if (!putElem(j.top(2), j.top(1), j.top())) return false;
+			case B.get_field | B.get_field2 | B.get_loc_field | B.get_length | B.get_loc_length:
+				var ci = op == B.get_loc_field ? code[pc + 2] : a;
+				var o = op == B.get_loc_field || op == B.get_loc_length ? a : j.top();
+				var name = op == B.get_loc_length || op == B.get_length ? "length" : j.key(ci);
+				if (!getField(o, name, op == B.get_field || op == B.get_length)) return false;
+			case B.push_this:
+				// (the frame's this word, as the walker reads it after a call)
+				j.push(K.WORD, j.load(j.fp, 8, Opt.MFrame));
+			case B.object:
+				j.push(K.REF, j.helper("jit2_new_object", [], [], I64, true));
+			case B.array_from:
+				// (as the walker: the elements stored home, copied by the runtime)
+				var r = j.helper("jit2_array_of", [j.homes(a), j.i32(a)], [I64, I32], I64, true, a);
+				r = j.helper("jit2_new_array", [r], [I64], I64, true, a);
+				j.sp -= a;
+				j.push(K.REF, r);
+			case B.put_field:
+				if (!putField(j.top(1), j.top(), a)) return false;
+			case B.call | B.call_method:
+				if (!call(op, a)) return false;
+			default:
+				return bail("op " + B.NAMES[op]);
+		}
+		pc = next;
+		return true;
+	}
+
+	// ---- elements
+	// arr[ix] (mode 2: both popped; 0: locals): an array's element in its length,
+	// no hole; else an exit, which records it (and the next compile bails)
+	function getElem(arrS:Int, ixS:Int, mode:Int):Bool {
+		if (j.kind[ixS] != K.INT) return bail("an element index not an int");
+		var miss = seen(1021);
+		if (miss.set) return bail("an element access that missed");
+		if (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF) return bail("an element of a non-object");
+		var av = j.val[arrS], iv = j.val[ixS];
+		var t = exitTail(pc, miss.cell, 1, -1);
+		var n0 = t.block.preds.length;
+		j.shapeTest(av, Obj.arrayRoot.word(), t.block);
+		tailEdges(t, n0);
+		var inLen = j.block(), hit = j.block();
+		guard(j.cmp(CULt, iv, j.load(av, Obj.W_LEN * 8, Opt.MField, I32, 4)), inLen, t, pc);
+		j.cur = inLen;
+		var base = j.load(av, Obj.W_ELEMS * 8, Opt.MField), ix = j.op1(ZExt, I64, iv);
+		var el = j.ins(Load, I64);
+		el.a = base;
+		el.b = ix;
+		el.imm2 = 8;
+		el.size = 8;
+		el.mem = Opt.MElem;
+		guard(j.cmp(CNe, el.id, j.i64(HOLE)), hit, t, pc);
+		j.cur = hit;
+		j.sp -= mode;
+		j.push(K.WORD, el.id);
+		return true;
+	}
+
+	// arr[ix] = v, the three popped: in an array's length, or at its end where its
+	// storage has room; else an exit
+	function putElem(arrS:Int, ixS:Int, vS:Int):Bool {
+		if (j.kind[ixS] != K.INT) return bail("an element index not an int");
+		var miss = seen(1021);
+		if (miss.set) return bail("an element store that missed");
+		if (j.kind[arrS] != K.WORD && j.kind[arrS] != K.REF) return bail("an element of a non-object");
+		var av = j.val[arrS], iv = j.val[ixS], vv = j.word(vS), numeric = isNum(j.kind[vS]) || j.kind[vS] == K.BOOL;
+		var t = exitTail(pc, miss.cell, 1, -1);
+		var n0 = t.block.preds.length;
+		j.shapeTest(av, Obj.arrayRoot.word(), t.block);
+		tailEdges(t, n0);
+		var atEnd = j.block(), room = j.block(), grow = j.block(), put = j.block();
+		var len = j.load(av, Obj.W_LEN * 8, Opt.MField, I32, 4);
+		var elems = j.load(av, Obj.W_ELEMS * 8, Opt.MField);
+		j.br(j.cmp(CULt, iv, len), put, atEnd);
+		j.cur = atEnd;
+		guard(j.cmp(CEq, iv, len), room, t, pc);
+		j.cur = room;
+		guard(j.cmp(CULt, iv, j.load(elems, -4, Opt.MHdr, I32, 4)), grow, t, pc);
+		j.cur = grow;
+		j.store(av, Obj.W_LEN * 8, j.op2(Add, I32, len, j.i32(1)), Opt.MField, 4);
+		j.jmp(put);
+		j.cur = put;
+		pure(() -> {
+			j.storeRaw(j.op2(Add, I64, elems, j.op2(Shl, I64, j.op1(ZExt, I64, iv), j.i64(3))), 0, vv, numeric);
+			0;
+		});
+		j.sp -= 3;
+		return true;
+	}
+
+	// ---- fields
+	// o.name (o a slot), by its cache: an own property of the one layout it saw,
+	// a guard on that layout (a miss: an exit that makes the op generic), or the
+	// runtime's read where the op went generic; replace: o popped
+	function getField(o:Int, name:String, replace:Bool):Bool {
+		if (j.kind[o] != K.WORD && j.kind[o] != K.REF) return bail("a property of a non-object");
+		var ov = j.val[o];
+		if (name == "length") {
+			if (j.facts.get(ov) == Obj.arrayRoot.word()) {
+				if (replace) j.sp--;
+				j.push(K.INT, j.load(ov, Obj.W_LEN * 8, Opt.MField, I32, 4));
+				return true;
+			}
+			if (fn.unspec.exists(pc)) return bail("a generic length");
+			var t = exitTail(pc, -1, 0, -1, true);
+			var n0 = t.block.preds.length;
+			j.shapeTest(ov, Obj.arrayRoot.word(), t.block);
+			tailEdges(t, n0);
+			if (replace) j.sp--;
+			j.push(K.INT, j.load(ov, Obj.W_LEN * 8, Opt.MField, I32, 4));
+			return true;
+		}
+		var at = j.ic(4 * Jit.ways);
+		if (fn.unspec.exists(pc)) {
+			var r = j.helper("jit2_ic_read", [ov, j.str(name), j.i32(at), j.i32(Jit.mega ? Obj.megaKey(name) : 0)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
+			killed();
+			j.check(r);
+			if (replace) j.sp--;
+			j.push(K.WORD, r);
+			return true;
+		}
+		var e = Mem.getI64(rootAddr(at), 0);
+		if (e == (HOLE : I64)) {
+			// (never run in the baseline: an exit, which runs it there)
+			exitNow(-1, 0, -1);
+			return false;
+		}
+		if (Jit.ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) return bail("a polymorphic read");
+		var holder = Mem.getI64(rootAddr(at), 16);
+		var own = holder == 0 || holder == Obj.OVF_OWN;
+		if (e == Obj.strShape.word()) return bail("a string's property");
+		var off = Mem.getI32(rootAddr(at), 8);
+		if (!own) {
+			// (a prototype's, as the walker: the receiver's shape, the epoch (held
+			// until a call), the holder loaded from its cache entry, which
+			// collections update)
+			var epoch = Mem.getI64(rootAddr(at), 24);
+			var t = exitTail(pc, -1, 0, -1, true);
+			var n0 = t.block.preds.length;
+			j.shapeTest(ov, e, t.block);
+			if (j.facts.get(Jit.EPOCH) != epoch) {
+				var ok = j.block();
+				j.br(j.cmp(CEq, j.load(j.rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), j.i64(epoch)), ok, t.block);
+				j.cur = ok;
+				if (Jit.epochFacts) j.facts.set(Jit.EPOCH, epoch);
+			}
+			tailEdges(t, n0);
+			var pv = j.fieldLoad(j.load(j.rtRoot(at + 2), 0, Opt.MCallOnly), off, null);
+			var m = W.of(Mem.getI64(Ptr.ofI64(Mem.getI64(rootAddr(at), 16)), off));
+			if (Obj.isFn(m)) j.fnFacts.set(pv, Mem.getI64(m.ptr(), Obj.W_FN * 8));
+			if (replace) j.sp--;
+			j.push(K.WORD, pv);
+			return true;
+		}
+		var t = exitTail(pc, -1, 0, -1, true);
+		var n0 = t.block.preds.length;
+		j.layoutTest(ov, e, t.block);
+		tailEdges(t, n0);
+		var v = holder == 0 ? j.fieldLoad(ov, off, e) : j.fieldLoad(j.load(ov, 8, Opt.MField), off, e, true);
+		if (replace) j.sp--;
+		j.push(j.fieldKind(e, off, holder != 0), v);
+		return true;
+	}
+
+	// o.name = v (slots), both popped
+	function putField(oS:Int, vS:Int, ci:Int):Bool {
+		var at = j.ic(4);
+		var name = j.key(ci);
+		if (j.kind[oS] != K.WORD && j.kind[oS] != K.REF) return bail("a property of a non-object");
+		var ov = j.val[oS], vv = j.word(vS), vk = j.kind[vS], vr = j.val[vS];
+		if (fn.unspec.exists(pc)) {
+			var r = j.helper("jit2_ic_write", [ov, j.str(name), vv, j.i32(at), j.i32(0)], [I64, I64, I64, I32, I32], I64, true, 2);
+			killed();
+			j.check(r);
+			j.sp -= 2;
+			return true;
+		}
+		var e = Mem.getI64(rootAddr(at), 0);
+		if (e == (HOLE : I64)) {
+			exitNow(-1, 0, -1);
+			return false;
+		}
+		var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
+		var ovfOwn = ns == Obj.OVF_OWN;
+		var t = exitTail(pc, -1, 0, -1, true);
+		var n0 = t.block.preds.length;
+		if (ns == 0 || ovfOwn) j.layoutTest(ov, e, t.block) else j.shapeTest(ov, e, t.block);
+		tailEdges(t, n0);
+		if (ovfOwn) {
+			n0 = t.block.preds.length;
+			var fv = j.fieldValue(vv, vk, vr, e, off, t.block, true);
+			tailEdges(t, n0);
+			pure(() -> {
+				j.fieldStore(j.load(ov, 8, Opt.MField), off, fv, vk, e, true);
+				0;
+			});
+		} else {
+			n0 = t.block.preds.length;
+			var fv = j.fieldValue(vv, vk, vr, ns != 0 ? ns : e, off, t.block);
+			tailEdges(t, n0);
+			if (ns != 0) {
+				// (a transition: what was known of shapes through other values no longer is)
+				j.store(ov, 0, j.i64(ns), Opt.MField);
+				killed();
+				j.facts.clear();
+				j.facts.set(ov, ns);
+			}
+			pure(() -> {
+				j.fieldStore(ov, off, fv, vk, ns != 0 ? ns : e);
+				0;
+			});
+		}
+		j.sp -= 2;
+		return true;
+	}
+
+	// ---- calls: a built-in's code where the site saw that native (a guard on
+	// the callee, an exit where it is another), else the call
+	function call(op:Int, a:Int):Bool {
+		var site = j.ic(1);
+		var w = Mem.getI64(rootAddr(site), 0);
+		var name = Mem.ult(w, INT_TAG) ? null : Lib.nativeOf((w & 0xFFFFFFFF).toInt());
+		var miss = seen(1020);
+		if (name != null && Jit.builtins && !miss.set) {
+			var ar = [for (i in 0...a) j.top(a - 1 - i)];
+			var emit:Null<Void->Void> = null;
+			switch name {
+				case "jit2_math_sqrt" if (a == 1):
+					if (!refine(ar[0])) return false;
+					if (isNum(j.kind[ar[0]])) emit = () -> j.push(K.NUM, j.op1(FSqrt, F64, j.toF(j.kind[ar[0]], j.val[ar[0]])));
+				case "jit2_math_abs" if (a == 1):
+					if (!refine(ar[0])) return false;
+					if (j.kind[ar[0]] == K.NUM) emit = () -> j.push(K.NUM, j.op1(FAbs, F64, j.val[ar[0]]));
+					else if (j.kind[ar[0]] == K.INT) emit = () -> j.push(K.NUM, j.op1(FAbs, F64, j.op1(I2F, F64, j.val[ar[0]])));
+				case "jit2_math_min" | "jit2_math_max" if (a == 2):
+					if (!refine(ar[0]) || !refine(ar[1])) return false;
+					if (j.kind[ar[0]] == K.INT && j.kind[ar[1]] == K.INT) {
+						var x = j.val[ar[0]], y = j.val[ar[1]];
+						emit = () -> j.push(K.INT, j.select(I32, j.cmp(name == "jit2_math_min" ? CLt : CGt, x, y), x, y));
+					}
+				case "jit2_math_floor" | "jit2_math_ceil" | "jit2_math_trunc" if (a == 1):
+					if (!refine(ar[0])) return false;
+					if (j.kind[ar[0]] == K.INT) {
+						var x = j.val[ar[0]];
+						emit = () -> j.push(K.INT, x);
+					}
+				case _:
+			}
+			if (emit != null) {
+				// (the callee that native: a reference, a function, its code)
+				snap();
+				var fnSlot = j.top(a), f = j.word(fnSlot);
+				var t = exitTail(pc, miss.cell, 1, -1);
+				if (j.fnFacts.get(f) != w) {
+					var g1 = j.block(), g2 = j.block(), ok = j.block();
+					guard(j.cmp(CULt, j.op2(Sub, I64, f, j.i64(UNDEF + 1)), j.i64(((1 : I64) << 48) - UNDEF - 1)), g1, t, pc);
+					j.cur = g1;
+					guard(j.cmp(CEq, j.load(f, 3, Opt.MField, I32, 1), j.i32(Obj.FUNCTION)), g2, t, pc);
+					j.cur = g2;
+					guard(j.cmp(CEq, j.load(f, Obj.W_FN * 8, Opt.MField), j.i64(w)), ok, t, pc);
+					j.cur = ok;
+				}
+				j.sp = fnSlot - nloc;
+				if (op == B.call_method) j.sp--;
+				emit();
+				return true;
+			}
+		}
+		// (the call; whatever it does to shapes)
+		var fnSlot = j.top(a);
+		var thisV = op == B.call ? j.i64(UNDEF) : j.word(j.top(a + 1));
+		j.callJs(a, fnSlot, thisV, -1, site);
+		killed();
+		if (op == B.call_method) {
+			var t = j.top();
+			j.sp--;
+			var s = j.top();
+			j.set(s, j.kind[t], j.val[t]);
+		}
+		return true;
+	}
+}
+
+typedef State = {kind:Array<Int>, val:Array<Int>, sp:Int, facts:Map<Int, I64>, lt:Map<Int, Bool>};
+typedef Arrival = {from:MBlock, kinds:Array<Int>, vals:Array<Int>, facts:Map<Int, I64>, lt:Map<Int, Bool>};
+
+typedef Tail = {
+	block:MBlock,
+	from:Int,
+	to:Int,
+	kinds:Array<Int>,
+	vals:Array<Int>,
+	vkinds:Array<Int>,
+	idOf:Map<String, Int>,
+	predId:Array<Int>,
+	predVal:Array<Int>,
+	next:Null<Tail>,
+	?cur:Int
+};
