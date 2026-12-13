@@ -60,7 +60,10 @@ class Shape {
 @:hxmc.unsafe(gc)
 class Obj {
 	public static inline var OBJECT = 0;
-	public static inline var FUNCTION = 1;
+	// (above 0x7F: a shape word's byte 3, the class, can then never match a
+	// string's, the top byte of its int32 length, so a reference whose byte 3 is
+	// FUNCTION is a function without a test of its type: Jit.callJs)
+	public static inline var FUNCTION = 0x81;
 	public static inline var ARRAY = 2;
 
 	// words: 0 the shape, 1 the overflow properties (an array of words, or 0)

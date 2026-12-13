@@ -22,6 +22,9 @@ class Fn {
 	// (lazy versioning: the versions run so far, by key; the code's generation,
 	// also in a roots word that stale code checks on entry)
 	public var reached:Map<String, Bool> = new Map();
+	// (the region compiled for each exit key: stale activations, as recursion
+	// leaves, taking an exit already compiled go there, compiling nothing)
+	public var regionOf:Map<String, Ptr> = new Map();
 	public var gen = 0;
 	public var genRoot = -1;
 	public var compiles = 0;
@@ -211,13 +214,16 @@ class Jit {
 	static function exit(fp:Ptr, at:Int):I64 {
 		var e = Exit.all[at], f = Fn.all[e.fn];
 		lazyExits++;
-		f.reached.set(e.pc + ":" + e.kinds.join(","), true);
+		var key = e.pc + ":" + e.kinds.join(",");
+		if (lazyMode >= 1 && f.regionOf.exists(key)) return CCall.c2(f.regionOf.get(key), fp, -1);
+		f.reached.set(key, true);
 		var code = Ptr.nil();
 		var msg = try {
 			code = compile(f, e, lazyMode >= 1);
 			null;
 		} catch (x:Dynamic) Std.string(x);
 		if (msg != null) return error("SyntaxError", "jit2: " + msg);
+		if (lazyMode >= 1) f.regionOf.set(key, code);
 		if (lazyMode >= 1) {
 			// (the function's code is behind what has run: compiled again at its
 			// next call, which its prologue sends to redirect)
@@ -789,9 +795,23 @@ class Jit {
 		}
 		var args = argsSlot < 0 ? -1 : helper("jit2_args", [fp, argc], [I64, I32], I64, true);
 		var undef = i64(UNDEF);
+		// (every parameter passed: plain loads; fewer, cold)
+		var params:Array<Int> = null;
+		if (fn.code.argCount > 0) {
+			var full = block(), part = block(true), join = block();
+			br(cmp(CGe, argc, i32(fn.code.argCount)), full, part);
+			cur = full;
+			var l1 = [for (s in 0...fn.code.argCount) load(fp, (2 + s) * 8, Opt.MFrame)];
+			jmp(join);
+			cur = part;
+			var l2 = [for (s in 0...fn.code.argCount) select(I64, cmp(CGt, argc, i32(s)), load(fp, (2 + s) * 8, Opt.MFrame), undef)];
+			jmp(join);
+			cur = join;
+			params = [for (s in 0...fn.code.argCount) phi(I64, [l1[s], l2[s]])];
+		}
 		for (s in 0...nloc) {
 			if (s < fn.code.argCount)
-				set(s, K.WORD, select(I64, cmp(CGt, argc, i32(s)), load(fp, (2 + s) * 8, Opt.MFrame), undef));
+				set(s, K.WORD, params[s]);
 			else set(s, K.WORD, undef);
 			homed[s] = s < fn.code.argCount;
 		}
@@ -1289,12 +1309,11 @@ class Jit {
 		// (new.target after the arguments: undefined but for [[Construct]])
 		store(out, (2 + argcN) * 8, nt < 0 ? i64(UNDEF) : nt, Opt.MFrame);
 		// (a function object: a reference to slots whose shape's class is FUNCTION)
-		var notFn = block(true), isRef = block(), isObj = block(), isFn = block();
+		var notFn = block(true), isRef = block(), isFn = block();
 		br(cmp(CULt, op2(Sub, I64, f, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), isRef, notFn);
 		cur = isRef;
-		br(cmp(CEq, load(f, -8, Opt.MConst, I32, 2), i32(Obj.T_WORDS)), isObj, notFn);
-		cur = isObj;
-		br(cmp(CEq, op2(And, I32, op2(Shr, I32, load(f, 0, Opt.MField, I32, 4), i32(24)), i32(0xFF)), i32(Obj.FUNCTION)), isFn, notFn);
+		// (byte 3 of word 0: a shape word's class; no string's, nor other object's: Obj.FUNCTION)
+		br(cmp(CEq, load(f, 3, Opt.MField, I32, 1), i32(Obj.FUNCTION)), isFn, notFn);
 		cur = notFn;
 		throwing("jit2_not_callable", [f], [I64]);
 		cur = isFn;
