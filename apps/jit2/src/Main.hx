@@ -17,6 +17,12 @@ class Main {
 		var base = Mem.tlsGet("rt_sp");
 		#if !jit2_root_range Mem.tlsSet("rt_sp", base.add(ROOT_WORDS * 8)); #end
 		var code = run(base, Sys.args());
+		if (Jit.mirOps != null) {
+			var tot = 0.0, rows = [for (k in Jit.mirOps.keys()) {op: k, v: Jit.mirOps.get(k)}];
+			for (r in rows) tot += r.v[0];
+			rows.sort((a, b) -> Std.int(b.v[0] - a.v[0]));
+			for (r in rows.slice(0, 25)) Sys.stderr().writeString('MIROP ${helder.js.eval.Op.NAMES[r.op]} mir=${Std.int(r.v[0])} steps=${Std.int(r.v[1])} per=${Math.round(r.v[0] / r.v[1] * 10) / 10} share=${Math.round(r.v[0] / tot * 1000) / 10}%\n');
+		}
 		Sys.exit(code);
 	}
 
@@ -78,6 +84,7 @@ class Main {
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; Jit.epochFacts = false; }
 			else if (a == "--base-emit") Base.on = true;
 			else if (a == "--base-any-pc") Base.anyPc = true;
+			else if (a == "--inl-exits") Jit.inlExits = true;
 			else if (a == "--epoch-facts") Jit.epochFacts = true;
 			else if (StringTools.startsWith(a, "--tier-up=")) Jit.tierUp = Std.parseInt(a.substr(10));
 			else if (StringTools.startsWith(a, "--tier-per-op=")) Jit.tierPerOp = Std.parseInt(a.substr(14));

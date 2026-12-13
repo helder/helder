@@ -156,6 +156,10 @@ class Exit {
 	public var bit = 0;
 	// (the generation of the code it is in)
 	public var gen = 0;
+	// (--inl-exits: in code inlined into another function's, that function,
+	// the one compiled again for what the exit learns, and its generation)
+	public var outer = -1;
+	public var outerGen = 0;
 
 	public function new(fn, pc, kinds, generic = false) {
 		this.fn = fn;
@@ -454,6 +458,9 @@ class Jit {
 	// from the baseline they run, so that a loop that keeps leaving optimized
 	// code and coming back cannot grow the native stack without bound)
 	static var nest = 0;
+	// (--inl-exits: inlined code exits too, at the refinement arms its
+	// function's own baseline did not record, into that baseline at the pc)
+	public static var inlExits = false;
 	static inline var maxNest = 8;
 
 	@:keep @:hxmc.export("jit2_exit")
@@ -469,7 +476,7 @@ class Jit {
 		lazyExits++;
 		if (!e.target.isNull()) {
 			if (traceExits) Sys.stderr().writeString('exit f${f.id} ${f.code.name} ${e.pc}:${e.kinds.join(",")}${e.generic ? ":g" : ""}${e.learned > 0 ? ":l" + e.learned : ""} target\n');
-			if (e.learned != 5) deopted(f);
+			if (e.learned != 5) deopted(e.outer >= 0 ? Fn.all[e.outer] : f);
 			return CCall.c2(e.target, fp, e.targetArg);
 		}
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
@@ -578,19 +585,21 @@ class Jit {
 		if (baseResume && baseGeneric) {
 			// (what the exit learned is new: the function compiled again, at its
 			// next call or by OSR from the baseline, while the budget allows)
-			if (learnedNew && !f.dirty && f.optCompiles < tierCap && f.genRoot >= 0 && e.gen == f.gen) {
-				if (affordable(f)) {
+			// (in inlined code: the function it is inlined into)
+			var df = e.outer >= 0 ? Fn.all[e.outer] : f, dg = e.outer >= 0 ? e.outerGen : e.gen;
+			if (learnedNew && !df.dirty && df.optCompiles < tierCap && df.genRoot >= 0 && dg == df.gen) {
+				if (affordable(df)) {
 					deoptRecompiles++;
-					f.dirty = true;
-					Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
-				} else demote(f);
+					df.dirty = true;
+					Mem.setI64(rootAddr(df.genRoot), 0, df.gen + 1);
+				} else demote(df);
 			}
 			// (at a loop header: the baseline resumed there; else a bridge to the
 			// next header, compiled once per exit)
 			var i = resumeAt(f, e.pc, e.kinds);
 			if (i >= 0) {
 				f.deopts--;
-				if (e.learned != 5) deopted(f);
+				if (e.learned != 5) deopted(df);
 				baseResumes++;
 				e.target = f.baseCode;
 				e.targetArg = -2 - i;
@@ -1511,7 +1520,7 @@ class Jit {
 				entryProofs++;
 				break;
 			}
-		if (lz && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
+		if (lz && (inl == null || inlExits && tiers && refArm && outer().lz) && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reach(key, at);
 			forced = false;
@@ -1554,6 +1563,11 @@ class Jit {
 		var e = new Exit(fn.id, at, want, generic);
 		e.learned = learned;
 		e.gen = fn.gen;
+		if (inl != null) {
+			var o = outer();
+			e.outer = o.fn.id;
+			e.outerGen = o.fn.gen;
+		}
 		if (refArm && armCell >= 0 && learned == 0 && !generic) {
 			e.cell = armCell;
 			e.bit = armBit;
@@ -2303,7 +2317,7 @@ class Jit {
 	function refine(s:Int):Bool {
 		// (the outcomes recorded at this refinement, INT_TAG | 1 int, 2 number, 4
 		// other: allocated first, so that an op's caches are the same in its versions)
-		var seen = (learnRegions && lz || tiers) && inl == null && !fn.top ? (tiers ? outcomeCell(s) : ic(1)) : -1;
+		var seen = (learnRegions && lz || tiers) && (inl == null || inlExits && tiers) && !fn.top ? (tiers ? outcomeCell(s) : ic(1)) : -1;
 		if (kind[s] != K.WORD) return false;
 		var bail = nvers + 3 > budget || baseline && baseGeneric || overBudget();
 		if (!bail && policy != 0) {
@@ -2776,7 +2790,25 @@ class Jit {
 	}
 
 	// ---- one op; false at the end of the version
+	// (JIT2_MIR_OPS: the MIR values each opcode's steps added, optimized
+	// compiles only, printed at exit)
+	public static var mirOps:Null<Map<Int, Array<Float>>> = Sys.getEnv("JIT2_MIR_OPS") == null ? null : new Map();
+	var mirLast = -1;
+	var mirLen = 0;
+
+	function mirMark(op:Int) {
+		if (mirLast >= 0) {
+			var e = mirOps.get(mirLast);
+			if (e == null) mirOps.set(mirLast, e = [0, 0]);
+			e[0] += mf.vals.length - mirLen;
+			e[1]++;
+		}
+		mirLast = op;
+		mirLen = mf.vals.length;
+	}
+
 	function step():Bool {
+		if (mirOps != null && !baseline && mf != null) mirMark(code[pc]);
 		if (inl != null) inlSteps++;
 		if (++allSteps == stepCap + 1 && overBudget()) overSteps++;
 		if (clog != null) {
