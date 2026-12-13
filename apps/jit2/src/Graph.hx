@@ -1,5 +1,6 @@
 import Jit.K;
 import Jit.Exit;
+import Jit.Fn;
 import Rt.*;
 import Rt.W;
 import haxe.ds.Vector;
@@ -1458,6 +1459,26 @@ class Graph {
 				if (!putField(j.top(1), j.top(), a, op == B.define_field)) return false;
 			case B.call | B.call_method:
 				if (!call(op, a)) return false;
+			case B.call_constructor:
+				// (the walker's: this from the site's cache, else the runtime's;
+				// the call; an object it returns, else this. A constructor the
+				// walker would inline is left to it)
+				if (ctorInlinable()) return bail("an inlinable constructor");
+				var fnSlot = j.top(a + 1);
+				var thisV = j.newThis(j.word(fnSlot), j.word(fnSlot + 1));
+				j.callJs(a, fnSlot, thisV, j.word(fnSlot + 1));
+				j.ctorResult();
+				killed();
+			case B.instanceof_ | B.in_:
+				// (the walker's: a boolean, or HOLE: an exception)
+				var r = j.helper(op == B.in_ ? "jit2_in" : "jit2_instanceof", [j.word(j.top(1)), j.word(j.top())], [I64, I64], I64, true, 2);
+				j.check(r);
+				killed();
+				j.sp -= 2;
+				j.push(K.BOOL, j.cmp(CEq, r, j.i64(TRUE)));
+			case B.throw_:
+				j.throwing("jit2_throw", [j.word(j.top())], [I64]);
+				return false;
 			default:
 				return bail("op " + B.NAMES[op]);
 		}
@@ -1800,6 +1821,20 @@ class Graph {
 		}
 		j.sp -= define ? 1 : 2;
 		return true;
+	}
+
+	// (the walker's test for inlining new F(...), F the one the site saw)
+	function ctorInlinable():Bool {
+		if (!Jit.inlining || j.inl != null || !j.inlineRoom()) return false;
+		var ord = j.icOrd, at = j.ic(5);
+		j.icOrd = ord;
+		var w = Mem.getI64(rootAddr(at), 16);
+		if (Mem.ult(w, INT_TAG)) return false;
+		var fi = (w & 0xFFFFFFFF).toInt();
+		if (fi < 0 || fi >= Fn.all.length || fi == j.fn.id) return false;
+		var cf = Fn.all[fi];
+		if (cf.code.isDerivedClassConstructor) return false;
+		return Jit.inlinable(cf, new Jit(cf));
 	}
 
 	// ---- calls: a built-in's code where the site saw that native (a guard on

@@ -3481,3 +3481,31 @@ Results:
   389 / 1696.
 - Steady Ir unchanged (cold code): 12.03M and 2644.
 - Outputs equal node on all 76 perf-out/w programs.
+
+### C7: new, instanceof, in and throw
+
+- These ops now go through Graph, using the walker's own code for them
+  (newThis, callJs, ctorResult; the jit2_in / jit2_instanceof helpers with
+  the exception check; throwing).
+- A `new` whose constructor the walker would inline (the site's cache names
+  an inlinable function) makes Graph return null. With Graph calling the
+  constructor instead, alloc3 went from 29-39 to 40-47 in three runs.
+
+Results:
+
+- apps/jit2/test: 505 built, 76 null (13%); C6 was 483 / 76.
+- The kernels are unchanged.
+- Compile time: richards' `benchRichards` setup loop (OSR 12) is now Graph's.
+  It is 2519 MIR and takes 4-5 ms; the walker made 6626 MIR in 7 ms. This
+  is the one compile over 3 ms on the hoist programs.
+- All lanes passed with every constructor in Graph (2829, 0 failed),
+  and again with the inlining bail.
+- Test: new `graph2ctor.js`, covering:
+  - a constructor that returns an object;
+  - a site that sees a second class;
+  - a throw caught by the caller;
+  - `in` on own and inherited keys;
+  - `instanceof` a non-function, which throws.
+- Found, not fixed (runtime, not Graph): `"toString" in {}` is false in
+  jit2 at every tier, where node says true; `"hasOwnProperty" in {}` is
+  right.

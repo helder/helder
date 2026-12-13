@@ -100,7 +100,7 @@ a warm-up with `n = 2`.
 | multiply MIR / bytes (steady compile, OSR 50) | 389 / 1696 | 1075 / 3824 | 200 / 816 | ≤1.5x: **no** (1.95x / 2.08x) |
 | advance MIR / bytes, OSR 26 | 623 / 3344 | 2617 / 9920 | 502 / 2160 | ≤2x: **yes** (1.24x / 1.55x) |
 | advance MIR / bytes, OSR 221 (the last compile, the steady code) | 726 / 4000 | 2852 / 10720 | 502 / 2160 | ≤2x: **yes** (1.45x / 1.85x) |
-| compile ms, each | 0-3 | 0-4 | 0 | ≤3: **yes**, one outlier (see below) |
+| compile ms, each | 0-3 (kernels) | 0-4 | 0 | ≤3: **yes** on the kernels; a 2519-MIR setup loop in richards takes 4-5 (see below) |
 | steady Ir per multiply call | 12.03M | 14.22M | 11.87M | ≤+15%: **yes** (+1.3%) |
 | steady Ir per advance call | 2644 | 4158 | 3176 | ≤+15%: **yes** (-17%) |
 | outputs equal to node | | | | **yes** |
@@ -121,6 +121,8 @@ Compile time:
   backend included.
   - All took ≤3 ms in most runs.
   - That `bench` compile measured 4-5 ms in one run of three.
+  - Since C7, richards' `benchRichards` setup loop (2519 MIR) is Graph's.
+    It takes 4-5 ms every run; the walker took 7 ms for 6626 MIR.
   - One dnb run showed 16 ms on three compiles; reruns gave ≤3 ms (host
     noise).
 
@@ -171,6 +173,12 @@ At C4, over apps/jit2/test/*.js (67 files), graph2 built 483 compiles. In
 - closures: 8
 - try/catch: 6
 - cells and var refs: 10
+
+At C7 (69 files), graph2 built 505 compiles and returned null in 76: 13%.
+`new`, `instanceof`, `in` and `throw` are now handled, but a constructor the
+walker would inline is left to it on purpose (10 of the 76): Graph does not
+inline, and calling it instead cost alloc3 about 30% in one measurement.
+Ordinary calls are not inlined by Graph either.
 
 On the five `*_hoist.js` programs:
 
