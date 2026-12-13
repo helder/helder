@@ -36,6 +36,10 @@ class Main {
 			else if (StringTools.startsWith(a, "--ver-cap=")) Jit.verCap = Std.parseInt(a.substr(10));
 			else if (a == "--opt") Jit.optimize = true;
 			else if (a == "--no-inline") Jit.inlining = false;
+			else if (StringTools.startsWith(a, "--inline-budget=")) Jit.inlineBudget = Std.parseInt(a.substr(16));
+			else if (StringTools.startsWith(a, "--exact-cap=")) Jit.exactCap = Std.parseInt(a.substr(12));
+			else if (a == "--region-loop") Jit.regionLoop = true;
+			else if (a == "--region-no-inline") Jit.regionNoInline = true;
 			else if (a == "--no-shapes") Jit.shapes = false;
 			else if (a == "--first") Jit.firstCall = true;
 			else if (a == "--learn") Jit.learnRegions = true;
@@ -102,6 +106,19 @@ class Main {
 			var msg = Obj.isObj(e) ? "Uncaught " + toStr(Obj.getProp(e, "name")) + ": " + toStr(Obj.getProp(e, "message")) : "Uncaught " + Lib.show(e, false);
 			Sys.stderr().writeString(msg + "\n");
 			status = 1;
+		}
+		if (Jit.clog != null) {
+			// (op compilations: in all, distinct ops, distinct op and kinds)
+			var all = 0, ops = 0;
+			for (n in Jit.clogOps) {
+				all += n;
+				ops++;
+			}
+			var ks = 0;
+			for (_ in Jit.clogKinds.keys()) ks++;
+			Jit.clog.writeString('T steps=$all ops=$ops opkinds=$ks\n');
+			for (k => n in Jit.clogOps) Jit.clog.writeString('O $k $n\n');
+			Jit.clog.close();
 		}
 		if (stats) {
 			var total = (haxe.Timer.stamp() - t0) * 1000;

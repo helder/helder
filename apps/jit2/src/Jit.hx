@@ -156,6 +156,26 @@ class Jit {
 	public static var optimize = false;
 	// small callees compiled into their callers, from the target a call site saw
 	public static var inlining = true;
+	// (experiments, 0 off: the ops inlined into one compilation at most this many
+	// times its function's bytecode; versions already run at most this many a pc;
+	// a region compiled to the end of its exit's innermost loop, the code after it
+	// its own region)
+	public static var inlineBudget = 0;
+	public static var exactCap = 0;
+	public static var regionLoop = false;
+
+	public static var regionNoInline = false;
+
+	function inlineRoom():Bool {
+		if (regionNoInline && region) return false;
+		if (inlineBudget > 0) {
+			// (steps inlined so far, counted where logging or not)
+			if (inlSteps > inlineBudget * code.length) return false;
+		}
+		return true;
+	}
+
+	static var inlSteps = 0;
 	public static var inlined = 0;
 	// property reads and writes of a site that saw one shape: specialized to it
 	public static var shapes = true;
@@ -382,8 +402,19 @@ class Jit {
 
 	// (region: only the code from the exit osr's state on, its entry returned;
 	// the function's own code stays)
+	// (JIT2_COMPILE_LOG=path: a line per compilation, and at exit the ops
+		// compiled again: the measure of overlap and duplication)
+	public static var clog:Null<sys.io.FileOutput> = Sys.getEnv("JIT2_COMPILE_LOG") == null ? null : sys.io.File.write(Sys.getEnv("JIT2_COMPILE_LOG"));
+	static var cSteps = 0;
+	static var cInl = 0;
+	public static var clogOps:Map<String, Int> = new Map();
+	public static var clogKinds:Map<String, Bool> = new Map();
+
 	public static function compile(f:Fn, ?osr:Exit, region = false):Ptr {
 		var t0 = haxe.Timer.stamp();
+		cSteps = 0;
+		cInl = 0;
+		inlSteps = 0;
 		if (abi == null) {
 			abi = hxmc.Abi.get("linux-x86_64");
 			abi.framePointers = true;
@@ -438,6 +469,20 @@ class Jit {
 			f.bytes = len;
 		}
 		totalBytes += len;
+		if (clog != null) {
+			var key = osr == null ? "-" : osr.pc + ":" + osr.kinds.join(",") + (osr.generic ? ":g" : "") + (osr.learned > 0 ? ":l" + osr.learned : "");
+			var pcs = 0, maxv = 0, sv = 0, phis = 0;
+			for (l in j.vers) {
+				pcs++;
+				if (l.length > maxv) maxv = l.length;
+				for (v in l) phis += v.phis.length;
+			}
+			for (l in j.svers) {
+				sv += l.length;
+				for (v in l) phis += v.phis.length;
+			}
+			clog.writeString('C ${f.id} ${f.code.name} ${region ? "region" : "fn"} key=$key learn=${j.learn} steps=$cSteps inl=$cInl vers=${j.nvers} pcs=$pcs maxv=$maxv svers=$sv phis=$phis ops=${f.code.code.length} mir=${mf.vals.length} bytes=$len ms=${Std.int((haxe.Timer.stamp() - t0) * 1000)}\n');
+		}
 		if (j.learn) learnBytes += len;
 		compiled++;
 		totalMs += (haxe.Timer.stamp() - t0) * 1000;
@@ -685,7 +730,7 @@ class Jit {
 			for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) return hot(v, cold);
 			return made(at, [for (k in want) k == K.DEAD || k >= K.MARK ? k : K.WORD], list, cold);
 		}
-		if (exact || list.length == 0) return made(at, want, list, cold);
+		if (exact && (exactCap == 0 || list.length < exactCap) || list.length == 0) return made(at, want, list, cold);
 		if (!cold && headers[at] && specs(list) < verCap && nvers < budget) return made(at, want, list, cold);
 		if (policy == 1) {
 			// (the version it fits; else the join changing that version's kinds least)
@@ -833,7 +878,36 @@ class Jit {
 	}
 
 	// jump to the version of the state at pc `at`, coercing the values to its kinds
+	// (regionLoop: the pcs a region compiles, [regLo, regHi]; outside, an exit)
+	var regLo = -1;
+	var regHi = -1;
+
+	function regionBounds() {
+		var ends = new Map<Int, Int>(), p = 0;
+		while (p < code.length) {
+			for (t in succs(p)) if (t <= p && (!ends.exists(t) || ends.get(t) < p)) ends.set(t, p);
+			p += 1 + B.SIZE[code[p]];
+		}
+		var at = osr.pc, lo = -1, hi = -1;
+		for (h => e in ends) if (h <= at && at <= e && (lo < 0 || e - h < hi - lo)) {
+			lo = h;
+			hi = e;
+		}
+		if (lo < 0) {
+			// (in no loop: to the next loop's header, which is a region of its own)
+			lo = at;
+			hi = code.length;
+			for (h in ends.keys()) if (h > at && h - 1 < hi) hi = h - 1;
+		}
+		regLo = lo;
+		regHi = hi;
+	}
+
 	function goto(at:Int, exact = false) {
+		if (regLo >= 0 && inl == null && !learn && (at < regLo || at > regHi) && at != osr.pc) {
+			exitTo(at, wanted(at));
+			return;
+		}
 		// (mode 2: only a refined value's outcomes wait until they run; the rest eagerly)
 		// (not in inlined code: its exits would be the callee's, compiled for the
 		// callee, and the caller's copy would take them every time)
@@ -1364,6 +1438,7 @@ class Jit {
 			ret(helper("jit2_redirect", [fp, argc], [I64, I32], I64, false));
 			cur = fresh;
 		}
+		if (osr != null && region && regionLoop && !learn) regionBounds();
 		if (osr != null) {
 			// (argc -1: the exit's state, boxed in the slots' homes)
 			var resume = block(), normal = block();
@@ -1984,6 +2059,15 @@ class Jit {
 
 	// ---- one op; false at the end of the version
 	function step():Bool {
+		if (inl != null) inlSteps++;
+		if (clog != null) {
+			cSteps++;
+			if (inl != null) cInl++;
+			var k = fn.id + ":" + pc;
+			clogOps.set(k, (clogOps.exists(k) ? clogOps.get(k) : 0) + 1);
+			var kk = k + ":" + kind.slice(0, nloc + sp).join(",");
+			if (!clogKinds.exists(kk)) clogKinds.set(kk, true);
+		}
 		var op = code[pc], next = pc + 1 + B.SIZE[op];
 		icOrd = 0;
 		var a = code[pc + 1];
@@ -2186,7 +2270,7 @@ class Jit {
 				return false;
 			case B.call | B.call_method:
 				var site = inlining && inl == null ? ic(1) : -1;
-				if (site >= 0 && inlineCall(op, a, site, next)) return false;
+				if (site >= 0 && inlineRoom() && inlineCall(op, a, site, next)) return false;
 				var fnSlot = top(a);
 				var thisV = op == B.call ? i64(UNDEF) : word(top(a + 1));
 				callJs(a, fnSlot, thisV, -1, site);
@@ -2393,7 +2477,7 @@ class Jit {
 			case B.call_constructor:
 				var fnSlot = top(a + 1);
 				var thisV = newThis(word(fnSlot), word(fnSlot + 1));
-				if (inlining && inl == null && inlineCtor(a, fnSlot, thisV, newAt, next)) return false;
+				if (inlining && inl == null && inlineRoom() && inlineCtor(a, fnSlot, thisV, newAt, next)) return false;
 				callJs(a, fnSlot, thisV, word(fnSlot + 1));
 				ctorResult();
 			case B.typeof_:

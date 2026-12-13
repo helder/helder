@@ -60,6 +60,124 @@ constant are int32s, int32 sums only consumed by `| 0` wrap, and a counter
 on the true edge of `i < bound` cannot overflow when incremented (a fact
 carried in the version's kinds).
 
+## Compilation scalability: review (E18)
+
+**Today** (lazy=2):
+- A function's first compile is eager except at `refine`'s outcomes. An
+  outcome that has not run yet is an exit.
+- An exit's first run compiles a *region*: a new compiler instance from
+  the exit's (pc, kinds) to the end of the function. It is memoized per
+  key, and then the whole function is recompiled with every version that
+  has run (`reached`).
+- Inlined bodies are compiled again in every version of every call site,
+  in every unit.
+- Nothing is freed.
+
+**What the measurements say:**
+- Code and compile time grow with exits × function size × inlining.
+  Raytrace compiles the same (op, kinds) pairs 33 times over.
+- Even so, eager compilation is faster in steady state on whole programs
+  (1.67× node against 2.93×).
+- E7 chose lazy=2 on small kernels, which could not show this cost.
+
+**Answers to the questions:**
+- **Separate compiler instances per region.** They are not what makes
+  the cost, and one compiler per function makes it worse (lazy=0,
+  33 MB). The unit of laziness is wrong: an exit should add *versions*
+  to the function's code, joining versions that already exist. Today it
+  adds a *program*: the rest of the function, compiled again.
+- **Overlapping regions.** They are measured: nearly identical regions
+  from consecutive pcs of one function, and whole-function recompiles of
+  which 70–88% is replaced code.
+- **Shared continuations.** They are necessary while code can exit. They
+  need entries into compiled code at a state other than the function's
+  start: one block that loads the frame and jumps into an existing
+  version.
+- **Function-wide budgets.** They are necessary but not enough on their
+  own. A version cap conflicts with the reached protocol (`--exact-cap`
+  hangs), and a compile-local inlining budget leaves the number of
+  compiles unbounded. The bound must be on compile *events* per
+  function, with byte budgets inside each.
+- **Cumulative inlining.** A per-function budget in inlined steps or
+  bytes over the function's lifetime, not per site or per compile.
+- **Reclamation.** It needs a code allocator that can free, and proof
+  that no activation still runs the code (return addresses at a
+  collection). With a bounded number of compiles per function, the waste
+  is bounded first, so reclamation can come after.
+- **Instability.** Specializing to per-call identities (Finding 5) must
+  stop by itself. A site that has seen several identities of the same
+  code is compiled by code identity, or generically. A function that
+  keeps missing stops being recompiled.
+
+**Target: two tiers from one compiler, the function as the unit.**
+1. **Baseline: today's eager mode.** Compiled at first call, complete,
+   never exits.
+   - It records feedback where it already has caches: refine outcomes per
+     site, shapes and call targets in the ICs.
+   - It is deterministic and feedback-free, so it is also what AOT would
+     emit (see "AOT").
+   - Every loop header gets an entry from the frame at boxed (word) kinds.
+2. **Optimized: one recompile once the function is hot**, from its
+   feedback.
+   - Specialized outcomes, shape and target facts, and inlining under the
+     cumulative budget.
+   - A cold or failed guess exits to a *bridge*: generic code from the
+     exit pc up to the next loop header or return, which then jumps to the
+     baseline's entry there.
+   - Bridges are keyed by pc alone (their kinds are words), so a function
+     has at most one per pc, each the size of the code between headers.
+3. **Bounded reoptimization.** An exit that fires more than N times marks
+   its site generic and schedules one recompile. After k recompiles
+   (k ≈ 2), the function keeps what it has.
+   - Replaced optimized code goes on a free list once no activation runs
+     it.
+   - Per function, code is at most baseline + k × optimized + bridges.
+
+This keeps what made lazy=2 win on the kernels: versions from the kinds
+that actually arrive, not static guesses. It drops the cost that kept it
+from scaling: emitting a continuation again per exit.
+
+**Unified facts** (stage 3). The compiler has grown several separate kinds
+of fact:
+- shape facts, keyed by slot, with an epoch pseudo-entry;
+- function facts;
+- array-root and string-shape words;
+- stack-copy aliases;
+- `idx` kinds;
+- `thisFact` and `epochIn` for inlined bodies;
+- shape versions (`svers`) apart from kind versions;
+- `noProof`, `unspec` and `learned` keys.
+
+They become one abstract value per slot, `{kind, shape|null, code|null,
+alias}`:
+- `shape` covers object, array and string shapes;
+- `code` is the function's code identity, not the object;
+- one lattice with one meet at joins;
+- one version key: kinds always, and shapes only where a loop-entry proof
+  checks them.
+
+Heap knowledge (the prototype epoch, cached holders) is one table of
+dependencies, killed by one effect rule: a call, a shape transition or an
+unknown store. Feedback is one per-site record (outcomes, shapes,
+targets, miss count), read by the optimizing tier.
+
+**Stages and acceptance.** Each stage is measured against `--eager` and
+the current default on `bench/js.mjs`, `bench/programs.mjs`, the kernels
+(dev and held out) and the micro suite.
+- **Stage 1: baseline plus one optimizing recompile with bridges;
+  regions removed.**
+  - On the program suites: code ≤ 1.5× eager, compile ≤ 2× eager,
+    RSS ≤ 1.2× eager, and steady state no worse than the better of eager
+    and lazy=2 per workload (±5%).
+  - Kernels within 3% of lazy=2.
+- **Stage 2: cumulative inlining budget, bounded reoptimization, code
+  reclamation.**
+  - No workload's code grows with run length.
+  - Per-call class programs (nbody and deltablue as written) settle
+    within k recompiles.
+- **Stage 3: unified facts.** The same results with fewer concepts: the
+  fact kinds listed above and their flags removed, and Jit.hx smaller.
+
 ## Objects
 
 Shapes (class, prototype, keys, layout) live on the Haxe side. An object's

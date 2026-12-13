@@ -1171,3 +1171,179 @@ the cached instance shape.
 address after compile-time allocations. A collection in between would
 have read stale memory and recorded a wrong function fact. It now
 re-reads the address from the cache cell.
+
+## E18. Compilation scalability: where lazy code comes from
+
+**Question.** On whole programs, lazy=2 (the default since E7) makes far
+more code than `--eager`: raytrace 12.9 MB and 9.4 s of compilation
+against 0.28 MB and 0.14 s. Is that fundamental to lazy compilation, or
+an implementation problem? What do budgets, inlining and reclamation
+change?
+
+**Setup.**
+- `node bench/js.mjs default eager no-inline region-no-inline` runs the
+  `apps/js/bench` programs as scripts (8 of 14 run; the rest stop at
+  for-of, spread, regexp, typed arrays, JSON or Map).
+- `JIT2_COMPILE_LOG=path` writes one line per compile: function, unit
+  (`fn` or `region` and its key), compiler steps, inlined steps, versions,
+  phis, MIR size, bytes and ms. At exit it adds the distinct (op, kinds)
+  pairs compiled.
+- Programs extracted to scripts are kept by `KEEP=1`.
+
+**The whole-program suite** (steady is the median per run after warm-up;
+x node is steady against node 24's).
+
+| geomean of 8 | first ms | steady ms | x node | code KB | compile ms | RSS MB |
+|---|---|---|---|---|---|---|
+| default (lazy=2) | 237.8 | 13.02 | 2.93 | 1244 | 649 | 90.9 |
+| eager | **71.9** | **7.41** | **1.67** | **215** | **131** | **38.9** |
+| no-inline | 118.0 | 13.47 | 3.03 | 727 | 321 | 55.3 |
+| region-no-inline | 162.8 | 13.38 | 3.01 | 996 | 505 | 79.7 |
+
+| workload | default x node, code, compile | eager x node, code, compile |
+|---|---|---|
+| raytrace | 0.94, 12.9 MB, 9.5 s | 0.88, 280 KB, 144 ms |
+| nbody | 17.5, 8.4 MB, 5.1 s | 1.76, 1.0 MB, 969 ms |
+| deltablue | 17.0, 3.1 MB, 2.4 s | 1.35, 260 KB, 186 ms |
+| richards | **1.40**, 1.9 MB, 925 ms | 1.79, 272 KB, 163 ms |
+| splay | 0.92, 963 KB, 346 ms | 0.83, 164 KB, 76 ms |
+| poly-ic | **3.29**, 402 KB, 223 ms | 4.05, 122 KB, 75 ms |
+| array-sort | **1.83**, 171 KB, 65 ms | 2.03, 105 KB, 57 ms |
+| array-hof | 2.53, 137 KB, 58 ms | 2.34, 108 KB, 61 ms |
+
+**Finding 1: on whole programs, lazy=2 loses on every measure.**
+- Eager is 1.76× faster in steady state (geomean), with 5.8× less code,
+  5× less compilation, 2.3× less memory, and a first run 3.3× faster.
+- Lazy wins the steady state only on richards, poly-ic and array-sort.
+- E7's decision rested on the generated kernels. These are functions of
+  a few lines, where a region repeats little. The cost measured here
+  scales with function size × exits, which the kernels never had.
+
+**Finding 2: where the code goes** (raytrace, by unit).
+
+| unit | compiles | bytes | ms |
+|---|---|---|---|
+| whole function | 16 | 4.44 MB, of which 3.90 MB replaced by a later compile of the same function | 3,340 |
+| region | 48 | 8.48 MB | 5,874 |
+| learning region | 6 | 26 KB | 12 |
+
+- One function, `intersect` (221 bytes of bytecode), accounts for 29
+  compiles and 12.6 MB.
+- Each of those compiles walks about 4,270 compiler steps, of which
+  3,600 are inlined steps. It emits about 950 KB in 0.7–0.85 s.
+- Compiler steps per distinct (op, kinds) pair:
+
+  | workload | lazy | eager |
+  |---|---|---|
+  | raytrace | 33× | about 1.3× |
+  | nbody | 9.9× | about 1.3× |
+  | deltablue | 14× | about 1.3× |
+  | richards | 8.7× | about 1.3× |
+
+  The same code is compiled again and again.
+- Replaced whole-function code that is never freed:
+
+  | workload | replaced | of the whole-function code |
+  |---|---|---|
+  | nbody | 0.89 MB | 1.08 MB |
+  | deltablue | 0.67 MB | 0.86 MB |
+  | richards | 0.28 MB | 0.42 MB |
+
+- In nbody, after a whole-function recompile, generic exits at
+  consecutive pcs (387, 390, 396, 399, 405, 408, 451, 463, 467, …) each
+  compile a region to the end of the function. Each is about 600 steps
+  and 88 KB, and they are nearly identical.
+
+**Finding 3: separate compiler instances are not the cause; recompiling
+what exists is.**
+
+| raytrace | code | compile |
+|---|---|---|
+| lazy=0: one compiler per function, recompiled with an entry at each exit | 33.3 MB | 24.6 s |
+| lazy=1: regions only | 12.5 MB | 8.8 s |
+| lazy=2 | 12.9 MB | 9.4 s |
+
+- Any scheme in which an exit emits code that already exists costs
+  exits × function size.
+- Neither a region nor a recompile can jump into code compiled earlier.
+  The only entries are a function's start and each region's start.
+
+**Finding 4: inlining multiplies; it is not the cause everywhere.**
+
+| config | raytrace | nbody | deltablue | richards |
+|---|---|---|---|---|
+| default | 12.9 MB | 8.40 MB | 3.13 MB | 1.86 MB |
+| no-inline | 1.8 MB | 8.22 MB | 2.90 MB | 0.94 MB |
+| region-no-inline | 7.85 MB | 8.37 MB | 2.98 MB | 1.20 MB |
+
+- No inlining at all cuts raytrace by 7×.
+- Inlining only in whole-function compiles (`--region-no-inline`) saves
+  far less, because raytrace's regions are where the inlining happens.
+  Speed stays within noise, except richards (32.3 against 22.1 ms).
+
+**Finding 5: specialization chases per-call identities.**
+- All four large programs declare their classes or constructors inside
+  the benchmarked function. Each call therefore makes new constructors,
+  prototypes, instance shapes and methods.
+- Code specialized to the previous call's shapes and functions misses on
+  the next call, which sends it back to exits and feedback recompiles
+  until `recompileCap`.
+- nbody's steady samples include those compiles: 180, 897, 197, 973 and
+  168 ms. The median, 206 ms, is not code quality.
+- With `Body` declared outside the benchmarked function (a local copy):
+
+  | nbody, `Body` moved out | steady | x node | code | compile |
+  |---|---|---|---|---|
+  | default | 13.5 ms | 1.15 | 1.6 MB | 832 ms |
+  | eager | 14.3 ms | 1.21 | 1.0 MB | 845 ms |
+
+- Raytrace with `Vec` declared outside still makes 8.3 MB in 6.0 s. Its
+  cost is duplication alone (Findings 2–4).
+- deltablue settles after its compiles: samples 716, 331, 184, 364, 131,
+  then 17 ms.
+
+**Finding 6: bounds on the current scheme** (flags, off by default).
+
+| raytrace | code | compile | steady |
+|---|---|---|---|
+| default | 12.9 MB | 8.9 s | 6.08 |
+| `--inline-budget=4` | 6.6 MB | 4.1 s | 5.51 |
+| `--region-loop` | 12.4 MB | 8.8 s | 4.36 |
+
+- `--inline-budget=4` stops inlining in a compile after 4 × the bytecode
+  size of inlined steps. On nbody it changes nothing (8.4 MB).
+- `--region-loop` ends a region at the end of the innermost loop
+  containing its pc. It gains nothing, because the region exits there
+  rather than joining existing code. It crashes on nbody; not looked into.
+- `--exact-cap=8` caps versions that have run. It hangs: the reached
+  protocol needs the exact version, so a refused one exits forever.
+- Each flag treats a symptom of a cost that is structural.
+
+**Finding 7: code is never freed.** `JitMem` is a bump allocator.
+Raytrace's peak RSS is 360 MB by default against 35 MB eager.
+
+**Also found.** `goto` counts a pc's reached keys by scanning all of
+`fn.reached`, which is O(reached) per jump.
+
+**Fact propagation across inlining** (5efaa6d, 1da678c, recorded here
+for completeness):
+- Shape facts kept across inlined bodies without calls or transitions
+  (`--no-keep-facts`): neutral on the kernels.
+- Inlined returns joined per kind (`--no-split-joins`): objects −0.6% and
+  −1.1%, numeric held out +1.6% with +15% code.
+- Prototype epoch as a fact, with a loop-entry proof
+  (`--no-epoch-facts`). Micro: method 24 → 16 Ir/iter. Kernels:
+
+  | kernels | without | with | code |
+  |---|---|---|---|
+  | objects, dev | 327.2 | 331.5 (+1.3%) | +1.8% |
+  | objects, held out | 339.4 | 349.4 (+2.9%) | −0.4% |
+  | numeric, dev | 209.9 | 214.9 (+2.4%) | +7.5% |
+  | numeric, held out | 268.1 | 272.5 (+1.6%) | +7.5% |
+
+  Left on for now. The review in DESIGN.md replaces these separate fact
+  kinds.
+
+**Decision.** Stop extending the region scheme. DESIGN.md
+("Compilation scalability: review") gives the target and its acceptance
+criteria.
