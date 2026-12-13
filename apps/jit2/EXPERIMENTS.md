@@ -604,3 +604,47 @@ micro calls, but its value depends on the next step: monomorphic reads
 specialized to the observed shape (constant shape word, constant offset)
 and shape facts that skip repeated tests on the same object. Those also
 address field (128 vs 23) and read.
+
+## E8. Shape facts: accesses specialized to the observed shape
+
+A compilation that finds a site's cache holding one entry specializes the
+access to it:
+- **The test:** the shape word is a constant compare and the offset a
+  constant. A prototype hit compares the epoch with a constant and loads
+  the holder from the cache.
+- **The fast path stays in the same block** and records the shape as a
+  fact of the MIR value. Later reads and writes of that value skip the
+  test until a call, a transition (which drops every fact, since other
+  values may be the same object) or a version boundary.
+- **A write that transitions** stores the new shape word as a constant.
+- **Where the test fails:** a lazy exit with the op's own state. The region
+  compiled there runs the op generically (`Exit.generic`). The first cut
+  emitted the cache's full generic code at each site instead.
+- **Off:** at a script's top level, and with `--no-shapes`.
+
+A bug on the way: the fast path continuing in place returned "go on"
+without advancing `pc`, so the compiler re-read the same op forever.
+
+Results (`vbench --ir`; shapes / `--no-shapes`; all match node 24):
+
+| kernels | first cut: Mi | code | with generic exits: Mi | code |
+|---|---|---|---|---|
+| numeric, dev | 230.7 / 230.3 | +2% | 229.9 / 230.3 (−0.2%) | +1% |
+| objects, dev | 410.3 / 401.3 (+2.2%) | +14% | **394.8 / 401.3 (−1.6%)** | +6% |
+| objects, held out | 428.1 / 420.6 (+1.8%) | +15% | **415.0 / 420.6 (−1.3%)** | +8% |
+
+Micro Ir per iteration, `--no-shapes` → shapes: field 128 → 88, method
+68 → 55, alloc 424 → 396, read 52 → 48, AAAA 55 → 48. The suite
+geomean ratio to node 24 is 2.45 → about 2.4, with the worst now alloc
+at about 4.9.
+
+**Findings**
+- **The object kernels are compile-bound.** Their Mi per run is mostly
+  compilation under the deterministic count. So any code a speculation
+  adds is paid in full, and a feature has to be cheap to compile before
+  it can pay at run time. The first cut lost for exactly this reason; the
+  generic exit turned it into a small win.
+- **Small run-time gains on these kernels will keep being swamped** until
+  compile cost falls. The regalloc work of E5 (rounds, the tier-0
+  allocation mode) is now the lever for the object kernels, more than
+  further speculation.
