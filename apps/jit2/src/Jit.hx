@@ -135,6 +135,8 @@ class Exit {
 	// cell's roots word, or -1, and bit)
 	public var cell = -1;
 	public var bit = 0;
+	// (the generation of the code it is in)
+	public var gen = 0;
 
 	public function new(fn, pc, kinds, generic = false) {
 		this.fn = fn;
@@ -204,6 +206,9 @@ class Jit {
 	public static var tierUps = 0;
 	public static var osrs = 0;
 	public static var deoptRecompiles = 0;
+	public static var recompileAtExit = true;
+	public static var osrKinds = true;
+	public static var exitRecompiles = 0;
 	var lz = lazyVers; // (this compile's: lazy exits)
 	var baseline = false;
 	var cheap = false; // (tiers: the baseline or a continuation, with fewer versions)
@@ -379,9 +384,9 @@ class Jit {
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
 		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)}\n');
 		if (e.generic) f.unspec.set(e.pc, true);
-		if (tiers) return tierExit(fp, e, f, key);
 		// (a loop's array locals not all arrays: not tested there again)
 		if (e.learned == 3) f.noProof.set(e.pc, true);
+		if (tiers) return tierExit(fp, e, f, key);
 		if (lazyMode >= 1 && f.regionOf.exists(key)) {
 			// (a specialized access that keeps missing: its function, compiled
 			// again, has the op generic)
@@ -414,6 +419,31 @@ class Jit {
 		var memo = f.regionOf.get(key);
 		if (e.learned == 4) {
 			Mem.setI64(rootAddr(f.counterRoot), 0, INT_TAG);
+			// (the baseline's kinds at the header are joins; the optimized code
+			// is entered at the kinds of the values there now, so that the loop
+			// runs in the version they fit rather than the widened one)
+			if (osrKinds) {
+				var ks = e.kinds.copy(), sharper = false;
+				for (s in 0...ks.length) {
+					var k = ks[s];
+					if (k != K.WORD && k != K.NUM) continue;
+					var w = Mem.getI64(fp, (2 + s) * 8);
+					var hi = Std.int(haxe.Int64.getHigh(w) >>> 16);
+					var nk = hi == 0xFFFF ? K.INT : k == K.NUM ? K.NUM : hi == 0 ? K.REF : K.NUM;
+					if (nk != k) {
+						ks[s] = nk;
+						sharper = true;
+					}
+				}
+				if (sharper) {
+					var e2 = new Exit(e.fn, e.pc, ks);
+					e2.learned = 4;
+					e2.gen = e.gen;
+					e = e2;
+					key = e.pc + ":" + ks.join(",") + ":l4";
+					memo = f.regionOf.get(key);
+				}
+			}
 			if (memo != null) return CCall.c2(memo, fp, -1);
 			// (optimized code with an entry here, unless the budget is spent:
 			// then a continuation)
@@ -430,6 +460,24 @@ class Jit {
 		}
 		f.deopts++;
 		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, Mem.getI64(rootAddr(e.cell), 0) | (INT_TAG | e.bit));
+		// (an exit of the current optimized code: that code compiled again, with
+		// what the exit learned and an entry here, while the budget allows)
+		// (where a continuation, from here to the end, would cost about as much:
+		// at least half the function)
+		if (memo == null && recompileAtExit && f.tier == 2 && e.gen == f.gen && f.optCompiles < tierCap && !f.top
+			&& 2 * (f.code.code.length - e.pc) >= f.code.code.length) {
+			f.reach(key, e.pc);
+			var code = Ptr.nil();
+			var msg = try {
+				code = compile(f, e, false);
+				null;
+			} catch (x:Dynamic) failed(x);
+			if (msg != null) return error("SyntaxError", "jit2: " + msg);
+			exitRecompiles++;
+			f.regionOf.set(key, code);
+			e.target = code;
+			return CCall.c2(code, fp, -1);
+		}
 		if (memo == null) {
 			f.reach(key, e.pc);
 			var code = Ptr.nil();
@@ -1204,6 +1252,7 @@ class Jit {
 		}
 		var e = new Exit(fn.id, at, want, generic);
 		e.learned = learned;
+		e.gen = fn.gen;
 		if (refArm && armCell >= 0 && learned == 0 && !generic) {
 			e.cell = armCell;
 			e.bit = armBit;
@@ -1591,16 +1640,18 @@ class Jit {
 		helper("jit2_stack_overflow", [], [], I64, false);
 		ret(i64(HOLE));
 		cur = ok;
-		if (lazyVers && !region) {
-			// (code a newer compilation replaced, reached through a function
-			// object that still holds it: on to the newer)
+		// (code a newer compilation replaced, reached through a function object
+		// that still holds it: on to the newer. Not on a resume entry: a
+		// resume is of this code's own exit state, which the newer may lack)
+		var genCheck = () -> if (lazyVers && !region) {
 			if (fn.genRoot < 0) fn.genRoot = root(W.of(HOLE));
 			var stale = block(true), fresh = block();
 			br(cmp(CNe, load(rtRoot(fn.genRoot), 0, Opt.MCallOnly), i64(fn.gen)), stale, fresh);
 			cur = stale;
 			ret(helper("jit2_redirect", [fp, argc], [I64, I32], I64, false));
 			cur = fresh;
-		}
+		};
+		if (osr == null) genCheck();
 		if (baseline && !fn.top) countHot(1, no -> {
 			helper("jit2_hot", [i32(fn.id), i32(0)], [I32, I32], I64, false);
 			jmp(no);
@@ -1630,6 +1681,7 @@ class Jit {
 			facts.clear();
 			fnFacts.clear();
 			cur = normal;
+			genCheck();
 		}
 		// (a region is entered only at its exit's state: the function's start
 		// unreachable, not compiled)
