@@ -1104,3 +1104,70 @@ test/rv_tonumber.js, test/toprim.js).
 - An exception thrown by valueOf/toString is passed on. Compiled code
   checks `jit2_to_number_w`'s HOLE. The builtins check `Rt.threw`.
 - No micro or test moved in Ir.
+
+## E17. Inline allocation (now the default); a fact on the new object and a stack scan for array locals (rejected)
+
+**Inline bump allocation** (b010c98).
+- What it does: at a constructor site whose cache holds an instance
+  shape, compiled code allocates the object from hxmc's nursery, as
+  hxmc's own inline allocation does (`MemLower.alloc`). It bumps
+  `rt_young_ptr` against `rt_young_limit` (the zeroed limit), then
+  stores the header word and the shape word. The header words come from
+  objects made at startup.
+- Slow path: `jit2_new_this_ic`. References are homed before the branch
+  and read back after the join.
+- The first version reloaded inside the slow arm only, and recursed
+  without end.
+- Making header samples while compiling is unsafe: a collection would
+  move objects whose addresses the code being made embeds.
+- Micro: alloc 267.5 → **196.7** Ir/iter.
+
+| kernels | E16 | E17 | code |
+|---|---|---|---|
+| objects, dev | 346.6 | **334.6** (−3.5%) | +0.15% |
+| objects, held out | 354.7 | **344.5** (−2.9%) | +0.1% |
+| numeric, dev | 219.5 | 219.5 | same |
+| numeric, held out | 265.1 | 265.1 | same |
+
+**Ir overstates allocation (the architect).**
+- 68 of alloc's 197 Ir are `hxmc_zero` zeroing 32 KB nursery chunks
+  ahead (`Gc.tlabRefill`). Its `rep stos` is one Ir per byte under
+  valgrind.
+- By wall time alloc is about 1.6x node, not 2.4x. The same applies to
+  every allocating kernel: `hxmc_zero` was 5.8% of object-kernel Ir.
+- The metric is kept as it is, for comparability with earlier entries.
+  Read allocation-heavy numbers with this in mind.
+
+**The new object known by its shape** (187c74c, `--new-facts`). A cache
+miss takes a generic exit before the op, so both remaining arms produce
+the cached instance shape.
+- alloc 196.7 → 193.7.
+- Objects dev flat (335.0 vs 334.8), code +0.4%.
+- Off. The inlined constructor's `this` guard is not the 10 Ir
+  predicted; that has not been looked into.
+
+**Array locals found through the stack** (084ea39, `--stack-scan`).
+- What it does: `Op.STACK`, the bytecode's net stack effects, follows
+  which slot `get_loc L` pushed, up to an element op's array operand.
+  It resets at jump targets.
+- An earlier attempt recorded the local when an element access
+  compiled. It never matched: refining the index, or the overflow
+  split of `i - 1`, gives the copy its own phi first.
+- Micro: arr bounded by `m` instead of `a.length` 48 → 27, read 48 → 37,
+  suite geomean 1.79 → 1.70.
+
+| kernels | without | with | code |
+|---|---|---|---|
+| objects, dev | 334.8 | 342.5 (+2.3%) | +4.4% |
+| numeric, dev | 219.5 | 227.6 (+3.7%) | +20% |
+| numeric, held out | 265.1 | 271.2 (+2.3%) | +12% |
+
+- Off. Proving more loops' locals compiles more of the arrays' bodies
+  twice: the plain loop's region when a guess fails, and versions with
+  array facts where the kernels did not gain from them. The numeric
+  kernels pay most.
+
+**Hazard fixed (the architect).** `getField` dereferenced a cached holder
+address after compile-time allocations. A collection in between would
+have read stale memory and recorded a wrong function fact. It now
+re-reads the address from the cache cell.

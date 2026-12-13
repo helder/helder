@@ -172,8 +172,8 @@ class Jit {
 	public static var entryProofs = 0;
 	public static var arrAlias = true;
 	public static var inlineAlloc = true;
-	public static var newFacts = true;
-	public static var stackScan = true;
+	public static var newFacts = false;
+	public static var stackScan = false;
 	public static var allocs = 0;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
