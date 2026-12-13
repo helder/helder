@@ -26,6 +26,8 @@ class Lib {
 		syms.set("jit2_cell", Mem.sym("jit2_cell"));
 		syms.set("jit2_console_log", Mem.sym("jit2_console_log"));
 		syms.set("jit2_console_error", Mem.sym("jit2_console_error"));
+		syms.set("jit2_function_call", Mem.sym("jit2_function_call"));
+		syms.set("jit2_function_apply", Mem.sym("jit2_function_apply"));
 		syms.set("jit2_number", Mem.sym("jit2_number"));
 		syms.set("jit2_number_toString", Mem.sym("jit2_number_toString"));
 		syms.set("jit2_number_toFixed", Mem.sym("jit2_number_toFixed"));
@@ -182,6 +184,8 @@ class Lib {
 		var object = native("jit2_object");
 		Obj.setProp(object, "prototype", Obj.objectProto);
 		Mem.setI64(rootAddr(Jit.global("Object")), 0, object.bits());
+		Obj.setProp(Obj.functionProto, "call", native("jit2_function_call"));
+		Obj.setProp(Obj.functionProto, "apply", native("jit2_function_apply"));
 		Obj.setProp(object, "create", native("jit2_object_create"));
 		Obj.setProp(object, "keys", native("jit2_object_keys"));
 		numberProto = Obj.newPlain();
@@ -1890,4 +1894,24 @@ class Lib {
 
 	@:keep @:hxmc.export("jit2_string_toUpperCase")
 	static function stringToUpperCase(fp:Ptr, n:Int):I64 return caseW(fp, true);
+
+	// Function.prototype.call 20.2.3.3, apply 20.2.3.1 (an array or undefined/null
+	// for the arguments; another array-like rejected)
+	@:keep @:hxmc.export("jit2_function_call")
+	static function functionCall(fp:Ptr, n:Int):I64 {
+		var f = thisW(fp);
+		if (!Obj.isFn(f)) return error("TypeError", "Function.prototype.call called on a non-function");
+		return callFn(f, arg(fp, n, 0), [for (i in 1...n) arg(fp, n, i)]);
+	}
+
+	@:keep @:hxmc.export("jit2_function_apply")
+	static function functionApply(fp:Ptr, n:Int):I64 {
+		var f = thisW(fp);
+		if (!Obj.isFn(f)) return error("TypeError", "Function.prototype.apply was called on a non-function");
+		var a = arg(fp, n, 1);
+		if (is(a, UNDEF) || is(a, NULL)) return callFn(f, arg(fp, n, 0), []);
+		if (!Obj.isObj(a)) return error("TypeError", "CreateListFromArrayLike called on non-object");
+		if (!isArray(a)) return error("TypeError", "jit2: Function.prototype.apply with an array-like that is no array is not supported");
+		return callFn(f, arg(fp, n, 0), [for (k in 0...Obj.arrayLength(a)) getIdx(a, k)]);
+	}
 }

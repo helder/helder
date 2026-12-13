@@ -325,7 +325,7 @@ class Jit {
 		var msg = try {
 			code = compile(f, e, lazyMode >= 1);
 			null;
-		} catch (x:Dynamic) Std.string(x);
+		} catch (x:Dynamic) failed(x);
 		if (msg != null) return error("SyntaxError", "jit2: " + msg);
 		if (lazyMode >= 1) f.regionOf.set(key, code);
 		if (lazyMode >= 1) {
@@ -337,6 +337,15 @@ class Jit {
 		return CCall.c2(code, fp, -1);
 	}
 
+	// (a compiler failure's message; with JIT2_RETHROW set, the failure itself,
+	// with its stack: a bug's report)
+	static var rethrow = Sys.getEnv("JIT2_RETHROW") != null;
+
+	static function failed(x:Dynamic):String {
+		if (rethrow) throw x;
+		return Std.string(x);
+	}
+
 	// a call of replaced code: the function object given the current code
 	@:keep @:hxmc.export("jit2_redirect")
 	static function redirect(fp:Ptr, n:Int):I64 {
@@ -346,7 +355,7 @@ class Jit {
 			var msg = try {
 				compile(f);
 				null;
-			} catch (x:Dynamic) Std.string(x);
+			} catch (x:Dynamic) failed(x);
 			if (msg != null) return error("SyntaxError", "jit2: " + msg);
 		}
 		Mem.setI64(Ptr.ofI64(Mem.getI64(fp, 0)), Obj.W_ENTRY * 8, f.entry.toI64());
@@ -362,7 +371,7 @@ class Jit {
 			var msg = try {
 				compile(f);
 				null;
-			} catch (e:Dynamic) Std.string(e);
+			} catch (e:Dynamic) failed(e);
 			if (msg != null) return error("SyntaxError", "jit2: " + msg);
 		}
 		// (compiling allocates: the callee may have moved. fp[0] is in the scanned
@@ -514,6 +523,7 @@ class Jit {
 	}
 
 	function store(base:Int, disp:Int, v:Int, mem:Int, size = 8) {
+		if (v < 0 || base < 0) throw 'a store of no value at pc $pc (op ${code[pc]}) in ${fn.code.name}';
 		var i = ins(Store, Void);
 		i.a = base;
 		i.imm = disp;
@@ -1497,6 +1507,11 @@ class Jit {
 					case B.add_loc_loc | B.cmp_loc_loc_jump | B.get_loc_array_el | B.put_array_el_loc_num:
 						out[a] = true;
 						out[b] = true;
+					// (a closure made here reads the cells of the locals it captures: envFor)
+					case B.fclosure:
+						captures(fn.code.consts[a], out);
+					case B.define_class if (at >= 2 && code[at - 2] == B.push_const && Std.isOfType(fn.code.consts[code[at - 1]], Code)):
+						captures(fn.code.consts[code[at - 1]], out);
 					case _:
 				}
 				for (i in 0...nloc) if (out[i] != live[at][i]) {
@@ -1505,6 +1520,10 @@ class Jit {
 				}
 			}
 		}
+	}
+
+	function captures(c:Code, out:Vector<Bool>) {
+		if (c.closureVars != null) for (cv in c.closureVars) if (cv.isLocal) out[cv.isArg ? cv.varIdx : fn.code.argCount + cv.varIdx] = true;
 	}
 
 	function succs(at:Int):Array<Int> {
