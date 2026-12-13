@@ -35,7 +35,6 @@ class Fn {
 	// (ops whose specialized access missed: generic in later compilations)
 	public var unspec:Map<Int, Bool> = new Map();
 	public var noProof:Map<Int, Bool> = new Map(); // (Jit.arrayVers 3)
-	public var arrUse:Map<Int, Bool> = new Map(); // (locals element accesses read: Jit.arrayUse)
 	// (roots words of its caches and constants, by site: kept across
 	// recompilations, and shared by a site's versions)
 	public var sites:Map<Int, Int> = new Map();
@@ -1162,6 +1161,12 @@ class Jit {
 			for (t in succs(p)) if (t <= p && (!ends.exists(t) || ends.get(t) < p)) ends.set(t, p);
 			p += 1 + B.SIZE[code[p]];
 		}
+		var targets = new Map<Int, Bool>();
+		p = 0;
+		while (p < code.length) {
+			for (t in succs(p)) if (t != p + 1 + B.SIZE[code[p]]) targets.set(t, true);
+			p += 1 + B.SIZE[code[p]];
+		}
 		for (h => e in ends) {
 			// (a length alone, in a loop with no element access, is likely a string's)
 			var locs = [], lens = [], elems = false, q = h;
@@ -1175,15 +1180,40 @@ class Jit {
 						elems = true;
 					case B.get_loc_length:
 						lens.push(code[q + 1]);
-					case B.get_loc | B.get_loc_check if (nx < code.length && code[nx] == B.get_length || fn.arrUse.exists(code[q + 1])):
+					case B.get_loc | B.get_loc_check if (nx < code.length && code[nx] == B.get_length):
 						lens.push(code[q + 1]);
 					case _:
 				}
 				q = nx;
 			}
 			if (elems) for (l in lens) if (locs.indexOf(l) < 0) locs.push(l);
+			// (and a local an element op's array operand was pushed by: the stack
+			// followed by the ops' effects, unknown again at a jump's target)
+			var prod = [for (_ in 0...fn.code.maxStack + 4) -1], d = 0;
+			q = h;
+			while (q <= e) {
+				var op = code[q], nx = q + 1 + B.SIZE[op];
+				if (q != h && targets.exists(q)) for (k in 0...prod.length) prod[k] = -1;
+				var arr = switch op {
+					case B.get_array_el | B.get_array_el2: d - 2;
+					case B.put_array_el: d - 3;
+					case _: -1;
+				};
+				if (arr >= 0 && arr < prod.length && prod[arr] >= 0 && locs.indexOf(prod[arr]) < 0) locs.push(prod[arr]);
+				var nd = d + B.STACK[op];
+				if (nd < 0 || nd >= prod.length) break;
+				switch op {
+					case B.get_loc | B.get_loc_check:
+						prod[d] = code[q + 1];
+					case B.swap | B.swap2 | B.rot3l | B.rot3r | B.rot4l | B.rot5l | B.perm3 | B.perm4 | B.perm5 | B.insert2 | B.insert3 | B.insert4 | B.nip | B.nip1:
+						for (k in (d > 5 ? d - 5 : 0)...prod.length) prod[k] = -1;
+					case _:
+						for (k in (nd > d ? d : nd > 0 ? nd - 1 : 0)...prod.length) prod[k] = -1;
+				}
+				d = nd;
+				q = nx;
+			}
 			if (locs.length > 0) arrLoops.push({head: h, end: e, locs: locs});
-			if (Sys.getEnv("JIT2_AL") != null) Sys.stderr().writeString('arrayLoops ${fn.code.name} $h..$e elems=$elems lens=$lens locs=$locs use=${[for (k in fn.arrUse.keys()) k]} region=$region learn=$learn\n');
 		}
 	}
 
@@ -2208,7 +2238,6 @@ class Jit {
 				if (!putField(top(1), top(), a, op == B.define_field, next)) return false;
 			case B.get_array_el | B.get_array_el2 | B.get_loc_array_el:
 				var arr = op == B.get_loc_array_el ? a : top(1), idx = op == B.get_loc_array_el ? code[pc + 2] : top();
-				arrayUse(arr);
 				if (refine(idx)) return false;
 				getElem(arr, idx, op == B.get_array_el ? 2 : op == B.get_array_el2 ? 1 : 0, next);
 				return false;
@@ -2221,10 +2250,7 @@ class Jit {
 						sp -= 3;
 						return false;
 					}
-				} else {
-					arrayUse(top(2));
-					if (refine(top(1))) return false;
-				}
+				} else if (refine(top(1))) return false;
 				putElem(top(2), top(1), top(), next);
 				return false;
 			case B.call_constructor:
@@ -2902,16 +2928,6 @@ class Jit {
 
 	// arr[idx] = v, the three popped: in an array's length, or at its end where its
 	// storage has room; else the runtime's
-	// (a local whose value an element access reads: an array local, for the
-	// next compilation's loops, arrayLoops)
-	function arrayUse(s:Int) {
-		if (arrayVers != 3 || s < nloc) return;
-		for (l in 0...nloc) if (val[l] == val[s] && kind[l] == kind[s]) {
-			fn.arrUse.set(l, true);
-			return;
-		}
-	}
-
 	function putElem(arrS:Int, idxS:Int, vS:Int, next:Int) {
 		var av = word(arrS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
 		var slow = block(true), st = save();
