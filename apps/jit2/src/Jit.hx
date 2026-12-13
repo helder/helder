@@ -228,6 +228,9 @@ class Jit {
 	public static var headerKinds = true;
 	public static var canonNum = false;
 	public static var baseResume = true;
+	// (the last optimized compile keeps its exits too: past the budget they
+	// resume the baseline, which keeps running)
+	public static var finalExits = false;
 	public static var baseRecompiles = 0;
 	public static var baseResumes = 0;
 	public static var numMerges = 0;
@@ -686,7 +689,7 @@ class Jit {
 		if (tiers) {
 			j.baseline = (f.tier == 0 || asBaseline) && !region;
 			// (the last optimized compile the budget allows: no exits, settled)
-			j.lz = lazyVers && !j.baseline && !region && f.optCompiles < tierCap - 1;
+			j.lz = lazyVers && !j.baseline && !region && (f.optCompiles < tierCap - 1 || finalExits && baseResume && baseGeneric);
 			j.cheap = j.baseline || region;
 			j.bridge = region && baseResume && baseGeneric;
 			if (replace) f.dirty = false;

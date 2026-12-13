@@ -53,6 +53,8 @@ class Main {
 			else if (a == "--no-canon-num") Jit.canonNum = false;
 			else if (a == "--canon-num") Jit.canonNum = true;
 			else if (a == "--no-base-resume") Jit.baseResume = false;
+			else if (a == "--final-exits") Jit.finalExits = true;
+			else if (a == "--no-final-exits") Jit.finalExits = false;
 			else if (a == "--num-merge") Jit.numMerge = true;
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)

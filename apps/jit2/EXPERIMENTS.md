@@ -1515,6 +1515,21 @@ Against continuations, on the same binary: code raytrace 814 → 808 KB,
 nbody 1072 → 1047, deltablue 904 → 802, richards 482 → 462. Exits
 45 → 9 on raytrace. deltablue steady 13.7 → 9.1 ms (node 14.9).
 
+**The recompile cap with baseline resume.**
+- `--tier-cap=3`: raytrace 808 → 795 KB, deltablue 802 → 755; others the
+  same.
+- `--tier-cap=2` makes the last, exit-free compile big (nbody 2.3 MB).
+- `--final-exits` (off) keeps exits in the last compile, resuming the
+  baseline past the cap. Exit storms follow: raytrace 978k exits; at cap
+  2, deltablue 23.6 ms against 10.6.
+- The exit-free last compile stays.
+
+**`bench/js.mjs` at e0305b5**, geomean of 8: tiers steady 5.97 ms (eager
+7.51, lazy=2 11.94), code 336 KB (1.56× eager), compile 176 ms (1.40×),
+RSS 47.3 MB (1.23×). Steady state per workload within 5% of the better
+of eager and lazy=2, except array-hof (+10% vs eager) and array-sort
+(+10% vs lazy=2), both near this machine's noise.
+
 **Next** (agreed with the architect's independent review; DESIGN.md has
 the plan):
 1. The optimized tier's own size: versions from refine arms' exact
