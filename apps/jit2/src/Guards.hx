@@ -49,6 +49,9 @@ typedef LoopHead = {block:MBlock, slots:Array<Int>, exit:(MBlock, Array<Int>) ->
 //   Guards.run(f, heads): f an MFunc as built (before Opt.lowered), heads its
 //   loop headers (LoopHead) that may get a preheader and hoisted guards.
 //   Headers not listed are left alone. f.edited() is called where it changes.
+//   Guards.stores(f, fp): f as built, fp the value of its frame's base:
+//   stores to the frame (Opt.MFrame, at fp plus constants) of the value the
+//   word already holds, no call or store to it between, removed.
 class Guards {
 	public static var on = true;
 	public static var preheaders = 0;
@@ -641,5 +644,97 @@ class Guards {
 		if (inBody || !b.cold || b.succs.length != 0) return false;
 		var t = b.ins[b.ins.length - 1];
 		return t.op == Ret;
+	}
+
+	// ---- frame stores of the value the frame word already holds
+	// Frames.stores(f, fp): a store to the frame word at fp + d (the base fp,
+	// or fp plus constants: an inlined body's frame) of a value read from that
+	// word, where no call and no store to it came between on any path, goes
+	// (the word holds the value still; a collection between would have made
+	// the register's copy, not the word, stale). Values known per block in
+	// order, at a join those all its predecessors agree on, through its
+	// phis; a back edge's predecessor is not yet known: nothing known.
+	public static var frameStores = true;
+	public static var storesRemoved = 0;
+	public static function stores(f:MFunc, fp:Int) {
+		if (!frameStores) return;
+		var vals = f.vals;
+		inline function res(v:Int):Int {
+			while (v >= 0 && vals[v].op == Copy && vals[v].a >= 0)
+				v = vals[v].a;
+			return v;
+		}
+		// (a base's offset from fp: -1 for another base)
+		function off(b:Int):Int {
+			var o = 0;
+			b = res(b);
+			while (b != fp) {
+				var x = vals[b];
+				if (x.op != Add || x.ty != I64) return -1;
+				var c = vals[res(x.b)];
+				if (c.op != Const || c.imm2 != 0 || c.imm < 0) return -1;
+				o += c.imm;
+				b = res(x.a);
+			}
+			return o;
+		}
+		var cfg = f.cfg();
+		var out = new Map<Int, Map<Int, Int>>();
+		var removed = false;
+		for (k in 0...cfg.size) {
+			var b = cfg.rpo[k];
+			var av = new Map<Int, Int>();
+			var preds = b.preds, known = preds.length > 0;
+			for (p in preds) if (!out.exists(p.id)) known = false;
+			if (known) {
+				var first = out.get(preds[0].id);
+				for (d => v in first) {
+					var all = true;
+					for (i in 1...preds.length) if (out.get(preds[i].id).get(d) != v) all = false;
+					if (all) av.set(d, v);
+				}
+				// (a phi of what each predecessor holds there)
+				if (preds.length > 1) for (x in b.ins) if (x.op == Phi && !x.dead && x.ty == I64) {
+					var d = -1, ok = true;
+					for (i in 0...preds.length) {
+						var a = res(x.args[i]), m = out.get(preds[i].id), hit = -1;
+						for (dd => vv in m) if (vv == a) { hit = dd; break; }
+						if (hit < 0 || (d >= 0 && hit != d)) { ok = false; break; }
+						d = hit;
+					}
+					if (ok && d >= 0) av.set(d, x.id);
+				}
+			}
+			for (x in b.ins.copy()) {
+				if (x.dead) continue;
+				switch x.op {
+					case Load if (x.mem == Opt.MFrame && x.size == 8):
+						var o = off(x.a);
+						if (o >= 0) av.set(o + x.imm, x.id);
+					case Store if (x.mem == Opt.MFrame):
+						var o = off(x.a);
+						if (o < 0 || x.size != 8) {
+							av = new Map();
+							continue;
+						}
+						var d = o + x.imm, v = res(x.c);
+						if (av.get(d) == v) {
+							b.ins.remove(x);
+							x.dead = true;
+							storesRemoved++;
+							removed = true;
+						} else {
+							// (another word at an overlapping place: none, words are aligned)
+							av.set(d, v);
+						}
+					case Call:
+						av = new Map();
+					case Store, TlsStore:
+					default:
+				}
+			}
+			out.set(b.id, av);
+		}
+		if (removed) f.edited();
 	}
 }

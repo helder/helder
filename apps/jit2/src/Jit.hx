@@ -372,6 +372,8 @@ class Jit {
 	public static var classCtors = true;
 	// (--graph: an inlined body's exit leaves the caller too, after the call)
 	public static var exitsOut = true;
+	// (and its call not one of the body's: the caller's values kept in registers)
+	public static var exitsQuiet = true;
 	public static var newFacts = false;
 	public static var stackScan = false;
 	public static var stringProofs = true;
@@ -949,6 +951,7 @@ class Jit {
 		var tb0 = haxe.Timer.stamp();
 		// (E35, --graph2: Graph's MIR for an optimizing compile, where it can)
 		if (Graph.on && tiers && !j.baseline && !region) mf = Graph.build(j);
+		var walked = mf == null;
 		if (mf == null) mf = j.build();
 		// (E34: hand-built MIR in place of this compile's, for the ceiling)
 		if (ideal != null && ideal == f.code.name && !j.baseline && j.osr == null && !region) {
@@ -960,6 +963,8 @@ class Jit {
 		}
 		// (--graph: preheaders, trivial phis, invariant guards hoisted: Guards)
 		if (graph && guardPass && tiers && !j.baseline && !region && j.lz && !j.cheap && !f.top) Guards.run(mf, j.loopHeads());
+		// (and frame stores of what the word holds: the walker's MIR, its fp)
+		if (graph && guardPass && walked && !(ideal != null && ideal == f.code.name) && tiers && !j.baseline && !region && !j.cheap) Guards.stores(mf, j.fp);
 		var tb1 = haxe.Timer.stamp();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);
@@ -2011,7 +2016,15 @@ class Jit {
 		if (traceExits) Sys.stderr().writeString('mkexit f${fn.id}${inl != null ? "i" + outer().fn.id : ""} ${fn.code.name} at ${at} pc ${pc} op ${code[pc]} learned ${learned} cell ${cell} refArm ${refArm} last ${outer().lastOpt} id ${Exit.all.length}\n');
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
+		var c0 = calls;
 		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);
+		// (an inlined body's exit that leaves the caller too (A5) is no call on
+		// the way to the caller's code after the call: counted only where the
+		// body's exits rejoin it after all, inlineBody)
+		if (inl != null && graph && exitsOut && exitsQuiet && !c0) {
+			calls = false;
+			exitCalled = true;
+		}
 		if (inl != null) inlineReturn(K.WORD, r, true) else ret(r);
 		exitIns += mf.vals.length - ins0;
 	}
@@ -2343,6 +2356,7 @@ class Jit {
 		// caller leaves for its own baseline after the call, so that its code
 		// after the call, a loop's next round, is reached only past no call)
 		var outs = [];
+		if (exitCalled && !(graph && exitsOut && Lambda.exists(rets, r -> !r.hole))) calls = true;
 		if (graph && exitsOut && Lambda.exists(rets, r -> !r.hole)) {
 			for (r in rets) if (r.hole) {
 				cur = r.b;
@@ -4352,6 +4366,7 @@ class Jit {
 	// anything known of objects here)
 	var calls = false;
 	var transitions = false;
+	var exitCalled = false;
 
 	function afterInline(j:Jit) {
 		if (j.calls) calls = true;

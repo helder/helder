@@ -2997,6 +2997,20 @@ zeroing of [rt_sp, rt_sp_hw) does not cover words a compiled frame stored
 above the last helper's frame; whether that can leave a stale root is an
 open question for the runtime's owner.
 
+### A6 (small): what an exit that leaves costs the caller's code
+
+With A5 an inlined body's exit no longer returns into the caller's code, so
+its call to the exit is not one of the body's calls: the caller keeps its
+values in registers and its facts after the inlined call where the body
+has no other call (`--no-exits-quiet`; counted as before where the exits
+rejoin after all). And `Guards.stores`: a store to a frame word of the
+value it already holds (read from it with no call or store to it between,
+on every path; at joins through phis) goes: the walker homes a slot again
+after every version start, where its value is the phi of the reads from
+that word (`--no-frame-stores`, stat `storesRemoved`, raytrace 449).
+steady Ir (G, `--field-reps`): raytrace 11.97 -> 11.51 Mi, richards 69.45
+-> 69.35, others unchanged. All lanes 3139/0.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger

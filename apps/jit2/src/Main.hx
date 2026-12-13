@@ -113,6 +113,8 @@ class Main {
 			else if (a == "--no-nested-ctors") Jit.nestedCtors = false;
 			else if (a == "--no-class-ctors") Jit.classCtors = false;
 			else if (a == "--no-exits-out") Jit.exitsOut = false;
+			else if (a == "--no-exits-quiet") Jit.exitsQuiet = false;
+			else if (a == "--no-frame-stores") Guards.frameStores = false;
 			else if (StringTools.startsWith(a, "--no-spec-after=")) Jit.noSpecAfter = Std.parseInt(a.substr(16));
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
@@ -242,6 +244,7 @@ class Main {
 				oneLayouts: Jit.oneLayouts,
 				polyReads: Jit.polyReads,
 				nestedInlined: Jit.nestedInlined,
+				storesRemoved: Guards.storesRemoved,
 				boundsHoisted: Guards.boundsHoisted,
 				boundsFolded: Guards.boundsFolded,
 				overflowFolded: Guards.overflowFolded,
