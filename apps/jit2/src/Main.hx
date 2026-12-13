@@ -95,6 +95,7 @@ class Main {
 				Jit.singleVersion = true;
 				Jit.finalExits = true;
 			}
+			else if (StringTools.startsWith(a, "--no-spec-after=")) Jit.noSpecAfter = Std.parseInt(a.substr(16));
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
 			else if (a == "--tiers") { Jit.tiers = true; Jit.lazyVers = true; Jit.lazyMode = 2; Jit.epochFacts = false; }
@@ -213,6 +214,8 @@ class Main {
 				rootWords: Rt.rootsUsed,
 				readSites: Jit.readSites,
 				lazyExits: Jit.lazyExits,
+				noSpecs: Jit.noSpecs,
+				coldGeneric: Jit.coldGeneric,
 				tierUps: Jit.tierUps,
 				exitRecompiles: Jit.exitRecompiles,
 				layoutTests: Jit.layoutTests,

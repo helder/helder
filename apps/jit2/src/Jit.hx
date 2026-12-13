@@ -36,6 +36,11 @@ class Fn {
 	public var firstRuns = 0;
 	// (ops whose specialized access missed: generic in later compilations)
 	public var unspec:Map<Int, Bool> = new Map();
+	// (pcs where exits kept being taken with nothing learned: compiled
+	// without speculation there, Jit.noSpecAfter)
+	public var noSpec:Map<Int, Bool> = new Map();
+	public var settled = false; // (Jit.futile's compile past the budget taken)
+	public var futile:Map<Int, Int> = new Map();
 	public var noProof:Map<Int, Bool> = new Map(); // (Jit.arrayVers 3)
 	// (roots words of its caches and constants, by site: kept across
 	// recompilations, and shared by a site's versions)
@@ -160,6 +165,11 @@ class Exit {
 	// the one compiled again for what the exit learns, and its generation)
 	public var outer = -1;
 	public var outerGen = 0;
+	// (a refinement's exit: the frame slot whose word it records in cell, by
+	// what the word is, rather than bit; -1 none)
+	public var slot = -1;
+	// (times taken)
+	public var taken = 0;
 
 	public function new(fn, pc, kinds, generic = false) {
 		this.fn = fn;
@@ -291,6 +301,7 @@ class Jit {
 	var numOp = false;
 	public static var exitRecompiles = 0;
 	var lz = lazyVers; // (this compile's: lazy exits)
+	var lastOpt = false; // (the last optimized compile the budget allows)
 	var baseline = false;
 	var cheap = false; // (tiers: the baseline or a continuation, with fewer versions)
 	// (tiers, --base-resume: a continuation only to the next loop header, where
@@ -500,11 +511,12 @@ class Jit {
 		lazyExits++;
 		if (!e.target.isNull()) {
 			if (traceExits) Sys.stderr().writeString('exit f${f.id} ${f.code.name} ${e.pc}:${e.kinds.join(",")}${e.generic ? ":g" : ""}${e.learned > 0 ? ":l" + e.learned : ""} target\n');
+			futile(f, e);
 			if (e.learned != 5) deopted(e.outer >= 0 ? Fn.all[e.outer] : f);
 			return CCall.c2(e.target, fp, e.targetArg);
 		}
 		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "") + (e.learned > 0 ? ":l" + e.learned : "");
-		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)}\n');
+		if (traceExits) Sys.stderr().writeString('exit ${f.code.name} $key memo ${f.regionOf.exists(key)} cell ${e.cell} bit ${e.bit} slot ${e.slot} gen ${e.gen}/${f.gen} opt ${f.optCompiles}\n');
 		if (e.generic) f.unspec.set(e.pc, true);
 		// (a loop's array locals not all arrays: not tested there again)
 		if (e.learned == 3) f.noProof.set(e.pc, true);
@@ -604,8 +616,15 @@ class Jit {
 		}
 		f.deopts++;
 		var had = e.cell >= 0 ? Mem.getI64(rootAddr(e.cell), 0) : 0;
-		var learnedNew = e.learned != 5 && (e.cell < 0 || (had & e.bit) == 0);
-		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, countOutcome(had, e.bit) | (INT_TAG | e.bit));
+		var bit = e.bit;
+		if (e.slot >= 0) {
+			// (what the word is, as the baseline's refine records it)
+			var hi = Std.int(haxe.Int64.getHigh(Mem.getI64(fp, (2 + e.slot) * 8)) >>> 16);
+			bit = hi == 0xFFFF ? 1 : hi >= 2 ? 2 : 4;
+		}
+		var learnedNew = e.learned != 5 && (e.cell < 0 || (had & bit) == 0);
+		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, countOutcome(had, bit) | (INT_TAG | bit));
+		if (!learnedNew) futile(f, e);
 		if (baseResume && baseGeneric) {
 			// (what the exit learned is new: the function compiled again, at its
 			// next call or by OSR from the baseline, while the budget allows)
@@ -687,6 +706,32 @@ class Jit {
 			if (ok) return i;
 		}
 		return -1;
+	}
+
+	// (an exit of the current code taken again with nothing new learned, no
+	// recompile pending: past noSpecAfter times at a pc, the op there compiled
+	// without speculation (refinement checks, cold and miss exits) at the next
+	// compile, which deopted() asks for while the budget allows, as V8 does
+	// after a deopt loop)
+	public static var noSpecAfter = 8;
+	public static var noSpecs = 0;
+	public static var coldGeneric = 0;
+
+	static function futile(f:Fn, e:Exit) {
+		if (e.learned != 0) return;
+		var df = e.outer >= 0 ? Fn.all[e.outer] : f, dg = e.outer >= 0 ? e.outerGen : e.gen;
+		if (df.dirty || dg != df.gen) return;
+		if (++e.taken == noSpecAfter && !f.noSpec.exists(e.pc)) {
+			f.noSpec.set(e.pc, true);
+			noSpecs++;
+			// (in the last compile the budget allowed: one compile more, once a
+			// function, so that the exit does not leave it at every run)
+			if (df.optCompiles >= tierCap && !df.settled) {
+				df.settled = true;
+				df.optCompiles = tierCap - 1;
+				df.deopts = deoptLimit;
+			}
+		}
 	}
 
 	// (exits taken often: compiled again with them, a bounded number of times)
@@ -857,6 +902,7 @@ class Jit {
 			// (the last optimized compile the budget allows: no exits, settled)
 			j.lz = lazyVers && !j.baseline && !region && (f.optCompiles < tierCap - 1 || finalExits && baseResume && baseGeneric);
 			j.cheap = j.baseline || region;
+			j.lastOpt = !j.baseline && !region && f.optCompiles >= tierCap - 1;
 			j.bridge = region && baseResume && baseGeneric && !(osr != null && osr.learned == 5);
 			if (replace) f.dirty = false;
 		}
@@ -1056,7 +1102,7 @@ class Jit {
 	}
 
 	function call(fnAddr:Int, args:Array<Int>, tys:Array<MTy>, ret:MTy):Int {
-		facts.clear();
+		clearFacts("call");
 		calls = true;
 		thisLive = false;
 		var i = ins(Call, ret);
@@ -1354,6 +1400,9 @@ class Jit {
 
 	function singleVer(at:Int, want:Array<Int>, list:Array<Ver>, cold:Bool):Ver {
 		var n = want.length, checks = inl == null && lz;
+		// (in the last compile, where nothing would learn from a misfit's
+		// exit, which every run would take: the BBV policy below)
+		if (checks && lastOpt) checks = false;
 		var tgt = headers[at] && inl == null ? [for (s in 0...n) fedKind(at, s, want[s], checks)] : want;
 		// (the facts known of the slots: those all arrivals have, where they
 		// arrive before; checked where they arrive later)
@@ -1825,7 +1874,7 @@ class Jit {
 	// lazy versioning: a jump to a version not yet run. The state boxed home,
 	// the runtime compiles the function again with the version and an entry
 	// at this state, and runs it from here: its result is this code's
-	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0, cell = -1, bit = 1) {
+	function exitTo(at:Int, want:Array<Int>, generic = false, learned = 0, cell = -1, bit = 1, slot = -1) {
 		var ins0 = mf.vals.length;
 		for (s in 0...want.length) {
 			var k = want[s];
@@ -1847,7 +1896,11 @@ class Jit {
 		if (cell >= 0) {
 			e.cell = cell;
 			e.bit = bit;
+			if (slot >= 0 && slot < want.length && want[slot] == K.WORD) e.slot = slot;
+			// (bit 0: only what the word is, where known)
+			if (bit == 0 && e.slot < 0) e.cell = -1;
 		}
+		if (traceExits) Sys.stderr().writeString('mkexit ${fn.code.name} at ${at} pc ${pc} learned ${learned} cell ${cell} refArm ${refArm} last ${outer().lastOpt} id ${Exit.all.length}\n');
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
 		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);
@@ -2442,7 +2495,7 @@ class Jit {
 			sp = 0;
 			for (s in 0...kind.length) kind[s] = K.DEAD;
 			// (nothing the resume path learned holds on the normal one)
-			facts.clear();
+			clearFacts("L2491");
 			fnFacts.clear();
 			cur = normal;
 			genCheck();
@@ -2531,7 +2584,7 @@ class Jit {
 
 	function enter(v:Ver) {
 		cur = v.block;
-		facts.clear();
+		clearFacts("L2580");
 		fnFacts.clear();
 		if (v.shapes != null) {
 			var n = v.kinds.length;
@@ -2804,7 +2857,7 @@ class Jit {
 		// (not where this pc has its specializations already: the generic path;
 		// --cap-num: where the profile saw only numbers, a check that leaves
 		// otherwise, so that the result is a number and adds no versions after)
-		var canCheck = seen >= 0 && tiers && lz && !baseline && !cheap && !learn && !fn.top && (inl == null || inlExits && outer().lz);
+		var canCheck = seen >= 0 && tiers && lz && !baseline && !cheap && !learn && !fn.top && !fn.noSpec.exists(pc) && (inl == null || inlExits && outer().lz);
 		// (--num-check: where the profile saw numbers and nothing but numbers, one
 		// check to a number rather than an int arm and a number arm: one version)
 		var numOnly = numCheck && canCheck && ((Mem.getI64(rootAddr(seen), 0) & (7 : I64)).toInt() & 6) == 2;
@@ -2813,8 +2866,16 @@ class Jit {
 		if (graph && canCheck) {
 			var m = (Mem.getI64(rootAddr(seen), 0) & (7 : I64)).toInt();
 			// (never reached in the baseline: an exit to it, which records)
+			// (in the last compile, which nothing compiles again: the op's
+			// generic code, not an exit that would leave it at every run)
+			if (m == 0 && graphCold && outer().lastOpt) {
+				coldGeneric++;
+				return false;
+			}
 			if (m == 0 && graphCold) {
-				exitTo(pc, wanted(pc), false, 0);
+				// (the exit records the word's outcome itself: the baseline may
+				// not refine where this does, as at a strict compare with a number)
+				exitTo(pc, wanted(pc), false, 0, seen, 0, s);
 				coldExits++;
 				return true;
 			}
@@ -2823,7 +2884,7 @@ class Jit {
 				if (m == 4) br(cmp(CULt, w, i64(DBL_OFF)), ok, ex);
 				else br(cmp(CUGe, w, i64(m == 1 ? INT_TAG : DBL_OFF)), ok, ex);
 				cur = ex;
-				exitTo(pc, wanted(pc), false, 0, seen, m == 1 ? 2 : m == 4 ? 3 : 4);
+				exitTo(pc, wanted(pc), false, 0, seen, m == 1 ? 2 : m == 4 ? 3 : 4, s);
 				restore(st);
 				cur = ok;
 				capNums++;
@@ -4071,7 +4132,7 @@ class Jit {
 	function afterInline(j:Jit) {
 		if (j.calls) calls = true;
 		if (j.transitions) transitions = true;
-		if (j.calls || j.transitions || !keepFacts) facts.clear();
+		if (j.calls || j.transitions || !keepFacts) clearFacts("afterInline");
 	}
 
 	inline function thisWord():Int return thisLive ? thisVal : load(fp, 8, Opt.MFrame);
@@ -4307,6 +4368,14 @@ class Jit {
 		} else generic();
 	}
 
+	static var traceFacts = Sys.getEnv("JIT2_TRACE_FACTS") != null;
+
+	function clearFacts(tag:String) {
+		if (traceFacts && facts.keys().hasNext())
+			Sys.stderr().writeString('clear ${tag} ${fn.code.name} pc ${pc} cold ${cur.cold} n ${Lambda.count(facts)}${inl != null ? " inl" : ""} last ${outer().lastOpt}\n');
+		facts.clear();
+	}
+
 	// (own properties by layout, not shape: objects whose shapes differ only by
 	// prototype, a class declared again, take the same specialized code)
 	public static var layoutGuards = true;
@@ -4329,6 +4398,7 @@ class Jit {
 		br(cmp(CEq, l, i32(sh.layout)), ok, fail);
 		cur = ok;
 		layoutTests++;
+		if (traceFacts) Sys.stderr().writeString('ltest ${fn.code.name} pc ${pc} v ${ov} last ${outer().lastOpt}\n');
 		facts.set(ov, lf);
 	}
 
@@ -4448,7 +4518,7 @@ class Jit {
 					// values that may be this object, no longer is)
 					store(ov, 0, i64(ns), Opt.MField);
 					transitions = true;
-					facts.clear();
+					clearFacts("L4483");
 					facts.set(ov, ns);
 				}
 				fieldStore(ov, off, fv, vk, ns != 0 ? ns : e);
@@ -4506,14 +4576,14 @@ class Jit {
 		cur = trans;
 		store(ov, 0, ns, Opt.MField);
 		transitions = true;
-		facts.clear();
+		clearFacts("L4540");
 		jmp(put);
 		cur = put;
 		var off = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
 		fieldStore(op2(Add, I64, ov, off), 0, vv, vk, null);
 		jmp(done);
 		cur = done;
-		facts.clear();
+		clearFacts("L4547");
 		sp -= define ? 1 : 2;
 		if (lazily) armGoto(next) else goto(next);
 		restore(st);
@@ -4530,7 +4600,7 @@ class Jit {
 	// (pseudo-slot k: one per kind of miss), or -1 where that path is
 	// compiled: taken already, or no exit possible here)
 	function missCell(k:Int):Int {
-		if (!missExits || !tiers || !lz || baseline || cheap || fn.top || inl != null && !(inlExits && outer().lz)) return -1;
+		if (!missExits || !tiers || !lz || baseline || cheap || fn.top || fn.noSpec.exists(pc) || inl != null && !(inlExits && outer().lz)) return -1;
 		var c = outcomeCell(k);
 		return Mem.getI64(rootAddr(c), 0) == (HOLE : I64) ? c : -1;
 	}

@@ -2659,6 +2659,61 @@ cleared at stores), every int-or-double field load decodes with a select
 (~9), and constants are rematerialized. DeltaBlue and raytrace regress:
 to be explained (exits ending in the baseline?).
 
+## E32: the optimizing tier under --graph: exits, facts, guards, loops (Worker A)
+
+Measured on the hoisted kernels, flags G (`--tiers --base-emit --base-any-pc
+--compile-share=0 --tier-up=2 --tier-per-op=0 --loop-facts --miss-exits
+--builtins --num-check --graph`), F is G without `--graph` (BBV). Steady
+instructions per run by cachegrind, (Ir of 20 runs - Ir of 12) / 8, exact;
+wall ms are noisy on the shared 4-core host (pinned to cores 0,1).
+
+### A0: exits that never learn
+
+Cause of DeltaBlue's 1440 exits at `extractPlan` pc 56 (`out.mark !== mark`):
+`Jit.needNums` refines a strict compare's word operand when the other is a
+number kind (here the const local `mark`), but the template baseline
+(`Base.needNums`), like the MIR baseline, never records a strict compare's
+operands. The cell stayed empty, so every compile emitted the empty-cell
+("cold") exit again, its exit carried no cell, learned nothing, and once the
+budget was spent it was memoized to the baseline resume: each call of
+`extractPlan` ran from pc 56 on in the baseline. richards had the same loop
+(255001 exits under G).
+
+Fixes (all general, none kernel-specific):
+- The refinement exits record themselves: an `Exit.slot`, the frame slot of
+  the refined word, and the exit classifies the word as the baseline's
+  refine would (int, number, other) into the outcome cell. The cold exit
+  thus learns even where the baseline never refines, and the number/int
+  check exits record what the word was, not a guess.
+- An exit of the current code (no recompile pending) taken
+  `--no-spec-after=N` (8) times with nothing new learned marks its pc
+  "no speculation" (`Fn.noSpec`): there refine takes no check or cold exit
+  and access misses take no miss exit. In the last compile the budget
+  allows, such an exit buys back one compile, once per function (bounded:
+  `tierCap` + 1); without it the exit is memoized to the baseline and every
+  run leaves the code there.
+- In the last compile (nothing compiles again, so an exit only to learn is
+  futile): an empty-cell refinement takes the op's generic code, and a
+  single-version misfit (narrowing at a non-header or a header the
+  baseline never ran) takes the BBV policy instead of a check that exits.
+
+lazyExits per run of the kernel, BBV (F) / G before / G after:
+matmul 9/9/9, nbody 9/58/11, raytrace 12/15/13, deltablue 13/1469/25,
+richards 5/255001/8.
+
+Steady Ir per run (Mi), G before -> after (F for reference):
+matmul 17.00 -> 17.00 (16.99), nbody 34.08 -> 33.74 (194.8),
+raytrace 24.26 -> 24.25 (23.04), deltablue 282.0 -> 129.7 (179.4),
+richards 106.0 -> 101.2 (96.6). DeltaBlue under G is now 28% below BBV
+in instructions; wall about 8.0-8.4 ms against 12.4-13.2 before (two
+runs). Compile ms: DeltaBlue 51 -> 60-76 (BBV policy in the last compile
+and the extra compile: versions 424 -> 585), the others within noise.
+
+Test lane `grg0` (G, `--deopt-limit=1`, 16 KB nursery) and test
+`graphexit.js` (a strict compare against a field never a number in the
+baseline, kinds changing after the budget, a push that starts missing
+late, -0/NaN/2^31 under strict compares): its exits 619 -> 21.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger
