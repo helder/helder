@@ -87,7 +87,7 @@ frontend and hxmc are unchanged.
 
 ## Measurements
 
-At E35-C5 (origin/jit2 27825215d plus E35-C1..C5), with hxmc patches
+At E35-C6 (origin/jit2 27825215d plus E35-C1..C6), with hxmc patches
 0002-0005 via HXMC_SRC, on AVX. The flags are the brief's G, plus
 `--graph2`. Ir is callgrind's, per call in the steady state (ceilw/ird.sh;
 mmw and dnbw). "Ideal" is E34's Ideal.hx, js variant; its compile is a
@@ -97,9 +97,9 @@ a warm-up with `n = 2`.
 
 | | graph2 | G (walker) | ideal js | criterion |
 |---|---|---|---|---|
-| multiply MIR / bytes (steady compile, OSR 50) | 391 / 1728 | 1075 / 3824 | 200 / 816 | ≤1.5x: **no** (2.0x / 2.1x) |
-| advance MIR / bytes, OSR 26 | 702 / 3792 | 2617 / 9920 | 502 / 2160 | ≤2x: **yes** (1.40x / 1.76x) |
-| advance MIR / bytes, OSR 221 (the last compile, the steady code) | 805 / 4432 | 2852 / 10720 | 502 / 2160 | ≤2x: MIR **yes** (1.60x), bytes **no, by 2.6%** (2.05x) |
+| multiply MIR / bytes (steady compile, OSR 50) | 389 / 1696 | 1075 / 3824 | 200 / 816 | ≤1.5x: **no** (1.95x / 2.08x) |
+| advance MIR / bytes, OSR 26 | 623 / 3344 | 2617 / 9920 | 502 / 2160 | ≤2x: **yes** (1.24x / 1.55x) |
+| advance MIR / bytes, OSR 221 (the last compile, the steady code) | 726 / 4000 | 2852 / 10720 | 502 / 2160 | ≤2x: **yes** (1.45x / 1.85x) |
 | compile ms, each | 0-3 | 0-4 | 0 | ≤3: **yes**, one outlier (see below) |
 | steady Ir per multiply call | 12.03M | 14.22M | 11.87M | ≤+15%: **yes** (+1.3%) |
 | steady Ir per advance call | 2644 | 4158 | 3176 | ≤+15%: **yes** (-17%) |
@@ -126,6 +126,10 @@ Compile time:
 
 Ir history:
 
+- C6 sends a locals tail whose kind for a local differs from what most
+  tails have (the entry's tail, its arguments still words) to its own exit,
+  so the rest share those locals' stores. Cold code only: advance OSR 221
+  805 -> 726 MIR, 4432 -> 4000 B; Ir unchanged.
 - C5 reuses a field read within a block, until a store to that offset
   through any object, a call or a transition, and a word's refinement
   within a block. Advance: 2924 -> 2644 Ir, OSR 221 878 -> 805 MIR.
@@ -184,8 +188,8 @@ does not specialize that case either.
 
 ## Next steps
 
-1. MIR and bytes. multiply still misses ≤1.5x (2.0x MIR, 2.1x bytes), and
-   advance's last compile misses ≤2x on bytes by 2.6% (2.05x). What is left of the
+1. MIR and bytes. multiply still misses ≤1.5x (1.95x MIR, 2.08x bytes);
+   advance meets ≤2x since C6. What is left of the
    cold code is structural: storing and boxing every live local per
    state.
    - Exits that name where each value lives (a stack map, which needs

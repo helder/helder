@@ -757,11 +757,35 @@ class Graph {
 		// kind, where that saves more than it costs; the slot's word is not
 		// read where it is dead)
 		var ls = [for (t in tailList) if (t.next == null && t.block.preds.length > 0) t];
+		// (a tail whose kind for a local differs from the kind most tails
+		// have, there being 3 or more of those, exits on its own: the entry's
+		// tail, its arguments still words, would keep them from the rest)
+		inline function vk(t:Tail, s:Int) return t.vkinds[s] == K.REF ? K.WORD : t.vkinds[s];
+		var solo = [];
+		if (ls.length >= 4) {
+			var mk = [for (s in 0...nloc) K.DEAD];
+			for (s in 0...nloc) {
+				var counts = new Map<Int, Int>(), best = 0;
+				for (t in ls) if (t.kinds[s] != K.DEAD) {
+					var c = (counts.exists(vk(t, s)) ? counts.get(vk(t, s)) : 0) + 1;
+					counts.set(vk(t, s), c);
+					if (c > best) { best = c; mk[s] = vk(t, s); }
+				}
+				if (best < 3) mk[s] = K.DEAD;
+			}
+			for (t in ls) {
+				var off = false;
+				for (s in 0...nloc) if (mk[s] != K.DEAD && t.kinds[s] != K.DEAD && vk(t, s) != mk[s]) off = true;
+				if (off) solo.push(t);
+			}
+			if (solo.length * 4 > ls.length) solo = [];
+			for (t in solo) ls.remove(t);
+		}
 		var common = [for (s in 0...nloc) false], ck = [for (s in 0...nloc) K.DEAD];
 		if (ls.length >= 2) for (s in 0...nloc) {
 			var k = K.DEAD, live = 0, ok = true;
 			for (t in ls) if (t.kinds[s] != K.DEAD) {
-				var tk = t.vkinds[s] == K.REF ? K.WORD : t.vkinds[s];
+				var tk = vk(t, s);
 				if (k != K.DEAD && tk != k) ok = false;
 				k = tk;
 				live++;
@@ -778,6 +802,7 @@ class Graph {
 			last.vkinds = ck;
 			last.predLocals = [];
 		}
+		for (t in solo) fillTail(t);
 		for (t in ls) fillTail(t, last == null ? null : common, last);
 		if (last != null) fillTail(last);
 	}

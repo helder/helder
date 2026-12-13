@@ -3378,3 +3378,20 @@ Results:
 - multiply is unchanged.
 - Test: new `graph2alias.js` (one object under two names, another layout's
   field at the same offset, a call and a transition between reads).
+
+### C6: one entry tail no longer blocks shared stores
+
+- The common last tail stores a local once for every locals tail that has
+  it with the same kind. The entry's tail has the arguments still as words,
+  so on advance `nbody` and `dt` were boxed and stored in each of 12 tails.
+- Now, when 3 or more tails agree on a local's kind, a tail that disagrees
+  exits on its own (if that is at most a quarter of the tails), and the
+  rest share the store.
+
+Results:
+
+- advance OSR 221: 805 -> 726 MIR, 4432 -> 4000 B (1.45x / 1.85x the ideal;
+  meets ≤2x). OSR 26: 702 / 3792 -> 623 / 3344. multiply: 391 / 1728 ->
+  389 / 1696.
+- Steady Ir unchanged (cold code): 12.03M and 2644.
+- Outputs equal node on all 76 perf-out/w programs.
