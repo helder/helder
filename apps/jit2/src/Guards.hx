@@ -32,6 +32,12 @@ typedef LoopHead = {block:MBlock, slots:Array<Int>, exit:(MBlock, Array<Int>) ->
 //   header is read). In a loop with any call (one that may collect), no
 //   value that may be a reference is hoisted (it would live in a register
 //   across a collection: never derived pointers across collecting calls).
+// - Induction variables i = phi(start, i + 1) of a header that leaves unless
+//   i < x: i >= 0 (checked on the way in unless start is a constant >= 0).
+//   Then a guard's bounds check i <u len, len invariant, becomes x <= len
+//   on the way in (or nothing where len is x itself, or the same load of
+//   memory the loop never writes); one of o + i, o invariant, becomes
+//   0 <= o and o + x <= len; o + i's int overflow check, o + x <= 2^31.
 // Every fact stays established by a guard that exits; nothing here is
 // specific to a program.
 //
@@ -46,6 +52,9 @@ class Guards {
 	public static var ranges = true;
 	public static var rangeChecks = 0;
 	public static var rangeFolds = 0;
+	public static var boundsHoisted = 0;
+	public static var boundsFolded = 0;
+	public static var overflowFolded = 0;
 	static var trace = Sys.getEnv("JIT2_TRACE_GUARDS") != null;
 
 	public static function run(f:MFunc, heads:Array<LoopHead>) {
@@ -160,6 +169,7 @@ class Guards {
 		// is (else a check on the way in, in the preheader), and x >= 1 in
 		// what the test's true way dominates. A multiply's -0 test, (a | b)
 		// >= 0, of two such values is then true.
+		var ivs = new Map<Int, {iv:Int, x:Int, at:Int}>(); // (header block id: its induction variable)
 		if (ranges) {
 			var nonneg = new Map<Int, Bool>();
 			var pos:Array<{v:Int, at:Int}> = [];
@@ -201,6 +211,7 @@ class Guards {
 				}
 				nonneg.set(iv.id, true);
 				pos.push({v: x, at: bk});
+				ivs.set(h.id, {iv: iv.id, x: x, at: bk});
 			}
 			if (pos.length > 0) {
 				inline function nn(v:Int, at:Int):Bool {
@@ -317,9 +328,74 @@ class Guards {
 				var e0 = isExit(t0, inBody(t0)), e1 = isExit(t1, inBody(t1));
 				if (e0 == e1 || !(e0 ? inBody(t1) : inBody(t0))) continue;
 				var exitBlock = e0 ? t0 : t1, okBlock = e0 ? t1 : t0;
+				// (an induction variable i < x (0 <= i) in what a guard tests:
+				// - a bounds check i <u len, len invariant: x <= len on the way in;
+				// - one of o + i, o invariant: 0 <= o and o + x <= len there;
+				// - o + i's int overflow check: o + x <= 2^31 there)
+				var bound = -1, off = -1, iv = ivs.get(h.id), cv = vals[res(br.a)];
+				inline function invariant(w:Int):Bool
+					return vals[w].op == Const || vals[w].block == null || !inBody(vals[w].block);
+				inline function plusIv(ad:MIns):Int
+					return if (ad.op != Add || ad.ty != I32 || ad.a < 0 || ad.b < 0) -1
+					else if (res(ad.a) == iv.iv && invariant(res(ad.b))) res(ad.b)
+					else if (res(ad.b) == iv.iv && invariant(res(ad.a))) res(ad.a)
+					else -1;
+				if (iv != null && cv.op == Cmp && cv.a >= 0 && cv.b >= 0 && cfg.dominates(iv.at, chain[ci])) {
+					var ca = vals[res(cv.a)], cb = vals[res(cv.b)];
+					if ((cv.imm == (CULt : Int) && !e0 || cv.imm == (CUGe : Int) && e0) && cb.ty == I32) {
+						if (ca.id == iv.iv) bound = cb.id
+						else if ((off = plusIv(ca)) >= 0) bound = cb.id;
+					} else if ((cv.imm == (CGe : Int) && !e0 || cv.imm == (CLt : Int) && e0) && cb.op == Const && cb.imm == 0
+						&& ca.op == And && ca.ty == I32 && ca.a >= 0 && ca.b >= 0 && invariant(iv.x)) {
+						var x1 = vals[res(ca.a)], x2 = vals[res(ca.b)];
+						if (x1.op == Xor && x2.op == Xor && x1.b >= 0 && x2.b >= 0 && res(x1.b) == res(x2.b)) {
+							var r = vals[res(x1.b)], o = plusIv(r);
+							var p1 = res(x1.a), p2 = res(x2.a);
+							if (o >= 0 && (p1 == res(r.a) && p2 == res(r.b) || p1 == res(r.b) && p2 == res(r.a))) {
+								// (no overflow: checked once, on the way in)
+								var sv = sum(f, t, o, iv.x);
+								var lim = mk(f, t, Const, I64);
+								lim.imm = 0x80000000;
+								lim.imm2 = 0;
+								var c = mk(f, t, Cmp, I32);
+								c.imm = (CGt : Int);
+								c.a = sv;
+								c.b = lim.id;
+								t = guardAt(f, t, h, v, c.id, true, loopsOf);
+								if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: overflow folded\n');
+								br.op = Jmp;
+								br.a = -1;
+								br.targets = Vector.fromArrayCopy([okBlock]);
+								x.succs.remove(exitBlock);
+								exitBlock.preds.remove(x);
+								overflowFolded++;
+								continue;
+							}
+						}
+					}
+				}
+				// (len the loop's bound itself, or the same load of memory the
+				// loop never writes: i < len already, and i >= 0)
+				if (bound >= 0 && off < 0) {
+					var l0 = vals[iv.x], l1 = vals[bound];
+					if (bound == iv.x
+						|| l0.op == Load && l1.op == Load && l0.mem == l1.mem && l0.imm == l1.imm && l0.size == l1.size
+						&& l0.signed == l1.signed && l0.b < 0 && l1.b < 0 && res(l0.a) == res(l1.a)
+						&& l0.mem != Opt.MOther && !killAll && !calls && !kills.exists(l0.mem) && !kills.exists(Opt.MOther)) {
+						if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: bound folded\n');
+						br.op = Jmp;
+						br.a = -1;
+						br.targets = Vector.fromArrayCopy([okBlock]);
+						x.succs.remove(exitBlock);
+						exitBlock.preds.remove(x);
+						boundsFolded++;
+						continue;
+					}
+				}
+				if (bound >= 0 && !invariant(iv.x)) bound = -1;
 				// the condition's computation in the loop
 				var slice:Array<MIns> = [], seen = new Map<Int, Bool>(), ok = true;
-				var stack = [res(br.a)];
+				var stack = [bound >= 0 ? bound : res(br.a)];
 				while (stack.length > 0) {
 					var id = stack.pop();
 					if (id < 0 || seen.exists(id)) continue;
@@ -375,8 +451,36 @@ class Guards {
 					y.block = t;
 					t.ins.insert(t.ins.length - 1, y);
 				}
-				var t2 = guardAt(f, t, h, v, br.a, e0, loopsOf);
-				if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: hoisted ${slice.length}\n');
+				var t2 = if (bound >= 0 && off < 0) {
+					var xv = here(f, t, iv.x);
+					var c = mk(f, t, Cmp, I32);
+					c.imm = (CGt : Int);
+					c.a = xv;
+					c.b = bound;
+					boundsHoisted++;
+					guardAt(f, t, h, v, c.id, true, loopsOf);
+				} else if (bound >= 0) {
+					var o = vals[off];
+					if (!(o.op == Const && o.imm >= 0)) {
+						var z = mk(f, t, Const, I32);
+						var ov = here(f, t, off);
+						var c = mk(f, t, Cmp, I32);
+						c.imm = (CLt : Int);
+						c.a = ov;
+						c.b = z.id;
+						t = guardAt(f, t, h, v, c.id, true, loopsOf);
+					}
+					var len = mk(f, t, SExt, I64);
+					len.a = bound;
+					var sv = sum(f, t, off, iv.x);
+					var c = mk(f, t, Cmp, I32);
+					c.imm = (CGt : Int);
+					c.a = sv;
+					c.b = len.id;
+					boundsHoisted++;
+					guardAt(f, t, h, v, c.id, true, loopsOf);
+				} else guardAt(f, t, h, v, br.a, e0, loopsOf);
+				if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: hoisted ${slice.length}${bound >= 0 ? " bound" : ""}\n');
 				// the guard in the loop: a jump
 				br.op = Jmp;
 				br.a = -1;
@@ -428,6 +532,28 @@ class Guards {
 		}
 		v.exit(ex, hs);
 		return t2;
+	}
+
+	// (v usable at the end of block t: a constant there, else v)
+	static function here(f:MFunc, t:MBlock, v:Int):Int {
+		var y = f.vals[v];
+		if (y.op != Const) return v;
+		var z = mk(f, t, Const, y.ty);
+		z.imm = y.imm;
+		z.imm2 = y.imm2;
+		z.f = y.f;
+		return z.id;
+	}
+
+	// (the I64 sum of ints a and b, at the end of block t)
+	static function sum(f:MFunc, t:MBlock, a:Int, b:Int):Int {
+		var x = mk(f, t, SExt, I64), y = mk(f, t, SExt, I64);
+		x.a = here(f, t, a);
+		y.a = here(f, t, b);
+		var s = mk(f, t, Add, I64);
+		s.a = x.id;
+		s.b = y.id;
+		return s.id;
 	}
 
 	static function mk(f:MFunc, b:MBlock, op:Op, ty:MTy):MIns {

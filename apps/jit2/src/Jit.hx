@@ -1943,7 +1943,7 @@ class Jit {
 			// (bit 0: only what the word is, where known)
 			if (bit == 0 && e.slot < 0) e.cell = -1;
 		}
-		if (traceExits) Sys.stderr().writeString('mkexit ${fn.code.name} at ${at} pc ${pc} learned ${learned} cell ${cell} refArm ${refArm} last ${outer().lastOpt} id ${Exit.all.length}\n');
+		if (traceExits) Sys.stderr().writeString('mkexit f${fn.id}${inl != null ? "i" + outer().fn.id : ""} ${fn.code.name} at ${at} pc ${pc} op ${code[pc]} learned ${learned} cell ${cell} refArm ${refArm} last ${outer().lastOpt} id ${Exit.all.length}\n');
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
 		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);

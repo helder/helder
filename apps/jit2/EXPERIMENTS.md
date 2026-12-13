@@ -2809,6 +2809,39 @@ not an array, an empty loop, k*n overflowing), OSR into a loop whose
 invariant changes later, a call changing an invariant local's layout,
 induction bounds at +-2^31, -0 from k * 0 with k negative.
 
+### A2b: bounds and overflow checks of induction variables
+
+Guards.hx, with the ranges above (i = phi(start, i + 1), 0 <= i < x in the
+loop), on the guards of the loop's every round:
+- a bounds check `i <u len`, len computed in the loop only from what it
+  cannot change: `x <= len` once in the preheader (signed: 0 <= i < x <=
+  len); none at all where len is x itself or the same load as the header's
+  of memory the loop never writes and with no call (`for (k < a.length)
+  a[k]`);
+- one of `o + i`, o invariant: `0 <= o` and `o + x <= len` (as 64-bit sums);
+- the int overflow check of `o + i` (`(o ^ r) & (i ^ r) < 0`): `o + x <=
+  2^31` once.
+Each failing check exits at the header with learned 3, as A2's guards.
+Stats `boundsHoisted`, `boundsFolded`, `overflowFolded`.
+
+Inner loop Ir per iteration: mmflat 71.1 -> 62.2 (`a[i*n + k]`'s overflow
+and bounds checks; `b[k*n + j]` keeps its: k*n is no invariant, a derived
+induction variable would be the next step), mm2d 64.5 -> 60.5 (`ai[k]` and
+`b[k]` bounds). Steady Ir per run: matmul 17.02 -> 15.98 (-6%); nbody,
+raytrace, deltablue, richards unchanged (G and G --field-reps). Gate mm2d
+<= 55 still not met: what is left a round is `b[k]`'s type and layout test
+(no element facts), two hole tests and two int-or-double decodes (about 28
+instructions). Tests: `graphbounds.js` (past the end, an empty or negative
+range, a negative start, an array shortened in the loop, a length bound
+over two arrays, holes and short rows in a 2-D product, o + i below 0,
+past the end and at 2^31). All lanes 2088/0.
+
+Noted, not changed: with B1's `--field-reps`, richards takes 39 lazy
+exits against 9 without (two `get_field2` miss exits, A1's, each taken 8
+times in the last compile before the no-speculation rule ends them; the
+reps make more of its sites see a second layout), and its steady Ir is
+99.6 against 88.3 Mi.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger
