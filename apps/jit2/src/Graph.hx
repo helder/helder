@@ -45,16 +45,23 @@ import hxmc.unsafe.Ptr;
 @:hxmc.unsafe(gc)
 class Graph {
 	public static var on = false;
+	// (--graph2-inline: small monomorphic callees inlined, by the walker's code)
+	public static var inlines = false;
 	public static var built = 0;
 	public static var bails = 0;
 	public static var exits = 0;
 	public static var reasons:Map<String, Int> = new Map();
 	static var trace = Sys.getEnv("JIT2_GRAPH_TRACE") != null;
 	static var only = Sys.getEnv("JIT2_GRAPH_ONLY");
+	static var nth = Sys.getEnv("JIT2_GRAPH_NTH");
+	static var calls = 0;
 
 	public static function build(j:Jit):MFunc {
 		if (j.fn.top) return fail("top level");
 		if (only != null && only != j.fn.code.name) return fail("JIT2_GRAPH_ONLY");
+		// (diagnosis: JIT2_GRAPH_NTH=k builds only the k-th function it is asked for)
+		calls++;
+		if (nth != null && Std.parseInt(nth) != calls) return fail("JIT2_GRAPH_NTH");
 		var g = new Graph(j);
 		var mf:MFunc = null, t0 = haxe.Timer.stamp();
 		var extra0 = j.stackExtra, calls0 = j.calls, trans0 = j.transitions, this0 = j.thisLive;
@@ -1979,6 +1986,65 @@ class Graph {
 		return true;
 	}
 
+	// the callee the site saw inlined where the walker would inline it: its
+	// body by a walker of its own (Jit.inlineBody, as Jit.inlineCall), its
+	// exits the walker's inlined ones (they run the callee on in its
+	// baseline and come back with its result), a guard on the callee's code
+	// to the call otherwise; the two met as a slow path's (withSlow). The
+	// result pushed; false: not inlined, nothing emitted
+	function inlineCall(a:Int, fnSlot:Int, thisV:Int, site:Int):Bool {
+		if (!Jit.inlining || j.inl != null || !j.inlineRoom()) return false;
+		var w = Mem.getI64(rootAddr(site), 0);
+		if (Mem.ult(w, INT_TAG)) return false;
+		var fi = (w & 0xFFFFFFFF).toInt();
+		if (fi < 0 || fi >= Fn.all.length || fi == fn.id) return false;
+		var cf = Fn.all[fi], cj = new Jit(cf);
+		if (!Jit.inlinable(cf, cj)) return false;
+		var f = j.word(fnSlot);
+		var known = j.fnFacts.get(f) == w;
+		var consumed = nloc + j.sp - fnSlot;
+		var r = withSlow(slow -> {
+			if (!known) {
+				var g1 = j.block(), g2 = j.block(), body = j.block();
+				j.br(j.cmp(CULt, j.op2(Sub, I64, f, j.i64(UNDEF + 1)), j.i64(((1 : I64) << 48) - UNDEF - 1)), g1, slow);
+				j.cur = g1;
+				j.br(j.cmp(CEq, j.load(f, 3, Opt.MField, I32, 1), j.i32(Obj.FUNCTION)), g2, slow);
+				j.cur = g2;
+				j.br(j.cmp(CEq, j.load(f, Obj.W_FN * 8, Opt.MField), j.i64(w)), body, slow);
+				j.cur = body;
+			}
+			Jit.inlined++;
+			j.fnFacts.set(f, w);
+			var args = [for (i in 0...a) {k: j.kind[j.top(a - 1 - i)], v: j.val[j.top(a - 1 - i)]}];
+			j.spill(consumed);
+			var out = j.op2(Add, I64, j.fp, j.i64(j.frameWords * 8));
+			j.store(out, 0, f, Opt.MFrame);
+			j.store(out, 8, thisV, Opt.MFrame);
+			cj.inl = j;
+			cj.thisVal = thisV;
+			cj.thisFact = j.facts.get(thisV);
+			cj.epochIn = j.facts.get(Jit.EPOCH);
+			var res = cj.inlineBody(j.mf, j.cur, out, args, false);
+			j.afterInline(cj);
+			j.stackExtra = Std.int(Math.max(j.stackExtra, cj.frameWords + cj.stackExtra));
+			if (res.exc != null) {
+				j.cur = res.exc;
+				j.raise();
+			}
+			j.cur = res.join;
+			j.sp -= consumed;
+			if (cj.calls || !Jit.keepFacts) j.reload(0);
+			return j.box(res.k, res.v);
+		}, () -> {
+			j.callJs(a, fnSlot, thisV, -1, site);
+			var v = j.word(j.top());
+			j.sp--;
+			return v;
+		});
+		j.push(K.WORD, r);
+		return true;
+	}
+
 	// (the walker's test for inlining new F(...), F the one the site saw)
 	function ctorInlinable():Bool {
 		if (!Jit.inlining || j.inl != null || !j.inlineRoom()) return false;
@@ -2048,7 +2114,9 @@ class Graph {
 		// (the call; whatever it does to shapes)
 		var fnSlot = j.top(a);
 		var thisV = op == B.call ? j.i64(UNDEF) : j.word(j.top(a + 1));
-		j.callJs(a, fnSlot, thisV, -1, site);
+		if (inlines && inlineCall(a, fnSlot, thisV, site)) {
+			// (done: the result pushed)
+		} else j.callJs(a, fnSlot, thisV, -1, site);
 		killed();
 		if (op == B.call_method) {
 			var t = j.top();

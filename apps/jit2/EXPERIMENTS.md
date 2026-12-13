@@ -3650,3 +3650,46 @@ Results (Ir per call, ceilw/ird.sh):
 
 - All 76 perf-out/w programs and the kernels equal node with the three
   flags.
+
+### C10: inlining behind --graph2-inline (off)
+
+- `--graph2-inline` inlines a call where the walker would inline it: the
+  site saw one callee, which is small and inlinable, and inlineRoom
+  allows it.
+  - The body is emitted by a walker of its own (Jit.inlineBody, as
+    Jit.inlineCall does), guarded on the callee's code (W_FN), with the
+    plain call as the slow path. The two meet as a slow path's do
+    (withSlow: phis, facts cleared).
+  - Exits inside the body are the walker's inlined exits (--graph turns
+    on --inl-exits). Such an exit runs the callee on in its own baseline
+    and comes back with the result, so the caller's compiled frame stays.
+- New lane g2i: --graph2 --graph2-inline, deopt limit 1, 16 KB minor heap.
+  All lanes: 3124 passed, 0 failed.
+- `JIT2_GRAPH_NTH=k` (diagnosis) makes Graph build only the k-th function
+  it is asked for.
+
+Gate (steady per-iteration ms from the programs' __TIME__, last of 7
+iterations, three runs each):
+
+| program | walker G | G --graph2 | G --graph2 --graph2-inline |
+|---|---|---|---|
+| raytrace_hoist | 1.05 | 1.03-1.07 | 1.05-1.07 |
+| deltablue_hoist | 5.6 | 13-15 | 12.1-12.4 |
+| richards_hoist | 4.0 | 5.6 | 5.6-5.7 |
+| alloc3 (whole run, ms) | 37-38 | 37 | 37 |
+
+- The gate fails, so the flag stays off. It fails mostly because of
+  --graph2 itself on object-heavy code, not inlining: deltablue is 2.3x
+  slower and richards 1.4x.
+  - By JIT2_GRAPH_NTH, the cost is in a few compiles: benchDeltaBlue's OSR
+    loop (10.8 ms alone, against 5.6) and four small methods.
+  - Their exits are few (13 taken), and the walker inlines no more into
+    benchDeltaBlue than Graph does. So the steady code itself is slow.
+  - Likely causes: polymorphic `plan[j].execute()` reads that went generic
+    (jit2_ic_read, a C call each time, where the walker has versions), and
+    2-way reads boxing their results.
+  - Making Graph return null on generic reads gives 10.6 ms instead of 13;
+    that is not enough, and not committed.
+- Code and compile time (opt compiles over the whole run):
+  - raytrace: 132.1 / 132.9 / 135.5 KB; 42 / 44 / 50 ms.
+  - deltablue: 161.3 / 140.2 / 143.7 KB; 54 / 54 / 48 ms.

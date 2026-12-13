@@ -104,6 +104,7 @@ class Main {
 				Jit.inlExits = true;
 			}
 			else if (a == "--graph2") Graph.on = true;
+			else if (a == "--graph2-inline") Graph.inlines = true;
 			else if (a == "--no-inl-exits") Jit.inlExits = false;
 			else if (a == "--no-guard-pass") Jit.guardPass = false;
 			else if (a == "--no-guard-hoist") Guards.on = false;
