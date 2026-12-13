@@ -55,10 +55,15 @@ unchanged.
   slots, DEAD for dead locals. The baseline resumes at that pc
   (`--base-any-pc`). Learning works as in E32: cell, bit, slot, `generic`,
   `learned=3`.
-- **Fallback**. Graph returns null on any op it does not handle, on any
-  feedback shape it does not handle (polymorphic reads, numbers mixed with
-  other values), on a loop entered past its header, and on an OSR entry that
-  is not at a header. Before returning null it restores the walker's state
+- **Fallback**. Graph returns null:
+  - on any op it does not handle;
+  - on any feedback shape it does not handle (polymorphic prototype reads,
+    element caches that missed);
+  - on a loop entered past its header;
+  - on an OSR entry that is not at a header.
+
+  Values whose cells saw numbers and other values go to the runtime's
+  operators (`jit2_binary`, `jit2_strict_eq`). Before returning null it restores the walker's state
   (sp, facts, stack extra and the rest).
 - **Kept as they were**:
   - NaN normalization: every double boxed goes through `Jit.box K.NUM`.
@@ -76,9 +81,9 @@ loop bodies.
 
 | | graph2 | G (walker) | ideal js | criterion |
 |---|---|---|---|---|
-| multiply MIR / bytes (steady compile, OSR 50) | 564 / 2080 | 1075 / 3824 | 200 / 816 | ≤1.5x: **no** (2.8x / 2.5x) |
-| multiply, normal entry | 452 / 1680 | 664 / 2192 | | |
-| advance MIR / bytes (OSR 26 / OSR 221) | 1334 / 5360, 1471 / 6032 | 2617 / 9920, 2852 / 10720 | 502 / 2160 | ≤2x: **no** (2.7x / 2.5x) |
+| multiply MIR / bytes (steady compile, OSR 50) | 527 / 2016 | 1075 / 3824 | 200 / 816 | ≤1.5x: **no** (2.6x / 2.5x) |
+| multiply, normal entry | 388 / 1520 | 664 / 2192 | | |
+| advance MIR / bytes (OSR 26 / OSR 221) | 1191 / 5136, 1329 / 5824 | 2617 / 9920, 2852 / 10720 | 502 / 2160 | ≤2x: **no** (2.4x / 2.4x) |
 | compile ms, each | 0-3 | 0-4 | 0 | ≤3: **yes** |
 | steady Ir per multiply call (mmw) | 12.02M | 14.08M | 11.87M | ≤+15%: **yes** (+1.3%) |
 | steady Ir per advance call (dnbw) | 2924 | 4158 | 3176 | ≤+15%: **yes** (-8%) |
@@ -100,22 +105,27 @@ On multiply's OSR compile, 273 instructions are hot and 278 cold.
 
 ### Fallback
 
-Over apps/jit2/test/*.js (61 files), graph2 built 260 compiles. In 199
-cases it returned null and the walker compiled instead (43%). Top reasons:
+Over apps/jit2/test/*.js (63 files, C2), graph2 built 346 compiles. In 148
+cases it returned null and the walker compiled instead (30%; it was 43% at
+C1). Top reasons:
 
-- polymorphic reads: 31
-- numbers mixed with other values at a refinement: 25
-- an element access that had missed: 20
-- generic `length`: 17
-- an operand that is not a number (add / cmp_jump): 27
-- define_field: 15
+- generic `length`: 24
+- define_field: 17
+- element accesses that had missed: 17
+- polymorphic reads of prototype or string properties: 15
 - string properties: 10
-- closures, constructors, try/catch, cells: about 30
+- constructors: 10
+- typeof, closures, try/catch, cells, var refs: about 35
 
-On the five `*_hoist.js` programs: arguments objects, call_constructor,
-`get_var_ref_check`, `new_cell`, `to_string`. There is also one "back edge
-before its header" each: a loop whose back edge comes earlier in pc order
-than its header block.
+On the five `*_hoist.js` programs, Graph built:
+
+| program | built | null | reasons for null |
+|---|---|---|---|
+| matmul | 7 | 1 | `to_string` |
+| nbody | 3 | 5 | `call_constructor` |
+| deltablue | 13 | 22 | arguments objects, constructors, prototype polymorphism |
+| raytrace | 4 | 11 | |
+| richards | 18 | 14 | |
 
 ## Next steps
 

@@ -274,6 +274,7 @@ class Graph {
 		fillTails();
 		if (!dry) thread(mf);
 		mf.vals[lim].imm = (j.frameWords + 64 + j.stackExtra) * 8;
+		if (!dry) shareConsts(mf);
 		if (!dry) {
 			for (b in mf.blocks) if (b.ins.length > 0 && b.ins[0].op == Phi) for (i in b.ins) if (i.op == Phi && i.args.length != b.preds.length) bail("phi arity");
 		}
@@ -387,7 +388,17 @@ class Graph {
 	// a check to an INT or NUM the header cell has, the phis fed)
 	function backEdge(h:Int) {
 		var hk = hdrKinds.get(h), hv = hdrVals.get(h), hp = hdrPhis.get(h);
-		if (hk == null) bail("a back edge before its header");
+		if (hk == null) {
+			// (a header this compile never reached, as its way in exits: the
+			// loop continued in code compiled for an entry there, as from the
+			// baseline's back edge)
+			snap();
+			var t = exitTail(h, -1, 0, -1, false, 4);
+			var n0 = t.block.preds.length;
+			j.jmp(t.block);
+			tailEdges(t, n0);
+			return;
+		}
 		var n = liveN();
 		if (n != hk.length) bail("stack depth at a loop header");
 		var w = widen.get(h), np = noPhi.get(h);
@@ -655,7 +666,10 @@ class Graph {
 			if (liveAt(at, s) && snapKinds[s] == K.DEAD) bail("an exit with a live slot without a value");
 			if (snapKinds[s] >= K.MARK) bail("marks");
 			ks.push(live ? K.WORD : K.DEAD);
-			(s < nloc ? lkey : skey).add(live ? "," + snapKinds[s] + ":" + snapVals[s] : ",-");
+			// (the locals' tail by kinds alone: values that differ meet in phis)
+			var vk = snapKinds[s] == K.REF ? K.WORD : snapKinds[s];
+			if (s < nloc) lkey.add(live ? "," + vk : ",-");
+			else skey.add(live ? "," + snapKinds[s] + ":" + snapVals[s] : ",-");
 		}
 		var lk = "L" + lkey.toString();
 		var l = tails.get(lk);
@@ -665,7 +679,9 @@ class Graph {
 		}
 		// (the exit's own tail: its index, the stack's slots, then the locals')
 		var ek = at + ":" + cell + ":" + bit + ":" + slot + ":" + generic + ":" + learned + ":" + ks.join("");
-		var sk = "E" + lk + "|" + skey.toString() + "|" + ek;
+		var lv = new StringBuf();
+		for (s in 0...nloc) lv.add(ks[s] == K.DEAD ? ",-" : "," + snapVals[s]);
+		var sk = "E" + lk + lv.toString() + "|" + skey.toString() + "|" + ek;
 		var t = tails.get(sk);
 		if (t == null) {
 			t = newTail(nloc, n, ks);
@@ -740,15 +756,32 @@ class Graph {
 			for (i in 0...t.predVal.length) if (j.mf.vals[t.predVal[i]].imm != j.mf.vals[t.predVal[0]].imm) uniform = false;
 			id = uniform ? j.i32(j.mf.vals[t.predVal[0]].imm) : j.phi(I32, t.predVal);
 		}
+		var vals = t.vals;
+		if (t.next == null) {
+			// (each local: the value every exit brings, else their phi)
+			vals = vals.copy();
+			for (s in t.from...t.to) {
+				if (t.kinds[s] == K.DEAD) continue;
+				var v0 = t.predLocals[0][s], same = true;
+				for (pl in t.predLocals) if (pl[s] != v0) same = false;
+				vals[s] = same ? v0 : j.phi(K.ty(t.vkinds[s]), [for (pl in t.predLocals) pl[s]]);
+			}
+		}
+		tconst = new Map();
+		var boxed = new Map<Int, Int>();
 		for (s in t.from...t.to) {
 			if (t.kinds[s] == K.DEAD) continue;
-			var k = t.vkinds[s];
-			j.store(j.fp, (2 + s) * 8, k == K.WORD || k == K.REF ? t.vals[s] : j.box(k, t.vals[s]), Opt.MFrame);
+			var k = t.vkinds[s], v = vals[s];
+			var w = k == K.WORD || k == K.REF ? v : boxed.get(v);
+			if (w == null) boxed.set(v, w = tbox(k, v));
+			j.store(j.fp, (2 + s) * 8, w, Opt.MFrame);
 		}
 		if (t.next != null) {
 			j.jmp(t.next.block);
 			t.next.predId.push(-1);
 			t.next.predVal.push(id);
+			if (t.next.predLocals == null) t.next.predLocals = [];
+			t.next.predLocals.push([for (s in 0...nloc) t.vals[s]]);
 			return;
 		}
 		if (!dry) exits++;
@@ -759,6 +792,76 @@ class Graph {
 		r.args = Vector.fromArrayCopy([j.fp, id]);
 		r.argTys = Vector.fromArrayCopy([MTy.I64, MTy.I32]);
 		j.ret(r.id);
+	}
+
+	// (Jit.box's words, NaN made the canonical NaN as there, with the tail
+	// block's constants made once: a tail boxes many values)
+	var tconst:Map<String, Int> = new Map();
+
+	function tk(c:I64):Int {
+		var key = haxe.Int64.toStr(c);
+		var v = tconst.get(key);
+		if (v == null) tconst.set(key, v = j.i64(c));
+		return v;
+	}
+
+	function tbox(k:Int, v:Int):Int {
+		return switch k {
+			case K.INT: j.op2(Or, I64, j.op1(ZExt, I64, v), tk(INT_TAG));
+			case K.NUM: j.select(I64, j.cmp(FNe, v, v), tk(NAN_WORD), j.op2(Add, I64, j.op1(FToBits, I64, v), tk(DBL_OFF)));
+			case K.BOOL: j.select(I64, v, tk(TRUE), tk(FALSE));
+			case _: j.box(k, v);
+		}
+	}
+
+	// (pass 2: a constant made again in the same block, the block's first
+	// used instead, and the values numbered again without the copies)
+	function shareConsts(mf:MFunc) {
+		var n = mf.vals.length, rep = [for (i in 0...n) i], any = false;
+		for (b in mf.blocks) {
+			var seen = new Map<String, Int>(), keep = [];
+			for (i in b.ins) {
+				var key = i.op == Const ? (i.ty == I32 ? "i" : "l") + i.imm + ":" + i.imm2
+					: i.op == ConstF ? "f" + haxe.Int64.toStr(haxe.io.FPHelper.doubleToI64(i.f)) : null;
+				if (key != null) {
+					var f = seen.get(key);
+					if (f != null) {
+						rep[i.id] = f;
+						any = true;
+						continue;
+					}
+					seen.set(key, i.id);
+				}
+				keep.push(i);
+			}
+			if (keep.length != b.ins.length) b.ins = keep;
+		}
+		if (!any) return;
+		var ids = [for (_ in 0...n) -1], next = 0;
+		for (b in mf.blocks) for (i in b.ins) ids[i.id] = 0;
+		var vals = [];
+		for (old in 0...n) if (ids[old] == 0) {
+			ids[old] = next++;
+			vals.push(mf.vals[old]);
+		}
+		inline function operand(v:Int):Int {
+			var k = ids[rep[v]];
+			if (k < 0) throw "graph2: a live instruction uses a removed value";
+			return k;
+		}
+		for (i in vals) {
+			i.id = ids[i.id];
+			if (i.a >= 0) i.a = operand(i.a);
+			if (i.b >= 0) i.b = operand(i.b);
+			if (i.c >= 0) i.c = operand(i.c);
+			var args = i.args;
+			if (args.length > 0) {
+				i.args = new Vector<Int>(args.length);
+				for (k in 0...args.length) i.args[k] = operand(args[k]);
+			}
+		}
+		mf.vals.resize(0);
+		for (v in vals) mf.vals.push(v);
 	}
 
 	// (pass 2's last step: a block that only jumps on, reached from one block,
@@ -808,7 +911,8 @@ class Graph {
 		var cell = j.outcomeCell(s);
 		var k = j.kind[s];
 		if (k != K.WORD) return true;
-		if (fn.noSpec.exists(pc)) bail("no speculation at a pc");
+		// (no speculation here: left a word, for the runtime's operators)
+		if (fn.noSpec.exists(pc)) return true;
 		var m = (Mem.getI64(rootAddr(cell), 0) & (7 : I64)).toInt();
 		if (m == 0) {
 			exitNow(cell, 0, s);
@@ -822,7 +926,8 @@ class Graph {
 			j.set(s, K.REF, w);
 			return true;
 		}
-		if ((m & 4) != 0) bail("numbers and others at a refinement");
+		// (numbers and others: left a word, for the runtime's operators)
+		if ((m & 4) != 0) return true;
 		if (m == 2) {
 			// (only doubles seen: the double encoding alone, [DBL_OFF, INT_TAG),
 			// decoded by the subtraction the test made; an int is an exit, which
@@ -838,6 +943,34 @@ class Graph {
 		if (m == 1) j.set(s, K.INT, j.op1(Trunc, I32, w));
 		else j.set(s, K.NUM, decode(w));
 		return true;
+	}
+
+	// a op b of slots a, b, not both numbers, by the runtime (the operators of
+	// ECMAScript 13.15.3 and 7.2.13-15, as the walker's), both popped
+	function generic(op:Int, a:Int, b:Int):Bool {
+		var wa = j.word(a), wb = j.word(b);
+		if (op == Jit.SEQ || op == Jit.SNE) {
+			var c = immediate(a) || immediate(b) ? j.cmp(CEq, wa, wb) : pure(() -> j.helper("jit2_strict_eq", [wa, wb], [I64, I64], I32, false));
+			j.sp -= 2;
+			j.push(K.BOOL, op == Jit.SEQ ? c : j.op2(Xor, I32, c, j.i32(1)));
+			return true;
+		}
+		// (it may run user code: valueOf, toString)
+		var r = j.helper("jit2_binary", [j.i32(op), wa, wb], [I32, I64, I64], I64, true, 2);
+		killed();
+		j.sp -= 2;
+		j.check(r);
+		if (op >= Jit.LT && op <= Jit.GE || op == Jit.EQ || op == Jit.NE) j.push(K.BOOL, j.cmp(CEq, r, j.i64(TRUE)));
+		else j.push(K.WORD, r);
+		return true;
+	}
+
+	// (a slot known a boolean, null or undefined)
+	function immediate(s:Int):Bool {
+		if (j.kind[s] == K.BOOL) return true;
+		if (j.kind[s] != K.WORD) return false;
+		var i = j.mf.vals[j.val[s]];
+		return i.op == Const && i.imm2 == 0 && (i.imm == NULL || i.imm == UNDEF || i.imm == TRUE || i.imm == FALSE);
 	}
 
 	inline function isNum(k:Int):Bool return k == K.INT || k == K.NUM;
@@ -858,13 +991,16 @@ class Graph {
 	function binary(op:Int, a:Int, b:Int):Bool {
 		var ka = j.kind[a], kb = j.kind[b], va = j.val[a], vb = j.val[b];
 		if (!isNum(ka) || !isNum(kb)) {
-			if ((op == Jit.SEQ || op == Jit.SNE) && ka == K.BOOL && kb == K.BOOL) {
+			if ((op == Jit.SEQ || op == Jit.SNE || op == Jit.EQ || op == Jit.NE) && ka == K.BOOL && kb == K.BOOL) {
 				j.sp -= 2;
-				j.push(K.BOOL, j.cmp(op == Jit.SEQ ? CEq : CNe, va, vb));
+				j.push(K.BOOL, j.cmp(op == Jit.SEQ || op == Jit.EQ ? CEq : CNe, va, vb));
 				return true;
 			}
-			return bail("an operand not a number (" + B.NAMES[code[pc]] + ")");
+			return generic(op, a, b);
 		}
+		// (== of two numbers is ===)
+		if (op == Jit.EQ) op = Jit.SEQ;
+		if (op == Jit.NE) op = Jit.SNE;
 		j.sp -= 2;
 		inline function fa():Int return j.toF(ka, va);
 		inline function fb():Int return j.toF(kb, vb);
@@ -1053,6 +1189,14 @@ class Graph {
 				j.set(a, j.kind[t], j.val[t]);
 			case B.set_loc_uninitialized:
 				j.set(a, K.WORD, j.i64(HOLE));
+			case B.inc | B.dec | B.post_inc | B.post_dec:
+				// (numbers only: a post form leaves the old value under the new one)
+				var t = j.top();
+				if (!refine(t)) return false;
+				if (!isNum(j.kind[t])) return bail("inc of a non-number");
+				if (op == B.post_inc || op == B.post_dec) j.push(j.kind[t], j.val[t]);
+				j.num(op == B.inc || op == B.post_inc ? 1 : -1);
+				if (!binary(Jit.ADD, j.top(1), j.top())) return false;
 			case B.inc_loc | B.dec_loc:
 				if (!refine(a)) return false;
 				if (!isNum(j.kind[a])) bail("inc of a non-number");
@@ -1092,16 +1236,19 @@ class Graph {
 					case B.lte: Jit.LE;
 					case B.gt: Jit.GT;
 					case B.gte: Jit.GE;
-					case B.strict_eq | B.eq: Jit.SEQ;
+					case B.strict_eq: Jit.SEQ;
+					case B.eq: Jit.EQ;
+					case B.neq: Jit.NE;
 					case _: Jit.SNE;
 				}
-				if ((o == Jit.SEQ || o == Jit.SNE) && !isNum(j.kind[j.top(1)]) && !isNum(j.kind[j.top()])) {
-					if (j.kind[j.top()] == K.BOOL && j.kind[j.top(1)] == K.BOOL) {
-						if (!binary(o, j.top(1), j.top())) return false;
-						pc = next;
-						return true;
-					}
-					bail("strict compare of non-numbers");
+				if ((op == B.strict_eq || op == B.strict_neq) && (immediate(j.top()) || immediate(j.top(1)))) {
+					// (=== with a boolean, null or undefined: the words the same, as no
+					// number's or string's word is one of those: IsStrictlyEqual)
+					var c = j.cmp(o == Jit.SEQ ? CEq : CNe, j.word(j.top(1)), j.word(j.top()));
+					j.sp -= 2;
+					j.push(K.BOOL, c);
+					pc = next;
+					return true;
 				}
 				if (!nums(j.top(1), j.top())) return false;
 				if (!binary(o, j.top(1), j.top())) return false;
@@ -1304,7 +1451,7 @@ class Graph {
 			exitNow(-1, 0, -1);
 			return false;
 		}
-		if (Jit.ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) return bail("a polymorphic read");
+		if (Jit.ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) return polyRead(ov, at, replace);
 		var holder = Mem.getI64(rootAddr(at), 16);
 		var own = holder == 0 || holder == Obj.OVF_OWN;
 		if (e == Obj.strShape.word()) return bail("a string's property");
@@ -1338,6 +1485,48 @@ class Graph {
 		var v = holder == 0 ? j.fieldLoad(ov, off, e) : j.fieldLoad(j.load(ov, 8, Opt.MField), off, e, true);
 		if (replace) j.sp--;
 		j.push(j.fieldKind(e, off, holder != 0), v);
+		return true;
+	}
+
+	// (a read whose cache has 2 to 4 ways, each an own property: a layout test
+	// per way in the cache's order, the last one's failure an exit; the ways'
+	// values met in a phi, boxed where their kinds differ)
+	function polyRead(ov:Int, at:Int, replace:Bool):Bool {
+		var ws = [];
+		for (w in 0...Jit.ways) {
+			var e = Mem.getI64(rootAddr(at + 4 * w), 0);
+			if (e == (HOLE : I64)) break;
+			var holder = Mem.getI64(rootAddr(at + 4 * w), 16);
+			if (e == Obj.strShape.word() || !(holder == 0 || holder == Obj.OVF_OWN)) return bail("a polymorphic read of a prototype's or a string's property");
+			var off = Mem.getI32(rootAddr(at + 4 * w), 8);
+			ws.push({e: e, off: off, holder: holder, k: j.fieldKind(e, off, holder != 0)});
+		}
+		var k = ws[0].k;
+		for (w in ws) if (w.k != k) k = K.WORD;
+		var t = exitTail(pc, -1, 0, -1, true);
+		// (every way tested, also where the value's layout is known: no
+		// unreachable tests)
+		j.facts.remove(ov);
+		var facts0 = j.facts.copy();
+		var done = j.block(), vs = [];
+		for (i in 0...ws.length) {
+			var w = ws[i], n0 = t.block.preds.length;
+			var next = i == ws.length - 1 ? t.block : j.block();
+			j.layoutTest(ov, w.e, next);
+			if (next == t.block) tailEdges(t, n0);
+			var v = w.holder == 0 ? j.fieldLoad(ov, w.off, w.e) : j.fieldLoad(j.load(ov, 8, Opt.MField), w.off, w.e, true);
+			if (w.k != k) v = j.box(w.k, v);
+			vs.push(v);
+			j.jmp(done);
+			j.facts = facts0.copy();
+			if (next != t.block) j.cur = next;
+		}
+		j.cur = done;
+		j.facts = facts0;
+		j.facts.remove(ov);
+		var r = j.phi(K.ty(k), vs);
+		if (replace) j.sp--;
+		j.push(k, r);
 		return true;
 	}
 
@@ -1474,5 +1663,6 @@ typedef Tail = {
 	predId:Array<Int>,
 	predVal:Array<Int>,
 	next:Null<Tail>,
-	?cur:Int
+	?cur:Int,
+	?predLocals:Array<Array<Int>>
 };

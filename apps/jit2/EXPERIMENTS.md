@@ -3229,3 +3229,36 @@ Tests:
   each supported op kind.
 - New lanes `g2` and `gcg2` (RT_MINOR_KB=16, `--deopt-limit=1`).
 - All lanes pass.
+
+### C2: coverage and smaller exits
+
+- Coverage:
+  - Reads with 2-way caches: a layout test per way, and the values met in a
+    phi, boxed where kinds differ.
+  - Prototype reads, as the walker does them: shape, epoch, holder from the
+    cache entry.
+  - `this`, `{}`, array literals, `inc`/`dec` and their post forms.
+  - Operators on values that are not both numbers, through the runtime's
+    `jit2_binary` and `jit2_strict_eq`. A value whose cell saw numbers and
+    other values, or that sits at a no-speculation pc, is left a word for
+    these.
+  - `===` with a boolean, `null` or `undefined` as a word compare.
+  - Loose `==` of two numbers is treated as `===`.
+- A back edge to a header the compile never reached (its way in exits; the
+  entry was OSR into an inner loop) is now an exit with learned=4. The loop
+  continues in code compiled for an entry at that header.
+- Smaller exits:
+  - The locals' tails are keyed by kinds, and values that differ meet in
+    phis.
+  - A tail boxes each value once, with constants made once.
+  - Constants repeated within a block are shared.
+
+Results:
+
+- Fallback over apps/jit2/test: 346 built, 148 null (30%, from 43%). Top
+  reasons: generic length 24, define_field 17, element misses 17,
+  polymorphic prototype/string reads 15, constructors 10.
+- `*_hoist.js`: matmul built 7 (1 bail, to_string); nbody 3
+  (call_constructor 4); richards 18. Outputs equal node.
+- multiply 527 MIR / 2016 B; advance 1191 / 5136. Ir unchanged.
+- Tests: new `graph2poly.js` and `graph2generic.js`.
