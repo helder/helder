@@ -671,6 +671,23 @@ class Base {
 			pc = p0;
 			cur = c0;
 			a.bind(slow);
+			if (o <= Jit.DIV || o >= Jit.LT && o <= Jit.GE) {
+				// (numbers: in doubles, inline; else the runtime's)
+				var gen = a.newLabel();
+				toDoubles(xs, xw, ys, yw, gen);
+				if (o <= Jit.DIV) {
+					a.sdRR(o == Jit.ADD ? 0x58 : o == Jit.SUB ? 0x5c : o == Jit.MUL ? 0x59 : 0x5e, XMM0, XMM1);
+					boxDouble();
+				} else {
+					fcmp(o);
+					a.setcc(fcc(o), RAX);
+					a.movzx8R(RAX, RAX);
+					a.aluRI(Asm.ADD, 4, RAX, FALSE);
+				}
+				st(dst, RAX);
+				a.jmp(done);
+				a.bind(gen);
+			}
 			slowBinary(o, xs, xw, ys, yw);
 			st(dst, RAX);
 			a.jmp(done);
@@ -695,6 +712,49 @@ class Base {
 		callH("jit2_binary");
 		check();
 	}
+
+	static inline var XMM0 = 16;
+	static inline var XMM1 = 17;
+
+	// (x and y as doubles in xmm0 and xmm1, to `no` unless both are numbers; rax, rcx, rdx clobbered)
+	function toDoubles(xs:Int, xw:I64, ys:Int, yw:I64, no:Int) {
+		imm64(RDX, DBL_OFF);
+		for (k in 0...2) {
+			var x = k == 0 ? XMM0 : XMM1, isInt = a.newLabel(), ok = a.newLabel();
+			ldOp(RAX, k == 0 ? xs : ys, k == 0 ? xw : yw);
+			a.aluRR(Asm.CMP, 8, RAX, TAG);
+			a.jcc(CC.AE, isInt);
+			a.aluRR(Asm.CMP, 8, RAX, RDX);
+			a.jcc(CC.B, no);
+			a.aluRR(Asm.SUB, 8, RAX, RDX);
+			a.movqXR(x, RAX);
+			a.jmp(ok);
+			a.bind(isInt);
+			a.cvtsi2sd(4, x, RAX);
+			a.bind(ok);
+		}
+	}
+
+	// (xmm0's double boxed in rax: NaN the canonical word)
+	function boxDouble() {
+		var nan = a.newLabel(), ok = a.newLabel();
+		a.ucomisdRR(XMM0, XMM0);
+		a.jcc(CC.P, nan);
+		a.movqRX(RAX, XMM0);
+		imm64(RDX, DBL_OFF);
+		a.aluRR(Asm.ADD, 8, RAX, RDX);
+		a.jmp(ok);
+		a.bind(nan);
+		imm64(RAX, NAN_WORD);
+		a.bind(ok);
+	}
+
+	// (the flags of x op y for fcc: unordered false for every relation)
+	function fcmp(o:Int) {
+		if (o == Jit.LT || o == Jit.LE) a.ucomisdRR(XMM1, XMM0) else a.ucomisdRR(XMM0, XMM1);
+	}
+
+	static function fcc(o:Int):CC return o == Jit.LT || o == Jit.GT ? CC.A : CC.AE;
 
 	static function icc(o:Int):CC
 		return o == Jit.LT ? CC.L : o == Jit.LE ? CC.LE : o == Jit.GT ? CC.G : CC.GE;
@@ -734,6 +794,14 @@ class Base {
 			pc = p0;
 			cur = c0;
 			a.bind(slow);
+			if (o != Jit.SEQ && o != Jit.SNE) {
+				var gen = a.newLabel();
+				toDoubles(xs, xw, ys, yw, gen);
+				fcmp(o);
+				a.jcc(jumpIf ? fcc(o) : neg(fcc(o)), tl);
+				a.jmp(L(next));
+				a.bind(gen);
+			}
 			slowBinary(o, xs, xw, ys, yw);
 			a.aluRI(Asm.CMP, 8, RAX, TRUE);
 			a.jcc(jumpIf ? CC.E : CC.NE, tl);
