@@ -672,7 +672,7 @@ class Graph {
 	// same values; it calls jit2_exit with the exit its arrival took
 	function exitTail(at:Int, cell:Int, bit:Int, slot:Int, generic = false, learned = 0):Tail {
 		var n = nloc + snapSp;
-		var lkey = new StringBuf(), skey = new StringBuf();
+		var lkey = new StringBuf(), sks = [];
 		var ks = [];
 		for (s in 0...n) {
 			var live = liveAt(at, s) && snapKinds[s] != K.DEAD;
@@ -681,8 +681,7 @@ class Graph {
 			ks.push(live ? K.WORD : K.DEAD);
 			// (the locals' tail by kinds alone: values that differ meet in phis)
 			var vk = snapKinds[s] == K.REF ? K.WORD : snapKinds[s];
-			if (s < nloc) lkey.add(live ? "," + vk : ",-");
-			else skey.add(live ? "," + snapKinds[s] + ":" + snapVals[s] : ",-");
+			if (s < nloc) lkey.add(live ? "," + vk : ",-") else sks.push(live ? "" + vk : "-");
 		}
 		var lk = "L" + lkey.toString();
 		var l = tails.get(lk);
@@ -690,15 +689,31 @@ class Graph {
 			l = newTail(0, nloc, ks);
 			tails.set(lk, l);
 		}
-		// (the exit's own tail: its index, the stack's slots, then the locals')
+		// (the stack's tails, one per live slot: by the locals' kinds and the
+		// stack's up to that slot, which it stores, the values met in phis as
+		// the locals'; each on to the one below, the last to the locals')
+		var next = l;
+		for (d in 0...snapSp) {
+			if (ks[nloc + d] == K.DEAD) continue;
+			var sk0 = "S" + lk + "|" + sks.slice(0, d + 1).join(",");
+			var st = tails.get(sk0);
+			if (st == null) {
+				st = newTail(nloc + d, nloc + d + 1, ks);
+				st.next = next;
+				st.predLocals = [];
+				tails.set(sk0, st);
+			}
+			next = st;
+		}
+		// (the exit's own tail: its index; then the stack's, then the locals')
 		var ek = at + ":" + cell + ":" + bit + ":" + slot + ":" + generic + ":" + learned + ":" + ks.join("");
 		var lv = new StringBuf();
-		for (s in 0...nloc) lv.add(ks[s] == K.DEAD ? ",-" : "," + snapVals[s]);
-		var sk = "E" + lk + lv.toString() + "|" + skey.toString() + "|" + ek;
+		for (s in 0...n) lv.add(ks[s] == K.DEAD ? ",-" : "," + snapVals[s]);
+		var sk = "E" + lk + lv.toString() + "|" + ek;
 		var t = tails.get(sk);
 		if (t == null) {
-			t = newTail(nloc, n, ks);
-			t.next = l;
+			t = newTail(n, n, ks);
+			t.next = next;
 			tails.set(sk, t);
 			var id = -1;
 			if (!dry) {
@@ -751,7 +766,11 @@ class Graph {
 
 	// the tails' code, the stacks' first (they feed the locals')
 	function fillTails() {
-		for (t in tailList) if (t.next != null) fillTail(t);
+		// (exits' own tails, then the stacks', which their arrivals feed)
+		for (t in tailList) if (t.next != null && t.predLocals == null) fillTail(t);
+		var sts = [for (t in tailList) if (t.next != null && t.predLocals != null) t];
+		sts.sort((a, b) -> b.to - a.to);
+		for (t in sts) fillTail(t);
 		// (the locals every locals' tail stores with the same kind: stored once,
 		// in one last tail that exits, the values met in phis there)
 		// (a local dead in some of them: stored there too, a constant of its
@@ -816,7 +835,8 @@ class Graph {
 		if (b.preds.length == 0) return;
 		j.cur = b;
 		var id:Int;
-		if (t.next != null) id = j.i32(t.cur);
+		var merged = t.predLocals != null;
+		if (!merged) id = j.i32(t.cur);
 		else {
 			var uniform = true;
 			for (i in 0...t.predVal.length) {
@@ -826,10 +846,11 @@ class Graph {
 			id = uniform ? j.i32(j.mf.vals[t.predVal[0]].imm) : j.phi(I32, t.predVal);
 		}
 		var vals = t.vals;
-		if (t.next == null) {
-			// (each local: the value every exit brings, else their phi)
+		if (merged) {
+			// (each slot: the value every exit brings, else their phi)
 			vals = vals.copy();
-			for (s in t.from...t.to) {
+			while (vals.length < t.predLocals[0].length) vals.push(-1);
+			for (s in 0...t.predLocals[0].length) {
 				if (t.kinds[s] == K.DEAD) continue;
 				var v0 = t.predLocals[0][s], same = true;
 				for (pl in t.predLocals) if (pl[s] != v0) same = false;
@@ -850,7 +871,7 @@ class Graph {
 			t.next.predId.push(-1);
 			t.next.predVal.push(id);
 			if (t.next.predLocals == null) t.next.predLocals = [];
-			t.next.predLocals.push([for (s in 0...nloc) t.vals[s]]);
+			t.next.predLocals.push([for (s in 0...t.next.to) vals[s]]);
 			return;
 		}
 		if (!dry) exits++;

@@ -3559,3 +3559,24 @@ Results:
 - Found, not fixed (runtime, not Graph): `"toString" in {}` is false in
   jit2 at every tier, where node says true; `"hasOwnProperty" in {}` is
   right.
+
+### C8: stack slots stored once per stack prefix
+
+- An exit with a stack used to box and store its stack slots in its own
+  tail. Now each live stack slot has a tail keyed by the locals' kinds and
+  the stack's kinds up to it. That tail stores the slot (values met in
+  phis) and goes on to the one below, the last one to the locals' tail.
+- On multiply, `s` sits under 1 to 4 other stack slots at different exits.
+  It is now boxed once instead of at each of them.
+
+Results:
+
+- multiply OSR 50: 389 / 1696 -> 375 / 1568. That is 1.88x / 1.92x the
+  ideal, against <=1.5x.
+- advance: OSR 221 726 / 4000 -> 720 / 3568 (1.65x the ideal's bytes);
+  OSR 26 623 / 3344 -> 628 / 3104.
+- Steady Ir unchanged. All lanes: 2870 passed.
+- What is left on multiply is entry code, not exits: an OSR entry of about
+  150 B that loads and refines 10 slots, the normal entry's argument
+  defaults (76 B), and about 470 B of exit code. Reaching 1.5x needs
+  OSR-only compiles or stack-map exits, noted for later.
