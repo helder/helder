@@ -32,7 +32,8 @@ export const nodeVersion = () => spawnSync(NODE, ['--version'], {encoding: 'utf8
 export function build({force = false, defines = [], out = null, quiet = false} = {}) {
   const exe = out ? path.resolve(out) : path.join(ROOT, 'bin/helder-jit2')
   const hxmc = hxmcSource()
-  const sources = [path.join(HERE, 'src'), path.join(ROOT, 'helder/js/eval')]
+  // (helder/js: the shared runtime pieces jit2 calls, e.g. helder.js.Numbers)
+  const sources = [path.join(HERE, 'src'), path.join(ROOT, 'helder/js')]
   if (!hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources)) return exe
   fs.mkdirSync(path.dirname(exe), {recursive: true})

@@ -21,6 +21,8 @@ class Lib {
 		syms.set("jit2_array_join", Mem.sym("jit2_array_join"));
 		syms.set("jit2_array_of", Mem.sym("jit2_array_of"));
 		syms.set("jit2_array_pop", Mem.sym("jit2_array_pop"));
+		syms.set("jit2_number_toExponential", Mem.sym("jit2_number_toExponential"));
+		syms.set("jit2_number_toPrecision", Mem.sym("jit2_number_toPrecision"));
 		syms.set("jit2_array_push", Mem.sym("jit2_array_push"));
 		syms.set("jit2_binary", Mem.sym("jit2_binary"));
 		syms.set("jit2_cell", Mem.sym("jit2_cell"));
@@ -207,6 +209,8 @@ class Lib {
 		Obj.makeProto(numberProto);
 		Obj.setProp(numberProto, "toString", native("jit2_number_toString"));
 		Obj.setProp(numberProto, "toFixed", native("jit2_number_toFixed"));
+		Obj.setProp(numberProto, "toExponential", native("jit2_number_toExponential"));
+		Obj.setProp(numberProto, "toPrecision", native("jit2_number_toPrecision"));
 		var number = native("jit2_number");
 		Obj.setProp(number, "prototype", numberProto);
 		Obj.setProp(numberProto, "constructor", number);
@@ -890,7 +894,7 @@ class Lib {
 		var x = n0(fp, n);
 		return ofNumB(x < 0 ? Math.fceil(x) : Math.ffloor(x));
 	}
-	@:keep @:hxmc.export("jit2_math_round") static function mRound(fp:Ptr, n:Int):I64 return ofNumB(Math.ffloor(n0(fp, n) + 0.5));
+	@:keep @:hxmc.export("jit2_math_round") static function mRound(fp:Ptr, n:Int):I64 return ofNumB(helder.js.Numbers.round(n0(fp, n)));
 	@:keep @:hxmc.export("jit2_math_abs") static function mAbs(fp:Ptr, n:Int):I64 return ofNumB(Math.abs(n0(fp, n)));
 	@:keep @:hxmc.export("jit2_math_sin") static function mSin(fp:Ptr, n:Int):I64 return ofNumB(Math.sin(n0(fp, n)));
 	@:keep @:hxmc.export("jit2_math_cos") static function mCos(fp:Ptr, n:Int):I64 return ofNumB(Math.cos(n0(fp, n)));
@@ -2034,8 +2038,7 @@ class Lib {
 	@:keep @:hxmc.export("jit2_number")
 	static function numberCtor(fp:Ptr, n:Int):I64 return n == 0 ? ofInt(0).bits() : ofNumB(toNumber(arg(fp, n, 0)));
 
-	// 21.1.3.6 (a radix other than 10: integers below 2^53 only, exactly; the
-	// spec leaves the other cases' digits to the implementation)
+	// 21.1.3.6 (a radix other than 10: helder's digits, shared: helder.js.Numbers)
 	@:keep @:hxmc.export("jit2_number_toString")
 	static function numberToString(fp:Ptr, n:Int):I64 {
 		var x = thisNumber(fp, "toString");
@@ -2045,64 +2048,7 @@ class Lib {
 		if (threw) return passOn(HOLE);
 		if (r < 2 || r > 36) return error("RangeError", "toString() radix must be between 2 and 36");
 		if (r == 10 || x != x || x == Math.POSITIVE_INFINITY || x == Math.NEGATIVE_INFINITY) return W.str(toStr(ofNum(x))).bits();
-		var neg = x < 0, a = neg ? -x : x;
-		if (a != Math.ffloor(a) || a >= 9007199254740992.0)
-			return error("TypeError", "jit2: Number.prototype.toString with a radix for a non-integer or one past 2^53 is not supported");
-		if (a == 0) return W.str("0").bits();
-		var ds = "0123456789abcdefghijklmnopqrstuvwxyz", out = "";
-		while (a > 0) {
-			var q = Math.ffloor(a / r);
-			var d = Std.int(a - q * r);
-			out = ds.charAt(d) + out;
-			a = q;
-		}
-		return W.str((neg ? "-" : "") + out).bits();
-	}
-
-	// the exact decimal digits of a finite double's magnitude: digits and the
-	// number of them after the point (a double is m * 2^e: m * 5^-e / 10^-e)
-	static function exactDecimal(x:Float):{digits:String, frac:Int} {
-		var bits = Mem.f64Bits(x < 0 ? -x : x);
-		var ex = ((bits >> 52) & (0x7FF : I64)).toInt();
-		var m:I64 = bits & (((1 : I64) << 52) - 1);
-		var e:Int;
-		if (ex == 0) e = -1074 else {
-			m = m | ((1 : I64) << 52);
-			e = ex - 1075;
-		}
-		// (base 10^4 limbs, least significant first)
-		var limbs:Array<Int> = [];
-		while (m > (0 : I64)) {
-			limbs.push((m % (10000 : I64)).toInt());
-			m = m / (10000 : I64);
-		}
-		if (limbs.length == 0) limbs.push(0);
-		var mul = (k:Int) -> {
-			var c = 0;
-			for (i in 0...limbs.length) {
-				var v = limbs[i] * k + c;
-				limbs[i] = v % 10000;
-				c = Std.int(v / 10000);
-			}
-			while (c > 0) {
-				limbs.push(c % 10000);
-				c = Std.int(c / 10000);
-			}
-		};
-		var frac = 0;
-		if (e >= 0) for (_ in 0...e) mul(2) else {
-			for (_ in 0...-e) mul(5);
-			frac = -e;
-		}
-		var b = new StringBuf();
-		var i = limbs.length - 1;
-		b.add(Std.string(limbs[i]));
-		while (--i >= 0) {
-			var t = Std.string(limbs[i]);
-			for (_ in t.length...4) b.add("0");
-			b.add(t);
-		}
-		return {digits: b.toString(), frac: frac};
+		return W.str(helder.js.Numbers.radixText(x, r)).bits();
 	}
 
 	// 21.1.3.3 toFixed: n with n / 10^f - x closest to zero, the larger of two
@@ -2114,29 +2060,38 @@ class Lib {
 		if (threw) return passOn(HOLE);
 		if (fw != fw) fw = 0;
 		if (fw == Math.POSITIVE_INFINITY || fw == Math.NEGATIVE_INFINITY || fw < 0 || fw >= 101) return error("RangeError", "toFixed() digits argument must be between 0 and 100");
-		var f = Std.int(fw);
-		if (x != x) return W.str("NaN").bits();
-		if (x >= 1e21 || x <= -1e21) return W.str(toStr(ofNum(x))).bits();
-		var d = exactDecimal(x);
-		var digits = d.digits, frac = d.frac;
-		// (the digits to f places after the point, the rest dropped and rounded up from half)
-		while (frac < f) {
-			digits += "0";
-			frac++;
-		}
-		var keep = digits.length - (frac - f);
-		var up = keep < digits.length && StringTools.fastCodeAt(digits, keep) >= 53;
-		var kept = keep > 0 ? digits.substring(0, keep) : "0";
-		if (up) {
-			var cs = [for (k in 0...kept.length) StringTools.fastCodeAt(kept, k) - 48], k = cs.length - 1;
-			while (k >= 0 && cs[k] == 9) cs[k--] = 0;
-			if (k >= 0) cs[k]++ else cs.unshift(1);
-			kept = [for (c in cs) String.fromCharCode(48 + c)].join("");
-		}
-		while (kept.length <= f) kept = "0" + kept;
-		var ip = kept.substring(0, kept.length - f), fp2 = kept.substring(kept.length - f);
-		while (ip.length > 1 && StringTools.fastCodeAt(ip, 0) == 48) ip = ip.substring(1);
-		return W.str((x < 0 ? "-" : "") + ip + (f > 0 ? "." + fp2 : "")).bits();
+		return W.str(helder.js.Numbers.fixedText(x, Std.int(fw))).bits();
+	}
+
+	// (ToIntegerOrInfinity of argument i)
+	static function intOrInf(fp:Ptr, n:Int, i:Int):Float {
+		var v = toNumber(arg(fp, n, i));
+		return v != v ? 0 : v < 0 ? Math.fceil(v) : Math.ffloor(v);
+	}
+
+	// 21.1.3.2 toExponential (the text: helder.js.Numbers, shared)
+	@:keep @:hxmc.export("jit2_number_toExponential")
+	static function numberToExponential(fp:Ptr, n:Int):I64 {
+		var x = thisNumber(fp, "toExponential");
+		if (threw) return passOn(HOLE);
+		var f = intOrInf(fp, n, 0);
+		if (threw) return passOn(HOLE);
+		if (x != x || x == Math.POSITIVE_INFINITY || x == Math.NEGATIVE_INFINITY) return W.str(toStr(ofNum(x))).bits();
+		if (f < 0 || f > 100) return error("RangeError", "toExponential() argument must be between 0 and 100");
+		return W.str(helder.js.Numbers.exponentialText(x, is(arg(fp, n, 0), UNDEF) ? -1 : Std.int(f))).bits();
+	}
+
+	// 21.1.3.5 toPrecision
+	@:keep @:hxmc.export("jit2_number_toPrecision")
+	static function numberToPrecision(fp:Ptr, n:Int):I64 {
+		var x = thisNumber(fp, "toPrecision");
+		if (threw) return passOn(HOLE);
+		if (is(arg(fp, n, 0), UNDEF)) return W.str(toStr(ofNum(x))).bits();
+		var p = intOrInf(fp, n, 0);
+		if (threw) return passOn(HOLE);
+		if (x != x || x == Math.POSITIVE_INFINITY || x == Math.NEGATIVE_INFINITY) return W.str(toStr(ofNum(x))).bits();
+		if (p < 1 || p > 100) return error("RangeError", "toPrecision() argument must be between 1 and 100");
+		return W.str(helder.js.Numbers.precisionText(x, Std.int(p))).bits();
 	}
 
 	@:keep @:hxmc.export("jit2_math_tan") static function mTan(fp:Ptr, n:Int):I64 return ofNumB(Math.tan(n0(fp, n)));

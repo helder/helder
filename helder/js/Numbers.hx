@@ -21,36 +21,57 @@ class Numbers {
 		Named.only("toFixed", method("toFixed", 1, (x, digits) -> {
 			var f = toIntegerOrInfinity(digits);
 			if (f < 0 || f > 100) return error("RangeError", "toFixed() digits argument must be between 0 and 100");
-			if (Math.isNaN(x)) return "NaN";
-			if (Math.abs(x) >= 1e21 || !Math.isFinite(x)) return Seed.numberText(x);
-			return (x < 0 ? "-" : "") + fixed(Math.abs(x), Std.int(f));
+			return fixedText(x, Std.int(f));
 		}));
 		Named.only("toExponential", method("toExponential", 1, (x, digits) -> {
 			var f = toIntegerOrInfinity(digits);
 			if (!Math.isFinite(x)) return Seed.numberText(x);
 			if (f < 0 || f > 100) return error("RangeError", "toExponential() argument must be between 0 and 100");
-			var sign = x < 0 ? "-" : "";
-			x = Math.abs(x);
-			var d = digits == undef() ? shortest(x) : rounded(x, Std.int(f) + 1);
-			var m = d.digits.length > 1 ? d.digits.charAt(0) + "." + d.digits.substr(1) : d.digits;
-			return sign + m + "e" + (d.exponent >= 0 ? "+" : "-") + Std.string(Std.int(Math.abs(d.exponent)));
+			return exponentialText(x, digits == undef() ? -1 : Std.int(f));
 		}));
 		Named.only("toPrecision", method("toPrecision", 1, (x, precision) -> {
 			if (precision == undef()) return Seed.numberText(x);
 			var p = toIntegerOrInfinity(precision);
 			if (!Math.isFinite(x)) return Seed.numberText(x);
 			if (p < 1 || p > 100) return error("RangeError", "toPrecision() argument must be between 1 and 100");
-			var sign = x < 0 ? "-" : "";
-			x = Math.abs(x);
-			var d = rounded(x, Std.int(p));
-			var e = d.exponent;
-			if (e < -6 || e >= p) {
-				var m = d.digits.length > 1 ? d.digits.charAt(0) + "." + d.digits.substr(1) : d.digits;
-				return sign + m + "e" + (e >= 0 ? "+" : "-") + Std.string(Std.int(Math.abs(e)));
-			}
-			if (e >= 0) return sign + (e + 1 >= d.digits.length ? d.digits : d.digits.substr(0, e + 1) + "." + d.digits.substr(e + 1));
-			return sign + "0." + StringTools.lpad("", "0", -e - 1) + d.digits;
+			return precisionText(x, Std.int(p));
 		}));
+	}
+
+	// The texts of toFixed, toExponential and toPrecision once their
+	// arguments are checked: shared with engines whose values are not these
+	// (apps/jit2), so pure: a number and an int in, a string out.
+
+	// toFixed(f), f in 0...100
+	public static function fixedText(x:Float, f:Int):String {
+		if (Math.isNaN(x)) return "NaN";
+		if (Math.abs(x) >= 1e21 || !Math.isFinite(x)) return Seed.numberText(x);
+		return (x < 0 ? "-" : "") + fixed(Math.abs(x), f);
+	}
+
+	// toExponential(f), f in 0...100, or -1 for as many digits as it takes
+	public static function exponentialText(x:Float, f:Int):String {
+		if (!Math.isFinite(x)) return Seed.numberText(x);
+		var sign = x < 0 ? "-" : "";
+		x = Math.abs(x);
+		var d = f < 0 ? shortest(x) : rounded(x, f + 1);
+		var m = d.digits.length > 1 ? d.digits.charAt(0) + "." + d.digits.substr(1) : d.digits;
+		return sign + m + "e" + (d.exponent >= 0 ? "+" : "-") + Std.string(Std.int(Math.abs(d.exponent)));
+	}
+
+	// toPrecision(p), p in 1...100
+	public static function precisionText(x:Float, p:Int):String {
+		if (!Math.isFinite(x)) return Seed.numberText(x);
+		var sign = x < 0 ? "-" : "";
+		x = Math.abs(x);
+		var d = rounded(x, p);
+		var e = d.exponent;
+		if (e < -6 || e >= p) {
+			var m = d.digits.length > 1 ? d.digits.charAt(0) + "." + d.digits.substr(1) : d.digits;
+			return sign + m + "e" + (e >= 0 ? "+" : "-") + Std.string(Std.int(Math.abs(e)));
+		}
+		if (e >= 0) return sign + (e + 1 >= d.digits.length ? d.digits : d.digits.substr(0, e + 1) + "." + d.digits.substr(e + 1));
+		return sign + "0." + StringTools.lpad("", "0", -e - 1) + d.digits;
 	}
 
 	// Exact decimal expansion of a finite x >= 0: value = digits × 10^power.
@@ -329,7 +350,7 @@ class Numbers {
 	}
 
 	// V8's DoubleToRadixCString: fraction digits only up to the double's precision.
-	static function radixText(value:Float, radix:Int):String {
+	public static function radixText(value:Float, radix:Int):String {
 		if (Math.isNaN(value)) return "NaN";
 		if (!Math.isFinite(value)) return value < 0 ? "-Infinity" : "Infinity";
 		var chars = "0123456789abcdefghijklmnopqrstuvwxyz";

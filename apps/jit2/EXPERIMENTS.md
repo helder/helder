@@ -2468,3 +2468,56 @@ budget order (cold code compiled first eats the steps) remain.
 
 Tests: 1612/1612, including the new lanes nc0 (all three, tier-up 2, deopt limit 1) and gcnc (16 KB
 nursery, with `--ver-cap=1`).
+
+## E28. Reusing helder's runtime: shared number texts (step 1)
+
+The survey is in notes/REUSE.md (read-only, file:line throughout).
+
+**What it found:**
+- jit2 already builds against the whole repository (`-cp ROOT`, full
+  DCE).
+- Strings are the same hxmc UTF-16 strings in both engines.
+- helder's regex parser and BigInt literals are already linked in
+  through the shared parser.
+- Any helder function that takes strings and numbers and returns them
+  therefore runs on jit2 values with no conversion and no Dynamic bridge.
+- Already pure: number printing, parsing and toFixed; Date math, parsing
+  and formatting; case mapping, normalization and Unicode tables; the
+  regex parser, matcher and case folding; BigInt limbs; JSON quoting.
+- Tied to helder's value model: JSON's object building and writing, and
+  the built-in surfaces.
+- For those, it proposes a `@:genericBuild` template with a static host
+  class. Plain `@:generic` plus an interface is not zero-cost in hxmc,
+  because interface calls always dispatch.
+
+**Step 1 (this commit):**
+- `helder.js.Numbers` gains public pure functions
+  `fixedText(x, f)`, `exponentialText(x, f)` and `precisionText(x, p)`.
+  These are the bodies of its own toFixed, toExponential and toPrecision
+  after argument checks. `radixText` is now public.
+- helder's behavior is unchanged: apps/js tests all pass at every tier,
+  and its output on the new test matches node.
+- jit2 now uses them for toFixed, which drops its own `exactDecimal` and
+  digit rounding, and for toString(radix).
+- jit2 adds toExponential and toPrecision, which it lacked.
+- jit2's Math.round now uses `Numbers.round`. It was
+  `floor(x + 0.5)`, which gave 1 for 0.49999999999999994, rounded odd
+  integers in [2^52, 2^53) wrong, and lost −0.
+- `build.mjs` now watches `helder/js` (it watched only `helder/js/eval`),
+  so edits to shared modules rebuild jit2.
+
+**Results:**
+- Correctness: the new test numtext.js (28 values × toFixed,
+  toExponential, toPrecision, radix 2/16/36, Math.round and 1/round for
+  −0, plus the RangeErrors) matches node on jit2, eager and tiered, and
+  on helder-js. The old jit2 failed it with a TypeError on fractional
+  radix.
+- Throughput: a loop of toFixed(2), toString(16) and Math.round,
+  300k iterations, runs in 0.327 → 0.207 s (node 0.112 s).
+- Binary: 4,330,072 → 4,325,864 bytes (−4 KB).
+- Tests: 1643/1643.
+
+**Decision pending (AGENTS.md):** helder's case mapping uses a
+hand-picked subset of Unicode's Case_Ignorable (Cases.hx:105). jit2 will
+not adopt `Cases` for non-ASCII case mapping until that is settled: use
+the real UCD property, or accept it as is.
