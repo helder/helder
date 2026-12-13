@@ -234,6 +234,8 @@ class Jit {
 	public static var phase = [0.0, 0.0, 0.0, 0.0, 0.0];
 	public static var baseResume = true;
 	public static var frameHome = true;
+	public static var fastInt = false;
+	var noFast = -1;
 	// (the last optimized compile keeps its exits too: past the budget they
 	// resume the baseline, which keeps running)
 	public static var finalExits = false;
@@ -2173,6 +2175,20 @@ class Jit {
 			var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), i64(INT_TAG | 2), i64(INT_TAG | 4)));
 			var cell = rtRoot(seen);
 			store(cell, 0, op2(Or, I64, load(cell, 0, Opt.MCallOnly), bit), Opt.MOther);
+			// (the generic baseline: an int the op's int code, anything else its
+			// generic code, both on to the next pc's version, where the frame
+			// homes join them)
+			if (baseline && baseGeneric && frameHome && fastInt && noFast != pc && !learn) {
+				var p0 = pc;
+				split(cmp(CUGe, w, i64(INT_TAG)), isInt -> {
+					if (isInt) set(s, K.INT, op1(Trunc, I32, w)) else noFast = p0;
+					pc = p0;
+					if (step()) goto(pc);
+					noFast = -1;
+					pc = p0;
+				}, false, true);
+				return true;
+			}
 			return false;
 		}
 		// (not where this pc has its specializations already: the generic path)

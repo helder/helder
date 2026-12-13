@@ -1540,3 +1540,73 @@ the plan):
    rest a call), to shrink the baseline further.
 3. Sticky per-site feedback for shape misses, then per-prototype epoch
    validity.
+
+### Frame homes, finally resumes, an int fast path (2aab440, 519c163, next)
+
+**Frame-homed generic baseline** (`--no-frame-home` off). The generic
+baseline's versions keep words in the frame, not in phis: a jump stores
+what is not homed yet, and a version loads it back. deltablue's baseline
+121 → 108 KB, raytrace's 88 → 80 KB. Allocator rounds fall 81 → 73 and
+55 → 42. `--stats` now splits compile time into build, lowering,
+selection and allocation: the linear-scan allocator is 55–75% of it.
+
+**Finally resumes** (found by the architect's re-review). A loop header
+inside a finally block has one version per return address. The resume
+dispatch took the header's first version, so a resumed finally could
+return into another path's continuation (`test/tierfinally.js`). Resume
+entries are now one per version, matched on liveness and on the try-mark
+and return-address kinds.
+
+**The architect's re-review of e0305b5** (independent, from the code and
+numbers):
+- o3's gap is the generic baseline boxing int counters as doubles
+  (`inc` goes through `toNumberChecked`). Fix it with an int fast path in
+  the baseline, not by canonicalizing (`--canon-num` lost elsewhere).
+- "One version per pc" does not hold as a join in practice. The levers
+  are: outcome *counts* instead of sticky OR bits, with cold arms exiting
+  (66 of `intersect`'s 180 versions are cold arms); header versions keyed
+  only on slots the loop reads, with at most one numeric split per
+  header; and number merging only where the result feeds more arithmetic.
+- The kernel criterion ("within 3% of lazy=2" in Ir) charges tiers for
+  two compiles on kernels that run a few ms. Judge kernels on per-
+  iteration steady state, and compile time against a budget.
+
+**An int fast path in the generic baseline** (`--fast-int`, off). Where
+the generic baseline refines a word, it now tests for an int. An int
+runs the op's int code, anything else the generic code, and both jump to
+the next pc's version, where the frame homes join them. Measured against
+the same binary without it:
+
+| | fast-int | without |
+|---|---|---|
+| numeric kernels (Mi, geomean) | 286.7 | 288.0 |
+| objects kernels (Mi) | 388.3 | 413.3 |
+| worst/best, numeric | 1.46 | 1.27 |
+| `bench/js.mjs` steady (ms, geomean of 8) | 6.06 | 6.28 |
+| code KB | 385 (1.78× eager) | 315 (1.46×) |
+| compile ms | 215 | 159 (eager 130) |
+| RSS MB | 53.6 | 47.0 (eager 38.5) |
+
+- Wins: richards steady 24.5 → 19.3 ms, deltablue 12.4 → 9.3 ms, and
+  their code shrinks (deltablue 749 → 698 KB, richards 438 → 358 KB).
+  Their optimized compiles see ints and need fewer deopt recompiles.
+- Losses: raytrace code 790 → 1279 KB and nbody 1000 → 1155 KB. Ints at
+  the back edges multiply the optimized tier's int × number versions.
+  raytrace's `intersect` is compiled 4 times (177–266 KB each), driven by
+  new-outcome recompiles. `--num-merge` on top does not fix it
+  (1166 KB).
+- Off. The code criterion is the one stage 1 was failing, and fast-int
+  moves it the wrong way. The objects win should come back once the
+  optimized tier stops multiplying versions (outcome counts, header
+  relevance, below).
+
+**Stage 1 acceptance with this binary** (`bench/js.mjs`, geomean of 8):
+code 1.46× eager (met), compile 1.22× (met), RSS 1.22× (just over 1.2).
+Steady state 6.28 ms against eager 7.76.
+
+**Next, in the architect's order:**
+1. Outcome counts, not sticky OR bits. An arm is compiled only above a
+   frequency threshold and exits to the baseline below it.
+2. Header versions keyed on slots the loop reads, with at most one
+   numeric split per header; widen at headers instead of deopting.
+3. Then fast-int again, judged on the same table.

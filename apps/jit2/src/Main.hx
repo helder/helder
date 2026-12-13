@@ -54,6 +54,8 @@ class Main {
 			else if (a == "--canon-num") Jit.canonNum = true;
 			else if (a == "--no-base-resume") Jit.baseResume = false;
 			else if (a == "--no-frame-home") Jit.frameHome = false;
+			else if (a == "--no-fast-int") Jit.fastInt = false;
+			else if (a == "--fast-int") Jit.fastInt = true;
 			else if (a == "--final-exits") Jit.finalExits = true;
 			else if (a == "--no-final-exits") Jit.finalExits = false;
 			else if (a == "--num-merge") Jit.numMerge = true;
