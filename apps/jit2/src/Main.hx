@@ -111,6 +111,7 @@ class Main {
 			else if (a == "--no-poly-layouts") Jit.polyLayouts = false;
 			else if (a == "--no-nested-ctors") Jit.nestedCtors = false;
 			else if (a == "--no-class-ctors") Jit.classCtors = false;
+			else if (a == "--no-exits-out") Jit.exitsOut = false;
 			else if (StringTools.startsWith(a, "--no-spec-after=")) Jit.noSpecAfter = Std.parseInt(a.substr(16));
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)

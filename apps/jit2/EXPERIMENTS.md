@@ -2948,7 +2948,8 @@ loop called the constructor at every sphere: a call that kills the loop's
 facts, so the captured `spheres` array's checks stayed in the loop and `ro`'s
 shape and the epoch were tested again after it. Now a `new` in an inlined
 body inlines its constructor too (one level more, constructors only; the
-same budget, `inlineRoom`; `--no-nested-ctors`). An exit in the
+same budget, `inlineRoom`; `--no-nested-ctors`; since A5, only where an
+inlined body's exits do not rejoin its caller). An exit in the
 constructor resumes its baseline and returns to the method's code, as an
 exit in any inlined body does. Stat `nestedInlined` (raytrace 9).
 
@@ -2962,6 +2963,39 @@ raytrace steady Ir 14.15 -> 12.79 Mi (G with `--field-reps`; BBV 17.4); other
 kernels unchanged. Test `graphnestedctor.js` (an exit in the inlined
 constructor, one that throws, one returning another object, the class
 replaced while the loop runs).
+
+### A5: an inlined body's exit leaves its caller too
+
+Under `--graph` an inlined body's exit (E32's `--inl-exits`) ran the callee's
+rest in its baseline and returned its result into the caller's code, which
+went on: a call on a path back into the loop. Guards then saw a loop with
+calls (no load or reference hoisted), and the caller's facts were cleared at
+the join. Now such an exit's result is pushed and the caller exits at the
+pc after the call (learned 5: no deopt counted twice, nothing learned); the
+caller's code after the call is reached only from the body's normal
+returns (`--no-exits-out`; where the body has no normal return, the old
+join). A nested inlining (a constructor in a method, A4) passes its exit
+out twice.
+
+steady Ir (G, `--field-reps`): raytrace 12.79 -> 11.97, richards 70.56 ->
+69.45, deltablue 116.96 -> 117.21, nbody and matmul unchanged. Test
+`graphexitsout.js`.
+
+Found while testing it, not fixed: with A4's nested constructors and the
+old join (`--no-exits-out`), `graphexitsout.js`'s last loop (a method
+returning `new V(...)`, an exit in V's inlined code) crashed under
+RT_MINOR_KB=16, in 10 of 12 runs (A4 as pushed crashed the same way; the
+suite has no such program). It needs the nursery allocation inlined
+(`--no-inline-alloc`: no crash), Guards' trivial phis, and the exit's
+rejoin; storing undefined into the inlined frame's unstored words at the
+exit, in the compiled code, hid it, the same in the runtime's exit did not;
+RT_VERIFY makes every allocation slow and hides it. Not understood. Now a
+constructor is inlined in an inlined body only where exits do not rejoin
+(`--graph` with exits leaving, or no inlined exits). Also noted:
+compiled code sets rt_sp without raising rt_sp_hw, so the collector's
+zeroing of [rt_sp, rt_sp_hw) does not cover words a compiled frame stored
+above the last helper's frame; whether that can leave a stale root is an
+open question for the runtime's owner.
 
 ## E33: field representations, number boxing, the backend (worker B)
 

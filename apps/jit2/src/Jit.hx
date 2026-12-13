@@ -364,8 +364,14 @@ class Jit {
 	// returns a new object, its allocation and stores then in the caller's code)
 	public static var nestedCtors = true;
 	public static var nestedInlined = 0;
+	// (not where an inlined body's exits rejoin its caller's code: with a
+	// constructor inlined in an inlined method, that crashed under a 16 KB
+	// nursery (graphexitsout.js, --no-exits-out); cause not found, E32-A5)
+	inline function nestedOk():Bool return nestedCtors && inl.inl == null && (!inlExits || graph && exitsOut);
 	// (class constructors inlined at a new too)
 	public static var classCtors = true;
+	// (--graph: an inlined body's exit leaves the caller too, after the call)
+	public static var exitsOut = true;
 	public static var newFacts = false;
 	public static var stackScan = false;
 	public static var stringProofs = true;
@@ -2270,6 +2276,19 @@ class Jit {
 			raise();
 		}
 		var after = save();
+		for (o in r.outs) {
+			restore(after);
+			cur = o.b;
+			sp -= consumed;
+			reload(0);
+			push(K.WORD, o.v);
+			if (op == B.call_method) {
+				var t = top();
+				sp--;
+				set(top(), kind[t], val[t]);
+			}
+			exitTo(next, wanted(next), false, 5);
+		}
 		for (g in r.joins) {
 			restore(after);
 			cur = g.join;
@@ -2300,7 +2319,7 @@ class Jit {
 	// values its parameters'; its result's join, kind and value, and the block
 	// of its throws, if any)
 	function inlineBody(m:MFunc, from:MBlock, fpV:Int, args:Array<{k:Int, v:Int}>, split = false):{join:MBlock, k:Int, v:Int, exc:MBlock,
-		joins:Array<{join:MBlock, k:Int, v:Int}>} {
+		joins:Array<{join:MBlock, k:Int, v:Int}>, outs:Array<{b:MBlock, v:Int}>} {
 		mf = m;
 		cur = from;
 		fp = fpV;
@@ -2315,13 +2334,26 @@ class Jit {
 		// (its entry version, if no loop comes back to it: this the caller's value)
 		if (thisVal >= 0 && !headers[0]) entryVer = vers.get(0)[0];
 		drain();
-		var k = rets.length > 0 ? rets[0].k : K.WORD;
-		for (r in rets) if (r.k != k || r.hole) k = K.WORD;
 		var exc = excs.length > 0 || Lambda.exists(rets, r -> r.hole) ? block(true) : null;
 		for (b in excs) {
 			cur = b;
 			jmp(exc);
 		}
+		// (--graph: the body's exits, its baseline's result, not joined: the
+		// caller leaves for its own baseline after the call, so that its code
+		// after the call, a loop's next round, is reached only past no call)
+		var outs = [];
+		if (graph && exitsOut && Lambda.exists(rets, r -> !r.hole)) {
+			for (r in rets) if (r.hole) {
+				cur = r.b;
+				var ok = block();
+				br(cmp(CEq, r.v, i64(HOLE)), exc, ok);
+				outs.push({b: ok, v: r.v});
+			}
+			rets = [for (r in rets) if (!r.hole) r];
+		}
+		var k = rets.length > 0 ? rets[0].k : K.WORD;
+		for (r in rets) if (r.k != k || r.hole) k = K.WORD;
 		// (a join for each kind returned, the caller's code after it a version
 		// for each: a result unboxed where the body knew its kind)
 		if (split && k == K.WORD && rets.length > 1) {
@@ -2342,7 +2374,7 @@ class Jit {
 				g.vals.push(r.v);
 				jmp(g.join);
 			}
-			return {join: null, k: K.WORD, v: -1, exc: exc, joins: [for (g in joins) {
+			return {join: null, k: K.WORD, v: -1, exc: exc, outs: outs, joins: [for (g in joins) {
 				cur = g.join;
 				{join: g.join, k: g.k, v: phi(g.k == K.INT || g.k == K.BOOL ? I32 : g.k == K.NUM ? F64 : I64, g.vals)};
 			}]};
@@ -2361,7 +2393,7 @@ class Jit {
 		}
 		cur = join;
 		var v = rets.length == 0 ? i64(UNDEF) : phi(k == K.INT || k == K.BOOL ? I32 : k == K.NUM ? F64 : I64, vals);
-		return {join: join, k: k, v: v, exc: exc, joins: [{join: join, k: k, v: v}]};
+		return {join: join, k: k, v: v, exc: exc, outs: outs, joins: [{join: join, k: k, v: v}]};
 	}
 
 	function inlineReturn(k:Int, v:Int, hole:Bool) {
@@ -3932,7 +3964,7 @@ class Jit {
 			case B.call_constructor:
 				var fnSlot = top(a + 1);
 				var thisV = newThis(word(fnSlot), word(fnSlot + 1));
-				if (inlining && (inl == null || nestedCtors && inl.inl == null) && inlineRoom() && inlineCtor(a, fnSlot, thisV, newAt, next)) return false;
+				if (inlining && (inl == null || nestedOk()) && inlineRoom() && inlineCtor(a, fnSlot, thisV, newAt, next)) return false;
 				callJs(a, fnSlot, thisV, word(fnSlot + 1));
 				ctorResult();
 			case B.typeof_:
@@ -4470,6 +4502,17 @@ class Jit {
 			cur = r.exc;
 			raise();
 		}
+		var after = save();
+		for (o in r.outs) {
+			restore(after);
+			cur = o.b;
+			sp -= consumed;
+			reload(0);
+			push(K.WORD, o.v);
+			ctorResult();
+			exitTo(next, wanted(next), false, 5);
+		}
+		restore(after);
 		cur = r.join;
 		sp -= consumed;
 		reload(0);
