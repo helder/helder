@@ -126,3 +126,35 @@ Ceilings for jit2, wall time against V8:
 4. The ideal MIR here is what Graph.hx phase 1 should emit for these loops;
    Ideal.hx's variants are the go criteria: matmul <= 51 Ir (js) with
    today's backend, nbody <= 4200 Ir per call, <= 3 KB, <= 2 ms compile.
+
+## Follow-up: AVX and the original nbody inputs (independent check)
+
+An independent run of ceil.c with gcc -O2 -mavx -ffp-contract=off, no
+vectorization, on the original inputs (body 0 at 0, 0, 0) reported 102.5 ns
+against node's 98.9 ns, NaN normalization kept. Re-checked here
+(`sed 's/{1e-9, 1e-9, 1e-9, 0, 0, 0, SM}/{0, 0, 0, 0, 0, 0, SM}/'`; outputs
+equal node's -0.169089262755), interleaved runs, minimum of 5, loaded host:
+
+| build | ns/call | Ir/call |
+|---|---|---|
+| node | 82.0 | |
+| raw doubles, NaN normalized, -mavx / SSE | 80.1 / 80.8 | 1088 / 1173 |
+| field rep on words (DBL_OFF), -mavx / SSE | 109.7 / 109.2 | 1678 / 1748 |
+| js (int-or-double words), -mavx / SSE | 143.1 / 148.1 | |
+| raw, no normalization (measurement only) | 46.6 | |
+
+Agrees with the independent result: raw double fields with normalization
+reach node (98-102%). AVX's three-operand forms save gcc 4-7% of Ir (the 8
+movapd per call go) and 0-3% of time: move elimination makes the copies
+cheap. hxmc's pair has the same 8 copies, so AVX alone is worth ~5% of its
+pair instructions; the larger hxmc items stay the movabs re-materialization,
+the select-form decode and NaN check, and the encoding's add/sub and
+gpr<->xmm moves, which raw fields remove.
+
+Decisions recorded (user, 2026-12-13): raw double fields and packed double
+arrays with explicit GC-aware layouts are approved for development; all
+memory-safety guarantees preserved; canonicalization kept at every boundary
+where a raw double becomes a tagged word; stores into raw storage keep
+normalizing NaN until the representation invariant is independently
+validated. Graph.hx proceeds on compile-time and code-size objectives, with
+ideal MIR as a reference target, not an absolute ceiling.
