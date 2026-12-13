@@ -161,6 +161,9 @@ class Jit {
 	public static var specCalls = 0;
 	// (an op's two refined operands: up to four states at its pc)
 	public static var shapeCap = 4;
+	// (array facts carried across versions: 2 everywhere, 1 at loop headers, 0
+	// never, the default: carried, they cost more versions than they saved, E14)
+	public static var arrayVers = 0;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
 	public static var polySites = 0;
@@ -598,11 +601,12 @@ class Jit {
 		idx[s] = false;
 	}
 
-	function save():{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int, facts:Map<Int, I64>}
-		return {kind: kind.copy(), val: val.copy(), homed: homed.copy(), idx: idx.copy(), sp: sp, facts: facts.copy()};
+	function save():{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int, facts:Map<Int, I64>, fnFacts:Map<Int, I64>}
+		return {kind: kind.copy(), val: val.copy(), homed: homed.copy(), idx: idx.copy(), sp: sp, facts: facts.copy(), fnFacts: fnFacts.copy()};
 
-	function restore(st:{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int, facts:Map<Int, I64>}) {
+	function restore(st:{kind:Array<Int>, val:Array<Int>, homed:Array<Bool>, idx:Array<Bool>, sp:Int, facts:Map<Int, I64>, fnFacts:Map<Int, I64>}) {
 		facts = st.facts.copy();
+		fnFacts = st.fnFacts.copy();
 		kind = st.kind.copy();
 		val = st.val.copy();
 		homed = st.homed.copy();
@@ -625,7 +629,7 @@ class Jit {
 		// no more of them; a specialization with them where hot, a back edge's
 		// that kept them, so that the loop's accesses test none)
 		// (cold edges too: refine's non-int arms are cold, and doubles' code would lose them)
-		var ws = shapeVersions && inl == null ? slotShapes(want) : null;
+		var ws = shapeVersions && inl == null ? slotShapes(want, headers[at]) : null;
 		if (ws != null) {
 			var sl = svers.get(at);
 			if (sl == null) svers.set(at, sl = []);
@@ -700,14 +704,19 @@ class Jit {
 		return v;
 	}
 
-	// (the shape words of the state's object slots known, null if none)
-	function slotShapes(want:Array<Int>):Array<I64> {
-		var r:Array<I64> = null;
-		for (s in 0...want.length) if (want[s] == K.WORD || want[s] == K.REF) {
-			var f = facts.get(val[s]);
-			if (f != null) {
-				if (r == null) r = [for (_ in 0...want.length) (0 : I64)];
-				r[s] = f;
+	// (the shape words of the state's object slots known, then the W_FN words
+	// of its function slots known (fnFacts), null if neither)
+	function slotShapes(want:Array<Int>, header:Bool):Array<I64> {
+		var r:Array<I64> = null, n = want.length;
+		for (s in 0...n) if (want[s] == K.WORD || want[s] == K.REF) {
+			var f = facts.get(val[s]), w = fnFacts.get(val[s]);
+			if (f == Obj.arrayRoot.word() && arrayVers == 0) f = null;
+			// (arrays, everywhere, only at loop headers: a version each elsewhere cost more than it saved)
+			if (f == Obj.arrayRoot.word() && !header && arrayVers < 2) f = null;
+			if (f != null || w != null) {
+				if (r == null) r = [for (_ in 0...2 * n) (0 : I64)];
+				if (f != null) r[s] = f;
+				if (w != null) r[n + s] = w;
 			}
 		}
 		return r;
@@ -944,6 +953,7 @@ class Jit {
 			br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), i64(w)), body, generic);
 		}
 		cur = body;
+		fnFacts.set(f, w);
 		var args = [for (i in 0...a) {k: kind[top(a - 1 - i)], v: val[top(a - 1 - i)]}];
 		var consumed = nloc + sp - fnSlot;
 		spill(consumed);
@@ -1197,7 +1207,14 @@ class Jit {
 	function enter(v:Ver) {
 		cur = v.block;
 		facts.clear();
-		if (v.shapes != null) for (s in 0...v.shapes.length) if (v.shapes[s] != 0) facts.set(v.phis[s], v.shapes[s]);
+		fnFacts.clear();
+		if (v.shapes != null) {
+			var n = v.kinds.length;
+			for (s in 0...n) {
+				if (v.shapes[s] != 0) facts.set(v.phis[s], v.shapes[s]);
+				if (v.shapes[n + s] != 0) fnFacts.set(v.phis[s], v.shapes[n + s]);
+			}
+		}
 		// (an inlined body's entry: this is the caller's receiver, with what is known
 		// of it, until a call; else this from the frame, where collections update it)
 		thisLive = v == entryVer;
@@ -1297,7 +1314,13 @@ class Jit {
 	}
 
 	function reload(keep:Int) {
-		for (s in 0...nloc + sp - keep) if (kind[s] == K.WORD || kind[s] == K.REF) val[s] = load(fp, (2 + s) * 8, Opt.MFrame);
+		for (s in 0...nloc + sp - keep) if (kind[s] == K.WORD || kind[s] == K.REF) {
+			var old = val[s];
+			val[s] = load(fp, (2 + s) * 8, Opt.MFrame);
+			// (a function's code is its own wherever a collection moved it)
+			var w = fnFacts.get(old);
+			if (w != null) fnFacts.set(val[s], w);
+		}
 	}
 
 	// a helper's result HOLE: an exception, passed on to the caller
@@ -2315,9 +2338,10 @@ class Jit {
 					if (Obj.isFn(m)) fnFacts.set(pv, Mem.getI64(m.ptr(), Obj.W_FN * 8));
 					pv;
 				}
-				var fs = facts;
+				var fs = facts, ffs = fnFacts;
 				restore(st);
 				facts = fs;
+				fnFacts = ffs;
 				if (replace) sp--;
 				push(K.WORD, v);
 				var cont = cur, st2 = save();
@@ -2628,9 +2652,10 @@ class Jit {
 					facts.set(ov, ns);
 				}
 				storeRaw(ov, off, vv, numeric);
-				var fs = facts;
+				var fs = facts, ffs = fnFacts;
 				restore(st);
 				facts = fs;
+				fnFacts = ffs;
 				sp -= define ? 1 : 2;
 				var cont = cur, st2 = save();
 				restore(st);
