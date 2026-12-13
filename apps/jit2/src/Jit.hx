@@ -185,6 +185,11 @@ class Ver {
 	// (the local each stack slot holds the same value as, -1 none; null none
 	// at all. Jit.aliasVers)
 	public var alias:Array<Int> = null;
+	// (--single-version: a refinement's arm, compiled from the op its pc; the
+	// version's code begun; the wider version that replaced it before then)
+	public var exact = false;
+	public var started = false;
+	public var fwd:Ver = null;
 
 	public function new(pc, kinds, block) {
 		this.pc = pc;
@@ -263,6 +268,10 @@ class Jit {
 	public static var baseResume = true;
 	public static var frameHome = true;
 	public static var fastInt = false;
+	// (E24: optimized code with one version a pc, its kinds from feedback)
+	public static var singleVersion = false;
+	public static var narrowExits = 0;
+	var armJoin = false;
 	var noFast = -1;
 	// (the last optimized compile keeps its exits too: past the budget they
 	// resume the baseline, which keeps running)
@@ -1178,14 +1187,32 @@ class Jit {
 		}
 		var list = vers.get(at);
 		if (list == null) vers.set(at, list = []);
+		arrShapes = null;
+		if (single() && !(exact && at == pc) && (svHdr || !headers[at])) {
+			var v = singleVer(at, want, list, cold);
+			if (v != null) return v;
+			arrShapes = null;
+		}
+		// (--single-version: an arm keeps the facts of the state it splits)
+		if (single() && exact && at == pc) {
+			var ws = inl == null ? slotShapes(want, headers[at], at) : null;
+			var wa = inl == null && arrayVers == 3 && arrAlias ? aliases(want, at) : null;
+			arrShapes = ws;
+			for (v in list) if (v.exact && v.kinds.length == n && same(want, v.kinds) && sameShapes(v.shapes, ws) && sameAlias(v.alias, wa)) return hot(v, cold);
+			var v = made(at, want, list, cold);
+			v.exact = true;
+			v.shapes = ws;
+			v.alias = wa;
+			return v;
+		}
 		// (at a loop header, the objects' shapes known: a version that has
 		// no more of them; a specialization with them where hot, a back edge's
 		// that kept them, so that the loop's accesses test none)
 		// (cold edges too: refine's non-int arms are cold, and doubles' code would lose them)
-		var ws = shapeVersions && inl == null && !(baseline && baseGeneric) ? slotShapes(want, headers[at], at) : null;
+		var ws = shapeVersions && inl == null && !(baseline && baseGeneric) && !(single() && (svHdr || !headers[at])) ? slotShapes(want, headers[at], at) : null;
 		// (and a stack copy of a local kept the local's value, so that what a
 		// test on the copy learns is known of the local)
-		var wa = (aliasVers || arrayVers == 3 && arrAlias) && inl == null && !(baseline && baseGeneric) ? aliases(want, at) : null;
+		var wa = (aliasVers || arrayVers == 3 && arrAlias) && inl == null && !(baseline && baseGeneric) && !(single() && (svHdr || !headers[at])) ? aliases(want, at) : null;
 		if (ws != null || wa != null) {
 			var sl = svers.get(at);
 			if (sl == null) svers.set(at, sl = []);
@@ -1204,7 +1231,11 @@ class Jit {
 			for (v in list) if (v.kinds.length == n && fitsAll(want, v.kinds)) return hot(v, cold);
 			return made(at, [for (k in want) k == K.DEAD || k >= K.MARK ? k : K.WORD], list, cold);
 		}
-		if (exact && (exactCap == 0 || list.length < exactCap) || list.length == 0) return made(at, want, list, cold);
+		if (exact && (exactCap == 0 || list.length < exactCap) || list.length == 0) {
+			var v = made(at, want, list, cold);
+			v.exact = exact;
+			return v;
+		}
 		if (!cold && headers[at] && specs(list) < vcap && nvers < budget) return made(at, want, list, cold);
 		if (policy == 1) {
 			// (the version it fits; else the join changing that version's kinds least)
@@ -1268,6 +1299,210 @@ class Jit {
 		var v = made(at, g, list, cold);
 		v.widened = true;
 		return v;
+	}
+
+	// (--single-version, E24: optimized code with one version a pc. Its kinds
+	// are the join of what arrives before it is compiled (drain() takes pcs in
+	// order); a loop header's are what its back edges recorded in the
+	// baseline. What arrives later and does not fit is checked by goto(),
+	// exiting where the check fails; null where code cannot exit, for the
+	// policy below. A refinement's arms stay versions of their op alone.)
+	inline function single():Bool return singleVersion && tiers && !baseline && !cheap && (inl == null || svInline);
+	public static var svInline = true;
+	public static var svArms = false;
+	public static var svHdr = true;
+	public static var svIntFeedback = true;
+
+	function singleVer(at:Int, want:Array<Int>, list:Array<Ver>, cold:Bool):Ver {
+		var n = want.length, checks = inl == null && lz;
+		var tgt = headers[at] && inl == null ? [for (s in 0...n) fedKind(at, s, want[s], checks)] : want;
+		// (the facts known of the slots: those all arrivals have, where they
+		// arrive before; checked where they arrive later)
+		var ws = inl == null && !(headers[at] && fn.noProof.exists(at)) ? slotShapes(want, headers[at], at) : null;
+		var wa = inl == null && !headers[at] && arrayVers == 3 && arrAlias ? aliases(want, at) : null;
+		arrShapes = ws;
+		for (v in list) if (!v.exact && v.kinds.length == n) {
+			var j = [for (s in 0...n) K.join(want[s], v.kinds[s])];
+			if (j.indexOf(-1) >= 0) continue;
+			if (!v.started && fitsAll(want, v.kinds)) {
+				v.shapes = meetShapes(v.shapes, ws);
+				v.alias = meetAlias(v.alias, wa);
+				return hot(v, cold);
+			}
+			if (!v.started && !(headers[at] && checks)) {
+				// (not compiled yet: replaced by the join, to which it jumps)
+				var w = made(at, j, list, cold);
+				w.widened = true;
+				w.shapes = meetShapes(v.shapes, ws);
+				w.alias = meetAlias(v.alias, wa);
+				v.fwd = w;
+				list.remove(v);
+				return w;
+			}
+			if (v.alias != null) for (s in 0...n) if (v.alias[s] >= 0 && (wa == null || wa[s] != v.alias[s])) return null;
+			if (v.shapes != null) for (i in n...2 * n) if (v.shapes[i] != 0 && (ws == null || ws[i] != v.shapes[i])) return null;
+			if (fitsAll(want, v.kinds) && !lacks(v.shapes, ws)) return hot(v, cold);
+			return checks ? hot(v, cold) : null;
+		}
+		var v = made(at, tgt, list, cold);
+		v.shapes = ws;
+		v.alias = wa;
+		return v;
+	}
+
+	var arrShapes:Array<I64> = null; // (singleVer: the arrival's facts)
+
+	static function meetShapes(a:Array<I64>, b:Array<I64>):Array<I64> {
+		if (a == null || b == null) return null;
+		var r = [for (i in 0...a.length) a[i] == b[i] ? a[i] : (0 : I64)];
+		for (x in r) if (x != 0) return r;
+		return null;
+	}
+
+	static function meetAlias(a:Array<Int>, b:Array<Int>):Array<Int> {
+		if (a == null || b == null) return null;
+		var r = [for (i in 0...a.length) a[i] == b[i] ? a[i] : -1];
+		for (x in r) if (x >= 0) return r;
+		return null;
+	}
+
+	// (facts the version has that the arrival lacks)
+	static function lacks(v:Array<I64>, a:Array<I64>):Bool {
+		if (v != null) for (i in 0...v.length) if (v[i] != 0 && (a == null || a[i] != v[i])) return true;
+		return false;
+	}
+
+	// (a loop header's slot: the kind its back edges recorded, else k; joined
+	// with k where code cannot check)
+	function fedKind(at:Int, s:Int, k:Int, narrow:Bool):Int {
+		if (k == K.DEAD || k >= K.MARK) return k;
+		var c = fn.headerCells.get(at * 1024 + s);
+		var bits = c == null ? 0 : Mem.getI64(rootAddr(c), 0).toInt() & 7;
+		if (bits == 0) return k;
+		var f = bits == 1 ? K.INT : bits & 4 == 0 ? K.NUM
+			: bits == 4 && (k == K.BOOL || k == K.WORD) ? k : K.WORD;
+		return narrow ? f : K.join(k, f);
+	}
+
+	// (--single-version: the state narrowed to version v's kinds by checks; one
+	// that fails records the slot's kind at a header and exits. False where
+	// one would always fail: the exit taken)
+	function narrowTo(at:Int, v:Ver):Bool {
+		var want = wanted(at), st = save(), fail:MBlock = null, bad:Array<Int> = [];
+		for (s in 0...want.length) if (!K.fits(want[s], v.kinds[s])) {
+			var k = v.kinds[s], h = kind[s], w = val[s];
+			bad.push(s);
+			var c = -1, nv = -1;
+			if ((h == K.WORD || h == K.REF) && k == K.INT) {
+				c = cmp(CUGe, w, i64(INT_TAG));
+				nv = op1(Trunc, I32, w);
+			} else if ((h == K.WORD || h == K.REF) && k == K.NUM) {
+				c = cmp(CUGe, w, i64(DBL_OFF));
+				nv = -2;
+			} else if ((h == K.WORD || h == K.REF) && k == K.BOOL) {
+				c = cmp(CEq, op2(Or, I64, w, i64(1)), i64(TRUE));
+				nv = op1(Trunc, I32, op2(And, I64, w, i64(1)));
+			} else if (h == K.NUM && k == K.INT) {
+				nv = op1(Trunc, I32, op1(F2I, I64, w));
+				c = cmp(CEq, op1(FToBits, I64, op1(I2F, F64, nv)), op1(FToBits, I64, w));
+			} else if (h == K.INT && k == K.IDX) {
+				c = cmp(CLt, w, i32(0x7FFFFFFF));
+				nv = w;
+			}
+			if (c < 0) {
+				fail = null;
+				break;
+			}
+			if (fail == null) fail = block(true);
+			var ok = block();
+			br(c, ok, fail);
+			cur = ok;
+			if (nv == -2) {
+				var ib = block(), db = block(), jb = block();
+				br(cmp(CUGe, w, i64(INT_TAG)), ib, db);
+				cur = ib;
+				var a = op1(I2F, F64, op1(Trunc, I32, w));
+				jmp(jb);
+				cur = db;
+				var d = op1(BitsToF, F64, op2(Sub, I64, w, i64(DBL_OFF)));
+				jmp(jb);
+				cur = jb;
+				nv = phi(F64, [a, d]);
+			}
+			set(s, k == K.IDX ? K.INT : k, nv);
+			idx[s] = k == K.IDX;
+		}
+		var always = bad.length > 0 && fail == null;
+		// (facts: an object's shape or layout, a string, the epoch)
+		var ffail:MBlock = null, n = want.length, sh = v.shapes;
+		if (!always && sh != null) for (i in 0...n) if (sh[i] != 0 && (arrShapes == null || arrShapes[i] != sh[i])) {
+			if (ffail == null) ffail = block(true);
+			factTest(val[i], sh[i], ffail);
+		}
+		if (!always && sh != null && sh[2 * n] != 0 && (arrShapes == null || arrShapes[2 * n] != sh[2 * n])) {
+			if (ffail == null) ffail = block(true);
+			var ok = block();
+			br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(sh[2 * n])), ok, ffail);
+			cur = ok;
+		}
+		var after = save(), ok = cur;
+		if (ffail != null) {
+			restore(st);
+			cur = ffail;
+			narrowExits++;
+			exitTo(at, wanted(at), false, 3);
+		}
+		if (bad.length > 0) {
+			restore(st);
+			if (fail != null) cur = fail;
+			narrowExits++;
+			if (headers[at] && inl == null) for (s in bad) recordKind(at, s);
+			exitTo(at, wanted(at));
+		}
+		if (always) return false;
+		restore(after);
+		cur = ok;
+		return true;
+	}
+
+	// (to fail unless ov has fact f: a shape, a layout or a string's shape)
+	function factTest(ov:Int, f:I64, fail:MBlock) {
+		if ((f >> 32) == (0x4C4159 : I64)) {
+			var isObj = block(), ok = block();
+			ifObject(ov, isObj, fail);
+			cur = isObj;
+			var id = op1(ZExt, I64, op2(And, I32, load(ov, 0, Opt.MField, I32, 4), i32(0xFFFFFF)));
+			var l = load(op2(Add, I64, i64(Obj.Shape.layoutTable.toI64()), op2(Shl, I64, id, i64(2))), 0, Opt.MConst, I32, 4);
+			br(cmp(CEq, l, i32((f & 0xFFFFFFFF).toInt())), ok, fail);
+			cur = ok;
+		} else if (f == Obj.strShape.word()) {
+			var ref = block(), ok = block();
+			br(cmp(CULt, op2(Sub, I64, ov, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, fail);
+			cur = ref;
+			br(cmp(CEq, op2(Or, I32, load(ov, -8, Opt.MConst, I32, 2), i32(1)), i32(17)), ok, fail);
+			cur = ok;
+		} else shapeTest(ov, f, fail);
+		facts.set(ov, f);
+	}
+
+	// (the kind of slot s, recorded in loop header at's cell. --single-version:
+	// in the baseline, which computes in doubles, an integral double as an int)
+	function recordKind(at:Int, s:Int) {
+		var cell = headerCell(at, s);
+		if (kind[s] == K.NUM || kind[s] == K.INT) {
+			record(cell, kind[s] == K.INT ? 1 : 2);
+			return;
+		}
+		var w = coerce(s, K.WORD);
+		var dbl = i64(INT_TAG | 2);
+		if (baseline && singleVersion && svIntFeedback) {
+			var d = op1(BitsToF, F64, op2(Sub, I64, w, i64(DBL_OFF)));
+			var t = op1(I2F, F64, op1(Trunc, I32, op1(F2I, I64, d)));
+			dbl = select(I64, cmp(CEq, op1(FToBits, I64, t), op1(FToBits, I64, d)), i64(INT_TAG | 1), dbl);
+		}
+		var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), dbl, i64(INT_TAG | 4)));
+		var c = rtRoot(cell);
+		store(c, 0, op2(Or, I64, load(c, 0, Opt.MCallOnly), bit), Opt.MOther);
 	}
 
 	// (the shape words of the state's object slots known, then the W_FN words
@@ -1399,17 +1634,7 @@ class Jit {
 			// (the generic baseline: the words its version has, ints boxed as ints)
 			if (baseGeneric) for (s in 0...want.length) if (want[s] != K.DEAD && want[s] < K.MARK) want[s] = K.WORD;
 			// (the kinds each slot had at the back edges: what OSR enters with)
-			if (headerKinds) for (s in 0...want.length) if (want[s] == K.WORD || want[s] == K.NUM) {
-				var cell = headerCell(at, s);
-				if (want[s] == K.NUM) {
-					record(cell, 2);
-					continue;
-				}
-				var w = coerce(s, K.WORD);
-				var bit = select(I64, cmp(CUGe, w, i64(INT_TAG)), i64(INT_TAG | 1), select(I64, cmp(CUGe, w, i64(DBL_OFF)), i64(INT_TAG | 2), i64(INT_TAG | 4)));
-				var c = rtRoot(cell);
-				store(c, 0, op2(Or, I64, load(c, 0, Opt.MCallOnly), bit), Opt.MOther);
-			}
+			if (headerKinds) for (s in 0...want.length) if (want[s] == K.WORD || want[s] == K.NUM) recordKind(at, s);
 			countHot(1, no -> {
 				// (OSR only where the runtime finds it worth it now)
 				var r = helper("jit2_hot", [i32(fn.id), i32(1)], [I32, I32], I64, false);
@@ -1536,6 +1761,13 @@ class Jit {
 			if (fn.reached.exists(key)) exact = true;
 		}
 		var v = version(at, policy == 2 ? pcold : cur.cold, exact);
+		if (single() && (!fitsAll(wanted(at), v.kinds) || lacks(v.shapes, arrShapes)) && !narrowTo(at, v)) return;
+		arrShapes = null;
+		jumpTo(v);
+	}
+
+	// (the jump to version v, the state's values coerced to its kinds)
+	function jumpTo(v:Ver) {
 		if (v.home) for (s in 0...v.kinds.length) if ((v.kinds[s] == K.WORD || v.kinds[s] == K.REF) && !homed[s])
 			store(fp, (2 + s) * 8, coerce(s, K.WORD), Opt.MFrame);
 		var args = [for (s in 0...v.kinds.length) v.kinds[s] == K.DEAD || v.phis[s] < 0 ? -1 : coerce(s, v.kinds[s])];
@@ -1934,6 +2166,9 @@ class Jit {
 			var k = 0;
 			if (policy != 0) while (k < work.length && work[k].block.cold) k++;
 			if (k == work.length) k = 0;
+			// (--single-version: in pc order, so that what jumps forward to a
+			// version arrives before it is compiled)
+			if (single()) for (i in 0...work.length) if (work[i].pc < work[k].pc) k = i;
 			var v = work.splice(k, 1)[0];
 			enter(v);
 		}
@@ -2002,7 +2237,7 @@ class Jit {
 			}
 			sp = ks.length - nloc;
 			forced = true;
-			goto(osr.pc, true);
+			goto(osr.pc, !single());
 			learnArmed = true;
 			bridgeArmed = bridge;
 			sp = 0;
@@ -2129,6 +2364,14 @@ class Jit {
 		}
 		if (v.alias != null) for (s in 0...v.alias.length) if (v.alias[s] >= 0) val[s] = v.phis[v.alias[s]];
 		pc = v.pc;
+		v.started = true;
+		if (v.fwd != null) {
+			var t = v.fwd;
+			while (t.fwd != null) t = t.fwd;
+			jumpTo(t);
+			return;
+		}
+		armJoin = v.exact && single() && svArms;
 		fresh = true;
 		while (step()) {}
 	}
@@ -2362,7 +2605,8 @@ class Jit {
 		var w = val[s];
 		// (an int the likely outcome: the others cold, so that at loop headers they
 		// widen the int version rather than take specializations of their own)
-		var c = policy != 0;
+		// (--single-version: an outcome the baseline saw is not cold)
+		var c = policy != 0 && !(single() && (mask & 6) != 0);
 		split(cmp(CUGe, w, i64(INT_TAG)), isInt -> {
 			if (isInt) {
 				// (tiers: where ints and numbers both reached an arithmetic op,
@@ -2820,6 +3064,12 @@ class Jit {
 			if (!clogKinds.exists(kk)) clogKinds.set(kk, true);
 		}
 		if (hdrJoin && !fresh && headers[pc] && tiers && !baseline && !region) {
+			goto(pc);
+			return false;
+		}
+		// (--single-version --sv-arms: a refinement's arm joins after its op)
+		if (!fresh && armJoin) {
+			armJoin = false;
 			goto(pc);
 			return false;
 		}
