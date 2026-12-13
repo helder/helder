@@ -2882,6 +2882,16 @@ others unchanged (matmul 14.07, nbody 11.96, raytrace 14.43, deltablue
 117.3); G without reps and F unchanged. `graphdeprecated.js` gains a store
 widening its own field. All lanes 2356/0.
 
+Then a cache whose only entry is a deprecated shape's is no longer
+specialized on under `--graph` (`liveShape`): such code misses on every
+object, all migrated, and its exits never refill the cache (the runtime
+refills it only when the op runs generically), so every compile saw the same
+dead entry: richards' two method reads exited 9 times each in the last
+compile. Now the op is generic there, which refills the cache for the next
+compile. richards lazyExits 41 -> 16, code 223 -> 201 KB, first-runs Ir
+1145 -> 1098 Mi (4 runs), steady 70.3 -> 70.5; raytrace first-runs 451 ->
+381, steady 14.44 -> 14.16; others unchanged. All lanes 2706/0.
+
 Noted: with B1's `--field-reps`, richards takes 39 lazy
 exits against 9 without (two `get_field2` miss exits, A1's, each taken 8
 times in the last compile before the no-speculation rule ends them; the

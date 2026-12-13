@@ -4181,7 +4181,7 @@ class Jit {
 			// (an own property past the inline words: in the object's overflow array)
 			var own = holder == 0 || holder == Obj.OVF_OWN;
 			var strProto = e == Obj.strShape.word() && facts.get(ov) == e && !own;
-			if (e != (HOLE : I64) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? own : k0 == 0 && Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64) || oneLayout(at, k0, own))) {
+			if (e != (HOLE : I64) && liveShape(e) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? own : k0 == 0 && Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64) || oneLayout(at, k0, own))) {
 				specialized++;
 				var off = Mem.getI32(rootAddr(atk), 8), epoch = Mem.getI64(rootAddr(atk), 24);
 				var st = save(), slow = block(true);
@@ -4529,6 +4529,11 @@ class Jit {
 	var missShape:I64 = 0; // (the shape word the access missed() is called for was specialized on)
 	public static var oneLayouts = 0;
 
+	// (--graph: not a deprecated shape's word: code specialized on one would
+	// miss on every object, migrated; the generic op refills the cache)
+	function liveShape(e:I64):Bool
+		return !polyLayouts || !graph || e == Obj.strShape.word() || !Obj.Shape.all[(e & 0xFFFFFF).toInt()].deprecated;
+
 	function liveEntry(at:Int):Int {
 		if (!polyLayouts || !graph || ways < 2) return 0;
 		for (k in 0...ways) {
@@ -4686,7 +4691,7 @@ class Jit {
 		if (Mem.getI64(rootAddr(at), 0) == (HOLE : I64)) emptySites++;
 		if (specializable()) {
 			var e = Mem.getI64(rootAddr(at), 0);
-			if (e != (HOLE : I64)) {
+			if (e != (HOLE : I64) && liveShape(e)) {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
 				var st = save(), slow = block(true);
