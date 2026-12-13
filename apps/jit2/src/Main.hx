@@ -45,6 +45,8 @@ class Main {
 			else if (StringTools.startsWith(a, "--array-vers=")) Jit.arrayVers = Std.parseInt(a.substr(13));
 			else if (a == "--no-alias-vers") Jit.aliasVers = false;
 			else if (a == "--alias-vers") Jit.aliasVers = true;
+			else if (a == "--no-arr-alias") Jit.arrAlias = false;
+			else if (a == "--arr-alias") Jit.arrAlias = true;
 			else if (a == "--entry-generic") Jit.entryGeneric = true;
 			else if (StringTools.startsWith(a, "--learn-inner=")) Jit.learnInner = Std.parseInt(a.substr(14));
 			else if (StringTools.startsWith(a, "--learn-iters=")) Jit.learnIters = Std.parseInt(a.substr(14));

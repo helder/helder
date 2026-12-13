@@ -170,6 +170,7 @@ class Jit {
 	// never, the default: carried, they cost more versions than they saved, E14)
 	public static var aliasVers = false;
 	public static var entryProofs = 0;
+	public static var arrAlias = false;
 	public static var entryGeneric = false;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
@@ -644,7 +645,7 @@ class Jit {
 		var ws = shapeVersions && inl == null ? slotShapes(want, headers[at], at) : null;
 		// (and a stack copy of a local kept the local's value, so that what a
 		// test on the copy learns is known of the local)
-		var wa = aliasVers && inl == null ? aliases(want) : null;
+		var wa = (aliasVers || arrayVers == 3 && arrAlias) && inl == null ? aliases(want, at) : null;
 		if (ws != null || wa != null) {
 			var sl = svers.get(at);
 			if (sl == null) svers.set(at, sl = []);
@@ -740,10 +741,11 @@ class Jit {
 		return r;
 	}
 
-	function aliases(want:Array<Int>):Array<Int> {
+	// (all locals, or (arrAlias) a loop's array locals, inside it)
+	function aliases(want:Array<Int>, at:Int):Array<Int> {
 		var r:Array<Int> = null, n = want.length;
 		for (s in nloc...n) if (want[s] == K.WORD || want[s] == K.REF)
-			for (l in 0...nloc) if (want[l] == want[s] && val[l] == val[s]) {
+			for (l in 0...nloc) if (want[l] == want[s] && val[l] == val[s] && (aliasVers || arrayLoopAt(at, l))) {
 				if (r == null) r = [for (_ in 0...n) -1];
 				r[s] = l;
 				break;
