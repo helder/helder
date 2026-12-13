@@ -90,6 +90,9 @@ class Main {
 			else if (a == "--base-emit") Base.on = true;
 			else if (a == "--base-any-pc") Base.anyPc = true;
 			else if (a == "--inl-exits") Jit.inlExits = true;
+			else if (a == "--miss-exits") Jit.missExits = true;
+			else if (a == "--loop-facts") Jit.loopFacts = true;
+			else if (a == "--builtins") Jit.builtins = true;
 			else if (a == "--epoch-facts") Jit.epochFacts = true;
 			else if (StringTools.startsWith(a, "--tier-up=")) Jit.tierUp = Std.parseInt(a.substr(10));
 			else if (StringTools.startsWith(a, "--tier-per-op=")) Jit.tierPerOp = Std.parseInt(a.substr(14));
@@ -191,6 +194,7 @@ class Main {
 				baseFallbacks: Base.fallbacks,
 				baseEmitMs: Base.ms,
 				baseEmitBytes: Base.bytes,
+				builtinsInlined: Jit.builtinsInlined,
 				baseWhy: [for (k in Base.why.keys()) k + ":" + Base.why.get(k)].join(" "),
 				compileMs: Jit.totalMs,
 				codeBytes: Jit.totalBytes,

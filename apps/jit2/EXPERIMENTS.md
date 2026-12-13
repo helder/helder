@@ -2284,3 +2284,126 @@ Open questions:
 - Pre-existing, not from the templates: `--tiers` segfaults on an int loop
   whose arithmetic overflows after many iterations (ovf_segv.js in the
   scratchpad; E22 found it).
+
+## E26. Loop-wide array facts, miss exits, builtins as guarded dispatch; where the time goes
+
+Started from the independent finding on 8e68db4: optimized code quality,
+not tiering, is the main bottleneck. Matmul's inner loop is 116
+instructions against V8's 23.
+
+**Correction to earlier kernel results.** The tuned kernels "beat node"
+only because they declare their classes inside the benchmark function.
+With the classes hoisted to the top level (perf-out/w/*_hoist.js in the
+scratchpad), jit2 is far behind node 24, steady state:
+
+| | nbody | raytrace | richards | deltablue |
+|---|---|---|---|---|
+| node | 0.49 ms | 0.22 | 1.06 | 1.28 |
+| jit2 (tiers, base-emit, any-pc, gate open) | 10.9 | 1.96 | 6.24 | 9.46 |
+
+A static and callgrind audit of these kernels gives this ranking:
+1. Unhoisted, repeated guards: ~25%.
+2. Calls to the runtime or natives that V8 inlines: ~19%. These are
+   `=== null` through jit2_strict_eq (17% of richards), polymorphic
+   jit2_ic_read (15% of deltablue), push/pop, charCodeAt and Math.sqrt.
+3. Codegen basics: ~14%.
+4. Boxing: ~14%.
+5. No escape analysis: ~12%.
+6. Spills in giant versioned functions: ~10%.
+7. Inlining leftovers: ~6%.
+
+**What landed** (flags off unless stated):
+- `--loop-facts`: an array loop's entry proof (arrayVers 3) records the
+  locals that the loop never writes. At every version inside the loop,
+  those locals keep the array fact. Before, a plain version past
+  `shapeCap` lost the fact, and mm2d re-ran the proof every iteration.
+- `--miss-exits`: a getElem whose int index missed the fast path exits to
+  the baseline while its outcome cell (1021) is empty. It no longer
+  merges into the generic call.
+- Strict equality against a boolean, null, undefined or a boolean
+  constant compares the words inline. This is on by default and is
+  exact, since those values have one encoding each.
+- `--builtins`: one shared mechanism for built-ins.
+  - Each native now has its own W_FN (−2 − index). Before, all natives
+    shared −1, which also collided with the charCodeAt check.
+  - At a call site whose cell saw a native, `builtinCall` looks the native
+    up in a table. It emits the native's semantics guarded by
+    "callee is that native", which is skipped when fnFacts already prove
+    it.
+  - When the guard fails, the call exits while outcome cell 1020 is
+    empty, else makes the generic call.
+  - Table: Math.sqrt, abs, floor/ceil/trunc (int identity; for numbers,
+    F2I with an int32-range and −0 check), min/max of two ints, and
+    Array push/pop on arrays with room (push) or non-empty (pop).
+  - A body can branch to the generic path; push/pop use that for the
+    shape, capacity and hole checks.
+- Code dumps in JIT2_CODE_DIR carry their load address, so callgrind
+  counts map onto them (scratchpad bin/hotasm.py).
+
+**Matmul inner loop** (callgrind instructions per inner iteration, from
+the difference of 12 and 4 reps; gate open):
+
+| | mm2d (`a[i][k]*b[k][j]`) | mmflat (`a[i*n+k]`) |
+|---|---|---|
+| E25 | 77.5 | 122.6 |
+| + loop-facts | 69.3 | 122.6 |
+| + loop-facts + miss-exits (+ builtins) | 60.4 | 117.6 |
+| `--shape-cap=16` alone | 60.6 | |
+
+What mmflat still pays:
+- the loop-invariant `i*n` recomputed every iteration, each multiply with
+  a −0 and an overflow check (about 20 instructions);
+- overflow checks on the adds;
+- `a`/`b` not recognized as array locals, because their index is computed
+  on the stack;
+- tag tests to unbox both operands.
+
+LICM of int arithmetic plus a non-negative range would remove most of
+that.
+
+**Kernels and programs.** Hoisted kernels, steady ms, gate open
+(score.sh):
+
+| | nbody | raytrace | richards | deltablue |
+|---|---|---|---|---|
+| E25 | 10.87 | 1.96 | 6.24 | 9.46 |
+| + loop-facts + miss-exits | 10.65 | 1.96 | 6.36 | 9.51 |
+| + builtins | 11.20 | 1.81 | 6.32 | 9.79 |
+
+These are within noise, except raytrace −7% from Math.sqrt.
+
+Budgeted tiers, `--tiers --base-emit --base-any-pc` against the same
+with all three flags (cmp.sh):
+- Steady: raytrace 3.06 → 3.00, nbody 28.5 → 24.4, deltablue 13.2 →
+  15.6, richards 12.3 → 10.6. These numbers are noisy.
+- Held-out wall time: bytecode_vm 6.39 → 4.80 s. The other eight are
+  within ±10%: pathfind 0.45 → 0.49 and text_stats 0.51 → 0.56 are
+  worse, expr, fft and raytracer better.
+
+**Why nbody is 22× behind: versions, not single instructions.**
+- `benchNbody` is compiled five times. The last compile, an OSR entry,
+  has 1823 versions, 1.0 MB of code and 1.1 s of compile time. Its hot
+  loop runs in widened, all-WORD versions: loop counters are boxed and
+  incremented as doubles, comparisons go through generic tag tests, and
+  helpers are called. That costs about 3000 instructions per pair
+  interaction.
+- The cause is the sun body. Its fields start as integer 0 and become
+  doubles after the first step. The profile sees ints and doubles at
+  every `bi.x - bj.x`, so every refinement keeps both arms warm.
+- Exact arm versions then multiply across dx/dy/dz (INT/NUM/WORD), the
+  stack temporaries, and i/j as INT versus IDX. Past the caps, the
+  versions join to WORD.
+- Tried, no help: `--num-merge` (2663 versions), `--hdr-num`, and
+  `--single-version` (1486 versions, steady about the same).
+  `--ver-cap=1` cuts steady to 4.3 ms but keeps 2544 versions. E19's
+  `--outcome-counts` already found that the rare arms do run.
+- What this needs: a number kind that absorbs ints at refinement arms,
+  where the profile saw both, rather than per-arm versions. It also needs
+  IDX to stop being a version key. That is the architect's "one abstract
+  value per SSA value" with an int range, rather than kind tuples as
+  version keys.
+
+Tests: 1508/1508, including the new lanes bi0 and gcbi (16 KB nursery)
+and bi, and the new tests builtinspec.js and arrpushpop.js. The
+builtinspec test covers Math.floor replaced mid-run, a user `sqrt`
+method, −0, NaN, and ±2^31 edges.

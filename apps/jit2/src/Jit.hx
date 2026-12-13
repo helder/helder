@@ -423,7 +423,7 @@ class Jit {
 	var learnEnd = -1;
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 	// (arrayVers 3: by loop header, its end and the locals its body uses as arrays)
-	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>, proto:Bool}> = [];
+	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>, proto:Bool, inv:Array<Int>}> = [];
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
 	var osr:Null<Exit> = null; // (lazy versioning: the state an entry resumes)
@@ -470,6 +470,12 @@ class Jit {
 	// (--inl-exits: inlined code exits too, at the refinement arms its
 	// function's own baseline did not record, into that baseline at the pc)
 	public static var inlExits = false;
+	// (--miss-exits: an access's slow path, where the site never took it, an
+	// exit that records it, not a runtime call whose result rejoins the fast
+	// path's code and, at the join, loses what that code knew)
+	public static var missExits = false;
+	// (--loop-facts: see enter)
+	public static var loopFacts = false;
 	static inline var maxNest = 8;
 
 	@:keep @:hxmc.export("jit2_exit")
@@ -897,9 +903,10 @@ class Jit {
 		}
 		}
 		var dir = Sys.getEnv("JIT2_CODE_DIR");
-		if (dir != null) sys.io.File.saveBytes(dir + "/" + f.id + "_" + f.code.name + ".bin", bytes.sub(0, len));
 		var entry = helder.js.eval.jit.JitMem.emitRawBytes(bytes, len);
 		if (entry.isNull()) throw "out of code memory";
+		// (the code and where it went: f's id, name, compile number, address)
+		if (dir != null) sys.io.File.saveBytes(dir + "/" + f.id + "_" + f.code.name + "_" + f.compiles + "_" + StringTools.hex(haxe.Int64.getHigh(entry.toI64()), 0) + StringTools.hex(haxe.Int64.getLow(entry.toI64()), 8) + ".bin", bytes.sub(0, len));
 		f.compiles++;
 		if (tiers && j.baseline) {
 			f.baseGen = f.gen;
@@ -1858,6 +1865,150 @@ class Jit {
 		return (g == B.get_field2 || g == B.get_field) && key(code[prev2 + 1]) == "charCodeAt";
 	}
 
+	// ---- built-ins (--builtins). A call whose site last called a native in
+	// this table: its code inline, for the arguments' kinds it has an emitter
+	// for, behind a test that the callee is that native (its W_FN); else the
+	// call. The emitter's result true: ints or numbers as it pushed them; an
+	// emitter may also give up (false), where the call is made.
+	public static var builtins = false;
+	public static var builtinsInlined = 0;
+
+	function builtinCall(op:Int, a:Int, site:Int, next:Int):Bool {
+		var w = Mem.getI64(rootAddr(site), 0);
+		if (Mem.ult(w, INT_TAG)) return false;
+		var name = Lib.nativeOf((w & 0xFFFFFFFF).toInt());
+		if (name == null) return false;
+		var ar = [for (i in 0...a) top(a - 1 - i)];
+		var emit:Null<Array<Int>->Void> = null;
+		inline function num(s:Int):Int return toF(kind[s], val[s]);
+		inline function allNum():Bool {
+			var ok = true;
+			for (s in ar) if (!isNumK(kind[s])) ok = false;
+			return ok;
+		}
+		inline function allInt():Bool {
+			var ok = true;
+			for (s in ar) if (kind[s] != K.INT) ok = false;
+			return ok;
+		}
+		switch name {
+			case "jit2_math_sqrt" if (a == 1):
+				for (s in ar) if (kind[s] == K.WORD && refine(s)) return true;
+				if (allNum()) emit = _ -> push(K.NUM, op1(FSqrt, F64, num(ar[0])));
+			case "jit2_math_abs" if (a == 1):
+				for (s in ar) if (kind[s] == K.WORD && refine(s)) return true;
+				if (kind[ar[0]] == K.NUM) emit = _ -> push(K.NUM, op1(FAbs, F64, val[ar[0]]));
+				else if (kind[ar[0]] == K.INT) emit = _ -> {
+					// (|INT_MIN| is no int: a number)
+					var x = val[ar[0]];
+					push(K.NUM, op1(FAbs, F64, op1(I2F, F64, x)));
+				};
+			case "jit2_math_floor" | "jit2_math_ceil" | "jit2_math_trunc" if (a == 1):
+				for (s in ar) if (kind[s] == K.WORD && refine(s)) return true;
+				if (kind[ar[0]] == K.INT) emit = _ -> push(K.INT, val[ar[0]]);
+				else if (kind[ar[0]] == K.NUM) {
+					// (an int where the result is one, else the call)
+					var x = val[ar[0]];
+					var t = op1(F2I, I64, x), back = op1(I2F, F64, t);
+					var r = switch name {
+						case "jit2_math_floor": op2(Sub, I64, t, op1(ZExt, I64, cmp(FGt, back, x)));
+						case "jit2_math_ceil": op2(Add, I64, t, op1(ZExt, I64, cmp(FLt, back, x)));
+						case _: t;
+					}
+					var r32 = op1(Trunc, I32, r);
+					// (fits an int, and not a -0 result: -0, or ceil's (-1, 0), or trunc's)
+					var fits = cmp(CEq, op1(SExt, I64, r32), r);
+					var negZero = name == "jit2_math_floor" ? cmp(CEq, op1(FToBits, I64, x), i64((1 : I64) << 63))
+						: op2(And, I32, cmp(CEq, r32, i32(0)), cmp(CNe, op2(Shr, I64, op1(FToBits, I64, x), i64(63)), i64(0)));
+					return builtinGuarded(op, a, site, next, w, op2(And, I32, fits, op2(Xor, I32, negZero, i32(1))), _ -> push(K.INT, r32));
+				}
+			case "jit2_math_min" | "jit2_math_max" if (a == 2):
+				for (s in ar) if (kind[s] == K.WORD && refine(s)) return true;
+				if (allInt()) emit = _ -> {
+					var x = val[ar[0]], y = val[ar[1]];
+					push(K.INT, select(I32, cmp(name == "jit2_math_min" ? CLt : CGt, x, y), x, y));
+				};
+			case "jit2_array_push" if (a == 1 && op == B.call_method):
+				// (an array with room: its element after the last, its length one more)
+				var rv = word(top(a + 1)), xv = word(ar[0]), numeric = isNumK(kind[ar[0]]) || kind[ar[0]] == K.BOOL;
+				return builtinGuarded(op, a, site, next, w, -1, fail -> {
+					shapeTest(rv, Obj.arrayRoot.word(), fail);
+					var len = load(rv, Obj.W_LEN * 8, Opt.MField, I32, 4), elems = load(rv, Obj.W_ELEMS * 8, Opt.MField);
+					var room = block();
+					br(cmp(CULt, len, load(elems, -4, Opt.MHdr, I32, 4)), room, fail);
+					cur = room;
+					var n1 = op2(Add, I32, len, i32(1));
+					store(rv, Obj.W_LEN * 8, n1, Opt.MField, 4);
+					storeRaw(op2(Add, I64, elems, op2(Shl, I64, op1(ZExt, I64, len), i64(3))), 0, xv, numeric);
+					push(K.INT, n1);
+				});
+			case "jit2_array_pop" if (a == 0 && op == B.call_method):
+				// (a non-empty array: its last element, a hole as undefined, its length one less)
+				var rv = word(top(a + 1));
+				return builtinGuarded(op, a, site, next, w, -1, fail -> {
+					shapeTest(rv, Obj.arrayRoot.word(), fail);
+					var len = load(rv, Obj.W_LEN * 8, Opt.MField, I32, 4), elems = load(rv, Obj.W_ELEMS * 8, Opt.MField);
+					var some = block();
+					br(cmp(CNe, len, i32(0)), some, fail);
+					cur = some;
+					var n1 = op2(Sub, I32, len, i32(1));
+					var at = op2(Add, I64, elems, op2(Shl, I64, op1(ZExt, I64, n1), i64(3)));
+					var v = load(at, 0, Opt.MElem);
+					store(at, 0, i64(HOLE), Opt.MElem);
+					store(rv, Obj.W_LEN * 8, n1, Opt.MField, 4);
+					push(K.WORD, select(I64, cmp(CEq, v, i64(HOLE)), i64(UNDEF), v));
+				});
+			case _:
+		}
+		if (emit == null) return false;
+		return builtinGuarded(op, a, site, next, w, -1, _ -> emit(ar));
+	}
+
+	// (the built-in's code where the callee is the native w and cond (-1: none)
+	// holds, else the call: an exit where it was never needed)
+	function builtinGuarded(op:Int, a:Int, site:Int, next:Int, w:I64, cond:Int, body:MBlock->Void):Bool {
+		var fnSlot = top(a), f = word(fnSlot);
+		var st = save();
+		var known = fnFacts.get(f) == w;
+		var ok = block(), generic = block(true);
+		var mc = missCell(1020);
+		if (known) {
+			if (cond >= 0) br(cond, ok, generic) else jmp(ok);
+		} else {
+			var g1 = block(), g2 = block(), g3 = block();
+			br(cmp(CULt, op2(Sub, I64, f, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), g1, generic);
+			cur = g1;
+			br(cmp(CEq, load(f, 3, Opt.MField, I32, 1), i32(Obj.FUNCTION)), g2, generic);
+			cur = g2;
+			if (cond >= 0) {
+				br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), i64(w)), g3, generic);
+				cur = g3;
+				br(cond, ok, generic);
+			} else br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), i64(w)), ok, generic);
+		}
+		cur = ok;
+		builtinsInlined++;
+		sp = fnSlot - nloc;
+		if (op == B.call_method) sp--;
+		body(generic);
+		goto(next);
+		restore(st);
+		cur = generic;
+		if (mc >= 0) {
+			exitTo(pc, wanted(pc), false, 0, mc);
+			return true;
+		}
+		var thisV = op == B.call ? i64(UNDEF) : word(top(a + 1));
+		callJs(a, fnSlot, thisV, -1, site);
+		if (op == B.call_method) {
+			var t = top();
+			sp--;
+			set(top(), kind[t], val[t]);
+		}
+		armGoto(next);
+		return true;
+	}
+
 	// ---- inlining. A call whose site last saw a small function's code: that
 	// code compiled here, behind a test that the callee has it (its Fn index,
 	// so closures of one function share it); the call as before where not,
@@ -2151,7 +2302,21 @@ class Jit {
 				if (!elems) for (l in lens) if (strs.indexOf(l) < 0) strs.push(l);
 				for (l in strCalls) if (strs.indexOf(l) < 0 && locs.indexOf(l) < 0) strs.push(l);
 			}
-			if (locs.length > 0 || strs.length > 0 || proto) arrLoops.push({head: h, end: e, locs: locs, strs: strs, proto: proto});
+			// (the array locals the loop does not assign: once its entry has
+			// proved them arrays, arrays everywhere in it, whatever its versions)
+			var inv = locs.copy();
+			q = h;
+			while (q <= e) {
+				var op = code[q];
+				switch op {
+					case B.put_loc | B.set_loc | B.put_loc_check | B.put_loc_check_init | B.set_loc_uninitialized | B.inc_loc | B.dec_loc
+						| B.add_loc_loc | B.close_loc:
+						inv.remove(code[q + 1]);
+					case _:
+				}
+				q += 1 + B.SIZE[op];
+			}
+			if (locs.length > 0 || strs.length > 0 || proto) arrLoops.push({head: h, end: e, locs: locs, strs: strs, proto: proto, inv: inv});
 		}
 	}
 
@@ -2342,6 +2507,12 @@ class Jit {
 			}
 			if (v.shapes[2 * n] != 0) facts.set(EPOCH, v.shapes[2 * n]);
 		}
+		// (--loop-facts: in a loop whose entry proves its array locals, those
+		// it does not assign are arrays in each of its versions)
+		if (loopFacts && arrayVers == 3 && lz && inl == null && !learn && !fn.top)
+			for (a in arrLoops) if (v.pc >= a.head && v.pc <= a.end && !fn.noProof.exists(a.head))
+				for (l in a.inv) if (l < v.kinds.length && live[a.head][l] && (v.kinds[l] == K.WORD || v.kinds[l] == K.REF) && v.phis[l] >= 0)
+					facts.set(v.phis[l], Obj.arrayRoot.word());
 		// (an inlined body's entry: this is the caller's receiver, with what is known
 		// of it, until a call; else this from the frame, where collections update it)
 		thisLive = v == entryVer;
@@ -2865,6 +3036,12 @@ class Jit {
 			return true;
 		}
 		var wa = box(ka, va), wb = box(kb, vb);
+		// (a boolean, or a constant null, undefined or boolean: equal to the
+		// other only as the same word)
+		if ((op == SEQ || op == SNE) && (ka == K.BOOL || kb == K.BOOL || immWord(wa) || immWord(wb))) {
+			push(K.BOOL, cmp(op == SEQ ? CEq : CNe, wa, wb));
+			return true;
+		}
 		if (op == SEQ || op == SNE) {
 			var r = helper("jit2_strict_eq", [wa, wb], [I64, I64], I32, false);
 			push(K.BOOL, op == SEQ ? r : op2(Xor, I32, r, i32(1)));
@@ -2925,6 +3102,12 @@ class Jit {
 	// the 32-bit wrapped result.
 	function truncated(next:Int):Bool
 		return next + 2 < code.length && code[next] == B.push_num && fn.code.numConsts[code[next + 1]] == 0 && code[next + 2] == B.or;
+
+	// (a constant word that is only equal to itself: null, undefined, a boolean)
+	function immWord(v:Int):Bool {
+		var i = mf.vals[v];
+		return i.op == Const && i.ty == I64 && i.imm2 == 0 && (i.imm == NULL || i.imm == UNDEF || i.imm == TRUE || i.imm == FALSE);
+	}
 
 	function constOf(v:Int):Null<Int> {
 		var i = mf.vals[v];
@@ -3276,6 +3459,7 @@ class Jit {
 				return false;
 			case B.call | B.call_method:
 				var site = inlining && inl == null ? ic(1) : -1;
+				if (site >= 0 && builtins && builtinCall(op, a, site, next)) return false;
 				if (site >= 0 && inlineRoom() && inlineCall(op, a, site, next)) return false;
 				var fnSlot = top(a);
 				var thisV = op == B.call ? i64(UNDEF) : word(top(a + 1));
@@ -4238,8 +4422,18 @@ class Jit {
 
 	// arr[idx] (mode 2: both popped; 1: idx popped; 0: neither, locals): an
 	// array's element in its length and no hole, else the runtime's
+	// (--miss-exits: the cell recording that the op at pc took a slow path
+	// (pseudo-slot k: one per kind of miss), or -1 where that path is
+	// compiled: taken already, or no exit possible here)
+	function missCell(k:Int):Int {
+		if (!missExits || !tiers || !lz || baseline || cheap || fn.top || inl != null && !(inlExits && outer().lz)) return -1;
+		var c = outcomeCell(k);
+		return Mem.getI64(rootAddr(c), 0) == (HOLE : I64) ? c : -1;
+	}
+
 	function getElem(arrS:Int, idxS:Int, mode:Int, next:Int) {
 		var av = word(arrS), slow = block(true), st = save();
+		var mc = kind[idxS] == K.INT ? missCell(1021) : -1;
 		if (kind[idxS] == K.INT) {
 			var inLen = block(), hit = block();
 			var iv = val[idxS];
@@ -4262,6 +4456,10 @@ class Jit {
 			restore(st);
 		} else jmp(slow);
 		cur = slow;
+		if (mc >= 0) {
+			exitTo(pc, wanted(pc), false, 0, mc);
+			return;
+		}
 		var r = helper("jit2_get_elem", [av, word(idxS)], [I64, I64], I64, true, mode);
 		check(r);
 		sp -= mode;

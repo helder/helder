@@ -238,7 +238,20 @@ class Lib {
 		Mem.setI64(rootAddr(Jit.global("Infinity")), 0, ofNum(Math.POSITIVE_INFINITY).bits());
 	}
 
-	static function native(name:String):W return Obj.newFn(sym(name), -1, special(NULL));
+	// (a native's W_FN: -2 - its index here, so that a call site's feedback
+	// tells which native it called, for Jit.builtinCall)
+	public static var nativeNames:Array<String> = [];
+
+	static function native(name:String):W {
+		nativeNames.push(name);
+		return Obj.newFn(sym(name), -1 - nativeNames.length, special(NULL));
+	}
+
+	// (the native of a W_FN word's int, or null)
+	public static function nativeOf(fi:Int):Null<String> {
+		var k = -2 - fi;
+		return k >= 0 && k < nativeNames.length ? nativeNames[k] : null;
+	}
 
 	// ---- helpers
 	@:keep @:hxmc.export("jit2_stack_overflow")
