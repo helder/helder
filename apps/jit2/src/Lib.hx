@@ -545,7 +545,7 @@ class Lib {
 				// (absent: a prototype hit on a word holding undefined, which a
 				// property added to a prototype invalidates by the epoch, and
 				// one added to the object by its shape)
-				fillEntry(ic, kid, s0.word(), 0, Mem.getI64(rootAddr(Obj.absentRoot), 0));
+				if (!s0.dict) fillEntry(ic, kid, s0.word(), 0, Mem.getI64(rootAddr(Obj.absentRoot), 0));
 				return UNDEF;
 			}
 		}

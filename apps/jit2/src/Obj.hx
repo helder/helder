@@ -26,6 +26,13 @@ class Shape {
 	// whatever their prototype, so an own property is at the same offset in
 	// all of them; a prototype's is its own. Also in layoutTable, by id)
 	public var layout = -1;
+	// (a dictionary: one object's own, past DICT_AT keys, which adds keys in
+	// place rather than through a new shape each, whose keys and index would
+	// copy all the earlier ones: an object used as a map. Its keys' offsets
+	// never change, so caches of its own slots stay right; absent keys are
+	// not cached for it, nor are transitions)
+	public var dict = false;
+	public static var DICT_AT = 32;
 
 	public static var layoutTable:Ptr = Ptr.nil();
 	static var layouts:Map<String, Int> = new Map();
@@ -40,7 +47,7 @@ class Shape {
 
 	function setLayout() {
 		if (layoutTable.isNull()) layoutTable = helder.js.eval.jit.JitMem.allocOffHeap(4 * MAX_SHAPES);
-		if (isProto) layout = nLayouts++ else {
+		if (isProto || dict) layout = nLayouts++ else {
 			var k = cls + "|" + base + "|" + cap + "|" + keys.join("\x00");
 			var l = layouts.get(k);
 			if (l == null) layouts.set(k, l = nLayouts++);
@@ -56,7 +63,8 @@ class Shape {
 	// [[Construct]] reads it without a key lookup)
 	public var ctorIdx = -1;
 
-	public function new(cls:Int, proto:W, keys:Array<String>, base:Int, cap:Int) {
+	public function new(cls:Int, proto:W, keys:Array<String>, base:Int, cap:Int, dict = false) {
+		this.dict = dict;
 		this.cls = cls;
 		this.proto = proto;
 		this.keys = keys;
@@ -73,6 +81,17 @@ class Shape {
 	public inline function word():I64 return INT_TAG | ((cls << 24 | id : I64) & 0xFFFFFFFF);
 
 	public function add(key:String):Shape {
+		if (dict) {
+			index.set(key, keys.length);
+			keys.push(key);
+			return this;
+		}
+		if (!isProto && keys.length >= DICT_AT) {
+			var d = new Shape(cls, proto, keys.concat([key]), base, cap, true);
+			d.instRoot = instRoot;
+			d.fnRoot = fnRoot;
+			return d;
+		}
 		var s = next.get(key);
 		if (s == null) {
 			s = new Shape(cls, proto, keys.concat([key]), base, cap);
