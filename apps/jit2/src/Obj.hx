@@ -32,6 +32,8 @@ class Shape {
 	// never change, so caches of its own slots stay right; absent keys are
 	// not cached for it, nor are transitions)
 	public var dict = false;
+	// (by key index, true where not enumerable; null where all are)
+	public var hidden:Array<Bool> = null;
 	public static var DICT_AT = 32;
 
 	public static var layoutTable:Ptr = Ptr.nil();
@@ -80,25 +82,42 @@ class Shape {
 
 	public inline function word():I64 return INT_TAG | ((cls << 24 | id : I64) & 0xFFFFFFFF);
 
-	public function add(key:String):Shape {
+	// (this shape's hidden flags with one more key's)
+	function hiddenWith(hide:Bool):Array<Bool> {
+		if (hidden == null && !hide) return null;
+		var h = hidden == null ? [for (_ in keys) false] : hidden.copy();
+		h.push(hide);
+		return h;
+	}
+
+	public inline function enumerable(i:Int):Bool return hidden == null || !hidden[i];
+
+	public function add(key:String, hide = false):Shape {
 		if (dict) {
+			if (hide || hidden != null) {
+				if (hidden == null) hidden = [for (_ in keys) false];
+				hidden.push(hide);
+			}
 			index.set(key, keys.length);
 			keys.push(key);
 			return this;
 		}
 		if (!isProto && keys.length >= DICT_AT) {
 			var d = new Shape(cls, proto, keys.concat([key]), base, cap, true);
+			d.hidden = hiddenWith(hide);
 			d.instRoot = instRoot;
 			d.fnRoot = fnRoot;
 			return d;
 		}
-		var s = next.get(key);
+		var nk = hide ? "\x01" + key : key;
+		var s = next.get(nk);
 		if (s == null) {
 			s = new Shape(cls, proto, keys.concat([key]), base, cap);
+			s.hidden = hiddenWith(hide);
 			s.isProto = isProto;
 			s.instRoot = instRoot;
 			s.fnRoot = fnRoot;
-			next.set(key, s);
+			next.set(nk, s);
 		}
 		return s;
 	}
@@ -195,6 +214,7 @@ class Obj {
 		var s = shapeOf(o);
 		if (s.isProto) return;
 		var n = new Shape(s.cls, s.proto, s.keys, s.base, s.cap);
+		n.hidden = s.hidden;
 		n.isProto = true;
 		Mem.setI64(o.ptr(), 0, n.word());
 		bumpEpoch();
@@ -298,17 +318,20 @@ class Obj {
 		var fi = Mem.getI32(f.ptr(), W_FN * 8);
 		if (fi < 0 || !Jit.Fn.all[fi].code.hasPrototype) return;
 		var p = newPlain();
-		setProp(p, "constructor", f);
-		setProp(f, "prototype", p);
+		setProp(p, "constructor", f, true);
+		setProp(f, "prototype", p, true);
 	}
 
 	// the own property key of o set to v (added where it has none)
-	public static function setProp(o:W, key:String, v:W) {
+	// (hide: added not enumerable, as built-ins' are while hideAll)
+	public static var hideAll = false;
+
+	public static function setProp(o:W, key:String, v:W, hide = false) {
 		var s = shapeOf(o);
 		var i = s.index.get(key);
 		if (i == null) {
 			if (s.isProto) bumpEpoch();
-			s = s.add(key);
+			s = s.add(key, hide || hideAll);
 			i = s.keys.length - 1;
 			Mem.setI64(o.ptr(), 0, s.word());
 		} else if (s.isProto && isFn(getOwn(o, s, i))) {
@@ -317,6 +340,35 @@ class Obj {
 			bumpEpoch();
 		}
 		putOwn(o, s, i, v);
+	}
+
+	// (for-in: the enumeration's next key that o still has, else null; no allocation)
+	public static function forInNext(e:I64):I64 {
+		var ew = W.of(e);
+		while (true) {
+			var at = Mem.getI32(ew.ptr(), 0), n = Mem.getI32(ew.ptr(), 8);
+			if (at >= n) return NULL;
+			Mem.setI64(ew.ptr(), 0, ofInt(at + 1).bits());
+			var k = W.of(Mem.getI64(ew.ptr(), (3 + at) * 8));
+			var o = W.of(Mem.getI64(ew.ptr(), 16));
+			if (!isObj(o) || hasProperty(o, k.dyn())) return k.bits();
+		}
+	}
+
+	// HasProperty of a string key (no exotic objects but arrays)
+	static function hasProperty(o:W, k:String):Bool {
+		var h = o;
+		while (isObj(h)) {
+			if (clsOf(h) == ARRAY) {
+				if (k == "length") return true;
+				var i = Lib.keyIndex(k);
+				if (i >= 0 && i < arrayLength(h) && !is(W.of(Mem.getI64(elems(h).ptr(), Std.int(i) * 8)), HOLE)) return true;
+			}
+			var s = shapeOf(h);
+			if (s.index.exists(k)) return true;
+			h = s.proto;
+		}
+		return false;
 	}
 
 	public static function toStr(w:W):String {

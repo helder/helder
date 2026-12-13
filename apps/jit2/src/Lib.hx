@@ -123,6 +123,8 @@ class Lib {
 		syms.set("jit2_error", Mem.sym("jit2_error"));
 		syms.set("jit2_to_string", Mem.sym("jit2_to_string"));
 		syms.set("jit2_in", Mem.sym("jit2_in"));
+		syms.set("jit2_forin_start", Mem.sym("jit2_forin_start"));
+		syms.set("jit2_forin_next", Mem.sym("jit2_forin_next"));
 		syms.set("jit2_instanceof", Mem.sym("jit2_instanceof"));
 		syms.set("jit2_put_elem", Mem.sym("jit2_put_elem"));
 		syms.set("jit2_put_ic", Mem.sym("jit2_put_ic"));
@@ -447,8 +449,8 @@ class Lib {
 		Mem.setI64(ctor.ptr(), Obj.W_FN * 8, ofInt(fn).bits());
 		setWord(ctor, Obj.W_ENV * 8, ew);
 		var proto = Obj.newWithProto(protoParent);
-		Obj.setProp(proto, "constructor", ctor);
-		Obj.setProp(ctor, "prototype", proto);
+		Obj.setProp(proto, "constructor", ctor, true);
+		Obj.setProp(ctor, "prototype", proto, true);
 		setWord(ctor, Obj.W_HOME * 8, proto);
 		return ctor.bits();
 	}
@@ -461,7 +463,8 @@ class Lib {
 		var k:String = W.of(key).dyn();
 		if (flags & 3 != 0) return error("SyntaxError", "jit2: unsupported: getters and setters");
 		if (Obj.isFn(fw)) setWord(fw, Obj.W_HOME * 8, ow);
-		Obj.setProp(ow, k, fw);
+		// (a class's methods are not enumerable, an object literal's are: flag 4)
+		Obj.setProp(ow, k, fw, flags & 4 == 0);
 		return TRUE;
 	}
 
@@ -966,6 +969,83 @@ class Lib {
 	}
 
 	// key in o (13.10.1: HasProperty)
+	// ---- for-in (14.7.5.6 ForIn/OfHeadEvaluation, 14.7.5.9
+	// EnumerateObjectProperties): the keys taken when the loop starts, each
+	// object's own in OrdinaryOwnPropertyKeys order (array indices ascending,
+	// then strings in the order added), then its prototype's; a key seen on an
+	// object nearer the start, enumerable or not, is not visited again. A key
+	// is visited only where the object still has it (an array shortened).
+	// The enumeration: words [position, count, the object, the keys...]
+
+	@:keep @:hxmc.export("jit2_forin_start")
+	static function forInStart(o:I64):I64 {
+		var ow = W.of(o), keys:Array<String> = [];
+		if (!is(ow, UNDEF) && !is(ow, NULL)) {
+			var seen = new Map<String, Bool>();
+			var h = ow;
+			if (isStr(ow)) {
+				var s:String = ow.dyn();
+				for (i in 0...s.length) {
+					seen.set(Std.string(i), true);
+					keys.push(Std.string(i));
+				}
+				seen.set("length", true);
+				h = stringProto;
+			} else if (!Obj.isObj(ow)) h = isNum(ow) ? numberProto : special(NULL);
+			while (Obj.isObj(h)) {
+				ownKeys(h, seen, keys);
+				h = Obj.shapeOf(h).proto;
+			}
+		}
+		var e = Obj.words(3 + keys.length);
+		Mem.setI64(e.ptr(), 0, ofInt(0).bits());
+		Mem.setI64(e.ptr(), 8, ofInt(keys.length).bits());
+		setWord(e, 16, Obj.isObj(ow) ? ow : special(UNDEF));
+		for (i in 0...keys.length) setWord(e, (3 + i) * 8, W.str(keys[i]));
+		return e.bits();
+	}
+
+	static function ownKeys(o:W, seen:Map<String, Bool>, keys:Array<String>) {
+		var ints:Array<Int> = [], strs:Array<Int> = [];
+		if (Obj.clsOf(o) == Obj.ARRAY) {
+			var n = Obj.arrayLength(o), el = Obj.elems(o);
+			for (i in 0...n) {
+				var k = Std.string(i);
+				if (is(W.of(Mem.getI64(el.ptr(), i * 8)), HOLE) || seen.exists(k)) continue;
+				seen.set(k, true);
+				keys.push(k);
+			}
+			seen.set("length", true);
+		}
+		var s = Obj.shapeOf(o);
+		for (i in 0...s.keys.length) (arrayIndex(s.keys[i]) >= 0 ? ints : strs).push(i);
+		ints.sort((a, b) -> arrayIndex(s.keys[a]) < arrayIndex(s.keys[b]) ? -1 : 1);
+		for (list in [ints, strs]) for (i in list) {
+			var k = s.keys[i];
+			if (seen.exists(k)) continue;
+			seen.set(k, true);
+			if (s.enumerable(i)) keys.push(k);
+		}
+	}
+
+	// (k as an array index, 0 to 2^32 - 2, where its canonical string; else -1)
+	static function arrayIndex(k:String):Float {
+		if (k.length == 0 || k.length > 10 || k.length > 1 && k.charCodeAt(0) == 48) return -1;
+		var v = 0.0;
+		for (i in 0...k.length) {
+			var c = k.charCodeAt(i);
+			if (c < 48 || c > 57) return -1;
+			v = v * 10 + (c - 48);
+		}
+		return v <= 4294967294.0 ? v : -1;
+	}
+
+	// the next key, or null where the enumeration is over
+	@:keep @:hxmc.export("jit2_forin_next")
+	static function forInNext(e:I64):I64 return Obj.forInNext(e);
+
+	public static function keyIndex(k:String):Float return arrayIndex(k);
+
 	@:keep @:hxmc.export("jit2_in")
 	static function inW(key:I64, o:I64):I64 {
 		var kw = W.of(key), ow = W.of(o);
@@ -997,8 +1077,8 @@ class Lib {
 	public static function makeError(kind:String, msg:String):W {
 		var p = errorProtos.get(kind);
 		var o = p == null ? Obj.newPlain() : Obj.alloc(Obj.rootFor(p));
-		if (p == null) Obj.setProp(o, "name", W.str(kind));
-		Obj.setProp(o, "message", W.str(msg));
+		if (p == null) Obj.setProp(o, "name", W.str(kind), true);
+		Obj.setProp(o, "message", W.str(msg), true);
 		return o;
 	}
 
@@ -1010,7 +1090,7 @@ class Lib {
 		var p = Obj.getProp(f, "prototype");
 		var o = Obj.alloc(Obj.rootFor(Obj.isObj(p) ? p : Obj.objectProto));
 		var m = arg(fp, n, 0);
-		if (!is(m, UNDEF)) Obj.setProp(o, "message", W.str(toStr(m)));
+		if (!is(m, UNDEF)) Obj.setProp(o, "message", W.str(toStr(m)), true);
 		return o.bits();
 	}
 
