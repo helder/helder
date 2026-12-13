@@ -98,11 +98,14 @@ class Exit {
 	public var fn:Int;
 	public var pc:Int;
 	public var kinds:Array<Int>;
+	// (the op at pc as its generic code: a shape-specialized access that missed)
+	public var generic = false;
 
-	public function new(fn, pc, kinds) {
+	public function new(fn, pc, kinds, generic = false) {
 		this.fn = fn;
 		this.pc = pc;
 		this.kinds = kinds;
+		this.generic = generic;
 	}
 }
 
@@ -229,7 +232,7 @@ class Jit {
 	static function exit(fp:Ptr, at:Int):I64 {
 		var e = Exit.all[at], f = Fn.all[e.fn];
 		lazyExits++;
-		var key = e.pc + ":" + e.kinds.join(",");
+		var key = e.pc + ":" + e.kinds.join(",") + (e.generic ? ":g" : "");
 		if (lazyMode >= 1 && f.regionOf.exists(key)) return CCall.c2(f.regionOf.get(key), fp, -1);
 		f.reached.set(key, true);
 		var code = Ptr.nil();
@@ -693,13 +696,13 @@ class Jit {
 	// lazy versioning: a jump to a version not yet run. The state boxed home,
 	// the runtime compiles the function again with the version and an entry
 	// at this state, and runs it from here: its result is this code's
-	function exitTo(at:Int, want:Array<Int>) {
+	function exitTo(at:Int, want:Array<Int>, generic = false) {
 		for (s in 0...want.length) {
 			var k = want[s];
 			if (k == K.DEAD) continue;
 			store(fp, (2 + s) * 8, box(k == K.IDX ? K.INT : k, coerce(s, k)), Opt.MFrame);
 		}
-		var e = new Exit(fn.id, at, want);
+		var e = new Exit(fn.id, at, want, generic);
 		Exit.all.push(e);
 		store(rtVar("sp"), 0, op2(Add, I64, fp, i64(frameWords * 8)), Opt.MOther);
 		var r = call(rtHelper("jit2_exit"), [fp, i32(Exit.all.length - 1)], [I64, I32], I64);
@@ -2096,7 +2099,7 @@ class Jit {
 				cur = slow;
 				// (a version compiled now changes the op being compiled: kept)
 				var pc0 = pc, cold0 = pcold;
-				if (slow.preds.length > 0) genericRead(ov, name, replace, next, at, icp, true);
+				if (slow.preds.length > 0) missed(st, () -> genericRead(ov, name, replace, next, at, icp, true));
 				restore(st2);
 				pc = pc0;
 				pcold = cold0;
@@ -2109,7 +2112,16 @@ class Jit {
 	}
 
 	// (not where a run once learns nothing, nor where the cache is empty)
-	inline function specializable():Bool return shapes && !fn.top;
+	inline function specializable():Bool return shapes && !fn.top && !(osr != null && osr.generic && pc == osr.pc);
+
+	// where a specialized access's test fails: the op again from its own state,
+	// as its generic code, compiled when first run (else here, now)
+	function missed(st:Dynamic, generic:Void->Void) {
+		if (lazyVers && inl == null && lazyMode == 2) {
+			restore(st);
+			exitTo(pc, wanted(pc), true);
+		} else generic();
+	}
 
 	// to `fail` unless ov is an object of shape word sw (nothing where known to be)
 	function shapeTest(ov:Int, sw:I64, fail:MBlock) {
@@ -2233,7 +2245,7 @@ class Jit {
 				cur = slow;
 				// (a version compiled now changes the op being compiled: kept)
 				var pc0 = pc, cold0 = pcold;
-				if (slow.preds.length > 0) genericWrite(ov, vv, numeric, name, define, next, at, icp, true);
+				if (slow.preds.length > 0) missed(st, () -> genericWrite(ov, vv, numeric, name, define, next, at, icp, true));
 				restore(st2);
 				pc = pc0;
 				pcold = cold0;
