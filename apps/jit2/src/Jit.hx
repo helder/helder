@@ -55,7 +55,7 @@ class Fn {
 	// many of them the current baseline code has)
 	public var baseCode:Ptr = Ptr.nil();
 	public var resumeOrder:Array<Int> = [];
-	public var resumeKinds:Map<Int, Array<Int>> = new Map();
+	public var resumeKindsList:Array<Array<Int>> = [];
 	public var baseResumeN = 0;
 	// (Jit.tiers: 0 none yet, 1 the baseline, 2 optimized; the counter's roots
 	// word; exits taken from optimized code; optimizing compiles so far)
@@ -524,8 +524,7 @@ class Jit {
 			}
 			// (at a loop header: the baseline resumed there; else a bridge to the
 			// next header, compiled once per exit)
-			var i = resumeAt(f, e.pc);
-			if (e.learned == 5 && i < 0) return error("SyntaxError", "jit2: no resume entry at " + e.pc);
+			var i = resumeAt(f, e.pc, e.kinds);
 			if (i >= 0) {
 				f.deopts--;
 				if (e.learned != 5) deopted(f);
@@ -574,9 +573,21 @@ class Jit {
 	// current optimized code can exit at, so that once per optimized compile)
 	static var resumeMsg = "";
 
-	static function resumeAt(f:Fn, pc:Int):Int {
-		var i = f.resumeOrder.indexOf(pc);
-		return i < f.baseResumeN && !f.baseCode.isNull() ? i : -1;
+	static function resumeAt(f:Fn, pc:Int, kinds:Array<Int>):Int {
+		if (f.baseCode.isNull()) return -1;
+		for (i in 0...f.baseResumeN) if (f.resumeOrder[i] == pc) {
+			var ks = f.resumeKindsList[i], ok = ks.length == kinds.length;
+			if (ok) for (s in 0...ks.length) {
+				var a = ks[s], b = kinds[s];
+				// (the same liveness; marks and return addresses equal)
+				if ((a == K.DEAD) != (b == K.DEAD) || (a >= K.MARK || b >= K.MARK) && a != b) {
+					ok = false;
+					break;
+				}
+			}
+			if (ok) return i;
+		}
+		return -1;
 	}
 
 	// (exits taken often: compiled again with them, a bounded number of times)
@@ -697,7 +708,7 @@ class Jit {
 			// (the last optimized compile the budget allows: no exits, settled)
 			j.lz = lazyVers && !j.baseline && !region && (f.optCompiles < tierCap - 1 || finalExits && baseResume && baseGeneric);
 			j.cheap = j.baseline || region;
-			j.bridge = region && baseResume && baseGeneric;
+			j.bridge = region && baseResume && baseGeneric && !(osr != null && osr.learned == 5);
 			if (replace) f.dirty = false;
 		}
 		var tb0 = haxe.Timer.stamp();
@@ -1885,16 +1896,17 @@ class Jit {
 		drain();
 		if (resumeDisp != null) {
 			fn.resumeOrder = [];
-			fn.resumeKinds = new Map();
 			cur = resumeDisp;
 			var hs = [for (at in vers.keys()) if (headers[at]) at];
 			hs.sort((a, b) -> a - b);
-			for (at in hs) {
-				var v = vers.get(at)[0];
+			fn.resumeKindsList = [];
+			// (an entry per version: a header's versions differ in their try
+			// marks and finally return addresses, which an exit must match)
+			for (at in hs) for (v in vers.get(at).copy()) {
 				var here = block(true), next = block(true);
 				br(cmp(CEq, argc, i32(-2 - fn.resumeOrder.length)), here, next);
 				fn.resumeOrder.push(at);
-				fn.resumeKinds.set(at, v.kinds);
+				fn.resumeKindsList.push(v.kinds);
 				cur = here;
 				for (s in 0...v.kinds.length) {
 					var k = v.kinds[s];
