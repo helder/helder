@@ -123,6 +123,7 @@ class Lib {
 		for (f in ["charCodeAt", "charAt", "indexOf", "slice", "substring"])
 			Obj.setProp(stringProto, f, native("jit2_string_" + f));
 		charCodeAtRoot = root(Obj.getProp(stringProto, "charCodeAt"));
+		charCodeAtFn = Mem.getI64(Obj.getProp(stringProto, "charCodeAt").ptr(), Obj.W_FN * 8);
 		var string = native("jit2_string");
 		Obj.setProp(string, "prototype", stringProto);
 		Obj.setProp(string, "fromCharCode", native("jit2_string_fromCharCode"));
@@ -435,6 +436,7 @@ class Lib {
 	public static var stringProto:W;
 	// (the built-in String.prototype.charCodeAt: calls of it compiled inline)
 	public static var charCodeAtRoot = -1;
+	public static var charCodeAtFn:I64 = 0; // (its W_FN word)
 
 	@:keep @:hxmc.export("jit2_get_ic")
 	static function getIc(o:I64, key:I64, ic:Int, kid:Int):I64 {

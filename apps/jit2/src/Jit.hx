@@ -174,6 +174,7 @@ class Jit {
 	public static var inlineAlloc = true;
 	public static var newFacts = false;
 	public static var stackScan = false;
+	public static var stringProofs = true;
 	public static var allocs = 0;
 	public static var arrayVers = 3;
 	// (sites compiled with nothing observed yet, and with more than one shape)
@@ -261,7 +262,7 @@ class Jit {
 	var learnEnd = -1;
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 	// (arrayVers 3: by loop header, its end and the locals its body uses as arrays)
-	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>}> = [];
+	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>}> = [];
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
 	var osr:Null<Exit> = null; // (lazy versioning: the state an entry resumes)
@@ -875,6 +876,25 @@ class Jit {
 					cur = ok;
 					entryProofs++;
 				}
+		if (stringProofs && headers[at] && lazyVers && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
+			for (a in arrLoops) if (a.head == at) for (l in a.strs)
+				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.strShape.word()) {
+					var st = save(), fail = block(true), ref = block(), ok = block();
+					var v = val[l];
+					br(cmp(CULt, op2(Sub, I64, v, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, fail);
+					cur = ref;
+					br(cmp(CEq, op2(Or, I32, load(v, -8, Opt.MConst, I32, 2), i32(1)), i32(17)), ok, fail);
+					cur = ok;
+					facts.set(v, Obj.strShape.word());
+					var fs = facts;
+					restore(st);
+					cur = fail;
+					exitTo(at, wanted(at), false, 3);
+					restore(st);
+					facts = fs;
+					cur = ok;
+					entryProofs++;
+				}
 		if (lazyVers && inl == null && (lazyMode != 2 || refArm && !fn.top)) {
 			var want = wanted(at), key = at + ":" + want.join(",");
 			if (forced) fn.reached.set(key, true);
@@ -1171,7 +1191,7 @@ class Jit {
 		}
 		for (h => e in ends) {
 			// (a length alone, in a loop with no element access, is likely a string's)
-			var locs = [], lens = [], elems = false, q = h;
+			var locs = [], lens = [], strCalls = [], elems = false, q = h;
 			while (q <= e) {
 				var op = code[q], nx = q + 1 + B.SIZE[op];
 				switch op {
@@ -1184,6 +1204,9 @@ class Jit {
 						lens.push(code[q + 1]);
 					case B.get_loc | B.get_loc_check if (nx < code.length && code[nx] == B.get_length):
 						lens.push(code[q + 1]);
+					case B.get_loc | B.get_loc_check if (nx < code.length && (code[nx] == B.get_field2 || code[nx] == B.get_field)
+						&& (key(code[nx + 1]) == "charCodeAt" || key(code[nx + 1]) == "charAt")):
+						strCalls.push(code[q + 1]);
 					case _:
 				}
 				q = nx;
@@ -1215,7 +1238,13 @@ class Jit {
 				d = nd;
 				q = nx;
 			}
-			if (locs.length > 0) arrLoops.push({head: h, end: e, locs: locs});
+			// (strings: a length without element access, a string method's call)
+			var strs = [];
+			if (stringProofs) {
+				if (!elems) for (l in lens) if (strs.indexOf(l) < 0) strs.push(l);
+				for (l in strCalls) if (strs.indexOf(l) < 0 && locs.indexOf(l) < 0) strs.push(l);
+			}
+			if (locs.length > 0 || strs.length > 0) arrLoops.push({head: h, end: e, locs: locs, strs: strs});
 		}
 	}
 
@@ -2032,12 +2061,17 @@ class Jit {
 				var st = save();
 				var isRef = block(), ref = block(), isStr = block(), inRange = block(), one = block(), two = block(), done = block(),
 					slow = block(true);
-				br(cmp(CEq, f, load(rtRoot(Lib.charCodeAtRoot), 0, Opt.MCallOnly)), isRef, slow);
+				var known = facts.get(recv) == Obj.strShape.word();
+				// (the built-in, by the function's code where that is known)
+				if (fnFacts.get(f) == Lib.charCodeAtFn) jmp(isRef);
+				else br(cmp(CEq, f, load(rtRoot(Lib.charCodeAtRoot), 0, Opt.MCallOnly)), isRef, slow);
 				cur = isRef;
-				br(cmp(CULt, op2(Sub, I64, recv, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, slow);
+				if (known) jmp(ref);
+				else br(cmp(CULt, op2(Sub, I64, recv, i64(UNDEF + 1)), i64(((1 : I64) << 48) - UNDEF - 1)), ref, slow);
 				cur = ref;
 				var t = load(recv, -8, Opt.MConst, I32, 2);
-				br(cmp(CEq, op2(Or, I32, t, i32(1)), i32(17)), isStr, slow);
+				if (known) jmp(isStr);
+				else br(cmp(CEq, op2(Or, I32, t, i32(1)), i32(17)), isStr, slow);
 				cur = isStr;
 				br(cmp(CULt, idx, load(recv, 0, Opt.MConst, I32, 4)), inRange, slow);
 				cur = inRange;
@@ -2424,6 +2458,12 @@ class Jit {
 			push(K.INT, load(ov, Obj.W_LEN * 8, Opt.MField, I32, 4));
 			return true;
 		}
+		if (name == "length" && facts.get(ov) == Obj.strShape.word()) {
+			// (a known string's: hxmc's, the length the first int32)
+			if (replace) sp--;
+			push(K.INT, load(ov, 0, Opt.MConst, I32, 4));
+			return true;
+		}
 		if (name == "length") {
 			// (an array's and a string's length inline: no cache, which never holds them)
 			var st = save();
@@ -2459,7 +2499,9 @@ class Jit {
 			var e = Mem.getI64(rootAddr(at), 0);
 			var holder = Mem.getI64(rootAddr(at), 16);
 			// (a prototype hit loads its holder from entry 0, which one way may rewrite: not specialized)
-			if (e != HOLE && e != Obj.strShape.word() && (ways < 2 ? holder == 0 : Mem.getI64(rootAddr(at + 4), 0) == HOLE)) {
+			// (a string's method, String.prototype's, where the value is known a string)
+			var strProto = e == Obj.strShape.word() && facts.get(ov) == e && holder != 0;
+			if (e != HOLE && (e != Obj.strShape.word() || strProto) && (ways < 2 ? holder == 0 : Mem.getI64(rootAddr(at + 4), 0) == HOLE)) {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
 				var st = save(), slow = block(true);
