@@ -558,7 +558,7 @@ class Jit {
 		if (baseResume && baseGeneric) {
 			// (what the exit learned is new: the function compiled again, at its
 			// next call or by OSR from the baseline, while the budget allows)
-			if (learnedNew && !f.dirty && f.optCompiles < tierCap && f.genRoot >= 0 && e.gen == f.gen) {
+			if (learnedNew && !f.dirty && f.optCompiles < tierCap && f.genRoot >= 0 && e.gen == f.gen && affordable()) {
 				deoptRecompiles++;
 				f.dirty = true;
 				Mem.setI64(rootAddr(f.genRoot), 0, f.gen + 1);
@@ -582,7 +582,7 @@ class Jit {
 		// (--outcome-counts: not for a cold arm's exit, which a compile now would
 		// leave cold again)
 		if (memo == null && recompileAtExit && f.tier == 2 && e.gen == f.gen && f.optCompiles < tierCap && !f.top
-			&& (learnedNew || !outcomeCounts)
+			&& (learnedNew || !outcomeCounts) && affordable()
 			&& 2 * (f.code.code.length - e.pc) >= f.code.code.length) {
 			f.reach(key, e.pc);
 			var code = Ptr.nil();
@@ -636,7 +636,7 @@ class Jit {
 
 	// (exits taken often: compiled again with them, a bounded number of times)
 	static function deopted(f:Fn) {
-		if (++f.deopts >= deoptLimit && !f.dirty && f.genRoot >= 0 && f.optCompiles < tierCap) {
+		if (++f.deopts >= deoptLimit && !f.dirty && f.genRoot >= 0 && f.optCompiles < tierCap && affordable()) {
 			deoptRecompiles++;
 			f.allWarm = true;
 			f.dirty = true;
@@ -651,6 +651,22 @@ class Jit {
 	// maxWaits counts: compiled from feedback still changing, it would be
 	// compiled again)
 	public static var maxWaits = 3;
+
+	// (profitability: an optimized compile only while compilation so far is at
+	// most compileShare of the time run, plus compileGrace ms: a program is
+	// expected to run about as long again as it has, so what a compile can
+	// save is bounded by that; a long run affords more, a short one less)
+	public static var compileShare = 0.25;
+	public static var compileGrace = 20.0;
+	public static var startStamp = 0.0;
+	public static var unaffordable = 0;
+
+	static function affordable():Bool {
+		if (compileShare <= 0) return true;
+		if (totalMs <= compileShare * (haxe.Timer.stamp() - startStamp) * 1000 + compileGrace) return true;
+		unaffordable++;
+		return false;
+	}
 	public static var waited = 0;
 
 	@:keep @:hxmc.export("jit2_hot")
@@ -662,8 +678,9 @@ class Jit {
 		// OSR, while the recompiles allow)
 		// (--outcome-counts: also into the same code, after a cold arm's exit:
 		// bounded by deoptLimit, past which the function is compiled again)
-		if (f.tier == 2) return baseResume && baseGeneric && loop != 0 && (f.dirty || outcomeCounts) && f.optCompiles < tierCap ? 1 : 0;
+		if (f.tier == 2) return baseResume && baseGeneric && loop != 0 && (f.dirty || outcomeCounts) && f.optCompiles < tierCap && affordable() ? 1 : 0;
 		if (f.tier != 1 || f.dirty) return 0;
+		if (!affordable()) return 0;
 		// (no allocation here: its callers keep references in registers, not
 		// homed, so a collection would leave them stale)
 		var sig:I64 = 0, sites = f.siteCells;

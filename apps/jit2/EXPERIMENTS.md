@@ -1715,3 +1715,56 @@ of raytrace's 47–78 MB. The rest is garbage promoted from compiles: old
 space 55 MB, no major collection, 1–4 MB live after one. The compiler
 allocates 235 MB against eager's 123 MB. The RSS criterion measures
 compile allocation and the GC's timing.
+
+### Profitability: compile time against time run (`--compile-share`, now 0.25)
+
+With for-in, dictionaries and the version fixes, 8 of the 9 held-out
+programs run (json_roundtrip needs JSON). Run from start to exit, the
+optimized tier lost to the baseline alone. Wall time, minimum of 5:
+
+| | tiers (tpo 2) | tpo 100 | baseline only | share 0.25 | share 0.1 | node |
+|---|---|---|---|---|---|---|
+| raytracer | 2.13 | 0.36 | 0.27 | 0.26 | 0.24 | 0.07 |
+| expr_parser | 0.59 | 0.21 | 0.16 | 0.16 | 0.16 | 0.16 |
+| linalg_fft | 2.82 | 0.49 | 0.23 | 0.26 | 0.24 | 0.06 |
+| pathfind | 1.43 | 2.09 | 0.77 | 0.74 | 0.74 | 0.11 |
+| automata | 0.44 | 0.41 | 0.87 | 0.45 | 0.40 | 0.15 |
+| text_stats | 0.55 | 0.53 | 0.57 | 0.57 | 0.58 | 0.37 |
+| query_engine | 0.69 | 0.32 | 0.20 | 0.35 | 0.21 | 0.07 |
+| bytecode_vm | 5.55 | 6.55 | 8.35 | 4.67 | 4.41 | 0.80 |
+| raytrace (tuned) | 0.36 | 0.29 | 0.19 | 0.13 | 0.19 | |
+| nbody (tuned) | 0.64 | 0.30 | 0.25 | 0.25 | 0.30 | |
+| deltablue (tuned) | 0.30 | 0.35 | 0.21 | 0.23 | 0.23 | |
+| richards (tuned) | 0.29 | 0.25 | 0.27 | 0.25 | 0.27 | |
+
+- An optimized compile costs about 250 bytes of code and most of a
+  millisecond per 1–2 bytecode ops; register allocation is 74% of it.
+  raytracer's 462-word render function compiled 4 times, 330–620 KB
+  each, 1.4 s in all. The baseline compiles the whole program in 43 ms.
+- The tier-up threshold (500 + 2 counts per op) is orders of magnitude
+  below a compile's cost. Raising it per op (tpo 100) helps most
+  programs, but not pathfind: its `search` is hot and its compile
+  (1.3 MB, 1.2 s) still does not pay back in a 0.1 s program.
+- Hardware instruction counters are not available here, and callgrind
+  takes hours on these programs, so these are wall times.
+
+The gate: an optimized compile (tier-up, OSR, a recompile for new
+feedback, at an exit or past the deopt limit) happens only while all
+compilation so far is at most `--compile-share` of the time run, plus
+`--compile-grace` (20 ms). A program is expected to run about as long
+again as it has, which bounds what a compile can save. A long run
+affords more; a hot loop in a long program still tiers up, later.
+- share 0.25: all programs near the better of baseline and optimized.
+  bytecode_vm 5.55 → 4.67 s: its recompiles wait until they are
+  affordable.
+- `bench/js.mjs` (geomean of 8; eager / ungated / share 0.25): wall 318 /
+  236 / 196 ms, first run 72 / 102 / 45 ms, code 216 / 298 / 176 KB, RSS
+  38.7 / 44.6 / 35.6 MB, compile 132 / 135 / 80 ms. Steady state 7.9 /
+  5.6 / 8.7 ms: in these 200 ms runs the gate keeps much of the hot code
+  in the baseline.
+- Stage 1's steady-state criterion assumed long runs. With the gate,
+  long-run steady state and whole-run time are separate measures, and
+  the criteria should name both.
+- test.mjs's tiers lanes that exist to exercise optimized code and
+  deopts run with `--compile-share=0`; a `tiersgate` lane runs the
+  default.

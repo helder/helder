@@ -58,6 +58,8 @@ class Main {
 			else if (a == "--no-fast-int") Jit.fastInt = false;
 			else if (a == "--fast-int") Jit.fastInt = true;
 			else if (a == "--join-all") Jit.joinAll = true;
+			else if (StringTools.startsWith(a, "--compile-share=")) Jit.compileShare = Std.parseFloat(a.substr(16));
+			else if (StringTools.startsWith(a, "--compile-grace=")) Jit.compileGrace = Std.parseFloat(a.substr(16));
 			else if (StringTools.startsWith(a, "--step-budget=")) Jit.stepBudget = Std.parseInt(a.substr(14));
 			else if (a == "--no-hdr-join") Jit.hdrJoin = false;
 			else if (a == "--no-hdr-num") Jit.hdrNum = false;
@@ -120,6 +122,7 @@ class Main {
 			Sys.stderr().writeString("usage: helder-jit2 [--dump] [--stats] script.js\n");
 			return 2;
 		}
+		Jit.startStamp = haxe.Timer.stamp();
 		Lib.symbols();
 		Rt.init(base);
 		// (built-ins' properties: not enumerable)
@@ -179,6 +182,7 @@ class Main {
 				numMerges: Jit.numMerges,
 				coldArms: Jit.coldArms,
 				overSteps: Jit.overSteps,
+				unaffordable: Jit.unaffordable,
 				baseRecompiles: Jit.baseRecompiles,
 				baseResumes: Jit.baseResumes,
 				phases: [for (x in Jit.phase) Math.round(x * 10000) / 10],
