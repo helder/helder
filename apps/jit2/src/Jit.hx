@@ -126,6 +126,9 @@ class Ver {
 	public var block:MBlock;
 	public var phis:Array<Int>;
 	public var widened = false; // (made by widening another: not counted in the cap)
+	// (a loop header's: the shape word each slot's object is known to have, 0
+	// none; null none at all. Jit.shapeVersions)
+	public var shapes:Array<I64> = null;
 
 	public function new(pc, kinds, block) {
 		this.pc = pc;
@@ -152,6 +155,9 @@ class Jit {
 	// property reads and writes of a site that saw one shape: specialized to it
 	public static var shapes = true;
 	public static var specialized = 0;
+	// (loop headers' versions by the objects' shapes known there)
+	public static var shapeVersions = true;
+	public static var shapeVers = 0;
 	// (sites compiled with nothing observed yet, and with more than one shape)
 	public static var emptySites = 0;
 	public static var polySites = 0;
@@ -214,6 +220,8 @@ class Jit {
 	var stackExtra = 0;
 	var live:Array<Vector<Bool>>;
 	var vers:Map<Int, Array<Ver>> = new Map();
+	// (versions with objects' shapes known: apart, found only by their shapes)
+	var svers:Map<Int, Array<Ver>> = new Map();
 	var nvers = 0;
 	var budget:Int;
 	var work:Array<Ver> = [];
@@ -609,6 +617,21 @@ class Jit {
 		var n = nloc + sp, want = [for (s in 0...n) s < nloc && !live[at][s] ? K.DEAD : kind[s] == K.INT && idx[s] && policy != 0 ? K.IDX : kind[s]];
 		var list = vers.get(at);
 		if (list == null) vers.set(at, list = []);
+		// (at a loop header, the objects' shapes known: a version that has
+		// no more of them; a specialization with them where hot, a back edge's
+		// that kept them, so that the loop's accesses test none)
+		var ws = shapeVersions && !cold && inl == null ? slotShapes(want) : null;
+		if (ws != null) {
+			var sl = svers.get(at);
+			if (sl == null) svers.set(at, sl = []);
+			for (v in sl) if (v.kinds.length == n && same(want, v.kinds) && sameShapes(v.shapes, ws)) return hot(v, cold);
+			if (sl.length < (headers[at] ? verCap : 2) && nvers < budget) {
+				var v = made(at, want, sl, cold);
+				v.shapes = ws;
+				shapeVers++;
+				return v;
+			}
+		}
 		for (v in list) if (v.kinds.length == n && same(want, v.kinds)) return hot(v, cold);
 		if (policy == 0) {
 			if (exact || list.length < verCap && nvers < budget) return made(at, want, list, cold);
@@ -670,6 +693,32 @@ class Jit {
 		var v = made(at, g, list, cold);
 		v.widened = true;
 		return v;
+	}
+
+	// (the shape words of the state's object slots known, null if none)
+	function slotShapes(want:Array<Int>):Array<I64> {
+		var r:Array<I64> = null;
+		for (s in 0...want.length) if (want[s] == K.WORD || want[s] == K.REF) {
+			var f = facts.get(val[s]);
+			if (f != null) {
+				if (r == null) r = [for (_ in 0...want.length) (0 : I64)];
+				r[s] = f;
+			}
+		}
+		return r;
+	}
+
+	static function sameShapes(a:Array<I64>, b:Array<I64>):Bool {
+		if (a == null || b == null) return a == b;
+		for (s in 0...a.length) if (a[s] != b[s]) return false;
+		return true;
+	}
+
+	// (a's shapes all among b's)
+	static function subShapes(a:Array<I64>, b:Array<I64>):Bool {
+		if (a == null) return true;
+		for (s in 0...a.length) if (a[s] != 0 && (b == null || b[s] != a[s])) return false;
+		return true;
 	}
 
 	// (the precision lost from kinds a to b, b a widening of a)
@@ -1137,6 +1186,7 @@ class Jit {
 	function enter(v:Ver) {
 		cur = v.block;
 		facts.clear();
+		if (v.shapes != null) for (s in 0...v.shapes.length) if (v.shapes[s] != 0) facts.set(v.phis[s], v.shapes[s]);
 		// (cold for the versions' policy: not past a loop header, which a loop
 		// entered once through a cold edge then reaches hot)
 		pcold = v.block.cold && !headers[v.pc];
