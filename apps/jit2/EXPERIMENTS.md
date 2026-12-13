@@ -1982,3 +1982,10 @@ alternating runs each:
 Within noise everywhere: with overflow slots cached, more inline words only
 save an indirection. Adaptive per-constructor sizing (the audit's 120-line
 plan, with slack tracking) is not worth building now.
+
+Also tried after E23: the megamorphic cache's probe inline (instead of
+jit2_ic_probe) only at sites whose `ways` entries had all filled before
+compiling (the audit measured `--probe=0`, inline everywhere: deltablue
+-17.5% before E23). Gate open, steady ms, two alternating runs: raytrace
+2.82/3.20 -> 2.77/2.86, nbody 4.13/4.45 -> 3.98/4.13, deltablue 11.7/11.6
+-> 12.2/15.3, richards 12.5/12.5 -> 13.2/12.2. No gain; not kept.
