@@ -1909,18 +1909,9 @@ class Jit {
 			case B.call_constructor:
 				var fnSlot = top(a + 1);
 				var thisV = newThis(word(fnSlot), word(fnSlot + 1));
+				if (inlining && inl == null && inlineCtor(a, fnSlot, thisV, newAt, next)) return false;
 				callJs(a, fnSlot, thisV, word(fnSlot + 1));
-				// (an object the constructor returned, else the new one: in its frame, where collections updated it)
-				var r = val[top()];
-				var obj = load(op2(Add, I64, fp, i64(frameWords * 8)), 8, Opt.MFrame);
-				var yes = block(), no = block(), done = block();
-				ifObject(r, yes, no);
-				cur = yes;
-				jmp(done);
-				cur = no;
-				jmp(done);
-				cur = done;
-				set(top(), K.WORD, phi(I64, [r, obj]));
+				ctorResult();
 			case B.typeof_:
 				var t = top();
 				set(t, K.WORD, helper("jit2_typeof", [word(t)], [I64], I64, false));
@@ -2159,8 +2150,10 @@ class Jit {
 
 	// [[Construct]]'s new object: by the site's cache where f is new.target, and
 	// its shape, prototype and code those cached (the instance shape known)
+	var newAt = -1;
+
 	function newThis(f:Int, nt:Int):Int {
-		var at = ic(5), icp = rtRoot(at);
+		var at = newAt = ic(5), icp = rtRoot(at);
 		var isObj = block(), s1 = block(), s2 = block(), s3 = block(), miss = block(), done = block();
 		br(cmp(CEq, f, nt), s1, miss);
 		cur = s1;
@@ -2184,6 +2177,70 @@ class Jit {
 		var r = helper("jit2_new_this_ic", [f, nt, i32(at), i], [I64, I64, I32, I32], I64, true);
 		check(r);
 		return r;
+	}
+
+	// (an object the constructor returned, else the new one: in its frame,
+	// where collections updated it)
+	function ctorResult() {
+		var t = top(), r = val[t];
+		var obj = load(op2(Add, I64, fp, i64(frameWords * 8)), 8, Opt.MFrame);
+		if (kind[t] != K.WORD && kind[t] != K.REF) {
+			set(t, K.WORD, obj);
+			return;
+		}
+		var yes = block(), no = block(), done = block();
+		ifObject(r, yes, no);
+		cur = yes;
+		jmp(done);
+		cur = no;
+		jmp(done);
+		cur = done;
+		set(t, K.WORD, phi(I64, [r, obj]));
+	}
+
+	// new F(...) with F's code inlined: the code the site's cache saw (newThis),
+	// a plain constructor small enough (inlinable)
+	function inlineCtor(a:Int, fnSlot:Int, thisV:Int, at:Int, next:Int):Bool {
+		var w = Mem.getI64(rootAddr(at), 16);
+		if (Mem.ult(w, INT_TAG)) return false;
+		var fi = (w & 0xFFFFFFFF).toInt();
+		if (fi < 0 || fi >= Fn.all.length || fi == fn.id) return false;
+		var cf = Fn.all[fi];
+		if (cf.code.isDerivedClassConstructor) return false;
+		var j = new Jit(cf);
+		if (!inlinable(cf, j)) return false;
+		inlined++;
+		var f = word(fnSlot);
+		var st = save(), body = block(), generic = block(true);
+		// (f a function object: newThis threw otherwise)
+		br(cmp(CEq, load(f, Obj.W_FN * 8, Opt.MField), i64(w)), body, generic);
+		cur = body;
+		var args = [for (i in 0...a) {k: kind[top(a - 1 - i)], v: val[top(a - 1 - i)]}];
+		var consumed = nloc + sp - fnSlot;
+		spill(consumed);
+		var out = op2(Add, I64, fp, i64(frameWords * 8));
+		store(out, 0, f, Opt.MFrame);
+		store(out, 8, thisV, Opt.MFrame);
+		j.inl = this;
+		var r = j.inlineBody(mf, cur, out, args);
+		facts.clear();
+		stackExtra = Std.int(Math.max(stackExtra, j.frameWords + j.stackExtra));
+		if (r.exc != null) {
+			cur = r.exc;
+			raise();
+		}
+		cur = r.join;
+		sp -= consumed;
+		reload(0);
+		push(r.k, r.v);
+		ctorResult();
+		goto(next);
+		restore(st);
+		cur = generic;
+		callJs(a, fnSlot, thisV, word(fnSlot + 1));
+		ctorResult();
+		armGoto(next);
+		return true;
 	}
 
 	// (a site not yet run, in code compiled again once it has)
