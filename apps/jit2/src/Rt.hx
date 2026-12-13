@@ -226,7 +226,7 @@ class Rt {
 	static inline function isDigit(c:Int):Bool return c >= 48 && c <= 57;
 
 	// (WhiteSpace and LineTerminator: TAB VT FF ZWNBSP, Zs, LF CR LS PS)
-	static function strSpace(c:Int):Bool
+	public static function strSpace(c:Int):Bool
 		return c >= 9 && c <= 13 || c == 32 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
 
 	// (digits of 2^bits from i to n: their bits, the top 53 kept, rounded to even)

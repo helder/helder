@@ -26,6 +26,42 @@ class Lib {
 		syms.set("jit2_cell", Mem.sym("jit2_cell"));
 		syms.set("jit2_console_log", Mem.sym("jit2_console_log"));
 		syms.set("jit2_console_error", Mem.sym("jit2_console_error"));
+		syms.set("jit2_array_isArray", Mem.sym("jit2_array_isArray"));
+		syms.set("jit2_array_slice", Mem.sym("jit2_array_slice"));
+		syms.set("jit2_array_concat", Mem.sym("jit2_array_concat"));
+		syms.set("jit2_array_indexOf", Mem.sym("jit2_array_indexOf"));
+		syms.set("jit2_array_lastIndexOf", Mem.sym("jit2_array_lastIndexOf"));
+		syms.set("jit2_array_includes", Mem.sym("jit2_array_includes"));
+		syms.set("jit2_array_forEach", Mem.sym("jit2_array_forEach"));
+		syms.set("jit2_array_map", Mem.sym("jit2_array_map"));
+		syms.set("jit2_array_filter", Mem.sym("jit2_array_filter"));
+		syms.set("jit2_array_some", Mem.sym("jit2_array_some"));
+		syms.set("jit2_array_every", Mem.sym("jit2_array_every"));
+		syms.set("jit2_array_find", Mem.sym("jit2_array_find"));
+		syms.set("jit2_array_findIndex", Mem.sym("jit2_array_findIndex"));
+		syms.set("jit2_array_reduce", Mem.sym("jit2_array_reduce"));
+		syms.set("jit2_array_reduceRight", Mem.sym("jit2_array_reduceRight"));
+		syms.set("jit2_array_reverse", Mem.sym("jit2_array_reverse"));
+		syms.set("jit2_array_shift", Mem.sym("jit2_array_shift"));
+		syms.set("jit2_array_unshift", Mem.sym("jit2_array_unshift"));
+		syms.set("jit2_array_splice", Mem.sym("jit2_array_splice"));
+		syms.set("jit2_array_fill", Mem.sym("jit2_array_fill"));
+		syms.set("jit2_array_sort", Mem.sym("jit2_array_sort"));
+		syms.set("jit2_string_split", Mem.sym("jit2_string_split"));
+		syms.set("jit2_string_substr", Mem.sym("jit2_string_substr"));
+		syms.set("jit2_string_trim", Mem.sym("jit2_string_trim"));
+		syms.set("jit2_string_trimStart", Mem.sym("jit2_string_trimStart"));
+		syms.set("jit2_string_trimEnd", Mem.sym("jit2_string_trimEnd"));
+		syms.set("jit2_string_lastIndexOf", Mem.sym("jit2_string_lastIndexOf"));
+		syms.set("jit2_string_includes", Mem.sym("jit2_string_includes"));
+		syms.set("jit2_string_startsWith", Mem.sym("jit2_string_startsWith"));
+		syms.set("jit2_string_endsWith", Mem.sym("jit2_string_endsWith"));
+		syms.set("jit2_string_repeat", Mem.sym("jit2_string_repeat"));
+		syms.set("jit2_string_padStart", Mem.sym("jit2_string_padStart"));
+		syms.set("jit2_string_padEnd", Mem.sym("jit2_string_padEnd"));
+		syms.set("jit2_string_concat", Mem.sym("jit2_string_concat"));
+		syms.set("jit2_math_imul", Mem.sym("jit2_math_imul"));
+		syms.set("jit2_math_sign", Mem.sym("jit2_math_sign"));
 		syms.set("jit2_fmod", Mem.sym("jit2_fmod"));
 		syms.set("jit2_get_elem", Mem.sym("jit2_get_elem"));
 		syms.set("jit2_get_field", Mem.sym("jit2_get_field"));
@@ -108,7 +144,7 @@ class Lib {
 		Obj.setProp(console, "error", native("jit2_console_error"));
 		Mem.setI64(rootAddr(Jit.global("console")), 0, console.bits());
 		var math = Obj.newPlain();
-		for (f in ["sqrt", "floor", "abs", "sin", "cos", "ceil", "round", "random", "min", "max", "pow", "log", "exp", "atan2", "trunc"])
+		for (f in ["sqrt", "floor", "abs", "sin", "cos", "ceil", "round", "random", "min", "max", "pow", "log", "exp", "atan2", "trunc", "imul", "sign"])
 			Obj.setProp(math, f, native("jit2_math_" + f));
 		Obj.setProp(math, "PI", ofNum(Math.PI));
 		Mem.setI64(rootAddr(Jit.global("Math")), 0, math.bits());
@@ -118,11 +154,12 @@ class Lib {
 		var array = native("jit2_array");
 		Obj.setProp(array, "prototype", Obj.arrayProto);
 		Obj.setProp(Obj.arrayProto, "constructor", array);
-		for (f in ["push", "pop", "join"]) Obj.setProp(Obj.arrayProto, f, native("jit2_array_" + f));
+		for (f in ["push", "pop", "join", "slice", "concat", "indexOf", "lastIndexOf", "includes", "forEach", "map", "filter", "some", "every", "find", "findIndex", "reduce", "reduceRight", "reverse", "shift", "unshift", "splice", "fill", "sort"]) Obj.setProp(Obj.arrayProto, f, native("jit2_array_" + f));
+		Obj.setProp(array, "isArray", native("jit2_array_isArray"));
 		Mem.setI64(rootAddr(Jit.global("Array")), 0, array.bits());
 		stringProto = Obj.newPlain();
 		Obj.makeProto(stringProto);
-		for (f in ["charCodeAt", "charAt", "indexOf", "slice", "substring"])
+		for (f in ["charCodeAt", "charAt", "indexOf", "slice", "substring", "split", "substr", "trim", "trimStart", "trimEnd", "lastIndexOf", "includes", "startsWith", "endsWith", "repeat", "padStart", "padEnd", "concat"])
 			Obj.setProp(stringProto, f, native("jit2_string_" + f));
 		charCodeAtRoot = root(Obj.getProp(stringProto, "charCodeAt"));
 		charCodeAtFn = Mem.getI64(Obj.getProp(stringProto, "charCodeAt").ptr(), Obj.W_FN * 8);
@@ -301,7 +338,7 @@ class Lib {
 	static function newThisIc(f:I64, nt:I64, at:Int, idx:Int):I64 {
 		if (idx >= 0) return Obj.alloc(Obj.Shape.all[idx]).bits();
 		var r = newThisW(W.of(f), W.of(nt));
-		if (r == HOLE || r == UNDEF || f != nt) return r;
+		if (r == (HOLE : I64) || r == (UNDEF : I64) || f != nt) return r;
 		var fw = W.of(f), s = Obj.shapeOf(fw);
 		var fi = Mem.getI32(fw.ptr(), Obj.W_FN * 8);
 		if (fi < 0 || s.ctorIdx < 0 || s.ctorIdx >= s.cap) return r;
@@ -945,5 +982,563 @@ class Lib {
 		var m = arg(fp, n, 0);
 		if (!is(m, UNDEF)) Obj.setProp(o, "message", W.str(toStr(m)));
 		return o.bits();
+	}
+
+	// ---- Array.prototype and String.prototype methods (ECMA-262 23.1.3, 22.1.3),
+	// on arrays only: another receiver (an array-like) is rejected, not approximated
+
+	// (this, an array; null where not, the TypeError then pending)
+	static function thisArray(fp:Ptr, what:String):W {
+		var a = thisW(fp);
+		if (isArray(a)) return a;
+		error("TypeError", "jit2: Array.prototype." + what + " on a non-array is not supported");
+		return null;
+	}
+
+	// HasProperty(a, k): an element, else a property of that name on the prototype chain
+	static function hasIdx(a:W, k:Int):Bool {
+		if (k < Obj.arrayLength(a) && Mem.getI64(Obj.elems(a).ptr(), k * 8) != (HOLE : I64)) return true;
+		var key = Std.string(k), o = Obj.shapeOf(a).proto;
+		while (Obj.isObj(o)) {
+			if (Obj.shapeOf(o).index.exists(key)) return true;
+			o = Obj.shapeOf(o).proto;
+		}
+		return false;
+	}
+
+	// Get(a, k)
+	static function getIdx(a:W, k:Int):W {
+		if (k < Obj.arrayLength(a)) {
+			var e = Mem.getI64(Obj.elems(a).ptr(), k * 8);
+			if (e != (HOLE : I64)) return W.of(e);
+		}
+		return Obj.getProp(a, Std.string(k));
+	}
+
+	static function newArr(cap:Int):W return Obj.newArray(Obj.words(cap < 4 ? 4 : cap), 0);
+
+	// (a callback argument, callable; null where not, the TypeError then pending)
+	static function callbackArg(fp:Ptr, n:Int):W {
+		var f = arg(fp, n, 0);
+		if (Obj.isFn(f)) return f;
+		error("TypeError", toStr(f) + " is not a function");
+		return null;
+	}
+
+	// relative index (ToIntegerOrInfinity, then from the end where negative), clamped to [0, len]
+	static function relIdx(fp:Ptr, n:Int, i:Int, len:Int, d:Int):Int {
+		var r = intArg(fp, n, i, d);
+		return r < 0 ? (r + len < 0 ? 0 : r + len) : r > len ? len : r;
+	}
+
+	@:keep @:hxmc.export("jit2_array_isArray")
+	static function arrayIsArray(fp:Ptr, n:Int):I64 return ofBool(isArray(arg(fp, n, 0))).bits();
+
+	// 23.1.3.28
+	@:keep @:hxmc.export("jit2_array_slice")
+	static function arraySlice(fp:Ptr, n:Int):I64 {
+		threw = false;
+		var a = thisArray(fp, "slice");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		var k = relIdx(fp, n, 0, len, 0), fin = relIdx(fp, n, 1, len, len);
+		var r = newArr(fin - k), i = 0;
+		while (k < fin) {
+			if (hasIdx(a, k)) Obj.setElem(r, i, getIdx(a, k));
+			k++;
+			i++;
+		}
+		Obj.setLength(r, i);
+		return r.bits();
+	}
+
+	// 23.1.3.1 (spreadable: arrays)
+	@:keep @:hxmc.export("jit2_array_concat")
+	static function arrayConcat(fp:Ptr, n:Int):I64 {
+		var a = thisArray(fp, "concat");
+		if (a == null) return HOLE;
+		var r = newArr(Obj.arrayLength(a)), i = 0;
+		for (j in -1...n) {
+			var e = j < 0 ? a : arg(fp, n, j);
+			if (isArray(e)) {
+				var len = Obj.arrayLength(e);
+				for (k in 0...len) {
+					if (hasIdx(e, k)) Obj.setElem(r, i, getIdx(e, k));
+					i++;
+				}
+			} else {
+				Obj.setElem(r, i, e);
+				i++;
+			}
+		}
+		Obj.setLength(r, i);
+		return r.bits();
+	}
+
+	// 23.1.3.17
+	@:keep @:hxmc.export("jit2_array_indexOf")
+	static function arrayIndexOf(fp:Ptr, n:Int):I64 {
+		threw = false;
+		var a = thisArray(fp, "indexOf");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		if (len == 0) return ofInt(-1).bits();
+		var x = arg(fp, n, 0);
+		for (k in relIdx(fp, n, 1, len, 0)...len) if (hasIdx(a, k) && strictEq(getIdx(a, k), x)) return ofInt(k).bits();
+		return ofInt(-1).bits();
+	}
+
+	// 23.1.3.20
+	@:keep @:hxmc.export("jit2_array_lastIndexOf")
+	static function arrayLastIndexOf(fp:Ptr, n:Int):I64 {
+		threw = false;
+		var a = thisArray(fp, "lastIndexOf");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		if (len == 0) return ofInt(-1).bits();
+		var k = n > 1 ? intArg(fp, n, 1, 0) : len - 1;
+		k = k >= 0 ? (k < len - 1 ? k : len - 1) : k + len;
+		var x = arg(fp, n, 0);
+		while (k >= 0) {
+			if (hasIdx(a, k) && strictEq(getIdx(a, k), x)) return ofInt(k).bits();
+			k--;
+		}
+		return ofInt(-1).bits();
+	}
+
+	// 23.1.3.16 (SameValueZero; holes read as undefined)
+	@:keep @:hxmc.export("jit2_array_includes")
+	static function arrayIncludes(fp:Ptr, n:Int):I64 {
+		threw = false;
+		var a = thisArray(fp, "includes");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a), x = arg(fp, n, 0);
+		for (k in relIdx(fp, n, 1, len, 0)...len) {
+			var e = getIdx(a, k);
+			if (strictEq(e, x) || isNum(e) && isNum(x) && Math.isNaN(toNum(e)) && Math.isNaN(toNum(x))) return TRUE;
+		}
+		return FALSE;
+	}
+
+	// the iteration methods: forEach 23.1.3.15, map 23.1.3.21, filter 23.1.3.8,
+	// some 23.1.3.29, every 23.1.3.6, find 23.1.3.9, findIndex 23.1.3.10 (find
+	// and findIndex visit holes, as undefined)
+	static function iterate(fp:Ptr, n:Int, what:String, kind:Int):I64 {
+		var a = thisArray(fp, what);
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		var f = callbackArg(fp, n);
+		if (f == null) return HOLE;
+		var self = arg(fp, n, 1);
+		var r = kind == 1 ? newArr(len) : kind == 2 ? newArr(0) : null, to = 0;
+		for (k in 0...len) {
+			var all = kind == 5 || kind == 6;
+			if (!all && !hasIdx(a, k)) continue;
+			var v = getIdx(a, k);
+			var out = W.of(callFn(f, self, [v, ofInt(k), a]));
+			if (is(out, HOLE)) return HOLE;
+			switch kind {
+				case 1: Obj.setElem(r, k, out);
+				case 2: if (truthy(out)) Obj.setElem(r, to++, v);
+				case 3: if (truthy(out)) return TRUE;
+				case 4: if (!truthy(out)) return FALSE;
+				case 5: if (truthy(out)) return v.bits();
+				case 6: if (truthy(out)) return ofInt(k).bits();
+				case _:
+			}
+		}
+		return switch kind {
+			case 1:
+				Obj.setLength(r, len);
+				r.bits();
+			case 2: r.bits();
+			case 3: FALSE;
+			case 4: TRUE;
+			case 6: ofInt(-1).bits();
+			case _: UNDEF;
+		}
+	}
+
+	@:keep @:hxmc.export("jit2_array_forEach")
+	static function arrayForEach(fp:Ptr, n:Int):I64 return iterate(fp, n, "forEach", 0);
+
+	@:keep @:hxmc.export("jit2_array_map")
+	static function arrayMap(fp:Ptr, n:Int):I64 return iterate(fp, n, "map", 1);
+
+	@:keep @:hxmc.export("jit2_array_filter")
+	static function arrayFilter(fp:Ptr, n:Int):I64 return iterate(fp, n, "filter", 2);
+
+	@:keep @:hxmc.export("jit2_array_some")
+	static function arraySome(fp:Ptr, n:Int):I64 return iterate(fp, n, "some", 3);
+
+	@:keep @:hxmc.export("jit2_array_every")
+	static function arrayEvery(fp:Ptr, n:Int):I64 return iterate(fp, n, "every", 4);
+
+	@:keep @:hxmc.export("jit2_array_find")
+	static function arrayFind(fp:Ptr, n:Int):I64 return iterate(fp, n, "find", 5);
+
+	@:keep @:hxmc.export("jit2_array_findIndex")
+	static function arrayFindIndex(fp:Ptr, n:Int):I64 return iterate(fp, n, "findIndex", 6);
+
+	// reduce 23.1.3.24, reduceRight 23.1.3.25
+	static function reduceW(fp:Ptr, n:Int, what:String, right:Bool):I64 {
+		var a = thisArray(fp, what);
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		var f = callbackArg(fp, n);
+		if (f == null) return HOLE;
+		var k = right ? len - 1 : 0, step = right ? -1 : 1;
+		var acc:W = null;
+		if (n >= 2) acc = arg(fp, n, 1) else {
+			while (k >= 0 && k < len && !hasIdx(a, k)) k += step;
+			if (k < 0 || k >= len) return error("TypeError", "Reduce of empty array with no initial value");
+			acc = getIdx(a, k);
+			k += step;
+		}
+		while (k >= 0 && k < len) {
+			if (hasIdx(a, k)) {
+				var r = callFn(f, special(UNDEF), [acc, getIdx(a, k), ofInt(k), a]);
+				if (r == (HOLE : I64)) return HOLE;
+				acc = W.of(r);
+			}
+			k += step;
+		}
+		return acc.bits();
+	}
+
+	@:keep @:hxmc.export("jit2_array_reduce")
+	static function arrayReduce(fp:Ptr, n:Int):I64 return reduceW(fp, n, "reduce", false);
+
+	@:keep @:hxmc.export("jit2_array_reduceRight")
+	static function arrayReduceRight(fp:Ptr, n:Int):I64 return reduceW(fp, n, "reduceRight", true);
+
+	// 23.1.3.26 (holes stay holes, swapped)
+	@:keep @:hxmc.export("jit2_array_reverse")
+	static function arrayReverse(fp:Ptr, n:Int):I64 {
+		var a = thisArray(fp, "reverse");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a), lo = 0;
+		while (lo < len >> 1) {
+			var hi = len - 1 - lo;
+			var lh = hasIdx(a, lo), hh = hasIdx(a, hi);
+			var lv = lh ? getIdx(a, lo) : null, hv = hh ? getIdx(a, hi) : null;
+			setOrDelete(a, lo, hv);
+			setOrDelete(a, hi, lv);
+			lo++;
+		}
+		return a.bits();
+	}
+
+	// (Set, or DeletePropertyOrThrow where v is null: a hole)
+	static function setOrDelete(a:W, k:Int, v:W) {
+		if (v != null) Obj.setElem(a, k, v) else if (k < Obj.arrayLength(a)) Mem.setI64(Obj.elems(a).ptr(), k * 8, HOLE);
+	}
+
+	// 23.1.3.27
+	@:keep @:hxmc.export("jit2_array_shift")
+	static function arrayShift(fp:Ptr, n:Int):I64 {
+		var a = thisArray(fp, "shift");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		if (len == 0) return UNDEF;
+		var first = getIdx(a, 0);
+		for (k in 1...len) setOrDelete(a, k - 1, hasIdx(a, k) ? getIdx(a, k) : null);
+		Obj.setLength(a, len - 1);
+		return first.bits();
+	}
+
+	// 23.1.3.35
+	@:keep @:hxmc.export("jit2_array_unshift")
+	static function arrayUnshift(fp:Ptr, n:Int):I64 {
+		var a = thisArray(fp, "unshift");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		if (n > 0) {
+			var k = len;
+			while (k > 0) {
+				setOrDelete(a, k + n - 1, hasIdx(a, k - 1) ? getIdx(a, k - 1) : null);
+				k--;
+			}
+			for (j in 0...n) Obj.setElem(a, j, arg(fp, n, j));
+		}
+		Obj.setLength(a, len + n);
+		return ofInt(len + n).bits();
+	}
+
+	// 23.1.3.31
+	@:keep @:hxmc.export("jit2_array_splice")
+	static function arraySplice(fp:Ptr, n:Int):I64 {
+		threw = false;
+		var a = thisArray(fp, "splice");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		var start = relIdx(fp, n, 0, len, 0);
+		var del = n == 0 ? 0 : n == 1 ? len - start : intArg(fp, n, 1, 0);
+		if (del < 0) del = 0;
+		if (del > len - start) del = len - start;
+		var items = n > 2 ? n - 2 : 0;
+		var r = newArr(del);
+		for (k in 0...del) if (hasIdx(a, start + k)) Obj.setElem(r, k, getIdx(a, start + k));
+		Obj.setLength(r, del);
+		if (items < del) {
+			for (k in start...len - del) setOrDelete(a, k + items, hasIdx(a, k + del) ? getIdx(a, k + del) : null);
+			Obj.setLength(a, len - del + items);
+		} else if (items > del) {
+			var k = len - del;
+			while (k > start) {
+				setOrDelete(a, k + items - 1, hasIdx(a, k + del - 1) ? getIdx(a, k + del - 1) : null);
+				k--;
+			}
+		}
+		for (j in 0...items) Obj.setElem(a, start + j, arg(fp, n, j + 2));
+		Obj.setLength(a, len - del + items);
+		return r.bits();
+	}
+
+	// 23.1.3.7
+	@:keep @:hxmc.export("jit2_array_fill")
+	static function arrayFill(fp:Ptr, n:Int):I64 {
+		threw = false;
+		var a = thisArray(fp, "fill");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a), v = arg(fp, n, 0);
+		for (k in relIdx(fp, n, 1, len, 0)...relIdx(fp, n, 2, len, len)) Obj.setElem(a, k, v);
+		return a.bits();
+	}
+
+	// 23.1.3.30 sort: the present values sorted by SortCompare (stably: a merge
+	// sort), written back, the holes after them; a comparator's throw propagates
+	@:keep @:hxmc.export("jit2_array_sort")
+	static function arraySort(fp:Ptr, n:Int):I64 {
+		var cmp = arg(fp, n, 0);
+		if (!is(cmp, UNDEF) && !Obj.isFn(cmp)) return error("TypeError", "The comparison function must be either a function or undefined");
+		var a = thisArray(fp, "sort");
+		if (a == null) return HOLE;
+		var len = Obj.arrayLength(a);
+		var items:Array<W> = [];
+		for (k in 0...len) if (hasIdx(a, k)) items.push(getIdx(a, k));
+		var tmp = items.copy();
+		if (!mergeSort(items, tmp, 0, items.length, cmp)) return HOLE;
+		for (k in 0...items.length) Obj.setElem(a, k, items[k]);
+		for (k in items.length...len) setOrDelete(a, k, null);
+		return a.bits();
+	}
+
+	// SortCompare (23.1.3.30.2): -1, 0, 1, or 2 where the comparator threw
+	static function sortCompare(x:W, y:W, cmp:W):Int {
+		var xu = is(x, UNDEF), yu = is(y, UNDEF);
+		if (xu && yu) return 0;
+		if (xu) return 1;
+		if (yu) return -1;
+		if (!is(cmp, UNDEF)) {
+			var r = W.of(callFn(cmp, special(UNDEF), [x, y]));
+			if (is(r, HOLE)) return 2;
+			var v = toNumber(r);
+			if (threw) {
+			threw = false;
+			return 2;
+		}
+			return v < 0 ? -1 : v > 0 ? 1 : 0;
+		}
+		var xs = toStr(x);
+		if (threw) {
+			threw = false;
+			return 2;
+		}
+		var ys = toStr(y);
+		if (threw) {
+			threw = false;
+			return 2;
+		}
+		return codeUnitCompare(xs, ys);
+	}
+
+	// (IsLessThan of two strings: by code units, 7.2.13)
+	static function codeUnitCompare(a:String, b:String):Int {
+		var n = a.length < b.length ? a.length : b.length;
+		for (i in 0...n) {
+			var c = StringTools.fastCodeAt(a, i), d = StringTools.fastCodeAt(b, i);
+			if (c != d) return c < d ? -1 : 1;
+		}
+		return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
+	}
+
+	// (false where the comparator threw)
+	static function mergeSort(xs:Array<W>, tmp:Array<W>, lo:Int, hi:Int, cmp:W):Bool {
+		if (hi - lo < 2) return true;
+		var mid = (lo + hi) >> 1;
+		if (!mergeSort(xs, tmp, lo, mid, cmp) || !mergeSort(xs, tmp, mid, hi, cmp)) return false;
+		var i = lo, j = mid, k = lo;
+		while (i < mid && j < hi) {
+			var c = sortCompare(xs[j], xs[i], cmp);
+			if (c == 2) return false;
+			// (the right one first only where strictly less: stable)
+			if (c < 0) tmp[k++] = xs[j++] else tmp[k++] = xs[i++];
+		}
+		while (i < mid) tmp[k++] = xs[i++];
+		while (j < hi) tmp[k++] = xs[j++];
+		for (m in lo...hi) xs[m] = tmp[m];
+		return true;
+	}
+
+	// 22.1.3.23 split (a string separator; no RegExp, no Symbol.split)
+	@:keep @:hxmc.export("jit2_string_split")
+	static function stringSplit(fp:Ptr, n:Int):I64 {
+		var s = thisStr(fp);
+		if (threw) return passOn(HOLE);
+		var sepW = arg(fp, n, 0), limW = arg(fp, n, 1);
+		var lim = is(limW, UNDEF) ? 4294967295.0 : (toUint32(toNumber(limW)) : Float);
+		var sep = is(sepW, UNDEF) ? null : toStr(sepW);
+		if (threw) return passOn(HOLE);
+		var r = newArr(0), i = 0;
+		if (lim == 0) return r.bits();
+		if (sep == null) {
+			Obj.setElem(r, 0, W.str(s));
+			return r.bits();
+		}
+		if (s.length == 0) {
+			if (sep.length != 0) Obj.setElem(r, 0, W.str(s));
+			return r.bits();
+		}
+		if (sep.length == 0) {
+			for (k in 0...s.length) {
+				if (i >= lim) break;
+				Obj.setElem(r, i++, W.str(s.charAt(k)));
+			}
+			return r.bits();
+		}
+		var p = 0, q = s.indexOf(sep, 0);
+		while (q >= 0) {
+			Obj.setElem(r, i++, W.str(s.substring(p, q)));
+			if (i >= lim) return r.bits();
+			p = q + sep.length;
+			q = s.indexOf(sep, p);
+		}
+		Obj.setElem(r, i, W.str(s.substring(p)));
+		return r.bits();
+	}
+
+	static function toUint32(f:Float):Int return toInt32(f);
+
+	// B.2.2.1 substr
+	@:keep @:hxmc.export("jit2_string_substr")
+	static function stringSubstr(fp:Ptr, n:Int):I64 {
+		var s = thisStr(fp), len = s.length;
+		var start = relIdx(fp, n, 0, len, 0);
+		var l = is(arg(fp, n, 1), UNDEF) ? len : intArg(fp, n, 1, 0);
+		var end = l < 0 ? start : (l > len - start ? len : start + l);
+		return passOn(W.str(start < end ? s.substring(start, end) : "").bits());
+	}
+
+	// trim 22.1.3.32, trimStart, trimEnd (WhiteSpace and LineTerminator)
+	static function trimW(fp:Ptr, start:Bool, end:Bool):I64 {
+		var s = thisStr(fp), a = 0, b = s.length;
+		if (start) while (a < b && strSpace(StringTools.fastCodeAt(s, a))) a++;
+		if (end) while (b > a && strSpace(StringTools.fastCodeAt(s, b - 1))) b--;
+		return passOn(W.str(s.substring(a, b)).bits());
+	}
+
+	@:keep @:hxmc.export("jit2_string_trim")
+	static function stringTrim(fp:Ptr, n:Int):I64 return trimW(fp, true, true);
+
+	@:keep @:hxmc.export("jit2_string_trimStart")
+	static function stringTrimStart(fp:Ptr, n:Int):I64 return trimW(fp, true, false);
+
+	@:keep @:hxmc.export("jit2_string_trimEnd")
+	static function stringTrimEnd(fp:Ptr, n:Int):I64 return trimW(fp, false, true);
+
+	// 22.1.3.11
+	@:keep @:hxmc.export("jit2_string_lastIndexOf")
+	static function stringLastIndexOf(fp:Ptr, n:Int):I64 {
+		var s = thisStr(fp), t = toStr(arg(fp, n, 0));
+		var p = toNumber(arg(fp, n, 1));
+		var pos = p != p ? s.length : p < 0 ? 0 : p > s.length ? s.length : Std.int(p);
+		var k = pos < s.length - t.length ? pos : s.length - t.length;
+		while (k >= 0) {
+			if (s.substr(k, t.length) == t) return passOn(ofInt(k).bits());
+			k--;
+		}
+		return passOn(ofInt(-1).bits());
+	}
+
+	// includes 22.1.3.8, startsWith 22.1.3.24, endsWith 22.1.3.7 (no RegExp)
+	@:keep @:hxmc.export("jit2_string_includes")
+	static function stringIncludes(fp:Ptr, n:Int):I64 {
+		var s = thisStr(fp);
+		return passOn(ofBool(s.indexOf(toStr(arg(fp, n, 0)), relIdx(fp, n, 1, s.length, 0) < 0 ? 0 : clampPos(fp, n, 1, s.length, 0)) >= 0).bits());
+	}
+
+	// (a position: ToIntegerOrInfinity clamped to [0, len])
+	static function clampPos(fp:Ptr, n:Int, i:Int, len:Int, d:Int):Int {
+		var r = intArg(fp, n, i, d);
+		return r < 0 ? 0 : r > len ? len : r;
+	}
+
+	@:keep @:hxmc.export("jit2_string_startsWith")
+	static function stringStartsWith(fp:Ptr, n:Int):I64 {
+		var s = thisStr(fp), t = toStr(arg(fp, n, 0)), p = clampPos(fp, n, 1, s.length, 0);
+		return passOn(ofBool(p + t.length <= s.length && s.substr(p, t.length) == t).bits());
+	}
+
+	@:keep @:hxmc.export("jit2_string_endsWith")
+	static function stringEndsWith(fp:Ptr, n:Int):I64 {
+		var s = thisStr(fp), t = toStr(arg(fp, n, 0)), e = clampPos(fp, n, 1, s.length, s.length);
+		return passOn(ofBool(e - t.length >= 0 && s.substr(e - t.length, t.length) == t).bits());
+	}
+
+	// 22.1.3.18
+	@:keep @:hxmc.export("jit2_string_repeat")
+	static function stringRepeat(fp:Ptr, n:Int):I64 {
+		var s = thisStr(fp), c = toNumber(arg(fp, n, 0));
+		if (c != c) c = 0;
+		if (c < 0 || c == Math.POSITIVE_INFINITY) return error("RangeError", "Invalid count value: " + toStr(arg(fp, n, 0)));
+		var k = Std.int(c);
+		if (s.length * (k : Float) >= 536870888) return error("RangeError", "Invalid string length");
+		var b = new StringBuf();
+		for (_ in 0...k) b.add(s);
+		return passOn(W.str(b.toString()).bits());
+	}
+
+	// padStart 22.1.3.17, padEnd 22.1.3.16 (StringPad)
+	static function padW(fp:Ptr, n:Int, start:Bool):I64 {
+		var s = thisStr(fp), max = intArg(fp, n, 0, 0);
+		if (max <= s.length) return passOn(W.str(s).bits());
+		var fill = is(arg(fp, n, 1), UNDEF) ? " " : toStr(arg(fp, n, 1));
+		if (fill.length == 0) return passOn(W.str(s).bits());
+		var b = new StringBuf(), need = max - s.length;
+		while (need >= fill.length) {
+			b.add(fill);
+			need -= fill.length;
+		}
+		b.add(fill.substring(0, need));
+		return passOn(W.str(start ? b.toString() + s : s + b.toString()).bits());
+	}
+
+	@:keep @:hxmc.export("jit2_string_padStart")
+	static function stringPadStart(fp:Ptr, n:Int):I64 return padW(fp, n, true);
+
+	@:keep @:hxmc.export("jit2_string_padEnd")
+	static function stringPadEnd(fp:Ptr, n:Int):I64 return padW(fp, n, false);
+
+	// 22.1.3.5
+	@:keep @:hxmc.export("jit2_string_concat")
+	static function stringConcat(fp:Ptr, n:Int):I64 {
+		var b = new StringBuf();
+		b.add(thisStr(fp));
+		for (i in 0...n) b.add(toStr(arg(fp, n, i)));
+		return passOn(W.str(b.toString()).bits());
+	}
+
+	// 21.3.2.19 imul, 21.3.2.29 sign
+	@:keep @:hxmc.export("jit2_math_imul")
+	static function mathImul(fp:Ptr, n:Int):I64 {
+		var a = toInt32(toNumber(arg(fp, n, 0))), b = toInt32(toNumber(arg(fp, n, 1)));
+		return passOn(ofInt(((a : I64) * (b : I64)).toInt()).bits());
+	}
+
+	@:keep @:hxmc.export("jit2_math_sign")
+	static function mathSign(fp:Ptr, n:Int):I64 {
+		var x = toNumber(arg(fp, n, 0));
+		return passOn((x != x || x == 0 ? ofNum(x) : ofInt(x > 0 ? 1 : -1)).bits());
 	}
 }

@@ -2563,14 +2563,14 @@ class Jit {
 		var at = ic(4 * ways), icp = rtRoot(at);
 		readSites++;
 		var e0 = Mem.getI64(rootAddr(at), 0);
-		if (e0 == HOLE) emptySites++ else if (ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != HOLE) polySites++;
+		if (e0 == (HOLE : I64)) emptySites++ else if (ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) polySites++;
 		if (specializable()) {
 			var e = Mem.getI64(rootAddr(at), 0);
 			var holder = Mem.getI64(rootAddr(at), 16);
 			// (a prototype hit loads its holder from entry 0, which one way may rewrite: not specialized)
 			// (a string's method, String.prototype's, where the value is known a string)
 			var strProto = e == Obj.strShape.word() && facts.get(ov) == e && holder != 0;
-			if (e != HOLE && (e != Obj.strShape.word() || strProto) && (ways < 2 ? holder == 0 : Mem.getI64(rootAddr(at + 4), 0) == HOLE)) {
+			if (e != (HOLE : I64) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? holder == 0 : Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64))) {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
 				var st = save(), slow = block(true);
@@ -2805,7 +2805,7 @@ class Jit {
 
 	// (a site not yet run, in code compiled again once it has)
 	function firstSite(at:Int):Bool
-		return firstCall && lazyVers && shapes && !outer().fn.top && !outer().region && Mem.getI64(rootAddr(at), 0) == HOLE;
+		return firstCall && lazyVers && shapes && !outer().fn.top && !outer().region && Mem.getI64(rootAddr(at), 0) == (HOLE : I64);
 
 	// (a run once more: the cache filled by the first, so the code from here on
 	// compiled with it, as a region, when lazy exits are taken here)
@@ -2960,10 +2960,10 @@ class Jit {
 		var at = ic(4), icp = rtRoot(at);
 		var name = key(ci);
 		var ov = word(oS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
-		if (Mem.getI64(rootAddr(at), 0) == HOLE) emptySites++;
+		if (Mem.getI64(rootAddr(at), 0) == (HOLE : I64)) emptySites++;
 		if (specializable()) {
 			var e = Mem.getI64(rootAddr(at), 0);
-			if (e != HOLE) {
+			if (e != (HOLE : I64)) {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
 				var st = save(), slow = block(true);
