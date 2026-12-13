@@ -2658,3 +2658,30 @@ cleared at stores), every int-or-double field load decodes with a select
 (~12; body 0's fields began as int 0), every double store canonicalizes NaN
 (~9), and constants are rematerialized. DeltaBlue and raytrace regress:
 to be explained (exits ending in the baseline?).
+
+## E33: field representations, number boxing, the backend (worker B)
+
+### B0: one place for field accesses, and the cost ledger
+
+Every inline field access of compiled code now goes through `fieldLoad(o,
+off, sw)` and `fieldStore(o, off, v, k, sw)` (Jit.hx), with `fieldValue`
+(the word a store writes, or a branch to the miss path before anything is
+stored) and `fieldEntryCheck` (generic code's check of a write cache
+entry). No behavior change: MIR instruction counts and code bytes of the
+four kernels, and callgrind Ir per unit, identical to 6b4da79; all lanes
+pass.
+
+Ledger, nbody under G (flags of E31 plus `--graph`), callgrind Ir per pair
+(`b/nb_{10,30}.js`, 20 runs of 60k pairs in the difference): **568 Ir per
+pair**; 475 instructions in the pair body proper, counted from the hot asm
+(each run 1.8M times):
+
+| item | count per pair | instructions |
+|---|---|---|
+| int-or-double decode of a field (number check, `cvtsi2sd`, `cmovae`, spilled constants) | 18 | 251 |
+| NaN canonicalizing box of a stored double (`ucomisd; setne; setp; or; cmovne`) | 6 | 66 |
+| movabs (all, overlapping the above) | 67 | 67 |
+| int overflow checks | 0 in the body (2 per inner iteration in the j loop) | |
+| layout guards (layout table compares) | 5 | ~70 |
+
+mm2d 64.4 Ir per iteration, mmflat 123.7.

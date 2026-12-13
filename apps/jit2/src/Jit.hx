@@ -3883,6 +3883,26 @@ class Jit {
 
 	function storeWord(o:Int, off:Int, s:Int) storeRaw(o, off, word(s), isNumK(kind[s]) || kind[s] == K.BOOL);
 
+	// An object's property word: at offset off of o, which is the object or its
+	// overflow array (then off a byte offset into it). sw is the shape word the
+	// code is guarded on where o is the object and it is known (null: not known,
+	// as in generic code and overflow arrays). Every inline field access of
+	// compiled code goes through these two, the representation's one place.
+	function fieldLoad(o:Int, off:Int, sw:Null<I64>):Int return load(o, off, Opt.MField);
+
+	// (v the word to store, of a value of kind k on the stack: the barrier
+	// skipped for numbers and booleans)
+	function fieldStore(o:Int, off:Int, v:Int, k:Int, sw:Null<I64>) storeRaw(o, off, v, isNumK(k) || k == K.BOOL);
+
+	// the word to store in the field at off of an object of shape word sw (null:
+	// not known) for a value of kind k, raw as that kind and v as a word; where
+	// it does not fit the field, to slow (emitted before anything is stored)
+	function fieldValue(v:Int, k:Int, raw:Int, sw:Null<I64>, off:Int, slow:MBlock):Int return v;
+
+	// (generic code's write by a cache entry icp, which it has found o's: to
+	// slow where the entry's field needs a check this code does not make)
+	function fieldEntryCheck(icp:Int, slow:MBlock) {}
+
 	// to `obj` where w is a reference to an object (an array of words), else to `no`
 	function ifObject(w:Int, obj:MBlock, no:MBlock) {
 		var ref = block();
@@ -3975,14 +3995,14 @@ class Jit {
 				var off = Mem.getI32(rootAddr(at), 8), epoch = Mem.getI64(rootAddr(at), 24);
 				var st = save(), slow = block(true);
 				if (own) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
-				var v = if (holder == 0) load(ov, off, Opt.MField) else if (own) load(load(ov, 8, Opt.MField), off, Opt.MField) else {
+				var v = if (holder == 0) fieldLoad(ov, off, e) else if (own) fieldLoad(load(ov, 8, Opt.MField), off, null) else {
 					var ok = block();
 					if (facts.get(EPOCH) == epoch) jmp(ok) else
 						br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
 					cur = ok;
 					// (the epoch holds until a call: only the runtime changes it)
 					if (epochFacts) facts.set(EPOCH, epoch);
-					var pv = load(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, Opt.MField);
+					var pv = fieldLoad(load(rtRoot(at + 2), 0, Opt.MCallOnly), off, null);
 					// (a method: while the epoch holds, that function, whose code a
 					// call compiled to it needs not test)
 					// (the holder read again from its cache entry, which collections
@@ -4069,7 +4089,7 @@ class Jit {
 		cur = s3;
 		var off = op1(ZExt, I64, load(icp, 32, Opt.MCallOnly, I32, 4));
 		var hit = block();
-		br(cmp(CEq, load(op2(Add, I64, f, off), 0, Opt.MField), load(icp, 8, Opt.MCallOnly)), hit, miss);
+		br(cmp(CEq, fieldLoad(op2(Add, I64, f, off), 0, null), load(icp, 8, Opt.MCallOnly)), hit, miss);
 		cur = hit;
 		var idx = load(icp, 24, Opt.MCallOnly, I32, 4);
 		jmp(done);
@@ -4383,13 +4403,13 @@ class Jit {
 		var off = op1(SExt, I64, load(e, 8, Opt.MCallOnly, I32, 4));
 		br(cmp(CEq, holder, i64(0)), own, proto);
 		cur = own;
-		var v1 = load(op2(Add, I64, ov, off), 0, Opt.MField);
+		var v1 = fieldLoad(op2(Add, I64, ov, off), 0, null);
 		jmp(hit);
 		cur = proto;
 		br(cmp(CEq, load(e, 24, Opt.MCallOnly), load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
 		cur = proto2;
 		// (OVF_OWN's entries fail the epoch test: compiled only where specialized)
-		var v2 = load(op2(Add, I64, holder, off), 0, Opt.MField);
+		var v2 = fieldLoad(op2(Add, I64, holder, off), 0, null);
 		jmp(hit);
 		cur = hit;
 		var v = phi(I64, [v1, v2]);
@@ -4410,7 +4430,7 @@ class Jit {
 	function putField(oS:Int, vS:Int, ci:Int, define:Bool, next:Int):Bool {
 		var at = ic(4), icp = rtRoot(at);
 		var name = key(ci);
-		var ov = word(oS), vv = word(vS), numeric = isNumK(kind[vS]) || kind[vS] == K.BOOL;
+		var ov = word(oS), vv = word(vS), vk = kind[vS], vr = val[vS];
 		if (Mem.getI64(rootAddr(at), 0) == (HOLE : I64)) emptySites++;
 		if (specializable()) {
 			var e = Mem.getI64(rootAddr(at), 0);
@@ -4420,7 +4440,9 @@ class Jit {
 				var st = save(), slow = block(true);
 				var ovfOwn = ns == Obj.OVF_OWN;
 				if (ns == 0 || ovfOwn) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
-				if (ovfOwn) storeRaw(load(ov, 8, Opt.MField), off, vv, numeric) else {
+				if (ovfOwn) fieldStore(load(ov, 8, Opt.MField), off, fieldValue(vv, vk, vr, null, off, slow), vk, null) else {
+				// (the value as the field holds it, in the shape the object has after)
+				var fv = fieldValue(vv, vk, vr, ns != 0 ? ns : e, off, slow);
 				if (ns != 0) {
 					// (a transition: whatever else was known of shapes, through other
 					// values that may be this object, no longer is)
@@ -4429,7 +4451,7 @@ class Jit {
 					facts.clear();
 					facts.set(ov, ns);
 				}
-				storeRaw(ov, off, vv, numeric);
+				fieldStore(ov, off, fv, vk, ns != 0 ? ns : e);
 				}
 				var fs = facts, ffs = fnFacts;
 				restore(st);
@@ -4441,7 +4463,7 @@ class Jit {
 				cur = slow;
 				// (a version compiled now changes the op being compiled: kept)
 				var pc0 = pc, cold0 = pcold;
-				if (slow.preds.length > 0) missed(st, () -> missCall ? slowWrite(ov, vv, name, define, next, at) : genericWrite(ov, vv, numeric, name, define, next, at, icp, true));
+				if (slow.preds.length > 0) missed(st, () -> missCall ? slowWrite(ov, vv, name, define, next, at) : genericWrite(ov, vv, vk, vr, name, define, next, at, icp, true));
 				restore(st2);
 				pc = pc0;
 				pcold = cold0;
@@ -4459,17 +4481,18 @@ class Jit {
 			goto(next);
 			return false;
 		}
-		genericWrite(ov, vv, numeric, name, define, next, at, icp, false);
+		genericWrite(ov, vv, vk, vr, name, define, next, at, icp, false);
 		return false;
 	}
 
-	function genericWrite(ov:Int, vv:Int, numeric:Bool, name:String, define:Bool, next:Int, at:Int, icp:Int, lazily:Bool) {
+	function genericWrite(ov:Int, vv:Int, vk:Int, vr:Int, name:String, define:Bool, next:Int, at:Int, icp:Int, lazily:Bool) {
 		var slow = block(true), isObj = block(), same = block(), add = block(), put = block();
 		var st = save();
 		ifObject(ov, isObj, slow);
 		cur = isObj;
 		br(cmp(CEq, load(ov, 0, Opt.MField), load(icp, 0, Opt.MCallOnly)), same, slow);
 		cur = same;
+		fieldEntryCheck(icp, slow);
 		var ns = load(icp, 16, Opt.MCallOnly);
 		br(cmp(CEq, ns, i64(0)), put, add);
 		cur = add;
@@ -4478,7 +4501,7 @@ class Jit {
 		br(cmp(CEq, ns, i64(Obj.OVF_OWN)), ovf, trans);
 		cur = ovf;
 		var offO = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
-		storeRaw(op2(Add, I64, load(ov, 8, Opt.MField), offO), 0, vv, numeric);
+		fieldStore(op2(Add, I64, load(ov, 8, Opt.MField), offO), 0, vv, vk, null);
 		jmp(done);
 		cur = trans;
 		store(ov, 0, ns, Opt.MField);
@@ -4487,7 +4510,7 @@ class Jit {
 		jmp(put);
 		cur = put;
 		var off = op1(SExt, I64, load(icp, 8, Opt.MCallOnly, I32, 4));
-		storeRaw(op2(Add, I64, ov, off), 0, vv, numeric);
+		fieldStore(op2(Add, I64, ov, off), 0, vv, vk, null);
 		jmp(done);
 		cur = done;
 		facts.clear();
