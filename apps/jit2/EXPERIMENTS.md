@@ -3228,11 +3228,56 @@ test. The two elements-pointer loads stay in the loop: hoisting them out of
 a loop without calls would be allowed (no collection can move the storage
 there), but Guards hoists guards, not loads; that is the next 2 of 13.
 
+**B4c: double array literals; a fix to B4b.** An array literal whose first
+element is a double's word and whose elements are all numbers is made a
+double array (`Obj.literal`, the rule of the first store). This exposed a
+bug in B4b, under --dbl-arrays only: outside the tiers' optimizing compile
+(`--lazy=1`), an exit does not record its cell, so the proof's "met a
+double array" exit, taken again in the region compiled for it, exited
+again, recursively, until the stack ran out (builtinspec.js, lazy lane,
+a crash in exitBody). That exit is now used only where exits learn into
+cells (the same condition as the element sites'); elsewhere the proof fails
+as before (noProof).
+
 Not done, next: double fields as raw storage (above: a separate raw
 buffer per object, or staying with B1's boxed DBL words); holey double
-arrays (a hole NaN pattern; today a hole makes words); a loop entry proof
-that knows both kinds; a double array literal (`[0.5, 1.5]` is words today).
+arrays (a hole NaN pattern; today a hole makes words); hoisting the
+elements-pointer loads out of call-free loops.
 The flag stays off by default: turning it on is the user's call.
+
+### For the user: two safety proposals (written, not implemented)
+
+**P1, NaN canonicalization.** Every double that becomes a word is boxed as
+`bits + 2^49`, any NaN replaced by NAN_WORD (B2: `movq; add; ucomisd;
+cmovp`, the last two the canonicalization), and every store into raw
+double storage normalizes NaN (B4). This is a memory-safety guarantee, not
+a nicety: a NaN whose bits are 0xFFFE... becomes, plus 2^49, a word below
+2^48 (a reference to the collector), and 0xFFFD... a word under INT_TAG (an
+int). The x86 default NaN (0xFFF8...) is harmless, and arithmetic only
+propagates an operand's payload, so removing the canonicalization would be
+exact only if no NaN with another payload can ever enter: every source
+audited (number parsing, Math, JSON, string-to-number, and any future typed
+array, DataView or wasm memory read) and the invariant checked
+independently, as the user asked. Saving: 2 instructions per box (nbody: 6
+boxes per pair, 12 of 193 instructions, about 6%). Alternative that keeps
+the guarantee: canonicalize at those sources and at raw-storage loads
+instead of at every box, which needs the same audit. Recommendation: keep it;
+revisit only with typed arrays, when the sources are known.
+
+**P2, write barrier elision.** Every store of a word that may be a
+reference into an object runs the generational check (3 range compares and
+the old value's load, about 8 instructions, the slow call only for
+old-to-young). Exact candidates: (a) a store into an object allocated in the
+same compiled region with no collecting call between (the object is young,
+so no old-to-young edge can arise; only if hxmc never allocates such an
+object directly in the old space, large objects included: to be checked in
+its allocator), as V8 does for initializing stores;
+(b) a store of the value the field already holds. (a) would matter for
+constructor-heavy code (raytrace's vectors, deltablue's constraints); not
+measured. Each is a change to what the collector may assume, so it is the
+user's decision; the current code elides only for values known not to be
+references (numbers, booleans), and B4's raw stores, which store no
+reference into storage the collector never scans.
 
 ## E34: the ceiling: ideal MIR for matmul and nbody against V8
 

@@ -170,3 +170,26 @@ function build(n) {
 var bs = 0;
 for (var r = 0; r < 30; r++) bs += build(100 + r);
 console.log(bs);
+// literals: of doubles where the first element is a double's and all are
+// numbers; words otherwise
+function lits(k) {
+  var a = [0.5, 1, 2.5, 0 / 0, -0, k * 0.25];
+  var b = [1, 0.5, 2];
+  var c = [0.5, 'x', 1.5];
+  var d = [k + 0.5];
+  d.push(1, 2.25);
+  a[6] = 7.5;
+  return show(a) + ' ' + show(b) + ' ' + show(c) + ' ' + show(d) + ' ' + (a[1] + a[2] + d[2]);
+}
+for (var r = 0; r < 12; r++) { var ls = lits(r); if (r % 4 == 0) console.log(ls); }
+function litsum(n) {
+  var s = 0;
+  for (var i = 0; i < n; i++) {
+    var v = [i * 0.5, 1.5, 2.5];
+    s += v[0] + v[1] * v[2];
+    v[1] = 'w';
+    s += v.length;
+  }
+  return s;
+}
+console.log(litsum(50), litsum(300));

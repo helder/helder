@@ -1823,7 +1823,7 @@ class Jit {
 					restore(st);
 					cur = fail;
 					var ss = a.sites.get(l);
-					if (Obj.dblArrays && ss != null && ss.length > 0) {
+					if (ss != null && ss.length > 0 && dblLearns()) {
 						// (a double array: its element ops told so, all at once, by one
 						// exit; the proof is left out for it at the next compile)
 						var obj = block(true), isD = block(true), notD = block(true);
@@ -4892,10 +4892,13 @@ class Jit {
 	// (--dbl-arrays: an element site's cell, where exits are possible: bit 2
 	// it met a double array, bit 1 a double-only compile met another; the
 	// cell's bits as compiled with, -1 none)
-	function dblCell(k:Int):Int {
-		if (!Obj.dblArrays || !missExits || !tiers || !lz || baseline || cheap || fn.top || fn.noSpec.exists(pc) || inl != null && !(inlExits && outer().lz)) return -1;
-		return outcomeCell(k);
-	}
+	function dblCell(k:Int):Int return dblLearns() ? outcomeCell(k) : -1;
+
+	// (whether exits here learn into cells: tiers, the optimizing tier, miss
+	// exits; elsewhere an exit does not record its cell, and one taken again
+	// would only exit again)
+	function dblLearns():Bool
+		return Obj.dblArrays && missExits && tiers && lz && !baseline && !cheap && !fn.top && !fn.noSpec.exists(pc) && !(inl != null && !(inlExits && outer().lz));
 
 	// (whether an element op at one of these pcs met a double array)
 	function metDbl(pcs:Null<Array<Int>>):Bool {

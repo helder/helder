@@ -392,7 +392,7 @@ class Lib {
 	@:keep @:hxmc.export("jit2_new_array")
 	static function newArray(elems:I64):I64 {
 		var e = W.of(elems);
-		return Obj.newArray(e, Obj.length(e)).bits();
+		return Obj.literal(e, Obj.length(e)).bits();
 	}
 
 	@:keep @:hxmc.export("jit2_is_object")

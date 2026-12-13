@@ -532,6 +532,27 @@ class Obj {
 		return a;
 	}
 
+	// an array literal's: of doubles where its first element is a double's
+	// word and all are numbers (the rule of setElem's first store), else of
+	// the words given
+	public static function literal(e:W, n:Int):W {
+		if (dblWord != (0 : I64) && n > 0) {
+			var first = W.of(Mem.getI64(e.ptr(), 0)), ok = isNum(first) && !isInt(first);
+			for (j in 1...n) if (ok && !isNum(W.of(Mem.getI64(e.ptr(), j * 8)))) ok = false;
+			if (ok) {
+				var na = W.obj(Mem.allocArray(T_F64S, n < 4 ? 4 : n, n < 4 ? 4 : n));
+				var a = alloc(arrayDblRoot);
+				for (j in 0...n) Mem.setF64(na.ptr(), j * 8, rawOf(W.of(Mem.getI64(e.ptr(), j * 8))));
+				setWord(a, W_ELEMS * 8, na);
+				Mem.setI64(a.ptr(), W_LEN * 8, n);
+				Mem.setI64(a.ptr(), 0, dblWord);
+				if (checkDbl) check(a);
+				return a;
+			}
+		}
+		return newArray(e, n);
+	}
+
 	public static inline function arrayLength(a:W):Int return Mem.getI32(a.ptr(), W_LEN * 8);
 
 	// the elements, as words: a double array's generalized first (the only
