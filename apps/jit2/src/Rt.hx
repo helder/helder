@@ -302,6 +302,8 @@ class Rt {
 	// strict equality (ECMAScript 7.2.15)
 	public static function strictEq(a:W, b:W):Bool {
 		if (isNum(a) && isNum(b)) return toNum(a) == toNum(b);
+		// (the same string object first: literals and keys are often shared)
+		if (a.bits() == b.bits()) return true;
 		if (isStr(a) && isStr(b)) return (a.dyn() : String) == (b.dyn() : String);
 		return a.bits() == b.bits();
 	}

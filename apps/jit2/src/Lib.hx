@@ -620,8 +620,10 @@ class Lib {
 	@:keep @:hxmc.export("jit2_ic_read")
 	static function icRead(o:I64, key:I64, ic:Int, kid:Int):I64 {
 		var ow = W.of(o);
-		if (Obj.isObj(ow)) {
-			var sw = Mem.getI64(ow.ptr(), 0);
+		// (a string's reads are String.prototype's, cached under strShape's word)
+		var str = !Obj.isObj(ow) && isStr(ow);
+		if (Obj.isObj(ow) || str) {
+			var sw = str ? Obj.strShape.word() : Mem.getI64(ow.ptr(), 0);
 			var k = 0, ways = Jit.ways;
 			var at = rootAddr(ic);
 			while (k < ways) {
@@ -728,9 +730,20 @@ class Lib {
 			return f >= 0 && f < 2147483647 && f == Math.ffloor(f) ? Std.int(f) : -1;
 		}
 		if (isStr(w)) {
+			// (canonical: "0", or a nonzero digit then digits, below 2^31 - 1;
+			// read without making strings)
 			var s:String = w.dyn();
-			var i = Std.parseInt(s);
-			return i != null && i >= 0 && Std.string(i) == s ? i : -1;
+			var n = s.length;
+			if (n == 0 || n > 10) return -1;
+			var c = StringTools.fastCodeAt(s, 0);
+			if (c < 48 || c > 57 || c == 48 && n > 1) return -1;
+			var v = 0.0;
+			for (i in 0...n) {
+				var d = StringTools.fastCodeAt(s, i) - 48;
+				if (d < 0 || d > 9) return -1;
+				v = v * 10 + d;
+			}
+			return v < 2147483647 ? Std.int(v) : -1;
 		}
 		return -1;
 	}
@@ -1073,7 +1086,11 @@ class Lib {
 	@:keep @:hxmc.export("jit2_forin_start")
 	static function forInStart(o:I64):I64 {
 		var ow = W.of(o), keys:Array<String> = [];
-		if (!is(ow, UNDEF) && !is(ow, NULL)) {
+		if (Obj.isObj(ow) && Obj.clsOf(ow) != Obj.ARRAY && !enumerableChain(Obj.shapeOf(ow).proto)) {
+			// (no enumerable key on the prototypes: the own keys, which are
+			// distinct, with no set of those seen)
+			ownKeys(ow, null, keys);
+		} else if (!is(ow, UNDEF) && !is(ow, NULL)) {
 			var seen = new Map<String, Bool>();
 			var h = ow;
 			if (isStr(ow)) {
@@ -1098,7 +1115,18 @@ class Lib {
 		return e.bits();
 	}
 
-	static function ownKeys(o:W, seen:Map<String, Bool>, keys:Array<String>) {
+	// (a prototype chain with an enumerable key, or one that is no plain one)
+	static function enumerableChain(h:W):Bool {
+		while (Obj.isObj(h)) {
+			if (Obj.clsOf(h) == Obj.ARRAY) return true;
+			var s = Obj.shapeOf(h);
+			for (i in 0...s.keys.length) if (s.enumerable(i)) return true;
+			h = s.proto;
+		}
+		return false;
+	}
+
+	static function ownKeys(o:W, seen:Null<Map<String, Bool>>, keys:Array<String>) {
 		var ints:Array<Int> = [], strs:Array<Int> = [];
 		if (Obj.clsOf(o) == Obj.ARRAY) {
 			var n = Obj.arrayLength(o), el = Obj.elems(o);
@@ -1113,6 +1141,10 @@ class Lib {
 		var s = Obj.shapeOf(o);
 		for (i in 0...s.keys.length) (arrayIndex(s.keys[i]) >= 0 ? ints : strs).push(i);
 		ints.sort((a, b) -> arrayIndex(s.keys[a]) < arrayIndex(s.keys[b]) ? -1 : 1);
+		if (seen == null) {
+			for (list in [ints, strs]) for (i in list) if (s.enumerable(i)) keys.push(s.keys[i]);
+			return;
+		}
 		for (list in [ints, strs]) for (i in list) {
 			var k = s.keys[i];
 			if (seen.exists(k)) continue;

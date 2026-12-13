@@ -85,6 +85,8 @@ class Main {
 			else if (a == "--no-final-exits") Jit.finalExits = false;
 			else if (a == "--num-merge") Jit.numMerge = true;
 			else if (a == "--cap-num") Jit.capNum = true;
+			else if (a == "--base-ic") Base.inlineIc = true;
+			else if (a == "--no-base-ic") Base.inlineIc = false;
 			else if (a == "--budget-join") Jit.budgetJoin = true;
 			else if (a == "--num-check") Jit.numCheck = true;
 			// (tiers: no prototype epoch facts; a class declared at each call changes

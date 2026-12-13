@@ -2576,3 +2576,48 @@ Conclusions:
   3. compiling only the paths taken (a branch profile in the templates);
   4. shared out-of-line slow paths for property and array accesses;
   5. one compile per OSR entry, not four.
+
+## E30. Runtime library and template ICs for small programs
+
+An independent review of E29's direction is in notes/DIRECTION-REVIEW.md.
+It found:
+- The call-reload diagnosis is wrong. After dead values go, frame
+  reloads are 2–6% of optimized machine code.
+- On json, expr, query and text_stats, 60–75% of instructions are in the
+  runtime library, which no compiler step touches.
+- One version per region is the largest compile lever.
+- The first step is the runtime library, alongside the single-version
+  work.
+
+Changes:
+- `Lib.index`: a string key is read as an array index digit by digit.
+  Before, it was parsed with Std.parseInt and printed back to compare.
+- `Rt.strictEq`: the same word means equal, so two references to one
+  string compare without reading their contents. Numbers are handled
+  before this check, so NaN still compares unequal.
+- `for-in`: when no prototype has an enumerable key (nor is an array),
+  the enumeration takes the object's own keys directly. Before, it built
+  a `seen` map for every enumeration.
+- `jit2_ic_read` probes the cache for string receivers too, under
+  strShape's word, which getIc already filled. Before, every method read
+  on a string took the full lookup.
+- Template baseline (`--base-ic`, now the default; `--no-base-ic` turns
+  it off): a property read tests the cache's first way inline. An own
+  property is one load; a prototype hit is a load while the epoch is the
+  entry's. Otherwise it calls jit2_ic_read as before.
+
+Instructions (callgrind, millions), baseline only:
+
+| program | E29 | runtime fixes | + template IC | + string probe |
+|---|---|---|---|---|
+| json_roundtrip | 280 | 274 | 266 | 206 |
+| expr_parser | 1752 | 1709 | 1520 | 1508 |
+| query_engine | 1821 | 1373 | 1340 | 1344 |
+| raytracer | 3162 | 3155 | 2249 | 2256 |
+| linalg_fft | 2729 | 2640 | 2516 | 2517 |
+| automata | 8208 | 8058 | 7618 | 7583 |
+| pathfind | 7571 | 7299 | 6796 | 6796 |
+| text_stats | 6203 | 6063 | 5690 | 4707 |
+
+Totals fell 9–35% per program. Output matches node on every held-out
+program. Tests: 1643/1643.

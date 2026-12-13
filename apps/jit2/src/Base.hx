@@ -33,6 +33,7 @@ class Base {
 	public static var on = false;
 	// (resume entries at every pc, not only at loop headers: --base-any-pc)
 	public static var anyPc = false;
+	public static var inlineIc = true;
 	public static var compiled = 0;
 	public static var fallbacks = 0;
 	public static var ms = 0.0;
@@ -987,6 +988,40 @@ class Base {
 			a.bind(other);
 		}
 		var at = j.ic(4 * Jit.ways);
+		if (Base.inlineIc) {
+			// (--base-ic: the cache's first way inline, an own property of an
+			// object whose shape word it holds: a load; else the call)
+			var miss = a.newLabel();
+			a.lea(8, RCX, new M(RAX, -(UNDEF + 1)));
+			imm64(RDX, ((1 : I64) << 48) - UNDEF - 1);
+			a.aluRR(Asm.CMP, 8, RCX, RDX);
+			a.jcc(CC.AE, miss);
+			a.movzx16(RCX, new M(RAX, -8));
+			a.aluRI(Asm.CMP, 4, RCX, Obj.T_WORDS);
+			a.jcc(CC.NE, miss);
+			a.load(8, RCX, new M(RAX, 0));
+			a.aluRM(Asm.CMP, 8, RCX, rootM(at));
+			a.jcc(CC.NE, miss);
+			var own = a.newLabel();
+			a.load(8, RDX, rootM(at + 2));
+			a.aluRI(Asm.CMP, 8, RDX, 0);
+			a.jcc(CC.E, own);
+			// (a prototype's: while the epoch is the entry's, from the holder)
+			imm64(RSI, Obj.epochAddr.toI64());
+			a.load(8, RSI, new M(RSI, 0));
+			a.aluRM(Asm.CMP, 8, RSI, rootM(at + 3));
+			a.jcc(CC.NE, miss);
+			a.load(4, RCX, rootM(at + 1));
+			a.load(8, RDX, new M(RDX, 0, RCX, 1));
+			st(dst, RDX);
+			a.jmp(done);
+			a.bind(own);
+			a.load(4, RDX, rootM(at + 1));
+			a.load(8, RDX, new M(RAX, 0, RDX, 1));
+			st(dst, RDX);
+			a.jmp(done);
+			a.bind(miss);
+		}
 		a.movRR(8, RDI, RAX);
 		a.load(8, RSI, rootM(strRoot(name)));
 		a.movRI(4, RDX, at);
