@@ -454,7 +454,8 @@ class Jit {
 	var learnEnd = -1;
 	var headers:Array<Bool>; // (by pc: a loop header, the target of a backward jump)
 	// (arrayVers 3: by loop header, its end and the locals its body uses as arrays)
-	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>, proto:Bool, inv:Array<Int>}> = [];
+	// (sites: by array local, the pcs of the element ops that read or write it)
+	var arrLoops:Array<{head:Int, end:Int, locs:Array<Int>, strs:Array<Int>, proto:Bool, inv:Array<Int>, sites:Map<Int, Array<Int>>}> = [];
 	var argsSlot = -1; // (a local holding the call's arguments as an array, or -1)
 	var ntSlot = -1; // (a local holding new.target, or -1)
 	var osr:Null<Exit> = null; // (lazy versioning: the state an entry resumes)
@@ -1809,16 +1810,36 @@ class Jit {
 		}
 		// (3: into a loop, its array locals tested once, so that only its body
 		// knowing them is compiled; one not an array exits to the generic one.
-		// Not with --dbl-arrays, where an array local may be of either kind)
-		if (arrayVers == 3 && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top && !Obj.dblArrays)
+		// With --dbl-arrays, not those an element op of the loop met as a
+		// double array)
+		if (arrayVers == 3 && headers[at] && lz && inl == null && !learn && !fn.noProof.exists(at) && !fn.top)
 			for (a in arrLoops) if (a.head == at) for (l in a.locs)
-				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.arrayRoot.word()) {
+				if (live[at][l] && (kind[l] == K.WORD || kind[l] == K.REF) && facts.get(val[l]) != Obj.arrayRoot.word()
+					&& !(Obj.dblArrays && metDbl(a.sites.get(l)))) {
 					var st = save(), fail = block(true);
 					var v = val[l];
 					shapeTest(v, Obj.arrayRoot.word(), fail);
 					var ok = cur, fs = facts;
 					restore(st);
 					cur = fail;
+					var ss = a.sites.get(l);
+					if (Obj.dblArrays && ss != null && ss.length > 0) {
+						// (a double array: its element ops told so, all at once, by one
+						// exit; the proof is left out for it at the next compile)
+						var obj = block(true), isD = block(true), notD = block(true);
+						ifObject(v, obj, notD);
+						cur = obj;
+						br(cmp(CEq, load(v, 0, Opt.MField), i64(Obj.arrayDblRoot.word())), isD, notD);
+						cur = isD;
+						var cells = [for (p in ss) for (k in [1018, 1019]) cellAt(p, k)];
+						// (the first by the exit itself, which then finds it new)
+						for (c in cells.slice(1)) {
+							var r = rtRoot(c);
+							store(r, 0, op2(Or, I64, load(r, 0, Opt.MCallOnly), i64(INT_TAG | 2)), Opt.MOther);
+						}
+						exitTo(at, wanted(at), false, 0, cells[0], 2);
+						cur = notD;
+					}
 					exitTo(at, wanted(at), false, 3);
 					restore(st);
 					facts = fs;
@@ -2392,12 +2413,18 @@ class Jit {
 		for (h => e in ends) {
 			// (a length alone, in a loop with no element access, is likely a string's)
 			var locs = [], lens = [], strCalls = [], elems = false, proto = false, q = h;
+			var sites = new Map<Int, Array<Int>>();
+			inline function site(l:Int, at:Int) {
+				if (!sites.exists(l)) sites.set(l, []);
+				sites.get(l).push(at);
+			}
 			while (q <= e) {
 				var op = code[q], nx = q + 1 + B.SIZE[op];
 				switch op {
 					case B.get_loc_array_el | B.put_array_el_loc_num:
 						elems = true;
 						if (locs.indexOf(code[q + 1]) < 0) locs.push(code[q + 1]);
+						site(code[q + 1], q);
 					case B.get_array_el | B.get_array_el2 | B.get_array_el3 | B.put_array_el:
 						elems = true;
 					case B.get_loc_length:
@@ -2427,6 +2454,7 @@ class Jit {
 					case _: -1;
 				};
 				if (arr >= 0 && arr < prod.length && prod[arr] >= 0 && locs.indexOf(prod[arr]) < 0) locs.push(prod[arr]);
+				if (arr >= 0 && arr < prod.length && prod[arr] >= 0) site(prod[arr], q);
 				var nd = d + B.STACK[op];
 				if (nd < 0 || nd >= prod.length) break;
 				switch op {
@@ -2460,7 +2488,7 @@ class Jit {
 				}
 				q += 1 + B.SIZE[op];
 			}
-			if (locs.length > 0 || strs.length > 0 || proto) arrLoops.push({head: h, end: e, locs: locs, strs: strs, proto: proto, inv: inv});
+			if (locs.length > 0 || strs.length > 0 || proto) arrLoops.push({head: h, end: e, locs: locs, strs: strs, proto: proto, inv: inv, sites: sites});
 		}
 	}
 
@@ -3013,8 +3041,11 @@ class Jit {
 
 	// (tiers: a refinement's outcomes cell, by pc and slot: the same in every
 	// version and compile of the op, whatever caches the op allocates first)
-	function outcomeCell(s:Int):Int {
-		var key = -1 - (pc * 1024 + s);
+	function outcomeCell(s:Int):Int return cellAt(pc, s);
+
+	// (the op at p's)
+	function cellAt(p:Int, s:Int):Int {
+		var key = -1 - (p * 1024 + s);
 		var at = fn.sites.get(key);
 		if (at == null) {
 			fn.sites.set(key, at = root(W.of(HOLE)));
@@ -4801,6 +4832,15 @@ class Jit {
 		return outcomeCell(k);
 	}
 
+	// (whether an element op at one of these pcs met a double array)
+	function metDbl(pcs:Null<Array<Int>>):Bool {
+		if (pcs != null) for (p in pcs) for (k in [1018, 1019]) {
+			var at = fn.sites.get(-1 - (p * 1024 + k));
+			if (at != null && cellBits(at) & 2 != 0) return true;
+		}
+		return false;
+	}
+
 	inline function cellBits(c:Int):Int return Mem.getI64(rootAddr(c), 0).toInt() & 7;
 
 	// (a double array's element i, in its length (packed: no hole); the
@@ -4934,13 +4974,15 @@ class Jit {
 		} else jmp(slow);
 		cur = slow;
 		if (dc >= 0 && seen & 2 == 0) {
-			// (a double array not met yet: learned by an exit)
-			var obj = block(true), isD = block(true), notD = block(true);
-			ifObject(av, obj, notD);
-			cur = obj;
-			br(cmp(CEq, load(av, 0, Opt.MField), i64(Obj.arrayDblRoot.word())), isD, notD);
+			// (a double array not met yet: stored into here, cold, and recorded
+			// for the next compile, which tests it first; no exit, none needed)
+			var isD = block(true), notD = block(true);
+			ifObject(av, isD, notD);
 			cur = isD;
-			exitTo(pc, wanted(pc), false, 0, dc, 2);
+			var c = rtRoot(dc);
+			store(c, 0, op2(Or, I64, load(c, 0, Opt.MCallOnly), i64(INT_TAG | 2)), Opt.MOther);
+			dblStore(av, val[idxS], kind[vS], val[vS], notD, notD, next);
+			restore(st);
 			cur = notD;
 		}
 		var r = helper("jit2_put_elem", [av, word(idxS), vv0 >= 0 ? vv0 : word(vS)], [I64, I64, I64], I64, true, 3);

@@ -3180,6 +3180,29 @@ baseline), `da0` (G, deopt limit 1) and `gcda` (16 KB nursery, G,
 iff storage type) after every runtime change of an array. 2301 of 2301
 pass; with --dbl-arrays added to every lane, 2301 of 2301.
 
+**B4b: the loop entry proof with double arrays, stores without an exit.**
+Turning the proof off cost mm2d the outer array's hoisted test (each `b[k]`
+then tested ifObject, type and shape per iteration). The proof is back
+under the flag, for an array local none of whose element ops in the loop
+met a double array (each loop records, by local, its element ops' pcs);
+where the proof meets a double array it marks all of that local's element
+ops' cells at once and exits once (not a proof failure: the loop keeps its
+proof for the other locals), so the next compile reads them unboxed. A
+store into a double array no longer exits: the cold path stores it (and
+marks the cell, so the next compile tests the double kind first). matmul
+now compiles 3 times, as without the flag.
+
+| (at 4da5089 + B4, G) | G | G --dbl-arrays (B4) | (B4b) |
+|---|---|---|---|
+| mm2d, Ir per iteration | 53.6 | 37.5 | 28.8 (-46%) |
+| mmflat, Ir per iteration | 43.2 | 14.2 | 14.4 (-67%) |
+
+mmflat's inner loop is now 13 instructions: two `movsd`/`vmulsd` element
+reads, the k*n+j index (an imul A's ranges leave), the add and the loop
+test. The two elements-pointer loads stay in the loop: hoisting them out of
+a loop without calls would be allowed (no collection can move the storage
+there), but Guards hoists guards, not loads; that is the next 2 of 13.
+
 Not done, next: double fields as raw storage (above: a separate raw
 buffer per object, or staying with B1's boxed DBL words); holey double
 arrays (a hole NaN pattern; today a hole makes words); a loop entry proof
