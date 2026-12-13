@@ -206,6 +206,31 @@ Polymorphic prototype reads are left to the walker on purpose. With two
 ways, a way's holder word may be rewritten by the runtime, and the walker
 does not specialize that case either.
 
+## Final measurements (E35-C13, 04e81660d)
+
+ceilw/matrix.sh (Ir; advance compiles are OSR 26 and OSR 221):
+
+| config | mm Ir/iter | nb Ir/call | advance MIR / bytes |
+|---|---|---|---|
+| base (G) | 54.3 | 4084 | 2628 / 9984, 2805 / 10608 |
+| G --graph2 | 45.9 | 2644 | 627 / 3104, 720 / 3568 |
+| G --graph2 --dbl-arrays --field-reps | 30.9 | 1966 | 613 / 2672, 666 / 2880 |
+
+perf-out/val.py, RUNS=5. Steady ms, then % of node, compile ms and code KB.
+The node baseline moved from 0.58 to 0.33 ms on matmul between two runs
+an hour apart, so read the ratios with care:
+
+| kernel | G | G --graph2 |
+|---|---|---|
+| matmul | 0.743 (44%), c12, 58 KB | 0.565 (58%), c14, 48 KB |
+| nbody | 1.547 (21%), c55, 200 KB | 1.537 (21%), c51, 198 KB |
+| raytrace | 0.872 (18%), c50, 204 KB | 1.072 (15%), c37, 144 KB |
+| deltablue | 5.609 (19%), c61, 226 KB | 11.126 (10%), c58, 207 KB |
+
+Geomean of node / jit2: 23.8% under G, 20.4% under G --graph2.
+deltablue is the loss (see below). raytrace is 388M against 529M
+whole-run Ir, so its time here is likely host noise.
+
 ## Object-heavy code: --graph2 is slower than the walker
 
 Steady per-iteration ms (the programs' __TIME__) at C10:
