@@ -2812,29 +2812,38 @@ induction bounds at +-2^31, -0 from k * 0 with k negative.
 ### A2b: bounds and overflow checks of induction variables
 
 Guards.hx, with the ranges above (i = phi(start, i + 1), 0 <= i < x in the
-loop), on the guards of the loop's every round:
+loop), on the guards of the loop's every round, for an affine index s * i
++ o (s, o invariant, 1 and 0 where absent; s * i an int product, checked
+or not):
 - a bounds check `i <u len`, len computed in the loop only from what it
   cannot change: `x <= len` once in the preheader (signed: 0 <= i < x <=
   len); none at all where len is x itself or the same load as the header's
   of memory the loop never writes and with no call (`for (k < a.length)
   a[k]`);
-- one of `o + i`, o invariant: `0 <= o` and `o + x <= len` (as 64-bit sums);
-- the int overflow check of `o + i` (`(o ^ r) & (i ^ r) < 0`): `o + x <=
-  2^31` once.
+- a bounds check of `s * i + o`: `0 <= s`, `0 <= o` and `s * (x - 1) + o
+  < len`, in 64-bit arithmetic;
+- the int overflow check of `s * i` (`sext(trunc(m)) == m`) or of `s * i +
+  o` (`(o ^ r) & (si ^ r) < 0`): `0 <= s` and `s * (x - 1) + o <= 2^31 -
+  1` once. (A value that fits computes the same wrapped or not, so a later
+  check may rely on an earlier one's fold.)
 Each failing check exits at the header with learned 3, as A2's guards.
 Stats `boundsHoisted`, `boundsFolded`, `overflowFolded`.
 
-Inner loop Ir per iteration: mmflat 71.1 -> 62.2 (`a[i*n + k]`'s overflow
-and bounds checks; `b[k*n + j]` keeps its: k*n is no invariant, a derived
-induction variable would be the next step), mm2d 64.5 -> 60.5 (`ai[k]` and
-`b[k]` bounds). Steady Ir per run: matmul 17.02 -> 15.98 (-6%); nbody,
-raytrace, deltablue, richards unchanged (G and G --field-reps). Gate mm2d
-<= 55 still not met: what is left a round is `b[k]`'s type and layout test
-(no element facts), two hole tests and two int-or-double decodes (about 28
-instructions). Tests: `graphbounds.js` (past the end, an empty or negative
-range, a negative start, an array shortened in the loop, a length bound
-over two arrays, holes and short rows in a 2-D product, o + i below 0,
-past the end and at 2^31). All lanes 2088/0.
+Inner loop Ir per iteration (n = 120). With the unpatched hxmc: mmflat
+71.1 -> 62.2 with `i <u len` and `o + i` alone. With B's patched hxmc
+(0004, 0005; HXMC_SRC, which origin needs since 04dac9125): A2 64.8 / 57.3
+-> `i`, `o + i` 56.0 / 53.3 -> affine 43.2 / 53.3 (mmflat / mm2d; mmflat's
+`b[k*n + j]` loses its product's and sum's overflow checks and its bounds
+check). Gates: mmflat <= 80 met, mm2d <= 55 met (53.3). What is left a
+round in mm2d: `b[k]`'s type and layout test (no element facts), two hole
+tests and two int-or-double decodes. Steady Ir per run, unpatched hxmc:
+matmul 17.02 -> 15.98 (-6%); patched, G --field-reps: matmul 14.07, nbody
+11.96, raytrace 16.03, deltablue 117.3, richards 94.7, all unchanged by
+the affine step. Tests: `graphbounds.js` (past the end, an empty or
+negative range, a negative start, an array shortened in the loop, a length
+bound over two arrays, holes and short rows in a 2-D product, o + i below
+0, past the end and at 2^31, a column of a flat matrix with a negative or
+zero stride, products past 2^31). All lanes 2088/0.
 
 Noted, not changed: with B1's `--field-reps`, richards takes 39 lazy
 exits against 9 without (two `get_field2` miss exits, A1's, each taken 8

@@ -7,6 +7,8 @@ import haxe.ds.Vector;
 // leave with that state from a new cold block, given the slots' values
 // entering from the preheader (an exit to the baseline at the header's pc
 // that tells the next compile not to hoist at this header).
+typedef Aff = {s:Int, o:Int}; // (s * i + o: value ids, -1 for 1 and 0)
+
 typedef LoopHead = {block:MBlock, slots:Array<Int>, exit:(MBlock, Array<Int>) -> Void, name:String};
 
 // A pass over an optimized --graph compile's MIR, after Jit.build (EXPERIMENTS
@@ -36,8 +38,10 @@ typedef LoopHead = {block:MBlock, slots:Array<Int>, exit:(MBlock, Array<Int>) ->
 //   i < x: i >= 0 (checked on the way in unless start is a constant >= 0).
 //   Then a guard's bounds check i <u len, len invariant, becomes x <= len
 //   on the way in (or nothing where len is x itself, or the same load of
-//   memory the loop never writes); one of o + i, o invariant, becomes
-//   0 <= o and o + x <= len; o + i's int overflow check, o + x <= 2^31.
+//   memory the loop never writes). In an affine index s * i + o (s, o
+//   invariant), a bounds check becomes 0 <= s, 0 <= o and s * (x - 1) + o
+//   < len, the int overflow check of s * i or s * i + o 0 <= s and
+//   s * (x - 1) + o < 2^31 (64-bit arithmetic, on the way in).
 // Every fact stays established by a guard that exits; nothing here is
 // specific to a program.
 //
@@ -328,55 +332,91 @@ class Guards {
 				var e0 = isExit(t0, inBody(t0)), e1 = isExit(t1, inBody(t1));
 				if (e0 == e1 || !(e0 ? inBody(t1) : inBody(t0))) continue;
 				var exitBlock = e0 ? t0 : t1, okBlock = e0 ? t1 : t0;
-				// (an induction variable i < x (0 <= i) in what a guard tests:
+				// (an induction variable i < x (0 <= i) in what a guard tests,
+				// in an affine index s * i + o (s, o invariant; 1, 0 if absent):
 				// - a bounds check i <u len, len invariant: x <= len on the way in;
-				// - one of o + i, o invariant: 0 <= o and o + x <= len there;
-				// - o + i's int overflow check: o + x <= 2^31 there)
-				var bound = -1, off = -1, iv = ivs.get(h.id), cv = vals[res(br.a)];
+				// - one of s * i + o: 0 <= s, 0 <= o, s * (x - 1) + o < len there;
+				// - the int overflow check of s * i or s * i + o: 0 <= s and
+				//   s * (x - 1) + o <= 2^31 - 1 there)
+				var bound = -1, aff:Null<Aff> = null, iv = ivs.get(h.id), cv = vals[res(br.a)];
 				inline function invariant(w:Int):Bool
 					return vals[w].op == Const || vals[w].block == null || !inBody(vals[w].block);
-				inline function plusIv(ad:MIns):Int
-					return if (ad.op != Add || ad.ty != I32 || ad.a < 0 || ad.b < 0) -1
-					else if (res(ad.a) == iv.iv && invariant(res(ad.b))) res(ad.b)
-					else if (res(ad.b) == iv.iv && invariant(res(ad.a))) res(ad.a)
-					else -1;
-				if (iv != null && cv.op == Cmp && cv.a >= 0 && cv.b >= 0 && cfg.dominates(iv.at, chain[ci])) {
+				var affine:Int->Null<Aff> = null;
+				affine = function(w:Int):Null<Aff> {
+					w = res(w);
+					var y = vals[w];
+					if (w == iv.iv) return {s: -1, o: -1};
+					if (y.a < 0) return null;
+					if (y.op == Trunc && y.ty == I32 && vals[res(y.a)].op == Mul && vals[res(y.a)].ty == I64) return affine(y.a);
+					if (y.b < 0) return null;
+					var p = res(y.a), q = res(y.b);
+					if (y.op == Mul && y.ty == I64) {
+						if (vals[p].op != SExt || vals[q].op != SExt || vals[p].a < 0 || vals[q].a < 0) return null;
+						p = res(vals[p].a);
+						q = res(vals[q].a);
+					}
+					if (y.op == Mul && (y.ty == I64 || y.ty == I32)) {
+						if (p == iv.iv && invariant(q) && vals[q].ty == I32) return {s: q, o: -1};
+						if (q == iv.iv && invariant(p) && vals[p].ty == I32) return {s: p, o: -1};
+					}
+					if (y.op == Add && y.ty == I32) {
+						var l = invariant(q) ? affine(p) : null;
+						if (l != null && l.o < 0) return {s: l.s, o: q};
+						var r = invariant(p) ? affine(q) : null;
+						if (r != null && r.o < 0) return {s: r.s, o: p};
+					}
+					return null;
+				};
+				var ovf:Null<Aff> = null;
+				if (iv != null && cv.op == Cmp && cv.a >= 0 && cv.b >= 0 && cfg.dominates(iv.at, chain[ci]) && invariant(iv.x)
+					|| iv != null && cv.op == Cmp && cv.a >= 0 && cv.b >= 0 && cfg.dominates(iv.at, chain[ci]) && res(cv.a) == iv.iv) {
 					var ca = vals[res(cv.a)], cb = vals[res(cv.b)];
 					if ((cv.imm == (CULt : Int) && !e0 || cv.imm == (CUGe : Int) && e0) && cb.ty == I32) {
-						if (ca.id == iv.iv) bound = cb.id
-						else if ((off = plusIv(ca)) >= 0) bound = cb.id;
+						aff = affine(ca.id);
+						if (aff != null) bound = cb.id;
 					} else if ((cv.imm == (CGe : Int) && !e0 || cv.imm == (CLt : Int) && e0) && cb.op == Const && cb.imm == 0
-						&& ca.op == And && ca.ty == I32 && ca.a >= 0 && ca.b >= 0 && invariant(iv.x)) {
+						&& ca.op == And && ca.ty == I32 && ca.a >= 0 && ca.b >= 0) {
+						// (o + r's overflow check: (o ^ s) & (r ^ s) < 0, s = o + r)
 						var x1 = vals[res(ca.a)], x2 = vals[res(ca.b)];
 						if (x1.op == Xor && x2.op == Xor && x1.b >= 0 && x2.b >= 0 && res(x1.b) == res(x2.b)) {
-							var r = vals[res(x1.b)], o = plusIv(r);
-							var p1 = res(x1.a), p2 = res(x2.a);
-							if (o >= 0 && (p1 == res(r.a) && p2 == res(r.b) || p1 == res(r.b) && p2 == res(r.a))) {
-								// (no overflow: checked once, on the way in)
-								var sv = sum(f, t, o, iv.x);
-								var lim = mk(f, t, Const, I64);
-								lim.imm = 0x80000000;
-								lim.imm2 = 0;
-								var c = mk(f, t, Cmp, I32);
-								c.imm = (CGt : Int);
-								c.a = sv;
-								c.b = lim.id;
-								t = guardAt(f, t, h, v, c.id, true, loopsOf);
-								if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: overflow folded\n');
-								br.op = Jmp;
-								br.a = -1;
-								br.targets = Vector.fromArrayCopy([okBlock]);
-								x.succs.remove(exitBlock);
-								exitBlock.preds.remove(x);
-								overflowFolded++;
-								continue;
-							}
+							var r = vals[res(x1.b)], p1 = res(x1.a), p2 = res(x2.a);
+							if (r.op == Add && r.a >= 0 && r.b >= 0
+								&& (p1 == res(r.a) && p2 == res(r.b) || p1 == res(r.b) && p2 == res(r.a)))
+								ovf = affine(r.id);
 						}
+					} else if ((cv.imm == (CEq : Int) && !e0 || cv.imm == (CNe : Int) && e0) && (ca.ty == I64)) {
+						// (a product's: sext(trunc(m)) == m)
+						var m = ca.op == SExt ? cb : ca, sx = ca.op == SExt ? ca : cb;
+						if (m.op == Mul && m.ty == I64 && sx.op == SExt && sx.a >= 0 && vals[res(sx.a)].op == Trunc
+							&& vals[res(sx.a)].a >= 0 && res(vals[res(sx.a)].a) == m.id)
+							ovf = affine(m.id);
 					}
 				}
+				if (ovf != null && invariant(iv.x)) {
+					// (no overflow: checked once, on the way in)
+					t = nonNeg(f, t, h, v, ovf.s, loopsOf);
+					var mx = affMax(f, t, ovf, iv.x);
+					var lim = mk(f, t, Const, I64);
+					lim.imm = 0x7FFFFFFF;
+					lim.imm2 = 0;
+					var c = mk(f, t, Cmp, I32);
+					c.imm = (CGt : Int);
+					c.a = mx;
+					c.b = lim.id;
+					t = guardAt(f, t, h, v, c.id, true, loopsOf);
+					if (trace) Sys.stderr().writeString('guard ${v.name} b${x.id}: overflow folded\n');
+					br.op = Jmp;
+					br.a = -1;
+					br.targets = Vector.fromArrayCopy([okBlock]);
+					x.succs.remove(exitBlock);
+					exitBlock.preds.remove(x);
+					overflowFolded++;
+					continue;
+				}
+				var plain = aff != null && aff.s < 0 && aff.o < 0;
 				// (len the loop's bound itself, or the same load of memory the
 				// loop never writes: i < len already, and i >= 0)
-				if (bound >= 0 && off < 0) {
+				if (bound >= 0 && plain) {
 					var l0 = vals[iv.x], l1 = vals[bound];
 					if (bound == iv.x
 						|| l0.op == Load && l1.op == Load && l0.mem == l1.mem && l0.imm == l1.imm && l0.size == l1.size
@@ -451,7 +491,7 @@ class Guards {
 					y.block = t;
 					t.ins.insert(t.ins.length - 1, y);
 				}
-				var t2 = if (bound >= 0 && off < 0) {
+				var t2 = if (bound >= 0 && plain) {
 					var xv = here(f, t, iv.x);
 					var c = mk(f, t, Cmp, I32);
 					c.imm = (CGt : Int);
@@ -460,22 +500,14 @@ class Guards {
 					boundsHoisted++;
 					guardAt(f, t, h, v, c.id, true, loopsOf);
 				} else if (bound >= 0) {
-					var o = vals[off];
-					if (!(o.op == Const && o.imm >= 0)) {
-						var z = mk(f, t, Const, I32);
-						var ov = here(f, t, off);
-						var c = mk(f, t, Cmp, I32);
-						c.imm = (CLt : Int);
-						c.a = ov;
-						c.b = z.id;
-						t = guardAt(f, t, h, v, c.id, true, loopsOf);
-					}
+					t = nonNeg(f, t, h, v, aff.s, loopsOf);
+					t = nonNeg(f, t, h, v, aff.o, loopsOf);
 					var len = mk(f, t, SExt, I64);
 					len.a = bound;
-					var sv = sum(f, t, off, iv.x);
+					var mx = affMax(f, t, aff, iv.x);
 					var c = mk(f, t, Cmp, I32);
-					c.imm = (CGt : Int);
-					c.a = sv;
+					c.imm = (CGe : Int);
+					c.a = mx;
 					c.b = len.id;
 					boundsHoisted++;
 					guardAt(f, t, h, v, c.id, true, loopsOf);
@@ -545,15 +577,47 @@ class Guards {
 		return z.id;
 	}
 
-	// (the I64 sum of ints a and b, at the end of block t)
-	static function sum(f:MFunc, t:MBlock, a:Int, b:Int):Int {
-		var x = mk(f, t, SExt, I64), y = mk(f, t, SExt, I64);
-		x.a = here(f, t, a);
-		y.a = here(f, t, b);
-		var s = mk(f, t, Add, I64);
-		s.a = x.id;
-		s.b = y.id;
-		return s.id;
+	// (s * (x - 1) + o of an affine index's s and o, as I64, at the end of t)
+	static function affMax(f:MFunc, t:MBlock, a:Aff, x:Int):Int {
+		var xv = mk(f, t, SExt, I64);
+		xv.a = here(f, t, x);
+		var one = mk(f, t, Const, I64);
+		one.imm = 1;
+		var r = mk(f, t, Sub, I64);
+		r.a = xv.id;
+		r.b = one.id;
+		var m = r.id;
+		if (a.s >= 0) {
+			var sv = mk(f, t, SExt, I64);
+			sv.a = here(f, t, a.s);
+			var p = mk(f, t, Mul, I64);
+			p.a = sv.id;
+			p.b = m;
+			m = p.id;
+		}
+		if (a.o >= 0) {
+			var ov = mk(f, t, SExt, I64);
+			ov.a = here(f, t, a.o);
+			var q = mk(f, t, Add, I64);
+			q.a = m;
+			q.b = ov.id;
+			m = q.id;
+		}
+		return m;
+	}
+
+	// (a guard on the way in that int v >= 0, unless v is -1 or a constant >= 0)
+	static function nonNeg(f:MFunc, t:MBlock, h:MBlock, v:LoopHead, w:Int, loopsOf:Map<Int, Array<Int>>):MBlock {
+		if (w < 0) return t;
+		var y = f.vals[w];
+		if (y.op == Const && y.imm >= 0) return t;
+		var z = mk(f, t, Const, I32);
+		var wv = here(f, t, w);
+		var c = mk(f, t, Cmp, I32);
+		c.imm = (CLt : Int);
+		c.a = wv;
+		c.b = z.id;
+		return guardAt(f, t, h, v, c.id, true, loopsOf);
 	}
 
 	static function mk(f:MFunc, b:MBlock, op:Op, ty:MTy):MIns {

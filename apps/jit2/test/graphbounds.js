@@ -91,3 +91,20 @@ function row(a, i, n) {
 }
 for (let r = 0; r < 300; r++) row(A, r % 7, 8)
 console.log(row(A, 7, 8), row(A, 8, 8), row(A, 0, 63), row(A, 3, 0), row(A, -1, 8))
+
+// s * i + o: a column of a flat matrix; a negative stride, a product past
+// 2^31, a column past the end
+function col(a, n, j, m) {
+  let s = 0
+  for (let k = 0; k < m; k++) s += a[k * n + j]
+  return s
+}
+for (let r = 0; r < 300; r++) col(A, 8, r % 8, 8)
+console.log(col(A, 8, 7, 8), col(A, 8, 8, 8), col(A, -8, 63, 8), col(A, 8, 0, 9), col(A, 0, 3, 5))
+function prod(n, m, o) {
+  let s = 0
+  for (let k = 0; k < m; k++) s += k * n + o
+  return s
+}
+for (let r = 0; r < 300; r++) prod(r, 30, 7)
+console.log(prod(100000, 30000, 0), prod(-5, 10, 0), prod(71582788, 31, 0), prod(3, 10, 2147483640), prod(7, 0, 1))
