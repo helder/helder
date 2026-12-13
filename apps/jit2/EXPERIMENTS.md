@@ -892,3 +892,60 @@ then never finished. Found by the test lanes; fixed before measuring.
 
 **Noted.** farr rose 51 → 54 Ir/iter with E11's learning changes
 (52 with `--no-learn`). Not yet investigated.
+
+## E13. Shape versions on cold edges; inlined methods without guards
+
+Both changes come from the architect's breakdowns of field and method at
+bd4824a.
+
+**Shape versions, second cut (7f3622d).** E12 lost facts in two places:
+- **Cold edges got no shape version.** Refine's non-int arms are cold,
+  and coldness sticks until the next header, so in double-heavy loops
+  the facts died after the first number.
+- **The cap of 2 away from headers.** An op with two refined operands
+  has up to four states at its pc.
+
+Now shapes are carried on cold edges too, with a cap of 4
+(`--shape-cap=N`).
+
+**Inlined methods (0c70f85).**
+- **`this` with its facts.** An inlined body's `this` is the caller's
+  receiver value, with its shape fact, in the body's entry version until
+  a call. After a call it is read from the frame, which collections
+  update.
+- **The callee known by the epoch.** A specialized prototype hit whose
+  slot holds a function at compile time records that function's `W_FN`
+  on the loaded value. A call inlined to that code then skips the callee
+  guard (tag, FUNCTION byte, `W_FN`) and has no generic path.
+- **New object-model invariant.** The prototype epoch also moves when
+  `setProp` replaces a function in a prototype's existing slot. Every
+  write to a prototype goes by `setProp`: put caches are never filled for
+  prototype shapes. Data writes to prototypes do not move the epoch.
+- **Tests.** test/inlinethis.js covers `this` across calls and
+  collections. test/protoreplace.js covers methods replaced by
+  assignment, by computed key, inside the running loop, shadowed by an
+  own property, and made a non-function.
+
+**Results** (`vbench --ir`, Mi):
+
+| kernels | E12 | cold edges, cap 4 | + method fold | code |
+|---|---|---|---|---|
+| objects, dev | 369.2 | 363.0 | **351.9** (−4.7% total) | 1.49 → 1.46 MB |
+| objects, held out | 393.4 | 386.6 | **363.4** (−7.6% total) | 1.48 → 1.42 MB |
+| numeric, dev | 219.4 | 219.4 | 219.4 | |
+| numeric, held out | 265.1 | 265.1 | 265.1 | |
+
+Micro Ir/iter (node 24):
+
+| micro | before | after | node |
+|---|---|---|---|
+| field | 71 | **48** | 23 |
+| method | 55 | 42 (`this`) → **30** (callee known) | 15 |
+
+The suite geomean ratio is 2.30 → **2.10**. The worst is now farr at
+3.35, then alloc 3.30 and str 2.91.
+
+**Not done from the architect's design.** Keeping the caller's facts
+across an inlined body that made no call needs path sensitivity: nearly
+every inlined body has a cold slow path that calls a helper and merges
+back before the return. A flag per body would almost always be set.
