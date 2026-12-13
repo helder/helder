@@ -1989,3 +1989,126 @@ compiling (the audit measured `--probe=0`, inline everywhere: deltablue
 -17.5% before E23). Gate open, steady ms, two alternating runs: raytrace
 2.82/3.20 -> 2.77/2.86, nbody 4.13/4.45 -> 3.98/4.13, deltablue 11.7/11.6
 -> 12.2/15.3, richards 12.5/12.5 -> 13.2/12.2. No gain; not kept.
+
+## E25. The baseline as templates (`--base-emit`, Base.hx)
+
+Profiling put 38% of baseline compile time in register allocation, 19% in
+instruction selection and 18% in lowering; skipping lowering made it 8%
+slower. So the baseline is now emitted straight from bytecode through
+hxmc's x64 Asm. Every value lives in its frame home at every op boundary,
+with fixed registers (rbx frame, r12 roots, r13 the sp cell, r14 the
+frame's end, r15 INT_TAG). There is no MIR, SSA or register allocation.
+
+What the templates keep from the MIR baseline:
+- The calling convention, frame layout and generation check.
+- The entry and back-edge counters, OSR exits (`learned` 4) and resume
+  entries per loop header.
+- The same caches (Jit.ic by pc and order) and outcome and header cells,
+  so the optimized tier reads the same feedback.
+- The same helpers for everything off the fast paths (jit2_binary,
+  jit2_strict_eq, jit2_ic_read/write, jit2_get/put_elem, ...).
+
+What is inline: int fast paths, doubles for + - * / and the relations
+(out of line), truthiness of booleans, moves, jumps, catch and finally.
+A finally entered at several stack depths gets a copy per (depth, catch
+marks) state. A function with an op the templates lack is compiled by the
+MIR baseline; no function in the benchmarks or tests does. Base.hx is
+1557 lines, of which about a third is the op switch.
+
+Setup: bin/jit2-be at 31a2830, a shared and noisy host, `--tiers`
+throughout. Scripts are in the scratchpad: bestat.sh (wall and stats),
+wsweep.sh (min of 5), steadymin.sh (min of 7 runs of the median sample),
+ts/m.py (RSS).
+
+Baseline only (`--tier-up=1000000000`), whole program. The MIR column's
+compile ms is the baseline's; with the templates, the emitter's own ms is
+also given. Code is the baseline's KB.
+
+| program | MIR: compile ms, code KB | templates: compile ms (emitter ms), code KB |
+|---|---|---|
+| raytracer | 83, 225 | 3.1 (2.8), 94 |
+| json_roundtrip | 118, 144 | 3.1 (2.1), 68 |
+| query_engine | 79, 175 | 7.1 (6.6), 75 |
+| pathfind | 95, 125 | 2.0 (1.8), 57 |
+| richards | 46, 129 | 1.8 (1.6), 57 |
+
+Compile is about 30x faster per function (the target was 5-10x), and code
+is 2.2-2.6x smaller. On these workloads the encoder dominates what is
+left: about 2-3 ms for 60-90 KB.
+
+Baseline-only execution, steadymin.sh, ms:
+
+| | raytrace | nbody | deltablue | richards |
+|---|---|---|---|---|
+| MIR baseline | 5.50 | 31.6 | 21.2 | 25.8 |
+| templates | 5.87 (+7%) | 24.2 (-24%) | 21.2 | 23.1 (-10%) |
+
+Before the inline doubles, nbody was +38% and raytrace +28%.
+
+Whole program wall, min of 5, s (wsweep.sh):
+
+| | json | raytracer | expr | fft | pathfind | automata | text | query | bvm | raytrace | nbody | deltablue | richards |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| budgeted | 0.07 | 0.28 | 0.19 | 0.28 | 0.83 | 0.56 | 0.66 | 0.23 | 4.57 | 0.22 | 0.27 | 0.36 | 0.33 |
+| + templates | 0.06 | 0.18 | 0.18 | 0.20 | 0.54 | 0.18 | 0.51 | 0.21 | 4.56 | 0.11 | 0.21 | 0.24 | 0.21 |
+| gate open | 0.33 | 1.52 | 0.42 | 2.71 | 1.00 | 0.42 | 0.47 | 0.70 | 4.86 | 0.31 | 0.79 | 0.31 | 0.21 |
+| + templates | 0.13 | 1.57 | 0.80 | 2.48 | 1.26 | 0.20 | 0.54 | 0.58 | 5.33 | 0.48 | 0.66 | 0.21 | 0.20 |
+
+Budgeted (the default gate), the templates win or tie on all 13. The
+baseline's compile time no longer eats the gate's budget, so hot functions
+tier up where they did not.
+
+Steady state, budgeted (steady.sh, ms):
+
+| | raytrace | nbody | deltablue | richards |
+|---|---|---|---|---|
+| MIR baseline | 7.37 | 44.1 | 38.3 | 25.0 |
+| templates | 6.79 | 42.6 | 11.9 | 12.3 |
+
+Gate open, steady state is within noise (deltablue 11.7 vs 11.6, richards
+13.8 vs 12.0, raytrace 2.80 vs 3.16). Whole-run time regresses on expr,
+pathfind, bvm and raytrace.
+
+On raytrace that regression is the optimizer compiling more:
+- 446 vs 247 ms and 767 vs 543 KB; intersect is compiled 4 times, with
+  252 versions against 87.
+- The templates record each operand's outcome at every refinement. The
+  MIR baseline records only where its versions had no static kind. The
+  cells then hold more arms, which BBV turns into more versions, and the
+  exits fall at other pcs.
+- Not fixed. A single-version optimizer (E24) would not multiply versions
+  this way.
+
+Peak RSS, budgeted, MB: automata 29 -> 21, bytecode_vm 131 -> 103, json
+25 -> 14, linalg 33 -> 28, pathfind 48 -> 45, query 42 -> 37, raytracer
+30 -> 25, text 75 -> 64, richards 25 -> 19, expr 29 -> 30. The empty
+script is 12 MB both ways.
+
+Tests: 784/784 in every lane, including the new be, be0 (tier-up at 2,
+deopt limit 1) and gcbe (16 KB nursery). The 9 held-out programs and 6
+kernels give identical output in every mode.
+
+Bugs found and fixed on the way:
+- jit2_binary does not implement === and !==: the MIR baseline calls
+  jit2_strict_eq, and so do the templates now.
+- A catch mark leaves the stack by an ordinary drop at its try's end. The
+  first state analysis kept it, and its states multiplied without bound.
+  There is now a cap of 4 states per op word.
+
+Conclusion: the templates meet every target on the budgeted tiers.
+- Compile is about 30x faster; the target was 5-10x.
+- Code is 2.2-2.6x smaller.
+- Baseline execution runs between -24% and +7%; the target was under +25%.
+- Memory is lower, and every held-out program is faster.
+
+Next, as the architect proposed:
+- Make `--base-emit` the default, then delete the MIR baseline mode, with
+  bridges and lazy mode after it.
+- Any-pc resume, since the frame already holds every value at every op.
+- The a64 port through the same template layer.
+
+Open questions:
+- Gate-open feedback richness (above).
+- Pre-existing, not from the templates: `--tiers` segfaults on an int loop
+  whose arithmetic overflows after many iterations (ovf_segv.js in the
+  scratchpad; E22 found it).
