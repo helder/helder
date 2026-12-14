@@ -3563,6 +3563,19 @@ For a default-on decision, at 663afa5 every lane passes with
 `--dbl-arrays --field-reps` added and JIT2_CHECK_DBL set (3476/3476), and
 again with RT_MINOR_KB=16 on top (3476/3476).
 
+Where --dbl-arrays costs compile and code (deltablue, G --field-reps,
+--stats): about the same number of compiles (58, against 57 without), but
+mirIns 45.9K -> 52.9K and code 229 -> 257 KB, because polySites goes from
+21 to 49. A `[]` starts as arrayNewRoot and takes its own shape at its first
+store, so a property read on arrays (`a.push`) records the new shape and
+then arrayRoot's (or arrayDblRoot's), and becomes polymorphic. Dropping the
+new shape's cache entry would make each new array's first `push` miss,
+which exits under --miss-exits, so that was not done. Two fixes, neither
+tried: the element kind kept in the elements buffer's type (22 or 25)
+instead of the shape, at the cost of one more load in element fast paths;
+or property caches that treat the three array shapes as one, since their
+properties are the same.
+
 Not done, next: double fields as raw storage (above: a separate raw
 buffer per object, or staying with B1's boxed DBL words); holey double
 arrays (a hole NaN pattern; today a hole makes words); hoisting the
