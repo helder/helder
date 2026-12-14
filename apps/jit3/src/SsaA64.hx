@@ -1957,6 +1957,31 @@ class SsaA64 {
 				ldr64(d, 16, 0);
 				putGpr(ins.id, d);
 
+			case SsaOp.VIRTUAL_ARGS:
+				var d = dstGpr(ins.id, 0);
+				movI64(d, Val.UNDEF());
+				putGpr(ins.id, d);
+
+			case SsaOp.ARGS_LEN:
+				var d = dstGpr(ins.id, 0);
+				a.ldst(true, 4, false, false, d, R_REGS, p.vaLenReg * 8);
+				putGpr(ins.id, d);
+
+			case SsaOp.ARGS_GET:
+				var ri = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var oob = a.newLabel(), done = a.newLabel();
+				a.ldst(true, 4, false, false, 16, R_REGS, p.vaLenReg * 8);
+				a.cmpR(false, ri, 16);
+				a.bcond(Asm.HS, oob);
+				a.addSubI(0, true, 16, R_REGS, p.vaBaseReg * 8);
+				a.ldstR(true, 8, false, true, d, 16, ri, true, 6);
+				a.bLabel(done);
+				a.bind(oob);
+				movI64(d, Val.UNDEF());
+				a.bind(done);
+				putGpr(ins.id, d);
+
 			case SsaOp.STORE_UPVAL:
 				var rv = getGpr(ins.a, 0);
 				ldr64(16, R_FN, Val.FN_UPVALS);
@@ -2141,13 +2166,13 @@ class SsaA64 {
 		// Collect 1..4 monomorphic/polymorphic JS call targets for direct JIT-to-JIT dispatch!
 		var targets:Array<Int> = [];
 		if (tpid >= 0 && tpid < Ir.protos.length) {
-			targets.push(tpid);
+			if (!Ir.protos[tpid].virtualArgs || nargs <= 8) targets.push(tpid);
 		} else if (!isFnCall && tpid == -2) {
 			var pn = Mem.getI32(cic, Val.CIC_POLY_N);
 			if (pn >= 2 && pn <= 4) {
 				for (i in 0...pn) {
 					var pid = Mem.getI32(cic, Val.CIC_POLY_PIDS + i * 4);
-					if (pid >= 0 && pid < Ir.protos.length) targets.push(pid);
+					if (pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8)) targets.push(pid);
 				}
 			}
 		}
@@ -2184,6 +2209,14 @@ class SsaA64 {
 				if (copyN < cp.localCount) {
 					movI64(4, Val.UNDEF());
 					for (i in copyN...cp.localCount) str64(4, 3, i * 8);
+				}
+				if (cp.virtualArgs) {
+					for (i in 0...nargs) {
+						getGprIn(ins.args[i], 4);
+						str64(4, 3, (cp.vaBaseReg + i) * 8);
+					}
+					movI64(4, Val.ofInt(nargs));
+					str64(4, 3, cp.vaLenReg * 8);
 				}
 				a.movR(true, 0, 3);
 				// x1 = Fn* already; R_GLOB/R_HELP pinned by jitEntryTramp!

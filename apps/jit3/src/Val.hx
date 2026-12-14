@@ -220,7 +220,8 @@ class Val {
 	public static inline var PIC_WAYS     = 16;
 	public static inline var PIC_WAY_SIZE = 16;
 	public static inline var PIC_MAX_WAYS = 6;
-	public static inline var PIC_SIZE     = 112;
+	public static inline var PIC_OWNER    = 112;
+	public static inline var PIC_SIZE     = 120;
 
 	// CallIC (56 bytes):
 	// [0]=targetFn(Ptr), [8]=targetProtoId(i32, -1=empty, -2=poly, >=0 JS, <=-3 builtin),
@@ -234,6 +235,7 @@ class Val {
 	public static inline var CIC_METHOD    = 24;
 	public static inline var CIC_POLY_N    = 32;
 	public static inline var CIC_POLY_PIDS = 36;
+	public static inline var CIC_OWNER     = 52;
 	public static inline var CIC_SIZE      = 56;
 
 	public static inline function recordCic(cic:Ptr, cf:Ptr, cpid:Int) {

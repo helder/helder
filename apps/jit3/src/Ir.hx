@@ -235,6 +235,20 @@ class Proto {
 	public var tier1Entry:Ptr = Ptr.nil();
 	public var isTier2:Bool = false;
 	public var forwardInitKey:Ptr = Ptr.nil();
+	public var virtualArgs:Bool = false;
+	public var vaBaseReg:Int = 0;
+	public var vaLenReg:Int = 0;
+	public var vaArgVregs:Array<Int> = null;
+	public var icDirty:Bool = false;
+	public var icDirtyHits:Int = 0;
+	public var icReoptCount:Int = 0;
+	public var inlinedInto:Array<Int> = null;
+
+	public inline function addInlinedInto(callerPid:Int) {
+		if (callerPid == id) return;
+		if (inlinedInto == null) inlinedInto = [callerPid];
+		else if (inlinedInto.length < 8 && inlinedInto.indexOf(callerPid) < 0) inlinedInto.push(callerPid);
+	}
 
 	public inline function markDbl(pc:Int) {
 		if (sawDbl == null) {
@@ -1371,7 +1385,7 @@ class Ir {
 						|| op0 == IrOp.GET_PROP || op0 == IrOp.GET_LEN || op0 == IrOp.GET_ELEM
 						|| op0 == IrOp.GET_GLOB || op0 == IrOp.GET_GLOB_UNDEF
 						|| op0 == IrOp.GET_CELL || op0 == IrOp.GET_UPVAL
-						|| op0 == IrOp.NEW_OBJ || op0 == IrOp.NEW_ARR || op0 == IrOp.CLOSURE
+						|| op0 == IrOp.NEW_OBJ || op0 == IrOp.NEW_ARR || op0 == IrOp.CLOSURE || op0 == IrOp.GET_ARGUMENTS
 						|| op0 == IrOp.CALL || op0 == IrOp.CALL_METHOD || op0 == IrOp.CALL_NEW;
 					if (isSafeProd) {
 						w0s[i] = op0 | (dst1 << 8) | (b0 << 20);
@@ -1398,12 +1412,14 @@ class Ir {
 		p.propIcs = propIcNames.length > 0 ? Heap.rawCalloc(propIcNames.length * Val.PIC_SIZE) : Ptr.nil();
 		for (i in 0...propIcNames.length) {
 			Mem.setPtr(p.propIcs, i * Val.PIC_SIZE + Val.PIC_NAME, propIcNames[i]);
+			Mem.setI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_OWNER, p.id);
 		}
 
 		p.callIcLen = callIcCount;
 		p.callIcs = callIcCount > 0 ? Heap.rawCalloc(callIcCount * Val.CIC_SIZE) : Ptr.nil();
 		for (i in 0...callIcCount) {
 			Mem.setI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID, -1); // empty
+			Mem.setI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_OWNER, p.id);
 		}
 
 		p.elemIcLen = elemIcCount;
@@ -1453,6 +1469,89 @@ class Ir {
 			}
 			if (ok && !gp0.isNull() && !gp1.isNull() && nArgsOp == 1 && nCallMeth == 1 && Heap.toHx(gp1) == "apply") {
 				p.forwardInitKey = gp0;
+			}
+		}
+
+		// Detect virtual `arguments` (non-escaping: only read via .length and [i], no formal param writes)
+		if (!isScript && p.forwardInitKey.isNull() && p.closureVars.length == 0 && !p.isClassCtor && !p.isDerivedCtor && !p.hasCatch && p.argCount <= 8) {
+			var hasGetArgs = false, hasRest = false, formalWrite = false;
+			var isArg = [for (_ in 0...p.numRegs) false];
+			var locArg = [for (_ in 0...sBase) false];
+			var locNonArg = [for (_ in 0...sBase) false];
+			var ok = true;
+			for (pass in 0...2) {
+				for (r in sBase...p.numRegs) isArg[r] = false;
+				for (i in 0...irLen) {
+					var iop = w0s[i] & 0xFF;
+					var ia = (w0s[i] >>> 8) & 0xFFF;
+					var ib = (w0s[i] >>> 20) & 0xFFF;
+					var ic = w1s[i];
+					if (iop == IrOp.REST_ARGS || iop == IrOp.APPLY_CALL) { hasRest = true; break; }
+					if (iop == IrOp.GET_ARGUMENTS) {
+						hasGetArgs = true;
+						isArg[ia] = true;
+						if (ia < sBase) locArg[ia] = true;
+						continue;
+					}
+					if (iop == IrOp.NOP || iop == IrOp.LOOP || iop == IrOp.JMP || iop == IrOp.RET_UNDEF) continue;
+					if (iop == IrOp.MOV) {
+						if (ia < p.argCount) formalWrite = true;
+						var srcIsArg = ib < p.numRegs && isArg[ib];
+						isArg[ia] = srcIsArg;
+						if (ia < sBase) { if (srcIsArg) locArg[ia] = true else locNonArg[ia] = true; }
+						continue;
+					}
+					// Check reads before updating `ia`
+					if (iop == IrOp.GET_LEN || (iop == IrOp.GET_PROP && propIcNames[ic] == Rt.sLength)) {
+						// Allowed read of `arguments`
+					} else if (iop == IrOp.GET_ELEM) {
+						if ((ic & 0xFFF) < p.numRegs && isArg[ic & 0xFFF]) { ok = false; break; }
+					} else if (iop == IrOp.CALL || iop == IrOp.CALL_METHOD || iop == IrOp.CALL_NEW) {
+						var na = ic & 0xFF;
+						var cnt = (iop == IrOp.CALL ? 1 : 2) + na;
+						for (k in 0...cnt) if (ib + k < p.numRegs && isArg[ib + k]) { ok = false; break; }
+						if (!ok) break;
+					} else if (iop == IrOp.NEW_ARR) {
+						for (k in 0...ic) if (ib + k < p.numRegs && isArg[ib + k]) { ok = false; break; }
+						if (!ok) break;
+					} else if (iop == IrOp.SET_PROP || iop == IrOp.DEF_PROP || iop == IrOp.SET_ELEM) {
+						if ((ia < p.numRegs && isArg[ia]) || (ib < p.numRegs && isArg[ib])) { ok = false; break; }
+						if (iop == IrOp.SET_ELEM && (ic & 0xFFF) < p.numRegs && isArg[ic & 0xFFF]) { ok = false; break; }
+						continue;
+					} else {
+						if (iop == IrOp.RET || iop == IrOp.THROW || iop == IrOp.JMP_T || iop == IrOp.JMP_F
+							|| iop == IrOp.SET_GLOB || iop == IrOp.SET_UPVAL || iop == IrOp.SET_CELL
+							|| iop == IrOp.INC || iop == IrOp.DEC) {
+							if (ia < p.numRegs && isArg[ia]) { ok = false; break; }
+						}
+						if (ib < p.numRegs && isArg[ib]) { ok = false; break; }
+						if (((iop >= IrOp.ADD && iop <= IrOp.SHR) || (iop >= IrOp.LT && iop <= IrOp.INSTANCEOF)
+							|| (iop >= IrOp.LT_JMP && iop <= IrOp.NGTE_JMP) || (iop >= IrOp.ADD_I32 && iop <= IrOp.DIV_I32))
+							&& ic >= 0 && ic < p.numRegs && isArg[ic]) { ok = false; break; }
+					}
+					// Update write target `ia` (non-arg result)
+					if (iop != IrOp.JMP_T && iop != IrOp.JMP_F && !(iop >= IrOp.LT_JMP && iop <= IrOp.SWITCH_INT)
+						&& iop != IrOp.RET && iop != IrOp.THROW && iop != IrOp.SET_GLOB && iop != IrOp.SET_UPVAL
+						&& iop != IrOp.INC_UPVAL && iop != IrOp.SET_CELL) {
+						if (ia < p.numRegs) isArg[ia] = false;
+						if (ia < sBase) locNonArg[ia] = true;
+						if (ia < p.argCount) formalWrite = true;
+					}
+				}
+				if (!ok || hasRest || formalWrite) break;
+			}
+			if (ok && hasGetArgs && !hasRest && !formalWrite) {
+				for (r in 0...sBase) if (locArg[r] && locNonArg[r]) { ok = false; break; }
+				if (ok) {
+					p.virtualArgs = true;
+					p.vaBaseReg = p.numRegs;
+					p.vaLenReg = p.numRegs + 8;
+					p.numRegs += 9;
+					p.vaArgVregs = [for (r in 0...sBase) if (locArg[r]) r];
+					Mem.setI32(p.meta, Val.FM_NUM_REGS, p.numRegs);
+					Mem.setI32(p.meta, Val.FM_FRAME_BYTES, (p.numRegs * 8 + 15) & ~15);
+					Mem.setI32(p.meta, Val.FM_FLAGS, fmFlags | 4);
+				}
 			}
 		}
 

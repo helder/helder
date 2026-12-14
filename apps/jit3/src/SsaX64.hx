@@ -1917,6 +1917,27 @@ class SsaX64 {
 				a.load(8, Asm.RAX, new M(Asm.RCX, 0));
 				putGpr(ins.id, Asm.RAX);
 
+			case SsaOp.VIRTUAL_ARGS:
+				movI64(Asm.RAX, Val.UNDEF());
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.ARGS_LEN:
+				a.load(4, Asm.RAX, new M(R_REGS, p.vaLenReg * 8));
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.ARGS_GET:
+				getGprIn(ins.a, Asm.RCX);
+				var oob = a.newLabel(), done = a.newLabel();
+				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(R_REGS, p.vaLenReg * 8));
+				a.jcc(CC.AE, oob);
+				a.movRR(4, Asm.RCX, Asm.RCX);
+				a.load(8, Asm.RAX, new M(R_REGS, p.vaBaseReg * 8, Asm.RCX, 8));
+				a.jmp(done);
+				a.bind(oob);
+				movI64(Asm.RAX, Val.UNDEF());
+				a.bind(done);
+				putGpr(ins.id, Asm.RAX);
+
 			case SsaOp.STORE_UPVAL:
 				var rv = getGpr(ins.a, Asm.RDX);
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
@@ -2131,13 +2152,13 @@ class SsaX64 {
 
 		var targets:Array<Int> = [];
 		if (tpid >= 0 && tpid < Ir.protos.length) {
-			targets.push(tpid);
+			if (!Ir.protos[tpid].virtualArgs || nargs <= 8) targets.push(tpid);
 		} else if (!isFnCall && tpid == -2) {
 			var pn = Mem.getI32(cic, Val.CIC_POLY_N);
 			if (pn >= 2 && pn <= 4) {
 				for (i in 0...pn) {
 					var pid = Mem.getI32(cic, Val.CIC_POLY_PIDS + i * 4);
-					if (pid >= 0 && pid < Ir.protos.length) targets.push(pid);
+					if (pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8)) targets.push(pid);
 				}
 			}
 		}
@@ -2171,6 +2192,14 @@ class SsaX64 {
 				if (copyN < cp.localCount) {
 					movI64(Asm.RAX, Val.UNDEF());
 					for (i in copyN...cp.localCount) a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
+				}
+				if (cp.virtualArgs) {
+					for (i in 0...nargs) {
+						getGprIn(ins.args[i], Asm.RAX);
+						a.store(8, new M(Asm.RSP, extraShadow + (cp.vaBaseReg + i) * 8), Asm.RAX);
+					}
+					movI64(Asm.RAX, Val.ofInt(nargs));
+					a.store(8, new M(Asm.RSP, extraShadow + cp.vaLenReg * 8), Asm.RAX);
 				}
 				a.movRR(8, Asm.RDX, Asm.RCX); // RDX = Fn*
 				if (win) {

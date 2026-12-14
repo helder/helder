@@ -94,12 +94,30 @@ class JitX64 {
 		Vm.jitCompileFn = compileFn;
 		Vm.jitCompileOsr = compileOsr;
 		Vm.jitMaybeRecompile = maybeRecompile;
+		JitA64.recompileOneFn = maybeRecompileOne;
 	}
 
 	public static function compileFn(p:Proto):Ptr {
 		var existing = Mem.getPtr(p.meta, Val.FM_ENTRY);
 		if (!existing.isNull()) return existing;
 		if (Mem.getI32(p.meta, Val.FM_JIT_STATE) != 0) return Ptr.nil();
+		if (p.virtualArgs && SsaBuilder.enabled && SsaBuilder.canCompile(p)) {
+			Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
+			p.icChecksum = JitA64.computeIcChecksum(p);
+			var t0 = haxe.Timer.stamp();
+			var entry = SsaX64.compile(p);
+			JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
+			JitA64.compileCount++;
+			if (!entry.isNull()) {
+				p.isTier2 = true;
+				Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
+				Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64, virtualArgs)\n');
+				return entry;
+			}
+			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
+			return Ptr.nil();
+		}
 		if (!JitA64.isEligible(p)) {
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
 			return Ptr.nil();
@@ -164,11 +182,11 @@ class JitX64 {
 		maybeRecompileOne(p);
 	}
 
-	static function maybeRecompileOne(p:Proto) {
-		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || !JitA64.isEligible(p)) return;
+	public static function maybeRecompileOne(p:Proto, force:Bool = false) {
+		if (p.recompileCount >= 6 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || (!p.virtualArgs && !JitA64.isEligible(p))) return;
 		var cs = JitA64.computeIcChecksum(p);
 		var trySsa = SsaBuilder.enabled && p.deoptCount < 6 && SsaBuilder.canCompile(p);
-		if (cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
+		if (!force && cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
 		p.recompileCount++;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 		var t0 = haxe.Timer.stamp();
@@ -180,7 +198,7 @@ class JitX64 {
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64)\n');
 			}
 		}
-		if (entry.isNull()) {
+		if (entry.isNull() && !p.virtualArgs) {
 			var j = new JitX64(p, -1);
 			entry = j.compile();
 			if (!entry.isNull()) p.tier1Entry = entry;
@@ -2929,7 +2947,7 @@ class JitX64 {
 					case Val.ELEM_DBL | Val.ELEM_HOLEY_DBL | Val.ELEM_F64:
 						a.movsdRM(Asm.XMM0, new M(Asm.R8, 0, Asm.RCX, 8));
 						boxXmm0();
-					case Val.ELEM_HOLEY | Val.ELEM_HOLEY_DBL:
+					case Val.ELEM_HOLEY:
 						a.load(8, Asm.RAX, new M(Asm.R8, 0, Asm.RCX, 8));
 						movI64(Asm.R9, Val.HOLE());
 						a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R9); a.jcc(CC.E, slow);
@@ -3489,7 +3507,7 @@ class JitX64 {
 		// Monomorphic direct native JS-to-JS call fast path (including base & derived ES6 class ctors for CALL_NEW!)
 		if (targetPid >= 0 && targetPid < Ir.protos.length) {
 			var cp = Ir.protos[targetPid];
-			var okMono = JitA64.isEligible(cp) && cp.numRegs <= 64
+			var okMono = (JitA64.isEligible(cp) || (!isNew && cp.virtualArgs && nargs <= 8)) && cp.numRegs <= 64
 				&& (isNew ? true : (!cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor));
 			if (okMono) {
 				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
@@ -3550,6 +3568,14 @@ class JitX64 {
 				if (copyN < cp.localCount) {
 					movI64(Asm.RCX, Val.UNDEF());
 					for (i in copyN...cp.localCount) a.store(8, new M(Asm.RSP, regOff + i * 8), Asm.RCX);
+				}
+				if (cp.virtualArgs) {
+					for (i in 0...nargs) {
+						loadV(Asm.RCX, argBase + i);
+						a.store(8, new M(Asm.RSP, regOff + (cp.vaBaseReg + i) * 8), Asm.RCX);
+					}
+					movI64(Asm.RCX, Val.ofInt(nargs));
+					a.store(8, new M(Asm.RSP, regOff + cp.vaLenReg * 8), Asm.RCX);
 				}
 				if (isNew) {
 					a.load(8, Asm.RCX, new M(Asm.RBP, slotTmp1()));

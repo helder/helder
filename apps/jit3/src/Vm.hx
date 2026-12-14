@@ -165,10 +165,14 @@ class Vm {
 		for (i in 0...copy) Mem.setI64(regs, i * 8, Mem.getI64(args, i * 8));
 		for (i in copy...nregs) Mem.setI64(regs, i * 8, Val.UNDEF());
 		Mem.setI64(regs, p.thisReg * 8, self);
+		if (p.virtualArgs && argc <= 8) {
+			for (i in 0...argc) Mem.setI64(regs, (p.vaBaseReg + i) * 8, Mem.getI64(args, i * 8));
+			Mem.setI64(regs, p.vaLenReg * 8, Val.ofInt(argc));
+		}
 
 		// Check if JIT compiled (and re-tier when cold ICs warm up!)
 		var jitEntry = Mem.getPtr(meta, Val.FM_ENTRY);
-		if (!jitEntry.isNull()) {
+		if (!jitEntry.isNull() && (!p.virtualArgs || argc <= 8)) {
 			if (p.recompileCount < 3 && jitMaybeRecompile != null) {
 				var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
 				Mem.setI32(meta, Val.FM_HOT, hc);
@@ -183,7 +187,7 @@ class Vm {
 		}
 
 		// Hotness check for call-entry JIT compilation (compile on call #2 if function already OSR'd!)
-		if (jitEnabled && jitCompileFn != null && Mem.getI32(meta, Val.FM_JIT_STATE) == 0) {
+		if (jitEnabled && jitCompileFn != null && Mem.getI32(meta, Val.FM_JIT_STATE) == 0 && (!p.virtualArgs || argc <= 8)) {
 			var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
 			Mem.setI32(meta, Val.FM_HOT, hc);
 			var hasOsr = p.osrEntries.keys().hasNext();
