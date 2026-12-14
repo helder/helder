@@ -365,13 +365,120 @@ class SsaBuilder {
 	public static var enabled:Bool = true;
 	public static var forceAll:Bool = false;
 	public static var trace:Bool = false;
+	public static var traceDeopt:Bool = false;
+	public static var printCode:Bool = false;
+	public static var codeFilter:String = null;
+	public static var dumpSsa:Bool = false;
+	public static var ssaFilter:String = null;
+	public static var jitMap:Bool = false;
+	static var skipLogged:Map<Int, Bool> = new Map();
+	static var jitMapPath:String = null;
+
+	public static function matchFilter(p:Proto, flt:String):Bool {
+		if (flt == null || flt.length == 0) return true;
+		var tag = p.name + "#" + p.id;
+		return tag.indexOf(flt) >= 0;
+	}
+
+	static function hexI64(v:I64):String {
+		var h = "0123456789abcdef";
+		var s = new StringBuf();
+		var started = false;
+		var i = 60;
+		while (i >= 0) {
+			var nib = ((v >>> i).toInt()) & 0xF;
+			if (nib != 0 || started || i == 0) {
+				started = true;
+				s.addChar(h.charCodeAt(nib));
+			}
+			i -= 4;
+		}
+		return s.toString();
+	}
+
+	public static function recordJitMap(p:Proto, tier:String, ptr:Ptr, len:Int) {
+		if (!jitMap || ptr.isNull() || len <= 0) return;
+		if (jitMapPath == null) {
+			var pid = Std.int(haxe.Timer.stamp() * 1000) & 0xFFFF;
+			jitMapPath = "/tmp/perf-jit3-" + pid + ".map";
+			Sys.stderr().writeString('[jit-map] writing ${jitMapPath}\n');
+		}
+		var line = hexI64(ptr.toI64()) + " " + StringTools.hex(len).toLowerCase() + " js:" + p.name + "#" + p.id + "[" + tier + "]\n";
+		var f = sys.io.File.append(jitMapPath, false);
+		f.writeString(line);
+		f.close();
+	}
+
+	public static function dumpOptCode(p:Proto, tier:String, arch:String, ptr:Ptr, bytes:haxe.io.Bytes, len:Int, spills:Int, fastOff:Int, blkOffs:Array<Int>) {
+		if (!printCode || !matchFilter(p, codeFilter)) return;
+		Sys.stderr().writeString('[opt-code] proto#${p.id} ${p.name} tier=${tier} arch=${arch} addr=0x${hexI64(ptr.toI64())} bytes=${len} spills=${spills} fastOff=${fastOff}\n');
+		if (blkOffs != null) {
+			var sb = new StringBuf();
+			sb.add("[opt-blocks]");
+			for (i in 0...blkOffs.length) if (blkOffs[i] >= 0) sb.add(' B${i}:0x${StringTools.hex(blkOffs[i]).toLowerCase()}');
+			sb.add("\n");
+			Sys.stderr().writeString(sb.toString());
+		}
+		var h = "0123456789abcdef";
+		var hb = new StringBuf();
+		hb.add("[opt-hex] ");
+		for (i in 0...len) {
+			var b = bytes.get(i);
+			hb.addChar(h.charCodeAt((b >>> 4) & 0xF));
+			hb.addChar(h.charCodeAt(b & 0xF));
+		}
+		hb.add("\n");
+		Sys.stderr().writeString(hb.toString());
+	}
+
+	static function fmtLoc(fn:SsaFunc, id:Int):String {
+		if (id < 0 || id >= fn.loc.length) return "?";
+		var l = fn.loc[id];
+		var isFp = fn.insts[id].rep == SsaRep.F64;
+		return l >= 0 ? ((isFp ? "f" : "r") + l) : ("s" + (-(l + 1)));
+	}
+
+	public static function dumpFuncSsa(fn:SsaFunc) {
+		if (!dumpSsa || !matchFilter(fn.p, ssaFilter)) return;
+		var reps = ["VAL", "I32", "F64", "BOOL", "PTR"];
+		var out = new StringBuf();
+		out.add('[ssa-dump] proto#${fn.p.id} ${fn.p.name} spills=${fn.spillCount} blocks=${fn.rpo.length} insts=${fn.insts.length}\n');
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			out.add('  B${b.id}${b.isLoopHeader ? " [LOOP]" : ""} preds=[${b.preds.join(",")}] succs=[${b.succs.join(",")}]:\n');
+			for (phi in b.phis) {
+				if (phi.dead) continue;
+				var argsS = phi.args != null ? [for (x in phi.args) "v" + x].join(",") : "";
+				out.add('    v${phi.id}[${reps[phi.rep]}@${fmtLoc(fn, phi.id)}] = PHI(${argsS})\n');
+			}
+			for (ins in b.insts) {
+				if (ins.dead || ins.op == SsaOp.NOP) continue;
+				var argsS = ins.args != null ? ' args=[${[for (x in ins.args) "v" + x].join(",")}]' : "";
+				var dS = ins.deoptId >= 0 ? ' deopt=${ins.deoptId}' : "";
+				out.add('    v${ins.id}[${reps[ins.rep]}@${fmtLoc(fn, ins.id)}] = op${ins.op}(a=v${ins.a}, b=v${ins.b}, c=v${ins.c}, imm=${ins.imm}, imm2=${ins.imm2}${argsS}${dS})\n');
+			}
+			out.add('    TERM op=${b.term} cmp=${b.termCmp} a=v${b.termA} b=v${b.termB} t0=B${b.termT0} t1=B${b.termT1}\n');
+		}
+		Sys.stderr().writeString(out.toString());
+	}
+
+	static function logSkip(p:Proto, reason:String):Bool {
+		if (traceDeopt && p != null && !skipLogged.exists(p.id)) {
+			skipLogged.set(p.id, true);
+			Sys.stderr().writeString('[skip-t2] ${p.name}#${p.id} reason=${reason}\n');
+		}
+		return false;
+	}
 
 	public static function canCompile(p:Proto):Bool {
-		if (!enabled || p == null || p.isScript || p.hasCatch || p.switches.length > 0) return false;
-		if (p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
-		if (p.deoptCount >= 10) return false;
-		if (p.insLen < 4 || p.insLen > 600 || p.numRegs > 128) return false;
-		return checkSupportedOps(p);
+		if (!enabled || p == null || p.isScript) return false;
+		if (p.hasCatch) return logSkip(p, "hasCatch");
+		if (p.switches.length > 0) return logSkip(p, "switches");
+		if (p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return logSkip(p, "classOrNewTarget");
+		if (p.deoptCount >= 10) return logSkip(p, "deoptBanned(" + p.deoptCount + ")");
+		if (p.insLen < 4 || p.insLen > 600 || p.numRegs > 128) return logSkip(p, "size(ins=" + p.insLen + ",regs=" + p.numRegs + ")");
+		if (!checkSupportedOps(p)) return logSkip(p, "unsupportedOp");
+		return true;
 	}
 
 	public static function canCompileForInline(p:Proto):Bool {

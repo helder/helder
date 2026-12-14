@@ -701,6 +701,10 @@ class JitX64 {
 
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
 		if (!ptr.isNull()) {
+			SsaBuilder.dumpOptCode(p, "T1", "x64", ptr, a.b.b, a.b.len, 0, -1, null);
+			SsaBuilder.recordJitMap(p, "T1", ptr, a.b.len);
+		}
+		if (!ptr.isNull()) {
 			origP.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
 		}

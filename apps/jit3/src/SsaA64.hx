@@ -41,6 +41,7 @@ class SsaA64 {
 		var ssa = SsaBuilder.build(p);
 		if (ssa == null) return Ptr.nil();
 		SsaRegAlloc.run(ssa, CALLEE_GPRS, CALLER_GPRS, CALLEE_FPRS, CALLER_FPRS);
+		SsaBuilder.dumpFuncSsa(ssa);
 		var c = new SsaA64(ssa);
 		return c.emit();
 	}
@@ -350,12 +351,14 @@ class SsaA64 {
 			});
 		}
 
+		var blkOffs:Array<Int> = SsaBuilder.printCode ? [for (_ in 0...fn.blocks.length) -1] : null;
 		// ---- Emit RPO blocks ----
 		for (ri in 0...fn.rpo.length) {
 			var bid = fn.rpo[ri];
 			var b = fn.blocks[bid];
 			var nextBid = ri + 1 < fn.rpo.length ? fn.rpo[ri + 1] : -1;
 			a.bind(blkLabels[bid]);
+			if (blkOffs != null) blkOffs[bid] = a.b.len;
 			wbObj0 = -1; wbObj1 = -1;
 			for (ins in b.insts) {
 				emitInst(ins);
@@ -560,7 +563,10 @@ class SsaA64 {
 		if (!ptr.isNull()) {
 			p.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
-			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, fastEntry ? ptr.add(a.labelPos(fastEntryLabel)) : Ptr.nil());
+			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
+			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, fastEntry ? ptr.add(fastOff) : Ptr.nil());
+			SsaBuilder.dumpOptCode(p, "T2", "arm64", ptr, a.b.b, a.b.len, fn.spillCount, fastOff, blkOffs);
+			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
 		}
 		return ptr;
 	}

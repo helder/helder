@@ -46,6 +46,7 @@ class SsaX64 {
 		if (ssa == null) return Ptr.nil();
 		var w = isWindows();
 		SsaRegAlloc.run(ssa, CALLEE_GPRS, w ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV, CALLEE_FPRS, w ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV);
+		SsaBuilder.dumpFuncSsa(ssa);
 		var c = new SsaX64(ssa, w);
 		return c.emit();
 	}
@@ -290,12 +291,14 @@ class SsaX64 {
 			});
 		}
 
+		var blkOffs:Array<Int> = SsaBuilder.printCode ? [for (_ in 0...fn.blocks.length) -1] : null;
 		// ---- Emit RPO blocks ----
 		for (ri in 0...fn.rpo.length) {
 			var bid = fn.rpo[ri];
 			var b = fn.blocks[bid];
 			var nextBid = ri + 1 < fn.rpo.length ? fn.rpo[ri + 1] : -1;
 			a.bind(blkLabels[bid]);
+			if (blkOffs != null) blkOffs[bid] = a.b.len;
 			wbObj0 = -1; wbObj1 = -1;
 			for (ins in b.insts) {
 				emitInst(ins);
@@ -500,6 +503,8 @@ class SsaX64 {
 		if (!ptr.isNull()) {
 			p.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
+			SsaBuilder.dumpOptCode(p, "T2", "x64", ptr, a.b.b, a.b.len, fn.spillCount, -1, blkOffs);
+			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
 		}
 		return ptr;
 	}

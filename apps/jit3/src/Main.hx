@@ -27,7 +27,17 @@ class Main {
 			else if (a == "--no-ssa") SsaIr.SsaBuilder.enabled = false;
 			else if (a == "--ssa-all") SsaIr.SsaBuilder.forceAll = true;
 			else if (a == "--profile") JitA64.profile = true;
-			else if (StringTools.startsWith(a, "--")) {}
+			else if (a == "--trace-deopt") SsaIr.SsaBuilder.traceDeopt = true;
+			else if (a == "--jit-map") SsaIr.SsaBuilder.jitMap = true;
+			else if (a == "--print-opt-code") SsaIr.SsaBuilder.printCode = true;
+			else if (StringTools.startsWith(a, "--print-opt-code=")) {
+				SsaIr.SsaBuilder.printCode = true;
+				SsaIr.SsaBuilder.codeFilter = a.substr("--print-opt-code=".length);
+			} else if (a == "--dump-ssa") SsaIr.SsaBuilder.dumpSsa = true;
+			else if (StringTools.startsWith(a, "--dump-ssa=")) {
+				SsaIr.SsaBuilder.dumpSsa = true;
+				SsaIr.SsaBuilder.ssaFilter = a.substr("--dump-ssa=".length);
+			} else if (StringTools.startsWith(a, "--")) {}
 			else file = a;
 		}
 		if (file == null) {

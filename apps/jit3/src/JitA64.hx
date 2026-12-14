@@ -741,9 +741,9 @@ class JitA64 {
 		var p = Ir.protos[pid];
 		p.deoptCount++;
 		p.markDeoptPc(startPc);
-		if (SsaBuilder.trace) {
+		if (SsaBuilder.trace || SsaBuilder.traceDeopt) {
 			var dop = startPc >= 0 && startPc < p.insLen ? (Mem.getI32(p.ins, startPc * 8) & 0xFF) : -1;
-			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} op=${dop} cnt=${p.deoptCount}\n');
+			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} op=${dop} cnt=${p.deoptCount}${p.deoptCount >= 10 ? " [BANNED]" : ""}\n');
 		}
 		var rawArgs = Ptr.nil();
 		var rawArgc = 0;
@@ -804,8 +804,10 @@ class JitA64 {
 		var chain = SsaIr.SsaDeoptChain.table[chainId];
 		var rootP = Ir.protos[chain.rootProtoId];
 		rootP.deoptCount++;
-		if (SsaBuilder.trace) {
-			Sys.stderr().writeString('[ssa-deopt-inline] root=${rootP.name}#${rootP.id} frames=${chain.frames.length} cnt=${rootP.deoptCount}\n');
+		if (SsaBuilder.trace || SsaBuilder.traceDeopt) {
+			var l0 = chain.frames.length > 0 ? Ir.protos[chain.frames[0].protoId] : null;
+			var linfo = l0 != null ? ' leaf=${l0.name}#${l0.id}@${chain.frames[0].pc}' : '';
+			Sys.stderr().writeString('[ssa-deopt-inline] root=${rootP.name}#${rootP.id} frames=${chain.frames.length}${linfo} cnt=${rootP.deoptCount}${rootP.deoptCount >= 10 ? " [BANNED]" : ""}\n');
 		}
 		var prevRes:I64 = Val.UNDEF();
 		var prevRetVreg = -1;
@@ -1970,6 +1972,10 @@ class JitA64 {
 		}
 
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
+		if (!ptr.isNull()) {
+			SsaBuilder.dumpOptCode(p, "T1", "arm64", ptr, a.b.b, a.b.len, 0, -1, null);
+			SsaBuilder.recordJitMap(p, "T1", ptr, a.b.len);
+		}
 		if (!ptr.isNull()) {
 			origP.jitCodeBytes += a.b.len;
 			totalCodeBytes += a.b.len;
