@@ -1901,17 +1901,20 @@ class JitA64 {
 		clearShadow();
 		epochChecked = false;
 
-		// ---- Prologue (save fp, lr, x19, x20, x23..x26 = 64B, + exact fprPinCount FPRs aligned to 16B; x21/x22/x27/x28 pinned by outer trampoline!) ----
+		// ---- Prologue (save fp, lr, x19, x20, x23..x28 = 80B, + exact fprPinCount FPRs aligned to 16B; x21/x22 pinned by outer trampoline!) ----
 		var fprBytes = ((fprPinCount * 8) + 15) & ~15;
-		var frameSz = 64 + fprBytes;
+		var frameSz = 80 + fprBytes;
 		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
 		a.pair(false, 29, 30, Asm.SP, -frameSz, 1); // stp x29, x30, [sp, #-frameSz]!
 		a.movSp(29, Asm.SP);
 		a.pair(false, 19, 20, Asm.SP, 16, 0);
 		a.pair(false, 23, 24, Asm.SP, 32, 0);
 		a.pair(false, 25, 26, Asm.SP, 48, 0);
-		for (d in 0...fprPinCount) strD(8 + d, Asm.SP, 64 + d * 8);
+		a.pair(false, 27, 28, Asm.SP, 64, 0);
+		for (d in 0...fprPinCount) strD(8 + d, Asm.SP, 80 + d * 8);
 		if (inlineBytes + localRegsBytes > 0) subSp(inlineBytes + localRegsBytes);
+		a.movI(true, R_TINT, 0, 0xFFFF0000);
+		a.movI(true, R_TMIN, 0, 0xFFF90000);
 
 		if (localRegsBytes > 0) {
 			// Copy caller-initialized args & `this`, initialize remaining locals to UNDEF!
@@ -1988,7 +1991,8 @@ class JitA64 {
 		// ---- Epilogue ----
 		a.bind(epiLabel);
 		if (inlineBytes + localRegsBytes > 0) a.movSp(Asm.SP, 29);
-		for (d in 0...fprPinCount) ldrD(8 + d, Asm.SP, 64 + d * 8);
+		for (d in 0...fprPinCount) ldrD(8 + d, Asm.SP, 80 + d * 8);
+		a.pair(true, 27, 28, Asm.SP, 64, 0);
 		a.pair(true, 25, 26, Asm.SP, 48, 0);
 		a.pair(true, 23, 24, Asm.SP, 32, 0);
 		a.pair(true, 19, 20, Asm.SP, 16, 0);

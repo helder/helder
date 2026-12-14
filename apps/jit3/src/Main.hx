@@ -99,10 +99,13 @@ class Main {
 				compiled: compiledFns,
 				compileMs: Math.round(JitA64.compileMs * 100) / 100,
 				codeBytes: codeBytes,
-				heapMB: Math.round((Heap.currentSlabBytes.toInt() : Float) / (1024 * 1024) * 10) / 10,
-				allocMB: Math.round((Heap.totalBytes.toInt() : Float) / (1024 * 1024) * 10) / 10,
+				heapMB: Math.round(((Heap.currentSlabBytes >>> 10).toInt() : Float) / 1024.0 * 10) / 10,
+				allocMB: Math.round(((Heap.totalBytes >>> 10).toInt() : Float) / 1024.0 * 10) / 10,
 				gcCount: Heap.gcCount,
 				gcMs: Math.round(Heap.gcMs * 100) / 100,
+				markMs: Math.round(Gc.markMs * 100) / 100,
+				internMs: Math.round(Gc.internMs * 100) / 100,
+				sweepMs: Math.round(Gc.sweepMs * 100) / 100,
 				minorGC: Gc.minorTotal,
 				majorGC: Gc.majorTotal
 			}) + "\n");

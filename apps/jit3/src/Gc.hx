@@ -39,6 +39,9 @@ class Gc {
 	static var majorThreshold:I64 = (16 * 1024 * 1024 : I64);
 	public static var minorTotal:Int = 0;
 	public static var majorTotal:Int = 0;
+	public static var markMs:Float = 0.0;
+	public static var internMs:Float = 0.0;
+	public static var sweepMs:Float = 0.0;
 
 	// Any JS Val embedded directly in JIT machine code (tiny list)
 	public static var jitPinnedVals:Array<I64> = [];
@@ -295,6 +298,7 @@ class Gc {
 	static var sweepSmallSizes:Array<Int> = [];
 
 	static var lastMarkedSlab:GcSlab = null;
+	static var dirtySlabs:Array<GcSlab> = [];
 
 	static function markSlabHasMarked(p:Ptr) {
 		var rawI = p.toI64();
@@ -306,7 +310,7 @@ class Gc {
 				return;
 			}
 		}
-		var slabs = Heap.slabs;
+		var slabs = dirtySlabs;
 		var lo = 0, hi = slabs.length - 1;
 		while (lo <= hi) {
 			var mid = (lo + hi) >>> 1;
@@ -332,19 +336,82 @@ class Gc {
 				if (m == 0) {
 					Mem.setI8(hdr, 5, 1);
 					markSlabHasMarked(p);
-					pushGray(p);
+					if (Mem.getU8(hdr, 4) != Val.GC_STR) pushGray(p);
 				}
 			} else {
 				if ((m & 1) == 0) {
 					Mem.setI8(hdr, 5, m | 1);
-					pushGray(p);
+					if (Mem.getU8(hdr, 4) != Val.GC_STR) pushGray(p);
 				}
 			}
 		}
 	}
 
 	public static inline function markVal(v:I64) {
-		if (Val.isPtr(v)) markPtr(Val.asPtr(v));
+		var t = Val.tagOf(v);
+		if (t >= Val.T_CELL && t <= Val.T_STR) {
+			var p = Val.asPtr(v);
+			if (t == Val.T_STR) {
+				var hdr = p.add(-Val.GC_HDR);
+				var m = Mem.getU8(hdr, 5);
+				if (isMinor) {
+					if (m == 0) {
+						Mem.setI8(hdr, 5, 1);
+						markSlabHasMarked(p);
+					}
+				} else if ((m & 1) == 0) {
+					Mem.setI8(hdr, 5, m | 1);
+				}
+			} else {
+				markPtr(p);
+			}
+		}
+	}
+
+	static inline function markPtrMajor(p:Ptr) {
+		if (!p.isNull()) {
+			var hdr = p.add(-Val.GC_HDR);
+			var m = Mem.getU8(hdr, 5);
+			if ((m & 1) == 0) {
+				Mem.setI8(hdr, 5, m | 1);
+				if (Mem.getU8(hdr, 4) != Val.GC_STR) pushGray(p);
+			}
+		}
+	}
+
+	static inline function markValMajor(v:I64) {
+		var t = Val.tagOf(v);
+		if (t >= Val.T_CELL && t <= Val.T_STR) {
+			var p = Val.asPtr(v);
+			var hdr = p.add(-Val.GC_HDR);
+			var m = Mem.getU8(hdr, 5);
+			if ((m & 1) == 0) {
+				Mem.setI8(hdr, 5, m | 1);
+				if (t == Val.T_STR) {
+					// Leaf string: never push to markBuf
+				} else if (t == Val.T_ARR) {
+					var ak = Mem.getI32(p, Val.ARR_KIND);
+					if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull()) {
+						// Primitive-only array with no own props: mark proto inline, skip markBuf!
+						var pv = Mem.getI64(p, Val.ARR_PROTO);
+						var pt = Val.tagOf(pv);
+						if (pt >= Val.T_CELL && pt <= Val.T_STR) {
+							var pp = Val.asPtr(pv);
+							var ph = pp.add(-Val.GC_HDR);
+							var pm = Mem.getU8(ph, 5);
+							if ((pm & 1) == 0) {
+								Mem.setI8(ph, 5, pm | 1);
+								if (pt != Val.T_STR) pushGray(pp);
+							}
+						}
+					} else {
+						pushGray(p);
+					}
+				} else {
+					pushGray(p);
+				}
+			}
+		}
 	}
 
 	static inline function setBit(bm:Ptr, bitIdx:Int) {
@@ -580,7 +647,58 @@ class Gc {
 		}
 	}
 
+	static function drainMarkStackMajor() {
+		while (markTop > 0) {
+			markTop--;
+			var p = Mem.getPtr(markBuf, markTop * 8);
+			var hdr = p.add(-Val.GC_HDR);
+			var kind = Mem.getU8(hdr, 4);
+			if (kind == Val.GC_OBJ) {
+				markValMajor(Mem.getI64(p, Val.OBJ_PROTO));
+				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
+				if (sid != 0) {
+					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
+					if (!sh.isNull()) {
+						var cnt = Mem.getI32(sh, Val.SH_COUNT);
+						var inl = cnt < Val.OBJ_INLINE_N ? cnt : Val.OBJ_INLINE_N;
+						for (i in 0...inl) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
+						if (cnt > Val.OBJ_INLINE_N) {
+							var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
+							if (!ov.isNull()) {
+								var ovn = cnt - Val.OBJ_INLINE_N;
+								for (i in 0...ovn) markValMajor(Mem.getI64(ov, i * 8));
+							}
+						}
+					}
+				} else {
+					markPtrMajor(Mem.getPtr(p, Val.OBJ_SHAPE));
+					var cap = Mem.getI32(p, Val.OBJ_CAP);
+					if ((cap & 0x40000000) == 0 && cap > 0) {
+						var el = Mem.getPtr(p, Val.OBJ_OVERFLOW);
+						if (!el.isNull()) {
+							for (i in 0...cap) markValMajor(Mem.getI64(el, i * 8));
+						}
+					}
+				}
+			} else if (kind == Val.GC_ARR) {
+				markValMajor(Mem.getI64(p, Val.ARR_PROTO));
+				markPtrMajor(Mem.getPtr(p, Val.ARR_PROPS));
+				var ak = Mem.getI32(p, Val.ARR_KIND);
+				if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
+					var len = Mem.getI32(p, Val.ARR_LEN);
+					var data = Mem.getPtr(p, Val.ARR_DATA);
+					if (!data.isNull()) {
+						for (i in 0...len) markValMajor(Mem.getI64(data, i * 8));
+					}
+				}
+			} else {
+				traceObjectFields(p);
+			}
+		}
+	}
+
 	static function drainMarkStack() {
+		if (!isMinor) { drainMarkStackMajor(); return; }
 		while (markTop > 0) {
 			markTop--;
 			traceObjectFields(Mem.getPtr(markBuf, markTop * 8));
@@ -721,6 +839,7 @@ class Gc {
 			var baseI = slab.base.toI64();
 			var bm = slab.bitmap;
 			var bmValid = slab.bmValid;
+			var oldHasExt = slab.hasExt;
 			var slabLive = isPartial ? 1 : 0;
 			var slabHasExt = false;
 
@@ -749,7 +868,7 @@ class Gc {
 						if (rsz >= 16384) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(cur);
-						} else if (!minor && rsz >= 48) {
+						} else if (!minor && rsz >= 48 && sweepSpanStarts.length == 0) {
 							sweepSmallStarts.push(runStart);
 							sweepSmallSizes.push(rsz);
 						}
@@ -763,7 +882,7 @@ class Gc {
 					} else {
 						Mem.setI8(cur, 5, 2); // clear MARK/REM, keep OLD
 						liveBytes += (sz : I64);
-						if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
+						if (oldHasExt && (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT)) {
 							var es = liveExtSize(cur.add(Val.GC_HDR), kind);
 							liveExt += (es : I64);
 							if (es > 0 || (Mem.getU16(cur, 6) & 5) != 0) slabHasExt = true;
@@ -776,7 +895,7 @@ class Gc {
 							var off = (cur.toI64() - baseI).toInt();
 							clearBit(bm, off >>> 3);
 						}
-						if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
+						if (oldHasExt && (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT)) {
 							finalizeDeadObject(cur, kind);
 						}
 						reclaimed += (sz : I64);
@@ -815,7 +934,7 @@ class Gc {
 						if (rsz >= 16384) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(end);
-						} else if (!minor && rsz >= 48) {
+						} else if (!minor && rsz >= 48 && sweepSpanStarts.length == 0) {
 							sweepSmallStarts.push(runStart);
 							sweepSmallSizes.push(rsz);
 						}
@@ -849,7 +968,7 @@ class Gc {
 		Heap.gcReclaimedBytes += reclaimed;
 		Heap.bytesSinceGC = (0 : I64);
 		var minNurs = (8 * 1024 * 1024 : I64);
-		var maxNurs = (16 * 1024 * 1024 : I64);
+		var maxNurs = (32 * 1024 * 1024 : I64);
 		if (minor) {
 			oldBytes += promoted;
 			minorCount++;
@@ -863,7 +982,7 @@ class Gc {
 			Heap.externalBytes = liveExt;
 			Heap.extBytesSinceGC = (0 : I64);
 			var totalLive = liveBytes + liveExt;
-			var nextMajor = totalLive * (2 : I64);
+			var nextMajor = totalLive > (32 * 1024 * 1024 : I64) ? (totalLive * (5 : I64)) >>> 1 : totalLive * (2 : I64);
 			var minMajor = (16 * 1024 * 1024 : I64);
 			majorThreshold = nextMajor > minMajor ? nextMajor : minMajor;
 			var nurs = liveBytes >>> 1;
@@ -885,8 +1004,12 @@ class Gc {
 		var doMajor = (oldBytes >= majorThreshold) || (Heap.extBytesSinceGC >= Heap.extGcThreshold) || (minorCount >= 64) || (Heap.gcCount == 0);
 		isMinor = !doMajor;
 		lastMarkedSlab = null;
+		dirtySlabs.resize(0);
 		for (sl in Heap.slabs) {
-			if (sl.dirty) sl.hasMarked = false;
+			if (sl.dirty) {
+				sl.hasMarked = false;
+				if (isMinor) dirtySlabs.push(sl);
+			}
 		}
 		markTop = 0;
 		if (isMinor) {
@@ -897,8 +1020,14 @@ class Gc {
 		traceExactRoots();
 		scanCStack(curSp);
 		drainMarkStack();
+		var t1 = haxe.Timer.stamp();
 		Heap.sweepInternTab(isMinor);
+		var t2 = haxe.Timer.stamp();
 		sweep(isMinor);
+		var t3 = haxe.Timer.stamp();
+		markMs += (t1 - t0) * 1000.0;
+		internMs += (t2 - t1) * 1000.0;
+		sweepMs += (t3 - t2) * 1000.0;
 		// Install a fresh bump span so JIT inline allocation resumes at full speed
 		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0) {
 			Heap.installBestSpan(4096);

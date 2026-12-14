@@ -19,10 +19,9 @@ class SsaA64 {
 	static inline var R_FN   = 20;
 	static inline var R_GLOB = 21;
 	static inline var R_HELP = 22;
-	static inline var R_TINT = 27;
-	static inline var R_TMIN = 28;
 
-	static var CALLEE_GPRS = [23, 24, 25, 26];
+	static var CALLEE_GPRS      = [23, 24, 25, 26, 27, 28];
+	static var CALLEE_GPRS_LEAF = [23, 24, 25, 26, 27, 28, 21];
 	static var CALLER_GPRS = [8, 9, 10, 11, 12, 13, 14, 15];
 	static var CALLEE_FPRS = [8, 9, 10, 11, 12, 13, 14, 15];
 	static var CALLER_FPRS = [2, 3, 4, 5, 6, 7];
@@ -40,7 +39,17 @@ class SsaA64 {
 		if (!SsaBuilder.canCompile(p)) return Ptr.nil();
 		var ssa = SsaBuilder.build(p);
 		if (ssa == null) return Ptr.nil();
-		SsaRegAlloc.run(ssa, CALLEE_GPRS, CALLER_GPRS, CALLEE_FPRS, CALLER_FPRS);
+		var canUseGlobReg = true;
+		for (bid in ssa.rpo) {
+			for (ins in ssa.blocks[bid].insts) {
+				if (ins.dead) continue;
+				if (ins.op == SsaOp.LOAD_GLOB || ins.op == SsaOp.STORE_GLOB || SsaOp.isCall(ins.op)) {
+					canUseGlobReg = false; break;
+				}
+			}
+			if (!canUseGlobReg) break;
+		}
+		SsaRegAlloc.run(ssa, canUseGlobReg ? CALLEE_GPRS_LEAF : CALLEE_GPRS, CALLER_GPRS, CALLEE_FPRS, CALLER_FPRS);
 		SsaBuilder.dumpFuncSsa(ssa);
 		var c = new SsaA64(ssa);
 		return c.emit();
@@ -89,6 +98,18 @@ class SsaA64 {
 	inline function strDR(dt:Int, rn:Int, wm:Int) a.b.u32(0xFC205800 | ((wm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
 	// ARMv8.3-A Javascript Convert to Signed fixed-point, rounding toward Zero (Apple Silicon M1-M4): FJCVTZS Wd, Dn
 	inline function fjcvtzs(wd:Int, dn:Int) a.b.u32(0x1E7E0000 | ((dn & 31) << 5) | (wd & 31));
+	// Single-instruction ARM64 logical-immediate OR: ORR Xd, Xn, #0xFFFF000000000000 (N=1, immr=16, imms=15)
+	inline function boxIntTag(xd:Int, xn:Int) a.b.u32(0xB2400000 | (1 << 22) | (16 << 16) | (15 << 10) | ((xn & 31) << 5) | (xd & 31));
+	inline function cmpTint(r:Int) {
+		var sc = r == 17 ? 16 : 17;
+		a.movI(true, sc, 0, 0xFFFF0000);
+		a.cmpR(true, r, sc);
+	}
+	inline function cmpTmin(r:Int) {
+		var sc = r == 17 ? 16 : 17;
+		a.movI(true, sc, 0, 0xFFF90000);
+		a.cmpR(true, r, sc);
+	}
 
 	inline function subSp(bytes:Int) {
 		if (bytes <= 0) return;
@@ -304,11 +325,13 @@ class SsaA64 {
 		}
 
 		// ---- Prologue ----
-		// Save only x29, x30, x19, x20 (32B) + actually used callee GPR pairs (x23/24, x25/26) + used callee FPRs!
-		// VM-constant regs (x21=R_GLOB, x22=R_HELP, x27=R_TINT, x28=R_TMIN) are pinned by JitA64.entryTramp!
+		// Save only x29, x30, x19, x20 (32B) + actually used callee GPR pairs (x23/24, x25/26, x27/28, x21/22) + used callee FPRs!
+		// VM-constant regs (x21=R_GLOB, x22=R_HELP) are pinned by JitA64.entryTramp; x21 is only allocated on call-free, glob-free leaf fns.
 		var save2324 = fn.usedCalleeGprs.indexOf(23) >= 0 || fn.usedCalleeGprs.indexOf(24) >= 0;
 		var save2526 = fn.usedCalleeGprs.indexOf(25) >= 0 || fn.usedCalleeGprs.indexOf(26) >= 0;
-		var gprSaveBytes = 32 + (save2324 ? 16 : 0) + (save2526 ? 16 : 0);
+		var save2728 = fn.usedCalleeGprs.indexOf(27) >= 0 || fn.usedCalleeGprs.indexOf(28) >= 0;
+		var save2122 = fn.usedCalleeGprs.indexOf(21) >= 0;
+		var gprSaveBytes = 32 + (save2324 ? 16 : 0) + (save2526 ? 16 : 0) + (save2728 ? 16 : 0) + (save2122 ? 16 : 0);
 		var nFprSave = fn.usedCalleeFprs.length;
 		var fprBytes = ((nFprSave * 8) + 15) & ~15;
 		var frameSz = gprSaveBytes + fprBytes;
@@ -319,6 +342,8 @@ class SsaA64 {
 		var gOff = 32;
 		if (save2324) { a.pair(false, 23, 24, Asm.SP, gOff, 0); gOff += 16; }
 		if (save2526) { a.pair(false, 25, 26, Asm.SP, gOff, 0); gOff += 16; }
+		if (save2728) { a.pair(false, 27, 28, Asm.SP, gOff, 0); gOff += 16; }
+		if (save2122) { a.pair(false, 21, 22, Asm.SP, gOff, 0); gOff += 16; }
 		for (i in 0...nFprSave) strD(fn.usedCalleeFprs[i], Asm.SP, gprSaveBytes + i * 8);
 		subSp(spillBytes);
 
@@ -384,6 +409,8 @@ class SsaA64 {
 		var rOff = 32;
 		if (save2324) { a.pair(true, 23, 24, Asm.SP, rOff, 0); rOff += 16; }
 		if (save2526) { a.pair(true, 25, 26, Asm.SP, rOff, 0); rOff += 16; }
+		if (save2728) { a.pair(true, 27, 28, Asm.SP, rOff, 0); rOff += 16; }
+		if (save2122) { a.pair(true, 21, 22, Asm.SP, rOff, 0); rOff += 16; }
 		a.pair(true, 19, 20, Asm.SP, 16, 0);
 		a.pair(true, 29, 30, Asm.SP, frameSz, 2);
 		a.ret();
@@ -421,7 +448,7 @@ class SsaA64 {
 			} else if (rep == SsaRep.I32) {
 				var gr = getGpr(vid, 0);
 				a.movR(false, 0, gr);
-				a.logicR(1, true, 0, 0, R_TINT);
+				boxIntTag(0, 0);
 				str64(0, baseReg, byteOff);
 			} else if (rep == SsaRep.BOOL) {
 				var gr = getGpr(vid, 0);
@@ -625,7 +652,7 @@ class SsaA64 {
 
 			case SsaOp.UNBOX_I32:
 				var s = getGpr(ins.a, 0);
-				a.cmpR(true, s, R_TINT);
+				cmpTint(s);
 				a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
 				var d = dstGpr(ins.id, 0);
 				a.movR(false, d, s);
@@ -635,14 +662,14 @@ class SsaA64 {
 				var s = getGpr(ins.a, 0);
 				var fd = dstFpr(ins.id, 0);
 				var isInt = a.newLabel(), got = a.newLabel();
-				a.cmpR(true, s, R_TMIN);
+				cmpTmin(s);
 				a.bcond(Asm.HS, isInt);
 				a.fmovFromGpr(fd, s);
 				a.bind(got);
 				putFpr(ins.id, fd);
 				cold.push(() -> {
 					a.bind(isInt);
-					a.cmpR(true, s, R_TINT);
+					cmpTint(s);
 					a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
 					a.scvtf(false, fd, s);
 					a.bLabel(got);
@@ -652,7 +679,7 @@ class SsaA64 {
 				var s = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
 				a.movR(false, 16, s);
-				a.logicR(1, true, d, 16, R_TINT);
+				boxIntTag(d, 16);
 				putGpr(ins.id, d);
 
 			case SsaOp.BOX_F64:
@@ -758,7 +785,7 @@ class SsaA64 {
 				var s = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
 				var notInt = a.newLabel(), got = a.newLabel();
-				a.cmpR(true, s, R_TINT);
+				cmpTint(s);
 				a.bcond(Asm.LO, notInt);
 				if (d != s) a.movR(false, d, s);
 				a.bind(got);
@@ -766,7 +793,7 @@ class SsaA64 {
 				cold.push(() -> {
 					a.bind(notInt);
 					var deopt = deoptLabels[ins.deoptId];
-					a.cmpR(true, s, R_TMIN);
+					cmpTmin(s);
 					a.bcond(Asm.HS, deopt);
 					#if (helder.os == "macos")
 					a.fmovFromGpr(Asm.D0, s);
@@ -1006,7 +1033,7 @@ class SsaA64 {
 				var big = a.newLabel(), done = a.newLabel();
 				a.dp2(3, false, 16, r1, r2); // lsrv w16, r1, r2 (zero-extends to x16)
 				a.tbz(16, 31, big, true);
-				a.logicR(1, true, d, 16, R_TINT);
+				boxIntTag(d, 16);
 				a.bind(done);
 				putGpr(ins.id, d);
 				cold.push(() -> {
@@ -1107,8 +1134,9 @@ class SsaA64 {
 				var isEq = ins.imm != 0;
 				var slow = a.newLabel(), eqDone = a.newLabel();
 				// Fast identity/int/bool/spec/obj/arr/fn strict equality; cold non-deopting leaf helper for doubles/strings!
-				a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, slow);
-				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, slow);
+				a.movI(true, 17, 0, 0xFFF90000);
+				a.cmpR(true, r1, 17); a.bcond(Asm.LO, slow);
+				a.cmpR(true, r2, 17); a.bcond(Asm.LO, slow);
 				a.cmpR(true, r1, r2);
 				a.cset(false, d, isEq ? Asm.EQ : Asm.NE);
 				a.bcond(Asm.EQ, eqDone);
@@ -1168,12 +1196,12 @@ class SsaA64 {
 				getGprIn(ins.a, 0);
 				var notInt = a.newLabel(), notDbl = a.newLabel(), notSpec = a.newLabel(), notStr = a.newLabel(), ret0 = a.newLabel(), done = a.newLabel();
 				var d = dstGpr(ins.id, 0);
-				// Fast 1: INT (>= R_TINT)
-				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, notInt);
+				// Fast 1: INT (>= TAG_INT)
+				cmpTint(0); a.bcond(Asm.LO, notInt);
 				a.cmpI(false, 0, 0); a.cset(false, d, Asm.NE); a.bLabel(done);
 				a.bind(notInt);
-				// Fast 2: DOUBLE (< R_TMIN) -> truthy iff f != 0.0 && !isNaN(f)
-				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.HS, notDbl);
+				// Fast 2: DOUBLE (< TAG_MIN) -> truthy iff f != 0.0 && !isNaN(f)
+				cmpTmin(0); a.bcond(Asm.HS, notDbl);
 				a.fmovFromGpr(0, 0); a.fmovFromGpr(1, 31); a.fcmp(0, 1);
 				a.bcond(Asm.EQ, ret0);
 				a.bcond(Asm.VS, ret0);
@@ -1258,7 +1286,7 @@ class SsaA64 {
 				a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
 				a.cbz(false, 17, isHoley, true); // cbnz -> ELEM_VAL or ELEM_HOLEY
 				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
-				a.logicR(1, true, d, d, R_TINT);
+				boxIntTag(d, d);
 				a.bLabel(done);
 				a.bind(isHoley);
 				a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
@@ -1274,7 +1302,7 @@ class SsaA64 {
 				var isHoley = a.newLabel(), done = a.newLabel();
 				a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
 				a.cbz(false, 17, isHoley, true); // cbnz -> ELEM_VAL or ELEM_HOLEY
-				a.cmpR(true, rv, R_TINT);
+				cmpTint(rv);
 				a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
 				a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
 				a.bLabel(done);
@@ -1302,7 +1330,7 @@ class SsaA64 {
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
 				var fd = dstFpr(ins.id, 0);
 				a.ldstR(true, 8, false, true, 16, dp, ri, true, 6);
-				a.cmpR(true, 16, R_TMIN);
+				cmpTmin(16);
 				a.bcond(Asm.HS, deoptLabels[ins.deoptId]);
 				a.fmovFromGpr(fd, 16);
 				putFpr(ins.id, fd);
@@ -1653,8 +1681,8 @@ class SsaA64 {
 					getGprIn(ins.b, 1);
 					checkTag(0, 5); a.bcond(Asm.NE, slow); // T_ARR (-5)
 					var idxOk = a.newLabel();
-					a.cmpR(true, 1, R_TINT); a.bcond(Asm.HS, idxOk);
-					a.cmpR(true, 1, R_TMIN); a.bcond(Asm.HS, slow);
+					cmpTint(1); a.bcond(Asm.HS, idxOk);
+					cmpTmin(1); a.bcond(Asm.HS, slow);
 					a.fmovFromGpr(Asm.D0, 1);
 					#if (helder.os == "macos")
 					fjcvtzs(1, Asm.D0); a.bcond(Asm.NE, slow);
@@ -1672,7 +1700,7 @@ class SsaA64 {
 					var notInt = a.newLabel(), notVal = a.newLabel();
 					a.cbz(false, 17, notInt, true); // kind != ELEM_INT(0)
 					a.ldstR(true, 4, false, false, d, 16, 1, true, 6);
-					a.logicR(1, true, d, d, R_TINT);
+					boxIntTag(d, d);
 					a.bLabel(done);
 					a.bind(notInt);
 					a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.HI, notVal); // ELEM_DBL(1) or ELEM_VAL(2)
@@ -1702,7 +1730,7 @@ class SsaA64 {
 					getGprIn(ins.a, 0);
 					getGprIn(ins.b, 1);
 					checkTag(0, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
-					a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow); // idx must be INT
+					cmpTint(1); a.bcond(Asm.LO, slow); // idx must be INT
 					a.logicI(0, true, 16, 0, -1, 0xFFFF); // x16 = Obj*
 					a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
 					a.cbz(false, 17, slow, true); // must be dict mode (sid == 0)
@@ -1746,8 +1774,8 @@ class SsaA64 {
 					getGprIn(ins.c, 2);
 					checkTag(0, 5); a.bcond(Asm.NE, slow); // T_ARR (-5)
 					var idxOk = a.newLabel();
-					a.cmpR(true, 1, R_TINT); a.bcond(Asm.HS, idxOk);
-					a.cmpR(true, 1, R_TMIN); a.bcond(Asm.HS, slow);
+					cmpTint(1); a.bcond(Asm.HS, idxOk);
+					cmpTmin(1); a.bcond(Asm.HS, slow);
 					a.fmovFromGpr(Asm.D0, 1);
 					#if (helder.os == "macos")
 					fjcvtzs(1, Asm.D0); a.bcond(Asm.NE, slow);
@@ -1769,7 +1797,8 @@ class SsaA64 {
 					ldr64(4, 16, Val.ARR_DATA);
 					var appNotInt = a.newLabel();
 					a.cbz(false, 3, appNotInt, true);
-					a.cmpR(true, 2, R_TINT); a.bcond(Asm.LO, slow);
+					a.movI(true, 5, 0, 0xFFFF0000);
+					a.cmpR(true, 2, 5); a.bcond(Asm.LO, slow);
 					a.ldstR(false, 4, false, false, 2, 4, 1, true, 6);
 					a.addSubI(0, false, 17, 17, 1);
 					a.ldst(false, 4, false, false, 17, 16, Val.ARR_LEN);
@@ -1788,7 +1817,8 @@ class SsaA64 {
 					ldr64(4, 16, Val.ARR_DATA);
 					var notInt = a.newLabel(), notVal = a.newLabel();
 					a.cbz(false, 17, notInt, true); // kind != ELEM_INT(0)
-					a.cmpR(true, 2, R_TINT); a.bcond(Asm.LO, slow);
+					a.movI(true, 5, 0, 0xFFFF0000);
+					a.cmpR(true, 2, 5); a.bcond(Asm.LO, slow);
 					a.ldstR(false, 4, false, false, 2, 4, 1, true, 6);
 					a.bLabel(done);
 					a.bind(notInt);
@@ -1800,11 +1830,12 @@ class SsaA64 {
 					a.bind(notVal);
 					// ELEM_DBL(1): accept F64 (< R_TMIN) or INT (>= R_TINT, converted via scvtf)
 					var dblInt = a.newLabel();
-					a.cmpR(true, 2, R_TMIN); a.bcond(Asm.HS, dblInt);
+					cmpTmin(2); a.bcond(Asm.HS, dblInt);
 					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
 					a.bLabel(done);
 					a.bind(dblInt);
-					a.cmpR(true, 2, R_TINT); a.bcond(Asm.LO, slow);
+					a.movI(true, 5, 0, 0xFFFF0000);
+					a.cmpR(true, 2, 5); a.bcond(Asm.LO, slow);
 					a.scvtf(false, Asm.D0, 2);
 					strDR(Asm.D0, 4, 1);
 					a.bLabel(done);
@@ -1825,7 +1856,7 @@ class SsaA64 {
 					getGprIn(ins.b, 1);
 					getGprIn(ins.c, 2);
 					checkTag(0, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
-					a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow); // idx must be INT
+					cmpTint(1); a.bcond(Asm.LO, slow); // idx must be INT
 					a.logicI(0, true, 3, 0, -1, 0xFFFF); // x3 = Obj*
 					a.ldst(true, 4, false, false, 17, 3, Val.OBJ_SHAPE_ID);
 					a.cbz(false, 17, slow, true); // must be dict mode (sid == 0)
@@ -1864,14 +1895,14 @@ class SsaA64 {
 				a.bcond(Asm.NE, notArr);
 				a.logicI(0, true, 16, r1, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, d, 16, Val.ARR_LEN);
-				a.logicR(1, true, d, d, R_TINT);
+				boxIntTag(d, d);
 				a.bLabel(done);
 				a.bind(notArr);
 				a.cmnI(true, 16, 3); // T_STR (-3)
 				a.bcond(Asm.NE, slow);
 				a.logicI(0, true, 16, r1, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, d, 16, Val.STR_LEN);
-				a.logicR(1, true, d, d, R_TINT);
+				boxIntTag(d, d);
 				a.bind(done);
 				putGpr(ins.id, d);
 				cold.push(() -> {
@@ -1902,20 +1933,22 @@ class SsaA64 {
 				var d = dstGpr(ins.id, 0);
 				var cc = ins.imm == 1 ? Asm.EQ : Asm.NE;
 				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-				// Fast 1: both INT (>= R_TINT)
-				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, notBothInt);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, notBothInt);
+				// Fast 1: both INT (>= TAG_INT)
+				a.movI(true, 17, 0, 0xFFFF0000);
+				a.cmpR(true, 0, 17); a.bcond(Asm.LO, notBothInt);
+				a.cmpR(true, 1, 17); a.bcond(Asm.LO, notBothInt);
 				a.cmpR(false, 0, 1); a.cset(false, d, cc); a.bLabel(done);
 				a.bind(notBothInt);
-				// Fast 1b: both NUM (INT or DOUBLE: (< R_TMIN) || (>= R_TINT))
+				// Fast 1b: both NUM (INT or DOUBLE: (< TAG_MIN) || (>= TAG_INT))
 				var aIsDbl = a.newLabel(), aGotF = a.newLabel(), bIsDbl = a.newLabel(), bGotF = a.newLabel();
-				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.LO, aIsDbl);
-				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, notBothNum);
+				a.movI(true, 16, 0, 0xFFF90000);
+				a.cmpR(true, 0, 16); a.bcond(Asm.LO, aIsDbl);
+				a.cmpR(true, 0, 17); a.bcond(Asm.LO, notBothNum);
 				a.scvtf(false, 0, 0); a.bLabel(aGotF);
 				a.bind(aIsDbl); a.fmovFromGpr(0, 0);
 				a.bind(aGotF);
-				a.cmpR(true, 1, R_TMIN); a.bcond(Asm.LO, bIsDbl);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, notBothNum);
+				a.cmpR(true, 1, 16); a.bcond(Asm.LO, bIsDbl);
+				a.cmpR(true, 1, 17); a.bcond(Asm.LO, notBothNum);
 				a.scvtf(false, 1, 1); a.bLabel(bGotF);
 				a.bind(bIsDbl); a.fmovFromGpr(1, 1);
 				a.bind(bGotF);
@@ -2035,7 +2068,7 @@ class SsaA64 {
 					} else if (n == 1) {
 						var r = getGpr(ins.args[0], 4);
 						var notInt = a.newLabel(), isVal = a.newLabel(), elemDone = a.newLabel();
-						a.cmpR(true, r, R_TINT); a.bcond(Asm.LO, notInt);
+						cmpTint(r); a.bcond(Asm.LO, notInt);
 						a.movI(true, 16, 1, Val.ARR_INLINE_INT_CAP);
 						str64(16, 0, Val.ARR_LEN);
 						str64(Asm.ZR, 0, Val.ARR_KIND);
@@ -2045,7 +2078,7 @@ class SsaA64 {
 						a.movI(true, 16, 1, Val.ARR_INLINE_VAL_CAP);
 						str64(16, 0, Val.ARR_LEN);
 						str64(r, 0, Val.ARR_INLINE);
-						a.cmpR(true, r, R_TMIN); a.bcond(Asm.HS, isVal);
+						cmpTmin(r); a.bcond(Asm.HS, isVal);
 						a.movI(true, 16, Val.ELEM_DBL, 0);
 						str64(16, 0, Val.ARR_KIND);
 						a.bLabel(elemDone);
@@ -2235,7 +2268,7 @@ class SsaA64 {
 				a.ldst(true, 4, false, false, 3, 16, Val.ARR_KIND);
 				ldr64(4, 16, Val.ARR_DATA);
 				a.cbz(false, 3, notInt, true); // kind != ELEM_INT(0)
-				a.cmpR(true, valR, R_TINT);
+				cmpTint(valR);
 				a.bcond(Asm.LO, slow);
 				a.ldstR(false, 4, false, false, valR, 4, 2, true, 6);
 				a.addSubI(0, false, d, 2, 1);
@@ -2252,7 +2285,7 @@ class SsaA64 {
 				a.bind(notVal);
 				a.cmpI(false, 3, Val.ELEM_DBL);
 				a.bcond(Asm.NE, slow);
-				a.cmpR(true, valR, R_TMIN);
+				cmpTmin(valR);
 				a.bcond(Asm.HS, slow);
 				a.ldstR(false, 8, false, true, valR, 4, 2, true, 6);
 				a.addSubI(0, false, d, 2, 1);
@@ -2283,7 +2316,7 @@ class SsaA64 {
 				a.cbz(false, 3, notInt, true); // kind != ELEM_INT(0)
 				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
 				a.ldstR(true, 4, false, false, d, 4, 2, true, 6);
-				a.logicR(1, true, d, d, R_TINT);
+				boxIntTag(d, d);
 				a.bLabel(done);
 				a.bind(notInt);
 				a.cmpI(false, 3, Val.ELEM_VAL);
@@ -2846,8 +2879,9 @@ class SsaA64 {
 					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
 					var slow = a.newLabel(), fallDone = a.newLabel();
 					var isEq = b.termCmp == SsaCmp.EQ;
-					a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, slow);
-					a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, slow);
+					a.movI(true, 17, 0, 0xFFF90000);
+					a.cmpR(true, r1, 17); a.bcond(Asm.LO, slow);
+					a.cmpR(true, r2, 17); a.bcond(Asm.LO, slow);
 					a.cmpR(true, r1, r2);
 					if (isEq) {
 						a.bcond(Asm.EQ, trueTarget);

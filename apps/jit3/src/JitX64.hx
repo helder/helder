@@ -249,7 +249,7 @@ class JitX64 {
 		this.fusedCallBid = new Map();
 		this.fusedCallPic = new Map();
 		this.win = isWindows();
-		this.slotBase = this.win ? -56 : -40;
+		this.slotBase = this.win ? -64 : -48;
 		this.knownF64 = [];
 		this.fprShadowVreg = [-1, -1, -1, -1];
 		this.coldFprSnap = [-1, -1, -1, -1];
@@ -575,18 +575,20 @@ class JitX64 {
 		a.movRR(8, Asm.RBP, Asm.RSP);
 		a.push(Asm.RBX);
 		a.push(Asm.R12);
+		a.push(Asm.R13);
 		a.push(Asm.R14);
 		a.push(Asm.R15);
 		if (win) {
 			a.push(Asm.RSI);
 			a.push(Asm.RDI);
 		}
-		// Keep RSP 16-byte aligned (R13=R_TINT pinned by outer entry trampoline!):
-		// SysV: ret(8) + rbp(8) + 4 pushes(32) = 48 -> sub rsp, 64 gives 112 (16-aligned)
-		// Win64: ret(8) + rbp(8) + 6 pushes(48) = 64 -> sub rsp, 96 gives 160 (16-aligned)
+		// Keep RSP 16-byte aligned:
+		// SysV: ret(8) + rbp(8) + 5 pushes(40) = 56 -> sub rsp, 72 gives 128 (16-aligned)
+		// Win64: ret(8) + rbp(8) + 7 pushes(56) = 72 -> sub rsp, 104 gives 176 (16-aligned)
 		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
-		var subBytes = (win ? 96 : 64) + localRegsBytes;
+		var subBytes = (win ? 104 : 72) + localRegsBytes;
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
+		movI64(R_TINT, Val.TAG_INT());
 
 		// Move entry arguments into pinned registers / frame slots
 		if (win) {
@@ -673,6 +675,7 @@ class JitX64 {
 		}
 		a.pop(Asm.R15);
 		a.pop(Asm.R14);
+		a.pop(Asm.R13);
 		a.pop(Asm.R12);
 		a.pop(Asm.RBX);
 		a.pop(Asm.RBP);
