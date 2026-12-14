@@ -2981,21 +2981,37 @@ steady Ir (G, `--field-reps`): raytrace 12.79 -> 11.97, richards 70.56 ->
 69.45, deltablue 116.96 -> 117.21, nbody and matmul unchanged. Test
 `graphexitsout.js`.
 
-Found while testing it, not fixed: with A4's nested constructors and the
-old join (`--no-exits-out`), `graphexitsout.js`'s last loop (a method
-returning `new V(...)`, an exit in V's inlined code) crashed under
-RT_MINOR_KB=16, in 10 of 12 runs (A4 as pushed crashed the same way; the
-suite has no such program). It needs the nursery allocation inlined
-(`--no-inline-alloc`: no crash), Guards' trivial phis, and the exit's
-rejoin; storing undefined into the inlined frame's unstored words at the
-exit, in the compiled code, hid it, the same in the runtime's exit did not;
-RT_VERIFY makes every allocation slow and hides it. Not understood. Now a
-constructor is inlined in an inlined body only where exits do not rejoin
-(`--graph` with exits leaving, or no inlined exits). Also noted:
-compiled code sets rt_sp without raising rt_sp_hw, so the collector's
-zeroing of [rt_sp, rt_sp_hw) does not cover words a compiled frame stored
-above the last helper's frame; whether that can leave a stale root is an
-open question for the runtime's owner.
+Found while testing it, not fixed (a collector invariant; not mine to
+change): with A4's nested constructors and the old join (`--no-exits-out`),
+`graphexitsout.js`'s last loop (a method returning `new V(...)`, an exit in
+V's inlined code) crashed under RT_MINOR_KB=16; A4 as pushed crashed the
+same way (deterministic with `setarch -R`: 8 of 8 runs; the suite has no
+such program). Traced with watchpoints: compiled code allocated a V at
+nursery word 0x40003f98; a collection moved it; the next collection still
+found a root holding 0x40003f98 (by then inside an unrelated runtime
+object) and copied garbage. The root was the inlined constructor's frame
+word for `this`, which the inlined method's code stores at the
+constructor's entry (its frame's top + 8), unchanged since that store. A
+stale root, so a word the collection between neither scanned nor zeroed: the collector scans [base, rt_sp) and zeroes
+[rt_sp, rt_sp_hw) (Gc.hx: "a slot above rt_sp holds 0 or a reference
+stored since"), and rt_sp_hw is raised only by hxmc code's pushes. An
+inlined body's frame lies above its caller's frame top: compiled code
+stores its words (the callee and this at entry, homes before helpers;
+exits and generic calls at the same place write whole frames) without a
+push, so a collection from the caller's own helper (rt_sp at the caller's
+top) can leave them stale above rt_sp_hw; a later frame there (the
+body's helper, a baseline from an exit, a real call) then scans them.
+Storing undefined into the inlined frame's unstored words at the exit
+hid it here, as did several unrelated changes; A5 makes such exits leave
+instead of rejoining, and nested constructors are now inlined only where
+they do (`--graph` with exits leaving, or no inlined exits). The exposure
+is older than tonight (any inlined body that exits or calls generically,
+single level too; not seen there). Fix for the runtime's owner: raise
+rt_sp_hw to an inlined frame's top on entry, as MirBuild.push does, or
+zero above rt_sp to the shadow stack's highest word. A local prototype of
+the first (not committed: it needs Rt.hx and Lib.hx) could not be
+checked: the rebuilt binary no longer crashed with or without it. Also
+noted while there: RT_VERIFY makes every allocation slow and hides it.
 
 ### A6 (small): what an exit that leaves costs the caller's code
 
