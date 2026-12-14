@@ -829,18 +829,41 @@ class SsaA64 {
 			case SsaOp.CMP_VAL_EQ:
 				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
 				var d = dstGpr(ins.id, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				// Fast identity/int/bool/spec/obj/arr/fn strict equality; deopt if double or unequal strings!
-				a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, deopt);
-				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, deopt);
-				var eqDone = a.newLabel();
+				var isEq = ins.imm != 0;
+				var slow = a.newLabel(), eqDone = a.newLabel();
+				// Fast identity/int/bool/spec/obj/arr/fn strict equality; cold non-deopting leaf helper for doubles/strings!
+				a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, slow);
+				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, slow);
 				a.cmpR(true, r1, r2);
-				a.cset(false, d, ins.imm != 0 ? Asm.EQ : Asm.NE);
+				a.cset(false, d, isEq ? Asm.EQ : Asm.NE);
 				a.bcond(Asm.EQ, eqDone);
 				checkTag(r1, 3); a.bcond(Asm.NE, eqDone);
-				checkTag(r2, 3); a.bcond(Asm.EQ, deopt); // both strings, unequal ptrs -> deopt
+				checkTag(r2, 3); a.bcond(Asm.EQ, slow);
 				a.bind(eqDone);
 				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					// Preserve caller-saved GPRs x8..x15 and FPRs d2..d7 across pure-leaf H_STRICT_EQ
+					a.addSubI(2, true, Asm.SP, Asm.SP, 112);
+					a.pair(false, 8, 9, Asm.SP, 0, 0);
+					a.pair(false, 10, 11, Asm.SP, 16, 0);
+					a.pair(false, 12, 13, Asm.SP, 32, 0);
+					a.pair(false, 14, 15, Asm.SP, 48, 0);
+					for (fi in 0...6) strD(2 + fi, Asm.SP, 64 + fi * 8);
+					if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
+					else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
+					else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
+					callHelper(JitA64.H_STRICT_EQ);
+					for (fi in 0...6) ldrD(2 + fi, Asm.SP, 64 + fi * 8);
+					a.pair(true, 8, 9, Asm.SP, 0, 0);
+					a.pair(true, 10, 11, Asm.SP, 16, 0);
+					a.pair(true, 12, 13, Asm.SP, 32, 0);
+					a.pair(true, 14, 15, Asm.SP, 48, 0);
+					a.addSubI(0, true, Asm.SP, Asm.SP, 112);
+					if (!isEq) { a.cmpI(false, 0, 0); a.cset(false, d, Asm.EQ); }
+					else if (d != 0) a.movR(false, d, 0);
+					a.bLabel(eqDone);
+				});
 
 			case SsaOp.IS_NULLISH:
 				var r1 = getGpr(ins.a, 0);
@@ -2005,6 +2028,69 @@ class SsaA64 {
 			return;
 		}
 
+		// Megamorphic JS call site (tpid == -2, >4 targets): direct FnMeta JIT-to-JIT dispatch!
+		if (!isFnCall && tpid == -2 && nargs <= 6) {
+			var slow = a.newLabel(), done = a.newLabel();
+			getGprIn(ins.b, 1);
+			checkTag(1, 6); a.bcond(Asm.NE, slow); // T_FN (-6)
+			a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
+			a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
+			a.tbz(16, 31, slow, true); // builtin -> slow
+			ldr64(4, 1, Val.FN_META); // x4 = FnMeta*
+			a.ldst(true, 4, false, false, 16, 4, Val.FM_FLAGS);
+			a.cbz(false, 16, slow, true); // class ctor / needsNewTarget -> slow
+			ldr64(17, 4, Val.FM_ENTRY);
+			a.cbz(true, 17, slow); // not yet JIT-compiled -> slow
+			// Allocate [old_sp (16B), calleeRegs (frameBytes)] dynamically on stack
+			a.ldst(true, 4, false, false, 5, 4, Val.FM_FRAME_BYTES);
+			a.addSubI(0, true, 5, 5, 16);
+			a.movSp(6, Asm.SP);
+			a.addSubR(2, true, 7, 6, 5);
+			a.movSp(Asm.SP, 7);
+			str64(6, Asm.SP, 0);
+			a.addSubI(0, true, 0, 7, 16); // x0 = calleeRegs
+			// Fill 0..localCount-1 with UNDEF
+			a.ldst(true, 4, false, false, 7, 4, Val.FM_LOCAL_CNT);
+			var fillEnd = a.newLabel(), fillLoop = a.newLabel();
+			a.cbz(false, 7, fillEnd);
+			movI64(8, Val.UNDEF());
+			a.movI(true, 9, 0, 0);
+			a.bind(fillLoop);
+			a.ldstR(false, 8, false, true, 8, 0, 9, true, 3);
+			a.addSubI(0, false, 9, 9, 1);
+			a.cmpR(false, 9, 7);
+			a.bcond(Asm.LO, fillLoop);
+			a.bind(fillEnd);
+			if (nargs > 0) {
+				a.ldst(true, 4, false, false, 7, 4, Val.FM_ARG_COUNT);
+				for (i in 0...nargs) {
+					var skipA = a.newLabel();
+					a.cmpI(false, 7, i);
+					a.bcond(Asm.LS, skipA);
+					getGprIn(ins.args[i], 8);
+					str64(8, 0, i * 8);
+					a.bind(skipA);
+				}
+			}
+			a.ldst(true, 4, false, false, 7, 4, Val.FM_THIS_REG);
+			if (isMeth) getGprIn(ins.a, 8) else movI64(8, Val.UNDEF());
+			a.ldstR(false, 8, false, true, 8, 0, 7, true, 3);
+			a.movR(true, 2, R_GLOB);
+			a.movR(true, 3, R_HELP);
+			a.blr(17);
+			ldr64(16, Asm.SP, 0);
+			a.movSp(Asm.SP, 16);
+			checkExc();
+			a.bind(done);
+			putGpr(ins.id, 0);
+			cold.push(() -> {
+				a.bind(slow);
+				emitCallHelper(ins, helperCic, isMeth, nargs);
+				a.bLabel(done);
+			});
+			return;
+		}
+
 		emitCallHelper(ins, helperCic, isMeth, nargs);
 		putGpr(ins.id, 0);
 	}
@@ -2105,25 +2191,43 @@ class SsaA64 {
 					a.bcond(fltCond(b.termCmp), trueTarget);
 				} else {
 					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
-					var deopt = deoptLabels[b.termDeopt];
+					var slow = a.newLabel(), fallDone = a.newLabel();
 					var isEq = b.termCmp == SsaCmp.EQ;
-					a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, deopt);
-					a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, deopt);
+					a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, slow);
+					a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, slow);
 					a.cmpR(true, r1, r2);
 					if (isEq) {
 						a.bcond(Asm.EQ, trueTarget);
-						var fallNotStr = a.newLabel();
-						checkTag(r1, 3); a.bcond(Asm.NE, fallNotStr);
-						checkTag(r2, 3); a.bcond(Asm.EQ, deopt);
-						a.bind(fallNotStr);
+						checkTag(r1, 3); a.bcond(Asm.NE, fallDone);
+						checkTag(r2, 3); a.bcond(Asm.EQ, slow);
 					} else {
-						var eqFall = a.newLabel();
-						a.bcond(Asm.EQ, eqFall);
+						a.bcond(Asm.EQ, fallDone);
 						checkTag(r1, 3); a.bcond(Asm.NE, trueTarget);
-						checkTag(r2, 3); a.bcond(Asm.EQ, deopt);
+						checkTag(r2, 3); a.bcond(Asm.EQ, slow);
 						a.bLabel(trueTarget);
-						a.bind(eqFall);
 					}
+					a.bind(fallDone);
+					cold.push(() -> {
+						a.bind(slow);
+						a.addSubI(2, true, Asm.SP, Asm.SP, 112);
+						a.pair(false, 8, 9, Asm.SP, 0, 0);
+						a.pair(false, 10, 11, Asm.SP, 16, 0);
+						a.pair(false, 12, 13, Asm.SP, 32, 0);
+						a.pair(false, 14, 15, Asm.SP, 48, 0);
+						for (fi in 0...6) strD(2 + fi, Asm.SP, 64 + fi * 8);
+						if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
+						else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
+						else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
+						callHelper(JitA64.H_STRICT_EQ);
+						for (fi in 0...6) ldrD(2 + fi, Asm.SP, 64 + fi * 8);
+						a.pair(true, 8, 9, Asm.SP, 0, 0);
+						a.pair(true, 10, 11, Asm.SP, 16, 0);
+						a.pair(true, 12, 13, Asm.SP, 32, 0);
+						a.pair(true, 14, 15, Asm.SP, 48, 0);
+						a.addSubI(0, true, Asm.SP, Asm.SP, 112);
+						a.cbz(false, 0, trueTarget, isEq); // if isEq: cbnz -> trueTarget; else cbz -> trueTarget
+						a.bLabel(fallDone);
+					});
 				}
 
 				// Fallthrough to false branch t1

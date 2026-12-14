@@ -925,40 +925,28 @@ class Heap {
 		var len = hs.length;
 		if (len == 0) return emptyStr;
 		if (len == 1) return makeStrCode(StringTools.fastCodeAt(hs, 0));
-		var wide = false;
-		for (i in 0...len) if (StringTools.fastCodeAt(hs, i) > 0xFF) { wide = true; break; }
-		if (!wide) {
+		if (hxmc.rt.Str.isOne(hs)) {
 			var s = allocStr(len);
-			var dst = s.add(Val.STR_DATA);
-			for (i in 0...len) Mem.setI8(dst, i, StringTools.fastCodeAt(hs, i));
+			LibC.memcpy(s.add(Val.STR_DATA), hxmc.rt.Str.unitsAddr(hs), (len : I64));
 			return s;
 		}
 		var s = allocStrU16(len);
-		var dst = s.add(Val.STR_DATA);
-		for (i in 0...len) Mem.setI16(dst, i * 2, StringTools.fastCodeAt(hs, i));
+		LibC.memcpy(s.add(Val.STR_DATA), hxmc.rt.Str.unitsAddr(hs), (len * 2 : I64));
 		return s;
 	}
 
-	// Convert off-heap Str* (Latin-1 or UTF-16) -> Haxe String
+	// Convert off-heap Str* (Latin-1 or UTF-16) -> Haxe String via direct memcpy
 	public static function toHx(s:Ptr):String {
 		var len = strLen(s);
 		if (len == 0) return "";
-		var src = s.add(Val.STR_DATA);
 		if (!strIsU16(s)) {
-			var ascii = true;
-			for (i in 0...len) if (Mem.getU8(src, i) >= 0x80) { ascii = false; break; }
-			if (ascii) {
-				var b = haxe.io.Bytes.alloc(len);
-				for (i in 0...len) b.set(i, Mem.getU8(src, i));
-				return b.toString();
-			}
-			var sb = new StringBuf();
-			for (i in 0...len) sb.addChar(Mem.getU8(src, i));
-			return sb.toString();
+			var hs = hxmc.rt.Str.make1(len);
+			LibC.memcpy(hxmc.rt.Str.unitsAddr(hs), s.add(Val.STR_DATA), (len : I64));
+			return hs;
 		}
-		var sb = new StringBuf();
-		for (i in 0...len) sb.addChar(Mem.getU16(src, i * 2));
-		return sb.toString();
+		var hs = hxmc.rt.Str.make2(len);
+		LibC.memcpy(hxmc.rt.Str.unitsAddr(hs), s.add(Val.STR_DATA), (len * 2 : I64));
+		return hs;
 	}
 
 	public static function concatStr(a:Ptr, b:Ptr):Ptr {

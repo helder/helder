@@ -153,10 +153,6 @@ class IrOp {
 	public static inline var SET_HOME_OBJ   = 131; // fn(b).homeObj = a
 	public static inline var HOME_OBJECT    = 132; // a = current fn.homeObj
 	public static inline var GET_SUPER_VAL  = 133; // a = getKey(b=proto, c=key, recv=a)
-	// JIT-only speculative guards & virtual ctor alloc (emitted by IrOpt.optimizeIr)
-	public static inline var GUARD_FN_PID   = 134; // if (!isFn(r[a]) || protoId != b) goto c
-	public static inline var GUARD_EPOCH    = 135; // if (*protoEpochPtr != consts[b].asInt) goto c
-	public static inline var NEW_OBJ_CTOR   = 136; // r[a] = newObj(r[b].ctorProto), else goto c
 	public static inline var WITH_GET_VAR   = 137; // if (has(r[a], r[b])) { r[a] = get(r[a], r[b]); goto c; }
 	public static inline var WITH_PUT_VAR   = 138; // if (has(r[a], r[b])) { set(r[a], r[b], r[a-1]); goto c; }
 	public static inline var WITH_DEL_VAR   = 139; // if (has(r[a], r[b])) { r[a] = del(r[a], r[b]); goto c; }
@@ -164,7 +160,7 @@ class IrOp {
 	public static inline var EVAL_CALL      = 141; // r[a] = eval_or_call(r[a], args=r[a+1..a+b])
 
 	public static inline function isJumpOp(op:Int):Bool {
-		return (op >= JMP && op <= NGTE_K_JMP) || (op >= GUARD_FN_PID && op <= WITH_GET_REF);
+		return (op >= JMP && op <= NGTE_K_JMP) || (op >= WITH_GET_VAR && op <= WITH_GET_REF);
 	}
 }
 
@@ -233,8 +229,8 @@ class Proto {
 	public var jitCodeBytes:Int = 0;
 	public var recompileCount:Int = 0;
 	public var icChecksum:Int = 0;
-	public var optProto:Proto = null;
 	public var sawDbl:Array<Bool> = null;
+	public var deoptedPcs:Array<Int> = null;
 	public var deoptCount:Int = 0;
 	public var tier1Entry:Ptr = Ptr.nil();
 	public var isTier2:Bool = false;
@@ -253,6 +249,19 @@ class Proto {
 		return sawDbl != null && pc >= 0 && pc < sawDbl.length && sawDbl[pc];
 	}
 
+	public inline function markDeoptPc(pc:Int) {
+		if (deoptedPcs == null) {
+			deoptedPcs = new Array<Int>();
+			deoptedPcs.resize(insLen);
+			for (i in 0...insLen) deoptedPcs[i] = 0;
+		}
+		if (pc >= 0 && pc < deoptedPcs.length) deoptedPcs[pc]++;
+	}
+
+	public inline function hasDeoptedPc(pc:Int):Bool {
+		return deoptedPcs != null && pc >= 0 && pc < deoptedPcs.length && deoptedPcs[pc] >= 2;
+	}
+
 	public function new(id:Int, name:String) {
 		this.id = id;
 		this.name = name;
@@ -262,7 +271,6 @@ class Proto {
 @:hxmc.unsafe(gc)
 class Ir {
 	public static var protos:Array<Proto> = [];
-	public static var optProtos:Array<Proto> = [];
 	public static var globalNames:Array<String> = [];
 	public static var globalNameMap:Map<String, Int> = new Map();
 	public static var globalStrs:Array<Ptr> = [];

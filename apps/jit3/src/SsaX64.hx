@@ -774,19 +774,48 @@ class SsaX64 {
 
 			case SsaOp.CMP_VAL_EQ:
 				var r1 = getGpr(ins.a, Asm.RAX), r2 = getGpr(ins.b, Asm.RCX);
-				var deopt = deoptLabels[ins.deoptId];
+				var isEq = ins.imm != 0;
+				var slow = a.newLabel(), eqDone = a.newLabel();
 				movI64(Asm.R11, Val.TAG_MIN());
-				a.aluRR(Asm.CMP, 8, r1, Asm.R11); a.jcc(CC.B, deopt);
-				a.aluRR(Asm.CMP, 8, r2, Asm.R11); a.jcc(CC.B, deopt);
-				var eqDone = a.newLabel();
-				a.movRI(4, Asm.RDX, ins.imm != 0 ? 1 : 0);
+				a.aluRR(Asm.CMP, 8, r1, Asm.R11); a.jcc(CC.B, slow);
+				a.aluRR(Asm.CMP, 8, r2, Asm.R11); a.jcc(CC.B, slow);
+				a.movRI(4, Asm.RDX, isEq ? 1 : 0);
 				a.aluRR(Asm.CMP, 8, r1, r2);
 				a.jcc(CC.E, eqDone);
-				a.movRI(4, Asm.RDX, ins.imm != 0 ? 0 : 1);
+				a.movRI(4, Asm.RDX, isEq ? 0 : 1);
 				checkTag(r1, 3); a.jcc(CC.NE, eqDone);
-				checkTag(r2, 3); a.jcc(CC.E, deopt);
+				checkTag(r2, 3); a.jcc(CC.E, slow);
 				a.bind(eqDone);
 				putGpr(ins.id, Asm.RDX);
+				cold.push(() -> {
+					a.bind(slow);
+					// Preserve caller-saved GPRs & XMMs across pure-leaf H_STRICT_EQ
+					var cg = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
+					var cf = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;
+					var saveBytes = (((cg.length + cf.length) * 8 + (win ? 32 : 0)) + 15) & ~15;
+					var baseOff = win ? 32 : 0;
+					a.aluRI(Asm.SUB, 8, Asm.RSP, saveBytes);
+					for (i in 0...cg.length) a.store(8, new M(Asm.RSP, baseOff + i * 8), cg[i]);
+					for (i in 0...cf.length) a.movsdMR(new M(Asm.RSP, baseOff + (cg.length + i) * 8), cf[i]);
+					// Move r1, r2 into argReg(0), argReg(1) safely via RAX/RCX
+					if (r1 == Asm.RCX && r2 == Asm.RAX) { a.movRR(8, Asm.R11, Asm.RAX); a.movRR(8, Asm.RAX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.R11); }
+					else if (r2 == Asm.RAX) { a.movRR(8, Asm.RCX, Asm.RAX); if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); }
+					else { if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); if (r2 != Asm.RCX) a.movRR(8, Asm.RCX, r2); }
+					if (win) { a.movRR(8, Asm.RDX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.RAX); }
+					else { a.movRR(8, Asm.RDI, Asm.RAX); a.movRR(8, Asm.RSI, Asm.RCX); }
+					callHelper(JitA64.H_STRICT_EQ);
+					for (i in 0...cf.length) a.movsdRM(cf[i], new M(Asm.RSP, baseOff + (cg.length + i) * 8));
+					for (i in 0...cg.length) a.load(8, cg[i], new M(Asm.RSP, baseOff + i * 8));
+					a.aluRI(Asm.ADD, 8, Asm.RSP, saveBytes);
+					if (isEq) {
+						a.movRR(4, Asm.RDX, Asm.RAX);
+					} else {
+						a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
+						a.testRR(4, Asm.RAX, Asm.RAX);
+						a.cmovRR(CC.E, 4, Asm.RDX, Asm.R11);
+					}
+					a.jmp(eqDone);
+				});
 
 			case SsaOp.IS_NULLISH:
 				var r1 = getGpr(ins.a, Asm.RAX);
@@ -2033,6 +2062,79 @@ class SsaX64 {
 			return;
 		}
 
+		// Megamorphic JS call site (tpid == -2, >4 targets): direct FnMeta JIT-to-JIT dispatch!
+		if (!isFnCall && tpid == -2 && nargs <= 6) {
+			var slow = a.newLabel(), done = a.newLabel();
+			getGprIn(ins.b, Asm.RAX);
+			checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN (-6)
+			untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
+			a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+			a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, slow); // builtin -> slow
+			a.load(8, Asm.R8, new M(Asm.RCX, Val.FN_META)); // R8 = FnMeta*
+			a.load(4, Asm.RDX, new M(Asm.R8, Val.FM_FLAGS));
+			a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, slow); // class ctor / needsNewTarget -> slow
+			a.load(8, Asm.R10, new M(Asm.R8, Val.FM_ENTRY));
+			a.testRR(8, Asm.R10, Asm.R10); a.jcc(CC.E, slow); // not yet JIT-compiled -> slow
+
+			// Allocate [shadow (win?32:0) | old_rsp (8B) | Fn* (8B) | calleeRegs (FM_FRAME_BYTES)] on stack
+			a.movRR(8, Asm.R11, Asm.RSP);
+			a.load(4, Asm.RDX, new M(Asm.R8, Val.FM_FRAME_BYTES)); // 16-aligned
+			a.aluRI(Asm.ADD, 8, Asm.RDX, 16 + extraShadow);
+			a.aluRR(Asm.SUB, 8, Asm.RSP, Asm.RDX);
+			a.store(8, new M(Asm.RSP, extraShadow), Asm.R11); // saved old RSP
+			a.store(8, new M(Asm.RSP, extraShadow + 8), Asm.RCX); // saved Fn*
+			a.lea(8, Asm.R9, new M(Asm.RSP, extraShadow + 16)); // R9 = calleeRegs
+			// Fill 0..localCount-1 with UNDEF
+			a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_LOCAL_CNT));
+			var fillEnd = a.newLabel(), fillLoop = a.newLabel();
+			a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, fillEnd);
+			movI64(Asm.RAX, Val.UNDEF());
+			a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
+			a.bind(fillLoop);
+			a.store(8, new M(Asm.R9, 0, Asm.RDX, 8), Asm.RAX);
+			a.aluRI(Asm.ADD, 4, Asm.RDX, 1);
+			a.aluRR(Asm.CMP, 4, Asm.RDX, Asm.RCX);
+			a.jcc(CC.B, fillLoop);
+			a.bind(fillEnd);
+			if (nargs > 0) {
+				a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_ARG_COUNT));
+				for (i in 0...nargs) {
+					var skipA = a.newLabel();
+					a.aluRI(Asm.CMP, 4, Asm.RCX, i);
+					a.jcc(CC.BE, skipA);
+					getGprIn(ins.args[i], Asm.RAX);
+					a.store(8, new M(Asm.R9, i * 8), Asm.RAX);
+					a.bind(skipA);
+				}
+			}
+			a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_THIS_REG));
+			if (isMeth) getGprIn(ins.a, Asm.RAX) else movI64(Asm.RAX, Val.UNDEF());
+			a.store(8, new M(Asm.R9, 0, Asm.RCX, 8), Asm.RAX);
+			// Call R10(calleeRegs, Fn*, globals, helpers)
+			a.load(8, Asm.RDX, new M(Asm.RSP, extraShadow + 8)); // Fn*
+			if (win) {
+				a.movRR(8, Asm.RCX, Asm.R9);
+				a.load(8, Asm.R8, new M(Asm.RBP, slotGlob()));
+				a.load(8, Asm.R9, new M(Asm.RBP, slotHelp()));
+			} else {
+				a.movRR(8, Asm.RDI, Asm.R9);
+				a.movRR(8, Asm.RSI, Asm.RDX);
+				a.load(8, Asm.RDX, new M(Asm.RBP, slotGlob()));
+				a.load(8, Asm.RCX, new M(Asm.RBP, slotHelp()));
+			}
+			a.callR(Asm.R10);
+			a.load(8, Asm.RSP, new M(Asm.RSP, extraShadow)); // restore old RSP
+			checkExc();
+			a.bind(done);
+			putGpr(ins.id, Asm.RAX);
+			cold.push(() -> {
+				a.bind(slow);
+				emitCallHelper(ins, helperCic, isMeth, nargs);
+				a.jmp(done);
+			});
+			return;
+		}
+
 		emitCallHelper(ins, helperCic, isMeth, nargs);
 		putGpr(ins.id, Asm.RAX);
 	}
@@ -2149,26 +2251,45 @@ class SsaX64 {
 					a.bind(fallL);
 				} else {
 					var r1 = getGpr(b.termA, Asm.RAX), r2 = getGpr(b.termB, Asm.RCX);
-					var deopt = deoptLabels[b.termDeopt];
+					var slow = a.newLabel(), fallDone = a.newLabel();
 					var isEq = b.termCmp == SsaCmp.EQ;
 					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, r1, Asm.R11); a.jcc(CC.B, deopt);
-					a.aluRR(Asm.CMP, 8, r2, Asm.R11); a.jcc(CC.B, deopt);
+					a.aluRR(Asm.CMP, 8, r1, Asm.R11); a.jcc(CC.B, slow);
+					a.aluRR(Asm.CMP, 8, r2, Asm.R11); a.jcc(CC.B, slow);
 					a.aluRR(Asm.CMP, 8, r1, r2);
 					if (isEq) {
 						a.jcc(CC.E, trueTarget);
-						var fallNotStr = a.newLabel();
-						checkTag(r1, 3); a.jcc(CC.NE, fallNotStr);
-						checkTag(r2, 3); a.jcc(CC.E, deopt);
-						a.bind(fallNotStr);
+						checkTag(r1, 3); a.jcc(CC.NE, fallDone);
+						checkTag(r2, 3); a.jcc(CC.E, slow);
 					} else {
-						var eqFall = a.newLabel();
-						a.jcc(CC.E, eqFall);
+						a.jcc(CC.E, fallDone);
 						checkTag(r1, 3); a.jcc(CC.NE, trueTarget);
-						checkTag(r2, 3); a.jcc(CC.E, deopt);
+						checkTag(r2, 3); a.jcc(CC.E, slow);
 						a.jmp(trueTarget);
-						a.bind(eqFall);
 					}
+					a.bind(fallDone);
+					cold.push(() -> {
+						a.bind(slow);
+						var cg = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
+						var cf = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;
+						var saveBytes = (((cg.length + cf.length) * 8 + (win ? 32 : 0)) + 15) & ~15;
+						var baseOff = win ? 32 : 0;
+						a.aluRI(Asm.SUB, 8, Asm.RSP, saveBytes);
+						for (i in 0...cg.length) a.store(8, new M(Asm.RSP, baseOff + i * 8), cg[i]);
+						for (i in 0...cf.length) a.movsdMR(new M(Asm.RSP, baseOff + (cg.length + i) * 8), cf[i]);
+						if (r1 == Asm.RCX && r2 == Asm.RAX) { a.movRR(8, Asm.R11, Asm.RAX); a.movRR(8, Asm.RAX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.R11); }
+						else if (r2 == Asm.RAX) { a.movRR(8, Asm.RCX, Asm.RAX); if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); }
+						else { if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); if (r2 != Asm.RCX) a.movRR(8, Asm.RCX, r2); }
+						if (win) { a.movRR(8, Asm.RDX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.RAX); }
+						else { a.movRR(8, Asm.RDI, Asm.RAX); a.movRR(8, Asm.RSI, Asm.RCX); }
+						callHelper(JitA64.H_STRICT_EQ);
+						for (i in 0...cf.length) a.movsdRM(cf[i], new M(Asm.RSP, baseOff + (cg.length + i) * 8));
+						for (i in 0...cg.length) a.load(8, cg[i], new M(Asm.RSP, baseOff + i * 8));
+						a.aluRI(Asm.ADD, 8, Asm.RSP, saveBytes);
+						a.testRR(4, Asm.RAX, Asm.RAX);
+						a.jcc(isEq ? CC.NE : CC.E, trueTarget);
+						a.jmp(fallDone);
+					});
 				}
 
 				emitPhiCopies(b.id, t1);

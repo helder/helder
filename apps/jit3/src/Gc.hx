@@ -287,7 +287,6 @@ class Gc {
 			}
 		}
 		for (p in Ir.protos) traceProto(p);
-		for (p in Ir.optProtos) traceProto(p);
 
 		// 4. JIT-embedded pinned Vals
 		for (v in jitPinnedVals) markVal(v);

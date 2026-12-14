@@ -14,6 +14,54 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
+// Pure-leaf C-ABI callbacks (@:hxmc.unsafe without gc): zero rt_blocking_enter/leave overhead!
+@:hxmc.unsafe
+class JitLeaf {
+	@:hxmc.callback @:hxmc.unsafe
+	public static function hTruthy(v:I64):Int {
+		if (Val.isInt(v)) return Val.asInt(v) != 0 ? 1 : 0;
+		if (Val.isDbl(v)) { var f = Val.asDbl(v); return (f != 0.0 && f == f) ? 1 : 0; }
+		if (v == Val.FALSE() || v == Val.NULL() || v == Val.UNDEF()) return 0;
+		if (v == Val.TRUE()) return 1;
+		if (Val.isStr(v)) return Mem.getI32(Val.asPtr(v), Val.STR_LEN) > 0 ? 1 : 0;
+		return 1;
+	}
+
+	@:hxmc.callback @:hxmc.unsafe
+	public static function hStrictEq(a:I64, b:I64):Int {
+		if (a == b) {
+			if (Val.isDbl(a)) { var f = Val.asDbl(a); return f == f ? 1 : 0; }
+			return 1;
+		}
+		if (Val.isNum(a) && Val.isNum(b)) return Val.toNumFast(a) == Val.toNumFast(b) ? 1 : 0;
+		if (Val.isStr(a) && Val.isStr(b)) {
+			var sa = Val.asPtr(a), sb = Val.asPtr(b);
+			var la = Mem.getI32(sa, Val.STR_LEN);
+			if (la != Mem.getI32(sb, Val.STR_LEN)) return 0;
+			var u16a = (Mem.getI32(sa, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
+			var u16b = (Mem.getI32(sb, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
+			var da = sa.add(Val.STR_DATA), db = sb.add(Val.STR_DATA);
+			if (!u16a && !u16b) {
+				for (i in 0...la) if (Mem.getU8(da, i) != Mem.getU8(db, i)) return 0;
+				return 1;
+			}
+			for (i in 0...la) {
+				var ca = u16a ? Mem.getU16(da, i * 2) : Mem.getU8(da, i);
+				var cb = u16b ? Mem.getU16(db, i * 2) : Mem.getU8(db, i);
+				if (ca != cb) return 0;
+			}
+			return 1;
+		}
+		return 0;
+	}
+
+	@:hxmc.callback @:hxmc.unsafe
+	public static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
+
+	@:hxmc.callback @:hxmc.unsafe
+	public static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
+}
+
 // Direct ARM64 JIT compiler using hxmc.a64.Asm + JitMem (MAP_JIT).
 // - Zero MIR/Regalloc compile overhead (< 0.2ms/fn)
 // - 4 hot locals pinned in callee-saved registers x23..x26
@@ -157,8 +205,8 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_POW * 8, Callback.addr(hPow));
 		Mem.setPtr(helpersTable, H_TO_INT32 * 8, Callback.addr(hToInt32));
 		Mem.setPtr(helpersTable, H_TO_NUM * 8, Callback.addr(hToNum));
-		Mem.setPtr(helpersTable, H_TRUTHY * 8, Callback.addr(hTruthy));
-		Mem.setPtr(helpersTable, H_STRICT_EQ * 8, Callback.addr(hStrictEq));
+		Mem.setPtr(helpersTable, H_TRUTHY * 8, Callback.addr(JitLeaf.hTruthy));
+		Mem.setPtr(helpersTable, H_STRICT_EQ * 8, Callback.addr(JitLeaf.hStrictEq));
 		Mem.setPtr(helpersTable, H_LOOSE_EQ * 8, Callback.addr(hLooseEq));
 		Mem.setPtr(helpersTable, H_REL_CMP * 8, Callback.addr(hRelCmp));
 		Mem.setPtr(helpersTable, H_GET_PROP * 8, Callback.addr(hGetProp));
@@ -204,8 +252,8 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_CHECK_CTOR * 8, Callback.addr(hCheckCtor));
 		Mem.setPtr(helpersTable, H_THROW_CTOR_RET * 8, Callback.addr(hThrowCtorRet));
 		Mem.setPtr(helpersTable, H_GET_SUPER_VAL * 8, Callback.addr(hGetSuperVal));
-		Mem.setPtr(helpersTable, H_MATH_SIN * 8, Callback.addr(hMathSin));
-		Mem.setPtr(helpersTable, H_MATH_COS * 8, Callback.addr(hMathCos));
+		Mem.setPtr(helpersTable, H_MATH_SIN * 8, Callback.addr(JitLeaf.hMathSin));
+		Mem.setPtr(helpersTable, H_MATH_COS * 8, Callback.addr(JitLeaf.hMathCos));
 		Mem.setPtr(helpersTable, H_REGEXP * 8, Callback.addr(hRegExp));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
@@ -233,38 +281,39 @@ class JitA64 {
 	}
 
 	public static function computeIcChecksum(p:Proto):Int {
-		var src = p.optProto != null ? p.optProto : p;
 		var s = 0;
 		for (i in 0...p.propIcLen) {
-			s = s * 31 + Mem.getI32(src.propIcs, i * Val.PIC_SIZE + Val.PIC_COUNT);
-			s = s * 31 + Mem.getI32(src.propIcs, i * Val.PIC_SIZE + Val.PIC_EPOCH);
+			s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_COUNT);
+			s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_EPOCH);
 		}
-		for (i in 0...p.elemIcLen) s = s * 31 + Mem.getI32(src.elemIcs, i * Val.EIC_SIZE + Val.EIC_KINDS);
+		for (i in 0...p.elemIcLen) s = s * 31 + Mem.getI32(p.elemIcs, i * Val.EIC_SIZE + Val.EIC_KINDS);
 		for (i in 0...p.callIcLen) {
-			s = s * 31 + Mem.getI32(src.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
-			s = s * 31 + Mem.getI32(src.callIcs, i * Val.CIC_SIZE + Val.CIC_POLY_N);
+			s = s * 31 + Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
+			s = s * 31 + Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_POLY_N);
 		}
 		return s;
 	}
 
-	public static function syncOptProtoIcs(p:Proto) {
-		var op = p.optProto;
-		if (op == null) return;
-		for (i in 0...(p.propIcLen * (Val.PIC_SIZE >> 3))) Mem.setI64(p.propIcs, i * 8, Mem.getI64(op.propIcs, i * 8));
-		for (i in 0...(p.callIcLen * (Val.CIC_SIZE >> 3))) Mem.setI64(p.callIcs, i * 8, Mem.getI64(op.callIcs, i * 8));
-		for (i in 0...(p.elemIcLen * (Val.EIC_SIZE >> 3))) Mem.setI64(p.elemIcs, i * 8, Mem.getI64(op.elemIcs, i * 8));
-	}
-
 	public static function maybeRecompile(p:Proto) {
-		// Also refresh direct JIT-to-JIT callees whose ICs warmed up since tier-1 compile!
+		// Also refresh direct & polymorphic JIT-to-JIT callees whose ICs warmed up since tier-1 compile!
 		if (!p.callIcs.isNull()) {
-			for (i in 0...p.callIcLen) {
-				var cpid = Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
+			inline function tryCallee(cpid:Int) {
 				if (cpid >= 0 && cpid < Ir.protos.length && cpid != p.id) {
 					var cp = Ir.protos[cpid];
 					if (cp.recompileCount < 3 && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 1 && (computeIcChecksum(cp) != cp.icChecksum || (!cp.isTier2 && SsaBuilder.enabled))) {
 						maybeRecompileOne(cp);
 					}
+				}
+			}
+			for (i in 0...p.callIcLen) {
+				var cic = p.callIcs.add(i * Val.CIC_SIZE);
+				var cpid = Mem.getI32(cic, Val.CIC_PID);
+				if (cpid >= 0) {
+					tryCallee(cpid);
+				} else if (cpid == -2) {
+					var pn = Mem.getI32(cic, Val.CIC_POLY_N);
+					if (pn > 4) pn = 4;
+					for (k in 0...pn) tryCallee(Mem.getI32(cic, Val.CIC_POLY_PIDS + k * 4));
 				}
 			}
 		}
@@ -276,7 +325,6 @@ class JitA64 {
 		var cs = computeIcChecksum(p);
 		var trySsa = SsaBuilder.enabled && !p.isTier2 && p.deoptCount < 3 && SsaBuilder.canCompile(p);
 		if (cs == p.icChecksum && !trySsa) return;
-		syncOptProtoIcs(p);
 		p.recompileCount++;
 		p.icChecksum = cs;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
@@ -290,8 +338,7 @@ class JitA64 {
 			}
 		}
 		if (ptr.isNull()) {
-			var optP = IrOpt.optimizeIr(p, true);
-			var c = new JitA64(optP, -1, p);
+			var c = new JitA64(p, -1);
 			ptr = c.build();
 			if (!ptr.isNull()) p.tier1Entry = ptr;
 		}
@@ -539,6 +586,7 @@ class JitA64 {
 	@:hxmc.callback static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
 		p.deoptCount++;
+		p.markDeoptPc(startPc);
 		if (SsaBuilder.trace) {
 			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} cnt=${p.deoptCount}\n');
 		}
@@ -585,6 +633,7 @@ class JitA64 {
 		for (i in 0...chain.frames.length) {
 			var fd = chain.frames[i];
 			var cp = Ir.protos[fd.protoId];
+			if (i == 0) cp.markDeoptPc(fd.pc);
 			var fRegs = LibC.malloc((cp.numRegs * 8 : I64));
 			for (k in 0...cp.numRegs) Mem.setI64(fRegs, k * 8, Val.UNDEF());
 			for (j in 0...fd.vregs.length) {
@@ -645,8 +694,7 @@ class JitA64 {
 		p.icChecksum = computeIcChecksum(p);
 		var t0 = haxe.Timer.stamp();
 		if (trace) Sys.stderr().writeString('[jit] compileFn ${p.name} (id=${p.id} ins=${p.insLen} regs=${p.numRegs})\n');
-		var optP = IrOpt.optimizeIr(p, true);
-		var c = new JitA64(optP, -1, p);
+		var c = new JitA64(p, -1);
 		var ptr = c.build();
 		compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		if (!ptr.isNull()) {
@@ -2379,13 +2427,35 @@ class JitA64 {
 				setKnownInt(ra, false);
 			case IrOp.EQ | IrOp.NEQ:
 				var isEq = op == IrOp.EQ;
+				var notBothInt = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel();
 				var slow = a.newLabel(), done = a.newLabel();
 				loadV(0, rb); loadV(1, c);
-				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, slow);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
-				a.cmpR(false, 0, 1);
 				movI64(2, Val.TRUE()); movI64(3, Val.FALSE());
+				// Fast 1: both INT
+				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, notBothInt);
+				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, notBothInt);
+				a.cmpR(false, 0, 1);
 				a.csel(true, 0, 2, 3, isEq ? Asm.EQ : Asm.NE);
+				a.bLabel(done);
+				a.bind(notBothInt);
+				// Fast 2: both in Object family (FN/ARR/OBJ: signed top16 + 6 <= 2 unsigned)
+				a.asrI(true, 16, 0, 48); a.addSubI(0, true, 16, 16, 6);
+				a.cmpI(true, 16, 2); a.bcond(Asm.HI, notBothObj);
+				a.asrI(true, 17, 1, 48); a.addSubI(0, true, 17, 17, 6);
+				a.cmpI(true, 17, 2); a.bcond(Asm.HI, notBothObj);
+				a.cmpR(true, 0, 1);
+				a.csel(true, 0, 2, 3, isEq ? Asm.EQ : Asm.NE);
+				a.bLabel(done);
+				a.bind(notBothObj);
+				// Fast 3: either is null/undefined ((v - UNDEF) <= 1 unsigned)
+				movI64(16, Val.UNDEF());
+				a.addSubR(2, true, 17, 0, 16); a.cmpI(true, 17, 1); a.bcond(Asm.HI, notANull);
+				a.addSubR(2, true, 17, 1, 16); a.cmpI(true, 17, 1);
+				a.csel(true, 0, 2, 3, isEq ? Asm.LS : Asm.HI);
+				a.bLabel(done);
+				a.bind(notANull);
+				a.addSubR(2, true, 17, 1, 16); a.cmpI(true, 17, 1); a.bcond(Asm.HI, slow);
+				a.movR(true, 0, isEq ? 3 : 2);
 				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
@@ -2927,42 +2997,6 @@ class JitA64 {
 				callHelper(H_GET_SUPER_VAL);
 				checkExc();
 				storeV(ra, 0);
-				setKnownInt(ra, false);
-
-			case IrOp.GUARD_FN_PID:
-				emitFlushHotArrLen();
-				var failL = pcLabels[c];
-				var rFn = regOf(ra, 0);
-				checkTag(rFn, 6); // T_FN (-6)
-				a.bcond(Asm.NE, failL);
-				a.logicI(0, true, 16, rFn, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.FN_PROTO_ID);
-				if (rb < 4096) a.cmpI(false, 17, rb);
-				else { a.movI(false, 16, rb, 0); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, failL);
-
-			case IrOp.GUARD_EPOCH:
-				emitFlushHotArrLen();
-				var failL = pcLabels[c];
-				var wantEp = Val.asInt(Mem.getI64(p.consts, rb * 8));
-				ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
-				a.ldst(true, 4, false, false, 17, 16, 0);
-				if (wantEp < 4096) a.cmpI(false, 17, wantEp);
-				else { a.movI(false, 16, wantEp, 0); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, failL);
-
-			case IrOp.NEW_OBJ_CTOR:
-				emitFlushHotArrLen();
-				var failL = pcLabels[c];
-				loadV(2, rb);
-				checkTag(2, 6); // T_FN (-6)
-				a.bcond(Asm.NE, failL);
-				a.logicI(0, true, 16, 2, -1, 0xFFFF);
-				ldr64(2, 16, Val.FN_CTOR_PROTO);
-				movI64(16, Val.NULL());
-				a.cmpR(true, 2, 16); a.bcond(Asm.EQ, failL);
-				a.cbz(true, 2, failL);
-				emitInlineNewObj(ra, Val.NULL(), false);
 				setKnownInt(ra, false);
 
 			case IrOp.DEF_CLASS:
