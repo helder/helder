@@ -10,6 +10,9 @@ import hxmc.unsafe.Ptr;
 	// Native JIT function entry / OSR entry:
 	// int64_t entry(Val* regs, Fn* fn, Val* globals, Ptr helpers)
 	@:hxmc.indirect static function run(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64;
+	// Outer JIT entry trampoline (pins VM-constant regs once across all JIT-to-JIT calls):
+	// int64_t tramp(Ptr target, Val* regs, Fn* fn, Val* globals, Ptr helpers)
+	@:hxmc.indirect static function runTramp(tramp:Ptr, target:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64;
 }
 
 // Fast register-VM interpreter with flat off-heap register stack, inline ICs,
@@ -35,6 +38,7 @@ class Vm {
 	public static var jitCompileOsr:(Proto, Int) -> Ptr = null;
 	public static var jitMaybeRecompile:(Proto) -> Void = null;
 	public static var jitHelpers:Ptr = Ptr.nil();
+	public static var jitEntryTramp:Ptr = Ptr.nil();
 	public static var JIT_CALL_THRESH = 10;
 	public static var JIT_OSR_THRESH  = 50;
 
@@ -42,6 +46,7 @@ class Vm {
 	// while entering JIT code in Haxe RUNNING state (zero rt_blocking_enter/leave overhead!).
 	@:noInline
 	static function enterJit(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64 {
+		if (!jitEntryTramp.isNull()) return JitCallNative.runTramp(jitEntryTramp, entry, regs, fn, globals, helpers);
 		return JitCallNative.run(entry, regs, fn, globals, helpers);
 	}
 

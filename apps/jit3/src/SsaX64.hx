@@ -203,20 +203,22 @@ class SsaX64 {
 		excLabel = a.newLabel();
 
 		// ---- Prologue ----
+		// Save RBP, RBX, plus ONLY actually-used callee GPRs (R12/R14/R15); R13 (R_TINT) pinned by outer trampoline!
+		var usedCallee = fn.usedCalleeGprs;
+		var nPushed = 1 + usedCallee.length + (win ? 2 : 0);
+		this.slotBase = -(nPushed + 1) * 8;
 		a.push(Asm.RBP);
 		a.movRR(8, Asm.RBP, Asm.RSP);
 		a.push(Asm.RBX);
-		a.push(Asm.R12);
-		a.push(Asm.R13);
-		a.push(Asm.R14);
-		a.push(Asm.R15);
+		for (r in usedCallee) a.push(r);
 		if (win) {
 			a.push(Asm.RSI);
 			a.push(Asm.RDI);
 		}
-		// Keep RSP 16-byte aligned: base locals (32B + 32B win shadow) + spillBytes
+		// Keep RSP 16-byte aligned: ret(8) + rbp(8) + nPushed*8 + subBytes == 0 (mod 16)
 		var spillBytes = ((fn.spillCount * 8) + 15) & ~15;
-		var subBytes = (win ? 104 : 72) + spillBytes;
+		var baseLocals = (win ? 64 : 32) + spillBytes;
+		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 
 		if (win) {
@@ -233,18 +235,30 @@ class SsaX64 {
 			a.movRR(8, Asm.R11, Asm.RCX);
 		}
 
-		// Stack overflow guard
-		var ovfL = a.newLabel();
-		a.load(8, Asm.RAX, new M(Asm.R11, JitA64.H_CONST_REG_LIMIT * 8));
-		a.aluRR(Asm.CMP, 8, Asm.RSP, Asm.RAX);
-		a.jcc(CC.B, ovfL);
-		cold.push(() -> {
-			a.bind(ovfL);
-			callHelper(JitA64.H_STACK_OVF);
-			a.jmp(excLabel);
-		});
-
-		movI64(R_TINT, Val.TAG_INT());
+		// Stack overflow guard (skip on leaf functions!)
+		var hasJsCall = false;
+		for (bid in fn.rpo) {
+			for (ins in fn.blocks[bid].insts) {
+				if (ins.dead) continue;
+				switch ins.op {
+					case SsaOp.CALL_IC | SsaOp.CALL_NEW_IC | SsaOp.GET_PROP_IC | SsaOp.SET_PROP_IC | SsaOp.GET_ELEM_IC | SsaOp.SET_ELEM_IC:
+						hasJsCall = true; break;
+					case _:
+				}
+			}
+			if (hasJsCall) break;
+		}
+		if (hasJsCall) {
+			var ovfL = a.newLabel();
+			a.load(8, Asm.RAX, new M(Asm.R11, JitA64.H_CONST_REG_LIMIT * 8));
+			a.aluRR(Asm.CMP, 8, Asm.RSP, Asm.RAX);
+			a.jcc(CC.B, ovfL);
+			cold.push(() -> {
+				a.bind(ovfL);
+				callHelper(JitA64.H_STACK_OVF);
+				a.jmp(excLabel);
+			});
+		}
 
 		// ---- Emit RPO blocks ----
 		for (ri in 0...fn.rpo.length) {
@@ -267,10 +281,8 @@ class SsaX64 {
 			a.pop(Asm.RDI);
 			a.pop(Asm.RSI);
 		}
-		a.pop(Asm.R15);
-		a.pop(Asm.R14);
-		a.pop(Asm.R13);
-		a.pop(Asm.R12);
+		var ri2 = usedCallee.length - 1;
+		while (ri2 >= 0) { a.pop(usedCallee[ri2]); ri2--; }
 		a.pop(Asm.RBX);
 		a.pop(Asm.RBP);
 		a.ret();

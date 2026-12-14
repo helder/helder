@@ -50,10 +50,48 @@ class JitX64 {
 
 	static inline function isWindows():Bool return hxmc.Platform.os() == 2;
 
+	static function emitEntryTramp():Ptr {
+		// Outer C/Haxe -> JIT entry trampoline: saves & pins R_TINT (R13) ONCE across all JIT-to-JIT calls!
+		var win = isWindows();
+		var a = new Asm();
+		a.push(Asm.RBP);
+		a.movRR(8, Asm.RBP, Asm.RSP);
+		a.push(Asm.R13);
+		var ti = Val.TAG_INT();
+		a.movRI64(Asm.R13, ti.toInt(), (ti >>> 32).toInt());
+		if (win) {
+			// Win64: RCX=target, RDX=regs, R8=fn, R9=globals, [RBP+48]=helpers
+			a.aluRI(Asm.SUB, 8, Asm.RSP, 40); // 8B align + 32B shadow
+			a.movRR(8, Asm.RAX, Asm.RCX);
+			a.movRR(8, Asm.RCX, Asm.RDX);
+			a.movRR(8, Asm.RDX, Asm.R8);
+			a.movRR(8, Asm.R8, Asm.R9);
+			a.load(8, Asm.R9, new M(Asm.RBP, 48));
+			a.callR(Asm.RAX);
+			a.aluRI(Asm.ADD, 8, Asm.RSP, 40);
+		} else {
+			// SysV: RDI=target, RSI=regs, RDX=fn, RCX=globals, R8=helpers
+			a.aluRI(Asm.SUB, 8, Asm.RSP, 8); // keep 16B alignment
+			a.movRR(8, Asm.RAX, Asm.RDI);
+			a.movRR(8, Asm.RDI, Asm.RSI);
+			a.movRR(8, Asm.RSI, Asm.RDX);
+			a.movRR(8, Asm.RDX, Asm.RCX);
+			a.movRR(8, Asm.RCX, Asm.R8);
+			a.callR(Asm.RAX);
+			a.aluRI(Asm.ADD, 8, Asm.RSP, 8);
+		}
+		a.pop(Asm.R13);
+		a.pop(Asm.RBP);
+		a.ret();
+		a.finish(0);
+		return JitMem.emitRawBytes(a.b.b, a.b.len);
+	}
+
 	public static function init() {
 		if (!JitMem.isAvailable() || !JitMem.isX64()) return;
 		JitA64.initHelpers();
 		Vm.jitHelpers = JitA64.helpersTable;
+		Vm.jitEntryTramp = emitEntryTramp();
 		Vm.jitCompileFn = compileFn;
 		Vm.jitCompileOsr = compileOsr;
 		Vm.jitMaybeRecompile = maybeRecompile;
@@ -192,7 +230,7 @@ class JitX64 {
 		this.fusedCallBid = new Map();
 		this.fusedCallPic = new Map();
 		this.win = isWindows();
-		this.slotBase = this.win ? -64 : -48;
+		this.slotBase = this.win ? -56 : -40;
 		this.knownF64 = [];
 		this.fprShadowVreg = [-1, -1, -1, -1];
 		this.coldFprSnap = [-1, -1, -1, -1];
@@ -500,18 +538,17 @@ class JitX64 {
 		a.movRR(8, Asm.RBP, Asm.RSP);
 		a.push(Asm.RBX);
 		a.push(Asm.R12);
-		a.push(Asm.R13);
 		a.push(Asm.R14);
 		a.push(Asm.R15);
 		if (win) {
 			a.push(Asm.RSI);
 			a.push(Asm.RDI);
 		}
-		// Keep RSP 16-byte aligned:
-		// SysV: ret(8) + rbp(8) + 5 pushes(40) = 56 -> sub rsp, 56 gives 112 (16-aligned), 56 bytes locals
-		// Win64: ret(8) + rbp(8) + 7 pushes(56) = 72 -> sub rsp, 88 gives 160 (16-aligned), 56 bytes locals + 32 shadow
+		// Keep RSP 16-byte aligned (R13=R_TINT pinned by outer entry trampoline!):
+		// SysV: ret(8) + rbp(8) + 4 pushes(32) = 48 -> sub rsp, 64 gives 112 (16-aligned)
+		// Win64: ret(8) + rbp(8) + 6 pushes(48) = 64 -> sub rsp, 96 gives 160 (16-aligned)
 		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
-		var subBytes = (win ? 88 : 56) + localRegsBytes;
+		var subBytes = (win ? 96 : 64) + localRegsBytes;
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 
 		// Move entry arguments into pinned registers / frame slots
@@ -568,7 +605,6 @@ class JitX64 {
 			});
 		}
 
-		movI64(R_TINT, Val.TAG_INT());
 		movI64(R_TMIN, Val.TAG_MIN());
 		reloadPin();
 
@@ -605,7 +641,6 @@ class JitX64 {
 		}
 		a.pop(Asm.R15);
 		a.pop(Asm.R14);
-		a.pop(Asm.R13);
 		a.pop(Asm.R12);
 		a.pop(Asm.RBX);
 		a.pop(Asm.RBP);

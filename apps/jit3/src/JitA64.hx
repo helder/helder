@@ -271,10 +271,37 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_MAT_OBJ * 8, Callback.addr(hMatObj));
 	}
 
+	static function emitEntryTramp():Ptr {
+		// Outer C/Haxe -> JIT entry trampoline: saves & pins VM-constant regs (R_GLOB=x21, R_HELP=x22,
+		// R_TINT=x27, R_TMIN=x28) ONCE so JIT-to-JIT calls never save/restore/reload them!
+		// Args: x0=target, x1=regs, x2=fn, x3=globals, x4=helpers
+		var a = new Asm();
+		a.pair(false, 29, 30, Asm.SP, -48, 1);
+		a.movSp(29, Asm.SP);
+		a.pair(false, 21, 22, Asm.SP, 16, 0);
+		a.pair(false, 27, 28, Asm.SP, 32, 0);
+		a.movR(true, 16, 0);
+		a.movR(true, 0, 1);
+		a.movR(true, 1, 2);
+		a.movR(true, R_GLOB, 3);
+		a.movR(true, R_HELP, 4);
+		var ti = Val.TAG_INT(), tm = Val.TAG_MIN();
+		a.movI(true, R_TINT, ti.toInt(), (ti >>> 32).toInt());
+		a.movI(true, R_TMIN, tm.toInt(), (tm >>> 32).toInt());
+		a.blr(16);
+		a.pair(true, 27, 28, Asm.SP, 32, 0);
+		a.pair(true, 21, 22, Asm.SP, 16, 0);
+		a.pair(true, 29, 30, Asm.SP, 48, 2);
+		a.ret();
+		a.finish(0, "jitEntryTramp");
+		return JitMem.emitRawBytes(a.b.b, a.b.len);
+	}
+
 	public static function init() {
 		if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
 		initHelpers();
 		Vm.jitHelpers = helpersTable;
+		Vm.jitEntryTramp = emitEntryTramp();
 		Vm.jitCompileFn = compileFn;
 		Vm.jitCompileOsr = compileOsr;
 		Vm.jitMaybeRecompile = maybeRecompile;
@@ -1564,10 +1591,9 @@ class JitA64 {
 			if (op == IrOp.GET_GLOB || op == IrOp.GET_GLOB_UNDEF || op == IrOp.SET_GLOB)
 				globScore += loopDepth[i] == 0 ? 1 : (loopDepth[i] == 1 ? 16 : 128);
 		}
-		usesGlob = globScore >= 128; // free x21 unless globals are hot in nested loops!
+		usesGlob = true; // x21=R_GLOB is pinned VM-wide by jitEntryTramp
 		var gprPool:Array<Int> = [23, 24, 25, 26];
 		if (!usesFn) gprPool.push(20);
-		if (!usesGlob) gprPool.push(21);
 
 		inline function bump(r:Int, w:Int) {
 			if (r >= 0 && r < nreg) score[r] += w;
@@ -1900,18 +1926,16 @@ class JitA64 {
 		hotArrCapSlack = 0;
 		hotArrDirtyLen = false;
 
-		// ---- Prologue (save fp, lr, x19..x28 = 96B, + exact fprPinCount FPRs aligned to 16B, + inlineBytes + localRegsBytes below x29) ----
+		// ---- Prologue (save fp, lr, x19, x20, x23..x26 = 64B, + exact fprPinCount FPRs aligned to 16B; x21/x22/x27/x28 pinned by outer trampoline!) ----
 		var fprBytes = ((fprPinCount * 8) + 15) & ~15;
-		var frameSz = 96 + fprBytes;
+		var frameSz = 64 + fprBytes;
 		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
 		a.pair(false, 29, 30, Asm.SP, -frameSz, 1); // stp x29, x30, [sp, #-frameSz]!
 		a.movSp(29, Asm.SP);
 		a.pair(false, 19, 20, Asm.SP, 16, 0);
-		a.pair(false, 21, 22, Asm.SP, 32, 0);
-		a.pair(false, 23, 24, Asm.SP, 48, 0);
-		a.pair(false, 25, 26, Asm.SP, 64, 0);
-		a.pair(false, 27, 28, Asm.SP, 80, 0);
-		for (d in 0...fprPinCount) strD(8 + d, Asm.SP, 96 + d * 8);
+		a.pair(false, 23, 24, Asm.SP, 32, 0);
+		a.pair(false, 25, 26, Asm.SP, 48, 0);
+		for (d in 0...fprPinCount) strD(8 + d, Asm.SP, 64 + d * 8);
 		if (inlineBytes + localRegsBytes > 0) subSp(inlineBytes + localRegsBytes);
 
 		if (localRegsBytes > 0) {
@@ -1931,8 +1955,6 @@ class JitA64 {
 			a.movR(true, R_REGS, 0);
 		}
 		if (usesFn) a.movR(true, R_FN, 1);
-		if (usesGlob) a.movR(true, R_GLOB, 2);
-		a.movR(true, R_HELP, 3);
 		if (osrPc < 0) {
 			var ovfL = a.newLabel();
 			a.movSp(16, Asm.SP);
@@ -1946,8 +1968,6 @@ class JitA64 {
 				a.bLabel(excLabel);
 			});
 		}
-		movI64(R_TINT, Val.TAG_INT());
-		movI64(R_TMIN, Val.TAG_MIN());
 		if (hotArrVreg >= 0) a.movI(true, 14, 0, 0);
 		if (roArrVreg >= 0) a.movI(true, roDataReg, 0, 0);
 
@@ -2002,11 +2022,9 @@ class JitA64 {
 		// ---- Epilogue ----
 		a.bind(epiLabel);
 		if (inlineBytes + localRegsBytes > 0) a.movSp(Asm.SP, 29);
-		for (d in 0...fprPinCount) ldrD(8 + d, Asm.SP, 96 + d * 8);
-		a.pair(true, 27, 28, Asm.SP, 80, 0);
-		a.pair(true, 25, 26, Asm.SP, 64, 0);
-		a.pair(true, 23, 24, Asm.SP, 48, 0);
-		a.pair(true, 21, 22, Asm.SP, 32, 0);
+		for (d in 0...fprPinCount) ldrD(8 + d, Asm.SP, 64 + d * 8);
+		a.pair(true, 25, 26, Asm.SP, 48, 0);
+		a.pair(true, 23, 24, Asm.SP, 32, 0);
 		a.pair(true, 19, 20, Asm.SP, 16, 0);
 		a.pair(true, 29, 30, Asm.SP, frameSz, 2); // ldp x29, x30, [sp], #frameSz
 		a.ret();

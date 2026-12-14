@@ -60,6 +60,8 @@ class SsaA64 {
 	// Direct ARM64 FP scaled-index load/store: LDR/STR Dt, [Xn, Wm, UXTW #3]
 	inline function ldrDR(dt:Int, rn:Int, wm:Int) a.b.u32(0xFC605800 | ((wm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
 	inline function strDR(dt:Int, rn:Int, wm:Int) a.b.u32(0xFC205800 | ((wm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
+	// ARMv8.3-A Javascript Convert to Signed fixed-point, rounding toward Zero (Apple Silicon M1-M4): FJCVTZS Wd, Dn
+	inline function fjcvtzs(wd:Int, dn:Int) a.b.u32(0x1E7E0000 | ((dn & 31) << 5) | (wd & 31));
 
 	inline function subSp(bytes:Int) {
 		if (bytes <= 0) return;
@@ -266,40 +268,52 @@ class SsaA64 {
 		excLabel = a.newLabel();
 
 		// ---- Prologue ----
-		// Save x29, x30, x19..x28 (96B) + d8..d15 (64B) = 160B, plus spillBytes below x29
+		// Save only x29, x30, x19, x20 (32B) + actually used callee GPR pairs (x23/24, x25/26) + used callee FPRs!
+		// VM-constant regs (x21=R_GLOB, x22=R_HELP, x27=R_TINT, x28=R_TMIN) are pinned by JitA64.entryTramp!
+		var save2324 = fn.usedCalleeGprs.indexOf(23) >= 0 || fn.usedCalleeGprs.indexOf(24) >= 0;
+		var save2526 = fn.usedCalleeGprs.indexOf(25) >= 0 || fn.usedCalleeGprs.indexOf(26) >= 0;
+		var gprSaveBytes = 32 + (save2324 ? 16 : 0) + (save2526 ? 16 : 0);
 		var nFprSave = fn.usedCalleeFprs.length;
 		var fprBytes = ((nFprSave * 8) + 15) & ~15;
-		var frameSz = 96 + fprBytes;
+		var frameSz = gprSaveBytes + fprBytes;
 		var spillBytes = (fn.spillCount * 8 + 15) & ~15;
 		a.pair(false, 29, 30, Asm.SP, -frameSz, 1);
 		a.movSp(29, Asm.SP);
 		a.pair(false, 19, 20, Asm.SP, 16, 0);
-		a.pair(false, 21, 22, Asm.SP, 32, 0);
-		a.pair(false, 23, 24, Asm.SP, 48, 0);
-		a.pair(false, 25, 26, Asm.SP, 64, 0);
-		a.pair(false, 27, 28, Asm.SP, 80, 0);
-		for (i in 0...nFprSave) strD(fn.usedCalleeFprs[i], Asm.SP, 96 + i * 8);
+		var gOff = 32;
+		if (save2324) { a.pair(false, 23, 24, Asm.SP, gOff, 0); gOff += 16; }
+		if (save2526) { a.pair(false, 25, 26, Asm.SP, gOff, 0); gOff += 16; }
+		for (i in 0...nFprSave) strD(fn.usedCalleeFprs[i], Asm.SP, gprSaveBytes + i * 8);
 		subSp(spillBytes);
 
 		a.movR(true, R_REGS, 0);
 		a.movR(true, R_FN, 1);
-		a.movR(true, R_GLOB, 2);
-		a.movR(true, R_HELP, 3);
 
-		// Native stack overflow guard
-		var ovfL = a.newLabel();
-		a.movSp(16, Asm.SP);
-		ldr64(17, R_HELP, JitA64.H_CONST_REG_LIMIT * 8);
-		a.cmpR(true, 16, 17);
-		a.bcond(Asm.LO, ovfL);
-		cold.push(() -> {
-			a.bind(ovfL);
-			callHelper(JitA64.H_STACK_OVF);
-			a.bLabel(excLabel);
-		});
-
-		movI64(R_TINT, Val.TAG_INT());
-		movI64(R_TMIN, Val.TAG_MIN());
+		// Native stack overflow guard (skip on leaf functions that cannot recurse!)
+		var hasJsCall = false;
+		for (bid in fn.rpo) {
+			for (ins in fn.blocks[bid].insts) {
+				if (ins.dead) continue;
+				switch ins.op {
+					case SsaOp.CALL_IC | SsaOp.CALL_NEW_IC | SsaOp.GET_PROP_IC | SsaOp.SET_PROP_IC | SsaOp.GET_ELEM_IC | SsaOp.SET_ELEM_IC:
+						hasJsCall = true; break;
+					case _:
+				}
+			}
+			if (hasJsCall) break;
+		}
+		if (hasJsCall) {
+			var ovfL = a.newLabel();
+			a.movSp(16, Asm.SP);
+			ldr64(17, R_HELP, JitA64.H_CONST_REG_LIMIT * 8);
+			a.cmpR(true, 16, 17);
+			a.bcond(Asm.LO, ovfL);
+			cold.push(() -> {
+				a.bind(ovfL);
+				callHelper(JitA64.H_STACK_OVF);
+				a.bLabel(excLabel);
+			});
+		}
 
 		// ---- Emit RPO blocks ----
 		for (ri in 0...fn.rpo.length) {
@@ -318,11 +332,10 @@ class SsaA64 {
 		// ---- Epilogue ----
 		a.bind(epiLabel);
 		if (spillBytes > 0) a.movSp(Asm.SP, 29);
-		for (i in 0...nFprSave) ldrD(fn.usedCalleeFprs[i], Asm.SP, 96 + i * 8);
-		a.pair(true, 27, 28, Asm.SP, 80, 0);
-		a.pair(true, 25, 26, Asm.SP, 64, 0);
-		a.pair(true, 23, 24, Asm.SP, 48, 0);
-		a.pair(true, 21, 22, Asm.SP, 32, 0);
+		for (i in 0...nFprSave) ldrD(fn.usedCalleeFprs[i], Asm.SP, gprSaveBytes + i * 8);
+		var rOff = 32;
+		if (save2324) { a.pair(true, 23, 24, Asm.SP, rOff, 0); rOff += 16; }
+		if (save2526) { a.pair(true, 25, 26, Asm.SP, rOff, 0); rOff += 16; }
 		a.pair(true, 19, 20, Asm.SP, 16, 0);
 		a.pair(true, 29, 30, Asm.SP, frameSz, 2);
 		a.ret();
@@ -652,6 +665,10 @@ class SsaA64 {
 					var deopt = deoptLabels[ins.deoptId];
 					a.cmpR(true, s, R_TMIN);
 					a.bcond(Asm.HS, deopt);
+					#if (helder.os == "macos")
+					a.fmovFromGpr(Asm.D0, s);
+					fjcvtzs(d, Asm.D0);
+					#else
 					a.lsrI(true, 16, s, 52);
 					a.movI(false, 17, 0x7FF, 0);
 					a.logicR(0, false, 16, 16, 17);
@@ -659,12 +676,16 @@ class SsaA64 {
 					a.bcond(Asm.HS, deopt);
 					a.fmovFromGpr(Asm.D0, s);
 					a.fcvtzs(true, d, Asm.D0);
+					#end
 					a.bLabel(got);
 				});
 
 			case SsaOp.F64_TO_I32_TRUNC:
 				var fx = getFpr(ins.a, Asm.D0);
 				var d = dstGpr(ins.id, 0);
+				#if (helder.os == "macos")
+				fjcvtzs(d, fx);
+				#else
 				var deopt = deoptLabels[ins.deoptId];
 				a.fmovToGpr(16, fx);
 				a.lsrI(true, 16, 16, 52);
@@ -673,16 +694,22 @@ class SsaA64 {
 				a.cmpI(false, 16, 1075);
 				a.bcond(Asm.HS, deopt);
 				a.fcvtzs(true, d, fx);
+				#end
 				putGpr(ins.id, d);
 
 			case SsaOp.F64_TO_I32_EXACT:
 				var fx = getFpr(ins.a, Asm.D0);
 				var d = dstGpr(ins.id, 0);
 				var deopt = deoptLabels[ins.deoptId];
+				#if (helder.os == "macos")
+				fjcvtzs(d, fx);
+				a.bcond(Asm.NE, deopt);
+				#else
 				a.fcvtzs(false, d, fx);
 				a.scvtf(false, 1, d);
 				a.fcmp(fx, 1);
 				a.bcond(Asm.NE, deopt);
+				#end
 				putGpr(ins.id, d);
 
 			case SsaOp.GUARD_EPOCH:
@@ -1632,12 +1659,10 @@ class SsaA64 {
 				a.movI(true, 17, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
 				str64(17, 0, 0);
 				a.addSubI(0, true, 0, 0, Val.GC_HDR);
-				a.movI(false, 16, 1, 0);
-				a.ldst(false, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
-				a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
+				a.movI(true, 16, 1, 0); // OBJ_SHAPE_ID=1, OBJ_CAP=0 in one 64-bit store
+				str64(16, 0, Val.OBJ_SHAPE_ID);
 				ldr64(16, R_HELP, JitA64.H_CONST_ROOT_SHAPE * 8);
-				str64(16, 0, Val.OBJ_SHAPE);
-				str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
+				a.pair(false, 16, Asm.ZR, 0, Val.OBJ_SHAPE, 0); // STP rootShape, XZR -> OBJ_SHAPE + OBJ_OVERFLOW
 				ldr64(16, R_HELP, JitA64.H_CONST_OBJ_PROTO * 8);
 				str64(16, 0, Val.OBJ_PROTO);
 				movI64(16, Val.TAG_OBJ());
@@ -1800,10 +1825,8 @@ class SsaA64 {
 				str64(3, 0, 0);
 				a.addSubI(0, true, 0, 0, Val.GC_HDR);
 				a.ldst(true, 4, false, false, 3, 4, Val.SH_ID);
-				a.ldst(false, 4, false, false, 3, 0, Val.OBJ_SHAPE_ID);
-				a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
-				str64(4, 0, Val.OBJ_SHAPE);
-				str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
+				str64(3, 0, Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0 in one 64-bit store
+				a.pair(false, 4, Asm.ZR, 0, Val.OBJ_SHAPE, 0); // STP rootShape, XZR -> OBJ_SHAPE + OBJ_OVERFLOW
 				str64(2, 0, Val.OBJ_PROTO);
 				movI64(16, Val.TAG_OBJ());
 				a.logicR(1, true, d, 0, 16);
