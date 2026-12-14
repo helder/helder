@@ -220,8 +220,9 @@ class Rt {
 	}
 
 	// Non-enumerable property registry (only populated for prototypes, classes, errors, defineProperty)
-	// Bit 0 of the GC header flags ([p - 2]) marks objects that have entries here for O(1) fast check & GC cleanup.
-	static var nonEnumMap:Map<String, Bool> = new Map();
+	// Keyed by object address -> set of property names for O(1) GC cleanup.
+	// Bit 0 of the GC header flags ([p - 2]) marks objects that have entries here for O(1) fast check.
+	static var nonEnumMap:Map<String, Map<String, Bool>> = new Map();
 
 	public static function markNonEnum(objVal:I64, key:Ptr) {
 		var p:Ptr;
@@ -234,22 +235,23 @@ class Rt {
 			if (p.isNull()) return;
 		} else return;
 		Mem.setI16(p, -2, Mem.getU16(p, -2) | 1);
-		var id = Std.string(p.toI64()) + ":" + Heap.toHx(key);
-		nonEnumMap.set(id, true);
+		var addr = Std.string(p.toI64());
+		var sub = nonEnumMap.get(addr);
+		if (sub == null) {
+			sub = new Map();
+			nonEnumMap.set(addr, sub);
+		}
+		sub.set(Heap.toHx(key), true);
 	}
 
 	public static inline function isNonEnum(objPtr:Ptr, key:Ptr):Bool {
 		if ((Mem.getU16(objPtr, -2) & 1) == 0) return false;
-		return nonEnumMap.exists(Std.string(objPtr.toI64()) + ":" + Heap.toHx(key));
+		var sub = nonEnumMap.get(Std.string(objPtr.toI64()));
+		return sub != null && sub.exists(Heap.toHx(key));
 	}
 
 	public static function clearNonEnum(objPtr:Ptr) {
-		var prefix = Std.string(objPtr.toI64()) + ":";
-		var toDel:Array<String> = [];
-		for (k in nonEnumMap.keys()) {
-			if (StringTools.startsWith(k, prefix)) toDel.push(k);
-		}
-		for (k in toDel) nonEnumMap.remove(k);
+		nonEnumMap.remove(Std.string(objPtr.toI64()));
 	}
 
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {

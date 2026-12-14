@@ -259,9 +259,12 @@ class Gc {
 		// 5. Rt static roots
 		Rt.traceRoots(markVal, markPtr);
 
-		// 6. Vm register stack + curNewTarget
+		// 6. Vm register stack (conservative via bitmap in case temp/dead slots hold old Vals) + curNewTarget
 		if (!Vm.regStack.isNull()) {
-			for (i in 0...Vm.regTop) markVal(Mem.getI64(Vm.regStack, i * 8));
+			for (i in 0...Vm.regTop) {
+				var w = Mem.getI64(Vm.regStack, i * 8);
+				if (Val.isPtr(w)) markConservative(Val.asPtr(w));
+			}
 		}
 		markVal(Vm.curNewTarget);
 	}

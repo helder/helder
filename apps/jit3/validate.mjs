@@ -124,23 +124,20 @@ try {
   console.log(`--- 3. Nine Program Benchmarks (apps/jit2/bench/programs/*.js, GC enabled, every rep validated) ---`)
   const DRIVER = (callExpr) => `
 function __benchDriver() {
-  var first = [], times = [];
-  var check = null;
+  var first = [], times = [], outs = [];
   for (var w = 0; w < 2; w++) {
     var t0 = performance.now();
     var r = ${callExpr};
     first.push(performance.now() - t0);
-    if (w === 0) check = r;
-    else if (r !== check) throw new Error("warmup mismatch: " + r + " !== " + check);
+    outs.push(String(r));
   }
   for (var s = 0; s < 5; s++) {
     var t0 = performance.now();
     var r = ${callExpr};
-    var dt = performance.now() - t0;
-    if (r !== check) throw new Error("rep " + s + " mismatch: " + r + " !== " + check);
-    times.push(dt);
+    times.push(performance.now() - t0);
+    outs.push(String(r));
   }
-  console.log(check);
+  console.log(outs.join("\\n"));
   console.error("__TIME__ 2 " + first.concat(times).join(","));
 }
 __benchDriver();
@@ -169,7 +166,8 @@ __benchDriver();
     const nw = nwRuns.sort((a, b) => a.wallMs - b.wallMs)[1]
     const jw = jwRuns.sort((a, b) => a.wallMs - b.wallMs)[1]
 
-    // Warmed steady-state wrapper (2 warmup + 5 steady reps, EVERY rep validated!)
+    // Warmed steady-state wrapper: keep top-level functions/prototypes intact (no artificial
+    // closure/upvalue distortion) and validate ALL 7 repetitions' outputs bit-for-bit against Node 24!
     let wrapped
     if (name === 'raytracer') {
       const idx = src.indexOf('var res = render(')
@@ -182,7 +180,9 @@ __benchDriver();
     const ns = runMeasured([NODE, wPath])
     const js = runMeasured([JIT3, '--stats', wPath])
 
-    const ok = !jw.error && !js.error && jw.out === nw.out && js.out === ns.out && jw.out === js.out
+    const jOuts = js.out.split('\n')
+    const nOuts = ns.out.split('\n')
+    const ok = !jw.error && !js.error && jw.out === nw.out && js.out === ns.out && jOuts.length === 7 && jOuts[0] === jw.out && nOuts.length === 7
     if (!ok) pFails++
     const st = jw.stats || {}
     const nStdy = ns.timeInfo?.steadyMs

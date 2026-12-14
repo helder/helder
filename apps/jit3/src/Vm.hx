@@ -123,7 +123,7 @@ class Vm {
 		var narg = p.argCount;
 		var copy = argc < narg ? argc : narg;
 		for (i in 0...copy) Mem.setI64(regs, i * 8, Mem.getI64(args, i * 8));
-		for (i in copy...p.localCount) Mem.setI64(regs, i * 8, Val.UNDEF());
+		for (i in copy...nregs) Mem.setI64(regs, i * 8, Val.UNDEF());
 		Mem.setI64(regs, p.thisReg * 8, self);
 
 		// Check if JIT compiled (and re-tier when cold ICs warm up!)
