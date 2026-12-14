@@ -681,7 +681,13 @@ class Rt {
 
 	public static function objGetOwn(o:Ptr, key:Ptr):I64 {
 		var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
-		if (sid == 0) return Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), key);
+		if (sid == 0) {
+			if (Heap.objHasElems(o)) {
+				var idx = Heap.parseSmallIdx(key);
+				if (idx >= 0) return Heap.objGetElemFast(o, idx);
+			}
+			return Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), key);
+		}
 		var slot = Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), key);
 		if (slot < 0) return Val.HOLE();
 		return Heap.objGetSlot(o, slot);
@@ -690,6 +696,13 @@ class Rt {
 	public static function objSetOwn(o:Ptr, key:Ptr, val:I64):Int {
 		var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 		if (sid == 0) {
+			if (!Heap.isProtoObj(o)) {
+				var idx = Heap.parseSmallIdx(key);
+				if (idx >= 0) {
+					Heap.objSetElemFast(o, idx, val);
+					return -1;
+				}
+			}
 			Heap.dictSet(Mem.getPtr(o, Val.OBJ_SHAPE), key, val);
 			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 			return -1;
@@ -1296,9 +1309,20 @@ class Rt {
 			var o = Val.asPtr(obj);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 			if (sid == 0) {
+				if (Val.isInt(key) && !Heap.isProtoObj(o)) {
+					var idx = Val.asInt(key);
+					if (idx >= 0 && idx < 4096) {
+						if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_OBJ_INT);
+						var r = Heap.objGetElemFast(o, idx);
+						if (r != Val.HOLE()) return r;
+					}
+				}
 				var ks = Val.isStr(key) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
-				var r = Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
+				var r = Heap.objHasElems(o) ? {
+					var si = Heap.parseSmallIdx(ks);
+					si >= 0 ? Heap.objGetElemFast(o, si) : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
+				} : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
 				if (r != Val.HOLE()) return r;
 				var pv = Mem.getI64(o, Val.OBJ_PROTO);
 				if (pv == objProto) {
@@ -1376,9 +1400,22 @@ class Rt {
 		if (Val.isObj(obj)) {
 			var o = Val.asPtr(obj);
 			var oldSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+			if (Val.isInt(key) && !Heap.isProtoObj(o)) {
+				var idx = Val.asInt(key);
+				if (idx >= 0 && idx < 4096) {
+					if (oldSid != 0) Heap.objToDict(o);
+					if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_OBJ_INT);
+					Heap.objSetElemFast(o, idx, val);
+					return val;
+				}
+			}
 			if (oldSid == 0) {
 				var ks = Val.isStr(key) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
+				if (!Heap.isProtoObj(o)) {
+					var si = Heap.parseSmallIdx(ks);
+					if (si >= 0) { Heap.objSetElemFast(o, si, val); return val; }
+				}
 				Heap.dictSet(Mem.getPtr(o, Val.OBJ_SHAPE), ks, val);
 				if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 				return val;
@@ -1423,6 +1460,13 @@ class Rt {
 			if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) {
 				if (Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), ik) < 0) return Val.TRUE();
 				Heap.objToDict(o);
+			}
+			if (Heap.objHasElems(o)) {
+				var si = Heap.parseSmallIdx(ik);
+				if (si >= 0) {
+					if (si < Mem.getI32(o, Val.OBJ_CAP)) Mem.setI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), si * 8, Val.HOLE());
+					return Val.TRUE();
+				}
 			}
 			Heap.dictDel(Mem.getPtr(o, Val.OBJ_SHAPE), ik);
 			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
@@ -1906,6 +1950,14 @@ class Rt {
 					cur = Mem.getPtr(cur, Val.SH_PARENT);
 				}
 			} else {
+				if (Heap.objHasElems(o)) {
+					var ecap = Mem.getI32(o, Val.OBJ_CAP);
+					var el = Mem.getPtr(o, Val.OBJ_OVERFLOW);
+					var hole = Val.HOLE();
+					for (i in 0...ecap) {
+						if (Mem.getI64(el, i * 8) != hole) raw.push(Heap.internHx(Std.string(i)));
+					}
+				}
 				var d = Mem.getPtr(o, Val.OBJ_SHAPE);
 				var oc = Mem.getI32(d, Val.DICT_OCOUNT);
 				var ord = Mem.getPtr(d, Val.DICT_ORDER);
@@ -3279,6 +3331,21 @@ class Rt {
 				if (from < 0) from = 0;
 				if (m == 0) return Val.ofInt(from <= n ? from : n);
 				if (m > n) return Val.ofInt(-1);
+				if ((Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0 && (Mem.getI32(sub, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0) {
+					var sBase = s.add(Val.STR_DATA);
+					var subBase = sub.add(Val.STR_DATA);
+					var c0 = Mem.getU8(subBase, 0);
+					var lim = n - m;
+					var i = from;
+					while (i <= lim) {
+						var hit = RegExpRt.RxMemChr.memchr(sBase.add(i), c0, ((lim - i + 1) : I64));
+						if (hit.isNull()) return Val.ofInt(-1);
+						i = (hit.toI64() - sBase.toI64()).toInt();
+						if (m == 1 || LibC.memcmp(sBase.add(i + 1), subBase.add(1), ((m - 1) : I64)) == 0) return Val.ofInt(i);
+						i++;
+					}
+					return Val.ofInt(-1);
+				}
 				var c0 = Heap.strCodeAt(sub, 0);
 				var lim = n - m;
 				for (i in from...(lim + 1)) {
@@ -3352,10 +3419,31 @@ class Rt {
 					for (i in 0...cnt) Heap.arrPush(out, Val.ofStr(Heap.strCharStr(s, i)));
 					return Val.ofArr(out);
 				}
-				var c0 = Heap.strCodeAt(sep, 0);
 				var start = 0;
 				var i = 0;
 				var pushed = 0;
+				if ((Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0 && (Mem.getI32(sep, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0) {
+					var sBase = s.add(Val.STR_DATA);
+					var sepBase = sep.add(Val.STR_DATA);
+					var c0 = Mem.getU8(sepBase, 0);
+					var maxI = n - sl;
+					while (i <= maxI && pushed < lim) {
+						var hit = RegExpRt.RxMemChr.memchr(sBase.add(i), c0, ((maxI - i + 1) : I64));
+						if (hit.isNull()) break;
+						i = (hit.toI64() - sBase.toI64()).toInt();
+						if (sl == 1 || LibC.memcmp(sBase.add(i + 1), sepBase.add(1), ((sl - 1) : I64)) == 0) {
+							Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, i - start)));
+							pushed++;
+							i += sl;
+							start = i;
+						} else {
+							i++;
+						}
+					}
+					if (pushed < lim) Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, n - start)));
+					return Val.ofArr(out);
+				}
+				var c0 = Heap.strCodeAt(sep, 0);
 				while (i <= n - sl && pushed < lim) {
 					if (Heap.strCodeAt(s, i) == c0) {
 						var ok = true;

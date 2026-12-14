@@ -158,8 +158,9 @@ class Val {
 	public static inline var ELEM_U16       = 11; // Uint16Array (2B)
 	public static inline var ELEM_F32       = 12; // Float32Array (4B)
 
-	public static inline var EIC_BIT_OBJ    = 1 << 13; // 0x2000: keyed-object IC seen
-	public static inline var EIC_BIT_STR    = 1 << 14; // 0x4000: string charAt seen
+	public static inline var EIC_BIT_OBJ     = 1 << 13; // 0x2000: keyed-object IC seen
+	public static inline var EIC_BIT_STR     = 1 << 14; // 0x4000: string charAt seen
+	public static inline var EIC_BIT_OBJ_INT = 1 << 15; // 0x8000: dense integer-indexed Obj seen
 
 	// Dict (40 bytes):
 	// [0]=count(i32), [4]=mask(i32), [8]=used(i32), [12]=orderCount(i32),
@@ -1325,11 +1326,69 @@ class Heap {
 		return sh;
 	}
 
+	public static inline function objHasElems(o:Ptr):Bool {
+		return Mem.getI32(o, Val.OBJ_SHAPE_ID) == 0 && !isProtoObj(o) && Mem.getI32(o, Val.OBJ_CAP) > 0;
+	}
+
+	public static inline function objGetElemFast(o:Ptr, idx:Int):I64 {
+		var cap = Mem.getI32(o, Val.OBJ_CAP);
+		if (Mem.spanUlt(idx, cap)) return Mem.getI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), idx * 8);
+		return Val.HOLE();
+	}
+
+	public static function objSetElemFast(o:Ptr, idx:Int, val:I64) {
+		var cap = Mem.getI32(o, Val.OBJ_CAP);
+		if (!Mem.spanUlt(idx, cap)) {
+			var ncap = cap == 0 ? 16 : cap * 2;
+			while (ncap <= idx) ncap <<= 1;
+			var old = Mem.getPtr(o, Val.OBJ_OVERFLOW);
+			var neu = rawAlloc(ncap * 8);
+			if (!old.isNull()) {
+				for (i in 0...cap) Mem.setI64(neu, i * 8, Mem.getI64(old, i * 8));
+				rawFree(old);
+			}
+			var hole = Val.HOLE();
+			for (i in cap...ncap) Mem.setI64(neu, i * 8, hole);
+			Mem.setPtr(o, Val.OBJ_OVERFLOW, neu);
+			Mem.setI32(o, Val.OBJ_CAP, ncap);
+			markSlabHasExt(o);
+			noteExternalAlloc(ncap * 8);
+		}
+		Mem.setI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), idx * 8, val);
+		writeBarrierVal(o, val);
+	}
+
+	public static function parseSmallIdx(s:Ptr):Int {
+		var len = strLen(s);
+		if (len == 0 || len > 4 || (Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0) return -1;
+		var c0 = Mem.getU8(s, Val.STR_DATA);
+		if (c0 < 48 || c0 > 57) return -1;
+		if (c0 == 48) return len == 1 ? 0 : -1;
+		var n = c0 - 48;
+		for (i in 1...len) {
+			var c = Mem.getU8(s, Val.STR_DATA + i);
+			if (c < 48 || c > 57) return -1;
+			n = n * 10 + (c - 48);
+		}
+		return n < 4096 ? n : -1;
+	}
+
 	public static function markProto(v:I64, useRootShape:Bool = false) {
 		if (!Val.isObj(v)) return;
 		var o = Val.asPtr(v);
 		if (isProtoObj(o)) return;
 		objToDict(o);
+		var ecap = Mem.getI32(o, Val.OBJ_CAP);
+		if (ecap > 0) {
+			var el = Mem.getPtr(o, Val.OBJ_OVERFLOW);
+			var d = Mem.getPtr(o, Val.OBJ_SHAPE);
+			var hole = Val.HOLE();
+			for (i in 0...ecap) {
+				var ev = Mem.getI64(el, i * 8);
+				if (ev != hole) dictSet(d, internHx(Std.string(i)), ev);
+			}
+			rawFree(el);
+		}
 		Mem.setI32(o, Val.OBJ_CAP, 0x40000000);
 		var rsh = useRootShape ? rootShape : newRootShape();
 		Mem.setPtr(o, Val.OBJ_OVERFLOW, rsh);
@@ -1404,8 +1463,19 @@ class Heap {
 		}
 		var i = keys.length - 1;
 		var slot = 0;
+		var intIdx:Array<Int> = null;
+		var intVals:Array<I64> = null;
 		while (i >= 0) {
-			dictSet(d, keys[i], objGetSlot(o, slot));
+			var k = keys[i];
+			var v = objGetSlot(o, slot);
+			var idx = parseSmallIdx(k);
+			if (idx >= 0) {
+				if (intIdx == null) { intIdx = []; intVals = []; }
+				intIdx.push(idx);
+				intVals.push(v);
+			} else {
+				dictSet(d, k, v);
+			}
 			slot++;
 			i--;
 		}
@@ -1415,6 +1485,9 @@ class Heap {
 		Mem.setI32(o, Val.OBJ_CAP, 0);
 		Mem.setPtr(o, Val.OBJ_SHAPE, d);
 		writeBarrier(o);
+		if (intIdx != null) {
+			for (j in 0...intIdx.length) objSetElemFast(o, intIdx[j], intVals[j]);
+		}
 	}
 
 	// ---- Arrays (Packed INT32 -> DBL -> VAL -> HOLEY) ----

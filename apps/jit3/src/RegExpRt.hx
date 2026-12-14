@@ -10,7 +10,7 @@ import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
 @:hxmc.c @:hxmc.fast extern class RxMemChr {
-	static function memchr(s:Ptr, c:Int, n:I64):Ptr;
+	public static function memchr(s:Ptr, c:Int, n:I64):Ptr;
 }
 
 typedef RxEntry = {
@@ -809,9 +809,9 @@ class RegExpRt {
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
 		if (!e.global) return exec(rxVal, Val.ofStr(sPtr));
-		var hs = toHxCached(sPtr);
-		var n = hs.length;
-		var comp = e.compiled;
+		var n = Heap.strLen(sPtr);
+		var isLat1 = (Mem.getI32(sPtr, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0;
+		var hs:String = null;
 		setLastIndex(o, 0);
 		var out = Heap.newArr(0, 8, Val.ELEM_VAL, Rt.arrProto);
 		var pos = 0;
@@ -819,19 +819,25 @@ class RegExpRt {
 		while (pos <= n) {
 			var st:Int;
 			var end:Int;
-			var jr = findJitLatin1(e, sPtr, pos, e.sticky);
+			var jr = isLat1 ? findJitLatin1(e, sPtr, pos, e.sticky) : -1;
 			if (jr == 0) break;
 			else if (jr == 1) {
 				st = RegexJit.capAt(0);
 				end = RegexJit.capAt(1);
 			} else {
+				if (hs == null) hs = toHxCached(sPtr);
 				end = findBounds(e, hs, pos, e.sticky);
 				if (end < 0) break;
 				st = matchStart;
 			}
 			found = true;
 			Heap.arrPush(out, Val.ofStr(Heap.strSlice(sPtr, st, end - st)));
-			pos = (end == st) ? advanceIndex(hs, end, e.unicode) : end;
+			if (end == st) {
+				if (isLat1) pos = end + 1;
+				else { if (hs == null) hs = toHxCached(sPtr); pos = advanceIndex(hs, end, e.unicode); }
+			} else {
+				pos = end;
+			}
 		}
 		setLastIndex(o, 0);
 		return found ? Val.ofArr(out) : Val.NULL();
@@ -842,6 +848,11 @@ class RegExpRt {
 		if (rxVal == Val.EXC()) return Val.EXC();
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
+		if ((Mem.getI32(sPtr, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0) {
+			var jr = findJitLatin1(e, sPtr, 0, e.sticky);
+			if (jr == 0) return Val.ofInt(-1);
+			if (jr == 1) return Val.ofInt(RegexJit.capAt(0));
+		}
 		var hs = toHxCached(sPtr);
 		var end = findBounds(e, hs, 0, e.sticky);
 		return Val.ofInt(end < 0 ? -1 : matchStart);
@@ -1102,45 +1113,72 @@ class RegExpRt {
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
-		var hs = toHxCached(sPtr);
-		var n = hs.length;
+		var n = Heap.strLen(sPtr);
+		var isLat1 = (Mem.getI32(sPtr, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0;
+		var hs:String = null;
 
 		if (n == 0) {
-			var z = findBounds(e, hs, 0, false);
-			if (z < 0) Heap.arrPush(out, Val.ofStr(sPtr));
+			var jr0 = isLat1 ? findJitLatin1(e, sPtr, 0, false) : -1;
+			if (jr0 == 0) {
+				Heap.arrPush(out, Val.ofStr(sPtr));
+			} else if (jr0 < 0) {
+				hs = toHxCached(sPtr);
+				if (findBounds(e, hs, 0, false) < 0) Heap.arrPush(out, Val.ofStr(sPtr));
+			}
 			return Val.ofArr(out);
 		}
 
 		var p = 0;
 		var q = 0;
 		var pushed = 0;
+		var ng = comp.groups;
 		while (q < n && pushed < lim) {
 			var st:Int;
 			var end:Int;
 			var caps:Null<Array<Int>> = null;
-			if (comp.groups == 0) {
-				end = findBounds(e, hs, q, false);
-				if (end < 0) break;
-				st = matchStart;
+			var usedJit = false;
+			var jr = isLat1 ? findJitLatin1(e, sPtr, q, false) : -1;
+			if (jr == 0) break;
+			if (jr == 1) {
+				st = RegexJit.capAt(0);
+				end = RegexJit.capAt(1);
+				usedJit = true;
 			} else {
-				caps = findCaps(e, hs, q, false);
-				if (caps == null) break;
-				st = caps[0];
-				end = caps[1];
+				if (hs == null) hs = toHxCached(sPtr);
+				if (ng == 0) {
+					end = findBounds(e, hs, q, false);
+					if (end < 0) break;
+					st = matchStart;
+				} else {
+					caps = findCaps(e, hs, q, false);
+					if (caps == null) break;
+					st = caps[0];
+					end = caps[1];
+				}
 			}
 			if (end == p) {
-				q = advanceIndex(hs, q, e.unicode);
+				if (isLat1) q++;
+				else { if (hs == null) hs = toHxCached(sPtr); q = advanceIndex(hs, q, e.unicode); }
 				continue;
 			}
 			Heap.arrPush(out, Val.ofStr(Heap.strSlice(sPtr, p, st - p)));
 			pushed++;
 			if (pushed >= lim) return Val.ofArr(out);
-			if (caps != null && comp.groups > 0) {
-				for (gi in 1...(comp.groups + 1)) {
-					var cs = caps[gi * 2], ce = caps[gi * 2 + 1];
-					Heap.arrPush(out, (cs < 0 || ce < 0) ? Val.UNDEF() : Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
-					pushed++;
-					if (pushed >= lim) return Val.ofArr(out);
+			if (ng > 0) {
+				if (usedJit) {
+					for (gi in 1...(ng + 1)) {
+						var cs = RegexJit.capAt(gi * 2), ce = RegexJit.capAt(gi * 2 + 1);
+						Heap.arrPush(out, (cs < 0 || ce < 0) ? Val.UNDEF() : Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
+						pushed++;
+						if (pushed >= lim) return Val.ofArr(out);
+					}
+				} else if (caps != null) {
+					for (gi in 1...(ng + 1)) {
+						var cs = caps[gi * 2], ce = caps[gi * 2 + 1];
+						Heap.arrPush(out, (cs < 0 || ce < 0) ? Val.UNDEF() : Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
+						pushed++;
+						if (pushed >= lim) return Val.ofArr(out);
+					}
 				}
 			}
 			p = end;

@@ -1607,6 +1607,36 @@ class SsaA64 {
 						if (d != 0) a.movR(true, d, 0);
 						a.bLabel(done);
 					});
+				} else if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+					var d = dstGpr(ins.id, 0);
+					var slow = a.newLabel(), done = a.newLabel();
+					getGprIn(ins.a, 0);
+					getGprIn(ins.b, 1);
+					checkTag(0, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
+					a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow); // idx must be INT
+					a.logicI(0, true, 16, 0, -1, 0xFFFF); // x16 = Obj*
+					a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+					a.cbz(false, 17, slow, true); // must be dict mode (sid == 0)
+					a.ldst(true, 4, false, false, 17, 16, Val.OBJ_CAP);
+					a.tbz(17, 30, slow, true); // proto obj -> slow
+					a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow); // idx >=u elemsCap
+					ldr64(16, 16, Val.OBJ_OVERFLOW);
+					a.ldstR(true, 8, false, true, 17, 16, 1, true, 6);
+					movI64(2, Val.HOLE());
+					a.cmpR(true, 17, 2); a.bcond(Asm.EQ, slow);
+					a.movR(true, d, 17);
+					a.bind(done);
+					putGpr(ins.id, d);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, 0);
+						getGprIn(ins.b, 1);
+						movPtr(2, eic);
+						callHelper(JitA64.H_GET_ELEM);
+						checkExc();
+						if (d != 0) a.movR(true, d, 0);
+						a.bLabel(done);
+					});
 				} else {
 					getGprIn(ins.a, 0);
 					getGprIn(ins.b, 1);
@@ -1667,6 +1697,33 @@ class SsaA64 {
 					a.bLabel(done);
 					a.bind(notVal);
 					a.bLabel(slow);
+					a.bind(done);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, 0);
+						getGprIn(ins.b, 1);
+						getGprIn(ins.c, 2);
+						movPtr(3, eic);
+						callHelper(JitA64.H_SET_ELEM);
+						checkExc();
+						a.bLabel(done);
+					});
+				} else if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+					var slow = a.newLabel(), done = a.newLabel();
+					getGprIn(ins.a, 0);
+					getGprIn(ins.b, 1);
+					getGprIn(ins.c, 2);
+					checkTag(0, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
+					a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow); // idx must be INT
+					a.logicI(0, true, 3, 0, -1, 0xFFFF); // x3 = Obj*
+					a.ldst(true, 4, false, false, 17, 3, Val.OBJ_SHAPE_ID);
+					a.cbz(false, 17, slow, true); // must be dict mode (sid == 0)
+					a.ldst(true, 4, false, false, 17, 3, Val.OBJ_CAP);
+					a.tbz(17, 30, slow, true); // proto obj -> slow
+					a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow); // idx >=u elemsCap
+					ldr64(16, 3, Val.OBJ_OVERFLOW);
+					a.ldstR(false, 8, false, true, 2, 16, 1, true, 6);
+					emitWb(3, ins.c);
 					a.bind(done);
 					cold.push(() -> {
 						a.bind(slow);

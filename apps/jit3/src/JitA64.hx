@@ -4777,6 +4777,34 @@ class JitA64 {
 			return;
 		}
 
+		// Dense integer-indexed Obj fast path (`obj[intIdx]` when EIC_BIT_OBJ_INT seen!)
+		if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+			var rObj = regOf(rb, 0), rIdx = regOf(rk, 1);
+			var slow2 = a.newLabel(), done2 = a.newLabel();
+			checkTag(rObj, 4); a.bcond(Asm.NE, slow2);
+			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow2); }
+			a.logicI(0, true, 16, rObj, -1, 0xFFFF);
+			a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+			a.cbz(false, 17, slow2, true);
+			a.ldst(true, 4, false, false, 17, 16, Val.OBJ_CAP);
+			a.tbz(17, 30, slow2, true);
+			a.cmpR(false, rIdx, 17); a.bcond(Asm.HS, slow2);
+			ldr64(16, 16, Val.OBJ_OVERFLOW);
+			a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
+			movI64(17, Val.HOLE());
+			a.cmpR(true, 0, 17); a.bcond(Asm.EQ, slow2);
+			a.bind(done2);
+			storeV(ra, 0);
+			setKnownInt(ra, false);
+			addCold(() -> {
+				a.bind(slow2);
+				loadV(0, rb); loadV(1, rk); movPtr(2, eic);
+				callHelper(H_GET_ELEM); checkExc();
+				a.bLabel(done2);
+			});
+			return;
+		}
+
 		// Keyed-object ElemIC fast path (`obj[strKey]` when bit 12 seen!)
 		if ((kinds & Val.EIC_BIT_OBJ) != 0) {
 			var slow2 = a.newLabel(), done2 = a.newLabel();
@@ -5110,6 +5138,32 @@ class JitA64 {
 				loadV(0, ra); loadV(1, rb); loadV(2, rv); movPtr(3, eic);
 				callHelper(H_SET_ELEM); checkExc();
 				a.bLabel(done);
+			});
+			return;
+		}
+
+		// Dense integer-indexed Obj SET_ELEM fast path (`obj[intIdx] = val` when EIC_BIT_OBJ_INT seen!)
+		if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+			var kIdx = isKnownInt(rb), kVal = isKnownInt(rv);
+			var rObj = regOf(ra, 0), rIdx = regOf(rb, 1), rVal = regOf(rv, 2);
+			var slow2 = a.newLabel(), done2 = a.newLabel();
+			checkTag(rObj, 4); a.bcond(Asm.NE, slow2);
+			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow2); }
+			a.logicI(0, true, 16, rObj, -1, 0xFFFF);
+			a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+			a.cbz(false, 17, slow2, true);
+			a.ldst(true, 4, false, false, 17, 16, Val.OBJ_CAP);
+			a.tbz(17, 30, slow2, true);
+			a.cmpR(false, rIdx, 17); a.bcond(Asm.HS, slow2);
+			ldr64(3, 16, Val.OBJ_OVERFLOW);
+			a.ldstR(false, 8, false, true, rVal, 3, rIdx, true, 6);
+			if (!kVal) emitWb(16);
+			a.bind(done2);
+			addCold(() -> {
+				a.bind(slow2);
+				loadV(0, ra); loadV(1, rb); loadV(2, rv); movPtr(3, eic);
+				callHelper(H_SET_ELEM); checkExc();
+				a.bLabel(done2);
 			});
 			return;
 		}

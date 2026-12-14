@@ -198,7 +198,33 @@ class RegexJit {
 			a.ldst(true, 4, false, false, 0, 29, 96);
 			a.cbz(false, 0, skipScan, true); // sticky -> don't advance k!
 			if (firstByte >= 0) {
-				var fbLoop = a.newLabel();
+				var swarLoop = a.newLabel(), swarHit = a.newLabel(), fbLoop = a.newLabel();
+				// 8-byte SWAR scan for firstByte!
+				var ones:I64 = (0x01010101 : I64) | ((0x01010101 : I64) << 32);
+				var highs:I64 = (0x80808080 : I64) | ((0x80808080 : I64) << 32);
+				var fb = (firstByte & 0xFF : I64);
+				var pat:I64 = fb | (fb << 8) | (fb << 16) | (fb << 24) | (fb << 32) | (fb << 40) | (fb << 48) | (fb << 56);
+				a.movI(true, 1, pat.toInt(), (pat >>> 32).toInt());
+				a.movI(true, 2, ones.toInt(), (ones >>> 32).toInt());
+				a.movI(true, 3, highs.toInt(), (highs >>> 32).toInt());
+				a.bind(swarLoop);
+				a.addSubI(0, false, 4, 21, 8);
+				a.cmpR(false, 4, 20);
+				a.bcond(A64.GT, fbLoop);
+				a.ldstR(true, 8, false, true, 0, 19, 21, false, 2); // ldr x0, [x19, w21, uxtw]
+				a.logicR(2, true, 0, 0, 1); // eor x0, x0, x1
+				a.addSubR(2, true, 4, 0, 2); // sub x4, x0, x2
+				a.b.u32(0x8A200084); // bic x4, x4, x0
+				a.b.u32(0xEA030084); // ands x4, x4, x3
+				a.bcond(A64.NE, swarHit);
+				a.addSubI(0, false, 21, 21, 8);
+				a.bLabel(swarLoop);
+				a.bind(swarHit);
+				a.b.u32(0xDAC00084); // rbit x4, x4
+				a.b.u32(0xDAC01084); // clz x4, x4
+				a.lsrI(false, 4, 4, 3);
+				a.addSubR(0, false, 21, 21, 4);
+				a.bLabel(skipScan);
 				a.bind(fbLoop);
 				a.cmpR(false, 21, 20);
 				a.bcond(A64.GE, failRetL);
@@ -709,7 +735,35 @@ class RegexJit {
 			a.testRR(4, X64.RAX, X64.RAX);
 			a.jcc(CC.NE, skipScan);
 			if (firstByte >= 0) {
-				var fbLoop = a.newLabel();
+				var swarLoop = a.newLabel(), swarHit = a.newLabel(), fbLoop = a.newLabel();
+				var ones:I64 = (0x01010101 : I64) | ((0x01010101 : I64) << 32);
+				var highs:I64 = (0x80808080 : I64) | ((0x80808080 : I64) << 32);
+				var fb = (firstByte & 0xFF : I64);
+				var pat:I64 = fb | (fb << 8) | (fb << 16) | (fb << 24) | (fb << 32) | (fb << 40) | (fb << 48) | (fb << 56);
+				a.movRI64(X64.R8, pat.toInt(), (pat >>> 32).toInt());
+				a.movRI64(X64.R9, ones.toInt(), (ones >>> 32).toInt());
+				a.movRI64(X64.R10, highs.toInt(), (highs >>> 32).toInt());
+				a.bind(swarLoop);
+				a.movRR(4, X64.RCX, X64.R13);
+				a.aluRI(X64.ADD, 4, X64.RCX, 8);
+				a.aluRR(X64.CMP, 4, X64.RCX, X64.R12);
+				a.jcc(CC.G, fbLoop);
+				a.movRR(4, X64.RCX, X64.R13);
+				a.load(8, X64.RAX, new M(X64.RBX, 0, X64.RCX, 1));
+				a.aluRR(X64.XOR, 8, X64.RAX, X64.R8);
+				a.movRR(8, X64.RDX, X64.RAX);
+				a.aluRR(X64.SUB, 8, X64.RDX, X64.R9);
+				a.not(8, X64.RAX);
+				a.aluRR(X64.AND, 8, X64.RAX, X64.RDX);
+				a.aluRR(X64.AND, 8, X64.RAX, X64.R10);
+				a.jcc(CC.NE, swarHit);
+				a.aluRI(X64.ADD, 4, X64.R13, 8);
+				a.jmp(swarLoop);
+				a.bind(swarHit);
+				a.b.u8(0x48); a.b.u8(0x0F); a.b.u8(0xBC); a.b.u8(0xC0); // bsf rax, rax
+				a.shiftI(X64.SHR, 4, X64.RAX, 3);
+				a.aluRR(X64.ADD, 4, X64.R13, X64.RAX);
+				a.jmp(skipScan);
 				a.bind(fbLoop);
 				a.aluRR(X64.CMP, 4, X64.R13, X64.R12);
 				a.jcc(CC.GE, failRetL);

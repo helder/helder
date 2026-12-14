@@ -510,6 +510,13 @@ class Gc {
 				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
 				if (sid == 0) {
 					markPtr(Mem.getPtr(p, Val.OBJ_SHAPE)); // GC_DICT
+					var cap = Mem.getI32(p, Val.OBJ_CAP);
+					if ((cap & 0x40000000) == 0 && cap > 0) {
+						var el = Mem.getPtr(p, Val.OBJ_OVERFLOW);
+						if (!el.isNull()) {
+							for (i in 0...cap) markVal(Mem.getI64(el, i * 8));
+						}
+					}
 				} else {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
 					if (!sh.isNull()) {
@@ -594,7 +601,8 @@ class Gc {
 		var p = hdr.add(Val.GC_HDR);
 		switch kind {
 			case Val.GC_OBJ:
-				if (Mem.getI32(p, Val.OBJ_SHAPE_ID) != 0) {
+				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
+				if (sid != 0 || ((Mem.getI32(p, Val.OBJ_CAP) & 0x40000000) == 0 && Mem.getI32(p, Val.OBJ_CAP) > 0)) {
 					var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 					if (!ov.isNull()) Heap.rawFree(ov);
 				}
@@ -616,7 +624,9 @@ class Gc {
 	static inline function liveExtSize(p:Ptr, kind:Int):Int {
 		return switch kind {
 			case Val.GC_OBJ:
-				Mem.getI32(p, Val.OBJ_SHAPE_ID) != 0 ? Mem.getI32(p, Val.OBJ_CAP) * 8 : 0;
+				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
+				var cap = Mem.getI32(p, Val.OBJ_CAP);
+				(sid != 0 || (cap & 0x40000000) == 0) ? (cap & 0x3FFFFFFF) * 8 : 0;
 			case Val.GC_ARR:
 				var d = Mem.getPtr(p, Val.ARR_DATA);
 				d.isNull() || d == p.add(Val.ARR_INLINE) ? 0 : Mem.getI32(p, Val.ARR_CAP) * Heap.elemSize(Mem.getI32(p, Val.ARR_KIND));

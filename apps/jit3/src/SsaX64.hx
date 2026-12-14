@@ -82,9 +82,13 @@ class SsaX64 {
 		a.bind(wbDone);
 		cold.push(() -> {
 			a.bind(wbL);
+			a.push(Asm.R10);
+			a.push(Asm.R10);
 			if (objReg != Asm.R11) a.movRR(8, Asm.R11, objReg);
 			a.load(8, Asm.R10, new M(Asm.RBP, slotHelp()));
 			a.callM(new M(Asm.R10, JitA64.H_WB_STUB * 8));
+			a.pop(Asm.R10);
+			a.pop(Asm.R10);
 			a.jmp(wbDone);
 		});
 		if (objId >= 0) { wbObj1 = wbObj0; wbObj0 = objId; }
@@ -1520,6 +1524,41 @@ class SsaX64 {
 						callHelper(JitA64.H_GET_ELEM); checkExc();
 						a.jmp(done);
 					});
+				} else if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+					var slow = a.newLabel(), done = a.newLabel();
+					getGprIn(ins.a, Asm.RAX);
+					getGprIn(ins.b, Asm.RCX);
+					checkTag(Asm.RAX, 4); a.jcc(CC.NE, slow); // T_OBJ (-4)
+					a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
+					a.movRR(4, Asm.RCX, Asm.RCX);
+					untagPtr(Asm.RDX, Asm.RAX); // RDX = Obj*
+					a.load(4, Asm.R11, new M(Asm.RDX, Val.OBJ_SHAPE_ID));
+					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, slow);
+					a.load(4, Asm.R11, new M(Asm.RDX, Val.OBJ_CAP));
+					a.testRI(4, Asm.R11, 0x40000000); a.jcc(CC.NE, slow);
+					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
+					a.load(8, Asm.RDX, new M(Asm.RDX, Val.OBJ_OVERFLOW));
+					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+					movI64(Asm.R11, Val.HOLE());
+					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.E, slow);
+					a.bind(done);
+					putGpr(ins.id, Asm.RAX);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, Asm.RAX);
+						getGprIn(ins.b, Asm.RCX);
+						if (win) {
+							a.movRR(8, Asm.RDX, Asm.RCX);
+							a.movRR(8, Asm.RCX, Asm.RAX);
+							movPtr(Asm.R8, eic);
+						} else {
+							a.movRR(8, Asm.RDI, Asm.RAX);
+							a.movRR(8, Asm.RSI, Asm.RCX);
+							movPtr(Asm.RDX, eic);
+						}
+						callHelper(JitA64.H_GET_ELEM); checkExc();
+						a.jmp(done);
+					});
 				} else {
 					getGprIn(ins.a, Asm.RAX);
 					getGprIn(ins.b, Asm.RCX);
@@ -1562,6 +1601,42 @@ class SsaX64 {
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_VAL); a.jcc(CC.B, slow);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY); a.jcc(CC.A, slow);
 					a.store(8, new M(Asm.RAX, 0, Asm.RCX, 8), Asm.RDX);
+					a.bind(done);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, Asm.RAX);
+						getGprIn(ins.b, Asm.RCX);
+						getGprIn(ins.c, Asm.RDX);
+						if (win) {
+							a.movRR(8, Asm.R8, Asm.RDX);
+							a.movRR(8, Asm.RDX, Asm.RCX);
+							a.movRR(8, Asm.RCX, Asm.RAX);
+							movPtr(Asm.R9, eic);
+						} else {
+							a.movRR(8, Asm.RDI, Asm.RAX);
+							a.movRR(8, Asm.RSI, Asm.RCX);
+							movPtr(Asm.RCX, eic);
+						}
+						callHelper(JitA64.H_SET_ELEM); checkExc();
+						a.jmp(done);
+					});
+				} else if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+					var slow = a.newLabel(), done = a.newLabel();
+					getGprIn(ins.a, Asm.RAX);
+					getGprIn(ins.b, Asm.RCX);
+					getGprIn(ins.c, Asm.RDX);
+					checkTag(Asm.RAX, 4); a.jcc(CC.NE, slow); // T_OBJ (-4)
+					a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
+					a.movRR(4, Asm.RCX, Asm.RCX);
+					untagPtr(Asm.RAX, Asm.RAX); // RAX = Obj*
+					a.load(4, Asm.R11, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, slow);
+					a.load(4, Asm.R11, new M(Asm.RAX, Val.OBJ_CAP));
+					a.testRI(4, Asm.R11, 0x40000000); a.jcc(CC.NE, slow);
+					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
+					a.load(8, Asm.R11, new M(Asm.RAX, Val.OBJ_OVERFLOW));
+					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
+					emitWb(Asm.RAX, ins.c);
 					a.bind(done);
 					cold.push(() -> {
 						a.bind(slow);
