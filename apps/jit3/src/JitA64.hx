@@ -265,8 +265,8 @@ class JitA64 {
 	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1) return;
 		var cs = computeIcChecksum(p);
-		var trySsa = SsaBuilder.enabled && !p.isTier2 && p.deoptCount < 4 && SsaBuilder.canCompile(p)
-			&& (SsaBuilder.forceAll || (p.optProto == null && !IrOpt.analyze(p).keys().hasNext()));
+		var trySsa = SsaBuilder.enabled && !p.isTier2 && p.deoptCount < 3 && SsaBuilder.canCompile(p)
+			&& (SsaBuilder.forceAll || p.optProto == null);
 		if (cs == p.icChecksum && !trySsa) return;
 		syncOptProtoIcs(p);
 		p.recompileCount++;
@@ -528,11 +528,22 @@ class JitA64 {
 		if (SsaBuilder.trace) {
 			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} cnt=${p.deoptCount}\n');
 		}
-		if (p.deoptCount >= 4 && !p.tier1Entry.isNull()) {
+		var res = Vm.interpLoop(p, fn, regs, Ptr.nil(), 0, startPc);
+		if (p.deoptCount <= 2) {
+			// Recompile Tier-2 SSA with the newly recorded sawDbl & IC feedback from interpLoop!
+			var np = JitMem.isX64() ? SsaX64.compile(p) : SsaA64.compile(p);
+			if (!np.isNull()) {
+				Mem.setPtr(p.meta, Val.FM_ENTRY, np);
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${p.name}#${p.id}\n');
+			} else if (!p.tier1Entry.isNull()) {
+				Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
+				p.isTier2 = false;
+			}
+		} else if (!p.tier1Entry.isNull()) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
 			p.isTier2 = false;
 		}
-		return Vm.interpLoop(p, fn, regs, Ptr.nil(), 0, startPc);
+		return res;
 	}
 
 	// ---- Public Compilation Entry Points ----

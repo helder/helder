@@ -1,0 +1,859 @@
+import SsaIr;
+
+// Tier-2 SSA Optimization Pipeline (Slice 2):
+//   1. Exact Dominator Tree (Cooper-Harvey-Kennedy over RPO)
+//   2. Natural Loop Detection + Dedicated Preheader Insertion
+//   3. LICM (innermost-first: guards, unboxes, pure ops, invariant slot/arr/global loads)
+//   4. Dominator-Tree GVN + Constant Folding + Dominating Guard & Load Elimination + Store-to-Load Forwarding
+//   5. Bounds Check Elimination (MOD_I32_POS and canonical induction variables 0 <= iv < len)
+//
+// Architecture-independent and 100% sound via preheader deopt snapshots (`entryDeoptId`).
+@:hxmc.unsafe(gc)
+class SsaOpt {
+	static inline var KILL_SHAPE    = 1;
+	static inline var KILL_ARR_META = 2;
+	static inline var KILL_GLOB     = 4;
+	static inline var KILL_ANY_SLOT = 8;
+
+	public static function run(fn:SsaFunc) {
+		if (fn.rpo.length <= 1 && fn.blocks[0].insts.length < 4) return;
+
+		// 1. Insert preheaders for natural loops (enables LICM!)
+		var idom = computeDom(fn);
+		var loops = findLoops(fn, idom);
+		if (loops.length > 0) {
+			if (insertPreheaders(fn, loops)) {
+				recomputeRpo(fn);
+				idom = computeDom(fn);
+				loops = findLoops(fn, idom);
+			}
+		}
+
+		// 2. LICM (innermost loops first)
+		if (loops.length > 0) {
+			runLicm(fn, idom, loops);
+		}
+
+		// 3. Dominator-tree GVN + Constant Folding + Dominating Guard/Load Elimination
+		runGvn(fn, idom, loops);
+
+		// 4. Bounds Check Elimination (MOD_I32_POS + canonical loop IVs)
+		if (loops.length > 0 || fn.insts.length > 0) {
+			runBce(fn, idom, loops);
+		}
+	}
+
+	// ---- Recompute RPO after CFG mutation (preheader insertion) ----
+	public static function recomputeRpo(fn:SsaFunc) {
+		var nb = fn.blocks.length;
+		var vis = [for (_ in 0...nb) false];
+		var post:Array<Int> = [];
+		var stackB:Array<Int> = [0];
+		var stackI:Array<Int> = [0];
+		vis[0] = true;
+		while (stackB.length > 0) {
+			var top = stackB.length - 1;
+			var u = stackB[top];
+			var si = stackI[top];
+			var succs = fn.blocks[u].succs;
+			if (si < succs.length) {
+				stackI[top] = si + 1;
+				var v = succs[si];
+				if (!vis[v]) {
+					vis[v] = true;
+					stackB.push(v);
+					stackI.push(0);
+				}
+			} else {
+				stackB.pop();
+				stackI.pop();
+				post.push(u);
+			}
+		}
+		for (b in fn.blocks) { b.rpoIdx = -1; b.isLoopHeader = false; }
+		fn.rpo = [];
+		var i = post.length - 1;
+		while (i >= 0) {
+			var bid = post[i--];
+			fn.blocks[bid].rpoIdx = fn.rpo.length;
+			fn.rpo.push(bid);
+		}
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (s in b.succs) if (fn.blocks[s].rpoIdx >= 0 && fn.blocks[s].rpoIdx <= b.rpoIdx) fn.blocks[s].isLoopHeader = true;
+		}
+	}
+
+	// ---- Cooper-Harvey-Kennedy iterative dominator tree ----
+	public static function computeDom(fn:SsaFunc):Array<Int> {
+		var nb = fn.blocks.length;
+		var idom = [for (_ in 0...nb) -1];
+		idom[0] = 0;
+
+		inline function intersect(b1:Int, b2:Int):Int {
+			var f1 = b1, f2 = b2;
+			while (f1 != f2) {
+				while (fn.blocks[f1].rpoIdx > fn.blocks[f2].rpoIdx) f1 = idom[f1];
+				while (fn.blocks[f2].rpoIdx > fn.blocks[f1].rpoIdx) f2 = idom[f2];
+			}
+			return f1;
+		}
+
+		var changed = true;
+		var guard = 0;
+		while (changed && guard < 64) {
+			changed = false;
+			guard++;
+			for (ri in 1...fn.rpo.length) {
+				var b = fn.rpo[ri];
+				var preds = fn.blocks[b].preds;
+				var newIdom = -1;
+				for (p in preds) {
+					if (fn.blocks[p].rpoIdx < 0) continue;
+					if (idom[p] >= 0) {
+						newIdom = newIdom < 0 ? p : intersect(p, newIdom);
+					}
+				}
+				if (newIdom >= 0 && idom[b] != newIdom) {
+					idom[b] = newIdom;
+					changed = true;
+				}
+			}
+		}
+		return idom;
+	}
+
+	public static function dominates(idom:Array<Int>, a:Int, b:Int):Bool {
+		if (a == b) return true;
+		var cur = b;
+		var g = 0;
+		while (cur != 0 && cur >= 0 && g < 512) {
+			cur = idom[cur];
+			if (cur == a) return true;
+			g++;
+		}
+		return a == 0 && cur == 0;
+	}
+
+	static function findLoops(fn:SsaFunc, idom:Array<Int>):Array<SsaLoop> {
+		var hdrBack:Map<Int, Array<Int>> = new Map();
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (s in b.succs) {
+				if (fn.blocks[s].rpoIdx >= 0 && dominates(idom, s, bid)) {
+					var arr = hdrBack.get(s);
+					if (arr == null) { arr = []; hdrBack.set(s, arr); }
+					arr.push(bid);
+				}
+			}
+		}
+		var loops:Array<SsaLoop> = [];
+		for (h in hdrBack.keys()) {
+			var backs = hdrBack.get(h);
+			var body:Map<Int, Bool> = new Map();
+			body.set(h, true);
+			var work:Array<Int> = [];
+			for (u in backs) {
+				if (!body.exists(u)) { body.set(u, true); work.push(u); }
+			}
+			var wi = 0;
+			while (wi < work.length) {
+				var cur = work[wi++];
+				for (p in fn.blocks[cur].preds) {
+					if (fn.blocks[p].rpoIdx >= 0 && !body.exists(p)) {
+						body.set(p, true);
+						work.push(p);
+					}
+				}
+			}
+			var bodyList:Array<Int> = [];
+			for (bid in fn.rpo) if (body.exists(bid)) bodyList.push(bid);
+			loops.push(new SsaLoop(h, body, bodyList, backs));
+		}
+		// Sort innermost first (smallest body first)
+		loops.sort((a, b) -> a.bodyList.length - b.bodyList.length);
+		return loops;
+	}
+
+	// ---- Insert dedicated preheader blocks for natural loops (h != 0) ----
+	static function insertPreheaders(fn:SsaFunc, loops:Array<SsaLoop>):Bool {
+		var mutated = false;
+		var headerSet:Map<Int, Bool> = new Map();
+		for (L in loops) headerSet.set(L.header, true);
+
+		for (L in loops) {
+			var h = L.header;
+			if (h == 0) continue; // entry block cannot have a preheader before block 0
+			var hb = fn.blocks[h];
+			var outPreds:Array<Int> = [];
+			var inPreds:Array<Int> = [];
+			var outIdx:Array<Int> = [];
+			var inIdx:Array<Int> = [];
+			for (pi in 0...hb.preds.length) {
+				var p = hb.preds[pi];
+				if (fn.blocks[p].rpoIdx < 0) continue;
+				if (L.body.exists(p)) { inPreds.push(p); inIdx.push(pi); }
+				else { outPreds.push(p); outIdx.push(pi); }
+			}
+			if (outPreds.length == 0) continue;
+			// Already a clean dedicated preheader at preds[0]?
+			if (outPreds.length == 1 && outIdx[0] == 0) {
+				var op = fn.blocks[outPreds[0]];
+				if (op.succs.length == 1 && !headerSet.exists(op.id)) {
+					L.preheader = op.id;
+					continue;
+				}
+			}
+
+			// Create new preheader block `ph`
+			var phId = fn.blocks.length;
+			var ph = new SsaBlock(phId, hb.startPc, hb.startPc);
+			ph.term = SsaTerm.JUMP;
+			ph.termT0 = h;
+			ph.succs = [h];
+			ph.preds = outPreds.copy();
+			fn.blocks.push(ph);
+
+			// Redirect all outPreds edges h -> ph
+			for (opId in outPreds) {
+				var op = fn.blocks[opId];
+				if (op.termT0 == h) op.termT0 = phId;
+				if (op.termT1 == h) op.termT1 = phId;
+				for (si in 0...op.succs.length) if (op.succs[si] == h) op.succs[si] = phId;
+			}
+
+			// Rebuild hb.preds as [phId, ...inPreds] and rewrite hb.phis!
+			hb.preds = [phId];
+			for (ip in inPreds) hb.preds.push(ip);
+
+			for (phi in hb.phis) {
+				if (phi.dead) continue;
+				var preVal:Int;
+				if (outIdx.length == 1) {
+					preVal = phi.args[outIdx[0]];
+				} else {
+					var phPhi = fn.addInst(ph, SsaOp.PHI, phi.rep);
+					phPhi.args = [for (oi in outIdx) phi.args[oi]];
+					preVal = phPhi.id;
+				}
+				var newArgs:Array<Int> = [preVal];
+				for (ii in inIdx) newArgs.push(phi.args[ii]);
+				phi.args = newArgs;
+			}
+
+			// Add ph to any enclosing outer loop bodies that contain `h`
+			for (other in loops) {
+				if (other != L && other.body.exists(h)) {
+					other.body.set(phId, true);
+					other.bodyList.push(phId);
+				}
+			}
+			L.preheader = phId;
+			mutated = true;
+		}
+		return mutated;
+	}
+
+	// ---- Compute memory/effect kill summary for a loop ----
+	static function analyzeLoopKills(fn:SsaFunc, L:SsaLoop) {
+		L.killMask = 0;
+		L.writtenSlots = new Map();
+		for (bid in L.bodyList) {
+			var b = fn.blocks[bid];
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				switch ins.op {
+					case SsaOp.STORE_SLOT:
+						L.writtenSlots.set(ins.imm, true);
+						if (ins.imm2 > 0) L.killMask |= KILL_SHAPE;
+					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
+						L.killMask |= KILL_ARR_META;
+					case SsaOp.STORE_GLOB:
+						L.killMask |= KILL_GLOB;
+					case SsaOp.STORE_UPVAL | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL:
+						// Packed array element stores do NOT mutate arr.len, arr.data, shapes, or object slots!
+					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H:
+						// Allocation does not mutate existing objects/arrays/globals!
+					case _:
+						if (SsaOp.isCall(ins.op)) {
+							L.killMask |= KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_ANY_SLOT;
+						}
+				}
+			}
+		}
+	}
+
+	// ---- Build sound preheader deopt snapshot for loop header `h` ----
+	static function buildPreheaderDeopt(fn:SsaFunc, L:SsaLoop):Int {
+		var hb = fn.blocks[L.header];
+		if (hb.entryDeoptId < 0) return -1;
+		var hd = fn.deopts[hb.entryDeoptId];
+		// Map each phi in hb.phis -> its preheader incoming arg (args[0] since ph is hb.preds[0])
+		var phiPre:Map<Int, Int> = new Map();
+		for (phi in hb.phis) {
+			if (!phi.dead && phi.args != null && phi.args.length > 0) {
+				phiPre.set(phi.id, phi.args[0]);
+			}
+		}
+		var newVals:Array<Int> = [];
+		for (vid in hd.vals) {
+			var mv = vid;
+			if (mv >= 0) {
+				var ins0 = fn.insts[mv];
+				if ((ins0.op == SsaOp.BOX_I32 || ins0.op == SsaOp.BOX_F64 || ins0.op == SsaOp.BOX_BOOL) && phiPre.exists(ins0.a)) {
+					mv = phiPre.get(ins0.a);
+				} else if (phiPre.exists(mv)) {
+					mv = phiPre.get(mv);
+				}
+			}
+			// Every value in preheader deopt MUST be defined outside L (strictly before ph)!
+			if (mv < 0 || fn.insts[mv].dead || L.body.exists(fn.insts[mv].blk)) return -1;
+			newVals.push(mv);
+		}
+		return fn.addDeopt(hd.pc, hd.vregs.copy(), newVals);
+	}
+
+	// ---- LICM: hoist loop-invariant ops & guards into dedicated preheader ----
+	static function runLicm(fn:SsaFunc, idom:Array<Int>, loops:Array<SsaLoop>) {
+		for (L in loops) {
+			analyzeLoopKills(fn, L);
+			// Find dedicated preheader (hb.preds[0] when not in L.body and unique succ == header)
+			var h = L.header;
+			if (h == 0) continue;
+			var hb = fn.blocks[h];
+			if (hb.preds.length == 0) continue;
+			var phId = hb.preds[0];
+			if (L.body.exists(phId) || fn.blocks[phId].succs.length != 1) continue;
+			L.preheader = phId;
+			var ph = fn.blocks[phId];
+
+			// Identify blocks that are safe to hoist guarding ops from:
+			// `h` itself, plus the unique loop-body successor of `h` if `h` is a standard header-exit branch!
+			var safeGuardBlk:Map<Int, Bool> = new Map();
+			safeGuardBlk.set(h, true);
+			if (hb.succs.length == 1 && L.body.exists(hb.succs[0])) {
+				safeGuardBlk.set(hb.succs[0], true);
+			} else if (hb.succs.length == 2) {
+				var s0In = L.body.exists(hb.succs[0]);
+				var s1In = L.body.exists(hb.succs[1]);
+				if (s0In && !s1In) safeGuardBlk.set(hb.succs[0], true);
+				else if (s1In && !s0In) safeGuardBlk.set(hb.succs[1], true);
+			}
+
+			// Track values explicitly null/type-checked inside the loop so we never hoist a guard past a null check!
+			var checkedVals:Map<Int, Bool> = new Map();
+			for (bid in L.bodyList) {
+				var b = fn.blocks[bid];
+				for (ins in b.insts) {
+					if (ins.dead) continue;
+					if (ins.op == SsaOp.IS_NULLISH || ins.op == SsaOp.IS_NULL || ins.op == SsaOp.IS_UNDEF || ins.op == SsaOp.TRUTHY) {
+						if (ins.a >= 0) checkedVals.set(ins.a, true);
+					}
+				}
+				if (b.term == SsaTerm.BRANCH_VAL_EQ) {
+					if (b.termA >= 0) checkedVals.set(b.termA, true);
+					if (b.termB >= 0) checkedVals.set(b.termB, true);
+				}
+			}
+
+			var phDeoptId = -2; // lazily built only if a guarding op is actually hoisted!
+
+			inline function isInv(vid:Int):Bool {
+				if (vid < 0) return true;
+				var ins0 = fn.insts[vid];
+				return !L.body.exists(ins0.blk);
+			}
+
+			var changed = true;
+			var iter = 0;
+			while (changed && iter < 8) {
+				changed = false;
+				iter++;
+				for (bid in L.bodyList) {
+					var b = fn.blocks[bid];
+					var canHoistGuard = safeGuardBlk.exists(bid);
+					var keep:Array<SsaInst> = [];
+					for (ins in b.insts) {
+						if (ins.dead) continue;
+						var op = ins.op;
+						var needsGuardDeopt = false;
+						var eligible = false;
+
+						switch op {
+							case SsaOp.CONST_I32 | SsaOp.CONST_F64 | SsaOp.CONST_VAL
+								| SsaOp.ADD_I32 | SsaOp.SUB_I32 | SsaOp.MUL_I32
+								| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.BNOT_I32
+								| SsaOp.ADD_F64 | SsaOp.SUB_F64 | SsaOp.MUL_F64 | SsaOp.DIV_F64 | SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64
+								| SsaOp.I32_TO_F64 | SsaOp.BOX_I32 | SsaOp.BOX_F64 | SsaOp.BOX_BOOL
+								| SsaOp.CMP_I32 | SsaOp.CMP_F64 | SsaOp.IS_NULLISH | SsaOp.IS_UNDEF | SsaOp.IS_NULL | SsaOp.LNOT_BOOL:
+								eligible = true;
+
+							case SsaOp.UNBOX_I32 | SsaOp.UNBOX_F64 | SsaOp.TO_I32_TRUNC:
+								eligible = canHoistGuard || !checkedVals.exists(ins.a);
+								needsGuardDeopt = true;
+
+							case SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF
+								| SsaOp.MUL_I32_OVF | SsaOp.NEG_I32_OVF | SsaOp.DIV_I32 | SsaOp.MOD_I32_POS:
+								eligible = canHoistGuard;
+								needsGuardDeopt = true;
+
+							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_FN_PID:
+								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
+								needsGuardDeopt = true;
+
+							case SsaOp.GUARD_EPOCH:
+								eligible = (L.killMask & KILL_SHAPE) == 0;
+								needsGuardDeopt = true;
+
+							case SsaOp.GUARD_ARR:
+								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_ARR_META) == 0;
+								needsGuardDeopt = true;
+
+							case SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_DATA:
+								eligible = (L.killMask & KILL_ARR_META) == 0;
+
+							case SsaOp.LOAD_SLOT:
+								eligible = (L.killMask & KILL_ANY_SLOT) == 0 && !L.writtenSlots.exists(ins.imm);
+
+							case SsaOp.LOAD_GLOB:
+								eligible = canHoistGuard && (L.killMask & KILL_GLOB) == 0;
+								needsGuardDeopt = true;
+
+							case _:
+						}
+
+						if (eligible && isInv(ins.a) && isInv(ins.b) && isInv(ins.c)) {
+							if (needsGuardDeopt) {
+								if (phDeoptId == -2) phDeoptId = buildPreheaderDeopt(fn, L);
+								if (phDeoptId < 0) {
+									keep.push(ins);
+									continue;
+								}
+								ins.deoptId = phDeoptId;
+							}
+							ins.blk = phId;
+							ph.insts.push(ins);
+							changed = true;
+						} else {
+							keep.push(ins);
+						}
+					}
+					b.insts = keep;
+				}
+			}
+		}
+	}
+
+	// ---- Dominator-Tree GVN + Constant Folding + Dominating Guard/Load Elimination ----
+	static function runGvn(fn:SsaFunc, idom:Array<Int>, loops:Array<SsaLoop>) {
+		var nb = fn.blocks.length;
+		var domChildren:Array<Array<Int>> = [for (_ in 0...nb) []];
+		for (bid in fn.rpo) {
+			if (bid != 0 && idom[bid] >= 0) domChildren[idom[bid]].push(bid);
+		}
+		// Map loop header -> loop kill summary so loop headers keep loop-invariant loads valid!
+		var loopByHdr:Map<Int, SsaLoop> = new Map();
+		for (L in loops) {
+			analyzeLoopKills(fn, L);
+			loopByHdr.set(L.header, L);
+		}
+
+		var nv = fn.insts.length;
+		var subst = [for (_ in 0...nv) -1];
+		var anySubst = false;
+		var anyDead = false;
+
+		inline function resolve(id:Int):Int {
+			if (id < 0) return -1;
+			var cur = id;
+			var g = 0;
+			while (cur < subst.length && subst[cur] >= 0 && subst[cur] != cur && g < 16) {
+				cur = subst[cur];
+				g++;
+			}
+			return cur;
+		}
+
+		var vmap:Map<String, Int> = new Map();
+		var undoKeys:Array<String> = [];
+		var undoPrev:Array<Int> = []; // -2 = did not exist
+		inline function putScoped(key:String, val:Int) {
+			var prev = vmap.exists(key) ? vmap.get(key) : -2;
+			undoKeys.push(key);
+			undoPrev.push(prev);
+			vmap.set(key, val);
+		}
+		inline function restoreTo(mark:Int) {
+			while (undoKeys.length > mark) {
+				var k = undoKeys.pop();
+				var p = undoPrev.pop();
+				if (p == -2) vmap.remove(k) else vmap.set(k, p);
+			}
+		}
+
+		var nextEpoch = 1;
+		// Per-slot epoch table (copy-on-write via small map per recursion level? Even simpler: undo stack!)
+		var slotEp:Map<Int, Int> = new Map();
+		var undoSlotK:Array<Int> = [];
+		var undoSlotP:Array<Int> = [];
+		inline function getSlotEp(slot:Int, baseEp:Int):Int {
+			return slotEp.exists(slot) ? slotEp.get(slot) : baseEp;
+		}
+		inline function setSlotEp(slot:Int, ep:Int) {
+			undoSlotK.push(slot);
+			undoSlotP.push(slotEp.exists(slot) ? slotEp.get(slot) : -1);
+			slotEp.set(slot, ep);
+		}
+		inline function restoreSlotTo(mark:Int) {
+			while (undoSlotK.length > mark) {
+				var k = undoSlotK.pop();
+				var p = undoSlotP.pop();
+				if (p == -1) slotEp.remove(k) else slotEp.set(k, p);
+			}
+		}
+
+		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int) {
+			var b = fn.blocks[bid];
+			var mapMark = undoKeys.length;
+			var slotMark = undoSlotK.length;
+
+			// On CFG merges, invalidate any memory/shape category that could be killed on another incoming path!
+			if (b.preds.length > 1) {
+				var L = loopByHdr.get(bid);
+				if (L != null) {
+					if ((L.killMask & KILL_SHAPE) != 0) shapeEp = ++nextEpoch;
+					if ((L.killMask & KILL_ARR_META) != 0) arrEp = ++nextEpoch;
+					if ((L.killMask & KILL_GLOB) != 0) globEp = ++nextEpoch;
+					if ((L.killMask & KILL_ANY_SLOT) != 0) {
+						baseSlotEp = ++nextEpoch;
+						// Clear per-slot overrides by recording undo
+						var keys = [for (k in slotEp.keys()) k];
+						for (k in keys) setSlotEp(k, baseSlotEp);
+					} else {
+						for (sk in L.writtenSlots.keys()) setSlotEp(sk, ++nextEpoch);
+					}
+				} else {
+					shapeEp = ++nextEpoch;
+					arrEp = ++nextEpoch;
+					globEp = ++nextEpoch;
+					baseSlotEp = ++nextEpoch;
+					var keys = [for (k in slotEp.keys()) k];
+					for (k in keys) setSlotEp(k, baseSlotEp);
+				}
+			}
+
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				if (ins.a >= 0) ins.a = resolve(ins.a);
+				if (ins.b >= 0) ins.b = resolve(ins.b);
+				if (ins.c >= 0) ins.c = resolve(ins.c);
+				if (ins.args != null) {
+					for (i in 0...ins.args.length) ins.args[i] = resolve(ins.args[i]);
+				}
+
+				var op = ins.op;
+
+				// Constant folding for I32 pure ops
+				if (ins.a >= 0 && ins.b >= 0 && fn.insts[ins.a].op == SsaOp.CONST_I32 && fn.insts[ins.b].op == SsaOp.CONST_I32) {
+					var ca = fn.insts[ins.a].imm;
+					var cb = fn.insts[ins.b].imm;
+					var folded = false;
+					var res = 0;
+					switch op {
+						case SsaOp.ADD_I32: res = ca + cb; folded = true;
+						case SsaOp.SUB_I32: res = ca - cb; folded = true;
+						case SsaOp.MUL_I32: res = ca * cb; folded = true;
+						case SsaOp.BAND_I32: res = ca & cb; folded = true;
+						case SsaOp.BOR_I32: res = ca | cb; folded = true;
+						case SsaOp.BXOR_I32: res = ca ^ cb; folded = true;
+						case SsaOp.SHL_I32: res = ca << (cb & 31); folded = true;
+						case SsaOp.SAR_I32: res = ca >> (cb & 31); folded = true;
+						case _:
+					}
+					if (folded) {
+						ins.op = SsaOp.CONST_I32;
+						ins.a = -1; ins.b = -1; ins.imm = res; ins.deoptId = -1;
+						op = SsaOp.CONST_I32;
+					}
+				}
+
+				// Build GVN key for eligible instructions
+				var key:String = null;
+				var noResultGuard = false;
+				switch op {
+					case SsaOp.CONST_I32:
+						key = "ci:" + ins.imm;
+					case SsaOp.CONST_F64:
+						key = "cf:" + ins.imm64.toInt() + ":" + (ins.imm64 >>> 32).toInt();
+					case SsaOp.CONST_VAL:
+						key = "cv:" + ins.imm64.toInt() + ":" + (ins.imm64 >>> 32).toInt();
+					case SsaOp.UNBOX_I32:
+						key = "ui:" + ins.a;
+					case SsaOp.TO_I32_TRUNC:
+						key = "ti:" + ins.a;
+					case SsaOp.UNBOX_F64:
+						key = "uf:" + ins.a;
+					case SsaOp.BOX_I32 | SsaOp.BOX_F64 | SsaOp.BOX_BOOL | SsaOp.I32_TO_F64
+						| SsaOp.NEG_I32_OVF | SsaOp.BNOT_I32 | SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64
+						| SsaOp.IS_NULLISH | SsaOp.IS_UNDEF | SsaOp.IS_NULL | SsaOp.LNOT_BOOL:
+						key = "u" + op + ":" + ins.a;
+					case SsaOp.ADD_I32_OVF | SsaOp.MUL_I32_OVF | SsaOp.ADD_I32 | SsaOp.MUL_I32
+						| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.ADD_F64 | SsaOp.MUL_F64:
+						var x = ins.a <= ins.b ? ins.a : ins.b;
+						var y = ins.a <= ins.b ? ins.b : ins.a;
+						key = "b" + op + ":" + x + ":" + y;
+					case SsaOp.SUB_I32_OVF | SsaOp.SUB_I32 | SsaOp.DIV_I32 | SsaOp.MOD_I32_POS
+						| SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.SUB_F64 | SsaOp.DIV_F64:
+						key = "b" + op + ":" + ins.a + ":" + ins.b;
+					case SsaOp.CMP_I32 | SsaOp.CMP_F64:
+						key = "c" + op + ":" + ins.imm + ":" + ins.a + ":" + ins.b;
+					case SsaOp.GUARD_OBJ_SHAPE:
+						key = "gs:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+					case SsaOp.GUARD_FN_PID:
+						key = "gf:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+						noResultGuard = true;
+					case SsaOp.GUARD_ARR:
+						key = "ga:" + arrEp + ":" + ins.a + ":" + ins.imm;
+					case SsaOp.GUARD_EPOCH:
+						key = "ge:" + shapeEp + ":" + ins.imm;
+						noResultGuard = true;
+					case SsaOp.GUARD_BOUNDS:
+						key = "gb:" + ins.a + ":" + ins.b;
+						noResultGuard = true;
+					case SsaOp.LOAD_ARR_LEN:
+						var av = fn.insts[ins.a].op == SsaOp.GUARD_ARR ? fn.insts[ins.a].a : ins.a;
+						key = "al:" + arrEp + ":" + av;
+					case SsaOp.LOAD_ARR_DATA:
+						var av = fn.insts[ins.a].op == SsaOp.GUARD_ARR ? fn.insts[ins.a].a : ins.a;
+						key = "ad:" + arrEp + ":" + av;
+					case SsaOp.LOAD_SLOT:
+						key = "ls:" + getSlotEp(ins.imm, baseSlotEp) + ":" + ins.a + ":" + ins.imm;
+					case SsaOp.LOAD_GLOB:
+						key = "lg:" + globEp + ":" + ins.imm;
+					case _:
+				}
+
+				if (key != null) {
+					if (vmap.exists(key)) {
+						var prevId = vmap.get(key);
+						if (!noResultGuard) {
+							subst[ins.id] = prevId;
+							anySubst = true;
+						}
+						ins.dead = true;
+						anyDead = true;
+						continue;
+					} else {
+						putScoped(key, ins.id);
+						if (op == SsaOp.GUARD_ARR && ins.imm >= 0) {
+							putScoped("ga:" + arrEp + ":" + ins.a + ":-1", ins.id);
+						}
+					}
+				}
+
+				// Update epochs on side-effecting ops (and store-to-load forward STORE_SLOT / STORE_GLOB!)
+				switch op {
+					case SsaOp.STORE_SLOT:
+						var nep = ++nextEpoch;
+						setSlotEp(ins.imm, nep);
+						putScoped("ls:" + nep + ":" + ins.a + ":" + ins.imm, ins.b);
+						if (ins.imm2 > 0) shapeEp = ++nextEpoch;
+					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
+						arrEp = ++nextEpoch;
+					case SsaOp.STORE_GLOB:
+						globEp = ++nextEpoch;
+						putScoped("lg:" + globEp + ":" + ins.imm, ins.a);
+					case SsaOp.STORE_UPVAL | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL
+						| SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H:
+						// Does not invalidate shapeEp, arrEp, globEp, or object slots!
+					case _:
+						if (SsaOp.isCall(op)) {
+							shapeEp = ++nextEpoch;
+							arrEp = ++nextEpoch;
+							globEp = ++nextEpoch;
+							baseSlotEp = ++nextEpoch;
+							var keys = [for (k in slotEp.keys()) k];
+							for (k in keys) setSlotEp(k, baseSlotEp);
+						}
+				}
+			}
+
+			// Update terminator operands
+			if (b.termA >= 0) b.termA = resolve(b.termA);
+			if (b.termB >= 0) b.termB = resolve(b.termB);
+
+			for (child in domChildren[bid]) {
+				dfs(child, shapeEp, arrEp, globEp, baseSlotEp);
+			}
+
+			restoreTo(mapMark);
+			restoreSlotTo(slotMark);
+		}
+
+		dfs(0, 0, 0, 0, 0);
+
+		if (anySubst) {
+			// Apply remaining substitutions to Phis & deopt snapshots!
+			for (bid in fn.rpo) {
+				var b = fn.blocks[bid];
+				for (phi in b.phis) {
+					if (phi.dead) continue;
+					for (i in 0...phi.args.length) phi.args[i] = resolve(phi.args[i]);
+				}
+			}
+			for (d in fn.deopts) {
+				for (i in 0...d.vals.length) d.vals[i] = resolve(d.vals[i]);
+			}
+		}
+		if (anySubst || anyDead) {
+			// Remove dead instructions from blocks
+			for (bid in fn.rpo) {
+				var b = fn.blocks[bid];
+				var keep:Array<SsaInst> = [];
+				for (ins in b.insts) if (!ins.dead) keep.push(ins);
+				b.insts = keep;
+			}
+		}
+	}
+
+	// ---- Bounds Check Elimination (MOD_I32_POS and canonical loop IVs 0 <= iv < bound) ----
+	static function runBce(fn:SsaFunc, idom:Array<Int>, loops:Array<SsaLoop>) {
+		// 1. Collect proven bounds from canonical loops: (ivId, boundId, bodyDomBlk)
+		var ivBounds:Array<{iv:Int, bound:Int, domBlk:Int}> = [];
+
+		for (L in loops) {
+			var hb = fn.blocks[L.header];
+			if (hb.term != SsaTerm.BRANCH_I32 || hb.preds.length != 2 || L.preheader < 0) continue;
+			var s0In = L.body.exists(hb.termT0);
+			var s1In = L.body.exists(hb.termT1);
+			if (s0In == s1In) continue;
+			var bodyBlk = s0In ? hb.termT0 : hb.termT1;
+			var cmp = hb.termCmp;
+			// Normalize condition that enters `bodyBlk`
+			var enterCmp = s0In ? cmp : invertCmp(cmp);
+			var lhs = hb.termA;
+			var rhs = hb.termB;
+
+			// Case A: Forward loop: enter when `iv < bound` (or `bound > iv`), iv = PHI(init >= 0, ADD_I32_OVF(iv, k > 0))
+			var candIv = -1;
+			var candBound = -1;
+			var isFwd = false;
+			if (enterCmp == SsaCmp.LT || enterCmp == SsaCmp.NGTE) {
+				candIv = lhs; candBound = rhs; isFwd = true;
+			} else if (enterCmp == SsaCmp.GT || enterCmp == SsaCmp.NLTE) {
+				candIv = rhs; candBound = lhs; isFwd = true;
+			}
+
+			if (isFwd && candIv >= 0 && candBound >= 0 && !L.body.exists(fn.insts[candBound].blk)) {
+				var ivIns = fn.insts[candIv];
+				if (ivIns.op == SsaOp.PHI && ivIns.blk == L.header && ivIns.rep == SsaRep.I32 && ivIns.args.length == 2) {
+					var initId = ivIns.args[0];
+					var stepId = ivIns.args[1];
+					if (isNonNeg(fn, initId)) {
+						var st = fn.insts[stepId];
+						if (st.op == SsaOp.ADD_I32_OVF) {
+							var other = st.a == candIv ? st.b : (st.b == candIv ? st.a : -1);
+							if (other >= 0 && fn.insts[other].op == SsaOp.CONST_I32 && fn.insts[other].imm > 0) {
+								ivBounds.push({iv: candIv, bound: candBound, domBlk: bodyBlk});
+							}
+						}
+					}
+				}
+			}
+
+			// Case B: Reverse loop: enter when `iv >= 0`, iv = PHI(SUB_I32_OVF(bound, 1), SUB_I32_OVF(iv, k > 0))
+			var revIv = -1;
+			if ((enterCmp == SsaCmp.GTE || enterCmp == SsaCmp.NLT) && rhs >= 0 && fn.insts[rhs].op == SsaOp.CONST_I32 && fn.insts[rhs].imm == 0) {
+				revIv = lhs;
+			} else if ((enterCmp == SsaCmp.LTE || enterCmp == SsaCmp.NGT) && lhs >= 0 && fn.insts[lhs].op == SsaOp.CONST_I32 && fn.insts[lhs].imm == 0) {
+				revIv = rhs;
+			}
+			if (revIv >= 0) {
+				var ivIns = fn.insts[revIv];
+				if (ivIns.op == SsaOp.PHI && ivIns.blk == L.header && ivIns.rep == SsaRep.I32 && ivIns.args.length == 2) {
+					var initIns = fn.insts[ivIns.args[0]];
+					var stIns = fn.insts[ivIns.args[1]];
+					if (initIns.op == SsaOp.SUB_I32_OVF && initIns.b >= 0 && fn.insts[initIns.b].op == SsaOp.CONST_I32 && fn.insts[initIns.b].imm >= 1
+						&& stIns.op == SsaOp.SUB_I32_OVF && stIns.a == revIv && stIns.b >= 0 && fn.insts[stIns.b].op == SsaOp.CONST_I32 && fn.insts[stIns.b].imm > 0) {
+						ivBounds.push({iv: revIv, bound: initIns.a, domBlk: bodyBlk});
+					}
+				}
+			}
+		}
+
+		// 2. Eliminate proven-in-bounds GUARD_BOUNDS
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			var changed = false;
+			for (ins in b.insts) {
+				if (ins.dead || ins.op != SsaOp.GUARD_BOUNDS) continue;
+				var idxId = ins.a;
+				var lenId = ins.b;
+				var idxIns = fn.insts[idxId];
+				// Pattern 1: idx = MOD_I32_POS(x, len) -> guaranteed 0 <= idx < len!
+				if (idxIns.op == SsaOp.MOD_I32_POS && idxIns.b == lenId) {
+					ins.dead = true;
+					changed = true;
+					continue;
+				}
+				// Pattern 2: canonical loop IV 0 <= iv < bound where bound == len!
+				for (ib in ivBounds) {
+					if (ib.iv == idxId && ib.bound == lenId && dominates(idom, ib.domBlk, bid)) {
+						ins.dead = true;
+						changed = true;
+						break;
+					}
+				}
+			}
+			if (changed) {
+				var keep:Array<SsaInst> = [];
+				for (ins in b.insts) if (!ins.dead) keep.push(ins);
+				b.insts = keep;
+			}
+		}
+	}
+
+	static function isNonNeg(fn:SsaFunc, vid:Int):Bool {
+		var ins = fn.insts[vid];
+		if (ins.op == SsaOp.CONST_I32) return ins.imm >= 0;
+		if (ins.op == SsaOp.MOD_I32_POS || ins.op == SsaOp.LOAD_ARR_LEN) return true;
+		if (ins.op == SsaOp.BAND_I32) {
+			if (ins.a >= 0 && fn.insts[ins.a].op == SsaOp.CONST_I32 && fn.insts[ins.a].imm >= 0) return true;
+			if (ins.b >= 0 && fn.insts[ins.b].op == SsaOp.CONST_I32 && fn.insts[ins.b].imm >= 0) return true;
+		}
+		return false;
+	}
+
+	static inline function invertCmp(cmp:Int):Int {
+		return switch cmp {
+			case SsaCmp.LT:   SsaCmp.GTE;
+			case SsaCmp.LTE:  SsaCmp.GT;
+			case SsaCmp.GT:   SsaCmp.LTE;
+			case SsaCmp.GTE:  SsaCmp.LT;
+			case SsaCmp.EQ:   SsaCmp.NEQ;
+			case SsaCmp.NEQ:  SsaCmp.EQ;
+			case SsaCmp.NLT:  SsaCmp.LT;
+			case SsaCmp.NLTE: SsaCmp.LTE;
+			case SsaCmp.NGT:  SsaCmp.GT;
+			case _:           SsaCmp.GTE;
+		};
+	}
+}
+
+@:hxmc.unsafe(gc)
+class SsaLoop {
+	public var header:Int;
+	public var preheader:Int = -1;
+	public var body:Map<Int, Bool>;
+	public var bodyList:Array<Int>;
+	public var backEdges:Array<Int>;
+	public var killMask:Int = 0;
+	public var writtenSlots:Map<Int, Bool> = new Map();
+
+	public function new(header:Int, body:Map<Int, Bool>, bodyList:Array<Int>, backEdges:Array<Int>) {
+		this.header = header;
+		this.body = body;
+		this.bodyList = bodyList;
+		this.backEdges = backEdges;
+	}
+}

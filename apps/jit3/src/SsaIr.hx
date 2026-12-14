@@ -39,8 +39,10 @@ class SsaOp {
 	public static inline var MOV             = 6;  // a = src
 
 	// Guards & boxing/unboxing (jump to shared cold deoptId on guard failure!)
+	public static inline var GUARD_FN_PID    = 9;  // a = VAL, imm = expected protoId (deoptId)
 	public static inline var UNBOX_I32       = 10; // a = VAL -> I32 (deoptId)
 	public static inline var UNBOX_F64       = 11; // a = VAL -> F64 (accepts int32 or dbl; deoptId)
+	public static inline var TO_I32_TRUNC    = 8;  // a = VAL -> I32 (int32 or finite dbl |d|<2^52 trunc; deoptId)
 	public static inline var BOX_I32         = 12; // a = I32 -> VAL
 	public static inline var BOX_F64         = 13; // a = F64 -> VAL
 	public static inline var BOX_BOOL        = 14; // a = BOOL -> VAL
@@ -65,6 +67,8 @@ class SsaOp {
 	public static inline var SHL_I32         = 31;
 	public static inline var SAR_I32         = 32;
 	public static inline var BNOT_I32        = 33;
+	public static inline var MUL_I32         = 34; // wrapping 32-bit Math.imul
+	public static inline var USHR_VAL        = 35; // a = I32, b = I32 -> VAL (int32 if <2^31 else f64!)
 
 	// Unboxed F64 arithmetic
 	public static inline var ADD_F64         = 40;
@@ -106,24 +110,34 @@ class SsaOp {
 	public static inline var GET_LEN_IC      = 77; // a = VAL -> VAL (calls helper)
 	public static inline var CALL_IC         = 78; // a = self(VAL/-1), b = fn(VAL), args = argVals, imm = cicIdx, imm2 = isMethod
 	public static inline var BIN_VAL_HELPER  = 79; // a = VAL, b = VAL, imm = helperId (H_ADD/SUB/MUL/DIV/MOD/POW/REL)
+	public static inline var NEW_OBJ_H       = 80; // -> VAL (calls H_NEW_OBJ(Rt.objProto))
+	public static inline var NEW_ARR_H       = 81; // args = elemVals -> VAL (calls H_NEW_ARR)
+	public static inline var CALL_NEW_IC     = 82; // a = callee(VAL), b = newTarget(VAL), args = argVals, imm = cicIdx -> VAL
+	public static inline var LOAD_UPVAL      = 83; // imm = upvalIdx -> VAL
+	public static inline var STORE_UPVAL     = 84; // a = VAL, imm = upvalIdx
+	public static inline var UNARY_VAL_HELPER = 85; // a = VAL, imm = helperId (H_TYPEOF/H_TO_STR/H_TO_OBJ/H_THROW) -> VAL
+	public static inline var LOOSE_EQ_H      = 86; // a = VAL, b = VAL, imm = isEq(1/0) -> BOOL
+	public static inline var ARR_PUSH_FAST   = 87; // a = arr(VAL), b = val(VAL) -> I32 (inline push, cold H_ARR_PUSH)
+	public static inline var ARR_POP_FAST    = 88; // a = arr(VAL) -> VAL (inline pop, cold H_ARR_POP)
 
 	public static inline function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
-			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER || op == TRUTHY;
+			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER || op == TRUTHY
+			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
+			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST;
 	}
 
 	public static inline function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL
-			|| op == STORE_GLOB || op == GUARD_OBJ_SHAPE || op == GUARD_ARR || op == GUARD_EPOCH
-			|| op == GUARD_BOUNDS || op == UNBOX_I32 || op == UNBOX_F64 || op == ADD_I32_OVF
-			|| op == SUB_I32_OVF || op == MUL_I32_OVF || op == NEG_I32_OVF || op == DIV_I32
-			|| op == MOD_I32_POS || op == LOAD_ARR_HOLEY || op == LOAD_GLOB || op == PARAM || op == PHI;
+			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
+			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_FN_PID
+			|| op == LOAD_ARR_HOLEY || op == LOAD_GLOB;
 	}
 
 	public static inline function hasResult(op:Int):Bool {
-		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != STORE_SLOT
+		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_FN_PID && op != STORE_SLOT
 			&& op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL
-			&& op != STORE_GLOB && op != SET_PROP_IC && op != SET_ELEM_IC;
+			&& op != STORE_GLOB && op != STORE_UPVAL && op != SET_PROP_IC && op != SET_ELEM_IC;
 	}
 }
 
@@ -200,6 +214,7 @@ class SsaBlock {
 	// CFG / RA metadata
 	public var rpoIdx:Int = -1;
 	public var isLoopHeader:Bool = false;
+	public var entryDeoptId:Int = -1;
 	public var startPos:Int = 0;
 	public var endPos:Int = 0;
 
@@ -252,30 +267,31 @@ class SsaBuilder {
 		if (!enabled || p == null || p.isScript || p.hasCatch || p.switches.length > 0) return false;
 		if (p.closureVars.length > 0 || p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
 		if (p.deoptCount >= 6) return false;
-		if (p.insLen < 8 || p.insLen > 320 || p.numRegs > 96) return false;
-		// Check every opcode is supported by Slice 1 builder
+		if (p.insLen < 8 || p.insLen > 600 || p.numRegs > 128) return false;
+		// Check every opcode is supported by Tier-2 SSA builder
 		var ins = p.ins;
 		for (pc in 0...p.insLen) {
 			var op = Mem.getI32(ins, pc * 8) & 0xFF;
 			switch op {
 				case IrOp.NOP | IrOp.MOV | IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC | IrOp.LOAD_THIS
-					| IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD
+					| IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW
 					| IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32
 					| IrOp.ADD_INT | IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K
 					| IrOp.INC | IrOp.DEC | IrOp.POST_INC | IrOp.POST_DEC
-					| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.BNOT
-					| IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.LNOT
-					| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.SEQ | IrOp.SNEQ
+					| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR | IrOp.BNOT
+					| IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.TO_STR | IrOp.TO_OBJ | IrOp.LNOT | IrOp.TYPEOF
+					| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ | IrOp.SNEQ
 					| IrOp.IS_NULLISH | IrOp.IS_UNDEF | IrOp.IS_NULL
 					| IrOp.JMP | IrOp.JMP_T | IrOp.JMP_F | IrOp.LOOP
 					| IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.SEQ_JMP | IrOp.SNEQ_JMP
 					| IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP
 					| IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP | IrOp.SEQ_K_JMP | IrOp.SNEQ_K_JMP
 					| IrOp.NLT_K_JMP | IrOp.NLTE_K_JMP | IrOp.NGT_K_JMP | IrOp.NGTE_K_JMP
-					| IrOp.GET_PROP | IrOp.SET_PROP | IrOp.GET_LEN | IrOp.GET_ELEM | IrOp.SET_ELEM
-					| IrOp.GET_GLOB | IrOp.SET_GLOB
-					| IrOp.CALL | IrOp.CALL_METHOD
-					| IrOp.RET | IrOp.RET_UNDEF:
+					| IrOp.NEW_OBJ | IrOp.NEW_ARR | IrOp.GET_PROP | IrOp.SET_PROP | IrOp.DEF_PROP
+					| IrOp.GET_LEN | IrOp.GET_ELEM | IrOp.SET_ELEM
+					| IrOp.GET_GLOB | IrOp.SET_GLOB | IrOp.GET_UPVAL | IrOp.SET_UPVAL | IrOp.INC_UPVAL
+					| IrOp.CALL | IrOp.CALL_METHOD | IrOp.CALL_NEW
+					| IrOp.RET | IrOp.RET_UNDEF | IrOp.THROW:
 				case _:
 					return false;
 			}
@@ -287,13 +303,13 @@ class SsaBuilder {
 	static function opRW(op:Int, ra:Int, rb:Int, c:Int, thisReg:Int, r:Array<Int>, w:Array<Int>) {
 		r.resize(0); w.resize(0);
 		switch op {
-			case IrOp.NOP | IrOp.LOOP | IrOp.JMP | IrOp.RET_UNDEF:
-			case IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC | IrOp.GET_GLOB:
+			case IrOp.NOP | IrOp.LOOP | IrOp.JMP | IrOp.RET_UNDEF | IrOp.INC_UPVAL:
+			case IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC | IrOp.GET_GLOB | IrOp.GET_UPVAL | IrOp.NEW_OBJ:
 				w.push(ra);
 			case IrOp.LOAD_THIS:
 				r.push(thisReg); w.push(ra);
 			case IrOp.MOV | IrOp.ADD_INT | IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K
-				| IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.BNOT | IrOp.LNOT
+				| IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.TO_STR | IrOp.TO_OBJ | IrOp.BNOT | IrOp.LNOT | IrOp.TYPEOF
 				| IrOp.IS_NULLISH | IrOp.IS_UNDEF | IrOp.IS_NULL
 				| IrOp.GET_PROP | IrOp.GET_LEN:
 				r.push(rb); w.push(ra);
@@ -301,12 +317,12 @@ class SsaBuilder {
 				r.push(ra); w.push(ra);
 			case IrOp.POST_INC | IrOp.POST_DEC:
 				r.push(rb); w.push(rb); w.push(ra);
-			case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD
+			case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW
 				| IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32
-				| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR
-				| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.SEQ | IrOp.SNEQ:
+				| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR
+				| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ | IrOp.SNEQ:
 				r.push(rb); r.push(c); w.push(ra);
-			case IrOp.JMP_T | IrOp.JMP_F | IrOp.RET | IrOp.SET_GLOB:
+			case IrOp.JMP_T | IrOp.JMP_F | IrOp.RET | IrOp.THROW | IrOp.SET_GLOB | IrOp.SET_UPVAL:
 				r.push(ra);
 			case IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.SEQ_JMP | IrOp.SNEQ_JMP
 				| IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP:
@@ -314,8 +330,11 @@ class SsaBuilder {
 			case IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP | IrOp.SEQ_K_JMP | IrOp.SNEQ_K_JMP
 				| IrOp.NLT_K_JMP | IrOp.NLTE_K_JMP | IrOp.NGT_K_JMP | IrOp.NGTE_K_JMP:
 				r.push(ra);
-			case IrOp.SET_PROP:
+			case IrOp.SET_PROP | IrOp.DEF_PROP:
 				r.push(ra); r.push(rb);
+			case IrOp.NEW_ARR:
+				for (i in 0...c) r.push(rb + i);
+				w.push(ra);
 			case IrOp.GET_ELEM:
 				r.push(rb); r.push(c & 0xFFF); w.push(ra);
 			case IrOp.SET_ELEM:
@@ -324,7 +343,7 @@ class SsaBuilder {
 				var nargs = c & 0xFF;
 				for (i in 0...(nargs + 1)) r.push(rb + i);
 				w.push(ra);
-			case IrOp.CALL_METHOD:
+			case IrOp.CALL_METHOD | IrOp.CALL_NEW:
 				var nargs = c & 0xFF;
 				for (i in 0...(nargs + 2)) r.push(rb + i);
 				w.push(ra);
@@ -347,7 +366,7 @@ class SsaBuilder {
 				var t = Mem.getI32(ins, pc * 8 + 4);
 				if (t >= 0 && t <= n) isLeader[t] = true;
 				if (pc + 1 <= n) isLeader[pc + 1] = true;
-			} else if (op == IrOp.RET || op == IrOp.RET_UNDEF) {
+			} else if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW) {
 				if (pc + 1 <= n) isLeader[pc + 1] = true;
 			}
 		}
@@ -523,6 +542,22 @@ class SsaBuilder {
 			}
 		}
 
+		// 5b. Identify vregs seen with packed/holey array elem ICs (so GET_LEN specializes cleanly for BCE without deopting on strings!)
+		var isArrVreg = [for (_ in 0...nreg) false];
+		for (pc in 0...n) {
+			var w0 = Mem.getI32(ins, pc * 8);
+			var op = w0 & 0xFF;
+			if (op == IrOp.GET_ELEM || op == IrOp.SET_ELEM) {
+				var c = Mem.getI32(ins, pc * 8 + 4);
+				var eicIdx = c >>> 12;
+				var kinds = Mem.getI32(p.elemIcs, eicIdx * Val.EIC_SIZE + Val.EIC_KINDS);
+				if ((kinds & ((1 << Val.ELEM_INT) | (1 << Val.ELEM_DBL) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY) | (1 << Val.ELEM_F64) | (1 << Val.ELEM_I32))) != 0) {
+					var av = op == IrOp.GET_ELEM ? ((w0 >>> 20) & 0xFFF) : ((w0 >>> 8) & 0xFFF);
+					if (av < nreg) isArrVreg[av] = true;
+				}
+			}
+		}
+
 		// 6. Emit typed SSA instructions per RPO block
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
@@ -560,6 +595,11 @@ class SsaBuilder {
 				cachedDeoptPc = pc;
 				cachedDeoptId = fn.addDeopt(pc, vr, vl);
 				return cachedDeoptId;
+			}
+
+			// Record block-entry deopt snapshot on loop headers / merge blocks for sound LICM guard hoisting!
+			if (b.isLoopHeader && b.startPc < n) {
+				b.entryDeoptId = deoptAt(b.startPc);
 			}
 
 			inline function readVal(v:Int):Int {
@@ -616,6 +656,20 @@ class SsaBuilder {
 				var bx = fn.addInst(b, rep == SsaRep.I32 ? SsaOp.BOX_I32 : (rep == SsaRep.F64 ? SsaOp.BOX_F64 : SsaOp.BOX_BOOL), SsaRep.VAL);
 				bx.a = id;
 				return bx.id;
+			}
+			inline function ensureI32Trunc(valId:Int, pc:Int):Int {
+				var ins0 = fn.insts[valId];
+				if (ins0.rep == SsaRep.I32) return valId;
+				if (ins0.op == SsaOp.BOX_I32) return ins0.a;
+				if (ins0.op == SsaOp.CONST_VAL && Val.isInt(ins0.imm64)) {
+					var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
+					ci.imm = Val.asInt(ins0.imm64);
+					return ci.id;
+				}
+				var u = fn.addInst(b, SsaOp.TO_I32_TRUNC, SsaRep.I32);
+				u.a = boxIfNeeded(valId);
+				u.deoptId = deoptAt(pc);
+				return u.id;
 			}
 			inline function isF64Hint(valId:Int):Bool {
 				var ins0 = fn.insts[valId];
@@ -772,7 +826,7 @@ class SsaBuilder {
 						cur[ra] = oldBox;
 
 					case IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR:
-						var ia = ensureI32(readVal(rb), pc), ib = ensureI32(readVal(c), pc);
+						var ia = ensureI32Trunc(readVal(rb), pc), ib = ensureI32Trunc(readVal(c), pc);
 						var sop = switch op {
 							case IrOp.BAND: SsaOp.BAND_I32;
 							case IrOp.BOR:  SsaOp.BOR_I32;
@@ -783,6 +837,24 @@ class SsaBuilder {
 						var r = fn.addInst(b, sop, SsaRep.I32);
 						r.a = ia; r.b = ib;
 						cur[ra] = boxIfNeeded(r.id);
+
+					case IrOp.SHR:
+						var ia = ensureI32Trunc(readVal(rb), pc), ib = ensureI32Trunc(readVal(c), pc);
+						var r = fn.addInst(b, SsaOp.USHR_VAL, SsaRep.VAL);
+						r.a = ia; r.b = ib;
+						cur[ra] = r.id;
+
+					case IrOp.POW:
+						var h = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+						h.a = boxIfNeeded(readVal(rb)); h.b = boxIfNeeded(readVal(c));
+						h.imm = 5; // JitA64.H_POW
+						cur[ra] = h.id;
+
+					case IrOp.TO_STR | IrOp.TO_OBJ | IrOp.TYPEOF:
+						var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+						h.a = boxIfNeeded(readVal(rb));
+						h.imm = op == IrOp.TYPEOF ? 23 : (op == IrOp.TO_STR ? 27 : 28); // H_TYPEOF=23, H_TO_STR=27, H_TO_OBJ=28
+						cur[ra] = h.id;
 
 					case IrOp.BNOT:
 						var ia = ensureI32(readVal(rb), pc);
@@ -833,6 +905,12 @@ class SsaBuilder {
 							r = fn.addInst(b, SsaOp.CMP_I32, SsaRep.BOOL);
 							r.a = ia; r.b = ib; r.imm = cmp;
 						}
+						cur[ra] = boxIfNeeded(r.id);
+
+					case IrOp.EQ | IrOp.NEQ:
+						var r = fn.addInst(b, SsaOp.LOOSE_EQ_H, SsaRep.BOOL);
+						r.a = boxIfNeeded(readVal(rb)); r.b = boxIfNeeded(readVal(c));
+						r.imm = op == IrOp.EQ ? 1 : 0;
 						cur[ra] = boxIfNeeded(r.id);
 
 					case IrOp.SEQ | IrOp.SNEQ:
@@ -888,7 +966,16 @@ class SsaBuilder {
 							cur[ra] = gp.id;
 						}
 
-					case IrOp.SET_PROP:
+					case IrOp.NEW_OBJ:
+						var no = fn.addInst(b, SsaOp.NEW_OBJ_H, SsaRep.VAL);
+						cur[ra] = no.id;
+
+					case IrOp.NEW_ARR:
+						var na = fn.addInst(b, SsaOp.NEW_ARR_H, SsaRep.VAL);
+						na.args = [for (i in 0...c) boxIfNeeded(readVal(rb + i))];
+						cur[ra] = na.id;
+
+					case IrOp.SET_PROP | IrOp.DEF_PROP:
 						var objV = boxIfNeeded(readVal(ra));
 						var valV = boxIfNeeded(readVal(rb));
 						var ic = p.propIcs.add(c * Val.PIC_SIZE);
@@ -904,6 +991,14 @@ class SsaBuilder {
 								var st = fn.addInst(b, SsaOp.STORE_SLOT, SsaRep.VAL);
 								st.a = g.id; st.b = valV; st.imm = sl;
 								specialized = true;
+							} else if (sid > 0 && sl >= 0 && sl < Val.OBJ_INLINE_N && !dstSh.isNull()) {
+								var g = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPE, SsaRep.PTR);
+								g.a = objV; g.imm = sid; g.deoptId = deoptAt(pc);
+								var st = fn.addInst(b, SsaOp.STORE_SLOT, SsaRep.VAL);
+								st.a = g.id; st.b = valV; st.imm = sl;
+								st.imm2 = Mem.getI32(dstSh, Val.SH_ID);
+								st.imm64 = dstSh.toI64();
+								specialized = true;
 							}
 						}
 						if (!specialized) {
@@ -913,11 +1008,17 @@ class SsaBuilder {
 
 					case IrOp.GET_LEN:
 						var objV = boxIfNeeded(readVal(rb));
-						var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
-						g.a = objV; g.imm = -1; g.deoptId = deoptAt(pc);
-						var ln = fn.addInst(b, SsaOp.LOAD_ARR_LEN, SsaRep.I32);
-						ln.a = g.id;
-						cur[ra] = boxIfNeeded(ln.id);
+						if (isArrVreg[rb]) {
+							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
+							g.a = objV; g.imm = -1; g.deoptId = deoptAt(pc);
+							var ln = fn.addInst(b, SsaOp.LOAD_ARR_LEN, SsaRep.I32);
+							ln.a = g.id;
+							cur[ra] = boxIfNeeded(ln.id);
+						} else {
+							var gl = fn.addInst(b, SsaOp.GET_LEN_IC, SsaRep.VAL);
+							gl.a = objV;
+							cur[ra] = gl.id;
+						}
 
 					case IrOp.GET_ELEM:
 						var rk = c & 0xFFF;
@@ -1014,18 +1115,98 @@ class SsaBuilder {
 						var sg = fn.addInst(b, SsaOp.STORE_GLOB, SsaRep.VAL);
 						sg.a = boxIfNeeded(readVal(ra)); sg.imm = c;
 
+					case IrOp.GET_UPVAL:
+						var lu = fn.addInst(b, SsaOp.LOAD_UPVAL, SsaRep.VAL);
+						lu.imm = c;
+						cur[ra] = lu.id;
+
+					case IrOp.SET_UPVAL:
+						var su = fn.addInst(b, SsaOp.STORE_UPVAL, SsaRep.VAL);
+						su.a = boxIfNeeded(readVal(ra)); su.imm = c;
+
+					case IrOp.INC_UPVAL:
+						var lu = fn.addInst(b, SsaOp.LOAD_UPVAL, SsaRep.VAL);
+						lu.imm = c;
+						var iu = ensureI32(lu.id, pc);
+						var one = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
+						one.imm = 1;
+						var add = fn.addInst(b, SsaOp.ADD_I32_OVF, SsaRep.I32);
+						add.a = iu; add.b = one.id; add.deoptId = deoptAt(pc);
+						var su = fn.addInst(b, SsaOp.STORE_UPVAL, SsaRep.VAL);
+						su.a = boxIfNeeded(add.id); su.imm = c;
+
 					case IrOp.CALL | IrOp.CALL_METHOD:
 						var isMeth = op == IrOp.CALL_METHOD;
 						var nargs = c & 0xFF;
 						var cicIdx = c >>> 8;
-						var ci = fn.addInst(b, SsaOp.CALL_IC, SsaRep.VAL);
-						ci.a = isMeth ? boxIfNeeded(readVal(rb)) : -1;
-						ci.b = boxIfNeeded(readVal(isMeth ? rb + 1 : rb));
+						var calleeV = boxIfNeeded(readVal(isMeth ? rb + 1 : rb));
 						var argBase = isMeth ? rb + 2 : rb + 1;
-						ci.args = [for (i in 0...nargs) boxIfNeeded(readVal(argBase + i))];
-						ci.imm = cicIdx;
-						ci.imm2 = isMeth ? 1 : 0;
-						cur[ra] = ci.id;
+						var cic = p.callIcs.add(cicIdx * Val.CIC_SIZE);
+						var tpid = Mem.getI32(cic, Val.CIC_PID);
+						var bid = tpid <= -3 ? -(tpid + 1) : -1;
+						if (bid == Rt.B_MATH_SQRT && nargs >= 1) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var fa = ensureF64(readVal(argBase), pc);
+							var r = fn.addInst(b, SsaOp.SQRT_F64, SsaRep.F64);
+							r.a = fa;
+							cur[ra] = boxIfNeeded(r.id);
+						} else if (bid == Rt.B_MATH_ABS && nargs >= 1) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var fa = ensureF64(readVal(argBase), pc);
+							var r = fn.addInst(b, SsaOp.ABS_F64, SsaRep.F64);
+							r.a = fa;
+							cur[ra] = boxIfNeeded(r.id);
+						} else if (bid == Rt.B_MATH_IMUL && nargs >= 2) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var ia = ensureI32Trunc(readVal(argBase), pc);
+							var ib = ensureI32Trunc(readVal(argBase + 1), pc);
+							var r = fn.addInst(b, SsaOp.MUL_I32, SsaRep.I32);
+							r.a = ia; r.b = ib;
+							cur[ra] = boxIfNeeded(r.id);
+						} else if (isMeth && bid == Rt.B_ARR_PUSH && nargs == 1) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var r = fn.addInst(b, SsaOp.ARR_PUSH_FAST, SsaRep.I32);
+							r.a = boxIfNeeded(readVal(rb));
+							r.b = boxIfNeeded(readVal(argBase));
+							cur[ra] = boxIfNeeded(r.id);
+						} else if (isMeth && bid == Rt.B_ARR_POP && nargs == 0) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var r = fn.addInst(b, SsaOp.ARR_POP_FAST, SsaRep.VAL);
+							r.a = boxIfNeeded(readVal(rb));
+							cur[ra] = r.id;
+						} else {
+							var ci = fn.addInst(b, SsaOp.CALL_IC, SsaRep.VAL);
+							ci.a = isMeth ? boxIfNeeded(readVal(rb)) : -1;
+							ci.b = calleeV;
+							ci.args = [for (i in 0...nargs) boxIfNeeded(readVal(argBase + i))];
+							ci.imm = cicIdx;
+							ci.imm2 = isMeth ? 1 : 0;
+							cur[ra] = ci.id;
+						}
+
+					case IrOp.CALL_NEW:
+						var nargs = c & 0xFF;
+						var cicIdx = c >>> 8;
+						var cn = fn.addInst(b, SsaOp.CALL_NEW_IC, SsaRep.VAL);
+						cn.a = boxIfNeeded(readVal(rb));
+						cn.b = boxIfNeeded(readVal(rb + 1));
+						cn.args = [for (i in 0...nargs) boxIfNeeded(readVal(rb + 2 + i))];
+						cn.imm = cicIdx;
+						cur[ra] = cn.id;
+
+					case IrOp.THROW:
+						var th = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+						th.a = boxIfNeeded(readVal(ra));
+						th.imm = 31; // JitA64.H_THROW
+						var u = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+						u.imm64 = Val.UNDEF();
+						b.term = SsaTerm.RET;
+						b.termA = u.id;
 
 					// ---- Terminators ----
 					case IrOp.JMP:
@@ -1153,7 +1334,9 @@ class SsaBuilder {
 			}
 		}
 
-		// 8. Refine Phi representations (I32 / F64 unboxing across loops & diamonds!) + DCE
+		// 8. Refine Phi representations -> Slice 2 SSA Optimizations (LICM, GVN, Guard/Load Elim, BCE) -> Re-refine + DCE
+		refineTypes(fn);
+		SsaOpt.run(fn);
 		refineTypes(fn);
 		dce(fn);
 		return fn;
@@ -1219,7 +1402,7 @@ class SsaBuilder {
 				}
 				for (ins in b.insts) {
 					if (ins.dead) continue;
-					if (ins.op == SsaOp.UNBOX_I32) {
+					if (ins.op == SsaOp.UNBOX_I32 || ins.op == SsaOp.TO_I32_TRUNC) {
 						var src = fn.insts[ins.a];
 						if (src.op == SsaOp.BOX_I32) {
 							subst[ins.id] = src.a;

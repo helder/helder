@@ -1,5 +1,7 @@
+import Gc;
 import Ir;
 import JitA64;
+import Rt;
 import SsaIr;
 import Val;
 import helder.js.eval.jit.JitMem;
@@ -477,6 +479,41 @@ class SsaA64 {
 				}
 				putGpr(ins.id, d);
 
+			case SsaOp.GUARD_FN_PID:
+				var s = getGpr(ins.a, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(s, 6); // T_FN (-6)
+				a.bcond(Asm.NE, deopt);
+				a.logicI(0, true, 16, s, -1, 0xFFFF); // Fn*
+				a.ldst(true, 4, false, false, 17, 16, Val.FN_PROTO_ID);
+				if (ins.imm >= 0 && ins.imm < 4096) a.cmpI(false, 17, ins.imm);
+				else { movI64(16, (ins.imm : I64)); a.cmpR(false, 17, 16); }
+				a.bcond(Asm.NE, deopt);
+
+			case SsaOp.TO_I32_TRUNC:
+				var s = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var notInt = a.newLabel(), got = a.newLabel();
+				a.cmpR(true, s, R_TINT);
+				a.bcond(Asm.LO, notInt);
+				if (d != s) a.movR(false, d, s);
+				a.bind(got);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(notInt);
+					var deopt = deoptLabels[ins.deoptId];
+					a.cmpR(true, s, R_TMIN);
+					a.bcond(Asm.HS, deopt);
+					a.lsrI(true, 16, s, 52);
+					a.movI(false, 17, 0x7FF, 0);
+					a.logicR(0, false, 16, 16, 17);
+					a.cmpI(false, 16, 1075);
+					a.bcond(Asm.HS, deopt);
+					a.fmovFromGpr(Asm.D0, s);
+					a.fcvtzs(true, d, Asm.D0);
+					a.bLabel(got);
+				});
+
 			case SsaOp.GUARD_EPOCH:
 				var deopt = deoptLabels[ins.deoptId];
 				ldr64(16, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
@@ -591,6 +628,28 @@ class SsaA64 {
 				var d = dstGpr(ins.id, 0);
 				a.mvn(false, d, r1);
 				putGpr(ins.id, d);
+
+			case SsaOp.MUL_I32:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.mul(false, d, r1, r2);
+				putGpr(ins.id, d);
+
+			case SsaOp.USHR_VAL:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var big = a.newLabel(), done = a.newLabel();
+				a.dp2(3, false, 16, r1, r2); // lsrv w16, r1, r2 (zero-extends to x16)
+				a.tbz(16, 31, big, true);
+				a.logicR(1, true, d, 16, R_TINT);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(big);
+					a.scvtf(true, Asm.D0, 16);
+					a.fmovToGpr(d, Asm.D0);
+					a.bLabel(done);
+				});
 
 			// ---- F64 Arithmetic ----
 			case SsaOp.ADD_F64 | SsaOp.SUB_F64 | SsaOp.MUL_F64 | SsaOp.DIV_F64:
@@ -712,6 +771,12 @@ class SsaA64 {
 					ldr64(16, ro, Val.OBJ_OVERFLOW);
 					str64(rv, 16, (ins.imm - Val.OBJ_INLINE_N) * 8);
 				}
+				if (ins.imm2 > 0) {
+					movI64(16, ins.imm64);
+					str64(16, ro, Val.OBJ_SHAPE);
+					movI64(16, (ins.imm2 : I64));
+					a.ldst(false, 4, false, false, 16, ro, Val.OBJ_SHAPE_ID);
+				}
 
 			case SsaOp.LOAD_ARR_LEN:
 				var ra = getGpr(ins.a, 0);
@@ -779,20 +844,123 @@ class SsaA64 {
 				var rv = getGpr(ins.a, 0);
 				str64(rv, R_GLOB, ins.imm * 8);
 
-			// ---- Generic IC / Call helpers ----
+			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
 			case SsaOp.GET_PROP_IC:
-				getGprIn(ins.a, 0);
-				movPtr(1, p.propIcs.add(ins.imm * Val.PIC_SIZE));
-				callHelper(JitA64.H_GET_PROP);
-				checkExc();
-				putGpr(ins.id, 0);
+				var ic = p.propIcs.add(ins.imm * Val.PIC_SIZE);
+				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+				if (cnt >= 1 && cnt <= 4) {
+					var objR = getGpr(ins.a, 0);
+					var d = dstGpr(ins.id, 0);
+					var slow = a.newLabel(), done = a.newLabel();
+					checkTag(objR, 4); // T_OBJ (-4)
+					a.bcond(Asm.NE, slow);
+					a.logicI(0, true, 16, objR, -1, 0xFFFF); // x16 = Obj*
+					a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+					for (w in 0...cnt) {
+						var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
+						var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
+						if (sid <= 0) continue;
+						var nextW = a.newLabel();
+						if (sid < 4096) a.cmpI(false, 17, sid);
+						else { a.movI(false, 2, sid, 0); a.cmpR(false, 17, 2); }
+						a.bcond(Asm.NE, nextW);
+						if (sl >= 0) {
+							if (sl < Val.OBJ_INLINE_N) {
+								ldr64(d, 16, Val.OBJ_INLINE + sl * 8);
+							} else {
+								ldr64(2, 16, Val.OBJ_OVERFLOW);
+								ldr64(d, 2, (sl - Val.OBJ_INLINE_N) * 8);
+							}
+							a.bLabel(done);
+						} else if (sl == -1) {
+							var ep = Mem.getI32(ic, Val.PIC_EPOCH);
+							ldr64(2, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
+							a.ldst(true, 4, false, false, 3, 2, 0);
+							if (ep < 4096) a.cmpI(false, 3, ep);
+							else { a.movI(false, 2, ep, 0); a.cmpR(false, 3, 2); }
+							a.bcond(Asm.NE, slow);
+							var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
+							Gc.jitPinnedVals.push(pval);
+							movI64(d, pval);
+							a.bLabel(done);
+						}
+						a.bind(nextW);
+					}
+					a.bLabel(slow);
+					a.bind(done);
+					putGpr(ins.id, d);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, 0);
+						movPtr(1, ic);
+						callHelper(JitA64.H_GET_PROP);
+						checkExc();
+						if (d != 0) a.movR(true, d, 0);
+						a.bLabel(done);
+					});
+				} else {
+					getGprIn(ins.a, 0);
+					movPtr(1, ic);
+					callHelper(JitA64.H_GET_PROP);
+					checkExc();
+					putGpr(ins.id, 0);
+				}
 
 			case SsaOp.SET_PROP_IC:
-				getGprIn(ins.a, 0);
-				movPtr(1, p.propIcs.add(ins.imm * Val.PIC_SIZE));
-				getGprIn(ins.b, 2);
-				callHelper(JitA64.H_SET_PROP);
-				checkExc();
+				var ic = p.propIcs.add(ins.imm * Val.PIC_SIZE);
+				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+				if (cnt >= 1 && cnt <= 4) {
+					var objR = getGpr(ins.a, 0);
+					var valR = getGpr(ins.b, 1);
+					var slow = a.newLabel(), done = a.newLabel();
+					checkTag(objR, 4); // T_OBJ (-4)
+					a.bcond(Asm.NE, slow);
+					a.logicI(0, true, 16, objR, -1, 0xFFFF); // x16 = Obj*
+					a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+					for (w in 0...cnt) {
+						var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
+						var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
+						var dstSh = Mem.getPtr(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
+						if (sid <= 0 || sl < 0) continue;
+						if (!dstSh.isNull() && sl >= Val.OBJ_INLINE_N) continue;
+						var nextW = a.newLabel();
+						if (sid < 4096) a.cmpI(false, 17, sid);
+						else { a.movI(false, 2, sid, 0); a.cmpR(false, 17, 2); }
+						a.bcond(Asm.NE, nextW);
+						if (sl < Val.OBJ_INLINE_N) {
+							str64(valR, 16, Val.OBJ_INLINE + sl * 8);
+						} else {
+							ldr64(2, 16, Val.OBJ_OVERFLOW);
+							str64(valR, 2, (sl - Val.OBJ_INLINE_N) * 8);
+						}
+						if (!dstSh.isNull()) {
+							movPtr(2, dstSh);
+							str64(2, 16, Val.OBJ_SHAPE);
+							var dsid = Mem.getI32(dstSh, Val.SH_ID);
+							movI64(2, (dsid : I64));
+							a.ldst(false, 4, false, false, 2, 16, Val.OBJ_SHAPE_ID);
+						}
+						a.bLabel(done);
+						a.bind(nextW);
+					}
+					a.bLabel(slow);
+					a.bind(done);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, 0);
+						movPtr(1, ic);
+						getGprIn(ins.b, 2);
+						callHelper(JitA64.H_SET_PROP);
+						checkExc();
+						a.bLabel(done);
+					});
+				} else {
+					getGprIn(ins.a, 0);
+					movPtr(1, ic);
+					getGprIn(ins.b, 2);
+					callHelper(JitA64.H_SET_PROP);
+					checkExc();
+				}
 
 			case SsaOp.GET_ELEM_IC:
 				getGprIn(ins.a, 0);
@@ -811,10 +979,32 @@ class SsaA64 {
 				checkExc();
 
 			case SsaOp.GET_LEN_IC:
-				getGprIn(ins.a, 0);
-				callHelper(JitA64.H_GET_LEN);
-				checkExc();
-				putGpr(ins.id, 0);
+				var r1 = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var notArr = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
+				a.asrI(true, 16, r1, 48);
+				a.cmnI(true, 16, 5); // T_ARR (-5)
+				a.bcond(Asm.NE, notArr);
+				a.logicI(0, true, 16, r1, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, d, 16, Val.ARR_LEN);
+				a.logicR(1, true, d, d, R_TINT);
+				a.bLabel(done);
+				a.bind(notArr);
+				a.cmnI(true, 16, 3); // T_STR (-3)
+				a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 16, r1, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, d, 16, Val.STR_LEN);
+				a.logicR(1, true, d, d, R_TINT);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					if (r1 != 0) a.movR(true, 0, r1);
+					callHelper(JitA64.H_GET_LEN);
+					checkExc();
+					if (d != 0) a.movR(true, d, 0);
+					a.bLabel(done);
+				});
 
 			case SsaOp.BIN_VAL_HELPER:
 				getGprIn(ins.a, 0);
@@ -823,11 +1013,297 @@ class SsaA64 {
 				checkExc();
 				putGpr(ins.id, 0);
 
+			case SsaOp.UNARY_VAL_HELPER:
+				getGprIn(ins.a, 0);
+				callHelper(ins.imm);
+				checkExc();
+				putGpr(ins.id, 0);
+
+			case SsaOp.LOOSE_EQ_H:
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				callHelper(JitA64.H_LOOSE_EQ);
+				a.cmpI(false, 0, 0);
+				a.bcond(Asm.LT, excLabel);
+				var d = dstGpr(ins.id, 0);
+				if (ins.imm == 0) {
+					a.cmpI(false, 0, 0);
+					a.cset(false, d, Asm.EQ);
+				} else if (d != 0) {
+					a.movR(false, d, 0);
+				}
+				putGpr(ins.id, d);
+
+			case SsaOp.NEW_OBJ_H:
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), done = a.newLabel();
+				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
+				a.pair(true, 0, 17, 16, 0, 0);
+				a.addSubI(0, true, 1, 0, Val.GC_OBJ_ALLOC);
+				a.cmpR(true, 1, 17);
+				a.bcond(Asm.HI, slow);
+				str64(1, 16, Val.HCTL_BUMP);
+				a.movI(true, 17, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
+				str64(17, 0, 0);
+				a.addSubI(0, true, 0, 0, Val.GC_HDR);
+				a.movI(false, 16, 1, 0);
+				a.ldst(false, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
+				a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
+				ldr64(16, R_HELP, JitA64.H_CONST_ROOT_SHAPE * 8);
+				str64(16, 0, Val.OBJ_SHAPE);
+				str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
+				ldr64(16, R_HELP, JitA64.H_CONST_OBJ_PROTO * 8);
+				str64(16, 0, Val.OBJ_PROTO);
+				movI64(16, Val.TAG_OBJ());
+				a.logicR(1, true, d, 0, 16);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					movI64(0, Rt.objProto);
+					callHelper(JitA64.H_NEW_OBJ);
+					if (d != 0) a.movR(true, d, 0);
+					a.bLabel(done);
+				});
+
+			case SsaOp.NEW_ARR_H:
+				var n = ins.args != null ? ins.args.length : 0;
+				var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
+				if (ab > 0) {
+					subSp(ab);
+					for (i in 0...n) {
+						getGprIn(ins.args[i], 4);
+						str64(4, Asm.SP, i * 8);
+					}
+					a.movSp(0, Asm.SP);
+				} else {
+					a.movI(true, 0, 0, 0);
+				}
+				a.movI(false, 1, n, 0);
+				callHelper(JitA64.H_NEW_ARR);
+				if (ab > 0) addSp(ab);
+				putGpr(ins.id, 0);
+
+			case SsaOp.CALL_NEW_IC:
+				emitCallNew(ins);
+
+			case SsaOp.ARR_PUSH_FAST:
+				var arrR = getGpr(ins.a, 0);
+				var valR = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), done = a.newLabel(), notInt = a.newLabel(), notVal = a.newLabel();
+				checkTag(arrR, 5); // T_ARR (-5)
+				a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 16, arrR, -1, 0xFFFF); // x16 = Arr*
+				a.ldst(true, 4, false, false, 2, 16, Val.ARR_LEN);
+				a.ldst(true, 4, false, false, 3, 16, Val.ARR_CAP);
+				a.cmpR(false, 2, 3);
+				a.bcond(Asm.HS, slow);
+				a.ldst(true, 4, false, false, 3, 16, Val.ARR_KIND);
+				ldr64(4, 16, Val.ARR_DATA);
+				a.cbz(false, 3, notInt, true); // kind != ELEM_INT(0)
+				a.cmpR(true, valR, R_TINT);
+				a.bcond(Asm.LO, slow);
+				a.ldstR(false, 4, false, false, valR, 4, 2, true, 6);
+				a.addSubI(0, false, d, 2, 1);
+				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
+				a.bLabel(done);
+				a.bind(notInt);
+				a.cmpI(false, 3, Val.ELEM_VAL);
+				a.bcond(Asm.NE, notVal);
+				a.ldstR(false, 8, false, true, valR, 4, 2, true, 6);
+				a.addSubI(0, false, d, 2, 1);
+				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
+				a.bLabel(done);
+				a.bind(notVal);
+				a.cmpI(false, 3, Val.ELEM_DBL);
+				a.bcond(Asm.NE, slow);
+				a.cmpR(true, valR, R_TMIN);
+				a.bcond(Asm.HS, slow);
+				a.ldstR(false, 8, false, true, valR, 4, 2, true, 6);
+				a.addSubI(0, false, d, 2, 1);
+				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					getGprIn(ins.a, 0);
+					getGprIn(ins.b, 1);
+					callHelper(JitA64.H_ARR_PUSH);
+					a.movR(false, d, 0);
+					a.bLabel(done);
+				});
+
+			case SsaOp.ARR_POP_FAST:
+				var arrR = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), done = a.newLabel(), notInt = a.newLabel();
+				checkTag(arrR, 5); // T_ARR (-5)
+				a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 16, arrR, -1, 0xFFFF); // x16 = Arr*
+				a.ldst(true, 4, false, false, 2, 16, Val.ARR_LEN);
+				a.cbz(false, 2, slow);
+				a.ldst(true, 4, false, false, 3, 16, Val.ARR_KIND);
+				ldr64(4, 16, Val.ARR_DATA);
+				a.addSubI(2, false, 2, 2, 1); // len - 1
+				a.cbz(false, 3, notInt, true); // kind != ELEM_INT(0)
+				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+				a.ldstR(true, 4, false, false, d, 4, 2, true, 6);
+				a.logicR(1, true, d, d, R_TINT);
+				a.bLabel(done);
+				a.bind(notInt);
+				a.cmpI(false, 3, Val.ELEM_VAL);
+				a.bcond(Asm.HI, slow); // accept ELEM_DBL(1) and ELEM_VAL(2)!
+				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+				a.ldstR(true, 8, false, true, d, 4, 2, true, 6);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					getGprIn(ins.a, 0);
+					callHelper(JitA64.H_ARR_POP);
+					if (d != 0) a.movR(true, d, 0);
+					a.bLabel(done);
+				});
+
+			case SsaOp.LOAD_UPVAL:
+				var d = dstGpr(ins.id, 0);
+				ldr64(16, R_FN, Val.FN_UPVALS);
+				ldr64(16, 16, ins.imm * 8);
+				ldr64(d, 16, 0);
+				putGpr(ins.id, d);
+
+			case SsaOp.STORE_UPVAL:
+				var rv = getGpr(ins.a, 0);
+				ldr64(16, R_FN, Val.FN_UPVALS);
+				ldr64(16, 16, ins.imm * 8);
+				str64(rv, 16, 0);
+
 			case SsaOp.CALL_IC:
 				emitCall(ins);
 
 			case _:
 		}
+	}
+
+	function emitCallNew(ins:SsaInst) {
+		var p = fn.p;
+		var cic = p.callIcs.add(ins.imm * Val.CIC_SIZE);
+		var nargs = ins.args != null ? ins.args.length : 0;
+		var tpid = Mem.getI32(cic, Val.CIC_PID);
+
+		if (tpid >= 0 && tpid < Ir.protos.length) {
+			var cp = Ir.protos[tpid];
+			if (!cp.isDerivedCtor) {
+				var slow = a.newLabel(), done = a.newLabel();
+				// Guard callee (ins.a) is T_FN with FN_PROTO_ID == tpid -> x1 = Fn*
+				getGprIn(ins.a, 1);
+				checkTag(1, 6); a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 1, 1, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
+				if (tpid < 4096) a.cmpI(false, 16, tpid);
+				else { a.movI(false, 17, tpid, 0); a.cmpR(false, 16, 17); }
+				a.bcond(Asm.NE, slow);
+				// Guard newTarget (ins.b) is T_FN -> x5 = ntVal, x6 = ntFn*
+				getGprIn(ins.b, 5);
+				checkTag(5, 6); a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 6, 5, -1, 0xFFFF);
+				// Check ctor entry != null
+				ldr64(16, 1, Val.FN_META);
+				ldr64(17, 16, Val.FM_ENTRY);
+				a.cbz(true, 17, slow);
+				// Check ntFn.ctorProto is marked prototype Obj with rootShape in OBJ_OVERFLOW -> x2 = ctorProto, x4 = rootShape*
+				ldr64(2, 6, Val.FN_CTOR_PROTO);
+				checkTag(2, 4); a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 16, 2, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 7, 16, Val.OBJ_SHAPE_ID);
+				a.cbz(false, 7, slow, true); // sid != 0 -> slow
+				ldr64(4, 16, Val.OBJ_OVERFLOW);
+				a.cbz(true, 4, slow);
+				// Inline bump-pointer allocate Obj -> x0 = Val.ofObj(inst)
+				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
+				a.pair(true, 0, 7, 16, 0, 0);
+				a.addSubI(0, true, 3, 0, Val.GC_OBJ_ALLOC);
+				a.cmpR(true, 3, 7);
+				a.bcond(Asm.HI, slow);
+				str64(3, 16, Val.HCTL_BUMP);
+				a.movI(true, 7, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
+				str64(7, 0, 0);
+				a.addSubI(0, true, 0, 0, Val.GC_HDR);
+				a.ldst(true, 4, false, false, 7, 4, Val.SH_ID);
+				a.ldst(false, 4, false, false, 7, 0, Val.OBJ_SHAPE_ID);
+				a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
+				str64(4, 0, Val.OBJ_SHAPE);
+				str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
+				str64(2, 0, Val.OBJ_PROTO);
+				movI64(16, Val.TAG_OBJ());
+				a.logicR(1, true, 0, 0, 16); // x0 = inst Val
+
+				// Save prevNt = *curNewTargetPtr into x6, set *curNewTargetPtr = ntVal (x5)
+				ldr64(16, R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8);
+				ldr64(6, 16, 0);
+				str64(5, 16, 0);
+
+				var fbytes = (cp.numRegs * 8 + 15) & ~15;
+				a.pair(false, 0, 6, Asm.SP, -16, 1); // save (inst, prevNt)
+				subSp(fbytes);
+				a.movSp(3, Asm.SP);
+				str64(0, 3, cp.thisReg * 8);
+				var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+				for (i in 0...copyN) {
+					getGprIn(ins.args[i], 4);
+					str64(4, 3, i * 8);
+				}
+				if (copyN < cp.localCount) {
+					movI64(4, Val.UNDEF());
+					for (i in copyN...cp.localCount) str64(4, 3, i * 8);
+				}
+				a.movR(true, 0, 3);
+				// x1 = Fn* already, x17 = FM_ENTRY already!
+				a.movR(true, 2, R_GLOB);
+				a.movR(true, 3, R_HELP);
+				a.blr(17);
+				addSp(fbytes);
+				a.pair(true, 2, 6, Asm.SP, 16, 2); // x2 = inst, x6 = prevNt
+				ldr64(16, R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8);
+				str64(6, 16, 0);
+				checkExc();
+				// If ctor returned Obj/Arr/Fn keep x0, else return inst (x2)
+				a.asrI(true, 16, 0, 48);
+				a.addSubI(0, true, 16, 16, 6);
+				a.cmpI(true, 16, 2);
+				a.bcond(Asm.LS, done);
+				a.movR(true, 0, 2);
+				a.bind(done);
+				putGpr(ins.id, 0);
+
+				cold.push(() -> {
+					a.bind(slow);
+					emitCallNewHelper(ins, cic, nargs);
+					a.bLabel(done);
+				});
+				return;
+			}
+		}
+		emitCallNewHelper(ins, cic, nargs);
+		putGpr(ins.id, 0);
+	}
+
+	function emitCallNewHelper(ins:SsaInst, cic:Ptr, nargs:Int) {
+		var ab = ((nargs + 2) * 8 + 15) & ~15;
+		subSp(ab);
+		getGprIn(ins.a, 4); str64(4, Asm.SP, 0);
+		getGprIn(ins.b, 4); str64(4, Asm.SP, 8);
+		for (i in 0...nargs) {
+			getGprIn(ins.args[i], 4);
+			str64(4, Asm.SP, (2 + i) * 8);
+		}
+		a.movSp(0, Asm.SP);
+		a.movI(false, 1, nargs, 0);
+		movPtr(2, cic);
+		callHelper(JitA64.H_CALL_NEW);
+		addSp(ab);
+		checkExc();
 	}
 
 	function emitCall(ins:SsaInst) {
