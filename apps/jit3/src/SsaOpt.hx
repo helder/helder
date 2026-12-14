@@ -905,8 +905,8 @@ class SsaOpt {
 								}
 							}
 
-							// Group GUARD_BOUNDS in bodyBlk (unconditionally executed each iter) by (baseIv, lenId)
-							var groups:Map<String, {baseIv:Int, lenId:Int, minOff:Int, maxOff:Int, guards:Array<SsaInst>}> = new Map();
+							// Group GUARD_BOUNDS in bodyBlk (unconditionally executed each iter) by (baseInit, lenId)
+							var groups:Map<String, {baseIv:Int, baseInit:Int, lenId:Int, minOff:Int, maxOff:Int, guards:Array<SsaInst>, safeAdds:Array<SsaInst>}> = new Map();
 							var groupKeys:Array<String> = [];
 							var bb = fn.blocks[bodyBlk];
 							for (ins in bb.insts) {
@@ -916,38 +916,52 @@ class SsaOpt {
 								// Skip if already eliminated by exact identity Pattern 2
 								if (!isIncl && isNonNeg(fn, initId) && ins.a == candIv && lenId == candBound) continue;
 
-								// Match idx = baseIv + off (off in [-32768, 32767])
+								// Match idx = baseIv + off (off in [-32768, 32767]) OR idx = baseIv(init=0) + invVal
 								var baseIv = -1;
+								var baseInit = -1;
 								var off = 0;
+								var safeAdd:SsaInst = null;
 								if (ivInitMap.exists(ins.a)) {
 									baseIv = ins.a;
+									baseInit = ivInitMap.get(baseIv);
 									off = 0;
 								} else {
 									var idxIns = fn.insts[ins.a];
 									if (idxIns.op == SsaOp.ADD_I32 || idxIns.op == SsaOp.ADD_I32_OVF) {
 										if (ivInitMap.exists(idxIns.a) && idxIns.b >= 0 && fn.insts[idxIns.b].op == SsaOp.CONST_I32) {
-											baseIv = idxIns.a; off = fn.insts[idxIns.b].imm;
+											baseIv = idxIns.a; baseInit = ivInitMap.get(baseIv); off = fn.insts[idxIns.b].imm;
 										} else if (ivInitMap.exists(idxIns.b) && idxIns.a >= 0 && fn.insts[idxIns.a].op == SsaOp.CONST_I32) {
-											baseIv = idxIns.b; off = fn.insts[idxIns.a].imm;
+											baseIv = idxIns.b; baseInit = ivInitMap.get(baseIv); off = fn.insts[idxIns.a].imm;
+										} else if (ivInitMap.exists(idxIns.a) && idxIns.b >= 0 && !L.body.exists(fn.insts[idxIns.b].blk) && fn.insts[idxIns.b].rep == SsaRep.I32) {
+											var bi0 = ivInitMap.get(idxIns.a);
+											if (fn.insts[bi0].op == SsaOp.CONST_I32 && fn.insts[bi0].imm == 0) {
+												baseIv = idxIns.a; baseInit = idxIns.b; off = 0; safeAdd = idxIns;
+											}
+										} else if (ivInitMap.exists(idxIns.b) && idxIns.a >= 0 && !L.body.exists(fn.insts[idxIns.a].blk) && fn.insts[idxIns.a].rep == SsaRep.I32) {
+											var bi0 = ivInitMap.get(idxIns.b);
+											if (fn.insts[bi0].op == SsaOp.CONST_I32 && fn.insts[bi0].imm == 0) {
+												baseIv = idxIns.b; baseInit = idxIns.a; off = 0; safeAdd = idxIns;
+											}
 										}
 									} else if (idxIns.op == SsaOp.SUB_I32 || idxIns.op == SsaOp.SUB_I32_OVF) {
 										if (ivInitMap.exists(idxIns.a) && idxIns.b >= 0 && fn.insts[idxIns.b].op == SsaOp.CONST_I32) {
-											baseIv = idxIns.a; off = -fn.insts[idxIns.b].imm;
+											baseIv = idxIns.a; baseInit = ivInitMap.get(baseIv); off = -fn.insts[idxIns.b].imm;
 										}
 									}
 								}
-								if (baseIv < 0 || off < -32768 || off > 32767) continue;
+								if (baseIv < 0 || baseInit < 0 || off < -32768 || off > 32767) continue;
 
-								var gkey = baseIv + ":" + lenId;
+								var gkey = baseInit + ":" + lenId;
 								var g = groups.get(gkey);
 								if (g == null) {
-									g = {baseIv: baseIv, lenId: lenId, minOff: off, maxOff: off, guards: [ins]};
+									g = {baseIv: baseIv, baseInit: baseInit, lenId: lenId, minOff: off, maxOff: off, guards: [ins], safeAdds: safeAdd != null ? [safeAdd] : []};
 									groups.set(gkey, g);
 									groupKeys.push(gkey);
 								} else {
 									if (off < g.minOff) g.minOff = off;
 									if (off > g.maxOff) g.maxOff = off;
 									g.guards.push(ins);
+									if (safeAdd != null) g.safeAdds.push(safeAdd);
 								}
 							}
 
@@ -957,16 +971,16 @@ class SsaOpt {
 									var ph = fn.blocks[L.preheader];
 									for (gk in groupKeys) {
 										var g = groups.get(gk);
-										var baseInit = ivInitMap.get(g.baseIv);
 										var gr = fn.addInst(ph, SsaOp.GUARD_RANGE, SsaRep.VAL);
-										gr.args = [initId, candBound, baseInit, g.lenId];
+										gr.args = [initId, candBound, g.baseInit, g.lenId];
 										gr.imm = g.minOff;
 										gr.imm2 = g.maxOff;
 										gr.imm64 = isIncl ? (1 : I64) : (0 : I64);
 										gr.deoptId = phDeoptId;
 										for (gi in g.guards) gi.dead = true;
+										for (sa in g.safeAdds) if (sa.op == SsaOp.ADD_I32_OVF) { sa.op = SsaOp.ADD_I32; sa.deoptId = -1; }
 										// If 0 <= baseIv + t and baseIv + t + 1 < len <= INT_MAX, step +1 cannot overflow!
-										if (g.minOff <= 0 && g.maxOff >= 1) {
+										if (g.minOff <= 0 && g.maxOff >= 1 && g.baseInit == ivInitMap.get(g.baseIv)) {
 											var sst = ivStepMap.get(g.baseIv);
 											if (sst != null && sst.op == SsaOp.ADD_I32_OVF) {
 												sst.op = SsaOp.ADD_I32;

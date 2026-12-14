@@ -1,6 +1,5 @@
 import Gc;
 import Ir;
-import IrOpt;
 import JitA64;
 import Rt;
 import SsaIr;
@@ -166,8 +165,8 @@ class JitX64 {
 	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || !JitA64.isEligible(p)) return;
 		var cs = JitA64.computeIcChecksum(p);
-		var trySsa = SsaBuilder.enabled && !p.isTier2 && p.deoptCount < 3 && SsaBuilder.canCompile(p);
-		if (cs == p.icChecksum && !trySsa) return;
+		var trySsa = SsaBuilder.enabled && p.deoptCount < 3 && SsaBuilder.canCompile(p);
+		if (cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
 		p.recompileCount++;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 		var t0 = haxe.Timer.stamp();
@@ -203,8 +202,6 @@ class JitX64 {
 	var excLabel:Int;
 	var cold:Array<Void -> Void>;
 	var switchPatches:Array<{tblPos:Int, tbl:SwitchTable}>;
-	var fastLoops:Map<Int, FastLoop>;
-	var slowHdrLabels:Map<Int, Int>;
 	var skipProp:Array<Bool>;
 	var fusedCallBid:Map<Int, Int>;
 	var fusedCallPic:Map<Int, Int>;
@@ -224,8 +221,6 @@ class JitX64 {
 		this.a = new Asm();
 		this.cold = [];
 		this.switchPatches = [];
-		this.fastLoops = new Map();
-		this.slowHdrLabels = new Map();
 		this.skipProp = [];
 		this.fusedCallBid = new Map();
 		this.fusedCallPic = new Map();
@@ -465,9 +460,6 @@ class JitX64 {
 	function compile():Ptr {
 		selectPin();
 		var n = p.insLen;
-		fastLoops = IrOpt.analyze(p, win ? 4 : 14);
-		slowHdrLabels = new Map();
-		for (hdr => _ in fastLoops) slowHdrLabels.set(hdr, a.newLabel());
 		pcLabels = [for (_ in 0...(n + 1)) a.newLabel()];
 		epiLabel = a.newLabel();
 		excLabel = a.newLabel();
@@ -616,11 +608,6 @@ class JitX64 {
 		for (pc in 0...n) {
 			if (isIrTgt[pc]) clearBbState();
 			a.bind(pcLabels[pc]);
-			if (fastLoops.exists(pc)) {
-				emitFastLoop(fastLoops.get(pc), slowHdrLabels.get(pc));
-				a.bind(slowHdrLabels.get(pc));
-				clearBbState();
-			}
 			var w0 = Mem.getI32(p.ins, pc * 8);
 			var op = w0 & 0xFF;
 			var ra = (w0 >>> 8) & 0xFFF;
@@ -1043,11 +1030,7 @@ class JitX64 {
 				storeV(ra, Asm.RAX);
 
 			case IrOp.JMP:
-				if (slowHdrLabels.exists(c) && pc >= c && pc <= fastLoops.get(c).backPc) {
-					a.jmp(slowHdrLabels.get(c));
-				} else {
-					a.jmp(pcLabels[c]);
-				}
+				a.jmp(pcLabels[c]);
 
 			case IrOp.LOOP:
 				// Already in JIT code
@@ -4298,431 +4281,6 @@ class JitX64 {
 
 			case _:
 				return false;
-		}
-	}
-
-	// ---- Shared IrOpt FastLoop Emitter (x86-64 SysV & Win64) ----
-	// GPR pool: rsi, rdi, r8, r9, r10, rcx, rdx (7 regs; scratch: rax, r11)
-	// FPR pool: xmm0..xmm13 (SysV, scratch xmm14); xmm0..xmm3 (Win64, scratch xmm4)
-	static var FL_GPR:Array<Int> = [Asm.RSI, Asm.RDI, Asm.R8, Asm.R9, Asm.R10, Asm.RCX, Asm.RDX];
-
-	function emitFastLoop(fl:FastLoop, slowHdr:Int) {
-		inline function fg(i:Int):Int return FL_GPR[i];
-		inline function ff(i:Int):Int return Asm.XMM0 + i;
-		var scrFpr = win ? (Asm.XMM0 + 4) : (Asm.XMM0 + 14);
-		var bodyL = a.newLabel();
-		var bailL = fl.hasInLoopBail ? a.newLabel() : slowHdr;
-		var locLabels = [for (_ in 0...fl.numLocalLabels) a.newLabel()];
-
-		inline function emitLoadObjSlot(dst:Int, objR:Int, slot:Int) {
-			if (slot < Val.OBJ_INLINE_N) {
-				a.load(8, dst, new M(objR, Val.OBJ_INLINE + slot * 8));
-			} else {
-				a.load(8, Asm.R11, new M(objR, Val.OBJ_OVERFLOW));
-				a.load(8, dst, new M(Asm.R11, (slot - Val.OBJ_INLINE_N) * 8));
-			}
-		}
-		inline function emitF64Bin(sseOp:Int, comm:Bool, fd:Int, fa:Int, fb:Int) {
-			if (fd == fa) {
-				a.sdRR(sseOp, fd, fb);
-			} else if (fd == fb && comm) {
-				a.sdRR(sseOp, fd, fa);
-			} else if (fd == fb) {
-				a.movsdRR(scrFpr, fa);
-				a.sdRR(sseOp, scrFpr, fb);
-				a.movsdRR(fd, scrFpr);
-			} else {
-				a.movsdRR(fd, fa);
-				a.sdRR(sseOp, fd, fb);
-			}
-		}
-		inline function emitI32Bin(aluOp:Int, comm:Bool, gd:Int, ga:Int, gb:Int) {
-			if (gd == ga) {
-				a.aluRR(aluOp, 4, gd, gb);
-			} else if (gd == gb && comm) {
-				a.aluRR(aluOp, 4, gd, ga);
-			} else if (gd == gb) {
-				a.movRR(4, Asm.RAX, ga);
-				a.aluRR(aluOp, 4, Asm.RAX, gb);
-				a.movRR(4, gd, Asm.RAX);
-			} else {
-				a.movRR(4, gd, ga);
-				a.aluRR(aluOp, 4, gd, gb);
-			}
-		}
-		inline function emitFastOp(ins:FastIns, failL:Int) {
-			switch ins.op {
-				case FastOp.UNBOX_I32:
-					loadV(Asm.RAX, ins.b);
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, failL);
-					a.movRR(4, fg(ins.a), Asm.RAX);
-
-				case FastOp.UNBOX_F64:
-					loadV(Asm.RAX, ins.b);
-					unboxToXmm(Asm.RAX, ff(ins.a), failL);
-
-				case FastOp.LOAD_I32_K:
-					a.movRI(4, fg(ins.a), ins.c);
-
-				case FastOp.LOAD_F64_K:
-					var kv = Mem.getI64(p.consts, ins.c * 8);
-					var bits = Val.isInt(kv) ? Mem.f64Bits((Val.asInt(kv) : Float)) : kv;
-					movI64(Asm.RAX, bits);
-					a.movqXR(ff(ins.a), Asm.RAX);
-
-				case FastOp.GUARD_LEN_I32:
-					loadV(Asm.RAX, ins.b);
-					checkTag(Asm.RAX, 5); a.jcc(CC.NE, failL);
-					untagPtr(Asm.RAX, Asm.RAX);
-					a.load(4, fg(ins.a), new M(Asm.RAX, Val.ARR_LEN));
-
-				case FastOp.PRE_CMP_SKIP:
-					var ivR = fg(ins.a), limR = fg(ins.b), ck = ins.c;
-					if (ck == 1) {
-						a.aluRI(Asm.CMP, 4, limR, 2147483647); a.jcc(CC.E, failL);
-					} else if (ck == 3) {
-						a.aluRI(Asm.CMP, 4, limR, -2147483647 - 1); a.jcc(CC.E, failL);
-					}
-					a.aluRR(Asm.CMP, 4, ivR, limR);
-					var skipCC:CC = switch ck {
-						case 0: CC.GE;
-						case 1: CC.G;
-						case 2: CC.LE;
-						case _: CC.L;
-					};
-					a.jcc(skipCC, pcLabels[fl.exitPc]);
-
-				case FastOp.GUARD_ARR:
-					var arrV = ins.c & 0xFFFF;
-					var mk = ins.c >>> 16;
-					loadV(Asm.RAX, arrV);
-					checkTag(Asm.RAX, 5); a.jcc(CC.NE, failL);
-					untagPtr(Asm.RAX, Asm.RAX);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_KIND));
-					a.aluRI(Asm.CMP, 4, Asm.R11, mk); a.jcc(CC.NE, failL);
-					a.load(8, fg(ins.a), new M(Asm.RAX, Val.ARR_DATA));
-					if (ins.b >= 0) a.load(4, fg(ins.b), new M(Asm.RAX, Val.ARR_LEN));
-
-				case FastOp.GUARD_ARR_FROM_PTR:
-					var lg = (ins.b & 0xFF) - 1;
-					var parentArrV = ins.b >>> 8;
-					var pParentR = fg(ins.c & 0xFF);
-					var idxR = fg((ins.c >>> 8) & 0xFF);
-					var mk = ins.c >>> 16;
-					loadV(Asm.RAX, parentArrV);
-					untagPtr(Asm.RAX, Asm.RAX);
-					a.aluRM(Asm.CMP, 4, idxR, new M(Asm.RAX, Val.ARR_LEN)); a.jcc(CC.AE, failL);
-					a.movRR(4, Asm.RAX, idxR); // zero-extend u32 -> u64
-					a.load(8, Asm.RAX, new M(pParentR, 0, Asm.RAX, 8));
-					checkTag(Asm.RAX, 5); a.jcc(CC.NE, failL);
-					untagPtr(Asm.RAX, Asm.RAX);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_KIND));
-					a.aluRI(Asm.CMP, 4, Asm.R11, mk); a.jcc(CC.NE, failL);
-					a.load(8, fg(ins.a), new M(Asm.RAX, Val.ARR_DATA));
-					if (lg >= 0) a.load(4, fg(lg), new M(Asm.RAX, Val.ARR_LEN));
-
-				case FastOp.GUARD_RANGE:
-					var ivR = fg(ins.a & 0xFF);
-					var limR = fg((ins.a >>> 8) & 0xFF);
-					var incl = (ins.a >>> 16) & 1;
-					var baseG = ins.b;
-					var arrV = ins.c;
-					a.testRR(4, ivR, ivR); a.jcc(CC.S, failL);
-					a.movsxdR(Asm.R11, limR);
-					if (incl != 0) a.aluRI(Asm.ADD, 8, Asm.R11, 1);
-					if (baseG >= 0) {
-						var bR = fg(baseG);
-						a.testRR(4, bR, bR); a.jcc(CC.S, failL);
-						a.movsxdR(Asm.RAX, bR);
-						a.aluRR(Asm.ADD, 8, Asm.R11, Asm.RAX);
-					}
-					if (arrV < 0) {
-						a.movRR(4, Asm.RAX, fg(-(arrV + 1))); // zero-extended u32->u64
-					} else {
-						loadV(Asm.RAX, arrV);
-						untagPtr(Asm.RAX, Asm.RAX);
-						a.load(4, Asm.RAX, new M(Asm.RAX, Val.ARR_LEN)); // zero-extended u32->u64
-					}
-					a.aluRR(Asm.CMP, 8, Asm.R11, Asm.RAX); a.jcc(CC.A, failL);
-
-				case FastOp.PTR_ADD_I32:
-					var offR = fg(ins.c & 0xFF);
-					var sh = ins.c >>> 8;
-					a.movsxdR(Asm.RAX, offR);
-					if (sh > 0) a.shiftI(Asm.SHL, 8, Asm.RAX, sh);
-					a.lea(8, fg(ins.a), new M(fg(ins.b), 0, Asm.RAX, 1));
-
-				case FastOp.GUARD_OBJ_SHAPE:
-					loadV(Asm.RAX, ins.b);
-					checkTag(Asm.RAX, 4); a.jcc(CC.NE, failL);
-					untagPtr(fg(ins.a), Asm.RAX);
-					a.load(4, Asm.R11, new M(fg(ins.a), Val.OBJ_SHAPE_ID));
-					a.aluRI(Asm.CMP, 4, Asm.R11, ins.c); a.jcc(CC.NE, failL);
-
-				case FastOp.GUARD_BUILTIN:
-					var gslot = ins.a;
-					var picIdx = ins.b;
-					var expectPid = ins.c;
-					var ic = p.propIcs.add(picIdx * Val.PIC_SIZE);
-					var sid = Mem.getI32(ic, Val.PIC_WAYS);
-					var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
-					a.load(8, Asm.RAX, new M(Asm.RBP, slotGlob()));
-					a.load(8, Asm.RAX, new M(Asm.RAX, gslot * 8));
-					checkTag(Asm.RAX, 4); a.jcc(CC.NE, failL);
-					untagPtr(Asm.RAX, Asm.RAX);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
-					a.aluRI(Asm.CMP, 4, Asm.R11, sid); a.jcc(CC.NE, failL);
-					emitLoadObjSlot(Asm.RAX, Asm.RAX, sl);
-					checkTag(Asm.RAX, 6); a.jcc(CC.NE, failL);
-					untagPtr(Asm.RAX, Asm.RAX);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.FN_PROTO_ID));
-					a.aluRI(Asm.CMP, 4, Asm.R11, expectPid); a.jcc(CC.NE, failL);
-
-				case FastOp.F64_ADD: emitF64Bin(0x58, true, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_SUB: emitF64Bin(0x5C, false, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_MUL: emitF64Bin(0x59, true, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_DIV: emitF64Bin(0x5E, false, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_SQRT: a.sdRR(0x51, ff(ins.a), ff(ins.b));
-				case FastOp.F64_ABS:
-					movI64(Asm.RAX, (~((1 : I64) << 63)));
-					a.movqXR(scrFpr, Asm.RAX);
-					if (ins.a != ins.b) a.movsdRR(ff(ins.a), ff(ins.b));
-					a.andpd(ff(ins.a), scrFpr);
-				case FastOp.F64_NEG:
-					movI64(Asm.RAX, ((1 : I64) << 63));
-					a.movqXR(scrFpr, Asm.RAX);
-					if (ins.a != ins.b) a.movsdRR(ff(ins.a), ff(ins.b));
-					a.xorpd(ff(ins.a), scrFpr);
-				case FastOp.F64_MOV:  a.movsdRR(ff(ins.a), ff(ins.b));
-				case FastOp.I32_TO_F64: a.cvtsi2sd(4, ff(ins.a), fg(ins.b));
-
-				case FastOp.I32_ADD: emitI32Bin(Asm.ADD, true, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_ADD_OVF:
-					a.movRR(4, Asm.RAX, fg(ins.b));
-					a.aluRR(Asm.ADD, 4, Asm.RAX, fg(ins.c));
-					a.jcc(CC.O, failL);
-					a.movRR(4, fg(ins.a), Asm.RAX);
-				case FastOp.I32_SUB: emitI32Bin(Asm.SUB, false, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_SUB_OVF:
-					a.movRR(4, Asm.RAX, fg(ins.b));
-					a.aluRR(Asm.SUB, 4, Asm.RAX, fg(ins.c));
-					a.jcc(CC.O, failL);
-					a.movRR(4, fg(ins.a), Asm.RAX);
-				case FastOp.I32_MUL:
-					var gd = fg(ins.a), ga = fg(ins.b), gb = fg(ins.c);
-					if (gd == ga) a.imulRR(4, gd, gb)
-					else if (gd == gb) a.imulRR(4, gd, ga)
-					else { a.movRR(4, gd, ga); a.imulRR(4, gd, gb); }
-				case FastOp.I32_MUL_OVF:
-					a.movRR(4, Asm.RAX, fg(ins.b));
-					a.imulRR(4, Asm.RAX, fg(ins.c));
-					a.jcc(CC.O, failL);
-					a.movRR(4, fg(ins.a), Asm.RAX);
-				case FastOp.I32_ADDI:
-					a.movRR(4, Asm.RAX, fg(ins.b));
-					a.aluRI(Asm.ADD, 4, Asm.RAX, ins.c);
-					a.jcc(CC.O, failL);
-					a.movRR(4, fg(ins.a), Asm.RAX);
-				case FastOp.I32_BAND: emitI32Bin(Asm.AND, true, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_BOR:  emitI32Bin(Asm.OR, true, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_BXOR: emitI32Bin(Asm.XOR, true, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_SHL | FastOp.I32_SAR:
-					var sOp = ins.op == FastOp.I32_SHL ? Asm.SHL : Asm.SAR;
-					a.movRR(8, Asm.R11, Asm.RCX);
-					a.movRR(4, Asm.RAX, fg(ins.b));
-					if (fg(ins.c) != Asm.RCX) a.movRR(4, Asm.RCX, fg(ins.c));
-					a.shiftCl(sOp, 4, Asm.RAX);
-					a.movRR(8, Asm.RCX, Asm.R11);
-					a.movRR(4, fg(ins.a), Asm.RAX);
-				case FastOp.I32_MOV:  a.movRR(4, fg(ins.a), fg(ins.b));
-				case FastOp.I32_MOD_POS:
-					var gd = fg(ins.a), ga = fg(ins.b), gb = fg(ins.c);
-					a.testRR(4, ga, ga); a.jcc(CC.S, failL);
-					a.testRR(4, gb, gb); a.jcc(CC.LE, failL);
-					a.movRR(8, Asm.R11, Asm.RDX);
-					a.movRR(4, Asm.RAX, ga);
-					a.signExtendAx(4);
-					a.idiv(4, gb == Asm.RDX ? Asm.R11 : gb);
-					a.movRR(4, Asm.RAX, Asm.RDX);
-					a.movRR(8, Asm.RDX, Asm.R11);
-					a.movRR(4, gd, Asm.RAX);
-
-				case FastOp.GUARD_IDX:
-					a.aluRR(Asm.CMP, 4, fg(ins.a), fg(ins.b));
-					a.jcc(CC.AE, failL);
-
-				case FastOp.ARR_LOAD_F64:
-					var idxR = fg(ins.c & 0xFF);
-					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_HOLEY) {
-						a.load(8, Asm.RAX, new M(fg(ins.b), 0, idxR, 8));
-						unboxToXmm(Asm.RAX, ff(ins.a), failL);
-					} else {
-						a.movsdRM(ff(ins.a), new M(fg(ins.b), 0, idxR, 8));
-					}
-
-				case FastOp.ARR_STORE_F64:
-					var faR = ff(ins.c & 0xFF);
-					a.movsdMR(new M(fg(ins.a), 0, fg(ins.b), 8), faR);
-
-				case FastOp.ARR_LOAD_I32:
-					var idxR = fg(ins.c & 0xFF);
-					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_U8) {
-						a.movzx8(fg(ins.a), new M(fg(ins.b), 0, idxR, 1));
-					} else if (mk == Val.ELEM_HOLEY) {
-						a.load(8, Asm.RAX, new M(fg(ins.b), 0, idxR, 8));
-						a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, failL);
-						a.movRR(4, fg(ins.a), Asm.RAX);
-					} else {
-						a.load(4, fg(ins.a), new M(fg(ins.b), 0, idxR, 4));
-					}
-
-				case FastOp.ARR_STORE_I32:
-					var gaR = fg(ins.c & 0xFF);
-					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_U8) {
-						a.store(1, new M(fg(ins.a), 0, fg(ins.b), 1), gaR);
-					} else if (mk == Val.ELEM_HOLEY) {
-						a.movRR(4, Asm.RAX, gaR);
-						a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
-						a.store(8, new M(fg(ins.a), 0, fg(ins.b), 8), Asm.RAX);
-					} else {
-						a.store(4, new M(fg(ins.a), 0, fg(ins.b), 4), gaR);
-					}
-
-				case FastOp.ARR_LOAD_OBJ:
-					var idxR = fg(ins.c & 0xFF);
-					var sid = ins.c >>> 8;
-					a.load(8, Asm.RAX, new M(fg(ins.b), 0, idxR, 8));
-					checkTag(Asm.RAX, 4); a.jcc(CC.NE, failL);
-					untagPtr(fg(ins.a), Asm.RAX);
-					a.load(4, Asm.R11, new M(fg(ins.a), Val.OBJ_SHAPE_ID));
-					a.aluRI(Asm.CMP, 4, Asm.R11, sid); a.jcc(CC.NE, failL);
-
-				case FastOp.GUARD_PTR_NE:
-					a.aluRR(Asm.CMP, 8, fg(ins.a), fg(ins.b));
-					a.jcc(CC.E, failL);
-
-				case FastOp.GUARD_OBJ_NUM:
-					emitLoadObjSlot(Asm.RAX, fg(ins.a), ins.c);
-					var okN = a.newLabel();
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.B, okN);
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, failL);
-					a.bind(okN);
-
-				case FastOp.OBJ_LOAD_F64:
-					emitLoadObjSlot(Asm.RAX, fg(ins.b), ins.c);
-					unboxToXmm(Asm.RAX, ff(ins.a), failL);
-
-				case FastOp.OBJ_LOAD_F64_UC:
-					emitLoadObjSlot(Asm.RAX, fg(ins.b), ins.c);
-					var isD = a.newLabel(), ok = a.newLabel();
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.B, isD);
-					a.cvtsi2sd(4, ff(ins.a), Asm.RAX);
-					a.jmp(ok);
-					a.bind(isD);
-					a.movqXR(ff(ins.a), Asm.RAX);
-					a.bind(ok);
-
-				case FastOp.OBJ_LOAD_I32:
-					emitLoadObjSlot(Asm.RAX, fg(ins.b), ins.c);
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, failL);
-					a.movRR(4, fg(ins.a), Asm.RAX);
-
-				case FastOp.OBJ_STORE_F64:
-					if (ins.b < Val.OBJ_INLINE_N) {
-						a.movsdMR(new M(fg(ins.a), Val.OBJ_INLINE + ins.b * 8), ff(ins.c));
-					} else {
-						a.load(8, Asm.R11, new M(fg(ins.a), Val.OBJ_OVERFLOW));
-						a.movsdMR(new M(Asm.R11, (ins.b - Val.OBJ_INLINE_N) * 8), ff(ins.c));
-					}
-
-				case FastOp.LOCAL_LABEL:
-					a.bind(locLabels[ins.a]);
-
-				case FastOp.F64_CMP_JMP:
-					var lbl = locLabels[ins.c & 0xFFFF];
-					var ck = ins.c >>> 16;
-					a.ucomisdRR(ff(ins.a), ff(ins.b));
-					if (ck < 4) {
-						var skip = a.newLabel();
-						a.jcc(CC.P, skip);
-						var cc:CC = switch ck { case 0: CC.B; case 1: CC.BE; case 2: CC.A; case _: CC.AE; };
-						a.jcc(cc, lbl);
-						a.bind(skip);
-					} else {
-						a.jcc(CC.P, lbl);
-						var cc:CC = switch ck { case 4: CC.AE; case 5: CC.A; case 6: CC.BE; case _: CC.B; };
-						a.jcc(cc, lbl);
-					}
-
-				case FastOp.I32_CMP_JMP:
-					var lbl = locLabels[ins.c & 0xFFFF];
-					var ck = ins.c >>> 16;
-					a.aluRR(Asm.CMP, 4, fg(ins.a), fg(ins.b));
-					var cc:CC = switch ck {
-						case 0: CC.L;
-						case 1: CC.LE;
-						case 2: CC.G;
-						case 3: CC.GE;
-						case 4: CC.E;
-						case _: CC.NE;
-					};
-					a.jcc(cc, lbl);
-
-				case _:
-			}
-		}
-
-		// 1. Preheader guards (any failure -> slowHdr)
-		for (ins in fl.preOps) emitFastOp(ins, slowHdr);
-
-		// 2. Tight unboxed fast loop body
-		a.bind(bodyL);
-		for (ins in fl.bodyOps) emitFastOp(ins, bailL);
-
-		// 3. Induction step + backedge compare
-		var ivR = fg(fl.ivGpr);
-		var limR = fg(fl.limGpr);
-		a.aluRI(Asm.ADD, 4, ivR, fl.ivStep);
-		a.aluRR(Asm.CMP, 4, ivR, limR);
-		var backCC:CC = switch fl.cmpKind {
-			case 0: CC.L;
-			case 1: CC.LE;
-			case 2: CC.G;
-			case _: CC.GE;
-		};
-		a.jcc(backCC, bodyL);
-
-		// 4. Normal exit: re-box live modified JS vregs and jump to exitPc!
-		inline function emitWriteBack(writes:Array<LiveOut>) {
-			for (w in writes) {
-				if (w.isF64) {
-					var fR = ff(w.reg);
-					var isNan = a.newLabel(), doneW = a.newLabel();
-					a.ucomisdRR(fR, fR); a.jcc(CC.P, isNan);
-					a.movqRX(Asm.RAX, fR); a.jmp(doneW);
-					a.bind(isNan); movI64(Asm.RAX, Val.CANON_NAN());
-					a.bind(doneW);
-					storeV(w.jsVreg, Asm.RAX);
-				} else {
-					a.movRR(4, Asm.RAX, fg(w.reg));
-					a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
-					storeV(w.jsVreg, Asm.RAX);
-				}
-			}
-		}
-		emitWriteBack(fl.exitWrites);
-		a.jmp(pcLabels[fl.exitPc]);
-
-		// 5. Cold in-loop bailout stub (re-box pre-step live vars & resume at slowHdr!)
-		if (fl.hasInLoopBail) {
-			addCold(() -> {
-				a.bind(bailL);
-				emitWriteBack(fl.bailWrites);
-				a.jmp(slowHdr);
-			});
 		}
 	}
 }

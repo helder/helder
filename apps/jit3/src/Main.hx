@@ -23,7 +23,6 @@ class Main {
 			if (a == "--stats") stats = true;
 			else if (a == "--no-jit") noJit = true;
 			else if (a == "--trace-jit") JitA64.trace = true;
-			else if (a == "--trace-iropt") IrOpt.trace = true;
 			else if (a == "--trace-ssa") SsaIr.SsaBuilder.trace = true;
 			else if (a == "--no-ssa") SsaIr.SsaBuilder.enabled = false;
 			else if (a == "--ssa-all") SsaIr.SsaBuilder.forceAll = true;

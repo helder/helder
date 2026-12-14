@@ -1,6 +1,5 @@
 import Gc;
 import Ir;
-import IrOpt;
 import Rt;
 import SsaA64;
 import SsaIr;
@@ -350,8 +349,8 @@ class JitA64 {
 	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1) return;
 		var cs = computeIcChecksum(p);
-		var trySsa = SsaBuilder.enabled && !p.isTier2 && p.deoptCount < 3 && SsaBuilder.canCompile(p);
-		if (cs == p.icChecksum && !trySsa) return;
+		var trySsa = SsaBuilder.enabled && p.deoptCount < 3 && SsaBuilder.canCompile(p);
+		if (cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
 		p.recompileCount++;
 		p.icChecksum = cs;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
@@ -780,8 +779,6 @@ class JitA64 {
 	var excLabel:Int;
 	var cold:Array<Void -> Void>;
 	var switchPatches:Array<{tblPos:Int, tbl:SwitchTable}>;
-	var fastLoops:Map<Int, FastLoop>;
-	var slowHdrLabels:Map<Int, Int>;
 
 	// Pinned hot vregs: pinReg[vreg] = 0..31 (GPR) or 32..39 (d8..d15 FPR) or -1
 	var pinReg:Array<Int>;
@@ -836,8 +833,6 @@ class JitA64 {
 		this.a = new Asm();
 		this.cold = [];
 		this.switchPatches = [];
-		this.fastLoops = new Map();
-		this.slowHdrLabels = new Map();
 		this.pinReg = [];
 		this.pinVregs = [];
 		this.pinHwRegs = [];
@@ -1913,9 +1908,6 @@ class JitA64 {
 			Sys.stderr().writeString('[jit]   hotArr=${p.name} v=${hotArrVreg}(k=${hotArrKind}) roArr=${roArrVreg}(k=${roArrKind},d=${roDataReg},l=${roLenReg},e=${roArrEager}) sw=${p.switches.length} nloc=${p.localCount} pins=[${ps}] ai=[${ais}]\n');
 		}
 		var n = p.insLen;
-		fastLoops = IrOpt.analyze(p);
-		slowHdrLabels = new Map();
-		for (hdr => _ in fastLoops) slowHdrLabels.set(hdr, a.newLabel());
 		pcLabels = [for (_ in 0...(n + 1)) a.newLabel()];
 		epiLabel = a.newLabel();
 		excLabel = a.newLabel();
@@ -1998,12 +1990,6 @@ class JitA64 {
 				clearBbState(pc);
 			}
 			a.bind(pcLabels[pc]);
-			if (fastLoops.exists(pc)) {
-				emitFlushHotArrLen();
-				emitFastLoop(fastLoops.get(pc), slowHdrLabels.get(pc));
-				a.bind(slowHdrLabels.get(pc));
-				clearBbState(pc);
-			}
 			var w0 = Mem.getI32(ins, pc * 8);
 			var c  = Mem.getI32(ins, pc * 8 + 4);
 			var op = w0 & 0xFF;
@@ -2519,11 +2505,7 @@ class JitA64 {
 
 			// ---- Branches & Jump Table ----
 			case IrOp.JMP:
-				if (inlineFpOff == 0 && slowHdrLabels.exists(c) && pc >= c && pc <= fastLoops.get(c).backPc) {
-					a.bLabel(slowHdrLabels.get(c));
-				} else {
-					a.bLabel(pcLabels[c]);
-				}
+				a.bLabel(pcLabels[c]);
 
 			case IrOp.JMP_T | IrOp.JMP_F:
 				emitCondJump(op == IrOp.JMP_T, ra, pcLabels[c]);
@@ -6997,407 +6979,6 @@ class JitA64 {
 
 			case _:
 				return false;
-		}
-	}
-
-	// ---- Shared IrOpt FastLoop Emitter (ARM64) ----
-	// GPR pool: x1..x7 (7 regs, scratch: x0, x16, x17)
-	// FPR pool: d0..d7 (32..39) + d16..d21 (48..53) (14 caller-saved regs, avoiding d8..d15 pins!)
-	static var FL_GPR:Array<Int> = [1, 2, 3, 4, 5, 6, 7];
-	static var FL_FPR:Array<Int> = [32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51, 52, 53];
-
-	function emitFastLoop(fl:FastLoop, slowHdr:Int) {
-		inline function fg(i:Int):Int return FL_GPR[i];
-		inline function ff(i:Int):Int return FL_FPR[i];
-		var bodyL = a.newLabel();
-		var bailL = fl.hasInLoopBail ? a.newLabel() : slowHdr;
-		var locLabels = [for (_ in 0...fl.numLocalLabels) a.newLabel()];
-
-		inline function emitLoadObjSlot(dst:Int, objR:Int, slot:Int) {
-			if (slot < Val.OBJ_INLINE_N) {
-				ldr64(dst, objR, Val.OBJ_INLINE + slot * 8);
-			} else {
-				ldr64(16, objR, Val.OBJ_OVERFLOW);
-				ldr64(dst, 16, (slot - Val.OBJ_INLINE_N) * 8);
-			}
-		}
-		inline function emitUnboxF64FromX0(fd:Int, failL:Int) {
-			var isD = a.newLabel(), ok = a.newLabel();
-			a.cmpR(true, 0, R_TMIN); a.bcond(Asm.LO, isD);
-			a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, failL);
-			a.scvtf(false, fd, 0);
-			a.bLabel(ok);
-			a.bind(isD);
-			a.fmovFromGpr(fd, 0);
-			a.bind(ok);
-		}
-		inline function emitFastOp(ins:FastIns, failL:Int) {
-			switch ins.op {
-				case FastOp.UNBOX_I32:
-					loadVNoShadow(0, ins.b);
-					a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, failL);
-					a.movR(false, fg(ins.a), 0);
-
-				case FastOp.UNBOX_F64:
-					loadVNoShadow(0, ins.b);
-					emitUnboxF64FromX0(ff(ins.a), failL);
-
-				case FastOp.LOAD_I32_K:
-					a.movI(false, fg(ins.a), ins.c, 0);
-
-				case FastOp.LOAD_F64_K:
-					var kv = Mem.getI64(p.consts, ins.c * 8);
-					var bits = Val.isInt(kv) ? Mem.f64Bits((Val.asInt(kv) : Float)) : kv;
-					movI64(0, bits);
-					a.fmovFromGpr(ff(ins.a), 0);
-
-				case FastOp.GUARD_LEN_I32:
-					loadVNoShadow(0, ins.b);
-					checkTag(0, 5); a.bcond(Asm.NE, failL);
-					a.logicI(0, true, 0, 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, fg(ins.a), 0, Val.ARR_LEN);
-
-				case FastOp.PRE_CMP_SKIP:
-					var ivR = fg(ins.a), limR = fg(ins.b), ck = ins.c;
-					// Prevent step overflow at INT_MAX / INT_MIN for inclusive loops
-					if (ck == 1) {
-						a.movI(false, 16, 2147483647, 0);
-						a.cmpR(false, limR, 16); a.bcond(Asm.EQ, failL);
-					} else if (ck == 3) {
-						a.movI(false, 16, -2147483647 - 1, 0);
-						a.cmpR(false, limR, 16); a.bcond(Asm.EQ, failL);
-					}
-					a.cmpR(false, ivR, limR);
-					var skipCC = switch ck {
-						case 0: Asm.GE; // !(iv < lim)
-						case 1: Asm.GT; // !(iv <= lim)
-						case 2: Asm.LE; // !(iv > lim)
-						case _: Asm.LT; // !(iv >= lim)
-					};
-					a.bcond(skipCC, pcLabels[fl.exitPc]);
-
-				case FastOp.GUARD_ARR:
-					var arrV = ins.c & 0xFFFF;
-					var mk = ins.c >>> 16;
-					loadVNoShadow(0, arrV);
-					checkTag(0, 5); a.bcond(Asm.NE, failL);
-					a.logicI(0, true, 0, 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 16, 0, Val.ARR_KIND);
-					a.cmpI(false, 16, mk); a.bcond(Asm.NE, failL);
-					ldr64(fg(ins.a), 0, Val.ARR_DATA);
-					if (ins.b >= 0) a.ldst(true, 4, false, false, fg(ins.b), 0, Val.ARR_LEN);
-
-				case FastOp.GUARD_ARR_FROM_PTR:
-					var lg = (ins.b & 0xFF) - 1;
-					var parentArrV = ins.b >>> 8;
-					var pParentR = fg(ins.c & 0xFF);
-					var idxR = fg((ins.c >>> 8) & 0xFF);
-					var mk = ins.c >>> 16;
-					// Check 0 <= idxR < parentArr->len (unsigned compare)
-					loadVNoShadow(0, parentArrV);
-					a.logicI(0, true, 0, 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 16, 0, Val.ARR_LEN);
-					a.cmpR(false, idxR, 16); a.bcond(Asm.HS, failL);
-					// Load parentData[idxR * 8] -> check T_ARR & elemKind
-					a.ldstR(true, 8, false, true, 0, pParentR, idxR, true, 6);
-					checkTag(0, 5); a.bcond(Asm.NE, failL);
-					a.logicI(0, true, 0, 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 16, 0, Val.ARR_KIND);
-					a.cmpI(false, 16, mk); a.bcond(Asm.NE, failL);
-					ldr64(fg(ins.a), 0, Val.ARR_DATA);
-					if (lg >= 0) a.ldst(true, 4, false, false, fg(lg), 0, Val.ARR_LEN);
-
-				case FastOp.GUARD_RANGE:
-					var ivR = fg(ins.a & 0xFF);
-					var limR = fg((ins.a >>> 8) & 0xFF);
-					var incl = (ins.a >>> 16) & 1;
-					var baseG = ins.b;
-					var arrV = ins.c;
-					// iv >= 0
-					a.cmpI(false, ivR, 0); a.bcond(Asm.LT, failL);
-					// x16 = (i64)lim + incl
-					a.sxtw(16, limR);
-					if (incl != 0) a.addSubI(0, true, 16, 16, 1);
-					if (baseG >= 0) {
-						var bR = fg(baseG);
-						a.cmpI(false, bR, 0); a.bcond(Asm.LT, failL);
-						a.sxtw(17, bR);
-						a.addSubR(0, true, 16, 16, 17);
-					}
-					if (arrV < 0) {
-						// Length is already in GPR fg(-(arrV + 1)) (zero-extended 32->64 via mov w0, wLen)
-						a.movR(false, 0, fg(-(arrV + 1)));
-					} else {
-						// x0 = arr->len (unsigned 32->64)
-						loadVNoShadow(0, arrV);
-						a.logicI(0, true, 0, 0, -1, 0xFFFF);
-						a.ldst(true, 4, false, false, 0, 0, Val.ARR_LEN);
-					}
-					a.cmpR(true, 16, 0); a.bcond(Asm.HI, failL);
-
-				case FastOp.PTR_ADD_I32:
-					var offR = fg(ins.c & 0xFF);
-					var sh = ins.c >>> 8;
-					a.sxtw(16, offR);
-					a.addSubR(0, true, fg(ins.a), fg(ins.b), 16, 0, sh);
-
-				case FastOp.GUARD_OBJ_SHAPE:
-					loadVNoShadow(0, ins.b);
-					checkTag(0, 4); a.bcond(Asm.NE, failL);
-					a.logicI(0, true, fg(ins.a), 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 16, fg(ins.a), Val.OBJ_SHAPE_ID);
-					if (ins.c < 4096) a.cmpI(false, 16, ins.c);
-					else { a.movI(false, 17, ins.c, 0); a.cmpR(false, 16, 17); }
-					a.bcond(Asm.NE, failL);
-
-				case FastOp.GUARD_BUILTIN:
-					var gslot = ins.a;
-					var picIdx = ins.b;
-					var expectPid = ins.c;
-					var ic = p.propIcs.add(picIdx * Val.PIC_SIZE);
-					var sid = Mem.getI32(ic, Val.PIC_WAYS);
-					var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
-					if (usesGlob) ldr64(0, R_GLOB, gslot * 8)
-					else { ldr64(16, R_HELP, H_CONST_GLOBALS * 8); ldr64(0, 16, gslot * 8); }
-					checkTag(0, 4); a.bcond(Asm.NE, failL);
-					a.logicI(0, true, 0, 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
-					if (sid < 4096) a.cmpI(false, 16, sid);
-					else { a.movI(false, 17, sid, 0); a.cmpR(false, 16, 17); }
-					a.bcond(Asm.NE, failL);
-					emitLoadObjSlot(0, 0, sl);
-					checkTag(0, 6); a.bcond(Asm.NE, failL);
-					a.logicI(0, true, 0, 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 16, 0, Val.FN_PROTO_ID);
-					a.movI(false, 17, expectPid, 0);
-					a.cmpR(false, 16, 17); a.bcond(Asm.NE, failL);
-
-				case FastOp.F64_ADD: a.fop2(2, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_SUB: a.fop2(3, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_MUL: a.fop2(0, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_DIV: a.fop2(1, ff(ins.a), ff(ins.b), ff(ins.c));
-				case FastOp.F64_SQRT: a.fop1(3, ff(ins.a), ff(ins.b));
-				case FastOp.F64_ABS:  a.fop1(1, ff(ins.a), ff(ins.b));
-				case FastOp.F64_NEG:  a.fop1(2, ff(ins.a), ff(ins.b));
-				case FastOp.F64_MOV:  a.fmovR(ff(ins.a), ff(ins.b));
-				case FastOp.I32_TO_F64: a.scvtf(false, ff(ins.a), fg(ins.b));
-
-				case FastOp.I32_ADD: a.addSubR(0, false, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_ADD_OVF:
-					a.addSubR(1, false, 0, fg(ins.b), fg(ins.c));
-					a.bcond(Asm.VS, failL);
-					a.movR(false, fg(ins.a), 0);
-				case FastOp.I32_SUB: a.addSubR(2, false, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_SUB_OVF:
-					a.addSubR(3, false, 0, fg(ins.b), fg(ins.c));
-					a.bcond(Asm.VS, failL);
-					a.movR(false, fg(ins.a), 0);
-				case FastOp.I32_MUL: a.mul(false, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_MUL_OVF:
-					smull(16, fg(ins.b), fg(ins.c));
-					a.sxtw(17, 16);
-					a.cmpR(true, 16, 17); a.bcond(Asm.NE, failL);
-					a.movR(false, fg(ins.a), 16);
-				case FastOp.I32_ADDI:
-					if (ins.c >= 0 && ins.c < 4096) {
-						a.addSubI(1, false, 0, fg(ins.b), ins.c);
-					} else if (ins.c < 0 && -ins.c < 4096) {
-						a.addSubI(3, false, 0, fg(ins.b), -ins.c);
-					} else {
-						a.movI(false, 16, ins.c, 0);
-						a.addSubR(1, false, 0, fg(ins.b), 16);
-					}
-					a.bcond(Asm.VS, failL);
-					a.movR(false, fg(ins.a), 0);
-				case FastOp.I32_BAND: a.logicR(0, false, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_BOR:  a.logicR(1, false, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_BXOR: a.logicR(2, false, fg(ins.a), fg(ins.b), fg(ins.c));
-				case FastOp.I32_SHL:  a.dp2(2, false, fg(ins.a), fg(ins.b), fg(ins.c)); // lslv
-				case FastOp.I32_SAR:  a.dp2(4, false, fg(ins.a), fg(ins.b), fg(ins.c)); // asrv
-				case FastOp.I32_MOV:  a.movR(false, fg(ins.a), fg(ins.b));
-				case FastOp.I32_MOD_POS:
-					a.cmpI(false, fg(ins.b), 0); a.bcond(Asm.LT, failL);
-					a.cmpI(false, fg(ins.c), 0); a.bcond(Asm.LE, failL);
-					a.dp2(1, false, 0, fg(ins.b), fg(ins.c)); // sdiv
-					a.msub(false, fg(ins.a), 0, fg(ins.c), fg(ins.b));
-
-				case FastOp.GUARD_IDX:
-					a.cmpR(false, fg(ins.a), fg(ins.b));
-					a.bcond(Asm.HS, failL);
-
-				case FastOp.ARR_LOAD_F64:
-					var idxR = fg(ins.c & 0xFF);
-					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_HOLEY) {
-						a.ldstR(true, 8, false, true, 0, fg(ins.b), idxR, true, 6);
-						emitUnboxF64FromX0(ff(ins.a), failL);
-					} else {
-						a.ldstR(true, 8, false, true, ff(ins.a), fg(ins.b), idxR, true, 6);
-					}
-
-				case FastOp.ARR_STORE_F64:
-					var faR = ff(ins.c & 0xFF);
-					a.ldstR(false, 8, false, true, faR, fg(ins.a), fg(ins.b), true, 6);
-
-				case FastOp.ARR_LOAD_I32:
-					var idxR = fg(ins.c & 0xFF);
-					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_U8) {
-						a.ldstR(true, 1, false, false, fg(ins.a), fg(ins.b), idxR, false, 6);
-					} else if (mk == Val.ELEM_HOLEY) {
-						a.ldstR(true, 8, false, true, 0, fg(ins.b), idxR, true, 6);
-						a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, failL);
-						a.movR(false, fg(ins.a), 0);
-					} else {
-						a.ldstR(true, 4, false, false, fg(ins.a), fg(ins.b), idxR, true, 6);
-					}
-
-				case FastOp.ARR_STORE_I32:
-					var gaR = fg(ins.c & 0xFF);
-					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_U8) {
-						a.ldstR(false, 1, false, false, gaR, fg(ins.a), fg(ins.b), false, 6);
-					} else if (mk == Val.ELEM_HOLEY) {
-						a.movR(false, 0, gaR);
-						a.logicR(1, true, 0, 0, R_TINT);
-						a.ldstR(false, 8, false, true, 0, fg(ins.a), fg(ins.b), true, 6);
-					} else {
-						a.ldstR(false, 4, false, false, gaR, fg(ins.a), fg(ins.b), true, 6);
-					}
-
-				case FastOp.ARR_LOAD_OBJ:
-					var idxR = fg(ins.c & 0xFF);
-					var sid = ins.c >>> 8;
-					a.ldstR(true, 8, false, true, 0, fg(ins.b), idxR, true, 6);
-					checkTag(0, 4); a.bcond(Asm.NE, failL);
-					a.logicI(0, true, fg(ins.a), 0, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 16, fg(ins.a), Val.OBJ_SHAPE_ID);
-					if (sid < 4096) a.cmpI(false, 16, sid);
-					else { a.movI(false, 17, sid, 0); a.cmpR(false, 16, 17); }
-					a.bcond(Asm.NE, failL);
-
-				case FastOp.GUARD_PTR_NE:
-					a.cmpR(true, fg(ins.a), fg(ins.b));
-					a.bcond(Asm.EQ, failL);
-
-				case FastOp.GUARD_OBJ_NUM:
-					emitLoadObjSlot(0, fg(ins.a), ins.c);
-					var okN = a.newLabel();
-					a.cmpR(true, 0, R_TMIN); a.bcond(Asm.LO, okN);
-					a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, failL);
-					a.bind(okN);
-
-				case FastOp.OBJ_LOAD_F64:
-					emitLoadObjSlot(0, fg(ins.b), ins.c);
-					emitUnboxF64FromX0(ff(ins.a), failL);
-
-				case FastOp.OBJ_LOAD_F64_UC:
-					emitLoadObjSlot(0, fg(ins.b), ins.c);
-					var isD = a.newLabel(), ok = a.newLabel();
-					a.cmpR(true, 0, R_TMIN); a.bcond(Asm.LO, isD);
-					a.scvtf(false, ff(ins.a), 0);
-					a.bLabel(ok);
-					a.bind(isD);
-					a.fmovFromGpr(ff(ins.a), 0);
-					a.bind(ok);
-
-				case FastOp.OBJ_LOAD_I32:
-					emitLoadObjSlot(0, fg(ins.b), ins.c);
-					a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, failL);
-					a.movR(false, fg(ins.a), 0);
-
-				case FastOp.OBJ_STORE_F64:
-					if (ins.b < Val.OBJ_INLINE_N) {
-						strD(ff(ins.c), fg(ins.a), Val.OBJ_INLINE + ins.b * 8);
-					} else {
-						ldr64(16, fg(ins.a), Val.OBJ_OVERFLOW);
-						strD(ff(ins.c), 16, (ins.b - Val.OBJ_INLINE_N) * 8);
-					}
-
-				case FastOp.LOCAL_LABEL:
-					a.bind(locLabels[ins.a]);
-
-				case FastOp.F64_CMP_JMP:
-					var lbl = locLabels[ins.c & 0xFFFF];
-					var ck = ins.c >>> 16;
-					a.fcmp(ff(ins.a), ff(ins.b));
-					var cond = switch ck {
-						case 0: Asm.MI; // lt (NaN->false)
-						case 1: Asm.LS; // le (NaN->false)
-						case 2: Asm.GT; // gt (NaN->false)
-						case 3: Asm.GE; // ge (NaN->false)
-						case 4: Asm.PL; // !(lt) (NaN->true)
-						case 5: Asm.HI; // !(le) (NaN->true)
-						case 6: Asm.LE; // !(gt) (NaN->true)
-						case _: Asm.LT; // !(ge) (NaN->true)
-					};
-					a.bcond(cond, lbl);
-
-				case FastOp.I32_CMP_JMP:
-					var lbl = locLabels[ins.c & 0xFFFF];
-					var ck = ins.c >>> 16;
-					a.cmpR(false, fg(ins.a), fg(ins.b));
-					var cond = switch ck {
-						case 0: Asm.LT;
-						case 1: Asm.LE;
-						case 2: Asm.GT;
-						case 3: Asm.GE;
-						case 4: Asm.EQ;
-						case _: Asm.NE;
-					};
-					a.bcond(cond, lbl);
-
-				case _:
-			}
-		}
-
-		// 1. Preheader guards (any failure -> slowHdr)
-		for (ins in fl.preOps) emitFastOp(ins, slowHdr);
-
-		// 2. Tight unboxed fast loop body
-		a.bind(bodyL);
-		for (ins in fl.bodyOps) emitFastOp(ins, bailL);
-
-		// 3. Induction step + backedge compare
-		var ivR = fg(fl.ivGpr);
-		var limR = fg(fl.limGpr);
-		if (fl.ivStep > 0) a.addSubI(0, false, ivR, ivR, fl.ivStep)
-		else a.addSubI(2, false, ivR, ivR, -fl.ivStep);
-		a.cmpR(false, ivR, limR);
-		var backCC = switch fl.cmpKind {
-			case 0: Asm.LT;
-			case 1: Asm.LE;
-			case 2: Asm.GT;
-			case _: Asm.GE;
-		};
-		a.bcond(backCC, bodyL);
-
-		// 4. Normal exit: re-box live modified JS vregs and jump to exitPc!
-		inline function emitWriteBack(writes:Array<LiveOut>) {
-			for (w in writes) {
-				if (w.isF64) {
-					var fR = ff(w.reg);
-					a.fcmp(fR, fR);
-					a.fmovToGpr(0, fR);
-					movI64(16, Val.CANON_NAN());
-					a.csel(true, 0, 16, 0, Asm.VS);
-					storeV(w.jsVreg, 0);
-				} else {
-					a.logicR(1, true, 0, fg(w.reg), R_TINT);
-					storeV(w.jsVreg, 0);
-				}
-			}
-		}
-		emitWriteBack(fl.exitWrites);
-		a.bLabel(pcLabels[fl.exitPc]);
-
-		// 5. Cold in-loop bailout stub (re-box pre-step live vars & resume at slowHdr!)
-		if (fl.hasInLoopBail) {
-			addCold(() -> {
-				a.bind(bailL);
-				emitWriteBack(fl.bailWrites);
-				a.bLabel(slowHdr);
-			});
 		}
 	}
 }
