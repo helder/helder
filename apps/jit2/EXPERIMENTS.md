@@ -3061,6 +3061,24 @@ off "fixes" it. Not diagnosed. Until it is, `--opt` is not GC-safe under
 tiers (the `opt` lane runs neither tiers nor a small nursery). Nothing
 committed but this note.
 
+### A8 (small): tests a dominating test decided
+
+Without Opt (A7), the walker's MIR repeats a value's tests: is it an
+object reference, what is its type. `Guards.tests` handles a branch whose
+condition is the same computation as a dominating branch's. "The same
+computation" means constants, pure operations, and loads of never-written
+memory (`Opt.MConst`) of the same values. It applies when the block that
+one of the dominating branch's ways leads to has no other way in and
+dominates the later branch. That branch becomes a jump. Nothing moves and
+no value lives longer. A dropped way's block must have no phis.
+`--no-dom-tests`, stat `testsFolded` (richards 180, nbody 72). Test
+`graphdomtests.js`. Steady Ir, G: richards 82.71 -> 80.63, raytrace
+15.71 -> 15.60, deltablue 115.76 -> 115.58, matmul and nbody unchanged.
+With `--field-reps`: richards 69.35 -> 68.35, raytrace 11.51 -> 11.40,
+deltablue 117.2 -> 117.05. First-4-runs Ir (compile included) is within
++2.4%. All lanes 3344/0. GC stress (setarch -R, `RT_MINOR_KB` 8/16/48, G
+with and without `--field-reps`, graph tests and kernels): 0 diffs in 138.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger

@@ -52,6 +52,8 @@ typedef LoopHead = {block:MBlock, slots:Array<Int>, exit:(MBlock, Array<Int>) ->
 //   Guards.stores(f, fp): f as built, fp the value of its frame's base:
 //   stores to the frame (Opt.MFrame, at fp plus constants) of the value the
 //   word already holds, no call or store to it between, removed.
+//   Guards.tests(f): f as built: branches on the condition of a dominating
+//   branch whose one way leads there, made jumps.
 class Guards {
 	public static var on = true;
 	public static var preheaders = 0;
@@ -736,5 +738,85 @@ class Guards {
 			out.set(b.id, av);
 		}
 		if (removed) f.edited();
+	}
+
+	// ---- tests a dominating test decided
+	// Guards.tests(f): a branch on a condition the same as that of a dominating
+	// branch, reached only by one of its ways (the block the way leads to, with
+	// no other way in, dominates it), goes that way. Conditions are the same
+	// where they are the same computation: constants, pure operations, and
+	// loads of memory that is never written (Opt.MConst: an object's type),
+	// of the same values. The way not taken is dropped where its block has no
+	// phis. Nothing is moved and no value lives longer: only branches go.
+	public static var testsOn = true;
+	public static var testsFolded = 0;
+	public static function tests(f:MFunc) {
+		if (!testsOn) return;
+		var vals = f.vals;
+		inline function res(v:Int):Int {
+			while (v >= 0 && vals[v].op == Copy && vals[v].a >= 0)
+				v = vals[v].a;
+			return v;
+		}
+		var memo = new Map<Int, String>();
+		function key(v:Int, d:Int):String {
+			v = res(v);
+			if (v < 0) return "_";
+			var k = memo.get(v);
+			if (k != null) return k;
+			var x = vals[v];
+			if (d > 8) return "v" + v;
+			k = switch x.op {
+				case Const: 'k${x.ty}:${x.imm}:${x.imm2}:${x.f}';
+				case Load if (x.mem == Opt.MConst && x.b < 0 && !x.dead):
+					'L${x.ty}:${x.imm}:${x.size}:${x.signed}(${key(x.a, d + 1)})';
+				case op if (pureOp(op) && op != Select && !x.dead):
+					'${op}${x.ty}:${x.imm}(${key(x.a, d + 1)},${key(x.b, d + 1)})';
+				default: "v" + v;
+			};
+			memo.set(v, k);
+			return k;
+		}
+		var cfg = f.cfg();
+		cfg.dom();
+		var n = cfg.size, idom = cfg.idom;
+		// (by position: the condition a block's one way in decided, and how)
+		var ek:Array<Null<String>> = [for (_ in 0...n) null], ev = [for (_ in 0...n) false];
+		for (k in 1...n) {
+			var b = cfg.rpo[k];
+			if (b.preds.length != 1) continue;
+			var t = b.preds[0].ins[b.preds[0].ins.length - 1];
+			if (t.op != Br || t.targets.length != 2 || t.targets[0] == t.targets[1] || t.a < 0) continue;
+			ek[k] = key(t.a, 0);
+			ev[k] = t.targets[0] == b;
+		}
+		var folded = false;
+		for (k in 1...n) {
+			var b = cfg.rpo[k];
+			var t = b.ins[b.ins.length - 1];
+			if (t.op != Br || t.targets.length != 2 || t.targets[0] == t.targets[1] || t.a < 0) continue;
+			var c = key(t.a, 0);
+			if (StringTools.startsWith(c, "k")) continue;
+			var at = k, known = -1;
+			while (true) {
+				if (ek[at] == c) {
+					known = ev[at] ? 1 : 0;
+					break;
+				}
+				if (at == 0) break;
+				at = idom[at];
+			}
+			if (known < 0) continue;
+			var keep = t.targets[known == 1 ? 0 : 1], drop = t.targets[known == 1 ? 1 : 0];
+			if (drop.ins.length > 0 && drop.ins[0].op == Phi) continue;
+			t.op = Jmp;
+			t.a = -1;
+			t.targets = Vector.fromArrayCopy([keep]);
+			b.succs.remove(drop);
+			drop.preds.remove(b);
+			testsFolded++;
+			folded = true;
+		}
+		if (folded) f.edited();
 	}
 }
