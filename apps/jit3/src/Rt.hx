@@ -22,6 +22,8 @@ class Rt {
 	public static var typedProto:I64 = (0 : I64);
 	public static var mapProto:I64 = (0 : I64);
 	public static var setProto:I64 = (0 : I64);
+	public static var dateProto:I64 = (0 : I64);
+	public static var isCtorCall:Bool = false;
 
 	// Frequently used interned strings
 	public static var sLength:Ptr = Ptr.nil();
@@ -64,6 +66,8 @@ class Rt {
 
 	// Hook to call JS functions from builtins (wired by Vm.init)
 	public static var callJsFn:(I64, I64, Ptr, Int) -> I64 = null;
+	public static var evalJsCode:(I64) -> I64 = null;
+	public static var evalFnVal:I64 = (0 : I64);
 
 	// ---- Builtin IDs (stored in Fn.protoId as -(id + 1)) ----
 	public static inline var B_CONSOLE_LOG    = 1;
@@ -204,6 +208,17 @@ class Rt {
 	public static inline var B_STR_TRIMEND    = 126;
 	public static inline var B_STR_CONCAT     = 127;
 	public static inline var B_OBJ_VALUEOF    = 128;
+	public static inline var B_DATE_CTOR      = 129;
+	public static inline var B_DATE_GETTIME   = 130;
+	public static inline var B_DATE_TOSTRING  = 131;
+	public static inline var B_RX_CTOR        = 132;
+	public static inline var B_RX_EXEC        = 133;
+	public static inline var B_RX_TEST        = 135;
+	public static inline var B_RX_TOSTRING    = 136;
+	public static inline var B_RX_COMPILE     = 137;
+	public static inline var B_STR_MATCH      = 138;
+	public static inline var B_STR_SEARCH     = 139;
+	public static inline var B_EVAL           = 140;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -246,14 +261,57 @@ class Rt {
 		sub.set(Heap.toHx(key), true);
 	}
 
+	static var dateSlots:Array<Float> = [];
+	static var dateFree:Array<Int> = [];
+	static var dateOverflow:Map<String, Float> = new Map();
+
+	static function makeDateObj(ms:Float):I64 {
+		var o = Heap.newObj(dateProto);
+		var slot:Int;
+		if (dateFree.length > 0) {
+			slot = dateFree.pop();
+			dateSlots[slot] = ms;
+		} else if (dateSlots.length < RegExpRt.RX_ID_OVERFLOW) {
+			slot = dateSlots.length;
+			dateSlots.push(ms);
+		} else {
+			slot = RegExpRt.RX_ID_OVERFLOW;
+			dateOverflow.set(Std.string(o.toI64()), ms);
+		}
+		Mem.setI16(o, -2, RegExpRt.OBJ_FLAG_DATE | (slot << 3));
+		return Val.ofObj(o);
+	}
+
+	static function getDateMs(v:I64):Float {
+		if (!Val.isObj(v)) return Math.NaN;
+		var o = Val.asPtr(v);
+		var fl = Mem.getU16(o, -2);
+		if ((fl & RegExpRt.OBJ_FLAG_DATE) == 0) return Math.NaN;
+		var slot = fl >>> 3;
+		if (slot < RegExpRt.RX_ID_OVERFLOW) return dateSlots[slot];
+		var ov = dateOverflow.get(Std.string(o.toI64()));
+		return ov == null ? Math.NaN : ov;
+	}
+
 	public static inline function isNonEnum(objPtr:Ptr, key:Ptr):Bool {
-		if ((Mem.getU16(objPtr, -2) & 1) == 0) return false;
+		var fl = Mem.getU16(objPtr, -2);
+		if ((fl & RegExpRt.OBJ_FLAG_REGEXP) != 0 && key == RegExpRt.sLastIndex) return true;
+		if ((fl & 1) == 0) return false;
 		var sub = nonEnumMap.get(Std.string(objPtr.toI64()));
 		return sub != null && sub.exists(Heap.toHx(key));
 	}
 
 	public static function clearNonEnum(objPtr:Ptr) {
-		nonEnumMap.remove(Std.string(objPtr.toI64()));
+		var fl = Mem.getU16(objPtr, -2);
+		if ((fl & 1) != 0) {
+			nonEnumMap.remove(Std.string(objPtr.toI64()));
+			RegExpRt.onSweepDeadObj(objPtr);
+		}
+		if ((fl & RegExpRt.OBJ_FLAG_DATE) != 0) {
+			var slot = fl >>> 3;
+			if (slot < RegExpRt.RX_ID_OVERFLOW) dateFree.push(slot);
+			else dateOverflow.remove(Std.string(objPtr.toI64()));
+		}
 	}
 
 	static var shapeForInKeys:Map<Int, Ptr> = new Map();
@@ -275,6 +333,9 @@ class Rt {
 		markVal(typedProto);
 		markVal(mapProto);
 		markVal(setProto);
+		markVal(dateProto);
+		markVal(evalFnVal);
+		RegExpRt.traceRoots(markVal, markPtr);
 		if (hasExc) markVal(excVal);
 		markPtr(sLength); markPtr(sPrototype); markPtr(sConstructor);
 		markPtr(sMessage); markPtr(sName); markPtr(sValue); markPtr(sDone);
@@ -369,6 +430,10 @@ class Rt {
 		typedProto     = Val.ofObj(Heap.newObj(objProto));
 		mapProto   = Val.ofObj(Heap.newObj(objProto));
 		setProto   = Val.ofObj(Heap.newObj(objProto));
+		dateProto  = Val.ofObj(Heap.newObj(objProto));
+		dateSlots  = [];
+		dateFree   = [];
+		dateOverflow = new Map();
 
 		inline function defM(proto:I64, name:String, bid:Int, arity:Int) {
 			var ks = Heap.internHx(name);
@@ -428,6 +493,8 @@ class Rt {
 		defM(strProto, "toUpperCase", B_STR_TOUPPER, 0);
 		defM(strProto, "replace", B_STR_REPLACE, 2);
 		defM(strProto, "replaceAll", B_STR_REPLACEALL, 2);
+		defM(strProto, "match", B_STR_MATCH, 1);
+		defM(strProto, "search", B_STR_SEARCH, 1);
 		defM(strProto, "repeat", B_STR_REPEAT, 1);
 		defM(strProto, "padStart", B_STR_PADSTART, 2);
 		defM(strProto, "padEnd", B_STR_PADEND, 2);
@@ -588,12 +655,24 @@ class Rt {
 		fnSetProp(Val.asPtr(setCtor), sPrototype, setProto);
 		Ir.setGlobal("Set", setCtor);
 
-		var dateObj = Heap.newObj(objProto);
-		objSetOwn(dateObj, Heap.internHx("now"), makeNativeFn(B_DATE_NOW, 0));
-		Ir.setGlobal("Date", Val.ofObj(dateObj));
+		// Date constructor & Date.prototype
+		defM(dateProto, "getTime", B_DATE_GETTIME, 0);
+		defM(dateProto, "valueOf", B_DATE_GETTIME, 0);
+		defM(dateProto, "toString", B_DATE_TOSTRING, 0);
+		var dateCtor = makeNativeFn(B_DATE_CTOR, 7);
+		fnSetProp(Val.asPtr(dateCtor), sPrototype, dateProto);
+		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("now"), makeNativeFn(B_DATE_NOW, 0));
+		objSetOwn(Val.asPtr(dateProto), sConstructor, dateCtor);
+		markNonEnum(dateProto, sConstructor);
+		Ir.setGlobal("Date", dateCtor);
+
 		var perfObj = Heap.newObj(objProto);
 		objSetOwn(perfObj, Heap.internHx("now"), makeNativeFn(B_PERF_NOW, 0));
 		Ir.setGlobal("performance", Val.ofObj(perfObj));
+
+		RegExpRt.init();
+		evalFnVal = makeNativeFn(B_EVAL, 1);
+		Ir.setGlobal("eval", evalFnVal);
 	}
 
 	// ---- Property Operations & Polymorphic Inline Caches ----
@@ -673,6 +752,10 @@ class Rt {
 			while (true) {
 				var r = objGetOwn(cur, key);
 				if (r != Val.HOLE()) return r;
+				if ((Mem.getU16(cur, -2) & RegExpRt.OBJ_FLAG_REGEXP) != 0) {
+					var rr = RegExpRt.getBuiltinProp(cur, key);
+					if (rr != Val.HOLE()) return rr;
+				}
 				var pv = Mem.getI64(cur, Val.OBJ_PROTO);
 				if (Val.isObj(pv)) { cur = Val.asPtr(pv); continue; }
 				if (Val.isArr(pv) || Val.isFn(pv)) return getProp(pv, key);
@@ -808,6 +891,10 @@ class Rt {
 				if (sl >= 0) {
 					res = Heap.objGetSlot(o, sl);
 				} else {
+					if ((Mem.getU16(o, -2) & RegExpRt.OBJ_FLAG_REGEXP) != 0) {
+						var rr = RegExpRt.getBuiltinProp(o, key);
+						if (rr != Val.HOLE()) return rr;
+					}
 					var pv = Mem.getI64(o, Val.OBJ_PROTO);
 					res = Val.isObj(pv) ? getProp(pv, key) : Val.UNDEF();
 					if (res == Val.EXC()) return res;
@@ -1624,7 +1711,7 @@ class Rt {
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
-			if (sid != 0 && !includeNonEnum && (Mem.getU16(o, -2) & 1) == 0) {
+			if (sid != 0 && !includeNonEnum && (Mem.getU16(o, -2) & (1 | RegExpRt.OBJ_FLAG_REGEXP)) == 0) {
 				return getShapeEnumCache(o, sid);
 			}
 			var raw:Array<Ptr> = [];
@@ -3073,7 +3160,11 @@ class Rt {
 					Heap.arrPush(out, Val.ofStr(s));
 					return Val.ofArr(out);
 				}
-				var sep = toStrPtr(argAt(args, argc, 0));
+				var sepArg = argAt(args, argc, 0);
+				if (RegExpRt.isRegExp(sepArg)) {
+					return RegExpRt.strSplit(s, sepArg, lim);
+				}
+				var sep = toStrPtr(sepArg);
 				var sl = Heap.strLen(sep);
 				if (sl == 0) {
 					var cnt = n < lim ? n : lim;
@@ -3189,8 +3280,15 @@ class Rt {
 			case B_STR_REPLACE | B_STR_REPLACEALL:
 				var isAll = bid == B_STR_REPLACEALL;
 				var sp = toStrPtr(self); if (hasExc) return Val.EXC();
+				var findArg = argAt(args, argc, 0);
+				if (RegExpRt.isRegExp(findArg)) {
+					if (isAll && !RegExpRt.getEntryPtr(Val.asPtr(findArg)).global) {
+						return throwError("TypeError", "String.prototype.replaceAll called with a non-global RegExp argument");
+					}
+					return RegExpRt.strReplace(sp, findArg, argAt(args, argc, 1));
+				}
 				var hs = Heap.toHx(sp);
-				var fp = toStrPtr(argAt(args, argc, 0)); if (hasExc) return Val.EXC();
+				var fp = toStrPtr(findArg); if (hasExc) return Val.EXC();
 				var find = Heap.toHx(fp);
 				var repArg = argAt(args, argc, 1);
 				var isFn = Val.isFn(repArg);
@@ -3672,6 +3770,75 @@ class Rt {
 				if (!Val.isObj(self)) return Val.FALSE();
 				var k = Heap.internStr(toStrPtr(argAt(args, argc, 0)));
 				return Val.ofBool(Heap.dictDel(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k));
+
+			case B_STR_MATCH:
+				var sp = toStrPtr(self); if (hasExc) return Val.EXC();
+				return RegExpRt.strMatch(sp, argAt(args, argc, 0));
+			case B_STR_SEARCH:
+				var sp = toStrPtr(self); if (hasExc) return Val.EXC();
+				return RegExpRt.strSearch(sp, argAt(args, argc, 0));
+
+			// ---- RegExp ----
+			case B_RX_CTOR:
+				var pat = argAt(args, argc, 0);
+				var flg = argAt(args, argc, 1);
+				if (!isCtorCall && RegExpRt.isRegExp(pat) && flg == Val.UNDEF()) return pat;
+				return RegExpRt.makeFromVals(pat, flg);
+			case B_RX_EXEC:
+				return RegExpRt.exec(self, argAt(args, argc, 0));
+			case B_RX_TEST:
+				return RegExpRt.test(self, argAt(args, argc, 0));
+			case B_RX_TOSTRING:
+				return RegExpRt.toString(self);
+			case B_RX_COMPILE:
+				return RegExpRt.recompile(self, argAt(args, argc, 0), argAt(args, argc, 1));
+
+			// ---- Date & performance ----
+			case B_DATE_CTOR:
+				var ms:Float;
+				if (argc == 0) {
+					ms = Math.ffloor(haxe.Timer.stamp() * 1000.0);
+				} else if (argc == 1) {
+					var a0 = argAt(args, argc, 0);
+					if (Val.isObj(a0) && (Mem.getU16(Val.asPtr(a0), -2) & RegExpRt.OBJ_FLAG_DATE) != 0) {
+						ms = getDateMs(a0);
+					} else {
+						ms = toNum(a0);
+						if (hasExc) return Val.EXC();
+						ms = (ms != ms || !Math.isFinite(ms)) ? Math.NaN : Math.ffloor(ms);
+					}
+				} else {
+					var y = Std.int(toNum(argAt(args, argc, 0)));
+					if (y >= 0 && y <= 99) y += 1900;
+					var m = Std.int(toNum(argAt(args, argc, 1)));
+					var d = argc > 2 ? Std.int(toNum(argAt(args, argc, 2))) : 1;
+					var hh = argc > 3 ? Std.int(toNum(argAt(args, argc, 3))) : 0;
+					var mm = argc > 4 ? Std.int(toNum(argAt(args, argc, 4))) : 0;
+					var ss = argc > 5 ? Std.int(toNum(argAt(args, argc, 5))) : 0;
+					var msv = argc > 6 ? toNum(argAt(args, argc, 6)) : 0.0;
+					ms = new Date(y, m, d, hh, mm, ss).getTime() + msv;
+				}
+				if (!isCtorCall) {
+					return Val.ofStr(Heap.fromHx(Date.fromTime(Math.ffloor(haxe.Timer.stamp() * 1000.0)).toString()));
+				}
+				return makeDateObj(ms);
+			case B_DATE_GETTIME:
+				if (!Val.isObj(self) || (Mem.getU16(Val.asPtr(self), -2) & RegExpRt.OBJ_FLAG_DATE) == 0) {
+					return throwError("TypeError", "this is not a Date object.");
+				}
+				return Val.ofNum(getDateMs(self));
+			case B_DATE_TOSTRING:
+				if (!Val.isObj(self) || (Mem.getU16(Val.asPtr(self), -2) & RegExpRt.OBJ_FLAG_DATE) == 0) {
+					return throwError("TypeError", "this is not a Date object.");
+				}
+				var ms = getDateMs(self);
+				if (ms != ms || !Math.isFinite(ms)) return Val.ofStr(Heap.fromHx("Invalid Date"));
+				return Val.ofStr(Heap.fromHx(Date.fromTime(ms).toString()));
+
+			case B_EVAL:
+				var a0 = argAt(args, argc, 0);
+				if (!Val.isStr(a0)) return a0;
+				return evalJsCode != null ? evalJsCode(a0) : Val.UNDEF();
 
 			case B_DATE_NOW | B_PERF_NOW:
 				return Val.ofDbl(haxe.Timer.stamp() * 1000.0);

@@ -47,6 +47,7 @@ class Vm {
 		}
 		regTop = 0;
 		Rt.callJsFn = callValue;
+		Rt.evalJsCode = evalCode;
 	}
 
 	public static function makeClosure(protoId:Int, parentProto:Proto, parentRegs:Ptr, parentUpvals:Ptr):I64 {
@@ -99,7 +100,11 @@ class Vm {
 		var fn = Val.asPtr(fnVal);
 		var pid = Mem.getI32(fn, Val.FN_PROTO_ID);
 		if (pid < 0) {
-			return Rt.callBuiltin(-(pid + 1), Val.UNDEF(), args, argc);
+			var prevCtor = Rt.isCtorCall;
+			Rt.isCtorCall = true;
+			var br = Rt.callBuiltin(-(pid + 1), Val.UNDEF(), args, argc);
+			Rt.isCtorCall = prevCtor;
+			return br;
 		}
 		var p = Ir.protos[pid];
 		var prevNt = getNewTarget();
@@ -118,6 +123,17 @@ class Vm {
 		if (res == Val.EXC()) return res;
 		if (Val.isObj(res) || Val.isArr(res) || Val.isFn(res)) return res;
 		return inst;
+	}
+
+	public static function evalCode(srcVal:I64):I64 {
+		if (!Val.isStr(srcVal)) return srcVal;
+		var src = Heap.toHx(Val.asPtr(srcVal));
+		var c = try helder.js.eval.Resolve.create(helder.js.eval.Parser.program(src, helder.js.eval.Parser.SCRIPT), src) catch (e:Dynamic) {
+			return Rt.throwError("SyntaxError", Std.string(e));
+		};
+		var ep = Ir.compile(c, true);
+		var efn = Heap.newFn(ep.id, 0, ep.meta, Ptr.nil(), Val.NULL());
+		return execJs(efn, ep.id, Val.UNDEF(), Ptr.nil(), 0, false);
 	}
 
 	public static function execJs(fn:Ptr, pid:Int, self:I64, args:Ptr, argc:Int, isNew:Bool):I64 {
@@ -865,6 +881,94 @@ class Vm {
 							Rt.objSetOwn(Val.asPtr(dst), kp, Rt.objGetOwn(Val.asPtr(src), kp));
 						}
 					}
+
+				case IrOp.REGEXP:
+					var r = RegExpRt.makeFromVals(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8));
+					if (r == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Mem.setI64(regs, a * 8, r);
+
+				case IrOp.WITH_GET_VAR:
+					var wo = Mem.getI64(regs, a * 8);
+					var wk = Mem.getI64(regs, b * 8);
+					if ((Val.isObj(wo) || Val.isArr(wo) || Val.isFn(wo)) && Rt.inOp(wk, wo)) {
+						var r = Rt.getProp(wo, Val.asPtr(wk));
+						if (r == Val.EXC()) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+						Mem.setI64(regs, a * 8, r);
+						pc = c;
+					}
+
+				case IrOp.WITH_PUT_VAR:
+					var wo = Mem.getI64(regs, a * 8);
+					var wk = Mem.getI64(regs, b * 8);
+					if ((Val.isObj(wo) || Val.isArr(wo) || Val.isFn(wo)) && Rt.inOp(wk, wo)) {
+						var r = Rt.setProp(wo, Val.asPtr(wk), Mem.getI64(regs, (a - 1) * 8));
+						if (r == Val.EXC()) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+						pc = c;
+					}
+
+				case IrOp.WITH_DEL_VAR:
+					var wo = Mem.getI64(regs, a * 8);
+					var wk = Mem.getI64(regs, b * 8);
+					if ((Val.isObj(wo) || Val.isArr(wo) || Val.isFn(wo)) && Rt.inOp(wk, wo)) {
+						var r = Rt.delElem(wo, wk);
+						if (r == Val.EXC()) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+						Mem.setI64(regs, a * 8, r);
+						pc = c;
+					}
+
+				case IrOp.WITH_GET_REF:
+					var wo = Mem.getI64(regs, a * 8);
+					var wk = Mem.getI64(regs, b * 8);
+					if ((Val.isObj(wo) || Val.isArr(wo) || Val.isFn(wo)) && Rt.inOp(wk, wo)) {
+						var r = Rt.getProp(wo, Val.asPtr(wk));
+						if (r == Val.EXC()) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+						Mem.setI64(regs, (a + 1) * 8, r);
+						pc = c;
+					}
+
+				case IrOp.EVAL_CALL:
+					var callee = Mem.getI64(regs, a * 8);
+					var r:I64;
+					if (c != 0) {
+						var arrV = Mem.getI64(regs, (a + 1) * 8);
+						if (callee == Rt.evalFnVal) {
+							var srcV = Val.isArr(arrV) && Mem.getI32(Val.asPtr(arrV), Val.ARR_LEN) > 0 ? Heap.arrGet(Val.asPtr(arrV), 0) : Val.UNDEF();
+							r = evalCode(srcV);
+						} else if (Val.isArr(arrV)) {
+							var aa = Val.asPtr(arrV);
+							var an = Mem.getI32(aa, Val.ARR_LEN);
+							var abuf = an <= 16 ? Mem.stack(128) : LibC.malloc((an * 8 : I64));
+							for (i in 0...an) Mem.setI64(abuf, i * 8, Heap.arrGet(aa, i));
+							r = callValue(callee, Val.UNDEF(), abuf, an);
+							if (an > 16) LibC.free(abuf);
+						} else {
+							r = callValue(callee, Val.UNDEF(), Ptr.nil(), 0);
+						}
+					} else if (callee == Rt.evalFnVal) {
+						r = b > 0 ? evalCode(Mem.getI64(regs, (a + 1) * 8)) : Val.UNDEF();
+					} else {
+						r = callValue(callee, Val.UNDEF(), regs.add((a + 1) * 8), b);
+					}
+					if (r == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Mem.setI64(regs, a * 8, r);
 
 				// ---- Exceptions & Finally ----
 				case IrOp.PUSH_CATCH:

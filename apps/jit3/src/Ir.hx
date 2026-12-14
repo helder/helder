@@ -157,9 +157,14 @@ class IrOp {
 	public static inline var GUARD_FN_PID   = 134; // if (!isFn(r[a]) || protoId != b) goto c
 	public static inline var GUARD_EPOCH    = 135; // if (*protoEpochPtr != consts[b].asInt) goto c
 	public static inline var NEW_OBJ_CTOR   = 136; // r[a] = newObj(r[b].ctorProto), else goto c
+	public static inline var WITH_GET_VAR   = 137; // if (has(r[a], r[b])) { r[a] = get(r[a], r[b]); goto c; }
+	public static inline var WITH_PUT_VAR   = 138; // if (has(r[a], r[b])) { set(r[a], r[b], r[a-1]); goto c; }
+	public static inline var WITH_DEL_VAR   = 139; // if (has(r[a], r[b])) { r[a] = del(r[a], r[b]); goto c; }
+	public static inline var WITH_GET_REF   = 140; // if (has(r[a], r[b])) { r[a+1] = get(r[a], r[b]); goto c; }
+	public static inline var EVAL_CALL      = 141; // r[a] = eval_or_call(r[a], args=r[a+1..a+b])
 
 	public static inline function isJumpOp(op:Int):Bool {
-		return (op >= JMP && op <= NGTE_K_JMP) || (op >= GUARD_FN_PID && op <= NEW_OBJ_CTOR);
+		return (op >= JMP && op <= NGTE_K_JMP) || (op >= GUARD_FN_PID && op <= WITH_GET_REF);
 	}
 }
 
@@ -268,7 +273,7 @@ class Ir {
 		globalNames = [];
 		globalNameMap = new Map();
 		globalStrs = [];
-		globalCap = 256;
+		globalCap = 4096;
 		globals = LibC.malloc((globalCap * 8 : I64));
 		for (i in 0...globalCap) Mem.setI64(globals, i * 8, Val.HOLE());
 	}
@@ -285,6 +290,9 @@ class Ir {
 			LibC.free(globals);
 			globals = ng;
 			globalCap = ncap;
+			if (!JitA64.helpersTable.isNull()) {
+				Mem.setPtr(JitA64.helpersTable, JitA64.H_CONST_GLOBALS * 8, globals);
+			}
 		}
 		globalNames.push(name);
 		globalStrs.push(Heap.internHx(name));
@@ -423,6 +431,20 @@ class Ir {
 				case Op.call:
 					var n = qcode[pc + 1];
 					enqueue(next, sp - n, cm);
+				case Op.eval:
+					var n = qcode[pc + 1];
+					enqueue(next, sp - n, cm);
+				case Op.apply_eval:
+					enqueue(next, sp - 1, cm);
+				case Op.with_get_var | Op.with_delete_var:
+					enqueue(qcode[pc + 2], sp, cm);
+					enqueue(next, sp - 1, cm);
+				case Op.with_put_var:
+					enqueue(qcode[pc + 2], sp - 2, cm);
+					enqueue(next, sp - 1, cm);
+				case Op.with_get_ref:
+					enqueue(qcode[pc + 2], sp + 1, cm);
+					enqueue(next, sp - 1, cm);
 				case Op.call_method:
 					var n = qcode[pc + 1];
 					enqueue(next, sp - n - 1, cm);
@@ -1004,6 +1026,23 @@ class Ir {
 					emit(IrOp.CALL_NEW, S(sp - n - 2), S(sp - n - 2), (n & 0xFF) | (cic << 8));
 				case Op.apply:
 					emit(IrOp.APPLY_CALL, S(sp - 3), S(sp - 3), qcode[pc + 1]);
+				case Op.eval:
+					var n = qcode[pc + 1];
+					emit(IrOp.EVAL_CALL, S(sp - n - 1), n, 0);
+				case Op.apply_eval:
+					emit(IrOp.EVAL_CALL, S(sp - 2), 1, 1);
+				case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
+					var wname = constName(qcode[pc + 1]);
+					var tgt = qcode[pc + 2];
+					var ki = addConst(Val.ofStr(Heap.internHx(wname)));
+					emit(IrOp.LOAD_K, tmp0, 0, ki);
+					var wop = switch op {
+						case Op.with_get_var: IrOp.WITH_GET_VAR;
+						case Op.with_put_var: IrOp.WITH_PUT_VAR;
+						case Op.with_delete_var: IrOp.WITH_DEL_VAR;
+						case _: IrOp.WITH_GET_REF;
+					};
+					emitJump(wop, S(sp - 1), tmp0, tgt);
 				case Op.return_:
 					emit(IrOp.RET, S(sp - 1), 0, 0);
 				case Op.return_undef:

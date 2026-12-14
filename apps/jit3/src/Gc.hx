@@ -345,7 +345,7 @@ class Gc {
 					}
 				case Val.GC_UPVALS:
 					var n = (Mem.getI32(hdr, 0) - Val.GC_HDR) >>> 3;
-					for (i in 0...n) markVal(Mem.getI64(p, i * 8));
+					for (i in 0...n) markPtr(Mem.getPtr(p, i * 8));
 				case Val.GC_ITER:
 					markVal(Mem.getI64(p, 0));
 					markVal(Mem.getI64(p, 8));
@@ -362,7 +362,7 @@ class Gc {
 					var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 					if (!ov.isNull()) Heap.rawFree(ov);
 				}
-				if ((Mem.getU16(hdr, 6) & 1) != 0 && Heap.onSweepDeadObj != null) {
+				if ((Mem.getU16(hdr, 6) & 5) != 0 && Heap.onSweepDeadObj != null) {
 					Heap.onSweepDeadObj(p);
 				}
 			case Val.GC_ARR:

@@ -1092,6 +1092,12 @@ class JitX64 {
 				loadV(argReg(0), ra); loadV(argReg(1), rb);
 				callHelper(JitA64.H_COPY_PROPS);
 
+			case IrOp.REGEXP:
+				loadV(argReg(0), rb); loadV(argReg(1), c);
+				callHelper(JitA64.H_REGEXP);
+				checkExc();
+				storeV(ra, Asm.RAX);
+
 			case IrOp.CLOSURE:
 				flushPin();
 				a.movRI(4, argReg(0), c);

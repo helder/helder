@@ -110,7 +110,8 @@ class JitA64 {
 	public static inline var H_DEOPT               = 67;
 	public static inline var H_DEOPT_INLINE        = 68;
 	public static inline var H_MAT_OBJ             = 69;
-	public static inline var H_TOTAL               = 70;
+	public static inline var H_REGEXP              = 70;
+	public static inline var H_TOTAL               = 71;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -205,6 +206,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_GET_SUPER_VAL * 8, Callback.addr(hGetSuperVal));
 		Mem.setPtr(helpersTable, H_MATH_SIN * 8, Callback.addr(hMathSin));
 		Mem.setPtr(helpersTable, H_MATH_COS * 8, Callback.addr(hMathCos));
+		Mem.setPtr(helpersTable, H_REGEXP * 8, Callback.addr(hRegExp));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -519,6 +521,7 @@ class JitA64 {
 	}
 	@:hxmc.callback static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
 	@:hxmc.callback static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
+	@:hxmc.callback static function hRegExp(pat:I64, flags:I64):I64 return RegExpRt.makeFromVals(pat, flags);
 	@:hxmc.callback static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
 		p.deoptCount++;
@@ -668,8 +671,9 @@ class JitA64 {
 		for (i in 0...p.insLen) {
 			var op = Mem.getI32(ins, i * 8) & 0xFF;
 			if (op == IrOp.PUSH_CATCH || op == IrOp.POP_CATCH || op == IrOp.GOSUB || op == IrOp.FIN_RET
-				|| op == IrOp.REST_ARGS || op == IrOp.GET_ARGUMENTS || op == IrOp.REGEXP
-				|| op == IrOp.INIT_CTOR || op == IrOp.DEF_CLASS)
+				|| op == IrOp.REST_ARGS || op == IrOp.GET_ARGUMENTS
+				|| op == IrOp.INIT_CTOR || op == IrOp.DEF_CLASS
+				|| (op >= IrOp.WITH_GET_VAR && op <= IrOp.EVAL_CALL))
 				return false;
 		}
 		return true;
@@ -2862,6 +2866,12 @@ class JitA64 {
 
 			case IrOp.COPY_PROPS:
 				loadV(0, ra); loadV(1, rb); callHelper(H_COPY_PROPS);
+
+			case IrOp.REGEXP:
+				loadV(0, rb); loadV(1, c); callHelper(H_REGEXP);
+				checkExc();
+				storeV(ra, 0);
+				setKnownInt(ra, false);
 
 			case IrOp.THROW:
 				loadV(0, ra); callHelper(H_THROW); a.bLabel(excLabel);
