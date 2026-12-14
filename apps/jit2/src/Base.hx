@@ -358,29 +358,27 @@ class Base {
 		imm64(SPC, spAddr.toI64());
 		a.lea(8, END, new M(FP, fw * 8));
 		imm64(TAG, INT_TAG);
-		// (frames past the limit: RangeError)
+		// (frames past the limit: RangeError; rt_sp_hw raised to the frame's
+		// extent, RAX, before anything writes there, resume entries included:
+		// the collector's invariant. One test while within rt_sp_hw, which
+		// never exceeds the limit: Jit.entryCheck)
 		a.lea(8, RAX, new M(FP, (fw + 64 + extra) * 8));
-		imm64(RCX, stackLimit.toI64());
-		a.aluRR(Asm.CMP, 8, RAX, RCX);
-		var over = a.newLabel();
-		a.jcc(CC.A, over);
+		imm64(RCX, spHwAddr.toI64());
+		a.load(8, RDX, new M(RCX, 0));
+		a.aluRR(Asm.CMP, 8, RAX, RDX);
+		var up = a.newLabel(), upDone = a.newLabel(), over = a.newLabel();
+		a.jcc(CC.A, up);
 		cold.push(() -> {
+			a.bind(up);
+			imm64(RDX, stackLimit.toI64());
+			a.aluRR(Asm.CMP, 8, RAX, RDX);
+			a.jcc(CC.A, over);
+			a.store(8, new M(RCX, 0), RAX);
+			a.jmp(upDone);
 			a.bind(over);
 			callH("jit2_stack_overflow");
 			a.aluRR(Asm.XOR, 4, RAX, RAX);
 			a.jmp(epi);
-		});
-		// (rt_sp_hw raised to the frame's extent, RAX, before anything writes
-		// there, resume entries included: the collector's invariant, Jit.raiseHw)
-		imm64(RCX, spHwAddr.toI64());
-		a.load(8, RDX, new M(RCX, 0));
-		a.aluRR(Asm.CMP, 8, RAX, RDX);
-		var up = a.newLabel(), upDone = a.newLabel();
-		a.jcc(CC.A, up);
-		cold.push(() -> {
-			a.bind(up);
-			a.store(8, new M(RCX, 0), RAX);
-			a.jmp(upDone);
 		});
 		a.bind(upDone);
 		// (argc -2 - i: resumed at the i-th loop header, the frame its words)

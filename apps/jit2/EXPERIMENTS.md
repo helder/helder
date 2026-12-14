@@ -3172,8 +3172,22 @@ raise, the second with it:
 A8b's same-binary experiment (raising at every rt_sp store): 8/250 crashed,
 then 0/250. Steady Ir cost of the entry raise, G: deltablue
 115.93 -> 117.54 (+1.4%), richards 80.52 -> 81.61 (+1.4%), raytrace
-15.24 -> 15.27, nbody and matmul unchanged. Raising at every rt_sp store
-had cost 3-4%. All lanes 3476/0.
+15.24 -> 15.27, nbody and matmul unchanged. With `--field-reps`: raytrace
+10.96 -> 11.51 (+5%: its calls are a larger share of fast code), deltablue
+117.41 -> 119.02, richards 68.20 -> 69.28. Raising at every rt_sp store had
+cost 3-4% under G. All lanes 3476/0.
+
+**A9b: one test at entry.** rt_sp_hw never exceeds the stack limit: jit2
+raises it only after the limit's test, and hxmc's frames stay within the
+shadow stack. So the hot path now tests only whether the frame's extent is
+within rt_sp_hw. Past it, the cold path tests the limit (RangeError) and
+raises rt_sp_hw (`Jit.entryCheck`; Base.hx the same). Steady Ir against
+before A9, G: deltablue 115.93 -> 115.96, richards 80.52 -> 80.89,
+raytrace 15.24 -> 15.25. With `--field-reps`: deltablue 117.41 -> 117.43,
+richards 68.20 -> 68.56, raytrace 10.96 -> 11.49. The JIT code accounts
+for only 0.1M of raytrace's +0.5M; the rest is in the runtime, not
+located. Deep recursion still throws RangeError. gcsweep 0/288, all lanes
+3564/0.
 
 ## E33: field representations, number boxing, the backend (worker B)
 

@@ -2604,16 +2604,9 @@ class Jit {
 		var p1 = ins(Param, I32);
 		p1.imm = 1;
 		argc = p1.id;
-		// (frames past the limit: RangeError)
-		var over = block(true), ok = block();
+		// (frames past the limit: RangeError; rt_sp_hw raised to the frame's extent)
 		var lim = i64((frameWords + 64) * 8);
-		var ext = op2(Add, I64, fp, lim);
-		br(cmp(CUGt, ext, rtVar("stack_limit")), over, ok);
-		cur = over;
-		helper("jit2_stack_overflow", [], [], I64, false);
-		ret(i64(HOLE));
-		cur = ok;
-		raiseHw(ext);
+		entryCheck(op2(Add, I64, fp, lim));
 		// (code a newer compilation replaced, reached through a function object
 		// that still holds it: on to the newer. Not on a resume entry: a
 		// resume is of this code's own exit state, which the newer may lack)
@@ -2893,13 +2886,24 @@ class Jit {
 	// references the next collection moved, and a later frame there that
 	// reached a helper before writing them had them scanned as roots
 	// (EXPERIMENTS E32-A9). On a cold path: raised only after a collection.
-	public function raiseHw(top:Int) {
-		var hwA = rtVar("sp_hw"), up = block(true), done = block();
-		br(cmp(CUGt, top, load(hwA, 0, Opt.MCallOnly)), up, done);
+	//
+	// One test on the hot path: rt_sp_hw never exceeds the stack limit (it is
+	// raised here only past the limit's test, and hxmc's own frames stay
+	// within the shadow stack), so a frame within rt_sp_hw is within the
+	// limit as well; past it, the cold path tests the limit (RangeError) and
+	// raises rt_sp_hw.
+	public function entryCheck(ext:Int) {
+		var hwA = rtVar("sp_hw"), up = block(true), over = block(true), raise = block(true), ok = block();
+		br(cmp(CUGt, ext, load(hwA, 0, Opt.MCallOnly)), up, ok);
 		cur = up;
-		store(hwA, 0, top, Opt.MOther);
-		jmp(done);
-		cur = done;
+		br(cmp(CUGt, ext, rtVar("stack_limit")), over, raise);
+		cur = over;
+		helper("jit2_stack_overflow", [], [], I64, false);
+		ret(i64(HOLE));
+		cur = raise;
+		store(hwA, 0, ext, Opt.MOther);
+		jmp(ok);
+		cur = ok;
 	}
 
 	// ---- helpers: calls to the runtime. One that may collect (gc) stores the

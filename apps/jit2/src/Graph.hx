@@ -233,17 +233,10 @@ class Graph {
 		var p1 = j.ins(Param, I32);
 		p1.imm = 1;
 		j.argc = p1.id;
-		// (frames past the limit: RangeError)
-		var over = j.block(true), ok = j.block();
+		// (frames past the limit: RangeError; rt_sp_hw raised to the frame's
+		// extent before it is written: Jit.entryCheck)
 		lim = j.i64((j.frameWords + 64) * 8);
-		var ext = j.op2(Add, I64, j.fp, lim);
-		j.br(j.cmp(CUGt, ext, j.rtVar("stack_limit")), over, ok);
-		j.cur = over;
-		j.helper("jit2_stack_overflow", [], [], I64, false);
-		j.ret(j.i64(HOLE));
-		j.cur = ok;
-		// (rt_sp_hw raised to the frame's extent before it is written: Jit.raiseHw)
-		j.raiseHw(ext);
+		j.entryCheck(j.op2(Add, I64, j.fp, lim));
 		var osr = j.osr;
 		pc = -1;
 		if (osr != null) {
