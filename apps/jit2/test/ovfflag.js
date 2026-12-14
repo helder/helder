@@ -38,3 +38,23 @@ var big = []; for (var i = 0; i < 300; i++) big.push(i * 9999999 | 0);
 for (var r = 0; r < 10; r++) acc(big);
 out.push(acc(big), acc([0x7fffffff, 1]), acc([-0x80000000, -1]), acc([5, -5]));
 console.log(out.join('\n'));
+// (products: by a variable, by constants, of an operand by itself; -0)
+function mul(a, b) { return a * b; }
+function m31(a) { return a * 31; }
+function mneg(a) { return a * -3; }
+function sq(a) { return a * a; }
+var M = E.concat([46340, 46341, -46341, 65536, -65536, 0x10000 + 1]);
+var mo = [];
+for (var r = 0; r < 4; r++)
+  for (var i = 0; i < M.length; i++) {
+    var a = M[i] | 0;
+    var row = [m31(a), mneg(a), sq(a)];
+    for (var j = 0; j < M.length; j++) row.push(mul(a, M[j] | 0));
+    if (r == 3) mo.push(row.join(','));
+  }
+console.log(mo.join('\n'));
+console.log(1 / mul(-1, 0), 1 / mul(0, -1), 1 / mneg(0), 1 / m31(-0), 1 / sq(0));
+function hash(s) { var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; }
+function hash2(n) { var h = 1; for (var i = 1; i < n; i++) h = h * 3; return h; }
+for (var r = 0; r < 20; r++) { hash('abcdefghij' + r); hash2(10); }
+console.log(hash('the quick brown fox jumps over the lazy dog'), hash2(19), hash2(20), hash2(21), hash2(40));

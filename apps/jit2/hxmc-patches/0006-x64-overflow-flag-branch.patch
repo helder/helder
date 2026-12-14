@@ -1,21 +1,24 @@
-x64: a 32-bit add's or sub's overflow test written as sign bits ((a ^ t) & (b ^ t) >= 0; for a sub
-(a ^ b) & (a ^ t)), branched on right after the add: the add (never lea) then jno, the test not computed.
+x64: overflow tests branched on right after the op become a branch on the overflow flag. A 32-bit add's or sub's
+test written as sign bits ((a ^ t) & (b ^ t) >= 0; for a sub (a ^ b) & (a ^ t)): the add (never lea) then jno.
+A 64-bit product of two sign-extended ints tested as sext(trunc w) == w: a 32-bit imul then jno. The test is not computed.
 Isel.ovf (on by default) turns it off. Needs 0005. Found by jit2 (E33). Apply in hxmc's source: git apply apps/jit2/hxmc-patches/0006-x64-overflow-flag-branch.patch
 
 diff --git a/hxmc/src/hxmc/x64/Isel.hx b/hxmc/src/hxmc/x64/Isel.hx
-index 5cbb7c5..2616af4 100644
+index 5cbb7c5..633b70c 100644
 --- a/hxmc/src/hxmc/x64/Isel.hx
 +++ b/hxmc/src/hxmc/x64/Isel.hx
-@@ -109,6 +109,8 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -109,6 +109,10 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  	var testFolds = new Map<Int, Bool>(); // x & constant (or y) used only by a comparison with 0 (TESTI, TEST)
  	var indexFolds = new Map<Int, Bool>(); // x + y used only as the base of accesses: their base and index
  	var scaleFolds = new Map<Int, Bool>(); // x << 3 (a compressed reference's address) used only as the base of accesses: their index, scaled
 +	var ovfAdds = new Map<Int, Bool>(); // 32-bit adds and subs whose overflow flag a branch reads (ovfFolds)
++	var ovfAny = false; // whether ovfFolds matched anything in this function (the maps not looked up otherwise)
++	var ovfMuls = new Map<Int, Int>(); // a 32-bit product's trunc (ovfFolds): the 64-bit product it stands for
 +	var ovfBrs = new Map<Int, Bool>(); // the overflow test a branch on the overflow flag stands for: its comparison, and and xors (ovfFolds)
  
  	// whether load v is a memory operand of its user (marks it folded)
  	function memFold(v:Int):Bool {
-@@ -272,6 +274,9 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -272,6 +276,9 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  	// sets this after cpuid and xgetbv; off by default, so compiled files
  	// keep running on any x86-64)
  	public static var avx = false;
@@ -25,7 +28,7 @@ index 5cbb7c5..2616af4 100644
  	var selfNaN = false;
  	var bitsFolds:Map<Int, Bool> = new Map();
  
-@@ -382,6 +387,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -382,6 +389,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  					folded[x.id] = true;
  				}
  			}
@@ -33,7 +36,7 @@ index 5cbb7c5..2616af4 100644
  		// x + constant used only as the address of loads and stores: their
  		// displacement (a symbolic constant, a global's offset, relocated)
  		for (b in mf.blocks)
-@@ -474,6 +480,61 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -474,6 +482,113 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  				if (i.op == VConst) folded[i.id] = true;
  	}
  
@@ -44,8 +47,13 @@ index 5cbb7c5..2616af4 100644
 +	// (each value of the test used only by the next, the add followed only by
 +	// them: nothing else between it and the branch sets the flags)
 +	function ovfFolds() {
-+		ovfAdds = new Map();
-+		ovfBrs = new Map();
++		// (new maps only after a function that matched: none made per function otherwise)
++		if (ovfAny) {
++			ovfAdds = new Map();
++			ovfBrs = new Map();
++			ovfMuls = new Map();
++		}
++		ovfAny = false;
 +		if (!ovf) return;
 +		var mf = m;
 +		inline function one(v:Int, op:Op):Null<MIns> {
@@ -61,6 +69,10 @@ index 5cbb7c5..2616af4 100644
 +			var br = b.ins[n - 1];
 +			if (br.op != Br) continue;
 +			var c = b.ins[n - 2];
++			if (c.id == br.a && c.op == Cmp && c.imm == (CEq : Int) && useCount[c.id] == 1) {
++				ovfMul(b, c);
++				continue;
++			}
 +			if (c.id != br.a || c.op != Cmp || c.imm != (CGe : Int) || useCount[c.id] != 1) continue;
 +			if (immOf(c.b) != 0 || isymOf(c.b) != null || mf.vals[c.a].ty != I32) continue;
 +			var x = one(c.a, And);
@@ -85,6 +97,7 @@ index 5cbb7c5..2616af4 100644
 +				if (!(xorOf(p, a, bb) && xorOf(q, a, id) || xorOf(p, a, id) && xorOf(q, a, bb))) continue;
 +			}
 +			ovfAdds[id] = true;
++			ovfAny = true;
 +			for (y in [x, p, q, c]) {
 +				ovfBrs[y.id] = true;
 +				folded[y.id] = true;
@@ -92,41 +105,124 @@ index 5cbb7c5..2616af4 100644
 +		}
 +	}
 +
++	// w = sext a * sext b (64 bits), t = trunc w, branched on sext t == w (the
++	// product fits in 32 bits) right after, with only constants between t and
++	// the branch: t = a * b in 32 bits (imul) then jno, w and the test not
++	// computed (imul sets the overflow flag exactly where the signed product
++	// does not fit in 32 bits); b may be a 32-bit constant
++	function ovfMul(b:MBlock, c:MIns) {
++		var mf = m;
++		var w = mf.vals[c.a], s = mf.vals[c.b];
++		if (s.op != SExt) {
++			var y = w;
++			w = s;
++			s = y;
++		}
++		if (s.op != SExt || s.ty != I64 || useCount[s.id] != 1 || folded[s.id]) return;
++		var t = mf.vals[s.a];
++		if (t.op != Trunc || t.ty != I32 || t.a != w.id || t.block != b || folded[t.id]) return;
++		if (w.op != Mul || w.ty != I64 || useCount[w.id] != 2 || w.block != b || folded[w.id]) return;
++		var sa = mf.vals[w.a], sb = mf.vals[w.b];
++		// (the factors in registers: not loads folded into their sext)
++		if (sa.op != SExt || sa.ty != I64 || mf.vals[sa.a].ty != I32 || folded[sa.a]) return;
++		if (sb.op == SExt) {
++			if (sb.ty != I64 || mf.vals[sb.a].ty != I32 || folded[sb.a]) return;
++		} else {
++			var k = immOf(sb.id);
++			if (sb.op != Const || k == null || isymOf(sb.id) != null) return;
++		}
++		// (t then only constants up to the test)
++		var k = b.ins.length - 3;
++		while (k > 0 && (b.ins[k] == s || b.ins[k].op == Const && b.ins[k] != t)) k--;
++		if (b.ins[k] != t) return;
++		ovfMuls[t.id] = w.id;
++		ovfAny = true;
++		// (a factor's sext used only by the product: not computed either)
++		var skip = [w, s, c];
++		if (useCount[sa.id] == 1) skip.push(sa);
++		if (sb.op == SExt && useCount[sb.id] == 1) skip.push(sb);
++		for (y in skip) {
++			ovfBrs[y.id] = true;
++			folded[y.id] = true;
++		}
++	}
++
  	override function materialize(i:MIns, r:Int) {
  		// into a physical register: after the pending instruction (it may be a call)
  		if (r < LFunc.NPHYS) flush();
-@@ -738,6 +799,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -738,6 +853,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  			case Copy:
  				mov(reg(i.id), use(i.a));
  			case And if (testFolds.exists(i.id)): // (TESTI of its comparison)
-+			case Xor | And if (ovfBrs.exists(i.id)): // (an overflow test: ovfFolds)
++			case Xor | And if (ovfAny && folded[i.id] && ovfBrs.exists(i.id)): // (an overflow test: ovfFolds)
  			case And if ((immOf(i.b) == 0xFF || immOf(i.b) == 0xFFFF) && isymOf(i.b) == null): // movzx, the operand kept
  				var x = emit(MOV);
  				x.d = reg(i.id);
-@@ -750,7 +812,8 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -750,7 +866,8 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  				var d = reg(i.id);
  				var size = sz(i.ty);
  				var imm = immOf(i.b);
 -				if ((i.op == Add || i.op == Sub && imm != null && imm != -2147483648) && imm != null && isymOf(i.b) == null && !folded[i.a]) {
 +				if ((i.op == Add || i.op == Sub && imm != null && imm != -2147483648) && imm != null && isymOf(i.b) == null && !folded[i.a]
-+					&& !ovfAdds.exists(i.id)) {
++					&& !(ovfAny && ovfAdds.exists(i.id))) {
  					var x = emit(LEA);
  					x.d = d;
  					x.base = use(i.a);
-@@ -998,6 +1061,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -818,6 +935,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 					x.cond = o;
+ 					x.size = size;
+ 				}
++			case Mul if (ovfAny && folded[i.id] && ovfBrs.exists(i.id)): // (a 32-bit product's: ovfFolds)
+ 			case Mul:
+ 				var d = reg(i.id);
+ 				var size = sz(i.ty);
+@@ -998,6 +1116,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  				x.imm = i.op == FNeg ? 0 : 1;
  			case Cmp:
  				if (useCount[i.id] == 0) return; // unused (MirWriter.cmp folded it)
-+				if (ovfBrs.exists(i.id)) return; // (the overflow flag of its add: ovfFolds)
++				if (ovfAny && folded[i.id] && ovfBrs.exists(i.id)) return; // (the overflow flag of its add: ovfFolds)
  				// fused into the branch that follows
  				if (fusable(i, b)) return;
  				var d = reg(i.id);
-@@ -1144,7 +1208,9 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+@@ -1051,6 +1170,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				x.s1 = use(i.b);
+ 				x.cond = cc;
+ 				x.size = sz(i.ty);
++			case SExt if (ovfAny && folded[i.id] && ovfBrs.exists(i.id)): // (a 32-bit product's test: ovfMul)
+ 			case SExt if (memFolds.exists(i.a)):
+ 				var l = m.vals[i.a];
+ 				var x = emit(LOAD);
+@@ -1075,6 +1195,24 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				x.s1 = use(i.a);
+ 				x.size = 4;
+ 				x.imm2 = 1; // zero-extends even into the same register
++			case Trunc if (ovfAny && ovfMuls.exists(i.id)):
++				// (a * b in 32 bits, its overflow flag branched on: ovfMul)
++				var w = m.vals[ovfMuls.get(i.id)];
++				var a = m.vals[w.a].a, sb = m.vals[w.b];
++				var d = reg(i.id);
++				if (sb.op == SExt) {
++					mov(d, use(a), 4);
++					var x = emit(IMUL);
++					x.d = d;
++					x.s1 = use(sb.a);
++					x.size = 4;
++				} else {
++					var x = emit(IMULI);
++					x.d = d;
++					x.s1 = use(a);
++					x.imm = immOf(sb.id);
++					x.size = 4;
++				}
+ 			case Trunc:
+ 				mov(reg(i.id), use(i.a), 4);
+ 			case I2F:
+@@ -1144,7 +1282,9 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
  				var t = i.targets[0], e = i.targets[1];
  				var cond = m.vals[i.a];
  				var cc:Int;
 -				if (folded[cond.id] && cond.op == Cmp) {
-+				if (ovfBrs.exists(cond.id)) {
++				if (ovfAny && ovfBrs.exists(cond.id)) {
 +					cc = NO;
 +				} else if (folded[cond.id] && cond.op == Cmp) {
  					cc = compare(cond.imm, cond.a, cond.b);

@@ -3239,13 +3239,29 @@ constants lies between the add and the branch. That sequence is emitted as
 not emitted. Flags are safe from add to branch. Constants made there use
 `mov`, not `xor` ("flags may be live"). Emit's lea and xor rewrite already
 treats flags as live from a jcc back to the add. `Isel.ovf` (on by default)
-turns the match off. jit2 does not reference it, so builds against an hxmc
+turns the match off.
+
+B3b, products: jit2's `w = sext a * sext b` (64 bits), `t = trunc w`,
+branched on `sext t == w`, is emitted as a 32-bit `imul` (or `imul` by a
+32-bit constant) then `jno`. imul sets OF exactly when the signed product
+does not fit in 32 bits, so the match is exact. w, the test, and each
+factor's sext used only by w are not emitted. Factors loaded straight into
+their sext (a memory operand) are left alone. The -0 test is separate
+(it reads t) and unchanged. In ovfflag.js under G: 12 32-bit imuls where
+there were 7, 62 jo/jno where there were 57. A hash loop
+(`h = (h * 31 + a[i & 15]) | 0`) goes from 38.9 to 35.9 Ir per iteration.
+On programs/ under G (B3 then B3b), every program is within ±0.02% except
+raytracer at +0.3% (+8.9M). That difference is all in the minor GC
+(drainMinor +3.9M, minorCompact +4.4M, from a symbols build), a shift in
+when collections fall. The JIT code's Ir is the same (231.43M). The isel
+looks up its maps only in functions where something matched, and makes no
+maps otherwise.
+
+jit2 does not reference `Isel.ovf`, so builds against an hxmc
 without 0006 still work, just without the match. a64 is unchanged.
 
 Not done:
 - Adds of a constant: `cmp; jcc` plus a `lea` is no longer than `mov; add; jo`.
-- Mul: its -0 test is joined to the overflow test in one value, so the
-  match would need jit2 to emit two branches (Jit.hx, A's file).
 - mmflat's -15 Ir gate is moot: since B4 its inner loop has no overflow
   test left (range facts), at 14.4 Ir per iteration.
 
@@ -3263,10 +3279,11 @@ Total Ir per program under G, 0006 off then on (callgrind, programs/):
 No program is worse. (A/B was run with a temporary `--no-ovf-flag` switch,
 since removed; the committed binary is the same code with the match on.)
 
-Outputs: apps/jit2/test/ovfflag.js covers adds and subs at ±2^31, loops
-that overflow into doubles, and accumulators. It matches node under the
-default flags, G and --tiers. All jit2 lanes pass (3139/3139, also with
---dbl-arrays on every lane). helder-js's tests pass with 0006, which is on
+Outputs: apps/jit2/test/ovfflag.js covers adds, subs and products at
+±2^31, products near 2^31 (46341, 65536), (-1)*0 and 0*(-1), hash loops,
+loops that overflow into doubles, and accumulators. It matches node under the
+default flags, G, --tiers and G --dbl-arrays --field-reps. All jit2 lanes
+pass (3344/3344, also with --dbl-arrays on every lane). helder-js's tests pass with 0006, which is on
 there too (89/89).
 
 ### B4: raw doubles, the design (packed double arrays first, then double fields)
