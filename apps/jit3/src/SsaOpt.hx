@@ -1,4 +1,5 @@
 import SsaIr;
+import hxmc.I64;
 
 // Tier-2 SSA Optimization Pipeline (Slice 2):
 //   1. Exact Dominator Tree (Cooper-Harvey-Kennedy over RPO)
@@ -813,7 +814,7 @@ class SsaOpt {
 		}
 	}
 
-	// ---- Bounds Check Elimination (MOD_I32_POS and canonical loop IVs 0 <= iv < bound) ----
+	// ---- Bounds Check Elimination (MOD_I32_POS, canonical loop IVs, and preheader GUARD_RANGE hoisting) ----
 	static function runBce(fn:SsaFunc, idom:Array<Int>, loops:Array<SsaLoop>) {
 		// 1. Collect proven bounds from canonical loops: (ivId, boundId, bodyDomBlk)
 		var ivBounds:Array<{iv:Int, bound:Int, domBlk:Int}> = [];
@@ -821,6 +822,9 @@ class SsaOpt {
 		for (L in loops) {
 			var hb = fn.blocks[L.header];
 			if (hb.term != SsaTerm.BRANCH_I32 || hb.preds.length != 2 || L.preheader < 0) continue;
+			var preIdx = hb.preds.indexOf(L.preheader);
+			if (preIdx < 0) continue;
+			var backIdx = 1 - preIdx;
 			var s0In = L.body.exists(hb.termT0);
 			var s1In = L.body.exists(hb.termT1);
 			if (s0In == s1In) continue;
@@ -831,27 +835,150 @@ class SsaOpt {
 			var lhs = hb.termA;
 			var rhs = hb.termB;
 
-			// Case A: Forward loop: enter when `iv < bound` (or `bound > iv`), iv = PHI(init >= 0, ADD_I32_OVF(iv, k > 0))
+			// Case A: Forward loop: enter when `iv < bound` or `iv <= bound` (or reversed),
+			// iv = PHI(init, ADD_I32[_OVF](iv, k > 0))
 			var candIv = -1;
 			var candBound = -1;
 			var isFwd = false;
+			var isIncl = false;
 			if (enterCmp == SsaCmp.LT || enterCmp == SsaCmp.NGTE) {
-				candIv = lhs; candBound = rhs; isFwd = true;
+				candIv = lhs; candBound = rhs; isFwd = true; isIncl = false;
 			} else if (enterCmp == SsaCmp.GT || enterCmp == SsaCmp.NLTE) {
-				candIv = rhs; candBound = lhs; isFwd = true;
+				candIv = rhs; candBound = lhs; isFwd = true; isIncl = false;
+			} else if (enterCmp == SsaCmp.LTE || enterCmp == SsaCmp.NGT) {
+				candIv = lhs; candBound = rhs; isFwd = true; isIncl = true;
+			} else if (enterCmp == SsaCmp.GTE || enterCmp == SsaCmp.NLT) {
+				candIv = rhs; candBound = lhs; isFwd = true; isIncl = true;
 			}
 
 			if (isFwd && candIv >= 0 && candBound >= 0 && !L.body.exists(fn.insts[candBound].blk)) {
 				var ivIns = fn.insts[candIv];
 				if (ivIns.op == SsaOp.PHI && ivIns.blk == L.header && ivIns.rep == SsaRep.I32 && ivIns.args.length == 2) {
-					var initId = ivIns.args[0];
-					var stepId = ivIns.args[1];
-					if (isNonNeg(fn, initId)) {
-						var st = fn.insts[stepId];
-						if (st.op == SsaOp.ADD_I32_OVF) {
-							var other = st.a == candIv ? st.b : (st.b == candIv ? st.a : -1);
-							if (other >= 0 && fn.insts[other].op == SsaOp.CONST_I32 && fn.insts[other].imm > 0) {
-								ivBounds.push({iv: candIv, bound: candBound, domBlk: bodyBlk});
+					var initId = ivIns.args[preIdx];
+					var stepId = ivIns.args[backIdx];
+					var st = fn.insts[stepId];
+					var stepK = 0;
+					if (st.op == SsaOp.ADD_I32_OVF || st.op == SsaOp.ADD_I32) {
+						var other = st.a == candIv ? st.b : (st.b == candIv ? st.a : -1);
+						if (other >= 0 && fn.insts[other].op == SsaOp.CONST_I32 && fn.insts[other].imm > 0) {
+							stepK = fn.insts[other].imm;
+						}
+					}
+					if (!isIncl && stepK > 0 && isNonNeg(fn, initId)) {
+						ivBounds.push({iv: candIv, bound: candBound, domBlk: bodyBlk});
+					}
+					// If primary IV has step +1 and `<` bound, `candIv < bound <= INT_MAX` -> `candIv + 1` can NEVER overflow!
+					if (!isIncl && stepK == 1 && st.op == SsaOp.ADD_I32_OVF) {
+						st.op = SsaOp.ADD_I32;
+						st.deoptId = -1;
+					}
+
+					// Preheader 64-bit GUARD_RANGE hoisting for step +1 loops (primary + lockstep secondary IVs!)
+					if (stepK == 1 && !L.body.exists(fn.insts[initId].blk)) {
+						// Only hoist when loop has no early exits inside the body (avoids spurious deopts on early break)
+						var singleExit = true;
+						for (bid in L.bodyList) {
+							if (bid == L.header) continue;
+							var b0 = fn.blocks[bid];
+							if (b0.term == SsaTerm.RET || b0.term == SsaTerm.DEOPT) { singleExit = false; break; }
+							for (s in b0.succs) if (!L.body.exists(s)) { singleExit = false; break; }
+							if (!singleExit) break;
+						}
+						if (singleExit) {
+							// Collect primary + secondary lockstep step-+1 IVs in L.header
+							var ivInitMap:Map<Int, Int> = new Map();
+							var ivStepMap:Map<Int, SsaInst> = new Map();
+							ivInitMap.set(candIv, initId);
+							ivStepMap.set(candIv, st);
+							for (phi in hb.phis) {
+								if (phi.dead || phi.id == candIv || phi.rep != SsaRep.I32 || phi.args.length != 2) continue;
+								var sInit = phi.args[preIdx];
+								var sStep = phi.args[backIdx];
+								if (L.body.exists(fn.insts[sInit].blk)) continue;
+								var sst = fn.insts[sStep];
+								if (sst.op == SsaOp.ADD_I32_OVF || sst.op == SsaOp.ADD_I32) {
+									var sOther = sst.a == phi.id ? sst.b : (sst.b == phi.id ? sst.a : -1);
+									if (sOther >= 0 && fn.insts[sOther].op == SsaOp.CONST_I32 && fn.insts[sOther].imm == 1) {
+										ivInitMap.set(phi.id, sInit);
+										ivStepMap.set(phi.id, sst);
+									}
+								}
+							}
+
+							// Group GUARD_BOUNDS in bodyBlk (unconditionally executed each iter) by (baseIv, lenId)
+							var groups:Map<String, {baseIv:Int, lenId:Int, minOff:Int, maxOff:Int, guards:Array<SsaInst>}> = new Map();
+							var groupKeys:Array<String> = [];
+							var bb = fn.blocks[bodyBlk];
+							for (ins in bb.insts) {
+								if (ins.dead || ins.op != SsaOp.GUARD_BOUNDS) continue;
+								var lenId = ins.b;
+								if (L.body.exists(fn.insts[lenId].blk)) continue; // len must be loop-invariant
+								// Skip if already eliminated by exact identity Pattern 2
+								if (!isIncl && isNonNeg(fn, initId) && ins.a == candIv && lenId == candBound) continue;
+
+								// Match idx = baseIv + off (off in [-32768, 32767])
+								var baseIv = -1;
+								var off = 0;
+								if (ivInitMap.exists(ins.a)) {
+									baseIv = ins.a;
+									off = 0;
+								} else {
+									var idxIns = fn.insts[ins.a];
+									if (idxIns.op == SsaOp.ADD_I32 || idxIns.op == SsaOp.ADD_I32_OVF) {
+										if (ivInitMap.exists(idxIns.a) && idxIns.b >= 0 && fn.insts[idxIns.b].op == SsaOp.CONST_I32) {
+											baseIv = idxIns.a; off = fn.insts[idxIns.b].imm;
+										} else if (ivInitMap.exists(idxIns.b) && idxIns.a >= 0 && fn.insts[idxIns.a].op == SsaOp.CONST_I32) {
+											baseIv = idxIns.b; off = fn.insts[idxIns.a].imm;
+										}
+									} else if (idxIns.op == SsaOp.SUB_I32 || idxIns.op == SsaOp.SUB_I32_OVF) {
+										if (ivInitMap.exists(idxIns.a) && idxIns.b >= 0 && fn.insts[idxIns.b].op == SsaOp.CONST_I32) {
+											baseIv = idxIns.a; off = -fn.insts[idxIns.b].imm;
+										}
+									}
+								}
+								if (baseIv < 0 || off < -32768 || off > 32767) continue;
+
+								var gkey = baseIv + ":" + lenId;
+								var g = groups.get(gkey);
+								if (g == null) {
+									g = {baseIv: baseIv, lenId: lenId, minOff: off, maxOff: off, guards: [ins]};
+									groups.set(gkey, g);
+									groupKeys.push(gkey);
+								} else {
+									if (off < g.minOff) g.minOff = off;
+									if (off > g.maxOff) g.maxOff = off;
+									g.guards.push(ins);
+								}
+							}
+
+							if (groupKeys.length > 0) {
+								var phDeoptId = buildPreheaderDeopt(fn, L);
+								if (phDeoptId >= 0) {
+									var ph = fn.blocks[L.preheader];
+									for (gk in groupKeys) {
+										var g = groups.get(gk);
+										var baseInit = ivInitMap.get(g.baseIv);
+										var gr = fn.addInst(ph, SsaOp.GUARD_RANGE, SsaRep.VAL);
+										gr.args = [initId, candBound, baseInit, g.lenId];
+										gr.imm = g.minOff;
+										gr.imm2 = g.maxOff;
+										gr.imm64 = isIncl ? (1 : I64) : (0 : I64);
+										gr.deoptId = phDeoptId;
+										for (gi in g.guards) gi.dead = true;
+										// If 0 <= baseIv + t and baseIv + t + 1 < len <= INT_MAX, step +1 cannot overflow!
+										if (g.minOff <= 0 && g.maxOff >= 1) {
+											var sst = ivStepMap.get(g.baseIv);
+											if (sst != null && sst.op == SsaOp.ADD_I32_OVF) {
+												sst.op = SsaOp.ADD_I32;
+												sst.deoptId = -1;
+											}
+										}
+									}
+									// Strip dead guards from bodyBlk
+									var keepBb:Array<SsaInst> = [];
+									for (ins in bb.insts) if (!ins.dead) keepBb.push(ins);
+									bb.insts = keepBb;
+								}
 							}
 						}
 					}
@@ -868,8 +995,8 @@ class SsaOpt {
 			if (revIv >= 0) {
 				var ivIns = fn.insts[revIv];
 				if (ivIns.op == SsaOp.PHI && ivIns.blk == L.header && ivIns.rep == SsaRep.I32 && ivIns.args.length == 2) {
-					var initIns = fn.insts[ivIns.args[0]];
-					var stIns = fn.insts[ivIns.args[1]];
+					var initIns = fn.insts[ivIns.args[preIdx]];
+					var stIns = fn.insts[ivIns.args[backIdx]];
 					if (initIns.op == SsaOp.SUB_I32_OVF && initIns.b >= 0 && fn.insts[initIns.b].op == SsaOp.CONST_I32 && fn.insts[initIns.b].imm >= 1
 						&& stIns.op == SsaOp.SUB_I32_OVF && stIns.a == revIv && stIns.b >= 0 && fn.insts[stIns.b].op == SsaOp.CONST_I32 && fn.insts[stIns.b].imm > 0) {
 						ivBounds.push({iv: revIv, bound: initIns.a, domBlk: bodyBlk});

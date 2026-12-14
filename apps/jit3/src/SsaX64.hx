@@ -638,11 +638,45 @@ class SsaX64 {
 				a.aluRR(Asm.CMP, 4, ri, rl);
 				a.jcc(CC.AE, deoptLabels[ins.deoptId]);
 
+			case SsaOp.GUARD_RANGE:
+				// args = [init, bound, baseInit, len], imm = minOff, imm2 = maxOff, imm64 = isIncl(1/0)
+				var deopt = deoptLabels[ins.deoptId];
+				var skipRange = a.newLabel();
+				getGprIn(ins.args[1], Asm.RAX); // bound
+				a.shiftI(Asm.SHL, 8, Asm.RAX, 32); a.shiftI(Asm.SAR, 8, Asm.RAX, 32);
+				getGprIn(ins.args[0], Asm.RCX); // init
+				a.shiftI(Asm.SHL, 8, Asm.RCX, 32); a.shiftI(Asm.SAR, 8, Asm.RCX, 32);
+				a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.RCX); // RAX = sxtw(bound) - sxtw(init)
+				if (ins.imm64 == (0 : I64)) a.aluRI(Asm.SUB, 8, Asm.RAX, 1); // trip (exclusive)
+				a.testRR(8, Asm.RAX, Asm.RAX);
+				a.jcc(CC.S, skipRange); // trip < 0 -> 0-trip loop -> skip
+				getGprIn(ins.args[2], Asm.RCX); // baseInit
+				a.shiftI(Asm.SHL, 8, Asm.RCX, 32); a.shiftI(Asm.SAR, 8, Asm.RCX, 32);
+				// Check lo = RCX + minOff >= 0
+				a.movRR(8, Asm.RDX, Asm.RCX);
+				if (ins.imm != 0) a.aluRI(Asm.ADD, 8, Asm.RDX, ins.imm);
+				a.testRR(8, Asm.RDX, Asm.RDX);
+				a.jcc(CC.S, deopt);
+				// Check hi = RCX + trip + maxOff < uxtw(len)
+				a.aluRR(Asm.ADD, 8, Asm.RAX, Asm.RCX);
+				if (ins.imm2 != 0) a.aluRI(Asm.ADD, 8, Asm.RAX, ins.imm2);
+				getGprIn(ins.args[3], Asm.RDX); // len
+				a.movRR(4, Asm.RDX, Asm.RDX); // zero-extend 32->64
+				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
+				a.jcc(CC.AE, deopt);
+				a.bind(skipRange);
+
 			// ---- I32 Arithmetic ----
 			case SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF:
 				getGprIn(ins.a, Asm.RAX);
-				var r2 = getGpr(ins.b, Asm.RCX);
-				a.aluRR(ins.op == SsaOp.ADD_I32_OVF ? Asm.ADD : Asm.SUB, 4, Asm.RAX, r2);
+				var bIns = fn.insts[ins.b];
+				var opCode = ins.op == SsaOp.ADD_I32_OVF ? Asm.ADD : Asm.SUB;
+				if (bIns.op == SsaOp.CONST_I32) {
+					a.aluRI(opCode, 4, Asm.RAX, bIns.imm);
+				} else {
+					var r2 = getGpr(ins.b, Asm.RCX);
+					a.aluRR(opCode, 4, Asm.RAX, r2);
+				}
 				a.jcc(CC.O, deoptLabels[ins.deoptId]);
 				putGpr(ins.id, Asm.RAX);
 
@@ -670,8 +704,14 @@ class SsaX64 {
 
 			case SsaOp.ADD_I32 | SsaOp.SUB_I32:
 				getGprIn(ins.a, Asm.RAX);
-				var r2 = getGpr(ins.b, Asm.RCX);
-				a.aluRR(ins.op == SsaOp.ADD_I32 ? Asm.ADD : Asm.SUB, 4, Asm.RAX, r2);
+				var bIns = fn.insts[ins.b];
+				var opCode = ins.op == SsaOp.ADD_I32 ? Asm.ADD : Asm.SUB;
+				if (bIns.op == SsaOp.CONST_I32) {
+					a.aluRI(opCode, 4, Asm.RAX, bIns.imm);
+				} else {
+					var r2 = getGpr(ins.b, Asm.RCX);
+					a.aluRR(opCode, 4, Asm.RAX, r2);
+				}
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.DIV_I32:

@@ -126,6 +126,7 @@ class SsaOp {
 	public static inline var LOAD_ARR_HOLEY_DBL = 93; // a = data*(PTR), b = idx(I32), deoptId -> F64 (deopt on >= TAG_MIN)
 	public static inline var F64_TO_I32_TRUNC = 94; // a = F64, deoptId -> I32 (inline JS ToInt32 truncation, deopt if >= 2^52/NaN)
 	public static inline var F64_TO_I32_EXACT = 95; // a = F64, deoptId -> I32 (exact int32 conversion, deopt otherwise)
+	public static inline var GUARD_RANGE      = 96; // args = [init, bound, baseInit, len], imm = minOff, imm2 = maxOff, imm64 = isIncl(1/0), deoptId
 
 	public static inline function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
@@ -137,13 +138,13 @@ class SsaOp {
 	public static inline function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
-			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
+			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB;
 	}
 
 	public static inline function hasResult(op:Int):Bool {
-		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
+		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
 			&& op != GUARD_CTOR_PROTO
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != SET_PROP_IC && op != SET_ELEM_IC;

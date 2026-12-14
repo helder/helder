@@ -699,18 +699,73 @@ class SsaA64 {
 				a.cmpR(false, ri, rl);
 				a.bcond(Asm.HS, deoptLabels[ins.deoptId]);
 
+			case SsaOp.GUARD_RANGE:
+				// args = [init, bound, baseInit, len], imm = minOff, imm2 = maxOff, imm64 = isIncl(1/0)
+				var deopt = deoptLabels[ins.deoptId];
+				var skipRange = a.newLabel();
+				var rInit = getGpr(ins.args[0], 0);
+				var rBound = getGpr(ins.args[1], 1);
+				a.sxtw(16, rBound);
+				a.sxtw(17, rInit);
+				a.addSubR(3, true, 16, 16, 17); // x16 = sxtw(bound) - sxtw(init)
+				if (ins.imm64 == (0 : I64)) a.addSubI(3, true, 16, 16, 1); // x16 = trip (exclusive)
+				a.bcond(Asm.LT, skipRange); // 0-trip loop never enters body -> never deopt
+				var rBase = getGpr(ins.args[2], 2);
+				var rLen = getGpr(ins.args[3], 3);
+				a.sxtw(17, rBase); // x17 = sxtw(baseInit)
+				// Check lo = x17 + minOff >= 0
+				if (ins.imm == 0) {
+					a.tbz(17, 63, deopt, true); // tbnz x17, #63, deopt
+				} else if (ins.imm > 0 && ins.imm < 4096) {
+					a.addSubI(1, true, 0, 17, ins.imm);
+					a.bcond(Asm.LT, deopt);
+				} else if (ins.imm < 0 && -ins.imm < 4096) {
+					a.addSubI(3, true, 0, 17, -ins.imm);
+					a.bcond(Asm.LT, deopt);
+				} else {
+					movI64(0, (ins.imm : I64));
+					a.addSubR(1, true, 0, 17, 0);
+					a.bcond(Asm.LT, deopt);
+				}
+				// Check hi = x17 + trip + maxOff < uxtw(len) (unsigned compare rejects hi < 0 too!)
+				a.addSubR(0, true, 16, 17, 16); // x16 = sxtw(baseInit) + trip
+				if (ins.imm2 > 0 && ins.imm2 < 4096) {
+					a.addSubI(0, true, 16, 16, ins.imm2);
+				} else if (ins.imm2 < 0 && -ins.imm2 < 4096) {
+					a.addSubI(2, true, 16, 16, -ins.imm2);
+				} else if (ins.imm2 != 0) {
+					movI64(0, (ins.imm2 : I64));
+					a.addSubR(0, true, 16, 16, 0);
+				}
+				a.movR(false, 17, rLen); // zero-extend wLen -> x17
+				a.cmpR(true, 16, 17);
+				a.bcond(Asm.HS, deopt);
+				a.bind(skipRange);
+
 			// ---- I32 Arithmetic ----
 			case SsaOp.ADD_I32_OVF:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
-				a.addSubR(1, false, d, r1, r2);
+				var bIns = fn.insts[ins.b];
+				if (bIns.op == SsaOp.CONST_I32 && bIns.imm >= 0 && bIns.imm < 4096) {
+					a.addSubI(1, false, d, r1, bIns.imm);
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.addSubR(1, false, d, r1, r2);
+				}
 				a.bcond(Asm.VS, deoptLabels[ins.deoptId]);
 				putGpr(ins.id, d);
 
 			case SsaOp.SUB_I32_OVF:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
-				a.addSubR(3, false, d, r1, r2);
+				var bIns = fn.insts[ins.b];
+				if (bIns.op == SsaOp.CONST_I32 && bIns.imm >= 0 && bIns.imm < 4096) {
+					a.addSubI(3, false, d, r1, bIns.imm);
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.addSubR(3, false, d, r1, r2);
+				}
 				a.bcond(Asm.VS, deoptLabels[ins.deoptId]);
 				putGpr(ins.id, d);
 
@@ -740,9 +795,18 @@ class SsaA64 {
 				putGpr(ins.id, d);
 
 			case SsaOp.ADD_I32 | SsaOp.SUB_I32:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
-				a.addSubR(ins.op == SsaOp.ADD_I32 ? 0 : 2, false, d, r1, r2);
+				var bIns = fn.insts[ins.b];
+				var isAdd = ins.op == SsaOp.ADD_I32;
+				if (bIns.op == SsaOp.CONST_I32 && bIns.imm >= 0 && bIns.imm < 4096) {
+					a.addSubI(isAdd ? 0 : 2, false, d, r1, bIns.imm);
+				} else if (bIns.op == SsaOp.CONST_I32 && bIns.imm < 0 && -bIns.imm < 4096) {
+					a.addSubI(isAdd ? 2 : 0, false, d, r1, -bIns.imm);
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.addSubR(isAdd ? 0 : 2, false, d, r1, r2);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.DIV_I32:
