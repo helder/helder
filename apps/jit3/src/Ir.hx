@@ -193,6 +193,7 @@ class Proto {
 	public var hasCatch:Bool = false;
 	public var isScript:Bool = false;
 	public var needsNewTarget:Bool = false;
+	public var hasCheckCtor:Bool = false;
 	public var isDerivedCtor:Bool = false;
 
 	// Flat off-heap instruction buffer: 8 bytes/ins (word0, word1)
@@ -983,7 +984,7 @@ class Ir {
 				case Op.check_ctor_return:
 					emit(IrOp.CHECK_CTOR_RET, S(sp), S(sp - 1), 0);
 				case Op.check_ctor:
-					p.needsNewTarget = true;
+					p.hasCheckCtor = true;
 					emit(IrOp.CHECK_CTOR, 0, 0, 0);
 				case Op.init_ctor:
 					p.needsNewTarget = true;
@@ -1349,6 +1350,8 @@ class Ir {
 		Mem.setI32(p.meta, Val.FM_LOCAL_CNT, p.localCount);
 		Mem.setI32(p.meta, Val.FM_THIS_REG, p.thisReg);
 		Mem.setI32(p.meta, Val.FM_FRAME_BYTES, (p.numRegs * 8 + 15) & ~15);
+		var fmFlags = ((p.isClassCtor || p.hasCheckCtor || p.needsNewTarget) ? 1 : 0) | (p.isDerivedCtor ? 2 : 0);
+		Mem.setI32(p.meta, Val.FM_FLAGS, fmFlags);
 
 		return p;
 	}

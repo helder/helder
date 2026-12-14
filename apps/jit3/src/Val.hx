@@ -125,8 +125,8 @@ class Val {
 	public static inline var OBJ_OVERFLOW = 16;
 	public static inline var OBJ_PROTO    = 24;
 	public static inline var OBJ_INLINE   = 32;
-	public static inline var OBJ_INLINE_N = 4;
-	public static inline var OBJ_SIZE     = 64;
+	public static inline var OBJ_INLINE_N = 6;
+	public static inline var OBJ_SIZE     = 80;
 
 	// Arr (40 bytes):
 	// [0]=len(i32), [4]=cap(i32), [8]=elemKind(i32), [12]=flags(i32),
@@ -200,7 +200,8 @@ class Val {
 	public static inline var FM_LOCAL_CNT  = 60;
 	public static inline var FM_THIS_REG   = 64;
 	public static inline var FM_FRAME_BYTES = 68;
-	public static inline var FM_SIZE       = 72;
+	public static inline var FM_FLAGS      = 72; // bit 0: isClassCtor/hasCheckCtor/needsNewTarget, bit 1: isDerivedCtor
+	public static inline var FM_SIZE       = 80;
 
 	// PropIC (112 bytes, 6-way polymorphic — covers 6-class ASTs like expr_parser!):
 	// [0]=name(Ptr Str*), [8]=count(i32, 0..6, 7=mega), [12]=epoch(i32)
@@ -1100,7 +1101,6 @@ class Heap {
 		Mem.setI32(o, Val.OBJ_CAP, 0x40000000);
 		var rsh = useRootShape ? rootShape : newRootShape();
 		Mem.setPtr(o, Val.OBJ_OVERFLOW, rsh);
-		bumpEpoch();
 	}
 
 	public static inline function newObj(proto:I64):Ptr {

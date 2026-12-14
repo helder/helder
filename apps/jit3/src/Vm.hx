@@ -19,7 +19,15 @@ class Vm {
 	static inline var REG_STACK_CAP = 131072; // 1 MB flat register stack
 	public static var regStack:Ptr = Ptr.nil();
 	public static var regTop:Int = 0;
-	public static var curNewTarget:I64 = Val.UNDEF();
+	public static var curNewTargetPtr:Ptr = Ptr.nil();
+
+	public static inline function getNewTarget():I64 {
+		return curNewTargetPtr.isNull() ? Val.UNDEF() : Mem.getI64(curNewTargetPtr, 0);
+	}
+
+	public static inline function setNewTarget(v:I64) {
+		if (!curNewTargetPtr.isNull()) Mem.setI64(curNewTargetPtr, 0, v);
+	}
 
 	// JIT control & hooks (wired by JitA64.init)
 	public static var jitEnabled:Bool = true;
@@ -33,6 +41,10 @@ class Vm {
 	public static function init() {
 		Rt.init();
 		if (regStack.isNull()) regStack = LibC.malloc((REG_STACK_CAP * 8 : I64));
+		if (curNewTargetPtr.isNull()) {
+			curNewTargetPtr = LibC.malloc((8 : I64));
+			Mem.setI64(curNewTargetPtr, 0, Val.UNDEF());
+		}
 		regTop = 0;
 		Rt.callJsFn = callValue;
 	}
@@ -69,10 +81,10 @@ class Vm {
 		if (pid < 0) {
 			return Rt.callBuiltin(-(pid + 1), self, args, argc);
 		}
-		var prevNt = curNewTarget;
-		curNewTarget = Val.UNDEF();
+		var prevNt = getNewTarget();
+		setNewTarget(Val.UNDEF());
 		var r = execJs(fn, pid, self, args, argc, false);
-		curNewTarget = prevNt;
+		setNewTarget(prevNt);
 		return r;
 	}
 
@@ -90,8 +102,8 @@ class Vm {
 			return Rt.callBuiltin(-(pid + 1), Val.UNDEF(), args, argc);
 		}
 		var p = Ir.protos[pid];
-		var prevNt = curNewTarget;
-		curNewTarget = newTarget;
+		var prevNt = getNewTarget();
+		setNewTarget(newTarget);
 		var inst:I64;
 		if (p.isDerivedCtor) {
 			inst = Val.UNDEF();
@@ -102,7 +114,7 @@ class Vm {
 			inst = Val.ofObj(Heap.newObj(ctorProto));
 		}
 		var res = execJs(fn, pid, inst, args, argc, true);
-		curNewTarget = prevNt;
+		setNewTarget(prevNt);
 		if (res == Val.EXC()) return res;
 		if (Val.isObj(res) || Val.isArr(res) || Val.isFn(res)) return res;
 		return inst;
@@ -549,7 +561,11 @@ class Vm {
 
 				case IrOp.SET_PROTO:
 					var o = Mem.getI64(regs, a * 8), pr = Mem.getI64(regs, b * 8);
-					if (Val.isObj(o)) { Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr); Heap.bumpEpoch(); }
+					if (Val.isObj(o)) {
+						if (Val.isObj(pr)) Heap.markProto(pr);
+						Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr);
+						Heap.bumpEpoch();
+					}
 
 				case IrOp.TO_OBJ:
 					var v = Mem.getI64(regs, b * 8);
@@ -741,7 +757,7 @@ class Vm {
 					}
 
 				case IrOp.CHECK_CTOR:
-					if (curNewTarget == Val.UNDEF()) {
+					if (getNewTarget() == Val.UNDEF()) {
 						Rt.throwError("TypeError", "Class constructor " + p.name + " cannot be invoked without 'new'");
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
@@ -749,7 +765,7 @@ class Vm {
 
 				case IrOp.INIT_CTOR:
 					var parent = Mem.getI64(fn, Val.FN_PROTO);
-					var r = callNewWithTarget(parent, rawArgs, rawArgc, curNewTarget);
+					var r = callNewWithTarget(parent, rawArgs, rawArgc, getNewTarget());
 					if (r == Val.EXC()) {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
@@ -771,7 +787,7 @@ class Vm {
 					Mem.setI64(regs, a * 8, Val.ofFn(fn));
 
 				case IrOp.NEW_TARGET:
-					Mem.setI64(regs, a * 8, curNewTarget);
+					Mem.setI64(regs, a * 8, getNewTarget());
 
 				case IrOp.HOME_OBJECT:
 					Mem.setI64(regs, a * 8, Mem.getI64(fn, Val.FN_HOME));
@@ -829,7 +845,6 @@ class Vm {
 						var cf = Val.asPtr(ctorVal);
 						Mem.setI64(cf, Val.FN_CTOR_PROTO, pv);
 						Mem.setI64(cf, Val.FN_PROTO, ctorParent);
-						Heap.bumpEpoch();
 					}
 					Mem.setI64(regs, a * 8, ctorVal);
 					Mem.setI64(regs, b * 8, pv);

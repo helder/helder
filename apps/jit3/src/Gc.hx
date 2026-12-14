@@ -266,7 +266,7 @@ class Gc {
 				if (Val.isPtr(w)) markConservative(Val.asPtr(w));
 			}
 		}
-		markVal(Vm.curNewTarget);
+		markVal(Vm.getNewTarget());
 	}
 
 	static function drainMarkStack() {

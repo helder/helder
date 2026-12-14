@@ -708,7 +708,7 @@ class Rt {
 		if (t == Val.T_OBJ) {
 			var o = Val.asPtr(v);
 			objSetOwn(o, key, val);
-			if (Heap.isProtoObj(o) || Val.isFn(val)) Heap.bumpEpoch();
+			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 			return val;
 		}
 		if (t == Val.T_ARR) {
@@ -911,14 +911,12 @@ class Rt {
 							var dstSh = Ptr.ofI64(Mem.getI64(ic, off + 8));
 							if (dstSh.isNull()) {
 								Heap.objSetSlot(o, sl, val);
-								if (Val.isFn(val)) Heap.bumpEpoch();
 								return val;
 							} else {
 								Heap.objEnsureCap(o, sl + 1);
 								Mem.setPtr(o, Val.OBJ_SHAPE, dstSh);
 								Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(dstSh, Val.SH_ID));
 								Heap.objSetSlot(o, sl, val);
-								if (Val.isFn(val)) Heap.bumpEpoch();
 								return val;
 							}
 						}
@@ -951,7 +949,6 @@ class Rt {
 						Mem.setI32(ic, Val.PIC_COUNT, Val.PIC_MAX_WAYS + 1);
 					}
 				}
-				if (Val.isFn(val)) Heap.bumpEpoch();
 				return val;
 			}
 		}

@@ -87,20 +87,23 @@ class JitA64 {
 	public static inline var H_FOROF_NX   = 49;
 	public static inline var H_REST_ARGS  = 50;
 	public static inline var H_STACK_OVF  = 51;
-	public static inline var H_CHECK_CTOR = 52;
-	public static inline var H_COUNT      = 53;
+	public static inline var H_CHECK_CTOR     = 52;
+	public static inline var H_THROW_CTOR_RET = 53;
+	public static inline var H_GET_SUPER_VAL  = 54;
+	public static inline var H_COUNT          = 55;
 
 	// Constants stored at end of helpers table for single-load access
-	public static inline var H_CONST_HEAP_CTL   = 53;
-	public static inline var H_CONST_ROOT_SHAPE = 54;
-	public static inline var H_CONST_OBJ_PROTO  = 55;
-	public static inline var H_CONST_ASCII1     = 56;
-	public static inline var H_CONST_EMPTY_STR  = 57;
-	public static inline var H_CONST_REG_LIMIT  = 58;
-	public static inline var H_CONST_EPOCH_PTR  = 59;
-	public static inline var H_CONST_ARR_PROTO  = 60;
-	public static inline var H_CONST_GLOBALS    = 61;
-	public static inline var H_TOTAL            = 62;
+	public static inline var H_CONST_HEAP_CTL      = 55;
+	public static inline var H_CONST_ROOT_SHAPE    = 56;
+	public static inline var H_CONST_OBJ_PROTO     = 57;
+	public static inline var H_CONST_ASCII1        = 58;
+	public static inline var H_CONST_EMPTY_STR     = 59;
+	public static inline var H_CONST_REG_LIMIT     = 60;
+	public static inline var H_CONST_EPOCH_PTR     = 61;
+	public static inline var H_CONST_ARR_PROTO     = 62;
+	public static inline var H_CONST_GLOBALS       = 63;
+	public static inline var H_CONST_NEWTARGET_PTR = 64;
+	public static inline var H_TOTAL               = 65;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -191,6 +194,8 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_REST_ARGS * 8, Callback.addr(hRestArgs));
 		Mem.setPtr(helpersTable, H_STACK_OVF * 8, Callback.addr(hStackOvf));
 		Mem.setPtr(helpersTable, H_CHECK_CTOR * 8, Callback.addr(hCheckCtor));
+		Mem.setPtr(helpersTable, H_THROW_CTOR_RET * 8, Callback.addr(hThrowCtorRet));
+		Mem.setPtr(helpersTable, H_GET_SUPER_VAL * 8, Callback.addr(hGetSuperVal));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -201,6 +206,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_CONST_EPOCH_PTR * 8, Heap.protoEpochPtr);
 		Mem.setI64(helpersTable, H_CONST_ARR_PROTO * 8, Rt.arrProto);
 		Mem.setPtr(helpersTable, H_CONST_GLOBALS * 8, Ir.globals);
+		Mem.setPtr(helpersTable, H_CONST_NEWTARGET_PTR * 8, Vm.curNewTargetPtr);
 	}
 
 	public static function init() {
@@ -214,7 +220,10 @@ class JitA64 {
 
 	public static function computeIcChecksum(p:Proto):Int {
 		var s = 0;
-		for (i in 0...p.propIcLen) s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_COUNT);
+		for (i in 0...p.propIcLen) {
+			s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_COUNT);
+			s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_EPOCH);
+		}
 		for (i in 0...p.elemIcLen) s = s * 31 + Mem.getI32(p.elemIcs, i * Val.EIC_SIZE + Val.EIC_KINDS);
 		for (i in 0...p.callIcLen) s = s * 31 + Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
 		return s;
@@ -312,8 +321,10 @@ class JitA64 {
 		}
 		return Vm.callValue(callee, recv, args, argc);
 	}
-	@:hxmc.callback static function hCallNew(callee:I64, args:Ptr, argc:Int, cic:Ptr):I64 {
+	@:hxmc.callback static function hCallNew(baseRegs:Ptr, argc:Int, cic:Ptr):I64 {
 		prof(21);
+		var callee = Mem.getI64(baseRegs, 0);
+		var nt = Mem.getI64(baseRegs, 8);
 		if (!cic.isNull() && Val.isFn(callee)) {
 			var cf = Val.asPtr(callee);
 			var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
@@ -321,7 +332,7 @@ class JitA64 {
 			if (prev == -1) { Mem.setPtr(cic, Val.CIC_FN, cf); Mem.setI32(cic, Val.CIC_PID, cpid); }
 			else if (prev != -2 && prev != cpid) Mem.setI32(cic, Val.CIC_PID, -2);
 		}
-		return Vm.callNew(callee, args, argc);
+		return Vm.callNewWithTarget(callee, baseRegs.add(16), argc, Val.isFn(nt) ? nt : callee);
 	}
 	@:hxmc.callback static function hClosure(childPid:Int, parentPid:Int, regs:Ptr, fn:Ptr):I64 {
 		prof(22);
@@ -375,7 +386,6 @@ class JitA64 {
 		var pv = Val.ofObj(protoObj);
 		if (Val.isFn(ctorVal)) {
 			Mem.setI64(Val.asPtr(ctorVal), Val.FN_CTOR_PROTO, pv);
-			Heap.bumpEpoch();
 		}
 		return pv;
 	}
@@ -413,7 +423,11 @@ class JitA64 {
 		return r;
 	}
 	@:hxmc.callback static function hSetProto(o:I64, pr:I64):Void {
-		if (Val.isObj(o)) { Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr); Heap.bumpEpoch(); }
+		if (Val.isObj(o)) {
+			if (Val.isObj(pr)) Heap.markProto(pr);
+			Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr);
+			Heap.bumpEpoch();
+		}
 	}
 	@:hxmc.callback static function hCharAt(sVal:I64, idxVal:I64):I64 {
 		var s = Rt.toStrPtr(sVal);
@@ -449,8 +463,14 @@ class JitA64 {
 	@:hxmc.callback static function hRestArgs():I64 return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
 	@:hxmc.callback static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
 	@:hxmc.callback static function hCheckCtor():I64 {
-		if (Vm.curNewTarget == Val.UNDEF()) return Rt.throwError("TypeError", "Class constructor cannot be invoked without 'new'");
+		if (Vm.getNewTarget() == Val.UNDEF()) return Rt.throwError("TypeError", "Class constructor cannot be invoked without 'new'");
 		return Val.UNDEF();
+	}
+	@:hxmc.callback static function hThrowCtorRet():I64 {
+		return Rt.throwError("TypeError", "Derived constructors may only return object or undefined");
+	}
+	@:hxmc.callback static function hGetSuperVal(pr:I64, kv:I64):I64 {
+		return (pr == Val.NULL() || pr == Val.UNDEF()) ? Val.UNDEF() : Rt.getElemIC(pr, kv, Ptr.nil());
 	}
 
 	// ---- Public Compilation Entry Points ----
@@ -507,9 +527,7 @@ class JitA64 {
 			var op = Mem.getI32(ins, i * 8) & 0xFF;
 			if (op == IrOp.PUSH_CATCH || op == IrOp.POP_CATCH || op == IrOp.GOSUB || op == IrOp.FIN_RET
 				|| op == IrOp.REST_ARGS || op == IrOp.GET_ARGUMENTS || op == IrOp.REGEXP
-				|| op == IrOp.INIT_CTOR || op == IrOp.CHECK_CTOR_RET || op == IrOp.NEW_TARGET
-				|| op == IrOp.HOME_OBJECT || op == IrOp.SET_HOME_OBJ || op == IrOp.GET_SUPER
-				|| op == IrOp.GET_SUPER_VAL || op == IrOp.DEF_CLASS)
+				|| op == IrOp.INIT_CTOR || op == IrOp.DEF_CLASS)
 				return false;
 		}
 		return true;
@@ -929,16 +947,17 @@ class JitA64 {
 	}
 
 	// Check if a callee Proto is eligible to be directly inlined (loop-free small helpers!)
-	function canInline(cp:Proto):Bool {
+	function canInline(cp:Proto, isNew:Bool = false):Bool {
 		if (inlineDepth >= 2) return false;
 		if (cp.insLen > 48 || cp.numRegs > 32) return false;
-		if (cp.closureVars.length > 0 || cp.switches.length > 0 || cp.needsNewTarget) return false;
+		if (cp.closureVars.length > 0 || cp.switches.length > 0 || cp.needsNewTarget || cp.isDerivedCtor) return false;
+		if (!isNew && (cp.hasCheckCtor || cp.isClassCtor)) return false;
 		if (!isEligible(cp)) return false;
 		for (id in inlineStack) if (id == cp.id) return false;
 		// Disallow inline callees that create closures/global decls OR contain loops (keep pinned regs for loops!)
 		for (i in 0...cp.insLen) {
 			var op = Mem.getI32(cp.ins, i * 8) & 0xFF;
-			if (op == IrOp.CLOSURE || op == IrOp.GLOBAL_DECL || op == IrOp.THIS_FUNC) return false;
+			if (op == IrOp.CLOSURE || op == IrOp.GLOBAL_DECL || op == IrOp.THIS_FUNC || op == IrOp.HOME_OBJECT) return false;
 			if (op >= IrOp.JMP && op <= IrOp.NGTE_K_JMP) {
 				var tgt = Mem.getI32(cp.ins, i * 8 + 4);
 				if (tgt <= i && tgt >= 0) return false;
@@ -1146,7 +1165,7 @@ class JitA64 {
 		var globScore = 0;
 		for (i in 0...p.insLen) {
 			var op = Mem.getI32(ins, i * 8) & 0xFF;
-			if (op == IrOp.GET_UPVAL || op == IrOp.SET_UPVAL || op == IrOp.INC_UPVAL || op == IrOp.CLOSURE || op == IrOp.GLOBAL_DECL || op == IrOp.THIS_FUNC)
+			if (op == IrOp.GET_UPVAL || op == IrOp.SET_UPVAL || op == IrOp.INC_UPVAL || op == IrOp.CLOSURE || op == IrOp.GLOBAL_DECL || op == IrOp.THIS_FUNC || op == IrOp.HOME_OBJECT)
 				usesFn = true;
 			if (op == IrOp.GET_GLOB || op == IrOp.GET_GLOB_UNDEF || op == IrOp.SET_GLOB)
 				globScore += loopDepth[i] == 0 ? 1 : (loopDepth[i] == 1 ? 16 : 128);
@@ -2274,16 +2293,28 @@ class JitA64 {
 				a.bLabel(epiLabel);
 
 			case IrOp.CHECK_CTOR_RET:
-				var r1 = regOf(ra, 0);
+				var r1 = regOf(rb, 0);
+				var isObjL = a.newLabel(), isUndefL = a.newLabel(), badL = a.newLabel(), done = a.newLabel();
 				a.asrI(true, 16, r1, 48);
 				a.addSubI(0, true, 16, 16, 6); // FN=-6->0, ARR=-5->1, OBJ=-4->2
 				a.cmpI(true, 16, 2);
-				var done = a.newLabel();
-				a.bcond(Asm.LS, done);
-				loadV(0, rb);
-				storeV(ra, 0);
+				a.bcond(Asm.LS, isObjL);
+				movI64(16, Val.UNDEF());
+				a.cmpR(true, r1, 16);
+				a.bcond(Asm.NE, badL);
+				movI64(0, Val.TRUE());
+				a.bLabel(done);
+				a.bind(isObjL);
+				movI64(0, Val.FALSE());
 				a.bind(done);
+				storeV(ra, 0);
 				setKnownInt(ra, false);
+				addCold(() -> {
+					a.bind(badL);
+					callHelper(H_THROW_CTOR_RET);
+					checkExc();
+					a.bLabel(done);
+				});
 
 			case IrOp.THIS_FUNC:
 				movI64(16, Val.TAG_FN());
@@ -2292,13 +2323,77 @@ class JitA64 {
 				setKnownInt(ra, false);
 
 			case IrOp.NEW_TARGET:
-				movI64(0, Val.UNDEF());
+				ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
+				ldr64(0, 16, 0);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
 
 			case IrOp.CHECK_CTOR:
-				callHelper(H_CHECK_CTOR);
+				var badL = a.newLabel(), okL = a.newLabel();
+				ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
+				ldr64(17, 16, 0);
+				movI64(16, Val.UNDEF());
+				a.cmpR(true, 17, 16);
+				a.bcond(Asm.EQ, badL);
+				a.bind(okL);
+				addCold(() -> {
+					a.bind(badL);
+					callHelper(H_CHECK_CTOR);
+					checkExc();
+					a.bLabel(okL);
+				});
+
+			case IrOp.HOME_OBJECT:
+				ldr64(0, R_FN, Val.FN_HOME);
+				storeV(ra, 0);
+				setKnownInt(ra, false);
+
+			case IrOp.SET_HOME_OBJ:
+				var rFn = regOf(rb, 1);
+				var skipL = a.newLabel();
+				checkTag(rFn, 6); // T_FN (-6)
+				a.bcond(Asm.NE, skipL);
+				a.logicI(0, true, 16, rFn, -1, 0xFFFF);
+				loadV(0, ra);
+				str64(0, 16, Val.FN_HOME);
+				a.bind(skipL);
+
+			case IrOp.GET_SUPER:
+				var rIn = regOf(rb, 1);
+				var notFn = a.newLabel(), notObj = a.newLabel(), notArr = a.newLabel(), checkZero = a.newLabel(), done = a.newLabel();
+				a.asrI(true, 16, rIn, 48);
+				a.cmnI(true, 16, 6); // T_FN (-6)
+				a.bcond(Asm.NE, notFn);
+				a.logicI(0, true, 17, rIn, -1, 0xFFFF);
+				ldr64(0, 17, Val.FN_PROTO);
+				a.bLabel(checkZero);
+				a.bind(notFn);
+				a.cmnI(true, 16, 4); // T_OBJ (-4)
+				a.bcond(Asm.NE, notObj);
+				a.logicI(0, true, 17, rIn, -1, 0xFFFF);
+				ldr64(0, 17, Val.OBJ_PROTO);
+				a.bLabel(checkZero);
+				a.bind(notObj);
+				a.cmnI(true, 16, 5); // T_ARR (-5)
+				a.bcond(Asm.NE, notArr);
+				a.logicI(0, true, 17, rIn, -1, 0xFFFF);
+				ldr64(0, 17, Val.ARR_PROTO);
+				a.bind(checkZero);
+				a.cbz(true, 0, notArr);
+				a.bLabel(done);
+				a.bind(notArr);
+				movI64(0, Val.NULL());
+				a.bind(done);
+				storeV(ra, 0);
+				setKnownInt(ra, false);
+
+			case IrOp.GET_SUPER_VAL:
+				loadV(0, rb);
+				loadV(1, c);
+				callHelper(H_GET_SUPER_VAL);
 				checkExc();
+				storeV(ra, 0);
+				setKnownInt(ra, false);
 
 			case IrOp.DEF_CLASS:
 				loadV(0, ra); loadV(1, rb);
@@ -3212,7 +3307,9 @@ class JitA64 {
 						if (icEpoch < 4096) a.cmpI(false, 1, icEpoch);
 						else { a.movI(false, 2, icEpoch, 0); a.cmpR(false, 1, 2); }
 						a.bcond(Asm.NE, slow);
-						movI64(0, Mem.getI64(ic, off + 8));
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(0, pval);
 					}
 					a.bLabel(done);
 					a.bind(nextWay);
@@ -3269,6 +3366,11 @@ class JitA64 {
 
 			addCold(() -> {
 				a.bind(slow);
+				if (cnt < Val.PIC_MAX_WAYS) {
+					var realSlow = a.newLabel();
+					emitDynGetProp(rb, ic, realSlow, done);
+					a.bind(realSlow);
+				}
 				loadV(0, rb);
 				movPtr(1, ic);
 				callHelper(H_GET_PROP);
@@ -3279,48 +3381,9 @@ class JitA64 {
 		}
 
 		// Cold site (cnt == 0, e.g. OSR or early-compiled branch): emit dynamic polymorphic IC loop!
-		// Reads ic->count & ic->ways[0..cnt-1] at runtime, handling up to 6 shapes (own + proto + negative)!
 		if (cnt == 0) {
-			var rObj = regOf(rb, 0);
-			var slow = a.newLabel(), done = a.newLabel(), loop = a.newLabel(), hit = a.newLabel(), protoHit = a.newLabel(), ovfHit = a.newLabel();
-			checkTag(rObj, 4); // T_OBJ (-4)
-			a.bcond(Asm.NE, slow);
-			a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
-			a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-			movPtr(1, ic);
-			a.ldst(true, 4, false, false, 3, 1, Val.PIC_COUNT); // w3 = cnt
-			a.cbz(false, 3, slow);
-			a.cmpI(false, 3, Val.PIC_MAX_WAYS);
-			a.bcond(Asm.HI, slow);
-			a.addSubI(0, true, 4, 1, Val.PIC_WAYS); // x4 = &ways[0]
-			a.bind(loop);
-			a.ldst(true, 4, false, false, 2, 4, 0); // way.shapeId
-			a.cmpR(false, 17, 2);
-			a.bcond(Asm.EQ, hit);
-			a.addSubI(0, true, 4, 4, Val.PIC_WAY_SIZE);
-			a.addSubI(3, false, 3, 3, 1); // subs w3, w3, #1
-			a.bcond(Asm.NE, loop);
-			a.bLabel(slow);
-			a.bind(hit);
-			a.ldst(true, 4, false, false, 2, 4, 4); // way.slot
-			a.tbz(2, 31, protoHit, true); // < 0 -> proto/negative hit!
-			a.cmpI(false, 2, Val.OBJ_INLINE_N);
-			a.bcond(Asm.HS, ovfHit);
-			a.addSubI(0, true, 16, 16, Val.OBJ_INLINE);
-			a.ldstR(true, 8, false, true, 0, 16, 2, true, 6);
-			a.bLabel(done);
-			a.bind(ovfHit);
-			ldr64(16, 16, Val.OBJ_OVERFLOW);
-			a.addSubI(2, false, 2, 2, Val.OBJ_INLINE_N);
-			a.ldstR(true, 8, false, true, 0, 16, 2, true, 6);
-			a.bLabel(done);
-			a.bind(protoHit);
-			ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
-			a.ldst(true, 4, false, false, 3, 16, 0);
-			a.ldst(true, 4, false, false, 5, 1, Val.PIC_EPOCH);
-			a.cmpR(false, 3, 5);
-			a.bcond(Asm.NE, slow);
-			ldr64(0, 4, 8);
+			var slow = a.newLabel(), done = a.newLabel();
+			emitDynGetProp(rb, ic, slow, done);
 			a.bind(done);
 			storeV(ra, 0);
 			addCold(() -> {
@@ -3339,6 +3402,99 @@ class JitA64 {
 		callHelper(H_GET_PROP);
 		checkExc();
 		storeV(ra, 0);
+	}
+
+	// Dynamic runtime PropIC loop for GET_PROP (handles cold sites & newly-added/epoch-refreshed ways!)
+	function emitDynGetProp(rb:Int, ic:Ptr, slow:Int, done:Int) {
+		var rObj = regOf(rb, 0);
+		var loop = a.newLabel(), hit = a.newLabel(), protoHit = a.newLabel(), ovfHit = a.newLabel();
+		checkTag(rObj, 4); // T_OBJ (-4)
+		a.bcond(Asm.NE, slow);
+		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
+		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+		a.cbz(false, 17, slow);
+		movPtr(1, ic);
+		a.ldst(true, 4, false, false, 3, 1, Val.PIC_COUNT); // w3 = cnt
+		a.cbz(false, 3, slow);
+		a.cmpI(false, 3, Val.PIC_MAX_WAYS);
+		a.bcond(Asm.HI, slow);
+		a.addSubI(0, true, 4, 1, Val.PIC_WAYS); // x4 = &ways[0]
+		a.bind(loop);
+		a.ldst(true, 4, false, false, 2, 4, 0); // way.shapeId
+		a.cmpR(false, 17, 2);
+		a.bcond(Asm.EQ, hit);
+		a.addSubI(0, true, 4, 4, Val.PIC_WAY_SIZE);
+		a.addSubI(3, false, 3, 3, 1); // subs w3, w3, #1
+		a.bcond(Asm.NE, loop);
+		a.bLabel(slow);
+		a.bind(hit);
+		a.ldst(true, 4, false, false, 2, 4, 4); // way.slot
+		a.tbz(2, 31, protoHit, true); // < 0 -> proto/negative hit!
+		a.cmpI(false, 2, Val.OBJ_INLINE_N);
+		a.bcond(Asm.HS, ovfHit);
+		a.addSubI(0, true, 16, 16, Val.OBJ_INLINE);
+		a.ldstR(true, 8, false, true, 0, 16, 2, true, 6);
+		a.bLabel(done);
+		a.bind(ovfHit);
+		ldr64(16, 16, Val.OBJ_OVERFLOW);
+		a.addSubI(2, false, 2, 2, Val.OBJ_INLINE_N);
+		a.ldstR(true, 8, false, true, 0, 16, 2, true, 6);
+		a.bLabel(done);
+		a.bind(protoHit);
+		ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
+		a.ldst(true, 4, false, false, 3, 16, 0);
+		a.ldst(true, 4, false, false, 5, 1, Val.PIC_EPOCH);
+		a.cmpR(false, 3, 5);
+		a.bcond(Asm.NE, slow);
+		ldr64(0, 4, 8);
+		a.bLabel(done);
+	}
+
+	// Dynamic runtime PropIC loop for SET_PROP (handles cold sites & newly-added ways, own + inline shape transitions!)
+	function emitDynSetProp(ra:Int, rb:Int, ic:Ptr, slow:Int, done:Int) {
+		var rObj = regOf(ra, 0);
+		var rVal = regOf(rb, 1);
+		var loop = a.newLabel(), hit = a.newLabel(), ovfWrite = a.newLabel(), noTrans = a.newLabel();
+		checkTag(rObj, 4); // T_OBJ (-4)
+		a.bcond(Asm.NE, slow);
+		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
+		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+		a.cbz(false, 17, slow);
+		movPtr(2, ic);
+		a.ldst(true, 4, false, false, 3, 2, Val.PIC_COUNT);
+		a.cbz(false, 3, slow);
+		a.cmpI(false, 3, Val.PIC_MAX_WAYS);
+		a.bcond(Asm.HI, slow);
+		a.addSubI(0, true, 4, 2, Val.PIC_WAYS); // x4 = &ways[0]
+		a.bind(loop);
+		a.ldst(true, 4, false, false, 5, 4, 0); // way.shapeId
+		a.cmpR(false, 17, 5);
+		a.bcond(Asm.EQ, hit);
+		a.addSubI(0, true, 4, 4, Val.PIC_WAY_SIZE);
+		a.addSubI(3, false, 3, 3, 1);
+		a.bcond(Asm.NE, loop);
+		a.bLabel(slow);
+		a.bind(hit);
+		a.ldst(true, 4, false, false, 5, 4, 4); // w5 = slot
+		a.tbz(5, 31, slow, true); // slot < 0 -> slow
+		ldr64(6, 4, 8); // x6 = dstSh (0 if overwrite)
+		a.cmpI(false, 5, Val.OBJ_INLINE_N);
+		a.bcond(Asm.HS, ovfWrite);
+		// Inline slot write (+ optional shape transition!)
+		a.addSubI(0, true, 7, 16, Val.OBJ_INLINE);
+		a.ldstR(false, 8, false, true, rVal, 7, 5, true, 6);
+		a.cbz(true, 6, done);
+		str64(6, 16, Val.OBJ_SHAPE);
+		a.ldst(true, 4, false, false, 7, 6, Val.SH_ID);
+		a.ldst(false, 4, false, false, 7, 16, Val.OBJ_SHAPE_ID);
+		a.bLabel(done);
+		a.bind(ovfWrite);
+		// Overflow overwrite only (transition needs overflow growth -> slow)
+		a.cbz(true, 6, slow, true);
+		ldr64(7, 16, Val.OBJ_OVERFLOW);
+		a.addSubI(2, false, 5, 5, Val.OBJ_INLINE_N);
+		a.ldstR(false, 8, false, true, rVal, 7, 5, true, 6);
+		a.bLabel(done);
 	}
 
 	// ---- Inline 4-way Polymorphic SET_PROP / DEF_PROP IC (+ Arr.length truncate!) ----
@@ -3376,9 +3532,6 @@ class JitA64 {
 			var slow = a.newLabel(), done = a.newLabel();
 			checkTag(rObj, 4); // T_OBJ (-4)
 			a.bcond(Asm.NE, slow);
-			// If storing a function, go slow so protoEpoch updates cleanly
-			checkTagIn(rVal, 17, 6); // T_FN (-6)
-			a.bcond(Asm.EQ, slow);
 			a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
 			a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
 
@@ -3413,6 +3566,27 @@ class JitA64 {
 			a.bLabel(slow);
 			a.bind(done);
 
+			addCold(() -> {
+				a.bind(slow);
+				if (cnt < Val.PIC_MAX_WAYS) {
+					var realSlow = a.newLabel();
+					emitDynSetProp(ra, rb, ic, realSlow, done);
+					a.bind(realSlow);
+				}
+				loadV(0, ra);
+				movPtr(1, ic);
+				loadV(2, rb);
+				callHelper(H_SET_PROP);
+				checkExc();
+				a.bLabel(done);
+			});
+			return;
+		}
+
+		if (cnt == 0) {
+			var slow = a.newLabel(), done = a.newLabel();
+			emitDynSetProp(ra, rb, ic, slow, done);
+			a.bind(done);
 			addCold(() -> {
 				a.bind(slow);
 				loadV(0, ra);
@@ -3847,8 +4021,12 @@ class JitA64 {
 
 		var ctorExplicitRet = false;
 		if (isNew) {
-			// Guard ctorProto initialized & inline-alloc `inst` into callee's `thisReg`!
-			ldr64(2, 1, Val.FN_CTOR_PROTO);
+			// Guard newTarget (regs[rb + 1]) is T_FN, load ctorProto from ntFn, and inline-alloc `inst`!
+			loadV(2, rb + 1);
+			checkTag(2, 6); // T_FN (-6)
+			a.bcond(Asm.NE, slow);
+			a.logicI(0, true, 16, 2, -1, 0xFFFF); // x16 = ntFn*
+			ldr64(2, 16, Val.FN_CTOR_PROTO);
 			movI64(16, Val.NULL());
 			a.cmpR(true, 2, 16); a.bcond(Asm.EQ, slow);
 			a.cbz(true, 2, slow);
@@ -3915,7 +4093,9 @@ class JitA64 {
 			if (isIrTgt[ipc]) clearBbState();
 			var w0 = Mem.getI32(cins, ipc * 8);
 			var cc = Mem.getI32(cins, ipc * 8 + 4);
-			emitOp(ipc, w0 & 0xFF, (w0 >>> 8) & 0xFFF, (w0 >>> 20) & 0xFFF, cc);
+			var cop = w0 & 0xFF;
+			if (isNew && cop == IrOp.CHECK_CTOR) continue; // statically invoked with `new`!
+			emitOp(ipc, cop, (w0 >>> 8) & 0xFFF, (w0 >>> 20) & 0xFFF, cc);
 		}
 		a.bind(pcLabels[cp.insLen]);
 		movI64(0, Val.UNDEF());
@@ -3960,10 +4140,9 @@ class JitA64 {
 			a.bind(slow);
 			if (isNew) {
 				if (inlineFpOff == 0) flushPins();
-				loadV(0, rb);
-				addrV(1, argBase);
-				a.movI(false, 2, nargs, 0);
-				movPtr(3, cic);
+				addrV(0, rb);
+				a.movI(false, 1, nargs, 0);
+				movPtr(2, cic);
 				callHelper(H_CALL_NEW);
 				checkExc();
 			} else if (nargs <= 6) {
@@ -3987,6 +4166,8 @@ class JitA64 {
 		a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
 		a.tbz(16, 31, slow, true); // negative protoId -> builtin -> slow
 		ldr64(4, 1, Val.FN_META);  // x4 = FnMeta*
+		a.ldst(true, 4, false, false, 16, 4, Val.FM_FLAGS);
+		a.cbz(false, 16, slow, true); // class ctor / needsNewTarget -> slow (enforces curNewTarget=UNDEF!)
 		ldr64(17, 4, Val.FM_ENTRY); // x17 = jitEntry
 		a.cbz(true, 17, slow);      // not yet JIT-compiled -> slow
 		// Allocate [old_sp (16B), calleeRegs (frameBytes)] dynamically on native stack
@@ -4070,6 +4251,7 @@ class JitA64 {
 						else if (pname == Rt.sImul && nargs == 2) Rt.B_MATH_IMUL
 						else if (pstr == "floor" && nargs == 1) Rt.B_MATH_FLOOR
 						else if (pstr == "ceil" && nargs == 1) Rt.B_MATH_CEIL
+						else if (pstr == "round" && nargs == 1) Rt.B_MATH_ROUND
 						else if (pstr == "trunc" && nargs == 1) Rt.B_MATH_TRUNC
 						else if (pstr == "sqrt" && nargs == 1) Rt.B_MATH_SQRT
 						else if (pstr == "abs" && nargs == 1) Rt.B_MATH_ABS
@@ -4087,11 +4269,11 @@ class JitA64 {
 		// 2) Direct Inlining or Native JS-to-JS call when CallIC is monomorphic JS function!
 		if (targetPid >= 0) {
 			var cp = Ir.protos[targetPid];
-			if (inlineBytes > 0 && canInline(cp)) {
+			if (inlineBytes > 0 && canInline(cp, false)) {
 				emitInlineCall(cp, ra, rb, fnReg, argBase, nargs, isMethod, false, cic);
 				return;
 			}
-			if (isEligible(cp) && !cp.needsNewTarget) {
+			if (isEligible(cp) && !cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor) {
 				// Trigger eager compile of callee if not yet compiled (recursive safe: check state!)
 				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
 				if (calleeEntry.isNull() && cp.id != p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) {
@@ -4212,11 +4394,11 @@ class JitA64 {
 
 		if (targetPid >= 0) {
 			var cp = Ir.protos[targetPid];
-			if (inlineBytes > 0 && canInline(cp)) {
+			if (inlineBytes > 0 && canInline(cp, true)) {
 				emitInlineCall(cp, ra, rb, rb, argBase, nargs, false, true, cic);
 				return;
 			}
-			if (isEligible(cp) && !cp.needsNewTarget) {
+			if (isEligible(cp)) {
 				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
 				if (calleeEntry.isNull() && cp.id != p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) {
 					calleeEntry = compileFn(cp);
@@ -4231,11 +4413,11 @@ class JitA64 {
 				else { a.movI(false, 17, targetPid, 0); a.cmpR(false, 16, 17); }
 				a.bcond(Asm.NE, slow);
 
-				// Check ctorProto already initialized (!= NULL && != 0)
-				ldr64(2, 1, Val.FN_CTOR_PROTO);
-				movI64(16, Val.NULL());
-				a.cmpR(true, 2, 16); a.bcond(Asm.EQ, slow);
-				a.cbz(true, 2, slow);
+				// Load & guard newTarget (regs[rb + 1]) is T_FN -> x5 = nt Val, x6 = ntFn*
+				loadV(5, rb + 1);
+				checkTag(5, 6); // T_FN (-6)
+				a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 6, 5, -1, 0xFFFF); // x6 = ntFn*
 
 				if (calleeEntry.isNull()) {
 					ldr64(16, 1, Val.FN_META);
@@ -4243,14 +4425,29 @@ class JitA64 {
 					a.cbz(true, 17, slow);
 				}
 
-				// Save Fn* (x1) on stack while inline-allocating `inst` into x0 (x2 = ctorProto)
-				a.pair(false, 1, 2, Asm.SP, -16, 1);
-				emitInlineNewObj(-1, Val.NULL(), false); // x0 = Val.ofObj(inst)
-				a.pair(true, 1, 2, Asm.SP, 16, 2); // x1 = Fn*
+				if (!cp.isDerivedCtor) {
+					// Check ntFn.ctorProto already initialized (!= NULL && != 0)
+					ldr64(2, 6, Val.FN_CTOR_PROTO);
+					movI64(16, Val.NULL());
+					a.cmpR(true, 2, 16); a.bcond(Asm.EQ, slow);
+					a.cbz(true, 2, slow);
 
-				// Allocate callee register frame + 16B saved inst on native stack
+					// Save (Fn*, ntVal) on stack while inline-allocating `inst` into x0 (x2 = ctorProto)
+					a.pair(false, 1, 5, Asm.SP, -16, 1);
+					emitInlineNewObj(-1, Val.NULL(), false); // x0 = Val.ofObj(inst)
+					a.pair(true, 1, 5, Asm.SP, 16, 2); // x1 = Fn*, x5 = ntVal
+				} else {
+					movI64(0, Val.UNDEF()); // derived ctor starts with this = UNDEF (super() allocates!)
+				}
+
+				// Save prevNt = *curNewTargetPtr into x6 and set *curNewTargetPtr = ntVal (x5)
+				ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
+				ldr64(6, 16, 0);
+				str64(5, 16, 0);
+
+				// Allocate callee register frame + 16B saved (inst, prevNt) on native stack
 				var fbytes = (cp.numRegs * 8 + 15) & ~15;
-				a.pair(false, 0, 1, Asm.SP, -16, 1); // save inst (x0)
+				a.pair(false, 0, 6, Asm.SP, -16, 1); // save (inst=x0, prevNt=x6)
 				subSp(fbytes);
 				a.movSp(3, Asm.SP);
 
@@ -4277,7 +4474,10 @@ class JitA64 {
 				}
 				a.blr(17);
 				addSp(fbytes);
-				a.pair(true, 2, 3, Asm.SP, 16, 2); // x2 = inst
+				a.pair(true, 2, 6, Asm.SP, 16, 2); // x2 = inst, x6 = prevNt
+				// ALWAYS restore prevNt BEFORE checkExc()!
+				ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
+				str64(6, 16, 0);
 				checkExc();
 				clearShadow();
 				emitInvalidateHotArr();
@@ -4295,10 +4495,9 @@ class JitA64 {
 				addCold(() -> {
 					a.bind(slow);
 					if (inlineFpOff == 0) flushPins();
-					loadV(0, rb);
-					addrV(1, argBase);
-					a.movI(false, 2, nargs, 0);
-					movPtr(3, cic);
+					addrV(0, rb);
+					a.movI(false, 1, nargs, 0);
+					movPtr(2, cic);
 					callHelper(H_CALL_NEW);
 					checkExc();
 					a.bLabel(done);
@@ -4308,10 +4507,9 @@ class JitA64 {
 		}
 
 		if (inlineFpOff == 0) flushPins();
-		loadV(0, rb);
-		addrV(1, argBase);
-		a.movI(false, 2, nargs, 0);
-		movPtr(3, cic);
+		addrV(0, rb);
+		a.movI(false, 1, nargs, 0);
+		movPtr(2, cic);
 		callHelper(H_CALL_NEW);
 		checkExc();
 		storeV(ra, 0);
@@ -4666,11 +4864,29 @@ class JitA64 {
 
 		switch bid {
 			case Rt.B_MATH_IMUL if (nargs == 2):
-				var slow = a.newLabel(), done = a.newLabel();
+				var slow = a.newLabel(), done = a.newLabel(), aOk = a.newLabel(), bOk = a.newLabel();
 				guardBuiltin(slow);
 				loadV(0, argBase); loadV(1, argBase + 1);
-				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, slow);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
+				// Arg 0: T_INT fast path, or finite double |d| < 2^52 -> exact int64 trunc -> low 32 bits!
+				a.cmpR(true, 0, R_TINT); a.bcond(Asm.HS, aOk);
+				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.HS, slow);
+				a.lsrI(true, 16, 0, 52);
+				a.movI(false, 17, 0x7FF, 0);
+				a.logicR(0, false, 16, 16, 17);
+				a.cmpI(false, 16, 1075); a.bcond(Asm.HS, slow);
+				a.fmovFromGpr(Asm.D0, 0);
+				a.fcvtzs(true, 0, Asm.D0);
+				a.bind(aOk);
+				// Arg 1: T_INT fast path, or finite double |d| < 2^52 (e.g. 0x9e3779b1!)
+				a.cmpR(true, 1, R_TINT); a.bcond(Asm.HS, bOk);
+				a.cmpR(true, 1, R_TMIN); a.bcond(Asm.HS, slow);
+				a.lsrI(true, 16, 1, 52);
+				a.movI(false, 17, 0x7FF, 0);
+				a.logicR(0, false, 16, 16, 17);
+				a.cmpI(false, 16, 1075); a.bcond(Asm.HS, slow);
+				a.fmovFromGpr(Asm.D0, 1);
+				a.fcvtzs(true, 1, Asm.D0);
+				a.bind(bOk);
 				a.mul(false, 0, 0, 1);
 				a.logicR(1, true, 0, 0, R_TINT);
 				a.bind(done);
@@ -4712,6 +4928,38 @@ class JitA64 {
 				a.fmovFromGpr(Asm.D0, 0);
 				a.fop1(1, Asm.D0, Asm.D0); // fabs
 				a.fmovToGpr(0, Asm.D0);
+				a.bind(done);
+				storeV(ra, 0);
+				setKnownInt(ra, false);
+				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
+				return true;
+
+			case Rt.B_MATH_ROUND if (nargs == 1):
+				// Exact ECMA-262 Math.round: t = floor(x); if (x - t >= 0.5) t += 1.0; handle -0.0 via slow!
+				var slow = a.newLabel(), done = a.newLabel(), noInc = a.newLabel(), okI = a.newLabel();
+				guardBuiltin(slow);
+				loadV(0, argBase);
+				a.cmpR(true, 0, R_TINT); a.bcond(Asm.HS, done);
+				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.HS, slow);
+				a.fmovFromGpr(Asm.D0, 0); // d0 = x
+				a.fop1(4, Asm.D0 + 1, Asm.D0); // d1 = t = floor(x)
+				a.fop2(3, Asm.D0 + 2, Asm.D0, Asm.D0 + 1); // d2 = x - t
+				movI64(2, Val.ofDbl(0.5));
+				a.fmovFromGpr(Asm.D0 + 3, 2); // d3 = 0.5
+				a.fcmp(Asm.D0 + 2, Asm.D0 + 3);
+				a.bcond(Asm.LT, noInc);
+				movI64(2, Val.ofDbl(1.0));
+				a.fmovFromGpr(Asm.D0 + 3, 2);
+				a.fop2(2, Asm.D0 + 1, Asm.D0 + 1, Asm.D0 + 3); // d1 = t + 1.0
+				a.bind(noInc);
+				a.fcvtzs(false, 2, Asm.D0 + 1); // w2 = int32(d1)
+				a.scvtf(false, Asm.D0 + 2, 2);
+				a.fcmp(Asm.D0 + 1, Asm.D0 + 2);
+				a.bcond(Asm.NE, slow); // out of int32 range or NaN
+				a.cbz(false, 2, okI, true); // non-zero -> ok
+				a.tbz(0, 63, slow, true); // result == 0 and original x < 0 -> -0.0 -> slow!
+				a.bind(okI);
+				a.logicR(1, true, 0, 2, R_TINT);
 				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
