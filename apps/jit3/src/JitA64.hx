@@ -588,7 +588,8 @@ class JitA64 {
 		p.deoptCount++;
 		p.markDeoptPc(startPc);
 		if (SsaBuilder.trace) {
-			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} cnt=${p.deoptCount}\n');
+			var dop = startPc >= 0 && startPc < p.insLen ? (Mem.getI32(p.ins, startPc * 8) & 0xFF) : -1;
+			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} op=${dop} cnt=${p.deoptCount}\n');
 		}
 		var res = Vm.interpLoop(p, fn, regs, Ptr.nil(), 0, startPc);
 		if (p.deoptCount <= 2) {
@@ -4644,7 +4645,7 @@ class JitA64 {
 		var kIdx = isKnownInt(rk);
 
 		// Ultra-fast loop-carried hot array path (x14=Arr*, x8=data*, w9=len -> ZERO header loads!)
-		if (inlineFpOff == 0 && hotArrVreg >= 0 && rb == hotArrVreg && (kinds & 0x1000) == 0) {
+		if (inlineFpOff == 0 && hotArrVreg >= 0 && rb == hotArrVreg && (kinds & Val.EIC_BIT_OBJ) == 0) {
 			var rIdx = regOf(rk, 1);
 			var retry = a.newLabel(), refresh = a.newLabel(), fallback = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
 			a.bind(retry);
@@ -4706,7 +4707,7 @@ class JitA64 {
 		}
 
 		// Second loop-carried READ-ONLY array path (callee-saved roDataReg=data*, roLenReg=len -> 1 single load!)
-		if (inlineFpOff == 0 && roArrVreg >= 0 && rb == roArrVreg && (kinds & 0x1000) == 0) {
+		if (inlineFpOff == 0 && roArrVreg >= 0 && rb == roArrVreg && (kinds & Val.EIC_BIT_OBJ) == 0) {
 			var rIdx = regOf(rk, 1);
 			var retry = a.newLabel(), refresh = a.newLabel(), fallback = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
 			a.bind(retry);
@@ -4765,7 +4766,7 @@ class JitA64 {
 		var slow = a.newLabel(), done = a.newLabel();
 
 		// String indexing fast path when seenKinds has string bit (13)
-		if (kinds == (1 << 13)) {
+		if (kinds == Val.EIC_BIT_STR) {
 			checkTag(rArr, 3); // T_STR (-3)
 			a.bcond(Asm.NE, slow);
 			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
@@ -4794,7 +4795,7 @@ class JitA64 {
 		}
 
 		// Array fast path (handles ELEM_INT, ELEM_DBL, ELEM_VAL, ELEM_HOLEY, ELEM_U8, ELEM_I32, ELEM_F64!)
-		if ((kinds & 0x1000) == 0) {
+		if ((kinds & Val.EIC_BIT_OBJ) == 0) {
 			var idxDbl = -1, idxOk = -1;
 			checkTag(rArr, 5); // T_ARR (-5)
 			a.bcond(Asm.NE, slow);
@@ -4844,6 +4845,10 @@ class JitA64 {
 			} else if (kinds == (1 << Val.ELEM_DBL)) {
 				a.cmpI(false, 17, Val.ELEM_DBL); a.bcond(Asm.NE, slow);
 				a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
+			} else if (kinds == (1 << Val.ELEM_HOLEY_DBL)) {
+				a.cmpI(false, 17, Val.ELEM_HOLEY_DBL); a.bcond(Asm.NE, slow);
+				a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
+				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.HS, slow);
 			} else if (kinds == (1 << Val.ELEM_F64) || kinds == (1 << Val.ELEM_I32) || kinds == (1 << Val.ELEM_U8)) {
 				var preferKind = kinds == (1 << Val.ELEM_F64) ? Val.ELEM_F64 : (kinds == (1 << Val.ELEM_I32) ? Val.ELEM_I32 : Val.ELEM_U8);
 				a.cmpI(false, 17, preferKind); a.bcond(Asm.NE, slow);
@@ -4864,12 +4869,14 @@ class JitA64 {
 					else if ((kinds & (1 << Val.ELEM_DBL)) != 0 && (kinds & ~(1 << Val.ELEM_DBL)) == 0) Val.ELEM_DBL
 					else if ((kinds & (1 << Val.ELEM_VAL)) != 0 && (kinds & ~(1 << Val.ELEM_VAL)) == 0) Val.ELEM_VAL
 					else if ((kinds & (1 << Val.ELEM_HOLEY)) != 0 && (kinds & ~(1 << Val.ELEM_HOLEY)) == 0) Val.ELEM_HOLEY
+					else if ((kinds & (1 << Val.ELEM_HOLEY_DBL)) != 0 && (kinds & ~(1 << Val.ELEM_HOLEY_DBL)) == 0) Val.ELEM_HOLEY_DBL
 					else -1;
 				var order = switch preferKind {
-					case Val.ELEM_DBL:   [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL, Val.ELEM_HOLEY];
-					case Val.ELEM_VAL:   [Val.ELEM_VAL, Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY];
-					case Val.ELEM_HOLEY: [Val.ELEM_HOLEY, Val.ELEM_VAL, Val.ELEM_DBL, Val.ELEM_INT];
-					case _:              [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_F64, Val.ELEM_VAL, Val.ELEM_HOLEY];
+					case Val.ELEM_DBL:   [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL];
+					case Val.ELEM_VAL:   [Val.ELEM_VAL, Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL];
+					case Val.ELEM_HOLEY: [Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_VAL, Val.ELEM_DBL, Val.ELEM_INT];
+					case Val.ELEM_HOLEY_DBL: [Val.ELEM_HOLEY_DBL, Val.ELEM_HOLEY, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_INT];
+					case _:              [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL, Val.ELEM_HOLEY];
 				};
 				for (ki in 0...order.length) {
 					var k = order[ki];
@@ -4918,7 +4925,7 @@ class JitA64 {
 		}
 
 		// Keyed-object ElemIC fast path (`obj[strKey]` when bit 12 seen!)
-		if ((kinds & 0x1000) != 0) {
+		if ((kinds & Val.EIC_BIT_OBJ) != 0) {
 			var slow2 = a.newLabel(), done2 = a.newLabel();
 			emitDynKeyedGetElem(rb, rk, eic, slow2, done2);
 			a.bind(done2);
@@ -5110,7 +5117,7 @@ class JitA64 {
 	function emitSetElemIC(ra:Int, rb:Int, rv:Int, eicIdx:Int) {
 		var eic = p.elemIcs.add(eicIdx * Val.EIC_SIZE);
 		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
-		if (inlineFpOff == 0 && hotArrVreg >= 0 && ra == hotArrVreg && (kinds & 0x1000) == 0) {
+		if (inlineFpOff == 0 && hotArrVreg >= 0 && ra == hotArrVreg && (kinds & Val.EIC_BIT_OBJ) == 0) {
 			var kIdx = isKnownInt(rb), kVal = isKnownInt(rv);
 			var rIdx = regOf(rb, 1);
 			var rVal = regOf(rv, 2);
@@ -5173,7 +5180,7 @@ class JitA64 {
 			});
 			return;
 		}
-		if ((kinds & 0x1000) == 0) {
+		if ((kinds & Val.EIC_BIT_OBJ) == 0) {
 			var kIdx = isKnownInt(rb), kVal = isKnownInt(rv);
 			var rArr = regOf(ra, 0);
 			var rIdx = isKnownF64(rb) ? 1 : regOf(rb, 1);
@@ -5209,14 +5216,15 @@ class JitA64 {
 				else if (kinds == (1 << Val.ELEM_DBL)) Val.ELEM_DBL
 				else if (kinds == (1 << Val.ELEM_VAL)) Val.ELEM_VAL
 				else if (kinds == (1 << Val.ELEM_HOLEY)) Val.ELEM_HOLEY
+				else if (kinds == (1 << Val.ELEM_HOLEY_DBL)) Val.ELEM_HOLEY_DBL
 				else if (kinds == (1 << Val.ELEM_F64)) Val.ELEM_F64
 				else if (kinds == (1 << Val.ELEM_I32)) Val.ELEM_I32
 				else if (kinds == (1 << Val.ELEM_U8))  Val.ELEM_U8
 				else -1;
 
-			if (preferKind == Val.ELEM_F64 || preferKind == Val.ELEM_I32 || preferKind == Val.ELEM_U8) {
+			if (preferKind == Val.ELEM_F64 || preferKind == Val.ELEM_HOLEY_DBL || preferKind == Val.ELEM_I32 || preferKind == Val.ELEM_U8) {
 				a.cmpI(false, 17, preferKind); a.bcond(Asm.NE, slow);
-				if (preferKind == Val.ELEM_F64) {
+				if (preferKind == Val.ELEM_F64 || preferKind == Val.ELEM_HOLEY_DBL) {
 					if (kVal) {
 						a.scvtf(false, Asm.D0, rVal); a.fmovToGpr(3, Asm.D0);
 					} else {
@@ -5247,7 +5255,7 @@ class JitA64 {
 				var order = switch preferKind {
 					case Val.ELEM_DBL: [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL];
 					case Val.ELEM_VAL | Val.ELEM_HOLEY: [Val.ELEM_VAL, Val.ELEM_INT, Val.ELEM_DBL];
-					case _: [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_F64, Val.ELEM_VAL];
+					case _: [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL];
 				};
 				for (ki in 0...order.length) {
 					var k = order[ki];
@@ -5305,7 +5313,7 @@ class JitA64 {
 		}
 
 		// Keyed-object SET_ELEM IC fast path (`obj[strKey] = val` when bit 12 seen!)
-		if ((kinds & 0x1000) != 0) {
+		if ((kinds & Val.EIC_BIT_OBJ) != 0) {
 			var slow2 = a.newLabel(), done2 = a.newLabel();
 			emitDynKeyedSetElem(ra, rb, rv, eic, slow2, done2);
 			a.bind(done2);

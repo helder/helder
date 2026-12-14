@@ -123,6 +123,9 @@ class SsaOp {
 	public static inline var ALLOC_CTOR_OBJ  = 89; // a = newTarget(VAL), deoptId -> VAL (inline ctor Obj alloc, cold H_NEW_OBJ)
 	public static inline var CTOR_RET_SEL    = 90; // a = ctorRet(VAL), b = inst(VAL) -> VAL (isObj/Arr/Fn(a) ? a : b)
 	public static inline var GUARD_CTOR_PROTO = 92; // a = fn(VAL), imm64 = expectedCtorProto(Val), deoptId
+	public static inline var LOAD_ARR_HOLEY_DBL = 93; // a = data*(PTR), b = idx(I32), deoptId -> F64 (deopt on >= TAG_MIN)
+	public static inline var F64_TO_I32_TRUNC = 94; // a = F64, deoptId -> I32 (inline JS ToInt32 truncation, deopt if >= 2^52/NaN)
+	public static inline var F64_TO_I32_EXACT = 95; // a = F64, deoptId -> I32 (exact int32 conversion, deopt otherwise)
 
 	public static inline function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
@@ -135,7 +138,8 @@ class SsaOp {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
-			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_GLOB;
+			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL
+			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB;
 	}
 
 	public static inline function hasResult(op:Int):Bool {
@@ -663,7 +667,7 @@ class SsaBuilder {
 				var c = Mem.getI32(ins, pc * 8 + 4);
 				var eicIdx = c >>> 12;
 				var kinds = Mem.getI32(p.elemIcs, eicIdx * Val.EIC_SIZE + Val.EIC_KINDS);
-				if ((kinds & ((1 << Val.ELEM_INT) | (1 << Val.ELEM_DBL) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY) | (1 << Val.ELEM_F64) | (1 << Val.ELEM_I32))) != 0) {
+				if ((kinds & ((1 << Val.ELEM_INT) | (1 << Val.ELEM_DBL) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY) | (1 << Val.ELEM_HOLEY_DBL) | (1 << Val.ELEM_F64) | (1 << Val.ELEM_I32))) != 0) {
 					var av = op == IrOp.GET_ELEM ? ((w0 >>> 20) & 0xFFF) : ((w0 >>> 8) & 0xFFF);
 					if (av < nreg) isArrVreg[av] = true;
 				}
@@ -746,6 +750,12 @@ class SsaBuilder {
 					ci.imm = Val.asInt(ins0.imm64);
 					return ci.id;
 				}
+				if (ins0.rep == SsaRep.F64 || ins0.op == SsaOp.BOX_F64) {
+					var u = fn.addInst(b, SsaOp.F64_TO_I32_EXACT, SsaRep.I32);
+					u.a = ins0.rep == SsaRep.F64 ? valId : ins0.a;
+					u.deoptId = deoptAt(pc);
+					return u.id;
+				}
 				var u = fn.addInst(b, SsaOp.UNBOX_I32, SsaRep.I32);
 				u.a = valId;
 				u.deoptId = deoptAt(pc);
@@ -790,6 +800,12 @@ class SsaBuilder {
 					var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
 					ci.imm = Val.asInt(ins0.imm64);
 					return ci.id;
+				}
+				if (ins0.rep == SsaRep.F64 || ins0.op == SsaOp.BOX_F64) {
+					var u = fn.addInst(b, SsaOp.F64_TO_I32_TRUNC, SsaRep.I32);
+					u.a = ins0.rep == SsaRep.F64 ? valId : ins0.a;
+					u.deoptId = deoptAt(pc);
+					return u.id;
 				}
 				var u = fn.addInst(b, SsaOp.TO_I32_TRUNC, SsaRep.I32);
 				u.a = boxIfNeeded(valId);
@@ -1191,6 +1207,7 @@ class SsaBuilder {
 						else if (kinds == (1 << Val.ELEM_DBL)) mono = Val.ELEM_DBL;
 						else if (kinds == (1 << Val.ELEM_VAL)) mono = Val.ELEM_VAL;
 						else if (kinds == (1 << Val.ELEM_HOLEY)) mono = Val.ELEM_HOLEY;
+						else if (kinds == (1 << Val.ELEM_HOLEY_DBL)) mono = Val.ELEM_HOLEY_DBL;
 						else if (kinds == (1 << Val.ELEM_F64)) mono = Val.ELEM_F64;
 						else if (kinds == (1 << Val.ELEM_I32)) mono = Val.ELEM_I32;
 						if (mono >= 0 && !p.hasDeoptedPc(pc)) {
@@ -1210,6 +1227,10 @@ class SsaBuilder {
 							} else if (mono == Val.ELEM_DBL || mono == Val.ELEM_F64) {
 								var ld = fn.addInst(b, SsaOp.LOAD_ARR_F64, SsaRep.F64);
 								ld.a = dp.id; ld.b = idx;
+								cur[ra] = boxIfNeeded(ld.id);
+							} else if (mono == Val.ELEM_HOLEY_DBL) {
+								var ld = fn.addInst(b, SsaOp.LOAD_ARR_HOLEY_DBL, SsaRep.F64);
+								ld.a = dp.id; ld.b = idx; ld.deoptId = deoptAt(pc);
 								cur[ra] = boxIfNeeded(ld.id);
 							} else if (mono == Val.ELEM_VAL) {
 								var ld = fn.addInst(b, SsaOp.LOAD_ARR_VAL, SsaRep.VAL);
@@ -1237,6 +1258,7 @@ class SsaBuilder {
 						else if (kinds == (1 << Val.ELEM_DBL)) mono = Val.ELEM_DBL;
 						else if (kinds == (1 << Val.ELEM_VAL)) mono = Val.ELEM_VAL;
 						else if (kinds == (1 << Val.ELEM_HOLEY)) mono = Val.ELEM_HOLEY;
+						else if (kinds == (1 << Val.ELEM_HOLEY_DBL)) mono = Val.ELEM_HOLEY_DBL;
 						else if (kinds == (1 << Val.ELEM_F64)) mono = Val.ELEM_F64;
 						else if (kinds == (1 << Val.ELEM_I32)) mono = Val.ELEM_I32;
 						if (mono >= 0 && !p.hasDeoptedPc(pc)) {
@@ -1253,7 +1275,7 @@ class SsaBuilder {
 								var iv = ensureI32(readVal(rv), pc);
 								var st = fn.addInst(b, SsaOp.STORE_ARR_I32, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = iv;
-							} else if (mono == Val.ELEM_DBL || mono == Val.ELEM_F64) {
+							} else if (mono == Val.ELEM_DBL || mono == Val.ELEM_HOLEY_DBL || mono == Val.ELEM_F64) {
 								var fv = ensureF64(readVal(rv), pc);
 								var st = fn.addInst(b, SsaOp.STORE_ARR_F64, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = fv;
@@ -1592,6 +1614,10 @@ class SsaBuilder {
 						if (src.op == SsaOp.BOX_I32) {
 							subst[ins.id] = src.a;
 							ins.dead = true; anySubst = true; changed = true;
+						} else if (src.op == SsaOp.BOX_F64) {
+							ins.op = ins.op == SsaOp.TO_I32_TRUNC ? SsaOp.F64_TO_I32_TRUNC : SsaOp.F64_TO_I32_EXACT;
+							ins.a = src.a;
+							changed = true;
 						}
 					} else if (ins.op == SsaOp.UNBOX_F64) {
 						var src = fn.insts[ins.a];

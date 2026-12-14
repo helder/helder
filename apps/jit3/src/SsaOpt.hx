@@ -648,6 +648,15 @@ class SsaOpt {
 					}
 				}
 
+				// Algebraic identities for I32 pure ops (e.g. x | 0 -> x)
+				if (op == SsaOp.BOR_I32 && ins.a >= 0 && ins.b >= 0) {
+					if (fn.insts[ins.b].op == SsaOp.CONST_I32 && fn.insts[ins.b].imm == 0) {
+						subst[ins.id] = ins.a; ins.dead = true; continue;
+					} else if (fn.insts[ins.a].op == SsaOp.CONST_I32 && fn.insts[ins.a].imm == 0) {
+						subst[ins.id] = ins.b; ins.dead = true; continue;
+					}
+				}
+
 				// Build GVN key for eligible instructions
 				var key:String = null;
 				var noResultGuard = false;

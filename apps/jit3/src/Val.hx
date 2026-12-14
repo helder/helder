@@ -144,18 +144,22 @@ class Val {
 	public static inline var ARR_INLINE_VAL_CAP = 6;
 	public static inline var ARR_SIZE     = 88;
 
-	public static inline var ELEM_INT     = 0; // packed int32 (4B)
-	public static inline var ELEM_DBL     = 1; // packed float64 (8B)
-	public static inline var ELEM_VAL     = 2; // packed Val (8B)
-	public static inline var ELEM_HOLEY   = 3; // holey Val (8B, may contain HOLE)
-	public static inline var ELEM_U8      = 4; // Uint8Array (1B)
-	public static inline var ELEM_I32     = 5; // Int32Array (4B)
-	public static inline var ELEM_F64     = 6; // Float64Array (8B)
-	public static inline var ELEM_U32     = 7; // Uint32Array (4B)
-	public static inline var ELEM_I8      = 8; // Int8Array (1B)
-	public static inline var ELEM_I16     = 9; // Int16Array (2B)
-	public static inline var ELEM_U16     = 10; // Uint16Array (2B)
-	public static inline var ELEM_F32     = 11; // Float32Array (4B)
+	public static inline var ELEM_INT       = 0; // packed int32 (4B)
+	public static inline var ELEM_DBL       = 1; // packed float64 (8B)
+	public static inline var ELEM_VAL       = 2; // packed Val (8B)
+	public static inline var ELEM_HOLEY     = 3; // holey Val (8B, may contain HOLE)
+	public static inline var ELEM_HOLEY_DBL = 4; // holey float64 (8B, non-hole = raw f64 < TAG_MIN, hole = Val.HOLE())
+	public static inline var ELEM_U8        = 5; // Uint8Array (1B)
+	public static inline var ELEM_I32       = 6; // Int32Array (4B)
+	public static inline var ELEM_F64       = 7; // Float64Array (8B)
+	public static inline var ELEM_U32       = 8; // Uint32Array (4B)
+	public static inline var ELEM_I8        = 9; // Int8Array (1B)
+	public static inline var ELEM_I16       = 10; // Int16Array (2B)
+	public static inline var ELEM_U16       = 11; // Uint16Array (2B)
+	public static inline var ELEM_F32       = 12; // Float32Array (4B)
+
+	public static inline var EIC_BIT_OBJ    = 1 << 13; // 0x2000: keyed-object IC seen
+	public static inline var EIC_BIT_STR    = 1 << 14; // 0x4000: string charAt seen
 
 	// Dict (40 bytes):
 	// [0]=count(i32), [4]=mask(i32), [8]=used(i32), [12]=orderCount(i32),
@@ -1382,7 +1386,7 @@ class Heap {
 			for (i in 0...len) Mem.setI64(data, i * 8, hole);
 			Mem.setI32(a, Val.ARR_LEN, len);
 			Mem.setI32(a, Val.ARR_CAP, Val.ARR_INLINE_VAL_CAP);
-			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
+			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY_DBL);
 			Mem.setI32(a, Val.ARR_FLAGS, 0);
 			Mem.setPtr(a, Val.ARR_DATA, data);
 			Mem.setI64(a, Val.ARR_PROTO, proto);
@@ -1398,7 +1402,7 @@ class Heap {
 		for (i in 0...len) Mem.setI64(data, i * 8, hole);
 		Mem.setI32(a, Val.ARR_LEN, len);
 		Mem.setI32(a, Val.ARR_CAP, len);
-		Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
+		Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY_DBL);
 		Mem.setI32(a, Val.ARR_FLAGS, 0);
 		Mem.setPtr(a, Val.ARR_DATA, data);
 		Mem.setI64(a, Val.ARR_PROTO, proto);
@@ -1434,8 +1438,17 @@ class Heap {
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		var cap = Mem.getI32(a, Val.ARR_CAP);
 		var old = Mem.getPtr(a, Val.ARR_DATA);
-		if (oldKind == Val.ELEM_VAL && newKind == Val.ELEM_HOLEY) {
+		if ((oldKind == Val.ELEM_VAL || oldKind == Val.ELEM_HOLEY_DBL) && newKind == Val.ELEM_HOLEY) {
 			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
+			return;
+		}
+		if (oldKind == Val.ELEM_HOLEY_DBL && newKind == Val.ELEM_VAL) {
+			var hole = Val.HOLE();
+			var undef = Val.UNDEF();
+			for (i in 0...len) {
+				if (Mem.getI64(old, i * 8) == hole) Mem.setI64(old, i * 8, undef);
+			}
+			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_VAL);
 			return;
 		}
 		if (len == 0 && old == a.add(Val.ARR_INLINE) && newKind < Val.ELEM_U8) {
@@ -1478,7 +1491,7 @@ class Heap {
 	@:noInline
 	static function arrGetSlow(a:Ptr, idx:Int, kind:Int, data:Ptr):I64 {
 		return switch kind {
-			case Val.ELEM_HOLEY:
+			case Val.ELEM_HOLEY | Val.ELEM_HOLEY_DBL:
 				var v = Mem.getI64(data, idx * 8);
 				v == Val.HOLE() ? Val.UNDEF() : v;
 			case Val.ELEM_U8: Val.ofInt(Mem.getU8(data, idx));
@@ -1504,8 +1517,8 @@ class Heap {
 				Mem.setI32(data, idx * 4, Val.asInt(val));
 				return;
 			}
-			if (kind == Val.ELEM_DBL && Val.isNum(val)) {
-				Mem.setF64(data, idx * 8, Val.toNumFast(val));
+			if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) && Val.isNum(val)) {
+				Mem.setI64(data, idx * 8, Val.ofDbl(Val.toNumFast(val)));
 				return;
 			}
 			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
@@ -1539,6 +1552,14 @@ class Heap {
 		}
 		// Holey write past len?
 		if (idx > len) {
+			if (kind == Val.ELEM_HOLEY_DBL && Val.isNum(val)) {
+				arrGrow(a, idx + 1);
+				var data = Mem.getPtr(a, Val.ARR_DATA);
+				for (k in len...idx) Mem.setI64(data, k * 8, Val.HOLE());
+				Mem.setI64(data, idx * 8, Val.ofDbl(Val.toNumFast(val)));
+				Mem.setI32(a, Val.ARR_LEN, idx + 1);
+				return;
+			}
 			if (kind != Val.ELEM_HOLEY) { arrTransition(a, Val.ELEM_HOLEY); kind = Val.ELEM_HOLEY; }
 			arrGrow(a, idx + 1);
 			var data = Mem.getPtr(a, Val.ARR_DATA);
@@ -1555,6 +1576,8 @@ class Heap {
 			}
 		} else if (kind == Val.ELEM_DBL) {
 			if (!Val.isNum(val)) { arrTransition(a, Val.ELEM_VAL); kind = Val.ELEM_VAL; }
+		} else if (kind == Val.ELEM_HOLEY_DBL) {
+			if (!Val.isNum(val)) { arrTransition(a, Val.ELEM_HOLEY); kind = Val.ELEM_HOLEY; }
 		}
 		if (idx == len) {
 			arrGrow(a, len + 1);
@@ -1562,7 +1585,7 @@ class Heap {
 		}
 		var data = Mem.getPtr(a, Val.ARR_DATA);
 		if (kind == Val.ELEM_INT) Mem.setI32(data, idx * 4, Val.asInt(val));
-		else if (kind == Val.ELEM_DBL) Mem.setF64(data, idx * 8, Val.toNumFast(val));
+		else if (kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) Mem.setI64(data, idx * 8, Val.ofDbl(Val.toNumFast(val)));
 		else Mem.setI64(data, idx * 8, val);
 	}
 
@@ -1570,7 +1593,7 @@ class Heap {
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		if (idx < 0 || idx >= len) return false;
 		var kind = Mem.getI32(a, Val.ARR_KIND);
-		return kind != Val.ELEM_HOLEY || Mem.getI64(Mem.getPtr(a, Val.ARR_DATA), idx * 8) != Val.HOLE();
+		return (kind != Val.ELEM_HOLEY && kind != Val.ELEM_HOLEY_DBL) || Mem.getI64(Mem.getPtr(a, Val.ARR_DATA), idx * 8) != Val.HOLE();
 	}
 
 	public static function arrPush(a:Ptr, val:I64):Int {
@@ -1584,8 +1607,8 @@ class Heap {
 				Mem.setI32(a, Val.ARR_LEN, len + 1);
 				return len + 1;
 			}
-			if (kind == Val.ELEM_DBL && Val.isNum(val)) {
-				Mem.setF64(data, len * 8, Val.toNumFast(val));
+			if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) && Val.isNum(val)) {
+				Mem.setI64(data, len * 8, Val.ofDbl(Val.toNumFast(val)));
 				Mem.setI32(a, Val.ARR_LEN, len + 1);
 				return len + 1;
 			}

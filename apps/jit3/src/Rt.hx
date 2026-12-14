@@ -815,7 +815,7 @@ class Rt {
 					var cur = Mem.getI32(a, Val.ARR_LEN);
 					if (nl < cur) Mem.setI32(a, Val.ARR_LEN, nl);
 					else if (nl > cur) {
-						Heap.arrTransition(a, Val.ELEM_HOLEY);
+						if (Mem.getI32(a, Val.ARR_KIND) != Val.ELEM_HOLEY_DBL) Heap.arrTransition(a, Val.ELEM_HOLEY);
 						Heap.arrGrow(a, nl);
 						var d = Mem.getPtr(a, Val.ARR_DATA);
 						for (k in cur...nl) Mem.setI64(d, k * 8, Val.HOLE());
@@ -1238,13 +1238,13 @@ class Rt {
 			return getProp(obj, Heap.internStr(ks));
 		}
 		if (Val.isStr(obj) && Val.isNum(key)) {
-			if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << 13));
+			if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_STR);
 			var s = Val.asPtr(obj);
 			var idx = Val.isInt(key) ? Val.asInt(key) : Std.int(Val.asDbl(key));
 			if (idx >= 0 && idx < Heap.strLen(s)) return Val.ofStr(Heap.strCharStr(s, idx));
 			return Val.UNDEF();
 		}
-		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << 12));
+		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_OBJ);
 		// Fast path for objects (dict mode + shaped keyed-object ElemIC!)
 		if (Val.isObj(obj)) {
 			var o = Val.asPtr(obj);
@@ -1326,7 +1326,7 @@ class Rt {
 			}
 			return setProp(obj, Heap.internStr(ks), val);
 		}
-		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << 12));
+		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_OBJ);
 		if (Val.isObj(obj)) {
 			var o = Val.asPtr(obj);
 			var oldSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
@@ -1385,7 +1385,7 @@ class Rt {
 			var a = Val.asPtr(obj);
 			var idx = Val.asInt(key);
 			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN)) {
-				Heap.arrTransition(a, Val.ELEM_HOLEY);
+				if (Mem.getI32(a, Val.ARR_KIND) != Val.ELEM_HOLEY_DBL) Heap.arrTransition(a, Val.ELEM_HOLEY);
 				Mem.setI64(Mem.getPtr(a, Val.ARR_DATA), idx * 8, Val.HOLE());
 			}
 			return Val.TRUE();
@@ -1735,7 +1735,8 @@ class Rt {
 			if (Val.isInt(key)) {
 				var i = Val.asInt(key);
 				if (i >= 0 && i < Mem.getI32(a, Val.ARR_LEN)) {
-					if (Mem.getI32(a, Val.ARR_KIND) == Val.ELEM_HOLEY)
+					var k = Mem.getI32(a, Val.ARR_KIND);
+					if (k == Val.ELEM_HOLEY || k == Val.ELEM_HOLEY_DBL)
 						return Mem.getI64(Mem.getPtr(a, Val.ARR_DATA), i * 8) != Val.HOLE();
 					return true;
 				}
@@ -2904,7 +2905,7 @@ class Rt {
 				if (e > n) e = n;
 				var kind = Mem.getI32(a, Val.ARR_KIND);
 				// Whole-array fill of a holey array restores packed INT or DBL!
-				if (kind == Val.ELEM_HOLEY && s == 0 && e == n && n > 0) {
+				if ((kind == Val.ELEM_HOLEY || kind == Val.ELEM_HOLEY_DBL) && s == 0 && e == n && n > 0) {
 					if (Val.isInt(v)) {
 						var old = Mem.getPtr(a, Val.ARR_DATA);
 						var neu = Heap.rawAlloc(n * 4);
@@ -2927,7 +2928,7 @@ class Rt {
 					var iv = Val.asInt(v);
 					var d = Mem.getPtr(a, Val.ARR_DATA);
 					for (i in s...e) Mem.setI32(d, i * 4, iv);
-				} else if ((kind == Val.ELEM_DBL || kind == Val.ELEM_F64) && Val.isNum(v)) {
+				} else if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL || kind == Val.ELEM_F64) && Val.isNum(v)) {
 					var fv = Val.toNumFast(v);
 					var d = Mem.getPtr(a, Val.ARR_DATA);
 					for (i in s...e) Mem.setF64(d, i * 8, fv);

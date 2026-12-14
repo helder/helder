@@ -66,7 +66,7 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
     ...(symbols ? {HXMC_SYMBOLS: '1'} : {}),
     ...(useLocal ? {
       HAXE_STD_PATH: process.env.HAXE_STD_PATH || path.join(ROOT, 'node_modules/@hxmc/cli/haxe/upstream/std'),
-      HXMC_RT_DIR: process.env.HXMC_RT_DIR || path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/rt')
+      HXMC_RT_DIR: process.env.HXMC_RT_DIR || path.join(ROOT, 'hxmc/bin/hxmc/rt')
     } : {})
   }
   const res = useLocal

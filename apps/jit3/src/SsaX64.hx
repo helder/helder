@@ -521,6 +521,27 @@ class SsaX64 {
 					a.jmp(got);
 				});
 
+			case SsaOp.F64_TO_I32_TRUNC:
+				var fx = getFpr(ins.a, Asm.XMM0);
+				var deopt = deoptLabels[ins.deoptId];
+				a.movqRX(Asm.RCX, fx);
+				a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
+				a.aluRI(Asm.AND, 4, Asm.RCX, 0x7FF);
+				a.aluRI(Asm.CMP, 4, Asm.RCX, 1075);
+				a.jcc(CC.AE, deopt);
+				a.cvttsd2si(8, Asm.RAX, fx);
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.F64_TO_I32_EXACT:
+				var fx = getFpr(ins.a, Asm.XMM0);
+				var deopt = deoptLabels[ins.deoptId];
+				a.cvttsd2si(4, Asm.RAX, fx);
+				a.cvtsi2sd(4, 1, Asm.RAX);
+				a.ucomisdRR(fx, 1);
+				a.jcc(CC.P, deopt);
+				a.jcc(CC.NE, deopt);
+				putGpr(ins.id, Asm.RAX);
+
 			case SsaOp.BOX_I32:
 				getGprIn(ins.a, Asm.RAX);
 				a.movRR(4, Asm.RAX, Asm.RAX);
@@ -963,6 +984,17 @@ class SsaX64 {
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				putGpr(ins.id, Asm.RAX);
 
+			case SsaOp.LOAD_ARR_HOLEY_DBL:
+				var dp = getGpr(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				a.movRR(4, Asm.RCX, Asm.RCX);
+				a.load(8, Asm.RAX, new M(dp, 0, Asm.RCX, 8));
+				movI64(Asm.RDX, Val.TAG_MIN());
+				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
+				a.jcc(CC.AE, deoptLabels[ins.deoptId]);
+				a.movqXR(Asm.XMM0, Asm.RAX);
+				putFpr(ins.id, Asm.XMM0);
+
 			case SsaOp.STORE_ARR_I32:
 				var dp = getGpr(ins.a, Asm.RAX);
 				getGprIn(ins.b, Asm.RCX);
@@ -1266,7 +1298,7 @@ class SsaX64 {
 				var ip = ins.icProto != null ? ins.icProto : p;
 				var eic = ip.elemIcs.add(ins.imm * Val.EIC_SIZE);
 				var kinds = Mem.getI32(eic, Val.EIC_KINDS);
-				if (kinds != 0 && (kinds & 0x1000) == 0) {
+				if (kinds != 0 && (kinds & Val.EIC_BIT_OBJ) == 0) {
 					var slow = a.newLabel(), done = a.newLabel();
 					getGprIn(ins.a, Asm.RAX);
 					getGprIn(ins.b, Asm.RCX);
@@ -1288,7 +1320,7 @@ class SsaX64 {
 					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
 					a.jmp(done);
 					a.bind(notVal);
-					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY); a.jcc(CC.NE, slow);
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_DBL); a.jcc(CC.A, slow); // ELEM_HOLEY(3) or ELEM_HOLEY_DBL(4)
 					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
 					movI64(Asm.R11, Val.HOLE());
 					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.E, slow);
@@ -1330,7 +1362,7 @@ class SsaX64 {
 				var ip = ins.icProto != null ? ins.icProto : p;
 				var eic = ip.elemIcs.add(ins.imm * Val.EIC_SIZE);
 				var kinds = Mem.getI32(eic, Val.EIC_KINDS);
-				if (kinds != 0 && (kinds & 0x1000) == 0) {
+				if (kinds != 0 && (kinds & Val.EIC_BIT_OBJ) == 0) {
 					var slow = a.newLabel(), done = a.newLabel();
 					getGprIn(ins.a, Asm.RAX);
 					getGprIn(ins.b, Asm.RCX);

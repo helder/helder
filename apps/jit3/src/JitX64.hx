@@ -2760,7 +2760,7 @@ class JitX64 {
 
 		// Determine single monomorphic array kind if observed
 		var monoKind = -1;
-		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
+		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
 			if (kinds == (1 << k)) { monoKind = k; break; }
 		}
 
@@ -2801,10 +2801,10 @@ class JitX64 {
 					case Val.ELEM_U8:
 						a.movzx8(Asm.RAX, new M(Asm.R8, 0, Asm.RCX, 1));
 						a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
-					case Val.ELEM_DBL | Val.ELEM_F64:
+					case Val.ELEM_DBL | Val.ELEM_HOLEY_DBL | Val.ELEM_F64:
 						a.movsdRM(Asm.XMM0, new M(Asm.R8, 0, Asm.RCX, 8));
 						boxXmm0();
-					case Val.ELEM_HOLEY:
+					case Val.ELEM_HOLEY | Val.ELEM_HOLEY_DBL:
 						a.load(8, Asm.RAX, new M(Asm.R8, 0, Asm.RCX, 8));
 						movI64(Asm.R9, Val.HOLE());
 						a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R9); a.jcc(CC.E, slow);
@@ -2831,7 +2831,7 @@ class JitX64 {
 		}
 
 		// Multi-kind array ElemIC fast path (only once at least one array kind was recorded so IrOpt/monomorphic IC feedback populates!)
-		var tryObjKeyed = (kinds & 0x1000) != 0 || kinds == 0;
+		var tryObjKeyed = (kinds & Val.EIC_BIT_OBJ) != 0 || kinds == 0;
 		var tryMultiArr = (kinds & 0xFFF) != 0;
 		if (tryMultiArr) {
 			var notArr = tryObjKeyed ? a.newLabel() : slow;
@@ -2866,9 +2866,12 @@ class JitX64 {
 			a.movsdRM(Asm.XMM0, new M(Asm.R8, 0, Asm.RCX, 8));
 			boxXmm0();
 			a.jmp(done);
-			// ELEM_HOLEY (3)
+			// ELEM_HOLEY (3) or ELEM_HOLEY_DBL (4)
 			a.bind(tryHoleyG);
-			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_HOLEY); a.jcc(CC.NE, tryU8G);
+			var doHoleyG = a.newLabel();
+			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_HOLEY); a.jcc(CC.E, doHoleyG);
+			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_HOLEY_DBL); a.jcc(CC.NE, tryU8G);
+			a.bind(doHoleyG);
 			a.load(8, Asm.RAX, new M(Asm.R8, 0, Asm.RCX, 8));
 			movI64(Asm.R9, Val.HOLE());
 			a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R9);
@@ -3097,7 +3100,7 @@ class JitX64 {
 		var slow = a.newLabel(), done = a.newLabel();
 
 		var monoKind = -1;
-		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
+		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
 			if (kinds == (1 << k)) { monoKind = k; break; }
 		}
 
@@ -3122,7 +3125,7 @@ class JitX64 {
 				case Val.ELEM_U8:
 					a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, slow);
 					a.store(1, new M(Asm.R8, 0, Asm.RCX, 1), Asm.RDX);
-				case Val.ELEM_DBL | Val.ELEM_F64:
+				case Val.ELEM_DBL | Val.ELEM_HOLEY_DBL | Val.ELEM_F64:
 					unboxToXmm(Asm.RDX, Asm.XMM0, slow);
 					a.movsdMR(new M(Asm.R8, 0, Asm.RCX, 8), Asm.XMM0);
 				case Val.ELEM_VAL | Val.ELEM_HOLEY:
@@ -3147,7 +3150,7 @@ class JitX64 {
 			return;
 		}
 
-		var tryObjKeyedS = (kinds & 0x1000) != 0 || kinds == 0;
+		var tryObjKeyedS = (kinds & Val.EIC_BIT_OBJ) != 0 || kinds == 0;
 		var tryMultiArrS = (kinds & 0xFFF) != 0;
 		if (tryMultiArrS) {
 			var notArrS = tryObjKeyedS ? a.newLabel() : slow;
@@ -3177,10 +3180,11 @@ class JitX64 {
 			a.bind(doValS);
 			a.store(8, new M(Asm.R8, 0, Asm.RCX, 8), Asm.RDX);
 			a.jmp(done);
-			// ELEM_DBL (1) or ELEM_F64 (6)
+			// ELEM_DBL (1) or ELEM_HOLEY_DBL (4) or ELEM_F64 (7)
 			a.bind(tryDblS);
 			var doDblS = a.newLabel();
 			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_DBL); a.jcc(CC.E, doDblS);
+			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_HOLEY_DBL); a.jcc(CC.E, doDblS);
 			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_F64); a.jcc(CC.NE, tryU8S);
 			a.bind(doDblS);
 			unboxToXmm(Asm.RDX, Asm.XMM0, slow);

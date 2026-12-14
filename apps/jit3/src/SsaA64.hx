@@ -57,6 +57,9 @@ class SsaA64 {
 	inline function fmovD(dd:Int, dn:Int) a.b.u32(0x1E604000 | ((dn & 31) << 5) | (dd & 31));
 	inline function strD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD000000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
 	inline function ldrD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD400000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
+	// Direct ARM64 FP scaled-index load/store: LDR/STR Dt, [Xn, Wm, UXTW #3]
+	inline function ldrDR(dt:Int, rn:Int, wm:Int) a.b.u32(0xFC605800 | ((wm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
+	inline function strDR(dt:Int, rn:Int, wm:Int) a.b.u32(0xFC205800 | ((wm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
 
 	inline function subSp(bytes:Int) {
 		if (bytes <= 0) return;
@@ -659,6 +662,29 @@ class SsaA64 {
 					a.bLabel(got);
 				});
 
+			case SsaOp.F64_TO_I32_TRUNC:
+				var fx = getFpr(ins.a, Asm.D0);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				a.fmovToGpr(16, fx);
+				a.lsrI(true, 16, 16, 52);
+				a.movI(false, 17, 0x7FF, 0);
+				a.logicR(0, false, 16, 16, 17);
+				a.cmpI(false, 16, 1075);
+				a.bcond(Asm.HS, deopt);
+				a.fcvtzs(true, d, fx);
+				putGpr(ins.id, d);
+
+			case SsaOp.F64_TO_I32_EXACT:
+				var fx = getFpr(ins.a, Asm.D0);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				a.fcvtzs(false, d, fx);
+				a.scvtf(false, 1, d);
+				a.fcmp(fx, 1);
+				a.bcond(Asm.NE, deopt);
+				putGpr(ins.id, d);
+
 			case SsaOp.GUARD_EPOCH:
 				var deopt = deoptLabels[ins.deoptId];
 				ldr64(16, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
@@ -972,8 +998,7 @@ class SsaA64 {
 			case SsaOp.LOAD_ARR_F64:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
 				var fd = dstFpr(ins.id, 0);
-				a.ldstR(true, 8, false, true, 16, dp, ri, true, 6);
-				a.fmovFromGpr(fd, 16);
+				ldrDR(fd, dp, ri);
 				putFpr(ins.id, fd);
 
 			case SsaOp.LOAD_ARR_VAL:
@@ -991,6 +1016,15 @@ class SsaA64 {
 				a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
 				putGpr(ins.id, d);
 
+			case SsaOp.LOAD_ARR_HOLEY_DBL:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var fd = dstFpr(ins.id, 0);
+				a.ldstR(true, 8, false, true, 16, dp, ri, true, 6);
+				a.cmpR(true, 16, R_TMIN);
+				a.bcond(Asm.HS, deoptLabels[ins.deoptId]);
+				a.fmovFromGpr(fd, 16);
+				putFpr(ins.id, fd);
+
 			case SsaOp.STORE_ARR_I32:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
 				a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
@@ -998,8 +1032,7 @@ class SsaA64 {
 			case SsaOp.STORE_ARR_F64:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
 				var fv = getFpr(ins.c, 0);
-				a.fmovToGpr(16, fv);
-				a.ldstR(false, 8, false, true, 16, dp, ri, true, 6);
+				strDR(fv, dp, ri);
 
 			case SsaOp.STORE_ARR_VAL:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
@@ -1305,7 +1338,7 @@ class SsaA64 {
 				var ip = ins.icProto != null ? ins.icProto : p;
 				var eic = ip.elemIcs.add(ins.imm * Val.EIC_SIZE);
 				var kinds = Mem.getI32(eic, Val.EIC_KINDS);
-				if (kinds != 0 && (kinds & 0x1000) == 0) {
+				if (kinds != 0 && (kinds & Val.EIC_BIT_OBJ) == 0) {
 					var d = dstGpr(ins.id, 0);
 					var slow = a.newLabel(), done = a.newLabel();
 					getGprIn(ins.a, 0);
@@ -1327,7 +1360,7 @@ class SsaA64 {
 					a.ldstR(true, 8, false, true, d, 16, 1, true, 6);
 					a.bLabel(done);
 					a.bind(notVal);
-					a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
+					a.cmpI(false, 17, Val.ELEM_HOLEY_DBL); a.bcond(Asm.HI, slow); // ELEM_HOLEY(3) or ELEM_HOLEY_DBL(4)
 					a.ldstR(true, 8, false, true, 17, 16, 1, true, 6);
 					movI64(2, Val.HOLE());
 					a.cmpR(true, 17, 2); a.bcond(Asm.EQ, slow);
@@ -1357,7 +1390,7 @@ class SsaA64 {
 				var ip = ins.icProto != null ? ins.icProto : p;
 				var eic = ip.elemIcs.add(ins.imm * Val.EIC_SIZE);
 				var kinds = Mem.getI32(eic, Val.EIC_KINDS);
-				if (kinds != 0 && (kinds & 0x1000) == 0) {
+				if (kinds != 0 && (kinds & Val.EIC_BIT_OBJ) == 0) {
 					var slow = a.newLabel(), done = a.newLabel();
 					getGprIn(ins.a, 0);
 					getGprIn(ins.b, 1);
