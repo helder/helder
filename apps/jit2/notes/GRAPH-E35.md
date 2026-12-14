@@ -233,6 +233,14 @@ whole-run Ir, so its time here is likely host noise.
 
 ## Object-heavy code: --graph2 is slower than the walker
 
+(Since E36, EXPERIMENTS.md: the deltablue loss was a spent compile budget,
+not Graph's code (D1); with D3 and D4, whole-run Ir under --graph2 is
+deltablue 1229M, richards 819M, raytrace 400M against the walker's 1458M,
+1022M, 554M. In steady Ir per call graph2 still trails on raytrace
+(18.9M against 15.9M), deltablue (122.2M against 115.6M) and richards
+(86.1M against 80.2M): calls the walker inlines. What follows is C's
+account at C10-C13.)
+
 Steady per-iteration ms (the programs' __TIME__) at C10:
 
 | program | walker G | G --graph2 | + --graph2-inline |
@@ -263,6 +271,8 @@ With --dbl-arrays, Graph follows E33-B4..B4d. With --dbl-arrays
 C9 it was 647. dnbw is 1966 (walker 2054). Lanes g2da and gcg2da.
 
 ## `"toString" in {}` (found at C7)
+
+(Fixed in E36-D2: Object.prototype has its 20.1.3 properties.)
 
 - jit2_in (Lib.hx) already is the spec's HasProperty: own properties,
   then the prototype chain.

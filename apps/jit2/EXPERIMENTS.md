@@ -4195,3 +4195,28 @@ host. "walker" is G, "graph2" is G --graph2.
   generic for good): deltablue steady -3.6%, others equal, but whole-run
   raytrace +1.5% with the same compiled-code Ir and exits.
 - All lanes: 3432 passed.
+
+### D5: what is left, and two things tried
+
+- multiply's exit code (task 3): tails that skip storing a local whose
+  value is its own frame word (loaded at an entry, or a phi of only such
+  loads, with no other store into the slot). The arguments only qualify if
+  the normal entry also writes undefined into the words of missing ones.
+  multiply 375 -> 376 MIR, 1568 -> 1536 bytes; advance OSR 221 720 -> 722
+  MIR, 3568 -> 3504 bytes. Not kept: the cold entry grows by what the
+  tails save. multiply stays at 1.88x the ideal's MIR; what is left is the
+  structural cost C described (a stack map would remove the tails).
+- Why deltablue's EqualityConstraint.execute went generic: Obj.makeProto
+  bumps the global epoch, and a class's prototype is made one when the
+  class is first constructed (ScaleConstraint, after the first plan loop).
+  Every compiled prototype read then fails its epoch test, and Graph's
+  exit for that is generic. As far as I can see, making an object a
+  prototype changes no lookup, because nothing has it on a prototype chain
+  before that, so the bump looks unnecessary. But it is cache
+  invalidation in Obj.hx (Worker B's), where a stale entry reads a wrong
+  offset, so it is a proposal here and not done.
+- --graph2-inline on raytrace: 45M Ir in jit2_redirect and 16M in
+  jit2_uninit (steady 23.8M against 18.9M without it): code entered
+  stale over and over. Not looked into further.
+- perf-out/w, all 76 programs under G --graph2 (D4): output equal to
+  node's, the timing field ignored.
