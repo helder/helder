@@ -22,6 +22,7 @@ class Main {
 			if (a == "--stats") stats = true;
 			else if (a == "--no-jit") noJit = true;
 			else if (a == "--trace-jit") JitA64.trace = true;
+			else if (a == "--trace-iropt") IrOpt.trace = true;
 			else if (a == "--profile") JitA64.profile = true;
 			else if (StringTools.startsWith(a, "--")) {}
 			else file = a;
