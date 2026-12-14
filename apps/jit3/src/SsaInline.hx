@@ -12,10 +12,10 @@ import hxmc.unsafe.Mem;
 //     resumes cleanly in Vm.interpLoop (H_DEOPT_INLINE) with 100% exact JS semantics!
 @:hxmc.unsafe(gc)
 class SsaInline {
-	static inline var MAX_ROUNDS        = 3;
-	static inline var MAX_MONO_INS      = 95;
-	static inline var MAX_BI_INS        = 70;
-	static inline var MAX_TOTAL_SSA     = 1100;
+	static inline var MAX_ROUNDS        = 4;
+	static inline var MAX_MONO_INS      = 105;
+	static inline var MAX_BI_INS        = 80;
+	static inline var MAX_TOTAL_SSA     = 1500;
 
 	public static function run(fn:SsaFunc) {
 		var didAny = false;
@@ -96,8 +96,8 @@ class SsaInline {
 
 	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int):Bool {
 		if (cp == null || cp.id == fn.p.id || cp.id == callerP.id) return false;
-		if (cp.closureVars.length > 0 || cp.deoptCount >= 2) return false;
-		var lim = fn.p.insLen > 120 ? 40 : maxIns;
+		if (cp.closureVars.length > 0 || cp.deoptCount >= 5) return false;
+		var lim = fn.p.insLen > 160 ? 55 : maxIns;
 		if (cp.insLen < 1 || cp.insLen > lim) return false;
 		if (fn.insts.length + cp.insLen * 4 > MAX_TOTAL_SSA) return false;
 		return SsaBuilder.canCompileForInline(cp);

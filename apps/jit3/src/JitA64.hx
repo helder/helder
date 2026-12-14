@@ -932,10 +932,8 @@ class JitA64 {
 	var fusedCallRecv:Map<Int, Int>; // real local recv vreg (e.g. `stack` instead of temp `S0`)!
 	var deadCallDst:Map<Int, Bool>;
 	// Direct inlining state (up to 2 levels, using negative fp-relative stack slots)
-	var inlineDepth:Int = 0;
-	var inlineFpOff:Int = 0; // 0 when outer fn; -256 (depth 1) or -512 (depth 2) when inlined
-	var inlineBytes:Int = 0; // 0 or 512 reserved below x29 in prologue
-	var inlineStack:Array<Int>;
+	static inline var inlineFpOff = 0;
+	static inline var inlineBytes = 0;
 	// Basic-block knownInt, knownF64, epochChecked, shadow GPR (x10..x13), and shadow FPR (d2..d7) caches
 	var knownInt:Array<Bool>;
 	var knownF64:Array<Bool>;
@@ -964,7 +962,6 @@ class JitA64 {
 		this.fusedCallPic = new Map();
 		this.fusedCallRecv = new Map();
 		this.deadCallDst = new Map();
-		this.inlineStack = [p.id];
 		this.knownInt = [];
 		this.knownF64 = [];
 		this.isIrTgt = [];
@@ -1114,17 +1111,16 @@ class JitA64 {
 
 	inline function addCold(fn:Void -> Void) {
 		var capP = p;
-		var capOff = inlineFpOff;
 		var capPin = pinReg;
 		var capGlob = usesGlob;
 		var capDirty = hotArrDirtyLen;
 		var capSnap = [shadowVreg[0], shadowVreg[1], shadowVreg[2], shadowVreg[3]];
 		var capFprSnap = [fprShadowVreg[0], fprShadowVreg[1], fprShadowVreg[2], fprShadowVreg[3], fprShadowVreg[4], fprShadowVreg[5]];
 		cold.push(() -> {
-			var prevP = p, prevOff = inlineFpOff, prevPin = pinReg, prevGlob = usesGlob, prevCold = inCold, prevSnap = coldShadowSnap, prevFprSnap = coldFprSnap, prevDirty = coldHotArrDirty;
-			p = capP; inlineFpOff = capOff; pinReg = capPin; usesGlob = capGlob; inCold = true; coldShadowSnap = capSnap; coldFprSnap = capFprSnap; coldHotArrDirty = capDirty;
+			var prevP = p, prevPin = pinReg, prevGlob = usesGlob, prevCold = inCold, prevSnap = coldShadowSnap, prevFprSnap = coldFprSnap, prevDirty = coldHotArrDirty;
+			p = capP; pinReg = capPin; usesGlob = capGlob; inCold = true; coldShadowSnap = capSnap; coldFprSnap = capFprSnap; coldHotArrDirty = capDirty;
 			fn();
-			p = prevP; inlineFpOff = prevOff; pinReg = prevPin; usesGlob = prevGlob; inCold = prevCold; coldShadowSnap = prevSnap; coldFprSnap = prevFprSnap; coldHotArrDirty = prevDirty;
+			p = prevP; pinReg = prevPin; usesGlob = prevGlob; inCold = prevCold; coldShadowSnap = prevSnap; coldFprSnap = prevFprSnap; coldHotArrDirty = prevDirty;
 		});
 	}
 
@@ -1483,26 +1479,6 @@ class JitA64 {
 		a.bcond(Asm.EQ, excLabel);
 	}
 
-	// Check if a callee Proto is eligible to be directly inlined (loop-free small helpers!)
-	function canInline(cp:Proto, isNew:Bool = false):Bool {
-		if (inlineDepth >= 2) return false;
-		if (cp.insLen > 48 || cp.numRegs > 32) return false;
-		if (cp.closureVars.length > 0 || cp.switches.length > 0 || cp.needsNewTarget || cp.isDerivedCtor) return false;
-		if (!isNew && (cp.hasCheckCtor || cp.isClassCtor)) return false;
-		if (!isEligible(cp)) return false;
-		for (id in inlineStack) if (id == cp.id) return false;
-		// Disallow inline callees that create closures/global decls OR contain loops (keep pinned regs for loops!)
-		for (i in 0...cp.insLen) {
-			var op = Mem.getI32(cp.ins, i * 8) & 0xFF;
-			if (op == IrOp.CLOSURE || op == IrOp.GLOBAL_DECL || op == IrOp.THIS_FUNC || op == IrOp.HOME_OBJECT) return false;
-			if (op >= IrOp.JMP && op <= IrOp.NGTE_K_JMP) {
-				var tgt = Mem.getI32(cp.ins, i * 8 + 4);
-				if (tgt <= i && tgt >= 0) return false;
-			}
-		}
-		return true;
-	}
-
 	function computeIrTargets(pr:Proto):Array<Bool> {
 		var n = pr.insLen;
 		var tgts = new Array<Bool>();
@@ -1522,14 +1498,6 @@ class JitA64 {
 			}
 		}
 		return tgts;
-	}
-
-	function hasInlinableCall(pr:Proto):Bool {
-		for (i in 0...pr.callIcLen) {
-			var pid = Mem.getI32(pr.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
-			if (pid >= 0 && pid != pr.id && canInline(Ir.protos[pid])) return true;
-		}
-		return false;
 	}
 
 	// Scan for fusable `GET_PROP fnReg, recvReg, ic("push"/"pop"/"charCodeAt"/"charAt")` + `CALL_METHOD` pairs!
@@ -2024,7 +1992,6 @@ class JitA64 {
 	function build():Ptr {
 		scanFusedMethodCalls();
 		selectPinnedLocals();
-		inlineBytes = hasInlinableCall(p) ? 512 : 0;
 		if (trace && (hotArrVreg >= 0 || roArrVreg >= 0 || p.insLen >= 40)) {
 			var ps = [for (i in 0...pinVregs.length) '${pinVregs[i]}->${pinHwRegs[i] >= 32 ? "d" + (pinHwRegs[i] - 32 + 8) : "x" + pinHwRegs[i]}'].join(",");
 			var ais = [for (r in 0...alwaysInt.length) if (alwaysInt[r]) Std.string(r)].join(",");
@@ -5575,164 +5542,6 @@ class JitA64 {
 		callHelper(H_SET_ELEM); checkExc();
 	}
 
-	// ---- Direct 2-Level Inlining (zero call frame/prologue/epilogue overhead!) ----
-	function emitInlineCall(cp:Proto, ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, isNew:Bool, cic:Ptr) {
-		var slow = a.newLabel(), inlineDone = a.newLabel(), done = a.newLabel();
-		var nextFpOff = -(inlineDepth + 1) * 256;
-
-		// Guard callee is still this exact JS function (T_FN + protoId == cp.id)
-		loadV(1, fnReg);
-		checkTag(1, 6); // T_FN (-6)
-		a.bcond(Asm.NE, slow);
-		a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
-		a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
-		if (cp.id < 4096) a.cmpI(false, 16, cp.id);
-		else { a.movI(false, 17, cp.id, 0); a.cmpR(false, 16, 17); }
-		a.bcond(Asm.NE, slow);
-
-		var ctorExplicitRet = false;
-		if (isNew) {
-			// Guard newTarget (regs[rb + 1]) is T_FN, load ctorProto from ntFn, and inline-alloc `inst`!
-			loadV(2, rb + 1);
-			checkTag(2, 6); // T_FN (-6)
-			a.bcond(Asm.NE, slow);
-			a.logicI(0, true, 16, 2, -1, 0xFFFF); // x16 = ntFn*
-			ldr64(2, 16, Val.FN_CTOR_PROTO);
-			movI64(16, Val.NULL());
-			a.cmpR(true, 2, 16); a.bcond(Asm.EQ, slow);
-			a.cbz(true, 2, slow);
-			emitInlineNewObj(-1, Val.NULL(), false); // x0 = Val.ofObj(inst)
-			str64(0, 29, nextFpOff + cp.thisReg * 8);
-			for (i in 0...cp.insLen) {
-				if ((Mem.getI32(cp.ins, i * 8) & 0xFF) == IrOp.RET) { ctorExplicitRet = true; break; }
-			}
-		} else if (isMethod) {
-			loadV(2, rb);
-			str64(2, 29, nextFpOff + cp.thisReg * 8);
-		} else {
-			movI64(2, Val.UNDEF());
-			str64(2, 29, nextFpOff + cp.thisReg * 8);
-		}
-
-		// Copy args from caller frame -> callee frame [x29, nextFpOff + i*8]
-		var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-		var argKnownInt = new Array<Bool>();
-		var argKnownF64 = new Array<Bool>();
-		for (i in 0...copyN) {
-			argKnownInt.push(isKnownInt(argBase + i));
-			argKnownF64.push(isKnownF64(argBase + i));
-			loadV(2, argBase + i);
-			str64(2, 29, nextFpOff + i * 8);
-		}
-		if (copyN < cp.localCount) {
-			movI64(2, Val.UNDEF());
-			for (i in copyN...cp.localCount) str64(2, 29, nextFpOff + i * 8);
-		}
-
-		// Save caller compilation state
-		var prevP = p;
-		var prevLabels = pcLabels;
-		var prevEpi = epiLabel;
-		var prevPin = pinReg;
-		var prevSkip = skipProp;
-		var prevFusedBid = fusedCallBid;
-		var prevFusedPic = fusedCallPic;
-		var prevFusedRecv = fusedCallRecv;
-		var prevDeadDst = deadCallDst;
-		var prevIrTgt = isIrTgt;
-		var prevKnownInt = knownInt;
-		var prevKnownF64 = knownF64;
-		var prevFpOff = inlineFpOff;
-
-		// Switch to callee state
-		p = cp;
-		inlineDepth++;
-		inlineFpOff = nextFpOff;
-		inlineStack.push(cp.id);
-		pinReg = [];
-		pcLabels = [for (_ in 0...(cp.insLen + 1)) a.newLabel()];
-		epiLabel = inlineDone;
-		scanFusedMethodCalls();
-		resetKnownInt(cp.numRegs);
-		resetKnownF64(cp.numRegs);
-		clearShadow();
-		epochChecked = false;
-		hotArrCapSlack = 0;
-		hotArrDirtyLen = false;
-		for (i in 0...copyN) { knownInt[i] = argKnownInt[i]; knownF64[i] = argKnownF64[i]; }
-
-		// Emit callee body inline!
-		var cins = cp.ins;
-		for (ipc in 0...cp.insLen) {
-			a.bind(pcLabels[ipc]);
-			if (isIrTgt[ipc]) clearBbState();
-			var w0 = Mem.getI32(cins, ipc * 8);
-			var cc = Mem.getI32(cins, ipc * 8 + 4);
-			var cop = w0 & 0xFF;
-			if (isNew && cop == IrOp.CHECK_CTOR) continue; // statically invoked with `new`!
-			emitOp(ipc, cop, (w0 >>> 8) & 0xFFF, (w0 >>> 20) & 0xFFF, cc);
-		}
-		a.bind(pcLabels[cp.insLen]);
-		movI64(0, Val.UNDEF());
-		a.bind(inlineDone);
-
-		if (isNew) {
-			if (ctorExplicitRet) {
-				// If ctor returned an Obj/Arr/Fn keep x0, else reload inst from callee thisReg
-				a.asrI(true, 16, 0, 48);
-				a.addSubI(0, true, 16, 16, 6);
-				a.cmpI(true, 16, 2);
-				a.bcond(Asm.LS, done);
-			}
-			ldr64(0, 29, nextFpOff + cp.thisReg * 8);
-		}
-
-		// Restore caller compilation state
-		inlineStack.pop();
-		inlineDepth--;
-		p = prevP;
-		pcLabels = prevLabels;
-		epiLabel = prevEpi;
-		pinReg = prevPin;
-		skipProp = prevSkip;
-		fusedCallBid = prevFusedBid;
-		fusedCallPic = prevFusedPic;
-		fusedCallRecv = prevFusedRecv;
-		deadCallDst = prevDeadDst;
-		isIrTgt = prevIrTgt;
-		knownInt = prevKnownInt;
-		knownF64 = prevKnownF64;
-		inlineFpOff = prevFpOff;
-		clearShadow();
-		epochChecked = false;
-		hotArrCapSlack = 0;
-		hotArrDirtyLen = false;
-
-		a.bind(done);
-		storeV(ra, 0);
-		setKnownInt(ra, false);
-
-		addCold(() -> {
-			a.bind(slow);
-			if (isNew) {
-				if (inlineFpOff == 0) flushPins();
-				addrV(0, rb);
-				a.movI(false, 1, nargs, 0);
-				movPtr(2, cic);
-				callHelper(H_CALL_NEW);
-				checkExc();
-			} else if (nargs <= 6) {
-				var realSlow = a.newLabel();
-				emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, realSlow, done);
-				a.bind(realSlow);
-				emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic);
-			} else {
-				emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic);
-			}
-			a.bLabel(done);
-		});
-	}
-
 	// Direct polymorphic JS-to-JS call helper: checks fnReg is compiled JS Fn, allocates frame, calls native!
 	function emitPolyCallChecked(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, slow:Int, done:Int) {
 		loadV(1, fnReg);
@@ -5847,10 +5656,6 @@ class JitA64 {
 		// 2) Direct Inlining or Native JS-to-JS call when CallIC is monomorphic JS function!
 		if (targetPid >= 0) {
 			var cp = Ir.protos[targetPid];
-			if (inlineBytes > 0 && canInline(cp, false)) {
-				emitInlineCall(cp, ra, rb, fnReg, argBase, nargs, isMethod, false, cic);
-				return;
-			}
 			if ((isEligible(cp) || (cp.virtualArgs && nargs <= 8)) && !cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor) {
 				// Trigger eager compile of callee if not yet compiled (recursive safe: check state!)
 				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
@@ -5976,10 +5781,6 @@ class JitA64 {
 
 		if (targetPid >= 0) {
 			var cp = Ir.protos[targetPid];
-			if (inlineBytes > 0 && canInline(cp, true)) {
-				emitInlineCall(cp, ra, rb, rb, argBase, nargs, false, true, cic);
-				return;
-			}
 			if (isEligible(cp)) {
 				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
 				if (calleeEntry.isNull() && cp.id != p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) {
