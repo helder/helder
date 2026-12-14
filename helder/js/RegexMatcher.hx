@@ -12,6 +12,7 @@ import hxmc.rt.StrView;
 // not the thread's stack. Its registers are the captures (a start and an
 // end each, group 0 the match) and the loops' counts and positions; a
 // write to one is logged, and undone when a choice before it is taken.
+@:allow(RegexJit)
 class RegexMatcher {
 	// (each with its operands; CHAR and SET read backwards in a lookbehind)
 	static inline var CHAR = 0; // c

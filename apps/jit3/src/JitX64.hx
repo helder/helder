@@ -4097,6 +4097,31 @@ class JitX64 {
 				addCold(() -> { a.bind(slow); emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic); a.jmp(done); });
 				return true;
 
+			case Rt.B_RX_EXEC if (isMethod && nargs == 1):
+				var slow = a.newLabel(), done = a.newLabel();
+				guardBuiltin(slow);
+				loadV(argReg(0), rb);
+				loadV(argReg(1), argBase);
+				callHelper(JitA64.H_RX_EXEC);
+				checkExc();
+				a.bind(done);
+				storeV(ra, Asm.RAX);
+				addCold(() -> { a.bind(slow); emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic); a.jmp(done); });
+				return true;
+
+			case Rt.B_STR_REPLACE if (isMethod && nargs == 2):
+				var slow = a.newLabel(), done = a.newLabel();
+				guardBuiltin(slow);
+				loadV(argReg(0), rb);
+				loadV(argReg(1), argBase);
+				loadV(argReg(2), argBase + 1);
+				callHelper(JitA64.H_STR_REPLACE);
+				checkExc();
+				a.bind(done);
+				storeV(ra, Asm.RAX);
+				addCold(() -> { a.bind(slow); emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic); a.jmp(done); });
+				return true;
+
 			case _:
 				return false;
 		}

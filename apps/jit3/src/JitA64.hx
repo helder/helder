@@ -158,7 +158,9 @@ class JitA64 {
 	public static inline var H_DEOPT_INLINE        = 68;
 	public static inline var H_MAT_OBJ             = 69;
 	public static inline var H_REGEXP              = 70;
-	public static inline var H_TOTAL               = 71;
+	public static inline var H_RX_EXEC             = 71;
+	public static inline var H_STR_REPLACE         = 72;
+	public static inline var H_TOTAL               = 73;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -254,6 +256,8 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_MATH_SIN * 8, Callback.addr(JitLeaf.hMathSin));
 		Mem.setPtr(helpersTable, H_MATH_COS * 8, Callback.addr(JitLeaf.hMathCos));
 		Mem.setPtr(helpersTable, H_REGEXP * 8, Callback.addr(hRegExp));
+		Mem.setPtr(helpersTable, H_RX_EXEC * 8, Callback.addr(hRxExec));
+		Mem.setPtr(helpersTable, H_STR_REPLACE * 8, Callback.addr(hStrReplace));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -681,6 +685,16 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
 	@:hxmc.callback @:hxmc.fast static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
 	@:hxmc.callback @:hxmc.fast static function hRegExp(pat:I64, flags:I64):I64 return RegExpRt.makeFromVals(pat, flags);
+	@:hxmc.callback @:hxmc.fast static function hRxExec(self:I64, arg0:I64):I64 return RegExpRt.exec(self, arg0);
+	@:hxmc.callback @:hxmc.fast static function hStrReplace(self:I64, a0:I64, a1:I64):I64 {
+		var sPtr = Rt.toStrPtr(self);
+		if (Rt.hasExc) return Val.EXC();
+		if (RegExpRt.isRegExp(a0)) return RegExpRt.strReplace(sPtr, a0, a1);
+		var args = Mem.stack(16);
+		Mem.setI64(args, 0, a0);
+		Mem.setI64(args, 8, a1);
+		return Rt.callBuiltin(Rt.B_STR_REPLACE, self, args, 2);
+	}
 	@:hxmc.callback @:hxmc.fast static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
 		p.deoptCount++;
@@ -7088,6 +7102,39 @@ class JitA64 {
 				a.bLabel(done);
 				a.bind(noL);
 				movI64(0, Val.FALSE());
+				a.bind(done);
+				storeV(ra, 0);
+				setKnownInt(ra, false);
+				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
+				return true;
+
+			case Rt.B_RX_EXEC if (isMethod && nargs == 1):
+				var slow = a.newLabel(), done = a.newLabel();
+				guardBuiltin(slow);
+				loadV(0, rb);
+				loadV(1, argBase);
+				callHelper(H_RX_EXEC);
+				checkExc();
+				clearShadow();
+				emitInvalidateHotArr();
+				emitInvalidateRoArr();
+				a.bind(done);
+				storeV(ra, 0);
+				setKnownInt(ra, false);
+				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
+				return true;
+
+			case Rt.B_STR_REPLACE if (isMethod && nargs == 2):
+				var slow = a.newLabel(), done = a.newLabel();
+				guardBuiltin(slow);
+				loadV(0, rb);
+				loadV(1, argBase);
+				loadV(2, argBase + 1);
+				callHelper(H_STR_REPLACE);
+				checkExc();
+				clearShadow();
+				emitInvalidateHotArr();
+				emitInvalidateRoArr();
 				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, false);

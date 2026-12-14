@@ -1,4 +1,5 @@
 import Ir;
+import RegexJit;
 import Rt;
 import Val;
 import helder.js.Regex.Compiled;
@@ -7,6 +8,10 @@ import helder.js.RegexParser.RegexSyntax;
 import hxmc.I64;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
+
+@:hxmc.c @:hxmc.fast extern class RxMemChr {
+	static function memchr(s:Ptr, c:Int, n:I64):Ptr;
+}
 
 typedef RxEntry = {
 	compiled:Compiled,
@@ -23,6 +28,15 @@ typedef RxEntry = {
 	dotAll:Bool,
 	reqLit:Null<String>,
 	reqMaxBefore:Int,
+	reqLitPtr:Ptr,
+	reqLitLen:Int,
+	litOnlyPtr:Ptr,
+	litOnlyLen:Int,
+	jitEntry:Ptr,
+	jitState:Int,
+	jitHits:Int,
+	firstByte:Int,
+	firstLut:Ptr,
 }
 
 // Fast RegExp runtime for jit3 backed by Helder's SIMD-accelerated Regex engine.
@@ -281,6 +295,42 @@ class RegExpRt {
 			reqLit = rl.lit;
 			reqMaxBefore = rl.maxBefore;
 		}
+		var reqLitPtr = Ptr.nil();
+		var reqLitLen = 0;
+		if (reqLit != null && reqLit.length >= 2) {
+			var allL1 = true;
+			for (i in 0...reqLit.length) if (StringTools.fastCodeAt(reqLit, i) >= 256) { allL1 = false; break; }
+			if (allL1) {
+				reqLitLen = reqLit.length;
+				reqLitPtr = Heap.rawCalloc(reqLitLen);
+				for (i in 0...reqLitLen) Mem.setI8(reqLitPtr, i, StringTools.fastCodeAt(reqLit, i));
+			}
+		}
+		var litOnlyPtr = Ptr.nil();
+		var litOnlyLen = 0;
+		if (comp.literalOnly && comp.prefix != null && comp.prefix.length >= 1) {
+			var allL1 = true;
+			for (i in 0...comp.prefix.length) if (StringTools.fastCodeAt(comp.prefix, i) >= 256) { allL1 = false; break; }
+			if (allL1) {
+				litOnlyLen = comp.prefix.length;
+				litOnlyPtr = Heap.rawCalloc(litOnlyLen);
+				for (i in 0...litOnlyLen) Mem.setI8(litOnlyPtr, i, StringTools.fastCodeAt(comp.prefix, i));
+			}
+		}
+		var firstByte = -1;
+		var firstLut = Ptr.nil();
+		if (comp.prefix != null && comp.prefix.length > 0) {
+			var fc = StringTools.fastCodeAt(comp.prefix, 0);
+			if (fc < 256) firstByte = fc;
+		} else if (comp.ascii != null && comp.highMode == 0) {
+			var cnt = 0, single = -1;
+			for (c in 0...128) if (comp.ascii[c]) { cnt++; single = c; }
+			if (cnt == 1) firstByte = single;
+			else if (cnt > 0 && cnt < 128) {
+				firstLut = Heap.rawCalloc(256);
+				for (c in 0...128) if (comp.ascii[c]) Mem.setI8(firstLut, c, 1);
+			}
+		}
 		var normSource = source == "" ? "(?:)" : source;
 		var entry:RxEntry = {
 			compiled: comp,
@@ -297,6 +347,15 @@ class RegExpRt {
 			dotAll: canonFlags.indexOf("s") >= 0,
 			reqLit: reqLit,
 			reqMaxBefore: reqMaxBefore,
+			reqLitPtr: reqLitPtr,
+			reqLitLen: reqLitLen,
+			litOnlyPtr: litOnlyPtr,
+			litOnlyLen: litOnlyLen,
+			jitEntry: Ptr.nil(),
+			jitState: 0,
+			jitHits: 0,
+			firstByte: firstByte,
+			firstLut: firstLut,
 		};
 		var id = rxPool.length;
 		rxPool.push(entry);
@@ -549,6 +608,130 @@ class RegExpRt {
 		return Val.ofArr(arr);
 	}
 
+	static var repScratch:Ptr = Ptr.nil();
+	static var repScratchCap:Int = 0;
+
+	static function hasByte(p:Ptr, len:Int, b:Int):Bool {
+		var i = 0;
+		while (i < len) {
+			if (Mem.getU8(p, i) == b) return true;
+			i++;
+		}
+		return false;
+	}
+
+	static function ensureRepScratch(need:Int):Ptr {
+		if (need > repScratchCap) {
+			var nc = repScratchCap == 0 ? 4096 : repScratchCap * 2;
+			while (nc < need) nc *= 2;
+			if (!repScratch.isNull()) hxmc.unsafe.LibC.free(repScratch);
+			repScratch = hxmc.unsafe.LibC.malloc((nc : I64));
+			repScratchCap = nc;
+		}
+		return repScratch;
+	}
+
+	static function findLitLatin1(data:Ptr, n:Int, lit:Ptr, litLen:Int, from:Int):Int {
+		if (from + litLen > n) return -1;
+		var b0 = Mem.getU8(lit, 0);
+		if (litLen == 1) {
+			var p = RxMemChr.memchr(data.add(from), b0, ((n - from) : I64));
+			return p.isNull() ? -1 : (p.toI64() - data.toI64()).toInt();
+		}
+		var b1 = Mem.getU8(lit, 1);
+		var pos = from;
+		var lim = n - litLen;
+		while (pos <= lim) {
+			var p = RxMemChr.memchr(data.add(pos), b0, ((lim - pos + 1) : I64));
+			if (p.isNull()) return -1;
+			pos = (p.toI64() - data.toI64()).toInt();
+			if (Mem.getU8(data, pos + 1) == b1) {
+				if (litLen == 2 || hxmc.unsafe.LibC.memcmp(data.add(pos + 2), lit.add(2), ((litLen - 2) : I64)) == 0) return pos;
+			}
+			pos++;
+		}
+		return -1;
+	}
+
+	// Fast native JIT search on Latin-1 Str* (returns 1=match in RegexJit.capsBuf, 0=no match, -1=fallback).
+	static function findJitLatin1(e:RxEntry, sPtr:Ptr, from:Int, sticky:Bool):Int {
+		if (Heap.strIsU16(sPtr)) return -1;
+		var n = Heap.strLen(sPtr);
+		if (from > n) return 0;
+		var data = sPtr.add(Val.STR_DATA);
+		// 1) Pure literal regex fast path using hardware SIMD memchr + memcmp (zero JIT call overhead!)
+		if (e.litOnlyLen > 0) {
+			var ll = e.litOnlyLen;
+			if (sticky) {
+				if (from + ll > n) return 0;
+				if (Mem.getU8(data, from) != Mem.getU8(e.litOnlyPtr, 0)) return 0;
+				if (ll > 1 && hxmc.unsafe.LibC.memcmp(data.add(from + 1), e.litOnlyPtr.add(1), ((ll - 1) : I64)) != 0) return 0;
+				RegexJit.ensureBufs();
+				Mem.setI32(RegexJit.capsBuf, 0, from);
+				Mem.setI32(RegexJit.capsBuf, 4, from + ll);
+				return 1;
+			}
+			var pos = findLitLatin1(data, n, e.litOnlyPtr, ll, from);
+			if (pos < 0) return 0;
+			RegexJit.ensureBufs();
+			Mem.setI32(RegexJit.capsBuf, 0, pos);
+			Mem.setI32(RegexJit.capsBuf, 4, pos + ll);
+			return 1;
+		}
+		// 2) Anchored `^` + known firstByte fast rejection (e.g. `/^ba/.exec(s)` — 2 instructions!)
+		var comp = e.compiled;
+		if (!sticky && comp.anchor == 1) {
+			if (from > 0) return 0;
+			if (e.firstByte >= 0 && (n == 0 || Mem.getU8(data, 0) != e.firstByte)) return 0;
+		}
+		if (e.jitState < 0) return -1;
+		if (e.jitState == 0) {
+			e.jitHits++;
+			if (e.jitHits < 2) return -1;
+			var ent = RegexJit.compile(comp.matcher, comp.anchor, e.firstByte, e.firstLut);
+			if (ent.isNull()) { e.jitState = -1; return -1; }
+			e.jitEntry = ent;
+			e.jitState = 1;
+		}
+		var startK = from;
+		if (!sticky) {
+			// 3) Mandatory literal prefilter (SIMD memchr!) — skips huge non-matching chunks in ns!
+			if (e.reqLitLen >= 2) {
+				var lp = findLitLatin1(data, n, e.reqLitPtr, e.reqLitLen, from);
+				if (lp < 0) return 0;
+				if (e.reqMaxBefore >= 0 && lp - e.reqMaxBefore > startK) startK = lp - e.reqMaxBefore;
+			} else if (e.firstByte >= 0 && n - from >= 16) {
+				var p = RxMemChr.memchr(data.add(from), e.firstByte, ((n - from) : I64));
+				if (p.isNull()) return 0;
+				startK = (p.toI64() - data.toI64()).toInt();
+			}
+		}
+		return RegexJit.run(e.jitEntry, data, n, startK, sticky);
+	}
+
+	static function buildMatchArrJit(sPtr:Ptr, groups:Int):I64 {
+		var count = groups + 1;
+		var arr = Heap.newArr(count, count, Val.ELEM_VAL, Rt.arrProto);
+		var data = Mem.getPtr(arr, Val.ARR_DATA);
+		for (i in 0...count) {
+			var cs = RegexJit.capAt(i * 2);
+			var ce = RegexJit.capAt(i * 2 + 1);
+			if (cs < 0 || ce < 0) {
+				Mem.setI64(data, i * 8, Val.UNDEF());
+			} else {
+				Mem.setI64(data, i * 8, Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
+			}
+		}
+		var pr = Heap.newObj(Val.NULL());
+		Mem.setPtr(pr, Val.OBJ_SHAPE, matchPropsShape);
+		Mem.setI32(pr, Val.OBJ_SHAPE_ID, matchPropsShapeId);
+		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(RegexJit.capAt(0)));
+		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
+		Mem.setPtr(arr, Val.ARR_PROPS, pr);
+		Mem.setI32(arr, Val.ARR_FLAGS, 1);
+		return Val.ofArr(arr);
+	}
+
 	public static function exec(self:I64, arg0:I64):I64 {
 		if (!isRegExp(self)) return Rt.throwError("TypeError", "Method RegExp.prototype.exec called on incompatible receiver");
 		var sPtr = Rt.toStrPtr(arg0);
@@ -556,8 +739,17 @@ class RegExpRt {
 		var o = Val.asPtr(self);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
-		var hs = toHxCached(sPtr);
 		var from = (e.global || e.sticky) ? getLastIndex(o) : 0;
+		var jr = findJitLatin1(e, sPtr, from, e.sticky);
+		if (jr == 0) {
+			if (e.global || e.sticky) setLastIndex(o, 0);
+			return Val.NULL();
+		}
+		if (jr == 1) {
+			if (e.global || e.sticky) setLastIndex(o, RegexJit.capAt(1));
+			return buildMatchArrJit(sPtr, comp.groups);
+		}
+		var hs = toHxCached(sPtr);
 		if (comp.groups == 0) {
 			var end = findBounds(e, hs, from, e.sticky);
 			if (end < 0) {
@@ -583,8 +775,17 @@ class RegExpRt {
 		var o = Val.asPtr(self);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
-		var hs = toHxCached(sPtr);
 		var from = (e.global || e.sticky) ? getLastIndex(o) : 0;
+		var jr = findJitLatin1(e, sPtr, from, e.sticky);
+		if (jr == 0) {
+			if (e.global || e.sticky) setLastIndex(o, 0);
+			return Val.FALSE();
+		}
+		if (jr == 1) {
+			if (e.global || e.sticky) setLastIndex(o, RegexJit.capAt(1));
+			return Val.TRUE();
+		}
+		var hs = toHxCached(sPtr);
 		var end = findBounds(e, hs, from, e.sticky);
 		if (end < 0) {
 			if (e.global || e.sticky) setLastIndex(o, 0);
@@ -614,10 +815,19 @@ class RegExpRt {
 		var pos = 0;
 		var found = false;
 		while (pos <= n) {
-			var end = findBounds(e, hs, pos, e.sticky);
-			if (end < 0) break;
+			var st:Int;
+			var end:Int;
+			var jr = findJitLatin1(e, sPtr, pos, e.sticky);
+			if (jr == 0) break;
+			else if (jr == 1) {
+				st = RegexJit.capAt(0);
+				end = RegexJit.capAt(1);
+			} else {
+				end = findBounds(e, hs, pos, e.sticky);
+				if (end < 0) break;
+				st = matchStart;
+			}
 			found = true;
-			var st = matchStart;
 			Heap.arrPush(out, Val.ofStr(Heap.strSlice(sPtr, st, end - st)));
 			pos = (end == st) ? advanceIndex(hs, end, e.unicode) : end;
 		}
@@ -675,9 +885,98 @@ class RegExpRt {
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
+		var isFn = Val.isFn(repArg);
+		// Fast zero-StringBuf, zero-toHx Latin-1 replacement path (both global and non-global!)
+		if (!isFn && !Heap.strIsU16(sPtr)) {
+			var repPtr = Val.isStr(repArg) ? Val.asPtr(repArg) : Rt.toStrPtr(repArg);
+			if (Rt.hasExc) return Val.EXC();
+			if (!Heap.strIsU16(repPtr)) {
+				var repLen = Heap.strLen(repPtr);
+				var repData = repPtr.add(Val.STR_DATA);
+				// Fast non-global `$1`..`$9` single-capture replacement (e.g. trim regexes!)
+				if (!e.global && repLen == 2 && Mem.getU8(repData, 0) == 36) {
+					var g = Mem.getU8(repData, 1) - 48;
+					if (g >= 1 && g <= 9 && g <= comp.groups) {
+						var jr = findJitLatin1(e, sPtr, 0, e.sticky);
+						if (jr == 0) {
+							if (e.sticky) setLastIndex(o, 0);
+							return Val.ofStr(sPtr);
+						}
+						if (jr == 1) {
+							var st = RegexJit.capAt(0), end = RegexJit.capAt(1);
+							if (e.sticky) setLastIndex(o, end);
+							var cs = RegexJit.capAt(g * 2), ce = RegexJit.capAt(g * 2 + 1);
+							var gl = (cs >= 0 && ce >= cs) ? (ce - cs) : 0;
+							var n = Heap.strLen(sPtr);
+							if (st == 0 && end == n) return Val.ofStr(gl == 0 ? Heap.allocStr(0) : Heap.strSlice(sPtr, cs, gl));
+							var sData = sPtr.add(Val.STR_DATA);
+							var outStr = Heap.allocStr(st + gl + (n - end));
+							var dst = outStr.add(Val.STR_DATA);
+							if (st > 0) hxmc.unsafe.LibC.memcpy(dst, sData, (st : I64));
+							if (gl > 0) hxmc.unsafe.LibC.memcpy(dst.add(st), sData.add(cs), (gl : I64));
+							if (end < n) hxmc.unsafe.LibC.memcpy(dst.add(st + gl), sData.add(end), ((n - end) : I64));
+							return Val.ofStr(outStr);
+						}
+					}
+				}
+				if (repLen == 0 || !hasByte(repData, repLen, 36)) { // no '$'
+					var n = Heap.strLen(sPtr);
+					var sData = sPtr.add(Val.STR_DATA);
+					if (e.global) setLastIndex(o, 0);
+					var jr = findJitLatin1(e, sPtr, 0, e.sticky);
+					if (jr == 0) {
+						if (e.sticky) setLastIndex(o, 0);
+						return Val.ofStr(sPtr);
+					}
+					if (jr == 1) {
+						var st = RegexJit.capAt(0);
+						var end = RegexJit.capAt(1);
+						if (!e.global) {
+							if (e.sticky) setLastIndex(o, end);
+							var outLen = st + repLen + (n - end);
+							var outStr = Heap.allocStr(outLen);
+							var dst = outStr.add(Val.STR_DATA);
+							if (st > 0) hxmc.unsafe.LibC.memcpy(dst, sData, (st : I64));
+							if (repLen > 0) hxmc.unsafe.LibC.memcpy(dst.add(st), repData, (repLen : I64));
+							if (end < n) hxmc.unsafe.LibC.memcpy(dst.add(st + repLen), sData.add(end), ((n - end) : I64));
+							return Val.ofStr(outStr);
+						}
+						// Global Latin-1 replace into scratch buffer
+						var buf = ensureRepScratch(n + repLen + 64);
+						var outPos = 0;
+						var lastPos = 0;
+						var searchPos = 0;
+						var fellBack = false;
+						while (true) {
+							var gap = st - lastPos;
+							var need = outPos + gap + repLen;
+							if (need > repScratchCap) buf = ensureRepScratch(need);
+							if (gap > 0) { hxmc.unsafe.LibC.memcpy(buf.add(outPos), sData.add(lastPos), (gap : I64)); outPos += gap; }
+							if (repLen > 0) { hxmc.unsafe.LibC.memcpy(buf.add(outPos), repData, (repLen : I64)); outPos += repLen; }
+							lastPos = end;
+							searchPos = (end == st) ? (end + 1) : end;
+							if (searchPos > n) break;
+							var jr2 = findJitLatin1(e, sPtr, searchPos, e.sticky);
+							if (jr2 == 0) break;
+							if (jr2 < 0) { fellBack = true; break; }
+							st = RegexJit.capAt(0);
+							end = RegexJit.capAt(1);
+						}
+						if (!fellBack) {
+							var tail = n - lastPos;
+							var outLen = outPos + tail;
+							var outStr = Heap.allocStr(outLen);
+							var dst = outStr.add(Val.STR_DATA);
+							if (outPos > 0) hxmc.unsafe.LibC.memcpy(dst, buf, (outPos : I64));
+							if (tail > 0) hxmc.unsafe.LibC.memcpy(dst.add(outPos), sData.add(lastPos), (tail : I64));
+							return Val.ofStr(outStr);
+						}
+					}
+				}
+			}
+		}
 		var hs = toHxCached(sPtr);
 		var n = hs.length;
-		var isFn = Val.isFn(repArg);
 		var repStr = isFn ? "" : (Val.isStr(repArg) ? toHxCached(Val.asPtr(repArg)) : {
 			var rp = Rt.toStrPtr(repArg);
 			if (Rt.hasExc) return Val.EXC();
@@ -689,12 +988,23 @@ class RegExpRt {
 
 		// Fast path for non-global plain-string replacement without StringBuf/capture/fn overhead
 		if (!e.global && !isFn && !hasDollar) {
-			var end = findBounds(e, hs, 0, e.sticky);
-			if (end < 0) {
+			var st:Int;
+			var end:Int;
+			var jr = (!comp.literalOnly && comp.fastSet == null) ? findJitLatin1(e, sPtr, 0, e.sticky) : -1;
+			if (jr == 0) {
 				if (e.sticky) setLastIndex(o, 0);
 				return Val.ofStr(sPtr);
+			} else if (jr == 1) {
+				st = RegexJit.capAt(0);
+				end = RegexJit.capAt(1);
+			} else {
+				end = findBounds(e, hs, 0, e.sticky);
+				if (end < 0) {
+					if (e.sticky) setLastIndex(o, 0);
+					return Val.ofStr(sPtr);
+				}
+				st = matchStart;
 			}
-			var st = matchStart;
 			if (e.sticky) setLastIndex(o, end);
 			if (repStr.length == 0) {
 				if (st == 0) return Val.ofStr(Heap.strSlice(sPtr, end, n - end));
@@ -719,14 +1029,30 @@ class RegExpRt {
 			var end:Int;
 			var caps:Null<Array<Int>> = null;
 			if (!needCaps) {
-				end = findBounds(e, hs, searchPos, e.sticky);
-				if (end < 0) break;
-				st = matchStart;
+				var jr = findJitLatin1(e, sPtr, searchPos, e.sticky);
+				if (jr == 0) break;
+				else if (jr == 1) {
+					st = RegexJit.capAt(0);
+					end = RegexJit.capAt(1);
+				} else {
+					end = findBounds(e, hs, searchPos, e.sticky);
+					if (end < 0) break;
+					st = matchStart;
+				}
 			} else {
-				caps = findCaps(e, hs, searchPos, e.sticky);
-				if (caps == null) break;
-				st = caps[0];
-				end = caps[1];
+				var jr = findJitLatin1(e, sPtr, searchPos, e.sticky);
+				if (jr == 0) break;
+				else if (jr == 1) {
+					st = RegexJit.capAt(0);
+					end = RegexJit.capAt(1);
+					var ng = comp.groups * 2 + 2;
+					caps = [for (ci in 0...ng) RegexJit.capAt(ci)];
+				} else {
+					caps = findCaps(e, hs, searchPos, e.sticky);
+					if (caps == null) break;
+					st = caps[0];
+					end = caps[1];
+				}
 			}
 			matchedAny = true;
 			if (out == null) out = new StringBuf();
