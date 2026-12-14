@@ -417,7 +417,7 @@ class Compiled {
 	}
 
 	#if (target.name == "hxmc")
-	static function nibbles(set:helder.js.RegexMatcher.CharSet):haxe.io.Bytes {
+	public static function nibbles(set:helder.js.RegexMatcher.CharSet):haxe.io.Bytes {
 		var lut = haxe.io.Bytes.alloc(32 + 256);
 		for (h in 0...8) lut.set(16 + h, 1 << h);
 		for (c in 0...128) if (set.has(c)) {
@@ -472,7 +472,7 @@ class Compiled {
 	}
 
 	// (the first place from k before n whose code unit is not lut's: n where there is none)
-	@:hxmc.kernel static function spanKernel(s:String, k:Int, n:Int, lut:ReadOnlySpan<UInt8>):Int {
+	@:hxmc.kernel public static function spanKernel(s:String, k:Int, n:Int, lut:ReadOnlySpan<UInt8>):Int {
 		var u = StrView.units1(s);
 		var i = k;
 		if (i + 16 <= n) {

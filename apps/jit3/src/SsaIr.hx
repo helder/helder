@@ -863,7 +863,11 @@ class SsaBuilder {
 
 					case IrOp.ADD | IrOp.SUB | IrOp.MUL:
 						var va = readVal(rb), vb = readVal(c);
-						if (p.hasDeoptedPc(pc)) {
+						var isKnownStrAdd = op == IrOp.ADD && (
+							(fn.insts[va].op == SsaOp.CONST_VAL && Val.isStr(fn.insts[va].imm64))
+							|| (fn.insts[vb].op == SsaOp.CONST_VAL && Val.isStr(fn.insts[vb].imm64))
+						);
+						if (isKnownStrAdd || p.hasDeoptedPc(pc)) {
 							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
 							bh.a = boxIfNeeded(va); bh.b = boxIfNeeded(vb);
 							bh.imm = op == IrOp.ADD ? JitA64.H_ADD : (op == IrOp.SUB ? JitA64.H_SUB : JitA64.H_MUL);

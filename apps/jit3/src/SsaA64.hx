@@ -2043,9 +2043,7 @@ class SsaA64 {
 					for (i in copyN...cp.localCount) str64(4, 3, i * 8);
 				}
 				a.movR(true, 0, 3);
-				// x1 = Fn* already, x17 = FM_ENTRY already!
-				a.movR(true, 2, R_GLOB);
-				a.movR(true, 3, R_HELP);
+				// x1 = Fn* already, x17 = FM_ENTRY already; R_GLOB/R_HELP pinned by jitEntryTramp!
 				a.blr(17);
 				addSp(fbytes);
 				a.pair(true, 2, 6, Asm.SP, 16, 2); // x2 = inst, x6 = prevNt
@@ -2147,9 +2145,7 @@ class SsaA64 {
 					for (i in copyN...cp.localCount) str64(4, 3, i * 8);
 				}
 				a.movR(true, 0, 3);
-				// x1 = Fn* already
-				a.movR(true, 2, R_GLOB);
-				a.movR(true, 3, R_HELP);
+				// x1 = Fn* already; R_GLOB/R_HELP pinned by jitEntryTramp!
 				a.blr(17);
 				addSp(fbytes);
 				checkExc();
@@ -2169,10 +2165,21 @@ class SsaA64 {
 			return;
 		}
 
-		// Megamorphic JS call site (tpid == -2, >4 targets): direct FnMeta JIT-to-JIT dispatch!
-		if (!isFnCall && tpid == -2 && nargs <= 6) {
+		// Megamorphic JS call site (tpid == -2) OR Function.prototype.call (tpid == -(B_FN_CALL+1)): direct FnMeta JIT-to-JIT dispatch!
+		var isDirectFnCall = isMeth && !isFnCall && tpid == -(Rt.B_FN_CALL + 1) && nargs >= 1 && nargs <= 7;
+		if ((!isFnCall && tpid == -2 && nargs <= 6) || isDirectFnCall) {
 			var slow = a.newLabel(), done = a.newLabel();
-			getGprIn(ins.b, 1);
+			if (isDirectFnCall) {
+				getGprIn(ins.b, 1);
+				checkTag(1, 6); a.bcond(Asm.NE, slow); // fn must be T_FN
+				a.logicI(0, true, 1, 1, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
+				a.cmnI(false, 16, Rt.B_FN_CALL + 1); // pid == -(B_FN_CALL + 1)
+				a.bcond(Asm.NE, slow);
+				getGprIn(ins.a, 1); // target JS fn = self!
+			} else {
+				getGprIn(ins.b, 1);
+			}
 			checkTag(1, 6); a.bcond(Asm.NE, slow); // T_FN (-6)
 			a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
 			a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
@@ -2190,34 +2197,36 @@ class SsaA64 {
 			a.movSp(Asm.SP, 7);
 			str64(6, Asm.SP, 0);
 			a.addSubI(0, true, 0, 7, 16); // x0 = calleeRegs
-			// Fill 0..localCount-1 with UNDEF
+			// Fill 0..localCount-1 with UNDEF (using scratch x2, x3 — never clobbering allocatable x8..x15!)
 			a.ldst(true, 4, false, false, 7, 4, Val.FM_LOCAL_CNT);
 			var fillEnd = a.newLabel(), fillLoop = a.newLabel();
 			a.cbz(false, 7, fillEnd);
-			movI64(8, Val.UNDEF());
-			a.movI(true, 9, 0, 0);
+			movI64(2, Val.UNDEF());
+			a.movI(true, 3, 0, 0);
 			a.bind(fillLoop);
-			a.ldstR(false, 8, false, true, 8, 0, 9, true, 3);
-			a.addSubI(0, false, 9, 9, 1);
-			a.cmpR(false, 9, 7);
+			a.ldstR(false, 8, false, true, 2, 0, 3, true, 3);
+			a.addSubI(0, false, 3, 3, 1);
+			a.cmpR(false, 3, 7);
 			a.bcond(Asm.LO, fillLoop);
 			a.bind(fillEnd);
-			if (nargs > 0) {
+			var effNargs = isDirectFnCall ? (nargs - 1) : nargs;
+			var argOff = isDirectFnCall ? 1 : 0;
+			if (effNargs > 0) {
 				a.ldst(true, 4, false, false, 7, 4, Val.FM_ARG_COUNT);
-				for (i in 0...nargs) {
+				for (i in 0...effNargs) {
 					var skipA = a.newLabel();
 					a.cmpI(false, 7, i);
 					a.bcond(Asm.LS, skipA);
-					getGprIn(ins.args[i], 8);
-					str64(8, 0, i * 8);
+					getGprIn(ins.args[argOff + i], 2);
+					str64(2, 0, i * 8);
 					a.bind(skipA);
 				}
 			}
 			a.ldst(true, 4, false, false, 7, 4, Val.FM_THIS_REG);
-			if (isMeth) getGprIn(ins.a, 8) else movI64(8, Val.UNDEF());
-			a.ldstR(false, 8, false, true, 8, 0, 7, true, 3);
-			a.movR(true, 2, R_GLOB);
-			a.movR(true, 3, R_HELP);
+			if (isDirectFnCall) getGprIn(ins.args[0], 2)
+			else if (isMeth) getGprIn(ins.a, 2)
+			else movI64(2, Val.UNDEF());
+			a.ldstR(false, 8, false, true, 2, 0, 7, true, 3);
 			a.blr(17);
 			ldr64(16, Asm.SP, 0);
 			a.movSp(Asm.SP, 16);

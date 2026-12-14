@@ -427,34 +427,41 @@ class RegExpRt {
 		return i + 1;
 	}
 
-	// Find first match starting at or after `from` (or strictly at `from` if sticky).
-	// Returns null on no match, or [start, end, ...captures].
-	static function findCaps(e:RxEntry, s:String, from:Int, sticky:Bool):Null<Array<Int>> {
+	// Zero-allocation match with captures in comp.matcher.caps (returns true on match, false on miss).
+	static function findCapsInPlace(e:RxEntry, s:String, from:Int, sticky:Bool):Bool {
 		var comp = e.compiled;
 		var n = s.length;
-		if (from > n) return null;
-		if (sticky) return comp.attempt(s, from);
+		if (from > n) return false;
+		var m = comp.matcher;
+		if (sticky) return m.matchInPlace(s, from);
 		var reqLit = e.reqLit;
 		var reqMaxBefore = e.reqMaxBefore;
 		var k = from;
+		var lp = -1;
 		if (reqLit != null) {
-			var lp = s.indexOf(reqLit, k);
-			if (lp < 0) return null;
+			lp = s.indexOf(reqLit, k);
+			if (lp < 0) return false;
 			if (reqMaxBefore >= 0 && lp - reqMaxBefore > k) k = lp - reqMaxBefore;
 		}
 		while (k <= n) {
 			k = comp.scan(s, k);
-			if (k < 0 || k > n) return null;
-			var caps = comp.attempt(s, k);
-			if (caps != null) return caps;
+			if (k < 0 || k > n) return false;
+			if (m.matchInPlace(s, k)) return true;
 			k++;
-			if (reqLit != null && reqMaxBefore >= 0) {
-				var lp = s.indexOf(reqLit, k);
-				if (lp < 0) return null;
+			if (reqLit != null && reqMaxBefore >= 0 && k > lp) {
+				lp = s.indexOf(reqLit, k);
+				if (lp < 0) return false;
 				if (lp - reqMaxBefore > k) k = lp - reqMaxBefore;
 			}
 		}
-		return null;
+		return false;
+	}
+
+	// Find first match starting at or after `from` (or strictly at `from` if sticky).
+	// Returns null on no match, or [start, end, ...captures].
+	static function findCaps(e:RxEntry, s:String, from:Int, sticky:Bool):Null<Array<Int>> {
+		if (!findCapsInPlace(e, s, from, sticky)) return null;
+		return e.compiled.matcher.copyCaps(e.compiled.groups);
 	}
 
 	// Zero-allocation match returning start in matchStart and end as return value (-1 on miss).
@@ -471,8 +478,9 @@ class RegExpRt {
 		var reqLit = e.reqLit;
 		var reqMaxBefore = e.reqMaxBefore;
 		var k = from;
+		var lp = -1;
 		if (reqLit != null) {
-			var lp = s.indexOf(reqLit, k);
+			lp = s.indexOf(reqLit, k);
 			if (lp < 0) return -1;
 			if (reqMaxBefore >= 0 && lp - reqMaxBefore > k) k = lp - reqMaxBefore;
 		}
@@ -482,13 +490,36 @@ class RegExpRt {
 			var end = comp.matchEndAt(s, k);
 			if (end >= 0) { matchStart = k; return end; }
 			k++;
-			if (reqLit != null && reqMaxBefore >= 0) {
-				var lp = s.indexOf(reqLit, k);
+			if (reqLit != null && reqMaxBefore >= 0 && k > lp) {
+				lp = s.indexOf(reqLit, k);
 				if (lp < 0) return -1;
 				if (lp - reqMaxBefore > k) k = lp - reqMaxBefore;
 			}
 		}
 		return -1;
+	}
+
+	static function buildMatchArrInPlace(sPtr:Ptr, matcher:helder.js.RegexMatcher, groups:Int):I64 {
+		var count = groups + 1;
+		var arr = Heap.newArr(count, count, Val.ELEM_VAL, Rt.arrProto);
+		var data = Mem.getPtr(arr, Val.ARR_DATA);
+		for (i in 0...count) {
+			var cs = matcher.capAt(i * 2);
+			var ce = matcher.capAt(i * 2 + 1);
+			if (cs < 0 || ce < 0) {
+				Mem.setI64(data, i * 8, Val.UNDEF());
+			} else {
+				Mem.setI64(data, i * 8, Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
+			}
+		}
+		var pr = Heap.newObj(Val.NULL());
+		Mem.setPtr(pr, Val.OBJ_SHAPE, matchPropsShape);
+		Mem.setI32(pr, Val.OBJ_SHAPE_ID, matchPropsShapeId);
+		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(matcher.capStart()));
+		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
+		Mem.setPtr(arr, Val.ARR_PROPS, pr);
+		Mem.setI32(arr, Val.ARR_FLAGS, 1);
+		return Val.ofArr(arr);
 	}
 
 	static function buildMatchArr(sPtr:Ptr, hs:String, start:Int, end:Int, caps:Null<Array<Int>>, groups:Int):I64 {
@@ -536,13 +567,13 @@ class RegExpRt {
 			if (e.global || e.sticky) setLastIndex(o, end);
 			return buildMatchArr(sPtr, hs, matchStart, end, null, 0);
 		}
-		var caps = findCaps(e, hs, from, e.sticky);
-		if (caps == null) {
+		if (!findCapsInPlace(e, hs, from, e.sticky)) {
 			if (e.global || e.sticky) setLastIndex(o, 0);
 			return Val.NULL();
 		}
-		if (e.global || e.sticky) setLastIndex(o, caps[1]);
-		return buildMatchArr(sPtr, hs, caps[0], caps[1], caps, comp.groups);
+		var m = comp.matcher;
+		if (e.global || e.sticky) setLastIndex(o, m.capEnd());
+		return buildMatchArrInPlace(sPtr, m, comp.groups);
 	}
 
 	public static function test(self:I64, arg0:I64):I64 {
@@ -656,8 +687,8 @@ class RegExpRt {
 		var needCaps = isFn || (hasDollar && comp.groups > 0);
 		if (e.global) setLastIndex(o, 0);
 
-		// Fast path for non-global empty replacement without capture/fn overhead
-		if (!e.global && !isFn && repStr.length == 0) {
+		// Fast path for non-global plain-string replacement without StringBuf/capture/fn overhead
+		if (!e.global && !isFn && !hasDollar) {
 			var end = findBounds(e, hs, 0, e.sticky);
 			if (end < 0) {
 				if (e.sticky) setLastIndex(o, 0);
@@ -665,9 +696,17 @@ class RegExpRt {
 			}
 			var st = matchStart;
 			if (e.sticky) setLastIndex(o, end);
-			if (st == 0) return Val.ofStr(Heap.strSlice(sPtr, end, n - end));
-			if (end == n) return Val.ofStr(Heap.strSlice(sPtr, 0, st));
-			return Val.ofStr(Heap.concatStr(Heap.strSlice(sPtr, 0, st), Heap.strSlice(sPtr, end, n - end)));
+			if (repStr.length == 0) {
+				if (st == 0) return Val.ofStr(Heap.strSlice(sPtr, end, n - end));
+				if (end == n) return Val.ofStr(Heap.strSlice(sPtr, 0, st));
+				return Val.ofStr(Heap.concatStr(Heap.strSlice(sPtr, 0, st), Heap.strSlice(sPtr, end, n - end)));
+			}
+			var rp = Val.isStr(repArg) ? Val.asPtr(repArg) : Rt.toStrPtr(repArg);
+			var prefix = st > 0 ? Heap.strSlice(sPtr, 0, st) : Ptr.nil();
+			var suffix = end < n ? Heap.strSlice(sPtr, end, n - end) : Ptr.nil();
+			var res = prefix.isNull() ? rp : Heap.concatStr(prefix, rp);
+			if (!suffix.isNull()) res = Heap.concatStr(res, suffix);
+			return Val.ofStr(res);
 		}
 
 		var out:StringBuf = null;

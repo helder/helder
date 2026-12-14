@@ -2164,10 +2164,20 @@ class SsaX64 {
 			return;
 		}
 
-		// Megamorphic JS call site (tpid == -2, >4 targets): direct FnMeta JIT-to-JIT dispatch!
-		if (!isFnCall && tpid == -2 && nargs <= 6) {
+		// Megamorphic JS call site (tpid == -2) OR Function.prototype.call (tpid == -(B_FN_CALL+1)): direct FnMeta JIT-to-JIT dispatch!
+		var isDirectFnCall = isMeth && !isFnCall && tpid == -(Rt.B_FN_CALL + 1) && nargs >= 1 && nargs <= 7;
+		if ((!isFnCall && tpid == -2 && nargs <= 6) || isDirectFnCall) {
 			var slow = a.newLabel(), done = a.newLabel();
-			getGprIn(ins.b, Asm.RAX);
+			if (isDirectFnCall) {
+				getGprIn(ins.b, Asm.RAX);
+				checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
+				untagPtr(Asm.RCX, Asm.RAX);
+				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+				a.aluRI(Asm.CMP, 4, Asm.RDX, -(Rt.B_FN_CALL + 1)); a.jcc(CC.NE, slow);
+				getGprIn(ins.a, Asm.RAX); // target JS fn = self!
+			} else {
+				getGprIn(ins.b, Asm.RAX);
+			}
 			checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN (-6)
 			untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
 			a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
@@ -2198,19 +2208,23 @@ class SsaX64 {
 			a.aluRR(Asm.CMP, 4, Asm.RDX, Asm.RCX);
 			a.jcc(CC.B, fillLoop);
 			a.bind(fillEnd);
-			if (nargs > 0) {
+			var effNargs = isDirectFnCall ? (nargs - 1) : nargs;
+			var argOff = isDirectFnCall ? 1 : 0;
+			if (effNargs > 0) {
 				a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_ARG_COUNT));
-				for (i in 0...nargs) {
+				for (i in 0...effNargs) {
 					var skipA = a.newLabel();
 					a.aluRI(Asm.CMP, 4, Asm.RCX, i);
 					a.jcc(CC.BE, skipA);
-					getGprIn(ins.args[i], Asm.RAX);
+					getGprIn(ins.args[argOff + i], Asm.RAX);
 					a.store(8, new M(Asm.R9, i * 8), Asm.RAX);
 					a.bind(skipA);
 				}
 			}
 			a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_THIS_REG));
-			if (isMeth) getGprIn(ins.a, Asm.RAX) else movI64(Asm.RAX, Val.UNDEF());
+			if (isDirectFnCall) getGprIn(ins.args[0], Asm.RAX)
+			else if (isMeth) getGprIn(ins.a, Asm.RAX)
+			else movI64(Asm.RAX, Val.UNDEF());
 			a.store(8, new M(Asm.R9, 0, Asm.RCX, 8), Asm.RAX);
 			// Call R10(calleeRegs, Fn*, globals, helpers)
 			a.load(8, Asm.RDX, new M(Asm.RSP, extraShadow + 8)); // Fn*
