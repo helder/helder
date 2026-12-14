@@ -86,6 +86,13 @@ class Rt {
 
 	// (the nursery's bump pointer and its limit for zeroed objects, read by
 	// hxmc's own inline allocation: MemLower.alloc)
+	// (rt_sp_hw: the highest the shadow stack reached since the last
+	// collection, which zeroes [rt_sp, rt_sp_hw). Compiled code raises it to
+	// its frame's extent at entry, before it writes there: Jit.raiseHw)
+	@:keep @:hxmc.export("jit2_sp_hw_now")
+	static function spHwNow():Ptr return Mem.tlsGet("rt_sp_hw");
+	public static var spHwAddr:Ptr;
+
 	@:keep @:hxmc.export("jit2_young_ptr_now")
 	static function youngPtrNow():Ptr return Mem.tlsGet("rt_young_ptr");
 
@@ -123,6 +130,8 @@ class Rt {
 		spAddr = tp.add(tlsOffset(Lib.sym("jit2_sp_now")));
 		youngPtr = tp.add(tlsOffset(Lib.sym("jit2_young_ptr_now")));
 		youngLimit = tp.add(tlsOffset(Lib.sym("jit2_young_limit_now")));
+		spHwAddr = tp.add(tlsOffset(Lib.sym("jit2_sp_hw_now")));
+		if (Mem.getI64(spHwAddr, 0) != Mem.tlsGet("rt_sp_hw").toI64()) throw "jit2: rt_sp_hw not where its code reads it";
 		if (Mem.getI64(youngPtr, 0) != Mem.tlsGet("rt_young_ptr").toI64()) throw "jit2: rt_young_ptr not where its code reads it";
 		if (Mem.getI64(youngLimit, 0) != Mem.tlsGet("rt_young_limit").toI64()) throw "jit2: rt_young_limit not where its code reads it";
 		if (Mem.getI64(spAddr, 0) != Mem.tlsGet("rt_sp").toI64()) throw "jit2: rt_sp not where its code reads it";

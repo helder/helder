@@ -1182,6 +1182,7 @@ class Jit {
 	function rtVar(name:String):Int
 		return i64(switch name {
 			case "sp": spAddr.toI64();
+			case "sp_hw": spHwAddr.toI64();
 			case "stack_limit": stackLimit.toI64();
 			case "young_start": youngStart.toI64();
 			case "young_end": youngEnd.toI64();
@@ -2606,11 +2607,13 @@ class Jit {
 		// (frames past the limit: RangeError)
 		var over = block(true), ok = block();
 		var lim = i64((frameWords + 64) * 8);
-		br(cmp(CUGt, op2(Add, I64, fp, lim), rtVar("stack_limit")), over, ok);
+		var ext = op2(Add, I64, fp, lim);
+		br(cmp(CUGt, ext, rtVar("stack_limit")), over, ok);
 		cur = over;
 		helper("jit2_stack_overflow", [], [], I64, false);
 		ret(i64(HOLE));
 		cur = ok;
+		raiseHw(ext);
 		// (code a newer compilation replaced, reached through a function object
 		// that still holds it: on to the newer. Not on a resume entry: a
 		// resume is of this code's own exit state, which the newer may lack)
@@ -2873,6 +2876,30 @@ class Jit {
 			case B.return_ | B.return_undef | B.throw_ | B.throw_error: [];
 			case _: [next];
 		}
+	}
+
+	// The collector's invariant (hxmc Gc.hx): each collection zeroes the shadow
+	// stack's words in [rt_sp, rt_sp_hw), and a word above rt_sp holds 0 or a
+	// reference stored since the last collection. hxmc's pushes keep it by
+	// raising rt_sp_hw before they write (MirWriter.raiseHw); so must
+	// compiled code, which writes its frame without a push: at every entry
+	// (the normal one, OSR's and resume entries alike: they pass here) it
+	// raises rt_sp_hw to its frame's whole extent, the stack-limit check's
+	// (frameWords + the margin + stackExtra: its homes, the frames its calls
+	// and inlined bodies write past it), before anything writes there. Every
+	// later store of rt_sp (helper, exit, IC probe: fp + frameWords; callJs:
+	// fp + frameWords + 3 + argc <= stackExtra's) is below that, so needs no
+	// raise. Without it, words of frames popped since a collection kept
+	// references the next collection moved, and a later frame there that
+	// reached a helper before writing them had them scanned as roots
+	// (EXPERIMENTS E32-A9). On a cold path: raised only after a collection.
+	public function raiseHw(top:Int) {
+		var hwA = rtVar("sp_hw"), up = block(true), done = block();
+		br(cmp(CUGt, top, load(hwA, 0, Opt.MCallOnly)), up, done);
+		cur = up;
+		store(hwA, 0, top, Opt.MOther);
+		jmp(done);
+		cur = done;
 	}
 
 	// ---- helpers: calls to the runtime. One that may collect (gc) stores the

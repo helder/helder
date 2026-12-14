@@ -3136,6 +3136,44 @@ function entry, to fp plus the frame's words and its calls' frames,
 should cost less. Base.hx's templates need the same. The patch is
 `$SCR/wa/hwfix-proposal.patch`. For the user and the runtime's owner:
 this is a memory-safety fix to the collector contract, not mine to land.
+(Then cleared by the lead and landed as A9, raising rt_sp_hw at frame entry.)
+
+### A9: rt_sp_hw raised at every compiled frame's entry (the collector's invariant)
+
+This restores the invariant in hxmc's Gc.hx that A8b found broken: each
+collection zeroes [rt_sp, rt_sp_hw), so every word at or above rt_sp_hw
+is 0. That holds only if every writer raises rt_sp_hw before it writes.
+hxmc's pushes do (MirWriter.raiseHw). jit2's code now does too.
+`Jit.raiseHw` raises rt_sp_hw on a cold path to the frame's whole extent:
+fp plus the stack check's (frameWords + 64 + stackExtra) words, which
+already bounds what the frame, its calls' outgoing frames and its inlined
+bodies write. The raise sits at the entry of every compiled frame:
+Jit.build, Graph.hx's entry and Base.hx's prologue. It comes right after
+the stack check, so OSR and resume entries (any-pc baseline resume
+included) pass it too. The stores of rt_sp at helpers, exits, the IC probe
+and callJs all lie within that extent and need nothing more. The runtime's
+frames are covered as follows. `Lib.callFn` and `callTop` write a callee's
+arguments with rt_sp raised over them, and nothing allocates before the
+callee's entry, or before a hxmc push (the lazy compile, jit2_exit), raises
+rt_sp_hw over them. Exits write within the frame that was raised. Rt.hx
+exports rt_sp_hw's address, and Lib.hx registers the symbol.
+
+Before and after, with `gcsweep.mjs` (`setarch -R`, RT_MINOR_KB 6..41, no
+flags, F, G and G `--field-reps`). The first binary is HEAD without the
+raise, the second with it:
+- test `gcrichards.js` (the richards found crashing): 37/144 crashed,
+  then 0/144.
+- new test `gcleafdeep.js` (deep frames of references, a collection while
+  shallow, then as deep a recursion whose frames keep numbers in registers
+  and allocate before writing their words; RT_MINOR_KB 4..40): 136/148
+  crashed, then 0/148. In the suite it fails 16 of 44 lanes without the
+  raise.
+
+A8b's same-binary experiment (raising at every rt_sp store): 8/250 crashed,
+then 0/250. Steady Ir cost of the entry raise, G: deltablue
+115.93 -> 117.54 (+1.4%), richards 80.52 -> 81.61 (+1.4%), raytrace
+15.24 -> 15.27, nbody and matmul unchanged. Raising at every rt_sp store
+had cost 3-4%. All lanes 3476/0.
 
 ## E33: field representations, number boxing, the backend (worker B)
 

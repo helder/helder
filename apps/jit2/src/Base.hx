@@ -370,6 +370,19 @@ class Base {
 			a.aluRR(Asm.XOR, 4, RAX, RAX);
 			a.jmp(epi);
 		});
+		// (rt_sp_hw raised to the frame's extent, RAX, before anything writes
+		// there, resume entries included: the collector's invariant, Jit.raiseHw)
+		imm64(RCX, spHwAddr.toI64());
+		a.load(8, RDX, new M(RCX, 0));
+		a.aluRR(Asm.CMP, 8, RAX, RDX);
+		var up = a.newLabel(), upDone = a.newLabel();
+		a.jcc(CC.A, up);
+		cold.push(() -> {
+			a.bind(up);
+			a.store(8, new M(RCX, 0), RAX);
+			a.jmp(upDone);
+		});
+		a.bind(upDone);
 		// (argc -2 - i: resumed at the i-th loop header, the frame its words)
 		var resumeDisp = -1;
 		if (!top) {
