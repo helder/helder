@@ -3035,6 +3035,32 @@ allocation's slow way a call that keeps facts (it only allocates). raytrace
 transitions (`this.x = ...`) clear every fact anyway; keeping them needs
 to know the new object has not escaped.
 
+### A7 (killed): hxmc's optimizer on the optimizing tier only
+
+E5 turned Opt off for tier 0. Its GVN would remove what the hot asm
+shows on richards and raytrace: an object's reference test and type load
+repeated within a function, a field load repeated after a branch. So I
+tried an `--opt-tier` flag that runs `Opt.run` on non-baseline, non-region
+compiles only. Steady Ir, G: matmul 14.22 -> 13.24, nbody 24.57 -> 22.82,
+raytrace 15.71 -> 14.74, deltablue 115.76 -> 114.92, richards
+82.71 -> 78.16. With `--field-reps`: nbody 11.96 -> 10.96, raytrace
+11.51 -> 10.69, richards 69.35 -> 60.29. Code is 5-10% smaller. Compile
+ms (h4, best of 3) rises 7-54%: raytrace 48 -> 69, richards 53 -> 82,
+deltablue 65 -> 80. Lanes `ot0`/`gcot` passed 152/0.
+
+**Killed.** Two reasons. First, compile ms fails the gate (more than 15%
+worse). Second, a crash. richards segfaults in the runtime under
+`RT_MINOR_KB` 4-16 with `setarch -R`, at F `--opt-tier`. The existing
+`--opt` crashes the same way with F (a34, no change of mine), and so does
+G with `--field-reps`. It goes away and comes back with unrelated flags,
+and even with the size of the environment. So it depends on the memory
+layout, like A4's stale root. Running Opt on only one function
+(HandlerTask.run, id 24) is enough to crash. That function has no loop,
+and its MIR after Opt is the same with and without LICM, yet turning LICM
+off "fixes" it. Not diagnosed. Until it is, `--opt` is not GC-safe under
+tiers (the `opt` lane runs neither tiers nor a small nursery). Nothing
+committed but this note.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger
