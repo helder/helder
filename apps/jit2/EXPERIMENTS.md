@@ -3559,6 +3559,10 @@ No cause was found for the time gap at equal Ir: there are no perf counters
 here, and this may be code placement. That is one more reason
 --dbl-arrays stays off by default.
 
+For a default-on decision, at 663afa5 every lane passes with
+`--dbl-arrays --field-reps` added and JIT2_CHECK_DBL set (3476/3476), and
+again with RT_MINOR_KB=16 on top (3476/3476).
+
 Not done, next: double fields as raw storage (above: a separate raw
 buffer per object, or staying with B1's boxed DBL words); holey double
 arrays (a hole NaN pattern; today a hole makes words); hoisting the
