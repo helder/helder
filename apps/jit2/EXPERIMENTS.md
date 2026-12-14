@@ -4318,6 +4318,37 @@ Where the rest goes:
   (gcleafdeep, gcrichards) under G --graph2 --graph2-inline: 72 runs,
   0 failed.
 
+### F2: frame words kept home past an inlined call's exits and slow path
+
+- Each inlined call stored the caller's references again: slots 0, 1, 3,
+  5..9 and 14 on raytrace, three times per loop iteration. j.spill stores
+  only slots that are not homed, but Graph's restore() clears homed. It
+  runs after the blocks for an inlined body's exits (A5) and at a slow
+  path's merge (withSlow).
+  - After the exits' blocks, homed is now put back as it was. Those blocks
+    end in exits, and the main path's frame words are unchanged.
+  - At withSlow's merge, a slot is homed if both paths left it homed. Where
+    the paths' values differ, the frame then holds the phi's value.
+- Steady Ir per call (k_*, M), walker / --graph2 / --graph2-inline:
+  raytrace 15.25 / 18.85 / 15.74 (16.33 at F1); richards 80.35 / 85.84 /
+  81.90; deltablue 115.80 / 122.42 / 121.46. Whole run (k_6): raytrace
+  546M (593M at F1), richards 929M, deltablue 1236M; --graph2 alone 384M,
+  795M, 1218M.
+- Still short of the gate, so the flag stays off. What is left, by
+  program:
+  - raytrace (+0.5M per call): register pressure in intersect.
+  - richards (+1.5M): schedule's loop is 24 instructions longer per
+    iteration than the walker's. The inlined isHeldOrSuspended's `||`
+    joins and the polymorphic `run()` slow path lose what is known about
+    `this.currentTcb`. Graph clears all facts at a slow path's merge, so
+    it tests the object again where the walker tests only the shape.
+    `!== null` is also a sete/xor/test chain there.
+  - deltablue (+5.7M): not broken down further. Its time is spread
+    differently from the walker's: fn 29 holds 1.3G Ir on k_30 where the
+    walker has it in benchDeltaBlue and fns 24 and 25.
+- All lanes: 4183 passed (after E37-E1), 0 failed. gcsweep under G --graph2
+  --graph2-inline: 72 runs, 0 failed.
+
 ## E37: raw double fields (`--raw-fields`, requires `--field-reps`; worker E)
 
 Approved by the user (2026-12-13): raw double fields and packed double

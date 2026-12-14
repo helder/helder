@@ -1828,13 +1828,13 @@ class Graph {
 	function withSlow(fast:MBlock->Int, slow:Void->Int):Int {
 		var st0 = save(), slowB = j.block(true);
 		var rF = fast(slowB);
-		var stF = save(), bF = j.cur;
+		var stF = save(), bF = j.cur, homedF = j.homed.copy();
 		var done = j.block();
 		j.jmp(done);
 		j.cur = slowB;
 		restore(st0);
 		var rS = slow();
-		var stS = save();
+		var stS = save(), homedS = j.homed.copy();
 		j.jmp(done);
 		j.cur = done;
 		restore(stF);
@@ -1843,6 +1843,9 @@ class Graph {
 			if (stF.kind[s] != stS.kind[s]) bail("kinds that differ after a slow path");
 			j.set(s, stF.kind[s], j.phi(K.ty(stF.kind[s]), [stF.val[s], stS.val[s]]));
 		}
+		// (a slot whose frame word both paths left holding its value, the
+		// phi's where they differ: still home, not stored again)
+		for (s in 0...j.homed.length) j.homed[s] = homedF[s] && homedS[s];
 		j.facts = new Map();
 		lt = st0.lt.copy();
 		return j.phi(I64, [rF, rS]);
@@ -2230,6 +2233,9 @@ class Graph {
 			}
 			// (E32-A5: the body's exits, its baseline's result, leave this code
 			// too, at the pc after the call, as the walker's: learned 5)
+			// (the frame words the spill above stored stay home past the exits'
+			// blocks, which restore the state but not where values live)
+			var homed = j.homed.copy();
 			for (o in res.outs) {
 				var st = save();
 				j.cur = o.b;
@@ -2244,6 +2250,7 @@ class Graph {
 				snap();
 				exitNow2(exitTail(pc + 1 + B.SIZE[op], -1, 0, -1, false, 5));
 				restore(st);
+				for (s in 0...homed.length) j.homed[s] = homed[s];
 			}
 			j.cur = res.join;
 			j.sp -= consumed;
