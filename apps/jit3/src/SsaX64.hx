@@ -303,11 +303,82 @@ class SsaX64 {
 			}
 		}
 
+		function emitVirtObjsMat(dList:Array<SsaDeopt>, dstBases:Array<Int>, dstBaseOffs:Array<Int>) {
+			var groups:Array<{vo:SsaVirtObj, targets:Array<{base:Int, off:Int, vreg:Int, slot:Int}>}> = [];
+			var gIdx:Map<Int, Int> = new Map();
+			for (di in 0...dList.length) {
+				var d = dList[di];
+				if (d.virtObjs == null) continue;
+				for (vo in d.virtObjs) {
+					var gi = gIdx.exists(vo.matId) ? gIdx.get(vo.matId) : -1;
+					if (gi < 0) {
+						gi = groups.length;
+						gIdx.set(vo.matId, gi);
+						groups.push({vo: vo, targets: []});
+					}
+					groups[gi].targets.push({base: dstBases[di], off: dstBaseOffs[di], vreg: d.vregs[vo.deoptSlotIdx], slot: vo.deoptSlotIdx});
+				}
+			}
+			if (groups.length == 0) return;
+			var scratchSlots = 0;
+			for (g in groups) scratchSlots += 1 + g.vo.fieldVals.length;
+			var matBytes = ((scratchSlots * 8) + 15) & ~15;
+			var winExtra = win ? 48 : 0; // 32B shadow + 16B stack args (5th & 6th args)
+			var sd = matBytes + winExtra;
+			a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
+			// Pass 1: save ALL virtObj inputs BEFORE any H_MAT_OBJ call!
+			var curSlot = 0;
+			var voOffs:Array<Int> = [];
+			for (g in groups) {
+				var vo = g.vo;
+				voOffs.push(curSlot);
+				if (vo.isCtor && vo.ntValId >= 0) storeDeoptVal(vo.ntValId, Asm.RSP, winExtra + curSlot * 8)
+				else { a.movRI(4, Asm.RAX, 0); a.store(8, new M(Asm.RSP, winExtra + curSlot * 8), Asm.RAX); }
+				curSlot++;
+				for (fv in vo.fieldVals) {
+					storeDeoptVal(fv, Asm.RSP, winExtra + curSlot * 8);
+					curSlot++;
+				}
+			}
+			// Pass 2: call H_MAT_OBJ ONCE per unique matId and store result into every aliased slot!
+			for (gi in 0...groups.length) {
+				var g = groups[gi];
+				var vo = g.vo;
+				var off = voOffs[gi];
+				if (win) {
+					a.load(8, Asm.RCX, new M(Asm.RSP, winExtra + off * 8));
+					a.movRI(4, Asm.RDX, vo.isCtor ? 1 : 0);
+					movI64(Asm.R8, vo.shapePtr);
+					a.movRI(4, Asm.R9, vo.shapeId);
+					a.lea(8, Asm.RAX, new M(Asm.RSP, winExtra + (off + 1) * 8));
+					a.store(8, new M(Asm.RSP, 32), Asm.RAX);
+					a.movRI(4, Asm.RAX, vo.fieldVals.length);
+					a.store(8, new M(Asm.RSP, 40), Asm.RAX);
+				} else {
+					a.load(8, Asm.RDI, new M(Asm.RSP, off * 8));
+					a.movRI(4, Asm.RSI, vo.isCtor ? 1 : 0);
+					movI64(Asm.RDX, vo.shapePtr);
+					a.movRI(4, Asm.RCX, vo.shapeId);
+					a.lea(8, Asm.R8, new M(Asm.RSP, (off + 1) * 8));
+					a.movRI(4, Asm.R9, vo.fieldVals.length);
+				}
+				callHelper(JitA64.H_MAT_OBJ);
+				for (t in g.targets) {
+					var targetByteOff = t.base == R_REGS ? t.vreg * 8 : (sd + t.off + t.slot * 8);
+					a.store(8, new M(t.base, targetByteOff), Asm.RAX);
+				}
+			}
+			a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
+		}
+
 		for (d in fn.deopts) {
 			if (!d.used) continue;
 			a.bind(deoptLabels[d.id]);
 			if (d.parentDeoptId < 0) {
-				for (i in 0...d.vregs.length) storeDeoptVal(d.vals[i], R_REGS, d.vregs[i] * 8);
+				for (i in 0...d.vregs.length) {
+					if (d.vals[i] >= 0) storeDeoptVal(d.vals[i], R_REGS, d.vregs[i] * 8);
+				}
+				if (d.virtObjs != null) emitVirtObjsMat([d], [R_REGS], [0]);
 				a.movRR(8, argReg(0), R_REGS);
 				a.load(8, argReg(1), new M(Asm.RBP, slotFn()));
 				a.movRI(4, argReg(2), d.pc);
@@ -322,7 +393,9 @@ class SsaX64 {
 					cur = fn.deopts[cur.parentDeoptId];
 				}
 				var rootD = cur;
-				for (i in 0...rootD.vregs.length) storeDeoptVal(rootD.vals[i], R_REGS, rootD.vregs[i] * 8);
+				for (i in 0...rootD.vregs.length) {
+					if (rootD.vals[i] >= 0) storeDeoptVal(rootD.vals[i], R_REGS, rootD.vregs[i] * 8);
+				}
 				var descs:Array<SsaDeoptFrameDesc> = [];
 				var totalSlots = 0;
 				for (f in inl) {
@@ -337,12 +410,27 @@ class SsaX64 {
 				var sd = bufBytes + (win ? 32 : 0);
 				var boff = win ? 32 : 0;
 				if (sd > 0) a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
+				var anyVirt = rootD.virtObjs != null;
 				for (fi in 0...inl.length) {
 					var f = inl[fi];
 					var fd = descs[fi];
-					for (j in 0...f.vals.length) storeDeoptVal(f.vals[j], Asm.RSP, boff + (fd.valsOff + j) * 8);
+					if (f.virtObjs != null) anyVirt = true;
+					for (j in 0...f.vals.length) {
+						if (f.vals[j] >= 0) storeDeoptVal(f.vals[j], Asm.RSP, boff + (fd.valsOff + j) * 8);
+					}
 					storeDeoptVal(f.fnValId, Asm.RSP, boff + fd.fnOff * 8);
 					if (f.isCtor) storeDeoptVal(f.ctorThisValId, Asm.RSP, boff + fd.thisOff * 8);
+				}
+				if (anyVirt) {
+					var dList:Array<SsaDeopt> = [rootD];
+					var dBases:Array<Int> = [R_REGS];
+					var dOffs:Array<Int> = [0];
+					for (fi in 0...inl.length) {
+						dList.push(inl[fi]);
+						dBases.push(Asm.RSP);
+						dOffs.push(boff + descs[fi].valsOff * 8);
+					}
+					emitVirtObjsMat(dList, dBases, dOffs);
 				}
 				a.movRR(8, argReg(0), R_REGS);
 				a.load(8, argReg(1), new M(Asm.RBP, slotFn()));
@@ -487,6 +575,22 @@ class SsaX64 {
 				untagPtr(Asm.RCX, s);
 				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RDX, ins.imm);
+				a.jcc(CC.NE, deopt);
+
+			case SsaOp.GUARD_CTOR_SHAPE:
+				var s = getGpr(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(s, 6); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RCX, s);
+				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
+				checkTag(Asm.RDX, 4); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RCX, Asm.RDX);
+				a.load(4, Asm.RAX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, deopt);
+				a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW));
+				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
+				a.load(4, Asm.RAX, new M(Asm.RCX, Val.SH_ID));
+				a.aluRI(Asm.CMP, 4, Asm.RAX, ins.imm);
 				a.jcc(CC.NE, deopt);
 
 			case SsaOp.GUARD_EPOCH:

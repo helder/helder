@@ -144,7 +144,7 @@ class Vm {
 			if (p.recompileCount < 3 && jitMaybeRecompile != null) {
 				var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
 				Mem.setI32(meta, Val.FM_HOT, hc);
-				if (hc == 4 || hc == 16 || hc == 64 || (hc & 255) == 0) {
+				if (hc == 4 || hc == 16 || hc == 64 || (hc & 255) == 0 || (hc == 2 && p.osrEntries.keys().hasNext())) {
 					jitMaybeRecompile(p);
 					jitEntry = Mem.getPtr(meta, Val.FM_ENTRY);
 				}
@@ -162,6 +162,7 @@ class Vm {
 			if ((hc >= JIT_CALL_THRESH || (hasOsr && hc >= 2)) && !p.isScript) {
 				var ent = jitCompileFn(p);
 				if (!ent.isNull()) {
+					Mem.setI32(meta, Val.FM_HOT, 0);
 					var r = JitCallNative.run(ent, regs, fn, Ir.globals, jitHelpers);
 					regTop = base;
 					return r;

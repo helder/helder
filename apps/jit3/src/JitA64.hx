@@ -109,7 +109,8 @@ class JitA64 {
 	public static inline var H_CONST_NEWTARGET_PTR = 66;
 	public static inline var H_DEOPT               = 67;
 	public static inline var H_DEOPT_INLINE        = 68;
-	public static inline var H_TOTAL               = 69;
+	public static inline var H_MAT_OBJ             = 69;
+	public static inline var H_TOTAL               = 70;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -217,6 +218,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_CONST_NEWTARGET_PTR * 8, Vm.curNewTargetPtr);
 		Mem.setPtr(helpersTable, H_DEOPT * 8, Callback.addr(hDeopt));
 		Mem.setPtr(helpersTable, H_DEOPT_INLINE * 8, Callback.addr(hDeoptInline));
+		Mem.setPtr(helpersTable, H_MAT_OBJ * 8, Callback.addr(hMatObj));
 	}
 
 	public static function init() {
@@ -539,6 +541,19 @@ class JitA64 {
 			p.isTier2 = false;
 		}
 		return res;
+	}
+
+	@:hxmc.callback static function hMatObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
+		var protoVal = isCtor != 0 ? Mem.getI64(Val.asPtr(protoOrNt), Val.FN_CTOR_PROTO) : Rt.objProto;
+		var obj = Heap.newObj(protoVal);
+		if (!shapePtr.isNull() && shapeId > 0) {
+			Mem.setPtr(obj, Val.OBJ_SHAPE, shapePtr);
+			Mem.setI32(obj, Val.OBJ_SHAPE_ID, shapeId);
+		}
+		for (i in 0...nFields) {
+			Mem.setI64(obj, Val.OBJ_INLINE + i * 8, Mem.getI64(fieldsBuf, i * 8));
+		}
+		return Val.ofObj(obj);
 	}
 
 	@:hxmc.callback static function hDeoptInline(regs:Ptr, rootFn:Ptr, valsBuf:Ptr, chainId:Int):I64 {

@@ -39,10 +39,11 @@ class SsaOp {
 	public static inline var MOV             = 6;  // a = src
 
 	// Guards & boxing/unboxing (jump to shared cold deoptId on guard failure!)
+	public static inline var GUARD_CTOR_SHAPE = 7; // a = ntVal(VAL), imm = expectedRootSid (deoptId)
+	public static inline var TO_I32_TRUNC    = 8;  // a = VAL -> I32 (int32 or finite dbl |d|<2^52 trunc; deoptId)
 	public static inline var GUARD_FN_PID    = 9;  // a = VAL, imm = expected protoId (deoptId)
 	public static inline var UNBOX_I32       = 10; // a = VAL -> I32 (deoptId)
 	public static inline var UNBOX_F64       = 11; // a = VAL -> F64 (accepts int32 or dbl; deoptId)
-	public static inline var TO_I32_TRUNC    = 8;  // a = VAL -> I32 (int32 or finite dbl |d|<2^52 trunc; deoptId)
 	public static inline var BOX_I32         = 12; // a = I32 -> VAL
 	public static inline var BOX_F64         = 13; // a = F64 -> VAL
 	public static inline var BOX_BOOL        = 14; // a = BOOL -> VAL
@@ -132,13 +133,13 @@ class SsaOp {
 	public static inline function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
-			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_FN_PID
+			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == LOAD_ARR_HOLEY || op == LOAD_GLOB;
 	}
 
 	public static inline function hasResult(op:Int):Bool {
-		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_FN_PID && op != STORE_SLOT
-			&& op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL
+		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
+			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != SET_PROP_IC && op != SET_ELEM_IC;
 	}
 }
@@ -186,6 +187,27 @@ class SsaInst {
 }
 
 @:hxmc.unsafe(gc)
+class SsaVirtObj {
+	public var matId:Int;
+	public var deoptSlotIdx:Int;
+	public var isCtor:Bool;
+	public var ntValId:Int;
+	public var shapePtr:I64;
+	public var shapeId:Int;
+	public var fieldVals:Array<Int>;
+
+	public function new(matId:Int, deoptSlotIdx:Int, isCtor:Bool, ntValId:Int, shapePtr:I64, shapeId:Int, fieldVals:Array<Int>) {
+		this.matId = matId;
+		this.deoptSlotIdx = deoptSlotIdx;
+		this.isCtor = isCtor;
+		this.ntValId = ntValId;
+		this.shapePtr = shapePtr;
+		this.shapeId = shapeId;
+		this.fieldVals = fieldVals;
+	}
+}
+
+@:hxmc.unsafe(gc)
 class SsaDeopt {
 	public var id:Int;
 	public var pc:Int;
@@ -199,6 +221,8 @@ class SsaDeopt {
 	public var retVreg:Int = -1;
 	public var isCtor:Bool = false;
 	public var ctorThisValId:Int = -1;
+	// Scalar-replaced virtual objects to materialize lazily on deopt (Slice 4)
+	public var virtObjs:Array<SsaVirtObj> = null;
 
 	public function new(id:Int, pc:Int, vregs:Array<Int>, vals:Array<Int>) {
 		this.id = id;
@@ -424,9 +448,13 @@ class SsaBuilder {
 	public static function build(p:Proto):SsaFunc {
 		var fn = buildRaw(p);
 		if (fn == null) return null;
-		// Slice 3: CFG-aware monomorphic + bimorphic inlining -> Slice 2: LICM/GVN/Guard/BCE -> Refine + DCE
+		// Slice 3: CFG-aware inlining -> Slice 4: Escape Analysis & SRA -> Slice 2: LICM/GVN/Guard/BCE -> Refine + DCE
 		SsaInline.run(fn);
 		refineTypes(fn);
+		if (SsaSra.run(fn)) {
+			refineTypes(fn);
+			if (SsaSra.run(fn)) refineTypes(fn);
+		}
 		SsaOpt.run(fn);
 		refineTypes(fn);
 		dce(fn);
@@ -1469,6 +1497,12 @@ class SsaBuilder {
 			for (i in 0...d.vals.length) d.vals[i] = r(d.vals[i]);
 			if (d.fnValId >= 0) d.fnValId = r(d.fnValId);
 			if (d.ctorThisValId >= 0) d.ctorThisValId = r(d.ctorThisValId);
+			if (d.virtObjs != null) {
+				for (vo in d.virtObjs) {
+					if (vo.ntValId >= 0) vo.ntValId = r(vo.ntValId);
+					for (k in 0...vo.fieldVals.length) vo.fieldVals[k] = r(vo.fieldVals[k]);
+				}
+			}
 		}
 	}
 
@@ -1632,6 +1666,12 @@ class SsaBuilder {
 				for (dv in d.vals) mark(dv);
 				if (d.fnValId >= 0) mark(d.fnValId);
 				if (d.ctorThisValId >= 0) mark(d.ctorThisValId);
+				if (d.virtObjs != null) {
+					for (vo in d.virtObjs) {
+						if (vo.ntValId >= 0) mark(vo.ntValId);
+						for (fv in vo.fieldVals) mark(fv);
+					}
+				}
 				cur = d.parentDeoptId;
 			}
 		}
@@ -1711,13 +1751,19 @@ class SsaRegAlloc {
 				useAt(ins.b, p);
 				useAt(ins.c, p);
 				if (ins.args != null) for (a in ins.args) useAt(a, p);
-				// Deopt snapshot at `p` keeps its values (and parent inline chain!) live up to `p`
+				// Deopt snapshot at `p` keeps its values (and parent inline chain + virtObjs!) live up to `p`
 				var curD = ins.deoptId;
 				while (curD >= 0) {
 					var d = fn.deopts[curD];
 					for (dv in d.vals) useAt(dv, p);
 					if (d.fnValId >= 0) useAt(d.fnValId, p);
 					if (d.ctorThisValId >= 0) useAt(d.ctorThisValId, p);
+					if (d.virtObjs != null) {
+						for (vo in d.virtObjs) {
+							if (vo.ntValId >= 0) useAt(vo.ntValId, p);
+							for (fv in vo.fieldVals) useAt(fv, p);
+						}
+					}
 					curD = d.parentDeoptId;
 				}
 				if (SsaOp.isCall(ins.op)) callPositions.push(p);
@@ -1733,6 +1779,12 @@ class SsaRegAlloc {
 				for (dv in d.vals) if (dv >= 0 && end[dv] < tp) end[dv] = tp;
 				if (d.fnValId >= 0 && end[d.fnValId] < tp) end[d.fnValId] = tp;
 				if (d.ctorThisValId >= 0 && end[d.ctorThisValId] < tp) end[d.ctorThisValId] = tp;
+				if (d.virtObjs != null) {
+					for (vo in d.virtObjs) {
+						if (vo.ntValId >= 0 && end[vo.ntValId] < tp) end[vo.ntValId] = tp;
+						for (fv in vo.fieldVals) if (fv >= 0 && end[fv] < tp) end[fv] = tp;
+					}
+				}
 				curTd = d.parentDeoptId;
 			}
 			// Phi inputs live until end of predecessor block

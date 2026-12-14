@@ -288,6 +288,7 @@ class SsaOpt {
 		var hb = fn.blocks[L.header];
 		if (hb.entryDeoptId < 0) return -1;
 		var hd = fn.deopts[hb.entryDeoptId];
+		if (hd.virtObjs != null) return -1; // keep preheader deopt simple when virtObjs live at header
 		// Map each phi in hb.phis -> its preheader incoming arg (args[0] since ph is hb.preds[0])
 		var phiPre:Map<Int, Int> = new Map();
 		for (phi in hb.phis) {
@@ -405,7 +406,7 @@ class SsaOpt {
 								eligible = canHoistGuard;
 								needsGuardDeopt = true;
 
-							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_FN_PID:
+							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_FN_PID | SsaOp.GUARD_CTOR_SHAPE:
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
@@ -620,6 +621,9 @@ class SsaOpt {
 					case SsaOp.GUARD_FN_PID:
 						key = "gf:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 						noResultGuard = true;
+					case SsaOp.GUARD_CTOR_SHAPE:
+						key = "gc:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+						noResultGuard = true;
 					case SsaOp.GUARD_ARR:
 						key = "ga:" + arrEp + ":" + ins.a + ":" + ins.imm;
 					case SsaOp.GUARD_EPOCH:
@@ -713,6 +717,12 @@ class SsaOpt {
 				for (i in 0...d.vals.length) d.vals[i] = resolve(d.vals[i]);
 				if (d.fnValId >= 0) d.fnValId = resolve(d.fnValId);
 				if (d.ctorThisValId >= 0) d.ctorThisValId = resolve(d.ctorThisValId);
+				if (d.virtObjs != null) {
+					for (vo in d.virtObjs) {
+						if (vo.ntValId >= 0) vo.ntValId = resolve(vo.ntValId);
+						for (k in 0...vo.fieldVals.length) vo.fieldVals[k] = resolve(vo.fieldVals[k]);
+					}
+				}
 			}
 		}
 		if (anySubst || anyDead) {
