@@ -4504,3 +4504,46 @@ Soak: fieldfuzz.js with 25 seeds, each in 18 configurations (default,
 af3aa0e + this.
 
 The flag stays off by default.
+
+## E39: end-of-night matrix (lead), origin/jit2 at 8563154c1
+
+Built with hxmc patches 0001-0006 (HXMC_SRC pointing at a patched copy; the
+shared node_modules lacks 0004-0006). Base G = `--tiers --base-emit
+--base-any-pc --compile-share=0 --tier-up=2 --tier-per-op=0 --loop-facts
+--miss-exits --builtins --num-check --graph`. Kernels and scripts:
+bench/ceiling (mk.py, ird.sh); matmul Ir per inner iteration (mm_12 vs
+mm_200), nbody Ir per advance call (dnb_6000 vs dnb_20000), callgrind.
+Outputs identical in every row.
+
+| config (G +) | mm Ir/iter | nb Ir/call | advance MIR / bytes |
+|---|---|---|---|
+| --no-avx | 56.3 | 4104 | 2634 / 9984 |
+| (AVX on) | 54.3 | 4064 | 2634 / 10000 |
+| --field-reps | 54.3 | 1960 | 1146 / 5120 |
+| --field-reps --raw-fields | 54.3 | 1720 | 1197 / 5248 |
+| --dbl-arrays | 29.5 | 4064 | 2989 / 11472 |
+| --graph2 | 45.9 | 2645 | 670 / 3344 |
+| --graph2 --graph2-inline | 45.9 | 2645 | 670 / 3344 |
+| all (fr, rf, dbl, graph2) | 30.9 | 1802 | 618 / 2768 |
+| all + --graph2-inline | 30.9 | 1802 | 618 / 2768 |
+
+Reference (E34): ideal MIR rep 29.4 / 2234, floor 31.4 / 3069. matmul with
+--dbl-arrays is at the ideal rep figure; nbody with --field-reps(--raw-fields)
+is below ideal rep (that ideal kept int-or-double words). Inlining changes
+nothing here (the kernels make no calls in the loop).
+
+Wall, val.py (hoisted kernels vs node 24, steady median, min of 3 runs; noisy
+host, one sitting):
+
+| config | matmul | nbody | raytrace | deltablue | geomean of V8 |
+|---|---|---|---|---|---|
+| G | 71% | 25% | 31% | 23% | 33.4% |
+| G --field-reps --dbl-arrays | 112% | 48% | 52% | 21% | 49.3% |
+| G fr rf dbl graph2 | 114% | 55% | 33% | 18% | 43.9% |
+| same + --graph2-inline | 85% | 50% | 42% | 18% | 42.2% |
+
+The 40%-of-V8 geomean milestone is met by G --field-reps --dbl-arrays on this
+set in this sitting; both flags are off by default pending a decision.
+Not yet repeated across sittings. Worker A's held-out run at 02:40 (E32) found
+3-4 programs >10% slower than 6b4da79, unattributed; the held-out protocol
+bars re-running them for diagnosis without approval.
