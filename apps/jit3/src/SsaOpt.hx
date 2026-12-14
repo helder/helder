@@ -328,7 +328,7 @@ class SsaOpt {
 						L.killMask |= KILL_GLOB;
 					case SsaOp.STORE_UPVAL:
 						L.killMask |= KILL_UPVAL;
-					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL:
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
 						// Packed array element stores do NOT mutate arr.len, arr.data, shapes, or object slots!
 					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
 						// Allocation does not mutate existing objects/arrays/globals!
@@ -583,13 +583,14 @@ class SsaOpt {
 			}
 		}
 
-		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int) {
+		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int, elemEp:Int) {
 			var b = fn.blocks[bid];
 			var mapMark = undoKeys.length;
 			var slotMark = undoSlotK.length;
 
 			// On CFG merges, invalidate any memory/shape category that could be killed on another incoming path!
 			if (b.preds.length > 1) {
+				elemEp = ++nextEpoch;
 				var L = loopByHdr.get(bid);
 				if (L != null) {
 					if ((L.killMask & KILL_SHAPE) != 0) shapeEp = ++nextEpoch;
@@ -711,6 +712,9 @@ class SsaOpt {
 					case SsaOp.LOAD_ARR_DATA:
 						var av = fn.insts[ins.a].op == SsaOp.GUARD_ARR ? fn.insts[ins.a].a : ins.a;
 						key = "ad:" + arrEp + ":" + av;
+					case SsaOp.LOAD_ARR_I32 | SsaOp.LOAD_ARR_F64 | SsaOp.LOAD_ARR_VAL
+						| SsaOp.LOAD_ARR_HOLEY | SsaOp.LOAD_ARR_HOLEY_DBL | SsaOp.LOAD_ARR_INT_HOLEY:
+						key = "la:" + op + ":" + elemEp + ":" + ins.a + ":" + ins.b;
 					case SsaOp.LOAD_SLOT:
 						key = "ls:" + getSlotEp(ins.imm, baseSlotEp) + ":" + ins.a + ":" + ins.imm;
 					case SsaOp.LOAD_GLOB:
@@ -747,19 +751,22 @@ class SsaOpt {
 						if (ins.imm2 > 0) shapeEp = ++nextEpoch;
 					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
 						arrEp = ++nextEpoch;
+						elemEp = ++nextEpoch;
 					case SsaOp.STORE_GLOB:
 						globEp = ++nextEpoch;
 						putScoped("lg:" + globEp + ":" + ins.imm, ins.a);
 					case SsaOp.STORE_UPVAL:
 						upvalEp = ++nextEpoch;
 						putScoped("lu:" + upvalEp + ":" + ins.imm, ins.a);
-					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL
-						| SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
-						// Does not invalidate shapeEp, arrEp, globEp, upvalEp, or object slots!
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
+						elemEp = ++nextEpoch;
+					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
+						// Does not invalidate shapeEp, arrEp, globEp, upvalEp, elemEp, or object slots!
 					case _:
 						if (SsaOp.isCall(op)) {
 							shapeEp = ++nextEpoch;
 							arrEp = ++nextEpoch;
+							elemEp = ++nextEpoch;
 							globEp = ++nextEpoch;
 							upvalEp = ++nextEpoch;
 							baseSlotEp = ++nextEpoch;
@@ -774,14 +781,14 @@ class SsaOpt {
 			if (b.termB >= 0) b.termB = resolve(b.termB);
 
 			for (child in domChildren[bid]) {
-				dfs(child, shapeEp, arrEp, globEp, baseSlotEp, upvalEp);
+				dfs(child, shapeEp, arrEp, globEp, baseSlotEp, upvalEp, elemEp);
 			}
 
 			restoreTo(mapMark);
 			restoreSlotTo(slotMark);
 		}
 
-		dfs(0, 0, 0, 0, 0, 0);
+		dfs(0, 0, 0, 0, 0, 0, 0);
 
 		if (anySubst) {
 			// Apply remaining substitutions to Phis & deopt snapshots!

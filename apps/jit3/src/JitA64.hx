@@ -59,6 +59,15 @@ class JitLeaf {
 
 	@:hxmc.callback @:hxmc.unsafe
 	public static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
+
+	@:hxmc.callback @:hxmc.unsafe
+	public static function hPowF64(a:Float, b:Float):Float {
+		if ((a == 1.0 || a == -1.0) && !Math.isFinite(b) && b == b) return Math.NaN;
+		return Math.pow(a, b);
+	}
+
+	@:hxmc.callback @:hxmc.unsafe
+	public static function hModF64(a:Float, b:Float):Float return a % b;
 }
 
 // Direct ARM64 JIT compiler using hxmc.a64.Asm + JitMem (MAP_JIT).
@@ -161,7 +170,10 @@ class JitA64 {
 	public static inline var H_RX_EXEC             = 71;
 	public static inline var H_STR_REPLACE         = 72;
 	public static inline var H_WB_STUB             = 73;
-	public static inline var H_TOTAL               = 74;
+	public static inline var H_POW_F64             = 74;
+	public static inline var H_MOD_F64             = 75;
+	public static inline var H_STR_ADD             = 76;
+	public static inline var H_TOTAL               = 77;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -259,6 +271,9 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_REGEXP * 8, Callback.addr(hRegExp));
 		Mem.setPtr(helpersTable, H_RX_EXEC * 8, Callback.addr(hRxExec));
 		Mem.setPtr(helpersTable, H_STR_REPLACE * 8, Callback.addr(hStrReplace));
+		Mem.setPtr(helpersTable, H_POW_F64 * 8, Callback.addr(JitLeaf.hPowF64));
+		Mem.setPtr(helpersTable, H_MOD_F64 * 8, Callback.addr(JitLeaf.hModF64));
+		Mem.setPtr(helpersTable, H_STR_ADD * 8, Callback.addr(hStrAdd));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -396,6 +411,30 @@ class JitA64 {
 	// ---- @:hxmc.callback C-ABI slow-path helpers ----
 
 	@:hxmc.callback @:hxmc.fast static function hAdd(a:I64, b:I64):I64 { prof(0); return Rt.addVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hStrAdd(a:I64, b:I64):I64 {
+		prof(0);
+		if (Val.isStr(a)) {
+			if (Val.isStr(b)) return Val.ofStr(Heap.concatStr(Val.asPtr(a), Val.asPtr(b)));
+			if (Val.isInt(b)) {
+				var r = Heap.concatStrInt(Val.asPtr(a), Val.asInt(b));
+				return Val.ofStr(!r.isNull() ? r : Heap.concatStr(Val.asPtr(a), Rt.intToStrPtr(Val.asInt(b))));
+			}
+			if (Val.isDbl(b)) {
+				var f = Val.asDbl(b);
+				if (f >= -2147483648.0 && f <= 2147483647.0) {
+					var iv = Std.int(f);
+					if ((iv : Float) == f) {
+						var r = Heap.concatStrInt(Val.asPtr(a), iv);
+						if (!r.isNull()) return Val.ofStr(r);
+					}
+				}
+			}
+		} else if (Val.isStr(b) && Val.isInt(a)) {
+			var r = Heap.concatIntStr(Val.asInt(a), Val.asPtr(b));
+			return Val.ofStr(!r.isNull() ? r : Heap.concatStr(Rt.intToStrPtr(Val.asInt(a)), Val.asPtr(b)));
+		}
+		return Rt.addSlow(a, b);
+	}
 	@:hxmc.callback @:hxmc.fast static function hSub(a:I64, b:I64):I64 { prof(1); return Rt.subVals(a, b); }
 	@:hxmc.callback @:hxmc.fast static function hMul(a:I64, b:I64):I64 { prof(2); return Rt.mulVals(a, b); }
 	@:hxmc.callback @:hxmc.fast static function hDiv(a:I64, b:I64):I64 { prof(3); return Rt.divVals(a, b); }

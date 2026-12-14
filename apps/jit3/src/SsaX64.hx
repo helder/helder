@@ -662,6 +662,18 @@ class SsaX64 {
 					a.load(4, Asm.RCX, new M(Asm.RAX, Val.ARR_KIND));
 					a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
 					a.jcc(CC.NE, deopt);
+				} else if (ins.imm <= -2) {
+					var mask = -(ins.imm + 2);
+					a.load(4, Asm.RCX, new M(Asm.RAX, Val.ARR_KIND));
+					var ok = a.newLabel();
+					for (k in 0...8) {
+						if ((mask & (1 << k)) != 0) {
+							a.aluRI(Asm.CMP, 4, Asm.RCX, k);
+							a.jcc(CC.E, ok);
+						}
+					}
+					a.jmp(deopt);
+					a.bind(ok);
 				}
 				putGpr(ins.id, Asm.RAX);
 
@@ -864,6 +876,14 @@ class SsaX64 {
 				var sseOp = switch ins.op { case SsaOp.ADD_F64: 0x58; case SsaOp.SUB_F64: 0x5C; case SsaOp.MUL_F64: 0x59; case _: 0x5E; };
 				if (f1 != Asm.XMM0) a.movsdRR(Asm.XMM0, f1);
 				a.sdRR(sseOp, Asm.XMM0, f2);
+				putFpr(ins.id, Asm.XMM0);
+
+			case SsaOp.POW_F64 | SsaOp.MOD_F64:
+				var f1 = getFpr(ins.a, Asm.XMM0);
+				if (f1 != Asm.XMM0) a.movsdRR(Asm.XMM0, f1);
+				var f2 = getFpr(ins.b, 1);
+				if (f2 != 1) a.movsdRR(1, f2);
+				callHelper(ins.op == SsaOp.POW_F64 ? JitA64.H_POW_F64 : JitA64.H_MOD_F64);
 				putFpr(ins.id, Asm.XMM0);
 
 			case SsaOp.NEG_F64:
@@ -1150,6 +1170,43 @@ class SsaX64 {
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.movsdRM(Asm.XMM0, new M(dp, 0, Asm.RCX, 8));
 				putFpr(ins.id, Asm.XMM0);
+
+			case SsaOp.LOAD_ARR_INT_HOLEY:
+				var dp = getGpr(ins.a, Asm.RCX);
+				getGprIn(ins.b, Asm.RDX);
+				a.movRR(4, Asm.RDX, Asm.RDX); // zero-extend u32 idx
+				var rArr = getGpr(ins.c, Asm.RAX);
+				var isHoley = a.newLabel(), done = a.newLabel();
+				a.load(4, Asm.R11, new M(rArr, Val.ARR_KIND));
+				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
+				a.load(4, Asm.RAX, new M(dp, 0, Asm.RDX, 4));
+				a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
+				a.jmp(done);
+				a.bind(isHoley);
+				a.load(8, Asm.RAX, new M(dp, 0, Asm.RDX, 8));
+				movI64(Asm.R11, Val.HOLE());
+				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
+				a.jcc(CC.E, deoptLabels[ins.deoptId]);
+				a.bind(done);
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.STORE_ARR_INT_HOLEY:
+				var rArr = getGpr(ins.args[0], Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				a.movRR(4, Asm.RCX, Asm.RCX); // zero-extend u32 idx
+				var rv = getGpr(ins.c, Asm.RDX);
+				var isHoley = a.newLabel(), done = a.newLabel();
+				a.load(4, Asm.R11, new M(rArr, Val.ARR_KIND));
+				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
+				a.aluRR(Asm.CMP, 8, rv, R_TINT); a.jcc(CC.B, deoptLabels[ins.deoptId]);
+				var dp = getGpr(ins.a, Asm.R11);
+				a.store(4, new M(dp, 0, Asm.RCX, 4), rv);
+				a.jmp(done);
+				a.bind(isHoley);
+				var dp2 = getGpr(ins.a, Asm.R11);
+				a.store(8, new M(dp2, 0, Asm.RCX, 8), rv);
+				emitWb(rArr, ins.c, ins.args[0]);
+				a.bind(done);
 
 			case SsaOp.LOAD_ARR_VAL:
 				var dp = getGpr(ins.a, Asm.RAX);

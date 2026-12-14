@@ -139,6 +139,10 @@ class SsaOp {
 	public static inline var RX_EXEC_FAST     = 106; // a = rx(VAL), b = str(VAL) -> VAL (calls H_RX_EXEC)
 	public static inline var STR_REPLACE_FAST = 107; // a = str(VAL), b = pat(VAL), c = repl(VAL) -> VAL (calls H_STR_REPLACE)
 	public static inline var INSTANCEOF_FAST  = 108; // a = lhs(VAL), b = ctor(VAL) -> BOOL (inline proto walk, cold H_INSTOF)
+	public static inline var LOAD_ARR_INT_HOLEY  = 109; // a = data*(PTR), b = idx(I32), c = arr*(PTR), deoptId -> VAL (ELEM_INT|ELEM_VAL|ELEM_HOLEY)
+	public static inline var STORE_ARR_INT_HOLEY = 110; // a = data*(PTR), b = idx(I32), c = val(VAL), args = [arr*(PTR)], deoptId
+	public static inline var POW_F64             = 111; // a = F64, b = F64 -> F64 (leaf H_POW_F64)
+	public static inline var MOD_F64             = 112; // a = F64, b = F64 -> F64 (leaf H_MOD_F64)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -149,14 +153,15 @@ class SsaOp {
 			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
 			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ
-			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST || op == INSTANCEOF_FAST;
+			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST || op == INSTANCEOF_FAST
+			|| op == POW_F64 || op == MOD_F64;
 	}
 
 	public static inline function hasSideEffect(op:Int):Bool {
-		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL
+		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
-			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL
+			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
 			|| op == STR_CHARCODEAT || op == STR_CHARAT;
 	}
@@ -164,7 +169,7 @@ class SsaOp {
 	public static inline function hasResult(op:Int):Bool {
 		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
 			&& op != GUARD_CTOR_PROTO
-			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL
+			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL && op != STORE_ARR_INT_HOLEY
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != SET_PROP_IC && op != SET_ELEM_IC;
 	}
 }
@@ -996,11 +1001,13 @@ class SsaBuilder {
 						var isKnownStrAdd = op == IrOp.ADD && (
 							(fn.insts[va].op == SsaOp.CONST_VAL && Val.isStr(fn.insts[va].imm64))
 							|| (fn.insts[vb].op == SsaOp.CONST_VAL && Val.isStr(fn.insts[vb].imm64))
+							|| (fn.insts[va].op == SsaOp.BIN_VAL_HELPER && fn.insts[va].imm == JitA64.H_STR_ADD)
+							|| (fn.insts[vb].op == SsaOp.BIN_VAL_HELPER && fn.insts[vb].imm == JitA64.H_STR_ADD)
 						);
 						if (isKnownStrAdd || p.hasDeoptedPc(pc)) {
 							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
 							bh.a = boxIfNeeded(va); bh.b = boxIfNeeded(vb);
-							bh.imm = op == IrOp.ADD ? JitA64.H_ADD : (op == IrOp.SUB ? JitA64.H_SUB : JitA64.H_MUL);
+							bh.imm = isKnownStrAdd ? JitA64.H_STR_ADD : (op == IrOp.ADD ? JitA64.H_ADD : (op == IrOp.SUB ? JitA64.H_SUB : JitA64.H_MUL));
 							cur[ra] = bh.id;
 						} else {
 							var useF64 = p.hasSawDbl(pc) || p.hasDeoptedPc1(pc) || isF64Hint(va) || isF64Hint(vb);
@@ -1031,13 +1038,19 @@ class SsaBuilder {
 						}
 
 					case IrOp.MOD:
-						if (p.hasDeoptedPc1(pc)) {
+						var va = readVal(rb), vb = readVal(c);
+						if (p.hasDeoptedPc(pc)) {
 							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
-							bh.a = boxIfNeeded(readVal(rb)); bh.b = boxIfNeeded(readVal(c));
+							bh.a = boxIfNeeded(va); bh.b = boxIfNeeded(vb);
 							bh.imm = JitA64.H_MOD;
 							cur[ra] = bh.id;
+						} else if (p.hasSawDbl(pc) || p.hasDeoptedPc1(pc) || isF64Hint(va) || isF64Hint(vb)) {
+							var fa = ensureF64(va, pc), fb = ensureF64(vb, pc);
+							var r = fn.addInst(b, SsaOp.MOD_F64, SsaRep.F64);
+							r.a = fa; r.b = fb;
+							cur[ra] = boxIfNeeded(r.id);
 						} else {
-							var ia = ensureI32(readVal(rb), pc), ib = ensureI32(readVal(c), pc);
+							var ia = ensureI32(va, pc), ib = ensureI32(vb, pc);
 							var r = fn.addInst(b, SsaOp.MOD_I32_POS, SsaRep.I32);
 							r.a = ia; r.b = ib; r.deoptId = deoptAt(pc);
 							cur[ra] = boxIfNeeded(r.id);
@@ -1446,9 +1459,12 @@ class SsaBuilder {
 						else if (kinds == (1 << Val.ELEM_HOLEY_DBL)) mono = Val.ELEM_HOLEY_DBL;
 						else if (kinds == (1 << Val.ELEM_F64)) mono = Val.ELEM_F64;
 						else if (kinds == (1 << Val.ELEM_I32)) mono = Val.ELEM_I32;
-						if (mono >= 0 && !p.hasDeoptedPc1(pc)) {
+						var dblMask = (1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY_DBL);
+						var intHoleyMask = (1 << Val.ELEM_INT) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY);
+						var multiMask = (mono < 0 && kinds != 0) ? ((kinds & ~dblMask) == 0 ? dblMask : ((kinds & ~intHoleyMask) == 0 ? intHoleyMask : 0)) : 0;
+						if ((mono >= 0 || multiMask != 0) && !p.hasDeoptedPc1(pc)) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
-							g.a = arrV; g.imm = mono; g.deoptId = deoptAt(pc);
+							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
 							var idx = ensureI32(readVal(rk), pc);
 							var ln = fn.addInst(b, SsaOp.LOAD_ARR_LEN, SsaRep.I32);
 							ln.a = g.id;
@@ -1464,13 +1480,17 @@ class SsaBuilder {
 								var ld = fn.addInst(b, SsaOp.LOAD_ARR_F64, SsaRep.F64);
 								ld.a = dp.id; ld.b = idx;
 								cur[ra] = boxIfNeeded(ld.id);
-							} else if (mono == Val.ELEM_HOLEY_DBL) {
+							} else if (mono == Val.ELEM_HOLEY_DBL || multiMask == dblMask) {
 								var ld = fn.addInst(b, SsaOp.LOAD_ARR_HOLEY_DBL, SsaRep.F64);
 								ld.a = dp.id; ld.b = idx; ld.deoptId = deoptAt(pc);
 								cur[ra] = boxIfNeeded(ld.id);
 							} else if (mono == Val.ELEM_VAL) {
 								var ld = fn.addInst(b, SsaOp.LOAD_ARR_VAL, SsaRep.VAL);
 								ld.a = dp.id; ld.b = idx;
+								cur[ra] = ld.id;
+							} else if (multiMask == intHoleyMask) {
+								var ld = fn.addInst(b, SsaOp.LOAD_ARR_INT_HOLEY, SsaRep.VAL);
+								ld.a = dp.id; ld.b = idx; ld.c = g.id; ld.deoptId = deoptAt(pc);
 								cur[ra] = ld.id;
 							} else {
 								var ld = fn.addInst(b, SsaOp.LOAD_ARR_HOLEY, SsaRep.VAL);
@@ -1498,9 +1518,12 @@ class SsaBuilder {
 						else if (kinds == (1 << Val.ELEM_HOLEY_DBL)) mono = Val.ELEM_HOLEY_DBL;
 						else if (kinds == (1 << Val.ELEM_F64)) mono = Val.ELEM_F64;
 						else if (kinds == (1 << Val.ELEM_I32)) mono = Val.ELEM_I32;
-						if (mono >= 0 && !p.hasDeoptedPc1(pc)) {
+						var dblMask = (1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY_DBL);
+						var intHoleyMask = (1 << Val.ELEM_INT) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY);
+						var multiMask = (mono < 0 && kinds != 0) ? ((kinds & ~dblMask) == 0 ? dblMask : ((kinds & ~intHoleyMask) == 0 ? intHoleyMask : 0)) : 0;
+						if ((mono >= 0 || multiMask != 0) && !p.hasDeoptedPc1(pc)) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
-							g.a = arrV; g.imm = mono; g.deoptId = deoptAt(pc);
+							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
 							var idx = ensureI32(readVal(rb), pc);
 							var ln = fn.addInst(b, SsaOp.LOAD_ARR_LEN, SsaRep.I32);
 							ln.a = g.id;
@@ -1512,10 +1535,14 @@ class SsaBuilder {
 								var iv = ensureI32(readVal(rv), pc);
 								var st = fn.addInst(b, SsaOp.STORE_ARR_I32, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = iv;
-							} else if (mono == Val.ELEM_DBL || mono == Val.ELEM_HOLEY_DBL || mono == Val.ELEM_F64) {
+							} else if (mono == Val.ELEM_DBL || mono == Val.ELEM_HOLEY_DBL || mono == Val.ELEM_F64 || multiMask == dblMask) {
 								var fv = ensureF64(readVal(rv), pc);
 								var st = fn.addInst(b, SsaOp.STORE_ARR_F64, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = fv;
+							} else if (multiMask == intHoleyMask) {
+								var st = fn.addInst(b, SsaOp.STORE_ARR_INT_HOLEY, SsaRep.VAL);
+								st.a = dp.id; st.b = idx; st.c = boxIfNeeded(readVal(rv));
+								st.args = [g.id]; st.deoptId = deoptAt(pc);
 							} else {
 								var st = fn.addInst(b, SsaOp.STORE_ARR_VAL, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = boxIfNeeded(readVal(rv));
@@ -1578,6 +1605,21 @@ class SsaBuilder {
 							var r = fn.addInst(b, SsaOp.ABS_F64, SsaRep.F64);
 							r.a = fa;
 							cur[ra] = boxIfNeeded(r.id);
+						} else if (bid == Rt.B_MATH_POW && nargs >= 2) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var fa = ensureF64(readVal(argBase), pc);
+							var fb = ensureF64(readVal(argBase + 1), pc);
+							var fbi = fn.insts[fb];
+							if (fbi.op == SsaOp.CONST_F64 && fbi.imm64 == Val.ofDbl(2.0)) {
+								var r = fn.addInst(b, SsaOp.MUL_F64, SsaRep.F64);
+								r.a = fa; r.b = fa;
+								cur[ra] = boxIfNeeded(r.id);
+							} else {
+								var r = fn.addInst(b, SsaOp.POW_F64, SsaRep.F64);
+								r.a = fa; r.b = fb;
+								cur[ra] = boxIfNeeded(r.id);
+							}
 						} else if (bid == Rt.B_MATH_IMUL && nargs >= 2) {
 							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
 							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);

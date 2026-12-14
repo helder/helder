@@ -700,6 +700,18 @@ class SsaA64 {
 					a.ldst(true, 4, false, false, 17, d, Val.ARR_KIND);
 					a.cmpI(false, 17, ins.imm);
 					a.bcond(Asm.NE, deopt);
+				} else if (ins.imm <= -2) {
+					var mask = -(ins.imm + 2);
+					a.ldst(true, 4, false, false, 17, d, Val.ARR_KIND);
+					var ok = a.newLabel();
+					for (k in 0...8) {
+						if ((mask & (1 << k)) != 0) {
+							a.cmpI(false, 17, k);
+							a.bcond(Asm.EQ, ok);
+						}
+					}
+					a.bLabel(deopt);
+					a.bind(ok);
 				}
 				putGpr(ins.id, d);
 
@@ -1012,6 +1024,14 @@ class SsaA64 {
 				a.fop2(fop, fd, f1, f2);
 				putFpr(ins.id, fd);
 
+			case SsaOp.POW_F64 | SsaOp.MOD_F64:
+				var f1 = getFpr(ins.a, 0);
+				if (f1 != 0) fmovD(0, f1);
+				var f2 = getFpr(ins.b, 1);
+				if (f2 != 1) fmovD(1, f2);
+				callHelper(ins.op == SsaOp.POW_F64 ? JitA64.H_POW_F64 : JitA64.H_MOD_F64);
+				putFpr(ins.id, 0);
+
 			case SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64:
 				var f1 = getFpr(ins.a, 0);
 				var fd = dstFpr(ins.id, 0);
@@ -1230,6 +1250,38 @@ class SsaA64 {
 				var fd = dstFpr(ins.id, 0);
 				ldrDR(fd, dp, ri);
 				putFpr(ins.id, fd);
+
+			case SsaOp.LOAD_ARR_INT_HOLEY:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rArr = getGpr(ins.c, 2);
+				var d = dstGpr(ins.id, 0);
+				var isHoley = a.newLabel(), done = a.newLabel();
+				a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
+				a.cbz(false, 17, isHoley, true); // cbnz -> ELEM_VAL or ELEM_HOLEY
+				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
+				a.logicR(1, true, d, d, R_TINT);
+				a.bLabel(done);
+				a.bind(isHoley);
+				a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
+				movI64(16, Val.HOLE());
+				a.cmpR(true, d, 16);
+				a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
+				a.bind(done);
+				putGpr(ins.id, d);
+
+			case SsaOp.STORE_ARR_INT_HOLEY:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
+				var rArr = getGpr(ins.args[0], 3);
+				var isHoley = a.newLabel(), done = a.newLabel();
+				a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
+				a.cbz(false, 17, isHoley, true); // cbnz -> ELEM_VAL or ELEM_HOLEY
+				a.cmpR(true, rv, R_TINT);
+				a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
+				a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
+				a.bLabel(done);
+				a.bind(isHoley);
+				a.ldstR(false, 8, false, true, rv, dp, ri, true, 6);
+				emitWb(rArr, ins.c, ins.args[0]);
+				a.bind(done);
 
 			case SsaOp.LOAD_ARR_VAL:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
