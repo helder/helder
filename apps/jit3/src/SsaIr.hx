@@ -138,13 +138,18 @@ class SsaOp {
 	public static inline var MAX_F64          = 105; // a = F64, b = F64 -> F64
 	public static inline var RX_EXEC_FAST     = 106; // a = rx(VAL), b = str(VAL) -> VAL (calls H_RX_EXEC)
 	public static inline var STR_REPLACE_FAST = 107; // a = str(VAL), b = pat(VAL), c = repl(VAL) -> VAL (calls H_STR_REPLACE)
+	public static inline var INSTANCEOF_FAST  = 108; // a = lhs(VAL), b = ctor(VAL) -> BOOL (inline proto walk, cold H_INSTOF)
+
+	public static inline function isRematConst(op:Int):Bool {
+		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
+	}
 
 	public static inline function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
 			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
 			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ
-			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST;
+			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST || op == INSTANCEOF_FAST;
 	}
 
 	public static inline function hasSideEffect(op:Int):Bool {
@@ -476,7 +481,7 @@ class SsaBuilder {
 		if (p.switches.length > 0) return logSkip(p, "switches");
 		if (p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return logSkip(p, "classOrNewTarget");
 		if (p.deoptCount >= 10) return logSkip(p, "deoptBanned(" + p.deoptCount + ")");
-		if (p.insLen < 4 || p.insLen > 600 || p.numRegs > 128) return logSkip(p, "size(ins=" + p.insLen + ",regs=" + p.numRegs + ")");
+		if (p.insLen < 4 || p.insLen > 2400 || p.numRegs > 128) return logSkip(p, "size(ins=" + p.insLen + ",regs=" + p.numRegs + ")");
 		if (!checkSupportedOps(p)) return logSkip(p, "unsupportedOp");
 		return true;
 	}
@@ -502,6 +507,7 @@ class SsaBuilder {
 					| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR | IrOp.BNOT
 					| IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.TO_STR | IrOp.TO_OBJ | IrOp.LNOT | IrOp.TYPEOF
 					| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ | IrOp.SNEQ
+					| IrOp.IN_OP | IrOp.INSTANCEOF | IrOp.REGEXP
 					| IrOp.IS_NULLISH | IrOp.IS_UNDEF | IrOp.IS_NULL
 					| IrOp.JMP | IrOp.JMP_T | IrOp.JMP_F | IrOp.LOOP
 					| IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.SEQ_JMP | IrOp.SNEQ_JMP
@@ -543,7 +549,8 @@ class SsaBuilder {
 			case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW
 				| IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32
 				| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR
-				| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ | IrOp.SNEQ:
+				| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ | IrOp.SNEQ
+				| IrOp.IN_OP | IrOp.INSTANCEOF | IrOp.REGEXP:
 				r.push(rb); r.push(c); w.push(ra);
 			case IrOp.JMP_T | IrOp.JMP_F | IrOp.RET | IrOp.THROW | IrOp.SET_GLOB | IrOp.SET_UPVAL:
 				r.push(ra);
@@ -586,6 +593,7 @@ class SsaBuilder {
 		}
 		SsaOpt.run(fn);
 		refineTypes(fn);
+		unwrapDeoptBoxes(fn);
 		dce(fn);
 		return fn;
 	}
@@ -1010,10 +1018,17 @@ class SsaBuilder {
 						}
 
 					case IrOp.DIV:
-						var fa = ensureF64(readVal(rb), pc), fb = ensureF64(readVal(c), pc);
-						var r = fn.addInst(b, SsaOp.DIV_F64, SsaRep.F64);
-						r.a = fa; r.b = fb;
-						cur[ra] = boxIfNeeded(r.id);
+						if (p.hasDeoptedPc1(pc)) {
+							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+							bh.a = boxIfNeeded(readVal(rb)); bh.b = boxIfNeeded(readVal(c));
+							bh.imm = JitA64.H_DIV;
+							cur[ra] = bh.id;
+						} else {
+							var fa = ensureF64(readVal(rb), pc), fb = ensureF64(readVal(c), pc);
+							var r = fn.addInst(b, SsaOp.DIV_F64, SsaRep.F64);
+							r.a = fa; r.b = fb;
+							cur[ra] = boxIfNeeded(r.id);
+						}
 
 					case IrOp.MOD:
 						if (p.hasDeoptedPc1(pc)) {
@@ -1169,6 +1184,18 @@ class SsaBuilder {
 						h.imm = 5; // JitA64.H_POW
 						cur[ra] = h.id;
 
+					case IrOp.IN_OP | IrOp.REGEXP:
+						var h = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+						h.a = boxIfNeeded(readVal(rb)); h.b = boxIfNeeded(readVal(c));
+						h.imm = op == IrOp.IN_OP ? JitA64.H_IN_OP : JitA64.H_REGEXP;
+						cur[ra] = h.id;
+
+					case IrOp.INSTANCEOF:
+						var r = fn.addInst(b, SsaOp.INSTANCEOF_FAST, SsaRep.BOOL);
+						r.a = boxIfNeeded(readVal(rb));
+						r.b = boxIfNeeded(readVal(c));
+						cur[ra] = boxIfNeeded(r.id);
+
 					case IrOp.TO_STR | IrOp.TO_OBJ | IrOp.TYPEOF:
 						var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
 						h.a = boxIfNeeded(readVal(rb));
@@ -1247,15 +1274,29 @@ class SsaBuilder {
 								resId = inv.id;
 							}
 							cur[ra] = boxIfNeeded(resId);
-						} else if (ia.rep == SsaRep.I32 && ib.rep == SsaRep.I32) {
-							var r = fn.addInst(b, SsaOp.CMP_I32, SsaRep.BOOL);
-							r.a = va; r.b = vb; r.imm = op == IrOp.EQ ? SsaCmp.EQ : SsaCmp.NEQ;
-							cur[ra] = boxIfNeeded(r.id);
 						} else {
-							var r = fn.addInst(b, SsaOp.LOOSE_EQ_H, SsaRep.BOOL);
-							r.a = boxIfNeeded(va); r.b = boxIfNeeded(vb);
-							r.imm = op == IrOp.EQ ? 1 : 0;
-							cur[ra] = boxIfNeeded(r.id);
+							var uia = ia.rep == SsaRep.I32 ? va : (ia.op == SsaOp.BOX_I32 ? ia.a : -1);
+							var uib = ib.rep == SsaRep.I32 ? vb : (ib.op == SsaOp.BOX_I32 ? ib.a : -1);
+							if (uia >= 0 && uib >= 0) {
+								var r = fn.addInst(b, SsaOp.CMP_I32, SsaRep.BOOL);
+								r.a = uia; r.b = uib; r.imm = op == IrOp.EQ ? SsaCmp.EQ : SsaCmp.NEQ;
+								cur[ra] = boxIfNeeded(r.id);
+							} else {
+								var ufa = ia.rep == SsaRep.F64 ? va : (ia.op == SsaOp.BOX_F64 ? ia.a : -1);
+								var ufb = ib.rep == SsaRep.F64 ? vb : (ib.op == SsaOp.BOX_F64 ? ib.a : -1);
+								if ((ufa >= 0 || uia >= 0) && (ufb >= 0 || uib >= 0)) {
+									var fa = ufa >= 0 ? ufa : ensureF64(uia, pc);
+									var fb = ufb >= 0 ? ufb : ensureF64(uib, pc);
+									var r = fn.addInst(b, SsaOp.CMP_F64, SsaRep.BOOL);
+									r.a = fa; r.b = fb; r.imm = op == IrOp.EQ ? SsaCmp.EQ : SsaCmp.NEQ;
+									cur[ra] = boxIfNeeded(r.id);
+								} else {
+									var r = fn.addInst(b, SsaOp.LOOSE_EQ_H, SsaRep.BOOL);
+									r.a = boxIfNeeded(va); r.b = boxIfNeeded(vb);
+									r.imm = op == IrOp.EQ ? 1 : 0;
+									cur[ra] = boxIfNeeded(r.id);
+								}
+							}
 						}
 
 					case IrOp.SEQ | IrOp.SNEQ:
@@ -1987,6 +2028,39 @@ class SsaBuilder {
 		}
 	}
 
+	static inline function unwrapDeoptVal(fn:SsaFunc, id:Int):Int {
+		var cur = id;
+		var hops = 0;
+		while (cur >= 0 && hops < 8) {
+			var ins = fn.insts[cur];
+			if ((ins.op == SsaOp.BOX_I32 || ins.op == SsaOp.BOX_F64 || ins.op == SsaOp.BOX_BOOL || ins.op == SsaOp.MOV) && ins.a >= 0) {
+				cur = ins.a;
+				hops++;
+				continue;
+			}
+			break;
+		}
+		return cur;
+	}
+
+	static function unwrapDeoptBoxes(fn:SsaFunc) {
+		for (d in fn.deopts) {
+			for (i in 0...d.vals.length) {
+				if (d.vals[i] >= 0) d.vals[i] = unwrapDeoptVal(fn, d.vals[i]);
+			}
+			if (d.fnValId >= 0) d.fnValId = unwrapDeoptVal(fn, d.fnValId);
+			if (d.ctorThisValId >= 0) d.ctorThisValId = unwrapDeoptVal(fn, d.ctorThisValId);
+			if (d.virtObjs != null) {
+				for (vo in d.virtObjs) {
+					if (vo.ntValId >= 0) vo.ntValId = unwrapDeoptVal(fn, vo.ntValId);
+					for (k in 0...vo.fieldVals.length) {
+						if (vo.fieldVals[k] >= 0) vo.fieldVals[k] = unwrapDeoptVal(fn, vo.fieldVals[k]);
+					}
+				}
+			}
+		}
+	}
+
 	static function dce(fn:SsaFunc) {
 		var n = fn.insts.length;
 		var used = [for (_ in 0...n) false];
@@ -1997,6 +2071,9 @@ class SsaBuilder {
 				work.push(id);
 			}
 		}
+		inline function markDeoptVal(id:Int) {
+			if (id >= 0 && !SsaOp.isRematConst(fn.insts[id].op)) mark(id);
+		}
 		// Mark all side-effecting instructions, terminators, and reachable deopt snapshots (including parent chains!)
 		for (d in fn.deopts) d.used = false;
 		function markDeopt(did:Int) {
@@ -2005,13 +2082,13 @@ class SsaBuilder {
 				var d = fn.deopts[cur];
 				if (d.used) break;
 				d.used = true;
-				for (dv in d.vals) mark(dv);
-				if (d.fnValId >= 0) mark(d.fnValId);
-				if (d.ctorThisValId >= 0) mark(d.ctorThisValId);
+				for (dv in d.vals) markDeoptVal(dv);
+				if (d.fnValId >= 0) markDeoptVal(d.fnValId);
+				if (d.ctorThisValId >= 0) markDeoptVal(d.ctorThisValId);
 				if (d.virtObjs != null) {
 					for (vo in d.virtObjs) {
-						if (vo.ntValId >= 0) mark(vo.ntValId);
-						for (fv in vo.fieldVals) mark(fv);
+						if (vo.ntValId >= 0) markDeoptVal(vo.ntValId);
+						for (fv in vo.fieldVals) markDeoptVal(fv);
 					}
 				}
 				cur = d.parentDeoptId;
@@ -2093,17 +2170,20 @@ class SsaRegAlloc {
 				useAt(ins.b, p);
 				useAt(ins.c, p);
 				if (ins.args != null) for (a in ins.args) useAt(a, p);
-				// Deopt snapshot at `p` keeps its values (and parent inline chain + virtObjs!) live up to `p`
+				// Deopt snapshot at `p` keeps its non-rematerializable values (and parent inline chain + virtObjs!) live up to `p`
+				inline function useDeoptAt(vid:Int, up:Int) {
+					if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op)) useAt(vid, up);
+				}
 				var curD = ins.deoptId;
 				while (curD >= 0) {
 					var d = fn.deopts[curD];
-					for (dv in d.vals) useAt(dv, p);
-					if (d.fnValId >= 0) useAt(d.fnValId, p);
-					if (d.ctorThisValId >= 0) useAt(d.ctorThisValId, p);
+					for (dv in d.vals) useDeoptAt(dv, p);
+					if (d.fnValId >= 0) useDeoptAt(d.fnValId, p);
+					if (d.ctorThisValId >= 0) useDeoptAt(d.ctorThisValId, p);
 					if (d.virtObjs != null) {
 						for (vo in d.virtObjs) {
-							if (vo.ntValId >= 0) useAt(vo.ntValId, p);
-							for (fv in vo.fieldVals) useAt(fv, p);
+							if (vo.ntValId >= 0) useDeoptAt(vo.ntValId, p);
+							for (fv in vo.fieldVals) useDeoptAt(fv, p);
 						}
 					}
 					curD = d.parentDeoptId;
@@ -2115,16 +2195,19 @@ class SsaRegAlloc {
 			var tp = pos;
 			if (b.termA >= 0 && end[b.termA] < tp) end[b.termA] = tp;
 			if (b.termB >= 0 && end[b.termB] < tp) end[b.termB] = tp;
+			inline function useDeoptEnd(vid:Int) {
+				if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op) && end[vid] < tp) end[vid] = tp;
+			}
 			var curTd = b.termDeopt;
 			while (curTd >= 0) {
 				var d = fn.deopts[curTd];
-				for (dv in d.vals) if (dv >= 0 && end[dv] < tp) end[dv] = tp;
-				if (d.fnValId >= 0 && end[d.fnValId] < tp) end[d.fnValId] = tp;
-				if (d.ctorThisValId >= 0 && end[d.ctorThisValId] < tp) end[d.ctorThisValId] = tp;
+				for (dv in d.vals) useDeoptEnd(dv);
+				if (d.fnValId >= 0) useDeoptEnd(d.fnValId);
+				if (d.ctorThisValId >= 0) useDeoptEnd(d.ctorThisValId);
 				if (d.virtObjs != null) {
 					for (vo in d.virtObjs) {
-						if (vo.ntValId >= 0 && end[vo.ntValId] < tp) end[vo.ntValId] = tp;
-						for (fv in vo.fieldVals) if (fv >= 0 && end[fv] < tp) end[fv] = tp;
+						if (vo.ntValId >= 0) useDeoptEnd(vo.ntValId);
+						for (fv in vo.fieldVals) useDeoptEnd(fv);
 					}
 				}
 				curTd = d.parentDeoptId;

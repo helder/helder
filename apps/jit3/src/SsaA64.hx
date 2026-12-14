@@ -393,11 +393,31 @@ class SsaA64 {
 		while (ci < cold.length) { cold[ci](); ci++; }
 
 		// ---- Shared cold deopt stubs (materialize live regs[] -> H_DEOPT / H_DEOPT_INLINE -> epiLabel!) ----
-		inline function storeDeoptVal(vid:Int, baseReg:Int, byteOff:Int) {
-			var rep = fn.insts[vid].rep;
+		function storeDeoptVal(vid:Int, baseReg:Int, byteOff:Int) {
+			var ins = fn.insts[vid];
+			switch ins.op {
+				case SsaOp.CONST_I32:
+					movI64(0, Val.ofInt(ins.imm));
+					str64(0, baseReg, byteOff);
+					return;
+				case SsaOp.CONST_F64 | SsaOp.CONST_VAL:
+					movI64(0, ins.imm64);
+					str64(0, baseReg, byteOff);
+					return;
+				case _:
+			}
+			var rep = ins.rep;
 			if (rep == SsaRep.F64) {
 				var fd = getFpr(vid, 0);
+				var notNan = a.newLabel(), doneF = a.newLabel();
+				a.fcmp(fd, fd);
+				a.bcond(Asm.VC, notNan);
+				movI64(0, Val.CANON_NAN());
+				str64(0, baseReg, byteOff);
+				a.bLabel(doneF);
+				a.bind(notNan);
 				strD64(fd, baseReg, byteOff);
+				a.bind(doneF);
 			} else if (rep == SsaRep.I32) {
 				var gr = getGpr(vid, 0);
 				a.movR(false, 0, gr);
@@ -2075,6 +2095,54 @@ class SsaA64 {
 				a.cmpI(true, 16, 2);
 				a.csel(true, d, rRet, rInst, Asm.LS);
 				putGpr(ins.id, d);
+
+			case SsaOp.INSTANCEOF_FAST:
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), retF = a.newLabel(), retT = a.newLabel(), done = a.newLabel();
+				var loop = a.newLabel(), notObj = a.newLabel();
+				getGprIn(ins.a, 0); // lhs
+				getGprIn(ins.b, 1); // ctor
+				checkTag(1, 6); a.bcond(Asm.NE, retF); // !isFn(ctor) -> false
+				a.logicI(0, true, 16, 1, -1, 0xFFFF); // x16 = Fn*
+				ldr64(2, 16, Val.FN_CTOR_PROTO); // x2 = targetProto
+				checkTag(2, 4); a.bcond(Asm.NE, slow); // lazy ctorProto -> slow
+				checkTag(0, 4); a.bcond(Asm.NE, notObj); // T_OBJ (-4)
+				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				ldr64(3, 16, Val.OBJ_PROTO);
+				a.bLabel(loop);
+				a.bind(notObj);
+				var notArr = a.newLabel();
+				checkTag(0, 5); a.bcond(Asm.NE, notArr); // T_ARR (-5)
+				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				ldr64(3, 16, Val.ARR_PROTO);
+				a.bLabel(loop);
+				a.bind(notArr);
+				checkTag(0, 6); a.bcond(Asm.EQ, slow); // T_FN (-6) -> slow; all primitives -> false!
+				a.bLabel(retF);
+				a.bind(loop);
+				a.cmpR(true, 3, 2); a.bcond(Asm.EQ, retT);
+				checkTag(3, 4); a.bcond(Asm.NE, retF);
+				a.logicI(0, true, 16, 3, -1, 0xFFFF);
+				ldr64(3, 16, Val.OBJ_PROTO);
+				a.bLabel(loop);
+				a.bind(retT);
+				a.movI(false, d, 1, 0);
+				a.bLabel(done);
+				a.bind(retF);
+				a.movI(false, d, 0, 0);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					getGprIn(ins.a, 0);
+					getGprIn(ins.b, 1);
+					callHelper(JitA64.H_INSTOF);
+					checkExc();
+					movI64(16, Val.TRUE());
+					a.cmpR(true, 0, 16);
+					a.cset(false, d, Asm.EQ);
+					a.bLabel(done);
+				});
 
 			case SsaOp.RX_EXEC_FAST:
 				getGprIn(ins.a, 0);
