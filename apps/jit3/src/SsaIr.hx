@@ -1031,10 +1031,31 @@ class SsaBuilder {
 						cur[ra] = boxIfNeeded(r.id);
 
 					case IrOp.EQ | IrOp.NEQ:
-						var r = fn.addInst(b, SsaOp.LOOSE_EQ_H, SsaRep.BOOL);
-						r.a = boxIfNeeded(readVal(rb)); r.b = boxIfNeeded(readVal(c));
-						r.imm = op == IrOp.EQ ? 1 : 0;
-						cur[ra] = boxIfNeeded(r.id);
+						var va = readVal(rb), vb = readVal(c);
+						var ia = fn.insts[va], ib = fn.insts[vb];
+						var aNullish = ia.op == SsaOp.CONST_VAL && (ia.imm64 == Val.NULL() || ia.imm64 == Val.UNDEF());
+						var bNullish = ib.op == SsaOp.CONST_VAL && (ib.imm64 == Val.NULL() || ib.imm64 == Val.UNDEF());
+						if (aNullish || bNullish) {
+							var other = aNullish ? boxIfNeeded(vb) : boxIfNeeded(va);
+							var n = fn.addInst(b, SsaOp.IS_NULLISH, SsaRep.BOOL);
+							n.a = other;
+							var resId = n.id;
+							if (op == IrOp.NEQ) {
+								var inv = fn.addInst(b, SsaOp.LNOT_BOOL, SsaRep.BOOL);
+								inv.a = resId;
+								resId = inv.id;
+							}
+							cur[ra] = boxIfNeeded(resId);
+						} else if (ia.rep == SsaRep.I32 && ib.rep == SsaRep.I32) {
+							var r = fn.addInst(b, SsaOp.CMP_I32, SsaRep.BOOL);
+							r.a = va; r.b = vb; r.imm = op == IrOp.EQ ? SsaCmp.EQ : SsaCmp.NEQ;
+							cur[ra] = boxIfNeeded(r.id);
+						} else {
+							var r = fn.addInst(b, SsaOp.LOOSE_EQ_H, SsaRep.BOOL);
+							r.a = boxIfNeeded(va); r.b = boxIfNeeded(vb);
+							r.imm = op == IrOp.EQ ? 1 : 0;
+							cur[ra] = boxIfNeeded(r.id);
+						}
 
 					case IrOp.SEQ | IrOp.SNEQ:
 						var va = readVal(rb), vb = readVal(c);
