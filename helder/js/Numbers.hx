@@ -1,13 +1,16 @@
 package helder.js;
 
+#if !helder_jit3
 import helder.js.Values;
 import helder.js.Symbols.JsSymbol;
 import helder.js.Lib.*;
+#end
 import haxe.Int64;
 import haxe.io.FPHelper;
 
 // Number.prototype methods, number parsing and Math.
 class Numbers {
+	#if !helder_jit3
 	public static function setup():Void {
 		var p = Builtins.NumberProto;
 		function method(name:String, arity:Int, fn:(Float, Dynamic) -> Dynamic)
@@ -37,6 +40,7 @@ class Numbers {
 			return precisionText(x, Std.int(p));
 		}));
 	}
+	#end
 
 	// The texts of toFixed, toExponential and toPrecision once their
 	// arguments are checked: shared with engines whose values are not these
@@ -45,13 +49,13 @@ class Numbers {
 	// toFixed(f), f in 0...100
 	public static function fixedText(x:Float, f:Int):String {
 		if (Math.isNaN(x)) return "NaN";
-		if (Math.abs(x) >= 1e21 || !Math.isFinite(x)) return Seed.numberText(x);
+		if (Math.abs(x) >= 1e21 || !Math.isFinite(x)) return text(x);
 		return (x < 0 ? "-" : "") + fixed(Math.abs(x), f);
 	}
 
 	// toExponential(f), f in 0...100, or -1 for as many digits as it takes
 	public static function exponentialText(x:Float, f:Int):String {
-		if (!Math.isFinite(x)) return Seed.numberText(x);
+		if (!Math.isFinite(x)) return text(x);
 		var sign = x < 0 ? "-" : "";
 		x = Math.abs(x);
 		var d = f < 0 ? shortest(x) : rounded(x, f + 1);
@@ -61,7 +65,7 @@ class Numbers {
 
 	// toPrecision(p), p in 1...100
 	public static function precisionText(x:Float, p:Int):String {
-		if (!Math.isFinite(x)) return Seed.numberText(x);
+		if (!Math.isFinite(x)) return text(x);
 		var sign = x < 0 ? "-" : "";
 		x = Math.abs(x);
 		var d = rounded(x, p);
@@ -281,7 +285,7 @@ class Numbers {
 	// The shortest round-tripping digits of x > 0 (from the number's text form).
 	static function shortest(x:Float):{digits:String, exponent:Int} {
 		if (x == 0) return {digits: "0", exponent: 0};
-		return digitsOf(Seed.numberText(x));
+		return digitsOf(text(x));
 	}
 
 	// Number::toString's text of x (not 0): hxmc's, which has the nearest
@@ -403,16 +407,20 @@ class Numbers {
 		return out;
 	}
 
+	static inline function isSpace(c:Int):Bool {
+		return (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+	}
+
 	public static function parseInteger(s:String, radixValue:Dynamic):Float {
 		var start = 0, n = s.length;
-		while (start < n && Seed.whitespace(s.charCodeAt(start))) start++;
+		while (start < n && isSpace(s.charCodeAt(start))) start++;
 		var sign:Float = 1;
 		var c = start < n ? s.charCodeAt(start) : 0;
 		if (c == 45 || c == 43) {
 			if (c == 45) sign = -1;
 			start++;
 		}
-		var radix = radixValue == undef() ? 0 : toInt32(radixValue);
+		var radix = #if helder_jit3 (radixValue == null ? 0 : (radixValue : Int)) #else (radixValue == undef() ? 0 : toInt32(radixValue)) #end;
 		if (radix != 0 && (radix < 2 || radix > 36)) return Math.NaN;
 		var strip = radix == 0 || radix == 16;
 		if (radix == 0) radix = 10;
@@ -437,7 +445,7 @@ class Numbers {
 
 	public static function parseDecimalPrefix(s:String):Float {
 		var start = 0;
-		while (start < s.length && Seed.whitespace(s.charCodeAt(start))) start++;
+		while (start < s.length && isSpace(s.charCodeAt(start))) start++;
 		var i = start;
 		if (s.charAt(i) == "+" || s.charAt(i) == "-") i++;
 		if (s.substr(i, 8) == "Infinity") return s.charAt(start) == "-" ? Math.NEGATIVE_INFINITY : Math.POSITIVE_INFINITY;
@@ -499,6 +507,7 @@ class Numbers {
 		return a - lower < 0.5 ? lower : lower + 1;
 	}
 
+	#if !helder_jit3
 	public static function math(name:String, a:Float, b:Float):Float {
 		return switch (name) {
 			case "abs": Math.abs(a);
@@ -556,4 +565,5 @@ class Numbers {
 			case _: Math.NaN;
 		};
 	}
+	#end
 }

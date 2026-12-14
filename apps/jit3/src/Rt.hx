@@ -1471,11 +1471,15 @@ class Rt {
 		return Std.int(m);
 	}
 
+	public static inline function isJsWhitespace(c:Int):Bool {
+		return (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+	}
+
 	public static function strToNum(s:Ptr):Float {
 		var raw = Heap.toHx(s);
 		var lo = 0, hi = raw.length;
-		while (lo < hi && helder.js.Seed.whitespace(raw.charCodeAt(lo))) lo++;
-		while (hi > lo && helder.js.Seed.whitespace(raw.charCodeAt(hi - 1))) hi--;
+		while (lo < hi && isJsWhitespace(raw.charCodeAt(lo))) lo++;
+		while (hi > lo && isJsWhitespace(raw.charCodeAt(hi - 1))) hi--;
 		var hs = raw.substring(lo, hi);
 		if (hs.length == 0) return 0.0;
 		if (hs == "Infinity" || hs == "+Infinity") return Math.POSITIVE_INFINITY;
@@ -3323,13 +3327,13 @@ class Rt {
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
 				var lo = 0;
-				while (lo < n && helder.js.Seed.whitespace(Heap.strCodeAt(s, lo))) lo++;
+				while (lo < n && isJsWhitespace(Heap.strCodeAt(s, lo))) lo++;
 				return Val.ofStr(Heap.strSlice(s, lo, n - lo));
 			case B_STR_TRIMEND:
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
 				var hi = n;
-				while (hi > 0 && helder.js.Seed.whitespace(Heap.strCodeAt(s, hi - 1))) hi--;
+				while (hi > 0 && isJsWhitespace(Heap.strCodeAt(s, hi - 1))) hi--;
 				return Val.ofStr(Heap.strSlice(s, 0, hi));
 			case B_STR_CONCAT:
 				var res = toStrPtr(self);
@@ -3344,8 +3348,8 @@ class Rt {
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
 				var a = 0, b = n;
-				while (a < b && helder.js.Seed.whitespace(Heap.strCodeAt(s, a))) a++;
-				while (b > a && helder.js.Seed.whitespace(Heap.strCodeAt(s, b - 1))) b--;
+				while (a < b && isJsWhitespace(Heap.strCodeAt(s, a))) a++;
+				while (b > a && isJsWhitespace(Heap.strCodeAt(s, b - 1))) b--;
 				return Val.ofStr(Heap.strSlice(s, a, b - a));
 			case B_STR_TOLOWER:
 				var s = toStrPtr(self);

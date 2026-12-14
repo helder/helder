@@ -368,7 +368,7 @@ class RegexMatcher {
 			while (!ok) {
 				var top = stack.length - FRAME;
 				if (top < base) return false;
-				if (++steps > LIMIT) Lib.error("RangeError", "Maximum regular expression backtracking exceeded");
+				if (++steps > LIMIT) #if helder_jit3 throw "RangeError: Maximum regular expression backtracking exceeded" #else Lib.error("RangeError", "Maximum regular expression backtracking exceeded") #end;
 				undo(stack[top + 4]);
 				pc = stack[top + 1];
 				k = stack[top + 2];

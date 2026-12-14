@@ -1,9 +1,11 @@
 package helder.js;
 
 import helder.js.RegexParser;
+#if !helder_jit3
 import helder.js.Shapes;
 import helder.js.Values;
 import helder.js.Lib.*;
+#end
 #if (target.name == "hxmc")
 import hxmc.ReadOnlySpan;
 import hxmc.rt.StrView;
@@ -11,6 +13,7 @@ import hxmc.simd.U8x16;
 import hxmc.unsafe.UInt8;
 #end
 
+#if !helder_jit3
 class JsRegExp extends JsObject {
 	public var source:String;
 	public var flags:String;
@@ -35,6 +38,7 @@ class JsMatches extends JsObject {
 		unicode = Regex.full(flags);
 	}
 }
+#end
 
 // A pattern parsed, with what its matches need: the flags as bits, the code
 // units a match can start with (inclusive pairs; null: any, or the empty
@@ -90,8 +94,10 @@ class Compiled {
 	public final anchor:Int;
 	// (a group has a name: a match has groups)
 	public final named:Bool;
+	#if !helder_jit3
 	// (a match's groups': its names in order, when they are distinct)
 	public final groupShape:Null<Shape>;
+	#end
 
 	public static inline var ANCHOR_NONE = 0;
 	public static inline var ANCHOR_LINE = 1;
@@ -201,7 +207,9 @@ class Compiled {
 		#end
 		var own = [for (n in names) if (n != null) n];
 		named = own.length > 0;
+		#if !helder_jit3
 		groupShape = named && Lambda.count([for (n in own) n => true]) == own.length ? Shapes.literal(own) : null;
+		#end
 	}
 
 	static function literalPrefix(n:RxNode, buf:StringBuf):Bool return switch n {
@@ -623,7 +631,7 @@ class Compiled {
 			#end
 			return j - k >= fastMin ? j : -1;
 		}
-		if (linear != null && (linearStart && k != 0 || !Strings.at(s, linearLead, k))) return -1;
+		if (linear != null && (linearStart && k != 0 || !matchAt(s, linearLead, k))) return -1;
 		if (linearAlts != null) return linearFrom(s, 0, k + linearLead.length);
 		if (linear != null) {
 			var n = s.length, j = k + linearLead.length;
@@ -642,13 +650,21 @@ class Compiled {
 		return matcher.matchInPlace(s, k) ? matcher.capEnd() : -1;
 	}
 
+	static inline function matchAt(s:String, needle:String, at:Int):Bool {
+		var nl = needle.length;
+		if (at < 0 || at + nl > s.length) return false;
+		var i = 0;
+		while (i < nl && StringTools.fastCodeAt(s, at + i) == StringTools.fastCodeAt(needle, i)) i++;
+		return i == nl;
+	}
+
 	// (linear's steps from i on at j: where they end, -1 where they fail)
 	function linearFrom(s:String, i:Int, j:Int):Int {
 		var n = s.length;
 		while (i < linear.length) {
 			var set = linear[i], min = linearMin[i], max = linearMax[i], alts = linearAlts[i];
 			if (alts != null) {
-				for (a in alts) if (Strings.at(s, a, j)) {
+				for (a in alts) if (matchAt(s, a, j)) {
 					var end = linearFrom(s, i + 1, j + a.length);
 					if (end >= 0) return end;
 				}
@@ -681,6 +697,11 @@ class Compiled {
 
 // RegExp: patterns compiled once (RegexParser, RegexMatcher), matching as
 // its methods do it, and the built-ins.
+#if helder_jit3
+class Regex {
+	public static inline var UNICODE = 2;
+}
+#else
 @:access(helder.js.Builtins)
 class Regex {
 	public static var RegExpProto:JsObject;
@@ -1409,3 +1430,4 @@ class Regex {
 		return out.toString();
 	}
 }
+#end

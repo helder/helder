@@ -47,10 +47,12 @@ class CatchMark {
 class GlobalCache {
 	public final name:String;
 	public var epoch = -1;
+	#if !helder_jit3
 	public var lex:Null<helder.js.eval.Run.LexRef> = null;
 	public var shape:Null<helder.js.Shapes.Shape> = null;
 	// (the global object shape is its: MirJit's inline read takes it from here)
 	public var obj:Null<helder.js.Values.JsObject> = null;
+	#end
 	public var slot = 0;
 	public var attr = 0;
 	public var version = 0;
@@ -158,7 +160,9 @@ class Resolve {
 	// Lazily parse and resolve a deferred Code stub on its first invocation.
 	public static function ensureCompiled(c:Code):Void {
 		if (c.code != null) return;
+		#if !helder_jit3
 		if (c.origin != null) return CodeCache.fill(c);
+		#end
 		var inMod = c.lazy != null && c.lazy.inModule;
 		var fd = Parser.parseLazy(c);
 		activeDepth = 0;
@@ -913,7 +917,11 @@ class Resolve {
 					privateIdx = refOf(s, fd, i, true);
 					return fd.closureVars[i].kind;
 				}
+				#if helder_jit3
+				throw "SyntaxError: undefined private field '" + name + "'";
+				#else
 				return Lib.error("SyntaxError", "undefined private field '" + name + "'");
+				#end
 			}
 			fd = fd.parent;
 			isRef = true;
@@ -1151,7 +1159,7 @@ class Resolve {
 				if (s.vars[s.thisVarIdx].isCaptured) {
 					// (the cell is there: its value is not)
 					out.push(Op.push_const);
-					newConsts.push(Run.UNINIT);
+					newConsts.push(Code.UNINIT);
 					out.push(newConsts.length - 1);
 					out.push(Op.put_cell);
 					out.push(at);

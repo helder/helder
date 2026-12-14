@@ -28,6 +28,10 @@
  */
 package helder.js.eval;
 
+class CodeUninit {
+	public function new() {}
+}
+
 class VarKind {
 	public static inline var NORMAL = 0;
 	// (a function declared in a block: lexical)
@@ -423,7 +427,7 @@ class Code {
 	public var jitState(default, set) = 0;
 	public var jitHits = 0;
 	public var jitEntry(default, set):Dynamic = null;
-	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && !helder_jit3)
 	// (jitEntry's SlotsJit info while jitState is 5, else nil: a call stub's one load for the three)
 	public var jitInfo = hxmc.unsafe.Ptr.nil();
 	public static var infoOf:Null<Dynamic->hxmc.unsafe.Ptr> = null;
@@ -442,10 +446,11 @@ class Code {
 	}
 
 	inline function sync():Void {
-		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && !helder_jit3)
 		jitInfo = jitState == 5 && jitEntry != null && infoOf != null ? infoOf(jitEntry) : hxmc.unsafe.Ptr.nil();
 		#end
 	}
+	public static final UNINIT:Dynamic = new CodeUninit();
 	// Monomorphic callee feedback (call pc -> callee Code, or POLY_CALLEE) + GC-safe numeric ID for MIR inlining
 	public static final POLY_CALLEE = new Code();
 	static var nextMirId = 1;

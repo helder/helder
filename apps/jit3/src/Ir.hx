@@ -536,7 +536,6 @@ class Ir {
 		function constName(ci:Int):String {
 			var raw:Dynamic = c.consts[ci];
 			if (Std.isOfType(raw, String)) return cast raw;
-			if (Std.isOfType(raw, helder.js.Sites.Site)) return (cast raw : helder.js.Sites.Site).key;
 			if (Std.isOfType(raw, helder.js.eval.Resolve.GlobalCache)) return (cast raw : helder.js.eval.Resolve.GlobalCache).name;
 			return Std.string(raw);
 		}

@@ -50,6 +50,7 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
     '-dce', 'full',
     '-D', 'helder.release',
     '-D', 'helder.eval',
+    '-D', 'helder_jit3',
     '-D', `helder.os=${os}`,
     ...(os == 'linux' && !allDefines.some(d => d.startsWith('hxmc.libc=')) ? ['-D', 'hxmc.libc=glibc'] : []),
     ...allDefines.flatMap(d => ['-D', d]),

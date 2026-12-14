@@ -727,7 +727,7 @@ class Parser extends Emitter {
 		var objectAt = fd.code.length - 1;
 		while (true) {
 			if (call) {
-				cooked.push(str == null ? Lib.undef() : str);
+				cooked.push(str == null ? #if helder_jit3 null #else Lib.undef() #end : str);
 				raws.push(raw);
 			} else {
 				if (str == null) fail("invalid escape sequence in template");
@@ -755,7 +755,7 @@ class Parser extends Emitter {
 			gotLf = false;
 			templatePart();
 		}
-		if (call) fd.code[objectAt] = cpoolAdd(Globals.templateObject(cooked, raws));
+		if (call) fd.code[objectAt] = cpoolAdd(#if helder_jit3 {cooked: cooked, raw: raws} #else Globals.templateObject(cooked, raws) #end);
 		nextToken();
 		return depth + 1;
 	}
@@ -798,7 +798,7 @@ class Parser extends Emitter {
 				name = str;
 				nextToken();
 			} else if (tok == Tok.NUMBER) {
-				name = big == null ? Seed.numberText(num) : BigInts.parse(big).toString();
+				name = big == null ? #if helder_jit3 helder.js.Numbers.text(num) #else Seed.numberText(num) #end : #if helder_jit3 big #else BigInts.parse(big).toString() #end;
 				nextToken();
 			} else if (tok == 91) {
 				nextToken();
@@ -962,7 +962,11 @@ class Parser extends Emitter {
 				if (big == null) pushNumber(num);
 				else {
 					emitOp(Op.push_const);
+					#if helder_jit3
+					fail("BigInt not supported");
+					#else
 					emitInt(fd.consts.push(BigInts.parse(big)) - 1);
+					#end
 				}
 				nextToken();
 			case Tok.TEMPLATE:
@@ -973,7 +977,11 @@ class Parser extends Emitter {
 			case Tok.DIV_ASSIGN | 47:
 				regexp();
 				// (an early error: the pattern compiled now, a new object each time it runs)
+				#if helder_jit3
+				try helder.js.RegexParser.parse(str, raw) catch (e:Dynamic) fail("invalid regular expression: " + Std.string(e));
+				#else
 				try Seed.libRegExp(str, raw) catch (e:Dynamic) fail("invalid regular expression: " + Seed.text(Lib.get(e, "message")));
+				#end
 				pushString(str);
 				pushString(raw);
 				emitOp(Op.regexp);

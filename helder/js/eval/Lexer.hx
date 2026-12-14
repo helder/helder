@@ -27,7 +27,9 @@
  */
 package helder.js.eval;
 
+#if !helder_jit3
 import helder.js.Lib;
+#end
 #if (target.name == "hxmc")
 import hxmc.rt.StrView;
 import hxmc.simd.U16x8;
@@ -393,7 +395,11 @@ class Lexer {
 			line++;
 			start = i + 1;
 		}
+		#if helder_jit3
+		throw "SyntaxError: " + message + " (line " + line + ", column " + (p - start + 1) + ")";
+		#else
 		return Lib.error("SyntaxError", message + " (line " + line + ", column " + (p - start + 1) + ")");
+		#end
 	}
 
 	inline function at(i:Int):Int return i < end ? StringTools.fastCodeAt(src, i) : 0;
@@ -1052,7 +1058,7 @@ class Lexer {
 		} else {
 			var text = src.substring(start, p);
 			if (underscore) text = StringTools.replace(text, "_", "");
-			num = Seed.numeric(text);
+			num = #if helder_jit3 Std.parseFloat(text) #else Seed.numeric(text) #end;
 		}
 		finishNumber(p, !hasFracOrExp && !leadingZero);
 	}

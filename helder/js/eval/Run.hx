@@ -245,7 +245,7 @@ class Frame {
 
 @:hxmc.unsafe(gc)
 class Run {
-	public static final UNINIT:Dynamic = new Uninit();
+	public static final UNINIT:Dynamic = Code.UNINIT;
 	static final OSR_CODE = Vector.fromArrayCopy([Op.invalid]);
 	public static final EMPTY_REFS = new Vector<Ref>(0);
 	public static final ITER_MARK:Dynamic = new CatchMark(0);
