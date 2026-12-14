@@ -143,7 +143,7 @@ class IrOpt {
 			var w0 = Mem.getI32(ins, pc * 8);
 			var op = w0 & 0xFF;
 			var c = Mem.getI32(ins, pc * 8 + 4);
-			if (op >= IrOp.JMP && op <= IrOp.NGTE_K_JMP) {
+			if (IrOp.isJumpOp(op)) {
 				if (c >= 0 && c <= n) jumpTargets[c].push(pc);
 				if (op == IrOp.JMP && c >= 0 && c < pc) {
 					loops.push({hdr: c, back: pc});
@@ -1732,7 +1732,8 @@ class IrOpt {
 		return switch op {
 			case IrOp.NOP | IrOp.LOOP | IrOp.SET_PROP | IrOp.DEF_PROP | IrOp.SET_ELEM | IrOp.SET_GLOB | IrOp.SET_UPVAL
 				| IrOp.SET_CELL | IrOp.SET_PROTO | IrOp.COPY_PROPS | IrOp.APPEND_ARR | IrOp.DEF_ARR_EL
-				| IrOp.DEF_METHOD | IrOp.DEF_METHOD_COMP | IrOp.GLOBAL_DECL | IrOp.THROW | IrOp.RET | IrOp.RET_UNDEF: -1;
+				| IrOp.DEF_METHOD | IrOp.DEF_METHOD_COMP | IrOp.GLOBAL_DECL | IrOp.THROW | IrOp.RET | IrOp.RET_UNDEF
+				| IrOp.CHECK_CTOR | IrOp.SET_HOME_OBJ | IrOp.GUARD_FN_PID | IrOp.GUARD_EPOCH: -1;
 			case IrOp.POST_INC | IrOp.POST_DEC: rb;
 			case _:
 				if (op >= IrOp.JMP && op <= IrOp.SWITCH_INT) -1 else ra;
@@ -1742,5 +1743,978 @@ class IrOpt {
 	static inline function opUsesCAsVreg(op:Int):Bool {
 		return (op >= IrOp.ADD && op <= IrOp.SHR) || (op >= IrOp.LT && op <= IrOp.INSTANCEOF)
 			|| op == IrOp.ADD_I32 || op == IrOp.SUB_I32 || op == IrOp.DIV_I32;
+	}
+
+	// =========================================================================
+	// Shared IR-level Multi-Level Inlining + Escape Analysis / Scalar Replacement
+	// Runs before BOTH JitA64 and JitX64 on call-entry compilation (`osrPc == -1`).
+	// Eliminates temporary value-object allocations (Vec, Complex, Ray, Point...)
+	// inside pure straight-line basic-block slices with zero-cost slow fallback!
+	// =========================================================================
+
+	static inline var SLOW_SENTINEL = -1000001;
+	static inline var DONE_SENTINEL = -1000002;
+
+	static function isPureBuiltin(bid:Int):Bool {
+		return bid == Rt.B_MATH_SQRT || bid == Rt.B_MATH_ABS || bid == Rt.B_MATH_FLOOR
+			|| bid == Rt.B_MATH_CEIL || bid == Rt.B_MATH_ROUND || bid == Rt.B_MATH_TRUNC
+			|| bid == Rt.B_MATH_MIN || bid == Rt.B_MATH_MAX || bid == Rt.B_MATH_SIN
+			|| bid == Rt.B_MATH_COS || bid == Rt.B_MATH_IMUL;
+	}
+
+	static function isPureCallee(cp:Proto, isNew:Bool, depth:Int = 0):Bool {
+		if (cp == null || depth > 3) return false;
+		if (cp.id < 0 || cp.id >= 4096) return false;
+		if (cp.insLen == 0 || cp.insLen > 48 || cp.numRegs > 32) return false;
+		if (cp.closureVars.length > 0 || cp.switches.length > 0 || cp.hasCatch) return false;
+		if (cp.needsNewTarget || cp.isDerivedCtor) return false;
+		if (!isNew && (cp.hasCheckCtor || cp.isClassCtor)) return false;
+		var ins = cp.ins;
+		var isThis = [for (v in 0...cp.numRegs) v == cp.thisReg];
+		for (i in 0...cp.insLen) {
+			var w0 = Mem.getI32(ins, i * 8);
+			var op = w0 & 0xFF;
+			var ra = (w0 >>> 8) & 0xFFF;
+			var rb = (w0 >>> 20) & 0xFFF;
+			var c = Mem.getI32(ins, i * 8 + 4);
+			switch op {
+				case IrOp.LOAD_THIS:
+					isThis[ra] = true;
+				case IrOp.MOV:
+					isThis[ra] = isThis[rb];
+				case IrOp.NOP | IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC
+					| IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV
+					| IrOp.MOD | IrOp.POW | IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.ADD_K | IrOp.SUB_K
+					| IrOp.MUL_K | IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32 | IrOp.BAND | IrOp.BOR
+					| IrOp.BXOR | IrOp.BNOT | IrOp.SHL | IrOp.SAR | IrOp.SHR | IrOp.LNOT
+					| IrOp.GET_PROP | IrOp.GET_LEN | IrOp.GET_GLOB | IrOp.RET_UNDEF:
+					if (op != IrOp.NOP && op != IrOp.RET_UNDEF) isThis[ra] = false;
+				case IrOp.RET:
+					if (isNew) return false; // ctor with explicit return -> skip
+				case IrOp.CHECK_CTOR:
+					if (!isNew) return false;
+				case IrOp.SET_PROP | IrOp.DEF_PROP:
+					if (!isNew || !isThis[ra]) return false;
+				case IrOp.CALL | IrOp.CALL_METHOD | IrOp.CALL_NEW:
+					isThis[ra] = false;
+					var cicIdx = c >>> 8;
+					var tpid = Mem.getI32(cp.callIcs, cicIdx * Val.CIC_SIZE + Val.CIC_PID);
+					if (tpid <= -3) {
+						if (op == IrOp.CALL_NEW || !isPureBuiltin(-(tpid + 1))) return false;
+					} else if (tpid >= 0 && tpid < Ir.protos.length) {
+						if (tpid == cp.id) return false;
+						if (!isPureCallee(Ir.protos[tpid], op == IrOp.CALL_NEW, depth + 1)) return false;
+					} else {
+						return false;
+					}
+				case _:
+					return false;
+			}
+		}
+		return true;
+	}
+
+	static function isSlicePureOp(p:Proto, op:Int, c:Int):Bool {
+		switch op {
+			case IrOp.NOP | IrOp.MOV | IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC | IrOp.LOAD_THIS
+				| IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV
+				| IrOp.MOD | IrOp.POW | IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.ADD_K | IrOp.SUB_K
+				| IrOp.MUL_K | IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32 | IrOp.BAND | IrOp.BOR
+				| IrOp.BXOR | IrOp.BNOT | IrOp.SHL | IrOp.SAR | IrOp.SHR | IrOp.LNOT
+				| IrOp.GET_PROP | IrOp.GET_LEN | IrOp.GET_ELEM | IrOp.GET_GLOB | IrOp.GET_UPVAL | IrOp.GET_CELL:
+				return true;
+			case IrOp.CALL | IrOp.CALL_METHOD | IrOp.CALL_NEW:
+				var cicIdx = c >>> 8;
+				var tpid = Mem.getI32(p.callIcs, cicIdx * Val.CIC_SIZE + Val.CIC_PID);
+				if (tpid <= -3) return op != IrOp.CALL_NEW && isPureBuiltin(-(tpid + 1));
+				if (tpid >= 0 && tpid < Ir.protos.length && tpid != p.id) {
+					return isPureCallee(Ir.protos[tpid], op == IrOp.CALL_NEW, 0);
+				}
+				return false;
+			case _:
+				return false;
+		}
+	}
+
+	// Conservative register read/write collector for backward liveness over p
+	static function collectOpRW(op:Int, ra:Int, rb:Int, c:Int, numRegs:Int, reads:Array<Int>, writes:Array<Int>):Bool {
+		reads.resize(0);
+		writes.resize(0);
+		switch op {
+			case IrOp.NOP | IrOp.LOOP | IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC
+				| IrOp.NEW_OBJ | IrOp.NEW_CELL_UNINIT | IrOp.GET_GLOB | IrOp.GET_GLOB_UNDEF
+				| IrOp.GET_UPVAL | IrOp.THIS_FUNC | IrOp.NEW_TARGET | IrOp.HOME_OBJECT | IrOp.REST_ARGS
+				| IrOp.GET_ARGUMENTS | IrOp.REGEXP:
+				if (op != IrOp.NOP && op != IrOp.LOOP) writes.push(ra);
+			case IrOp.LOAD_THIS:
+				writes.push(ra);
+			case IrOp.MOV | IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.TO_STR | IrOp.TO_OBJ | IrOp.BNOT
+				| IrOp.LNOT | IrOp.TYPEOF | IrOp.IS_UNDEF | IrOp.IS_NULL | IrOp.IS_NULLISH
+				| IrOp.GET_PROP | IrOp.GET_LEN | IrOp.ADD_INT | IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K
+				| IrOp.NEW_CELL | IrOp.GET_CELL | IrOp.GET_SUPER | IrOp.CHECK_CTOR_RET
+				| IrOp.FOR_IN_START:
+				reads.push(rb);
+				writes.push(ra);
+			case IrOp.INC | IrOp.DEC | IrOp.CLOSE_LOC:
+				reads.push(ra);
+				writes.push(ra);
+			case IrOp.POST_INC | IrOp.POST_DEC:
+				reads.push(rb);
+				writes.push(ra);
+				writes.push(rb);
+			case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW | IrOp.BAND | IrOp.BOR
+				| IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR | IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32
+				| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ
+				| IrOp.SNEQ | IrOp.IN_OP | IrOp.INSTANCEOF | IrOp.DEL_ELEM | IrOp.GET_SUPER_VAL:
+				reads.push(rb);
+				reads.push(c);
+				writes.push(ra);
+			case IrOp.GET_ELEM:
+				reads.push(rb);
+				reads.push(c & 0xFFF);
+				writes.push(ra);
+			case IrOp.SET_PROP | IrOp.DEF_PROP | IrOp.SET_PROTO | IrOp.COPY_PROPS | IrOp.APPEND_ARR
+				| IrOp.SET_HOME_OBJ | IrOp.DEF_METHOD | IrOp.SET_CELL:
+				reads.push(ra);
+				reads.push(rb);
+			case IrOp.SET_ELEM:
+				reads.push(ra);
+				reads.push(rb);
+				reads.push(c & 0xFFF);
+			case IrOp.DEF_ARR_EL | IrOp.DEF_METHOD_COMP:
+				reads.push(ra);
+				reads.push(rb);
+				reads.push(c);
+			case IrOp.SET_GLOB | IrOp.SET_UPVAL | IrOp.THROW | IrOp.RET
+				| IrOp.JMP_T | IrOp.JMP_F | IrOp.SWITCH_INT
+				| IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP
+				| IrOp.SEQ_K_JMP | IrOp.SNEQ_K_JMP
+				| IrOp.NLT_K_JMP | IrOp.NLTE_K_JMP | IrOp.NGT_K_JMP | IrOp.NGTE_K_JMP
+				| IrOp.INC_UPVAL | IrOp.SET_NAME | IrOp.FIN_RET:
+				if (op != IrOp.INC_UPVAL) reads.push(ra);
+			case IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP
+				| IrOp.SEQ_JMP | IrOp.SNEQ_JMP
+				| IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP:
+				reads.push(ra);
+				reads.push(rb);
+			case IrOp.JMP | IrOp.RET_UNDEF | IrOp.CHECK_CTOR | IrOp.POP_CATCH:
+			case IrOp.CALL:
+				var nargs = c & 0xFF;
+				for (i in 0...(nargs + 1)) reads.push(rb + i);
+				writes.push(ra);
+			case IrOp.CALL_METHOD | IrOp.CALL_NEW:
+				var nargs = c & 0xFF;
+				for (i in 0...(nargs + 2)) reads.push(rb + i);
+				writes.push(ra);
+			case IrOp.APPLY_CALL:
+				reads.push(rb); reads.push(rb + 1); reads.push(rb + 2);
+				writes.push(ra);
+			case IrOp.NEW_ARR:
+				for (i in 0...c) reads.push(rb + i);
+				writes.push(ra);
+			case IrOp.FOR_IN_NEXT | IrOp.FOR_OF_NEXT:
+				reads.push(c);
+				writes.push(ra);
+				writes.push(rb);
+			case IrOp.FOR_OF_START:
+				reads.push(ra);
+				writes.push(ra); writes.push(rb); writes.push(c);
+			case IrOp.GUARD_FN_PID:
+				reads.push(ra);
+			case IrOp.GUARD_EPOCH:
+			case IrOp.NEW_OBJ_CTOR:
+				reads.push(rb);
+				writes.push(ra);
+			case _:
+				return false; // unknown -> conservative (mark all regs live)
+		}
+		return true;
+	}
+
+	public static function optimizeIr(p:Proto, requireSra:Bool = false):Proto {
+		if (p == null || p.isScript || p.hasCatch || p.insLen < 3 || p.insLen > 320 || p.numRegs > 96 || p.switches.length > 0) return p;
+
+		// 1. Quick scan: does p have at least one monomorphic pure inlinable JS call?
+		var hasInlinable = false;
+		var pIns = p.ins;
+		for (pc in 0...p.insLen) {
+			var w0 = Mem.getI32(pIns, pc * 8);
+			var op = w0 & 0xFF;
+			if (op == IrOp.CALL || op == IrOp.CALL_METHOD || op == IrOp.CALL_NEW) {
+				var cicIdx = Mem.getI32(pIns, pc * 8 + 4) >>> 8;
+				var tpid = Mem.getI32(p.callIcs, cicIdx * Val.CIC_SIZE + Val.CIC_PID);
+				if (tpid >= 0 && tpid < Ir.protos.length && tpid != p.id && isPureCallee(Ir.protos[tpid], op == IrOp.CALL_NEW, 0)) {
+					hasInlinable = true;
+					break;
+				}
+			}
+		}
+		if (!hasInlinable) return p;
+
+		var n = p.insLen;
+		var numRegs = p.numRegs;
+
+		// 2. Mark jump targets
+		var isTgt = [for (_ in 0...(n + 1)) false];
+		for (pc in 0...n) {
+			var op = Mem.getI32(pIns, pc * 8) & 0xFF;
+			if (IrOp.isJumpOp(op)) {
+				var c = Mem.getI32(pIns, pc * 8 + 4);
+				if (c >= 0 && c <= n) isTgt[c] = true;
+			}
+		}
+
+		// 3. Backward liveness over p (liveAfter[pc][v] = true if caller vreg v may be read after pc)
+		var liveIn:Array<Array<Bool>> = [for (_ in 0...(n + 1)) [for (_ in 0...numRegs) false]];
+		var liveAfter:Array<Array<Bool>> = [for (_ in 0...n) [for (_ in 0...numRegs) false]];
+		var rBuf:Array<Int> = [];
+		var wBuf:Array<Int> = [];
+		var changed = true;
+		var iter = 0;
+		while (changed && iter < 32) {
+			changed = false;
+			iter++;
+			var pc = n - 1;
+			while (pc >= 0) {
+				var w0 = Mem.getI32(pIns, pc * 8);
+				var op = w0 & 0xFF;
+				var ra = (w0 >>> 8) & 0xFFF;
+				var rb = (w0 >>> 20) & 0xFFF;
+				var c = Mem.getI32(pIns, pc * 8 + 4);
+				var la = liveAfter[pc];
+				// Successors
+				if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW) {
+					// no fallthrough
+				} else if (op == IrOp.JMP) {
+					if (c >= 0 && c <= n) {
+						var sl = liveIn[c];
+						for (v in 0...numRegs) if (sl[v]) la[v] = true;
+					}
+				} else {
+					var nl = liveIn[pc + 1];
+					for (v in 0...numRegs) if (nl[v]) la[v] = true;
+					if (IrOp.isJumpOp(op) && c >= 0 && c <= n) {
+						var sl = liveIn[c];
+						for (v in 0...numRegs) if (sl[v]) la[v] = true;
+					}
+				}
+				var ok = collectOpRW(op, ra, rb, c, numRegs, rBuf, wBuf);
+				var li = liveIn[pc];
+				if (!ok) {
+					for (v in 0...numRegs) if (!li[v]) { li[v] = true; changed = true; }
+				} else {
+					for (v in 0...numRegs) {
+						var need = la[v];
+						if (need) {
+							for (w in wBuf) if (w == v) { need = false; break; }
+						}
+						if (!need) {
+							for (r in rBuf) if (r == v) { need = true; break; }
+						}
+						if (need && !li[v]) { li[v] = true; changed = true; }
+					}
+				}
+				pc--;
+			}
+		}
+
+		// 4. Builders for merged tables in optP
+		var outOps:Array<Int> = [];
+		var outRa:Array<Int> = [];
+		var outRb:Array<Int> = [];
+		var outC:Array<Int> = [];
+		var outConsts:Array<I64> = [for (i in 0...p.constsLen) Mem.getI64(p.consts, i * 8)];
+		// Copy existing PropIC / CallIC / ElemIC records as raw byte-copied descriptors
+		var propIcSources:Array<{src:Ptr, idx:Int}> = [for (i in 0...p.propIcLen) {src: p.propIcs, idx: i}];
+		var callIcSources:Array<{src:Ptr, idx:Int}> = [for (i in 0...p.callIcLen) {src: p.callIcs, idx: i}];
+		var elemIcSources:Array<{src:Ptr, idx:Int}> = [for (i in 0...p.elemIcLen) {src: p.elemIcs, idx: i}];
+		var nextVreg = numRegs;
+		var maxVreg = numRegs;
+
+		function addConstVal(v:I64):Int {
+			for (i in 0...outConsts.length) if (outConsts[i] == v) return i;
+			var idx = outConsts.length;
+			outConsts.push(v);
+			return idx;
+		}
+		inline function clonePropIc(srcProto:Proto, idx:Int):Int {
+			if (srcProto == p) return idx;
+			var ni = propIcSources.length;
+			propIcSources.push({src: srcProto.propIcs, idx: idx});
+			return ni;
+		}
+		inline function cloneCallIc(srcProto:Proto, idx:Int):Int {
+			if (srcProto == p) return idx;
+			var ni = callIcSources.length;
+			callIcSources.push({src: srcProto.callIcs, idx: idx});
+			return ni;
+		}
+		inline function cloneElemIc(srcProto:Proto, idx:Int):Int {
+			if (srcProto == p) return idx;
+			var ni = elemIcSources.length;
+			elemIcSources.push({src: srcProto.elemIcs, idx: idx});
+			return ni;
+		}
+		inline function cloneConst(srcProto:Proto, idx:Int):Int {
+			if (srcProto == p) return idx;
+			return addConstVal(Mem.getI64(srcProto.consts, idx * 8));
+		}
+		inline function getPropName(picIdx:Int):Ptr {
+			var s = propIcSources[picIdx];
+			return Mem.getPtr(s.src, s.idx * Val.PIC_SIZE + Val.PIC_NAME);
+		}
+
+		// Map original PC -> new PC for jump patching
+		var oldToNew = [for (_ in 0...(n + 1)) -1];
+		var origJumps:Array<Int> = [];
+		var didOptimize = false;
+		var curEpoch = Heap.protoEpoch;
+		var epochConstIdx = -1;
+
+		// Helper to emit into a temporary fastSeq buffer
+		var fOps:Array<Int> = [];
+		var fRa:Array<Int> = [];
+		var fRb:Array<Int> = [];
+		var fC:Array<Int> = [];
+		var vobjCtorFn:Map<Int, Ptr> = new Map();
+		var vobjNtEqCallee:Map<Int, Bool> = new Map();
+		var fMovRoot:Map<Int, Int> = new Map();
+		var totalSraCount = 0;
+
+		function emitF(op:Int, ra:Int, rb:Int, c:Int) {
+			if (op == IrOp.MOV) {
+				var rr = fMovRoot.exists(rb) ? fMovRoot.get(rb) : rb;
+				fMovRoot.set(ra, rr);
+			}
+			fOps.push(op); fRa.push(ra); fRb.push(rb); fC.push(c);
+		}
+
+		// Recursively emit an instruction or inline a pure JS call into fOps/fRa/fRb/fC
+		function emitInlinedCall(srcProto:Proto, op:Int, dstVreg:Int, rb:Int, c:Int, vmap:Array<Int>, depth:Int):Bool {
+			if (fOps.length > 160 || nextVreg > 220) return false;
+			var nargs = c & 0xFF;
+			var cicIdx = c >>> 8;
+			var cic = srcProto.callIcs.add(cicIdx * Val.CIC_SIZE);
+			var tpid = Mem.getI32(cic, Val.CIC_PID);
+			var isMethod = op == IrOp.CALL_METHOD;
+			var isNew = op == IrOp.CALL_NEW;
+			var fnReg = isMethod ? vmap[rb + 1] : vmap[rb];
+			var argBase = (isMethod || isNew) ? (rb + 2) : (rb + 1);
+
+			if (tpid >= 0 && tpid < Ir.protos.length && depth < 3) {
+				var cp = Ir.protos[tpid];
+				if (isPureCallee(cp, isNew, 0)) {
+					// Emit guard that fnReg is still this exact JS Proto
+					emitF(IrOp.GUARD_FN_PID, fnReg, tpid, SLOW_SENTINEL);
+					var cmap = [for (_ in 0...cp.numRegs) -1];
+					for (i in 0...cp.argCount) {
+						if (i < nargs) {
+							cmap[i] = vmap[argBase + i];
+						} else {
+							var uv = nextVreg++;
+							emitF(IrOp.LOAD_SPEC, uv, 0, 0);
+							cmap[i] = uv;
+						}
+					}
+					for (i in cp.argCount...cp.numRegs) cmap[i] = nextVreg++;
+					// Initialize callee non-arg locals to UNDEF
+					for (i in cp.argCount...cp.localCount) emitF(IrOp.LOAD_SPEC, cmap[i], 0, 0);
+
+					var vObj = -1;
+					if (isNew) {
+						vObj = nextVreg++;
+						var ntReg = vmap[rb + 1];
+						emitF(IrOp.NEW_OBJ_CTOR, vObj, ntReg, SLOW_SENTINEL);
+						cmap[cp.thisReg] = vObj;
+						var cfn = Mem.getPtr(cic, Val.CIC_FN);
+						if (!cfn.isNull()) vobjCtorFn.set(vObj, cfn);
+						var ntRoot = fMovRoot.exists(ntReg) ? fMovRoot.get(ntReg) : ntReg;
+						var fnRoot = fMovRoot.exists(fnReg) ? fMovRoot.get(fnReg) : fnReg;
+						vobjNtEqCallee.set(vObj, ntRoot == fnRoot);
+					} else if (isMethod) {
+						cmap[cp.thisReg] = vmap[rb];
+					} else {
+						var uv = nextVreg++;
+						emitF(IrOp.LOAD_SPEC, uv, 0, 0);
+						cmap[cp.thisReg] = uv;
+					}
+
+					// Emit callee body straight-line!
+					var cins = cp.ins;
+					var hadRet = false;
+					for (ipc in 0...cp.insLen) {
+						var cw0 = Mem.getI32(cins, ipc * 8);
+						var cop = cw0 & 0xFF;
+						var cra = (cw0 >>> 8) & 0xFFF;
+						var crb = (cw0 >>> 20) & 0xFFF;
+						var cc = Mem.getI32(cins, ipc * 8 + 4);
+						if (cop == IrOp.NOP) continue;
+						if (cop == IrOp.CHECK_CTOR) continue; // statically satisfied by isNew!
+						if (cop == IrOp.RET) {
+							emitF(IrOp.MOV, dstVreg, cmap[cra], 0);
+							hadRet = true;
+							break;
+						}
+						if (cop == IrOp.RET_UNDEF) {
+							if (isNew) emitF(IrOp.MOV, dstVreg, vObj, 0)
+							else emitF(IrOp.LOAD_SPEC, dstVreg, 0, 0);
+							hadRet = true;
+							break;
+						}
+						if (cop == IrOp.CALL || cop == IrOp.CALL_METHOD || cop == IrOp.CALL_NEW) {
+							var nd = nextVreg++;
+							if (!emitInlinedCall(cp, cop, nd, crb, cc, cmap, depth + 1)) return false;
+							cmap[cra] = nd;
+							continue;
+						}
+						if (cop == IrOp.LOAD_THIS) {
+							var mra = nextVreg++;
+							cmap[cra] = mra;
+							emitF(IrOp.MOV, mra, cmap[cp.thisReg], 0);
+							continue;
+						}
+						// Remap normal pure op in callee
+						var mra = cra;
+						var mrb = crb;
+						var mc = cc;
+						switch cop {
+							case IrOp.LOAD_K:
+								mra = nextVreg++; cmap[cra] = mra; mc = cloneConst(cp, cc);
+							case IrOp.LOAD_INT | IrOp.LOAD_SPEC | IrOp.GET_GLOB:
+								mra = nextVreg++; cmap[cra] = mra;
+							case IrOp.MOV | IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.BNOT | IrOp.LNOT | IrOp.GET_LEN:
+								mrb = cmap[crb]; mra = nextVreg++; cmap[cra] = mra;
+							case IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K:
+								mrb = cmap[crb]; mc = cloneConst(cp, cc); mra = nextVreg++; cmap[cra] = mra;
+							case IrOp.GET_PROP:
+								mrb = cmap[crb]; mc = clonePropIc(cp, cc); mra = nextVreg++; cmap[cra] = mra;
+							case IrOp.SET_PROP | IrOp.DEF_PROP:
+								mra = cmap[cra]; mrb = cmap[crb]; mc = clonePropIc(cp, cc);
+							case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW
+								| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR
+								| IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32:
+								mrb = cmap[crb]; mc = cmap[cc]; mra = nextVreg++; cmap[cra] = mra;
+							case _:
+								return false;
+						}
+						emitF(cop, mra, mrb, mc);
+					}
+					if (!hadRet) {
+						if (isNew) emitF(IrOp.MOV, dstVreg, vObj, 0)
+						else emitF(IrOp.LOAD_SPEC, dstVreg, 0, 0);
+					}
+					return true;
+				}
+			}
+
+			// Non-inlined pure builtin call (e.g. Math.sqrt): copy receiver/fn/args into contiguous scratch block!
+			if (tpid <= -3 && !isNew && isPureBuiltin(-(tpid + 1))) {
+				var cnt = nargs + (isMethod ? 2 : 1);
+				var base = nextVreg;
+				nextVreg += cnt;
+				for (i in 0...cnt) emitF(IrOp.MOV, base + i, vmap[rb + i], 0);
+				var newCic = cloneCallIc(srcProto, cicIdx);
+				emitF(op, dstVreg, base, (nargs & 0xFF) | (newCic << 8));
+				return true;
+			}
+			return false;
+		}
+
+		// 5. Walk p, optimizing each pure straight-line basic-block slice containing >= 1 pure inlinable JS call
+		var pc = 0;
+		while (pc < n) {
+			// Try to find a pure straight-line slice starting at pc
+			var sliceEnd = pc;
+			var sliceHasJsCall = false;
+			while (sliceEnd < n && (sliceEnd - pc) < 40) {
+				if (sliceEnd > pc && isTgt[sliceEnd]) break;
+				var sw0 = Mem.getI32(pIns, sliceEnd * 8);
+				var sop = sw0 & 0xFF;
+				var sc = Mem.getI32(pIns, sliceEnd * 8 + 4);
+				if (!isSlicePureOp(p, sop, sc)) break;
+				if (sop == IrOp.CALL || sop == IrOp.CALL_METHOD || sop == IrOp.CALL_NEW) {
+					var tpid = Mem.getI32(p.callIcs, (sc >>> 8) * Val.CIC_SIZE + Val.CIC_PID);
+					if (tpid >= 0 && tpid < Ir.protos.length && tpid != p.id && isPureCallee(Ir.protos[tpid], sop == IrOp.CALL_NEW, 0)) {
+						sliceHasJsCall = true;
+					}
+				}
+				sliceEnd++;
+			}
+
+			if (!sliceHasJsCall) {
+				// Copy single instruction verbatim
+				oldToNew[pc] = outOps.length;
+				var w0 = Mem.getI32(pIns, pc * 8);
+				var op0 = w0 & 0xFF;
+				if (IrOp.isJumpOp(op0)) origJumps.push(outOps.length);
+				outOps.push(op0);
+				outRa.push((w0 >>> 8) & 0xFFF);
+				outRb.push((w0 >>> 20) & 0xFFF);
+				outC.push(Mem.getI32(pIns, pc * 8 + 4));
+				pc++;
+				continue;
+			}
+
+			// Build speculative fastSeq for slice [pc .. sliceEnd - 1]
+			// All temp vregs >= numRegs are dead at slice boundaries, so reset nextVreg = numRegs per slice!
+			nextVreg = numRegs;
+			var saveConstsLen = outConsts.length;
+			var savePropLen = propIcSources.length;
+			var saveCallLen = callIcSources.length;
+			var saveElemLen = elemIcSources.length;
+			fOps.resize(0); fRa.resize(0); fRb.resize(0); fC.resize(0);
+			vobjCtorFn = new Map();
+			vobjNtEqCallee = new Map();
+			fMovRoot = new Map();
+
+			var curMap = [for (v in 0...numRegs) v];
+			var modified = [for (_ in 0...numRegs) false];
+			var sliceOk = true;
+
+			for (spc in pc...sliceEnd) {
+				var sw0 = Mem.getI32(pIns, spc * 8);
+				var sop = sw0 & 0xFF;
+				var sra = (sw0 >>> 8) & 0xFFF;
+				var srb = (sw0 >>> 20) & 0xFFF;
+				var sc = Mem.getI32(pIns, spc * 8 + 4);
+				if (sop == IrOp.NOP) continue;
+				if (sop == IrOp.CALL || sop == IrOp.CALL_METHOD || sop == IrOp.CALL_NEW) {
+					var nd = nextVreg++;
+					if (!emitInlinedCall(p, sop, nd, srb, sc, curMap, 0)) { sliceOk = false; break; }
+					curMap[sra] = nd;
+					modified[sra] = true;
+				} else {
+					var mra = sra, mrb = srb, mc = sc;
+					switch sop {
+						case IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC | IrOp.LOAD_THIS
+							| IrOp.GET_GLOB | IrOp.GET_UPVAL:
+							mra = nextVreg++; curMap[sra] = mra; modified[sra] = true;
+						case IrOp.MOV | IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.BNOT | IrOp.LNOT | IrOp.GET_LEN
+							| IrOp.GET_PROP | IrOp.GET_CELL | IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K:
+							mrb = curMap[srb]; mra = nextVreg++; curMap[sra] = mra; modified[sra] = true;
+						case IrOp.GET_ELEM:
+							mrb = curMap[srb];
+							var mrk = curMap[sc & 0xFFF];
+							mc = (mrk & 0xFFF) | ((sc >>> 12) << 12);
+							mra = nextVreg++; curMap[sra] = mra; modified[sra] = true;
+						case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW
+							| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR
+							| IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32:
+							mrb = curMap[srb]; mc = curMap[sc]; mra = nextVreg++; curMap[sra] = mra; modified[sra] = true;
+						case _:
+							sliceOk = false; break;
+					}
+					emitF(sop, mra, mrb, mc);
+				}
+				if (nextVreg > 240 || fOps.length > 180) { sliceOk = false; break; }
+			}
+
+			if (!sliceOk || (outOps.length + fOps.length + (sliceEnd - pc) + 32) > 1536) {
+				// Revert tables and emit original slice verbatim
+				nextVreg = numRegs;
+				outConsts.resize(saveConstsLen);
+				propIcSources.resize(savePropLen);
+				callIcSources.resize(saveCallLen);
+				elemIcSources.resize(saveElemLen);
+				for (spc in pc...sliceEnd) {
+					oldToNew[spc] = outOps.length;
+					var w0 = Mem.getI32(pIns, spc * 8);
+					outOps.push(w0 & 0xFF);
+					outRa.push((w0 >>> 8) & 0xFFF);
+					outRb.push((w0 >>> 20) & 0xFFF);
+					outC.push(Mem.getI32(pIns, spc * 8 + 4));
+				}
+				pc = sliceEnd;
+				continue;
+			}
+
+			// 6. Escape Analysis & Scalar Replacement (SRA) on fOps!
+			var aliasOf:Map<Int, Int> = new Map();
+			var escaped:Map<Int, Bool> = new Map();
+			var vobjFields:Map<Int, Map<String, Int>> = new Map(); // vObj -> (propNameAddrStr -> fieldVreg)
+			var vobjProtoLookups:Map<Int, I64> = new Map(); // fIdx -> resolved proto Val
+
+			// Register all virtual objects from NEW_OBJ_CTOR
+			for (fi in 0...fOps.length) {
+				if (fOps[fi] == IrOp.NEW_OBJ_CTOR) {
+					var vObj = fRa[fi];
+					aliasOf.set(vObj, vObj);
+					var ntOk = vobjNtEqCallee.exists(vObj) && vobjNtEqCallee.get(vObj);
+					var cfn = vobjCtorFn.get(vObj);
+					var protoOk = cfn != null && !cfn.isNull() && Val.isObj(Mem.getI64(cfn, Val.FN_CTOR_PROTO));
+					escaped.set(vObj, !(ntOk && protoOk));
+					vobjFields.set(vObj, new Map());
+				} else if (fOps[fi] == IrOp.MOV) {
+					var srcA = aliasOf.get(fRb[fi]);
+					if (srcA != null) aliasOf.set(fRa[fi], srcA);
+				}
+			}
+
+			// Mark any virtual object that is live-out at sliceEnd as ESCAPED!
+			var liveOut = liveAfter[sliceEnd - 1];
+			for (v in 0...numRegs) {
+				if (modified[v] && liveOut[v]) {
+					var a = aliasOf.get(curMap[v]);
+					if (a != null) escaped.set(a, true);
+				}
+			}
+
+			// Check every instruction in fOps for escaping uses + pre-resolve prototype lookups
+			var writtenFieldsByVobj:Map<Int, Map<String, Bool>> = new Map();
+			for (vObj in vobjFields.keys()) writtenFieldsByVobj.set(vObj, new Map());
+			for (fi in 0...fOps.length) {
+				var op = fOps[fi], ra = fRa[fi], rb = fRb[fi], c = fC[fi];
+				if (op == IrOp.NEW_OBJ_CTOR || op == IrOp.MOV || op == IrOp.NOP) continue;
+				if (op == IrOp.SET_PROP || op == IrOp.DEF_PROP) {
+					var valA = aliasOf.get(rb);
+					if (valA != null) escaped.set(valA, true); // stored as field value -> escapes!
+					var objA = aliasOf.get(ra);
+					if (objA != null && !escaped.get(objA)) {
+						var kstr = Std.string(getPropName(c).toI64());
+						writtenFieldsByVobj.get(objA).set(kstr, true);
+					}
+					continue;
+				}
+				if (op == IrOp.GET_PROP) {
+					var objA = aliasOf.get(rb);
+					if (objA != null && !escaped.get(objA)) {
+						var keyPtr = getPropName(c);
+						var kstr = Std.string(keyPtr.toI64());
+						if (!writtenFieldsByVobj.get(objA).exists(kstr)) {
+							// Prototype property lookup (e.g. oc.dot, oc.mul, oc.norm)!
+							var cfn = vobjCtorFn.get(objA);
+							var cproto = cfn != null ? Mem.getI64(cfn, Val.FN_CTOR_PROTO) : Val.NULL();
+							if (Val.isObj(cproto)) {
+								var pv = Rt.getProp(cproto, keyPtr);
+								if (pv != Val.UNDEF()) {
+									vobjProtoLookups.set(fi, pv);
+									continue;
+								}
+							}
+							escaped.set(objA, true);
+						}
+					}
+					continue;
+				}
+				// Any other read of a virtual object -> escapes!
+				var ok = collectOpRW(op, ra, rb, c, nextVreg, rBuf, wBuf);
+				if (!ok) {
+					for (vObj in escaped.keys()) escaped.set(vObj, true);
+				} else {
+					for (r in rBuf) {
+						var a = aliasOf.get(r);
+						if (a != null) escaped.set(a, true);
+					}
+				}
+			}
+
+			// Apply Scalar Replacement for all non-escaping virtual objects!
+			var needsEpochGuard = false;
+			var sraCount = 0;
+			for (vObj in escaped.keys()) {
+				if (!escaped.get(vObj)) {
+					needsEpochGuard = true;
+					sraCount++;
+				}
+			}
+			totalSraCount += sraCount;
+			if (sraCount > 0) {
+				var knownFnPid:Map<Int, Int> = new Map();
+				for (fi in 0...fOps.length) {
+					var op = fOps[fi], ra = fRa[fi], rb = fRb[fi], c = fC[fi];
+					if (op == IrOp.NEW_OBJ_CTOR && !escaped.get(ra)) {
+						fOps[fi] = IrOp.NOP;
+					} else if ((op == IrOp.SET_PROP || op == IrOp.DEF_PROP)) {
+						var objA = aliasOf.get(ra);
+						if (objA != null && !escaped.get(objA)) {
+							var kstr = Std.string(getPropName(c).toI64());
+							var fmap = vobjFields.get(objA);
+							var fv = fmap.get(kstr);
+							if (fv == null) { fv = nextVreg++; fmap.set(kstr, fv); }
+							fOps[fi] = IrOp.MOV; fRa[fi] = fv; fRb[fi] = rb; fC[fi] = 0;
+						}
+					} else if (op == IrOp.GET_PROP) {
+						var objA = aliasOf.get(rb);
+						if (objA != null && !escaped.get(objA)) {
+							if (vobjProtoLookups.exists(fi)) {
+								var pv = vobjProtoLookups.get(fi);
+								var kidx = addConstVal(pv);
+								fOps[fi] = IrOp.LOAD_K; fRa[fi] = ra; fRb[fi] = 0; fC[fi] = kidx;
+								if (Val.isFn(pv)) {
+									var fpid = Mem.getI32(Val.asPtr(pv), Val.FN_PROTO_ID);
+									if (fpid >= 0) knownFnPid.set(ra, fpid);
+								}
+							} else {
+								var kstr = Std.string(getPropName(c).toI64());
+								var fmap = vobjFields.get(objA);
+								var fv = fmap.get(kstr);
+								if (fv != null) {
+									fOps[fi] = IrOp.MOV; fRa[fi] = ra; fRb[fi] = fv; fC[fi] = 0;
+								} else {
+									fOps[fi] = IrOp.LOAD_SPEC; fRa[fi] = ra; fRb[fi] = 0; fC[fi] = 0;
+								}
+							}
+						}
+					} else if (op == IrOp.GUARD_FN_PID) {
+						var kp = knownFnPid.get(ra);
+						if (kp != null && kp == rb) {
+							fOps[fi] = IrOp.NOP; // statically proved by GUARD_EPOCH + proto lookup!
+						}
+					}
+				}
+			}
+
+			// 7. Forward copy propagation inside fOps (collapses MOV chains from SRA & inlining!)
+			var copyOf:Map<Int, Int> = new Map();
+			inline function resolveC(r:Int):Int {
+				var cur = r;
+				var steps = 0;
+				while (steps < 8 && copyOf.exists(cur)) { cur = copyOf.get(cur); steps++; }
+				return cur;
+			}
+			inline function killCopy(d:Int) {
+				copyOf.remove(d);
+				var toDel:Array<Int> = null;
+				for (k => v in copyOf) if (v == d) { if (toDel == null) toDel = []; toDel.push(k); }
+				if (toDel != null) for (k in toDel) copyOf.remove(k);
+			}
+			for (fi in 0...fOps.length) {
+				var op = fOps[fi];
+				if (op == IrOp.NOP) continue;
+				switch op {
+					case IrOp.MOV:
+						var src = resolveC(fRb[fi]);
+						fRb[fi] = src;
+						var dst = fRa[fi];
+						killCopy(dst);
+						if (dst != src) copyOf.set(dst, src);
+					case IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.BNOT | IrOp.LNOT | IrOp.GET_LEN
+						| IrOp.GET_PROP | IrOp.GET_CELL | IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K | IrOp.NEW_OBJ_CTOR:
+						fRb[fi] = resolveC(fRb[fi]);
+						killCopy(fRa[fi]);
+					case IrOp.GET_ELEM:
+						fRb[fi] = resolveC(fRb[fi]);
+						var mrk = resolveC(fC[fi] & 0xFFF);
+						fC[fi] = (mrk & 0xFFF) | ((fC[fi] >>> 12) << 12);
+						killCopy(fRa[fi]);
+					case IrOp.SET_PROP | IrOp.DEF_PROP:
+						fRa[fi] = resolveC(fRa[fi]);
+						fRb[fi] = resolveC(fRb[fi]);
+					case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW
+						| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR
+						| IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32:
+						fRb[fi] = resolveC(fRb[fi]);
+						fC[fi] = resolveC(fC[fi]);
+						killCopy(fRa[fi]);
+					case IrOp.GUARD_FN_PID:
+						fRa[fi] = resolveC(fRa[fi]);
+					case IrOp.CALL | IrOp.CALL_METHOD | IrOp.CALL_NEW:
+						killCopy(fRa[fi]);
+					case _:
+						var d = opWriteDst(op, fRa[fi], fRb[fi]);
+						if (d >= 0) killCopy(d);
+				}
+			}
+
+			// 7b. Dead temp MOV/LOAD_K/LOAD_SPEC sweep (removes all dead copies left by copy-prop & SRA!)
+			var usedTmp:Map<Int, Bool> = new Map();
+			for (v in 0...numRegs) {
+				if (modified[v] && liveOut[v]) usedTmp.set(resolveC(curMap[v]), true);
+			}
+			for (fi in 0...fOps.length) {
+				var op = fOps[fi];
+				if (op == IrOp.NOP) continue;
+				if (op == IrOp.MOV) {
+					var da = aliasOf.get(fRa[fi]);
+					if (da != null && !escaped.get(da)) { fOps[fi] = IrOp.NOP; continue; }
+				}
+				if (collectOpRW(op, fRa[fi], fRb[fi], fC[fi], nextVreg, rBuf, wBuf)) {
+					for (r in rBuf) usedTmp.set(r, true);
+				} else {
+					usedTmp.set(-1, true);
+				}
+			}
+			if (!usedTmp.exists(-1)) {
+				for (fi in 0...fOps.length) {
+					var op = fOps[fi];
+					if ((op == IrOp.MOV || op == IrOp.LOAD_K || op == IrOp.LOAD_SPEC || op == IrOp.LOAD_INT)
+						&& fRa[fi] >= numRegs && !usedTmp.exists(fRa[fi])) {
+						fOps[fi] = IrOp.NOP;
+					}
+				}
+			}
+
+			// 7c. Compact surviving temp vregs (>= numRegs) down to dense [numRegs .. compactNext-1]!
+			var compactMap:Map<Int, Int> = new Map();
+			var compactNext = numRegs;
+			inline function mapCmp(r:Int):Int {
+				if (r < numRegs) return r;
+				var m = compactMap.get(r);
+				if (m == null) { m = compactNext++; compactMap.set(r, m); }
+				return m;
+			}
+			// Keep contiguous CALL/CALL_METHOD/CALL_NEW scratch blocks contiguous by pre-allocating them first!
+			for (fi in 0...fOps.length) {
+				var op = fOps[fi];
+				if (op == IrOp.CALL || op == IrOp.CALL_METHOD || op == IrOp.CALL_NEW) {
+					var cnt = (fC[fi] & 0xFF) + (op == IrOp.CALL ? 1 : 2);
+					var base = fRb[fi];
+					if (base >= numRegs) {
+						var nbase = compactNext;
+						compactNext += cnt;
+						for (i in 0...cnt) compactMap.set(base + i, nbase + i);
+					}
+				}
+			}
+			for (fi in 0...fOps.length) {
+				var op = fOps[fi];
+				if (op == IrOp.NOP) continue;
+				switch op {
+					case IrOp.MOV | IrOp.NEG | IrOp.POS | IrOp.TO_NUM | IrOp.BNOT | IrOp.LNOT | IrOp.GET_LEN
+						| IrOp.GET_PROP | IrOp.GET_CELL | IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K
+						| IrOp.NEW_OBJ_CTOR | IrOp.SET_PROP | IrOp.DEF_PROP:
+						fRa[fi] = mapCmp(fRa[fi]);
+						fRb[fi] = mapCmp(fRb[fi]);
+					case IrOp.GET_ELEM:
+						fRa[fi] = mapCmp(fRa[fi]);
+						fRb[fi] = mapCmp(fRb[fi]);
+						var mrk = mapCmp(fC[fi] & 0xFFF);
+						fC[fi] = (mrk & 0xFFF) | ((fC[fi] >>> 12) << 12);
+					case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV | IrOp.MOD | IrOp.POW
+						| IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR
+						| IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.DIV_I32:
+						fRa[fi] = mapCmp(fRa[fi]);
+						fRb[fi] = mapCmp(fRb[fi]);
+						fC[fi] = mapCmp(fC[fi]);
+					case IrOp.LOAD_K | IrOp.LOAD_INT | IrOp.LOAD_SPEC | IrOp.LOAD_THIS | IrOp.GET_GLOB | IrOp.GET_UPVAL | IrOp.GUARD_FN_PID:
+						fRa[fi] = mapCmp(fRa[fi]);
+					case IrOp.CALL | IrOp.CALL_METHOD | IrOp.CALL_NEW:
+						fRa[fi] = mapCmp(fRa[fi]);
+						fRb[fi] = mapCmp(fRb[fi]);
+					case _:
+				}
+			}
+			if (compactNext > maxVreg) maxVreg = compactNext;
+
+			// Emit fastSeq -> commit live-out caller vregs -> JMP done -> slowSeq (original slice) -> done!
+			didOptimize = true;
+			oldToNew[pc] = outOps.length;
+			var fastStart = outOps.length;
+			if (needsEpochGuard) {
+				if (epochConstIdx < 0) epochConstIdx = addConstVal(Val.ofInt(curEpoch));
+				outOps.push(IrOp.GUARD_EPOCH); outRa.push(0); outRb.push(epochConstIdx); outC.push(SLOW_SENTINEL);
+			}
+			for (fi in 0...fOps.length) {
+				var op = fOps[fi];
+				if (op == IrOp.NOP) continue;
+				outOps.push(op); outRa.push(fRa[fi]); outRb.push(fRb[fi]); outC.push(fC[fi]);
+			}
+			// Commit modified live-out caller vregs (after ALL guards passed!)
+			for (v in 0...numRegs) {
+				if (modified[v] && liveOut[v]) {
+					var src = mapCmp(resolveC(curMap[v]));
+					if (src != v) {
+						outOps.push(IrOp.MOV); outRa.push(v); outRb.push(src); outC.push(0);
+					}
+				}
+			}
+			if (compactNext > maxVreg) maxVreg = compactNext;
+			var jmpDonePos = outOps.length;
+			outOps.push(IrOp.JMP); outRa.push(0); outRb.push(0); outC.push(DONE_SENTINEL);
+
+			// Slow fallback: exact original slice [pc .. sliceEnd - 1]
+			var slowPc = outOps.length;
+			for (spc in pc...sliceEnd) {
+				var w0 = Mem.getI32(pIns, spc * 8);
+				outOps.push(w0 & 0xFF);
+				outRa.push((w0 >>> 8) & 0xFFF);
+				outRb.push((w0 >>> 20) & 0xFFF);
+				outC.push(Mem.getI32(pIns, spc * 8 + 4));
+			}
+			var donePc = outOps.length;
+
+			// Patch SLOW_SENTINEL and DONE_SENTINEL in [fastStart .. jmpDonePos]
+			for (oi in fastStart...(jmpDonePos + 1)) {
+				if (outC[oi] == SLOW_SENTINEL) outC[oi] = slowPc;
+				else if (outC[oi] == DONE_SENTINEL) outC[oi] = donePc;
+			}
+
+			pc = sliceEnd;
+		}
+
+		if (!didOptimize || (requireSra && totalSraCount == 0)) return p;
+		oldToNew[n] = outOps.length;
+
+		// Patch ONLY original caller jump targets via oldToNew (never touch synthetic SLOW/DONE jumps!)
+		for (oi in origJumps) {
+			var oldTgt = outC[oi];
+			if (oldTgt >= 0 && oldTgt <= n && oldToNew[oldTgt] >= 0) {
+				outC[oi] = oldToNew[oldTgt];
+			} else {
+				return p; // safety bail if a jump targeted mid-slice (impossible since slices stop at isTgt!)
+			}
+		}
+
+		// Build optimized Proto clone (original p stays intact for interpreter!)
+		var opt = new Proto(p.id, p.name);
+		opt.argCount = p.argCount;
+		opt.localCount = p.localCount;
+		opt.thisReg = p.thisReg;
+		opt.numRegs = maxVreg;
+		opt.strict = p.strict;
+		opt.isClassCtor = p.isClassCtor;
+		opt.isArrow = p.isArrow;
+		opt.hasCatch = p.hasCatch;
+		opt.isScript = p.isScript;
+		opt.needsNewTarget = p.needsNewTarget;
+		opt.hasCheckCtor = p.hasCheckCtor;
+		opt.isDerivedCtor = p.isDerivedCtor;
+		opt.closureVars = p.closureVars;
+		opt.switches = p.switches;
+		opt.globalDecls = p.globalDecls;
+		opt.meta = p.meta;
+
+		opt.insLen = outOps.length;
+		opt.ins = Heap.rawCalloc(opt.insLen * 8);
+		for (i in 0...opt.insLen) {
+			var w0 = (outOps[i] & 0xFF) | ((outRa[i] & 0xFFF) << 8) | ((outRb[i] & 0xFFF) << 20);
+			Mem.setI32(opt.ins, i * 8, w0);
+			Mem.setI32(opt.ins, i * 8 + 4, outC[i]);
+		}
+
+		opt.constsLen = outConsts.length;
+		opt.consts = opt.constsLen > 0 ? Heap.rawCalloc(opt.constsLen * 8) : Ptr.nil();
+		for (i in 0...opt.constsLen) Mem.setI64(opt.consts, i * 8, outConsts[i]);
+
+		opt.propIcLen = propIcSources.length;
+		opt.propIcs = opt.propIcLen > 0 ? Heap.rawCalloc(opt.propIcLen * Val.PIC_SIZE) : Ptr.nil();
+		for (i in 0...opt.propIcLen) {
+			var src = propIcSources[i].src.add(propIcSources[i].idx * Val.PIC_SIZE);
+			var dst = opt.propIcs.add(i * Val.PIC_SIZE);
+			for (b in 0...(Val.PIC_SIZE >> 3)) Mem.setI64(dst, b * 8, Mem.getI64(src, b * 8));
+		}
+
+		opt.callIcLen = callIcSources.length;
+		opt.callIcs = opt.callIcLen > 0 ? Heap.rawCalloc(opt.callIcLen * Val.CIC_SIZE) : Ptr.nil();
+		for (i in 0...opt.callIcLen) {
+			var src = callIcSources[i].src.add(callIcSources[i].idx * Val.CIC_SIZE);
+			var dst = opt.callIcs.add(i * Val.CIC_SIZE);
+			for (b in 0...(Val.CIC_SIZE >> 3)) Mem.setI64(dst, b * 8, Mem.getI64(src, b * 8));
+		}
+
+		opt.elemIcLen = elemIcSources.length;
+		opt.elemIcs = opt.elemIcLen > 0 ? Heap.rawCalloc(opt.elemIcLen * Val.EIC_SIZE) : Ptr.nil();
+		for (i in 0...opt.elemIcLen) {
+			var src = elemIcSources[i].src.add(elemIcSources[i].idx * Val.EIC_SIZE);
+			var dst = opt.elemIcs.add(i * Val.EIC_SIZE);
+			for (b in 0...(Val.EIC_SIZE >> 3)) Mem.setI64(dst, b * 8, Mem.getI64(src, b * 8));
+		}
+
+		p.optProto = opt;
+		Ir.optProtos.push(opt);
+		if (trace) {
+			Sys.stderr().writeString('[iropt-sra] ${p.name}#${p.id}: ins ${p.insLen}->${opt.insLen} regs ${p.numRegs}->${opt.numRegs} sra=${totalSraCount}\n');
+		}
+		return opt;
 	}
 }

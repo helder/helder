@@ -153,6 +153,14 @@ class IrOp {
 	public static inline var SET_HOME_OBJ   = 131; // fn(b).homeObj = a
 	public static inline var HOME_OBJECT    = 132; // a = current fn.homeObj
 	public static inline var GET_SUPER_VAL  = 133; // a = getKey(b=proto, c=key, recv=a)
+	// JIT-only speculative guards & virtual ctor alloc (emitted by IrOpt.optimizeIr)
+	public static inline var GUARD_FN_PID   = 134; // if (!isFn(r[a]) || protoId != b) goto c
+	public static inline var GUARD_EPOCH    = 135; // if (*protoEpochPtr != consts[b].asInt) goto c
+	public static inline var NEW_OBJ_CTOR   = 136; // r[a] = newObj(r[b].ctorProto), else goto c
+
+	public static inline function isJumpOp(op:Int):Bool {
+		return (op >= JMP && op <= NGTE_K_JMP) || (op >= GUARD_FN_PID && op <= NEW_OBJ_CTOR);
+	}
 }
 
 class SwitchTable {
@@ -220,6 +228,7 @@ class Proto {
 	public var jitCodeBytes:Int = 0;
 	public var recompileCount:Int = 0;
 	public var icChecksum:Int = 0;
+	public var optProto:Proto = null;
 
 	public function new(id:Int, name:String) {
 		this.id = id;
@@ -230,6 +239,7 @@ class Proto {
 @:hxmc.unsafe(gc)
 class Ir {
 	public static var protos:Array<Proto> = [];
+	public static var optProtos:Array<Proto> = [];
 	public static var globalNames:Array<String> = [];
 	public static var globalNameMap:Map<String, Int> = new Map();
 	public static var globalStrs:Array<Ptr> = [];

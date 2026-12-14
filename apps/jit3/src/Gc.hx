@@ -224,8 +224,8 @@ class Gc {
 			for (i in 0...gn) markVal(Mem.getI64(Ir.globals, i * 8));
 		}
 
-		// 3. Ir.protos constants & inline caches
-		for (p in Ir.protos) {
+		// 3. Ir.protos & Ir.optProtos constants & inline caches
+		inline function traceProto(p:Proto) {
 			if (!p.consts.isNull()) {
 				for (i in 0...p.constsLen) markVal(Mem.getI64(p.consts, i * 8));
 			}
@@ -262,6 +262,8 @@ class Gc {
 				}
 			}
 		}
+		for (p in Ir.protos) traceProto(p);
+		for (p in Ir.optProtos) traceProto(p);
 
 		// 4. JIT-embedded pinned Vals
 		for (v in jitPinnedVals) markVal(v);

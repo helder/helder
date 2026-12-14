@@ -67,7 +67,8 @@ class JitX64 {
 		}
 		var t0 = haxe.Timer.stamp();
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
-		var j = new JitX64(p, -1);
+		var optP = IrOpt.optimizeIr(p, true);
+		var j = new JitX64(optP, -1, p);
 		var entry = j.compile();
 		JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		JitA64.compileCount++;
@@ -98,13 +99,30 @@ class JitX64 {
 	}
 
 	public static function maybeRecompile(p:Proto) {
+		if (!p.callIcs.isNull()) {
+			for (i in 0...p.callIcLen) {
+				var cpid = Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
+				if (cpid >= 0 && cpid < Ir.protos.length && cpid != p.id) {
+					var cp = Ir.protos[cpid];
+					if (cp.recompileCount < 2 && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 1 && JitA64.isEligible(cp) && JitA64.computeIcChecksum(cp) != cp.icChecksum) {
+						maybeRecompileOne(cp);
+					}
+				}
+			}
+		}
+		maybeRecompileOne(p);
+	}
+
+	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 2 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || !JitA64.isEligible(p)) return;
 		var cs = JitA64.computeIcChecksum(p);
 		if (cs == p.icChecksum) return;
+		JitA64.syncOptProtoIcs(p);
 		p.recompileCount++;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 		var t0 = haxe.Timer.stamp();
-		var j = new JitX64(p, -1);
+		var optP = IrOpt.optimizeIr(p, true);
+		var j = new JitX64(optP, -1, p);
 		var entry = j.compile();
 		JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		JitA64.compileCount++;
@@ -117,6 +135,7 @@ class JitX64 {
 
 	// ---- Per-compilation instance state ----
 	var p:Proto;
+	var origP:Proto;
 	var osrPc:Int;
 	var a:Asm;
 	var pcLabels:Array<Int>;
@@ -129,8 +148,9 @@ class JitX64 {
 	var pinVreg:Int = -1;
 	var win:Bool;
 
-	function new(p:Proto, osrPc:Int) {
+	function new(p:Proto, osrPc:Int, ?origP:Proto) {
 		this.p = p;
+		this.origP = origP != null ? origP : p;
 		this.osrPc = osrPc;
 		this.a = new Asm();
 		this.cold = [];
@@ -284,22 +304,51 @@ class JitX64 {
 			a.push(Asm.RDI);
 		}
 		// Keep RSP 16-byte aligned:
-		// SysV: ret(8) + rbp(8) + 5 pushes(40) = 56 -> sub rsp, 56 gives 112 (16-aligned), 40 bytes locals + 16 pad
-		// Win64: ret(8) + rbp(8) + 7 pushes(56) = 72 -> sub rsp, 88 gives 160 (16-aligned), 40 bytes locals + 32 shadow + 16 pad
-		var subBytes = win ? 88 : 56;
+		// SysV: ret(8) + rbp(8) + 5 pushes(40) = 56 -> sub rsp, 56 gives 112 (16-aligned), 56 bytes locals
+		// Win64: ret(8) + rbp(8) + 7 pushes(56) = 72 -> sub rsp, 88 gives 160 (16-aligned), 56 bytes locals + 32 shadow
+		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
+		var subBytes = (win ? 88 : 56) + localRegsBytes;
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 
 		// Move entry arguments into pinned registers / frame slots
 		if (win) {
-			a.movRR(8, R_REGS, Asm.RCX);
 			a.store(8, new M(Asm.RBP, slotFn()), Asm.RDX);
 			a.store(8, new M(Asm.RBP, slotGlob()), Asm.R8);
 			a.movRR(8, R_HELP, Asm.R9);
+			if (localRegsBytes > 0) {
+				a.lea(8, R_REGS, new M(Asm.RSP, 32));
+				for (i in 0...origP.argCount) {
+					a.load(8, Asm.RAX, new M(Asm.RCX, i * 8));
+					a.store(8, new M(R_REGS, i * 8), Asm.RAX);
+				}
+				if (origP.argCount < origP.localCount) {
+					movI64(Asm.RAX, Val.UNDEF());
+					for (i in origP.argCount...origP.localCount) a.store(8, new M(R_REGS, i * 8), Asm.RAX);
+				}
+				a.load(8, Asm.RAX, new M(Asm.RCX, origP.thisReg * 8));
+				a.store(8, new M(R_REGS, origP.thisReg * 8), Asm.RAX);
+			} else {
+				a.movRR(8, R_REGS, Asm.RCX);
+			}
 		} else {
-			a.movRR(8, R_REGS, Asm.RDI);
 			a.store(8, new M(Asm.RBP, slotFn()), Asm.RSI);
 			a.store(8, new M(Asm.RBP, slotGlob()), Asm.RDX);
 			a.movRR(8, R_HELP, Asm.RCX);
+			if (localRegsBytes > 0) {
+				a.movRR(8, R_REGS, Asm.RSP);
+				for (i in 0...origP.argCount) {
+					a.load(8, Asm.RAX, new M(Asm.RDI, i * 8));
+					a.store(8, new M(R_REGS, i * 8), Asm.RAX);
+				}
+				if (origP.argCount < origP.localCount) {
+					movI64(Asm.RAX, Val.UNDEF());
+					for (i in origP.argCount...origP.localCount) a.store(8, new M(R_REGS, i * 8), Asm.RAX);
+				}
+				a.load(8, Asm.RAX, new M(Asm.RDI, origP.thisReg * 8));
+				a.store(8, new M(R_REGS, origP.thisReg * 8), Asm.RAX);
+			} else {
+				a.movRR(8, R_REGS, Asm.RDI);
+			}
 		}
 
 		// Native stack overflow guard
@@ -377,7 +426,7 @@ class JitX64 {
 
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
 		if (!ptr.isNull()) {
-			p.jitCodeBytes += a.b.len;
+			origP.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
 		}
 		return ptr;
@@ -1063,6 +1112,34 @@ class JitX64 {
 				loadV(argReg(1), c);
 				callHelper(JitA64.H_GET_SUPER_VAL); checkExc();
 				storeV(ra, Asm.RAX);
+
+			case IrOp.GUARD_FN_PID:
+				var failL = pcLabels[c];
+				loadV(Asm.RAX, ra);
+				checkTag(Asm.RAX, 6); a.jcc(CC.NE, failL);
+				untagPtr(Asm.RCX, Asm.RAX);
+				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+				a.aluRI(Asm.CMP, 4, Asm.RDX, rb);
+				a.jcc(CC.NE, failL);
+
+			case IrOp.GUARD_EPOCH:
+				var failL = pcLabels[c];
+				var wantEp = Val.asInt(Mem.getI64(p.consts, rb * 8));
+				a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_EPOCH_PTR * 8));
+				a.load(4, Asm.R9, new M(Asm.R8, 0));
+				a.aluRI(Asm.CMP, 4, Asm.R9, wantEp);
+				a.jcc(CC.NE, failL);
+
+			case IrOp.NEW_OBJ_CTOR:
+				var failL = pcLabels[c];
+				loadV(Asm.RAX, rb);
+				checkTag(Asm.RAX, 6); a.jcc(CC.NE, failL);
+				untagPtr(Asm.RCX, Asm.RAX);
+				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
+				movI64(Asm.R8, Val.NULL());
+				a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R8); a.jcc(CC.E, failL);
+				a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, failL);
+				emitInlineNewObj(ra, false);
 
 			case IrOp.APPLY_CALL:
 				loadV(argReg(0), rb);
@@ -2365,13 +2442,14 @@ class JitX64 {
 					a.store(8, new M(Asm.RSP, regOff + cp.thisReg * 8), Asm.RCX);
 				}
 
-				// Set up C ABI args: (calleeRegs, Fn*, globals, helpers)
+				// Set up C ABI args: (calleeRegs, Fn*, globals, helpers) & load live FM_ENTRY so tier-2 recompiles apply!
 				a.movRR(8, Asm.R11, Asm.RSI);
+				a.load(8, Asm.R10, new M(Asm.R11, Val.FN_META));
+				a.load(8, Asm.R10, new M(Asm.R10, Val.FM_ENTRY));
 				a.lea(8, argReg(0), new M(Asm.RSP, regOff));
 				a.movRR(8, argReg(1), Asm.R11);
 				a.load(8, argReg(2), new M(Asm.RBP, slotGlob()));
 				a.movRR(8, argReg(3), R_HELP);
-				if (!calleeEntry.isNull()) movPtr(Asm.R10, calleeEntry);
 				a.callR(Asm.R10);
 				a.aluRI(Asm.ADD, 8, Asm.RSP, fbytes + extraShadow);
 				if (isNew) {

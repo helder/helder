@@ -223,25 +223,52 @@ class JitA64 {
 	}
 
 	public static function computeIcChecksum(p:Proto):Int {
+		var src = p.optProto != null ? p.optProto : p;
 		var s = 0;
 		for (i in 0...p.propIcLen) {
-			s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_COUNT);
-			s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_EPOCH);
+			s = s * 31 + Mem.getI32(src.propIcs, i * Val.PIC_SIZE + Val.PIC_COUNT);
+			s = s * 31 + Mem.getI32(src.propIcs, i * Val.PIC_SIZE + Val.PIC_EPOCH);
 		}
-		for (i in 0...p.elemIcLen) s = s * 31 + Mem.getI32(p.elemIcs, i * Val.EIC_SIZE + Val.EIC_KINDS);
-		for (i in 0...p.callIcLen) s = s * 31 + Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
+		for (i in 0...p.elemIcLen) s = s * 31 + Mem.getI32(src.elemIcs, i * Val.EIC_SIZE + Val.EIC_KINDS);
+		for (i in 0...p.callIcLen) s = s * 31 + Mem.getI32(src.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
 		return s;
 	}
 
+	public static function syncOptProtoIcs(p:Proto) {
+		var op = p.optProto;
+		if (op == null) return;
+		for (i in 0...(p.propIcLen * (Val.PIC_SIZE >> 3))) Mem.setI64(p.propIcs, i * 8, Mem.getI64(op.propIcs, i * 8));
+		for (i in 0...(p.callIcLen * (Val.CIC_SIZE >> 3))) Mem.setI64(p.callIcs, i * 8, Mem.getI64(op.callIcs, i * 8));
+		for (i in 0...(p.elemIcLen * (Val.EIC_SIZE >> 3))) Mem.setI64(p.elemIcs, i * 8, Mem.getI64(op.elemIcs, i * 8));
+	}
+
 	public static function maybeRecompile(p:Proto) {
+		// Also refresh direct JIT-to-JIT callees whose ICs warmed up since tier-1 compile!
+		if (!p.callIcs.isNull()) {
+			for (i in 0...p.callIcLen) {
+				var cpid = Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
+				if (cpid >= 0 && cpid < Ir.protos.length && cpid != p.id) {
+					var cp = Ir.protos[cpid];
+					if (cp.recompileCount < 3 && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 1 && computeIcChecksum(cp) != cp.icChecksum) {
+						maybeRecompileOne(cp);
+					}
+				}
+			}
+		}
+		maybeRecompileOne(p);
+	}
+
+	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1) return;
 		var cs = computeIcChecksum(p);
 		if (cs == p.icChecksum) return;
+		syncOptProtoIcs(p);
 		p.recompileCount++;
 		p.icChecksum = cs;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 		var t0 = haxe.Timer.stamp();
-		var c = new JitA64(p, -1);
+		var optP = IrOpt.optimizeIr(p, true);
+		var c = new JitA64(optP, -1, p);
 		var ptr = c.build();
 		compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		if (!ptr.isNull()) {
@@ -494,7 +521,8 @@ class JitA64 {
 		p.icChecksum = computeIcChecksum(p);
 		var t0 = haxe.Timer.stamp();
 		if (trace) Sys.stderr().writeString('[jit] compileFn ${p.name} (id=${p.id} ins=${p.insLen} regs=${p.numRegs})\n');
-		var c = new JitA64(p, -1);
+		var optP = IrOpt.optimizeIr(p, true);
+		var c = new JitA64(optP, -1, p);
 		var ptr = c.build();
 		compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		if (!ptr.isNull()) {
@@ -542,6 +570,7 @@ class JitA64 {
 	// ---- Per-function ARM64 Emitter ----
 
 	var p:Proto;
+	var origP:Proto;
 	var osrPc:Int; // -1 for normal entry, >= 0 for OSR entry at loop header
 	var a:Asm;
 	var pcLabels:Array<Int>;
@@ -594,8 +623,9 @@ class JitA64 {
 	var inCold:Bool = false;
 	var coldShadowSnap:Array<Int>;
 
-	function new(p:Proto, osrPc:Int) {
+	function new(p:Proto, osrPc:Int, ?origP:Proto) {
 		this.p = p;
+		this.origP = origP != null ? origP : p;
 		this.osrPc = osrPc;
 		this.a = new Asm();
 		this.cold = [];
@@ -981,7 +1011,7 @@ class JitA64 {
 		for (i in 0...n) {
 			var w0 = Mem.getI32(ins, i * 8);
 			var op = w0 & 0xFF;
-			if (op >= IrOp.JMP && op <= IrOp.NGTE_K_JMP) {
+			if (IrOp.isJumpOp(op)) {
 				var t = Mem.getI32(ins, i * 8 + 4);
 				if (t >= 0 && t < n) tgts[t] = true;
 			} else if (op == IrOp.SWITCH_INT) {
@@ -1511,9 +1541,10 @@ class JitA64 {
 		hotArrCapSlack = 0;
 		hotArrDirtyLen = false;
 
-		// ---- Prologue (save fp, lr, x19..x28 = 96B, + exact fprPinCount FPRs aligned to 16B, + inlineBytes below x29) ----
+		// ---- Prologue (save fp, lr, x19..x28 = 96B, + exact fprPinCount FPRs aligned to 16B, + inlineBytes + localRegsBytes below x29) ----
 		var fprBytes = ((fprPinCount * 8) + 15) & ~15;
 		var frameSz = 96 + fprBytes;
+		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
 		a.pair(false, 29, 30, Asm.SP, -frameSz, 1); // stp x29, x30, [sp, #-frameSz]!
 		a.movSp(29, Asm.SP);
 		a.pair(false, 19, 20, Asm.SP, 16, 0);
@@ -1522,9 +1553,24 @@ class JitA64 {
 		a.pair(false, 25, 26, Asm.SP, 64, 0);
 		a.pair(false, 27, 28, Asm.SP, 80, 0);
 		for (d in 0...fprPinCount) strD(8 + d, Asm.SP, 96 + d * 8);
-		if (inlineBytes > 0) subSp(inlineBytes);
+		if (inlineBytes + localRegsBytes > 0) subSp(inlineBytes + localRegsBytes);
 
-		a.movR(true, R_REGS, 0);
+		if (localRegsBytes > 0) {
+			// Copy caller-initialized args & `this`, initialize remaining locals to UNDEF!
+			a.movSp(R_REGS, Asm.SP);
+			for (i in 0...origP.argCount) {
+				ldr64(16, 0, i * 8);
+				str64(16, R_REGS, i * 8);
+			}
+			if (origP.argCount < origP.localCount) {
+				movI64(16, Val.UNDEF());
+				for (i in origP.argCount...origP.localCount) str64(16, R_REGS, i * 8);
+			}
+			ldr64(16, 0, origP.thisReg * 8);
+			str64(16, R_REGS, origP.thisReg * 8);
+		} else {
+			a.movR(true, R_REGS, 0);
+		}
 		if (usesFn) a.movR(true, R_FN, 1);
 		if (usesGlob) a.movR(true, R_GLOB, 2);
 		a.movR(true, R_HELP, 3);
@@ -1596,7 +1642,7 @@ class JitA64 {
 
 		// ---- Epilogue ----
 		a.bind(epiLabel);
-		if (inlineBytes > 0) a.movSp(Asm.SP, 29);
+		if (inlineBytes + localRegsBytes > 0) a.movSp(Asm.SP, 29);
 		for (d in 0...fprPinCount) ldrD(8 + d, Asm.SP, 96 + d * 8);
 		a.pair(true, 27, 28, Asm.SP, 80, 0);
 		a.pair(true, 25, 26, Asm.SP, 64, 0);
@@ -1623,7 +1669,7 @@ class JitA64 {
 
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
 		if (!ptr.isNull()) {
-			p.jitCodeBytes += a.b.len;
+			origP.jitCodeBytes += a.b.len;
 			totalCodeBytes += a.b.len;
 		}
 		return ptr;
@@ -2400,6 +2446,42 @@ class JitA64 {
 				callHelper(H_GET_SUPER_VAL);
 				checkExc();
 				storeV(ra, 0);
+				setKnownInt(ra, false);
+
+			case IrOp.GUARD_FN_PID:
+				emitFlushHotArrLen();
+				var failL = pcLabels[c];
+				var rFn = regOf(ra, 0);
+				checkTag(rFn, 6); // T_FN (-6)
+				a.bcond(Asm.NE, failL);
+				a.logicI(0, true, 16, rFn, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.FN_PROTO_ID);
+				if (rb < 4096) a.cmpI(false, 17, rb);
+				else { a.movI(false, 16, rb, 0); a.cmpR(false, 17, 16); }
+				a.bcond(Asm.NE, failL);
+
+			case IrOp.GUARD_EPOCH:
+				emitFlushHotArrLen();
+				var failL = pcLabels[c];
+				var wantEp = Val.asInt(Mem.getI64(p.consts, rb * 8));
+				ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
+				a.ldst(true, 4, false, false, 17, 16, 0);
+				if (wantEp < 4096) a.cmpI(false, 17, wantEp);
+				else { a.movI(false, 16, wantEp, 0); a.cmpR(false, 17, 16); }
+				a.bcond(Asm.NE, failL);
+
+			case IrOp.NEW_OBJ_CTOR:
+				emitFlushHotArrLen();
+				var failL = pcLabels[c];
+				loadV(2, rb);
+				checkTag(2, 6); // T_FN (-6)
+				a.bcond(Asm.NE, failL);
+				a.logicI(0, true, 16, 2, -1, 0xFFFF);
+				ldr64(2, 16, Val.FN_CTOR_PROTO);
+				movI64(16, Val.NULL());
+				a.cmpR(true, 2, 16); a.bcond(Asm.EQ, failL);
+				a.cbz(true, 2, failL);
+				emitInlineNewObj(ra, Val.NULL(), false);
 				setKnownInt(ra, false);
 
 			case IrOp.DEF_CLASS:
@@ -4424,14 +4506,10 @@ class JitA64 {
 				else { a.movI(false, 17, targetPid, 0); a.cmpR(false, 16, 17); }
 				a.bcond(Asm.NE, slow);
 
-				// Load callee native entry from FnMeta (or fixed ptr if already compiled)
-				if (!calleeEntry.isNull()) {
-					movPtr(17, calleeEntry);
-				} else {
-					ldr64(16, 1, Val.FN_META);
-					ldr64(17, 16, Val.FM_ENTRY);
-					a.cbz(true, 17, slow);
-				}
+				// Load callee native entry dynamically from FnMeta so tier-2 recompiles take effect immediately!
+				ldr64(16, 1, Val.FN_META);
+				ldr64(17, 16, Val.FM_ENTRY);
+				if (calleeEntry.isNull()) a.cbz(true, 17, slow);
 
 				// Allocate callee register frame right on native ARM64 stack (zero overlap with Vm.regStack!)
 				var fbytes = (cp.numRegs * 8 + 15) & ~15;
@@ -4600,12 +4678,8 @@ class JitA64 {
 				a.movR(true, 0, 3); // x0 = calleeRegs, x1 = Fn*
 				loadGlobalsReg(2);
 				a.movR(true, 3, R_HELP);
-				if (!calleeEntry.isNull()) {
-					movPtr(17, calleeEntry);
-				} else {
-					ldr64(16, 1, Val.FN_META);
-					ldr64(17, 16, Val.FM_ENTRY);
-				}
+				ldr64(16, 1, Val.FN_META);
+				ldr64(17, 16, Val.FM_ENTRY);
 				a.blr(17);
 				addSp(fbytes);
 				a.pair(true, 2, 6, Asm.SP, 16, 2); // x2 = inst, x6 = prevNt
