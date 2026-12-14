@@ -128,9 +128,9 @@ class Val {
 	public static inline var OBJ_INLINE_N = 6;
 	public static inline var OBJ_SIZE     = 80;
 
-	// Arr (72 bytes: 40B header + 32B inline small-array storage = 8 i32 or 4 f64/Val):
+	// Arr (88 bytes: 40B header + 48B inline small-array storage = 12 i32 or 6 f64/Val):
 	// [0]=len(i32), [4]=cap(i32), [8]=elemKind(i32), [12]=flags(i32),
-	// [16]=data(Ptr), [24]=proto(Val), [32]=props(Ptr), [40..71]=inlineData
+	// [16]=data(Ptr), [24]=proto(Val), [32]=props(Ptr), [40..87]=inlineData
 	public static inline var ARR_LEN      = 0;
 	public static inline var ARR_CAP      = 4;
 	public static inline var ARR_KIND     = 8;
@@ -139,8 +139,10 @@ class Val {
 	public static inline var ARR_PROTO    = 24;
 	public static inline var ARR_PROPS    = 32;
 	public static inline var ARR_INLINE   = 40;
-	public static inline var ARR_INLINE_BYTES = 32;
-	public static inline var ARR_SIZE     = 72;
+	public static inline var ARR_INLINE_BYTES = 48;
+	public static inline var ARR_INLINE_INT_CAP = 12;
+	public static inline var ARR_INLINE_VAL_CAP = 6;
+	public static inline var ARR_SIZE     = 88;
 
 	public static inline var ELEM_INT     = 0; // packed int32 (4B)
 	public static inline var ELEM_DBL     = 1; // packed float64 (8B)
@@ -294,7 +296,9 @@ class Val {
 	public static inline var GC_UPVALS    = 7;
 	public static inline var GC_ITER      = 8;
 	public static inline var GC_OBJ_ALLOC = OBJ_SIZE + GC_HDR; // 88
-	public static inline var GC_ARR_ALLOC = ARR_SIZE + GC_HDR; // 80
+	public static inline var GC_ARR_ALLOC = ARR_SIZE + GC_HDR; // 96
+	public static inline var GC_FN_ALLOC  = FN_SIZE + GC_HDR;  // 72
+	public static inline var GC_CELL_ALLOC = 16;               // 8B header + 8B Val
 }
 
 @:hxmc.unsafe(gc)
@@ -304,12 +308,14 @@ class GcSlab {
 	public var used:Ptr;
 	public var bitmap:Ptr;
 	public var bitmapBytes:Int;
+	public var dirty:Bool = true;
 	public function new(base:Ptr, cap:Int) {
 		this.base = base;
 		this.cap = cap;
 		this.used = base;
 		this.bitmapBytes = (cap >>> 6) + 8;
 		this.bitmap = LibC.malloc((this.bitmapBytes : I64));
+		this.dirty = true;
 	}
 }
 
@@ -337,7 +343,8 @@ class Heap {
 	public static var externalBytes:I64 = (0 : I64);
 	public static var bytesSinceGC:I64 = (0 : I64);
 	public static var extBytesSinceGC:I64 = (0 : I64);
-	public static var gcThreshold:I64 = (4 * 1024 * 1024 : I64);
+	public static var gcThreshold:I64 = (8 * 1024 * 1024 : I64);
+	public static var extGcThreshold:I64 = (4 * 1024 * 1024 : I64);
 	public static var gcEnabled:Bool = true;
 	public static var gcInProgress:Bool = false;
 	public static var gcCount:Int = 0;
@@ -347,6 +354,8 @@ class Heap {
 	public static var onSweepDeadObj:Ptr->Void = null;
 
 	public static var slabs:Array<GcSlab> = [];
+	public static var minSlabAddr:I64 = (0 : I64);
+	public static var maxSlabAddr:I64 = (0 : I64);
 	public static var freeSlabs:Array<GcSlab> = [];
 	public static var freeSpans:Array<GcSpan> = [];
 	public static var curSlab:GcSlab = null;
@@ -417,17 +426,50 @@ class Heap {
 		allShapes.push(nullProtoShape);
 	}
 
+	public static function insertSlabSorted(s:GcSlab) {
+		var sb = s.base.toI64();
+		var n = slabs.length;
+		slabs.push(s);
+		var i = n;
+		while (i > 0 && Mem.ult(sb, slabs[i - 1].base.toI64())) {
+			slabs[i] = slabs[i - 1];
+			i--;
+		}
+		slabs[i] = s;
+		var send = sb + (s.cap : I64);
+		if (n == 0) {
+			minSlabAddr = sb;
+			maxSlabAddr = send;
+		} else {
+			if (Mem.ult(sb, minSlabAddr)) minSlabAddr = sb;
+			if (Mem.ult(maxSlabAddr, send)) maxSlabAddr = send;
+		}
+	}
+
+	public static function recomputeSlabBounds() {
+		var n = slabs.length;
+		if (n == 0) {
+			minSlabAddr = (0 : I64);
+			maxSlabAddr = (0 : I64);
+			return;
+		}
+		minSlabAddr = slabs[0].base.toI64();
+		var last = slabs[n - 1];
+		maxSlabAddr = last.base.toI64() + (last.cap : I64);
+	}
+
 	public static function allocNewSlab(minBytes:Int):GcSlab {
 		if (minBytes <= SLAB_SIZE && freeSlabs.length > 0) {
 			var recycled = freeSlabs.pop();
 			recycled.used = recycled.base;
-			slabs.push(recycled);
+			recycled.dirty = true;
+			insertSlabSorted(recycled);
 			return recycled;
 		}
 		var sz = minBytes > SLAB_SIZE ? ((minBytes + 4095) & ~4095) : SLAB_SIZE;
 		var p = LibC.malloc((sz : I64));
 		var s = new GcSlab(p, sz);
-		slabs.push(s);
+		insertSlabSorted(s);
 		currentSlabBytes += (sz : I64);
 		return s;
 	}
@@ -456,6 +498,7 @@ class Heap {
 
 	public static function installSpan(sp:GcSpan) {
 		curSlab = sp.slab;
+		sp.slab.dirty = true;
 		curSpanStart = sp.base;
 		curSpanLimit = sp.limit;
 		curSpanIsTail = sp.isTail;
@@ -549,7 +592,7 @@ class Heap {
 	}
 
 	public static inline function maybeCollectExternal() {
-		if (gcEnabled && !gcInProgress && onCollect != null && (bytesSinceGC + extBytesSinceGC) >= gcThreshold) {
+		if (gcEnabled && !gcInProgress && onCollect != null && (extBytesSinceGC >= extGcThreshold || (bytesSinceGC + extBytesSinceGC) >= gcThreshold)) {
 			onCollect();
 		}
 	}
@@ -1315,9 +1358,11 @@ class Heap {
 				Mem.setI64(a, Val.ARR_INLINE + 8, (0 : I64));
 				Mem.setI64(a, Val.ARR_INLINE + 16, (0 : I64));
 				Mem.setI64(a, Val.ARR_INLINE + 24, (0 : I64));
+				Mem.setI64(a, Val.ARR_INLINE + 32, (0 : I64));
+				Mem.setI64(a, Val.ARR_INLINE + 40, (0 : I64));
 			}
 			Mem.setI32(a, Val.ARR_LEN, len);
-			Mem.setI32(a, Val.ARR_CAP, esz == 4 ? 8 : 4);
+			Mem.setI32(a, Val.ARR_CAP, esz == 4 ? Val.ARR_INLINE_INT_CAP : Val.ARR_INLINE_VAL_CAP);
 			Mem.setI32(a, Val.ARR_KIND, kind);
 			Mem.setI32(a, Val.ARR_FLAGS, 0);
 			Mem.setPtr(a, Val.ARR_DATA, data);
@@ -1342,13 +1387,13 @@ class Heap {
 	}
 
 	public static function newArrHoley(len:Int, proto:I64):Ptr {
-		if (len <= 4) {
+		if (len <= Val.ARR_INLINE_VAL_CAP) {
 			var a = allocGc(Val.ARR_SIZE, Val.GC_ARR);
 			var data = a.add(Val.ARR_INLINE);
 			var hole = Val.HOLE();
 			for (i in 0...len) Mem.setI64(data, i * 8, hole);
 			Mem.setI32(a, Val.ARR_LEN, len);
-			Mem.setI32(a, Val.ARR_CAP, 4);
+			Mem.setI32(a, Val.ARR_CAP, Val.ARR_INLINE_VAL_CAP);
 			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
 			Mem.setI32(a, Val.ARR_FLAGS, 0);
 			Mem.setPtr(a, Val.ARR_DATA, data);
@@ -1406,7 +1451,7 @@ class Heap {
 			return;
 		}
 		if (len == 0 && old == a.add(Val.ARR_INLINE) && newKind < Val.ELEM_U8) {
-			Mem.setI32(a, Val.ARR_CAP, newKind == Val.ELEM_INT ? 8 : 4);
+			Mem.setI32(a, Val.ARR_CAP, newKind == Val.ELEM_INT ? Val.ARR_INLINE_INT_CAP : Val.ARR_INLINE_VAL_CAP);
 			Mem.setI32(a, Val.ARR_KIND, newKind);
 			return;
 		}

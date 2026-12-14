@@ -1099,24 +1099,119 @@ class JitX64 {
 				storeV(ra, Asm.RAX);
 
 			case IrOp.CLOSURE:
-				flushPin();
-				a.movRI(4, argReg(0), c);
-				a.movRI(4, argReg(1), p.id);
-				a.movRR(8, argReg(2), R_REGS);
-				a.load(8, argReg(3), new M(Asm.RBP, slotFn()));
-				callHelper(JitA64.H_CLOSURE);
-				reloadPin();
-				storeV(ra, Asm.RAX);
+				var childP = Ir.protos[c];
+				var nup = childP.closureVars.length;
+				if (nup <= 8) {
+					flushPin();
+					var slow = a.newLabel(), done = a.newLabel();
+					var hasParentUpv = false;
+					for (i in 0...nup) {
+						var cv = childP.closureVars[i];
+						if (cv.isLocal) {
+							var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
+							a.load(8, Asm.RCX, new M(R_REGS, slot * 8));
+							a.shiftI(Asm.SAR, 8, Asm.RCX, 48);
+							a.aluRI(Asm.CMP, 8, Asm.RCX, -7); // T_CELL = 0xFFF9 -> -7
+							a.jcc(CC.NE, slow);
+						} else {
+							hasParentUpv = true;
+						}
+					}
+					var upvAlloc = nup > 0 ? (Val.GC_HDR + nup * 8) : 0;
+					var totalAlloc = Val.GC_FN_ALLOC + upvAlloc;
+					a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_HEAP_CTL * 8));
+					a.load(8, Asm.RAX, new M(Asm.R8, Val.HCTL_BUMP));
+					a.lea(8, Asm.RCX, new M(Asm.RAX, totalAlloc));
+					a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R8, Val.HCTL_LIMIT));
+					a.jcc(CC.A, slow);
+					a.store(8, new M(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
+					// Init Fn header & fields (RAX = fnHdr -> fnPayload)
+					a.movRI64(Asm.R10, Val.GC_FN_ALLOC, Val.GC_FN);
+					a.store(8, new M(Asm.RAX, 0), Asm.R10);
+					a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Fn*
+					a.storeI(4, new M(Asm.RAX, Val.FN_PROTO_ID), c);
+					a.storeI(4, new M(Asm.RAX, Val.FN_ARITY), childP.argCount);
+					movI64(Asm.RCX, childP.meta.toI64());
+					a.store(8, new M(Asm.RAX, Val.FN_META), Asm.RCX);
+					if (nup > 0) {
+						a.lea(8, Asm.RDX, new M(Asm.RAX, Val.FN_SIZE)); // RDX = upvHdr
+						a.movRI64(Asm.R10, upvAlloc, Val.GC_UPVALS);
+						a.store(8, new M(Asm.RDX, 0), Asm.R10);
+						a.aluRI(Asm.ADD, 8, Asm.RDX, Val.GC_HDR); // RDX = upvPayload
+						a.store(8, new M(Asm.RAX, Val.FN_UPVALS), Asm.RDX);
+						if (hasParentUpv) {
+							a.load(8, Asm.R9, new M(Asm.RBP, slotFn()));
+							a.load(8, Asm.R9, new M(Asm.R9, Val.FN_UPVALS));
+						}
+						for (i in 0...nup) {
+							var cv = childP.closureVars[i];
+							if (cv.isLocal) {
+								var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
+								a.load(8, Asm.RCX, new M(R_REGS, slot * 8));
+								untagPtr(Asm.RCX, Asm.RCX);
+								a.store(8, new M(Asm.RDX, i * 8), Asm.RCX);
+							} else {
+								a.load(8, Asm.RCX, new M(Asm.R9, cv.varIdx * 8));
+								a.store(8, new M(Asm.RDX, i * 8), Asm.RCX);
+							}
+						}
+					} else {
+						a.storeI(8, new M(Asm.RAX, Val.FN_UPVALS), 0);
+					}
+					a.storeI(8, new M(Asm.RAX, Val.FN_PROPS), 0);
+					movI64(Asm.RCX, Val.NULL());
+					a.store(8, new M(Asm.RAX, Val.FN_CTOR_PROTO), Asm.RCX);
+					a.storeI(8, new M(Asm.RAX, Val.FN_CTOR_SHAPE), 0);
+					a.store(8, new M(Asm.RAX, Val.FN_PROTO), Asm.RCX);
+					a.store(8, new M(Asm.RAX, Val.FN_HOME), Asm.RCX);
+					movI64(Asm.RCX, Val.TAG_FN());
+					a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
+					a.bind(done);
+					storeV(ra, Asm.RAX);
+					addCold(() -> {
+						a.bind(slow);
+						a.movRI(4, argReg(0), c);
+						a.movRI(4, argReg(1), p.id);
+						a.movRR(8, argReg(2), R_REGS);
+						a.load(8, argReg(3), new M(Asm.RBP, slotFn()));
+						callHelper(JitA64.H_CLOSURE);
+						reloadPin();
+						a.jmp(done);
+					});
+				} else {
+					flushPin();
+					a.movRI(4, argReg(0), c);
+					a.movRI(4, argReg(1), p.id);
+					a.movRR(8, argReg(2), R_REGS);
+					a.load(8, argReg(3), new M(Asm.RBP, slotFn()));
+					callHelper(JitA64.H_CLOSURE);
+					reloadPin();
+					storeV(ra, Asm.RAX);
+				}
 
-			case IrOp.NEW_CELL:
-				loadV(argReg(0), ra);
-				callHelper(JitA64.H_NEW_CELL);
+			case IrOp.NEW_CELL | IrOp.NEW_CELL_UNINIT:
+				var slow = a.newLabel(), done = a.newLabel();
+				if (op == IrOp.NEW_CELL) loadV(Asm.RDX, ra) else movI64(Asm.RDX, Val.UNDEF());
+				a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_HEAP_CTL * 8));
+				a.load(8, Asm.RAX, new M(Asm.R8, Val.HCTL_BUMP));
+				a.lea(8, Asm.RCX, new M(Asm.RAX, Val.GC_CELL_ALLOC));
+				a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R8, Val.HCTL_LIMIT));
+				a.jcc(CC.A, slow);
+				a.store(8, new M(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
+				a.movRI64(Asm.R10, Val.GC_CELL_ALLOC, Val.GC_CELL);
+				a.store(8, new M(Asm.RAX, 0), Asm.R10);
+				a.store(8, new M(Asm.RAX, Val.GC_HDR), Asm.RDX);
+				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR);
+				movI64(Asm.RCX, Val.TAG_CELL());
+				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
+				a.bind(done);
 				storeV(ra, Asm.RAX);
-
-			case IrOp.NEW_CELL_UNINIT:
-				movI64(argReg(0), Val.UNDEF());
-				callHelper(JitA64.H_NEW_CELL);
-				storeV(ra, Asm.RAX);
+				addCold(() -> {
+					a.bind(slow);
+					a.movRR(8, argReg(0), Asm.RDX);
+					callHelper(JitA64.H_NEW_CELL);
+					a.jmp(done);
+				});
 
 			case IrOp.CLOSE_LOC:
 				loadV(argReg(0), ra);
@@ -2207,18 +2302,18 @@ class JitX64 {
 		a.storeI(4, new M(Asm.RAX, Val.ARR_FLAGS), 0);
 		if (c == 0) {
 			a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), 0);
-			a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), 8);
+			a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
 			a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
 		} else {
 			var notInt = a.newLabel(), isVal = a.newLabel(), elemDone = a.newLabel();
 			a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), 1);
 			a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, notInt);
-			a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), 8);
+			a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
 			a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
 			a.store(4, new M(Asm.RAX, Val.ARR_INLINE), Asm.RDX);
 			a.jmp(elemDone);
 			a.bind(notInt);
-			a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), 4);
+			a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
 			a.store(8, new M(Asm.RAX, Val.ARR_INLINE), Asm.RDX);
 			a.aluRR(Asm.CMP, 8, Asm.RDX, R_TMIN); a.jcc(CC.AE, isVal);
 			a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);

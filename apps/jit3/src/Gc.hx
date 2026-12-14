@@ -130,15 +130,21 @@ class Gc {
 		markCap = ncap;
 	}
 
-	public static function markPtr(p:Ptr) {
-		if (p.isNull()) return;
-		var hdr = p.add(-Val.GC_HDR);
-		if (Mem.getU8(hdr, 5) != 0) return;
-		Mem.setI8(hdr, 5, 1);
-		pushGray(p);
+	// Reusable scratch arrays for sweep() so GC allocates zero Haxe arrays per slab
+	static var sweepSpanStarts:Array<Ptr> = [];
+	static var sweepSpanEnds:Array<Ptr> = [];
+
+	public static inline function markPtr(p:Ptr) {
+		if (!p.isNull()) {
+			var hdr = p.add(-Val.GC_HDR);
+			if (Mem.getU8(hdr, 5) == 0) {
+				Mem.setI8(hdr, 5, 1);
+				pushGray(p);
+			}
+		}
 	}
 
-	public static function markVal(v:I64) {
+	public static inline function markVal(v:I64) {
 		if (Val.isPtr(v)) markPtr(Val.asPtr(v));
 	}
 
@@ -147,12 +153,18 @@ class Gc {
 		Mem.setI8(bm, byteIdx, Mem.getU8(bm, byteIdx) | (1 << (bitIdx & 7)));
 	}
 
+	static inline function clearBit(bm:Ptr, bitIdx:Int) {
+		var byteIdx = bitIdx >>> 3;
+		Mem.setI8(bm, byteIdx, Mem.getU8(bm, byteIdx) & ~(1 << (bitIdx & 7)));
+	}
+
 	static inline function getBit(bm:Ptr, bitIdx:Int):Bool {
 		return (Mem.getU8(bm, bitIdx >>> 3) & (1 << (bitIdx & 7))) != 0;
 	}
 
 	static function buildBitmaps() {
 		for (slab in Heap.slabs) {
+			if (!slab.dirty) continue;
 			Mem.zero(slab.bitmap, (slab.bitmapBytes : I64));
 			var cur = slab.base;
 			var end = slab.used;
@@ -173,17 +185,30 @@ class Gc {
 	static function markConservative(raw:Ptr) {
 		var rawI = raw.toI64();
 		if ((rawI & (7 : I64)) != (0 : I64)) return;
+		if (Mem.ult(rawI, Heap.minSlabAddr) || !Mem.ult(rawI, Heap.maxSlabAddr)) return;
 		var slabs = Heap.slabs;
-		for (i in 0...slabs.length) {
-			var slab = slabs[i];
-			var lo = slab.base.toI64() + (Val.GC_HDR : I64);
-			var hi = slab.used.toI64();
-			if (!Mem.ult(rawI, lo) && Mem.ult(rawI, hi)) {
-				var hdrOff = (rawI - lo).toInt();
-				if (getBit(slab.bitmap, hdrOff >>> 3)) {
-					markPtr(raw);
+		var loIdx = 0;
+		var hiIdx = slabs.length - 1;
+		while (loIdx <= hiIdx) {
+			var mid = (loIdx + hiIdx) >>> 1;
+			var slab = slabs[mid];
+			var base = slab.base.toI64();
+			if (Mem.ult(rawI, base)) {
+				hiIdx = mid - 1;
+			} else {
+				var hi = slab.used.toI64();
+				if (Mem.ult(rawI, hi)) {
+					var lo = base + (Val.GC_HDR : I64);
+					if (!Mem.ult(rawI, lo)) {
+						var hdrOff = (rawI - lo).toInt();
+						if (getBit(slab.bitmap, hdrOff >>> 3)) {
+							markPtr(raw);
+						}
+					}
+					return;
 				}
-				return;
+				if (Mem.ult(rawI, base + (slab.cap : I64))) return;
+				loIdx = mid + 1;
 			}
 		}
 	}
@@ -377,7 +402,7 @@ class Gc {
 		}
 	}
 
-	static function liveExtSize(p:Ptr, kind:Int):Int {
+	static inline function liveExtSize(p:Ptr, kind:Int):Int {
 		return switch kind {
 			case Val.GC_OBJ:
 				Mem.getI32(p, Val.OBJ_SHAPE_ID) != 0 ? Mem.getI32(p, Val.OBJ_CAP) * 8 : 0;
@@ -400,13 +425,15 @@ class Gc {
 		for (slab in Heap.slabs) {
 			var cur = slab.base;
 			var end = slab.used;
+			var baseI = slab.base.toI64();
+			var bm = slab.bitmap;
 			var slabLive = 0;
 
-			// First pass: check if slab has any live objects, finalize dead ones
-			// and coalesce contiguous free runs in a single linear pass!
+			// Single linear pass: finalize dead objects, clear their bitmap bits in-place,
+			// and coalesce contiguous free runs!
 			var runStart = Ptr.nil();
-			var spanStarts:Array<Ptr> = [];
-			var spanEnds:Array<Ptr> = [];
+			sweepSpanStarts.resize(0);
+			sweepSpanEnds.resize(0);
 
 			while (Mem.ult(cur.toI64(), end.toI64())) {
 				var sz = Mem.getI32(cur, 0);
@@ -420,8 +447,8 @@ class Gc {
 						Mem.setI32(runStart, 0, rsz);
 						Mem.setI32(runStart, 4, 0); // GC_FREE
 						if (rsz >= 1024) {
-							spanStarts.push(runStart);
-							spanEnds.push(cur);
+							sweepSpanStarts.push(runStart);
+							sweepSpanEnds.push(cur);
 						}
 						runStart = Ptr.nil();
 					}
@@ -433,6 +460,8 @@ class Gc {
 					}
 				} else {
 					if (kind != Val.GC_FREE) {
+						var off = (cur.toI64() - baseI).toInt();
+						clearBit(bm, off >>> 3);
 						if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
 							finalizeDeadObject(cur, kind);
 						}
@@ -447,6 +476,7 @@ class Gc {
 				// Entire slab is dead! Reclaim immediately!
 				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 2) {
 					slab.used = slab.base;
+					slab.dirty = true;
 					Heap.freeSlabs.push(slab);
 				} else {
 					LibC.free(slab.base);
@@ -458,9 +488,10 @@ class Gc {
 				if (!runStart.isNull()) {
 					slab.used = runStart;
 				}
+				slab.dirty = false;
 				keepSlabs.push(slab);
-				for (k in 0...spanStarts.length) {
-					Heap.freeSpans.push(new GcSpan(spanStarts[k], spanEnds[k], slab, false));
+				for (k in 0...sweepSpanStarts.length) {
+					Heap.freeSpans.push(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
 				}
 				var slabEnd = slab.base.add(slab.cap);
 				var tailRem = (slabEnd.toI64() - slab.used.toI64()).toInt();
@@ -471,14 +502,21 @@ class Gc {
 		}
 
 		Heap.slabs = keepSlabs;
+		Heap.recomputeSlabBounds();
 		Heap.liveBytes = liveBytes;
 		Heap.externalBytes = liveExt;
 		Heap.gcReclaimedBytes += reclaimed;
 		Heap.bytesSinceGC = (0 : I64);
 		Heap.extBytesSinceGC = (0 : I64);
-		var nextThresh = (liveBytes + liveExt) * (2 : I64);
-		var minThresh = (4 * 1024 * 1024 : I64);
+		var totalLive = liveBytes + liveExt;
+		var nextThresh = liveBytes > (16 * 1024 * 1024 : I64)
+			? totalLive * (2 : I64) + (totalLive >>> 1)
+			: totalLive * (2 : I64);
+		var minThresh = (8 * 1024 * 1024 : I64);
 		Heap.gcThreshold = nextThresh > minThresh ? nextThresh : minThresh;
+		var extThresh = liveExt * (2 : I64);
+		var minExtThresh = (4 * 1024 * 1024 : I64);
+		Heap.extGcThreshold = extThresh > minExtThresh ? extThresh : minExtThresh;
 	}
 
 	@:hxmc.callback

@@ -2649,12 +2649,29 @@ class JitA64 {
 				a.movR(true, 3, R_FN);
 				callHelper(H_GLOB_DECL);
 
-			case IrOp.NEW_CELL:
-				loadV(0, ra); callHelper(H_NEW_CELL); storeV(ra, 0);
+			case IrOp.NEW_CELL | IrOp.NEW_CELL_UNINIT:
+				var slow = a.newLabel(), done = a.newLabel();
+				if (op == IrOp.NEW_CELL) loadV(0, ra) else movI64(0, Val.UNDEF());
+				ldr64(16, R_HELP, H_CONST_HEAP_CTL * 8);
+				a.pair(true, 1, 17, 16, 0, 0); // x1 = bump, x17 = limit
+				a.addSubI(0, true, 2, 1, Val.GC_CELL_ALLOC);
+				a.cmpR(true, 2, 17);
+				a.bcond(Asm.HI, slow);
+				str64(2, 16, Val.HCTL_BUMP);
+				a.movI(true, 17, Val.GC_CELL_ALLOC, Val.GC_CELL);
+				str64(17, 1, 0);
+				str64(0, 1, Val.GC_HDR);
+				a.addSubI(0, true, 0, 1, Val.GC_HDR);
+				movI64(16, Val.TAG_CELL());
+				a.logicR(1, true, 0, 0, 16);
+				a.bind(done);
+				storeV(ra, 0);
 				setKnownInt(ra, false);
-			case IrOp.NEW_CELL_UNINIT:
-				movI64(0, Val.UNDEF()); callHelper(H_NEW_CELL); storeV(ra, 0);
-				setKnownInt(ra, false);
+				addCold(() -> {
+					a.bind(slow);
+					callHelper(H_NEW_CELL);
+					a.bLabel(done);
+				});
 			case IrOp.CLOSE_LOC:
 				loadV(0, ra); callHelper(H_CLOSE_LOC); storeV(ra, 0);
 				setKnownInt(ra, false);
@@ -2701,14 +2718,92 @@ class JitA64 {
 					a.bLabel(done);
 				});
 			case IrOp.CLOSURE:
-				flushPins();
-				a.movI(false, 0, c, 0);
-				a.movI(false, 1, p.id, 0);
-				a.movR(true, 2, R_REGS);
-				a.movR(true, 3, R_FN);
-				callHelper(H_CLOSURE);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
+				var childP = Ir.protos[c];
+				var nup = childP.closureVars.length;
+				if (nup <= 8) {
+					flushPins();
+					var slow = a.newLabel(), done = a.newLabel();
+					var hasParentUpv = false;
+					for (i in 0...nup) {
+						var cv = childP.closureVars[i];
+						if (cv.isLocal) {
+							var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
+							ldr64(2, R_REGS, slot * 8);
+							a.asrI(true, 16, 2, 48);
+							a.addSubI(0, true, 16, 16, 7); // T_CELL(0xFFF9) -> -7 + 7 == 0
+							a.cbz(true, 16, slow, true);
+						} else {
+							hasParentUpv = true;
+						}
+					}
+					var upvAlloc = nup > 0 ? (Val.GC_HDR + nup * 8) : 0;
+					var totalAlloc = Val.GC_FN_ALLOC + upvAlloc;
+					ldr64(16, R_HELP, H_CONST_HEAP_CTL * 8);
+					a.pair(true, 0, 17, 16, 0, 0); // x0 = bump, x17 = limit
+					a.addSubI(0, true, 1, 0, totalAlloc);
+					a.cmpR(true, 1, 17);
+					a.bcond(Asm.HI, slow);
+					str64(1, 16, Val.HCTL_BUMP);
+					// Init Fn header & fields (x0 = fnHdr, x2 = fnPayload)
+					a.movI(true, 17, Val.GC_FN_ALLOC, Val.GC_FN);
+					str64(17, 0, 0);
+					a.addSubI(0, true, 2, 0, Val.GC_HDR);
+					a.movI(true, 16, c, childP.argCount); // FN_PROTO_ID | (FN_ARITY << 32)
+					str64(16, 2, Val.FN_PROTO_ID);
+					movI64(16, childP.meta.toI64());
+					str64(16, 2, Val.FN_META);
+					if (nup > 0) {
+						a.addSubI(0, true, 3, 0, Val.GC_FN_ALLOC); // x3 = upvHdr
+						a.movI(true, 17, upvAlloc, Val.GC_UPVALS);
+						str64(17, 3, 0);
+						a.addSubI(0, true, 3, 3, Val.GC_HDR); // x3 = upvPayload
+						str64(3, 2, Val.FN_UPVALS);
+						if (hasParentUpv) ldr64(4, R_FN, Val.FN_UPVALS);
+						for (i in 0...nup) {
+							var cv = childP.closureVars[i];
+							if (cv.isLocal) {
+								var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
+								ldr64(16, R_REGS, slot * 8);
+								a.logicI(0, true, 16, 16, -1, 0xFFFF); // untag Cell*
+								str64(16, 3, i * 8);
+							} else {
+								ldr64(16, 4, cv.varIdx * 8);
+								str64(16, 3, i * 8);
+							}
+						}
+					} else {
+						str64(Asm.ZR, 2, Val.FN_UPVALS);
+					}
+					str64(Asm.ZR, 2, Val.FN_PROPS);
+					movI64(16, Val.NULL());
+					str64(16, 2, Val.FN_CTOR_PROTO);
+					str64(Asm.ZR, 2, Val.FN_CTOR_SHAPE);
+					str64(16, 2, Val.FN_PROTO);
+					str64(16, 2, Val.FN_HOME);
+					movI64(16, Val.TAG_FN());
+					a.logicR(1, true, 0, 2, 16);
+					a.bind(done);
+					storeV(ra, 0);
+					setKnownInt(ra, false);
+					addCold(() -> {
+						a.bind(slow);
+						a.movI(false, 0, c, 0);
+						a.movI(false, 1, p.id, 0);
+						a.movR(true, 2, R_REGS);
+						a.movR(true, 3, R_FN);
+						callHelper(H_CLOSURE);
+						a.bLabel(done);
+					});
+				} else {
+					flushPins();
+					a.movI(false, 0, c, 0);
+					a.movI(false, 1, p.id, 0);
+					a.movR(true, 2, R_REGS);
+					a.movR(true, 3, R_FN);
+					callHelper(H_CLOSURE);
+					storeV(ra, 0);
+					setKnownInt(ra, false);
+				}
 
 			// ---- Calls, Constructors, Builtins & Returns ----
 			case IrOp.CALL:
@@ -4030,19 +4125,19 @@ class JitA64 {
 		str64(16, 0, Val.ARR_PROTO);
 		str64(Asm.ZR, 0, Val.ARR_PROPS);
 		if (c == 0) {
-			a.movI(true, 16, 0, 8); // ARR_LEN=0, ARR_CAP=8
+			a.movI(true, 16, 0, Val.ARR_INLINE_INT_CAP); // ARR_LEN=0, ARR_CAP=12
 			str64(16, 0, Val.ARR_LEN);
 			str64(Asm.ZR, 0, Val.ARR_KIND); // ARR_KIND=ELEM_INT(0), ARR_FLAGS=0
 		} else {
 			var notInt = a.newLabel(), isVal = a.newLabel(), elemDone = a.newLabel();
 			a.cmpR(true, 2, R_TINT); a.bcond(Asm.LO, notInt);
-			a.movI(true, 16, 1, 8); // ARR_LEN=1, ARR_CAP=8
+			a.movI(true, 16, 1, Val.ARR_INLINE_INT_CAP); // ARR_LEN=1, ARR_CAP=12
 			str64(16, 0, Val.ARR_LEN);
 			str64(Asm.ZR, 0, Val.ARR_KIND); // ELEM_INT, flags=0
 			a.ldst(false, 4, false, false, 2, 0, Val.ARR_INLINE);
 			a.bLabel(elemDone);
 			a.bind(notInt);
-			a.movI(true, 16, 1, 4); // ARR_LEN=1, ARR_CAP=4
+			a.movI(true, 16, 1, Val.ARR_INLINE_VAL_CAP); // ARR_LEN=1, ARR_CAP=6
 			str64(16, 0, Val.ARR_LEN);
 			str64(2, 0, Val.ARR_INLINE);
 			a.cmpR(true, 2, R_TMIN); a.bcond(Asm.HS, isVal);

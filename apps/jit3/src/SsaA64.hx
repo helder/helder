@@ -1534,21 +1534,122 @@ class SsaA64 {
 
 			case SsaOp.NEW_ARR_H:
 				var n = ins.args != null ? ins.args.length : 0;
-				var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
-				if (ab > 0) {
-					subSp(ab);
+				var allInt = n > 0 && n <= Val.ARR_INLINE_INT_CAP;
+				var allDbl = n > 0 && n <= Val.ARR_INLINE_VAL_CAP;
+				if (allInt || allDbl) {
 					for (i in 0...n) {
-						getGprIn(ins.args[i], 4);
-						str64(4, Asm.SP, i * 8);
+						var ai = fn.insts[ins.args[i]];
+						if (allInt && !(ai.op == SsaOp.BOX_I32 || (ai.op == SsaOp.CONST_VAL && Val.isInt(ai.imm64)))) allInt = false;
+						if (allDbl && !(ai.op == SsaOp.BOX_F64 || (ai.op == SsaOp.CONST_VAL && Val.isDbl(ai.imm64)))) allDbl = false;
 					}
-					a.movSp(0, Asm.SP);
-				} else {
-					a.movI(true, 0, 0, 0);
 				}
-				a.movI(false, 1, n, 0);
-				callHelper(JitA64.H_NEW_ARR);
-				if (ab > 0) addSp(ab);
-				putGpr(ins.id, 0);
+				if (n == 0 || allInt || allDbl || n <= Val.ARR_INLINE_VAL_CAP) {
+					var slow = a.newLabel(), done = a.newLabel();
+					ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
+					a.pair(true, 0, 17, 16, 0, 0); // x0 = bump, x17 = limit
+					a.addSubI(0, true, 1, 0, Val.GC_ARR_ALLOC);
+					a.cmpR(true, 1, 17);
+					a.bcond(Asm.HI, slow);
+					str64(1, 16, Val.HCTL_BUMP);
+					a.movI(true, 17, Val.GC_ARR_ALLOC, Val.GC_ARR);
+					str64(17, 0, 0);
+					a.addSubI(0, true, 0, 0, Val.GC_HDR); // x0 = Arr*
+					a.addSubI(0, true, 16, 0, Val.ARR_INLINE);
+					str64(16, 0, Val.ARR_DATA);
+					ldr64(16, R_HELP, JitA64.H_CONST_ARR_PROTO * 8);
+					str64(16, 0, Val.ARR_PROTO);
+					str64(Asm.ZR, 0, Val.ARR_PROPS);
+					if (n == 0) {
+						a.movI(true, 16, 0, Val.ARR_INLINE_INT_CAP);
+						str64(16, 0, Val.ARR_LEN);
+						str64(Asm.ZR, 0, Val.ARR_KIND);
+					} else if (allInt) {
+						a.movI(true, 16, n, Val.ARR_INLINE_INT_CAP);
+						str64(16, 0, Val.ARR_LEN);
+						str64(Asm.ZR, 0, Val.ARR_KIND);
+						for (i in 0...n) {
+							var r = getGpr(ins.args[i], 4);
+							a.ldst(false, 4, false, false, r, 0, Val.ARR_INLINE + i * 4);
+						}
+					} else if (allDbl) {
+						a.movI(true, 16, n, Val.ARR_INLINE_VAL_CAP);
+						str64(16, 0, Val.ARR_LEN);
+						a.movI(true, 16, Val.ELEM_DBL, 0);
+						str64(16, 0, Val.ARR_KIND);
+						for (i in 0...n) {
+							var r = getGpr(ins.args[i], 4);
+							str64(r, 0, Val.ARR_INLINE + i * 8);
+						}
+					} else if (n == 1) {
+						var r = getGpr(ins.args[0], 4);
+						var notInt = a.newLabel(), isVal = a.newLabel(), elemDone = a.newLabel();
+						a.cmpR(true, r, R_TINT); a.bcond(Asm.LO, notInt);
+						a.movI(true, 16, 1, Val.ARR_INLINE_INT_CAP);
+						str64(16, 0, Val.ARR_LEN);
+						str64(Asm.ZR, 0, Val.ARR_KIND);
+						a.ldst(false, 4, false, false, r, 0, Val.ARR_INLINE);
+						a.bLabel(elemDone);
+						a.bind(notInt);
+						a.movI(true, 16, 1, Val.ARR_INLINE_VAL_CAP);
+						str64(16, 0, Val.ARR_LEN);
+						str64(r, 0, Val.ARR_INLINE);
+						a.cmpR(true, r, R_TMIN); a.bcond(Asm.HS, isVal);
+						a.movI(true, 16, Val.ELEM_DBL, 0);
+						str64(16, 0, Val.ARR_KIND);
+						a.bLabel(elemDone);
+						a.bind(isVal);
+						a.movI(true, 16, Val.ELEM_VAL, 0);
+						str64(16, 0, Val.ARR_KIND);
+						a.bind(elemDone);
+					} else {
+						a.movI(true, 16, n, Val.ARR_INLINE_VAL_CAP);
+						str64(16, 0, Val.ARR_LEN);
+						a.movI(true, 16, Val.ELEM_VAL, 0);
+						str64(16, 0, Val.ARR_KIND);
+						for (i in 0...n) {
+							var r = getGpr(ins.args[i], 4);
+							str64(r, 0, Val.ARR_INLINE + i * 8);
+						}
+					}
+					movI64(16, Val.TAG_ARR());
+					a.logicR(1, true, 0, 0, 16);
+					a.bind(done);
+					putGpr(ins.id, 0);
+					cold.push(() -> {
+						a.bind(slow);
+						var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
+						if (ab > 0) {
+							subSp(ab);
+							for (i in 0...n) {
+								getGprIn(ins.args[i], 4);
+								str64(4, Asm.SP, i * 8);
+							}
+							a.movSp(0, Asm.SP);
+						} else {
+							a.movI(true, 0, 0, 0);
+						}
+						a.movI(false, 1, n, 0);
+						callHelper(JitA64.H_NEW_ARR);
+						if (ab > 0) addSp(ab);
+						a.bLabel(done);
+					});
+				} else {
+					var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
+					if (ab > 0) {
+						subSp(ab);
+						for (i in 0...n) {
+							getGprIn(ins.args[i], 4);
+							str64(4, Asm.SP, i * 8);
+						}
+						a.movSp(0, Asm.SP);
+					} else {
+						a.movI(true, 0, 0, 0);
+					}
+					a.movI(false, 1, n, 0);
+					callHelper(JitA64.H_NEW_ARR);
+					if (ab > 0) addSp(ab);
+					putGpr(ins.id, 0);
+				}
 
 			case SsaOp.CALL_NEW_IC:
 				emitCallNew(ins);

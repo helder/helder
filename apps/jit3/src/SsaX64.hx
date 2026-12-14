@@ -1528,19 +1528,116 @@ class SsaX64 {
 
 			case SsaOp.NEW_ARR_H:
 				var n = ins.args != null ? ins.args.length : 0;
-				var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
-				var sd = ab + (win ? 32 : 0);
-				var aoff = win ? 32 : 0;
-				if (sd > 0) a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
-				for (i in 0...n) {
-					getGprIn(ins.args[i], Asm.RAX);
-					a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
+				var allInt = n > 0 && n <= Val.ARR_INLINE_INT_CAP;
+				var allDbl = n > 0 && n <= Val.ARR_INLINE_VAL_CAP;
+				if (allInt || allDbl) {
+					for (i in 0...n) {
+						var ai = fn.insts[ins.args[i]];
+						if (allInt && !(ai.op == SsaOp.BOX_I32 || (ai.op == SsaOp.CONST_VAL && Val.isInt(ai.imm64)))) allInt = false;
+						if (allDbl && !(ai.op == SsaOp.BOX_F64 || (ai.op == SsaOp.CONST_VAL && Val.isDbl(ai.imm64)))) allDbl = false;
+					}
 				}
-				if (n > 0) a.lea(8, argReg(0), new M(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
-				a.movRI(4, argReg(1), n);
-				callHelper(JitA64.H_NEW_ARR);
-				if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
-				putGpr(ins.id, Asm.RAX);
+				if (n == 0 || allInt || allDbl || n <= Val.ARR_INLINE_VAL_CAP) {
+					var slow = a.newLabel(), done = a.newLabel();
+					a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
+					a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+					a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
+					a.lea(8, Asm.RDX, new M(Asm.RAX, Val.GC_ARR_ALLOC));
+					a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
+					a.jcc(CC.A, slow);
+					a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
+					movI64(Asm.RDX, (Val.GC_ARR_ALLOC : I64) | ((Val.GC_ARR : I64) << 32));
+					a.store(8, new M(Asm.RAX, 0), Asm.RDX);
+					a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Arr*
+					a.lea(8, Asm.RDX, new M(Asm.RAX, Val.ARR_INLINE));
+					a.store(8, new M(Asm.RAX, Val.ARR_DATA), Asm.RDX);
+					a.load(8, Asm.RDX, new M(Asm.R11, JitA64.H_CONST_ARR_PROTO * 8));
+					a.store(8, new M(Asm.RAX, Val.ARR_PROTO), Asm.RDX);
+					a.storeI(8, new M(Asm.RAX, Val.ARR_PROPS), 0);
+					a.storeI(4, new M(Asm.RAX, Val.ARR_FLAGS), 0);
+					if (n == 0) {
+						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), 0);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
+					} else if (allInt) {
+						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
+						for (i in 0...n) {
+							var r = getGpr(ins.args[i], Asm.RDX);
+							a.store(4, new M(Asm.RAX, Val.ARR_INLINE + i * 4), r);
+						}
+					} else if (allDbl) {
+						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);
+						for (i in 0...n) {
+							var r = getGpr(ins.args[i], Asm.RDX);
+							a.store(8, new M(Asm.RAX, Val.ARR_INLINE + i * 8), r);
+						}
+					} else if (n == 1) {
+						var r = getGpr(ins.args[0], Asm.RDX);
+						var notInt = a.newLabel(), isVal = a.newLabel(), elemDone = a.newLabel();
+						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), 1);
+						a.aluRR(Asm.CMP, 8, r, R_TINT); a.jcc(CC.B, notInt);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
+						a.store(4, new M(Asm.RAX, Val.ARR_INLINE), r);
+						a.jmp(elemDone);
+						a.bind(notInt);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
+						a.store(8, new M(Asm.RAX, Val.ARR_INLINE), r);
+						movI64(Asm.RCX, Val.TAG_MIN());
+						a.aluRR(Asm.CMP, 8, r, Asm.RCX); a.jcc(CC.AE, isVal);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);
+						a.jmp(elemDone);
+						a.bind(isVal);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_VAL);
+						a.bind(elemDone);
+					} else {
+						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
+						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_VAL);
+						for (i in 0...n) {
+							var r = getGpr(ins.args[i], Asm.RDX);
+							a.store(8, new M(Asm.RAX, Val.ARR_INLINE + i * 8), r);
+						}
+					}
+					movI64(Asm.RDX, Val.TAG_ARR());
+					a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
+					a.bind(done);
+					putGpr(ins.id, Asm.RAX);
+					cold.push(() -> {
+						a.bind(slow);
+						var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
+						var sd = ab + (win ? 32 : 0);
+						var aoff = win ? 32 : 0;
+						if (sd > 0) a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
+						for (i in 0...n) {
+							getGprIn(ins.args[i], Asm.RAX);
+							a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
+						}
+						if (n > 0) a.lea(8, argReg(0), new M(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
+						a.movRI(4, argReg(1), n);
+						callHelper(JitA64.H_NEW_ARR);
+						if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
+						a.jmp(done);
+					});
+				} else {
+					var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
+					var sd = ab + (win ? 32 : 0);
+					var aoff = win ? 32 : 0;
+					if (sd > 0) a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
+					for (i in 0...n) {
+						getGprIn(ins.args[i], Asm.RAX);
+						a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
+					}
+					if (n > 0) a.lea(8, argReg(0), new M(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
+					a.movRI(4, argReg(1), n);
+					callHelper(JitA64.H_NEW_ARR);
+					if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
+					putGpr(ins.id, Asm.RAX);
+				}
 
 			case SsaOp.CALL_NEW_IC:
 				emitCallNew(ins);
