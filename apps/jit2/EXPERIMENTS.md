@@ -3576,6 +3576,11 @@ instead of the shape, at the cost of one more load in element fast paths;
 or property caches that treat the three array shapes as one, since their
 properties are the same.
 
+Soak at 663afa5: dblfuzz.js and ovffuzz.js with 25 seeds each, under the
+default flags, --dbl-arrays, G --dbl-arrays --field-reps and G --dbl-arrays
+--deopt-limit=1, all with JIT2_CHECK_DBL and RT_MINOR_KB=16: 200 runs,
+every output equal to node's.
+
 Not done, next: double fields as raw storage (above: a separate raw
 buffer per object, or staying with B1's boxed DBL words); holey double
 arrays (a hole NaN pattern; today a hole makes words); hoisting the
