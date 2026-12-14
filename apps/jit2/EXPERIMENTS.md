@@ -4000,3 +4000,30 @@ host. "walker" is G, "graph2" is G --graph2.
   - functions' name and length are still no properties.
 - Ir of the kernels: unchanged (+0.1M of init). test/objproto.js against
   node, every lane: 3388 passed.
+
+### D3: polymorphic prototype reads as the walker's generic read
+
+- After D1, benchDeltaBlue's normal entry was still the walker's: Graph
+  bailed on `plan[j].execute`, a 2-way read whose ways are prototype hits
+  (four bails in deltablue).
+- Now a read whose cache has 2 or more ways, one of them a prototype's or
+  a string's, is the generic read (genericRead: the receiver's shape word,
+  the entries probed inline, each checked against the shape and the epoch,
+  then jit2_ic_probe and jit2_get_ic), as the walker compiles it. Nothing
+  is assumed of which holder a way has, so the concern that kept these
+  out (a way's holder rewritten by the runtime) does not arise.
+- deltablue 1390.3M -> **1226.0M** (walker 1445.0M, -15%); richards,
+  raytrace, matmul and nbody unchanged (937.2M, 393.2M, 132.7M, 579.5M).
+  Graph now builds 21 of deltablue's compiles and bails on 12 (arguments
+  objects and new.target), from 13 and 22. Its opt compiles: 33, 22284
+  MIR, 96.6 KB (walker 35, 45669 MIR, 160.9 KB); benchDeltaBlue 4 compiles,
+  7066 MIR, 34.7 KB.
+- Tried, not kept: the epoch test of a 1-way prototype read as its own
+  exit that is not generic (the site not made generic on a prototype
+  change): deltablue -2.7%, but richards +0.6% and raytrace +0.8%, from
+  exits taken again where no compile is left to fix them.
+- Remaining in deltablue: EqualityConstraint's execute (213M of compiled
+  code against 41M in the walker), whose `this.output()` and
+  `this.input()` are calls here and inlined in the walker, and whose
+  reads went generic at an early epoch change.
+- All lanes: 3388 passed.

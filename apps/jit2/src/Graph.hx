@@ -1969,7 +1969,20 @@ class Graph {
 			j.push(K.WORD, r);
 			return true;
 		}
-		if (Jit.ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) return polyRead(ov, at, replace);
+		if (Jit.ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) {
+			// (a way that is a prototype's or a string's: the generic read, its
+			// probe of the cache's entries inline, as the walker's)
+			for (w in 0...Jit.ways) {
+				var ew = Mem.getI64(rootAddr(at + 4 * w), 0);
+				if (ew == (HOLE : I64)) break;
+				var hw = Mem.getI64(rootAddr(at + 4 * w), 16);
+				if (ew == Obj.strShape.word() || !(hw == 0 || hw == Obj.OVF_OWN)) {
+					genericRead(ov, name, at, replace);
+					return true;
+				}
+			}
+			return polyRead(ov, at, replace);
+		}
 		var holder = Mem.getI64(rootAddr(at), 16);
 		var own = holder == 0 || holder == Obj.OVF_OWN;
 		if (e == Obj.strShape.word() && own) return bail("a string's property");
