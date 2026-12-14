@@ -9,7 +9,7 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
-@:hxmc.c extern class GcStubCall {
+@:hxmc.c @:hxmc.fast extern class GcStubCall {
 	@:hxmc.indirect static function call1(stub:Ptr, cb:Ptr):Void;
 }
 
@@ -518,7 +518,7 @@ class Gc {
 		Heap.extGcThreshold = extThresh > minExtThresh ? extThresh : minExtThresh;
 	}
 
-	@:hxmc.callback
+	@:hxmc.callback @:hxmc.fast
 	static function collectFromSp(curSp:Ptr):Void {
 		Heap.gcInProgress = true;
 		RegExpRt.clearStrCache();

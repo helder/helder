@@ -56,9 +56,22 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
     '--custom-target', `hxmc=${base}`
   ]
   const t0 = Date.now()
-  const env = {...process.env, ...(symbols ? {HXMC_SYMBOLS: '1'} : {})}
-  const haxe = path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')
-  const res = spawnSync(process.execPath, [haxe, ...args], {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
+  const localPort = path.join(ROOT, 'hxmc/bin/port/haxe')
+  const useLocal = !process.env.HXMC_USE_NPM && fs.existsSync(localPort)
+  const localArgs = useLocal
+    ? ['-cp', path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/hxmc-std'), ...args]
+    : args
+  const env = {
+    ...process.env,
+    ...(symbols ? {HXMC_SYMBOLS: '1'} : {}),
+    ...(useLocal ? {
+      HAXE_STD_PATH: process.env.HAXE_STD_PATH || path.join(ROOT, 'node_modules/@hxmc/cli/haxe/upstream/std'),
+      HXMC_RT_DIR: process.env.HXMC_RT_DIR || path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/rt')
+    } : {})
+  }
+  const res = useLocal
+    ? spawnSync(localPort, localArgs, {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
+    : spawnSync(process.execPath, [path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs'), ...args], {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
   if (res.status !== 0) {
     process.stderr.write((res.stdout || '') + (res.stderr || ''))
     throw new Error('helder-jit3: build failed')

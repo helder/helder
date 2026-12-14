@@ -6,7 +6,7 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
-@:hxmc.c extern class JitCallNative {
+@:hxmc.c @:hxmc.fast extern class JitCallNative {
 	// Native JIT function entry / OSR entry:
 	// int64_t entry(Val* regs, Fn* fn, Val* globals, Ptr helpers)
 	@:hxmc.indirect static function run(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64;
@@ -37,6 +37,13 @@ class Vm {
 	public static var jitHelpers:Ptr = Ptr.nil();
 	public static var JIT_CALL_THRESH = 10;
 	public static var JIT_OSR_THRESH  = 50;
+
+	// Dedicated non-inlined trampoline with zero Haxe GC locals so callers save shadow-stack roots
+	// while entering JIT code in Haxe RUNNING state (zero rt_blocking_enter/leave overhead!).
+	@:noInline
+	static function enterJit(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64 {
+		return JitCallNative.run(entry, regs, fn, globals, helpers);
+	}
 
 	public static function init() {
 		Rt.init();
@@ -165,7 +172,7 @@ class Vm {
 					jitEntry = Mem.getPtr(meta, Val.FM_ENTRY);
 				}
 			}
-			var r = JitCallNative.run(jitEntry, regs, fn, Ir.globals, jitHelpers);
+			var r = enterJit(jitEntry, regs, fn, Ir.globals, jitHelpers);
 			regTop = base;
 			return r;
 		}
@@ -179,7 +186,7 @@ class Vm {
 				var ent = jitCompileFn(p);
 				if (!ent.isNull()) {
 					Mem.setI32(meta, Val.FM_HOT, 0);
-					var r = JitCallNative.run(ent, regs, fn, Ir.globals, jitHelpers);
+					var r = enterJit(ent, regs, fn, Ir.globals, jitHelpers);
 					regTop = base;
 					return r;
 				}
@@ -414,7 +421,7 @@ class Vm {
 						if (hc >= JIT_OSR_THRESH) {
 							var osr = jitCompileOsr(p, c);
 							if (!osr.isNull()) {
-								return JitCallNative.run(osr, regs, fn, globals, jitHelpers);
+								return enterJit(osr, regs, fn, globals, jitHelpers);
 							}
 						}
 					}
@@ -427,7 +434,7 @@ class Vm {
 							Mem.setI32(meta, Val.FM_HOT, hc);
 							if (hc >= JIT_OSR_THRESH) {
 								var osr = jitCompileOsr(p, c);
-								if (!osr.isNull()) return JitCallNative.run(osr, regs, fn, globals, jitHelpers);
+								if (!osr.isNull()) return enterJit(osr, regs, fn, globals, jitHelpers);
 							}
 						}
 						pc = c;
@@ -440,7 +447,7 @@ class Vm {
 							Mem.setI32(meta, Val.FM_HOT, hc);
 							if (hc >= JIT_OSR_THRESH) {
 								var osr = jitCompileOsr(p, c);
-								if (!osr.isNull()) return JitCallNative.run(osr, regs, fn, globals, jitHelpers);
+								if (!osr.isNull()) return enterJit(osr, regs, fn, globals, jitHelpers);
 							}
 						}
 						pc = c;
@@ -455,7 +462,7 @@ class Vm {
 							Mem.setI32(meta, Val.FM_HOT, hc);
 							if (hc >= JIT_OSR_THRESH) {
 								var osr = jitCompileOsr(p, c);
-								if (!osr.isNull()) return JitCallNative.run(osr, regs, fn, globals, jitHelpers);
+								if (!osr.isNull()) return enterJit(osr, regs, fn, globals, jitHelpers);
 							}
 						}
 						pc = c;

@@ -354,24 +354,24 @@ class JitA64 {
 
 	// ---- @:hxmc.callback C-ABI slow-path helpers ----
 
-	@:hxmc.callback static function hAdd(a:I64, b:I64):I64 { prof(0); return Rt.addVals(a, b); }
-	@:hxmc.callback static function hSub(a:I64, b:I64):I64 { prof(1); return Rt.subVals(a, b); }
-	@:hxmc.callback static function hMul(a:I64, b:I64):I64 { prof(2); return Rt.mulVals(a, b); }
-	@:hxmc.callback static function hDiv(a:I64, b:I64):I64 { prof(3); return Rt.divVals(a, b); }
-	@:hxmc.callback static function hMod(a:I64, b:I64):I64 { prof(4); return Rt.modVals(a, b); }
-	@:hxmc.callback static function hPow(a:I64, b:I64):I64 { prof(5); return Val.ofNum(Math.pow(Rt.toNum(a), Rt.toNum(b))); }
-	@:hxmc.callback static function hToInt32(v:I64):Int { prof(6); return Rt.toInt32(v); }
-	@:hxmc.callback static function hToNum(v:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hAdd(a:I64, b:I64):I64 { prof(0); return Rt.addVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hSub(a:I64, b:I64):I64 { prof(1); return Rt.subVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hMul(a:I64, b:I64):I64 { prof(2); return Rt.mulVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hDiv(a:I64, b:I64):I64 { prof(3); return Rt.divVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hMod(a:I64, b:I64):I64 { prof(4); return Rt.modVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hPow(a:I64, b:I64):I64 { prof(5); return Val.ofNum(Math.pow(Rt.toNum(a), Rt.toNum(b))); }
+	@:hxmc.callback @:hxmc.fast static function hToInt32(v:I64):Int { prof(6); return Rt.toInt32(v); }
+	@:hxmc.callback @:hxmc.fast static function hToNum(v:I64):I64 {
 		prof(7);
 		if (Val.isNum(v)) return v;
 		var f = Rt.toNum(v);
 		return Rt.hasExc ? Val.EXC() : Val.ofNum(f);
 	}
-	@:hxmc.callback static function hTruthy(v:I64):Int { prof(8); return Rt.truthy(v) ? 1 : 0; }
-	@:hxmc.callback static function hStrictEq(a:I64, b:I64):Int { prof(9); return Rt.strictEq(a, b) ? 1 : 0; }
-	@:hxmc.callback static function hLooseEq(a:I64, b:I64):Int { prof(10); var r = Rt.looseEq(a, b); return Rt.hasExc ? -1 : (r ? 1 : 0); }
-	@:hxmc.callback static function hRelCmp(a:I64, b:I64, op:Int):Int { prof(11); var r = Rt.relCmp(a, b, op); return Rt.hasExc ? -1 : (r ? 1 : 0); }
-	@:hxmc.callback static function hGetProp(v:I64, ic:Ptr):I64 {
+	@:hxmc.callback @:hxmc.fast static function hTruthy(v:I64):Int { prof(8); return Rt.truthy(v) ? 1 : 0; }
+	@:hxmc.callback @:hxmc.fast static function hStrictEq(a:I64, b:I64):Int { prof(9); return Rt.strictEq(a, b) ? 1 : 0; }
+	@:hxmc.callback @:hxmc.fast static function hLooseEq(a:I64, b:I64):Int { prof(10); var r = Rt.looseEq(a, b); return Rt.hasExc ? -1 : (r ? 1 : 0); }
+	@:hxmc.callback @:hxmc.fast static function hRelCmp(a:I64, b:I64, op:Int):Int { prof(11); var r = Rt.relCmp(a, b, op); return Rt.hasExc ? -1 : (r ? 1 : 0); }
+	@:hxmc.callback @:hxmc.fast static function hGetProp(v:I64, ic:Ptr):I64 {
 		prof(12);
 		if (profile) {
 			var k = Heap.toHx(Mem.getPtr(ic, Val.PIC_NAME)) + "(t=" + Val.tagOf(v) + ",cnt=" + Mem.getI32(ic, Val.PIC_COUNT) + ")";
@@ -380,23 +380,23 @@ class JitA64 {
 		}
 		return Rt.getPropIC(v, ic);
 	}
-	@:hxmc.callback static function hSetProp(v:I64, ic:Ptr, val:I64):I64 { prof(13); return Rt.setPropIC(v, ic, val); }
-	@:hxmc.callback static function hGetElem(o:I64, k:I64, eic:Ptr):I64 { prof(14); return Rt.getElemIC(o, k, eic); }
-	@:hxmc.callback static function hSetElem(o:I64, k:I64, v:I64, eic:Ptr):I64 { prof(15); return Rt.setElemIC(o, k, v, eic); }
-	@:hxmc.callback static function hGetLen(v:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hSetProp(v:I64, ic:Ptr, val:I64):I64 { prof(13); return Rt.setPropIC(v, ic, val); }
+	@:hxmc.callback @:hxmc.fast static function hGetElem(o:I64, k:I64, eic:Ptr):I64 { prof(14); return Rt.getElemIC(o, k, eic); }
+	@:hxmc.callback @:hxmc.fast static function hSetElem(o:I64, k:I64, v:I64, eic:Ptr):I64 { prof(15); return Rt.setElemIC(o, k, v, eic); }
+	@:hxmc.callback @:hxmc.fast static function hGetLen(v:I64):I64 {
 		prof(16);
 		if (Val.isArr(v)) return Val.ofInt(Mem.getI32(Val.asPtr(v), Val.ARR_LEN));
 		if (Val.isStr(v)) return Val.ofInt(Heap.strLen(Val.asPtr(v)));
 		return Rt.getProp(v, Rt.sLength);
 	}
-	@:hxmc.callback static function hNewObj(proto:I64):I64 { prof(17); return Val.ofObj(Heap.newObj(proto)); }
-	@:hxmc.callback static function hNewArr(base:Ptr, n:Int):I64 {
+	@:hxmc.callback @:hxmc.fast static function hNewObj(proto:I64):I64 { prof(17); return Val.ofObj(Heap.newObj(proto)); }
+	@:hxmc.callback @:hxmc.fast static function hNewArr(base:Ptr, n:Int):I64 {
 		prof(18);
 		var a = Heap.newArr(0, n > 0 ? n : 4, Val.ELEM_INT, Rt.arrProto);
 		for (i in 0...n) Heap.arrPush(a, Mem.getI64(base, i * 8));
 		return Val.ofArr(a);
 	}
-	@:hxmc.callback static function hCall(callee:I64, args:Ptr, argc:Int, cic:Ptr):I64 {
+	@:hxmc.callback @:hxmc.fast static function hCall(callee:I64, args:Ptr, argc:Int, cic:Ptr):I64 {
 		prof(19);
 		if (!cic.isNull() && Val.isFn(callee)) {
 			var cf = Val.asPtr(callee);
@@ -404,7 +404,7 @@ class JitA64 {
 		}
 		return Vm.callValue(callee, Val.UNDEF(), args, argc);
 	}
-	@:hxmc.callback static function hCallMethod(recv:I64, callee:I64, args:Ptr, argc:Int, cic:Ptr):I64 {
+	@:hxmc.callback @:hxmc.fast static function hCallMethod(recv:I64, callee:I64, args:Ptr, argc:Int, cic:Ptr):I64 {
 		prof(20);
 		if (profile && Val.isFn(callee)) {
 			var cpid = Mem.getI32(Val.asPtr(callee), Val.FN_PROTO_ID);
@@ -423,7 +423,7 @@ class JitA64 {
 		}
 		return Vm.callValue(callee, recv, args, argc);
 	}
-	@:hxmc.callback static function hCallNew(baseRegs:Ptr, argc:Int, cic:Ptr):I64 {
+	@:hxmc.callback @:hxmc.fast static function hCallNew(baseRegs:Ptr, argc:Int, cic:Ptr):I64 {
 		prof(21);
 		var callee = Mem.getI64(baseRegs, 0);
 		var nt = Mem.getI64(baseRegs, 8);
@@ -442,41 +442,41 @@ class JitA64 {
 		}
 		return Vm.callNewWithTarget(callee, baseRegs.add(16), argc, Val.isFn(nt) ? nt : callee);
 	}
-	@:hxmc.callback static function hClosure(childPid:Int, parentPid:Int, regs:Ptr, fn:Ptr):I64 {
+	@:hxmc.callback @:hxmc.fast static function hClosure(childPid:Int, parentPid:Int, regs:Ptr, fn:Ptr):I64 {
 		prof(22);
 		return Vm.makeClosure(childPid, Ir.protos[parentPid], regs, Mem.getPtr(fn, Val.FN_UPVALS));
 	}
-	@:hxmc.callback static function hTypeof(v:I64):I64 return Rt.typeofVal(v);
-	@:hxmc.callback static function hInOp(k:I64, o:I64):I64 return Val.ofBool(Rt.inOp(k, o));
-	@:hxmc.callback static function hInstOf(v:I64, c:I64):I64 return Val.ofBool(Rt.instanceofOp(v, c));
-	@:hxmc.callback static function hDelElem(o:I64, k:I64):I64 return Rt.delElem(o, k);
-	@:hxmc.callback static function hToStr(v:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hTypeof(v:I64):I64 return Rt.typeofVal(v);
+	@:hxmc.callback @:hxmc.fast static function hInOp(k:I64, o:I64):I64 return Val.ofBool(Rt.inOp(k, o));
+	@:hxmc.callback @:hxmc.fast static function hInstOf(v:I64, c:I64):I64 return Val.ofBool(Rt.instanceofOp(v, c));
+	@:hxmc.callback @:hxmc.fast static function hDelElem(o:I64, k:I64):I64 return Rt.delElem(o, k);
+	@:hxmc.callback @:hxmc.fast static function hToStr(v:I64):I64 {
 		var s = Rt.toStrPtr(v);
 		return Rt.hasExc ? Val.EXC() : Val.ofStr(s);
 	}
-	@:hxmc.callback static function hToObj(v:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hToObj(v:I64):I64 {
 		if (v == Val.UNDEF() || v == Val.NULL()) return Rt.throwError("TypeError", "Cannot convert null/undefined to object");
 		return v;
 	}
-	@:hxmc.callback static function hForInStart(v:I64):I64 return Rt.forInStart(v);
-	@:hxmc.callback static function hForInNext(it:I64):I64 return Rt.forInNext(it);
-	@:hxmc.callback static function hThrow(v:I64):I64 return Rt.throwExc(v);
-	@:hxmc.callback static function hRefErr(slot:Int):I64 return Rt.throwError("ReferenceError", Ir.globalNames[slot] + " is not defined");
-	@:hxmc.callback static function hArrPush(arrVal:I64, val:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hForInStart(v:I64):I64 return Rt.forInStart(v);
+	@:hxmc.callback @:hxmc.fast static function hForInNext(it:I64):I64 return Rt.forInNext(it);
+	@:hxmc.callback @:hxmc.fast static function hThrow(v:I64):I64 return Rt.throwExc(v);
+	@:hxmc.callback @:hxmc.fast static function hRefErr(slot:Int):I64 return Rt.throwError("ReferenceError", Ir.globalNames[slot] + " is not defined");
+	@:hxmc.callback @:hxmc.fast static function hArrPush(arrVal:I64, val:I64):I64 {
 		if (!Val.isArr(arrVal)) return Val.ofInt(0);
 		return Val.ofInt(Heap.arrPush(Val.asPtr(arrVal), val));
 	}
-	@:hxmc.callback static function hArrPop(arrVal:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hArrPop(arrVal:I64):I64 {
 		if (!Val.isArr(arrVal)) return Val.UNDEF();
 		return Heap.arrPop(Val.asPtr(arrVal));
 	}
-	@:hxmc.callback static function hHeapAlloc(bytes:Int):Ptr return Heap.allocGc(bytes, Val.GC_OBJ);
-	@:hxmc.callback static function hCompileFn(pid:Int):Ptr return Vm.jitCompileFn != null ? Vm.jitCompileFn(Ir.protos[pid]) : Ptr.nil();
-	@:hxmc.callback static function hNewCell(v:I64):I64 return Val.ofCell(Heap.newCell(v));
-	@:hxmc.callback static function hCloseLoc(v:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hHeapAlloc(bytes:Int):Ptr return Heap.allocGc(bytes, Val.GC_OBJ);
+	@:hxmc.callback @:hxmc.fast static function hCompileFn(pid:Int):Ptr return Vm.jitCompileFn != null ? Vm.jitCompileFn(Ir.protos[pid]) : Ptr.nil();
+	@:hxmc.callback @:hxmc.fast static function hNewCell(v:I64):I64 return Val.ofCell(Heap.newCell(v));
+	@:hxmc.callback @:hxmc.fast static function hCloseLoc(v:I64):I64 {
 		return Val.isCell(v) ? Val.ofCell(Heap.newCell(Mem.getI64(Val.asPtr(v), 0))) : v;
 	}
-	@:hxmc.callback static function hGlobDecl(pid:Int, declIdx:Int, regs:Ptr, fn:Ptr):Void {
+	@:hxmc.callback @:hxmc.fast static function hGlobDecl(pid:Int, declIdx:Int, regs:Ptr, fn:Ptr):Void {
 		var p = Ir.protos[pid];
 		var upvals = Mem.getPtr(fn, Val.FN_UPVALS);
 		for (e in p.globalDecls[declIdx]) {
@@ -487,7 +487,7 @@ class JitA64 {
 			}
 		}
 	}
-	@:hxmc.callback static function hDefClass(superVal:I64, ctorVal:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hDefClass(superVal:I64, ctorVal:I64):I64 {
 		var parentProto = Val.isFn(superVal) ? Rt.fnGetCtorProto(Val.asPtr(superVal)) : Rt.objProto;
 		var protoObj = Heap.newObj(parentProto);
 		Rt.objSetOwn(protoObj, Rt.sConstructor, ctorVal);
@@ -497,19 +497,19 @@ class JitA64 {
 		}
 		return pv;
 	}
-	@:hxmc.callback static function hDefMeth(objVal:I64, fnVal:I64, namePtr:Ptr, flags:Int):Void {
+	@:hxmc.callback @:hxmc.fast static function hDefMeth(objVal:I64, fnVal:I64, namePtr:Ptr, flags:Int):Void {
 		if (Val.isFn(fnVal)) Mem.setI64(Val.asPtr(fnVal), Val.FN_HOME, objVal);
 		Rt.setProp(objVal, namePtr, fnVal);
 		if ((flags & 4) == 0) Rt.markNonEnum(objVal, namePtr);
 	}
-	@:hxmc.callback static function hAppendArr(dst:I64, src:I64):Void {
+	@:hxmc.callback @:hxmc.fast static function hAppendArr(dst:I64, src:I64):Void {
 		if (Val.isArr(dst) && Val.isArr(src)) {
 			var da = Val.asPtr(dst), sa = Val.asPtr(src);
 			var n = Mem.getI32(sa, Val.ARR_LEN);
 			for (i in 0...n) Heap.arrPush(da, Heap.arrGet(sa, i));
 		}
 	}
-	@:hxmc.callback static function hCopyProps(dst:I64, src:I64):Void {
+	@:hxmc.callback @:hxmc.fast static function hCopyProps(dst:I64, src:I64):Void {
 		if (Val.isObj(dst) && Val.isObj(src)) {
 			var ks = Rt.getOwnKeysArr(src);
 			var n = Mem.getI32(ks, Val.ARR_LEN);
@@ -520,7 +520,7 @@ class JitA64 {
 			}
 		}
 	}
-	@:hxmc.callback static function hApplyCall(recv:I64, callee:I64, arrArg:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hApplyCall(recv:I64, callee:I64, arrArg:I64):I64 {
 		if (!Val.isArr(arrArg)) return Vm.callValue(callee, recv, Ptr.nil(), 0);
 		var aa = Val.asPtr(arrArg);
 		var n = Mem.getI32(aa, Val.ARR_LEN);
@@ -530,29 +530,29 @@ class JitA64 {
 		if (n > 16) LibC.free(abuf);
 		return r;
 	}
-	@:hxmc.callback static function hSetProto(o:I64, pr:I64):Void {
+	@:hxmc.callback @:hxmc.fast static function hSetProto(o:I64, pr:I64):Void {
 		if (Val.isObj(o)) {
 			if (Val.isObj(pr)) Heap.markProto(pr);
 			Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr);
 			Heap.bumpEpoch();
 		}
 	}
-	@:hxmc.callback static function hCharAt(sVal:I64, idxVal:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hCharAt(sVal:I64, idxVal:I64):I64 {
 		var s = Rt.toStrPtr(sVal);
 		var i = Rt.toInt32(idxVal);
 		if (i < 0 || i >= Heap.strLen(s)) return Val.ofStr(Heap.emptyStr);
 		return Val.ofStr(Heap.strCharStr(s, i));
 	}
-	@:hxmc.callback static function hCharCode(sVal:I64, idxVal:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hCharCode(sVal:I64, idxVal:I64):I64 {
 		var s = Rt.toStrPtr(sVal);
 		var i = Rt.toInt32(idxVal);
 		if (i < 0 || i >= Heap.strLen(s)) return Val.CANON_NAN();
 		return Val.ofInt(Heap.strCodeAt(s, i));
 	}
-	@:hxmc.callback static function hForOfStart(src:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hForOfStart(src:I64):I64 {
 		return Val.ofCell(Heap.newIter(src, Val.UNDEF(), 0));
 	}
-	@:hxmc.callback static function hForOfNext(itVal:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hForOfNext(itVal:I64):I64 {
 		var it = Val.asPtr(itVal);
 		var src = Mem.getI64(it, 0);
 		var idx = Mem.getI32(it, 16);
@@ -568,22 +568,22 @@ class JitA64 {
 		}
 		return Val.HOLE();
 	}
-	@:hxmc.callback static function hRestArgs():I64 return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
-	@:hxmc.callback static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
-	@:hxmc.callback static function hCheckCtor():I64 {
+	@:hxmc.callback @:hxmc.fast static function hRestArgs():I64 return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
+	@:hxmc.callback @:hxmc.fast static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
+	@:hxmc.callback @:hxmc.fast static function hCheckCtor():I64 {
 		if (Vm.getNewTarget() == Val.UNDEF()) return Rt.throwError("TypeError", "Class constructor cannot be invoked without 'new'");
 		return Val.UNDEF();
 	}
-	@:hxmc.callback static function hThrowCtorRet():I64 {
+	@:hxmc.callback @:hxmc.fast static function hThrowCtorRet():I64 {
 		return Rt.throwError("TypeError", "Derived constructors may only return object or undefined");
 	}
-	@:hxmc.callback static function hGetSuperVal(pr:I64, kv:I64):I64 {
+	@:hxmc.callback @:hxmc.fast static function hGetSuperVal(pr:I64, kv:I64):I64 {
 		return (pr == Val.NULL() || pr == Val.UNDEF()) ? Val.UNDEF() : Rt.getElemIC(pr, kv, Ptr.nil());
 	}
-	@:hxmc.callback static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
-	@:hxmc.callback static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
-	@:hxmc.callback static function hRegExp(pat:I64, flags:I64):I64 return RegExpRt.makeFromVals(pat, flags);
-	@:hxmc.callback static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
+	@:hxmc.callback @:hxmc.fast static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
+	@:hxmc.callback @:hxmc.fast static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
+	@:hxmc.callback @:hxmc.fast static function hRegExp(pat:I64, flags:I64):I64 return RegExpRt.makeFromVals(pat, flags);
+	@:hxmc.callback @:hxmc.fast static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
 		p.deoptCount++;
 		p.markDeoptPc(startPc);
@@ -608,7 +608,7 @@ class JitA64 {
 		return res;
 	}
 
-	@:hxmc.callback static function hMatObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
+	@:hxmc.callback @:hxmc.fast static function hMatObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
 		var protoVal = isCtor != 0 ? Mem.getI64(Val.asPtr(protoOrNt), Val.FN_CTOR_PROTO) : Rt.objProto;
 		var obj = Heap.newObj(protoVal);
 		if (!shapePtr.isNull() && shapeId > 0) {
@@ -621,7 +621,7 @@ class JitA64 {
 		return Val.ofObj(obj);
 	}
 
-	@:hxmc.callback static function hDeoptInline(regs:Ptr, rootFn:Ptr, valsBuf:Ptr, chainId:Int):I64 {
+	@:hxmc.callback @:hxmc.fast static function hDeoptInline(regs:Ptr, rootFn:Ptr, valsBuf:Ptr, chainId:Int):I64 {
 		var chain = SsaIr.SsaDeoptChain.table[chainId];
 		var rootP = Ir.protos[chain.rootProtoId];
 		rootP.deoptCount++;
