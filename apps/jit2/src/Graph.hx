@@ -831,6 +831,15 @@ class Graph {
 		tailEdges(t, n0);
 	}
 
+	// (an OSR compile's op past the loop it is entered in: its site empty
+	// because the run has not got there yet, not because it is cold)
+	function notYetRun():Bool {
+		var osr = j.osr;
+		if (osr == null) return false;
+		var end = loopEnd.get(osr.pc);
+		return end != null && pc > end;
+	}
+
 	// an exit taken here, always: ends the block
 	function exitNow(cell:Int, bit:Int, slot:Int, generic = false) {
 		var t = exitTail(pc, cell, bit, slot, generic);
@@ -1945,9 +1954,20 @@ class Graph {
 		}
 		var e = Mem.getI64(rootAddr(at), 0);
 		if (e == (HOLE : I64)) {
-			// (never run in the baseline: an exit, which runs it there)
-			exitNow(-1, 0, -1);
-			return false;
+			// (never run in the baseline: an exit, which runs it there; but where
+			// the run has not got there yet, the read IC's runtime call, as the
+			// walker's generic read: an exit there spends one of the function's
+			// compiles on what the next compile learns anyway)
+			if (!notYetRun()) {
+				exitNow(-1, 0, -1);
+				return false;
+			}
+			var r = j.helper("jit2_ic_read", [ov, j.str(name), j.i32(at), j.i32(Jit.mega ? Obj.megaKey(name) : 0)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
+			killed();
+			j.check(r);
+			if (replace) j.sp--;
+			j.push(K.WORD, r);
+			return true;
 		}
 		if (Jit.ways >= 2 && Mem.getI64(rootAddr(at + 4), 0) != (HOLE : I64)) return polyRead(ov, at, replace);
 		var holder = Mem.getI64(rootAddr(at), 16);
@@ -2065,8 +2085,17 @@ class Graph {
 		}
 		var e = Mem.getI64(rootAddr(at), 0);
 		if (e == (HOLE : I64)) {
-			exitNow(-1, 0, -1);
-			return false;
+			// (never run in the baseline: an exit; where the run has not got
+			// there yet, the write IC's runtime call, as for a read)
+			if (!notYetRun()) {
+				exitNow(-1, 0, -1);
+				return false;
+			}
+			var r = j.helper("jit2_ic_write", [ov, j.str(name), vv, j.i32(at), j.i32(define ? 1 : 0)], [I64, I64, I64, I32, I32], I64, true, define ? 1 : 2);
+			killed();
+			j.check(r);
+			j.sp -= define ? 1 : 2;
+			return true;
 		}
 		var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
 		var ovfOwn = ns == Obj.OVF_OWN;

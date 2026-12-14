@@ -3837,3 +3837,57 @@ Whole-run instructions (callgrind, G):
   with more shapes than entries, where the walker's versions specialize.
 - Inlining still fails the gate (raytrace +31%, richards +5% against
   --graph2 alone), so it stays off.
+
+## E36: Graph.hx continued (worker D)
+
+Ir here is whole-run callgrind Ir under G, on copies of the perf-out
+programs with `reps = 1` (dd/p in the scratchpad): the originals pick their
+repetitions from the first run's time, so their whole-run Ir moves with the
+host. "walker" is G, "graph2" is G --graph2.
+
+### D1: the DeltaBlue gap was a spent compile budget, not compiled code
+
+- Per function (hotasm.py on callgrind with JIT2_CODE_DIR), graph2's extra
+  ~730M was in benchDeltaBlue's **baseline** code (531M against 123M), and
+  in the C helpers the baseline calls (jit2_ic_read 177M against 25M,
+  jit2_get_elem 104M against 15M, jit2_hot 48M). Graph's own code was not
+  the cost.
+- Why the baseline: Graph's OSR compile at the first inner loop (pc 61)
+  met `first.value = ...` (pc 170, past that loop) with an empty write
+  cache and made it an exit with nothing to learn (cell -1), which counts
+  as learned: the function was compiled again at once. That one compile
+  more (OSR 178 twice) spent tierCap (4) one step earlier than the walker,
+  whose OSR code reads and writes an empty site generically. So the last
+  exit, at pc 300 (gen 6, opt 4), could not compile again, and every later
+  call of benchDeltaBlue left its optimized code there for the baseline.
+- Fix (Graph.hx only): in an OSR compile, a property read or write past
+  the loop it is entered in, whose cache is empty, is the read or write
+  IC's runtime call (jit2_ic_read / jit2_ic_write, facts killed), not an
+  exit. The run has not got there yet; the site is not cold. Empty sites
+  inside the loop, and in normal-entry compiles, still exit.
+- Tried and rejected:
+  - the same for every empty site: raytrace +4% (the inline generic probe
+    and the code after it, compiled for nothing);
+  - an exit that learns nothing (learned=5): raytrace -9%, but deltablue
+    only 1909M: the function, at tier 2 and not dirty, never OSRs from the
+    baseline again, so the rest of each call stays there.
+
+| program | walker | graph2 before | graph2 D1 |
+|---|---|---|---|
+| deltablue | 1444.9M | 2148.5M | **1390.3M** |
+| richards | 1015.4M | 937.0M | 937.0M |
+| raytrace | 537.8M | 389.6M | 393.0M (+0.9%) |
+| matmul | 159.2M | 137.8M | 132.5M |
+| nbody | 571.1M | 579.4M | 579.4M |
+
+- raytrace's +3.3M is compile work only: the same compiles, exits and
+  recompiles (`--stats`), and the same Ir in compiled code (116.06M); its
+  OSR compile of `intersect` is 958 MIR instead of 638, the code past the
+  loop that used to be cut off by the exit. Its whole run is about half
+  compile: some 10K Ir per MIR.
+- DeltaBlue per function, opt compiles (count, MIR, KB, ms), walker |
+  graph2: benchDeltaBlue 5, 22834, 78.1, 40 | 5, 21277, 74.8, 31;
+  bench 1, 2142, 7.3 | 1, 992, 4.7; fn 29 3, 2140, 7.5 | 3, 780, 3.4;
+  fn 31 1, 827, 3.0 | 1, 223, 0.9; the rest equal or smaller. In all: 35
+  compiles, 45669 MIR, 160.9 KB (walker) against 34, 40324, 146.4 KB.
+- Lanes main, gr0, gcgr, g2, gcg2, g2da, gcg2da: 525 passed.
