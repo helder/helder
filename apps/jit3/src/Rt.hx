@@ -50,6 +50,8 @@ class Rt {
 	public static var sPop:Ptr = Ptr.nil();
 	public static var sCharCodeAt:Ptr = Ptr.nil();
 	public static var sCharAt:Ptr = Ptr.nil();
+	public static var sIsArray:Ptr = Ptr.nil();
+	public static var sSubstring:Ptr = Ptr.nil();
 	public static var sImul:Ptr = Ptr.nil();
 	public static var sToJSON:Ptr = Ptr.nil();
 
@@ -255,6 +257,7 @@ class Rt {
 	}
 
 	static var shapeForInKeys:Map<Int, Ptr> = new Map();
+	static var shapeOwnSlots:Map<Int, Array<Int>> = new Map();
 	static var objProtoEnumEpoch:Int = -1;
 	static var objProtoHasEnum:Bool = false;
 
@@ -279,7 +282,7 @@ class Rt {
 		markPtr(sTrue); markPtr(sFalse); markPtr(sNaN); markPtr(sInf); markPtr(sNegInf);
 		markPtr(sZero); markPtr(sNumber); markPtr(sString); markPtr(sBoolean);
 		markPtr(sObject); markPtr(sFunction); markPtr(sPush); markPtr(sPop);
-		markPtr(sCharCodeAt); markPtr(sCharAt); markPtr(sImul); markPtr(sToJSON);
+		markPtr(sCharCodeAt); markPtr(sCharAt); markPtr(sIsArray); markPtr(sSubstring); markPtr(sImul); markPtr(sToJSON);
 		if (!smallIntStrs.isNull()) {
 			for (i in 0...4224) {
 				var sp = Mem.getPtr(smallIntStrs, i * 8);
@@ -341,6 +344,8 @@ class Rt {
 		sPop         = Heap.internHx("pop");
 		sCharCodeAt  = Heap.internHx("charCodeAt");
 		sCharAt      = Heap.internHx("charAt");
+		sIsArray     = Heap.internHx("isArray");
+		sSubstring   = Heap.internHx("substring");
 		sImul        = Heap.internHx("imul");
 		sToJSON      = Heap.internHx("toJSON");
 
@@ -900,6 +905,30 @@ class Rt {
 				}
 			}
 			return res;
+		} else if (Val.isFn(v) && key != sLength) {
+			var f = Val.asPtr(v);
+			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+			if (pid < 0) {
+				var res = getProp(v, key);
+				if (res != Val.EXC()) {
+					var sentinel = -1000 + pid; // unique < -1000 per singleton builtin Fn*
+					var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+					if (Mem.getI32(ic, Val.PIC_EPOCH) != Heap.protoEpoch) { cnt = 0; Mem.setI32(ic, Val.PIC_COUNT, 0); }
+					var dup = false;
+					for (k in 0...(cnt < Val.PIC_MAX_WAYS ? cnt : Val.PIC_MAX_WAYS)) {
+						if (Mem.getI32(ic, Val.PIC_WAYS + k * Val.PIC_WAY_SIZE) == sentinel) { dup = true; break; }
+					}
+					if (!dup && cnt < Val.PIC_MAX_WAYS) {
+						var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
+						Mem.setI32(ic, off, sentinel);
+						Mem.setI32(ic, off + 4, -1);
+						Mem.setI64(ic, off + 8, res);
+						Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
+						Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
+					}
+				}
+				return res;
+			}
 		}
 		return getProp(v, key);
 	}
@@ -1334,6 +1363,13 @@ class Rt {
 
 	@:noInline
 	public static function addSlow(a:I64, b:I64):I64 {
+		// Fast paths for common string concatenations (str+str, str+int, int+str)
+		if (Val.isStr(a)) {
+			if (Val.isStr(b)) return Val.ofStr(Heap.concatStr(Val.asPtr(a), Val.asPtr(b)));
+			if (Val.isInt(b)) return Val.ofStr(Heap.concatStr(Val.asPtr(a), intToStrPtr(Val.asInt(b))));
+		} else if (Val.isStr(b) && Val.isInt(a)) {
+			return Val.ofStr(Heap.concatStr(intToStrPtr(Val.asInt(a)), Val.asPtr(b)));
+		}
 		var pa = (Val.isObj(a) || Val.isArr(a) || Val.isFn(a)) ? toPrimitive(a, false) : a;
 		if (hasExc || pa == Val.EXC()) return Val.EXC();
 		var pb = (Val.isObj(b) || Val.isArr(b) || Val.isFn(b)) ? toPrimitive(b, false) : b;
@@ -1539,10 +1575,50 @@ class Rt {
 		return arr;
 	}
 
+	static function getShapeEnumCache(o:Ptr, sid:Int):Ptr {
+		var cached = shapeForInKeys.get(sid);
+		if (cached != null) return cached;
+		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
+		var cnt = Mem.getI32(sh, Val.SH_COUNT);
+		var raw = new Array<Ptr>();
+		raw.resize(cnt);
+		var cur = sh;
+		var pos = cnt - 1;
+		while (pos >= 0 && !cur.isNull()) {
+			raw[pos] = Mem.getPtr(cur, Val.SH_KEY);
+			cur = Mem.getPtr(cur, Val.SH_PARENT);
+			pos--;
+		}
+		var idxs:Array<{n:Int, k:Ptr, sl:Int}> = [];
+		var strs:Array<{k:Ptr, sl:Int}> = [];
+		for (sl in 0...cnt) {
+			var k = raw[sl];
+			if (k.isNull()) continue;
+			var idx = parseArrayIdx(k);
+			if (idx >= 0) idxs.push({n: idx, k: k, sl: sl});
+			else strs.push({k: k, sl: sl});
+		}
+		if (idxs.length > 1) idxs.sort((a, b) -> a.n - b.n);
+		var total = idxs.length + strs.length;
+		var arr = Heap.newArr(total, total, Val.ELEM_VAL, arrProto);
+		var data = Mem.getPtr(arr, Val.ARR_DATA);
+		var slots = new Array<Int>();
+		slots.resize(total);
+		var p = 0;
+		for (it in idxs) { Mem.setI64(data, p * 8, Val.ofStr(it.k)); slots[p++] = it.sl; }
+		for (it in strs) { Mem.setI64(data, p * 8, Val.ofStr(it.k)); slots[p++] = it.sl; }
+		shapeForInKeys.set(sid, arr);
+		shapeOwnSlots.set(sid, slots);
+		return arr;
+	}
+
 	public static function getOwnKeysArr(v:I64, includeNonEnum:Bool = false):Ptr {
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+			if (sid != 0 && !includeNonEnum && (Mem.getU16(o, -2) & 1) == 0) {
+				return getShapeEnumCache(o, sid);
+			}
 			var raw:Array<Ptr> = [];
 			if (sid != 0) {
 				var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
@@ -1634,22 +1710,7 @@ class Rt {
 					objProtoHasEnum = Mem.getI32(pk, Val.ARR_LEN) > 0;
 				}
 				if (!objProtoHasEnum) {
-					var cached = shapeForInKeys.get(sid);
-					if (cached == null) {
-						var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
-						var cnt = Mem.getI32(sh, Val.SH_COUNT);
-						var raw = new Array<Ptr>();
-						raw.resize(cnt);
-						var cur = sh;
-						var idx = cnt - 1;
-						while (idx >= 0 && !cur.isNull()) {
-							raw[idx] = Mem.getPtr(cur, Val.SH_KEY);
-							cur = Mem.getPtr(cur, Val.SH_PARENT);
-							idx--;
-						}
-						cached = orderKeys(raw, o, false);
-						shapeForInKeys.set(sid, cached);
-					}
+					var cached = getShapeEnumCache(o, sid);
 					return Val.ofCell(Heap.newIter(Val.ofArr(cached), v, Mem.getI32(cached, Val.ARR_LEN), sid));
 				}
 			}
@@ -2064,6 +2125,26 @@ class Rt {
 				for (k in jReplList) {
 					var rawVal = getProp(v, k);
 					if (hasExc) { jsonActive.pop(); return; }
+					var val = jsonTransform(v, k, rawVal);
+					if (hasExc) { jsonActive.pop(); return; }
+					if (jsonIsOmitted(val)) continue;
+					if (!first) jChar(44);
+					if (hasGap) jIndent(depth + 1);
+					first = false;
+					jQuoteStr(k);
+					jChar(58);
+					if (hasGap) jChar(32);
+					jsonStringifyVal(val, depth + 1);
+					if (hasExc) { jsonActive.pop(); return; }
+				}
+			} else if (sid != 0 && (Mem.getU16(o, -2) & 1) == 0) {
+				var keys = getShapeEnumCache(o, sid);
+				var slots = shapeOwnSlots.get(sid);
+				var n = Mem.getI32(keys, Val.ARR_LEN);
+				var kd = Mem.getPtr(keys, Val.ARR_DATA);
+				for (i in 0...n) {
+					var k = Val.asPtr(Mem.getI64(kd, i * 8));
+					var rawVal = Heap.objGetSlot(o, slots[i]);
 					var val = jsonTransform(v, k, rawVal);
 					if (hasExc) { jsonActive.pop(); return; }
 					if (jsonIsOmitted(val)) continue;
@@ -2607,7 +2688,7 @@ class Rt {
 						var neu = Heap.rawAlloc(n * 4);
 						var iv = Val.asInt(v);
 						for (i in 0...n) Mem.setI32(neu, i * 4, iv);
-						Heap.rawFree(old);
+						if (!old.isNull() && old != a.add(Val.ARR_INLINE)) Heap.rawFree(old);
 						Mem.setPtr(a, Val.ARR_DATA, neu);
 						Mem.setI32(a, Val.ARR_CAP, n);
 						Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
@@ -2898,6 +2979,7 @@ class Rt {
 				if (a > n) a = n;
 				if (b > n) b = n;
 				if (b <= a) return Val.ofStr(Heap.emptyStr);
+				if (a == 0 && b == n) return Val.ofStr(s);
 				return Val.ofStr(Heap.strSlice(s, a, b - a));
 			case B_STR_SUBSTRING:
 				var s = toStrPtr(self);
@@ -2907,6 +2989,8 @@ class Rt {
 				if (a < 0) a = 0; if (a > n) a = n;
 				if (b < 0) b = 0; if (b > n) b = n;
 				if (a > b) { var t = a; a = b; b = t; }
+				if (a == b) return Val.ofStr(Heap.emptyStr);
+				if (a == 0 && b == n) return Val.ofStr(s);
 				return Val.ofStr(Heap.strSlice(s, a, b - a));
 			case B_STR_SUBSTR:
 				var s = toStrPtr(self);
@@ -2917,6 +3001,7 @@ class Rt {
 				var len = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : (n - a);
 				if (len <= 0) return Val.ofStr(Heap.emptyStr);
 				if (a + len > n) len = n - a;
+				if (a == 0 && len == n) return Val.ofStr(s);
 				return Val.ofStr(Heap.strSlice(s, a, len));
 			case B_STR_INDEXOF:
 				var s = toStrPtr(self);
@@ -3457,6 +3542,10 @@ class Rt {
 			case B_FN_CALL:
 				var recv = argAt(args, argc, 0);
 				var n = argc > 1 ? argc - 1 : 0;
+				if (Val.isFn(self)) {
+					var pid = Mem.getI32(Val.asPtr(self), Val.FN_PROTO_ID);
+					if (pid < 0) return callBuiltin(-(pid + 1), recv, n > 0 ? args.add(8) : Ptr.nil(), n);
+				}
 				return callJsFn(self, recv, n > 0 ? args.add(8) : Ptr.nil(), n);
 			case B_FN_APPLY:
 				var recv = argAt(args, argc, 0);

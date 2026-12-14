@@ -526,7 +526,19 @@ class IrOpt {
 		var arrKinds = new Map<Int, Int>(); // jsArrVreg -> mono elemKind
 		var objShapes = new Map<Int, Int>(); // jsObjVreg -> mono shapeId
 		var dynObjArrs = new Map<Int, {arrVreg:Int, idxVreg:Int, shapeId:Int}>(); // bjVreg -> {bodies, j, shapeId}
-		var nestedArrLoads = new Map<Int, {parentArr:Int, idxVreg:Int, elemKind:Int}>(); // rowVreg -> {a, i, elemKind} (for a[i][j]!)
+		var nestedArrLoads = new Map<Int, {parentArr:Int, idxVreg:Int, elemKind:Int}>(); // defPc of `a[i]` -> {a, i, elemKind}
+		var nestedUseDefPc = new Map<Int, Int>(); // usePc of `row[j]` -> defPc of `a[i]`
+		var curValElemLoad:Array<Null<{parentArr:Int, idxVreg:Int, defPc:Int}>> = [for (_ in 0...numRegs) null];
+		var isBranchTgt = [for (_ in 0...back) false];
+		if (hasInternalBranch) {
+			for (k in bodyStart...ivStepPc) {
+				var kop = opAt(k);
+				if (kop >= IrOp.LT_JMP && kop <= IrOp.NGTE_K_JMP) {
+					var t = cAt(k);
+					if (t >= bodyStart && t < back) isBranchTgt[t] = true;
+				}
+			}
+		}
 
 		vtype[ivVreg] = TY_I32;
 		if (!limIsK && limFromLen < 0 && limFromProp == null && limFromBin == null) vtype[limRb] = TY_I32;
@@ -534,6 +546,7 @@ class IrOpt {
 		// Pass 1: validate every instruction & identify arrays, objects, obvious F64/I32 ops
 		for (pc in bodyStart...ivStepPc) {
 			if (skipBodyPc.exists(pc)) continue;
+			if (isBranchTgt[pc]) for (v in 0...numRegs) curValElemLoad[v] = null;
 			var op = opAt(pc), ra = raAt(pc), rb = rRb(pc), c = rC(pc);
 			switch op {
 				case IrOp.NOP:
@@ -563,13 +576,25 @@ class IrOpt {
 					var kinds = Mem.getI32(eic, Val.EIC_KINDS);
 					var mk = singleArrKind(kinds);
 					if (mk < 0) return rej("ge_kind=" + kinds);
+					var newValLoad:Null<{parentArr:Int, idxVreg:Int, defPc:Int}> = null;
 					if (written[rb]) {
-						if (!nestedArrLoads.exists(rb)) return rej("ge_wr_arr");
+						var vl = curValElemLoad[rb];
+						if (vl != null && mk != Val.ELEM_VAL) {
+							var prevN = nestedArrLoads.get(vl.defPc);
+							if (prevN != null && prevN.elemKind != mk) return rej("ge_diff_k");
+							nestedArrLoads.set(vl.defPc, {parentArr: vl.parentArr, idxVreg: vl.idxVreg, elemKind: mk});
+							nestedUseDefPc.set(pc, vl.defPc);
+						} else {
+							return rej("ge_wr_arr");
+						}
 					} else {
 						var prevK = arrKinds.get(rb);
 						if (prevK != null && prevK != mk) return rej("ge_diff_k");
 						arrKinds.set(rb, mk);
 						vtype[rb] = TY_ARR;
+						if (mk == Val.ELEM_VAL && !written[rk] && ra >= p.localCount) {
+							newValLoad = {parentArr: rb, idxVreg: rk, defPc: pc};
+						}
 					}
 					vtype[rk] = TY_I32;
 					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL || mk == Val.ELEM_HOLEY) {
@@ -580,6 +605,7 @@ class IrOpt {
 					} else {
 						return rej("ge_bad_k");
 					}
+					curValElemLoad[ra] = newValLoad;
 				case IrOp.SET_ELEM:
 					var arrV = rRaObj(pc);
 					var rv = c & 0xFFF;
@@ -589,7 +615,15 @@ class IrOpt {
 					var mk = singleArrKind(kinds);
 					if (mk < 0 || mk == Val.ELEM_VAL) return rej("se_kind=" + kinds);
 					if (written[arrV]) {
-						if (!nestedArrLoads.exists(arrV)) return rej("se_wr_arr");
+						var vl = curValElemLoad[arrV];
+						if (vl != null) {
+							var prevN = nestedArrLoads.get(vl.defPc);
+							if (prevN != null && prevN.elemKind != mk) return rej("se_diff_k");
+							nestedArrLoads.set(vl.defPc, {parentArr: vl.parentArr, idxVreg: vl.idxVreg, elemKind: mk});
+							nestedUseDefPc.set(pc, vl.defPc);
+						} else {
+							return rej("se_wr_arr");
+						}
 					} else {
 						var prevK = arrKinds.get(arrV);
 						if (prevK != null && prevK != mk) return rej("se_diff_k");
@@ -639,6 +673,10 @@ class IrOpt {
 					// Allowed forward branch (checked below)
 				case _:
 					return rej("R45 op=" + op + " pc=" + pc);
+			}
+			if (op != IrOp.GET_ELEM) {
+				var wd = opWriteDst(op, ra, rb);
+				if (wd >= 0 && wd < numRegs) curValElemLoad[wd] = null;
 			}
 		}
 
@@ -699,13 +737,12 @@ class IrOpt {
 					case IrOp.SET_PROP:
 						if (vtype[rb] == TY_NONE) { vtype[rb] = TY_F64; changed = true; }
 					case IrOp.GET_ELEM:
+						if (nestedArrLoads.exists(pc)) continue;
 						var rk = c & 0xFFF;
 						var eic = p.elemIcs.add((c >>> 12) * Val.EIC_SIZE);
 						var mk = singleArrKind(Mem.getI32(eic, Val.EIC_KINDS));
 						if (mk == Val.ELEM_VAL && vtype[ra] == TY_OBJ && objShapes.exists(ra)) {
 							dynObjArrs.set(ra, {arrVreg: rb, idxVreg: rk, shapeId: objShapes.get(ra)});
-						} else if (mk == Val.ELEM_VAL && vtype[ra] == TY_ARR && arrKinds.exists(ra) && !written[rb] && !written[rk]) {
-							nestedArrLoads.set(ra, {parentArr: rb, idxVreg: rk, elemKind: arrKinds.get(ra)});
 						}
 					case IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP:
 						if (vtype[ra] == TY_F64 && vtype[rb] == TY_NONE) { vtype[rb] = TY_F64; changed = true; }
@@ -725,7 +762,7 @@ class IrOpt {
 			if (op == IrOp.GET_ELEM) {
 				var eic = p.elemIcs.add((c >>> 12) * Val.EIC_SIZE);
 				var mk = singleArrKind(Mem.getI32(eic, Val.EIC_KINDS));
-				if (mk == Val.ELEM_VAL && !dynObjArrs.exists(ra) && !nestedArrLoads.exists(ra)) return rej("unres_val");
+				if (mk == Val.ELEM_VAL && !dynObjArrs.exists(ra) && !nestedArrLoads.exists(pc)) return rej("unres_val");
 			}
 			if (op == IrOp.GET_PROP && vtype[ra] != TY_F64 && vtype[ra] != TY_I32) return rej("gp_ty");
 			if (op == IrOp.SET_PROP && vtype[rb] != TY_F64) return rej("sp_ty");
@@ -857,7 +894,7 @@ class IrOpt {
 			if (op == IrOp.GET_ELEM) { arrV = rb; idxV = c & 0xFFF; }
 			else if (op == IrOp.SET_ELEM) { arrV = rRaObj(pc); idxV = rb; }
 			else continue;
-			if (nestedArrLoads.exists(arrV)) continue; // handled below
+			if (nestedArrLoads.exists(pc) || nestedUseDefPc.exists(pc)) continue; // handled below
 			if (cmpKind == 0 || cmpKind == 1) {
 				if (idxV == ivVreg) {
 					var key = arrV + ":-1";
@@ -961,9 +998,10 @@ class IrOpt {
 			fl.preOps.push(new FastIns(FastOp.GUARD_OBJ_SHAPE, og, objV, sid));
 		}
 
-		// 5) Hoist loop-invariant nested array loads (`row = a[i]` in LU.solve!)
-		//    (Skipped if none present)
-		for (rowV => na in nestedArrLoads) {
+		// 5) Hoist loop-invariant nested array loads (`row = a[i]` in LU.solve / matmul!)
+		var nestedDataGpr = new Map<Int, Int>(); // defPc -> dg
+		var nestedLenGpr = new Map<Int, Int>();  // defPc -> lg
+		for (defPc => na in nestedArrLoads) {
 			var pParent = arrDataGpr.get(na.parentArr);
 			if (pParent == null) return rej("U" + 28);
 			var idxG = vGpr.get(na.idxVreg);
@@ -974,12 +1012,24 @@ class IrOpt {
 				fl.preOps.push(new FastIns(FastOp.UNBOX_I32, idxG, na.idxVreg, 0));
 			}
 			var dg = allocGpr();
-			if (dg < 0) return rej("U" + 30);
-			arrDataGpr.set(rowV, dg);
-			arrKinds.set(rowV, na.elemKind);
-			fl.preOps.push(new FastIns(FastOp.GUARD_ARR_FROM_PTR, dg, -1, pParent | (idxG << 8) | (na.elemKind << 16) | (na.parentArr << 20)));
-			// Note: nested array range checks are checked below or via GUARD_IDX; keep simple & skip nested for now if len needed
-			return rej("U" + 31); // TODO Step 1b: add nested array len check cleanly
+			var lg = allocGpr();
+			if (dg < 0 || lg < 0) return rej("U" + 30);
+			nestedDataGpr.set(defPc, dg);
+			nestedLenGpr.set(defPc, lg);
+			fl.preOps.push(new FastIns(FastOp.GUARD_ARR_FROM_PTR, dg, (lg + 1) | (na.parentArr << 8), pParent | (idxG << 8) | (na.elemKind << 16)));
+			// Emit preheader GUARD_RANGE on row if accessed via iv (cmpKind 0 or 1)!
+			var rowNeedsIvRange = false;
+			for (pc in bodyStart...ivStepPc) {
+				if (nestedUseDefPc.get(pc) != defPc) continue;
+				var op = opAt(pc), rb = rRb(pc), c = rC(pc);
+				var iv = op == IrOp.GET_ELEM ? (c & 0xFFF) : rb;
+				if ((cmpKind == 0 || cmpKind == 1) && iv == ivVreg) rowNeedsIvRange = true;
+				else if ((cmpKind == 0 || cmpKind == 1) && affineVreg.exists(iv)) return rej("U" + 31);
+			}
+			if (rowNeedsIvRange) {
+				var incl = cmpKind == 1 ? 1 : 0;
+				fl.preOps.push(new FastIns(FastOp.GUARD_RANGE, ivG | (limG << 8) | (incl << 16), -1, -(lg + 1)));
+			}
 		}
 
 		// 6) Hoist loop-invariant GET_PROP fields on loop-invariant objects (e.g. bi.x, bi.y, bi.z, bi.mass!)
@@ -1536,15 +1586,17 @@ class IrOpt {
 					if (loopCarried.exists(ra)) hasMutatedLoopCarried = true;
 
 				case IrOp.GET_ELEM:
+					if (nestedArrLoads.exists(pc)) continue; // already hoisted via GUARD_ARR_FROM_PTR in preheader!
 					var rk = c & 0xFFF;
-					var mk = arrKinds.get(rb);
-					var pData = arrDataGpr.get(rb);
+					var ndef = nestedUseDefPc.get(pc);
+					var mk = ndef != null ? nestedArrLoads.get(ndef).elemKind : arrKinds.get(rb);
+					var pData = ndef != null ? nestedDataGpr.get(ndef) : arrDataGpr.get(rb);
 					var idxG = -1;
 					var rangeProved = false;
 					if ((cmpKind == 0 || cmpKind == 1) && rk == ivVreg) {
 						idxG = ivG;
 						rangeProved = true;
-					} else if ((cmpKind == 0 || cmpKind == 1) && affineVreg.exists(rk)) {
+					} else if (ndef == null && (cmpKind == 0 || cmpKind == 1) && affineVreg.exists(rk)) {
 						var bv = affineVreg.get(rk).baseVreg;
 						var key = rb + ":" + bv;
 						if (shiftedPtrGpr.exists(key)) {
@@ -1556,7 +1608,7 @@ class IrOpt {
 					if (!rangeProved) {
 						if (hasSideEffect || hasMutatedLoopCarried) return rej("b_ge_se");
 						var ig = vGpr.get(rk);
-						var lg = arrLenGpr.get(rb);
+						var lg = ndef != null ? nestedLenGpr.get(ndef) : arrLenGpr.get(rb);
 						if (ig == null || lg == null || lg < 0) return rej("b_ge_idx");
 						idxG = ig;
 						fl.bodyOps.push(new FastIns(FastOp.GUARD_IDX, idxG, lg, 0));
@@ -1586,14 +1638,15 @@ class IrOpt {
 				case IrOp.SET_ELEM:
 					var arrV = rRaObj(pc);
 					var rv = c & 0xFFF;
-					var mk = arrKinds.get(arrV);
-					var pData = arrDataGpr.get(arrV);
+					var ndefS = nestedUseDefPc.get(pc);
+					var mk = ndefS != null ? nestedArrLoads.get(ndefS).elemKind : arrKinds.get(arrV);
+					var pData = ndefS != null ? nestedDataGpr.get(ndefS) : arrDataGpr.get(arrV);
 					var idxG = -1;
 					var rangeProved = false;
 					if ((cmpKind == 0 || cmpKind == 1) && rb == ivVreg) {
 						idxG = ivG;
 						rangeProved = true;
-					} else if ((cmpKind == 0 || cmpKind == 1) && affineVreg.exists(rb)) {
+					} else if (ndefS == null && (cmpKind == 0 || cmpKind == 1) && affineVreg.exists(rb)) {
 						var bv = affineVreg.get(rb).baseVreg;
 						var key = arrV + ":" + bv;
 						if (shiftedPtrGpr.exists(key)) {
@@ -1605,7 +1658,7 @@ class IrOpt {
 					if (!rangeProved) {
 						if (hasSideEffect || hasMutatedLoopCarried) return rej("b_se_se");
 						var ig = vGpr.get(rb);
-						var lg = arrLenGpr.get(arrV);
+						var lg = ndefS != null ? nestedLenGpr.get(ndefS) : arrLenGpr.get(arrV);
 						if (ig == null || lg == null || lg < 0) return rej("b_se_idx");
 						idxG = ig;
 						fl.bodyOps.push(new FastIns(FastOp.GUARD_IDX, idxG, lg, 0));

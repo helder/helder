@@ -368,7 +368,7 @@ class Gc {
 				}
 			case Val.GC_ARR:
 				var d = Mem.getPtr(p, Val.ARR_DATA);
-				if (!d.isNull()) Heap.rawFree(d);
+				if (!d.isNull() && d != p.add(Val.ARR_INLINE)) Heap.rawFree(d);
 			case Val.GC_DICT:
 				var e = Mem.getPtr(p, Val.DICT_ENTRIES);
 				if (!e.isNull()) Heap.rawFree(e);
@@ -383,7 +383,8 @@ class Gc {
 			case Val.GC_OBJ:
 				Mem.getI32(p, Val.OBJ_SHAPE_ID) != 0 ? Mem.getI32(p, Val.OBJ_CAP) * 8 : 0;
 			case Val.GC_ARR:
-				Mem.getI32(p, Val.ARR_CAP) * Heap.elemSize(Mem.getI32(p, Val.ARR_KIND));
+				var d = Mem.getPtr(p, Val.ARR_DATA);
+				d.isNull() || d == p.add(Val.ARR_INLINE) ? 0 : Mem.getI32(p, Val.ARR_CAP) * Heap.elemSize(Mem.getI32(p, Val.ARR_KIND));
 			case Val.GC_DICT:
 				(Mem.getI32(p, Val.DICT_MASK) + 1) * 16 + Mem.getI32(p, Val.DICT_OCAP) * 8;
 			case _: 0;

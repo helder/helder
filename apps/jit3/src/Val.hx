@@ -128,9 +128,9 @@ class Val {
 	public static inline var OBJ_INLINE_N = 6;
 	public static inline var OBJ_SIZE     = 80;
 
-	// Arr (40 bytes):
+	// Arr (72 bytes: 40B header + 32B inline small-array storage = 8 i32 or 4 f64/Val):
 	// [0]=len(i32), [4]=cap(i32), [8]=elemKind(i32), [12]=flags(i32),
-	// [16]=data(Ptr), [24]=proto(Val), [32]=props(Ptr)
+	// [16]=data(Ptr), [24]=proto(Val), [32]=props(Ptr), [40..71]=inlineData
 	public static inline var ARR_LEN      = 0;
 	public static inline var ARR_CAP      = 4;
 	public static inline var ARR_KIND     = 8;
@@ -138,7 +138,9 @@ class Val {
 	public static inline var ARR_DATA     = 16;
 	public static inline var ARR_PROTO    = 24;
 	public static inline var ARR_PROPS    = 32;
-	public static inline var ARR_SIZE     = 40;
+	public static inline var ARR_INLINE   = 40;
+	public static inline var ARR_INLINE_BYTES = 32;
+	public static inline var ARR_SIZE     = 72;
 
 	public static inline var ELEM_INT     = 0; // packed int32 (4B)
 	public static inline var ELEM_DBL     = 1; // packed float64 (8B)
@@ -248,7 +250,8 @@ class Val {
 	public static inline var GC_DICT      = 6;
 	public static inline var GC_UPVALS    = 7;
 	public static inline var GC_ITER      = 8;
-	public static inline var GC_OBJ_ALLOC = OBJ_SIZE + GC_HDR; // 72
+	public static inline var GC_OBJ_ALLOC = OBJ_SIZE + GC_HDR; // 88
+	public static inline var GC_ARR_ALLOC = ARR_SIZE + GC_HDR; // 80
 }
 
 @:hxmc.unsafe(gc)
@@ -1199,7 +1202,26 @@ class Heap {
 
 	public static function newArr(len:Int, cap:Int, kind:Int, proto:I64):Ptr {
 		if (cap < len) cap = len;
-		var dataBytes = cap > 0 ? cap * elemSize(kind) : 0;
+		var esz = elemSize(kind);
+		var dataBytes = cap > 0 ? cap * esz : 0;
+		if (kind < Val.ELEM_U8 && dataBytes <= Val.ARR_INLINE_BYTES) {
+			var a = allocGc(Val.ARR_SIZE, Val.GC_ARR);
+			var data = a.add(Val.ARR_INLINE);
+			if (len > 0) {
+				Mem.setI64(a, Val.ARR_INLINE, (0 : I64));
+				Mem.setI64(a, Val.ARR_INLINE + 8, (0 : I64));
+				Mem.setI64(a, Val.ARR_INLINE + 16, (0 : I64));
+				Mem.setI64(a, Val.ARR_INLINE + 24, (0 : I64));
+			}
+			Mem.setI32(a, Val.ARR_LEN, len);
+			Mem.setI32(a, Val.ARR_CAP, esz == 4 ? 8 : 4);
+			Mem.setI32(a, Val.ARR_KIND, kind);
+			Mem.setI32(a, Val.ARR_FLAGS, 0);
+			Mem.setPtr(a, Val.ARR_DATA, data);
+			Mem.setI64(a, Val.ARR_PROTO, proto);
+			Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+			return a;
+		}
 		if (dataBytes > 0) {
 			noteExternalAlloc(dataBytes);
 			maybeCollectExternal();
@@ -1232,7 +1254,7 @@ class Heap {
 			while (i + 8 <= bytes) { Mem.setI64(neu, i, Mem.getI64(old, i)); i += 8; }
 			while (i < bytes) { Mem.setI8(neu, i, Mem.getU8(old, i)); i++; }
 		}
-		if (!old.isNull()) rawFree(old);
+		if (!old.isNull() && old != a.add(Val.ARR_INLINE)) rawFree(old);
 		Mem.setPtr(a, Val.ARR_DATA, neu);
 		Mem.setI32(a, Val.ARR_CAP, ncap);
 		noteExternalAlloc(ncap * esz);
@@ -1248,6 +1270,11 @@ class Heap {
 			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
 			return;
 		}
+		if (len == 0 && old == a.add(Val.ARR_INLINE) && newKind < Val.ELEM_U8) {
+			Mem.setI32(a, Val.ARR_CAP, newKind == Val.ELEM_INT ? 8 : 4);
+			Mem.setI32(a, Val.ARR_KIND, newKind);
+			return;
+		}
 		var ncap = cap < len ? len : cap;
 		var neu = ncap > 0 ? rawAlloc(ncap * 8) : Ptr.nil();
 		if (oldKind == Val.ELEM_INT) {
@@ -1261,7 +1288,7 @@ class Heap {
 		} else {
 			for (i in 0...len) Mem.setI64(neu, i * 8, Mem.getI64(old, i * 8));
 		}
-		if (!old.isNull()) rawFree(old);
+		if (!old.isNull() && old != a.add(Val.ARR_INLINE)) rawFree(old);
 		Mem.setPtr(a, Val.ARR_DATA, neu);
 		Mem.setI32(a, Val.ARR_CAP, ncap);
 		Mem.setI32(a, Val.ARR_KIND, newKind);
