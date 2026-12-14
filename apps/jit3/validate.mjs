@@ -13,7 +13,11 @@ import path from 'node:path'
 import {NODE, nodeVersion} from './build.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
-const JIT3 = path.join(ROOT, 'bin/helder-jit3')
+const cliArgs = process.argv.slice(2)
+const binArg = cliArgs.find(a => a.startsWith('--bin='))?.slice(6)
+const archArg = cliArgs.find(a => a.startsWith('--arch='))?.slice(7)
+const JIT3 = binArg ? path.resolve(binArg) : path.join(ROOT, 'bin/helder-jit3')
+const jitCmd = (...args) => archArg ? ['arch', `-${archArg}`, JIT3, ...args] : [JIT3, ...args]
 const PROGS_DIR = path.join(ROOT, 'apps/jit2/bench/programs')
 const JS_BENCH_DIR = path.join(ROOT, 'apps/js/bench')
 const TESTS_DIR = path.join(ROOT, 'apps/jit2/test')
@@ -79,7 +83,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jit3-validate-'))
 
 try {
   console.log(`=== helder-jit3 Validation Report (GC enabled) ===`)
-  console.log(`Host: ${process.platform}/${process.arch}, Node: ${nodeVersion()}, Binary: ${JIT3}`)
+  console.log(`Host: ${process.platform}/${process.arch}${archArg ? ` (exec via arch -${archArg})` : ''}, Node: ${nodeVersion()}, Binary: ${JIT3}`)
   console.log()
 
   // ---- 1. All 53 jit2/test/*.js regression tests ----
@@ -96,7 +100,8 @@ try {
         fp = tf
       }
       const nr = spawnSync(NODE, [fp], {encoding: 'utf8', timeout: 15000})
-      const jr = spawnSync(JIT3, [...extra, fp], {encoding: 'utf8', timeout: 15000})
+      const jc = jitCmd(...extra, fp)
+      const jr = spawnSync(jc[0], jc.slice(1), {encoding: 'utf8', timeout: 15000})
       if (jr.status === 0 && jr.stdout === nr.stdout) pass++
       else fails.push(`${f} (status=${jr.status}, sig=${jr.signal})`)
     }
@@ -111,7 +116,7 @@ try {
   const nStart = [], jStart = [], nRss = [], jRss = []
   for (let i = 0; i < 10; i++) {
     const nr = runMeasured([NODE, emptyJs])
-    const jr = runMeasured([JIT3, emptyJs])
+    const jr = runMeasured(jitCmd(emptyJs))
     nStart.push(nr.wallMs); nRss.push(nr.rssMb)
     jStart.push(jr.wallMs); jRss.push(jr.rssMb)
   }
@@ -161,7 +166,7 @@ __benchDriver();
     const nwRuns = [], jwRuns = []
     for (let i = 0; i < 3; i++) {
       nwRuns.push(runMeasured([NODE, origPath]))
-      jwRuns.push(runMeasured([JIT3, '--stats', origPath]))
+      jwRuns.push(runMeasured(jitCmd('--stats', origPath)))
     }
     const nw = nwRuns.sort((a, b) => a.wallMs - b.wallMs)[1]
     const jw = jwRuns.sort((a, b) => a.wallMs - b.wallMs)[1]
@@ -178,7 +183,7 @@ __benchDriver();
     const wPath = path.join(tmpDir, `warm_${f}`)
     fs.writeFileSync(wPath, wrapped)
     const ns = runMeasured([NODE, wPath])
-    const js = runMeasured([JIT3, '--stats', wPath])
+    const js = runMeasured(jitCmd('--stats', wPath))
 
     const jOuts = js.out.split('\n')
     const nOuts = ns.out.split('\n')
@@ -208,8 +213,8 @@ __benchDriver();
   console.log(`  Geomean (${progNames.length - pFails}/${progNames.length}): wall=${fmt(geo(wallRatios), 2)}x Node, steady=${fmt(geo(steadyRatios), 2)}x Node, RSS=${fmt(geo(rssRatios), 2)}x Node`)
   console.log()
 
-  // ---- 4. Classic & Numeric Suite: Hoisted Matmul, nbody, raytrace, DeltaBlue ----
-  console.log(`--- 4. Classic & Numeric Suite (Hoisted Matmul, nbody, raytrace, DeltaBlue — GC enabled, every rep validated) ---`)
+  // ---- 4. Classic & Numeric Suite: Hoisted vs Unhoisted Variants ----
+  console.log(`--- 4. Classic & Numeric Suite (Hoisted vs Unhoisted — GC enabled, every rep validated) ---`)
   const jsHarness = fs.readFileSync(path.join(JS_BENCH_DIR, 'bench.mjs'), 'utf8')
     .replace(/^export /gm, '')
     .replace(/report\(name, check, \[\.\.\.first, \.\.\.times\], 2\)/, 'report(name, check, first, times, 2)')
@@ -220,7 +225,7 @@ __benchDriver();
 }`)
     .replace(/report\(name, r, \[performance\.now\(\) - t0\], 0\)/, 'report(name, r, [performance.now() - t0], null, 0)')
 
-  const matmulSrc = `
+  const matmulHoistedSrc = `
 function benchMatmulHoisted() {
   var N = 256;
   var a = new Float64Array(N * N);
@@ -246,44 +251,81 @@ function benchMatmulHoisted() {
 }
 bench('matmul_hoisted', benchMatmulHoisted);
 `
-  const classicSpecs = [
-    {name: 'matmul_hoisted', src: jsHarness + '\n' + matmulSrc},
-    ...['nbody', 'raytrace', 'deltablue'].map(name => ({
-      name,
-      src: jsHarness + '\n' + fs.readFileSync(path.join(JS_BENCH_DIR, name + '.mjs'), 'utf8').replace(/^import .*$/gm, '')
-    }))
+
+  const nbodyRaw = fs.readFileSync(path.join(JS_BENCH_DIR, 'nbody.mjs'), 'utf8').replace(/^import .*$/gm, '')
+  const nbodyHoistedSrc = (() => {
+    const m = nbodyRaw.match(/(\tfunction Body\([\s\S]*?\n\t\}\n)/)
+    if (!m) throw new Error('failed to hoist nbody Body constructor')
+    return m[1].replace(/^\t/gm, '') + '\n' + nbodyRaw.replace(m[1], '').replace("bench('nbody'", "bench('nbody_hoisted'")
+  })()
+
+  const raytraceRaw = fs.readFileSync(path.join(JS_BENCH_DIR, 'raytrace.mjs'), 'utf8').replace(/^import .*$/gm, '')
+  const raytraceHoistedSrc = (() => {
+    const m = raytraceRaw.match(/(\tfunction Vec\([\s\S]*?\t\};\n)/)
+    if (!m) throw new Error('failed to hoist raytrace Vec constructor')
+    return m[1].replace(/^\t/gm, '') + '\n' + raytraceRaw.replace(m[1], '').replace("bench('raytrace'", "bench('raytrace_hoisted'")
+  })()
+
+  const deltablueRaw = fs.readFileSync(path.join(JS_BENCH_DIR, 'deltablue.mjs'), 'utf8').replace(/^import .*$/gm, '')
+  const deltablueHoistedSrc = (() => {
+    const m = deltablueRaw.match(/(\tconst NONE = 0[\s\S]*?\tfunction extractPlan[\s\S]*?\n\t\}\n)/)
+    if (!m) throw new Error('failed to hoist deltablue classes')
+    return m[1].replace(/^\t/gm, '') + '\n' + deltablueRaw.replace(m[1], '').replace("bench('deltablue'", "bench('deltablue_hoisted'")
+  })()
+
+  const classicGroups = [
+    {
+      title: 'Hoisted (constructors/classes declared once at top level)',
+      specs: [
+        {name: 'matmul_hoisted', src: jsHarness + '\n' + matmulHoistedSrc},
+        {name: 'nbody_hoisted', src: jsHarness + '\n' + nbodyHoistedSrc},
+        {name: 'raytrace_hoisted', src: jsHarness + '\n' + raytraceHoistedSrc},
+        {name: 'deltablue_hoisted', src: jsHarness + '\n' + deltablueHoistedSrc},
+      ]
+    },
+    {
+      title: 'Unhoisted (original apps/js/bench/*.mjs: constructors/classes inside timed fn)',
+      specs: [
+        {name: 'nbody', src: jsHarness + '\n' + nbodyRaw},
+        {name: 'raytrace', src: jsHarness + '\n' + raytraceRaw},
+        {name: 'deltablue', src: jsHarness + '\n' + deltablueRaw},
+      ]
+    }
   ]
-  console.log(
-    'workload'.padEnd(16) +
-    'nFirst'.padStart(8) + 'jFirst'.padStart(8) +
-    'nStdy'.padStart(9) + 'jStdy'.padStart(9) + 'xStdy'.padStart(7) +
-    'comp'.padStart(7) + 'codeKB'.padStart(7) +
-    'gc#'.padStart(5) + 'gcMs'.padStart(7) + 'jRSS'.padStart(7) + 'nRSS'.padStart(7) + '  status'
-  )
-  const cSteadyRatios = []
-  let cFails = 0
-  for (const sp of classicSpecs) {
-    const fp = path.join(tmpDir, `${sp.name}.js`)
-    fs.writeFileSync(fp, sp.src)
-    const nr = runMeasured([NODE, fp])
-    const jr = runMeasured([JIT3, '--stats', fp])
-    const ok = !jr.error && !nr.error && jr.out === nr.out
-    if (!ok) cFails++
-    const st = jr.stats || {}
-    const xS = jr.timeInfo?.steadyMs / nr.timeInfo?.steadyMs
-    if (ok) cSteadyRatios.push(xS)
+  for (const grp of classicGroups) {
+    console.log(`  [${grp.title}]`)
     console.log(
-      sp.name.padEnd(16) +
-      fmt(nr.timeInfo?.firstMs, 1).padStart(8) + fmt(jr.timeInfo?.firstMs, 1).padStart(8) +
-      fmt(nr.timeInfo?.steadyMs, 2).padStart(9) + fmt(jr.timeInfo?.steadyMs, 2).padStart(9) + (fmt(xS, 2) + 'x').padStart(7) +
-      fmt(st.compileMs, 1).padStart(7) + fmt((st.codeBytes || 0) / 1024, 0).padStart(7) +
-      String(st.gcCount ?? '-').padStart(5) + fmt(st.gcMs, 1).padStart(7) +
-      fmt(jr.rssMb, 1).padStart(7) + fmt(nr.rssMb, 1).padStart(7) + '  ' +
-      (ok ? 'PASS' : `FAIL (${jr.error || 'mismatch: ' + jr.out + ' vs ' + nr.out})`)
+      'workload'.padEnd(18) +
+      'nFirst'.padStart(8) + 'jFirst'.padStart(8) +
+      'nStdy'.padStart(9) + 'jStdy'.padStart(9) + 'xStdy'.padStart(7) +
+      'comp'.padStart(7) + 'codeKB'.padStart(7) +
+      'gc#'.padStart(5) + 'gcMs'.padStart(7) + 'jRSS'.padStart(7) + 'nRSS'.padStart(7) + '  status'
     )
+    const gSteadyRatios = []
+    let gFails = 0
+    for (const sp of grp.specs) {
+      const fp = path.join(tmpDir, `${sp.name}.js`)
+      fs.writeFileSync(fp, sp.src)
+      const nr = runMeasured([NODE, fp])
+      const jr = runMeasured(jitCmd('--stats', fp))
+      const ok = !jr.error && !nr.error && jr.out === nr.out
+      if (!ok) gFails++
+      const st = jr.stats || {}
+      const xS = jr.timeInfo?.steadyMs / nr.timeInfo?.steadyMs
+      if (ok) gSteadyRatios.push(xS)
+      console.log(
+        sp.name.padEnd(18) +
+        fmt(nr.timeInfo?.firstMs, 1).padStart(8) + fmt(jr.timeInfo?.firstMs, 1).padStart(8) +
+        fmt(nr.timeInfo?.steadyMs, 2).padStart(9) + fmt(jr.timeInfo?.steadyMs, 2).padStart(9) + (fmt(xS, 2) + 'x').padStart(7) +
+        fmt(st.compileMs, 1).padStart(7) + fmt((st.codeBytes || 0) / 1024, 0).padStart(7) +
+        String(st.gcCount ?? '-').padStart(5) + fmt(st.gcMs, 1).padStart(7) +
+        fmt(jr.rssMb, 1).padStart(7) + fmt(nr.rssMb, 1).padStart(7) + '  ' +
+        (ok ? 'PASS' : `FAIL (${jr.error || 'mismatch: ' + jr.out + ' vs ' + nr.out})`)
+      )
+    }
+    console.log(`  Group geomean (${grp.specs.length - gFails}/${grp.specs.length}): steady=${fmt(geo(gSteadyRatios), 2)}x Node`)
+    console.log()
   }
-  console.log(`  Classic geomean (${classicSpecs.length - cFails}/${classicSpecs.length}): steady=${fmt(geo(cSteadyRatios), 2)}x Node`)
-  console.log()
 
   // ---- 5. Long-Running Allocation-Heavy GC Workloads ----
   console.log(`--- 5. Allocation-Heavy & Long-Running GC Workloads (bounded memory validation) ---`)
@@ -319,7 +361,7 @@ console.log(run(100000));`
     const fp = path.join(tmpDir, `${w.name}.js`)
     fs.writeFileSync(fp, w.src)
     const nr = runMeasured([NODE, fp])
-    const jr = runMeasured([JIT3, '--stats', fp])
+    const jr = runMeasured(jitCmd('--stats', fp))
     const ok = !jr.error && !nr.error && jr.out === nr.out
     const st = jr.stats || {}
     console.log(
