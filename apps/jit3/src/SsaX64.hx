@@ -64,7 +64,11 @@ class SsaX64 {
 	inline function spillOff(loc:Int):Int return slotBase - 24 - ((-loc) * 8); // loc=-1 -> slotBase-32
 
 	inline function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
-	function emitWb(objReg:Int, valId:Int = -1) {
+	var wbObj0:Int = -1;
+	var wbObj1:Int = -1;
+
+	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1) {
+		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
 		if (valId >= 0) {
 			var vi = fn.insts[valId];
 			if (vi.rep == SsaRep.I32 || vi.rep == SsaRep.F64 || vi.rep == SsaRep.BOOL
@@ -83,6 +87,7 @@ class SsaX64 {
 			a.callM(new M(Asm.R10, JitA64.H_WB_STUB * 8));
 			a.jmp(wbDone);
 		});
+		if (objId >= 0) { wbObj1 = wbObj0; wbObj0 = objId; }
 	}
 
 	inline function movPtr(dst:Int, ptr:Ptr) movI64(dst, ptr.toI64());
@@ -287,7 +292,17 @@ class SsaX64 {
 			var b = fn.blocks[bid];
 			var nextBid = ri + 1 < fn.rpo.length ? fn.rpo[ri + 1] : -1;
 			a.bind(blkLabels[bid]);
-			for (ins in b.insts) emitInst(ins);
+			wbObj0 = -1; wbObj1 = -1;
+			for (ins in b.insts) {
+				emitInst(ins);
+				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H) {
+					wbObj0 = ins.id; wbObj1 = -1;
+				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV) && (ins.a == wbObj0 || ins.a == wbObj1)) {
+					wbObj1 = wbObj0; wbObj0 = ins.id;
+				} else if (SsaOp.isCall(ins.op)) {
+					wbObj0 = -1; wbObj1 = -1;
+				}
+			}
 			emitTerm(b, nextBid);
 		}
 
@@ -1015,7 +1030,7 @@ class SsaX64 {
 					a.movRI(4, Asm.RDX, ins.imm2);
 					a.store(4, new M(ro, Val.OBJ_SHAPE_ID), Asm.RDX);
 				}
-				emitWb(ro, ins.b);
+				emitWb(ro, ins.b, ins.a);
 
 			case SsaOp.LOAD_ARR_LEN:
 				var ra = getGpr(ins.a, Asm.RAX);
@@ -1091,7 +1106,7 @@ class SsaX64 {
 				a.store(8, new M(dp, 0, Asm.RCX, 8), rv);
 				if (ins.args != null && ins.args.length > 0) {
 					var ar = getGpr(ins.args[0], Asm.RAX);
-					emitWb(ar, ins.c);
+					emitWb(ar, ins.c, ins.args[0]);
 				}
 
 			case SsaOp.LOAD_GLOB:

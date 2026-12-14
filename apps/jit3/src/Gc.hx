@@ -648,11 +648,9 @@ class Gc {
 			// Keep free spans that do NOT overlap the swept [dirtyLo, dirtyHi) range of dirty slabs!
 			Heap.freeSpans = filterMinorSpans(Heap.freeSpans);
 			Heap.medSpans = filterMinorSpans(Heap.medSpans);
-			Heap.smallSpans = filterMinorSpans(Heap.smallSpans);
 		} else {
 			Heap.freeSpans.resize(0);
 			Heap.medSpans.resize(0);
-			Heap.smallSpans.resize(0);
 		}
 		var keepSlabs:Array<GcSlab> = [];
 		var liveBytes:I64 = (0 : I64);
@@ -668,7 +666,7 @@ class Gc {
 			// O(1) empty nursery slab fast reclaim: no old objects, no survivors, no external mallocs!
 			if (minor && !slab.hasOld && !slab.hasMarked && !slab.hasExt) {
 				reclaimed += (slab.used.toI64() - slab.base.toI64());
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 16) {
+				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 24) {
 					slab.used = slab.base;
 					slab.dirty = true;
 					slab.bmValid = false;
@@ -765,7 +763,7 @@ class Gc {
 
 			if (slabLive == 0) {
 				// Entire slab is dead! Reclaim immediately!
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 16) {
+				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 24) {
 					slab.used = slab.base;
 					slab.dirty = true;
 					slab.bmValid = false;
@@ -818,11 +816,14 @@ class Gc {
 		Heap.recomputeSlabBounds();
 		Heap.gcReclaimedBytes += reclaimed;
 		Heap.bytesSinceGC = (0 : I64);
+		var minNurs = (8 * 1024 * 1024 : I64);
+		var maxNurs = (16 * 1024 * 1024 : I64);
 		if (minor) {
 			oldBytes += promoted;
 			minorCount++;
 			Heap.liveBytes = oldBytes;
-			Heap.gcThreshold = (8 * 1024 * 1024 : I64);
+			var nurs = oldBytes >>> 1;
+			Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
 		} else {
 			oldBytes = liveBytes;
 			minorCount = 0;
@@ -833,7 +834,8 @@ class Gc {
 			var nextMajor = totalLive * (2 : I64);
 			var minMajor = (16 * 1024 * 1024 : I64);
 			majorThreshold = nextMajor > minMajor ? nextMajor : minMajor;
-			Heap.gcThreshold = (8 * 1024 * 1024 : I64);
+			var nurs = liveBytes >>> 1;
+			Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
 			var extThresh = liveExt * (2 : I64);
 			var minExtThresh = (8 * 1024 * 1024 : I64);
 			Heap.extGcThreshold = extThresh > minExtThresh ? extThresh : minExtThresh;
@@ -864,7 +866,7 @@ class Gc {
 		Heap.sweepInternTab(isMinor);
 		sweep(isMinor);
 		// Install a fresh bump span so JIT inline allocation resumes at full speed
-		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0 || Heap.smallSpans.length > 0) {
+		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0) {
 			Heap.installBestSpan(4096);
 		}
 		Heap.gcCount++;

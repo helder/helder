@@ -386,7 +386,6 @@ class Heap {
 	public static var freeSlabs:Array<GcSlab> = [];
 	public static var freeSpans:Array<GcSpan> = [];   // >= 64 KB
 	public static var medSpans:Array<GcSpan> = [];    // 16 KB .. 64 KB
-	public static var smallSpans:Array<GcSpan> = [];  // 4 KB .. 16 KB
 	public static var curSlab:GcSlab = null;
 	static var curSpanStart:Ptr = Ptr.nil();
 	static var curSpanLimit:Ptr = Ptr.nil();
@@ -581,7 +580,6 @@ class Heap {
 		var sz = (sp.limit.toI64() - sp.base.toI64()).toInt();
 		if (sz >= 65536) freeSpans.push(sp);
 		else if (sz >= 16384) medSpans.push(sp);
-		else if (sz >= 4096) smallSpans.push(sp);
 	}
 
 	public static function installBestSpan(minBytes:Int) {
@@ -598,10 +596,6 @@ class Heap {
 		}
 		if (minBytes <= 16384 && medSpans.length > 0) {
 			installSpan(medSpans.pop());
-			return;
-		}
-		if (minBytes <= 4096 && smallSpans.length > 0) {
-			installSpan(smallSpans.pop());
 			return;
 		}
 		// Rare: minBytes > 64 KB -> scan freeSpans for a large enough span

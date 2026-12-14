@@ -912,18 +912,6 @@ class JitA64 {
 	var fprPinCount:Int = 0;
 	var usesFn:Bool = false;
 	var usesGlob:Bool = false;
-	// Loop-carried hot array header cache (x14=Arr* or 0 if invalid, x8=data*, w9=len, verified kind+flags==0+epoch!)
-	var hotArrVreg:Int = -1;
-	var hotArrKind:Int = -1;
-	var hotArrCapSlack:Int = 0;
-	// Second loop-carried READ-ONLY array cache (callee-saved roDataReg=data* or 0, roLenReg=len!)
-	var roArrVreg:Int = -1;
-	var roArrKind:Int = -1;
-	var roDataReg:Int = -1;
-	var roLenReg:Int = -1;
-	var roArrEager:Bool = false;
-	var hotArrDirtyLen:Bool = false;
-	var coldHotArrDirty:Bool = false;
 	// Proven always-int32 locals (survive clearKnownInt() once initialized!)
 	var alwaysInt:Array<Bool>;
 	var firstWritePc:Array<Int>;
@@ -1013,33 +1001,6 @@ class JitA64 {
 		}
 		clearShadow();
 		epochChecked = false;
-		hotArrCapSlack = 0;
-		hotArrDirtyLen = false;
-	}
-	inline function emitFlushHotArrLen() {
-		if (hotArrDirtyLen) {
-			var skipF = a.newLabel();
-			a.cbz(true, 14, skipF);
-			a.ldst(false, 4, false, false, 9, 14, Val.ARR_LEN);
-			a.bind(skipF);
-			hotArrDirtyLen = false;
-		}
-	}
-	inline function emitColdFlushHotArrLen(wasDirty:Bool) {
-		if (wasDirty) {
-			var skipF = a.newLabel();
-			a.cbz(true, 14, skipF);
-			a.ldst(false, 4, false, false, 9, 14, Val.ARR_LEN);
-			a.bind(skipF);
-		}
-	}
-	inline function emitInvalidateHotArr() {
-		emitFlushHotArrLen();
-		if (hotArrVreg >= 0) a.movI(true, 14, 0, 0);
-		hotArrCapSlack = 0;
-	}
-	inline function emitInvalidateRoArr() {
-		if (roArrVreg >= 0) a.movI(true, roDataReg, 0, 0);
 	}
 	inline function findShadow(vreg:Int):Int {
 		if (inCold) return -1;
@@ -1050,9 +1011,7 @@ class JitA64 {
 		return -1;
 	}
 	function restoreColdShadow() {
-		// Invalidate hotArr (x14=0), roArr (roDataReg=0), and reload live x10..x13 + d2..d7 after cold C/JS call!
-		if (hotArrVreg >= 0) a.movI(true, 14, 0, 0);
-		if (roArrVreg >= 0) a.movI(true, roDataReg, 0, 0);
+		// Reload live x10..x13 + d2..d7 after cold C/JS call!
 		for (k in 0...4) {
 			var v = coldShadowSnap[k];
 			if (v >= 0) loadVNoShadow(10 + k, v);
@@ -1062,67 +1021,18 @@ class JitA64 {
 			if (v >= 0) loadF64NoShadow(2 + k, v);
 		}
 	}
-	// Inline refresh stub (emitted in cold section) for roArrVreg -> roDataReg=data*, roLenReg=len!
-	// Verifies roArr != hotArr (zero aliasing!) and preserves x0..x7, x8, x9, x10..x13, x14!
-	function emitRoArrRefresh(refreshL:Int, retryL:Int, fallbackL:Int) {
-		var failL = a.newLabel();
-		a.bind(refreshL);
-		loadVNoShadow(16, roArrVreg);
-		if (hotArrVreg >= 0) {
-			loadVNoShadow(17, hotArrVreg);
-			a.cmpR(true, 16, 17);
-			a.bcond(Asm.EQ, failL); // alias with mutable hotArr -> fallback!
-		}
-		checkTagIn(16, 17, 5); // T_ARR (-5)
-		a.bcond(Asm.NE, failL);
-		a.logicI(0, true, 16, 16, -1, 0xFFFF); // x16 = Arr*
-		a.ldst(true, 4, false, false, roLenReg, 16, Val.ARR_LEN);
-		a.pair(true, 17, roDataReg, 16, Val.ARR_KIND, 0); // x17 = kind|flags, roDataReg = data*
-		a.cbz(true, roDataReg, failL); // empty array has data* == 0!
-		a.cmpI(false, 17, roArrKind); // 32-bit kind check!
-		a.bcond(Asm.NE, failL);
-		a.bLabel(retryL);
-		a.bind(failL);
-		a.movI(true, roDataReg, 0, 0);
-		a.bLabel(fallbackL);
-	}
-	// Inline refresh stub (emitted in cold section) for hotArrVreg -> x14=Arr*, x8=data*, w9=len!
-	// Preserves x0..x7 and x10..x13!
-	function emitHotArrRefresh(refreshL:Int, retryL:Int, slowL:Int) {
-		var curEpoch = Heap.protoEpoch;
-		var failL = a.newLabel();
-		a.bind(refreshL);
-		ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
-		a.ldst(true, 4, false, false, 17, 16, 0);
-		if (curEpoch < 4096) a.cmpI(false, 17, curEpoch);
-		else { a.movI(false, 16, curEpoch, 0); a.cmpR(false, 17, 16); }
-		a.bcond(Asm.NE, failL);
-		loadVNoShadow(14, hotArrVreg);
-		checkTag(14, 5); // T_ARR (-5)
-		a.bcond(Asm.NE, failL);
-		a.logicI(0, true, 14, 14, -1, 0xFFFF); // x14 = Arr*
-		a.pair(true, 17, 8, 14, Val.ARR_KIND, 0); // x17 = kind|flags, x8 = data*
-		a.cmpI(true, 17, hotArrKind); // 64-bit: checks BOTH kind == hotArrKind AND flags == 0!
-		a.bcond(Asm.NE, failL);
-		a.ldst(true, 4, false, false, 9, 14, Val.ARR_LEN); // w9 = len
-		a.bLabel(retryL);
-		a.bind(failL);
-		a.movI(true, 14, 0, 0);
-		a.bLabel(slowL);
-	}
 
 	inline function addCold(fn:Void -> Void) {
 		var capP = p;
 		var capPin = pinReg;
 		var capGlob = usesGlob;
-		var capDirty = hotArrDirtyLen;
 		var capSnap = [shadowVreg[0], shadowVreg[1], shadowVreg[2], shadowVreg[3]];
 		var capFprSnap = [fprShadowVreg[0], fprShadowVreg[1], fprShadowVreg[2], fprShadowVreg[3], fprShadowVreg[4], fprShadowVreg[5]];
 		cold.push(() -> {
-			var prevP = p, prevPin = pinReg, prevGlob = usesGlob, prevCold = inCold, prevSnap = coldShadowSnap, prevFprSnap = coldFprSnap, prevDirty = coldHotArrDirty;
-			p = capP; pinReg = capPin; usesGlob = capGlob; inCold = true; coldShadowSnap = capSnap; coldFprSnap = capFprSnap; coldHotArrDirty = capDirty;
+			var prevP = p, prevPin = pinReg, prevGlob = usesGlob, prevCold = inCold, prevSnap = coldShadowSnap, prevFprSnap = coldFprSnap;
+			p = capP; pinReg = capPin; usesGlob = capGlob; inCold = true; coldShadowSnap = capSnap; coldFprSnap = capFprSnap;
 			fn();
-			p = prevP; pinReg = prevPin; usesGlob = prevGlob; inCold = prevCold; coldShadowSnap = prevSnap; coldFprSnap = prevFprSnap; coldHotArrDirty = prevDirty;
+			p = prevP; pinReg = prevPin; usesGlob = prevGlob; inCold = prevCold; coldShadowSnap = prevSnap; coldFprSnap = prevFprSnap;
 		});
 	}
 
@@ -1324,10 +1234,6 @@ class JitA64 {
 	}
 
 	function storeF64(vreg:Int, dSrc:Int) {
-		if (!inCold && inlineFpOff == 0) {
-			if (vreg == hotArrVreg) emitInvalidateHotArr();
-			if (vreg == roArrVreg) emitInvalidateRoArr();
-		}
 		invalidateGprShadow(vreg);
 		var pr = (inlineFpOff == 0 && vreg < pinReg.length) ? pinReg[vreg] : -1;
 		if (pr >= 32) {
@@ -1410,10 +1316,6 @@ class JitA64 {
 			setKnownF64(vreg, false);
 			invalidateFprShadow(vreg);
 		}
-		if (!inCold && inlineFpOff == 0) {
-			if (vreg == hotArrVreg) emitInvalidateHotArr();
-			if (vreg == roArrVreg && !roArrEager) emitInvalidateRoArr();
-		}
 		var pr = (inlineFpOff == 0 && vreg < pinReg.length) ? pinReg[vreg] : -1;
 		if (pr >= 0 && pr < 32) {
 			if (pr != rs) a.movR(true, pr, rs);
@@ -1433,27 +1335,6 @@ class JitA64 {
 				}
 				if (10 + slot != rs) a.movR(true, 10 + slot, rs);
 			}
-		}
-		if (!inCold && inlineFpOff == 0 && vreg == roArrVreg && roArrEager) {
-			var clearL = a.newLabel(), doneRo = a.newLabel();
-			if (hotArrVreg >= 0) {
-				loadVNoShadow(17, hotArrVreg);
-				a.cmpR(true, rs, 17);
-				a.bcond(Asm.EQ, clearL);
-			}
-			checkTagIn(rs, 17, 5); // T_ARR (-5)
-			a.bcond(Asm.NE, clearL);
-			a.logicI(0, true, 16, rs, -1, 0xFFFF);
-			a.ldst(true, 4, false, false, roLenReg, 16, Val.ARR_LEN);
-			a.pair(true, 17, roDataReg, 16, Val.ARR_KIND, 0);
-			a.cmpI(false, 17, roArrKind);
-			a.bcond(Asm.NE, clearL);
-			a.bind(doneRo);
-			addCold(() -> {
-				a.bind(clearL);
-				a.movI(true, roDataReg, 0, 0);
-				a.bLabel(doneRo);
-			});
 		}
 	}
 
@@ -1483,16 +1364,12 @@ class JitA64 {
 	}
 
 	inline function callHelper(hid:Int) {
-		if (inCold) emitColdFlushHotArrLen(coldHotArrDirty);
-		else emitFlushHotArrLen();
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
 		if (inCold) {
 			restoreColdShadow();
 		} else {
 			clearShadow();
-			emitInvalidateHotArr();
-			emitInvalidateRoArr();
 		}
 	}
 
@@ -1761,99 +1638,6 @@ class JitA64 {
 			}
 		}
 
-		// Select ONE hottest loop-invariant plain-array local for persistent x14(Arr*)/x8(data*)/w9(len) caching,
-		// AND ONE second READ-ONLY array local (loop-invariant or outer-loop-written!) for callee-saved roDataReg/roLenReg!
-		hotArrVreg = -1; hotArrKind = -1;
-		roArrVreg = -1; roArrKind = -1; roDataReg = -1; roLenReg = -1; roArrEager = false;
-		var arrScore = new Array<Int>();
-		var arrKinds = new Array<Int>();
-		var arrPushPop = new Array<Bool>();
-		var arrMutated = new Array<Bool>();
-		var writtenInLoop = new Array<Bool>();
-		var maxWriteDepth = new Array<Int>();
-		var maxReadDepth = new Array<Int>();
-		arrScore.resize(nloc); arrKinds.resize(nloc); arrPushPop.resize(nloc); arrMutated.resize(nloc);
-		writtenInLoop.resize(nloc); maxWriteDepth.resize(nloc); maxReadDepth.resize(nloc);
-		for (i in 0...nloc) {
-			arrScore[i] = 0; arrKinds[i] = 0; arrPushPop[i] = false; arrMutated[i] = false;
-			writtenInLoop[i] = false; maxWriteDepth[i] = -1; maxReadDepth[i] = 0;
-		}
-		for (i in 0...p.insLen) {
-			var ld = loopDepth[i];
-			if (ld == 0) continue;
-			var w0 = Mem.getI32(ins, i * 8);
-			var c  = Mem.getI32(ins, i * 8 + 4);
-			var op = w0 & 0xFF;
-			var ra = (w0 >>> 8) & 0xFFF;
-			var rb = (w0 >>> 20) & 0xFFF;
-			if (ra < nloc && op != IrOp.NOP && op != IrOp.SET_PROP && op != IrOp.DEF_PROP && op != IrOp.SET_ELEM
-				&& op != IrOp.DEF_ARR_EL && op != IrOp.APPEND_ARR && op != IrOp.SET_PROTO && op != IrOp.SET_GLOB
-				&& op != IrOp.SET_CELL && op != IrOp.SET_UPVAL && op != IrOp.INC_UPVAL && op != IrOp.RET
-				&& op != IrOp.RET_UNDEF && op != IrOp.THROW && op != IrOp.DEF_METHOD && op != IrOp.DEF_METHOD_COMP
-				&& op != IrOp.COPY_PROPS && !(op >= IrOp.JMP && op <= IrOp.LOOP)) {
-				writtenInLoop[ra] = true;
-				if (ld > maxWriteDepth[ra]) maxWriteDepth[ra] = ld;
-			}
-			if ((op == IrOp.POST_INC || op == IrOp.POST_DEC) && rb < nloc) {
-				writtenInLoop[rb] = true;
-				if (ld > maxWriteDepth[rb]) maxWriteDepth[rb] = ld;
-			}
-			var w = ld == 1 ? 16 : 128;
-			if (op == IrOp.GET_ELEM && rb < nloc && !isCellLoc[rb]) {
-				arrScore[rb] += w;
-				if (ld > maxReadDepth[rb]) maxReadDepth[rb] = ld;
-				arrKinds[rb] |= Mem.getI32(p.elemIcs, (c >>> 12) * Val.EIC_SIZE + Val.EIC_KINDS);
-			} else if (op == IrOp.SET_ELEM && ra < nloc && !isCellLoc[ra]) {
-				arrScore[ra] += w;
-				arrMutated[ra] = true;
-				arrKinds[ra] |= Mem.getI32(p.elemIcs, (c >>> 12) * Val.EIC_SIZE + Val.EIC_KINDS);
-			} else if (op == IrOp.GET_LEN && rb < nloc && !isCellLoc[rb]) {
-				arrScore[rb] += w;
-				if (ld > maxReadDepth[rb]) maxReadDepth[rb] = ld;
-			} else if (op == IrOp.CALL_METHOD && fusedCallBid.exists(i)) {
-				var bid = fusedCallBid.get(i);
-				var rv = fusedCallRecv.exists(i) ? fusedCallRecv.get(i) : rb;
-				if ((bid == Rt.B_ARR_PUSH || bid == Rt.B_ARR_POP) && rv < nloc && !isCellLoc[rv]) {
-					arrScore[rv] += w * 2;
-					arrPushPop[rv] = true;
-					arrMutated[rv] = true;
-				}
-			}
-		}
-		var bestA = -1, bestAS = 31;
-		for (r in 0...nloc) {
-			if (!writtenInLoop[r] && arrScore[r] > bestAS) { bestAS = arrScore[r]; bestA = r; }
-		}
-		if (bestA >= 0) {
-			var ks = arrKinds[bestA];
-			if ((ks & (1 << Val.ELEM_VAL)) != 0) { hotArrVreg = bestA; hotArrKind = Val.ELEM_VAL; }
-			else if ((ks & (1 << Val.ELEM_INT)) != 0 && (ks & (1 << Val.ELEM_DBL)) == 0) { hotArrVreg = bestA; hotArrKind = Val.ELEM_INT; }
-			else if ((ks & (1 << Val.ELEM_DBL)) != 0 && (ks & (1 << Val.ELEM_INT)) == 0) { hotArrVreg = bestA; hotArrKind = Val.ELEM_DBL; }
-			else if (arrPushPop[bestA]) { hotArrVreg = bestA; hotArrKind = Val.ELEM_VAL; }
-		}
-		// Pick second READ-ONLY array (loop-invariant OR outer-loop-written/inner-loop-read like `row`/`src`!)
-		if (gprPool.length >= 5) {
-			var bestR2 = -1, bestRS2 = 31;
-			for (r in 0...nloc) {
-				var invarOk = !writtenInLoop[r] || (maxWriteDepth[r] < maxReadDepth[r]);
-				if (r != hotArrVreg && invarOk && !arrMutated[r] && arrScore[r] > bestRS2) {
-					var ks = arrKinds[r];
-					if (ks == (1 << Val.ELEM_INT) || ks == (1 << Val.ELEM_DBL) || ks == (1 << Val.ELEM_VAL)) {
-						bestRS2 = arrScore[r];
-						bestR2 = r;
-					}
-				}
-			}
-			if (bestR2 >= 0) {
-				var ks = arrKinds[bestR2];
-				roArrVreg = bestR2;
-				roArrKind = ks == (1 << Val.ELEM_INT) ? Val.ELEM_INT : (ks == (1 << Val.ELEM_DBL) ? Val.ELEM_DBL : Val.ELEM_VAL);
-				roArrEager = writtenInLoop[bestR2];
-				roLenReg = gprPool.pop();
-				roDataReg = gprPool.pop();
-			}
-		}
-
 		// Proven always-int32 locals: firstWritePc[r] dominates all reads of r, and r is only written by int32 ops
 		// (or INC with a small constant upper bound)!
 		var firstBranchPc = p.insLen;
@@ -1991,7 +1775,7 @@ class JitA64 {
 			var bestR = -1, bestS = minScore;
 			if (hw < 32) {
 				for (r in 0...nloc) {
-					if (r != roArrVreg && r != hotArrVreg && !isCellLoc[r] && pinReg[r] < 0 && score[r] > bestS) {
+					if (!isCellLoc[r] && pinReg[r] < 0 && score[r] > bestS) {
 						bestS = score[r];
 						bestR = r;
 					}
@@ -1999,7 +1783,7 @@ class JitA64 {
 			}
 			if (bestR < 0) {
 				for (r in 0...nreg) {
-					if (r != roArrVreg && r != hotArrVreg && !isCellLoc[r] && pinReg[r] < 0 && score[r] > bestS) {
+					if (!isCellLoc[r] && pinReg[r] < 0 && score[r] > bestS) {
 						bestS = score[r];
 						bestR = r;
 					}
@@ -2016,10 +1800,10 @@ class JitA64 {
 	function build():Ptr {
 		scanFusedMethodCalls();
 		selectPinnedLocals();
-		if (trace && (hotArrVreg >= 0 || roArrVreg >= 0 || p.insLen >= 40)) {
+		if (trace && p.insLen >= 40) {
 			var ps = [for (i in 0...pinVregs.length) '${pinVregs[i]}->${pinHwRegs[i] >= 32 ? "d" + (pinHwRegs[i] - 32 + 8) : "x" + pinHwRegs[i]}'].join(",");
 			var ais = [for (r in 0...alwaysInt.length) if (alwaysInt[r]) Std.string(r)].join(",");
-			Sys.stderr().writeString('[jit]   hotArr=${p.name} v=${hotArrVreg}(k=${hotArrKind}) roArr=${roArrVreg}(k=${roArrKind},d=${roDataReg},l=${roLenReg},e=${roArrEager}) sw=${p.switches.length} nloc=${p.localCount} pins=[${ps}] ai=[${ais}]\n');
+			Sys.stderr().writeString('[jit]   fn=${p.name} sw=${p.switches.length} nloc=${p.localCount} pins=[${ps}] ai=[${ais}]\n');
 		}
 		var n = p.insLen;
 		pcLabels = [for (_ in 0...(n + 1)) a.newLabel()];
@@ -2029,8 +1813,6 @@ class JitA64 {
 		resetKnownF64(p.numRegs);
 		clearShadow();
 		epochChecked = false;
-		hotArrCapSlack = 0;
-		hotArrDirtyLen = false;
 
 		// ---- Prologue (save fp, lr, x19, x20, x23..x26 = 64B, + exact fprPinCount FPRs aligned to 16B; x21/x22/x27/x28 pinned by outer trampoline!) ----
 		var fprBytes = ((fprPinCount * 8) + 15) & ~15;
@@ -2074,8 +1856,6 @@ class JitA64 {
 				a.bLabel(excLabel);
 			});
 		}
-		if (hotArrVreg >= 0) a.movI(true, 14, 0, 0);
-		if (roArrVreg >= 0) a.movI(true, roDataReg, 0, 0);
 
 		// Load pinned vregs from [x19] (on normal entry skip loading uninit temp slots > localCount!)
 		for (i in 0...pinVregs.length) {
@@ -2100,7 +1880,6 @@ class JitA64 {
 		var ins = p.ins;
 		for (pc in 0...n) {
 			if (isIrTgt[pc]) {
-				emitFlushHotArrLen();
 				clearBbState(pc);
 			}
 			a.bind(pcLabels[pc]);
@@ -2153,17 +1932,6 @@ class JitA64 {
 	}
 
 	function emitOp(pc:Int, op:Int, ra:Int, rb:Int, c:Int) {
-		if (hotArrDirtyLen && inlineFpOff == 0) {
-			var keepDirty = (op <= IrOp.IS_NULL)
-				|| (op >= IrOp.ADD_I32 && op <= IrOp.POST_DEC)
-				|| (op == IrOp.GET_ELEM && (rb == hotArrVreg || rb == roArrVreg))
-				|| (op == IrOp.SET_ELEM && ra == hotArrVreg)
-				|| (op == IrOp.GET_LEN && (rb == hotArrVreg || rb == roArrVreg))
-				|| (op == IrOp.CALL_METHOD && fusedCallBid.exists(pc)
-					&& (fusedCallBid.get(pc) == Rt.B_ARR_PUSH || fusedCallBid.get(pc) == Rt.B_ARR_POP)
-					&& (fusedCallRecv.exists(pc) ? fusedCallRecv.get(pc) : rb) == hotArrVreg);
-			if (!keepDirty) emitFlushHotArrLen();
-		}
 		switch op {
 			case IrOp.NOP:
 
@@ -2685,90 +2453,39 @@ class JitA64 {
 			case IrOp.SET_PROP | IrOp.DEF_PROP:
 				emitSetPropIC(ra, rb, c);
 				epochChecked = false;
-				emitInvalidateHotArr();
-				emitInvalidateRoArr();
 
 			case IrOp.GET_LEN:
-				if (inlineFpOff == 0 && hotArrVreg >= 0 && rb == hotArrVreg) {
-					var retry = a.newLabel(), refresh = a.newLabel(), fallback = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-					a.bind(retry);
-					a.cbz(true, 14, refresh);
-					a.logicR(1, true, 0, 9, R_TINT);
-					a.bind(done);
-					storeV(ra, 0);
-					setKnownInt(ra, false);
-					addCold(() -> {
-						emitHotArrRefresh(refresh, retry, fallback);
-						a.bind(fallback);
-						loadV(0, rb);
-						checkTag(0, 5); a.bcond(Asm.NE, slow);
-						a.logicI(0, true, 16, 0, -1, 0xFFFF);
-						a.ldst(true, 4, false, false, 0, 16, Val.ARR_LEN);
-						a.logicR(1, true, 0, 0, R_TINT);
-						a.bLabel(done);
-						a.bind(slow);
-						loadV(0, rb);
-						callHelper(H_GET_LEN);
-						checkExc();
-						a.bLabel(done);
-					});
-				} else if (inlineFpOff == 0 && roArrVreg >= 0 && rb == roArrVreg) {
-					var retry = a.newLabel(), refresh = a.newLabel(), fallback = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-					a.bind(retry);
-					a.cbz(true, roDataReg, refresh);
-					a.logicR(1, true, 0, roLenReg, R_TINT);
-					a.bind(done);
-					storeV(ra, 0);
-					setKnownInt(ra, false);
-					addCold(() -> {
-						emitRoArrRefresh(refresh, retry, fallback);
-						a.bind(fallback);
-						loadV(0, rb);
-						checkTag(0, 5); a.bcond(Asm.NE, slow);
-						a.logicI(0, true, 16, 0, -1, 0xFFFF);
-						a.ldst(true, 4, false, false, 0, 16, Val.ARR_LEN);
-						a.logicR(1, true, 0, 0, R_TINT);
-						a.bLabel(done);
-						a.bind(slow);
-						loadV(0, rb);
-						callHelper(H_GET_LEN);
-						checkExc();
-						a.bLabel(done);
-					});
-				} else {
-					var r1 = regOf(rb, 0);
-					var notArr = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-					a.asrI(true, 16, r1, 48);
-					a.cmnI(true, 16, 5); // T_ARR (-5)
-					a.bcond(Asm.NE, notArr);
-					a.logicI(0, true, 16, r1, -1, 0xFFFF); // ptr mask 48-bit
-					a.ldst(true, 4, false, false, 0, 16, Val.ARR_LEN);
-					a.logicR(1, true, 0, 0, R_TINT);
+				var r1 = regOf(rb, 0);
+				var notArr = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
+				a.asrI(true, 16, r1, 48);
+				a.cmnI(true, 16, 5); // T_ARR (-5)
+				a.bcond(Asm.NE, notArr);
+				a.logicI(0, true, 16, r1, -1, 0xFFFF); // ptr mask 48-bit
+				a.ldst(true, 4, false, false, 0, 16, Val.ARR_LEN);
+				a.logicR(1, true, 0, 0, R_TINT);
+				a.bLabel(done);
+				a.bind(notArr);
+				a.cmnI(true, 16, 3); // T_STR (-3)
+				a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 16, r1, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 0, 16, Val.STR_LEN);
+				a.logicR(1, true, 0, 0, R_TINT);
+				a.bind(done);
+				storeV(ra, 0);
+				setKnownInt(ra, false);
+				addCold(() -> {
+					a.bind(slow);
+					if (r1 != 0) a.movR(true, 0, r1);
+					callHelper(H_GET_LEN);
+					checkExc();
 					a.bLabel(done);
-					a.bind(notArr);
-					a.cmnI(true, 16, 3); // T_STR (-3)
-					a.bcond(Asm.NE, slow);
-					a.logicI(0, true, 16, r1, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 0, 16, Val.STR_LEN);
-					a.logicR(1, true, 0, 0, R_TINT);
-					a.bind(done);
-					storeV(ra, 0);
-					setKnownInt(ra, false);
-					addCold(() -> {
-						a.bind(slow);
-						if (r1 != 0) a.movR(true, 0, r1);
-						callHelper(H_GET_LEN);
-						checkExc();
-						a.bLabel(done);
-					});
-				}
+				});
 
 			case IrOp.GET_ELEM:
 				emitGetElemIC(ra, rb, c & 0xFFF, c >>> 12);
 
 			case IrOp.SET_ELEM:
 				emitSetElemIC(ra, rb, c & 0xFFF, c >>> 12);
-				if (inlineFpOff != 0 || ra != hotArrVreg) { emitInvalidateHotArr(); emitInvalidateRoArr(); }
 
 			case IrOp.DEF_ARR_EL:
 				loadV(0, ra); loadV(1, rb); loadV(2, c); movPtr(3, Ptr.nil());
@@ -4888,123 +4605,6 @@ class JitA64 {
 		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
 		var kIdx = isKnownInt(rk);
 
-		// Ultra-fast loop-carried hot array path (x14=Arr*, x8=data*, w9=len -> ZERO header loads!)
-		if (inlineFpOff == 0 && hotArrVreg >= 0 && rb == hotArrVreg && (kinds & Val.EIC_BIT_OBJ) == 0) {
-			var rIdx = regOf(rk, 1);
-			var retry = a.newLabel(), refresh = a.newLabel(), fallback = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-			a.bind(retry);
-			a.cbz(true, 14, refresh);
-			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
-			a.cmpR(false, rIdx, 9); a.bcond(Asm.HS, slow);
-			if (hotArrKind == Val.ELEM_INT) {
-				a.ldstR(true, 4, false, false, 0, 8, rIdx, true, 6);
-				a.logicR(1, true, 0, 0, R_TINT);
-			} else {
-				a.ldstR(true, 8, false, true, 0, 8, rIdx, true, 6);
-			}
-			a.bind(done);
-			storeV(ra, 0);
-			setKnownInt(ra, false);
-			addCold(() -> {
-				emitHotArrRefresh(refresh, retry, fallback);
-				// Inline fallback for kind transitions (e.g. BinaryHeap INT -> DBL!) before C-callback!
-				a.bind(fallback);
-				loadV(0, rb); loadV(1, rk);
-				checkTag(0, 5); a.bcond(Asm.NE, slow);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.ARR_LEN);
-				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
-				a.pair(true, 17, 16, 16, Val.ARR_KIND, 0);
-				var fDbl = a.newLabel(), fVal = a.newLabel();
-				a.cmpI(false, 17, Val.ELEM_INT); a.bcond(Asm.NE, fDbl);
-				a.ldstR(true, 4, false, false, 0, 16, 1, true, 6);
-				a.logicR(1, true, 0, 0, R_TINT);
-				a.bLabel(done);
-				a.bind(fDbl);
-				a.cmpI(false, 17, Val.ELEM_DBL); a.bcond(Asm.NE, fVal);
-				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
-				a.bLabel(done);
-				a.bind(fVal);
-				var fHoley1 = a.newLabel();
-				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, fHoley1);
-				// Record ELEM_VAL in eic->seenKinds so call-entry/recompile knows this array became ELEM_VAL!
-				movPtr(2, eic);
-				a.ldst(true, 4, false, false, 3, 2, Val.EIC_KINDS);
-				a.movI(false, 4, 1 << Val.ELEM_VAL, 0);
-				a.logicR(1, false, 3, 3, 4);
-				a.ldst(false, 4, false, false, 3, 2, Val.EIC_KINDS);
-				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
-				a.bLabel(done);
-				a.bind(fHoley1);
-				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
-				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
-				movI64(17, Val.HOLE());
-				a.cmpR(true, 0, 17); a.bcond(Asm.EQ, slow);
-				a.bLabel(done);
-				a.bind(slow);
-				loadV(0, rb); loadV(1, rk); movPtr(2, eic);
-				callHelper(H_GET_ELEM); checkExc();
-				a.bLabel(done);
-			});
-			return;
-		}
-
-		// Second loop-carried READ-ONLY array path (callee-saved roDataReg=data*, roLenReg=len -> 1 single load!)
-		if (inlineFpOff == 0 && roArrVreg >= 0 && rb == roArrVreg && (kinds & Val.EIC_BIT_OBJ) == 0) {
-			var rIdx = regOf(rk, 1);
-			var retry = a.newLabel(), refresh = a.newLabel(), fallback = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-			a.bind(retry);
-			a.cbz(true, roDataReg, refresh);
-			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
-			a.cmpR(false, rIdx, roLenReg); a.bcond(Asm.HS, slow);
-			if (roArrKind == Val.ELEM_INT) {
-				a.ldstR(true, 4, false, false, 0, roDataReg, rIdx, true, 6);
-				a.logicR(1, true, 0, 0, R_TINT);
-			} else {
-				a.ldstR(true, 8, false, true, 0, roDataReg, rIdx, true, 6);
-			}
-			a.bind(done);
-			storeV(ra, 0);
-			setKnownInt(ra, false);
-			addCold(() -> {
-				emitRoArrRefresh(refresh, retry, fallback);
-				a.bind(fallback);
-				loadV(0, rb); loadV(1, rk);
-				checkTag(0, 5); a.bcond(Asm.NE, slow);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.ARR_LEN);
-				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
-				a.pair(true, 17, 16, 16, Val.ARR_KIND, 0);
-				var fDbl = a.newLabel(), fVal = a.newLabel();
-				a.cmpI(false, 17, Val.ELEM_INT); a.bcond(Asm.NE, fDbl);
-				a.ldstR(true, 4, false, false, 0, 16, 1, true, 6);
-				a.logicR(1, true, 0, 0, R_TINT);
-				a.bLabel(done);
-				a.bind(fDbl);
-				a.cmpI(false, 17, Val.ELEM_DBL); a.bcond(Asm.NE, fVal);
-				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
-				a.bLabel(done);
-				a.bind(fVal);
-				var fHoley2 = a.newLabel();
-				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, fHoley2);
-				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
-				a.bLabel(done);
-				a.bind(fHoley2);
-				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
-				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
-				movI64(17, Val.HOLE());
-				a.cmpR(true, 0, 17); a.bcond(Asm.EQ, slow);
-				a.bLabel(done);
-				a.bind(slow);
-				loadV(0, rb); loadV(1, rk); movPtr(2, eic);
-				callHelper(H_GET_ELEM); checkExc();
-				a.bLabel(done);
-			});
-			return;
-		}
-
 		var rArr = regOf(rb, 0);
 		var rIdx = regOf(rk, 1);
 		var slow = a.newLabel(), done = a.newLabel();
@@ -5369,72 +4969,6 @@ class JitA64 {
 	function emitSetElemIC(ra:Int, rb:Int, rv:Int, eicIdx:Int) {
 		var eic = p.elemIcs.add(eicIdx * Val.EIC_SIZE);
 		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
-		if (inlineFpOff == 0 && hotArrVreg >= 0 && ra == hotArrVreg && (kinds & Val.EIC_BIT_OBJ) == 0) {
-			var kIdx = isKnownInt(rb), kVal = isKnownInt(rv);
-			var rIdx = regOf(rb, 1);
-			var rVal = regOf(rv, 2);
-			var retry = a.newLabel(), refresh = a.newLabel(), fallback = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-			a.bind(retry);
-			a.cbz(true, 14, refresh);
-			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
-			a.cmpR(false, rIdx, 9); a.bcond(Asm.HS, slow);
-			if (hotArrKind == Val.ELEM_VAL) {
-				a.ldstR(false, 8, false, true, rVal, 8, rIdx, true, 6);
-				if (!kVal) emitWb(14);
-			} else if (hotArrKind == Val.ELEM_INT) {
-				if (!kVal) { a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, slow); }
-				a.ldstR(false, 4, false, false, rVal, 8, rIdx, true, 6);
-			} else {
-				if (kVal) {
-					a.scvtf(false, Asm.D0, rVal); a.fmovToGpr(3, Asm.D0);
-				} else {
-					var vIsInt = a.newLabel(), doSt = a.newLabel();
-					a.cmpR(true, rVal, R_TINT); a.bcond(Asm.HS, vIsInt);
-					a.cmpR(true, rVal, R_TMIN); a.bcond(Asm.HS, slow);
-					a.movR(true, 3, rVal); a.bLabel(doSt);
-					a.bind(vIsInt); a.scvtf(false, Asm.D0, rVal); a.fmovToGpr(3, Asm.D0);
-					a.bind(doSt);
-				}
-				a.ldstR(false, 8, false, true, 3, 8, rIdx, true, 6);
-			}
-			a.bind(done);
-			addCold(() -> {
-				emitHotArrRefresh(refresh, retry, fallback);
-				a.bind(fallback);
-				loadV(0, ra); loadV(1, rb); loadV(2, rv);
-				checkTag(0, 5); a.bcond(Asm.NE, slow);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.ARR_LEN);
-				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
-				a.pair(true, 17, 16, 16, Val.ARR_KIND, 0);
-				var fDbl = a.newLabel(), fVal = a.newLabel();
-				a.cmpI(false, 17, Val.ELEM_DBL); a.bcond(Asm.NE, fVal);
-				var vI = a.newLabel(), dSt = a.newLabel();
-				a.cmpR(true, 2, R_TINT); a.bcond(Asm.HS, vI);
-				a.cmpR(true, 2, R_TMIN); a.bcond(Asm.HS, slow);
-				a.movR(true, 3, 2); a.bLabel(dSt);
-				a.bind(vI); a.scvtf(false, Asm.D0, 2); a.fmovToGpr(3, Asm.D0);
-				a.bind(dSt);
-				a.ldstR(false, 8, false, true, 3, 16, 1, true, 6);
-				a.bLabel(done);
-				a.bind(fVal);
-				a.cmpI(false, 17, Val.ELEM_VAL);
-				var doStVal = a.newLabel();
-				a.bcond(Asm.EQ, doStVal);
-				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
-				a.bind(doStVal);
-				a.ldstR(false, 8, false, true, 2, 16, 1, true, 6);
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				emitWb(16);
-				a.bLabel(done);
-				a.bind(slow);
-				loadV(0, ra); loadV(1, rb); loadV(2, rv); movPtr(3, eic);
-				callHelper(H_SET_ELEM); checkExc();
-				a.bLabel(done);
-			});
-			return;
-		}
 		if ((kinds & Val.EIC_BIT_OBJ) == 0) {
 			var kIdx = isKnownInt(rb), kVal = isKnownInt(rv);
 			var rArr = regOf(ra, 0);
@@ -5642,7 +5176,7 @@ class JitA64 {
 		ldr64(16, Asm.SP, 0);
 		a.movSp(Asm.SP, 16);
 		checkExc();
-		if (inCold) restoreColdShadow() else { clearShadow(); emitInvalidateHotArr(); emitInvalidateRoArr(); }
+		if (inCold) restoreColdShadow() else clearShadow();
 		a.bLabel(done);
 	}
 
@@ -5759,8 +5293,6 @@ class JitA64 {
 				addSp(fbytes);
 				checkExc();
 				clearShadow();
-				emitInvalidateHotArr();
-				emitInvalidateRoArr();
 				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
@@ -5906,8 +5438,6 @@ class JitA64 {
 				str64(6, 16, 0);
 				checkExc();
 				clearShadow();
-				emitInvalidateHotArr();
-				emitInvalidateRoArr();
 				// If ctor returned an Obj/Arr/Fn use x0, else use inst (x2)
 				a.asrI(true, 16, 0, 48);
 				a.addSubI(0, true, 16, 16, 6);
@@ -6053,7 +5583,7 @@ class JitA64 {
 		ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
 		str64(6, 16, 0);
 		checkExc();
-		if (inCold) restoreColdShadow() else { clearShadow(); emitInvalidateHotArr(); emitInvalidateRoArr(); }
+		if (inCold) restoreColdShadow() else clearShadow();
 		// If ctor returned Obj/Arr/Fn keep x0, else use inst (x2)
 		a.asrI(true, 16, 0, 48);
 		a.addSubI(0, true, 16, 16, 6);
@@ -6082,154 +5612,8 @@ class JitA64 {
 		}
 		switch bid {
 			case Rt.B_ARR_PUSH if (nargs == 1):
-				var multiKind = a.newLabel();
 				var growSlow = a.newLabel();
-				var hasHot = inlineFpOff == 0 && hotArrVreg >= 0 && recv == hotArrVreg;
 				var kVal = isKnownInt(argBase);
-				if (hasHot) {
-					var rVal = regOf(argBase, 1);
-					var hasSlack = hotArrCapSlack > 0;
-					var retry = a.newLabel(), refresh = a.newLabel();
-					a.bind(retry);
-					a.cbz(true, 14, hasSlack ? multiKind : refresh);
-					if (hasSlack) {
-						hotArrCapSlack--;
-					} else {
-						a.ldst(true, 4, false, false, 3, 14, Val.ARR_CAP);
-						a.cmpR(false, 9, 3); a.bcond(Asm.HS, growSlow);
-					}
-					if (hotArrKind == Val.ELEM_VAL) {
-						a.ldstR(false, 8, false, true, rVal, 8, 9, true, 6);
-						if (!kVal) emitWb(14);
-					} else if (hotArrKind == Val.ELEM_INT) {
-						if (!kVal) { a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, multiKind); }
-						a.ldstR(false, 4, false, false, rVal, 8, 9, true, 6);
-					} else {
-						if (kVal) {
-							a.scvtf(false, Asm.D0, rVal); a.fmovToGpr(4, Asm.D0);
-						} else {
-							var pInt = a.newLabel(), pSt = a.newLabel();
-							a.cmpR(true, rVal, R_TINT); a.bcond(Asm.HS, pInt);
-							a.cmpR(true, rVal, R_TMIN); a.bcond(Asm.HS, multiKind);
-							a.movR(true, 4, rVal); a.bLabel(pSt);
-							a.bind(pInt); a.scvtf(false, Asm.D0, rVal); a.fmovToGpr(4, Asm.D0);
-							a.bind(pSt);
-						}
-						a.ldstR(false, 8, false, true, 4, 8, 9, true, 6);
-					}
-					var wasDirtyPush = hotArrDirtyLen;
-					a.addSubI(0, false, 9, 9, 1);
-					a.ldst(false, 4, false, false, 9, 14, Val.ARR_LEN);
-					hotArrDirtyLen = false;
-					if (!isDead) a.logicR(1, true, 0, 9, R_TINT);
-					a.bind(done);
-					if (!isDead) storeV(ra, 0);
-					setKnownInt(ra, false);
-					addCold(() -> {
-						if (!hasSlack) emitHotArrRefresh(refresh, retry, multiKind);
-						a.bind(multiKind);
-						emitColdFlushHotArrLen(wasDirtyPush);
-						ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
-						a.ldst(true, 4, false, false, 17, 16, 0);
-						if (curEpoch < 4096) a.cmpI(false, 17, curEpoch);
-						else { a.movI(false, 16, curEpoch, 0); a.cmpR(false, 17, 16); }
-						a.bcond(Asm.NE, slow);
-						var rArr = regOf(rb, 0);
-						var rV = regOf(argBase, 1);
-						checkTag(rArr, 5); a.bcond(Asm.NE, slow);
-						a.logicI(0, true, 16, rArr, -1, 0xFFFF);
-						ldr64(2, 16, Val.ARR_LEN);
-						a.lsrI(true, 3, 2, 32);
-						a.cmpR(false, 2, 3); a.bcond(Asm.HS, growSlow);
-						a.pair(true, 17, 3, 16, Val.ARR_KIND, 0);
-						var tryInt = a.newLabel(), tryDbl = a.newLabel();
-						a.cmpI(true, 17, Val.ELEM_VAL); a.bcond(Asm.NE, tryInt);
-						a.ldstR(false, 8, false, true, rV, 3, 2, true, 6);
-						a.addSubI(0, false, 2, 2, 1);
-						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-						if (!kVal) emitWb(16);
-						a.movI(true, 14, 0, 0);
-						if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
-						a.bLabel(done);
-						a.bind(tryInt);
-						a.cmpI(true, 17, Val.ELEM_INT); a.bcond(Asm.NE, tryDbl);
-						var transInt1 = a.newLabel();
-						if (!kVal) { a.cmpR(true, rV, R_TINT); a.bcond(Asm.LO, transInt1); }
-						a.ldstR(false, 4, false, false, rV, 3, 2, true, 6);
-						a.addSubI(0, false, 2, 2, 1);
-						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-						a.movI(true, 14, 0, 0);
-						if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
-						a.bLabel(done);
-						if (!kVal) {
-							a.bind(transInt1);
-							a.cbz(false, 2, growSlow, true); // only len == 0
-							a.ldst(true, 4, false, false, 4, 16, Val.ARR_CAP);
-							a.cmpI(false, 4, 2); a.bcond(Asm.LO, growSlow);
-							a.lsrI(false, 4, 4, 1);
-							a.ldst(false, 4, false, false, 4, 16, Val.ARR_CAP);
-							var trVal1 = a.newLabel(), trSt1 = a.newLabel();
-							a.cmpR(true, rV, R_TMIN); a.bcond(Asm.HS, trVal1);
-							a.movI(false, 4, Val.ELEM_DBL, 0); a.bLabel(trSt1);
-							a.bind(trVal1); a.movI(false, 4, Val.ELEM_VAL, 0);
-							a.bind(trSt1);
-							a.ldst(false, 4, false, false, 4, 16, Val.ARR_KIND);
-							str64(rV, 3, 0);
-							a.movI(false, 2, 1, 0);
-							a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-							emitWb(16);
-							a.movI(true, 14, 0, 0);
-							if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
-							a.bLabel(done);
-						}
-						a.bind(tryDbl);
-						a.cmpI(true, 17, Val.ELEM_DBL); a.bcond(Asm.NE, growSlow);
-						if (kVal) {
-							a.scvtf(false, Asm.D0, rV); a.fmovToGpr(4, Asm.D0);
-						} else {
-							var pInt = a.newLabel(), pSt = a.newLabel();
-							a.cmpR(true, rV, R_TINT); a.bcond(Asm.HS, pInt);
-							a.cmpR(true, rV, R_TMIN); a.bcond(Asm.HS, growSlow);
-							a.movR(true, 4, rV); a.bLabel(pSt);
-							a.bind(pInt); a.scvtf(false, Asm.D0, rV); a.fmovToGpr(4, Asm.D0);
-							a.bind(pSt);
-						}
-						a.ldstR(false, 8, false, true, 4, 3, 2, true, 6);
-						a.addSubI(0, false, 2, 2, 1);
-						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-						a.movI(true, 14, 0, 0);
-						if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
-						a.bLabel(done);
-						a.bind(growSlow);
-						// Direct H_ARR_PUSH when normal unpatched Array (epoch+T_ARR already verified!)
-						loadV(0, rb);
-						a.logicI(0, true, 16, 0, -1, 0xFFFF);
-						a.ldst(true, 4, false, false, 17, 16, Val.ARR_FLAGS);
-						a.cbz(false, 17, slow, true);
-						ldr64(17, 16, Val.ARR_PROPS);
-						a.cbz(true, 17, slow, true);
-						ldr64(17, 16, Val.ARR_PROTO);
-						ldr64(16, R_HELP, H_CONST_ARR_PROTO * 8);
-						a.cmpR(true, 17, 16); a.bcond(Asm.NE, slow);
-						loadV(1, argBase);
-						callHelper(H_ARR_PUSH);
-						a.movI(true, 14, 0, 0);
-						a.bLabel(done);
-						a.bind(slow);
-						var propSlow1 = a.newLabel(), gotProp1 = a.newLabel(), callSlow1 = a.newLabel();
-						emitDynGetProp(rb, pic, propSlow1, gotProp1);
-						a.bind(propSlow1);
-						loadV(0, rb); movPtr(1, pic); callHelper(H_GET_PROP); checkExc();
-						a.bind(gotProp1);
-						storeV(rb + 1, 0);
-						a.movI(true, 14, 0, 0);
-						emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, callSlow1, done);
-						a.bind(callSlow1);
-						emitCallSlow(rb, rb + 1, argBase, nargs, true, cic);
-						a.bLabel(done);
-					});
-					return true;
-				}
 				guardEpoch();
 				var rArr = regOf(rb, 0);
 				var rVal = regOf(argBase, 1);
@@ -6293,7 +5677,6 @@ class JitA64 {
 				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
 				if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
 				a.bind(done);
-				emitInvalidateHotArr(); emitInvalidateRoArr(); // pushing to another array could alias hotArr/roArr!
 				if (!isDead) storeV(ra, 0);
 				setKnownInt(ra, false);
 				addCold(() -> {
@@ -6325,77 +5708,6 @@ class JitA64 {
 				return true;
 
 			case Rt.B_ARR_POP if (nargs == 0):
-				var multiKind = a.newLabel();
-				var hasHot = inlineFpOff == 0 && hotArrVreg >= 0 && recv == hotArrVreg;
-				if (hasHot) {
-					var wasDirtyPop = hotArrDirtyLen;
-					var retry = a.newLabel(), refresh = a.newLabel();
-					a.bind(retry);
-					a.cbz(true, 14, refresh);
-					a.cbz(false, 9, slow);
-					a.addSubI(2, false, 9, 9, 1);
-					hotArrDirtyLen = true;
-					if (!isDead) {
-						if (hotArrKind == Val.ELEM_INT) {
-							a.ldstR(true, 4, false, false, 0, 8, 9, true, 6);
-							a.logicR(1, true, 0, 0, R_TINT);
-						} else {
-							a.ldstR(true, 8, false, true, 0, 8, 9, true, 6);
-						}
-					}
-					hotArrCapSlack++;
-					a.bind(done);
-					if (!isDead) storeV(ra, 0);
-					setKnownInt(ra, false);
-					addCold(() -> {
-						emitHotArrRefresh(refresh, retry, multiKind);
-						a.bind(multiKind);
-						emitColdFlushHotArrLen(wasDirtyPop);
-						ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
-						a.ldst(true, 4, false, false, 17, 16, 0);
-						if (curEpoch < 4096) a.cmpI(false, 17, curEpoch);
-						else { a.movI(false, 16, curEpoch, 0); a.cmpR(false, 17, 16); }
-						a.bcond(Asm.NE, slow);
-						var rArr = regOf(rb, 0);
-						checkTag(rArr, 5); a.bcond(Asm.NE, slow);
-						a.logicI(0, true, 16, rArr, -1, 0xFFFF);
-						a.ldst(true, 4, false, false, 2, 16, Val.ARR_LEN);
-						a.cbz(false, 2, slow);
-						a.addSubI(2, false, 2, 2, 1);
-						a.pair(true, 17, 3, 16, Val.ARR_KIND, 0);
-						var tryInt = a.newLabel(), tryDbl = a.newLabel();
-						a.cmpI(true, 17, Val.ELEM_VAL); a.bcond(Asm.NE, tryInt);
-						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-						a.movI(true, 14, 0, 0);
-						if (!isDead) a.ldstR(true, 8, false, true, 0, 3, 2, true, 6);
-						a.bLabel(done);
-						a.bind(tryInt);
-						a.cmpI(true, 17, Val.ELEM_INT); a.bcond(Asm.NE, tryDbl);
-						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-						a.movI(true, 14, 0, 0);
-						if (!isDead) { a.ldstR(true, 4, false, false, 0, 3, 2, true, 6); a.logicR(1, true, 0, 0, R_TINT); }
-						a.bLabel(done);
-						a.bind(tryDbl);
-						a.cmpI(true, 17, Val.ELEM_DBL); a.bcond(Asm.NE, slow);
-						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-						a.movI(true, 14, 0, 0);
-						if (!isDead) a.ldstR(true, 8, false, true, 0, 3, 2, true, 6);
-						a.bLabel(done);
-						a.bind(slow);
-						var propSlow3 = a.newLabel(), gotProp3 = a.newLabel(), callSlow3 = a.newLabel();
-						emitDynGetProp(rb, pic, propSlow3, gotProp3);
-						a.bind(propSlow3);
-						loadV(0, rb); movPtr(1, pic); callHelper(H_GET_PROP); checkExc();
-						a.bind(gotProp3);
-						storeV(rb + 1, 0);
-						a.movI(true, 14, 0, 0);
-						emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, callSlow3, done);
-						a.bind(callSlow3);
-						emitCallSlow(rb, rb + 1, argBase, nargs, true, cic);
-						a.bLabel(done);
-					});
-					return true;
-				}
 				guardEpoch();
 				var rArr = regOf(rb, 0);
 				checkTag(rArr, 5); a.bcond(Asm.NE, slow);
@@ -6419,7 +5731,6 @@ class JitA64 {
 				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
 				if (!isDead) a.ldstR(true, 8, false, true, 0, 3, 2, true, 6);
 				a.bind(done);
-				emitInvalidateHotArr(); emitInvalidateRoArr(); // popping from another array could alias hotArr/roArr!
 				if (!isDead) storeV(ra, 0);
 				setKnownInt(ra, false);
 				addCold(() -> {
@@ -6834,8 +6145,6 @@ class JitA64 {
 				emitWb(16);
 				a.logicR(1, true, 0, 2, R_TINT);
 				a.bind(done);
-				emitInvalidateHotArr();
-				emitInvalidateRoArr();
 				storeV(ra, 0);
 				setKnownInt(ra, false);
 				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
@@ -6868,8 +6177,6 @@ class JitA64 {
 				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
 				a.ldstR(true, 8, false, true, 0, 3, 2, true, 6);
 				a.bind(done);
-				emitInvalidateHotArr();
-				emitInvalidateRoArr();
 				storeV(ra, 0);
 				setKnownInt(ra, false);
 				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
@@ -6971,8 +6278,6 @@ class JitA64 {
 				callHelper(H_RX_EXEC);
 				checkExc();
 				clearShadow();
-				emitInvalidateHotArr();
-				emitInvalidateRoArr();
 				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
@@ -6988,8 +6293,6 @@ class JitA64 {
 				callHelper(H_STR_REPLACE);
 				checkExc();
 				clearShadow();
-				emitInvalidateHotArr();
-				emitInvalidateRoArr();
 				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
