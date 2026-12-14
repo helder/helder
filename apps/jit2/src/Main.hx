@@ -116,6 +116,7 @@ class Main {
 			else if (a == "--no-exits-quiet") Jit.exitsQuiet = false;
 			else if (a == "--no-frame-stores") Guards.frameStores = false;
 			else if (a == "--no-dom-tests") Guards.testsOn = false;
+			else if (a == "--no-path-loads") Guards.loadsOn = false;
 			else if (StringTools.startsWith(a, "--no-spec-after=")) Jit.noSpecAfter = Std.parseInt(a.substr(16));
 			// (tiers: no prototype epoch facts; a class declared at each call changes
 			// the epoch at each, which failed their loop-entry proofs at each: E19)
@@ -247,6 +248,7 @@ class Main {
 				nestedInlined: Jit.nestedInlined,
 				storesRemoved: Guards.storesRemoved,
 				testsFolded: Guards.testsFolded,
+				loadsReused: Guards.loadsReused,
 				boundsHoisted: Guards.boundsHoisted,
 				boundsFolded: Guards.boundsFolded,
 				overflowFolded: Guards.overflowFolded,

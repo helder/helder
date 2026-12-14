@@ -965,8 +965,12 @@ class Jit {
 		if (graph && guardPass && tiers && !j.baseline && !region && j.lz && !j.cheap && !f.top) Guards.run(mf, j.loopHeads());
 		// (and frame stores of what the word holds: the walker's MIR, its fp)
 		if (graph && guardPass && walked && !(ideal != null && ideal == f.code.name) && tiers && !j.baseline && !region && !j.cheap) Guards.stores(mf, j.fp);
-		// (and tests a dominating test decided: Guards)
-		if (graph && guardPass && !(ideal != null && ideal == f.code.name) && tiers && !j.baseline && !region && !j.cheap) Guards.tests(mf);
+		// (and heap loads repeated on a one-way path, then tests a dominating
+		// test decided: Guards)
+		if (graph && guardPass && !(ideal != null && ideal == f.code.name) && tiers && !j.baseline && !region && !j.cheap) {
+			Guards.loads(mf);
+			Guards.tests(mf);
+		}
 		var tb1 = haxe.Timer.stamp();
 		if (dump) Sys.stderr().writeString(mf.dump() + "\n");
 		var o = new Opt(mf);

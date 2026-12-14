@@ -3079,6 +3079,42 @@ deltablue 117.2 -> 117.05. First-4-runs Ir (compile included) is within
 +2.4%. All lanes 3344/0. GC stress (setarch -R, `RT_MINOR_KB` 8/16/48, G
 with and without `--field-reps`, graph tests and kernels): 0 diffs in 138.
 
+### A8b (small): heap loads repeated on a one-way path
+
+`Guards.loads` reuses a load of heap memory where the same load came
+before. The class must be header, element, field, global, call-only or
+const. The address must match: the same values, offset, scale and size.
+The two loads must be joined by blocks with one way in each, and no call
+may lie between, no store except to the frame, and no operation that is
+not pure. No collection can happen between them, so the reused value
+stays valid. Removing a field or shape load this way also lets
+`Guards.tests` decide the test after it. `--no-path-loads`, stat
+`loadsReused`. Steady Ir, G: raytrace 15.60 -> 15.24, richards
+80.63 -> 80.52, deltablue 115.58 -> 115.93. With `--field-reps`:
+raytrace 11.40 -> 10.96, richards 68.35 -> 68.20, deltablue
+117.05 -> 117.41. DeltaBlue's loss is all one hot loop of
+benchDeltaBlue: a field load that isel had folded into each of two
+compares is now one load and two register compares (+1 instruction).
+All lanes 3432/0.
+
+**Found while stress-testing, pre-existing: a GC crash at the baseline.**
+richards (wa's 12-run wrapper) segfaults under `setarch -R` with certain
+nursery sizes. It happens at 6b4da79 too, built from node_modules' hxmc,
+with no flags (`RT_MINOR_KB` 18 and 19), with `--tiers` (16), and with
+G (19), and also under `--no-inline`, `--no-learn` and `--no-base-ic`.
+raytrace crashes under G at 18. The crash is in the runtime, always at
+`mov 0x18(%r9,%rdi,1)`: the type table indexed by a garbage type, so the
+collector found a word that is not an object. Which sizes crash moves
+with anything that changes when collections happen, including the
+compiler's own allocations. A run that does nothing new can crash where
+the previous binary did not: A8b with zero loads reused crashed, and so
+did `--opt` (A7). So my earlier "0 diffs under `RT_MINOR_KB` 8/16/48"
+show only that those three sizes passed. They do not show GC safety.
+The lanes' fixed 16 KB nursery never hits it. Probably the same class as
+A5's stale root: the shadow stack's words above `rt_sp_hw` are written
+by compiled code without a push. Not diagnosed. That is the collector's
+invariant, and its owner should decide.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger

@@ -52,6 +52,8 @@ typedef LoopHead = {block:MBlock, slots:Array<Int>, exit:(MBlock, Array<Int>) ->
 //   Guards.stores(f, fp): f as built, fp the value of its frame's base:
 //   stores to the frame (Opt.MFrame, at fp plus constants) of the value the
 //   word already holds, no call or store to it between, removed.
+//   Guards.loads(f): f as built: a heap load repeated on a one-way path
+//   with no call or heap store between, the first's value.
 //   Guards.tests(f): f as built: branches on the condition of a dominating
 //   branch whose one way leads there, made jumps.
 class Guards {
@@ -738,6 +740,61 @@ class Guards {
 			out.set(b.id, av);
 		}
 		if (removed) f.edited();
+	}
+
+	// ---- loads repeated where nothing wrote memory
+	// Guards.loads(f): a load of the same address (the same values, constant
+	// offset, scale and size), of heap memory (not MOther, frames or
+	// thread-locals), repeated in a block reached from the first only through
+	// blocks with one way in each, with no call, no store but to the frame or
+	// to a fresh object (MInit), and no other operation that is not pure on
+	// the way, is the first's value. No collection can come between (no call
+	// on the one path), so the value stays valid where it is reused.
+	public static var loadsOn = true;
+	public static var loadsReused = 0;
+	public static function loads(f:MFunc) {
+		if (!loadsOn) return;
+		var vals = f.vals;
+		inline function res(v:Int):Int {
+			while (v >= 0 && vals[v].op == Copy && vals[v].a >= 0)
+				v = vals[v].a;
+			return v;
+		}
+		inline function heap(m:Int):Bool
+			return m == Opt.MHdr || m == Opt.MElem || m == Opt.MField || m == Opt.MGlobal || m == Opt.MCallOnly || m == Opt.MConst;
+		var cfg = f.cfg();
+		var out = new Map<Int, Map<String, Int>>();
+		var any = false;
+		for (k in 0...cfg.size) {
+			var b = cfg.rpo[k];
+			var av:Map<String, Int>;
+			if (b.preds.length == 1 && b.preds[0] != b && out.exists(b.preds[0].id)) av = out.get(b.preds[0].id).copy();
+			else av = new Map();
+			for (x in b.ins) {
+				if (x.dead) continue;
+				switch x.op {
+					case Load if (heap(x.mem)):
+						var key = '${x.mem}:${x.ty}:${x.imm}:${x.imm2}:${x.size}:${x.signed}:${res(x.a)}:${res(x.b)}';
+						var y = av.get(key);
+						if (y != null) {
+							x.op = Copy;
+							x.a = y;
+							x.b = -1;
+							loadsReused++;
+							any = true;
+						} else av.set(key, x.id);
+					case Load:
+					case Store if (x.mem == Opt.MFrame || x.mem == Opt.MInit):
+					case Phi | Const | ConstF | SymAddr | Param | Copy | StackAddr | TlsLoad | Jmp | Br | Switch | Ret | Unreachable:
+					case op if (pureOp(op) || op == Rotr || op == VOp || op == VConst):
+					default:
+						// (a call, any other store, or an operation that may write)
+						av = new Map();
+				}
+			}
+			out.set(b.id, av);
+		}
+		if (any) f.edited();
 	}
 
 	// ---- tests a dominating test decided
