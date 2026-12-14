@@ -66,6 +66,8 @@ class Graph {
 		var g = new Graph(j);
 		var mf:MFunc = null, t0 = haxe.Timer.stamp();
 		var extra0 = j.stackExtra, calls0 = j.calls, trans0 = j.transitions, this0 = j.thisLive;
+		g.inl0 = Jit.inlSteps;
+		g.all0 = Jit.allSteps;
 		var msg = try {
 			mf = g.run();
 			null;
@@ -82,6 +84,8 @@ class Graph {
 			j.transitions = trans0;
 			j.thisLive = this0;
 			j.mf = null;
+			Jit.inlSteps = g.inl0;
+			Jit.allSteps = g.all0;
 			if (Jit.rethrow && !StringTools.startsWith(msg, "graph2: ")) throw msg;
 			return fail(msg);
 		}
@@ -208,8 +212,15 @@ class Graph {
 	function loopsAt(at:Int):Array<Int> return [for (h => e in loopEnd) if (at >= h && at <= e) h];
 
 	// ---- one pass
+	// (the compile's inlining and step budgets as they were before the first
+	// pass: each pass starts from them, so that every pass inlines the same)
+	var inl0 = 0;
+	var all0 = 0;
+
 	function emit(dryRun:Bool):MFunc {
 		dry = dryRun;
+		Jit.inlSteps = inl0;
+		Jit.allSteps = all0;
 		arrivals = new Map();
 		entryOf = new Map();
 		hdrBlock = new Map();
@@ -773,6 +784,7 @@ class Graph {
 				if (cell >= 0) {
 					e.cell = cell;
 					e.bit = bit;
+					e.known = Mem.getI64(rootAddr(cell), 0);
 					if (slot >= 0 && slot < ks.length && ks[slot] == K.WORD) e.slot = slot;
 					if (bit == 0 && e.slot < 0) e.cell = -1;
 				}
@@ -2160,6 +2172,12 @@ class Graph {
 		if (fi < 0 || fi >= Fn.all.length || fi == fn.id) return false;
 		var cf = Fn.all[fi], cj = new Jit(cf);
 		if (!Jit.inlinable(cf, cj)) return false;
+		// (pass 1 sees the call: the kinds after it are the same, a word pushed
+		// and the locals' kinds kept, and the body's MIR is not needed there)
+		if (dry) {
+			j.callJs(a, fnSlot, thisV, -1, site);
+			return true;
+		}
 		var f = j.word(fnSlot);
 		var known = j.fnFacts.get(f) == w;
 		var consumed = nloc + j.sp - fnSlot;

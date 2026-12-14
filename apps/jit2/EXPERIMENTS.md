@@ -4234,3 +4234,86 @@ host. "walker" is G, "graph2" is G --graph2.
   stale over and over. Not looked into further.
 - perf-out/w, all 76 programs under G --graph2 (D4): output equal to
   node's, the timing field ignored.
+
+## E38: Graph.hx inlining (`--graph2-inline`), worker F
+
+### F1: stale feedback, per-pass budgets, pass 1 without bodies
+
+Measured with callgrind on perf-out/w/k_*_N.js (N repetitions). Steady
+per call is (Ir(30) - Ir(6)) / 24; whole run is Ir(6). G as in E35.
+
+- The raytrace "redirect loop" (D5) was not a loop. jit2_redirect's
+  inclusive Ir is the same at 6 and at 30 repetitions (159M): it is the
+  compiles that redirect starts. The steady cost was Lib.binary and
+  Rt.toNumber, 4.6M per call: `dot`'s `this.x * v.x` had become a generic
+  multiply.
+  - How: an inlined copy of `dot` exits at the multiply and records "int"
+    in `dot`'s outcome cell. That recompiles the caller (the exit's outer),
+    not `dot`. `dot`'s own optimized code, compiled before the cell had
+    "int", then exits at the same pc. tierExit finds the bit already in
+    the cell, so it learns nothing new: it counts the exit as futile, and
+    no recompile is asked for. After noSpecAfter (8) such exits, `dot` is
+    compiled with that pc unspeculated, for good, both standalone and in
+    every later inlined copy.
+  - Fix (Jit.hx, a walker change, minimal): an Exit keeps the cell's
+    word as it was when its code was compiled (`known`). An outcome the
+    cell has but the code did not know is new to that code, so the code
+    is compiled again. This is the same rule as before for code that
+    learned by itself. Walker and --graph2 Ir are unchanged on raytrace,
+    richards and deltablue.
+- Graph emits each function several times: pass-1 rounds, then pass 2.
+  The inlining budget (Jit.inlSteps) and the step budget (allSteps) kept
+  counting across the passes, so pass 2 ran out of room and stopped
+  inlining sites that pass 1 had inlined. Each pass now starts from the
+  budgets as they were before the first one. A Graph bail restores them
+  too, so the walker's compile that follows gets the whole budget.
+- Pass 1 emits the call, not the inlined body. The state after the call
+  is the same: a word pushed, the locals' kinds kept, facts killed. The
+  body's MIR is built only in pass 2. Graph.emit Ir on raytrace k_6:
+  113M -> 75M.
+
+Gate (steady Ir per call, M; whole run, k_6, M):
+
+| program | walker G | G --graph2 | + --graph2-inline (before F1) | + --graph2-inline |
+|---|---|---|---|---|
+| raytrace per call | 15.25 | 18.85 | 23.93 | 16.33 |
+| richards per call | 80.35 | 85.84 | | 81.90 |
+| deltablue per call | 115.80 | 122.84 | | 121.66 |
+| raytrace whole | 544 | 384 | 502 | 593 |
+| richards whole | 1015 | 795 | | 930 |
+| deltablue whole | 1452 | 1221 | | 1238 |
+
+The gate fails, so --graph2-inline stays off. Per call it is within 7%
+of the walker on raytrace, 2% on richards and 5% on deltablue. The whole
+run is worse than --graph2 alone on raytrace and richards, because of
+the compile cost.
+
+Code (all compiles, KB) and compile ms (noisy) on k_6, walker / --graph2
+/ --graph2-inline:
+- raytrace: 173 / 116 / 161 KB; 62 / 22 / 47 ms. intersect: 5 compiles,
+  84 KB / 3, 15 KB / 5, 73 KB.
+- richards: 204 / 128 / 170 KB; 42 / 13 / 36 ms. benchRichards: 74 /
+  11 / 47 KB.
+- deltablue: 203 / 141 / 149 KB; 47 / 31 / 40 ms.
+
+Where the rest goes:
+- Compile: hxmc's register allocator. On raytrace k_6, Jit.compile is
+  246M Ir under --graph2 and 474M with inlining, and Regalloc.run goes
+  from 83M to 221M. An inlined intersect is 3.6K MIR / 18 KB, against
+  1.1K / 5 KB. Inlining also adds two intersect compiles: an exit that
+  leaves the caller (A5, learned 5) returns to the baseline, which later
+  OSRs back in with a full compile. The walker has the same five.
+- Steady (raytrace): intersect's loop body is 549 instructions against
+  the walker's 471, with 31 rsp spills against 1 and 60 stores against
+  25. Each inlined call spills the caller's frame (j.spill) and zeroes
+  the callee's homes. The walker's homed tracking avoids most of those
+  stores, and its register pressure is lower.
+- Tried, not kept: inlining only callees that already have optimized code
+  (tier 2). Whole run: richards 930 -> 800M, raytrace 593 -> 546M. Per
+  call: richards 81.90 -> 82.53M, raytrace and deltablue about the same.
+- Lanes g2i (G --graph2 --graph2-inline --deopt-limit=1) and gcg2i (the
+  same with RT_MINOR_KB=16) are at the end of the lanes array. The old
+  g2i (16 KB heap) is now gcg2i. New tests graph2inl{exits,recomp,poly,
+  rec,throw,props}.js. All lanes: 3915 passed, 0 failed. gcsweep
+  (gcleafdeep, gcrichards) under G --graph2 --graph2-inline: 72 runs,
+  0 failed.

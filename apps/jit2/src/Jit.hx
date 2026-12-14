@@ -164,6 +164,11 @@ class Exit {
 	// cell's roots word, or -1, and bit)
 	public var cell = -1;
 	public var bit = 0;
+	// (the cell's word when the code was compiled: what the code knew. An
+	// outcome the cell has but the code did not know is new to it, recorded
+	// by other code (an inlined copy of the same function, or the function
+	// the copy is of): its code compiled again, not counted as futile)
+	public var known:I64 = 0;
 	// (the generation of the code it is in)
 	public var gen = 0;
 	// (--inl-exits: in code inlined into another function's, that function,
@@ -649,7 +654,7 @@ class Jit {
 			var hi = Std.int(haxe.Int64.getHigh(Mem.getI64(fp, (2 + e.slot) * 8)) >>> 16);
 			bit = hi == 0xFFFF ? 1 : hi >= 2 ? 2 : 4;
 		}
-		var learnedNew = e.learned != 5 && (e.cell < 0 || (had & bit) == 0);
+		var learnedNew = e.learned != 5 && (e.cell < 0 || (had & bit) == 0 || (e.known & bit) == 0);
 		if (e.cell >= 0) Mem.setI64(rootAddr(e.cell), 0, countOutcome(had, bit) | (INT_TAG | bit));
 		if (!learnedNew) futile(f, e);
 		if (baseResume && baseGeneric) {
@@ -2012,10 +2017,12 @@ class Jit {
 		if (refArm && armCell >= 0 && learned == 0 && !generic) {
 			e.cell = armCell;
 			e.bit = armBit;
+			e.known = Mem.getI64(rootAddr(armCell), 0);
 		}
 		if (cell >= 0) {
 			e.cell = cell;
 			e.bit = bit;
+			e.known = Mem.getI64(rootAddr(cell), 0);
 			if (slot >= 0 && slot < want.length && want[slot] == K.WORD) e.slot = slot;
 			// (bit 0: only what the word is, where known)
 			if (bit == 0 && e.slot < 0) e.cell = -1;
