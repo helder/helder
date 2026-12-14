@@ -14,7 +14,8 @@ import hxmc.unsafe.Mem;
 class SsaInline {
 	static inline var MAX_ROUNDS        = 4;
 	static inline var MAX_MONO_INS      = 105;
-	static inline var MAX_BI_INS        = 80;
+	static inline var MAX_POLY_INS      = 80;
+	static inline var MAX_POLY_SUM      = 220;
 	static inline var MAX_TOTAL_SSA     = 1500;
 
 	public static function run(fn:SsaFunc) {
@@ -69,18 +70,26 @@ class SsaInline {
 							}
 						} else if (!isCtor && ins.imm2 != 2 && tpid == -2) {
 							var pn = Mem.getI32(cic, Val.CIC_POLY_N);
-							if (pn == 2) {
-								var p0 = Mem.getI32(cic, Val.CIC_POLY_PIDS);
-								var p1 = Mem.getI32(cic, Val.CIC_POLY_PIDS + 4);
-								if (p0 >= 0 && p0 < Ir.protos.length && p1 >= 0 && p1 < Ir.protos.length && p0 != p1) {
-									var cp0 = Ir.protos[p0];
-									var cp1 = Ir.protos[p1];
-									if (canInline(fn, ip, cp0, false, MAX_BI_INS) && canInline(fn, ip, cp1, false, MAX_BI_INS)) {
-										if (inlineBimorphic(fn, b, i, ins, cp0, cp1)) {
-											didAny = true;
-											changed = true;
-											break;
-										}
+							if (pn >= 2 && pn <= 4) {
+								var cps:Array<Proto> = [];
+								var ok = true;
+								var sumIns = 0;
+								for (k in 0...pn) {
+									var pk = Mem.getI32(cic, Val.CIC_POLY_PIDS + k * 4);
+									if (pk < 0 || pk >= Ir.protos.length) { ok = false; break; }
+									var dup = false;
+									for (prev in cps) if (prev.id == pk) { dup = true; break; }
+									if (dup) { ok = false; break; }
+									var cpk = Ir.protos[pk];
+									if (!canInline(fn, ip, cpk, false, MAX_POLY_INS)) { ok = false; break; }
+									sumIns += cpk.insLen;
+									cps.push(cpk);
+								}
+								if (ok && sumIns <= MAX_POLY_SUM && fn.insts.length + sumIns * 4 <= MAX_TOTAL_SSA) {
+									if (inlinePolymorphic(fn, b, i, ins, cps)) {
+										didAny = true;
+										changed = true;
+										break;
 									}
 								}
 							}
@@ -392,45 +401,48 @@ class SsaInline {
 		return true;
 	}
 
-	static function inlineBimorphic(fn:SsaFunc, b:SsaBlock, idx:Int, ins:SsaInst, cp0:Proto, cp1:Proto):Bool {
-		var cfn0 = SsaBuilder.buildRaw(cp0);
-		if (cfn0 == null || cfn0.blocks[0].phis.length > 0) return false;
-		var cfn1 = SsaBuilder.buildRaw(cp1);
-		if (cfn1 == null || cfn1.blocks[0].phis.length > 0) return false;
+	static function inlinePolymorphic(fn:SsaFunc, b:SsaBlock, idx:Int, ins:SsaInst, cps:Array<Proto>):Bool {
+		var n = cps.length;
+		var cfns:Array<SsaFunc> = [];
+		for (k in 0...n) {
+			var cfn = SsaBuilder.buildRaw(cps[k]);
+			if (cfn == null || cfn.blocks[0].phis.length > 0) return false;
+			cfns.push(cfn);
+		}
 
 		var calleeVal = ins.b;
 		var selfVal = ins.imm2 != 0 ? ins.a : -1;
 		var post = splitBlock(fn, b, idx);
 
-		// Create `chk1` block for second target check
-		var chk1 = new SsaBlock(fn.blocks.length, b.startPc, b.startPc);
-		fn.blocks.push(chk1);
-		var gf1 = fn.addInst(chk1, SsaOp.GUARD_FN_PID, SsaRep.VAL);
-		gf1.a = calleeVal;
-		gf1.imm = cp1.id;
-		gf1.deoptId = ins.callPreDeopt;
+		var sps = [for (k in 0...n) spliceCallee(fn, cfns[k], calleeVal, selfVal, ins.args, post, ins, false, -1)];
 
-		var sp0 = spliceCallee(fn, cfn0, calleeVal, selfVal, ins.args, post, ins, false, -1);
-		var sp1 = spliceCallee(fn, cfn1, calleeVal, selfVal, ins.args, post, ins, false, -1);
+		// Wire 2..4-way BRANCH_FN_PID cascade: b -> chk1 -> ... -> chk_{n-1} (guarded)
+		var curBlk = b;
+		for (k in 0...(n - 1)) {
+			var nextChk = new SsaBlock(fn.blocks.length, b.startPc, b.startPc);
+			fn.blocks.push(nextChk);
+			curBlk.term = SsaTerm.BRANCH_FN_PID;
+			curBlk.termA = calleeVal;
+			curBlk.termCmp = cps[k].id;
+			curBlk.termT0 = sps[k].entryBid;
+			curBlk.termT1 = nextChk.id;
+			curBlk.succs = [sps[k].entryBid, nextChk.id];
+			fn.blocks[sps[k].entryBid].preds.push(curBlk.id);
+			nextChk.preds.push(curBlk.id);
+			curBlk = nextChk;
+		}
+		var gfLast = fn.addInst(curBlk, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+		gfLast.a = calleeVal;
+		gfLast.imm = cps[n - 1].id;
+		gfLast.deoptId = ins.callPreDeopt;
+		curBlk.term = SsaTerm.JUMP;
+		curBlk.termT0 = sps[n - 1].entryBid;
+		curBlk.succs = [sps[n - 1].entryBid];
+		fn.blocks[sps[n - 1].entryBid].preds.push(curBlk.id);
 
-		// Wire `b` -> BRANCH_FN_PID(calleeVal == cp0.id ? sp0.entryBid : chk1.id)
-		b.term = SsaTerm.BRANCH_FN_PID;
-		b.termA = calleeVal;
-		b.termCmp = cp0.id;
-		b.termT0 = sp0.entryBid;
-		b.termT1 = chk1.id;
-		b.succs = [sp0.entryBid, chk1.id];
-		fn.blocks[sp0.entryBid].preds.push(b.id);
-		chk1.preds.push(b.id);
-
-		// Wire `chk1` -> JUMP sp1.entryBid
-		chk1.term = SsaTerm.JUMP;
-		chk1.termT0 = sp1.entryBid;
-		chk1.succs = [sp1.entryBid];
-		fn.blocks[sp1.entryBid].preds.push(chk1.id);
-
-		// Merge return edges from both arms into `post`
-		var allEdges = sp0.retEdges.concat(sp1.retEdges);
+		// Merge return edges from all arms into `post`
+		var allEdges:Array<{bid:Int, val:Int}> = [];
+		for (sp in sps) for (e in sp.retEdges) allEdges.push(e);
 		var finalRet:Int;
 		if (allEdges.length == 0) {
 			var u = new SsaInst(fn.insts.length, SsaOp.CONST_VAL, SsaRep.VAL, post.id);
@@ -452,10 +464,10 @@ class SsaInline {
 		var subst = [for (_ in 0...fn.insts.length) -1];
 		subst[ins.id] = finalRet;
 		SsaBuilder.replaceAll(fn, subst);
-		cp0.addInlinedInto(fn.p.id);
-		cp1.addInlinedInto(fn.p.id);
+		for (cp in cps) cp.addInlinedInto(fn.p.id);
 		if (SsaBuilder.trace) {
-			Sys.stderr().writeString('[ssa-inline-bi] (${cp0.name}#${cp0.id} | ${cp1.name}#${cp1.id}) -> ${fn.p.name}#${fn.p.id}\n');
+			var names = [for (cp in cps) '${cp.name}#${cp.id}'].join(" | ");
+			Sys.stderr().writeString('[ssa-inline-poly-${n}] (${names}) -> ${fn.p.name}#${fn.p.id}\n');
 		}
 		return true;
 	}
