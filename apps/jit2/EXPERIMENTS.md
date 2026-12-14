@@ -3110,10 +3110,32 @@ compiler's own allocations. A run that does nothing new can crash where
 the previous binary did not: A8b with zero loads reused crashed, and so
 did `--opt` (A7). So my earlier "0 diffs under `RT_MINOR_KB` 8/16/48"
 show only that those three sizes passed. They do not show GC safety.
-The lanes' fixed 16 KB nursery never hits it. Probably the same class as
-A5's stale root: the shadow stack's words above `rt_sp_hw` are written
-by compiled code without a push. Not diagnosed. That is the collector's
-invariant, and its owner should decide.
+The lanes' fixed 16 KB nursery never hits it.
+
+**Cause, confirmed by experiment (not committed: it is the collector's
+invariant and spans other owners' files).** Gc.hx states the invariant:
+each collection zeroes [rt_sp, rt_sp_hw), so a slot above rt_sp holds 0
+or a reference stored since the last collection. hxmc's pushes raise
+rt_sp_hw. jit2's code never does. It sets rt_sp to its frame's top before
+helpers and calls (Jit.hx: helper, callJs, mkexit, the IC probe; also
+Graph.hx and Base.hx's templates), and it never zeroes a frame. So deep
+frames written since a collection, then popped, keep references that the
+next collection (with hw at the shallower rt_sp) neither scans nor
+zeroes. A later frame at those words that reaches a helper before
+storing them has the stale words scanned as roots. I tried a local
+patch: Rt.hx exports rt_sp_hw's address like rt_sp's, and every rt_sp
+store in Jit.hx and Graph.hx also raises rt_sp_hw, on a cold path. One
+binary, the raise switched by an environment variable, with a dummy
+variable of the same length as the control, `setarch -R`. richards
+crashed at nursery sizes 23 and 24 (G, the h4, h12 and h20 wrappers),
+at 7, 9, 11, 13, 15, 25 and 33 (F), and at 35 (no flags). With the raise
+there were 0 crashes in the same 250 runs. raytrace crashed in neither.
+The cost, done at every helper call: steady Ir +2.8-3.9% (deltablue
+115.93 -> 120.49, richards 80.52 -> 83.41). Raising rt_sp_hw once per
+function entry, to fp plus the frame's words and its calls' frames,
+should cost less. Base.hx's templates need the same. The patch is
+`$SCR/wa/hwfix-proposal.patch`. For the user and the runtime's owner:
+this is a memory-safety fix to the collector contract, not mine to land.
 
 ## E33: field representations, number boxing, the backend (worker B)
 
