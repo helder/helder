@@ -15,6 +15,10 @@ class Rt {
 	public static var strProto:I64 = (0 : I64);
 	public static var numProto:I64 = (0 : I64);
 	public static var errProto:I64 = (0 : I64);
+	public static var typeErrProto:I64 = (0 : I64);
+	public static var rangeErrProto:I64 = (0 : I64);
+	public static var refErrProto:I64 = (0 : I64);
+	public static var syntaxErrProto:I64 = (0 : I64);
 	public static var typedProto:I64 = (0 : I64);
 	public static var mapProto:I64 = (0 : I64);
 	public static var setProto:I64 = (0 : I64);
@@ -47,6 +51,7 @@ class Rt {
 	public static var sCharCodeAt:Ptr = Ptr.nil();
 	public static var sCharAt:Ptr = Ptr.nil();
 	public static var sImul:Ptr = Ptr.nil();
+	public static var sToJSON:Ptr = Ptr.nil();
 
 	// Pending exception state (checked when any helper returns Val.EXC())
 	public static var hasExc:Bool = false;
@@ -60,6 +65,7 @@ class Rt {
 
 	// ---- Builtin IDs (stored in Fn.protoId as -(id + 1)) ----
 	public static inline var B_CONSOLE_LOG    = 1;
+	public static inline var B_CONSOLE_ERR    = 134;
 	public static inline var B_MATH_ABS       = 2;
 	public static inline var B_MATH_FLOOR     = 3;
 	public static inline var B_MATH_CEIL      = 4;
@@ -189,6 +195,23 @@ class Rt {
 	public static inline var B_PERF_NOW       = 119;
 	public static inline var B_STR_REPLACEALL = 120;
 	public static inline var B_ARR_FLAT       = 121;
+	public static inline var B_NUM_TOEXP      = 122;
+	public static inline var B_NUM_TOPREC     = 123;
+	public static inline var B_ARR_REDUCER    = 124;
+	public static inline var B_STR_TRIMSTART  = 125;
+	public static inline var B_STR_TRIMEND    = 126;
+	public static inline var B_STR_CONCAT     = 127;
+	public static inline var B_OBJ_VALUEOF    = 128;
+
+	static inline function errProtoFor(name:String):I64 {
+		return switch name {
+			case "TypeError": typeErrProto;
+			case "RangeError": rangeErrProto;
+			case "ReferenceError": refErrProto;
+			case "SyntaxError": syntaxErrProto;
+			case _: errProto;
+		};
+	}
 
 	public static inline function throwExc(v:I64):I64 {
 		hasExc = true;
@@ -196,10 +219,78 @@ class Rt {
 		return Val.EXC();
 	}
 
+	// Non-enumerable property registry (only populated for prototypes, classes, errors, defineProperty)
+	// Bit 0 of the GC header flags ([p - 2]) marks objects that have entries here for O(1) fast check & GC cleanup.
+	static var nonEnumMap:Map<String, Bool> = new Map();
+
+	public static function markNonEnum(objVal:I64, key:Ptr) {
+		var p:Ptr;
+		if (Val.isObj(objVal)) p = Val.asPtr(objVal);
+		else if (Val.isFn(objVal)) {
+			p = Mem.getPtr(Val.asPtr(objVal), Val.FN_PROPS);
+			if (p.isNull()) return;
+		} else if (Val.isArr(objVal)) {
+			p = Mem.getPtr(Val.asPtr(objVal), Val.ARR_PROPS);
+			if (p.isNull()) return;
+		} else return;
+		Mem.setI16(p, -2, Mem.getU16(p, -2) | 1);
+		var id = Std.string(p.toI64()) + ":" + Heap.toHx(key);
+		nonEnumMap.set(id, true);
+	}
+
+	public static inline function isNonEnum(objPtr:Ptr, key:Ptr):Bool {
+		if ((Mem.getU16(objPtr, -2) & 1) == 0) return false;
+		return nonEnumMap.exists(Std.string(objPtr.toI64()) + ":" + Heap.toHx(key));
+	}
+
+	public static function clearNonEnum(objPtr:Ptr) {
+		var prefix = Std.string(objPtr.toI64()) + ":";
+		var toDel:Array<String> = [];
+		for (k in nonEnumMap.keys()) {
+			if (StringTools.startsWith(k, prefix)) toDel.push(k);
+		}
+		for (k in toDel) nonEnumMap.remove(k);
+	}
+
+	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
+		markVal(objProto);
+		markVal(arrProto);
+		markVal(fnProto);
+		markVal(strProto);
+		markVal(numProto);
+		markVal(errProto);
+		markVal(typeErrProto);
+		markVal(rangeErrProto);
+		markVal(refErrProto);
+		markVal(syntaxErrProto);
+		markVal(typedProto);
+		markVal(mapProto);
+		markVal(setProto);
+		if (hasExc) markVal(excVal);
+		markPtr(sLength); markPtr(sPrototype); markPtr(sConstructor);
+		markPtr(sMessage); markPtr(sName); markPtr(sValue); markPtr(sDone);
+		markPtr(sToString); markPtr(sValueOf); markPtr(sUndefined); markPtr(sNull);
+		markPtr(sTrue); markPtr(sFalse); markPtr(sNaN); markPtr(sInf); markPtr(sNegInf);
+		markPtr(sZero); markPtr(sNumber); markPtr(sString); markPtr(sBoolean);
+		markPtr(sObject); markPtr(sFunction); markPtr(sPush); markPtr(sPop);
+		markPtr(sCharCodeAt); markPtr(sCharAt); markPtr(sImul); markPtr(sToJSON);
+		if (!smallIntStrs.isNull()) {
+			for (i in 0...1152) markPtr(Mem.getPtr(smallIntStrs, i * 8));
+		}
+		for (p in joinActive) markPtr(p);
+		for (p in jsonActive) markPtr(p);
+		markPtr(jGap);
+		if (jReplFn != (0 : I64)) markVal(jReplFn);
+		if (jReplList != null) for (p in jReplList) markPtr(p);
+		markPtr(jpStr);
+	}
+
 	public static function throwError(name:String, msg:String):I64 {
-		var o = Heap.newObj(errProto);
+		var o = Heap.newObj(errProtoFor(name));
 		objSetOwn(o, sName, Val.ofStr(Heap.internHx(name)));
 		objSetOwn(o, sMessage, Val.ofStr(Heap.fromHx(msg)));
+		markNonEnum(Val.ofObj(o), sName);
+		markNonEnum(Val.ofObj(o), sMessage);
 		return throwExc(Val.ofObj(o));
 	}
 
@@ -209,6 +300,7 @@ class Rt {
 
 	public static function init() {
 		Heap.init();
+		Heap.onSweepDeadObj = clearNonEnum;
 		Ir.initGlobals();
 		hasExc = false;
 		excVal = Val.UNDEF();
@@ -240,6 +332,7 @@ class Rt {
 		sCharCodeAt  = Heap.internHx("charCodeAt");
 		sCharAt      = Heap.internHx("charAt");
 		sImul        = Heap.internHx("imul");
+		sToJSON      = Heap.internHx("toJSON");
 
 		smallIntStrs = Heap.rawCalloc(1152 * 8); // -128..1023
 		for (i in 0...1152) {
@@ -247,23 +340,31 @@ class Rt {
 		}
 
 		// Prototypes
-		objProto   = Val.ofObj(Heap.newObj(Val.NULL()));
-		arrProto   = Val.ofObj(Heap.newObj(objProto));
+		objProto       = Val.ofObj(Heap.newObj(Val.NULL()));
+		Heap.markProto(objProto, true); // Object.prototype uses rootShape (id=1)!
+		arrProto       = Val.ofObj(Heap.newObj(objProto));
 		fnProto    = Val.ofObj(Heap.newObj(objProto));
 		strProto   = Val.ofObj(Heap.newObj(objProto));
 		numProto   = Val.ofObj(Heap.newObj(objProto));
-		errProto   = Val.ofObj(Heap.newObj(objProto));
-		typedProto = Val.ofObj(Heap.newObj(objProto));
+		errProto       = Val.ofObj(Heap.newObj(objProto));
+		typeErrProto   = Val.ofObj(Heap.newObj(errProto));
+		rangeErrProto  = Val.ofObj(Heap.newObj(errProto));
+		refErrProto    = Val.ofObj(Heap.newObj(errProto));
+		syntaxErrProto = Val.ofObj(Heap.newObj(errProto));
+		typedProto     = Val.ofObj(Heap.newObj(objProto));
 		mapProto   = Val.ofObj(Heap.newObj(objProto));
 		setProto   = Val.ofObj(Heap.newObj(objProto));
 
 		inline function defM(proto:I64, name:String, bid:Int, arity:Int) {
-			objSetOwn(Val.asPtr(proto), Heap.internHx(name), makeNativeFn(bid, arity));
+			var ks = Heap.internHx(name);
+			objSetOwn(Val.asPtr(proto), ks, makeNativeFn(bid, arity));
+			markNonEnum(proto, ks);
 		}
 
 		// Object.prototype
 		defM(objProto, "hasOwnProperty", B_OBJ_HASOWNP, 1);
 		defM(objProto, "toString", B_OBJ_TOSTRING, 0);
+		defM(objProto, "valueOf", B_OBJ_VALUEOF, 0);
 
 		// Array.prototype
 		defM(arrProto, "push", B_ARR_PUSH, 1);
@@ -282,6 +383,7 @@ class Rt {
 		defM(arrProto, "map", B_ARR_MAP, 1);
 		defM(arrProto, "filter", B_ARR_FILTER, 1);
 		defM(arrProto, "reduce", B_ARR_REDUCE, 1);
+		defM(arrProto, "reduceRight", B_ARR_REDUCER, 1);
 		defM(arrProto, "forEach", B_ARR_FOREACH, 1);
 		defM(arrProto, "some", B_ARR_SOME, 1);
 		defM(arrProto, "every", B_ARR_EVERY, 1);
@@ -304,6 +406,9 @@ class Rt {
 		defM(strProto, "endsWith", B_STR_ENDSWITH, 1);
 		defM(strProto, "split", B_STR_SPLIT, 2);
 		defM(strProto, "trim", B_STR_TRIM, 0);
+		defM(strProto, "trimStart", B_STR_TRIMSTART, 0);
+		defM(strProto, "trimEnd", B_STR_TRIMEND, 0);
+		defM(strProto, "concat", B_STR_CONCAT, 1);
 		defM(strProto, "toLowerCase", B_STR_TOLOWER, 0);
 		defM(strProto, "toUpperCase", B_STR_TOUPPER, 0);
 		defM(strProto, "replace", B_STR_REPLACE, 2);
@@ -315,6 +420,8 @@ class Rt {
 
 		// Number.prototype
 		defM(numProto, "toFixed", B_NUM_TOFIXED, 1);
+		defM(numProto, "toExponential", B_NUM_TOEXP, 1);
+		defM(numProto, "toPrecision", B_NUM_TOPREC, 1);
 		defM(numProto, "toString", B_NUM_TOSTRING, 1);
 
 		// Function.prototype
@@ -340,6 +447,7 @@ class Rt {
 		// Global console
 		var cons = Heap.newObj(objProto);
 		objSetOwn(cons, Heap.internHx("log"), makeNativeFn(B_CONSOLE_LOG, 1));
+		objSetOwn(cons, Heap.internHx("error"), makeNativeFn(B_CONSOLE_ERR, 1));
 		Ir.setGlobal("console", Val.ofObj(cons));
 
 		// Global Math
@@ -434,10 +542,18 @@ class Rt {
 		var errCtor = makeNativeFn(B_ERR_CTOR, 1);
 		fnSetProp(Val.asPtr(errCtor), sPrototype, errProto);
 		Ir.setGlobal("Error", errCtor);
-		Ir.setGlobal("TypeError", makeNativeFn(B_TYPEERR_CTOR, 1));
-		Ir.setGlobal("RangeError", makeNativeFn(B_RANGEERR_CTOR, 1));
-		Ir.setGlobal("ReferenceError", makeNativeFn(B_REFERR_CTOR, 1));
-		Ir.setGlobal("SyntaxError", makeNativeFn(B_SYNERR_CTOR, 1));
+		var teCtor = makeNativeFn(B_TYPEERR_CTOR, 1);
+		fnSetProp(Val.asPtr(teCtor), sPrototype, typeErrProto);
+		Ir.setGlobal("TypeError", teCtor);
+		var reCtor = makeNativeFn(B_RANGEERR_CTOR, 1);
+		fnSetProp(Val.asPtr(reCtor), sPrototype, rangeErrProto);
+		Ir.setGlobal("RangeError", reCtor);
+		var rfCtor = makeNativeFn(B_REFERR_CTOR, 1);
+		fnSetProp(Val.asPtr(rfCtor), sPrototype, refErrProto);
+		Ir.setGlobal("ReferenceError", rfCtor);
+		var seCtor = makeNativeFn(B_SYNERR_CTOR, 1);
+		fnSetProp(Val.asPtr(seCtor), sPrototype, syntaxErrProto);
+		Ir.setGlobal("SyntaxError", seCtor);
 
 		// TypedArrays
 		Ir.setGlobal("Int32Array", makeNativeFn(B_TA_I32, 1));
@@ -516,6 +632,8 @@ class Rt {
 			var po = Heap.newObj(objProto);
 			objSetOwn(po, sConstructor, Val.ofFn(f));
 			cp = Val.ofObj(po);
+			markNonEnum(cp, sConstructor);
+			Heap.markProto(cp);
 			Mem.setI64(f, Val.FN_CTOR_PROTO, cp);
 		}
 		return cp;
@@ -523,6 +641,7 @@ class Rt {
 
 	public static function fnSetProp(f:Ptr, key:Ptr, val:I64) {
 		if (key == sPrototype) {
+			Heap.markProto(val);
 			Mem.setI64(f, Val.FN_CTOR_PROTO, val);
 			Heap.bumpEpoch();
 			return;
@@ -540,8 +659,9 @@ class Rt {
 				var r = objGetOwn(cur, key);
 				if (r != Val.HOLE()) return r;
 				var pv = Mem.getI64(cur, Val.OBJ_PROTO);
-				if (!Val.isObj(pv)) return Val.UNDEF();
-				cur = Val.asPtr(pv);
+				if (Val.isObj(pv)) { cur = Val.asPtr(pv); continue; }
+				if (Val.isArr(pv) || Val.isFn(pv)) return getProp(pv, key);
+				return Val.UNDEF();
 			}
 		}
 		if (t == Val.T_ARR) {
@@ -555,7 +675,7 @@ class Rt {
 				if (r != Val.HOLE()) return r;
 			}
 			var pv = Mem.getI64(a, Val.ARR_PROTO);
-			return Val.isObj(pv) ? getProp(pv, key) : Val.UNDEF();
+			return (Val.isObj(pv) || Val.isArr(pv) || Val.isFn(pv)) ? getProp(pv, key) : Val.UNDEF();
 		}
 		if (t == Val.T_STR) {
 			if (key == sLength) return Val.ofInt(Heap.strLen(Val.asPtr(v)));
@@ -570,11 +690,13 @@ class Rt {
 				var r = objGetOwn(pr, key);
 				if (r != Val.HOLE()) return r;
 			}
+			var fp = Mem.getI64(f, Val.FN_PROTO);
+			if (Val.isFn(fp) || Val.isObj(fp)) return getProp(fp, key);
 			return getProp(fnProto, key);
 		}
 		if (Val.isNum(v)) return getProp(numProto, key);
 		if (v == Val.UNDEF() || v == Val.NULL()) {
-			return throwError("TypeError", "Cannot read property '" + Heap.toHx(key) + "' of " + (v == Val.NULL() ? "null" : "undefined"));
+			return throwError("TypeError", "Cannot read properties of " + (v == Val.NULL() ? "null" : "undefined") + " (reading '" + Heap.toHx(key) + "')");
 		}
 		return getProp(objProto, key);
 	}
@@ -584,8 +706,7 @@ class Rt {
 		if (t == Val.T_OBJ) {
 			var o = Val.asPtr(v);
 			objSetOwn(o, key, val);
-			// Bump protoEpoch if writing to a prototype object (conservative: bump only if key is method/fn or proto object)
-			if (Val.isFn(val)) Heap.bumpEpoch();
+			if (Heap.isProtoObj(o) || Val.isFn(val)) Heap.bumpEpoch();
 			return val;
 		}
 		if (t == Val.T_ARR) {
@@ -870,11 +991,7 @@ class Rt {
 			if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << 13));
 			var s = Val.asPtr(obj);
 			var idx = Val.isInt(key) ? Val.asInt(key) : Std.int(Val.asDbl(key));
-			if (idx >= 0 && idx < Heap.strLen(s)) {
-				var ch = Mem.getU8(s, Val.STR_DATA + idx);
-				if (ch < 128) return Val.ofStr(Mem.getPtr(Heap.ascii1, ch * 8));
-				return Val.ofStr(Heap.makeStrBytes(s.add(Val.STR_DATA + idx), 1));
-			}
+			if (idx >= 0 && idx < Heap.strLen(s)) return Val.ofStr(Heap.strCharStr(s, idx));
 			return Val.UNDEF();
 		}
 		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << 12));
@@ -934,6 +1051,7 @@ class Rt {
 				var ks = Val.isStr(key) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
 				Heap.dictSet(Mem.getPtr(o, Val.OBJ_SHAPE), ks, val);
+				if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 				return val;
 			}
 		}
@@ -968,6 +1086,7 @@ class Rt {
 	}
 
 	static function parseArrayIdx(s:Ptr):Int {
+		if (Heap.strIsU16(s)) return -1;
 		var len = Heap.strLen(s);
 		if (len <= 0 || len > 9) return -1;
 		var d = s.add(Val.STR_DATA);
@@ -997,6 +1116,27 @@ class Rt {
 		return true;
 	}
 
+	public static function toPrimitive(v:I64, preferStr:Bool):I64 {
+		if (!Val.isObj(v) && !Val.isArr(v) && !Val.isFn(v)) return v;
+		var m0 = preferStr ? sToString : sValueOf;
+		var m1 = preferStr ? sValueOf : sToString;
+		var f0 = getProp(v, m0);
+		if (hasExc) return Val.EXC();
+		if (Val.isFn(f0)) {
+			var r0 = callJsFn(f0, v, Ptr.nil(), 0);
+			if (r0 == Val.EXC()) return Val.EXC();
+			if (!Val.isObj(r0) && !Val.isArr(r0) && !Val.isFn(r0)) return r0;
+		}
+		var f1 = getProp(v, m1);
+		if (hasExc) return Val.EXC();
+		if (Val.isFn(f1)) {
+			var r1 = callJsFn(f1, v, Ptr.nil(), 0);
+			if (r1 == Val.EXC()) return Val.EXC();
+			if (!Val.isObj(r1) && !Val.isArr(r1) && !Val.isFn(r1)) return r1;
+		}
+		return throwError("TypeError", "Cannot convert object to primitive value");
+	}
+
 	public static function toNum(v:I64):Float {
 		if (Val.isInt(v)) return (Val.asInt(v) : Float);
 		if (Val.isDbl(v)) return Val.asDbl(v);
@@ -1004,10 +1144,10 @@ class Rt {
 		if (v == Val.NULL() || v == Val.FALSE()) return 0.0;
 		if (v == Val.TRUE()) return 1.0;
 		if (Val.isStr(v)) return strToNum(Val.asPtr(v));
-		if (Val.isObj(v) || Val.isArr(v)) {
-			var s = toStrPtr(v);
-			if (hasExc) return Math.NaN;
-			return strToNum(s);
+		if (Val.isObj(v) || Val.isArr(v) || Val.isFn(v)) {
+			var prim = toPrimitive(v, false);
+			if (hasExc || prim == Val.EXC()) return Math.NaN;
+			return toNum(prim);
 		}
 		return Math.NaN;
 	}
@@ -1024,13 +1164,28 @@ class Rt {
 	}
 
 	public static function strToNum(s:Ptr):Float {
-		var hs = StringTools.trim(Heap.toHx(s));
+		var raw = Heap.toHx(s);
+		var lo = 0, hi = raw.length;
+		while (lo < hi && helder.js.Seed.whitespace(raw.charCodeAt(lo))) lo++;
+		while (hi > lo && helder.js.Seed.whitespace(raw.charCodeAt(hi - 1))) hi--;
+		var hs = raw.substring(lo, hi);
 		if (hs.length == 0) return 0.0;
 		if (hs == "Infinity" || hs == "+Infinity") return Math.POSITIVE_INFINITY;
 		if (hs == "-Infinity") return Math.NEGATIVE_INFINITY;
-		if (StringTools.startsWith(hs, "0x") || StringTools.startsWith(hs, "0X")) {
-			var r = Std.parseInt(hs);
-			return r == null ? Math.NaN : (r : Float);
+		if (hs.length >= 2 && hs.charCodeAt(0) == 48) {
+			var c1 = hs.charCodeAt(1) | 32;
+			var rad = c1 == 120 ? 16 : (c1 == 111 ? 8 : (c1 == 98 ? 2 : 0));
+			if (rad > 0) {
+				if (hs.length == 2) return Math.NaN;
+				var acc = 0.0;
+				for (k in 2...hs.length) {
+					var c = hs.charCodeAt(k);
+					var d = c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 122 ? c - 87 : c >= 65 && c <= 90 ? c - 55 : 99;
+					if (d >= rad) return Math.NaN;
+					acc = acc * rad + d;
+				}
+				return acc;
+			}
 		}
 		// Validate characters so "12abc" -> NaN
 		var i = 0, n = hs.length;
@@ -1088,18 +1243,11 @@ class Rt {
 		if (v == Val.NULL()) return sNull;
 		if (v == Val.TRUE()) return sTrue;
 		if (v == Val.FALSE()) return sFalse;
-		if (Val.isArr(v)) return arrJoinStr(Val.asPtr(v), Heap.internHx(","));
-		if (Val.isObj(v)) {
-			var ts = getProp(v, sToString);
-			if (Val.isFn(ts) && Mem.getI32(Val.asPtr(ts), Val.FN_PROTO_ID) != -(B_OBJ_TOSTRING + 1)) {
-				var r = callJsFn(ts, v, Ptr.nil(), 0);
-				if (r == Val.EXC()) return Heap.emptyStr;
-				if (Val.isStr(r)) return Val.asPtr(r);
-				return toStrPtr(r);
-			}
-			return Heap.internHx("[object Object]");
+		if (Val.isObj(v) || Val.isArr(v) || Val.isFn(v)) {
+			var prim = toPrimitive(v, true);
+			if (hasExc || prim == Val.EXC()) return Heap.emptyStr;
+			return toStrPtr(prim);
 		}
-		if (Val.isFn(v)) return Heap.internHx("function () { [native code] }");
 		return sUndefined;
 	}
 
@@ -1118,17 +1266,18 @@ class Rt {
 
 	@:noInline
 	public static function addSlow(a:I64, b:I64):I64 {
-		if (Val.isStr(a) || Val.isStr(b)) {
-			var sa = toStrPtr(a); if (hasExc) return Val.EXC();
-			var sb = toStrPtr(b); if (hasExc) return Val.EXC();
+		var pa = (Val.isObj(a) || Val.isArr(a) || Val.isFn(a)) ? toPrimitive(a, false) : a;
+		if (hasExc || pa == Val.EXC()) return Val.EXC();
+		var pb = (Val.isObj(b) || Val.isArr(b) || Val.isFn(b)) ? toPrimitive(b, false) : b;
+		if (hasExc || pb == Val.EXC()) return Val.EXC();
+		if (Val.isStr(pa) || Val.isStr(pb)) {
+			var sa = toStrPtr(pa); if (hasExc) return Val.EXC();
+			var sb = toStrPtr(pb); if (hasExc) return Val.EXC();
 			return Val.ofStr(Heap.concatStr(sa, sb));
 		}
-		if (Val.isObj(a) || Val.isArr(a) || Val.isObj(b) || Val.isArr(b)) {
-			var sa = toStrPtr(a); if (hasExc) return Val.EXC();
-			var sb = toStrPtr(b); if (hasExc) return Val.EXC();
-			return Val.ofStr(Heap.concatStr(sa, sb));
-		}
-		return Val.ofNum(toNum(a) + toNum(b));
+		var fa = toNum(pa); if (hasExc) return Val.EXC();
+		var fb = toNum(pb); if (hasExc) return Val.EXC();
+		return Val.ofNum(fa + fb);
 	}
 
 	public static inline function subVals(a:I64, b:I64):I64 {
@@ -1139,7 +1288,9 @@ class Rt {
 			return Val.ofDbl((Val.asInt(a) : Float) - (Val.asInt(b) : Float));
 		}
 		if (Val.isNum(a) && Val.isNum(b)) return Val.ofNum(Val.toNumFast(a) - Val.toNumFast(b));
-		return Val.ofNum(toNum(a) - toNum(b));
+		var fa = toNum(a); if (hasExc) return Val.EXC();
+		var fb = toNum(b); if (hasExc) return Val.EXC();
+		return Val.ofNum(fa - fb);
 	}
 
 	public static inline function mulVals(a:I64, b:I64):I64 {
@@ -1151,12 +1302,16 @@ class Rt {
 			return Val.ofDbl((ia : Float) * (ib : Float));
 		}
 		if (Val.isNum(a) && Val.isNum(b)) return Val.ofNum(Val.toNumFast(a) * Val.toNumFast(b));
-		return Val.ofNum(toNum(a) * toNum(b));
+		var fa = toNum(a); if (hasExc) return Val.EXC();
+		var fb = toNum(b); if (hasExc) return Val.EXC();
+		return Val.ofNum(fa * fb);
 	}
 
 	public static inline function divVals(a:I64, b:I64):I64 {
 		var fa = Val.isNum(a) ? Val.toNumFast(a) : toNum(a);
+		if (hasExc) return Val.EXC();
 		var fb = Val.isNum(b) ? Val.toNumFast(b) : toNum(b);
+		if (hasExc) return Val.EXC();
 		return Val.ofNum(fa / fb);
 	}
 
@@ -1169,7 +1324,9 @@ class Rt {
 			}
 		}
 		var fa = Val.isNum(a) ? Val.toNumFast(a) : toNum(a);
+		if (hasExc) return Val.EXC();
 		var fb = Val.isNum(b) ? Val.toNumFast(b) : toNum(b);
+		if (hasExc) return Val.EXC();
 		return Val.ofNum(fa % fb);
 	}
 
@@ -1194,6 +1351,18 @@ class Rt {
 		if (Val.isStr(a) && Val.isNum(b)) return strToNum(Val.asPtr(a)) == Val.toNumFast(b);
 		if (Val.isBool(a)) return looseEq(Val.ofInt(a == Val.TRUE() ? 1 : 0), b);
 		if (Val.isBool(b)) return looseEq(a, Val.ofInt(b == Val.TRUE() ? 1 : 0));
+		var aObj = Val.isObj(a) || Val.isArr(a) || Val.isFn(a);
+		var bObj = Val.isObj(b) || Val.isArr(b) || Val.isFn(b);
+		if (aObj && !bObj) {
+			var pa = toPrimitive(a, false);
+			if (hasExc || pa == Val.EXC()) return false;
+			return looseEq(pa, b);
+		}
+		if (!aObj && bObj) {
+			var pb = toPrimitive(b, false);
+			if (hasExc || pb == Val.EXC()) return false;
+			return looseEq(a, pb);
+		}
 		return false;
 	}
 
@@ -1212,11 +1381,16 @@ class Rt {
 
 	@:noInline
 	static function relCmpSlow(a:I64, b:I64, op:Int):Bool {
-		if (Val.isStr(a) && Val.isStr(b)) {
-			var c = Heap.strCmp(Val.asPtr(a), Val.asPtr(b));
+		var pa = (Val.isObj(a) || Val.isArr(a) || Val.isFn(a)) ? toPrimitive(a, false) : a;
+		if (hasExc || pa == Val.EXC()) return false;
+		var pb = (Val.isObj(b) || Val.isArr(b) || Val.isFn(b)) ? toPrimitive(b, false) : b;
+		if (hasExc || pb == Val.EXC()) return false;
+		if (Val.isStr(pa) && Val.isStr(pb)) {
+			var c = Heap.strCmp(Val.asPtr(pa), Val.asPtr(pb));
 			return switch op { case 0: c < 0; case 1: c <= 0; case 2: c > 0; case _: c >= 0; };
 		}
-		var fa = toNum(a), fb = toNum(b);
+		var fa = toNum(pa); if (hasExc) return false;
+		var fb = toNum(pb); if (hasExc) return false;
 		return switch op { case 0: fa < fb; case 1: fa <= fb; case 2: fa > fb; case _: fa >= fb; };
 	}
 
@@ -1277,113 +1451,236 @@ class Rt {
 
 	// ---- for..in with Shape.enumCache ----
 
-	public static function getOwnKeysArr(v:I64):Ptr {
+	// ECMA-262 OrdinaryOwnPropertyKeys order: ascending array indices first, then string keys in insertion order
+	static function orderKeys(raw:Array<Ptr>, objPtr:Ptr, skipNonEnum:Bool):Ptr {
+		var idxs:Array<{n:Int, k:Ptr}> = [];
+		var strs:Array<Ptr> = [];
+		for (k in raw) {
+			if (skipNonEnum && isNonEnum(objPtr, k)) continue;
+			var idx = parseArrayIdx(k);
+			if (idx >= 0) idxs.push({n: idx, k: k});
+			else strs.push(k);
+		}
+		if (idxs.length > 1) idxs.sort((a, b) -> a.n - b.n);
+		var total = idxs.length + strs.length;
+		var arr = Heap.newArr(total, total, Val.ELEM_VAL, arrProto);
+		var data = Mem.getPtr(arr, Val.ARR_DATA);
+		var pos = 0;
+		for (it in idxs) Mem.setI64(data, (pos++) * 8, Val.ofStr(it.k));
+		for (k in strs) Mem.setI64(data, (pos++) * 8, Val.ofStr(k));
+		return arr;
+	}
+
+	public static function getOwnKeysArr(v:I64, includeNonEnum:Bool = false):Ptr {
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+			var raw:Array<Ptr> = [];
 			if (sid != 0) {
 				var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
-				var ec = Mem.getPtr(sh, Val.SH_ENUM);
-				if (!ec.isNull()) return ec;
 				var cnt = Mem.getI32(sh, Val.SH_COUNT);
-				var arr = Heap.newArr(cnt, cnt, Val.ELEM_VAL, arrProto);
-				var data = Mem.getPtr(arr, Val.ARR_DATA);
+				raw.resize(cnt);
 				var cur = sh;
 				var pos = cnt - 1;
 				while (!cur.isNull() && pos >= 0) {
 					var k = Mem.getPtr(cur, Val.SH_KEY);
-					if (!k.isNull()) Mem.setI64(data, (pos--) * 8, Val.ofStr(k));
+					if (!k.isNull()) raw[pos--] = k;
 					cur = Mem.getPtr(cur, Val.SH_PARENT);
 				}
-				Mem.setPtr(sh, Val.SH_ENUM, arr);
-				return arr;
+			} else {
+				var d = Mem.getPtr(o, Val.OBJ_SHAPE);
+				var oc = Mem.getI32(d, Val.DICT_OCOUNT);
+				var ord = Mem.getPtr(d, Val.DICT_ORDER);
+				for (i in 0...oc) {
+					var k = Mem.getPtr(ord, i * 8);
+					if (Heap.dictGet(d, k) != Val.HOLE()) raw.push(k);
+				}
 			}
-			// Dict mode
-			var d = Mem.getPtr(o, Val.OBJ_SHAPE);
-			var oc = Mem.getI32(d, Val.DICT_OCOUNT);
-			var ord = Mem.getPtr(d, Val.DICT_ORDER);
-			var arr = Heap.newArr(0, Mem.getI32(d, Val.DICT_COUNT), Val.ELEM_VAL, arrProto);
-			for (i in 0...oc) {
-				var k = Mem.getPtr(ord, i * 8);
-				if (Heap.dictGet(d, k) != Val.HOLE()) Heap.arrPush(arr, Val.ofStr(k));
-			}
-			return arr;
+			return orderKeys(raw, o, !includeNonEnum);
 		}
 		if (Val.isArr(v)) {
 			var a = Val.asPtr(v);
 			var n = Mem.getI32(a, Val.ARR_LEN);
+			var out = Heap.newArr(0, n, Val.ELEM_VAL, arrProto);
+			for (i in 0...n) {
+				if (Heap.arrHas(a, i)) Heap.arrPush(out, Val.ofStr(intToStrPtr(i)));
+			}
+			var pr = Mem.getPtr(a, Val.ARR_PROPS);
+			if (!pr.isNull()) {
+				var pk = getOwnKeysArr(Val.ofObj(pr), includeNonEnum);
+				var pn = Mem.getI32(pk, Val.ARR_LEN);
+				var pd = Mem.getPtr(pk, Val.ARR_DATA);
+				for (i in 0...pn) Heap.arrPush(out, Mem.getI64(pd, i * 8));
+			}
+			return out;
+		}
+		if (Val.isStr(v)) {
+			var s = Val.asPtr(v);
+			var n = Heap.strLen(s);
 			var arr = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
 			var data = Mem.getPtr(arr, Val.ARR_DATA);
 			for (i in 0...n) Mem.setI64(data, i * 8, Val.ofStr(intToStrPtr(i)));
 			return arr;
 		}
+		if (Val.isFn(v)) {
+			var pr = Mem.getPtr(Val.asPtr(v), Val.FN_PROPS);
+			if (!pr.isNull()) return getOwnKeysArr(Val.ofObj(pr), includeNonEnum);
+		}
 		return Heap.newArr(0, 0, Val.ELEM_VAL, arrProto);
 	}
 
-	// ForIn iterator object: small 16-byte struct stored as TAG_OBJ? Even simpler: 16-byte Arr/Obj?
-	// Store as raw Ptr tagged TAG_CELL: [0]=keysArr(Ptr), [8]=idx(i32), [12]=len(i32)
+	public static function hasOwnProp(o:I64, k:Ptr):Bool {
+		if (Val.isObj(o)) return objGetOwn(Val.asPtr(o), k) != Val.HOLE();
+		if (Val.isArr(o)) {
+			var a = Val.asPtr(o);
+			if (k == sLength) return true;
+			var idx = parseArrayIdx(k);
+			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN)) return Heap.arrHas(a, idx);
+			var pr = Mem.getPtr(a, Val.ARR_PROPS);
+			return !pr.isNull() && objGetOwn(pr, k) != Val.HOLE();
+		}
+		if (Val.isStr(o)) {
+			if (k == sLength) return true;
+			var idx = parseArrayIdx(k);
+			return idx >= 0 && idx < Heap.strLen(Val.asPtr(o));
+		}
+		if (Val.isFn(o)) {
+			var f = Val.asPtr(o);
+			if (k == sPrototype && Mem.getI32(f, Val.FN_PROTO_ID) >= 0) return true;
+			var pr = Mem.getPtr(f, Val.FN_PROPS);
+			return !pr.isNull() && objGetOwn(pr, k) != Val.HOLE();
+		}
+		return false;
+	}
+
+	// ForIn iterator: walks own + prototype chain enumerable keys (deduplicated)
 	public static function forInStart(v:I64):I64 {
-		var keys = getOwnKeysArr(v);
-		var it = Heap.alloc(16);
-		Mem.setPtr(it, 0, keys);
-		Mem.setI32(it, 8, 0);
-		Mem.setI32(it, 12, Mem.getI32(keys, Val.ARR_LEN));
+		var out = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
+		if (v != Val.NULL() && v != Val.UNDEF()) {
+			var seen = new Map<String, Bool>();
+			var cur = v;
+			var depth = 0;
+			while (depth < 64 && (Val.isObj(cur) || Val.isArr(cur) || Val.isStr(cur) || Val.isFn(cur))) {
+				var ks = getOwnKeysArr(cur, false);
+				var kn = Mem.getI32(ks, Val.ARR_LEN);
+				var kd = Mem.getPtr(ks, Val.ARR_DATA);
+				for (i in 0...kn) {
+					var kv = Mem.getI64(kd, i * 8);
+					var hs = Heap.toHx(Val.asPtr(kv));
+					if (!seen.exists(hs)) {
+						seen.set(hs, true);
+						Heap.arrPush(out, kv);
+					}
+				}
+				if (Val.isObj(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
+				else if (Val.isArr(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.ARR_PROTO);
+				else if (Val.isFn(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.FN_PROTO);
+				else break;
+				depth++;
+			}
+		}
+		var it = Heap.newIter(Val.ofArr(out), v, Mem.getI32(out, Val.ARR_LEN));
 		return Val.ofCell(it);
 	}
 
-	public static inline function forInNext(iterVal:I64):I64 {
+	static function forInKeyStillExists(target:I64, keyPtr:Ptr):Bool {
+		if (Val.isArr(target)) {
+			var a = Val.asPtr(target);
+			var idx = parseArrayIdx(keyPtr);
+			if (idx >= 0) return idx < Mem.getI32(a, Val.ARR_LEN) && Heap.arrHas(a, idx);
+			return inOp(Val.ofStr(keyPtr), target);
+		}
+		if (Val.isObj(target)) return inOp(Val.ofStr(keyPtr), target);
+		return true;
+	}
+
+	public static function forInNext(iterVal:I64):I64 {
 		var it = Val.asPtr(iterVal);
-		var idx = Mem.getI32(it, 8);
-		var len = Mem.getI32(it, 12);
-		if (idx >= len) return Val.HOLE();
-		Mem.setI32(it, 8, idx + 1);
-		var keys = Mem.getPtr(it, 0);
-		return Mem.getI64(Mem.getPtr(keys, Val.ARR_DATA), idx * 8);
+		var idx = Mem.getI32(it, 16);
+		var len = Mem.getI32(it, 20);
+		var keys = Val.asPtr(Mem.getI64(it, 0));
+		var target = Mem.getI64(it, 8);
+		var kd = Mem.getPtr(keys, Val.ARR_DATA);
+		while (idx < len) {
+			var kv = Mem.getI64(kd, idx * 8);
+			idx++;
+			if (forInKeyStillExists(target, Val.asPtr(kv))) {
+				Mem.setI32(it, 16, idx);
+				return kv;
+			}
+		}
+		Mem.setI32(it, 16, idx);
+		return Val.HOLE();
 	}
 
 	// ---- Array.prototype.join (fast byte buffer) ----
 
-	static var joinBuf:Ptr = Ptr.nil();
-	static var joinCap:Int = 0;
+	static var joinActive:Array<Ptr> = [];
 
 	static function arrJoinStr(a:Ptr, sep:Ptr):Ptr {
 		var n = Mem.getI32(a, Val.ARR_LEN);
 		if (n == 0) return Heap.emptyStr;
+		for (p in joinActive) if (p == a) return Heap.emptyStr;
+		joinActive.push(a);
+		var wide = Heap.strIsU16(sep);
 		var sepLen = Heap.strLen(sep);
 		var sepData = sep.add(Val.STR_DATA);
-		if (joinCap < 1024) {
-			joinCap = 4096;
-			joinBuf = LibC.malloc((joinCap : I64));
-		}
+		var cap = n * 8 + 64;
+		if (cap < 256) cap = 256;
+		var buf = LibC.malloc(((wide ? cap * 2 : cap) : I64));
 		var pos = 0;
+		inline function widenBuf() {
+			var nb = LibC.malloc((cap * 2 : I64));
+			for (k in 0...pos) Mem.setI16(nb, k * 2, Mem.getU8(buf, k));
+			LibC.free(buf);
+			buf = nb;
+			wide = true;
+		}
+		inline function growBuf(need:Int) {
+			if (pos + need > cap) {
+				cap = (pos + need) * 2 + 64;
+				var nb = LibC.malloc(((wide ? cap * 2 : cap) : I64));
+				if (wide) {
+					for (k in 0...pos) Mem.setI16(nb, k * 2, Mem.getU16(buf, k * 2));
+				} else {
+					for (k in 0...pos) Mem.setI8(nb, k, Mem.getU8(buf, k));
+				}
+				LibC.free(buf);
+				buf = nb;
+			}
+		}
 		for (i in 0...n) {
 			if (i > 0 && sepLen > 0) {
-				if (pos + sepLen > joinCap) {
-					joinCap = (pos + sepLen) * 2;
-					var nb = LibC.malloc((joinCap : I64));
-					for (k in 0...pos) Mem.setI8(nb, k, Mem.getU8(joinBuf, k));
-					LibC.free(joinBuf);
-					joinBuf = nb;
+				growBuf(sepLen);
+				if (wide) {
+					for (k in 0...sepLen) Mem.setI16(buf, (pos++) * 2, Heap.strCodeAt(sep, k));
+				} else {
+					for (k in 0...sepLen) Mem.setI8(buf, pos++, Mem.getU8(sepData, k));
 				}
-				for (k in 0...sepLen) Mem.setI8(joinBuf, pos++, Mem.getU8(sepData, k));
 			}
 			var el = Heap.arrGet(a, i);
-			if (el != Val.UNDEF() && el != Val.NULL()) {
+			if (el != Val.UNDEF() && el != Val.NULL() && el != Val.HOLE()) {
 				var s = toStrPtr(el);
-				if (hasExc) return Heap.emptyStr;
-				var sl = Heap.strLen(s);
-				if (pos + sl > joinCap) {
-					joinCap = (pos + sl) * 2 + 64;
-					var nb = LibC.malloc((joinCap : I64));
-					for (k in 0...pos) Mem.setI8(nb, k, Mem.getU8(joinBuf, k));
-					LibC.free(joinBuf);
-					joinBuf = nb;
+				if (hasExc) {
+					LibC.free(buf);
+					joinActive.pop();
+					return Heap.emptyStr;
 				}
-				var sd = s.add(Val.STR_DATA);
-				for (k in 0...sl) Mem.setI8(joinBuf, pos++, Mem.getU8(sd, k));
+				if (!wide && Heap.strIsU16(s)) widenBuf();
+				var sl = Heap.strLen(s);
+				growBuf(sl);
+				if (wide) {
+					for (k in 0...sl) Mem.setI16(buf, (pos++) * 2, Heap.strCodeAt(s, k));
+				} else {
+					var sd = s.add(Val.STR_DATA);
+					for (k in 0...sl) Mem.setI8(buf, pos++, Mem.getU8(sd, k));
+				}
 			}
 		}
-		return Heap.makeStrBytes(joinBuf, pos);
+		joinActive.pop();
+		var out = wide ? Heap.makeStrU16(buf, pos) : Heap.makeStrBytes(buf, pos);
+		LibC.free(buf);
+		return out;
 	}
 
 	// ---- Fast Zero-Alloc MergeSort for Array.prototype.sort ----
@@ -1449,19 +1746,37 @@ class Rt {
 		return true;
 	}
 
-	// ---- Fast JSON.stringify ----
+	// ---- ECMA-262 JSON.stringify (with fast path + replacer/space/toJSON/UTF-16) ----
 
 	static var jbuf:Ptr = Ptr.nil();
 	static var jpos:Int = 0;
 	static var jcap:Int = 0;
+	static var jWide:Bool = false;
+	static var jGap:Ptr = Ptr.nil();
+	static var jReplFn:I64 = (0 : I64);
+	static var jReplList:Array<Ptr> = null;
+
+	static inline function jWiden() {
+		if (jWide) return;
+		var ncap = jcap < 512 ? 512 : jcap;
+		var nb = LibC.malloc((ncap * 2 : I64));
+		if (!jbuf.isNull()) {
+			for (i in 0...jpos) Mem.setI16(nb, i * 2, Mem.getU8(jbuf, i));
+			LibC.free(jbuf);
+		}
+		jbuf = nb;
+		jcap = ncap;
+		jWide = true;
+	}
 
 	static inline function jEnsure(need:Int) {
 		if (jpos + need > jcap) {
 			var ncap = jcap == 0 ? 1024 : jcap * 2;
 			while (ncap < jpos + need) ncap <<= 1;
-			var nb = LibC.malloc((ncap : I64));
+			var nb = LibC.malloc(((jWide ? ncap * 2 : ncap) : I64));
 			if (!jbuf.isNull()) {
-				for (i in 0...jpos) Mem.setI8(nb, i, Mem.getU8(jbuf, i));
+				if (jWide) for (i in 0...jpos) Mem.setI16(nb, i * 2, Mem.getU16(jbuf, i * 2))
+				else for (i in 0...jpos) Mem.setI8(nb, i, Mem.getU8(jbuf, i));
 				LibC.free(jbuf);
 			}
 			jbuf = nb;
@@ -1469,48 +1784,133 @@ class Rt {
 		}
 	}
 
-	static inline function jChar(c:Int) { jEnsure(1); Mem.setI8(jbuf, jpos++, c); }
-	static function jBytes(p:Ptr, len:Int) {
-		jEnsure(len);
-		for (i in 0...len) Mem.setI8(jbuf, jpos++, Mem.getU8(p, i));
+	static inline function jChar(c:Int) {
+		if (c > 0xFF && !jWide) jWiden();
+		jEnsure(1);
+		if (jWide) Mem.setI16(jbuf, (jpos++) * 2, c);
+		else Mem.setI8(jbuf, jpos++, c);
 	}
-	static function jStr(s:Ptr) { jBytes(s.add(Val.STR_DATA), Heap.strLen(s)); }
+
+	static function jStr(s:Ptr) {
+		var len = Heap.strLen(s);
+		if (len == 0) return;
+		if (!jWide && Heap.strIsU16(s)) jWiden();
+		jEnsure(len);
+		if (jWide) {
+			for (i in 0...len) Mem.setI16(jbuf, (jpos++) * 2, Heap.strCodeAt(s, i));
+		} else {
+			var p = s.add(Val.STR_DATA);
+			for (i in 0...len) Mem.setI8(jbuf, jpos++, Mem.getU8(p, i));
+		}
+	}
+
+	static function jWriteU4(c:Int) {
+		jEnsure(6);
+		jChar(92); jChar(117);
+		var sh = 12;
+		while (sh >= 0) {
+			var d = (c >>> sh) & 15;
+			jChar(d < 10 ? 48 + d : 87 + d);
+			sh -= 4;
+		}
+	}
 
 	static function jQuoteStr(s:Ptr) {
 		var len = Heap.strLen(s);
-		var d = s.add(Val.STR_DATA);
-		jEnsure(len + 2);
-		Mem.setI8(jbuf, jpos++, 34); // "
-		for (i in 0...len) {
-			var c = Mem.getU8(d, i);
-			if (c == 34 || c == 92) {
-				jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, c);
-			} else if (c == 10) {
-				jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 110);
-			} else if (c == 13) {
-				jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 114);
-			} else if (c == 9) {
-				jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 116);
-			} else if (c == 8) {
-				jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 98);
-			} else if (c == 12) {
-				jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 102);
-			} else if (c < 32) {
-				jEnsure(6);
-				Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 117);
-				Mem.setI8(jbuf, jpos++, 48); Mem.setI8(jbuf, jpos++, 48);
-				var hi = (c >> 4) & 15, lo = c & 15;
-				Mem.setI8(jbuf, jpos++, hi < 10 ? 48 + hi : 87 + hi);
-				Mem.setI8(jbuf, jpos++, lo < 10 ? 48 + lo : 87 + lo);
-			} else {
-				jEnsure(1); Mem.setI8(jbuf, jpos++, c);
+		var isU16 = Heap.strIsU16(s);
+		if (!isU16 && !jWide) {
+			var d = s.add(Val.STR_DATA);
+			jEnsure(len + 2);
+			Mem.setI8(jbuf, jpos++, 34); // "
+			for (i in 0...len) {
+				var c = Mem.getU8(d, i);
+				if (c == 34 || c == 92) {
+					jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, c);
+				} else if (c == 10) {
+					jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 110);
+				} else if (c == 13) {
+					jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 114);
+				} else if (c == 9) {
+					jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 116);
+				} else if (c == 8) {
+					jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 98);
+				} else if (c == 12) {
+					jEnsure(2); Mem.setI8(jbuf, jpos++, 92); Mem.setI8(jbuf, jpos++, 102);
+				} else if (c < 32) {
+					jWriteU4(c);
+				} else {
+					jEnsure(1); Mem.setI8(jbuf, jpos++, c);
+				}
 			}
+			jEnsure(1);
+			Mem.setI8(jbuf, jpos++, 34);
+			return;
 		}
-		jEnsure(1);
-		Mem.setI8(jbuf, jpos++, 34);
+		jChar(34);
+		var i = 0;
+		while (i < len) {
+			var c = Heap.strCodeAt(s, i);
+			if (c == 34 || c == 92) { jChar(92); jChar(c); }
+			else if (c == 10) { jChar(92); jChar(110); }
+			else if (c == 13) { jChar(92); jChar(114); }
+			else if (c == 9) { jChar(92); jChar(116); }
+			else if (c == 8) { jChar(92); jChar(98); }
+			else if (c == 12) { jChar(92); jChar(102); }
+			else if (c < 32) { jWriteU4(c); }
+			else if (c >= 0xD800 && c <= 0xDBFF) {
+				if (i + 1 < len) {
+					var lo = Heap.strCodeAt(s, i + 1);
+					if (lo >= 0xDC00 && lo <= 0xDFFF) {
+						jChar(c); jChar(lo);
+						i += 2;
+						continue;
+					}
+				}
+				jWriteU4(c);
+			} else if (c >= 0xDC00 && c <= 0xDFFF) {
+				jWriteU4(c);
+			} else {
+				jChar(c);
+			}
+			i++;
+		}
+		jChar(34);
 	}
 
-	static function jsonStringifyVal(v:I64) {
+	static var jsonActive:Array<Ptr> = [];
+
+	static function jIndent(depth:Int) {
+		jChar(10);
+		for (_ in 0...depth) jStr(jGap);
+	}
+
+	static function jsonTransform(holder:I64, keyStr:Ptr, v:I64):I64 {
+		if (Val.isObj(v) || Val.isArr(v)) {
+			var tj = getProp(v, sToJSON);
+			if (hasExc) return Val.EXC();
+			if (Val.isFn(tj)) {
+				var a1 = Mem.stack(8);
+				Mem.setI64(a1, 0, Val.ofStr(keyStr));
+				v = callJsFn(tj, v, a1, 1);
+				if (v == Val.EXC() || hasExc) return Val.EXC();
+			}
+		}
+		if (jReplFn != (0 : I64)) {
+			var a2 = Mem.stack(16);
+			Mem.setI64(a2, 0, Val.ofStr(keyStr));
+			Mem.setI64(a2, 8, v);
+			v = callJsFn(jReplFn, holder, a2, 2);
+			if (v == Val.EXC() || hasExc) return Val.EXC();
+		}
+		return v;
+	}
+
+	static inline function jsonIsOmitted(v:I64):Bool {
+		return v == Val.UNDEF() || v == Val.HOLE() || Val.isFn(v);
+	}
+
+	static function jsonStringifyVal(v:I64, depth:Int) {
+		if (hasExc) return;
 		if (Val.isInt(v)) { jStr(intToStrPtr(Val.asInt(v))); return; }
 		if (Val.isDbl(v)) {
 			var f = Val.asDbl(v);
@@ -1524,53 +1924,107 @@ class Rt {
 		if (Val.isStr(v)) { jQuoteStr(Val.asPtr(v)); return; }
 		if (Val.isArr(v)) {
 			var a = Val.asPtr(v);
+			for (p in jsonActive) if (p == a) { throwError("TypeError", "Converting circular structure to JSON"); return; }
+			jsonActive.push(a);
 			var n = Mem.getI32(a, Val.ARR_LEN);
 			jChar(91); // [
-			for (i in 0...n) {
-				if (i > 0) jChar(44);
-				var el = Heap.arrGet(a, i);
-				if (el == Val.UNDEF() || Val.isFn(el)) jStr(sNull);
-				else jsonStringifyVal(el);
+			if (n > 0) {
+				var hasGap = !jGap.isNull() && Heap.strLen(jGap) > 0;
+				for (i in 0...n) {
+					if (i > 0) jChar(44);
+					if (hasGap) jIndent(depth + 1);
+					var rawEl = Heap.arrGet(a, i);
+					if (rawEl == Val.HOLE()) rawEl = Val.UNDEF();
+					var el = jsonTransform(v, intToStrPtr(i), rawEl);
+					if (hasExc) { jsonActive.pop(); return; }
+					if (jsonIsOmitted(el)) jStr(sNull);
+					else jsonStringifyVal(el, depth + 1);
+					if (hasExc) { jsonActive.pop(); return; }
+				}
+				if (hasGap) jIndent(depth);
 			}
 			jChar(93); // ]
+			jsonActive.pop();
 			return;
 		}
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
+			for (p in jsonActive) if (p == o) { throwError("TypeError", "Converting circular structure to JSON"); return; }
+			jsonActive.push(o);
+			var hasGap = !jGap.isNull() && Heap.strLen(jGap) > 0;
 			jChar(123); // {
 			var first = true;
-			var keys = getOwnKeysArr(v);
-			var n = Mem.getI32(keys, Val.ARR_LEN);
-			var kd = Mem.getPtr(keys, Val.ARR_DATA);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
-			for (i in 0...n) {
-				var k = Val.asPtr(Mem.getI64(kd, i * 8));
-				var val = sid != 0 ? Heap.objGetSlot(o, i) : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), k);
-				if (val == Val.UNDEF() || val == Val.HOLE() || Val.isFn(val)) continue;
-				if (!first) jChar(44);
-				first = false;
-				jQuoteStr(k);
-				jChar(58);
-				jsonStringifyVal(val);
+			if (jReplList != null) {
+				for (k in jReplList) {
+					var rawVal = getProp(v, k);
+					if (hasExc) { jsonActive.pop(); return; }
+					var val = jsonTransform(v, k, rawVal);
+					if (hasExc) { jsonActive.pop(); return; }
+					if (jsonIsOmitted(val)) continue;
+					if (!first) jChar(44);
+					if (hasGap) jIndent(depth + 1);
+					first = false;
+					jQuoteStr(k);
+					jChar(58);
+					if (hasGap) jChar(32);
+					jsonStringifyVal(val, depth + 1);
+					if (hasExc) { jsonActive.pop(); return; }
+				}
+			} else {
+				var keys = getOwnKeysArr(v);
+				var n = Mem.getI32(keys, Val.ARR_LEN);
+				var kd = Mem.getPtr(keys, Val.ARR_DATA);
+				for (i in 0...n) {
+					var k = Val.asPtr(Mem.getI64(kd, i * 8));
+					var rawVal = sid != 0 ? objGetOwn(o, k) : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), k);
+					if (rawVal == Val.HOLE()) continue;
+					var val = jsonTransform(v, k, rawVal);
+					if (hasExc) { jsonActive.pop(); return; }
+					if (jsonIsOmitted(val)) continue;
+					if (!first) jChar(44);
+					if (hasGap) jIndent(depth + 1);
+					first = false;
+					jQuoteStr(k);
+					jChar(58);
+					if (hasGap) jChar(32);
+					jsonStringifyVal(val, depth + 1);
+					if (hasExc) { jsonActive.pop(); return; }
+				}
 			}
+			if (!first && hasGap) jIndent(depth);
 			jChar(125); // }
+			jsonActive.pop();
 			return;
 		}
 		jStr(sNull);
 	}
 
-	// ---- Fast JSON.parse directly on raw UTF-8 Str* ----
+	// ---- Strict ECMA-262 JSON.parse directly on Latin-1 / UTF-16 Str* ----
 
+	static var jpStr:Ptr = Ptr.nil();
 	static var jpData:Ptr = Ptr.nil();
+	static var jpU16:Bool = false;
 	static var jpPos:Int = 0;
 	static var jpLen:Int = 0;
 
+	static inline function jpAt(i:Int):Int {
+		return jpU16 ? Mem.getU16(jpData, i * 2) : Mem.getU8(jpData, i);
+	}
+
 	static inline function jpSkipWs() {
 		while (jpPos < jpLen) {
-			var c = Mem.getU8(jpData, jpPos);
+			var c = jpAt(jpPos);
 			if (c == 32 || c == 9 || c == 10 || c == 13) jpPos++;
 			else break;
 		}
+	}
+
+	static inline function hexDigit(h:Int):Int {
+		if (h >= 48 && h <= 57) return h - 48;
+		if (h >= 97 && h <= 102) return h - 87;
+		if (h >= 65 && h <= 70) return h - 55;
+		return -1;
 	}
 
 	static function jpParseStr():Ptr {
@@ -1578,53 +2032,56 @@ class Rt {
 		var start = jpPos;
 		var hasEsc = false;
 		while (jpPos < jpLen) {
-			var c = Mem.getU8(jpData, jpPos);
+			var c = jpAt(jpPos);
 			if (c == 34) {
 				var end = jpPos++;
-				if (!hasEsc) return Heap.makeStrBytes(jpData.add(start), end - start);
-				// Slow path with escapes
-				var buf = LibC.malloc((end - start + 4 : I64));
+				if (!hasEsc) return Heap.strSlice(jpStr, start, end - start);
+				// Slow path with escapes (stores exact UTF-16 code units, canonicalized to Latin-1 if <= 0xFF)
+				var buf = LibC.malloc(((end - start + 4) * 2 : I64));
 				var out = 0, p = start;
 				while (p < end) {
-					var ch = Mem.getU8(jpData, p++);
-					if (ch == 92 && p < end) {
-						var e = Mem.getU8(jpData, p++);
+					var ch = jpAt(p++);
+					if (ch == 92) {
+						if (p >= end) { LibC.free(buf); throwError("SyntaxError", "Unterminated escape in JSON"); return Heap.emptyStr; }
+						var e = jpAt(p++);
 						switch e {
-							case 34 | 92 | 47: Mem.setI8(buf, out++, e);
-							case 110: Mem.setI8(buf, out++, 10);
-							case 114: Mem.setI8(buf, out++, 13);
-							case 116: Mem.setI8(buf, out++, 9);
-							case 98:  Mem.setI8(buf, out++, 8);
-							case 102: Mem.setI8(buf, out++, 12);
+							case 34 | 92 | 47: Mem.setI16(buf, (out++) * 2, e);
+							case 110: Mem.setI16(buf, (out++) * 2, 10);
+							case 114: Mem.setI16(buf, (out++) * 2, 13);
+							case 116: Mem.setI16(buf, (out++) * 2, 9);
+							case 98:  Mem.setI16(buf, (out++) * 2, 8);
+							case 102: Mem.setI16(buf, (out++) * 2, 12);
 							case 117:
+								if (p + 4 > end) { LibC.free(buf); throwError("SyntaxError", "Invalid \\u escape in JSON"); return Heap.emptyStr; }
 								var code = 0;
 								for (_ in 0...4) {
-									if (p >= end) break;
-									var h = Mem.getU8(jpData, p++);
-									var d = h >= 48 && h <= 57 ? h - 48 : (h | 32) >= 97 && (h | 32) <= 102 ? (h | 32) - 87 : 0;
+									var d = hexDigit(jpAt(p++));
+									if (d < 0) { LibC.free(buf); throwError("SyntaxError", "Invalid \\u hex digit in JSON"); return Heap.emptyStr; }
 									code = (code << 4) | d;
 								}
-								if (code < 0x80) Mem.setI8(buf, out++, code);
-								else if (code < 0x800) {
-									Mem.setI8(buf, out++, 0xC0 | (code >> 6));
-									Mem.setI8(buf, out++, 0x80 | (code & 0x3F));
-								} else {
-									Mem.setI8(buf, out++, 0xE0 | (code >> 12));
-									Mem.setI8(buf, out++, 0x80 | ((code >> 6) & 0x3F));
-									Mem.setI8(buf, out++, 0x80 | (code & 0x3F));
-								}
-							case _: Mem.setI8(buf, out++, e);
+								Mem.setI16(buf, (out++) * 2, code);
+							case _:
+								LibC.free(buf);
+								throwError("SyntaxError", "Invalid escape character in JSON");
+								return Heap.emptyStr;
 						}
 					} else {
-						Mem.setI8(buf, out++, ch);
+						Mem.setI16(buf, (out++) * 2, ch);
 					}
 				}
-				var r = Heap.makeStrBytes(buf, out);
+				var r = Heap.makeStrU16(buf, out);
 				LibC.free(buf);
 				return r;
 			}
-			if (c == 92) { hasEsc = true; jpPos += 2; }
-			else jpPos++;
+			if (c < 0x20) {
+				throwError("SyntaxError", "Unescaped control character in JSON string");
+				return Heap.emptyStr;
+			}
+			if (c == 92) {
+				hasEsc = true;
+				if (jpPos + 1 >= jpLen) { throwError("SyntaxError", "Unterminated string in JSON"); return Heap.emptyStr; }
+				jpPos += 2;
+			} else jpPos++;
 		}
 		throwError("SyntaxError", "Unterminated string in JSON");
 		return Heap.emptyStr;
@@ -1633,7 +2090,7 @@ class Rt {
 	static function jpParseVal():I64 {
 		jpSkipWs();
 		if (jpPos >= jpLen) return throwError("SyntaxError", "Unexpected end of JSON");
-		var c = Mem.getU8(jpData, jpPos);
+		var c = jpAt(jpPos);
 		if (c == 34) {
 			var s = jpParseStr();
 			return hasExc ? Val.EXC() : Val.ofStr(s);
@@ -1642,21 +2099,21 @@ class Rt {
 			jpPos++;
 			var o = Heap.newObj(objProto);
 			jpSkipWs();
-			if (jpPos < jpLen && Mem.getU8(jpData, jpPos) == 125) { jpPos++; return Val.ofObj(o); }
+			if (jpPos < jpLen && jpAt(jpPos) == 125) { jpPos++; return Val.ofObj(o); }
 			while (true) {
 				jpSkipWs();
-				if (jpPos >= jpLen || Mem.getU8(jpData, jpPos) != 34) return throwError("SyntaxError", "Expected property name in JSON");
+				if (jpPos >= jpLen || jpAt(jpPos) != 34) return throwError("SyntaxError", "Expected property name in JSON");
 				var ks = jpParseStr();
 				if (hasExc) return Val.EXC();
 				jpSkipWs();
-				if (jpPos >= jpLen || Mem.getU8(jpData, jpPos) != 58) return throwError("SyntaxError", "Expected ':' in JSON");
+				if (jpPos >= jpLen || jpAt(jpPos) != 58) return throwError("SyntaxError", "Expected ':' in JSON");
 				jpPos++;
 				var val = jpParseVal();
 				if (val == Val.EXC()) return val;
 				objSetOwn(o, Heap.internStr(ks), val);
 				jpSkipWs();
-				if (jpPos < jpLen && Mem.getU8(jpData, jpPos) == 44) { jpPos++; continue; }
-				if (jpPos < jpLen && Mem.getU8(jpData, jpPos) == 125) { jpPos++; return Val.ofObj(o); }
+				if (jpPos < jpLen && jpAt(jpPos) == 44) { jpPos++; continue; }
+				if (jpPos < jpLen && jpAt(jpPos) == 125) { jpPos++; return Val.ofObj(o); }
 				return throwError("SyntaxError", "Expected ',' or '}' in JSON");
 			}
 		}
@@ -1664,62 +2121,105 @@ class Rt {
 			jpPos++;
 			var a = Heap.newArr(0, 4, Val.ELEM_INT, arrProto);
 			jpSkipWs();
-			if (jpPos < jpLen && Mem.getU8(jpData, jpPos) == 93) { jpPos++; return Val.ofArr(a); }
+			if (jpPos < jpLen && jpAt(jpPos) == 93) { jpPos++; return Val.ofArr(a); }
 			while (true) {
 				var val = jpParseVal();
 				if (val == Val.EXC()) return val;
 				Heap.arrPush(a, val);
 				jpSkipWs();
-				if (jpPos < jpLen && Mem.getU8(jpData, jpPos) == 44) { jpPos++; continue; }
-				if (jpPos < jpLen && Mem.getU8(jpData, jpPos) == 93) { jpPos++; return Val.ofArr(a); }
+				if (jpPos < jpLen && jpAt(jpPos) == 44) { jpPos++; continue; }
+				if (jpPos < jpLen && jpAt(jpPos) == 93) { jpPos++; return Val.ofArr(a); }
 				return throwError("SyntaxError", "Expected ',' or ']' in JSON");
 			}
 		}
-		if (c == 116 && jpPos + 4 <= jpLen && Mem.getU8(jpData, jpPos + 1) == 114 && Mem.getU8(jpData, jpPos + 2) == 117 && Mem.getU8(jpData, jpPos + 3) == 101) {
+		if (c == 116 && jpPos + 4 <= jpLen && jpAt(jpPos + 1) == 114 && jpAt(jpPos + 2) == 117 && jpAt(jpPos + 3) == 101) {
 			jpPos += 4; return Val.TRUE();
 		}
-		if (c == 102 && jpPos + 5 <= jpLen && Mem.getU8(jpData, jpPos + 1) == 97 && Mem.getU8(jpData, jpPos + 2) == 108 && Mem.getU8(jpData, jpPos + 3) == 115 && Mem.getU8(jpData, jpPos + 4) == 101) {
+		if (c == 102 && jpPos + 5 <= jpLen && jpAt(jpPos + 1) == 97 && jpAt(jpPos + 2) == 108 && jpAt(jpPos + 3) == 115 && jpAt(jpPos + 4) == 101) {
 			jpPos += 5; return Val.FALSE();
 		}
-		if (c == 110 && jpPos + 4 <= jpLen && Mem.getU8(jpData, jpPos + 1) == 117 && Mem.getU8(jpData, jpPos + 2) == 108 && Mem.getU8(jpData, jpPos + 3) == 108) {
+		if (c == 110 && jpPos + 4 <= jpLen && jpAt(jpPos + 1) == 117 && jpAt(jpPos + 2) == 108 && jpAt(jpPos + 3) == 108) {
 			jpPos += 4; return Val.NULL();
 		}
 		if (c == 45 || (c >= 48 && c <= 57)) {
 			var start = jpPos;
 			var neg = c == 45;
 			if (neg) jpPos++;
+			if (jpPos >= jpLen) return throwError("SyntaxError", "Invalid number in JSON");
+			var firstDig = jpAt(jpPos);
+			if (firstDig < 48 || firstDig > 57) return throwError("SyntaxError", "Invalid number in JSON");
 			var isFloat = false;
 			var iv:I64 = (0 : I64);
 			var digs = 0;
-			while (jpPos < jpLen) {
-				var ch = Mem.getU8(jpData, jpPos);
-				if (ch >= 48 && ch <= 57) {
-					iv = iv * (10 : I64) + ((ch - 48) : I64);
-					digs++;
-					jpPos++;
-				} else break;
+			if (firstDig == 48) {
+				jpPos++; digs = 1;
+				if (jpPos < jpLen && jpAt(jpPos) >= 48 && jpAt(jpPos) <= 57)
+					return throwError("SyntaxError", "Leading zero in JSON number");
+			} else {
+				while (jpPos < jpLen) {
+					var ch = jpAt(jpPos);
+					if (ch >= 48 && ch <= 57) {
+						iv = iv * (10 : I64) + ((ch - 48) : I64);
+						digs++;
+						jpPos++;
+					} else break;
+				}
 			}
-			if (digs == 0) return throwError("SyntaxError", "Invalid number in JSON");
-			if (jpPos < jpLen && Mem.getU8(jpData, jpPos) == 46) {
+			if (jpPos < jpLen && jpAt(jpPos) == 46) {
 				isFloat = true;
 				jpPos++;
-				while (jpPos < jpLen && Mem.getU8(jpData, jpPos) >= 48 && Mem.getU8(jpData, jpPos) <= 57) jpPos++;
+				var fdigs = 0;
+				while (jpPos < jpLen && jpAt(jpPos) >= 48 && jpAt(jpPos) <= 57) { jpPos++; fdigs++; }
+				if (fdigs == 0) return throwError("SyntaxError", "Unterminated fractional number in JSON");
 			}
-			if (jpPos < jpLen && (Mem.getU8(jpData, jpPos) == 101 || Mem.getU8(jpData, jpPos) == 69)) {
+			if (jpPos < jpLen && (jpAt(jpPos) == 101 || jpAt(jpPos) == 69)) {
 				isFloat = true;
 				jpPos++;
-				if (jpPos < jpLen && (Mem.getU8(jpData, jpPos) == 43 || Mem.getU8(jpData, jpPos) == 45)) jpPos++;
-				while (jpPos < jpLen && Mem.getU8(jpData, jpPos) >= 48 && Mem.getU8(jpData, jpPos) <= 57) jpPos++;
+				if (jpPos < jpLen && (jpAt(jpPos) == 43 || jpAt(jpPos) == 45)) jpPos++;
+				var edigs = 0;
+				while (jpPos < jpLen && jpAt(jpPos) >= 48 && jpAt(jpPos) <= 57) { jpPos++; edigs++; }
+				if (edigs == 0) return throwError("SyntaxError", "Invalid exponent in JSON number");
 			}
 			if (!isFloat && digs <= 9) {
 				var n = neg ? -iv.toInt() : iv.toInt();
 				if (neg && n == 0) return Val.ofDbl(-0.0);
 				return Val.ofInt(n);
 			}
-			var tmp = Heap.makeStrBytes(jpData.add(start), jpPos - start);
+			var tmp = Heap.strSlice(jpStr, start, jpPos - start);
 			return Val.ofNum(Std.parseFloat(Heap.toHx(tmp)));
 		}
 		return throwError("SyntaxError", "Unexpected token in JSON");
+	}
+
+	static function jpInternalize(holder:I64, name:Ptr, reviver:I64):I64 {
+		var val = getProp(holder, name);
+		if (hasExc) return Val.EXC();
+		if (Val.isArr(val)) {
+			var a = Val.asPtr(val);
+			var n = Mem.getI32(a, Val.ARR_LEN);
+			for (i in 0...n) {
+				var ks = intToStrPtr(i);
+				var nv = jpInternalize(val, ks, reviver);
+				if (nv == Val.EXC() || hasExc) return Val.EXC();
+				if (nv == Val.UNDEF()) delElem(val, Val.ofInt(i));
+				else Heap.arrSet(a, i, nv);
+			}
+		} else if (Val.isObj(val)) {
+			var ks = getOwnKeysArr(val);
+			var n = Mem.getI32(ks, Val.ARR_LEN);
+			var kd = Mem.getPtr(ks, Val.ARR_DATA);
+			for (i in 0...n) {
+				var kp = Val.asPtr(Mem.getI64(kd, i * 8));
+				var nv = jpInternalize(val, kp, reviver);
+				if (nv == Val.EXC() || hasExc) return Val.EXC();
+				if (nv == Val.UNDEF()) delElem(val, Val.ofStr(kp));
+				else objSetOwn(Val.asPtr(val), kp, nv);
+			}
+		}
+		var a2 = Mem.stack(16);
+		Mem.setI64(a2, 0, Val.ofStr(name));
+		Mem.setI64(a2, 8, val);
+		return callJsFn(reviver, holder, a2, 2);
 	}
 
 	// ---- Native Builtin Dispatcher ----
@@ -1730,15 +2230,21 @@ class Rt {
 
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		switch bid {
-			case B_CONSOLE_LOG:
+			case B_CONSOLE_LOG | B_CONSOLE_ERR:
 				var out = new StringBuf();
 				for (i in 0...argc) {
 					if (i > 0) out.addChar(32);
-					var s = toStrPtr(Mem.getI64(args, i * 8));
-					if (hasExc) return Val.EXC();
-					out.add(Heap.toHx(s));
+					var v = Mem.getI64(args, i * 8);
+					if (Val.isDbl(v) && Val.asDbl(v) == 0.0 && Mem.f64Bits(Val.asDbl(v)) < (0 : I64)) {
+						out.add("-0");
+					} else {
+						var s = toStrPtr(v);
+						if (hasExc) return Val.EXC();
+						out.add(Heap.toHx(s));
+					}
 				}
-				Sys.println(out.toString());
+				if (bid == B_CONSOLE_ERR) Sys.stderr().writeString(out.toString() + "\n");
+				else Sys.println(out.toString());
 				return Val.UNDEF();
 
 			// ---- Math ----
@@ -1762,8 +2268,7 @@ class Rt {
 				var a = argAt(args, argc, 0);
 				if (Val.isInt(a)) return a;
 				var f = toNum(a);
-				if (f != f || f == 0.0 || f == Math.POSITIVE_INFINITY || f == Math.NEGATIVE_INFINITY) return Val.ofDbl(f);
-				return Val.ofNum(Math.ffloor(f + 0.5));
+				return Val.ofNum(helder.js.Numbers.round(f));
 			case B_MATH_TRUNC:
 				var a = argAt(args, argc, 0);
 				if (Val.isInt(a)) return a;
@@ -1790,13 +2295,14 @@ class Rt {
 				if (argc == 2) {
 					var a = Mem.getI64(args, 0), b = Mem.getI64(args, 8);
 					if (Val.isInt(a) && Val.isInt(b)) return Val.asInt(a) < Val.asInt(b) ? a : b;
-					var fa = toNum(a), fb = toNum(b);
+					var fa = toNum(a); if (hasExc) return Val.EXC();
+					var fb = toNum(b); if (hasExc) return Val.EXC();
 					if (fa != fa || fb != fb) return Val.CANON_NAN();
 					return Val.ofNum(fa < fb ? fa : fb);
 				}
-				var best = toNum(Mem.getI64(args, 0));
+				var best = toNum(Mem.getI64(args, 0)); if (hasExc) return Val.EXC();
 				for (i in 1...argc) {
-					var f = toNum(Mem.getI64(args, i * 8));
+					var f = toNum(Mem.getI64(args, i * 8)); if (hasExc) return Val.EXC();
 					if (f != f) return Val.CANON_NAN();
 					if (f < best) best = f;
 				}
@@ -1806,13 +2312,14 @@ class Rt {
 				if (argc == 2) {
 					var a = Mem.getI64(args, 0), b = Mem.getI64(args, 8);
 					if (Val.isInt(a) && Val.isInt(b)) return Val.asInt(a) > Val.asInt(b) ? a : b;
-					var fa = toNum(a), fb = toNum(b);
+					var fa = toNum(a); if (hasExc) return Val.EXC();
+					var fb = toNum(b); if (hasExc) return Val.EXC();
 					if (fa != fa || fb != fb) return Val.CANON_NAN();
 					return Val.ofNum(fa > fb ? fa : fb);
 				}
-				var best = toNum(Mem.getI64(args, 0));
+				var best = toNum(Mem.getI64(args, 0)); if (hasExc) return Val.EXC();
 				for (i in 1...argc) {
-					var f = toNum(Mem.getI64(args, i * 8));
+					var f = toNum(Mem.getI64(args, i * 8)); if (hasExc) return Val.EXC();
 					if (f != f) return Val.CANON_NAN();
 					if (f > best) best = f;
 				}
@@ -2025,25 +2532,30 @@ class Rt {
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
+				if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
 				var out = Heap.newArr(0, n, Val.ELEM_INT, arrProto);
 				var ca = Mem.stack(24);
 				for (i in 0...n) {
+					if (!Heap.arrHas(a, i)) { Heap.arrSet(out, i, Val.HOLE()); continue; }
 					Mem.setI64(ca, 0, Heap.arrGet(a, i));
 					Mem.setI64(ca, 8, Val.ofInt(i));
 					Mem.setI64(ca, 16, self);
 					var r = callJsFn(cb, Val.UNDEF(), ca, 3);
 					if (r == Val.EXC()) return r;
-					Heap.arrPush(out, r);
+					Heap.arrSet(out, i, r);
 				}
+				if (Mem.getI32(out, Val.ARR_LEN) < n) Mem.setI32(out, Val.ARR_LEN, n);
 				return Val.ofArr(out);
 			case B_ARR_FILTER:
 				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, arrProto));
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
+				if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
 				var out = Heap.newArr(0, n < 8 ? n : 8, Val.ELEM_INT, arrProto);
 				var ca = Mem.stack(24);
 				for (i in 0...n) {
+					if (!Heap.arrHas(a, i)) continue;
 					var el = Heap.arrGet(a, i);
 					Mem.setI64(ca, 0, el);
 					Mem.setI64(ca, 8, Val.ofInt(i));
@@ -2058,16 +2570,18 @@ class Rt {
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
+				if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
 				var start = 0;
-				var acc:I64;
+				var acc:I64 = Val.UNDEF();
 				if (argc >= 2) acc = Mem.getI64(args, 8);
 				else {
-					if (n == 0) return throwError("TypeError", "Reduce of empty array with no initial value");
-					acc = Heap.arrGet(a, 0);
-					start = 1;
+					while (start < n && !Heap.arrHas(a, start)) start++;
+					if (start >= n) return throwError("TypeError", "Reduce of empty array with no initial value");
+					acc = Heap.arrGet(a, start++);
 				}
 				var ca = Mem.stack(32);
 				for (i in start...n) {
+					if (!Heap.arrHas(a, i)) continue;
 					Mem.setI64(ca, 0, acc);
 					Mem.setI64(ca, 8, Heap.arrGet(a, i));
 					Mem.setI64(ca, 16, Val.ofInt(i));
@@ -2076,13 +2590,42 @@ class Rt {
 					if (acc == Val.EXC()) return acc;
 				}
 				return acc;
+			case B_ARR_REDUCER:
+				if (!Val.isArr(self)) return Val.UNDEF();
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var cb = argAt(args, argc, 0);
+				if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
+				var i = n - 1;
+				var acc:I64 = Val.UNDEF();
+				if (argc >= 2) acc = Mem.getI64(args, 8);
+				else {
+					while (i >= 0 && !Heap.arrHas(a, i)) i--;
+					if (i < 0) return throwError("TypeError", "Reduce of empty array with no initial value");
+					acc = Heap.arrGet(a, i--);
+				}
+				var ca = Mem.stack(32);
+				while (i >= 0) {
+					if (Heap.arrHas(a, i)) {
+						Mem.setI64(ca, 0, acc);
+						Mem.setI64(ca, 8, Heap.arrGet(a, i));
+						Mem.setI64(ca, 16, Val.ofInt(i));
+						Mem.setI64(ca, 24, self);
+						acc = callJsFn(cb, Val.UNDEF(), ca, 4);
+						if (acc == Val.EXC()) return acc;
+					}
+					i--;
+				}
+				return acc;
 			case B_ARR_FOREACH:
 				if (!Val.isArr(self)) return Val.UNDEF();
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
+				if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
 				var ca = Mem.stack(24);
 				for (i in 0...n) {
+					if (!Heap.arrHas(a, i)) continue;
 					Mem.setI64(ca, 0, Heap.arrGet(a, i));
 					Mem.setI64(ca, 8, Val.ofInt(i));
 					Mem.setI64(ca, 16, self);
@@ -2205,8 +2748,7 @@ class Rt {
 					var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
 					var d = Mem.getPtr(out, Val.ARR_DATA);
 					for (i in 0...n) {
-						var ch = Mem.getU8(s, Val.STR_DATA + i);
-						Mem.setI64(d, i * 8, Val.ofStr(ch < 128 ? Mem.getPtr(Heap.ascii1, ch * 8) : Heap.makeStrBytes(s.add(Val.STR_DATA + i), 1)));
+						Mem.setI64(d, i * 8, Val.ofStr(Heap.strCharStr(s, i)));
 					}
 					return Val.ofArr(out);
 				}
@@ -2235,14 +2777,12 @@ class Rt {
 				var s = toStrPtr(self);
 				var i = argc > 0 ? toInt32(Mem.getI64(args, 0)) : 0;
 				if (i < 0 || i >= Heap.strLen(s)) return Val.CANON_NAN();
-				return Val.ofInt(Mem.getU8(s, Val.STR_DATA + i));
+				return Val.ofInt(Heap.strCodeAt(s, i));
 			case B_STR_CHARAT:
 				var s = toStrPtr(self);
 				var i = argc > 0 ? toInt32(Mem.getI64(args, 0)) : 0;
 				if (i < 0 || i >= Heap.strLen(s)) return Val.ofStr(Heap.emptyStr);
-				var ch = Mem.getU8(s, Val.STR_DATA + i);
-				if (ch < 128) return Val.ofStr(Mem.getPtr(Heap.ascii1, ch * 8));
-				return Val.ofStr(Heap.makeStrBytes(s.add(Val.STR_DATA + i), 1));
+				return Val.ofStr(Heap.strCharStr(s, i));
 			case B_STR_SLICE:
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
@@ -2253,7 +2793,7 @@ class Rt {
 				if (a > n) a = n;
 				if (b > n) b = n;
 				if (b <= a) return Val.ofStr(Heap.emptyStr);
-				return Val.ofStr(Heap.makeStrBytes(s.add(Val.STR_DATA + a), b - a));
+				return Val.ofStr(Heap.strSlice(s, a, b - a));
 			case B_STR_SUBSTRING:
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
@@ -2262,7 +2802,7 @@ class Rt {
 				if (a < 0) a = 0; if (a > n) a = n;
 				if (b < 0) b = 0; if (b > n) b = n;
 				if (a > b) { var t = a; a = b; b = t; }
-				return Val.ofStr(Heap.makeStrBytes(s.add(Val.STR_DATA + a), b - a));
+				return Val.ofStr(Heap.strSlice(s, a, b - a));
 			case B_STR_SUBSTR:
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
@@ -2272,7 +2812,7 @@ class Rt {
 				var len = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : (n - a);
 				if (len <= 0) return Val.ofStr(Heap.emptyStr);
 				if (a + len > n) len = n - a;
-				return Val.ofStr(Heap.makeStrBytes(s.add(Val.STR_DATA + a), len));
+				return Val.ofStr(Heap.strSlice(s, a, len));
 			case B_STR_INDEXOF:
 				var s = toStrPtr(self);
 				var sub = toStrPtr(argAt(args, argc, 0));
@@ -2281,13 +2821,12 @@ class Rt {
 				if (from < 0) from = 0;
 				if (m == 0) return Val.ofInt(from <= n ? from : n);
 				if (m > n) return Val.ofInt(-1);
-				var sd = s.add(Val.STR_DATA), nd = sub.add(Val.STR_DATA);
-				var c0 = Mem.getU8(nd, 0);
+				var c0 = Heap.strCodeAt(sub, 0);
 				var lim = n - m;
 				for (i in from...(lim + 1)) {
-					if (Mem.getU8(sd, i) == c0) {
+					if (Heap.strCodeAt(s, i) == c0) {
 						var ok = true;
-						for (j in 1...m) if (Mem.getU8(sd, i + j) != Mem.getU8(nd, j)) { ok = false; break; }
+						for (j in 1...m) if (Heap.strCodeAt(s, i + j) != Heap.strCodeAt(sub, j)) { ok = false; break; }
 						if (ok) return Val.ofInt(i);
 					}
 				}
@@ -2301,13 +2840,12 @@ class Rt {
 				if (from > n - m) from = n - m;
 				if (m == 0) return Val.ofInt(from < 0 ? 0 : from);
 				if (from < 0) return Val.ofInt(-1);
-				var sd = s.add(Val.STR_DATA), nd = sub.add(Val.STR_DATA);
-				var c0 = Mem.getU8(nd, 0);
+				var c0 = Heap.strCodeAt(sub, 0);
 				var i = from;
 				while (i >= 0) {
-					if (Mem.getU8(sd, i) == c0) {
+					if (Heap.strCodeAt(s, i) == c0) {
 						var ok = true;
-						for (j in 1...m) if (Mem.getU8(sd, i + j) != Mem.getU8(nd, j)) { ok = false; break; }
+						for (j in 1...m) if (Heap.strCodeAt(s, i + j) != Heap.strCodeAt(sub, j)) { ok = false; break; }
 						if (ok) return Val.ofInt(i);
 					}
 					i--;
@@ -2322,8 +2860,7 @@ class Rt {
 				var pos = argc > 1 ? toInt32(argAt(args, argc, 1)) : 0;
 				if (pos < 0) pos = 0;
 				if (pos + m > n) return Val.FALSE();
-				var sd = s.add(Val.STR_DATA + pos), nd = sub.add(Val.STR_DATA);
-				for (i in 0...m) if (Mem.getU8(sd, i) != Mem.getU8(nd, i)) return Val.FALSE();
+				for (i in 0...m) if (Heap.strCodeAt(s, pos + i) != Heap.strCodeAt(sub, i)) return Val.FALSE();
 				return Val.TRUE();
 			case B_STR_ENDSWITH:
 				var s = toStrPtr(self);
@@ -2333,37 +2870,37 @@ class Rt {
 				if (end > n) end = n;
 				var pos = end - m;
 				if (pos < 0) return Val.FALSE();
-				var sd = s.add(Val.STR_DATA + pos), nd = sub.add(Val.STR_DATA);
-				for (i in 0...m) if (Mem.getU8(sd, i) != Mem.getU8(nd, i)) return Val.FALSE();
+				for (i in 0...m) if (Heap.strCodeAt(s, pos + i) != Heap.strCodeAt(sub, i)) return Val.FALSE();
 				return Val.TRUE();
 			case B_STR_SPLIT:
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
 				var out = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
+				var lim = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : 0x7FFFFFFF;
+				if (lim < 0) lim = 0x7FFFFFFF;
+				if (lim == 0) return Val.ofArr(out);
 				if (argc == 0 || argAt(args, argc, 0) == Val.UNDEF()) {
 					Heap.arrPush(out, Val.ofStr(s));
 					return Val.ofArr(out);
 				}
 				var sep = toStrPtr(argAt(args, argc, 0));
 				var sl = Heap.strLen(sep);
-				var sd = s.add(Val.STR_DATA);
 				if (sl == 0) {
-					for (i in 0...n) {
-						var ch = Mem.getU8(sd, i);
-						Heap.arrPush(out, Val.ofStr(ch < 128 ? Mem.getPtr(Heap.ascii1, ch * 8) : Heap.makeStrBytes(sd.add(i), 1)));
-					}
+					var cnt = n < lim ? n : lim;
+					for (i in 0...cnt) Heap.arrPush(out, Val.ofStr(Heap.strCharStr(s, i)));
 					return Val.ofArr(out);
 				}
-				var nd = sep.add(Val.STR_DATA);
-				var c0 = Mem.getU8(nd, 0);
+				var c0 = Heap.strCodeAt(sep, 0);
 				var start = 0;
 				var i = 0;
-				while (i <= n - sl) {
-					if (Mem.getU8(sd, i) == c0) {
+				var pushed = 0;
+				while (i <= n - sl && pushed < lim) {
+					if (Heap.strCodeAt(s, i) == c0) {
 						var ok = true;
-						for (j in 1...sl) if (Mem.getU8(sd, i + j) != Mem.getU8(nd, j)) { ok = false; break; }
+						for (j in 1...sl) if (Heap.strCodeAt(s, i + j) != Heap.strCodeAt(sep, j)) { ok = false; break; }
 						if (ok) {
-							Heap.arrPush(out, Val.ofStr(Heap.makeStrBytes(sd.add(start), i - start)));
+							Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, i - start)));
+							pushed++;
 							i += sl;
 							start = i;
 							continue;
@@ -2371,24 +2908,39 @@ class Rt {
 					}
 					i++;
 				}
-				Heap.arrPush(out, Val.ofStr(Heap.makeStrBytes(sd.add(start), n - start)));
+				if (pushed < lim) Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, n - start)));
 				return Val.ofArr(out);
+			case B_STR_TRIMSTART:
+				var s = toStrPtr(self);
+				var n = Heap.strLen(s);
+				var lo = 0;
+				while (lo < n && helder.js.Seed.whitespace(Heap.strCodeAt(s, lo))) lo++;
+				return Val.ofStr(Heap.strSlice(s, lo, n - lo));
+			case B_STR_TRIMEND:
+				var s = toStrPtr(self);
+				var n = Heap.strLen(s);
+				var hi = n;
+				while (hi > 0 && helder.js.Seed.whitespace(Heap.strCodeAt(s, hi - 1))) hi--;
+				return Val.ofStr(Heap.strSlice(s, 0, hi));
+			case B_STR_CONCAT:
+				var res = toStrPtr(self);
+				if (hasExc) return Val.EXC();
+				for (i in 0...argc) {
+					var p = toStrPtr(Mem.getI64(args, i * 8));
+					if (hasExc) return Val.EXC();
+					res = Heap.concatStr(res, p);
+				}
+				return Val.ofStr(res);
 			case B_STR_TRIM:
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
-				var d = s.add(Val.STR_DATA);
 				var a = 0, b = n;
-				while (a < b) {
-					var c = Mem.getU8(d, a);
-					if (c == 32 || c == 9 || c == 10 || c == 13) a++; else break;
-				}
-				while (b > a) {
-					var c = Mem.getU8(d, b - 1);
-					if (c == 32 || c == 9 || c == 10 || c == 13) b--; else break;
-				}
-				return Val.ofStr(Heap.makeStrBytes(d.add(a), b - a));
+				while (a < b && helder.js.Seed.whitespace(Heap.strCodeAt(s, a))) a++;
+				while (b > a && helder.js.Seed.whitespace(Heap.strCodeAt(s, b - 1))) b--;
+				return Val.ofStr(Heap.strSlice(s, a, b - a));
 			case B_STR_TOLOWER:
 				var s = toStrPtr(self);
+				if (Heap.strIsU16(s)) return Val.ofStr(Heap.fromHx(Heap.toHx(s).toLowerCase()));
 				var n = Heap.strLen(s);
 				var sd = s.add(Val.STR_DATA);
 				var hasUpper = false;
@@ -2406,6 +2958,7 @@ class Rt {
 				return Val.ofStr(out);
 			case B_STR_TOUPPER:
 				var s = toStrPtr(self);
+				if (Heap.strIsU16(s)) return Val.ofStr(Heap.fromHx(Heap.toHx(s).toUpperCase()));
 				var n = Heap.strLen(s);
 				var sd = s.add(Val.STR_DATA);
 				var hasLower = false;
@@ -2421,24 +2974,83 @@ class Rt {
 					Mem.setI8(dd, i, (c >= 97 && c <= 122) ? c - 32 : c);
 				}
 				return Val.ofStr(out);
-			case B_STR_REPLACE:
-				var hs = Heap.toHx(toStrPtr(self));
-				var find = Heap.toHx(toStrPtr(argAt(args, argc, 0)));
-				var rep = Heap.toHx(toStrPtr(argAt(args, argc, 1)));
-				var idx = hs.indexOf(find);
-				if (idx < 0) return Val.ofStr(toStrPtr(self));
-				return Val.ofStr(Heap.fromHx(hs.substring(0, idx) + rep + hs.substring(idx + find.length)));
-			case B_STR_REPLACEALL:
-				var hs = Heap.toHx(toStrPtr(self));
-				var find = Heap.toHx(toStrPtr(argAt(args, argc, 0)));
-				var rep = Heap.toHx(toStrPtr(argAt(args, argc, 1)));
-				return Val.ofStr(Heap.fromHx(StringTools.replace(hs, find, rep)));
+			case B_STR_REPLACE | B_STR_REPLACEALL:
+				var isAll = bid == B_STR_REPLACEALL;
+				var sp = toStrPtr(self); if (hasExc) return Val.EXC();
+				var hs = Heap.toHx(sp);
+				var fp = toStrPtr(argAt(args, argc, 0)); if (hasExc) return Val.EXC();
+				var find = Heap.toHx(fp);
+				var repArg = argAt(args, argc, 1);
+				var isFn = Val.isFn(repArg);
+				var repStr = isFn ? "" : { var rp = toStrPtr(repArg); if (hasExc) return Val.EXC(); Heap.toHx(rp); };
+				inline function expandRep(pos:Int):String {
+					if (isFn) {
+						var ca = Mem.stack(24);
+						Mem.setI64(ca, 0, Val.ofStr(fp));
+						Mem.setI64(ca, 8, Val.ofInt(pos));
+						Mem.setI64(ca, 16, Val.ofStr(sp));
+						var r = callJsFn(repArg, Val.UNDEF(), ca, 3);
+						if (r == Val.EXC()) return "";
+						var rs = toStrPtr(r);
+						return hasExc ? "" : Heap.toHx(rs);
+					}
+					if (repStr.indexOf("$") < 0) return repStr;
+					var sb = new StringBuf();
+					var i = 0, rn = repStr.length;
+					while (i < rn) {
+						var ch = repStr.charCodeAt(i);
+						if (ch == 36 && i + 1 < rn) {
+							var nx = repStr.charCodeAt(i + 1);
+							if (nx == 36) { sb.addChar(36); i += 2; continue; }
+							if (nx == 38) { sb.add(find); i += 2; continue; }
+							if (nx == 96) { sb.add(hs.substring(0, pos)); i += 2; continue; }
+							if (nx == 39) { sb.add(hs.substring(pos + find.length)); i += 2; continue; }
+						}
+						sb.addChar(ch);
+						i++;
+					}
+					return sb.toString();
+				}
+				if (!isAll) {
+					var idx = find.length == 0 ? 0 : hs.indexOf(find);
+					if (idx < 0) return Val.ofStr(sp);
+					var r = expandRep(idx);
+					if (hasExc) return Val.EXC();
+					return Val.ofStr(Heap.fromHx(hs.substring(0, idx) + r + hs.substring(idx + find.length)));
+				}
+				var out = new StringBuf();
+				if (find.length == 0) {
+					for (p in 0...(hs.length + 1)) {
+						var r = expandRep(p);
+						if (hasExc) return Val.EXC();
+						out.add(r);
+						if (p < hs.length) out.addChar(hs.charCodeAt(p));
+					}
+				} else {
+					var cur = 0;
+					while (cur <= hs.length) {
+						var idx = hs.indexOf(find, cur);
+						if (idx < 0) { out.add(hs.substring(cur)); break; }
+						out.add(hs.substring(cur, idx));
+						var r = expandRep(idx);
+						if (hasExc) return Val.EXC();
+						out.add(r);
+						cur = idx + find.length;
+					}
+				}
+				return Val.ofStr(Heap.fromHx(out.toString()));
 			case B_STR_REPEAT:
 				var s = toStrPtr(self);
 				var cnt = toInt32(argAt(args, argc, 0));
 				if (cnt <= 0) return Val.ofStr(Heap.emptyStr);
 				var sl = Heap.strLen(s);
 				var total = sl * cnt;
+				if (Heap.strIsU16(s)) {
+					var out = Heap.allocStrU16(total);
+					var sd = s.add(Val.STR_DATA), dd = out.add(Val.STR_DATA);
+					for (k in 0...cnt) for (i in 0...sl) Mem.setI16(dd, (k * sl + i) * 2, Mem.getU16(sd, i * 2));
+					return Val.ofStr(out);
+				}
 				var out = Heap.allocStr(total);
 				var sd = s.add(Val.STR_DATA), dd = out.add(Val.STR_DATA);
 				for (k in 0...cnt) {
@@ -2446,18 +3058,10 @@ class Rt {
 				}
 				return Val.ofStr(out);
 			case B_STR_FROMCC:
-				if (argc == 1) {
-					var c = toInt32(Mem.getI64(args, 0)) & 0xFFFF;
-					if (c < 128) return Val.ofStr(Mem.getPtr(Heap.ascii1, c * 8));
-					if (c < 256) {
-						var b = Mem.stack(4);
-						Mem.setI8(b, 0, c);
-						return Val.ofStr(Heap.makeStrBytes(b, 1));
-					}
-				}
-				var buf = LibC.malloc((argc + 4 : I64));
-				for (i in 0...argc) Mem.setI8(buf, i, toInt32(Mem.getI64(args, i * 8)) & 0xFF);
-				var s = Heap.makeStrBytes(buf, argc);
+				if (argc == 1) return Val.ofStr(Heap.makeStrCode(toInt32(Mem.getI64(args, 0)) & 0xFFFF));
+				var buf = LibC.malloc(((argc + 4) * 2 : I64));
+				for (i in 0...argc) Mem.setI16(buf, i * 2, toInt32(Mem.getI64(args, i * 8)) & 0xFFFF);
+				var s = Heap.makeStrU16(buf, argc);
 				LibC.free(buf);
 				return Val.ofStr(s);
 			case B_STR_CTOR:
@@ -2542,12 +3146,12 @@ class Rt {
 			case B_OBJ_HASOWN:
 				var o = argAt(args, argc, 0);
 				var k = Heap.internStr(toStrPtr(argAt(args, argc, 1)));
-				if (Val.isObj(o)) return Val.ofBool(objGetOwn(Val.asPtr(o), k) != Val.HOLE());
-				return Val.FALSE();
+				return Val.ofBool(hasOwnProp(o, k));
 			case B_OBJ_HASOWNP:
 				var k = Heap.internStr(toStrPtr(argAt(args, argc, 0)));
-				if (Val.isObj(self)) return Val.ofBool(objGetOwn(Val.asPtr(self), k) != Val.HOLE());
-				return Val.FALSE();
+				return Val.ofBool(hasOwnProp(self, k));
+			case B_OBJ_VALUEOF:
+				return self;
 			case B_OBJ_TOSTRING:
 				if (self == Val.UNDEF()) return Val.ofStr(Heap.internHx("[object Undefined]"));
 				if (self == Val.NULL()) return Val.ofStr(Heap.internHx("[object Null]"));
@@ -2595,112 +3199,136 @@ class Rt {
 				return Val.ofBool(f == f && f != Math.POSITIVE_INFINITY && f != Math.NEGATIVE_INFINITY && Math.ffloor(f) == f);
 			case B_NUM_TOFIXED:
 				var f = toNum(self);
-				var d = argc > 0 ? toInt32(Mem.getI64(args, 0)) : 0;
-				if (d < 0) d = 0; if (d > 20) d = 20;
-				if (f != f) return Val.ofStr(sNaN);
-				if (f == Math.POSITIVE_INFINITY) return Val.ofStr(sInf);
-				if (f == Math.NEGATIVE_INFINITY) return Val.ofStr(sNegInf);
-				var neg = f < 0;
-				var af = neg ? -f : f;
-				var scale = Math.pow(10, d);
-				var rounded = Math.ffloor(af * scale + 0.5);
-				var s = helder.js.Numbers.text(rounded);
-				// Strip scientific or format integer digits
-				var dot = s.indexOf(".");
-				if (dot >= 0) s = s.substring(0, dot);
-				if (d == 0) return Val.ofStr(Heap.fromHx((neg && rounded > 0 ? "-" : "") + s));
-				while (s.length <= d) s = "0" + s;
-				var res = (neg && rounded > 0 ? "-" : "") + s.substring(0, s.length - d) + "." + s.substring(s.length - d);
-				return Val.ofStr(Heap.fromHx(res));
+				if (hasExc) return Val.EXC();
+				var da = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toNum(Mem.getI64(args, 0)) : 0.0;
+				if (hasExc) return Val.EXC();
+				var d = (da != da || da == 0.0) ? 0.0 : (da > 0 ? Math.ffloor(da) : Math.fceil(da));
+				if (d < 0 || d > 100) return throwError("RangeError", "toFixed() digits argument must be between 0 and 100");
+				if (f == 0.0) f = 0.0;
+				return Val.ofStr(Heap.fromHx(helder.js.Numbers.fixedText(f, Std.int(d))));
+			case B_NUM_TOEXP:
+				var f = toNum(self);
+				if (hasExc) return Val.EXC();
+				var hasD = argc > 0 && argAt(args, argc, 0) != Val.UNDEF();
+				var da = hasD ? toNum(Mem.getI64(args, 0)) : 0.0;
+				if (hasExc) return Val.EXC();
+				if (!Math.isFinite(f)) return Val.ofStr(Heap.fromHx(helder.js.Numbers.text(f)));
+				var d = (da != da || da == 0.0) ? 0.0 : (da > 0 ? Math.ffloor(da) : Math.fceil(da));
+				if (hasD && (d < 0 || d > 100)) return throwError("RangeError", "toExponential() argument must be between 0 and 100");
+				if (f == 0.0) f = 0.0;
+				return Val.ofStr(Heap.fromHx(helder.js.Numbers.exponentialText(f, hasD ? Std.int(d) : -1)));
+			case B_NUM_TOPREC:
+				var f = toNum(self);
+				if (hasExc) return Val.EXC();
+				if (f == 0.0) f = 0.0;
+				if (argc == 0 || argAt(args, argc, 0) == Val.UNDEF()) return Val.ofStr(Heap.fromHx(helder.js.Numbers.text(f)));
+				var da = toNum(Mem.getI64(args, 0));
+				if (hasExc) return Val.EXC();
+				if (!Math.isFinite(f)) return Val.ofStr(Heap.fromHx(helder.js.Numbers.text(f)));
+				var d = (da != da || da == 0.0) ? 0.0 : (da > 0 ? Math.ffloor(da) : Math.fceil(da));
+				if (d < 1 || d > 100) return throwError("RangeError", "toPrecision() argument must be between 1 and 100");
+				return Val.ofStr(Heap.fromHx(helder.js.Numbers.precisionText(f, Std.int(d))));
 			case B_NUM_TOSTRING:
 				var f = toNum(self);
-				var rad = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toInt32(argAt(args, argc, 0)) : 10;
-				if (rad == 10) return Val.ofStr(toStrPtr(Val.ofNum(f)));
-				if (f != f) return Val.ofStr(sNaN);
-				if (f == 0.0) return Val.ofStr(sZero);
-				var neg = f < 0;
-				var af = Math.ffloor(neg ? -f : f);
-				var digits = "0123456789abcdefghijklmnopqrstuvwxyz";
-				var out = "";
-				while (af >= 1.0) {
-					var rem = Std.int(af % rad);
-					out = digits.charAt(rem) + out;
-					af = Math.ffloor(af / rad);
-				}
-				if (out.length == 0) out = "0";
-				return Val.ofStr(Heap.fromHx((neg ? "-" : "") + out));
+				if (hasExc) return Val.EXC();
+				var hasR = argc > 0 && argAt(args, argc, 0) != Val.UNDEF();
+				var ra = hasR ? toNum(argAt(args, argc, 0)) : 10.0;
+				if (hasExc) return Val.EXC();
+				var rad = (ra != ra || ra == 0.0) ? 0.0 : (ra > 0 ? Math.ffloor(ra) : Math.fceil(ra));
+				if (rad < 2 || rad > 36) return throwError("RangeError", "toString() radix must be between 2 and 36");
+				if (f == 0.0) f = 0.0;
+				var rInt = Std.int(rad);
+				if (rInt == 10) return Val.ofStr(Heap.fromHx(helder.js.Numbers.text(f)));
+				return Val.ofStr(Heap.fromHx(helder.js.Numbers.radixText(f, rInt)));
 			case B_NUM_CTOR:
 				return argc == 0 ? Val.ofInt(0) : Val.ofNum(toNum(Mem.getI64(args, 0)));
 			case B_BOOL_CTOR:
 				return Val.ofBool(truthy(argAt(args, argc, 0)));
 			case B_PARSE_INT:
-				var hs = StringTools.trim(Heap.toHx(toStrPtr(argAt(args, argc, 0))));
-				if (hs.length == 0) return Val.CANON_NAN();
-				var i = 0, neg = false;
-				if (hs.charCodeAt(i) == 45) { neg = true; i++; }
-				else if (hs.charCodeAt(i) == 43) i++;
+				var sp = toStrPtr(argAt(args, argc, 0));
+				if (hasExc) return Val.EXC();
+				var hs = Heap.toHx(sp);
 				var rad = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : 0;
-				if (rad == 0) {
-					if (i + 1 < hs.length && hs.charCodeAt(i) == 48 && (hs.charCodeAt(i + 1) == 120 || hs.charCodeAt(i + 1) == 88)) {
-						rad = 16; i += 2;
-					} else rad = 10;
-				} else if (rad == 16 && i + 1 < hs.length && hs.charCodeAt(i) == 48 && (hs.charCodeAt(i + 1) == 120 || hs.charCodeAt(i + 1) == 88)) {
-					i += 2;
-				}
-				if (rad < 2 || rad > 36) return Val.CANON_NAN();
-				var acc = 0.0;
-				var got = false;
-				while (i < hs.length) {
-					var c = hs.charCodeAt(i);
-					var d = c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 122 ? c - 87 : c >= 65 && c <= 90 ? c - 55 : 99;
-					if (d >= rad) break;
-					acc = acc * rad + d;
-					got = true;
-					i++;
-				}
-				if (!got) return Val.CANON_NAN();
-				return Val.ofNum(neg ? -acc : acc);
+				if (hasExc) return Val.EXC();
+				return Val.ofNum(helder.js.Numbers.parseInteger(hs, rad));
 			case B_PARSE_FLOAT:
-				var hs = StringTools.trim(Heap.toHx(toStrPtr(argAt(args, argc, 0))));
-				if (hs.length == 0) return Val.CANON_NAN();
-				if (StringTools.startsWith(hs, "Infinity") || StringTools.startsWith(hs, "+Infinity")) return Val.ofDbl(Math.POSITIVE_INFINITY);
-				if (StringTools.startsWith(hs, "-Infinity")) return Val.ofDbl(Math.NEGATIVE_INFINITY);
-				var i = 0, n = hs.length;
-				if (hs.charCodeAt(i) == 43 || hs.charCodeAt(i) == 45) i++;
-				var digs = 0;
-				while (i < n && hs.charCodeAt(i) >= 48 && hs.charCodeAt(i) <= 57) { i++; digs++; }
-				if (i < n && hs.charCodeAt(i) == 46) {
-					i++;
-					while (i < n && hs.charCodeAt(i) >= 48 && hs.charCodeAt(i) <= 57) { i++; digs++; }
-				}
-				if (digs == 0) return Val.CANON_NAN();
-				if (i < n && (hs.charCodeAt(i) == 101 || hs.charCodeAt(i) == 69)) {
-					var save = i;
-					i++;
-					if (i < n && (hs.charCodeAt(i) == 43 || hs.charCodeAt(i) == 45)) i++;
-					var ed = 0;
-					while (i < n && hs.charCodeAt(i) >= 48 && hs.charCodeAt(i) <= 57) { i++; ed++; }
-					if (ed == 0) i = save;
-				}
-				return Val.ofNum(Std.parseFloat(hs.substring(0, i)));
+				var sp = toStrPtr(argAt(args, argc, 0));
+				if (hasExc) return Val.EXC();
+				return Val.ofNum(helder.js.Numbers.parseDecimalPrefix(Heap.toHx(sp)));
 
 			// ---- JSON ----
 			case B_JSON_STRINGIFY:
 				var v = argAt(args, argc, 0);
-				if (v == Val.UNDEF() || Val.isFn(v)) return Val.UNDEF();
+				var repl = argAt(args, argc, 1);
+				var space = argAt(args, argc, 2);
+				// Setup replacer
+				jReplFn = (0 : I64);
+				jReplList = null;
+				if (Val.isFn(repl)) {
+					jReplFn = repl;
+				} else if (Val.isArr(repl)) {
+					var ra = Val.asPtr(repl);
+					var rn = Mem.getI32(ra, Val.ARR_LEN);
+					var list:Array<Ptr> = [];
+					var seen = new Map<String, Bool>();
+					for (i in 0...rn) {
+						var it = Heap.arrGet(ra, i);
+						if (Val.isStr(it) || Val.isNum(it)) {
+							var ks = Heap.internStr(toStrPtr(it));
+							var hs = Heap.toHx(ks);
+							if (!seen.exists(hs)) { seen.set(hs, true); list.push(ks); }
+						}
+					}
+					jReplList = list;
+				}
+				// Setup gap/space
+				jGap = Heap.emptyStr;
+				if (Val.isNum(space)) {
+					var sc = toInt32(space);
+					if (sc > 10) sc = 10;
+					if (sc > 0) {
+						var gs = Heap.allocStr(sc);
+						for (i in 0...sc) Mem.setI8(gs, Val.STR_DATA + i, 32);
+						jGap = gs;
+					}
+				} else if (Val.isStr(space)) {
+					var sp = Val.asPtr(space);
+					var sl = Heap.strLen(sp);
+					jGap = sl > 10 ? Heap.strSlice(sp, 0, 10) : sp;
+				}
+				// Wrap root in holder {"": v} per ECMA-262 25.5.2
+				var holder = Heap.newObj(objProto);
+				objSetOwn(holder, Heap.emptyStr, v);
+				var rootVal = jsonTransform(Val.ofObj(holder), Heap.emptyStr, v);
+				if (hasExc || rootVal == Val.EXC()) { jReplFn = (0 : I64); jReplList = null; return Val.EXC(); }
+				if (jsonIsOmitted(rootVal)) { jReplFn = (0 : I64); jReplList = null; return Val.UNDEF(); }
 				jpos = 0;
-				jsonStringifyVal(v);
-				return Val.ofStr(Heap.makeStrBytes(jbuf, jpos));
+				jWide = false;
+				jsonActive.resize(0);
+				jsonStringifyVal(rootVal, 0);
+				jReplFn = (0 : I64);
+				jReplList = null;
+				if (hasExc) return Val.EXC();
+				return Val.ofStr(jWide ? Heap.makeStrU16(jbuf, jpos) : Heap.makeStrBytes(jbuf, jpos));
 			case B_JSON_PARSE:
 				var s = toStrPtr(argAt(args, argc, 0));
 				if (hasExc) return Val.EXC();
+				jpStr = s;
 				jpData = s.add(Val.STR_DATA);
+				jpU16 = Heap.strIsU16(s);
 				jpPos = 0;
 				jpLen = Heap.strLen(s);
 				var res = jpParseVal();
 				if (res == Val.EXC()) return res;
 				jpSkipWs();
 				if (jpPos != jpLen) return throwError("SyntaxError", "Unexpected trailing characters in JSON");
+				var rev = argAt(args, argc, 1);
+				if (Val.isFn(rev)) {
+					var root = Heap.newObj(objProto);
+					objSetOwn(root, Heap.emptyStr, res);
+					res = jpInternalize(Val.ofObj(root), Heap.emptyStr, rev);
+					if (res == Val.EXC() || hasExc) return Val.EXC();
+				}
 				return res;
 
 			// ---- Errors ----
@@ -2712,10 +3340,12 @@ class Rt {
 					case B_SYNERR_CTOR: "SyntaxError";
 					case _: "Error";
 				};
-				var o = Heap.newObj(errProto);
+				var o = Heap.newObj(errProtoFor(ename));
 				objSetOwn(o, sName, Val.ofStr(Heap.internHx(ename)));
 				var msg = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toStrPtr(argAt(args, argc, 0)) : Heap.emptyStr;
 				objSetOwn(o, sMessage, Val.ofStr(msg));
+				markNonEnum(Val.ofObj(o), sName);
+				markNonEnum(Val.ofObj(o), sMessage);
 				return Val.ofObj(o);
 
 			// ---- Function.prototype ----
@@ -2726,6 +3356,8 @@ class Rt {
 			case B_FN_APPLY:
 				var recv = argAt(args, argc, 0);
 				var arrArg = argAt(args, argc, 1);
+				if (argc < 2 || arrArg == Val.UNDEF() || arrArg == Val.NULL()) return callJsFn(self, recv, Ptr.nil(), 0);
+				if (!Val.isArr(arrArg) && !Val.isObj(arrArg)) return throwError("TypeError", "CreateListFromArrayLike called on non-object");
 				if (!Val.isArr(arrArg)) return callJsFn(self, recv, Ptr.nil(), 0);
 				var a = Val.asPtr(arrArg);
 				var n = Mem.getI32(a, Val.ARR_LEN);

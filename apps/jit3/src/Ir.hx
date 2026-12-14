@@ -66,78 +66,93 @@ class IrOp {
 	public static inline var GTE_JMP        = 48;
 	public static inline var SEQ_JMP        = 49;
 	public static inline var SNEQ_JMP       = 50;
-	public static inline var LT_K_JMP       = 51;
-	public static inline var LTE_K_JMP      = 52;
-	public static inline var GT_K_JMP       = 53;
-	public static inline var GTE_K_JMP      = 54;
-	public static inline var SEQ_K_JMP      = 55;
-	public static inline var SNEQ_K_JMP     = 56;
-	public static inline var SWITCH_INT     = 57;
-	public static inline var LOOP           = 58;
+	public static inline var NLT_JMP        = 51; // !(a < b)  (>= or NaN)
+	public static inline var NLTE_JMP       = 52; // !(a <= b) (> or NaN)
+	public static inline var NGT_JMP        = 53; // !(a > b)  (<= or NaN)
+	public static inline var NGTE_JMP       = 54; // !(a >= b) (< or NaN)
+	public static inline var LT_K_JMP       = 55;
+	public static inline var LTE_K_JMP      = 56;
+	public static inline var GT_K_JMP       = 57;
+	public static inline var GTE_K_JMP      = 58;
+	public static inline var SEQ_K_JMP      = 59;
+	public static inline var SNEQ_K_JMP     = 60;
+	public static inline var NLT_K_JMP      = 61; // !(a < K)  (>= or NaN)
+	public static inline var NLTE_K_JMP     = 62; // !(a <= K) (> or NaN)
+	public static inline var NGT_K_JMP      = 63; // !(a > K)  (<= or NaN)
+	public static inline var NGTE_K_JMP     = 64; // !(a >= K) (< or NaN)
+	public static inline var SWITCH_INT     = 65;
+	public static inline var LOOP           = 66;
 
-	public static inline var NEW_OBJ        = 59;
-	public static inline var NEW_ARR        = 60;
-	public static inline var GET_PROP       = 61;
-	public static inline var SET_PROP       = 62;
-	public static inline var DEF_PROP       = 63;
-	public static inline var GET_LEN        = 64;
-	public static inline var GET_ELEM       = 65;
-	public static inline var SET_ELEM       = 66;
-	public static inline var DEL_ELEM       = 67;
-	public static inline var SET_PROTO      = 68;
-	public static inline var TO_OBJ         = 69;
-	public static inline var TO_STR         = 70;
-	public static inline var TO_NUM         = 71;
+	public static inline var NEW_OBJ        = 67;
+	public static inline var NEW_ARR        = 68;
+	public static inline var GET_PROP       = 69;
+	public static inline var SET_PROP       = 70;
+	public static inline var DEF_PROP       = 71;
+	public static inline var GET_LEN        = 72;
+	public static inline var GET_ELEM       = 73;
+	public static inline var SET_ELEM       = 74;
+	public static inline var DEL_ELEM       = 75;
+	public static inline var SET_PROTO      = 76;
+	public static inline var TO_OBJ         = 77;
+	public static inline var TO_STR         = 78;
+	public static inline var TO_NUM         = 79;
 
-	public static inline var GET_GLOB       = 72;
-	public static inline var GET_GLOB_UNDEF = 73;
-	public static inline var SET_GLOB       = 74;
-	public static inline var NEW_CELL       = 75;
-	public static inline var NEW_CELL_UNINIT = 76;
-	public static inline var CLOSE_LOC      = 77;
-	public static inline var GET_CELL       = 78;
-	public static inline var SET_CELL       = 79;
-	public static inline var GET_UPVAL      = 80;
-	public static inline var SET_UPVAL      = 81;
-	public static inline var INC_UPVAL      = 82;
-	public static inline var CLOSURE        = 83;
-	public static inline var GLOBAL_DECL    = 84;
+	public static inline var GET_GLOB       = 80;
+	public static inline var GET_GLOB_UNDEF = 81;
+	public static inline var SET_GLOB       = 82;
+	public static inline var NEW_CELL       = 83;
+	public static inline var NEW_CELL_UNINIT = 84;
+	public static inline var CLOSE_LOC      = 85;
+	public static inline var GET_CELL       = 86;
+	public static inline var SET_CELL       = 87;
+	public static inline var GET_UPVAL      = 88;
+	public static inline var SET_UPVAL      = 89;
+	public static inline var INC_UPVAL      = 90;
+	public static inline var CLOSURE        = 91;
+	public static inline var GLOBAL_DECL    = 92;
 
-	public static inline var CALL           = 85;
-	public static inline var CALL_METHOD    = 86;
-	public static inline var CALL_NEW       = 87;
-	public static inline var RET            = 88;
-	public static inline var RET_UNDEF      = 89;
-	public static inline var DEF_CLASS      = 90;
-	public static inline var DEF_METHOD     = 91;
-	public static inline var CHECK_CTOR_RET = 92;
-	public static inline var REST_ARGS      = 93;
-	public static inline var GET_ARGUMENTS  = 94;
-	public static inline var APPLY_CALL     = 95;
-	public static inline var APPEND_ARR     = 96;
+	public static inline var CALL           = 93;
+	public static inline var CALL_METHOD    = 94;
+	public static inline var CALL_NEW       = 95;
+	public static inline var RET            = 96;
+	public static inline var RET_UNDEF      = 97;
+	public static inline var DEF_CLASS      = 98;
+	public static inline var DEF_METHOD     = 99;
+	public static inline var CHECK_CTOR_RET = 100;
+	public static inline var REST_ARGS      = 101;
+	public static inline var GET_ARGUMENTS  = 102;
+	public static inline var APPLY_CALL     = 103;
+	public static inline var APPEND_ARR     = 104;
 
-	public static inline var THROW          = 97;
-	public static inline var PUSH_CATCH     = 98;
-	public static inline var POP_CATCH      = 99;
-	public static inline var FOR_IN_START   = 100;
-	public static inline var FOR_IN_NEXT    = 101;
-	public static inline var FOR_OF_START   = 102;
-	public static inline var FOR_OF_NEXT    = 103;
-	public static inline var GOSUB          = 104;
-	public static inline var FIN_RET        = 105;
-	public static inline var DEF_ARR_EL     = 106;
-	public static inline var COPY_PROPS     = 107;
-	public static inline var REGEXP         = 108;
-	public static inline var THIS_FUNC      = 109;
-	public static inline var NEW_TARGET     = 110;
-	public static inline var GET_SUPER      = 111;
-	public static inline var CALL_SUPER     = 112;
-	public static inline var GET_ELEM_PROP  = 113; // r[a] = r[b][r[c]] (without IC, or fallback)
-	public static inline var SET_NAME       = 114;
-	public static inline var DEF_METHOD_COMP = 115;
-	public static inline var ADD_I32        = 116; // (a + b) | 0
-	public static inline var SUB_I32        = 117; // (a - b) | 0
-	public static inline var DIV_I32        = 118; // (a / b) | 0
+	public static inline var THROW          = 105;
+	public static inline var PUSH_CATCH     = 106;
+	public static inline var POP_CATCH      = 107;
+	public static inline var FOR_IN_START   = 108;
+	public static inline var FOR_IN_NEXT    = 109;
+	public static inline var FOR_OF_START   = 110;
+	public static inline var FOR_OF_NEXT    = 111;
+	public static inline var GOSUB          = 112;
+	public static inline var FIN_RET        = 113;
+	public static inline var DEF_ARR_EL     = 114;
+	public static inline var COPY_PROPS     = 115;
+	public static inline var REGEXP         = 116;
+	public static inline var THIS_FUNC      = 117;
+	public static inline var NEW_TARGET     = 118;
+	public static inline var GET_SUPER      = 119;
+	public static inline var CALL_SUPER     = 120;
+	public static inline var GET_ELEM_PROP  = 121; // r[a] = r[b][r[c]] (without IC, or fallback)
+	public static inline var SET_NAME       = 122;
+	public static inline var DEF_METHOD_COMP = 123;
+	public static inline var ADD_I32        = 124; // (a + b) | 0
+	public static inline var SUB_I32        = 125; // (a - b) | 0
+	public static inline var DIV_I32        = 126; // (a / b) | 0
+	public static inline var POST_INC       = 127; // a = toNum(b); b = a + 1
+	public static inline var POST_DEC       = 128; // a = toNum(b); b = a - 1
+	public static inline var CHECK_CTOR     = 129; // throw TypeError if called without new
+	public static inline var INIT_CTOR      = 130; // a = construct(super, rawArgs, newTarget)
+	public static inline var SET_HOME_OBJ   = 131; // fn(b).homeObj = a
+	public static inline var HOME_OBJECT    = 132; // a = current fn.homeObj
+	public static inline var GET_SUPER_VAL  = 133; // a = getKey(b=proto, c=key, recv=a)
 }
 
 class SwitchTable {
@@ -177,6 +192,8 @@ class Proto {
 	public var isArrow:Bool;
 	public var hasCatch:Bool = false;
 	public var isScript:Bool = false;
+	public var needsNewTarget:Bool = false;
+	public var isDerivedCtor:Bool = false;
 
 	// Flat off-heap instruction buffer: 8 bytes/ins (word0, word1)
 	public var ins:Ptr;
@@ -480,36 +497,46 @@ class Ir {
 
 		inline function cmpKindToJmp(kind:Int, jumpIfTrue:Bool, isK:Bool):Int {
 			// kind: 0=lt, 1=lte, 2=gt, 3=gte, 4=strict_eq, 5=strict_neq
-			var eff = jumpIfTrue ? kind : switch kind {
-				case 0: 3; // !(a < b) -> a >= b? CAREFUL with NaN! We only invert for non-NaN or use helper!
-				case 1: 2;
-				case 2: 1;
-				case 3: 0;
-				case 4: 5;
-				case _: 4;
-			};
-			// Wait: for NaN safety, we ONLY invert strict_eq/strict_neq safely;
-			// for < <= > >= when !jumpIfTrue we keep exact NaN semantics in VM/JIT
-			// OR emit cmp + JMP_F! Actually in JS loops, `for (i=0; i<n; i++)` uses
-			// `cmp_loc_loc_jump i n 0 (jumpIfTrue=0) exit` -> inverting `<` to `>=`
-			// treats NaN as NOT jumping (infinite loop if NaN). Better: handle `jumpIfTrue`!
+			// Preserves exact IEEE-754 NaN semantics via NLT/NLTE/NGT/NGTE when !jumpIfTrue!
 			return if (isK) {
-				switch eff {
-					case 0: IrOp.LT_K_JMP;
-					case 1: IrOp.LTE_K_JMP;
-					case 2: IrOp.GT_K_JMP;
-					case 3: IrOp.GTE_K_JMP;
-					case 4: IrOp.SEQ_K_JMP;
-					case _: IrOp.SNEQ_K_JMP;
+				if (jumpIfTrue) {
+					switch kind {
+						case 0: IrOp.LT_K_JMP;
+						case 1: IrOp.LTE_K_JMP;
+						case 2: IrOp.GT_K_JMP;
+						case 3: IrOp.GTE_K_JMP;
+						case 4: IrOp.SEQ_K_JMP;
+						case _: IrOp.SNEQ_K_JMP;
+					}
+				} else {
+					switch kind {
+						case 0: IrOp.NLT_K_JMP;
+						case 1: IrOp.NLTE_K_JMP;
+						case 2: IrOp.NGT_K_JMP;
+						case 3: IrOp.NGTE_K_JMP;
+						case 4: IrOp.SNEQ_K_JMP;
+						case _: IrOp.SEQ_K_JMP;
+					}
 				}
 			} else {
-				switch eff {
-					case 0: IrOp.LT_JMP;
-					case 1: IrOp.LTE_JMP;
-					case 2: IrOp.GT_JMP;
-					case 3: IrOp.GTE_JMP;
-					case 4: IrOp.SEQ_JMP;
-					case _: IrOp.SNEQ_JMP;
+				if (jumpIfTrue) {
+					switch kind {
+						case 0: IrOp.LT_JMP;
+						case 1: IrOp.LTE_JMP;
+						case 2: IrOp.GT_JMP;
+						case 3: IrOp.GTE_JMP;
+						case 4: IrOp.SEQ_JMP;
+						case _: IrOp.SNEQ_JMP;
+					}
+				} else {
+					switch kind {
+						case 0: IrOp.NLT_JMP;
+						case 1: IrOp.NLTE_JMP;
+						case 2: IrOp.NGT_JMP;
+						case 3: IrOp.NGTE_JMP;
+						case 4: IrOp.SNEQ_JMP;
+						case _: IrOp.SEQ_JMP;
+					}
 				}
 			}
 		}
@@ -616,9 +643,15 @@ class Ir {
 
 				case Op.push_const:
 					var ci = qcode[pc + 1];
-					var v = constToVal(c.consts[ci]);
-					if (Val.isInt(v)) emit(IrOp.LOAD_INT, S(sp), 0, Val.asInt(v));
-					else emit(IrOp.LOAD_K, S(sp), 0, addConst(v));
+					var raw:Dynamic = c.consts[ci];
+					if (Std.isOfType(raw, Code)) {
+						var child = compile(cast raw, false);
+						emit(IrOp.CLOSURE, S(sp), 0, child.id);
+					} else {
+						var v = constToVal(raw);
+						if (Val.isInt(v)) emit(IrOp.LOAD_INT, S(sp), 0, Val.asInt(v));
+						else emit(IrOp.LOAD_K, S(sp), 0, addConst(v));
+					}
 
 				case Op.push_num:
 					var f = c.numConsts[qcode[pc + 1]];
@@ -636,7 +669,8 @@ class Ir {
 				case Op.special_object:
 					var sk = qcode[pc + 1];
 					if (sk == Special.THIS_FUNC) emit(IrOp.THIS_FUNC, S(sp), 0, 0);
-					else if (sk == Special.NEW_TARGET) emit(IrOp.NEW_TARGET, S(sp), 0, 0);
+					else if (sk == Special.NEW_TARGET) { p.needsNewTarget = true; emit(IrOp.NEW_TARGET, S(sp), 0, 0); }
+					else if (sk == Special.HOME_OBJECT) emit(IrOp.HOME_OBJECT, S(sp), 0, 0);
 					else if (sk == Special.ARGUMENTS || sk == Special.MAPPED_ARGUMENTS || sk == Special.GIVEN_ARGUMENTS)
 						emit(IrOp.GET_ARGUMENTS, S(sp), 0, 0);
 					else emit(IrOp.NEW_OBJ, S(sp), 0, 0);
@@ -918,34 +952,14 @@ class Ir {
 					emitJump(IrOp.JMP_F, S(sp - 1), 0, qcode[pc + 1]);
 				case Op.cmp_jump:
 					var kind = qcode[pc + 1], jt = qcode[pc + 2] != 0, tgt = qcode[pc + 3];
-					if (jt || kind >= 4) {
-						emitJump(cmpKindToJmp(kind, jt, false), S(sp - 2), S(sp - 1), tgt);
-					} else {
-						// Preserve exact NaN semantics: emit cmp + JMP_F (JIT optimizes when both are known INT32!)
-						var cop = switch kind { case 0: IrOp.LT; case 1: IrOp.LTE; case 2: IrOp.GT; case _: IrOp.GTE; };
-						emit(cop, tmp0, S(sp - 2), S(sp - 1));
-						emitJump(IrOp.JMP_F, tmp0, 0, tgt);
-					}
+					emitJump(cmpKindToJmp(kind, jt, false), S(sp - 2), S(sp - 1), tgt);
 				case Op.cmp_loc_loc_jump:
 					var la = qcode[pc + 1], lb = qcode[pc + 2], kind = qcode[pc + 3], jt = qcode[pc + 4] != 0, tgt = qcode[pc + 5];
-					if (jt || kind >= 4) {
-						emitJump(cmpKindToJmp(kind, jt, false), la, lb, tgt);
-					} else {
-						var cop = switch kind { case 0: IrOp.LT; case 1: IrOp.LTE; case 2: IrOp.GT; case _: IrOp.GTE; };
-						emit(cop, tmp0, la, lb);
-						emitJump(IrOp.JMP_F, tmp0, 0, tgt);
-					}
+					emitJump(cmpKindToJmp(kind, jt, false), la, lb, tgt);
 				case Op.cmp_loc_num_jump:
 					var la = qcode[pc + 1], ni = qcode[pc + 2], kind = qcode[pc + 3], jt = qcode[pc + 4] != 0, tgt = qcode[pc + 5];
 					var ki = addNumConst(c.numConsts[ni]);
-					if (jt || kind >= 4) {
-						emitJump(cmpKindToJmp(kind, jt, true), la, ki, tgt);
-					} else {
-						emit(IrOp.LOAD_K, tmp1, 0, ki);
-						var cop = switch kind { case 0: IrOp.LT; case 1: IrOp.LTE; case 2: IrOp.GT; case _: IrOp.GTE; };
-						emit(cop, tmp0, la, tmp1);
-						emitJump(IrOp.JMP_F, tmp0, 0, tgt);
-					}
+					emitJump(cmpKindToJmp(kind, jt, true), la, ki, tgt);
 
 				// Calls & Returns
 				case Op.call:
@@ -967,7 +981,18 @@ class Ir {
 				case Op.return_undef:
 					emit(IrOp.RET_UNDEF, 0, 0, 0);
 				case Op.check_ctor_return:
-					emit(IrOp.CHECK_CTOR_RET, S(sp - 1), p.thisReg, 0);
+					emit(IrOp.CHECK_CTOR_RET, S(sp), S(sp - 1), 0);
+				case Op.check_ctor:
+					p.needsNewTarget = true;
+					emit(IrOp.CHECK_CTOR, 0, 0, 0);
+				case Op.init_ctor:
+					p.needsNewTarget = true;
+					p.isDerivedCtor = true;
+					emit(IrOp.INIT_CTOR, S(sp), 0, 0);
+				case Op.get_super:
+					emit(IrOp.GET_SUPER, S(sp - 1), S(sp - 1), 0);
+				case Op.get_super_value:
+					emit(IrOp.GET_SUPER_VAL, S(sp - 3), S(sp - 2), S(sp - 1));
 
 				// Exceptions & Finally
 				case Op.throw_:
@@ -1006,9 +1031,9 @@ class Ir {
 					emit(IrOp.TO_STR, S(sp - 1), S(sp - 1), 0);
 
 				// Classes & Methods
-				case Op.define_class:
-					var cname = constName(qcode[pc + 1]);
-					var flags = qcode[pc + 2];
+				case Op.define_class | Op.define_class_computed:
+					var cname = op == Op.define_class ? constName(qcode[pc + 1]) : "";
+					var flags = op == Op.define_class ? qcode[pc + 2] : qcode[pc + 1];
 					var ki = addConst(Val.ofStr(Heap.internHx(cname)));
 					emit(IrOp.DEF_CLASS, S(sp - 2), S(sp - 1), (ki & 0xFFFF) | (flags << 16));
 				case Op.define_method:
@@ -1023,7 +1048,7 @@ class Ir {
 				case Op.regexp:
 					emit(IrOp.REGEXP, S(sp - 2), S(sp - 2), S(sp - 1));
 				case Op.set_home_object:
-					// skip
+					emit(IrOp.SET_HOME_OBJ, S(sp - 2), S(sp - 1), 0);
 
 				case _:
 					throw "jit3: unsupported QuickJS op " + op + " at pc=" + pc + " in " + p.name;
@@ -1077,6 +1102,58 @@ class Ir {
 		// 4) `CMP tmp0, a, b; JMP_F tmp0, tgt` -> keep as-is (JIT handles directly!)
 		// Peephole Pass 3: eliminate redundant stack-slot MOVs!
 		var sBase = c.localCount + 1;
+		// 3a0: Fold `LOAD_INT ra, k; NEG ra, ra` -> `LOAD_INT ra, -k` (and `LOAD_K int + NEG`)
+		// AND `MOV S(k), loc; TO_NUM S(k), S(k); MOV S(k+1), S(k); INC/DEC S(k+1); put_loc loc` -> `POST_INC/POST_DEC S(k), loc`!
+		for (i in 0...irLen - 1) {
+			var op0 = w0s[i] & 0xFF;
+			var a0 = (w0s[i] >>> 8) & 0xFFF;
+			var b0 = (w0s[i] >>> 20) & 0xFFF;
+			var c0 = w1s[i];
+			if (!isIrTarget[i + 1] && (w0s[i + 1] & 0xFF) == IrOp.NEG) {
+				var a1 = (w0s[i + 1] >>> 8) & 0xFFF;
+				var b1 = (w0s[i + 1] >>> 20) & 0xFFF;
+				if (a1 == a0 && b1 == a0) {
+					if (op0 == IrOp.LOAD_INT && c0 != 0 && c0 != (-2147483647 - 1)) {
+						w0s[i] = IrOp.NOP;
+						w0s[i + 1] = IrOp.LOAD_INT | (a0 << 8);
+						w1s[i + 1] = -c0;
+						continue;
+					} else if (op0 == IrOp.LOAD_K && Val.isInt(constList[c0])) {
+						var ki = Val.asInt(constList[c0]);
+						if (ki != 0 && ki != (-2147483647 - 1)) {
+							w0s[i] = IrOp.NOP;
+							w0s[i + 1] = IrOp.LOAD_INT | (a0 << 8);
+							w1s[i + 1] = -ki;
+							continue;
+						}
+					}
+				}
+			}
+			if (op0 == IrOp.MOV && a0 >= sBase && b0 < sBase && i + 4 < irLen
+				&& !isIrTarget[i + 1] && !isIrTarget[i + 2] && !isIrTarget[i + 3] && !isIrTarget[i + 4]
+				&& isPutLoc[i + 4]) {
+				var op1 = w0s[i + 1] & 0xFF;
+				var op2 = w0s[i + 2] & 0xFF;
+				var op3 = w0s[i + 3] & 0xFF;
+				var a1 = (w0s[i + 1] >>> 8) & 0xFFF; var b1 = (w0s[i + 1] >>> 20) & 0xFFF;
+				var a2 = (w0s[i + 2] >>> 8) & 0xFFF; var b2 = (w0s[i + 2] >>> 20) & 0xFFF;
+				var a3 = (w0s[i + 3] >>> 8) & 0xFFF;
+				var a4 = (w0s[i + 4] >>> 8) & 0xFFF; var b4 = (w0s[i + 4] >>> 20) & 0xFFF;
+				if (op1 == IrOp.TO_NUM && a1 == a0 && b1 == a0
+					&& op2 == IrOp.MOV && a2 == a0 + 1 && b2 == a0
+					&& (op3 == IrOp.INC || op3 == IrOp.DEC) && a3 == a0 + 1
+					&& a4 == b0 && b4 == a0 + 1) {
+					w0s[i] = IrOp.NOP;
+					w0s[i + 1] = IrOp.NOP;
+					w0s[i + 2] = IrOp.NOP;
+					w0s[i + 3] = IrOp.NOP;
+					w0s[i + 4] = (op3 == IrOp.INC ? IrOp.POST_INC : IrOp.POST_DEC) | (a0 << 8) | (b0 << 20);
+					w1s[i + 4] = 0;
+					isPutLoc[i + 4] = false;
+					continue;
+				}
+			}
+		}
 		// 3a: Fold `MOV S(s), locA; OP ...` into direct local operands
 		for (i in 0...irLen - 1) {
 			var op0 = w0s[i] & 0xFF;

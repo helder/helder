@@ -27,15 +27,19 @@ function newest(dirs) {
 export const NODE = process.env.NODE_BIN || (fs.existsSync('/opt/node24/bin/node') ? '/opt/node24/bin/node' : 'node')
 export const nodeVersion = () => spawnSync(NODE, ['--version'], {encoding: 'utf8'}).stdout.trim()
 
-export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defines = [], out = null, quiet = false} = {}) {
-  const os = {darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'
-  const base = out ? path.resolve(out) : path.join(ROOT, symbols ? 'bin/helder-jit3-sym' : 'bin/helder-jit3')
+export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defines = [], out = null, quiet = false, target = null} = {}) {
+  const os = target
+    ? (target.startsWith('macos') ? 'macos' : target.startsWith('windows') ? 'windows' : 'linux')
+    : ({darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux')
+  const base = out ? path.resolve(out) : path.join(ROOT, symbols ? 'bin/helder-jit3-sym' : (target ? `bin/helder-jit3-${target}` : 'bin/helder-jit3'))
   const exe = os == 'windows' ? `${base}.exe` : base
   const hxmc = hxmcSource()
   const sources = [path.join(HERE, 'src'), path.join(ROOT, 'helder/js')]
   if (!hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources)) return exe
   fs.mkdirSync(path.dirname(exe), {recursive: true})
+  const allDefines = [...defines]
+  if (target && !allDefines.some(d => d.startsWith('hxmc.target='))) allDefines.push(`hxmc.target=${target}`)
   const args = [
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,
@@ -47,8 +51,8 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
     '-D', 'helder.release',
     '-D', 'helder.eval',
     '-D', `helder.os=${os}`,
-    ...(os == 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
-    ...defines.flatMap(d => ['-D', d]),
+    ...(os == 'linux' && !allDefines.some(d => d.startsWith('hxmc.libc=')) ? ['-D', 'hxmc.libc=glibc'] : []),
+    ...allDefines.flatMap(d => ['-D', d]),
     '--custom-target', `hxmc=${base}`
   ]
   const t0 = Date.now()
@@ -65,11 +69,13 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2)
+  const targetArg = argv.find(a => a.startsWith('--target='))?.slice(9) ?? null
   try {
     console.log(build({
       force: argv.includes('--force'),
       symbols: argv.includes('--symbols') || !!process.env.HXMC_SYMBOLS,
-      defines: argv.filter(a => a.startsWith('--define=')).map(a => a.slice(9))
+      defines: argv.filter(a => a.startsWith('--define=')).map(a => a.slice(9)),
+      target: targetArg
     }))
   } catch (e) {
     console.error(e.message)

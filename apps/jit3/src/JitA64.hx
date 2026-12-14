@@ -1,3 +1,4 @@
+import Gc;
 import Ir;
 import Rt;
 import Val;
@@ -32,71 +33,73 @@ class JitA64 {
 	static inline var R_TINT = 27; // x27: TAG_INT (0xFFFF_0000_0000_0000)
 	static inline var R_TMIN = 28; // x28: TAG_MIN (0xFFF9_0000_0000_0000)
 
-	// Helper table indices (offsets in bytes = idx * 8 from x22)
-	static inline var H_ADD        = 0;
-	static inline var H_SUB        = 1;
-	static inline var H_MUL        = 2;
-	static inline var H_DIV        = 3;
-	static inline var H_MOD        = 4;
-	static inline var H_POW        = 5;
-	static inline var H_TO_INT32   = 6;
-	static inline var H_TO_NUM     = 7;
-	static inline var H_TRUTHY     = 8;
-	static inline var H_STRICT_EQ  = 9;
-	static inline var H_LOOSE_EQ   = 10;
-	static inline var H_REL_CMP    = 11;
-	static inline var H_GET_PROP   = 12;
-	static inline var H_SET_PROP   = 13;
-	static inline var H_GET_ELEM   = 14;
-	static inline var H_SET_ELEM   = 15;
-	static inline var H_GET_LEN    = 16;
-	static inline var H_NEW_OBJ    = 17;
-	static inline var H_NEW_ARR    = 18;
-	static inline var H_CALL       = 19;
-	static inline var H_CALL_METH  = 20;
-	static inline var H_CALL_NEW   = 21;
-	static inline var H_CLOSURE    = 22;
-	static inline var H_TYPEOF     = 23;
-	static inline var H_IN_OP      = 24;
-	static inline var H_INSTOF     = 25;
-	static inline var H_DEL_ELEM   = 26;
-	static inline var H_TO_STR     = 27;
-	static inline var H_TO_OBJ     = 28;
-	static inline var H_FORIN_ST   = 29;
-	static inline var H_FORIN_NX   = 30;
-	static inline var H_THROW      = 31;
-	static inline var H_REF_ERR    = 32;
-	static inline var H_ARR_PUSH   = 33;
-	static inline var H_ARR_POP    = 34;
-	static inline var H_HEAP_ALLOC = 35;
-	static inline var H_COMPILE_FN = 36;
-	static inline var H_NEW_CELL   = 37;
-	static inline var H_CLOSE_LOC  = 38;
-	static inline var H_GLOB_DECL  = 39;
-	static inline var H_DEF_CLASS  = 40;
-	static inline var H_DEF_METH   = 41;
-	static inline var H_APPEND_ARR = 42;
-	static inline var H_COPY_PROPS = 43;
-	static inline var H_APPLY_CALL = 44;
-	static inline var H_SET_PROTO  = 45;
-	static inline var H_CHAR_AT    = 46;
-	static inline var H_CHAR_CODE  = 47;
-	static inline var H_FOROF_ST   = 48;
-	static inline var H_FOROF_NX   = 49;
-	static inline var H_REST_ARGS  = 50;
-	static inline var H_COUNT      = 51;
+	// Helper table indices (offsets in bytes = idx * 8 from R_HELP)
+	public static inline var H_ADD        = 0;
+	public static inline var H_SUB        = 1;
+	public static inline var H_MUL        = 2;
+	public static inline var H_DIV        = 3;
+	public static inline var H_MOD        = 4;
+	public static inline var H_POW        = 5;
+	public static inline var H_TO_INT32   = 6;
+	public static inline var H_TO_NUM     = 7;
+	public static inline var H_TRUTHY     = 8;
+	public static inline var H_STRICT_EQ  = 9;
+	public static inline var H_LOOSE_EQ   = 10;
+	public static inline var H_REL_CMP    = 11;
+	public static inline var H_GET_PROP   = 12;
+	public static inline var H_SET_PROP   = 13;
+	public static inline var H_GET_ELEM   = 14;
+	public static inline var H_SET_ELEM   = 15;
+	public static inline var H_GET_LEN    = 16;
+	public static inline var H_NEW_OBJ    = 17;
+	public static inline var H_NEW_ARR    = 18;
+	public static inline var H_CALL       = 19;
+	public static inline var H_CALL_METH  = 20;
+	public static inline var H_CALL_NEW   = 21;
+	public static inline var H_CLOSURE    = 22;
+	public static inline var H_TYPEOF     = 23;
+	public static inline var H_IN_OP      = 24;
+	public static inline var H_INSTOF     = 25;
+	public static inline var H_DEL_ELEM   = 26;
+	public static inline var H_TO_STR     = 27;
+	public static inline var H_TO_OBJ     = 28;
+	public static inline var H_FORIN_ST   = 29;
+	public static inline var H_FORIN_NX   = 30;
+	public static inline var H_THROW      = 31;
+	public static inline var H_REF_ERR    = 32;
+	public static inline var H_ARR_PUSH   = 33;
+	public static inline var H_ARR_POP    = 34;
+	public static inline var H_HEAP_ALLOC = 35;
+	public static inline var H_COMPILE_FN = 36;
+	public static inline var H_NEW_CELL   = 37;
+	public static inline var H_CLOSE_LOC  = 38;
+	public static inline var H_GLOB_DECL  = 39;
+	public static inline var H_DEF_CLASS  = 40;
+	public static inline var H_DEF_METH   = 41;
+	public static inline var H_APPEND_ARR = 42;
+	public static inline var H_COPY_PROPS = 43;
+	public static inline var H_APPLY_CALL = 44;
+	public static inline var H_SET_PROTO  = 45;
+	public static inline var H_CHAR_AT    = 46;
+	public static inline var H_CHAR_CODE  = 47;
+	public static inline var H_FOROF_ST   = 48;
+	public static inline var H_FOROF_NX   = 49;
+	public static inline var H_REST_ARGS  = 50;
+	public static inline var H_STACK_OVF  = 51;
+	public static inline var H_CHECK_CTOR = 52;
+	public static inline var H_COUNT      = 53;
 
 	// Constants stored at end of helpers table for single-load access
-	static inline var H_CONST_HEAP_CTL   = 51;
-	static inline var H_CONST_ROOT_SHAPE = 52;
-	static inline var H_CONST_OBJ_PROTO  = 53;
-	static inline var H_CONST_ASCII1     = 54;
-	static inline var H_CONST_EMPTY_STR  = 55;
-	static inline var H_CONST_REG_LIMIT  = 56;
-	static inline var H_CONST_EPOCH_PTR  = 57;
-	static inline var H_CONST_ARR_PROTO  = 58;
-	static inline var H_CONST_GLOBALS    = 59;
-	static inline var H_TOTAL            = 60;
+	public static inline var H_CONST_HEAP_CTL   = 53;
+	public static inline var H_CONST_ROOT_SHAPE = 54;
+	public static inline var H_CONST_OBJ_PROTO  = 55;
+	public static inline var H_CONST_ASCII1     = 56;
+	public static inline var H_CONST_EMPTY_STR  = 57;
+	public static inline var H_CONST_REG_LIMIT  = 58;
+	public static inline var H_CONST_EPOCH_PTR  = 59;
+	public static inline var H_CONST_ARR_PROTO  = 60;
+	public static inline var H_CONST_GLOBALS    = 61;
+	public static inline var H_TOTAL            = 62;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -131,8 +134,8 @@ class JitA64 {
 		}
 	}
 
-	public static function init() {
-		if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
+	public static function initHelpers() {
+		if (!helpersTable.isNull()) return;
 		helpersTable = Heap.rawCalloc(H_TOTAL * 8);
 		Mem.setPtr(helpersTable, H_ADD * 8, Callback.addr(hAdd));
 		Mem.setPtr(helpersTable, H_SUB * 8, Callback.addr(hSub));
@@ -185,24 +188,30 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_FOROF_ST * 8, Callback.addr(hForOfStart));
 		Mem.setPtr(helpersTable, H_FOROF_NX * 8, Callback.addr(hForOfNext));
 		Mem.setPtr(helpersTable, H_REST_ARGS * 8, Callback.addr(hRestArgs));
+		Mem.setPtr(helpersTable, H_STACK_OVF * 8, Callback.addr(hStackOvf));
+		Mem.setPtr(helpersTable, H_CHECK_CTOR * 8, Callback.addr(hCheckCtor));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
 		Mem.setI64(helpersTable, H_CONST_OBJ_PROTO * 8, Rt.objProto);
 		Mem.setPtr(helpersTable, H_CONST_ASCII1 * 8, Heap.ascii1);
 		Mem.setPtr(helpersTable, H_CONST_EMPTY_STR * 8, Heap.emptyStr);
-		Mem.setPtr(helpersTable, H_CONST_REG_LIMIT * 8, Vm.regStack.add((65536 - 512) * 8));
+		Mem.setPtr(helpersTable, H_CONST_REG_LIMIT * 8, Mem.stack(8).add(-(4 * 1024 * 1024)));
 		Mem.setPtr(helpersTable, H_CONST_EPOCH_PTR * 8, Heap.protoEpochPtr);
 		Mem.setI64(helpersTable, H_CONST_ARR_PROTO * 8, Rt.arrProto);
 		Mem.setPtr(helpersTable, H_CONST_GLOBALS * 8, Ir.globals);
+	}
 
+	public static function init() {
+		if (!JitMem.isAvailable() || !JitMem.isArm64()) return;
+		initHelpers();
 		Vm.jitHelpers = helpersTable;
 		Vm.jitCompileFn = compileFn;
 		Vm.jitCompileOsr = compileOsr;
 		Vm.jitMaybeRecompile = maybeRecompile;
 	}
 
-	static function computeIcChecksum(p:Proto):Int {
+	public static function computeIcChecksum(p:Proto):Int {
 		var s = 0;
 		for (i in 0...p.propIcLen) s = s * 31 + Mem.getI32(p.propIcs, i * Val.PIC_SIZE + Val.PIC_COUNT);
 		for (i in 0...p.elemIcLen) s = s * 31 + Mem.getI32(p.elemIcs, i * Val.EIC_SIZE + Val.EIC_KINDS);
@@ -239,11 +248,16 @@ class JitA64 {
 	@:hxmc.callback static function hMod(a:I64, b:I64):I64 { prof(4); return Rt.modVals(a, b); }
 	@:hxmc.callback static function hPow(a:I64, b:I64):I64 { prof(5); return Val.ofNum(Math.pow(Rt.toNum(a), Rt.toNum(b))); }
 	@:hxmc.callback static function hToInt32(v:I64):Int { prof(6); return Rt.toInt32(v); }
-	@:hxmc.callback static function hToNum(v:I64):I64 { prof(7); return Val.isNum(v) ? v : Val.ofNum(Rt.toNum(v)); }
+	@:hxmc.callback static function hToNum(v:I64):I64 {
+		prof(7);
+		if (Val.isNum(v)) return v;
+		var f = Rt.toNum(v);
+		return Rt.hasExc ? Val.EXC() : Val.ofNum(f);
+	}
 	@:hxmc.callback static function hTruthy(v:I64):Int { prof(8); return Rt.truthy(v) ? 1 : 0; }
 	@:hxmc.callback static function hStrictEq(a:I64, b:I64):Int { prof(9); return Rt.strictEq(a, b) ? 1 : 0; }
-	@:hxmc.callback static function hLooseEq(a:I64, b:I64):Int { prof(10); return Rt.looseEq(a, b) ? 1 : 0; }
-	@:hxmc.callback static function hRelCmp(a:I64, b:I64, op:Int):Int { prof(11); return Rt.relCmp(a, b, op) ? 1 : 0; }
+	@:hxmc.callback static function hLooseEq(a:I64, b:I64):Int { prof(10); var r = Rt.looseEq(a, b); return Rt.hasExc ? -1 : (r ? 1 : 0); }
+	@:hxmc.callback static function hRelCmp(a:I64, b:I64, op:Int):Int { prof(11); var r = Rt.relCmp(a, b, op); return Rt.hasExc ? -1 : (r ? 1 : 0); }
 	@:hxmc.callback static function hGetProp(v:I64, ic:Ptr):I64 {
 		prof(12);
 		if (profile) {
@@ -262,7 +276,7 @@ class JitA64 {
 		if (Val.isStr(v)) return Val.ofInt(Heap.strLen(Val.asPtr(v)));
 		return Rt.getProp(v, Rt.sLength);
 	}
-	@:hxmc.callback static function hNewObj():I64 { prof(17); return Val.ofObj(Heap.newObj(Rt.objProto)); }
+	@:hxmc.callback static function hNewObj(proto:I64):I64 { prof(17); return Val.ofObj(Heap.newObj(proto)); }
 	@:hxmc.callback static function hNewArr(base:Ptr, n:Int):I64 {
 		prof(18);
 		var a = Heap.newArr(0, n > 0 ? n : 4, Val.ELEM_INT, Rt.arrProto);
@@ -336,8 +350,8 @@ class JitA64 {
 		if (!Val.isArr(arrVal)) return Val.UNDEF();
 		return Heap.arrPop(Val.asPtr(arrVal));
 	}
-	@:hxmc.callback static function hHeapAlloc(bytes:Int):Ptr return Heap.alloc(bytes);
-	@:hxmc.callback static function hCompileFn(pid:Int):Ptr return compileFn(Ir.protos[pid]);
+	@:hxmc.callback static function hHeapAlloc(bytes:Int):Ptr return Heap.allocGc(bytes, Val.GC_OBJ);
+	@:hxmc.callback static function hCompileFn(pid:Int):Ptr return Vm.jitCompileFn != null ? Vm.jitCompileFn(Ir.protos[pid]) : Ptr.nil();
 	@:hxmc.callback static function hNewCell(v:I64):I64 return Val.ofCell(Heap.newCell(v));
 	@:hxmc.callback static function hCloseLoc(v:I64):I64 {
 		return Val.isCell(v) ? Val.ofCell(Heap.newCell(Mem.getI64(Val.asPtr(v), 0))) : v;
@@ -364,8 +378,10 @@ class JitA64 {
 		}
 		return pv;
 	}
-	@:hxmc.callback static function hDefMeth(objVal:I64, fnVal:I64, namePtr:Ptr):Void {
+	@:hxmc.callback static function hDefMeth(objVal:I64, fnVal:I64, namePtr:Ptr, flags:Int):Void {
+		if (Val.isFn(fnVal)) Mem.setI64(Val.asPtr(fnVal), Val.FN_HOME, objVal);
 		Rt.setProp(objVal, namePtr, fnVal);
+		if ((flags & 4) == 0) Rt.markNonEnum(objVal, namePtr);
 	}
 	@:hxmc.callback static function hAppendArr(dst:I64, src:I64):Void {
 		if (Val.isArr(dst) && Val.isArr(src)) {
@@ -402,39 +418,39 @@ class JitA64 {
 		var s = Rt.toStrPtr(sVal);
 		var i = Rt.toInt32(idxVal);
 		if (i < 0 || i >= Heap.strLen(s)) return Val.ofStr(Heap.emptyStr);
-		var ch = Mem.getU8(s, Val.STR_DATA + i);
-		return Val.ofStr(ch < 128 ? Mem.getPtr(Heap.ascii1, ch * 8) : Heap.makeStrBytes(s.add(Val.STR_DATA + i), 1));
+		return Val.ofStr(Heap.strCharStr(s, i));
 	}
 	@:hxmc.callback static function hCharCode(sVal:I64, idxVal:I64):I64 {
 		var s = Rt.toStrPtr(sVal);
 		var i = Rt.toInt32(idxVal);
 		if (i < 0 || i >= Heap.strLen(s)) return Val.CANON_NAN();
-		return Val.ofInt(Mem.getU8(s, Val.STR_DATA + i));
+		return Val.ofInt(Heap.strCodeAt(s, i));
 	}
 	@:hxmc.callback static function hForOfStart(src:I64):I64 {
-		var it = Heap.alloc(16);
-		Mem.setI64(it, 0, src);
-		Mem.setI32(it, 8, 0);
-		return Val.ofCell(it);
+		return Val.ofCell(Heap.newIter(src, Val.UNDEF(), 0));
 	}
 	@:hxmc.callback static function hForOfNext(itVal:I64):I64 {
 		var it = Val.asPtr(itVal);
 		var src = Mem.getI64(it, 0);
-		var idx = Mem.getI32(it, 8);
+		var idx = Mem.getI32(it, 16);
 		if (Val.isArr(src)) {
 			var arr = Val.asPtr(src);
-			if (idx < Mem.getI32(arr, Val.ARR_LEN)) { Mem.setI32(it, 8, idx + 1); return Heap.arrGet(arr, idx); }
+			if (idx < Mem.getI32(arr, Val.ARR_LEN)) { Mem.setI32(it, 16, idx + 1); return Heap.arrGet(arr, idx); }
 		} else if (Val.isStr(src)) {
 			var s = Val.asPtr(src);
 			if (idx < Heap.strLen(s)) {
-				Mem.setI32(it, 8, idx + 1);
-				var ch = Mem.getU8(s, Val.STR_DATA + idx);
-				return Val.ofStr(ch < 128 ? Mem.getPtr(Heap.ascii1, ch * 8) : Heap.makeStrBytes(s.add(Val.STR_DATA + idx), 1));
+				Mem.setI32(it, 16, idx + 1);
+				return Val.ofStr(Heap.strCharStr(s, idx));
 			}
 		}
 		return Val.HOLE();
 	}
 	@:hxmc.callback static function hRestArgs():I64 return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
+	@:hxmc.callback static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
+	@:hxmc.callback static function hCheckCtor():I64 {
+		if (Vm.curNewTarget == Val.UNDEF()) return Rt.throwError("TypeError", "Class constructor cannot be invoked without 'new'");
+		return Val.UNDEF();
+	}
 
 	// ---- Public Compilation Entry Points ----
 
@@ -483,13 +499,16 @@ class JitA64 {
 		return ptr;
 	}
 
-	static function isEligible(p:Proto):Bool {
+	public static function isEligible(p:Proto):Bool {
 		if (p.hasCatch) return false;
 		var ins = p.ins;
 		for (i in 0...p.insLen) {
 			var op = Mem.getI32(ins, i * 8) & 0xFF;
 			if (op == IrOp.PUSH_CATCH || op == IrOp.POP_CATCH || op == IrOp.GOSUB || op == IrOp.FIN_RET
-				|| op == IrOp.REST_ARGS || op == IrOp.GET_ARGUMENTS || op == IrOp.REGEXP)
+				|| op == IrOp.REST_ARGS || op == IrOp.GET_ARGUMENTS || op == IrOp.REGEXP
+				|| op == IrOp.INIT_CTOR || op == IrOp.CHECK_CTOR_RET || op == IrOp.NEW_TARGET
+				|| op == IrOp.HOME_OBJECT || op == IrOp.SET_HOME_OBJ || op == IrOp.GET_SUPER
+				|| op == IrOp.GET_SUPER_VAL || op == IrOp.DEF_CLASS)
 				return false;
 		}
 		return true;
@@ -522,6 +541,9 @@ class JitA64 {
 	var roArrKind:Int = -1;
 	var roDataReg:Int = -1;
 	var roLenReg:Int = -1;
+	var roArrEager:Bool = false;
+	var hotArrDirtyLen:Bool = false;
+	var coldHotArrDirty:Bool = false;
 	// Proven always-int32 locals (survive clearKnownInt() once initialized!)
 	var alwaysInt:Array<Bool>;
 	var firstWritePc:Array<Int>;
@@ -581,8 +603,27 @@ class JitA64 {
 		clearShadow();
 		epochChecked = false;
 		hotArrCapSlack = 0;
+		hotArrDirtyLen = false;
+	}
+	inline function emitFlushHotArrLen() {
+		if (hotArrDirtyLen) {
+			var skipF = a.newLabel();
+			a.cbz(true, 14, skipF);
+			a.ldst(false, 4, false, false, 9, 14, Val.ARR_LEN);
+			a.bind(skipF);
+			hotArrDirtyLen = false;
+		}
+	}
+	inline function emitColdFlushHotArrLen(wasDirty:Bool) {
+		if (wasDirty) {
+			var skipF = a.newLabel();
+			a.cbz(true, 14, skipF);
+			a.ldst(false, 4, false, false, 9, 14, Val.ARR_LEN);
+			a.bind(skipF);
+		}
 	}
 	inline function emitInvalidateHotArr() {
+		emitFlushHotArrLen();
 		if (hotArrVreg >= 0) a.movI(true, 14, 0, 0);
 		hotArrCapSlack = 0;
 	}
@@ -660,12 +701,13 @@ class JitA64 {
 		var capOff = inlineFpOff;
 		var capPin = pinReg;
 		var capGlob = usesGlob;
+		var capDirty = hotArrDirtyLen;
 		var capSnap = [shadowVreg[0], shadowVreg[1], shadowVreg[2], shadowVreg[3]];
 		cold.push(() -> {
-			var prevP = p, prevOff = inlineFpOff, prevPin = pinReg, prevGlob = usesGlob, prevCold = inCold, prevSnap = coldShadowSnap;
-			p = capP; inlineFpOff = capOff; pinReg = capPin; usesGlob = capGlob; inCold = true; coldShadowSnap = capSnap;
+			var prevP = p, prevOff = inlineFpOff, prevPin = pinReg, prevGlob = usesGlob, prevCold = inCold, prevSnap = coldShadowSnap, prevDirty = coldHotArrDirty;
+			p = capP; inlineFpOff = capOff; pinReg = capPin; usesGlob = capGlob; inCold = true; coldShadowSnap = capSnap; coldHotArrDirty = capDirty;
 			fn();
-			p = prevP; inlineFpOff = prevOff; pinReg = prevPin; usesGlob = prevGlob; inCold = prevCold; coldShadowSnap = prevSnap;
+			p = prevP; inlineFpOff = prevOff; pinReg = prevPin; usesGlob = prevGlob; inCold = prevCold; coldShadowSnap = prevSnap; coldHotArrDirty = prevDirty;
 		});
 	}
 
@@ -790,7 +832,7 @@ class JitA64 {
 	inline function storeV(vreg:Int, rs:Int) {
 		if (!inCold && inlineFpOff == 0) {
 			if (vreg == hotArrVreg) emitInvalidateHotArr();
-			if (vreg == roArrVreg) emitInvalidateRoArr();
+			if (vreg == roArrVreg && !roArrEager) emitInvalidateRoArr();
 		}
 		var pr = (inlineFpOff == 0 && vreg < pinReg.length) ? pinReg[vreg] : -1;
 		if (pr >= 0 && pr < 32) {
@@ -811,6 +853,27 @@ class JitA64 {
 				}
 				if (10 + slot != rs) a.movR(true, 10 + slot, rs);
 			}
+		}
+		if (!inCold && inlineFpOff == 0 && vreg == roArrVreg && roArrEager) {
+			var clearL = a.newLabel(), doneRo = a.newLabel();
+			if (hotArrVreg >= 0) {
+				loadVNoShadow(17, hotArrVreg);
+				a.cmpR(true, rs, 17);
+				a.bcond(Asm.EQ, clearL);
+			}
+			checkTagIn(rs, 17, 5); // T_ARR (-5)
+			a.bcond(Asm.NE, clearL);
+			a.logicI(0, true, 16, rs, -1, 0xFFFF);
+			a.ldst(true, 4, false, false, roLenReg, 16, Val.ARR_LEN);
+			a.pair(true, 17, roDataReg, 16, Val.ARR_KIND, 0);
+			a.cmpI(false, 17, roArrKind);
+			a.bcond(Asm.NE, clearL);
+			a.bind(doneRo);
+			addCold(() -> {
+				a.bind(clearL);
+				a.movI(true, roDataReg, 0, 0);
+				a.bLabel(doneRo);
+			});
 		}
 	}
 
@@ -840,6 +903,8 @@ class JitA64 {
 	}
 
 	inline function callHelper(hid:Int) {
+		if (inCold) emitColdFlushHotArrLen(coldHotArrDirty);
+		else emitFlushHotArrLen();
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
 		if (inCold) {
@@ -862,14 +927,14 @@ class JitA64 {
 	function canInline(cp:Proto):Bool {
 		if (inlineDepth >= 2) return false;
 		if (cp.insLen > 48 || cp.numRegs > 32) return false;
-		if (cp.closureVars.length > 0 || cp.switches.length > 0) return false;
+		if (cp.closureVars.length > 0 || cp.switches.length > 0 || cp.needsNewTarget) return false;
 		if (!isEligible(cp)) return false;
 		for (id in inlineStack) if (id == cp.id) return false;
 		// Disallow inline callees that create closures/global decls OR contain loops (keep pinned regs for loops!)
 		for (i in 0...cp.insLen) {
 			var op = Mem.getI32(cp.ins, i * 8) & 0xFF;
 			if (op == IrOp.CLOSURE || op == IrOp.GLOBAL_DECL || op == IrOp.THIS_FUNC) return false;
-			if (op >= IrOp.JMP && op <= IrOp.SNEQ_K_JMP) {
+			if (op >= IrOp.JMP && op <= IrOp.NGTE_K_JMP) {
 				var tgt = Mem.getI32(cp.ins, i * 8 + 4);
 				if (tgt <= i && tgt >= 0) return false;
 			}
@@ -886,7 +951,7 @@ class JitA64 {
 		for (i in 0...n) {
 			var w0 = Mem.getI32(ins, i * 8);
 			var op = w0 & 0xFF;
-			if (op >= IrOp.JMP && op <= IrOp.SNEQ_K_JMP) {
+			if (op >= IrOp.JMP && op <= IrOp.NGTE_K_JMP) {
 				var t = Mem.getI32(ins, i * 8 + 4);
 				if (t >= 0 && t < n) tgts[t] = true;
 			} else if (op == IrOp.SWITCH_INT) {
@@ -950,7 +1015,7 @@ class JitA64 {
 								if (m > i && m < j) continue;
 								var mw0 = Mem.getI32(ins, m * 8);
 								var mop = mw0 & 0xFF;
-								if (mop >= IrOp.JMP && mop <= IrOp.SNEQ_K_JMP) {
+								if (mop >= IrOp.JMP && mop <= IrOp.NGTE_K_JMP) {
 									var t = Mem.getI32(ins, m * 8 + 4);
 									if (t > i && t <= j) { cfgOk = false; break; }
 								} else if (mop == IrOp.SWITCH_INT) {
@@ -1025,7 +1090,7 @@ class JitA64 {
 				if (jop == IrOp.RET || jop == IrOp.RET_UNDEF || jop == IrOp.THROW || jop == IrOp.SWITCH_INT || jop == IrOp.LOOP
 					|| jop == IrOp.CALL || jop == IrOp.CALL_METHOD || jop == IrOp.CALL_NEW
 					|| jop == IrOp.SET_PROP || jop == IrOp.DEF_PROP || jop == IrOp.SET_PROTO) break;
-				if (jop >= IrOp.JMP && jop <= IrOp.SNEQ_K_JMP) {
+				if (jop >= IrOp.JMP && jop <= IrOp.NGTE_K_JMP) {
 					if (jc <= j || jc >= lim) break;
 					hasBranch = true;
 					if (jc > maxFwdTgt) maxFwdTgt = jc;
@@ -1056,10 +1121,18 @@ class JitA64 {
 		for (i in 0...p.insLen) {
 			var w0 = Mem.getI32(ins, i * 8);
 			var op = w0 & 0xFF;
-			if (op >= IrOp.JMP && op <= IrOp.SNEQ_K_JMP) {
+			if (op >= IrOp.JMP && op <= IrOp.NGTE_K_JMP) {
 				var tgt = Mem.getI32(ins, i * 8 + 4);
 				if (tgt <= i && tgt >= 0) {
 					for (k in tgt...(i + 1)) loopDepth[k]++;
+				}
+			} else if (op == IrOp.SWITCH_INT) {
+				var tbl = p.switches[Mem.getI32(ins, i * 8 + 4)];
+				var minT = i + 1;
+				if (tbl.defaultPc >= 0 && tbl.defaultPc < minT) minT = tbl.defaultPc;
+				for (t in tbl.targets) if (t >= 0 && t < minT) minT = t;
+				if (minT <= i) {
+					for (k in minT...(i + 1)) loopDepth[k]++;
 				}
 			}
 		}
@@ -1086,24 +1159,42 @@ class JitA64 {
 		isCellLoc.resize(nreg);
 		for (i in 0...nreg) isCellLoc[i] = false;
 
+		var hasSwitch = p.switches.length > 0;
+		var firstSwitchPc = p.insLen;
+		var dispatchStartPc = 0;
+		if (hasSwitch) {
+			for (i in 0...p.insLen) {
+				if ((Mem.getI32(ins, i * 8) & 0xFF) == IrOp.SWITCH_INT) { firstSwitchPc = i; break; }
+			}
+			var k = firstSwitchPc;
+			while (k > 0 && !isIrTgt[k]) k--;
+			dispatchStartPc = k;
+		}
 		for (i in 0...p.insLen) {
 			var w0 = Mem.getI32(ins, i * 8);
 			var c  = Mem.getI32(ins, i * 8 + 4);
 			var op = w0 & 0xFF;
 			var ra = (w0 >>> 8) & 0xFFF;
 			var rb = (w0 >>> 20) & 0xFFF;
-			var w = loopDepth[i] == 0 ? 1 : (loopDepth[i] == 1 ? 16 : 128);
+			var ld = loopDepth[i];
+			var w = if (ld == 0) 1
+				else if (hasSwitch) (ld == 1 ? ((i >= dispatchStartPc && i <= firstSwitchPc) ? 128 : 16) : 4)
+				else (ld == 1 ? 16 : 128);
 			if (op == IrOp.NEW_CELL || op == IrOp.NEW_CELL_UNINIT || op == IrOp.CLOSE_LOC || op == IrOp.GET_CELL || op == IrOp.SET_CELL) {
 				if (ra < nreg) isCellLoc[ra] = true;
 				if (rb < nreg) isCellLoc[rb] = true;
 				continue;
 			}
-			bump(ra, w);
+			if (op != IrOp.NOP && op != IrOp.JMP && op != IrOp.LOOP && op != IrOp.RET_UNDEF
+				&& op != IrOp.POP_CATCH && op != IrOp.PUSH_CATCH && op != IrOp.GLOBAL_DECL && op != IrOp.CLOSE_LOC) {
+				var rw = (op == IrOp.INC || op == IrOp.DEC) ? w * 3 : w;
+				bump(ra, rw);
+			}
 			if (op == IrOp.MOV || (op >= IrOp.ADD && op <= IrOp.TYPEOF) || (op >= IrOp.ADD_INT && op <= IrOp.IS_NULL)
-				|| (op >= IrOp.LT_JMP && op <= IrOp.SNEQ_JMP) || (op >= IrOp.ADD_I32 && op <= IrOp.DIV_I32)
+				|| (op >= IrOp.LT_JMP && op <= IrOp.NGTE_JMP) || (op >= IrOp.ADD_I32 && op <= IrOp.POST_DEC)
 				|| op == IrOp.GET_PROP || op == IrOp.SET_PROP || op == IrOp.DEF_PROP
 				|| op == IrOp.GET_LEN || op == IrOp.GET_ELEM || op == IrOp.SET_ELEM) {
-				bump(rb, w);
+				bump(rb, op == IrOp.POST_INC || op == IrOp.POST_DEC ? w * 2 : w);
 			}
 			if ((op >= IrOp.ADD && op <= IrOp.SHR) || (op >= IrOp.LT && op <= IrOp.INSTANCEOF)
 				|| (op >= IrOp.ADD_I32 && op <= IrOp.DIV_I32)) {
@@ -1117,18 +1208,25 @@ class JitA64 {
 		}
 
 		// Select ONE hottest loop-invariant plain-array local for persistent x14(Arr*)/x8(data*)/w9(len) caching,
-		// AND ONE second READ-ONLY loop-invariant array local for callee-saved roDataReg/roLenReg caching!
+		// AND ONE second READ-ONLY array local (loop-invariant or outer-loop-written!) for callee-saved roDataReg/roLenReg!
 		hotArrVreg = -1; hotArrKind = -1;
-		roArrVreg = -1; roArrKind = -1; roDataReg = -1; roLenReg = -1;
+		roArrVreg = -1; roArrKind = -1; roDataReg = -1; roLenReg = -1; roArrEager = false;
 		var arrScore = new Array<Int>();
 		var arrKinds = new Array<Int>();
 		var arrPushPop = new Array<Bool>();
 		var arrMutated = new Array<Bool>();
 		var writtenInLoop = new Array<Bool>();
-		arrScore.resize(nloc); arrKinds.resize(nloc); arrPushPop.resize(nloc); arrMutated.resize(nloc); writtenInLoop.resize(nloc);
-		for (i in 0...nloc) { arrScore[i] = 0; arrKinds[i] = 0; arrPushPop[i] = false; arrMutated[i] = false; writtenInLoop[i] = false; }
+		var maxWriteDepth = new Array<Int>();
+		var maxReadDepth = new Array<Int>();
+		arrScore.resize(nloc); arrKinds.resize(nloc); arrPushPop.resize(nloc); arrMutated.resize(nloc);
+		writtenInLoop.resize(nloc); maxWriteDepth.resize(nloc); maxReadDepth.resize(nloc);
+		for (i in 0...nloc) {
+			arrScore[i] = 0; arrKinds[i] = 0; arrPushPop[i] = false; arrMutated[i] = false;
+			writtenInLoop[i] = false; maxWriteDepth[i] = -1; maxReadDepth[i] = 0;
+		}
 		for (i in 0...p.insLen) {
-			if (loopDepth[i] == 0) continue;
+			var ld = loopDepth[i];
+			if (ld == 0) continue;
 			var w0 = Mem.getI32(ins, i * 8);
 			var c  = Mem.getI32(ins, i * 8 + 4);
 			var op = w0 & 0xFF;
@@ -1140,10 +1238,16 @@ class JitA64 {
 				&& op != IrOp.RET_UNDEF && op != IrOp.THROW && op != IrOp.DEF_METHOD && op != IrOp.DEF_METHOD_COMP
 				&& op != IrOp.COPY_PROPS && !(op >= IrOp.JMP && op <= IrOp.LOOP)) {
 				writtenInLoop[ra] = true;
+				if (ld > maxWriteDepth[ra]) maxWriteDepth[ra] = ld;
 			}
-			var w = loopDepth[i] == 1 ? 16 : 128;
+			if ((op == IrOp.POST_INC || op == IrOp.POST_DEC) && rb < nloc) {
+				writtenInLoop[rb] = true;
+				if (ld > maxWriteDepth[rb]) maxWriteDepth[rb] = ld;
+			}
+			var w = ld == 1 ? 16 : 128;
 			if (op == IrOp.GET_ELEM && rb < nloc && !isCellLoc[rb]) {
 				arrScore[rb] += w;
+				if (ld > maxReadDepth[rb]) maxReadDepth[rb] = ld;
 				arrKinds[rb] |= Mem.getI32(p.elemIcs, (c >>> 12) * Val.EIC_SIZE + Val.EIC_KINDS);
 			} else if (op == IrOp.SET_ELEM && ra < nloc && !isCellLoc[ra]) {
 				arrScore[ra] += w;
@@ -1151,6 +1255,7 @@ class JitA64 {
 				arrKinds[ra] |= Mem.getI32(p.elemIcs, (c >>> 12) * Val.EIC_SIZE + Val.EIC_KINDS);
 			} else if (op == IrOp.GET_LEN && rb < nloc && !isCellLoc[rb]) {
 				arrScore[rb] += w;
+				if (ld > maxReadDepth[rb]) maxReadDepth[rb] = ld;
 			} else if (op == IrOp.CALL_METHOD && fusedCallBid.exists(i)) {
 				var bid = fusedCallBid.get(i);
 				var rv = fusedCallRecv.exists(i) ? fusedCallRecv.get(i) : rb;
@@ -1172,11 +1277,12 @@ class JitA64 {
 			else if ((ks & (1 << Val.ELEM_DBL)) != 0 && (ks & (1 << Val.ELEM_INT)) == 0) { hotArrVreg = bestA; hotArrKind = Val.ELEM_DBL; }
 			else if (arrPushPop[bestA]) { hotArrVreg = bestA; hotArrKind = Val.ELEM_VAL; }
 		}
-		// Pick second READ-ONLY loop-invariant array (e.g. `code` in VM.prototype.run!) if >= 5 GPRs available!
+		// Pick second READ-ONLY array (loop-invariant OR outer-loop-written/inner-loop-read like `row`/`src`!)
 		if (gprPool.length >= 5) {
 			var bestR2 = -1, bestRS2 = 31;
 			for (r in 0...nloc) {
-				if (r != hotArrVreg && !writtenInLoop[r] && !arrMutated[r] && arrScore[r] > bestRS2) {
+				var invarOk = !writtenInLoop[r] || (maxWriteDepth[r] < maxReadDepth[r]);
+				if (r != hotArrVreg && invarOk && !arrMutated[r] && arrScore[r] > bestRS2) {
 					var ks = arrKinds[r];
 					if (ks == (1 << Val.ELEM_INT) || ks == (1 << Val.ELEM_DBL) || ks == (1 << Val.ELEM_VAL)) {
 						bestRS2 = arrScore[r];
@@ -1188,13 +1294,14 @@ class JitA64 {
 				var ks = arrKinds[bestR2];
 				roArrVreg = bestR2;
 				roArrKind = ks == (1 << Val.ELEM_INT) ? Val.ELEM_INT : (ks == (1 << Val.ELEM_DBL) ? Val.ELEM_DBL : Val.ELEM_VAL);
+				roArrEager = writtenInLoop[bestR2];
 				roLenReg = gprPool.pop();
 				roDataReg = gprPool.pop();
 			}
 		}
 
-		// Proven always-int32 locals: ONLY if initialized in entry basic block (dominates whole fn!)
-		// and ONLY written by int32-guaranteed ops (or INC with a small constant upper bound!)
+		// Proven always-int32 locals: firstWritePc[r] dominates all reads of r, and r is only written by int32 ops
+		// (or INC with a small constant upper bound)!
 		var firstBranchPc = p.insLen;
 		for (i in 0...p.insLen) {
 			var op = Mem.getI32(ins, i * 8) & 0xFF;
@@ -1206,12 +1313,22 @@ class JitA64 {
 		alwaysInt = new Array<Bool>(); firstWritePc = new Array<Int>();
 		alwaysInt.resize(nloc); firstWritePc.resize(nloc);
 		var hasInc = new Array<Bool>(); var hasSmallUpper = new Array<Bool>();
+		var firstReadPc = new Array<Int>(); var lastReadPc = new Array<Int>();
 		hasInc.resize(nloc); hasSmallUpper.resize(nloc);
+		firstReadPc.resize(nloc); lastReadPc.resize(nloc);
 		for (r in 0...nloc) {
 			alwaysInt[r] = (r >= p.argCount && r < p.localCount && !isCellLoc[r]);
 			firstWritePc[r] = -1;
+			firstReadPc[r] = -1;
+			lastReadPc[r] = -1;
 			hasInc[r] = false;
 			hasSmallUpper[r] = false;
+		}
+		inline function noteRead(r:Int, pc:Int) {
+			if (r >= 0 && r < nloc) {
+				if (firstReadPc[r] < 0) firstReadPc[r] = pc;
+				lastReadPc[r] = pc;
+			}
 		}
 		for (i in 0...p.insLen) {
 			var w0 = Mem.getI32(ins, i * 8);
@@ -1219,7 +1336,36 @@ class JitA64 {
 			var op = w0 & 0xFF;
 			var ra = (w0 >>> 8) & 0xFFF;
 			var rb = (w0 >>> 20) & 0xFFF;
-			if ((op == IrOp.GT_K_JMP || op == IrOp.GTE_K_JMP) && ra < nloc) {
+			// Record all reads of local vregs
+			if (op == IrOp.INC || op == IrOp.DEC || op == IrOp.RET || op == IrOp.THROW
+				|| op == IrOp.SET_PROP || op == IrOp.DEF_PROP || op == IrOp.SET_ELEM
+				|| op == IrOp.DEF_ARR_EL || op == IrOp.APPEND_ARR || op == IrOp.SET_PROTO
+				|| op == IrOp.SET_GLOB || op == IrOp.SET_CELL || op == IrOp.SET_UPVAL
+				|| op == IrOp.DEF_METHOD || op == IrOp.DEF_METHOD_COMP || op == IrOp.COPY_PROPS
+				|| (op >= IrOp.JMP_T && op <= IrOp.SWITCH_INT)) {
+				noteRead(ra, i);
+			}
+			if (op == IrOp.MOV || (op >= IrOp.ADD && op <= IrOp.TYPEOF) || (op >= IrOp.ADD_INT && op <= IrOp.IS_NULL)
+				|| (op >= IrOp.LT_JMP && op <= IrOp.NGTE_JMP) || (op >= IrOp.ADD_I32 && op <= IrOp.POST_DEC)
+				|| op == IrOp.GET_PROP || op == IrOp.SET_PROP || op == IrOp.DEF_PROP
+				|| op == IrOp.GET_LEN || op == IrOp.GET_ELEM || op == IrOp.SET_ELEM
+				|| op == IrOp.DEF_ARR_EL || op == IrOp.APPEND_ARR || op == IrOp.SET_PROTO
+				|| op == IrOp.DEF_METHOD || op == IrOp.DEF_METHOD_COMP || op == IrOp.COPY_PROPS) {
+				noteRead(rb, i);
+			}
+			if ((op == IrOp.POST_INC || op == IrOp.POST_DEC) && rb < nloc) {
+				alwaysInt[rb] = false;
+			}
+			if ((op >= IrOp.ADD && op <= IrOp.SHR) || (op >= IrOp.LT && op <= IrOp.INSTANCEOF)
+				|| (op >= IrOp.ADD_I32 && op <= IrOp.DIV_I32)) {
+				noteRead(c, i);
+			} else if (op == IrOp.GET_ELEM || op == IrOp.SET_ELEM) {
+				noteRead(c & 0xFFF, i);
+			} else if (op == IrOp.CALL || op == IrOp.CALL_METHOD || op == IrOp.CALL_NEW) {
+				var nargs = c & 0xFF;
+				for (k in 0...(nargs + 2)) noteRead(rb + k, i);
+			}
+			if ((op == IrOp.GT_K_JMP || op == IrOp.GTE_K_JMP || op == IrOp.NLT_K_JMP || op == IrOp.NLTE_K_JMP) && ra < nloc) {
 				var kv = Mem.getI64(p.consts, rb * 8);
 				if (Val.isInt(kv)) {
 					var ki = Val.asInt(kv);
@@ -1247,10 +1393,41 @@ class JitA64 {
 			}
 		}
 		for (r in 0...nloc) {
-			if (alwaysInt[r] && (firstWritePc[r] < 0 || firstWritePc[r] >= firstBranchPc || (hasInc[r] && !hasSmallUpper[r]))) alwaysInt[r] = false;
+			if (!alwaysInt[r]) continue;
+			var fw = firstWritePc[r];
+			var fr = firstReadPc[r];
+			var lr = lastReadPc[r];
+			if (fw < 0 || (fr >= 0 && fr <= fw) || (hasInc[r] && !hasSmallUpper[r])) {
+				alwaysInt[r] = false;
+				continue;
+			}
+			if (osrPc >= 0 && osrPc > fw && fw >= firstBranchPc) {
+				alwaysInt[r] = false;
+				continue;
+			}
+			if (fw >= firstBranchPc && lr > fw) {
+				// Verify no branch before fw jumps over fw into (fw, lr]
+				var ok = true;
+				for (m in 0...fw) {
+					var mw0 = Mem.getI32(ins, m * 8);
+					var mop = mw0 & 0xFF;
+					if (mop >= IrOp.JMP && mop <= IrOp.SNEQ_K_JMP) {
+						var t = Mem.getI32(ins, m * 8 + 4);
+						if (t > fw && t <= lr) { ok = false; break; }
+					} else if (mop == IrOp.SWITCH_INT) {
+						var tbl = p.switches[Mem.getI32(ins, m * 8 + 4)];
+						if (tbl.defaultPc > fw && tbl.defaultPc <= lr) { ok = false; break; }
+						for (t in tbl.targets) if (t > fw && t <= lr) { ok = false; break; }
+						if (!ok) break;
+					}
+				}
+				if (!ok) alwaysInt[r] = false;
+			}
 		}
 
-		// Pin hottest remaining vregs into remaining GPRs + d8..d15 (skip hotArrVreg/roArrVreg since their Arr*/data*/len are in GPRs!)
+		// Pin hottest remaining vregs into remaining GPRs + d8..d15:
+		// Allocate callee-saved GPRs to REAL LOCALS (r < nloc) FIRST so temp slots (which already sit in
+		// the 4-slot shadow GPR cache x10..x13!) NEVER steal x23..x26 from hot loop variables!
 		var availRegs = gprPool.copy();
 		for (d in 0...8) availRegs.push(32 + d);
 		fprPinCount = 0;
@@ -1258,10 +1435,20 @@ class JitA64 {
 			var hw = availRegs[slot];
 			var minScore = hw >= 34 ? 48 : (hw >= 32 ? 16 : 2);
 			var bestR = -1, bestS = minScore;
-			for (r in 0...nreg) {
-				if (r != roArrVreg && r != hotArrVreg && !isCellLoc[r] && pinReg[r] < 0 && score[r] > bestS) {
-					bestS = score[r];
-					bestR = r;
+			if (hw < 32) {
+				for (r in 0...nloc) {
+					if (r != roArrVreg && r != hotArrVreg && !isCellLoc[r] && pinReg[r] < 0 && score[r] > bestS) {
+						bestS = score[r];
+						bestR = r;
+					}
+				}
+			}
+			if (bestR < 0) {
+				for (r in 0...nreg) {
+					if (r != roArrVreg && r != hotArrVreg && !isCellLoc[r] && pinReg[r] < 0 && score[r] > bestS) {
+						bestS = score[r];
+						bestR = r;
+					}
 				}
 			}
 			if (bestR < 0) break;
@@ -1276,7 +1463,11 @@ class JitA64 {
 		scanFusedMethodCalls();
 		selectPinnedLocals();
 		inlineBytes = hasInlinableCall(p) ? 512 : 0;
-		if (trace && (hotArrVreg >= 0 || roArrVreg >= 0)) Sys.stderr().writeString('[jit]   hotArr=${p.name} v=${hotArrVreg}(k=${hotArrKind}) roArr=${roArrVreg}(k=${roArrKind},d=${roDataReg},l=${roLenReg}) fpr=${fprPinCount}\n');
+		if (trace && (hotArrVreg >= 0 || roArrVreg >= 0 || p.insLen >= 40)) {
+			var ps = [for (i in 0...pinVregs.length) '${pinVregs[i]}->${pinHwRegs[i] >= 32 ? "d" + (pinHwRegs[i] - 32 + 8) : "x" + pinHwRegs[i]}'].join(",");
+			var ais = [for (r in 0...alwaysInt.length) if (alwaysInt[r]) Std.string(r)].join(",");
+			Sys.stderr().writeString('[jit]   hotArr=${p.name} v=${hotArrVreg}(k=${hotArrKind}) roArr=${roArrVreg}(k=${roArrKind},d=${roDataReg},l=${roLenReg},e=${roArrEager}) sw=${p.switches.length} nloc=${p.localCount} pins=[${ps}] ai=[${ais}]\n');
+		}
 		var n = p.insLen;
 		pcLabels = [for (_ in 0...(n + 1)) a.newLabel()];
 		epiLabel = a.newLabel();
@@ -1285,6 +1476,7 @@ class JitA64 {
 		clearShadow();
 		epochChecked = false;
 		hotArrCapSlack = 0;
+		hotArrDirtyLen = false;
 
 		// ---- Prologue (save fp, lr, x19..x28 = 96B, + exact fprPinCount FPRs aligned to 16B, + inlineBytes below x29) ----
 		var fprBytes = ((fprPinCount * 8) + 15) & ~15;
@@ -1303,6 +1495,19 @@ class JitA64 {
 		if (usesFn) a.movR(true, R_FN, 1);
 		if (usesGlob) a.movR(true, R_GLOB, 2);
 		a.movR(true, R_HELP, 3);
+		if (osrPc < 0) {
+			var ovfL = a.newLabel();
+			a.movSp(16, Asm.SP);
+			ldr64(17, R_HELP, H_CONST_REG_LIMIT * 8);
+			a.cmpR(true, 16, 17);
+			a.bcond(Asm.LO, ovfL);
+			addCold(() -> {
+				a.bind(ovfL);
+				ldr64(16, R_HELP, H_STACK_OVF * 8);
+				a.blr(16);
+				a.bLabel(excLabel);
+			});
+		}
 		movI64(R_TINT, Val.TAG_INT());
 		movI64(R_TMIN, Val.TAG_MIN());
 		if (hotArrVreg >= 0) a.movI(true, 14, 0, 0);
@@ -1330,8 +1535,11 @@ class JitA64 {
 		// ---- Emit each IR instruction ----
 		var ins = p.ins;
 		for (pc in 0...n) {
+			if (isIrTgt[pc]) {
+				emitFlushHotArrLen();
+				clearBbState(pc);
+			}
 			a.bind(pcLabels[pc]);
-			if (isIrTgt[pc]) clearBbState(pc);
 			var w0 = Mem.getI32(ins, pc * 8);
 			var c  = Mem.getI32(ins, pc * 8 + 4);
 			var op = w0 & 0xFF;
@@ -1382,6 +1590,17 @@ class JitA64 {
 	}
 
 	function emitOp(pc:Int, op:Int, ra:Int, rb:Int, c:Int) {
+		if (hotArrDirtyLen && inlineFpOff == 0) {
+			var keepDirty = (op <= IrOp.IS_NULL)
+				|| (op >= IrOp.ADD_I32 && op <= IrOp.POST_DEC)
+				|| (op == IrOp.GET_ELEM && (rb == hotArrVreg || rb == roArrVreg))
+				|| (op == IrOp.SET_ELEM && ra == hotArrVreg)
+				|| (op == IrOp.GET_LEN && (rb == hotArrVreg || rb == roArrVreg))
+				|| (op == IrOp.CALL_METHOD && fusedCallBid.exists(pc)
+					&& (fusedCallBid.get(pc) == Rt.B_ARR_PUSH || fusedCallBid.get(pc) == Rt.B_ARR_POP)
+					&& (fusedCallRecv.exists(pc) ? fusedCallRecv.get(pc) : rb) == hotArrVreg);
+			if (!keepDirty) emitFlushHotArrLen();
+		}
 		switch op {
 			case IrOp.NOP:
 
@@ -1489,6 +1708,34 @@ class JitA64 {
 					callHelper(H_TO_INT32);
 					a.movR(false, 2, 0);
 					a.logicR(1, true, 0, 2, R_TINT);
+					a.bLabel(done);
+				});
+
+			case IrOp.POST_INC | IrOp.POST_DEC:
+				var kB = isKnownInt(rb);
+				var r1 = regOf(rb, 0);
+				var isInc = op == IrOp.POST_INC;
+				var slow = a.newLabel(), done = a.newLabel();
+				if (!kB) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, slow); }
+				a.addSubI(isInc ? 1 : 3, false, 2, r1, 1);
+				a.bcond(Asm.VS, slow);
+				if (r1 != 0) a.movR(true, 0, r1);
+				a.logicR(1, true, 1, 2, R_TINT);
+				storeV(rb, 1);
+				a.bind(done);
+				storeV(ra, 0);
+				setKnownInt(ra, kB);
+				setKnownInt(rb, false);
+				addCold(() -> {
+					a.bind(slow);
+					loadV(0, rb);
+					callHelper(H_TO_NUM);
+					a.pair(false, 0, 1, Asm.SP, -16, 1);
+					movI64(1, Val.ofInt(isInc ? 1 : -1));
+					callHelper(H_ADD);
+					storeV(rb, 0);
+					for (k in 0...4) if (coldShadowSnap[k] == rb) a.movR(true, 10 + k, 0);
+					a.pair(true, 0, 1, Asm.SP, 16, 2);
 					a.bLabel(done);
 				});
 
@@ -1612,6 +1859,7 @@ class JitA64 {
 					movI64(0, Val.ofDbl(0.0));
 					if (r1 != 1) a.movR(true, 1, r1);
 					callHelper(H_SUB);
+					checkExc();
 					a.bLabel(done);
 				});
 
@@ -1676,7 +1924,8 @@ class JitA64 {
 				setKnownInt(ra, false);
 			case IrOp.EQ | IrOp.NEQ:
 				loadV(0, rb); loadV(1, c); callHelper(H_LOOSE_EQ);
-				a.cmpI(false, 0, op == IrOp.EQ ? 0 : 1);
+				a.tbz(0, 31, excLabel, true); // -1 => exception!
+				a.cmpI(false, 0, 0);
 				movI64(2, Val.TRUE()); movI64(3, Val.FALSE());
 				a.csel(true, 0, 2, 3, op == IrOp.EQ ? Asm.NE : Asm.EQ);
 				storeV(ra, 0);
@@ -1718,10 +1967,12 @@ class JitA64 {
 			case IrOp.JMP_T | IrOp.JMP_F:
 				emitCondJump(op == IrOp.JMP_T, ra, pcLabels[c]);
 
-			case IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.SEQ_JMP | IrOp.SNEQ_JMP:
+			case IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.SEQ_JMP | IrOp.SNEQ_JMP
+				| IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP:
 				emitCmpJump(op, ra, rb, pcLabels[c], false);
 
-			case IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP | IrOp.SEQ_K_JMP | IrOp.SNEQ_K_JMP:
+			case IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP | IrOp.SEQ_K_JMP | IrOp.SNEQ_K_JMP
+				| IrOp.NLT_K_JMP | IrOp.NLTE_K_JMP | IrOp.NGT_K_JMP | IrOp.NGTE_K_JMP:
 				emitCmpJump(op, ra, rb, pcLabels[c], true);
 
 			case IrOp.SWITCH_INT:
@@ -2027,6 +2278,10 @@ class JitA64 {
 				storeV(ra, 0);
 				setKnownInt(ra, false);
 
+			case IrOp.CHECK_CTOR:
+				callHelper(H_CHECK_CTOR);
+				checkExc();
+
 			case IrOp.DEF_CLASS:
 				loadV(0, ra); loadV(1, rb);
 				callHelper(H_DEF_CLASS);
@@ -2041,6 +2296,7 @@ class JitA64 {
 				loadV(0, ra); loadV(1, rb);
 				var nptr = Val.asPtr(Mem.getI64(p.consts, (c & 0xFFFF) * 8));
 				movPtr(2, nptr);
+				a.movI(false, 3, (c >>> 16) & 0xFF, 0);
 				callHelper(H_DEF_METH);
 
 			case IrOp.DEF_METHOD_COMP:
@@ -2160,51 +2416,49 @@ class JitA64 {
 			a.movR(false, 2, 2); // zero upper 32 bits of x2!
 		}
 		a.logicR(1, true, 0, 2, R_TINT);
-
-		if (!bothInt) {
-			a.bLabel(done);
-			// Fast double/mixed-number path!
-			a.bind(notInt);
-			if (k1) {
-				a.scvtf(false, Asm.D0, r1);
-			} else {
-				var aIsInt = a.newLabel(), gotA = a.newLabel();
-				a.cmpR(true, r1, R_TINT);
-				a.bcond(Asm.HS, aIsInt);
-				a.cmpR(true, r1, R_TMIN);
-				a.bcond(Asm.HS, slow);
-				a.fmovFromGpr(Asm.D0, r1);
-				a.bLabel(gotA);
-				a.bind(aIsInt);
-				a.scvtf(false, Asm.D0, r1);
-				a.bind(gotA);
-			}
-			if (k2) {
-				a.scvtf(false, Asm.D0 + 1, r2);
-			} else {
-				var bIsInt = a.newLabel(), gotB = a.newLabel();
-				a.cmpR(true, r2, R_TINT);
-				a.bcond(Asm.HS, bIsInt);
-				a.cmpR(true, r2, R_TMIN);
-				a.bcond(Asm.HS, slow);
-				a.fmovFromGpr(Asm.D0 + 1, r2);
-				a.bLabel(gotB);
-				a.bind(bIsInt);
-				a.scvtf(false, Asm.D0 + 1, r2);
-				a.bind(gotB);
-			}
-
-			a.fop2(kind == 0 ? 2 : kind == 1 ? 3 : 0, Asm.D0, Asm.D0, Asm.D0 + 1); // fadd/fsub/fmul
-			a.fcmp(Asm.D0, Asm.D0); // check NaN
-			a.bcond(Asm.VS, slow);
-			a.fmovToGpr(0, Asm.D0);
-		}
-
 		a.bind(done);
 		storeV(ra, 0);
 		setKnownInt(ra, false);
 
 		addCold(() -> {
+			if (!bothInt) {
+				// Fast double/mixed-number path (in cold section so integer hot loops stay compact!)
+				a.bind(notInt);
+				if (k1) {
+					a.scvtf(false, Asm.D0, r1);
+				} else {
+					var aIsInt = a.newLabel(), gotA = a.newLabel();
+					a.cmpR(true, r1, R_TINT);
+					a.bcond(Asm.HS, aIsInt);
+					a.cmpR(true, r1, R_TMIN);
+					a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0, r1);
+					a.bLabel(gotA);
+					a.bind(aIsInt);
+					a.scvtf(false, Asm.D0, r1);
+					a.bind(gotA);
+				}
+				if (k2) {
+					a.scvtf(false, Asm.D0 + 1, r2);
+				} else {
+					var bIsInt = a.newLabel(), gotB = a.newLabel();
+					a.cmpR(true, r2, R_TINT);
+					a.bcond(Asm.HS, bIsInt);
+					a.cmpR(true, r2, R_TMIN);
+					a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0 + 1, r2);
+					a.bLabel(gotB);
+					a.bind(bIsInt);
+					a.scvtf(false, Asm.D0 + 1, r2);
+					a.bind(gotB);
+				}
+
+				a.fop2(kind == 0 ? 2 : kind == 1 ? 3 : 0, Asm.D0, Asm.D0, Asm.D0 + 1); // fadd/fsub/fmul
+				a.fcmp(Asm.D0, Asm.D0); // check NaN
+				a.bcond(Asm.VS, slow);
+				a.fmovToGpr(0, Asm.D0);
+				a.bLabel(done);
+			}
 			a.bind(slow);
 			if (r1 != 0 && r2 == 0) {
 				a.movR(true, 2, r2);
@@ -2270,42 +2524,39 @@ class JitA64 {
 		a.tbz(r2, 31, slow, true); // negative divisor -> slow
 		if (!k1) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, r1Dbl); }
 		a.tbz(r1, 31, slow, true); // negative dividend -> handle -0 in slow
-		// Fast wrap-around modulo (0 <= a < b => a; b <= a < 2b => a - b; avoids 12-cycle sdiv!)
+		// Branchless wrap-around modulo (0 <= a < b => a; b <= a < 2b => a - b; avoids sdiv & branches!)
 		var modOk = a.newLabel(), modDiv = a.newLabel();
-		a.cmpR(false, r1, r2);
-		a.bcond(Asm.HS, modDiv);
-		a.movR(false, 2, r1);
-		a.bLabel(modOk);
-		a.bind(modDiv);
-		a.addSubR(2, false, 2, r1, r2); // w2 = r1 - r2
+		a.addSubR(3, false, 2, r1, r2); // subs w2, r1, r2 (LO iff r1 < r2)
+		a.csel(false, 2, r1, 2, Asm.LO); // w2 = (r1 < r2) ? r1 : (r1 - r2)
 		a.cmpR(false, 2, r2);
-		a.bcond(Asm.LO, modOk);
-		a.dp2(1, false, 2, r1, r2); // sdiv w2, w1, w2
-		a.msub(false, 2, 2, r2, r1); // msub w2, w2, wr2, wr1
+		a.bcond(Asm.HS, modDiv); // cold sdiv/msub when r1 >= 2*r2
 		a.bind(modOk);
 		a.logicR(1, true, 0, 2, R_TINT);
-		if (!k1) {
-			a.bLabel(done);
-			// Fast path for non-negative integer doubles (e.g. `(state >>> 0) % n` in RNGs!)
-			a.bind(r1Dbl);
-			a.cmpR(true, r1, R_TMIN);
-			a.bcond(Asm.HS, slow);
-			a.fmovFromGpr(Asm.D0, r1);
-			a.fcvtzs(true, 2, Asm.D0); // x2 = int64(f)
-			a.tbz(2, 63, slow, true);  // negative -> slow
-			a.scvtf(true, Asm.D0 + 1, 2);
-			a.fcmp(Asm.D0, Asm.D0 + 1);
-			a.bcond(Asm.NE, slow);     // not exact integer -> slow
-			a.movR(false, 3, r2);      // x3 = zero-extended positive int32 divisor
-			a.dp2(0, true, 4, 2, 3);   // udiv x4, x2, x3
-			a.msub(true, 2, 4, 3, 2);  // msub x2, x4, x3, x2 (result < divisor < 2^31!)
-			a.logicR(1, true, 0, 2, R_TINT);
-		}
-
 		a.bind(done);
 		storeV(ra, 0);
 		setKnownInt(ra, false);
 		addCold(() -> {
+			a.bind(modDiv);
+			a.dp2(1, false, 2, r1, r2); // sdiv w2, w1, w2
+			a.msub(false, 2, 2, r2, r1); // msub w2, w2, wr2, wr1
+			a.bLabel(modOk);
+			if (!k1) {
+				// Fast path for non-negative integer doubles (e.g. `(state >>> 0) % n` in RNGs!)
+				a.bind(r1Dbl);
+				a.cmpR(true, r1, R_TMIN);
+				a.bcond(Asm.HS, slow);
+				a.fmovFromGpr(Asm.D0, r1);
+				a.fcvtzs(true, 2, Asm.D0); // x2 = int64(f)
+				a.tbz(2, 63, slow, true);  // negative -> slow
+				a.scvtf(true, Asm.D0 + 1, 2);
+				a.fcmp(Asm.D0, Asm.D0 + 1);
+				a.bcond(Asm.NE, slow);     // not exact integer -> slow
+				a.movR(false, 3, r2);      // x3 = zero-extended positive int32 divisor
+				a.dp2(0, true, 4, 2, 3);   // udiv x4, x2, x3
+				a.msub(true, 2, 4, 3, 2);  // msub x2, x4, x3, x2 (result < divisor < 2^31!)
+				a.logicR(1, true, 0, 2, R_TINT);
+				a.bLabel(done);
+			}
 			a.bind(slow);
 			if (r1 != 0 && r2 == 0) { a.movR(true, 2, r2); a.movR(true, 0, r1); a.movR(true, 1, 2); }
 			else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
@@ -2319,47 +2570,22 @@ class JitA64 {
 		var r1 = regOf(rb, 0), r2 = regOf(rc, 1);
 		var bothInt = k1 && k2;
 		var slow = a.newLabel(), doOp = a.newLabel(), done = a.newLabel();
+		var r1Dbl = a.newLabel(), got1 = a.newLabel(), r2Dbl = a.newLabel();
 		var lhsReg = 2, rhsReg = 3;
 		if (k1) {
 			if (bothInt) lhsReg = r1 else a.movR(false, 2, r1);
 		} else {
-			var r1Dbl = a.newLabel(), got1 = a.newLabel();
 			a.cmpR(true, r1, R_TINT);
 			a.bcond(Asm.LO, r1Dbl);
 			a.movR(false, 2, r1);
-			a.bLabel(got1);
-			a.bind(r1Dbl);
-			a.cmpR(true, r1, R_TMIN);
-			a.bcond(Asm.HS, slow);
-			a.fmovFromGpr(Asm.D0, r1);
-			a.fcvtzs(true, 2, Asm.D0);
-			a.asrI(true, 16, 2, 52);
-			a.cmnI(true, 16, 1);
-			var okD1 = a.newLabel();
-			a.bcond(Asm.EQ, okD1);
-			a.cbz(true, 16, okD1);
-			a.bLabel(slow);
-			a.bind(okD1);
 			a.bind(got1);
 		}
 		if (k2) {
 			if (bothInt) rhsReg = r2 else a.movR(false, 3, r2);
 		} else {
-			var r2Dbl = a.newLabel();
 			a.cmpR(true, r2, R_TINT);
 			a.bcond(Asm.LO, r2Dbl);
 			a.movR(false, 3, r2);
-			a.bLabel(doOp);
-			a.bind(r2Dbl);
-			a.cmpR(true, r2, R_TMIN);
-			a.bcond(Asm.HS, slow);
-			a.fmovFromGpr(Asm.D0, r2);
-			a.fcvtzs(true, 3, Asm.D0);
-			a.asrI(true, 16, 3, 52);
-			a.cmnI(true, 16, 1);
-			a.bcond(Asm.EQ, doOp);
-			a.cbz(true, 16, doOp);
-			a.bLabel(slow);
 		}
 
 		if (!bothInt) a.bind(doOp);
@@ -2391,6 +2617,30 @@ class JitA64 {
 
 		if (!bothInt) {
 			addCold(() -> {
+				if (!k1) {
+					a.bind(r1Dbl);
+					a.cmpR(true, r1, R_TMIN);
+					a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0, r1);
+					a.fcvtzs(true, 2, Asm.D0);
+					a.asrI(true, 16, 2, 52);
+					a.cmnI(true, 16, 1);
+					a.bcond(Asm.EQ, got1);
+					a.cbz(true, 16, got1);
+					a.bLabel(slow);
+				}
+				if (!k2) {
+					a.bind(r2Dbl);
+					a.cmpR(true, r2, R_TMIN);
+					a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0, r2);
+					a.fcvtzs(true, 3, Asm.D0);
+					a.asrI(true, 16, 3, 52);
+					a.cmnI(true, 16, 1);
+					a.bcond(Asm.EQ, doOp);
+					a.cbz(true, 16, doOp);
+					a.bLabel(slow);
+				}
 				a.bind(slow);
 				loadV(0, rb);
 				callHelper(H_TO_INT32);
@@ -2458,6 +2708,10 @@ class JitA64 {
 		checkTag(r2, 3); a.bcond(Asm.NE, slow);
 		a.logicI(0, true, 16, r1, -1, 0xFFFF);
 		a.logicI(0, true, 17, r2, -1, 0xFFFF);
+		a.ldst(true, 4, false, false, 2, 16, Val.STR_FLAGS);
+		a.ldst(true, 4, false, false, 3, 17, Val.STR_FLAGS);
+		a.logicR(1, false, 2, 2, 3);
+		a.tbz(2, 1, slow, true);
 		a.ldst(true, 4, false, false, 4, 16, Val.STR_LEN); // w4 = la
 		a.ldst(true, 4, false, false, 5, 17, Val.STR_LEN); // w5 = lb
 		a.cmpR(false, 4, 5);
@@ -2597,65 +2851,152 @@ class JitA64 {
 		var r2:Int;
 		var kv:I64 = (0 : I64);
 		var k2:Bool;
+		var ki = 0;
+		var isSmallU12 = false;
 		if (isK) {
 			kv = Mem.getI64(p.consts, rbOrKi * 8);
 			k2 = Val.isInt(kv);
-			movI64(1, kv);
+			if (k2) {
+				ki = Val.asInt(kv);
+				isSmallU12 = ki >= 0 && ki < 4096;
+			}
+			if (!isSmallU12) movI64(1, kv);
 			r2 = 1;
 		} else {
 			k2 = isKnownInt(rbOrKi);
 			r2 = regOf(rbOrKi, 1);
 		}
-		var baseOp = isK ? (op - IrOp.LT_K_JMP) : (op - IrOp.LT_JMP); // 0=lt,1=lte,2=gt,3=gte,4=seq,5=sneq
+		var baseOp = isK ? (op - IrOp.LT_K_JMP) : (op - IrOp.LT_JMP); // 0=lt,1=lte,2=gt,3=gte,4=seq,5=sneq,6=nlt,7=nlte,8=ngt,9=ngte
 		if (k1 && k2) {
-			var cond = switch baseOp { case 0: Asm.LT; case 1: Asm.LE; case 2: Asm.GT; case 3: Asm.GE; case 4: Asm.EQ; case _: Asm.NE; };
-			a.cmpR(false, r1, r2);
+			if (isSmallU12 && ki == 0 && (baseOp == 4 || baseOp == 5)) {
+				a.cbz(false, r1, targetL, baseOp == 5);
+				return;
+			}
+			var cond = switch baseOp {
+				case 0 | 9: Asm.LT;
+				case 1 | 8: Asm.LE;
+				case 2 | 7: Asm.GT;
+				case 3 | 6: Asm.GE;
+				case 4: Asm.EQ;
+				case _: Asm.NE;
+			};
+			if (isSmallU12) a.cmpI(false, r1, ki) else a.cmpR(false, r1, r2);
 			a.bcond(cond, targetL);
 			return;
 		}
 		var fall = a.newLabel(), slow = a.newLabel();
-		if (baseOp <= 3) {
+		if (baseOp <= 3 || baseOp >= 6) {
+			var isNeg = baseOp >= 6;
+			var relOp = isNeg ? (baseOp - 6) : baseOp;
 			var notInt = a.newLabel();
-			var cond = switch baseOp { case 0: Asm.LT; case 1: Asm.LE; case 2: Asm.GT; case _: Asm.GE; };
-			var fcond = switch baseOp { case 0: Asm.MI; case 1: Asm.LS; case 2: Asm.GT; case _: Asm.GE; };
+			var cond = switch baseOp {
+				case 0 | 9: Asm.LT;
+				case 1 | 8: Asm.LE;
+				case 2 | 7: Asm.GT;
+				case _: Asm.GE;
+			};
+			var fcond = if (!isNeg) {
+				switch relOp { case 0: Asm.MI; case 1: Asm.LS; case 2: Asm.GT; case _: Asm.GE; }
+			} else {
+				// IEEE-754 exact negated float compare (jumps on NaN too!)
+				switch relOp { case 0: Asm.PL; case 1: Asm.HI; case 2: Asm.LE; case _: Asm.LT; }
+			};
 			if (!k1) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, notInt); }
 			if (!k2) { a.cmpR(true, r2, R_TINT); a.bcond(Asm.LO, notInt); }
-			a.cmpR(false, r1, r2);
+			if (isSmallU12) a.cmpI(false, r1, ki) else a.cmpR(false, r1, r2);
 			a.bcond(cond, targetL);
-			a.bLabel(fall);
-
-			a.bind(notInt);
-			if (k1) {
-				a.scvtf(false, Asm.D0, r1);
-			} else {
-				var aI = a.newLabel(), gA = a.newLabel();
-				a.cmpR(true, r1, R_TINT); a.bcond(Asm.HS, aI);
-				a.cmpR(true, r1, R_TMIN); a.bcond(Asm.HS, slow);
-				a.fmovFromGpr(Asm.D0, r1); a.bLabel(gA);
-				a.bind(aI); a.scvtf(false, Asm.D0, r1);
-				a.bind(gA);
-			}
-			if (k2) {
-				a.scvtf(false, Asm.D0 + 1, r2);
-			} else {
-				var bI = a.newLabel(), gB = a.newLabel();
-				a.cmpR(true, r2, R_TINT); a.bcond(Asm.HS, bI);
-				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.HS, slow);
-				a.fmovFromGpr(Asm.D0 + 1, r2); a.bLabel(gB);
-				a.bind(bI); a.scvtf(false, Asm.D0 + 1, r2);
-				a.bind(gB);
-			}
-			a.fcmp(Asm.D0, Asm.D0 + 1);
-			a.bcond(fcond, targetL);
 			a.bind(fall);
 
 			addCold(() -> {
+				var notNum = a.newLabel();
+				a.bind(notInt);
+				if (isSmallU12) movI64(1, kv);
+				if (k1) {
+					a.scvtf(false, Asm.D0, r1);
+				} else {
+					var aI = a.newLabel(), gA = a.newLabel();
+					a.cmpR(true, r1, R_TINT); a.bcond(Asm.HS, aI);
+					a.cmpR(true, r1, R_TMIN); a.bcond(Asm.HS, (!k2 && !isSmallU12) ? notNum : slow);
+					a.fmovFromGpr(Asm.D0, r1); a.bLabel(gA);
+					a.bind(aI); a.scvtf(false, Asm.D0, r1);
+					a.bind(gA);
+				}
+				if (k2) {
+					a.scvtf(false, Asm.D0 + 1, r2);
+				} else {
+					var bI = a.newLabel(), gB = a.newLabel();
+					a.cmpR(true, r2, R_TINT); a.bcond(Asm.HS, bI);
+					a.cmpR(true, r2, R_TMIN); a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0 + 1, r2); a.bLabel(gB);
+					a.bind(bI); a.scvtf(false, Asm.D0 + 1, r2);
+					a.bind(gB);
+				}
+				a.fcmp(Asm.D0, Asm.D0 + 1);
+				a.bcond(fcond, targetL);
+				a.bLabel(fall);
+
+				if (!k1 && !k2 && !isSmallU12) {
+					// Full inline ARM64 byte-by-byte string comparison (zero C-callbacks for String < / > in sort!)
+					a.bind(notNum);
+					checkTag(r1, 3); a.bcond(Asm.NE, slow);
+					checkTag(r2, 3); a.bcond(Asm.NE, slow);
+					a.logicI(0, true, 16, r1, -1, 0xFFFF);
+					a.logicI(0, true, 17, r2, -1, 0xFFFF);
+					a.ldst(true, 4, false, false, 2, 16, Val.STR_FLAGS);
+					a.ldst(true, 4, false, false, 3, 17, Val.STR_FLAGS);
+					a.logicR(1, false, 2, 2, 3);
+					a.tbz(2, 1, slow, true);
+					a.ldst(true, 4, false, false, 4, 16, Val.STR_LEN);
+					a.ldst(true, 4, false, false, 5, 17, Val.STR_LEN);
+					a.cmpR(false, 4, 5);
+					a.csel(false, 6, 4, 5, Asm.LO);
+					var cmpLen = a.newLabel(), sLoop = a.newLabel(), sDiff = a.newLabel();
+					a.cbz(false, 6, cmpLen);
+					a.addSubI(0, true, 16, 16, Val.STR_DATA);
+					a.addSubI(0, true, 17, 17, Val.STR_DATA);
+					a.movI(true, 7, 0, 0);
+					a.bind(sLoop);
+					a.ldstR(true, 1, false, false, 2, 16, 7, false, 3);
+					a.ldstR(true, 1, false, false, 3, 17, 7, false, 3);
+					a.cmpR(false, 2, 3);
+					a.bcond(Asm.NE, sDiff);
+					a.addSubI(0, true, 7, 7, 1);
+					a.cmpR(false, 7, 6);
+					a.bcond(Asm.LO, sLoop);
+					a.bind(cmpLen);
+					a.cmpR(false, 4, 5);
+					a.bind(sDiff);
+					a.bcond(cond, targetL);
+					a.bLabel(fall);
+				}
+
 				a.bind(slow);
 				loadV(0, ra);
 				if (isK) movI64(1, kv) else loadV(1, rbOrKi);
-				a.movI(false, 2, baseOp, 0);
+				a.movI(false, 2, relOp, 0);
 				callHelper(H_REL_CMP);
-				a.cbz(false, 0, targetL, true);
+				a.tbz(0, 31, excLabel, true);
+				a.cbz(false, 0, targetL, !isNeg);
+				a.bLabel(fall);
+			});
+		} else if (isSmallU12) {
+			// Ultra-tight `r1 === smallInt` / `r1 !== smallInt`: 3 instructions hot!
+			var isEq = baseOp == 4;
+			var notInt = a.newLabel();
+			a.cmpR(true, r1, R_TINT);
+			a.bcond(Asm.LO, notInt);
+			if (ki == 0) a.cbz(false, r1, targetL, !isEq);
+			else { a.cmpI(false, r1, ki); a.bcond(isEq ? Asm.EQ : Asm.NE, targetL); }
+			a.bind(fall);
+			addCold(() -> {
+				a.bind(notInt);
+				a.cmpR(true, r1, R_TMIN);
+				a.bcond(Asm.HS, isEq ? fall : targetL); // Spec/Str/Obj/Arr/Fn never === int!
+				a.bind(slow);
+				loadV(0, ra);
+				movI64(1, kv);
+				callHelper(H_STRICT_EQ);
+				a.cbz(false, 0, targetL, isEq);
 				a.bLabel(fall);
 			});
 		} else {
@@ -2698,42 +3039,60 @@ class JitA64 {
 		}
 	}
 
-	// ---- Inline Bump-Alloc Obj (64 bytes) ----
+	// ---- Inline Bump-Alloc Obj (8-byte GC header + 64-byte Obj = 72 bytes) ----
 	// If useDefaultProto: proto = Rt.objProto; else proto is in x2 (already loaded).
 	// Result Val in x0 (and stored to ra if ra >= 0).
 	function emitInlineNewObj(ra:Int, fixedProto:I64, useDefaultProto:Bool) {
-		var slow = a.newLabel(), done = a.newLabel();
+		var slow = a.newLabel(), doneTagged = a.newLabel();
+		if (!useDefaultProto) {
+			// Ensure ctorProto (x2) is a marked prototype object with a dedicated root Shape* in OBJ_OVERFLOW -> x4
+			checkTag(2, 4); // T_OBJ (-4)
+			a.bcond(Asm.NE, slow);
+			a.logicI(0, true, 16, 2, -1, 0xFFFF);
+			a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+			a.cbz(false, 17, slow, true); // sid != 0 -> not yet marked proto -> slow
+			ldr64(4, 16, Val.OBJ_OVERFLOW);
+			a.cbz(true, 4, slow);
+		}
 		ldr64(16, R_HELP, H_CONST_HEAP_CTL * 8);
 		a.pair(true, 0, 17, 16, 0, 0); // ldp x0(bump), x17(limit), [x16]
-		a.addSubI(0, true, 1, 0, Val.OBJ_SIZE);
+		a.addSubI(0, true, 1, 0, Val.GC_OBJ_ALLOC); // 72 bytes (8B GC hdr + 64B Obj)
 		a.cmpR(true, 1, 17);
 		a.bcond(Asm.HI, slow);
 		str64(1, 16, Val.HCTL_BUMP);
-		a.bind(done);
+		// Write 8-byte GC header: [0..3]=72, [4]=GC_OBJ(1), [5..7]=0
+		a.movI(true, 17, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
+		str64(17, 0, 0);
+		a.addSubI(0, true, 0, 0, Val.GC_HDR); // x0 = payload Obj*
 		// Initialize 64-byte Obj at x0
-		a.movI(false, 16, 1, 0); // shapeId = 1 (rootShape)
-		a.ldst(false, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
-		a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
-		ldr64(16, R_HELP, H_CONST_ROOT_SHAPE * 8);
-		str64(16, 0, Val.OBJ_SHAPE);
-		str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
 		if (useDefaultProto) {
+			a.movI(false, 16, 1, 0); // shapeId = 1 (rootShape)
+			a.ldst(false, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
+			a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
+			ldr64(16, R_HELP, H_CONST_ROOT_SHAPE * 8);
+			str64(16, 0, Val.OBJ_SHAPE);
+			str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
 			ldr64(16, R_HELP, H_CONST_OBJ_PROTO * 8);
 			str64(16, 0, Val.OBJ_PROTO);
 		} else {
+			a.ldst(true, 4, false, false, 16, 4, Val.SH_ID);
+			a.ldst(false, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
+			a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
+			str64(4, 0, Val.OBJ_SHAPE);
+			str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
 			str64(2, 0, Val.OBJ_PROTO);
 		}
 		movI64(16, Val.TAG_OBJ());
 		a.logicR(1, true, 0, 0, 16);
+		a.bind(doneTagged);
 		if (ra >= 0) storeV(ra, 0);
 
 		addCold(() -> {
 			a.bind(slow);
-			if (!useDefaultProto) a.pair(false, 2, 3, Asm.SP, -16, 1);
-			a.movI(false, 0, Val.OBJ_SIZE, 0);
-			callHelper(H_HEAP_ALLOC);
-			if (!useDefaultProto) a.pair(true, 2, 3, Asm.SP, 16, 2);
-			a.bLabel(done);
+			if (useDefaultProto) ldr64(0, R_HELP, H_CONST_OBJ_PROTO * 8)
+			else a.movR(true, 0, 2);
+			callHelper(H_NEW_OBJ);
+			a.bLabel(doneTagged);
 		});
 	}
 
@@ -2754,6 +3113,7 @@ class JitA64 {
 		if (cnt == 0 && (nameKey == Rt.sPush || nameKey == Rt.sPop || nameKey == Rt.sCharCodeAt || nameKey == Rt.sCharAt)) {
 			var isStrM = nameKey == Rt.sCharCodeAt || nameKey == Rt.sCharAt;
 			var cachedFn = Rt.getProp(isStrM ? Rt.strProto : Rt.arrProto, nameKey);
+			Gc.jitPinnedVals.push(cachedFn);
 			var curEpoch = Heap.protoEpoch;
 			var rObj = regOf(rb, 0);
 			var slow = a.newLabel(), done = a.newLabel();
@@ -3173,6 +3533,8 @@ class JitA64 {
 			a.bcond(Asm.NE, slow);
 			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
 			a.logicI(0, true, 16, rArr, -1, 0xFFFF);
+			a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
+			a.tbz(17, 1, slow, true);
 			a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 			a.cmpR(false, rIdx, 17); a.bcond(Asm.HS, slow);
 			a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -3508,6 +3870,7 @@ class JitA64 {
 		clearShadow();
 		epochChecked = false;
 		hotArrCapSlack = 0;
+		hotArrDirtyLen = false;
 		for (i in 0...copyN) knownInt[i] = argKnownInt[i];
 
 		// Emit callee body inline!
@@ -3552,6 +3915,7 @@ class JitA64 {
 		clearShadow();
 		epochChecked = false;
 		hotArrCapSlack = 0;
+		hotArrDirtyLen = false;
 
 		a.bind(done);
 		storeV(ra, 0);
@@ -3692,7 +4056,7 @@ class JitA64 {
 				emitInlineCall(cp, ra, rb, fnReg, argBase, nargs, isMethod, false, cic);
 				return;
 			}
-			if (isEligible(cp)) {
+			if (isEligible(cp) && !cp.needsNewTarget) {
 				// Trigger eager compile of callee if not yet compiled (recursive safe: check state!)
 				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
 				if (calleeEntry.isNull() && cp.id != p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) {
@@ -3817,7 +4181,7 @@ class JitA64 {
 				emitInlineCall(cp, ra, rb, rb, argBase, nargs, false, true, cic);
 				return;
 			}
-			if (isEligible(cp)) {
+			if (isEligible(cp) && !cp.needsNewTarget) {
 				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
 				if (calleeEntry.isNull() && cp.id != p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) {
 					calleeEntry = compileFn(cp);
@@ -3971,8 +4335,10 @@ class JitA64 {
 						}
 						a.ldstR(false, 8, false, true, 4, 8, 9, true, 6);
 					}
+					var wasDirtyPush = hotArrDirtyLen;
 					a.addSubI(0, false, 9, 9, 1);
 					a.ldst(false, 4, false, false, 9, 14, Val.ARR_LEN);
+					hotArrDirtyLen = false;
 					if (!isDead) a.logicR(1, true, 0, 9, R_TINT);
 					a.bind(done);
 					if (!isDead) storeV(ra, 0);
@@ -3980,6 +4346,7 @@ class JitA64 {
 					addCold(() -> {
 						if (!hasSlack) emitHotArrRefresh(refresh, retry, multiKind);
 						a.bind(multiKind);
+						emitColdFlushHotArrLen(wasDirtyPush);
 						ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
 						a.ldst(true, 4, false, false, 17, 16, 0);
 						if (curEpoch < 4096) a.cmpI(false, 17, curEpoch);
@@ -4093,12 +4460,13 @@ class JitA64 {
 				var multiKind = a.newLabel();
 				var hasHot = inlineFpOff == 0 && hotArrVreg >= 0 && recv == hotArrVreg;
 				if (hasHot) {
+					var wasDirtyPop = hotArrDirtyLen;
 					var retry = a.newLabel(), refresh = a.newLabel();
 					a.bind(retry);
 					a.cbz(true, 14, refresh);
 					a.cbz(false, 9, slow);
 					a.addSubI(2, false, 9, 9, 1);
-					a.ldst(false, 4, false, false, 9, 14, Val.ARR_LEN);
+					hotArrDirtyLen = true;
 					if (!isDead) {
 						if (hotArrKind == Val.ELEM_INT) {
 							a.ldstR(true, 4, false, false, 0, 8, 9, true, 6);
@@ -4114,6 +4482,7 @@ class JitA64 {
 					addCold(() -> {
 						emitHotArrRefresh(refresh, retry, multiKind);
 						a.bind(multiKind);
+						emitColdFlushHotArrLen(wasDirtyPop);
 						ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
 						a.ldst(true, 4, false, false, 17, 16, 0);
 						if (curEpoch < 4096) a.cmpI(false, 17, curEpoch);
@@ -4193,6 +4562,8 @@ class JitA64 {
 				checkTag(0, 3); a.bcond(Asm.NE, slow);
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
+				a.tbz(17, 1, slow, true);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -4216,6 +4587,8 @@ class JitA64 {
 				checkTag(0, 3); a.bcond(Asm.NE, slow);
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
+				a.tbz(17, 1, slow, true);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -4490,6 +4863,8 @@ class JitA64 {
 				a.bcond(Asm.NE, slow);
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
+				a.tbz(17, 1, slow, true);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -4509,6 +4884,8 @@ class JitA64 {
 				a.bcond(Asm.NE, slow);
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
+				a.tbz(17, 1, slow, true);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);

@@ -1,9 +1,14 @@
+import Gc;
 import Ir;
+import JitA64;
+import JitX64;
 import Rt;
 import Val;
 import Vm;
 import helder.js.eval.Parser;
 import helder.js.eval.Resolve;
+import helder.js.eval.jit.JitMem;
+import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
 @:hxmc.unsafe(gc)
@@ -26,10 +31,15 @@ class Main {
 			Sys.exit(2);
 		}
 
+		var mainSp = Mem.stack(8);
 		var t0 = haxe.Timer.stamp();
 		Vm.init();
+		Gc.init(mainSp);
 		Vm.jitEnabled = !noJit;
-		if (!noJit) JitA64.init();
+		if (!noJit) {
+			if (JitMem.isArm64()) JitA64.init();
+			else if (JitMem.isX64()) JitX64.init();
+		}
 
 		var src = sys.io.File.getContent(file);
 		var tp0 = haxe.Timer.stamp();
@@ -75,7 +85,10 @@ class Main {
 				compiled: compiledFns,
 				compileMs: Math.round(JitA64.compileMs * 100) / 100,
 				codeBytes: codeBytes,
-				heapMB: Math.round((Heap.totalBytes.toInt() : Float) / (1024 * 1024) * 10) / 10
+				heapMB: Math.round((Heap.currentSlabBytes.toInt() : Float) / (1024 * 1024) * 10) / 10,
+				allocMB: Math.round((Heap.totalBytes.toInt() : Float) / (1024 * 1024) * 10) / 10,
+				gcCount: Heap.gcCount,
+				gcMs: Math.round(Heap.gcMs * 100) / 100
 			}) + "\n");
 		}
 		JitA64.dumpProfile();
