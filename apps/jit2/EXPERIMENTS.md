@@ -3482,6 +3482,21 @@ recognizes arrayNewRoot: an empty new array's first push goes to the runtime
 Times on this host were too noisy tonight (raytrace from 1.05 to 3.1 ms
 across runs of one binary) to say more than that matmul is 1.6x faster.
 
+Times at 93fc3bb (val.py, G --field-reps, two runs of 3 and 5): matmul
+0.746/0.752 ms without --dbl-arrays and 0.441/0.450 with it (44% to 74-75%
+of V8). nbody was 0.74/0.75 against 0.84/0.84, and raytrace 0.63/0.74
+against 1.14/1.66. Checked with fixed repetitions (300 or 200 calls instead
+of the 20 ms samples):
+- Steady Ir per raytrace call is the same (11.53M without, 11.51M with), and
+  so is the JIT code's Ir. The extra Ir is compilation: the harness's
+  `first` and `times` arrays become double arrays, and `bench` is compiled
+  once more.
+- Times over 8 alternating runs: raytrace median 0.79 ms without and 0.87
+  with; nbody (6 runs) 0.97 and 1.00. The spreads overlap, from 0.68 to 1.27.
+No cause was found for the time gap at equal Ir: there are no perf counters
+here, and this may be code placement. That is one more reason
+--dbl-arrays stays off by default.
+
 Not done, next: double fields as raw storage (above: a separate raw
 buffer per object, or staying with B1's boxed DBL words); holey double
 arrays (a hole NaN pattern; today a hole makes words); hoisting the
