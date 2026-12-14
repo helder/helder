@@ -2599,6 +2599,7 @@ class JitA64 {
 
 	function emitBinRegs(ra:Int, r1:Int, r2:Int, kind:Int, k1:Bool, k2:Bool) {
 		var slow = a.newLabel(), done = a.newLabel();
+		var intOvfl = a.newLabel();
 		var bothInt = k1 && k2;
 		var notInt = bothInt ? slow : a.newLabel();
 		// Fast int32 path: both >= TAG_INT
@@ -2606,20 +2607,20 @@ class JitA64 {
 		if (!k2) { a.cmpR(true, r2, R_TINT); a.bcond(Asm.LO, notInt); }
 		if (kind == 0) {
 			a.addSubR(1, false, 2, r1, r2); // adds w2, w1, w2
-			a.bcond(Asm.VS, slow);
+			a.bcond(Asm.VS, intOvfl);
 		} else if (kind == 1) {
 			a.addSubR(3, false, 2, r1, r2); // subs w2, w1, w2
-			a.bcond(Asm.VS, slow);
+			a.bcond(Asm.VS, intOvfl);
 		} else {
 			smull(2, r1, r2);
 			a.sxtw(3, 2);
 			a.cmpR(true, 2, 3);
-			a.bcond(Asm.NE, slow);
-			// Check -0: if result == 0 and (r1 < 0 || r2 < 0) -> slow
+			a.bcond(Asm.NE, intOvfl);
+			// Check -0: if result == 0 and (r1 < 0 || r2 < 0) -> intOvfl
 			var okMul = a.newLabel();
 			a.cbz(false, 2, okMul, true); // cbnz w2, okMul
 			a.logicR(1, false, 3, r1, r2); // orr w3, w1, w2
-			a.tbz(3, 31, slow, true);      // tbnz w3, #31, slow
+			a.tbz(3, 31, intOvfl, true);   // tbnz w3, #31, intOvfl
 			a.bind(okMul);
 			a.movR(false, 2, 2); // zero upper 32 bits of x2!
 		}
@@ -2629,6 +2630,12 @@ class JitA64 {
 		setKnownInt(ra, false);
 
 		addCold(() -> {
+			a.bind(intOvfl);
+			a.scvtf(false, Asm.D0, r1);
+			a.scvtf(false, Asm.D0 + 1, r2);
+			a.fop2(kind == 0 ? 2 : kind == 1 ? 3 : 0, Asm.D0, Asm.D0, Asm.D0 + 1);
+			a.fmovToGpr(0, Asm.D0);
+			a.bLabel(done);
 			if (!bothInt) {
 				// Fast double/mixed-number path (in cold section so integer hot loops stay compact!)
 				a.bind(notInt);
@@ -2958,19 +2965,19 @@ class JitA64 {
 
 	function emitStrictEqVal(isEq:Bool, ra:Int, rb:Int, rc:Int) {
 		var r1 = regOf(rb, 0), r2 = regOf(rc, 1);
-		var slow = a.newLabel(), notSame = a.newLabel(), done = a.newLabel();
-		a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, slow); // double (NaN or -0 === +0 or int === dbl)
-		a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, slow);
+		var slow = a.newLabel(), dblEq = a.newLabel(), notSame = a.newLabel(), resSame = a.newLabel(), resDiff = a.newLabel(), done = a.newLabel();
+		a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, dblEq); // double (NaN or -0 === +0 or int === dbl)
+		a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, dblEq);
 		// Fast identity check: identical tagged words (including interned strings!) are ALWAYS strictly equal!
 		a.cmpR(true, r1, r2);
 		a.bcond(Asm.NE, notSame);
+		a.bind(resSame);
 		movI64(0, isEq ? Val.TRUE() : Val.FALSE());
 		a.bLabel(done);
 		a.bind(notSame);
 		// Only if BOTH are strings could unequal pointers have equal content;
 		// if BOTH are interned (flags & 1) or lengths differ -> guaranteed NOT equal!
 		checkTag(r1, 3);
-		var resDiff = a.newLabel();
 		a.bcond(Asm.NE, resDiff);
 		checkTag(r2, 3);
 		a.bcond(Asm.NE, resDiff);
@@ -2990,6 +2997,22 @@ class JitA64 {
 		storeV(ra, 0);
 
 		addCold(() -> {
+			a.bind(dblEq);
+			// At least one operand is double (< R_TMIN): equal iff both are numbers and IEEE-754 fcmp == EQ
+			var d1Int = a.newLabel(), d1Ok = a.newLabel(), d2Int = a.newLabel(), d2Ok = a.newLabel();
+			a.cmpR(true, r1, R_TINT); a.bcond(Asm.HS, d1Int);
+			a.cmpR(true, r1, R_TMIN); a.bcond(Asm.HS, resDiff);
+			a.fmovFromGpr(Asm.D0, r1); a.bLabel(d1Ok);
+			a.bind(d1Int); a.scvtf(false, Asm.D0, r1);
+			a.bind(d1Ok);
+			a.cmpR(true, r2, R_TINT); a.bcond(Asm.HS, d2Int);
+			a.cmpR(true, r2, R_TMIN); a.bcond(Asm.HS, resDiff);
+			a.fmovFromGpr(Asm.D0 + 1, r2); a.bLabel(d2Ok);
+			a.bind(d2Int); a.scvtf(false, Asm.D0 + 1, r2);
+			a.bind(d2Ok);
+			a.fcmp(Asm.D0, Asm.D0 + 1);
+			a.bcond(Asm.EQ, resSame);
+			a.bLabel(resDiff);
 			a.bind(slow);
 			loadV(0, rb); loadV(1, rc);
 			callHelper(H_STRICT_EQ);
@@ -3200,18 +3223,20 @@ class JitA64 {
 				a.bind(notInt);
 				a.cmpR(true, r1, R_TMIN);
 				a.bcond(Asm.HS, isEq ? fall : targetL); // Spec/Str/Obj/Arr/Fn never === int!
-				a.bind(slow);
-				loadV(0, ra);
-				movI64(1, kv);
-				callHelper(H_STRICT_EQ);
-				a.cbz(false, 0, targetL, isEq);
+				// r1 is double (< R_TMIN): exact IEEE-754 compare against smallInt ki (handles -0.0 === 0 & NaN!)
+				a.fmovFromGpr(Asm.D0, r1);
+				a.movI(false, 16, ki, 0);
+				a.scvtf(false, Asm.D0 + 1, 16);
+				a.fcmp(Asm.D0, Asm.D0 + 1);
+				a.bcond(isEq ? Asm.EQ : Asm.NE, targetL);
 				a.bLabel(fall);
 			});
 		} else {
 			var isEq = baseOp == 4;
-			if (!k1) { a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, slow); }
+			var dblJmp = a.newLabel();
+			if (!k1) { a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, dblJmp); }
 			if (!k2 && (!isK || Val.isDbl(kv) || Val.isStr(kv))) {
-				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, slow);
+				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, dblJmp);
 			}
 			// Fast identity check first (resolves interned string equality in 2 instrs!)
 			a.cmpR(true, r1, r2);
@@ -3237,6 +3262,22 @@ class JitA64 {
 			if (!isEq) a.bLabel(targetL);
 			a.bind(fall);
 			addCold(() -> {
+				a.bind(dblJmp);
+				// At least one side is double: unbox both numbers and fcmp (non-number => notEqL!)
+				var d1Int = a.newLabel(), d1Ok = a.newLabel(), d2Int = a.newLabel(), d2Ok = a.newLabel();
+				a.cmpR(true, r1, R_TINT); a.bcond(Asm.HS, d1Int);
+				a.cmpR(true, r1, R_TMIN); a.bcond(Asm.HS, notEqL);
+				a.fmovFromGpr(Asm.D0, r1); a.bLabel(d1Ok);
+				a.bind(d1Int); a.scvtf(false, Asm.D0, r1);
+				a.bind(d1Ok);
+				a.cmpR(true, r2, R_TINT); a.bcond(Asm.HS, d2Int);
+				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.HS, notEqL);
+				a.fmovFromGpr(Asm.D0 + 1, r2); a.bLabel(d2Ok);
+				a.bind(d2Int); a.scvtf(false, Asm.D0 + 1, r2);
+				a.bind(d2Ok);
+				a.fcmp(Asm.D0, Asm.D0 + 1);
+				a.bcond(isEq ? Asm.EQ : Asm.NE, targetL);
+				a.bLabel(fall);
 				a.bind(slow);
 				loadV(0, ra);
 				if (isK) movI64(1, kv) else loadV(1, rbOrKi);
@@ -3402,6 +3443,9 @@ class JitA64 {
 			storeV(ra, 0);
 			addCold(() -> {
 				a.bind(slow);
+				var propSlow = a.newLabel();
+				emitDynGetProp(rb, ic, propSlow, done);
+				a.bind(propSlow);
 				loadV(0, rb);
 				movPtr(1, ic);
 				callHelper(H_GET_PROP);
@@ -4047,12 +4091,13 @@ class JitA64 {
 		var rObj = regOf(rb, 0);
 		var rKey = regOf(rk, 1);
 		var loop = a.newLabel(), hit = a.newLabel(), nextW = a.newLabel(), ovfHit = a.newLabel();
+		var dictPath = a.newLabel(), dictProbe = a.newLabel(), dictHit = a.newLabel(), dictNext = a.newLabel(), cmpLoop = a.newLabel();
 		checkTag(rObj, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
 		checkTag(rKey, 3); a.bcond(Asm.NE, slow); // T_STR (-3)
 		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
-		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-		a.cbz(false, 17, slow);
 		a.logicI(0, true, 2, rKey, -1, 0xFFFF); // x2 = Str*
+		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+		a.cbz(false, 17, dictPath);
 		movPtr(3, eic);
 		a.ldst(true, 4, false, false, 4, 3, Val.EIC_OCOUNT);
 		a.cbz(false, 4, slow);
@@ -4079,6 +4124,45 @@ class JitA64 {
 		a.addSubI(2, false, 6, 6, Val.OBJ_INLINE_N);
 		a.ldstR(true, 8, false, true, 0, 16, 6, true, 6);
 		a.bLabel(done);
+		// Inline Dict-mode linear probe fast path (x16=Obj*, x2=Str*, x0/x1/x3..x7/x15/x17 scratch)
+		a.bind(dictPath);
+		a.ldst(true, 4, false, false, 3, 2, Val.STR_HASH);
+		a.cbz(false, 3, slow);
+		a.ldst(true, 4, false, false, 4, 2, Val.STR_FLAGS);
+		a.tbz(4, 1, slow, true); // UTF-16 -> slow
+		ldr64(4, 16, Val.OBJ_SHAPE); // x4 = Dict*
+		a.ldst(true, 4, false, false, 5, 4, Val.DICT_MASK);
+		ldr64(6, 4, Val.DICT_ENTRIES);
+		a.logicR(0, false, 7, 3, 5); // w7 = idx = h & mask (zero-extended into x7)
+		a.bind(dictProbe);
+		a.addSubR(0, true, 17, 6, 7, 0, 4); // x17 = &entries[idx]
+		ldr64(15, 17, 0); // x15 = entry.key
+		a.cbz(true, 15, slow); // empty -> miss (slow checks objProto)
+		a.cmpR(true, 15, 2); a.bcond(Asm.EQ, dictHit);
+		a.cmpI(true, 15, 1); a.bcond(Asm.EQ, dictNext); // tombstone
+		a.ldst(true, 4, false, false, 4, 15, Val.STR_HASH);
+		a.cmpR(false, 4, 3); a.bcond(Asm.NE, dictNext);
+		a.ldst(true, 4, false, false, 4, 15, Val.STR_FLAGS);
+		a.tbz(4, 1, dictNext, true);
+		a.ldst(true, 4, false, false, 4, 15, Val.STR_LEN);
+		a.ldst(true, 4, false, false, 0, 2, Val.STR_LEN);
+		a.cmpR(false, 4, 0); a.bcond(Asm.NE, dictNext);
+		a.cbz(false, 4, dictHit);
+		a.addSubI(0, true, 15, 15, Val.STR_DATA);
+		a.addSubI(0, true, 16, 2, Val.STR_DATA);
+		a.bind(cmpLoop);
+		a.addSubI(2, false, 4, 4, 1);
+		a.ldstR(true, 1, false, false, 0, 15, 4, false, 3);
+		a.ldstR(true, 1, false, false, 1, 16, 4, false, 3);
+		a.cmpR(false, 0, 1); a.bcond(Asm.NE, dictNext);
+		a.cbz(false, 4, cmpLoop, true);
+		a.bind(dictHit);
+		ldr64(0, 17, 8);
+		a.bLabel(done);
+		a.bind(dictNext);
+		a.addSubI(0, false, 7, 7, 1);
+		a.logicR(0, false, 7, 7, 5);
+		a.bLabel(dictProbe);
 	}
 
 	// Dynamic 6-way keyed-object SET_ELEM IC: matches (obj.shapeId, key Str*) -> own slot + inline shape transition!
@@ -4087,12 +4171,13 @@ class JitA64 {
 		var rKey = regOf(rb, 1);
 		var rVal = regOf(rv, 2);
 		var loop = a.newLabel(), hit = a.newLabel(), nextW = a.newLabel(), ovfWrite = a.newLabel();
+		var dictPath = a.newLabel(), dictProbe = a.newLabel(), dictHit = a.newLabel(), dictNext = a.newLabel(), cmpLoop = a.newLabel();
 		checkTag(rObj, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
 		checkTag(rKey, 3); a.bcond(Asm.NE, slow); // T_STR (-3)
 		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
-		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-		a.cbz(false, 17, slow);
 		a.logicI(0, true, 3, rKey, -1, 0xFFFF); // x3 = Str*
+		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+		a.cbz(false, 17, dictPath);
 		movPtr(4, eic);
 		a.ldst(true, 4, false, false, 5, 4, Val.EIC_OCOUNT);
 		a.cbz(false, 5, slow);
@@ -4125,6 +4210,48 @@ class JitA64 {
 		a.addSubI(2, false, 7, 7, Val.OBJ_INLINE_N);
 		a.ldstR(false, 8, false, true, rVal, 4, 7, true, 6);
 		a.bLabel(done);
+		// Inline Dict-mode overwrite fast path (x16=Obj*, x3=Str*, rVal untouched!)
+		a.bind(dictPath);
+		a.ldst(true, 4, false, false, 4, 16, Val.OBJ_CAP);
+		a.tbz(4, 30, slow, true); // proto object -> slow (needs Heap.bumpEpoch)
+		a.ldst(true, 4, false, false, 4, 3, Val.STR_HASH);
+		a.cbz(false, 4, slow);
+		a.ldst(true, 4, false, false, 5, 3, Val.STR_FLAGS);
+		a.tbz(5, 1, slow, true); // UTF-16 -> slow
+		ldr64(5, 16, Val.OBJ_SHAPE); // x5 = Dict*
+		a.ldst(true, 4, false, false, 6, 5, Val.DICT_MASK);
+		ldr64(7, 5, Val.DICT_ENTRIES);
+		a.logicR(0, false, 1, 4, 6); // w1 = idx = h & mask (x1 free!)
+		a.bind(dictProbe);
+		a.addSubR(0, true, 17, 7, 1, 0, 4); // x17 = &entries[idx]
+		ldr64(15, 17, 0); // x15 = entry.key
+		a.cbz(true, 15, slow); // empty -> insert in slow
+		a.cmpR(true, 15, 3); a.bcond(Asm.EQ, dictHit);
+		a.cmpI(true, 15, 1); a.bcond(Asm.EQ, dictNext); // tombstone
+		a.ldst(true, 4, false, false, 0, 15, Val.STR_HASH);
+		a.cmpR(false, 0, 4); a.bcond(Asm.NE, dictNext);
+		a.ldst(true, 4, false, false, 0, 15, Val.STR_FLAGS);
+		a.tbz(0, 1, dictNext, true);
+		a.ldst(true, 4, false, false, 5, 15, Val.STR_LEN);
+		a.ldst(true, 4, false, false, 0, 3, Val.STR_LEN);
+		a.cmpR(false, 5, 0); a.bcond(Asm.NE, dictNext);
+		a.cbz(false, 5, dictHit);
+		a.addSubI(0, true, 15, 15, Val.STR_DATA);
+		a.addSubI(0, true, 16, 3, Val.STR_DATA);
+		a.bind(cmpLoop);
+		a.addSubI(2, false, 5, 5, 1);
+		a.ldstR(true, 1, false, false, 0, 15, 5, false, 3);
+		a.ldstR(true, 1, false, false, 17, 16, 5, false, 3);
+		a.cmpR(false, 0, 17); a.bcond(Asm.NE, dictNext);
+		a.cbz(false, 5, cmpLoop, true);
+		a.bind(dictHit);
+		a.addSubR(0, true, 17, 7, 1, 0, 4);
+		str64(rVal, 17, 8);
+		a.bLabel(done);
+		a.bind(dictNext);
+		a.addSubI(0, false, 1, 1, 1);
+		a.logicR(0, false, 1, 1, 6);
+		a.bLabel(dictProbe);
 	}
 
 	// ---- Inline Packed-Array SET_ELEM ----
@@ -5073,8 +5200,15 @@ class JitA64 {
 						if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
 						a.bLabel(done);
 						a.bind(slow);
+						var propSlow1 = a.newLabel(), gotProp1 = a.newLabel(), callSlow1 = a.newLabel();
+						emitDynGetProp(rb, pic, propSlow1, gotProp1);
+						a.bind(propSlow1);
 						loadV(0, rb); movPtr(1, pic); callHelper(H_GET_PROP); checkExc();
+						a.bind(gotProp1);
 						storeV(rb + 1, 0);
+						a.movI(true, 14, 0, 0);
+						emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, callSlow1, done);
+						a.bind(callSlow1);
 						emitCallSlow(rb, rb + 1, argBase, nargs, true, cic);
 						a.bLabel(done);
 					});
@@ -5146,8 +5280,14 @@ class JitA64 {
 				setKnownInt(ra, false);
 				addCold(() -> {
 					a.bind(slow);
+					var propSlow2 = a.newLabel(), gotProp2 = a.newLabel(), callSlow2 = a.newLabel();
+					emitDynGetProp(rb, pic, propSlow2, gotProp2);
+					a.bind(propSlow2);
 					loadV(0, rb); movPtr(1, pic); callHelper(H_GET_PROP); checkExc();
+					a.bind(gotProp2);
 					storeV(rb + 1, 0);
+					emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, callSlow2, done);
+					a.bind(callSlow2);
 					emitCallSlow(rb, rb + 1, argBase, nargs, true, cic);
 					a.bLabel(done);
 				});
@@ -5211,8 +5351,15 @@ class JitA64 {
 						if (!isDead) a.ldstR(true, 8, false, true, 0, 3, 2, true, 6);
 						a.bLabel(done);
 						a.bind(slow);
+						var propSlow3 = a.newLabel(), gotProp3 = a.newLabel(), callSlow3 = a.newLabel();
+						emitDynGetProp(rb, pic, propSlow3, gotProp3);
+						a.bind(propSlow3);
 						loadV(0, rb); movPtr(1, pic); callHelper(H_GET_PROP); checkExc();
+						a.bind(gotProp3);
 						storeV(rb + 1, 0);
+						a.movI(true, 14, 0, 0);
+						emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, callSlow3, done);
+						a.bind(callSlow3);
 						emitCallSlow(rb, rb + 1, argBase, nargs, true, cic);
 						a.bLabel(done);
 					});
@@ -5246,8 +5393,14 @@ class JitA64 {
 				setKnownInt(ra, false);
 				addCold(() -> {
 					a.bind(slow);
+					var propSlow4 = a.newLabel(), gotProp4 = a.newLabel(), callSlow4 = a.newLabel();
+					emitDynGetProp(rb, pic, propSlow4, gotProp4);
+					a.bind(propSlow4);
 					loadV(0, rb); movPtr(1, pic); callHelper(H_GET_PROP); checkExc();
+					a.bind(gotProp4);
 					storeV(rb + 1, 0);
+					emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, callSlow4, done);
+					a.bind(callSlow4);
 					emitCallSlow(rb, rb + 1, argBase, nargs, true, cic);
 					a.bLabel(done);
 				});
@@ -6011,14 +6164,28 @@ class JitA64 {
 				case FastOp.ARR_LOAD_I32:
 					var idxR = fg(ins.c & 0xFF);
 					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_U8) a.ldstR(true, 1, false, false, fg(ins.a), fg(ins.b), idxR, false, 6)
-					else a.ldstR(true, 4, false, false, fg(ins.a), fg(ins.b), idxR, true, 6);
+					if (mk == Val.ELEM_U8) {
+						a.ldstR(true, 1, false, false, fg(ins.a), fg(ins.b), idxR, false, 6);
+					} else if (mk == Val.ELEM_HOLEY) {
+						a.ldstR(true, 8, false, true, 0, fg(ins.b), idxR, true, 6);
+						a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, failL);
+						a.movR(false, fg(ins.a), 0);
+					} else {
+						a.ldstR(true, 4, false, false, fg(ins.a), fg(ins.b), idxR, true, 6);
+					}
 
 				case FastOp.ARR_STORE_I32:
 					var gaR = fg(ins.c & 0xFF);
 					var mk = ins.c >>> 8;
-					if (mk == Val.ELEM_U8) a.ldstR(false, 1, false, false, gaR, fg(ins.a), fg(ins.b), false, 6)
-					else a.ldstR(false, 4, false, false, gaR, fg(ins.a), fg(ins.b), true, 6);
+					if (mk == Val.ELEM_U8) {
+						a.ldstR(false, 1, false, false, gaR, fg(ins.a), fg(ins.b), false, 6);
+					} else if (mk == Val.ELEM_HOLEY) {
+						a.movR(false, 0, gaR);
+						a.logicR(1, true, 0, 0, R_TINT);
+						a.ldstR(false, 8, false, true, 0, fg(ins.a), fg(ins.b), true, 6);
+					} else {
+						a.ldstR(false, 4, false, false, gaR, fg(ins.a), fg(ins.b), true, 6);
+					}
 
 				case FastOp.ARR_LOAD_OBJ:
 					var idxR = fg(ins.c & 0xFF);

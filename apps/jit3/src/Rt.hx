@@ -1041,6 +1041,10 @@ class Rt {
 				var r = Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
 				if (r != Val.HOLE()) return r;
 				var pv = Mem.getI64(o, Val.OBJ_PROTO);
+				if (pv == objProto) {
+					var pr = Heap.dictGet(Mem.getPtr(Val.asPtr(objProto), Val.OBJ_SHAPE), ks);
+					return pr != Val.HOLE() ? pr : Val.UNDEF();
+				}
 				return Val.isObj(pv) ? getProp(pv, Heap.internStr(ks)) : Val.UNDEF();
 			} else if (Val.isStr(key)) {
 				var ks = Val.asPtr(key);
@@ -2943,16 +2947,8 @@ class Rt {
 				if (argc == 1 && Val.isNum(Mem.getI64(args, 0))) {
 					var len = toInt32(Mem.getI64(args, 0));
 					if (len < 0) return throwError("RangeError", "Invalid array length");
-					var a = Heap.newArr(len, len, Val.ELEM_INT, arrProto);
-					// Note: new Array(n).fill(0) is super common; wait: if someone reads before fill, JS returns undefined!
-					// If we start ELEM_HOLEY with HOLEs, `new Array(n).fill(0)` will transition or stay holey.
-					// Actually: if `new Array(n)` is initialized as ELEM_HOLEY, filling it with int in B_ARR_FILL can switch it straight to ELEM_INT!
-					if (len > 0) {
-						Heap.arrTransition(a, Val.ELEM_HOLEY);
-						var d = Mem.getPtr(a, Val.ARR_DATA);
-						for (i in 0...len) Mem.setI64(d, i * 8, Val.HOLE());
-					}
-					return Val.ofArr(a);
+					if (len == 0) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, arrProto));
+					return Val.ofArr(Heap.newArrHoley(len, arrProto));
 				}
 				var a = Heap.newArr(0, argc, Val.ELEM_INT, arrProto);
 				for (i in 0...argc) Heap.arrPush(a, Mem.getI64(args, i * 8));
@@ -3141,9 +3137,20 @@ class Rt {
 				if (!hasUpper) return Val.ofStr(s);
 				var out = Heap.allocStr(n);
 				var dd = out.add(Val.STR_DATA);
-				for (i in 0...n) {
-					var c = Mem.getU8(sd, i);
-					Mem.setI8(dd, i, (c >= 65 && c <= 90) ? c + 32 : c);
+				if (n <= 64) {
+					var h:Int = 0x811c9dc5;
+					for (i in 0...n) {
+						var c = Mem.getU8(sd, i);
+						if (c >= 65 && c <= 90) c += 32;
+						Mem.setI8(dd, i, c);
+						h = (h ^ c) * 16777619;
+					}
+					Mem.setI32(out, Val.STR_HASH, h == 0 ? 1 : h);
+				} else {
+					for (i in 0...n) {
+						var c = Mem.getU8(sd, i);
+						Mem.setI8(dd, i, (c >= 65 && c <= 90) ? c + 32 : c);
+					}
 				}
 				return Val.ofStr(out);
 			case B_STR_TOUPPER:
@@ -3159,9 +3166,20 @@ class Rt {
 				if (!hasLower) return Val.ofStr(s);
 				var out = Heap.allocStr(n);
 				var dd = out.add(Val.STR_DATA);
-				for (i in 0...n) {
-					var c = Mem.getU8(sd, i);
-					Mem.setI8(dd, i, (c >= 97 && c <= 122) ? c - 32 : c);
+				if (n <= 64) {
+					var h:Int = 0x811c9dc5;
+					for (i in 0...n) {
+						var c = Mem.getU8(sd, i);
+						if (c >= 97 && c <= 122) c -= 32;
+						Mem.setI8(dd, i, c);
+						h = (h ^ c) * 16777619;
+					}
+					Mem.setI32(out, Val.STR_HASH, h == 0 ? 1 : h);
+				} else {
+					for (i in 0...n) {
+						var c = Mem.getU8(sd, i);
+						Mem.setI8(dd, i, (c >= 97 && c <= 122) ? c - 32 : c);
+					}
 				}
 				return Val.ofStr(out);
 			case B_STR_REPLACE | B_STR_REPLACEALL:

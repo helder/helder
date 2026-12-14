@@ -1020,7 +1020,7 @@ class Heap {
 		while (true) {
 			var k = Mem.getPtr(entries, idx * 16);
 			if (k.isNull()) return Val.HOLE();
-			if (k == key || (k.toI64() != (1 : I64) && strHash(k) == h && strEq(k, key))) return Mem.getI64(entries, idx * 16 + 8);
+			if (k == key || (k.toI64() != (1 : I64) && Mem.getI32(k, Val.STR_HASH) == h && strEq(k, key))) return Mem.getI64(entries, idx * 16 + 8);
 			idx = (idx + 1) & mask;
 		}
 	}
@@ -1061,7 +1061,7 @@ class Heap {
 				Mem.setI32(d, Val.DICT_OCOUNT, oc + 1);
 				return;
 			}
-			if (k == key || (k.toI64() != (1 : I64) && strHash(k) == h && strEq(k, key))) {
+			if (k == key || (k.toI64() != (1 : I64) && Mem.getI32(k, Val.STR_HASH) == h && strEq(k, key))) {
 				Mem.setI64(entries, idx * 16 + 8, val);
 				return;
 			}
@@ -1078,7 +1078,7 @@ class Heap {
 		while (true) {
 			var k = Mem.getPtr(entries, idx * 16);
 			if (k.isNull()) return false;
-			if (k == key || (k.toI64() != (1 : I64) && strHash(k) == h && strEq(k, key))) {
+			if (k == key || (k.toI64() != (1 : I64) && Mem.getI32(k, Val.STR_HASH) == h && strEq(k, key))) {
 				Mem.setPtr(entries, idx * 16, Ptr.ofI64((1 : I64))); // tombstone
 				Mem.setI64(entries, idx * 16 + 8, Val.HOLE());
 				Mem.setI32(d, Val.DICT_COUNT, Mem.getI32(d, Val.DICT_COUNT) - 1);
@@ -1232,6 +1232,38 @@ class Heap {
 		Mem.setI32(a, Val.ARR_CAP, cap);
 		Mem.setI32(a, Val.ARR_KIND, kind);
 		Mem.setI32(a, Val.ARR_FLAGS, kind >= Val.ELEM_U8 ? 1 : 0);
+		Mem.setPtr(a, Val.ARR_DATA, data);
+		Mem.setI64(a, Val.ARR_PROTO, proto);
+		Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+		return a;
+	}
+
+	public static function newArrHoley(len:Int, proto:I64):Ptr {
+		if (len <= 4) {
+			var a = allocGc(Val.ARR_SIZE, Val.GC_ARR);
+			var data = a.add(Val.ARR_INLINE);
+			var hole = Val.HOLE();
+			for (i in 0...len) Mem.setI64(data, i * 8, hole);
+			Mem.setI32(a, Val.ARR_LEN, len);
+			Mem.setI32(a, Val.ARR_CAP, 4);
+			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
+			Mem.setI32(a, Val.ARR_FLAGS, 0);
+			Mem.setPtr(a, Val.ARR_DATA, data);
+			Mem.setI64(a, Val.ARR_PROTO, proto);
+			Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+			return a;
+		}
+		var dataBytes = len * 8;
+		noteExternalAlloc(dataBytes);
+		maybeCollectExternal();
+		var a = allocGc(Val.ARR_SIZE, Val.GC_ARR);
+		var data = rawAlloc(dataBytes);
+		var hole = Val.HOLE();
+		for (i in 0...len) Mem.setI64(data, i * 8, hole);
+		Mem.setI32(a, Val.ARR_LEN, len);
+		Mem.setI32(a, Val.ARR_CAP, len);
+		Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
+		Mem.setI32(a, Val.ARR_FLAGS, 0);
 		Mem.setPtr(a, Val.ARR_DATA, data);
 		Mem.setI64(a, Val.ARR_PROTO, proto);
 		Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());

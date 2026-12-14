@@ -597,11 +597,12 @@ class IrOpt {
 						}
 					}
 					vtype[rk] = TY_I32;
-					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL || mk == Val.ELEM_HOLEY) {
+					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL) {
 						vtype[ra] = TY_F64;
 					} else if (mk == Val.ELEM_INT || mk == Val.ELEM_I32 || mk == Val.ELEM_U8) {
 						vtype[ra] = TY_I32;
-					} else if (mk == Val.ELEM_VAL) {
+					} else if (mk == Val.ELEM_VAL || mk == Val.ELEM_HOLEY) {
+						// ELEM_HOLEY can hold either I32 (e.g. elementary) or F64 (e.g. LU.solve) -> inferred in Pass 2!
 					} else {
 						return rej("ge_bad_k");
 					}
@@ -631,7 +632,8 @@ class IrOpt {
 						vtype[arrV] = TY_ARR;
 					}
 					vtype[rb] = TY_I32;
-					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL || mk == Val.ELEM_HOLEY) vtype[rv] = TY_F64;
+					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL) vtype[rv] = TY_F64;
+					else if (mk == Val.ELEM_HOLEY) { /* inferred as I32 or F64 in Pass 2 */ }
 					else vtype[rv] = TY_I32;
 				case IrOp.GET_PROP:
 					var ic = p.propIcs.add(c * Val.PIC_SIZE);
@@ -753,6 +755,33 @@ class IrOpt {
 				}
 			}
 			if (!changed) break;
+		}
+
+		// Default any still-untyped ELEM_HOLEY element loads/stores to F64 (and re-propagate once)
+		var holeyDefaulted = false;
+		for (pc in bodyStart...ivStepPc) {
+			if (skipBodyPc.exists(pc)) continue;
+			var op = opAt(pc), ra = raAt(pc), c = rC(pc);
+			if (op == IrOp.GET_ELEM) {
+				var mk = singleArrKind(Mem.getI32(p.elemIcs.add((c >>> 12) * Val.EIC_SIZE), Val.EIC_KINDS));
+				if (mk == Val.ELEM_HOLEY && vtype[ra] == TY_NONE) { vtype[ra] = TY_F64; holeyDefaulted = true; }
+			} else if (op == IrOp.SET_ELEM) {
+				var rv = c & 0xFFF;
+				var mk = singleArrKind(Mem.getI32(p.elemIcs.add((c >>> 12) * Val.EIC_SIZE), Val.EIC_KINDS));
+				if (mk == Val.ELEM_HOLEY && vtype[rv] == TY_NONE) { vtype[rv] = TY_F64; holeyDefaulted = true; }
+			}
+		}
+		if (holeyDefaulted) {
+			for (pc in bodyStart...ivStepPc) {
+				if (skipBodyPc.exists(pc)) continue;
+				var op = opAt(pc), ra = raAt(pc), rb = rRb(pc), c = rC(pc);
+				var cV = opUsesCAsVreg(op) ? c : c;
+				if ((op == IrOp.ADD || op == IrOp.SUB || op == IrOp.MUL) && (vtype[ra] == TY_F64 || vtype[rb] == TY_F64 || vtype[cV] == TY_F64)) {
+					vtype[ra] = TY_F64;
+					if (vtype[rb] == TY_NONE) vtype[rb] = TY_F64;
+					if (vtype[cV] == TY_NONE) vtype[cV] = TY_F64;
+				}
+			}
 		}
 
 		// Check if any GET_ELEM(ELEM_VAL) is still unresolved, or any written vreg has TY_NONE
@@ -1614,16 +1643,18 @@ class IrOpt {
 						fl.bodyOps.push(new FastIns(FastOp.GUARD_IDX, idxG, lg, 0));
 						fl.hasInLoopBail = true;
 					}
-					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL || mk == Val.ELEM_HOLEY) {
+					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL || (mk == Val.ELEM_HOLEY && vtype[ra] != TY_I32)) {
 						if (mk == Val.ELEM_HOLEY && (hasSideEffect || hasMutatedLoopCarried)) return rej("b_ge_h_se");
 						var fd = getDstFpr(ra, pc);
 						if (fd < 0) return rej("b_ge_fpr");
 						fl.bodyOps.push(new FastIns(FastOp.ARR_LOAD_F64, fd, pData, idxG | (mk << 8)));
 						if (mk == Val.ELEM_HOLEY) fl.hasInLoopBail = true;
-					} else if (mk == Val.ELEM_INT || mk == Val.ELEM_I32 || mk == Val.ELEM_U8) {
+					} else if (mk == Val.ELEM_INT || mk == Val.ELEM_I32 || mk == Val.ELEM_U8 || (mk == Val.ELEM_HOLEY && vtype[ra] == TY_I32)) {
+						if (mk == Val.ELEM_HOLEY && (hasSideEffect || hasMutatedLoopCarried)) return rej("b_ge_h_se");
 						var gd = getDstGpr(ra, pc);
 						if (gd < 0) return rej("b_ge_gpr");
 						fl.bodyOps.push(new FastIns(FastOp.ARR_LOAD_I32, gd, pData, idxG | (mk << 8)));
+						if (mk == Val.ELEM_HOLEY) fl.hasInLoopBail = true;
 					} else if (mk == Val.ELEM_VAL && dynObjArrs.exists(ra)) {
 						if (hasSideEffect || hasMutatedLoopCarried) return rej("b_ge_obj_se");
 						var og = objPtrGpr.get(ra);
@@ -1664,7 +1695,7 @@ class IrOpt {
 						fl.bodyOps.push(new FastIns(FastOp.GUARD_IDX, idxG, lg, 0));
 						fl.hasInLoopBail = true;
 					}
-					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL || mk == Val.ELEM_HOLEY) {
+					if (mk == Val.ELEM_F64 || mk == Val.ELEM_DBL || (mk == Val.ELEM_HOLEY && vtype[rv] != TY_I32)) {
 						var fa = readAsFpr(rv, pc);
 						if (fa < 0) return rej("b_se_fpr");
 						fl.bodyOps.push(new FastIns(FastOp.ARR_STORE_F64, pData, idxG, fa | (mk << 8)));
@@ -1769,7 +1800,7 @@ class IrOpt {
 		if (kinds == (1 << Val.ELEM_I32)) return Val.ELEM_I32;
 		if (kinds == (1 << Val.ELEM_U8))  return Val.ELEM_U8;
 		if (kinds == (1 << Val.ELEM_VAL)) return Val.ELEM_VAL;
-		if (kinds == (1 << Val.ELEM_HOLEY)) return Val.ELEM_HOLEY;
+		if (kinds == (1 << Val.ELEM_HOLEY) || kinds == ((1 << Val.ELEM_INT) | (1 << Val.ELEM_HOLEY)) || kinds == ((1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY))) return Val.ELEM_HOLEY;
 		return -1;
 	}
 
