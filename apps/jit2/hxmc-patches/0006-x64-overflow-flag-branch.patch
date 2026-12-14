@@ -1,0 +1,134 @@
+x64: a 32-bit add's or sub's overflow test written as sign bits ((a ^ t) & (b ^ t) >= 0; for a sub
+(a ^ b) & (a ^ t)), branched on right after the add: the add (never lea) then jno, the test not computed.
+Isel.ovf (on by default) turns it off. Needs 0005. Found by jit2 (E33). Apply in hxmc's source: git apply apps/jit2/hxmc-patches/0006-x64-overflow-flag-branch.patch
+
+diff --git a/hxmc/src/hxmc/x64/Isel.hx b/hxmc/src/hxmc/x64/Isel.hx
+index 5cbb7c5..2616af4 100644
+--- a/hxmc/src/hxmc/x64/Isel.hx
++++ b/hxmc/src/hxmc/x64/Isel.hx
+@@ -109,6 +109,8 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 	var testFolds = new Map<Int, Bool>(); // x & constant (or y) used only by a comparison with 0 (TESTI, TEST)
+ 	var indexFolds = new Map<Int, Bool>(); // x + y used only as the base of accesses: their base and index
+ 	var scaleFolds = new Map<Int, Bool>(); // x << 3 (a compressed reference's address) used only as the base of accesses: their index, scaled
++	var ovfAdds = new Map<Int, Bool>(); // 32-bit adds and subs whose overflow flag a branch reads (ovfFolds)
++	var ovfBrs = new Map<Int, Bool>(); // the overflow test a branch on the overflow flag stands for: its comparison, and and xors (ovfFolds)
+ 
+ 	// whether load v is a memory operand of its user (marks it folded)
+ 	function memFold(v:Int):Bool {
+@@ -272,6 +274,9 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 	// sets this after cpuid and xgetbv; off by default, so compiled files
+ 	// keep running on any x86-64)
+ 	public static var avx = false;
++	// a 32-bit add's or sub's overflow test written as sign bits, branched on
++	// right after: the branch reads the overflow flag (ovfFolds)
++	public static var ovf = true;
+ 	var selfNaN = false;
+ 	var bitsFolds:Map<Int, Bool> = new Map();
+ 
+@@ -382,6 +387,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 					folded[x.id] = true;
+ 				}
+ 			}
++		ovfFolds();
+ 		// x + constant used only as the address of loads and stores: their
+ 		// displacement (a symbolic constant, a global's offset, relocated)
+ 		for (b in mf.blocks)
+@@ -474,6 +480,61 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				if (i.op == VConst) folded[i.id] = true;
+ 	}
+ 
++	// a 32-bit t = a + b whose overflow is tested as the sign of
++	// (a ^ t) & (b ^ t) (t = a - b: of (a ^ b) & (a ^ t)), >= 0 where it did not
++	// overflow, branched on, the block's last instructions: the add (sub)
++	// itself then the branch on its overflow flag (jno), the test not computed
++	// (each value of the test used only by the next, the add followed only by
++	// them: nothing else between it and the branch sets the flags)
++	function ovfFolds() {
++		ovfAdds = new Map();
++		ovfBrs = new Map();
++		if (!ovf) return;
++		var mf = m;
++		inline function one(v:Int, op:Op):Null<MIns> {
++			var x = mf.vals[v];
++			return x.op == op && x.ty == I32 && useCount[v] == 1 && !folded[v] ? x : null;
++		}
++		// (x ^ y or y ^ x)
++		inline function xorOf(x:MIns, p:Int, q:Int):Bool
++			return x.a == p && x.b == q || x.a == q && x.b == p;
++		for (b in mf.blocks) {
++			var n = b.ins.length;
++			if (n < 5) continue;
++			var br = b.ins[n - 1];
++			if (br.op != Br) continue;
++			var c = b.ins[n - 2];
++			if (c.id != br.a || c.op != Cmp || c.imm != (CGe : Int) || useCount[c.id] != 1) continue;
++			if (immOf(c.b) != 0 || isymOf(c.b) != null || mf.vals[c.a].ty != I32) continue;
++			var x = one(c.a, And);
++			if (x == null || x.a == x.b) continue;
++			var p = one(x.a, Xor), q = one(x.b, Xor);
++			if (p == null || q == null) continue;
++			// (the xors and the and right after the add, in any order, with
++			// constants not computed on their own)
++			var k = n - 3, seen = 0;
++			while (k > 0) {
++				var y = b.ins[k];
++				if (y == x || y == p || y == q) seen++;
++				else if (y.op != Const) break;
++				k--;
++			}
++			var t = b.ins[k];
++			if (seen != 3 || t.op != Add && t.op != Sub || t.ty != I32 || folded[t.id] || t.a == t.b) continue;
++			var a = t.a, bb = t.b, id = t.id;
++			if (t.op == Add) {
++				if (!(xorOf(p, a, id) && xorOf(q, bb, id) || xorOf(p, bb, id) && xorOf(q, a, id))) continue;
++			} else {
++				if (!(xorOf(p, a, bb) && xorOf(q, a, id) || xorOf(p, a, id) && xorOf(q, a, bb))) continue;
++			}
++			ovfAdds[id] = true;
++			for (y in [x, p, q, c]) {
++				ovfBrs[y.id] = true;
++				folded[y.id] = true;
++			}
++		}
++	}
++
+ 	override function materialize(i:MIns, r:Int) {
+ 		// into a physical register: after the pending instruction (it may be a call)
+ 		if (r < LFunc.NPHYS) flush();
+@@ -738,6 +799,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 			case Copy:
+ 				mov(reg(i.id), use(i.a));
+ 			case And if (testFolds.exists(i.id)): // (TESTI of its comparison)
++			case Xor | And if (ovfBrs.exists(i.id)): // (an overflow test: ovfFolds)
+ 			case And if ((immOf(i.b) == 0xFF || immOf(i.b) == 0xFFFF) && isymOf(i.b) == null): // movzx, the operand kept
+ 				var x = emit(MOV);
+ 				x.d = reg(i.id);
+@@ -750,7 +812,8 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				var d = reg(i.id);
+ 				var size = sz(i.ty);
+ 				var imm = immOf(i.b);
+-				if ((i.op == Add || i.op == Sub && imm != null && imm != -2147483648) && imm != null && isymOf(i.b) == null && !folded[i.a]) {
++				if ((i.op == Add || i.op == Sub && imm != null && imm != -2147483648) && imm != null && isymOf(i.b) == null && !folded[i.a]
++					&& !ovfAdds.exists(i.id)) {
+ 					var x = emit(LEA);
+ 					x.d = d;
+ 					x.base = use(i.a);
+@@ -998,6 +1061,7 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				x.imm = i.op == FNeg ? 0 : 1;
+ 			case Cmp:
+ 				if (useCount[i.id] == 0) return; // unused (MirWriter.cmp folded it)
++				if (ovfBrs.exists(i.id)) return; // (the overflow flag of its add: ovfFolds)
+ 				// fused into the branch that follows
+ 				if (fusable(i, b)) return;
+ 				var d = reg(i.id);
+@@ -1144,7 +1208,9 @@ class Isel extends hxmc.IselBase implements hxmc.Target.Selector {
+ 				var t = i.targets[0], e = i.targets[1];
+ 				var cond = m.vals[i.a];
+ 				var cc:Int;
+-				if (folded[cond.id] && cond.op == Cmp) {
++				if (ovfBrs.exists(cond.id)) {
++					cc = NO;
++				} else if (folded[cond.id] && cond.op == Cmp) {
+ 					cc = compare(cond.imm, cond.a, cond.b);
+ 				} else if (flagsOf.exists(cond.id) && b.ins.length >= 2 && b.ins[b.ins.length - 2] == cond) {
+ 					cc = flagsOf.get(cond.id);

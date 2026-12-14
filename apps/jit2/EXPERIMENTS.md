@@ -3183,6 +3183,50 @@ with AVX and with `--no-avx`); helder-js's tests pass with the patch
 the shared ModRM encoder). The VEX path cannot be run on a processor
 without AVX here; on one, `hasAvx` returns false and nothing changes.
 
+### B3: int add/sub overflow tests as a branch on the overflow flag (hxmc patch 0006)
+
+The plan had `AddOvf`/`SubOvf`/`MulOvf` as new MIR ops. They were not added.
+A branch op that yields a value would reach hxmc's GVN, LICM and every
+pass that walks values, which is the kill condition. Patch 0006 does the
+same thing in the x64 isel instead, with no MIR change. A 32-bit `t = a + b`
+whose overflow test is jit2's `(a ^ t) & (b ^ t) >= 0` (for a sub, `(a ^ b) &
+(a ^ t)`) is matched when all of these hold: each value of the test is used
+only by the next, the test is branched on right away, and nothing but
+constants lies between the add and the branch. That sequence is emitted as
+`add` (never `lea`) followed by `jno`. The xors, the and and the test are
+not emitted. Flags are safe from add to branch. Constants made there use
+`mov`, not `xor` ("flags may be live"). Emit's lea and xor rewrite already
+treats flags as live from a jcc back to the add. `Isel.ovf` (on by default)
+turns the match off. jit2 does not reference it, so builds against an hxmc
+without 0006 still work, just without the match. a64 is unchanged.
+
+Not done:
+- Adds of a constant: `cmp; jcc` plus a `lea` is no longer than `mov; add; jo`.
+- Mul: its -0 test is joined to the overflow test in one value, so the
+  match would need jit2 to emit two branches (Jit.hx, A's file).
+- mmflat's -15 Ir gate is moot: since B4 its inner loop has no overflow
+  test left (range facts), at 14.4 Ir per iteration.
+
+Total Ir per program under G, 0006 off then on (callgrind, programs/):
+
+| program | off | on |
+|---|---|---|
+| automata | 3977.7M | 3804.2M (-4.36%) |
+| json_roundtrip | 974.8M | 966.4M (-0.86%) |
+| pathfind | 3382.8M | 3367.1M (-0.46%) |
+| raytracer | 3193.2M | 3184.7M (-0.27%) |
+| text_stats | 4812.7M | 4805.3M (-0.15%) |
+| bytecode_vm, expr_parser, linalg_fft, query_engine | | within -0.06% |
+
+No program is worse. (A/B was run with a temporary `--no-ovf-flag` switch,
+since removed; the committed binary is the same code with the match on.)
+
+Outputs: apps/jit2/test/ovfflag.js covers adds and subs at ±2^31, loops
+that overflow into doubles, and accumulators. It matches node under the
+default flags, G and --tiers. All jit2 lanes pass (3139/3139, also with
+--dbl-arrays on every lane). helder-js's tests pass with 0006, which is on
+there too (89/89).
+
 ### B4: raw doubles, the design (packed double arrays first, then double fields)
 
 The rules this keeps, unchanged: the collector never sees a raw double where
