@@ -1,0 +1,84 @@
+import Ir;
+import Rt;
+import Val;
+import Vm;
+import helder.js.eval.Parser;
+import helder.js.eval.Resolve;
+import hxmc.unsafe.Ptr;
+
+@:hxmc.unsafe(gc)
+class Main {
+	static function main() {
+		var args = Sys.args();
+		var file:String = null;
+		var stats = false;
+		var noJit = false;
+		for (a in args) {
+			if (a == "--stats") stats = true;
+			else if (a == "--no-jit") noJit = true;
+			else if (a == "--trace-jit") JitA64.trace = true;
+			else if (a == "--profile") JitA64.profile = true;
+			else if (StringTools.startsWith(a, "--")) {}
+			else file = a;
+		}
+		if (file == null) {
+			Sys.stderr().writeString("usage: helder-jit3 [--stats] [--no-jit] script.js\n");
+			Sys.exit(2);
+		}
+
+		var t0 = haxe.Timer.stamp();
+		Vm.init();
+		Vm.jitEnabled = !noJit;
+		if (!noJit) JitA64.init();
+
+		var src = sys.io.File.getContent(file);
+		var tp0 = haxe.Timer.stamp();
+		var c = try Resolve.create(Parser.program(src, Parser.SCRIPT), src) catch (e:Dynamic) {
+			Sys.stderr().writeString("SyntaxError: " + Std.string(e) + "\n");
+			Sys.exit(1);
+			null;
+		};
+		var proto = Ir.compile(c, true);
+		var parseMs = (haxe.Timer.stamp() - tp0) * 1000.0;
+
+		var fn = Heap.newFn(proto.id, 0, proto.meta, Ptr.nil(), Val.NULL());
+		var r = Vm.execJs(fn, proto.id, Val.UNDEF(), Ptr.nil(), 0, false);
+
+		var totalMs = (haxe.Timer.stamp() - t0) * 1000.0;
+		var status = 0;
+		if (r == Val.EXC()) {
+			var ev = Rt.excVal;
+			var msg = if (Val.isObj(ev)) {
+				var n = Rt.getProp(ev, Rt.sName);
+				var m = Rt.getProp(ev, Rt.sMessage);
+				"Uncaught " + Heap.toHx(Rt.toStrPtr(n)) + ": " + Heap.toHx(Rt.toStrPtr(m));
+			} else {
+				"Uncaught " + Heap.toHx(Rt.toStrPtr(ev));
+			};
+			Sys.stderr().writeString(msg + "\n");
+			status = 1;
+		}
+
+		if (stats) {
+			var codeBytes = 0;
+			var compiledFns = 0;
+			for (p in Ir.protos) {
+				if (p.jitCodeBytes > 0) {
+					compiledFns++;
+					codeBytes += p.jitCodeBytes;
+				}
+			}
+			Sys.stderr().writeString(haxe.Json.stringify({
+				parseMs: Math.round(parseMs * 100) / 100,
+				totalMs: Math.round(totalMs * 100) / 100,
+				protos: Ir.protos.length,
+				compiled: compiledFns,
+				compileMs: Math.round(JitA64.compileMs * 100) / 100,
+				codeBytes: codeBytes,
+				heapMB: Math.round((Heap.totalBytes.toInt() : Float) / (1024 * 1024) * 10) / 10
+			}) + "\n");
+		}
+		JitA64.dumpProfile();
+		Sys.exit(status);
+	}
+}

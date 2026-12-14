@@ -1,0 +1,1037 @@
+import hxmc.I64;
+import hxmc.unsafe.LibC;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+
+// Off-heap NaN-boxed 64-bit JS values, bump-slab heap, interned strings,
+// hidden-class shapes with EnumCache, flat open-addressed Dict, 64-byte Obj
+// (4 inline slots), packed Arr (INT32/DOUBLE/VAL/HOLEY/TypedArrays), Fn, and ICs.
+//
+// Encoding (ARM64-optimal):
+//   Double: unsigned bits < TAG_MIN (0xFFF9_0000_0000_0000), canonical NaN = 0x7FF8_0000_0000_0000
+//   TAG_CELL = 0xFFF9_0000_0000_0000 | ptr48
+//   TAG_FN   = 0xFFFA_0000_0000_0000 | ptr48
+//   TAG_ARR  = 0xFFFB_0000_0000_0000 | ptr48
+//   TAG_OBJ  = 0xFFFC_0000_0000_0000 | ptr48
+//   TAG_STR  = 0xFFFD_0000_0000_0000 | ptr48
+//   TAG_SPEC = 0xFFFE_0000_0000_0000 | code (0=undef,1=null,2=false,3=true,4=hole)
+//   TAG_INT  = 0xFFFF_0000_0000_0000 | uint32(i)
+@:hxmc.unsafe(gc)
+class Val {
+	// Tag prefixes (16-bit top tags)
+	public static inline var T_CELL = 0xFFF9;
+	public static inline var T_FN   = 0xFFFA;
+	public static inline var T_ARR  = 0xFFFB;
+	public static inline var T_OBJ  = 0xFFFC;
+	public static inline var T_STR  = 0xFFFD;
+	public static inline var T_SPEC = 0xFFFE;
+	public static inline var T_INT  = 0xFFFF;
+
+	public static inline function TAG_MIN():I64  return (0xFFF9 : I64) << 48;
+	public static inline function TAG_CELL():I64 return (0xFFF9 : I64) << 48;
+	public static inline function TAG_FN():I64   return (0xFFFA : I64) << 48;
+	public static inline function TAG_ARR():I64  return (0xFFFB : I64) << 48;
+	public static inline function TAG_OBJ():I64  return (0xFFFC : I64) << 48;
+	public static inline function TAG_STR():I64  return (0xFFFD : I64) << 48;
+	public static inline function TAG_SPEC():I64 return (0xFFFE : I64) << 48;
+	public static inline function TAG_INT():I64  return (0xFFFF : I64) << 48;
+	public static inline function PTR_MASK():I64 return ((1 : I64) << 48) - (1 : I64);
+	public static inline function LOW32():I64    return ((1 : I64) << 32) - (1 : I64);
+	public static inline function CANON_NAN():I64 return (0x7FF8 : I64) << 48;
+
+	public static inline function UNDEF():I64 return TAG_SPEC();
+	public static inline function NULL():I64  return TAG_SPEC() | (1 : I64);
+	public static inline function FALSE():I64 return TAG_SPEC() | (2 : I64);
+	public static inline function TRUE():I64  return TAG_SPEC() | (3 : I64);
+	public static inline function HOLE():I64  return TAG_SPEC() | (4 : I64);
+	public static inline function EXC():I64   return TAG_SPEC() | (5 : I64); // sentinel: exception pending
+
+	public static inline function isDbl(v:I64):Bool  return Mem.ult(v, TAG_MIN());
+	public static inline function isInt(v:I64):Bool  return !Mem.ult(v, TAG_INT());
+	public static inline function isNum(v:I64):Bool  return Mem.ult(v, TAG_MIN()) || !Mem.ult(v, TAG_INT());
+	public static inline function tagOf(v:I64):Int   return (v >>> 48).toInt();
+	public static inline function isStr(v:I64):Bool  return tagOf(v) == T_STR;
+	public static inline function isObj(v:I64):Bool  return tagOf(v) == T_OBJ;
+	public static inline function isArr(v:I64):Bool  return tagOf(v) == T_ARR;
+	public static inline function isFn(v:I64):Bool   return tagOf(v) == T_FN;
+	public static inline function isCell(v:I64):Bool return tagOf(v) == T_CELL;
+	public static inline function isBool(v:I64):Bool return v == FALSE() || v == TRUE();
+	public static inline function isNullish(v:I64):Bool return v == UNDEF() || v == NULL();
+	public static inline function isPtr(v:I64):Bool {
+		var t = tagOf(v);
+		return t >= T_CELL && t <= T_STR;
+	}
+
+	public static inline function ofInt(i:Int):I64 return TAG_INT() | ((i : I64) & LOW32());
+	public static inline function asInt(v:I64):Int return v.toInt();
+
+	public static inline function ofDbl(f:Float):I64 {
+		if (f != f) return CANON_NAN();
+		return Mem.f64Bits(f);
+	}
+
+	public static inline function ofNum(f:Float):I64 {
+		return if (f >= -2147483648.0 && f <= 2147483647.0) {
+			var i = Std.int(f);
+			if ((i : Float) == f && (i != 0 || (Mem.f64Bits(f) >= (0 : I64)))) ofInt(i) else ofDbl(f);
+		} else ofDbl(f);
+	}
+
+	public static inline function asDbl(v:I64):Float return Mem.bitsF64(v);
+	public static inline function toNumFast(v:I64):Float return isInt(v) ? (asInt(v) : Float) : asDbl(v);
+	public static inline function ofBool(b:Bool):I64 return b ? TRUE() : FALSE();
+
+	public static inline function ofPtr(tag:I64, p:Ptr):I64 return tag | (p.toI64() & PTR_MASK());
+	public static inline function ofStr(p:Ptr):I64 return ofPtr(TAG_STR(), p);
+	public static inline function ofObj(p:Ptr):I64 return ofPtr(TAG_OBJ(), p);
+	public static inline function ofArr(p:Ptr):I64 return ofPtr(TAG_ARR(), p);
+	public static inline function ofFn(p:Ptr):I64  return ofPtr(TAG_FN(), p);
+	public static inline function ofCell(p:Ptr):I64 return ofPtr(TAG_CELL(), p);
+	public static inline function asPtr(v:I64):Ptr return Ptr.ofI64(v & PTR_MASK());
+
+	// ---- Struct Byte Offsets (shared with JitA64) ----
+
+	// HeapCtl (16 bytes): [0]=bump, [8]=limit
+	public static inline var HCTL_BUMP  = 0;
+	public static inline var HCTL_LIMIT = 8;
+
+	// Str: [0]=len(i32), [4]=hash(i32), [8]=flags(i32), [12]=pad(i32), [16]=bytes...
+	public static inline var STR_LEN   = 0;
+	public static inline var STR_HASH  = 4;
+	public static inline var STR_FLAGS = 8;
+	public static inline var STR_DATA  = 16;
+
+	// Shape (56 bytes):
+	// [0]=id(i32), [4]=propCount(i32), [8]=parent(Ptr), [16]=key(Ptr),
+	// [24]=transKey(Ptr), [32]=transDst(Ptr), [40]=transMap(Ptr), [48]=enumCache(Ptr)
+	public static inline var SH_ID        = 0;
+	public static inline var SH_COUNT     = 4;
+	public static inline var SH_PARENT    = 8;
+	public static inline var SH_KEY       = 16;
+	public static inline var SH_TKEY      = 24;
+	public static inline var SH_TDST      = 32;
+	public static inline var SH_TMAP      = 40;
+	public static inline var SH_ENUM      = 48;
+	public static inline var SH_SIZE      = 56;
+
+	// Obj (64 bytes = 1 cache line, 4 inline slots):
+	// [0]=shapeId(i32, 0=dict), [4]=cap(i32, overflow cap), [8]=shape(Ptr or Dict*),
+	// [16]=overflow(Ptr, Val[cap] for slot>=4), [24]=proto(Val), [32..63]=inline[0..3]
+	public static inline var OBJ_SHAPE_ID = 0;
+	public static inline var OBJ_CAP      = 4;
+	public static inline var OBJ_SHAPE    = 8;
+	public static inline var OBJ_OVERFLOW = 16;
+	public static inline var OBJ_PROTO    = 24;
+	public static inline var OBJ_INLINE   = 32;
+	public static inline var OBJ_INLINE_N = 4;
+	public static inline var OBJ_SIZE     = 64;
+
+	// Arr (40 bytes):
+	// [0]=len(i32), [4]=cap(i32), [8]=elemKind(i32), [12]=flags(i32),
+	// [16]=data(Ptr), [24]=proto(Val), [32]=props(Ptr)
+	public static inline var ARR_LEN      = 0;
+	public static inline var ARR_CAP      = 4;
+	public static inline var ARR_KIND     = 8;
+	public static inline var ARR_FLAGS    = 12;
+	public static inline var ARR_DATA     = 16;
+	public static inline var ARR_PROTO    = 24;
+	public static inline var ARR_PROPS    = 32;
+	public static inline var ARR_SIZE     = 40;
+
+	public static inline var ELEM_INT     = 0; // packed int32 (4B)
+	public static inline var ELEM_DBL     = 1; // packed float64 (8B)
+	public static inline var ELEM_VAL     = 2; // packed Val (8B)
+	public static inline var ELEM_HOLEY   = 3; // holey Val (8B, may contain HOLE)
+	public static inline var ELEM_U8      = 4; // Uint8Array (1B)
+	public static inline var ELEM_I32     = 5; // Int32Array (4B)
+	public static inline var ELEM_F64     = 6; // Float64Array (8B)
+	public static inline var ELEM_U32     = 7; // Uint32Array (4B)
+	public static inline var ELEM_I8      = 8; // Int8Array (1B)
+	public static inline var ELEM_I16     = 9; // Int16Array (2B)
+	public static inline var ELEM_U16     = 10; // Uint16Array (2B)
+	public static inline var ELEM_F32     = 11; // Float32Array (4B)
+
+	// Dict (40 bytes):
+	// [0]=count(i32), [4]=mask(i32), [8]=used(i32), [12]=orderCount(i32),
+	// [16]=entries(Ptr, 16B each: key:Ptr, val:Val), [24]=order(Ptr, Ptr[orderCap]), [32]=orderCap(i32)
+	public static inline var DICT_COUNT   = 0;
+	public static inline var DICT_MASK    = 4;
+	public static inline var DICT_USED    = 8;
+	public static inline var DICT_OCOUNT  = 12;
+	public static inline var DICT_ENTRIES = 16;
+	public static inline var DICT_ORDER   = 24;
+	public static inline var DICT_OCAP    = 32;
+	public static inline var DICT_SIZE    = 40;
+
+	// Fn (48 bytes):
+	// [0]=protoId(i32, >=0 JS proto, <0 builtin -(id+1)), [4]=arity(i32),
+	// [8]=meta(Ptr, FnMeta*), [16]=upvals(Ptr, Ptr[] of Cell*),
+	// [24]=props(Ptr, Obj*), [32]=ctorProto(Val), [40]=ctorShape(Ptr)
+	public static inline var FN_PROTO_ID  = 0;
+	public static inline var FN_ARITY     = 4;
+	public static inline var FN_META      = 8;
+	public static inline var FN_UPVALS    = 16;
+	public static inline var FN_PROPS     = 24;
+	public static inline var FN_CTOR_PROTO = 32;
+	public static inline var FN_CTOR_SHAPE = 40;
+	public static inline var FN_SIZE      = 48;
+
+	// FnMeta (72 bytes, one per JS Proto, off-heap for zero-overhead JIT access):
+	// [0]=jitEntry(Ptr), [8]=consts(Ptr, Val[]), [16]=ics(Ptr, PropIC[]),
+	// [24]=callIcs(Ptr, CallIC[]), [32]=elemIcs(Ptr, ElemIC[]),
+	// [40]=numRegs(i32), [44]=argCount(i32), [48]=hotCount(i32), [52]=protoId(i32),
+	// [56]=jitState(i32: 0=interp, 1=compiled, 2=compiling, -1=ineligible),
+	// [60]=localCount(i32), [64]=thisReg(i32), [68]=frameBytes(i32)
+	public static inline var FM_ENTRY      = 0;
+	public static inline var FM_CONSTS     = 8;
+	public static inline var FM_PROP_ICS   = 16;
+	public static inline var FM_CALL_ICS   = 24;
+	public static inline var FM_ELEM_ICS   = 32;
+	public static inline var FM_NUM_REGS   = 40;
+	public static inline var FM_ARG_COUNT  = 44;
+	public static inline var FM_HOT        = 48;
+	public static inline var FM_PROTO_ID   = 52;
+	public static inline var FM_JIT_STATE  = 56;
+	public static inline var FM_LOCAL_CNT  = 60;
+	public static inline var FM_THIS_REG   = 64;
+	public static inline var FM_FRAME_BYTES = 68;
+	public static inline var FM_SIZE       = 72;
+
+	// PropIC (112 bytes, 6-way polymorphic — covers 6-class ASTs like expr_parser!):
+	// [0]=name(Ptr Str*), [8]=count(i32, 0..6, 7=mega), [12]=epoch(i32)
+	// [16 + k*16]: [0]=shapeId(i32), [4]=slot(i32, >=0 own, -1 protoVal), [8]=dstShapeOrVal(I64)
+	public static inline var PIC_NAME     = 0;
+	public static inline var PIC_COUNT    = 8;
+	public static inline var PIC_EPOCH    = 12;
+	public static inline var PIC_WAYS     = 16;
+	public static inline var PIC_WAY_SIZE = 16;
+	public static inline var PIC_MAX_WAYS = 6;
+	public static inline var PIC_SIZE     = 112;
+
+	// CallIC (32 bytes):
+	// [0]=targetFn(Ptr), [8]=targetProtoId(i32, -1=empty, -2=poly, >=0 JS, <=-3 builtin),
+	// [12]=hits(i32), [16]=recvShapeId(i32), [20]=epoch(i32), [24]=cachedMethod(Val)
+	public static inline var CIC_FN       = 0;
+	public static inline var CIC_PID      = 8;
+	public static inline var CIC_HITS     = 12;
+	public static inline var CIC_SHAPE    = 16;
+	public static inline var CIC_EPOCH    = 20;
+	public static inline var CIC_METHOD   = 24;
+	public static inline var CIC_SIZE     = 32;
+
+	// ElemIC (16 bytes):
+	// [0]=seenKinds(i32 bitmask), [4]=hits(i32), [8]=flags(i32), [12]=pad(i32)
+	public static inline var EIC_KINDS    = 0;
+	public static inline var EIC_HITS     = 4;
+	public static inline var EIC_FLAGS    = 8;
+	public static inline var EIC_SIZE     = 16;
+}
+
+@:hxmc.unsafe(gc)
+class Heap {
+	static inline var SLAB_SIZE = 2 * 1024 * 1024;
+	public static var ctl:Ptr = Ptr.nil(); // [0]=bump, [8]=limit (pinned/loaded by JIT)
+	public static var totalBytes:I64 = (0 : I64);
+	static var slabs:Array<Ptr> = [];
+
+	// Interned string hash table (off-heap open addressing: Ptr[mask+1])
+	static var internTab:Ptr = Ptr.nil();
+	static var internMask:Int = 0;
+	static var internCount:Int = 0;
+	public static var ascii1:Ptr = Ptr.nil(); // Ptr[128] of interned 1-char ASCII Str*
+	public static var emptyStr:Ptr = Ptr.nil();
+
+	// Shapes
+	public static var rootShape:Ptr = Ptr.nil();
+	public static var nextShapeId:Int = 1;
+	public static var protoEpoch:Int = 1;
+	public static var protoEpochPtr:Ptr = Ptr.nil();
+
+	public static inline function bumpEpoch() {
+		protoEpoch++;
+		if (!protoEpochPtr.isNull()) Mem.setI32(protoEpochPtr, 0, protoEpoch);
+	}
+
+	public static function init() {
+		ctl = rawCalloc(16);
+		protoEpochPtr = rawCalloc(8);
+		Mem.setI32(protoEpochPtr, 0, protoEpoch);
+		newSlab(SLAB_SIZE);
+		// Pre-allocate empty string & 128 ASCII 1-char strings
+		ascii1 = rawCalloc(128 * 8);
+		emptyStr = internBytes(Ptr.nil(), 0);
+		var tmp = Mem.stack(8);
+		for (c in 0...128) {
+			Mem.setI8(tmp, 0, c);
+			Mem.setPtr(ascii1, c * 8, internBytes(tmp, 1));
+		}
+		// Root empty shape (id = 1)
+		rootShape = allocZero(Val.SH_SIZE);
+		Mem.setI32(rootShape, Val.SH_ID, nextShapeId++);
+		Mem.setI32(rootShape, Val.SH_COUNT, 0);
+	}
+
+	static function newSlab(minBytes:Int) {
+		var sz = minBytes > SLAB_SIZE ? ((minBytes + 4095) & ~4095) : SLAB_SIZE;
+		var p = LibC.malloc((sz : I64));
+		slabs.push(p);
+		Mem.setPtr(ctl, Val.HCTL_BUMP, p);
+		Mem.setPtr(ctl, Val.HCTL_LIMIT, p.add(sz));
+		totalBytes += (sz : I64);
+	}
+
+	public static inline function alloc(bytes:Int):Ptr {
+		var aligned = (bytes + 7) & ~7;
+		var p = Mem.getPtr(ctl, Val.HCTL_BUMP);
+		var next = p.add(aligned);
+		if (Mem.ult(Mem.getPtr(ctl, Val.HCTL_LIMIT).toI64(), next.toI64())) {
+			return allocSlow(aligned);
+		}
+		Mem.setPtr(ctl, Val.HCTL_BUMP, next);
+		return p;
+	}
+
+	@:noInline
+	public static function allocSlow(aligned:Int):Ptr {
+		newSlab(aligned);
+		var p = Mem.getPtr(ctl, Val.HCTL_BUMP);
+		Mem.setPtr(ctl, Val.HCTL_BUMP, p.add(aligned));
+		return p;
+	}
+
+	public static inline function allocZero(bytes:Int):Ptr {
+		var aligned = (bytes + 7) & ~7;
+		var p = alloc(aligned);
+		Mem.zero(p, (aligned : I64));
+		return p;
+	}
+
+	// Large raw buffers (array backing stores) via malloc/realloc so resizing doesn't leak slabs
+	public static inline function rawAlloc(bytes:Int):Ptr return LibC.malloc((bytes : I64));
+	public static function rawCalloc(bytes:Int):Ptr {
+		var p = LibC.malloc((bytes : I64));
+		if (bytes > 0) Mem.zero(p, (bytes : I64));
+		return p;
+	}
+	public static inline function rawFree(p:Ptr):Void if (!p.isNull()) LibC.free(p);
+
+	// ---- Strings ----
+
+	public static inline function fnv1a(p:Ptr, len:Int):Int {
+		var h:Int = 0x811c9dc5;
+		for (i in 0...len) {
+			h = (h ^ Mem.getU8(p, i)) * 16777619;
+		}
+		return h == 0 ? 1 : h;
+	}
+
+	public static inline function strLen(s:Ptr):Int return Mem.getI32(s, Val.STR_LEN);
+	public static function strHash(s:Ptr):Int {
+		var h = Mem.getI32(s, Val.STR_HASH);
+		if (h != 0) return h;
+		h = fnv1a(s.add(Val.STR_DATA), Mem.getI32(s, Val.STR_LEN));
+		Mem.setI32(s, Val.STR_HASH, h);
+		return h;
+	}
+	public static inline function strData(s:Ptr):Ptr return s.add(Val.STR_DATA);
+
+	public static function strEq(a:Ptr, b:Ptr):Bool {
+		if (a == b) return true;
+		var la = strLen(a);
+		if (la != strLen(b)) return false;
+		// Both interned => pointer equality would have matched!
+		if ((Mem.getI32(a, Val.STR_FLAGS) & Mem.getI32(b, Val.STR_FLAGS) & 1) != 0) return false;
+		var ha = Mem.getI32(a, Val.STR_HASH), hb = Mem.getI32(b, Val.STR_HASH);
+		if (ha != 0 && hb != 0 && ha != hb) return false;
+		var pa = a.add(Val.STR_DATA), pb = b.add(Val.STR_DATA);
+		var i = 0;
+		while (i + 8 <= la) {
+			if (Mem.getI64(pa, i) != Mem.getI64(pb, i)) return false;
+			i += 8;
+		}
+		while (i < la) {
+			if (Mem.getU8(pa, i) != Mem.getU8(pb, i)) return false;
+			i++;
+		}
+		return true;
+	}
+
+	public static function strCmp(a:Ptr, b:Ptr):Int {
+		if (a == b) return 0;
+		var la = strLen(a), lb = strLen(b);
+		var n = la < lb ? la : lb;
+		var pa = a.add(Val.STR_DATA), pb = b.add(Val.STR_DATA);
+		for (i in 0...n) {
+			var ca = Mem.getU8(pa, i), cb = Mem.getU8(pb, i);
+			if (ca != cb) return ca - cb;
+		}
+		return la - lb;
+	}
+
+	public static function allocStr(len:Int):Ptr {
+		var s = alloc(Val.STR_DATA + len + 1);
+		Mem.setI32(s, Val.STR_LEN, len);
+		Mem.setI32(s, Val.STR_HASH, 0);
+		Mem.setI32(s, Val.STR_FLAGS, 0);
+		Mem.setI32(s, 12, 0);
+		Mem.setI8(s, Val.STR_DATA + len, 0);
+		return s;
+	}
+
+	public static function makeStrBytes(src:Ptr, len:Int):Ptr {
+		if (len == 0) return emptyStr;
+		if (len == 1) {
+			var c = Mem.getU8(src, 0);
+			if (c < 128) return Mem.getPtr(ascii1, c * 8);
+		}
+		var s = allocStr(len);
+		var dst = s.add(Val.STR_DATA);
+		var i = 0;
+		while (i + 8 <= len) {
+			Mem.setI64(dst, i, Mem.getI64(src, i));
+			i += 8;
+		}
+		while (i < len) {
+			Mem.setI8(dst, i, Mem.getU8(src, i));
+			i++;
+		}
+		return s;
+	}
+
+	static function internGrow() {
+		var oldCap = internTab.isNull() ? 0 : (internMask + 1);
+		var newCap = oldCap == 0 ? 1024 : oldCap * 2;
+		var newMask = newCap - 1;
+		var newTab = rawCalloc(newCap * 8);
+		if (!internTab.isNull()) {
+			for (i in 0...oldCap) {
+				var s = Mem.getPtr(internTab, i * 8);
+				if (!s.isNull()) {
+					var idx = strHash(s) & newMask;
+					while (!Mem.getPtr(newTab, idx * 8).isNull()) idx = (idx + 1) & newMask;
+					Mem.setPtr(newTab, idx * 8, s);
+				}
+			}
+			LibC.free(internTab);
+		}
+		internTab = newTab;
+		internMask = newMask;
+	}
+
+	public static function internBytes(src:Ptr, len:Int):Ptr {
+		if (len == 0 && !emptyStr.isNull()) return emptyStr;
+		if (len == 1 && !ascii1.isNull()) {
+			var c = Mem.getU8(src, 0);
+			if (c < 128) {
+				var cached = Mem.getPtr(ascii1, c * 8);
+				if (!cached.isNull()) return cached;
+			}
+		}
+		if (internTab.isNull() || (internCount + 1) * 4 >= (internMask + 1) * 3) internGrow();
+		var h = len == 0 ? 1 : fnv1a(src, len);
+		var idx = h & internMask;
+		while (true) {
+			var s = Mem.getPtr(internTab, idx * 8);
+			if (s.isNull()) {
+				var ns = allocStr(len);
+				if (len > 0) {
+					var dst = ns.add(Val.STR_DATA);
+					for (i in 0...len) Mem.setI8(dst, i, Mem.getU8(src, i));
+				}
+				Mem.setI32(ns, Val.STR_HASH, h);
+				Mem.setI32(ns, Val.STR_FLAGS, 1);
+				Mem.setPtr(internTab, idx * 8, ns);
+				internCount++;
+				return ns;
+			}
+			if (strHash(s) == h && strLen(s) == len) {
+				var ok = true;
+				var sd = s.add(Val.STR_DATA);
+				for (i in 0...len) {
+					if (Mem.getU8(sd, i) != Mem.getU8(src, i)) { ok = false; break; }
+				}
+				if (ok) return s;
+			}
+			idx = (idx + 1) & internMask;
+		}
+	}
+
+	public static function internStr(s:Ptr):Ptr {
+		if ((Mem.getI32(s, Val.STR_FLAGS) & 1) != 0) return s;
+		return internBytes(s.add(Val.STR_DATA), strLen(s));
+	}
+
+	// Decode UTF-8 Haxe String into Latin-1 bytes (exact JS code units for U+0000..U+00FF)
+	static function utf8ToLatin1(b:haxe.io.Bytes, out:Ptr):Int {
+		var blen = b.length;
+		var i = 0, o = 0;
+		while (i < blen) {
+			var c = b.get(i++);
+			if (c < 0x80) {
+				Mem.setI8(out, o++, c);
+			} else if ((c & 0xE0) == 0xC0 && i < blen) {
+				var c2 = b.get(i++);
+				var cp = ((c & 0x1F) << 6) | (c2 & 0x3F);
+				Mem.setI8(out, o++, cp & 0xFF);
+			} else if ((c & 0xF0) == 0xE0 && i + 1 < blen) {
+				i += 2;
+				Mem.setI8(out, o++, 63); // '?'
+			} else {
+				Mem.setI8(out, o++, c);
+			}
+		}
+		return o;
+	}
+
+	// Convert Haxe String -> interned off-heap Str*
+	public static function internHx(hs:String):Ptr {
+		var len = hs.length;
+		if (len == 0) return emptyStr;
+		if (len == 1) {
+			var c = hs.charCodeAt(0);
+			if (c < 128) return Mem.getPtr(ascii1, c * 8);
+		}
+		var b = haxe.io.Bytes.ofString(hs);
+		var blen = b.length;
+		var buf = blen <= 256 ? Mem.stack(256) : LibC.malloc((blen : I64));
+		var outLen = utf8ToLatin1(b, buf);
+		var r = internBytes(buf, outLen);
+		if (blen > 256) LibC.free(buf);
+		return r;
+	}
+
+	// Convert Haxe String -> non-interned off-heap Str* (for runtime string ops)
+	public static function fromHx(hs:String):Ptr {
+		var len = hs.length;
+		if (len == 0) return emptyStr;
+		if (len == 1) {
+			var c = hs.charCodeAt(0);
+			if (c < 128) return Mem.getPtr(ascii1, c * 8);
+		}
+		var b = haxe.io.Bytes.ofString(hs);
+		var blen = b.length;
+		var buf = blen <= 256 ? Mem.stack(256) : LibC.malloc((blen : I64));
+		var outLen = utf8ToLatin1(b, buf);
+		var s = makeStrBytes(buf, outLen);
+		if (blen > 256) LibC.free(buf);
+		return s;
+	}
+
+	// Convert off-heap Str* (Latin-1) -> Haxe String (UTF-8)
+	public static function toHx(s:Ptr):String {
+		var len = strLen(s);
+		if (len == 0) return "";
+		var src = s.add(Val.STR_DATA);
+		// Count extra bytes needed for Latin-1 >= 0x80
+		var extra = 0;
+		for (i in 0...len) if (Mem.getU8(src, i) >= 0x80) extra++;
+		var b = haxe.io.Bytes.alloc(len + extra);
+		if (extra == 0) {
+			for (i in 0...len) b.set(i, Mem.getU8(src, i));
+		} else {
+			var o = 0;
+			for (i in 0...len) {
+				var c = Mem.getU8(src, i);
+				if (c < 0x80) b.set(o++, c);
+				else {
+					b.set(o++, 0xC0 | (c >> 6));
+					b.set(o++, 0x80 | (c & 0x3F));
+				}
+			}
+		}
+		return b.toString();
+	}
+
+	public static function concatStr(a:Ptr, b:Ptr):Ptr {
+		var la = strLen(a), lb = strLen(b);
+		if (la == 0) return b;
+		if (lb == 0) return a;
+		var n = la + lb;
+		var s = allocStr(n);
+		var dst = s.add(Val.STR_DATA);
+		var pa = a.add(Val.STR_DATA);
+		var pb = b.add(Val.STR_DATA);
+		var i = 0;
+		while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(pa, i)); i += 8; }
+		while (i < la) { Mem.setI8(dst, i, Mem.getU8(pa, i)); i++; }
+		var j = 0;
+		while (j + 8 <= lb) { Mem.setI64(dst, la + j, Mem.getI64(pb, j)); j += 8; }
+		while (j < lb) { Mem.setI8(dst, la + j, Mem.getU8(pb, j)); j++; }
+		return s;
+	}
+
+	// ---- Shapes ----
+
+	public static function shapeFind(sh:Ptr, key:Ptr):Int {
+		var cur = sh;
+		while (!cur.isNull()) {
+			var k = Mem.getPtr(cur, Val.SH_KEY);
+			if (k == key) return Mem.getI32(cur, Val.SH_COUNT) - 1;
+			cur = Mem.getPtr(cur, Val.SH_PARENT);
+		}
+		return -1;
+	}
+
+	public static function shapeAdd(sh:Ptr, key:Ptr):Ptr {
+		var tk = Mem.getPtr(sh, Val.SH_TKEY);
+		if (tk == key) return Mem.getPtr(sh, Val.SH_TDST);
+		var tm = Mem.getPtr(sh, Val.SH_TMAP);
+		if (!tm.isNull()) {
+			var cnt = Mem.getI32(tm, 0);
+			for (i in 0...cnt) {
+				if (Mem.getPtr(tm, 8 + i * 16) == key) return Mem.getPtr(tm, 16 + i * 16);
+			}
+		}
+		var nsh = allocZero(Val.SH_SIZE);
+		Mem.setI32(nsh, Val.SH_ID, nextShapeId++);
+		Mem.setI32(nsh, Val.SH_COUNT, Mem.getI32(sh, Val.SH_COUNT) + 1);
+		Mem.setPtr(nsh, Val.SH_PARENT, sh);
+		Mem.setPtr(nsh, Val.SH_KEY, key);
+		if (tk.isNull()) {
+			Mem.setPtr(sh, Val.SH_TKEY, key);
+			Mem.setPtr(sh, Val.SH_TDST, nsh);
+		} else {
+			if (tm.isNull()) {
+				tm = rawAlloc(8 + 4 * 16);
+				Mem.setI32(tm, 0, 0);
+				Mem.setI32(tm, 4, 4);
+				Mem.setPtr(sh, Val.SH_TMAP, tm);
+			}
+			var cnt = Mem.getI32(tm, 0);
+			var cap = Mem.getI32(tm, 4);
+			if (cnt >= cap) {
+				var ncap = cap * 2;
+				var ntm = rawAlloc(8 + ncap * 16);
+				Mem.setI32(ntm, 0, cnt);
+				Mem.setI32(ntm, 4, ncap);
+				for (i in 0...cnt) {
+					Mem.setPtr(ntm, 8 + i * 16, Mem.getPtr(tm, 8 + i * 16));
+					Mem.setPtr(ntm, 16 + i * 16, Mem.getPtr(tm, 16 + i * 16));
+				}
+				rawFree(tm);
+				tm = ntm;
+				Mem.setPtr(sh, Val.SH_TMAP, tm);
+			}
+			Mem.setPtr(tm, 8 + cnt * 16, key);
+			Mem.setPtr(tm, 16 + cnt * 16, nsh);
+			Mem.setI32(tm, 0, cnt + 1);
+		}
+		return nsh;
+	}
+
+	// ---- Flat Open-Addressed Dict ----
+
+	public static function newDict(initCap:Int):Ptr {
+		var cap = 16;
+		while (cap < initCap) cap <<= 1;
+		var d = allocZero(Val.DICT_SIZE);
+		Mem.setI32(d, Val.DICT_MASK, cap - 1);
+		Mem.setPtr(d, Val.DICT_ENTRIES, rawCalloc(cap * 16));
+		Mem.setPtr(d, Val.DICT_ORDER, rawAlloc(cap * 8));
+		Mem.setI32(d, Val.DICT_OCAP, cap);
+		return d;
+	}
+
+	static function dictGrow(d:Ptr) {
+		var oldMask = Mem.getI32(d, Val.DICT_MASK);
+		var oldCap = oldMask + 1;
+		var newCap = oldCap * 2;
+		var newMask = newCap - 1;
+		var oldE = Mem.getPtr(d, Val.DICT_ENTRIES);
+		var newE = rawCalloc(newCap * 16);
+		var live = 0;
+		for (i in 0...oldCap) {
+			var k = Mem.getPtr(oldE, i * 16);
+			if (!k.isNull() && k.toI64() != (1 : I64)) {
+				var v = Mem.getI64(oldE, i * 16 + 8);
+				var idx = strHash(k) & newMask;
+				while (!Mem.getPtr(newE, idx * 16).isNull()) idx = (idx + 1) & newMask;
+				Mem.setPtr(newE, idx * 16, k);
+				Mem.setI64(newE, idx * 16 + 8, v);
+				live++;
+			}
+		}
+		rawFree(oldE);
+		Mem.setPtr(d, Val.DICT_ENTRIES, newE);
+		Mem.setI32(d, Val.DICT_MASK, newMask);
+		Mem.setI32(d, Val.DICT_COUNT, live);
+		Mem.setI32(d, Val.DICT_USED, live);
+	}
+
+	public static function dictGet(d:Ptr, key:Ptr):I64 {
+		var mask = Mem.getI32(d, Val.DICT_MASK);
+		var entries = Mem.getPtr(d, Val.DICT_ENTRIES);
+		var h = strHash(key);
+		var idx = h & mask;
+		while (true) {
+			var k = Mem.getPtr(entries, idx * 16);
+			if (k.isNull()) return Val.HOLE();
+			if (k == key || (k.toI64() != (1 : I64) && strHash(k) == h && strEq(k, key))) return Mem.getI64(entries, idx * 16 + 8);
+			idx = (idx + 1) & mask;
+		}
+	}
+
+	public static function dictSet(d:Ptr, key:Ptr, val:I64) {
+		var mask = Mem.getI32(d, Val.DICT_MASK);
+		var used = Mem.getI32(d, Val.DICT_USED);
+		if ((used + 1) * 4 >= (mask + 1) * 3) {
+			dictGrow(d);
+			mask = Mem.getI32(d, Val.DICT_MASK);
+		}
+		var entries = Mem.getPtr(d, Val.DICT_ENTRIES);
+		var h = strHash(key);
+		var idx = h & mask;
+		var firstTomb = -1;
+		while (true) {
+			var k = Mem.getPtr(entries, idx * 16);
+			if (k.isNull()) {
+				var slot = firstTomb >= 0 ? firstTomb : idx;
+				Mem.setPtr(entries, slot * 16, key);
+				Mem.setI64(entries, slot * 16 + 8, val);
+				Mem.setI32(d, Val.DICT_COUNT, Mem.getI32(d, Val.DICT_COUNT) + 1);
+				if (firstTomb < 0) Mem.setI32(d, Val.DICT_USED, Mem.getI32(d, Val.DICT_USED) + 1);
+				// Append to insertion order list
+				var oc = Mem.getI32(d, Val.DICT_OCOUNT);
+				var ocap = Mem.getI32(d, Val.DICT_OCAP);
+				var ord = Mem.getPtr(d, Val.DICT_ORDER);
+				if (oc >= ocap) {
+					var ncap = ocap * 2;
+					var nord = rawAlloc(ncap * 8);
+					for (i in 0...oc) Mem.setPtr(nord, i * 8, Mem.getPtr(ord, i * 8));
+					rawFree(ord);
+					ord = nord;
+					Mem.setPtr(d, Val.DICT_ORDER, ord);
+					Mem.setI32(d, Val.DICT_OCAP, ncap);
+				}
+				Mem.setPtr(ord, oc * 8, key);
+				Mem.setI32(d, Val.DICT_OCOUNT, oc + 1);
+				return;
+			}
+			if (k == key || (k.toI64() != (1 : I64) && strHash(k) == h && strEq(k, key))) {
+				Mem.setI64(entries, idx * 16 + 8, val);
+				return;
+			}
+			if (k.toI64() == (1 : I64) && firstTomb < 0) firstTomb = idx;
+			idx = (idx + 1) & mask;
+		}
+	}
+
+	public static function dictDel(d:Ptr, key:Ptr):Bool {
+		var mask = Mem.getI32(d, Val.DICT_MASK);
+		var entries = Mem.getPtr(d, Val.DICT_ENTRIES);
+		var h = strHash(key);
+		var idx = h & mask;
+		while (true) {
+			var k = Mem.getPtr(entries, idx * 16);
+			if (k.isNull()) return false;
+			if (k == key || (k.toI64() != (1 : I64) && strHash(k) == h && strEq(k, key))) {
+				Mem.setPtr(entries, idx * 16, Ptr.ofI64((1 : I64))); // tombstone
+				Mem.setI64(entries, idx * 16 + 8, Val.HOLE());
+				Mem.setI32(d, Val.DICT_COUNT, Mem.getI32(d, Val.DICT_COUNT) - 1);
+				return true;
+			}
+			idx = (idx + 1) & mask;
+		}
+	}
+
+	// ---- Objects ----
+
+	public static inline function newObj(proto:I64):Ptr {
+		var o = alloc(Val.OBJ_SIZE);
+		Mem.setI32(o, Val.OBJ_SHAPE_ID, 1); // rootShape.id == 1
+		Mem.setI32(o, Val.OBJ_CAP, 0);
+		Mem.setPtr(o, Val.OBJ_SHAPE, rootShape);
+		Mem.setPtr(o, Val.OBJ_OVERFLOW, Ptr.nil());
+		Mem.setI64(o, Val.OBJ_PROTO, proto);
+		return o;
+	}
+
+	public static inline function objGetSlot(o:Ptr, slot:Int):I64 {
+		if (slot < Val.OBJ_INLINE_N) return Mem.getI64(o, Val.OBJ_INLINE + slot * 8);
+		return Mem.getI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), (slot - Val.OBJ_INLINE_N) * 8);
+	}
+
+	public static inline function objSetSlot(o:Ptr, slot:Int, val:I64) {
+		if (slot < Val.OBJ_INLINE_N) {
+			Mem.setI64(o, Val.OBJ_INLINE + slot * 8, val);
+		} else {
+			Mem.setI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), (slot - Val.OBJ_INLINE_N) * 8, val);
+		}
+	}
+
+	public static function objEnsureCap(o:Ptr, count:Int) {
+		if (count <= Val.OBJ_INLINE_N) return;
+		var need = count - Val.OBJ_INLINE_N;
+		var cap = Mem.getI32(o, Val.OBJ_CAP);
+		if (need <= cap) return;
+		var ncap = cap == 0 ? 4 : cap * 2;
+		while (ncap < need) ncap <<= 1;
+		var old = Mem.getPtr(o, Val.OBJ_OVERFLOW);
+		var neu = rawAlloc(ncap * 8);
+		if (!old.isNull()) {
+			for (i in 0...cap) Mem.setI64(neu, i * 8, Mem.getI64(old, i * 8));
+			rawFree(old);
+		}
+		Mem.setPtr(o, Val.OBJ_OVERFLOW, neu);
+		Mem.setI32(o, Val.OBJ_CAP, ncap);
+	}
+
+	public static function objToDict(o:Ptr) {
+		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) == 0) return;
+		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
+		var cnt = Mem.getI32(sh, Val.SH_COUNT);
+		var d = newDict(cnt * 2 + 8);
+		// Collect keys in creation order
+		var keys:Array<Ptr> = [];
+		var cur = sh;
+		while (!cur.isNull()) {
+			var k = Mem.getPtr(cur, Val.SH_KEY);
+			if (!k.isNull()) keys.push(k);
+			cur = Mem.getPtr(cur, Val.SH_PARENT);
+		}
+		var i = keys.length - 1;
+		var slot = 0;
+		while (i >= 0) {
+			dictSet(d, keys[i], objGetSlot(o, slot));
+			slot++;
+			i--;
+		}
+		var ov = Mem.getPtr(o, Val.OBJ_OVERFLOW);
+		if (!ov.isNull()) { rawFree(ov); Mem.setPtr(o, Val.OBJ_OVERFLOW, Ptr.nil()); }
+		Mem.setI32(o, Val.OBJ_SHAPE_ID, 0);
+		Mem.setI32(o, Val.OBJ_CAP, 0);
+		Mem.setPtr(o, Val.OBJ_SHAPE, d);
+	}
+
+	// ---- Arrays (Packed INT32 -> DBL -> VAL -> HOLEY) ----
+
+	public static inline function elemSize(kind:Int):Int {
+		return switch kind {
+			case Val.ELEM_INT | Val.ELEM_I32 | Val.ELEM_U32 | Val.ELEM_F32: 4;
+			case Val.ELEM_U8 | Val.ELEM_I8: 1;
+			case Val.ELEM_I16 | Val.ELEM_U16: 2;
+			case _: 8;
+		}
+	}
+
+	public static function newArr(len:Int, cap:Int, kind:Int, proto:I64):Ptr {
+		var a = alloc(Val.ARR_SIZE);
+		if (cap < len) cap = len;
+		var data = cap > 0 ? rawCalloc(cap * elemSize(kind)) : Ptr.nil();
+		Mem.setI32(a, Val.ARR_LEN, len);
+		Mem.setI32(a, Val.ARR_CAP, cap);
+		Mem.setI32(a, Val.ARR_KIND, kind);
+		Mem.setI32(a, Val.ARR_FLAGS, kind >= Val.ELEM_U8 ? 1 : 0);
+		Mem.setPtr(a, Val.ARR_DATA, data);
+		Mem.setI64(a, Val.ARR_PROTO, proto);
+		Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+		return a;
+	}
+
+	public static function arrGrow(a:Ptr, need:Int) {
+		var cap = Mem.getI32(a, Val.ARR_CAP);
+		if (need <= cap) return;
+		var ncap = cap < 8 ? 8 : cap * 2;
+		while (ncap < need) ncap <<= 1;
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		var esz = elemSize(kind);
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		var old = Mem.getPtr(a, Val.ARR_DATA);
+		var neu = rawAlloc(ncap * esz);
+		if (!old.isNull() && len > 0) {
+			var bytes = len * esz;
+			var i = 0;
+			while (i + 8 <= bytes) { Mem.setI64(neu, i, Mem.getI64(old, i)); i += 8; }
+			while (i < bytes) { Mem.setI8(neu, i, Mem.getU8(old, i)); i++; }
+		}
+		if (!old.isNull()) rawFree(old);
+		Mem.setPtr(a, Val.ARR_DATA, neu);
+		Mem.setI32(a, Val.ARR_CAP, ncap);
+	}
+
+	public static function arrTransition(a:Ptr, newKind:Int) {
+		var oldKind = Mem.getI32(a, Val.ARR_KIND);
+		if (oldKind == newKind) return;
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		var cap = Mem.getI32(a, Val.ARR_CAP);
+		var old = Mem.getPtr(a, Val.ARR_DATA);
+		if (oldKind == Val.ELEM_VAL && newKind == Val.ELEM_HOLEY) {
+			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
+			return;
+		}
+		var ncap = cap < len ? len : cap;
+		var neu = ncap > 0 ? rawAlloc(ncap * 8) : Ptr.nil();
+		if (oldKind == Val.ELEM_INT) {
+			if (newKind == Val.ELEM_DBL) {
+				for (i in 0...len) Mem.setF64(neu, i * 8, (Mem.getI32(old, i * 4) : Float));
+			} else {
+				for (i in 0...len) Mem.setI64(neu, i * 8, Val.ofInt(Mem.getI32(old, i * 4)));
+			}
+		} else if (oldKind == Val.ELEM_DBL) {
+			for (i in 0...len) Mem.setI64(neu, i * 8, Val.ofDbl(Mem.getF64(old, i * 8)));
+		} else {
+			for (i in 0...len) Mem.setI64(neu, i * 8, Mem.getI64(old, i * 8));
+		}
+		if (!old.isNull()) rawFree(old);
+		Mem.setPtr(a, Val.ARR_DATA, neu);
+		Mem.setI32(a, Val.ARR_CAP, ncap);
+		Mem.setI32(a, Val.ARR_KIND, newKind);
+	}
+
+	public static inline function arrGet(a:Ptr, idx:Int):I64 {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		if (Mem.spanUlt(idx, len)) {
+			var kind = Mem.getI32(a, Val.ARR_KIND);
+			var data = Mem.getPtr(a, Val.ARR_DATA);
+			if (kind == Val.ELEM_INT) return Val.ofInt(Mem.getI32(data, idx * 4));
+			if (kind == Val.ELEM_DBL) return Val.ofDbl(Mem.getF64(data, idx * 8));
+			if (kind == Val.ELEM_VAL) return Mem.getI64(data, idx * 8);
+			return arrGetSlow(a, idx, kind, data);
+		}
+		return Val.UNDEF();
+	}
+
+	@:noInline
+	static function arrGetSlow(a:Ptr, idx:Int, kind:Int, data:Ptr):I64 {
+		return switch kind {
+			case Val.ELEM_HOLEY:
+				var v = Mem.getI64(data, idx * 8);
+				v == Val.HOLE() ? Val.UNDEF() : v;
+			case Val.ELEM_U8: Val.ofInt(Mem.getU8(data, idx));
+			case Val.ELEM_I8: Val.ofInt(Mem.getI8(data, idx));
+			case Val.ELEM_I16: Val.ofInt(Mem.getI16(data, idx * 2));
+			case Val.ELEM_U16: Val.ofInt(Mem.getU16(data, idx * 2));
+			case Val.ELEM_I32: Val.ofInt(Mem.getI32(data, idx * 4));
+			case Val.ELEM_U32:
+				var u = (Mem.getI32(data, idx * 4) : I64) & Val.LOW32();
+				u <= (0x7FFFFFFF : I64) ? Val.ofInt(u.toInt()) : Val.ofDbl((u.toInt() : Float) + 4294967296.0);
+			case Val.ELEM_F64: Val.ofDbl(Mem.getF64(data, idx * 8));
+			case Val.ELEM_F32: Val.ofDbl(Mem.getF32(data, idx * 4));
+			case _: Val.UNDEF();
+		}
+	}
+
+	public static function arrSet(a:Ptr, idx:Int, val:I64) {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		if (Mem.spanUlt(idx, len)) {
+			var data = Mem.getPtr(a, Val.ARR_DATA);
+			if (kind == Val.ELEM_INT && Val.isInt(val)) {
+				Mem.setI32(data, idx * 4, Val.asInt(val));
+				return;
+			}
+			if (kind == Val.ELEM_DBL && Val.isNum(val)) {
+				Mem.setF64(data, idx * 8, Val.toNumFast(val));
+				return;
+			}
+			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
+				Mem.setI64(data, idx * 8, val);
+				return;
+			}
+		}
+		arrSetSlow(a, idx, val);
+	}
+
+	@:noInline
+	public static function arrSetSlow(a:Ptr, idx:Int, val:I64) {
+		if (idx < 0) return;
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		// TypedArray fixed length
+		if (kind >= Val.ELEM_U8) {
+			if (idx >= len) return;
+			var data = Mem.getPtr(a, Val.ARR_DATA);
+			var f = Val.isNum(val) ? Val.toNumFast(val) : 0.0;
+			var iv = Val.isInt(val) ? Val.asInt(val) : Std.int(f);
+			switch kind {
+				case Val.ELEM_U8 | Val.ELEM_I8: Mem.setI8(data, idx, iv);
+				case Val.ELEM_I16 | Val.ELEM_U16: Mem.setI16(data, idx * 2, iv);
+				case Val.ELEM_I32 | Val.ELEM_U32: Mem.setI32(data, idx * 4, iv);
+				case Val.ELEM_F64: Mem.setF64(data, idx * 8, f);
+				case Val.ELEM_F32: Mem.setF32(data, idx * 4, f);
+				case _:
+			}
+			return;
+		}
+		// Holey write past len?
+		if (idx > len) {
+			if (kind != Val.ELEM_HOLEY) { arrTransition(a, Val.ELEM_HOLEY); kind = Val.ELEM_HOLEY; }
+			arrGrow(a, idx + 1);
+			var data = Mem.getPtr(a, Val.ARR_DATA);
+			for (k in len...idx) Mem.setI64(data, k * 8, Val.HOLE());
+			Mem.setI64(data, idx * 8, val);
+			Mem.setI32(a, Val.ARR_LEN, idx + 1);
+			return;
+		}
+		// Check element kind transition
+		if (kind == Val.ELEM_INT) {
+			if (!Val.isInt(val)) {
+				if (Val.isDbl(val)) { arrTransition(a, Val.ELEM_DBL); kind = Val.ELEM_DBL; }
+				else { arrTransition(a, Val.ELEM_VAL); kind = Val.ELEM_VAL; }
+			}
+		} else if (kind == Val.ELEM_DBL) {
+			if (!Val.isNum(val)) { arrTransition(a, Val.ELEM_VAL); kind = Val.ELEM_VAL; }
+		}
+		if (idx == len) {
+			arrGrow(a, len + 1);
+			Mem.setI32(a, Val.ARR_LEN, len + 1);
+		}
+		var data = Mem.getPtr(a, Val.ARR_DATA);
+		if (kind == Val.ELEM_INT) Mem.setI32(data, idx * 4, Val.asInt(val));
+		else if (kind == Val.ELEM_DBL) Mem.setF64(data, idx * 8, Val.toNumFast(val));
+		else Mem.setI64(data, idx * 8, val);
+	}
+
+	public static function arrPush(a:Ptr, val:I64):Int {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		var cap = Mem.getI32(a, Val.ARR_CAP);
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		if (len < cap) {
+			var data = Mem.getPtr(a, Val.ARR_DATA);
+			if (kind == Val.ELEM_INT && Val.isInt(val)) {
+				Mem.setI32(data, len * 4, Val.asInt(val));
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				return len + 1;
+			}
+			if (kind == Val.ELEM_DBL && Val.isNum(val)) {
+				Mem.setF64(data, len * 8, Val.toNumFast(val));
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				return len + 1;
+			}
+			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
+				Mem.setI64(data, len * 8, val);
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				return len + 1;
+			}
+		}
+		arrSetSlow(a, len, val);
+		return len + 1;
+	}
+
+	public static inline function arrPop(a:Ptr):I64 {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		if (len <= 0) return Val.UNDEF();
+		var nlen = len - 1;
+		var v = arrGet(a, nlen);
+		Mem.setI32(a, Val.ARR_LEN, nlen);
+		return v;
+	}
+
+	// ---- Functions & Cells ----
+
+	public static function newCell(initVal:I64):Ptr {
+		var c = alloc(8);
+		Mem.setI64(c, 0, initVal);
+		return c;
+	}
+
+	public static function newFn(protoId:Int, arity:Int, meta:Ptr, upvals:Ptr, ctorProto:I64):Ptr {
+		var f = allocZero(Val.FN_SIZE);
+		Mem.setI32(f, Val.FN_PROTO_ID, protoId);
+		Mem.setI32(f, Val.FN_ARITY, arity);
+		Mem.setPtr(f, Val.FN_META, meta);
+		Mem.setPtr(f, Val.FN_UPVALS, upvals);
+		Mem.setI64(f, Val.FN_CTOR_PROTO, ctorProto);
+		return f;
+	}
+}

@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+// Builds bin/helder-jit3 with hxmc for this machine.
+//
+//   node apps/jit3/build.mjs [--force] [--symbols] [--define=NAME]
+import {spawnSync} from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import {hxmcSource, ROOT} from '../js/build.mjs'
+
+const HERE = import.meta.dirname
+
+function newest(dirs) {
+  let max = 0
+  const stack = [...dirs]
+  while (stack.length) {
+    const dir = stack.pop()
+    if (!fs.existsSync(dir)) continue
+    for (const e of fs.readdirSync(dir, {withFileTypes: true})) {
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) stack.push(p)
+      else if (e.name.endsWith('.hx')) max = Math.max(max, fs.statSync(p).mtimeMs)
+    }
+  }
+  return max
+}
+
+export const NODE = process.env.NODE_BIN || (fs.existsSync('/opt/node24/bin/node') ? '/opt/node24/bin/node' : 'node')
+export const nodeVersion = () => spawnSync(NODE, ['--version'], {encoding: 'utf8'}).stdout.trim()
+
+export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defines = [], out = null, quiet = false} = {}) {
+  const os = {darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'
+  const base = out ? path.resolve(out) : path.join(ROOT, symbols ? 'bin/helder-jit3-sym' : 'bin/helder-jit3')
+  const exe = os == 'windows' ? `${base}.exe` : base
+  const hxmc = hxmcSource()
+  const sources = [path.join(HERE, 'src'), path.join(ROOT, 'helder/js')]
+  if (!hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
+  if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources)) return exe
+  fs.mkdirSync(path.dirname(exe), {recursive: true})
+  const args = [
+    '-D', 'hxmc.markup-braces',
+    '-cp', ROOT,
+    '-cp', path.join(HERE, 'src'),
+    '-cp', path.join(hxmc, 'hxmc/src'),
+    '-cp', path.join(hxmc, 'haxe/src'),
+    '-main', 'Main',
+    '-dce', 'full',
+    '-D', 'helder.release',
+    '-D', 'helder.eval',
+    '-D', `helder.os=${os}`,
+    ...(os == 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
+    ...defines.flatMap(d => ['-D', d]),
+    '--custom-target', `hxmc=${base}`
+  ]
+  const t0 = Date.now()
+  const env = {...process.env, ...(symbols ? {HXMC_SYMBOLS: '1'} : {})}
+  const haxe = path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')
+  const res = spawnSync(process.execPath, [haxe, ...args], {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
+  if (res.status !== 0) {
+    process.stderr.write((res.stdout || '') + (res.stderr || ''))
+    throw new Error('helder-jit3: build failed')
+  }
+  if (!quiet) process.stderr.write(`helder-jit3: built in ${((Date.now() - t0) / 1000).toFixed(2)}s\n`)
+  return exe
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const argv = process.argv.slice(2)
+  try {
+    console.log(build({
+      force: argv.includes('--force'),
+      symbols: argv.includes('--symbols') || !!process.env.HXMC_SYMBOLS,
+      defines: argv.filter(a => a.startsWith('--define=')).map(a => a.slice(9))
+    }))
+  } catch (e) {
+    console.error(e.message)
+    process.exit(1)
+  }
+}
