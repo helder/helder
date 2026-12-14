@@ -119,12 +119,14 @@ class SsaOp {
 	public static inline var LOOSE_EQ_H      = 86; // a = VAL, b = VAL, imm = isEq(1/0) -> BOOL
 	public static inline var ARR_PUSH_FAST   = 87; // a = arr(VAL), b = val(VAL) -> I32 (inline push, cold H_ARR_PUSH)
 	public static inline var ARR_POP_FAST    = 88; // a = arr(VAL) -> VAL (inline pop, cold H_ARR_POP)
+	public static inline var ALLOC_CTOR_OBJ  = 89; // a = newTarget(VAL), deoptId -> VAL (inline ctor Obj alloc, cold H_NEW_OBJ)
+	public static inline var CTOR_RET_SEL    = 90; // a = ctorRet(VAL), b = inst(VAL) -> VAL (isObj/Arr/Fn(a) ? a : b)
 
 	public static inline function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
 			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER || op == TRUTHY
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
-			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST;
+			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ;
 	}
 
 	public static inline function hasSideEffect(op:Int):Bool {
@@ -150,6 +152,7 @@ class SsaTerm {
 	public static inline var BRANCH_VAL_EQ = 5; // cmp (EQ/NEQ), a = VAL, b = VAL, t0, t1, deoptId
 	public static inline var RET           = 6; // a = VAL
 	public static inline var DEOPT         = 7; // deoptId
+	public static inline var BRANCH_FN_PID = 8; // a = fnVal(VAL), cmp = expectedPid, t0 = match, t1 = mismatch
 }
 
 @:hxmc.unsafe(gc)
@@ -167,6 +170,12 @@ class SsaInst {
 	public var deoptId:Int = -1;
 	public var args:Array<Int> = null; // for PHI and CALL_IC
 	public var dead:Bool = false;
+	// Inlining metadata (Slice 3)
+	public var callDstVreg:Int = -1;
+	public var callPreDeopt:Int = -1;
+	public var callPostDeopt:Int = -1;
+	public var icProto:Proto = null;
+	public var inlineDepth:Int = 0;
 
 	public function new(id:Int, op:Int, rep:Int, blk:Int) {
 		this.id = id;
@@ -183,12 +192,62 @@ class SsaDeopt {
 	public var vregs:Array<Int>;
 	public var vals:Array<Int>;
 	public var used:Bool = false;
+	// Inlined frame chaining (Slice 3)
+	public var protoId:Int = -1;
+	public var fnValId:Int = -1;
+	public var parentDeoptId:Int = -1;
+	public var retVreg:Int = -1;
+	public var isCtor:Bool = false;
+	public var ctorThisValId:Int = -1;
 
 	public function new(id:Int, pc:Int, vregs:Array<Int>, vals:Array<Int>) {
 		this.id = id;
 		this.pc = pc;
 		this.vregs = vregs;
 		this.vals = vals;
+	}
+}
+
+@:hxmc.unsafe(gc)
+class SsaDeoptFrameDesc {
+	public var protoId:Int;
+	public var pc:Int;
+	public var vregs:Array<Int>;
+	public var retVreg:Int;
+	public var isCtor:Bool;
+	public var valsOff:Int;
+	public var fnOff:Int;
+	public var thisOff:Int;
+
+	public function new(protoId:Int, pc:Int, vregs:Array<Int>, retVreg:Int, isCtor:Bool, valsOff:Int, fnOff:Int, thisOff:Int) {
+		this.protoId = protoId;
+		this.pc = pc;
+		this.vregs = vregs;
+		this.retVreg = retVreg;
+		this.isCtor = isCtor;
+		this.valsOff = valsOff;
+		this.fnOff = fnOff;
+		this.thisOff = thisOff;
+	}
+}
+
+@:hxmc.unsafe(gc)
+class SsaDeoptChain {
+	public static var table:Array<SsaDeoptChain> = [];
+	public var rootProtoId:Int;
+	public var rootPc:Int;
+	public var frames:Array<SsaDeoptFrameDesc>;
+
+	public function new(rootProtoId:Int, rootPc:Int, frames:Array<SsaDeoptFrameDesc>) {
+		this.rootProtoId = rootProtoId;
+		this.rootPc = rootPc;
+		this.frames = frames;
+	}
+
+	public static function register(rootProtoId:Int, rootPc:Int, frames:Array<SsaDeoptFrameDesc>):Int {
+		var id = table.length;
+		table.push(new SsaDeoptChain(rootProtoId, rootPc, frames));
+		return id;
 	}
 }
 
@@ -265,9 +324,20 @@ class SsaBuilder {
 
 	public static function canCompile(p:Proto):Bool {
 		if (!enabled || p == null || p.isScript || p.hasCatch || p.switches.length > 0) return false;
-		if (p.closureVars.length > 0 || p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
+		if (p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
 		if (p.deoptCount >= 6) return false;
 		if (p.insLen < 8 || p.insLen > 600 || p.numRegs > 128) return false;
+		return checkSupportedOps(p);
+	}
+
+	public static function canCompileForInline(p:Proto):Bool {
+		if (!enabled || p == null || p.isScript || p.hasCatch || p.switches.length > 0) return false;
+		if (p.closureVars.length > 0 || p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
+		if (p.insLen < 1 || p.insLen > 120 || p.numRegs > 96) return false;
+		return checkSupportedOps(p);
+	}
+
+	static function checkSupportedOps(p:Proto):Bool {
 		// Check every opcode is supported by Tier-2 SSA builder
 		var ins = p.ins;
 		for (pc in 0...p.insLen) {
@@ -352,6 +422,18 @@ class SsaBuilder {
 	}
 
 	public static function build(p:Proto):SsaFunc {
+		var fn = buildRaw(p);
+		if (fn == null) return null;
+		// Slice 3: CFG-aware monomorphic + bimorphic inlining -> Slice 2: LICM/GVN/Guard/BCE -> Refine + DCE
+		SsaInline.run(fn);
+		refineTypes(fn);
+		SsaOpt.run(fn);
+		refineTypes(fn);
+		dce(fn);
+		return fn;
+	}
+
+	public static function buildRaw(p:Proto):SsaFunc {
 		var n = p.insLen;
 		var nreg = p.numRegs;
 		var ins = p.ins;
@@ -595,6 +677,19 @@ class SsaBuilder {
 				cachedDeoptPc = pc;
 				cachedDeoptId = fn.addDeopt(pc, vr, vl);
 				return cachedDeoptId;
+			}
+
+			function deoptAfterCall(resumePc:Int, dstVreg:Int):Int {
+				var lpc = resumePc <= n ? liveInPc[resumePc] : liveInPc[n];
+				var vr:Array<Int> = [];
+				var vl:Array<Int> = [];
+				for (v in 0...nreg) {
+					if (v != dstVreg && lpc[v] && cur[v] >= 0) {
+						vr.push(v);
+						vl.push(cur[v]);
+					}
+				}
+				return fn.addDeopt(resumePc, vr, vl);
 			}
 
 			// Record block-entry deopt snapshot on loop headers / merge blocks for sound LICM guard hoisting!
@@ -1186,6 +1281,9 @@ class SsaBuilder {
 							ci.args = [for (i in 0...nargs) boxIfNeeded(readVal(argBase + i))];
 							ci.imm = cicIdx;
 							ci.imm2 = isMeth ? 1 : 0;
+							ci.callDstVreg = ra;
+							ci.callPreDeopt = deoptAt(pc);
+							ci.callPostDeopt = deoptAfterCall(pc + 1, ra);
 							cur[ra] = ci.id;
 						}
 
@@ -1197,6 +1295,9 @@ class SsaBuilder {
 						cn.b = boxIfNeeded(readVal(rb + 1));
 						cn.args = [for (i in 0...nargs) boxIfNeeded(readVal(rb + 2 + i))];
 						cn.imm = cicIdx;
+						cn.callDstVreg = ra;
+						cn.callPreDeopt = deoptAt(pc);
+						cn.callPostDeopt = deoptAfterCall(pc + 1, ra);
 						cur[ra] = cn.id;
 
 					case IrOp.THROW:
@@ -1334,21 +1435,18 @@ class SsaBuilder {
 			}
 		}
 
-		// 8. Refine Phi representations -> Slice 2 SSA Optimizations (LICM, GVN, Guard/Load Elim, BCE) -> Re-refine + DCE
+		// 8. Refine Phi representations on raw SSA (for clean inlining & optimization)
 		refineTypes(fn);
-		SsaOpt.run(fn);
-		refineTypes(fn);
-		dce(fn);
 		return fn;
 	}
 
 	// Substitute value id `oldId -> newId` across all instructions, terminators, and deopt states
-	static function replaceAll(fn:SsaFunc, subst:Array<Int>) {
+	public static function replaceAll(fn:SsaFunc, subst:Array<Int>) {
 		inline function r(id:Int):Int {
 			if (id < 0) return -1;
 			var cur = id;
 			var guard = 0;
-			while (subst[cur] >= 0 && subst[cur] != cur && guard < 16) {
+			while (cur < subst.length && subst[cur] >= 0 && subst[cur] != cur && guard < 16) {
 				cur = subst[cur];
 				guard++;
 			}
@@ -1369,6 +1467,8 @@ class SsaBuilder {
 		}
 		for (d in fn.deopts) {
 			for (i in 0...d.vals.length) d.vals[i] = r(d.vals[i]);
+			if (d.fnValId >= 0) d.fnValId = r(d.fnValId);
+			if (d.ctorThisValId >= 0) d.ctorThisValId = r(d.ctorThisValId);
 		}
 	}
 
@@ -1521,12 +1621,18 @@ class SsaBuilder {
 				work.push(id);
 			}
 		}
-		// Mark all side-effecting instructions, terminators, and reachable deopt snapshots
+		// Mark all side-effecting instructions, terminators, and reachable deopt snapshots (including parent chains!)
 		for (d in fn.deopts) d.used = false;
-		inline function markDeopt(did:Int) {
-			if (did >= 0 && !fn.deopts[did].used) {
-				fn.deopts[did].used = true;
-				for (dv in fn.deopts[did].vals) mark(dv);
+		function markDeopt(did:Int) {
+			var cur = did;
+			while (cur >= 0) {
+				var d = fn.deopts[cur];
+				if (d.used) break;
+				d.used = true;
+				for (dv in d.vals) mark(dv);
+				if (d.fnValId >= 0) mark(d.fnValId);
+				if (d.ctorThisValId >= 0) mark(d.ctorThisValId);
+				cur = d.parentDeoptId;
 			}
 		}
 		for (bid in fn.rpo) {
@@ -1605,10 +1711,14 @@ class SsaRegAlloc {
 				useAt(ins.b, p);
 				useAt(ins.c, p);
 				if (ins.args != null) for (a in ins.args) useAt(a, p);
-				// Deopt snapshot at `p` keeps its values live up to `p` (NOT into cold section!)
-				if (ins.deoptId >= 0) {
-					var d = fn.deopts[ins.deoptId];
+				// Deopt snapshot at `p` keeps its values (and parent inline chain!) live up to `p`
+				var curD = ins.deoptId;
+				while (curD >= 0) {
+					var d = fn.deopts[curD];
 					for (dv in d.vals) useAt(dv, p);
+					if (d.fnValId >= 0) useAt(d.fnValId, p);
+					if (d.ctorThisValId >= 0) useAt(d.ctorThisValId, p);
+					curD = d.parentDeoptId;
 				}
 				if (SsaOp.isCall(ins.op)) callPositions.push(p);
 				pos += 2;
@@ -1617,8 +1727,13 @@ class SsaRegAlloc {
 			var tp = pos;
 			if (b.termA >= 0 && end[b.termA] < tp) end[b.termA] = tp;
 			if (b.termB >= 0 && end[b.termB] < tp) end[b.termB] = tp;
-			if (b.termDeopt >= 0) {
-				for (dv in fn.deopts[b.termDeopt].vals) if (dv >= 0 && end[dv] < tp) end[dv] = tp;
+			var curTd = b.termDeopt;
+			while (curTd >= 0) {
+				var d = fn.deopts[curTd];
+				for (dv in d.vals) if (dv >= 0 && end[dv] < tp) end[dv] = tp;
+				if (d.fnValId >= 0 && end[d.fnValId] < tp) end[d.fnValId] = tp;
+				if (d.ctorThisValId >= 0 && end[d.ctorThisValId] < tp) end[d.ctorThisValId] = tp;
+				curTd = d.parentDeoptId;
 			}
 			// Phi inputs live until end of predecessor block
 			for (s in b.succs) {

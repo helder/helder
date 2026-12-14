@@ -661,17 +661,10 @@ class Vm {
 					var nargs = c & 0xFF;
 					var cic = callIcs.add((c >>> 8) * Val.CIC_SIZE);
 					var callee = Mem.getI64(regs, b * 8);
-					// Record CallIC monomorphic target
+					// Record CallIC monomorphic/polymorphic targets
 					if (Val.isFn(callee)) {
 						var cf = Val.asPtr(callee);
-						var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
-						var prev = Mem.getI32(cic, Val.CIC_PID);
-						if (prev == -1) {
-							Mem.setPtr(cic, Val.CIC_FN, cf);
-							Mem.setI32(cic, Val.CIC_PID, cpid);
-						} else if (prev != -2 && prev != cpid) {
-							Mem.setI32(cic, Val.CIC_PID, -2);
-						}
+						Val.recordCic(cic, cf, Mem.getI32(cf, Val.FN_PROTO_ID));
 					}
 					var r = callValue(callee, Val.UNDEF(), regs.add((b + 1) * 8), nargs);
 					if (r == Val.EXC()) {
@@ -687,14 +680,7 @@ class Vm {
 					var callee = Mem.getI64(regs, (b + 1) * 8);
 					if (Val.isFn(callee)) {
 						var cf = Val.asPtr(callee);
-						var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
-						var prev = Mem.getI32(cic, Val.CIC_PID);
-						if (prev == -1) {
-							Mem.setPtr(cic, Val.CIC_FN, cf);
-							Mem.setI32(cic, Val.CIC_PID, cpid);
-						} else if (prev != -2 && prev != cpid) {
-							Mem.setI32(cic, Val.CIC_PID, -2);
-						}
+						Val.recordCic(cic, cf, Mem.getI32(cf, Val.FN_PROTO_ID));
 					}
 					var r = callValue(callee, recv, regs.add((b + 2) * 8), nargs);
 					if (r == Val.EXC()) {
@@ -709,14 +695,7 @@ class Vm {
 					var callee = Mem.getI64(regs, b * 8);
 					if (Val.isFn(callee)) {
 						var cf = Val.asPtr(callee);
-						var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
-						var prev = Mem.getI32(cic, Val.CIC_PID);
-						if (prev == -1) {
-							Mem.setPtr(cic, Val.CIC_FN, cf);
-							Mem.setI32(cic, Val.CIC_PID, cpid);
-						} else if (prev != -2 && prev != cpid) {
-							Mem.setI32(cic, Val.CIC_PID, -2);
-						}
+						Val.recordCic(cic, cf, Mem.getI32(cf, Val.FN_PROTO_ID));
 					}
 					var nt = Mem.getI64(regs, (b + 1) * 8);
 					var r = callNewWithTarget(callee, regs.add((b + 2) * 8), nargs, Val.isFn(nt) ? nt : callee);

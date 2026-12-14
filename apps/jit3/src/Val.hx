@@ -216,16 +216,40 @@ class Val {
 	public static inline var PIC_MAX_WAYS = 6;
 	public static inline var PIC_SIZE     = 112;
 
-	// CallIC (32 bytes):
+	// CallIC (56 bytes):
 	// [0]=targetFn(Ptr), [8]=targetProtoId(i32, -1=empty, -2=poly, >=0 JS, <=-3 builtin),
-	// [12]=hits(i32), [16]=recvShapeId(i32), [20]=epoch(i32), [24]=cachedMethod(Val)
-	public static inline var CIC_FN       = 0;
-	public static inline var CIC_PID      = 8;
-	public static inline var CIC_HITS     = 12;
-	public static inline var CIC_SHAPE    = 16;
-	public static inline var CIC_EPOCH    = 20;
-	public static inline var CIC_METHOD   = 24;
-	public static inline var CIC_SIZE     = 32;
+	// [12]=hits(i32), [16]=recvShapeId(i32), [20]=epoch(i32), [24]=cachedMethod(Val),
+	// [32]=polyCount(i32, 0..4, 5=mega), [36..51]=polyPids[0..3](i32)
+	public static inline var CIC_FN        = 0;
+	public static inline var CIC_PID       = 8;
+	public static inline var CIC_HITS      = 12;
+	public static inline var CIC_SHAPE     = 16;
+	public static inline var CIC_EPOCH     = 20;
+	public static inline var CIC_METHOD    = 24;
+	public static inline var CIC_POLY_N    = 32;
+	public static inline var CIC_POLY_PIDS = 36;
+	public static inline var CIC_SIZE      = 56;
+
+	public static inline function recordCic(cic:Ptr, cf:Ptr, cpid:Int) {
+		var prev = Mem.getI32(cic, CIC_PID);
+		if (prev == -1) {
+			Mem.setPtr(cic, CIC_FN, cf);
+			Mem.setI32(cic, CIC_PID, cpid);
+			Mem.setI32(cic, CIC_POLY_N, 1);
+			Mem.setI32(cic, CIC_POLY_PIDS, cpid);
+		} else if (prev != cpid) {
+			if (prev != -2) Mem.setI32(cic, CIC_PID, -2);
+			var pn = Mem.getI32(cic, CIC_POLY_N);
+			if (pn < 5) {
+				var found = false;
+				for (i in 0...pn) if (Mem.getI32(cic, CIC_POLY_PIDS + i * 4) == cpid) { found = true; break; }
+				if (!found) {
+					if (pn < 4) Mem.setI32(cic, CIC_POLY_PIDS + pn * 4, cpid);
+					Mem.setI32(cic, CIC_POLY_N, pn + 1);
+				}
+			}
+		}
+	}
 
 	// ElemIC (160 bytes: array/string bitmask + 6-way keyed-object IC for obj[strKey]!):
 	// [0]=seenKinds(i32 bitmask), [4]=ocount(i32, 0..6, 7=mega), [8]=flags(i32), [12]=pad(i32)

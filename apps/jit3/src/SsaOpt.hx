@@ -272,7 +272,7 @@ class SsaOpt {
 						L.killMask |= KILL_GLOB;
 					case SsaOp.STORE_UPVAL | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL:
 						// Packed array element stores do NOT mutate arr.len, arr.data, shapes, or object slots!
-					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H:
+					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
 						// Allocation does not mutate existing objects/arrays/globals!
 					case _:
 						if (SsaOp.isCall(ins.op)) {
@@ -310,7 +310,15 @@ class SsaOpt {
 			if (mv < 0 || fn.insts[mv].dead || L.body.exists(fn.insts[mv].blk)) return -1;
 			newVals.push(mv);
 		}
-		return fn.addDeopt(hd.pc, hd.vregs.copy(), newVals);
+		var ndId = fn.addDeopt(hd.pc, hd.vregs.copy(), newVals);
+		var nd = fn.deopts[ndId];
+		nd.protoId = hd.protoId;
+		nd.fnValId = hd.fnValId;
+		nd.parentDeoptId = hd.parentDeoptId;
+		nd.retVreg = hd.retVreg;
+		nd.isCtor = hd.isCtor;
+		nd.ctorThisValId = hd.ctorThisValId;
+		return ndId;
 	}
 
 	// ---- LICM: hoist loop-invariant ops & guards into dedicated preheader ----
@@ -664,7 +672,7 @@ class SsaOpt {
 						globEp = ++nextEpoch;
 						putScoped("lg:" + globEp + ":" + ins.imm, ins.a);
 					case SsaOp.STORE_UPVAL | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL
-						| SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H:
+						| SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
 						// Does not invalidate shapeEp, arrEp, globEp, or object slots!
 					case _:
 						if (SsaOp.isCall(op)) {
@@ -703,6 +711,8 @@ class SsaOpt {
 			}
 			for (d in fn.deopts) {
 				for (i in 0...d.vals.length) d.vals[i] = resolve(d.vals[i]);
+				if (d.fnValId >= 0) d.fnValId = resolve(d.fnValId);
+				if (d.ctorThisValId >= 0) d.ctorThisValId = resolve(d.ctorThisValId);
 			}
 		}
 		if (anySubst || anyDead) {
