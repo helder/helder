@@ -225,12 +225,16 @@ class Val {
 	public static inline var CIC_METHOD   = 24;
 	public static inline var CIC_SIZE     = 32;
 
-	// ElemIC (16 bytes):
-	// [0]=seenKinds(i32 bitmask), [4]=hits(i32), [8]=flags(i32), [12]=pad(i32)
+	// ElemIC (160 bytes: array/string bitmask + 6-way keyed-object IC for obj[strKey]!):
+	// [0]=seenKinds(i32 bitmask), [4]=ocount(i32, 0..6, 7=mega), [8]=flags(i32), [12]=pad(i32)
+	// [16 + k*24]: [0]=shapeId(i32), [4]=slot(i32), [8]=keyPtr(Ptr Str*), [16]=dstShape(Ptr)
 	public static inline var EIC_KINDS    = 0;
-	public static inline var EIC_HITS     = 4;
+	public static inline var EIC_OCOUNT   = 4;
 	public static inline var EIC_FLAGS    = 8;
-	public static inline var EIC_SIZE     = 16;
+	public static inline var EIC_WAYS     = 16;
+	public static inline var EIC_WAY_SIZE = 24;
+	public static inline var EIC_MAX_WAYS = 6;
+	public static inline var EIC_SIZE     = 160;
 
 	// GC 8-byte header placed immediately BEFORE every GC-managed payload ([ptr - 8]):
 	// [0..3]=totalBytes(i32, multiple of 8, includes 8B header), [4]=kind(u8), [5]=mark(u8), [6..7]=flags(u16)
@@ -1422,12 +1426,14 @@ class Heap {
 		return allocGcZero(count * 8, Val.GC_UPVALS);
 	}
 
-	public static function newIter(v0:I64, v1:I64, len:Int):Ptr {
-		var it = allocGc(24, Val.GC_ITER);
+	public static function newIter(v0:I64, v1:I64, len:Int, origSid:Int = 0):Ptr {
+		var it = allocGc(32, Val.GC_ITER);
 		Mem.setI64(it, 0, v0);
 		Mem.setI64(it, 8, v1);
 		Mem.setI32(it, 16, 0);
 		Mem.setI32(it, 20, len);
+		Mem.setI32(it, 24, origSid);
+		Mem.setI32(it, 28, 0);
 		return it;
 	}
 

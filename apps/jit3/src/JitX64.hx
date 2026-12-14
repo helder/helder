@@ -360,7 +360,8 @@ class JitX64 {
 		a.jmp(epiLabel);
 
 		// ---- Cold paths ----
-		for (fn in cold) fn();
+		var ci = 0;
+		while (ci < cold.length) { cold[ci](); ci++; }
 
 		// ---- Resolve labels & patch jump tables ----
 		var map = a.finish(0);
@@ -1970,7 +1971,7 @@ class JitX64 {
 
 		// Determine single monomorphic array kind if observed
 		var monoKind = -1;
-		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
+		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
 			if (kinds == (1 << k)) { monoKind = k; break; }
 		}
 
@@ -1997,8 +1998,28 @@ class JitX64 {
 					boxXmm0();
 				case Val.ELEM_VAL:
 					a.load(8, Asm.RAX, new M(Asm.R8, 0, Asm.RCX, 8));
+				case Val.ELEM_HOLEY:
+					a.load(8, Asm.RAX, new M(Asm.R8, 0, Asm.RCX, 8));
+					movI64(Asm.R9, Val.HOLE());
+					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R9);
+					movI64(Asm.R9, Val.UNDEF());
+					a.cmovRR(CC.E, 8, Asm.RAX, Asm.R9);
 				case _:
 			}
+			a.bind(done);
+			storeV(ra, Asm.RAX);
+			addCold(() -> {
+				a.bind(slow);
+				loadV(argReg(0), rb); loadV(argReg(1), rk); movPtr(argReg(2), eic);
+				callHelper(JitA64.H_GET_ELEM); checkExc();
+				a.jmp(done);
+			});
+			return;
+		}
+
+		// Keyed-object ElemIC fast path (`obj[strKey]` when bit 12 seen or cold kinds == 0!)
+		if ((kinds & 0x1000) != 0 || kinds == 0) {
+			emitDynKeyedGetElem(rb, rk, eic, slow, done);
 			a.bind(done);
 			storeV(ra, Asm.RAX);
 			addCold(() -> {
@@ -2015,6 +2036,83 @@ class JitX64 {
 		storeV(ra, Asm.RAX);
 	}
 
+	function emitDynKeyedGetElem(rb:Int, rk:Int, eic:Ptr, slow:Int, done:Int) {
+		var loop = a.newLabel(), hit = a.newLabel(), nextW = a.newLabel(), ovfHit = a.newLabel();
+		loadV(Asm.RAX, rb);
+		checkTag(Asm.RAX, 4); a.jcc(CC.NE, slow); // T_OBJ
+		loadV(Asm.RCX, rk);
+		checkTag(Asm.RCX, 3); a.jcc(CC.NE, slow); // T_STR
+		untagPtr(Asm.R8, Asm.RAX); // R8 = Obj*
+		a.load(4, Asm.RDX, new M(Asm.R8, Val.OBJ_SHAPE_ID));
+		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.E, slow);
+		untagPtr(Asm.RCX, Asm.RCX); // RCX = Str*
+		movPtr(Asm.R9, eic);
+		a.load(4, Asm.R10, new M(Asm.R9, Val.EIC_OCOUNT));
+		a.testRR(4, Asm.R10, Asm.R10); a.jcc(CC.E, slow);
+		a.aluRI(Asm.CMP, 4, Asm.R10, Val.EIC_MAX_WAYS); a.jcc(CC.A, slow);
+		a.lea(8, Asm.R11, new M(Asm.R9, Val.EIC_WAYS));
+		a.bind(loop);
+		a.aluRM(Asm.CMP, 4, Asm.RDX, new M(Asm.R11, 0)); a.jcc(CC.NE, nextW);
+		a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R11, 8)); a.jcc(CC.E, hit);
+		a.bind(nextW);
+		a.aluRI(Asm.ADD, 8, Asm.R11, Val.EIC_WAY_SIZE);
+		a.aluRI(Asm.SUB, 4, Asm.R10, 1);
+		a.jcc(CC.NE, loop);
+		a.jmp(slow);
+		a.bind(hit);
+		a.load(4, Asm.RDX, new M(Asm.R11, 4)); // EDX = slot
+		a.aluRI(Asm.CMP, 4, Asm.RDX, Val.OBJ_INLINE_N); a.jcc(CC.AE, ovfHit);
+		a.load(8, Asm.RAX, new M(Asm.R8, Val.OBJ_INLINE, Asm.RDX, 8));
+		a.jmp(done);
+		a.bind(ovfHit);
+		a.load(8, Asm.R8, new M(Asm.R8, Val.OBJ_OVERFLOW));
+		a.aluRI(Asm.SUB, 4, Asm.RDX, Val.OBJ_INLINE_N);
+		a.load(8, Asm.RAX, new M(Asm.R8, 0, Asm.RDX, 8));
+		a.jmp(done);
+	}
+
+	function emitDynKeyedSetElem(ra:Int, rb:Int, rv:Int, eic:Ptr, slow:Int, done:Int) {
+		var loop = a.newLabel(), hit = a.newLabel(), nextW = a.newLabel(), ovfWrite = a.newLabel();
+		loadV(Asm.RAX, ra);
+		checkTag(Asm.RAX, 4); a.jcc(CC.NE, slow); // T_OBJ
+		loadV(Asm.RCX, rb);
+		checkTag(Asm.RCX, 3); a.jcc(CC.NE, slow); // T_STR
+		untagPtr(Asm.R8, Asm.RAX); // R8 = Obj*
+		a.load(4, Asm.RDX, new M(Asm.R8, Val.OBJ_SHAPE_ID));
+		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.E, slow);
+		untagPtr(Asm.RCX, Asm.RCX); // RCX = Str*
+		movPtr(Asm.R9, eic);
+		a.load(4, Asm.R10, new M(Asm.R9, Val.EIC_OCOUNT));
+		a.testRR(4, Asm.R10, Asm.R10); a.jcc(CC.E, slow);
+		a.aluRI(Asm.CMP, 4, Asm.R10, Val.EIC_MAX_WAYS); a.jcc(CC.A, slow);
+		a.lea(8, Asm.R11, new M(Asm.R9, Val.EIC_WAYS));
+		a.bind(loop);
+		a.aluRM(Asm.CMP, 4, Asm.RDX, new M(Asm.R11, 0)); a.jcc(CC.NE, nextW);
+		a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R11, 8)); a.jcc(CC.E, hit);
+		a.bind(nextW);
+		a.aluRI(Asm.ADD, 8, Asm.R11, Val.EIC_WAY_SIZE);
+		a.aluRI(Asm.SUB, 4, Asm.R10, 1);
+		a.jcc(CC.NE, loop);
+		a.jmp(slow);
+		a.bind(hit);
+		a.load(4, Asm.RDX, new M(Asm.R11, 4)); // EDX = slot
+		a.load(8, Asm.R9, new M(Asm.R11, 16)); // R9 = dstSh (0 if overwrite)
+		loadV(Asm.RAX, rv); // RAX = val
+		a.aluRI(Asm.CMP, 4, Asm.RDX, Val.OBJ_INLINE_N); a.jcc(CC.AE, ovfWrite);
+		a.store(8, new M(Asm.R8, Val.OBJ_INLINE, Asm.RDX, 8), Asm.RAX);
+		a.testRR(8, Asm.R9, Asm.R9); a.jcc(CC.E, done);
+		a.store(8, new M(Asm.R8, Val.OBJ_SHAPE), Asm.R9);
+		a.load(4, Asm.RDX, new M(Asm.R9, Val.SH_ID));
+		a.store(4, new M(Asm.R8, Val.OBJ_SHAPE_ID), Asm.RDX);
+		a.jmp(done);
+		a.bind(ovfWrite);
+		a.testRR(8, Asm.R9, Asm.R9); a.jcc(CC.NE, slow);
+		a.load(8, Asm.R8, new M(Asm.R8, Val.OBJ_OVERFLOW));
+		a.aluRI(Asm.SUB, 4, Asm.RDX, Val.OBJ_INLINE_N);
+		a.store(8, new M(Asm.R8, 0, Asm.RDX, 8), Asm.RAX);
+		a.jmp(done);
+	}
+
 	function emitSetElemIC(ra:Int, rb:Int, c:Int) {
 		var rv = c & 0xFFF;
 		var icIdx = c >>> 12;
@@ -2023,7 +2121,7 @@ class JitX64 {
 		var slow = a.newLabel(), done = a.newLabel();
 
 		var monoKind = -1;
-		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
+		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
 			if (kinds == (1 << k)) { monoKind = k; break; }
 		}
 
@@ -2049,10 +2147,22 @@ class JitX64 {
 				case Val.ELEM_DBL | Val.ELEM_F64:
 					unboxToXmm(Asm.RDX, Asm.XMM0, slow);
 					a.movsdMR(new M(Asm.R8, 0, Asm.RCX, 8), Asm.XMM0);
-				case Val.ELEM_VAL:
+				case Val.ELEM_VAL | Val.ELEM_HOLEY:
 					a.store(8, new M(Asm.R8, 0, Asm.RCX, 8), Asm.RDX);
 				case _:
 			}
+			a.bind(done);
+			addCold(() -> {
+				a.bind(slow);
+				loadV(argReg(0), ra); loadV(argReg(1), rb); loadV(argReg(2), rv); movPtr(argReg(3), eic);
+				callHelper(JitA64.H_SET_ELEM); checkExc();
+				a.jmp(done);
+			});
+			return;
+		}
+
+		if ((kinds & 0x1000) != 0 || kinds == 0) {
+			emitDynKeyedSetElem(ra, rb, rv, eic, slow, done);
 			a.bind(done);
 			addCold(() -> {
 				a.bind(slow);
@@ -2169,6 +2279,8 @@ class JitX64 {
 						else if (pstr == "trunc" && nargs == 1) Rt.B_MATH_TRUNC
 						else if (pstr == "sqrt" && nargs == 1) Rt.B_MATH_SQRT
 						else if (pstr == "abs" && nargs == 1) Rt.B_MATH_ABS
+						else if (pstr == "sin" && nargs == 1) Rt.B_MATH_SIN
+						else if (pstr == "cos" && nargs == 1) Rt.B_MATH_COS
 						else 0;
 					if (specBid > 0 && tryEmitBuiltin(specBid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
 					break;
@@ -2280,9 +2392,10 @@ class JitX64 {
 
 				addCold(() -> {
 					a.bind(slow);
-					if (!isNew && nargs <= 6) {
+					if (nargs <= 6) {
 						var realSlow = a.newLabel();
-						emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, realSlow, done);
+						if (isNew) emitPolyCallNewChecked(rb, argBase, nargs, realSlow, done)
+						else emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, realSlow, done);
 						a.bind(realSlow);
 					}
 					emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, isNew, cic);
@@ -2292,15 +2405,16 @@ class JitX64 {
 			}
 		}
 
-		// Direct Polymorphic JS-to-JS call (any already-JIT'd JS function, zero C-callback!)
-		if (!isNew && nargs <= 6) {
+		// Direct Polymorphic JS-to-JS call / `new Ctor(...)` (zero C-callback!)
+		if (nargs <= 6) {
 			var slow = a.newLabel(), done = a.newLabel();
-			emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, slow, done);
+			if (isNew) emitPolyCallNewChecked(rb, argBase, nargs, slow, done)
+			else emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, slow, done);
 			a.bind(done);
 			storeV(ra, Asm.RAX);
 			addCold(() -> {
 				a.bind(slow);
-				emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic);
+				emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, isNew, cic);
 				a.jmp(done);
 			});
 			return;
@@ -2308,6 +2422,101 @@ class JitX64 {
 
 		emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, isNew, cic);
 		storeV(ra, Asm.RAX);
+	}
+
+	function emitPolyCallNewChecked(rb:Int, argBase:Int, nargs:Int, slow:Int, done:Int) {
+		loadV(Asm.RAX, rb);
+		checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN
+		untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
+		a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, slow); // builtin -> slow
+		a.load(8, Asm.R8, new M(Asm.RCX, Val.FN_META)); // R8 = FnMeta*
+		a.load(4, Asm.RDX, new M(Asm.R8, Val.FM_FLAGS));
+		a.testRI(4, Asm.RDX, 2); a.jcc(CC.NE, slow); // bit 1 = isDerivedCtor -> slow
+		a.load(8, Asm.R10, new M(Asm.R8, Val.FM_ENTRY));
+		a.testRR(8, Asm.R10, Asm.R10); a.jcc(CC.E, slow);
+
+		loadV(Asm.RAX, rb + 1); // ntVal
+		checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
+		untagPtr(Asm.R9, Asm.RAX); // ntFn*
+		a.load(8, Asm.RDX, new M(Asm.R9, Val.FN_CTOR_PROTO));
+		movI64(Asm.R11, Val.NULL());
+		a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.E, slow);
+		a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, slow);
+
+		a.store(8, new M(Asm.RBP, slotTmp0()), Asm.RCX); // Fn*
+		a.store(8, new M(Asm.RBP, slotTmp1()), Asm.R8);  // FnMeta*
+		a.store(8, new M(Asm.RBP, slotTmp2()), Asm.R10); // jitEntry
+		a.store(8, new M(Asm.RBP, slotTmp3()), Asm.RAX); // ntVal
+		emitInlineNewObj(-1, false); // RAX = Val.ofObj(inst)
+
+		// Save prevNt -> R11, set *curNewTargetPtr = ntVal
+		a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
+		a.load(8, Asm.R11, new M(Asm.R8, 0));
+		a.load(8, Asm.RCX, new M(Asm.RBP, slotTmp3()));
+		a.store(8, new M(Asm.R8, 0), Asm.RCX);
+
+		// Allocate [oldRsp, inst, prevNt, pad] (32B) + FM_FRAME_BYTES + extraShadow on native stack
+		var extraShadow = win ? 32 : 0;
+		a.load(8, Asm.R8, new M(Asm.RBP, slotTmp1())); // R8 = FnMeta*
+		a.load(4, Asm.RDX, new M(Asm.R8, Val.FM_FRAME_BYTES));
+		a.aluRI(Asm.ADD, 8, Asm.RDX, 32 + extraShadow);
+		a.movRR(8, Asm.RCX, Asm.RSP); // oldRsp
+		a.aluRR(Asm.SUB, 8, Asm.RSP, Asm.RDX);
+		a.store(8, new M(Asm.RSP, extraShadow + 0), Asm.RCX);  // oldRsp
+		a.store(8, new M(Asm.RSP, extraShadow + 8), Asm.RAX);  // inst
+		a.store(8, new M(Asm.RSP, extraShadow + 16), Asm.R11); // prevNt
+		a.lea(8, Asm.R9, new M(Asm.RSP, extraShadow + 32));    // R9 = calleeRegs
+
+		// Fill 0..localCount-1 with UNDEF
+		a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_LOCAL_CNT));
+		var fillEnd = a.newLabel(), fillLoop = a.newLabel();
+		a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, fillEnd);
+		movI64(Asm.R10, Val.UNDEF());
+		a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
+		a.bind(fillLoop);
+		a.store(8, new M(Asm.R9, 0, Asm.RDX, 8), Asm.R10);
+		a.aluRI(Asm.ADD, 4, Asm.RDX, 1);
+		a.aluRR(Asm.CMP, 4, Asm.RDX, Asm.RCX);
+		a.jcc(CC.B, fillLoop);
+		a.bind(fillEnd);
+
+		// Store `this = inst` (still in RAX!)
+		a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_THIS_REG));
+		a.store(8, new M(Asm.R9, 0, Asm.RCX, 8), Asm.RAX);
+
+		if (nargs > 0) {
+			a.load(4, Asm.RCX, new M(Asm.R8, Val.FM_ARG_COUNT));
+			for (i in 0...nargs) {
+				var skipA = a.newLabel();
+				a.aluRI(Asm.CMP, 4, Asm.RCX, i);
+				a.jcc(CC.BE, skipA);
+				loadV(Asm.RAX, argBase + i);
+				a.store(8, new M(Asm.R9, i * 8), Asm.RAX);
+				a.bind(skipA);
+			}
+		}
+
+		// C ABI args: (calleeRegs, Fn*, globals, helpers)
+		a.lea(8, argReg(0), new M(Asm.RSP, extraShadow + 32));
+		a.load(8, argReg(1), new M(Asm.RBP, slotTmp0()));
+		a.load(8, argReg(2), new M(Asm.RBP, slotGlob()));
+		a.movRR(8, argReg(3), R_HELP);
+		a.load(8, Asm.R10, new M(Asm.RBP, slotTmp2()));
+		a.callR(Asm.R10);
+
+		// Restore prevNt, inst, RSP BEFORE checkExc()!
+		a.load(8, Asm.RCX, new M(Asm.RSP, extraShadow + 8));  // inst
+		a.load(8, Asm.RDX, new M(Asm.RSP, extraShadow + 16)); // prevNt
+		a.load(8, Asm.RSP, new M(Asm.RSP, extraShadow + 0));  // oldRsp
+		a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
+		a.store(8, new M(Asm.R8, 0), Asm.RDX);
+		checkExc();
+		checkTag(Asm.RAX, 4); a.jcc(CC.E, done);
+		checkTag(Asm.RAX, 5); a.jcc(CC.E, done);
+		checkTag(Asm.RAX, 6); a.jcc(CC.E, done);
+		a.movRR(8, Asm.RAX, Asm.RCX);
+		a.jmp(done);
 	}
 
 	function emitCallSlow(ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, isNew:Bool, cic:Ptr) {
@@ -2437,6 +2646,19 @@ class JitX64 {
 				a.bind(okI);
 				a.movRR(4, Asm.RAX, Asm.RCX);
 				a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
+				a.bind(done);
+				storeV(ra, Asm.RAX);
+				addCold(() -> { a.bind(slow); emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic); a.jmp(done); });
+				return true;
+
+			case Rt.B_MATH_SIN | Rt.B_MATH_COS if (nargs == 1):
+				var slow = a.newLabel(), done = a.newLabel(), isOk = a.newLabel();
+				guardBuiltin(slow);
+				loadV(argReg(0), argBase);
+				a.aluRR(Asm.CMP, 8, argReg(0), R_TINT); a.jcc(CC.AE, isOk);
+				a.aluRR(Asm.CMP, 8, argReg(0), R_TMIN); a.jcc(CC.AE, slow);
+				a.bind(isOk);
+				callHelper(bid == Rt.B_MATH_SIN ? JitA64.H_MATH_SIN : JitA64.H_MATH_COS);
 				a.bind(done);
 				storeV(ra, Asm.RAX);
 				addCold(() -> { a.bind(slow); emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic); a.jmp(done); });

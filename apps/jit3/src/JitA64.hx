@@ -90,20 +90,22 @@ class JitA64 {
 	public static inline var H_CHECK_CTOR     = 52;
 	public static inline var H_THROW_CTOR_RET = 53;
 	public static inline var H_GET_SUPER_VAL  = 54;
-	public static inline var H_COUNT          = 55;
+	public static inline var H_MATH_SIN       = 55;
+	public static inline var H_MATH_COS       = 56;
+	public static inline var H_COUNT          = 57;
 
 	// Constants stored at end of helpers table for single-load access
-	public static inline var H_CONST_HEAP_CTL      = 55;
-	public static inline var H_CONST_ROOT_SHAPE    = 56;
-	public static inline var H_CONST_OBJ_PROTO     = 57;
-	public static inline var H_CONST_ASCII1        = 58;
-	public static inline var H_CONST_EMPTY_STR     = 59;
-	public static inline var H_CONST_REG_LIMIT     = 60;
-	public static inline var H_CONST_EPOCH_PTR     = 61;
-	public static inline var H_CONST_ARR_PROTO     = 62;
-	public static inline var H_CONST_GLOBALS       = 63;
-	public static inline var H_CONST_NEWTARGET_PTR = 64;
-	public static inline var H_TOTAL               = 65;
+	public static inline var H_CONST_HEAP_CTL      = 57;
+	public static inline var H_CONST_ROOT_SHAPE    = 58;
+	public static inline var H_CONST_OBJ_PROTO     = 59;
+	public static inline var H_CONST_ASCII1        = 60;
+	public static inline var H_CONST_EMPTY_STR     = 61;
+	public static inline var H_CONST_REG_LIMIT     = 62;
+	public static inline var H_CONST_EPOCH_PTR     = 63;
+	public static inline var H_CONST_ARR_PROTO     = 64;
+	public static inline var H_CONST_GLOBALS       = 65;
+	public static inline var H_CONST_NEWTARGET_PTR = 66;
+	public static inline var H_TOTAL               = 67;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -196,6 +198,8 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_CHECK_CTOR * 8, Callback.addr(hCheckCtor));
 		Mem.setPtr(helpersTable, H_THROW_CTOR_RET * 8, Callback.addr(hThrowCtorRet));
 		Mem.setPtr(helpersTable, H_GET_SUPER_VAL * 8, Callback.addr(hGetSuperVal));
+		Mem.setPtr(helpersTable, H_MATH_SIN * 8, Callback.addr(hMathSin));
+		Mem.setPtr(helpersTable, H_MATH_COS * 8, Callback.addr(hMathCos));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -472,6 +476,8 @@ class JitA64 {
 	@:hxmc.callback static function hGetSuperVal(pr:I64, kv:I64):I64 {
 		return (pr == Val.NULL() || pr == Val.UNDEF()) ? Val.UNDEF() : Rt.getElemIC(pr, kv, Ptr.nil());
 	}
+	@:hxmc.callback static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
+	@:hxmc.callback static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
 
 	// ---- Public Compilation Entry Points ----
 
@@ -1601,7 +1607,8 @@ class JitA64 {
 		a.ret();
 
 		// ---- Out-of-line Cold Stubs ----
-		for (fn in cold) fn();
+		var ci = 0;
+		while (ci < cold.length) { cold[ci](); ci++; }
 
 		var map = a.finish(0, p.name);
 		// Patch SWITCH_INT relative jump table entries (if code relaxed, adjust offsets via map!)
@@ -3826,6 +3833,11 @@ class JitA64 {
 			setKnownInt(ra, false);
 			addCold(() -> {
 				a.bind(slow);
+				if (kinds == 0) {
+					var realSlow = a.newLabel();
+					emitDynKeyedGetElem(rb, rk, eic, realSlow, done);
+					a.bind(realSlow);
+				}
 				loadV(0, rb); loadV(1, rk); movPtr(2, eic);
 				callHelper(H_GET_ELEM); checkExc();
 				a.bLabel(done);
@@ -3833,9 +3845,110 @@ class JitA64 {
 			return;
 		}
 
+		// Keyed-object ElemIC fast path (`obj[strKey]` when bit 12 seen!)
+		if ((kinds & 0x1000) != 0) {
+			var slow2 = a.newLabel(), done2 = a.newLabel();
+			emitDynKeyedGetElem(rb, rk, eic, slow2, done2);
+			a.bind(done2);
+			storeV(ra, 0);
+			setKnownInt(ra, false);
+			addCold(() -> {
+				a.bind(slow2);
+				loadV(0, rb); loadV(1, rk); movPtr(2, eic);
+				callHelper(H_GET_ELEM); checkExc();
+				a.bLabel(done2);
+			});
+			return;
+		}
+
 		loadV(0, rb); loadV(1, rk); movPtr(2, eic);
 		callHelper(H_GET_ELEM); checkExc(); storeV(ra, 0);
 		setKnownInt(ra, false);
+	}
+
+	// Dynamic 6-way keyed-object GET_ELEM IC: matches (obj.shapeId, key Str*) -> inline/overflow slot!
+	function emitDynKeyedGetElem(rb:Int, rk:Int, eic:Ptr, slow:Int, done:Int) {
+		var rObj = regOf(rb, 0);
+		var rKey = regOf(rk, 1);
+		var loop = a.newLabel(), hit = a.newLabel(), nextW = a.newLabel(), ovfHit = a.newLabel();
+		checkTag(rObj, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
+		checkTag(rKey, 3); a.bcond(Asm.NE, slow); // T_STR (-3)
+		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
+		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+		a.cbz(false, 17, slow);
+		a.logicI(0, true, 2, rKey, -1, 0xFFFF); // x2 = Str*
+		movPtr(3, eic);
+		a.ldst(true, 4, false, false, 4, 3, Val.EIC_OCOUNT);
+		a.cbz(false, 4, slow);
+		a.cmpI(false, 4, Val.EIC_MAX_WAYS); a.bcond(Asm.HI, slow);
+		a.addSubI(0, true, 5, 3, Val.EIC_WAYS); // x5 = &ways[0]
+		a.bind(loop);
+		a.ldst(true, 4, false, false, 6, 5, 0); // way.shapeId
+		a.cmpR(false, 17, 6); a.bcond(Asm.NE, nextW);
+		ldr64(7, 5, 8); // way.keyPtr
+		a.cmpR(true, 2, 7); a.bcond(Asm.EQ, hit);
+		a.bind(nextW);
+		a.addSubI(0, true, 5, 5, Val.EIC_WAY_SIZE);
+		a.addSubI(3, false, 4, 4, 1);
+		a.bcond(Asm.NE, loop);
+		a.bLabel(slow);
+		a.bind(hit);
+		a.ldst(true, 4, false, false, 6, 5, 4); // w6 = slot
+		a.cmpI(false, 6, Val.OBJ_INLINE_N); a.bcond(Asm.HS, ovfHit);
+		a.addSubI(0, true, 16, 16, Val.OBJ_INLINE);
+		a.ldstR(true, 8, false, true, 0, 16, 6, true, 6);
+		a.bLabel(done);
+		a.bind(ovfHit);
+		ldr64(16, 16, Val.OBJ_OVERFLOW);
+		a.addSubI(2, false, 6, 6, Val.OBJ_INLINE_N);
+		a.ldstR(true, 8, false, true, 0, 16, 6, true, 6);
+		a.bLabel(done);
+	}
+
+	// Dynamic 6-way keyed-object SET_ELEM IC: matches (obj.shapeId, key Str*) -> own slot + inline shape transition!
+	function emitDynKeyedSetElem(ra:Int, rb:Int, rv:Int, eic:Ptr, slow:Int, done:Int) {
+		var rObj = regOf(ra, 0);
+		var rKey = regOf(rb, 1);
+		var rVal = regOf(rv, 2);
+		var loop = a.newLabel(), hit = a.newLabel(), nextW = a.newLabel(), ovfWrite = a.newLabel();
+		checkTag(rObj, 4); a.bcond(Asm.NE, slow); // T_OBJ (-4)
+		checkTag(rKey, 3); a.bcond(Asm.NE, slow); // T_STR (-3)
+		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
+		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+		a.cbz(false, 17, slow);
+		a.logicI(0, true, 3, rKey, -1, 0xFFFF); // x3 = Str*
+		movPtr(4, eic);
+		a.ldst(true, 4, false, false, 5, 4, Val.EIC_OCOUNT);
+		a.cbz(false, 5, slow);
+		a.cmpI(false, 5, Val.EIC_MAX_WAYS); a.bcond(Asm.HI, slow);
+		a.addSubI(0, true, 6, 4, Val.EIC_WAYS); // x6 = &ways[0]
+		a.bind(loop);
+		a.ldst(true, 4, false, false, 7, 6, 0); // way.shapeId
+		a.cmpR(false, 17, 7); a.bcond(Asm.NE, nextW);
+		ldr64(15, 6, 8); // way.keyPtr
+		a.cmpR(true, 3, 15); a.bcond(Asm.EQ, hit);
+		a.bind(nextW);
+		a.addSubI(0, true, 6, 6, Val.EIC_WAY_SIZE);
+		a.addSubI(3, false, 5, 5, 1);
+		a.bcond(Asm.NE, loop);
+		a.bLabel(slow);
+		a.bind(hit);
+		a.ldst(true, 4, false, false, 7, 6, 4); // w7 = slot
+		ldr64(15, 6, 16); // x15 = dstSh (0 if overwrite)
+		a.cmpI(false, 7, Val.OBJ_INLINE_N); a.bcond(Asm.HS, ovfWrite);
+		a.addSubI(0, true, 4, 16, Val.OBJ_INLINE);
+		a.ldstR(false, 8, false, true, rVal, 4, 7, true, 6);
+		a.cbz(true, 15, done);
+		str64(15, 16, Val.OBJ_SHAPE);
+		a.ldst(true, 4, false, false, 4, 15, Val.SH_ID);
+		a.ldst(false, 4, false, false, 4, 16, Val.OBJ_SHAPE_ID);
+		a.bLabel(done);
+		a.bind(ovfWrite);
+		a.cbz(true, 15, slow, true);
+		ldr64(4, 16, Val.OBJ_OVERFLOW);
+		a.addSubI(2, false, 7, 7, Val.OBJ_INLINE_N);
+		a.ldstR(false, 8, false, true, rVal, 4, 7, true, 6);
+		a.bLabel(done);
 	}
 
 	// ---- Inline Packed-Array SET_ELEM ----
@@ -3993,9 +4106,28 @@ class JitA64 {
 			a.bind(done);
 			addCold(() -> {
 				a.bind(slow);
+				if (kinds == 0) {
+					var realSlow = a.newLabel();
+					emitDynKeyedSetElem(ra, rb, rv, eic, realSlow, done);
+					a.bind(realSlow);
+				}
 				loadV(0, ra); loadV(1, rb); loadV(2, rv); movPtr(3, eic);
 				callHelper(H_SET_ELEM); checkExc();
 				a.bLabel(done);
+			});
+			return;
+		}
+
+		// Keyed-object SET_ELEM IC fast path (`obj[strKey] = val` when bit 12 seen!)
+		if ((kinds & 0x1000) != 0) {
+			var slow2 = a.newLabel(), done2 = a.newLabel();
+			emitDynKeyedSetElem(ra, rb, rv, eic, slow2, done2);
+			a.bind(done2);
+			addCold(() -> {
+				a.bind(slow2);
+				loadV(0, ra); loadV(1, rb); loadV(2, rv); movPtr(3, eic);
+				callHelper(H_SET_ELEM); checkExc();
+				a.bLabel(done2);
 			});
 			return;
 		}
@@ -4255,6 +4387,8 @@ class JitA64 {
 						else if (pstr == "trunc" && nargs == 1) Rt.B_MATH_TRUNC
 						else if (pstr == "sqrt" && nargs == 1) Rt.B_MATH_SQRT
 						else if (pstr == "abs" && nargs == 1) Rt.B_MATH_ABS
+						else if (pstr == "sin" && nargs == 1) Rt.B_MATH_SIN
+						else if (pstr == "cos" && nargs == 1) Rt.B_MATH_COS
 						else if (pstr == "min" && nargs == 2) Rt.B_MATH_MIN
 						else if (pstr == "max" && nargs == 2) Rt.B_MATH_MAX
 						else if (pstr == "pow" && nargs == 2) Rt.B_MATH_POW
@@ -4494,6 +4628,11 @@ class JitA64 {
 
 				addCold(() -> {
 					a.bind(slow);
+					if (nargs <= 6) {
+						var realSlow = a.newLabel();
+						emitPolyCallNewChecked(rb, argBase, nargs, realSlow, done);
+						a.bind(realSlow);
+					}
 					if (inlineFpOff == 0) flushPins();
 					addrV(0, rb);
 					a.movI(false, 1, nargs, 0);
@@ -4506,6 +4645,26 @@ class JitA64 {
 			}
 		}
 
+		// Dynamic / polymorphic native `new Ctor(...)` fast path for cold/poly sites!
+		if (nargs <= 6) {
+			var slow = a.newLabel(), done = a.newLabel();
+			emitPolyCallNewChecked(rb, argBase, nargs, slow, done);
+			a.bind(done);
+			storeV(ra, 0);
+			setKnownInt(ra, false);
+			addCold(() -> {
+				a.bind(slow);
+				if (inlineFpOff == 0) flushPins();
+				addrV(0, rb);
+				a.movI(false, 1, nargs, 0);
+				movPtr(2, cic);
+				callHelper(H_CALL_NEW);
+				checkExc();
+				a.bLabel(done);
+			});
+			return;
+		}
+
 		if (inlineFpOff == 0) flushPins();
 		addrV(0, rb);
 		a.movI(false, 1, nargs, 0);
@@ -4514,6 +4673,102 @@ class JitA64 {
 		checkExc();
 		storeV(ra, 0);
 		setKnownInt(ra, false);
+	}
+
+	// Dynamic polymorphic native `new Ctor(...)` (handles any already-JIT'd non-derived JS ctor!)
+	function emitPolyCallNewChecked(rb:Int, argBase:Int, nargs:Int, slow:Int, done:Int) {
+		loadV(1, rb);
+		checkTag(1, 6); // T_FN (-6)
+		a.bcond(Asm.NE, slow);
+		a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
+		a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
+		a.tbz(16, 31, slow, true); // builtin -> slow
+		ldr64(4, 1, Val.FN_META); // x4 = FnMeta*
+		a.ldst(true, 4, false, false, 16, 4, Val.FM_FLAGS);
+		a.tbz(16, 1, slow, true); // bit 1 = isDerivedCtor -> slow
+		ldr64(17, 4, Val.FM_ENTRY);
+		a.cbz(true, 17, slow); // not yet compiled -> slow
+
+		loadV(5, rb + 1); // ntVal
+		checkTag(5, 6);
+		a.bcond(Asm.NE, slow);
+		a.logicI(0, true, 6, 5, -1, 0xFFFF); // ntFn*
+		ldr64(2, 6, Val.FN_CTOR_PROTO);
+		movI64(16, Val.NULL());
+		a.cmpR(true, 2, 16); a.bcond(Asm.EQ, slow);
+		a.cbz(true, 2, slow);
+
+		// Save (Fn*, ntVal, FnMeta*, jitEntry) across inline bump-alloc
+		a.pair(false, 1, 5, Asm.SP, -32, 1);
+		a.pair(false, 4, 17, Asm.SP, 16, 0);
+		emitInlineNewObj(-1, Val.NULL(), false); // x0 = Val.ofObj(inst)
+		a.pair(true, 4, 17, Asm.SP, 16, 0);
+		a.pair(true, 1, 5, Asm.SP, 32, 2);
+
+		// Save prevNt = *curNewTargetPtr -> x6; write *curNewTargetPtr = ntVal (x5)
+		ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
+		ldr64(6, 16, 0);
+		str64(5, 16, 0);
+
+		// Allocate [old_sp, inst, prevNt, pad] (32B) + dynamic FM_FRAME_BYTES on stack
+		// NOTE: Never clobber x10..x13 (shadow regs) before loadV(argBase + i)!
+		a.ldst(true, 4, false, false, 5, 4, Val.FM_FRAME_BYTES);
+		a.addSubI(0, true, 5, 5, 32);
+		a.movSp(7, Asm.SP);
+		a.addSubR(2, true, 15, 7, 5);
+		a.movSp(Asm.SP, 15);
+		a.pair(false, 7, 0, Asm.SP, 0, 0); // [sp+0]=old_sp, [sp+8]=inst
+		str64(6, Asm.SP, 16);              // [sp+16]=prevNt
+		a.addSubI(0, true, 14, 15, 32);    // x14 = calleeRegs
+
+		// Fill 0..localCount-1 with UNDEF
+		a.ldst(true, 4, false, false, 7, 4, Val.FM_LOCAL_CNT);
+		var fillEnd = a.newLabel(), fillLoop = a.newLabel();
+		a.cbz(false, 7, fillEnd);
+		movI64(8, Val.UNDEF());
+		a.movI(true, 9, 0, 0);
+		a.bind(fillLoop);
+		a.ldstR(false, 8, false, true, 8, 14, 9, true, 3);
+		a.addSubI(0, false, 9, 9, 1);
+		a.cmpR(false, 9, 7);
+		a.bcond(Asm.LO, fillLoop);
+		a.bind(fillEnd);
+
+		if (nargs > 0) {
+			a.ldst(true, 4, false, false, 7, 4, Val.FM_ARG_COUNT);
+			for (i in 0...nargs) {
+				var skipA = a.newLabel();
+				a.cmpI(false, 7, i);
+				a.bcond(Asm.LS, skipA);
+				loadV(8, argBase + i);
+				str64(8, 14, i * 8);
+				a.bind(skipA);
+			}
+		}
+		a.ldst(true, 4, false, false, 7, 4, Val.FM_THIS_REG);
+		a.ldstR(false, 8, false, true, 0, 14, 7, true, 3); // calleeRegs[thisReg] = inst
+
+		a.movR(true, 0, 14);
+		loadGlobalsReg(2);
+		a.movR(true, 3, R_HELP);
+		a.blr(17);
+
+		// Restore prevNt, inst, sp BEFORE checkExc()!
+		ldr64(6, Asm.SP, 16);
+		ldr64(2, Asm.SP, 8);
+		ldr64(16, Asm.SP, 0);
+		a.movSp(Asm.SP, 16);
+		ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
+		str64(6, 16, 0);
+		checkExc();
+		if (inCold) restoreColdShadow() else { clearShadow(); emitInvalidateHotArr(); emitInvalidateRoArr(); }
+		// If ctor returned Obj/Arr/Fn keep x0, else use inst (x2)
+		a.asrI(true, 16, 0, 48);
+		a.addSubI(0, true, 16, 16, 6);
+		a.cmpI(true, 16, 2);
+		a.bcond(Asm.LS, done);
+		a.movR(true, 0, 2);
+		a.bLabel(done);
 	}
 
 	// ---- Ultra-tight Fused GET_PROP + CALL_METHOD for push/pop/charCodeAt/charAt ----
@@ -4892,6 +5147,20 @@ class JitA64 {
 				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, true);
+				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
+				return true;
+
+			case Rt.B_MATH_SIN | Rt.B_MATH_COS if (nargs == 1):
+				var slow = a.newLabel(), done = a.newLabel(), isOk = a.newLabel();
+				guardBuiltin(slow);
+				loadV(0, argBase);
+				a.cmpR(true, 0, R_TINT); a.bcond(Asm.HS, isOk);
+				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.HS, slow);
+				a.bind(isOk);
+				callHelper(bid == Rt.B_MATH_SIN ? H_MATH_SIN : H_MATH_COS);
+				a.bind(done);
+				storeV(ra, 0);
+				setKnownInt(ra, false);
 				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
 				return true;
 

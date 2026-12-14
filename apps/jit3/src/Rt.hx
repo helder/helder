@@ -254,6 +254,10 @@ class Rt {
 		nonEnumMap.remove(Std.string(objPtr.toI64()));
 	}
 
+	static var shapeForInKeys:Map<Int, Ptr> = new Map();
+	static var objProtoEnumEpoch:Int = -1;
+	static var objProtoHasEnum:Bool = false;
+
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
 		markVal(objProto);
 		markVal(arrProto);
@@ -277,8 +281,12 @@ class Rt {
 		markPtr(sObject); markPtr(sFunction); markPtr(sPush); markPtr(sPop);
 		markPtr(sCharCodeAt); markPtr(sCharAt); markPtr(sImul); markPtr(sToJSON);
 		if (!smallIntStrs.isNull()) {
-			for (i in 0...1152) markPtr(Mem.getPtr(smallIntStrs, i * 8));
+			for (i in 0...4224) {
+				var sp = Mem.getPtr(smallIntStrs, i * 8);
+				if (!sp.isNull()) markPtr(sp);
+			}
 		}
+		for (kp in shapeForInKeys) markPtr(kp);
 		for (p in joinActive) markPtr(p);
 		for (p in jsonActive) markPtr(p);
 		markPtr(jGap);
@@ -336,8 +344,8 @@ class Rt {
 		sImul        = Heap.internHx("imul");
 		sToJSON      = Heap.internHx("toJSON");
 
-		smallIntStrs = Heap.rawCalloc(1152 * 8); // -128..1023
-		for (i in 0...1152) {
+		smallIntStrs = Heap.rawCalloc(4224 * 8); // -128..4095 (lazy above 255)
+		for (i in 0...384) {
 			Mem.setPtr(smallIntStrs, i * 8, Heap.internHx(Std.string(i - 128)));
 		}
 
@@ -994,16 +1002,44 @@ class Rt {
 			return Val.UNDEF();
 		}
 		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << 12));
-		// Fast path for Dict-mode objects (e.g. Object.create(null) word counters): skip global interning!
+		// Fast path for objects (dict mode + shaped keyed-object ElemIC!)
 		if (Val.isObj(obj)) {
 			var o = Val.asPtr(obj);
-			if (Mem.getI32(o, Val.OBJ_SHAPE_ID) == 0) {
+			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+			if (sid == 0) {
 				var ks = Val.isStr(key) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
 				var r = Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
 				if (r != Val.HOLE()) return r;
 				var pv = Mem.getI64(o, Val.OBJ_PROTO);
 				return Val.isObj(pv) ? getProp(pv, Heap.internStr(ks)) : Val.UNDEF();
+			} else if (Val.isStr(key)) {
+				var ks = Val.asPtr(key);
+				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
+				var sl = Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), ik);
+				if (sl >= 0) {
+					if (!eic.isNull()) {
+						var oc = Mem.getI32(eic, Val.EIC_OCOUNT);
+						if (oc < Val.EIC_MAX_WAYS) {
+							var dup = false;
+							for (k in 0...oc) {
+								var off = Val.EIC_WAYS + k * Val.EIC_WAY_SIZE;
+								if (Mem.getI32(eic, off) == sid && Mem.getPtr(eic, off + 8) == ik) { dup = true; break; }
+							}
+							if (!dup) {
+								var off = Val.EIC_WAYS + oc * Val.EIC_WAY_SIZE;
+								Mem.setI32(eic, off, sid);
+								Mem.setI32(eic, off + 4, sl);
+								Mem.setPtr(eic, off + 8, ik);
+								Mem.setPtr(eic, off + 16, Ptr.nil());
+								Mem.setI32(eic, Val.EIC_OCOUNT, oc + 1);
+							}
+						}
+					}
+					return Heap.objGetSlot(o, sl);
+				}
+				var pv = Mem.getI64(o, Val.OBJ_PROTO);
+				return Val.isObj(pv) ? getProp(pv, ik) : Val.UNDEF();
 			}
 		}
 		var ks = toStrPtr(key);
@@ -1046,11 +1082,37 @@ class Rt {
 		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << 12));
 		if (Val.isObj(obj)) {
 			var o = Val.asPtr(obj);
-			if (Mem.getI32(o, Val.OBJ_SHAPE_ID) == 0) {
+			var oldSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+			if (oldSid == 0) {
 				var ks = Val.isStr(key) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
 				Heap.dictSet(Mem.getPtr(o, Val.OBJ_SHAPE), ks, val);
 				if (Heap.isProtoObj(o)) Heap.bumpEpoch();
+				return val;
+			} else if (Val.isStr(key)) {
+				var ks = Val.asPtr(key);
+				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
+				var sl = objSetOwn(o, ik, val);
+				var newSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+				if (sl >= 0 && newSid != 0 && !eic.isNull()) {
+					var dstSh = newSid != oldSid ? Mem.getPtr(o, Val.OBJ_SHAPE) : Ptr.nil();
+					var oc = Mem.getI32(eic, Val.EIC_OCOUNT);
+					if (oc < Val.EIC_MAX_WAYS) {
+						var dup = false;
+						for (k in 0...oc) {
+							var off = Val.EIC_WAYS + k * Val.EIC_WAY_SIZE;
+							if (Mem.getI32(eic, off) == oldSid && Mem.getPtr(eic, off + 8) == ik) { dup = true; break; }
+						}
+						if (!dup) {
+							var off = Val.EIC_WAYS + oc * Val.EIC_WAY_SIZE;
+							Mem.setI32(eic, off, oldSid);
+							Mem.setI32(eic, off + 4, sl);
+							Mem.setPtr(eic, off + 8, ik);
+							Mem.setPtr(eic, off + 16, dstSh);
+							Mem.setI32(eic, Val.EIC_OCOUNT, oc + 1);
+						}
+					}
+				}
 				return val;
 			}
 		}
@@ -1208,7 +1270,14 @@ class Rt {
 	}
 
 	public static function intToStrPtr(n:Int):Ptr {
-		if (n >= -128 && n < 1024) return Mem.getPtr(smallIntStrs, (n + 128) * 8);
+		if (n >= -128 && n < 4096) {
+			var idx = n + 128;
+			var cached = Mem.getPtr(smallIntStrs, idx * 8);
+			if (!cached.isNull()) return cached;
+			var s = Heap.internHx(Std.string(n));
+			Mem.setPtr(smallIntStrs, idx * 8, s);
+			return s;
+		}
 		var buf = Mem.stack(16);
 		var neg = n < 0;
 		var u:I64 = neg ? -(n : I64) : (n : I64);
@@ -1554,6 +1623,37 @@ class Rt {
 
 	// ForIn iterator: walks own + prototype chain enumerable keys (deduplicated)
 	public static function forInStart(v:I64):I64 {
+		// O(1) shape-cached fast path for plain shaped objects whose prototype is Object.prototype!
+		if (Val.isObj(v)) {
+			var o = Val.asPtr(v);
+			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+			if (sid != 0 && Mem.getI64(o, Val.OBJ_PROTO) == objProto && (Mem.getU16(o, -2) & 1) == 0) {
+				if (objProtoEnumEpoch != Heap.protoEpoch) {
+					objProtoEnumEpoch = Heap.protoEpoch;
+					var pk = getOwnKeysArr(objProto, false);
+					objProtoHasEnum = Mem.getI32(pk, Val.ARR_LEN) > 0;
+				}
+				if (!objProtoHasEnum) {
+					var cached = shapeForInKeys.get(sid);
+					if (cached == null) {
+						var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
+						var cnt = Mem.getI32(sh, Val.SH_COUNT);
+						var raw = new Array<Ptr>();
+						raw.resize(cnt);
+						var cur = sh;
+						var idx = cnt - 1;
+						while (idx >= 0 && !cur.isNull()) {
+							raw[idx] = Mem.getPtr(cur, Val.SH_KEY);
+							cur = Mem.getPtr(cur, Val.SH_PARENT);
+							idx--;
+						}
+						cached = orderKeys(raw, o, false);
+						shapeForInKeys.set(sid, cached);
+					}
+					return Val.ofCell(Heap.newIter(Val.ofArr(cached), v, Mem.getI32(cached, Val.ARR_LEN), sid));
+				}
+			}
+		}
 		var out = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
 		if (v != Val.NULL() && v != Val.UNDEF()) {
 			var seen = new Map<String, Bool>();
@@ -1597,9 +1697,15 @@ class Rt {
 		var it = Val.asPtr(iterVal);
 		var idx = Mem.getI32(it, 16);
 		var len = Mem.getI32(it, 20);
+		if (idx >= len) return Val.HOLE();
 		var keys = Val.asPtr(Mem.getI64(it, 0));
 		var target = Mem.getI64(it, 8);
 		var kd = Mem.getPtr(keys, Val.ARR_DATA);
+		var origSid = Mem.getI32(it, 24);
+		if (origSid != 0 && Val.isObj(target) && Mem.getI32(Val.asPtr(target), Val.OBJ_SHAPE_ID) == origSid) {
+			Mem.setI32(it, 16, idx + 1);
+			return Mem.getI64(kd, idx * 8);
+		}
 		while (idx < len) {
 			var kv = Mem.getI64(kd, idx * 8);
 			idx++;

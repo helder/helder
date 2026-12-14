@@ -251,6 +251,16 @@ class Gc {
 					if (m != (0 : I64)) markVal(m);
 				}
 			}
+			if (!p.elemIcs.isNull()) {
+				for (i in 0...p.elemIcLen) {
+					var eic = p.elemIcs.add(i * Val.EIC_SIZE);
+					var oc = Mem.getI32(eic, Val.EIC_OCOUNT);
+					if (oc > Val.EIC_MAX_WAYS) oc = Val.EIC_MAX_WAYS;
+					for (k in 0...oc) {
+						markPtr(Mem.getPtr(eic, Val.EIC_WAYS + k * Val.EIC_WAY_SIZE + 8));
+					}
+				}
+			}
 		}
 
 		// 4. JIT-embedded pinned Vals
