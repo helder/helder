@@ -209,7 +209,8 @@ class Val {
 	public static inline var FM_THIS_REG   = 64;
 	public static inline var FM_FRAME_BYTES = 68;
 	public static inline var FM_FLAGS      = 72; // bit 0: isClassCtor/hasCheckCtor/needsNewTarget, bit 1: isDerivedCtor
-	public static inline var FM_SIZE       = 80;
+	public static inline var FM_FAST_ENTRY = 80; // Tier-2 register-arg direct entry (0 if Tier-1 or ineligible)
+	public static inline var FM_SIZE       = 88;
 
 	// PropIC (112 bytes, 6-way polymorphic — covers 6-class ASTs like expr_parser!):
 	// [0]=name(Ptr Str*), [8]=count(i32, 0..6, 7=mega), [12]=epoch(i32)

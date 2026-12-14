@@ -54,6 +54,7 @@ class SsaA64 {
 	inline function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
 	var wbObj0:Int = -1;
 	var wbObj1:Int = -1;
+	var fastEntry:Bool = false;
 
 	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1) {
 		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
@@ -291,6 +292,15 @@ class SsaA64 {
 		deoptLabels = [for (_ in 0...fn.deopts.length) a.newLabel()];
 		epiLabel = a.newLabel();
 		excLabel = a.newLabel();
+		fastEntry = p.argCount <= 4 && !p.virtualArgs;
+		var fastEntryLabel = a.newLabel();
+
+		// Standard entry (FM_ENTRY): load this + arg0..argCount-1 from regs[] into x2..x6, then fall through to fastEntry!
+		if (fastEntry) {
+			ldr64(2, 0, p.thisReg * 8);
+			for (i in 0...p.argCount) ldr64(3 + i, 0, i * 8);
+			a.bind(fastEntryLabel);
+		}
 
 		// ---- Prologue ----
 		// Save only x29, x30, x19, x20 (32B) + actually used callee GPR pairs (x23/24, x25/26) + used callee FPRs!
@@ -463,6 +473,17 @@ class SsaA64 {
 		for (d in fn.deopts) {
 			if (!d.used) continue;
 			a.bind(deoptLabels[d.id]);
+			if (fastEntry) {
+				var hasR = a.newLabel();
+				a.cbz(true, R_REGS, hasR, true); // cbnz R_REGS, hasR
+				subSp((p.numRegs * 8 + 15) & ~15);
+				a.movSp(R_REGS, Asm.SP);
+				if (p.localCount > 0) {
+					movI64(16, Val.UNDEF());
+					for (li in 0...p.localCount) str64(16, R_REGS, li * 8);
+				}
+				a.bind(hasR);
+			}
 			if (d.parentDeoptId < 0) {
 				for (i in 0...d.vregs.length) {
 					if (d.vals[i] >= 0) storeDeoptVal(d.vals[i], R_REGS, d.vregs[i] * 8);
@@ -473,6 +494,7 @@ class SsaA64 {
 				a.movI(false, 2, d.pc, 0);
 				a.movI(false, 3, p.id, 0);
 				callHelper(JitA64.H_DEOPT);
+				if (fastEntry) a.movSp(Asm.SP, 29);
 				a.bLabel(epiLabel);
 			} else {
 				// Collect chain [innermost .. outermost inlined] + root
@@ -528,6 +550,7 @@ class SsaA64 {
 				movI64(3, (chainId : I64));
 				callHelper(JitA64.H_DEOPT_INLINE);
 				if (bufBytes > 0) addSp(bufBytes);
+				if (fastEntry) a.movSp(Asm.SP, 29);
 				a.bLabel(epiLabel);
 			}
 		}
@@ -537,6 +560,7 @@ class SsaA64 {
 		if (!ptr.isNull()) {
 			p.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
+			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, fastEntry ? ptr.add(a.labelPos(fastEntryLabel)) : Ptr.nil());
 		}
 		return ptr;
 	}
@@ -548,7 +572,13 @@ class SsaA64 {
 
 			case SsaOp.PARAM:
 				var d = dstGpr(ins.id, 0);
-				ldr64(d, R_REGS, ins.imm * 8);
+				if (fastEntry) {
+					if (ins.imm == p.thisReg) a.movR(true, d, 2);
+					else if (ins.imm >= 0 && ins.imm < p.argCount) a.movR(true, d, 3 + ins.imm);
+					else movI64(d, Val.UNDEF());
+				} else {
+					ldr64(d, R_REGS, ins.imm * 8);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.CONST_I32:
@@ -962,6 +992,53 @@ class SsaA64 {
 				var u = ins.op == SsaOp.NEG_F64 ? 2 : (ins.op == SsaOp.SQRT_F64 ? 3 : 1);
 				a.fop1(u, fd, f1);
 				putFpr(ins.id, fd);
+
+			case SsaOp.MIN_I32 | SsaOp.MAX_I32:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.cmpR(false, r1, r2);
+				a.csel(false, d, r1, r2, ins.op == SsaOp.MIN_I32 ? Asm.LT : Asm.GT);
+				putGpr(ins.id, d);
+
+			case SsaOp.MIN_F64 | SsaOp.MAX_F64:
+				var f1 = getFpr(ins.a, 0), f2 = getFpr(ins.b, 1);
+				var fd = dstFpr(ins.id, 0);
+				var enc = ins.op == SsaOp.MAX_F64 ? 0x1E604800 : 0x1E605800; // FMAX / FMIN (IEEE-754 NaN & ±0 exact!)
+				a.b.u32(enc | ((f2 & 31) << 16) | ((f1 & 31) << 5) | (fd & 31));
+				putFpr(ins.id, fd);
+
+			case SsaOp.STR_CHARCODEAT:
+				var rs = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var dl = deoptLabels[ins.deoptId];
+				checkTag(rs, 3); a.bcond(Asm.NE, dl); // T_STR (-3)
+				a.logicI(0, true, 16, rs, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
+				a.tbz(17, 1, dl, true); // UTF-16 -> deopt
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
+				a.cmpR(false, ri, 17); a.bcond(Asm.HS, dl); // OOB -> deopt
+				a.addSubI(0, true, 16, 16, Val.STR_DATA);
+				a.ldstR(true, 1, false, false, d, 16, ri, false, 6); // ldrb wd, [x16, wi, sxtw]
+				putGpr(ins.id, d);
+
+			case SsaOp.STR_CHARAT:
+				var rs = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var dl = deoptLabels[ins.deoptId];
+				checkTag(rs, 3); a.bcond(Asm.NE, dl); // T_STR (-3)
+				a.logicI(0, true, 16, rs, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
+				a.tbz(17, 1, dl, true); // UTF-16 -> deopt
+				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
+				a.cmpR(false, ri, 17); a.bcond(Asm.HS, dl); // OOB -> deopt
+				a.addSubI(0, true, 16, 16, Val.STR_DATA);
+				a.ldstR(true, 1, false, false, 17, 16, ri, false, 6);
+				a.cmpI(false, 17, 128); a.bcond(Asm.HS, dl); // non-ASCII -> deopt
+				ldr64(16, R_HELP, JitA64.H_CONST_ASCII1 * 8);
+				a.ldstR(true, 8, false, true, d, 16, 17, true, 3);
+				movI64(16, Val.TAG_STR());
+				a.logicR(1, true, d, d, 16);
+				putGpr(ins.id, d);
 
 			// ---- Comparisons -> BOOL ----
 			case SsaOp.CMP_I32:
@@ -2132,24 +2209,61 @@ class SsaA64 {
 				ldr64(6, 16, 0);
 				str64(5, 16, 0);
 
-				var fbytes = (callP.numRegs * 8 + 15) & ~15;
 				a.pair(false, 0, 6, Asm.SP, -16, 1); // save (inst, prevNt)
-				subSp(fbytes);
-				a.movSp(3, Asm.SP);
-				str64(0, 3, callP.thisReg * 8);
 				var copyN = nargs < callP.argCount ? nargs : callP.argCount;
-				for (i in 0...copyN) {
-					getGprIn(ins.args[i], 4);
-					str64(4, 3, i * 8);
+				if (callP.argCount <= 4 && !callP.virtualArgs) {
+					var useStdN = a.newLabel(), doneN = a.newLabel();
+					ldr64(16, 1, Val.FN_META);
+					ldr64(17, 16, Val.FM_FAST_ENTRY);
+					a.cbz(true, 17, useStdN);
+					a.movR(true, 2, 0); // x2 = inst (this)
+					for (i in 0...copyN) getGprIn(ins.args[i], 3 + i);
+					if (copyN < callP.argCount) {
+						movI64(16, Val.UNDEF());
+						for (i in copyN...callP.argCount) a.movR(true, 3 + i, 16);
+					}
+					a.movI(true, 0, 0, 0);
+					a.blr(17);
+					a.bind(doneN);
+					cold.push(() -> {
+						a.bind(useStdN);
+						ldr64(16, 1, Val.FN_META);
+						ldr64(17, 16, Val.FM_ENTRY);
+						var fbytes = (callP.numRegs * 8 + 15) & ~15;
+						subSp(fbytes);
+						a.movSp(3, Asm.SP);
+						str64(0, 3, callP.thisReg * 8);
+						for (i in 0...copyN) {
+							getGprIn(ins.args[i], 4);
+							str64(4, 3, i * 8);
+						}
+						if (copyN < callP.localCount) {
+							movI64(4, Val.UNDEF());
+							for (i in copyN...callP.localCount) str64(4, 3, i * 8);
+						}
+						a.movR(true, 0, 3);
+						a.blr(17);
+						addSp(fbytes);
+						a.bLabel(doneN);
+					});
+				} else {
+					var fbytes = (callP.numRegs * 8 + 15) & ~15;
+					subSp(fbytes);
+					a.movSp(3, Asm.SP);
+					str64(0, 3, callP.thisReg * 8);
+					for (i in 0...copyN) {
+						getGprIn(ins.args[i], 4);
+						str64(4, 3, i * 8);
+					}
+					if (copyN < callP.localCount) {
+						movI64(4, Val.UNDEF());
+						for (i in copyN...callP.localCount) str64(4, 3, i * 8);
+					}
+					a.movR(true, 0, 3);
+					// x1 = Fn* already, x17 = FM_ENTRY already; R_GLOB/R_HELP pinned by jitEntryTramp!
+					a.blr(17);
+					addSp(fbytes);
 				}
-				if (copyN < callP.localCount) {
-					movI64(4, Val.UNDEF());
-					for (i in copyN...callP.localCount) str64(4, 3, i * 8);
-				}
-				a.movR(true, 0, 3);
-				// x1 = Fn* already, x17 = FM_ENTRY already; R_GLOB/R_HELP pinned by jitEntryTramp!
-				a.blr(17);
-				addSp(fbytes);
 				a.pair(true, 2, 6, Asm.SP, 16, 2); // x2 = inst, x6 = prevNt
 				ldr64(16, R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8);
 				str64(6, 16, 0);
@@ -2236,36 +2350,77 @@ class SsaA64 {
 				else { a.movI(false, 17, pid, 0); a.cmpR(false, 16, 17); }
 				a.bcond(Asm.NE, nextL);
 				ldr64(16, 1, Val.FN_META);
-				ldr64(17, 16, Val.FM_ENTRY);
-				a.cbz(true, 17, slow);
-
-				var fbytes = (cp.numRegs * 8 + 15) & ~15;
-				subSp(fbytes);
-				a.movSp(3, Asm.SP);
-				if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
-				str64(4, 3, cp.thisReg * 8);
-				var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-				for (i in 0...copyN) {
-					getGprIn(ins.args[i], 4);
-					str64(4, 3, i * 8);
-				}
-				if (copyN < cp.localCount) {
-					movI64(4, Val.UNDEF());
-					for (i in copyN...cp.localCount) str64(4, 3, i * 8);
-				}
-				if (cp.virtualArgs) {
-					for (i in 0...nargs) {
-						getGprIn(ins.args[i], 4);
-						str64(4, 3, (cp.vaBaseReg + i) * 8);
+				if (cp.argCount <= 4 && !cp.virtualArgs) {
+					var useStd = a.newLabel(), callDone = a.newLabel();
+					ldr64(17, 16, Val.FM_FAST_ENTRY);
+					a.cbz(true, 17, useStd);
+					// Register-arg JIT-to-JIT fast call: x0=0 (lazy regs[]), x1=Fn*, x2=this, x3..x6=arg0..arg3!
+					if (isMeth) getGprIn(ins.a, 2) else movI64(2, Val.UNDEF());
+					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+					for (i in 0...copyN) getGprIn(ins.args[i], 3 + i);
+					if (copyN < cp.argCount) {
+						movI64(16, Val.UNDEF());
+						for (i in copyN...cp.argCount) a.movR(true, 3 + i, 16);
 					}
-					movI64(4, Val.ofInt(nargs));
-					str64(4, 3, cp.vaLenReg * 8);
+					a.movI(true, 0, 0, 0);
+					a.blr(17);
+					a.bind(callDone);
+					checkExc();
+					cold.push(() -> {
+						a.bind(useStd);
+						ldr64(16, 1, Val.FN_META);
+						ldr64(17, 16, Val.FM_ENTRY);
+						a.cbz(true, 17, slow);
+						var fbytes = (cp.numRegs * 8 + 15) & ~15;
+						subSp(fbytes);
+						a.movSp(3, Asm.SP);
+						if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
+						str64(4, 3, cp.thisReg * 8);
+						for (i in 0...copyN) {
+							getGprIn(ins.args[i], 4);
+							str64(4, 3, i * 8);
+						}
+						if (copyN < cp.localCount) {
+							movI64(4, Val.UNDEF());
+							for (i in copyN...cp.localCount) str64(4, 3, i * 8);
+						}
+						a.movR(true, 0, 3);
+						a.blr(17);
+						addSp(fbytes);
+						a.bLabel(callDone);
+					});
+				} else {
+					ldr64(17, 16, Val.FM_ENTRY);
+					a.cbz(true, 17, slow);
+
+					var fbytes = (cp.numRegs * 8 + 15) & ~15;
+					subSp(fbytes);
+					a.movSp(3, Asm.SP);
+					if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
+					str64(4, 3, cp.thisReg * 8);
+					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+					for (i in 0...copyN) {
+						getGprIn(ins.args[i], 4);
+						str64(4, 3, i * 8);
+					}
+					if (copyN < cp.localCount) {
+						movI64(4, Val.UNDEF());
+						for (i in copyN...cp.localCount) str64(4, 3, i * 8);
+					}
+					if (cp.virtualArgs) {
+						for (i in 0...nargs) {
+							getGprIn(ins.args[i], 4);
+							str64(4, 3, (cp.vaBaseReg + i) * 8);
+						}
+						movI64(4, Val.ofInt(nargs));
+						str64(4, 3, cp.vaLenReg * 8);
+					}
+					a.movR(true, 0, 3);
+					// x1 = Fn* already; R_GLOB/R_HELP pinned by jitEntryTramp!
+					a.blr(17);
+					addSp(fbytes);
+					checkExc();
 				}
-				a.movR(true, 0, 3);
-				// x1 = Fn* already; R_GLOB/R_HELP pinned by jitEntryTramp!
-				a.blr(17);
-				addSp(fbytes);
-				checkExc();
 				if (ti + 1 < targets.length) {
 					a.bLabel(done);
 					a.bind(nextL);

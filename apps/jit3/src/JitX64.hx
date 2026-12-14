@@ -131,6 +131,7 @@ class JitX64 {
 		if (!entry.isNull()) {
 			p.tier1Entry = entry;
 			Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
+			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 			p.icChecksum = JitA64.computeIcChecksum(p);
 		} else {
@@ -201,7 +202,10 @@ class JitX64 {
 		if (entry.isNull() && !p.virtualArgs) {
 			var j = new JitX64(p, -1);
 			entry = j.compile();
-			if (!entry.isNull()) p.tier1Entry = entry;
+			if (!entry.isNull()) {
+				p.tier1Entry = entry;
+				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+			}
 		}
 		JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		JitA64.compileCount++;

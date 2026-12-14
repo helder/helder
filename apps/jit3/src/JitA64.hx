@@ -378,7 +378,10 @@ class JitA64 {
 		if (ptr.isNull() && !p.virtualArgs) {
 			var c = new JitA64(p, -1);
 			ptr = c.build();
-			if (!ptr.isNull()) p.tier1Entry = ptr;
+			if (!ptr.isNull()) {
+				p.tier1Entry = ptr;
+				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+			}
 		}
 		compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		if (!ptr.isNull()) {
@@ -726,17 +729,21 @@ class JitA64 {
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${p.name}#${p.id}\n');
 			} else if (!p.tier1Entry.isNull()) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
+				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 				p.isTier2 = false;
 			} else if (p.virtualArgs) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, Ptr.nil());
+				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
 				p.isTier2 = false;
 			}
 		} else if (!p.tier1Entry.isNull()) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
+			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			p.isTier2 = false;
 		} else if (p.virtualArgs) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, Ptr.nil());
+			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
 			p.isTier2 = false;
 		}
@@ -805,10 +812,12 @@ class JitA64 {
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${rootP.name}#${rootP.id}\n');
 			} else if (!rootP.tier1Entry.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, rootP.tier1Entry);
+				Mem.setPtr(rootP.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 				rootP.isTier2 = false;
 			}
 		} else if (!rootP.tier1Entry.isNull()) {
 			Mem.setPtr(rootP.meta, Val.FM_ENTRY, rootP.tier1Entry);
+			Mem.setPtr(rootP.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			rootP.isTier2 = false;
 		}
 		return finalRes;

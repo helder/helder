@@ -850,6 +850,72 @@ class SsaX64 {
 				a.sdRR(0x51, Asm.XMM0, f1);
 				putFpr(ins.id, Asm.XMM0);
 
+			case SsaOp.MIN_I32 | SsaOp.MAX_I32:
+				getGprIn(ins.a, Asm.RAX);
+				var r2 = getGpr(ins.b, Asm.RCX);
+				var done = a.newLabel();
+				a.aluRR(Asm.CMP, 4, Asm.RAX, r2);
+				a.jcc(ins.op == SsaOp.MIN_I32 ? CC.LE : CC.GE, done);
+				a.movRR(4, Asm.RAX, r2);
+				a.bind(done);
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.MIN_F64 | SsaOp.MAX_F64:
+				var isMax = ins.op == SsaOp.MAX_F64;
+				var f1 = getFpr(ins.a, Asm.XMM0);
+				if (f1 != Asm.XMM0) a.movsdRR(Asm.XMM0, f1);
+				var f2 = getFpr(ins.b, Asm.XMM0 + 1);
+				var done = a.newLabel(), nanL = a.newLabel(), eqL = a.newLabel();
+				a.ucomisdRR(Asm.XMM0, f2);
+				a.jcc(CC.P, nanL);
+				a.jcc(isMax ? CC.A : CC.B, done);
+				a.jcc(CC.E, eqL);
+				a.movsdRR(Asm.XMM0, f2);
+				a.jmp(done);
+				a.bind(nanL);
+				a.sdRR(0x58, Asm.XMM0, f2); // addsd -> NaN
+				a.jmp(done);
+				a.bind(eqL);
+				// Exact ±0 handling: max(-0,+0)=+0 (AND bits), min(-0,+0)=-0 (OR bits)
+				a.movqRX(Asm.RAX, Asm.XMM0);
+				a.movqRX(Asm.RCX, f2);
+				a.aluRR(isMax ? Asm.AND : Asm.OR, 8, Asm.RAX, Asm.RCX);
+				a.movqXR(Asm.XMM0, Asm.RAX);
+				a.bind(done);
+				putFpr(ins.id, Asm.XMM0);
+
+			case SsaOp.STR_CHARCODEAT:
+				var rs = getGpr(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				var dl = deoptLabels[ins.deoptId];
+				checkTag(rs, 3); a.jcc(CC.NE, dl);
+				untagPtr(Asm.RDX, rs);
+				a.load(4, Asm.R11, new M(Asm.RDX, Val.STR_FLAGS));
+				a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, dl);
+				a.movRR(4, Asm.RCX, Asm.RCX);
+				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
+				a.movzx8(Asm.RAX, new M(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.STR_CHARAT:
+				var rs = getGpr(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				var dl = deoptLabels[ins.deoptId];
+				checkTag(rs, 3); a.jcc(CC.NE, dl);
+				untagPtr(Asm.RDX, rs);
+				a.load(4, Asm.R11, new M(Asm.RDX, Val.STR_FLAGS));
+				a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, dl);
+				a.movRR(4, Asm.RCX, Asm.RCX);
+				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
+				a.movzx8(Asm.RCX, new M(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
+				a.aluRI(Asm.CMP, 4, Asm.RCX, 128); a.jcc(CC.AE, dl);
+				a.load(8, Asm.R10, new M(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RDX, new M(Asm.R10, JitA64.H_CONST_ASCII1 * 8));
+				a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+				movI64(Asm.RCX, Val.TAG_STR());
+				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
+				putGpr(ins.id, Asm.RAX);
+
 			case SsaOp.ABS_F64:
 				var f1 = getFpr(ins.a, Asm.XMM0);
 				a.movqRX(Asm.RAX, f1);

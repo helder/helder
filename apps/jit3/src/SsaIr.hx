@@ -130,6 +130,12 @@ class SsaOp {
 	public static inline var VIRTUAL_ARGS     = 97; // virtual `arguments` marker -> VAL (never materialized)
 	public static inline var ARGS_LEN         = 98; // -> I32 (reads argc from regs[vaLenReg])
 	public static inline var ARGS_GET         = 99; // a = idx(I32) -> VAL (bounds-checked regs[vaBaseReg + idx])
+	public static inline var STR_CHARCODEAT   = 100; // a = str(VAL), b = idx(I32), deoptId -> I32 (Latin-1 fast path)
+	public static inline var STR_CHARAT       = 101; // a = str(VAL), b = idx(I32), deoptId -> VAL (Latin-1 ASCII fast path)
+	public static inline var MIN_I32          = 102; // a = I32, b = I32 -> I32
+	public static inline var MAX_I32          = 103; // a = I32, b = I32 -> I32
+	public static inline var MIN_F64          = 104; // a = F64, b = F64 -> F64
+	public static inline var MAX_F64          = 105; // a = F64, b = F64 -> F64
 
 	public static inline function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
@@ -143,7 +149,8 @@ class SsaOp {
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL
-			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB;
+			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
+			|| op == STR_CHARCODEAT || op == STR_CHARAT;
 	}
 
 	public static inline function hasResult(op:Int):Bool {
@@ -972,12 +979,21 @@ class SsaBuilder {
 
 					case IrOp.INC | IrOp.DEC:
 						var va = readVal(ra);
-						var ia = ensureI32(va, pc);
-						var one = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
-						one.imm = 1;
-						var r = fn.addInst(b, op == IrOp.INC ? SsaOp.ADD_I32_OVF : SsaOp.SUB_I32_OVF, SsaRep.I32);
-						r.a = ia; r.b = one.id; r.deoptId = deoptAt(pc);
-						cur[ra] = boxIfNeeded(r.id);
+						if (p.hasDeoptedPc(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
+							var fa = ensureF64(va, pc);
+							var one = fn.addInst(b, SsaOp.CONST_F64, SsaRep.F64);
+							one.imm64 = Val.ofDbl(1.0);
+							var r = fn.addInst(b, op == IrOp.INC ? SsaOp.ADD_F64 : SsaOp.SUB_F64, SsaRep.F64);
+							r.a = fa; r.b = one.id;
+							cur[ra] = boxIfNeeded(r.id);
+						} else {
+							var ia = ensureI32(va, pc);
+							var one = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
+							one.imm = 1;
+							var r = fn.addInst(b, op == IrOp.INC ? SsaOp.ADD_I32_OVF : SsaOp.SUB_I32_OVF, SsaRep.I32);
+							r.a = ia; r.b = one.id; r.deoptId = deoptAt(pc);
+							cur[ra] = boxIfNeeded(r.id);
+						}
 
 					case IrOp.POST_INC | IrOp.POST_DEC:
 						var va = readVal(rb);
@@ -1386,6 +1402,37 @@ class SsaBuilder {
 							var r = fn.addInst(b, SsaOp.MUL_I32, SsaRep.I32);
 							r.a = ia; r.b = ib;
 							cur[ra] = boxIfNeeded(r.id);
+						} else if ((bid == Rt.B_MATH_MAX || bid == Rt.B_MATH_MIN) && nargs == 2) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var va = readVal(argBase), vb = readVal(argBase + 1);
+							if (fn.insts[va].rep == SsaRep.I32 && fn.insts[vb].rep == SsaRep.I32) {
+								var r = fn.addInst(b, bid == Rt.B_MATH_MAX ? SsaOp.MAX_I32 : SsaOp.MIN_I32, SsaRep.I32);
+								r.a = va; r.b = vb;
+								cur[ra] = boxIfNeeded(r.id);
+							} else {
+								var fa = ensureF64(va, pc);
+								var fb = ensureF64(vb, pc);
+								var r = fn.addInst(b, bid == Rt.B_MATH_MAX ? SsaOp.MAX_F64 : SsaOp.MIN_F64, SsaRep.F64);
+								r.a = fa; r.b = fb;
+								cur[ra] = boxIfNeeded(r.id);
+							}
+						} else if (isMeth && bid == Rt.B_STR_CHARCODEAT && nargs == 1 && !p.hasDeoptedPc(pc)) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var sVal = boxIfNeeded(readVal(rb));
+							var idxI = ensureI32(readVal(argBase), pc);
+							var r = fn.addInst(b, SsaOp.STR_CHARCODEAT, SsaRep.I32);
+							r.a = sVal; r.b = idxI; r.deoptId = deoptAt(pc);
+							cur[ra] = boxIfNeeded(r.id);
+						} else if (isMeth && bid == Rt.B_STR_CHARAT && nargs == 1 && !p.hasDeoptedPc(pc)) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var sVal = boxIfNeeded(readVal(rb));
+							var idxI = ensureI32(readVal(argBase), pc);
+							var r = fn.addInst(b, SsaOp.STR_CHARAT, SsaRep.VAL);
+							r.a = sVal; r.b = idxI; r.deoptId = deoptAt(pc);
+							cur[ra] = r.id;
 						} else if (isMeth && bid == Rt.B_ARR_PUSH && nargs == 1) {
 							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
 							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
