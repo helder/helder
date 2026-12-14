@@ -229,6 +229,20 @@ class Proto {
 	public var recompileCount:Int = 0;
 	public var icChecksum:Int = 0;
 	public var optProto:Proto = null;
+	public var sawDbl:Array<Bool> = null;
+
+	public inline function markDbl(pc:Int) {
+		if (sawDbl == null) {
+			sawDbl = new Array<Bool>();
+			sawDbl.resize(insLen);
+			for (i in 0...insLen) sawDbl[i] = false;
+		}
+		if (pc >= 0 && pc < sawDbl.length) sawDbl[pc] = true;
+	}
+
+	public inline function hasSawDbl(pc:Int):Bool {
+		return sawDbl != null && pc >= 0 && pc < sawDbl.length && sawDbl[pc];
+	}
 
 	public function new(id:Int, name:String) {
 		this.id = id;

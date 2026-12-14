@@ -226,6 +226,7 @@ class Vm {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
 					}
+					if (Val.isDbl(r) || Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
 					Mem.setI64(regs, a * 8, r);
 
 				case IrOp.ADD_I32:
@@ -264,24 +265,43 @@ class Vm {
 					}
 
 				case IrOp.ADD_K:
-					var r = Rt.addVals(Mem.getI64(regs, b * 8), Mem.getI64(consts, c * 8));
+					var va = Mem.getI64(regs, b * 8);
+					var vb = Mem.getI64(consts, c * 8);
+					var r = Rt.addVals(va, vb);
 					if (r == Val.EXC()) {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
 					}
+					if (Val.isDbl(r) || Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
 					Mem.setI64(regs, a * 8, r);
 
 				case IrOp.SUB:
-					Mem.setI64(regs, a * 8, Rt.subVals(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8)));
+					var va = Mem.getI64(regs, b * 8);
+					var vb = Mem.getI64(regs, c * 8);
+					var r = Rt.subVals(va, vb);
+					if (Val.isDbl(r) || Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					Mem.setI64(regs, a * 8, r);
 
 				case IrOp.SUB_K:
-					Mem.setI64(regs, a * 8, Rt.subVals(Mem.getI64(regs, b * 8), Mem.getI64(consts, c * 8)));
+					var va = Mem.getI64(regs, b * 8);
+					var vb = Mem.getI64(consts, c * 8);
+					var r = Rt.subVals(va, vb);
+					if (Val.isDbl(r) || Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					Mem.setI64(regs, a * 8, r);
 
 				case IrOp.MUL:
-					Mem.setI64(regs, a * 8, Rt.mulVals(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8)));
+					var va = Mem.getI64(regs, b * 8);
+					var vb = Mem.getI64(regs, c * 8);
+					var r = Rt.mulVals(va, vb);
+					if (Val.isDbl(r) || Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					Mem.setI64(regs, a * 8, r);
 
 				case IrOp.MUL_K:
-					Mem.setI64(regs, a * 8, Rt.mulVals(Mem.getI64(regs, b * 8), Mem.getI64(consts, c * 8)));
+					var va = Mem.getI64(regs, b * 8);
+					var vb = Mem.getI64(consts, c * 8);
+					var r = Rt.mulVals(va, vb);
+					if (Val.isDbl(r) || Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					Mem.setI64(regs, a * 8, r);
 
 				case IrOp.DIV:
 					Mem.setI64(regs, a * 8, Rt.divVals(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8)));
@@ -319,6 +339,7 @@ class Vm {
 						else if (iv == -2147483647 - 1) Mem.setI64(regs, a * 8, Val.ofDbl(2147483648.0));
 						else Mem.setI64(regs, a * 8, Val.ofInt(-iv));
 					} else {
+						if (Val.isDbl(v)) p.markDbl(pc - 1);
 						Mem.setI64(regs, a * 8, Val.ofDbl(-Rt.toNum(v)));
 					}
 
@@ -354,10 +375,10 @@ class Vm {
 					}
 
 				// ---- Comparisons ----
-				case IrOp.LT:   Mem.setI64(regs, a * 8, Val.ofBool(Rt.relCmp(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8), 0)));
-				case IrOp.LTE:  Mem.setI64(regs, a * 8, Val.ofBool(Rt.relCmp(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8), 1)));
-				case IrOp.GT:   Mem.setI64(regs, a * 8, Val.ofBool(Rt.relCmp(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8), 2)));
-				case IrOp.GTE:  Mem.setI64(regs, a * 8, Val.ofBool(Rt.relCmp(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8), 3)));
+				case IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE:
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					if (Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					Mem.setI64(regs, a * 8, Val.ofBool(Rt.relCmp(va, vb, op - IrOp.LT)));
 				case IrOp.EQ:   Mem.setI64(regs, a * 8, Val.ofBool(Rt.looseEq(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))));
 				case IrOp.NEQ:  Mem.setI64(regs, a * 8, Val.ofBool(!Rt.looseEq(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))));
 				case IrOp.SEQ:  Mem.setI64(regs, a * 8, Val.ofBool(Rt.strictEq(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))));
@@ -409,7 +430,9 @@ class Vm {
 					}
 
 				case IrOp.LT_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 0)) {
+					var va = Mem.getI64(regs, a * 8), vb = Mem.getI64(regs, b * 8);
+					if (Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					if (Rt.relCmp(va, vb, 0)) {
 						if (c < pc && jitEnabled && jitCompileOsr != null && catchTop == 0) {
 							var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
 							Mem.setI32(meta, Val.FM_HOT, hc);
@@ -420,45 +443,31 @@ class Vm {
 						}
 						pc = c;
 					}
-				case IrOp.LTE_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 1)) pc = c;
-				case IrOp.GT_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 2)) pc = c;
-				case IrOp.GTE_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 3)) pc = c;
+				case IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP:
+					var va = Mem.getI64(regs, a * 8), vb = Mem.getI64(regs, b * 8);
+					if (Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					if (Rt.relCmp(va, vb, op - IrOp.LT_JMP)) pc = c;
 				case IrOp.SEQ_JMP:
 					if (Rt.strictEq(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8))) pc = c;
 				case IrOp.SNEQ_JMP:
 					if (!Rt.strictEq(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8))) pc = c;
-				case IrOp.NLT_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 0)) pc = c;
-				case IrOp.NLTE_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 1)) pc = c;
-				case IrOp.NGT_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 2)) pc = c;
-				case IrOp.NGTE_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), 3)) pc = c;
+				case IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP:
+					var va = Mem.getI64(regs, a * 8), vb = Mem.getI64(regs, b * 8);
+					if (Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					if (!Rt.relCmp(va, vb, op - IrOp.NLT_JMP)) pc = c;
 
-				case IrOp.LT_K_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 0)) pc = c;
-				case IrOp.LTE_K_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 1)) pc = c;
-				case IrOp.GT_K_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 2)) pc = c;
-				case IrOp.GTE_K_JMP:
-					if (Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 3)) pc = c;
+				case IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP:
+					var va = Mem.getI64(regs, a * 8), vb = Mem.getI64(consts, b * 8);
+					if (Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					if (Rt.relCmp(va, vb, op - IrOp.LT_K_JMP)) pc = c;
 				case IrOp.SEQ_K_JMP:
 					if (Rt.strictEq(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8))) pc = c;
 				case IrOp.SNEQ_K_JMP:
 					if (!Rt.strictEq(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8))) pc = c;
-				case IrOp.NLT_K_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 0)) pc = c;
-				case IrOp.NLTE_K_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 1)) pc = c;
-				case IrOp.NGT_K_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 2)) pc = c;
-				case IrOp.NGTE_K_JMP:
-					if (!Rt.relCmp(Mem.getI64(regs, a * 8), Mem.getI64(consts, b * 8), 3)) pc = c;
+				case IrOp.NLT_K_JMP | IrOp.NLTE_K_JMP | IrOp.NGT_K_JMP | IrOp.NGTE_K_JMP:
+					var va = Mem.getI64(regs, a * 8), vb = Mem.getI64(consts, b * 8);
+					if (Val.isDbl(va) || Val.isDbl(vb)) p.markDbl(pc - 1);
+					if (!Rt.relCmp(va, vb, op - IrOp.NLT_K_JMP)) pc = c;
 
 				case IrOp.SWITCH_INT:
 					var tbl = p.switches[c];

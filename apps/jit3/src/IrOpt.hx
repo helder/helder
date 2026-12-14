@@ -2107,6 +2107,8 @@ class IrOpt {
 		var outRa:Array<Int> = [];
 		var outRb:Array<Int> = [];
 		var outC:Array<Int> = [];
+		var outDbl:Array<Bool> = [];
+		var anyOutDbl = false;
 		var outConsts:Array<I64> = [for (i in 0...p.constsLen) Mem.getI64(p.consts, i * 8)];
 		// Copy existing PropIC / CallIC / ElemIC records as raw byte-copied descriptors
 		var propIcSources:Array<{src:Ptr, idx:Int}> = [for (i in 0...p.propIcLen) {src: p.propIcs, idx: i}];
@@ -2160,17 +2162,18 @@ class IrOpt {
 		var fRa:Array<Int> = [];
 		var fRb:Array<Int> = [];
 		var fC:Array<Int> = [];
+		var fDbl:Array<Bool> = [];
 		var vobjCtorFn:Map<Int, Ptr> = new Map();
 		var vobjNtEqCallee:Map<Int, Bool> = new Map();
 		var fMovRoot:Map<Int, Int> = new Map();
 		var totalSraCount = 0;
 
-		function emitF(op:Int, ra:Int, rb:Int, c:Int) {
+		function emitF(op:Int, ra:Int, rb:Int, c:Int, dbl:Bool = false) {
 			if (op == IrOp.MOV) {
 				var rr = fMovRoot.exists(rb) ? fMovRoot.get(rb) : rb;
 				fMovRoot.set(ra, rr);
 			}
-			fOps.push(op); fRa.push(ra); fRb.push(rb); fC.push(c);
+			fOps.push(op); fRa.push(ra); fRb.push(rb); fC.push(c); fDbl.push(dbl);
 		}
 
 		// Recursively emit an instruction or inline a pure JS call into fOps/fRa/fRb/fC
@@ -2281,7 +2284,7 @@ class IrOpt {
 							case _:
 								return false;
 						}
-						emitF(cop, mra, mrb, mc);
+						emitF(cop, mra, mrb, mc, cp.hasSawDbl(ipc));
 					}
 					if (!hadRet) {
 						if (isNew) emitF(IrOp.MOV, dstVreg, vObj, 0)
@@ -2335,6 +2338,9 @@ class IrOpt {
 				outRa.push((w0 >>> 8) & 0xFFF);
 				outRb.push((w0 >>> 20) & 0xFFF);
 				outC.push(Mem.getI32(pIns, pc * 8 + 4));
+				var d0 = p.hasSawDbl(pc);
+				outDbl.push(d0);
+				if (d0) anyOutDbl = true;
 				pc++;
 				continue;
 			}
@@ -2346,7 +2352,7 @@ class IrOpt {
 			var savePropLen = propIcSources.length;
 			var saveCallLen = callIcSources.length;
 			var saveElemLen = elemIcSources.length;
-			fOps.resize(0); fRa.resize(0); fRb.resize(0); fC.resize(0);
+			fOps.resize(0); fRa.resize(0); fRb.resize(0); fC.resize(0); fDbl.resize(0);
 			vobjCtorFn = new Map();
 			vobjNtEqCallee = new Map();
 			fMovRoot = new Map();
@@ -2388,7 +2394,7 @@ class IrOpt {
 						case _:
 							sliceOk = false; break;
 					}
-					emitF(sop, mra, mrb, mc);
+					emitF(sop, mra, mrb, mc, p.hasSawDbl(spc));
 				}
 				if (nextVreg > 240 || fOps.length > 180) { sliceOk = false; break; }
 			}
@@ -2407,6 +2413,9 @@ class IrOpt {
 					outRa.push((w0 >>> 8) & 0xFFF);
 					outRb.push((w0 >>> 20) & 0xFFF);
 					outC.push(Mem.getI32(pIns, spc * 8 + 4));
+					var ds = p.hasSawDbl(spc);
+					outDbl.push(ds);
+					if (ds) anyOutDbl = true;
 				}
 				pc = sliceEnd;
 				continue;
@@ -2686,25 +2695,28 @@ class IrOpt {
 			var fastStart = outOps.length;
 			if (needsEpochGuard) {
 				if (epochConstIdx < 0) epochConstIdx = addConstVal(Val.ofInt(curEpoch));
-				outOps.push(IrOp.GUARD_EPOCH); outRa.push(0); outRb.push(epochConstIdx); outC.push(SLOW_SENTINEL);
+				outOps.push(IrOp.GUARD_EPOCH); outRa.push(0); outRb.push(epochConstIdx); outC.push(SLOW_SENTINEL); outDbl.push(false);
 			}
 			for (fi in 0...fOps.length) {
 				var op = fOps[fi];
 				if (op == IrOp.NOP) continue;
 				outOps.push(op); outRa.push(fRa[fi]); outRb.push(fRb[fi]); outC.push(fC[fi]);
+				var fd = fDbl[fi];
+				outDbl.push(fd);
+				if (fd) anyOutDbl = true;
 			}
 			// Commit modified live-out caller vregs (after ALL guards passed!)
 			for (v in 0...numRegs) {
 				if (modified[v] && liveOut[v]) {
 					var src = mapCmp(resolveC(curMap[v]));
 					if (src != v) {
-						outOps.push(IrOp.MOV); outRa.push(v); outRb.push(src); outC.push(0);
+						outOps.push(IrOp.MOV); outRa.push(v); outRb.push(src); outC.push(0); outDbl.push(false);
 					}
 				}
 			}
 			if (compactNext > maxVreg) maxVreg = compactNext;
 			var jmpDonePos = outOps.length;
-			outOps.push(IrOp.JMP); outRa.push(0); outRb.push(0); outC.push(DONE_SENTINEL);
+			outOps.push(IrOp.JMP); outRa.push(0); outRb.push(0); outC.push(DONE_SENTINEL); outDbl.push(false);
 
 			// Slow fallback: exact original slice [pc .. sliceEnd - 1]
 			var slowPc = outOps.length;
@@ -2714,6 +2726,9 @@ class IrOpt {
 				outRa.push((w0 >>> 8) & 0xFFF);
 				outRb.push((w0 >>> 20) & 0xFFF);
 				outC.push(Mem.getI32(pIns, spc * 8 + 4));
+				var ds = p.hasSawDbl(spc);
+				outDbl.push(ds);
+				if (ds) anyOutDbl = true;
 			}
 			var donePc = outOps.length;
 
@@ -2759,6 +2774,7 @@ class IrOpt {
 		opt.meta = p.meta;
 
 		opt.insLen = outOps.length;
+		opt.sawDbl = anyOutDbl ? outDbl : null;
 		opt.ins = Heap.rawCalloc(opt.insLen * 8);
 		for (i in 0...opt.insLen) {
 			var w0 = (outOps[i] & 0xFF) | ((outRa[i] & 0xFFF) << 8) | ((outRb[i] & 0xFFF) << 20);

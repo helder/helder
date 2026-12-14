@@ -150,6 +150,12 @@ class JitX64 {
 	var fusedCallPic:Map<Int, Int>;
 	var pinVreg:Int = -1;
 	var win:Bool;
+	// Stage 7: basic-block knownF64 + 4-slot caller-saved FPR shadow cache (XMM2..XMM5)
+	var knownF64:Array<Bool>;
+	var fprShadowVreg:Array<Int>;
+	var fprShadowNext:Int = 0;
+	var inCold:Bool = false;
+	var coldFprSnap:Array<Int>;
 
 	function new(p:Proto, osrPc:Int, ?origP:Proto) {
 		this.p = p;
@@ -165,6 +171,105 @@ class JitX64 {
 		this.fusedCallPic = new Map();
 		this.win = isWindows();
 		this.slotBase = this.win ? -64 : -48;
+		this.knownF64 = [];
+		this.fprShadowVreg = [-1, -1, -1, -1];
+		this.coldFprSnap = [-1, -1, -1, -1];
+	}
+
+	inline function resetKnownF64(n:Int) {
+		knownF64 = new Array<Bool>();
+		knownF64.resize(n);
+		for (i in 0...n) knownF64[i] = false;
+	}
+	inline function clearKnownF64() {
+		for (i in 0...knownF64.length) knownF64[i] = false;
+	}
+	inline function isKnownF64(vreg:Int):Bool {
+		return vreg >= 0 && vreg < knownF64.length && knownF64[vreg];
+	}
+	inline function setKnownF64(vreg:Int, v:Bool) {
+		if (vreg >= 0 && vreg < knownF64.length) knownF64[vreg] = v;
+	}
+	inline function clearFprShadow() {
+		fprShadowVreg[0] = -1; fprShadowVreg[1] = -1; fprShadowVreg[2] = -1; fprShadowVreg[3] = -1;
+	}
+	inline function invalidateFprShadow(vreg:Int) {
+		if (!inCold) {
+			for (k in 0...4) if (fprShadowVreg[k] == vreg) fprShadowVreg[k] = -1;
+		}
+	}
+	inline function findFprShadow(vreg:Int):Int {
+		if (inCold) return -1;
+		if (fprShadowVreg[0] == vreg) return Asm.XMM0 + 2;
+		if (fprShadowVreg[1] == vreg) return Asm.XMM0 + 3;
+		if (fprShadowVreg[2] == vreg) return Asm.XMM0 + 4;
+		if (fprShadowVreg[3] == vreg) return Asm.XMM0 + 5;
+		return -1;
+	}
+	inline function clearBbState() {
+		clearKnownF64();
+		clearFprShadow();
+	}
+	function loadF64NoShadow(xmm:Int, vreg:Int) {
+		if (vreg == pinVreg) a.movqXR(xmm, R_PIN0);
+		else a.movsdRM(xmm, new M(R_REGS, vreg * 8));
+	}
+	function restoreColdFpr() {
+		for (k in 0...4) {
+			var v = coldFprSnap[k];
+			if (v >= 0) loadF64NoShadow(Asm.XMM0 + 2 + k, v);
+		}
+	}
+	function getKnownF64Reg(vreg:Int, scratchX:Int, avoidX:Int):Int {
+		var fs = findFprShadow(vreg);
+		if (fs >= 0) return fs;
+		if (!inCold) {
+			var slot = fprShadowNext;
+			fprShadowNext = (fprShadowNext + 1) & 3;
+			if (Asm.XMM0 + 2 + slot == avoidX) { slot = fprShadowNext; fprShadowNext = (fprShadowNext + 1) & 3; }
+			fprShadowVreg[slot] = vreg;
+			var dt = Asm.XMM0 + 2 + slot;
+			loadF64NoShadow(dt, vreg);
+			return dt;
+		}
+		loadF64NoShadow(scratchX, vreg);
+		return scratchX;
+	}
+	function pickF64Dst(ra:Int, avoid1:Int, avoid2:Int):Int {
+		if (!inCold) {
+			for (k in 0...4) {
+				var x = Asm.XMM0 + 2 + k;
+				if (fprShadowVreg[k] == ra && x != avoid1 && x != avoid2) return x;
+			}
+			for (_ in 0...4) {
+				var slot = fprShadowNext;
+				fprShadowNext = (fprShadowNext + 1) & 3;
+				var x = Asm.XMM0 + 2 + slot;
+				if (x != avoid1 && x != avoid2) return x;
+			}
+		}
+		return Asm.XMM0;
+	}
+	function storeF64(vreg:Int, xSrc:Int) {
+		if (vreg == pinVreg) a.movqRX(R_PIN0, xSrc);
+		else a.movsdMR(new M(R_REGS, vreg * 8), xSrc);
+		if (!inCold) {
+			var slot = -1;
+			for (k in 0...4) if (fprShadowVreg[k] == vreg) { slot = k; break; }
+			var idx = xSrc - (Asm.XMM0 + 2);
+			if (idx >= 0 && idx < 4) {
+				if (slot >= 0 && slot != idx) fprShadowVreg[slot] = -1;
+				fprShadowVreg[idx] = vreg;
+			} else {
+				if (slot < 0) {
+					slot = fprShadowNext;
+					fprShadowNext = (fprShadowNext + 1) & 3;
+					fprShadowVreg[slot] = vreg;
+				}
+				a.movsdRR(Asm.XMM0 + 2 + slot, xSrc);
+			}
+		}
+		setKnownF64(vreg, true);
 	}
 
 	// ---- Helpers ----
@@ -186,6 +291,10 @@ class JitX64 {
 	}
 
 	inline function storeV(vreg:Int, src:Int) {
+		if (!inCold) {
+			setKnownF64(vreg, false);
+			invalidateFprShadow(vreg);
+		}
 		if (vreg == pinVreg) {
 			if (src != R_PIN0) a.movRR(8, R_PIN0, src);
 		} else {
@@ -232,6 +341,7 @@ class JitX64 {
 	// Call helper by H_* index (args already placed in argReg(0..3))
 	inline function callHelper(hid:Int) {
 		a.callM(new M(R_HELP, hid * 8));
+		if (inCold) restoreColdFpr() else clearFprShadow();
 	}
 
 	// Call helper with up to 4 args, flushing pin only if needed
@@ -242,7 +352,13 @@ class JitX64 {
 	}
 
 	inline function addCold(fn:Void -> Void) {
-		cold.push(fn);
+		var capFpr = [fprShadowVreg[0], fprShadowVreg[1], fprShadowVreg[2], fprShadowVreg[3]];
+		cold.push(() -> {
+			var prevCold = inCold, prevSnap = coldFprSnap;
+			inCold = true; coldFprSnap = capFpr;
+			fn();
+			inCold = prevCold; coldFprSnap = prevSnap;
+		});
 	}
 
 	// Select hottest local vreg for R15 pinning
@@ -434,14 +550,18 @@ class JitX64 {
 		movI64(R_TMIN, Val.TAG_MIN());
 		reloadPin();
 
+		resetKnownF64(p.numRegs);
+		clearFprShadow();
 		if (osrPc >= 0) a.jmp(pcLabels[osrPc]);
 
 		// ---- Emit IR Instructions ----
 		for (pc in 0...n) {
+			if (isIrTgt[pc]) clearBbState();
 			a.bind(pcLabels[pc]);
 			if (fastLoops.exists(pc)) {
 				emitFastLoop(fastLoops.get(pc), slowHdrLabels.get(pc));
 				a.bind(slowHdrLabels.get(pc));
+				clearBbState();
 			}
 			var w0 = Mem.getI32(p.ins, pc * 8);
 			var op = w0 & 0xFF;
@@ -533,8 +653,10 @@ class JitX64 {
 				storeV(ra, Asm.RAX);
 
 			case IrOp.LOAD_K:
-				movI64(Asm.RAX, Mem.getI64(p.consts, c * 8));
+				var kv = Mem.getI64(p.consts, c * 8);
+				movI64(Asm.RAX, kv);
 				storeV(ra, Asm.RAX);
+				if (Val.isDbl(kv)) setKnownF64(ra, true);
 
 			case IrOp.LOAD_SPEC:
 				movI64(Asm.RAX, Val.TAG_SPEC() | (c : I64));
@@ -545,19 +667,27 @@ class JitX64 {
 				storeV(ra, Asm.RAX);
 
 			case IrOp.MOV:
-				if (ra != rb) {
+				if (isKnownF64(rb)) {
+					if (ra != rb) {
+						var da = getKnownF64Reg(rb, Asm.XMM0, -1);
+						storeF64(ra, da);
+					}
+				} else if (ra != rb) {
 					loadV(Asm.RAX, rb);
 					storeV(ra, Asm.RAX);
 				}
 
 			case IrOp.ADD:
-				emitArithBin(0, ra, rb, c, JitA64.H_ADD);
+				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 0, false, (0 : I64), (0 : I64))
+				else emitArithBin(0, ra, rb, c, JitA64.H_ADD);
 			case IrOp.SUB:
-				emitArithBin(1, ra, rb, c, JitA64.H_SUB);
+				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 1, false, (0 : I64), (0 : I64))
+				else emitArithBin(1, ra, rb, c, JitA64.H_SUB);
 			case IrOp.MUL:
-				emitArithBin(2, ra, rb, c, JitA64.H_MUL);
+				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 2, false, (0 : I64), (0 : I64))
+				else emitArithBin(2, ra, rb, c, JitA64.H_MUL);
 			case IrOp.DIV:
-				emitDiv(ra, rb, c);
+				emitBinF64(ra, rb, c, 3, false, (0 : I64), (0 : I64));
 			case IrOp.MOD:
 				emitMod(ra, rb, c);
 			case IrOp.POW:
@@ -572,8 +702,13 @@ class JitX64 {
 			case IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K:
 				var kv = Mem.getI64(p.consts, c * 8);
 				var kind = op == IrOp.ADD_K ? 0 : (op == IrOp.SUB_K ? 1 : 2);
-				var hid = kind == 0 ? JitA64.H_ADD : (kind == 1 ? JitA64.H_SUB : JitA64.H_MUL);
-				emitArithK(kind, ra, rb, kv, hid);
+				if (Val.isDbl(kv) || (Val.isInt(kv) && (isKnownF64(rb) || p.hasSawDbl(pc)))) {
+					var kvDbl = Val.isDbl(kv) ? kv : Val.ofDbl((Val.asInt(kv) : Float));
+					emitBinF64(ra, rb, 0, kind, true, kvDbl, kv);
+				} else {
+					var hid = kind == 0 ? JitA64.H_ADD : (kind == 1 ? JitA64.H_SUB : JitA64.H_MUL);
+					emitArithK(kind, ra, rb, kv, hid);
+				}
 
 			case IrOp.ADD_I32 | IrOp.SUB_I32:
 				var isAdd = op == IrOp.ADD_I32;
@@ -624,35 +759,39 @@ class JitX64 {
 				});
 
 			case IrOp.NEG:
-				var slow = a.newLabel(), dblL = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RAX, rb);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, dblL);
-				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow); // -0 -> -0.0
-				a.aluRI(Asm.CMP, 4, Asm.RAX, -2147483647 - 1); a.jcc(CC.E, slow);
-				a.neg(4, Asm.RAX);
-				boxInt32(Asm.RAX);
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				addCold(() -> {
-					a.bind(dblL);
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, slow);
-					movI64(Asm.RCX, (1 : I64) << 63);
-					a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-					a.jmp(done);
-					a.bind(slow);
-					loadV(argReg(0), rb);
-					callHelper(JitA64.H_TO_NUM); checkExc();
-					a.movRR(8, Asm.RCX, Asm.RAX);
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT);
-					var snDbl = a.newLabel();
-					a.jcc(CC.B, snDbl);
-					a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
-					a.movqRX(Asm.RAX, Asm.XMM0);
-					a.bind(snDbl);
-					movI64(Asm.RCX, (1 : I64) << 63);
-					a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-					a.jmp(done);
-				});
+				if (isKnownF64(rb) || p.hasSawDbl(pc)) {
+					emitNegF64(ra, rb);
+				} else {
+					var slow = a.newLabel(), dblL = a.newLabel(), done = a.newLabel();
+					loadV(Asm.RAX, rb);
+					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, dblL);
+					a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow); // -0 -> -0.0
+					a.aluRI(Asm.CMP, 4, Asm.RAX, -2147483647 - 1); a.jcc(CC.E, slow);
+					a.neg(4, Asm.RAX);
+					boxInt32(Asm.RAX);
+					a.bind(done);
+					storeV(ra, Asm.RAX);
+					addCold(() -> {
+						a.bind(dblL);
+						a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, slow);
+						movI64(Asm.RCX, (1 : I64) << 63);
+						a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
+						a.jmp(done);
+						a.bind(slow);
+						loadV(argReg(0), rb);
+						callHelper(JitA64.H_TO_NUM); checkExc();
+						a.movRR(8, Asm.RCX, Asm.RAX);
+						a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT);
+						var snDbl = a.newLabel();
+						a.jcc(CC.B, snDbl);
+						a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
+						a.movqRX(Asm.RAX, Asm.XMM0);
+						a.bind(snDbl);
+						movI64(Asm.RCX, (1 : I64) << 63);
+						a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
+						a.jmp(done);
+					});
+				}
 
 			case IrOp.POS | IrOp.TO_NUM:
 				var slow = a.newLabel(), done = a.newLabel();
@@ -735,10 +874,14 @@ class JitX64 {
 			case IrOp.LNOT:
 				emitTruthyJump(rb, -1, false, ra);
 
-			case IrOp.LT:  emitRelCmpVal(0, CC.L, CC.B, ra, rb, c);
-			case IrOp.LTE: emitRelCmpVal(1, CC.LE, CC.BE, ra, rb, c);
-			case IrOp.GT:  emitRelCmpVal(2, CC.G, CC.A, ra, rb, c);
-			case IrOp.GTE: emitRelCmpVal(3, CC.GE, CC.AE, ra, rb, c);
+			case IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE:
+				var rop = op - IrOp.LT;
+				var fltCC:CC = switch rop { case 0: CC.B; case 1: CC.BE; case 2: CC.A; case _: CC.AE; };
+				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitRelCmpValF64(rop, fltCC, ra, rb, c)
+				else {
+					var intCC:CC = switch rop { case 0: CC.L; case 1: CC.LE; case 2: CC.G; case _: CC.GE; };
+					emitRelCmpVal(rop, intCC, fltCC, ra, rb, c);
+				}
 
 			case IrOp.SEQ:  emitStrictEqVal(true, ra, rb, c);
 			case IrOp.SNEQ: emitStrictEqVal(false, ra, rb, c);
@@ -816,7 +959,7 @@ class JitX64 {
 				| IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP | IrOp.SEQ_K_JMP | IrOp.SNEQ_K_JMP
 				| IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP
 				| IrOp.NLT_K_JMP | IrOp.NLTE_K_JMP | IrOp.NGT_K_JMP | IrOp.NGTE_K_JMP:
-				emitCmpJump(op, ra, rb, c);
+				emitCmpJump(pc, op, ra, rb, c);
 
 			case IrOp.SWITCH_INT:
 				emitSwitchInt(ra, c);
@@ -1360,6 +1503,153 @@ class JitX64 {
 		});
 	}
 
+	// Inline F64 hot-path binary arithmetic (0=ADD, 1=SUB, 2=MUL, 3=DIV) with XMM2..XMM5 shadow cache!
+	function emitBinF64(ra:Int, rb:Int, rc:Int, kind:Int, isK:Bool, kvDbl:I64, origKv:I64) {
+		var kF1 = isKnownF64(rb);
+		var kF2 = isK ? true : isKnownF64(rc);
+		var bothKnownF64 = kF1 && kF2;
+		var sameOp = !isK && rb == rc;
+		var canKeepF64 = bothKnownF64 || kind != 0;
+		var slow = a.newLabel();
+		var done = a.newLabel();
+		var aNotDbl = -1, aGot = -1;
+		var bNotDbl = -1, bGot = -1;
+
+		var da:Int;
+		if (kF1) {
+			da = getKnownF64Reg(rb, Asm.XMM0, -1);
+		} else {
+			loadV(Asm.RAX, rb);
+			aNotDbl = a.newLabel();
+			aGot = a.newLabel();
+			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, aNotDbl);
+			a.movqXR(Asm.XMM0, Asm.RAX);
+			a.bind(aGot);
+			da = Asm.XMM0;
+		}
+
+		var db:Int;
+		if (sameOp) {
+			db = da;
+		} else if (isK) {
+			movI64(Asm.R11, kvDbl);
+			a.movqXR(Asm.XMM0 + 1, Asm.R11);
+			db = Asm.XMM0 + 1;
+		} else if (kF2) {
+			db = getKnownF64Reg(rc, Asm.XMM0 + 1, da);
+		} else {
+			loadV(Asm.RCX, rc);
+			bNotDbl = a.newLabel();
+			bGot = a.newLabel();
+			a.aluRR(Asm.CMP, 8, Asm.RCX, R_TMIN); a.jcc(CC.AE, bNotDbl);
+			a.movqXR(Asm.XMM0 + 1, Asm.RCX);
+			a.bind(bGot);
+			db = Asm.XMM0 + 1;
+		}
+
+		var sseOp = switch kind { case 0: 0x58; case 1: 0x5C; case 2: 0x59; case _: 0x5E; };
+		var dDst = canKeepF64 ? pickF64Dst(ra, da, db) : Asm.XMM0;
+		// 2-address SSE2: never clobber live da/db before reading!
+		if (dDst == da) {
+			a.sdRR(sseOp, dDst, db);
+		} else if (dDst == db && (kind == 0 || kind == 2)) {
+			a.sdRR(sseOp, dDst, da);
+		} else if (dDst == db) {
+			a.movsdRR(Asm.XMM0, da);
+			a.sdRR(sseOp, Asm.XMM0, db);
+			a.movsdRR(dDst, Asm.XMM0);
+		} else {
+			a.movsdRR(dDst, da);
+			a.sdRR(sseOp, dDst, db);
+		}
+
+		if (bothKnownF64) {
+			storeF64(ra, dDst);
+			return;
+		}
+
+		if (canKeepF64) {
+			a.bind(done);
+			storeF64(ra, dDst);
+		} else {
+			a.movqRX(Asm.RAX, dDst);
+			a.bind(done);
+			storeV(ra, Asm.RAX);
+		}
+
+		addCold(() -> {
+			if (aNotDbl >= 0) {
+				a.bind(aNotDbl);
+				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
+				a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
+				a.jmp(aGot);
+			}
+			if (bNotDbl >= 0) {
+				a.bind(bNotDbl);
+				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
+				a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX);
+				a.jmp(bGot);
+			}
+			a.bind(slow);
+			loadV(argReg(0), rb);
+			if (isK) movI64(argReg(1), origKv) else loadV(argReg(1), rc);
+			callHelper(kind == 0 ? JitA64.H_ADD : kind == 1 ? JitA64.H_SUB : kind == 2 ? JitA64.H_MUL : JitA64.H_DIV);
+			checkExc();
+			if (canKeepF64) {
+				var sIsInt = a.newLabel();
+				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.AE, sIsInt);
+				a.movqXR(dDst, Asm.RAX);
+				a.jmp(done);
+				a.bind(sIsInt);
+				a.cvtsi2sd(4, dDst, Asm.RAX);
+			}
+			a.jmp(done);
+		});
+	}
+
+	function emitNegF64(ra:Int, rb:Int) {
+		var kF = isKnownF64(rb);
+		if (kF) {
+			var da = getKnownF64Reg(rb, Asm.XMM0, -1);
+			var dDst = pickF64Dst(ra, da, -1);
+			a.movqRX(Asm.RAX, da);
+			movI64(Asm.RCX, (1 : I64) << 63);
+			a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
+			a.movqXR(dDst, Asm.RAX);
+			storeF64(ra, dDst);
+			return;
+		}
+		var notDbl = a.newLabel(), gotA = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
+		loadV(Asm.RAX, rb);
+		a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, notDbl);
+		a.bind(gotA);
+		movI64(Asm.RCX, (1 : I64) << 63);
+		a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
+		var dDst = pickF64Dst(ra, -1, -1);
+		a.movqXR(dDst, Asm.RAX);
+		a.bind(done);
+		storeF64(ra, dDst);
+		addCold(() -> {
+			a.bind(notDbl);
+			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
+			a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
+			a.movqRX(Asm.RAX, Asm.XMM0);
+			a.jmp(gotA);
+			a.bind(slow);
+			loadV(argReg(0), rb);
+			callHelper(JitA64.H_TO_NUM); checkExc();
+			var snDbl = a.newLabel();
+			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, snDbl);
+			a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
+			a.movqRX(Asm.RAX, Asm.XMM0);
+			a.bind(snDbl);
+			movI64(Asm.RCX, (1 : I64) << 63);
+			a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
+			a.movqXR(dDst, Asm.RAX);
+			a.jmp(done);
+		});
+	}
+
 	function emitDiv(ra:Int, rb:Int, rc:Int) {
 		var slow = a.newLabel(), done = a.newLabel();
 		loadV(Asm.RAX, rb);
@@ -1578,7 +1868,54 @@ class JitX64 {
 		});
 	}
 
-	function emitCmpJump(op:Int, ra:Int, rbOrKi:Int, targetPc:Int) {
+	function emitRelCmpValF64(rop:Int, fltCC:CC, ra:Int, rb:Int, rc:Int) {
+		var kF1 = isKnownF64(rb), kF2 = isKnownF64(rc);
+		var bothF64 = kF1 && kF2;
+		var slow = a.newLabel(), tL = a.newLabel(), fL = a.newLabel(), done = a.newLabel();
+		var aNotDbl = -1, aGot = -1, bNotDbl = -1, bGot = -1;
+		var da:Int;
+		if (kF1) da = getKnownF64Reg(rb, Asm.XMM0, -1)
+		else {
+			loadV(Asm.RAX, rb); aNotDbl = a.newLabel(); aGot = a.newLabel();
+			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, aNotDbl);
+			a.movqXR(Asm.XMM0, Asm.RAX); a.bind(aGot); da = Asm.XMM0;
+		}
+		var db:Int;
+		if (rb == rc) db = da
+		else if (kF2) db = getKnownF64Reg(rc, Asm.XMM0 + 1, da)
+		else {
+			loadV(Asm.RCX, rc); bNotDbl = a.newLabel(); bGot = a.newLabel();
+			a.aluRR(Asm.CMP, 8, Asm.RCX, R_TMIN); a.jcc(CC.AE, bNotDbl);
+			a.movqXR(Asm.XMM0 + 1, Asm.RCX); a.bind(bGot); db = Asm.XMM0 + 1;
+		}
+		a.ucomisdRR(da, db);
+		a.jcc(CC.P, fL);
+		a.jcc(fltCC, tL);
+		a.bind(fL); movI64(Asm.RAX, Val.FALSE()); a.jmp(done);
+		a.bind(tL); movI64(Asm.RAX, Val.TRUE());
+		a.bind(done);
+		storeV(ra, Asm.RAX);
+		if (bothF64) return;
+		addCold(() -> {
+			if (aNotDbl >= 0) {
+				a.bind(aNotDbl); a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
+				a.cvtsi2sd(4, Asm.XMM0, Asm.RAX); a.jmp(aGot);
+			}
+			if (bNotDbl >= 0) {
+				a.bind(bNotDbl); a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
+				a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX); a.jmp(bGot);
+			}
+			a.bind(slow);
+			loadV(argReg(0), rb); loadV(argReg(1), rc); a.movRI(4, argReg(2), rop);
+			callHelper(JitA64.H_REL_CMP);
+			a.testRR(4, Asm.RAX, Asm.RAX);
+			a.jcc(CC.S, excLabel);
+			a.jcc(CC.NE, tL);
+			a.jmp(fL);
+		});
+	}
+
+	function emitCmpJump(pc:Int, op:Int, ra:Int, rbOrKi:Int, targetPc:Int) {
 		var isK = op >= IrOp.LT_K_JMP;
 		var isNeg = (op >= IrOp.NLT_JMP && op <= IrOp.NGTE_JMP) || (op >= IrOp.NLT_K_JMP && op <= IrOp.NGTE_K_JMP);
 		var baseOp = if (op >= IrOp.NLT_K_JMP) op - IrOp.NLT_K_JMP
@@ -1589,6 +1926,64 @@ class JitX64 {
 		var fall = a.newLabel();
 		var slow = a.newLabel();
 		var kv:I64 = isK ? Mem.getI64(p.consts, rbOrKi * 8) : (0 : I64);
+
+		if (baseOp < 4 && (!isK || Val.isNum(kv))
+			&& (isKnownF64(ra) || (!isK && isKnownF64(rbOrKi)) || (isK && Val.isDbl(kv)) || p.hasSawDbl(pc))) {
+			var fltCC:CC = switch baseOp {
+				case 0: isNeg ? CC.AE : CC.B;
+				case 1: isNeg ? CC.A  : CC.BE;
+				case 2: isNeg ? CC.BE : CC.A;
+				case _: isNeg ? CC.B  : CC.AE;
+			};
+			var kF1 = isKnownF64(ra), kF2 = isK ? true : isKnownF64(rbOrKi);
+			var bothF64 = kF1 && kF2;
+			var aNotDbl = -1, aGot = -1, bNotDbl = -1, bGot = -1;
+			var da:Int;
+			if (kF1) da = getKnownF64Reg(ra, Asm.XMM0, -1)
+			else {
+				loadV(Asm.RAX, ra); aNotDbl = a.newLabel(); aGot = a.newLabel();
+				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, aNotDbl);
+				a.movqXR(Asm.XMM0, Asm.RAX); a.bind(aGot); da = Asm.XMM0;
+			}
+			var db:Int;
+			if (!isK && ra == rbOrKi) db = da
+			else if (isK) {
+				var kvDbl = Val.isDbl(kv) ? kv : Val.ofDbl((Val.asInt(kv) : Float));
+				movI64(Asm.R11, kvDbl);
+				a.movqXR(Asm.XMM0 + 1, Asm.R11);
+				db = Asm.XMM0 + 1;
+			} else if (kF2) db = getKnownF64Reg(rbOrKi, Asm.XMM0 + 1, da)
+			else {
+				loadV(Asm.RCX, rbOrKi); bNotDbl = a.newLabel(); bGot = a.newLabel();
+				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TMIN); a.jcc(CC.AE, bNotDbl);
+				a.movqXR(Asm.XMM0 + 1, Asm.RCX); a.bind(bGot); db = Asm.XMM0 + 1;
+			}
+			a.ucomisdRR(da, db);
+			a.jcc(CC.P, isNeg ? targetL : fall);
+			a.jcc(fltCC, targetL);
+			a.bind(fall);
+			if (bothF64) return;
+			addCold(() -> {
+				if (aNotDbl >= 0) {
+					a.bind(aNotDbl); a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
+					a.cvtsi2sd(4, Asm.XMM0, Asm.RAX); a.jmp(aGot);
+				}
+				if (bNotDbl >= 0) {
+					a.bind(bNotDbl); a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
+					a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX); a.jmp(bGot);
+				}
+				a.bind(slow);
+				loadV(argReg(0), ra);
+				if (isK) movI64(argReg(1), kv) else loadV(argReg(1), rbOrKi);
+				a.movRI(4, argReg(2), baseOp);
+				callHelper(JitA64.H_REL_CMP);
+				a.testRR(4, Asm.RAX, Asm.RAX);
+				a.jcc(CC.S, excLabel);
+				a.jcc(isNeg ? CC.E : CC.NE, targetL);
+				a.jmp(fall);
+			});
+			return;
+		}
 
 		if (baseOp < 4) {
 			var intCC:CC = switch baseOp {
@@ -2701,6 +3096,7 @@ class JitX64 {
 		a.movRR(8, argReg(3), R_HELP);
 		a.load(8, Asm.R10, new M(Asm.RBP, slotTmp3()));
 		a.callR(Asm.R10);
+		if (inCold) restoreColdFpr() else clearFprShadow();
 		a.load(8, Asm.RSP, new M(Asm.RBP, slotTmp0()));
 		checkExc();
 		a.jmp(done);
@@ -2843,6 +3239,7 @@ class JitX64 {
 				a.load(8, argReg(2), new M(Asm.RBP, slotGlob()));
 				a.movRR(8, argReg(3), R_HELP);
 				a.callR(Asm.R10);
+				if (inCold) restoreColdFpr() else clearFprShadow();
 				a.aluRI(Asm.ADD, 8, Asm.RSP, fbytes + extraShadow);
 				if (isNew) {
 					// ALWAYS restore prevNt BEFORE checkExc()!
@@ -2974,6 +3371,7 @@ class JitX64 {
 		a.movRR(8, argReg(3), R_HELP);
 		a.load(8, Asm.R10, new M(Asm.RBP, slotTmp2()));
 		a.callR(Asm.R10);
+		if (inCold) restoreColdFpr() else clearFprShadow();
 
 		// Restore prevNt, inst, RSP BEFORE checkExc()!
 		a.load(8, Asm.RCX, new M(Asm.RSP, extraShadow + 8));  // inst
@@ -3090,6 +3488,7 @@ class JitX64 {
 				return true;
 
 			case Rt.B_MATH_ROUND if (nargs == 1):
+				clearFprShadow();
 				var slow = a.newLabel(), done = a.newLabel(), noInc = a.newLabel(), okI = a.newLabel();
 				guardBuiltin(slow);
 				loadV(Asm.RAX, argBase);
@@ -3137,34 +3536,48 @@ class JitX64 {
 			case Rt.B_MATH_SQRT if (nargs == 1):
 				var slow = a.newLabel(), done = a.newLabel();
 				guardBuiltin(slow);
-				loadV(Asm.RAX, argBase);
-				unboxToXmm(Asm.RAX, Asm.XMM0, slow);
-				a.sdRR(0x51, Asm.XMM0, Asm.XMM0);
-				boxXmm0();
+				if (isKnownF64(argBase)) {
+					var da = getKnownF64Reg(argBase, Asm.XMM0, -1);
+					a.sdRR(0x51, Asm.XMM0, da);
+					a.movqRX(Asm.RAX, Asm.XMM0);
+				} else {
+					loadV(Asm.RAX, argBase);
+					unboxToXmm(Asm.RAX, Asm.XMM0, slow);
+					a.sdRR(0x51, Asm.XMM0, Asm.XMM0);
+					a.movqRX(Asm.RAX, Asm.XMM0);
+				}
 				a.bind(done);
 				storeV(ra, Asm.RAX);
 				addCold(() -> { a.bind(slow); emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic); a.jmp(done); });
 				return true;
 
 			case Rt.B_MATH_ABS if (nargs == 1):
-				var slow = a.newLabel(), dblL = a.newLabel(), done = a.newLabel();
+				var slow = a.newLabel(), done = a.newLabel();
 				guardBuiltin(slow);
-				loadV(Asm.RAX, argBase);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, dblL);
-				a.aluRI(Asm.CMP, 4, Asm.RAX, -2147483647 - 1); a.jcc(CC.E, slow);
-				a.movRR(4, Asm.RCX, Asm.RAX);
-				a.neg(4, Asm.RCX);
-				a.testRR(4, Asm.RAX, Asm.RAX);
-				a.cmovRR(CC.S, 4, Asm.RAX, Asm.RCX);
-				boxInt32(Asm.RAX);
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				addCold(() -> {
+				if (isKnownF64(argBase)) {
+					var da = getKnownF64Reg(argBase, Asm.XMM0, -1);
+					a.movqRX(Asm.RAX, da);
+					movI64(Asm.RCX, (~((1 : I64) << 63)));
+					a.aluRR(Asm.AND, 8, Asm.RAX, Asm.RCX);
+				} else {
+					var dblL = a.newLabel();
+					loadV(Asm.RAX, argBase);
+					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, dblL);
+					a.aluRI(Asm.CMP, 4, Asm.RAX, -2147483647 - 1); a.jcc(CC.E, slow);
+					a.movRR(4, Asm.RCX, Asm.RAX);
+					a.neg(4, Asm.RCX);
+					a.testRR(4, Asm.RAX, Asm.RAX);
+					a.cmovRR(CC.S, 4, Asm.RAX, Asm.RCX);
+					boxInt32(Asm.RAX);
+					a.jmp(done);
 					a.bind(dblL);
 					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, slow);
 					movI64(Asm.RCX, (~((1 : I64) << 63)));
 					a.aluRR(Asm.AND, 8, Asm.RAX, Asm.RCX);
-					a.jmp(done);
+				}
+				a.bind(done);
+				storeV(ra, Asm.RAX);
+				addCold(() -> {
 					a.bind(slow);
 					emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, false, cic);
 					a.jmp(done);
