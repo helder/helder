@@ -92,6 +92,11 @@ class Shape {
 	public var instRoot:Shape;
 	// (the shape of functions with this one as their prototype: derived classes)
 	public var fnRoot:Shape;
+	// (an error's: objects of this shape have [[ErrorData]] (20.5.1.1), which
+	// Object.prototype.toString reports; kept by every shape derived from it)
+	public var errorData = false;
+	// (the shape of errors constructed with this one, a prototype, as theirs)
+	public var errRoot:Shape;
 	// (a function shape's own "prototype" property index, -1 until looked up:
 	// [[Construct]] reads it without a key lookup)
 	public var ctorIdx = -1;
@@ -164,6 +169,8 @@ class Shape {
 			d.hidden = hiddenWith(hide);
 			d.instRoot = instRoot;
 			d.fnRoot = fnRoot;
+			d.errRoot = errRoot;
+			d.errorData = errorData;
 			return d;
 		}
 		var nk = hide ? "\x01" + key : key;
@@ -179,6 +186,8 @@ class Shape {
 			s.isProto = isProto;
 			s.instRoot = instRoot;
 			s.fnRoot = fnRoot;
+			s.errRoot = errRoot;
+			s.errorData = errorData;
 			s.parent = this;
 			s.parentKey = nk;
 			next.set(nk, s);
@@ -211,6 +220,8 @@ class Shape {
 		o2.hidden = o.hidden;
 		o2.instRoot = o.instRoot;
 		o2.fnRoot = o.fnRoot;
+		o2.errRoot = o.errRoot;
+		o2.errorData = o.errorData;
 		o2.parent = p;
 		o2.parentKey = o.parentKey;
 		p.next.set(o.parentKey, o2);
@@ -346,6 +357,7 @@ class Obj {
 		if (s.isProto) return;
 		var n = new Shape(s.cls, s.proto, s.keys, s.base, s.cap);
 		n.hidden = s.hidden;
+		n.errorData = s.errorData;
 		n.isProto = true;
 		Mem.setI64(o.ptr(), 0, n.word());
 		bumpEpoch();
@@ -381,6 +393,17 @@ class Obj {
 		var ps = shapeOf(proto);
 		if (ps.instRoot == null) ps.instRoot = new Shape(OBJECT, proto, [], 2, instCap);
 		return ps.instRoot;
+	}
+
+	// (an error's, with [[ErrorData]]: the Error constructors' objects, 20.5.1.1)
+	public static function errorRootFor(proto:W):Shape {
+		makeProto(proto);
+		var ps = shapeOf(proto);
+		if (ps.errRoot == null) {
+			ps.errRoot = new Shape(OBJECT, proto, [], 2, instCap);
+			ps.errRoot.errorData = true;
+		}
+		return ps.errRoot;
 	}
 
 	public static inline function words(n:Int):W return W.obj(Mem.alloc(n, T_WORDS, 1));

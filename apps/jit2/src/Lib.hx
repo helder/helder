@@ -37,6 +37,19 @@ class Lib {
 		syms.set("jit2_object_create", Mem.sym("jit2_object_create"));
 		syms.set("jit2_object_keys", Mem.sym("jit2_object_keys"));
 		syms.set("jit2_object_hasOwnProperty", Mem.sym("jit2_object_hasOwnProperty"));
+		syms.set("jit2_object_isPrototypeOf", Mem.sym("jit2_object_isPrototypeOf"));
+		syms.set("jit2_object_propertyIsEnumerable", Mem.sym("jit2_object_propertyIsEnumerable"));
+		syms.set("jit2_object_toLocaleString", Mem.sym("jit2_object_toLocaleString"));
+		syms.set("jit2_object_toString", Mem.sym("jit2_object_toString"));
+		syms.set("jit2_object_valueOf", Mem.sym("jit2_object_valueOf"));
+		syms.set("jit2_array_toString", Mem.sym("jit2_array_toString"));
+		syms.set("jit2_array_toLocaleString", Mem.sym("jit2_array_toLocaleString"));
+		syms.set("jit2_function_toString", Mem.sym("jit2_function_toString"));
+		syms.set("jit2_string_toString", Mem.sym("jit2_string_toString"));
+		syms.set("jit2_string_valueOf", Mem.sym("jit2_string_valueOf"));
+		syms.set("jit2_number_valueOf", Mem.sym("jit2_number_valueOf"));
+		syms.set("jit2_number_toLocaleString", Mem.sym("jit2_number_toLocaleString"));
+		syms.set("jit2_error_toString", Mem.sym("jit2_error_toString"));
 		syms.set("jit2_string_replace", Mem.sym("jit2_string_replace"));
 		syms.set("jit2_string_replaceAll", Mem.sym("jit2_string_replaceAll"));
 		syms.set("jit2_string_toLowerCase", Mem.sym("jit2_string_toLowerCase"));
@@ -205,12 +218,32 @@ class Lib {
 		Obj.setProp(object, "create", native("jit2_object_create"));
 		Obj.setProp(object, "keys", native("jit2_object_keys"));
 		Obj.setProp(Obj.objectProto, "hasOwnProperty", native("jit2_object_hasOwnProperty"));
+		// (Object.prototype's other properties, 20.1.3, not enumerable (hideAll);
+		// with a toString on Object.prototype, the prototypes whose objects
+		// stringify otherwise have their own: arrays, functions, strings, errors)
+		Obj.setProp(Obj.objectProto, "constructor", object);
+		for (f in ["isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf"])
+			Obj.setProp(Obj.objectProto, f, native("jit2_object_" + f));
+		Obj.setProp(Obj.arrayProto, "toString", native("jit2_array_toString"));
+		Obj.setProp(Obj.arrayProto, "toLocaleString", native("jit2_array_toLocaleString"));
+		Obj.setProp(Obj.functionProto, "toString", native("jit2_function_toString"));
+		Obj.setProp(stringProto, "toString", native("jit2_string_toString"));
+		Obj.setProp(stringProto, "valueOf", native("jit2_string_valueOf"));
+		// (@@toStringTag: jit2 has no symbols, so only the built-ins that have
+		// one: Math (21.3.1.1), JSON (25.5.3), and the web's console (a WebIDL
+		// namespace: "console") and performance (Performance.prototype's))
+		for (g in ["Math", "JSON", "console", "performance"]) {
+			tagRoots.push(root(W.of(Mem.getI64(rootAddr(Jit.global(g)), 0))));
+			tagNames.push(g == "performance" ? "Performance" : g);
+		}
 		numberProto = Obj.newPlain();
 		Obj.makeProto(numberProto);
 		Obj.setProp(numberProto, "toString", native("jit2_number_toString"));
 		Obj.setProp(numberProto, "toFixed", native("jit2_number_toFixed"));
 		Obj.setProp(numberProto, "toExponential", native("jit2_number_toExponential"));
 		Obj.setProp(numberProto, "toPrecision", native("jit2_number_toPrecision"));
+		Obj.setProp(numberProto, "valueOf", native("jit2_number_valueOf"));
+		Obj.setProp(numberProto, "toLocaleString", native("jit2_number_toLocaleString"));
 		var number = native("jit2_number");
 		Obj.setProp(number, "prototype", numberProto);
 		Obj.setProp(numberProto, "constructor", number);
@@ -230,6 +263,7 @@ class Lib {
 			Obj.setProp(f, "prototype", p);
 			Obj.setProp(p, "constructor", f);
 			errorProtos.set(name, p);
+			if (name == "Error") Obj.setProp(p, "toString", native("jit2_error_toString"));
 			if (name == "Error") errorProto = p;
 			Mem.setI64(rootAddr(Jit.global(name)), 0, f.bits());
 		}
@@ -320,23 +354,18 @@ class Lib {
 	}
 
 	// OrdinaryToPrimitive (7.1.1.1; there are no symbols, so no @@toPrimitive):
-	// valueOf then toString (toString first for the hint string). A built-in
-	// toString jit2 has no property for is Obj.toStr's. HOLE where it threw
+	// valueOf then toString (toString first for the hint string), the first
+	// callable one's result that is no object; else a TypeError. HOLE where it
+	// threw
 	public static function toPrimitive(w:W, hint:String):W {
 		if (!Obj.isObj(w)) return w;
-		var builtin = true;
 		var names = hint == "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
 		for (name in names) {
 			var f = Obj.getProp(w, name);
-			if (!Obj.isFn(f)) {
-				if (!is(f, UNDEF)) builtin = false;
-				continue;
-			}
-			builtin = false;
+			if (!Obj.isFn(f)) continue;
 			var r = W.of(callFn(f, w, []));
 			if (is(r, HOLE) || !Obj.isObj(r)) return r;
 		}
-		if (builtin) return W.str(Obj.toStr(w));
 		return W.of(error("TypeError", "Cannot convert object to primitive value"));
 	}
 
@@ -1043,7 +1072,7 @@ class Lib {
 	}
 
 	@:keep @:hxmc.export("jit2_string")
-	static function stringCtor(fp:Ptr, n:Int):I64 return W.str(n == 0 ? "" : toStr(arg(fp, n, 0))).bits();
+	static function stringCtor(fp:Ptr, n:Int):I64 return passOn(W.str(n == 0 ? "" : toStr(arg(fp, n, 0))).bits());
 
 	@:keep @:hxmc.export("jit2_object")
 	static function objectCtor(fp:Ptr, n:Int):I64 {
@@ -1250,7 +1279,7 @@ class Lib {
 	// a new error of the constructor's kind (name) with message msg
 	public static function makeError(kind:String, msg:String):W {
 		var p = errorProtos.get(kind);
-		var o = p == null ? Obj.newPlain() : Obj.alloc(Obj.rootFor(p));
+		var o = Obj.alloc(Obj.errorRootFor(p == null ? Obj.objectProto : p));
 		if (p == null) Obj.setProp(o, "name", W.str(kind), true);
 		Obj.setProp(o, "message", W.str(msg), true);
 		return o;
@@ -1262,7 +1291,7 @@ class Lib {
 	static function errorCtor(fp:Ptr, n:Int):I64 {
 		var f = W.of(Mem.getI64(fp, 0));
 		var p = Obj.getProp(f, "prototype");
-		var o = Obj.alloc(Obj.rootFor(Obj.isObj(p) ? p : Obj.objectProto));
+		var o = Obj.alloc(Obj.errorRootFor(Obj.isObj(p) ? p : Obj.objectProto));
 		var m = arg(fp, n, 0);
 		if (!is(m, UNDEF)) Obj.setProp(o, "message", W.str(toStr(m)), true);
 		return o.bits();
@@ -2194,6 +2223,10 @@ class Lib {
 	@:keep @:hxmc.export("jit2_object_hasOwnProperty")
 	static function hasOwnProperty(fp:Ptr, n:Int):I64 {
 		var o = thisW(fp), k = toStr(arg(fp, n, 0));
+		if (threw) {
+			threw = false;
+			return HOLE;
+		}
 		if (is(o, UNDEF) || is(o, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
 		if (isStr(o)) {
 			var str:String = o.dyn();
@@ -2212,6 +2245,181 @@ class Lib {
 			if (i >= 0) return i < Obj.arrayLength(o) && Mem.getI64(Obj.elems(o).ptr(), Std.int(i) * 8) != (HOLE : I64) ? TRUE : FALSE;
 		}
 		return Obj.shapeOf(o).index.exists(k) ? TRUE : FALSE;
+	}
+
+	// GetV (7.3.3): a primitive's property from its prototype (no wrapper object)
+	static function getV(v:W, k:String):W return Obj.isObj(v) ? Obj.getProp(v, k) : primitiveGet(v, k);
+
+	// (@@toStringTag of the built-ins that have one: Lib.init's)
+	static var tagRoots:Array<Int> = [];
+	static var tagNames:Array<String> = [];
+
+	// 20.1.3.6 Object.prototype.toString. ToObject of a primitive is a wrapper
+	// with [[StringData]], [[NumberData]] or [[BooleanData]], which jit2 does
+	// not make: its builtinTag from the primitive. Arguments objects are
+	// arrays in jit2, so they are "Array", not "Arguments"; jit2 has no Date
+	// or RegExp objects
+	@:keep @:hxmc.export("jit2_object_toString")
+	static function objectToString(fp:Ptr, n:Int):I64 {
+		var o = thisW(fp);
+		if (is(o, UNDEF)) return W.str("[object Undefined]").bits();
+		if (is(o, NULL)) return W.str("[object Null]").bits();
+		var builtinTag = isStr(o) ? "String" : isNum(o) ? "Number" : is(o, TRUE) || is(o, FALSE) ? "Boolean"
+			: isArray(o) ? "Array" : Obj.isFn(o) ? "Function" : Obj.isObj(o) && Obj.shapeOf(o).errorData ? "Error" : "Object";
+		// (Get(O, @@toStringTag): along the prototype chain; a primitive's
+		// prototypes have none)
+		var tag = builtinTag, h = o;
+		while (Obj.isObj(h) && tag == builtinTag) {
+			for (i in 0...tagRoots.length) if (Mem.getI64(rootAddr(tagRoots[i]), 0) == h.bits()) {
+				tag = tagNames[i];
+				break;
+			}
+			h = Obj.shapeOf(h).proto;
+		}
+		return W.str("[object " + tag + "]").bits();
+	}
+
+	// 20.1.3.7 Object.prototype.valueOf: ToObject(this value). A primitive's
+	// is a wrapper object, which jit2 does not make: rejected
+	@:keep @:hxmc.export("jit2_object_valueOf")
+	static function objectValueOf(fp:Ptr, n:Int):I64 {
+		var o = thisW(fp);
+		if (is(o, UNDEF) || is(o, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
+		if (!Obj.isObj(o)) return error("TypeError", "jit2: Object.prototype.valueOf of a primitive (a wrapper object) is not supported");
+		return o.bits();
+	}
+
+	// 20.1.3.3 Object.prototype.isPrototypeOf(V)
+	@:keep @:hxmc.export("jit2_object_isPrototypeOf")
+	static function isPrototypeOf(fp:Ptr, n:Int):I64 {
+		var v = arg(fp, n, 0), o = thisW(fp);
+		if (!Obj.isObj(v)) return FALSE;
+		if (is(o, UNDEF) || is(o, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
+		// (a primitive's ToObject is a new object, no object's prototype)
+		if (!Obj.isObj(o)) return FALSE;
+		var p = Obj.shapeOf(v).proto;
+		while (Obj.isObj(p)) {
+			if (p.bits() == o.bits()) return TRUE;
+			p = Obj.shapeOf(p).proto;
+		}
+		return FALSE;
+	}
+
+	// 20.1.3.4 Object.prototype.propertyIsEnumerable(V): the own property's
+	// [[Enumerable]]
+	@:keep @:hxmc.export("jit2_object_propertyIsEnumerable")
+	static function propertyIsEnumerable(fp:Ptr, n:Int):I64 {
+		var k = toStr(arg(fp, n, 0));
+		if (threw) {
+			threw = false;
+			return HOLE;
+		}
+		var o = thisW(fp);
+		if (is(o, UNDEF) || is(o, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
+		if (isStr(o)) {
+			// (a String object's: its indices enumerable, its length not, 10.4.3)
+			var str:String = o.dyn();
+			var i = keyIndex(k);
+			return i >= 0 && i < str.length ? TRUE : FALSE;
+		}
+		if (!Obj.isObj(o)) return FALSE;
+		if (Obj.isFn(o) && (k == "name" || k == "length"))
+			return error("TypeError", "jit2: propertyIsEnumerable of a function's name or length is not supported");
+		if (isArray(o)) {
+			if (k == "length") return FALSE;
+			var i = keyIndex(k);
+			if (i >= 0) return i < Obj.arrayLength(o) && Mem.getI64(Obj.elems(o).ptr(), Std.int(i) * 8) != (HOLE : I64) ? TRUE : FALSE;
+		}
+		var s = Obj.shapeOf(o), j = s.index.get(k);
+		return j != null && s.enumerable(j) ? TRUE : FALSE;
+	}
+
+	// 20.1.3.5 Object.prototype.toLocaleString: Invoke(this value, "toString")
+	@:keep @:hxmc.export("jit2_object_toLocaleString")
+	static function objectToLocaleString(fp:Ptr, n:Int):I64 {
+		var o = thisW(fp);
+		if (is(o, UNDEF) || is(o, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
+		var f = getV(o, "toString");
+		if (!Obj.isFn(f)) return error("TypeError", "toString is not a function");
+		return callFn(f, o, []);
+	}
+
+	// 23.1.3.36 Array.prototype.toString: this.join(), else
+	// Object.prototype.toString's
+	@:keep @:hxmc.export("jit2_array_toString")
+	static function arrayToString(fp:Ptr, n:Int):I64 {
+		var a = thisW(fp);
+		if (is(a, UNDEF) || is(a, NULL)) return error("TypeError", "Cannot convert undefined or null to object");
+		var f = getV(a, "join");
+		if (!Obj.isFn(f)) return objectToString(fp, n);
+		return callFn(f, a, []);
+	}
+
+	// (23.1.3.32 Array.prototype.toLocaleString needs each element's
+	// toLocaleString, Number.prototype's (ECMA-402) among them: not supported)
+	@:keep @:hxmc.export("jit2_array_toLocaleString")
+	static function arrayToLocaleString(fp:Ptr, n:Int):I64
+		return error("TypeError", "jit2: Array.prototype.toLocaleString is not supported");
+
+	// (21.1.3.4 Number.prototype.toLocaleString: locale-dependent (ECMA-402),
+	// not supported)
+	@:keep @:hxmc.export("jit2_number_toLocaleString")
+	static function numberToLocaleString(fp:Ptr, n:Int):I64
+		return error("TypeError", "jit2: Number.prototype.toLocaleString is not supported");
+
+	// 21.1.3.7 Number.prototype.valueOf: thisNumberValue
+	@:keep @:hxmc.export("jit2_number_valueOf")
+	static function numberValueOf(fp:Ptr, n:Int):I64 {
+		var t = thisW(fp);
+		if (isNum(t)) return t.bits();
+		return error("TypeError", "Number.prototype.valueOf requires that 'this' be a Number");
+	}
+
+	// 22.1.3.32 String.prototype.toString and 22.1.3.35 valueOf: thisStringValue
+	@:keep @:hxmc.export("jit2_string_toString")
+	static function stringToString(fp:Ptr, n:Int):I64 {
+		var t = thisW(fp);
+		if (isStr(t)) return t.bits();
+		return error("TypeError", "String.prototype.toString requires that 'this' be a String");
+	}
+
+	@:keep @:hxmc.export("jit2_string_valueOf")
+	static function stringValueOf(fp:Ptr, n:Int):I64 {
+		var t = thisW(fp);
+		if (isStr(t)) return t.bits();
+		return error("TypeError", "String.prototype.valueOf requires that 'this' be a String");
+	}
+
+	// 20.2.3.5 Function.prototype.toString: an ECMAScript function's source
+	// text; a built-in's, or one whose text is not at hand, the NativeFunction
+	// form
+	@:keep @:hxmc.export("jit2_function_toString")
+	static function functionToString(fp:Ptr, n:Int):I64 {
+		var f = thisW(fp);
+		if (!Obj.isFn(f)) return error("TypeError", "Function.prototype.toString requires that 'this' be a Function");
+		var fi = Mem.getI32(f.ptr(), Obj.W_FN * 8);
+		var text = fi >= 0 && fi < Jit.Fn.all.length ? Jit.Fn.all[fi].code.sourceText() : null;
+		return W.str(text != null ? text : "function () { [native code] }").bits();
+	}
+
+	// 20.5.3.4 Error.prototype.toString
+	@:keep @:hxmc.export("jit2_error_toString")
+	static function errorToString(fp:Ptr, n:Int):I64 {
+		var o = thisW(fp);
+		if (!Obj.isObj(o)) return error("TypeError", "Error.prototype.toString requires that 'this' be an Object");
+		var nm = Obj.getProp(o, "name");
+		var name = is(nm, UNDEF) ? "Error" : toStr(nm);
+		if (threw) {
+			threw = false;
+			return HOLE;
+		}
+		var m = Obj.getProp(o, "message");
+		var msg = is(m, UNDEF) ? "" : toStr(m);
+		if (threw) {
+			threw = false;
+			return HOLE;
+		}
+		return W.str(name == "" ? msg : msg == "" ? name : name + ": " + msg).bits();
 	}
 
 	@:keep @:hxmc.export("jit2_object_keys")

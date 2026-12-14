@@ -3917,3 +3917,51 @@ host. "walker" is G, "graph2" is G --graph2.
   fn 31 1, 827, 3.0 | 1, 223, 0.9; the rest equal or smaller. In all: 35
   compiles, 45669 MIR, 160.9 KB (walker) against 34, 40324, 146.4 KB.
 - Lanes main, gr0, gcgr, g2, gcg2, g2da, gcg2da: 525 passed.
+
+### D2: Object.prototype's properties (20.1.3), spec-exact
+
+- `"toString" in {}` was false and `({}).toString` undefined: jit2's
+  Object.prototype had only hasOwnProperty, and Lib.toPrimitive stood in
+  for the missing methods with Obj.toStr when it found neither.
+- Object.prototype now has constructor (Object), toString (20.1.3.6),
+  valueOf (20.1.3.7), isPrototypeOf (20.1.3.3), propertyIsEnumerable
+  (20.1.3.4) and toLocaleString (20.1.3.5), all non-enumerable (made
+  under Obj.hideAll, like every built-in), so for-in and Object.keys skip
+  them. helder/js/Objects.hx was the reference.
+- With a toString on Object.prototype, what stringified through the
+  fallback needs its own, else it would print `[object Array]`:
+  - Array.prototype.toString (23.1.3.36: this.join, else
+    Object.prototype.toString);
+  - Function.prototype.toString (20.2.3.5): the function's source text
+    (Code.sourceText(), as helder's), else the NativeFunction form;
+  - Error.prototype.toString (20.5.3.4): `String(new Error("m"))` is now
+    "Error: m" (it was "[object Object]");
+  - String.prototype.toString and valueOf (thisStringValue), and
+    Number.prototype.valueOf (thisNumberValue).
+- toPrimitive is now OrdinaryToPrimitive exactly: a TypeError when
+  neither method is callable (`String(Object.create(null))`, as node), no
+  fallback. String(x) passes a throw from it on (it lost it before, and
+  the stale flag broke the next native that checks it). hasOwnProperty and
+  propertyIsEnumerable pass on a throw from ToPropertyKey.
+- [[ErrorData]] for toString's "Error" tag: Obj.hx's Shape has an
+  errorData flag, set on a root per error prototype (Obj.errorRootFor),
+  which the Error constructors and Lib.makeError allocate from, and kept by
+  every shape derived from it (add, dictionary, widen, makeProto).
+  `Object.create(Error.prototype)` stays "[object Object]".
+- @@toStringTag: jit2 has no symbols, so no user object can have one; the
+  built-ins that do are matched by identity along the prototype chain:
+  Math and JSON (21.3.1.1, 25.5.3), console (a WebIDL namespace) and
+  performance ("Performance", Performance.prototype's).
+- Left as they were, and loud rather than approximated:
+  - no wrapper objects: Object.prototype.valueOf of a primitive is a
+    "not supported" TypeError (its tag in toString comes from the
+    primitive, which is what the wrapper's internal slot would say);
+  - Array.prototype.toLocaleString and Number.prototype.toLocaleString
+    (ECMA-402, locale-dependent) are "not supported" TypeErrors, so that
+    Object.prototype.toLocaleString does not silently stand in for them;
+  - booleans still have no Boolean.prototype (`true.toString()` throws);
+  - arguments objects are arrays in jit2, so toString says "Array" where
+    the spec says "Arguments" (open: needs its own array shape);
+  - functions' name and length are still no properties.
+- Ir of the kernels: unchanged (+0.1M of init). test/objproto.js against
+  node, every lane: 3388 passed.
