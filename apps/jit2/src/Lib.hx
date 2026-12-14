@@ -188,6 +188,15 @@ class Lib {
 		for (f in ["sqrt", "floor", "abs", "sin", "cos", "ceil", "round", "random", "min", "max", "pow", "log", "exp", "atan2", "trunc", "imul", "sign", "tan"])
 			Obj.setProp(math, f, native("jit2_math_" + f));
 		Obj.setProp(math, "PI", ofNum(Math.PI));
+		// The other value properties of the Math object (ECMA-262 §21.3.1), as the
+		// shortest decimals that round-trip to the spec's Number values.
+		Obj.setProp(math, "E", ofNum(2.718281828459045));
+		Obj.setProp(math, "LN10", ofNum(2.302585092994046));
+		Obj.setProp(math, "LN2", ofNum(0.6931471805599453));
+		Obj.setProp(math, "LOG10E", ofNum(0.4342944819032518));
+		Obj.setProp(math, "LOG2E", ofNum(1.4426950408889634));
+		Obj.setProp(math, "SQRT1_2", ofNum(0.7071067811865476));
+		Obj.setProp(math, "SQRT2", ofNum(1.4142135623730951));
 		Mem.setI64(rootAddr(Jit.global("Math")), 0, math.bits());
 		var json = Obj.newPlain();
 		Obj.setProp(json, "parse", native("jit2_json_parse"));
