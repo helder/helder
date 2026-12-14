@@ -230,6 +230,9 @@ class Proto {
 	public var icChecksum:Int = 0;
 	public var optProto:Proto = null;
 	public var sawDbl:Array<Bool> = null;
+	public var deoptCount:Int = 0;
+	public var tier1Entry:Ptr = Ptr.nil();
+	public var isTier2:Bool = false;
 
 	public inline function markDbl(pc:Int) {
 		if (sawDbl == null) {

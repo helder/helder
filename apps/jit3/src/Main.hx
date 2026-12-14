@@ -3,6 +3,7 @@ import Ir;
 import JitA64;
 import JitX64;
 import Rt;
+import SsaIr;
 import Val;
 import Vm;
 import helder.js.eval.Parser;
@@ -23,6 +24,9 @@ class Main {
 			else if (a == "--no-jit") noJit = true;
 			else if (a == "--trace-jit") JitA64.trace = true;
 			else if (a == "--trace-iropt") IrOpt.trace = true;
+			else if (a == "--trace-ssa") SsaIr.SsaBuilder.trace = true;
+			else if (a == "--no-ssa") SsaIr.SsaBuilder.enabled = false;
+			else if (a == "--ssa-all") SsaIr.SsaBuilder.forceAll = true;
 			else if (a == "--profile") JitA64.profile = true;
 			else if (StringTools.startsWith(a, "--")) {}
 			else file = a;

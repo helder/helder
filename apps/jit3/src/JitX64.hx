@@ -3,6 +3,8 @@ import Ir;
 import IrOpt;
 import JitA64;
 import Rt;
+import SsaIr;
+import SsaX64;
 import Val;
 import Vm;
 import helder.js.eval.jit.JitMem;
@@ -73,6 +75,7 @@ class JitX64 {
 		JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		JitA64.compileCount++;
 		if (!entry.isNull()) {
+			p.tier1Entry = entry;
 			Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 			p.icChecksum = JitA64.computeIcChecksum(p);
@@ -104,7 +107,7 @@ class JitX64 {
 				var cpid = Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
 				if (cpid >= 0 && cpid < Ir.protos.length && cpid != p.id) {
 					var cp = Ir.protos[cpid];
-					if (cp.recompileCount < 2 && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 1 && JitA64.isEligible(cp) && JitA64.computeIcChecksum(cp) != cp.icChecksum) {
+					if (cp.recompileCount < 3 && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 1 && JitA64.isEligible(cp) && (JitA64.computeIcChecksum(cp) != cp.icChecksum || (!cp.isTier2 && SsaBuilder.enabled))) {
 						maybeRecompileOne(cp);
 					}
 				}
@@ -114,16 +117,29 @@ class JitX64 {
 	}
 
 	static function maybeRecompileOne(p:Proto) {
-		if (p.recompileCount >= 2 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || !JitA64.isEligible(p)) return;
+		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || !JitA64.isEligible(p)) return;
 		var cs = JitA64.computeIcChecksum(p);
-		if (cs == p.icChecksum) return;
+		var trySsa = SsaBuilder.enabled && !p.isTier2 && p.deoptCount < 4 && SsaBuilder.canCompile(p)
+			&& (SsaBuilder.forceAll || (p.optProto == null && !IrOpt.analyze(p).keys().hasNext()));
+		if (cs == p.icChecksum && !trySsa) return;
 		JitA64.syncOptProtoIcs(p);
 		p.recompileCount++;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 		var t0 = haxe.Timer.stamp();
-		var optP = IrOpt.optimizeIr(p, true);
-		var j = new JitX64(optP, -1, p);
-		var entry = j.compile();
+		var entry = Ptr.nil();
+		if (trySsa) {
+			entry = SsaX64.compile(p);
+			if (!entry.isNull()) {
+				p.isTier2 = true;
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64)\n');
+			}
+		}
+		if (entry.isNull()) {
+			var optP = IrOpt.optimizeIr(p, true);
+			var j = new JitX64(optP, -1, p);
+			entry = j.compile();
+			if (!entry.isNull()) p.tier1Entry = entry;
+		}
 		JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		JitA64.compileCount++;
 		if (!entry.isNull()) {

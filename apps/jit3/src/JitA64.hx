@@ -2,6 +2,8 @@ import Gc;
 import Ir;
 import IrOpt;
 import Rt;
+import SsaA64;
+import SsaIr;
 import Val;
 import Vm;
 import helder.js.eval.jit.JitMem;
@@ -105,7 +107,8 @@ class JitA64 {
 	public static inline var H_CONST_ARR_PROTO     = 64;
 	public static inline var H_CONST_GLOBALS       = 65;
 	public static inline var H_CONST_NEWTARGET_PTR = 66;
-	public static inline var H_TOTAL               = 67;
+	public static inline var H_DEOPT               = 67;
+	public static inline var H_TOTAL               = 68;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -211,6 +214,7 @@ class JitA64 {
 		Mem.setI64(helpersTable, H_CONST_ARR_PROTO * 8, Rt.arrProto);
 		Mem.setPtr(helpersTable, H_CONST_GLOBALS * 8, Ir.globals);
 		Mem.setPtr(helpersTable, H_CONST_NEWTARGET_PTR * 8, Vm.curNewTargetPtr);
+		Mem.setPtr(helpersTable, H_DEOPT * 8, Callback.addr(hDeopt));
 	}
 
 	public static function init() {
@@ -249,7 +253,7 @@ class JitA64 {
 				var cpid = Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
 				if (cpid >= 0 && cpid < Ir.protos.length && cpid != p.id) {
 					var cp = Ir.protos[cpid];
-					if (cp.recompileCount < 3 && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 1 && computeIcChecksum(cp) != cp.icChecksum) {
+					if (cp.recompileCount < 3 && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 1 && (computeIcChecksum(cp) != cp.icChecksum || (!cp.isTier2 && SsaBuilder.enabled))) {
 						maybeRecompileOne(cp);
 					}
 				}
@@ -261,15 +265,28 @@ class JitA64 {
 	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1) return;
 		var cs = computeIcChecksum(p);
-		if (cs == p.icChecksum) return;
+		var trySsa = SsaBuilder.enabled && !p.isTier2 && p.deoptCount < 4 && SsaBuilder.canCompile(p)
+			&& (SsaBuilder.forceAll || (p.optProto == null && !IrOpt.analyze(p).keys().hasNext()));
+		if (cs == p.icChecksum && !trySsa) return;
 		syncOptProtoIcs(p);
 		p.recompileCount++;
 		p.icChecksum = cs;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 		var t0 = haxe.Timer.stamp();
-		var optP = IrOpt.optimizeIr(p, true);
-		var c = new JitA64(optP, -1, p);
-		var ptr = c.build();
+		var ptr = Ptr.nil();
+		if (trySsa) {
+			ptr = SsaA64.compile(p);
+			if (!ptr.isNull()) {
+				p.isTier2 = true;
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (ARM64)\n');
+			}
+		}
+		if (ptr.isNull()) {
+			var optP = IrOpt.optimizeIr(p, true);
+			var c = new JitA64(optP, -1, p);
+			ptr = c.build();
+			if (!ptr.isNull()) p.tier1Entry = ptr;
+		}
 		compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		if (!ptr.isNull()) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, ptr);
@@ -505,6 +522,18 @@ class JitA64 {
 	}
 	@:hxmc.callback static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
 	@:hxmc.callback static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
+	@:hxmc.callback static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
+		var p = Ir.protos[pid];
+		p.deoptCount++;
+		if (SsaBuilder.trace) {
+			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} cnt=${p.deoptCount}\n');
+		}
+		if (p.deoptCount >= 4 && !p.tier1Entry.isNull()) {
+			Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
+			p.isTier2 = false;
+		}
+		return Vm.interpLoop(p, fn, regs, Ptr.nil(), 0, startPc);
+	}
 
 	// ---- Public Compilation Entry Points ----
 
@@ -526,6 +555,7 @@ class JitA64 {
 		var ptr = c.build();
 		compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		if (!ptr.isNull()) {
+			p.tier1Entry = ptr;
 			Mem.setPtr(p.meta, Val.FM_ENTRY, ptr);
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 			compileCount++;

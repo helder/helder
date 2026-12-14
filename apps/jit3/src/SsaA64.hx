@@ -1,0 +1,1013 @@
+import Ir;
+import JitA64;
+import SsaIr;
+import Val;
+import helder.js.eval.jit.JitMem;
+import hxmc.I64;
+import hxmc.a64.Asm;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+
+// Tier-2 SSA -> ARM64 Machine Code Lowerer.
+// Uses SsaRegAlloc over 12 GPRs (x23..x26 callee, x8..x15 caller) + 14 FPRs (d8..d15 callee, d2..d7 caller).
+// Shared cold deopt stubs materialize live bytecode regs[] and resume via Vm.interpLoop (H_DEOPT).
+@:hxmc.unsafe(gc)
+class SsaA64 {
+	static inline var R_REGS = 19;
+	static inline var R_FN   = 20;
+	static inline var R_GLOB = 21;
+	static inline var R_HELP = 22;
+	static inline var R_TINT = 27;
+	static inline var R_TMIN = 28;
+
+	static var CALLEE_GPRS = [23, 24, 25, 26];
+	static var CALLER_GPRS = [8, 9, 10, 11, 12, 13, 14, 15];
+	static var CALLEE_FPRS = [8, 9, 10, 11, 12, 13, 14, 15];
+	static var CALLER_FPRS = [2, 3, 4, 5, 6, 7];
+
+	var fn:SsaFunc;
+	var a:Asm;
+	var blkLabels:Array<Int>;
+	var deoptLabels:Array<Int>;
+	var epiLabel:Int;
+	var excLabel:Int;
+	var cold:Array<Void -> Void>;
+
+	public static function compile(p:Proto):Ptr {
+		if (!JitMem.isAvailable() || !JitMem.isArm64()) return Ptr.nil();
+		if (!SsaBuilder.canCompile(p)) return Ptr.nil();
+		var ssa = SsaBuilder.build(p);
+		if (ssa == null) return Ptr.nil();
+		SsaRegAlloc.run(ssa, CALLEE_GPRS, CALLER_GPRS, CALLEE_FPRS, CALLER_FPRS);
+		var c = new SsaA64(ssa);
+		return c.emit();
+	}
+
+	function new(fn:SsaFunc) {
+		this.fn = fn;
+		this.a = new Asm();
+		this.cold = [];
+	}
+
+	inline function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
+	inline function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
+	inline function smull(xd:Int, wn:Int, wm:Int) a.b.u32(0x9B207C00 | (wm << 16) | (wn << 5) | xd);
+	inline function fmovD(dd:Int, dn:Int) a.b.u32(0x1E604000 | ((dn & 31) << 5) | (dd & 31));
+	inline function strD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD000000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
+	inline function ldrD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD400000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
+
+	inline function subSp(bytes:Int) {
+		if (bytes <= 0) return;
+		if (bytes < 4096) a.addSubI(2, true, Asm.SP, Asm.SP, bytes);
+		else { a.movI(true, 16, bytes, 0); a.addSubR(2, true, Asm.SP, Asm.SP, 16); }
+	}
+	inline function addSp(bytes:Int) {
+		if (bytes <= 0) return;
+		if (bytes < 4096) a.addSubI(0, true, Asm.SP, Asm.SP, bytes);
+		else { a.movI(true, 16, bytes, 0); a.addSubR(0, true, Asm.SP, Asm.SP, 16); }
+	}
+
+	function ldr64(rt:Int, rn:Int, off:Int) {
+		if (!a.ldst(true, 8, false, true, rt, rn, off)) {
+			if (off >= 0) {
+				a.movI(true, 16, off, 0);
+				a.ldstR(true, 8, false, true, rt, rn, 16, false, 3);
+			} else {
+				var pos = -off;
+				if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
+				else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
+				a.ldst(true, 8, false, true, rt, 16, 0);
+			}
+		}
+	}
+
+	function str64(rt:Int, rn:Int, off:Int) {
+		if (!a.ldst(false, 8, false, true, rt, rn, off)) {
+			if (off >= 0) {
+				a.movI(true, 16, off, 0);
+				a.ldstR(false, 8, false, true, rt, rn, 16, false, 3);
+			} else {
+				var pos = -off;
+				if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
+				else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
+				a.ldst(false, 8, false, true, rt, 16, 0);
+			}
+		}
+	}
+
+	function ldrD64(dt:Int, rn:Int, off:Int) {
+		if (off >= 0 && off < 32760 && (off & 7) == 0) {
+			ldrD(dt, rn, off);
+		} else if (off >= 0) {
+			a.movI(true, 16, off, 0);
+			a.addSubR(0, true, 16, rn, 16);
+			ldrD(dt, 16, 0);
+		} else {
+			var pos = -off;
+			if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
+			else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
+			ldrD(dt, 16, 0);
+		}
+	}
+
+	function strD64(dt:Int, rn:Int, off:Int) {
+		if (off >= 0 && off < 32760 && (off & 7) == 0) {
+			strD(dt, rn, off);
+		} else if (off >= 0) {
+			a.movI(true, 16, off, 0);
+			a.addSubR(0, true, 16, rn, 16);
+			strD(dt, 16, 0);
+		} else {
+			var pos = -off;
+			if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
+			else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
+			strD(dt, 16, 0);
+		}
+	}
+
+	inline function spillOff(loc:Int):Int return -((-loc) * 8); // loc=-1 -> -8, loc=-2 -> -16
+
+	// Load SSA GPR value into its assigned reg or scratch; returns register holding value
+	inline function getGpr(valId:Int, scratch:Int):Int {
+		var l = fn.loc[valId];
+		if (l >= 0) return l;
+		ldr64(scratch, 29, spillOff(l));
+		return scratch;
+	}
+
+	inline function getGprIn(valId:Int, dst:Int) {
+		var l = fn.loc[valId];
+		if (l >= 0) {
+			if (l != dst) a.movR(true, dst, l);
+		} else {
+			ldr64(dst, 29, spillOff(l));
+		}
+	}
+
+	inline function dstGpr(valId:Int, scratch:Int):Int {
+		var l = fn.loc[valId];
+		return l >= 0 ? l : scratch;
+	}
+
+	inline function putGpr(valId:Int, reg:Int) {
+		var l = fn.loc[valId];
+		if (l >= 0) {
+			if (l != reg) a.movR(true, l, reg);
+		} else {
+			str64(reg, 29, spillOff(l));
+		}
+	}
+
+	inline function getFpr(valId:Int, scratch:Int):Int {
+		var l = fn.loc[valId];
+		if (l >= 0) return l;
+		ldrD64(scratch, 29, spillOff(l));
+		return scratch;
+	}
+
+	inline function dstFpr(valId:Int, scratch:Int):Int {
+		var l = fn.loc[valId];
+		return l >= 0 ? l : scratch;
+	}
+
+	inline function putFpr(valId:Int, dreg:Int) {
+		var l = fn.loc[valId];
+		if (l >= 0) {
+			if (l != dreg) fmovD(l, dreg);
+		} else {
+			strD64(dreg, 29, spillOff(l));
+		}
+	}
+
+	inline function checkTag(r:Int, negTag:Int) {
+		a.asrI(true, 16, r, 48);
+		a.cmnI(true, 16, negTag);
+	}
+
+	inline function callHelper(hid:Int) {
+		ldr64(16, R_HELP, hid * 8);
+		a.blr(16);
+	}
+
+	inline function checkExc() {
+		movI64(16, Val.EXC());
+		a.cmpR(true, 0, 16);
+		a.bcond(Asm.EQ, excLabel);
+	}
+
+	// Emit cycle-safe parallel copies for edge (fromBlk -> toBlk)
+	function emitPhiCopies(fromBlk:Int, toBlk:Int) {
+		var tb = fn.blocks[toBlk];
+		if (tb.phis.length == 0) return;
+		var pi = tb.preds.indexOf(fromBlk);
+		if (pi < 0) return;
+
+		var gMoves:Array<{dst:Int, src:Int}> = [];
+		var fMoves:Array<{dst:Int, src:Int}> = [];
+		for (phi in tb.phis) {
+			var srcId = phi.args[pi];
+			var dl = fn.loc[phi.id];
+			var sl = fn.loc[srcId];
+			if (dl == sl) continue;
+			if (phi.rep == SsaRep.F64) fMoves.push({dst: dl, src: sl});
+			else gMoves.push({dst: dl, src: sl});
+		}
+
+		function runMoves(moves:Array<{dst:Int, src:Int}>, isFpr:Bool) {
+			inline function emitOne(d:Int, s:Int) {
+				if (isFpr) {
+					if (d >= 0 && s >= 0) fmovD(d, s);
+					else if (d >= 0) ldrD64(d, 29, spillOff(s));
+					else if (s >= 0) strD64(s, 29, spillOff(d));
+					else { ldrD64(0, 29, spillOff(s)); strD64(0, 29, spillOff(d)); }
+				} else {
+					if (d >= 0 && s >= 0) a.movR(true, d, s);
+					else if (d >= 0) ldr64(d, 29, spillOff(s));
+					else if (s >= 0) str64(s, 29, spillOff(d));
+					else { ldr64(0, 29, spillOff(s)); str64(0, 29, spillOff(d)); }
+				}
+			}
+			var tmpReg = isFpr ? 1 : 17;
+			while (moves.length > 0) {
+				var ready = -1;
+				for (i in 0...moves.length) {
+					var d = moves[i].dst;
+					var blocked = false;
+					for (j in 0...moves.length) if (i != j && moves[j].src == d) { blocked = true; break; }
+					if (!blocked) { ready = i; break; }
+				}
+				if (ready >= 0) {
+					var m = moves.splice(ready, 1)[0];
+					emitOne(m.dst, m.src);
+				} else {
+					// Break cycle via tmpReg (x17 or d1)
+					var s = moves[0].src;
+					emitOne(tmpReg, s);
+					for (m in moves) if (m.src == s) m.src = tmpReg;
+				}
+			}
+		}
+
+		runMoves(gMoves, false);
+		runMoves(fMoves, true);
+	}
+
+	function emit():Ptr {
+		var p = fn.p;
+		var nb = fn.blocks.length;
+		blkLabels = [for (_ in 0...nb) a.newLabel()];
+		deoptLabels = [for (_ in 0...fn.deopts.length) a.newLabel()];
+		epiLabel = a.newLabel();
+		excLabel = a.newLabel();
+
+		// ---- Prologue ----
+		// Save x29, x30, x19..x28 (96B) + d8..d15 (64B) = 160B, plus spillBytes below x29
+		var nFprSave = fn.usedCalleeFprs.length;
+		var fprBytes = ((nFprSave * 8) + 15) & ~15;
+		var frameSz = 96 + fprBytes;
+		var spillBytes = (fn.spillCount * 8 + 15) & ~15;
+		a.pair(false, 29, 30, Asm.SP, -frameSz, 1);
+		a.movSp(29, Asm.SP);
+		a.pair(false, 19, 20, Asm.SP, 16, 0);
+		a.pair(false, 21, 22, Asm.SP, 32, 0);
+		a.pair(false, 23, 24, Asm.SP, 48, 0);
+		a.pair(false, 25, 26, Asm.SP, 64, 0);
+		a.pair(false, 27, 28, Asm.SP, 80, 0);
+		for (i in 0...nFprSave) strD(fn.usedCalleeFprs[i], Asm.SP, 96 + i * 8);
+		subSp(spillBytes);
+
+		a.movR(true, R_REGS, 0);
+		a.movR(true, R_FN, 1);
+		a.movR(true, R_GLOB, 2);
+		a.movR(true, R_HELP, 3);
+
+		// Native stack overflow guard
+		var ovfL = a.newLabel();
+		a.movSp(16, Asm.SP);
+		ldr64(17, R_HELP, JitA64.H_CONST_REG_LIMIT * 8);
+		a.cmpR(true, 16, 17);
+		a.bcond(Asm.LO, ovfL);
+		cold.push(() -> {
+			a.bind(ovfL);
+			callHelper(JitA64.H_STACK_OVF);
+			a.bLabel(excLabel);
+		});
+
+		movI64(R_TINT, Val.TAG_INT());
+		movI64(R_TMIN, Val.TAG_MIN());
+
+		// ---- Emit RPO blocks ----
+		for (ri in 0...fn.rpo.length) {
+			var bid = fn.rpo[ri];
+			var b = fn.blocks[bid];
+			var nextBid = ri + 1 < fn.rpo.length ? fn.rpo[ri + 1] : -1;
+			a.bind(blkLabels[bid]);
+			for (ins in b.insts) emitInst(ins);
+			emitTerm(b, nextBid);
+		}
+
+		// ---- Exception exit ----
+		a.bind(excLabel);
+		movI64(0, Val.EXC());
+
+		// ---- Epilogue ----
+		a.bind(epiLabel);
+		if (spillBytes > 0) a.movSp(Asm.SP, 29);
+		for (i in 0...nFprSave) ldrD(fn.usedCalleeFprs[i], Asm.SP, 96 + i * 8);
+		a.pair(true, 27, 28, Asm.SP, 80, 0);
+		a.pair(true, 25, 26, Asm.SP, 64, 0);
+		a.pair(true, 23, 24, Asm.SP, 48, 0);
+		a.pair(true, 21, 22, Asm.SP, 32, 0);
+		a.pair(true, 19, 20, Asm.SP, 16, 0);
+		a.pair(true, 29, 30, Asm.SP, frameSz, 2);
+		a.ret();
+
+		// ---- Cold stubs ----
+		var ci = 0;
+		while (ci < cold.length) { cold[ci](); ci++; }
+
+		// ---- Shared cold deopt stubs (materialize live regs[] -> H_DEOPT -> epiLabel!) ----
+		for (d in fn.deopts) {
+			if (!d.used) continue;
+			a.bind(deoptLabels[d.id]);
+			for (i in 0...d.vregs.length) {
+				var vreg = d.vregs[i];
+				var vid = d.vals[i];
+				var rep = fn.insts[vid].rep;
+				if (rep == SsaRep.F64) {
+					var fd = getFpr(vid, 0);
+					strD64(fd, R_REGS, vreg * 8);
+				} else if (rep == SsaRep.I32) {
+					var gr = getGpr(vid, 0);
+					a.movR(false, 0, gr);
+					a.logicR(1, true, 0, 0, R_TINT);
+					str64(0, R_REGS, vreg * 8);
+				} else if (rep == SsaRep.BOOL) {
+					var gr = getGpr(vid, 0);
+					a.cmpI(false, gr, 0);
+					movI64(1, Val.TRUE());
+					movI64(2, Val.FALSE());
+					a.csel(true, 0, 1, 2, Asm.NE);
+					str64(0, R_REGS, vreg * 8);
+				} else {
+					var gr = getGpr(vid, 0);
+					str64(gr, R_REGS, vreg * 8);
+				}
+			}
+			a.movR(true, 0, R_REGS);
+			a.movR(true, 1, R_FN);
+			a.movI(false, 2, d.pc, 0);
+			a.movI(false, 3, p.id, 0);
+			callHelper(JitA64.H_DEOPT);
+			a.bLabel(epiLabel);
+		}
+
+		a.finish(0, p.name);
+		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
+		if (!ptr.isNull()) {
+			p.jitCodeBytes += a.b.len;
+			JitA64.totalCodeBytes += a.b.len;
+		}
+		return ptr;
+	}
+
+	function emitInst(ins:SsaInst) {
+		var p = fn.p;
+		switch ins.op {
+			case SsaOp.NOP:
+
+			case SsaOp.PARAM:
+				var d = dstGpr(ins.id, 0);
+				ldr64(d, R_REGS, ins.imm * 8);
+				putGpr(ins.id, d);
+
+			case SsaOp.CONST_I32:
+				var d = dstGpr(ins.id, 0);
+				a.movI(false, d, ins.imm, 0);
+				putGpr(ins.id, d);
+
+			case SsaOp.CONST_F64:
+				var fd = dstFpr(ins.id, 0);
+				movI64(16, ins.imm64);
+				a.fmovFromGpr(fd, 16);
+				putFpr(ins.id, fd);
+
+			case SsaOp.CONST_VAL:
+				var d = dstGpr(ins.id, 0);
+				movI64(d, ins.imm64);
+				putGpr(ins.id, d);
+
+			case SsaOp.UNBOX_I32:
+				var s = getGpr(ins.a, 0);
+				a.cmpR(true, s, R_TINT);
+				a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
+				var d = dstGpr(ins.id, 0);
+				a.movR(false, d, s);
+				putGpr(ins.id, d);
+
+			case SsaOp.UNBOX_F64:
+				var s = getGpr(ins.a, 0);
+				var fd = dstFpr(ins.id, 0);
+				var isInt = a.newLabel(), got = a.newLabel();
+				a.cmpR(true, s, R_TMIN);
+				a.bcond(Asm.HS, isInt);
+				a.fmovFromGpr(fd, s);
+				a.bind(got);
+				putFpr(ins.id, fd);
+				cold.push(() -> {
+					a.bind(isInt);
+					a.cmpR(true, s, R_TINT);
+					a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
+					a.scvtf(false, fd, s);
+					a.bLabel(got);
+				});
+
+			case SsaOp.BOX_I32:
+				var s = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				a.movR(false, 16, s);
+				a.logicR(1, true, d, 16, R_TINT);
+				putGpr(ins.id, d);
+
+			case SsaOp.BOX_F64:
+				var fs = getFpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				a.fmovToGpr(d, fs);
+				putGpr(ins.id, d);
+
+			case SsaOp.BOX_BOOL:
+				var s = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				a.cmpI(false, s, 0);
+				movI64(16, Val.TRUE());
+				movI64(17, Val.FALSE());
+				a.csel(true, d, 16, 17, Asm.NE);
+				putGpr(ins.id, d);
+
+			case SsaOp.I32_TO_F64:
+				var s = getGpr(ins.a, 0);
+				var fd = dstFpr(ins.id, 0);
+				a.scvtf(false, fd, s);
+				putFpr(ins.id, fd);
+
+			case SsaOp.GUARD_OBJ_SHAPE:
+				var s = getGpr(ins.a, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(s, 4); // T_OBJ (-4)
+				a.bcond(Asm.NE, deopt);
+				var d = dstGpr(ins.id, 0);
+				a.logicI(0, true, d, s, -1, 0xFFFF); // Obj*
+				a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
+				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
+				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
+				a.bcond(Asm.NE, deopt);
+				putGpr(ins.id, d);
+
+			case SsaOp.GUARD_ARR:
+				var s = getGpr(ins.a, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(s, 5); // T_ARR (-5)
+				a.bcond(Asm.NE, deopt);
+				var d = dstGpr(ins.id, 0);
+				a.logicI(0, true, d, s, -1, 0xFFFF); // Arr*
+				if (ins.imm >= 0) {
+					a.ldst(true, 4, false, false, 17, d, Val.ARR_KIND);
+					a.cmpI(false, 17, ins.imm);
+					a.bcond(Asm.NE, deopt);
+				}
+				putGpr(ins.id, d);
+
+			case SsaOp.GUARD_EPOCH:
+				var deopt = deoptLabels[ins.deoptId];
+				ldr64(16, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
+				a.ldst(true, 4, false, false, 17, 16, 0);
+				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
+				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
+				a.bcond(Asm.NE, deopt);
+
+			case SsaOp.GUARD_BOUNDS:
+				var ri = getGpr(ins.a, 0);
+				var rl = getGpr(ins.b, 1);
+				a.cmpR(false, ri, rl);
+				a.bcond(Asm.HS, deoptLabels[ins.deoptId]);
+
+			// ---- I32 Arithmetic ----
+			case SsaOp.ADD_I32_OVF:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.addSubR(1, false, d, r1, r2);
+				a.bcond(Asm.VS, deoptLabels[ins.deoptId]);
+				putGpr(ins.id, d);
+
+			case SsaOp.SUB_I32_OVF:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.addSubR(3, false, d, r1, r2);
+				a.bcond(Asm.VS, deoptLabels[ins.deoptId]);
+				putGpr(ins.id, d);
+
+			case SsaOp.MUL_I32_OVF:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				smull(16, r1, r2);
+				a.sxtw(17, 16);
+				a.cmpR(true, 16, 17);
+				a.bcond(Asm.NE, deopt);
+				var okM = a.newLabel();
+				a.cbz(false, 16, okM, true);
+				a.logicR(1, false, 17, r1, r2);
+				a.tbz(17, 31, deopt, true); // -0 -> deopt
+				a.bind(okM);
+				a.movR(false, d, 16);
+				putGpr(ins.id, d);
+
+			case SsaOp.NEG_I32_OVF:
+				var r1 = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				a.cbz(false, r1, deopt); // -0
+				a.addSubR(3, false, d, Asm.ZR, r1);
+				a.bcond(Asm.VS, deopt);
+				putGpr(ins.id, d);
+
+			case SsaOp.ADD_I32 | SsaOp.SUB_I32:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.addSubR(ins.op == SsaOp.ADD_I32 ? 0 : 2, false, d, r1, r2);
+				putGpr(ins.id, d);
+
+			case SsaOp.DIV_I32:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				a.cbz(false, r2, deopt);
+				var okD = a.newLabel();
+				a.cmnI(false, r2, 1);
+				a.bcond(Asm.NE, okD);
+				a.movI(false, 16, 0x80000000, 0);
+				a.cmpR(false, r1, 16);
+				a.bcond(Asm.EQ, deopt);
+				a.bind(okD);
+				a.dp2(1, false, d, r1, r2);
+				putGpr(ins.id, d);
+
+			case SsaOp.MOD_I32_POS:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				a.cbz(false, r2, deopt);
+				a.tbz(r2, 31, deopt, true);
+				a.tbz(r1, 31, deopt, true);
+				var modOk = a.newLabel(), modDiv = a.newLabel();
+				a.addSubR(3, false, 16, r1, r2); // subs w16, r1, r2
+				a.csel(false, d, r1, 16, Asm.LO);
+				a.cmpR(false, d, r2);
+				a.bcond(Asm.HS, modDiv);
+				a.bind(modOk);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(modDiv);
+					a.dp2(1, false, 16, r1, r2);
+					a.msub(false, d, 16, r2, r1);
+					a.bLabel(modOk);
+				});
+
+			case SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var lop = ins.op == SsaOp.BAND_I32 ? 0 : (ins.op == SsaOp.BOR_I32 ? 1 : 2);
+				a.logicR(lop, false, d, r1, r2);
+				putGpr(ins.id, d);
+
+			case SsaOp.SHL_I32 | SsaOp.SAR_I32:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.dp2(ins.op == SsaOp.SHL_I32 ? 2 : 4, false, d, r1, r2);
+				putGpr(ins.id, d);
+
+			case SsaOp.BNOT_I32:
+				var r1 = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				a.mvn(false, d, r1);
+				putGpr(ins.id, d);
+
+			// ---- F64 Arithmetic ----
+			case SsaOp.ADD_F64 | SsaOp.SUB_F64 | SsaOp.MUL_F64 | SsaOp.DIV_F64:
+				var f1 = getFpr(ins.a, 0), f2 = getFpr(ins.b, 1);
+				var fd = dstFpr(ins.id, 0);
+				var fop = switch ins.op { case SsaOp.ADD_F64: 2; case SsaOp.SUB_F64: 3; case SsaOp.MUL_F64: 0; case _: 1; };
+				a.fop2(fop, fd, f1, f2);
+				putFpr(ins.id, fd);
+
+			case SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64:
+				var f1 = getFpr(ins.a, 0);
+				var fd = dstFpr(ins.id, 0);
+				var u = ins.op == SsaOp.NEG_F64 ? 2 : (ins.op == SsaOp.SQRT_F64 ? 3 : 1);
+				a.fop1(u, fd, f1);
+				putFpr(ins.id, fd);
+
+			// ---- Comparisons -> BOOL ----
+			case SsaOp.CMP_I32:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.cmpR(false, r1, r2);
+				a.cset(false, d, intCond(ins.imm));
+				putGpr(ins.id, d);
+
+			case SsaOp.CMP_F64:
+				var f1 = getFpr(ins.a, 0), f2 = getFpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.fcmp(f1, f2);
+				a.cset(false, d, fltCond(ins.imm));
+				putGpr(ins.id, d);
+
+			case SsaOp.CMP_VAL_EQ:
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				// Fast identity/int/bool/spec/obj/arr/fn strict equality; deopt if double or unequal strings!
+				a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, deopt);
+				a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, deopt);
+				var eqDone = a.newLabel();
+				a.cmpR(true, r1, r2);
+				a.cset(false, d, ins.imm != 0 ? Asm.EQ : Asm.NE);
+				a.bcond(Asm.EQ, eqDone);
+				checkTag(r1, 3); a.bcond(Asm.NE, eqDone);
+				checkTag(r2, 3); a.bcond(Asm.EQ, deopt); // both strings, unequal ptrs -> deopt
+				a.bind(eqDone);
+				putGpr(ins.id, d);
+
+			case SsaOp.IS_NULLISH:
+				var r1 = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				movI64(16, Val.UNDEF()); movI64(17, Val.NULL());
+				a.cmpR(true, r1, 16);
+				var yes = a.newLabel(), done = a.newLabel();
+				a.bcond(Asm.EQ, yes);
+				a.cmpR(true, r1, 17);
+				a.cset(false, d, Asm.EQ);
+				a.bLabel(done);
+				a.bind(yes);
+				a.movI(false, d, 1, 0);
+				a.bind(done);
+				putGpr(ins.id, d);
+
+			case SsaOp.IS_UNDEF | SsaOp.IS_NULL:
+				var r1 = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				movI64(16, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
+				a.cmpR(true, r1, 16);
+				a.cset(false, d, Asm.EQ);
+				putGpr(ins.id, d);
+
+			case SsaOp.LNOT_BOOL:
+				var r1 = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				a.cmpI(false, r1, 0);
+				a.cset(false, d, Asm.EQ);
+				putGpr(ins.id, d);
+
+			case SsaOp.TRUTHY:
+				getGprIn(ins.a, 0);
+				var notInt = a.newLabel(), notSpec = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
+				var d = dstGpr(ins.id, 0);
+				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, notInt);
+				a.cmpI(false, 0, 0); a.cset(false, d, Asm.NE); a.bLabel(done);
+				a.bind(notInt);
+				a.asrI(true, 16, 0, 48);
+				a.cmnI(true, 16, 2); a.bcond(Asm.NE, notSpec);
+				a.cmpI(false, 0, 3); a.cset(false, d, Asm.EQ); a.bLabel(done);
+				a.bind(notSpec);
+				a.addSubI(0, true, 16, 16, 6);
+				a.cmpI(true, 16, 2); a.bcond(Asm.HI, slow);
+				a.movI(false, d, 1, 0);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					callHelper(JitA64.H_TRUTHY);
+					if (d != 0) a.movR(false, d, 0);
+					a.bLabel(done);
+				});
+
+			// ---- Memory: Object slots, Array elements, Globals ----
+			case SsaOp.LOAD_SLOT:
+				var ro = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				if (ins.imm < Val.OBJ_INLINE_N) {
+					ldr64(d, ro, Val.OBJ_INLINE + ins.imm * 8);
+				} else {
+					ldr64(16, ro, Val.OBJ_OVERFLOW);
+					ldr64(d, 16, (ins.imm - Val.OBJ_INLINE_N) * 8);
+				}
+				putGpr(ins.id, d);
+
+			case SsaOp.STORE_SLOT:
+				var ro = getGpr(ins.a, 0);
+				var rv = getGpr(ins.b, 1);
+				if (ins.imm < Val.OBJ_INLINE_N) {
+					str64(rv, ro, Val.OBJ_INLINE + ins.imm * 8);
+				} else {
+					ldr64(16, ro, Val.OBJ_OVERFLOW);
+					str64(rv, 16, (ins.imm - Val.OBJ_INLINE_N) * 8);
+				}
+
+			case SsaOp.LOAD_ARR_LEN:
+				var ra = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				a.ldst(true, 4, false, false, d, ra, Val.ARR_LEN);
+				putGpr(ins.id, d);
+
+			case SsaOp.LOAD_ARR_DATA:
+				var ra = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				ldr64(d, ra, Val.ARR_DATA);
+				putGpr(ins.id, d);
+
+			case SsaOp.LOAD_ARR_I32:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
+				putGpr(ins.id, d);
+
+			case SsaOp.LOAD_ARR_F64:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var fd = dstFpr(ins.id, 0);
+				a.ldstR(true, 8, false, true, 16, dp, ri, true, 6);
+				a.fmovFromGpr(fd, 16);
+				putFpr(ins.id, fd);
+
+			case SsaOp.LOAD_ARR_VAL:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
+				putGpr(ins.id, d);
+
+			case SsaOp.LOAD_ARR_HOLEY:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
+				movI64(16, Val.HOLE());
+				a.cmpR(true, d, 16);
+				a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
+				putGpr(ins.id, d);
+
+			case SsaOp.STORE_ARR_I32:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
+				a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
+
+			case SsaOp.STORE_ARR_F64:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var fv = getFpr(ins.c, 0);
+				a.fmovToGpr(16, fv);
+				a.ldstR(false, 8, false, true, 16, dp, ri, true, 6);
+
+			case SsaOp.STORE_ARR_VAL:
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
+				a.ldstR(false, 8, false, true, rv, dp, ri, true, 6);
+
+			case SsaOp.LOAD_GLOB:
+				var d = dstGpr(ins.id, 0);
+				ldr64(d, R_GLOB, ins.imm * 8);
+				movI64(16, Val.HOLE());
+				a.cmpR(true, d, 16);
+				a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
+				putGpr(ins.id, d);
+
+			case SsaOp.STORE_GLOB:
+				var rv = getGpr(ins.a, 0);
+				str64(rv, R_GLOB, ins.imm * 8);
+
+			// ---- Generic IC / Call helpers ----
+			case SsaOp.GET_PROP_IC:
+				getGprIn(ins.a, 0);
+				movPtr(1, p.propIcs.add(ins.imm * Val.PIC_SIZE));
+				callHelper(JitA64.H_GET_PROP);
+				checkExc();
+				putGpr(ins.id, 0);
+
+			case SsaOp.SET_PROP_IC:
+				getGprIn(ins.a, 0);
+				movPtr(1, p.propIcs.add(ins.imm * Val.PIC_SIZE));
+				getGprIn(ins.b, 2);
+				callHelper(JitA64.H_SET_PROP);
+				checkExc();
+
+			case SsaOp.GET_ELEM_IC:
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				movPtr(2, p.elemIcs.add(ins.imm * Val.EIC_SIZE));
+				callHelper(JitA64.H_GET_ELEM);
+				checkExc();
+				putGpr(ins.id, 0);
+
+			case SsaOp.SET_ELEM_IC:
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				getGprIn(ins.c, 2);
+				movPtr(3, p.elemIcs.add(ins.imm * Val.EIC_SIZE));
+				callHelper(JitA64.H_SET_ELEM);
+				checkExc();
+
+			case SsaOp.GET_LEN_IC:
+				getGprIn(ins.a, 0);
+				callHelper(JitA64.H_GET_LEN);
+				checkExc();
+				putGpr(ins.id, 0);
+
+			case SsaOp.BIN_VAL_HELPER:
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				callHelper(ins.imm);
+				checkExc();
+				putGpr(ins.id, 0);
+
+			case SsaOp.CALL_IC:
+				emitCall(ins);
+
+			case _:
+		}
+	}
+
+	function emitCall(ins:SsaInst) {
+		var p = fn.p;
+		var cic = p.callIcs.add(ins.imm * Val.CIC_SIZE);
+		var isMeth = ins.imm2 != 0;
+		var nargs = ins.args != null ? ins.args.length : 0;
+		var tpid = Mem.getI32(cic, Val.CIC_PID);
+
+		// Fast direct monomorphic JS-to-JS call when target is already JIT-compiled!
+		if (tpid >= 0 && tpid < Ir.protos.length) {
+			var cp = Ir.protos[tpid];
+			var slow = a.newLabel(), done = a.newLabel();
+			getGprIn(ins.b, 1);
+			checkTag(1, 6); // T_FN (-6)
+			a.bcond(Asm.NE, slow);
+			a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
+			a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
+			if (tpid < 4096) a.cmpI(false, 16, tpid);
+			else { a.movI(false, 17, tpid, 0); a.cmpR(false, 16, 17); }
+			a.bcond(Asm.NE, slow);
+			ldr64(16, 1, Val.FN_META);
+			ldr64(17, 16, Val.FM_ENTRY);
+			a.cbz(true, 17, slow);
+
+			var fbytes = (cp.numRegs * 8 + 15) & ~15;
+			subSp(fbytes);
+			a.movSp(3, Asm.SP);
+			if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
+			str64(4, 3, cp.thisReg * 8);
+			var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+			for (i in 0...copyN) {
+				getGprIn(ins.args[i], 4);
+				str64(4, 3, i * 8);
+			}
+			if (copyN < cp.localCount) {
+				movI64(4, Val.UNDEF());
+				for (i in copyN...cp.localCount) str64(4, 3, i * 8);
+			}
+			a.movR(true, 0, 3);
+			// x1 = Fn* already
+			a.movR(true, 2, R_GLOB);
+			a.movR(true, 3, R_HELP);
+			a.blr(17);
+			addSp(fbytes);
+			checkExc();
+			a.bind(done);
+			putGpr(ins.id, 0);
+
+			cold.push(() -> {
+				a.bind(slow);
+				emitCallHelper(ins, cic, isMeth, nargs);
+				a.bLabel(done);
+			});
+			return;
+		}
+
+		emitCallHelper(ins, cic, isMeth, nargs);
+		putGpr(ins.id, 0);
+	}
+
+	function emitCallHelper(ins:SsaInst, cic:Ptr, isMeth:Bool, nargs:Int) {
+		var argBytes = nargs > 0 ? ((nargs * 8 + 15) & ~15) : 0;
+		if (argBytes > 0) {
+			subSp(argBytes);
+			for (i in 0...nargs) {
+				getGprIn(ins.args[i], 4);
+				str64(4, Asm.SP, i * 8);
+			}
+		}
+		if (isMeth) {
+			getGprIn(ins.a, 0);
+			getGprIn(ins.b, 1);
+			if (argBytes > 0) a.movSp(2, Asm.SP) else a.movI(true, 2, 0, 0);
+			a.movI(false, 3, nargs, 0);
+			movPtr(4, cic);
+			callHelper(JitA64.H_CALL_METH);
+		} else {
+			getGprIn(ins.b, 0);
+			if (argBytes > 0) a.movSp(1, Asm.SP) else a.movI(true, 1, 0, 0);
+			a.movI(false, 2, nargs, 0);
+			movPtr(3, cic);
+			callHelper(JitA64.H_CALL);
+		}
+		if (argBytes > 0) addSp(argBytes);
+		checkExc();
+	}
+
+	inline function intCond(cmp:Int):Int {
+		return switch cmp {
+			case SsaCmp.LT | SsaCmp.NGTE: Asm.LT;
+			case SsaCmp.LTE | SsaCmp.NGT: Asm.LE;
+			case SsaCmp.GT | SsaCmp.NLTE: Asm.GT;
+			case SsaCmp.GTE | SsaCmp.NLT: Asm.GE;
+			case SsaCmp.EQ: Asm.EQ;
+			case _: Asm.NE;
+		};
+	}
+
+	inline function fltCond(cmp:Int):Int {
+		return switch cmp {
+			case SsaCmp.LT:   Asm.MI;
+			case SsaCmp.LTE:  Asm.LS;
+			case SsaCmp.GT:   Asm.GT;
+			case SsaCmp.GTE:  Asm.GE;
+			case SsaCmp.EQ:   Asm.EQ;
+			case SsaCmp.NEQ:  Asm.NE;
+			case SsaCmp.NLT:  Asm.PL;
+			case SsaCmp.NLTE: Asm.HI;
+			case SsaCmp.NGT:  Asm.LE;
+			case _:           Asm.LT;
+		};
+	}
+
+	function emitTerm(b:SsaBlock, nextBid:Int) {
+		switch b.term {
+			case SsaTerm.JUMP:
+				emitPhiCopies(b.id, b.termT0);
+				if (b.termT0 != nextBid) a.bLabel(blkLabels[b.termT0]);
+
+			case SsaTerm.RET:
+				getGprIn(b.termA, 0);
+				a.bLabel(epiLabel);
+
+			case SsaTerm.DEOPT:
+				a.bLabel(deoptLabels[b.termDeopt]);
+
+			case SsaTerm.BRANCH_BOOL | SsaTerm.BRANCH_I32 | SsaTerm.BRANCH_F64 | SsaTerm.BRANCH_VAL_EQ:
+				var t0 = b.termT0;
+				var t1 = b.termT1;
+				var needT0Copy = fn.blocks[t0].phis.length > 0;
+				var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
+
+				if (b.term == SsaTerm.BRANCH_BOOL) {
+					var r = getGpr(b.termA, 0);
+					a.cbz(false, r, trueTarget, true); // cbnz -> trueTarget
+				} else if (b.term == SsaTerm.BRANCH_I32) {
+					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
+					a.cmpR(false, r1, r2);
+					a.bcond(intCond(b.termCmp), trueTarget);
+				} else if (b.term == SsaTerm.BRANCH_F64) {
+					var f1 = getFpr(b.termA, 0), f2 = getFpr(b.termB, 1);
+					a.fcmp(f1, f2);
+					a.bcond(fltCond(b.termCmp), trueTarget);
+				} else {
+					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
+					var deopt = deoptLabels[b.termDeopt];
+					var isEq = b.termCmp == SsaCmp.EQ;
+					a.cmpR(true, r1, R_TMIN); a.bcond(Asm.LO, deopt);
+					a.cmpR(true, r2, R_TMIN); a.bcond(Asm.LO, deopt);
+					a.cmpR(true, r1, r2);
+					if (isEq) {
+						a.bcond(Asm.EQ, trueTarget);
+						var fallNotStr = a.newLabel();
+						checkTag(r1, 3); a.bcond(Asm.NE, fallNotStr);
+						checkTag(r2, 3); a.bcond(Asm.EQ, deopt);
+						a.bind(fallNotStr);
+					} else {
+						var eqFall = a.newLabel();
+						a.bcond(Asm.EQ, eqFall);
+						checkTag(r1, 3); a.bcond(Asm.NE, trueTarget);
+						checkTag(r2, 3); a.bcond(Asm.EQ, deopt);
+						a.bLabel(trueTarget);
+						a.bind(eqFall);
+					}
+				}
+
+				// Fallthrough to false branch t1
+				emitPhiCopies(b.id, t1);
+				if (t1 != nextBid) a.bLabel(blkLabels[t1]);
+
+				if (needT0Copy) {
+					cold.push(() -> {
+						a.bind(trueTarget);
+						emitPhiCopies(b.id, t0);
+						a.bLabel(blkLabels[t0]);
+					});
+				}
+
+			case _:
+		}
+	}
+}
