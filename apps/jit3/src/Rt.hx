@@ -848,8 +848,9 @@ class Rt {
 		return val;
 	}
 
-	// Fast 4-way polymorphic GET_PROP IC
+	// Fast 6-way polymorphic GET_PROP IC (Obj, Arr, Str, Fn)
 	public static function getPropIC(v:I64, ic:Ptr):I64 {
+		var key = Mem.getPtr(ic, Val.PIC_NAME);
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
@@ -871,6 +872,60 @@ class Rt {
 								if (Mem.getI32(ic, Val.PIC_EPOCH) == Heap.protoEpoch) return Mem.getI64(ic, off + 8);
 							}
 						}
+					}
+				}
+			}
+		} else if (Val.isFn(v)) {
+			var f = Val.asPtr(v);
+			if (key == sPrototype) {
+				var cp = Mem.getI64(f, Val.FN_CTOR_PROTO);
+				if (cp != (0 : I64) && cp != Val.NULL()) return cp;
+			} else {
+				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+				if (cnt > 0 && cnt <= Val.PIC_MAX_WAYS) {
+					var pr = Mem.getPtr(f, Val.FN_PROPS);
+					var psid = pr.isNull() ? 0 : Mem.getI32(pr, Val.OBJ_SHAPE_ID);
+					var fp = Mem.getI64(f, Val.FN_PROTO);
+					var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+					var epOk = Mem.getI32(ic, Val.PIC_EPOCH) == Heap.protoEpoch;
+					for (k in 0...cnt) {
+						var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+						var ws = Mem.getI32(ic, off);
+						var sl = Mem.getI32(ic, off + 4);
+						if (ws == -6) {
+							if (sl >= 0) {
+								if (psid != 0 && psid == Mem.getI64(ic, off + 8).toInt()) return Heap.objGetSlot(pr, sl);
+							} else if (sl == -1 && pr.isNull() && fp == Val.NULL() && epOk) {
+								return Mem.getI64(ic, off + 8);
+							}
+						} else if (ws <= -10000 && sl == -1) {
+							if (psid != 0 && psid == (-10000 - ws) && fp == Val.NULL() && epOk) {
+								return Mem.getI64(ic, off + 8);
+							}
+						} else if (ws < -1000 && ws > -10000 && sl == -1 && pid < 0 && ws == (-1000 + pid) && epOk) {
+							return Mem.getI64(ic, off + 8);
+						}
+					}
+				}
+			}
+		} else if (Val.isArr(v)) {
+			var a = Val.asPtr(v);
+			if (Mem.getI32(a, Val.ARR_FLAGS) == 0 && Mem.getI32(ic, Val.PIC_EPOCH) == Heap.protoEpoch) {
+				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+				if (cnt > 0 && cnt <= Val.PIC_MAX_WAYS) {
+					for (k in 0...cnt) {
+						var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+						if (Mem.getI32(ic, off) == -5) return Mem.getI64(ic, off + 8);
+					}
+				}
+			}
+		} else if (Val.isStr(v)) {
+			if (Mem.getI32(ic, Val.PIC_EPOCH) == Heap.protoEpoch) {
+				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+				if (cnt > 0 && cnt <= Val.PIC_MAX_WAYS) {
+					for (k in 0...cnt) {
+						var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+						if (Mem.getI32(ic, off) == -3) return Mem.getI64(ic, off + 8);
 					}
 				}
 			}
@@ -992,7 +1047,7 @@ class Rt {
 				}
 			}
 			return res;
-		} else if (Val.isFn(v) && key != sLength) {
+		} else if (Val.isFn(v) && key != sLength && key != sPrototype) {
 			var f = Val.asPtr(v);
 			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
 			if (pid < 0) {
@@ -1015,6 +1070,78 @@ class Rt {
 					}
 				}
 				return res;
+			} else {
+				var pr = Mem.getPtr(f, Val.FN_PROPS);
+				var fp = Mem.getI64(f, Val.FN_PROTO);
+				if (!pr.isNull()) {
+					var psid = Mem.getI32(pr, Val.OBJ_SHAPE_ID);
+					if (psid != 0) {
+						var sh = Mem.getPtr(pr, Val.OBJ_SHAPE);
+						var sl = Heap.shapeFind(sh, key);
+						if (sl >= 0) {
+							var res = Heap.objGetSlot(pr, sl);
+							var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+							var dup = false;
+							var lim = cnt < Val.PIC_MAX_WAYS ? cnt : Val.PIC_MAX_WAYS;
+							for (k in 0...lim) {
+								var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+								if (Mem.getI32(ic, off) == -6 && Mem.getI32(ic, off + 4) >= 0 && Mem.getI64(ic, off + 8).toInt() == psid) {
+									Mem.setI32(ic, off + 4, sl);
+									dup = true;
+									break;
+								}
+							}
+							if (!dup && cnt < Val.PIC_MAX_WAYS) {
+								var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
+								Mem.setI32(ic, off, -6);
+								Mem.setI32(ic, off + 4, sl);
+								Mem.setI64(ic, off + 8, (psid : I64));
+								Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
+							}
+							return res;
+						} else if (fp == Val.NULL()) {
+							var res = getProp(fnProto, key);
+							if (res != Val.EXC()) {
+								var sentinel = -10000 - psid;
+								var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+								if (Mem.getI32(ic, Val.PIC_EPOCH) != Heap.protoEpoch) { cnt = 0; Mem.setI32(ic, Val.PIC_COUNT, 0); }
+								var dup = false;
+								for (k in 0...(cnt < Val.PIC_MAX_WAYS ? cnt : Val.PIC_MAX_WAYS)) {
+									if (Mem.getI32(ic, Val.PIC_WAYS + k * Val.PIC_WAY_SIZE) == sentinel) { dup = true; break; }
+								}
+								if (!dup && cnt < Val.PIC_MAX_WAYS) {
+									var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
+									Mem.setI32(ic, off, sentinel);
+									Mem.setI32(ic, off + 4, -1);
+									Mem.setI64(ic, off + 8, res);
+									Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
+									Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
+								}
+							}
+							return res;
+						}
+					}
+				} else if (fp == Val.NULL()) {
+					var res = getProp(fnProto, key);
+					if (res != Val.EXC()) {
+						var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+						if (Mem.getI32(ic, Val.PIC_EPOCH) != Heap.protoEpoch) { cnt = 0; Mem.setI32(ic, Val.PIC_COUNT, 0); }
+						var dup = false;
+						for (k in 0...(cnt < Val.PIC_MAX_WAYS ? cnt : Val.PIC_MAX_WAYS)) {
+							var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+							if (Mem.getI32(ic, off) == -6 && Mem.getI32(ic, off + 4) == -1) { dup = true; break; }
+						}
+						if (!dup && cnt < Val.PIC_MAX_WAYS) {
+							var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
+							Mem.setI32(ic, off, -6);
+							Mem.setI32(ic, off + 4, -1);
+							Mem.setI64(ic, off + 8, res);
+							Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
+							Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
+						}
+					}
+					return res;
+				}
 			}
 		}
 		return getProp(v, key);

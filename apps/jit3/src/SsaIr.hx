@@ -122,6 +122,7 @@ class SsaOp {
 	public static inline var ARR_POP_FAST    = 88; // a = arr(VAL) -> VAL (inline pop, cold H_ARR_POP)
 	public static inline var ALLOC_CTOR_OBJ  = 89; // a = newTarget(VAL), deoptId -> VAL (inline ctor Obj alloc, cold H_NEW_OBJ)
 	public static inline var CTOR_RET_SEL    = 90; // a = ctorRet(VAL), b = inst(VAL) -> VAL (isObj/Arr/Fn(a) ? a : b)
+	public static inline var GUARD_CTOR_PROTO = 92; // a = fn(VAL), imm64 = expectedCtorProto(Val), deoptId
 
 	public static inline function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
@@ -134,11 +135,12 @@ class SsaOp {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
-			|| op == LOAD_ARR_HOLEY || op == LOAD_GLOB;
+			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_GLOB;
 	}
 
 	public static inline function hasResult(op:Int):Bool {
 		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
+			&& op != GUARD_CTOR_PROTO
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != SET_PROP_IC && op != SET_ELEM_IC;
 	}
@@ -1323,6 +1325,20 @@ class SsaBuilder {
 							var r = fn.addInst(b, SsaOp.ARR_POP_FAST, SsaRep.VAL);
 							r.a = boxIfNeeded(readVal(rb));
 							cur[ra] = r.id;
+						} else if (isMeth && bid == Rt.B_FN_CALL && nargs >= 1 && Mem.getI32(cic, Val.CIC_SHAPE) > 0) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var ci = fn.addInst(b, SsaOp.CALL_IC, SsaRep.VAL);
+							ci.a = boxIfNeeded(readVal(argBase)); // thisArg
+							ci.b = boxIfNeeded(readVal(rb)); // target fn
+							ci.args = [for (i in 1...nargs) boxIfNeeded(readVal(argBase + i))];
+							ci.imm = cicIdx;
+							ci.imm2 = 2; // Function.prototype.call site (target pid in CIC_SHAPE - 1)
+							ci.callDstVreg = ra;
+							ci.callPreDeopt = deoptAt(pc);
+							ci.callPostDeopt = deoptAt(pc + 1);
+							ci.icProto = p;
+							cur[ra] = ci.id;
 						} else {
 							var ci = fn.addInst(b, SsaOp.CALL_IC, SsaRep.VAL);
 							ci.a = isMeth ? boxIfNeeded(readVal(rb)) : -1;

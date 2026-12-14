@@ -367,7 +367,12 @@ class JitA64 {
 		}
 		if (!cic.isNull() && Val.isFn(callee)) {
 			var cf = Val.asPtr(callee);
-			Val.recordCic(cic, cf, Mem.getI32(cf, Val.FN_PROTO_ID));
+			var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
+			Val.recordCic(cic, cf, cpid);
+			if (cpid == -(Rt.B_FN_CALL + 1) && Val.isFn(recv)) {
+				var rpid = Mem.getI32(Val.asPtr(recv), Val.FN_PROTO_ID);
+				if (rpid >= 0) Val.recordCallTarget(cic, rpid);
+			}
 		}
 		return Vm.callValue(callee, recv, args, argc);
 	}
@@ -377,7 +382,16 @@ class JitA64 {
 		var nt = Mem.getI64(baseRegs, 8);
 		if (!cic.isNull() && Val.isFn(callee)) {
 			var cf = Val.asPtr(callee);
-			Val.recordCic(cic, cf, Mem.getI32(cf, Val.FN_PROTO_ID));
+			var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
+			Val.recordCic(cic, cf, cpid);
+			if (cpid >= 0 && !Ir.protos[cpid].forwardInitKey.isNull()) {
+				var cproto = Rt.fnGetCtorProto(cf);
+				var initFn = Rt.getProp(cproto, Ir.protos[cpid].forwardInitKey);
+				if (Val.isFn(initFn)) {
+					var ipid = Mem.getI32(Val.asPtr(initFn), Val.FN_PROTO_ID);
+					if (ipid >= 0) Val.recordForwardCtor(cic, cproto, ipid);
+				}
+			}
 		}
 		return Vm.callNewWithTarget(callee, baseRegs.add(16), argc, Val.isFn(nt) ? nt : callee);
 	}
@@ -4107,10 +4121,19 @@ class JitA64 {
 				else if (sid == -5) arrVal = Mem.getI64(ic, off + 8);
 				else if (sid == -3) strVal = Mem.getI64(ic, off + 8);
 				else if (sid == -1) numVal = Mem.getI64(ic, off + 8);
-				else if (sid < -1000) fnWays.push({pid: sid + 1000, val: Mem.getI64(ic, off + 8)});
+				else if (sid < -1000 && sid > -10000) fnWays.push({pid: sid + 1000, val: Mem.getI64(ic, off + 8)});
 			}
 
 			var hasFnWays = fnWays.length > 0;
+			if (!hasObjWays && arrVal == (0 : I64) && strVal == (0 : I64) && numVal == (0 : I64) && !hasFnWays) {
+				loadV(0, rb);
+				movPtr(1, ic);
+				callHelper(H_GET_PROP);
+				checkExc();
+				storeV(ra, 0);
+				setKnownInt(ra, false);
+				return;
+			}
 			var rObj = regOf(rb, 0);
 			var slow = a.newLabel(), done = a.newLabel();
 			a.asrI(true, 16, rObj, 48); // x16 = signed tag (-1=INT, -3=STR, -4=OBJ, -5=ARR, -6=FN)

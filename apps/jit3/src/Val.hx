@@ -251,6 +251,25 @@ class Val {
 		}
 	}
 
+	public static inline function recordCallTarget(cic:Ptr, rpid:Int) {
+		var prev = Mem.getI32(cic, CIC_SHAPE);
+		var enc = rpid + 1;
+		if (prev == 0) Mem.setI32(cic, CIC_SHAPE, enc);
+		else if (prev != enc && prev != -1) Mem.setI32(cic, CIC_SHAPE, -1);
+	}
+
+	public static inline function recordForwardCtor(cic:Ptr, ctorProto:I64, initPid:Int) {
+		var prev = Mem.getI32(cic, CIC_SHAPE);
+		var enc = initPid + 1;
+		if (prev == 0) {
+			Mem.setI32(cic, CIC_SHAPE, enc);
+			Mem.setI64(cic, CIC_METHOD, ctorProto);
+		} else if (prev != -1 && (prev != enc || Mem.getI64(cic, CIC_METHOD) != ctorProto)) {
+			Mem.setI32(cic, CIC_SHAPE, -1);
+			Mem.setI64(cic, CIC_METHOD, (0 : I64));
+		}
+	}
+
 	// ElemIC (160 bytes: array/string bitmask + 6-way keyed-object IC for obj[strKey]!):
 	// [0]=seenKinds(i32 bitmask), [4]=ocount(i32, 0..6, 7=mega), [8]=flags(i32), [12]=pad(i32)
 	// [16 + k*24]: [0]=shapeId(i32), [4]=slot(i32), [8]=keyPtr(Ptr Str*), [16]=dstShape(Ptr)

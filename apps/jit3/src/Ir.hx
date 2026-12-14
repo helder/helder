@@ -238,6 +238,7 @@ class Proto {
 	public var deoptCount:Int = 0;
 	public var tier1Entry:Ptr = Ptr.nil();
 	public var isTier2:Bool = false;
+	public var forwardInitKey:Ptr = Ptr.nil();
 
 	public inline function markDbl(pc:Int) {
 		if (sawDbl == null) {
@@ -1418,6 +1419,35 @@ class Ir {
 		Mem.setI32(p.meta, Val.FM_FRAME_BYTES, (p.numRegs * 8 + 15) & ~15);
 		var fmFlags = ((p.isClassCtor || p.hasCheckCtor || p.needsNewTarget) ? 1 : 0) | (p.isDerivedCtor ? 2 : 0);
 		Mem.setI32(p.meta, Val.FM_FLAGS, fmFlags);
+
+		// Detect forwarding constructor wrapper: `function() { this.<key>.apply(this, arguments); }`
+		if (!isScript && p.argCount == 0 && p.closureVars.length == 0 && !p.isClassCtor && !p.isDerivedCtor && !p.hasCatch && irLen <= 14 && propIcNames.length == 2 && callIcCount == 1) {
+			var gp0:Ptr = Ptr.nil(), gp1:Ptr = Ptr.nil();
+			var nArgsOp = 0, nCallMeth = 0, ok = true;
+			for (i in 0...irLen) {
+				var iop = w0s[i] & 0xFF;
+				var ia = (w0s[i] >>> 8) & 0xFFF;
+				var ib = (w0s[i] >>> 20) & 0xFFF;
+				var ic = w1s[i];
+				switch iop {
+					case IrOp.MOV | IrOp.LOAD_THIS | IrOp.RET_UNDEF | IrOp.LOAD_SPEC | IrOp.NOP:
+					case IrOp.GET_PROP:
+						var kn = propIcNames[ic];
+						if (gp0.isNull()) gp0 = kn;
+						else if (gp1.isNull()) gp1 = kn;
+						else ok = false;
+					case IrOp.GET_ARGUMENTS:
+						nArgsOp++;
+					case IrOp.CALL_METHOD:
+						if ((ic & 0xFF) == 2) nCallMeth++; else ok = false;
+					case _:
+						ok = false;
+				}
+			}
+			if (ok && !gp0.isNull() && !gp1.isNull() && nArgsOp == 1 && nCallMeth == 1 && Heap.toHx(gp1) == "apply") {
+				p.forwardInitKey = gp0;
+			}
+		}
 
 		return p;
 	}

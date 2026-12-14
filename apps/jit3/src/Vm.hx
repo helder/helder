@@ -697,7 +697,12 @@ class Vm {
 					var callee = Mem.getI64(regs, (b + 1) * 8);
 					if (Val.isFn(callee)) {
 						var cf = Val.asPtr(callee);
-						Val.recordCic(cic, cf, Mem.getI32(cf, Val.FN_PROTO_ID));
+						var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
+						Val.recordCic(cic, cf, cpid);
+						if (cpid == -(Rt.B_FN_CALL + 1) && Val.isFn(recv)) {
+							var rpid = Mem.getI32(Val.asPtr(recv), Val.FN_PROTO_ID);
+							if (rpid >= 0) Val.recordCallTarget(cic, rpid);
+						}
 					}
 					var r = callValue(callee, recv, regs.add((b + 2) * 8), nargs);
 					if (r == Val.EXC()) {
@@ -712,7 +717,16 @@ class Vm {
 					var callee = Mem.getI64(regs, b * 8);
 					if (Val.isFn(callee)) {
 						var cf = Val.asPtr(callee);
-						Val.recordCic(cic, cf, Mem.getI32(cf, Val.FN_PROTO_ID));
+						var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
+						Val.recordCic(cic, cf, cpid);
+						if (cpid >= 0 && !Ir.protos[cpid].forwardInitKey.isNull()) {
+							var cproto = Rt.fnGetCtorProto(cf);
+							var initFn = Rt.getProp(cproto, Ir.protos[cpid].forwardInitKey);
+							if (Val.isFn(initFn)) {
+								var ipid = Mem.getI32(Val.asPtr(initFn), Val.FN_PROTO_ID);
+								if (ipid >= 0) Val.recordForwardCtor(cic, cproto, ipid);
+							}
+						}
 					}
 					var nt = Mem.getI64(regs, (b + 1) * 8);
 					var r = callNewWithTarget(callee, regs.add((b + 2) * 8), nargs, Val.isFn(nt) ? nt : callee);

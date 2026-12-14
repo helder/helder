@@ -2,6 +2,7 @@ import Ir;
 import SsaIr;
 import SsaOpt;
 import Val;
+import hxmc.I64;
 import hxmc.unsafe.Mem;
 
 // Tier-2 SSA CFG-Aware Inlining Pass (Slice 3):
@@ -37,19 +38,36 @@ class SsaInline {
 						var ip = ins.icProto != null ? ins.icProto : fn.p;
 						if (ip.callIcs.isNull()) { i++; continue; }
 						var cic = ip.callIcs.add(ins.imm * Val.CIC_SIZE);
-						var tpid = Mem.getI32(cic, Val.CIC_PID);
 						var isCtor = ins.op == SsaOp.CALL_NEW_IC;
+						var tpid = (!isCtor && ins.imm2 == 2) ? (Mem.getI32(cic, Val.CIC_SHAPE) - 1) : Mem.getI32(cic, Val.CIC_PID);
 
 						if (tpid >= 0 && tpid < Ir.protos.length) {
 							var cp = Ir.protos[tpid];
-							if (canInline(fn, ip, cp, isCtor, MAX_MONO_INS)) {
+							if (isCtor && !cp.forwardInitKey.isNull()) {
+								var sh = Mem.getI32(cic, Val.CIC_SHAPE);
+								var cproto = Mem.getI64(cic, Val.CIC_METHOD);
+								if (sh > 0 && cproto != (0 : I64)) {
+									var initPid = sh - 1;
+									if (initPid >= 0 && initPid < Ir.protos.length) {
+										var initP = Ir.protos[initPid];
+										var initFn = Rt.getProp(cproto, cp.forwardInitKey);
+										if (Val.isFn(initFn) && Mem.getI32(Val.asPtr(initFn), Val.FN_PROTO_ID) == initPid && canInline(fn, ip, initP, true, MAX_MONO_INS)) {
+											if (inlineMono(fn, b, i, ins, initP, true, tpid, cproto, initFn)) {
+												didAny = true;
+												changed = true;
+												break;
+											}
+										}
+									}
+								}
+							} else if (canInline(fn, ip, cp, isCtor, MAX_MONO_INS)) {
 								if (inlineMono(fn, b, i, ins, cp, isCtor)) {
 									didAny = true;
 									changed = true;
 									break; // b was split; remaining insts moved to B_post (handled next round)
 								}
 							}
-						} else if (!isCtor && tpid == -2) {
+						} else if (!isCtor && ins.imm2 != 2 && tpid == -2) {
 							var pn = Mem.getI32(cic, Val.CIC_POLY_N);
 							if (pn == 2) {
 								var p0 = Mem.getI32(cic, Val.CIC_POLY_PIDS);
@@ -287,7 +305,7 @@ class SsaInline {
 		return post;
 	}
 
-	static function inlineMono(fn:SsaFunc, b:SsaBlock, idx:Int, ins:SsaInst, cp:Proto, isCtor:Bool):Bool {
+	static function inlineMono(fn:SsaFunc, b:SsaBlock, idx:Int, ins:SsaInst, cp:Proto, isCtor:Bool, fwdGuardPid:Int = -1, fwdCtorProto:I64 = 0, fwdInitFn:I64 = 0):Bool {
 		var calleeFn = SsaBuilder.buildRaw(cp);
 		if (calleeFn == null || calleeFn.blocks[0].phis.length > 0) return false;
 
@@ -297,8 +315,22 @@ class SsaInline {
 		// Emit monomorphic guard in `b` (pre-call deopt!)
 		var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
 		gf.a = calleeVal;
-		gf.imm = cp.id;
+		gf.imm = fwdGuardPid >= 0 ? fwdGuardPid : cp.id;
 		gf.deoptId = ins.callPreDeopt;
+
+		var spliceCalleeVal = calleeVal;
+		if (fwdGuardPid >= 0) {
+			var gcp = fn.addInst(b, SsaOp.GUARD_CTOR_PROTO, SsaRep.VAL);
+			gcp.a = calleeVal;
+			gcp.imm64 = fwdCtorProto;
+			gcp.deoptId = ins.callPreDeopt;
+			var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+			ge.imm = Heap.protoEpoch;
+			ge.deoptId = ins.callPreDeopt;
+			var ic = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+			ic.imm64 = fwdInitFn;
+			spliceCalleeVal = ic.id;
+		}
 
 		var selfVal:Int;
 		var ctorThisVal = -1;
@@ -312,7 +344,7 @@ class SsaInline {
 			selfVal = ins.imm2 != 0 ? ins.a : -1;
 		}
 
-		var sp = spliceCallee(fn, calleeFn, calleeVal, selfVal, ins.args, post, ins, isCtor, ctorThisVal);
+		var sp = spliceCallee(fn, calleeFn, spliceCalleeVal, selfVal, ins.args, post, ins, isCtor, ctorThisVal);
 		b.term = SsaTerm.JUMP;
 		b.termT0 = sp.entryBid;
 		b.succs = [sp.entryBid];

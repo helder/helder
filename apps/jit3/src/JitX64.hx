@@ -2304,10 +2304,18 @@ class JitX64 {
 				else if (sid == -5) arrVal = Mem.getI64(ic, off + 8);
 				else if (sid == -3) strVal = Mem.getI64(ic, off + 8);
 				else if (sid == -1) numVal = Mem.getI64(ic, off + 8);
-				else if (sid < -1000) fnWays.push({pid: sid + 1000, val: Mem.getI64(ic, off + 8)});
+				else if (sid < -1000 && sid > -10000) fnWays.push({pid: sid + 1000, val: Mem.getI64(ic, off + 8)});
 			}
 
 			var hasFnWays = fnWays.length > 0;
+			if (!hasObjWays && arrVal == (0 : I64) && strVal == (0 : I64) && numVal == (0 : I64) && !hasFnWays) {
+				loadV(argReg(0), rb);
+				movPtr(argReg(1), ic);
+				callHelper(JitA64.H_GET_PROP);
+				checkExc();
+				storeV(ra, Asm.RAX);
+				return;
+			}
 			var slow = a.newLabel(), done = a.newLabel();
 			loadV(Asm.RAX, rb);
 			a.movRR(8, Asm.R11, Asm.RAX);
