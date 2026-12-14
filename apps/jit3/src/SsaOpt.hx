@@ -14,6 +14,7 @@ class SsaOpt {
 	static inline var KILL_ARR_META = 2;
 	static inline var KILL_GLOB     = 4;
 	static inline var KILL_ANY_SLOT = 8;
+	static inline var KILL_UPVAL    = 16;
 
 	public static function run(fn:SsaFunc) {
 		if (fn.rpo.length <= 1 && fn.blocks[0].insts.length < 4) return;
@@ -40,6 +41,60 @@ class SsaOpt {
 		// 4. Bounds Check Elimination (MOD_I32_POS + canonical loop IVs)
 		if (loops.length > 0 || fn.insts.length > 0) {
 			runBce(fn, idom, loops);
+		}
+
+		// 5. Elide redundant Val.HOLE() checks on LOAD_ARR_HOLEY when every use is UNBOX_F64/UNBOX_I32
+		elideRedundantHoleChecks(fn);
+	}
+
+	static function elideRedundantHoleChecks(fn:SsaFunc) {
+		var n = fn.insts.length;
+		var safe = new Array<Bool>();
+		safe.resize(n);
+		var any = false;
+		for (i in 0...n) {
+			var ins = fn.insts[i];
+			if (!ins.dead && ins.op == SsaOp.LOAD_ARR_HOLEY) { safe[i] = true; any = true; }
+			else safe[i] = false;
+		}
+		if (!any) return;
+
+		inline function markUnsafe(id:Int) { if (id >= 0 && id < n) safe[id] = false; }
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (phi in b.phis) {
+				if (phi.dead) continue;
+				for (a in phi.args) markUnsafe(a);
+			}
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				var isUnbox = ins.op == SsaOp.UNBOX_F64 || ins.op == SsaOp.UNBOX_I32;
+				if (!isUnbox) {
+					markUnsafe(ins.a);
+					markUnsafe(ins.b);
+					markUnsafe(ins.c);
+					if (ins.args != null) for (a in ins.args) markUnsafe(a);
+				}
+			}
+			markUnsafe(b.termA);
+			markUnsafe(b.termB);
+		}
+		for (d in fn.deopts) {
+			for (v in d.vals) markUnsafe(v);
+			markUnsafe(d.fnValId);
+			markUnsafe(d.ctorThisValId);
+			if (d.virtObjs != null) {
+				for (vo in d.virtObjs) {
+					markUnsafe(vo.ntValId);
+					for (fv in vo.fieldVals) markUnsafe(fv);
+				}
+			}
+		}
+		for (i in 0...n) {
+			if (safe[i]) {
+				fn.insts[i].op = SsaOp.LOAD_ARR_VAL;
+				fn.insts[i].deoptId = -1;
+			}
 		}
 	}
 
@@ -270,13 +325,15 @@ class SsaOpt {
 						L.killMask |= KILL_ARR_META;
 					case SsaOp.STORE_GLOB:
 						L.killMask |= KILL_GLOB;
-					case SsaOp.STORE_UPVAL | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL:
+					case SsaOp.STORE_UPVAL:
+						L.killMask |= KILL_UPVAL;
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL:
 						// Packed array element stores do NOT mutate arr.len, arr.data, shapes, or object slots!
 					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
 						// Allocation does not mutate existing objects/arrays/globals!
 					case _:
 						if (SsaOp.isCall(ins.op)) {
-							L.killMask |= KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_ANY_SLOT;
+							L.killMask |= KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_ANY_SLOT | KILL_UPVAL;
 						}
 				}
 			}
@@ -428,6 +485,9 @@ class SsaOpt {
 								eligible = canHoistGuard && (L.killMask & KILL_GLOB) == 0;
 								needsGuardDeopt = true;
 
+							case SsaOp.LOAD_UPVAL:
+								eligible = (L.killMask & KILL_UPVAL) == 0;
+
 							case _:
 						}
 
@@ -521,7 +581,7 @@ class SsaOpt {
 			}
 		}
 
-		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int) {
+		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int) {
 			var b = fn.blocks[bid];
 			var mapMark = undoKeys.length;
 			var slotMark = undoSlotK.length;
@@ -533,6 +593,7 @@ class SsaOpt {
 					if ((L.killMask & KILL_SHAPE) != 0) shapeEp = ++nextEpoch;
 					if ((L.killMask & KILL_ARR_META) != 0) arrEp = ++nextEpoch;
 					if ((L.killMask & KILL_GLOB) != 0) globEp = ++nextEpoch;
+					if ((L.killMask & KILL_UPVAL) != 0) upvalEp = ++nextEpoch;
 					if ((L.killMask & KILL_ANY_SLOT) != 0) {
 						baseSlotEp = ++nextEpoch;
 						// Clear per-slot overrides by recording undo
@@ -545,6 +606,7 @@ class SsaOpt {
 					shapeEp = ++nextEpoch;
 					arrEp = ++nextEpoch;
 					globEp = ++nextEpoch;
+					upvalEp = ++nextEpoch;
 					baseSlotEp = ++nextEpoch;
 					var keys = [for (k in slotEp.keys()) k];
 					for (k in keys) setSlotEp(k, baseSlotEp);
@@ -642,6 +704,8 @@ class SsaOpt {
 						key = "ls:" + getSlotEp(ins.imm, baseSlotEp) + ":" + ins.a + ":" + ins.imm;
 					case SsaOp.LOAD_GLOB:
 						key = "lg:" + globEp + ":" + ins.imm;
+					case SsaOp.LOAD_UPVAL:
+						key = "lu:" + upvalEp + ":" + ins.imm;
 					case _:
 				}
 
@@ -675,14 +739,18 @@ class SsaOpt {
 					case SsaOp.STORE_GLOB:
 						globEp = ++nextEpoch;
 						putScoped("lg:" + globEp + ":" + ins.imm, ins.a);
-					case SsaOp.STORE_UPVAL | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL
+					case SsaOp.STORE_UPVAL:
+						upvalEp = ++nextEpoch;
+						putScoped("lu:" + upvalEp + ":" + ins.imm, ins.a);
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL
 						| SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
-						// Does not invalidate shapeEp, arrEp, globEp, or object slots!
+						// Does not invalidate shapeEp, arrEp, globEp, upvalEp, or object slots!
 					case _:
 						if (SsaOp.isCall(op)) {
 							shapeEp = ++nextEpoch;
 							arrEp = ++nextEpoch;
 							globEp = ++nextEpoch;
+							upvalEp = ++nextEpoch;
 							baseSlotEp = ++nextEpoch;
 							var keys = [for (k in slotEp.keys()) k];
 							for (k in keys) setSlotEp(k, baseSlotEp);
@@ -695,14 +763,14 @@ class SsaOpt {
 			if (b.termB >= 0) b.termB = resolve(b.termB);
 
 			for (child in domChildren[bid]) {
-				dfs(child, shapeEp, arrEp, globEp, baseSlotEp);
+				dfs(child, shapeEp, arrEp, globEp, baseSlotEp, upvalEp);
 			}
 
 			restoreTo(mapMark);
 			restoreSlotTo(slotMark);
 		}
 
-		dfs(0, 0, 0, 0, 0);
+		dfs(0, 0, 0, 0, 0, 0);
 
 		if (anySubst) {
 			// Apply remaining substitutions to Phis & deopt snapshots!

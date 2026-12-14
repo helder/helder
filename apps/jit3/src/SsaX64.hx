@@ -1235,37 +1235,129 @@ class SsaX64 {
 
 			case SsaOp.GET_ELEM_IC:
 				var ip = ins.icProto != null ? ins.icProto : p;
-				getGprIn(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				if (win) {
-					a.movRR(8, Asm.RDX, Asm.RCX);
-					a.movRR(8, Asm.RCX, Asm.RAX);
-					movPtr(Asm.R8, ip.elemIcs.add(ins.imm * Val.EIC_SIZE));
+				var eic = ip.elemIcs.add(ins.imm * Val.EIC_SIZE);
+				var kinds = Mem.getI32(eic, Val.EIC_KINDS);
+				if (kinds != 0 && (kinds & 0x1000) == 0) {
+					var slow = a.newLabel(), done = a.newLabel();
+					getGprIn(ins.a, Asm.RAX);
+					getGprIn(ins.b, Asm.RCX);
+					checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow); // T_ARR (-5)
+					a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
+					a.movRR(4, Asm.RCX, Asm.RCX); // zero-extend u32 idx
+					untagPtr(Asm.RDX, Asm.RAX); // RDX = Arr*
+					a.load(4, Asm.R11, new M(Asm.RDX, Val.ARR_LEN));
+					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
+					a.load(4, Asm.R11, new M(Asm.RDX, Val.ARR_KIND));
+					a.load(8, Asm.RDX, new M(Asm.RDX, Val.ARR_DATA));
+					var notInt = a.newLabel(), notVal = a.newLabel();
+					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, notInt);
+					a.load(4, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 4));
+					a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
+					a.jmp(done);
+					a.bind(notInt);
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_VAL); a.jcc(CC.A, notVal);
+					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+					a.jmp(done);
+					a.bind(notVal);
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY); a.jcc(CC.NE, slow);
+					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+					movI64(Asm.R11, Val.HOLE());
+					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.E, slow);
+					a.bind(done);
+					putGpr(ins.id, Asm.RAX);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, Asm.RAX);
+						getGprIn(ins.b, Asm.RCX);
+						if (win) {
+							a.movRR(8, Asm.RDX, Asm.RCX);
+							a.movRR(8, Asm.RCX, Asm.RAX);
+							movPtr(Asm.R8, eic);
+						} else {
+							a.movRR(8, Asm.RDI, Asm.RAX);
+							a.movRR(8, Asm.RSI, Asm.RCX);
+							movPtr(Asm.RDX, eic);
+						}
+						callHelper(JitA64.H_GET_ELEM); checkExc();
+						a.jmp(done);
+					});
 				} else {
-					a.movRR(8, Asm.RDI, Asm.RAX);
-					a.movRR(8, Asm.RSI, Asm.RCX);
-					movPtr(Asm.RDX, ip.elemIcs.add(ins.imm * Val.EIC_SIZE));
+					getGprIn(ins.a, Asm.RAX);
+					getGprIn(ins.b, Asm.RCX);
+					if (win) {
+						a.movRR(8, Asm.RDX, Asm.RCX);
+						a.movRR(8, Asm.RCX, Asm.RAX);
+						movPtr(Asm.R8, eic);
+					} else {
+						a.movRR(8, Asm.RDI, Asm.RAX);
+						a.movRR(8, Asm.RSI, Asm.RCX);
+						movPtr(Asm.RDX, eic);
+					}
+					callHelper(JitA64.H_GET_ELEM); checkExc();
+					putGpr(ins.id, Asm.RAX);
 				}
-				callHelper(JitA64.H_GET_ELEM); checkExc();
-				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.SET_ELEM_IC:
 				var ip = ins.icProto != null ? ins.icProto : p;
-				getGprIn(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				getGprIn(ins.c, Asm.RDX);
-				if (win) {
-					a.movRR(8, Asm.R8, Asm.RDX);
-					a.movRR(8, Asm.RDX, Asm.RCX);
-					a.movRR(8, Asm.RCX, Asm.RAX);
-					movPtr(Asm.R9, ip.elemIcs.add(ins.imm * Val.EIC_SIZE));
+				var eic = ip.elemIcs.add(ins.imm * Val.EIC_SIZE);
+				var kinds = Mem.getI32(eic, Val.EIC_KINDS);
+				if (kinds != 0 && (kinds & 0x1000) == 0) {
+					var slow = a.newLabel(), done = a.newLabel();
+					getGprIn(ins.a, Asm.RAX);
+					getGprIn(ins.b, Asm.RCX);
+					getGprIn(ins.c, Asm.RDX);
+					checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow); // T_ARR (-5)
+					a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
+					a.movRR(4, Asm.RCX, Asm.RCX); // zero-extend u32 idx
+					untagPtr(Asm.RAX, Asm.RAX); // RAX = Arr*
+					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_LEN));
+					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
+					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_KIND));
+					a.load(8, Asm.RAX, new M(Asm.RAX, Val.ARR_DATA));
+					var notInt = a.newLabel();
+					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, notInt);
+					a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, slow);
+					a.store(4, new M(Asm.RAX, 0, Asm.RCX, 4), Asm.RDX);
+					a.jmp(done);
+					a.bind(notInt);
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_VAL); a.jcc(CC.B, slow);
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY); a.jcc(CC.A, slow);
+					a.store(8, new M(Asm.RAX, 0, Asm.RCX, 8), Asm.RDX);
+					a.bind(done);
+					cold.push(() -> {
+						a.bind(slow);
+						getGprIn(ins.a, Asm.RAX);
+						getGprIn(ins.b, Asm.RCX);
+						getGprIn(ins.c, Asm.RDX);
+						if (win) {
+							a.movRR(8, Asm.R8, Asm.RDX);
+							a.movRR(8, Asm.RDX, Asm.RCX);
+							a.movRR(8, Asm.RCX, Asm.RAX);
+							movPtr(Asm.R9, eic);
+						} else {
+							a.movRR(8, Asm.RDI, Asm.RAX);
+							a.movRR(8, Asm.RSI, Asm.RCX);
+							movPtr(Asm.RCX, eic);
+						}
+						callHelper(JitA64.H_SET_ELEM); checkExc();
+						a.jmp(done);
+					});
 				} else {
-					a.movRR(8, Asm.RDI, Asm.RAX);
-					a.movRR(8, Asm.RSI, Asm.RCX);
-					// RDX already holds v (arg 2)
-					movPtr(Asm.RCX, ip.elemIcs.add(ins.imm * Val.EIC_SIZE));
+					getGprIn(ins.a, Asm.RAX);
+					getGprIn(ins.b, Asm.RCX);
+					getGprIn(ins.c, Asm.RDX);
+					if (win) {
+						a.movRR(8, Asm.R8, Asm.RDX);
+						a.movRR(8, Asm.RDX, Asm.RCX);
+						a.movRR(8, Asm.RCX, Asm.RAX);
+						movPtr(Asm.R9, eic);
+					} else {
+						a.movRR(8, Asm.RDI, Asm.RAX);
+						a.movRR(8, Asm.RSI, Asm.RCX);
+						movPtr(Asm.RCX, eic);
+					}
+					callHelper(JitA64.H_SET_ELEM); checkExc();
 				}
-				callHelper(JitA64.H_SET_ELEM); checkExc();
 
 			case SsaOp.GET_LEN_IC:
 				getGprIn(ins.a, Asm.RAX);
@@ -1314,7 +1406,7 @@ class SsaX64 {
 			case SsaOp.LOOSE_EQ_H:
 				getGprIn(ins.a, Asm.RAX);
 				getGprIn(ins.b, Asm.RCX);
-				var notBothInt = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
+				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
 				var eqCC = ins.imm == 1 ? CC.E : CC.NE;
 				// Fast 1: both INT (>= TAG_INT)
 				movI64(Asm.RDX, Val.TAG_INT());
@@ -1326,6 +1418,33 @@ class SsaX64 {
 				a.movRR(4, Asm.RAX, Asm.RDX);
 				a.jmp(done);
 				a.bind(notBothInt);
+				// Fast 1b: both NUM (INT or DOUBLE)
+				movI64(Asm.R11, Val.TAG_MIN());
+				var aIsDbl = a.newLabel(), aGotF = a.newLabel(), bIsDbl = a.newLabel(), bGotF = a.newLabel();
+				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.B, aIsDbl);
+				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX); a.jcc(CC.B, notBothNum);
+				a.cvtsi2sd(4, Asm.XMM0, Asm.RAX); a.jmp(aGotF);
+				a.bind(aIsDbl); a.movqXR(Asm.XMM0, Asm.RAX);
+				a.bind(aGotF);
+				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.R11); a.jcc(CC.B, bIsDbl);
+				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX); a.jcc(CC.B, notBothNum);
+				a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX); a.jmp(bGotF);
+				a.bind(bIsDbl); a.movqXR(Asm.XMM0 + 1, Asm.RCX);
+				a.bind(bGotF);
+				var fRes0 = a.newLabel(), fRes1 = a.newLabel();
+				a.ucomisdRR(Asm.XMM0, Asm.XMM0 + 1);
+				if (ins.imm == 1) {
+					a.jcc(CC.P, fRes0);
+					a.jcc(CC.E, fRes1);
+					a.bind(fRes0); a.movRI(4, Asm.RAX, 0); a.jmp(done);
+					a.bind(fRes1); a.movRI(4, Asm.RAX, 1); a.jmp(done);
+				} else {
+					a.jcc(CC.P, fRes1);
+					a.jcc(CC.NE, fRes1);
+					a.movRI(4, Asm.RAX, 0); a.jmp(done);
+					a.bind(fRes1); a.movRI(4, Asm.RAX, 1); a.jmp(done);
+				}
+				a.bind(notBothNum);
 				// Fast 2: both in Object family (T_FN..T_OBJ: 0xFFFA..0xFFFC)
 				a.movRR(8, Asm.RDX, Asm.RAX); a.shiftI(Asm.SHR, 8, Asm.RDX, 48);
 				a.aluRI(Asm.SUB, 4, Asm.RDX, Val.T_FN);

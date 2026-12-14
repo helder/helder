@@ -2378,13 +2378,26 @@ class JitA64 {
 				emitStrictEqVal(op == IrOp.SEQ, ra, rb, c);
 				setKnownInt(ra, false);
 			case IrOp.EQ | IrOp.NEQ:
-				loadV(0, rb); loadV(1, c); callHelper(H_LOOSE_EQ);
-				a.tbz(0, 31, excLabel, true); // -1 => exception!
-				a.cmpI(false, 0, 0);
+				var isEq = op == IrOp.EQ;
+				var slow = a.newLabel(), done = a.newLabel();
+				loadV(0, rb); loadV(1, c);
+				a.cmpR(true, 0, R_TINT); a.bcond(Asm.LO, slow);
+				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
+				a.cmpR(false, 0, 1);
 				movI64(2, Val.TRUE()); movI64(3, Val.FALSE());
-				a.csel(true, 0, 2, 3, op == IrOp.EQ ? Asm.NE : Asm.EQ);
+				a.csel(true, 0, 2, 3, isEq ? Asm.EQ : Asm.NE);
+				a.bind(done);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
+				addCold(() -> {
+					a.bind(slow);
+					callHelper(H_LOOSE_EQ);
+					a.tbz(0, 31, excLabel, true); // -1 => exception!
+					a.cmpI(false, 0, 0);
+					movI64(2, Val.TRUE()); movI64(3, Val.FALSE());
+					a.csel(true, 0, 2, 3, isEq ? Asm.NE : Asm.EQ);
+					a.bLabel(done);
+				});
 			case IrOp.IN_OP:
 				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); storeV(ra, 0);
 				setKnownInt(ra, false);
@@ -5017,7 +5030,11 @@ class JitA64 {
 				a.ldstR(false, 8, false, true, 3, 16, 1, true, 6);
 				a.bLabel(done);
 				a.bind(fVal);
-				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, slow);
+				a.cmpI(false, 17, Val.ELEM_VAL);
+				var doStVal = a.newLabel();
+				a.bcond(Asm.EQ, doStVal);
+				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
+				a.bind(doStVal);
 				a.ldstR(false, 8, false, true, 2, 16, 1, true, 6);
 				a.bLabel(done);
 				a.bind(slow);
