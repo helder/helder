@@ -1798,7 +1798,16 @@ class SsaA64 {
 					emitWb(16, ins.c);
 					a.bLabel(done);
 					a.bind(notVal);
-					a.bLabel(slow);
+					// ELEM_DBL(1): accept F64 (< R_TMIN) or INT (>= R_TINT, converted via scvtf)
+					var dblInt = a.newLabel();
+					a.cmpR(true, 2, R_TMIN); a.bcond(Asm.HS, dblInt);
+					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
+					a.bLabel(done);
+					a.bind(dblInt);
+					a.cmpR(true, 2, R_TINT); a.bcond(Asm.LO, slow);
+					a.scvtf(false, Asm.D0, 2);
+					strDR(Asm.D0, 4, 1);
+					a.bLabel(done);
 					a.bind(done);
 					cold.push(() -> {
 						a.bind(slow);

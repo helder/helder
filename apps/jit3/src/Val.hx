@@ -389,6 +389,54 @@ class Heap {
 	public static var freeSlabs:Array<GcSlab> = [];
 	public static var freeSpans:Array<GcSpan> = [];   // >= 64 KB
 	public static var medSpans:Array<GcSpan> = [];    // 16 KB .. 64 KB
+	// Off-heap intrusive size-classed free-lists for fragmented old slabs (rebuilt on major GC, O(1) pop)
+	static var fl48:Ptr = Ptr.nil();   // blocks 48..79 B   (serves <= 48 B)
+	static var fl80:Ptr = Ptr.nil();   // blocks 80..103 B  (serves <= 80 B)
+	static var fl104:Ptr = Ptr.nil();  // blocks 104..255 B (serves <= 104 B, exact Obj!)
+	static var fl256:Ptr = Ptr.nil();  // blocks 256..1023 B (serves <= 256 B)
+	static var fl1024:Ptr = Ptr.nil(); // blocks 1024..16383 B (serves <= 1024 B)
+	public static var smallFreeCount:Int = 0;
+	public static var reusedOldBytes:I64 = (0 : I64);
+
+	public static inline function clearSmallFree() {
+		fl48 = Ptr.nil(); fl80 = Ptr.nil(); fl104 = Ptr.nil(); fl256 = Ptr.nil(); fl1024 = Ptr.nil();
+		smallFreeCount = 0;
+	}
+
+	public static inline function pushSmallFree(p:Ptr, sz:Int) {
+		if (sz >= 1024) { Mem.setPtr(p, 8, fl1024); fl1024 = p; smallFreeCount++; }
+		else if (sz >= 256) { Mem.setPtr(p, 8, fl256); fl256 = p; smallFreeCount++; }
+		else if (sz >= 104) { Mem.setPtr(p, 8, fl104); fl104 = p; smallFreeCount++; }
+		else if (sz >= 80) { Mem.setPtr(p, 8, fl80); fl80 = p; smallFreeCount++; }
+		else if (sz >= 48) { Mem.setPtr(p, 8, fl48); fl48 = p; smallFreeCount++; }
+	}
+
+	static function popSmallFree(total:Int):Ptr {
+		var p = Ptr.nil();
+		if (total <= 48 && !fl48.isNull()) { p = fl48; fl48 = Mem.getPtr(p, 8); }
+		else if (total <= 80 && !fl80.isNull()) { p = fl80; fl80 = Mem.getPtr(p, 8); }
+		else if (total <= 104 && !fl104.isNull()) { p = fl104; fl104 = Mem.getPtr(p, 8); }
+		else if (total <= 256 && !fl256.isNull()) { p = fl256; fl256 = Mem.getPtr(p, 8); }
+		else if (total <= 1024 && !fl1024.isNull()) { p = fl1024; fl1024 = Mem.getPtr(p, 8); }
+		else return Ptr.nil();
+		smallFreeCount--;
+		var bsz = Mem.getI32(p, 0);
+		var rem = bsz - total;
+		if (rem >= 16) {
+			var tail = p.add(total);
+			Mem.setI32(tail, 0, rem);
+			Mem.setI32(tail, 4, 0); // GC_FREE
+			if (rem >= 48) pushSmallFree(tail, rem);
+			Mem.setI32(p, 0, total);
+		} else {
+			// Absorb 0 or 8 byte remainder into this block so sweep() walks cleanly
+			Mem.setI32(p, 0, bsz);
+			total = bsz;
+		}
+		reusedOldBytes += (total : I64);
+		totalBytes += (total : I64);
+		return p;
+	}
 	public static var curSlab:GcSlab = null;
 	static var curSpanStart:Ptr = Ptr.nil();
 	static var curSpanLimit:Ptr = Ptr.nil();
@@ -658,9 +706,16 @@ class Heap {
 
 	public static inline function allocGc(payloadBytes:Int, kind:Int):Ptr {
 		var total = ((payloadBytes + 7) & ~7) + Val.GC_HDR;
-		var hdr = allocBlock(total);
-		Mem.setI32(hdr, 0, total);
-		Mem.setI32(hdr, 4, kind); // kind=kind, mark=0, flags=0
+		var rh = (smallFreeCount > 0 && total <= 1024) ? popSmallFree(total) : Ptr.nil();
+		var hdr:Ptr;
+		if (!rh.isNull()) {
+			Mem.setI32(rh, 4, kind | (2 << 8)); // OLD (mark=2): lives in old slab, WB tracks young writes
+			hdr = rh;
+		} else {
+			hdr = allocBlock(total);
+			Mem.setI32(hdr, 0, total);
+			Mem.setI32(hdr, 4, kind); // kind=kind, mark=0, flags=0
+		}
 		return hdr.add(Val.GC_HDR);
 	}
 

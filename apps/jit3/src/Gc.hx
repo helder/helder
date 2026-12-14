@@ -291,6 +291,8 @@ class Gc {
 	// Reusable scratch arrays for sweep() so GC allocates zero Haxe arrays per slab
 	static var sweepSpanStarts:Array<Ptr> = [];
 	static var sweepSpanEnds:Array<Ptr> = [];
+	static var sweepSmallStarts:Array<Ptr> = [];
+	static var sweepSmallSizes:Array<Int> = [];
 
 	static var lastMarkedSlab:GcSlab = null;
 
@@ -599,6 +601,11 @@ class Gc {
 
 	static function finalizeDeadObject(hdr:Ptr, kind:Int) {
 		var p = hdr.add(Val.GC_HDR);
+		var freedExt = liveExtSize(p, kind);
+		if (freedExt > 0) {
+			Heap.extBytesSinceGC -= (freedExt : I64);
+			if (Heap.extBytesSinceGC < (0 : I64)) Heap.extBytesSinceGC = (0 : I64);
+		}
 		switch kind {
 			case Val.GC_OBJ:
 				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
@@ -661,6 +668,7 @@ class Gc {
 		} else {
 			Heap.freeSpans.resize(0);
 			Heap.medSpans.resize(0);
+			Heap.clearSmallFree();
 		}
 		var keepSlabs:Array<GcSlab> = [];
 		var liveBytes:I64 = (0 : I64);
@@ -721,6 +729,10 @@ class Gc {
 			var runStart = Ptr.nil();
 			sweepSpanStarts.resize(0);
 			sweepSpanEnds.resize(0);
+			if (!minor) {
+				sweepSmallStarts.resize(0);
+				sweepSmallSizes.resize(0);
+			}
 
 			while (Mem.ult(cur.toI64(), end.toI64())) {
 				var sz = Mem.getI32(cur, 0);
@@ -734,9 +746,12 @@ class Gc {
 						var rsz = (cur.toI64() - runStart.toI64()).toInt();
 						Mem.setI32(runStart, 0, rsz);
 						Mem.setI32(runStart, 4, 0); // GC_FREE
-						if (rsz >= 1024) {
+						if (rsz >= 16384) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(cur);
+						} else if (!minor && rsz >= 48) {
+							sweepSmallStarts.push(runStart);
+							sweepSmallSizes.push(rsz);
 						}
 						runStart = Ptr.nil();
 					}
@@ -797,9 +812,12 @@ class Gc {
 						var rsz = (end.toI64() - runStart.toI64()).toInt();
 						Mem.setI32(runStart, 0, rsz);
 						Mem.setI32(runStart, 4, 0); // GC_FREE
-						if (rsz >= 1024) {
+						if (rsz >= 16384) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(end);
+						} else if (!minor && rsz >= 48) {
+							sweepSmallStarts.push(runStart);
+							sweepSmallSizes.push(rsz);
 						}
 					}
 				}
@@ -812,12 +830,16 @@ class Gc {
 				for (k in 0...sweepSpanStarts.length) {
 					Heap.pushFreeSpan(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
 				}
-				if (reachedUsed) {
-					var slabEnd = slab.base.add(slab.cap);
-					var tailRem = (slabEnd.toI64() - slab.used.toI64()).toInt();
-					if (tailRem >= 4096) {
-						Heap.pushFreeSpan(new GcSpan(slab.used, slabEnd, slab, true));
+				var tailRem = reachedUsed ? (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt() : 0;
+				if (!minor && sweepSpanStarts.length == 0 && tailRem < 16384 && sweepSmallStarts.length > 0) {
+					// Fragmented old slab with no >=16KB spans: recycle all 48..16383B holes via intrusive free-lists!
+					for (k in 0...sweepSmallStarts.length) {
+						Heap.pushSmallFree(sweepSmallStarts[k], sweepSmallSizes[k]);
 					}
+					slab.bmValid = false;
+				}
+				if (reachedUsed && tailRem >= 16384) {
+					Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
 				}
 			}
 		}
@@ -858,6 +880,8 @@ class Gc {
 		RegExpRt.clearStrCache();
 		var t0 = haxe.Timer.stamp();
 		Heap.closeActiveSpan();
+		oldBytes += Heap.reusedOldBytes;
+		Heap.reusedOldBytes = (0 : I64);
 		var doMajor = (oldBytes >= majorThreshold) || (Heap.extBytesSinceGC >= Heap.extGcThreshold) || (minorCount >= 64) || (Heap.gcCount == 0);
 		isMinor = !doMajor;
 		lastMarkedSlab = null;

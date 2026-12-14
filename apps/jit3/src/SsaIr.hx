@@ -1063,10 +1063,27 @@ class SsaBuilder {
 						cur[ra] = boxIfNeeded(r.id);
 
 					case IrOp.DIV_I32:
-						var ia = ensureI32(readVal(rb), pc), ib = ensureI32(readVal(c), pc);
-						var r = fn.addInst(b, SsaOp.DIV_I32, SsaRep.I32);
-						r.a = ia; r.b = ib; r.deoptId = deoptAt(pc);
-						cur[ra] = boxIfNeeded(r.id);
+						var va = readVal(rb), vb = readVal(c);
+						if (p.hasDeoptedPc(pc)) {
+							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+							bh.a = boxIfNeeded(va); bh.b = boxIfNeeded(vb);
+							bh.imm = JitA64.H_DIV;
+							var tr = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							tr.a = bh.id; tr.imm = JitA64.H_TO_INT32;
+							cur[ra] = tr.id;
+						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va) || isF64Hint(vb)) {
+							var fa = ensureF64(va, pc), fb = ensureF64(vb, pc);
+							var dv = fn.addInst(b, SsaOp.DIV_F64, SsaRep.F64);
+							dv.a = fa; dv.b = fb;
+							var tr = fn.addInst(b, SsaOp.F64_TO_I32_TRUNC, SsaRep.I32);
+							tr.a = dv.id; tr.deoptId = deoptAt(pc);
+							cur[ra] = boxIfNeeded(tr.id);
+						} else {
+							var ia = ensureI32(va, pc), ib = ensureI32(vb, pc);
+							var r = fn.addInst(b, SsaOp.DIV_I32, SsaRep.I32);
+							r.a = ia; r.b = ib; r.deoptId = deoptAt(pc);
+							cur[ra] = boxIfNeeded(r.id);
+						}
 
 					case IrOp.ADD_INT:
 						var va = readVal(rb);
@@ -2182,17 +2199,37 @@ class SsaRegAlloc {
 		var nv = fn.insts.length;
 		var start = [for (_ in 0...nv) 0x3FFFFFFF];
 		var end   = [for (_ in 0...nv) -1];
+		var weight = [for (_ in 0...nv) 0];
+		var maxDepth = [for (_ in 0...nv) 0];
 		var callPositions:Array<Int> = [];
+
+		// 0. Compute per-block loop depth from RPO back-edges for loop-weighted spill priority
+		var loopDepth = [for (_ in 0...fn.blocks.length) 0];
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (s in b.succs) {
+				var sb = fn.blocks[s];
+				if (sb.rpoIdx >= 0 && sb.rpoIdx <= b.rpoIdx) {
+					for (ri in sb.rpoIdx...(b.rpoIdx + 1)) {
+						loopDepth[fn.rpo[ri]]++;
+					}
+				}
+			}
+		}
 
 		// 1. Assign linear positions in RPO order
 		var pos = 0;
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
+			var d = loopDepth[bid];
+			var bw = 1 << ((d > 4 ? 4 : d) * 3); // 1, 8, 64, 512, 4096
 			b.startPos = pos;
 			if (b.phis.length > 0) {
 				for (phi in b.phis) {
 					start[phi.id] = pos;
 					if (end[phi.id] < pos) end[phi.id] = pos;
+					if (maxDepth[phi.id] < d) maxDepth[phi.id] = d;
+					weight[phi.id] += bw;
 				}
 				pos += 2;
 			}
@@ -2201,20 +2238,26 @@ class SsaRegAlloc {
 				if (SsaOp.hasResult(ins.op)) {
 					if (start[ins.id] > p) start[ins.id] = p;
 					if (end[ins.id] < p) end[ins.id] = p;
+					if (maxDepth[ins.id] < d) maxDepth[ins.id] = d;
 				}
 				inline function useAt(vid:Int, up:Int) {
 					if (vid >= 0) {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
+						if (maxDepth[vid] < d) maxDepth[vid] = d;
+						weight[vid] += bw;
 					}
 				}
 				useAt(ins.a, p);
 				useAt(ins.b, p);
 				useAt(ins.c, p);
 				if (ins.args != null) for (a in ins.args) useAt(a, p);
-				// Deopt snapshot at `p` keeps its non-rematerializable values (and parent inline chain + virtObjs!) live up to `p`
+				// Deopt snapshot at `p` keeps its non-rematerializable values live up to `p`, with weight 0!
 				inline function useDeoptAt(vid:Int, up:Int) {
-					if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op)) useAt(vid, up);
+					if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op)) {
+						if (start[vid] > up) start[vid] = up;
+						if (end[vid] < up) end[vid] = up;
+					}
 				}
 				var curD = ins.deoptId;
 				while (curD >= 0) {
@@ -2235,8 +2278,8 @@ class SsaRegAlloc {
 			}
 			// Terminator uses
 			var tp = pos;
-			if (b.termA >= 0 && end[b.termA] < tp) end[b.termA] = tp;
-			if (b.termB >= 0 && end[b.termB] < tp) end[b.termB] = tp;
+			if (b.termA >= 0) { if (end[b.termA] < tp) end[b.termA] = tp; if (maxDepth[b.termA] < d) maxDepth[b.termA] = d; weight[b.termA] += bw; }
+			if (b.termB >= 0) { if (end[b.termB] < tp) end[b.termB] = tp; if (maxDepth[b.termB] < d) maxDepth[b.termB] = d; weight[b.termB] += bw; }
 			inline function useDeoptEnd(vid:Int) {
 				if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op) && end[vid] < tp) end[vid] = tp;
 			}
@@ -2262,7 +2305,7 @@ class SsaRegAlloc {
 					var off = (s == 0 && sb.phis.length > 0 && sb.phis[0].args.length == sb.preds.length + 1) ? 1 : 0;
 					for (phi in sb.phis) {
 						var src = phi.args[off + pi];
-						if (src >= 0 && end[src] < tp) end[src] = tp;
+						if (src >= 0) { if (end[src] < tp) end[src] = tp; if (maxDepth[src] < d) maxDepth[src] = d; weight[src] += bw; }
 					}
 				}
 			}
@@ -2351,14 +2394,20 @@ class SsaRegAlloc {
 					fn.loc[v] = chosen;
 					active.push(v);
 				} else {
-					// Spill furthest-ending eligible active interval, or spill v itself
+					// Spill strictly shallower loop-depth active interval, else furthest-ending eligible active interval
 					var bestIdx = -1;
+					var bestD = maxDepth[v];
 					var bestEnd = end[v];
 					for (i in 0...active.length) {
 						var av = active[i];
 						var r = fn.loc[av];
 						if (crossesCall[v] && callee.indexOf(r) < 0) continue;
-						if (end[av] > bestEnd) { bestEnd = end[av]; bestIdx = i; }
+						var ad = maxDepth[av];
+						if (ad < bestD || (ad == bestD && end[av] > bestEnd)) {
+							bestD = ad;
+							bestEnd = end[av];
+							bestIdx = i;
+						}
 					}
 					if (bestIdx >= 0) {
 						var victim = active[bestIdx];
