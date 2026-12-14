@@ -252,6 +252,7 @@ class Rt {
 			if (p.isNull()) return;
 		} else return;
 		Mem.setI16(p, -2, Mem.getU16(p, -2) | 1);
+		Heap.markSlabHasExt(p);
 		var addr = Std.string(p.toI64());
 		var sub = nonEnumMap.get(addr);
 		if (sub == null) {
@@ -279,6 +280,7 @@ class Rt {
 			dateOverflow.set(Std.string(o.toI64()), ms);
 		}
 		Mem.setI16(o, -2, RegExpRt.OBJ_FLAG_DATE | (slot << 3));
+		Heap.markSlabHasExt(o);
 		return Val.ofObj(o);
 	}
 
@@ -717,6 +719,7 @@ class Rt {
 		if (props.isNull()) {
 			props = Heap.newObj(fnProto);
 			Mem.setPtr(f, Val.FN_PROPS, props);
+			Heap.writeBarrier(f);
 		}
 		return props;
 	}
@@ -730,6 +733,7 @@ class Rt {
 			markNonEnum(cp, sConstructor);
 			Heap.markProto(cp);
 			Mem.setI64(f, Val.FN_CTOR_PROTO, cp);
+			Heap.writeBarrier(f);
 		}
 		return cp;
 	}
@@ -738,6 +742,7 @@ class Rt {
 		if (key == sPrototype) {
 			Heap.markProto(val);
 			Mem.setI64(f, Val.FN_CTOR_PROTO, val);
+			Heap.writeBarrierVal(f, val);
 			Heap.bumpEpoch();
 			return;
 		}
@@ -834,6 +839,7 @@ class Rt {
 			if (pr.isNull()) {
 				pr = Heap.newObj(Val.NULL());
 				Mem.setPtr(a, Val.ARR_PROPS, pr);
+				Heap.writeBarrier(a);
 				Mem.setI32(a, Val.ARR_FLAGS, 1);
 			}
 			objSetOwn(pr, key, val);
@@ -2827,6 +2833,7 @@ class Rt {
 					while (i >= 0) { Mem.setI64(d, (i + argc) * 8, Mem.getI64(d, i * 8)); i--; }
 					for (k in 0...argc) Mem.setI64(d, k * 8, Mem.getI64(args, k * 8));
 					Mem.setI32(a, Val.ARR_LEN, nl);
+					Heap.writeBarrier(a);
 				}
 				return Val.ofInt(nl);
 			case B_ARR_SLICE:
@@ -2870,6 +2877,7 @@ class Rt {
 				}
 				for (i in 0...ins) Mem.setI64(d, (s + i) * 8, Mem.getI64(args, (i + 2) * 8));
 				Mem.setI32(a, Val.ARR_LEN, nl);
+				if (ins > 0) Heap.writeBarrier(a);
 				return Val.ofArr(rem);
 			case B_ARR_CONCAT:
 				var out = Heap.newArr(0, 8, Val.ELEM_INT, arrProto);

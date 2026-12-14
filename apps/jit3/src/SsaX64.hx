@@ -64,6 +64,27 @@ class SsaX64 {
 	inline function spillOff(loc:Int):Int return slotBase - 24 - ((-loc) * 8); // loc=-1 -> slotBase-32
 
 	inline function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
+	function emitWb(objReg:Int, valId:Int = -1) {
+		if (valId >= 0) {
+			var vi = fn.insts[valId];
+			if (vi.rep == SsaRep.I32 || vi.rep == SsaRep.F64 || vi.rep == SsaRep.BOOL
+				|| vi.op == SsaOp.BOX_I32 || vi.op == SsaOp.BOX_F64 || vi.op == SsaOp.BOX_BOOL
+				|| (vi.op == SsaOp.CONST_VAL && !Val.isPtr(vi.imm64))) return;
+		}
+		var wbL = a.newLabel(), wbDone = a.newLabel();
+		a.movzx8(Asm.R11, new M(objReg, -3));
+		a.testRI(4, Asm.R11, 2);
+		a.jcc(CC.NE, wbL);
+		a.bind(wbDone);
+		cold.push(() -> {
+			a.bind(wbL);
+			if (objReg != Asm.R11) a.movRR(8, Asm.R11, objReg);
+			a.load(8, Asm.R10, new M(Asm.RBP, slotHelp()));
+			a.callM(new M(Asm.R10, JitA64.H_WB_STUB * 8));
+			a.jmp(wbDone);
+		});
+	}
+
 	inline function movPtr(dst:Int, ptr:Ptr) movI64(dst, ptr.toI64());
 
 	inline function argReg(idx:Int):Int {
@@ -994,6 +1015,7 @@ class SsaX64 {
 					a.movRI(4, Asm.RDX, ins.imm2);
 					a.store(4, new M(ro, Val.OBJ_SHAPE_ID), Asm.RDX);
 				}
+				emitWb(ro, ins.b);
 
 			case SsaOp.LOAD_ARR_LEN:
 				var ra = getGpr(ins.a, Asm.RAX);
@@ -1067,6 +1089,10 @@ class SsaX64 {
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
 				a.store(8, new M(dp, 0, Asm.RCX, 8), rv);
+				if (ins.args != null && ins.args.length > 0) {
+					var ar = getGpr(ins.args[0], Asm.RAX);
+					emitWb(ar, ins.c);
+				}
 
 			case SsaOp.LOAD_GLOB:
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
@@ -1330,6 +1356,7 @@ class SsaX64 {
 							a.movRI(4, Asm.R11, Mem.getI32(dstSh, Val.SH_ID));
 							a.store(4, new M(Asm.RCX, Val.OBJ_SHAPE_ID), Asm.R11);
 						}
+						emitWb(Asm.RCX, ins.b);
 						a.jmp(done);
 						a.bind(nextW);
 					}
@@ -1851,6 +1878,7 @@ class SsaX64 {
 				a.store(8, new M(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
 				a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
 				a.store(4, new M(Asm.RCX, Val.ARR_LEN), Asm.RAX);
+				emitWb(Asm.RCX, ins.b);
 				a.jmp(done);
 				a.bind(notVal);
 				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_DBL); a.jcc(CC.NE, slow);
@@ -1944,6 +1972,7 @@ class SsaX64 {
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_UPVALS));
 				a.load(8, Asm.RCX, new M(Asm.RCX, ins.imm * 8));
 				a.store(8, new M(Asm.RCX, 0), rv);
+				emitWb(Asm.RCX, ins.a);
 
 			case SsaOp.CALL_IC:
 				emitCall(ins);

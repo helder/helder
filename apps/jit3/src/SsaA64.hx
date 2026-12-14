@@ -52,6 +52,26 @@ class SsaA64 {
 	}
 
 	inline function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
+	function emitWb(objReg:Int, valId:Int = -1) {
+		if (valId >= 0) {
+			var vi = fn.insts[valId];
+			if (vi.rep == SsaRep.I32 || vi.rep == SsaRep.F64 || vi.rep == SsaRep.BOOL
+				|| vi.op == SsaOp.BOX_I32 || vi.op == SsaOp.BOX_F64 || vi.op == SsaOp.BOX_BOOL
+				|| (vi.op == SsaOp.CONST_VAL && !Val.isPtr(vi.imm64))) return;
+		}
+		var wbL = a.newLabel(), wbDone = a.newLabel();
+		a.b.u32(0x385FD000 | ((objReg & 31) << 5) | 17); // ldurb w17, [objReg, #-3]
+		a.tbz(17, 1, wbL, true); // tbnz w17, #1, wbL
+		a.bind(wbDone);
+		cold.push(() -> {
+			a.bind(wbL);
+			if (objReg != 16) a.movR(true, 16, objReg);
+			ldr64(17, R_HELP, JitA64.H_WB_STUB * 8);
+			a.blr(17);
+			a.bLabel(wbDone);
+		});
+	}
+
 	inline function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
 	inline function smull(xd:Int, wn:Int, wm:Int) a.b.u32(0x9B207C00 | (wm << 16) | (wn << 5) | xd);
 	inline function fmovD(dd:Int, dn:Int) a.b.u32(0x1E604000 | ((dn & 31) << 5) | (dd & 31));
@@ -1067,6 +1087,7 @@ class SsaA64 {
 					movI64(16, (ins.imm2 : I64));
 					a.ldst(false, 4, false, false, 16, ro, Val.OBJ_SHAPE_ID);
 				}
+				emitWb(ro, ins.b);
 
 			case SsaOp.LOAD_ARR_LEN:
 				var ra = getGpr(ins.a, 0);
@@ -1128,6 +1149,10 @@ class SsaA64 {
 			case SsaOp.STORE_ARR_VAL:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
 				a.ldstR(false, 8, false, true, rv, dp, ri, true, 6);
+				if (ins.args != null && ins.args.length > 0) {
+					var ar = getGpr(ins.args[0], 3);
+					emitWb(ar, ins.c);
+				}
 
 			case SsaOp.LOAD_GLOB:
 				var d = dstGpr(ins.id, 0);
@@ -1424,6 +1449,7 @@ class SsaA64 {
 							movI64(2, (dsid : I64));
 							a.ldst(false, 4, false, false, 2, 16, Val.OBJ_SHAPE_ID);
 						}
+						emitWb(16, ins.b);
 						a.bLabel(done);
 						a.bind(nextW);
 					}
@@ -1898,6 +1924,7 @@ class SsaA64 {
 				a.ldstR(false, 8, false, true, valR, 4, 2, true, 6);
 				a.addSubI(0, false, d, 2, 1);
 				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
+				emitWb(16, ins.b);
 				a.bLabel(done);
 				a.bind(notVal);
 				a.cmpI(false, 3, Val.ELEM_DBL);
@@ -1987,6 +2014,7 @@ class SsaA64 {
 				ldr64(16, R_FN, Val.FN_UPVALS);
 				ldr64(16, 16, ins.imm * 8);
 				str64(rv, 16, 0);
+				emitWb(16, ins.a);
 
 			case SsaOp.CALL_IC:
 				emitCall(ins);

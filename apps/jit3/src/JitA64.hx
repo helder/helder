@@ -160,7 +160,8 @@ class JitA64 {
 	public static inline var H_REGEXP              = 70;
 	public static inline var H_RX_EXEC             = 71;
 	public static inline var H_STR_REPLACE         = 72;
-	public static inline var H_TOTAL               = 73;
+	public static inline var H_WB_STUB             = 73;
+	public static inline var H_TOTAL               = 74;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -272,6 +273,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_DEOPT * 8, Callback.addr(hDeopt));
 		Mem.setPtr(helpersTable, H_DEOPT_INLINE * 8, Callback.addr(hDeoptInline));
 		Mem.setPtr(helpersTable, H_MAT_OBJ * 8, Callback.addr(hMatObj));
+		Mem.setPtr(helpersTable, H_WB_STUB * 8, Gc.wbStub);
 	}
 
 	static function emitEntryTramp():Ptr {
@@ -1122,6 +1124,28 @@ class JitA64 {
 			fn();
 			p = prevP; pinReg = prevPin; usesGlob = prevGlob; inCold = prevCold; coldShadowSnap = prevSnap; coldFprSnap = prevFprSnap; coldHotArrDirty = prevDirty;
 		});
+	}
+
+	function emitWb(objReg:Int) {
+		var wbL = a.newLabel(), wbDone = a.newLabel();
+		a.b.u32(0x385FD000 | ((objReg & 31) << 5) | 17); // ldurb w17, [objReg, #-3]
+		if (inCold) {
+			a.tbz(17, 1, wbDone, false); // tbz w17, #1, wbDone
+			if (objReg != 16) a.movR(true, 16, objReg);
+			ldr64(17, R_HELP, JitA64.H_WB_STUB * 8);
+			a.blr(17);
+			a.bind(wbDone);
+		} else {
+			a.tbz(17, 1, wbL, true); // tbnz w17, #1, wbL
+			a.bind(wbDone);
+			addCold(() -> {
+				a.bind(wbL);
+				if (objReg != 16) a.movR(true, 16, objReg);
+				ldr64(17, R_HELP, JitA64.H_WB_STUB * 8);
+				a.blr(17);
+				a.bLabel(wbDone);
+			});
+		}
 	}
 
 	inline function resetKnownInt(n:Int) {
@@ -2846,6 +2870,7 @@ class JitA64 {
 				loadV(0, ra); loadV(1, rb);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
 				str64(1, 16, 0);
+				if (!isKnownInt(rb)) emitWb(16);
 			case IrOp.GET_UPVAL:
 				ldr64(16, R_FN, Val.FN_UPVALS);
 				ldr64(16, 16, c * 8);
@@ -2857,6 +2882,7 @@ class JitA64 {
 				ldr64(16, R_FN, Val.FN_UPVALS);
 				ldr64(16, 16, c * 8);
 				str64(r1, 16, 0);
+				if (!isKnownInt(ra)) emitWb(16);
 			case IrOp.INC_UPVAL:
 				ldr64(16, R_FN, Val.FN_UPVALS);
 				ldr64(16, 16, c * 8);
@@ -2876,6 +2902,7 @@ class JitA64 {
 					ldr64(16, R_FN, Val.FN_UPVALS);
 					ldr64(16, 16, c * 8);
 					str64(0, 16, 0);
+					emitWb(16);
 					a.bLabel(done);
 				});
 			case IrOp.CLOSURE:
@@ -4727,10 +4754,13 @@ class JitA64 {
 		// Inline slot write (+ optional shape transition!)
 		a.addSubI(0, true, 7, 16, Val.OBJ_INLINE);
 		a.ldstR(false, 8, false, true, rVal, 7, 5, true, 6);
-		a.cbz(true, 6, done);
+		var wbHit = a.newLabel();
+		a.cbz(true, 6, wbHit);
 		str64(6, 16, Val.OBJ_SHAPE);
 		a.ldst(true, 4, false, false, 7, 6, Val.SH_ID);
 		a.ldst(false, 4, false, false, 7, 16, Val.OBJ_SHAPE_ID);
+		a.bind(wbHit);
+		emitWb(16);
 		a.bLabel(done);
 		a.bind(ovfWrite);
 		// Overflow overwrite only (transition needs overflow growth -> slow)
@@ -4738,6 +4768,7 @@ class JitA64 {
 		ldr64(7, 16, Val.OBJ_OVERFLOW);
 		a.addSubI(2, false, 5, 5, Val.OBJ_INLINE_N);
 		a.ldstR(false, 8, false, true, rVal, 7, 5, true, 6);
+		emitWb(16);
 		a.bLabel(done);
 	}
 
@@ -4804,6 +4835,7 @@ class JitA64 {
 					a.movI(false, 2, dsid, 0);
 					a.ldst(false, 4, false, false, 2, 16, Val.OBJ_SHAPE_ID);
 				}
+				if (!isKnownInt(rb)) emitWb(16);
 				a.bLabel(done);
 				a.bind(nextWay);
 			}
@@ -5270,16 +5302,20 @@ class JitA64 {
 		a.cmpI(false, 7, Val.OBJ_INLINE_N); a.bcond(Asm.HS, ovfWrite);
 		a.addSubI(0, true, 4, 16, Val.OBJ_INLINE);
 		a.ldstR(false, 8, false, true, rVal, 4, 7, true, 6);
-		a.cbz(true, 15, done);
+		var wbObjE = a.newLabel();
+		a.cbz(true, 15, wbObjE);
 		str64(15, 16, Val.OBJ_SHAPE);
 		a.ldst(true, 4, false, false, 4, 15, Val.SH_ID);
 		a.ldst(false, 4, false, false, 4, 16, Val.OBJ_SHAPE_ID);
+		a.bind(wbObjE);
+		emitWb(16);
 		a.bLabel(done);
 		a.bind(ovfWrite);
 		a.cbz(true, 15, slow, true);
 		ldr64(4, 16, Val.OBJ_OVERFLOW);
 		a.addSubI(2, false, 7, 7, Val.OBJ_INLINE_N);
 		a.ldstR(false, 8, false, true, rVal, 4, 7, true, 6);
+		emitWb(16);
 		a.bLabel(done);
 		// Inline Dict-mode overwrite fast path (x16=Obj*, x3=Str*, rVal untouched!)
 		a.bind(dictPath);
@@ -5318,6 +5354,10 @@ class JitA64 {
 		a.bind(dictHit);
 		a.addSubR(0, true, 17, 7, 1, 0, 4);
 		str64(rVal, 17, 8);
+		loadV(16, ra);
+		a.logicI(0, true, 16, 16, -1, 0xFFFF);
+		ldr64(16, 16, Val.OBJ_SHAPE);
+		emitWb(16);
 		a.bLabel(done);
 		a.bind(dictNext);
 		a.addSubI(0, false, 1, 1, 1);
@@ -5340,6 +5380,7 @@ class JitA64 {
 			a.cmpR(false, rIdx, 9); a.bcond(Asm.HS, slow);
 			if (hotArrKind == Val.ELEM_VAL) {
 				a.ldstR(false, 8, false, true, rVal, 8, rIdx, true, 6);
+				if (!kVal) emitWb(14);
 			} else if (hotArrKind == Val.ELEM_INT) {
 				if (!kVal) { a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, slow); }
 				a.ldstR(false, 4, false, false, rVal, 8, rIdx, true, 6);
@@ -5384,6 +5425,8 @@ class JitA64 {
 				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
 				a.bind(doStVal);
 				a.ldstR(false, 8, false, true, 2, 16, 1, true, 6);
+				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				emitWb(16);
 				a.bLabel(done);
 				a.bind(slow);
 				loadV(0, ra); loadV(1, rb); loadV(2, rv); movPtr(3, eic);
@@ -5478,6 +5521,10 @@ class JitA64 {
 						a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, nxt);
 						a.bind(doValSt);
 						a.ldstR(false, 8, false, true, rVal, 16, rIdx, true, 6);
+						if (!kVal) {
+							a.logicI(0, true, 16, rArr, -1, 0xFFFF);
+							emitWb(16);
+						}
 					} else if (k == Val.ELEM_INT) {
 						a.cmpI(false, 17, Val.ELEM_INT); a.bcond(Asm.NE, nxt);
 						if (!kVal) { a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, slow); }
@@ -6053,6 +6100,7 @@ class JitA64 {
 					}
 					if (hotArrKind == Val.ELEM_VAL) {
 						a.ldstR(false, 8, false, true, rVal, 8, 9, true, 6);
+						if (!kVal) emitWb(14);
 					} else if (hotArrKind == Val.ELEM_INT) {
 						if (!kVal) { a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, multiKind); }
 						a.ldstR(false, 4, false, false, rVal, 8, 9, true, 6);
@@ -6099,6 +6147,7 @@ class JitA64 {
 						a.ldstR(false, 8, false, true, rV, 3, 2, true, 6);
 						a.addSubI(0, false, 2, 2, 1);
 						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+						if (!kVal) emitWb(16);
 						a.movI(true, 14, 0, 0);
 						if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
 						a.bLabel(done);
@@ -6128,6 +6177,7 @@ class JitA64 {
 							str64(rV, 3, 0);
 							a.movI(false, 2, 1, 0);
 							a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+							emitWb(16);
 							a.movI(true, 14, 0, 0);
 							if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
 							a.bLabel(done);
@@ -6194,6 +6244,7 @@ class JitA64 {
 				a.ldstR(false, 8, false, true, rVal, 3, 2, true, 6);
 				a.addSubI(0, false, 2, 2, 1);
 				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+				if (!kVal) emitWb(16);
 				if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
 				a.bLabel(done);
 				a.bind(tryInt);
@@ -6221,6 +6272,7 @@ class JitA64 {
 					str64(rVal, 3, 0);
 					a.movI(false, 2, 1, 0);
 					a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+					emitWb(16);
 					if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
 					a.bLabel(done);
 				}
@@ -6753,6 +6805,7 @@ class JitA64 {
 				str64(1, 3, 0);
 				a.movI(false, 2, 1, 0);
 				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+				emitWb(16);
 				a.logicR(1, true, 0, 2, R_TINT);
 				a.bLabel(done);
 				// ELEM_DBL
@@ -6778,6 +6831,7 @@ class JitA64 {
 				a.ldstR(false, 8, false, true, 1, 3, 2, true, 6);
 				a.addSubI(0, false, 2, 2, 1);
 				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
+				emitWb(16);
 				a.logicR(1, true, 0, 2, R_TINT);
 				a.bind(done);
 				emitInvalidateHotArr();

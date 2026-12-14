@@ -1319,6 +1319,7 @@ class SsaBuilder {
 							} else {
 								var st = fn.addInst(b, SsaOp.STORE_ARR_VAL, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = boxIfNeeded(readVal(rv));
+								st.args = [g.id];
 							}
 						} else {
 							var se = fn.addInst(b, SsaOp.SET_ELEM_IC, SsaRep.VAL);

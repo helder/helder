@@ -374,6 +374,7 @@ class RegExpRt {
 			Mem.setI16(o, -2, OBJ_FLAG_REGEXP | (id << 3));
 		} else {
 			Mem.setI16(o, -2, 1 | OBJ_FLAG_REGEXP | (RX_ID_OVERFLOW << 3));
+			Heap.markSlabHasExt(o);
 			rxOverflow.set(Std.string(o.toI64()), id);
 		}
 		return Val.ofObj(o);
@@ -434,6 +435,7 @@ class RegExpRt {
 			Mem.setI16(o, -2, keepNonEnum | OBJ_FLAG_REGEXP | (id << 3));
 		} else {
 			Mem.setI16(o, -2, 1 | OBJ_FLAG_REGEXP | (RX_ID_OVERFLOW << 3));
+			Heap.markSlabHasExt(o);
 			rxOverflow.set(Std.string(o.toI64()), id);
 		}
 		setLastIndex(o, 0);

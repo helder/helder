@@ -24,22 +24,180 @@ import hxmc.unsafe.Ptr;
 class Gc {
 	public static var stackTop:Ptr = Ptr.nil();
 	static var flushStub:Ptr = Ptr.nil();
+	public static var wbStub:Ptr = Ptr.nil();
 
 	// Off-heap mark stack (never touches JS heap during GC)
 	static var markBuf:Ptr = Ptr.nil();
 	static var markTop:Int = 0;
 	static var markCap:Int = 0;
 
+	// Off-heap generational remembered set: remCtl = [0]=remBuf(Ptr), [8]=remTop(i32), [12]=remCap(i32)
+	public static var remCtl:Ptr = Ptr.nil();
+	static var isMinor:Bool = false;
+	static var minorCount:Int = 0;
+	static var oldBytes:I64 = (0 : I64);
+	static var majorThreshold:I64 = (16 * 1024 * 1024 : I64);
+	public static var minorTotal:Int = 0;
+	public static var majorTotal:Int = 0;
+
 	// Any JS Val embedded directly in JIT machine code (tiny list)
 	public static var jitPinnedVals:Array<I64> = [];
+
+	@:hxmc.callback @:hxmc.fast
+	static function hGrowRemBuf():Void {
+		var oldCap = Mem.getI32(remCtl, 12);
+		var oldTop = Mem.getI32(remCtl, 8);
+		var oldBuf = Mem.getPtr(remCtl, 0);
+		var ncap = oldCap * 2;
+		var nb = LibC.malloc((ncap * 8 : I64));
+		if (!oldBuf.isNull()) {
+			LibC.memcpy(nb, oldBuf, (oldTop * 8 : I64));
+			LibC.free(oldBuf);
+		}
+		Mem.setPtr(remCtl, 0, nb);
+		Mem.setI32(remCtl, 12, ncap);
+	}
+
+	public static function rememberSlow(obj:Ptr) {
+		if (obj.isNull() || Mem.getU8(obj, -3) != 2) return;
+		Mem.setI8(obj, -3, 4); // GC_OLD | GC_REM (clears bit 1 so barrier won't re-fire)
+		var top = Mem.getI32(remCtl, 8);
+		var cap = Mem.getI32(remCtl, 12);
+		if (top >= cap) hGrowRemBuf();
+		var buf = Mem.getPtr(remCtl, 0);
+		Mem.setPtr(buf, top * 8, obj);
+		Mem.setI32(remCtl, 8, top + 1);
+	}
+
+	static function emitWbStub():Ptr {
+		if (!JitMem.isAvailable()) return Ptr.nil();
+		if (JitMem.isArm64()) {
+			var a = new hxmc.a64.Asm();
+			// Input: x16 = objPtr. Preserves ALL GPRs (x0..x15, x19..x28) and ALL FPRs (d0..d31)!
+			var slowL = a.newLabel(), storeL = a.newLabel();
+			a.pair(false, 0, 1, hxmc.a64.Asm.SP, -32, 1);
+			a.pair(false, 2, 3, hxmc.a64.Asm.SP, 16, 0);
+			a.movz(false, 0, 4, 0);
+			a.addSubI(2, true, 1, 16, 3);
+			a.ldst(false, 1, false, false, 0, 1, 0); // obj[-3] = 4 (OLD | REM, bit 1 = 0)
+			a.bind(storeL);
+			var rc = remCtl.toI64();
+			a.movz(true, 1, (rc & (0xFFFF : I64)).toInt(), 0);
+			a.movk(true, 1, ((rc >>> 16) & (0xFFFF : I64)).toInt(), 1);
+			a.movk(true, 1, ((rc >>> 32) & (0xFFFF : I64)).toInt(), 2);
+			a.movk(true, 1, ((rc >>> 48) & (0xFFFF : I64)).toInt(), 3);
+			a.ldst(true, 4, false, false, 2, 1, 8);  // w2 = remTop
+			a.ldst(true, 4, false, false, 3, 1, 12); // w3 = remCap
+			a.cmpR(false, 2, 3);
+			a.bcond(hxmc.a64.Asm.HS, slowL);
+			a.ldst(true, 8, false, false, 0, 1, 0);  // x0 = remBuf
+			a.ldstR(false, 8, false, true, 16, 0, 2, true, 2); // remBuf[remTop] = obj
+			a.addSubI(0, false, 2, 2, 1);
+			a.ldst(false, 4, false, false, 2, 1, 8);
+			a.pair(true, 2, 3, hxmc.a64.Asm.SP, 16, 0);
+			a.pair(true, 0, 1, hxmc.a64.Asm.SP, 32, 2);
+			a.ret();
+
+			// Slow path: save all remaining caller-saved GPRs + d0..d7 + x16 + x30, call hGrowRemBuf()
+			a.bind(slowL);
+			a.pair(false, 4, 5, hxmc.a64.Asm.SP, -192, 1);
+			a.pair(false, 6, 7, hxmc.a64.Asm.SP, 16, 0);
+			a.pair(false, 8, 9, hxmc.a64.Asm.SP, 32, 0);
+			a.pair(false, 10, 11, hxmc.a64.Asm.SP, 48, 0);
+			a.pair(false, 12, 13, hxmc.a64.Asm.SP, 64, 0);
+			a.pair(false, 14, 15, hxmc.a64.Asm.SP, 80, 0);
+			a.pair(false, 16, 30, hxmc.a64.Asm.SP, 96, 0);
+			for (i in 0...8) a.b.u32(0xFD000000 | ((((112 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | i); // str d(i)
+			var cb = Callback.addr(hGrowRemBuf).toI64();
+			a.movz(true, 17, (cb & (0xFFFF : I64)).toInt(), 0);
+			a.movk(true, 17, ((cb >>> 16) & (0xFFFF : I64)).toInt(), 1);
+			a.movk(true, 17, ((cb >>> 32) & (0xFFFF : I64)).toInt(), 2);
+			a.movk(true, 17, ((cb >>> 48) & (0xFFFF : I64)).toInt(), 3);
+			a.blr(17);
+			for (i in 0...8) a.b.u32(0xFD400000 | ((((112 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | i); // ldr d(i)
+			a.pair(true, 16, 30, hxmc.a64.Asm.SP, 96, 0);
+			a.pair(true, 14, 15, hxmc.a64.Asm.SP, 80, 0);
+			a.pair(true, 12, 13, hxmc.a64.Asm.SP, 64, 0);
+			a.pair(true, 10, 11, hxmc.a64.Asm.SP, 48, 0);
+			a.pair(true, 8, 9, hxmc.a64.Asm.SP, 32, 0);
+			a.pair(true, 6, 7, hxmc.a64.Asm.SP, 16, 0);
+			a.pair(true, 4, 5, hxmc.a64.Asm.SP, 192, 2);
+			a.bLabel(storeL);
+			a.finish(0, "wbStub");
+			return JitMem.emitRawBytes(a.b.b, a.b.len);
+		} else if (JitMem.isX64()) {
+			var a = new hxmc.x64.Asm();
+			var isWin = hxmc.Platform.os() == 2;
+			// Input: R11 = objPtr. Preserves ALL GPRs and XMM0..XMM15!
+			var slowL = a.newLabel(), storeL = a.newLabel();
+			a.push(hxmc.x64.Asm.RAX);
+			a.push(hxmc.x64.Asm.RCX);
+			a.push(hxmc.x64.Asm.RDX);
+			a.movRI(4, hxmc.x64.Asm.RAX, 4);
+			a.store(1, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.R11, -3), hxmc.x64.Asm.RAX);
+			a.bind(storeL);
+			var rc = remCtl.toI64();
+			a.movRI64(hxmc.x64.Asm.RAX, rc.toInt(), (rc >>> 32).toInt());
+			a.load(4, hxmc.x64.Asm.RCX, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RAX, 8));
+			a.aluRM(hxmc.x64.Asm.CMP, 4, hxmc.x64.Asm.RCX, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RAX, 12));
+			a.jcc(hxmc.x64.Asm.CC.AE, slowL);
+			a.load(8, hxmc.x64.Asm.RDX, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RAX, 0));
+			a.movRR(4, hxmc.x64.Asm.RCX, hxmc.x64.Asm.RCX);
+			a.store(8, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RDX, 0, hxmc.x64.Asm.RCX, 8), hxmc.x64.Asm.R11);
+			a.aluRI(hxmc.x64.Asm.ADD, 4, hxmc.x64.Asm.RCX, 1);
+			a.store(4, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RAX, 8), hxmc.x64.Asm.RCX);
+			a.pop(hxmc.x64.Asm.RDX);
+			a.pop(hxmc.x64.Asm.RCX);
+			a.pop(hxmc.x64.Asm.RAX);
+			a.ret();
+
+			a.bind(slowL);
+			// Save remaining caller-saved GPRs + XMM0..XMM15 (stack was 16-aligned before call -> ret(8)+3 pushes(24)=32B, 16-aligned!)
+			a.push(hxmc.x64.Asm.RSI);
+			a.push(hxmc.x64.Asm.RDI);
+			a.push(hxmc.x64.Asm.R8);
+			a.push(hxmc.x64.Asm.R9);
+			a.push(hxmc.x64.Asm.R10);
+			a.push(hxmc.x64.Asm.R11);
+			// 6 pushes = 48B (still 16-aligned!). Reserve 128B for XMM0..XMM15 + 32B shadow on Win64 = 160B
+			var spSub = isWin ? 160 : 128;
+			var xmmOff = isWin ? 32 : 0;
+			a.aluRI(hxmc.x64.Asm.SUB, 8, hxmc.x64.Asm.RSP, spSub);
+			for (i in 0...16) a.movsdMR(new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RSP, xmmOff + i * 8), i);
+			var cb = Callback.addr(hGrowRemBuf).toI64();
+			a.movRI64(hxmc.x64.Asm.RAX, cb.toInt(), (cb >>> 32).toInt());
+			a.callR(hxmc.x64.Asm.RAX);
+			for (i in 0...16) a.movsdRM(i, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RSP, xmmOff + i * 8));
+			a.aluRI(hxmc.x64.Asm.ADD, 8, hxmc.x64.Asm.RSP, spSub);
+			a.pop(hxmc.x64.Asm.R11);
+			a.pop(hxmc.x64.Asm.R10);
+			a.pop(hxmc.x64.Asm.R9);
+			a.pop(hxmc.x64.Asm.R8);
+			a.pop(hxmc.x64.Asm.RDI);
+			a.pop(hxmc.x64.Asm.RSI);
+			a.jmp(storeL);
+			a.finish(0);
+			return JitMem.emitRawBytes(a.b.b, a.b.len);
+		}
+		return Ptr.nil();
+	}
 
 	public static function init(mainStackPtr:Ptr) {
 		stackTop = mainStackPtr;
 		Heap.onCollect = collect;
+		Heap.onWriteBarrier = rememberSlow;
 		if (markBuf.isNull()) {
 			markCap = 16384;
 			markBuf = LibC.malloc((markCap * 8 : I64));
 		}
+		if (remCtl.isNull()) {
+			remCtl = LibC.malloc((24 : I64));
+			var rcap = 16384;
+			Mem.setPtr(remCtl, 0, LibC.malloc((rcap * 8 : I64)));
+			Mem.setI32(remCtl, 8, 0);
+			Mem.setI32(remCtl, 12, rcap);
+		}
+		if (wbStub.isNull()) wbStub = emitWbStub();
 		if (flushStub.isNull() && JitMem.isAvailable()) {
 			if (JitMem.isArm64()) {
 				var a = new hxmc.a64.Asm();
@@ -134,12 +292,51 @@ class Gc {
 	static var sweepSpanStarts:Array<Ptr> = [];
 	static var sweepSpanEnds:Array<Ptr> = [];
 
+	static var lastMarkedSlab:GcSlab = null;
+
+	static function markSlabHasMarked(p:Ptr) {
+		var rawI = p.toI64();
+		var ls = lastMarkedSlab;
+		if (ls != null) {
+			var lb = ls.base.toI64();
+			if (!Mem.ult(rawI, lb) && Mem.ult(rawI, lb + (ls.cap : I64))) {
+				ls.hasMarked = true;
+				return;
+			}
+		}
+		var slabs = Heap.slabs;
+		var lo = 0, hi = slabs.length - 1;
+		while (lo <= hi) {
+			var mid = (lo + hi) >>> 1;
+			var sl = slabs[mid];
+			var sb = sl.base.toI64();
+			if (Mem.ult(rawI, sb)) {
+				hi = mid - 1;
+			} else if (Mem.ult(rawI, sb + (sl.cap : I64))) {
+				sl.hasMarked = true;
+				lastMarkedSlab = sl;
+				return;
+			} else {
+				lo = mid + 1;
+			}
+		}
+	}
+
 	public static inline function markPtr(p:Ptr) {
 		if (!p.isNull()) {
 			var hdr = p.add(-Val.GC_HDR);
-			if (Mem.getU8(hdr, 5) == 0) {
-				Mem.setI8(hdr, 5, 1);
-				pushGray(p);
+			var m = Mem.getU8(hdr, 5);
+			if (isMinor) {
+				if (m == 0) {
+					Mem.setI8(hdr, 5, 1);
+					markSlabHasMarked(p);
+					pushGray(p);
+				}
+			} else {
+				if ((m & 1) == 0) {
+					Mem.setI8(hdr, 5, m | 1);
+					pushGray(p);
+				}
 			}
 		}
 	}
@@ -162,24 +359,22 @@ class Gc {
 		return (Mem.getU8(bm, bitIdx >>> 3) & (1 << (bitIdx & 7))) != 0;
 	}
 
-	static function buildBitmaps() {
-		for (slab in Heap.slabs) {
-			if (!slab.dirty) continue;
-			Mem.zero(slab.bitmap, (slab.bitmapBytes : I64));
-			var cur = slab.base;
-			var end = slab.used;
-			var baseI = slab.base.toI64();
-			while (Mem.ult(cur.toI64(), end.toI64())) {
-				var sz = Mem.getI32(cur, 0);
-				if (sz <= 0) break;
-				var kind = Mem.getU8(cur, 4);
-				if (kind != Val.GC_FREE) {
-					var off = (cur.toI64() - baseI).toInt();
-					setBit(slab.bitmap, off >>> 3);
-				}
-				cur = cur.add(sz);
+	static function buildSlabBitmap(slab:GcSlab) {
+		Mem.zero(slab.bitmap, (slab.bitmapBytes : I64));
+		var cur = slab.base;
+		var end = slab.used;
+		var baseI = slab.base.toI64();
+		while (Mem.ult(cur.toI64(), end.toI64())) {
+			var sz = Mem.getI32(cur, 0);
+			if (sz <= 0) break;
+			var kind = Mem.getU8(cur, 4);
+			if (kind != Val.GC_FREE) {
+				var off = (cur.toI64() - baseI).toInt();
+				setBit(slab.bitmap, off >>> 3);
 			}
+			cur = cur.add(sz);
 		}
+		slab.bmValid = true;
 	}
 
 	static function markConservative(raw:Ptr) {
@@ -198,8 +393,10 @@ class Gc {
 			} else {
 				var hi = slab.used.toI64();
 				if (Mem.ult(rawI, hi)) {
+					if (isMinor && !slab.dirty) return;
 					var lo = base + (Val.GC_HDR : I64);
 					if (!Mem.ult(rawI, lo)) {
+						if (!slab.bmValid) buildSlabBitmap(slab);
 						var hdrOff = (rawI - lo).toInt();
 						if (getBit(slab.bitmap, hdrOff >>> 3)) {
 							markPtr(raw);
@@ -304,78 +501,93 @@ class Gc {
 		markVal(Vm.getNewTarget());
 	}
 
+	static function traceObjectFields(p:Ptr) {
+		var hdr = p.add(-Val.GC_HDR);
+		var kind = Mem.getU8(hdr, 4);
+		switch kind {
+			case Val.GC_OBJ:
+				markVal(Mem.getI64(p, Val.OBJ_PROTO));
+				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
+				if (sid == 0) {
+					markPtr(Mem.getPtr(p, Val.OBJ_SHAPE)); // GC_DICT
+				} else {
+					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
+					if (!sh.isNull()) {
+						var cnt = Mem.getI32(sh, Val.SH_COUNT);
+						var inl = cnt < Val.OBJ_INLINE_N ? cnt : Val.OBJ_INLINE_N;
+						for (i in 0...inl) markVal(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
+						if (cnt > Val.OBJ_INLINE_N) {
+							var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
+							if (!ov.isNull()) {
+								var ovn = cnt - Val.OBJ_INLINE_N;
+								for (i in 0...ovn) markVal(Mem.getI64(ov, i * 8));
+							}
+						}
+					}
+				}
+			case Val.GC_ARR:
+				markVal(Mem.getI64(p, Val.ARR_PROTO));
+				markPtr(Mem.getPtr(p, Val.ARR_PROPS));
+				var ak = Mem.getI32(p, Val.ARR_KIND);
+				if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
+					var len = Mem.getI32(p, Val.ARR_LEN);
+					var data = Mem.getPtr(p, Val.ARR_DATA);
+					if (!data.isNull()) {
+						for (i in 0...len) markVal(Mem.getI64(data, i * 8));
+					}
+				}
+			case Val.GC_FN:
+				markPtr(Mem.getPtr(p, Val.FN_UPVALS));
+				markPtr(Mem.getPtr(p, Val.FN_PROPS));
+				markVal(Mem.getI64(p, Val.FN_CTOR_PROTO));
+				markVal(Mem.getI64(p, Val.FN_PROTO));
+				markVal(Mem.getI64(p, Val.FN_HOME));
+			case Val.GC_CELL:
+				markVal(Mem.getI64(p, 0));
+			case Val.GC_DICT:
+				var cap = Mem.getI32(p, Val.DICT_MASK) + 1;
+				var entries = Mem.getPtr(p, Val.DICT_ENTRIES);
+				if (!entries.isNull()) {
+					for (i in 0...cap) {
+						var k = Mem.getPtr(entries, i * 16);
+						if (!k.isNull() && k.toI64() != (1 : I64)) {
+							markPtr(k);
+							markVal(Mem.getI64(entries, i * 16 + 8));
+						}
+					}
+				}
+				var oc = Mem.getI32(p, Val.DICT_OCOUNT);
+				var ord = Mem.getPtr(p, Val.DICT_ORDER);
+				if (!ord.isNull()) {
+					for (i in 0...oc) markPtr(Mem.getPtr(ord, i * 8));
+				}
+			case Val.GC_UPVALS:
+				var n = (Mem.getI32(hdr, 0) - Val.GC_HDR) >>> 3;
+				for (i in 0...n) markPtr(Mem.getPtr(p, i * 8));
+			case Val.GC_ITER:
+				markVal(Mem.getI64(p, 0));
+				markVal(Mem.getI64(p, 8));
+			case _: // GC_STR is leaf
+		}
+	}
+
 	static function drainMarkStack() {
 		while (markTop > 0) {
 			markTop--;
-			var p = Mem.getPtr(markBuf, markTop * 8);
-			var hdr = p.add(-Val.GC_HDR);
-			var kind = Mem.getU8(hdr, 4);
-			switch kind {
-				case Val.GC_OBJ:
-					markVal(Mem.getI64(p, Val.OBJ_PROTO));
-					var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
-					if (sid == 0) {
-						markPtr(Mem.getPtr(p, Val.OBJ_SHAPE)); // GC_DICT
-					} else {
-						var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
-						if (!sh.isNull()) {
-							var cnt = Mem.getI32(sh, Val.SH_COUNT);
-							var inl = cnt < Val.OBJ_INLINE_N ? cnt : Val.OBJ_INLINE_N;
-							for (i in 0...inl) markVal(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
-							if (cnt > Val.OBJ_INLINE_N) {
-								var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
-								if (!ov.isNull()) {
-									var ovn = cnt - Val.OBJ_INLINE_N;
-									for (i in 0...ovn) markVal(Mem.getI64(ov, i * 8));
-								}
-							}
-						}
-					}
-				case Val.GC_ARR:
-					markVal(Mem.getI64(p, Val.ARR_PROTO));
-					markPtr(Mem.getPtr(p, Val.ARR_PROPS));
-					var ak = Mem.getI32(p, Val.ARR_KIND);
-					if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
-						var len = Mem.getI32(p, Val.ARR_LEN);
-						var data = Mem.getPtr(p, Val.ARR_DATA);
-						if (!data.isNull()) {
-							for (i in 0...len) markVal(Mem.getI64(data, i * 8));
-						}
-					}
-				case Val.GC_FN:
-					markPtr(Mem.getPtr(p, Val.FN_UPVALS));
-					markPtr(Mem.getPtr(p, Val.FN_PROPS));
-					markVal(Mem.getI64(p, Val.FN_CTOR_PROTO));
-					markVal(Mem.getI64(p, Val.FN_PROTO));
-					markVal(Mem.getI64(p, Val.FN_HOME));
-				case Val.GC_CELL:
-					markVal(Mem.getI64(p, 0));
-				case Val.GC_DICT:
-					var cap = Mem.getI32(p, Val.DICT_MASK) + 1;
-					var entries = Mem.getPtr(p, Val.DICT_ENTRIES);
-					if (!entries.isNull()) {
-						for (i in 0...cap) {
-							var k = Mem.getPtr(entries, i * 16);
-							if (!k.isNull() && k.toI64() != (1 : I64)) {
-								markPtr(k);
-								markVal(Mem.getI64(entries, i * 16 + 8));
-							}
-						}
-					}
-					var oc = Mem.getI32(p, Val.DICT_OCOUNT);
-					var ord = Mem.getPtr(p, Val.DICT_ORDER);
-					if (!ord.isNull()) {
-						for (i in 0...oc) markPtr(Mem.getPtr(ord, i * 8));
-					}
-				case Val.GC_UPVALS:
-					var n = (Mem.getI32(hdr, 0) - Val.GC_HDR) >>> 3;
-					for (i in 0...n) markPtr(Mem.getPtr(p, i * 8));
-				case Val.GC_ITER:
-					markVal(Mem.getI64(p, 0));
-					markVal(Mem.getI64(p, 8));
-				case _: // GC_STR is leaf
-			}
+			traceObjectFields(Mem.getPtr(markBuf, markTop * 8));
 		}
+	}
+
+	static function scanRememberedSet() {
+		var rtop = Mem.getI32(remCtl, 8);
+		if (rtop == 0) return;
+		var rbuf = Mem.getPtr(remCtl, 0);
+		for (i in 0...rtop) {
+			var p = Mem.getPtr(rbuf, i * 8);
+			Mem.setI8(p, -3, 2); // clear GC_REM, keep GC_OLD
+			traceObjectFields(p);
+		}
+		Mem.setI32(remCtl, 8, 0);
 	}
 
 	static function finalizeDeadObject(hdr:Ptr, kind:Int) {
@@ -414,22 +626,90 @@ class Gc {
 		};
 	}
 
-	static function sweep() {
-		Heap.freeSpans.resize(0);
+	static function filterMinorSpans(arr:Array<GcSpan>):Array<GcSpan> {
+		var out:Array<GcSpan> = [];
+		for (sp in arr) {
+			var sl = sp.slab;
+			if (!sl.dirty) {
+				out.push(sp);
+			} else if (!sl.dirtyLo.isNull()) {
+				var sLo = sp.base.toI64();
+				var sHi = sp.limit.toI64();
+				var dLo = sl.dirtyLo.toI64();
+				var dHi = sl.dirtyHi.toI64();
+				if (!Mem.ult(dLo, sHi) || !Mem.ult(sLo, dHi)) out.push(sp);
+			}
+		}
+		return out;
+	}
+
+	static function sweep(minor:Bool) {
+		if (minor) {
+			// Keep free spans that do NOT overlap the swept [dirtyLo, dirtyHi) range of dirty slabs!
+			Heap.freeSpans = filterMinorSpans(Heap.freeSpans);
+			Heap.medSpans = filterMinorSpans(Heap.medSpans);
+			Heap.smallSpans = filterMinorSpans(Heap.smallSpans);
+		} else {
+			Heap.freeSpans.resize(0);
+			Heap.medSpans.resize(0);
+			Heap.smallSpans.resize(0);
+		}
 		var keepSlabs:Array<GcSlab> = [];
 		var liveBytes:I64 = (0 : I64);
 		var liveExt:I64 = (0 : I64);
+		var promoted:I64 = (0 : I64);
 		var reclaimed:I64 = (0 : I64);
 
 		for (slab in Heap.slabs) {
-			var cur = slab.base;
-			var end = slab.used;
+			if (minor && !slab.dirty) {
+				keepSlabs.push(slab);
+				continue;
+			}
+			// O(1) empty nursery slab fast reclaim: no old objects, no survivors, no external mallocs!
+			if (minor && !slab.hasOld && !slab.hasMarked && !slab.hasExt) {
+				reclaimed += (slab.used.toI64() - slab.base.toI64());
+				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 16) {
+					slab.used = slab.base;
+					slab.dirty = true;
+					slab.bmValid = false;
+					slab.hasOld = false;
+					slab.hasMarked = false;
+					slab.hasExt = false;
+					slab.dirtyLo = slab.base;
+					slab.dirtyHi = slab.base.add(slab.cap);
+					Heap.freeSlabs.push(slab);
+				} else {
+					LibC.free(slab.base);
+					LibC.free(slab.bitmap);
+					Heap.currentSlabBytes -= (slab.cap : I64);
+				}
+				continue;
+			}
+			var walkStart = slab.base;
+			var walkEnd = slab.used;
+			var isPartial = false;
+			if (minor && slab.hasOld && !slab.dirtyLo.isNull()) {
+				var dLo = slab.dirtyLo;
+				var dHi = slab.dirtyHi;
+				if (Mem.ult(slab.base.toI64(), dLo.toI64()) && Mem.ult(dLo.toI64(), slab.used.toI64())) {
+					walkStart = dLo;
+					isPartial = true;
+				}
+				if (Mem.ult(dHi.toI64(), slab.used.toI64())) {
+					walkEnd = dHi;
+					isPartial = true;
+				}
+			}
+			var cur = walkStart;
+			var end = walkEnd;
 			var baseI = slab.base.toI64();
 			var bm = slab.bitmap;
-			var slabLive = 0;
+			var bmValid = slab.bmValid;
+			var slabLive = isPartial ? 1 : 0;
+			var slabHasExt = false;
 
 			// Single linear pass: finalize dead objects, clear their bitmap bits in-place,
-			// and coalesce contiguous free runs!
+			// promote surviving young objects to OLD (2), and coalesce contiguous free runs!
 			var runStart = Ptr.nil();
 			sweepSpanStarts.resize(0);
 			sweepSpanEnds.resize(0);
@@ -439,7 +719,8 @@ class Gc {
 				if (sz <= 0) break;
 				var kind = Mem.getU8(cur, 4);
 				var mark = Mem.getU8(cur, 5);
-				if (kind != Val.GC_FREE && mark != 0) {
+				var isAlive = kind != Val.GC_FREE && (minor ? (mark != 0) : ((mark & 1) != 0));
+				if (isAlive) {
 					// Live object: close any pending free run
 					if (!runStart.isNull()) {
 						var rsz = (cur.toI64() - runStart.toI64()).toInt();
@@ -451,16 +732,27 @@ class Gc {
 						}
 						runStart = Ptr.nil();
 					}
-					Mem.setI8(cur, 5, 0); // clear mark
-					slabLive++;
-					liveBytes += (sz : I64);
-					if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
-						liveExt += (liveExtSize(cur.add(Val.GC_HDR), kind) : I64);
+					if (minor) {
+						if (mark == 1) {
+							Mem.setI8(cur, 5, 2); // promote young -> OLD!
+							promoted += (sz : I64);
+						}
+					} else {
+						Mem.setI8(cur, 5, 2); // clear MARK/REM, keep OLD
+						liveBytes += (sz : I64);
+						if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
+							var es = liveExtSize(cur.add(Val.GC_HDR), kind);
+							liveExt += (es : I64);
+							if (es > 0 || (Mem.getU16(cur, 6) & 5) != 0) slabHasExt = true;
+						}
 					}
+					slabLive++;
 				} else {
 					if (kind != Val.GC_FREE) {
-						var off = (cur.toI64() - baseI).toInt();
-						clearBit(bm, off >>> 3);
+						if (bmValid) {
+							var off = (cur.toI64() - baseI).toInt();
+							clearBit(bm, off >>> 3);
+						}
 						if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
 							finalizeDeadObject(cur, kind);
 						}
@@ -473,9 +765,15 @@ class Gc {
 
 			if (slabLive == 0) {
 				// Entire slab is dead! Reclaim immediately!
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 2) {
+				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 16) {
 					slab.used = slab.base;
 					slab.dirty = true;
+					slab.bmValid = false;
+					slab.hasOld = false;
+					slab.hasMarked = false;
+					slab.hasExt = false;
+					slab.dirtyLo = slab.base;
+					slab.dirtyHi = slab.base.add(slab.cap);
 					Heap.freeSlabs.push(slab);
 				} else {
 					LibC.free(slab.base);
@@ -483,39 +781,63 @@ class Gc {
 					Heap.currentSlabBytes -= (slab.cap : I64);
 				}
 			} else {
-				// Shrink slab.used if trailing free run reached end
+				var reachedUsed = end.toI64() == slab.used.toI64();
 				if (!runStart.isNull()) {
-					slab.used = runStart;
+					if (reachedUsed) {
+						slab.used = runStart;
+					} else {
+						var rsz = (end.toI64() - runStart.toI64()).toInt();
+						Mem.setI32(runStart, 0, rsz);
+						Mem.setI32(runStart, 4, 0); // GC_FREE
+						if (rsz >= 1024) {
+							sweepSpanStarts.push(runStart);
+							sweepSpanEnds.push(end);
+						}
+					}
 				}
 				slab.dirty = false;
+				slab.dirtyLo = Ptr.nil();
+				slab.dirtyHi = Ptr.nil();
+				slab.hasOld = true;
+				if (!minor) slab.hasExt = slabHasExt;
 				keepSlabs.push(slab);
 				for (k in 0...sweepSpanStarts.length) {
-					Heap.freeSpans.push(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
+					Heap.pushFreeSpan(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
 				}
-				var slabEnd = slab.base.add(slab.cap);
-				var tailRem = (slabEnd.toI64() - slab.used.toI64()).toInt();
-				if (tailRem >= 4096) {
-					Heap.freeSpans.push(new GcSpan(slab.used, slabEnd, slab, true));
+				if (reachedUsed) {
+					var slabEnd = slab.base.add(slab.cap);
+					var tailRem = (slabEnd.toI64() - slab.used.toI64()).toInt();
+					if (tailRem >= 4096) {
+						Heap.pushFreeSpan(new GcSpan(slab.used, slabEnd, slab, true));
+					}
 				}
 			}
 		}
 
 		Heap.slabs = keepSlabs;
 		Heap.recomputeSlabBounds();
-		Heap.liveBytes = liveBytes;
-		Heap.externalBytes = liveExt;
 		Heap.gcReclaimedBytes += reclaimed;
 		Heap.bytesSinceGC = (0 : I64);
-		Heap.extBytesSinceGC = (0 : I64);
-		var totalLive = liveBytes + liveExt;
-		var nextThresh = liveBytes > (16 * 1024 * 1024 : I64)
-			? totalLive * (2 : I64) + (totalLive >>> 1)
-			: totalLive * (2 : I64);
-		var minThresh = (8 * 1024 * 1024 : I64);
-		Heap.gcThreshold = nextThresh > minThresh ? nextThresh : minThresh;
-		var extThresh = liveExt * (2 : I64);
-		var minExtThresh = (4 * 1024 * 1024 : I64);
-		Heap.extGcThreshold = extThresh > minExtThresh ? extThresh : minExtThresh;
+		if (minor) {
+			oldBytes += promoted;
+			minorCount++;
+			Heap.liveBytes = oldBytes;
+			Heap.gcThreshold = (8 * 1024 * 1024 : I64);
+		} else {
+			oldBytes = liveBytes;
+			minorCount = 0;
+			Heap.liveBytes = liveBytes;
+			Heap.externalBytes = liveExt;
+			Heap.extBytesSinceGC = (0 : I64);
+			var totalLive = liveBytes + liveExt;
+			var nextMajor = totalLive * (2 : I64);
+			var minMajor = (16 * 1024 * 1024 : I64);
+			majorThreshold = nextMajor > minMajor ? nextMajor : minMajor;
+			Heap.gcThreshold = (8 * 1024 * 1024 : I64);
+			var extThresh = liveExt * (2 : I64);
+			var minExtThresh = (8 * 1024 * 1024 : I64);
+			Heap.extGcThreshold = extThresh > minExtThresh ? extThresh : minExtThresh;
+		}
 	}
 
 	@:hxmc.callback @:hxmc.fast
@@ -524,18 +846,29 @@ class Gc {
 		RegExpRt.clearStrCache();
 		var t0 = haxe.Timer.stamp();
 		Heap.closeActiveSpan();
-		buildBitmaps();
+		var doMajor = (oldBytes >= majorThreshold) || (Heap.extBytesSinceGC >= Heap.extGcThreshold) || (minorCount >= 64) || (Heap.gcCount == 0);
+		isMinor = !doMajor;
+		lastMarkedSlab = null;
+		for (sl in Heap.slabs) {
+			if (sl.dirty) sl.hasMarked = false;
+		}
 		markTop = 0;
+		if (isMinor) {
+			scanRememberedSet();
+		} else {
+			Mem.setI32(remCtl, 8, 0);
+		}
 		traceExactRoots();
 		scanCStack(curSp);
 		drainMarkStack();
-		Heap.sweepInternTab();
-		sweep();
+		Heap.sweepInternTab(isMinor);
+		sweep(isMinor);
 		// Install a fresh bump span so JIT inline allocation resumes at full speed
-		if (Heap.freeSpans.length > 0 || Heap.freeSlabs.length > 0) {
+		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0 || Heap.smallSpans.length > 0) {
 			Heap.installBestSpan(4096);
 		}
 		Heap.gcCount++;
+		if (isMinor) minorTotal++ else majorTotal++;
 		Heap.gcMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		Heap.gcInProgress = false;
 	}

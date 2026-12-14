@@ -606,6 +606,7 @@ class Vm {
 					if (Val.isObj(o)) {
 						if (Val.isObj(pr)) Heap.markProto(pr);
 						Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr);
+						Heap.writeBarrierVal(Val.asPtr(o), pr);
 						Heap.bumpEpoch();
 					}
 
@@ -672,14 +673,18 @@ class Vm {
 
 				case IrOp.SET_CELL:
 					var cv = Mem.getI64(regs, a * 8);
-					if (Val.isCell(cv)) Mem.setI64(Val.asPtr(cv), 0, Mem.getI64(regs, b * 8));
-					else Mem.setI64(regs, a * 8, Mem.getI64(regs, b * 8));
+					var nv = Mem.getI64(regs, b * 8);
+					if (Val.isCell(cv)) { var cp = Val.asPtr(cv); Mem.setI64(cp, 0, nv); Heap.writeBarrierVal(cp, nv); }
+					else Mem.setI64(regs, a * 8, nv);
 
 				case IrOp.GET_UPVAL:
 					Mem.setI64(regs, a * 8, Mem.getI64(Mem.getPtr(upvals, c * 8), 0));
 
 				case IrOp.SET_UPVAL:
-					Mem.setI64(Mem.getPtr(upvals, c * 8), 0, Mem.getI64(regs, a * 8));
+					var cp = Mem.getPtr(upvals, c * 8);
+					var nv = Mem.getI64(regs, a * 8);
+					Mem.setI64(cp, 0, nv);
+					Heap.writeBarrierVal(cp, nv);
 
 				case IrOp.INC_UPVAL:
 					var cell = Mem.getPtr(upvals, c * 8);
@@ -829,7 +834,7 @@ class Vm {
 
 				case IrOp.SET_HOME_OBJ:
 					var mfn = Mem.getI64(regs, b * 8);
-					if (Val.isFn(mfn)) Mem.setI64(Val.asPtr(mfn), Val.FN_HOME, Mem.getI64(regs, a * 8));
+					if (Val.isFn(mfn)) { var fp = Val.asPtr(mfn); var hv = Mem.getI64(regs, a * 8); Mem.setI64(fp, Val.FN_HOME, hv); Heap.writeBarrierVal(fp, hv); }
 
 				case IrOp.GET_SUPER:
 					var o = Mem.getI64(regs, b * 8);
@@ -880,6 +885,7 @@ class Vm {
 						var cf = Val.asPtr(ctorVal);
 						Mem.setI64(cf, Val.FN_CTOR_PROTO, pv);
 						Mem.setI64(cf, Val.FN_PROTO, ctorParent);
+						Heap.writeBarrier(cf);
 					}
 					Mem.setI64(regs, a * 8, ctorVal);
 					Mem.setI64(regs, b * 8, pv);
@@ -887,7 +893,7 @@ class Vm {
 				case IrOp.DEF_METHOD:
 					var objVal = Mem.getI64(regs, a * 8);
 					var fnVal = Mem.getI64(regs, b * 8);
-					if (Val.isFn(fnVal)) Mem.setI64(Val.asPtr(fnVal), Val.FN_HOME, objVal);
+					if (Val.isFn(fnVal)) { var fp = Val.asPtr(fnVal); Mem.setI64(fp, Val.FN_HOME, objVal); Heap.writeBarrierVal(fp, objVal); }
 					var ki = c & 0xFFFF;
 					var flags = (c >>> 16) & 0xFF;
 					var namePtr = Val.asPtr(Mem.getI64(consts, ki * 8));

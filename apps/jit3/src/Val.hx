@@ -315,6 +315,12 @@ class GcSlab {
 	public var bitmap:Ptr;
 	public var bitmapBytes:Int;
 	public var dirty:Bool = true;
+	public var bmValid:Bool = false;
+	public var hasOld:Bool = false;
+	public var hasMarked:Bool = false;
+	public var hasExt:Bool = false;
+	public var dirtyLo:Ptr = Ptr.nil();
+	public var dirtyHi:Ptr = Ptr.nil();
 	public function new(base:Ptr, cap:Int) {
 		this.base = base;
 		this.cap = cap;
@@ -322,6 +328,12 @@ class GcSlab {
 		this.bitmapBytes = (cap >>> 6) + 8;
 		this.bitmap = LibC.malloc((this.bitmapBytes : I64));
 		this.dirty = true;
+		this.bmValid = false;
+		this.hasOld = false;
+		this.hasMarked = false;
+		this.hasExt = false;
+		this.dirtyLo = base;
+		this.dirtyHi = base.add(cap);
 	}
 }
 
@@ -358,12 +370,23 @@ class Heap {
 	public static var gcReclaimedBytes:I64 = (0 : I64);
 	public static var onCollect:Void->Void = null;
 	public static var onSweepDeadObj:Ptr->Void = null;
+	public static var onWriteBarrier:Ptr->Void = null;
+
+	public static inline function writeBarrier(obj:Ptr) {
+		if (!obj.isNull() && Mem.getU8(obj, -3) == 2 && onWriteBarrier != null) onWriteBarrier(obj);
+	}
+
+	public static inline function writeBarrierVal(obj:Ptr, val:I64) {
+		if (Val.isPtr(val) && !obj.isNull() && Mem.getU8(obj, -3) == 2 && onWriteBarrier != null) onWriteBarrier(obj);
+	}
 
 	public static var slabs:Array<GcSlab> = [];
 	public static var minSlabAddr:I64 = (0 : I64);
 	public static var maxSlabAddr:I64 = (0 : I64);
 	public static var freeSlabs:Array<GcSlab> = [];
-	public static var freeSpans:Array<GcSpan> = [];
+	public static var freeSpans:Array<GcSpan> = [];   // >= 64 KB
+	public static var medSpans:Array<GcSpan> = [];    // 16 KB .. 64 KB
+	public static var smallSpans:Array<GcSpan> = [];  // 4 KB .. 16 KB
 	public static var curSlab:GcSlab = null;
 	static var curSpanStart:Ptr = Ptr.nil();
 	static var curSpanLimit:Ptr = Ptr.nil();
@@ -469,6 +492,12 @@ class Heap {
 			var recycled = freeSlabs.pop();
 			recycled.used = recycled.base;
 			recycled.dirty = true;
+			recycled.bmValid = false;
+			recycled.hasOld = false;
+			recycled.hasMarked = false;
+			recycled.hasExt = false;
+			recycled.dirtyLo = recycled.base;
+			recycled.dirtyHi = recycled.base.add(recycled.cap);
 			insertSlabSorted(recycled);
 			return recycled;
 		}
@@ -503,8 +532,17 @@ class Heap {
 	}
 
 	public static function installSpan(sp:GcSpan) {
-		curSlab = sp.slab;
-		sp.slab.dirty = true;
+		var sl = sp.slab;
+		curSlab = sl;
+		if (!sl.dirty || sl.dirtyLo.isNull()) {
+			sl.dirtyLo = sp.base;
+			sl.dirtyHi = sp.limit;
+		} else {
+			if (Mem.ult(sp.base.toI64(), sl.dirtyLo.toI64())) sl.dirtyLo = sp.base;
+			if (Mem.ult(sl.dirtyHi.toI64(), sp.limit.toI64())) sl.dirtyHi = sp.limit;
+		}
+		sl.dirty = true;
+		sl.bmValid = false;
 		curSpanStart = sp.base;
 		curSpanLimit = sp.limit;
 		curSpanIsTail = sp.isTail;
@@ -512,25 +550,69 @@ class Heap {
 		Mem.setPtr(ctl, Val.HCTL_LIMIT, sp.limit);
 	}
 
-	public static function installBestSpan(minBytes:Int) {
-		// Pick a fitting span from freeSpans (preferring larger spans for JIT bump speed)
-		var bestIdx = -1;
-		var bestSz = 0;
-		for (i in 0...freeSpans.length) {
-			var sp = freeSpans[i];
-			var sz = (sp.limit.toI64() - sp.base.toI64()).toInt();
-			if (sz >= minBytes && sz > bestSz) {
-				bestSz = sz;
-				bestIdx = i;
-				if (sz >= 65536) break;
+	public static function markSlabHasExt(p:Ptr) {
+		if (p.isNull()) return;
+		var rawI = p.toI64();
+		var cs = curSlab;
+		if (cs != null) {
+			var cb = cs.base.toI64();
+			if (!Mem.ult(rawI, cb) && Mem.ult(rawI, cb + (cs.cap : I64))) {
+				cs.hasExt = true;
+				return;
 			}
 		}
-		if (bestIdx >= 0) {
-			var sp = freeSpans[bestIdx];
-			var last = freeSpans.pop();
-			if (bestIdx < freeSpans.length) freeSpans[bestIdx] = last;
-			installSpan(sp);
+		var lo = 0, hi = slabs.length - 1;
+		while (lo <= hi) {
+			var mid = (lo + hi) >>> 1;
+			var sl = slabs[mid];
+			var sb = sl.base.toI64();
+			if (Mem.ult(rawI, sb)) {
+				hi = mid - 1;
+			} else if (Mem.ult(rawI, sb + (sl.cap : I64))) {
+				sl.hasExt = true;
+				return;
+			} else {
+				lo = mid + 1;
+			}
+		}
+	}
+
+	public static inline function pushFreeSpan(sp:GcSpan) {
+		var sz = (sp.limit.toI64() - sp.base.toI64()).toInt();
+		if (sz >= 65536) freeSpans.push(sp);
+		else if (sz >= 16384) medSpans.push(sp);
+		else if (sz >= 4096) smallSpans.push(sp);
+	}
+
+	public static function installBestSpan(minBytes:Int) {
+		// O(1) fast path: prefer clean empty 1 MiB nursery slabs!
+		if (minBytes <= SLAB_SIZE && freeSlabs.length > 0) {
+			var s = allocNewSlab(minBytes);
+			installSpan(new GcSpan(s.base, s.base.add(s.cap), s, true));
 			return;
+		}
+		// O(1) pop from size-classed free span buckets (largest first -> fewest refills!)
+		if (minBytes <= 65536 && freeSpans.length > 0) {
+			installSpan(freeSpans.pop());
+			return;
+		}
+		if (minBytes <= 16384 && medSpans.length > 0) {
+			installSpan(medSpans.pop());
+			return;
+		}
+		if (minBytes <= 4096 && smallSpans.length > 0) {
+			installSpan(smallSpans.pop());
+			return;
+		}
+		// Rare: minBytes > 64 KB -> scan freeSpans for a large enough span
+		for (i in 0...freeSpans.length) {
+			var sp = freeSpans[i];
+			if ((sp.limit.toI64() - sp.base.toI64()).toInt() >= minBytes) {
+				var last = freeSpans.pop();
+				if (i < freeSpans.length) freeSpans[i] = last;
+				installSpan(sp);
+				return;
+			}
 		}
 		var s = allocNewSlab(minBytes);
 		installSpan(new GcSpan(s.base, s.base.add(s.cap), s, true));
@@ -549,7 +631,7 @@ class Heap {
 	@:noInline
 	static function allocBlockSlow(total:Int):Ptr {
 		closeActiveSpan();
-		if (gcEnabled && !gcInProgress && onCollect != null && (bytesSinceGC + extBytesSinceGC) >= gcThreshold) {
+		if (gcEnabled && !gcInProgress && onCollect != null && (bytesSinceGC >= gcThreshold || extBytesSinceGC >= extGcThreshold)) {
 			onCollect();
 		}
 		// Large object (> 256 KB): allocate dedicated slab so we don't churn the bump span
@@ -598,30 +680,36 @@ class Heap {
 	}
 
 	public static inline function maybeCollectExternal() {
-		if (gcEnabled && !gcInProgress && onCollect != null && (extBytesSinceGC >= extGcThreshold || (bytesSinceGC + extBytesSinceGC) >= gcThreshold)) {
+		if (gcEnabled && !gcInProgress && onCollect != null && extBytesSinceGC >= extGcThreshold) {
 			onCollect();
 		}
 	}
 
 	// Sweep unmarked strings from the weak intern table
-	public static function sweepInternTab() {
+	public static function sweepInternTab(isMinor:Bool = false) {
 		if (internTab.isNull()) return;
 		var cap = internMask + 1;
 		var dead = 0;
 		for (i in 0...cap) {
 			var s = Mem.getPtr(internTab, i * 8);
-			if (!s.isNull() && Mem.getU8(s, -3) == 0) dead++;
+			if (!s.isNull()) {
+				var m = Mem.getU8(s, -3);
+				if (isMinor ? (m == 0) : ((m & 1) == 0)) dead++;
+			}
 		}
 		if (dead == 0) return;
 		var newTab = rawCalloc(cap * 8);
 		var live = 0;
 		for (i in 0...cap) {
 			var s = Mem.getPtr(internTab, i * 8);
-			if (!s.isNull() && Mem.getU8(s, -3) != 0) {
-				var idx = strHash(s) & internMask;
-				while (!Mem.getPtr(newTab, idx * 8).isNull()) idx = (idx + 1) & internMask;
-				Mem.setPtr(newTab, idx * 8, s);
-				live++;
+			if (!s.isNull()) {
+				var m = Mem.getU8(s, -3);
+				if (isMinor ? (m != 0) : ((m & 1) != 0)) {
+					var idx = strHash(s) & internMask;
+					while (!Mem.getPtr(newTab, idx * 8).isNull()) idx = (idx + 1) & internMask;
+					Mem.setPtr(newTab, idx * 8, s);
+					live++;
+				}
 			}
 		}
 		LibC.free(internTab);
@@ -1122,6 +1210,7 @@ class Heap {
 		Mem.setPtr(d, Val.DICT_ENTRIES, rawCalloc(cap * 16));
 		Mem.setPtr(d, Val.DICT_ORDER, rawAlloc(cap * 8));
 		Mem.setI32(d, Val.DICT_OCAP, cap);
+		markSlabHasExt(d);
 		noteExternalAlloc(cap * 24);
 		return d;
 	}
@@ -1166,6 +1255,7 @@ class Heap {
 	}
 
 	public static function dictSet(d:Ptr, key:Ptr, val:I64) {
+		writeBarrier(d);
 		var mask = Mem.getI32(d, Val.DICT_MASK);
 		var used = Mem.getI32(d, Val.DICT_USED);
 		if ((used + 1) * 4 >= (mask + 1) * 3) {
@@ -1282,6 +1372,7 @@ class Heap {
 		} else {
 			Mem.setI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), (slot - Val.OBJ_INLINE_N) * 8, val);
 		}
+		writeBarrierVal(o, val);
 	}
 
 	public static function objEnsureCap(o:Ptr, count:Int) {
@@ -1299,6 +1390,7 @@ class Heap {
 		}
 		Mem.setPtr(o, Val.OBJ_OVERFLOW, neu);
 		Mem.setI32(o, Val.OBJ_CAP, ncap);
+		markSlabHasExt(o);
 		noteExternalAlloc(ncap * 8);
 	}
 
@@ -1327,6 +1419,7 @@ class Heap {
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, 0);
 		Mem.setI32(o, Val.OBJ_CAP, 0);
 		Mem.setPtr(o, Val.OBJ_SHAPE, d);
+		writeBarrier(o);
 	}
 
 	// ---- Arrays (Packed INT32 -> DBL -> VAL -> HOLEY) ----
@@ -1370,6 +1463,7 @@ class Heap {
 		}
 		var a = allocGc(Val.ARR_SIZE, Val.GC_ARR);
 		var data = dataBytes > 0 ? rawCalloc(dataBytes) : Ptr.nil();
+		if (dataBytes > 0) markSlabHasExt(a);
 		Mem.setI32(a, Val.ARR_LEN, len);
 		Mem.setI32(a, Val.ARR_CAP, cap);
 		Mem.setI32(a, Val.ARR_KIND, kind);
@@ -1400,6 +1494,7 @@ class Heap {
 		maybeCollectExternal();
 		var a = allocGc(Val.ARR_SIZE, Val.GC_ARR);
 		var data = rawAlloc(dataBytes);
+		markSlabHasExt(a);
 		var hole = Val.HOLE();
 		for (i in 0...len) Mem.setI64(data, i * 8, hole);
 		Mem.setI32(a, Val.ARR_LEN, len);
@@ -1431,6 +1526,7 @@ class Heap {
 		if (!old.isNull() && old != a.add(Val.ARR_INLINE)) rawFree(old);
 		Mem.setPtr(a, Val.ARR_DATA, neu);
 		Mem.setI32(a, Val.ARR_CAP, ncap);
+		markSlabHasExt(a);
 		noteExternalAlloc(ncap * esz);
 	}
 
@@ -1473,6 +1569,7 @@ class Heap {
 		}
 		if (!old.isNull() && old != a.add(Val.ARR_INLINE)) rawFree(old);
 		Mem.setPtr(a, Val.ARR_DATA, neu);
+		if (!neu.isNull()) markSlabHasExt(a);
 		Mem.setI32(a, Val.ARR_CAP, ncap);
 		Mem.setI32(a, Val.ARR_KIND, newKind);
 	}
@@ -1525,6 +1622,7 @@ class Heap {
 			}
 			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
 				Mem.setI64(data, idx * 8, val);
+				writeBarrierVal(a, val);
 				return;
 			}
 		}
@@ -1534,6 +1632,7 @@ class Heap {
 	@:noInline
 	public static function arrSetSlow(a:Ptr, idx:Int, val:I64) {
 		if (idx < 0) return;
+		writeBarrierVal(a, val);
 		var kind = Mem.getI32(a, Val.ARR_KIND);
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		// TypedArray fixed length
@@ -1617,6 +1716,7 @@ class Heap {
 			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
 				Mem.setI64(data, len * 8, val);
 				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				writeBarrierVal(a, val);
 				return len + 1;
 			}
 		}

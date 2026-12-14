@@ -92,7 +92,9 @@ class Main {
 				heapMB: Math.round((Heap.currentSlabBytes.toInt() : Float) / (1024 * 1024) * 10) / 10,
 				allocMB: Math.round((Heap.totalBytes.toInt() : Float) / (1024 * 1024) * 10) / 10,
 				gcCount: Heap.gcCount,
-				gcMs: Math.round(Heap.gcMs * 100) / 100
+				gcMs: Math.round(Heap.gcMs * 100) / 100,
+				minorGC: Gc.minorTotal,
+				majorGC: Gc.majorTotal
 			}) + "\n");
 		}
 		JitA64.dumpProfile();
