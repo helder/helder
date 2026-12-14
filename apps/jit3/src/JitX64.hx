@@ -152,6 +152,8 @@ class JitX64 {
 				var cpid = Mem.getI32(cic, Val.CIC_PID);
 				if (cpid >= 0) {
 					tryCallee(cpid);
+					var sh = Mem.getI32(cic, Val.CIC_SHAPE);
+					if (sh > 0) tryCallee(sh - 1);
 				} else if (cpid == -2) {
 					var pn = Mem.getI32(cic, Val.CIC_POLY_N);
 					if (pn > 4) pn = 4;
@@ -165,7 +167,7 @@ class JitX64 {
 	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || !JitA64.isEligible(p)) return;
 		var cs = JitA64.computeIcChecksum(p);
-		var trySsa = SsaBuilder.enabled && p.deoptCount < 3 && SsaBuilder.canCompile(p);
+		var trySsa = SsaBuilder.enabled && p.deoptCount < 6 && SsaBuilder.canCompile(p);
 		if (cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
 		p.recompileCount++;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);

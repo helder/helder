@@ -1978,7 +1978,29 @@ class SsaA64 {
 
 		if (tpid >= 0 && tpid < Ir.protos.length) {
 			var cp = Ir.protos[tpid];
-			if (!cp.isDerivedCtor) {
+			var fwdInitP:Proto = null;
+			var fwdProto:I64 = (0 : I64);
+			var fwdInitFn:I64 = (0 : I64);
+			var fwdEpoch = 0;
+			if (!cp.forwardInitKey.isNull()) {
+				var sh = Mem.getI32(cic, Val.CIC_SHAPE);
+				var cproto = Mem.getI64(cic, Val.CIC_METHOD);
+				if (sh > 0 && cproto != (0 : I64)) {
+					var ipid = sh - 1;
+					if (ipid >= 0 && ipid < Ir.protos.length) {
+						var ip0 = Ir.protos[ipid];
+						var ifn = Rt.getProp(cproto, cp.forwardInitKey);
+						if (Val.isFn(ifn) && Mem.getI32(Val.asPtr(ifn), Val.FN_PROTO_ID) == ipid && !ip0.isDerivedCtor) {
+							fwdInitP = ip0;
+							fwdProto = cproto;
+							fwdInitFn = ifn;
+							fwdEpoch = Heap.protoEpoch;
+						}
+					}
+				}
+			}
+			var callP = fwdInitP != null ? fwdInitP : cp;
+			if (!callP.isDerivedCtor && (cp.forwardInitKey.isNull() || fwdInitP != null)) {
 				var slow = a.newLabel(), done = a.newLabel();
 				// Guard callee (ins.a) is T_FN with FN_PROTO_ID == tpid -> x1 = Fn*
 				getGprIn(ins.a, 1);
@@ -1992,12 +2014,28 @@ class SsaA64 {
 				getGprIn(ins.b, 5);
 				checkTag(5, 6); a.bcond(Asm.NE, slow);
 				a.logicI(0, true, 6, 5, -1, 0xFFFF);
-				// Check ctor entry != null
+				if (fwdInitP != null) {
+					// Forward ctor (Class.create): guard ntFn->FN_CTOR_PROTO == fwdProto & protoEpoch == fwdEpoch, call fwdInitFn!
+					Gc.jitPinnedVals.push(fwdProto);
+					Gc.jitPinnedVals.push(fwdInitFn);
+					ldr64(2, 6, Val.FN_CTOR_PROTO);
+					movI64(16, fwdProto);
+					a.cmpR(true, 2, 16);
+					a.bcond(Asm.NE, slow);
+					ldr64(16, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
+					a.ldst(true, 4, false, false, 17, 16, 0);
+					if (fwdEpoch < 4096) a.cmpI(false, 17, fwdEpoch);
+					else { a.movI(false, 16, fwdEpoch, 0); a.cmpR(false, 17, 16); }
+					a.bcond(Asm.NE, slow);
+					movPtr(1, Val.asPtr(fwdInitFn)); // x1 = initFn*
+				} else {
+					ldr64(2, 6, Val.FN_CTOR_PROTO);
+				}
+				// Check ctor/init entry != null
 				ldr64(16, 1, Val.FN_META);
 				ldr64(17, 16, Val.FM_ENTRY);
 				a.cbz(true, 17, slow);
-				// Check ntFn.ctorProto is marked prototype Obj with rootShape in OBJ_OVERFLOW -> x2 = ctorProto, x4 = rootShape*
-				ldr64(2, 6, Val.FN_CTOR_PROTO);
+				// Check ctorProto (x2) is marked prototype Obj with rootShape in OBJ_OVERFLOW -> x4 = rootShape*
 				checkTag(2, 4); a.bcond(Asm.NE, slow);
 				a.logicI(0, true, 16, 2, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 7, 16, Val.OBJ_SHAPE_ID);
@@ -2015,10 +2053,8 @@ class SsaA64 {
 				str64(7, 0, 0);
 				a.addSubI(0, true, 0, 0, Val.GC_HDR);
 				a.ldst(true, 4, false, false, 7, 4, Val.SH_ID);
-				a.ldst(false, 4, false, false, 7, 0, Val.OBJ_SHAPE_ID);
-				a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
-				str64(4, 0, Val.OBJ_SHAPE);
-				str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
+				str64(7, 0, Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0
+				a.pair(false, 4, Asm.ZR, 0, Val.OBJ_SHAPE, 0); // OBJ_SHAPE=rootShape, OBJ_OVERFLOW=0
 				str64(2, 0, Val.OBJ_PROTO);
 				movI64(16, Val.TAG_OBJ());
 				a.logicR(1, true, 0, 0, 16); // x0 = inst Val
@@ -2028,19 +2064,19 @@ class SsaA64 {
 				ldr64(6, 16, 0);
 				str64(5, 16, 0);
 
-				var fbytes = (cp.numRegs * 8 + 15) & ~15;
+				var fbytes = (callP.numRegs * 8 + 15) & ~15;
 				a.pair(false, 0, 6, Asm.SP, -16, 1); // save (inst, prevNt)
 				subSp(fbytes);
 				a.movSp(3, Asm.SP);
-				str64(0, 3, cp.thisReg * 8);
-				var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+				str64(0, 3, callP.thisReg * 8);
+				var copyN = nargs < callP.argCount ? nargs : callP.argCount;
 				for (i in 0...copyN) {
 					getGprIn(ins.args[i], 4);
 					str64(4, 3, i * 8);
 				}
-				if (copyN < cp.localCount) {
+				if (copyN < callP.localCount) {
 					movI64(4, Val.UNDEF());
-					for (i in copyN...cp.localCount) str64(4, 3, i * 8);
+					for (i in copyN...callP.localCount) str64(4, 3, i * 8);
 				}
 				a.movR(true, 0, 3);
 				// x1 = Fn* already, x17 = FM_ENTRY already; R_GLOB/R_HELP pinned by jitEntryTramp!
@@ -2050,12 +2086,17 @@ class SsaA64 {
 				ldr64(16, R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8);
 				str64(6, 16, 0);
 				checkExc();
-				// If ctor returned Obj/Arr/Fn keep x0, else return inst (x2)
-				a.asrI(true, 16, 0, 48);
-				a.addSubI(0, true, 16, 16, 6);
-				a.cmpI(true, 16, 2);
-				a.bcond(Asm.LS, done);
-				a.movR(true, 0, 2);
+				if (fwdInitP != null) {
+					// Forwarding `this.initialize.apply(this, arguments)` returns undefined -> always return inst (x2)!
+					a.movR(true, 0, 2);
+				} else {
+					// If ctor returned Obj/Arr/Fn keep x0, else return inst (x2)
+					a.asrI(true, 16, 0, 48);
+					a.addSubI(0, true, 16, 16, 6);
+					a.cmpI(true, 16, 2);
+					a.bcond(Asm.LS, done);
+					a.movR(true, 0, 2);
+				}
 				a.bind(done);
 				putGpr(ins.id, 0);
 

@@ -357,7 +357,7 @@ class SsaBuilder {
 		if (!enabled || p == null || p.isScript || p.hasCatch || p.switches.length > 0) return false;
 		if (p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
 		if (p.deoptCount >= 6) return false;
-		if (p.insLen < 8 || p.insLen > 600 || p.numRegs > 128) return false;
+		if (p.insLen < 4 || p.insLen > 600 || p.numRegs > 128) return false;
 		return checkSupportedOps(p);
 	}
 

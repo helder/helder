@@ -316,6 +316,7 @@ class JitA64 {
 		for (i in 0...p.callIcLen) {
 			s = s * 31 + Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_PID);
 			s = s * 31 + Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_POLY_N);
+			s = s * 31 + Mem.getI32(p.callIcs, i * Val.CIC_SIZE + Val.CIC_SHAPE);
 		}
 		return s;
 	}
@@ -336,6 +337,8 @@ class JitA64 {
 				var cpid = Mem.getI32(cic, Val.CIC_PID);
 				if (cpid >= 0) {
 					tryCallee(cpid);
+					var sh = Mem.getI32(cic, Val.CIC_SHAPE);
+					if (sh > 0) tryCallee(sh - 1);
 				} else if (cpid == -2) {
 					var pn = Mem.getI32(cic, Val.CIC_POLY_N);
 					if (pn > 4) pn = 4;
@@ -349,7 +352,7 @@ class JitA64 {
 	static function maybeRecompileOne(p:Proto) {
 		if (p.recompileCount >= 3 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1) return;
 		var cs = computeIcChecksum(p);
-		var trySsa = SsaBuilder.enabled && p.deoptCount < 3 && SsaBuilder.canCompile(p);
+		var trySsa = SsaBuilder.enabled && p.deoptCount < 6 && SsaBuilder.canCompile(p);
 		if (cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
 		p.recompileCount++;
 		p.icChecksum = cs;
@@ -618,7 +621,7 @@ class JitA64 {
 			Sys.stderr().writeString('[ssa-deopt] ${p.name}#${p.id} pc=${startPc} op=${dop} cnt=${p.deoptCount}\n');
 		}
 		var res = Vm.interpLoop(p, fn, regs, Ptr.nil(), 0, startPc);
-		if (p.deoptCount <= 2) {
+		if (p.deoptCount <= 5) {
 			// Recompile Tier-2 SSA with the newly recorded sawDbl & IC feedback from interpLoop!
 			var np = JitMem.isX64() ? SsaX64.compile(p) : SsaA64.compile(p);
 			if (!np.isNull()) {
@@ -690,7 +693,7 @@ class JitA64 {
 			if (prevRetVreg >= 0) Mem.setI64(regs, prevRetVreg * 8, prevRes);
 			finalRes = Vm.interpLoop(rootP, rootFn, regs, Ptr.nil(), 0, chain.rootPc);
 		}
-		if (rootP.deoptCount <= 2) {
+		if (rootP.deoptCount <= 5) {
 			var np = JitMem.isX64() ? SsaX64.compile(rootP) : SsaA64.compile(rootP);
 			if (!np.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, np);

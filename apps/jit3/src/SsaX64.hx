@@ -1940,7 +1940,29 @@ class SsaX64 {
 
 		if (tpid >= 0 && tpid < Ir.protos.length) {
 			var cp = Ir.protos[tpid];
-			if (!cp.isDerivedCtor) {
+			var fwdInitP:Proto = null;
+			var fwdProto:I64 = (0 : I64);
+			var fwdInitFn:I64 = (0 : I64);
+			var fwdEpoch = 0;
+			if (!cp.forwardInitKey.isNull()) {
+				var sh = Mem.getI32(cic, Val.CIC_SHAPE);
+				var cproto = Mem.getI64(cic, Val.CIC_METHOD);
+				if (sh > 0 && cproto != (0 : I64)) {
+					var ipid = sh - 1;
+					if (ipid >= 0 && ipid < Ir.protos.length) {
+						var ip0 = Ir.protos[ipid];
+						var ifn = Rt.getProp(cproto, cp.forwardInitKey);
+						if (Val.isFn(ifn) && Mem.getI32(Val.asPtr(ifn), Val.FN_PROTO_ID) == ipid && !ip0.isDerivedCtor) {
+							fwdInitP = ip0;
+							fwdProto = cproto;
+							fwdInitFn = ifn;
+							fwdEpoch = Heap.protoEpoch;
+						}
+					}
+				}
+			}
+			var callP = fwdInitP != null ? fwdInitP : cp;
+			if (!callP.isDerivedCtor && (cp.forwardInitKey.isNull() || fwdInitP != null)) {
 				var slow = a.newLabel(), done = a.newLabel();
 				// Guard callee (ins.a) is T_FN with FN_PROTO_ID == tpid
 				getGprIn(ins.a, Asm.RAX);
@@ -1948,14 +1970,25 @@ class SsaX64 {
 				untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
 				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RDX, tpid); a.jcc(CC.NE, slow);
-				a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_META));
-				a.load(8, Asm.R11, new M(Asm.R11, Val.FM_ENTRY));
-				a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, slow);
 				// Guard newTarget (ins.b) is T_FN with marked ctorProto
 				getGprIn(ins.b, Asm.RAX);
 				checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
 				untagPtr(Asm.RDX, Asm.RAX); // RDX = ntFn*
 				a.load(8, Asm.RDX, new M(Asm.RDX, Val.FN_CTOR_PROTO));
+				if (fwdInitP != null) {
+					Gc.jitPinnedVals.push(fwdProto);
+					Gc.jitPinnedVals.push(fwdInitFn);
+					movI64(Asm.R11, fwdProto);
+					a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.NE, slow);
+					a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
+					a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+					a.load(4, Asm.R11, new M(Asm.R11, 0));
+					a.aluRI(Asm.CMP, 4, Asm.R11, fwdEpoch); a.jcc(CC.NE, slow);
+					movPtr(Asm.RCX, Val.asPtr(fwdInitFn)); // RCX = initFn*
+				}
+				a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_META));
+				a.load(8, Asm.R11, new M(Asm.R11, Val.FM_ENTRY));
+				a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, slow);
 				checkTag(Asm.RDX, 4); a.jcc(CC.NE, slow); // ctorProto must be T_OBJ
 				untagPtr(Asm.R11, Asm.RDX); // R11 = protoObj*
 				a.load(4, Asm.RAX, new M(Asm.R11, Val.OBJ_SHAPE_ID));
@@ -1972,7 +2005,7 @@ class SsaX64 {
 				a.jcc(CC.A, slow);
 
 				// Fast path guaranteed to succeed! Allocate stack space: extraShadow + fbytes + 32B save(Fn*, inst, prevNt, pad)
-				var fbytes = (cp.numRegs * 8 + 15) & ~15;
+				var fbytes = (callP.numRegs * 8 + 15) & ~15;
 				var saveOff = extraShadow + fbytes;
 				var total = saveOff + 32;
 				a.aluRI(Asm.SUB, 8, Asm.RSP, total);
@@ -1996,7 +2029,7 @@ class SsaX64 {
 				movI64(Asm.RCX, Val.TAG_OBJ());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX); // RAX = inst Val
 				a.store(8, new M(Asm.RSP, saveOff + 8), Asm.RAX); // save inst
-				a.store(8, new M(Asm.RSP, extraShadow + cp.thisReg * 8), Asm.RAX); // callee this = inst
+				a.store(8, new M(Asm.RSP, extraShadow + callP.thisReg * 8), Asm.RAX); // callee this = inst
 
 				// Save prevNt and set *curNewTargetPtr = ntVal (ins.b)
 				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
@@ -2007,17 +2040,17 @@ class SsaX64 {
 				a.store(8, new M(Asm.RCX, 0), Asm.RAX);
 
 				// Populate callee args
-				var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+				var copyN = nargs < callP.argCount ? nargs : callP.argCount;
 				for (i in 0...copyN) {
 					getGprIn(ins.args[i], Asm.RAX);
 					a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
 				}
-				if (copyN < cp.localCount) {
+				if (copyN < callP.localCount) {
 					movI64(Asm.RAX, Val.UNDEF());
-					for (i in copyN...cp.localCount) a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
+					for (i in copyN...callP.localCount) a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
 				}
 
-				// Call ctor FM_ENTRY directly!
+				// Call ctor/init FM_ENTRY directly!
 				a.load(8, Asm.RDX, new M(Asm.RSP, saveOff)); // RDX = Fn*
 				a.load(8, Asm.R11, new M(Asm.RDX, Val.FN_META));
 				a.load(8, Asm.R11, new M(Asm.R11, Val.FM_ENTRY));
@@ -2042,13 +2075,17 @@ class SsaX64 {
 				a.load(8, Asm.RDX, new M(Asm.RSP, saveOff + 8)); // RDX = inst
 				a.aluRI(Asm.ADD, 8, Asm.RSP, total);
 				checkExc();
-				// If ctor returned Obj/Arr/Fn keep RAX, else use inst (RDX)
-				a.movRR(8, Asm.RCX, Asm.RAX);
-				a.shiftI(Asm.SAR, 8, Asm.RCX, 48);
-				a.aluRI(Asm.ADD, 8, Asm.RCX, 6);
-				a.aluRI(Asm.CMP, 8, Asm.RCX, 2);
-				a.jcc(CC.BE, done);
-				a.movRR(8, Asm.RAX, Asm.RDX);
+				if (fwdInitP != null) {
+					a.movRR(8, Asm.RAX, Asm.RDX);
+				} else {
+					// If ctor returned Obj/Arr/Fn keep RAX, else use inst (RDX)
+					a.movRR(8, Asm.RCX, Asm.RAX);
+					a.shiftI(Asm.SAR, 8, Asm.RCX, 48);
+					a.aluRI(Asm.ADD, 8, Asm.RCX, 6);
+					a.aluRI(Asm.CMP, 8, Asm.RCX, 2);
+					a.jcc(CC.BE, done);
+					a.movRR(8, Asm.RAX, Asm.RDX);
+				}
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
