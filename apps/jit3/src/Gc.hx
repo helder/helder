@@ -484,6 +484,7 @@ class Gc {
 	@:hxmc.callback
 	static function collectFromSp(curSp:Ptr):Void {
 		Heap.gcInProgress = true;
+		RegExpRt.clearStrCache();
 		var t0 = haxe.Timer.stamp();
 		Heap.closeActiveSpan();
 		buildBitmaps();

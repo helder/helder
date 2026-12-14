@@ -21,6 +21,8 @@ typedef RxEntry = {
 	sticky:Bool,
 	unicode:Bool,
 	dotAll:Bool,
+	reqLit:Null<String>,
+	reqMaxBefore:Int,
 }
 
 // Fast RegExp runtime for jit3 backed by Helder's SIMD-accelerated Regex engine.
@@ -37,6 +39,32 @@ class RegExpRt {
 
 	public static var regExpProto:I64 = (0 : I64);
 	public static var rxShape:Ptr = Ptr.nil();
+	static var matchPropsShape:Ptr = Ptr.nil();
+	static var matchPropsShapeId:Int = 0;
+
+	// 256-entry direct-mapped Str* -> Haxe String cache (cleared on every GC!)
+	static inline var STR_CACHE_SIZE = 256;
+	static inline var STR_CACHE_MASK = 255;
+	static var strCachePtrs:Array<Ptr> = null;
+	static var strCacheVals:Array<String> = null;
+
+	public static function clearStrCache() {
+		if (strCachePtrs == null) return;
+		var nilP = Ptr.nil();
+		for (i in 0...STR_CACHE_SIZE) {
+			strCachePtrs[i] = nilP;
+			strCacheVals[i] = null;
+		}
+	}
+
+	static inline function toHxCached(sPtr:Ptr):String {
+		var h = (sPtr.toI64() >>> 4).toInt() & STR_CACHE_MASK;
+		if (strCachePtrs[h] == sPtr) return strCacheVals[h];
+		var hs = Heap.toHx(sPtr);
+		strCachePtrs[h] = sPtr;
+		strCacheVals[h] = hs;
+		return hs;
+	}
 
 	public static var sLastIndex:Ptr = Ptr.nil();
 	public static var sSource:Ptr = Ptr.nil();
@@ -73,6 +101,11 @@ class RegExpRt {
 
 		// Pre-built 1-slot shape for RegExp instances (slot 0 = lastIndex)
 		rxShape = Heap.shapeAdd(Heap.rootShape, sLastIndex);
+		// Pre-built 2-slot shape for match array extra props (slot 0 = index, slot 1 = input)
+		matchPropsShape = Heap.shapeAdd(Heap.shapeAdd(Heap.rootShape, sIndex), sInput);
+		matchPropsShapeId = Mem.getI32(matchPropsShape, Val.SH_ID);
+		strCachePtrs = [for (_ in 0...STR_CACHE_SIZE) Ptr.nil()];
+		strCacheVals = [for (_ in 0...STR_CACHE_SIZE) null];
 
 		regExpProto = Val.ofObj(Heap.newObj(Rt.objProto));
 		var rp = Val.asPtr(regExpProto);
@@ -133,6 +166,76 @@ class RegExpRt {
 		}
 	}
 
+	static function maxWidth(n:helder.js.RegexParser.RxNode):Int {
+		return switch n {
+			case RChar(_) | RSet(_): 1;
+			case RStart(_) | REnd(_) | RWord(_, _) | RLook(_, _, _): 0;
+			case RGroup(_, inner): maxWidth(inner);
+			case RSeq(items):
+				var total = 0;
+				for (it in items) {
+					var w = maxWidth(it);
+					if (w < 0) return -1;
+					total += w;
+				}
+				total;
+			case RAlt(opts):
+				var best = 0;
+				for (o in opts) {
+					var w = maxWidth(o);
+					if (w < 0) return -1;
+					if (w > best) best = w;
+				}
+				best;
+			case RRepeat(inner, _, max, _, _, _):
+				if (max < 0) -1;
+				else {
+					var w = maxWidth(inner);
+					w < 0 ? -1 : w * max;
+				}
+			case _: -1;
+		};
+	}
+
+	// Extract longest mandatory literal substring from top-level sequence (for O(n/16) indexOf prefilter).
+	static function extractReqLit(n:helder.js.RegexParser.RxNode):{lit:Null<String>, maxBefore:Int} {
+		var bestLit:Null<String> = null;
+		var bestBefore = -1;
+		var cur = new StringBuf();
+		var curBefore = 0;
+		var prefixMax = 0;
+
+		inline function flushRun() {
+			if (cur.length >= 2 && (bestLit == null || cur.length > bestLit.length)) {
+				bestLit = cur.toString();
+				bestBefore = curBefore;
+			}
+			if (cur.length > 0) cur = new StringBuf();
+		}
+
+		function walk(node:helder.js.RegexParser.RxNode) {
+			switch node {
+				case RChar(c) if (c < 0xD800):
+					if (cur.length == 0) curBefore = prefixMax;
+					cur.addChar(c);
+					if (prefixMax >= 0) prefixMax++;
+				case RGroup(_, inner):
+					walk(inner);
+				case RSeq(items):
+					for (it in items) walk(it);
+				case _:
+					flushRun();
+					if (prefixMax >= 0) {
+						var w = maxWidth(node);
+						prefixMax = w < 0 ? -1 : prefixMax + w;
+					}
+			}
+		}
+		walk(n);
+		flushRun();
+		return {lit: bestLit, maxBefore: bestBefore};
+	}
+
 	static function compilePattern(source:String, flags:String):Int {
 		var bySource = rxCache.get(flags);
 		if (bySource == null) {
@@ -170,6 +273,14 @@ class RegExpRt {
 			Rt.throwError("SyntaxError", "Invalid regular expression: /" + source + "/" + flags + ": " + e.message);
 			return -1;
 		}
+		var reqLit:Null<String> = null;
+		var reqMaxBefore = -1;
+		if (comp.prefix == null && (bits & BIT_UNICODE) == 0 && canonFlags.indexOf("i") < 0) {
+			var parsed = RegexParser.parse(source, canonFlags);
+			var rl = extractReqLit(parsed.program);
+			reqLit = rl.lit;
+			reqMaxBefore = rl.maxBefore;
+		}
 		var normSource = source == "" ? "(?:)" : source;
 		var entry:RxEntry = {
 			compiled: comp,
@@ -184,6 +295,8 @@ class RegExpRt {
 			sticky: (bits & BIT_STICKY) != 0,
 			unicode: (bits & BIT_UNICODE) != 0,
 			dotAll: canonFlags.indexOf("s") >= 0,
+			reqLit: reqLit,
+			reqMaxBefore: reqMaxBefore,
 		};
 		var id = rxPool.length;
 		rxPool.push(entry);
@@ -316,38 +429,64 @@ class RegExpRt {
 
 	// Find first match starting at or after `from` (or strictly at `from` if sticky).
 	// Returns null on no match, or [start, end, ...captures].
-	static function findCaps(comp:Compiled, s:String, from:Int, sticky:Bool):Null<Array<Int>> {
+	static function findCaps(e:RxEntry, s:String, from:Int, sticky:Bool):Null<Array<Int>> {
+		var comp = e.compiled;
 		var n = s.length;
 		if (from > n) return null;
 		if (sticky) return comp.attempt(s, from);
+		var reqLit = e.reqLit;
+		var reqMaxBefore = e.reqMaxBefore;
 		var k = from;
+		if (reqLit != null) {
+			var lp = s.indexOf(reqLit, k);
+			if (lp < 0) return null;
+			if (reqMaxBefore >= 0 && lp - reqMaxBefore > k) k = lp - reqMaxBefore;
+		}
 		while (k <= n) {
 			k = comp.scan(s, k);
 			if (k < 0 || k > n) return null;
 			var caps = comp.attempt(s, k);
 			if (caps != null) return caps;
 			k++;
+			if (reqLit != null && reqMaxBefore >= 0) {
+				var lp = s.indexOf(reqLit, k);
+				if (lp < 0) return null;
+				if (lp - reqMaxBefore > k) k = lp - reqMaxBefore;
+			}
 		}
 		return null;
 	}
 
-	// Zero-allocation match returning start in outStart[0] and end as return value (-1 on miss).
+	// Zero-allocation match returning start in matchStart and end as return value (-1 on miss).
 	static var matchStart:Int = 0;
-	static function findBounds(comp:Compiled, s:String, from:Int, sticky:Bool):Int {
+	static function findBounds(e:RxEntry, s:String, from:Int, sticky:Bool):Int {
+		var comp = e.compiled;
 		var n = s.length;
 		if (from > n) return -1;
 		if (sticky) {
-			var e = comp.matchEndAt(s, from);
-			if (e >= 0) { matchStart = from; return e; }
+			var end = comp.matchEndAt(s, from);
+			if (end >= 0) { matchStart = from; return end; }
 			return -1;
 		}
+		var reqLit = e.reqLit;
+		var reqMaxBefore = e.reqMaxBefore;
 		var k = from;
+		if (reqLit != null) {
+			var lp = s.indexOf(reqLit, k);
+			if (lp < 0) return -1;
+			if (reqMaxBefore >= 0 && lp - reqMaxBefore > k) k = lp - reqMaxBefore;
+		}
 		while (k <= n) {
 			k = comp.scan(s, k);
 			if (k < 0 || k > n) return -1;
-			var e = comp.matchEndAt(s, k);
-			if (e >= 0) { matchStart = k; return e; }
+			var end = comp.matchEndAt(s, k);
+			if (end >= 0) { matchStart = k; return end; }
 			k++;
+			if (reqLit != null && reqMaxBefore >= 0) {
+				var lp = s.indexOf(reqLit, k);
+				if (lp < 0) return -1;
+				if (lp - reqMaxBefore > k) k = lp - reqMaxBefore;
+			}
 		}
 		return -1;
 	}
@@ -369,10 +508,14 @@ class RegExpRt {
 				}
 			}
 		}
-		var av = Val.ofArr(arr);
-		Rt.setProp(av, sIndex, Val.ofInt(start));
-		Rt.setProp(av, sInput, Val.ofStr(sPtr));
-		return av;
+		var pr = Heap.newObj(Val.NULL());
+		Mem.setPtr(pr, Val.OBJ_SHAPE, matchPropsShape);
+		Mem.setI32(pr, Val.OBJ_SHAPE_ID, matchPropsShapeId);
+		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(start));
+		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
+		Mem.setPtr(arr, Val.ARR_PROPS, pr);
+		Mem.setI32(arr, Val.ARR_FLAGS, 1);
+		return Val.ofArr(arr);
 	}
 
 	public static function exec(self:I64, arg0:I64):I64 {
@@ -382,10 +525,10 @@ class RegExpRt {
 		var o = Val.asPtr(self);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
-		var hs = Heap.toHx(sPtr);
+		var hs = toHxCached(sPtr);
 		var from = (e.global || e.sticky) ? getLastIndex(o) : 0;
 		if (comp.groups == 0) {
-			var end = findBounds(comp, hs, from, e.sticky);
+			var end = findBounds(e, hs, from, e.sticky);
 			if (end < 0) {
 				if (e.global || e.sticky) setLastIndex(o, 0);
 				return Val.NULL();
@@ -393,7 +536,7 @@ class RegExpRt {
 			if (e.global || e.sticky) setLastIndex(o, end);
 			return buildMatchArr(sPtr, hs, matchStart, end, null, 0);
 		}
-		var caps = findCaps(comp, hs, from, e.sticky);
+		var caps = findCaps(e, hs, from, e.sticky);
 		if (caps == null) {
 			if (e.global || e.sticky) setLastIndex(o, 0);
 			return Val.NULL();
@@ -409,9 +552,9 @@ class RegExpRt {
 		var o = Val.asPtr(self);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
-		var hs = Heap.toHx(sPtr);
+		var hs = toHxCached(sPtr);
 		var from = (e.global || e.sticky) ? getLastIndex(o) : 0;
-		var end = findBounds(comp, hs, from, e.sticky);
+		var end = findBounds(e, hs, from, e.sticky);
 		if (end < 0) {
 			if (e.global || e.sticky) setLastIndex(o, 0);
 			return Val.FALSE();
@@ -432,7 +575,7 @@ class RegExpRt {
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
 		if (!e.global) return exec(rxVal, Val.ofStr(sPtr));
-		var hs = Heap.toHx(sPtr);
+		var hs = toHxCached(sPtr);
 		var n = hs.length;
 		var comp = e.compiled;
 		setLastIndex(o, 0);
@@ -440,7 +583,7 @@ class RegExpRt {
 		var pos = 0;
 		var found = false;
 		while (pos <= n) {
-			var end = findBounds(comp, hs, pos, e.sticky);
+			var end = findBounds(e, hs, pos, e.sticky);
 			if (end < 0) break;
 			found = true;
 			var st = matchStart;
@@ -456,8 +599,8 @@ class RegExpRt {
 		if (rxVal == Val.EXC()) return Val.EXC();
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
-		var hs = Heap.toHx(sPtr);
-		var end = findBounds(e.compiled, hs, 0, e.sticky);
+		var hs = toHxCached(sPtr);
+		var end = findBounds(e, hs, 0, e.sticky);
 		return Val.ofInt(end < 0 ? -1 : matchStart);
 	}
 
@@ -501,17 +644,31 @@ class RegExpRt {
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
-		var hs = Heap.toHx(sPtr);
+		var hs = toHxCached(sPtr);
 		var n = hs.length;
 		var isFn = Val.isFn(repArg);
-		var repStr = isFn ? "" : {
+		var repStr = isFn ? "" : (Val.isStr(repArg) ? toHxCached(Val.asPtr(repArg)) : {
 			var rp = Rt.toStrPtr(repArg);
 			if (Rt.hasExc) return Val.EXC();
-			Heap.toHx(rp);
-		};
+			toHxCached(rp);
+		});
 		var hasDollar = !isFn && repStr.indexOf("$") >= 0;
 		var needCaps = isFn || (hasDollar && comp.groups > 0);
 		if (e.global) setLastIndex(o, 0);
+
+		// Fast path for non-global empty replacement without capture/fn overhead
+		if (!e.global && !isFn && repStr.length == 0) {
+			var end = findBounds(e, hs, 0, e.sticky);
+			if (end < 0) {
+				if (e.sticky) setLastIndex(o, 0);
+				return Val.ofStr(sPtr);
+			}
+			var st = matchStart;
+			if (e.sticky) setLastIndex(o, end);
+			if (st == 0) return Val.ofStr(Heap.strSlice(sPtr, end, n - end));
+			if (end == n) return Val.ofStr(Heap.strSlice(sPtr, 0, st));
+			return Val.ofStr(Heap.concatStr(Heap.strSlice(sPtr, 0, st), Heap.strSlice(sPtr, end, n - end)));
+		}
 
 		var out:StringBuf = null;
 		var lastPos = 0;
@@ -523,11 +680,11 @@ class RegExpRt {
 			var end:Int;
 			var caps:Null<Array<Int>> = null;
 			if (!needCaps) {
-				end = findBounds(comp, hs, searchPos, e.sticky);
+				end = findBounds(e, hs, searchPos, e.sticky);
 				if (end < 0) break;
 				st = matchStart;
 			} else {
-				caps = findCaps(comp, hs, searchPos, e.sticky);
+				caps = findCaps(e, hs, searchPos, e.sticky);
 				if (caps == null) break;
 				st = caps[0];
 				end = caps[1];
@@ -578,11 +735,11 @@ class RegExpRt {
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
-		var hs = Heap.toHx(sPtr);
+		var hs = toHxCached(sPtr);
 		var n = hs.length;
 
 		if (n == 0) {
-			var z = findBounds(comp, hs, 0, false);
+			var z = findBounds(e, hs, 0, false);
 			if (z < 0) Heap.arrPush(out, Val.ofStr(sPtr));
 			return Val.ofArr(out);
 		}
@@ -595,11 +752,11 @@ class RegExpRt {
 			var end:Int;
 			var caps:Null<Array<Int>> = null;
 			if (comp.groups == 0) {
-				end = findBounds(comp, hs, q, false);
+				end = findBounds(e, hs, q, false);
 				if (end < 0) break;
 				st = matchStart;
 			} else {
-				caps = findCaps(comp, hs, q, false);
+				caps = findCaps(e, hs, q, false);
 				if (caps == null) break;
 				st = caps[0];
 				end = caps[1];
