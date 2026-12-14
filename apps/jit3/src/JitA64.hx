@@ -2813,26 +2813,19 @@ class JitA64 {
 					flushPins();
 					var slow = a.newLabel(), done = a.newLabel();
 					var hasParentUpv = false;
+					var nLocal = 0;
 					for (i in 0...nup) {
-						var cv = childP.closureVars[i];
-						if (cv.isLocal) {
-							var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
-							ldr64(2, R_REGS, slot * 8);
-							a.asrI(true, 16, 2, 48);
-							a.addSubI(0, true, 16, 16, 7); // T_CELL(0xFFF9) -> -7 + 7 == 0
-							a.cbz(true, 16, slow, true);
-						} else {
-							hasParentUpv = true;
-						}
+						if (childP.closureVars[i].isLocal) nLocal++ else hasParentUpv = true;
 					}
 					var upvAlloc = nup > 0 ? (Val.GC_HDR + nup * 8) : 0;
-					var totalAlloc = Val.GC_FN_ALLOC + upvAlloc;
+					var baseAlloc = Val.GC_FN_ALLOC + upvAlloc;
+					var maxAlloc = baseAlloc + nLocal * Val.GC_CELL_ALLOC;
 					ldr64(16, R_HELP, H_CONST_HEAP_CTL * 8);
 					a.pair(true, 0, 17, 16, 0, 0); // x0 = bump, x17 = limit
-					a.addSubI(0, true, 1, 0, totalAlloc);
+					a.addSubI(0, true, 1, 0, maxAlloc);
 					a.cmpR(true, 1, 17);
 					a.bcond(Asm.HI, slow);
-					str64(1, 16, Val.HCTL_BUMP);
+					a.addSubI(0, true, 1, 0, baseAlloc); // x1 = current bump cursor after Fn+Upvals
 					// Init Fn header & fields (x0 = fnHdr, x2 = fnPayload)
 					a.movI(true, 17, Val.GC_FN_ALLOC, Val.GC_FN);
 					str64(17, 0, 0);
@@ -2848,12 +2841,28 @@ class JitA64 {
 						a.addSubI(0, true, 3, 3, Val.GC_HDR); // x3 = upvPayload
 						str64(3, 2, Val.FN_UPVALS);
 						if (hasParentUpv) ldr64(4, R_FN, Val.FN_UPVALS);
+						if (nLocal > 0) movI64(5, Val.TAG_CELL());
 						for (i in 0...nup) {
 							var cv = childP.closureVars[i];
 							if (cv.isLocal) {
 								var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
-								ldr64(16, R_REGS, slot * 8);
-								a.logicI(0, true, 16, 16, -1, 0xFFFF); // untag Cell*
+								var isCell = a.newLabel(), gotCell = a.newLabel();
+								ldr64(6, R_REGS, slot * 8);
+								a.asrI(true, 16, 6, 48);
+								a.addSubI(0, true, 16, 16, 7); // T_CELL(-7) + 7 == 0
+								a.cbz(true, 16, isCell);
+								// Inline-allocate 16B Cell at x1 (already checked against limit!)
+								a.movI(true, 17, Val.GC_CELL_ALLOC, Val.GC_CELL);
+								str64(17, 1, 0);
+								a.addSubI(0, true, 16, 1, Val.GC_HDR); // x16 = Cell*
+								str64(6, 16, 0);
+								a.addSubI(0, true, 1, 1, Val.GC_CELL_ALLOC);
+								a.logicR(1, true, 17, 16, 5); // TAG_CELL | Cell*
+								str64(17, R_REGS, slot * 8);
+								a.bLabel(gotCell);
+								a.bind(isCell);
+								a.logicI(0, true, 16, 6, -1, 0xFFFF); // untag Cell*
+								a.bind(gotCell);
 								str64(16, 3, i * 8);
 							} else {
 								ldr64(16, 4, cv.varIdx * 8);
@@ -2863,6 +2872,9 @@ class JitA64 {
 					} else {
 						str64(Asm.ZR, 2, Val.FN_UPVALS);
 					}
+					// Commit final bump pointer x1
+					ldr64(16, R_HELP, H_CONST_HEAP_CTL * 8);
+					str64(1, 16, Val.HCTL_BUMP);
 					str64(Asm.ZR, 2, Val.FN_PROPS);
 					movI64(16, Val.NULL());
 					str64(16, 2, Val.FN_CTOR_PROTO);
@@ -4269,12 +4281,38 @@ class JitA64 {
 			return;
 		}
 
+		if (Mem.getPtr(ic, Val.PIC_NAME) == Rt.sPrototype) {
+			var rObj = regOf(rb, 0);
+			var slow = a.newLabel(), done = a.newLabel();
+			a.asrI(true, 16, rObj, 48);
+			a.cmnI(true, 16, 6); // T_FN (-6)
+			a.bcond(Asm.NE, slow);
+			a.logicI(0, true, 16, rObj, -1, 0xFFFF); // Fn*
+			ldr64(0, 16, Val.FN_CTOR_PROTO);
+			a.cbz(true, 0, slow);
+			movI64(17, Val.NULL());
+			a.cmpR(true, 0, 17);
+			a.bcond(Asm.EQ, slow);
+			a.bind(done);
+			storeV(ra, 0);
+			setKnownInt(ra, false);
+			addCold(() -> {
+				a.bind(slow);
+				loadV(0, rb);
+				movPtr(1, ic);
+				callHelper(H_GET_PROP);
+				checkExc();
+				a.bLabel(done);
+			});
+			return;
+		}
+
 		if (cnt > 0 && cnt <= Val.PIC_MAX_WAYS) {
 			var hasObjWays = false;
 			var arrVal:I64 = (0 : I64);
 			var strVal:I64 = (0 : I64);
 			var numVal:I64 = (0 : I64);
-			var fnWays:Array<{pid:Int, val:I64}> = [];
+			var hasFnWays = false;
 			for (k in 0...cnt) {
 				var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
 				var sid = Mem.getI32(ic, off);
@@ -4282,10 +4320,9 @@ class JitA64 {
 				else if (sid == -5) arrVal = Mem.getI64(ic, off + 8);
 				else if (sid == -3) strVal = Mem.getI64(ic, off + 8);
 				else if (sid == -1) numVal = Mem.getI64(ic, off + 8);
-				else if (sid < -1000 && sid > -10000) fnWays.push({pid: sid + 1000, val: Mem.getI64(ic, off + 8)});
+				else if (sid == -6 || sid <= -10000 || (sid < -1000 && sid > -10000)) hasFnWays = true;
 			}
 
-			var hasFnWays = fnWays.length > 0;
 			if (!hasObjWays && arrVal == (0 : I64) && strVal == (0 : I64) && numVal == (0 : I64) && !hasFnWays) {
 				loadV(0, rb);
 				movPtr(1, ic);
@@ -4391,22 +4428,85 @@ class JitA64 {
 				a.cmnI(true, 16, 6); // T_FN (-6)
 				a.bcond(Asm.NE, slow);
 				a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Fn*
-				a.ldst(true, 4, false, false, 17, 16, Val.FN_PROTO_ID); // w17 = protoId (negative)
-				ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
-				a.ldst(true, 4, false, false, 1, 16, 0);
-				if (icEpoch < 4096) a.cmpI(false, 1, icEpoch);
-				else { a.movI(false, 2, icEpoch, 0); a.cmpR(false, 1, 2); }
-				a.bcond(Asm.NE, slow);
-				for (fw in fnWays) {
-					var nextFn = a.newLabel();
-					var negPid = -fw.pid;
-					if (negPid < 4096) a.cmnI(false, 17, negPid);
-					else { a.movI(false, 1, fw.pid, 0); a.cmpR(false, 17, 1); }
-					a.bcond(Asm.NE, nextFn);
-					Gc.jitPinnedVals.push(fw.val);
-					movI64(0, fw.val);
-					a.bLabel(done);
-					a.bind(nextFn);
+				ldr64(17, 16, Val.FN_PROPS); // x17 = FN_PROPS (Ptr or 0)
+				for (k in 0...cnt) {
+					var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+					var ws = Mem.getI32(ic, off);
+					var sl = Mem.getI32(ic, off + 4);
+					if (ws == -6 && sl >= 0) {
+						var psid = Mem.getI64(ic, off + 8).toInt();
+						var nextW = a.newLabel();
+						a.cbz(true, 17, nextW);
+						a.ldst(true, 4, false, false, 1, 17, Val.OBJ_SHAPE_ID);
+						if (psid < 4096) a.cmpI(false, 1, psid);
+						else { a.movI(false, 2, psid, 0); a.cmpR(false, 1, 2); }
+						a.bcond(Asm.NE, nextW);
+						if (sl < Val.OBJ_INLINE_N) {
+							ldr64(0, 17, Val.OBJ_INLINE + sl * 8);
+						} else {
+							ldr64(1, 17, Val.OBJ_OVERFLOW);
+							ldr64(0, 1, (sl - Val.OBJ_INLINE_N) * 8);
+						}
+						a.bLabel(done);
+						a.bind(nextW);
+					} else if (ws == -6 && sl == -1) {
+						var nextW = a.newLabel();
+						a.cbz(true, 17, nextW, true);
+						ldr64(1, 16, Val.FN_PROTO);
+						movI64(2, Val.NULL());
+						a.cmpR(true, 1, 2);
+						a.bcond(Asm.NE, nextW);
+						ldr64(1, R_HELP, H_CONST_EPOCH_PTR * 8);
+						a.ldst(true, 4, false, false, 2, 1, 0);
+						if (icEpoch < 4096) a.cmpI(false, 2, icEpoch);
+						else { a.movI(false, 1, icEpoch, 0); a.cmpR(false, 2, 1); }
+						a.bcond(Asm.NE, slow);
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(0, pval);
+						a.bLabel(done);
+						a.bind(nextW);
+					} else if (ws <= -10000 && sl == -1) {
+						var psid = -10000 - ws;
+						var nextW = a.newLabel();
+						a.cbz(true, 17, nextW);
+						a.ldst(true, 4, false, false, 1, 17, Val.OBJ_SHAPE_ID);
+						if (psid < 4096) a.cmpI(false, 1, psid);
+						else { a.movI(false, 2, psid, 0); a.cmpR(false, 1, 2); }
+						a.bcond(Asm.NE, nextW);
+						ldr64(1, 16, Val.FN_PROTO);
+						movI64(2, Val.NULL());
+						a.cmpR(true, 1, 2);
+						a.bcond(Asm.NE, nextW);
+						ldr64(1, R_HELP, H_CONST_EPOCH_PTR * 8);
+						a.ldst(true, 4, false, false, 2, 1, 0);
+						if (icEpoch < 4096) a.cmpI(false, 2, icEpoch);
+						else { a.movI(false, 1, icEpoch, 0); a.cmpR(false, 2, 1); }
+						a.bcond(Asm.NE, slow);
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(0, pval);
+						a.bLabel(done);
+						a.bind(nextW);
+					} else if (ws < -1000 && ws > -10000 && sl == -1) {
+						var bpid = ws + 1000;
+						var nextW = a.newLabel();
+						a.ldst(true, 4, false, false, 1, 16, Val.FN_PROTO_ID);
+						var negPid = -bpid;
+						if (negPid < 4096) a.cmnI(false, 1, negPid);
+						else { a.movI(false, 2, bpid, 0); a.cmpR(false, 1, 2); }
+						a.bcond(Asm.NE, nextW);
+						ldr64(1, R_HELP, H_CONST_EPOCH_PTR * 8);
+						a.ldst(true, 4, false, false, 2, 1, 0);
+						if (icEpoch < 4096) a.cmpI(false, 2, icEpoch);
+						else { a.movI(false, 1, icEpoch, 0); a.cmpR(false, 2, 1); }
+						a.bcond(Asm.NE, slow);
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(0, pval);
+						a.bLabel(done);
+						a.bind(nextW);
+					}
 				}
 				a.bLabel(slow);
 			}

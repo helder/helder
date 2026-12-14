@@ -1193,26 +1193,19 @@ class JitX64 {
 					flushPin();
 					var slow = a.newLabel(), done = a.newLabel();
 					var hasParentUpv = false;
+					var nLocal = 0;
 					for (i in 0...nup) {
-						var cv = childP.closureVars[i];
-						if (cv.isLocal) {
-							var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
-							a.load(8, Asm.RCX, new M(R_REGS, slot * 8));
-							a.shiftI(Asm.SAR, 8, Asm.RCX, 48);
-							a.aluRI(Asm.CMP, 8, Asm.RCX, -7); // T_CELL = 0xFFF9 -> -7
-							a.jcc(CC.NE, slow);
-						} else {
-							hasParentUpv = true;
-						}
+						if (childP.closureVars[i].isLocal) nLocal++ else hasParentUpv = true;
 					}
 					var upvAlloc = nup > 0 ? (Val.GC_HDR + nup * 8) : 0;
-					var totalAlloc = Val.GC_FN_ALLOC + upvAlloc;
+					var baseAlloc = Val.GC_FN_ALLOC + upvAlloc;
+					var maxAlloc = baseAlloc + nLocal * Val.GC_CELL_ALLOC;
 					a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_HEAP_CTL * 8));
 					a.load(8, Asm.RAX, new M(Asm.R8, Val.HCTL_BUMP));
-					a.lea(8, Asm.RCX, new M(Asm.RAX, totalAlloc));
+					a.lea(8, Asm.RCX, new M(Asm.RAX, maxAlloc));
 					a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R8, Val.HCTL_LIMIT));
 					a.jcc(CC.A, slow);
-					a.store(8, new M(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
+					a.lea(8, Asm.R11, new M(Asm.RAX, baseAlloc)); // R11 = bump cursor after Fn+Upvals
 					// Init Fn header & fields (RAX = fnHdr -> fnPayload)
 					a.movRI64(Asm.R10, Val.GC_FN_ALLOC, Val.GC_FN);
 					a.store(8, new M(Asm.RAX, 0), Asm.R10);
@@ -1235,8 +1228,26 @@ class JitX64 {
 							var cv = childP.closureVars[i];
 							if (cv.isLocal) {
 								var slot = cv.isArg ? cv.varIdx : (p.argCount + cv.varIdx);
+								var isCell = a.newLabel(), gotCell = a.newLabel();
 								a.load(8, Asm.RCX, new M(R_REGS, slot * 8));
+								a.movRR(8, Asm.R10, Asm.RCX);
+								a.shiftI(Asm.SAR, 8, Asm.R10, 48);
+								a.aluRI(Asm.CMP, 8, Asm.R10, -7); // T_CELL
+								a.jcc(CC.E, isCell);
+								// Inline-allocate 16B Cell at R11
+								a.movRI64(Asm.R10, Val.GC_CELL_ALLOC, Val.GC_CELL);
+								a.store(8, new M(Asm.R11, 0), Asm.R10);
+								a.lea(8, Asm.R10, new M(Asm.R11, Val.GC_HDR)); // R10 = Cell*
+								a.store(8, new M(Asm.R10, 0), Asm.RCX);
+								a.aluRI(Asm.ADD, 8, Asm.R11, Val.GC_CELL_ALLOC);
+								movI64(Asm.RCX, Val.TAG_CELL());
+								a.aluRR(Asm.OR, 8, Asm.RCX, Asm.R10);
+								a.store(8, new M(R_REGS, slot * 8), Asm.RCX);
+								a.movRR(8, Asm.RCX, Asm.R10);
+								a.jmp(gotCell);
+								a.bind(isCell);
 								untagPtr(Asm.RCX, Asm.RCX);
+								a.bind(gotCell);
 								a.store(8, new M(Asm.RDX, i * 8), Asm.RCX);
 							} else {
 								a.load(8, Asm.RCX, new M(Asm.R9, cv.varIdx * 8));
@@ -1246,6 +1257,7 @@ class JitX64 {
 					} else {
 						a.storeI(8, new M(Asm.RAX, Val.FN_UPVALS), 0);
 					}
+					a.store(8, new M(Asm.R8, Val.HCTL_BUMP), Asm.R11);
 					a.storeI(8, new M(Asm.RAX, Val.FN_PROPS), 0);
 					movI64(Asm.RCX, Val.NULL());
 					a.store(8, new M(Asm.RAX, Val.FN_CTOR_PROTO), Asm.RCX);
@@ -2446,12 +2458,36 @@ class JitX64 {
 			return;
 		}
 
+		if (Mem.getPtr(ic, Val.PIC_NAME) == Rt.sPrototype) {
+			var slow = a.newLabel(), done = a.newLabel();
+			loadV(Asm.RAX, rb);
+			a.movRR(8, Asm.R11, Asm.RAX);
+			a.shiftI(Asm.SAR, 8, Asm.R11, 48);
+			a.aluRI(Asm.CMP, 8, Asm.R11, -6); // T_FN
+			a.jcc(CC.NE, slow);
+			untagPtr(Asm.RCX, Asm.RAX);
+			a.load(8, Asm.RAX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
+			a.testRR(8, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow);
+			movI64(Asm.RDX, Val.NULL());
+			a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX); a.jcc(CC.E, slow);
+			a.bind(done);
+			storeV(ra, Asm.RAX);
+			addCold(() -> {
+				a.bind(slow);
+				loadV(argReg(0), rb);
+				movPtr(argReg(1), ic);
+				callHelper(JitA64.H_GET_PROP); checkExc();
+				a.jmp(done);
+			});
+			return;
+		}
+
 		if (cnt > 0 && cnt <= Val.PIC_MAX_WAYS) {
 			var hasObjWays = false;
 			var arrVal:I64 = (0 : I64);
 			var strVal:I64 = (0 : I64);
 			var numVal:I64 = (0 : I64);
-			var fnWays:Array<{pid:Int, val:I64}> = [];
+			var hasFnWays = false;
 			for (k in 0...cnt) {
 				var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
 				var sid = Mem.getI32(ic, off);
@@ -2459,10 +2495,9 @@ class JitX64 {
 				else if (sid == -5) arrVal = Mem.getI64(ic, off + 8);
 				else if (sid == -3) strVal = Mem.getI64(ic, off + 8);
 				else if (sid == -1) numVal = Mem.getI64(ic, off + 8);
-				else if (sid < -1000 && sid > -10000) fnWays.push({pid: sid + 1000, val: Mem.getI64(ic, off + 8)});
+				else if (sid == -6 || sid <= -10000 || (sid < -1000 && sid > -10000)) hasFnWays = true;
 			}
 
-			var hasFnWays = fnWays.length > 0;
 			if (!hasObjWays && arrVal == (0 : I64) && strVal == (0 : I64) && numVal == (0 : I64) && !hasFnWays) {
 				loadV(argReg(0), rb);
 				movPtr(argReg(1), ic);
@@ -2558,18 +2593,71 @@ class JitX64 {
 			if (hasFnWays) {
 				a.aluRI(Asm.CMP, 8, Asm.R11, -6); // T_FN
 				a.jcc(CC.NE, slow);
-				untagPtr(Asm.RCX, Asm.RAX);
-				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
-				a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_EPOCH_PTR * 8));
-				a.load(4, Asm.R9, new M(Asm.R8, 0));
-				a.aluRI(Asm.CMP, 4, Asm.R9, icEpoch); a.jcc(CC.NE, slow);
-				for (fw in fnWays) {
-					var nextFn = a.newLabel();
-					a.aluRI(Asm.CMP, 4, Asm.RDX, fw.pid); a.jcc(CC.NE, nextFn);
-					Gc.jitPinnedVals.push(fw.val);
-					movI64(Asm.RAX, fw.val);
-					a.jmp(done);
-					a.bind(nextFn);
+				untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
+				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_PROPS)); // RDX = FN_PROPS (Ptr or 0)
+				for (k in 0...cnt) {
+					var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+					var ws = Mem.getI32(ic, off);
+					var sl = Mem.getI32(ic, off + 4);
+					if (ws == -6 && sl >= 0) {
+						var psid = Mem.getI64(ic, off + 8).toInt();
+						var nextW = a.newLabel();
+						a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, nextW);
+						a.load(4, Asm.R8, new M(Asm.RDX, Val.OBJ_SHAPE_ID));
+						a.aluRI(Asm.CMP, 4, Asm.R8, psid); a.jcc(CC.NE, nextW);
+						if (sl < Val.OBJ_INLINE_N) {
+							a.load(8, Asm.RAX, new M(Asm.RDX, Val.OBJ_INLINE + sl * 8));
+						} else {
+							a.load(8, Asm.R8, new M(Asm.RDX, Val.OBJ_OVERFLOW));
+							a.load(8, Asm.RAX, new M(Asm.R8, (sl - Val.OBJ_INLINE_N) * 8));
+						}
+						a.jmp(done);
+						a.bind(nextW);
+					} else if (ws == -6 && sl == -1) {
+						var nextW = a.newLabel();
+						a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.NE, nextW);
+						a.load(8, Asm.R8, new M(Asm.RCX, Val.FN_PROTO));
+						movI64(Asm.R9, Val.NULL());
+						a.aluRR(Asm.CMP, 8, Asm.R8, Asm.R9); a.jcc(CC.NE, nextW);
+						a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_EPOCH_PTR * 8));
+						a.load(4, Asm.R9, new M(Asm.R8, 0));
+						a.aluRI(Asm.CMP, 4, Asm.R9, icEpoch); a.jcc(CC.NE, slow);
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(Asm.RAX, pval);
+						a.jmp(done);
+						a.bind(nextW);
+					} else if (ws <= -10000 && sl == -1) {
+						var psid = -10000 - ws;
+						var nextW = a.newLabel();
+						a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, nextW);
+						a.load(4, Asm.R8, new M(Asm.RDX, Val.OBJ_SHAPE_ID));
+						a.aluRI(Asm.CMP, 4, Asm.R8, psid); a.jcc(CC.NE, nextW);
+						a.load(8, Asm.R8, new M(Asm.RCX, Val.FN_PROTO));
+						movI64(Asm.R9, Val.NULL());
+						a.aluRR(Asm.CMP, 8, Asm.R8, Asm.R9); a.jcc(CC.NE, nextW);
+						a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_EPOCH_PTR * 8));
+						a.load(4, Asm.R9, new M(Asm.R8, 0));
+						a.aluRI(Asm.CMP, 4, Asm.R9, icEpoch); a.jcc(CC.NE, slow);
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(Asm.RAX, pval);
+						a.jmp(done);
+						a.bind(nextW);
+					} else if (ws < -1000 && ws > -10000 && sl == -1) {
+						var bpid = ws + 1000;
+						var nextW = a.newLabel();
+						a.load(4, Asm.R8, new M(Asm.RCX, Val.FN_PROTO_ID));
+						a.aluRI(Asm.CMP, 4, Asm.R8, bpid); a.jcc(CC.NE, nextW);
+						a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_EPOCH_PTR * 8));
+						a.load(4, Asm.R9, new M(Asm.R8, 0));
+						a.aluRI(Asm.CMP, 4, Asm.R9, icEpoch); a.jcc(CC.NE, slow);
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(Asm.RAX, pval);
+						a.jmp(done);
+						a.bind(nextW);
+					}
 				}
 				a.jmp(slow);
 			}
