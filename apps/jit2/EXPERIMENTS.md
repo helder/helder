@@ -4349,6 +4349,23 @@ Where the rest goes:
 - All lanes: 4183 passed (after E37-E1), 0 failed. gcsweep under G --graph2
   --graph2-inline: 72 runs, 0 failed.
 
+### F3: tried, not kept: a block's single predecessor's reads and facts
+
+- Tried: a non-header block with one arrival takes its predecessor's read
+  cache, refined words, facts and lt. The aim was richards' re-tested
+  `this.currentTcb`. It is wrong as written: richards stopped early, and
+  raytrace ran with too few instructions under --graph2 alone. The likely
+  cause is that the caches (and the FC marker that guards fcache) are
+  per-block by design. The facts a join keeps are keyed by slot values
+  only, and a walker-emitted body or an exit tail in between can change
+  what holds. Reverted. A correct version needs the caches invalidated by
+  what each op on the edge kills, not just copied.
+- Proposal: none. --graph2-inline stays off. Per call it is 3.2%
+  (raytrace), 1.9% (richards) and 4.9% (deltablue) behind the walker, but the
+  whole run is worse than --graph2 alone on raytrace (+42%) and richards
+  (+17%). That is compile cost, mostly hxmc's register allocator on the
+  larger inlined functions.
+
 ## E37: raw double fields (`--raw-fields`, requires `--field-reps`; worker E)
 
 Approved by the user (2026-12-13): raw double fields and packed double
