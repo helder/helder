@@ -1355,9 +1355,11 @@ class SsaA64 {
 			case SsaOp.LOAD_GLOB:
 				var d = dstGpr(ins.id, 0);
 				ldr64(d, R_GLOB, ins.imm * 8);
-				movI64(16, Val.HOLE());
-				a.cmpR(true, d, 16);
-				a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
+				if (ins.imm2 == 0) {
+					movI64(16, Val.HOLE());
+					a.cmpR(true, d, 16);
+					a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.STORE_GLOB:

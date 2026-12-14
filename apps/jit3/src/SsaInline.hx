@@ -23,8 +23,22 @@ class SsaInline {
 		for (round in 0...MAX_ROUNDS) {
 			if (fn.insts.length >= MAX_TOTAL_SSA) break;
 			var changed = false;
-			// Snapshot current RPO block list since splicing adds new blocks
+			// Prioritize hot inner loops first so cold setup blocks don't exhaust MAX_TOTAL_SSA!
+			var loopDepth = [for (_ in 0...fn.blocks.length) 0];
+			for (bid in fn.rpo) {
+				var blk = fn.blocks[bid];
+				for (s in blk.succs) {
+					var sb = fn.blocks[s];
+					if (sb.rpoIdx >= 0 && sb.rpoIdx <= blk.rpoIdx) {
+						for (ri in sb.rpoIdx...(blk.rpoIdx + 1)) loopDepth[fn.rpo[ri]]++;
+					}
+				}
+			}
 			var workBlks = fn.rpo.copy();
+			workBlks.sort((a, b) -> {
+				var d = loopDepth[b] - loopDepth[a];
+				return d != 0 ? d : fn.blocks[a].rpoIdx - fn.blocks[b].rpoIdx;
+			});
 			for (bid in workBlks) {
 				if (fn.insts.length >= MAX_TOTAL_SSA) break;
 				var b = fn.blocks[bid];

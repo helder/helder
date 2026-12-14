@@ -1572,9 +1572,30 @@ class SsaBuilder {
 						}
 
 					case IrOp.GET_GLOB:
-						var lg = fn.addInst(b, SsaOp.LOAD_GLOB, SsaRep.VAL);
-						lg.imm = c; lg.deoptId = deoptAt(pc);
-						cur[ra] = lg.id;
+						var decl = c < Ir.globalDeclared.length ? Ir.globalDeclared[c] : -1;
+						var curV = Mem.getI64(Ir.globals, c * 8);
+						if (decl == 3 && curV != Val.HOLE() && curV != Val.UNDEF()) {
+							// Initialized `const` global: cannot be reassigned or deleted!
+							if (Val.isInt(curV)) {
+								var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
+								ci.imm = Val.asInt(curV);
+								cur[ra] = boxIfNeeded(ci.id);
+							} else {
+								if (Val.isPtr(curV)) Gc.jitPinnedVals.push(curV);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = curV;
+								cur[ra] = cv.id;
+							}
+						} else if (decl >= 0 && curV != Val.HOLE()) {
+							// Initialized declared global (var/function/let): non-configurable, zero-TDZ!
+							var lg = fn.addInst(b, SsaOp.LOAD_GLOB, SsaRep.VAL);
+							lg.imm = c; lg.imm2 = 1; lg.deoptId = -1;
+							cur[ra] = lg.id;
+						} else {
+							var lg = fn.addInst(b, SsaOp.LOAD_GLOB, SsaRep.VAL);
+							lg.imm = c; lg.imm2 = 0; lg.deoptId = deoptAt(pc);
+							cur[ra] = lg.id;
+						}
 
 					case IrOp.SET_GLOB:
 						var sg = fn.addInst(b, SsaOp.STORE_GLOB, SsaRep.VAL);
@@ -2158,7 +2179,7 @@ class SsaBuilder {
 			var b = fn.blocks[bid];
 			for (ins in b.insts) {
 				if (ins.dead) continue;
-				if (SsaOp.hasSideEffect(ins.op)) {
+				if (SsaOp.hasSideEffect(ins.op) && !(ins.op == SsaOp.LOAD_GLOB && ins.imm2 == 1)) {
 					mark(ins.id);
 					markDeopt(ins.deoptId);
 				}

@@ -666,6 +666,7 @@ class JitA64 {
 		var p = Ir.protos[pid];
 		var upvals = Mem.getPtr(fn, Val.FN_UPVALS);
 		for (e in p.globalDecls[declIdx]) {
+			Ir.globalDeclared[e.slot] = e.kind;
 			if (e.kind == 1 && e.childProtoId >= 0) {
 				Mem.setI64(Ir.globals, e.slot * 8, Vm.makeClosure(e.childProtoId, p, regs, upvals));
 			} else if (Mem.getI64(Ir.globals, e.slot * 8) == Val.HOLE()) {

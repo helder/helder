@@ -291,6 +291,7 @@ class Proto {
 class Ir {
 	public static var protos:Array<Proto> = [];
 	public static var globalNames:Array<String> = [];
+	public static var globalDeclared:Array<Int> = []; // -1=undeclared, 0=var, 1=func, 2=let, 3=const
 	public static var globalNameMap:Map<String, Int> = new Map();
 	public static var globalStrs:Array<Ptr> = [];
 	public static var globals:Ptr = Ptr.nil(); // Val[globalCap]
@@ -299,6 +300,7 @@ class Ir {
 	public static function initGlobals() {
 		protos = [];
 		globalNames = [];
+		globalDeclared = [];
 		globalNameMap = new Map();
 		globalStrs = [];
 		globalCap = 4096;
@@ -323,6 +325,7 @@ class Ir {
 			}
 		}
 		globalNames.push(name);
+		globalDeclared.push(-1);
 		globalStrs.push(Heap.internHx(name));
 		globalNameMap.set(name, id);
 		return id;

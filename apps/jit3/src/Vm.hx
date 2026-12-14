@@ -647,6 +647,7 @@ class Vm {
 				case IrOp.GLOBAL_DECL:
 					var entries = p.globalDecls[c];
 					for (e in entries) {
+						Ir.globalDeclared[e.slot] = e.kind;
 						if (e.kind == 1 && e.childProtoId >= 0) {
 							Mem.setI64(globals, e.slot * 8, makeClosure(e.childProtoId, p, regs, upvals));
 						} else if (e.kind == 0) {

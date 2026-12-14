@@ -484,8 +484,12 @@ class SsaOpt {
 								eligible = (L.killMask & KILL_ANY_SLOT) == 0 && !L.writtenSlots.exists(ins.imm);
 
 							case SsaOp.LOAD_GLOB:
-								eligible = canHoistGuard && (L.killMask & KILL_GLOB) == 0;
-								needsGuardDeopt = true;
+								if (ins.imm2 == 1) {
+									eligible = (L.killMask & KILL_GLOB) == 0;
+								} else {
+									eligible = canHoistGuard && (L.killMask & KILL_GLOB) == 0;
+									needsGuardDeopt = true;
+								}
 
 							case SsaOp.LOAD_UPVAL:
 								eligible = (L.killMask & KILL_UPVAL) == 0;

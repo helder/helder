@@ -1272,9 +1272,11 @@ class SsaX64 {
 			case SsaOp.LOAD_GLOB:
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
 				a.load(8, Asm.RAX, new M(Asm.RCX, ins.imm * 8));
-				movI64(Asm.RDX, Val.HOLE());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
-				a.jcc(CC.E, deoptLabels[ins.deoptId]);
+				if (ins.imm2 == 0) {
+					movI64(Asm.RDX, Val.HOLE());
+					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
+					a.jcc(CC.E, deoptLabels[ins.deoptId]);
+				}
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.STORE_GLOB:
