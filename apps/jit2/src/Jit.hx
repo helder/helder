@@ -4170,18 +4170,26 @@ class Jit {
 	// field's as an int32, under the guard on sw's layout, of which the
 	// representation is part: Obj.Shape)
 	// (ovf: o the overflow array of an object of shape word sw)
+	// (a raw field's (--raw-fields): the slot its box, a reference loaded at
+	// each access, never held across a call; the double in the box, as a
+	// number, NaN canonical as every raw store leaves it)
 	function fieldLoad(o:Int, off:Int, sw:Null<I64>, ovf = false):Int {
 		var w = load(o, off, Opt.MField);
 		return switch fieldRep(sw, off, ovf) {
+			case Obj.Shape.RAW: load(w, 0, Opt.MElem, F64);
 			case Obj.Shape.DBL: unbox(K.NUM, w);
 			case Obj.Shape.SMI: unbox(K.INT, w);
 			case _: w;
 		}
 	}
 
+	// (a transition to shape word ns that adds the field at off: whether raw)
+	public static function rawAdds(ns:I64, off:Int):Bool
+		return fieldRep(ns, off, false) == Obj.Shape.RAW;
+
 	function fieldKind(sw:Null<I64>, off:Int, ovf = false):Int
 		return switch fieldRep(sw, off, ovf) {
-			case Obj.Shape.DBL: K.NUM;
+			case Obj.Shape.DBL | Obj.Shape.RAW: K.NUM;
 			case Obj.Shape.SMI: K.INT;
 			case _: K.WORD;
 		}
@@ -4197,14 +4205,30 @@ class Jit {
 
 	// (v the word to store, of a value of kind k on the stack: the barrier
 	// skipped for numbers and booleans, and for a number field's)
-	function fieldStore(o:Int, off:Int, v:Int, k:Int, sw:Null<I64>, ovf = false)
-		storeRaw(o, off, v, isNumK(k) || k == K.BOOL || fieldRep(sw, off, ovf) != Obj.Shape.TAGGED);
+	// (a raw field's: v the double's bits (fieldValue's), stored into the box
+	// its slot holds; no barrier: no reference stored)
+	function fieldStore(o:Int, off:Int, v:Int, k:Int, sw:Null<I64>, ovf = false) {
+		var r = fieldRep(sw, off, ovf);
+		if (r == Obj.Shape.RAW) store(load(o, off, Opt.MField), 0, v, Opt.MElem);
+		else storeRaw(o, off, v, isNumK(k) || k == K.BOOL || r != Obj.Shape.TAGGED);
+	}
 
 	// the word to store in the field at off of an object of shape word sw (null:
 	// not known) for a value of kind k, raw as that kind and v as a word; where
 	// it does not fit the field, to slow (emitted before anything is stored)
 	function fieldValue(v:Int, k:Int, raw:Int, sw:Null<I64>, off:Int, slow:MBlock, ovf = false):Int {
 		switch fieldRep(sw, off, ovf) {
+			case Obj.Shape.RAW:
+				// (a raw field's: the double's bits, an int's converted; NaN
+				// normalized to the canonical NaN's bits, as every raw store)
+				if (k == K.NUM) return select(I64, cmp(FNe, raw, raw), i64(NAN_WORD - DBL_OFF), op1(FToBits, I64, raw));
+				if (k == K.INT) return op1(FToBits, I64, op1(I2F, F64, raw));
+				var ok = block();
+				br(cmp(CULt, v, i64(DBL_OFF)), slow, ok);
+				cur = ok;
+				// (a word's double is canonical: its bits less DBL_OFF)
+				var d = op1(FToBits, I64, op1(I2F, F64, op1(Trunc, I32, v)));
+				return select(I64, cmp(CULt, v, i64(INT_TAG)), op2(Sub, I64, v, i64(DBL_OFF)), d);
 			case Obj.Shape.DBL:
 				// (a double's word, an int's converted; the canonical NaN's for any NaN)
 				if (k == K.NUM) return select(I64, cmp(FNe, raw, raw), i64(NAN_WORD), op2(Add, I64, op1(FToBits, I64, raw), i64(DBL_OFF)));
@@ -4334,14 +4358,14 @@ class Jit {
 			// (a prototype hit loads its holder from entry 0, which one way may rewrite: not specialized)
 			// (a string's method, String.prototype's, where the value is known a string)
 			// (an own property past the inline words: in the object's overflow array)
-			var own = holder == 0 || holder == Obj.OVF_OWN;
+			var own = Obj.ownHolder(holder);
 			var strProto = e == Obj.strShape.word() && facts.get(ov) == e && !own;
 			if (e != (HOLE : I64) && liveShape(e) && (e != Obj.strShape.word() || strProto) && (ways < 2 ? own : k0 == 0 && Mem.getI64(rootAddr(at + 4), 0) == (HOLE : I64) || oneLayout(at, k0, own))) {
 				specialized++;
 				var off = Mem.getI32(rootAddr(atk), 8), epoch = Mem.getI64(rootAddr(atk), 24);
 				var st = save(), slow = block(true);
 				if (own) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
-				var v = if (holder == 0) fieldLoad(ov, off, e) else if (own) fieldLoad(load(ov, 8, Opt.MField), off, e, true) else {
+				var v = if (holder == 0 || holder == Obj.RAW_OWN) fieldLoad(ov, off, e) else if (own) fieldLoad(load(ov, 8, Opt.MField), off, e, true) else {
 					var ok = block();
 					if (facts.get(EPOCH) == epoch) jmp(ok) else
 						br(cmp(CEq, load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly), i64(epoch)), ok, slow);
@@ -4363,7 +4387,7 @@ class Jit {
 				facts = fs;
 				fnFacts = ffs;
 				if (replace) sp--;
-				push(own ? fieldKind(e, off, holder != 0) : K.WORD, v);
+				push(own ? fieldKind(e, off, holder == Obj.OVF_OWN) : K.WORD, v);
 				var cont = cur, st2 = save();
 				restore(st);
 				cur = slow;
@@ -4507,8 +4531,11 @@ class Jit {
 	// (made before anything compiles: a collection while compiling would move
 	// objects whose addresses the code being made holds)
 	static var allocHeaders:Array<I64> = null;
+	// (and a raw field's box's, a type-22 array of one double: Obj.addRaw)
+	static var boxHeader:I64 = 0;
 	public static function initAlloc() {
 		allocHeaders = [for (n in 0...65) n == 0 ? (0 : I64) : Mem.getI64(Obj.words(n).ptr(), -8)];
+		if (Obj.Shape.rawFields) boxHeader = Mem.getI64(W.obj(Mem.allocArray(Obj.T_F64S, 1, 1)).ptr(), -8);
 	}
 
 	// (an object the constructor returned, else the new one: in its frame,
@@ -4711,7 +4738,8 @@ class Jit {
 		for (k in 0...ways) {
 			var ek = Mem.getI64(rootAddr(at + 4 * k), 0);
 			if (ek == (HOLE : I64)) break;
-			if (ek == Obj.strShape.word() || Mem.getI64(rootAddr(at + 4 * k), 16) != 0) return false;
+			var hk = Mem.getI64(rootAddr(at + 4 * k), 16);
+			if (ek == Obj.strShape.word() || hk != 0 && hk != Obj.RAW_OWN) return false;
 			var sk = Obj.Shape.all[(ek & 0xFFFFFF).toInt()];
 			if (sk.deprecated) continue;
 			if (sk.isProto) return false;
@@ -4738,15 +4766,21 @@ class Jit {
 			var hit = block(), no = block();
 			br(cmp(CEq, l, i32(ls[j])), hit, no);
 			cur = hit;
-			// (a field's word holds its value whatever its representation)
-			ws.push(load(ov, offs[j], Opt.MField));
+			// (a field's word holds its value whatever its representation, but
+			// a raw field's (RAW_OWN), whose box holds its double: as a number
+			// where all are numbers, else as its word, NaN canonical)
+			var r = fieldRep(es[j], offs[j], false);
+			if (!Obj.Shape.rawFields) ws.push(load(ov, offs[j], Opt.MField));
+			else if (kd == K.NUM) ws.push(r == Obj.Shape.RAW ? fieldLoad(ov, offs[j], es[j]) : unbox(K.NUM, load(ov, offs[j], Opt.MField)));
+			else ws.push(r == Obj.Shape.RAW ? box(K.NUM, fieldLoad(ov, offs[j], es[j])) : load(ov, offs[j], Opt.MField));
 			jmp(done);
 			cur = no;
 		}
 		jmp(slow);
 		cur = done;
-		var w = phi(I64, ws);
-		var v = kd == K.WORD ? w : unbox(kd, w);
+		var numPhi = kd == K.NUM && Obj.Shape.rawFields;
+		var w = phi(numPhi ? F64 : I64, ws);
+		var v = kd == K.WORD || numPhi ? w : unbox(kd, w);
 		restore(st);
 		if (replace) sp--;
 		push(kd, v);
@@ -4897,13 +4931,24 @@ class Jit {
 		var v1 = fieldLoad(op2(Add, I64, ov, off), 0, null);
 		jmp(hit);
 		cur = proto;
+		var v3 = -1;
+		if (Obj.Shape.rawFields) {
+			// (RAW_OWN, an own raw field of the entry's shape: its box's double,
+			// as a word, NaN canonical)
+			var raw = block(), proto1 = block();
+			br(cmp(CEq, holder, i64(Obj.RAW_OWN)), raw, proto1);
+			cur = raw;
+			v3 = box(K.NUM, load(load(op2(Add, I64, ov, off), 0, Opt.MField), 0, Opt.MElem, F64));
+			jmp(hit);
+			cur = proto1;
+		}
 		br(cmp(CEq, load(e, 24, Opt.MCallOnly), load(rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
 		cur = proto2;
 		// (OVF_OWN's entries fail the epoch test: compiled only where specialized)
 		var v2 = fieldLoad(op2(Add, I64, holder, off), 0, null);
 		jmp(hit);
 		cur = hit;
-		var v = phi(I64, [v1, v2]);
+		var v = phi(I64, v3 < 0 ? [v1, v2] : [v1, v3, v2]);
 		if (replace) sp--;
 		push(K.WORD, v);
 		if (lazily) armGoto(next) else goto(next);
@@ -4929,11 +4974,62 @@ class Jit {
 				specialized++;
 				var off = Mem.getI32(rootAddr(at), 8), ns = Mem.getI64(rootAddr(at), 16);
 				var st = save(), slow = block(true);
-				var ovfOwn = ns == Obj.OVF_OWN;
+				var ovfOwn = ns == Obj.OVF_OWN, post = null;
 				if (ns == 0 || ovfOwn) layoutTest(ov, e, slow) else shapeTest(ov, e, slow);
 				if (ovfOwn) fieldStore(load(ov, 8, Opt.MField), off, fieldValue(vv, vk, vr, e, off, slow, true), vk, e, true) else {
 				// (the value as the field holds it, in the shape the object has after)
 				var fv = fieldValue(vv, vk, vr, ns != 0 ? ns : e, off, slow);
+				if (ns != 0 && rawAdds(ns, off)) {
+					// (a transition adding a raw field: its box allocated by the
+					// runtime, which collects: references homed and read back)
+					var keep = define ? 1 : 2;
+					// (as any transition: shapes known through other values no
+					// longer are; this object's is ns, carried to its value read back)
+					transitions = true;
+					clearFacts("rawAdd");
+					facts.set(ov, ns);
+					if (!inlineAlloc) helper("jit2_raw_add", [ov, i64(ns), i32(off), fv], [I64, I64, I32, I64], I64, true, keep) else {
+						// (the box from the nursery where it has room: its header as
+						// hxmc writes it, the double, the slot (the barrier: a
+						// reference stored), then the header; else the runtime's;
+						// references homed before both ways, read back after them)
+						spill(keep);
+						var tl = thisLive, tv = thisVal;
+						// (the barrier's call and the runtime's way change no shape
+						// but this object's and no epoch: what is known of shapes
+						// holds across both)
+						var kf = facts.copy(), kff = fnFacts.copy();
+						var yp = rtVar("young_ptr"), p = load(yp, 0, Opt.MOther);
+						var fast = block(), slowA = block(true), join = block();
+						br(cmp(CULt, op2(Sub, I64, load(rtVar("young_limit"), 0, Opt.MOther), p), i64(16)), slowA, fast);
+						cur = fast;
+						store(yp, 0, op2(Add, I64, p, i64(16)), Opt.MOther);
+						store(p, 0, i64(boxHeader), Opt.MOther);
+						var b = op2(Add, I64, p, i64(8));
+						store(b, 0, fv, Opt.MElem);
+						storeRaw(ov, off, b, false);
+						store(ov, 0, i64(ns), Opt.MField);
+						jmp(join);
+						cur = slowA;
+						helper("jit2_raw_add", [ov, i64(ns), i32(off), fv], [I64, I64, I32, I64], I64, false);
+						jmp(join);
+						cur = join;
+						facts = kf;
+						fnFacts = kff;
+						allocs++;
+						reload(keep);
+						if (tl) {
+							// (this, where it was known: read back from the frame,
+							// where a collection updated it, with what was known)
+							var tf = facts.get(tv);
+							thisVal = load(fp, 8, Opt.MFrame);
+							thisLive = true;
+							if (tf != null) facts.set(thisVal, tf);
+						}
+					}
+					// (the stack as read back after the call, not as before it)
+					post = save();
+				} else {
 				if (ns != 0) {
 					// (a transition: whatever else was known of shapes, through other
 					// values that may be this object, no longer is)
@@ -4944,8 +5040,9 @@ class Jit {
 				}
 				fieldStore(ov, off, fv, vk, ns != 0 ? ns : e);
 				}
+				}
 				var fs = facts, ffs = fnFacts;
-				restore(st);
+				restore(post != null ? post : st);
 				facts = fs;
 				fnFacts = ffs;
 				sp -= define ? 1 : 2;

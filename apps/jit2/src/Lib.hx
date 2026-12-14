@@ -137,6 +137,7 @@ class Lib {
 		syms.set("jit2_exit", Mem.sym("jit2_exit"));
 		syms.set("jit2_get_first", Mem.sym("jit2_get_first"));
 		syms.set("jit2_put_first", Mem.sym("jit2_put_first"));
+		syms.set("jit2_raw_add", Mem.sym("jit2_raw_add"));
 		syms.set("jit2_redirect", Mem.sym("jit2_redirect"));
 		syms.set("jit2_hot", Mem.sym("jit2_hot"));
 		syms.set("jit2_ic_probe", Mem.sym("jit2_ic_probe"));
@@ -634,7 +635,7 @@ class Lib {
 			var s = Obj.shapeOf(h);
 			var i = s.index.get(k);
 			if (i != null) {
-				if (i < s.cap) fillEntry(ic, kid, s0.word(), (s.base + i) * 8, h.bits() == ow.bits() ? (0 : I64) : h.bits());
+				if (i < s.cap) fillEntry(ic, kid, s0.word(), (s.base + i) * 8, h.bits() != ow.bits() ? h.bits() : s.rawAt(i) ? Obj.RAW_OWN : (0 : I64));
 				// (past the inline words, in the overflow array: a prototype's is
 				// the holder (only adding a key replaces it, and that changes the
 				// epoch prototype hits test); the object's own, OVF_OWN, read
@@ -675,7 +676,7 @@ class Lib {
 		// (an own property in the overflow array, OVF_OWN: an epoch never
 		// current, so generic reads take it to the runtime, and only reads
 		// specialized to it, by compiling, read it in place)
-		Mem.setI64(at, 24, holder == Obj.OVF_OWN ? (0 : I64) : Mem.getI64(Obj.epochAddr, 0));
+		Mem.setI64(at, 24, holder == Obj.OVF_OWN || holder == Obj.RAW_OWN ? (0 : I64) : Mem.getI64(Obj.epochAddr, 0));
 	}
 
 	// a specialized read's miss (Jit.missCall): the cache's entries and the
@@ -703,6 +704,8 @@ class Lib {
 			if (k < ways) {
 				var holder = Mem.getI64(at, 16), off = Mem.getI32(at, 8);
 				if (holder == (0 : I64)) return Mem.getI64(ow.ptr(), off);
+				// (an own raw field's box: its double, NaN canonical)
+				if (holder == Obj.RAW_OWN && !str) return ofNum(Mem.getF64(Ptr.ofI64(Mem.getI64(ow.ptr(), off)), 0)).bits();
 				if (Mem.getI64(at, 24) == Mem.getI64(Obj.epochAddr, 0)) return Mem.getI64(Ptr.ofI64(holder), off);
 			}
 		}
@@ -739,6 +742,15 @@ class Lib {
 				var t = Obj.Shape.all[((ns != (0 : I64) && !ovf ? ns : Mem.getI64(at, 0)) & 0xFFFFFF).toInt()];
 				var r = t.rep(ovf ? (off >> 3) + t.cap : (off >> 3) - t.base);
 				if (!Obj.Shape.fits(r, vw)) return putIc(o, key, v, ic, define);
+				if (r == Obj.Shape.RAW) {
+					// (a raw field's box: the double stored in it, NaN normalized;
+					// a transition adding one: its box made, then the header)
+					var f = toNum(vw);
+					var bits = f != f ? NAN_WORD - DBL_OFF : Mem.f64Bits(f);
+					if (ns != (0 : I64)) Obj.addRaw(ow, ns, off, bits);
+					else Mem.setI64(Ptr.ofI64(Mem.getI64(ow.ptr(), off)), 0, bits);
+					return TRUE;
+				}
 				vw = Obj.Shape.encode(r, vw);
 			}
 			if (ovf) setWord(W.of(Mem.getI64(ow.ptr(), 8)), off, vw) else {
@@ -748,6 +760,13 @@ class Lib {
 			return TRUE;
 		}
 		return putIc(o, key, v, ic, define);
+	}
+
+	// (compiled code's transition adding a raw field: Obj.addRaw; no throw)
+	@:keep @:hxmc.export("jit2_raw_add")
+	static function rawAdd(o:I64, ns:I64, off:Int, bits:I64):I64 {
+		Obj.addRaw(W.of(o), ns, off, bits);
+		return TRUE;
 	}
 
 	@:keep @:hxmc.export("jit2_put_ic")

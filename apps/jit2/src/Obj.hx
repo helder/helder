@@ -50,6 +50,17 @@ class Shape {
 	public static inline var SMI = 1;
 	public static inline var DBL = 2;
 	public static inline var TAGGED = 3;
+	// (--raw-fields: a DBL field held raw, its slot a reference to a box of its
+	// own, a type-22 array of one double (notes/RAWFIELDS-E37.md); where a
+	// layout's DBL would be: a plain object's inline property, not a
+	// prototype's or a dictionary's. Class and capacity are part of the
+	// layout, so a transition family agrees on where)
+	public static inline var RAW = 4;
+	public static var rawFields = false;
+	public inline function rawAt(i:Int):Bool return rawFields && reps != null && i < reps.length && reps[i] == RAW;
+	// (r for property i of a shape of class cls and capacity cap: a DBL made RAW where it may be)
+	static inline function norm(r:Int, cls:Int, cap:Int, i:Int):Int
+		return r == DBL && rawFields && cls == Obj.OBJECT && i < cap ? RAW : r;
 	// (by key index, inline or in the overflow array; null: all TAGGED)
 	public var reps:Array<Int> = null;
 	// (the shape this one was added from, and its key in that one's next)
@@ -179,7 +190,7 @@ class Shape {
 			var r = null;
 			if (fieldReps && !isProto && (reps != null || rep != TAGGED)) {
 				r = [for (i in 0...keys.length) this.rep(i)];
-				r.push(rep);
+				r.push(norm(rep == RAW ? DBL : rep, cls, cap, keys.length));
 			}
 			s = new Shape(cls, proto, keys.concat([key]), base, cap, false, r);
 			s.hidden = hiddenWith(hide);
@@ -198,9 +209,17 @@ class Shape {
 	// (the representation a value needs, the narrowest; and two's join)
 	public static function repOf(w:W):Int return isInt(w) ? SMI : isNum(w) ? DBL : TAGGED;
 
-	public static inline function join(a:Int, b:Int):Int return a == b ? a : a == TAGGED || b == TAGGED ? TAGGED : DBL;
+	// (RAW as DBL: a DBL result where either was RAW is RAW, the same index
+	// of the same family)
+	public static inline function join(a:Int, b:Int):Int {
+		var raw = a == RAW || b == RAW;
+		if (a == RAW) a = DBL;
+		if (b == RAW) b = DBL;
+		var r = a == b ? a : a == TAGGED || b == TAGGED ? TAGGED : DBL;
+		return raw && r == DBL ? RAW : r;
+	}
 
-	public static inline function fits(r:Int, w:W):Bool return r == TAGGED || (r == DBL ? isNum(w) : isInt(w));
+	public static inline function fits(r:Int, w:W):Bool return r == TAGGED || (r == DBL || r == RAW ? isNum(w) : isInt(w));
 
 	// (w as a field of representation r holds it, w fitting r)
 	public static inline function encode(r:Int, w:W):W
@@ -215,7 +234,7 @@ class Shape {
 		while (o.keys.length > i + 1) o = o.parent;
 		var p = o.parent;
 		var nr = [for (j in 0...o.keys.length) o.rep(j)];
-		nr[i] = join(nr[i], r);
+		nr[i] = norm(join(nr[i], r), o.cls, o.cap, i);
 		var o2 = new Shape(o.cls, o.proto, o.keys, o.base, o.cap, false, nr);
 		o2.hidden = o.hidden;
 		o2.instRoot = o.instRoot;
@@ -359,6 +378,7 @@ class Obj {
 		n.hidden = s.hidden;
 		n.errorData = s.errorData;
 		n.isProto = true;
+		if (Shape.rawFields) retag(o, s, n);
 		Mem.setI64(o.ptr(), 0, n.word());
 		bumpEpoch();
 	}
@@ -386,6 +406,12 @@ class Obj {
 	// (a read cache entry's holder for an own property in the overflow array:
 	// no reference, the offset is into the object's word 1's array)
 	public static inline var OVF_OWN:I64 = 1;
+	// (a read cache entry's holder for an own raw field (--raw-fields): no
+	// reference; its epoch never current, so generic reads take it to the
+	// runtime, and only reads specialized to its layout read the box in place)
+	public static inline var RAW_OWN:I64 = 2;
+	// (an entry's holder for an own property: in the object's words, its box, or its overflow array)
+	public static inline function ownHolder(h:I64):Bool return h == (0 : I64) || h == OVF_OWN || h == RAW_OWN;
 
 	// the shape of a plain object whose prototype is proto (an object)
 	public static function rootFor(proto:W):Shape {
@@ -438,12 +464,17 @@ class Obj {
 	public static inline function length(a:W):Int return Mem.getI32(a.ptr(), -4);
 
 	public static function getOwn(w:W, s:Shape, i:Int):W {
+		// (a raw field: its box's double, as a word: NaN canonical)
+		if (s.rawAt(i)) return ofNum(Mem.getF64(Ptr.ofI64(Mem.getI64(w.ptr(), (s.base + i) * 8)), 0));
 		if (i < s.cap) return W.of(Mem.getI64(w.ptr(), (s.base + i) * 8));
 		return W.of(Mem.getI64(Ptr.ofI64(Mem.getI64(w.ptr(), 8)), (i - s.cap) * 8));
 	}
 
 	// (o's property i of shape s set to v; the shape already o's)
 	static function putOwn(o:W, s:Shape, i:Int, v:W) {
+		// (a raw field, its box there: the double stored in it, NaN normalized;
+		// no reference stored)
+		if (s.rawAt(i)) return Mem.setF64(Ptr.ofI64(Mem.getI64(o.ptr(), (s.base + i) * 8)), 0, rawOf(v));
 		if (i < s.cap) return setWord(o, (s.base + i) * 8, v);
 		var k = i - s.cap;
 		var ovf = W.of(Mem.getI64(o.ptr(), 8));
@@ -496,8 +527,56 @@ class Obj {
 				var off = j < s.cap ? (s.base + j) * 8 : (j - s.cap) * 8;
 				Mem.setI64(p, off, Shape.encode(Shape.DBL, W.of(Mem.getI64(p, off))).bits());
 			}
+		if (Shape.rawFields) retag(o, s, t);
 		Mem.setI64(o.ptr(), 0, t.word());
+		if (checkDbl) checkRaw(o);
 		return t;
+	}
+
+	// (o's slots, held as shape s says, made as shape t, of the same keys
+	// (or more), holds them, before o's header becomes t's: a raw field that t
+	// does not hold raw becomes its word (NaN canonical), an inline number
+	// field that t holds raw gets a box (allocating: only where the runtime
+	// may collect; o is held))
+	static function retag(o:W, s:Shape, t:Shape) {
+		if (!Shape.rawFields || s.reps == null && t.reps == null) return;
+		for (j in 0...s.keys.length) {
+			if (j >= s.cap) break;
+			var off = (s.base + j) * 8;
+			if (s.rawAt(j) && !t.rawAt(j)) setWord(o, off, ofNum(Mem.getF64(Ptr.ofI64(Mem.getI64(o.ptr(), off)), 0)));
+			else if (!s.rawAt(j) && t.rawAt(j)) newBox(o, off, W.of(Mem.getI64(o.ptr(), off)));
+		}
+	}
+
+	// (o, of the shape a transition to shape word ns starts from, given the raw
+	// field at off that ns adds: its box, holding the double of bits (NaN
+	// already normalized), placed, then the header; allocating: compiled
+	// code's transition (jit2_raw_add) and jit2_ic_write's)
+	public static function addRaw(o:W, ns:I64, off:Int, bits:I64) {
+		var b = W.obj(Mem.allocArray(T_F64S, 1, 1));
+		Mem.setI64(b.ptr(), 0, bits);
+		setWord(o, off, b);
+		Mem.setI64(o.ptr(), 0, ns);
+		if (checkDbl && Shape.rawFields) checkRaw(o);
+	}
+
+	// (a box holding v, a number, placed in o's slot at off: the barrier, as for any reference)
+	static function newBox(o:W, off:Int, v:W) {
+		if (!isNum(v)) throw "jit2: internal: a raw field of no number";
+		var b = W.obj(Mem.allocArray(T_F64S, 1, 1));
+		Mem.setF64(b.ptr(), 0, rawOf(v));
+		setWord(o, off, b);
+	}
+
+	// (JIT2_CHECK_DBL: a raw field's slot a box, no other inline slot one)
+	static function checkRaw(o:W) {
+		var s = shapeOf(o);
+		for (j in 0...s.keys.length) {
+			if (j >= s.cap) break;
+			var w = W.of(Mem.getI64(o.ptr(), (s.base + j) * 8));
+			var box = isRef(w) && typeOf(w) == T_F64S;
+			if (box != s.rawAt(j) || box && length(w) < 1) throw "jit2: internal: raw field " + j + " of shape " + s.id + (box ? " a box" : " no box");
+		}
 	}
 
 	public static function setProp(o:W, key:String, v:W, hide = false) {
@@ -506,6 +585,8 @@ class Obj {
 		var i = s.index.get(key);
 		if (i == null) {
 			if (s.isProto) bumpEpoch();
+			// (--raw-fields: a new property's raw box, the earlier keys retagged)
+			if (Shape.rawFields) return addRawAware(o, s, key, v, hide);
 			s = s.add(key, hide || hideAll, Shape.fieldReps ? Shape.repOf(v) : Shape.TAGGED);
 			i = s.keys.length - 1;
 			if (!Shape.fits(s.rep(i), v)) s = s.widen(i, Shape.repOf(v));
@@ -520,6 +601,20 @@ class Obj {
 			bumpEpoch();
 		}
 		putOwn(o, s, i, Shape.encode(s.rep(i), v));
+	}
+
+	// (setProp's new property under --raw-fields: the earlier keys as the new
+	// shape holds them (a dictionary holds none raw); a new raw field's box
+	// made before the header says it is there)
+	static function addRawAware(o:W, s0:Shape, key:String, v:W, hide:Bool) {
+		var s = s0.add(key, hide || hideAll, Shape.fieldReps ? Shape.repOf(v) : Shape.TAGGED);
+		var i = s.keys.length - 1;
+		if (!Shape.fits(s.rep(i), v)) s = s.widen(i, Shape.repOf(v));
+		retag(o, s0, s);
+		if (s.rawAt(i)) newBox(o, (s.base + i) * 8, v);
+		Mem.setI64(o.ptr(), 0, s.word());
+		if (!s.rawAt(i)) putOwn(o, s, i, Shape.encode(s.rep(i), v));
+		if (checkDbl) checkRaw(o);
 	}
 
 	// (for-in: the enumeration's next key that o still has, else null; no allocation)

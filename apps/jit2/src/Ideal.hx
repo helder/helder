@@ -202,7 +202,8 @@ class Ideal {
 		// properties' places from it)
 		var sh:Obj.Shape = null;
 		for (s in Obj.Shape.all) if (s.keys.join(",") == "x,y,z,vx,vy,vz,mass" && !s.dict) sh = s;
-		if (sh == null) return null;
+		// (raw fields (--raw-fields) are not modelled here: their slots hold boxes)
+		if (sh == null || Obj.Shape.rawFields) return null;
 		var sw = sh.word();
 		var place = (k:String) -> {
 			var i = sh.index.get(k);

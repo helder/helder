@@ -4317,3 +4317,103 @@ Where the rest goes:
   rec,throw,props}.js. All lanes: 3915 passed, 0 failed. gcsweep
   (gcleafdeep, gcrichards) under G --graph2 --graph2-inline: 72 runs,
   0 failed.
+
+## E37: raw double fields (`--raw-fields`, requires `--field-reps`; worker E)
+
+Approved by the user (2026-12-13): raw double fields and packed double
+arrays with explicit GC-aware layouts, keeping every memory-safety
+guarantee, canonicalization wherever a raw double becomes a tagged word,
+and NaN normalization on raw stores until the representation invariant is
+independently validated. Design: notes/RAWFIELDS-E37.md.
+
+### E1: raw fields in boxes, the runtime, the walker
+
+A fourth field representation, RAW: a DBL field of a plain object's inline
+property (not a prototype's or a dictionary's) whose slot holds a reference
+to a box of its own, hxmc's type-22 raw storage of one double. The collector
+learns nothing new (a reference in a words object; raw storage by type);
+offsets do not change. One box per field rather than one buffer per object
+in a fixed slot: the object format has no free fixed slot (word 0 header,
+word 1 overflow array, a root shape's base fixed at allocation), and a
+per-field box keeps every offset path as it is. An int field that meets a
+double widens to RAW through B1's deprecation; RAW widens to TAGGED the
+same way (the box's double boxed as a canonical word, no allocation).
+
+- Runtime: `Obj.getOwn`/`putOwn` read and write the box (ofNum on read: NaN
+  canonical; rawOf on write: NaN normalized); `Obj.retag` converts slots at
+  every header change that alters RAW-ness (migration in `current`, a new
+  property in `setProp`, becoming a dictionary, `makeProto`); a new RAW
+  property's box is allocated before the header names it. Into RAW only in
+  the runtime, at points that already may collect.
+- Caches: a RAW own field's read entry has holder RAW_OWN (2) and epoch 0,
+  so code that does not know it (Base --base-ic, and every generic read
+  without the flag) treats it as a never-current prototype hit and goes to
+  the runtime; jit2_ic_read returns the box's double for it. Under the
+  flag, the walker's and Graph's generic reads test RAW_OWN inline (the box,
+  the double, boxed as a canonical word). jit2_ic_write writes into an
+  existing field's box, and for a transition that adds a RAW field makes
+  the box (`Obj.addRaw`) before the header.
+- Compiled (fieldLoad/fieldStore/fieldValue/fieldKind): under the layout
+  guard, the box loaded from the slot at each access, the double loaded
+  (`movsd`, pushed as NUM) or stored (ints converted, NaN normalized to the
+  canonical bits; no barrier). Jit's specialized read and Graph's own-read
+  tests accept RAW_OWN (`Obj.ownHolder`); polyRead reads a RAW way's box
+  (as a number where every way is a number). A compiled transition that
+  adds a RAW field (putField, Graph's write) allocates the box from the
+  nursery inline (header sampled at start, as objects'), stores the double,
+  the slot (with the barrier) and the header; where the nursery has no room
+  it calls jit2_raw_add; references are homed before both ways and read
+  back after (the slow way collects), and `this` is read back from the
+  frame with its facts. Graph calls jit2_raw_add (no inline allocation).
+  Ideal.hx declines under the flag.
+- JIT2_CHECK_DBL also checks, after each runtime write and migration, that
+  exactly the RAW inline slots hold boxes.
+
+Not in jit2, so not tested: delete, defineProperty, spread, Object.assign,
+Object.values/entries (unsupported ops or missing built-ins); when they come
+they must read through getOwn/getProp.
+
+Tests: test/fieldraw.js (raw fields from the first, SMI widened to RAW with
+migration, integral values, for-in, Object.keys, JSON, `in`,
+hasOwnProperty, -0/NaN/Infinity written by the runtime and compiled code,
+RAW widened to strings/objects/undefined mid-loop, 3000 objects under
+collections, an object with raw fields made a prototype, a dictionary,
+overflow fields, mixed fields), test/fieldfuzz.js (random field reads,
+writes, additions, Object.create, JSON and for-in over two constructors).
+Lanes rf0 (G --field-reps --raw-fields --deopt-limit=1) and gcrf (G
+--field-reps --raw-fields, 16 KB nursery), both with JIT2_CHECK_DBL.
+
+Measured (callgrind Ir, G as above; per run: the difference of a program
+running its kernel 6 and 2 times, the bench harness removed since its
+repetitions depend on the clock; nbody per advance call: ceilw/matrix.sh):
+
+| | G --field-reps | G --field-reps --raw-fields |
+|---|---|---|
+| nbody, Ir per advance call (dnb, 10 pairs) | 1960 | 1720 (-12%) |
+| nbody_hoist, Ir per run | 11.96M | 10.92M (-8.7%) |
+| matmul, Ir per run (mm Ir/iter) | 14.22M (54.3) | 14.22M (54.3) |
+| raytrace, Ir per run | 11.48M | 16.11M (+40%) |
+| deltablue, Ir per run | 117.72M | 122.43M (+4.0%) |
+
+Flag off, against f29b515 (before rebasing onto af3aa0e): nbody, raytrace, matmul identical but ~600 Ir
+of start-up; deltablue under --field-reps +0.35% (setProp and getOwn's
+test of the representation in the runtime), without +0.3%.
+
+Where it loses: allocation. raytrace makes a Vec per operation, now with
+three boxes (16 bytes, the header, the double, the slot's barrier test, the
+transition) per object: a micro of `new V(x, y, z)` in a loop costs +130 Ir
+per object. One buffer per object would make one allocation of three;
+it needs a fixed slot, which the object format does not have (above). The
+other remedies are the user's: eliding the barrier on stores into an object
+allocated in the same region (P2), or doubles in the object's own words
+with a per-layout scan map (an hxmc change).
+
+Soak: fieldfuzz.js with 25 seeds, each in 18 configurations (default,
+--field-reps, G --field-reps, G --field-reps --raw-fields with and without
+--deopt-limit=1, --field-reps --raw-fields, with --dbl-arrays, with
+--graph2, each with and without a 16 KB nursery), all with JIT2_CHECK_DBL:
+450 runs, every output equal to node's. All lanes (rf0 and gcrf added):
+4183 passed at
+af3aa0e + this.
+
+The flag stays off by default.

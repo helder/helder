@@ -1771,12 +1771,23 @@ class Graph {
 			var v1 = j.fieldLoad(j.op2(Add, I64, ov, off), 0, null);
 			j.jmp(hit);
 			j.cur = proto;
+			var v3 = -1;
+			if (Obj.Shape.rawFields) {
+				// (RAW_OWN, an own raw field (--raw-fields): its box's double, as a
+				// word, NaN canonical; as the walker's generic read)
+				var raw = j.block(), proto1 = j.block();
+				j.br(j.cmp(CEq, holder, j.i64(Obj.RAW_OWN)), raw, proto1);
+				j.cur = raw;
+				v3 = j.box(K.NUM, j.load(j.load(j.op2(Add, I64, ov, off), 0, Opt.MField), 0, Opt.MElem, F64));
+				j.jmp(hit);
+				j.cur = proto1;
+			}
 			j.br(j.cmp(CEq, j.load(e, 24, Opt.MCallOnly), j.load(j.rtRoot(Obj.epochRoot), 0, Opt.MCallOnly)), proto2, slow);
 			j.cur = proto2;
 			var v2 = j.fieldLoad(j.op2(Add, I64, holder, off), 0, null);
 			j.jmp(hit);
 			j.cur = hit;
-			return j.phi(I64, [v1, v2]);
+			return j.phi(I64, v3 < 0 ? [v1, v2] : [v1, v3, v2]);
 		}, () -> {
 			var r = j.helper("jit2_get_ic", [ov, j.str(name), j.i32(at), j.i32(kid)], [I64, I64, I32, I32], I64, true, replace ? 1 : 0);
 			j.check(r);
@@ -1987,7 +1998,7 @@ class Graph {
 				var ew = Mem.getI64(rootAddr(at + 4 * w), 0);
 				if (ew == (HOLE : I64)) break;
 				var hw = Mem.getI64(rootAddr(at + 4 * w), 16);
-				if (ew == Obj.strShape.word() || !(hw == 0 || hw == Obj.OVF_OWN)) {
+				if (ew == Obj.strShape.word() || !Obj.ownHolder(hw)) {
 					genericRead(ov, name, at, replace);
 					return true;
 				}
@@ -1995,7 +2006,7 @@ class Graph {
 			return polyRead(ov, at, replace);
 		}
 		var holder = Mem.getI64(rootAddr(at), 16);
-		var own = holder == 0 || holder == Obj.OVF_OWN;
+		var own = Obj.ownHolder(holder);
 		if (e == Obj.strShape.word() && own) return bail("a string's property");
 		var off = Mem.getI32(rootAddr(at), 8);
 		if (!own) {
@@ -2032,7 +2043,7 @@ class Graph {
 		}
 		// (read before in this block, no store to the field's offset since, no
 		// call: that value)
-		var fk = ov + ":" + off + ":" + (holder != 0);
+		var fk = ov + ":" + off + ":" + (holder == Obj.OVF_OWN);
 		if (!j.facts.exists(FC)) fcache = new Map();
 		var c = fcache.get(fk);
 		if (c != null) {
@@ -2044,11 +2055,11 @@ class Graph {
 		var n0 = t.block.preds.length;
 		j.layoutTest(ov, e, t.block);
 		tailEdges(t, n0);
-		var v = holder == 0 ? j.fieldLoad(ov, off, e) : j.fieldLoad(j.load(ov, 8, Opt.MField), off, e, true);
+		var v = holder != Obj.OVF_OWN ? j.fieldLoad(ov, off, e) : j.fieldLoad(j.load(ov, 8, Opt.MField), off, e, true);
 		if (replace) j.sp--;
-		j.push(j.fieldKind(e, off, holder != 0), v);
+		j.push(j.fieldKind(e, off, holder == Obj.OVF_OWN), v);
 		j.facts.set(FC, 1);
-		fcache.set(fk, {k: j.fieldKind(e, off, holder != 0), v: v});
+		fcache.set(fk, {k: j.fieldKind(e, off, holder == Obj.OVF_OWN), v: v});
 		return true;
 	}
 
@@ -2061,9 +2072,9 @@ class Graph {
 			var e = Mem.getI64(rootAddr(at + 4 * w), 0);
 			if (e == (HOLE : I64)) break;
 			var holder = Mem.getI64(rootAddr(at + 4 * w), 16);
-			if (e == Obj.strShape.word() || !(holder == 0 || holder == Obj.OVF_OWN)) return bail("a polymorphic read of a prototype's or a string's property");
+			if (e == Obj.strShape.word() || !Obj.ownHolder(holder)) return bail("a polymorphic read of a prototype's or a string's property");
 			var off = Mem.getI32(rootAddr(at + 4 * w), 8);
-			ws.push({e: e, off: off, holder: holder, k: j.fieldKind(e, off, holder != 0)});
+			ws.push({e: e, off: off, holder: holder, k: j.fieldKind(e, off, holder == Obj.OVF_OWN)});
 		}
 		var k = ws[0].k;
 		for (w in ws) if (w.k != k) k = K.WORD;
@@ -2078,7 +2089,7 @@ class Graph {
 			var next = i == ws.length - 1 ? t.block : j.block();
 			j.layoutTest(ov, w.e, next);
 			if (next == t.block) tailEdges(t, n0);
-			var v = w.holder == 0 ? j.fieldLoad(ov, w.off, w.e) : j.fieldLoad(j.load(ov, 8, Opt.MField), w.off, w.e, true);
+			var v = w.holder != Obj.OVF_OWN ? j.fieldLoad(ov, w.off, w.e) : j.fieldLoad(j.load(ov, 8, Opt.MField), w.off, w.e, true);
 			if (w.k != k) v = j.box(w.k, v);
 			vs.push(v);
 			j.jmp(done);
@@ -2142,6 +2153,14 @@ class Graph {
 			n0 = t.block.preds.length;
 			var fv = j.fieldValue(vv, vk, vr, ns != 0 ? ns : e, off, t.block);
 			tailEdges(t, n0);
+			if (ns != 0 && Jit.rawAdds(ns, off)) {
+				// (a transition adding a raw field (--raw-fields): its box made by
+				// the runtime, which collects, as the write cache's call above)
+				j.helper("jit2_raw_add", [ov, j.i64(ns), j.i32(off), fv], [I64, I64, I32, I64], I64, true, define ? 1 : 2);
+				killed();
+				j.sp -= define ? 1 : 2;
+				return true;
+			}
 			if (ns != 0) {
 				// (a transition: what was known of shapes through other values no longer is)
 				j.store(ov, 0, j.i64(ns), Opt.MField);
