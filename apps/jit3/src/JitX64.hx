@@ -186,7 +186,7 @@ class JitX64 {
 	public static function maybeRecompileOne(p:Proto, force:Bool = false) {
 		if (p.recompileCount >= 6 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || (!p.virtualArgs && !JitA64.isEligible(p))) return;
 		var cs = JitA64.computeIcChecksum(p);
-		var trySsa = SsaBuilder.enabled && p.deoptCount < 6 && SsaBuilder.canCompile(p);
+		var trySsa = SsaBuilder.enabled && p.deoptCount < 10 && SsaBuilder.canCompile(p);
 		if (!force && cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
 		p.recompileCount++;
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);

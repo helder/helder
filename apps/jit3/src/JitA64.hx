@@ -361,7 +361,7 @@ class JitA64 {
 	static function maybeRecompileOne(p:Proto, force:Bool = false) {
 		if (p.recompileCount >= 6 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1) return;
 		var cs = computeIcChecksum(p);
-		var trySsa = SsaBuilder.enabled && p.deoptCount < 6 && SsaBuilder.canCompile(p);
+		var trySsa = SsaBuilder.enabled && p.deoptCount < 10 && SsaBuilder.canCompile(p);
 		if (!force && cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
 		p.recompileCount++;
 		p.icChecksum = cs;
@@ -446,6 +446,12 @@ class JitA64 {
 			} else if (op.icDirty) {
 				op.icDirtyHits++;
 				if (op.icDirtyHits == 32) triggerIcReopt(op);
+			} else if (!op.isTier2 && op.deoptCount < 10 && op.recompileCount < 6 && SsaBuilder.enabled) {
+				op.icDirtyHits++;
+				if (op.icDirtyHits == 64 && Mem.getI32(op.meta, Val.FM_JIT_STATE) == 1) {
+					op.icDirtyHits = 0;
+					recompileOneFn(op, true);
+				}
 			}
 		}
 	}
@@ -464,13 +470,44 @@ class JitA64 {
 	}
 	@:hxmc.callback @:hxmc.fast static function hSetProp(v:I64, ic:Ptr, val:I64):I64 {
 		prof(13);
+		if (profile) {
+			var k = "SP:" + Heap.toHx(Mem.getPtr(ic, Val.PIC_NAME)) + "(t=" + Val.tagOf(v) + ",cnt=" + Mem.getI32(ic, Val.PIC_COUNT) + ",ow=" + Mem.getI32(ic, Val.PIC_OWNER) + ")";
+			var prev = profProps.get(k);
+			profProps.set(k, prev == null ? 1 : prev + 1);
+		}
 		var oldCnt = Mem.getI32(ic, Val.PIC_COUNT);
 		var r = Rt.setPropIC(v, ic, val);
 		noteIcHit(Mem.getI32(ic, Val.PIC_OWNER), Mem.getI32(ic, Val.PIC_COUNT) != oldCnt);
 		return r;
 	}
-	@:hxmc.callback @:hxmc.fast static function hGetElem(o:I64, k:I64, eic:Ptr):I64 { prof(14); return Rt.getElemIC(o, k, eic); }
-	@:hxmc.callback @:hxmc.fast static function hSetElem(o:I64, k:I64, v:I64, eic:Ptr):I64 { prof(15); return Rt.setElemIC(o, k, v, eic); }
+	@:hxmc.callback @:hxmc.fast static function hGetElem(o:I64, k:I64, eic:Ptr):I64 {
+		prof(14);
+		var oldK = eic.isNull() ? 0 : Mem.getI32(eic, Val.EIC_KINDS);
+		if (profile) {
+			var ak = Val.isArr(o) ? Mem.getI32(Val.asPtr(o), Val.ARR_KIND) : -1;
+			var ow = eic.isNull() ? -1 : Mem.getI32(eic, Val.EIC_OWNER);
+			var key = "GE:" + ow + "(t=" + Val.tagOf(o) + ",ak=" + ak + ",kt=" + Val.tagOf(k) + ",e=" + oldK + ")";
+			var prev = profProps.get(key);
+			profProps.set(key, prev == null ? 1 : prev + 1);
+		}
+		var r = Rt.getElemIC(o, k, eic);
+		if (!eic.isNull()) noteIcHit(Mem.getI32(eic, Val.EIC_OWNER), Mem.getI32(eic, Val.EIC_KINDS) != oldK);
+		return r;
+	}
+	@:hxmc.callback @:hxmc.fast static function hSetElem(o:I64, k:I64, v:I64, eic:Ptr):I64 {
+		prof(15);
+		var oldK = eic.isNull() ? 0 : Mem.getI32(eic, Val.EIC_KINDS);
+		if (profile) {
+			var ak = Val.isArr(o) ? Mem.getI32(Val.asPtr(o), Val.ARR_KIND) : -1;
+			var ow = eic.isNull() ? -1 : Mem.getI32(eic, Val.EIC_OWNER);
+			var key = "SE:" + ow + "(t=" + Val.tagOf(o) + ",ak=" + ak + ",kt=" + Val.tagOf(k) + ",vt=" + Val.tagOf(v) + ",e=" + oldK + ")";
+			var prev = profProps.get(key);
+			profProps.set(key, prev == null ? 1 : prev + 1);
+		}
+		var r = Rt.setElemIC(o, k, v, eic);
+		if (!eic.isNull()) noteIcHit(Mem.getI32(eic, Val.EIC_OWNER), Mem.getI32(eic, Val.EIC_KINDS) != oldK);
+		return r;
+	}
 	@:hxmc.callback @:hxmc.fast static function hGetLen(v:I64):I64 {
 		prof(16);
 		if (Val.isArr(v)) return Val.ofInt(Mem.getI32(Val.asPtr(v), Val.ARR_LEN));
@@ -506,7 +543,7 @@ class JitA64 {
 		prof(20);
 		if (profile && Val.isFn(callee)) {
 			var cpid = Mem.getI32(Val.asPtr(callee), Val.FN_PROTO_ID);
-			var k = (cpid >= 0 ? Ir.protos[cpid].name + "#" + cpid : "B#" + (-(cpid + 1))) + "(argc=" + argc + ",cic=" + (cic.isNull() ? -9 : Mem.getI32(cic, Val.CIC_PID)) + ")";
+			var k = (cpid >= 0 ? Ir.protos[cpid].name + "#" + cpid : "B#" + (-(cpid + 1))) + "(argc=" + argc + ",cic=" + (cic.isNull() ? -9 : Mem.getI32(cic, Val.CIC_PID)) + ",sh=" + (cic.isNull() ? -9 : Mem.getI32(cic, Val.CIC_SHAPE)) + ",ow=" + (cic.isNull() ? -9 : Mem.getI32(cic, Val.CIC_OWNER)) + ")";
 			var prev = profCalls.get(k);
 			profCalls.set(k, prev == null ? 1 : prev + 1);
 		}
@@ -721,7 +758,7 @@ class JitA64 {
 			}
 		}
 		var res = Vm.interpLoop(p, fn, regs, rawArgs, rawArgc, startPc);
-		if (p.deoptCount <= 5) {
+		if (p.deoptCount <= 9) {
 			// Recompile Tier-2 SSA with the newly recorded sawDbl & IC feedback from interpLoop!
 			var np = JitMem.isX64() ? SsaX64.compile(p) : SsaA64.compile(p);
 			if (!np.isNull()) {
@@ -805,7 +842,7 @@ class JitA64 {
 			if (prevRetVreg >= 0) Mem.setI64(regs, prevRetVreg * 8, prevRes);
 			finalRes = Vm.interpLoop(rootP, rootFn, regs, Ptr.nil(), 0, chain.rootPc);
 		}
-		if (rootP.deoptCount <= 5) {
+		if (rootP.deoptCount <= 9) {
 			var np = JitMem.isX64() ? SsaX64.compile(rootP) : SsaA64.compile(rootP);
 			if (!np.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, np);

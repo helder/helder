@@ -1574,7 +1574,18 @@ class SsaA64 {
 					getGprIn(ins.a, 0);
 					getGprIn(ins.b, 1);
 					checkTag(0, 5); a.bcond(Asm.NE, slow); // T_ARR (-5)
-					a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow); // idx must be INT
+					var idxOk = a.newLabel();
+					a.cmpR(true, 1, R_TINT); a.bcond(Asm.HS, idxOk);
+					a.cmpR(true, 1, R_TMIN); a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0, 1);
+					#if (helder.os == "macos")
+					fjcvtzs(1, Asm.D0); a.bcond(Asm.NE, slow);
+					#else
+					a.fcvtzs(false, 1, Asm.D0);
+					a.scvtf(false, 1, 1);
+					a.fcmp(Asm.D0, 1); a.bcond(Asm.NE, slow);
+					#end
+					a.bind(idxOk);
 					a.logicI(0, true, 16, 0, -1, 0xFFFF); // x16 = Arr*
 					a.ldst(true, 4, false, false, 17, 16, Val.ARR_LEN);
 					a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow); // unsigned idx >= len
@@ -1656,7 +1667,18 @@ class SsaA64 {
 					getGprIn(ins.b, 1);
 					getGprIn(ins.c, 2);
 					checkTag(0, 5); a.bcond(Asm.NE, slow); // T_ARR (-5)
-					a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow); // idx must be INT
+					var idxOk = a.newLabel();
+					a.cmpR(true, 1, R_TINT); a.bcond(Asm.HS, idxOk);
+					a.cmpR(true, 1, R_TMIN); a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0, 1);
+					#if (helder.os == "macos")
+					fjcvtzs(1, Asm.D0); a.bcond(Asm.NE, slow);
+					#else
+					a.fcvtzs(false, 1, Asm.D0);
+					a.scvtf(false, 1, 1);
+					a.fcmp(Asm.D0, 1); a.bcond(Asm.NE, slow);
+					#end
+					a.bind(idxOk);
 					a.logicI(0, true, 16, 0, -1, 0xFFFF); // x16 = Arr*
 					a.ldst(true, 4, false, false, 17, 16, Val.ARR_LEN);
 					var inBounds = a.newLabel();
@@ -1680,20 +1702,22 @@ class SsaA64 {
 					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
 					a.addSubI(0, false, 17, 17, 1);
 					a.ldst(false, 4, false, false, 17, 16, Val.ARR_LEN);
+					emitWb(16, ins.c);
 					a.bLabel(done);
 
 					a.bind(inBounds);
 					a.ldst(true, 4, false, false, 17, 16, Val.ARR_KIND);
-					ldr64(16, 16, Val.ARR_DATA);
+					ldr64(4, 16, Val.ARR_DATA);
 					var notInt = a.newLabel(), notVal = a.newLabel();
 					a.cbz(false, 17, notInt, true); // kind != ELEM_INT(0)
 					a.cmpR(true, 2, R_TINT); a.bcond(Asm.LO, slow);
-					a.ldstR(false, 4, false, false, 2, 16, 1, true, 6);
+					a.ldstR(false, 4, false, false, 2, 4, 1, true, 6);
 					a.bLabel(done);
 					a.bind(notInt);
 					a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.LO, notVal); // ELEM_DBL(1) -> slow (needs int->f64)
 					a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.HI, slow); // accept ELEM_VAL(2) & ELEM_HOLEY(3)
-					a.ldstR(false, 8, false, true, 2, 16, 1, true, 6);
+					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
+					emitWb(16, ins.c);
 					a.bLabel(done);
 					a.bind(notVal);
 					a.bLabel(slow);
@@ -2045,6 +2069,21 @@ class SsaA64 {
 				a.cmpI(true, 16, 2);
 				a.csel(true, d, rRet, rInst, Asm.LS);
 				putGpr(ins.id, d);
+
+			case SsaOp.RX_EXEC_FAST:
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				callHelper(JitA64.H_RX_EXEC);
+				checkExc();
+				putGpr(ins.id, 0);
+
+			case SsaOp.STR_REPLACE_FAST:
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				getGprIn(ins.c, 2);
+				callHelper(JitA64.H_STR_REPLACE);
+				checkExc();
+				putGpr(ins.id, 0);
 
 			case SsaOp.ARR_PUSH_FAST:
 				var arrR = getGpr(ins.a, 0);

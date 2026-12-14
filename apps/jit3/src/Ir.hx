@@ -276,6 +276,10 @@ class Proto {
 		return deoptedPcs != null && pc >= 0 && pc < deoptedPcs.length && deoptedPcs[pc] >= 2;
 	}
 
+	public inline function hasDeoptedPc1(pc:Int):Bool {
+		return deoptedPcs != null && pc >= 0 && pc < deoptedPcs.length && deoptedPcs[pc] >= 1;
+	}
+
 	public function new(id:Int, name:String) {
 		this.id = id;
 		this.name = name;
@@ -1424,6 +1428,7 @@ class Ir {
 
 		p.elemIcLen = elemIcCount;
 		p.elemIcs = elemIcCount > 0 ? Heap.rawCalloc(elemIcCount * Val.EIC_SIZE) : Ptr.nil();
+		for (i in 0...elemIcCount) Mem.setI32(p.elemIcs, i * Val.EIC_SIZE + Val.EIC_OWNER, p.id);
 
 		// Off-heap FnMeta
 		p.meta = Heap.rawCalloc(Val.FM_SIZE);

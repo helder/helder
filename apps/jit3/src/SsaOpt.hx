@@ -346,6 +346,7 @@ class SsaOpt {
 		var hb = fn.blocks[L.header];
 		if (hb.entryDeoptId < 0) return -1;
 		var hd = fn.deopts[hb.entryDeoptId];
+		if (fn.p.hasDeoptedPc1(hd.pc)) return -1;
 		if (hd.virtObjs != null) return -1; // keep preheader deopt simple when virtObjs live at header
 		// Map each phi in hb.phis -> its preheader incoming arg (args[0] since ph is hb.preds[0])
 		var phiPre:Map<Int, Int> = new Map();

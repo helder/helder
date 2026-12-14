@@ -125,8 +125,8 @@ class Val {
 	public static inline var OBJ_OVERFLOW = 16;
 	public static inline var OBJ_PROTO    = 24;
 	public static inline var OBJ_INLINE   = 32;
-	public static inline var OBJ_INLINE_N = 6;
-	public static inline var OBJ_SIZE     = 80;
+	public static inline var OBJ_INLINE_N = 8;
+	public static inline var OBJ_SIZE     = 96;
 
 	// Arr (88 bytes: 40B header + 48B inline small-array storage = 12 i32 or 6 f64/Val):
 	// [0]=len(i32), [4]=cap(i32), [8]=elemKind(i32), [12]=flags(i32),
@@ -286,6 +286,7 @@ class Val {
 	public static inline var EIC_KINDS    = 0;
 	public static inline var EIC_OCOUNT   = 4;
 	public static inline var EIC_FLAGS    = 8;
+	public static inline var EIC_OWNER    = 12;
 	public static inline var EIC_WAYS     = 16;
 	public static inline var EIC_WAY_SIZE = 24;
 	public static inline var EIC_MAX_WAYS = 6;

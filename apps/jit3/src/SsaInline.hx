@@ -96,7 +96,7 @@ class SsaInline {
 
 	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int):Bool {
 		if (cp == null || cp.id == fn.p.id || cp.id == callerP.id) return false;
-		if (cp.closureVars.length > 0 || cp.deoptCount >= 5) return false;
+		if (cp.closureVars.length > 0 || cp.deoptCount >= 9) return false;
 		var lim = fn.p.insLen > 160 ? 55 : maxIns;
 		if (cp.insLen < 1 || cp.insLen > lim) return false;
 		if (fn.insts.length + cp.insLen * 4 > MAX_TOTAL_SSA) return false;
