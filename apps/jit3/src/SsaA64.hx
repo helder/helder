@@ -1177,10 +1177,10 @@ class SsaA64 {
 					for (w in 0...cnt) {
 						var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
 						var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
-						if (sid > 0) hasObj = true;
+						if (sid > 0 || sid <= -100000000) hasObj = true;
 						else if (sid == -5 && sl == -1) { hasArr = true; arrVal = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8); }
 						else if (sid == -3 && sl == -1) { hasStr = true; strVal = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8); }
-						else if (sid == -6 || sid <= -10000 || (sid < -1000 && sid > -10000)) hasFn = true;
+						else if (sid == -6 || (sid <= -10000 && sid > -100000000) || (sid < -1000 && sid > -10000)) hasFn = true;
 					}
 					if (hasObj || hasArr || hasStr || hasFn) {
 						var objR = getGpr(ins.a, 0);
@@ -1196,8 +1196,29 @@ class SsaA64 {
 							for (w in 0...cnt) {
 								var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
 								var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
-								if (sid <= 0) continue;
+								if (sid <= 0 && sid > -100000000) continue;
 								var nextW = a.newLabel();
+								if (sid <= -100000000) {
+									var rshId = -100000000 - sid;
+									a.cbz(false, 17, nextW, true);
+									ldr64(2, 16, Val.OBJ_OVERFLOW);
+									a.cbz(true, 2, nextW);
+									a.ldst(true, 4, false, false, 3, 2, Val.SH_ID);
+									if (rshId < 4096) a.cmpI(false, 3, rshId);
+									else { a.movI(false, 2, rshId, 0); a.cmpR(false, 3, 2); }
+									a.bcond(Asm.NE, nextW);
+									ldr64(2, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
+									a.ldst(true, 4, false, false, 3, 2, 0);
+									if (ep < 4096) a.cmpI(false, 3, ep);
+									else { a.movI(false, 2, ep, 0); a.cmpR(false, 3, 2); }
+									a.bcond(Asm.NE, slow);
+									var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
+									Gc.jitPinnedVals.push(pval);
+									movI64(d, pval);
+									a.bLabel(done);
+									a.bind(nextW);
+									continue;
+								}
 								if (sid < 4096) a.cmpI(false, 17, sid);
 								else { a.movI(false, 2, sid, 0); a.cmpR(false, 17, 2); }
 								a.bcond(Asm.NE, nextW);
@@ -1298,7 +1319,7 @@ class SsaA64 {
 									movI64(d, pval);
 									a.bLabel(done);
 									a.bind(nextW);
-								} else if (ws <= -10000 && sl == -1) {
+								} else if (ws <= -10000 && ws > -100000000 && sl == -1) {
 									var psid = -10000 - ws;
 									var nextW = a.newLabel();
 									a.cbz(true, 17, nextW);

@@ -1112,10 +1112,10 @@ class SsaX64 {
 					for (w in 0...cnt) {
 						var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
 						var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
-						if (sid > 0) hasObj = true;
+						if (sid > 0 || sid <= -100000000) hasObj = true;
 						else if (sid == -5 && sl == -1) { hasArr = true; arrVal = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8); }
 						else if (sid == -3 && sl == -1) { hasStr = true; strVal = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8); }
-						else if (sid == -6 || sid <= -10000 || (sid < -1000 && sid > -10000)) hasFn = true;
+						else if (sid == -6 || (sid <= -10000 && sid > -100000000) || (sid < -1000 && sid > -10000)) hasFn = true;
 					}
 					if (hasObj || hasArr || hasStr || hasFn) {
 						getGprIn(ins.a, Asm.RAX);
@@ -1129,8 +1129,26 @@ class SsaX64 {
 							for (w in 0...cnt) {
 								var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
 								var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
-								if (sid <= 0) continue;
+								if (sid <= 0 && sid > -100000000) continue;
 								var nextW = a.newLabel();
+								if (sid <= -100000000) {
+									var rshId = -100000000 - sid;
+									a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, nextW);
+									a.load(8, Asm.R11, new M(Asm.RCX, Val.OBJ_OVERFLOW));
+									a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, nextW);
+									a.load(4, Asm.R11, new M(Asm.R11, Val.SH_ID));
+									a.aluRI(Asm.CMP, 4, Asm.R11, rshId); a.jcc(CC.NE, nextW);
+									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
+									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+									a.load(4, Asm.R11, new M(Asm.R11, 0));
+									a.aluRI(Asm.CMP, 4, Asm.R11, ep); a.jcc(CC.NE, slow);
+									var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
+									Gc.jitPinnedVals.push(pval);
+									movI64(Asm.RAX, pval);
+									a.jmp(done);
+									a.bind(nextW);
+									continue;
+								}
 								a.aluRI(Asm.CMP, 4, Asm.RDX, sid);
 								a.jcc(CC.NE, nextW);
 								if (sl >= 0) {
@@ -1221,7 +1239,7 @@ class SsaX64 {
 									movI64(Asm.RAX, pval);
 									a.jmp(done);
 									a.bind(nextW);
-								} else if (ws <= -10000 && sl == -1) {
+								} else if (ws <= -10000 && ws > -100000000 && sl == -1) {
 									var psid = -10000 - ws;
 									var nextW = a.newLabel();
 									a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, nextW);

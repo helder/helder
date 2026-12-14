@@ -2809,7 +2809,7 @@ class JitA64 {
 			case IrOp.CLOSURE:
 				var childP = Ir.protos[c];
 				var nup = childP.closureVars.length;
-				if (nup <= 8) {
+				if (nup <= 32) {
 					flushPins();
 					var slow = a.newLabel(), done = a.newLabel();
 					var hasParentUpv = false;
@@ -4316,11 +4316,11 @@ class JitA64 {
 			for (k in 0...cnt) {
 				var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
 				var sid = Mem.getI32(ic, off);
-				if (sid > 0) hasObjWays = true;
+				if (sid > 0 || sid <= -100000000) hasObjWays = true;
 				else if (sid == -5) arrVal = Mem.getI64(ic, off + 8);
 				else if (sid == -3) strVal = Mem.getI64(ic, off + 8);
 				else if (sid == -1) numVal = Mem.getI64(ic, off + 8);
-				else if (sid == -6 || sid <= -10000 || (sid < -1000 && sid > -10000)) hasFnWays = true;
+				else if (sid == -6 || (sid <= -10000 && sid > -100000000) || (sid < -1000 && sid > -10000)) hasFnWays = true;
 			}
 
 			if (!hasObjWays && arrVal == (0 : I64) && strVal == (0 : I64) && numVal == (0 : I64) && !hasFnWays) {
@@ -4346,9 +4346,31 @@ class JitA64 {
 				for (k in 0...cnt) {
 					var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
 					var sid = Mem.getI32(ic, off);
-					if (sid <= 0) continue;
+					if (sid <= 0 && sid > -100000000) continue;
 					var sl  = Mem.getI32(ic, off + 4);
 					var nextWay = a.newLabel();
+					if (sid <= -100000000) {
+						// Marked prototype own-prop hit (OBJ_SHAPE_ID == 0, OBJ_OVERFLOW->SH_ID == rshId, protoEpoch == icEpoch)
+						var rshId = -100000000 - sid;
+						a.cbz(false, 17, nextWay, true); // cbnz w17, nextWay
+						ldr64(1, 16, Val.OBJ_OVERFLOW);
+						a.cbz(true, 1, nextWay);
+						a.ldst(true, 4, false, false, 2, 1, Val.SH_ID);
+						if (rshId < 4096) a.cmpI(false, 2, rshId);
+						else { a.movI(false, 1, rshId, 0); a.cmpR(false, 2, 1); }
+						a.bcond(Asm.NE, nextWay);
+						ldr64(1, R_HELP, H_CONST_EPOCH_PTR * 8);
+						a.ldst(true, 4, false, false, 2, 1, 0);
+						if (icEpoch < 4096) a.cmpI(false, 2, icEpoch);
+						else { a.movI(false, 1, icEpoch, 0); a.cmpR(false, 2, 1); }
+						a.bcond(Asm.NE, slow);
+						var pval = Mem.getI64(ic, off + 8);
+						Gc.jitPinnedVals.push(pval);
+						movI64(0, pval);
+						a.bLabel(done);
+						a.bind(nextWay);
+						continue;
+					}
 					if (sid < 4096) a.cmpI(false, 17, sid);
 					else { a.movI(false, 1, sid, 0); a.cmpR(false, 17, 1); }
 					a.bcond(Asm.NE, nextWay);
@@ -4466,7 +4488,7 @@ class JitA64 {
 						movI64(0, pval);
 						a.bLabel(done);
 						a.bind(nextW);
-					} else if (ws <= -10000 && sl == -1) {
+					} else if (ws <= -10000 && ws > -100000000 && sl == -1) {
 						var psid = -10000 - ws;
 						var nextW = a.newLabel();
 						a.cbz(true, 17, nextW);
