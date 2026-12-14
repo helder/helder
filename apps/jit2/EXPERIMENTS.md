@@ -3335,7 +3335,11 @@ since removed; the committed binary is the same code with the match on.)
 
 Outputs: apps/jit2/test/ovfflag.js covers adds, subs and products at
 ±2^31, products near 2^31 (46341, 65536), (-1)*0 and 0*(-1), hash loops,
-loops that overflow into doubles, and accumulators. It matches node under the
+loops that overflow into doubles, and accumulators. apps/jit2/test/ovffuzz.js
+runs seeded random int32 operands (edges likely) through adds, subs and
+products, in a function and a loop, whose code has 2-11 jo/jno each. It
+matches node under the default flags, G, --tiers, G --dbl-arrays
+--field-reps and G --deopt-limit=1, with RT_MINOR_KB=16. It matches node under the
 default flags, G, --tiers and G --dbl-arrays --field-reps. All jit2 lanes
 pass (3344/3344, also with --dbl-arrays on every lane). helder-js's tests pass with 0006, which is on
 there too (89/89).
