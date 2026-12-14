@@ -4398,7 +4398,8 @@ class JitA64 {
 				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
 				a.bLabel(done);
 				a.bind(fVal);
-				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, slow);
+				var fHoley1 = a.newLabel();
+				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, fHoley1);
 				// Record ELEM_VAL in eic->seenKinds so call-entry/recompile knows this array became ELEM_VAL!
 				movPtr(2, eic);
 				a.ldst(true, 4, false, false, 3, 2, Val.EIC_KINDS);
@@ -4406,6 +4407,12 @@ class JitA64 {
 				a.logicR(1, false, 3, 3, 4);
 				a.ldst(false, 4, false, false, 3, 2, Val.EIC_KINDS);
 				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
+				a.bLabel(done);
+				a.bind(fHoley1);
+				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
+				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
+				movI64(17, Val.HOLE());
+				a.cmpR(true, 0, 17); a.bcond(Asm.EQ, slow);
 				a.bLabel(done);
 				a.bind(slow);
 				loadV(0, rb); loadV(1, rk); movPtr(2, eic);
@@ -4452,8 +4459,15 @@ class JitA64 {
 				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
 				a.bLabel(done);
 				a.bind(fVal);
-				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, slow);
+				var fHoley2 = a.newLabel();
+				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, fHoley2);
 				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
+				a.bLabel(done);
+				a.bind(fHoley2);
+				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
+				a.ldstR(true, 8, false, true, 0, 16, 1, true, 6);
+				movI64(17, Val.HOLE());
+				a.cmpR(true, 0, 17); a.bcond(Asm.EQ, slow);
 				a.bLabel(done);
 				a.bind(slow);
 				loadV(0, rb); loadV(1, rk); movPtr(2, eic);
@@ -4496,18 +4510,35 @@ class JitA64 {
 			return;
 		}
 
-		// Array fast path (handles ELEM_INT, ELEM_DBL, ELEM_VAL, ELEM_U8, ELEM_I32, ELEM_F64!)
+		// Array fast path (handles ELEM_INT, ELEM_DBL, ELEM_VAL, ELEM_HOLEY, ELEM_U8, ELEM_I32, ELEM_F64!)
 		if ((kinds & 0x1000) == 0) {
+			var idxDbl = -1, idxOk = -1;
 			checkTag(rArr, 5); // T_ARR (-5)
 			a.bcond(Asm.NE, slow);
-			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
+			if (isKnownF64(rk)) {
+				var dIdx = getKnownF64Reg(rk, Asm.D0, -1);
+				a.fcvtzs(false, 1, dIdx);
+				a.scvtf(false, Asm.D0 + 1, 1);
+				a.fcmp(dIdx, Asm.D0 + 1);
+				a.bcond(Asm.NE, slow);
+				rIdx = 1;
+				kIdx = true;
+			} else if (!kIdx) {
+				if (rIdx == 1) {
+					idxDbl = a.newLabel(); idxOk = a.newLabel();
+					a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, idxDbl);
+					a.bind(idxOk);
+				} else {
+					a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow);
+				}
+			}
 			a.logicI(0, true, 16, rArr, -1, 0xFFFF); // x16 = Arr*
 			a.ldst(true, 4, false, false, 17, 16, Val.ARR_LEN);
 			a.cmpR(false, rIdx, 17); a.bcond(Asm.HS, slow); // unsigned bounds check!
 			// Load ARR_KIND|FLAGS (x17) and ARR_DATA (x16) in ONE ldp instruction!
 			a.pair(true, 17, 16, 16, Val.ARR_KIND, 0);
 
-			// Monomorphic single-kind fast path (+ ELEM_INT -> ELEM_DBL inline transition!) or ordered multi-kind fallback
+			// Monomorphic single-kind fast path (+ ELEM_INT -> ELEM_DBL / ELEM_VAL -> ELEM_HOLEY!) or ordered multi-kind fallback
 			if (kinds == (1 << Val.ELEM_INT)) {
 				var tryDbl = a.newLabel();
 				a.cmpI(false, 17, Val.ELEM_INT); a.bcond(Asm.NE, tryDbl);
@@ -4518,8 +4549,15 @@ class JitA64 {
 				a.cmpI(false, 17, Val.ELEM_DBL); a.bcond(Asm.NE, slow);
 				a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
 			} else if (kinds == (1 << Val.ELEM_VAL)) {
-				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, slow);
+				var tryHoley = a.newLabel();
+				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.NE, tryHoley);
 				a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
+				a.bLabel(done);
+				a.bind(tryHoley);
+				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
+				a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
+				movI64(17, Val.HOLE());
+				a.cmpR(true, 0, 17); a.bcond(Asm.EQ, slow);
 			} else if (kinds == (1 << Val.ELEM_DBL)) {
 				a.cmpI(false, 17, Val.ELEM_DBL); a.bcond(Asm.NE, slow);
 				a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
@@ -4573,6 +4611,16 @@ class JitA64 {
 			storeV(ra, 0);
 			setKnownInt(ra, false);
 			addCold(() -> {
+				if (idxDbl >= 0) {
+					a.bind(idxDbl);
+					a.cmpR(true, 1, R_TMIN); a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0, 1);
+					a.fcvtzs(false, 1, Asm.D0);
+					a.scvtf(false, Asm.D0 + 1, 1);
+					a.fcmp(Asm.D0, Asm.D0 + 1);
+					a.bcond(Asm.NE, slow);
+					a.bLabel(idxOk);
+				}
 				a.bind(slow);
 				if (kinds == 0) {
 					var realSlow = a.newLabel();
@@ -4841,12 +4889,29 @@ class JitA64 {
 		if ((kinds & 0x1000) == 0) {
 			var kIdx = isKnownInt(rb), kVal = isKnownInt(rv);
 			var rArr = regOf(ra, 0);
-			var rIdx = regOf(rb, 1);
+			var rIdx = isKnownF64(rb) ? 1 : regOf(rb, 1);
 			var rVal = regOf(rv, 2);
 			var slow = a.newLabel(), done = a.newLabel();
+			var idxDbl = -1, idxOk = -1;
 			checkTag(rArr, 5); // T_ARR (-5)
 			a.bcond(Asm.NE, slow);
-			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
+			if (isKnownF64(rb)) {
+				var dIdx = getKnownF64Reg(rb, Asm.D0, -1);
+				a.fcvtzs(false, 1, dIdx);
+				a.scvtf(false, Asm.D0 + 1, 1);
+				a.fcmp(dIdx, Asm.D0 + 1);
+				a.bcond(Asm.NE, slow);
+				rIdx = 1;
+				kIdx = true;
+			} else if (!kIdx) {
+				if (rIdx == 1) {
+					idxDbl = a.newLabel(); idxOk = a.newLabel();
+					a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, idxDbl);
+					a.bind(idxOk);
+				} else {
+					a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow);
+				}
+			}
 			a.logicI(0, true, 16, rArr, -1, 0xFFFF);
 			a.ldst(true, 4, false, false, 17, 16, Val.ARR_LEN);
 			a.cmpR(false, rIdx, 17); a.bcond(Asm.HS, slow);
@@ -4929,6 +4994,16 @@ class JitA64 {
 			}
 			a.bind(done);
 			addCold(() -> {
+				if (idxDbl >= 0) {
+					a.bind(idxDbl);
+					a.cmpR(true, 1, R_TMIN); a.bcond(Asm.HS, slow);
+					a.fmovFromGpr(Asm.D0, 1);
+					a.fcvtzs(false, 1, Asm.D0);
+					a.scvtf(false, Asm.D0 + 1, 1);
+					a.fcmp(Asm.D0, Asm.D0 + 1);
+					a.bcond(Asm.NE, slow);
+					a.bLabel(idxOk);
+				}
 				a.bind(slow);
 				if (kinds == 0) {
 					var realSlow = a.newLabel();
@@ -5612,6 +5687,7 @@ class JitA64 {
 		switch bid {
 			case Rt.B_ARR_PUSH if (nargs == 1):
 				var multiKind = a.newLabel();
+				var growSlow = a.newLabel();
 				var hasHot = inlineFpOff == 0 && hotArrVreg >= 0 && recv == hotArrVreg;
 				var kVal = isKnownInt(argBase);
 				if (hasHot) {
@@ -5624,7 +5700,7 @@ class JitA64 {
 						hotArrCapSlack--;
 					} else {
 						a.ldst(true, 4, false, false, 3, 14, Val.ARR_CAP);
-						a.cmpR(false, 9, 3); a.bcond(Asm.HS, slow);
+						a.cmpR(false, 9, 3); a.bcond(Asm.HS, growSlow);
 					}
 					if (hotArrKind == Val.ELEM_VAL) {
 						a.ldstR(false, 8, false, true, rVal, 8, 9, true, 6);
@@ -5667,7 +5743,7 @@ class JitA64 {
 						a.logicI(0, true, 16, rArr, -1, 0xFFFF);
 						ldr64(2, 16, Val.ARR_LEN);
 						a.lsrI(true, 3, 2, 32);
-						a.cmpR(false, 2, 3); a.bcond(Asm.HS, slow);
+						a.cmpR(false, 2, 3); a.bcond(Asm.HS, growSlow);
 						a.pair(true, 17, 3, 16, Val.ARR_KIND, 0);
 						var tryInt = a.newLabel(), tryDbl = a.newLabel();
 						a.cmpI(true, 17, Val.ELEM_VAL); a.bcond(Asm.NE, tryInt);
@@ -5689,9 +5765,9 @@ class JitA64 {
 						a.bLabel(done);
 						if (!kVal) {
 							a.bind(transInt1);
-							a.cbz(false, 2, slow, true); // only len == 0
+							a.cbz(false, 2, growSlow, true); // only len == 0
 							a.ldst(true, 4, false, false, 4, 16, Val.ARR_CAP);
-							a.cmpI(false, 4, 2); a.bcond(Asm.LO, slow);
+							a.cmpI(false, 4, 2); a.bcond(Asm.LO, growSlow);
 							a.lsrI(false, 4, 4, 1);
 							a.ldst(false, 4, false, false, 4, 16, Val.ARR_CAP);
 							var trVal1 = a.newLabel(), trSt1 = a.newLabel();
@@ -5708,13 +5784,13 @@ class JitA64 {
 							a.bLabel(done);
 						}
 						a.bind(tryDbl);
-						a.cmpI(true, 17, Val.ELEM_DBL); a.bcond(Asm.NE, slow);
+						a.cmpI(true, 17, Val.ELEM_DBL); a.bcond(Asm.NE, growSlow);
 						if (kVal) {
 							a.scvtf(false, Asm.D0, rV); a.fmovToGpr(4, Asm.D0);
 						} else {
 							var pInt = a.newLabel(), pSt = a.newLabel();
 							a.cmpR(true, rV, R_TINT); a.bcond(Asm.HS, pInt);
-							a.cmpR(true, rV, R_TMIN); a.bcond(Asm.HS, slow);
+							a.cmpR(true, rV, R_TMIN); a.bcond(Asm.HS, growSlow);
 							a.movR(true, 4, rV); a.bLabel(pSt);
 							a.bind(pInt); a.scvtf(false, Asm.D0, rV); a.fmovToGpr(4, Asm.D0);
 							a.bind(pSt);
@@ -5724,6 +5800,21 @@ class JitA64 {
 						a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
 						a.movI(true, 14, 0, 0);
 						if (!isDead) a.logicR(1, true, 0, 2, R_TINT);
+						a.bLabel(done);
+						a.bind(growSlow);
+						// Direct H_ARR_PUSH when normal unpatched Array (epoch+T_ARR already verified!)
+						loadV(0, rb);
+						a.logicI(0, true, 16, 0, -1, 0xFFFF);
+						a.ldst(true, 4, false, false, 17, 16, Val.ARR_FLAGS);
+						a.cbz(false, 17, slow, true);
+						ldr64(17, 16, Val.ARR_PROPS);
+						a.cbz(true, 17, slow, true);
+						ldr64(17, 16, Val.ARR_PROTO);
+						ldr64(16, R_HELP, H_CONST_ARR_PROTO * 8);
+						a.cmpR(true, 17, 16); a.bcond(Asm.NE, slow);
+						loadV(1, argBase);
+						callHelper(H_ARR_PUSH);
+						a.movI(true, 14, 0, 0);
 						a.bLabel(done);
 						a.bind(slow);
 						var propSlow1 = a.newLabel(), gotProp1 = a.newLabel(), callSlow1 = a.newLabel();
@@ -5747,7 +5838,7 @@ class JitA64 {
 				a.logicI(0, true, 16, rArr, -1, 0xFFFF);
 				ldr64(2, 16, Val.ARR_LEN);
 				a.lsrI(true, 3, 2, 32);
-				a.cmpR(false, 2, 3); a.bcond(Asm.HS, slow);
+				a.cmpR(false, 2, 3); a.bcond(Asm.HS, growSlow);
 				a.pair(true, 17, 3, 16, Val.ARR_KIND, 0);
 				var tryInt = a.newLabel(), tryDbl = a.newLabel();
 				a.cmpI(true, 17, Val.ELEM_VAL); a.bcond(Asm.NE, tryInt);
@@ -5767,9 +5858,9 @@ class JitA64 {
 				a.bLabel(done);
 				if (!kVal) {
 					a.bind(transInt2);
-					a.cbz(false, 2, slow, true); // only len == 0
+					a.cbz(false, 2, growSlow, true); // only len == 0
 					a.ldst(true, 4, false, false, 4, 16, Val.ARR_CAP);
-					a.cmpI(false, 4, 2); a.bcond(Asm.LO, slow);
+					a.cmpI(false, 4, 2); a.bcond(Asm.LO, growSlow);
 					a.lsrI(false, 4, 4, 1);
 					a.ldst(false, 4, false, false, 4, 16, Val.ARR_CAP);
 					var trVal2 = a.newLabel(), trSt2 = a.newLabel();
@@ -5785,13 +5876,13 @@ class JitA64 {
 					a.bLabel(done);
 				}
 				a.bind(tryDbl);
-				a.cmpI(true, 17, Val.ELEM_DBL); a.bcond(Asm.NE, slow);
+				a.cmpI(true, 17, Val.ELEM_DBL); a.bcond(Asm.NE, growSlow);
 				if (kVal) {
 					a.scvtf(false, Asm.D0, rVal); a.fmovToGpr(4, Asm.D0);
 				} else {
 					var pInt = a.newLabel(), pSt = a.newLabel();
 					a.cmpR(true, rVal, R_TINT); a.bcond(Asm.HS, pInt);
-					a.cmpR(true, rVal, R_TMIN); a.bcond(Asm.HS, slow);
+					a.cmpR(true, rVal, R_TMIN); a.bcond(Asm.HS, growSlow);
 					a.movR(true, 4, rVal); a.bLabel(pSt);
 					a.bind(pInt); a.scvtf(false, Asm.D0, rVal); a.fmovToGpr(4, Asm.D0);
 					a.bind(pSt);
@@ -5805,6 +5896,19 @@ class JitA64 {
 				if (!isDead) storeV(ra, 0);
 				setKnownInt(ra, false);
 				addCold(() -> {
+					a.bind(growSlow);
+					loadV(0, rb);
+					a.logicI(0, true, 16, 0, -1, 0xFFFF);
+					a.ldst(true, 4, false, false, 17, 16, Val.ARR_FLAGS);
+					a.cbz(false, 17, slow, true);
+					ldr64(17, 16, Val.ARR_PROPS);
+					a.cbz(true, 17, slow, true);
+					ldr64(17, 16, Val.ARR_PROTO);
+					ldr64(16, R_HELP, H_CONST_ARR_PROTO * 8);
+					a.cmpR(true, 17, 16); a.bcond(Asm.NE, slow);
+					loadV(1, argBase);
+					callHelper(H_ARR_PUSH);
+					a.bLabel(done);
 					a.bind(slow);
 					var propSlow2 = a.newLabel(), gotProp2 = a.newLabel(), callSlow2 = a.newLabel();
 					emitDynGetProp(rb, pic, propSlow2, gotProp2);

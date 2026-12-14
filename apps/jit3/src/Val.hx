@@ -911,6 +911,66 @@ class Heap {
 		return s;
 	}
 
+	// Single-allocation Latin-1 `str + int` (avoids allocating a temporary int string for `"v" + i` etc.)
+	public static function concatStrInt(a:Ptr, iv:Int):Ptr {
+		if ((Mem.getI32(a, Val.STR_FLAGS) & 2) != 0) return Ptr.nil();
+		var la = Mem.getI32(a, Val.STR_LEN);
+		var neg = iv < 0;
+		var u:I64 = neg ? -(iv : I64) : (iv : I64);
+		var dlen = 1;
+		var tmp = u;
+		while (tmp >= (10 : I64)) { tmp = tmp / (10 : I64); dlen++; }
+		var total = la + dlen + (neg ? 1 : 0);
+		var s = allocStr(total);
+		var dst = s.add(Val.STR_DATA);
+		var pa = a.add(Val.STR_DATA);
+		var i = 0;
+		while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(pa, i)); i += 8; }
+		while (i < la) { Mem.setI8(dst, i, Mem.getU8(pa, i)); i++; }
+		if (neg) Mem.setI8(dst, la, 45); // '-'
+		var pos = total - 1;
+		var rem = u;
+		while (true) {
+			var q = rem / (10 : I64);
+			var d = (rem - q * (10 : I64)).toInt();
+			Mem.setI8(dst, pos, 48 + d);
+			pos--;
+			if (q == (0 : I64)) break;
+			rem = q;
+		}
+		return s;
+	}
+
+	public static function concatIntStr(iv:Int, b:Ptr):Ptr {
+		if ((Mem.getI32(b, Val.STR_FLAGS) & 2) != 0) return Ptr.nil();
+		var lb = Mem.getI32(b, Val.STR_LEN);
+		var neg = iv < 0;
+		var u:I64 = neg ? -(iv : I64) : (iv : I64);
+		var dlen = 1;
+		var tmp = u;
+		while (tmp >= (10 : I64)) { tmp = tmp / (10 : I64); dlen++; }
+		var numLen = dlen + (neg ? 1 : 0);
+		var total = numLen + lb;
+		var s = allocStr(total);
+		var dst = s.add(Val.STR_DATA);
+		if (neg) Mem.setI8(dst, 0, 45);
+		var pos = numLen - 1;
+		var rem = u;
+		while (true) {
+			var q = rem / (10 : I64);
+			var d = (rem - q * (10 : I64)).toInt();
+			Mem.setI8(dst, pos, 48 + d);
+			pos--;
+			if (q == (0 : I64)) break;
+			rem = q;
+		}
+		var pb = b.add(Val.STR_DATA);
+		var j = 0;
+		while (j + 8 <= lb) { Mem.setI64(dst, numLen + j, Mem.getI64(pb, j)); j += 8; }
+		while (j < lb) { Mem.setI8(dst, numLen + j, Mem.getU8(pb, j)); j++; }
+		return s;
+	}
+
 	// ---- Shapes ----
 
 	public static function shapeFind(sh:Ptr, key:Ptr):Int {

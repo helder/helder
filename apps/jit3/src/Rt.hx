@@ -1370,9 +1370,13 @@ class Rt {
 		// Fast paths for common string concatenations (str+str, str+int, int+str)
 		if (Val.isStr(a)) {
 			if (Val.isStr(b)) return Val.ofStr(Heap.concatStr(Val.asPtr(a), Val.asPtr(b)));
-			if (Val.isInt(b)) return Val.ofStr(Heap.concatStr(Val.asPtr(a), intToStrPtr(Val.asInt(b))));
+			if (Val.isInt(b)) {
+				var r = Heap.concatStrInt(Val.asPtr(a), Val.asInt(b));
+				return Val.ofStr(!r.isNull() ? r : Heap.concatStr(Val.asPtr(a), intToStrPtr(Val.asInt(b))));
+			}
 		} else if (Val.isStr(b) && Val.isInt(a)) {
-			return Val.ofStr(Heap.concatStr(intToStrPtr(Val.asInt(a)), Val.asPtr(b)));
+			var r = Heap.concatIntStr(Val.asInt(a), Val.asPtr(b));
+			return Val.ofStr(!r.isNull() ? r : Heap.concatStr(intToStrPtr(Val.asInt(a)), Val.asPtr(b)));
 		}
 		var pa = (Val.isObj(a) || Val.isArr(a) || Val.isFn(a)) ? toPrimitive(a, false) : a;
 		if (hasExc || pa == Val.EXC()) return Val.EXC();

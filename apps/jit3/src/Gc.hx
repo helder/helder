@@ -162,7 +162,6 @@ class Gc {
 				if (sz <= 0) break;
 				var kind = Mem.getU8(cur, 4);
 				if (kind != Val.GC_FREE) {
-					Mem.setI8(cur, 5, 0); // clear mark bit
 					var off = (cur.toI64() - baseI).toInt();
 					setBit(slab.bitmap, off >>> 3);
 				}
@@ -429,10 +428,14 @@ class Gc {
 					Mem.setI8(cur, 5, 0); // clear mark
 					slabLive++;
 					liveBytes += (sz : I64);
-					liveExt += (liveExtSize(cur.add(Val.GC_HDR), kind) : I64);
+					if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
+						liveExt += (liveExtSize(cur.add(Val.GC_HDR), kind) : I64);
+					}
 				} else {
 					if (kind != Val.GC_FREE) {
-						finalizeDeadObject(cur, kind);
+						if (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT) {
+							finalizeDeadObject(cur, kind);
+						}
 						reclaimed += (sz : I64);
 					}
 					if (runStart.isNull()) runStart = cur;
