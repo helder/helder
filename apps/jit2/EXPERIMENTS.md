@@ -4121,3 +4121,34 @@ host. "walker" is G, "graph2" is G --graph2.
   `this.input()` are calls here and inlined in the walker, and whose
   reads went generic at an early epoch change.
 - All lanes: 3388 passed.
+
+### D4: `x !== null` a word compare again; steady-state Ir measured
+
+- Whole-run Ir mixes compile work and the steady state, and moves by a few
+  percent with changes that leave the compiled code's Ir and the exits
+  equal (nbody +9M for +4 MIR in one try; probably where collections
+  fall). So here also **steady Ir per call**: the reps=3 copy minus the
+  reps=1 copy, over the 10 calls more (dd/st.sh).
+- Steady, before D4 (walker | graph2): matmul 14.32M | 11.94M, nbody
+  24.67M | 24.52M, raytrace 15.85M | 19.08M, richards 80.21M | 102.92M,
+  deltablue 115.62M | 122.42M (236.51M before D1). So graph2's whole-run
+  lead on raytrace and richards was compile work, not its code.
+- Richards' scheduler loop tested `this.currentTcb != null` by calling
+  jit2_strict_eq: refine() made the constant null a K.REF (a guard on the
+  constant itself), and generic() takes a word compare only for an
+  immediate of kind WORD. refine() now leaves a constant null, undefined
+  or boolean as it is.
+- Steady after: richards **86.08M** (-16%), raytrace 18.93M, deltablue
+  122.21M, matmul and nbody unchanged. Whole-run: richards 930.2M ->
+  **818.8M**, deltablue 1229.2M, raytrace 399.7M, matmul 134.5M, nbody
+  588.1M (walker on this base: 1022.4M, 1458.0M, 554.0M).
+- --graph2-inline (off): a callee the read that loaded it already proved
+  is inlined with no test and no slow path, so the facts after the body
+  are kept. Steady with --graph2-inline: richards 81.94M (walker 80.21M),
+  deltablue 121.39M, but raytrace 23.80M, so it stays off.
+- Tried, not pushed: the epoch test of a 1-way prototype read as its own,
+  non-generic exit while the function has a compile left (the prototypes
+  made when a class is first constructed bump the epoch, and the site went
+  generic for good): deltablue steady -3.6%, others equal, but whole-run
+  raytrace +1.5% with the same compiled-code Ir and exits.
+- All lanes: 3432 passed.

@@ -1119,6 +1119,9 @@ class Graph {
 		if (k != K.WORD) return true;
 		// (no speculation here: left a word, for the runtime's operators)
 		if (fn.noSpec.exists(pc)) return true;
+		// (a constant null, undefined or boolean: nothing to test, and left a
+		// word, which === compares as one)
+		if (immediate(s)) return true;
 		// (a word this block already proved a number or an object: that)
 		var c = rcache.get(j.val[s]);
 		if (c != null) {
@@ -2164,7 +2167,7 @@ class Graph {
 		var f = j.word(fnSlot);
 		var known = j.fnFacts.get(f) == w;
 		var consumed = nloc + j.sp - fnSlot;
-		var r = withSlow(slow -> {
+		var body = (slow:MBlock) -> {
 			if (!known) {
 				var g1 = j.block(), g2 = j.block(), body = j.block();
 				j.br(j.cmp(CULt, j.op2(Sub, I64, f, j.i64(UNDEF + 1)), j.i64(((1 : I64) << 48) - UNDEF - 1)), g1, slow);
@@ -2213,7 +2216,14 @@ class Graph {
 			j.sp -= consumed;
 			if (cj.calls || !Jit.keepFacts) j.reload(0);
 			return j.box(res.k, res.v);
-		}, () -> {
+		};
+		// (the callee known, from the read that loaded it: no test, no slow
+		// path, and what is known after the body kept)
+		if (known) {
+			j.push(K.WORD, body(null));
+			return true;
+		}
+		var r = withSlow(body, () -> {
 			j.callJs(a, fnSlot, thisV, -1, site);
 			var v = j.word(j.top());
 			j.sp--;
