@@ -3189,6 +3189,45 @@ for only 0.1M of raytrace's +0.5M; the rest is in the runtime, not
 located. Deep recursion still throws RangeError. gcsweep 0/288, all lanes
 3564/0.
 
+### Held-out programs (run once, 02:40, not tuned against)
+
+The 9 programs in bench/programs, wall seconds of the whole process (min of
+5, taskset -c 0,1, outputs checked against node: all equal). The two
+binaries are 6b4da79 (built from node_modules' hxmc) and HEAD 704e7139a
+(hxmc-m, patches 0001-0006). HEAD carries every worker's changes since
+6b4, not only E32's.
+
+| program | G 6b4 | G HEAD | F 6b4 | F HEAD |
+|---|---|---|---|---|
+| json_roundtrip | 0.105 | **0.137 (+30%)** | 0.235 | **0.262 (+11%)** |
+| raytracer | 1.060 | 0.361 (-66%) | 1.240 | 1.193 |
+| expr_parser | 0.240 | **0.304 (+27%)** | 0.825 | **1.040 (+26%)** |
+| linalg_fft | 0.280 | 0.237 | 1.364 | 1.443 (+6%) |
+| pathfind | 0.288 | 0.248 | 1.080 | 1.036 |
+| automata | 0.269 | 0.236 | 0.316 | 0.312 |
+| text_stats | 0.439 | 0.410 | 0.641 | **0.722 (+13%)** |
+| query_engine | 0.264 | 0.215 | 0.572 | **0.652 (+14%)** |
+| bytecode_vm | 3.626 | **4.989 (+38%)** | 5.662 | 5.409 |
+
+**The gate (no program more than 10% slower) fails.** Under G it fails
+for json_roundtrip, expr_parser and bytecode_vm. Under F it fails for
+json_roundtrip, expr_parser, text_stats and query_engine. These are
+whole-process times, so they include compilation. The slowdowns are not
+attributed: attributing them would mean running the held-out set again,
+per worker and per flag, which this protocol does not allow. The F
+slowdowns cannot come from E32's `--graph`-only passes. They point to
+code shared by both configurations (A9's entry test, other workers'
+changes, or the hxmc build).
+
+Kernels at HEAD (G, steady ms, `q.py` median of 3; compile ms; code KB):
+matmul 0.73/12/58, nbody 1.53/50/199, raytrace 0.93/52/196, deltablue
+5.81/90/226, richards 4.00/65/237. MIR per op (`JIT2_MIR_OPS`, the top op
+by share): nbody call_constructor 29%, raytrace call_method 36%,
+deltablue call_method 25%, richards call_constructor 31%, matmul
+cmp_loc_loc_jump 14%. Code KB per function (opt compiles): nbody
+benchNbody 113; raytrace intersect 83, benchRaytrace 40; deltablue
+benchDeltaBlue 77, extractPlan 20; richards benchRichards 73.
+
 ## E33: field representations, number boxing, the backend (worker B)
 
 ### B0: one place for field accesses, and the cost ledger
