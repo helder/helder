@@ -1182,7 +1182,7 @@ class JitX64 {
 				storeV(ra, Asm.RAX);
 
 			case IrOp.NEW_OBJ:
-				emitInlineNewObj(ra, true);
+				emitInlineNewObj(ra, true, c);
 
 			case IrOp.NEW_ARR:
 				if (c == 0 || c == 1) {
@@ -2340,7 +2340,8 @@ class JitX64 {
 	}
 
 	// ---- Inline GC-Headered Bump-Alloc Obj (72 bytes) ----
-	function emitInlineNewObj(ra:Int, useDefaultProto:Bool) {
+	function emitInlineNewObj(ra:Int, useDefaultProto:Bool, inlineN:Int = 4) {
+		var inlN = inlineN == 2 || inlineN == 8 ? inlineN : 4;
 		var slow = a.newLabel(), doneTagged = a.newLabel();
 		if (!useDefaultProto) {
 			// ctorProto is in RDX; ensure marked proto with root Shape* in OBJ_OVERFLOW -> R9
@@ -2353,23 +2354,34 @@ class JitX64 {
 		}
 		a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_HEAP_CTL * 8));
 		a.load(8, Asm.RAX, new M(Asm.R8, Val.HCTL_BUMP));
-		a.lea(8, Asm.RCX, new M(Asm.RAX, Val.GC_OBJ_ALLOC));
-		a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R8, Val.HCTL_LIMIT));
-		a.jcc(CC.A, slow);
-		a.store(8, new M(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
-		// Write 8-byte GC header: [0..3]=72, [4]=GC_OBJ(1), [5..7]=0
-		a.movRI64(Asm.R10, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
-		a.store(8, new M(Asm.RAX, 0), Asm.R10);
-		a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = payload Obj*
 		if (useDefaultProto) {
-			a.storeI(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), 1);
+			var allocSz = Val.objAllocSize(inlN);
+			var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
+			var rsid = Mem.getI32(rsh, Val.SH_ID);
+			a.lea(8, Asm.RCX, new M(Asm.RAX, allocSz));
+			a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R8, Val.HCTL_LIMIT));
+			a.jcc(CC.A, slow);
+			a.store(8, new M(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
+			a.movRI64(Asm.R10, allocSz, Val.GC_OBJ);
+			a.store(8, new M(Asm.RAX, 0), Asm.R10);
+			a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = payload Obj*
+			a.storeI(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), rsid);
 			a.storeI(4, new M(Asm.RAX, Val.OBJ_CAP), 0);
-			a.load(8, Asm.RCX, new M(R_HELP, JitA64.H_CONST_ROOT_SHAPE * 8));
+			movPtr(Asm.RCX, rsh);
 			a.store(8, new M(Asm.RAX, Val.OBJ_SHAPE), Asm.RCX);
 			a.storeI(8, new M(Asm.RAX, Val.OBJ_OVERFLOW), 0);
 			a.load(8, Asm.RCX, new M(R_HELP, JitA64.H_CONST_OBJ_PROTO * 8));
 			a.store(8, new M(Asm.RAX, Val.OBJ_PROTO), Asm.RCX);
 		} else {
+			a.load(4, Asm.RCX, new M(Asm.R9, Val.SH_ALLOC_SZ));
+			a.aluRR(Asm.ADD, 8, Asm.RCX, Asm.RAX);
+			a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R8, Val.HCTL_LIMIT));
+			a.jcc(CC.A, slow);
+			a.store(8, new M(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
+			a.load(4, Asm.R10, new M(Asm.R9, Val.SH_ALLOC_SZ));
+			a.store(4, new M(Asm.RAX, 0), Asm.R10);
+			a.storeI(4, new M(Asm.RAX, 4), Val.GC_OBJ);
+			a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = payload Obj*
 			a.load(4, Asm.RCX, new M(Asm.R9, Val.SH_ID));
 			a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.RCX);
 			a.storeI(4, new M(Asm.RAX, Val.OBJ_CAP), 0);
@@ -2384,9 +2396,14 @@ class JitX64 {
 
 		addCold(() -> {
 			a.bind(slow);
-			if (useDefaultProto) a.load(8, argReg(0), new M(R_HELP, JitA64.H_CONST_OBJ_PROTO * 8))
-			else a.movRR(8, argReg(0), Asm.RDX);
-			callHelper(JitA64.H_NEW_OBJ);
+			if (useDefaultProto) {
+				a.load(8, argReg(0), new M(R_HELP, JitA64.H_CONST_OBJ_PROTO * 8));
+				a.movRI(4, argReg(1), inlN);
+				callHelper(JitA64.H_NEW_OBJ_N);
+			} else {
+				a.movRR(8, argReg(0), Asm.RDX);
+				callHelper(JitA64.H_NEW_OBJ);
+			}
 			a.jmp(doneTagged);
 		});
 	}

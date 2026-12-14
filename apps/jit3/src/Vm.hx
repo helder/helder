@@ -523,7 +523,7 @@ class Vm {
 
 				// ---- Objects, Arrays, Properties ----
 				case IrOp.NEW_OBJ:
-					Mem.setI64(regs, a * 8, Val.ofObj(Heap.newObj(Rt.objProto)));
+					Mem.setI64(regs, a * 8, Val.ofObj(c == 2 || c == 8 ? Heap.newObjN(Rt.objProto, c) : Heap.newObj(Rt.objProto)));
 
 				case IrOp.NEW_ARR:
 					var arr = Heap.newArr(0, c > 0 ? c : 4, Val.ELEM_INT, Rt.arrProto);

@@ -117,7 +117,7 @@ class SsaSra {
 		var exitSh  = [for (_ in 0...nb) (0 : I64)];
 		var exitFld:Array<Array<Int>> = [for (_ in 0...nb) null];
 
-		var firstSid = isCtor ? -1 : 1; // NEW_OBJ_H starts at rootShape (id=1); ALLOC_CTOR_OBJ learns from first guard
+		var firstSid = isCtor ? -1 : (allocIns.imm == 2 ? 2 : (allocIns.imm == 8 ? 3 : 1));
 		var loadRepl:Map<Int, Int> = new Map();
 		var foldConst:Map<Int, Int> = new Map(); // ins.id -> 0 or 1 (BOOL)
 		var deadGuards:Array<Int> = [];

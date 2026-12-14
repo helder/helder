@@ -1956,23 +1956,27 @@ class SsaX64 {
 				});
 
 			case SsaOp.NEW_OBJ_H:
+				var inlN = ins.imm == 2 || ins.imm == 8 ? ins.imm : 4;
+				var allocSz = Val.objAllocSize(inlN);
+				var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
+				var rsid = Mem.getI32(rsh, Val.SH_ID);
 				var slow = a.newLabel(), done = a.newLabel();
 				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
 				a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
-				a.lea(8, Asm.RDX, new M(Asm.RAX, Val.GC_OBJ_ALLOC));
+				a.lea(8, Asm.RDX, new M(Asm.RAX, allocSz));
 				a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slow);
 				a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
-				movI64(Asm.RDX, (Val.GC_OBJ_ALLOC : I64) | ((Val.GC_OBJ : I64) << 32));
+				movI64(Asm.RDX, (allocSz : I64) | ((Val.GC_OBJ : I64) << 32));
 				a.store(8, new M(Asm.RAX, 0), Asm.RDX);
 				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Obj*
-				a.movRI(4, Asm.RDX, 1);
+				a.movRI(4, Asm.RDX, rsid);
 				a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.RDX);
 				a.movRI(4, Asm.RDX, 0);
 				a.store(4, new M(Asm.RAX, Val.OBJ_CAP), Asm.RDX);
 				a.store(8, new M(Asm.RAX, Val.OBJ_OVERFLOW), Asm.RDX);
-				a.load(8, Asm.RDX, new M(Asm.R11, JitA64.H_CONST_ROOT_SHAPE * 8));
+				movPtr(Asm.RDX, rsh);
 				a.store(8, new M(Asm.RAX, Val.OBJ_SHAPE), Asm.RDX);
 				a.load(8, Asm.RDX, new M(Asm.R11, JitA64.H_CONST_OBJ_PROTO * 8));
 				a.store(8, new M(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
@@ -1983,7 +1987,8 @@ class SsaX64 {
 				cold.push(() -> {
 					a.bind(slow);
 					movI64(argReg(0), Rt.objProto);
-					callHelper(JitA64.H_NEW_OBJ);
+					a.movRI(4, argReg(1), inlN);
+					callHelper(JitA64.H_NEW_OBJ_N);
 					a.jmp(done);
 				});
 
@@ -2116,17 +2121,18 @@ class SsaX64 {
 				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, deopt);
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
 				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				// Inline bump-pointer allocate Obj (RCX = rootShape*, RDX = ctorProto Val)
+				// Inline bump-pointer allocate Obj (RCX = rootShape*, RDX = ctorProto Val, size = [RCX + SH_ALLOC_SZ])
 				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 				a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
-				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_OBJ_ALLOC);
+				a.load(4, Asm.RAX, new M(Asm.RCX, Val.SH_ALLOC_SZ));
+				a.aluRM(Asm.ADD, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
 				a.aluRM(Asm.CMP, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slowAlloc);
 				a.store(8, new M(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
-				a.aluRI(Asm.SUB, 8, Asm.RAX, Val.GC_OBJ_ALLOC);
-				movI64(Asm.R11, (Val.GC_OBJ_ALLOC : I64) | ((Val.GC_OBJ : I64) << 32));
-				a.store(8, new M(Asm.RAX, 0), Asm.R11);
+				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ALLOC_SZ));
+				a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.R11);
+				a.store(4, new M(Asm.RAX, 0), Asm.R11);
+				a.storeI(4, new M(Asm.RAX, 4), Val.GC_OBJ);
 				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR);
 				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ID));
 				a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.R11);
@@ -2435,11 +2441,11 @@ class SsaX64 {
 				a.load(8, Asm.RAX, new M(Asm.R11, Val.OBJ_OVERFLOW)); // RAX = rootShape*
 				a.testRR(8, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow);
 
-				// Check bump-pointer nursery space before allocating frame
+				// Check bump-pointer nursery space before allocating frame (RAX = rootShape*)
+				a.load(4, Asm.RAX, new M(Asm.RAX, Val.SH_ALLOC_SZ));
 				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 				a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
-				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_OBJ_ALLOC);
+				a.aluRM(Asm.ADD, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
 				a.aluRM(Asm.CMP, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slow);
 
@@ -2452,12 +2458,13 @@ class SsaX64 {
 
 				// Commit bump allocation (R11 = heapCtl, RAX = newBump, RDX = ctorProto Val)
 				a.store(8, new M(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
-				a.aluRI(Asm.SUB, 8, Asm.RAX, Val.GC_OBJ_ALLOC); // RAX = raw gc header ptr
-				movI64(Asm.RCX, (Val.GC_OBJ_ALLOC : I64) | ((Val.GC_OBJ : I64) << 32));
-				a.store(8, new M(Asm.RAX, 0), Asm.RCX);
-				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Obj*
 				untagPtr(Asm.R11, Asm.RDX); // R11 = protoObj*
 				a.load(8, Asm.RCX, new M(Asm.R11, Val.OBJ_OVERFLOW)); // RCX = rootShape*
+				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ALLOC_SZ));
+				a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.R11); // RAX = raw gc header ptr
+				a.store(4, new M(Asm.RAX, 0), Asm.R11);
+				a.storeI(4, new M(Asm.RAX, 4), Val.GC_OBJ);
+				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Obj*
 				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ID));
 				a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.R11);
 				a.movRI(4, Asm.R11, 0);

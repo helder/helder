@@ -590,12 +590,13 @@ class Gc {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
 					if (!sh.isNull()) {
 						var cnt = Mem.getI32(sh, Val.SH_COUNT);
-						var inl = cnt < Val.OBJ_INLINE_N ? cnt : Val.OBJ_INLINE_N;
+						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+						var inl = cnt < inlN ? cnt : inlN;
 						for (i in 0...inl) markVal(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
-						if (cnt > Val.OBJ_INLINE_N) {
+						if (cnt > inlN) {
 							var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 							if (!ov.isNull()) {
-								var ovn = cnt - Val.OBJ_INLINE_N;
+								var ovn = cnt - inlN;
 								for (i in 0...ovn) markVal(Mem.getI64(ov, i * 8));
 							}
 						}
@@ -660,12 +661,13 @@ class Gc {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
 					if (!sh.isNull()) {
 						var cnt = Mem.getI32(sh, Val.SH_COUNT);
-						var inl = cnt < Val.OBJ_INLINE_N ? cnt : Val.OBJ_INLINE_N;
+						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+						var inl = cnt < inlN ? cnt : inlN;
 						for (i in 0...inl) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
-						if (cnt > Val.OBJ_INLINE_N) {
+						if (cnt > inlN) {
 							var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 							if (!ov.isNull()) {
-								var ovn = cnt - Val.OBJ_INLINE_N;
+								var ovn = cnt - inlN;
 								for (i in 0...ovn) markValMajor(Mem.getI64(ov, i * 8));
 							}
 						}
@@ -868,7 +870,7 @@ class Gc {
 						if (rsz >= 16384) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(cur);
-						} else if (!minor && rsz >= 48 && sweepSpanStarts.length == 0) {
+						} else if (!minor && rsz >= 56 && sweepSpanStarts.length == 0) {
 							sweepSmallStarts.push(runStart);
 							sweepSmallSizes.push(rsz);
 						}
@@ -934,7 +936,7 @@ class Gc {
 						if (rsz >= 16384) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(end);
-						} else if (!minor && rsz >= 48 && sweepSpanStarts.length == 0) {
+						} else if (!minor && rsz >= 56 && sweepSpanStarts.length == 0) {
 							sweepSmallStarts.push(runStart);
 							sweepSmallSizes.push(rsz);
 						}

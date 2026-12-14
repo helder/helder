@@ -204,6 +204,7 @@ class Proto {
 	public var needsNewTarget:Bool = false;
 	public var hasCheckCtor:Bool = false;
 	public var isDerivedCtor:Bool = false;
+	public var ctorInlineN:Int = 4;
 
 	// Flat off-heap instruction buffer: 8 bytes/ins (word0, word1)
 	public var ins:Ptr;
@@ -1559,6 +1560,37 @@ class Ir {
 				}
 			}
 		}
+
+		// Size-hint object literals (NEW_OBJ c = inlineN: 2/4/8) and constructors (p.ctorInlineN = 2/4/8)
+		var thisSetProps = 0;
+		var hasThisCall = false;
+		var thisAliases:Array<Int> = [p.thisReg];
+		for (i in 0...irLen) {
+			var iop = w0s[i] & 0xFF;
+			var ia = (w0s[i] >>> 8) & 0xFFF;
+			var ib = (w0s[i] >>> 20) & 0xFFF;
+			if (iop == IrOp.NEW_OBJ) {
+				var k = 0;
+				var j = i + 1;
+				while (j < irLen && j < i + 20) {
+					var jop = w0s[j] & 0xFF;
+					var ja = (w0s[j] >>> 8) & 0xFFF;
+					if (jop == IrOp.DEF_PROP && ja == ia) { k++; j++; continue; }
+					if (IrOp.isJumpOp(jop) || jop == IrOp.SWITCH_INT || jop == IrOp.RET || jop == IrOp.RET_UNDEF || jop == IrOp.THROW) break;
+					if (ja == ia) break;
+					j++;
+				}
+				var inlN = (k > 0 && k <= 2) ? 2 : (k > 4 ? 8 : 4);
+				Mem.setI32(p.ins, i * 8 + 4, inlN);
+			} else if (iop == IrOp.LOAD_THIS) {
+				if (thisAliases.indexOf(ia) < 0) thisAliases.push(ia);
+			} else if (iop == IrOp.SET_PROP && thisAliases.indexOf(ia) >= 0) {
+				thisSetProps++;
+			} else if (iop == IrOp.CALL || iop == IrOp.CALL_METHOD || iop == IrOp.CALL_SUPER) {
+				hasThisCall = true;
+			}
+		}
+		p.ctorInlineN = (p.isDerivedCtor || hasThisCall || thisSetProps > 4) ? 8 : (thisSetProps > 0 && thisSetProps <= 2 ? 2 : 4);
 
 		return p;
 	}

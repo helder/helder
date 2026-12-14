@@ -1988,20 +1988,24 @@ class SsaA64 {
 				});
 
 			case SsaOp.NEW_OBJ_H:
+				var inlN = ins.imm == 2 || ins.imm == 8 ? ins.imm : 4;
+				var allocSz = Val.objAllocSize(inlN);
+				var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
+				var rsid = Mem.getI32(rsh, Val.SH_ID);
 				var d = dstGpr(ins.id, 0);
 				var slow = a.newLabel(), done = a.newLabel();
 				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
 				a.pair(true, 0, 17, 16, 0, 0);
-				a.addSubI(0, true, 1, 0, Val.GC_OBJ_ALLOC);
+				a.addSubI(0, true, 1, 0, allocSz);
 				a.cmpR(true, 1, 17);
 				a.bcond(Asm.HI, slow);
 				str64(1, 16, Val.HCTL_BUMP);
-				a.movI(true, 17, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
+				a.movI(true, 17, allocSz, Val.GC_OBJ);
 				str64(17, 0, 0);
 				a.addSubI(0, true, 0, 0, Val.GC_HDR);
-				a.movI(true, 16, 1, 0); // OBJ_SHAPE_ID=1, OBJ_CAP=0 in one 64-bit store
+				a.movI(true, 16, rsid, 0); // OBJ_SHAPE_ID=rsid, OBJ_CAP=0 in one 64-bit store
 				str64(16, 0, Val.OBJ_SHAPE_ID);
-				ldr64(16, R_HELP, JitA64.H_CONST_ROOT_SHAPE * 8);
+				movPtr(16, rsh);
 				a.pair(false, 16, Asm.ZR, 0, Val.OBJ_SHAPE, 0); // STP rootShape, XZR -> OBJ_SHAPE + OBJ_OVERFLOW
 				ldr64(16, R_HELP, JitA64.H_CONST_OBJ_PROTO * 8);
 				str64(16, 0, Val.OBJ_PROTO);
@@ -2012,7 +2016,8 @@ class SsaA64 {
 				cold.push(() -> {
 					a.bind(slow);
 					movI64(0, Rt.objProto);
-					callHelper(JitA64.H_NEW_OBJ);
+					a.movI(false, 1, inlN, 0);
+					callHelper(JitA64.H_NEW_OBJ_N);
 					if (d != 0) a.movR(true, d, 0);
 					a.bLabel(done);
 				});
@@ -2154,15 +2159,17 @@ class SsaA64 {
 				a.cbz(false, 3, deopt, true); // sid != 0 -> not yet marked -> deopt
 				ldr64(4, 16, Val.OBJ_OVERFLOW); // x4 = rootShape*
 				a.cbz(true, 4, deopt);
-				// Inline bump-pointer allocate Obj
+				// Inline bump-pointer allocate Obj (x4 = rootShape*, size = [x4 + SH_ALLOC_SZ])
 				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
 				a.pair(true, 0, 3, 16, 0, 0);
-				a.addSubI(0, true, 1, 0, Val.GC_OBJ_ALLOC);
+				a.ldst(true, 4, false, false, 5, 4, Val.SH_ALLOC_SZ);
+				a.addSubR(0, true, 1, 0, 5);
 				a.cmpR(true, 1, 3);
 				a.bcond(Asm.HI, slowAlloc);
 				str64(1, 16, Val.HCTL_BUMP);
-				a.movI(true, 3, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
-				str64(3, 0, 0);
+				a.ldst(false, 4, false, false, 5, 0, 0);
+				a.movI(false, 3, Val.GC_OBJ, 0);
+				a.ldst(false, 4, false, false, 3, 0, 4);
 				a.addSubI(0, true, 0, 0, Val.GC_HDR);
 				a.ldst(true, 4, false, false, 3, 4, Val.SH_ID);
 				str64(3, 0, Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0 in one 64-bit store
@@ -2451,15 +2458,17 @@ class SsaA64 {
 				a.cbz(false, 7, slow, true); // sid != 0 -> slow
 				ldr64(4, 16, Val.OBJ_OVERFLOW);
 				a.cbz(true, 4, slow);
-				// Inline bump-pointer allocate Obj -> x0 = Val.ofObj(inst)
+				// Inline bump-pointer allocate Obj -> x0 = Val.ofObj(inst) (x4 = rootShape*)
 				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
 				a.pair(true, 0, 7, 16, 0, 0);
-				a.addSubI(0, true, 3, 0, Val.GC_OBJ_ALLOC);
+				a.ldst(true, 4, false, false, 6, 4, Val.SH_ALLOC_SZ);
+				a.addSubR(0, true, 3, 0, 6);
 				a.cmpR(true, 3, 7);
 				a.bcond(Asm.HI, slow);
 				str64(3, 16, Val.HCTL_BUMP);
-				a.movI(true, 7, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
-				str64(7, 0, 0);
+				a.ldst(false, 4, false, false, 6, 0, 0);
+				a.movI(false, 7, Val.GC_OBJ, 0);
+				a.ldst(false, 4, false, false, 7, 0, 4);
 				a.addSubI(0, true, 0, 0, Val.GC_HDR);
 				a.ldst(true, 4, false, false, 7, 4, Val.SH_ID);
 				str64(7, 0, Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0

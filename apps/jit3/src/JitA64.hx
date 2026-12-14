@@ -173,7 +173,8 @@ class JitA64 {
 	public static inline var H_POW_F64             = 74;
 	public static inline var H_MOD_F64             = 75;
 	public static inline var H_STR_ADD             = 76;
-	public static inline var H_TOTAL               = 77;
+	public static inline var H_NEW_OBJ_N           = 77;
+	public static inline var H_TOTAL               = 78;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -274,6 +275,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_POW_F64 * 8, Callback.addr(JitLeaf.hPowF64));
 		Mem.setPtr(helpersTable, H_MOD_F64 * 8, Callback.addr(JitLeaf.hModF64));
 		Mem.setPtr(helpersTable, H_STR_ADD * 8, Callback.addr(hStrAdd));
+		Mem.setPtr(helpersTable, H_NEW_OBJ_N * 8, Callback.addr(hNewObjN));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -554,6 +556,7 @@ class JitA64 {
 		return Rt.getProp(v, Rt.sLength);
 	}
 	@:hxmc.callback @:hxmc.fast static function hNewObj(proto:I64):I64 { prof(17); return Val.ofObj(Heap.newObj(proto)); }
+	@:hxmc.callback @:hxmc.fast static function hNewObjN(proto:I64, inlN:Int):I64 { prof(17); return Val.ofObj(Heap.newObjN(proto, inlN)); }
 	@:hxmc.callback @:hxmc.fast static function hNewArr(base:Ptr, n:Int):I64 {
 		prof(18);
 		var a = Heap.newArr(0, n > 0 ? n : 4, Val.ELEM_INT, Rt.arrProto);
@@ -828,11 +831,7 @@ class JitA64 {
 
 	@:hxmc.callback @:hxmc.fast static function hMatObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
 		var protoVal = isCtor != 0 ? Mem.getI64(Val.asPtr(protoOrNt), Val.FN_CTOR_PROTO) : Rt.objProto;
-		var obj = Heap.newObj(protoVal);
-		if (!shapePtr.isNull() && shapeId > 0) {
-			Mem.setPtr(obj, Val.OBJ_SHAPE, shapePtr);
-			Mem.setI32(obj, Val.OBJ_SHAPE_ID, shapeId);
-		}
+		var obj = (!shapePtr.isNull() && shapeId > 0) ? Heap.newObjWithShape(protoVal, shapePtr, shapeId) : Heap.newObj(protoVal);
 		for (i in 0...nFields) {
 			Mem.setI64(obj, Val.OBJ_INLINE + i * 8, Mem.getI64(fieldsBuf, i * 8));
 		}
@@ -2527,7 +2526,7 @@ class JitA64 {
 
 			// ---- Objects, Arrays, Inline ICs ----
 			case IrOp.NEW_OBJ:
-				emitInlineNewObj(ra, Val.NULL(), true);
+				emitInlineNewObj(ra, Val.NULL(), true, c);
 				setKnownInt(ra, false);
 
 			case IrOp.NEW_ARR:
@@ -4028,7 +4027,8 @@ class JitA64 {
 	// ---- Inline Bump-Alloc Obj (8-byte GC header + 64-byte Obj = 72 bytes) ----
 	// If useDefaultProto: proto = Rt.objProto; else proto is in x2 (already loaded).
 	// Result Val in x0 (and stored to ra if ra >= 0).
-	function emitInlineNewObj(ra:Int, fixedProto:I64, useDefaultProto:Bool) {
+	function emitInlineNewObj(ra:Int, fixedProto:I64, useDefaultProto:Bool, inlineN:Int = 4) {
+		var inlN = inlineN == 2 || inlineN == 8 ? inlineN : 4;
 		var slow = a.newLabel(), doneTagged = a.newLabel();
 		if (!useDefaultProto) {
 			// Ensure ctorProto (x2) is a marked prototype object with a dedicated root Shape* in OBJ_OVERFLOW -> x4
@@ -4042,25 +4042,35 @@ class JitA64 {
 		}
 		ldr64(16, R_HELP, H_CONST_HEAP_CTL * 8);
 		a.pair(true, 0, 17, 16, 0, 0); // ldp x0(bump), x17(limit), [x16]
-		a.addSubI(0, true, 1, 0, Val.GC_OBJ_ALLOC); // 72 bytes (8B GC hdr + 64B Obj)
-		a.cmpR(true, 1, 17);
-		a.bcond(Asm.HI, slow);
-		str64(1, 16, Val.HCTL_BUMP);
-		// Write 8-byte GC header: [0..3]=72, [4]=GC_OBJ(1), [5..7]=0
-		a.movI(true, 17, Val.GC_OBJ_ALLOC, Val.GC_OBJ);
-		str64(17, 0, 0);
-		a.addSubI(0, true, 0, 0, Val.GC_HDR); // x0 = payload Obj*
-		// Initialize 64-byte Obj at x0
 		if (useDefaultProto) {
-			a.movI(false, 16, 1, 0); // shapeId = 1 (rootShape)
+			var allocSz = Val.objAllocSize(inlN);
+			var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
+			var rsid = Mem.getI32(rsh, Val.SH_ID);
+			a.addSubI(0, true, 1, 0, allocSz);
+			a.cmpR(true, 1, 17);
+			a.bcond(Asm.HI, slow);
+			str64(1, 16, Val.HCTL_BUMP);
+			a.movI(true, 17, allocSz, Val.GC_OBJ);
+			str64(17, 0, 0);
+			a.addSubI(0, true, 0, 0, Val.GC_HDR); // x0 = payload Obj*
+			a.movI(false, 16, rsid, 0);
 			a.ldst(false, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
 			a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
-			ldr64(16, R_HELP, H_CONST_ROOT_SHAPE * 8);
+			movPtr(16, rsh);
 			str64(16, 0, Val.OBJ_SHAPE);
 			str64(Asm.ZR, 0, Val.OBJ_OVERFLOW);
 			ldr64(16, R_HELP, H_CONST_OBJ_PROTO * 8);
 			str64(16, 0, Val.OBJ_PROTO);
 		} else {
+			a.ldst(true, 4, false, false, 5, 4, Val.SH_ALLOC_SZ);
+			a.addSubR(0, true, 1, 0, 5);
+			a.cmpR(true, 1, 17);
+			a.bcond(Asm.HI, slow);
+			str64(1, 16, Val.HCTL_BUMP);
+			a.ldst(false, 4, false, false, 5, 0, 0);
+			a.movI(false, 17, Val.GC_OBJ, 0);
+			a.ldst(false, 4, false, false, 17, 0, 4);
+			a.addSubI(0, true, 0, 0, Val.GC_HDR); // x0 = payload Obj*
 			a.ldst(true, 4, false, false, 16, 4, Val.SH_ID);
 			a.ldst(false, 4, false, false, 16, 0, Val.OBJ_SHAPE_ID);
 			a.ldst(false, 4, false, false, Asm.ZR, 0, Val.OBJ_CAP);
@@ -4075,9 +4085,14 @@ class JitA64 {
 
 		addCold(() -> {
 			a.bind(slow);
-			if (useDefaultProto) ldr64(0, R_HELP, H_CONST_OBJ_PROTO * 8)
-			else a.movR(true, 0, 2);
-			callHelper(H_NEW_OBJ);
+			if (useDefaultProto) {
+				ldr64(0, R_HELP, H_CONST_OBJ_PROTO * 8);
+				a.movI(false, 1, inlN, 0);
+				callHelper(H_NEW_OBJ_N);
+			} else {
+				a.movR(true, 0, 2);
+				callHelper(H_NEW_OBJ);
+			}
 			a.bLabel(doneTagged);
 		});
 	}

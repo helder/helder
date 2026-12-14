@@ -1395,6 +1395,7 @@ class SsaBuilder {
 
 					case IrOp.NEW_OBJ:
 						var no = fn.addInst(b, SsaOp.NEW_OBJ_H, SsaRep.VAL);
+						no.imm = c;
 						cur[ra] = no.id;
 
 					case IrOp.NEW_ARR:

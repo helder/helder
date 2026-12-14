@@ -103,9 +103,10 @@ class Val {
 	public static inline var STR_FLAG_INTERN = 1;
 	public static inline var STR_FLAG_UTF16  = 2;
 
-	// Shape (56 bytes):
+	// Shape (64 bytes):
 	// [0]=id(i32), [4]=propCount(i32), [8]=parent(Ptr), [16]=key(Ptr),
-	// [24]=transKey(Ptr), [32]=transDst(Ptr), [40]=transMap(Ptr), [48]=enumCache(Ptr)
+	// [24]=transKey(Ptr), [32]=transDst(Ptr), [40]=transMap(Ptr), [48]=enumCache(Ptr),
+	// [56]=inlineN(i32: 2/4/8), [60]=allocSz(i32: 56/72/104)
 	public static inline var SH_ID        = 0;
 	public static inline var SH_COUNT     = 4;
 	public static inline var SH_PARENT    = 8;
@@ -114,11 +115,14 @@ class Val {
 	public static inline var SH_TDST      = 32;
 	public static inline var SH_TMAP      = 40;
 	public static inline var SH_ENUM      = 48;
-	public static inline var SH_SIZE      = 56;
+	public static inline var SH_INLINE_N  = 56;
+	public static inline var SH_ALLOC_SZ  = 60;
+	public static inline var SH_SIZE      = 64;
 
-	// Obj (64 bytes = 1 cache line, 4 inline slots):
+	// Obj (variable inline slots: inlineN = 2/4/8 -> payload 48/64/96 B, GC alloc 56/72/104 B):
 	// [0]=shapeId(i32, 0=dict), [4]=cap(i32, overflow cap), [8]=shape(Ptr or Dict*),
-	// [16]=overflow(Ptr, Val[cap] for slot>=4), [24]=proto(Val), [32..63]=inline[0..3]
+	// [16]=overflow(Ptr, Val[cap] for slot>=OBJ_INLINE_N), [24]=proto(Val), [32..]=inline[0..inlineN-1]
+	// Encoded slot convention: idx < inlineN -> slot = idx; idx >= inlineN -> slot = OBJ_INLINE_N + (idx - inlineN).
 	public static inline var OBJ_SHAPE_ID = 0;
 	public static inline var OBJ_CAP      = 4;
 	public static inline var OBJ_SHAPE    = 8;
@@ -127,6 +131,16 @@ class Val {
 	public static inline var OBJ_INLINE   = 32;
 	public static inline var OBJ_INLINE_N = 8;
 	public static inline var OBJ_SIZE     = 96;
+
+	public static inline function encodeSlot(idx:Int, inlineN:Int):Int {
+		return idx < inlineN ? idx : OBJ_INLINE_N + (idx - inlineN);
+	}
+	public static inline function objPayloadSize(inlineN:Int):Int {
+		return OBJ_INLINE + inlineN * 8;
+	}
+	public static inline function objAllocSize(inlineN:Int):Int {
+		return GC_HDR + OBJ_INLINE + inlineN * 8;
+	}
 
 	// Arr (88 bytes: 40B header + 48B inline small-array storage = 12 i32 or 6 f64/Val):
 	// [0]=len(i32), [4]=cap(i32), [8]=elemKind(i32), [12]=flags(i32),
@@ -390,16 +404,16 @@ class Heap {
 	public static var freeSpans:Array<GcSpan> = [];   // >= 64 KB
 	public static var medSpans:Array<GcSpan> = [];    // 16 KB .. 64 KB
 	// Off-heap intrusive size-classed free-lists for fragmented old slabs (rebuilt on major GC, O(1) pop)
-	static var fl48:Ptr = Ptr.nil();   // blocks 48..79 B   (serves <= 48 B)
-	static var fl80:Ptr = Ptr.nil();   // blocks 80..103 B  (serves <= 80 B)
-	static var fl104:Ptr = Ptr.nil();  // blocks 104..255 B (serves <= 104 B, exact Obj!)
+	static var fl56:Ptr = Ptr.nil();   // blocks 56..71 B   (serves <= 56 B, exact Obj2!)
+	static var fl72:Ptr = Ptr.nil();   // blocks 72..103 B  (serves <= 72 B, exact Obj4/Fn!)
+	static var fl104:Ptr = Ptr.nil();  // blocks 104..255 B (serves <= 104 B, exact Obj8/Arr!)
 	static var fl256:Ptr = Ptr.nil();  // blocks 256..1023 B (serves <= 256 B)
 	static var fl1024:Ptr = Ptr.nil(); // blocks 1024..16383 B (serves <= 1024 B)
 	public static var smallFreeCount:Int = 0;
 	public static var reusedOldBytes:I64 = (0 : I64);
 
 	public static inline function clearSmallFree() {
-		fl48 = Ptr.nil(); fl80 = Ptr.nil(); fl104 = Ptr.nil(); fl256 = Ptr.nil(); fl1024 = Ptr.nil();
+		fl56 = Ptr.nil(); fl72 = Ptr.nil(); fl104 = Ptr.nil(); fl256 = Ptr.nil(); fl1024 = Ptr.nil();
 		smallFreeCount = 0;
 	}
 
@@ -407,14 +421,14 @@ class Heap {
 		if (sz >= 1024) { Mem.setPtr(p, 8, fl1024); fl1024 = p; smallFreeCount++; }
 		else if (sz >= 256) { Mem.setPtr(p, 8, fl256); fl256 = p; smallFreeCount++; }
 		else if (sz >= 104) { Mem.setPtr(p, 8, fl104); fl104 = p; smallFreeCount++; }
-		else if (sz >= 80) { Mem.setPtr(p, 8, fl80); fl80 = p; smallFreeCount++; }
-		else if (sz >= 48) { Mem.setPtr(p, 8, fl48); fl48 = p; smallFreeCount++; }
+		else if (sz >= 72) { Mem.setPtr(p, 8, fl72); fl72 = p; smallFreeCount++; }
+		else if (sz >= 56) { Mem.setPtr(p, 8, fl56); fl56 = p; smallFreeCount++; }
 	}
 
 	static function popSmallFree(total:Int):Ptr {
 		var p = Ptr.nil();
-		if (total <= 48 && !fl48.isNull()) { p = fl48; fl48 = Mem.getPtr(p, 8); }
-		else if (total <= 80 && !fl80.isNull()) { p = fl80; fl80 = Mem.getPtr(p, 8); }
+		if (total <= 56 && !fl56.isNull()) { p = fl56; fl56 = Mem.getPtr(p, 8); }
+		else if (total <= 72 && !fl72.isNull()) { p = fl72; fl72 = Mem.getPtr(p, 8); }
 		else if (total <= 104 && !fl104.isNull()) { p = fl104; fl104 = Mem.getPtr(p, 8); }
 		else if (total <= 256 && !fl256.isNull()) { p = fl256; fl256 = Mem.getPtr(p, 8); }
 		else if (total <= 1024 && !fl1024.isNull()) { p = fl1024; fl1024 = Mem.getPtr(p, 8); }
@@ -426,7 +440,7 @@ class Heap {
 			var tail = p.add(total);
 			Mem.setI32(tail, 0, rem);
 			Mem.setI32(tail, 4, 0); // GC_FREE
-			if (rem >= 48) pushSmallFree(tail, rem);
+			if (rem >= 56) pushSmallFree(tail, rem);
 			Mem.setI32(p, 0, total);
 		} else {
 			// Absorb 0 or 8 byte remainder into this block so sweep() walks cleanly
@@ -454,8 +468,10 @@ class Heap {
 	public static var ascii1:Ptr = Ptr.nil(); // Ptr[128] of interned 1-char ASCII Str*
 	public static var emptyStr:Ptr = Ptr.nil();
 
-	// Shapes
+	// Shapes (rootShape = inlineN 4 id=1, rootShape2 = inlineN 2 id=2, rootShape8 = inlineN 8 id=3, nullProtoShape = id=4)
 	public static var rootShape:Ptr = Ptr.nil();
+	public static var rootShape2:Ptr = Ptr.nil();
+	public static var rootShape8:Ptr = Ptr.nil();
 	public static var nullProtoShape:Ptr = Ptr.nil();
 	public static var nextShapeId:Int = 1;
 	public static var protoEpoch:Int = 1;
@@ -494,15 +510,11 @@ class Heap {
 			Mem.setI8(tmp, 0, c);
 			Mem.setPtr(ascii1, c * 8, internBytes(tmp, 1));
 		}
-		// Root empty shape (id = 1, for Object.prototype) + nullProtoShape (id = 2, for Object.create(null))
-		rootShape = permAllocZero(Val.SH_SIZE);
-		Mem.setI32(rootShape, Val.SH_ID, nextShapeId++);
-		Mem.setI32(rootShape, Val.SH_COUNT, 0);
-		allShapes.push(rootShape);
-		nullProtoShape = permAllocZero(Val.SH_SIZE);
-		Mem.setI32(nullProtoShape, Val.SH_ID, nextShapeId++);
-		Mem.setI32(nullProtoShape, Val.SH_COUNT, 0);
-		allShapes.push(nullProtoShape);
+		// Root empty shapes for Object.prototype (id=1 inlineN=4, id=2 inlineN=2, id=3 inlineN=8) + nullProtoShape (id=4)
+		rootShape = newRootShape(4);
+		rootShape2 = newRootShape(2);
+		rootShape8 = newRootShape(8);
+		nullProtoShape = newRootShape(4);
 	}
 
 	public static function insertSlabSorted(s:GcSlab) {
@@ -1197,7 +1209,7 @@ class Heap {
 		var cur = sh;
 		while (!cur.isNull()) {
 			var k = Mem.getPtr(cur, Val.SH_KEY);
-			if (k == key) return Mem.getI32(cur, Val.SH_COUNT) - 1;
+			if (k == key) return Val.encodeSlot(Mem.getI32(cur, Val.SH_COUNT) - 1, Mem.getI32(cur, Val.SH_INLINE_N));
 			cur = Mem.getPtr(cur, Val.SH_PARENT);
 		}
 		return -1;
@@ -1218,6 +1230,9 @@ class Heap {
 		Mem.setI32(nsh, Val.SH_COUNT, Mem.getI32(sh, Val.SH_COUNT) + 1);
 		Mem.setPtr(nsh, Val.SH_PARENT, sh);
 		Mem.setPtr(nsh, Val.SH_KEY, key);
+		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		Mem.setI32(nsh, Val.SH_INLINE_N, inlN);
+		Mem.setI32(nsh, Val.SH_ALLOC_SZ, Val.objAllocSize(inlN));
 		allShapes.push(nsh);
 		if (tk.isNull()) {
 			Mem.setPtr(sh, Val.SH_TKEY, key);
@@ -1374,10 +1389,12 @@ class Heap {
 
 	public static inline function isProtoObj(o:Ptr):Bool return (Mem.getI32(o, Val.OBJ_CAP) & 0x40000000) != 0;
 
-	public static function newRootShape():Ptr {
+	public static function newRootShape(inlineN:Int = 4):Ptr {
 		var sh = permAllocZero(Val.SH_SIZE);
 		Mem.setI32(sh, Val.SH_ID, nextShapeId++);
 		Mem.setI32(sh, Val.SH_COUNT, 0);
+		Mem.setI32(sh, Val.SH_INLINE_N, inlineN);
+		Mem.setI32(sh, Val.SH_ALLOC_SZ, Val.objAllocSize(inlineN));
 		allShapes.push(sh);
 		return sh;
 	}
@@ -1429,7 +1446,7 @@ class Heap {
 		return n < 4096 ? n : -1;
 	}
 
-	public static function markProto(v:I64, useRootShape:Bool = false) {
+	public static function markProto(v:I64, useRootShape:Bool = false, inlineN:Int = 4) {
 		if (!Val.isObj(v)) return;
 		var o = Val.asPtr(v);
 		if (isProtoObj(o)) return;
@@ -1446,7 +1463,7 @@ class Heap {
 			rawFree(el);
 		}
 		Mem.setI32(o, Val.OBJ_CAP, 0x40000000);
-		var rsh = useRootShape ? rootShape : newRootShape();
+		var rsh = useRootShape ? rootShape : newRootShape(inlineN);
 		Mem.setPtr(o, Val.OBJ_OVERFLOW, rsh);
 	}
 
@@ -1460,10 +1477,33 @@ class Heap {
 		} else if (proto == Val.NULL()) {
 			sh = nullProtoShape;
 		} else {
-			sh = newRootShape();
+			sh = newRootShape(4);
 		}
-		var o = allocGc(Val.OBJ_SIZE, Val.GC_OBJ);
+		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		var o = allocGc(Val.objPayloadSize(inlN), Val.GC_OBJ);
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(sh, Val.SH_ID));
+		Mem.setI32(o, Val.OBJ_CAP, 0);
+		Mem.setPtr(o, Val.OBJ_SHAPE, sh);
+		Mem.setPtr(o, Val.OBJ_OVERFLOW, Ptr.nil());
+		Mem.setI64(o, Val.OBJ_PROTO, proto);
+		return o;
+	}
+
+	public static inline function newObjN(proto:I64, inlineN:Int):Ptr {
+		var sh = inlineN == 2 ? rootShape2 : (inlineN == 8 ? rootShape8 : rootShape);
+		var o = allocGc(Val.objPayloadSize(inlineN == 2 || inlineN == 8 ? inlineN : 4), Val.GC_OBJ);
+		Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(sh, Val.SH_ID));
+		Mem.setI32(o, Val.OBJ_CAP, 0);
+		Mem.setPtr(o, Val.OBJ_SHAPE, sh);
+		Mem.setPtr(o, Val.OBJ_OVERFLOW, Ptr.nil());
+		Mem.setI64(o, Val.OBJ_PROTO, proto);
+		return o;
+	}
+
+	public static inline function newObjWithShape(proto:I64, sh:Ptr, sid:Int):Ptr {
+		var inlN = !sh.isNull() ? Mem.getI32(sh, Val.SH_INLINE_N) : 4;
+		var o = allocGc(Val.objPayloadSize(inlN), Val.GC_OBJ);
+		Mem.setI32(o, Val.OBJ_SHAPE_ID, sid);
 		Mem.setI32(o, Val.OBJ_CAP, 0);
 		Mem.setPtr(o, Val.OBJ_SHAPE, sh);
 		Mem.setPtr(o, Val.OBJ_OVERFLOW, Ptr.nil());
@@ -1486,8 +1526,9 @@ class Heap {
 	}
 
 	public static function objEnsureCap(o:Ptr, count:Int) {
-		if (count <= Val.OBJ_INLINE_N) return;
-		var need = count - Val.OBJ_INLINE_N;
+		var inlN = Mem.getI32(Mem.getPtr(o, Val.OBJ_SHAPE), Val.SH_INLINE_N);
+		if (count <= inlN) return;
+		var need = count - inlN;
 		var cap = Mem.getI32(o, Val.OBJ_CAP);
 		if (need <= cap) return;
 		var ncap = cap == 0 ? 4 : cap * 2;
@@ -1508,6 +1549,7 @@ class Heap {
 		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) == 0) return;
 		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
 		var cnt = Mem.getI32(sh, Val.SH_COUNT);
+		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
 		var d = newDict(cnt * 2 + 8);
 		// Collect keys in creation order
 		var keys:Array<Ptr> = [];
@@ -1523,7 +1565,7 @@ class Heap {
 		var intVals:Array<I64> = null;
 		while (i >= 0) {
 			var k = keys[i];
-			var v = objGetSlot(o, slot);
+			var v = objGetSlot(o, Val.encodeSlot(slot, inlN));
 			var idx = parseSmallIdx(k);
 			if (idx >= 0) {
 				if (intIdx == null) { intIdx = []; intVals = []; }

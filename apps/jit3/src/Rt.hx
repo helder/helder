@@ -723,8 +723,9 @@ class Rt {
 		Heap.objEnsureCap(o, cnt + 1);
 		Mem.setPtr(o, Val.OBJ_SHAPE, nsh);
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(nsh, Val.SH_ID));
-		Heap.objSetSlot(o, cnt, val);
-		return cnt;
+		var eslot = Val.encodeSlot(cnt, Mem.getI32(nsh, Val.SH_INLINE_N));
+		Heap.objSetSlot(o, eslot, val);
+		return eslot;
 	}
 
 	public static function fnEnsureProps(f:Ptr):Ptr {
@@ -744,7 +745,9 @@ class Rt {
 			objSetOwn(po, sConstructor, Val.ofFn(f));
 			cp = Val.ofObj(po);
 			markNonEnum(cp, sConstructor);
-			Heap.markProto(cp);
+			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+			var inlN = (pid >= 0 && pid < Ir.protos.length) ? Ir.protos[pid].ctorInlineN : 4;
+			Heap.markProto(cp, false, inlN);
 			Mem.setI64(f, Val.FN_CTOR_PROTO, cp);
 			Heap.writeBarrier(f);
 		}
@@ -753,7 +756,9 @@ class Rt {
 
 	public static function fnSetProp(f:Ptr, key:Ptr, val:I64) {
 		if (key == sPrototype) {
-			Heap.markProto(val);
+			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+			var inlN = (pid >= 0 && pid < Ir.protos.length) ? Ir.protos[pid].ctorInlineN : 4;
+			Heap.markProto(val, false, inlN);
 			Mem.setI64(f, Val.FN_CTOR_PROTO, val);
 			Heap.writeBarrierVal(f, val);
 			Heap.bumpEpoch();
@@ -1898,6 +1903,7 @@ class Rt {
 		if (cached != null) return cached;
 		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
 		var cnt = Mem.getI32(sh, Val.SH_COUNT);
+		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
 		var raw = new Array<Ptr>();
 		raw.resize(cnt);
 		var cur = sh;
@@ -1912,9 +1918,10 @@ class Rt {
 		for (sl in 0...cnt) {
 			var k = raw[sl];
 			if (k.isNull()) continue;
+			var esl = Val.encodeSlot(sl, inlN);
 			var idx = parseArrayIdx(k);
-			if (idx >= 0) idxs.push({n: idx, k: k, sl: sl});
-			else strs.push({k: k, sl: sl});
+			if (idx >= 0) idxs.push({n: idx, k: k, sl: esl});
+			else strs.push({k: k, sl: esl});
 		}
 		if (idxs.length > 1) idxs.sort((a, b) -> a.n - b.n);
 		var total = idxs.length + strs.length;
