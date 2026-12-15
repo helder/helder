@@ -1046,7 +1046,7 @@ class SsaA64 {
 				var ri = getGpr(ins.a, 0);
 				var rl = getGpr(ins.b, 1);
 				if (ins.imm == 1 && ins.c >= 0) {
-					var chk = a.newLabel(), ok = a.newLabel();
+					var chk = a.newLabel(), ok = a.newLabel(), grow = a.newLabel();
 					a.cmpR(false, ri, rl);
 					a.bcond(Asm.HS, chk);
 					a.bind(ok);
@@ -1058,9 +1058,14 @@ class SsaA64 {
 						var raPtr = getGpr(cId, 2);
 						a.ldst(true, 4, false, false, 16, raPtr, Val.ARR_CAP);
 						a.cmpR(false, rl, 16);
-						a.bcond(Asm.HS, dl);
+						a.bcond(Asm.HS, grow);
 						a.addSubI(0, false, 16, rl, 1);
 						a.ldst(false, 4, false, false, 16, raPtr, Val.ARR_LEN);
+						a.bLabel(ok);
+						a.bind(grow);
+						a.movR(true, 0, raPtr);
+						a.addSubI(0, false, 1, rl, 1);
+						callHelperPreserveCaller(JitA64.H_ARR_GROW);
 						a.bLabel(ok);
 					});
 				} else {

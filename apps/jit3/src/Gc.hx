@@ -41,6 +41,9 @@ class Gc {
 	static var lowSurvStreak:Int = 0;
 	static var highSurvStreak:Int = 0;
 	static var bypassMajorLeft:Int = 0;
+	static var curGcStart:Float = 0.0;
+	static var lastMajorEnd:Float = 0.0;
+	static var majorMultX2:Int = 5; // half-units for >32MB live: 5=2.5x .. 8=4.0x
 	static var youngProtoStart:Int = 0;
 	public static var minorTotal:Int = 0;
 	public static var majorTotal:Int = 0;
@@ -1365,7 +1368,7 @@ class Gc {
 		Heap.bytesSinceGC = (0 : I64);
 		var minNurs = (8 * 1024 * 1024 : I64);
 		var maxNurs = (32 * 1024 * 1024 : I64);
-		var maxBypass = (128 * 1024 * 1024 : I64);
+		var maxBypass = (224 * 1024 * 1024 : I64);
 		if (minor) {
 			oldBytes += promoted;
 			minorCount++;
@@ -1400,8 +1403,23 @@ class Gc {
 			Heap.liveBytes = liveBytes;
 			Heap.externalBytes = liveExt;
 			Heap.extBytesSinceGC = (0 : I64);
+			var now = haxe.Timer.stamp();
+			var thisGcMs = (now - curGcStart) * 1000.0;
+			var mutMs = lastMajorEnd > 0.0 ? (curGcStart - lastMajorEnd) * 1000.0 : 1000.0;
+			lastMajorEnd = now;
 			var totalLive = liveBytes + liveExt;
-			var nextMajor = totalLive > (32 * 1024 * 1024 : I64) ? (totalLive * (5 : I64)) >>> 1 : totalLive * (2 : I64);
+			var nextMajor:I64;
+			if (totalLive > (32 * 1024 * 1024 : I64)) {
+				if (thisGcMs * 3.0 > mutMs) {
+					if (majorMultX2 < 8) majorMultX2++;
+				} else if (thisGcMs * 8.0 < mutMs) {
+					if (majorMultX2 > 5) majorMultX2--;
+				}
+				nextMajor = (totalLive * (majorMultX2 : I64)) >>> 1;
+			} else {
+				majorMultX2 = 5;
+				nextMajor = totalLive * (2 : I64);
+			}
 			var minMajor = Heap.currentSlabBytes >= (32 * 1024 * 1024 : I64) ? (24 * 1024 * 1024 : I64) : (16 * 1024 * 1024 : I64);
 			majorThreshold = nextMajor > minMajor ? nextMajor : minMajor;
 			if (bypassMajorLeft > 0) {
@@ -1423,6 +1441,7 @@ class Gc {
 		Heap.gcInProgress = true;
 		RegExpRt.clearStrCache();
 		var t0 = haxe.Timer.stamp();
+		curGcStart = t0;
 		Heap.closeActiveSpan();
 		oldBytes += Heap.reusedOldBytes;
 		Heap.reusedOldBytes = (0 : I64);

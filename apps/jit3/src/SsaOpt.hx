@@ -147,6 +147,11 @@ class SsaOpt {
 				b.termCmp = cond.imm;
 				b.termA = cond.a;
 				b.termB = cond.b;
+			} else if (cond.op == SsaOp.CMP_F64) {
+				b.term = SsaTerm.BRANCH_F64;
+				b.termCmp = cond.imm;
+				b.termA = cond.a;
+				b.termB = cond.b;
 			} else if (cond.op == SsaOp.LNOT_BOOL && cond.a >= 0) {
 				var inner = fn.insts[cond.a];
 				if (inner.op == SsaOp.CMP_I32) {

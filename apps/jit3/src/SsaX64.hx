@@ -927,7 +927,7 @@ class SsaX64 {
 				var ri = getGpr(ins.a, Asm.RAX);
 				var rl = getGpr(ins.b, Asm.RCX);
 				if (ins.imm == 1 && ins.c >= 0) {
-					var chk = a.newLabel(), ok = a.newLabel();
+					var chk = a.newLabel(), ok = a.newLabel(), grow = a.newLabel();
 					a.aluRR(Asm.CMP, 4, ri, rl);
 					a.jcc(CC.AE, chk);
 					a.bind(ok);
@@ -938,10 +938,19 @@ class SsaX64 {
 						a.jcc(CC.NE, dl);
 						var raPtr = getGpr(cId, Asm.RDX);
 						a.aluRM(Asm.CMP, 4, rl, new M(raPtr, Val.ARR_CAP));
-						a.jcc(CC.AE, dl);
+						a.jcc(CC.AE, grow);
 						a.movRR(4, Asm.R11, rl);
 						a.aluRI(Asm.ADD, 4, Asm.R11, 1);
 						a.store(4, new M(raPtr, Val.ARR_LEN), Asm.R11);
+						a.jmp(ok);
+						a.bind(grow);
+						var saved = saveCallerRegs();
+						a.movRR(4, Asm.R11, rl);
+						a.aluRI(Asm.ADD, 4, Asm.R11, 1);
+						a.movRR(8, argReg(0), raPtr);
+						a.movRR(4, argReg(1), Asm.R11);
+						callHelper(JitA64.H_ARR_GROW);
+						restoreCallerRegs(saved);
 						a.jmp(ok);
 					});
 				} else {
@@ -3305,7 +3314,7 @@ class SsaX64 {
 					a.jcc(intCC(b.termCmp), trueTarget);
 				} else if (b.term == SsaTerm.BRANCH_F64) {
 					var f1 = getFpr(b.termA, Asm.XMM0), f2 = getFpr(b.termB, Asm.XMM0 + 1);
-					var isNeg = b.termCmp >= SsaCmp.NLT;
+					var isNeg = b.termCmp >= SsaCmp.NLT || b.termCmp == SsaCmp.NEQ;
 					var fallL = a.newLabel();
 					a.ucomisdRR(f1, f2);
 					a.jcc(CC.P, isNeg ? trueTarget : fallL);

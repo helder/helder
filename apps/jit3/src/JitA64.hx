@@ -180,7 +180,8 @@ class JitA64 {
 	public static inline var H_NEW_ARR_LEN         = 79;
 	public static inline var H_STR_SPLIT           = 80;
 	public static inline var H_STR_MATCH           = 81;
-	public static inline var H_TOTAL               = 82;
+	public static inline var H_ARR_GROW            = 82;
+	public static inline var H_TOTAL               = 83;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -286,6 +287,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_NEW_ARR_LEN * 8, Callback.addr(hNewArrLen));
 		Mem.setPtr(helpersTable, H_STR_SPLIT * 8, Callback.addr(hStrSplit));
 		Mem.setPtr(helpersTable, H_STR_MATCH * 8, Callback.addr(hStrMatch));
+		Mem.setPtr(helpersTable, H_ARR_GROW * 8, Callback.addr(hArrGrow));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -673,6 +675,10 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hDelElem(o:I64, k:I64):I64 return Rt.delElem(o, k);
 	@:hxmc.callback @:hxmc.fast static function hStrSplit(s:I64, sep:I64):I64 return Rt.strSplit1(s, sep);
 	@:hxmc.callback @:hxmc.fast static function hStrMatch(s:I64, pat:I64):I64 return Rt.strMatch1(s, pat);
+	@:hxmc.callback @:hxmc.fast static function hArrGrow(a:Ptr, needCap:Int):Void {
+		Heap.arrGrow(a, needCap);
+		Mem.setI32(a, Val.ARR_LEN, needCap);
+	}
 	@:hxmc.callback @:hxmc.fast static function hToStr(v:I64):I64 {
 		if (Val.isStr(v)) return v;
 		if (Val.isInt(v)) return Val.ofStr(Rt.intToStrPtr(Val.asInt(v)));
