@@ -62,22 +62,29 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
     '--custom-target', `hxmc=${base}`
   ]
   const t0 = Date.now()
-  // A checkout of the hxmc submodule built (`make -C hxmc hxmc`): its tool, whose compiler
+  // A checkout of the hxmc submodule built (`make -C hxmc hxmc` or `hxmc/bin/port/haxe`): its compiler
   // matches jit3's sources (@:hxmc.fast callbacks without a GC-region wrapper), else npm's.
   const tool = path.join(ROOT, 'hxmc/bin/hxmc/hxmc')
-  const useLocal = !process.env.HXMC_USE_NPM && fs.existsSync(tool)
+  const localPort = path.join(ROOT, 'hxmc/bin/port/haxe')
+  const useTool = !process.env.HXMC_USE_NPM && fs.existsSync(tool)
+  const usePort = !process.env.HXMC_USE_NPM && !useTool && fs.existsSync(localPort)
+  const upstreamStd = path.join(ROOT, 'hxmc/haxe/upstream/std')
+  const npmStd = path.join(ROOT, 'node_modules/@hxmc/cli/haxe/upstream/std')
   const env = {
     ...process.env,
     ...(symbols ? {HXMC_SYMBOLS: '1'} : {}),
-    ...(useLocal ? {
-      HAXE_STD_PATH: process.env.HAXE_STD_PATH || path.join(ROOT, 'hxmc/haxe/upstream/std'),
+    ...((useTool || usePort) ? {
+      HAXE_STD_PATH: process.env.HAXE_STD_PATH || (fs.existsSync(upstreamStd) ? upstreamStd : npmStd),
       HXMC_RT_DIR: process.env.HXMC_RT_DIR || path.join(ROOT, 'hxmc/bin/hxmc/rt')
     } : {})
   }
-  const res = useLocal
+  const res = useTool
     ? spawnSync(tool, [base, ...args.slice(0, -2), '-cp', path.join(ROOT, 'hxmc/bin/hxmc/std'), '--custom-target', 'hxmc'],
       {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
-    : spawnSync(process.execPath, [path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs'), ...args], {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
+    : usePort
+      ? spawnSync(localPort, ['-cp', path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/hxmc-std'), ...args],
+        {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
+      : spawnSync(process.execPath, [path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs'), ...args], {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
   if (res.status !== 0) {
     process.stderr.write((res.stdout || '') + (res.stderr || ''))
     throw new Error('helder-jit3: build failed')
