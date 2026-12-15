@@ -113,13 +113,13 @@ class SsaX64 {
 		};
 	}
 
-	inline function emitRematGpr(dst:Int, valId:Int) {
+	function emitRematGpr(dst:Int, valId:Int) {
 		var ci = fn.insts[valId];
 		if (ci.op == SsaOp.CONST_I32) a.movRI(4, dst, ci.imm)
 		else movI64(dst, ci.imm64);
 	}
 
-	inline function emitRematFpr(dst:Int, valId:Int) {
+	function emitRematFpr(dst:Int, valId:Int) {
 		movI64(Asm.R11, fn.insts[valId].imm64);
 		a.movqXR(dst, Asm.R11);
 	}

@@ -860,6 +860,12 @@ class SsaOpt {
 							key = "gpp:" + shapeEp + ":" + baseSlotEp + ":" + ins.a + ":" + ins.imm + ":" + pid;
 						}
 					case SsaOp.GUARD_FN_PID:
+						var ai = fn.insts[ins.a];
+						if (ai.op == SsaOp.CONST_VAL && Val.isFn(ai.imm64) && Mem.getI32(Val.asPtr(ai.imm64), Val.FN_PROTO_ID) == ins.imm) {
+							ins.dead = true;
+							anyDead = true;
+							continue;
+						}
 						key = "gf:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 						noResultGuard = true;
 					case SsaOp.GUARD_CTOR_SHAPE:

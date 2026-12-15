@@ -757,6 +757,7 @@ class SsaBuilder {
 		// 5. Pre-allocate pruned Phis for merge/loop-header blocks, and initial PARAMs in block 0
 		var entryDefs:Array<Array<Int>> = [for (_ in 0...nb) [for (_ in 0...nreg) -1]];
 		var exitDefs:Array<Array<Int>> = [for (_ in 0...nb) [for (_ in 0...nreg) -1]];
+		var anyEarlyDeopt = false;
 		var phiVreg:Map<Int, Int> = new Map(); // phi inst.id -> bytecode vreg
 
 		var b0 = fn.blocks[0];
@@ -1325,6 +1326,12 @@ class SsaBuilder {
 									var r = fn.addInst(b, SsaOp.CMP_F64, SsaRep.BOOL);
 									r.a = fa; r.b = fb; r.imm = op == IrOp.EQ ? SsaCmp.EQ : SsaCmp.NEQ;
 									cur[ra] = boxIfNeeded(r.id);
+								} else if (!p.hasDeoptedPc(pc) && p.deoptCount < 4) {
+									var ea = ensureI32(va, pc);
+									var eb = ensureI32(vb, pc);
+									var r = fn.addInst(b, SsaOp.CMP_I32, SsaRep.BOOL);
+									r.a = ea; r.b = eb; r.imm = op == IrOp.EQ ? SsaCmp.EQ : SsaCmp.NEQ;
+									cur[ra] = boxIfNeeded(r.id);
 								} else {
 									var r = fn.addInst(b, SsaOp.LOOSE_EQ_H, SsaRep.BOOL);
 									r.a = boxIfNeeded(va); r.b = boxIfNeeded(vb);
@@ -1363,7 +1370,7 @@ class SsaBuilder {
 							cur[ra] = boxIfNeeded(al.id);
 						} else {
 						var objV = boxIfNeeded(rawObj);
-						if (cnt == 1 && !p.hasDeoptedPc(pc)) {
+						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
 							var sid = Mem.getI32(ic, Val.PIC_WAYS);
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							if (sid > 0 && sl >= 0) {
@@ -1387,7 +1394,7 @@ class SsaBuilder {
 								gp.a = objV; gp.imm = c;
 								cur[ra] = gp.id;
 							}
-						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && !p.hasDeoptedPc(pc)) {
+						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
 							var sids:Array<Int> = [];
 							var firstSl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var firstVal = Mem.getI64(ic, Val.PIC_WAYS + 8);
@@ -1445,9 +1452,22 @@ class SsaBuilder {
 								cur[ra] = gp.id;
 							}
 						} else if (nameKey == Rt.sLength) {
-							var gl = fn.addInst(b, SsaOp.GET_LEN_IC, SsaRep.VAL);
-							gl.a = objV;
-							cur[ra] = gl.id;
+							if (!p.hasDeoptedPc(pc) && cnt == 0) {
+								var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
+								g.a = objV; g.imm = -1; g.deoptId = deoptAt(pc);
+								var ln = fn.addInst(b, SsaOp.LOAD_ARR_LEN, SsaRep.I32);
+								ln.a = g.id;
+								cur[ra] = boxIfNeeded(ln.id);
+							} else {
+								var gl = fn.addInst(b, SsaOp.GET_LEN_IC, SsaRep.VAL);
+								gl.a = objV;
+								cur[ra] = gl.id;
+							}
+						} else if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4) {
+							b.term = SsaTerm.DEOPT;
+							b.termDeopt = deoptAt(pc);
+							anyEarlyDeopt = true;
+							break;
 						} else {
 							var gp = fn.addInst(b, SsaOp.GET_PROP_IC, SsaRep.VAL);
 							gp.a = objV; gp.imm = c;
@@ -1471,7 +1491,7 @@ class SsaBuilder {
 						var ic = p.propIcs.add(c * Val.PIC_SIZE);
 						var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 						var specialized = false;
-						if (cnt == 1 && !p.hasDeoptedPc(pc)) {
+						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
 							var sid = Mem.getI32(ic, Val.PIC_WAYS);
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var dstSh = Mem.getPtr(ic, Val.PIC_WAYS + 8);
@@ -1490,7 +1510,7 @@ class SsaBuilder {
 								st.imm64 = dstSh.toI64();
 								specialized = true;
 							}
-						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && !p.hasDeoptedPc(pc)) {
+						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
 							var sids:Array<Int> = [];
 							var firstSl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var ok = firstSl >= 0;
@@ -1514,6 +1534,12 @@ class SsaBuilder {
 							}
 						}
 						if (!specialized) {
+							if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4) {
+								b.term = SsaTerm.DEOPT;
+								b.termDeopt = deoptAt(pc);
+								anyEarlyDeopt = true;
+								break;
+							}
 							var sp = fn.addInst(b, SsaOp.SET_PROP_IC, SsaRep.VAL);
 							sp.a = objV; sp.b = valV; sp.imm = c;
 						}
@@ -1526,7 +1552,7 @@ class SsaBuilder {
 							cur[ra] = boxIfNeeded(al.id);
 						} else {
 						var objV = boxIfNeeded(rawObj);
-						if (isArrVreg[rb] && !p.hasDeoptedPc1(pc)) {
+						if (!p.hasDeoptedPc1(pc) && (isArrVreg[rb] || p.deoptCount < 4)) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
 							g.a = objV; g.imm = -1; g.deoptId = deoptAt(pc);
 							var ln = fn.addInst(b, SsaOp.LOAD_ARR_LEN, SsaRep.I32);
@@ -2039,6 +2065,57 @@ class SsaBuilder {
 					phi.args[off + pi] = srcId;
 				}
 			}
+		}
+
+		// 7b. Prune dead outgoing CFG edges from early soft-DEOPT blocks (e.g. cold cnt==0 PropICs)
+		if (anyEarlyDeopt) {
+			var subst = [for (_ in 0...fn.insts.length) -1];
+			var anySub = false;
+			for (bid in fn.rpo) {
+				var b = fn.blocks[bid];
+				if (b.term != SsaTerm.DEOPT || b.succs.length == 0) continue;
+				for (sid in b.succs) {
+					var sb = fn.blocks[sid];
+					var pi = sb.preds.indexOf(bid);
+					if (pi >= 0) {
+						sb.preds.splice(pi, 1);
+						var off = (sid == 0 && hasEntryBackEdge) ? 1 : 0;
+						for (phi in sb.phis) {
+							if (off + pi < phi.args.length) phi.args.splice(off + pi, 1);
+						}
+					}
+				}
+				b.succs = [];
+			}
+			for (bid in fn.rpo) {
+				var b = fn.blocks[bid];
+				if (b.phis.length == 0) continue;
+				var keepPhis:Array<SsaInst> = [];
+				for (phi in b.phis) {
+					if (phi.args.length == 1) {
+						subst[phi.id] = phi.args[0];
+						phi.dead = true;
+						anySub = true;
+					} else {
+						keepPhis.push(phi);
+					}
+				}
+				b.phis = keepPhis;
+			}
+			if (anySub) replaceAll(fn, subst);
+			// Recompute reachable RPO after pruning dead edges
+			for (b in fn.blocks) b.rpoIdx = -1;
+			var vis2 = [for (_ in 0...nb) false];
+			var post2:Array<Int> = [];
+			function dfs2(u:Int) {
+				vis2[u] = true;
+				for (s in fn.blocks[u].succs) if (!vis2[s]) dfs2(s);
+				post2.push(u);
+			}
+			dfs2(0);
+			post2.reverse();
+			fn.rpo = post2;
+			for (i in 0...fn.rpo.length) fn.blocks[fn.rpo[i]].rpoIdx = i;
 		}
 
 		// 8. Refine Phi representations on raw SSA (for clean inlining & optimization)

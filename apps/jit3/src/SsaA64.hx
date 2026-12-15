@@ -182,13 +182,13 @@ class SsaA64 {
 
 	inline function spillOff(loc:Int):Int return -((-loc) * 8); // loc=-1 -> -8, loc=-2 -> -16
 
-	inline function emitRematGpr(dst:Int, valId:Int) {
+	function emitRematGpr(dst:Int, valId:Int) {
 		var ci = fn.insts[valId];
 		if (ci.op == SsaOp.CONST_I32) a.movI(false, dst, ci.imm, 0)
 		else movI64(dst, ci.imm64);
 	}
 
-	inline function emitRematFpr(dst:Int, valId:Int) {
+	function emitRematFpr(dst:Int, valId:Int) {
 		movI64(16, fn.insts[valId].imm64);
 		a.fmovFromGpr(dst, 16);
 	}
