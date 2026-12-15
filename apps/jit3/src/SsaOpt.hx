@@ -1300,6 +1300,21 @@ class SsaOpt {
 						var keys = [for (k in slotEp.keys()) k];
 						for (k in keys) setSlotEp(k, baseSlotEp);
 					}
+					if (b.preds.length == 2 && (dk & KILL_SHAPE) == 0) {
+						var p0 = fn.blocks[b.preds[0]];
+						var p1 = fn.blocks[b.preds[1]];
+						var ok0 = (p0.term == SsaTerm.BRANCH_OBJ_SHAPE && p0.termT0 == bid) || (p0.term == SsaTerm.JUMP && p0.termA >= 0 && p0.termCmp > 0);
+						var ok1 = (p1.term == SsaTerm.BRANCH_OBJ_SHAPE && p1.termT0 == bid) || (p1.term == SsaTerm.JUMP && p1.termA >= 0 && p1.termCmp > 0);
+						if (ok0 && ok1) {
+							var g0 = resolve(p0.termA);
+							var g1 = resolve(p1.termA);
+							if (g0 >= 0 && g0 == g1 && fn.insts[g0].op == SsaOp.GUARD_OBJ_SHAPES) {
+								var s0 = p0.termCmp, s1 = p1.termCmp;
+								var recv = resolve(fn.insts[g0].a);
+								pushObjGuard(shapeEp + ":" + recv, g0, s0 == s1 ? [s0] : (s0 < s1 ? [s0, s1] : [s1, s0]));
+							}
+						}
+					}
 				}
 			}
 
@@ -1386,19 +1401,26 @@ class SsaOpt {
 					case SsaOp.INSTANCEOF_FAST:
 						key = "iof:" + shapeEp + ":" + ins.a + ":" + ins.b;
 					case SsaOp.GUARD_OBJ_SHAPE:
-						if (localShape.exists(ins.a) && localShape.get(ins.a) == ins.imm) {
-							var lptr = localPtr.get(ins.a);
-							if (lptr >= 0) {
-								subst[ins.id] = lptr;
-								anySubst = true;
-								ins.dead = true;
-								anyDead = true;
-								continue;
-							} else {
-								ins.imm2 = 1; // proven fresh-object shape: untag-only!
-								ins.deoptId = -1;
+						if (localShape.exists(ins.a)) {
+							var lsid = localShape.get(ins.a);
+							if (lsid == 0) {
+								// First GUARD_OBJ_SHAPE on fresh ALLOC_CTOR_OBJ: keep guard to verify dynamic root shape, then track!
 								setLocal(ins.a, ins.imm, ins.id);
 								ptrToObj.set(ins.id, ins.a);
+							} else if (lsid == ins.imm) {
+								var lptr = localPtr.get(ins.a);
+								if (lptr >= 0) {
+									subst[ins.id] = lptr;
+									anySubst = true;
+									ins.dead = true;
+									anyDead = true;
+									continue;
+								} else {
+									ins.imm2 = 1; // proven fresh-object shape: untag-only!
+									ins.deoptId = -1;
+									setLocal(ins.a, ins.imm, ins.id);
+									ptrToObj.set(ins.id, ins.a);
+								}
 							}
 						}
 						key = "gs:" + shapeEp + ":" + ins.a + ":" + ins.imm;
@@ -1492,7 +1514,7 @@ class SsaOpt {
 						key = "gpo:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 						noResultGuard = true;
 					case SsaOp.GUARD_FN_PLAIN:
-						key = "gfp:" + shapeEp + ":" + ins.a;
+						key = "gfp:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 						noResultGuard = true;
 					case SsaOp.GUARD_ARR_PLAIN:
 						key = "gap:" + shapeEp + ":" + ins.a;
@@ -1597,7 +1619,10 @@ class SsaOpt {
 					case SsaOp.NEW_OBJ_H:
 						var rsh = ins.imm == 2 ? Val.Heap.rootShape2 : (ins.imm == 8 ? Val.Heap.rootShape8 : Val.Heap.rootShape);
 						setLocal(ins.id, Mem.getI32(rsh, Val.SH_ID), -1);
-					case SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
+					case SsaOp.ALLOC_CTOR_OBJ:
+						escapeLocal(ins.a); escapeLocal(ins.b);
+						setLocal(ins.id, 0, -1);
+					case SsaOp.NEW_ARR_H:
 						escapeLocal(ins.a); escapeLocal(ins.b);
 						if (ins.args != null) for (av in ins.args) escapeLocal(av);
 					case _:

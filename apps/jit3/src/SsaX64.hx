@@ -953,7 +953,14 @@ class SsaX64 {
 				checkTag(Asm.RAX, 6); a.jcc(CC.NE, deopt);
 				untagPtr(Asm.RAX, Asm.RAX);
 				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROPS));
-				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
+				if (ins.imm == 0) {
+					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
+				} else {
+					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
+					a.load(4, Asm.RCX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+					a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
+					a.jcc(CC.NE, deopt);
+				}
 				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROTO));
 				movI64(Asm.RDX, Val.NULL());
 				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX);

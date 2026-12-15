@@ -1098,7 +1098,15 @@ class SsaA64 {
 				a.bcond(Asm.NE, deopt);
 				a.logicI(0, true, 16, s, -1, 0xFFFF);
 				ldr64(17, 16, Val.FN_PROPS);
-				a.cbz(true, 17, deopt, true); // FN_PROPS != 0 -> deopt
+				if (ins.imm == 0) {
+					a.cbz(true, 17, deopt, true); // FN_PROPS != 0 -> deopt
+				} else {
+					a.cbz(true, 17, deopt); // FN_PROPS == 0 -> deopt
+					a.ldst(true, 4, false, false, 17, 17, Val.OBJ_SHAPE_ID);
+					if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
+					else { a.movI(false, 1, ins.imm, 0); a.cmpR(false, 17, 1); }
+					a.bcond(Asm.NE, deopt);
+				}
 				ldr64(17, 16, Val.FN_PROTO);
 				movI64(16, Val.NULL());
 				a.cmpR(true, 17, 16);

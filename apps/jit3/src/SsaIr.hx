@@ -1475,7 +1475,17 @@ class SsaBuilder {
 								}
 							} else if (sid == -6 && sl == -1) {
 								var g = fn.addInst(b, SsaOp.GUARD_FN_PLAIN, SsaRep.VAL);
-								g.a = objV; g.deoptId = deoptAt(pc);
+								g.a = objV; g.imm = 0; g.deoptId = deoptAt(pc);
+								var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+								ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+								var pval = Mem.getI64(ic, Val.PIC_WAYS + 8);
+								Gc.jitPinnedVals.push(pval);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = pval;
+								cur[ra] = cv.id;
+							} else if (sid <= -10000 && sid > -100000000 && sl == -1) {
+								var g = fn.addInst(b, SsaOp.GUARD_FN_PLAIN, SsaRep.VAL);
+								g.a = objV; g.imm = -10000 - sid; g.deoptId = deoptAt(pc);
 								var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
 								ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
 								var pval = Mem.getI64(ic, Val.PIC_WAYS + 8);
