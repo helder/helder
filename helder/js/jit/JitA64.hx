@@ -190,7 +190,8 @@ class JitA64 {
 	public static inline var H_DEF_METH_COMP       = 86;
 	public static inline var H_ITER_CLOSE          = 87;
 	public static inline var H_TIER_UP             = 88; // (pid) from a Tier-1 prologue every 1024 calls
-	public static inline var H_TOTAL               = 89;
+	public static inline var H_NEW_CLOSURE         = 89; // (childPid) -> Fn with an empty upvals array, for Tier 2 to fill
+	public static inline var H_TOTAL               = 90;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -303,6 +304,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_TO_PROPKEY * 8, Callback.addr(hToPropKey));
 		Mem.setPtr(helpersTable, H_DEF_METH_COMP * 8, Callback.addr(hDefMethComp));
 		Mem.setPtr(helpersTable, H_ITER_CLOSE * 8, Callback.addr(hIterClose));
+		Mem.setPtr(helpersTable, H_NEW_CLOSURE * 8, Callback.addr(hNewClosure));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -683,6 +685,14 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hClosure(childPid:Int, parentPid:Int, regs:Ptr, fn:Ptr):I64 {
 		prof(22);
 		return Vm.makeClosure(childPid, Ir.protos[parentPid], regs, Mem.getPtr(fn, Val.FN_UPVALS));
+	}
+	// Vm.makeClosure's function before its upvals are set: the caller stores every one of them
+	// (the cells it captures, its own upvals) before anything can run or collect.
+	@:hxmc.callback @:hxmc.fast static function hNewClosure(childPid:Int):I64 {
+		prof(22);
+		var p = Ir.protos[childPid];
+		var nup = p.closureVars.length;
+		return Val.ofFn(Heap.newFn(childPid, p.argCount, p.meta, nup > 0 ? Heap.newUpvals(nup) : Ptr.nil(), Val.NULL()));
 	}
 	@:hxmc.callback @:hxmc.fast static function hTypeof(v:I64):I64 return Rt.typeofVal(v);
 	@:hxmc.callback @:hxmc.fast static function hInOp(k:I64, o:I64):I64 return Val.ofBool(Rt.inOp(k, o));

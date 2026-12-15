@@ -183,7 +183,7 @@ class SsaOpt {
 				}
 				if (ins.deoptId >= 0 || SsaOp.isCall(ins.op)
 					|| ins.op == SsaOp.LOAD_SLOT || ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES
-					|| ins.op == SsaOp.GET_PROP_POLY || ins.op == SsaOp.STORE_GLOB || ins.op == SsaOp.STORE_UPVAL
+					|| ins.op == SsaOp.GET_PROP_POLY || ins.op == SsaOp.STORE_GLOB || ins.op == SsaOp.STORE_UPVAL || ins.op == SsaOp.STORE_CELL
 					|| ins.op == SsaOp.STORE_ARR_VAL || ins.op == SsaOp.STORE_ARR_INT_HOLEY) {
 					lastShapeStore.clear();
 				}
@@ -862,11 +862,12 @@ class SsaOpt {
 						if (ins.imm == 1) L.killMask |= KILL_ARR_META;
 					case SsaOp.STORE_GLOB:
 						L.killMask |= KILL_GLOB;
-					case SsaOp.STORE_UPVAL:
+					case SsaOp.STORE_UPVAL | SsaOp.STORE_CELL:
+						// (cells and upvals share one class: a cell made here can be an inlined closure's upval)
 						L.killMask |= KILL_UPVAL;
 					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
 						// Packed array element stores do NOT mutate arr.len, arr.data, shapes, or object slots!
-					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
+					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ | SsaOp.NEW_CELL_H | SsaOp.CLOSURE_H:
 						// Allocation does not mutate existing objects/arrays/globals!
 					case _:
 						if (SsaOp.isCall(ins.op)) {
@@ -1384,7 +1385,7 @@ class SsaOpt {
 									needsGuardDeopt = true;
 								}
 
-							case SsaOp.LOAD_UPVAL:
+							case SsaOp.LOAD_UPVAL | SsaOp.LOAD_CELL:
 								eligible = (L.killMask & KILL_UPVAL) == 0;
 
 							case _:
@@ -1522,11 +1523,11 @@ class SsaOpt {
 						if (ins.imm == 1) km |= KILL_ARR_META;
 					case SsaOp.STORE_GLOB:
 						km |= KILL_GLOB;
-					case SsaOp.STORE_UPVAL:
+					case SsaOp.STORE_UPVAL | SsaOp.STORE_CELL:
 						km |= KILL_UPVAL;
 					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
 						km |= KILL_ELEM;
-					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
+					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ | SsaOp.NEW_CELL_H | SsaOp.CLOSURE_H:
 					case _:
 						if (SsaOp.isCall(ins.op)) km |= KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_UPVAL | KILL_ANY_SLOT | KILL_ELEM;
 				}
@@ -1938,6 +1939,8 @@ class SsaOpt {
 						key = "lg:" + globEp + ":" + ins.imm;
 					case SsaOp.LOAD_UPVAL:
 						key = "lu:" + upvalEp + ":" + ins.imm;
+					case SsaOp.LOAD_CELL:
+						key = "lc:" + upvalEp + ":" + ins.a;
 					case SsaOp.SELECT:
 						if (ins.b == ins.c) {
 							subst[ins.id] = ins.b;
@@ -2004,6 +2007,16 @@ class SsaOpt {
 						escapeLocal(ins.a);
 						upvalEp = ++nextEpoch;
 						putScoped("lu:" + upvalEp + ":" + ins.imm, ins.a);
+					case SsaOp.STORE_CELL:
+						escapeLocal(ins.b);
+						upvalEp = ++nextEpoch;
+						putScoped("lc:" + upvalEp + ":" + ins.a, ins.b);
+					case SsaOp.NEW_CELL_H:
+						// (a new cell: nothing else changes; its value is known until the next cell write)
+						escapeLocal(ins.a);
+						putScoped("lc:" + upvalEp + ":" + ins.id, ins.a);
+					case SsaOp.CLOSURE_H:
+						if (ins.args != null) for (av in ins.args) escapeLocal(av);
 					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
 						escapeLocal(ins.c);
 						elemEp = ++nextEpoch;

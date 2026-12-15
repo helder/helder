@@ -573,7 +573,7 @@ class SsaX64 {
 						if ((cs & 0x80) != 0) a.movsdRM(r, new M(Asm.RBP, off)) else a.load(8, r, new M(Asm.RBP, off));
 					}
 				}
-				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H) {
+				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H || ins.op == SsaOp.NEW_CELL_H) {
 					wbObj0 = ins.id; wbObj1 = -1;
 				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV) && (ins.a == wbObj0 || ins.a == wbObj1)) {
 					wbObj1 = wbObj0; wbObj0 = ins.id;
@@ -3081,6 +3081,116 @@ class SsaX64 {
 				a.load(8, Asm.RCX, new M(Asm.RCX, ins.imm * 8));
 				a.store(8, new M(Asm.RCX, 0), rv);
 				emitWb(Asm.RCX, ins.a);
+
+			case SsaOp.NEW_CELL_H:
+				var slow = a.newLabel(), done = a.newLabel();
+				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+				a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
+				a.lea(8, Asm.RDX, new M(Asm.RAX, Val.GC_CELL_ALLOC));
+				a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
+				a.jcc(CC.A, slow);
+				a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
+				a.movRI64(Asm.RDX, Val.GC_CELL_ALLOC, Val.GC_CELL);
+				a.store(8, new M(Asm.RAX, 0), Asm.RDX);
+				var rv = getGpr(ins.a, Asm.RDX);
+				a.store(8, new M(Asm.RAX, Val.GC_HDR), rv);
+				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR);
+				movI64(Asm.RDX, Val.TAG_CELL());
+				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
+				a.bind(done);
+				putGpr(ins.id, Asm.RAX);
+				cold.push(() -> {
+					a.bind(slow);
+					var saved = saveCallerRegs();
+					getGprIn(ins.a, argReg(0));
+					callHelper(JitA64.H_NEW_CELL);
+					restoreCallerRegs(saved);
+					a.jmp(done);
+				});
+
+			case SsaOp.LOAD_CELL:
+				var rc = getGpr(ins.a, Asm.RCX);
+				untagPtr(Asm.RCX, rc);
+				var d = gdst(ins.id);
+				a.load(8, d, new M(Asm.RCX, 0));
+				putGpr(ins.id, d);
+
+			case SsaOp.STORE_CELL:
+				var rc = getGpr(ins.a, Asm.RCX);
+				untagPtr(Asm.RCX, rc);
+				var rv = getGpr(ins.b, Asm.RDX);
+				a.store(8, new M(Asm.RCX, 0), rv);
+				emitWb(Asm.RCX, ins.b, ins.a, rv);
+
+			case SsaOp.CLOSURE_H:
+				// Vm.makeClosure: Fn + upvals in one bump (cold H_NEW_CLOSURE), then the upvals: the
+				// captured cells (ins.args, all proven cells) and this function's own upvals
+				var childP = Ir.protos[ins.imm];
+				var nup = childP.closureVars.length;
+				var upvAlloc = nup > 0 ? Val.GC_HDR + nup * 8 : 0;
+				var allocSz = Val.GC_FN_ALLOC + upvAlloc;
+				var slow = a.newLabel(), fill = a.newLabel();
+				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+				a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
+				a.lea(8, Asm.RDX, new M(Asm.RAX, allocSz));
+				a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
+				a.jcc(CC.A, slow);
+				a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
+				a.movRI64(Asm.RDX, Val.GC_FN_ALLOC, Val.GC_FN);
+				a.store(8, new M(Asm.RAX, 0), Asm.RDX);
+				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Fn*
+				a.storeI(4, new M(Asm.RAX, Val.FN_PROTO_ID), ins.imm);
+				a.storeI(4, new M(Asm.RAX, Val.FN_ARITY), childP.argCount);
+				movPtr(Asm.RDX, childP.meta);
+				a.store(8, new M(Asm.RAX, Val.FN_META), Asm.RDX);
+				a.storeI(8, new M(Asm.RAX, Val.FN_PROPS), 0);
+				a.storeI(8, new M(Asm.RAX, Val.FN_CTOR_SHAPE), 0);
+				movI64(Asm.RDX, Val.NULL());
+				a.store(8, new M(Asm.RAX, Val.FN_CTOR_PROTO), Asm.RDX);
+				a.store(8, new M(Asm.RAX, Val.FN_PROTO), Asm.RDX);
+				a.store(8, new M(Asm.RAX, Val.FN_HOME), Asm.RDX);
+				if (nup > 0) {
+					a.lea(8, Asm.RCX, new M(Asm.RAX, Val.FN_SIZE)); // upvals header
+					a.movRI64(Asm.RDX, upvAlloc, Val.GC_UPVALS);
+					a.store(8, new M(Asm.RCX, 0), Asm.RDX);
+					a.aluRI(Asm.ADD, 8, Asm.RCX, Val.GC_HDR); // RCX = upvals
+					a.store(8, new M(Asm.RAX, Val.FN_UPVALS), Asm.RCX);
+				} else {
+					a.storeI(8, new M(Asm.RAX, Val.FN_UPVALS), 0);
+				}
+				a.bind(fill);
+				var k = 0;
+				var parentLoaded = false;
+				for (i in 0...nup) {
+					var cv = childP.closureVars[i];
+					if (cv.isLocal) {
+						var r = getGpr(ins.args[k++], Asm.RDX);
+						untagPtr(Asm.RDX, r);
+					} else {
+						if (!parentLoaded) {
+							a.load(8, Asm.R11, new M(Asm.RBP, slotFn()));
+							a.load(8, Asm.R11, new M(Asm.R11, Val.FN_UPVALS));
+							parentLoaded = true;
+						}
+						a.load(8, Asm.RDX, new M(Asm.R11, cv.varIdx * 8));
+					}
+					a.store(8, new M(Asm.RCX, i * 8), Asm.RDX);
+				}
+				movI64(Asm.RDX, Val.TAG_FN());
+				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
+				putGpr(ins.id, Asm.RAX);
+				cold.push(() -> {
+					a.bind(slow);
+					var saved = saveCallerRegs();
+					a.movRI(4, argReg(0), ins.imm);
+					callHelper(JitA64.H_NEW_CLOSURE);
+					restoreCallerRegs(saved);
+					untagPtr(Asm.RAX, Asm.RAX);
+					if (nup > 0) a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_UPVALS));
+					a.jmp(fill);
+				});
 
 			case SsaOp.CALL_IC:
 				emitCall(ins);

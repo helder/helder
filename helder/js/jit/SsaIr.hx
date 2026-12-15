@@ -165,6 +165,11 @@ class SsaOp {
 	public static inline var GUARD_FN_PLAIN       = 125; // a = VAL, deoptId (guard T_FN, FN_PROPS==0, FN_PROTO==NULL)
 	public static inline var GUARD_ARR_PLAIN      = 126; // a = VAL, deoptId (guard T_ARR, ARR_FLAGS==0)
 	public static inline var LOAD_ARR_INT_HOLEY_I32 = 127; // LOAD_ARR_INT_HOLEY fused with the convert after it -> I32; imm 0 = as UNBOX_I32, 1 = as TO_I32_TRUNC (deoptId: the load's)
+	// Cells (a captured local lives in a vreg as a TAG_CELL value; these ops only ever see a proven cell)
+	public static inline var NEW_CELL_H           = 128; // a = init(VAL) -> VAL(cell) (inline bump, cold H_NEW_CELL)
+	public static inline var LOAD_CELL            = 129; // a = cell(VAL) -> VAL
+	public static inline var STORE_CELL           = 130; // a = cell(VAL), b = VAL (write barrier)
+	public static inline var CLOSURE_H            = 131; // imm = child protoId, args = cells(VAL) of its local captures in closureVars order -> VAL(fn)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -184,7 +189,8 @@ class SsaOp {
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
 			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ
 			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST
-			|| op == POW_F64 || op == MOD_F64 || op == STR_ADD3;
+			|| op == POW_F64 || op == MOD_F64 || op == STR_ADD3
+			|| op == NEW_CELL_H || op == CLOSURE_H;
 	}
 
 	public static function isInlineNewArr(fn:SsaFunc, ins:SsaInst):Bool {
@@ -201,14 +207,15 @@ class SsaOp {
 	public static function clobbersCallerRegsInst(fn:SsaFunc, ins:SsaInst):Bool {
 		var op = ins.op;
 		if (!isCall(op)) return false;
-		if (op == NEW_OBJ_H || op == ALLOC_CTOR_OBJ || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == STR_ADD3) return false;
+		if (op == NEW_OBJ_H || op == ALLOC_CTOR_OBJ || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == STR_ADD3
+			|| op == NEW_CELL_H || op == CLOSURE_H) return false;
 		if (op == NEW_ARR_H && isInlineNewArr(fn, ins)) return false;
 		return true;
 	}
 
 	public static function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
-			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GET_PROP_POLY || op == GUARD_ARR
+			|| op == STORE_GLOB || op == STORE_UPVAL || op == STORE_CELL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GET_PROP_POLY || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY || op == LOAD_ARR_INT_HOLEY_I32
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
@@ -221,7 +228,7 @@ class SsaOp {
 		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
 			&& op != GUARD_CTOR_PROTO && op != GUARD_STR && op != GUARD_PROTO_OBJ && op != GUARD_FN_PLAIN && op != GUARD_ARR_PLAIN
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL && op != STORE_ARR_INT_HOLEY
-			&& op != STORE_GLOB && op != STORE_UPVAL && op != SET_PROP_IC && op != SET_ELEM_IC;
+			&& op != STORE_GLOB && op != STORE_UPVAL && op != STORE_CELL && op != SET_PROP_IC && op != SET_ELEM_IC;
 	}
 }
 
@@ -541,7 +548,7 @@ class SsaBuilder {
 		if (p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return logSkip(p, "classOrNewTarget");
 		if (p.deoptCount >= 10) return logSkip(p, "deoptBanned(" + p.deoptCount + ")");
 		if (p.insLen < 4 || p.insLen > 2400 || p.numRegs > 128) return logSkip(p, "size(ins=" + p.insLen + ",regs=" + p.numRegs + ")");
-		if (!checkSupportedOps(p)) return logSkip(p, "unsupportedOp");
+		if (!checkSupportedOps(p, true)) return logSkip(p, "unsupportedOp(" + lastUnsupportedOp + ")");
 		return true;
 	}
 
@@ -549,10 +556,13 @@ class SsaBuilder {
 		if (!enabled || p == null || p.isScript || p.hasCatch || p.switches.length > 0) return false;
 		if (p.virtualArgs || p.closureVars.length > 0 || p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
 		if (p.insLen < 1 || p.insLen > 120 || p.numRegs > 96) return false;
-		return checkSupportedOps(p);
+		return checkSupportedOps(p, false);
 	}
 
-	static function checkSupportedOps(p:Proto):Bool {
+	static var lastUnsupportedOp:Int = -1;
+
+	// cells: also the cell and closure ops (a function compiled on its own; not yet an inlined callee)
+	static function checkSupportedOps(p:Proto, cells:Bool):Bool {
 		// Check every opcode is supported by Tier-2 SSA builder
 		var ins = p.ins;
 		for (pc in 0...p.insLen) {
@@ -579,8 +589,11 @@ class SsaBuilder {
 					| IrOp.CALL | IrOp.CALL_METHOD | IrOp.CALL_NEW
 					| IrOp.RET | IrOp.RET_UNDEF | IrOp.THROW:
 				case IrOp.GET_ARGUMENTS:
-					if (!p.virtualArgs) return false;
+					if (!p.virtualArgs) { lastUnsupportedOp = op; return false; }
+				case IrOp.NEW_CELL | IrOp.NEW_CELL_UNINIT | IrOp.CLOSE_LOC | IrOp.GET_CELL | IrOp.SET_CELL | IrOp.CLOSURE:
+					if (!cells) { lastUnsupportedOp = op; return false; }
 				case _:
+					lastUnsupportedOp = op;
 					return false;
 			}
 		}
@@ -644,7 +657,7 @@ class SsaBuilder {
 	}
 
 	// Collect read/written bytecode vregs for backward liveness
-	static function opRW(op:Int, ra:Int, rb:Int, c:Int, thisReg:Int, r:Array<Int>, w:Array<Int>) {
+	static function opRW(op:Int, ra:Int, rb:Int, c:Int, thisReg:Int, argCount:Int, r:Array<Int>, w:Array<Int>) {
 		r.resize(0); w.resize(0);
 		switch op {
 			case IrOp.NOP | IrOp.LOOP | IrOp.JMP | IrOp.RET_UNDEF | IrOp.INC_UPVAL:
@@ -669,6 +682,19 @@ class SsaBuilder {
 				r.push(rb); r.push(c); w.push(ra);
 			case IrOp.JMP_T | IrOp.JMP_F | IrOp.RET | IrOp.THROW | IrOp.SET_GLOB | IrOp.SET_UPVAL:
 				r.push(ra);
+			case IrOp.NEW_CELL | IrOp.CLOSE_LOC:
+				r.push(ra); w.push(ra);
+			case IrOp.NEW_CELL_UNINIT:
+				w.push(ra);
+			case IrOp.GET_CELL:
+				r.push(rb); w.push(ra);
+			case IrOp.SET_CELL:
+				r.push(ra); r.push(rb);
+			case IrOp.CLOSURE:
+				// reads the cells of the locals the child captures
+				var cp = Ir.protos[c];
+				for (cv in cp.closureVars) if (cv.isLocal) r.push(cv.isArg ? cv.varIdx : argCount + cv.varIdx);
+				w.push(ra);
 			case IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.SEQ_JMP | IrOp.SNEQ_JMP
 				| IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP:
 				r.push(ra); r.push(rb);
@@ -840,7 +866,7 @@ class SsaBuilder {
 				var ra = (w0 >>> 8) & 0xFFF;
 				var rb = (w0 >>> 20) & 0xFFF;
 				var c = Mem.getI32(ins, pc * 8 + 4);
-				opRW(op, ra, rb, c, p.thisReg, rBuf, wBuf);
+				opRW(op, ra, rb, c, p.thisReg, p.argCount, rBuf, wBuf);
 				var li = liveInPc[pc];
 				// Merge successors into temporary liveAfter
 				var succ1 = -1, succ2 = -1;
@@ -1954,6 +1980,49 @@ class SsaBuilder {
 						var su = fn.addInst(b, SsaOp.STORE_UPVAL, SsaRep.VAL);
 						su.a = boxIfNeeded(readVal(ra)); su.imm = c;
 
+					case IrOp.NEW_CELL | IrOp.NEW_CELL_UNINIT:
+						var init:Int;
+						if (op == IrOp.NEW_CELL) init = boxIfNeeded(readVal(ra));
+						else {
+							var u = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+							u.imm64 = Val.UNDEF();
+							init = u.id;
+						}
+						var nc = fn.addInst(b, SsaOp.NEW_CELL_H, SsaRep.VAL);
+						nc.a = init;
+						cur[ra] = nc.id;
+
+					case IrOp.CLOSE_LOC:
+						// a fresh cell holding the old one's value (a `let` per loop iteration)
+						var old = readVal(ra);
+						var lc = fn.addInst(b, SsaOp.LOAD_CELL, SsaRep.VAL);
+						lc.a = old;
+						var nc = fn.addInst(b, SsaOp.NEW_CELL_H, SsaRep.VAL);
+						nc.a = lc.id;
+						cur[ra] = nc.id;
+
+					case IrOp.GET_CELL:
+						var cell = readVal(rb);
+						var lc = fn.addInst(b, SsaOp.LOAD_CELL, SsaRep.VAL);
+						lc.a = cell;
+						cur[ra] = lc.id;
+
+					case IrOp.SET_CELL:
+						var cell = readVal(ra);
+						var nv = boxIfNeeded(readVal(rb));
+						var sc = fn.addInst(b, SsaOp.STORE_CELL, SsaRep.VAL);
+						sc.a = cell;
+						sc.b = nv;
+
+					case IrOp.CLOSURE:
+						var cp = Ir.protos[c];
+						var cells:Array<Int> = [];
+						for (cv in cp.closureVars) if (cv.isLocal) cells.push(readVal(cv.isArg ? cv.varIdx : p.argCount + cv.varIdx));
+						var cl = fn.addInst(b, SsaOp.CLOSURE_H, SsaRep.VAL);
+						cl.imm = c;
+						cl.args = cells;
+						cur[ra] = cl.id;
+
 					case IrOp.INC_UPVAL:
 						var lu = fn.addInst(b, SsaOp.LOAD_UPVAL, SsaRep.VAL);
 						lu.imm = c;
@@ -2373,9 +2442,45 @@ class SsaBuilder {
 			for (i in 0...fn.rpo.length) fn.blocks[fn.rpo[i]].rpoIdx = i;
 		}
 
+		// 7c. The cell ops take the vreg's value to be a cell, as Tier 1 does; the interpreter also
+		// accepts a plain value there (GET_CELL reads it, SET_CELL replaces it, CLOSURE boxes it in
+		// a new cell in the frame). Compile only when every such operand is a cell on every path.
+		if (!cellOperandsProven(fn)) return logSkipNull(p, "cellNotProven");
+
 		// 8. Refine Phi representations on raw SSA (for clean inlining & optimization)
 		refineTypes(fn);
 		return fn;
+	}
+
+	static function logSkipNull(p:Proto, reason:String):SsaFunc {
+		logSkip(p, reason);
+		return null;
+	}
+
+	// Whether every LOAD_CELL / STORE_CELL / CLOSURE_H operand is a NEW_CELL_H, or a phi of cells
+	// (greatest fixed point: phis start as cells and lose it when an input is not one).
+	static function cellOperandsProven(fn:SsaFunc):Bool {
+		var any = false;
+		for (bid in fn.rpo) for (ins in fn.blocks[bid].insts) {
+			if (!ins.dead && (ins.op == SsaOp.LOAD_CELL || ins.op == SsaOp.STORE_CELL || ins.op == SsaOp.CLOSURE_H)) { any = true; break; }
+		}
+		if (!any) return true;
+		var n = fn.insts.length;
+		var isCell = [for (i in 0...n) fn.insts[i].op == SsaOp.NEW_CELL_H || (fn.insts[i].op == SsaOp.PHI && !fn.insts[i].dead)];
+		var changed = true;
+		while (changed) {
+			changed = false;
+			for (bid in fn.rpo) for (phi in fn.blocks[bid].phis) {
+				if (phi.dead || !isCell[phi.id]) continue;
+				for (a in phi.args) if (a < 0 || !isCell[a]) { isCell[phi.id] = false; changed = true; break; }
+			}
+		}
+		for (bid in fn.rpo) for (ins in fn.blocks[bid].insts) {
+			if (ins.dead) continue;
+			if ((ins.op == SsaOp.LOAD_CELL || ins.op == SsaOp.STORE_CELL) && (ins.a < 0 || !isCell[ins.a])) return false;
+			if (ins.op == SsaOp.CLOSURE_H) for (a in ins.args) if (a < 0 || !isCell[a]) return false;
+		}
+		return true;
 	}
 
 	// Substitute value id `oldId -> newId` across all instructions, terminators, and deopt states

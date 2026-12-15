@@ -606,7 +606,7 @@ class SsaA64 {
 						if ((cs & 0x80) != 0) ldrD(r, 29, off) else ldr64(r, 29, off);
 					}
 				}
-				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H) {
+				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H || ins.op == SsaOp.NEW_CELL_H) {
 					wbObj0 = ins.id; wbObj1 = -1;
 				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV) && (ins.a == wbObj0 || ins.a == wbObj1)) {
 					wbObj1 = wbObj0; wbObj0 = ins.id;
@@ -2923,6 +2923,113 @@ class SsaA64 {
 				ldr64(16, 16, ins.imm * 8);
 				str64(rv, 16, 0);
 				emitWb(16, ins.a);
+
+			case SsaOp.NEW_CELL_H:
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), done = a.newLabel();
+				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
+				a.pair(true, 0, 17, 16, 0, 0); // x0 = bump, x17 = limit
+				a.addSubI(0, true, 1, 0, Val.GC_CELL_ALLOC);
+				a.cmpR(true, 1, 17);
+				a.bcond(Asm.HI, slow);
+				str64(1, 16, Val.HCTL_BUMP);
+				a.movI(true, 17, Val.GC_CELL_ALLOC, Val.GC_CELL);
+				str64(17, 0, 0);
+				var rv = getGpr(ins.a, 17);
+				str64(rv, 0, Val.GC_HDR);
+				a.addSubI(0, true, 0, 0, Val.GC_HDR);
+				movI64(16, Val.TAG_CELL());
+				a.logicR(1, true, d, 0, 16);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					getGprIn(ins.a, 0);
+					callHelperPreserveCaller(JitA64.H_NEW_CELL);
+					if (d != 0) a.movR(true, d, 0);
+					a.bLabel(done);
+				});
+
+			case SsaOp.LOAD_CELL:
+				var rc = getGpr(ins.a, 1);
+				a.logicI(0, true, 1, rc, -1, 0xFFFF); // Cell*
+				var d = dstGpr(ins.id, 0);
+				ldr64(d, 1, 0);
+				putGpr(ins.id, d);
+
+			case SsaOp.STORE_CELL:
+				var rc = getGpr(ins.a, 1);
+				a.logicI(0, true, 1, rc, -1, 0xFFFF); // Cell*
+				var rv = getGpr(ins.b, 2);
+				str64(rv, 1, 0);
+				emitWb(1, ins.b, ins.a, rv);
+
+			case SsaOp.CLOSURE_H:
+				// Vm.makeClosure: Fn + upvals in one bump (cold H_NEW_CLOSURE), then the upvals: the
+				// captured cells (ins.args, all proven cells) and this function's own upvals
+				var childP = Ir.protos[ins.imm];
+				var nup = childP.closureVars.length;
+				var upvAlloc = nup > 0 ? Val.GC_HDR + nup * 8 : 0;
+				var allocSz = Val.GC_FN_ALLOC + upvAlloc;
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), fill = a.newLabel();
+				if (allocSz < 4096) {
+					ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
+					a.pair(true, 0, 17, 16, 0, 0); // x0 = bump, x17 = limit
+					a.addSubI(0, true, 1, 0, allocSz);
+					a.cmpR(true, 1, 17);
+					a.bcond(Asm.HI, slow);
+					str64(1, 16, Val.HCTL_BUMP);
+					a.movI(true, 17, Val.GC_FN_ALLOC, Val.GC_FN);
+					str64(17, 0, 0);
+					a.addSubI(0, true, 0, 0, Val.GC_HDR); // x0 = Fn*
+					a.movI(true, 16, ins.imm, childP.argCount); // FN_PROTO_ID | (FN_ARITY << 32)
+					str64(16, 0, Val.FN_PROTO_ID);
+					movPtr(16, childP.meta);
+					str64(16, 0, Val.FN_META);
+					str64(Asm.ZR, 0, Val.FN_PROPS);
+					str64(Asm.ZR, 0, Val.FN_CTOR_SHAPE);
+					movI64(16, Val.NULL());
+					str64(16, 0, Val.FN_CTOR_PROTO);
+					str64(16, 0, Val.FN_PROTO);
+					str64(16, 0, Val.FN_HOME);
+					if (nup > 0) {
+						a.addSubI(0, true, 3, 0, Val.FN_SIZE); // x3 = upvals header
+						a.movI(true, 17, upvAlloc, Val.GC_UPVALS);
+						str64(17, 3, 0);
+						a.addSubI(0, true, 3, 3, Val.GC_HDR); // x3 = upvals
+						str64(3, 0, Val.FN_UPVALS);
+					} else {
+						str64(Asm.ZR, 0, Val.FN_UPVALS);
+					}
+				} else {
+					a.bLabel(slow);
+				}
+				a.bind(fill);
+				var k = 0;
+				var parentLoaded = false;
+				for (i in 0...nup) {
+					var cv = childP.closureVars[i];
+					if (cv.isLocal) {
+						var r = getGpr(ins.args[k++], 16);
+						a.logicI(0, true, 16, r, -1, 0xFFFF); // Cell*
+					} else {
+						if (!parentLoaded) { ldr64(4, R_FN, Val.FN_UPVALS); parentLoaded = true; }
+						ldr64(16, 4, cv.varIdx * 8);
+					}
+					str64(16, 3, i * 8);
+				}
+				movI64(16, Val.TAG_FN());
+				a.logicR(1, true, d, 0, 16);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					a.movI(false, 0, ins.imm, 0);
+					callHelperPreserveCaller(JitA64.H_NEW_CLOSURE);
+					a.logicI(0, true, 0, 0, -1, 0xFFFF); // Fn*
+					if (nup > 0) ldr64(3, 0, Val.FN_UPVALS);
+					a.bLabel(fill);
+				});
 
 			case SsaOp.CALL_IC:
 				emitCall(ins);
