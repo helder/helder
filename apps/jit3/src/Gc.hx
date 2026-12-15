@@ -1402,7 +1402,7 @@ class Gc {
 			Heap.extBytesSinceGC = (0 : I64);
 			var totalLive = liveBytes + liveExt;
 			var nextMajor = totalLive > (32 * 1024 * 1024 : I64) ? (totalLive * (5 : I64)) >>> 1 : totalLive * (2 : I64);
-			var minMajor = (16 * 1024 * 1024 : I64);
+			var minMajor = Heap.currentSlabBytes >= (32 * 1024 * 1024 : I64) ? (24 * 1024 * 1024 : I64) : (16 * 1024 * 1024 : I64);
 			majorThreshold = nextMajor > minMajor ? nextMajor : minMajor;
 			if (bypassMajorLeft > 0) {
 				var headroom = majorThreshold - oldBytes;

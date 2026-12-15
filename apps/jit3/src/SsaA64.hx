@@ -1265,10 +1265,10 @@ class SsaA64 {
 				callHelper(ins.op == SsaOp.POW_F64 ? JitA64.H_POW_F64 : JitA64.H_MOD_F64);
 				putFpr(ins.id, 0);
 
-			case SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64:
+			case SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64 | SsaOp.FLOOR_F64:
 				var f1 = getFpr(ins.a, 0);
 				var fd = dstFpr(ins.id, 0);
-				var u = ins.op == SsaOp.NEG_F64 ? 2 : (ins.op == SsaOp.SQRT_F64 ? 3 : 1);
+				var u = ins.op == SsaOp.NEG_F64 ? 2 : (ins.op == SsaOp.SQRT_F64 ? 3 : (ins.op == SsaOp.FLOOR_F64 ? 4 : 1));
 				a.fop1(u, fd, f1);
 				putFpr(ins.id, fd);
 
@@ -1315,6 +1315,17 @@ class SsaA64 {
 				a.cmpI(false, 17, 128); a.bcond(Asm.HS, dl); // non-ASCII -> deopt
 				ldr64(16, R_HELP, JitA64.H_CONST_ASCII1 * 8);
 				a.ldstR(true, 8, false, true, d, 16, 17, true, 3);
+				movI64(16, Val.TAG_STR());
+				a.logicR(1, true, d, d, 16);
+				putGpr(ins.id, d);
+
+			case SsaOp.STR_FROM_CC:
+				var rc = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var dl = deoptLabels[ins.deoptId];
+				a.cmpI(false, rc, 128); a.bcond(Asm.HS, dl);
+				ldr64(16, R_HELP, JitA64.H_CONST_ASCII1 * 8);
+				a.ldstR(true, 8, false, true, d, 16, rc, true, 3);
 				movI64(16, Val.TAG_STR());
 				a.logicR(1, true, d, d, 16);
 				putGpr(ins.id, d);
@@ -2296,7 +2307,7 @@ class SsaA64 {
 				if (allInt || allDbl) {
 					for (i in 0...n) {
 						var ai = fn.insts[ins.args[i]];
-						if (allInt && !(ai.op == SsaOp.BOX_I32 || (ai.op == SsaOp.CONST_VAL && Val.isInt(ai.imm64)))) allInt = false;
+						if (allInt && !(ai.rep == SsaRep.I32 || ai.op == SsaOp.BOX_I32 || (ai.op == SsaOp.CONST_VAL && Val.isInt(ai.imm64)))) allInt = false;
 						if (allDbl && !(ai.op == SsaOp.BOX_F64 || (ai.op == SsaOp.CONST_VAL && Val.isDbl(ai.imm64)))) allDbl = false;
 					}
 				}
@@ -2312,21 +2323,40 @@ class SsaA64 {
 					str64(17, 0, 0);
 					a.addSubI(0, true, 0, 0, Val.GC_HDR); // x0 = Arr*
 					a.addSubI(0, true, 16, 0, Val.ARR_INLINE);
-					str64(16, 0, Val.ARR_DATA);
-					ldr64(16, R_HELP, JitA64.H_CONST_ARR_PROTO * 8);
-					str64(16, 0, Val.ARR_PROTO);
+					ldr64(17, R_HELP, JitA64.H_CONST_ARR_PROTO * 8);
+					a.pair(false, 16, 17, 0, Val.ARR_DATA, 0); // ARR_DATA + ARR_PROTO
 					str64(Asm.ZR, 0, Val.ARR_PROPS);
 					if (n == 0) {
 						a.movI(true, 16, 0, Val.ARR_INLINE_INT_CAP);
-						str64(16, 0, Val.ARR_LEN);
-						str64(Asm.ZR, 0, Val.ARR_KIND);
+						a.pair(false, 16, Asm.ZR, 0, Val.ARR_LEN, 0); // LEN+CAP + KIND=0+FLAGS=0
 					} else if (allInt) {
 						a.movI(true, 16, n, Val.ARR_INLINE_INT_CAP);
-						str64(16, 0, Val.ARR_LEN);
-						str64(Asm.ZR, 0, Val.ARR_KIND);
-						for (i in 0...n) {
-							var r = getGpr(ins.args[i], 4);
-							a.ldst(false, 4, false, false, r, 0, Val.ARR_INLINE + i * 4);
+						a.pair(false, 16, Asm.ZR, 0, Val.ARR_LEN, 0);
+						inline function isConstI(vid:Int):Bool {
+							var vi = fn.insts[vid];
+							return vi.op == SsaOp.CONST_I32 || (vi.op == SsaOp.BOX_I32 && fn.insts[vi.a].op == SsaOp.CONST_I32)
+								|| (vi.op == SsaOp.CONST_VAL && Val.isInt(vi.imm64));
+						}
+						inline function constIVal(vid:Int):Int {
+							var vi = fn.insts[vid];
+							return vi.op == SsaOp.CONST_I32 ? vi.imm : (vi.op == SsaOp.BOX_I32 ? fn.insts[vi.a].imm : Val.asInt(vi.imm64));
+						}
+						var i = 0;
+						while (i < n) {
+							if (i + 3 < n && isConstI(ins.args[i]) && isConstI(ins.args[i + 1]) && isConstI(ins.args[i + 2]) && isConstI(ins.args[i + 3])) {
+								a.movI(true, 16, constIVal(ins.args[i]), constIVal(ins.args[i + 1]));
+								a.movI(true, 17, constIVal(ins.args[i + 2]), constIVal(ins.args[i + 3]));
+								a.pair(false, 16, 17, 0, Val.ARR_INLINE + i * 4, 0);
+								i += 4;
+							} else if (i + 1 < n && isConstI(ins.args[i]) && isConstI(ins.args[i + 1])) {
+								a.movI(true, 16, constIVal(ins.args[i]), constIVal(ins.args[i + 1]));
+								str64(16, 0, Val.ARR_INLINE + i * 4);
+								i += 2;
+							} else {
+								var r = getGpr(ins.args[i], 4);
+								a.ldst(false, 4, false, false, r, 0, Val.ARR_INLINE + i * 4);
+								i++;
+							}
 						}
 					} else if (allDbl) {
 						a.movI(true, 16, n, Val.ARR_INLINE_VAL_CAP);
@@ -2379,6 +2409,10 @@ class SsaA64 {
 							subSp(ab);
 							for (i in 0...n) {
 								getGprIn(ins.args[i], 4);
+								if (fn.insts[ins.args[i]].rep == SsaRep.I32) {
+									a.movR(false, 4, 4);
+									boxIntTag(4, 4);
+								}
 								str64(4, Asm.SP, i * 8);
 							}
 							a.movSp(0, Asm.SP);

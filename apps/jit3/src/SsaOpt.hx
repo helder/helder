@@ -817,7 +817,7 @@ class SsaOpt {
 							case SsaOp.CONST_I32 | SsaOp.CONST_F64 | SsaOp.CONST_VAL
 								| SsaOp.ADD_I32 | SsaOp.SUB_I32 | SsaOp.MUL_I32
 								| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.BNOT_I32
-								| SsaOp.ADD_F64 | SsaOp.SUB_F64 | SsaOp.MUL_F64 | SsaOp.DIV_F64 | SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64
+								| SsaOp.ADD_F64 | SsaOp.SUB_F64 | SsaOp.MUL_F64 | SsaOp.DIV_F64 | SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64 | SsaOp.FLOOR_F64
 								| SsaOp.I32_TO_F64 | SsaOp.BOX_I32 | SsaOp.BOX_F64 | SsaOp.BOX_BOOL
 								| SsaOp.CMP_I32 | SsaOp.CMP_F64 | SsaOp.IS_NULLISH | SsaOp.IS_UNDEF | SsaOp.IS_NULL | SsaOp.LNOT_BOOL:
 								eligible = true;
@@ -1159,9 +1159,11 @@ class SsaOpt {
 					case SsaOp.UNBOX_F64:
 						key = "uf:" + ins.a;
 					case SsaOp.BOX_I32 | SsaOp.BOX_F64 | SsaOp.BOX_BOOL | SsaOp.I32_TO_F64
-						| SsaOp.NEG_I32_OVF | SsaOp.BNOT_I32 | SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64
+						| SsaOp.NEG_I32_OVF | SsaOp.BNOT_I32 | SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64 | SsaOp.FLOOR_F64
 						| SsaOp.IS_NULLISH | SsaOp.IS_UNDEF | SsaOp.IS_NULL | SsaOp.LNOT_BOOL:
 						key = "u" + op + ":" + ins.a;
+					case SsaOp.STR_FROM_CC:
+						key = "fcc:" + ins.a;
 					case SsaOp.ADD_I32_OVF | SsaOp.MUL_I32_OVF | SsaOp.ADD_I32 | SsaOp.MUL_I32
 						| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.ADD_F64 | SsaOp.MUL_F64:
 						var x = ins.a <= ins.b ? ins.a : ins.b;
@@ -1308,7 +1310,15 @@ class SsaOpt {
 						var nep = ++nextEpoch;
 						setSlotEp(ins.imm, nep);
 						putScoped("ls:" + nep + ":" + ins.a + ":" + ins.imm, ins.b);
-						if (ins.imm2 > 0) shapeEp = ++nextEpoch;
+						if (ins.imm2 > 0) {
+							shapeEp = ++nextEpoch;
+							var gi = fn.insts[ins.a];
+							if (gi.op == SsaOp.GUARD_OBJ_SHAPE || gi.op == SsaOp.GUARD_OBJ_SHAPES) {
+								var objV = resolve(gi.a);
+								putScoped("gs:" + shapeEp + ":" + objV + ":" + ins.imm2, ins.a);
+								pushObjGuard(shapeEp + ":" + objV, ins.a, [ins.imm2]);
+							}
+						}
 					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
 						arrEp = ++nextEpoch;
 						elemEp = ++nextEpoch;

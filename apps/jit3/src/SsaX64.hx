@@ -1097,6 +1097,11 @@ class SsaX64 {
 				a.sdRR(0x51, Asm.XMM0, f1);
 				putFpr(ins.id, Asm.XMM0);
 
+			case SsaOp.FLOOR_F64:
+				var f1 = getFpr(ins.a, Asm.XMM0);
+				a.roundsd(Asm.XMM0, f1, 9);
+				putFpr(ins.id, Asm.XMM0);
+
 			case SsaOp.MIN_I32 | SsaOp.MAX_I32:
 				getGprIn(ins.a, Asm.RAX);
 				var r2 = getGpr(ins.b, Asm.RCX);
@@ -1156,6 +1161,18 @@ class SsaX64 {
 				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
 				a.movzx8(Asm.RCX, new M(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
 				a.aluRI(Asm.CMP, 4, Asm.RCX, 128); a.jcc(CC.AE, dl);
+				a.load(8, Asm.RDX, new M(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RDX, new M(Asm.RDX, JitA64.H_CONST_ASCII1 * 8));
+				a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+				movI64(Asm.RCX, Val.TAG_STR());
+				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.STR_FROM_CC:
+				getGprIn(ins.a, Asm.RCX);
+				var dl = deoptLabels[ins.deoptId];
+				a.aluRI(Asm.CMP, 4, Asm.RCX, 128); a.jcc(CC.AE, dl);
+				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.load(8, Asm.RDX, new M(Asm.RBP, slotHelp()));
 				a.load(8, Asm.RDX, new M(Asm.RDX, JitA64.H_CONST_ASCII1 * 8));
 				a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
@@ -2249,7 +2266,7 @@ class SsaX64 {
 				if (allInt || allDbl) {
 					for (i in 0...n) {
 						var ai = fn.insts[ins.args[i]];
-						if (allInt && !(ai.op == SsaOp.BOX_I32 || (ai.op == SsaOp.CONST_VAL && Val.isInt(ai.imm64)))) allInt = false;
+						if (allInt && !(ai.rep == SsaRep.I32 || ai.op == SsaOp.BOX_I32 || (ai.op == SsaOp.CONST_VAL && Val.isInt(ai.imm64)))) allInt = false;
 						if (allDbl && !(ai.op == SsaOp.BOX_F64 || (ai.op == SsaOp.CONST_VAL && Val.isDbl(ai.imm64)))) allDbl = false;
 					}
 				}
@@ -2279,9 +2296,28 @@ class SsaX64 {
 						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
 						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
 						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
-						for (i in 0...n) {
-							var r = getGpr(ins.args[i], Asm.RDX);
-							a.store(4, new M(Asm.RAX, Val.ARR_INLINE + i * 4), r);
+						inline function isConstI(vid:Int):Bool {
+							var vi = fn.insts[vid];
+							return vi.op == SsaOp.CONST_I32 || (vi.op == SsaOp.BOX_I32 && fn.insts[vi.a].op == SsaOp.CONST_I32)
+								|| (vi.op == SsaOp.CONST_VAL && Val.isInt(vi.imm64));
+						}
+						inline function constIVal(vid:Int):Int {
+							var vi = fn.insts[vid];
+							return vi.op == SsaOp.CONST_I32 ? vi.imm : (vi.op == SsaOp.BOX_I32 ? fn.insts[vi.a].imm : Val.asInt(vi.imm64));
+						}
+						var i = 0;
+						while (i < n) {
+							if (i + 1 < n && isConstI(ins.args[i]) && isConstI(ins.args[i + 1])) {
+								var c0:I64 = (constIVal(ins.args[i]) : I64) & (0xFFFFFFFF : I64);
+								var c1:I64 = (constIVal(ins.args[i + 1]) : I64) << 32;
+								movI64(Asm.RDX, c0 | c1);
+								a.store(8, new M(Asm.RAX, Val.ARR_INLINE + i * 4), Asm.RDX);
+								i += 2;
+							} else {
+								var r = getGpr(ins.args[i], Asm.RDX);
+								a.store(4, new M(Asm.RAX, Val.ARR_INLINE + i * 4), r);
+								i++;
+							}
 						}
 					} else if (allDbl) {
 						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
@@ -2331,6 +2367,11 @@ class SsaX64 {
 						if (sd > 0) a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
 						for (i in 0...n) {
 							getGprIn(ins.args[i], Asm.RAX);
+							if (fn.insts[ins.args[i]].rep == SsaRep.I32) {
+								a.movRR(4, Asm.RAX, Asm.RAX);
+								movI64(Asm.RDX, Val.TAG_INT());
+								a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
+							}
 							a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
 						}
 						if (n > 0) a.lea(8, argReg(0), new M(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
