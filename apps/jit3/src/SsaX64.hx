@@ -74,6 +74,55 @@ class SsaX64 {
 	function cmpTint(r:Int) {
 		a.aluRR(Asm.CMP, 8, r, R_TINT);
 	}
+	// Boxed value in d -> its i32 in d, as UNBOX_I32 does: ints inline, integral doubles (not -0) in
+	// cold code that jumps back to `got`, anything else to `deopt`. Falls through on the int path.
+	function unboxI32(d:Int, deopt:Int, got:Int) {
+		var tryDbl = a.newLabel();
+		cmpTint(d);
+		a.jcc(CC.B, tryDbl);
+		a.movRR(4, d, d);
+		cold.push(() -> {
+			a.bind(tryDbl);
+			movI64(Asm.R11, Val.TAG_MIN());
+			a.aluRR(Asm.CMP, 8, d, Asm.R11);
+			a.jcc(CC.AE, deopt);
+			a.movqXR(Asm.XMM0, d);
+			a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
+			a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX);
+			a.ucomisdRR(Asm.XMM0, Asm.XMM0 + 1);
+			a.jcc(CC.P, deopt);
+			a.jcc(CC.NE, deopt);
+			var ok = a.newLabel();
+			a.testRR(4, Asm.RCX, Asm.RCX);
+			a.jcc(CC.NE, ok);
+			a.testRR(8, d, d);
+			a.jcc(CC.S, deopt);
+			a.bind(ok);
+			a.movRR(4, d, Asm.RCX);
+			a.jmp(got);
+		});
+	}
+	// Boxed value in d -> ToInt32 in d's low half, as TO_I32_TRUNC does: ints inline (the tag stays in
+	// the high half), doubles below 2^52 in cold code that jumps back to `got`, anything else to `deopt`.
+	function truncI32(d:Int, deopt:Int, got:Int) {
+		var notInt = a.newLabel();
+		cmpTint(d);
+		a.jcc(CC.B, notInt);
+		cold.push(() -> {
+			a.bind(notInt);
+			movI64(Asm.R11, Val.TAG_MIN());
+			a.aluRR(Asm.CMP, 8, d, Asm.R11);
+			a.jcc(CC.AE, deopt);
+			a.movRR(8, Asm.RCX, d);
+			a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
+			a.aluRI(Asm.AND, 4, Asm.RCX, 0x7FF);
+			a.aluRI(Asm.CMP, 4, Asm.RCX, 1075);
+			a.jcc(CC.AE, deopt);
+			a.movqXR(Asm.XMM0, d);
+			a.cvttsd2si(8, d, Asm.XMM0);
+			a.jmp(got);
+		});
+	}
 	var wbObj0:Int = -1;
 	var wbObj1:Int = -1;
 	var lastSelectCondId:Int = -1;
@@ -746,33 +795,10 @@ class SsaX64 {
 			case SsaOp.UNBOX_I32:
 				var d = gdst(ins.id);
 				getGprIn(ins.a, d);
-				var tryDbl = a.newLabel(), got = a.newLabel();
-				var deopt = deoptLabels[ins.deoptId];
-				cmpTint(d);
-				a.jcc(CC.B, tryDbl);
-				a.movRR(4, d, d);
+				var got = a.newLabel();
+				unboxI32(d, deoptLabels[ins.deoptId], got);
 				a.bind(got);
 				putGpr(ins.id, d);
-				cold.push(() -> {
-					a.bind(tryDbl);
-					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, d, Asm.R11);
-					a.jcc(CC.AE, deopt);
-					a.movqXR(Asm.XMM0, d);
-					a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
-					a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX);
-					a.ucomisdRR(Asm.XMM0, Asm.XMM0 + 1);
-					a.jcc(CC.P, deopt);
-					a.jcc(CC.NE, deopt);
-					var ok = a.newLabel();
-					a.testRR(4, Asm.RCX, Asm.RCX);
-					a.jcc(CC.NE, ok);
-					a.testRR(8, d, d);
-					a.jcc(CC.S, deopt);
-					a.bind(ok);
-					a.movRR(4, d, Asm.RCX);
-					a.jmp(got);
-				});
 
 			case SsaOp.UNBOX_F64:
 				var src = getGpr(ins.a, Asm.RAX);
@@ -794,26 +820,10 @@ class SsaX64 {
 
 			case SsaOp.TO_I32_TRUNC:
 				getGprIn(ins.a, Asm.RAX);
-				var notInt = a.newLabel(), got = a.newLabel();
-				cmpTint(Asm.RAX);
-				a.jcc(CC.B, notInt);
+				var got = a.newLabel();
+				truncI32(Asm.RAX, deoptLabels[ins.deoptId], got);
 				a.bind(got);
 				putGpr(ins.id, Asm.RAX);
-				cold.push(() -> {
-					a.bind(notInt);
-					var deopt = deoptLabels[ins.deoptId];
-					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
-					a.jcc(CC.AE, deopt);
-					a.movRR(8, Asm.RCX, Asm.RAX);
-					a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
-					a.aluRI(Asm.AND, 4, Asm.RCX, 0x7FF);
-					a.aluRI(Asm.CMP, 4, Asm.RCX, 1075);
-					a.jcc(CC.AE, deopt);
-					a.movqXR(Asm.XMM0, Asm.RAX);
-					a.cvttsd2si(8, Asm.RAX, Asm.XMM0);
-					a.jmp(got);
-				});
 
 			case SsaOp.F64_TO_I32_TRUNC:
 				var fx = getFpr(ins.a, Asm.XMM0);
@@ -1579,6 +1589,28 @@ class SsaX64 {
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.LOAD_ARR_INT_HOLEY_I32:
+				// LOAD_ARR_INT_HOLEY + UNBOX_I32: ELEM_INT loads the int; the holey path is cold
+				var dp = getGpr(ins.a, Asm.RCX);
+				getGprIn(ins.b, Asm.RDX);
+				a.movRR(4, Asm.RDX, Asm.RDX); // zero-extend u32 idx
+				var rArr = getGpr(ins.c, Asm.RAX);
+				var d = gdst(ins.id);
+				var isHoley = a.newLabel(), got = a.newLabel();
+				a.aluMI(Asm.CMP, 4, new M(rArr, Val.ARR_KIND), 0);
+				a.jcc(CC.NE, isHoley);
+				a.load(4, d, new M(dp, 0, Asm.RDX, 4));
+				a.bind(got);
+				putGpr(ins.id, d);
+				var deopt = deoptLabels[ins.deoptId], trunc = ins.imm == 1;
+				cold.push(() -> {
+					a.bind(isHoley);
+					a.load(8, d, new M(dp, 0, Asm.RDX, 8));
+					// HOLE is neither int nor double: deopts
+					if (trunc) truncI32(d, deopt, got) else unboxI32(d, deopt, got);
+					a.jmp(got);
+				});
 
 			case SsaOp.STORE_ARR_INT_HOLEY:
 				var rArr = getGpr(ins.args[0], Asm.RAX);

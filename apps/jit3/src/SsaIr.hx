@@ -157,6 +157,7 @@ class SsaOp {
 	public static inline var GUARD_PROTO_OBJ      = 124; // a = VAL, imm = expectedRootSid, deoptId (guard proto obj root shape)
 	public static inline var GUARD_FN_PLAIN       = 125; // a = VAL, deoptId (guard T_FN, FN_PROPS==0, FN_PROTO==NULL)
 	public static inline var GUARD_ARR_PLAIN      = 126; // a = VAL, deoptId (guard T_ARR, ARR_FLAGS==0)
+	public static inline var LOAD_ARR_INT_HOLEY_I32 = 127; // LOAD_ARR_INT_HOLEY fused with the convert after it -> I32; imm 0 = as UNBOX_I32, 1 = as TO_I32_TRUNC (deoptId: the load's)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -202,7 +203,7 @@ class SsaOp {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GET_PROP_POLY || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
-			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY
+			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY || op == LOAD_ARR_INT_HOLEY_I32
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
 			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC
 			|| op == GUARD_FN_PROPS_SHAPE || op == LOAD_FN_PROTO

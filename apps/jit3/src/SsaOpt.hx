@@ -147,6 +147,9 @@ class SsaOpt {
 		// 5. Elide redundant Val.HOLE() checks on LOAD_ARR_HOLEY when every use is UNBOX_F64/UNBOX_I32
 		elideRedundantHoleChecks(fn);
 
+		// 5b. LOAD_ARR_INT_HOLEY + the UNBOX_I32/TO_I32_TRUNC right after it -> LOAD_ARR_INT_HOLEY_I32
+		fuseIntHoleyUnbox(fn);
+
 		// 6. Elide dead intermediate OBJ_SHAPE/OBJ_SHAPE_ID writes on back-to-back STORE_SLOT transitions
 		elideDeadShapeWrites(fn);
 	}
@@ -280,6 +283,84 @@ class SsaOpt {
 				b.termB = cond.b;
 			}
 		}
+	}
+
+	// An int-or-holey array load (boxing an ELEM_INT element) feeding straight into UNBOX_I32 or
+	// TO_I32_TRUNC loads the int instead; the fused op converts the other kinds' values in cold code as
+	// that op does, and deopts at the load's own snapshot (taken before the load, so the interpreter
+	// re-runs it). The convert must come right after the load in the same block and be its only
+	// instruction use. A snapshot that can still be taken and holds the load now gets the fused i32,
+	// which the deopt boxes: the same number after UNBOX_I32, so allowed there; not after a truncation.
+	static function fuseIntHoleyUnbox(fn:SsaFunc) {
+		var n = fn.insts.length;
+		var cands:Array<SsaInst> = [];
+		for (bid in fn.rpo) {
+			var prev:SsaInst = null;
+			for (ins in fn.blocks[bid].insts) {
+				if (ins.dead) continue;
+				if (prev != null && ins.a == prev.id && (ins.op == SsaOp.UNBOX_I32 || ins.op == SsaOp.TO_I32_TRUNC)) cands.push(ins);
+				prev = ins.op == SsaOp.LOAD_ARR_INT_HOLEY ? ins : null;
+			}
+		}
+		if (cands.length == 0) return;
+		var isCand = [for (_ in 0...n) false];
+		for (c in cands) isCand[c.id] = true;
+		// instruction uses
+		var uses = [for (_ in 0...n) 0];
+		inline function use(id:Int) { if (id >= 0 && id < n) uses[id]++; }
+		for (ins in fn.insts) {
+			if (ins.dead) continue;
+			use(ins.a); use(ins.b); use(ins.c);
+			if (ins.args != null) for (a in ins.args) use(a);
+		}
+		for (bid in fn.rpo) { use(fn.blocks[bid].termA); use(fn.blocks[bid].termB); }
+		// snapshots that can still be taken once the candidates are gone
+		var live = [for (_ in 0...fn.deopts.length) false];
+		function mark(did:Int) {
+			while (did >= 0 && !live[did]) { live[did] = true; did = fn.deopts[did].parentDeoptId; }
+		}
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (ins in b.insts) {
+				if (ins.dead || isCand[ins.id]) continue;
+				mark(ins.deoptId); mark(ins.callPreDeopt); mark(ins.callPostDeopt);
+			}
+			mark(b.termDeopt);
+		}
+		var snapUses = [for (_ in 0...n) 0];
+		inline function snap(id:Int) { if (id >= 0 && id < n) snapUses[id]++; }
+		for (di in 0...fn.deopts.length) {
+			if (!live[di]) continue;
+			var d = fn.deopts[di];
+			for (v in d.vals) snap(v);
+			snap(d.fnValId);
+			snap(d.ctorThisValId);
+			if (d.virtObjs != null) for (vo in d.virtObjs) {
+				snap(vo.ntValId);
+				for (fv in vo.fieldVals) snap(fv);
+			}
+		}
+		var subst:Array<Int> = null;
+		for (c in cands) {
+			var ld = fn.insts[c.a];
+			var trunc = c.op == SsaOp.TO_I32_TRUNC;
+			if (uses[ld.id] != 1) continue;
+			// the fused value replaces the load in snapshots, which also covers fnValId/ctorThisValId/virtObjs
+			if (snapUses[ld.id] > 0 && (trunc || snapUses[ld.id] != countInVals(fn, live, ld.id))) continue;
+			ld.op = SsaOp.LOAD_ARR_INT_HOLEY_I32;
+			ld.rep = SsaRep.I32;
+			ld.imm = trunc ? 1 : 0;
+			c.dead = true;
+			if (subst == null) subst = [for (_ in 0...n) -1];
+			subst[c.id] = ld.id;
+		}
+		if (subst != null) SsaBuilder.replaceAll(fn, subst);
+	}
+
+	static function countInVals(fn:SsaFunc, live:Array<Bool>, id:Int):Int {
+		var k = 0;
+		for (di in 0...fn.deopts.length) if (live[di]) for (v in fn.deopts[di].vals) if (v == id) k++;
+		return k;
 	}
 
 	static function elideRedundantHoleChecks(fn:SsaFunc) {
